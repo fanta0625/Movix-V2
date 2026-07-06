@@ -1,0 +1,143 @@
+from unittest import TestCase
+
+from movix.core import (
+    Asset,
+    AudioStream,
+    ErrorCode,
+    FrameRate,
+    Time,
+    VideoStream,
+)
+
+from tests.core.support import expect_core_error
+
+
+def make_streams():
+    return [
+        VideoStream(
+            id="video-0",
+            duration=Time.seconds(10),
+            frame_rate=FrameRate(25, 1),
+        ),
+        AudioStream(
+            id="audio-0",
+            duration=Time.seconds(10),
+            sample_rate=48_000,
+        ),
+    ]
+
+
+class AssetConstructionContractTests(TestCase):
+    def test_asset_preserves_fields_and_stream_order(self) -> None:
+        streams = make_streams()
+        asset = Asset(
+            id="asset-1",
+            name="Camera A",
+            uri="media/camera-a.mp4",
+            streams=streams,
+        )
+        self.assertEqual(asset.id, "asset-1")
+        self.assertEqual(asset.name, "Camera A")
+        self.assertEqual(asset.uri, "media/camera-a.mp4")
+        self.assertEqual(asset.streams, tuple(streams))
+
+    def test_asset_copies_stream_sequence(self) -> None:
+        streams = make_streams()
+        asset = Asset(
+            id="asset-1",
+            name="Camera A",
+            uri="media/camera-a.mp4",
+            streams=streams,
+        )
+        streams.clear()
+        self.assertEqual([stream.id for stream in asset.streams], ["video-0", "audio-0"])
+
+    def test_asset_requires_at_least_one_stream(self) -> None:
+        with expect_core_error(self, ErrorCode.INVALID_ASSET):
+            Asset(id="asset-1", name="Empty", uri="media/empty.mp4", streams=())
+
+    def test_asset_rejects_duplicate_stream_ids(self) -> None:
+        duplicate_id_streams = (
+            VideoStream(id="stream-0"),
+            AudioStream(id="stream-0"),
+        )
+        with expect_core_error(self, ErrorCode.DUPLICATE_ID):
+            Asset(
+                id="asset-1",
+                name="Duplicate",
+                uri="media/duplicate.mp4",
+                streams=duplicate_id_streams,
+            )
+
+    def test_asset_rejects_non_stream_values(self) -> None:
+        with expect_core_error(self, ErrorCode.INVALID_ASSET):
+            Asset(
+                id="asset-1",
+                name="Invalid",
+                uri="media/invalid.mp4",
+                streams=(object(),),  # type: ignore[arg-type]
+            )
+
+    def test_asset_validates_id_name_and_uri(self) -> None:
+        valid_stream = VideoStream(id="video-0")
+        invalid_cases = (
+            ({"id": "", "name": "Camera", "uri": "media/a.mp4"}, ErrorCode.INVALID_ID),
+            ({"id": "asset-1", "name": 1, "uri": "media/a.mp4"}, ErrorCode.INVALID_ASSET),
+            ({"id": "asset-1", "name": "Camera", "uri": ""}, ErrorCode.INVALID_ASSET),
+        )
+        for fields, error_code in invalid_cases:
+            with self.subTest(fields=fields):
+                with expect_core_error(self, error_code):
+                    Asset(streams=(valid_stream,), **fields)  # type: ignore[arg-type]
+
+
+class AssetQueryContractTests(TestCase):
+    def test_get_stream_returns_stream_by_id(self) -> None:
+        streams = make_streams()
+        asset = Asset(
+            id="asset-1",
+            name="Camera A",
+            uri="media/camera-a.mp4",
+            streams=streams,
+        )
+        self.assertIs(asset.get_stream("video-0"), asset.streams[0])
+        self.assertIs(asset.get_stream("audio-0"), asset.streams[1])
+
+    def test_get_stream_rejects_missing_id(self) -> None:
+        asset = Asset(
+            id="asset-1",
+            name="Camera A",
+            uri="media/camera-a.mp4",
+            streams=make_streams(),
+        )
+        with expect_core_error(self, ErrorCode.ENTITY_NOT_FOUND):
+            asset.get_stream("missing")
+
+
+class AssetMetadataContractTests(TestCase):
+    def test_metadata_is_copied_and_exposed_as_snapshot(self) -> None:
+        source = {"movix.asset": {"tags": ["camera"]}}
+        asset = Asset(
+            id="asset-1",
+            name="Camera A",
+            uri="media/camera-a.mp4",
+            streams=make_streams(),
+            metadata=source,
+        )
+        source["movix.asset"]["tags"].append("changed")  # type: ignore[index,union-attr]
+        self.assertEqual(asset.metadata["movix.asset"], {"tags": ["camera"]})
+
+        view = asset.metadata
+        with self.assertRaises(TypeError):
+            view["movix.asset"] = {}  # type: ignore[index]
+
+    def test_invalid_metadata_is_rejected(self) -> None:
+        with expect_core_error(self, ErrorCode.INVALID_METADATA):
+            Asset(
+                id="asset-1",
+                name="Camera A",
+                uri="media/camera-a.mp4",
+                streams=make_streams(),
+                metadata={"unscoped": {}},
+            )
+

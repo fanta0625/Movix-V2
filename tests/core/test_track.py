@@ -1,0 +1,147 @@
+from unittest import TestCase
+
+from movix.core import (
+    ErrorCode,
+    FrameRate,
+    Project,
+    Track,
+    TrackKind,
+)
+
+from tests.core.support import expect_core_error
+
+
+def make_editor():
+    project = Project.create(name="Track contract")
+    timeline = project.create_timeline(
+        timeline_id="timeline-1",
+        name="Main",
+        edit_rate=FrameRate(25, 1),
+    )
+    return project.edit_timeline(timeline.id)
+
+
+class TrackConstructionContractTests(TestCase):
+    def test_track_preserves_fields_and_exposes_tuple_items(self) -> None:
+        track = Track(
+            id="track-v1",
+            name="V1",
+            kind=TrackKind.VIDEO,
+            items=[],
+        )
+        self.assertEqual(track.id, "track-v1")
+        self.assertEqual(track.name, "V1")
+        self.assertEqual(track.kind, TrackKind.VIDEO)
+        self.assertEqual(track.items, ())
+
+    def test_track_validates_id_name_and_kind(self) -> None:
+        invalid_cases = (
+            ({"id": "", "name": "V1", "kind": TrackKind.VIDEO}, ErrorCode.INVALID_ID),
+            ({"id": "v1", "name": 1, "kind": TrackKind.VIDEO}, ErrorCode.INVALID_TRACK),
+            ({"id": "v1", "name": "V1", "kind": "video"}, ErrorCode.INVALID_TRACK),
+        )
+        for fields, error_code in invalid_cases:
+            with self.subTest(fields=fields):
+                with expect_core_error(self, error_code):
+                    Track(items=(), **fields)  # type: ignore[arg-type]
+
+    def test_track_metadata_is_copied_and_exposed_as_snapshot(self) -> None:
+        source = {"movix.track": {"labels": ["primary"]}}
+        track = Track(
+            id="track-v1",
+            name="V1",
+            kind=TrackKind.VIDEO,
+            items=(),
+            metadata=source,
+        )
+        source["movix.track"]["labels"].append("changed")  # type: ignore[index,union-attr]
+        self.assertEqual(track.metadata["movix.track"], {"labels": ["primary"]})
+        with self.assertRaises(TypeError):
+            track.metadata["movix.track"] = {}  # type: ignore[index]
+
+    def test_track_rejects_invalid_metadata(self) -> None:
+        with expect_core_error(self, ErrorCode.INVALID_METADATA):
+            Track(
+                id="track-v1",
+                name="V1",
+                kind=TrackKind.VIDEO,
+                items=(),
+                metadata={"unscoped": {}},
+            )
+
+
+class TrackEditingContractTests(TestCase):
+    def test_add_track_appends_by_default_and_supports_insert_index(self) -> None:
+        editor = make_editor()
+        v1 = editor.add_track(
+            track_id="track-v1", name="V1", kind=TrackKind.VIDEO
+        )
+        a1 = editor.add_track(
+            track_id="track-a1",
+            name="A1",
+            kind=TrackKind.AUDIO,
+            index=0,
+        )
+        self.assertEqual([track.id for track in editor.timeline.tracks], [a1.id, v1.id])
+
+    def test_add_track_generates_id(self) -> None:
+        editor = make_editor()
+        track = editor.add_track(name="V1", kind=TrackKind.VIDEO)
+        self.assertIsInstance(track.id, str)
+        self.assertTrue(track.id)
+
+    def test_add_track_rejects_duplicate_id_atomically(self) -> None:
+        editor = make_editor()
+        editor.add_track(track_id="track-v1", name="V1", kind=TrackKind.VIDEO)
+        before = editor.timeline.tracks
+        with expect_core_error(self, ErrorCode.DUPLICATE_ID):
+            editor.add_track(
+                track_id="track-v1", name="Duplicate", kind=TrackKind.VIDEO
+            )
+        self.assertEqual(editor.timeline.tracks, before)
+
+    def test_add_track_rejects_invalid_index_atomically(self) -> None:
+        editor = make_editor()
+        for index in (-1, 1):
+            with self.subTest(index=index):
+                with expect_core_error(self, ErrorCode.INVALID_TRACK_ORDER):
+                    editor.add_track(
+                        name="Invalid",
+                        kind=TrackKind.VIDEO,
+                        index=index,
+                    )
+                self.assertEqual(editor.timeline.tracks, ())
+
+    def test_remove_empty_track_returns_removed_track(self) -> None:
+        editor = make_editor()
+        track = editor.add_track(
+            track_id="track-v1", name="V1", kind=TrackKind.VIDEO
+        )
+        removed = editor.remove_track(track.id)
+        self.assertEqual(removed, track)
+        self.assertEqual(editor.timeline.tracks, ())
+
+    def test_reorder_track_changes_order_without_changing_track(self) -> None:
+        editor = make_editor()
+        v1 = editor.add_track(
+            track_id="track-v1", name="V1", kind=TrackKind.VIDEO
+        )
+        a1 = editor.add_track(
+            track_id="track-a1", name="A1", kind=TrackKind.AUDIO
+        )
+        returned = editor.reorder_track(a1.id, 0)
+        self.assertEqual(returned, a1)
+        self.assertEqual([track.id for track in editor.timeline.tracks], [a1.id, v1.id])
+
+    def test_reorder_rejects_invalid_index_atomically(self) -> None:
+        editor = make_editor()
+        track = editor.add_track(
+            track_id="track-v1", name="V1", kind=TrackKind.VIDEO
+        )
+        before = editor.timeline.tracks
+        for index in (-1, 1, 99):
+            with self.subTest(index=index):
+                with expect_core_error(self, ErrorCode.INVALID_TRACK_ORDER):
+                    editor.reorder_track(track.id, index)
+                self.assertEqual(editor.timeline.tracks, before)
+

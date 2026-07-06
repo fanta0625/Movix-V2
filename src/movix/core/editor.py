@@ -1,0 +1,651 @@
+from __future__ import annotations
+
+from collections.abc import Iterable
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+from uuid import uuid4
+
+from ._types import EntityId, Metadata
+from ._validation import validate_entity_id
+from .enums import ConformPolicy, TrackKind
+from .errors import CoreError, ErrorCode
+from .models import (
+    AudioStream,
+    MediaClip,
+    TextClip,
+    Timeline,
+    TimelineItem,
+    Track,
+    VideoStream,
+)
+from .time import Time, TimeRange
+
+if TYPE_CHECKING:
+    from .models import Project
+
+
+@dataclass(frozen=True, slots=True)
+class SplitResult:
+    left: TimelineItem
+    right: TimelineItem
+
+
+class TimelineEditor:
+    def __init__(self, project: Project, timeline_id: EntityId) -> None:
+        from .models import Project
+
+        if not isinstance(project, Project):
+            raise CoreError(
+                ErrorCode.INVALID_PROJECT,
+                "TimelineEditor requires a Project",
+            )
+        resolved_id = validate_entity_id(timeline_id)
+        project.get_timeline(resolved_id)
+        self._project = project
+        self._timeline_id = resolved_id
+
+    @property
+    def timeline(self) -> Timeline:
+        return self._project.get_timeline(self._timeline_id)
+
+    def add_track(
+        self,
+        *,
+        name: str,
+        kind: TrackKind,
+        index: int | None = None,
+        track_id: EntityId | None = None,
+        metadata: Metadata | None = None,
+    ) -> Track:
+        timeline = self.timeline
+        if index is None:
+            target_index = len(timeline.tracks)
+        elif (
+            isinstance(index, bool)
+            or not isinstance(index, int)
+            or index < 0
+            or index > len(timeline.tracks)
+        ):
+            raise CoreError(
+                ErrorCode.INVALID_TRACK_ORDER,
+                "Track insertion index is outside the valid range",
+                entity_id=timeline.id,
+                details={"index": repr(index), "track_count": len(timeline.tracks)},
+            )
+        else:
+            target_index = index
+
+        resolved_id = str(uuid4()) if track_id is None else validate_entity_id(track_id)
+        if any(track.id == resolved_id for track in timeline.tracks):
+            raise CoreError(
+                ErrorCode.DUPLICATE_ID,
+                "Track ID already exists in Timeline",
+                entity_id=resolved_id,
+                path=f"timelines.{timeline.id}.tracks.{resolved_id}",
+            )
+        track = Track(
+            id=resolved_id,
+            name=name,
+            kind=kind,
+            items=(),
+            metadata=metadata,
+        )
+        tracks = list(timeline.tracks)
+        tracks.insert(target_index, track)
+        self._commit_tracks(tracks)
+        return track
+
+    def remove_track(self, track_id: EntityId) -> Track:
+        timeline = self.timeline
+        track = timeline.get_track(track_id)
+        if track.items:
+            raise CoreError(
+                ErrorCode.ENTITY_IN_USE,
+                "Non-empty Track cannot be removed",
+                entity_id=track.id,
+                path=f"timelines.{timeline.id}.tracks.{track.id}",
+                details={"item_count": len(track.items)},
+            )
+        self._commit_tracks(
+            value for value in timeline.tracks if value.id != track.id
+        )
+        return track
+
+    def reorder_track(self, track_id: EntityId, new_index: int) -> Track:
+        timeline = self.timeline
+        track = timeline.get_track(track_id)
+        if (
+            isinstance(new_index, bool)
+            or not isinstance(new_index, int)
+            or new_index < 0
+            or new_index >= len(timeline.tracks)
+        ):
+            raise CoreError(
+                ErrorCode.INVALID_TRACK_ORDER,
+                "Track index is outside the valid range",
+                entity_id=track.id,
+                details={
+                    "new_index": repr(new_index),
+                    "track_count": len(timeline.tracks),
+                },
+            )
+        tracks = list(timeline.tracks)
+        old_index = next(
+            index for index, value in enumerate(tracks) if value.id == track.id
+        )
+        tracks.pop(old_index)
+        tracks.insert(new_index, track)
+        self._commit_tracks(tracks)
+        return track
+
+    def insert_media_clip(
+        self,
+        *,
+        track_id: EntityId,
+        asset_id: EntityId,
+        stream_id: EntityId,
+        at: Time,
+        source_range: TimeRange,
+        name: str = "",
+        conform: ConformPolicy = ConformPolicy.NONE,
+        clip_id: EntityId | None = None,
+        metadata: Metadata | None = None,
+    ) -> MediaClip:
+        timeline = self.timeline
+        track = timeline.get_track(track_id)
+        asset = self._project.get_asset(asset_id)
+        stream = asset.get_stream(stream_id)
+        if not isinstance(at, Time):
+            raise CoreError(
+                ErrorCode.INVALID_TIME,
+                "MediaClip at must be a Time",
+                details={"at": repr(at)},
+            )
+        if not isinstance(source_range, TimeRange):
+            raise CoreError(
+                ErrorCode.INVALID_TIME_RANGE,
+                "MediaClip source_range must be a TimeRange",
+                details={"source_range": repr(source_range)},
+            )
+
+        resolved_id = str(uuid4()) if clip_id is None else validate_entity_id(clip_id)
+        self._ensure_item_id_available(resolved_id)
+        clip = MediaClip(
+            id=resolved_id,
+            name=name,
+            asset_id=asset.id,
+            stream_id=stream.id,
+            source_range=source_range,
+            timeline_range=TimeRange(start=at, duration=source_range.duration),
+            conform=conform,
+            metadata=metadata,
+        )
+        self._validate_media_clip(track, stream, clip)
+        self._commit_item(track, clip)
+        return clip
+
+    def insert_text_clip(
+        self,
+        *,
+        track_id: EntityId,
+        text: str,
+        timeline_range: TimeRange,
+        name: str = "",
+        clip_id: EntityId | None = None,
+        metadata: Metadata | None = None,
+    ) -> TextClip:
+        timeline = self.timeline
+        track = timeline.get_track(track_id)
+        if track.kind != TrackKind.SUBTITLE:
+            raise CoreError(
+                ErrorCode.TRACK_TYPE_MISMATCH,
+                "TextClip requires a subtitle Track",
+                entity_id=track.id,
+                path=f"timelines.{timeline.id}.tracks.{track.id}",
+            )
+        resolved_id = str(uuid4()) if clip_id is None else validate_entity_id(clip_id)
+        self._ensure_item_id_available(resolved_id)
+        clip = TextClip(
+            id=resolved_id,
+            name=name,
+            text=text,
+            timeline_range=timeline_range,
+            metadata=metadata,
+        )
+        self._commit_item(track, clip)
+        return clip
+
+    def delete_clip(self, clip_id: EntityId) -> TimelineItem:
+        _, track, item = self._locate_item(clip_id)
+        updated_track = self._copy_track(
+            track,
+            items=(value for value in track.items if value.id != item.id),
+        )
+        self._commit_track_updates({track.id: updated_track})
+        return item
+
+    def move(
+        self,
+        clip_id: EntityId,
+        *,
+        new_start: Time,
+        target_track_id: EntityId | None = None,
+    ) -> TimelineItem:
+        if not isinstance(new_start, Time):
+            raise CoreError(
+                ErrorCode.INVALID_TIME,
+                "Clip new_start must be a Time",
+                details={"new_start": repr(new_start)},
+            )
+        timeline, source_track, item = self._locate_item(clip_id)
+        target_track = (
+            source_track
+            if target_track_id is None
+            else timeline.get_track(target_track_id)
+        )
+        moved = self._copy_item(
+            item,
+            timeline_range=TimeRange(
+                start=new_start,
+                duration=item.timeline_range.duration,
+            ),
+        )
+        if isinstance(moved, MediaClip):
+            self._validate_existing_media_clip(target_track, moved)
+
+        if source_track.id == target_track.id:
+            updated = self._copy_track(
+                source_track,
+                items=(
+                    moved if value.id == item.id else value
+                    for value in source_track.items
+                ),
+            )
+            self._commit_track_updates({source_track.id: updated})
+        else:
+            updated_source = self._copy_track(
+                source_track,
+                items=(
+                    value for value in source_track.items if value.id != item.id
+                ),
+            )
+            updated_target = self._copy_track(
+                target_track,
+                items=(*target_track.items, moved),
+            )
+            self._commit_track_updates(
+                {
+                    source_track.id: updated_source,
+                    target_track.id: updated_target,
+                }
+            )
+        return moved
+
+    def trim_start(self, clip_id: EntityId, new_start: Time) -> TimelineItem:
+        if not isinstance(new_start, Time):
+            raise CoreError(
+                ErrorCode.INVALID_TIME,
+                "Clip new_start must be a Time",
+                details={"new_start": repr(new_start)},
+            )
+        _, track, item = self._locate_item(clip_id)
+        if new_start <= item.timeline_range.start:
+            raise CoreError(
+                ErrorCode.UNSUPPORTED_OPERATION,
+                "trim_start cannot extend a Clip in v0.1",
+                entity_id=item.id,
+            )
+        if new_start >= item.timeline_range.end:
+            raise CoreError(
+                ErrorCode.INVALID_TIME_RANGE,
+                "trim_start must remain before the Clip end",
+                entity_id=item.id,
+            )
+
+        delta = new_start - item.timeline_range.start
+        duration = item.timeline_range.duration - delta
+        if isinstance(item, MediaClip):
+            trimmed = self._copy_item(
+                item,
+                source_range=TimeRange(
+                    start=item.source_range.start + delta,
+                    duration=duration,
+                ),
+                timeline_range=TimeRange(start=new_start, duration=duration),
+            )
+            self._validate_existing_media_clip(track, trimmed)
+        else:
+            trimmed = self._copy_item(
+                item,
+                timeline_range=TimeRange(start=new_start, duration=duration),
+            )
+        self._replace_item(track, item.id, (trimmed,))
+        return trimmed
+
+    def trim_end(self, clip_id: EntityId, new_end: Time) -> TimelineItem:
+        if not isinstance(new_end, Time):
+            raise CoreError(
+                ErrorCode.INVALID_TIME,
+                "Clip new_end must be a Time",
+                details={"new_end": repr(new_end)},
+            )
+        _, track, item = self._locate_item(clip_id)
+        if new_end >= item.timeline_range.end:
+            raise CoreError(
+                ErrorCode.UNSUPPORTED_OPERATION,
+                "trim_end cannot extend a Clip in v0.1",
+                entity_id=item.id,
+            )
+        if new_end <= item.timeline_range.start:
+            raise CoreError(
+                ErrorCode.INVALID_TIME_RANGE,
+                "trim_end must remain after the Clip start",
+                entity_id=item.id,
+            )
+
+        duration = new_end - item.timeline_range.start
+        if isinstance(item, MediaClip):
+            trimmed = self._copy_item(
+                item,
+                source_range=TimeRange(
+                    start=item.source_range.start,
+                    duration=duration,
+                ),
+                timeline_range=TimeRange(
+                    start=item.timeline_range.start,
+                    duration=duration,
+                ),
+            )
+            self._validate_existing_media_clip(track, trimmed)
+        else:
+            trimmed = self._copy_item(
+                item,
+                timeline_range=TimeRange(
+                    start=item.timeline_range.start,
+                    duration=duration,
+                ),
+            )
+        self._replace_item(track, item.id, (trimmed,))
+        return trimmed
+
+    def split(self, clip_id: EntityId, at: Time) -> SplitResult:
+        if not isinstance(at, Time):
+            raise CoreError(
+                ErrorCode.INVALID_TIME,
+                "Clip split position must be a Time",
+                details={"at": repr(at)},
+            )
+        _, track, item = self._locate_item(clip_id)
+        if not item.timeline_range.contains_strict(at):
+            raise CoreError(
+                ErrorCode.INVALID_TIME_RANGE,
+                "Split position must be strictly inside the Clip",
+                entity_id=item.id,
+                details={"at": repr(at)},
+            )
+
+        offset = at - item.timeline_range.start
+        right_duration = item.timeline_range.duration - offset
+        right_id = self._new_item_id()
+        if isinstance(item, MediaClip):
+            left = self._copy_item(
+                item,
+                source_range=TimeRange(
+                    start=item.source_range.start,
+                    duration=offset,
+                ),
+                timeline_range=TimeRange(
+                    start=item.timeline_range.start,
+                    duration=offset,
+                ),
+            )
+            right = self._copy_item(
+                item,
+                id=right_id,
+                source_range=TimeRange(
+                    start=item.source_range.start + offset,
+                    duration=right_duration,
+                ),
+                timeline_range=TimeRange(start=at, duration=right_duration),
+            )
+            self._validate_existing_media_clip(track, left)
+            self._validate_existing_media_clip(track, right)
+        else:
+            left = self._copy_item(
+                item,
+                timeline_range=TimeRange(
+                    start=item.timeline_range.start,
+                    duration=offset,
+                ),
+            )
+            right = self._copy_item(
+                item,
+                id=right_id,
+                timeline_range=TimeRange(start=at, duration=right_duration),
+            )
+
+        self._replace_item(track, item.id, (left, right))
+        return SplitResult(left=left, right=right)
+
+    def _commit_tracks(self, tracks: Iterable[Track]) -> Timeline:
+        current = self.timeline
+        updated = Timeline(
+            id=current.id,
+            name=current.name,
+            edit_rate=current.edit_rate,
+            tracks=tuple(tracks),
+            metadata=current.metadata,
+        )
+        self._project._replace_timeline(updated)
+        return updated
+
+    def _commit_item(self, track: Track, item: TimelineItem) -> Timeline:
+        timeline = self.timeline
+        updated_track = Track(
+            id=track.id,
+            name=track.name,
+            kind=track.kind,
+            items=(*track.items, item),
+            metadata=track.metadata,
+        )
+        tracks = tuple(
+            updated_track if value.id == track.id else value
+            for value in timeline.tracks
+        )
+        return self._commit_tracks(tracks)
+
+    def _ensure_item_id_available(self, item_id: EntityId) -> None:
+        timeline = self.timeline
+        if any(
+            item.id == item_id
+            for track in timeline.tracks
+            for item in track.items
+        ):
+            raise CoreError(
+                ErrorCode.DUPLICATE_ID,
+                "TimelineItem ID already exists in Timeline",
+                entity_id=item_id,
+                path=f"timelines.{timeline.id}.items.{item_id}",
+            )
+
+    def _validate_media_clip(
+        self,
+        track: Track,
+        stream: VideoStream | AudioStream,
+        clip: MediaClip,
+    ) -> None:
+        timeline = self.timeline
+        if isinstance(stream, VideoStream):
+            if track.kind != TrackKind.VIDEO:
+                raise CoreError(
+                    ErrorCode.TRACK_TYPE_MISMATCH,
+                    "Video stream requires a video Track",
+                    entity_id=clip.id,
+                    path=f"timelines.{timeline.id}.tracks.{track.id}",
+                )
+            if not timeline.edit_rate.is_aligned(
+                clip.timeline_range.start
+            ) or not timeline.edit_rate.is_aligned(clip.timeline_range.end):
+                raise CoreError(
+                    ErrorCode.FRAME_MISALIGNED,
+                    "Video Clip timeline boundaries must align to edit_rate",
+                    entity_id=clip.id,
+                    path="timeline_range",
+                )
+            if stream.frame_rate is None:
+                if clip.conform != ConformPolicy.NONE:
+                    raise CoreError(
+                        ErrorCode.UNSUPPORTED_CONFORM,
+                        "nearest_frame requires a known source frame_rate",
+                        entity_id=clip.id,
+                    )
+            elif clip.conform == ConformPolicy.NONE:
+                if not stream.frame_rate.is_compatible_with(timeline.edit_rate):
+                    raise CoreError(
+                        ErrorCode.CONFORM_REQUIRED,
+                        "Incompatible source and Timeline frame rates require conform",
+                        entity_id=clip.id,
+                        details={
+                            "source_rate": repr(stream.frame_rate),
+                            "edit_rate": repr(timeline.edit_rate),
+                        },
+                    )
+                if not stream.frame_rate.is_aligned(
+                    clip.source_range.start
+                ) or not stream.frame_rate.is_aligned(clip.source_range.end):
+                    raise CoreError(
+                        ErrorCode.FRAME_MISALIGNED,
+                        "Video Clip source boundaries must align to source frames",
+                        entity_id=clip.id,
+                        path="source_range",
+                    )
+        else:
+            if track.kind != TrackKind.AUDIO:
+                raise CoreError(
+                    ErrorCode.TRACK_TYPE_MISMATCH,
+                    "Audio stream requires an audio Track",
+                    entity_id=clip.id,
+                    path=f"timelines.{timeline.id}.tracks.{track.id}",
+                )
+            if clip.conform != ConformPolicy.NONE:
+                raise CoreError(
+                    ErrorCode.UNSUPPORTED_CONFORM,
+                    "Audio MediaClip does not support conform",
+                    entity_id=clip.id,
+                )
+            if stream.sample_rate is not None:
+                start = clip.source_range.start.to_fraction() * stream.sample_rate
+                end = clip.source_range.end.to_fraction() * stream.sample_rate
+                if start.denominator != 1 or end.denominator != 1:
+                    raise CoreError(
+                        ErrorCode.FRAME_MISALIGNED,
+                        "Audio Clip source boundaries must align to sample points",
+                        entity_id=clip.id,
+                        path="source_range",
+                    )
+
+        if stream.duration is not None and clip.source_range.end > stream.duration:
+            raise CoreError(
+                ErrorCode.SOURCE_OUT_OF_BOUNDS,
+                "MediaClip source_range exceeds the source stream duration",
+                entity_id=clip.id,
+                path="source_range",
+                details={"stream_duration": repr(stream.duration)},
+            )
+
+    def _locate_item(
+        self, item_id: EntityId
+    ) -> tuple[Timeline, Track, TimelineItem]:
+        resolved_id = validate_entity_id(item_id)
+        timeline = self.timeline
+        for track in timeline.tracks:
+            for item in track.items:
+                if item.id == resolved_id:
+                    return timeline, track, item
+        raise CoreError(
+            ErrorCode.ENTITY_NOT_FOUND,
+            "Timeline item was not found",
+            entity_id=resolved_id,
+            path=f"timelines.{timeline.id}.items.{resolved_id}",
+            details={"entity_type": "timeline_item"},
+        )
+
+    def _copy_item(
+        self,
+        item: TimelineItem,
+        *,
+        id: EntityId | None = None,
+        source_range: TimeRange | None = None,
+        timeline_range: TimeRange | None = None,
+    ) -> TimelineItem:
+        resolved_id = item.id if id is None else id
+        resolved_timeline_range = (
+            item.timeline_range if timeline_range is None else timeline_range
+        )
+        if isinstance(item, MediaClip):
+            return MediaClip(
+                id=resolved_id,
+                name=item.name,
+                asset_id=item.asset_id,
+                stream_id=item.stream_id,
+                source_range=(
+                    item.source_range if source_range is None else source_range
+                ),
+                timeline_range=resolved_timeline_range,
+                conform=item.conform,
+                metadata=item.metadata,
+            )
+        return TextClip(
+            id=resolved_id,
+            name=item.name,
+            text=item.text,
+            timeline_range=resolved_timeline_range,
+            metadata=item.metadata,
+        )
+
+    def _copy_track(
+        self, track: Track, *, items: Iterable[TimelineItem]
+    ) -> Track:
+        return Track(
+            id=track.id,
+            name=track.name,
+            kind=track.kind,
+            items=tuple(items),
+            metadata=track.metadata,
+        )
+
+    def _commit_track_updates(self, updates: dict[EntityId, Track]) -> Timeline:
+        return self._commit_tracks(
+            updates.get(track.id, track) for track in self.timeline.tracks
+        )
+
+    def _replace_item(
+        self,
+        track: Track,
+        item_id: EntityId,
+        replacements: tuple[TimelineItem, ...],
+    ) -> Timeline:
+        items: list[TimelineItem] = []
+        for item in track.items:
+            if item.id == item_id:
+                items.extend(replacements)
+            else:
+                items.append(item)
+        updated_track = self._copy_track(track, items=items)
+        return self._commit_track_updates({track.id: updated_track})
+
+    def _validate_existing_media_clip(
+        self, track: Track, clip: MediaClip
+    ) -> None:
+        asset = self._project.get_asset(clip.asset_id)
+        stream = asset.get_stream(clip.stream_id)
+        self._validate_media_clip(track, stream, clip)
+
+    def _new_item_id(self) -> EntityId:
+        existing_ids = {
+            item.id for track in self.timeline.tracks for item in track.items
+        }
+        while True:
+            candidate = str(uuid4())
+            if candidate not in existing_ids:
+                return candidate

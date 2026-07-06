@@ -1,0 +1,222 @@
+from unittest import TestCase
+
+from movix.core import ErrorCode, Time, TimeRange, TrackKind
+
+from tests.core.support import expect_core_error, item_state, make_scenario
+
+
+class TimelineEditingContractTests(TestCase):
+    def _insert_video(self):
+        scenario = make_scenario()
+        clip = scenario.editor.insert_media_clip(
+            clip_id="clip-1",
+            track_id=scenario.video_track.id,
+            asset_id=scenario.asset.id,
+            stream_id="video-0",
+            at=Time.seconds(0),
+            source_range=TimeRange(Time.seconds(5), Time.seconds(4)),
+        )
+        return scenario, clip
+
+    def test_move_changes_timeline_start_but_not_source_range(self) -> None:
+        scenario, clip = self._insert_video()
+        moved = scenario.editor.move(clip.id, new_start=Time.seconds(3))
+        self.assertEqual(moved.source_range, TimeRange(Time.seconds(5), Time.seconds(4)))
+        self.assertEqual(
+            moved.timeline_range, TimeRange(Time.seconds(3), Time.seconds(4))
+        )
+
+    def test_move_between_compatible_tracks_preserves_id(self) -> None:
+        scenario, clip = self._insert_video()
+        v2 = scenario.editor.add_track(name="V2", kind=TrackKind.VIDEO)
+        moved = scenario.editor.move(
+            clip.id, new_start=Time.seconds(1), target_track_id=v2.id
+        )
+        self.assertEqual(moved.id, clip.id)
+        self.assertEqual(scenario.editor.timeline.get_track(v2.id).items[0].id, clip.id)
+        self.assertEqual(
+            scenario.editor.timeline.get_track(scenario.video_track.id).items, ()
+        )
+
+    def test_trim_start_uses_trim_in_place_semantics(self) -> None:
+        scenario, clip = self._insert_video()
+        trimmed = scenario.editor.trim_start(clip.id, Time.seconds(1))
+        self.assertEqual(
+            trimmed.source_range, TimeRange(Time.seconds(6), Time.seconds(3))
+        )
+        self.assertEqual(
+            trimmed.timeline_range, TimeRange(Time.seconds(1), Time.seconds(3))
+        )
+
+    def test_trim_end_keeps_both_starts(self) -> None:
+        scenario, clip = self._insert_video()
+        trimmed = scenario.editor.trim_end(clip.id, Time.seconds(3))
+        self.assertEqual(
+            trimmed.source_range, TimeRange(Time.seconds(5), Time.seconds(3))
+        )
+        self.assertEqual(
+            trimmed.timeline_range, TimeRange(Time.seconds(0), Time.seconds(3))
+        )
+
+    def test_trim_cannot_extend_and_failure_is_atomic(self) -> None:
+        scenario, clip = self._insert_video()
+        before = item_state(scenario.editor, scenario.video_track.id)
+        with expect_core_error(self, ErrorCode.UNSUPPORTED_OPERATION):
+            scenario.editor.trim_start(clip.id, Time.seconds(-1))
+        self.assertEqual(item_state(scenario.editor, scenario.video_track.id), before)
+
+    def test_split_media_clip_partitions_ranges_and_ids(self) -> None:
+        scenario, clip = self._insert_video()
+        result = scenario.editor.split(clip.id, Time.seconds(2))
+        self.assertEqual(result.left.id, clip.id)
+        self.assertNotEqual(result.right.id, clip.id)
+        self.assertEqual(
+            result.left.source_range, TimeRange(Time.seconds(5), Time.seconds(2))
+        )
+        self.assertEqual(
+            result.left.timeline_range, TimeRange(Time.seconds(0), Time.seconds(2))
+        )
+        self.assertEqual(
+            result.right.source_range, TimeRange(Time.seconds(7), Time.seconds(2))
+        )
+        self.assertEqual(
+            result.right.timeline_range, TimeRange(Time.seconds(2), Time.seconds(2))
+        )
+
+    def test_split_rejects_clip_boundaries(self) -> None:
+        for at in (0, 4):
+            with self.subTest(at=at):
+                scenario, clip = self._insert_video()
+                with expect_core_error(self, ErrorCode.INVALID_TIME_RANGE):
+                    scenario.editor.split(clip.id, Time.seconds(at))
+
+    def test_split_text_clip_copies_text(self) -> None:
+        scenario = make_scenario()
+        clip = scenario.editor.insert_text_clip(
+            clip_id="text-1",
+            track_id=scenario.subtitle_track.id,
+            text="Do not split the text",
+            timeline_range=TimeRange(Time.seconds(0), Time.seconds(4)),
+        )
+        result = scenario.editor.split(clip.id, Time.seconds(2))
+        self.assertEqual(result.left.text, clip.text)
+        self.assertEqual(result.right.text, clip.text)
+        self.assertEqual(
+            result.left.timeline_range, TimeRange(Time.seconds(0), Time.seconds(2))
+        )
+        self.assertEqual(
+            result.right.timeline_range, TimeRange(Time.seconds(2), Time.seconds(2))
+        )
+
+    def test_delete_clip_returns_removed_item(self) -> None:
+        scenario, clip = self._insert_video()
+        removed = scenario.editor.delete_clip(clip.id)
+        self.assertEqual(removed.id, clip.id)
+        self.assertEqual(
+            scenario.editor.timeline.get_track(scenario.video_track.id).items, ()
+        )
+
+    def test_non_empty_track_cannot_be_removed(self) -> None:
+        scenario, _ = self._insert_video()
+        with expect_core_error(self, ErrorCode.ENTITY_IN_USE):
+            scenario.editor.remove_track(scenario.video_track.id)
+
+    def test_reorder_track_changes_only_track_order(self) -> None:
+        scenario = make_scenario()
+        scenario.editor.reorder_track(scenario.subtitle_track.id, 0)
+        self.assertEqual(
+            [track.id for track in scenario.editor.timeline.tracks],
+            [
+                scenario.subtitle_track.id,
+                scenario.video_track.id,
+                scenario.audio_track.id,
+            ],
+        )
+
+    def test_invalid_track_order_is_rejected_atomically(self) -> None:
+        scenario = make_scenario()
+        before = tuple(track.id for track in scenario.editor.timeline.tracks)
+        with expect_core_error(self, ErrorCode.INVALID_TRACK_ORDER):
+            scenario.editor.reorder_track(scenario.video_track.id, 99)
+        after = tuple(track.id for track in scenario.editor.timeline.tracks)
+        self.assertEqual(after, before)
+
+    def test_move_rejects_wrong_track_type_and_overlap_atomically(self) -> None:
+        scenario, clip = self._insert_video()
+        before = item_state(scenario.editor, scenario.video_track.id)
+        with expect_core_error(self, ErrorCode.TRACK_TYPE_MISMATCH):
+            scenario.editor.move(
+                clip.id,
+                new_start=Time.seconds(0),
+                target_track_id=scenario.audio_track.id,
+            )
+        self.assertEqual(item_state(scenario.editor, scenario.video_track.id), before)
+
+        v2 = scenario.editor.add_track(name="V2", kind=TrackKind.VIDEO)
+        scenario.editor.insert_media_clip(
+            clip_id="clip-v2",
+            track_id=v2.id,
+            asset_id=scenario.asset.id,
+            stream_id="video-0",
+            at=Time.seconds(2),
+            source_range=TimeRange(Time.seconds(10), Time.seconds(2)),
+        )
+        with expect_core_error(self, ErrorCode.CLIP_OVERLAP):
+            scenario.editor.move(
+                clip.id,
+                new_start=Time.seconds(1),
+                target_track_id=v2.id,
+            )
+        self.assertEqual(item_state(scenario.editor, scenario.video_track.id), before)
+
+    def test_text_clip_can_move_and_trim_without_source_range(self) -> None:
+        scenario = make_scenario()
+        clip = scenario.editor.insert_text_clip(
+            clip_id="text-1",
+            track_id=scenario.subtitle_track.id,
+            text="Title",
+            timeline_range=TimeRange(Time.seconds(0), Time.seconds(4)),
+        )
+        moved = scenario.editor.move(clip.id, new_start=Time.seconds(2))
+        self.assertEqual(
+            moved.timeline_range, TimeRange(Time.seconds(2), Time.seconds(4))
+        )
+        trimmed_start = scenario.editor.trim_start(clip.id, Time.seconds(3))
+        self.assertEqual(
+            trimmed_start.timeline_range,
+            TimeRange(Time.seconds(3), Time.seconds(3)),
+        )
+        trimmed_end = scenario.editor.trim_end(clip.id, Time.seconds(5))
+        self.assertEqual(
+            trimmed_end.timeline_range,
+            TimeRange(Time.seconds(3), Time.seconds(2)),
+        )
+
+    def test_trim_rejects_extension_and_zero_length_atomically(self) -> None:
+        scenario, clip = self._insert_video()
+        before = item_state(scenario.editor, scenario.video_track.id)
+        invalid_operations = (
+            (ErrorCode.UNSUPPORTED_OPERATION, lambda: scenario.editor.trim_start(clip.id, Time.seconds(-1))),
+            (ErrorCode.UNSUPPORTED_OPERATION, lambda: scenario.editor.trim_end(clip.id, Time.seconds(5))),
+            (ErrorCode.INVALID_TIME_RANGE, lambda: scenario.editor.trim_start(clip.id, Time.seconds(4))),
+            (ErrorCode.INVALID_TIME_RANGE, lambda: scenario.editor.trim_end(clip.id, Time.seconds(0))),
+        )
+        for error_code, operation in invalid_operations:
+            with self.subTest(error_code=error_code):
+                with expect_core_error(self, error_code):
+                    operation()
+                self.assertEqual(
+                    item_state(scenario.editor, scenario.video_track.id), before
+                )
+
+    def test_split_rejects_times_outside_clip(self) -> None:
+        for at in (-1, 5):
+            with self.subTest(at=at):
+                scenario, clip = self._insert_video()
+                with expect_core_error(self, ErrorCode.INVALID_TIME_RANGE):
+                    scenario.editor.split(clip.id, Time.seconds(at))
+
+    def test_delete_missing_clip_is_rejected(self) -> None:
+        scenario = make_scenario()
+        with expect_core_error(self, ErrorCode.ENTITY_NOT_FOUND):
+            scenario.editor.delete_clip("missing")
