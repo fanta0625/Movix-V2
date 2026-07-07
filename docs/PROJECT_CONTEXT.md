@@ -1,0 +1,189 @@
+# Movix v2 项目上下文
+
+本文是 Movix v2 的短上下文入口。开始新任务时优先读本文，再按需读取详细文档。
+
+## 1. 项目定位
+
+Movix v2 是：
+
+```text
+AI 可编程的视频编辑引擎 + 可视化时间轴编辑器
+```
+
+核心目标：
+
+```text
+让 AI 根据素材和用户意图生成可继续编辑的 Timeline 工程，
+而不是直接生成最终视频。
+```
+
+核心链路：
+
+```text
+素材 + 用户意图
+        ↓
+Simple Plan JSON
+        ↓
+Timeline Compiler
+        ↓
+Timeline Core Project
+        ↓
+Project JSON 保存 / 加载
+        ↓
+后续 UI 查看和编辑
+```
+
+## 2. 当前状态
+
+当前阶段：
+
+```text
+v0.1-alpha 已完成，v0.2 设计开始
+```
+
+已经完成：
+
+- `movix.core`
+- 精确时间模型：`Time`、`FrameRate`、`TimeRange`
+- Core 实体：`Project`、`Asset`、`AssetStream`、`Timeline`、`Track`、`MediaClip`、`TextClip`
+- 基础编辑操作：插入、移动、裁剪、分割、删除
+- Project JSON v0.1 保存和加载
+- Simple Plan JSON v0.1 文档
+- `compile_simple_plan(plan)` 编译器
+- `examples/simple_plan_to_project.py`
+- 契约测试
+
+当前核心闭环已经成立：
+
+```text
+Simple Plan JSON -> Compiler -> Core Project -> Project JSON
+```
+
+## 3. 当前模块边界
+
+当前已有模块：
+
+```text
+movix.core
+movix.compiler
+```
+
+计划新增模块：
+
+```text
+movix.ui.viewmodel
+movix.ui.qt
+```
+
+依赖规则：
+
+```text
+core 不依赖 compiler、ui、app
+compiler 可以依赖 core
+ui.viewmodel 可以依赖 core，但不能依赖 PySide6
+ui.qt 可以依赖 core、ui.viewmodel、PySide6
+app 后续负责组装 core、compiler、ui
+```
+
+重要原则：
+
+```text
+Core 是工程真相。
+ViewModel 是显示数据。
+QGraphicsItem 只是渲染结果。
+```
+
+## 4. 当前下一步
+
+v0.2 的推荐下一步：
+
+```text
+实现 TimelineViewModel
+```
+
+优先做纯 Python ViewModel，不先写 PySide6。
+
+建议结构：
+
+```text
+src/movix/ui/
+├── __init__.py
+├── viewmodel/
+│   ├── __init__.py
+│   └── timeline.py
+└── qt/
+    └── 后续再加
+```
+
+第一版 ViewModel 只负责：
+
+- Track 顺序。
+- Clip 位置。
+- Clip 宽度。
+- Track 行高。
+- MediaClip / TextClip 类型区分。
+- 时间刻度。
+
+不负责：
+
+- PySide6。
+- QGraphicsItem。
+- 拖拽编辑。
+- 播放器。
+- 视频预览。
+- AI 调用。
+
+## 5. 开发时该读哪些文档
+
+修改 Core：
+
+```text
+docs/TIMELINE_CORE_V0_1.md
+docs/TIMELINE_CORE_PYTHON_API_V0_1.md
+```
+
+修改 Project JSON：
+
+```text
+docs/PROJECT_JSON_V0_1.md
+```
+
+修改 Simple Plan 或 Compiler：
+
+```text
+docs/SIMPLE_PLAN_JSON_V0_1.md
+```
+
+设计 UI / ViewModel：
+
+```text
+docs/MOVIX_V2_ARCHITECTURE_V0_2.md
+```
+
+讨论产品方向：
+
+```text
+docs/MOVIX_V2_PRODUCT.md
+```
+
+## 6. 测试命令
+
+当前测试命令：
+
+```powershell
+python -m unittest discover
+```
+
+最近已知测试规模：
+
+```text
+115 tests OK
+```
+
+## 7. 文档维护规则
+
+- 本文必须保持短。
+- 阶段变化时先更新本文。
+- 不把详细规格塞进本文。
+- 新增长文档后，在 `docs/README.md` 登记。
+- 旧决策被替代时，明确标记，不让读者猜。

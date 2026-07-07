@@ -1,0 +1,136 @@
+# Movix v2 文档入口
+
+本文是 Movix v2 的文档地图。它的目标不是重复所有设计细节，而是告诉开发者和 AI 协作者：该读哪份文档、哪些文档是当前事实、哪些文档只是阶段草案。
+
+## 1. 先读什么
+
+默认只读：
+
+```text
+docs/PROJECT_CONTEXT.md
+```
+
+只有当任务涉及某个模块时，再读取对应详细文档。
+
+不要每次开发都通读全部 docs。长文档用于固定契约和设计边界，短上下文用于快速恢复当前项目状态。
+
+## 2. 当前核心链路
+
+Movix v2 当前已经形成 v0.1-alpha 链路：
+
+```text
+Simple Plan JSON
+        ↓
+Timeline Compiler
+        ↓
+Timeline Core Project
+        ↓
+Project JSON 保存 / 加载
+```
+
+v0.2 的下一阶段目标是只读 Timeline Viewer：
+
+```text
+Project JSON / Core Project
+        ↓
+TimelineViewModel
+        ↓
+UI Renderer
+```
+
+## 3. 文档列表
+
+| 文档 | 状态 | 什么时候读 |
+| --- | --- | --- |
+| `PROJECT_CONTEXT.md` | 当前上下文入口 | 每次开始新任务前优先读 |
+| `MOVIX_V2_PRODUCT.md` | 产品定位 | 讨论产品边界、阶段目标时读 |
+| `TIMELINE_CORE_V0_1.md` | Core 领域规格 | 修改 Core 语义、编辑规则、数据不变量时读 |
+| `TIMELINE_CORE_PYTHON_API_V0_1.md` | Core Python API 契约 | 修改 Core API、测试或公开导入时读 |
+| `PROJECT_JSON_V0_1.md` | 工程保存格式 | 修改 Project JSON、保存/加载逻辑时读 |
+| `SIMPLE_PLAN_JSON_V0_1.md` | Compiler 输入格式 | 修改 Simple Plan 或 Compiler 时读 |
+| `MOVIX_V2_ARCHITECTURE_V0_2.md` | v0.2 模块架构 | 设计 UI、ViewModel、模块依赖时读 |
+
+## 4. 文档分层
+
+Movix v2 文档分为三层。
+
+### 4.1 Context 层
+
+短文档，只保存当前开发需要的最小上下文。
+
+当前文件：
+
+```text
+docs/PROJECT_CONTEXT.md
+```
+
+要求：
+
+- 尽量短。
+- 只写当前事实和下一步。
+- 过期就更新，不追加历史流水账。
+- AI 协作时优先读取它。
+
+### 4.2 Contract 层
+
+详细契约文档，用于固定模块行为。
+
+当前文件：
+
+```text
+docs/TIMELINE_CORE_V0_1.md
+docs/TIMELINE_CORE_PYTHON_API_V0_1.md
+docs/PROJECT_JSON_V0_1.md
+docs/SIMPLE_PLAN_JSON_V0_1.md
+```
+
+要求：
+
+- 修改实现前先看对应契约。
+- 修改行为后同步更新契约。
+- 不把临时想法写进契约。
+
+### 4.3 Plan 层
+
+阶段计划和架构草案。
+
+当前文件：
+
+```text
+docs/MOVIX_V2_PRODUCT.md
+docs/MOVIX_V2_ARCHITECTURE_V0_2.md
+```
+
+要求：
+
+- 只描述阶段方向和边界。
+- 不替代具体 API 契约。
+- 阶段变化时可以新增新版本文档。
+
+## 5. 上下文爆炸控制规则
+
+1. 每个新任务先读 `PROJECT_CONTEXT.md`。
+2. 只读取和当前任务相关的详细文档。
+3. 新增长文档时，必须在本文件登记。
+4. 重大方向变化时，更新 `PROJECT_CONTEXT.md`，不要让它过期。
+5. 已被替代的文档不要继续扩写，应标记 superseded 或移入后续 archive。
+6. 具体决策如果反复出现，后续改用 ADR 记录，不塞进长规格文档。
+7. README 只做项目入口，不承载全部设计细节。
+
+## 6. 后续可新增结构
+
+当文档继续增加时，建议引入：
+
+```text
+docs/adr/
+docs/archive/
+docs/modules/
+```
+
+建议用途：
+
+- `docs/adr/`：一事一议的架构决策记录。
+- `docs/archive/`：已经过期但需要保留的历史文档。
+- `docs/modules/`：模块级说明，例如 core、compiler、ui。
+
+当前阶段文档数量还少，先不拆目录，避免过早复杂化。
