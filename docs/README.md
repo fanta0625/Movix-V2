@@ -43,12 +43,12 @@ UI Renderer
 | 文档 | 状态 | 什么时候读 |
 | --- | --- | --- |
 | `PROJECT_CONTEXT.md` | 当前上下文入口 | 每次开始新任务前优先读 |
-| `MOVIX_V2_PRODUCT.md` | 产品定位 | 讨论产品边界、阶段目标时读 |
-| `TIMELINE_CORE_V0_1.md` | Core 领域规格 | 修改 Core 语义、编辑规则、数据不变量时读 |
-| `TIMELINE_CORE_PYTHON_API_V0_1.md` | Core Python API 契约 | 修改 Core API、测试或公开导入时读 |
-| `PROJECT_JSON_V0_1.md` | 工程保存格式 | 修改 Project JSON、保存/加载逻辑时读 |
-| `SIMPLE_PLAN_JSON_V0_1.md` | Compiler 输入格式 | 修改 Simple Plan 或 Compiler 时读 |
-| `MOVIX_V2_ARCHITECTURE_V0_2.md` | v0.2 模块架构 | 设计 UI、ViewModel、模块依赖时读 |
+| `product/MOVIX_V2_PRODUCT.md` | 产品定位 | 讨论产品边界、阶段目标时读 |
+| `core/TIMELINE_CORE_V0_1.md` | Core 领域规格 | 修改 Core 语义、编辑规则、数据不变量时读 |
+| `core/TIMELINE_CORE_PYTHON_API_V0_1.md` | Core Python API 契约 | 修改 Core API、测试或公开导入时读 |
+| `formats/PROJECT_JSON_V0_1.md` | 工程保存格式 | 修改 Project JSON、保存/加载逻辑时读 |
+| `formats/SIMPLE_PLAN_JSON_V0_1.md` | Compiler 输入格式 | 修改 Simple Plan 或 Compiler 时读 |
+| `architecture/MOVIX_V2_ARCHITECTURE_V0_2.md` | v0.2 模块架构 | 设计 UI、ViewModel、模块依赖时读 |
 
 ## 4. 文档分层
 
@@ -78,10 +78,10 @@ docs/PROJECT_CONTEXT.md
 当前文件：
 
 ```text
-docs/TIMELINE_CORE_V0_1.md
-docs/TIMELINE_CORE_PYTHON_API_V0_1.md
-docs/PROJECT_JSON_V0_1.md
-docs/SIMPLE_PLAN_JSON_V0_1.md
+docs/core/TIMELINE_CORE_V0_1.md
+docs/core/TIMELINE_CORE_PYTHON_API_V0_1.md
+docs/formats/PROJECT_JSON_V0_1.md
+docs/formats/SIMPLE_PLAN_JSON_V0_1.md
 ```
 
 要求：
@@ -97,8 +97,8 @@ docs/SIMPLE_PLAN_JSON_V0_1.md
 当前文件：
 
 ```text
-docs/MOVIX_V2_PRODUCT.md
-docs/MOVIX_V2_ARCHITECTURE_V0_2.md
+docs/product/MOVIX_V2_PRODUCT.md
+docs/architecture/MOVIX_V2_ARCHITECTURE_V0_2.md
 ```
 
 要求：
@@ -117,20 +117,28 @@ docs/MOVIX_V2_ARCHITECTURE_V0_2.md
 6. 具体决策如果反复出现，后续改用 ADR 记录，不塞进长规格文档。
 7. README 只做项目入口，不承载全部设计细节。
 
-## 6. 后续可新增结构
+## 6. 当前目录结构
 
-当文档继续增加时，建议引入：
+当前采用一层分类：
+
+```text
+docs/
+├── README.md
+├── PROJECT_CONTEXT.md
+├── product/
+├── architecture/
+├── core/
+└── formats/
+```
+
+后续文档继续增加时，再考虑新增：
 
 ```text
 docs/adr/
 docs/archive/
-docs/modules/
 ```
 
 建议用途：
 
 - `docs/adr/`：一事一议的架构决策记录。
 - `docs/archive/`：已经过期但需要保留的历史文档。
-- `docs/modules/`：模块级说明，例如 core、compiler、ui。
-
-当前阶段文档数量还少，先不拆目录，避免过早复杂化。

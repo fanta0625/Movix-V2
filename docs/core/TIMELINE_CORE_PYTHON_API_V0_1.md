@@ -53,7 +53,7 @@ Core 不导入或暴露：
 - 媒体探测、解码和文件系统类型。
 - AI Planner 或 Timeline Compiler 类型。
 
-Core 暴露 Project JSON v0.1 的最小持久化 API，具体格式见 `PROJECT_JSON_V0_1.md`。
+Core 暴露 Project JSON v0.1 的最小持久化 API，具体格式见 `../formats/PROJECT_JSON_V0_1.md`。
 
 ## 3. 通用约定
 
@@ -420,7 +420,7 @@ class Project:
 - `from_dict()` 从 Project JSON v0.1 字典构建 Project，并执行完整校验。
 - `save_json()` 使用 UTF-8 写入 Project JSON v0.1。
 - `load_json()` 使用 UTF-8 读取 Project JSON v0.1，并执行完整校验。
-- Project JSON 的格式契约由 `PROJECT_JSON_V0_1.md` 定义。
+- Project JSON 的格式契约由 `../formats/PROJECT_JSON_V0_1.md` 定义。
 
 ## 9. TimelineEditor 修改 API
 

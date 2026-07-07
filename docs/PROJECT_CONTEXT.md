@@ -138,32 +138,32 @@ src/movix/ui/
 修改 Core：
 
 ```text
-docs/TIMELINE_CORE_V0_1.md
-docs/TIMELINE_CORE_PYTHON_API_V0_1.md
+docs/core/TIMELINE_CORE_V0_1.md
+docs/core/TIMELINE_CORE_PYTHON_API_V0_1.md
 ```
 
 修改 Project JSON：
 
 ```text
-docs/PROJECT_JSON_V0_1.md
+docs/formats/PROJECT_JSON_V0_1.md
 ```
 
 修改 Simple Plan 或 Compiler：
 
 ```text
-docs/SIMPLE_PLAN_JSON_V0_1.md
+docs/formats/SIMPLE_PLAN_JSON_V0_1.md
 ```
 
 设计 UI / ViewModel：
 
 ```text
-docs/MOVIX_V2_ARCHITECTURE_V0_2.md
+docs/architecture/MOVIX_V2_ARCHITECTURE_V0_2.md
 ```
 
 讨论产品方向：
 
 ```text
-docs/MOVIX_V2_PRODUCT.md
+docs/product/MOVIX_V2_PRODUCT.md
 ```
 
 ## 6. 测试命令
