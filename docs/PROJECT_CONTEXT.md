@@ -38,7 +38,7 @@ Project JSON 保存 / 加载
 当前阶段：
 
 ```text
-v0.1-alpha 已完成，v0.2-alpha 已开始
+v0.1-alpha 已完成，v0.2-alpha 已完成最小只读 Timeline Viewer
 ```
 
 已经完成：
@@ -52,6 +52,8 @@ v0.1-alpha 已完成，v0.2-alpha 已开始
 - `compile_simple_plan(plan)` 编译器
 - `examples/simple_plan_to_project.py`
 - `movix.ui.viewmodel.TimelineViewModel` 纯 Python 只读显示数据
+- `movix.ui.qt` 最小只读 QGraphicsView Timeline Viewer
+- `examples/timeline_viewer.py`
 - 契约测试
 
 当前核心闭环已经成立：
@@ -67,11 +69,6 @@ Simple Plan JSON -> Compiler -> Core Project -> Project JSON
 ```text
 movix.core
 movix.compiler
-```
-
-计划新增模块：
-
-```text
 movix.ui.viewmodel
 movix.ui.qt
 ```
@@ -99,7 +96,7 @@ QGraphicsItem 只是渲染结果。
 v0.2 的推荐下一步：
 
 ```text
-实现基于 TimelineViewModel 的 QGraphicsView 只读 Timeline Viewer
+在只读 Timeline Viewer 基础上验证更多 Project JSON 样例，并准备后续可编辑 UI
 ```
 
 TimelineViewModel 已经先按纯 Python 实现，不依赖 PySide6。
@@ -113,7 +110,9 @@ src/movix/ui/
 │   ├── __init__.py
 │   └── timeline.py
 └── qt/
-    └── 后续再加
+    ├── __init__.py
+    ├── timeline_scene.py
+    └── timeline_view.py
 ```
 
 第一版 ViewModel 只负责：
