@@ -38,7 +38,7 @@ Project JSON 保存 / 加载
 当前阶段：
 
 ```text
-v0.1-alpha 已完成，v0.2-alpha 已完成最小只读 Timeline Viewer
+v0.1-alpha 已完成，v0.2-alpha 已完成最小只读 Timeline Viewer，v0.3 最小可编辑 Timeline 计划已新增
 ```
 
 已经完成：
@@ -54,6 +54,7 @@ v0.1-alpha 已完成，v0.2-alpha 已完成最小只读 Timeline Viewer
 - `movix.ui.viewmodel.TimelineViewModel` 纯 Python 只读显示数据
 - `movix.ui.qt` 最小只读 QGraphicsView Timeline Viewer
 - `examples/timeline_viewer.py`
+- `docs/architecture/MOVIX_V2_V0_3_PLAN.md`
 - 契约测试
 
 当前核心闭环已经成立：
@@ -93,10 +94,10 @@ QGraphicsItem 只是渲染结果。
 
 ## 4. 当前下一步
 
-v0.2 的推荐下一步：
+v0.3 的推荐下一步：
 
 ```text
-在只读 Timeline Viewer 基础上验证更多 Project JSON 样例，并准备后续可编辑 UI
+按 docs/architecture/MOVIX_V2_V0_3_PLAN.md 实现最小可编辑 Timeline
 ```
 
 TimelineViewModel 已经先按纯 Python 实现，不依赖 PySide6。
@@ -133,6 +134,26 @@ src/movix/ui/
 - 视频预览。
 - AI 调用。
 
+v0.3 最小编辑闭环只包括：
+
+- 选择 Clip。
+- 拖动移动 Clip。
+- 调用 `TimelineEditor.move()`。
+- 重新生成 `TimelineViewModel`。
+- 刷新 Qt Scene。
+- 保存 Project JSON。
+
+v0.3 明确不做：
+
+- 裁剪手柄。
+- 分割。
+- 多选。
+- undo/redo。
+- 播放头。
+- 视频预览。
+- 导出。
+- AI 调用。
+
 ## 5. 开发时该读哪些文档
 
 修改 Core：
@@ -158,6 +179,7 @@ docs/formats/SIMPLE_PLAN_JSON_V0_1.md
 
 ```text
 docs/architecture/MOVIX_V2_ARCHITECTURE_V0_2.md
+docs/architecture/MOVIX_V2_V0_3_PLAN.md
 ```
 
 讨论产品方向：
