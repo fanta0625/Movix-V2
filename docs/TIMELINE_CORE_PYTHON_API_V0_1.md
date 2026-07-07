@@ -28,6 +28,7 @@ from movix.core import (
     MediaClip,
     Metadata,
     Project,
+    PROJECT_JSON_SCHEMA,
     SecondsValue,
     SplitResult,
     StreamKind,
@@ -48,9 +49,11 @@ from movix.core import (
 Core 不导入或暴露：
 
 - PySide6 或其他 UI 类型。
-- JSON、ZIP 或 `.movix` 序列化器。
+- `.movix` ZIP 容器或外部工程格式序列化器。
 - 媒体探测、解码和文件系统类型。
 - AI Planner 或 Timeline Compiler 类型。
+
+Core 暴露 Project JSON v0.1 的最小持久化 API，具体格式见 `PROJECT_JSON_V0_1.md`。
 
 ## 3. 通用约定
 
@@ -393,6 +396,16 @@ class Project:
     def get_timeline(self, timeline_id: EntityId) -> Timeline: ...
     def edit_timeline(self, timeline_id: EntityId) -> TimelineEditor: ...
     def validate(self) -> None: ...
+
+    def to_dict(self) -> dict[str, JSONValue]: ...
+
+    @classmethod
+    def from_dict(cls, data: object) -> Project: ...
+
+    def save_json(self, path: str | PathLike[str]) -> None: ...
+
+    @classmethod
+    def load_json(cls, path: str | PathLike[str]) -> Project: ...
 ```
 
 契约：
@@ -403,6 +416,11 @@ class Project:
 - `set_main_timeline(None)` 显式清空 main Timeline。
 - 删除非 main Timeline 时，其拥有的 Track 和 Item 一同移除。
 - `validate()` 按 Project、Asset、Timeline、Track、Item 的确定顺序执行完整校验；合法时返回 None，发现首个错误时抛出 CoreError。
+- `to_dict()` 返回 Project JSON v0.1 字典，schema 为 `PROJECT_JSON_SCHEMA`。
+- `from_dict()` 从 Project JSON v0.1 字典构建 Project，并执行完整校验。
+- `save_json()` 使用 UTF-8 写入 Project JSON v0.1。
+- `load_json()` 使用 UTF-8 读取 Project JSON v0.1，并执行完整校验。
+- Project JSON 的格式契约由 `PROJECT_JSON_V0_1.md` 定义。
 
 ## 9. TimelineEditor 修改 API
 
@@ -695,6 +713,6 @@ project.validate()
 - 不提供音视频 link group。
 - 不提供 undo/redo Command；Command 层后续组合本文操作。
 - 不提供事件总线或 UI 通知机制。
-- 不提供 JSON 序列化与反序列化。
+- 不提供 `.movix` ZIP 容器。
 - 不提供 OTIO 类型或适配器。
 - 不保证多线程并发修改安全。
