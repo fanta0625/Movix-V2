@@ -185,5 +185,5 @@ python -m unittest discover
 - 本文必须保持短。
 - 阶段变化时先更新本文。
 - 不把详细规格塞进本文。
-- 新增长文档后，在 `docs/README.md` 登记。
+- 新增长文档后，在 `docs/DOCUMENTATION_INDEX.md` 登记。
 - 旧决策被替代时，明确标记，不让读者猜。

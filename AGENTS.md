@@ -32,7 +32,7 @@ docs/                 项目文档和契约
 文档已经分级：
 
 ```text
-docs/README.md                  文档总索引
+docs/DOCUMENTATION_INDEX.md     文档总索引
 docs/PROJECT_CONTEXT.md         当前短上下文入口
 docs/product/                   产品定位
 docs/architecture/              阶段架构
@@ -164,7 +164,7 @@ Simple Plan -> docs/formats/SIMPLE_PLAN_JSON_V0_1.md
 新增长文档时，必须在：
 
 ```text
-docs/README.md
+docs/DOCUMENTATION_INDEX.md
 ```
 
 登记。
@@ -192,7 +192,7 @@ examples: add simple plan demo
 ```text
 AGENTS.md              项目级协作规则
 docs/PROJECT_CONTEXT.md 当前项目短上下文
-docs/README.md          文档地图
+docs/DOCUMENTATION_INDEX.md 文档地图
 ```
 
 只有当某类任务反复出现、流程稳定、跨对话复用价值明显时，再创建 skill。

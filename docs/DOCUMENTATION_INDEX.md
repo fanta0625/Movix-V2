@@ -123,7 +123,7 @@ docs/architecture/MOVIX_V2_ARCHITECTURE_V0_2.md
 
 ```text
 docs/
-├── README.md
+├── DOCUMENTATION_INDEX.md
 ├── PROJECT_CONTEXT.md
 ├── product/
 ├── architecture/
