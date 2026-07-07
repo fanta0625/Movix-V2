@@ -1,0 +1,150 @@
+from __future__ import annotations
+
+from fractions import Fraction
+from unittest import TestCase
+
+from movix.core import FrameRate, Project, Time, TimeRange, TrackKind
+from movix.ui.viewmodel import ClipKind, TimelineViewModel
+
+from tests.core.support import make_scenario
+
+
+class TimelineViewModelContractTests(TestCase):
+    def test_empty_timeline_generates_empty_tracks_and_clips(self) -> None:
+        project = Project.create(name="Empty project", project_id="project-empty")
+        timeline = project.create_timeline(
+            timeline_id="timeline-empty",
+            name="Empty",
+            edit_rate=FrameRate(25, 1),
+        )
+
+        view_model = TimelineViewModel.from_timeline(timeline)
+
+        self.assertEqual(view_model.timeline_id, "timeline-empty")
+        self.assertEqual(view_model.timeline_name, "Empty")
+        self.assertEqual(view_model.duration, Time.zero())
+        self.assertEqual(view_model.tracks, ())
+        self.assertEqual(view_model.clips, ())
+        self.assertEqual(view_model.content_width, Fraction(0, 1))
+
+    def test_track_order_and_y_coordinates_follow_core_timeline(self) -> None:
+        scenario = make_scenario()
+        timeline = scenario.editor.timeline
+
+        view_model = TimelineViewModel.from_timeline(
+            timeline,
+            track_height=40,
+            track_gap=8,
+            ruler_height=24,
+        )
+
+        self.assertEqual(
+            [(track.id, track.index, track.y, track.height) for track in view_model.tracks],
+            [
+                ("track-v1", 0, Fraction(24, 1), 40),
+                ("track-a1", 1, Fraction(72, 1), 40),
+                ("track-s1", 2, Fraction(120, 1), 40),
+            ],
+        )
+        self.assertEqual([track.kind for track in view_model.tracks], list(TrackKind))
+
+    def test_clip_rectangles_are_derived_from_timeline_ranges(self) -> None:
+        scenario = make_scenario()
+        scenario.editor.insert_media_clip(
+            clip_id="clip-video",
+            track_id=scenario.video_track.id,
+            asset_id=scenario.asset.id,
+            stream_id="video-0",
+            at=Time.seconds(2),
+            source_range=TimeRange(Time.seconds(0), Time.seconds(3)),
+            name="Camera A",
+        )
+        scenario.editor.insert_media_clip(
+            clip_id="clip-audio",
+            track_id=scenario.audio_track.id,
+            asset_id=scenario.asset.id,
+            stream_id="audio-0",
+            at=Time.seconds(1),
+            source_range=TimeRange(Time.seconds(4), Time.seconds(2)),
+            name="Audio A",
+        )
+
+        view_model = TimelineViewModel.from_timeline(
+            scenario.editor.timeline,
+            pixels_per_second=50,
+            track_height=32,
+            track_gap=4,
+            ruler_height=16,
+        )
+
+        clips_by_id = {clip.id: clip for clip in view_model.clips}
+        video = clips_by_id["clip-video"]
+        audio = clips_by_id["clip-audio"]
+
+        self.assertEqual(video.kind, ClipKind.MEDIA)
+        self.assertEqual(video.track_id, "track-v1")
+        self.assertEqual(video.track_index, 0)
+        self.assertEqual(video.label, "Camera A")
+        self.assertEqual(video.x, Fraction(100, 1))
+        self.assertEqual(video.y, Fraction(16, 1))
+        self.assertEqual(video.width, Fraction(150, 1))
+        self.assertEqual(video.height, 32)
+
+        self.assertEqual(audio.track_id, "track-a1")
+        self.assertEqual(audio.track_index, 1)
+        self.assertEqual(audio.x, Fraction(50, 1))
+        self.assertEqual(audio.y, Fraction(52, 1))
+        self.assertEqual(audio.width, Fraction(100, 1))
+
+    def test_media_and_text_clips_are_distinguishable(self) -> None:
+        scenario = make_scenario()
+        scenario.editor.insert_media_clip(
+            clip_id="clip-video",
+            track_id=scenario.video_track.id,
+            asset_id=scenario.asset.id,
+            stream_id="video-0",
+            at=Time.seconds(0),
+            source_range=TimeRange(Time.seconds(0), Time.seconds(2)),
+        )
+        scenario.editor.insert_text_clip(
+            clip_id="clip-subtitle",
+            track_id=scenario.subtitle_track.id,
+            text="Hello",
+            timeline_range=TimeRange(Time.seconds(0), Time.seconds(2)),
+            name="Greeting",
+        )
+
+        view_model = TimelineViewModel.from_timeline(scenario.editor.timeline)
+        clips_by_id = {clip.id: clip for clip in view_model.clips}
+
+        self.assertEqual(clips_by_id["clip-video"].kind, ClipKind.MEDIA)
+        self.assertEqual(clips_by_id["clip-subtitle"].kind, ClipKind.TEXT)
+        self.assertEqual(clips_by_id["clip-subtitle"].label, "Greeting")
+        self.assertEqual(clips_by_id["clip-subtitle"].track_kind, TrackKind.SUBTITLE)
+
+    def test_time_ticks_cover_timeline_duration(self) -> None:
+        scenario = make_scenario()
+        scenario.editor.insert_text_clip(
+            clip_id="clip-subtitle",
+            track_id=scenario.subtitle_track.id,
+            text="Late",
+            timeline_range=TimeRange(Time.seconds(1), Time.seconds(3)),
+        )
+
+        view_model = TimelineViewModel.from_timeline(
+            scenario.editor.timeline,
+            pixels_per_second=25,
+            tick_interval=Time.seconds(2),
+        )
+
+        self.assertEqual(
+            [(tick.time, tick.x, tick.label) for tick in view_model.ticks],
+            [
+                (Time.seconds(0), Fraction(0, 1), "0s"),
+                (Time.seconds(2), Fraction(50, 1), "2s"),
+                (Time.seconds(4), Fraction(100, 1), "4s"),
+            ],
+        )
+        self.assertEqual(view_model.duration, Time.seconds(4))
+        self.assertEqual(view_model.content_width, Fraction(100, 1))
+

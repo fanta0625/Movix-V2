@@ -66,9 +66,11 @@ src/movix/
 │   └── Simple Plan JSON -> Core Project
 │
 ├── ui/
-│   ├── timeline_view_model.py
-│   ├── timeline_scene.py
-│   └── timeline_view.py
+│   ├── viewmodel/
+│   │   └── timeline.py
+│   └── qt/
+│       ├── timeline_scene.py
+│       └── timeline_view.py
 │
 └── app/
     └── 后续真正应用入口
@@ -276,6 +278,12 @@ clip kinds
 time ruler ticks
 colors / display hints
 timeline duration
+```
+
+当前实现位置：
+
+```text
+src/movix/ui/viewmodel/timeline.py
 ```
 
 示例概念：
