@@ -177,7 +177,7 @@ python -m unittest discover
 最近已知测试规模：
 
 ```text
-121 tests OK, 1 skipped
+121 tests OK
 ```
 
 ## 7. 文档维护规则
