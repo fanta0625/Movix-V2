@@ -1,0 +1,514 @@
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from enum import Enum
+from typing import TypeVar
+
+from movix.core import (
+    AudioStream,
+    ConformPolicy,
+    CoreError,
+    ErrorCode,
+    FrameRate,
+    Metadata,
+    Project,
+    StreamKind,
+    Time,
+    TimeRange,
+    TrackKind,
+    VideoStream,
+)
+
+SIMPLE_PLAN_SCHEMA = "movix.plan.v0.1"
+
+_EnumValue = TypeVar("_EnumValue", bound=Enum)
+
+
+def compile_simple_plan(plan: object) -> Project:
+    root = _mapping(plan, "plan", ErrorCode.INVALID_PROJECT)
+    schema = _str(
+        _required(root, "schema", "schema", ErrorCode.INVALID_PROJECT),
+        "schema",
+        ErrorCode.INVALID_PROJECT,
+    )
+    if schema != SIMPLE_PLAN_SCHEMA:
+        raise CoreError(
+            ErrorCode.UNSUPPORTED_OPERATION,
+            "Unsupported Simple Plan schema",
+            path="schema",
+            details={"schema": schema, "supported_schema": SIMPLE_PLAN_SCHEMA},
+        )
+
+    project = _create_project(
+        _required(root, "project", "project", ErrorCode.INVALID_PROJECT)
+    )
+
+    for asset_index, asset_data in enumerate(
+        _sequence(
+            _required(root, "assets", "assets", ErrorCode.INVALID_PROJECT),
+            "assets",
+            ErrorCode.INVALID_PROJECT,
+        )
+    ):
+        _add_asset(project, asset_data, f"assets[{asset_index}]")
+
+    _compile_timeline(
+        project,
+        _required(root, "timeline", "timeline", ErrorCode.INVALID_PROJECT),
+    )
+    project.validate()
+    return project
+
+
+def _create_project(data: object) -> Project:
+    project = _mapping(data, "project", ErrorCode.INVALID_PROJECT)
+    return Project.create(
+        project_id=_str(
+            _required(project, "id", "project.id", ErrorCode.INVALID_PROJECT),
+            "project.id",
+            ErrorCode.INVALID_PROJECT,
+        ),
+        name=_str(
+            _required(project, "name", "project.name", ErrorCode.INVALID_PROJECT),
+            "project.name",
+            ErrorCode.INVALID_PROJECT,
+        ),
+        metadata=_metadata(project.get("metadata"), "project.metadata"),
+    )
+
+
+def _add_asset(project: Project, data: object, path: str) -> None:
+    asset = _mapping(data, path, ErrorCode.INVALID_ASSET)
+    streams = [
+        _parse_stream(stream_data, f"{path}.streams[{stream_index}]")
+        for stream_index, stream_data in enumerate(
+            _sequence(
+                _required(
+                    asset,
+                    "streams",
+                    f"{path}.streams",
+                    ErrorCode.INVALID_ASSET,
+                ),
+                f"{path}.streams",
+                ErrorCode.INVALID_ASSET,
+            )
+        )
+    ]
+    project.add_asset(
+        asset_id=_str(
+            _required(asset, "id", f"{path}.id", ErrorCode.INVALID_ASSET),
+            f"{path}.id",
+            ErrorCode.INVALID_ASSET,
+        ),
+        name=_str(
+            _required(asset, "name", f"{path}.name", ErrorCode.INVALID_ASSET),
+            f"{path}.name",
+            ErrorCode.INVALID_ASSET,
+        ),
+        uri=_str(
+            _required(asset, "uri", f"{path}.uri", ErrorCode.INVALID_ASSET),
+            f"{path}.uri",
+            ErrorCode.INVALID_ASSET,
+        ),
+        streams=streams,
+        metadata=_metadata(asset.get("metadata"), f"{path}.metadata"),
+    )
+
+
+def _parse_stream(data: object, path: str) -> VideoStream | AudioStream:
+    stream = _mapping(data, path, ErrorCode.INVALID_ASSET)
+    stream_id = _str(
+        _required(stream, "id", f"{path}.id", ErrorCode.INVALID_ASSET),
+        f"{path}.id",
+        ErrorCode.INVALID_ASSET,
+    )
+    kind = _enum(
+        StreamKind,
+        _required(stream, "kind", f"{path}.kind", ErrorCode.INVALID_ASSET),
+        f"{path}.kind",
+        ErrorCode.INVALID_ASSET,
+    )
+    duration = _optional_time(stream.get("duration"), f"{path}.duration")
+    metadata = _metadata(stream.get("metadata"), f"{path}.metadata")
+
+    if kind == StreamKind.VIDEO:
+        return VideoStream(
+            id=stream_id,
+            duration=duration,
+            frame_rate=_optional_rate(stream.get("frame_rate"), f"{path}.frame_rate"),
+            metadata=metadata,
+        )
+
+    return AudioStream(
+        id=stream_id,
+        duration=duration,
+        sample_rate=_optional_int(stream.get("sample_rate"), f"{path}.sample_rate"),
+        metadata=metadata,
+    )
+
+
+def _compile_timeline(project: Project, data: object) -> None:
+    timeline_data = _mapping(data, "timeline", ErrorCode.INVALID_TIMELINE)
+    timeline = project.create_timeline(
+        timeline_id=_str(
+            _required(
+                timeline_data,
+                "id",
+                "timeline.id",
+                ErrorCode.INVALID_TIMELINE,
+            ),
+            "timeline.id",
+            ErrorCode.INVALID_TIMELINE,
+        ),
+        name=_str(
+            _required(
+                timeline_data,
+                "name",
+                "timeline.name",
+                ErrorCode.INVALID_TIMELINE,
+            ),
+            "timeline.name",
+            ErrorCode.INVALID_TIMELINE,
+        ),
+        edit_rate=_rate(
+            _required(
+                timeline_data,
+                "edit_rate",
+                "timeline.edit_rate",
+                ErrorCode.INVALID_TIMELINE,
+            ),
+            "timeline.edit_rate",
+        ),
+        metadata=_metadata(timeline_data.get("metadata"), "timeline.metadata"),
+    )
+
+    editor = project.edit_timeline(timeline.id)
+    for track_index, track_data in enumerate(
+        _sequence(
+            _required(
+                timeline_data,
+                "tracks",
+                "timeline.tracks",
+                ErrorCode.INVALID_TIMELINE,
+            ),
+            "timeline.tracks",
+            ErrorCode.INVALID_TIMELINE,
+        )
+    ):
+        _add_track(editor, track_data, f"timeline.tracks[{track_index}]")
+
+    for item_index, item_data in enumerate(
+        _sequence(
+            _required(
+                timeline_data,
+                "items",
+                "timeline.items",
+                ErrorCode.INVALID_TIMELINE,
+            ),
+            "timeline.items",
+            ErrorCode.INVALID_TIMELINE,
+        )
+    ):
+        _insert_item(editor, item_data, f"timeline.items[{item_index}]")
+
+    project.set_main_timeline(timeline.id)
+
+
+def _add_track(editor: object, data: object, path: str) -> None:
+    track = _mapping(data, path, ErrorCode.INVALID_TRACK)
+    editor.add_track(  # type: ignore[attr-defined]
+        track_id=_str(
+            _required(track, "id", f"{path}.id", ErrorCode.INVALID_TRACK),
+            f"{path}.id",
+            ErrorCode.INVALID_TRACK,
+        ),
+        name=_str(
+            _required(track, "name", f"{path}.name", ErrorCode.INVALID_TRACK),
+            f"{path}.name",
+            ErrorCode.INVALID_TRACK,
+        ),
+        kind=_enum(
+            TrackKind,
+            _required(track, "kind", f"{path}.kind", ErrorCode.INVALID_TRACK),
+            f"{path}.kind",
+            ErrorCode.INVALID_TRACK,
+        ),
+        metadata=_metadata(track.get("metadata"), f"{path}.metadata"),
+    )
+
+
+def _insert_item(editor: object, data: object, path: str) -> None:
+    item = _mapping(data, path, ErrorCode.INVALID_CLIP)
+    item_type = _str(
+        _required(item, "type", f"{path}.type", ErrorCode.INVALID_CLIP),
+        f"{path}.type",
+        ErrorCode.INVALID_CLIP,
+    )
+    if item_type == "media":
+        _insert_media_item(editor, item, path)
+        return
+    if item_type == "text":
+        _insert_text_item(editor, item, path)
+        return
+    raise CoreError(
+        ErrorCode.INVALID_CLIP,
+        "Simple Plan item type must be media or text",
+        path=f"{path}.type",
+        details={"type": item_type},
+    )
+
+
+def _insert_media_item(
+    editor: object, item: Mapping[str, object], path: str
+) -> None:
+    duration = _time(
+        _required(item, "duration", f"{path}.duration", ErrorCode.INVALID_CLIP),
+        f"{path}.duration",
+    )
+    source_start = _time(
+        _required(
+            item,
+            "source_start",
+            f"{path}.source_start",
+            ErrorCode.INVALID_CLIP,
+        ),
+        f"{path}.source_start",
+    )
+    editor.insert_media_clip(  # type: ignore[attr-defined]
+        track_id=_str(
+            _required(item, "track_id", f"{path}.track_id", ErrorCode.INVALID_CLIP),
+            f"{path}.track_id",
+            ErrorCode.INVALID_CLIP,
+        ),
+        asset_id=_str(
+            _required(item, "asset_id", f"{path}.asset_id", ErrorCode.INVALID_CLIP),
+            f"{path}.asset_id",
+            ErrorCode.INVALID_CLIP,
+        ),
+        stream_id=_str(
+            _required(item, "stream_id", f"{path}.stream_id", ErrorCode.INVALID_CLIP),
+            f"{path}.stream_id",
+            ErrorCode.INVALID_CLIP,
+        ),
+        at=_time(
+            _required(
+                item,
+                "timeline_start",
+                f"{path}.timeline_start",
+                ErrorCode.INVALID_CLIP,
+            ),
+            f"{path}.timeline_start",
+        ),
+        source_range=TimeRange(start=source_start, duration=duration),
+        name=_optional_str(item.get("name"), f"{path}.name", default=""),
+        conform=_enum(
+            ConformPolicy,
+            item.get("conform", ConformPolicy.NONE.value),
+            f"{path}.conform",
+            ErrorCode.UNSUPPORTED_CONFORM,
+        ),
+        clip_id=_str(
+            _required(item, "id", f"{path}.id", ErrorCode.INVALID_CLIP),
+            f"{path}.id",
+            ErrorCode.INVALID_CLIP,
+        ),
+        metadata=_metadata(item.get("metadata"), f"{path}.metadata"),
+    )
+
+
+def _insert_text_item(
+    editor: object, item: Mapping[str, object], path: str
+) -> None:
+    editor.insert_text_clip(  # type: ignore[attr-defined]
+        track_id=_str(
+            _required(item, "track_id", f"{path}.track_id", ErrorCode.INVALID_CLIP),
+            f"{path}.track_id",
+            ErrorCode.INVALID_CLIP,
+        ),
+        text=_str(
+            _required(item, "text", f"{path}.text", ErrorCode.INVALID_CLIP),
+            f"{path}.text",
+            ErrorCode.INVALID_CLIP,
+        ),
+        timeline_range=TimeRange(
+            start=_time(
+                _required(
+                    item,
+                    "timeline_start",
+                    f"{path}.timeline_start",
+                    ErrorCode.INVALID_CLIP,
+                ),
+                f"{path}.timeline_start",
+            ),
+            duration=_time(
+                _required(
+                    item,
+                    "duration",
+                    f"{path}.duration",
+                    ErrorCode.INVALID_CLIP,
+                ),
+                f"{path}.duration",
+            ),
+        ),
+        name=_optional_str(item.get("name"), f"{path}.name", default=""),
+        clip_id=_str(
+            _required(item, "id", f"{path}.id", ErrorCode.INVALID_CLIP),
+            f"{path}.id",
+            ErrorCode.INVALID_CLIP,
+        ),
+        metadata=_metadata(item.get("metadata"), f"{path}.metadata"),
+    )
+
+
+def _required(
+    data: Mapping[str, object], key: str, path: str, error_code: ErrorCode
+) -> object:
+    if key not in data:
+        raise CoreError(
+            error_code,
+            "Simple Plan is missing a required field",
+            path=path,
+            details={"field": key},
+        )
+    return data[key]
+
+
+def _mapping(
+    value: object, path: str, error_code: ErrorCode
+) -> Mapping[str, object]:
+    if not isinstance(value, Mapping):
+        raise CoreError(
+            error_code,
+            "Simple Plan field must be an object",
+            path=path,
+            details={"value_type": type(value).__name__},
+        )
+    return value
+
+
+def _sequence(value: object, path: str, error_code: ErrorCode) -> Sequence[object]:
+    if isinstance(value, (str, bytes)) or not isinstance(value, Sequence):
+        raise CoreError(
+            error_code,
+            "Simple Plan field must be an array",
+            path=path,
+            details={"value_type": type(value).__name__},
+        )
+    return value
+
+
+def _str(value: object, path: str, error_code: ErrorCode) -> str:
+    if not isinstance(value, str):
+        raise CoreError(
+            error_code,
+            "Simple Plan field must be a string",
+            path=path,
+            details={"value_type": type(value).__name__},
+        )
+    return value
+
+
+def _optional_str(
+    value: object, path: str, *, default: str
+) -> str:
+    if value is None:
+        return default
+    return _str(value, path, ErrorCode.INVALID_CLIP)
+
+
+def _int(value: object, path: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise CoreError(
+            ErrorCode.INVALID_TIME,
+            "Simple Plan integer field must be an integer",
+            path=path,
+            details={"value_type": type(value).__name__},
+        )
+    return value
+
+
+def _optional_int(value: object, path: str) -> int | None:
+    if value is None:
+        return None
+    return _int(value, path)
+
+
+def _optional_time(value: object, path: str) -> Time | None:
+    if value is None:
+        return None
+    return _time(value, path)
+
+
+def _time(value: object, path: str) -> Time:
+    if isinstance(value, bool) or isinstance(value, float):
+        raise CoreError(
+            ErrorCode.INVALID_TIME,
+            "Simple Plan time value must be exact and cannot be bool or float",
+            path=path,
+            details={"value": repr(value)},
+        )
+    if isinstance(value, (int, str)):
+        return Time.seconds(value)
+    if isinstance(value, Mapping):
+        return Time(
+            value=_int(
+                _required(value, "value", f"{path}.value", ErrorCode.INVALID_TIME),
+                f"{path}.value",
+            ),
+            timescale=_int(
+                _required(
+                    value,
+                    "timescale",
+                    f"{path}.timescale",
+                    ErrorCode.INVALID_TIME,
+                ),
+                f"{path}.timescale",
+            ),
+        )
+    raise CoreError(
+        ErrorCode.INVALID_TIME,
+        "Simple Plan time value must be an integer, string, or object",
+        path=path,
+        details={"value_type": type(value).__name__},
+    )
+
+
+def _optional_rate(value: object, path: str) -> FrameRate | None:
+    if value is None:
+        return None
+    return _rate(value, path)
+
+
+def _rate(value: object, path: str) -> FrameRate:
+    rate = _mapping(value, path, ErrorCode.INVALID_TIME)
+    return FrameRate(
+        numerator=_int(
+            _required(rate, "numerator", f"{path}.numerator", ErrorCode.INVALID_TIME),
+            f"{path}.numerator",
+        ),
+        denominator=_int(rate.get("denominator", 1), f"{path}.denominator"),
+    )
+
+
+def _metadata(value: object, path: str) -> Metadata | None:
+    if value is None:
+        return None
+    return _mapping(value, path, ErrorCode.INVALID_METADATA)
+
+
+def _enum(
+    enum_type: type[_EnumValue],
+    value: object,
+    path: str,
+    error_code: ErrorCode,
+) -> _EnumValue:
+    raw = _str(value, path, error_code)
+    try:
+        return enum_type(raw)
+    except ValueError as error:
+        raise CoreError(
+            error_code,
+            "Simple Plan field contains an unsupported enum value",
+            path=path,
+            details={"value": raw},
+        ) from error
