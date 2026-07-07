@@ -1,36 +1,36 @@
 # Movix v2
 
-Movix v2 is an AI-programmable timeline engine and editable video project system.
+Movix v2 是一个 AI 可编程的视频编辑引擎和可编辑视频工程系统。
 
-The current goal is not to generate a final rendered video directly. The goal is:
+当前目标不是直接生成最终视频，而是生成：
 
 ```text
-materials + user intent
+素材 + 用户意图
         ↓
-editable Timeline project
+可继续编辑的 Timeline 工程
 ```
 
-This repository is still in active early development. This README is a development entry point, not a final product document.
+这个仓库仍处于早期开发阶段。本文是开发期入口，不是最终产品说明书。
 
-## Current Status
+## 当前状态
 
-Current stage:
+当前阶段：
 
 ```text
 v0.2-alpha
 ```
 
-Completed so far:
+已完成：
 
 - Timeline Core v0.1
-- Project JSON v0.1 persistence
-- Simple Plan JSON v0.1 contract
+- Project JSON v0.1 保存和加载
+- Simple Plan JSON v0.1 契约
 - Simple Plan compiler
-- Pure Python TimelineViewModel
-- Minimal readonly Qt Timeline Viewer
-- Contract tests
+- 纯 Python `TimelineViewModel`
+- 最小只读 Qt Timeline Viewer
+- 契约测试
 
-Current working pipeline:
+当前已跑通的链路：
 
 ```text
 Simple Plan JSON
@@ -46,21 +46,21 @@ TimelineViewModel
 Readonly Qt Timeline Viewer
 ```
 
-## Repository Layout
+## 仓库结构
 
 ```text
-src/movix/core/          Timeline Core and Project JSON
+src/movix/core/          Timeline Core 和 Project JSON
 src/movix/compiler/      Simple Plan compiler
-src/movix/ui/viewmodel/  UI-framework-independent timeline view data
-src/movix/ui/qt/         PySide6 / QGraphicsView readonly viewer
-tests/                   Contract tests
-examples/                Runnable examples
-docs/                    Product, architecture, core, and format docs
+src/movix/ui/viewmodel/  不依赖具体 UI 框架的 timeline 显示数据
+src/movix/ui/qt/         PySide6 / QGraphicsView 只读 viewer
+tests/                   契约测试
+examples/                可运行示例
+docs/                    产品、架构、Core、格式文档
 ```
 
-## Development Context
+## 开发上下文
 
-Start here before making changes:
+开始开发前先读：
 
 ```text
 AGENTS.md
@@ -68,7 +68,7 @@ docs/PROJECT_CONTEXT.md
 docs/DOCUMENTATION_INDEX.md
 ```
 
-Detailed contracts live under:
+详细契约文档在：
 
 ```text
 docs/core/
@@ -77,78 +77,78 @@ docs/architecture/
 docs/product/
 ```
 
-## Run Tests
+## 运行测试
 
-The default test command is:
+默认测试命令：
 
 ```powershell
 python -m unittest discover
 ```
 
-Latest known result:
+最近已知结果：
 
 ```text
 121 tests OK, 1 skipped
 ```
 
-The skipped test is expected when PySide6 is not installed.
+如果未安装 PySide6，Qt smoke test 跳过是预期行为。
 
-## Run Examples
+## 运行示例
 
-Compile a demo Simple Plan into Project JSON:
+将 demo Simple Plan 编译成 Project JSON：
 
 ```powershell
 python examples\simple_plan_to_project.py
 ```
 
-Run the readonly timeline viewer:
+运行只读 timeline viewer：
 
 ```powershell
 python examples\timeline_viewer.py
 ```
 
-The timeline viewer requires PySide6. If PySide6 is not installed, install it before running the viewer:
+timeline viewer 需要 PySide6。如果本机未安装 PySide6，先安装：
 
 ```powershell
 python -m pip install PySide6
 ```
 
-Core, compiler, and ViewModel do not depend on PySide6.
+`core`、`compiler` 和 `ui.viewmodel` 不依赖 PySide6。
 
-## Design Boundaries
+## 设计边界
 
-Core is the source of truth:
+Core 是工程真相：
 
 ```text
 Project / Timeline / Track / Clip
 ```
 
-ViewModel is display data:
+ViewModel 是显示数据：
 
 ```text
 TrackView / ClipView / TimeTick
 ```
 
-Qt objects are rendering details:
+Qt 对象只是渲染细节：
 
 ```text
 QGraphicsScene / QGraphicsItem / QGraphicsView
 ```
 
-Important dependency rules:
+依赖规则：
 
 ```text
-core must not import compiler or UI
-compiler may import core
-ui.viewmodel may import core, but not PySide6
-ui.qt may import core, ui.viewmodel, and PySide6
+core 不能 import compiler 或 UI
+compiler 可以 import core
+ui.viewmodel 可以 import core，但不能 import PySide6
+ui.qt 可以 import core、ui.viewmodel 和 PySide6
 ```
 
-## Next Work
+## 下一步
 
-Likely next steps:
+可能的下一步：
 
-- Validate the readonly Qt viewer with PySide6 installed.
-- Add more Project JSON demo fixtures.
-- Prepare the first editable UI command path.
-- Keep `docs/PROJECT_CONTEXT.md` updated as the project moves forward.
+- 在已安装 PySide6 的环境中实际验证只读 Qt viewer。
+- 增加更多 Project JSON demo fixtures。
+- 准备第一条可编辑 UI command 路径。
+- 持续更新 `docs/PROJECT_CONTEXT.md`，保持项目上下文不过期。
