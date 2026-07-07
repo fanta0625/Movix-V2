@@ -1,5 +1,6 @@
 """Public API for Timeline Core v0.1."""
 
+from ._project_json import PROJECT_JSON_SCHEMA
 from ._types import EntityId, JSONValue, Metadata, SecondsValue
 from .editor import SplitResult, TimelineEditor
 from .enums import ConformPolicy, StreamKind, TrackKind
@@ -31,6 +32,7 @@ __all__ = [
     "MediaClip",
     "Metadata",
     "Project",
+    "PROJECT_JSON_SCHEMA",
     "SecondsValue",
     "SplitResult",
     "StreamKind",
@@ -44,4 +46,3 @@ __all__ = [
     "TrackKind",
     "VideoStream",
 ]
-

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from os import PathLike
 from typing import TYPE_CHECKING, Sequence, TypeAlias
 from uuid import uuid4
 
@@ -712,6 +713,28 @@ class Project:
         from .editor import TimelineEditor
 
         return TimelineEditor(self, timeline_id)
+
+    def to_dict(self) -> dict[str, JSONValue]:
+        from ._project_json import project_to_dict
+
+        return project_to_dict(self)
+
+    @classmethod
+    def from_dict(cls, data: object) -> Project:
+        from ._project_json import project_from_dict
+
+        return project_from_dict(data)
+
+    def save_json(self, path: str | PathLike[str]) -> None:
+        from ._project_json import save_project_json
+
+        save_project_json(self, path)
+
+    @classmethod
+    def load_json(cls, path: str | PathLike[str]) -> Project:
+        from ._project_json import load_project_json
+
+        return load_project_json(path)
 
     def validate(self) -> None:
         asset_ids: set[EntityId] = set()
