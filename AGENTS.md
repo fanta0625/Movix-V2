@@ -235,6 +235,40 @@ Simple Plan Compiler 输出
 公开 API
 ```
 
+## UI 手动验证规则
+
+涉及 UI、Qt、QGraphicsView、鼠标交互、视觉反馈、布局、选中态、拖拽或窗口行为的改动，完成自动测试后必须提醒用户进行手动 smoke test。
+
+Agent 不应把 offscreen 测试通过等同于 UI 已完成。
+
+UI 任务完成时，最终回复必须包含：
+
+```text
+已运行的自动测试
+是否因为 PySide6 缺失而跳过 Qt 测试
+建议用户运行的手动命令
+需要手动检查的交互清单
+```
+
+如果手动测试发现视觉或交互问题，不应进入下一阶段，应先作为当前阶段 bugfix 处理。
+
+推荐手动命令：
+
+```powershell
+python examples\timeline_viewer.py
+```
+
+示例检查项：
+
+```text
+窗口能打开
+轨道和 Clip 正常显示
+点击 / 选中状态正常
+拖动反馈正常
+静态文字和表格线不会消失
+控制台没有 traceback
+```
+
 ## 文档维护规则
 
 文档是项目契约的一部分。
