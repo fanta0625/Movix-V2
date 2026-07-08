@@ -38,7 +38,7 @@ Project JSON 保存 / 加载
 当前阶段：
 
 ```text
-v0.1-alpha 已完成，v0.2-alpha 已完成最小只读 Timeline Viewer，v0.3 最小可编辑 Timeline 计划已新增
+v0.1-alpha 已完成，v0.2-alpha 已完成最小只读 Timeline Viewer，v0.3 计划已新增，v0.3.1 Clip 选择与 UI 身份绑定已完成
 ```
 
 已经完成：
@@ -53,6 +53,7 @@ v0.1-alpha 已完成，v0.2-alpha 已完成最小只读 Timeline Viewer，v0.3 �
 - `examples/simple_plan_to_project.py`
 - `movix.ui.viewmodel.TimelineViewModel` 纯 Python 只读显示数据
 - `movix.ui.qt` 最小只读 QGraphicsView Timeline Viewer
+- v0.3.1 Clip 选择与 UI 身份绑定
 - `examples/timeline_viewer.py`
 - `docs/architecture/MOVIX_V2_V0_3_PLAN.md`
 - 契约测试
@@ -97,7 +98,7 @@ QGraphicsItem 只是渲染结果。
 v0.3 的推荐下一步：
 
 ```text
-按 docs/architecture/MOVIX_V2_V0_3_PLAN.md 实现最小可编辑 Timeline
+继续按 docs/architecture/MOVIX_V2_V0_3_PLAN.md 实现拖动移动意图与 Core 编辑闭环
 ```
 
 TimelineViewModel 已经先按纯 Python 实现，不依赖 PySide6。

@@ -4,12 +4,13 @@ from fractions import Fraction
 from typing import Final
 
 try:
-    from PySide6.QtCore import QRectF
-    from PySide6.QtGui import QBrush, QColor, QFont, QPen
+    from PySide6.QtCore import QPointF, QRectF, Qt
+    from PySide6.QtGui import QBrush, QColor, QFont, QPen, QTransform
     from PySide6.QtWidgets import (
         QGraphicsItem,
         QGraphicsRectItem,
         QGraphicsScene,
+        QGraphicsSceneMouseEvent,
         QGraphicsSimpleTextItem,
     )
 except ModuleNotFoundError as error:
@@ -19,7 +20,7 @@ except ModuleNotFoundError as error:
         ) from error
     raise
 
-from movix.core import TrackKind
+from movix.core import EntityId, TrackKind
 from movix.ui.viewmodel import ClipKind, ClipView, TimelineViewModel, TrackView
 
 
@@ -38,6 +39,34 @@ _TICK_GRID = QColor("#e2e8f0")
 _TEXT_PRIMARY = QColor("#0f172a")
 _TEXT_SECONDARY = QColor("#64748b")
 _CLIP_TEXT = QColor("#ffffff")
+_CLIP_SELECTED_BORDER = QColor("#0f172a")
+
+
+class _TimelineClipItem(QGraphicsRectItem):
+    """Rendered Clip block with a Core Clip ID for UI selection only."""
+
+    def __init__(self, clip: ClipView, rect: QRectF) -> None:
+        super().__init__(rect)
+        self._clip_id = clip.id
+        self._normal_pen = QPen(_clip_border_color(clip), 1)
+        self._selected_pen = QPen(_CLIP_SELECTED_BORDER, 3)
+        self.setBrush(QBrush(QColor(clip.color)))
+        self.setPen(self._normal_pen)
+        self.setZValue(10)
+        self.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIsSelectable, True)
+        self.setFlag(
+            QGraphicsItem.GraphicsItemFlag.ItemClipsChildrenToShape,
+            True,
+        )
+
+    @property
+    def clip_id(self) -> EntityId:
+        return self._clip_id
+
+    def set_clip_selected(self, selected: bool) -> None:
+        self.setSelected(selected)
+        self.setPen(self._selected_pen if selected else self._normal_pen)
+        self.setZValue(20 if selected else 10)
 
 
 class TimelineScene(QGraphicsScene):
@@ -50,6 +79,8 @@ class TimelineScene(QGraphicsScene):
     ) -> None:
         super().__init__(parent)
         self._view_model: TimelineViewModel | None = None
+        self._clip_items: dict[EntityId, _TimelineClipItem] = {}
+        self._selected_clip_id: EntityId | None = None
         self.setBackgroundBrush(QBrush(_BACKGROUND))
         if view_model is not None:
             self.set_view_model(view_model)
@@ -58,14 +89,50 @@ class TimelineScene(QGraphicsScene):
     def view_model(self) -> TimelineViewModel | None:
         return self._view_model
 
+    @property
+    def selected_clip_id(self) -> EntityId | None:
+        return self._selected_clip_id
+
     def set_view_model(self, view_model: TimelineViewModel) -> None:
         if not isinstance(view_model, TimelineViewModel):
             raise TypeError("view_model must be a TimelineViewModel")
         self._view_model = view_model
         self._render()
 
+    def select_at(self, scene_pos: QPointF) -> EntityId | None:
+        clip_item = _clip_item_from_graphics_item(
+            self.itemAt(scene_pos, QTransform())
+        )
+        if clip_item is None:
+            self.clear_clip_selection()
+            return None
+        self.select_clip(clip_item.clip_id)
+        return clip_item.clip_id
+
+    def select_clip(self, clip_id: EntityId) -> None:
+        try:
+            selected_item = self._clip_items[clip_id]
+        except KeyError as error:
+            raise ValueError(f"Clip is not visible in this scene: {clip_id}") from error
+
+        for item in self._clip_items.values():
+            item.set_clip_selected(item is selected_item)
+        self._selected_clip_id = clip_id
+
+    def clear_clip_selection(self) -> None:
+        for item in self._clip_items.values():
+            item.set_clip_selected(False)
+        self._selected_clip_id = None
+
+    def mousePressEvent(self, event: QGraphicsSceneMouseEvent) -> None:
+        super().mousePressEvent(event)
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.select_at(event.scenePos())
+
     def _render(self) -> None:
         self.clear()
+        self._clip_items.clear()
+        self._selected_clip_id = None
         view_model = self._view_model
         if view_model is None:
             self.setSceneRect(QRectF(0, 0, 0, 0))
@@ -191,14 +258,8 @@ class TimelineScene(QGraphicsScene):
             y = timeline_top + _fraction_to_float(clip.y) + CLIP_INSET
             width = max(MIN_CLIP_WIDTH, _fraction_to_float(clip.width))
             height = max(1.0, float(clip.height - CLIP_INSET * 2))
-            rect = QGraphicsRectItem(QRectF(x, y, width, height))
-            rect.setBrush(QBrush(QColor(clip.color)))
-            rect.setPen(QPen(_clip_border_color(clip), 1))
-            rect.setZValue(10)
-            rect.setFlag(
-                QGraphicsItem.GraphicsItemFlag.ItemClipsChildrenToShape,
-                True,
-            )
+            rect = _TimelineClipItem(clip, QRectF(x, y, width, height))
+            self._clip_items[clip.id] = rect
             self.addItem(rect)
 
             label = QGraphicsSimpleTextItem(clip.label, rect)
@@ -246,6 +307,16 @@ def _clip_border_color(clip: ClipView) -> QColor:
     if clip.track_kind == TrackKind.AUDIO:
         return QColor("#047857")
     return QColor("#1d4ed8")
+
+
+def _clip_item_from_graphics_item(
+    item: QGraphicsItem | None,
+) -> _TimelineClipItem | None:
+    while item is not None:
+        if isinstance(item, _TimelineClipItem):
+            return item
+        item = item.parentItem()
+    return None
 
 
 __all__ = [
