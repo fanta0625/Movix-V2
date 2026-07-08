@@ -104,6 +104,50 @@ movix.ui.qt 可以依赖 PySide6。
 
 重大库选择或长期架构决策后续应记录为 ADR，而不是只留在对话里。
 
+## API 与工具函数复用规则
+
+新增公开 API、内部 helper、utils、类型、常量、配置项或变量名前，必须先搜索项目中是否已有相同或相近能力。
+
+优先检查：
+
+```text
+src/movix/core/
+src/movix/compiler/
+src/movix/ui/
+对应模块的 __init__.py
+tests 中已有 helper
+docs 中对应契约
+```
+
+默认搜索方式：
+
+```powershell
+rg "candidate_name|similar_name|concept_keyword" src tests docs
+rg --files src tests docs
+```
+
+规则：
+
+```text
+不要因为名字不同就重复实现相同概念。
+不要在多个模块里各自定义含义相同的常量。
+不要新增 vague helpers，例如 utils.py、helpers.py、common.py、misc.py。
+helper 应靠近使用它的模块，只有被多个模块稳定复用时才上移。
+公开 API 必须通过对应包的 __init__.py 明确导出。
+新增公开 API 前必须确认是否需要文档和测试。
+如果复用已有 API 会导致设计不清，先说明差异，再新增更明确的类型或函数。
+```
+
+允许的明确 helper 文件名示例：
+
+```text
+_validation.py
+_project_json.py
+time_mapping.py
+```
+
+这些文件名必须表达具体领域职责，不能成为杂物箱。
+
 ## 开发命令
 
 当前环境没有强制安装 pytest。优先使用标准库 unittest：
