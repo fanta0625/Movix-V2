@@ -22,25 +22,25 @@ class QtTimelineViewerSmokeTests(TestCase):
 
         _, view_model = self._make_view_model_with_clips()
 
-        from PySide6.QtWidgets import (
-            QGraphicsLineItem,
-            QGraphicsRectItem,
-            QGraphicsSimpleTextItem,
-        )
+        from PySide6.QtCore import Qt
+        from PySide6.QtWidgets import QGraphicsSimpleTextItem
 
         from movix.ui.qt import TimelineScene, TimelineView
 
         scene = TimelineScene(view_model)
-        rect_items = [item for item in scene.items() if isinstance(item, QGraphicsRectItem)]
-        line_items = [item for item in scene.items() if isinstance(item, QGraphicsLineItem)]
-        text_items = [
-            item for item in scene.items() if isinstance(item, QGraphicsSimpleTextItem)
-        ]
+        scene_items = scene.items()
 
-        self.assertGreaterEqual(len(rect_items), len(view_model.tracks) + len(view_model.clips))
-        self.assertGreaterEqual(len(line_items), len(view_model.ticks))
-        self.assertTrue(any(item.text() == "Hero shot" for item in text_items))
-        self.assertTrue(any(item.text() == "Opening subtitle" for item in text_items))
+        self.assertEqual(len(_clip_items_by_id(scene)), len(view_model.clips))
+        self.assertEqual(len(scene_items), len(view_model.clips) + 1)
+        self.assertFalse(
+            any(isinstance(item, QGraphicsSimpleTextItem) for item in scene_items)
+        )
+        self.assertTrue(
+            all(
+                item.acceptedMouseButtons() == Qt.MouseButton.NoButton
+                for item in scene_items
+            )
+        )
 
         view = TimelineView(view_model)
         self.assertIs(view.timeline_scene.view_model, view_model)
@@ -67,32 +67,160 @@ class QtTimelineViewerSmokeTests(TestCase):
 
         self.assertEqual(selected, "clip-video")
         self.assertEqual(scene.selected_clip_id, "clip-video")
-        self.assertTrue(video_item.isSelected())
+        self.assertTrue(video_item.is_clip_selected)
+        self.assertFalse(video_item.isSelected())
+        self.assertFalse(subtitle_item.is_clip_selected)
         self.assertFalse(subtitle_item.isSelected())
         self.assertGreater(video_item.pen().widthF(), normal_video_pen_width)
 
         scene.select_at(subtitle_item.sceneBoundingRect().center())
 
         self.assertEqual(scene.selected_clip_id, "clip-subtitle")
+        self.assertFalse(video_item.is_clip_selected)
         self.assertFalse(video_item.isSelected())
-        self.assertTrue(subtitle_item.isSelected())
+        self.assertTrue(subtitle_item.is_clip_selected)
+        self.assertFalse(subtitle_item.isSelected())
         self.assertLess(video_item.pen().widthF(), subtitle_item.pen().widthF())
 
         cleared = scene.select_at(QPointF(1, 1))
 
         self.assertIsNone(cleared)
         self.assertIsNone(scene.selected_clip_id)
+        self.assertFalse(video_item.is_clip_selected)
         self.assertFalse(video_item.isSelected())
+        self.assertFalse(subtitle_item.is_clip_selected)
         self.assertFalse(subtitle_item.isSelected())
+        self.assertEqual(scenario.project.to_dict(), before_project)
+
+    def test_unselected_clip_press_selects_but_does_not_drag(self) -> None:
+        app = self._ensure_app()
+        self.assertIsNotNone(app)
+
+        from movix.ui.qt import TimelineScene
+
+        scenario, view_model = self._make_view_model_with_clips()
+        before_project = scenario.project.to_dict()
+        scene = TimelineScene(view_model)
+        video_item = _clip_items_by_id(scene)["clip-video"]
+        center = video_item.sceneBoundingRect().center()
+
+        handled = scene.handle_mouse_press(center)
+        moved = scene.handle_mouse_move(_offset(center, 40))
+        intent = scene.handle_mouse_release(_offset(center, 40))
+
+        self.assertTrue(handled)
+        self.assertFalse(moved)
+        self.assertIsNone(intent)
+        self.assertIsNone(scene.last_move_intent)
+        self.assertEqual(scene.selected_clip_id, "clip-video")
+        self.assertFalse(scene.has_active_drag)
+        self.assertEqual(video_item.pos().x(), 0.0)
+        self.assertEqual(scenario.project.to_dict(), before_project)
+        self.assertIs(scene.view_model, view_model)
+
+    def test_selected_clip_drag_is_visual_feedback_and_generates_intent(self) -> None:
+        app = self._ensure_app()
+        self.assertIsNotNone(app)
+
+        from movix.ui.qt import MoveClipIntent, TimelineScene
+
+        scenario, view_model = self._make_view_model_with_clips()
+        before_project = scenario.project.to_dict()
+        scene = TimelineScene(view_model)
+        video_item = _clip_items_by_id(scene)["clip-video"]
+        center = video_item.sceneBoundingRect().center()
+        scene.select_clip("clip-video")
+
+        handled = scene.handle_mouse_press(center)
+        moved = scene.handle_mouse_move(_offset(center, 40))
+
+        self.assertTrue(handled)
+        self.assertTrue(moved)
+        self.assertTrue(scene.has_active_drag)
+        self.assertAlmostEqual(video_item.pos().x(), 40.0)
+        self.assertIsNone(scene.last_move_intent)
+        self.assertEqual(scenario.project.to_dict(), before_project)
+
+        intent = scene.handle_mouse_release(_offset(center, 40))
+        expected = MoveClipIntent(
+            clip_id="clip-video",
+            new_start=Time.frames(10, view_model.edit_rate),
+            target_track_id=None,
+        )
+
+        self.assertEqual(intent, expected)
+        self.assertEqual(scene.last_move_intent, expected)
+        self.assertEqual(scene.take_move_intent(), expected)
+        self.assertIsNone(scene.last_move_intent)
+        self.assertFalse(scene.has_active_drag)
+        self.assertAlmostEqual(video_item.pos().x(), 0.0)
+        self.assertEqual(scenario.project.to_dict(), before_project)
+        self.assertIs(scene.view_model, view_model)
+
+    def test_selected_clip_drag_clamps_left_to_timeline_start(self) -> None:
+        app = self._ensure_app()
+        self.assertIsNotNone(app)
+
+        from movix.ui.qt import MoveClipIntent, TimelineScene
+
+        scenario, view_model = self._make_view_model_with_clips()
+        before_project = scenario.project.to_dict()
+        scene = TimelineScene(view_model)
+        subtitle_item = _clip_items_by_id(scene)["clip-subtitle"]
+        center = subtitle_item.sceneBoundingRect().center()
+        scene.select_clip("clip-subtitle")
+
+        handled = scene.handle_mouse_press(center)
+        moved = scene.handle_mouse_move(_offset(center, -200))
+
+        self.assertTrue(handled)
+        self.assertTrue(moved)
+        self.assertTrue(scene.has_active_drag)
+        self.assertAlmostEqual(subtitle_item.pos().x(), -100.0)
+
+        intent = scene.handle_mouse_release(_offset(center, -200))
+        expected = MoveClipIntent(
+            clip_id="clip-subtitle",
+            new_start=Time.zero(),
+            target_track_id=None,
+        )
+
+        self.assertEqual(intent, expected)
+        self.assertEqual(scene.last_move_intent, expected)
+        self.assertFalse(scene.has_active_drag)
+        self.assertAlmostEqual(subtitle_item.pos().x(), 0.0)
+        self.assertEqual(scenario.project.to_dict(), before_project)
+
+    def test_selected_clip_release_without_movement_does_not_generate_intent(self) -> None:
+        app = self._ensure_app()
+        self.assertIsNotNone(app)
+
+        from movix.ui.qt import TimelineScene
+
+        scenario, view_model = self._make_view_model_with_clips()
+        before_project = scenario.project.to_dict()
+        scene = TimelineScene(view_model)
+        video_item = _clip_items_by_id(scene)["clip-video"]
+        center = video_item.sceneBoundingRect().center()
+        scene.select_clip("clip-video")
+
+        scene.handle_mouse_press(center)
+        intent = scene.handle_mouse_release(center)
+
+        self.assertIsNone(intent)
+        self.assertIsNone(scene.last_move_intent)
+        self.assertFalse(scene.has_active_drag)
+        self.assertAlmostEqual(video_item.pos().x(), 0.0)
         self.assertEqual(scenario.project.to_dict(), before_project)
 
     def test_view_left_click_selects_clip_and_blank_click_clears(self) -> None:
         app = self._ensure_app()
 
-        from PySide6.QtCore import QPointF, Qt
+        from PySide6.QtCore import QPointF, QRectF, Qt
         from PySide6.QtTest import QTest
 
         from movix.ui.qt import TimelineView
+        from movix.ui.qt.timeline_scene import GUTTER_WIDTH, SCENE_MARGIN
 
         _, view_model = self._make_view_model_with_clips()
         view = TimelineView(view_model)
@@ -122,6 +250,185 @@ class QtTimelineViewerSmokeTests(TestCase):
         )
 
         self.assertIsNone(view.timeline_scene.selected_clip_id)
+        view.close()
+
+    def test_gutter_click_jitter_does_not_pan_or_hide_track_items(self) -> None:
+        app = self._ensure_app()
+
+        from PySide6.QtCore import QPoint, QPointF, Qt
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QGraphicsView
+
+        from movix.ui.qt import TimelineView
+        from movix.ui.qt.timeline_scene import SCENE_MARGIN
+
+        _, view_model = self._make_view_model_with_clips()
+        view = TimelineView(view_model)
+        view.resize(320, 180)
+        view.show()
+        app.processEvents()
+
+        self.assertEqual(view.dragMode(), QGraphicsView.DragMode.NoDrag)
+        self.assertEqual(
+            view.viewportUpdateMode(),
+            QGraphicsView.ViewportUpdateMode.FullViewportUpdate,
+        )
+
+        scene = view.timeline_scene
+        item_count_before = len(scene.items())
+        video_track = next(
+            track for track in view_model.tracks if track.kind.value == "video"
+        )
+        video_label_pos = QPointF(
+            SCENE_MARGIN + 44,
+            SCENE_MARGIN + float(video_track.y) + 40,
+        )
+        press_pos = view.mapFromScene(video_label_pos)
+        release_pos = press_pos - QPoint(12, 0)
+        horizontal_before = view.horizontalScrollBar().value()
+        vertical_before = view.verticalScrollBar().value()
+
+        for _ in range(8):
+            QTest.mousePress(
+                view.viewport(),
+                Qt.MouseButton.LeftButton,
+                Qt.KeyboardModifier.NoModifier,
+                press_pos,
+            )
+            QTest.mouseMove(view.viewport(), release_pos)
+            QTest.mouseRelease(
+                view.viewport(),
+                Qt.MouseButton.LeftButton,
+                Qt.KeyboardModifier.NoModifier,
+                release_pos,
+            )
+
+        app.processEvents()
+
+        self.assertEqual(view.horizontalScrollBar().value(), horizontal_before)
+        self.assertEqual(view.verticalScrollBar().value(), vertical_before)
+        self.assertEqual(len(scene.items()), item_count_before)
+        self.assertIsNone(scene.selected_clip_id)
+        self.assertIsNone(scene.last_move_intent)
+        self.assertFalse(scene.has_active_drag)
+        view.close()
+
+    def test_track_label_and_blank_clicks_preserve_rendered_pixels(self) -> None:
+        app = self._ensure_app()
+
+        from PySide6.QtCore import QPointF, QRectF, Qt
+        from PySide6.QtTest import QTest
+
+        from movix.ui.qt import TimelineView
+        from movix.ui.qt.timeline_scene import GUTTER_WIDTH, SCENE_MARGIN
+
+        _, view_model = self._make_view_model_with_clips()
+        view = TimelineView(view_model)
+        view.resize(800, 320)
+        view.show()
+        app.processEvents()
+
+        scene = view.timeline_scene
+        video_track = next(
+            track for track in view_model.tracks if track.kind.value == "video"
+        )
+        audio_track = next(
+            track for track in view_model.tracks if track.kind.value == "audio"
+        )
+        video_label_rect = QRectF(
+            SCENE_MARGIN + 8,
+            SCENE_MARGIN + float(video_track.y) + 28,
+            GUTTER_WIDTH - 16,
+            22,
+        )
+        audio_center_y = SCENE_MARGIN + float(audio_track.y) + audio_track.height / 2
+        label_pixels_before = _view_region_signature(view, video_label_rect)
+
+        for scene_pos in (
+            video_label_rect.center(),
+            QPointF(SCENE_MARGIN + GUTTER_WIDTH + 36, audio_center_y),
+        ):
+            QTest.mouseClick(
+                view.viewport(),
+                Qt.MouseButton.LeftButton,
+                Qt.KeyboardModifier.NoModifier,
+                view.mapFromScene(scene_pos),
+            )
+            app.processEvents()
+
+        label_pixels_after = _view_region_signature(view, video_label_rect)
+        audio_background = _view_pixel_at_scene(
+            view,
+            QPointF(SCENE_MARGIN + 40, audio_center_y),
+        )
+        audio_divider = _view_pixel_at_scene(
+            view,
+            QPointF(SCENE_MARGIN + GUTTER_WIDTH, audio_center_y),
+        )
+
+        self.assertEqual(label_pixels_after, label_pixels_before)
+        self.assertNotEqual(audio_background, 0xFFFFFFFF)
+        self.assertNotEqual(audio_divider, audio_background)
+        self.assertIsNone(scene.selected_clip_id)
+        self.assertEqual(scene.selectedItems(), [])
+        view.close()
+
+    def test_view_drag_selected_clip_generates_move_intent(self) -> None:
+        app = self._ensure_app()
+
+        from PySide6.QtCore import QPoint, Qt
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QGraphicsView
+
+        from movix.ui.qt import MoveClipIntent, TimelineView
+
+        scenario, view_model = self._make_view_model_with_clips()
+        before_project = scenario.project.to_dict()
+        view = TimelineView(view_model)
+        view.resize(800, 320)
+        view.show()
+        app.processEvents()
+
+        self.assertEqual(view.dragMode(), QGraphicsView.DragMode.NoDrag)
+        self.assertEqual(
+            view.viewportUpdateMode(),
+            QGraphicsView.ViewportUpdateMode.FullViewportUpdate,
+        )
+
+        scene = view.timeline_scene
+        scene.select_clip("clip-video")
+        video_item = _clip_items_by_id(scene)["clip-video"]
+        video_center = view.mapFromScene(video_item.sceneBoundingRect().center())
+        release_pos = video_center + QPoint(40, 0)
+
+        QTest.mousePress(
+            view.viewport(),
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+            video_center,
+        )
+        QTest.mouseMove(view.viewport(), release_pos)
+        app.processEvents()
+        self.assertAlmostEqual(video_item.pos().x(), 40.0)
+
+        QTest.mouseRelease(
+            view.viewport(),
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+            release_pos,
+        )
+
+        self.assertEqual(
+            scene.last_move_intent,
+            MoveClipIntent(
+                clip_id="clip-video",
+                new_start=Time.frames(10, view_model.edit_rate),
+                target_track_id=None,
+            ),
+        )
+        self.assertAlmostEqual(video_item.pos().x(), 0.0)
+        self.assertEqual(scenario.project.to_dict(), before_project)
+        self.assertIs(scene.view_model, view_model)
         view.close()
 
     def _ensure_app(self) -> Any:
@@ -158,3 +465,77 @@ def _clip_items_by_id(scene: Any) -> dict[str, Any]:
         for item in scene.items()
         if isinstance(getattr(item, "clip_id", None), str)
     }
+
+
+def _text_item(scene: Any, text: str) -> Any:
+    from PySide6.QtWidgets import QGraphicsSimpleTextItem
+
+    for item in scene.items():
+        if isinstance(item, QGraphicsSimpleTextItem) and item.text() == text:
+            return item
+    raise AssertionError(f"Text item not found: {text}")
+
+
+def _texts(scene: Any) -> set[str]:
+    from PySide6.QtWidgets import QGraphicsSimpleTextItem
+
+    return {
+        item.text()
+        for item in scene.items()
+        if isinstance(item, QGraphicsSimpleTextItem)
+    }
+
+
+def _item_count(scene: Any, item_type: type[Any]) -> int:
+    return sum(1 for item in scene.items() if isinstance(item, item_type))
+
+def _background_z_at(scene: Any, item: Any) -> float:
+    from PySide6.QtWidgets import QGraphicsRectItem
+
+    candidates = [
+        value.zValue()
+        for value in scene.items(item.sceneBoundingRect().center())
+        if isinstance(value, QGraphicsRectItem)
+    ]
+    if not candidates:
+        raise AssertionError("Background item not found")
+    return max(candidates)
+
+
+def _max_line_z(scene: Any) -> float:
+    from PySide6.QtWidgets import QGraphicsLineItem
+
+    values = [
+        item.zValue()
+        for item in scene.items()
+        if isinstance(item, QGraphicsLineItem)
+    ]
+    if not values:
+        raise AssertionError("Line item not found")
+    return max(values)
+
+
+def _view_pixel_at_scene(view: Any, scene_pos: Any) -> int:
+    image = view.viewport().grab().toImage()
+    point = view.mapFromScene(scene_pos)
+    return image.pixel(point.x(), point.y())
+
+
+def _view_region_signature(view: Any, scene_rect: Any) -> tuple[int, ...]:
+    image = view.viewport().grab().toImage()
+    top_left = view.mapFromScene(scene_rect.topLeft())
+    bottom_right = view.mapFromScene(scene_rect.bottomRight())
+    x0 = max(0, min(top_left.x(), bottom_right.x()))
+    x1 = min(image.width() - 1, max(top_left.x(), bottom_right.x()))
+    y0 = max(0, min(top_left.y(), bottom_right.y()))
+    y1 = min(image.height() - 1, max(top_left.y(), bottom_right.y()))
+    return tuple(
+        image.pixel(x, y)
+        for y in range(y0, y1 + 1)
+        for x in range(x0, x1 + 1)
+    )
+
+def _offset(point: Any, dx: int, dy: int = 0) -> Any:
+    from PySide6.QtCore import QPointF
+
+    return QPointF(point.x() + dx, point.y() + dy)

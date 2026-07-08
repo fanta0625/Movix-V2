@@ -2,7 +2,7 @@ from __future__ import annotations
 
 try:
     from PySide6.QtCore import Qt
-    from PySide6.QtGui import QMouseEvent, QPainter
+    from PySide6.QtGui import QPainter
     from PySide6.QtWidgets import QGraphicsView, QWidget
 except ModuleNotFoundError as error:
     if error.name == "PySide6":
@@ -17,7 +17,7 @@ from .timeline_scene import TimelineScene
 
 
 class TimelineView(QGraphicsView):
-    """Read-only QGraphicsView for TimelineViewModel."""
+    """QGraphicsView for TimelineViewModel."""
 
     def __init__(
         self,
@@ -47,16 +47,12 @@ class TimelineView(QGraphicsView):
     def zoom_out(self) -> None:
         self.scale(1 / 1.2, 1 / 1.2)
 
-    def mousePressEvent(self, event: QMouseEvent) -> None:
-        super().mousePressEvent(event)
-        if event.button() == Qt.MouseButton.LeftButton:
-            self._timeline_scene.select_at(
-                self.mapToScene(event.position().toPoint())
-            )
-
     def _configure_view(self) -> None:
         self.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        self.setDragMode(QGraphicsView.DragMode.ScrollHandDrag)
+        self.setDragMode(QGraphicsView.DragMode.NoDrag)
+        self.setViewportUpdateMode(
+            QGraphicsView.ViewportUpdateMode.FullViewportUpdate
+        )
         self.setTransformationAnchor(
             QGraphicsView.ViewportAnchor.AnchorUnderMouse
         )
