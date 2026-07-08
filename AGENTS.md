@@ -60,6 +60,50 @@ UI 以后只是 Core 的视图，不持有工程真相。
 QGraphicsItem 不能成为工程数据源。
 ```
 
+## 第三方库与造轮子规则
+
+遇到成熟第三方库已经稳定解决的问题时，不要默认自研。实现前先评估现有库、项目已有依赖和模块边界。
+
+优先评估成熟库的领域：
+
+```text
+GUI 框架和图形渲染
+视频解码、编码、播放、导出
+音频处理和波形分析
+行业格式互操作，例如 OTIO、FCPXML
+图片处理、字体、布局、序列化校验等通用基础设施
+```
+
+允许自研的领域：
+
+```text
+Movix Timeline Core 的领域模型
+Project / Timeline / Track / Clip 的核心语义
+AI Plan 到 Timeline 的编译规则
+ViewModel 中与 Movix Timeline 强绑定的布局数据
+```
+
+新增第三方依赖前必须说明：
+
+```text
+要解决什么问题
+是否已有成熟库
+为什么选这个库
+放入 runtime dependency、optional dependency 还是 dev dependency
+是否会污染 movix.core
+```
+
+默认规则：
+
+```text
+movix.core 尽量保持无第三方运行时依赖。
+movix.compiler 默认只依赖 movix.core 和标准库。
+movix.ui.qt 可以依赖 PySide6。
+视频、音频、行业格式等复杂能力优先评估成熟库，不在 Core 中手写。
+```
+
+重大库选择或长期架构决策后续应记录为 ADR，而不是只留在对话里。
+
 ## 开发命令
 
 当前环境没有强制安装 pytest。优先使用标准库 unittest：

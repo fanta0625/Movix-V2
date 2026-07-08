@@ -202,6 +202,8 @@ project.edit_timeline(timeline_id).move(
 提交规则：
 
 - `new_start` 必须是 Core `Time`。
+- Qt 层可以使用像素坐标做临时反馈，但提交给 Core 的 `new_start` 必须先转换为对齐 Timeline `edit_rate` 的 `Time`。
+- 像素到时间的转换必须使用精确有理数或整数计算；不能使用 float 作为工程时间。
 - 如果 `target_track_id` 为空，表示同轨移动。
 - 如果 Core 返回错误，不保存、不刷新为临时拖动位置，而是回滚到 Core 当前状态。
 - 如果 Core 接受移动，以 Core 返回后的 Project 为唯一真实状态。
@@ -278,7 +280,7 @@ v0.3 的最小处理：
 6. 增加 Project JSON 保存动作。
 7. 补充最小契约测试或 smoke test。
 
-如果第 3 步涉及像素到时间转换，最终结果必须转换为 `Time` 后再进入 Core。
+如果第 3 步涉及像素到时间转换，Qt 层可以用像素坐标做临时反馈，但提交前必须用精确有理数或整数计算出对齐 Timeline `edit_rate` 的 `Time`，再进入 Core。
 
 ## 11. 验收标准
 
