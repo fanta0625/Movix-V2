@@ -1,0 +1,114 @@
+from __future__ import annotations
+
+from fractions import Fraction
+from pathlib import Path
+from unittest import TestCase
+
+from movix.app import TimelineEditCoordinator
+from movix.core import ErrorCode, Time, TimeRange
+from movix.ui import MoveClipIntent
+
+from tests.core.support import make_scenario
+
+
+class TimelineEditCoordinatorContractTests(TestCase):
+    def test_apply_move_intent_updates_core_and_returns_new_view_model(self) -> None:
+        scenario = _make_scenario_with_video_clip()
+        coordinator = TimelineEditCoordinator(
+            project=scenario.project,
+            timeline_id=scenario.editor.timeline.id,
+            pixels_per_second=50,
+        )
+
+        result = coordinator.apply_move_intent(
+            MoveClipIntent(clip_id="clip-video", new_start=Time.seconds(3))
+        )
+
+        self.assertTrue(result.accepted)
+        self.assertIsNone(result.error)
+        moved = scenario.project.get_timeline("timeline-1").get_item("clip-video")
+        self.assertEqual(moved.timeline_range.start, Time.seconds(3))
+        clips_by_id = {clip.id: clip for clip in result.view_model.clips}
+        self.assertEqual(clips_by_id["clip-video"].start, Time.seconds(3))
+        self.assertEqual(clips_by_id["clip-video"].x, Fraction(150, 1))
+
+    def test_rejected_move_returns_error_and_current_core_view_model(self) -> None:
+        scenario = _make_scenario_with_video_clip()
+        scenario.editor.insert_media_clip(
+            clip_id="clip-blocker",
+            track_id=scenario.video_track.id,
+            asset_id=scenario.asset.id,
+            stream_id="video-0",
+            at=Time.seconds(3),
+            source_range=TimeRange(Time.seconds(5), Time.seconds(2)),
+        )
+        coordinator = TimelineEditCoordinator(
+            project=scenario.project,
+            timeline_id=scenario.editor.timeline.id,
+        )
+        before_project = scenario.project.to_dict()
+
+        result = coordinator.apply_move_intent(
+            MoveClipIntent(clip_id="clip-video", new_start=Time.seconds(4))
+        )
+
+        self.assertFalse(result.accepted)
+        self.assertIsNotNone(result.error)
+        self.assertEqual(result.error.code, ErrorCode.CLIP_OVERLAP)
+        self.assertEqual(scenario.project.to_dict(), before_project)
+        clips_by_id = {clip.id: clip for clip in result.view_model.clips}
+        self.assertEqual(clips_by_id["clip-video"].start, Time.zero())
+        self.assertEqual(clips_by_id["clip-blocker"].start, Time.seconds(3))
+
+    def test_apply_move_intent_does_not_auto_save_project_json(self) -> None:
+        scenario = _make_scenario_with_video_clip()
+        saved_paths: list[object] = []
+
+        def save_json(path: object) -> None:
+            saved_paths.append(path)
+
+        scenario.project.save_json = save_json  # type: ignore[method-assign]
+        coordinator = TimelineEditCoordinator(
+            project=scenario.project,
+            timeline_id=scenario.editor.timeline.id,
+        )
+
+        result = coordinator.apply_move_intent(
+            MoveClipIntent(clip_id="clip-video", new_start=Time.seconds(3))
+        )
+
+        self.assertTrue(result.accepted)
+        self.assertEqual(saved_paths, [])
+
+    def test_move_clip_intent_is_exported_from_pure_ui_package(self) -> None:
+        from movix.ui import MoveClipIntent as PureMoveClipIntent
+
+        self.assertIs(PureMoveClipIntent, MoveClipIntent)
+
+    def test_app_layer_does_not_import_qt_or_pyside6(self) -> None:
+        app_root = Path(__file__).resolve().parents[2] / "src" / "movix" / "app"
+        source = "\n".join(path.read_text(encoding="utf-8") for path in app_root.glob("*.py"))
+
+        self.assertNotIn("movix.ui.qt", source)
+        self.assertNotIn("PySide6", source)
+
+    def test_qt_layer_does_not_call_timeline_editor_directly(self) -> None:
+        qt_root = Path(__file__).resolve().parents[2] / "src" / "movix" / "ui" / "qt"
+        source = "\n".join(path.read_text(encoding="utf-8") for path in qt_root.glob("*.py"))
+
+        self.assertNotIn("TimelineEditor", source)
+        self.assertNotIn("edit_timeline", source)
+
+
+def _make_scenario_with_video_clip():
+    scenario = make_scenario()
+    scenario.editor.insert_media_clip(
+        clip_id="clip-video",
+        track_id=scenario.video_track.id,
+        asset_id=scenario.asset.id,
+        stream_id="video-0",
+        at=Time.zero(),
+        source_range=TimeRange(Time.seconds(0), Time.seconds(2)),
+        name="Hero shot",
+    )
+    return scenario

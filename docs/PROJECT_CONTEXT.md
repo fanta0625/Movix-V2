@@ -38,7 +38,7 @@ Project JSON 保存 / 加载
 当前阶段：
 
 ```text
-v0.1-alpha 已完成，v0.2-alpha 已完成最小只读 Timeline Viewer，v0.3 计划已新增，v0.3.1 Clip 选择与 UI 身份绑定已完成，v0.3.2 像素到 Core Time 精确转换已完成
+v0.1-alpha 已完成，v0.2-alpha 已完成最小只读 Timeline Viewer，v0.3 计划已新增，v0.3.1 Clip 选择与 UI 身份绑定已完成，v0.3.2 像素到 Core Time 精确转换已完成，v0.3.3 拖动视觉反馈与移动意图生成已完成，v0.3.4 MoveClipIntent 迁移与最小 app 协调者已完成
 ```
 
 已经完成：
@@ -51,18 +51,29 @@ v0.1-alpha 已完成，v0.2-alpha 已完成最小只读 Timeline Viewer，v0.3 �
 - Simple Plan JSON v0.1 文档
 - `compile_simple_plan(plan)` 编译器
 - `examples/simple_plan_to_project.py`
-- `movix.ui.viewmodel.TimelineViewModel` 纯 Python 只读显示数据
-- `movix.ui.qt` 最小只读 QGraphicsView Timeline Viewer
+- `movix.ui.viewmodel.TimelineViewModel` 纯 Python 显示数据
+- `movix.ui.intents.MoveClipIntent` 纯 Python UI 意图
+- `movix.ui.qt` QGraphicsView Timeline Viewer、选择、拖动反馈和移动意图信号
+- `movix.app.TimelineEditCoordinator` 最小编辑协调者
 - v0.3.1 Clip 选择与 UI 身份绑定
 - v0.3.2 像素位置到 Core Time 精确转换
+- v0.3.3 拖动视觉反馈与 `MoveClipIntent` 生成
+- v0.3.4 `MoveClipIntent` 迁移与最小 app 协调者
 - `examples/timeline_viewer.py`
 - `docs/architecture/MOVIX_V2_V0_3_PLAN.md`
+- `docs/architecture/MOVIX_V2_V0_3_4_COORDINATOR.md`
 - 契约测试
 
 当前核心闭环已经成立：
 
 ```text
 Simple Plan JSON -> Compiler -> Core Project -> Project JSON
+```
+
+v0.3.4 内存编辑闭环也已成立：
+
+```text
+MoveClipIntent -> TimelineEditor.move() -> TimelineViewModel -> Qt Scene refresh
 ```
 
 ## 3. 当前模块边界
@@ -74,6 +85,7 @@ movix.core
 movix.compiler
 movix.ui.viewmodel
 movix.ui.qt
+movix.app
 ```
 
 依赖规则：
@@ -83,7 +95,7 @@ core 不依赖 compiler、ui、app
 compiler 可以依赖 core
 ui.viewmodel 可以依赖 core，但不能依赖 PySide6
 ui.qt 可以依赖 core、ui.viewmodel、PySide6
-app 后续负责组装 core、compiler、ui
+app 可以依赖 core、ui.viewmodel 和纯 Python ui intents，但不能依赖 PySide6
 ```
 
 重要原则：
@@ -99,19 +111,24 @@ QGraphicsItem 只是渲染结果。
 v0.3 的推荐下一步：
 
 ```text
-基于 v0.3.2 转换能力实现拖动视觉反馈和移动意图生成
+在 v0.3.4 内存编辑闭环基础上继续完善 v0.3：保存 Project JSON、用户可见错误提示和后续手动 UI smoke test
 ```
 
 TimelineViewModel 已经先按纯 Python 实现，不依赖 PySide6。
 
-当前 UI 结构：
+当前 UI / App 结构：
 
 ```text
+src/movix/app/
+├── __init__.py
+└── timeline_editing.py
 src/movix/ui/
 ├── __init__.py
+├── intents.py
 ├── viewmodel/
 │   ├── __init__.py
-│   └── timeline.py
+│   ├── timeline.py
+│   └── time_mapping.py
 └── qt/
     ├── __init__.py
     ├── timeline_scene.py
@@ -177,11 +194,12 @@ docs/formats/PROJECT_JSON_V0_1.md
 docs/formats/SIMPLE_PLAN_JSON_V0_1.md
 ```
 
-设计 UI / ViewModel：
+设计 UI / ViewModel / App 协调者：
 
 ```text
 docs/architecture/MOVIX_V2_ARCHITECTURE_V0_2.md
 docs/architecture/MOVIX_V2_V0_3_PLAN.md
+docs/architecture/MOVIX_V2_V0_3_4_COORDINATOR.md
 ```
 
 讨论产品方向：
@@ -201,7 +219,7 @@ python -m unittest discover
 最近已知测试规模：
 
 ```text
-130 tests OK
+145 tests OK
 ```
 
 ## 7. 文档维护规则

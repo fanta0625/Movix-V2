@@ -5,7 +5,7 @@ from fractions import Fraction
 from typing import Final
 
 try:
-    from PySide6.QtCore import QPointF, QRectF, Qt
+    from PySide6.QtCore import QPointF, QRectF, Qt, Signal
     from PySide6.QtGui import QBrush, QColor, QFont, QPainter, QPen, QTransform
     from PySide6.QtWidgets import (
         QGraphicsItem,
@@ -19,7 +19,8 @@ except ModuleNotFoundError as error:
         ) from error
     raise
 
-from movix.core import EntityId, Time, TrackKind
+from movix.core import EntityId, TrackKind
+from movix.ui import MoveClipIntent
 from movix.ui.viewmodel import (
     ClipKind,
     ClipView,
@@ -49,13 +50,6 @@ _CLIP_SELECTED_BORDER = QColor("#0f172a")
 _Z_GRID_LAYER: Final[int] = 0
 _Z_CLIP: Final[int] = 10
 _Z_SELECTED_CLIP: Final[int] = 20
-
-
-@dataclass(frozen=True, slots=True)
-class MoveClipIntent:
-    clip_id: EntityId
-    new_start: Time
-    target_track_id: EntityId | None = None
 
 
 @dataclass(slots=True)
@@ -279,6 +273,8 @@ class _TimelineClipItem(QGraphicsItem):
 class TimelineScene(QGraphicsScene):
     """Render a TimelineViewModel into an interactive QGraphicsScene."""
 
+    move_intent_created = Signal(object)
+
     def __init__(
         self,
         view_model: TimelineViewModel | None = None,
@@ -365,17 +361,13 @@ class TimelineScene(QGraphicsScene):
             self.clear_clip_selection()
             return True
 
-        was_selected = self._selected_clip_id == clip_item.clip_id
         self.select_clip(clip_item.clip_id)
-        if was_selected:
-            self._drag_state = _DragState(
-                item=clip_item,
-                press_scene_x=_scene_x_to_fraction(scene_pos),
-                original_pos_x=float(clip_item.pos().x()),
-                original_pos_y=float(clip_item.pos().y()),
-            )
-        else:
-            self._drag_state = None
+        self._drag_state = _DragState(
+            item=clip_item,
+            press_scene_x=_scene_x_to_fraction(scene_pos),
+            original_pos_x=float(clip_item.pos().x()),
+            original_pos_y=float(clip_item.pos().y()),
+        )
         return True
 
     def handle_mouse_move(self, scene_pos: QPointF) -> bool:
@@ -421,6 +413,7 @@ class TimelineScene(QGraphicsScene):
             target_track_id=None,
         )
         self._last_move_intent = intent
+        self.move_intent_created.emit(intent)
         return intent
 
     def mousePressEvent(self, event: QGraphicsSceneMouseEvent) -> None:

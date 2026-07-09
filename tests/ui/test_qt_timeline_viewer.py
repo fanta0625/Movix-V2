@@ -92,7 +92,38 @@ class QtTimelineViewerSmokeTests(TestCase):
         self.assertFalse(subtitle_item.isSelected())
         self.assertEqual(scenario.project.to_dict(), before_project)
 
-    def test_unselected_clip_press_selects_but_does_not_drag(self) -> None:
+    def test_unselected_clip_press_can_select_and_drag_same_gesture(self) -> None:
+        app = self._ensure_app()
+        self.assertIsNotNone(app)
+
+        from movix.ui.qt import MoveClipIntent, TimelineScene
+
+        scenario, view_model = self._make_view_model_with_clips()
+        before_project = scenario.project.to_dict()
+        scene = TimelineScene(view_model)
+        video_item = _clip_items_by_id(scene)["clip-video"]
+        center = video_item.sceneBoundingRect().center()
+
+        handled = scene.handle_mouse_press(center)
+        moved = scene.handle_mouse_move(_offset(center, 40))
+        intent = scene.handle_mouse_release(_offset(center, 40))
+        expected = MoveClipIntent(
+            clip_id="clip-video",
+            new_start=Time.frames(10, view_model.edit_rate),
+            target_track_id=None,
+        )
+
+        self.assertTrue(handled)
+        self.assertTrue(moved)
+        self.assertEqual(intent, expected)
+        self.assertEqual(scene.last_move_intent, expected)
+        self.assertEqual(scene.selected_clip_id, "clip-video")
+        self.assertFalse(scene.has_active_drag)
+        self.assertAlmostEqual(video_item.pos().x(), 0.0)
+        self.assertEqual(scenario.project.to_dict(), before_project)
+        self.assertIs(scene.view_model, view_model)
+
+    def test_unselected_clip_click_without_movement_selects_without_intent(self) -> None:
         app = self._ensure_app()
         self.assertIsNotNone(app)
 
@@ -105,16 +136,14 @@ class QtTimelineViewerSmokeTests(TestCase):
         center = video_item.sceneBoundingRect().center()
 
         handled = scene.handle_mouse_press(center)
-        moved = scene.handle_mouse_move(_offset(center, 40))
-        intent = scene.handle_mouse_release(_offset(center, 40))
+        intent = scene.handle_mouse_release(center)
 
         self.assertTrue(handled)
-        self.assertFalse(moved)
         self.assertIsNone(intent)
         self.assertIsNone(scene.last_move_intent)
         self.assertEqual(scene.selected_clip_id, "clip-video")
         self.assertFalse(scene.has_active_drag)
-        self.assertEqual(video_item.pos().x(), 0.0)
+        self.assertAlmostEqual(video_item.pos().x(), 0.0)
         self.assertEqual(scenario.project.to_dict(), before_project)
         self.assertIs(scene.view_model, view_model)
 
@@ -373,7 +402,7 @@ class QtTimelineViewerSmokeTests(TestCase):
         self.assertEqual(scene.selectedItems(), [])
         view.close()
 
-    def test_view_drag_selected_clip_generates_move_intent(self) -> None:
+    def test_view_drag_unselected_clip_generates_move_intent(self) -> None:
         app = self._ensure_app()
 
         from PySide6.QtCore import QPoint, Qt
@@ -396,7 +425,6 @@ class QtTimelineViewerSmokeTests(TestCase):
         )
 
         scene = view.timeline_scene
-        scene.select_clip("clip-video")
         video_item = _clip_items_by_id(scene)["clip-video"]
         video_center = view.mapFromScene(video_item.sceneBoundingRect().center())
         release_pos = video_center + QPoint(40, 0)
@@ -429,6 +457,66 @@ class QtTimelineViewerSmokeTests(TestCase):
         self.assertAlmostEqual(video_item.pos().x(), 0.0)
         self.assertEqual(scenario.project.to_dict(), before_project)
         self.assertIs(scene.view_model, view_model)
+        view.close()
+
+    def test_view_drag_unselected_clip_can_apply_app_coordinator_and_refresh_scene(self) -> None:
+        app = self._ensure_app()
+
+        from PySide6.QtCore import QPoint, Qt
+        from PySide6.QtTest import QTest
+
+        from movix.app import TimelineEditCoordinator
+        from movix.ui.qt import TimelineView
+
+        scenario, view_model = self._make_view_model_with_clips()
+        coordinator = TimelineEditCoordinator(
+            project=scenario.project,
+            timeline_id=scenario.editor.timeline.id,
+        )
+        view = TimelineView(view_model)
+        view.resize(800, 320)
+        view.show()
+        app.processEvents()
+        results = []
+
+        def apply_move_intent(intent: object) -> None:
+            result = coordinator.apply_move_intent(intent)
+            results.append(result)
+            view.set_view_model(result.view_model)
+
+        view.timeline_scene.move_intent_created.connect(apply_move_intent)
+        scene = view.timeline_scene
+        video_item = _clip_items_by_id(scene)["clip-video"]
+        video_center = view.mapFromScene(video_item.sceneBoundingRect().center())
+        release_pos = video_center + QPoint(40, 0)
+
+        QTest.mousePress(
+            view.viewport(),
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+            video_center,
+        )
+        QTest.mouseMove(view.viewport(), release_pos)
+        app.processEvents()
+        QTest.mouseRelease(
+            view.viewport(),
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+            release_pos,
+        )
+        app.processEvents()
+
+        self.assertEqual(len(results), 1)
+        self.assertTrue(results[0].accepted)
+        moved = scenario.project.get_timeline("timeline-1").get_item("clip-video")
+        self.assertEqual(
+            moved.timeline_range.start,
+            Time.frames(10, view_model.edit_rate),
+        )
+        self.assertIs(view.timeline_scene.view_model, results[0].view_model)
+        clips_by_id = {clip.id: clip for clip in results[0].view_model.clips}
+        refreshed_item = _clip_items_by_id(view.timeline_scene)["clip-video"]
+        self.assertEqual(refreshed_item.timeline_x, clips_by_id["clip-video"].x)
         view.close()
 
     def _ensure_app(self) -> Any:

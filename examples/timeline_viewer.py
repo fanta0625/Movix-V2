@@ -9,13 +9,14 @@ SRC = ROOT / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
+from movix.app import TimelineEditCoordinator
 from movix.core import Project, Time
-from movix.ui.viewmodel import TimelineViewModel
+from movix.ui import MoveClipIntent
 
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Open a Movix Project JSON file in the read-only Qt timeline viewer.",
+        description="Open a Movix Project JSON file in the Qt timeline viewer.",
     )
     parser.add_argument(
         "project_json",
@@ -51,11 +52,13 @@ def main() -> int:
         print("Project has no main timeline. Pass --timeline-id.", file=sys.stderr)
         return 2
     timeline = project.get_timeline(timeline_id)
-    view_model = TimelineViewModel.from_timeline(
-        timeline,
+    coordinator = TimelineEditCoordinator(
+        project=project,
+        timeline_id=timeline_id,
         pixels_per_second=args.pixels_per_second,
         tick_interval=Time.seconds(args.tick_interval),
     )
+    view_model = coordinator.build_view_model()
 
     try:
         from PySide6.QtWidgets import QApplication
@@ -71,6 +74,21 @@ def main() -> int:
 
     app = QApplication.instance() or QApplication(sys.argv)
     view = TimelineView(view_model)
+
+    def apply_move_intent(intent: MoveClipIntent) -> None:
+        result = coordinator.apply_move_intent(intent)
+        view.set_view_model(result.view_model)
+        try:
+            view.timeline_scene.select_clip(intent.clip_id)
+        except ValueError:
+            pass
+        if not result.accepted and result.error is not None:
+            print(
+                f"Move rejected: {result.error.code.value}: {result.error.message}",
+                file=sys.stderr,
+            )
+
+    view.timeline_scene.move_intent_created.connect(apply_move_intent)
     view.setWindowTitle(f"{project.name} - {timeline.name}")
     view.resize(1000, 600)
     view.show()

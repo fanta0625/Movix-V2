@@ -1,7 +1,9 @@
 """Qt renderers for Movix UI ViewModels."""
 
 try:
-    from .timeline_scene import MoveClipIntent, TimelineScene
+    from movix.ui import MoveClipIntent
+
+    from .timeline_scene import TimelineScene
     from .timeline_view import TimelineView
 except ModuleNotFoundError as error:
     if error.name == "PySide6":
