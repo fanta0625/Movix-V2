@@ -61,7 +61,6 @@ v0.1-alpha 已完成，v0.2-alpha 已完成最小只读 Timeline Viewer，v0.3 �
 - v0.3.4 `MoveClipIntent` 迁移与最小 app 协调者
 - `examples/timeline_viewer.py`
 - `docs/architecture/MOVIX_V2_V0_3_PLAN.md`
-- `docs/architecture/MOVIX_V2_V0_3_4_COORDINATOR.md`
 - 契约测试
 
 当前核心闭环已经成立：
@@ -199,7 +198,6 @@ docs/formats/SIMPLE_PLAN_JSON_V0_1.md
 ```text
 docs/architecture/MOVIX_V2_ARCHITECTURE_V0_2.md
 docs/architecture/MOVIX_V2_V0_3_PLAN.md
-docs/architecture/MOVIX_V2_V0_3_4_COORDINATOR.md
 ```
 
 讨论产品方向：

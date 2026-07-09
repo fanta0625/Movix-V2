@@ -65,8 +65,7 @@ TimelineEditor.move()
 | `formats/PROJECT_JSON_V0_1.md` | 工程保存格式 | 修改 Project JSON、保存/加载逻辑时读 |
 | `formats/SIMPLE_PLAN_JSON_V0_1.md` | Compiler 输入格式 | 修改 Simple Plan 或 Compiler 时读 |
 | `architecture/MOVIX_V2_ARCHITECTURE_V0_2.md` | v0.2 模块架构 | 设计 UI、ViewModel、模块依赖时读 |
-| `architecture/MOVIX_V2_V0_3_PLAN.md` | v0.3 最小可编辑 Timeline 计划 | 设计选择、拖动移动、刷新 Scene、保存 Project JSON 时读 |
-| `architecture/MOVIX_V2_V0_3_4_COORDINATOR.md` | v0.3.4 最小编辑协调者设计 | 设计 MoveClipIntent 接入 Core、ViewModel 刷新和 app 边界时读 |
+| `architecture/MOVIX_V2_V0_3_PLAN.md` | v0.3 最小可编辑 Timeline 计划 | 设计选择、拖动移动、app 协调者、刷新 Scene、保存 Project JSON 时读 |
 
 ## 4. 文档分层
 
@@ -118,7 +117,6 @@ docs/formats/SIMPLE_PLAN_JSON_V0_1.md
 docs/product/MOVIX_V2_PRODUCT.md
 docs/architecture/MOVIX_V2_ARCHITECTURE_V0_2.md
 docs/architecture/MOVIX_V2_V0_3_PLAN.md
-docs/architecture/MOVIX_V2_V0_3_4_COORDINATOR.md
 ```
 
 要求：

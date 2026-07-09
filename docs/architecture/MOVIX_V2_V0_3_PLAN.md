@@ -150,16 +150,63 @@ target_track_id | None
 
 QGraphicsItem 可以保存 `clip_id` 作为选择和命中测试用的引用键，也可以保存当前显示矩形；这些都是 UI 状态，不是工程数据。
 
-### 5.4 组装层
+### 5.4 movix.app 组装层
 
-v0.3 可以先不引入完整 `movix.app`。但必须有一个明确的协调者承担以下职责，可以先放在 example 或后续最小 app/controller 中：
+v0.3 使用最小 `movix.app` 组装层连接 UI 意图、Core 编辑和 ViewModel 刷新。
 
-1. 持有当前 `Project`、`timeline_id` 和 Project JSON 路径。
-2. 接收 `ui.qt` 发出的移动意图。
+依赖方向：
+
+```text
+movix.app -> movix.core
+movix.app -> movix.ui.viewmodel
+movix.app -> movix.ui.intents
+movix.app 不依赖 PySide6
+movix.ui.qt 不直接调用 TimelineEditor.move()
+```
+
+`MoveClipIntent` 是 UI 意图，不是 Qt 专有类型，应放在纯 Python 模块：
+
+```text
+src/movix/ui/intents.py
+```
+
+这样 `movix.ui.qt` 可以生成 intent，`movix.app` 可以消费 intent，而不会让 `movix.app` 导入 PySide6。
+
+最小协调者使用一个很薄的 session/coordinator 对象：
+
+```python
+coordinator = TimelineEditCoordinator(
+    project=project,
+    timeline_id=timeline_id,
+)
+
+result = coordinator.apply_move_intent(intent)
+```
+
+`result` 至少表达：
+
+```text
+accepted: bool
+view_model: TimelineViewModel
+error: CoreError | None
+```
+
+最小协调者负责：
+
+1. 持有当前 `Project` 和 `timeline_id`。
+2. 接收 `MoveClipIntent`。
 3. 调用 `project.edit_timeline(timeline_id).move(...)`。
-4. 成功后重新生成 `TimelineViewModel`。
-5. 通知 Qt Scene 使用新 ViewModel 重建显示。
-6. 执行保存 Project JSON。
+4. 移动成功后，从最新 Core Timeline 重新生成 `TimelineViewModel`。
+5. 移动失败时返回 `CoreError`，并提供从当前 Core 状态生成的 `TimelineViewModel`。
+
+最小协调者不负责：
+
+- 绘制 Qt Scene。
+- 解释 QGraphicsItem 坐标。
+- 复制 Core 的重叠、轨道类型或帧对齐校验。
+- 自动保存 Project JSON。
+
+调用方拿到 `result.view_model` 后，再调用 Qt View 或 Scene 的刷新方法。刷新动作发生在外层 glue code，不发生在 Core 或 ViewModel 内部。
 
 这个协调者是 UI 意图和 Core 编辑之间的边界，不应把业务规则下沉到 QGraphicsItem。
 
@@ -276,7 +323,7 @@ v0.3 的最小处理：
 1. 为 Clip Item 增加 `clip_id` 绑定和选中样式。
 2. 在 Qt Timeline 中实现单选状态。
 3. 实现拖动视觉反馈，拖动结束时生成移动意图。
-4. 增加最小协调者，接收移动意图并调用 `TimelineEditor.move()`。
+4. 增加 `movix.app` 最小协调者，接收移动意图并调用 `TimelineEditor.move()`。
 5. 移动成功后重新生成 ViewModel 并重建 Scene。
 6. 增加 Project JSON 保存动作。
 7. 补充最小契约测试或 smoke test。
@@ -292,17 +339,20 @@ v0.3 完成时，应满足：
 3. 可以拖动该 Clip 到新的开始时间。
 4. 移动提交必须调用 `TimelineEditor.move()`。
 5. Core 拒绝的移动不会污染 UI 或 Project JSON。
-6. 移动成功后 Scene 显示来自重新生成的 ViewModel。
-7. 保存后的 Project JSON 反映移动后的 Core Project。
-8. 重新打开保存后的 Project JSON，Clip 位置与保存前一致。
-9. `movix.core` 和 `movix.compiler` 不引入 PySide6 依赖。
-10. QGraphicsItem 不是工程数据源。
+6. 协调者不依赖 PySide6，movix.ui.qt 不直接调用 TimelineEditor.move()。
+7. 移动成功后 Scene 显示来自重新生成的 ViewModel。
+8. 保存后的 Project JSON 反映移动后的 Core Project。
+9. 重新打开保存后的 Project JSON，Clip 位置与保存前一致。
+10. `movix.core` 和 `movix.compiler` 不引入 PySide6 依赖。
+11. QGraphicsItem 不是工程数据源。
 
 ## 12. 设计决策摘要
 
 - v0.3 从“能看见工程”推进到“能移动一个 Clip 并保存工程”。
 - Core 继续是工程真相。
 - `ui.qt` 只发出用户意图。
+- `MoveClipIntent` 属于纯 Python `movix.ui.intents`，不是 Qt 专有类型。
+- `movix.app` 承担 UI 意图到 Core 编辑、ViewModel 刷新的协调边界，并且不依赖 PySide6。
 - 编辑必须通过 `TimelineEditor`。
 - ViewModel 每次从 Core 重新生成。
 - Qt Scene 每次从 ViewModel 刷新。
