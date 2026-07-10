@@ -38,7 +38,7 @@ Project JSON 保存 / 加载
 当前阶段：
 
 ```text
-v0.1-alpha 已完成，v0.2-alpha 已完成最小只读 Timeline Viewer，v0.3 计划已新增，v0.3.1 Clip 选择与 UI 身份绑定已完成，v0.3.2 像素到 Core Time 精确转换已完成，v0.3.3 拖动视觉反馈与移动意图生成已完成，v0.3.4 MoveClipIntent 迁移与最小 app 协调者已完成，v0.3.5 显式保存 Project JSON 已完成
+v0.1-alpha、v0.2-alpha 和 v0.3-alpha 均已完成；当前准备进入 v0.4 设计。
 ```
 
 已经完成：
@@ -70,10 +70,10 @@ v0.1-alpha 已完成，v0.2-alpha 已完成最小只读 Timeline Viewer，v0.3 �
 Simple Plan JSON -> Compiler -> Core Project -> Project JSON
 ```
 
-v0.3.4 内存编辑闭环也已成立：
+v0.3 编辑与保存闭环已通过自动测试和真实 Qt 手动 smoke test：
 
 ```text
-MoveClipIntent -> TimelineEditor.move() -> TimelineViewModel -> Qt Scene refresh
+MoveClipIntent -> TimelineEditor.move() -> TimelineViewModel -> Qt Scene refresh -> Ctrl+S -> Project JSON reload
 ```
 
 ## 3. 当前模块边界
@@ -108,10 +108,10 @@ QGraphicsItem 只是渲染结果。
 
 ## 4. 当前下一步
 
-v0.3 的推荐下一步：
+下一步：
 
 ```text
-进行 v0.3 编辑和保存闭环的手动 UI smoke test，并继续完善用户可见错误提示
+设计 v0.4 最小裁剪闭环：通过 Clip 左右裁剪手柄发出纯 Python 裁剪意图，调用既有 Core trim API，并复用 v0.3 的刷新、dirty 与显式保存链路。
 ```
 
 TimelineViewModel 已经先按纯 Python 实现，不依赖 PySide6。

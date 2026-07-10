@@ -2,7 +2,7 @@
 
 ## 1. 文档状态
 
-- 状态：v0.3-alpha 计划文档
+- 状态：v0.3-alpha 已完成
 - 前置成果：v0.2-alpha 最小只读 Timeline Viewer 已完成
 - 适用范围：从只读 Timeline Viewer 推进到最小可编辑 Timeline
 
@@ -394,7 +394,14 @@ v0.3 完成时，应满足：
 10. `movix.core` 和 `movix.compiler` 不引入 PySide6 依赖。
 11. QGraphicsItem 不是工程数据源。
 
-## 12. 设计决策摘要
+## 12. 验收结果
+
+v0.3 已完成以下验收：
+
+- `python -m pytest`：150 passed。
+- 已完成真实 Qt 手动 smoke test：窗口打开、Clip 选择、合法拖动、Core 拒绝后的回退、dirty 标记、显式保存、重新打开后的位置保持、静态标签和表格线稳定，以及无 traceback。
+
+## 13. 设计决策摘要
 
 - v0.3 从“能看见工程”推进到“能移动一个 Clip 并保存工程”。
 - Core 继续是工程真相。
