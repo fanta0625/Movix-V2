@@ -2,10 +2,11 @@ from __future__ import annotations
 
 from fractions import Fraction
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest import TestCase
 
 from movix.app import TimelineEditCoordinator
-from movix.core import ErrorCode, Time, TimeRange
+from movix.core import ErrorCode, Project, Time, TimeRange
 from movix.ui import MoveClipIntent
 
 from tests.core.support import make_scenario
@@ -25,6 +26,7 @@ class TimelineEditCoordinatorContractTests(TestCase):
         )
 
         self.assertTrue(result.accepted)
+        self.assertTrue(coordinator.is_dirty)
         self.assertIsNone(result.error)
         moved = scenario.project.get_timeline("timeline-1").get_item("clip-video")
         self.assertEqual(moved.timeline_range.start, Time.seconds(3))
@@ -53,6 +55,7 @@ class TimelineEditCoordinatorContractTests(TestCase):
         )
 
         self.assertFalse(result.accepted)
+        self.assertFalse(coordinator.is_dirty)
         self.assertIsNotNone(result.error)
         self.assertEqual(result.error.code, ErrorCode.CLIP_OVERLAP)
         self.assertEqual(scenario.project.to_dict(), before_project)
@@ -71,6 +74,7 @@ class TimelineEditCoordinatorContractTests(TestCase):
         coordinator = TimelineEditCoordinator(
             project=scenario.project,
             timeline_id=scenario.editor.timeline.id,
+            project_json_path="project.movix.json",
         )
 
         result = coordinator.apply_move_intent(
@@ -78,7 +82,51 @@ class TimelineEditCoordinatorContractTests(TestCase):
         )
 
         self.assertTrue(result.accepted)
+        self.assertTrue(coordinator.is_dirty)
         self.assertEqual(saved_paths, [])
+
+    def test_save_project_requires_project_json_path(self) -> None:
+        scenario = _make_scenario_with_video_clip()
+        coordinator = TimelineEditCoordinator(
+            project=scenario.project,
+            timeline_id=scenario.editor.timeline.id,
+        )
+
+        self.assertFalse(coordinator.can_save)
+        self.assertIsNone(coordinator.project_json_path)
+        with self.assertRaisesRegex(ValueError, "project_json_path"):
+            coordinator.save_project()
+
+    def test_explicit_save_persists_current_core_project_and_can_reload(self) -> None:
+        scenario = _make_scenario_with_video_clip()
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "project.movix.json"
+            scenario.project.save_json(path)
+            coordinator = TimelineEditCoordinator(
+                project=scenario.project,
+                timeline_id=scenario.editor.timeline.id,
+                project_json_path=path,
+            )
+
+            result = coordinator.apply_move_intent(
+                MoveClipIntent(clip_id="clip-video", new_start=Time.seconds(3))
+            )
+            restored_before_save = Project.load_json(path)
+
+            saved_path = coordinator.save_project()
+            restored_after_save = Project.load_json(path)
+
+        self.assertTrue(result.accepted)
+        self.assertEqual(saved_path, path)
+        self.assertFalse(coordinator.is_dirty)
+        before_item = restored_before_save.get_timeline("timeline-1").get_item(
+            "clip-video"
+        )
+        after_item = restored_after_save.get_timeline("timeline-1").get_item(
+            "clip-video"
+        )
+        self.assertEqual(before_item.timeline_range.start, Time.zero())
+        self.assertEqual(after_item.timeline_range.start, Time.seconds(3))
 
     def test_move_clip_intent_is_exported_from_pure_ui_package(self) -> None:
         from movix.ui import MoveClipIntent as PureMoveClipIntent
@@ -87,17 +135,22 @@ class TimelineEditCoordinatorContractTests(TestCase):
 
     def test_app_layer_does_not_import_qt_or_pyside6(self) -> None:
         app_root = Path(__file__).resolve().parents[2] / "src" / "movix" / "app"
-        source = "\n".join(path.read_text(encoding="utf-8") for path in app_root.glob("*.py"))
+        source = "\n".join(
+            path.read_text(encoding="utf-8") for path in app_root.glob("*.py")
+        )
 
         self.assertNotIn("movix.ui.qt", source)
         self.assertNotIn("PySide6", source)
 
     def test_qt_layer_does_not_call_timeline_editor_directly(self) -> None:
         qt_root = Path(__file__).resolve().parents[2] / "src" / "movix" / "ui" / "qt"
-        source = "\n".join(path.read_text(encoding="utf-8") for path in qt_root.glob("*.py"))
+        source = "\n".join(
+            path.read_text(encoding="utf-8") for path in qt_root.glob("*.py")
+        )
 
         self.assertNotIn("TimelineEditor", source)
         self.assertNotIn("edit_timeline", source)
+        self.assertNotIn("save_json", source)
 
 
 def _make_scenario_with_video_clip():

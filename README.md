@@ -79,16 +79,22 @@ docs/product/
 
 ## 运行测试
 
+安装开发依赖：
+
+```powershell
+python -m pip install -e ".[dev]"
+```
+
 默认测试命令：
 
 ```powershell
-python -m unittest discover
+python -m pytest
 ```
 
 最近已知结果：
 
 ```text
-121 tests OK, 1 skipped
+150 tests passed
 ```
 
 如果未安装 PySide6，Qt smoke test 跳过是预期行为。

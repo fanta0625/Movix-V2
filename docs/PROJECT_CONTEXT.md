@@ -38,7 +38,7 @@ Project JSON 保存 / 加载
 当前阶段：
 
 ```text
-v0.1-alpha 已完成，v0.2-alpha 已完成最小只读 Timeline Viewer，v0.3 计划已新增，v0.3.1 Clip 选择与 UI 身份绑定已完成，v0.3.2 像素到 Core Time 精确转换已完成，v0.3.3 拖动视觉反馈与移动意图生成已完成，v0.3.4 MoveClipIntent 迁移与最小 app 协调者已完成
+v0.1-alpha 已完成，v0.2-alpha 已完成最小只读 Timeline Viewer，v0.3 计划已新增，v0.3.1 Clip 选择与 UI 身份绑定已完成，v0.3.2 像素到 Core Time 精确转换已完成，v0.3.3 拖动视觉反馈与移动意图生成已完成，v0.3.4 MoveClipIntent 迁移与最小 app 协调者已完成，v0.3.5 显式保存 Project JSON 已完成
 ```
 
 已经完成：
@@ -59,6 +59,7 @@ v0.1-alpha 已完成，v0.2-alpha 已完成最小只读 Timeline Viewer，v0.3 �
 - v0.3.2 像素位置到 Core Time 精确转换
 - v0.3.3 拖动视觉反馈与 `MoveClipIntent` 生成
 - v0.3.4 `MoveClipIntent` 迁移与最小 app 协调者
+- v0.3.5 显式保存 Project JSON、启动初始化路径与最小 dirty 标记
 - `examples/timeline_viewer.py`
 - `docs/architecture/MOVIX_V2_V0_3_PLAN.md`
 - 契约测试
@@ -110,7 +111,7 @@ QGraphicsItem 只是渲染结果。
 v0.3 的推荐下一步：
 
 ```text
-在 v0.3.4 内存编辑闭环基础上继续完善 v0.3：保存 Project JSON、用户可见错误提示和后续手动 UI smoke test
+进行 v0.3 编辑和保存闭环的手动 UI smoke test，并继续完善用户可见错误提示
 ```
 
 TimelineViewModel 已经先按纯 Python 实现，不依赖 PySide6。
@@ -211,13 +212,13 @@ docs/product/MOVIX_V2_PRODUCT.md
 当前测试命令：
 
 ```powershell
-python -m unittest discover
+python -m pytest
 ```
 
 最近已知测试规模：
 
 ```text
-145 tests OK
+150 tests OK
 ```
 
 ## 7. 文档维护规则

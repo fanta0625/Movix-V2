@@ -10,7 +10,7 @@ if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
 from movix.app import TimelineEditCoordinator
-from movix.core import Project, Time
+from movix.core import CoreError, Project, Time
 from movix.ui import MoveClipIntent
 
 
@@ -22,7 +22,10 @@ def parse_args() -> argparse.Namespace:
         "project_json",
         nargs="?",
         type=Path,
-        help="Project JSON path. If omitted, a demo project is generated in memory.",
+        help=(
+            "Project JSON path. A missing path or empty file is initialized with a "
+            "demo project; if omitted, a demo project is generated in memory."
+        ),
     )
     parser.add_argument(
         "--timeline-id",
@@ -44,8 +47,16 @@ def parse_args() -> argparse.Namespace:
 
 def main() -> int:
     args = parse_args()
-    project = _load_project(args.project_json)
-    project.validate()
+
+    try:
+        project = _load_project(args.project_json)
+        project.validate()
+    except CoreError as error:
+        print(_format_core_error("Project JSON load failed", error), file=sys.stderr)
+        return 2
+    except OSError as error:
+        print(f"Project JSON initialization failed: {error}", file=sys.stderr)
+        return 2
 
     timeline_id = args.timeline_id or project.main_timeline_id
     if timeline_id is None:
@@ -57,10 +68,12 @@ def main() -> int:
         timeline_id=timeline_id,
         pixels_per_second=args.pixels_per_second,
         tick_interval=Time.seconds(args.tick_interval),
+        project_json_path=args.project_json,
     )
     view_model = coordinator.build_view_model()
 
     try:
+        from PySide6.QtGui import QKeySequence, QShortcut
         from PySide6.QtWidgets import QApplication
         from movix.ui.qt import TimelineView
     except ModuleNotFoundError as error:
@@ -75,6 +88,10 @@ def main() -> int:
     app = QApplication.instance() or QApplication(sys.argv)
     view = TimelineView(view_model)
 
+    def update_window_title() -> None:
+        dirty_marker = " *" if coordinator.is_dirty else ""
+        view.setWindowTitle(f"{project.name} - {timeline.name}{dirty_marker}")
+
     def apply_move_intent(intent: MoveClipIntent) -> None:
         result = coordinator.apply_move_intent(intent)
         view.set_view_model(result.view_model)
@@ -82,28 +99,67 @@ def main() -> int:
             view.timeline_scene.select_clip(intent.clip_id)
         except ValueError:
             pass
+        update_window_title()
         if not result.accepted and result.error is not None:
             print(
                 f"Move rejected: {result.error.code.value}: {result.error.message}",
                 file=sys.stderr,
             )
 
+    def save_project() -> None:
+        if not coordinator.can_save:
+            print(
+                "Save skipped: no Project JSON path. Open a file to enable Ctrl+S.",
+                file=sys.stderr,
+            )
+            return
+        try:
+            path = coordinator.save_project()
+        except OSError as error:
+            print(f"Save failed: {error}", file=sys.stderr)
+            return
+        update_window_title()
+        print(f"Saved Project JSON: {path}")
+
     view.timeline_scene.move_intent_created.connect(apply_move_intent)
-    view.setWindowTitle(f"{project.name} - {timeline.name}")
+    save_shortcut = QShortcut(QKeySequence.StandardKey.Save, view)
+    save_shortcut.activated.connect(save_project)
+    view._movix_save_shortcut = save_shortcut  # type: ignore[attr-defined]
+    update_window_title()
     view.resize(1000, 600)
     view.show()
     return int(app.exec())
 
 
 def _load_project(path: Path | None) -> Project:
-    if path is not None:
-        return Project.load_json(path)
+    if path is None:
+        return _build_demo_project()
 
+    if path.exists() and not path.is_file():
+        raise OSError(f"Project JSON path is not a file: {path}")
+    if not path.exists() or path.stat().st_size == 0:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        project = _build_demo_project()
+        project.save_json(path)
+        print(f"Initialized Project JSON: {path}")
+        return project
+
+    return Project.load_json(path)
+
+
+def _build_demo_project() -> Project:
     from movix.compiler import compile_simple_plan
 
     from simple_plan_to_project import build_demo_plan
 
     return compile_simple_plan(build_demo_plan())
+
+
+def _format_core_error(prefix: str, error: CoreError) -> str:
+    message = f"{prefix}: {error.code.value}: {error.message}"
+    if error.path is not None:
+        message = f"{message} ({error.path})"
+    return message
 
 
 if __name__ == "__main__":

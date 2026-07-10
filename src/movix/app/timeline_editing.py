@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from os import PathLike
+from pathlib import Path
 
 from movix.core import CoreError, EntityId, Project, Time
 from movix.ui import MoveClipIntent
@@ -33,6 +35,7 @@ class TimelineEditCoordinator:
         track_gap: int = 4,
         ruler_height: int = 32,
         tick_interval: Time = Time.seconds(1),
+        project_json_path: str | PathLike[str] | None = None,
     ) -> None:
         if not isinstance(project, Project):
             raise TypeError("project must be a Project")
@@ -44,6 +47,10 @@ class TimelineEditCoordinator:
         self._track_gap = track_gap
         self._ruler_height = ruler_height
         self._tick_interval = tick_interval
+        self._project_json_path = (
+            None if project_json_path is None else Path(project_json_path)
+        )
+        self._is_dirty = False
 
     @property
     def project(self) -> Project:
@@ -52,6 +59,18 @@ class TimelineEditCoordinator:
     @property
     def timeline_id(self) -> EntityId:
         return self._timeline_id
+
+    @property
+    def project_json_path(self) -> Path | None:
+        return self._project_json_path
+
+    @property
+    def can_save(self) -> bool:
+        return self._project_json_path is not None
+
+    @property
+    def is_dirty(self) -> bool:
+        return self._is_dirty
 
     def build_view_model(self) -> TimelineViewModel:
         return TimelineViewModel.from_timeline(
@@ -80,10 +99,18 @@ class TimelineEditCoordinator:
                 error=error,
             )
 
+        self._is_dirty = True
         return TimelineEditResult(
             accepted=True,
             view_model=self.build_view_model(),
         )
+
+    def save_project(self) -> Path:
+        if self._project_json_path is None:
+            raise ValueError("project_json_path is required to save project")
+        self._project.save_json(self._project_json_path)
+        self._is_dirty = False
+        return self._project_json_path
 
 
 __all__ = [

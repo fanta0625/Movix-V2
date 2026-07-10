@@ -51,7 +51,7 @@ TimelineEditor.move()
         ↓
 刷新 Qt Scene
         ↓
-保存 Project JSON
+用户显式保存 Project JSON
 ```
 
 ## 3. 文档列表

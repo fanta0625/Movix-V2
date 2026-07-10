@@ -278,24 +278,72 @@ Qt Scene 重建后可以按 `clip_id` 恢复选中状态，但恢复失败不应
 
 ## 8. 保存 Project JSON
 
-v0.3 必须能保存移动后的工程。
+v0.3.5 的目标是补齐显式保存闭环：
+
+```text
+拖动 Clip
+        ↓
+TimelineEditor.move()
+        ↓
+Core Project 内存更新
+        ↓
+ViewModel / Qt Scene 刷新
+        ↓
+用户显式保存
+        ↓
+重新打开 Project JSON 后位置保持一致
+```
+
+保存不是 `MoveClipIntent` 的一部分，也不是 `TimelineEditCoordinator.apply_move_intent()` 的副作用。移动成功只更新内存中的 Core Project 和显示数据；写入文件必须由用户显式触发。
 
 最小保存策略：
 
-- 组装层记录当前 Project JSON 路径。
-- 移动成功后标记工程已修改。
-- 用户触发保存，或 example 提供明确保存动作。
-- 保存时调用 `Project.save_json(path)`。
+- 组装层或 example 记录当前 Project JSON 路径。
+- 移动成功后可以标记工程已修改，但不得自动写入文件。
+- 用户触发保存后，调用 `Project.save_json(path)`。
+- 保存成功后，重新打开同一路径的 Project JSON，Clip 位置必须与保存时的 Core Project 一致。
+- 如果当前工程没有 Project JSON 路径，例如 demo 内存工程，最小实现可以禁用保存动作或给出提示；v0.3.5 不做 Save As。
 
-v0.3 不要求：
+Project JSON 启动初始化策略：
 
+- example 未传入 Project JSON 路径时，创建内存 demo 工程；该工程没有保存路径，`Ctrl+S` 只给出提示。
+- example 传入不存在的路径时，使用 demo 工程并通过 `Project.save_json(path)` 创建合法的 Project JSON，然后打开该工程。
+- example 传入大小为零的文件时，将其视为尚未初始化的 Project JSON，按同一规则用 demo 工程初始化。
+- example 传入已有且合法的 Project JSON 时，加载该文件并将其作为后续显式保存的原路径。
+- example 传入非空但非法的 JSON 时，必须报错且不得覆盖原文件，避免把用户已有内容误当作新工程。
+
+最小 dirty UI 状态：
+
+- `TimelineEditCoordinator` 是 dirty 状态的唯一来源：成功移动后为 dirty，保存成功后恢复为 clean，Core 拒绝移动时不得改变状态。
+- example 将 dirty 状态以窗口标题中的 `*` 标记展示；该标记不是独立的 UI 工程状态。
+- Qt Scene、QGraphicsItem 和 TimelineViewModel 不得自行推断 dirty 状态。
+
+v0.3.5 明确不做：
+
+- 自动保存。
 - Save As。
 - 最近项目列表。
+- 文件冲突检测。
 - 自动恢复。
 - 多文档窗口。
-- 文件冲突检测。
+- 从 UI 状态推导保存内容。
 
-保存来源只能是 Core Project，不能是 ViewModel 或 Qt Scene。
+保存边界：
+
+- 保存来源只能是 Core `Project`。
+- 保存入口只能调用 `Project.save_json(path)`。
+- 不能从 `TimelineViewModel`、`TimelineScene`、`QGraphicsItem` 或任何 Qt item 反推出 Project JSON。
+- Qt 层可以提供快捷键 `Ctrl+S` 或简单按钮作为用户触发入口，但实际保存仍由外层 glue code / app 层对 Core Project 调用 `save_json()`。
+- Core 拒绝移动时不得保存；失败 UI 刷新只能回到当前 Core 状态。
+
+v0.3.5 的最小 example 行为：
+
+- 从 Project JSON 路径打开或初始化的工程支持显式保存。
+- 不存在的路径和空文件会初始化为合法 demo Project JSON；非空但坏 JSON 会报错且不会被覆盖。
+- 拖动 Clip 成功后，用户按 `Ctrl+S` 或点击最小保存按钮，写回原 Project JSON 路径。
+- 拖动成功后窗口标题显示 `*`；保存成功后该标记消失。
+- 保存后重新运行 example 打开同一文件，Clip 位置保持为保存后的 Core Project 状态。
+- demo 内存工程可以不支持保存，或只提示没有 Project JSON 路径。
 
 ## 9. 错误处理
 
@@ -325,7 +373,7 @@ v0.3 的最小处理：
 3. 实现拖动视觉反馈，拖动结束时生成移动意图。
 4. 增加 `movix.app` 最小协调者，接收移动意图并调用 `TimelineEditor.move()`。
 5. 移动成功后重新生成 ViewModel 并重建 Scene。
-6. 增加 Project JSON 保存动作。
+6. 增加 v0.3.5 显式 Project JSON 保存动作。
 7. 补充最小契约测试或 smoke test。
 
 如果第 3 步涉及像素到时间转换，Qt 层可以用像素坐标做临时反馈，但提交前必须用精确有理数或整数计算出对齐 Timeline `edit_rate` 的 `Time`，再进入 Core。
@@ -339,9 +387,9 @@ v0.3 完成时，应满足：
 3. 可以拖动该 Clip 到新的开始时间。
 4. 移动提交必须调用 `TimelineEditor.move()`。
 5. Core 拒绝的移动不会污染 UI 或 Project JSON。
-6. 协调者不依赖 PySide6，movix.ui.qt 不直接调用 TimelineEditor.move()。
+6. 协调者不依赖 PySide6，`movix.ui.qt` 不直接调用 `TimelineEditor.move()`。
 7. 移动成功后 Scene 显示来自重新生成的 ViewModel。
-8. 保存后的 Project JSON 反映移动后的 Core Project。
+8. 显式保存后的 Project JSON 反映移动后的 Core Project。
 9. 重新打开保存后的 Project JSON，Clip 位置与保存前一致。
 10. `movix.core` 和 `movix.compiler` 不引入 PySide6 依赖。
 11. QGraphicsItem 不是工程数据源。
@@ -356,5 +404,5 @@ v0.3 完成时，应满足：
 - 编辑必须通过 `TimelineEditor`。
 - ViewModel 每次从 Core 重新生成。
 - Qt Scene 每次从 ViewModel 刷新。
-- Project JSON 只能从 Core Project 保存。
+- Project JSON 只能由用户显式触发，并且只能从 Core Project 保存。
 - 不引入裁剪、分割、多选、undo/redo、播放头、预览、导出或 AI。

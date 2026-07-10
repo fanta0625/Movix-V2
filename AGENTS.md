@@ -150,10 +150,16 @@ time_mapping.py
 
 ## 开发命令
 
-当前环境没有强制安装 pytest。优先使用标准库 unittest：
+pytest 是项目默认测试框架，通过开发依赖安装：
 
 ```powershell
-python -m unittest discover
+python -m pip install -e ".[dev]"
+```
+
+默认测试命令：
+
+```powershell
+python -m pytest
 ```
 
 运行示例：
@@ -168,7 +174,7 @@ python examples\simple_plan_to_project.py
 python -m pip install -e .
 ```
 
-不要假设 `pytest` 已安装。只有在用户明确安装或项目配置加入 pytest 后，才把 pytest 作为默认测试命令。
+不要依赖系统全局安装的 pytest；测试前应通过 `python -m pip install -e ".[dev]"` 安装项目声明的开发依赖。
 
 ## 代码风格
 
@@ -209,15 +215,19 @@ TimeRange
 
 ## 测试规则
 
-测试使用 `unittest.TestCase` 风格。
+测试默认使用 pytest 风格。
 
 约定：
 
 ```text
 测试文件：test_*.py
-测试方法：test_*
-契约测试类：*ContractTests
+测试函数：test_*
+测试模块按领域分组
 ```
+
+新建或实质修改的测试优先使用普通测试函数、fixture、`pytest.mark.parametrize` 和 `pytest.raises`。
+
+已有的 `unittest.TestCase` 契约测试可由 pytest 继续收集；除非修改范围已覆盖整个测试文件，不要仅为语法迁移制造无行为变化的大型 diff。
 
 断言领域错误时优先使用：
 
@@ -290,6 +300,31 @@ docs/DOCUMENTATION_INDEX.md
 ```
 
 登记。
+
+阶段计划文档按大版本聚合维护：
+
+```text
+v0.3.1、v0.3.2、v0.3.3 等同一大阶段的子版本
+默认作为章节写入同一份阶段计划文档，
+例如 docs/architecture/MOVIX_V2_V0_3_PLAN.md。
+```
+
+不要仅因一个子版本功能而新建独立设计文档，例如：
+
+```text
+MOVIX_V2_V0_3_4_COORDINATOR.md
+MOVIX_V2_V0_3_5_SAVE.md
+```
+
+只有下列情况才建立独立文档：
+
+```text
+跨多个阶段且长期稳定的领域契约或数据格式
+独立模块的完整架构说明，内容已超出阶段计划的可读范围
+ADR 或需要单独归档的被替代决策
+```
+
+新增内容前先检查已有阶段计划文档是否已有合适章节；优先补充、修订或标记其状态，而不是拆分为更多零散文件。
 
 ## Git 约定
 
