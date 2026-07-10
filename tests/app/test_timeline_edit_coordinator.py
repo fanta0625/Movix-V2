@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import FrozenInstanceError
 from fractions import Fraction
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -7,7 +8,7 @@ from unittest import TestCase
 
 from movix.app import TimelineEditCoordinator
 from movix.core import ErrorCode, Project, Time, TimeRange
-from movix.ui import MoveClipIntent
+from movix.ui import MoveClipIntent, TrimClipEndIntent, TrimClipStartIntent
 
 from tests.core.support import make_scenario
 
@@ -151,6 +152,103 @@ class TimelineEditCoordinatorContractTests(TestCase):
         self.assertNotIn("TimelineEditor", source)
         self.assertNotIn("edit_timeline", source)
         self.assertNotIn("save_json", source)
+
+    def test_apply_trim_start_intent_updates_core_and_returns_new_view_model(
+        self,
+    ) -> None:
+        scenario = _make_scenario_with_video_clip()
+        coordinator = TimelineEditCoordinator(
+            project=scenario.project,
+            timeline_id=scenario.editor.timeline.id,
+            pixels_per_second=50,
+        )
+
+        result = coordinator.apply_trim_start_intent(
+            TrimClipStartIntent(clip_id="clip-video", new_start=Time.seconds(1))
+        )
+
+        self.assertTrue(result.accepted)
+        self.assertTrue(coordinator.is_dirty)
+        trimmed = scenario.project.get_timeline("timeline-1").get_item("clip-video")
+        self.assertEqual(
+            trimmed.timeline_range, TimeRange(Time.seconds(1), Time.seconds(1))
+        )
+        self.assertEqual(
+            trimmed.source_range, TimeRange(Time.seconds(1), Time.seconds(1))
+        )
+        clips_by_id = {clip.id: clip for clip in result.view_model.clips}
+        self.assertEqual(clips_by_id["clip-video"].start, Time.seconds(1))
+        self.assertEqual(clips_by_id["clip-video"].x, Fraction(50, 1))
+        self.assertEqual(clips_by_id["clip-video"].width, Fraction(50, 1))
+
+    def test_apply_trim_end_intent_updates_core_and_returns_new_view_model(self) -> None:
+        scenario = _make_scenario_with_video_clip()
+        coordinator = TimelineEditCoordinator(
+            project=scenario.project,
+            timeline_id=scenario.editor.timeline.id,
+            pixels_per_second=50,
+        )
+
+        result = coordinator.apply_trim_end_intent(
+            TrimClipEndIntent(clip_id="clip-video", new_end=Time.seconds(1))
+        )
+
+        self.assertTrue(result.accepted)
+        self.assertTrue(coordinator.is_dirty)
+        trimmed = scenario.project.get_timeline("timeline-1").get_item("clip-video")
+        self.assertEqual(
+            trimmed.timeline_range, TimeRange(Time.zero(), Time.seconds(1))
+        )
+        self.assertEqual(
+            trimmed.source_range, TimeRange(Time.zero(), Time.seconds(1))
+        )
+        clips_by_id = {clip.id: clip for clip in result.view_model.clips}
+        self.assertEqual(clips_by_id["clip-video"].start, Time.zero())
+        self.assertEqual(clips_by_id["clip-video"].width, Fraction(50, 1))
+
+    def test_rejected_trim_returns_error_and_preserves_project_and_dirty_state(self) -> None:
+        scenario = _make_scenario_with_video_clip()
+        coordinator = TimelineEditCoordinator(
+            project=scenario.project,
+            timeline_id=scenario.editor.timeline.id,
+        )
+        before_project = scenario.project.to_dict()
+
+        result = coordinator.apply_trim_start_intent(
+            TrimClipStartIntent(clip_id="clip-video", new_start=Time.seconds(-1))
+        )
+
+        self.assertFalse(result.accepted)
+        self.assertFalse(coordinator.is_dirty)
+        self.assertIsNotNone(result.error)
+        self.assertEqual(result.error.code, ErrorCode.UNSUPPORTED_OPERATION)
+        self.assertEqual(scenario.project.to_dict(), before_project)
+        clips_by_id = {clip.id: clip for clip in result.view_model.clips}
+        self.assertEqual(clips_by_id["clip-video"].start, Time.zero())
+        self.assertEqual(clips_by_id["clip-video"].duration, Time.seconds(2))
+
+    def test_trim_clip_intents_are_immutable_and_exported_from_pure_ui_package(
+        self,
+    ) -> None:
+        start_intent = TrimClipStartIntent(
+            clip_id="clip-video", new_start=Time.seconds(1)
+        )
+        end_intent = TrimClipEndIntent(
+            clip_id="clip-video", new_end=Time.seconds(1)
+        )
+
+        with self.assertRaises(FrozenInstanceError):
+            start_intent.new_start = Time.seconds(2)  # type: ignore[misc]
+        with self.assertRaises(FrozenInstanceError):
+            end_intent.new_end = Time.seconds(2)  # type: ignore[misc]
+
+        from movix.ui import (
+            TrimClipEndIntent as PureTrimClipEndIntent,
+            TrimClipStartIntent as PureTrimClipStartIntent,
+        )
+
+        self.assertIs(PureTrimClipStartIntent, TrimClipStartIntent)
+        self.assertIs(PureTrimClipEndIntent, TrimClipEndIntent)
 
 
 def _make_scenario_with_video_clip():

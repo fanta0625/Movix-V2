@@ -5,7 +5,7 @@ from os import PathLike
 from pathlib import Path
 
 from movix.core import CoreError, EntityId, Project, Time
-from movix.ui import MoveClipIntent
+from movix.ui import MoveClipIntent, TrimClipEndIntent, TrimClipStartIntent
 from movix.ui.viewmodel import TimelineViewModel
 
 
@@ -91,6 +91,52 @@ class TimelineEditCoordinator:
                 intent.clip_id,
                 new_start=intent.new_start,
                 target_track_id=intent.target_track_id,
+            )
+        except CoreError as error:
+            return TimelineEditResult(
+                accepted=False,
+                view_model=self.build_view_model(),
+                error=error,
+            )
+
+        self._is_dirty = True
+        return TimelineEditResult(
+            accepted=True,
+            view_model=self.build_view_model(),
+        )
+
+    def apply_trim_start_intent(
+        self, intent: TrimClipStartIntent
+    ) -> TimelineEditResult:
+        if not isinstance(intent, TrimClipStartIntent):
+            raise TypeError("intent must be a TrimClipStartIntent")
+
+        try:
+            self._project.edit_timeline(self._timeline_id).trim_start(
+                intent.clip_id,
+                new_start=intent.new_start,
+            )
+        except CoreError as error:
+            return TimelineEditResult(
+                accepted=False,
+                view_model=self.build_view_model(),
+                error=error,
+            )
+
+        self._is_dirty = True
+        return TimelineEditResult(
+            accepted=True,
+            view_model=self.build_view_model(),
+        )
+
+    def apply_trim_end_intent(self, intent: TrimClipEndIntent) -> TimelineEditResult:
+        if not isinstance(intent, TrimClipEndIntent):
+            raise TypeError("intent must be a TrimClipEndIntent")
+
+        try:
+            self._project.edit_timeline(self._timeline_id).trim_end(
+                intent.clip_id,
+                new_end=intent.new_end,
             )
         except CoreError as error:
             return TimelineEditResult(
