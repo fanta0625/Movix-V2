@@ -209,6 +209,12 @@ docs/architecture/MOVIX_V2_V0_5_PLAN.md
 docs/product/MOVIX_V2_PRODUCT.md
 ```
 
+讨论移动端、平台边界或未来原生 Core：
+
+```text
+docs/architecture/MOVIX_V2_PORTABILITY_STRATEGY.md
+```
+
 ## 6. 测试命令
 
 当前测试命令：
