@@ -38,7 +38,7 @@ Project JSON 保存 / 加载
 当前阶段：
 
 ```text
-v0.1-alpha、v0.2-alpha、v0.3-alpha 和 v0.4-alpha 最小裁剪闭环均已完成，并通过自动测试和真实 Qt 手动 smoke 验收。
+v0.1-alpha 至 v0.5-alpha 均已完成；v0.5 双向裁剪通过自动测试和真实 Qt 手动 smoke 验收。
 ```
 
 已经完成：
@@ -111,7 +111,7 @@ QGraphicsItem 只是渲染结果。
 下一步：
 
 ```text
-v0.4-alpha 已完成；后续阶段范围待规划。
+v0.5-alpha 已完成；下一阶段范围待规划（undo/redo 仍延后）。
 ```
 
 TimelineViewModel 已经先按纯 Python 实现，不依赖 PySide6。
@@ -200,6 +200,7 @@ docs/formats/SIMPLE_PLAN_JSON_V0_1.md
 docs/architecture/MOVIX_V2_ARCHITECTURE_V0_2.md
 docs/architecture/MOVIX_V2_V0_3_PLAN.md
 docs/architecture/MOVIX_V2_V0_4_PLAN.md
+docs/architecture/MOVIX_V2_V0_5_PLAN.md
 ```
 
 讨论产品方向：
@@ -219,7 +220,7 @@ python -m pytest
 最近已知测试规模：
 
 ```text
-150 tests OK
+164 tests OK
 ```
 
 ## 7. 文档维护规则

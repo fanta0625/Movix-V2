@@ -221,7 +221,7 @@ class TimelineEditCoordinatorContractTests(TestCase):
         self.assertFalse(result.accepted)
         self.assertFalse(coordinator.is_dirty)
         self.assertIsNotNone(result.error)
-        self.assertEqual(result.error.code, ErrorCode.UNSUPPORTED_OPERATION)
+        self.assertEqual(result.error.code, ErrorCode.INVALID_TIME_RANGE)
         self.assertEqual(scenario.project.to_dict(), before_project)
         clips_by_id = {clip.id: clip for clip in result.view_model.clips}
         self.assertEqual(clips_by_id["clip-video"].start, Time.zero())

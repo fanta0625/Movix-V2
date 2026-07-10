@@ -525,7 +525,7 @@ class TimelineEditor:
 ### 9.5 裁剪
 
 - trim_start() 与 trim_end() 使用 Timeline 绝对时间。
-- 只允许向内缩短，不能向外扩展。
+- 两个 API 均可向内缩短或向外扩展指定边界；新的范围必须保持正时长。
 - trim_start() 同步增加 MediaClip 的 source_range.start，并保持两个 end 不变。
 - trim_end() 保持两个 start 不变，同步缩短两个 duration。
 - TextClip 只修改 timeline_range。
@@ -598,7 +598,7 @@ class CoreError(Exception):
 - message 面向开发者，可以改进措辞但不能改变 code 语义。
 - details 只包含 JSON 可序列化值。
 - path 使用点分路径，例如 `timelines.t1.tracks.v1.items.c1`。
-- 不支持的变速、转场、嵌套时间线或向外扩展 trim 返回 `unsupported_operation`。
+- 不支持的变速、转场或嵌套时间线返回 `unsupported_operation`。
 
 ## 11. 完整使用示例
 
@@ -709,7 +709,7 @@ project.validate()
 
 - 不提供 Transition、Effect、Keyframe、Speed 或 Nested Timeline API。
 - 不提供 ripple trim、ripple delete 或自动移动其他片段。
-- 不提供向外扩展 Clip 的 trim。
+- 不提供 ripple trim、roll trim、slip 或 slide。
 - 不提供音视频 link group。
 - 不提供 undo/redo Command；Command 层后续组合本文操作。
 - 不提供事件总线或 UI 通知机制。

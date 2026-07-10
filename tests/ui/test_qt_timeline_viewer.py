@@ -653,6 +653,89 @@ class QtTimelineViewerSmokeTests(TestCase):
         self.assertGreater(refreshed_item.sceneBoundingRect().left(), original_rect.left())
         self.assertLess(refreshed_item.sceneBoundingRect().width(), original_rect.width())
         view.close()
+    def test_selected_right_handle_can_extend_and_refresh_from_core(self) -> None:
+        app = self._ensure_app()
+        self.assertIsNotNone(app)
+
+        from PySide6.QtCore import QPointF
+
+        from movix.app import TimelineEditCoordinator
+        from movix.ui.qt import TimelineView, TrimClipEndIntent
+
+        scenario, view_model = self._make_view_model_with_clips()
+        coordinator = TimelineEditCoordinator(
+            project=scenario.project,
+            timeline_id=scenario.editor.timeline.id,
+        )
+        view = TimelineView(view_model)
+        view.resize(800, 320)
+        view.show()
+        app.processEvents()
+        results = []
+
+        def apply_trim_end_intent(intent: object) -> None:
+            result = coordinator.apply_trim_end_intent(intent)
+            results.append(result)
+            view.set_view_model(result.view_model)
+            view.timeline_scene.select_clip(intent.clip_id)
+
+        scene = view.timeline_scene
+        scene.trim_end_intent_created.connect(apply_trim_end_intent)
+        scene.select_clip("clip-video")
+        item = _clip_items_by_id(scene)["clip-video"]
+        original_rect = item.sceneBoundingRect()
+        right_handle = QPointF(original_rect.right() - 1, original_rect.center().y())
+
+        scene.handle_mouse_press(right_handle)
+        scene.handle_mouse_move(_offset(right_handle, 40))
+        self.assertAlmostEqual(
+            item.sceneBoundingRect().right(), original_rect.right() + 40
+        )
+        intent = scene.handle_mouse_release(_offset(right_handle, 40))
+        app.processEvents()
+
+        expected = TrimClipEndIntent(
+            clip_id="clip-video",
+            new_end=Time.frames(60, view_model.edit_rate),
+        )
+        self.assertEqual(intent, expected)
+        self.assertEqual(len(results), 1)
+        self.assertTrue(results[0].accepted)
+        extended = scenario.project.get_timeline("timeline-1").get_item("clip-video")
+        self.assertEqual(extended.timeline_range.end, expected.new_end)
+        self.assertEqual(extended.source_range.end, expected.new_end)
+        refreshed_item = _clip_items_by_id(scene)["clip-video"]
+        self.assertGreater(refreshed_item.sceneBoundingRect().width(), original_rect.width())
+        view.close()
+
+    def test_selected_left_handle_can_extend_text_clip_and_emit_existing_intent(self) -> None:
+        app = self._ensure_app()
+        self.assertIsNotNone(app)
+
+        from PySide6.QtCore import QPointF
+
+        from movix.ui.qt import TimelineScene, TrimClipStartIntent
+
+        scenario, view_model = self._make_view_model_with_clips()
+        scene = TimelineScene(view_model)
+        scene.select_clip("clip-subtitle")
+        item = _clip_items_by_id(scene)["clip-subtitle"]
+        original_rect = item.sceneBoundingRect()
+        left_handle = QPointF(original_rect.left() + 1, original_rect.center().y())
+
+        scene.handle_mouse_press(left_handle)
+        scene.handle_mouse_move(_offset(left_handle, -40))
+        self.assertAlmostEqual(item.sceneBoundingRect().left(), original_rect.left() - 40)
+        intent = scene.handle_mouse_release(_offset(left_handle, -40))
+
+        self.assertEqual(
+            intent,
+            TrimClipStartIntent(
+                clip_id="clip-subtitle",
+                new_start=Time.frames(15, view_model.edit_rate),
+            ),
+        )
+
     def _ensure_app(self) -> Any:
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 

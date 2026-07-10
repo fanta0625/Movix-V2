@@ -461,7 +461,7 @@ new source_range   = [12s, 20s)
 
 开始位置向右裁剪时，两个范围的 start 增加相同 delta，原 end 保持不变。
 
-v0.1 的 trim 只允许向内缩短，因此 new_start 必须严格位于原 timeline_range 内部。向左扩展片段不属于 v0.1 的 trim，必须返回 `unsupported_operation`。
+trim_start() 可向内缩短或向外扩展。new_start 必须严格早于原 end；向左扩展时，timeline_range.start 与 source_range.start 同步提前，两个 end 保持不变。
 
 #### 裁剪结束位置
 
@@ -480,7 +480,7 @@ new timeline_range = [5s, 13s)
 new source_range   = [10s, 18s)
 ```
 
-结束位置裁剪时，两个范围的 end 增加相同 delta，原 start 保持不变。v0.1 只允许 new_end 严格位于原 timeline_range 内部；向右扩展片段必须返回 `unsupported_operation`。
+结束位置裁剪时，两个范围的 end 增加相同 delta，原 start 保持不变。trim_end() 可向内缩短或向外扩展，new_end 必须严格晚于原 start。
 
 #### TextClip 裁剪
 
@@ -494,7 +494,7 @@ TextClip 没有 source_range：
 裁剪结果必须满足：
 
 - duration 大于 0。
-- trim 只能缩短片段，不能向外扩展。
+- trim 可缩短或扩展片段，但新边界必须与另一边界形成正时长范围。
 - Timeline 边界对齐 edit_rate。
 - MediaClip 的 source_range 不越界。
 - `conform=none` 时视频源边界对齐源帧。

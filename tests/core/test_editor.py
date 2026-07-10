@@ -58,12 +58,91 @@ class TimelineEditingContractTests(TestCase):
             trimmed.timeline_range, TimeRange(Time.seconds(0), Time.seconds(3))
         )
 
-    def test_trim_cannot_extend_and_failure_is_atomic(self) -> None:
+    def test_trim_rejects_timeline_start_before_zero_atomically(self) -> None:
         scenario, clip = self._insert_video()
         before = item_state(scenario.editor, scenario.video_track.id)
-        with expect_core_error(self, ErrorCode.UNSUPPORTED_OPERATION):
+        with expect_core_error(self, ErrorCode.INVALID_TIME_RANGE):
             scenario.editor.trim_start(clip.id, Time.seconds(-1))
         self.assertEqual(item_state(scenario.editor, scenario.video_track.id), before)
+
+    def test_trim_start_can_extend_media_clip_and_source_range(self) -> None:
+        scenario = make_scenario()
+        clip = scenario.editor.insert_media_clip(
+            clip_id="clip-extend-start",
+            track_id=scenario.video_track.id,
+            asset_id=scenario.asset.id,
+            stream_id="video-0",
+            at=Time.seconds(2),
+            source_range=TimeRange(Time.seconds(7), Time.seconds(2)),
+        )
+
+        extended = scenario.editor.trim_start(clip.id, Time.seconds(1))
+
+        self.assertEqual(
+            extended.timeline_range, TimeRange(Time.seconds(1), Time.seconds(3))
+        )
+        self.assertEqual(
+            extended.source_range, TimeRange(Time.seconds(6), Time.seconds(3))
+        )
+
+    def test_trim_end_can_extend_media_clip_and_source_range(self) -> None:
+        scenario, clip = self._insert_video()
+
+        extended = scenario.editor.trim_end(clip.id, Time.seconds(5))
+
+        self.assertEqual(
+            extended.timeline_range, TimeRange(Time.zero(), Time.seconds(5))
+        )
+        self.assertEqual(
+            extended.source_range, TimeRange(Time.seconds(5), Time.seconds(5))
+        )
+
+    def test_trim_extension_rejects_source_duration_and_track_overlap_atomically(self) -> None:
+        scenario = make_scenario()
+        source_limited = scenario.editor.insert_media_clip(
+            clip_id="clip-source-limited",
+            track_id=scenario.video_track.id,
+            asset_id=scenario.asset.id,
+            stream_id="video-0",
+            at=Time.seconds(0),
+            source_range=TimeRange(Time.seconds(17), Time.seconds(2)),
+        )
+        before_source = item_state(scenario.editor, scenario.video_track.id)
+        with expect_core_error(self, ErrorCode.SOURCE_OUT_OF_BOUNDS):
+            scenario.editor.trim_end(source_limited.id, Time.seconds(4))
+        self.assertEqual(item_state(scenario.editor, scenario.video_track.id), before_source)
+
+        scenario, clip = self._insert_video()
+        scenario.editor.insert_media_clip(
+            clip_id="clip-blocker",
+            track_id=scenario.video_track.id,
+            asset_id=scenario.asset.id,
+            stream_id="video-0",
+            at=Time.seconds(4),
+            source_range=TimeRange(Time.seconds(10), Time.seconds(2)),
+        )
+        before_overlap = item_state(scenario.editor, scenario.video_track.id)
+        with expect_core_error(self, ErrorCode.CLIP_OVERLAP):
+            scenario.editor.trim_end(clip.id, Time.seconds(5))
+        self.assertEqual(item_state(scenario.editor, scenario.video_track.id), before_overlap)
+
+    def test_text_trim_can_extend_but_requires_timeline_frame_alignment(self) -> None:
+        scenario = make_scenario()
+        clip = scenario.editor.insert_text_clip(
+            clip_id="text-extend",
+            track_id=scenario.subtitle_track.id,
+            text="Title",
+            timeline_range=TimeRange(Time.seconds(1), Time.seconds(2)),
+        )
+
+        extended = scenario.editor.trim_start(clip.id, Time.seconds(0))
+        self.assertEqual(
+            extended.timeline_range, TimeRange(Time.zero(), Time.seconds(3))
+        )
+        before = item_state(scenario.editor, scenario.subtitle_track.id)
+        with expect_core_error(self, ErrorCode.FRAME_MISALIGNED):
+            scenario.editor.trim_end(clip.id, Time.seconds("3.1"))
+        self.assertEqual(item_state(scenario.editor, scenario.subtitle_track.id), before)
 
     def test_split_media_clip_partitions_ranges_and_ids(self) -> None:
         scenario, clip = self._insert_video()
@@ -192,18 +271,16 @@ class TimelineEditingContractTests(TestCase):
             TimeRange(Time.seconds(3), Time.seconds(2)),
         )
 
-    def test_trim_rejects_extension_and_zero_length_atomically(self) -> None:
+    def test_trim_rejects_zero_length_atomically(self) -> None:
         scenario, clip = self._insert_video()
         before = item_state(scenario.editor, scenario.video_track.id)
         invalid_operations = (
-            (ErrorCode.UNSUPPORTED_OPERATION, lambda: scenario.editor.trim_start(clip.id, Time.seconds(-1))),
-            (ErrorCode.UNSUPPORTED_OPERATION, lambda: scenario.editor.trim_end(clip.id, Time.seconds(5))),
-            (ErrorCode.INVALID_TIME_RANGE, lambda: scenario.editor.trim_start(clip.id, Time.seconds(4))),
-            (ErrorCode.INVALID_TIME_RANGE, lambda: scenario.editor.trim_end(clip.id, Time.seconds(0))),
+            lambda: scenario.editor.trim_start(clip.id, Time.seconds(4)),
+            lambda: scenario.editor.trim_end(clip.id, Time.seconds(0)),
         )
-        for error_code, operation in invalid_operations:
-            with self.subTest(error_code=error_code):
-                with expect_core_error(self, error_code):
+        for operation in invalid_operations:
+            with self.subTest(operation=operation):
+                with expect_core_error(self, ErrorCode.INVALID_TIME_RANGE):
                     operation()
                 self.assertEqual(
                     item_state(scenario.editor, scenario.video_track.id), before

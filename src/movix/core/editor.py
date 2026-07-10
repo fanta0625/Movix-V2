@@ -289,12 +289,6 @@ class TimelineEditor:
                 details={"new_start": repr(new_start)},
             )
         _, track, item = self._locate_item(clip_id)
-        if new_start <= item.timeline_range.start:
-            raise CoreError(
-                ErrorCode.UNSUPPORTED_OPERATION,
-                "trim_start cannot extend a Clip in v0.1",
-                entity_id=item.id,
-            )
         if new_start >= item.timeline_range.end:
             raise CoreError(
                 ErrorCode.INVALID_TIME_RANGE,
@@ -319,6 +313,7 @@ class TimelineEditor:
                 item,
                 timeline_range=TimeRange(start=new_start, duration=duration),
             )
+            self._validate_existing_text_clip(track, trimmed)
         self._replace_item(track, item.id, (trimmed,))
         return trimmed
 
@@ -330,12 +325,6 @@ class TimelineEditor:
                 details={"new_end": repr(new_end)},
             )
         _, track, item = self._locate_item(clip_id)
-        if new_end >= item.timeline_range.end:
-            raise CoreError(
-                ErrorCode.UNSUPPORTED_OPERATION,
-                "trim_end cannot extend a Clip in v0.1",
-                entity_id=item.id,
-            )
         if new_end <= item.timeline_range.start:
             raise CoreError(
                 ErrorCode.INVALID_TIME_RANGE,
@@ -365,6 +354,7 @@ class TimelineEditor:
                     duration=duration,
                 ),
             )
+            self._validate_existing_text_clip(track, trimmed)
         self._replace_item(track, item.id, (trimmed,))
         return trimmed
 
@@ -640,6 +630,25 @@ class TimelineEditor:
         asset = self._project.get_asset(clip.asset_id)
         stream = asset.get_stream(clip.stream_id)
         self._validate_media_clip(track, stream, clip)
+
+    def _validate_existing_text_clip(self, track: Track, clip: TextClip) -> None:
+        timeline = self.timeline
+        if track.kind != TrackKind.SUBTITLE:
+            raise CoreError(
+                ErrorCode.TRACK_TYPE_MISMATCH,
+                "TextClip requires a subtitle Track",
+                entity_id=clip.id,
+                path=f"timelines.{timeline.id}.tracks.{track.id}",
+            )
+        if not timeline.edit_rate.is_aligned(
+            clip.timeline_range.start
+        ) or not timeline.edit_rate.is_aligned(clip.timeline_range.end):
+            raise CoreError(
+                ErrorCode.FRAME_MISALIGNED,
+                "Text Clip timeline boundaries must align to edit_rate",
+                entity_id=clip.id,
+                path="timeline_range",
+            )
 
     def _new_item_id(self) -> EntityId:
         existing_ids = {
