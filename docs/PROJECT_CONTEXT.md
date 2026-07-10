@@ -38,7 +38,7 @@ Project JSON 保存 / 加载
 当前阶段：
 
 ```text
-v0.1-alpha 至 v0.5-alpha 均已完成；v0.5 双向裁剪通过自动测试和真实 Qt 手动 smoke 验收。v0.6 可撤销编辑基础设施设计已确认，尚未实现。
+v0.1-alpha 至 v0.5-alpha 均已完成；v0.5 双向裁剪通过自动测试和真实 Qt 手动 smoke 验收。v0.6 可撤销编辑基础设施已实现并通过自动测试，待真实 Qt 手动 smoke 验收。
 ```
 
 已经完成：
@@ -111,7 +111,7 @@ QGraphicsItem 只是渲染结果。
 下一步：
 
 ```text
-v0.6：设计独立、纯 Python、平台无关的可撤销编辑基础设施；初期覆盖 move、trim_start、trim_end、cursor/redo 分支与保存基线。下一步可进入实现。
+v0.6：独立、纯 Python、平台无关的可撤销编辑基础设施已实现；覆盖 move、trim_start、trim_end、cursor/redo 分支与保存基线。下一步进行 Qt 手动 smoke 验收。
 ```
 
 TimelineViewModel 已经先按纯 Python 实现，不依赖 PySide6。

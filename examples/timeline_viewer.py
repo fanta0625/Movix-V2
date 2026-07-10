@@ -115,21 +115,30 @@ def main() -> int:
         _refresh_after_edit(intent.clip_id, result, "Trim end")
 
     def _refresh_after_edit(
-        clip_id: str,
+        clip_id: str | None,
         result: TimelineEditResult,
         operation: str,
     ) -> None:
         view.set_view_model(result.view_model)
-        try:
-            view.timeline_scene.select_clip(clip_id)
-        except ValueError:
-            pass
+        if clip_id is not None:
+            try:
+                view.timeline_scene.select_clip(clip_id)
+            except ValueError:
+                pass
         update_window_title()
         if not result.accepted and result.error is not None:
             print(
-                f"{operation} rejected: {result.error.code.value}: {result.error.message}",
+                f"{operation} rejected: {_format_edit_error(result.error)}",
                 file=sys.stderr,
             )
+
+    def undo() -> None:
+        selected_clip_id = view.timeline_scene.selected_clip_id
+        _refresh_after_edit(selected_clip_id, coordinator.undo(), "Undo")
+
+    def redo() -> None:
+        selected_clip_id = view.timeline_scene.selected_clip_id
+        _refresh_after_edit(selected_clip_id, coordinator.redo(), "Redo")
 
     def save_project() -> None:
         if not coordinator.can_save:
@@ -151,7 +160,13 @@ def main() -> int:
     view.timeline_scene.trim_end_intent_created.connect(apply_trim_end_intent)
     save_shortcut = QShortcut(QKeySequence.StandardKey.Save, view)
     save_shortcut.activated.connect(save_project)
+    undo_shortcut = QShortcut(QKeySequence("Ctrl+Z"), view)
+    undo_shortcut.activated.connect(undo)
+    redo_shortcut = QShortcut(QKeySequence("Ctrl+Shift+Z"), view)
+    redo_shortcut.activated.connect(redo)
     view._movix_save_shortcut = save_shortcut  # type: ignore[attr-defined]
+    view._movix_undo_shortcut = undo_shortcut  # type: ignore[attr-defined]
+    view._movix_redo_shortcut = redo_shortcut  # type: ignore[attr-defined]
     update_window_title()
     view.resize(1000, 600)
     view.show()
@@ -181,6 +196,10 @@ def _build_demo_project() -> Project:
 
     return compile_simple_plan(build_demo_plan())
 
+
+def _format_edit_error(error: CoreError | object) -> str:
+    code = error.code.value if isinstance(error, CoreError) else error.code
+    return f"{code}: {error.message}"
 
 def _format_core_error(prefix: str, error: CoreError) -> str:
     message = f"{prefix}: {error.code.value}: {error.message}"

@@ -5,6 +5,7 @@ from os import PathLike
 from pathlib import Path
 
 from movix.core import CoreError, EntityId, Project, Time
+from movix.editing import EditSessionResult, EditingError, TimelineEditSession
 from movix.ui import MoveClipIntent, TrimClipEndIntent, TrimClipStartIntent
 from movix.ui.viewmodel import TimelineViewModel
 
@@ -13,7 +14,7 @@ from movix.ui.viewmodel import TimelineViewModel
 class TimelineEditResult:
     accepted: bool
     view_model: TimelineViewModel
-    error: CoreError | None = None
+    error: CoreError | EditingError | None = None
 
     def __post_init__(self) -> None:
         if self.accepted and self.error is not None:
@@ -50,7 +51,7 @@ class TimelineEditCoordinator:
         self._project_json_path = (
             None if project_json_path is None else Path(project_json_path)
         )
-        self._is_dirty = False
+        self._session = TimelineEditSession(project=project, timeline_id=self._timeline_id)
 
     @property
     def project(self) -> Project:
@@ -70,7 +71,7 @@ class TimelineEditCoordinator:
 
     @property
     def is_dirty(self) -> bool:
-        return self._is_dirty
+        return self._session.is_dirty
 
     def build_view_model(self) -> TimelineViewModel:
         return TimelineViewModel.from_timeline(
@@ -85,77 +86,43 @@ class TimelineEditCoordinator:
     def apply_move_intent(self, intent: MoveClipIntent) -> TimelineEditResult:
         if not isinstance(intent, MoveClipIntent):
             raise TypeError("intent must be a MoveClipIntent")
+        return self._to_result(self._session.move(intent.clip_id, new_start=intent.new_start, target_track_id=intent.target_track_id))
 
-        try:
-            self._project.edit_timeline(self._timeline_id).move(
-                intent.clip_id,
-                new_start=intent.new_start,
-                target_track_id=intent.target_track_id,
-            )
-        except CoreError as error:
-            return TimelineEditResult(
-                accepted=False,
-                view_model=self.build_view_model(),
-                error=error,
-            )
-
-        self._is_dirty = True
-        return TimelineEditResult(
-            accepted=True,
-            view_model=self.build_view_model(),
-        )
-
-    def apply_trim_start_intent(
-        self, intent: TrimClipStartIntent
-    ) -> TimelineEditResult:
+    def apply_trim_start_intent(self, intent: TrimClipStartIntent) -> TimelineEditResult:
         if not isinstance(intent, TrimClipStartIntent):
             raise TypeError("intent must be a TrimClipStartIntent")
-
-        try:
-            self._project.edit_timeline(self._timeline_id).trim_start(
-                intent.clip_id,
-                new_start=intent.new_start,
-            )
-        except CoreError as error:
-            return TimelineEditResult(
-                accepted=False,
-                view_model=self.build_view_model(),
-                error=error,
-            )
-
-        self._is_dirty = True
-        return TimelineEditResult(
-            accepted=True,
-            view_model=self.build_view_model(),
-        )
+        return self._to_result(self._session.trim_start(intent.clip_id, new_start=intent.new_start))
 
     def apply_trim_end_intent(self, intent: TrimClipEndIntent) -> TimelineEditResult:
         if not isinstance(intent, TrimClipEndIntent):
             raise TypeError("intent must be a TrimClipEndIntent")
+        return self._to_result(self._session.trim_end(intent.clip_id, new_end=intent.new_end))
 
-        try:
-            self._project.edit_timeline(self._timeline_id).trim_end(
-                intent.clip_id,
-                new_end=intent.new_end,
-            )
-        except CoreError as error:
-            return TimelineEditResult(
-                accepted=False,
-                view_model=self.build_view_model(),
-                error=error,
-            )
+    @property
+    def can_undo(self) -> bool:
+        return self._session.can_undo
 
-        self._is_dirty = True
+    @property
+    def can_redo(self) -> bool:
+        return self._session.can_redo
+
+    def undo(self) -> TimelineEditResult:
+        return self._to_result(self._session.undo())
+
+    def redo(self) -> TimelineEditResult:
+        return self._to_result(self._session.redo())
+
+    def _to_result(self, result: EditSessionResult) -> TimelineEditResult:
         return TimelineEditResult(
-            accepted=True,
+            accepted=result.accepted,
             view_model=self.build_view_model(),
+            error=result.error,
         )
-
     def save_project(self) -> Path:
         if self._project_json_path is None:
             raise ValueError("project_json_path is required to save project")
         self._project.save_json(self._project_json_path)
-        self._is_dirty = False
+        self._session.mark_saved()
         return self._project_json_path
 
 

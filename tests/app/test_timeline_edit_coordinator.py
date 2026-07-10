@@ -278,6 +278,26 @@ class TimelineEditCoordinatorContractTests(TestCase):
         self.assertIs(PureTrimClipEndIntent, TrimClipEndIntent)
 
 
+    def test_undo_and_redo_rebuild_view_model_from_session_history(self) -> None:
+        scenario = _make_scenario_with_video_clip()
+        coordinator = TimelineEditCoordinator(
+            project=scenario.project,
+            timeline_id=scenario.editor.timeline.id,
+        )
+
+        assert coordinator.apply_move_intent(
+            MoveClipIntent(clip_id="clip-video", new_start=Time.seconds(3))
+        ).accepted
+        undone = coordinator.undo()
+        redone = coordinator.redo()
+
+        self.assertTrue(undone.accepted)
+        self.assertTrue(redone.accepted)
+        self.assertTrue(coordinator.is_dirty)
+        self.assertTrue(coordinator.can_undo)
+        self.assertFalse(coordinator.can_redo)
+        clips_by_id = {clip.id: clip for clip in redone.view_model.clips}
+        self.assertEqual(clips_by_id["clip-video"].start, Time.seconds(3))
 def _make_scenario_with_video_clip():
     scenario = make_scenario()
     scenario.editor.insert_media_clip(
