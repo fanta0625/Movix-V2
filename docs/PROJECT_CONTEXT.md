@@ -38,7 +38,7 @@ Project JSON 保存 / 加载
 当前阶段：
 
 ```text
-v0.1-alpha、v0.2-alpha 和 v0.3-alpha 均已完成；当前准备进入 v0.4 设计。
+v0.1-alpha、v0.2-alpha 和 v0.3-alpha 均已完成；v0.4-alpha 最小裁剪闭环已进入设计阶段。
 ```
 
 已经完成：
@@ -111,7 +111,7 @@ QGraphicsItem 只是渲染结果。
 下一步：
 
 ```text
-设计 v0.4 最小裁剪闭环：通过 Clip 左右裁剪手柄发出纯 Python 裁剪意图，调用既有 Core trim API，并复用 v0.3 的刷新、dirty 与显式保存链路。
+依据 docs/architecture/MOVIX_V2_V0_4_PLAN.md 先实现纯 Python 裁剪意图与 app 协调者契约测试，再进入 Qt 裁剪手柄交互。
 ```
 
 TimelineViewModel 已经先按纯 Python 实现，不依赖 PySide6。
@@ -199,6 +199,7 @@ docs/formats/SIMPLE_PLAN_JSON_V0_1.md
 ```text
 docs/architecture/MOVIX_V2_ARCHITECTURE_V0_2.md
 docs/architecture/MOVIX_V2_V0_3_PLAN.md
+docs/architecture/MOVIX_V2_V0_4_PLAN.md
 ```
 
 讨论产品方向：
