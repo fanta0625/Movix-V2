@@ -68,6 +68,7 @@ TimelineEditor.move()
 | `architecture/MOVIX_V2_V0_3_PLAN.md` | v0.3 最小可编辑 Timeline 已完成记录 | 回顾选择、拖动移动、app 协调者、刷新 Scene、保存 Project JSON 时读 |
 | `architecture/MOVIX_V2_V0_4_PLAN.md` | v0.4 最小裁剪 Timeline 已完成记录 | 回顾单 Clip 向内裁剪、协调者、Qt 手柄与保存闭环时读 |
 | `architecture/MOVIX_V2_V0_5_PLAN.md` | v0.5 双向裁剪计划 | 设计 Core 双向裁剪语义、复用 trim API、Qt 向外反馈与验收时读 |
+| `architecture/MOVIX_V2_V0_6_PLAN.md` | v0.6 可撤销编辑基础设施设计已确认 | 设计 editing 模块、命令历史、undo/redo、redo 分支和保存基线时读 |
 | `architecture/MOVIX_V2_PORTABILITY_STRATEGY.md` | 跨平台可移植性策略 | 讨论移动端、原生 Core、平台边界或跨平台历史契约时读 |
 
 ## 4. 文档分层
@@ -122,6 +123,7 @@ docs/architecture/MOVIX_V2_ARCHITECTURE_V0_2.md
 docs/architecture/MOVIX_V2_V0_3_PLAN.md
 docs/architecture/MOVIX_V2_V0_4_PLAN.md
 docs/architecture/MOVIX_V2_V0_5_PLAN.md
+docs/architecture/MOVIX_V2_V0_6_PLAN.md
 docs/architecture/MOVIX_V2_PORTABILITY_STRATEGY.md
 ```
 

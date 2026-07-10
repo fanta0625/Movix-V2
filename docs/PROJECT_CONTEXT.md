@@ -38,7 +38,7 @@ Project JSON 保存 / 加载
 当前阶段：
 
 ```text
-v0.1-alpha 至 v0.5-alpha 均已完成；v0.5 双向裁剪通过自动测试和真实 Qt 手动 smoke 验收。
+v0.1-alpha 至 v0.5-alpha 均已完成；v0.5 双向裁剪通过自动测试和真实 Qt 手动 smoke 验收。v0.6 可撤销编辑基础设施设计已确认，尚未实现。
 ```
 
 已经完成：
@@ -111,7 +111,7 @@ QGraphicsItem 只是渲染结果。
 下一步：
 
 ```text
-v0.5-alpha 已完成；下一阶段范围待规划（undo/redo 仍延后）。
+v0.6：设计独立、纯 Python、平台无关的可撤销编辑基础设施；初期覆盖 move、trim_start、trim_end、cursor/redo 分支与保存基线。下一步可进入实现。
 ```
 
 TimelineViewModel 已经先按纯 Python 实现，不依赖 PySide6。
@@ -201,6 +201,7 @@ docs/architecture/MOVIX_V2_ARCHITECTURE_V0_2.md
 docs/architecture/MOVIX_V2_V0_3_PLAN.md
 docs/architecture/MOVIX_V2_V0_4_PLAN.md
 docs/architecture/MOVIX_V2_V0_5_PLAN.md
+docs/architecture/MOVIX_V2_V0_6_PLAN.md
 ```
 
 讨论产品方向：
