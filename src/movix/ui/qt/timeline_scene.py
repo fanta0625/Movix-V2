@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from enum import Enum
 from fractions import Fraction
 from typing import Final
 
@@ -20,7 +21,7 @@ except ModuleNotFoundError as error:
     raise
 
 from movix.core import EntityId, TrackKind
-from movix.ui import MoveClipIntent
+from movix.ui import MoveClipIntent, TrimClipEndIntent, TrimClipStartIntent
 from movix.ui.viewmodel import (
     ClipKind,
     ClipView,
@@ -34,6 +35,7 @@ GUTTER_WIDTH: Final[int] = 128
 SCENE_MARGIN: Final[int] = 16
 CLIP_INSET: Final[int] = 6
 MIN_CLIP_WIDTH: Final[float] = 1.0
+TRIM_HANDLE_WIDTH: Final[float] = 8.0
 
 _BACKGROUND = QColor("#f8fafc")
 _RULER_BACKGROUND = QColor("#e2e8f0")
@@ -52,12 +54,20 @@ _Z_CLIP: Final[int] = 10
 _Z_SELECTED_CLIP: Final[int] = 20
 
 
+class _DragMode(str, Enum):
+    MOVE = "move"
+    TRIM_START = "trim_start"
+    TRIM_END = "trim_end"
+
+
 @dataclass(slots=True)
 class _DragState:
     item: _TimelineClipItem
+    mode: _DragMode
     press_scene_x: Fraction
     original_pos_x: float
     original_pos_y: float
+    original_rect: QRectF
 
 
 class _TimelineGridItem(QGraphicsItem):
@@ -212,6 +222,7 @@ class _TimelineClipItem(QGraphicsItem):
         super().__init__()
         self._clip_id = clip.id
         self._timeline_x = clip.x
+        self._timeline_width = clip.width
         self._label = clip.label
         self._rect = rect
         self._is_clip_selected = False
@@ -239,6 +250,16 @@ class _TimelineClipItem(QGraphicsItem):
         painter.setPen(self._selected_pen if self._is_clip_selected else self._normal_pen)
         painter.setBrush(self._brush)
         painter.drawRect(self._rect)
+        if self._is_clip_selected:
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QBrush(QColor("#ffffff")))
+            handle_width = min(TRIM_HANDLE_WIDTH, self._rect.width() / 2)
+            painter.drawRect(
+                QRectF(self._rect.left(), self._rect.top(), handle_width, self._rect.height())
+            )
+            painter.drawRect(
+                QRectF(self._rect.right() - handle_width, self._rect.top(), handle_width, self._rect.height())
+            )
         _paint_elided_text(
             painter,
             self._label,
@@ -261,6 +282,10 @@ class _TimelineClipItem(QGraphicsItem):
         return self._timeline_x
 
     @property
+    def timeline_width(self) -> Fraction:
+        return self._timeline_width
+
+    @property
     def is_clip_selected(self) -> bool:
         return self._is_clip_selected
 
@@ -269,11 +294,33 @@ class _TimelineClipItem(QGraphicsItem):
         self.setZValue(_Z_SELECTED_CLIP if selected else _Z_CLIP)
         self.update()
 
+    def trim_handle_at(self, scene_pos: QPointF) -> _DragMode | None:
+        if not self._is_clip_selected:
+            return None
+        local_pos = self.mapFromScene(scene_pos)
+        if not self.boundingRect().contains(local_pos):
+            return None
+        if local_pos.x() <= self._rect.left() + TRIM_HANDLE_WIDTH:
+            return _DragMode.TRIM_START
+        if local_pos.x() >= self._rect.right() - TRIM_HANDLE_WIDTH:
+            return _DragMode.TRIM_END
+        return None
+
+    def rect(self) -> QRectF:
+        return QRectF(self._rect)
+
+    def set_temporary_rect(self, rect: QRectF) -> None:
+        self.prepareGeometryChange()
+        self._rect = rect
+        self.update()
+
 
 class TimelineScene(QGraphicsScene):
     """Render a TimelineViewModel into an interactive QGraphicsScene."""
 
     move_intent_created = Signal(object)
+    trim_start_intent_created = Signal(object)
+    trim_end_intent_created = Signal(object)
 
     def __init__(
         self,
@@ -287,6 +334,8 @@ class TimelineScene(QGraphicsScene):
         self._selected_clip_id: EntityId | None = None
         self._drag_state: _DragState | None = None
         self._last_move_intent: MoveClipIntent | None = None
+        self._last_trim_start_intent: TrimClipStartIntent | None = None
+        self._last_trim_end_intent: TrimClipEndIntent | None = None
         self._has_handled_left_press: bool = False
         self.setBackgroundBrush(QBrush(_BACKGROUND))
         if view_model is not None:
@@ -309,12 +358,30 @@ class TimelineScene(QGraphicsScene):
         return self._last_move_intent
 
     @property
+    def last_trim_start_intent(self) -> TrimClipStartIntent | None:
+        return self._last_trim_start_intent
+
+    @property
+    def last_trim_end_intent(self) -> TrimClipEndIntent | None:
+        return self._last_trim_end_intent
+
+    @property
     def has_handled_left_press(self) -> bool:
         return self._has_handled_left_press
 
     def take_move_intent(self) -> MoveClipIntent | None:
         intent = self._last_move_intent
         self._last_move_intent = None
+        return intent
+
+    def take_trim_start_intent(self) -> TrimClipStartIntent | None:
+        intent = self._last_trim_start_intent
+        self._last_trim_start_intent = None
+        return intent
+
+    def take_trim_end_intent(self) -> TrimClipEndIntent | None:
+        intent = self._last_trim_end_intent
+        self._last_trim_end_intent = None
         return intent
 
     def set_view_model(self, view_model: TimelineViewModel) -> None:
@@ -353,6 +420,8 @@ class TimelineScene(QGraphicsScene):
 
     def handle_mouse_press(self, scene_pos: QPointF) -> bool:
         self._last_move_intent = None
+        self._last_trim_start_intent = None
+        self._last_trim_end_intent = None
         self._has_handled_left_press = True
         clip_item = _clip_item_from_graphics_item(
             self.itemAt(scene_pos, QTransform())
@@ -361,12 +430,15 @@ class TimelineScene(QGraphicsScene):
             self.clear_clip_selection()
             return True
 
+        drag_mode = clip_item.trim_handle_at(scene_pos) or _DragMode.MOVE
         self.select_clip(clip_item.clip_id)
         self._drag_state = _DragState(
             item=clip_item,
+            mode=drag_mode,
             press_scene_x=_scene_x_to_fraction(scene_pos),
             original_pos_x=float(clip_item.pos().x()),
             original_pos_y=float(clip_item.pos().y()),
+            original_rect=clip_item.rect(),
         )
         return True
 
@@ -376,14 +448,19 @@ class TimelineScene(QGraphicsScene):
             return False
 
         delta = _drag_delta(drag_state, scene_pos)
-        drag_state.item.setPos(
-            drag_state.original_pos_x + float(delta),
-            drag_state.original_pos_y,
-        )
+        if drag_state.mode == _DragMode.MOVE:
+            drag_state.item.setPos(
+                drag_state.original_pos_x + float(delta),
+                drag_state.original_pos_y,
+            )
+        else:
+            drag_state.item.set_temporary_rect(_trim_feedback_rect(drag_state, delta))
         self._request_repaint()
         return True
 
-    def handle_mouse_release(self, scene_pos: QPointF) -> MoveClipIntent | None:
+    def handle_mouse_release(
+        self, scene_pos: QPointF
+    ) -> MoveClipIntent | TrimClipStartIntent | TrimClipEndIntent | None:
         drag_state = self._drag_state
         if drag_state is None:
             self._has_handled_left_press = False
@@ -394,26 +471,46 @@ class TimelineScene(QGraphicsScene):
         self._has_handled_left_press = False
         self._restore_drag_item(drag_state)
         if delta == 0:
-            self._last_move_intent = None
             return None
 
         view_model = self._view_model
         if view_model is None:
-            self._last_move_intent = None
             return None
 
-        new_start = pixel_x_to_time(
-            drag_state.item.timeline_x + delta,
+        if drag_state.mode == _DragMode.MOVE:
+            intent = MoveClipIntent(
+                clip_id=drag_state.item.clip_id,
+                new_start=pixel_x_to_time(
+                    drag_state.item.timeline_x + delta,
+                    pixels_per_second=view_model.pixels_per_second,
+                    edit_rate=view_model.edit_rate,
+                ),
+                target_track_id=None,
+            )
+            self._last_move_intent = intent
+            self.move_intent_created.emit(intent)
+            return intent
+
+        new_edge = pixel_x_to_time(
+            _trimmed_timeline_x(drag_state, delta),
             pixels_per_second=view_model.pixels_per_second,
             edit_rate=view_model.edit_rate,
         )
-        intent = MoveClipIntent(
+        if drag_state.mode == _DragMode.TRIM_START:
+            intent = TrimClipStartIntent(
+                clip_id=drag_state.item.clip_id,
+                new_start=new_edge,
+            )
+            self._last_trim_start_intent = intent
+            self.trim_start_intent_created.emit(intent)
+            return intent
+
+        intent = TrimClipEndIntent(
             clip_id=drag_state.item.clip_id,
-            new_start=new_start,
-            target_track_id=None,
+            new_end=new_edge,
         )
-        self._last_move_intent = intent
-        self.move_intent_created.emit(intent)
+        self._last_trim_end_intent = intent
+        self.trim_end_intent_created.emit(intent)
         return intent
 
     def mousePressEvent(self, event: QGraphicsSceneMouseEvent) -> None:
@@ -447,6 +544,8 @@ class TimelineScene(QGraphicsScene):
         self._selected_clip_id = None
         self._drag_state = None
         self._last_move_intent = None
+        self._last_trim_start_intent = None
+        self._last_trim_end_intent = None
         self._has_handled_left_press = False
         view_model = self._view_model
         if view_model is None:
@@ -521,6 +620,7 @@ class TimelineScene(QGraphicsScene):
             drag_state.original_pos_x,
             drag_state.original_pos_y,
         )
+        drag_state.item.set_temporary_rect(drag_state.original_rect)
         self._request_repaint()
 
     def _request_repaint(self) -> None:
@@ -586,7 +686,40 @@ def _scene_x_to_fraction(scene_pos: QPointF) -> Fraction:
 
 def _drag_delta(drag_state: _DragState, scene_pos: QPointF) -> Fraction:
     delta = _scene_x_to_fraction(scene_pos) - drag_state.press_scene_x
-    return max(delta, -drag_state.item.timeline_x)
+    if drag_state.mode == _DragMode.MOVE:
+        return max(delta, -drag_state.item.timeline_x)
+    return delta
+
+
+def _trim_feedback_rect(drag_state: _DragState, delta: Fraction) -> QRectF:
+    original_rect = drag_state.original_rect
+    if drag_state.mode == _DragMode.TRIM_START:
+        left = min(
+            original_rect.left() + float(delta),
+            original_rect.right() - MIN_CLIP_WIDTH,
+        )
+        return QRectF(
+            left,
+            original_rect.top(),
+            original_rect.right() - left,
+            original_rect.height(),
+        )
+    right = max(
+        original_rect.right() + float(delta),
+        original_rect.left() + MIN_CLIP_WIDTH,
+    )
+    return QRectF(
+        original_rect.left(),
+        original_rect.top(),
+        right - original_rect.left(),
+        original_rect.height(),
+    )
+
+
+def _trimmed_timeline_x(drag_state: _DragState, delta: Fraction) -> Fraction:
+    if drag_state.mode == _DragMode.TRIM_START:
+        return drag_state.item.timeline_x + delta
+    return drag_state.item.timeline_x + drag_state.item.timeline_width + delta
 
 
 def _track_kind_label(kind: TrackKind) -> str:
@@ -615,4 +748,6 @@ __all__ = [
     "GUTTER_WIDTH",
     "MoveClipIntent",
     "TimelineScene",
+    "TrimClipEndIntent",
+    "TrimClipStartIntent",
 ]

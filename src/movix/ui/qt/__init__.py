@@ -1,7 +1,7 @@
 """Qt renderers for Movix UI ViewModels."""
 
 try:
-    from movix.ui import MoveClipIntent
+    from movix.ui import MoveClipIntent, TrimClipEndIntent, TrimClipStartIntent
 
     from .timeline_scene import TimelineScene
     from .timeline_view import TimelineView
@@ -15,5 +15,7 @@ except ModuleNotFoundError as error:
 __all__ = [
     "MoveClipIntent",
     "TimelineScene",
+    "TrimClipEndIntent",
+    "TrimClipStartIntent",
     "TimelineView",
 ]

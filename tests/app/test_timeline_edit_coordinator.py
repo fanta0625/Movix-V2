@@ -227,6 +227,33 @@ class TimelineEditCoordinatorContractTests(TestCase):
         self.assertEqual(clips_by_id["clip-video"].start, Time.zero())
         self.assertEqual(clips_by_id["clip-video"].duration, Time.seconds(2))
 
+
+    def test_explicit_save_persists_trimmed_core_project_and_can_reload(self) -> None:
+        scenario = _make_scenario_with_video_clip()
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "project.movix.json"
+            scenario.project.save_json(path)
+            coordinator = TimelineEditCoordinator(
+                project=scenario.project,
+                timeline_id=scenario.editor.timeline.id,
+                project_json_path=path,
+            )
+
+            result = coordinator.apply_trim_end_intent(
+                TrimClipEndIntent(clip_id="clip-video", new_end=Time.seconds(1))
+            )
+            coordinator.save_project()
+            restored = Project.load_json(path)
+
+        self.assertTrue(result.accepted)
+        self.assertFalse(coordinator.is_dirty)
+        restored_item = restored.get_timeline("timeline-1").get_item("clip-video")
+        self.assertEqual(
+            restored_item.timeline_range, TimeRange(Time.zero(), Time.seconds(1))
+        )
+        self.assertEqual(
+            restored_item.source_range, TimeRange(Time.zero(), Time.seconds(1))
+        )
     def test_trim_clip_intents_are_immutable_and_exported_from_pure_ui_package(
         self,
     ) -> None:

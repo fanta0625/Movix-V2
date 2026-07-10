@@ -9,9 +9,9 @@ SRC = ROOT / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-from movix.app import TimelineEditCoordinator
+from movix.app import TimelineEditCoordinator, TimelineEditResult
 from movix.core import CoreError, Project, Time
-from movix.ui import MoveClipIntent
+from movix.ui import MoveClipIntent, TrimClipEndIntent, TrimClipStartIntent
 
 
 def parse_args() -> argparse.Namespace:
@@ -106,6 +106,31 @@ def main() -> int:
                 file=sys.stderr,
             )
 
+    def apply_trim_start_intent(intent: TrimClipStartIntent) -> None:
+        result = coordinator.apply_trim_start_intent(intent)
+        _refresh_after_edit(intent.clip_id, result, "Trim start")
+
+    def apply_trim_end_intent(intent: TrimClipEndIntent) -> None:
+        result = coordinator.apply_trim_end_intent(intent)
+        _refresh_after_edit(intent.clip_id, result, "Trim end")
+
+    def _refresh_after_edit(
+        clip_id: str,
+        result: TimelineEditResult,
+        operation: str,
+    ) -> None:
+        view.set_view_model(result.view_model)
+        try:
+            view.timeline_scene.select_clip(clip_id)
+        except ValueError:
+            pass
+        update_window_title()
+        if not result.accepted and result.error is not None:
+            print(
+                f"{operation} rejected: {result.error.code.value}: {result.error.message}",
+                file=sys.stderr,
+            )
+
     def save_project() -> None:
         if not coordinator.can_save:
             print(
@@ -122,6 +147,8 @@ def main() -> int:
         print(f"Saved Project JSON: {path}")
 
     view.timeline_scene.move_intent_created.connect(apply_move_intent)
+    view.timeline_scene.trim_start_intent_created.connect(apply_trim_start_intent)
+    view.timeline_scene.trim_end_intent_created.connect(apply_trim_end_intent)
     save_shortcut = QShortcut(QKeySequence.StandardKey.Save, view)
     save_shortcut.activated.connect(save_project)
     view._movix_save_shortcut = save_shortcut  # type: ignore[attr-defined]

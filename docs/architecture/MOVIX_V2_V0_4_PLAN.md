@@ -2,7 +2,7 @@
 
 ## 1. 文档状态
 
-- 状态：v0.4-alpha 实现中（纯 Python 裁剪意图与 app 协调者已完成）
+- 状态：v0.4-alpha 已完成（自动测试与真实 Qt 手动 smoke 均通过）
 - 前置成果：v0.3-alpha 最小可编辑 Timeline 已完成并通过自动测试和真实 Qt 手动 smoke test
 - 适用范围：在既有移动与保存闭环上增加单 Clip 的非波纹裁剪
 
@@ -230,11 +230,11 @@ python examples\timeline_viewer.py save\v0_4_smoke.json
 
 1. 已完成：在现有 `movix.ui.intents` 中添加并导出裁剪意图，并补充 pytest 契约测试。
 2. 已完成：为 `TimelineEditCoordinator` 添加两个显式处理方法及成功/拒绝测试。
-3. 在 Qt Scene 中加入选中 Clip 的手柄命中与临时裁剪反馈。
-4. 释放鼠标时映射像素时间并发出裁剪意图；保留普通区域移动行为。
-5. 在 example 中连接意图到协调者并复用刷新、dirty 与保存。
-6. 补齐 Qt smoke test，执行完整 pytest。
-7. 执行真实 Qt 手动 smoke test；发现交互或视觉问题时先修复，再标记 v0.4 完成。
+3. 已完成：在 Qt Scene 中加入选中 Clip 的手柄命中与临时裁剪反馈。
+4. 已完成：释放鼠标时映射像素时间并发出裁剪意图；保留普通区域移动行为。
+5. 已完成：在 example 中连接意图到协调者并复用刷新、dirty 与保存。
+6. 已完成：补齐 Qt smoke test，执行完整 pytest。
+7. 已完成：真实 Qt 手动 smoke test 已通过；裁剪、普通移动、保存重开以及网格/轨道标签稳定。
 
 ## 11. 完成标准
 

@@ -38,7 +38,7 @@ Project JSON 保存 / 加载
 当前阶段：
 
 ```text
-v0.1-alpha、v0.2-alpha 和 v0.3-alpha 均已完成；v0.4-alpha 已完成纯 Python 裁剪意图与 app 协调者首步，下一步进入 Qt 裁剪手柄交互。
+v0.1-alpha、v0.2-alpha、v0.3-alpha 和 v0.4-alpha 最小裁剪闭环均已完成，并通过自动测试和真实 Qt 手动 smoke 验收。
 ```
 
 已经完成：
@@ -111,7 +111,7 @@ QGraphicsItem 只是渲染结果。
 下一步：
 
 ```text
-依据 docs/architecture/MOVIX_V2_V0_4_PLAN.md 实现 Qt 裁剪手柄交互、意图信号与对应 smoke test。
+v0.4-alpha 已完成；后续阶段范围待规划。
 ```
 
 TimelineViewModel 已经先按纯 Python 实现，不依赖 PySide6。
