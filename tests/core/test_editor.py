@@ -187,6 +187,220 @@ class TimelineEditingContractTests(TestCase):
             result.right.timeline_range, TimeRange(Time.seconds(2), Time.seconds(2))
         )
 
+    def test_split_accepts_an_explicit_right_clip_id(self) -> None:
+        scenario, clip = self._insert_video()
+
+        result = scenario.editor.split(
+            clip.id,
+            Time.seconds(2),
+            right_clip_id="clip-1-right",
+        )
+
+        self.assertEqual(result.left.id, clip.id)
+        self.assertEqual(result.right.id, "clip-1-right")
+        self.assertEqual(
+            scenario.editor.timeline.get_item("clip-1-right"), result.right
+        )
+
+    def test_split_rejects_invalid_or_occupied_explicit_right_clip_id_atomically(
+        self,
+    ) -> None:
+        cases = (
+            ("", ErrorCode.INVALID_ID),
+            ("clip-1", ErrorCode.DUPLICATE_ID),
+            ("clip-existing", ErrorCode.DUPLICATE_ID),
+        )
+        for right_clip_id, error_code in cases:
+            with self.subTest(right_clip_id=right_clip_id):
+                scenario, clip = self._insert_video()
+                scenario.editor.insert_media_clip(
+                    clip_id="clip-existing",
+                    track_id=scenario.video_track.id,
+                    asset_id=scenario.asset.id,
+                    stream_id="video-0",
+                    at=Time.seconds(4),
+                    source_range=TimeRange(Time.seconds(10), Time.seconds(2)),
+                )
+                before = scenario.project.to_dict()
+
+                with expect_core_error(self, error_code):
+                    scenario.editor.split(
+                        clip.id,
+                        Time.seconds(2),
+                        right_clip_id=right_clip_id,
+                    )
+
+                self.assertEqual(scenario.project.to_dict(), before)
+
+    def test_merge_split_restores_a_media_clip(self) -> None:
+        scenario = make_scenario()
+        clip = scenario.editor.insert_media_clip(
+            clip_id="clip-media",
+            track_id=scenario.video_track.id,
+            asset_id=scenario.asset.id,
+            stream_id="video-0",
+            at=Time.seconds(0),
+            source_range=TimeRange(Time.seconds(5), Time.seconds(4)),
+            name="Opening shot",
+            metadata={"movix.test": {"take": 1}},
+        )
+        before = scenario.project.to_dict()
+        parts = scenario.editor.split(
+            clip.id,
+            Time.seconds(2),
+            right_clip_id="clip-media-right",
+        )
+
+        merged = scenario.editor.merge_split(parts.left.id, parts.right.id)
+
+        self.assertEqual(merged, clip)
+        self.assertEqual(scenario.project.to_dict(), before)
+
+    def test_merge_split_restores_a_text_clip(self) -> None:
+        scenario = make_scenario()
+        clip = scenario.editor.insert_text_clip(
+            clip_id="clip-text",
+            track_id=scenario.subtitle_track.id,
+            text="Movix v2",
+            timeline_range=TimeRange(Time.seconds(0), Time.seconds(4)),
+            name="Opening title",
+            metadata={"movix.test": {"language": "zh"}},
+        )
+        before = scenario.project.to_dict()
+        parts = scenario.editor.split(
+            clip.id,
+            Time.seconds(2),
+            right_clip_id="clip-text-right",
+        )
+
+        merged = scenario.editor.merge_split(parts.left.id, parts.right.id)
+
+        self.assertEqual(merged, clip)
+        self.assertEqual(scenario.project.to_dict(), before)
+
+    def test_merge_split_rejects_clips_on_different_tracks_atomically(self) -> None:
+        scenario = make_scenario()
+        second_track = scenario.editor.add_track(name="V2", kind=TrackKind.VIDEO)
+        left = scenario.editor.insert_media_clip(
+            clip_id="clip-left",
+            track_id=scenario.video_track.id,
+            asset_id=scenario.asset.id,
+            stream_id="video-0",
+            at=Time.seconds(0),
+            source_range=TimeRange(Time.seconds(5), Time.seconds(2)),
+        )
+        right = scenario.editor.insert_media_clip(
+            clip_id="clip-right",
+            track_id=second_track.id,
+            asset_id=scenario.asset.id,
+            stream_id="video-0",
+            at=Time.seconds(2),
+            source_range=TimeRange(Time.seconds(7), Time.seconds(2)),
+        )
+
+        self._assert_merge_rejected_atomically(scenario, left.id, right.id)
+
+    def test_merge_split_rejects_non_continuous_timeline_ranges_atomically(self) -> None:
+        scenario, clip = self._insert_video()
+        parts = scenario.editor.split(clip.id, Time.seconds(2))
+        scenario.editor.move(parts.right.id, new_start=Time.seconds(3))
+
+        self._assert_merge_rejected_atomically(
+            scenario,
+            parts.left.id,
+            parts.right.id,
+        )
+
+    def test_merge_split_rejects_incompatible_fields_atomically(self) -> None:
+        scenario = make_scenario()
+        left = scenario.editor.insert_media_clip(
+            clip_id="clip-left",
+            track_id=scenario.video_track.id,
+            asset_id=scenario.asset.id,
+            stream_id="video-0",
+            at=Time.seconds(0),
+            source_range=TimeRange(Time.seconds(5), Time.seconds(2)),
+            name="Left",
+        )
+        right = scenario.editor.insert_media_clip(
+            clip_id="clip-right",
+            track_id=scenario.video_track.id,
+            asset_id=scenario.asset.id,
+            stream_id="video-0",
+            at=Time.seconds(2),
+            source_range=TimeRange(Time.seconds(7), Time.seconds(2)),
+            name="Right",
+        )
+
+        self._assert_merge_rejected_atomically(scenario, left.id, right.id)
+
+    def test_merge_split_rejects_non_continuous_media_source_ranges_atomically(
+        self,
+    ) -> None:
+        scenario, clip = self._insert_video()
+        parts = scenario.editor.split(clip.id, Time.seconds(2))
+        scenario.editor.trim_start(parts.right.id, Time.seconds(3))
+        scenario.editor.move(parts.right.id, new_start=Time.seconds(2))
+
+        self._assert_merge_rejected_atomically(
+            scenario,
+            parts.left.id,
+            parts.right.id,
+        )
+
+    def test_merge_split_rejects_the_same_clip_id_atomically(self) -> None:
+        scenario, clip = self._insert_video()
+        parts = scenario.editor.split(clip.id, Time.seconds(2))
+
+        self._assert_merge_rejected_atomically(
+            scenario,
+            parts.left.id,
+            parts.left.id,
+        )
+
+    def test_merge_split_rejects_a_missing_clip_atomically(self) -> None:
+        scenario, clip = self._insert_video()
+        before = scenario.project.to_dict()
+
+        with expect_core_error(self, ErrorCode.ENTITY_NOT_FOUND):
+            scenario.editor.merge_split(clip.id, "missing")
+
+        self.assertEqual(scenario.project.to_dict(), before)
+
+    def test_merge_split_rejects_incompatible_text_or_metadata_atomically(
+        self,
+    ) -> None:
+        cases = (
+            ("Different", {"movix.test": {"value": "same"}}),
+            ("Same", {"movix.test": {"value": "different"}}),
+        )
+        for right_text, right_metadata in cases:
+            with self.subTest(
+                right_text=right_text,
+                right_metadata=right_metadata,
+            ):
+                scenario = make_scenario()
+                left = scenario.editor.insert_text_clip(
+                    clip_id="text-left",
+                    track_id=scenario.subtitle_track.id,
+                    text="Same",
+                    timeline_range=TimeRange(Time.seconds(0), Time.seconds(2)),
+                    metadata={"movix.test": {"value": "same"}},
+                )
+                right = scenario.editor.insert_text_clip(
+                    clip_id="text-right",
+                    track_id=scenario.subtitle_track.id,
+                    text=right_text,
+                    timeline_range=TimeRange(Time.seconds(2), Time.seconds(2)),
+                    metadata=right_metadata,
+                )
+
+                self._assert_merge_rejected_atomically(
+                    scenario,
+                    left.id,
+                    right.id,
+                )
+
     def test_delete_clip_returns_removed_item(self) -> None:
         scenario, clip = self._insert_video()
         removed = scenario.editor.delete_clip(clip.id)
@@ -297,3 +511,14 @@ class TimelineEditingContractTests(TestCase):
         scenario = make_scenario()
         with expect_core_error(self, ErrorCode.ENTITY_NOT_FOUND):
             scenario.editor.delete_clip("missing")
+
+    def _assert_merge_rejected_atomically(
+        self,
+        scenario,
+        left_clip_id: str,
+        right_clip_id: str,
+    ) -> None:
+        before = scenario.project.to_dict()
+        with expect_core_error(self, ErrorCode.INVALID_CLIP):
+            scenario.editor.merge_split(left_clip_id, right_clip_id)
+        self.assertEqual(scenario.project.to_dict(), before)

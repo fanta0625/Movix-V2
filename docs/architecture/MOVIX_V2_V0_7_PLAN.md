@@ -2,10 +2,10 @@
 
 ## 文档状态
 
-- 状态：设计已确认；**不得在本设计任务中开始实现**。
+- 状态：实现中；v0.7.1 Core 已完成。
 - 前置成果：v0.1 至 v0.6 已完成。Core 已有 `TimelineEditor.delete_clip()` 与 `TimelineEditor.split()`；`movix.editing` 已支持 move、`trim_start`、`trim_end` 的平台无关 undo/redo、redo 分支和保存基线。
 - 本阶段定位：为 delete 与 split 建立可撤销、可重放、可移植的结构性编辑闭环。它是 v0.6 单 Clip 属性编辑历史的自然后续，不拆分为 `V0_7_1`、`V0_7_2` 等独立设计文档。
-- 真实来源：本计划已确认 v0.7 的设计方向；现行 Core 公开行为仍以 `docs/core/TIMELINE_CORE_V0_1.md`、`docs/core/TIMELINE_CORE_PYTHON_API_V0_1.md` 和契约测试为准。`right_clip_id` 与 `merge_split()` 在实现及同步更新 Core 契约前不是既有 API。
+- 真实来源：本计划已确认 v0.7 的设计方向；确定性 `right_clip_id` 与严格 `merge_split()` 已实现，并由 Core 规格、Python API 契约和契约测试固定。其余 v0.7 行为仍以本计划、后续契约测试和实现为准。
 
 ## 1. 目标、非目标与验收边界
 
@@ -54,7 +54,7 @@ delete 的回放现有公开 insert/delete API 已足够。split 仍有确定性
 | 拟议 API 变更 | 解决的问题 | 关键契约 |
 | --- | --- | --- |
 | `split(clip_id, at, *, right_clip_id: EntityId | None = None)` | redo 固定重放同一个右侧 ID | `None` 保持当前自动生成行为；显式 ID 必须合法、与左侧 ID 不同且在 Timeline 内可用；成功时 `SplitResult.right.id == right_clip_id`。 |
-| 新增严格的 `merge_split(left_clip_id, right_clip_id) -> TimelineItem` | split undo 不得以“删除右侧，再扩展左侧”造成半完成 Project | 只接受同 Track、相邻且规范顺序为 left/right、类型及复制字段一致、Timeline 范围连续（Media 的 source_range 也连续）的原始 split 对；原子地移除右侧并把左侧恢复为合并范围，左侧 ID 保持不变。任何不满足条件的情况均拒绝且 Project 不变。 |
+| 新增严格的 `merge_split(left_clip_id, right_clip_id) -> TimelineItem` | split undo 不得以“删除右侧，再扩展左侧”造成半完成 Project | 只接受同 Track、相邻且规范顺序为 left/right、类型及复制字段一致、Timeline 范围连续（Media 的 source_range 也连续）的 split-compatible pair；Core 不声称能验证其历史来源。原子地移除右侧并把左侧恢复为合并范围，左侧 ID 保持不变。任何不满足条件的情况均拒绝且 Project 不变。 |
 
 `merge_split` 是 split 的严格结构性逆操作，不应在 v0.7 扩展为用户可对任意相邻 Clip 使用的通用剪辑 merge。editing 在调用它之前仍须检查 history 快照；Core 的严格校验是第二道防线和跨调用方的契约。
 
@@ -150,7 +150,7 @@ delete 不是 no-op；split 只要 Core 接受就必然产生结构变化。若�
 1. 从 history 取候选 entry，但不先移动 cursor。
 2. 只读校验所有参与实体的完整 snapshot 与 Track ID。缺失或不一致返回结构化 `EditingError(code="history_conflict")`，不调用 Core；无关 Clip 的变化不构成 conflict。
 3. 调用一个公开、原子的 `TimelineEditor` 操作。Core 拒绝则透传 `CoreError`，Project 和 history 都不变。
-4. 仅当 Core 成功返回且目标 snapshot 与 placement 匹配时，调用 `complete_undo()` 或 `complete_redo()`；`saved_cursor` 不变。
+4. 仅当 Core 成功返回且目标 snapshot 与 Track ID 匹配时，调用 `complete_undo()` 或 `complete_redo()`；`saved_cursor` 不变。
 
 这条顺序同时覆盖外部 Core 修改、ID 占用、Track 被删除、类型/范围不匹配与 merge 条件不成立。特别是 split undo 必须拒绝不完整或被编辑过的左右 pair，而不是删除其中一侧后再报错。
 
@@ -215,4 +215,4 @@ python examples\timeline_viewer.py
 5. 确认 metadata 使用 editing 内部递归 `freeze_json()` / `thaw_json()`，而非 `MappingProxyType` 或可变容器。
 6. 确认 Qt 仅接入选中 Clip 的 Delete 键及真实 smoke；split 只交付 Core/editing/app 的 `SplitClipIntent` 语义与自动测试，等待播放头或时间选择领域模型后再设计 UI 入口。
 
-实现任务开始前必须把第 2、3 项同步写入 Core 规格、Python API 契约和契约测试；第 1、4、5、6 项同步写入 editing、app、UI 测试与实现说明。当前 `PROJECT_CONTEXT.md` 应反映“设计已确认、尚未实现”。
+第 2、3 项已同步写入 Core 规格、Python API 契约和契约测试；下一步将第 1、4、5、6 项同步写入 editing、app、UI 测试与实现说明。当前 `PROJECT_CONTEXT.md` 应反映“v0.7 实现中；Core API 已完成”。

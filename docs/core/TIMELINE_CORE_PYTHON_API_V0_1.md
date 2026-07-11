@@ -482,7 +482,19 @@ class TimelineEditor:
 
     def trim_start(self, clip_id: EntityId, new_start: Time) -> TimelineItem: ...
     def trim_end(self, clip_id: EntityId, new_end: Time) -> TimelineItem: ...
-    def split(self, clip_id: EntityId, at: Time) -> SplitResult: ...
+    def split(
+        self,
+        clip_id: EntityId,
+        at: Time,
+        *,
+        right_clip_id: EntityId | None = None,
+    ) -> SplitResult: ...
+
+    def merge_split(
+        self,
+        left_clip_id: EntityId,
+        right_clip_id: EntityId,
+    ) -> TimelineItem: ...
 ```
 
 ### 9.1 Track 操作
@@ -550,12 +562,21 @@ class SplitResult:
 ```
 
 - at 必须严格位于原 timeline_range 内部。
-- 左侧保留原 ID，右侧获得新 ID。
+- 左侧保留原 ID。right_clip_id 为空时，右侧自动获得新的可用 ID；非空时，右侧必须使用该合法、未占用且不同于左侧 ID 的值。
 - MediaClip 按相同 offset 拆分 source_range 和 timeline_range。
 - TextClip 左右两侧保留相同 text。
 - name、metadata、Asset 引用和 conform 按领域规格复制。
 - 两侧留在原 Track，其他 Item 不变。
 - 返回的 left 和 right 都是分割后的最新实体。
+
+### 9.7 严格 split-compatible 合并
+
+- merge_split() 是结构性编辑历史回放的严格逆操作，不是通用 Clip merge。
+- Core 不记录 split 血缘；它只验证调用时可观察到的 split-compatible pair，不声称两个 Clip 必然来自同一次历史 split。
+- 两个 ID 必须不同，两个 Clip 必须位于同一 Track，且左侧 timeline_range.end 必须等于右侧 timeline_range.start。
+- 两者必须同类型。MediaClip 的 name、asset_id、stream_id、conform、metadata 必须相等，且 source_range 连续；TextClip 的 name、text、metadata 必须相等。
+- 成功时移除右侧 Clip，以保持左侧 ID 的 Clip 覆盖两个连续范围；MediaClip 的 source_range 同步合并。
+- Core 在所有兼容性与领域校验完成后单次提交 Track 更新。非 split-compatible pair 返回 `invalid_clip`，缺失实体仍返回 `entity_not_found`，任何失败均不改变 Project。
 
 ## 10. 错误 API
 

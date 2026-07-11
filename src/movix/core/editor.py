@@ -358,7 +358,13 @@ class TimelineEditor:
         self._replace_item(track, item.id, (trimmed,))
         return trimmed
 
-    def split(self, clip_id: EntityId, at: Time) -> SplitResult:
+    def split(
+        self,
+        clip_id: EntityId,
+        at: Time,
+        *,
+        right_clip_id: EntityId | None = None,
+    ) -> SplitResult:
         if not isinstance(at, Time):
             raise CoreError(
                 ErrorCode.INVALID_TIME,
@@ -376,7 +382,12 @@ class TimelineEditor:
 
         offset = at - item.timeline_range.start
         right_duration = item.timeline_range.duration - offset
-        right_id = self._new_item_id()
+        right_id = (
+            self._new_item_id()
+            if right_clip_id is None
+            else validate_entity_id(right_clip_id)
+        )
+        self._ensure_item_id_available(right_id)
         if isinstance(item, MediaClip):
             left = self._copy_item(
                 item,
@@ -416,6 +427,55 @@ class TimelineEditor:
 
         self._replace_item(track, item.id, (left, right))
         return SplitResult(left=left, right=right)
+
+    def merge_split(
+        self,
+        left_clip_id: EntityId,
+        right_clip_id: EntityId,
+    ) -> TimelineItem:
+        left_id = validate_entity_id(left_clip_id)
+        right_id = validate_entity_id(right_clip_id)
+        if left_id == right_id:
+            raise CoreError(
+                ErrorCode.INVALID_CLIP,
+                "merge_split requires two distinct Clips",
+                entity_id=left_id,
+            )
+
+        _, left_track, left = self._locate_item(left_id)
+        _, right_track, right = self._locate_item(right_id)
+        self._ensure_split_compatible(left_track, left, right_track, right)
+
+        merged_timeline_range = TimeRange(
+            start=left.timeline_range.start,
+            duration=left.timeline_range.duration + right.timeline_range.duration,
+        )
+        if isinstance(left, MediaClip) and isinstance(right, MediaClip):
+            merged = self._copy_item(
+                left,
+                source_range=TimeRange(
+                    start=left.source_range.start,
+                    duration=left.source_range.duration + right.source_range.duration,
+                ),
+                timeline_range=merged_timeline_range,
+            )
+            self._validate_existing_media_clip(left_track, merged)
+        elif isinstance(left, TextClip) and isinstance(right, TextClip):
+            merged = self._copy_item(left, timeline_range=merged_timeline_range)
+            self._validate_existing_text_clip(left_track, merged)
+        else:
+            raise AssertionError("split-compatible Clips must have the same type")
+
+        updated_track = self._copy_track(
+            left_track,
+            items=(
+                merged if value.id == left.id else value
+                for value in left_track.items
+                if value.id != right.id
+            ),
+        )
+        self._commit_track_updates({left_track.id: updated_track})
+        return merged
 
     def _commit_tracks(self, tracks: Iterable[Track]) -> Timeline:
         current = self.timeline
@@ -649,6 +709,75 @@ class TimelineEditor:
                 entity_id=clip.id,
                 path="timeline_range",
             )
+
+    def _ensure_split_compatible(
+        self,
+        left_track: Track,
+        left: TimelineItem,
+        right_track: Track,
+        right: TimelineItem,
+    ) -> None:
+        if left_track.id != right_track.id:
+            self._raise_split_incompatible(
+                left,
+                right,
+                "merge_split requires Clips on the same Track",
+            )
+        if type(left) is not type(right):
+            self._raise_split_incompatible(
+                left,
+                right,
+                "merge_split requires Clips of the same type",
+            )
+        if left.timeline_range.end != right.timeline_range.start:
+            self._raise_split_incompatible(
+                left,
+                right,
+                "merge_split requires consecutive Timeline ranges",
+            )
+        if isinstance(left, MediaClip) and isinstance(right, MediaClip):
+            if (
+                left.name != right.name
+                or left.asset_id != right.asset_id
+                or left.stream_id != right.stream_id
+                or left.conform != right.conform
+                or left.metadata != right.metadata
+            ):
+                self._raise_split_incompatible(
+                    left,
+                    right,
+                    "merge_split requires compatible MediaClip fields",
+                )
+            if left.source_range.end != right.source_range.start:
+                self._raise_split_incompatible(
+                    left,
+                    right,
+                    "merge_split requires consecutive MediaClip source ranges",
+                )
+        elif isinstance(left, TextClip) and isinstance(right, TextClip):
+            if (
+                left.name != right.name
+                or left.text != right.text
+                or left.metadata != right.metadata
+            ):
+                self._raise_split_incompatible(
+                    left,
+                    right,
+                    "merge_split requires compatible TextClip fields",
+                )
+
+    def _raise_split_incompatible(
+        self,
+        left: TimelineItem,
+        right: TimelineItem,
+        message: str,
+    ) -> None:
+        raise CoreError(
+            ErrorCode.INVALID_CLIP,
+            message,
+            entity_id=left.id,
+            details={"right_clip_id": right.id},
+        )
 
     def _new_item_id(self) -> EntityId:
         existing_ids = {

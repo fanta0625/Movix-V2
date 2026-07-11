@@ -508,7 +508,7 @@ TextClip 没有 source_range：
 分割操作使用 Timeline 绝对时间：
 
 ```python
-split(clip_id, at)
+split(clip_id, at, *, right_clip_id=None)
 ```
 
 `at` 必须严格位于 Clip 的 timeline_range 内部：
@@ -555,14 +555,31 @@ right.timeline_range.duration = old.timeline_range.duration - offset
 MediaClip 分割后：
 
 - 左侧 Clip 保留原 ID。
-- 右侧 Clip 获得新 ID。
+- 未传入 `right_clip_id` 时，右侧 Clip 自动获得新的可用 ID；传入时必须使用该合法、未占用且不同于左侧 Clip ID 的值。
 - 两侧引用相同的 Asset 和 AssetStream。
 - 两侧保留相同的 conform 策略。
 - name 和 metadata 复制到两侧；复制后的 metadata 独立修改，不能互相影响。
 
 TextClip 分割使用相同的 timeline_range 拆分规则。左右两个 TextClip 的 text 保持相同，不在 Core 中按字符或字幕语义拆分文本。
 
-分割结果必须继续满足帧对齐、采样点对齐和 conform 规则。任一条件失败时，分割操作整体失败，原 Clip 保持不变。
+分割结果必须继续满足帧对齐、采样点对齐和 conform 规则。任一条件失败时，分割操作整体失败，原 Clip 保持不变。显式右侧 ID 非法或已被 TimelineItem 占用时同样整体失败，不改变工程。
+
+### 9.3 严格 split-compatible 合并语义
+
+```python
+merge_split(left_clip_id, right_clip_id)
+```
+
+`merge_split()` 是供结构性编辑历史回放使用的严格逆操作，不是 UI 中的通用 Clip merge。Core 不保存 split 血缘，因而只校验调用时可观察到的 **split-compatible pair**，不声称能够证明两个 Clip 来自同一次历史 split。
+
+调用必须传入两个不同、位于同一 Track 的 Clip，并满足：
+
+- 左侧 Timeline 范围的 end 等于右侧 Timeline 范围的 start。
+- 两者属于同一 Clip 类型。
+- MediaClip 的 name、asset_id、stream_id、conform、metadata 相等，且左侧 source_range 的 end 等于右侧 source_range 的 start。
+- TextClip 的 name、text、metadata 相等。
+
+成功时，Core 移除右侧 Clip，并用保持左侧 ID 的 Clip 替换左侧；合并后的 Timeline 范围覆盖两者连续的范围，MediaClip 的 source_range 同样连续合并。Core 先完成全部兼容性和领域校验，再单次提交 Track 更新；任一条件不满足时返回既有 `invalid_clip`（缺失实体仍为 `entity_not_found`），Project 完全不变。
 
 ## 10. 数据不变量
 
