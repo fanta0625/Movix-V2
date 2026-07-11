@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import importlib.util
 import os
+from pathlib import Path
 from typing import Any
 from unittest import TestCase, skipIf
 
@@ -735,6 +736,143 @@ class QtTimelineViewerSmokeTests(TestCase):
                 new_start=Time.frames(15, view_model.edit_rate),
             ),
         )
+
+    def test_delete_key_emits_intent_for_selected_clip_without_mutating_project(
+        self,
+    ) -> None:
+        app = self._ensure_app()
+        self.assertIsNotNone(app)
+
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+
+        from movix.ui import DeleteClipIntent
+        from movix.ui.qt import TimelineView
+
+        scenario, view_model = self._make_view_model_with_clips()
+        before_project = scenario.project.to_dict()
+        view = TimelineView(view_model)
+        emitted: list[DeleteClipIntent] = []
+        view.delete_intent_created.connect(emitted.append)
+        view.resize(800, 320)
+        view.show()
+        view.setFocus()
+        app.processEvents()
+        view.timeline_scene.select_clip("clip-video")
+
+        QTest.keyClick(view, Qt.Key.Key_Delete)
+        app.processEvents()
+
+        self.assertEqual(emitted, [DeleteClipIntent(clip_id="clip-video")])
+        self.assertEqual(scenario.project.to_dict(), before_project)
+        self.assertEqual(view.timeline_scene.selected_clip_id, "clip-video")
+        view.close()
+
+    def test_delete_key_ignores_empty_selection_and_active_drag(self) -> None:
+        app = self._ensure_app()
+        self.assertIsNotNone(app)
+
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+
+        from movix.ui import DeleteClipIntent
+        from movix.ui.qt import TimelineView
+
+        _, view_model = self._make_view_model_with_clips()
+        view = TimelineView(view_model)
+        emitted: list[DeleteClipIntent] = []
+        view.delete_intent_created.connect(emitted.append)
+        view.resize(800, 320)
+        view.show()
+        view.setFocus()
+        app.processEvents()
+
+        QTest.keyClick(view, Qt.Key.Key_Delete)
+        self.assertEqual(emitted, [])
+
+        scene = view.timeline_scene
+        scene.select_clip("clip-video")
+        clip_item = _clip_items_by_id(scene)["clip-video"]
+        center = clip_item.sceneBoundingRect().center()
+        self.assertTrue(scene.handle_mouse_press(center))
+        self.assertTrue(scene.has_active_drag)
+
+        QTest.keyClick(view, Qt.Key.Key_Delete)
+        app.processEvents()
+
+        self.assertEqual(emitted, [])
+        scene.handle_mouse_release(center)
+        view.close()
+
+    def test_delete_intent_can_apply_coordinator_and_refresh_media_and_text_clips(
+        self,
+    ) -> None:
+        app = self._ensure_app()
+        self.assertIsNotNone(app)
+
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+
+        from movix.app import TimelineEditCoordinator
+        from movix.ui.qt import TimelineView
+
+        scenario, view_model = self._make_view_model_with_clips()
+        coordinator = TimelineEditCoordinator(
+            project=scenario.project,
+            timeline_id=scenario.timeline.id,
+        )
+        view = TimelineView(view_model)
+        results = []
+
+        def apply_delete_intent(intent: object) -> None:
+            result = coordinator.apply_delete_intent(intent)
+            results.append(result)
+            view.set_view_model(result.view_model)
+            if not result.accepted:
+                try:
+                    view.timeline_scene.select_clip(intent.clip_id)
+                except ValueError:
+                    pass
+
+        view.delete_intent_created.connect(apply_delete_intent)
+        view.resize(800, 320)
+        view.show()
+        view.setFocus()
+        app.processEvents()
+
+        for clip_id in ("clip-video", "clip-subtitle"):
+            view.timeline_scene.select_clip(clip_id)
+            QTest.keyClick(view, Qt.Key.Key_Delete)
+            app.processEvents()
+
+        self.assertEqual(len(results), 2)
+        self.assertTrue(all(result.accepted for result in results))
+        self.assertEqual(_clip_items_by_id(view.timeline_scene), {})
+        self.assertIsNone(view.timeline_scene.selected_clip_id)
+        self.assertTrue(coordinator.is_dirty)
+
+        undone = coordinator.undo()
+        view.set_view_model(undone.view_model)
+        self.assertTrue(undone.accepted)
+        self.assertEqual(set(_clip_items_by_id(view.timeline_scene)), {"clip-subtitle"})
+        self.assertIsNone(view.timeline_scene.selected_clip_id)
+
+        redone = coordinator.redo()
+        view.set_view_model(redone.view_model)
+        self.assertTrue(redone.accepted)
+        self.assertEqual(_clip_items_by_id(view.timeline_scene), {})
+        self.assertIsNone(view.timeline_scene.selected_clip_id)
+        view.close()
+
+    def test_qt_layer_does_not_bypass_intents_for_delete(self) -> None:
+        qt_root = Path(__file__).resolve().parents[2] / "src" / "movix" / "ui" / "qt"
+        source = "\n".join(
+            path.read_text(encoding="utf-8") for path in qt_root.glob("*.py")
+        )
+
+        self.assertNotIn("TimelineEditor", source)
+        self.assertNotIn("TimelineEditSession", source)
+        self.assertNotIn(".delete_clip(", source)
 
     def _ensure_app(self) -> Any:
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")

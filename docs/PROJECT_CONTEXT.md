@@ -24,7 +24,7 @@ Qt Timeline 编辑
 
 ## 2. 当前状态
 
-v0.1 至 v0.6 已完成；v0.4、v0.5、v0.6 均已通过自动测试和真实 Qt 手动 smoke 验收。
+v0.1 至 v0.7 已完成；v0.4、v0.5、v0.6、v0.7 均已通过自动测试和真实 Qt 手动 smoke 验收。
 
 当前已具备：
 
@@ -33,9 +33,9 @@ v0.1 至 v0.6 已完成；v0.4、v0.5、v0.6 均已通过自动测试和真实 Q
 - `movix.ui`：纯 Python ViewModel / intent 与 PySide6 Timeline Viewer。
 - `movix.app`：纯数据 UI intent、编辑 Session、ViewModel 刷新与显式保存的协调。
 - `movix.editing`：纯 Python、平台无关的 move / trim / delete / split undo/redo、redo 分支和保存基线。
-- `examples/timeline_viewer.py`：拖动、双向裁剪、Ctrl+S、Ctrl+Z、Ctrl+Shift+Z 的最小闭环。
+- `examples/timeline_viewer.py`：拖动、双向裁剪、Delete、Ctrl+S、Ctrl+Z、Ctrl+Shift+Z 的最小闭环。
 
-当前自动测试基线：196 tests passed。
+当前自动测试基线：200 tests passed。
 
 ## 3. 当前架构与不变量
 
@@ -65,7 +65,7 @@ movix.app       可以依赖 core、editing、ui.viewmodel 和纯 Python ui inte
 
 ## 4. 当前下一步
 
-v0.7 结构性编辑可撤销闭环正在实现，见 `docs/architecture/MOVIX_V2_V0_7_PLAN.md`。Core 的确定性 `split(..., right_clip_id=...)`、严格原子 `merge_split()` 以及 editing/app 的 delete/split 可撤销历史与纯数据 intent 已完成；下一步是 Qt Delete 交互与真实 smoke。split 暂不接入 Qt，等待播放头或时间选择领域模型。
+v0.7 结构性编辑可撤销闭环已完成，并通过自动测试和真实 Qt smoke，见 `docs/architecture/MOVIX_V2_V0_7_PLAN.md`。Core 的确定性 `split(..., right_clip_id=...)`、严格原子 `merge_split()`、editing/app 的 delete/split 可撤销历史，以及 Qt 的选中 Clip Delete intent 闭环均已验收。split 暂不接入 Qt，等待播放头或时间选择领域模型。下一阶段尚未确认；开始实现前先在战略总对话明确目标、非目标和验收边界。
 
 ## 5. 按任务阅读文档
 

@@ -2,7 +2,7 @@
 
 ## 文档状态
 
-- 状态：实现中；v0.7.1 Core 与 v0.7.2 editing/app 已完成。
+- 状态：已完成；自动测试与真实 Qt smoke 均已通过。
 - 前置成果：v0.1 至 v0.6 已完成。Core 已有确定性 `TimelineEditor.split(..., right_clip_id=...)`、严格原子 `merge_split()` 与 `delete_clip()`；`movix.editing` 已支持 move、双向 trim、delete、split 的平台无关 undo/redo、redo 分支和保存基线。
 - 本阶段定位：为 delete 与 split 建立可撤销、可重放、可移植的结构性编辑闭环。它是 v0.6 单 Clip 属性编辑历史的自然后续，不拆分为 `V0_7_1`、`V0_7_2` 等独立设计文档。
 - 真实来源：本计划已确认 v0.7 的设计方向；确定性 `right_clip_id` 与严格 `merge_split()` 已实现，并由 Core 规格、Python API 契约和契约测试固定。其余 v0.7 行为仍以本计划、后续契约测试和实现为准。
@@ -174,6 +174,7 @@ delete 不是 no-op；split 只要 Core 接受就必然产生结构变化。若�
 
 ### v0.7.3 App、ViewModel、Qt 交互与验收
 
+- 状态：已完成；选中 Clip 的 Delete 键 intent、example 协调、自动测试与真实 Qt smoke 均已通过。split 不接入 Qt。
 - Coordinator 将两个纯数据 intent 委托给 Session，统一返回由当前 Project 重建的 ViewModel；拒绝也要重建，避免显示陈旧状态。
 - ViewModel 不增加历史存储或可编辑副本，只投影 split/delete 后的 Track 与 Clip。
 - Qt 在本阶段只将选中 Clip 的 Delete 键转换为 `DeleteClipIntent`；delete 成功后清除选择，并继续保持 Ctrl+Z / Ctrl+Shift+Z 的既有入口。
@@ -217,4 +218,4 @@ python examples\timeline_viewer.py
 5. 确认 metadata 使用 editing 内部递归 `freeze_json()` / `thaw_json()`，而非 `MappingProxyType` 或可变容器。
 6. 确认 Qt 仅接入选中 Clip 的 Delete 键及真实 smoke；split 只交付 Core/editing/app 的 `SplitClipIntent` 语义与自动测试，等待播放头或时间选择领域模型后再设计 UI 入口。
 
-第 1 至第 5 项已同步写入 Core、editing 与 app 的实现和自动测试；下一步为第 6 项中的 Qt Delete 交互与真实 smoke。当前 `PROJECT_CONTEXT.md` 应反映“v0.7 实现中；Core、editing 与 app 已完成”。
+第 1 至第 6 项的代码、自动测试与真实 Qt smoke 均已完成。`PROJECT_CONTEXT.md` 应反映 v0.7 已完成并验收；下一阶段在战略总对话确认前不开始实现。

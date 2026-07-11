@@ -11,7 +11,12 @@ if str(SRC) not in sys.path:
 
 from movix.app import TimelineEditCoordinator, TimelineEditResult
 from movix.core import CoreError, Project, Time
-from movix.ui import MoveClipIntent, TrimClipEndIntent, TrimClipStartIntent
+from movix.ui import (
+    DeleteClipIntent,
+    MoveClipIntent,
+    TrimClipEndIntent,
+    TrimClipStartIntent,
+)
 
 
 def parse_args() -> argparse.Namespace:
@@ -114,6 +119,21 @@ def main() -> int:
         result = coordinator.apply_trim_end_intent(intent)
         _refresh_after_edit(intent.clip_id, result, "Trim end")
 
+    def apply_delete_intent(intent: DeleteClipIntent) -> None:
+        result = coordinator.apply_delete_intent(intent)
+        view.set_view_model(result.view_model)
+        if not result.accepted:
+            try:
+                view.timeline_scene.select_clip(intent.clip_id)
+            except ValueError:
+                pass
+        update_window_title()
+        if not result.accepted and result.error is not None:
+            print(
+                f"Delete rejected: {_format_edit_error(result.error)}",
+                file=sys.stderr,
+            )
+
     def _refresh_after_edit(
         clip_id: str | None,
         result: TimelineEditResult,
@@ -158,6 +178,7 @@ def main() -> int:
     view.timeline_scene.move_intent_created.connect(apply_move_intent)
     view.timeline_scene.trim_start_intent_created.connect(apply_trim_start_intent)
     view.timeline_scene.trim_end_intent_created.connect(apply_trim_end_intent)
+    view.delete_intent_created.connect(apply_delete_intent)
     save_shortcut = QShortcut(QKeySequence.StandardKey.Save, view)
     save_shortcut.activated.connect(save_project)
     undo_shortcut = QShortcut(QKeySequence("Ctrl+Z"), view)
