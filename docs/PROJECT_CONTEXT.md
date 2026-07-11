@@ -65,14 +65,14 @@ movix.app       可以依赖 core、editing、ui.viewmodel 和纯 Python ui inte
 
 ## 4. 当前下一步
 
-下一阶段是 v0.7 设计：为 split/delete 增加可撤销编辑，并保持多实体编辑的原子性与平台无关历史语义。设计确认前不开始实现。
+v0.7 结构性编辑可撤销闭环的计划已确认，见 `docs/architecture/MOVIX_V2_V0_7_PLAN.md`；尚未开始实现。下一步是在专门的实现任务中，为 split/delete 增加可撤销编辑，并保持多实体编辑的原子性与平台无关历史语义。
 
 ## 5. 按任务阅读文档
 
 - 修改 Core 语义或 API：`docs/core/TIMELINE_CORE_V0_1.md`、`docs/core/TIMELINE_CORE_PYTHON_API_V0_1.md`
 - 修改 Project JSON：`docs/formats/PROJECT_JSON_V0_1.md`
 - 修改 Simple Plan 或 Compiler：`docs/formats/SIMPLE_PLAN_JSON_V0_1.md`
-- 修改 UI、app、editing 或设计 v0.7：`docs/architecture/MOVIX_V2_V0_6_PLAN.md`、`docs/architecture/MOVIX_V2_ARCHITECTURE_V0_2.md`
+- 修改 UI、app、editing 或实现 v0.7：优先读 `docs/architecture/MOVIX_V2_V0_7_PLAN.md`，并按需回顾 `docs/architecture/MOVIX_V2_V0_6_PLAN.md`、`docs/architecture/MOVIX_V2_ARCHITECTURE_V0_2.md`
 - 讨论平台边界或未来原生 Core：`docs/architecture/MOVIX_V2_PORTABILITY_STRATEGY.md`
 - 讨论产品方向：`docs/product/MOVIX_V2_PRODUCT.md`
 
