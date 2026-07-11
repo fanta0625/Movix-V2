@@ -2,7 +2,7 @@
 
 ## 文档状态
 
-- 状态：实现已完成，自动测试通过；待真实 Qt 手动 smoke 验收
+- 状态：已完成；自动测试与真实 Qt 手动 smoke 均已通过
 - 前置成果：v0.1 至 v0.5 已完成；move、双向 trim、显式保存、dirty 与 Qt 编辑闭环均已验收
 - 范围：单 Timeline 的 move、`trim_start`、`trim_end` 可撤销编辑
 

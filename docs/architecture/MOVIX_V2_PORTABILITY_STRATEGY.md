@@ -58,7 +58,7 @@ Project JSON / Core 领域契约 / 编辑历史契约
 为保留未来移动端或其他平台的可能性，当前实现必须继续遵守：
 
 1. `movix.core` 不依赖 PySide6、桌面窗口、鼠标、快捷键或平台 UI。
-2. `movix.editing` 建成后保持纯 Python；不依赖 ViewModel、QGraphicsItem 或 Qt 输入事件。
+2. `movix.editing` 已实现并保持纯 Python；不依赖 ViewModel、QGraphicsItem 或 Qt 输入事件。
 3. UI 只提交时间和实体 ID 等领域数据，不提交持久化的像素坐标或 Qt 对象。
 4. Project JSON 不保存 UI 布局、选择状态、拖拽临时状态或历史栈。
 5. 素材引用必须避免 Windows 专有绝对路径作为可移植工程的唯一表示；格式契约应将 URI 视为平台解释的资源标识。
@@ -92,7 +92,7 @@ HistoryEntry 回放既有 Core 编辑语义
 
 - 可撤销编辑的前后领域参数。
 - 历史 cursor 与 redo 分支规则。
-- `dirty = current_cursor != saved_cursor` 的保存基线语义。
+- `dirty = saved_cursor is None or current_cursor != saved_cursor` 的保存基线语义。
 
 不可移植的是 Qt 快捷键、按钮样式、Scene 刷新实现和图形对象。
 

@@ -2,7 +2,7 @@
 
 ## 1. 文档状态
 
-- 状态：v0.1-alpha 文本契约
+- 状态：v0.1 已实现格式契约
 - 目标模块：Timeline Core Project Format
 - schema：`movix.project.v0.1`
 - 对应 API：`Project.to_dict()`、`Project.from_dict()`、`Project.save_json()`、`Project.load_json()`

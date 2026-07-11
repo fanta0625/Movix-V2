@@ -2,7 +2,7 @@
 
 ## 1. 文档状态
 
-- 状态：v0.1-alpha 设计草案
+- 状态：v0.1 已实现格式契约
 - 目标模块：Timeline Compiler v0.1
 - 输入格式：Simple Plan JSON
 - 输出结果：Timeline Core `Project`

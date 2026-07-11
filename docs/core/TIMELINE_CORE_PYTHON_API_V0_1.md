@@ -711,7 +711,7 @@ project.validate()
 - 不提供 ripple trim、ripple delete 或自动移动其他片段。
 - 不提供 ripple trim、roll trim、slip 或 slide。
 - 不提供音视频 link group。
-- 不提供 undo/redo Command；Command 层后续组合本文操作。
+- Core 不提供 undo/redo Command；当前由 `movix.editing` 在 Core 外组合本文操作，Core 不依赖该模块。
 - 不提供事件总线或 UI 通知机制。
 - 不提供 `.movix` ZIP 容器。
 - 不提供 OTIO 类型或适配器。

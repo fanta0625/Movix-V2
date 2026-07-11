@@ -2,7 +2,7 @@
 
 ## 1. 文档状态
 
-- 状态：v0.3-alpha 已完成
+- 状态：v0.3-alpha 已完成；历史记录，当前编辑与 dirty 语义以 v0.6 为准
 - 前置成果：v0.2-alpha 最小只读 Timeline Viewer 已完成
 - 适用范围：从只读 Timeline Viewer 推进到最小可编辑 Timeline
 

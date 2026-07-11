@@ -4,20 +4,9 @@
 
 ## 1. 项目定位
 
-Movix v2 是：
+Movix v2 是 AI 可编程的视频编辑引擎与可视化时间轴编辑器。目标是让 AI 根据素材和用户意图生成可继续编辑的 Timeline 工程，而不是直接生成最终视频。
 
-```text
-AI 可编程的视频编辑引擎 + 可视化时间轴编辑器
-```
-
-核心目标：
-
-```text
-让 AI 根据素材和用户意图生成可继续编辑的 Timeline 工程，
-而不是直接生成最终视频。
-```
-
-核心链路：
+当前主链路：
 
 ```text
 素材 + 用户意图
@@ -30,210 +19,77 @@ Timeline Core Project
         ↓
 Project JSON 保存 / 加载
         ↓
-后续 UI 查看和编辑
+Qt Timeline 编辑
 ```
 
 ## 2. 当前状态
 
-当前阶段：
+v0.1 至 v0.6 已完成；v0.4、v0.5、v0.6 均已通过自动测试和真实 Qt 手动 smoke 验收。
+
+当前已具备：
+
+- `movix.core`：精确时间、工程模型、Project JSON 与 insert/move/双向 trim/split/delete 编辑 API。
+- `movix.compiler`：Simple Plan JSON 编译为合法 Core Project。
+- `movix.ui`：纯 Python ViewModel / intent 与 PySide6 Timeline Viewer。
+- `movix.app`：UI intent、编辑 Session、ViewModel 刷新与显式保存的协调。
+- `movix.editing`：纯 Python、平台无关的 move / trim undo/redo、redo 分支和保存基线。
+- `examples/timeline_viewer.py`：拖动、双向裁剪、Ctrl+S、Ctrl+Z、Ctrl+Shift+Z 的最小闭环。
+
+当前自动测试基线：171 tests passed。
+
+## 3. 当前架构与不变量
 
 ```text
-v0.1-alpha 至 v0.5-alpha 均已完成；v0.5 双向裁剪通过自动测试和真实 Qt 手动 smoke 验收。v0.6 可撤销编辑基础设施已实现并通过自动测试，待真实 Qt 手动 smoke 验收。
-```
-
-已经完成：
-
-- `movix.core`
-- 精确时间模型：`Time`、`FrameRate`、`TimeRange`
-- Core 实体：`Project`、`Asset`、`AssetStream`、`Timeline`、`Track`、`MediaClip`、`TextClip`
-- 基础编辑操作：插入、移动、裁剪、分割、删除
-- Project JSON v0.1 保存和加载
-- Simple Plan JSON v0.1 文档
-- `compile_simple_plan(plan)` 编译器
-- `examples/simple_plan_to_project.py`
-- `movix.ui.viewmodel.TimelineViewModel` 纯 Python 显示数据
-- `movix.ui.intents.MoveClipIntent` 纯 Python UI 意图
-- `movix.ui.qt` QGraphicsView Timeline Viewer、选择、拖动反馈和移动意图信号
-- `movix.app.TimelineEditCoordinator` 最小编辑协调者
-- v0.3.1 Clip 选择与 UI 身份绑定
-- v0.3.2 像素位置到 Core Time 精确转换
-- v0.3.3 拖动视觉反馈与 `MoveClipIntent` 生成
-- v0.3.4 `MoveClipIntent` 迁移与最小 app 协调者
-- v0.3.5 显式保存 Project JSON、启动初始化路径与最小 dirty 标记
-- `examples/timeline_viewer.py`
-- `docs/architecture/MOVIX_V2_V0_3_PLAN.md`
-- 契约测试
-
-当前核心闭环已经成立：
-
-```text
-Simple Plan JSON -> Compiler -> Core Project -> Project JSON
-```
-
-v0.3 编辑与保存闭环已通过自动测试和真实 Qt 手动 smoke test：
-
-```text
-MoveClipIntent -> TimelineEditor.move() -> TimelineViewModel -> Qt Scene refresh -> Ctrl+S -> Project JSON reload
-```
-
-## 3. 当前模块边界
-
-当前已有模块：
-
-```text
-movix.core
-movix.compiler
-movix.ui.viewmodel
-movix.ui.qt
-movix.app
+UI Intent -> movix.app -> movix.editing -> movix.core
+                                  ↓
+                         TimelineViewModel -> Qt Scene
 ```
 
 依赖规则：
 
 ```text
-core 不依赖 compiler、ui、app
-compiler 可以依赖 core
-ui.viewmodel 可以依赖 core，但不能依赖 PySide6
-ui.qt 可以依赖 core、ui.viewmodel、PySide6
-app 可以依赖 core、ui.viewmodel 和纯 Python ui intents，但不能依赖 PySide6
+movix.core      不依赖 compiler、editing、app 或 UI
+movix.compiler  可以依赖 core
+movix.editing   只依赖 core 和标准库
+movix.ui.viewmodel 可以依赖 core，但不依赖 PySide6
+movix.ui.qt     可以依赖 core、ui.viewmodel、PySide6
+movix.app       可以依赖 core、editing、ui.viewmodel 和纯 Python ui intents，但不依赖 PySide6
 ```
 
-重要原则：
+关键不变量：
 
-```text
-Core 是工程真相。
-ViewModel 是显示数据。
-QGraphicsItem 只是渲染结果。
-```
+- Core 是工程真相；ViewModel 和 QGraphicsItem 都不是数据源。
+- editing history 只保存平台无关领域数据；回放只能调用 `TimelineEditor` API。
+- dirty 由 history cursor 与保存基线派生；编辑历史不写入 Project JSON。
+- 每次编辑、undo 或 redo 后，由 app 从 Core 重建 ViewModel 并刷新 Scene。
 
 ## 4. 当前下一步
 
-下一步：
+下一阶段是 v0.7 设计：为 split/delete 增加可撤销编辑，并保持多实体编辑的原子性与平台无关历史语义。设计确认前不开始实现。
 
-```text
-v0.6：独立、纯 Python、平台无关的可撤销编辑基础设施已实现；覆盖 move、trim_start、trim_end、cursor/redo 分支与保存基线。下一步进行 Qt 手动 smoke 验收。
-```
+## 5. 按任务阅读文档
 
-TimelineViewModel 已经先按纯 Python 实现，不依赖 PySide6。
+- 修改 Core 语义或 API：`docs/core/TIMELINE_CORE_V0_1.md`、`docs/core/TIMELINE_CORE_PYTHON_API_V0_1.md`
+- 修改 Project JSON：`docs/formats/PROJECT_JSON_V0_1.md`
+- 修改 Simple Plan 或 Compiler：`docs/formats/SIMPLE_PLAN_JSON_V0_1.md`
+- 修改 UI、app、editing 或设计 v0.7：`docs/architecture/MOVIX_V2_V0_6_PLAN.md`、`docs/architecture/MOVIX_V2_ARCHITECTURE_V0_2.md`
+- 讨论平台边界或未来原生 Core：`docs/architecture/MOVIX_V2_PORTABILITY_STRATEGY.md`
+- 讨论产品方向：`docs/product/MOVIX_V2_PRODUCT.md`
 
-当前 UI / App 结构：
-
-```text
-src/movix/app/
-├── __init__.py
-└── timeline_editing.py
-src/movix/ui/
-├── __init__.py
-├── intents.py
-├── viewmodel/
-│   ├── __init__.py
-│   ├── timeline.py
-│   └── time_mapping.py
-└── qt/
-    ├── __init__.py
-    ├── timeline_scene.py
-    └── timeline_view.py
-```
-
-第一版 ViewModel 只负责：
-
-- Track 顺序。
-- Clip 位置。
-- Clip 宽度。
-- Track 行高。
-- MediaClip / TextClip 类型区分。
-- 时间刻度。
-
-不负责：
-
-- PySide6。
-- QGraphicsItem。
-- 拖拽编辑。
-- 播放器。
-- 视频预览。
-- AI 调用。
-
-v0.3 最小编辑闭环只包括：
-
-- 选择 Clip。
-- 拖动移动 Clip。
-- 调用 `TimelineEditor.move()`。
-- 重新生成 `TimelineViewModel`。
-- 刷新 Qt Scene。
-- 保存 Project JSON。
-
-v0.3 明确不做：
-
-- 裁剪手柄。
-- 分割。
-- 多选。
-- undo/redo。
-- 播放头。
-- 视频预览。
-- 导出。
-- AI 调用。
-
-## 5. 开发时该读哪些文档
-
-修改 Core：
-
-```text
-docs/core/TIMELINE_CORE_V0_1.md
-docs/core/TIMELINE_CORE_PYTHON_API_V0_1.md
-```
-
-修改 Project JSON：
-
-```text
-docs/formats/PROJECT_JSON_V0_1.md
-```
-
-修改 Simple Plan 或 Compiler：
-
-```text
-docs/formats/SIMPLE_PLAN_JSON_V0_1.md
-```
-
-设计 UI / ViewModel / App 协调者：
-
-```text
-docs/architecture/MOVIX_V2_ARCHITECTURE_V0_2.md
-docs/architecture/MOVIX_V2_V0_3_PLAN.md
-docs/architecture/MOVIX_V2_V0_4_PLAN.md
-docs/architecture/MOVIX_V2_V0_5_PLAN.md
-docs/architecture/MOVIX_V2_V0_6_PLAN.md
-```
-
-讨论产品方向：
-
-```text
-docs/product/MOVIX_V2_PRODUCT.md
-```
-
-讨论移动端、平台边界或未来原生 Core：
-
-```text
-docs/architecture/MOVIX_V2_PORTABILITY_STRATEGY.md
-```
+完整地图见 `docs/DOCUMENTATION_INDEX.md`。
 
 ## 6. 测试命令
 
-当前测试命令：
-
 ```powershell
 python -m pytest
+python -m pytest tests\editing
+python examples\timeline_viewer.py
 ```
 
-最近已知测试规模：
-
-```text
-164 tests OK
-```
+UI、Qt、鼠标交互或快捷键改动完成后，自动测试之外必须执行真实 Qt 手动 smoke。
 
 ## 7. 文档维护规则
 
-- 本文必须保持短。
-- 阶段变化时先更新本文。
-- 不把详细规格塞进本文。
-- 新增长文档后，在 `docs/DOCUMENTATION_INDEX.md` 登记。
-- 旧决策被替代时，明确标记，不让读者猜。
+- 本文只保留当前事实、架构不变量、下一步和阅读导航；不追加阶段历史。
+- 行为或格式变更时同步更新对应契约；新增长文档时登记到 `DOCUMENTATION_INDEX.md`。
+- 完成阶段文档保留为历史设计记录；被替代的结论必须显式标注。

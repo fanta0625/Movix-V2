@@ -1,14 +1,14 @@
-# Movix v2 v0.2 模块架构草案
+# Movix v2 v0.2 模块架构历史记录
 
 ## 1. 文档状态
 
-- 状态：v0.2-alpha 架构草案
-- 适用范围：Movix v2 下一阶段
+- 状态：v0.2 历史架构记录；当前模块边界以 `PROJECT_CONTEXT.md` 与 v0.6 记录为准
+- 适用范围：已完成的 v0.2 只读 Timeline Viewer 阶段
 - 前置成果：Timeline Core v0.1、Project JSON v0.1、Simple Plan Compiler v0.1
 
 本文定义 Movix v2 在 v0.2 阶段的模块划分、依赖方向和最小 UI 边界。它不定义完整编辑器、不定义播放器、不定义渲染导出流程。
 
-## 2. 当前阶段成果
+## 2. v0.2 前置阶段成果
 
 v0.1-alpha 已经形成第一条核心链路：
 

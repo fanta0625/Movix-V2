@@ -2,11 +2,11 @@
 
 ## 1. 文档状态
 
-- 状态：v0.1-alpha 设计草案
+- 状态：v0.1 已实现领域契约（Python 为当前参考实现）
 - 目标版本：Timeline Core v0.1
 - 适用范围：Movix v2 第一阶段
 
-本文定义 Timeline Core v0.1 的领域语义和最小公共能力。当前规格可以进入原型实现，但尚不承诺稳定 API。它不定义 UI、AI、渲染器或 `.movix` 文件格式的具体实现。
+本文定义 Timeline Core v0.1 的领域语义和最小公共能力。本文是当前实现的领域契约；公开行为由契约测试与 Python 参考实现共同固定。它不定义 UI、AI、渲染器或 `.movix` 文件格式的具体实现。
 
 Python 公共接口见 `TIMELINE_CORE_PYTHON_API_V0_1.md`。
 

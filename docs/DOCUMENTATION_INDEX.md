@@ -1,6 +1,6 @@
 # Movix v2 文档入口
 
-本文是 Movix v2 的文档地图。它的目标不是重复所有设计细节，而是告诉开发者和 AI 协作者：该读哪份文档、哪些文档是当前事实、哪些文档只是阶段草案。
+本文是 Movix v2 的文档地图。它的目标不是重复所有设计细节，而是告诉开发者和 AI 协作者：该读哪份文档、哪些文档是当前事实、哪些文档是历史阶段记录。
 
 ## 1. 先读什么
 
@@ -16,7 +16,7 @@ docs/PROJECT_CONTEXT.md
 
 ## 2. 当前核心链路
 
-Movix v2 当前已经形成 v0.1-alpha 链路：
+Movix v2 已完成从 v0.1 到 v0.6 的工程与编辑闭环：
 
 ```text
 Simple Plan JSON
@@ -28,32 +28,23 @@ Timeline Core Project
 Project JSON 保存 / 加载
 ```
 
-v0.2-alpha 已完成只读 Timeline Viewer：
+当前编辑与刷新链路：
 
 ```text
-Project JSON / Core Project
+UI Intent
+        ↓
+movix.app
+        ↓
+movix.editing
+        ↓
+Timeline Core Project
         ↓
 TimelineViewModel
         ↓
-UI Renderer
+Qt Scene
 ```
 
-v0.3 已完成最小可编辑 Timeline：
-
-```text
-选择 Clip
-        ↓
-拖动移动 Clip
-        ↓
-TimelineEditor.move()
-        ↓
-重新生成 TimelineViewModel
-        ↓
-刷新 Qt Scene
-        ↓
-用户显式保存 Project JSON
-```
-
+当前最小编辑能力包括移动、双向裁剪、显式保存、undo/redo 与保存基线。
 ## 3. 文档列表
 
 | 文档 | 状态 | 什么时候读 |
@@ -64,11 +55,11 @@ TimelineEditor.move()
 | `core/TIMELINE_CORE_PYTHON_API_V0_1.md` | Core Python API 契约 | 修改 Core API、测试或公开导入时读 |
 | `formats/PROJECT_JSON_V0_1.md` | 工程保存格式 | 修改 Project JSON、保存/加载逻辑时读 |
 | `formats/SIMPLE_PLAN_JSON_V0_1.md` | Compiler 输入格式 | 修改 Simple Plan 或 Compiler 时读 |
-| `architecture/MOVIX_V2_ARCHITECTURE_V0_2.md` | v0.2 模块架构 | 设计 UI、ViewModel、模块依赖时读 |
+| `architecture/MOVIX_V2_ARCHITECTURE_V0_2.md` | v0.2 历史模块架构记录 | 回顾 UI / ViewModel 初始边界时读；当前边界先读 Context |
 | `architecture/MOVIX_V2_V0_3_PLAN.md` | v0.3 最小可编辑 Timeline 已完成记录 | 回顾选择、拖动移动、app 协调者、刷新 Scene、保存 Project JSON 时读 |
 | `architecture/MOVIX_V2_V0_4_PLAN.md` | v0.4 最小裁剪 Timeline 已完成记录 | 回顾单 Clip 向内裁剪、协调者、Qt 手柄与保存闭环时读 |
-| `architecture/MOVIX_V2_V0_5_PLAN.md` | v0.5 双向裁剪计划 | 设计 Core 双向裁剪语义、复用 trim API、Qt 向外反馈与验收时读 |
-| `architecture/MOVIX_V2_V0_6_PLAN.md` | v0.6 可撤销编辑基础设施实现与验收 | 设计 editing 模块、命令历史、undo/redo、redo 分支和保存基线时读 |
+| `architecture/MOVIX_V2_V0_5_PLAN.md` | v0.5 双向裁剪已完成记录 | 设计 Core 双向裁剪语义、复用 trim API、Qt 向外反馈与验收时读 |
+| `architecture/MOVIX_V2_V0_6_PLAN.md` | v0.6 可撤销编辑基础设施已完成并验收 | 设计 editing 模块、命令历史、undo/redo、redo 分支和保存基线时读 |
 | `architecture/MOVIX_V2_PORTABILITY_STRATEGY.md` | 跨平台可移植性策略 | 讨论移动端、原生 Core、平台边界或跨平台历史契约时读 |
 
 ## 4. 文档分层
@@ -113,7 +104,7 @@ docs/formats/SIMPLE_PLAN_JSON_V0_1.md
 
 ### 4.3 Plan 层
 
-阶段计划和架构草案。
+阶段计划、架构草案与已完成的阶段记录。
 
 当前文件：
 
@@ -129,7 +120,7 @@ docs/architecture/MOVIX_V2_PORTABILITY_STRATEGY.md
 
 要求：
 
-- 只描述阶段方向和边界。
+- 记录阶段方向、边界、验收与历史决策。
 - 不替代具体 API 契约。
 - 阶段变化时可以新增新版本文档。
 
