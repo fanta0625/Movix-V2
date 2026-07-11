@@ -2,8 +2,8 @@
 
 ## 文档状态
 
-- 状态：实现中；v0.7.1 Core 已完成。
-- 前置成果：v0.1 至 v0.6 已完成。Core 已有 `TimelineEditor.delete_clip()` 与 `TimelineEditor.split()`；`movix.editing` 已支持 move、`trim_start`、`trim_end` 的平台无关 undo/redo、redo 分支和保存基线。
+- 状态：实现中；v0.7.1 Core 与 v0.7.2 editing/app 已完成。
+- 前置成果：v0.1 至 v0.6 已完成。Core 已有确定性 `TimelineEditor.split(..., right_clip_id=...)`、严格原子 `merge_split()` 与 `delete_clip()`；`movix.editing` 已支持 move、双向 trim、delete、split 的平台无关 undo/redo、redo 分支和保存基线。
 - 本阶段定位：为 delete 与 split 建立可撤销、可重放、可移植的结构性编辑闭环。它是 v0.6 单 Clip 属性编辑历史的自然后续，不拆分为 `V0_7_1`、`V0_7_2` 等独立设计文档。
 - 真实来源：本计划已确认 v0.7 的设计方向；确定性 `right_clip_id` 与严格 `merge_split()` 已实现，并由 Core 规格、Python API 契约和契约测试固定。其余 v0.7 行为仍以本计划、后续契约测试和实现为准。
 
@@ -158,6 +158,7 @@ delete 不是 no-op；split 只要 Core 接受就必然产生结构变化。若�
 
 ### v0.7.1 Delete undo/redo
 
+- 状态：editing/app 的纯数据 delete 历史、`DeleteClipIntent` 与 Coordinator 适配已完成；Qt Delete 交互留待 v0.7.3。
 - 复用既有的 `delete_clip()`、`insert_media_clip()` 与 `insert_text_clip()`；不增加 Clip 插入 index。
 - editing 增加完整 `ClipSnapshot`、递归 `freeze_json()` / `thaw_json()` 与 `DeleteClipCommand`；Session 增加 delete 正向执行和回放。
 - 引入 `DeleteClipIntent`（只含 `clip_id`），app 负责适配和 ViewModel 重建。
@@ -165,6 +166,7 @@ delete 不是 no-op；split 只要 Core 接受就必然产生结构变化。若�
 
 ### v0.7.2 Split undo/redo
 
+- 状态：Core、editing/app 的确定性 split 历史、`SplitClipIntent` 与 Coordinator 适配已完成；不接入 Qt split 交互。
 - 按已确认的 Core API 实现显式 `right_clip_id` 的 split 重放能力和严格、原子的 split 逆操作。
 - editing 增加 `SplitClipCommand`、多实体前置校验和 Session 的 split/undo/redo。
 - 引入 `SplitClipIntent`（`clip_id`、`at: Time`）；其 `at` 永远是 Timeline 绝对时间。
@@ -215,4 +217,4 @@ python examples\timeline_viewer.py
 5. 确认 metadata 使用 editing 内部递归 `freeze_json()` / `thaw_json()`，而非 `MappingProxyType` 或可变容器。
 6. 确认 Qt 仅接入选中 Clip 的 Delete 键及真实 smoke；split 只交付 Core/editing/app 的 `SplitClipIntent` 语义与自动测试，等待播放头或时间选择领域模型后再设计 UI 入口。
 
-第 2、3 项已同步写入 Core 规格、Python API 契约和契约测试；下一步将第 1、4、5、6 项同步写入 editing、app、UI 测试与实现说明。当前 `PROJECT_CONTEXT.md` 应反映“v0.7 实现中；Core API 已完成”。
+第 1 至第 5 项已同步写入 Core、editing 与 app 的实现和自动测试；下一步为第 6 项中的 Qt Delete 交互与真实 smoke。当前 `PROJECT_CONTEXT.md` 应反映“v0.7 实现中；Core、editing 与 app 已完成”。

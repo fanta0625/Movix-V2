@@ -6,7 +6,13 @@ from pathlib import Path
 
 from movix.core import CoreError, EntityId, Project, Time
 from movix.editing import EditSessionResult, EditingError, TimelineEditSession
-from movix.ui import MoveClipIntent, TrimClipEndIntent, TrimClipStartIntent
+from movix.ui import (
+    DeleteClipIntent,
+    MoveClipIntent,
+    SplitClipIntent,
+    TrimClipEndIntent,
+    TrimClipStartIntent,
+)
 from movix.ui.viewmodel import TimelineViewModel
 
 
@@ -97,6 +103,16 @@ class TimelineEditCoordinator:
         if not isinstance(intent, TrimClipEndIntent):
             raise TypeError("intent must be a TrimClipEndIntent")
         return self._to_result(self._session.trim_end(intent.clip_id, new_end=intent.new_end))
+
+    def apply_delete_intent(self, intent: DeleteClipIntent) -> TimelineEditResult:
+        if not isinstance(intent, DeleteClipIntent):
+            raise TypeError("intent must be a DeleteClipIntent")
+        return self._to_result(self._session.delete(intent.clip_id))
+
+    def apply_split_intent(self, intent: SplitClipIntent) -> TimelineEditResult:
+        if not isinstance(intent, SplitClipIntent):
+            raise TypeError("intent must be a SplitClipIntent")
+        return self._to_result(self._session.split(intent.clip_id, at=intent.at))
 
     @property
     def can_undo(self) -> bool:

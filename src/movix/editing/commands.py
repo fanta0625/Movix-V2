@@ -2,7 +2,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from movix.core import EntityId, TimeRange, TimelineEditor
+from movix.core import EntityId, Time, TimeRange, TimelineEditor
+
+from ._snapshots import ClipSnapshot
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,7 +56,30 @@ class TrimClipEndCommand:
         editor.trim_end(self.clip_id, self.before.timeline_range.end)
 
 
-EditCommand = MoveClipCommand | TrimClipStartCommand | TrimClipEndCommand
+@dataclass(frozen=True, slots=True)
+class DeleteClipCommand:
+    timeline_id: EntityId
+    track_id: EntityId
+    deleted: ClipSnapshot
+
+
+@dataclass(frozen=True, slots=True)
+class SplitClipCommand:
+    timeline_id: EntityId
+    track_id: EntityId
+    split_at: Time
+    before: ClipSnapshot
+    left_after: ClipSnapshot
+    right_after: ClipSnapshot
+
+
+EditCommand = (
+    MoveClipCommand
+    | TrimClipStartCommand
+    | TrimClipEndCommand
+    | DeleteClipCommand
+    | SplitClipCommand
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,4 +87,14 @@ class HistoryEntry:
     command: EditCommand
 
 
-__all__ = ['ClipEditState', 'EditCommand', 'HistoryEntry', 'MoveClipCommand', 'TrimClipEndCommand', 'TrimClipStartCommand']
+__all__ = [
+    "ClipEditState",
+    "ClipSnapshot",
+    "DeleteClipCommand",
+    "EditCommand",
+    "HistoryEntry",
+    "MoveClipCommand",
+    "SplitClipCommand",
+    "TrimClipEndCommand",
+    "TrimClipStartCommand",
+]

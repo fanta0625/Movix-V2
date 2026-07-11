@@ -44,7 +44,7 @@ TimelineViewModel
 Qt Scene
 ```
 
-当前最小编辑能力包括移动、双向裁剪、显式保存、undo/redo 与保存基线。
+当前最小编辑能力包括移动、双向裁剪、delete、split、显式保存、undo/redo 与保存基线；Qt 的 delete 入口仍待 v0.7.3 接入。
 ## 3. 文档列表
 
 | 文档 | 状态 | 什么时候读 |
@@ -60,7 +60,7 @@ Qt Scene
 | `architecture/MOVIX_V2_V0_4_PLAN.md` | v0.4 最小裁剪 Timeline 已完成记录 | 回顾单 Clip 向内裁剪、协调者、Qt 手柄与保存闭环时读 |
 | `architecture/MOVIX_V2_V0_5_PLAN.md` | v0.5 双向裁剪已完成记录 | 设计 Core 双向裁剪语义、复用 trim API、Qt 向外反馈与验收时读 |
 | `architecture/MOVIX_V2_V0_6_PLAN.md` | v0.6 可撤销编辑基础设施已完成并验收 | 设计 editing 模块、命令历史、undo/redo、redo 分支和保存基线时读 |
-| `architecture/MOVIX_V2_V0_7_PLAN.md` | v0.7 结构性编辑可撤销闭环实现中；Core API 已完成 | 设计或实现 delete / split undo/redo、多实体原子性和平台无关历史时读 |
+| `architecture/MOVIX_V2_V0_7_PLAN.md` | v0.7 结构性编辑可撤销闭环实现中；Core、editing 与 app 已完成 | 设计或实现 delete / split undo/redo、多实体原子性和平台无关历史时读 |
 | `architecture/MOVIX_V2_PORTABILITY_STRATEGY.md` | 跨平台可移植性策略 | 讨论移动端、原生 Core、平台边界或跨平台历史契约时读 |
 
 ## 4. 文档分层

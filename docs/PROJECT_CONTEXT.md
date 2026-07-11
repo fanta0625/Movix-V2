@@ -31,11 +31,11 @@ v0.1 至 v0.6 已完成；v0.4、v0.5、v0.6 均已通过自动测试和真实 Q
 - `movix.core`：精确时间、工程模型、Project JSON 与 insert/move/双向 trim/split/delete 编辑 API。
 - `movix.compiler`：Simple Plan JSON 编译为合法 Core Project。
 - `movix.ui`：纯 Python ViewModel / intent 与 PySide6 Timeline Viewer。
-- `movix.app`：UI intent、编辑 Session、ViewModel 刷新与显式保存的协调。
-- `movix.editing`：纯 Python、平台无关的 move / trim undo/redo、redo 分支和保存基线。
+- `movix.app`：纯数据 UI intent、编辑 Session、ViewModel 刷新与显式保存的协调。
+- `movix.editing`：纯 Python、平台无关的 move / trim / delete / split undo/redo、redo 分支和保存基线。
 - `examples/timeline_viewer.py`：拖动、双向裁剪、Ctrl+S、Ctrl+Z、Ctrl+Shift+Z 的最小闭环。
 
-当前自动测试基线：171 tests passed。
+当前自动测试基线：196 tests passed。
 
 ## 3. 当前架构与不变量
 
@@ -65,7 +65,7 @@ movix.app       可以依赖 core、editing、ui.viewmodel 和纯 Python ui inte
 
 ## 4. 当前下一步
 
-v0.7 结构性编辑可撤销闭环正在实现，见 `docs/architecture/MOVIX_V2_V0_7_PLAN.md`。Core 的确定性 `split(..., right_clip_id=...)` 与严格原子 `merge_split()` 已完成；下一步是在 editing/app 中实现 delete/split 的可撤销历史，并保持多实体编辑的原子性与平台无关历史语义。
+v0.7 结构性编辑可撤销闭环正在实现，见 `docs/architecture/MOVIX_V2_V0_7_PLAN.md`。Core 的确定性 `split(..., right_clip_id=...)`、严格原子 `merge_split()` 以及 editing/app 的 delete/split 可撤销历史与纯数据 intent 已完成；下一步是 Qt Delete 交互与真实 smoke。split 暂不接入 Qt，等待播放头或时间选择领域模型。
 
 ## 5. 按任务阅读文档
 

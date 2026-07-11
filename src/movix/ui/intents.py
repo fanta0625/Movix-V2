@@ -24,8 +24,21 @@ class TrimClipEndIntent:
     new_end: Time
 
 
+@dataclass(frozen=True, slots=True)
+class DeleteClipIntent:
+    clip_id: EntityId
+
+
+@dataclass(frozen=True, slots=True)
+class SplitClipIntent:
+    clip_id: EntityId
+    at: Time
+
+
 __all__ = [
+    "DeleteClipIntent",
     "MoveClipIntent",
+    "SplitClipIntent",
     "TrimClipEndIntent",
     "TrimClipStartIntent",
 ]
