@@ -29,6 +29,10 @@ from movix.core import (
     Metadata,
     Project,
     PROJECT_JSON_SCHEMA,
+    ResolvedVideoContent,
+    ResolvedVideoGap,
+    ResolvedVideoLayer,
+    ResolvedVideoOutsideTimeline,
     SecondsValue,
     SplitResult,
     StreamKind,
@@ -41,6 +45,8 @@ from movix.core import (
     Track,
     TrackKind,
     VideoStream,
+    VideoTimeResolution,
+    resolve_video_at,
 )
 ```
 
@@ -50,7 +56,7 @@ Core 不导入或暴露：
 
 - PySide6 或其他 UI 类型。
 - `.movix` ZIP 容器或外部工程格式序列化器。
-- 媒体探测、解码和文件系统类型。
+- 媒体探测、解码、播放状态、画面呈现和文件系统类型。
 - AI Planner 或 Timeline Compiler 类型。
 
 Core 暴露 Project JSON v0.1 的最小持久化 API，具体格式见 `../formats/PROJECT_JSON_V0_1.md`。
@@ -422,7 +428,84 @@ class Project:
 - `load_json()` 使用 UTF-8 读取 Project JSON v0.1，并执行完整校验。
 - Project JSON 的格式契约由 `../formats/PROJECT_JSON_V0_1.md` 定义。
 
-## 9. TimelineEditor 修改 API
+## 9. 只读视频媒体时间解析 API
+
+结果类型是不可变、带 slots 的纯值对象，不保存 Core 实体引用或媒体后端对象：
+
+```python
+@dataclass(frozen=True, slots=True)
+class ResolvedVideoLayer:
+    track_id: EntityId
+    clip_id: EntityId
+    asset_id: EntityId
+    stream_id: EntityId
+    source_time: Time
+    sample_time: Time
+    source_frame: int | None
+    conform: ConformPolicy
+
+
+@dataclass(frozen=True, slots=True)
+class ResolvedVideoContent:
+    timeline_id: EntityId
+    timeline_time: Time
+    layers: tuple[ResolvedVideoLayer, ...]  # bottom -> top，非空
+
+    @property
+    def visible(self) -> ResolvedVideoLayer: ...
+
+
+@dataclass(frozen=True, slots=True)
+class ResolvedVideoGap:
+    timeline_id: EntityId
+    timeline_time: Time
+
+
+@dataclass(frozen=True, slots=True)
+class ResolvedVideoOutsideTimeline:
+    timeline_id: EntityId
+    timeline_time: Time
+    timeline_duration: Time
+
+
+VideoTimeResolution = (
+    ResolvedVideoContent
+    | ResolvedVideoGap
+    | ResolvedVideoOutsideTimeline
+)
+
+
+def resolve_video_at(
+    project: Project,
+    timeline_id: EntityId,
+    at: Time,
+) -> VideoTimeResolution: ...
+```
+
+共同契约：
+
+- 调用方只从 `movix.core` 导入这些名称，不依赖内部 `media_time` 模块。
+- API 必须显式接收 `timeline_id`，不隐式使用 `main_timeline_id`。
+- resolver 是纯只读函数；调用前后 `project.to_dict()` 完全等价，不产生 history 或 dirty。
+- `at` 必须是非负 `Time`。有效范围 `[0, timeline.duration)` 内还必须对齐 `timeline.edit_rate`。
+- `at >= timeline.duration` 返回 `ResolvedVideoOutsideTimeline`；空 Timeline 的 `at == 0` 同样返回 outside。
+- 有效范围内没有 video Clip 命中时返回 `ResolvedVideoGap`，不把 gap 建模为 TimelineItem。
+- content `layers` 按 Timeline 中 video Track 的原顺序 bottom -> top 返回全部命中层；`visible is layers[-1]` 的等价语义只表示当前完全覆盖规则。
+- audio 与 subtitle Track 不进入 layers，但其 Item 可以决定 Timeline duration。
+
+命中层映射：
+
+```text
+source_time = clip.source_range.start + (at - clip.timeline_range.start)
+```
+
+- `conform=none` 时 `sample_time == source_time`。已知 source frame rate 时 source time 必须对齐且返回绝对整数 `source_frame`；未知时返回 `None`。
+- `conform=nearest_frame` 要求已知 source frame rate；最近帧平局选择较早帧。`sample_time` 可以位于 source range 边缘外不足半帧，但已知 Stream duration 时必须满足 `sample_time < duration`。
+- 未知 frame rate 的 nearest-frame 与其他未支持 conform 返回 `unsupported_conform`。
+- 缺失 Timeline、Asset 或 Stream 引用返回 `entity_not_found`；video Track 命中非视频 Stream 返回 `track_type_mismatch`；有效范围内查询未对齐返回 `frame_misaligned`。
+- resolver 不读取 Asset URI，不报告文件或 decoder 错误，也不修改 Project JSON schema。
+
+## 10. TimelineEditor 修改 API
 
 TimelineEditor 是无 UI 依赖的领域编辑服务。它绑定 Project 和一个 Timeline ID，但自身不属于可序列化工程数据。
 
@@ -497,14 +580,14 @@ class TimelineEditor:
     ) -> TimelineItem: ...
 ```
 
-### 9.1 Track 操作
+### 10.1 Track 操作
 
 - add_track() 的 index 为空时追加到末尾。
 - index 和 new_index 的合法范围是 `0 <= index < track_count`；追加时允许 `index == track_count`。
 - remove_track() 只允许删除空 Track，非空时返回 `entity_in_use`。
 - reorder_track() 不改变 Track ID 和内容；非法索引返回 `invalid_track_order`。
 
-### 9.2 插入 MediaClip
+### 10.2 插入 MediaClip
 
 - timeline_range.start 等于 at。
 - timeline_range.duration 等于 source_range.duration。
@@ -518,14 +601,14 @@ class TimelineEditor:
 - 音频 source_range 边界必须对齐已知 sample_rate。
 - 与同轨片段重叠时返回 `clip_overlap`。
 
-### 9.3 插入 TextClip
+### 10.3 插入 TextClip
 
 - 只允许插入 subtitle Track。
 - timeline_range.start 必须不小于 0。
 - text 必须是 str，可以为空。
 - 与同轨片段重叠时返回 `clip_overlap`。
 
-### 9.4 移动
+### 10.4 移动
 
 - move() 使用 Timeline 绝对时间，采用非波纹语义。
 - timeline_range.start 改为 new_start，duration 保持不变。
@@ -534,7 +617,7 @@ class TimelineEditor:
 - 跨轨移动必须满足目标 Track 类型。
 - 移动期间 Clip ID 保持不变，不修改其他 Item。
 
-### 9.5 裁剪
+### 10.5 裁剪
 
 - trim_start() 与 trim_end() 使用 Timeline 绝对时间。
 - 两个 API 均可向内缩短或向外扩展指定边界；新的范围必须保持正时长。
@@ -552,7 +635,7 @@ trim_start(clip_id, 1s)
 裁剪后：source [6s, 9s), timeline [1s, 4s)
 ```
 
-### 9.6 分割
+### 10.6 分割
 
 ```python
 @dataclass(frozen=True, slots=True)
@@ -569,7 +652,7 @@ class SplitResult:
 - 两侧留在原 Track，其他 Item 不变。
 - 返回的 left 和 right 都是分割后的最新实体。
 
-### 9.7 严格 split-compatible 合并
+### 10.7 严格 split-compatible 合并
 
 - merge_split() 是结构性编辑历史回放的严格逆操作，不是通用 Clip merge。
 - Core 不记录 split 血缘；它只验证调用时可观察到的 split-compatible pair，不声称两个 Clip 必然来自同一次历史 split。
@@ -578,7 +661,7 @@ class SplitResult:
 - 成功时移除右侧 Clip，以保持左侧 ID 的 Clip 覆盖两个连续范围；MediaClip 的 source_range 同步合并。
 - Core 在所有兼容性与领域校验完成后单次提交 Track 更新。非 split-compatible pair 返回 `invalid_clip`，缺失实体仍返回 `entity_not_found`，任何失败均不改变 Project。
 
-## 10. 错误 API
+## 11. 错误 API
 
 ```python
 class ErrorCode(str, Enum):
@@ -621,7 +704,7 @@ class CoreError(Exception):
 - path 使用点分路径，例如 `timelines.t1.tracks.v1.items.c1`。
 - 不支持的变速、转场或嵌套时间线返回 `unsupported_operation`。
 
-## 11. 完整使用示例
+## 12. 完整使用示例
 
 ```python
 from movix.core import (
@@ -629,10 +712,12 @@ from movix.core import (
     ConformPolicy,
     FrameRate,
     Project,
+    ResolvedVideoContent,
     Time,
     TimeRange,
     TrackKind,
     VideoStream,
+    resolve_video_at,
 )
 
 project = Project.create(name="Demo")
@@ -703,9 +788,13 @@ parts = editor.split(trimmed.id, Time.seconds(2))
 assert parts.left.id == video_clip.id
 assert parts.right.id != video_clip.id
 project.validate()
+
+resolution = resolve_video_at(project, timeline.id, Time.seconds(1))
+assert isinstance(resolution, ResolvedVideoContent)
+assert resolution.visible.clip_id == video_clip.id
 ```
 
-## 12. 契约测试清单
+## 13. 契约测试清单
 
 实现进入完成状态前，至少固定以下行为：
 
@@ -725,8 +814,14 @@ project.validate()
 14. Track 重排和非法索引拒绝。
 15. metadata 深拷贝、只读暴露和命名空间校验。
 16. 任意失败操作前后的 Project 状态完全一致。
+17. resolver 的 content、gap、outside、半开边界、空 Timeline 与 edit-rate 对齐校验。
+18. move、trim、split 后 source time 映射和 Project JSON 往返前后结果一致。
+19. `conform=none` 已知/未知帧率与 `nearest_frame` 向上、向下、平局、source range/Stream 边缘。
+20. 多 video Track layers 的 bottom -> top 顺序、非视频 Track 排除和 `visible`。
+21. resolver 的非法引用、错误 Stream kind、未支持 conform 结构化失败和调用前后 Project 等价。
+22. `tests/vectors/media_time/v0_1` 的语言无关 JSON 向量由 Python 适配器全部通过。
 
-## 13. v0.1 不提供的 API
+## 14. v0.1 不提供的 API
 
 - 不提供 Transition、Effect、Keyframe、Speed 或 Nested Timeline API。
 - 不提供 ripple trim、ripple delete 或自动移动其他片段。
@@ -736,4 +831,5 @@ project.validate()
 - 不提供事件总线或 UI 通知机制。
 - 不提供 `.movix` ZIP 容器。
 - 不提供 OTIO 类型或适配器。
+- 不提供媒体读取、解码、播放状态、画面呈现或媒体 I/O 错误；只提供纯只读媒体时间解析。
 - 不保证多线程并发修改安全。

@@ -1,0 +1,33 @@
+{
+  "vector_schema": "movix.media_time.vector.v0.1",
+  "name": "empty_timeline",
+  "project": {
+    "schema": "movix.project.v0.1",
+    "id": "project-empty",
+    "name": "Empty",
+    "main_timeline_id": "timeline-empty",
+    "metadata": {},
+    "assets": [],
+    "timelines": [
+      {
+        "id": "timeline-empty",
+        "name": "Empty",
+        "edit_rate": { "numerator": 25, "denominator": 1 },
+        "metadata": {},
+        "tracks": []
+      }
+    ]
+  },
+  "cases": [
+    {
+      "name": "empty_at_zero_is_outside",
+      "query": { "timeline_id": "timeline-empty", "at": { "value": 0, "timescale": 1 } },
+      "expected": {
+        "kind": "outside_timeline",
+        "timeline_id": "timeline-empty",
+        "timeline_time": { "value": 0, "timescale": 1 },
+        "timeline_duration": { "value": 0, "timescale": 1 }
+      }
+    }
+  ]
+}

@@ -31,13 +31,14 @@ v0.1 至 v0.7 已完成；v0.4、v0.5、v0.6、v0.7 均已通过自动测试和�
 当前已具备：
 
 - `movix.core`：精确时间、工程模型、Project JSON 与 insert/move/双向 trim/split/delete 编辑 API。
+- `movix.core` 媒体时间解析：纯只读 `resolve_video_at()`、content/gap/outside、bottom -> top 视频层、精确 source/sample time 与可选 source frame。
 - `movix.compiler`：Simple Plan JSON 编译为合法 Core Project。
 - `movix.ui`：纯 Python ViewModel / intent 与 PySide6 Timeline Viewer。
 - `movix.app`：纯数据 UI intent、编辑 Session、ViewModel 刷新与显式保存的协调。
 - `movix.editing`：纯 Python、平台无关的 move / trim / delete / split undo/redo、redo 分支和保存基线。
 - `examples/timeline_viewer.py`：拖动、双向裁剪、Delete、Ctrl+S、Ctrl+Z、Ctrl+Shift+Z 的最小闭环。
 
-当前自动测试基线：200 tests passed。
+当前自动测试基线：251 tests passed。
 
 ## 3. 当前架构与不变量
 
@@ -69,11 +70,11 @@ movix.app       可以依赖 core、editing、ui.viewmodel 和纯 Python ui inte
 
 v0.7 结构性编辑可撤销闭环已完成，并通过自动测试和真实 Qt smoke，见 `docs/architecture/MOVIX_V2_V0_7_PLAN.md`。Core 的确定性 `split(..., right_clip_id=...)`、严格原子 `merge_split()`、editing/app 的 delete/split 可撤销历史，以及 Qt 的选中 Clip Delete intent 闭环均已验收。split 暂不接入 Qt，等待播放头或时间选择领域模型。
 
-v0.8 已正式定义为“平台无关的媒体时间解析与桌面参考预览”，设计已确认，等待 v0.8.1 实施，见 `docs/architecture/MOVIX_V2_V0_8_PLAN.md`。`movix.core` 将建立纯只读 video time resolver，显式返回 content、gap 或 outside Timeline；content 返回 bottom -> top 的全部 video layers。app 持有 Project 并协调预览请求，Qt 只消费不可变结果和维护瞬时播放状态。
+v0.8 已正式定义为“平台无关的媒体时间解析与桌面参考预览”，见 `docs/architecture/MOVIX_V2_V0_8_PLAN.md`。v0.8.1 已完成：`movix.core` 的纯只读 video time resolver 显式返回 content、gap 或 outside Timeline；content 返回 bottom -> top 的全部 video layers，并固定 Timeline 到 source/sample time、可选 source frame、nearest-frame 边缘、结构化错误和 Project 只读性。
 
-v0.8.1 的关键契约已确认：有效范围内查询必须对齐 Timeline edit rate；`source_time` 和 conform 后 `sample_time` 始终存在；`frame_rate=None + conform=none` 合法并返回 `source_frame=None`；`nearest_frame` 要求已知 frame rate，平局取较早帧，并可选择 source range 边缘外不足半帧但仍在 Stream 范围内的最近帧。当前没有阻塞 v0.8.1 的战略问题。
+语言无关契约向量位于 `tests/vectors/media_time/v0_1`，Python 参考适配器与 Core 单元测试共同覆盖有效范围帧对齐、半开 Clip 边界、编辑后映射、已知/未知 frame rate、nearest-frame、多 Track、非法引用、Project JSON 往返和 resolver 只读性。
 
-实现顺序：v0.8.1 Core resolver 与语言无关测试向量；v0.8.2 app 协调和 fake-media Qt 预览壳；v0.8.3 真实媒体桌面参考预览与完整验收。v0.8 完成后进入首稿价值战略门，不继续扩张桌面 NLE；技术完成本身不授权移动端、Rust、跨平台 UI 或最终服务架构实现。
+当前下一步是 v0.8.2 app 协调和 fake-media Qt 预览壳；app 持有 Project 并协调预览请求，Qt 只消费不可变结果和维护瞬时播放状态。随后 v0.8.3 才接入真实媒体桌面参考预览并完成阶段验收。v0.8 完成后进入首稿价值战略门，不继续扩张桌面 NLE；技术完成本身不授权移动端、Rust、跨平台 UI 或最终服务架构实现。
 
 ## 5. 按任务阅读文档
 

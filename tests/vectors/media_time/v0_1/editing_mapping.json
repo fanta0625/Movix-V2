@@ -1,0 +1,192 @@
+{
+  "vector_schema": "movix.media_time.vector.v0.1",
+  "name": "move_trim_split_source_mapping",
+  "project": {
+    "schema": "movix.project.v0.1",
+    "id": "project-editing",
+    "name": "Editing mappings",
+    "main_timeline_id": "timeline-main",
+    "metadata": {},
+    "assets": [
+      {
+        "id": "asset-main",
+        "name": "Main",
+        "uri": "main.mp4",
+        "metadata": {},
+        "streams": [
+          {
+            "kind": "video",
+            "id": "video-0",
+            "duration": { "value": 20, "timescale": 1 },
+            "frame_rate": { "numerator": 25, "denominator": 1 },
+            "metadata": {}
+          }
+        ]
+      }
+    ],
+    "timelines": [
+      {
+        "id": "timeline-main",
+        "name": "Main",
+        "edit_rate": { "numerator": 25, "denominator": 1 },
+        "metadata": {},
+        "tracks": [
+          {
+            "id": "track-v1",
+            "name": "V1",
+            "kind": "video",
+            "metadata": {},
+            "items": [
+              {
+                "type": "media",
+                "id": "clip-moved",
+                "name": "Moved",
+                "asset_id": "asset-main",
+                "stream_id": "video-0",
+                "source_range": {
+                  "start": { "value": 5, "timescale": 1 },
+                  "duration": { "value": 1, "timescale": 1 }
+                },
+                "timeline_range": {
+                  "start": { "value": 2, "timescale": 1 },
+                  "duration": { "value": 1, "timescale": 1 }
+                },
+                "conform": "none",
+                "metadata": {}
+              },
+              {
+                "type": "media",
+                "id": "clip-trimmed",
+                "name": "Trimmed",
+                "asset_id": "asset-main",
+                "stream_id": "video-0",
+                "source_range": {
+                  "start": { "value": 7, "timescale": 1 },
+                  "duration": { "value": 1, "timescale": 1 }
+                },
+                "timeline_range": {
+                  "start": { "value": 3, "timescale": 1 },
+                  "duration": { "value": 1, "timescale": 1 }
+                },
+                "conform": "none",
+                "metadata": {}
+              },
+              {
+                "type": "media",
+                "id": "clip-split-left",
+                "name": "Split",
+                "asset_id": "asset-main",
+                "stream_id": "video-0",
+                "source_range": {
+                  "start": { "value": 9, "timescale": 1 },
+                  "duration": { "value": 1, "timescale": 1 }
+                },
+                "timeline_range": {
+                  "start": { "value": 4, "timescale": 1 },
+                  "duration": { "value": 1, "timescale": 1 }
+                },
+                "conform": "none",
+                "metadata": {}
+              },
+              {
+                "type": "media",
+                "id": "clip-split-right",
+                "name": "Split",
+                "asset_id": "asset-main",
+                "stream_id": "video-0",
+                "source_range": {
+                  "start": { "value": 10, "timescale": 1 },
+                  "duration": { "value": 1, "timescale": 1 }
+                },
+                "timeline_range": {
+                  "start": { "value": 5, "timescale": 1 },
+                  "duration": { "value": 1, "timescale": 1 }
+                },
+                "conform": "none",
+                "metadata": {}
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "cases": [
+    {
+      "name": "gap_before_first_video_clip",
+      "query": { "timeline_id": "timeline-main", "at": { "value": 1, "timescale": 1 } },
+      "expected": {
+        "kind": "gap", "timeline_id": "timeline-main",
+        "timeline_time": { "value": 1, "timescale": 1 }
+      }
+    },
+    {
+      "name": "move_keeps_source_start",
+      "query": { "timeline_id": "timeline-main", "at": { "value": 2, "timescale": 1 } },
+      "expected": {
+        "kind": "content", "timeline_id": "timeline-main",
+        "timeline_time": { "value": 2, "timescale": 1 },
+        "layers": [
+          {
+            "track_id": "track-v1", "clip_id": "clip-moved",
+            "asset_id": "asset-main", "stream_id": "video-0",
+            "source_time": { "value": 5, "timescale": 1 },
+            "sample_time": { "value": 5, "timescale": 1 },
+            "source_frame": 125, "conform": "none"
+          }
+        ]
+      }
+    },
+    {
+      "name": "trimmed_start_maps_to_new_source_start",
+      "query": { "timeline_id": "timeline-main", "at": { "value": 3, "timescale": 1 } },
+      "expected": {
+        "kind": "content", "timeline_id": "timeline-main",
+        "timeline_time": { "value": 3, "timescale": 1 },
+        "layers": [
+          {
+            "track_id": "track-v1", "clip_id": "clip-trimmed",
+            "asset_id": "asset-main", "stream_id": "video-0",
+            "source_time": { "value": 7, "timescale": 1 },
+            "sample_time": { "value": 7, "timescale": 1 },
+            "source_frame": 175, "conform": "none"
+          }
+        ]
+      }
+    },
+    {
+      "name": "split_left_last_frame",
+      "query": { "timeline_id": "timeline-main", "at": { "value": 124, "timescale": 25 } },
+      "expected": {
+        "kind": "content", "timeline_id": "timeline-main",
+        "timeline_time": { "value": 124, "timescale": 25 },
+        "layers": [
+          {
+            "track_id": "track-v1", "clip_id": "clip-split-left",
+            "asset_id": "asset-main", "stream_id": "video-0",
+            "source_time": { "value": 249, "timescale": 25 },
+            "sample_time": { "value": 249, "timescale": 25 },
+            "source_frame": 249, "conform": "none"
+          }
+        ]
+      }
+    },
+    {
+      "name": "split_boundary_maps_continuously_to_right",
+      "query": { "timeline_id": "timeline-main", "at": { "value": 5, "timescale": 1 } },
+      "expected": {
+        "kind": "content", "timeline_id": "timeline-main",
+        "timeline_time": { "value": 5, "timescale": 1 },
+        "layers": [
+          {
+            "track_id": "track-v1", "clip_id": "clip-split-right",
+            "asset_id": "asset-main", "stream_id": "video-0",
+            "source_time": { "value": 10, "timescale": 1 },
+            "sample_time": { "value": 10, "timescale": 1 },
+            "source_frame": 250, "conform": "none"
+          }
+        ]
+      }
+    }
+  ]
+}

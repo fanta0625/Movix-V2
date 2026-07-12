@@ -27,7 +27,7 @@ v0.1 不包含：
 
 - PySide6、QGraphicsItem 或任何 UI 坐标。
 - AI 模型、Prompt 或剪辑计划解析。
-- 视频解码、播放、预览和导出。
+- 媒体文件读取、视频解码、播放状态、画面呈现和导出。
 - 转场、特效、关键帧和变速。
 - 嵌套时间线和复合片段。
 - 音视频联动编辑。
@@ -53,6 +53,7 @@ Timeline Core 是工程数据的唯一真实来源。
 - UI 只能通过 Core API 修改工程，不能直接修改显示对象来代替工程修改。
 - Project Format 负责序列化 Core 数据，不改变其领域语义。
 - Core 不读取媒体文件，不检查文件是否存在，也不依赖外部服务。
+- Core 可以依据 Project 工程数据执行纯只读媒体时间解析；该解析不访问或解码媒体。
 
 ## 5. 时间模型
 
@@ -343,6 +344,53 @@ metadata
 - `text` 可以为空，但必须是字符串。
 - v0.1 不定义字体、位置、动画和字幕样式。
 
+### 6.9 只读视频媒体时间解析
+
+Core 提供纯函数 `resolve_video_at(project, timeline_id, at)`，把 Timeline 绝对时间解析为以下封闭结果之一：
+
+```text
+ResolvedVideoContent | ResolvedVideoGap | ResolvedVideoOutsideTimeline
+```
+
+解析器只读取 Project，不修改工程、不产生编辑历史、不读取媒体文件、不解码、不缓存，也不持有 playhead、play/pause 或 seek 状态。解析结果只包含稳定 ID、精确 `Time`、可选整数源帧和 `ConformPolicy`，不进入 Project JSON。
+
+查询和边界规则：
+
+- 必须显式传入 Timeline ID，不回退到 main Timeline。
+- `at` 必须是非负 `Time`；Timeline 有效范围为 `[0, timeline.duration)`。
+- 空 Timeline 的 `at == 0`、`at == timeline.duration` 及更晚时间返回 `ResolvedVideoOutsideTimeline`，不钳制到最后一帧。
+- 只有位于有效范围内的 `at` 才必须对齐 Timeline `edit_rate`；未对齐返回 `frame_misaligned`。
+- 只扫描 video Track；audio 与 subtitle Track 不参与视频结果，但它们仍可以延长 Timeline duration。
+- Clip 命中使用 `timeline_range.contains(at)` 的左闭右开语义。有效范围内没有任何 video Clip 命中时返回 `ResolvedVideoGap`。
+
+每个命中层的逻辑源时间唯一计算为：
+
+```text
+clip_offset = at - clip.timeline_range.start
+source_time = clip.source_range.start + clip_offset
+```
+
+因此 move 只改变 Timeline 位置而不改变源映射；trim 后新起点映射到新的 source start；split 边界左右映射连续。解析器不读取或推断编辑历史。
+
+`conform=none`：
+
+- `sample_time == source_time`。
+- source frame rate 已知时，`source_time` 必须对齐源帧，`source_frame = source_time_seconds * frame_rate`。
+- source frame rate 未知时解析仍成功，`source_frame=None`。
+
+`conform=nearest_frame`：
+
+- 要求已知 source frame rate，否则返回 `unsupported_conform`。
+- 将 `source_time * frame_rate` 量化到最近的非负整数帧；距离相同时选择较早的较小帧号。
+- `sample_time = Time.frames(source_frame, source_frame_rate)`。
+- Stream duration 已知时，只允许 `sample_time < stream.duration`，不得选择 duration 位置或更后的帧。
+- 最近帧允许位于 Clip `source_range` 边缘外不足半个源帧，但不得位于已知 Stream 范围外。
+- 其他未支持 conform 返回 `unsupported_conform`，不得从 metadata 推断替代语义。
+
+多个 video Track 同时命中时，content 返回全部 layer，顺序严格复用 Timeline Track 列表的前到后顺序，即 bottom -> top；最后一层是当前完全覆盖语义下的 visible layer。解析器不执行 alpha、blend、transition、字幕或多路合成。
+
+命中 Clip 的 Asset 或 Stream 引用缺失时返回 `entity_not_found`；video Track 引用非视频 Stream 时返回 `track_type_mismatch`。媒体 URI 是否可访问、实际媒体是否可解码不影响 Core 解析，且不新增媒体 I/O ErrorCode。
+
 ## 7. ID 与引用
 
 - Project、Asset、AssetStream、Timeline、Track 和 TimelineItem 都拥有稳定 ID。
@@ -598,6 +646,8 @@ merge_split(left_clip_id, right_clip_id)
 11. TimelineItem 只能是 MediaClip 或 TextClip。
 12. 内部集合顺序稳定且可以确定性重建。
 13. Core 模型中不存在 UI 对象、文件句柄或不可序列化状态。
+14. 媒体时间解析结果不进入 Project JSON；解析调用前后 Project 完全等价。
+15. content layers 顺序复用 Timeline Track 顺序，gap 与 outside Timeline 始终区分。
 
 ## 11. 校验与错误
 
@@ -713,6 +763,12 @@ editor.insert_text_clip(
 
 editor.split(video_clip.id, at=Time.seconds(2))
 project.validate()
+
+resolution = resolve_video_at(
+    project,
+    timeline.id,
+    at=Time.seconds(1),
+)
 ```
 
 ## 13. v0.1 验收场景
@@ -729,6 +785,12 @@ project.validate()
 8. 验证错误类型的 Stream 不能放入 Track。
 9. 对完整 Project 执行校验并得到确定结果。
 10. 将该模型交给后续 Project Format 后能够无损保存和恢复。
+11. 在 Clip start、内部帧、最后一帧、相邻切点与 end 得到半开区间确定结果。
+12. 区分 content、gap、空 Timeline 和 outside Timeline。
+13. 验证 move、trim、split 后的 source time 映射连续且只读。
+14. 验证 `conform=none` 的已知/未知帧率与 `nearest_frame` 的舍入、平局和 Stream 边缘规则。
+15. 多 video Track 返回 bottom -> top 的全部层，非视频 Track 不参与。
+16. Project JSON 往返前后解析结果等价，非法引用和未支持 conform 结构化失败。
 
 ## 14. 未来兼容性边界
 
@@ -757,3 +819,5 @@ Movix 轨道使用绝对时间，空白区域隐式存在。未来 OTIO 适配�
 - 修改通过受控 Core API 完成。
 - 非法状态被拒绝，不自动修复。
 - OTIO 兼容留给未来独立适配层。
+- Core 只解析媒体时间，不读取、解码或呈现媒体。
+- 媒体时间解析显式区分 content、gap 与 outside，并返回 bottom -> top 的全部视频层。

@@ -2,7 +2,7 @@
 
 ## 文档状态
 
-- 状态：设计已确认，等待 v0.8.1 实施。
+- 状态：v0.8.1 Core 媒体时间解析契约已实施；下一步为 v0.8.2 App 协调与无媒体 Qt 预览壳。
 - 前置成果：v0.1 至 v0.7 已完成；Project JSON、精确时间、基础编辑、平台无关 undo/redo 与 Qt Timeline 参考编辑闭环均已验收。
 - 已确认战略：Movix 是 mobile-first、not mobile-only；普通手机创作者是第二阶段唯一首要用户；Python Core 继续作为领域参考实现和未来服务端基础；Qt 只用于契约验证、诊断、真实媒体预览与 AI 首稿验证。
 - 本阶段定位：建立 Timeline Time 到视频 Clip、AssetStream、source time、gap 与边界结果的确定性领域契约，并以桌面 Qt 证明平台消费者可以驱动真实媒体参考预览。
@@ -374,6 +374,8 @@ Qt 不持有可编辑 Project 副本，不修改 Core 集合，不缓存为工�
 
 ### v0.8.1 Core 媒体时间解析契约
 
+状态：已完成。`movix.core` 已公开不可变 content/gap/outside 结果类型和纯只读 `resolve_video_at()`；Core 单元测试与 `tests/vectors/media_time/v0_1` 语言无关向量已固定边界、编辑映射、conform、多 Track、错误、Project JSON 往返和只读性。未实施 app、Qt、媒体 I/O 或依赖变更。
+
 目标：
 
 - 确认第 4、5、6 节的结果类型、API、边界、conform 与向量格式。
@@ -453,7 +455,7 @@ offscreen Qt 测试不能替代真实窗口与真实媒体 smoke。PySide6 缺�
 
 ## 10. 长期契约与文档更新
 
-v0.8.1 实施时必须同步修改：
+v0.8.1 已同步修改：
 
 - `docs/core/TIMELINE_CORE_V0_1.md`：增加只读媒体时间解析、边界、multi-track 与 conform 后帧选择领域语义；把“Core 不包含预览”澄清为“Core 不读取、解码或呈现媒体”。
 - `docs/core/TIMELINE_CORE_PYTHON_API_V0_1.md`：增加公共结果类型、`resolve_video_at()`、导入路径、异常和测试清单。
@@ -511,9 +513,9 @@ v0.8.3 完成时更新本计划状态、`docs/PROJECT_CONTEXT.md`、`docs/DOCUME
 
 ## 14. 仍需战略总对话确认
 
-当前没有阻塞 v0.8.1 的战略契约问题。阶段定义、Core 归属、三类结果、全部 video layers、Timeline 帧对齐、未知 frame rate 行为、`nearest_frame` 边缘规则、Qt 最小范围和退出战略门均已确认。
+v0.8.1 已按确认契约完成，当前没有遗留的 Core resolver 战略问题。Core 归属、三类结果、全部 video layers、Timeline 帧对齐、未知 frame rate 行为和 `nearest_frame` 边缘规则已有实现、契约测试与跨语言向量证据；v0.8.2 已具备前置条件。
 
-媒体库、codec 和 dependency 类型仍在 v0.8.3 实施任务中基于候选调研决定；它们不是 v0.8.1 的阻塞项，也不构成现在创建 ADR 的理由。
+媒体库、codec 和 dependency 类型仍在 v0.8.3 实施任务中基于候选调研决定；它们不是 v0.8.2 的阻塞项，也不构成现在创建 ADR 的理由。
 
 ## 15. v0.8 完成后的复用边界
 

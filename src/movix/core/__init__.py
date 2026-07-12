@@ -5,6 +5,14 @@ from ._types import EntityId, JSONValue, Metadata, SecondsValue
 from .editor import SplitResult, TimelineEditor
 from .enums import ConformPolicy, StreamKind, TrackKind
 from .errors import CoreError, ErrorCode
+from .media_time import (
+    ResolvedVideoContent,
+    ResolvedVideoGap,
+    ResolvedVideoLayer,
+    ResolvedVideoOutsideTimeline,
+    VideoTimeResolution,
+    resolve_video_at,
+)
 from .models import (
     Asset,
     AssetStream,
@@ -33,6 +41,10 @@ __all__ = [
     "Metadata",
     "Project",
     "PROJECT_JSON_SCHEMA",
+    "ResolvedVideoContent",
+    "ResolvedVideoGap",
+    "ResolvedVideoLayer",
+    "ResolvedVideoOutsideTimeline",
     "SecondsValue",
     "SplitResult",
     "StreamKind",
@@ -45,4 +57,6 @@ __all__ = [
     "Track",
     "TrackKind",
     "VideoStream",
+    "VideoTimeResolution",
+    "resolve_video_at",
 ]
