@@ -4,7 +4,9 @@
 
 ## 1. 项目定位
 
-Movix v2 是 AI 可编程的视频编辑引擎与可视化时间轴编辑器。目标是让 AI 根据素材和用户意图生成可继续编辑的 Timeline 工程，而不是直接生成最终视频。
+Movix v2 第一阶段已建立 AI 可编程的视频编辑引擎与可视化时间轴编辑器基础。已确认的长期原则是：让 AI 根据素材和用户意图生成可继续编辑的 Timeline 工程，而不是只生成不可审计的最终视频。
+
+第二阶段战略正在确认。当前建议把产品收敛为面向普通手机创作者的 AI-first 编辑引擎：AI 完成主要剪辑，用户在手机或其他轻量界面预览、确认和少量修正；产品体验采用 mobile-first，首个验证路线采用平台原生移动 UI + 服务端 Python Core。以上均是待验证建议，不是已经证明的用户或市场事实，详见 `docs/product/MOVIX_V2_PRODUCT.md` 与 `docs/architecture/MOVIX_V2_PORTABILITY_STRATEGY.md`。
 
 当前主链路：
 
@@ -65,7 +67,16 @@ movix.app       可以依赖 core、editing、ui.viewmodel 和纯 Python ui inte
 
 ## 4. 当前下一步
 
-v0.7 结构性编辑可撤销闭环已完成，并通过自动测试和真实 Qt smoke，见 `docs/architecture/MOVIX_V2_V0_7_PLAN.md`。Core 的确定性 `split(..., right_clip_id=...)`、严格原子 `merge_split()`、editing/app 的 delete/split 可撤销历史，以及 Qt 的选中 Clip Delete intent 闭环均已验收。split 暂不接入 Qt，等待播放头或时间选择领域模型。下一阶段尚未确认；开始实现前先在战略总对话明确目标、非目标和验收边界。
+v0.7 结构性编辑可撤销闭环已完成，并通过自动测试和真实 Qt smoke，见 `docs/architecture/MOVIX_V2_V0_7_PLAN.md`。Core 的确定性 `split(..., right_clip_id=...)`、严格原子 `merge_split()`、editing/app 的 delete/split 可撤销历史，以及 Qt 的选中 Clip Delete intent 闭环均已验收。split 暂不接入 Qt，等待播放头或时间选择领域模型。
+
+下一阶段尚未确认，当前只完成第二阶段产品与跨平台策略设计。战略总对话仍需确认：
+
+- 是否接受普通手机创作者为唯一首要用户，以及 5–20 段、2–10 分钟素材到 15–60 秒成片的 golden workflow 包络。
+- 是否接受 mobile-first 产品立场、在线优先的服务端 Python Core 验证路线及上传/隐私门槛。
+- 是否接受首稿可用率、修正次数、主动操作时长等原型成功阈值。
+- 是否把 v0.8 定义为“平台无关的媒体时间解析与桌面参考预览”，并据此另行设计目标、非目标和验收场景。
+
+确认前不创建 v0.8 计划、不实现移动端、不选择共享原生 Core 或跨平台 UI 技术栈。桌面 Qt 当前继续是参考查看、交互 smoke 和未来媒体时间解析的候选验证载体，不扩张为专业 NLE。
 
 ## 5. 按任务阅读文档
 
