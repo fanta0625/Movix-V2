@@ -2,7 +2,7 @@
 
 ## 文档状态
 
-- 状态：v0.8.1 Core 媒体时间解析契约已实施；下一步为 v0.8.2 App 协调与无媒体 Qt 预览壳。
+- 状态：v0.8.1 Core 媒体时间解析契约与 v0.8.2 App 协调/无媒体 Qt 预览壳已实施；下一步为 v0.8.3 真实媒体桌面参考预览与阶段验收。
 - 前置成果：v0.1 至 v0.7 已完成；Project JSON、精确时间、基础编辑、平台无关 undo/redo 与 Qt Timeline 参考编辑闭环均已验收。
 - 已确认战略：Movix 是 mobile-first、not mobile-only；普通手机创作者是第二阶段唯一首要用户；Python Core 继续作为领域参考实现和未来服务端基础；Qt 只用于契约验证、诊断、真实媒体预览与 AI 首稿验证。
 - 本阶段定位：建立 Timeline Time 到视频 Clip、AssetStream、source time、gap 与边界结果的确定性领域契约，并以桌面 Qt 证明平台消费者可以驱动真实媒体参考预览。
@@ -50,7 +50,7 @@
 
 阶段完成的用户可观察结果：用户能在桌面参考工具中加载一份由现有 Compiler 或代码生成的 AI 首稿等价 Project，静音预览多个视频 Clip，seek 到已知位置，观察 gap 与切点正确，并确认编辑、undo 或 redo 后预览读取的是最新 Project。它验证“AI 首稿可以被可靠预览”，不承诺产品级观看体验或最终成片导出。
 
-## 2. 已有能力与缺口
+## 2. v0.8 实施前的已有能力与缺口
 
 ### 2.1 必须复用的现有能力
 
@@ -65,7 +65,7 @@
 - 既有 `ErrorCode`：`invalid_time`、`entity_not_found`、`frame_misaligned`、`unsupported_conform`、`unsupported_operation` 等。
 - `tests/core/support.py` 中的 `make_scenario()`、`expect_core_error()` 和 `item_state()` 测试基础。
 
-### 2.2 当前不存在的能力
+### 2.2 v0.8 实施前不存在的能力
 
 - 没有 media time resolver、playhead、preview 或 playback 公共 API。
 - 没有区分 content、gap 与 Timeline 外部的公共结果类型。
@@ -370,6 +370,65 @@ Qt 不持有可编辑 Project 副本，不修改 Core 集合，不缓存为工�
 - 不为 Qt 便利改变 Project JSON、Track 覆盖或 source time 契约。
 - 不抽取通用跨平台播放器框架；桌面媒体代码预期不会迁移到移动端。
 
+### 7.4 v0.8.2 已实施的公共协调边界
+
+v0.8.2 在 `movix.ui` 公开以下不可变、`slots=True` 的纯数据类型；这些类型不进入 Project JSON 或 history：
+
+```python
+class PreviewStatus(str, Enum):
+    LOADING = "loading"
+    FRAME = "frame"
+    GAP = "gap"
+    OUTSIDE = "outside"
+    ERROR = "error"
+    CLOSED = "closed"
+
+
+@dataclass(frozen=True, slots=True)
+class PreviewRequest:
+    generation: int
+    timeline_id: EntityId
+    timeline_time: Time
+    track_id: EntityId
+    clip_id: EntityId
+    asset_id: EntityId
+    stream_id: EntityId
+    uri: str
+    source_time: Time
+    sample_time: Time
+    source_frame: int | None
+```
+
+同时公开 `PreviewFrame`、`PreviewErrorKind`、`PreviewError` 与 `PreviewState`。`PreviewState` 显式保存当前 generation、playhead、play/pause、status、最近的 Core `VideoTimeResolution`、请求、fake frame 或错误；各互斥状态不通过空字符串或 Qt 类型暗示。
+
+`movix.app.PreviewCoordinator` 持有当前 `Project` 与显式 Timeline ID，并提供：
+
+```python
+state
+edit_rate
+refresh()
+seek(at)
+play()
+pause()
+advance()
+accept_frame(frame)
+accept_error(error)
+close()
+```
+
+- 构造、seek、advance、refresh 与 close 产生单调递增 generation；generation 同时是 request ID。
+- seek 在 app 边界按 Timeline edit rate 对齐到最近帧，正好半帧时取后一个 Timeline 帧；resolver 本身仍只接受已对齐时间且未被修改。
+- playhead 的 Qt 用户显示使用 `MM:SS.mmm / 总时长`，不把 `Time` 的裸有理数表示误呈现为普通秒数；generation 与 source frame 只作为明确命名的诊断字段。
+- playhead 到达 Timeline end/outside 后再次 Play，会从 `Time.zero()` 重新解析并开始播放；空 Timeline 仍保持 outside/paused。
+- content 只使用 Core content 的 `visible` layer 和当前 Asset URI 构造请求；Qt 不查询 Project，不读取 Clip，也不计算 source/sample time。
+- gap、outside 和 CoreError 分别转换为 `GAP`、`OUTSIDE` 与带 Core error code 的 `ERROR`，均不发媒体请求。
+- frame/error 只有在 coordinator 仍处于同一 loading generation 时才会被接受；旧 generation、Clip ID 不匹配或 frame 后到达的错误被丢弃。
+- refresh 从当前 Project 重新解析并清除旧 request/frame/error；close 递增 generation、停止播放并清空所有瞬时载荷。
+
+既有 `TimelineEditCoordinator` 通过 `preview` 属性暴露该协调器；`TimelineEditResult.preview_state` 在每次 edit、undo、redo 成功或拒绝后由当前 Project 重新解析，避免调用方复用旧 Clip、Resolution 或 PreviewRequest。
+
+Qt 参考实现公开 `ReferencePreviewPanel` 与 `FakeMediaAdapter`。Panel 只渲染 `PreviewState` 并发出 play/pause/以 `Time` 表达的 seek 请求；fake adapter 只消费 `PreviewRequest`，异步回传 `PreviewFrame` 或媒体类 `PreviewError`。二者不导入 app、不调用 resolver、Editor 或 editing Session。
+
 ## 8. v0.8.x 实现顺序
 
 ### v0.8.1 Core 媒体时间解析契约
@@ -389,6 +448,8 @@ Qt 不持有可编辑 Project 副本，不修改 Core 集合，不缓存为工�
 
 ### v0.8.2 App 协调与无媒体 Qt 预览壳
 
+状态：已完成。纯 Python PreviewCoordinator、不可变 request/state/frame/error DTO、编辑后重解析、generation 陈旧结果过滤、fake adapter、Qt 参考面板与无真实媒体示例均已实施。
+
 目标：
 
 - 建立纯 Python preview coordinator / request DTO，使 app 持有 Project，Qt 不持有工程真相。
@@ -398,7 +459,7 @@ Qt 不持有可编辑 Project 副本，不修改 Core 集合，不缓存为工�
 
 非目标：真实 decoder、新媒体依赖、音频、连续流畅播放或桌面功能扩张。
 
-验收：app 自动测试和可在无真实媒体下运行的 Qt offscreen 测试通过；PySide6 缺失时按既有规则 skip；拒绝和异步陈旧结果不会修改 Project 或覆盖更新结果。
+验收：app 自动测试和可在无真实媒体下运行的 Qt offscreen 测试通过；PySide6 缺失时按既有规则显式 skip；拒绝和异步陈旧结果不会修改 Project 或覆盖更新结果。真实媒体文件、decoder、媒体 fixture 与 codec 仍留给 v0.8.3。
 
 ### v0.8.3 真实媒体桌面参考预览与阶段验收
 
@@ -467,7 +528,7 @@ v0.8 不修改：
 - `docs/formats/SIMPLE_PLAN_JSON_V0_1.md`：不改变 AI/Compiler 输入。
 - history 契约：预览是只读操作，不产生 HistoryEntry 或 dirty。
 
-v0.8.3 完成时更新本计划状态、`docs/PROJECT_CONTEXT.md`、`docs/DOCUMENTATION_INDEX.md` 与可移植性策略中的能力状态。当前没有不可逆语言、媒体框架或跨进程协议决定，不创建 ADR；若后续选择长期共享的媒体库或改变模块边界，再单独判断。
+v0.8.2 已更新本计划状态、`docs/PROJECT_CONTEXT.md` 与 `docs/DOCUMENTATION_INDEX.md`。v0.8.3 完成时还需更新可移植性策略中的能力状态。当前没有不可逆语言、媒体框架或跨进程协议决定，不创建 ADR；若后续选择长期共享的媒体库或改变模块边界，再单独判断。
 
 ## 11. 关键不变量
 
@@ -513,7 +574,7 @@ v0.8.3 完成时更新本计划状态、`docs/PROJECT_CONTEXT.md`、`docs/DOCUME
 
 ## 14. 仍需战略总对话确认
 
-v0.8.1 已按确认契约完成，当前没有遗留的 Core resolver 战略问题。Core 归属、三类结果、全部 video layers、Timeline 帧对齐、未知 frame rate 行为和 `nearest_frame` 边缘规则已有实现、契约测试与跨语言向量证据；v0.8.2 已具备前置条件。
+v0.8.1 与 v0.8.2 已按确认边界完成，当前没有遗留的 Core resolver 或 fake-preview 战略问题。Core 归属、三类结果、全部 video layers、Timeline 帧对齐、未知 frame rate 行为和 `nearest_frame` 边缘规则已有实现、契约测试与跨语言向量证据；app/Qt 边界、generation 规则和编辑后重解析已有自动测试证据，v0.8.3 已具备前置条件。
 
 媒体库、codec 和 dependency 类型仍在 v0.8.3 实施任务中基于候选调研决定；它们不是 v0.8.2 的阻塞项，也不构成现在创建 ADR 的理由。
 

@@ -44,7 +44,7 @@ TimelineViewModel
 Qt Scene
 ```
 
-当前最小编辑能力包括移动、双向裁剪、delete、split、显式保存、undo/redo 与保存基线；Qt 的 delete 入口和 v0.7 真实 smoke 已完成。v0.8.1“Core 媒体时间解析契约”已完成，下一步是 v0.8.2 App 协调与无媒体 Qt 预览壳。
+当前最小编辑能力包括移动、双向裁剪、delete、split、显式保存、undo/redo 与保存基线；Qt 的 delete 入口和 v0.7 真实 smoke 已完成。v0.8.1“Core 媒体时间解析契约”和 v0.8.2“App 协调与无媒体 Qt 预览壳”已完成，下一步是 v0.8.3 真实媒体桌面参考预览与阶段验收。
 
 ## 3. 文档列表
 
@@ -62,7 +62,7 @@ Qt Scene
 | `architecture/MOVIX_V2_V0_5_PLAN.md` | v0.5 双向裁剪已完成记录 | 设计 Core 双向裁剪语义、复用 trim API、Qt 向外反馈与验收时读 |
 | `architecture/MOVIX_V2_V0_6_PLAN.md` | v0.6 可撤销编辑基础设施已完成并验收 | 设计 editing 模块、命令历史、undo/redo、redo 分支和保存基线时读 |
 | `architecture/MOVIX_V2_V0_7_PLAN.md` | v0.7 结构性编辑可撤销闭环已完成并验收 | 回顾 delete / split undo/redo、多实体原子性和平台无关历史时读 |
-| `architecture/MOVIX_V2_V0_8_PLAN.md` | v0.8.1 Core resolver 已完成；v0.8.2 待实施 | 回顾 media time resolver/语言无关向量，或实现 playhead、app 预览协调、Qt 真实媒体参考预览时读 |
+| `architecture/MOVIX_V2_V0_8_PLAN.md` | v0.8.1 Core resolver 与 v0.8.2 fake preview 已完成；v0.8.3 待实施 | 回顾 media time resolver/语言无关向量、playhead/app/Qt fake preview 边界，或实现真实媒体参考预览时读 |
 | `architecture/MOVIX_V2_PORTABILITY_STRATEGY.md` | 跨平台可移植性策略 | 讨论移动端、原生 Core、平台边界或跨平台历史契约时读 |
 
 ## 4. 文档分层

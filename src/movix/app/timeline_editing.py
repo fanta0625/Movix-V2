@@ -9,17 +9,21 @@ from movix.editing import EditSessionResult, EditingError, TimelineEditSession
 from movix.ui import (
     DeleteClipIntent,
     MoveClipIntent,
+    PreviewState,
     SplitClipIntent,
     TrimClipEndIntent,
     TrimClipStartIntent,
 )
 from movix.ui.viewmodel import TimelineViewModel
 
+from .preview import PreviewCoordinator
+
 
 @dataclass(frozen=True, slots=True)
 class TimelineEditResult:
     accepted: bool
     view_model: TimelineViewModel
+    preview_state: PreviewState
     error: CoreError | EditingError | None = None
 
     def __post_init__(self) -> None:
@@ -58,6 +62,10 @@ class TimelineEditCoordinator:
             None if project_json_path is None else Path(project_json_path)
         )
         self._session = TimelineEditSession(project=project, timeline_id=self._timeline_id)
+        self._preview = PreviewCoordinator(
+            project=project,
+            timeline_id=self._timeline_id,
+        )
 
     @property
     def project(self) -> Project:
@@ -78,6 +86,10 @@ class TimelineEditCoordinator:
     @property
     def is_dirty(self) -> bool:
         return self._session.is_dirty
+
+    @property
+    def preview(self) -> PreviewCoordinator:
+        return self._preview
 
     def build_view_model(self) -> TimelineViewModel:
         return TimelineViewModel.from_timeline(
@@ -132,8 +144,10 @@ class TimelineEditCoordinator:
         return TimelineEditResult(
             accepted=result.accepted,
             view_model=self.build_view_model(),
+            preview_state=self._preview.refresh(),
             error=result.error,
         )
+
     def save_project(self) -> Path:
         if self._project_json_path is None:
             raise ValueError("project_json_path is required to save project")

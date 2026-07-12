@@ -35,10 +35,12 @@ v0.1 至 v0.7 已完成；v0.4、v0.5、v0.6、v0.7 均已通过自动测试和�
 - `movix.compiler`：Simple Plan JSON 编译为合法 Core Project。
 - `movix.ui`：纯 Python ViewModel / intent 与 PySide6 Timeline Viewer。
 - `movix.app`：纯数据 UI intent、编辑 Session、ViewModel 刷新与显式保存的协调。
+- `movix.app` 预览协调：持有当前 Project/Timeline、精确 playhead 与 play/pause/seek，构造不可变 PreviewRequest，并用单调 generation 丢弃陈旧 fake frame/error。
 - `movix.editing`：纯 Python、平台无关的 move / trim / delete / split undo/redo、redo 分支和保存基线。
-- `examples/timeline_viewer.py`：拖动、双向裁剪、Delete、Ctrl+S、Ctrl+Z、Ctrl+Shift+Z 的最小闭环。
+- `movix.ui.qt`：除 Timeline 编辑视图外，已有只消费纯数据 PreviewState/Request 的无媒体参考预览面板与 fake adapter。
+- `examples/timeline_viewer.py`：拖动、双向裁剪、Delete、Ctrl+S、Ctrl+Z、Ctrl+Shift+Z，以及 fake content/gap/outside/error、play/pause/seek 的最小闭环。
 
-当前自动测试基线：251 tests passed。
+当前自动测试基线：265 tests passed。
 
 ## 3. 当前架构与不变量
 
@@ -46,6 +48,12 @@ v0.1 至 v0.7 已完成；v0.4、v0.5、v0.6、v0.7 均已通过自动测试和�
 UI Intent -> movix.app -> movix.editing -> movix.core
                                   ↓
                          TimelineViewModel -> Qt Scene
+
+Qt transport/seek Intent -> movix.app PreviewCoordinator -> resolve_video_at()
+                                      ↓
+                          PreviewState / PreviewRequest
+                                      ↓
+                         Qt Panel / FakeMediaAdapter
 ```
 
 依赖规则：
@@ -65,6 +73,8 @@ movix.app       可以依赖 core、editing、ui.viewmodel 和纯 Python ui inte
 - editing history 只保存平台无关领域数据；回放只能调用 `TimelineEditor` API。
 - dirty 由 history cursor 与保存基线派生；编辑历史不写入 Project JSON。
 - 每次编辑、undo 或 redo 后，由 app 从 Core 重建 ViewModel 并刷新 Scene。
+- 每次编辑、undo 或 redo 后，app 还必须从当前 Project 重新解析 playhead；PreviewRequest 使用单调 generation，陈旧 frame/error 不得覆盖当前状态。
+- Qt 不查询 Project、不计算 source/sample time；playhead、播放、加载、frame 与错误保持瞬时，不进入 Project JSON/history。
 
 ## 4. 当前下一步
 
@@ -74,7 +84,7 @@ v0.8 已正式定义为“平台无关的媒体时间解析与桌面参考预览
 
 语言无关契约向量位于 `tests/vectors/media_time/v0_1`，Python 参考适配器与 Core 单元测试共同覆盖有效范围帧对齐、半开 Clip 边界、编辑后映射、已知/未知 frame rate、nearest-frame、多 Track、非法引用、Project JSON 往返和 resolver 只读性。
 
-当前下一步是 v0.8.2 app 协调和 fake-media Qt 预览壳；app 持有 Project 并协调预览请求，Qt 只消费不可变结果和维护瞬时播放状态。随后 v0.8.3 才接入真实媒体桌面参考预览并完成阶段验收。v0.8 完成后进入首稿价值战略门，不继续扩张桌面 NLE；技术完成本身不授权移动端、Rust、跨平台 UI 或最终服务架构实现。
+v0.8.2 app 协调和 fake-media Qt 预览壳已完成：纯 Python coordinator、不可变 PreviewRequest/State、play/pause/seek、gap/outside/Core/media error、编辑后重解析、generation 陈旧结果过滤和 Qt 参考面板已有自动测试证据。当前下一步是 v0.8.3；届时才评估并接入成熟媒体库、真实媒体 fixture、静音真实视频 seek/显示和完整真实 Qt 验收。v0.8 完成后进入首稿价值战略门，不继续扩张桌面 NLE；技术完成本身不授权移动端、Rust、跨平台 UI 或最终服务架构实现。
 
 ## 5. 按任务阅读文档
 

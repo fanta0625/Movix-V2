@@ -14,6 +14,10 @@ from movix.core import CoreError, Project, Time
 from movix.ui import (
     DeleteClipIntent,
     MoveClipIntent,
+    PreviewError,
+    PreviewFrame,
+    PreviewState,
+    PreviewStatus,
     TrimClipEndIntent,
     TrimClipStartIntent,
 )
@@ -47,6 +51,11 @@ def parse_args() -> argparse.Namespace:
         default="1",
         help="Time ruler tick interval in seconds. Defaults to 1.",
     )
+    parser.add_argument(
+        "--fake-error",
+        action="store_true",
+        help="Return a fake media error for every content request.",
+    )
     return parser.parse_args()
 
 
@@ -79,8 +88,9 @@ def main() -> int:
 
     try:
         from PySide6.QtGui import QKeySequence, QShortcut
-        from PySide6.QtWidgets import QApplication
-        from movix.ui.qt import TimelineView
+        from PySide6.QtCore import QTimer
+        from PySide6.QtWidgets import QApplication, QVBoxLayout, QWidget
+        from movix.ui.qt import FakeMediaAdapter, ReferencePreviewPanel, TimelineView
     except ModuleNotFoundError as error:
         if error.name == "PySide6":
             print(
@@ -91,15 +101,67 @@ def main() -> int:
         raise
 
     app = QApplication.instance() or QApplication(sys.argv)
-    view = TimelineView(view_model)
+    window = QWidget()
+    preview_panel = ReferencePreviewPanel(window)
+    view = TimelineView(view_model, window)
+    layout = QVBoxLayout(window)
+    layout.addWidget(preview_panel)
+    layout.addWidget(view, 1)
+    fake_adapter = FakeMediaAdapter(
+        window,
+        auto_error=args.fake_error,
+    )
+    playback_timer = QTimer(window)
+    playback_timer.setInterval(
+        max(1, 1000 * timeline.edit_rate.denominator // timeline.edit_rate.numerator)
+    )
+
+    def configure_preview_timeline() -> None:
+        current_timeline = project.get_timeline(timeline_id)
+        preview_panel.configure_timeline(
+            edit_rate=current_timeline.edit_rate,
+            duration=current_timeline.duration,
+        )
+
+    def display_preview_state(state: PreviewState) -> None:
+        preview_panel.set_preview_state(state)
+        if state.status == PreviewStatus.LOADING and state.request is not None:
+            fake_adapter.request(state.request)
+        else:
+            fake_adapter.clear()
+        if not state.is_playing:
+            playback_timer.stop()
+
+    def accept_fake_frame(frame: PreviewFrame) -> None:
+        display_preview_state(coordinator.preview.accept_frame(frame))
+
+    def accept_fake_error(error: PreviewError) -> None:
+        display_preview_state(coordinator.preview.accept_error(error))
+
+    def play() -> None:
+        state = coordinator.preview.play()
+        display_preview_state(state)
+        if state.is_playing:
+            playback_timer.start()
+
+    def pause() -> None:
+        display_preview_state(coordinator.preview.pause())
+
+    def seek(at: Time) -> None:
+        display_preview_state(coordinator.preview.seek(at))
+
+    def advance() -> None:
+        display_preview_state(coordinator.preview.advance())
 
     def update_window_title() -> None:
         dirty_marker = " *" if coordinator.is_dirty else ""
-        view.setWindowTitle(f"{project.name} - {timeline.name}{dirty_marker}")
+        window.setWindowTitle(f"{project.name} - {timeline.name}{dirty_marker}")
 
     def apply_move_intent(intent: MoveClipIntent) -> None:
         result = coordinator.apply_move_intent(intent)
         view.set_view_model(result.view_model)
+        configure_preview_timeline()
+        display_preview_state(result.preview_state)
         try:
             view.timeline_scene.select_clip(intent.clip_id)
         except ValueError:
@@ -122,6 +184,8 @@ def main() -> int:
     def apply_delete_intent(intent: DeleteClipIntent) -> None:
         result = coordinator.apply_delete_intent(intent)
         view.set_view_model(result.view_model)
+        configure_preview_timeline()
+        display_preview_state(result.preview_state)
         if not result.accepted:
             try:
                 view.timeline_scene.select_clip(intent.clip_id)
@@ -140,6 +204,8 @@ def main() -> int:
         operation: str,
     ) -> None:
         view.set_view_model(result.view_model)
+        configure_preview_timeline()
+        display_preview_state(result.preview_state)
         if clip_id is not None:
             try:
                 view.timeline_scene.select_clip(clip_id)
@@ -179,18 +245,33 @@ def main() -> int:
     view.timeline_scene.trim_start_intent_created.connect(apply_trim_start_intent)
     view.timeline_scene.trim_end_intent_created.connect(apply_trim_end_intent)
     view.delete_intent_created.connect(apply_delete_intent)
-    save_shortcut = QShortcut(QKeySequence.StandardKey.Save, view)
+    preview_panel.play_requested.connect(play)
+    preview_panel.pause_requested.connect(pause)
+    preview_panel.seek_requested.connect(seek)
+    fake_adapter.frame_ready.connect(accept_fake_frame)
+    fake_adapter.error_ready.connect(accept_fake_error)
+    playback_timer.timeout.connect(advance)
+    save_shortcut = QShortcut(QKeySequence.StandardKey.Save, window)
     save_shortcut.activated.connect(save_project)
-    undo_shortcut = QShortcut(QKeySequence("Ctrl+Z"), view)
+    undo_shortcut = QShortcut(QKeySequence("Ctrl+Z"), window)
     undo_shortcut.activated.connect(undo)
-    redo_shortcut = QShortcut(QKeySequence("Ctrl+Shift+Z"), view)
+    redo_shortcut = QShortcut(QKeySequence("Ctrl+Shift+Z"), window)
     redo_shortcut.activated.connect(redo)
-    view._movix_save_shortcut = save_shortcut  # type: ignore[attr-defined]
-    view._movix_undo_shortcut = undo_shortcut  # type: ignore[attr-defined]
-    view._movix_redo_shortcut = redo_shortcut  # type: ignore[attr-defined]
+    window._movix_save_shortcut = save_shortcut  # type: ignore[attr-defined]
+    window._movix_undo_shortcut = undo_shortcut  # type: ignore[attr-defined]
+    window._movix_redo_shortcut = redo_shortcut  # type: ignore[attr-defined]
+    configure_preview_timeline()
+    display_preview_state(coordinator.preview.state)
+
+    def shutdown_preview() -> None:
+        playback_timer.stop()
+        fake_adapter.close()
+        coordinator.preview.close()
+
+    app.aboutToQuit.connect(shutdown_preview)
     update_window_title()
-    view.resize(1000, 600)
-    view.show()
+    window.resize(1100, 850)
+    window.show()
     return int(app.exec())
 
 

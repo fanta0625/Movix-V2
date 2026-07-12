@@ -114,6 +114,18 @@ def build_demo_plan() -> dict[str, object]:
                     "timeline_start": "1",
                     "duration": "2",
                 },
+                {
+                    "id": "clip-v1-002",
+                    "type": "media",
+                    "name": "Return shot",
+                    "track_id": "track-v1",
+                    "asset_id": "asset-camera-a",
+                    "stream_id": "video-0",
+                    "source_start": "10",
+                    "timeline_start": "6",
+                    "duration": "2",
+                    "conform": "none",
+                },
             ],
         },
     }

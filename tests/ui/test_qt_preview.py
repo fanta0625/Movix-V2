@@ -1,0 +1,219 @@
+from __future__ import annotations
+
+import importlib.util
+import os
+from pathlib import Path
+
+import pytest
+
+from movix.app import PreviewCoordinator
+from movix.core import Time, TimeRange
+from movix.ui import PreviewError, PreviewErrorKind, PreviewStatus
+
+from tests.core.support import make_scenario
+
+
+PYSIDE6_AVAILABLE = importlib.util.find_spec("PySide6") is not None
+pytestmark = pytest.mark.skipif(
+    not PYSIDE6_AVAILABLE,
+    reason="PySide6 is not installed",
+)
+
+
+def test_qt_preview_boundary_does_not_resolve_or_map_source_time() -> None:
+    qt_root = Path(__file__).resolve().parents[2] / "src" / "movix" / "ui" / "qt"
+    source = "\n".join(
+        path.read_text(encoding="utf-8") for path in qt_root.glob("*.py")
+    )
+
+    assert "resolve_video_at" not in source
+    assert "source_range" not in source
+    assert ".visible" not in source
+    assert "get_asset(" not in source
+    assert "TimelineEditor" not in source
+    assert "TimelineEditSession" not in source
+
+
+def test_fake_adapter_request_success_and_error_chain() -> None:
+    _ensure_app()
+    coordinator = _make_preview_coordinator()
+    first = coordinator.state
+    assert first.request is not None
+
+    from movix.ui.qt import FakeMediaAdapter
+
+    adapter = FakeMediaAdapter(auto_complete=False)
+    frames = []
+    errors = []
+    adapter.frame_ready.connect(frames.append)
+    adapter.error_ready.connect(errors.append)
+
+    adapter.request(first.request)
+    adapter.succeed(first.request)
+    frame_state = coordinator.accept_frame(frames[-1])
+
+    assert adapter.requests == (first.request,)
+    assert frame_state.status == PreviewStatus.FRAME
+    assert frame_state.frame is not None
+    assert "clip=clip-video" in frame_state.frame.label
+
+    second = coordinator.seek(Time.frames(1, coordinator.edit_rate))
+    assert second.request is not None
+    adapter.request(second.request)
+    adapter.fail(request=second.request, code="offline", message="offline fixture")
+    error_state = coordinator.accept_error(errors[-1])
+
+    assert error_state.status == PreviewStatus.ERROR
+    assert error_state.error is not None
+    assert error_state.error.kind == PreviewErrorKind.MEDIA
+    assert error_state.error.code == "offline"
+    adapter.close()
+    assert adapter.requests == ()
+
+
+def test_reference_panel_displays_states_and_emits_exact_seek_time() -> None:
+    _ensure_app()
+    coordinator = _make_preview_coordinator()
+
+    from movix.ui.qt import ReferencePreviewPanel
+
+    panel = ReferencePreviewPanel()
+    timeline = coordinator.project.get_timeline(coordinator.timeline_id)
+    panel.configure_timeline(edit_rate=timeline.edit_rate, duration=timeline.duration)
+    panel.set_preview_state(coordinator.state)
+    emitted = []
+    panel.seek_requested.connect(emitted.append)
+
+    panel.playhead_slider.sliderMoved.emit(7)
+
+    assert "LOADING" in panel.preview_text
+    assert "clip=clip-video" in panel.diagnostics_text
+    assert "source_time=" in panel.diagnostics_text
+    assert "sample_time=" in panel.diagnostics_text
+    assert emitted == [Time.frames(7, timeline.edit_rate)]
+
+    one_frame = coordinator.seek(Time.frames(1, timeline.edit_rate))
+    panel.set_preview_state(one_frame)
+    assert panel.playhead_text == "00:00.040 / 00:02.000"
+    assert "1/25s" not in panel.playhead_text
+
+    outside = coordinator.seek(timeline.duration)
+    panel.set_preview_state(outside)
+    assert panel.preview_text == "OUTSIDE TIMELINE"
+    panel.close()
+
+
+def test_reference_panel_keeps_play_enabled_at_end_for_restart() -> None:
+    _ensure_app()
+    coordinator = _make_preview_coordinator()
+
+    from movix.ui.qt import ReferencePreviewPanel
+
+    panel = ReferencePreviewPanel()
+    timeline = coordinator.project.get_timeline(coordinator.timeline_id)
+    panel.configure_timeline(edit_rate=timeline.edit_rate, duration=timeline.duration)
+    panel.set_preview_state(coordinator.seek(timeline.duration))
+
+    assert panel.play_enabled
+    assert panel.playhead_text == "00:02.000 / 00:02.000"
+    panel.close()
+
+
+def test_reference_panel_distinguishes_gap_outside_and_error() -> None:
+    _ensure_app()
+    scenario = make_scenario()
+    scenario.editor.insert_media_clip(
+        clip_id="clip-video",
+        track_id=scenario.video_track.id,
+        asset_id=scenario.asset.id,
+        stream_id="video-0",
+        at=Time.zero(),
+        source_range=TimeRange(Time.zero(), Time.seconds(2)),
+    )
+    scenario.editor.insert_text_clip(
+        clip_id="duration-marker",
+        track_id=scenario.subtitle_track.id,
+        text="extends duration",
+        timeline_range=TimeRange(Time.seconds(3), Time.seconds(1)),
+    )
+    coordinator = PreviewCoordinator(
+        project=scenario.project,
+        timeline_id=scenario.timeline.id,
+    )
+
+    from movix.ui.qt import ReferencePreviewPanel
+
+    panel = ReferencePreviewPanel()
+    panel.configure_timeline(
+        edit_rate=scenario.timeline.edit_rate,
+        duration=scenario.editor.timeline.duration,
+    )
+
+    gap = coordinator.seek(Time.seconds(2))
+    panel.set_preview_state(gap)
+    assert panel.preview_text.startswith("GAP")
+
+    outside = coordinator.seek(Time.seconds(4))
+    panel.set_preview_state(outside)
+    assert panel.preview_text == "OUTSIDE TIMELINE"
+
+    loading = coordinator.seek(Time.zero())
+    error = coordinator.accept_error(
+        PreviewError(
+            generation=loading.generation,
+            kind=PreviewErrorKind.MEDIA,
+            code="offline",
+            message="offline fixture",
+        )
+    )
+    panel.set_preview_state(error)
+    assert "ERROR [media/offline]" in panel.preview_text
+    panel.close()
+
+
+def test_rebuild_and_close_clear_qt_fake_adapter_transient_requests() -> None:
+    _ensure_app()
+    coordinator = _make_preview_coordinator()
+    initial = coordinator.state
+    assert initial.request is not None
+
+    from movix.ui.qt import FakeMediaAdapter
+
+    adapter = FakeMediaAdapter(auto_complete=False)
+    adapter.request(initial.request)
+    refreshed = coordinator.refresh()
+    adapter.clear()
+
+    assert refreshed.generation > initial.generation
+    assert refreshed.status == PreviewStatus.LOADING
+    assert refreshed.frame is None
+    assert refreshed.error is None
+    assert adapter.requests == ()
+
+    adapter.close()
+    closed = coordinator.close()
+    assert closed.status == PreviewStatus.CLOSED
+    assert closed.request is None
+
+
+def _ensure_app():
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication
+
+    return QApplication.instance() or QApplication([])
+
+
+def _make_preview_coordinator() -> PreviewCoordinator:
+    scenario = make_scenario()
+    scenario.editor.insert_media_clip(
+        clip_id="clip-video",
+        track_id=scenario.video_track.id,
+        asset_id=scenario.asset.id,
+        stream_id="video-0",
+        at=Time.zero(),
+        source_range=TimeRange(Time.seconds(5), Time.seconds(2)),
+    )
+    return PreviewCoordinator(
+        project=scenario.project,
+        timeline_id=scenario.timeline.id,
+    )
