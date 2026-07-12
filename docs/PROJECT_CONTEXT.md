@@ -6,7 +6,7 @@
 
 Movix v2 第一阶段已建立 AI 可编程的视频编辑引擎与可视化时间轴编辑器基础。已确认的长期原则是：让 AI 根据素材和用户意图生成可继续编辑的 Timeline 工程，而不是只生成不可审计的最终视频。
 
-第二阶段战略正在确认。当前建议把产品收敛为面向普通手机创作者的 AI-first 编辑引擎：AI 完成主要剪辑，用户在手机或其他轻量界面预览、确认和少量修正；产品体验采用 mobile-first，首个验证路线采用平台原生移动 UI + 服务端 Python Core。以上均是待验证建议，不是已经证明的用户或市场事实，详见 `docs/product/MOVIX_V2_PRODUCT.md` 与 `docs/architecture/MOVIX_V2_PORTABILITY_STRATEGY.md`。
+第二阶段战略方向已确认：Movix 是 mobile-first、not mobile-only，普通手机创作者是唯一首要用户；AI 完成主要剪辑，用户通过手机预览、确认和少量修正。当前 Python Core 继续承担领域实现和未来服务端基础；Qt 只用于契约验证、诊断、真实媒体预览和 AI 首稿验证，不发展成完整桌面 NLE。v0.8 桌面验证完成后停止扩张 Qt，并进入 AI/concierge 首稿价值战略门；达到既定门槛才设计最小移动客户端，未达到则先验证首稿价值。具体指标和在线约束见 `docs/product/MOVIX_V2_PRODUCT.md` 与 `docs/architecture/MOVIX_V2_PORTABILITY_STRATEGY.md`。
 
 当前主链路：
 
@@ -69,21 +69,19 @@ movix.app       可以依赖 core、editing、ui.viewmodel 和纯 Python ui inte
 
 v0.7 结构性编辑可撤销闭环已完成，并通过自动测试和真实 Qt smoke，见 `docs/architecture/MOVIX_V2_V0_7_PLAN.md`。Core 的确定性 `split(..., right_clip_id=...)`、严格原子 `merge_split()`、editing/app 的 delete/split 可撤销历史，以及 Qt 的选中 Clip Delete intent 闭环均已验收。split 暂不接入 Qt，等待播放头或时间选择领域模型。
 
-下一阶段尚未确认，当前只完成第二阶段产品与跨平台策略设计。战略总对话仍需确认：
+v0.8 已正式定义为“平台无关的媒体时间解析与桌面参考预览”，设计已确认，等待 v0.8.1 实施，见 `docs/architecture/MOVIX_V2_V0_8_PLAN.md`。`movix.core` 将建立纯只读 video time resolver，显式返回 content、gap 或 outside Timeline；content 返回 bottom -> top 的全部 video layers。app 持有 Project 并协调预览请求，Qt 只消费不可变结果和维护瞬时播放状态。
 
-- 是否接受普通手机创作者为唯一首要用户，以及 5–20 段、2–10 分钟素材到 15–60 秒成片的 golden workflow 包络。
-- 是否接受 mobile-first 产品立场、在线优先的服务端 Python Core 验证路线及上传/隐私门槛。
-- 是否接受首稿可用率、修正次数、主动操作时长等原型成功阈值。
-- 是否把 v0.8 定义为“平台无关的媒体时间解析与桌面参考预览”，并据此另行设计目标、非目标和验收场景。
+v0.8.1 的关键契约已确认：有效范围内查询必须对齐 Timeline edit rate；`source_time` 和 conform 后 `sample_time` 始终存在；`frame_rate=None + conform=none` 合法并返回 `source_frame=None`；`nearest_frame` 要求已知 frame rate，平局取较早帧，并可选择 source range 边缘外不足半帧但仍在 Stream 范围内的最近帧。当前没有阻塞 v0.8.1 的战略问题。
 
-确认前不创建 v0.8 计划、不实现移动端、不选择共享原生 Core 或跨平台 UI 技术栈。桌面 Qt 当前继续是参考查看、交互 smoke 和未来媒体时间解析的候选验证载体，不扩张为专业 NLE。
+实现顺序：v0.8.1 Core resolver 与语言无关测试向量；v0.8.2 app 协调和 fake-media Qt 预览壳；v0.8.3 真实媒体桌面参考预览与完整验收。v0.8 完成后进入首稿价值战略门，不继续扩张桌面 NLE；技术完成本身不授权移动端、Rust、跨平台 UI 或最终服务架构实现。
 
 ## 5. 按任务阅读文档
 
 - 修改 Core 语义或 API：`docs/core/TIMELINE_CORE_V0_1.md`、`docs/core/TIMELINE_CORE_PYTHON_API_V0_1.md`
 - 修改 Project JSON：`docs/formats/PROJECT_JSON_V0_1.md`
 - 修改 Simple Plan 或 Compiler：`docs/formats/SIMPLE_PLAN_JSON_V0_1.md`
-- 修改 UI、app、editing 或实现 v0.7：优先读 `docs/architecture/MOVIX_V2_V0_7_PLAN.md`，并按需回顾 `docs/architecture/MOVIX_V2_V0_6_PLAN.md`、`docs/architecture/MOVIX_V2_ARCHITECTURE_V0_2.md`
+- 修改 UI、app、editing 或回顾 v0.7：优先读 `docs/architecture/MOVIX_V2_V0_7_PLAN.md`，并按需回顾 `docs/architecture/MOVIX_V2_V0_6_PLAN.md`、`docs/architecture/MOVIX_V2_ARCHITECTURE_V0_2.md`
+- 设计或实现媒体时间解析、playhead、Qt 参考预览：`docs/architecture/MOVIX_V2_V0_8_PLAN.md`
 - 讨论平台边界或未来原生 Core：`docs/architecture/MOVIX_V2_PORTABILITY_STRATEGY.md`
 - 讨论产品方向：`docs/product/MOVIX_V2_PRODUCT.md`
 

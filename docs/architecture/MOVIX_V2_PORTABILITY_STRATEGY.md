@@ -2,19 +2,19 @@
 
 ## 1. 文档状态
 
-- 状态：当前架构原则；第二阶段平台建议等待战略总对话确认。
+- 状态：当前架构原则；第二阶段 mobile-first、not mobile-only 平台方向已确认。
 - 适用范围：Desktop、Mobile、未来服务端或原生 Core 实现。
 - 已确认原则：复用跨平台工程语义，不承诺直接复用当前 Python 或 Qt 代码。
-- 当前建议：产品体验采用 mobile-first，首个移动验证采用“平台原生移动 UI + 服务端 Python Core”。
-- 未作决定：移动端具体 UI 技术栈、共享原生 Core 语言、媒体技术栈和 v0.8 实施计划。
+- 已确认方向：产品体验采用 mobile-first、not mobile-only；桌面参考预览完成后停止扩张 Qt 并进入 AI/concierge 首稿价值战略门，达到门槛才设计最小移动客户端；当前 Python Core 继续作为未来服务端基础。
+- 未作决定：移动端具体 UI 技术栈、共享原生 Core 语言、最终服务架构和媒体技术栈。
 
-本文定义 Movix v2 如何为第二阶段产品验证保留跨平台边界。它不替代 Timeline Core、Project JSON、Simple Plan JSON 或编辑历史的具体契约，也不表示移动端路线已经得到市场验证。
+本文定义 Movix v2 如何为第二阶段产品验证保留跨平台边界。它不替代 Timeline Core、Project JSON、Simple Plan JSON 或编辑历史的具体契约；平台方向虽已确认，但移动产品价值和具体技术路线尚未得到原型验证。
 
-本次修订没有形成需要立即记录 ADR 的不可逆技术决定：服务端 Python 路线是可撤销的验证顺序，mobile-first 是待验证的产品建议，具体原生 Core 技术仍未选择。只有决定引入共享原生 Core、固定跨进程服务协议或改变长期模块边界时，才需要单独 ADR。
+当前没有形成需要立即记录 ADR 的不可逆技术决定：Python Core 作为当前领域实现和未来服务端基础已经确认，但具体移动技术、共享原生 Core 和服务协议仍未选择。只有决定引入共享原生 Core、固定跨进程服务协议或改变长期模块边界时，才需要单独 ADR。
 
 ## 2. 第二阶段平台结论
 
-如果战略总对话确认以普通手机创作者为首要用户，Movix 应在**产品体验上 mobile-first**，同时承认当前仓库仍是 Python Core 与桌面 Qt 参考实现。
+Movix 已确认以普通手机创作者为唯一首要用户，并在**产品体验上 mobile-first、not mobile-only**；当前仓库仍是 Python Core 与桌面 Qt 参考实现。
 
 ```text
 手机素材 + 轻量用户意图
@@ -66,7 +66,7 @@ Core 始终是工程真相。服务端数据库、移动端界面状态、播放
 | 错误码 | `ErrorCode`、`CoreError` 的 code/path/entity/details 语义，以及 editing 的 history conflict / nothing-to-undo / nothing-to-redo | Core 错误码已公开；未来服务协议必须显式映射，调用方不能解析英文 message。editing 错误码尚未形成独立 wire contract |
 | 原子性 | 成功时 Project 与 history 完整推进一次；失败时 Project、entries、cursor、`saved_cursor` 全部不变 | 已由 Core/editing 契约测试覆盖的行为必须继续作为其他实现的验收条件 |
 | 测试向量 | 给定初始 Project、intent/计划和前置 history，固定期望 Project、错误码和 history 状态 | 当前证据主要是 Python 契约测试；在远程协议或第二种 Core 实现前，必须抽取语言无关 JSON fixtures，不能只翻译测试代码 |
-| 媒体时间映射 | Timeline 时间命中哪个 Clip、对应 asset/stream/source 时间、空隙、边界和 conform 行为 | `source_range`、`timeline_range` 与 `nearest_frame` 基础语义已有契约；真正的平台无关解析器和跨平台向量尚未实现，推荐作为 v0.8 核心 |
+| 媒体时间映射 | Timeline 时间命中哪个 Clip、对应 asset/stream/source time、sample time、可选 source frame、空隙、边界和 conform 行为 | `source_range`、`timeline_range` 与 `nearest_frame` 基础语义已有契约；v0.8 设计已确认，平台无关解析器和跨平台向量等待实现 |
 
 `pixel_x_to_time()` 只解决桌面 UI 像素到 Timeline Time 的输入换算，不是媒体时间映射契约。未来移动端触摸坐标同样应先在平台 UI 内转换为领域 Time，再提交 intent。
 
@@ -87,7 +87,7 @@ Core 始终是工程真相。服务端数据库、移动端界面状态、播放
 
 ## 6. 推荐验证顺序
 
-第二阶段首个工程原型推荐“平台原生移动 UI + 服务端 Python Core”，原因是它直接复用当前可执行契约载体，并把有限投入用于验证 AI 首稿和轻量修正是否真的解决首要用户问题。
+桌面 v0.8 参考预览完成后先进入 AI/concierge 首稿价值战略门。只有达到既定门槛，才设计“平台原生移动 UI + 服务端 Python Core”的首个移动工程原型；未达到门槛时先验证 AI 首稿，不继续扩张桌面，也不启动移动工程。该移动路线仍是达到门槛后的推荐验证顺序，因为它直接复用当前可执行契约载体；Qt UI 不迁移。
 
 这里的“平台原生移动 UI”只表示 UI 遵循目标移动平台的交互、生命周期和媒体能力，不选择 Swift/Kotlin、跨平台框架或具体架构。服务端路线也不自动授权建设多端同步、协作、长期云工程库或完整生产运维。
 
@@ -121,7 +121,7 @@ Service adapter
 
 ## 8. v0.8 推荐定义
 
-若第二阶段战略得到确认，建议把 v0.8 定义为：
+v0.8 已正式定义为：
 
 > **平台无关的媒体时间解析与桌面参考预览**
 
@@ -130,7 +130,7 @@ Service adapter
 ### 8.1 目标
 
 - 定义播放头的 Timeline 绝对 `Time`，解析该时间命中的 Clip、AssetStream 与 source time；明确空隙、Clip 半开边界和 Track 选择规则。
-- 固定 `source_range` / `timeline_range`、edit rate、源 frame rate 与 conform 对实际取帧/取样请求的确定映射。
+- 固定 `source_range` / `timeline_range`、edit rate 与 conform 对逻辑 source time、实际 sample time 和可选整数 source frame 的确定映射；未知 frame rate 的 `conform=none` 仍可按 sample time 解析。
 - 将“领域时间解析”与“平台解码、时钟、缓冲、音视频同步和画面呈现”分开。
 - 形成语言无关媒体时间测试向量，使桌面、服务端和未来移动实现得到相同期望结果。
 - 以桌面 Qt 建立参考预览和诊断闭环，验证真实媒体 URI 解析、seek、Clip 边界和错误反馈。
@@ -145,11 +145,11 @@ Service adapter
 
 ### 8.3 移动端复用边界
 
-移动端可复用：Project JSON、精确时间、Clip 命中和 source time 解析、conform 规则、错误语义、播放/seek intent 以及同一组测试向量。
+移动端可复用：Project JSON、精确时间、Clip 命中、source/sample time、可选 source frame、conform 规则、错误语义、播放/seek intent 以及同一组测试向量。
 
 移动端不可复用：Qt 事件循环、桌面播放时钟、QGraphicsItem、解码器实例、纹理/音频输出对象和桌面缓存策略。iOS/Android 媒体管线只消费平台无关解析结果，并自行实现平台播放生命周期。
 
-本文件只给出 v0.8 候选定义。首要用户、golden workflow 和验收阈值未确认前，不创建 `MOVIX_V2_V0_8_PLAN.md`，也不开始实现。
+具体领域 API、边界与验收计划见 `MOVIX_V2_V0_8_PLAN.md`。设计已确认，等待 v0.8.1 实施。
 
 ## 9. 可观测触发条件
 

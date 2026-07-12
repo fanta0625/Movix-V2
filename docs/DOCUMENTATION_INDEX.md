@@ -16,7 +16,7 @@ docs/PROJECT_CONTEXT.md
 
 ## 2. 当前核心链路
 
-Movix v2 已完成从 v0.1 到 v0.6 的工程与编辑闭环：
+Movix v2 已完成从 v0.1 到 v0.7 的工程与编辑闭环：
 
 ```text
 Simple Plan JSON
@@ -44,7 +44,8 @@ TimelineViewModel
 Qt Scene
 ```
 
-当前最小编辑能力包括移动、双向裁剪、delete、split、显式保存、undo/redo 与保存基线；Qt 的 delete 入口仍待 v0.7.3 接入。
+当前最小编辑能力包括移动、双向裁剪、delete、split、显式保存、undo/redo 与保存基线；Qt 的 delete 入口和 v0.7 真实 smoke 已完成。v0.8“平台无关媒体时间解析与桌面参考预览”设计已确认，等待 v0.8.1 实施。
+
 ## 3. 文档列表
 
 | 文档 | 状态 | 什么时候读 |
@@ -61,6 +62,7 @@ Qt Scene
 | `architecture/MOVIX_V2_V0_5_PLAN.md` | v0.5 双向裁剪已完成记录 | 设计 Core 双向裁剪语义、复用 trim API、Qt 向外反馈与验收时读 |
 | `architecture/MOVIX_V2_V0_6_PLAN.md` | v0.6 可撤销编辑基础设施已完成并验收 | 设计 editing 模块、命令历史、undo/redo、redo 分支和保存基线时读 |
 | `architecture/MOVIX_V2_V0_7_PLAN.md` | v0.7 结构性编辑可撤销闭环已完成并验收 | 回顾 delete / split undo/redo、多实体原子性和平台无关历史时读 |
+| `architecture/MOVIX_V2_V0_8_PLAN.md` | v0.8 媒体时间解析与桌面参考预览设计已确认，等待实施 | 实现 media time resolver、语言无关测试向量、playhead、app 预览协调或 Qt 真实媒体参考预览时读 |
 | `architecture/MOVIX_V2_PORTABILITY_STRATEGY.md` | 跨平台可移植性策略 | 讨论移动端、原生 Core、平台边界或跨平台历史契约时读 |
 
 ## 4. 文档分层
@@ -117,6 +119,7 @@ docs/architecture/MOVIX_V2_V0_4_PLAN.md
 docs/architecture/MOVIX_V2_V0_5_PLAN.md
 docs/architecture/MOVIX_V2_V0_6_PLAN.md
 docs/architecture/MOVIX_V2_V0_7_PLAN.md
+docs/architecture/MOVIX_V2_V0_8_PLAN.md
 docs/architecture/MOVIX_V2_PORTABILITY_STRATEGY.md
 ```
 
