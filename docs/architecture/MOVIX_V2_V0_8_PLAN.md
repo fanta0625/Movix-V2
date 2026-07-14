@@ -2,7 +2,7 @@
 
 ## 文档状态
 
-- 状态：v0.8.1 Core 媒体时间解析契约与 v0.8.2 App 协调/无媒体 Qt 预览壳已实施；下一步为 v0.8.3 真实媒体桌面参考预览与阶段验收。
+- 状态：v0.8.1 Core 媒体时间解析、v0.8.2 App 协调/无媒体 Qt 预览壳与 v0.8.3 真实媒体桌面参考预览均已实施并通过自动测试；最终裁剪回归等待用户真实鼠标复测，通过后关闭 v0.8 并进入 AI/concierge 首稿价值战略门。
 - 前置成果：v0.1 至 v0.7 已完成；Project JSON、精确时间、基础编辑、平台无关 undo/redo 与 Qt Timeline 参考编辑闭环均已验收。
 - 已确认战略：Movix 是 mobile-first、not mobile-only；普通手机创作者是第二阶段唯一首要用户；Python Core 继续作为领域参考实现和未来服务端基础；Qt 只用于契约验证、诊断、真实媒体预览与 AI 首稿验证。
 - 本阶段定位：建立 Timeline Time 到视频 Clip、AssetStream、source time、gap 与边界结果的确定性领域契约，并以桌面 Qt 证明平台消费者可以驱动真实媒体参考预览。
@@ -463,6 +463,8 @@ Qt 参考实现公开 `ReferencePreviewPanel` 与 `FakeMediaAdapter`。Panel 只
 
 ### v0.8.3 真实媒体桌面参考预览与阶段验收
 
+状态：实现与自动测试已完成。Qt 私有 PyAV 适配器、真实 `QImage` payload、相对 URI 解析、真实 CFR fixture、异步防陈旧、媒体错误、示例接线和自动测试均已实施；最终裁剪回归等待用户按第 9.3 节命令复测真实鼠标手势。
+
 目标：
 
 - 评估成熟媒体库并在 Qt 私有边界接入最小真实视频打开、seek 和帧显示；新增依赖前按仓库规则说明问题、候选、选择、依赖类型与 Core 污染边界。
@@ -473,6 +475,50 @@ Qt 参考实现公开 `ReferencePreviewPanel` 与 `FakeMediaAdapter`。Panel 只
 非目标：音频、导出、生产性能、完整播放器或移动端实现。
 
 验收：全量自动测试通过；真实 fixture 可在支持环境中打开和 seek；真实 Qt smoke 通过；v0.8 文档标记完成；随后进入 AI/concierge 首稿价值战略门，不迁移 Qt UI，也不因技术完成自动启动移动工程。
+
+#### v0.8.3 媒体库评估与选择
+
+评估依据只使用 2026-07-12 可访问的候选官方文档、官方仓库和官方包索引：
+
+- Qt Multimedia：[QMediaPlayer](https://doc.qt.io/qt-6/qmediaplayer.html)、[QVideoSink](https://doc.qt.io/qtforpython-6/PySide6/QtMultimedia/QVideoSink.html) 与 [backend notes](https://doc.qt.io/qt-6/qtmultimedia-index.html)。
+- PyAV / FFmpeg：[PyAV seek](https://pyav.org/docs/develop/api/container.html)、[time base / PTS](https://pyav.org/docs/stable/api/time.html)、[VideoFrame conversion](https://pyav.org/docs/stable/api/video.html)、[PyAV 官方仓库](https://github.com/PyAV-Org/PyAV)、[PyPI](https://pypi.org/project/av/) 与 [FFmpeg license](https://github.com/FFmpeg/FFmpeg/blob/master/LICENSE.md)。
+- OpenCV：[VideoCapture properties](https://docs.opencv.org/4.x/d4/d15/group__videoio__flags__base.html) 与 [官方 Python wheel 仓库](https://github.com/opencv/opencv-python)。
+
+| 候选 | 精确 seek / 单帧 | Windows、安装与 codec | 异步边界与 Qt 图像 | 许可证 / 依赖分类 | 结论 |
+| --- | --- | --- | --- | --- | --- |
+| PySide6 Qt Multimedia | `QMediaPlayer.position` 是毫秒位置，`QVideoSink` 可异步收到逐帧 `QVideoFrame`；公开 API 不保证已知 source frame 的确定命中 | 当前 PySide6 6.11.1 可用；默认多依赖 FFmpeg backend，但 codec、硬件加速和平台行为仍有差异，部署需携带匹配 FFmpeg | 与 Qt event loop 集成最好，适合连续播放；但后端异步 seek 的旧帧与精确 CFR 测试需要额外协调 | PySide6 为 LGPLv3/GPLv3/商业许可；若单独作为后端无需新增 Python 包，但不能消除 backend/codec 风险 | 不选作 v0.8.3 解码真相；保留 Qt 用于 UI、timer 和图像呈现 |
+| PyAV / FFmpeg | 公开 stream `time_base`、frame PTS；按目标 timestamp seek 到前一关键帧后逐帧 decode，可在 25fps CFR 上确定命中；`VideoFrame.reformat("rgb24")` 可直接构造 `QImage`，无需 numpy/Pillow | PyAV 要求 Python >=3.10，官方 wheel 覆盖 Windows/macOS/Linux 并携带 FFmpeg；源码构建和最终打包仍有成本，codec 能力取决于 wheel 中的 FFmpeg build | 解码在 Qt 私有单工作线程中执行；worker 只返回 detached `QImage`，`QPixmap` 只在 GUI 线程构造 | PyAV BSD-3-Clause；FFmpeg 通常 LGPL 2.1+，启用 GPL/nonfree 组件会改变分发义务，发布前必须审计实际 wheel；作为 `desktop-preview` optional runtime | 选择。它最小化精确 PTS 定位的不确定性，且可完全隔离在 `movix.ui.qt` |
+| OpenCV VideoCapture | 提供 `CAP_PROP_POS_MSEC` / `CAP_PROP_POS_FRAMES`，但官方明确属性行为受硬件、驱动和 API backend 影响；返回 numpy `Mat` | Windows wheel 成熟，但包体包含与本阶段无关的计算机视觉能力；实际视频 backend 仍可能是 FFmpeg/MSMF 等 | 同步读取需自建线程；还要把 BGR numpy array 转换到 Qt | OpenCV 4.x Apache-2.0；会增加大型 optional 依赖和 numpy 图像载荷 | 不选。相比 PyAV 控制更弱、依赖面更大 |
+
+最终依赖组为：
+
+```toml
+[project.optional-dependencies]
+desktop-preview = [
+    "PySide6>=6.8,<7.0",
+    "av>=16.0,<18.0",
+]
+```
+
+安装命令：
+
+```powershell
+python -m pip install -e ".[dev,desktop-preview]"
+```
+
+这是桌面参考预览的 optional runtime，不是 Core runtime 或 dev-only 测试替身。`movix.core`、`movix.compiler`、`movix.editing` 和 `movix.app` 均不导入 PyAV/PySide6；桌面实现未来不被移动端复用，因此没有创建顶级 `movix.media`、FFI、RPC、通用播放器协议或 ADR。
+
+#### v0.8.3 真实媒体适配边界
+
+- `RealMediaAdapter` 只消费既有 `PreviewRequest.sample_time/source_frame`，不读取 Project、Clip 或 resolver，也不重新计算 source/sample time。
+- 相对 URI 由 `examples/timeline_viewer.py` 把 Project JSON 所在目录传给 Qt 私有 adapter；绝对本地路径保持原路径。`http`、云端等 scheme 返回 `media/unsupported_media_scheme`，该规则不进入 Core 或 Project JSON。
+- 每个请求在单工作线程中独立打开 PyAV container，按 stream PTS seek/decode，转换为 detached `QImage`；`QImage` 只存在于 `QtPreviewFrame`，平台无关 `PreviewFrame/State` 仍只保存标签和 ID。
+- `_DecodeTask` 禁用 QRunnable auto-delete，由 `RealMediaAdapter` 显式持有。`clear()` 只对尚未运行的任务调用 `QThreadPool.tryTake()`，成功后立即释放 adapter 引用；运行中的旧任务完成后由 generation/clip 过滤并通过 finished 清理。该方案避免 auto-delete runnable 使用 `tryTake()` 的 ABA 风险，也避免 `QThreadPool.clear()` 删除排队任务却遗留 Python 引用。
+- `close()` 先取消所有排队任务，再无限等待唯一运行任务返回，最后释放剩余引用；不以超时后继续销毁 QObject 的方式遗留 worker 或延迟公开信号。
+- adapter 转发结果前、Panel 显示前都会检查 generation 与 clip ID；content 切换更新当前请求，gap/error/outside/close 清除图像和待处理请求。
+- 只接受恰好一个物理 video stream。零视频流明确失败；多个物理 video stream 返回 `media/ambiguous_video_stream`，不得把 Project `stream_id` 当容器 index 或静默选择第一个流。Asset 可以另有音频流，但 v0.8.3 不播放音频。
+- 文件缺失、非文件、权限、格式、seek、decode、图像转换和依赖缺失均映射为明确 `PreviewErrorKind.MEDIA` code；媒体错误不修改 Project、history 或 dirty。
+- 播放复用现有精确 Timeline frame timer，每个 tick 产生新 request；这是静音参考 transport，不承诺生产性能、无缝解码或 A/V sync。
 
 ## 9. 测试与验收要求
 
@@ -489,6 +535,13 @@ Qt 参考实现公开 `ReferencePreviewPanel` 与 `FakeMediaAdapter`。Panel 只
 ### 9.2 真实媒体 fixture
 
 实现阶段应提交一个约 2 秒、低分辨率、25 fps、无音频的自生成测试视频：每帧包含明显的帧号或色块变化，附生成说明、许可/来源和 SHA-256。Project fixture 至少包含两个裁剪区间、一个 gap 和两个同时命中的 video Track。
+
+已提交：
+
+- `tests/fixtures/media/preview_25fps.mp4`：160×96、25fps CFR、50 帧、MPEG-4 Part 2、无音频，SHA-256 `b9e170ef743fbf7fd1c6ada62ba04eaf25f6e899e3a8451b2e3f0f7ee9a00ee7`。
+- `tests/fixtures/media/generate_preview_fixture.py`：通过 PyAV 自生成帧号、色块和进度条，也可生成多视频流错误 fixture；不依赖系统 `ffmpeg` 命令。
+- `tests/fixtures/media/preview_project.movix.json`：相对媒体 URI、三个裁剪 Clip、gap、相邻切点和上层 video Track 覆盖。
+- `tests/fixtures/media/README.md`：CC0-1.0 许可、重生成命令、hash 与覆盖说明。
 
 纯 Core 和大多数 Qt 自动测试使用 fake adapter，不依赖系统 codec。真实媒体测试只验证必要打开/seek/顺序，不用脆弱的逐像素完全相等作为唯一断言；若选定后端或 codec 不可用，必须明确 skip 原因，不能把 skip 当作阶段完成。
 
@@ -509,10 +562,23 @@ python examples\timeline_viewer.py tests\fixtures\media\preview_project.movix.js
 - 裁剪后的首帧对应新 `source_range.start`。
 - 多 video Track 同时命中时显示后置 Track。
 - move/trim/delete/undo/redo 后预览读取最新 Project。
+- 上层短 Clip 内缩后可恢复原边界；向外拖过素材尾时停在最后一个保守合法帧，不整次回弹。
 - 媒体文件暂时移走时显示明确错误，Timeline 仍可查看和编辑。
 - 静态文字、轨道网格和选中态不消失。
 
 offscreen Qt 测试不能替代真实窗口与真实媒体 smoke。PySide6 缺失时须在交付中报告 Qt 测试 skip，并补做真实环境验收后才能标记 v0.8 完成。
+
+2026-07-12 阶段验收结果：
+
+- 环境为 Windows、Python 3.13.12、PySide6 6.11.1、PyAV 17.1.0；媒体依赖和 Qt 均实际可用。
+- `python -m pytest tests\ui\test_qt_real_media.py tests\ui\test_qt_preview.py tests\app\test_preview_coordinator.py -q`：31 passed。
+- `python -m pytest`：282 passed，0 skip；真实媒体、Qt 与 fake adapter 测试均实际执行。
+- `git diff --check` 与 `python -m compileall -q src examples tests\fixtures\media\generate_preview_fixture.py` 通过。
+- 真实窗口使用 `python examples\timeline_viewer.py tests\fixtures\media\preview_project.movix.json` 启动；交互 smoke 验证帧 5、上层覆盖帧 35、`1.4s` 相邻切点、play/pause/seek、gap、outside、move/undo/redo、防旧图和静态网格/文字/选中态。临时移走媒体后明确显示 `media_file_missing`，Timeline 仍可编辑；控制台无 traceback，fixture 恢复后 hash 未变。
+- 提交前生命周期复核增加快速 request/clear 回归：单轮峰值 10 个任务时，clear 后只保留 1 个运行任务并在完成后回到 0；连续 5 轮不增长；close 等待运行任务并以 0 pending/0 active thread 返回。真实窗口连续 120 次 gap/content seek 后关闭，峰值 6 个任务、退出后 retained tasks 为 0，无 traceback、线程销毁警告或退出挂起。
+- 最终裁剪 smoke 发现 `Upper-track crop` 过量向外拖拽会因 `source_out_of_bounds` 整次回弹；修复保持 Core 原子校验不变，由 app 协调器保守收敛到素材尾或同轨相邻边界，并增加真实 `QGraphicsView` 的内缩、精确恢复、过量外拉和 undo 回归。
+- 2026-07-13 裁剪回归定向测试 66 passed；全量 `python -m pytest --basetemp .pytest-tmp` 为 288 passed、0 skip，PySide6、PyAV 与真实媒体测试均实际执行。
+- 准确窗口命令已启动并正常关闭，exit code 0、stdout/stderr 为空；自动化真实 `QGraphicsView` 鼠标事件通过，但按 UI 验收规则仍等待用户确认内缩、恢复和过量外拉的实际手感。
 
 ## 10. 长期契约与文档更新
 
@@ -528,7 +594,7 @@ v0.8 不修改：
 - `docs/formats/SIMPLE_PLAN_JSON_V0_1.md`：不改变 AI/Compiler 输入。
 - history 契约：预览是只读操作，不产生 HistoryEntry 或 dirty。
 
-v0.8.2 已更新本计划状态、`docs/PROJECT_CONTEXT.md` 与 `docs/DOCUMENTATION_INDEX.md`。v0.8.3 完成时还需更新可移植性策略中的能力状态。当前没有不可逆语言、媒体框架或跨进程协议决定，不创建 ADR；若后续选择长期共享的媒体库或改变模块边界，再单独判断。
+v0.8.3 已更新本计划状态、`docs/PROJECT_CONTEXT.md`、`docs/DOCUMENTATION_INDEX.md` 和可移植性策略中的能力状态。PyAV 只是可撤销的 Qt 私有 optional runtime，没有形成不可逆语言、跨进程协议或长期共享媒体边界，因此不创建 ADR；若后续选择长期共享的媒体栈或改变模块边界，再单独判断。
 
 ## 11. 关键不变量
 
@@ -576,7 +642,7 @@ v0.8.2 已更新本计划状态、`docs/PROJECT_CONTEXT.md` 与 `docs/DOCUMENTAT
 
 v0.8.1 与 v0.8.2 已按确认边界完成，当前没有遗留的 Core resolver 或 fake-preview 战略问题。Core 归属、三类结果、全部 video layers、Timeline 帧对齐、未知 frame rate 行为和 `nearest_frame` 边缘规则已有实现、契约测试与跨语言向量证据；app/Qt 边界、generation 规则和编辑后重解析已有自动测试证据，v0.8.3 已具备前置条件。
 
-媒体库、codec 和 dependency 类型仍在 v0.8.3 实施任务中基于候选调研决定；它们不是 v0.8.2 的阻塞项，也不构成现在创建 ADR 的理由。
+v0.8.3 已完成媒体库、codec、依赖类型与桌面隔离决策；v0.8 没有遗留的实现型战略问题。后续不继续扩张 Qt，也不从本阶段推导移动端或生产媒体栈选择。
 
 ## 15. v0.8 完成后的复用边界
 

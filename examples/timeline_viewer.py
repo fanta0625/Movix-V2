@@ -52,9 +52,14 @@ def parse_args() -> argparse.Namespace:
         help="Time ruler tick interval in seconds. Defaults to 1.",
     )
     parser.add_argument(
+        "--fake-media",
+        action="store_true",
+        help="Use the v0.8.2 fake media adapter instead of decoding local video.",
+    )
+    parser.add_argument(
         "--fake-error",
         action="store_true",
-        help="Return a fake media error for every content request.",
+        help="Use the fake adapter and return an error for every content request.",
     )
     return parser.parse_args()
 
@@ -90,7 +95,13 @@ def main() -> int:
         from PySide6.QtGui import QKeySequence, QShortcut
         from PySide6.QtCore import QTimer
         from PySide6.QtWidgets import QApplication, QVBoxLayout, QWidget
-        from movix.ui.qt import FakeMediaAdapter, ReferencePreviewPanel, TimelineView
+        from movix.ui.qt import (
+            FakeMediaAdapter,
+            QtPreviewFrame,
+            RealMediaAdapter,
+            ReferencePreviewPanel,
+            TimelineView,
+        )
     except ModuleNotFoundError as error:
         if error.name == "PySide6":
             print(
@@ -107,10 +118,21 @@ def main() -> int:
     layout = QVBoxLayout(window)
     layout.addWidget(preview_panel)
     layout.addWidget(view, 1)
-    fake_adapter = FakeMediaAdapter(
-        window,
-        auto_error=args.fake_error,
-    )
+    if args.fake_media or args.fake_error:
+        media_adapter = FakeMediaAdapter(
+            window,
+            auto_error=args.fake_error,
+        )
+    else:
+        project_directory = (
+            args.project_json.resolve().parent
+            if args.project_json is not None
+            else Path.cwd()
+        )
+        media_adapter = RealMediaAdapter(
+            window,
+            project_directory=project_directory,
+        )
     playback_timer = QTimer(window)
     playback_timer.setInterval(
         max(1, 1000 * timeline.edit_rate.denominator // timeline.edit_rate.numerator)
@@ -126,14 +148,19 @@ def main() -> int:
     def display_preview_state(state: PreviewState) -> None:
         preview_panel.set_preview_state(state)
         if state.status == PreviewStatus.LOADING and state.request is not None:
-            fake_adapter.request(state.request)
+            media_adapter.request(state.request)
         else:
-            fake_adapter.clear()
+            media_adapter.clear()
         if not state.is_playing:
             playback_timer.stop()
 
     def accept_fake_frame(frame: PreviewFrame) -> None:
         display_preview_state(coordinator.preview.accept_frame(frame))
+
+    def accept_real_frame(frame: QtPreviewFrame) -> None:
+        state = coordinator.preview.accept_frame(frame.to_preview_frame())
+        display_preview_state(state)
+        preview_panel.set_preview_frame(frame)
 
     def accept_fake_error(error: PreviewError) -> None:
         display_preview_state(coordinator.preview.accept_error(error))
@@ -248,8 +275,11 @@ def main() -> int:
     preview_panel.play_requested.connect(play)
     preview_panel.pause_requested.connect(pause)
     preview_panel.seek_requested.connect(seek)
-    fake_adapter.frame_ready.connect(accept_fake_frame)
-    fake_adapter.error_ready.connect(accept_fake_error)
+    if isinstance(media_adapter, RealMediaAdapter):
+        media_adapter.frame_ready.connect(accept_real_frame)
+    else:
+        media_adapter.frame_ready.connect(accept_fake_frame)
+    media_adapter.error_ready.connect(accept_fake_error)
     playback_timer.timeout.connect(advance)
     save_shortcut = QShortcut(QKeySequence.StandardKey.Save, window)
     save_shortcut.activated.connect(save_project)
@@ -265,7 +295,7 @@ def main() -> int:
 
     def shutdown_preview() -> None:
         playback_timer.stop()
-        fake_adapter.close()
+        media_adapter.close()
         coordinator.preview.close()
 
     app.aboutToQuit.connect(shutdown_preview)

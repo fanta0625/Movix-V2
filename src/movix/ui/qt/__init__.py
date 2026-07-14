@@ -5,6 +5,7 @@ try:
 
     from .fake_media import FakeMediaAdapter
     from .preview_panel import ReferencePreviewPanel
+    from .real_media import QtPreviewFrame, RealMediaAdapter, decode_preview_frame
     from .timeline_scene import TimelineScene
     from .timeline_view import TimelineView
 except ModuleNotFoundError as error:
@@ -18,6 +19,9 @@ __all__ = [
     "FakeMediaAdapter",
     "MoveClipIntent",
     "ReferencePreviewPanel",
+    "QtPreviewFrame",
+    "RealMediaAdapter",
+    "decode_preview_frame",
     "TimelineScene",
     "TrimClipEndIntent",
     "TrimClipStartIntent",

@@ -5,7 +5,7 @@
 - 状态：当前架构原则；第二阶段 mobile-first、not mobile-only 平台方向已确认。
 - 适用范围：Desktop、Mobile、未来服务端或原生 Core 实现。
 - 已确认原则：复用跨平台工程语义，不承诺直接复用当前 Python 或 Qt 代码。
-- 已确认方向：产品体验采用 mobile-first、not mobile-only；桌面参考预览完成后停止扩张 Qt 并进入 AI/concierge 首稿价值战略门，达到门槛才设计最小移动客户端；当前 Python Core 继续作为未来服务端基础。
+- 已确认方向：产品体验采用 mobile-first、not mobile-only；v0.8 桌面参考预览已完成，当前停止扩张 Qt 并进入 AI/concierge 首稿价值战略门，达到门槛才设计最小移动客户端；当前 Python Core 继续作为未来服务端基础。
 - 未作决定：移动端具体 UI 技术栈、共享原生 Core 语言、最终服务架构和媒体技术栈。
 
 本文定义 Movix v2 如何为第二阶段产品验证保留跨平台边界。它不替代 Timeline Core、Project JSON、Simple Plan JSON 或编辑历史的具体契约；平台方向虽已确认，但移动产品价值和具体技术路线尚未得到原型验证。
@@ -66,7 +66,7 @@ Core 始终是工程真相。服务端数据库、移动端界面状态、播放
 | 错误码 | `ErrorCode`、`CoreError` 的 code/path/entity/details 语义，以及 editing 的 history conflict / nothing-to-undo / nothing-to-redo | Core 错误码已公开；未来服务协议必须显式映射，调用方不能解析英文 message。editing 错误码尚未形成独立 wire contract |
 | 原子性 | 成功时 Project 与 history 完整推进一次；失败时 Project、entries、cursor、`saved_cursor` 全部不变 | 已由 Core/editing 契约测试覆盖的行为必须继续作为其他实现的验收条件 |
 | 测试向量 | 给定初始 Project、intent/计划和前置 history，固定期望 Project、错误码和 history 状态 | 当前证据主要是 Python 契约测试；在远程协议或第二种 Core 实现前，必须抽取语言无关 JSON fixtures，不能只翻译测试代码 |
-| 媒体时间映射 | Timeline 时间命中哪个 Clip、对应 asset/stream/source time、sample time、可选 source frame、空隙、边界和 conform 行为 | `source_range`、`timeline_range` 与 `nearest_frame` 基础语义已有契约；v0.8 设计已确认，平台无关解析器和跨平台向量等待实现 |
+| 媒体时间映射 | Timeline 时间命中哪个 Clip、对应 asset/stream/source time、sample time、可选 source frame、空隙、边界和 conform 行为 | v0.8 Core resolver、语言无关向量和桌面真实媒体消费验证均已完成；桌面 PyAV/QImage 不属于跨平台契约 |
 
 `pixel_x_to_time()` 只解决桌面 UI 像素到 Timeline Time 的输入换算，不是媒体时间映射契约。未来移动端触摸坐标同样应先在平台 UI 内转换为领域 Time，再提交 intent。
 
@@ -87,7 +87,7 @@ Core 始终是工程真相。服务端数据库、移动端界面状态、播放
 
 ## 6. 推荐验证顺序
 
-桌面 v0.8 参考预览完成后先进入 AI/concierge 首稿价值战略门。只有达到既定门槛，才设计“平台原生移动 UI + 服务端 Python Core”的首个移动工程原型；未达到门槛时先验证 AI 首稿，不继续扩张桌面，也不启动移动工程。该移动路线仍是达到门槛后的推荐验证顺序，因为它直接复用当前可执行契约载体；Qt UI 不迁移。
+桌面 v0.8 参考预览已经完成，当前进入 AI/concierge 首稿价值战略门。只有达到既定门槛，才设计“平台原生移动 UI + 服务端 Python Core”的首个移动工程原型；未达到门槛时先验证 AI 首稿，不继续扩张桌面，也不启动移动工程。该移动路线仍是达到门槛后的推荐验证顺序，因为它直接复用当前可执行契约载体；Qt UI 和桌面 PyAV adapter 都不迁移。
 
 这里的“平台原生移动 UI”只表示 UI 遵循目标移动平台的交互、生命周期和媒体能力，不选择 Swift/Kotlin、跨平台框架或具体架构。服务端路线也不自动授权建设多端同步、协作、长期云工程库或完整生产运维。
 
@@ -149,7 +149,7 @@ v0.8 已正式定义为：
 
 移动端不可复用：Qt 事件循环、桌面播放时钟、QGraphicsItem、解码器实例、纹理/音频输出对象和桌面缓存策略。iOS/Android 媒体管线只消费平台无关解析结果，并自行实现平台播放生命周期。
 
-具体领域 API、边界与验收计划见 `MOVIX_V2_V0_8_PLAN.md`。v0.8.1 Core 媒体时间解析契约已实施，下一步为 v0.8.2 App 协调与无媒体 Qt 预览壳。
+具体领域 API、边界与验收记录见 `MOVIX_V2_V0_8_PLAN.md`。v0.8.1 Core resolver、v0.8.2 App/fake preview 与 v0.8.3 Qt 私有 PyAV 真实媒体预览均已完成。PyAV 是可撤销的桌面 optional runtime，不是未来移动媒体技术栈决定。
 
 ## 9. 可观测触发条件
 

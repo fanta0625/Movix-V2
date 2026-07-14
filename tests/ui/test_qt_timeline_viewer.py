@@ -709,6 +709,97 @@ class QtTimelineViewerSmokeTests(TestCase):
         self.assertGreater(refreshed_item.sceneBoundingRect().width(), original_rect.width())
         view.close()
 
+    def test_upper_track_trim_can_restore_and_overdrag_clamps_to_source_end(
+        self,
+    ) -> None:
+        app = self._ensure_app()
+        self.assertIsNotNone(app)
+
+        from PySide6.QtCore import QPoint, QPointF, Qt
+        from PySide6.QtTest import QTest
+
+        from movix.app import TimelineEditCoordinator
+        from movix.core import Project
+        from movix.ui.qt import TimelineView
+
+        project = Project.load_json(
+            Path(__file__).resolve().parents[1]
+            / "fixtures"
+            / "media"
+            / "preview_project.movix.json"
+        )
+        coordinator = TimelineEditCoordinator(
+            project=project,
+            timeline_id="timeline-main",
+        )
+        edit_rate = project.get_timeline("timeline-main").edit_rate
+        view = TimelineView(coordinator.build_view_model())
+        view.resize(800, 320)
+        view.show()
+        app.processEvents()
+        scene = view.timeline_scene
+        results = []
+
+        def apply_trim_end_intent(intent: Any) -> None:
+            result = coordinator.apply_trim_end_intent(intent)
+            results.append(result)
+            view.set_view_model(result.view_model)
+            scene.select_clip(intent.clip_id)
+
+        def drag_right_handle(delta_x: int) -> None:
+            item = _clip_items_by_id(scene)["clip-overlay"]
+            rect = item.sceneBoundingRect()
+            press_pos = view.mapFromScene(
+                QPointF(rect.right() - 1, rect.center().y())
+            )
+            release_pos = QPoint(press_pos.x() + delta_x, press_pos.y())
+            QTest.mousePress(
+                view.viewport(),
+                Qt.MouseButton.LeftButton,
+                Qt.KeyboardModifier.NoModifier,
+                press_pos,
+            )
+            QTest.mouseMove(view.viewport(), release_pos)
+            QTest.mouseRelease(
+                view.viewport(),
+                Qt.MouseButton.LeftButton,
+                Qt.KeyboardModifier.NoModifier,
+                release_pos,
+            )
+            app.processEvents()
+
+        scene.trim_end_intent_created.connect(apply_trim_end_intent)
+        scene.select_clip("clip-overlay")
+        original_width = _clip_items_by_id(scene)[
+            "clip-overlay"
+        ].sceneBoundingRect().width()
+
+        drag_right_handle(-8)
+        inward_width = _clip_items_by_id(scene)[
+            "clip-overlay"
+        ].sceneBoundingRect().width()
+        drag_right_handle(8)
+        restored_width = _clip_items_by_id(scene)[
+            "clip-overlay"
+        ].sceneBoundingRect().width()
+        drag_right_handle(-8)
+        drag_right_handle(100)
+
+        clip = project.get_timeline("timeline-main").get_item("clip-overlay")
+        self.assertLess(inward_width, original_width)
+        self.assertAlmostEqual(restored_width, original_width)
+        self.assertTrue(all(result.accepted for result in results))
+        self.assertEqual(clip.source_range.end, Time.seconds(2))
+        self.assertGreater(
+            _clip_items_by_id(scene)["clip-overlay"].sceneBoundingRect().width(),
+            original_width,
+        )
+        undone = coordinator.undo()
+        self.assertTrue(undone.accepted)
+        clip = project.get_timeline("timeline-main").get_item("clip-overlay")
+        self.assertEqual(clip.timeline_range.end, Time.frames(11, edit_rate))
+        view.close()
+
     def test_selected_left_handle_can_extend_text_clip_and_emit_existing_intent(self) -> None:
         app = self._ensure_app()
         self.assertIsNotNone(app)

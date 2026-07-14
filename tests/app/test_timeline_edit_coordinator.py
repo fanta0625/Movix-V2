@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 
 from movix.app import TimelineEditCoordinator
-from movix.core import ErrorCode, Project, Time, TimeRange
+from movix.core import ErrorCode, FrameRate, Project, Time, TimeRange
 from movix.ui import (
     DeleteClipIntent,
     MoveClipIntent,
@@ -229,6 +229,160 @@ class TimelineEditCoordinatorContractTests(TestCase):
         self.assertEqual(clips_by_id["clip-video"].start, Time.zero())
         self.assertEqual(clips_by_id["clip-video"].width, Fraction(50, 1))
 
+    def test_outward_trim_end_clamps_to_known_source_duration(self) -> None:
+        project = Project.load_json(_real_preview_project_path())
+        coordinator = TimelineEditCoordinator(
+            project=project,
+            timeline_id="timeline-main",
+        )
+        edit_rate = project.get_timeline("timeline-main").edit_rate
+
+        result = coordinator.apply_trim_end_intent(
+            TrimClipEndIntent(
+                clip_id="clip-overlay",
+                new_end=Time.seconds(2),
+            )
+        )
+
+        self.assertTrue(result.accepted)
+        self.assertIsNone(result.error)
+        trimmed = project.get_timeline("timeline-main").get_item("clip-overlay")
+        self.assertEqual(trimmed.timeline_range.end, Time.frames(20, edit_rate))
+        self.assertEqual(trimmed.source_range.end, Time.seconds(2))
+
+    def test_trim_end_can_restore_inward_trim_and_overdrag_keeps_extension(self) -> None:
+        project = Project.load_json(_real_preview_project_path())
+        coordinator = TimelineEditCoordinator(
+            project=project,
+            timeline_id="timeline-main",
+        )
+        edit_rate = project.get_timeline("timeline-main").edit_rate
+
+        inward = coordinator.apply_trim_end_intent(
+            TrimClipEndIntent(
+                clip_id="clip-overlay",
+                new_end=Time.frames(11, edit_rate),
+            )
+        )
+        restored = coordinator.apply_trim_end_intent(
+            TrimClipEndIntent(
+                clip_id="clip-overlay",
+                new_end=Time.frames(13, edit_rate),
+            )
+        )
+        inward_again = coordinator.apply_trim_end_intent(
+            TrimClipEndIntent(
+                clip_id="clip-overlay",
+                new_end=Time.frames(11, edit_rate),
+            )
+        )
+        overdragged = coordinator.apply_trim_end_intent(
+            TrimClipEndIntent(
+                clip_id="clip-overlay",
+                new_end=Time.seconds(2),
+            )
+        )
+
+        self.assertTrue(inward.accepted)
+        self.assertTrue(restored.accepted)
+        self.assertTrue(inward_again.accepted)
+        self.assertTrue(overdragged.accepted)
+        clip = project.get_timeline("timeline-main").get_item("clip-overlay")
+        self.assertEqual(clip.timeline_range.end, Time.frames(20, edit_rate))
+        self.assertEqual(clip.source_range.end, Time.seconds(2))
+        undone = coordinator.undo()
+        self.assertTrue(undone.accepted)
+        clip = project.get_timeline("timeline-main").get_item("clip-overlay")
+        self.assertEqual(clip.timeline_range.end, Time.frames(11, edit_rate))
+
+    def test_outward_trim_clamps_to_adjacent_clip_without_overlap(self) -> None:
+        project = Project.load_json(_real_preview_project_path())
+        coordinator = TimelineEditCoordinator(
+            project=project,
+            timeline_id="timeline-main",
+        )
+
+        result = coordinator.apply_trim_end_intent(
+            TrimClipEndIntent(
+                clip_id="clip-base-a",
+                new_end=Time.seconds(2),
+            )
+        )
+
+        self.assertTrue(result.accepted)
+        clip = project.get_timeline("timeline-main").get_item("clip-base-a")
+        self.assertEqual(clip.timeline_range.end, Time.seconds(1))
+
+    def test_outward_trim_start_clamps_to_timeline_and_previous_clip(self) -> None:
+        project = Project.load_json(_real_preview_project_path())
+        coordinator = TimelineEditCoordinator(
+            project=project,
+            timeline_id="timeline-main",
+        )
+
+        timeline_clamped = coordinator.apply_trim_start_intent(
+            TrimClipStartIntent(
+                clip_id="clip-overlay",
+                new_start=Time.seconds(-1),
+            )
+        )
+        neighbor_clamped = coordinator.apply_trim_start_intent(
+            TrimClipStartIntent(
+                clip_id="clip-base-b",
+                new_start=Time.zero(),
+            )
+        )
+
+        self.assertTrue(timeline_clamped.accepted)
+        self.assertTrue(neighbor_clamped.accepted)
+        timeline = project.get_timeline("timeline-main")
+        self.assertEqual(
+            timeline.get_item("clip-overlay").timeline_range.start,
+            Time.zero(),
+        )
+        self.assertEqual(
+            timeline.get_item("clip-base-b").timeline_range.start,
+            Time.seconds("3/5"),
+        )
+
+    def test_clamped_trim_moves_inward_to_a_source_aligned_frame(self) -> None:
+        scenario = make_scenario(
+            source_rate=FrameRate(25, 1),
+            edit_rate=FrameRate(50, 1),
+        )
+        scenario.editor.insert_media_clip(
+            clip_id="clip-video",
+            track_id=scenario.video_track.id,
+            asset_id=scenario.asset.id,
+            stream_id="video-0",
+            at=Time.zero(),
+            source_range=TimeRange(Time.zero(), Time.seconds(1)),
+        )
+        scenario.editor.insert_media_clip(
+            clip_id="clip-blocker",
+            track_id=scenario.video_track.id,
+            asset_id=scenario.asset.id,
+            stream_id="video-0",
+            at=Time.seconds("3/2"),
+            source_range=TimeRange(Time.seconds(2), Time.seconds(1)),
+        )
+        coordinator = TimelineEditCoordinator(
+            project=scenario.project,
+            timeline_id=scenario.timeline.id,
+        )
+
+        result = coordinator.apply_trim_end_intent(
+            TrimClipEndIntent(
+                clip_id="clip-video",
+                new_end=Time.seconds(3),
+            )
+        )
+
+        self.assertTrue(result.accepted)
+        clip = scenario.project.get_timeline("timeline-1").get_item("clip-video")
+        self.assertEqual(clip.timeline_range.end, Time.frames(74, FrameRate(50, 1)))
+        self.assertEqual(clip.source_range.end, Time.frames(37, FrameRate(25, 1)))
+
     def test_rejected_trim_returns_error_and_preserves_project_and_dirty_state(self) -> None:
         scenario = _make_scenario_with_video_clip()
         coordinator = TimelineEditCoordinator(
@@ -406,3 +560,12 @@ def _make_scenario_with_video_clip():
         name="Hero shot",
     )
     return scenario
+
+
+def _real_preview_project_path() -> Path:
+    return (
+        Path(__file__).resolve().parents[1]
+        / "fixtures"
+        / "media"
+        / "preview_project.movix.json"
+    )

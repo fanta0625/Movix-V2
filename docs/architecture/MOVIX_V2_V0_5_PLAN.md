@@ -21,7 +21,7 @@ editor.trim_end(clip_id, new_end=Time(...))
 
 不新增 `extend_start()`、`extend_end()` 或 UI / app 的新 intent、协调者方法。API 表达的是修改指定边界；向内或向外由新边界相对原边界的位置决定。
 
-因此，既有 `TrimClipStartIntent`、`TrimClipEndIntent`、`TimelineEditCoordinator` 和 Scene 信号保持不变。UI 继续只提交对齐后的 Timeline 绝对时间，Core 是范围与合法性的唯一真相。
+因此，既有 `TrimClipStartIntent`、`TrimClipEndIntent`、`TimelineEditCoordinator` 和 Scene 信号保持不变。UI 继续只提交对齐后的 Timeline 绝对时间，Core 是范围与合法性的唯一真相。为避免鼠标轻微越过素材尾或相邻 Clip 后整次手势回弹，app 协调器可根据当前 Project 把向外目标保守收敛到 Timeline 0、Source 0、已知 Source duration 或同轨相邻边界；收敛后的目标仍必须交给 Core 最终验证，不改变 `TimelineEditor` 对直接非法调用的原子拒绝语义。
 
 ## 3. Core 双向裁剪语义
 
@@ -76,14 +76,14 @@ Core 必须继续完整成功或工程完全不变。向外扩展不再因方向
 ### 5.2 movix.ui.intents 与 movix.app
 
 - 不新增或修改裁剪 intent 的字段。
-- 不新增协调者方法；既有方法继续委托 Core 并在成功 / 拒绝后重建 ViewModel。
+- 不新增协调者方法；既有方法对有实际扩展空间的向外过量 intent 做保守边界收敛，随后继续委托 Core，并在成功 / 拒绝后重建 ViewModel。
 - 不引入 undo/redo、命令历史或扩展专用状态。
 
 ### 5.3 movix.ui.qt
 
 - 复用 v0.4 的左、右手柄、`pixel_x_to_time()` 与 trim intent 信号。
 - 允许手柄临时向外反馈；不得在 Qt 中预先复制 Timeline、Source、重叠或对齐校验。
-- 成功后从 Core / ViewModel 刷新；Core 拒绝后恢复原几何并沿用结构化控制台错误。
+- app 将有剩余空间的过量向外手势收敛到保守合法边界；成功后从 Core / ViewModel 刷新。没有扩展空间或 Core 最终仍拒绝时恢复原几何并沿用结构化控制台错误。
 - 普通区域拖动继续生成 `MoveClipIntent`。
 
 ## 6. 明确非目标
@@ -94,7 +94,7 @@ v0.5 不做：
 - 多选、批量裁剪、吸附、分割或播放头。
 - undo/redo、命令历史或新的协调者。
 - 新 Project JSON 字段、保存格式升级或迁移。
-- Qt / UI 自行维护 Source range 或合法性。
+- Qt Scene 自行维护 Source range、Project 副本或最终合法性。
 
 ## 7. 测试与验收
 
@@ -108,7 +108,8 @@ v0.5 不做：
 4. 未知 Media source duration 的右扩展不因未知上界被拒绝。
 5. API、intent 与协调者接口没有变化；app 不依赖 PySide6，Qt 不直接调用 Core。
 6. Qt smoke：左右手柄向内与向外均能提供临时反馈并生成原有 trim intent，普通区域仍移动。
-7. 成功 / 拒绝后 Scene 由 Core ViewModel 刷新，保存并重开 Project JSON 保持合法工程。
+7. 内缩后可恢复原边界；有实际扩展空间的过量向外手势停在素材或相邻 Clip 的保守边界，并只记录一次可撤销编辑。
+8. 成功 / 拒绝后 Scene 由 Core ViewModel 刷新，保存并重开 Project JSON 保持合法工程。
 
 完成自动测试后必须执行真实 Qt 手动 smoke：
 
@@ -119,7 +120,7 @@ python examples\timeline_viewer.py save\v0_5_smoke.json
 手动检查：
 
 - MediaClip 左、右向内和向外均在合法范围内生效。
-- Source 0、已知源结尾、Timeline 0、重叠和另一端边界等非法扩展均恢复原状且不误标 dirty。
+- 有实际扩展空间时，拖过 Source 0、已知源结尾、Timeline 0 或同轨相邻边界会停在保守合法帧；完全没有扩展空间或 Core 最终拒绝时恢复原状且不误标 dirty。
 - TextClip 双向裁剪正常，普通区域移动仍可用。
 - Ctrl+S 后重开工程，双向裁剪结果存在。
 - 网格与 `VIDEO` / `AUDIO` / `SUBTITLE` 标签稳定，控制台无 traceback。
@@ -133,3 +134,4 @@ python examples\timeline_viewer.py save\v0_5_smoke.json
 5. 已完成：增加 Qt 向外拖动的 smoke 测试，保持普通移动测试。
 6. 已完成：确认 example 的既有拒绝提示适用于范围错误，执行完整 pytest。
 7. 已完成：真实 Qt 手动 smoke 已通过，双向裁剪、普通移动、保存重开和静态网格/标签均正常。
+8. v0.8.3 最终验收补充：修复短 Clip 向外过量拖拽整次回弹；真实 `QGraphicsView` 回归覆盖内缩、恢复原边界、素材尾收敛、同轨相邻边界和 undo。

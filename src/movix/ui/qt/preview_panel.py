@@ -4,6 +4,7 @@ from fractions import Fraction
 
 try:
     from PySide6.QtCore import Qt, Signal
+    from PySide6.QtGui import QPixmap, QResizeEvent
     from PySide6.QtWidgets import (
         QHBoxLayout,
         QLabel,
@@ -22,6 +23,8 @@ except ModuleNotFoundError as error:
 from movix.core import FrameRate, Time
 from movix.ui import PreviewState, PreviewStatus
 
+from .real_media import QtPreviewFrame
+
 
 class ReferencePreviewPanel(QWidget):
     """Display platform-independent preview state and emit transport requests."""
@@ -35,6 +38,7 @@ class ReferencePreviewPanel(QWidget):
         self._edit_rate: FrameRate | None = None
         self._duration = Time.zero()
         self._state: PreviewState | None = None
+        self._qt_frame: QtPreviewFrame | None = None
 
         self._preview_label = QLabel("Preview not initialized", self)
         self._preview_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -97,6 +101,14 @@ class ReferencePreviewPanel(QWidget):
     def play_enabled(self) -> bool:
         return self._play_button.isEnabled()
 
+    @property
+    def has_preview_image(self) -> bool:
+        return self._qt_frame is not None and not self._preview_label.pixmap().isNull()
+
+    @property
+    def qt_frame(self) -> QtPreviewFrame | None:
+        return self._qt_frame
+
     def configure_timeline(self, *, edit_rate: FrameRate, duration: Time) -> None:
         if not isinstance(edit_rate, FrameRate):
             raise TypeError("edit_rate must be a FrameRate")
@@ -112,7 +124,11 @@ class ReferencePreviewPanel(QWidget):
         if not isinstance(state, PreviewState):
             raise TypeError("state must be a PreviewState")
         self._state = state
-        self._preview_label.setText(_preview_text(state))
+        if not self._qt_frame_matches_state(state):
+            self._clear_preview_image()
+            self._preview_label.setText(_preview_text(state))
+        else:
+            self._render_preview_image()
         self._diagnostics_label.setText(_diagnostics_text(state))
         self._playhead_label.setText(
             _format_transport_time(state.playhead, self._duration)
@@ -128,15 +144,83 @@ class ReferencePreviewPanel(QWidget):
         self._pause_button.setEnabled(state.is_playing and not is_closed)
         self._playhead_slider.setEnabled(not is_closed)
 
+    def set_preview_frame(self, frame: QtPreviewFrame) -> bool:
+        """Display a Qt image only when it matches the current accepted request."""
+        if not isinstance(frame, QtPreviewFrame):
+            raise TypeError("frame must be a QtPreviewFrame")
+        state = self._state
+        if state is None or state.status != PreviewStatus.FRAME:
+            return False
+        request = state.request
+        accepted_frame = state.frame
+        if (
+            request is None
+            or accepted_frame is None
+            or frame.generation != state.generation
+            or frame.generation != request.generation
+            or frame.generation != accepted_frame.generation
+            or frame.clip_id != request.clip_id
+            or frame.clip_id != accepted_frame.clip_id
+        ):
+            return False
+        self._qt_frame = frame
+        self._render_preview_image()
+        return True
+
+    def clear_preview_image(self) -> None:
+        self._clear_preview_image()
+        if self._state is not None:
+            self._preview_label.setText(_preview_text(self._state))
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        if self._qt_frame is not None:
+            self._render_preview_image()
+
     def _emit_seek(self, frame_count: int) -> None:
         if self._edit_rate is None:
             return
         self.seek_requested.emit(Time.frames(frame_count, self._edit_rate))
 
+    def _qt_frame_matches_state(self, state: PreviewState) -> bool:
+        frame = self._qt_frame
+        request = state.request
+        accepted_frame = state.frame
+        return (
+            frame is not None
+            and state.status == PreviewStatus.FRAME
+            and request is not None
+            and accepted_frame is not None
+            and frame.generation == state.generation
+            and frame.generation == request.generation
+            and frame.generation == accepted_frame.generation
+            and frame.clip_id == request.clip_id
+            and frame.clip_id == accepted_frame.clip_id
+        )
+
+    def _clear_preview_image(self) -> None:
+        self._qt_frame = None
+        self._preview_label.clear()
+
+    def _render_preview_image(self) -> None:
+        frame = self._qt_frame
+        if frame is None:
+            return
+        target_size = self._preview_label.contentsRect().size()
+        pixmap = QPixmap.fromImage(frame.image)
+        if target_size.width() > 0 and target_size.height() > 0:
+            pixmap = pixmap.scaled(
+                target_size,
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+        self._preview_label.setText("")
+        self._preview_label.setPixmap(pixmap)
+
 
 def _preview_text(state: PreviewState) -> str:
     if state.status == PreviewStatus.LOADING:
-        return "LOADING\nFake media request in flight"
+        return "LOADING\nMedia request in flight"
     if state.status == PreviewStatus.FRAME and state.frame is not None:
         return state.frame.label
     if state.status == PreviewStatus.GAP:

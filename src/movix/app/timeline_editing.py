@@ -4,7 +4,18 @@ from dataclasses import dataclass
 from os import PathLike
 from pathlib import Path
 
-from movix.core import CoreError, EntityId, Project, Time
+from movix.core import (
+    CoreError,
+    EntityId,
+    ErrorCode,
+    FrameRate,
+    MediaClip,
+    Project,
+    Time,
+    Timeline,
+    TimelineItem,
+    Track,
+)
 from movix.editing import EditSessionResult, EditingError, TimelineEditSession
 from movix.ui import (
     DeleteClipIntent,
@@ -109,12 +120,40 @@ class TimelineEditCoordinator:
     def apply_trim_start_intent(self, intent: TrimClipStartIntent) -> TimelineEditResult:
         if not isinstance(intent, TrimClipStartIntent):
             raise TypeError("intent must be a TrimClipStartIntent")
-        return self._to_result(self._session.trim_start(intent.clip_id, new_start=intent.new_start))
+        target, current_start = self._clamp_trim_start_intent(intent)
+        result = self._session.trim_start(intent.clip_id, new_start=target)
+        if (
+            not result.accepted
+            and current_start is not None
+            and target < current_start
+            and isinstance(result.error, CoreError)
+            and result.error.code == ErrorCode.FRAME_MISALIGNED
+        ):
+            result = self._retry_trim_start_toward_current(
+                intent.clip_id,
+                target=target,
+                current_start=current_start,
+            )
+        return self._to_result(result)
 
     def apply_trim_end_intent(self, intent: TrimClipEndIntent) -> TimelineEditResult:
         if not isinstance(intent, TrimClipEndIntent):
             raise TypeError("intent must be a TrimClipEndIntent")
-        return self._to_result(self._session.trim_end(intent.clip_id, new_end=intent.new_end))
+        target, current_end = self._clamp_trim_end_intent(intent)
+        result = self._session.trim_end(intent.clip_id, new_end=target)
+        if (
+            not result.accepted
+            and current_end is not None
+            and target > current_end
+            and isinstance(result.error, CoreError)
+            and result.error.code == ErrorCode.FRAME_MISALIGNED
+        ):
+            result = self._retry_trim_end_toward_current(
+                intent.clip_id,
+                target=target,
+                current_end=current_end,
+            )
+        return self._to_result(result)
 
     def apply_delete_intent(self, intent: DeleteClipIntent) -> TimelineEditResult:
         if not isinstance(intent, DeleteClipIntent):
@@ -140,6 +179,123 @@ class TimelineEditCoordinator:
     def redo(self) -> TimelineEditResult:
         return self._to_result(self._session.redo())
 
+    def _clamp_trim_start_intent(
+        self,
+        intent: TrimClipStartIntent,
+    ) -> tuple[Time, Time | None]:
+        if not isinstance(intent.new_start, Time):
+            return intent.new_start, None
+        located = self._locate_clip_for_trim(intent.clip_id)
+        if located is None:
+            return intent.new_start, None
+        timeline, track, item, item_index = located
+        current_start = item.timeline_range.start
+        if intent.new_start >= current_start:
+            return intent.new_start, current_start
+
+        lower_bound = Time.zero()
+        if item_index > 0:
+            lower_bound = max(lower_bound, track.items[item_index - 1].timeline_range.end)
+        if isinstance(item, MediaClip):
+            lower_bound = max(
+                lower_bound,
+                current_start - item.source_range.start,
+            )
+        target = max(intent.new_start, lower_bound)
+        target = _ceil_to_frame(target, timeline.edit_rate)
+        if target >= current_start:
+            return intent.new_start, current_start
+        return target, current_start
+
+    def _clamp_trim_end_intent(
+        self,
+        intent: TrimClipEndIntent,
+    ) -> tuple[Time, Time | None]:
+        if not isinstance(intent.new_end, Time):
+            return intent.new_end, None
+        located = self._locate_clip_for_trim(intent.clip_id)
+        if located is None:
+            return intent.new_end, None
+        timeline, track, item, item_index = located
+        current_end = item.timeline_range.end
+        if intent.new_end <= current_end:
+            return intent.new_end, current_end
+
+        upper_bound = intent.new_end
+        if item_index + 1 < len(track.items):
+            upper_bound = min(
+                upper_bound,
+                track.items[item_index + 1].timeline_range.start,
+            )
+        if isinstance(item, MediaClip):
+            stream = self._project.get_asset(item.asset_id).get_stream(item.stream_id)
+            if stream.duration is not None:
+                upper_bound = min(
+                    upper_bound,
+                    current_end + (stream.duration - item.source_range.end),
+                )
+        target = _floor_to_frame(upper_bound, timeline.edit_rate)
+        if target <= current_end:
+            return intent.new_end, current_end
+        return target, current_end
+
+    def _locate_clip_for_trim(
+        self,
+        clip_id: EntityId,
+    ) -> tuple[Timeline, Track, TimelineItem, int] | None:
+        try:
+            timeline = self._project.get_timeline(self._timeline_id)
+            for track in timeline.tracks:
+                for item_index, item in enumerate(track.items):
+                    if item.id == clip_id:
+                        return timeline, track, item, item_index
+            timeline.get_item(clip_id)
+        except CoreError:
+            return None
+        raise AssertionError("Timeline.get_item must reject a Clip absent from all tracks")
+
+    def _retry_trim_start_toward_current(
+        self,
+        clip_id: EntityId,
+        *,
+        target: Time,
+        current_start: Time,
+    ) -> EditSessionResult:
+        frame_duration = self._project.get_timeline(
+            self._timeline_id
+        ).edit_rate.frame_duration
+        candidate = target + frame_duration
+        while candidate < current_start:
+            result = self._session.trim_start(clip_id, new_start=candidate)
+            if result.accepted or not (
+                isinstance(result.error, CoreError)
+                and result.error.code == ErrorCode.FRAME_MISALIGNED
+            ):
+                return result
+            candidate = candidate + frame_duration
+        return self._session.trim_start(clip_id, new_start=current_start)
+
+    def _retry_trim_end_toward_current(
+        self,
+        clip_id: EntityId,
+        *,
+        target: Time,
+        current_end: Time,
+    ) -> EditSessionResult:
+        frame_duration = self._project.get_timeline(
+            self._timeline_id
+        ).edit_rate.frame_duration
+        candidate = target - frame_duration
+        while candidate > current_end:
+            result = self._session.trim_end(clip_id, new_end=candidate)
+            if result.accepted or not (
+                isinstance(result.error, CoreError)
+                and result.error.code == ErrorCode.FRAME_MISALIGNED
+            ):
+                return result
+            candidate = candidate - frame_duration
+        return self._session.trim_end(clip_id, new_end=current_end)
+
     def _to_result(self, result: EditSessionResult) -> TimelineEditResult:
         return TimelineEditResult(
             accepted=result.accepted,
@@ -154,6 +310,18 @@ class TimelineEditCoordinator:
         self._project.save_json(self._project_json_path)
         self._session.mark_saved()
         return self._project_json_path
+
+
+def _floor_to_frame(value: Time, rate: FrameRate) -> Time:
+    frame_position = value.to_fraction() * rate.numerator / rate.denominator
+    frame_count = frame_position.numerator // frame_position.denominator
+    return Time.frames(frame_count, rate)
+
+
+def _ceil_to_frame(value: Time, rate: FrameRate) -> Time:
+    frame_position = value.to_fraction() * rate.numerator / rate.denominator
+    frame_count = -(-frame_position.numerator // frame_position.denominator)
+    return Time.frames(frame_count, rate)
 
 
 __all__ = [
