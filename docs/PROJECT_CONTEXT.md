@@ -6,7 +6,7 @@
 
 Movix v2 第一阶段已建立 AI 可编程的视频编辑引擎与可视化时间轴编辑器基础。已确认的长期原则是：让 AI 根据素材和用户意图生成可继续编辑的 Timeline 工程，而不是只生成不可审计的最终视频。
 
-第二阶段战略方向已确认：Movix 是 mobile-first、not mobile-only，普通手机创作者是唯一首要用户；AI 完成主要剪辑，用户通过手机预览、确认和少量修正。当前 Python Core 继续承担领域实现和未来服务端基础；Qt 只用于契约验证、诊断、真实媒体预览和 AI 首稿验证，不发展成完整桌面 NLE。v0.8 桌面验证完成后停止扩张 Qt，并进入 AI/concierge 首稿价值战略门；达到既定门槛才设计最小移动客户端，未达到则先验证首稿价值。具体指标和在线约束见 `docs/product/MOVIX_V2_PRODUCT.md` 与 `docs/architecture/MOVIX_V2_PORTABILITY_STRATEGY.md`。
+第二阶段战略方向已确认：Movix 是 mobile-first、not mobile-only，普通手机创作者是唯一首要用户；AI 完成主要剪辑，用户通过手机预览、确认和少量修正。当前继续建设平台无关的 Timeline Core、真实媒体接入、音视频剪辑和后续输出能力；Python Core 继续承担领域实现和未来服务端基础，Qt 只用于契约验证、诊断和参考预览，不发展成完整桌面 NLE。未来移动产品投入仍需单独的价值与技术门槛，但不再作为继续建设视频编辑引擎的前置条件。具体边界见 `docs/product/MOVIX_V2_PRODUCT.md` 与 `docs/architecture/MOVIX_V2_PORTABILITY_STRATEGY.md`。
 
 当前主链路：
 
@@ -26,7 +26,7 @@ Qt Timeline 编辑
 
 ## 2. 当前状态
 
-v0.1 至 v0.7 已完成；v0.8.1 至 v0.8.3 已实施。v0.8.3 最终裁剪回归已通过自动测试和真实窗口启动/退出 smoke，等待用户复测真实鼠标手势后关闭 v0.8 最终验收。
+v0.1 至 v0.8 已完成。此前未提交的 v0.9 AI/concierge 研究提案已撤回，不属于当前开发主线；下一顶级技术阶段尚待设计确认。
 
 当前已具备：
 
@@ -81,13 +81,9 @@ movix.app       可以依赖 core、editing、ui.viewmodel 和纯 Python ui inte
 
 v0.7 结构性编辑可撤销闭环已完成，并通过自动测试和真实 Qt smoke，见 `docs/architecture/MOVIX_V2_V0_7_PLAN.md`。Core 的确定性 `split(..., right_clip_id=...)`、严格原子 `merge_split()`、editing/app 的 delete/split 可撤销历史，以及 Qt 的选中 Clip Delete intent 闭环均已验收。split 暂不接入 Qt，等待播放头或时间选择领域模型。
 
-v0.8 已正式定义为“平台无关的媒体时间解析与桌面参考预览”，见 `docs/architecture/MOVIX_V2_V0_8_PLAN.md`。v0.8.1 已完成：`movix.core` 的纯只读 video time resolver 显式返回 content、gap 或 outside Timeline；content 返回 bottom -> top 的全部 video layers，并固定 Timeline 到 source/sample time、可选 source frame、nearest-frame 边缘、结构化错误和 Project 只读性。
+v0.8 已完成“平台无关的媒体时间解析与桌面参考预览”，见 `docs/architecture/MOVIX_V2_V0_8_PLAN.md`。Core resolver、语言无关媒体时间向量、app/fake preview、Qt 私有 PyAV 真实媒体参考预览和最终裁剪回归均已有实现与验收记录；v0.8 的完成不代表移动体验、AI 首稿价值或生产媒体能力已经成立。
 
-语言无关契约向量位于 `tests/vectors/media_time/v0_1`，Python 参考适配器与 Core 单元测试共同覆盖有效范围帧对齐、半开 Clip 边界、编辑后映射、已知/未知 frame rate、nearest-frame、多 Track、非法引用、Project JSON 往返和 resolver 只读性。
-
-v0.8.3 已实施：PyAV 被选为 `desktop-preview` optional runtime，并严格隔离在 Qt 私有边界；真实 CFR fixture、相对 URI、单视频流限制、精确 PTS seek、QImage 显示、异步 generation/clip 防陈旧、显式非 auto-delete runnable 所有权、排队任务取消与安全关闭、gap/outside 清理、媒体错误以及编辑/undo/redo 后刷新已有自动与真实窗口证据。最终手动验收发现并修复了短 Clip 向外过量裁剪整次回弹：协调器将目标收敛到素材或同轨相邻边界，真实 Qt 自动回归覆盖内缩后恢复、过量外拉和 undo；准确窗口命令已以 exit 0、无 stderr 启动并关闭，尚待用户复测真实鼠标手势后标记 v0.8 最终完成。
-
-当前下一步是完成上述真实鼠标裁剪复测；通过后进入 AI/concierge 首稿价值战略门，按产品与可移植性文档中的访谈、golden workflow、上传接受度和成功门槛验证首稿价值。不继续扩张桌面 NLE，也不因 v0.8 技术完成自动启动移动端、Rust、跨平台 UI 或最终服务架构。
+当前下一步是设计新的工程阶段，继续补齐真实视频编辑能力。按现有实现缺口，优先评估真实素材导入与物理流绑定、同一素材的视频/原声音频关联，以及 move/trim/split/delete 的同步原子编辑和 undo/redo；音频预览、A/V sync 与最小硬切输出应在这些领域契约稳定后继续推进。该路线继续保持 Core 为工程真相，不把 PyAV、Qt 或平台播放器对象引入 Core。
 
 ## 5. 按任务阅读文档
 

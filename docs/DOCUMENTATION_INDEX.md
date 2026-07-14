@@ -44,7 +44,7 @@ TimelineViewModel
 Qt Scene
 ```
 
-当前最小编辑能力包括移动、双向裁剪、delete、split、显式保存、undo/redo 与保存基线；Qt 的 delete 入口和 v0.7 真实 smoke 已完成。v0.8.1 Core resolver、v0.8.2 app/fake preview 与 v0.8.3 PyAV 真实媒体桌面参考预览均已完成；下一步进入 AI/concierge 首稿价值战略门，不继续扩张 Qt。
+当前最小编辑能力包括移动、双向裁剪、delete、split、显式保存、undo/redo 与保存基线；Qt 的 delete 入口和 v0.7 真实 smoke 已完成。v0.8.1 Core resolver、v0.8.2 app/fake preview 与 v0.8.3 PyAV 真实媒体桌面参考预览均已完成。下一步继续补齐平台无关的真实素材、音视频关联编辑和输出基础，不把用户研究作为继续建设引擎的前置条件。
 
 ## 3. 文档列表
 
