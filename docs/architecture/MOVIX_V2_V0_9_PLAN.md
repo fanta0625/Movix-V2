@@ -2,14 +2,14 @@
 
 ## 文档状态
 
-- 状态：设计已由战略总对话确认；v0.9.1、v0.9.2、v0.9.3 已完成；v0.9.4 实现与自动验收已完成，真实窗口人工 smoke 待用户确认。确认前不进入 v0.10，也不把 v0.9 标记为最终验收完成。
+- 状态：设计已由战略总对话确认；v0.9.1、v0.9.2、v0.9.3、v0.9.4 均已完成，v0.9 已最终验收完成。全量自动测试基线为 486 passed、0 skipped，PySide6/PyAV 均实际执行；用户已确认第 14.3 节 bound/unbound 真实 Qt 窗口人工 smoke 全部通过。当前下一步是进入 v0.10“带声音 A/V 同步预览”的独立设计，尚未授权实现。
 - 前置成果：v0.1 至 v0.8 和 v0.9.1 已完成；Core v0.2 已有 Stream binding/presentation offset、显式视频帧率模式/显示变换、连续音频逻辑时间、与 binding 解耦的 `AVClipLink` 及查询/创建 API；Project JSON writer 已提升为 v0.2 并支持 v0.1 单向迁移。editing 已有单 Clip 操作的会话内 undo/redo、redo 分支和保存基线；Qt 已有私有 PyAV 静音参考预览。
 - 本阶段定位：为第一代 Qt 桌面产品建立真实本地媒体导入基础，把物理流确定性转换为带绑定的 Core Asset/AssetStream，并建立与 binding 解耦的同源视频/原声音频领域关系、跨 Track 原子编辑、可撤销历史和最小桌面产品接入。
 - 真实来源：本文固定 v0.9 的设计与实施顺序。v0.9.1 当前公开行为以 `TIMELINE_CORE_V0_2.md`、`TIMELINE_CORE_PYTHON_API_V0_2.md`、`PROJECT_JSON_V0_2.md` 和契约测试为准；v0.9.2 媒体公开行为以 `MEDIA_PROBE_IMPORT_V0_1.md`、normalized-probe 向量、真实 fixtures 和 `tests/media` 契约测试为准；后续子阶段在完成前仍以已实现契约为边界，不能只依赖本文草案。
 - 当前文档冲突处理：`docs/PROJECT_CONTEXT.md`、`docs/DOCUMENTATION_INDEX.md` 与本任务输入均把 v0.8 视为已完成；`MOVIX_V2_V0_8_PLAN.md` 开头仍有一处“最终鼠标复测等待中”的旧状态文字。按仓库真实来源层级，以当前 Context 和本任务明确意图为准，本阶段不追改已完成的 v0.8 历史计划。
 - 与 v0.8 历史行为的演进：v0.8 在 Project 尚无 binding 时允许“容器内恰好一条视频流”的参考预览；v0.9 的 binding-aware 物理消费者不再把唯一流当作稳定绑定。v0.9 实施后，任何 unbound Stream 的真实媒体请求都明确返回 `media_binding_missing`，但该 Stream 及其 `AVClipLink` 在 Core 领域中仍可合法存在。此变化只写入新契约，不追改 v0.8 历史计划。
 - 与产品路线的演进：v0.8 的 Qt reference-only、“完成后停止扩张 Qt”和 mobile-first 结论是历史阶段边界，已由当前 **desktop-first、not desktop-only** 路线替代。Qt 从 v0.9 起是第一代正式产品 UI，但领域真相、媒体时间、A/V link、编辑原子性和物理媒体后端仍不得进入 Qt Scene/ViewModel 私有状态。v0.8 历史计划保持原样。
-- 实施进度：v0.9.1 已完成 Core/Project JSON；v0.9.2 已完成 `movix.media`、optional PyAV、真实 probe/import、严格 binding 与可再生 fixtures；v0.9.3 已完成 linked A/V Core 原子编辑、显式三 ID 与 strict merge；v0.9.4 已完成多成员 editing history、app 关联 intent/双侧 clamp、安全 bootstrap、link ViewModel/Qt intent、binding-aware `RealMediaAdapter`、display transform 和 bound/unbound desktop samples。自动测试与正式 Qt 路径启动证据完成后，仍须按 14.3 节做真实窗口人工交互确认；Simple Plan v0.1、v0.8 历史计划和 Core runtime dependency 均未改变。
+- 实施进度：v0.9.1 已完成 Core/Project JSON；v0.9.2 已完成 `movix.media`、optional PyAV、真实 probe/import、严格 binding 与可再生 fixtures；v0.9.3 已完成 linked A/V Core 原子编辑、显式三 ID 与 strict merge；v0.9.4 已完成多成员 editing history、app 关联 intent/双侧 clamp、安全 bootstrap、link ViewModel/Qt intent、binding-aware `RealMediaAdapter`、display transform 和 bound/unbound desktop samples。自动验收、正式 Qt 路径启动和第 14.3 节真实窗口人工交互均已通过，v0.9 最终验收完成；Simple Plan v0.1、v0.8 历史计划和 Core runtime dependency 均未改变。
 
 ## 1. 目标、非目标与阶段闭环
 
@@ -1097,6 +1097,8 @@ python examples\timeline_viewer.py tests\fixtures\media\linked_av_project.movix.
 
 offscreen 测试仍不能代替正式桌面 UI 的真实窗口 smoke。实施交付必须报告 PySide6/PyAV 是否可用、Qt/媒体测试是否 skip，并逐项提醒用户手动检查。该 smoke 只验收 v0.9 产品增量，不把无音频或无导出误报为完整桌面产品完成。
 
+最终验收结果：全量自动测试基线为 486 passed、0 skipped，PySide6/PyAV 均实际执行；用户已按本节清单确认 bound/unbound 真实 Qt 窗口人工 smoke 全部通过。v0.9.4 与 v0.9 据此最终验收完成。
+
 ## 15. v0.9.x 实施拆分
 
 ### v0.9.1 领域契约、物理流绑定与 Project JSON 演进（已完成）
@@ -1155,7 +1157,7 @@ docs/DOCUMENTATION_INDEX.md
 
 完成结果：`TimelineEditor` 已公开 linked move、双向 trim、split、strict merge 和 delete；`LinkedAVSplitIds` 固定右侧 video/audio/link 三 ID，`LinkedAVSplitResult` 返回左右完整 pair。每个成功操作构造完整候选 Track/link/Timeline 后只调用一次 replacement，所有失败保持规范 Project JSON 不变；single-Clip API 继续返回 `linked_edit_required`。Core/unit 与 `movix.linked_av_editing.vector.v0.1` 向量已覆盖 bound/unbound/mixed、跨 Track overlap、source bounds、presentation offset、VFR、严格 merge、显式/自动 ID 和 `30000/1001 + 48 kHz` 精确逻辑 Time；未引入物理 sample 量化或媒体依赖。
 
-### v0.9.4 editing/app undo/redo 与最小桌面产品接入验收（实现与自动验收已完成；人工 smoke 待确认）
+### v0.9.4 editing/app undo/redo 与最小桌面产品接入验收（已完成并最终验收）
 
 目标：
 
@@ -1168,7 +1170,7 @@ docs/DOCUMENTATION_INDEX.md
 
 验收门：Core/editing/app/Qt/真实媒体全量自动测试通过；最小本地 bootstrap 能原子导入测试素材、建立 pair、成功保存后才创建 clean Session，任一步失败/取消都不创建活动 Session；bound/unbound history 语义一致，unbound 真实预览明确返回 `media_binding_missing`；报告 PySide6/PyAV skip；真实窗口逐项 smoke 通过后才把 v0.9 标记完成。v0.9 完成只代表桌面产品的导入/关联编辑基础完成，不代表 A/V 预览、MP4 导出或第一代产品闭环完成。
 
-完成结果：`movix.editing` 已公开 `LinkedAVSnapshot`/placed/link snapshots 与五类 linked command；任一成员的 move/双向 trim/delete/split 只记录一个 entry，局部冲突、保存基线、无关变化和固定 split 三 ID 均有契约测试。`movix.app.bootstrap` 在 Session 前以默认 `CadenceProbeMode.NONE` 完成 probe/import/显式流选择/pair 构建，并用目标目录临时文件加原子 replace 首次保存；取消、写入失败、replace 失败和选择失败不暴露 Session、不覆盖旧工程。PreviewRequest 已携带 binding/transform，Qt adapter 严格选择全局物理流并应用显示变换；Scene 只消费 ViewModel link 投影并发送纯 intent。bound/unbound v0.2 sample Projects 已提交。全量自动测试为 486 passed、0 skip，PySide6/PyAV 均实际执行；正式 Qt 入口已成功完成真实 bootstrap 并启动两个 sample。当前仅剩真实窗口人工 smoke 的逐项确认，因此阶段状态仍停留在 v0.9.4，不进入 v0.10。
+完成结果：`movix.editing` 已公开 `LinkedAVSnapshot`/placed/link snapshots 与五类 linked command；任一成员的 move/双向 trim/delete/split 只记录一个 entry，局部冲突、保存基线、无关变化和固定 split 三 ID 均有契约测试。`movix.app.bootstrap` 在 Session 前以默认 `CadenceProbeMode.NONE` 完成 probe/import/显式流选择/pair 构建，并用目标目录临时文件加原子 replace 首次保存；取消、写入失败、replace 失败和选择失败不暴露 Session、不覆盖旧工程。PreviewRequest 已携带 binding/transform，Qt adapter 严格选择全局物理流并应用显示变换；Scene 只消费 ViewModel link 投影并发送纯 intent。bound/unbound v0.2 sample Projects 已提交。全量自动测试基线为 486 passed、0 skipped，PySide6/PyAV 均实际执行；正式 Qt 入口已成功完成真实 bootstrap 并启动两个 sample，用户已确认 bound/unbound 真实 Qt 窗口人工 smoke 全部通过。v0.9.4 与 v0.9 最终验收完成；当前下一步是进入 v0.10 带声音 A/V 同步预览的独立设计，尚未授权实现。
 
 ## 16. 每个子任务可复制提示词
 
@@ -1307,4 +1309,4 @@ v0.9 只有同时满足以下条件才可标记完成：
 13. 文档和产品状态明确 v0.10 才做带声音 A/V 同步预览、v0.11 才做最小 MP4 导出、v0.12 才做完整主路径 UX/错误恢复/发布打包；v0.9 完成不冒充第一代产品闭环完成。
 14. 全量自动测试通过，关键媒体/Qt 测试没有被全部 skip；真实 Qt 桌面产品阶段 smoke 按第 14.3 节通过。
 
-当前实现已覆盖表中 1–13 的自动化与契约部分；第 14 项必须以全量测试、正式 Qt 路径启动和真实窗口人工交互共同验收。自动/offscreen 测试不能替代人工窗口检查；在用户确认第 14.3 节清单前，本文保持“v0.9.4 人工 smoke 待确认”，不标记 v0.9 完成。
+阶段验收表中 1–14 项均已满足：全量自动测试基线为 486 passed、0 skipped，PySide6/PyAV 均实际执行；正式 Qt 路径启动通过，用户已确认第 14.3 节 bound/unbound 真实窗口人工交互全部通过。v0.9.4 与 v0.9 最终验收完成。该结论只代表真实素材导入与关联 A/V 编辑基础完成，不代表带声音预览、MP4 导出或第一代桌面产品闭环完成。

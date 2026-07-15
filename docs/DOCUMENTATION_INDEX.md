@@ -16,7 +16,7 @@ docs/PROJECT_CONTEXT.md
 
 ## 2. 当前核心链路
 
-Movix v2 已完成从 v0.1 到 v0.8 的工程、编辑与参考预览基础，以及 v0.9.1 Core/Project JSON v0.2、v0.9.2 媒体探测/真实 Asset 导入、v0.9.3 Core 关联 A/V 原子编辑。v0.9.4 的多成员 history、app/bootstrap、binding-aware Qt 接入和自动验收已完成，当前只等待真实窗口人工 smoke 确认：
+Movix v2 已完成从 v0.1 到 v0.8 的工程、编辑与参考预览基础，以及 v0.9.1 Core/Project JSON v0.2、v0.9.2 媒体探测/真实 Asset 导入、v0.9.3 Core 关联 A/V 原子编辑和 v0.9.4 多成员 history/app/bootstrap/binding-aware Qt 接入。全量自动测试基线为 486 passed、0 skipped，PySide6/PyAV 均实际执行；用户已确认 bound/unbound 真实 Qt 窗口人工 smoke 全部通过，v0.9 已最终验收完成：
 
 ```text
 Simple Plan JSON
@@ -46,7 +46,7 @@ TimelineViewModel
 Qt Scene
 ```
 
-当前最小编辑能力包括单 Clip 与 linked A/V move、双向 trim、delete、split、显式保存、undo/redo 与保存基线。Qt 是第一代正式产品 UI；v0.9.4 已接入安全本地 bootstrap、link 投影/纯 intent、严格物理 binding 选择、display transform 和 unbound 明确错误。当前不得进入 v0.10，直到 bound/unbound 真实窗口 smoke 由用户确认；v0.9 仍只代表导入/关联编辑基础，不是完整桌面产品闭环。
+当前最小编辑能力包括单 Clip 与 linked A/V move、双向 trim、delete、split、显式保存、undo/redo 与保存基线。Qt 是第一代正式产品 UI；v0.9.4 已接入安全本地 bootstrap、link 投影/纯 intent、严格物理 binding 选择、display transform 和 unbound 明确错误。当前下一步是进入 v0.10 带声音 A/V 同步预览的独立设计，尚未授权实现。v0.9 只完成真实素材导入与关联 A/V 编辑基础，不代表带声音预览、MP4 导出或第一代桌面产品闭环完成。
 
 ## 3. 文档列表
 
@@ -69,7 +69,7 @@ Qt Scene
 | `architecture/MOVIX_V2_V0_6_PLAN.md` | v0.6 可撤销编辑基础设施已完成并验收 | 设计 editing 模块、命令历史、undo/redo、redo 分支和保存基线时读 |
 | `architecture/MOVIX_V2_V0_7_PLAN.md` | v0.7 结构性编辑可撤销闭环已完成并验收 | 回顾 delete / split undo/redo、多实体原子性和平台无关历史时读 |
 | `architecture/MOVIX_V2_V0_8_PLAN.md` | v0.8 全阶段已完成 | 回顾 media time resolver/语言无关向量、playhead/app、PyAV Qt 私有真实媒体预览、fixture 与阶段验收时读 |
-| `architecture/MOVIX_V2_V0_9_PLAN.md` | v0.9.4 实现与自动验收完成；真实窗口人工 smoke 待确认 | 设计或实施真实素材探测/导入、最小 Qt 产品接入、显式 cadence scan、物理容器流绑定、与 binding 解耦的 A/V Clip 关系、连续音频逻辑时间、Project JSON v0.2、跨 Track 原子编辑和多成员 history 时读 |
+| `architecture/MOVIX_V2_V0_9_PLAN.md` | v0.9 全阶段已完成并最终验收 | 回顾真实素材探测/导入、最小 Qt 产品接入、显式 cadence scan、物理容器流绑定、与 binding 解耦的 A/V Clip 关系、连续音频逻辑时间、Project JSON v0.2、跨 Track 原子编辑和多成员 history 时读 |
 | `architecture/MOVIX_V2_PORTABILITY_STRATEGY.md` | desktop-first 下的可移植性与 Qt 正式产品边界 | 讨论桌面/未来移动顺序、Qt 产品职责、Core 可移植性、媒体/导出平台边界或未来原生 Core 时读 |
 
 ## 4. 文档分层

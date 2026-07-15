@@ -42,7 +42,7 @@ Qt Timeline 编辑
 
 ## 2. 当前状态
 
-v0.1 至 v0.8、v0.9.1“领域契约、物理流绑定与 Project JSON 演进”、v0.9.2“媒体探测与真实 Asset 导入”和 v0.9.3“Core 关联 A/V 原子编辑”均已完成。v0.9.4“editing/app undo/redo 与最小桌面产品接入”的实现和自动验收已完成，当前停在真实窗口人工 smoke 确认；确认前不进入 v0.10，也不把 v0.9 标记为最终验收完成。此前未提交的 v0.9 AI/concierge 研究提案已撤回，不属于当前开发主线。
+v0.1 至 v0.8，以及 v0.9.1“领域契约、物理流绑定与 Project JSON 演进”、v0.9.2“媒体探测与真实 Asset 导入”、v0.9.3“Core 关联 A/V 原子编辑”和 v0.9.4“editing/app undo/redo 与最小桌面产品接入”均已完成。用户已确认 v0.9 计划第 14.3 节 bound/unbound 真实 Qt 窗口人工 smoke 全部通过，v0.9 已最终验收完成。此前未提交的 v0.9 AI/concierge 研究提案已撤回，不属于当前开发主线。
 
 当前已具备：
 
@@ -59,7 +59,7 @@ v0.1 至 v0.8、v0.9.1“领域契约、物理流绑定与 Project JSON 演进�
 - `movix.ui.qt`：真实 adapter 在完整 container stream table 中严格按 binding 全局 index/kind/format ID 选择视频流，unbound 返回 `media_binding_missing`，并在 QImage 边界应用 display transform；不回退唯一流。
 - `examples/timeline_viewer.py`：支持打开工程，或通过 `--bootstrap-media` + 显式 video/audio stream index 创建/import/link/首次保存后进入正式 Qt 路径；编辑入口包括 move、双向 trim、Delete、Ctrl+B split、Ctrl+S、undo/redo 和静音真实预览。
 
-当前自动测试基线：486 tests passed；PySide6、PyAV、真实 probe/import、Qt Scene 和 Qt real-media 测试均实际执行，0 skip。正式 Qt 入口已实际完成一次真实 create/import/link/安全首次保存，并分别启动 bound/unbound sample，无 traceback；仍需用户完成真实窗口人工交互清单。
+当前自动测试基线：486 passed、0 skipped；PySide6、PyAV、真实 probe/import、Qt Scene 和 Qt real-media 测试均实际执行。正式 Qt 入口已实际完成一次真实 create/import/link/安全首次保存，并分别启动 bound/unbound sample，无 traceback；用户已确认 bound/unbound 真实窗口人工交互全部通过。
 
 ## 3. 当前架构与不变量
 
@@ -108,7 +108,7 @@ v0.7 结构性编辑可撤销闭环已完成，并通过自动测试和真实 Qt
 
 v0.8 已完成“平台无关的媒体时间解析与桌面参考预览”，见 `docs/architecture/MOVIX_V2_V0_8_PLAN.md`。Core resolver、语言无关媒体时间向量、app/fake preview、Qt 私有 PyAV 真实媒体参考预览和最终裁剪回归均已有实现与验收记录。v0.8 的 reference-only、mobile-first 和“完成后停止扩张 Qt”属于历史阶段结论，已被当前 desktop-first 正式产品路线替代；不追改 v0.8 历史计划。
 
-v0.9 已形成并确认“真实素材导入与关联 A/V 编辑基础”阶段计划，并同步 desktop-first Qt 边界与三项战略契约修订。v0.9.1 已实现：
+v0.9“真实素材导入与关联 A/V 编辑基础”已最终验收完成，并同步 desktop-first Qt 边界与三项战略契约修订。v0.9.1 已实现：
 
 - `ContainerStreamBinding` 明确分离 Core Stream ID 与物理 container stream index；binding 可为空，非空时须自身合法并与 Stream kind 一致。
 - VideoStream/AudioStream 保存可独立存在于 unbound Stream 的 `presentation_offset`；VideoStream 还保存显式 `VideoFrameRateMode` 和正交 `VideoDisplayTransform`，Core 不执行 cadence scan。
@@ -133,13 +133,15 @@ v0.9.3 已实现：
 - 所有关联编辑失败保持规范 Project JSON 完全不变；single-Clip API 继续返回 `linked_edit_required`，unlinked 行为不变。
 - `movix.linked_av_editing.vector.v0.1` 固定 bound/unbound/mixed、offset、跨 Track、精确 `30000/1001 + 48 kHz` 逻辑 Time、严格 merge 与错误原子性；不计算或保存物理 sample index。
 
-v0.9.4 实现与自动契约已完成：
+v0.9.4 已完成并最终验收：
 
 - `LinkedAVSnapshot`、五类 linked command、局部冲突、cursor/redo/saved baseline 与精确音频逻辑 Time 已落地；binding 缺失不是 history conflict。
 - app 任一成员 intent、双 Track/双 Stream clamp、安全 bootstrap 与 create/open 分支已落地；Asset import 不进入活跃 Timeline history。
 - Qt link feedback、Ctrl+B split、严格 binding 多流选择、unbound 错误和 display transform 已落地；bound/unbound sample Projects 位于 `tests/fixtures/media/`。
 
-当前下一步仅为按 v0.9 计划 14.3 节完成真实窗口人工 smoke：bound 工程检查绑定流、显示方向、linked move/trim/delete/split、undo/redo、保存重开、离线错误与无 traceback；unbound 工程检查领域编辑/history 正常且预览明确显示 `media_binding_missing`。确认后才能标记 v0.9 完成并进入 v0.10 设计。
+当前下一步是进入 v0.10“带声音 A/V 同步预览”的独立设计，尚未授权实现。v0.10 必须另行明确音频 sample mapping、A/V clock、seek/buffer、设备与错误边界，不能把 v0.9 的连续逻辑时间直接等同于物理音频播放结果。
+
+v0.9 的完成范围仅为真实素材导入与关联 A/V 编辑基础；不代表带声音预览完成，不代表 MP4 导出完成，也不代表第一代桌面产品闭环完成。
 
 当前产品路线固定为：v0.9 真实素材导入与关联 A/V 编辑；v0.10 桌面带声音 A/V 同步预览；v0.11 最小硬切 MP4 导出与首个端到端闭环；v0.12 桌面产品 UX、错误恢复和发布打包。v0.9 详细目标、API/JSON 草案、测试向量、实施拆分和子任务提示词见阶段计划。
 
