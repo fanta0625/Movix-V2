@@ -8,22 +8,35 @@ from pathlib import Path
 from typing import Any
 
 from ._types import JSONValue, Metadata
-from .enums import ConformPolicy, StreamKind, TrackKind
+from .enums import (
+    ConformPolicy,
+    StreamKind,
+    TrackKind,
+    VideoFrameRateMode,
+)
 from .errors import CoreError, ErrorCode
 from .models import (
+    AVClipLink,
     Asset,
     AudioStream,
+    ContainerStreamBinding,
     MediaClip,
     Project,
     TextClip,
     Timeline,
     TimelineItem,
     Track,
+    VideoDisplayTransform,
     VideoStream,
 )
 from .time import FrameRate, Time, TimeRange
 
-PROJECT_JSON_SCHEMA = "movix.project.v0.1"
+PROJECT_JSON_SCHEMA = "movix.project.v0.2"
+PROJECT_JSON_LEGACY_SCHEMAS = ("movix.project.v0.1",)
+PROJECT_JSON_SUPPORTED_SCHEMAS = (
+    PROJECT_JSON_SCHEMA,
+    *PROJECT_JSON_LEGACY_SCHEMAS,
+)
 
 
 def project_to_dict(project: Project) -> dict[str, JSONValue]:
@@ -43,12 +56,15 @@ def project_to_dict(project: Project) -> dict[str, JSONValue]:
 def project_from_dict(data: object) -> Project:
     root = _mapping(data, "project", ErrorCode.INVALID_PROJECT)
     schema = _str(_required(root, "schema", "schema"), "schema")
-    if schema != PROJECT_JSON_SCHEMA:
+    if schema not in PROJECT_JSON_SUPPORTED_SCHEMAS:
         raise CoreError(
             ErrorCode.UNSUPPORTED_OPERATION,
             "Unsupported Project JSON schema",
             path="schema",
-            details={"schema": schema, "supported_schema": PROJECT_JSON_SCHEMA},
+            details={
+                "schema": schema,
+                "supported_schemas": list(PROJECT_JSON_SUPPORTED_SCHEMAS),
+            },
         )
 
     project = Project(
@@ -60,12 +76,22 @@ def project_from_dict(data: object) -> Project:
     for asset_index, asset_data in enumerate(
         _sequence(_required(root, "assets", "assets"), "assets")
     ):
-        _add_asset(project, asset_data, f"assets[{asset_index}]")
+        _add_asset(
+            project,
+            asset_data,
+            f"assets[{asset_index}]",
+            schema=schema,
+        )
 
     for timeline_index, timeline_data in enumerate(
         _sequence(_required(root, "timelines", "timelines"), "timelines")
     ):
-        _add_timeline(project, timeline_data, f"timelines[{timeline_index}]")
+        _add_timeline(
+            project,
+            timeline_data,
+            f"timelines[{timeline_index}]",
+            schema=schema,
+        )
 
     main_timeline_id = root.get("main_timeline_id")
     if main_timeline_id is not None:
@@ -111,12 +137,18 @@ def _stream_to_dict(stream: VideoStream | AudioStream) -> dict[str, JSONValue]:
         "kind": stream.kind.value,
         "id": stream.id,
         "duration": _optional_time_to_dict(stream.duration),
-        "metadata": _metadata_to_dict(stream.metadata),
+        "presentation_offset": _time_to_dict(stream.presentation_offset),
     }
     if isinstance(stream, VideoStream):
+        data["frame_rate_mode"] = stream.frame_rate_mode.value
         data["frame_rate"] = _optional_rate_to_dict(stream.frame_rate)
+        data["display_transform"] = _display_transform_to_dict(
+            stream.display_transform
+        )
     else:
         data["sample_rate"] = stream.sample_rate
+    data["binding"] = _binding_to_dict(stream.binding)
+    data["metadata"] = _metadata_to_dict(stream.metadata)
     return data
 
 
@@ -127,6 +159,39 @@ def _timeline_to_dict(timeline: Timeline) -> dict[str, JSONValue]:
         "edit_rate": _rate_to_dict(timeline.edit_rate),
         "metadata": _metadata_to_dict(timeline.metadata),
         "tracks": [_track_to_dict(track) for track in timeline.tracks],
+        "av_clip_links": [
+            _av_clip_link_to_dict(link) for link in timeline.av_clip_links
+        ],
+    }
+
+
+def _av_clip_link_to_dict(link: AVClipLink) -> dict[str, JSONValue]:
+    return {
+        "id": link.id,
+        "video_clip_id": link.video_clip_id,
+        "audio_clip_id": link.audio_clip_id,
+    }
+
+
+def _binding_to_dict(
+    binding: ContainerStreamBinding | None,
+) -> dict[str, JSONValue] | None:
+    if binding is None:
+        return None
+    return {
+        "type": "container_stream",
+        "container_stream_index": binding.container_stream_index,
+        "kind": binding.kind.value,
+        "format_stream_id": binding.format_stream_id,
+    }
+
+
+def _display_transform_to_dict(
+    transform: VideoDisplayTransform,
+) -> dict[str, JSONValue]:
+    return {
+        "rotation_degrees_cw": transform.rotation_degrees_cw,
+        "mirrored_horizontally": transform.mirrored_horizontally,
     }
 
 
@@ -196,10 +261,20 @@ def _metadata_to_dict(value: Metadata) -> dict[str, JSONValue]:
     return deepcopy(dict(value))
 
 
-def _add_asset(project: Project, data: object, path: str) -> None:
+def _add_asset(
+    project: Project,
+    data: object,
+    path: str,
+    *,
+    schema: str,
+) -> None:
     asset = _mapping(data, path, ErrorCode.INVALID_ASSET)
     streams = [
-        _parse_stream(stream_data, f"{path}.streams[{stream_index}]")
+        _parse_stream(
+            stream_data,
+            f"{path}.streams[{stream_index}]",
+            schema=schema,
+        )
         for stream_index, stream_data in enumerate(
             _sequence(
                 _required(asset, "streams", f"{path}.streams"),
@@ -216,7 +291,9 @@ def _add_asset(project: Project, data: object, path: str) -> None:
     )
 
 
-def _parse_stream(data: object, path: str) -> VideoStream | AudioStream:
+def _parse_stream(
+    data: object, path: str, *, schema: str
+) -> VideoStream | AudioStream:
     stream = _mapping(data, path, ErrorCode.INVALID_ASSET)
     kind = _enum(
         StreamKind,
@@ -227,22 +304,84 @@ def _parse_stream(data: object, path: str) -> VideoStream | AudioStream:
     stream_id = _str(_required(stream, "id", f"{path}.id"), f"{path}.id")
     duration = _optional_time(stream.get("duration"), f"{path}.duration")
     metadata = _metadata(stream.get("metadata"))
+    if schema == PROJECT_JSON_SCHEMA:
+        presentation_offset = _time(
+            _required(
+                stream,
+                "presentation_offset",
+                f"{path}.presentation_offset",
+            ),
+            f"{path}.presentation_offset",
+        )
+        binding = _binding(
+            _required(stream, "binding", f"{path}.binding"),
+            f"{path}.binding",
+        )
+    else:
+        presentation_offset = Time.zero()
+        binding = None
     if kind == StreamKind.VIDEO:
+        if schema == PROJECT_JSON_SCHEMA:
+            frame_rate = _optional_rate(
+                _required(stream, "frame_rate", f"{path}.frame_rate"),
+                f"{path}.frame_rate",
+            )
+            frame_rate_mode = _enum(
+                VideoFrameRateMode,
+                _required(
+                    stream,
+                    "frame_rate_mode",
+                    f"{path}.frame_rate_mode",
+                ),
+                f"{path}.frame_rate_mode",
+                ErrorCode.INVALID_ASSET,
+            )
+            display_transform = _display_transform(
+                _required(
+                    stream,
+                    "display_transform",
+                    f"{path}.display_transform",
+                ),
+                f"{path}.display_transform",
+            )
+        else:
+            frame_rate = _optional_rate(
+                stream.get("frame_rate"), f"{path}.frame_rate"
+            )
+            frame_rate_mode = None
+            display_transform = VideoDisplayTransform()
         return VideoStream(
             id=stream_id,
             duration=duration,
-            frame_rate=_optional_rate(stream.get("frame_rate"), f"{path}.frame_rate"),
+            frame_rate=frame_rate,
             metadata=metadata,
+            presentation_offset=presentation_offset,
+            frame_rate_mode=frame_rate_mode,
+            display_transform=display_transform,
+            binding=binding,
         )
+    sample_rate_value = (
+        _required(stream, "sample_rate", f"{path}.sample_rate")
+        if schema == PROJECT_JSON_SCHEMA
+        else stream.get("sample_rate")
+    )
     return AudioStream(
         id=stream_id,
         duration=duration,
-        sample_rate=_optional_int(stream.get("sample_rate"), f"{path}.sample_rate"),
+        sample_rate=_optional_int(sample_rate_value, f"{path}.sample_rate"),
         metadata=metadata,
+        presentation_offset=presentation_offset,
+        binding=binding,
     )
 
 
-def _add_timeline(project: Project, data: object, path: str) -> None:
+def _add_timeline(
+    project: Project,
+    data: object,
+    path: str,
+    *,
+    schema: str,
+) -> None:
     timeline = _mapping(data, path, ErrorCode.INVALID_TIMELINE)
     value = project.create_timeline(
         timeline_id=_str(
@@ -261,10 +400,41 @@ def _add_timeline(project: Project, data: object, path: str) -> None:
         _required(timeline, "tracks", f"{path}.tracks"), f"{path}.tracks"
     )
     for track_index, track_data in enumerate(tracks):
-        _add_track(editor, track_data, f"{path}.tracks[{track_index}]")
+        _add_track(
+            project,
+            editor,
+            track_data,
+            f"{path}.tracks[{track_index}]",
+            schema=schema,
+        )
+
+    if schema == PROJECT_JSON_SCHEMA:
+        links = _sequence(
+            _required(
+                timeline,
+                "av_clip_links",
+                f"{path}.av_clip_links",
+            ),
+            f"{path}.av_clip_links",
+        )
+        for link_index, link_data in enumerate(links):
+            link_path = f"{path}.av_clip_links[{link_index}]"
+            link = _parse_av_clip_link(link_data, link_path)
+            editor.link_av_clips(
+                link_id=link.id,
+                video_clip_id=link.video_clip_id,
+                audio_clip_id=link.audio_clip_id,
+            )
 
 
-def _add_track(editor: Any, data: object, path: str) -> None:
+def _add_track(
+    project: Project,
+    editor: Any,
+    data: object,
+    path: str,
+    *,
+    schema: str,
+) -> None:
     track = _mapping(data, path, ErrorCode.INVALID_TRACK)
     value = editor.add_track(
         track_id=_str(_required(track, "id", f"{path}.id"), f"{path}.id"),
@@ -279,10 +449,25 @@ def _add_track(editor: Any, data: object, path: str) -> None:
     )
     items = _sequence(_required(track, "items", f"{path}.items"), f"{path}.items")
     for item_index, item_data in enumerate(items):
-        _insert_item(editor, value.id, item_data, f"{path}.items[{item_index}]")
+        _insert_item(
+            project,
+            editor,
+            value.id,
+            item_data,
+            f"{path}.items[{item_index}]",
+            schema=schema,
+        )
 
 
-def _insert_item(editor: Any, track_id: str, data: object, path: str) -> None:
+def _insert_item(
+    project: Project,
+    editor: Any,
+    track_id: str,
+    data: object,
+    path: str,
+    *,
+    schema: str,
+) -> None:
     item = _mapping(data, path, ErrorCode.INVALID_CLIP)
     item_type = _str(_required(item, "type", f"{path}.type"), f"{path}.type")
     if item_type == "media":
@@ -313,6 +498,8 @@ def _insert_item(editor: Any, track_id: str, data: object, path: str) -> None:
             ),
             metadata=_metadata(item.get("metadata")),
         )
+        if schema in PROJECT_JSON_LEGACY_SCHEMAS:
+            _validate_legacy_audio_source_grid(project, clip, path)
         editor.insert_media_clip(
             track_id=track_id,
             asset_id=clip.asset_id,
@@ -352,6 +539,114 @@ def _insert_item(editor: Any, track_id: str, data: object, path: str) -> None:
         "Timeline item type must be media or text",
         path=f"{path}.type",
         details={"type": item_type},
+    )
+
+
+def _parse_av_clip_link(data: object, path: str) -> AVClipLink:
+    link = _mapping(data, path, ErrorCode.INVALID_AV_LINK)
+    return AVClipLink(
+        id=_str(_required(link, "id", f"{path}.id"), f"{path}.id"),
+        video_clip_id=_str(
+            _required(link, "video_clip_id", f"{path}.video_clip_id"),
+            f"{path}.video_clip_id",
+        ),
+        audio_clip_id=_str(
+            _required(link, "audio_clip_id", f"{path}.audio_clip_id"),
+            f"{path}.audio_clip_id",
+        ),
+    )
+
+
+def _validate_legacy_audio_source_grid(
+    project: Project, clip: MediaClip, path: str
+) -> None:
+    stream = project.get_asset(clip.asset_id).get_stream(clip.stream_id)
+    if not isinstance(stream, AudioStream) or stream.sample_rate is None:
+        return
+    start = clip.source_range.start.to_fraction() * stream.sample_rate
+    end = clip.source_range.end.to_fraction() * stream.sample_rate
+    if start.denominator != 1 or end.denominator != 1:
+        raise CoreError(
+            ErrorCode.FRAME_MISALIGNED,
+            "Project JSON v0.1 audio source boundaries must align to sample points",
+            entity_id=clip.id,
+            path=f"{path}.source_range",
+        )
+
+
+def _binding(value: object, path: str) -> ContainerStreamBinding | None:
+    if value is None:
+        return None
+    data = _mapping(value, path, ErrorCode.INVALID_STREAM_BINDING)
+    binding_type = _str(
+        _required(data, "type", f"{path}.type"),
+        f"{path}.type",
+        error_code=ErrorCode.INVALID_STREAM_BINDING,
+    )
+    if binding_type != "container_stream":
+        raise CoreError(
+            ErrorCode.UNSUPPORTED_OPERATION,
+            "Project JSON contains an unsupported Stream binding type",
+            path=f"{path}.type",
+            details={"type": binding_type},
+        )
+    format_stream_id_value = _required(
+        data,
+        "format_stream_id",
+        f"{path}.format_stream_id",
+    )
+    return ContainerStreamBinding(
+        container_stream_index=_integer(
+            _required(
+                data,
+                "container_stream_index",
+                f"{path}.container_stream_index",
+            ),
+            f"{path}.container_stream_index",
+            error_code=ErrorCode.INVALID_STREAM_BINDING,
+            message="Project JSON binding field must be an integer",
+        ),
+        kind=_enum(
+            StreamKind,
+            _required(data, "kind", f"{path}.kind"),
+            f"{path}.kind",
+            ErrorCode.INVALID_STREAM_BINDING,
+        ),
+        format_stream_id=(
+            None
+            if format_stream_id_value is None
+            else _integer(
+                format_stream_id_value,
+                f"{path}.format_stream_id",
+                error_code=ErrorCode.INVALID_STREAM_BINDING,
+                message="Project JSON binding field must be an integer",
+            )
+        ),
+    )
+
+
+def _display_transform(value: object, path: str) -> VideoDisplayTransform:
+    data = _mapping(value, path, ErrorCode.UNSUPPORTED_OPERATION)
+    return VideoDisplayTransform(
+        rotation_degrees_cw=_integer(
+            _required(
+                data,
+                "rotation_degrees_cw",
+                f"{path}.rotation_degrees_cw",
+            ),
+            f"{path}.rotation_degrees_cw",
+            error_code=ErrorCode.UNSUPPORTED_OPERATION,
+            message="Project JSON display rotation must be an integer",
+        ),
+        mirrored_horizontally=_bool(
+            _required(
+                data,
+                "mirrored_horizontally",
+                f"{path}.mirrored_horizontally",
+            ),
+            f"{path}.mirrored_horizontally",
+            error_code=ErrorCode.UNSUPPORTED_OPERATION,
+        ),
     )
 
 
@@ -444,10 +739,15 @@ def _sequence(value: object, path: str) -> Sequence[object]:
     return value
 
 
-def _str(value: object, path: str) -> str:
+def _str(
+    value: object,
+    path: str,
+    *,
+    error_code: ErrorCode = ErrorCode.INVALID_PROJECT,
+) -> str:
     if not isinstance(value, str):
         raise CoreError(
-            ErrorCode.INVALID_PROJECT,
+            error_code,
             "Project JSON field must be a string",
             path=path,
             details={"value_type": type(value).__name__},
@@ -456,10 +756,41 @@ def _str(value: object, path: str) -> str:
 
 
 def _int(value: object, path: str) -> int:
+    return _integer(
+        value,
+        path,
+        error_code=ErrorCode.INVALID_TIME,
+        message="Project JSON time field must be an integer",
+    )
+
+
+def _integer(
+    value: object,
+    path: str,
+    *,
+    error_code: ErrorCode,
+    message: str,
+) -> int:
     if isinstance(value, bool) or not isinstance(value, int):
         raise CoreError(
-            ErrorCode.INVALID_TIME,
-            "Project JSON time field must be an integer",
+            error_code,
+            message,
+            path=path,
+            details={"value_type": type(value).__name__},
+        )
+    return value
+
+
+def _bool(
+    value: object,
+    path: str,
+    *,
+    error_code: ErrorCode,
+) -> bool:
+    if not isinstance(value, bool):
+        raise CoreError(
+            error_code,
+            "Project JSON field must be a boolean",
             path=path,
             details={"value_type": type(value).__name__},
         )
@@ -478,7 +809,7 @@ def _enum(
     path: str,
     error_code: ErrorCode,
 ) -> Any:
-    raw = _str(value, path)
+    raw = _str(value, path, error_code=error_code)
     try:
         return enum_type(raw)
     except ValueError as error:

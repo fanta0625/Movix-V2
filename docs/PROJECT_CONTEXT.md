@@ -42,11 +42,12 @@ Qt Timeline 编辑
 
 ## 2. 当前状态
 
-v0.1 至 v0.8 已完成。此前未提交的 v0.9 AI/concierge 研究提案已撤回，不属于当前开发主线。新的 v0.9“真实素材导入与关联 A/V 编辑基础”设计已由战略总对话确认；实施尚未开始，下一步为 v0.9.1，见 `docs/architecture/MOVIX_V2_V0_9_PLAN.md`。
+v0.1 至 v0.8 已完成，v0.9.1“领域契约、物理流绑定与 Project JSON 演进”也已完成。此前未提交的 v0.9 AI/concierge 研究提案已撤回，不属于当前开发主线。当前下一步为 v0.9.2“媒体探测与真实 Asset 导入”，见 `docs/architecture/MOVIX_V2_V0_9_PLAN.md`。
 
 当前已具备：
 
-- `movix.core`：精确时间、工程模型、Project JSON 与 insert/move/双向 trim/split/delete 编辑 API。
+- `movix.core`：Core v0.2 精确时间与工程模型；Stream binding/presentation offset、显式视频帧率模式/显示变换、与 binding 解耦的 `AVClipLink`、连续音频逻辑 source time，以及 link 查询/创建和既有单 Clip 编辑 API。
+- Project JSON：writer 只输出规范 `movix.project.v0.2`；reader 接受 v0.1/v0.2，v0.1 单向迁移不推断 binding、offset、显示变换或 link。
 - `movix.core` 媒体时间解析：纯只读 `resolve_video_at()`、content/gap/outside、bottom -> top 视频层、精确 source/sample time 与可选 source frame。
 - `movix.compiler`：Simple Plan JSON 编译为合法 Core Project。
 - `movix.ui`：纯 Python ViewModel / intent 与 PySide6 Timeline Viewer。
@@ -56,7 +57,7 @@ v0.1 至 v0.8 已完成。此前未提交的 v0.9 AI/concierge 研究提案已�
 - `movix.ui.qt`：除 Timeline 编辑视图外，当前已有只消费纯数据 PreviewState/Request 的静音预览面板、fake adapter 与 Qt 私有 PyAV 真实媒体 adapter；真实 `QImage` 不进入平台无关 DTO。该现有能力将继续演进为第一代正式桌面产品 UI。
 - `examples/timeline_viewer.py`：拖动、双向裁剪、Delete、Ctrl+S、Ctrl+Z、Ctrl+Shift+Z，以及静音真实媒体 content/gap/outside/error、play/pause/seek 的最小闭环；`--fake-media` 保留无媒体路径。
 
-当前自动测试基线：288 tests passed；PySide6、PyAV 与真实媒体测试均实际执行，0 skip。
+当前自动测试基线：334 tests passed；PySide6、PyAV 与真实媒体测试均实际执行，0 skip。
 
 ## 3. 当前架构与不变量
 
@@ -100,12 +101,21 @@ v0.7 结构性编辑可撤销闭环已完成，并通过自动测试和真实 Qt
 
 v0.8 已完成“平台无关的媒体时间解析与桌面参考预览”，见 `docs/architecture/MOVIX_V2_V0_8_PLAN.md`。Core resolver、语言无关媒体时间向量、app/fake preview、Qt 私有 PyAV 真实媒体参考预览和最终裁剪回归均已有实现与验收记录。v0.8 的 reference-only、mobile-first 和“完成后停止扩张 Qt”属于历史阶段结论，已被当前 desktop-first 正式产品路线替代；不追改 v0.8 历史计划。
 
-v0.9 已形成并确认“真实素材导入与关联 A/V 编辑基础”阶段计划，并同步 desktop-first Qt 边界与三项战略契约修订。当前下一步是 v0.9.1 领域契约、物理流绑定与 Project JSON 演进。已选定的设计方向是：
+v0.9 已形成并确认“真实素材导入与关联 A/V 编辑基础”阶段计划，并同步 desktop-first Qt 边界与三项战略契约修订。v0.9.1 已实现：
+
+- `ContainerStreamBinding` 明确分离 Core Stream ID 与物理 container stream index；binding 可为空，非空时须自身合法并与 Stream kind 一致。
+- VideoStream/AudioStream 保存可独立存在于 unbound Stream 的 `presentation_offset`；VideoStream 还保存显式 `VideoFrameRateMode` 和正交 `VideoDisplayTransform`，Core 不执行 cadence scan。
+- Timeline 以 `AVClipLink` 关系实体表达同 Asset 视频/原声音频；校验角色、相同 Timeline range 与共同 Asset presentation range，不要求 binding，bound/unbound/mixed 均合法。
+- `link_av_clips()` 与 `insert_linked_av_clips()` 提供查询/创建闭环；v0.9.3 成组编辑完成前，单 Clip API 对 linked member 返回 `linked_edit_required`，不会破坏关系。
+- AudioClip `source_range` 已演进为连续精确逻辑时间，`sample_rate` 不再拒绝或舍入编辑边界。
+- Project JSON v0.2 已成为唯一 writer 格式；legacy v0.1 reader 填充零 offset、unbound、identity transform、无 link，并保留既有合法时间。
+
+当前下一步是 v0.9.2 媒体探测与真实 Asset 导入。仍有效的后续设计方向是：
 
 - 新建非 Core 的 `movix.media` 探测/导入边界，复用 optional PyAV，但不把媒体库对象放入 Core；cadence 默认不完整扫描并保守输出 unknown，只有显式 `FULL_SCAN` 才按真实 PTS 证据声明 constant/variable。
-- 以 AssetStream 上的显式 `ContainerStreamBinding` 区分 Core stream ID 与物理 container stream index；v0.9 新导入的真实 Stream 必须 bound，unbound Stream 的真实媒体请求返回 `media_binding_missing`，不按唯一流回退。
-- 以 Timeline `AVClipLink` 关系实体表达同素材视频与原声音频；通过共同 Asset presentation time 保留不同物理 PTS 起点。link 的领域合法性与 binding 解耦，`presentation_offset` 可存在于 unbound Stream。
-- AudioClip `source_range` 是连续精确的逻辑媒体区间；`sample_rate` 不再拒绝编辑边界，link/edit/history/Project JSON 不提前量化到物理 sample。
+- v0.9.2 新导入的每条真实 Stream 必须 bound；unbound Stream 的真实媒体请求返回 `media_binding_missing`，不按唯一流回退。
+- v0.9.2 通过共同 Asset presentation time 归一化不同物理 PTS 起点，并只复制探测已证明的 cadence/display/binding 数据，不改变已实现的 Core 契约。
+- 后续 link/edit/history/Project JSON 继续保留连续精确逻辑音频时间，不提前量化到物理 sample。
 - 关联 move、双向 trim、split、delete 由 Core 跨 Track 一次原子提交，editing 以一个多成员 HistoryEntry 支持 undo/redo 和保存基线。
 - Simple Plan JSON v0.1 保持不变；Qt 是第一代正式产品 UI，v0.9 只接入本地媒体 bootstrap、绑定流选择、关联状态与纯 intent 编辑。bootstrap 必须在 Session 前成功保存完整 v0.2 基线，不能把未保存导入误报为 clean；本阶段仍不实现关联规则或音频播放。
 
@@ -113,8 +123,8 @@ v0.9 已形成并确认“真实素材导入与关联 A/V 编辑基础”阶段�
 
 ## 5. 按任务阅读文档
 
-- 修改 Core 语义或 API：`docs/core/TIMELINE_CORE_V0_1.md`、`docs/core/TIMELINE_CORE_PYTHON_API_V0_1.md`
-- 修改 Project JSON：`docs/formats/PROJECT_JSON_V0_1.md`
+- 修改 Core v0.2 新语义或 API：优先读 `docs/core/TIMELINE_CORE_V0_2.md`、`docs/core/TIMELINE_CORE_PYTHON_API_V0_2.md`；基础语义再回看两份 v0.1 契约
+- 修改 Project JSON：优先读 `docs/formats/PROJECT_JSON_V0_2.md`；legacy 语义再回看 `docs/formats/PROJECT_JSON_V0_1.md`
 - 修改 Simple Plan 或 Compiler：`docs/formats/SIMPLE_PLAN_JSON_V0_1.md`
 - 修改 UI、app、editing 或回顾 v0.7：优先读 `docs/architecture/MOVIX_V2_V0_7_PLAN.md`，并按需回顾 `docs/architecture/MOVIX_V2_V0_6_PLAN.md`、`docs/architecture/MOVIX_V2_ARCHITECTURE_V0_2.md`
 - 设计或实现媒体时间解析、playhead、Qt 参考预览：`docs/architecture/MOVIX_V2_V0_8_PLAN.md`

@@ -2,14 +2,14 @@
 
 ## 文档状态
 
-- 状态：设计已由战略总对话确认；实施未开始，下一步为 v0.9.1。
-- 前置成果：v0.1 至 v0.8 已完成；Core 已有视频/音频流、video/audio Track、MediaClip、单 Clip move/双向 trim/split/delete 与媒体时间解析；editing 已有上述单 Clip 操作的会话内 undo/redo、redo 分支和保存基线；Qt 已有私有 PyAV 静音参考预览。
+- 状态：设计已由战略总对话确认；v0.9.1 已完成，下一步为 v0.9.2。
+- 前置成果：v0.1 至 v0.8 和 v0.9.1 已完成；Core v0.2 已有 Stream binding/presentation offset、显式视频帧率模式/显示变换、连续音频逻辑时间、与 binding 解耦的 `AVClipLink` 及查询/创建 API；Project JSON writer 已提升为 v0.2 并支持 v0.1 单向迁移。editing 已有单 Clip 操作的会话内 undo/redo、redo 分支和保存基线；Qt 已有私有 PyAV 静音参考预览。
 - 本阶段定位：为第一代 Qt 桌面产品建立真实本地媒体导入基础，把物理流确定性转换为带绑定的 Core Asset/AssetStream，并建立与 binding 解耦的同源视频/原声音频领域关系、跨 Track 原子编辑、可撤销历史和最小桌面产品接入。
-- 真实来源：本文只固定 v0.9 的设计与实施顺序。实施完成前，当前公开行为仍以现有 Core/Project JSON/Simple Plan 契约和测试为准；实施时必须建立新的 Core v0.2 与 Project JSON v0.2 契约，不能只依赖本文。
+- 真实来源：本文固定 v0.9 的设计与实施顺序。v0.9.1 当前公开行为以 `TIMELINE_CORE_V0_2.md`、`TIMELINE_CORE_PYTHON_API_V0_2.md`、`PROJECT_JSON_V0_2.md` 和契约测试为准；后续子阶段在完成前仍以已实现契约为边界，不能只依赖本文草案。
 - 当前文档冲突处理：`docs/PROJECT_CONTEXT.md`、`docs/DOCUMENTATION_INDEX.md` 与本任务输入均把 v0.8 视为已完成；`MOVIX_V2_V0_8_PLAN.md` 开头仍有一处“最终鼠标复测等待中”的旧状态文字。按仓库真实来源层级，以当前 Context 和本任务明确意图为准，本阶段不追改已完成的 v0.8 历史计划。
 - 与 v0.8 历史行为的演进：v0.8 在 Project 尚无 binding 时允许“容器内恰好一条视频流”的参考预览；v0.9 的 binding-aware 物理消费者不再把唯一流当作稳定绑定。v0.9 实施后，任何 unbound Stream 的真实媒体请求都明确返回 `media_binding_missing`，但该 Stream 及其 `AVClipLink` 在 Core 领域中仍可合法存在。此变化只写入新契约，不追改 v0.8 历史计划。
 - 与产品路线的演进：v0.8 的 Qt reference-only、“完成后停止扩张 Qt”和 mobile-first 结论是历史阶段边界，已由当前 **desktop-first、not desktop-only** 路线替代。Qt 从 v0.9 起是第一代正式产品 UI，但领域真相、媒体时间、A/V link、编辑原子性和物理媒体后端仍不得进入 Qt Scene/ViewModel 私有状态。v0.8 历史计划保持原样。
-- 本次交付边界：只新增/更新设计文档，不修改代码、测试、fixture、依赖或已完成的 v0.8 计划；只运行 `git diff --check`，不运行 pytest 或 Qt smoke。
+- 实施进度：v0.9.1 已完成 Core/Project JSON/测试/契约文档；没有引入 runtime dependency，也没有修改 Simple Plan v0.1 或 v0.8 历史计划。PyAV probe、真实导入和物理媒体消费仍从 v0.9.2 开始。
 
 ## 1. 目标、非目标与阶段闭环
 
@@ -740,7 +740,7 @@ is_dirty = saved_cursor is None or cursor != saved_cursor
 movix.project.v0.2
 ```
 
-禁止把这些字段作为 `movix.project.v0.1` 的“可选扩展”加入，也禁止用 metadata 保持 v0.1 schema。v0.9.1 实施时新增 `docs/formats/PROJECT_JSON_V0_2.md`，保留 v0.1 文档作为历史契约。
+禁止把这些字段作为 `movix.project.v0.1` 的“可选扩展”加入，也禁止用 metadata 保持 v0.1 schema。v0.9.1 已新增 `docs/formats/PROJECT_JSON_V0_2.md`，并保留 v0.1 文档作为历史契约。
 
 ### 10.2 Stream JSON 草案
 
@@ -1079,7 +1079,7 @@ offscreen 测试仍不能代替正式桌面 UI 的真实窗口 smoke。实施交
 
 ## 15. v0.9.x 实施拆分
 
-### v0.9.1 领域契约、物理流绑定与 Project JSON 演进
+### v0.9.1 领域契约、物理流绑定与 Project JSON 演进（已完成）
 
 目标：
 
@@ -1103,6 +1103,8 @@ docs/DOCUMENTATION_INDEX.md
 ```
 
 验收门：全部既有 v0.1 项目和 Simple Plan 测试语义不回归；v0.1 Project 可加载并规范输出 v0.2；没有新 runtime dependency；bound/unbound link 均合法且 round-trip；真正非法 link 或非空非法 binding 加载原子失败；30000/1001 + 48 kHz 逻辑边界精确保留。
+
+完成结果：上述 Core v0.2 类型、link 查询/创建、单 Clip linked-member 保护、Project JSON v0.2 writer/v0.1 reader、Python 契约测试和 `tests/vectors/core_v0_2/v0_1` 跨语言向量均已落地；v0.9.2 可以直接消费这些纯领域值，不得回写或重新解释其语义。
 
 ### v0.9.2 媒体探测与真实 Asset 导入
 

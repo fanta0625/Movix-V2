@@ -6,6 +6,12 @@ class StreamKind(str, Enum):
     AUDIO = "audio"
 
 
+class VideoFrameRateMode(str, Enum):
+    CONSTANT = "constant"
+    VARIABLE = "variable"
+    UNKNOWN = "unknown"
+
+
 class TrackKind(str, Enum):
     VIDEO = "video"
     AUDIO = "audio"
@@ -15,4 +21,3 @@ class TrackKind(str, Enum):
 class ConformPolicy(str, Enum):
     NONE = "none"
     NEAREST_FRAME = "nearest_frame"
-

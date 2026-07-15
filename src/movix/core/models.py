@@ -13,7 +13,7 @@ from ._validation import (
     validate_metadata,
     validate_optional_duration,
 )
-from .enums import ConformPolicy, StreamKind, TrackKind
+from .enums import ConformPolicy, StreamKind, TrackKind, VideoFrameRateMode
 from .errors import CoreError, ErrorCode
 from .time import FrameRate, Time, TimeRange
 
@@ -21,11 +21,80 @@ if TYPE_CHECKING:
     from .editor import TimelineEditor
 
 
+@dataclass(frozen=True, slots=True)
+class ContainerStreamBinding:
+    container_stream_index: int
+    kind: StreamKind
+    format_stream_id: int | None = None
+
+    def __post_init__(self) -> None:
+        if (
+            isinstance(self.container_stream_index, bool)
+            or not isinstance(self.container_stream_index, int)
+            or self.container_stream_index < 0
+        ):
+            raise CoreError(
+                ErrorCode.INVALID_STREAM_BINDING,
+                "Container stream index must be a non-negative integer",
+                details={
+                    "container_stream_index": repr(self.container_stream_index)
+                },
+            )
+        if not isinstance(self.kind, StreamKind):
+            raise CoreError(
+                ErrorCode.INVALID_STREAM_BINDING,
+                "Container stream binding kind must be a StreamKind",
+                details={"kind": repr(self.kind)},
+            )
+        if self.format_stream_id is not None and (
+            isinstance(self.format_stream_id, bool)
+            or not isinstance(self.format_stream_id, int)
+        ):
+            raise CoreError(
+                ErrorCode.INVALID_STREAM_BINDING,
+                "Container format stream ID must be an integer or None",
+                details={"format_stream_id": repr(self.format_stream_id)},
+            )
+
+
+@dataclass(frozen=True, slots=True)
+class VideoDisplayTransform:
+    rotation_degrees_cw: int = 0
+    mirrored_horizontally: bool = False
+
+    def __post_init__(self) -> None:
+        if (
+            isinstance(self.rotation_degrees_cw, bool)
+            or not isinstance(self.rotation_degrees_cw, int)
+            or self.rotation_degrees_cw not in (0, 90, 180, 270)
+        ):
+            raise CoreError(
+                ErrorCode.UNSUPPORTED_OPERATION,
+                "Video rotation must be one of 0, 90, 180, or 270 degrees",
+                details={"rotation_degrees_cw": repr(self.rotation_degrees_cw)},
+            )
+        if not isinstance(self.mirrored_horizontally, bool):
+            raise CoreError(
+                ErrorCode.UNSUPPORTED_OPERATION,
+                "Video horizontal mirror flag must be a boolean",
+                details={
+                    "mirrored_horizontally": repr(self.mirrored_horizontally)
+                },
+            )
+
+
+_IDENTITY_VIDEO_DISPLAY_TRANSFORM = VideoDisplayTransform()
+
+
 @dataclass(frozen=True, slots=True, init=False)
 class VideoStream:
     id: EntityId
     duration: Time | None
+    presentation_offset: Time
     frame_rate: FrameRate | None
+    frame_rate_mode: VideoFrameRateMode
+    display_transform: VideoDisplayTransform
+    binding: ContainerStreamBinding | None
     _metadata: dict[str, JSONValue] = field(repr=False)
 
     def __init__(
@@ -34,6 +103,11 @@ class VideoStream:
         duration: Time | None = None,
         frame_rate: FrameRate | None = None,
         metadata: Metadata | None = None,
+        *,
+        presentation_offset: Time = Time.zero(),
+        frame_rate_mode: VideoFrameRateMode | None = None,
+        display_transform: VideoDisplayTransform = _IDENTITY_VIDEO_DISPLAY_TRANSFORM,
+        binding: ContainerStreamBinding | None = None,
     ) -> None:
         stream_id = validate_entity_id(id)
         validated_duration = validate_optional_duration(duration)
@@ -44,9 +118,59 @@ class VideoStream:
                 entity_id=stream_id,
                 details={"frame_rate": repr(frame_rate)},
             )
+        if frame_rate_mode is None:
+            resolved_frame_rate_mode = (
+                VideoFrameRateMode.CONSTANT
+                if frame_rate is not None
+                else VideoFrameRateMode.UNKNOWN
+            )
+        elif not isinstance(frame_rate_mode, VideoFrameRateMode):
+            raise CoreError(
+                ErrorCode.INVALID_TIME,
+                "Video stream frame_rate_mode must be a VideoFrameRateMode",
+                entity_id=stream_id,
+                details={"frame_rate_mode": repr(frame_rate_mode)},
+            )
+        else:
+            resolved_frame_rate_mode = frame_rate_mode
+        if (
+            resolved_frame_rate_mode == VideoFrameRateMode.CONSTANT
+            and frame_rate is None
+        ) or (
+            resolved_frame_rate_mode != VideoFrameRateMode.CONSTANT
+            and frame_rate is not None
+        ):
+            raise CoreError(
+                ErrorCode.INVALID_TIME,
+                "Video frame_rate must exist only for constant frame-rate streams",
+                entity_id=stream_id,
+                details={
+                    "frame_rate_mode": resolved_frame_rate_mode.value,
+                    "has_frame_rate": frame_rate is not None,
+                },
+            )
+        validated_offset = _validate_presentation_offset(
+            presentation_offset, stream_id=stream_id
+        )
+        if not isinstance(display_transform, VideoDisplayTransform):
+            raise CoreError(
+                ErrorCode.UNSUPPORTED_OPERATION,
+                "Video stream display_transform must be a VideoDisplayTransform",
+                entity_id=stream_id,
+                details={"display_transform": repr(display_transform)},
+            )
+        validated_binding = _validate_stream_binding(
+            binding,
+            expected_kind=StreamKind.VIDEO,
+            stream_id=stream_id,
+        )
         object.__setattr__(self, "id", stream_id)
         object.__setattr__(self, "duration", validated_duration)
+        object.__setattr__(self, "presentation_offset", validated_offset)
         object.__setattr__(self, "frame_rate", frame_rate)
+        object.__setattr__(self, "frame_rate_mode", resolved_frame_rate_mode)
+        object.__setattr__(self, "display_transform", display_transform)
+        object.__setattr__(self, "binding", validated_binding)
         object.__setattr__(self, "_metadata", validate_metadata(metadata))
 
     @property
@@ -62,7 +186,9 @@ class VideoStream:
 class AudioStream:
     id: EntityId
     duration: Time | None
+    presentation_offset: Time
     sample_rate: int | None
+    binding: ContainerStreamBinding | None
     _metadata: dict[str, JSONValue] = field(repr=False)
 
     def __init__(
@@ -71,6 +197,9 @@ class AudioStream:
         duration: Time | None = None,
         sample_rate: int | None = None,
         metadata: Metadata | None = None,
+        *,
+        presentation_offset: Time = Time.zero(),
+        binding: ContainerStreamBinding | None = None,
     ) -> None:
         stream_id = validate_entity_id(id)
         validated_duration = validate_optional_duration(duration)
@@ -85,9 +214,19 @@ class AudioStream:
                 entity_id=stream_id,
                 details={"sample_rate": repr(sample_rate)},
             )
+        validated_offset = _validate_presentation_offset(
+            presentation_offset, stream_id=stream_id
+        )
+        validated_binding = _validate_stream_binding(
+            binding,
+            expected_kind=StreamKind.AUDIO,
+            stream_id=stream_id,
+        )
         object.__setattr__(self, "id", stream_id)
         object.__setattr__(self, "duration", validated_duration)
+        object.__setattr__(self, "presentation_offset", validated_offset)
         object.__setattr__(self, "sample_rate", sample_rate)
+        object.__setattr__(self, "binding", validated_binding)
         object.__setattr__(self, "_metadata", validate_metadata(metadata))
 
     @property
@@ -100,6 +239,48 @@ class AudioStream:
 
 
 AssetStream: TypeAlias = VideoStream | AudioStream
+
+
+def _validate_presentation_offset(value: object, *, stream_id: EntityId) -> Time:
+    if not isinstance(value, Time) or value < Time.zero():
+        raise CoreError(
+            ErrorCode.INVALID_TIME,
+            "Stream presentation_offset must be a non-negative Time",
+            entity_id=stream_id,
+            path="presentation_offset",
+            details={"presentation_offset": repr(value)},
+        )
+    return value
+
+
+def _validate_stream_binding(
+    value: object,
+    *,
+    expected_kind: StreamKind,
+    stream_id: EntityId,
+) -> ContainerStreamBinding | None:
+    if value is None:
+        return None
+    if not isinstance(value, ContainerStreamBinding):
+        raise CoreError(
+            ErrorCode.INVALID_STREAM_BINDING,
+            "Stream binding must be a ContainerStreamBinding or None",
+            entity_id=stream_id,
+            path="binding",
+            details={"binding": repr(value)},
+        )
+    if value.kind != expected_kind:
+        raise CoreError(
+            ErrorCode.INVALID_STREAM_BINDING,
+            "Container stream binding kind does not match its Core stream",
+            entity_id=stream_id,
+            path="binding.kind",
+            details={
+                "binding_kind": value.kind.value,
+                "stream_kind": expected_kind.value,
+            },
+        )
+    return value
 
 
 @dataclass(frozen=True, slots=True, init=False)
@@ -417,12 +598,35 @@ class Track:
         return metadata_snapshot(self._metadata)
 
 
+@dataclass(frozen=True, slots=True)
+class AVClipLink:
+    id: EntityId
+    video_clip_id: EntityId
+    audio_clip_id: EntityId
+
+    def __post_init__(self) -> None:
+        link_id = validate_entity_id(self.id)
+        video_clip_id = validate_entity_id(self.video_clip_id)
+        audio_clip_id = validate_entity_id(self.audio_clip_id)
+        if video_clip_id == audio_clip_id:
+            raise CoreError(
+                ErrorCode.INVALID_AV_LINK,
+                "AVClipLink members must be two distinct Clips",
+                entity_id=link_id,
+                details={
+                    "video_clip_id": video_clip_id,
+                    "audio_clip_id": audio_clip_id,
+                },
+            )
+
+
 @dataclass(frozen=True, slots=True, init=False)
 class Timeline:
     id: EntityId
     name: str
     edit_rate: FrameRate
     tracks: tuple[Track, ...]
+    av_clip_links: tuple[AVClipLink, ...]
     _metadata: dict[str, JSONValue] = field(repr=False)
 
     def __init__(
@@ -432,6 +636,8 @@ class Timeline:
         edit_rate: FrameRate,
         tracks: Sequence[Track] = (),
         metadata: Metadata | None = None,
+        *,
+        av_clip_links: Sequence[AVClipLink] = (),
     ) -> None:
         timeline_id = validate_entity_id(id)
         if not isinstance(name, str):
@@ -459,6 +665,7 @@ class Timeline:
 
         track_ids: set[EntityId] = set()
         item_ids: set[EntityId] = set()
+        item_locations: dict[EntityId, tuple[Track, TimelineItem]] = {}
         for index, track in enumerate(track_values):
             if not isinstance(track, Track):
                 raise CoreError(
@@ -486,11 +693,114 @@ class Timeline:
                         path=f"timelines.{timeline_id}.items.{item.id}",
                     )
                 item_ids.add(item.id)
+                item_locations[item.id] = (track, item)
+
+        try:
+            link_values = tuple(av_clip_links)
+        except TypeError as error:
+            raise CoreError(
+                ErrorCode.INVALID_TIMELINE,
+                "Timeline av_clip_links must be a sequence",
+                entity_id=timeline_id,
+            ) from error
+        for index, link in enumerate(link_values):
+            if not isinstance(link, AVClipLink):
+                raise CoreError(
+                    ErrorCode.INVALID_TIMELINE,
+                    "Timeline av_clip_links must contain AVClipLink values",
+                    entity_id=timeline_id,
+                    path=f"timelines.{timeline_id}.av_clip_links[{index}]",
+                    details={"value_type": type(link).__name__},
+                )
+
+        sorted_links = tuple(sorted(link_values, key=lambda link: link.id))
+        link_ids: set[EntityId] = set()
+        linked_clip_ids: dict[EntityId, EntityId] = {}
+        for link in sorted_links:
+            if link.id in link_ids:
+                raise CoreError(
+                    ErrorCode.DUPLICATE_ID,
+                    "AVClipLink IDs must be unique within a Timeline",
+                    entity_id=link.id,
+                    path=f"timelines.{timeline_id}.av_clip_links.{link.id}",
+                )
+            link_ids.add(link.id)
+            video_location = item_locations.get(link.video_clip_id)
+            audio_location = item_locations.get(link.audio_clip_id)
+            if video_location is None or audio_location is None:
+                missing_clip_id = (
+                    link.video_clip_id
+                    if video_location is None
+                    else link.audio_clip_id
+                )
+                raise CoreError(
+                    ErrorCode.ENTITY_NOT_FOUND,
+                    "AVClipLink member Clip was not found in its Timeline",
+                    entity_id=missing_clip_id,
+                    path=f"timelines.{timeline_id}.av_clip_links.{link.id}",
+                    details={"link_id": link.id, "clip_id": missing_clip_id},
+                )
+            video_track, video_clip = video_location
+            audio_track, audio_clip = audio_location
+            if (
+                not isinstance(video_clip, MediaClip)
+                or video_track.kind != TrackKind.VIDEO
+            ):
+                raise CoreError(
+                    ErrorCode.TRACK_TYPE_MISMATCH,
+                    "AVClipLink video member must be a MediaClip on a video Track",
+                    entity_id=link.id,
+                    path=f"timelines.{timeline_id}.av_clip_links.{link.id}",
+                    details={
+                        "video_clip_id": link.video_clip_id,
+                        "track_id": video_track.id,
+                    },
+                )
+            if (
+                not isinstance(audio_clip, MediaClip)
+                or audio_track.kind != TrackKind.AUDIO
+            ):
+                raise CoreError(
+                    ErrorCode.TRACK_TYPE_MISMATCH,
+                    "AVClipLink audio member must be a MediaClip on an audio Track",
+                    entity_id=link.id,
+                    path=f"timelines.{timeline_id}.av_clip_links.{link.id}",
+                    details={
+                        "audio_clip_id": link.audio_clip_id,
+                        "track_id": audio_track.id,
+                    },
+                )
+            if video_clip.timeline_range != audio_clip.timeline_range:
+                raise CoreError(
+                    ErrorCode.INVALID_AV_LINK,
+                    "AVClipLink members must have identical Timeline ranges",
+                    entity_id=link.id,
+                    path=f"timelines.{timeline_id}.av_clip_links.{link.id}",
+                    details={
+                        "video_clip_id": link.video_clip_id,
+                        "audio_clip_id": link.audio_clip_id,
+                    },
+                )
+            for clip_id in (link.video_clip_id, link.audio_clip_id):
+                previous_link_id = linked_clip_ids.get(clip_id)
+                if previous_link_id is not None:
+                    raise CoreError(
+                        ErrorCode.INVALID_AV_LINK,
+                        "A Clip can belong to at most one AVClipLink",
+                        entity_id=link.id,
+                        path=f"timelines.{timeline_id}.av_clip_links.{link.id}",
+                        details={
+                            "clip_id": clip_id,
+                            "conflicting_link_id": previous_link_id,
+                        },
+                    )
+                linked_clip_ids[clip_id] = link.id
 
         object.__setattr__(self, "id", timeline_id)
         object.__setattr__(self, "name", name)
         object.__setattr__(self, "edit_rate", edit_rate)
         object.__setattr__(self, "tracks", track_values)
+        object.__setattr__(self, "av_clip_links", sorted_links)
         object.__setattr__(self, "_metadata", validate_metadata(metadata))
 
     @property
@@ -532,6 +842,29 @@ class Timeline:
             path=f"timelines.{self.id}.items.{requested_id}",
             details={"entity_type": "timeline_item"},
         )
+
+    def get_av_clip_link(self, link_id: EntityId) -> AVClipLink:
+        requested_id = validate_entity_id(link_id)
+        for link in self.av_clip_links:
+            if link.id == requested_id:
+                return link
+        raise CoreError(
+            ErrorCode.ENTITY_NOT_FOUND,
+            "Timeline AVClipLink was not found",
+            entity_id=requested_id,
+            path=f"timelines.{self.id}.av_clip_links.{requested_id}",
+            details={"entity_type": "av_clip_link"},
+        )
+
+    def find_av_clip_link_for_clip(
+        self, clip_id: EntityId
+    ) -> AVClipLink | None:
+        requested_id = validate_entity_id(clip_id)
+        self.get_item(requested_id)
+        for link in self.av_clip_links:
+            if requested_id in (link.video_clip_id, link.audio_clip_id):
+                return link
+        return None
 
 
 class Project:
@@ -758,11 +1091,7 @@ class Project:
                     path=f"timelines.{timeline.id}",
                 )
             timeline_ids.add(timeline.id)
-            for track in timeline.tracks:
-                for item in track.items:
-                    if isinstance(item, MediaClip):
-                        asset = self.get_asset(item.asset_id)
-                        asset.get_stream(item.stream_id)
+            self._validate_timeline(timeline)
 
         if (
             self._main_timeline_id is not None
@@ -775,12 +1104,124 @@ class Project:
                 path="main_timeline_id",
             )
 
+    def _validate_timeline(self, timeline: Timeline) -> None:
+        for track in timeline.tracks:
+            for item in track.items:
+                if not isinstance(item, MediaClip):
+                    continue
+                asset = self.get_asset(item.asset_id)
+                stream = asset.get_stream(item.stream_id)
+                if isinstance(stream, VideoStream):
+                    expected_track_kind = TrackKind.VIDEO
+                else:
+                    expected_track_kind = TrackKind.AUDIO
+                if track.kind != expected_track_kind:
+                    raise CoreError(
+                        ErrorCode.TRACK_TYPE_MISMATCH,
+                        "MediaClip Track kind does not match its AssetStream",
+                        entity_id=item.id,
+                        path=f"timelines.{timeline.id}.tracks.{track.id}.items.{item.id}",
+                        details={
+                            "track_id": track.id,
+                            "track_kind": track.kind.value,
+                            "stream_kind": stream.kind.value,
+                        },
+                    )
+                if (
+                    stream.duration is not None
+                    and item.source_range.end > stream.duration
+                ):
+                    raise CoreError(
+                        ErrorCode.SOURCE_OUT_OF_BOUNDS,
+                        "MediaClip source_range exceeds the source stream duration",
+                        entity_id=item.id,
+                        path="source_range",
+                        details={"stream_duration": repr(stream.duration)},
+                    )
+
+        for link in timeline.av_clip_links:
+            self._validate_av_clip_link(timeline, link)
+
+    def _validate_av_clip_link(
+        self, timeline: Timeline, link: AVClipLink
+    ) -> None:
+        video_clip = timeline.get_item(link.video_clip_id)
+        audio_clip = timeline.get_item(link.audio_clip_id)
+        if not isinstance(video_clip, MediaClip) or not isinstance(
+            audio_clip, MediaClip
+        ):
+            raise CoreError(
+                ErrorCode.INVALID_AV_LINK,
+                "AVClipLink members must both be MediaClips",
+                entity_id=link.id,
+                path=f"timelines.{timeline.id}.av_clip_links.{link.id}",
+                details={
+                    "video_clip_id": link.video_clip_id,
+                    "audio_clip_id": link.audio_clip_id,
+                },
+            )
+        if video_clip.asset_id != audio_clip.asset_id:
+            raise CoreError(
+                ErrorCode.INVALID_AV_LINK,
+                "AVClipLink members must reference the same Asset",
+                entity_id=link.id,
+                path=f"timelines.{timeline.id}.av_clip_links.{link.id}",
+                details={
+                    "video_asset_id": video_clip.asset_id,
+                    "audio_asset_id": audio_clip.asset_id,
+                },
+            )
+
+        asset = self.get_asset(video_clip.asset_id)
+        video_stream = asset.get_stream(video_clip.stream_id)
+        audio_stream = asset.get_stream(audio_clip.stream_id)
+        if not isinstance(video_stream, VideoStream) or not isinstance(
+            audio_stream, AudioStream
+        ):
+            raise CoreError(
+                ErrorCode.TRACK_TYPE_MISMATCH,
+                "AVClipLink members must reference video and audio streams",
+                entity_id=link.id,
+                path=f"timelines.{timeline.id}.av_clip_links.{link.id}",
+                details={
+                    "video_clip_id": link.video_clip_id,
+                    "audio_clip_id": link.audio_clip_id,
+                },
+            )
+
+        video_asset_range = TimeRange(
+            start=(
+                video_stream.presentation_offset + video_clip.source_range.start
+            ),
+            duration=video_clip.source_range.duration,
+        )
+        audio_asset_range = TimeRange(
+            start=(
+                audio_stream.presentation_offset + audio_clip.source_range.start
+            ),
+            duration=audio_clip.source_range.duration,
+        )
+        if video_asset_range != audio_asset_range:
+            raise CoreError(
+                ErrorCode.INVALID_AV_LINK,
+                "AVClipLink members must map to the same Asset presentation range",
+                entity_id=link.id,
+                path=f"timelines.{timeline.id}.av_clip_links.{link.id}",
+                details={
+                    "video_clip_id": link.video_clip_id,
+                    "audio_clip_id": link.audio_clip_id,
+                    "video_asset_range": repr(video_asset_range),
+                    "audio_asset_range": repr(audio_asset_range),
+                },
+            )
+
     def _replace_timeline(self, timeline: Timeline) -> None:
         if not isinstance(timeline, Timeline):
             raise CoreError(
                 ErrorCode.INVALID_TIMELINE,
                 "Replacement value must be a Timeline",
             )
+        self._validate_timeline(timeline)
         for index, current in enumerate(self._timelines):
             if current.id == timeline.id:
                 values = list(self._timelines)

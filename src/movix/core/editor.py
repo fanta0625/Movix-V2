@@ -10,6 +10,7 @@ from ._validation import validate_entity_id
 from .enums import ConformPolicy, TrackKind
 from .errors import CoreError, ErrorCode
 from .models import (
+    AVClipLink,
     AudioStream,
     MediaClip,
     TextClip,
@@ -28,6 +29,13 @@ if TYPE_CHECKING:
 class SplitResult:
     left: TimelineItem
     right: TimelineItem
+
+
+@dataclass(frozen=True, slots=True)
+class LinkedAVClips:
+    link: AVClipLink
+    video: MediaClip
+    audio: MediaClip
 
 
 class TimelineEditor:
@@ -184,6 +192,178 @@ class TimelineEditor:
         self._commit_item(track, clip)
         return clip
 
+    def link_av_clips(
+        self,
+        *,
+        video_clip_id: EntityId,
+        audio_clip_id: EntityId,
+        link_id: EntityId | None = None,
+    ) -> AVClipLink:
+        timeline = self.timeline
+        resolved_video_clip_id = validate_entity_id(video_clip_id)
+        resolved_audio_clip_id = validate_entity_id(audio_clip_id)
+        timeline.get_item(resolved_video_clip_id)
+        timeline.get_item(resolved_audio_clip_id)
+        resolved_link_id = (
+            self._new_av_link_id()
+            if link_id is None
+            else validate_entity_id(link_id)
+        )
+        self._ensure_av_link_id_available(resolved_link_id)
+        link = AVClipLink(
+            id=resolved_link_id,
+            video_clip_id=resolved_video_clip_id,
+            audio_clip_id=resolved_audio_clip_id,
+        )
+        self._commit_av_clip_links((*timeline.av_clip_links, link))
+        return link
+
+    def insert_linked_av_clips(
+        self,
+        *,
+        video_track_id: EntityId,
+        audio_track_id: EntityId,
+        asset_id: EntityId,
+        video_stream_id: EntityId,
+        audio_stream_id: EntityId,
+        at: Time,
+        asset_source_range: TimeRange,
+        video_clip_id: EntityId | None = None,
+        audio_clip_id: EntityId | None = None,
+        link_id: EntityId | None = None,
+        video_conform: ConformPolicy = ConformPolicy.NONE,
+        video_name: str = "",
+        audio_name: str = "",
+        video_metadata: Metadata | None = None,
+        audio_metadata: Metadata | None = None,
+    ) -> LinkedAVClips:
+        timeline = self.timeline
+        video_track = timeline.get_track(video_track_id)
+        audio_track = timeline.get_track(audio_track_id)
+        asset = self._project.get_asset(asset_id)
+        video_stream = asset.get_stream(video_stream_id)
+        audio_stream = asset.get_stream(audio_stream_id)
+        if not isinstance(video_stream, VideoStream) or not isinstance(
+            audio_stream, AudioStream
+        ):
+            raise CoreError(
+                ErrorCode.TRACK_TYPE_MISMATCH,
+                "Linked A/V insertion requires video and audio AssetStreams",
+                entity_id=asset.id,
+                details={
+                    "video_stream_id": video_stream.id,
+                    "audio_stream_id": audio_stream.id,
+                },
+            )
+        if not isinstance(at, Time):
+            raise CoreError(
+                ErrorCode.INVALID_TIME,
+                "Linked A/V insertion position must be a Time",
+                details={"at": repr(at)},
+            )
+        if not isinstance(asset_source_range, TimeRange):
+            raise CoreError(
+                ErrorCode.INVALID_TIME_RANGE,
+                "asset_source_range must be a TimeRange",
+                details={"asset_source_range": repr(asset_source_range)},
+            )
+        if asset_source_range.start < Time.zero():
+            raise CoreError(
+                ErrorCode.INVALID_TIME_RANGE,
+                "asset_source_range start must not be negative",
+                path="asset_source_range",
+                details={"start": repr(asset_source_range.start)},
+            )
+
+        video_id = (
+            self._new_item_id()
+            if video_clip_id is None
+            else validate_entity_id(video_clip_id)
+        )
+        self._ensure_item_id_available(video_id)
+        audio_id = (
+            self._new_item_id(excluded={video_id})
+            if audio_clip_id is None
+            else validate_entity_id(audio_clip_id)
+        )
+        self._ensure_item_id_available(audio_id)
+        if video_id == audio_id:
+            raise CoreError(
+                ErrorCode.DUPLICATE_ID,
+                "Linked video and audio Clip IDs must be distinct",
+                entity_id=video_id,
+                path=f"timelines.{timeline.id}.items.{video_id}",
+            )
+        resolved_link_id = (
+            self._new_av_link_id()
+            if link_id is None
+            else validate_entity_id(link_id)
+        )
+        self._ensure_av_link_id_available(resolved_link_id)
+
+        video_source_range = self._local_source_range(
+            video_stream,
+            asset_source_range,
+            clip_id=video_id,
+        )
+        audio_source_range = self._local_source_range(
+            audio_stream,
+            asset_source_range,
+            clip_id=audio_id,
+        )
+        timeline_range = TimeRange(
+            start=at,
+            duration=asset_source_range.duration,
+        )
+        video_clip = MediaClip(
+            id=video_id,
+            name=video_name,
+            asset_id=asset.id,
+            stream_id=video_stream.id,
+            source_range=video_source_range,
+            timeline_range=timeline_range,
+            conform=video_conform,
+            metadata=video_metadata,
+        )
+        audio_clip = MediaClip(
+            id=audio_id,
+            name=audio_name,
+            asset_id=asset.id,
+            stream_id=audio_stream.id,
+            source_range=audio_source_range,
+            timeline_range=timeline_range,
+            conform=ConformPolicy.NONE,
+            metadata=audio_metadata,
+        )
+        self._validate_media_clip(video_track, video_stream, video_clip)
+        self._validate_media_clip(audio_track, audio_stream, audio_clip)
+
+        updated_video_track = self._copy_track(
+            video_track,
+            items=(*video_track.items, video_clip),
+        )
+        updated_audio_track = self._copy_track(
+            audio_track,
+            items=(*audio_track.items, audio_clip),
+        )
+        link = AVClipLink(
+            id=resolved_link_id,
+            video_clip_id=video_clip.id,
+            audio_clip_id=audio_clip.id,
+        )
+        track_updates = {
+            updated_video_track.id: updated_video_track,
+            updated_audio_track.id: updated_audio_track,
+        }
+        self._commit_timeline(
+            tracks=tuple(
+                track_updates.get(track.id, track)
+                for track in timeline.tracks
+            ),
+            av_clip_links=(*timeline.av_clip_links, link),
+        )
+        return LinkedAVClips(link=link, video=video_clip, audio=audio_clip)
+
     def insert_text_clip(
         self,
         *,
@@ -217,6 +397,7 @@ class TimelineEditor:
 
     def delete_clip(self, clip_id: EntityId) -> TimelineItem:
         _, track, item = self._locate_item(clip_id)
+        self._ensure_item_not_linked(item.id)
         updated_track = self._copy_track(
             track,
             items=(value for value in track.items if value.id != item.id),
@@ -238,6 +419,7 @@ class TimelineEditor:
                 details={"new_start": repr(new_start)},
             )
         timeline, source_track, item = self._locate_item(clip_id)
+        self._ensure_item_not_linked(item.id)
         target_track = (
             source_track
             if target_track_id is None
@@ -289,6 +471,7 @@ class TimelineEditor:
                 details={"new_start": repr(new_start)},
             )
         _, track, item = self._locate_item(clip_id)
+        self._ensure_item_not_linked(item.id)
         if new_start >= item.timeline_range.end:
             raise CoreError(
                 ErrorCode.INVALID_TIME_RANGE,
@@ -325,6 +508,7 @@ class TimelineEditor:
                 details={"new_end": repr(new_end)},
             )
         _, track, item = self._locate_item(clip_id)
+        self._ensure_item_not_linked(item.id)
         if new_end <= item.timeline_range.start:
             raise CoreError(
                 ErrorCode.INVALID_TIME_RANGE,
@@ -372,6 +556,7 @@ class TimelineEditor:
                 details={"at": repr(at)},
             )
         _, track, item = self._locate_item(clip_id)
+        self._ensure_item_not_linked(item.id)
         if not item.timeline_range.contains_strict(at):
             raise CoreError(
                 ErrorCode.INVALID_TIME_RANGE,
@@ -444,6 +629,8 @@ class TimelineEditor:
 
         _, left_track, left = self._locate_item(left_id)
         _, right_track, right = self._locate_item(right_id)
+        self._ensure_item_not_linked(left.id)
+        self._ensure_item_not_linked(right.id)
         self._ensure_split_compatible(left_track, left, right_track, right)
 
         merged_timeline_range = TimeRange(
@@ -479,12 +666,34 @@ class TimelineEditor:
 
     def _commit_tracks(self, tracks: Iterable[Track]) -> Timeline:
         current = self.timeline
+        return self._commit_timeline(
+            tracks=tuple(tracks),
+            av_clip_links=current.av_clip_links,
+        )
+
+    def _commit_av_clip_links(
+        self, av_clip_links: Iterable[AVClipLink]
+    ) -> Timeline:
+        current = self.timeline
+        return self._commit_timeline(
+            tracks=current.tracks,
+            av_clip_links=tuple(av_clip_links),
+        )
+
+    def _commit_timeline(
+        self,
+        *,
+        tracks: tuple[Track, ...],
+        av_clip_links: tuple[AVClipLink, ...],
+    ) -> Timeline:
+        current = self.timeline
         updated = Timeline(
             id=current.id,
             name=current.name,
             edit_rate=current.edit_rate,
-            tracks=tuple(tracks),
+            tracks=tracks,
             metadata=current.metadata,
+            av_clip_links=av_clip_links,
         )
         self._project._replace_timeline(updated)
         return updated
@@ -517,6 +726,63 @@ class TimelineEditor:
                 entity_id=item_id,
                 path=f"timelines.{timeline.id}.items.{item_id}",
             )
+
+    def _ensure_av_link_id_available(self, link_id: EntityId) -> None:
+        timeline = self.timeline
+        if any(link.id == link_id for link in timeline.av_clip_links):
+            raise CoreError(
+                ErrorCode.DUPLICATE_ID,
+                "AVClipLink ID already exists in Timeline",
+                entity_id=link_id,
+                path=f"timelines.{timeline.id}.av_clip_links.{link_id}",
+            )
+
+    def _ensure_item_not_linked(self, item_id: EntityId) -> None:
+        link = self.timeline.find_av_clip_link_for_clip(item_id)
+        if link is not None:
+            raise CoreError(
+                ErrorCode.LINKED_EDIT_REQUIRED,
+                "Linked Clip must be modified through a linked A/V operation",
+                entity_id=item_id,
+                path=f"timelines.{self.timeline.id}.av_clip_links.{link.id}",
+                details={"link_id": link.id, "clip_id": item_id},
+            )
+
+    def _local_source_range(
+        self,
+        stream: VideoStream | AudioStream,
+        asset_source_range: TimeRange,
+        *,
+        clip_id: EntityId,
+    ) -> TimeRange:
+        local_start = asset_source_range.start - stream.presentation_offset
+        if local_start < Time.zero():
+            raise CoreError(
+                ErrorCode.SOURCE_OUT_OF_BOUNDS,
+                "Asset presentation range starts before the Stream is available",
+                entity_id=clip_id,
+                path="asset_source_range",
+                details={
+                    "stream_id": stream.id,
+                    "presentation_offset": repr(stream.presentation_offset),
+                },
+            )
+        local_range = TimeRange(
+            start=local_start,
+            duration=asset_source_range.duration,
+        )
+        if stream.duration is not None and local_range.end > stream.duration:
+            raise CoreError(
+                ErrorCode.SOURCE_OUT_OF_BOUNDS,
+                "Asset presentation range exceeds the Stream duration",
+                entity_id=clip_id,
+                path="asset_source_range",
+                details={
+                    "stream_id": stream.id,
+                    "stream_duration": repr(stream.duration),
+                },
+            )
+        return local_range
 
     def _validate_media_clip(
         self,
@@ -583,17 +849,6 @@ class TimelineEditor:
                     "Audio MediaClip does not support conform",
                     entity_id=clip.id,
                 )
-            if stream.sample_rate is not None:
-                start = clip.source_range.start.to_fraction() * stream.sample_rate
-                end = clip.source_range.end.to_fraction() * stream.sample_rate
-                if start.denominator != 1 or end.denominator != 1:
-                    raise CoreError(
-                        ErrorCode.FRAME_MISALIGNED,
-                        "Audio Clip source boundaries must align to sample points",
-                        entity_id=clip.id,
-                        path="source_range",
-                    )
-
         if stream.duration is not None and clip.source_range.end > stream.duration:
             raise CoreError(
                 ErrorCode.SOURCE_OUT_OF_BOUNDS,
@@ -779,10 +1034,20 @@ class TimelineEditor:
             details={"right_clip_id": right.id},
         )
 
-    def _new_item_id(self) -> EntityId:
+    def _new_item_id(
+        self, *, excluded: set[EntityId] | None = None
+    ) -> EntityId:
         existing_ids = {
             item.id for track in self.timeline.tracks for item in track.items
         }
+        existing_ids.update(excluded or ())
+        while True:
+            candidate = str(uuid4())
+            if candidate not in existing_ids:
+                return candidate
+
+    def _new_av_link_id(self) -> EntityId:
+        existing_ids = {link.id for link in self.timeline.av_clip_links}
         while True:
             candidate = str(uuid4())
             if candidate not in existing_ids:

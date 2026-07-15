@@ -27,6 +27,9 @@ class ErrorCode(str, Enum):
     INVALID_METADATA = "invalid_metadata"
     UNSUPPORTED_OPERATION = "unsupported_operation"
     INVALID_TRACK_ORDER = "invalid_track_order"
+    INVALID_STREAM_BINDING = "invalid_stream_binding"
+    INVALID_AV_LINK = "invalid_av_link"
+    LINKED_EDIT_REQUIRED = "linked_edit_required"
 
 
 class CoreError(Exception):

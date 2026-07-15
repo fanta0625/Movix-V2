@@ -151,16 +151,17 @@ class TimelineInsertionContractTests(TestCase):
         )
         self.assertEqual(clip.conform, ConformPolicy.NEAREST_FRAME)
 
-    def test_audio_source_boundaries_align_to_sample_rate(self) -> None:
+    def test_audio_source_boundaries_are_continuous_logical_time(self) -> None:
         scenario = make_scenario()
-        with expect_core_error(self, ErrorCode.FRAME_MISALIGNED):
-            scenario.editor.insert_media_clip(
-                track_id=scenario.audio_track.id,
-                asset_id=scenario.asset.id,
-                stream_id="audio-0",
-                at=Time.seconds(0),
-                source_range=TimeRange(Time(1, 44_100), Time.seconds(1)),
-            )
+        source_range = TimeRange(Time(1, 44_100), Time.seconds(1))
+        clip = scenario.editor.insert_media_clip(
+            track_id=scenario.audio_track.id,
+            asset_id=scenario.asset.id,
+            stream_id="audio-0",
+            at=Time.seconds(0),
+            source_range=source_range,
+        )
+        self.assertEqual(clip.source_range, source_range)
 
     def test_text_clip_requires_subtitle_track(self) -> None:
         scenario = make_scenario()

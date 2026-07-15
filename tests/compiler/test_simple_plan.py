@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 
 from movix.compiler import SIMPLE_PLAN_SCHEMA, compile_simple_plan
-from movix.core import ErrorCode, Project, Time
+from movix.core import ErrorCode, Project, Time, VideoFrameRateMode
 
 from tests.core.support import expect_core_error
 
@@ -29,6 +29,14 @@ class SimplePlanCompilerContractTests(TestCase):
         self.assertEqual(timeline.get_item("clip-v1-001").id, "clip-v1-001")
         self.assertEqual(timeline.get_item("clip-a1-001").id, "clip-a1-001")
         self.assertEqual(timeline.get_item("subtitle-001").id, "subtitle-001")
+        video_stream = project.get_asset("asset-camera-a").get_stream("video-0")
+        self.assertIsNone(video_stream.binding)  # type: ignore[union-attr]
+        self.assertEqual(video_stream.presentation_offset, Time.zero())  # type: ignore[union-attr]
+        self.assertIs(
+            video_stream.frame_rate_mode,  # type: ignore[union-attr]
+            VideoFrameRateMode.CONSTANT,
+        )
+        self.assertEqual(timeline.av_clip_links, ())
 
     def test_compiled_project_can_round_trip_through_project_json(self) -> None:
         project = compile_simple_plan(make_plan())
