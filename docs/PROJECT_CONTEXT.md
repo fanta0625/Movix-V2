@@ -6,7 +6,7 @@
 
 Movix v2 第一阶段已建立 AI 可编程的视频编辑引擎与可视化时间轴编辑器基础。已确认的长期原则是：让 AI 根据素材和用户意图生成可继续编辑的 Timeline 工程，而不是只生成不可审计的最终视频。
 
-第二阶段战略方向已确认：Movix 是 mobile-first、not mobile-only，普通手机创作者是唯一首要用户；AI 完成主要剪辑，用户通过手机预览、确认和少量修正。当前继续建设平台无关的 Timeline Core、真实媒体接入、音视频剪辑和后续输出能力；Python Core 继续承担领域实现和未来服务端基础，Qt 只用于契约验证、诊断和参考预览，不发展成完整桌面 NLE。未来移动产品投入仍需单独的价值与技术门槛，但不再作为继续建设视频编辑引擎的前置条件。具体边界见 `docs/product/MOVIX_V2_PRODUCT.md` 与 `docs/architecture/MOVIX_V2_PORTABILITY_STRATEGY.md`。
+第二阶段战略方向已调整并确认：Movix 是 **desktop-first、not desktop-only**，第一代正式产品是面向普通创作者的 AI-first 桌面视频编辑产品。当前先用 Qt 完成本地工程、本地媒体、简单关联 A/V 编辑、带声音预览、保存重开和最小 MP4 导出闭环；Qt 可以继续发展为正式产品 UI，但不扩张为专业 NLE。Core、Project JSON、editing、媒体时间和编辑原子性继续保持平台无关，未来移动端复用这些契约而不承诺复用 Qt。当前不建设移动端、服务端、上传、账号或云工程。具体边界见 `docs/product/MOVIX_V2_PRODUCT.md` 与 `docs/architecture/MOVIX_V2_PORTABILITY_STRATEGY.md`。
 
 当前主链路：
 
@@ -24,9 +24,25 @@ Project JSON 保存 / 加载
 Qt Timeline 编辑
 ```
 
+第一代桌面产品目标闭环：
+
+```text
+创建 / 打开本地工程
+        ↓
+导入真实本地媒体
+        ↓
+关联 A/V Timeline 编辑
+        ↓
+带声音的 A/V 同步预览
+        ↓
+保存 / 重新打开
+        ↓
+最小硬切 MP4 导出
+```
+
 ## 2. 当前状态
 
-v0.1 至 v0.8 已完成。此前未提交的 v0.9 AI/concierge 研究提案已撤回，不属于当前开发主线；下一顶级技术阶段尚待设计确认。
+v0.1 至 v0.8 已完成。此前未提交的 v0.9 AI/concierge 研究提案已撤回，不属于当前开发主线。新的 v0.9“真实素材导入与关联 A/V 编辑基础”设计已由战略总对话确认；实施尚未开始，下一步为 v0.9.1，见 `docs/architecture/MOVIX_V2_V0_9_PLAN.md`。
 
 当前已具备：
 
@@ -37,7 +53,7 @@ v0.1 至 v0.8 已完成。此前未提交的 v0.9 AI/concierge 研究提案已�
 - `movix.app`：纯数据 UI intent、编辑 Session、ViewModel 刷新与显式保存的协调。
 - `movix.app` 预览协调：持有当前 Project/Timeline、精确 playhead 与 play/pause/seek，构造不可变 PreviewRequest，并用单调 generation 丢弃陈旧 frame/error。
 - `movix.editing`：纯 Python、平台无关的 move / trim / delete / split undo/redo、redo 分支和保存基线。
-- `movix.ui.qt`：除 Timeline 编辑视图外，已有只消费纯数据 PreviewState/Request 的参考预览面板、fake adapter 与 Qt 私有 PyAV 真实媒体 adapter；真实 `QImage` 不进入平台无关 DTO。
+- `movix.ui.qt`：除 Timeline 编辑视图外，当前已有只消费纯数据 PreviewState/Request 的静音预览面板、fake adapter 与 Qt 私有 PyAV 真实媒体 adapter；真实 `QImage` 不进入平台无关 DTO。该现有能力将继续演进为第一代正式桌面产品 UI。
 - `examples/timeline_viewer.py`：拖动、双向裁剪、Delete、Ctrl+S、Ctrl+Z、Ctrl+Shift+Z，以及静音真实媒体 content/gap/outside/error、play/pause/seek 的最小闭环；`--fake-media` 保留无媒体路径。
 
 当前自动测试基线：288 tests passed；PySide6、PyAV 与真实媒体测试均实际执行，0 skip。
@@ -76,14 +92,24 @@ movix.app       可以依赖 core、editing、ui.viewmodel 和纯 Python ui inte
 - app 对有实际扩展空间的过量向外 trim intent 做保守边界收敛，Core 仍执行最终合法性验证；Qt Scene 不持有 Source range 或 Project 副本。
 - 每次编辑、undo 或 redo 后，app 还必须从当前 Project 重新解析 playhead；PreviewRequest 使用单调 generation，陈旧 frame/error 不得覆盖当前状态。
 - Qt 不查询 Project、不计算 source/sample time；playhead、播放、加载、frame 与错误保持瞬时，不进入 Project JSON/history。
+- Qt 是正式产品 UI 也不改变上述边界；QGraphicsItem、ViewModel、decoder、播放器状态、音频设备和导出进度都不得成为工程真相。
 
 ## 4. 当前下一步
 
 v0.7 结构性编辑可撤销闭环已完成，并通过自动测试和真实 Qt smoke，见 `docs/architecture/MOVIX_V2_V0_7_PLAN.md`。Core 的确定性 `split(..., right_clip_id=...)`、严格原子 `merge_split()`、editing/app 的 delete/split 可撤销历史，以及 Qt 的选中 Clip Delete intent 闭环均已验收。split 暂不接入 Qt，等待播放头或时间选择领域模型。
 
-v0.8 已完成“平台无关的媒体时间解析与桌面参考预览”，见 `docs/architecture/MOVIX_V2_V0_8_PLAN.md`。Core resolver、语言无关媒体时间向量、app/fake preview、Qt 私有 PyAV 真实媒体参考预览和最终裁剪回归均已有实现与验收记录；v0.8 的完成不代表移动体验、AI 首稿价值或生产媒体能力已经成立。
+v0.8 已完成“平台无关的媒体时间解析与桌面参考预览”，见 `docs/architecture/MOVIX_V2_V0_8_PLAN.md`。Core resolver、语言无关媒体时间向量、app/fake preview、Qt 私有 PyAV 真实媒体参考预览和最终裁剪回归均已有实现与验收记录。v0.8 的 reference-only、mobile-first 和“完成后停止扩张 Qt”属于历史阶段结论，已被当前 desktop-first 正式产品路线替代；不追改 v0.8 历史计划。
 
-当前下一步是设计新的工程阶段，继续补齐真实视频编辑能力。按现有实现缺口，优先评估真实素材导入与物理流绑定、同一素材的视频/原声音频关联，以及 move/trim/split/delete 的同步原子编辑和 undo/redo；音频预览、A/V sync 与最小硬切输出应在这些领域契约稳定后继续推进。该路线继续保持 Core 为工程真相，不把 PyAV、Qt 或平台播放器对象引入 Core。
+v0.9 已形成并确认“真实素材导入与关联 A/V 编辑基础”阶段计划，并同步 desktop-first Qt 边界与三项战略契约修订。当前下一步是 v0.9.1 领域契约、物理流绑定与 Project JSON 演进。已选定的设计方向是：
+
+- 新建非 Core 的 `movix.media` 探测/导入边界，复用 optional PyAV，但不把媒体库对象放入 Core；cadence 默认不完整扫描并保守输出 unknown，只有显式 `FULL_SCAN` 才按真实 PTS 证据声明 constant/variable。
+- 以 AssetStream 上的显式 `ContainerStreamBinding` 区分 Core stream ID 与物理 container stream index；v0.9 新导入的真实 Stream 必须 bound，unbound Stream 的真实媒体请求返回 `media_binding_missing`，不按唯一流回退。
+- 以 Timeline `AVClipLink` 关系实体表达同素材视频与原声音频；通过共同 Asset presentation time 保留不同物理 PTS 起点。link 的领域合法性与 binding 解耦，`presentation_offset` 可存在于 unbound Stream。
+- AudioClip `source_range` 是连续精确的逻辑媒体区间；`sample_rate` 不再拒绝编辑边界，link/edit/history/Project JSON 不提前量化到物理 sample。
+- 关联 move、双向 trim、split、delete 由 Core 跨 Track 一次原子提交，editing 以一个多成员 HistoryEntry 支持 undo/redo 和保存基线。
+- Simple Plan JSON v0.1 保持不变；Qt 是第一代正式产品 UI，v0.9 只接入本地媒体 bootstrap、绑定流选择、关联状态与纯 intent 编辑。bootstrap 必须在 Session 前成功保存完整 v0.2 基线，不能把未保存导入误报为 clean；本阶段仍不实现关联规则或音频播放。
+
+当前产品路线固定为：v0.9 真实素材导入与关联 A/V 编辑；v0.10 桌面带声音 A/V 同步预览；v0.11 最小硬切 MP4 导出与首个端到端闭环；v0.12 桌面产品 UX、错误恢复和发布打包。v0.9 详细目标、API/JSON 草案、测试向量、实施拆分和子任务提示词见阶段计划。
 
 ## 5. 按任务阅读文档
 
@@ -92,6 +118,7 @@ v0.8 已完成“平台无关的媒体时间解析与桌面参考预览”，见
 - 修改 Simple Plan 或 Compiler：`docs/formats/SIMPLE_PLAN_JSON_V0_1.md`
 - 修改 UI、app、editing 或回顾 v0.7：优先读 `docs/architecture/MOVIX_V2_V0_7_PLAN.md`，并按需回顾 `docs/architecture/MOVIX_V2_V0_6_PLAN.md`、`docs/architecture/MOVIX_V2_ARCHITECTURE_V0_2.md`
 - 设计或实现媒体时间解析、playhead、Qt 参考预览：`docs/architecture/MOVIX_V2_V0_8_PLAN.md`
+- 设计或实现真实媒体探测/导入、物理流绑定、A/V Clip 关系与关联原子编辑：`docs/architecture/MOVIX_V2_V0_9_PLAN.md`
 - 讨论平台边界或未来原生 Core：`docs/architecture/MOVIX_V2_PORTABILITY_STRATEGY.md`
 - 讨论产品方向：`docs/product/MOVIX_V2_PRODUCT.md`
 

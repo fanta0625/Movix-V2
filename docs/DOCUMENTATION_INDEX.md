@@ -44,14 +44,14 @@ TimelineViewModel
 Qt Scene
 ```
 
-当前最小编辑能力包括移动、双向裁剪、delete、split、显式保存、undo/redo 与保存基线；Qt 的 delete 入口和 v0.7 真实 smoke 已完成。v0.8.1 Core resolver、v0.8.2 app/fake preview 与 v0.8.3 PyAV 真实媒体桌面参考预览均已完成。下一步继续补齐平台无关的真实素材、音视频关联编辑和输出基础，不把用户研究作为继续建设引擎的前置条件。
+当前最小编辑能力包括移动、双向裁剪、delete、split、显式保存、undo/redo 与保存基线；Qt 的 delete 入口和 v0.7 真实 smoke 已完成。v0.8.1 Core resolver、v0.8.2 app/fake preview 与 v0.8.3 PyAV 静音真实媒体预览均已完成。当前路线已改为 desktop-first、not desktop-only，Qt 是第一代正式产品 UI；v0.9“真实素材导入与关联 A/V 编辑基础”设计及三项战略契约已经确认，尚未开始实现，下一步为 v0.9.1。
 
 ## 3. 文档列表
 
 | 文档 | 状态 | 什么时候读 |
 | --- | --- | --- |
 | `PROJECT_CONTEXT.md` | 当前上下文入口 | 每次开始新任务前优先读 |
-| `product/MOVIX_V2_PRODUCT.md` | 产品定位 | 讨论产品边界、阶段目标时读 |
+| `product/MOVIX_V2_PRODUCT.md` | 当前 desktop-first 产品定位与 v0.9–v0.12 路线 | 讨论第一代桌面产品、普通创作者、AI-first、最低闭环和专业 NLE 边界时读 |
 | `core/TIMELINE_CORE_V0_1.md` | Core 领域规格 | 修改 Core 语义、编辑规则、数据不变量时读 |
 | `core/TIMELINE_CORE_PYTHON_API_V0_1.md` | Core Python API 契约 | 修改 Core API、测试或公开导入时读 |
 | `formats/PROJECT_JSON_V0_1.md` | 工程保存格式 | 修改 Project JSON、保存/加载逻辑时读 |
@@ -63,7 +63,8 @@ Qt Scene
 | `architecture/MOVIX_V2_V0_6_PLAN.md` | v0.6 可撤销编辑基础设施已完成并验收 | 设计 editing 模块、命令历史、undo/redo、redo 分支和保存基线时读 |
 | `architecture/MOVIX_V2_V0_7_PLAN.md` | v0.7 结构性编辑可撤销闭环已完成并验收 | 回顾 delete / split undo/redo、多实体原子性和平台无关历史时读 |
 | `architecture/MOVIX_V2_V0_8_PLAN.md` | v0.8 全阶段已完成 | 回顾 media time resolver/语言无关向量、playhead/app、PyAV Qt 私有真实媒体预览、fixture 与阶段验收时读 |
-| `architecture/MOVIX_V2_PORTABILITY_STRATEGY.md` | 跨平台可移植性策略 | 讨论移动端、原生 Core、平台边界或跨平台历史契约时读 |
+| `architecture/MOVIX_V2_V0_9_PLAN.md` | v0.9 设计已确认，实施未开始；下一步为 v0.9.1 | 设计或实施真实素材探测/导入、最小 Qt 产品接入、显式 cadence scan、物理容器流绑定、与 binding 解耦的 A/V Clip 关系、连续音频逻辑时间、Project JSON v0.2、跨 Track 原子编辑和多成员 history 时读 |
+| `architecture/MOVIX_V2_PORTABILITY_STRATEGY.md` | desktop-first 下的可移植性与 Qt 正式产品边界 | 讨论桌面/未来移动顺序、Qt 产品职责、Core 可移植性、媒体/导出平台边界或未来原生 Core 时读 |
 
 ## 4. 文档分层
 
@@ -120,6 +121,7 @@ docs/architecture/MOVIX_V2_V0_5_PLAN.md
 docs/architecture/MOVIX_V2_V0_6_PLAN.md
 docs/architecture/MOVIX_V2_V0_7_PLAN.md
 docs/architecture/MOVIX_V2_V0_8_PLAN.md
+docs/architecture/MOVIX_V2_V0_9_PLAN.md
 docs/architecture/MOVIX_V2_PORTABILITY_STRATEGY.md
 ```
 

@@ -2,42 +2,52 @@
 
 ## 1. 文档状态
 
-- 状态：当前架构原则；第二阶段 mobile-first、not mobile-only 平台方向已确认。
-- 适用范围：Desktop、Mobile、未来服务端或原生 Core 实现。
-- 已确认原则：复用跨平台工程语义，不承诺直接复用当前 Python 或 Qt 代码。
-- 已确认方向：产品体验采用 mobile-first、not mobile-only；v0.8 桌面参考预览已完成，当前继续建设平台无关的 Timeline Core 与真实音视频剪辑能力，Qt 不扩张为完整桌面 NLE；当前 Python Core 继续作为未来服务端基础，移动客户端投入仍需单独的价值与技术门槛。
-- 未作决定：移动端具体 UI 技术栈、共享原生 Core 语言、最终服务架构和媒体技术栈。
+- 状态：当前架构原则；第二阶段 **desktop-first、not desktop-only** 平台顺序已确认。
+- 当前适用范围：第一代 Qt 桌面产品，以及未来移动端对领域契约的复用边界；服务端、上传和云工程不属于当前路线。
+- 已确认原则：第一代正式产品使用 Qt UI，但 Core、Project JSON、editing、媒体时间、A/V link 与编辑原子性继续保持平台无关；未来移动端复用语义和测试，不承诺直接复用 Qt、PyAV 或当前 Python 进程形态。
+- 已确认方向：先按 v0.9–v0.12 完成本地桌面产品闭环，再决定是否启动移动端。Qt 可以继续发展为正式产品 UI，但不扩张为专业 NLE，也不能成为工程真相。
+- 未作决定：移动端 UI 技术栈、是否需要共享原生 Core、未来移动媒体后端、服务架构和跨平台 UI 方案。
 
-本文定义 Movix v2 如何为第二阶段产品验证保留跨平台边界。它不替代 Timeline Core、Project JSON、Simple Plan JSON 或编辑历史的具体契约；平台方向虽已确认，但移动产品价值和具体技术路线尚未得到原型验证。
+本文定义 desktop-first 产品建设中必须维持的可移植边界。它不替代 Timeline Core、Project JSON、Simple Plan JSON、编辑历史、媒体导入或后续播放器/导出的具体契约。
 
-当前没有形成需要立即记录 ADR 的不可逆技术决定：Python Core 作为当前领域实现和未来服务端基础已经确认，但具体移动技术、共享原生 Core 和服务协议仍未选择。只有决定引入共享原生 Core、固定跨进程服务协议或改变长期模块边界时，才需要单独 ADR。
+以下旧结论已被当前顺序替代：mobile-first 产品入口、Qt reference-only、v0.8 后停止扩张 Qt，以及优先评估“移动 UI + 服务端 Python Core”。v0.8 历史计划保持原样，只解释当时阶段；当前不建设服务端、上传或云工程。
+
+此次变化是产品平台顺序和现有 Qt 角色调整，没有引入新的语言、跨进程协议或不可逆依赖方向，因此暂不单建 ADR。只有未来决定共享原生 Core、固定服务协议、锁定生产媒体栈或改变长期模块边界时，再建立 ADR。
 
 ## 2. 第二阶段平台结论
 
-Movix 已确认以普通手机创作者为唯一首要用户，并在**产品体验上 mobile-first、not mobile-only**；当前仓库仍是 Python Core 与桌面 Qt 参考实现。
+Movix 已确认以普通创作者为第一代正式产品的首要用户，并采用 **desktop-first、not desktop-only**。当前仓库的 Python Core/editing/app 与 Qt UI 将继续演进为第一代本地桌面视频编辑产品。
 
 ```text
-手机素材 + 轻量用户意图
+创建 / 打开本地工程
           ↓
-   AI 生成结构化计划
+导入真实本地媒体 -> 稳定 A/V Stream binding
           ↓
-Compiler -> Core Project -> Editing / History
+Core Project -> 关联 A/V Timeline -> Editing / History
           ↓
-  可预览首稿 + 少量领域修正
+Qt 桌面 A/V 同步预览 + 少量领域修正
+          ↓
+保存 / 重新打开 -> 最小 MP4 导出
 ```
 
-mobile-first 约束首要工作流、输入方式和成功指标，不要求把 Python 或 Qt 直接装进手机。桌面 Qt 不再定义产品能力上限，而作为平台无关契约和媒体预览的参考消费者。
+AI-first 和普通创作者定位不变：AI、Compiler、脚本或用户操作产生的结果都必须落入同一合法 Project，Qt 提供简单、可恢复的编辑入口，而不是迫使用户掌握专业 NLE。当前优先本地媒体、本地工程和本地输出，不以移动端、上传接受度或服务端能力作为桌面投入门槛。
+
+未来移动端只改变产品入口和平台适配，不得创建第二套工程语义。是否复用 Python、采用共享原生 Core、通过服务调用或重新实现 UI/播放器均留待未来；当前不选择技术栈。
 
 ## 3. 当前模块边界
 
 ```text
-平台 UI / 服务 API
+movix.ui.qt（第一代桌面产品 UI）
+  ├─ 窗口、布局、选择、快捷键、进度和瞬时播放器状态
   └─ 纯领域 Intent（实体 ID、精确 Time）
        └─ movix.app
             ├─ movix.editing（HistoryEntry、cursor、保存基线）
             │    └─ movix.core.TimelineEditor
-            └─ movix.ui.viewmodel（当前桌面投影）
-                 └─ movix.ui.qt（桌面参考 UI）
+            └─ movix.ui.viewmodel（纯数据桌面投影）
+
+本地路径 ─→ movix.media（v0.9，optional PyAV）─→ movix.core Asset/Stream
+播放器请求 ─→ 桌面媒体适配器（v0.10）─→ 瞬时 A/V 输出
+导出请求 ─→ 后续导出边界（v0.11）─→ 本地 MP4
 
 Simple Plan JSON -> movix.compiler -> movix.core.Project
 ```
@@ -48,10 +58,12 @@ Simple Plan JSON -> movix.compiler -> movix.core.Project
 - `movix.compiler` 只依赖 core 和标准库；它生成合法 Project，不承担播放或 UI 修复。
 - `movix.editing` 只依赖 core 和标准库；history 回放只能调用公开 `TimelineEditor` API。
 - `movix.ui.viewmodel` 可以依赖 core，但不依赖 PySide6；其像素布局不是跨平台工程契约。
-- `movix.ui.qt` 是桌面实现，可以依赖 PySide6，但 Qt 对象和输入事件不得越过 intent 边界。
-- `movix.app` 负责组装 intent、editing、Core 和视图刷新；未来服务端或移动端适配器不得绕过 Core 写工程。
+- `movix.ui.qt` 是第一代正式桌面 UI，可以依赖 PySide6 和明确的桌面媒体适配器，但 Qt 对象、输入事件、播放器状态和 decoder handle 不得越过其平台边界。
+- `movix.media` 可以依赖 core 的纯值类型与 optional 媒体库；Core 不反向依赖 media，PyAV/container/frame 不进入 Project。
+- `movix.app` 负责组装 intent、editing、Core 和视图刷新；当前 Qt 以及未来任何移动适配器都不得绕过 Core 写工程。
+- v0.11 的导出边界尚未设计；未来 exporter 可以消费 Core/media 契约，但 codec、muxer、进度和临时文件不能进入 Core。
 
-Core 始终是工程真相。服务端数据库、移动端界面状态、播放器状态、ViewModel 和 QGraphicsItem 都不能成为另一份工程真相。
+Core 始终是工程真相。Qt 窗口、ViewModel、QGraphicsItem、播放器状态、decoder、音频设备、导出进度以及未来移动界面状态都不能成为另一份工程真相。
 
 ## 4. 当前必须保留的跨平台契约
 
@@ -67,61 +79,64 @@ Core 始终是工程真相。服务端数据库、移动端界面状态、播放
 | 原子性 | 成功时 Project 与 history 完整推进一次；失败时 Project、entries、cursor、`saved_cursor` 全部不变 | 已由 Core/editing 契约测试覆盖的行为必须继续作为其他实现的验收条件 |
 | 测试向量 | 给定初始 Project、intent/计划和前置 history，固定期望 Project、错误码和 history 状态 | 当前证据主要是 Python 契约测试；在远程协议或第二种 Core 实现前，必须抽取语言无关 JSON fixtures，不能只翻译测试代码 |
 | 媒体时间映射 | Timeline 时间命中哪个 Clip、对应 asset/stream/source time、sample time、可选 source frame、空隙、边界和 conform 行为 | v0.8 Core resolver、语言无关向量和桌面真实媒体消费验证均已完成；桌面 PyAV/QImage 不属于跨平台契约 |
+| 物理流绑定 | Core Stream ID 与容器物理 stream index 分离；binding 是纯数据且可为空；真实导入必须 bound，物理消费者对 unbound 明确失败 | v0.9 设计已固定，实施后进入 Core v0.2 / Project JSON v0.2；PyAV `Stream` 对象不属于契约 |
+| A/V 关系 | `AVClipLink` 的成员角色、same Asset、共同 Timeline/Asset presentation range 与关联原子编辑；link 合法性不依赖 binding | v0.9 设计已固定；未来桌面和移动 UI 都只能提交 link/Clip ID intent，不能各自推断 partner |
+| 音频逻辑时间 | AudioClip `source_range` 是连续精确逻辑时间，不以 `sample_rate` 拒绝边界；物理量化不得回写 Project | v0.9 固定领域边界；v0.10 才定义确定性 sample 选择、裁剪或重采样与 A/V 时钟 |
+| 最小输出边界 | 导出读取同一 Project、binding、display transform、A/V timing 和明确 output settings；成功/失败与临时文件语义确定 | v0.11 才建立具体契约；MP4/codec/muxer 对象不进入 Core，未来移动 exporter 可使用不同后端 |
 
-`pixel_x_to_time()` 只解决桌面 UI 像素到 Timeline Time 的输入换算，不是媒体时间映射契约。未来移动端触摸坐标同样应先在平台 UI 内转换为领域 Time，再提交 intent。
+`pixel_x_to_time()` 只解决桌面 UI 像素到 Timeline Time 的输入换算，不是媒体时间映射契约。Qt 可以正式使用它构建产品交互，但未来移动端触摸坐标仍应在平台 UI 内转换为同一领域 Time 后提交 intent。
 
 测试向量至少应覆盖：规范 Project JSON 往返；每种编辑的成功、拒绝、undo 和 redo；稳定 split ID；错误 code/path；同轨边界和半开区间；不同 edit rate/conform 下的 Timeline 到 source 时间解析；失败后的规范 Project 结构等价且 history 游标不变。建立这些向量不要求先选择 Rust。
 
-## 5. 两条移动路线比较
+## 5. 桌面实现与未来移动复用边界
 
-| 维度 | 平台原生移动 UI + 服务端 Python Core | 平台原生移动 UI + 未来共享原生 Core |
+| 能力 | 第一代桌面实现可以拥有 | 必须保持平台无关、供未来移动复用 |
 | --- | --- | --- |
-| 在线 / 离线 | 默认在线；上传、AI、工程编辑和预览生成依赖服务。可缓存素材选择和已生成预览，但不是完整离线编辑 | 可在设备上执行工程加载和基础编辑；AI、云素材或高成本渲染仍可能在线。完整离线还需要本地媒体与导出管线，只有 Core 不足以实现 |
-| 上传成本 | 原素材或代理必须上传；带宽、失败重试、存储和转码形成直接成本 | 基础编辑可不上传；云端 AI 若需要原素材，上传成本仍存在。可通过端侧分析或代理降低，但这属于额外媒体能力 |
-| 隐私 | 素材离开设备，需要明确授权、保留期、删除机制、传输/存储保护和地区策略 | 工程编辑可留在设备，隐私边界更好；调用云端 AI 时仍需清楚区分上传了素材、特征还是文本 |
-| 延迟 | Core 编辑本身轻量，但每次远程修正受网络往返影响；首稿还受上传、分析和预览生成影响 | 领域编辑响应可本地完成；媒体 seek、解码和渲染延迟取决于各平台媒体管线，不会因共享 Core 自动消失 |
-| 媒体管线 | 可先集中使用一套服务端探测、代理、解码和预览管线，行为较易统一 | iOS、Android 和桌面仍需各自的平台解码/播放适配；共享的是时间解析结果，不是 AVFoundation、MediaCodec 或 Qt 播放对象 |
-| 维护成本 | 最大化复用现有 Python Core/Compiler/Editing；需要维护服务 API、任务状态、上传和运维 | 需要维护 FFI/绑定、内存与错误边界、多个平台构建发布，并确保 Python 与原生实现契约一致；可能减少重复领域逻辑，但不会统一 UI 和媒体后端 |
-| 产品验证速度 | 较快，适合先验证用户是否接受 AI 首稿、少量修正和在线约束 | 较慢，容易在产品需求未证明前投入语言迁移和平台基础设施 |
-| 主要失败模式 | 上传放弃、隐私拒绝、弱网不可用、服务成本和远程交互迟滞 | 重写成本、双实现漂移、FFI 复杂性，以及误把媒体性能问题归因于 Core |
+| UI | Qt Widgets/Graphics View、快捷键、窗口布局、桌面文件选择器、进度与错误呈现 | intent 中的实体 ID、精确 Time、操作类型和结构化结果 |
+| 工程 | 本地文件对话框、最近工程列表、窗口 title、自动恢复 UI | Project JSON schema、合法加载/保存、实体引用和工程原子性 |
+| Timeline 编辑 | 鼠标、键盘、选择反馈和桌面 trim 手柄 | Core/editing API、A/V link、不变量、HistoryEntry、undo/redo 和保存基线 |
+| 媒体 | PyAV/FFmpeg、Qt 图像/音频输出、线程、缓存和桌面 URI 解析 | Stream binding、presentation offset、精确 source time、显示变换、错误码和测试向量 |
+| 播放 | Qt transport 控件、设备选择、桌面播放器时钟和瞬时 buffer | Timeline-to-media 请求、A/V sync 输入与确定性逻辑到物理 sample 规则 |
+| 导出 | 桌面 codec/muxer、路径选择、临时文件、进度和取消 UI | 从 Project 解析硬切序列、物理流选择、A/V timing、output request 和原子成功/失败语义 |
 
-## 6. 推荐验证顺序
+“未来移动复用”不等于复制 Qt 或 PyAV。移动 UI、播放器、文件访问、后台生命周期和导出后端必须按目标平台实现；是否通过服务、嵌入 Python、共享原生 Core 或重写领域层均未决定。当前不为这些候选预建服务 API、FFI 或跨平台 UI 抽象。
 
-桌面 v0.8 参考预览已经完成。当前优先继续完善可跨平台复用的工程语义与媒体能力，例如真实素材流绑定、视频与原声音频的关联编辑、确定性预览输入和后续输出边界；这些能力服务于视频编辑引擎本身，不要求先启动用户研究或移动客户端。
+## 6. 推荐产品实施顺序
 
-当项目准备投入真实移动 UI 与服务适配原型时，再应用第 9 节的价值与技术门槛，并优先评估“平台原生移动 UI + 服务端 Python Core”。Qt UI 和桌面 PyAV adapter 都不迁移，当前也不为未来移动端预建 FFI、RPC 或跨平台 UI 框架。
+| 阶段 | 当前目标 | 可移植边界 |
+| --- | --- | --- |
+| v0.9 | 真实素材导入、稳定 binding、`AVClipLink` 与关联编辑/history、Qt 最小桌面接入 | 建立 Core v0.2 / Project JSON v0.2；Qt 不实现 link、source-time 或原子规则 |
+| v0.10 | 桌面带声音的 A/V 同步预览 | 先定义平台无关 audio resolution/sample mapping 与 A/V sync 输入，再由 Qt/PyAV 桌面适配 |
+| v0.11 | 最小硬切 MP4 导出与首个产品闭环 | exporter 消费 Project/binding/timing；codec/muxer 保持后端私有，失败不改写 Project |
+| v0.12 | 桌面 UX、错误恢复和发布打包 | 改善 Qt 产品路径和分发，不把窗口/播放器/安装器状态推入 Core |
 
-这里的“平台原生移动 UI”只表示 UI 遵循目标移动平台的交互、生命周期和媒体能力，不选择 Swift/Kotlin、跨平台框架或具体架构。服务端路线也不自动授权建设多端同步、协作、长期云工程库或完整生产运维。
+每一阶段都服务第一代桌面产品，但不得为了快速完成 UI 复制领域规则。v0.9 不提前播放音频或导出；v0.10 不扩张专业混音；v0.11 不扩张特效/通用编码工作站；v0.12 不以发布为由引入专业 NLE 功能面。
 
-建议边界如下：
+完成桌面产品闭环前不启动移动端、服务端、上传、账号或云工程。未来若决定移动产品，再基于第 9 节重新评估部署方式；当前没有推荐服务端 Python Core 或共享原生 Core 的优先级。
 
-```text
-Mobile UI
-  ├─ 选择素材、描述目标、显示上传/处理状态
-  ├─ 播放服务端生成的预览
-  └─ 提交纯领域修正 intent
-          ↓
-Service adapter
-  ├─ AI / media pipeline（独立于 Core）
-  ├─ Compiler -> Core Project
-  ├─ Editing / History（会话级）
-  └─ 规范 Project JSON + 预览结果
-```
+## 7. 桌面 Qt 的正式产品角色
 
-服务 API 是未来需要单独设计的适配边界，不应把 Python dataclass、异常对象或内部集合直接暴露为协议。原型可以短命，但 Project JSON、时间、intent、错误和原子性不能用原型便利为由产生第二套语义。
+桌面 Qt 是第一代正式产品 UI，可以持续承担：
 
-## 7. 桌面 Qt 的未来角色
+1. 创建/打开本地工程、导入本地媒体和呈现明确错误。
+2. 展示 Core Project，并为普通创作者提供受限 Timeline 编辑、undo/redo 和保存入口。
+3. 在 v0.10 提供 A/V transport 与同步预览，在 v0.11 提供最小 MP4 导出入口，在 v0.12 完成错误恢复和发布体验。
+4. 承担自动测试之外的真实窗口、媒体、音频设备、保存重开和导出 smoke。
+5. 在不污染工程语义的前提下提供 AI 结果解释、诊断和少量高级信息。
 
-桌面 Qt 客户端保留，但角色从“潜在完整桌面编辑器”收敛为：
+Qt 可以拥有正式产品所需的布局、对话框、选择态、拖动反馈、播放器控件、进度和平台错误呈现，但不能：
 
-1. Core Project、editing 和媒体时间解析的参考消费者。
-2. 开发者诊断 AI 计划、源时间映射和错误码的可视化工具。
-3. 自动测试之外执行真实媒体、窗口和交互 smoke 的桌面载体。
-4. 必要时为内部或高级用户提供受限工程检查，不承诺专业 NLE 功能面。
+- 让 QGraphicsItem、ViewModel 或窗口模型成为 Project 数据源。
+- 在 Scene 内寻找 A/V partner、推断 binding、计算 source/sample time 或顺序修改多 Track。
+- 把 decoder、播放器时钟、音频设备、帧缓存、导出任务或 UI 恢复状态写入 Project JSON/history。
+- 因桌面输入便利而改变半开区间、精确 Time、错误码、undo/redo 或失败原子性。
+- 以正式产品为由规划完整 Premiere/DaVinci 功能集。
 
-可跨平台复用的是它验证的契约和测试向量；Qt Scene、播放器对象、快捷键、像素布局和桌面媒体后端都需要按平台重建。
+未来移动端可复用的是 Qt 所消费的契约和测试向量，不是 Qt Scene、播放器对象、快捷键、像素布局或桌面媒体后端。
 
 ## 8. v0.8 推荐定义
+
+本节保留 v0.8 的历史定义，用于解释当时已经完成的范围和跨平台成果。其“桌面参考预览”表述不追溯改写，但其中 Qt reference-only 与阶段完成后停止扩张的路线结论已由第 1、2、6、7 节的 desktop-first 正式产品路线替代。
 
 v0.8 已正式定义为：
 
@@ -153,38 +168,29 @@ v0.8 已正式定义为：
 
 具体领域 API、边界与验收记录见 `MOVIX_V2_V0_8_PLAN.md`。v0.8.1 Core resolver、v0.8.2 App/fake preview 与 v0.8.3 Qt 私有 PyAV 真实媒体预览均已完成。PyAV 是可撤销的桌面 optional runtime，不是未来移动媒体技术栈决定。
 
-## 9. 可观测触发条件
+## 9. 未来移动端的重新评估条件
 
-### 9.1 何时启动移动端工程原型
+移动端已延后，不再作为当前工程投入门槛。至少在以下事实具备后，才开启新的战略设计：
 
-可以先做访谈、可点击原型或人工 concierge 试验；它们不等于启动移动产品工程。建议同时满足以下门槛后，再投入真实移动 UI 与服务适配原型：
+1. v0.9–v0.12 已形成可安装、可创建/打开工程、可导入、可关联编辑、可 A/V 预览、可保存重开并可导出 MP4 的桌面产品闭环。
+2. Core v0.2、Project JSON v0.2、媒体时间、A/V link、音频逻辑时间、编辑原子性和必要语言无关测试向量已经稳定，能够作为第二平台验收基线。
+3. 已明确普通创作者为何需要移动入口，以及移动首版是否要求本地编辑、离线媒体、云 AI 或跨设备工程；不能只因为“视频常在手机拍摄”就启动实现。
+4. 已定义移动端最小工作流和非目标，并评估文件访问、后台生命周期、音视频播放、导出、包体、性能和隐私约束。
+5. 战略总对话明确授权移动端范围；在此之前不选择 Swift/Kotlin、Flutter、React Native、服务端方案或共享原生 Core。
 
-1. 至少访谈 12 名符合定义的普通手机创作者，其中至少 8 名确认该短视频工作流是重复发生的问题，并愿意试用 AI 主导方案。
-2. 用真实素材完成至少 8 次 concierge golden workflow；至少 4 次首稿可直接使用或只需不超过 3 次领域修正，至少 6 次能在 10 分钟主动操作时间内完成确认。
-3. 至少 70% 的目标试用者在看到明确的上传内容、保留期和删除说明后仍接受在线原型；拒绝原因必须记录。
-4. 试验素材中至少 80% 落在约定的 5–20 段、2–10 分钟包络内；否则先修订 golden workflow，而不是让原型暗中扩容。
-5. 服务端能够为该包络稳定产出可校验 Project 和可播放预览，并能记录端到端首稿等待、上传失败、编辑往返和原子拒绝；不要求此时已有完整导出。
+### 9.1 何时评估共享原生 Core
 
-这些数字是启动门槛，不是市场结论。若样本显示首要用户、上传接受度或修正负担不成立，应先回到产品定位，而不是以开发移动端来“继续验证”。
+只有移动端路线已经获批，并出现可测量的 Python 部署、双实现漂移、包体、启动时间或领域性能约束时，才评估共享原生 Core。评估必须先复用现有契约和语言无关向量完成小型 spike，比较嵌入 Python、服务调用、原生重写或其他方案；触发评估不等于选择 Rust。
 
-### 9.2 何时评估共享原生 Core / Rust
-
-只有出现下列至少一项持续、可归因的产品约束，并确认问题位于 Core 部署或领域逻辑而非 AI、上传、解码或渲染后，才启动技术评估：
-
-- 在合格试用者中，至少 30% 因弱网、上传成本或素材不得离开设备而无法完成 golden workflow，并明确需要离线/端侧编辑。
-- 远程领域修正的 p95 用户可见响应超过 500 ms，且在完成网络、批处理和服务端优化后仍导致至少 10% 的修正会话放弃。
-- 已确定必须同时维护 iOS 与 Android 的本地领域行为，连续两个里程碑中，重复实现或跨端语义缺陷消耗超过相关能力投入的 25%。
-- 经 profiling 证明 Python Core 本身而不是媒体/AI 管线成为已确认 SLO、服务器成本、包体或启动时间目标的主要阻塞，并且局部优化不能解决。
-- 已确认的渠道、隐私或合规要求强制 Project 加载和基础编辑在设备内完成，服务端执行不再可行。
-
-触发评估不等于决定 Rust 重写。评估阶段必须先定义目标指标，使用现有契约和语言无关测试向量完成小型 spike，比较 Rust 与其他可嵌入方案的 FFI、包体、性能、调试和团队维护成本。只有决定采用共享原生 Core 时再建立 ADR；若瓶颈实际在媒体解码或 AI 推理，则应处理对应管线，不迁移 Core。
+媒体解码、A/V 输出和导出性能问题应先归因到对应平台媒体管线，不能因为 Qt/PyAV 不可复用就误判 Core 必须重写。只有决定共享实现或固定跨进程协议时才建立 ADR。
 
 ## 10. 当前明确不做
 
 - 将 Python Core 改写为 Rust、C++、Kotlin、Swift 或 Dart。
 - 实现 iOS、Android 或 Web 产品。
 - 选择跨平台 UI 框架。
-- 建立生产级完整播放、导出、编码或媒体资产管线。
+- 建设服务端、上传、账号、云工程、远程渲染或多端同步。
+- 建立专业级播放器、混音台、特效合成、通用编码队列或媒体资产管理系统；v0.10/v0.11 只规划桌面最小 A/V 预览和硬切 MP4 导出。
 - 实现多端同步、多人协作或跨会话 history。
 - 让 PySide6 UI 在移动端运行。
 - 把 history 写入 Project JSON，或把 UI/播放器临时状态变成工程数据。
