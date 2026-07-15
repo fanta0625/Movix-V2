@@ -1,0 +1,343 @@
+from __future__ import annotations
+
+import json
+from copy import deepcopy
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from movix.app import (
+    ResolvedPreviewAudioContent,
+    ResolvedPreviewAudioSilence,
+    ResolvedPreviewOutsideTimeline,
+    resolve_preview_audio_at,
+)
+from movix.core import ContainerStreamBinding, CoreError, Project, Time, TimeRange
+from movix.media import (
+    AudioOutputSpec,
+    AudioSampleFormat,
+    AudioSampleWindow,
+    MediaError,
+    audio_sample_index_at_or_after,
+    map_audio_physical_time_to_timeline,
+    resolve_audio_sample_window,
+)
+
+
+VECTOR_ROOT = Path(__file__).parents[1] / "vectors" / "audio_playback" / "v0_1"
+VECTOR_SCHEMA = "movix.audio_playback.vector.v0.1"
+
+
+def _vectors() -> list[tuple[Path, dict[str, Any], dict[str, Any]]]:
+    vectors: list[tuple[Path, dict[str, Any], dict[str, Any]]] = []
+    for path in sorted(VECTOR_ROOT.glob("*.json")):
+        document = json.loads(path.read_text(encoding="utf-8"))
+        assert document["vector_schema"] == VECTOR_SCHEMA
+        for case in document["cases"]:
+            vectors.append((path, document, case))
+    return vectors
+
+
+@pytest.mark.parametrize(
+    ("path", "document", "case"),
+    _vectors(),
+    ids=lambda value: value.name if isinstance(value, Path) else None,
+)
+def test_audio_playback_vector(
+    path: Path,
+    document: dict[str, Any],
+    case: dict[str, Any],
+) -> None:
+    del path
+    project = (
+        None
+        if "project" not in document
+        else Project.from_dict(deepcopy(document["project"]))
+    )
+    before = (
+        project.to_dict()
+        if project is not None and case.get("assert_read_only")
+        else None
+    )
+
+    try:
+        actual = _execute(document, case, project)
+    except CoreError as error:
+        actual = {"kind": "error", "code": error.code.value}
+    except MediaError as error:
+        actual = {"kind": "error", "code": error.code}
+
+    assert actual == case["expected"], case["name"]
+    if before is not None:
+        assert project is not None
+        assert project.to_dict() == before
+
+
+def _execute(
+    document: dict[str, Any],
+    case: dict[str, Any],
+    project: Project | None,
+) -> dict[str, Any]:
+    operation = case["operation"]
+    if operation == "resolve_preview_audio":
+        assert project is not None
+        query = case["query"]
+        return _resolution_to_json(
+            resolve_preview_audio_at(
+                project,
+                query["timeline_id"],
+                _time(query["at"]),
+            )
+        )
+    if operation == "sample_index":
+        request = case["input"]
+        return {
+            "kind": "sample_index",
+            "index": audio_sample_index_at_or_after(
+                _time(request["at"]),
+                request["sample_rate"],
+            ),
+        }
+    if operation == "sample_window":
+        window = _window(case["input"])
+        return _window_to_json(window, case["input"])
+    if operation == "physical_time_to_timeline":
+        request = case["input"]
+        return {
+            "kind": "physical_time_to_timeline",
+            "timeline_time": _time_to_json(
+                map_audio_physical_time_to_timeline(
+                    physical_time=_time(request["physical_time"]),
+                    physical_first_presentation_time=_time(
+                        request["physical_first_presentation_time"]
+                    ),
+                    timeline_range=_range(request["timeline_range"]),
+                    source_range=_range(request["source_range"]),
+                )
+            ),
+        }
+    if operation == "partition":
+        return _partition_to_json(case["input"])
+    raise AssertionError(f"Unsupported vector operation: {operation}")
+
+
+def _window(value: dict[str, Any]) -> AudioSampleWindow:
+    return resolve_audio_sample_window(
+        timeline_range=_range(value["timeline_range"]),
+        source_range=_range(value["source_range"]),
+        source_sample_rate=value["source_sample_rate"],
+        output_spec=_output_spec(value["output_spec"]),
+    )
+
+
+def _output_spec(value: dict[str, Any]) -> AudioOutputSpec:
+    return AudioOutputSpec(
+        sample_rate=value["sample_rate"],
+        channel_count=value["channel_count"],
+        sample_format=AudioSampleFormat(value["sample_format"]),
+    )
+
+
+def _window_to_json(
+    window: AudioSampleWindow,
+    request: dict[str, Any],
+) -> dict[str, Any]:
+    physical_first_data = request.get("physical_first_presentation_time")
+    physical_first = (
+        None if physical_first_data is None else _time(physical_first_data)
+    )
+    samples = []
+    for output_frame in request.get("inspect_output_frames", []):
+        sample = {
+            "output_frame": output_frame,
+            "timeline_time": _time_to_json(
+                window.timeline_time_for_output_frame(output_frame)
+            ),
+            "source_time": _time_to_json(
+                window.source_time_for_output_frame(output_frame)
+            ),
+        }
+        if physical_first is not None:
+            sample["physical_phase_time"] = _time_to_json(
+                window.physical_phase_time_for_output_frame(
+                    output_frame,
+                    physical_first_presentation_time=physical_first,
+                )
+            )
+        samples.append(sample)
+
+    first_output_source_time = (
+        None
+        if window.output_frame_count == 0
+        else window.source_time_for_output_frame(window.output_start_frame)
+    )
+    selected_source_start_time = Time(
+        window.source_start_sample,
+        window.source_sample_rate,
+    )
+    return {
+        "kind": "sample_window",
+        "source_sample_range": {
+            "start": window.source_start_sample,
+            "end": window.source_end_sample,
+            "count": window.source_sample_count,
+        },
+        "output_frame_range": {
+            "start": window.output_start_frame,
+            "end": window.output_end_frame,
+            "count": window.output_frame_count,
+        },
+        "selected_source_start_time": _time_to_json(selected_source_start_time),
+        "first_output_source_time": (
+            None
+            if first_output_source_time is None
+            else _time_to_json(first_output_source_time)
+        ),
+        "selected_start_matches_first_output_phase": (
+            first_output_source_time == selected_source_start_time
+        ),
+        "samples": samples,
+    }
+
+
+def _partition_to_json(request: dict[str, Any]) -> dict[str, Any]:
+    left = _window(request["left"])
+    right = _window(request["right"])
+    physical_first = _time(request["physical_first_presentation_time"])
+    continuous = resolve_audio_sample_window(
+        timeline_range=TimeRange(
+            left.timeline_range.start,
+            left.timeline_range.duration + right.timeline_range.duration,
+        ),
+        source_range=TimeRange(
+            left.source_range.start,
+            left.source_range.duration + right.source_range.duration,
+        ),
+        source_sample_rate=left.source_sample_rate,
+        output_spec=left.output_spec,
+    )
+    boundary_frame = right.output_start_frame
+    right_source_time = right.source_time_for_output_frame(boundary_frame)
+    continuous_source_time = continuous.source_time_for_output_frame(boundary_frame)
+    right_physical_time = right.physical_phase_time_for_output_frame(
+        boundary_frame,
+        physical_first_presentation_time=physical_first,
+    )
+    continuous_physical_time = continuous.physical_phase_time_for_output_frame(
+        boundary_frame,
+        physical_first_presentation_time=physical_first,
+    )
+    return {
+        "kind": "partition",
+        "left_source_sample_range": _index_range(
+            left.source_start_sample,
+            left.source_end_sample,
+        ),
+        "right_source_sample_range": _index_range(
+            right.source_start_sample,
+            right.source_end_sample,
+        ),
+        "left_output_frame_range": _index_range(
+            left.output_start_frame,
+            left.output_end_frame,
+        ),
+        "right_output_frame_range": _index_range(
+            right.output_start_frame,
+            right.output_end_frame,
+        ),
+        "source_boundary_equal": left.source_end_sample
+        == right.source_start_sample,
+        "output_boundary_equal": left.output_end_frame
+        == right.output_start_frame,
+        "boundary_output_frame": boundary_frame,
+        "right_source_time": _time_to_json(right_source_time),
+        "continuous_source_time": _time_to_json(continuous_source_time),
+        "source_phase_equal": right_source_time == continuous_source_time,
+        "right_physical_phase_time": _time_to_json(right_physical_time),
+        "continuous_physical_phase_time": _time_to_json(continuous_physical_time),
+        "physical_phase_equal": right_physical_time == continuous_physical_time,
+    }
+
+
+def _index_range(start: int, end: int) -> dict[str, int]:
+    return {"start": start, "end": end, "count": end - start}
+
+
+def _resolution_to_json(result: object) -> dict[str, Any]:
+    if isinstance(result, ResolvedPreviewAudioContent):
+        return {
+            "kind": "content",
+            "timeline_id": result.timeline_id,
+            "timeline_range": _range_to_json(result.timeline_range),
+            "link_id": result.link_id,
+            "track_id": result.track_id,
+            "clip_id": result.clip_id,
+            "asset_id": result.asset_id,
+            "stream_id": result.stream_id,
+            "linked_video_stream_id": result.linked_video_stream_id,
+            "uri": result.uri,
+            "source_range": _range_to_json(result.source_range),
+            "asset_presentation_range": _range_to_json(
+                result.asset_presentation_range
+            ),
+            "declared_sample_rate": result.declared_sample_rate,
+            "binding": _binding_to_json(result.binding),
+            "linked_video_binding": _binding_to_json(
+                result.linked_video_binding
+            ),
+            "presentation_offset": _time_to_json(result.presentation_offset),
+            "linked_video_presentation_offset": _time_to_json(
+                result.linked_video_presentation_offset
+            ),
+        }
+    if isinstance(result, ResolvedPreviewAudioSilence):
+        return {
+            "kind": "silence",
+            "timeline_id": result.timeline_id,
+            "timeline_range": _range_to_json(result.timeline_range),
+            "reason": result.reason.value,
+        }
+    if isinstance(result, ResolvedPreviewOutsideTimeline):
+        return {
+            "kind": "outside_timeline",
+            "timeline_id": result.timeline_id,
+            "timeline_time": _time_to_json(result.timeline_time),
+            "timeline_duration": _time_to_json(result.timeline_duration),
+        }
+    raise AssertionError(f"Unknown resolution: {type(result).__name__}")
+
+
+def _binding_to_json(
+    binding: ContainerStreamBinding | None,
+) -> dict[str, Any] | None:
+    if binding is None:
+        return None
+    return {
+        "container_stream_index": binding.container_stream_index,
+        "kind": binding.kind.value,
+        "format_stream_id": binding.format_stream_id,
+    }
+
+
+def _time(value: dict[str, int]) -> Time:
+    return Time(value["value"], value["timescale"])
+
+
+def _range(value: dict[str, Any]) -> TimeRange:
+    return TimeRange(
+        start=_time(value["start"]),
+        duration=_time(value["duration"]),
+    )
+
+
+def _time_to_json(value: Time) -> dict[str, int]:
+    fraction = value.to_fraction()
+    return {"value": fraction.numerator, "timescale": fraction.denominator}
+
+
+def _range_to_json(value: TimeRange) -> dict[str, dict[str, int]]:
+    return {
+        "start": _time_to_json(value.start),
+        "duration": _time_to_json(value.duration),
+    }

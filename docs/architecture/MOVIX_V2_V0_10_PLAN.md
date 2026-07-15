@@ -2,13 +2,13 @@
 
 ## 文档状态
 
-- 状态：设计已战略确认，等待 v0.10.1 实施；本次修订不授权实现。
+- 状态：设计已战略确认；v0.10.1 已完成，当前等待 v0.10.2 实施。v0.10 全阶段仍在进行中。
 - 设计日期：2026-07-15。
-- 前置成果：v0.1 至 v0.9 已完成；当前自动测试基线为 486 passed、0 skipped，PySide6、PyAV 与真实 Qt/media 测试均实际执行，v0.9 bound/unbound 真实窗口 smoke 已由用户确认通过。
+- 前置成果：v0.1 至 v0.9 已完成；v0.10.1 新增平台无关 preview audio resolution、sample-grid/phase 纯 API、独立契约和语言无关向量。当前自动测试基线为 525 passed、0 skipped，PySide6、PyAV 与真实 Qt/media 测试均实际执行，v0.9 bound/unbound 真实窗口 smoke 已由用户确认通过。
 - 本阶段定位：在不改变 Core 工程真相、Project JSON 或 editing history 的前提下，为第一代 Qt 桌面产品建立可播放、可暂停、可 seek、可跨硬切/gap/相邻 Clip 边界运行的带声音 A/V 同步预览。
-- 真实来源：本文已固定战略总对话确认后的 v0.10 阶段契约，但不代表这些行为已经实施。v0.10.1 应把公开 sample/time 行为写入新的 media/playback 契约与语言无关向量；当前实际运行行为仍以代码和测试为准。
+- 真实来源：本文固定战略总对话确认后的 v0.10 阶段契约；v0.10.1 的公开 sample/time 行为已经写入 `docs/media/AUDIO_PLAYBACK_RESOLUTION_V0_1.md` 与语言无关向量。该契约和测试固定 v0.10.1 公开行为，后续 transport/backend 实际运行行为仍以对应代码与测试为准。
 - 历史冲突处理：v0.8 历史计划开头仍保留“最终鼠标复测等待中”、mobile-first 与 Qt reference-only 旧状态，v0.9 已完成计划仍把“进入 v0.10 独立设计”记作当时下一步；当前 PROJECT_CONTEXT、产品/可移植性文档、本计划状态与本任务输入已明确 v0.8/v0.9 完成、desktop-first 路线及 v0.10 战略确认。本文沿用当前来源，不追改已完成历史计划。
-- 本次范围：只修改阶段设计、当前上下文和文档索引；不实现代码、不新增或调整依赖、不修改测试或 fixture。
+- v0.10.1 范围：实现纯 Python resolution/sample-time API、测试与契约文档；未新增或调整依赖，未修改 Project JSON、Simple Plan、Qt、PyAV backend、transport、测试媒体 fixture 或产品方向。
 
 本文使用的“sample”有三种不同含义，不能混用：
 
@@ -401,9 +401,9 @@ saved_audio_presentation_offset - saved_video_presentation_offset
 
 设备新增、移除或默认 format 改变时，当前 generation 先停止并 reset；重新协商得到新的 AudioOutputSpec 后才建立新 generation/device epoch。不能在同一 output sample stream 中途改变 rate/format。
 
-### 5.10 API 草案
+### 5.10 v0.10.1 已确认 API
 
-以下名称用于固定职责，实施时仍须先搜索现有 API 并在 v0.10.1 契约确认：
+以下名称已由 v0.10.1 公共导出与 `AUDIO_PLAYBACK_RESOLUTION_V0_1.md` 固定：
 
 ~~~python
 class PreviewAudioSilenceReason(str, Enum):
@@ -433,7 +433,16 @@ class AudioSampleWindow:
     @property
     def output_frame_count(self) -> int: ...
 
+    def timeline_time_for_output_frame(self, output_frame: int) -> Time: ...
+
     def source_time_for_output_frame(self, output_frame: int) -> Time: ...
+
+    def physical_phase_time_for_output_frame(
+        self,
+        output_frame: int,
+        *,
+        physical_first_presentation_time: Time,
+    ) -> Time: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -484,6 +493,15 @@ def resolve_audio_sample_window(
     source_sample_rate: int,
     output_spec: AudioOutputSpec,
 ) -> AudioSampleWindow: ...
+
+
+def map_audio_physical_time_to_timeline(
+    *,
+    physical_time: Time,
+    physical_first_presentation_time: Time,
+    timeline_range: TimeRange,
+    source_range: TimeRange,
+) -> Time: ...
 ~~~
 
 resolve_preview_audio_at() 的 at 是非负 exact transport position，不要求本身对齐 edit rate。实现先计算 floor-aligned video_time 供既有 resolve_video_at() 使用，再把返回 segment 的 Timeline/source start 精确裁到 at；因此 pause/resume、underrun 重锚和编辑 refresh 不会重播上一视频帧内已经听过的音频。at>=duration 返回 outside，负值返回 invalid_time。
@@ -959,7 +977,7 @@ class AVPreviewCoordinator:
 
 ### 12.1 语言无关向量
 
-建议新增：
+v0.10.1 已新增：
 
 ~~~text
 tests/vectors/audio_playback/v0_1/*.json
@@ -1114,6 +1132,13 @@ offscreen、fake device 或“QAudioSink start 成功”都不能替代真实扬
 
 ### v0.10.1 平台无关音频解析与 sample-grid/phase 契约
 
+状态：已完成。实现结果：
+
+- `movix.app.resolve_preview_audio_at()` 已固定 visible linked original audio、精确 transport trim、最大连续 segment、gap/video-only/unlinked silence 与 outside。
+- `movix.media` 已公开 `AudioOutputSpec`、`AudioSampleWindow`、精确 ceil、绝对 output grid、`source_time(k)` 与 physical PTS→Timeline phase 映射。
+- `docs/media/AUDIO_PLAYBACK_RESOLUTION_V0_1.md` 和 `movix.audio_playback.vector.v0.1` 已落地；直接/向量定向测试 39 passed，全量基线 525 passed、0 skipped。
+- Project JSON、Simple Plan、依赖、PyAV/Qt/backend、fixture 均未修改；下一步为 v0.10.2。
+
 目标：
 
 - 落实已经战略确认的第3、5、9、17节。
@@ -1172,7 +1197,7 @@ offscreen、fake device 或“QAudioSink start 成功”都不能替代真实扬
 
 ## 15. 每个子版本可复制提示词
 
-### 15.1 v0.10.1 提示词
+### 15.1 v0.10.1 提示词（已执行，保留为范围记录）
 
 ~~~text
 请为 Movix v2 实现 v0.10.1“平台无关音频解析与 sample-grid/phase 契约”。
@@ -1181,7 +1206,7 @@ offscreen、fake device 或“QAudioSink start 成功”都不能替代真实扬
 
 非目标：不做 app transport/fake device、PyAV decode/resample、Qt、QAudioSink、真实声卡、导出、混音、波形、音量、J/L cut、移动端；不修改 Project JSON/Simple Plan；不新增第三方依赖。
 
-当前阶段与前置成果：v0.9 已最终验收；v0.10 设计已战略确认，当前等待 v0.10.1 实施。优先读 docs/PROJECT_CONTEXT.md、docs/architecture/MOVIX_V2_V0_10_PLAN.md、v0.9/v0.8计划、TIMELINE_CORE_V0_2.md、MEDIA_PROBE_IMPORT_V0_1.md、现有 core media_time、app/ui preview和相关tests/vectors。开始前用rg搜索audio/sample/resolution/window/preview等相近API，复用Time/TimeRange、link查询、严格binding和测试helper，不创建utils.py。
+当前阶段与前置成果（执行时）：v0.9 已最终验收；v0.10 设计已战略确认，当时等待 v0.10.1 实施。优先读 docs/PROJECT_CONTEXT.md、docs/architecture/MOVIX_V2_V0_10_PLAN.md、v0.9/v0.8计划、TIMELINE_CORE_V0_2.md、MEDIA_PROBE_IMPORT_V0_1.md、现有 core media_time、app/ui preview和相关tests/vectors。开始前用rg搜索audio/sample/resolution/window/preview等相近API，复用Time/TimeRange、link查询、严格binding和测试helper，不创建utils.py。
 
 模块边界与不变量：Core保持无媒体/UI第三方运行时依赖；节目选择属于app preview policy，sample-window纯计算属于movix.media；Core Stream ID不得当物理index；unbound领域合法但物理消费明确失败；audio source_range保持原始精确Time，sample量化只进入消费结果；source sample ownership/output count不能代替resampler时间相位，AudioResampler input PTS必须按Timeline映射重基或证明等价；所有API纯只读，不保存PyAV/Qt/decoder/device/buffer/clock。
 
@@ -1246,7 +1271,7 @@ offscreen、fake device 或“QAudioSink start 成功”都不能替代真实扬
 
 ## 16. 文档同步与版本边界
 
-本次设计修改：
+战略确认阶段修改：
 
 ~~~text
 docs/architecture/MOVIX_V2_V0_10_PLAN.md
@@ -1254,15 +1279,18 @@ docs/PROJECT_CONTEXT.md
 docs/DOCUMENTATION_INDEX.md
 ~~~
 
-本次不修改产品文档和可移植性策略，因为两者已经固定 v0.10 路线与平台边界，且本轮战略确认未改变产品方向。本文已记录确认后的 backend/clock 方向，但本次只修订文档，不修改依赖或实现。
+战略确认阶段未修改产品文档和可移植性策略，因为两者已经固定 v0.10 路线与平台边界，且确认未改变产品方向。
 
-实施时预计：
+v0.10.1 实施已同步：
 
-- 新增docs/media/AUDIO_PLAYBACK_RESOLUTION_V0_1.md或同等明确名称，固定sample/time/playback可观察契约。
-- v0.10.x进度写回本文、PROJECT_CONTEXT和索引。
+- 新增 `docs/media/AUDIO_PLAYBACK_RESOLUTION_V0_1.md`，固定 sample/time/playback resolution 可观察契约。
+- 新增 `tests/vectors/audio_playback/v0_1/` 及 Python 参考适配器；进度已写回本文、PROJECT_CONTEXT 和索引。
+- Project JSON v0.2、Simple Plan v0.1、产品方向、依赖、probe 公开行为和既有媒体 fixture 均未修改。
+
+后续实施要求：
+
 - backend/clock、processed-duration observation限制与阶段调优默认写入docs/adr/；如首次创建ADR目录，同步索引。ADR须在v0.10.3真实backend实施前完成，不阻塞v0.10.1。
 - 如果新增纯Core公共查询，才同步TIMELINE_CORE领域/API契约；推荐方案当前不要求。
-- Project JSON v0.2、Simple Plan v0.1保持不变。
 - MEDIA_PROBE_IMPORT_V0_1只在现有公开probe/binding行为变化时修改；播放契约另文维护，不把probe文档变成播放器杂物箱。
 
 v0.10.1–v0.10.4属于同一A/V预览能力族，全部写入本计划，不为每个子版本新建独立阶段计划。
@@ -1287,7 +1315,7 @@ v0.10.1–v0.10.4属于同一A/V预览能力族，全部写入本计划，不为
 v0.10只有同时满足以下项目才完成：
 
 1. 第17节战略确认已完成；v0.10.3真实backend实施前完成需要的ADR。
-2. 平台无关audio resolution/sample-grid契约和向量落地。
+2. 平台无关audio resolution/sample-grid契约和向量落地。（v0.10.1 已完成）
 3. 逻辑Time、physical PTS/sample和output sample三层没有混用或回写，resampler Timeline phase由向量和真实backend共同证明。
 4. adjacent cut、gap、outside、组合EOS的半开边界、sample count与相邻phase确定。
 5. audio processed-duration observation master、soft/hard sync与drift策略由fake-clock测试覆盖；调优值按当前ADR/测试默认一致。

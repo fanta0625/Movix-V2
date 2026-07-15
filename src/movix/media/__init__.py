@@ -1,5 +1,13 @@
-"""Public API for backend-independent local media probing and Asset import."""
+"""Public API for backend-independent media probing, import, and audio time."""
 
+from .audio_time import (
+    AudioOutputSpec,
+    AudioSampleFormat,
+    AudioSampleWindow,
+    audio_sample_index_at_or_after,
+    map_audio_physical_time_to_timeline,
+    resolve_audio_sample_window,
+)
 from .binding import select_bound_stream
 from .errors import MediaError, MediaErrorDetails
 from .importing import import_probed_asset
@@ -15,6 +23,9 @@ from .probe import (
 )
 
 __all__ = [
+    "AudioOutputSpec",
+    "AudioSampleFormat",
+    "AudioSampleWindow",
     "CadenceProbeMode",
     "IgnoredStream",
     "MediaDiagnostic",
@@ -24,7 +35,10 @@ __all__ = [
     "ProbedAudioStream",
     "ProbedStream",
     "ProbedVideoStream",
+    "audio_sample_index_at_or_after",
     "import_probed_asset",
+    "map_audio_physical_time_to_timeline",
     "probe_local_media",
+    "resolve_audio_sample_window",
     "select_bound_stream",
 ]

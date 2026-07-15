@@ -1,0 +1,126 @@
+{
+  "vector_schema": "movix.audio_playback.vector.v0.1",
+  "cases": [
+    {
+      "name": "negative_sample_boundary_is_invalid",
+      "operation": "sample_index",
+      "input": {
+        "at": { "value": -1, "timescale": 48000 },
+        "sample_rate": 48000
+      },
+      "expected": {
+        "kind": "error",
+        "code": "media_audio_sample_mapping_invalid"
+      }
+    },
+    {
+      "name": "zero_sample_rate_is_invalid",
+      "operation": "sample_index",
+      "input": {
+        "at": { "value": 0, "timescale": 1 },
+        "sample_rate": 0
+      },
+      "expected": {
+        "kind": "error",
+        "code": "media_audio_sample_mapping_invalid"
+      }
+    },
+    {
+      "name": "timeline_and_source_durations_must_match",
+      "operation": "sample_window",
+      "input": {
+        "timeline_range": {
+          "start": { "value": 0, "timescale": 1 },
+          "duration": { "value": 1, "timescale": 1 }
+        },
+        "source_range": {
+          "start": { "value": 0, "timescale": 1 },
+          "duration": { "value": 2, "timescale": 1 }
+        },
+        "source_sample_rate": 48000,
+        "output_spec": {
+          "sample_rate": 48000,
+          "channel_count": 2,
+          "sample_format": "int16"
+        }
+      },
+      "expected": {
+        "kind": "error",
+        "code": "media_audio_sample_mapping_invalid"
+      }
+    },
+    {
+      "name": "negative_timeline_start_is_invalid",
+      "operation": "sample_window",
+      "input": {
+        "timeline_range": {
+          "start": { "value": -1, "timescale": 7 },
+          "duration": { "value": 1, "timescale": 1 }
+        },
+        "source_range": {
+          "start": { "value": 0, "timescale": 1 },
+          "duration": { "value": 1, "timescale": 1 }
+        },
+        "source_sample_rate": 48000,
+        "output_spec": {
+          "sample_rate": 48000,
+          "channel_count": 2,
+          "sample_format": "int16"
+        }
+      },
+      "expected": {
+        "kind": "error",
+        "code": "media_audio_sample_mapping_invalid"
+      }
+    },
+    {
+      "name": "output_spec_rejects_more_than_stereo",
+      "operation": "sample_window",
+      "input": {
+        "timeline_range": {
+          "start": { "value": 0, "timescale": 1 },
+          "duration": { "value": 1, "timescale": 1 }
+        },
+        "source_range": {
+          "start": { "value": 0, "timescale": 1 },
+          "duration": { "value": 1, "timescale": 1 }
+        },
+        "source_sample_rate": 48000,
+        "output_spec": {
+          "sample_rate": 48000,
+          "channel_count": 6,
+          "sample_format": "int16"
+        }
+      },
+      "expected": {
+        "kind": "error",
+        "code": "media_audio_output_spec_invalid"
+      }
+    },
+    {
+      "name": "output_end_frame_is_exclusive",
+      "operation": "sample_window",
+      "input": {
+        "timeline_range": {
+          "start": { "value": 0, "timescale": 1 },
+          "duration": { "value": 1, "timescale": 1 }
+        },
+        "source_range": {
+          "start": { "value": 0, "timescale": 1 },
+          "duration": { "value": 1, "timescale": 1 }
+        },
+        "source_sample_rate": 48000,
+        "output_spec": {
+          "sample_rate": 48000,
+          "channel_count": 2,
+          "sample_format": "int16"
+        },
+        "inspect_output_frames": [48000]
+      },
+      "expected": {
+        "kind": "error",
+        "code": "media_audio_output_frame_out_of_range"
+      }
+    }
+  ]
+}

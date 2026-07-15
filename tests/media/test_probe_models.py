@@ -15,8 +15,11 @@ from movix.media import (
 from .support import make_probe
 
 
-def test_media_public_api_exports_probe_import_and_binding_boundary() -> None:
+def test_media_public_api_exports_probe_import_binding_and_audio_time() -> None:
     expected = {
+        "AudioOutputSpec",
+        "AudioSampleFormat",
+        "AudioSampleWindow",
         "CadenceProbeMode",
         "IgnoredStream",
         "MediaDiagnostic",
@@ -26,8 +29,11 @@ def test_media_public_api_exports_probe_import_and_binding_boundary() -> None:
         "ProbedAudioStream",
         "ProbedStream",
         "ProbedVideoStream",
+        "audio_sample_index_at_or_after",
         "import_probed_asset",
+        "map_audio_physical_time_to_timeline",
         "probe_local_media",
+        "resolve_audio_sample_window",
         "select_bound_stream",
     }
 

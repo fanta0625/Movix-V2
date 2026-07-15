@@ -1,0 +1,304 @@
+# Movix Audio Playback Resolution v0.1 契约
+
+## 1. 文档状态与范围
+
+- 状态：已实现（Movix v0.10.1）。
+- 公共导入路径：`movix.app` 的 preview audio policy，以及 `movix.media` 的纯 sample/time API。
+- 前置契约：`TIMELINE_CORE_V0_2.md`、`TIMELINE_CORE_PYTHON_API_V0_2.md`、`MEDIA_PROBE_IMPORT_V0_1.md`。
+- 阶段来源：`MOVIX_V2_V0_10_PLAN.md` 第 3、5、9、17 节。
+- 真实来源：本文、`tests/app/test_preview_audio.py`、`tests/media/test_audio_time.py` 与 `tests/vectors/audio_playback/v0_1/` 共同固定公开行为。
+
+本文只定义平台无关的节目解析、精确 sample-grid ownership 与 resampler 时间相位。它不定义 app transport/state machine、decoder、PyAV `AudioResampler` 接法、Qt、`QAudioSink`、设备时钟、PCM buffer、真实声卡、混音、导出或波形。
+
+## 2. 模块与依赖边界
+
+```text
+Core Project + exact transport Time
+        ↓
+movix.app.resolve_preview_audio_at()       第一代产品节目政策
+        ↓
+immutable content / silence / outside
+        ↓
+movix.media.resolve_audio_sample_window()  纯 sample/time 消费计算
+```
+
+- `movix.core` 不依赖 `movix.app`、`movix.media`、PyAV、Qt 或音频设备。
+- `movix.app` 的解析实现只依赖 Core 纯值与查询；它不导入 PyAV 或 PySide6。
+- `movix.media.audio_time` 只依赖 Core 的 `Time` / `TimeRange` 和本包稳定错误类型，不导入 PyAV 或 Qt。
+- 节目选择属于 app preview policy；sample window 和 physical PTS 映射属于 media 纯计算。
+- 所有返回值均为不可变纯值，不返回 Project 实体引用、decoder、frame、buffer、device 或 clock。
+
+## 3. 时间与 sample 术语
+
+对一个已解析的 linked audio segment：
+
+```text
+Timeline range:        [T0, T1)
+Audio local range:     [S0, S1)
+Asset presentation:    [presentation_offset + S0,
+                        presentation_offset + S1)
+
+S1 - S0 == T1 - T0
+```
+
+本文区分：
+
+1. Project 中的连续逻辑 `Time` / `TimeRange`；
+2. 一次物理流消费中的 source PCM sample ownership；
+3. 一次具体 `AudioOutputSpec` 上的 output PCM frame ownership。
+
+多声道同一采样时刻的全部 channel sample 合称一个 output frame。第 2、3 类只存在于消费结果，不能写回 Project 或 history。
+
+## 4. Preview audio resolution
+
+### 4.1 公共 API
+
+```python
+class PreviewAudioSilenceReason(str, Enum):
+    VIDEO_GAP = "video_gap"
+    VISIBLE_VIDEO_UNLINKED = "visible_video_unlinked"
+    VIDEO_ONLY_ASSET = "video_only_asset"
+
+
+def resolve_preview_audio_at(
+    project: Project,
+    timeline_id: EntityId,
+    at: Time,
+) -> PreviewAudioResolution: ...
+```
+
+`PreviewAudioResolution` 是以下不可变纯值的联合：
+
+- `ResolvedPreviewAudioContent`
+- `ResolvedPreviewAudioSilence`
+- `ResolvedPreviewOutsideTimeline`
+
+### 4.2 节目选择
+
+解析器只选择 `at` 处当前 visible video 的 `AVClipLink` original audio：
+
+1. 视频层顺序沿用 `resolve_video_at()` 的 bottom → top 语义，最后一层为 visible video。
+2. visible video 有合法 link 时，返回该 link 的 audio member；被覆盖的 lower linked audio 不播放。
+3. visible video 未 link 时返回 `VISIBLE_VIDEO_UNLINKED` silence；同 Asset 中存在音频 Stream 也不得自行配对。
+4. video-only Asset 返回 `VIDEO_ONLY_ASSET` silence。
+5. 没有 visible video 返回 `VIDEO_GAP` silence。
+6. unlinked audio、audio-only Track 和其他音频 Clip 不参与 v0.1 节目选择。
+
+这是一项产品政策，不是 Core 的自动配对规则。
+
+### 4.3 精确 transport position 与最大 segment
+
+- `at` 必须是非负精确 `Time`，不要求对齐 Timeline edit rate。
+- 实现只为调用既有 `resolve_video_at()` 把 `at` floor 到 edit-rate frame；返回的 audio `timeline_range.start` 和 `source_range.start` 必须重新精确裁到原始 `at`。
+- content 的 `source_range.start` 为 `audio_clip.source_range.start + (at - audio_clip.timeline_range.start)`。
+- result range 为从 `at` 到下一次 visible video 选择变化或 Timeline end 的最大连续半开区间。上层遮挡开始/结束、hard cut 和 gap 边界都会截断当前结果。
+- `at >= timeline.duration` 返回 outside；`at == duration` 不属于 Timeline。
+
+因此 pause/resume 或后续重锚不会把音频退回同一视频帧的起点。
+
+### 4.4 Content 结果与 binding
+
+`ResolvedPreviewAudioContent` 固定以下信息：
+
+```text
+timeline/link/track/clip/asset/stream IDs
+linked video stream ID
+URI
+exact timeline/source/asset-presentation ranges
+declared audio sample rate
+audio/video ContainerStreamBinding | None
+audio/video presentation offset
+```
+
+- Core Stream ID 只作为领域 ID，绝不能当作 container stream index。
+- bound、unbound 和 mixed link 在领域解析层同样返回 content；解析器不推断或回退物理流。
+- 后续物理消费者遇到 audio binding 缺失必须以既有严格 binding 语义返回 `media_binding_missing`，不能回退唯一 audio stream。
+- `presentation_offset` 是 Core 保存的 Asset 相对偏移，不是重新打开媒体后观察到的物理首 PTS。
+
+## 5. Output spec
+
+```python
+class AudioSampleFormat(str, Enum):
+    UINT8 = "uint8"
+    INT16 = "int16"
+    INT32 = "int32"
+    FLOAT32 = "float32"
+
+
+@dataclass(frozen=True, slots=True)
+class AudioOutputSpec:
+    sample_rate: int
+    channel_count: int
+    sample_format: AudioSampleFormat
+```
+
+- `sample_rate` 必须是正整数。
+- v0.1 只表达 mono 或 stereo；`channel_count` 必须为 1 或 2。
+- `sample_format` 必须是 `AudioSampleFormat` 枚举实例。
+- 本纯值不表示设备已经支持该格式。v0.10.3 的 Qt adapter 必须按阶段契约对每个候选调用 `QAudioDevice.isFormatSupported()`，不得从能力范围猜组合。
+- 协商结果仅属于当前 playback session，不进入 Project/JSON。
+
+## 6. 精确 sample-grid 契约
+
+### 6.1 唯一量化规则
+
+```python
+def audio_sample_index_at_or_after(at: Time, sample_rate: int) -> int: ...
+```
+
+对非负精确 `Time t` 和正整数 rate `R`：
+
+```text
+Q_R(t) = ceil(t * R)
+```
+
+计算直接使用有理数整数 ceil，不得先转 float、毫秒或微秒。半开区间 `[a,b)` 在 rate `R` 上的规范 index range 为：
+
+```text
+[Q_R(a), Q_R(b))
+count = Q_R(b) - Q_R(a)
+```
+
+这选择所有满足 `a <= n/R < b` 的 sample/frame。相邻 `[a,b)` 与 `[b,c)` 共享同一个 `Q_R(b)`，既不重叠也不产生累计一 sample 空洞。
+
+例如：
+
+```text
+Q_48000(1001/30000) = ceil(1601.6) = 1602
+```
+
+Project 中的切点仍是 `1001/30000`，不会被改写为 `1602/48000`。
+
+### 6.2 `AudioSampleWindow`
+
+```python
+def resolve_audio_sample_window(
+    *,
+    timeline_range: TimeRange,
+    source_range: TimeRange,
+    source_sample_rate: int,
+    output_spec: AudioOutputSpec,
+) -> AudioSampleWindow: ...
+```
+
+两个 range 必须从非负时间开始且 duration 完全相等。结果固定：
+
+```text
+source_start_sample = Q_Rsrc(S0)
+source_end_sample   = Q_Rsrc(S1)
+output_start_frame  = Q_Rout(T0)
+output_end_frame    = Q_Rout(T1)
+```
+
+`source_sample_count` 和 `output_frame_count` 分别为对应 end-start。所有 index 均为非负整数，end 不属于窗口。
+
+output grid 锚定绝对 Timeline，而不是每个 Clip 的局部 duration：
+
+```text
+timeline_time(k) = k / Rout
+source_time(k)   = S0 + (timeline_time(k) - T0)
+```
+
+公开方法：
+
+```python
+window.timeline_time_for_output_frame(k) -> Time
+window.source_time_for_output_frame(k) -> Time
+window.physical_phase_time_for_output_frame(
+    k,
+    physical_first_presentation_time=first_pts,
+) -> Time
+window.timeline_time_for_physical_time(
+    p,
+    physical_first_presentation_time=first_pts,
+) -> Time
+```
+
+`k` 必须满足 `output_start_frame <= k < output_end_frame`。绝对 output index 负责 PCM ownership、连续性和 buffer 校验，不表示设备已精确播放的 frame count。
+
+`source_start_sample/source_end_sample` 只有在物理流已证明从首 presentation 起形成连续 sample grid 时，才能解释为物理 sample ordinal；否则 backend 必须按逐 sample PTS 判断 ownership 或失败。
+
+## 7. Physical PTS 与 resampler phase
+
+```python
+def map_audio_physical_time_to_timeline(
+    *,
+    physical_time: Time,
+    physical_first_presentation_time: Time,
+    timeline_range: TimeRange,
+    source_range: TimeRange,
+) -> Time: ...
+```
+
+设物理 source sample 的精确 presentation time 为 `p`，重新打开且严格选择绑定流后验证的首 presentation time 为 `physical_first_presentation_time`：
+
+```text
+timeline_time = T0 + ((p - physical_first_presentation_time) - S0)
+```
+
+反向得到 output frame `k` 应对应的物理相位：
+
+```text
+p(k) = physical_first_presentation_time + source_time(k)
+```
+
+契约要求：
+
+1. PyAV backend 后续送入 `AudioResampler` 的 input PTS/time base 必须按上述 Timeline 映射重基，或用测试证明数学等价。
+2. 只选择 `[Q_Rsrc(S0), Q_Rsrc(S1))` 并把输出裁为目标 count，不足以证明 phase 正确。
+3. 首个 owned source sample 的时间通常不等于首个 output frame 的 `source_time(k)`；语言向量明确保留此未重基反例。
+4. hard cut 两侧可以 reset resampler，但每侧都必须从各自 `T0/S0/first PTS` 建立相位。
+5. 连续引用同一 source 的相邻 segment 必须与一次连续映射具有相同边界 phase。
+6. 本契约固定时间、ownership、count 和 phase，不要求不同重采样实现产生 bit-exact PCM 数值。
+
+`physical_first_presentation_time` 可以为负或非零；它是一次物理媒体观察，不保存进 `AudioSampleWindow`、Project 或 history。Core `presentation_offset` 仍是独立的 Asset 相对逻辑值。
+
+## 8. 错误语义
+
+| 条件 | 稳定错误 |
+| --- | --- |
+| preview `at` 为负或不是 `Time` | Core `invalid_time` |
+| Project/timeline/实体或既有 link 领域状态非法 | 对应既有 `CoreError` |
+| sample boundary/rate 非法，range 起点为负或 duration 不同 | `media_audio_sample_mapping_invalid` |
+| output rate、channel count 或 sample format 非法 | `media_audio_output_spec_invalid` |
+| 查询的 output frame 不在窗口半开范围 | `media_audio_output_frame_out_of_range` |
+| content 的物理 audio binding 缺失 | 本解析仍返回 content；后续物理消费返回 `media_binding_missing` |
+
+本文不把媒体离线、decode、resample、设备或 sink 错误映射为 silence。这些错误在 v0.10.3 backend 契约中实现；gap、unlinked 和 video-only 才是规范 silence。
+
+## 9. 只读、持久化与线程语义
+
+- 所有 v0.1 API 都是同步纯计算，不启动线程、不打开文件、不缓存 decoder，也不访问音频设备。
+- 调用前后 `Project.to_dict()` 必须相等。
+- `AudioClip.source_range` 保持原始精确逻辑 `TimeRange`；sample 量化只出现在 `AudioSampleWindow`。
+- Project JSON v0.2 与 Simple Plan JSON v0.1 均不增加字段。
+- Project/history 不保存 resolution、window、binding 推断、output spec、physical first PTS、decoder、resampler、buffer、device、clock 或播放状态。
+
+## 10. 语言无关向量与验收范围
+
+向量目录：
+
+```text
+tests/vectors/audio_playback/v0_1/*.json
+```
+
+schema 固定为 `movix.audio_playback.vector.v0.1`。向量覆盖：
+
+- exact ceil、半开区间与 30000/1001 + 48 kHz = 1602；
+- 绝对 Timeline output grid 与相邻 partition；
+- 44.1 kHz ↔ 48 kHz 双向 rate conversion；
+- 非零/分数 `T0`、`S0`、physical first PTS 与 Core presentation offset；
+- `source_time(k)`、physical phase、相邻连续 source phase；
+- 未重基 PTS 但 output count 正确的反例；
+- top visible linked/unlinked、lower covered linked、gap、video-only、outside；
+- bound/unbound resolution 与 Project 只读；mixed binding 另由直接单测固定；
+- 负时间、非法 rate/spec、duration mismatch 与 output end-exclusive 错误。
+
+Python 参考适配器位于 `tests/app/test_audio_playback_vectors.py`。向量不是服务 wire format，也不承诺 PCM bit-exact。
+
+## 11. 后续阶段边界
+
+- v0.10.2 才实现 app A/V transport/state machine、fake clock/device/decoder、processed-duration observation、sync 和组合 EOS。
+- v0.10.3 才实现 PyAV decode/resample phase 证明、严格物理 binding、QAudioSink adapter、设备格式逐候选验证、buffer/worker/cancel 生命周期和真实 fixture。
+- v0.10.4 才接入正式 Qt transport 并执行真实声卡/audible sync smoke。
+- 桌面 playback backend/master clock ADR 是 v0.10.3 前置门槛，不阻塞本 v0.1 契约。
