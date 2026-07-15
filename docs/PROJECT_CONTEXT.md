@@ -42,7 +42,7 @@ Qt Timeline 编辑
 
 ## 2. 当前状态
 
-v0.1 至 v0.8、v0.9.1–v0.9.4，以及 v0.10.1“平台无关音频解析与 sample-grid/phase 契约”和 v0.10.2“App A/V 状态机、fake clock/device 与同步调度”均已完成。用户已确认 v0.9 计划第 14.3 节 bound/unbound 真实 Qt 窗口人工 smoke 全部通过，v0.9 已最终验收完成。v0.10 全阶段仍在进行中，当前尚未接入真实音频 backend 或正式 Qt transport。
+v0.1 至 v0.8、v0.9.1–v0.9.4，以及 v0.10.1“平台无关音频解析与 sample-grid/phase 契约”和 v0.10.2“App A/V 状态机、fake clock/device 与同步调度”均已完成。用户已确认 v0.9 计划第 14.3 节 bound/unbound 真实 Qt 窗口人工 smoke 全部通过，v0.9 已最终验收完成。v0.10 全阶段仍在进行中；`ADR-0001` 已于 2026-07-16 战略终审接受，v0.10.3“PyAV 连续音频后端与 Qt QAudioSink adapter”已获实现授权，但当前尚未接入真实音频 backend 或正式 Qt transport。
 
 当前已具备：
 
@@ -161,11 +161,11 @@ v0.9.4 已完成并最终验收：
 - app 任一成员 intent、双 Track/双 Stream clamp、安全 bootstrap 与 create/open 分支已落地；Asset import 不进入活跃 Timeline history。
 - Qt link feedback、Ctrl+B split、严格 binding 多流选择、unbound 错误和 display transform 已落地；bound/unbound sample Projects 位于 `tests/fixtures/media/`。
 
-v0.10“桌面带声音 A/V 同步预览”设计已战略确认；v0.10.1 与 v0.10.2 已完成，当前等待 v0.10.3 前置 ADR 与真实 backend 实施，见 `docs/architecture/MOVIX_V2_V0_10_PLAN.md`、`docs/media/AUDIO_PLAYBACK_RESOLUTION_V0_1.md` 与 `docs/app/AV_PREVIEW_COORDINATION_V0_1.md`。已实现部分把当前 visible video 的 AVClipLink 原声作为唯一节目源，以精确有理 ceil 规则映射绝对 Timeline output grid，并以纯 API 固定 physical PTS/resampler phase；纯 app 状态机进一步固定 run 级 audio/monotonic master、`processed_duration: Time` observation、buffer/sync、组合 EOS、错误与生命周期。尚未实现的桌面 backend 仍采用战略确认的 PyAV 解码/重采样与 QAudioSink 输出方向；不能把 `processedUSecs()` 反推为精确已播放 PCM frame 数。48 kHz stereo Int16 优先及受限 fallback 的每个候选必须逐一通过 `QAudioDevice.isFormatSupported`。soft/hard sync 与 buffer 数值是 v0.10 初始工程调优值，不进入 Project/JSON；v0.10.3 可凭真实设备证据调整并同步 ADR/测试默认。
+v0.10“桌面带声音 A/V 同步预览”设计已战略确认；v0.10.1 与 v0.10.2 已完成，桌面 backend/clock 选择已写入并正式接受 `docs/adr/0001-desktop-playback-backend-and-master-clock.md`，v0.10.3 已获实现授权。详细边界见该 ADR、`docs/architecture/MOVIX_V2_V0_10_PLAN.md`、`docs/media/AUDIO_PLAYBACK_RESOLUTION_V0_1.md` 与 `docs/app/AV_PREVIEW_COORDINATION_V0_1.md`。已实现部分把当前 visible video 的 AVClipLink 原声作为唯一节目源，以精确有理 ceil 规则映射绝对 Timeline output grid，并以纯 API 固定 physical PTS/resampler phase；纯 app 状态机进一步固定 run 级 audio/monotonic master、`processed_duration: Time` observation、buffer/sync、组合 EOS、错误与生命周期。尚未实现的桌面 backend 仍采用 PyAV 解码/重采样与 QAudioSink 输出方向；不能把 `processedUSecs()` 反推为精确已播放 PCM frame 数。48 kHz stereo Int16 优先及受限 fallback 的每个候选必须逐一通过 `QAudioDevice.isFormatSupported`。soft/hard sync 与 buffer 数值是 v0.10 初始工程调优值，不进入 Project/JSON；v0.10.3 可凭真实设备证据调整并同步 ADR/测试默认。任何依赖范围或非调优契约变化仍必须重新战略确认。
 
 v0.9 的完成范围仅为真实素材导入与关联 A/V 编辑基础；不代表带声音预览完成，不代表 MP4 导出完成，也不代表第一代桌面产品闭环完成。
 
-当前产品路线固定为：v0.9 真实素材导入与关联 A/V 编辑；v0.10 桌面带声音 A/V 同步预览；v0.11 最小硬切 MP4 导出与首个端到端闭环；v0.12 桌面产品 UX、错误恢复和发布打包。v0.10 计划第 17 节总体方向及 1–10 项已战略确认，v0.10.1/v0.10.2 均已完成且没有遗留实现阻塞；当前下一步是 v0.10.3“PyAV 连续音频后端与 Qt QAudioSink adapter”。桌面 playback backend/master clock ADR 必须先完成并回流战略总对话；任何依赖或版本范围变化仍需单独确认。
+当前产品路线固定为：v0.9 真实素材导入与关联 A/V 编辑；v0.10 桌面带声音 A/V 同步预览；v0.11 最小硬切 MP4 导出与首个端到端闭环；v0.12 桌面产品 UX、错误恢复和发布打包。v0.10 计划第 17 节总体方向及 1–10 项已战略确认，v0.10.1/v0.10.2 均已完成且没有遗留实现阻塞；`ADR-0001` 已正式接受并授权 v0.10.3。当前下一步是实施 v0.10.3“PyAV 连续音频后端与 Qt QAudioSink adapter”；任何依赖范围、版本范围或非调优契约变化仍需单独确认。
 
 ## 5. 按任务阅读文档
 
@@ -174,6 +174,7 @@ v0.9 的完成范围仅为真实素材导入与关联 A/V 编辑基础；不代�
 - 修改本地媒体 probe/import、cadence/display 归一化或物理 binding 选择：`docs/media/MEDIA_PROBE_IMPORT_V0_1.md`
 - 修改 preview audio 节目解析、sample-grid、physical PTS 或 resampler phase 纯契约：`docs/media/AUDIO_PLAYBACK_RESOLUTION_V0_1.md`
 - 修改平台无关 A/V transport 状态、端口、processed-duration master、buffer/sync、EOS、错误、fake 或 editing refresh：`docs/app/AV_PREVIEW_COORDINATION_V0_1.md`
+- 审核或实现第一代桌面 playback backend、QAudioSink master observation、格式协商、替换触发条件与真实设备证据：`docs/adr/0001-desktop-playback-backend-and-master-clock.md`
 - 修改 Simple Plan 或 Compiler：`docs/formats/SIMPLE_PLAN_JSON_V0_1.md`
 - 修改 UI、app、editing 或回顾 v0.7：优先读 `docs/architecture/MOVIX_V2_V0_7_PLAN.md`，并按需回顾 `docs/architecture/MOVIX_V2_V0_6_PLAN.md`、`docs/architecture/MOVIX_V2_ARCHITECTURE_V0_2.md`
 - 设计或实现媒体时间解析、playhead、Qt 参考预览：`docs/architecture/MOVIX_V2_V0_8_PLAN.md`
