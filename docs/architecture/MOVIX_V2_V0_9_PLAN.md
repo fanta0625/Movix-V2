@@ -2,14 +2,14 @@
 
 ## 文档状态
 
-- 状态：设计已由战略总对话确认；v0.9.1 已完成，下一步为 v0.9.2。
+- 状态：设计已由战略总对话确认；v0.9.1、v0.9.2 已完成，下一步为 v0.9.3。
 - 前置成果：v0.1 至 v0.8 和 v0.9.1 已完成；Core v0.2 已有 Stream binding/presentation offset、显式视频帧率模式/显示变换、连续音频逻辑时间、与 binding 解耦的 `AVClipLink` 及查询/创建 API；Project JSON writer 已提升为 v0.2 并支持 v0.1 单向迁移。editing 已有单 Clip 操作的会话内 undo/redo、redo 分支和保存基线；Qt 已有私有 PyAV 静音参考预览。
 - 本阶段定位：为第一代 Qt 桌面产品建立真实本地媒体导入基础，把物理流确定性转换为带绑定的 Core Asset/AssetStream，并建立与 binding 解耦的同源视频/原声音频领域关系、跨 Track 原子编辑、可撤销历史和最小桌面产品接入。
-- 真实来源：本文固定 v0.9 的设计与实施顺序。v0.9.1 当前公开行为以 `TIMELINE_CORE_V0_2.md`、`TIMELINE_CORE_PYTHON_API_V0_2.md`、`PROJECT_JSON_V0_2.md` 和契约测试为准；后续子阶段在完成前仍以已实现契约为边界，不能只依赖本文草案。
+- 真实来源：本文固定 v0.9 的设计与实施顺序。v0.9.1 当前公开行为以 `TIMELINE_CORE_V0_2.md`、`TIMELINE_CORE_PYTHON_API_V0_2.md`、`PROJECT_JSON_V0_2.md` 和契约测试为准；v0.9.2 媒体公开行为以 `MEDIA_PROBE_IMPORT_V0_1.md`、normalized-probe 向量、真实 fixtures 和 `tests/media` 契约测试为准；后续子阶段在完成前仍以已实现契约为边界，不能只依赖本文草案。
 - 当前文档冲突处理：`docs/PROJECT_CONTEXT.md`、`docs/DOCUMENTATION_INDEX.md` 与本任务输入均把 v0.8 视为已完成；`MOVIX_V2_V0_8_PLAN.md` 开头仍有一处“最终鼠标复测等待中”的旧状态文字。按仓库真实来源层级，以当前 Context 和本任务明确意图为准，本阶段不追改已完成的 v0.8 历史计划。
 - 与 v0.8 历史行为的演进：v0.8 在 Project 尚无 binding 时允许“容器内恰好一条视频流”的参考预览；v0.9 的 binding-aware 物理消费者不再把唯一流当作稳定绑定。v0.9 实施后，任何 unbound Stream 的真实媒体请求都明确返回 `media_binding_missing`，但该 Stream 及其 `AVClipLink` 在 Core 领域中仍可合法存在。此变化只写入新契约，不追改 v0.8 历史计划。
 - 与产品路线的演进：v0.8 的 Qt reference-only、“完成后停止扩张 Qt”和 mobile-first 结论是历史阶段边界，已由当前 **desktop-first、not desktop-only** 路线替代。Qt 从 v0.9 起是第一代正式产品 UI，但领域真相、媒体时间、A/V link、编辑原子性和物理媒体后端仍不得进入 Qt Scene/ViewModel 私有状态。v0.8 历史计划保持原样。
-- 实施进度：v0.9.1 已完成 Core/Project JSON/测试/契约文档；没有引入 runtime dependency，也没有修改 Simple Plan v0.1 或 v0.8 历史计划。PyAV probe、真实导入和物理媒体消费仍从 v0.9.2 开始。
+- 实施进度：v0.9.1 已完成 Core/Project JSON/测试/契约文档；v0.9.2 已新增 `movix.media`、optional `[media]` PyAV、不可变 probe、原子真实 Asset 导入、严格 binding 选择、normalized-probe 向量和五个可再生真实 fixtures。Core runtime、Simple Plan v0.1、v0.8 历史计划和 Qt 行为均未修改；下一步为 v0.9.3 Core 关联 A/V 原子编辑。
 
 ## 1. 目标、非目标与阶段闭环
 
@@ -393,6 +393,12 @@ def import_probed_asset(
     stream_ids: Mapping[int, EntityId] | None = None,
     metadata: Metadata | None = None,
 ) -> Asset: ...
+
+
+def select_bound_stream(
+    probe: MediaProbe,
+    stream: AssetStream,
+) -> ProbedStream: ...
 ```
 
 契约：
@@ -407,6 +413,7 @@ def import_probed_asset(
 - 只要存在至少一条可用视频或音频流，video-only、audio-only 和无音频视频都可以导入。零可用 A/V 流返回明确媒体错误。
 - 多视频、多音频全部导入；导入阶段不替用户选择“第一个”。创建关联 Clip 时必须显式提供一个 video stream ID 与一个 audio stream ID。
 - 同一 URI 可被多次导入为不同 Asset；v0.9 不做内容去重、hash 资产库或自动 relink。
+- `select_bound_stream()` 在纯 probe stream table 上固定第 6.2 节的 global index/kind/optional format ID 校验与 `media_binding_*` 错误；它不返回或泄露 PyAV Stream。后续真实 decoder/exporter 打开 container 后必须执行相同选择顺序。
 
 本地 I/O path 与持久化 URI 必须分开：`probe_local_media(path)` 使用平台路径打开文件，`import_probed_asset(..., uri=...)` 原样保存调用方提供的 URI。桌面 app bootstrap 在 Project JSON 已有目录且素材位于该目录下时可写规范的相对 URI；否则写绝对 `file:` URI，不把 Windows 绝对路径当作跨平台格式语义。Core 不解析 URI，media adapter 继续在 Project 目录边界解析相对 URI；v0.9 不复制或内嵌媒体文件。
 
@@ -1106,7 +1113,7 @@ docs/DOCUMENTATION_INDEX.md
 
 完成结果：上述 Core v0.2 类型、link 查询/创建、单 Clip linked-member 保护、Project JSON v0.2 writer/v0.1 reader、Python 契约测试和 `tests/vectors/core_v0_2/v0_1` 跨语言向量均已落地；v0.9.2 可以直接消费这些纯领域值，不得回写或重新解释其语义。
 
-### v0.9.2 媒体探测与真实 Asset 导入
+### v0.9.2 媒体探测与真实 Asset 导入（已完成）
 
 目标：
 
@@ -1118,6 +1125,8 @@ docs/DOCUMENTATION_INDEX.md
 非目标：Timeline 关联编辑、history、音频播放、Qt 交互或导出。
 
 验收门：单视频、A/V、多流、无音频、offset、rotation 均有明确结果；CFR/VFR fixture 默认均为 unknown，显式完整扫描才得到已证明分类；新导入 Stream 全部 bound；unbound link 领域合法而真实媒体请求明确失败；探测/导入失败不改变 Project；`movix.core` 不导入 PyAV；关键真实媒体测试不能全 skip。
+
+完成结果：`movix.media` 已公开 `CadenceProbeMode`、不可变 `MediaProbe`/stream/diagnostic/error、`probe_local_media()`、`import_probed_asset()` 与 `select_bound_stream()`；`[media]` optional runtime 使用 `av>=16,<18`，并在 PyAV 17.1.0 上通过真实 CFR/VFR/offset/rotation/multistream fixtures。默认探测只读取首 timing/display 证据并保守输出 unknown，FULL_SCAN 才按完整 PTS 分类；导入一次 `add_asset()` 且全部 Stream bound；unbound 选择稳定返回 `media_binding_missing`。契约见 `docs/media/MEDIA_PROBE_IMPORT_V0_1.md`。
 
 ### v0.9.3 Core 关联 A/V 原子编辑
 

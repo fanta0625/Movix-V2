@@ -1,0 +1,167 @@
+from dataclasses import FrozenInstanceError
+
+import pytest
+
+import movix.media as media
+from movix.core import FrameRate, Time, VideoFrameRateMode
+from movix.media import (
+    CadenceProbeMode,
+    MediaDiagnostic,
+    MediaError,
+    MediaProbe,
+    ProbedVideoStream,
+)
+
+from .support import make_probe
+
+
+def test_media_public_api_exports_probe_import_and_binding_boundary() -> None:
+    expected = {
+        "CadenceProbeMode",
+        "IgnoredStream",
+        "MediaDiagnostic",
+        "MediaError",
+        "MediaErrorDetails",
+        "MediaProbe",
+        "ProbedAudioStream",
+        "ProbedStream",
+        "ProbedVideoStream",
+        "import_probed_asset",
+        "probe_local_media",
+        "select_bound_stream",
+    }
+
+    assert set(media.__all__) == expected
+    for name in expected:
+        assert getattr(media, name) is not None
+
+
+def test_probe_values_are_deeply_immutable_and_normalize_collections() -> None:
+    diagnostic = MediaDiagnostic(
+        code="test",
+        message="test",
+        details=[["b", "2"], ["a", "1"]],  # type: ignore[arg-type]
+    )
+    original = make_probe()
+    probe = MediaProbe(
+        cadence_probe_mode=CadenceProbeMode.NONE,
+        streams=list(original.streams),  # type: ignore[arg-type]
+        ignored_streams=list(original.ignored_streams),  # type: ignore[arg-type]
+        diagnostics=[diagnostic],  # type: ignore[arg-type]
+    )
+
+    assert isinstance(probe.streams, tuple)
+    assert diagnostic.details == (("a", "1"), ("b", "2"))
+    with pytest.raises(FrozenInstanceError):
+        probe.streams = ()  # type: ignore[misc]
+    with pytest.raises(FrozenInstanceError):
+        diagnostic.code = "changed"  # type: ignore[misc]
+
+
+def test_media_error_is_structured_and_immutable() -> None:
+    error = MediaError(
+        code="media_binding_missing",
+        message="missing",
+        container_stream_index=3,
+        details=[["stream_id", "video-main"]],  # type: ignore[arg-type]
+    )
+
+    assert str(error) == "missing"
+    assert error.args == ("missing",)
+    assert error.code == "media_binding_missing"
+    assert error.container_stream_index == 3
+    assert error.details == (("stream_id", "video-main"),)
+    with pytest.raises(FrozenInstanceError):
+        error.code = "changed"  # type: ignore[misc]
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        {"container_stream_index": True},
+        {"container_stream_index": -1},
+        {"format_stream_id": True},
+        {"duration": Time.zero()},
+        {"first_presentation_time": 0},
+        {"presentation_offset": Time.seconds(-1)},
+        {"frame_rate_mode": "unknown"},
+    ],
+)
+def test_probed_video_rejects_invalid_domain_values(values: dict[str, object]) -> None:
+    source = make_probe().streams[0]
+    assert isinstance(source, ProbedVideoStream)
+    arguments: dict[str, object] = {
+        "container_stream_index": source.container_stream_index,
+        "format_stream_id": source.format_stream_id,
+        "duration": source.duration,
+        "first_presentation_time": source.first_presentation_time,
+        "presentation_offset": source.presentation_offset,
+        "frame_rate_mode": source.frame_rate_mode,
+        "frame_rate": source.frame_rate,
+        "display_transform": source.display_transform,
+    }
+    arguments.update(values)
+
+    with pytest.raises(MediaError) as raised:
+        ProbedVideoStream(**arguments)  # type: ignore[arg-type]
+
+    assert raised.value.code == "media_probe_failed"
+
+
+def test_media_probe_requires_sorted_unique_supported_streams() -> None:
+    source = make_probe()
+
+    with pytest.raises(MediaError) as raised:
+        MediaProbe(
+            cadence_probe_mode=CadenceProbeMode.NONE,
+            streams=tuple(reversed(source.streams)),
+        )
+
+    assert raised.value.code == "media_probe_failed"
+
+
+def test_default_cadence_mode_is_explicit_and_probe_does_not_accept_strings() -> None:
+    probe = make_probe()
+
+    assert probe.cadence_probe_mode is CadenceProbeMode.NONE
+    assert probe.streams[0].frame_rate_mode is VideoFrameRateMode.UNKNOWN
+    with pytest.raises(MediaError):
+        MediaProbe(
+            cadence_probe_mode="none",  # type: ignore[arg-type]
+            streams=probe.streams,
+        )
+
+
+def test_none_probe_rejects_manually_claimed_constant_cadence() -> None:
+    source = make_probe(cadence_probe_mode=CadenceProbeMode.FULL_SCAN)
+
+    with pytest.raises(MediaError) as raised:
+        MediaProbe(
+            cadence_probe_mode=CadenceProbeMode.NONE,
+            streams=source.streams,
+        )
+
+    assert raised.value.code == "media_probe_failed"
+    video = source.streams[0]
+    assert video.frame_rate == FrameRate(30_000, 1_001)  # type: ignore[union-attr]
+
+
+def test_probe_rejects_offset_not_normalized_to_earliest_stream_start() -> None:
+    source = make_probe()
+    video, audio = source.streams
+    invalid_audio = type(audio)(
+        container_stream_index=audio.container_stream_index,
+        format_stream_id=audio.format_stream_id,
+        duration=audio.duration,
+        first_presentation_time=audio.first_presentation_time,
+        presentation_offset=Time.zero(),
+        sample_rate=audio.sample_rate,
+    )
+
+    with pytest.raises(MediaError) as raised:
+        MediaProbe(
+            cadence_probe_mode=CadenceProbeMode.NONE,
+            streams=(video, invalid_audio),
+        )
+
+    assert raised.value.code == "media_probe_failed"

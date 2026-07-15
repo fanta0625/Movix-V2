@@ -1,11 +1,15 @@
-# v0.8.3 真实媒体 fixture
+# 真实媒体 fixtures
 
-`preview_25fps.mp4` 是 Movix v0.8.3 桌面参考预览使用的自生成测试媒体：
+本目录媒体均为程序生成的低分辨率、短时长测试图形/音调，不包含第三方素材，
+以 SPDX `CC0-1.0` 许可提供。二进制只用于契约测试，不是 codec 质量样本。
+
+## v0.8.3 参考预览
+
+`preview_25fps.mp4` 是桌面参考预览 fixture：
 
 - 160×96，25 fps CFR，50 帧，约 2 秒；
 - MP4 容器、MPEG-4 Part 2 视频、无音频；
 - 每帧包含两位帧号、变化色块和进度条；
-- 不包含第三方素材，按 CC0-1.0 许可提供。
 
 重新生成：
 
@@ -14,10 +18,42 @@ python -m pip install -e ".[desktop-preview]"
 python tests\fixtures\media\generate_preview_fixture.py
 ```
 
-生成脚本使用 PyAV wheel 自带的 FFmpeg 编码能力，不依赖系统 `ffmpeg` 命令。提交文件的 SHA-256：
+生成脚本使用 PyAV wheel 自带的 FFmpeg 编码能力，不依赖系统 `ffmpeg` 命令。
+
+## v0.9.2 probe/import
+
+| 文件 | 规范参数与用途 |
+| --- | --- |
+| `av_cfr_offset.mp4` | MPEG-4 Part 2 视频，`30000/1001` fps；AAC mono 48 kHz；物理全局 stream index 为 video 0 / audio 1；补偿 bundled AAC priming 后音频首 PTS 精确为 `1/4s` |
+| `av_multistream.mp4` | stream table 严格为 video 0 / audio 1 / video 2 / audio 3；两条视频有不同画面编号，两条音频分别为 48 kHz / 44.1 kHz 和不同方波周期 |
+| `video_only.mp4` | 25 fps MPEG-4 Part 2，无音频，证明静音视频可导入 |
+| `video_vfr.mp4` | nominal 30 fps time base，帧 PTS 为 `0,1,3,6,10,15`，包含五种正 delta；header average `45/4` 只作诊断 |
+| `video_rotated.mp4` | 25 fps；使用 PyAV `set_display_rotation(-90)` 写入 MP4 display matrix，规范结果为顺时针 90° |
+
+重新生成全部 v0.9.2 fixtures：
+
+```powershell
+python -m pip install -e ".[media]"
+python tests\fixtures\media\generate_media_import_fixtures.py
+```
+
+当前提交由 PyAV 17.1.0 生成；其 wheel 携带的 FFmpeg library versions 为
+libavutil 60.26.101、libavcodec 62.28.101、libavformat 62.12.101、
+libavfilter 11.14.101、libswscale 9.5.101、libswresample 6.3.101。
+不同 PyAV/FFmpeg patch 版本可能产生字节不同但语义等价的编码结果；重新生成后必须运行
+probe 契约测试并显式更新 `SHA256SUMS`，不能静默接受 hash 漂移。
+
+## SHA-256
+
+`SHA256SUMS` 是提交二进制的规范清单：
 
 ```text
-b9e170ef743fbf7fd1c6ada62ba04eaf25f6e899e3a8451b2e3f0f7ee9a00ee7
+d81369da2673ac2de02a6c7b80ed2aa14959cb1004b004b41394378758294989  av_cfr_offset.mp4
+f589507023e90c94f696e073ad220e9311b5d110f87075762e6ef4e4beaa863e  av_multistream.mp4
+b9e170ef743fbf7fd1c6ada62ba04eaf25f6e899e3a8451b2e3f0f7ee9a00ee7  preview_25fps.mp4
+6652115bdec5904a0c1071d3c759a789329c9119973f77631d529e1a9048885d  video_only.mp4
+ff877d22dbadc11262dae5afffc4ec10228767a63cb9e23c961af006879042b2  video_rotated.mp4
+706f16ae50856d31167e162cf7248d98aaf97c0cc019bef4d003cfee19bcd5a4  video_vfr.mp4
 ```
 
 `preview_project.movix.json` 使用相对 URI，并覆盖三个裁剪 Clip、`0.6s..1.0s` gap、`1.4s` 相邻 Clip 切点，以及 `0.2s..0.52s` 上层视频覆盖。相对 URI 只在桌面参考工具中按 Project JSON 所在目录解析，不构成 Core 或 Project JSON 的通用 URI 语义。

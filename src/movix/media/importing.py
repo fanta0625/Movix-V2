@@ -1,0 +1,111 @@
+from __future__ import annotations
+
+from collections.abc import Mapping
+
+from movix.core import (
+    Asset,
+    AudioStream,
+    ContainerStreamBinding,
+    EntityId,
+    Metadata,
+    Project,
+    VideoStream,
+)
+
+from .errors import _media_error
+from .probe import MediaProbe, ProbedAudioStream, ProbedVideoStream
+
+
+def import_probed_asset(
+    project: Project,
+    probe: MediaProbe,
+    *,
+    asset_id: EntityId,
+    name: str,
+    uri: str,
+    stream_ids: Mapping[int, EntityId] | None = None,
+    metadata: Metadata | None = None,
+) -> Asset:
+    """Construct every Core stream, then atomically add exactly one Asset."""
+    if not isinstance(project, Project):
+        raise TypeError("project must be a Project")
+    if not isinstance(probe, MediaProbe):
+        raise TypeError("probe must be a MediaProbe")
+
+    requested_ids = _validate_stream_ids(probe, stream_ids)
+    streams = []
+    for probed_stream in probe.streams:
+        index = probed_stream.container_stream_index
+        binding = ContainerStreamBinding(
+            container_stream_index=index,
+            kind=probed_stream.kind,
+            format_stream_id=probed_stream.format_stream_id,
+        )
+        if isinstance(probed_stream, ProbedVideoStream):
+            stream_id = requested_ids.get(index, f"video-stream-{index}")
+            streams.append(
+                VideoStream(
+                    id=stream_id,
+                    duration=probed_stream.duration,
+                    frame_rate=probed_stream.frame_rate,
+                    presentation_offset=probed_stream.presentation_offset,
+                    frame_rate_mode=probed_stream.frame_rate_mode,
+                    display_transform=probed_stream.display_transform,
+                    binding=binding,
+                )
+            )
+        elif isinstance(probed_stream, ProbedAudioStream):
+            stream_id = requested_ids.get(index, f"audio-stream-{index}")
+            streams.append(
+                AudioStream(
+                    id=stream_id,
+                    duration=probed_stream.duration,
+                    sample_rate=probed_stream.sample_rate,
+                    presentation_offset=probed_stream.presentation_offset,
+                    binding=binding,
+                )
+            )
+        else:  # MediaProbe validates the closed union; keep failure atomic.
+            raise TypeError("unsupported probed stream")
+
+    return project.add_asset(
+        asset_id=asset_id,
+        name=name,
+        uri=uri,
+        streams=tuple(streams),
+        metadata=metadata,
+    )
+
+
+def _validate_stream_ids(
+    probe: MediaProbe,
+    stream_ids: Mapping[int, EntityId] | None,
+) -> dict[int, EntityId]:
+    if stream_ids is None:
+        return {}
+    if not isinstance(stream_ids, Mapping):
+        raise _media_error(
+            "media_stream_selection_required",
+            "stream_ids must map global container indexes to Core stream IDs",
+        )
+
+    valid_indexes = {stream.container_stream_index for stream in probe.streams}
+    resolved: dict[int, EntityId] = {}
+    for index, stream_id in stream_ids.items():
+        if isinstance(index, bool) or not isinstance(index, int) or index < 0:
+            raise _media_error(
+                "media_stream_selection_required",
+                "stream_ids keys must be non-negative global container indexes",
+                details={"container_stream_index": index},
+            )
+        if index not in valid_indexes:
+            raise _media_error(
+                "media_stream_selection_required",
+                "stream_ids contains an index absent from the supported probe streams",
+                container_stream_index=index,
+            )
+        resolved[index] = stream_id
+    return resolved
+
+
+__all__ = ["import_probed_asset"]

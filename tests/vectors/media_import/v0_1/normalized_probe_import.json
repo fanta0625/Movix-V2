@@ -1,0 +1,259 @@
+{
+  "vector_schema": "movix.media_import.vector.v0.1",
+  "cases": [
+    {
+      "name": "default_unknown_keeps_global_indexes_offset_rotation_and_ignored_stream",
+      "probe": {
+        "cadence_probe_mode": "none",
+        "streams": [
+          {
+            "kind": "video",
+            "container_stream_index": 0,
+            "format_stream_id": 101,
+            "duration": {"value": 1001, "timescale": 100},
+            "first_presentation_time": {"value": -1, "timescale": 2},
+            "presentation_offset": {"value": 0, "timescale": 1},
+            "frame_rate_mode": "unknown",
+            "frame_rate": null,
+            "display_transform": {
+              "rotation_degrees_cw": 90,
+              "mirrored_horizontally": true
+            }
+          },
+          {
+            "kind": "audio",
+            "container_stream_index": 2,
+            "format_stream_id": null,
+            "duration": {"value": 11, "timescale": 1},
+            "first_presentation_time": {"value": -13999, "timescale": 30000},
+            "presentation_offset": {"value": 1001, "timescale": 30000},
+            "sample_rate": 48000
+          }
+        ],
+        "ignored_streams": [
+          {
+            "container_stream_index": 1,
+            "stream_type": "subtitle",
+            "format_stream_id": 102,
+            "reason": "unsupported_stream_type"
+          }
+        ],
+        "diagnostics": [
+          {
+            "code": "header_frame_rate_candidates",
+            "message": "diagnostic only",
+            "container_stream_index": 0,
+            "details": {
+              "average_rate": "30000/1001",
+              "base_rate": "30000/1001",
+              "guessed_rate": "30000/1001"
+            }
+          }
+        ]
+      },
+      "request": {
+        "asset_id": "asset-default",
+        "name": "Camera",
+        "uri": "media/camera.mp4"
+      },
+      "expected_asset": {
+        "id": "asset-default",
+        "name": "Camera",
+        "uri": "media/camera.mp4",
+        "streams": [
+          {
+            "kind": "video",
+            "id": "video-stream-0",
+            "duration": {"value": 1001, "timescale": 100},
+            "presentation_offset": {"value": 0, "timescale": 1},
+            "frame_rate_mode": "unknown",
+            "frame_rate": null,
+            "display_transform": {
+              "rotation_degrees_cw": 90,
+              "mirrored_horizontally": true
+            },
+            "binding": {
+              "type": "container_stream",
+              "container_stream_index": 0,
+              "kind": "video",
+              "format_stream_id": 101
+            },
+            "metadata": {}
+          },
+          {
+            "kind": "audio",
+            "id": "audio-stream-2",
+            "duration": {"value": 11, "timescale": 1},
+            "presentation_offset": {"value": 1001, "timescale": 30000},
+            "sample_rate": 48000,
+            "binding": {
+              "type": "container_stream",
+              "container_stream_index": 2,
+              "kind": "audio",
+              "format_stream_id": null
+            },
+            "metadata": {}
+          }
+        ],
+        "metadata": {}
+      }
+    },
+    {
+      "name": "full_scan_constant_copies_only_proven_exact_rate_and_custom_id",
+      "probe": {
+        "cadence_probe_mode": "full_scan",
+        "streams": [
+          {
+            "kind": "video",
+            "container_stream_index": 3,
+            "format_stream_id": null,
+            "duration": {"value": 1001, "timescale": 1000},
+            "first_presentation_time": {"value": 0, "timescale": 1},
+            "presentation_offset": {"value": 0, "timescale": 1},
+            "frame_rate_mode": "constant",
+            "frame_rate": {"numerator": 30000, "denominator": 1001},
+            "display_transform": {
+              "rotation_degrees_cw": 0,
+              "mirrored_horizontally": false
+            }
+          }
+        ],
+        "ignored_streams": [],
+        "diagnostics": [
+          {
+            "code": "cadence_scan_result",
+            "message": "complete",
+            "container_stream_index": 3,
+            "details": {"frame_rate_mode": "constant"}
+          }
+        ]
+      },
+      "request": {
+        "asset_id": "asset-cfr",
+        "name": "CFR",
+        "uri": "media/cfr.mp4",
+        "stream_ids": {"3": "camera-video"}
+      },
+      "expected_asset": {
+        "id": "asset-cfr",
+        "name": "CFR",
+        "uri": "media/cfr.mp4",
+        "streams": [
+          {
+            "kind": "video",
+            "id": "camera-video",
+            "duration": {"value": 1001, "timescale": 1000},
+            "presentation_offset": {"value": 0, "timescale": 1},
+            "frame_rate_mode": "constant",
+            "frame_rate": {"numerator": 30000, "denominator": 1001},
+            "display_transform": {
+              "rotation_degrees_cw": 0,
+              "mirrored_horizontally": false
+            },
+            "binding": {
+              "type": "container_stream",
+              "container_stream_index": 3,
+              "kind": "video",
+              "format_stream_id": null
+            },
+            "metadata": {}
+          }
+        ],
+        "metadata": {}
+      }
+    },
+    {
+      "name": "full_scan_variable_never_persists_header_average_as_cfr",
+      "probe": {
+        "cadence_probe_mode": "full_scan",
+        "streams": [
+          {
+            "kind": "video",
+            "container_stream_index": 0,
+            "format_stream_id": 1,
+            "duration": {"value": 8, "timescale": 15},
+            "first_presentation_time": {"value": 0, "timescale": 1},
+            "presentation_offset": {"value": 0, "timescale": 1},
+            "frame_rate_mode": "variable",
+            "frame_rate": null,
+            "display_transform": {
+              "rotation_degrees_cw": 0,
+              "mirrored_horizontally": false
+            }
+          }
+        ],
+        "ignored_streams": [],
+        "diagnostics": [
+          {
+            "code": "header_frame_rate_candidates",
+            "message": "diagnostic only",
+            "container_stream_index": 0,
+            "details": {
+              "average_rate": "45/4",
+              "base_rate": "30/1",
+              "guessed_rate": "30/1"
+            }
+          }
+        ]
+      },
+      "request": {
+        "asset_id": "asset-vfr",
+        "name": "VFR",
+        "uri": "media/vfr.mp4"
+      },
+      "expected_asset": {
+        "id": "asset-vfr",
+        "name": "VFR",
+        "uri": "media/vfr.mp4",
+        "streams": [
+          {
+            "kind": "video",
+            "id": "video-stream-0",
+            "duration": {"value": 8, "timescale": 15},
+            "presentation_offset": {"value": 0, "timescale": 1},
+            "frame_rate_mode": "variable",
+            "frame_rate": null,
+            "display_transform": {
+              "rotation_degrees_cw": 0,
+              "mirrored_horizontally": false
+            },
+            "binding": {
+              "type": "container_stream",
+              "container_stream_index": 0,
+              "kind": "video",
+              "format_stream_id": 1
+            },
+            "metadata": {}
+          }
+        ],
+        "metadata": {}
+      }
+    },
+    {
+      "name": "unknown_custom_mapping_index_fails_atomically",
+      "probe": {
+        "cadence_probe_mode": "none",
+        "streams": [
+          {
+            "kind": "audio",
+            "container_stream_index": 1,
+            "format_stream_id": 2,
+            "duration": {"value": 1, "timescale": 1},
+            "first_presentation_time": {"value": 0, "timescale": 1},
+            "presentation_offset": {"value": 0, "timescale": 1},
+            "sample_rate": 48000
+          }
+        ],
+        "ignored_streams": [],
+        "diagnostics": []
+      },
+      "request": {
+        "asset_id": "asset-invalid",
+        "name": "Invalid",
+        "uri": "media/invalid.mp4",
+        "stream_ids": {"9": "wrong-index"}
+      },
+      "expected_error": {"code": "media_stream_selection_required"}
+    }
+  ]
+}
