@@ -46,7 +46,7 @@ TimelineViewModel
 Qt Scene
 ```
 
-当前最小编辑能力包括单 Clip 与 linked A/V move、双向 trim、delete、split、显式保存、undo/redo 与保存基线。Qt 是第一代正式产品 UI；v0.9.4 已接入安全本地 bootstrap、link 投影/纯 intent、严格物理 binding 选择、display transform 和 unbound 明确错误。当前下一步是进入 v0.10 带声音 A/V 同步预览的独立设计，尚未授权实现。v0.9 只完成真实素材导入与关联 A/V 编辑基础，不代表带声音预览、MP4 导出或第一代桌面产品闭环完成。
+当前最小编辑能力包括单 Clip 与 linked A/V move、双向 trim、delete、split、显式保存、undo/redo 与保存基线。Qt 是第一代正式产品 UI；v0.9.4 已接入安全本地 bootstrap、link 投影/纯 intent、严格物理 binding 选择、display transform 和 unbound 明确错误。v0.10 带声音 A/V 同步预览设计已战略确认，当前等待 v0.10.1 实施；确认契约包括 visible linked original audio、精确 sample-grid/resampler phase、processed-duration observation audio master、PyAV + QAudioSink、逐候选设备格式精确验证、fake device/真实 Qt 分层验收与四个子版本。soft/hard sync 与 buffer 数值只是阶段工程调优默认。v0.9 只完成真实素材导入与关联 A/V 编辑基础，不代表带声音预览、MP4 导出或第一代桌面产品闭环完成。
 
 ## 3. 文档列表
 
@@ -70,6 +70,7 @@ Qt Scene
 | `architecture/MOVIX_V2_V0_7_PLAN.md` | v0.7 结构性编辑可撤销闭环已完成并验收 | 回顾 delete / split undo/redo、多实体原子性和平台无关历史时读 |
 | `architecture/MOVIX_V2_V0_8_PLAN.md` | v0.8 全阶段已完成 | 回顾 media time resolver/语言无关向量、playhead/app、PyAV Qt 私有真实媒体预览、fixture 与阶段验收时读 |
 | `architecture/MOVIX_V2_V0_9_PLAN.md` | v0.9 全阶段已完成并最终验收 | 回顾真实素材探测/导入、最小 Qt 产品接入、显式 cadence scan、物理容器流绑定、与 binding 解耦的 A/V Clip 关系、连续音频逻辑时间、Project JSON v0.2、跨 Track 原子编辑和多成员 history 时读 |
+| `architecture/MOVIX_V2_V0_10_PLAN.md` | v0.10 设计已战略确认，等待 v0.10.1 实施 | 实施带声音 A/V 同步预览、audio sample/PTS/resampler phase、processed-duration master observation、sync/漂移、buffer/device/线程、错误、库选型、测试门槛和 v0.10.x 子任务时读 |
 | `architecture/MOVIX_V2_PORTABILITY_STRATEGY.md` | desktop-first 下的可移植性与 Qt 正式产品边界 | 讨论桌面/未来移动顺序、Qt 产品职责、Core 可移植性、媒体/导出平台边界或未来原生 Core 时读 |
 
 ## 4. 文档分层
@@ -132,6 +133,7 @@ docs/architecture/MOVIX_V2_V0_6_PLAN.md
 docs/architecture/MOVIX_V2_V0_7_PLAN.md
 docs/architecture/MOVIX_V2_V0_8_PLAN.md
 docs/architecture/MOVIX_V2_V0_9_PLAN.md
+docs/architecture/MOVIX_V2_V0_10_PLAN.md
 docs/architecture/MOVIX_V2_PORTABILITY_STRATEGY.md
 ```
 

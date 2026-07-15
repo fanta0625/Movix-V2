@@ -79,6 +79,20 @@ Local Path -> movix.media probe -> immutable MediaProbe
                          atomic Core Asset import
 ```
 
+v0.10 已确认、尚待实施的 Qt/app/media 依赖方向：
+
+```text
+examples/timeline_viewer.py composition root
+        ├──→ movix.app ──→ movix.media public pure/probe/import/playback API
+        └──→ movix.ui.qt ──→ movix.app public coordination/state API
+                     └─────→ movix.media public playback/backend API
+
+movix.media ──→ movix.core + optional PyAV
+movix.ui.qt ──→ PySide6（现有 video adapter 仍可使用 optional PyAV）
+```
+
+`movix.app.bootstrap` 已经通过 `movix.media` 公开 API 完成 probe/import；v0.10 延续而不是反转该方向。新音频 backend 的 PyAV/Qt 对象不得越过 media/Qt adapter 边界进入 app。
+
 依赖规则：
 
 ```text
@@ -87,8 +101,8 @@ movix.media     可以依赖 core 与 optional PyAV；不依赖 Qt、app 或 edi
 movix.compiler  可以依赖 core
 movix.editing   只依赖 core 和标准库
 movix.ui.viewmodel 可以依赖 core，但不依赖 PySide6
-movix.ui.qt     可以依赖 core、ui.viewmodel、PySide6 和 optional PyAV
-movix.app       可以依赖 core、editing、ui.viewmodel 和纯 Python ui intents，但不依赖 PySide6
+movix.ui.qt     可以依赖 core、纯 ui/viewmodel、app 公开协调/状态 API、media 公开 playback/backend API、PySide6 和现有 optional PyAV 边界
+movix.app       可以依赖 core、editing、ui.viewmodel、纯 Python ui intents，以及 movix.media 公开纯值/probe/import/playback API；不得直接依赖 PyAV/PySide6
 ```
 
 关键不变量：
@@ -139,11 +153,11 @@ v0.9.4 已完成并最终验收：
 - app 任一成员 intent、双 Track/双 Stream clamp、安全 bootstrap 与 create/open 分支已落地；Asset import 不进入活跃 Timeline history。
 - Qt link feedback、Ctrl+B split、严格 binding 多流选择、unbound 错误和 display transform 已落地；bound/unbound sample Projects 位于 `tests/fixtures/media/`。
 
-当前下一步是进入 v0.10“带声音 A/V 同步预览”的独立设计，尚未授权实现。v0.10 必须另行明确音频 sample mapping、A/V clock、seek/buffer、设备与错误边界，不能把 v0.9 的连续逻辑时间直接等同于物理音频播放结果。
+v0.10“桌面带声音 A/V 同步预览”设计已战略确认，当前等待 v0.10.1 实施，见 `docs/architecture/MOVIX_V2_V0_10_PLAN.md`；这不代表任何代码、依赖、测试或公开 playback 契约已经实施。确认方案把当前 visible video 的 AVClipLink 原声作为唯一节目源，以精确有理 ceil 规则把逻辑半开 Time 映射到绝对 Timeline output sample grid，并要求 resampler PTS 遵守 physical sample→Timeline 仿射相位；桌面 backend 采用 PyAV 解码/重采样与 QAudioSink 输出，app 只消费 `processed_duration: Time` 设备 observation，不能把 `processedUSecs()` 反推为精确已播放 PCM frame 数。48 kHz stereo Int16 优先及受限 fallback 的每个候选必须逐一通过 `QAudioDevice.isFormatSupported`。soft/hard sync 与 buffer 数值是 v0.10 初始工程调优值，不进入 Project/JSON；v0.10.3 可凭真实设备证据调整并同步 ADR/测试默认。
 
 v0.9 的完成范围仅为真实素材导入与关联 A/V 编辑基础；不代表带声音预览完成，不代表 MP4 导出完成，也不代表第一代桌面产品闭环完成。
 
-当前产品路线固定为：v0.9 真实素材导入与关联 A/V 编辑；v0.10 桌面带声音 A/V 同步预览；v0.11 最小硬切 MP4 导出与首个端到端闭环；v0.12 桌面产品 UX、错误恢复和发布打包。v0.9 详细目标、API/JSON 草案、测试向量、实施拆分和子任务提示词见阶段计划。
+当前产品路线固定为：v0.9 真实素材导入与关联 A/V 编辑；v0.10 桌面带声音 A/V 同步预览；v0.11 最小硬切 MP4 导出与首个端到端闭环；v0.12 桌面产品 UX、错误恢复和发布打包。v0.10 计划第 17 节总体方向及 1–10 项已战略确认，当前下一步是启动 v0.10.1“平台无关音频解析与 sample-grid/phase 契约”实施；本轮只完成最终文档修订，未授权或执行实现。桌面 playback backend/master clock ADR 必须在 v0.10.3 真实 backend 实施前完成，不阻塞 v0.10.1。
 
 ## 5. 按任务阅读文档
 
@@ -154,6 +168,7 @@ v0.9 的完成范围仅为真实素材导入与关联 A/V 编辑基础；不代�
 - 修改 UI、app、editing 或回顾 v0.7：优先读 `docs/architecture/MOVIX_V2_V0_7_PLAN.md`，并按需回顾 `docs/architecture/MOVIX_V2_V0_6_PLAN.md`、`docs/architecture/MOVIX_V2_ARCHITECTURE_V0_2.md`
 - 设计或实现媒体时间解析、playhead、Qt 参考预览：`docs/architecture/MOVIX_V2_V0_8_PLAN.md`
 - 设计或实现真实媒体探测/导入、物理流绑定、A/V Clip 关系与关联原子编辑：`docs/architecture/MOVIX_V2_V0_9_PLAN.md`
+- 设计或实现带声音 A/V 同步预览、audio sample mapping、master clock、buffer/device 与 Qt/PyAV 播放：`docs/architecture/MOVIX_V2_V0_10_PLAN.md`
 - 讨论平台边界或未来原生 Core：`docs/architecture/MOVIX_V2_PORTABILITY_STRATEGY.md`
 - 讨论产品方向：`docs/product/MOVIX_V2_PRODUCT.md`
 
