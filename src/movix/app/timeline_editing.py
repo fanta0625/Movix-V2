@@ -194,13 +194,17 @@ class TimelineEditCoordinator:
             return intent.new_start, current_start
 
         lower_bound = Time.zero()
-        if item_index > 0:
-            lower_bound = max(lower_bound, track.items[item_index - 1].timeline_range.end)
-        if isinstance(item, MediaClip):
-            lower_bound = max(
-                lower_bound,
-                current_start - item.source_range.start,
-            )
+        for _, member_track, member, member_index in self._trim_members(located):
+            if member_index > 0:
+                lower_bound = max(
+                    lower_bound,
+                    member_track.items[member_index - 1].timeline_range.end,
+                )
+            if isinstance(member, MediaClip):
+                lower_bound = max(
+                    lower_bound,
+                    current_start - member.source_range.start,
+                )
         target = max(intent.new_start, lower_bound)
         target = _ceil_to_frame(target, timeline.edit_rate)
         if target >= current_start:
@@ -222,18 +226,21 @@ class TimelineEditCoordinator:
             return intent.new_end, current_end
 
         upper_bound = intent.new_end
-        if item_index + 1 < len(track.items):
-            upper_bound = min(
-                upper_bound,
-                track.items[item_index + 1].timeline_range.start,
-            )
-        if isinstance(item, MediaClip):
-            stream = self._project.get_asset(item.asset_id).get_stream(item.stream_id)
-            if stream.duration is not None:
+        for _, member_track, member, member_index in self._trim_members(located):
+            if member_index + 1 < len(member_track.items):
                 upper_bound = min(
                     upper_bound,
-                    current_end + (stream.duration - item.source_range.end),
+                    member_track.items[member_index + 1].timeline_range.start,
                 )
+            if isinstance(member, MediaClip):
+                stream = self._project.get_asset(member.asset_id).get_stream(
+                    member.stream_id
+                )
+                if stream.duration is not None:
+                    upper_bound = min(
+                        upper_bound,
+                        current_end + (stream.duration - member.source_range.end),
+                    )
         target = _floor_to_frame(upper_bound, timeline.edit_rate)
         if target <= current_end:
             return intent.new_end, current_end
@@ -253,6 +260,24 @@ class TimelineEditCoordinator:
         except CoreError:
             return None
         raise AssertionError("Timeline.get_item must reject a Clip absent from all tracks")
+
+    def _trim_members(
+        self,
+        located: tuple[Timeline, Track, TimelineItem, int],
+    ) -> tuple[tuple[Timeline, Track, TimelineItem, int], ...]:
+        timeline, _, item, _ = located
+        link = timeline.find_av_clip_link_for_clip(item.id)
+        if link is None:
+            return (located,)
+        partner_id = (
+            link.audio_clip_id
+            if item.id == link.video_clip_id
+            else link.video_clip_id
+        )
+        partner = self._locate_clip_for_trim(partner_id)
+        if partner is None:
+            raise AssertionError("AVClipLink partner must exist in its Timeline")
+        return (located, partner)
 
     def _retry_trim_start_toward_current(
         self,

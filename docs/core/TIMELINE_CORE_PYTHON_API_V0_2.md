@@ -336,6 +336,49 @@ merge_split
 
 未关联 Clip 的既有行为不变。调用方必须先用 `find_av_clip_link_for_clip()` 解析关系，再调用关联 API；不得通过依次操作两个成员模拟原子关联编辑。
 
+### 7.4 `movix.editing` 关联 history API
+
+以下类型通过 `movix.editing` 明确导出：
+
+```python
+from movix.editing import (
+    AVClipLinkSnapshot,
+    DeleteLinkedAVCommand,
+    LinkedAVSnapshot,
+    MoveLinkedAVCommand,
+    PlacedClipSnapshot,
+    SplitLinkedAVCommand,
+    TimelineEditSession,
+    TrimLinkedAVEndCommand,
+    TrimLinkedAVStartCommand,
+)
+```
+
+```python
+@dataclass(frozen=True, slots=True)
+class PlacedClipSnapshot:
+    track_id: EntityId
+    clip: ClipSnapshot
+
+
+@dataclass(frozen=True, slots=True)
+class AVClipLinkSnapshot:
+    link_id: EntityId
+    video_clip_id: EntityId
+    audio_clip_id: EntityId
+
+
+@dataclass(frozen=True, slots=True)
+class LinkedAVSnapshot:
+    link: AVClipLinkSnapshot
+    video: PlacedClipSnapshot
+    audio: PlacedClipSnapshot
+```
+
+`TimelineEditSession.move/trim_start/trim_end/delete/split` 接受任一成员 Clip ID。未关联 Clip 沿用单 Clip command；已关联成员自动映射到同一 link，并记录一个 `MoveLinkedAVCommand`、`TrimLinkedAVStartCommand`、`TrimLinkedAVEndCommand`、`DeleteLinkedAVCommand` 或 `SplitLinkedAVCommand`。move 的 `target_track_id` 只映射到被选成员的 video/audio 角色，另一成员保留原 Track。
+
+关联 command 的回放只调用一个 Core 聚合 API。delete undo 用一次 `insert_linked_av_clips()` 恢复完整 pair；split undo 使用 strict merge，redo 通过保存的 `LinkedAVSplitIds` 复用三个右侧 ID。局部状态不匹配返回 `EditingError(code="history_conflict")`，不推进 cursor。binding 不进入 snapshot 或冲突比较。
+
 ## 8. Project API 与持久化
 
 既有接口签名不变：
@@ -427,6 +470,5 @@ assert editor.timeline.find_av_clip_link_for_clip(pair.video.id) == pair.link
 ## 11. v0.2 不提供的 API
 
 - 不提供 cadence probe、Container 打开、Stream 自动选择或 binding 修复。
-- 不提供 linked move/trim/split/delete/merge。
 - 不提供 detach/unlink、通用 group、audio resolver 或 sample mapping。
-- 不提供 history、undo/redo、app intent、Qt 或 exporter 类型。
+- `movix.core` 不保存 history、undo/redo、app intent、Qt 或 exporter 类型；平台无关的关联 undo/redo 由独立 `movix.editing` 包提供，且 history 不进入 Project JSON。

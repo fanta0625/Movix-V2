@@ -4,7 +4,15 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Literal, TypeAlias
 
-from movix.core import ConformPolicy, EntityId, MediaClip, TextClip, TimeRange, TimelineItem
+from movix.core import (
+    AVClipLink,
+    ConformPolicy,
+    EntityId,
+    MediaClip,
+    TextClip,
+    TimeRange,
+    TimelineItem,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -96,11 +104,50 @@ class ClipSnapshot:
         return metadata
 
 
+@dataclass(frozen=True, slots=True)
+class PlacedClipSnapshot:
+    track_id: EntityId
+    clip: ClipSnapshot
+
+
+@dataclass(frozen=True, slots=True)
+class AVClipLinkSnapshot:
+    link_id: EntityId
+    video_clip_id: EntityId
+    audio_clip_id: EntityId
+
+    @classmethod
+    def from_link(cls, link: AVClipLink) -> AVClipLinkSnapshot:
+        if not isinstance(link, AVClipLink):
+            raise TypeError("link must be an AVClipLink")
+        return cls(
+            link_id=link.id,
+            video_clip_id=link.video_clip_id,
+            audio_clip_id=link.audio_clip_id,
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class LinkedAVSnapshot:
+    link: AVClipLinkSnapshot
+    video: PlacedClipSnapshot
+    audio: PlacedClipSnapshot
+
+    def __post_init__(self) -> None:
+        if self.link.video_clip_id != self.video.clip.clip_id:
+            raise ValueError("LinkedAVSnapshot video Clip does not match its link")
+        if self.link.audio_clip_id != self.audio.clip.clip_id:
+            raise ValueError("LinkedAVSnapshot audio Clip does not match its link")
+
+
 __all__ = [
+    "AVClipLinkSnapshot",
     "ClipSnapshot",
     "FrozenJSONDict",
     "FrozenJSONList",
     "FrozenJSONValue",
+    "LinkedAVSnapshot",
+    "PlacedClipSnapshot",
     "freeze_json",
     "thaw_json",
 ]

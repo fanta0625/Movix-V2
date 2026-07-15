@@ -224,6 +224,8 @@ class _TimelineClipItem(QGraphicsItem):
         self._timeline_x = clip.x
         self._timeline_width = clip.width
         self._label = clip.label
+        self._is_linked = clip.is_linked
+        self._linked_partner_clip_id = clip.linked_partner_clip_id
         self._rect = rect
         self._is_clip_selected = False
         self._normal_pen = QPen(_clip_border_color(clip), 1)
@@ -268,6 +270,16 @@ class _TimelineClipItem(QGraphicsItem):
             point_size=9,
             bold=True,
         )
+        if self._is_linked and self._rect.width() >= 34:
+            _paint_text(
+                painter,
+                "AV",
+                x=self._rect.right() - 24,
+                y=self._rect.top() + 4,
+                color=_CLIP_TEXT,
+                point_size=7,
+                bold=True,
+            )
         painter.restore()
 
     def pen(self) -> QPen:
@@ -288,6 +300,10 @@ class _TimelineClipItem(QGraphicsItem):
     @property
     def is_clip_selected(self) -> bool:
         return self._is_clip_selected
+
+    @property
+    def linked_partner_clip_id(self) -> EntityId | None:
+        return self._linked_partner_clip_id
 
     def set_clip_selected(self, selected: bool) -> None:
         self._is_clip_selected = selected
@@ -406,8 +422,11 @@ class TimelineScene(QGraphicsScene):
         except KeyError as error:
             raise ValueError(f"Clip is not visible in this scene: {clip_id}") from error
 
-        for item in self._clip_items.values():
-            item.set_clip_selected(item is selected_item)
+        selected_ids = {clip_id}
+        if selected_item.linked_partner_clip_id is not None:
+            selected_ids.add(selected_item.linked_partner_clip_id)
+        for item_id, item in self._clip_items.items():
+            item.set_clip_selected(item_id in selected_ids)
         self._selected_clip_id = clip_id
         self._request_repaint()
 

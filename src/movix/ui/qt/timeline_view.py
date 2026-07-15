@@ -11,8 +11,9 @@ except ModuleNotFoundError as error:
         ) from error
     raise
 
+from movix.core import Time
 from movix.ui.viewmodel import TimelineViewModel
-from movix.ui import DeleteClipIntent
+from movix.ui import DeleteClipIntent, SplitClipIntent
 
 from .timeline_scene import TimelineScene
 
@@ -21,6 +22,7 @@ class TimelineView(QGraphicsView):
     """QGraphicsView for TimelineViewModel."""
 
     delete_intent_created = Signal(object)
+    split_intent_created = Signal(object)
 
     def __init__(
         self,
@@ -49,6 +51,15 @@ class TimelineView(QGraphicsView):
 
     def zoom_out(self) -> None:
         self.scale(1 / 1.2, 1 / 1.2)
+
+    def request_split(self, at: Time) -> bool:
+        if not isinstance(at, Time):
+            raise TypeError("at must be a Time")
+        selected_clip_id = self._timeline_scene.selected_clip_id
+        if selected_clip_id is None or self._timeline_scene.has_active_drag:
+            return False
+        self.split_intent_created.emit(SplitClipIntent(selected_clip_id, at))
+        return True
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
         selected_clip_id = self._timeline_scene.selected_clip_id

@@ -9,8 +9,8 @@ from urllib.parse import unquote, urlsplit
 from urllib.request import url2pathname
 
 try:
-    from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal, Slot
-    from PySide6.QtGui import QImage
+    from PySide6.QtCore import QObject, QRunnable, QThreadPool, Qt, Signal, Slot
+    from PySide6.QtGui import QImage, QTransform
 except ModuleNotFoundError as error:
     if error.name == "PySide6":
         raise ModuleNotFoundError(
@@ -19,7 +19,7 @@ except ModuleNotFoundError as error:
         ) from error
     raise
 
-from movix.core import EntityId, Time
+from movix.core import EntityId, StreamKind, Time, VideoDisplayTransform
 from movix.ui import PreviewError, PreviewErrorKind, PreviewFrame, PreviewRequest
 
 
@@ -269,6 +269,16 @@ def decode_preview_frame(
     """Synchronously decode one frame; callers normally use RealMediaAdapter."""
     if not isinstance(request, PreviewRequest):
         raise TypeError("request must be a PreviewRequest")
+    if request.binding is None:
+        raise _MediaDecodeError(
+            "media_binding_missing",
+            "Core video stream has no physical container binding",
+        )
+    if request.binding.kind is not StreamKind.VIDEO:
+        raise _MediaDecodeError(
+            "media_binding_kind_mismatch",
+            "Preview binding kind is not video",
+        )
     if not media_dependency_available():
         raise _MediaDecodeError(
             "media_dependency_missing",
@@ -314,19 +324,7 @@ def decode_preview_frame(
         ) from error
 
     try:
-        video_streams = tuple(container.streams.video)
-        if not video_streams:
-            raise _MediaDecodeError(
-                "media_has_no_video",
-                f"Media file has no decodable video stream: {media_path}",
-            )
-        if len(video_streams) != 1:
-            raise _MediaDecodeError(
-                "ambiguous_video_stream",
-                "Media file contains multiple video streams, but Project stream_id "
-                "cannot be mapped to a physical container stream",
-            )
-        stream = video_streams[0]
+        stream = _select_bound_video_stream(container, request)
         if stream.time_base is None:
             raise _MediaDecodeError(
                 "media_timing_unavailable",
@@ -393,7 +391,10 @@ def decode_preview_frame(
                 f"No video frame is available at sample time {target_time}: {media_path}",
             )
 
-        image = _video_frame_to_qimage(selected)
+        image = _apply_display_transform(
+            _video_frame_to_qimage(selected),
+            request.display_transform,
+        )
         return QtPreviewFrame(
             generation=request.generation,
             clip_id=request.clip_id,
@@ -422,6 +423,66 @@ def _video_frame_to_qimage(frame: object) -> QImage:
             "Decoded video frame could not be converted to QImage",
         )
     return image
+
+
+def _select_bound_video_stream(container: object, request: PreviewRequest) -> object:
+    binding = request.binding
+    if binding is None:
+        raise _MediaDecodeError(
+            "media_binding_missing",
+            "Core video stream has no physical container binding",
+        )
+    stream = next(
+        (
+            candidate
+            for candidate in container.streams
+            if candidate.index == binding.container_stream_index
+        ),
+        None,
+    )
+    if stream is None:
+        raise _MediaDecodeError(
+            "media_binding_index_missing",
+            "Bound global container stream index is absent",
+        )
+    if stream.type != binding.kind.value or stream.type != StreamKind.VIDEO.value:
+        raise _MediaDecodeError(
+            "media_binding_kind_mismatch",
+            "Physical stream kind does not match the saved video binding",
+        )
+    if (
+        binding.format_stream_id is not None
+        and stream.id != binding.format_stream_id
+    ):
+        raise _MediaDecodeError(
+            "media_binding_id_mismatch",
+            "Physical format-specific stream ID does not match the saved binding",
+        )
+    return stream
+
+
+def _apply_display_transform(
+    image: QImage,
+    transform: VideoDisplayTransform,
+) -> QImage:
+    if not isinstance(transform, VideoDisplayTransform):
+        raise TypeError("transform must be a VideoDisplayTransform")
+    transformed = image
+    if transform.mirrored_horizontally:
+        if hasattr(transformed, "flipped"):
+            transformed = transformed.flipped(Qt.Orientation.Horizontal)
+        else:  # Qt 6.8 compatibility; mirrored() was deprecated in Qt 6.9.
+            transformed = transformed.mirrored(True, False)
+    if transform.rotation_degrees_cw:
+        transformed = transformed.transformed(
+            QTransform().rotate(transform.rotation_degrees_cw)
+        )
+    if transformed.isNull():
+        raise _MediaDecodeError(
+            "media_image_conversion_failed",
+            "Display transform produced an invalid QImage",
+        )
+    return transformed
 
 
 def _floor_fraction(value: Fraction) -> int:

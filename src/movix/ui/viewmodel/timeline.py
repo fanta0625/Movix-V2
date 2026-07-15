@@ -45,6 +45,9 @@ class ClipView:
     width: Fraction
     height: int
     color: str
+    av_link_id: EntityId | None
+    linked_partner_clip_id: EntityId | None
+    is_linked: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -94,6 +97,10 @@ class TimelineViewModel:
 
         tracks: list[TrackView] = []
         clips: list[ClipView] = []
+        linked_members: dict[EntityId, tuple[EntityId, EntityId]] = {}
+        for link in timeline.av_clip_links:
+            linked_members[link.video_clip_id] = (link.id, link.audio_clip_id)
+            linked_members[link.audio_clip_id] = (link.id, link.video_clip_id)
         for track_index, track in enumerate(timeline.tracks):
             track_y = _track_y(
                 track_index,
@@ -112,6 +119,7 @@ class TimelineViewModel:
                 )
             )
             for item in track.items:
+                linked = linked_members.get(item.id)
                 clips.append(
                     ClipView(
                         id=item.id,
@@ -133,6 +141,11 @@ class TimelineViewModel:
                         ),
                         height=resolved_track_height,
                         color=_clip_color(item, track.kind),
+                        av_link_id=None if linked is None else linked[0],
+                        linked_partner_clip_id=(
+                            None if linked is None else linked[1]
+                        ),
+                        is_linked=linked is not None,
                     )
                 )
 

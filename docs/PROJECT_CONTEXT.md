@@ -42,7 +42,7 @@ Qt Timeline 编辑
 
 ## 2. 当前状态
 
-v0.1 至 v0.8、v0.9.1“领域契约、物理流绑定与 Project JSON 演进”、v0.9.2“媒体探测与真实 Asset 导入”和 v0.9.3“Core 关联 A/V 原子编辑”均已完成。此前未提交的 v0.9 AI/concierge 研究提案已撤回，不属于当前开发主线。当前下一步为 v0.9.4“editing/app undo/redo 与最小桌面产品接入验收”，见 `docs/architecture/MOVIX_V2_V0_9_PLAN.md`。
+v0.1 至 v0.8、v0.9.1“领域契约、物理流绑定与 Project JSON 演进”、v0.9.2“媒体探测与真实 Asset 导入”和 v0.9.3“Core 关联 A/V 原子编辑”均已完成。v0.9.4“editing/app undo/redo 与最小桌面产品接入”的实现和自动验收已完成，当前停在真实窗口人工 smoke 确认；确认前不进入 v0.10，也不把 v0.9 标记为最终验收完成。此前未提交的 v0.9 AI/concierge 研究提案已撤回，不属于当前开发主线。
 
 当前已具备：
 
@@ -51,14 +51,15 @@ v0.1 至 v0.8、v0.9.1“领域契约、物理流绑定与 Project JSON 演进�
 - `movix.media`：独立于 Qt 的 optional PyAV 本地媒体探测；不可变纯 `MediaProbe`、显式 cadence 模式、精确 PTS offset、正交 display transform、全局 index binding、严格 bound stream 选择和一次 `add_asset()` 原子真实 Asset 导入。
 - `movix.core` 媒体时间解析：纯只读 `resolve_video_at()`、content/gap/outside、bottom -> top 视频层、精确 source/sample time 与可选 source frame。
 - `movix.compiler`：Simple Plan JSON 编译为合法 Core Project。
-- `movix.ui`：纯 Python ViewModel / intent 与 PySide6 Timeline Viewer。
-- `movix.app`：纯数据 UI intent、编辑 Session、ViewModel 刷新与显式保存的协调。
-- `movix.app` 预览协调：持有当前 Project/Timeline、精确 playhead 与 play/pause/seek，构造不可变 PreviewRequest，并用单调 generation 丢弃陈旧 frame/error。
-- `movix.editing`：纯 Python、平台无关的 move / trim / delete / split undo/redo、redo 分支和保存基线。
-- `movix.ui.qt`：除 Timeline 编辑视图外，当前已有只消费纯数据 PreviewState/Request 的静音预览面板、fake adapter 与 Qt 私有 PyAV 真实媒体 adapter；真实 `QImage` 不进入平台无关 DTO。该现有能力将继续演进为第一代正式桌面产品 UI。
-- `examples/timeline_viewer.py`：拖动、双向裁剪、Delete、Ctrl+S、Ctrl+Z、Ctrl+Shift+Z，以及静音真实媒体 content/gap/outside/error、play/pause/seek 的最小闭环；`--fake-media` 保留无媒体路径。
+- `movix.ui`：纯 Python intent；ViewModel 投影 link/partner 状态但不校验关系；PySide6 Timeline Viewer 提供共同选中反馈和 `clip_id + Time` split intent。
+- `movix.app`：任一 linked member intent 解析为同一关系，双向 trim clamp 取两条 Track 与两个 Stream 约束交集；每次成功或拒绝均重建 ViewModel 并刷新 preview generation。
+- `movix.app.bootstrap`：默认 `CadenceProbeMode.NONE`，在活跃 Session 前完成真实 probe/import、显式 video/audio 全局 index 选择、pair 构建和安全首次保存；目标目录临时文件完整写入并原子 replace 成功后才创建 clean Session。取消或任一步失败不覆盖旧工程、不暴露 Session。
+- `movix.app` 预览协调：持有当前 Project/Timeline、精确 playhead 与 play/pause/seek，构造带纯 binding/display transform 的不可变 PreviewRequest，并用单调 generation 丢弃陈旧 frame/error。
+- `movix.editing`：纯 Python、平台无关的单 Clip 与 linked A/V move / trim / delete / split undo/redo；关联 history 保存 link + 两个 placed Clip snapshots，一次动作一个 entry，split redo 固定三个右侧 ID，binding 不参与冲突。
+- `movix.ui.qt`：真实 adapter 在完整 container stream table 中严格按 binding 全局 index/kind/format ID 选择视频流，unbound 返回 `media_binding_missing`，并在 QImage 边界应用 display transform；不回退唯一流。
+- `examples/timeline_viewer.py`：支持打开工程，或通过 `--bootstrap-media` + 显式 video/audio stream index 创建/import/link/首次保存后进入正式 Qt 路径；编辑入口包括 move、双向 trim、Delete、Ctrl+B split、Ctrl+S、undo/redo 和静音真实预览。
 
-当前自动测试基线：444 tests passed；PySide6、PyAV 与真实媒体 probe/import tests 均实际执行，0 skip。
+当前自动测试基线：486 tests passed；PySide6、PyAV、真实 probe/import、Qt Scene 和 Qt real-media 测试均实际执行，0 skip。正式 Qt 入口已实际完成一次真实 create/import/link/安全首次保存，并分别启动 bound/unbound sample，无 traceback；仍需用户完成真实窗口人工交互清单。
 
 ## 3. 当前架构与不变量
 
@@ -103,7 +104,7 @@ movix.app       可以依赖 core、editing、ui.viewmodel 和纯 Python ui inte
 
 ## 4. 当前下一步
 
-v0.7 结构性编辑可撤销闭环已完成，并通过自动测试和真实 Qt smoke，见 `docs/architecture/MOVIX_V2_V0_7_PLAN.md`。Core 的确定性 `split(..., right_clip_id=...)`、严格原子 `merge_split()`、editing/app 的 delete/split 可撤销历史，以及 Qt 的选中 Clip Delete intent 闭环均已验收。split 暂不接入 Qt，等待播放头或时间选择领域模型。
+v0.7 结构性编辑可撤销闭环已完成，并通过自动测试和真实 Qt smoke，见 `docs/architecture/MOVIX_V2_V0_7_PLAN.md`。Core 的确定性 `split(..., right_clip_id=...)`、严格原子 `merge_split()`、editing/app 的 delete/split 可撤销历史，以及 Qt 的选中 Clip Delete intent 闭环均已验收。v0.9.4 已在既有 playhead 上增加纯 `clip_id + Time` 的 Ctrl+B split intent；Scene 仍不分配 ID。
 
 v0.8 已完成“平台无关的媒体时间解析与桌面参考预览”，见 `docs/architecture/MOVIX_V2_V0_8_PLAN.md`。Core resolver、语言无关媒体时间向量、app/fake preview、Qt 私有 PyAV 真实媒体参考预览和最终裁剪回归均已有实现与验收记录。v0.8 的 reference-only、mobile-first 和“完成后停止扩张 Qt”属于历史阶段结论，已被当前 desktop-first 正式产品路线替代；不追改 v0.8 历史计划。
 
@@ -121,7 +122,7 @@ v0.9.2 已实现：
 - 新建非 Core 的 `movix.media` 探测/导入边界；`[media]` optional runtime 声明 `av>=16,<18`，PyAV 只在 probe 时延迟导入，媒体对象不进入 Core/Project JSON。
 - `MediaProbe` 保留所有可用 A/V 全局 index、format ID、首 PTS、精确 normalized offset、ignored stream 和 diagnostics；默认 cadence 不完整扫描并保守输出 unknown，只有显式 `FULL_SCAN` 才按完整 PTS 证据声明 constant/variable。
 - `import_probed_asset()` 为每条真实 Stream 建立合法 binding，先构造全部 Core Stream，再一次 `add_asset()`；不自动选第一条流、原声音频或创建 `AVClipLink`。
-- `select_bound_stream()` 固定 unbound/index/kind/format ID 的严格选择与 `media_binding_*` 错误；不按唯一流、类型序号或 Core ID 回退。现有 v0.8 Qt reference adapter 尚未迁移到该 binding-aware 边界，后续桌面接入不得复用其旧猜测行为。
+- `select_bound_stream()` 固定 unbound/index/kind/format ID 的严格选择与 `media_binding_*` 错误；不按唯一流、类型序号或 Core ID 回退。v0.9.4 Qt `RealMediaAdapter` 已按同一顺序迁移，并从纯 PreviewRequest 消费 binding/display transform。
 - CC0 真实 fixtures 覆盖 `30000/1001 + 48 kHz` offset、多视频/多音频、video-only、VFR 和 90° display matrix；normalized-probe JSON 向量与 SHA-256 清单已提交。
 
 v0.9.3 已实现：
@@ -132,11 +133,13 @@ v0.9.3 已实现：
 - 所有关联编辑失败保持规范 Project JSON 完全不变；single-Clip API 继续返回 `linked_edit_required`，unlinked 行为不变。
 - `movix.linked_av_editing.vector.v0.1` 固定 bound/unbound/mixed、offset、跨 Track、精确 `30000/1001 + 48 kHz` 逻辑 Time、严格 merge 与错误原子性；不计算或保存物理 sample index。
 
-当前下一步是 v0.9.4 editing/app undo/redo 与最小桌面产品接入验收。仍有效的后续设计方向是：
+v0.9.4 实现与自动契约已完成：
 
-- 后续 link/edit/history/Project JSON 继续保留连续精确逻辑音频时间，不提前量化到物理 sample。
-- editing 以一个多成员 HistoryEntry 调用既有 Core 聚合 API，支持关联 move、双向 trim、split、delete 的 undo/redo、局部冲突和保存基线；不得顺序回放两个单 Clip command。
-- Simple Plan JSON v0.1 保持不变；Qt 是第一代正式产品 UI，v0.9 只接入本地媒体 bootstrap、绑定流选择、关联状态与纯 intent 编辑。bootstrap 必须在 Session 前成功保存完整 v0.2 基线，不能把未保存导入误报为 clean；本阶段仍不实现关联规则或音频播放。
+- `LinkedAVSnapshot`、五类 linked command、局部冲突、cursor/redo/saved baseline 与精确音频逻辑 Time 已落地；binding 缺失不是 history conflict。
+- app 任一成员 intent、双 Track/双 Stream clamp、安全 bootstrap 与 create/open 分支已落地；Asset import 不进入活跃 Timeline history。
+- Qt link feedback、Ctrl+B split、严格 binding 多流选择、unbound 错误和 display transform 已落地；bound/unbound sample Projects 位于 `tests/fixtures/media/`。
+
+当前下一步仅为按 v0.9 计划 14.3 节完成真实窗口人工 smoke：bound 工程检查绑定流、显示方向、linked move/trim/delete/split、undo/redo、保存重开、离线错误与无 traceback；unbound 工程检查领域编辑/history 正常且预览明确显示 `media_binding_missing`。确认后才能标记 v0.9 完成并进入 v0.10 设计。
 
 当前产品路线固定为：v0.9 真实素材导入与关联 A/V 编辑；v0.10 桌面带声音 A/V 同步预览；v0.11 最小硬切 MP4 导出与首个端到端闭环；v0.12 桌面产品 UX、错误恢复和发布打包。v0.9 详细目标、API/JSON 草案、测试向量、实施拆分和子任务提示词见阶段计划。
 

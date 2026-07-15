@@ -1,5 +1,5 @@
 {
-  "schema": "movix.project.v0.1",
+  "schema": "movix.project.v0.2",
   "id": "project-real-preview",
   "name": "Movix v0.8.3 Real Preview Fixture",
   "main_timeline_id": "timeline-main",
@@ -15,7 +15,19 @@
           "kind": "video",
           "id": "video-preview",
           "duration": {"value": 2, "timescale": 1},
+          "presentation_offset": {"value": 0, "timescale": 1},
+          "frame_rate_mode": "constant",
           "frame_rate": {"numerator": 25, "denominator": 1},
+          "display_transform": {
+            "rotation_degrees_cw": 0,
+            "mirrored_horizontally": false
+          },
+          "binding": {
+            "type": "container_stream",
+            "container_stream_index": 0,
+            "kind": "video",
+            "format_stream_id": 1
+          },
           "metadata": {}
         }
       ]
@@ -112,7 +124,8 @@
             }
           ]
         }
-      ]
+      ],
+      "av_clip_links": []
     }
   ]
 }

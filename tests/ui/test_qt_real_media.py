@@ -12,11 +12,18 @@ import time
 import pytest
 
 from movix.app import PreviewCoordinator, TimelineEditCoordinator
-from movix.core import Project, Time
+from movix.core import (
+    ContainerStreamBinding,
+    FrameRate,
+    Project,
+    StreamKind,
+    Time,
+    TimeRange,
+    TrackKind,
+    VideoDisplayTransform,
+    VideoStream,
+)
 from movix.ui import PreviewErrorKind, PreviewStatus
-
-from tests.fixtures.media.generate_preview_fixture import generate_fixture
-
 
 PYSIDE6_AVAILABLE = importlib.util.find_spec("PySide6") is not None
 PYAV_AVAILABLE = importlib.util.find_spec("av") is not None
@@ -33,6 +40,9 @@ pytestmark = [
 
 FIXTURE_DIRECTORY = Path(__file__).resolve().parents[1] / "fixtures" / "media"
 PROJECT_PATH = FIXTURE_DIRECTORY / "preview_project.movix.json"
+UNBOUND_LINKED_PROJECT_PATH = (
+    FIXTURE_DIRECTORY / "linked_av_unbound_project.movix.json"
+)
 MEDIA_PATH = FIXTURE_DIRECTORY / "preview_25fps.mp4"
 MEDIA_SHA256 = "b9e170ef743fbf7fd1c6ada62ba04eaf25f6e899e3a8451b2e3f0f7ee9a00ee7"
 
@@ -381,25 +391,203 @@ def test_real_adapter_maps_permission_denied_to_media_error(monkeypatch) -> None
     adapter.close()
 
 
-def test_multiple_video_streams_are_rejected_as_ambiguous(tmp_path: Path) -> None:
+def test_multiple_physical_streams_are_selected_by_global_binding() -> None:
     _ensure_app()
-    multi_stream_path = tmp_path / "two-video-streams.mp4"
-    generate_fixture(multi_stream_path, video_stream_count=2)
+    multi_stream_path = FIXTURE_DIRECTORY / "av_multistream.mp4"
+    coordinator = _make_preview_coordinator()
+    state = coordinator.seek(Time.zero())
+    assert state.request is not None
+
+    from movix.ui.qt import decode_preview_frame
+
+    first = decode_preview_frame(
+        replace(
+            state.request,
+            uri=multi_stream_path.name,
+            binding=ContainerStreamBinding(0, StreamKind.VIDEO, 1),
+        ),
+        project_directory=FIXTURE_DIRECTORY,
+    )
+    second = decode_preview_frame(
+        replace(
+            state.request,
+            uri=multi_stream_path.name,
+            binding=ContainerStreamBinding(2, StreamKind.VIDEO, 3),
+        ),
+        project_directory=FIXTURE_DIRECTORY,
+    )
+
+    assert first.image != second.image
+
+
+def test_unbound_preview_fails_without_unique_stream_fallback() -> None:
+    _ensure_app()
     coordinator = _make_preview_coordinator()
     state = coordinator.seek(Time.zero())
     assert state.request is not None
 
     from movix.ui.qt import RealMediaAdapter
 
-    adapter = RealMediaAdapter(project_directory=tmp_path)
+    adapter = RealMediaAdapter(project_directory=FIXTURE_DIRECTORY)
     errors: list[object] = []
     adapter.error_ready.connect(errors.append)
-    adapter.request(replace(state.request, uri=multi_stream_path.name))
+    adapter.request(replace(state.request, binding=None))
     _wait_until(lambda: bool(errors))
 
     assert errors[0].kind == PreviewErrorKind.MEDIA
-    assert errors[0].code == "ambiguous_video_stream"
+    assert errors[0].code == "media_binding_missing"
     adapter.close()
+
+
+def test_unbound_link_edit_stays_dirty_while_media_binding_error_changes_no_domain_state() -> None:
+    _ensure_app()
+    project = Project.load_json(UNBOUND_LINKED_PROJECT_PATH)
+    coordinator = TimelineEditCoordinator(
+        project=project,
+        timeline_id="timeline-main",
+        project_json_path=UNBOUND_LINKED_PROJECT_PATH,
+    )
+    from movix.ui import MoveClipIntent
+    from movix.ui.qt import RealMediaAdapter, ReferencePreviewPanel
+
+    moved = coordinator.apply_move_intent(
+        MoveClipIntent("clip-audio-1", Time.seconds(1))
+    )
+    assert moved.accepted
+    loading = coordinator.preview.seek(Time.seconds(1))
+    assert loading.request is not None and loading.request.binding is None
+    before_project = project.to_dict()
+    before_dirty = coordinator.is_dirty
+    adapter = RealMediaAdapter(project_directory=FIXTURE_DIRECTORY)
+    errors: list[object] = []
+    adapter.error_ready.connect(errors.append)
+
+    adapter.request(loading.request)
+    _wait_until(lambda: bool(errors))
+    accepted_error = coordinator.preview.accept_error(errors[0])
+
+    assert accepted_error.error is not None
+    assert accepted_error.error.code == "media_binding_missing"
+    panel = ReferencePreviewPanel()
+    panel.set_preview_state(accepted_error)
+    assert "media_binding_missing" in panel.preview_text
+    assert project.to_dict() == before_project
+    assert coordinator.is_dirty == before_dirty
+    panel.close()
+    adapter.close()
+
+
+@pytest.mark.parametrize(
+    ("binding", "expected_code"),
+    [
+        (
+            ContainerStreamBinding(99, StreamKind.VIDEO, None),
+            "media_binding_index_missing",
+        ),
+        (
+            ContainerStreamBinding(0, StreamKind.VIDEO, 999),
+            "media_binding_id_mismatch",
+        ),
+    ],
+)
+def test_binding_mismatch_never_scans_for_another_stream(
+    binding: ContainerStreamBinding,
+    expected_code: str,
+) -> None:
+    _ensure_app()
+    coordinator = _make_preview_coordinator()
+    state = coordinator.seek(Time.zero())
+    assert state.request is not None
+    from movix.ui.qt import RealMediaAdapter
+
+    adapter = RealMediaAdapter(project_directory=FIXTURE_DIRECTORY)
+    errors: list[object] = []
+    adapter.error_ready.connect(errors.append)
+    adapter.request(replace(state.request, binding=binding))
+    _wait_until(lambda: bool(errors))
+
+    assert errors[0].code == expected_code
+    adapter.close()
+
+
+def test_real_rotated_fixture_applies_saved_clockwise_transform() -> None:
+    _ensure_app()
+    project = Project.create(name="Rotated preview", project_id="rotated-project")
+    asset = project.add_asset(
+        asset_id="rotated-asset",
+        name="Rotated video",
+        uri="video_rotated.mp4",
+        streams=(
+            VideoStream(
+                id="rotated-video",
+                duration=Time.seconds("6/25"),
+                frame_rate=None,
+                display_transform=VideoDisplayTransform(90, False),
+                binding=ContainerStreamBinding(0, StreamKind.VIDEO, 1),
+            ),
+        ),
+    )
+    timeline = project.create_timeline(
+        timeline_id="rotated-timeline",
+        name="Rotated",
+        edit_rate=FrameRate(25, 1),
+    )
+    project.set_main_timeline(timeline.id)
+    editor = project.edit_timeline(timeline.id)
+    track = editor.add_track(name="V1", kind=TrackKind.VIDEO)
+    editor.insert_media_clip(
+        track_id=track.id,
+        asset_id=asset.id,
+        stream_id="rotated-video",
+        at=Time.zero(),
+        source_range=TimeRange(Time.zero(), Time.seconds("6/25")),
+    )
+    coordinator = PreviewCoordinator(project=project, timeline_id=timeline.id)
+    state = coordinator.seek(Time.zero())
+    assert state.request is not None
+    assert state.request.display_transform == VideoDisplayTransform(90, False)
+    assert state.request.binding == ContainerStreamBinding(0, StreamKind.VIDEO, 1)
+    from movix.ui.qt import decode_preview_frame
+
+    frame = decode_preview_frame(
+        state.request,
+        project_directory=FIXTURE_DIRECTORY,
+    )
+
+    assert frame.image.width() == 96
+    assert frame.image.height() == 160
+
+
+@pytest.mark.parametrize(
+    ("transform", "expected"),
+    [
+        (VideoDisplayTransform(0, True), [["#0000ff", "#ff0000"]]),
+        (VideoDisplayTransform(90, False), [["#ff0000"], ["#0000ff"]]),
+        (VideoDisplayTransform(90, True), [["#0000ff"], ["#ff0000"]]),
+    ],
+)
+def test_qimage_transform_is_mirror_first_then_clockwise_rotation(
+    transform: VideoDisplayTransform,
+    expected: list[list[str]],
+) -> None:
+    _ensure_app()
+    from PySide6.QtGui import QColor, QImage
+    from movix.ui.qt.real_media import _apply_display_transform
+
+    image = QImage(2, 1, QImage.Format.Format_RGB32)
+    image.setPixelColor(0, 0, QColor("red"))
+    image.setPixelColor(1, 0, QColor("blue"))
+
+    transformed = _apply_display_transform(image, transform)
+
+    actual = [
+        [
+            transformed.pixelColor(x, y).name()
+            for x in range(transformed.width())
+        ]
+        for y in range(transformed.height())
+    ]
+    assert actual == expected
 
 
 def test_real_media_error_preserves_project_history_and_dirty() -> None:

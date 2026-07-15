@@ -211,8 +211,9 @@ def select_bound_stream(
 4. binding 的 `format_stream_id` 非空时必须与实际 probe 值一致，否则 `media_binding_id_mismatch`。
 5. 任一失败不扫描替代流、不解析 Core Stream ID、不修改 binding/Project/link。
 
-`select_bound_stream()` 返回纯 `ProbedStream`，不泄露 PyAV 对象。后续 decoder/exporter 打开真实 container 后必须执行同一全局 index/kind/optional ID 校验。
-现有 v0.8 Qt reference adapter 尚未在 v0.9.2 改造；它不构成本 API 的替代选择规则，binding-aware Qt 接入属于后续桌面子阶段。
+`select_bound_stream()` 返回纯 `ProbedStream`，不泄露 PyAV 对象。decoder/exporter 打开真实 container 后必须执行同一全局 index/kind/optional ID 校验。
+
+v0.9.4 的 Qt `RealMediaAdapter` 已迁移到该边界：app 构造的纯 `PreviewRequest` 携带目标 VideoStream 的 `binding` 与 `display_transform`；adapter 在完整 `container.streams` 中按全局 index 定位，并校验 kind 与可选 format ID。`binding=None` 在打开或扫描容器前返回 `media_binding_missing`，即使文件只有一条视频流也不回退。解码得到 `QImage` 后按 Core 语义先水平镜像、再顺时针旋转；Qt 不查询或改写 Project。
 
 ## 7. 结构化错误
 

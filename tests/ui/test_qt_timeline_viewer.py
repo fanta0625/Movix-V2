@@ -9,7 +9,7 @@ from unittest import TestCase, skipIf
 from movix.core import Time, TimeRange
 from movix.ui.viewmodel import TimelineViewModel
 
-from tests.core.support import Scenario, make_scenario
+from tests.core.support import Scenario, make_linked_av_scenario, make_scenario
 
 
 PYSIDE6_AVAILABLE = importlib.util.find_spec("PySide6") is not None
@@ -17,6 +17,36 @@ PYSIDE6_AVAILABLE = importlib.util.find_spec("PySide6") is not None
 
 @skipIf(not PYSIDE6_AVAILABLE, "PySide6 is not installed")
 class QtTimelineViewerSmokeTests(TestCase):
+    def test_linked_members_share_selection_feedback_and_emit_pure_split_intent(
+        self,
+    ) -> None:
+        self._ensure_app()
+        scenario = make_linked_av_scenario()
+        view_model = TimelineViewModel.from_timeline(
+            scenario.project.get_timeline("timeline-1")
+        )
+        from movix.ui import SplitClipIntent
+        from movix.ui.qt import TimelineView
+
+        view = TimelineView(view_model)
+        items = _clip_items_by_id(view.timeline_scene)
+        view.timeline_scene.select_clip("clip-video-left")
+
+        self.assertEqual(view.timeline_scene.selected_clip_id, "clip-video-left")
+        self.assertTrue(items["clip-video-left"].is_clip_selected)
+        self.assertTrue(items["clip-audio-left"].is_clip_selected)
+
+        intents: list[object] = []
+        view.split_intent_created.connect(intents.append)
+        view.timeline_scene.select_clip("clip-audio-left")
+        emitted = view.request_split(Time.seconds(2))
+
+        self.assertTrue(emitted)
+        self.assertEqual(
+            intents,
+            [SplitClipIntent("clip-audio-left", Time.seconds(2))],
+        )
+
     def test_scene_and_view_can_render_view_model(self) -> None:
         app = self._ensure_app()
         self.assertIsNotNone(app)

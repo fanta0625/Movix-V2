@@ -3,7 +3,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import Enum
 
-from movix.core import EntityId, Time, VideoTimeResolution
+from movix.core import (
+    ContainerStreamBinding,
+    EntityId,
+    Time,
+    VideoDisplayTransform,
+    VideoTimeResolution,
+)
 
 
 class PreviewStatus(str, Enum):
@@ -33,6 +39,8 @@ class PreviewRequest:
     source_time: Time
     sample_time: Time
     source_frame: int | None
+    binding: ContainerStreamBinding | None
+    display_transform: VideoDisplayTransform
 
 
 @dataclass(frozen=True, slots=True)

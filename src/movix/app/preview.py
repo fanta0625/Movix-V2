@@ -12,6 +12,7 @@ from movix.core import (
     ResolvedVideoGap,
     ResolvedVideoOutsideTimeline,
     Time,
+    VideoStream,
     resolve_video_at,
 )
 from movix.ui import (
@@ -170,6 +171,9 @@ class PreviewCoordinator:
         if isinstance(resolution, ResolvedVideoContent):
             visible = resolution.visible
             asset = self._project.get_asset(visible.asset_id)
+            stream = asset.get_stream(visible.stream_id)
+            if not isinstance(stream, VideoStream):
+                raise AssertionError("Resolved video content must reference a VideoStream")
             request = PreviewRequest(
                 generation=generation,
                 timeline_id=resolution.timeline_id,
@@ -182,6 +186,8 @@ class PreviewCoordinator:
                 source_time=visible.source_time,
                 sample_time=visible.sample_time,
                 source_frame=visible.source_frame,
+                binding=stream.binding,
+                display_transform=stream.display_transform,
             )
             return PreviewState(
                 generation=generation,

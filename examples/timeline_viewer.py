@@ -9,8 +9,14 @@ SRC = ROOT / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-from movix.app import TimelineEditCoordinator, TimelineEditResult
-from movix.core import CoreError, Project, Time
+from movix.app import (
+    LinkedAVBootstrapRequest,
+    TimelineEditCoordinator,
+    TimelineEditResult,
+    bootstrap_linked_av_project,
+)
+from movix.core import CoreError, FrameRate, Project, Time, TimeRange
+from movix.media import MediaError
 from movix.ui import (
     DeleteClipIntent,
     MoveClipIntent,
@@ -18,6 +24,7 @@ from movix.ui import (
     PreviewFrame,
     PreviewState,
     PreviewStatus,
+    SplitClipIntent,
     TrimClipEndIntent,
     TrimClipStartIntent,
 )
@@ -35,6 +42,46 @@ def parse_args() -> argparse.Namespace:
             "Project JSON path. A missing path or empty file is initialized with a "
             "demo project; if omitted, a demo project is generated in memory."
         ),
+    )
+    parser.add_argument(
+        "--bootstrap-media",
+        type=Path,
+        help="Create a linked A/V Project from this local media before opening Qt.",
+    )
+    parser.add_argument(
+        "--video-stream-index",
+        type=int,
+        help="Explicit global container index for the linked video stream.",
+    )
+    parser.add_argument(
+        "--audio-stream-index",
+        type=int,
+        help="Explicit global container index for the linked audio stream.",
+    )
+    parser.add_argument(
+        "--asset-start",
+        default="0",
+        help="Linked Asset presentation start in seconds. Defaults to 0.",
+    )
+    parser.add_argument(
+        "--asset-duration",
+        default="1",
+        help="Linked duration in seconds. Defaults to 1.",
+    )
+    parser.add_argument(
+        "--edit-rate",
+        default="25/1",
+        help="Timeline edit rate as numerator/denominator. Defaults to 25/1.",
+    )
+    parser.add_argument(
+        "--overwrite-project",
+        action="store_true",
+        help="Allow a successful bootstrap to atomically replace the target Project.",
+    )
+    parser.add_argument(
+        "--exit-after-ms",
+        type=int,
+        help=argparse.SUPPRESS,
     )
     parser.add_argument(
         "--timeline-id",
@@ -68,13 +115,43 @@ def main() -> int:
     args = parse_args()
 
     try:
-        project = _load_project(args.project_json)
+        if args.bootstrap_media is not None:
+            if args.project_json is None:
+                raise ValueError("project_json is required with --bootstrap-media")
+            if args.video_stream_index is None or args.audio_stream_index is None:
+                raise ValueError(
+                    "--video-stream-index and --audio-stream-index are required "
+                    "with --bootstrap-media"
+                )
+            bootstrap_result = bootstrap_linked_av_project(
+                LinkedAVBootstrapRequest(
+                    project_json_path=args.project_json,
+                    media_path=args.bootstrap_media,
+                    asset_source_range=TimeRange(
+                        start=Time.seconds(args.asset_start),
+                        duration=Time.seconds(args.asset_duration),
+                    ),
+                    video_container_stream_index=args.video_stream_index,
+                    audio_container_stream_index=args.audio_stream_index,
+                    edit_rate=_parse_frame_rate(args.edit_rate),
+                    overwrite_existing=args.overwrite_project,
+                )
+            )
+            if bootstrap_result is None:
+                return 0
+            project = bootstrap_result.coordinator.project
+        else:
+            project = _load_project(args.project_json)
         project.validate()
     except CoreError as error:
         print(_format_core_error("Project JSON load failed", error), file=sys.stderr)
         return 2
     except OSError as error:
         print(f"Project JSON initialization failed: {error}", file=sys.stderr)
+        return 2
+    except (MediaError, ValueError) as error:
+        code = f"{error.code}: " if isinstance(error, MediaError) else ""
+        print(f"Project bootstrap failed: {code}{error}", file=sys.stderr)
         return 2
 
     timeline_id = args.timeline_id or project.main_timeline_id
@@ -225,6 +302,10 @@ def main() -> int:
                 file=sys.stderr,
             )
 
+    def apply_split_intent(intent: SplitClipIntent) -> None:
+        result = coordinator.apply_split_intent(intent)
+        _refresh_after_edit(intent.clip_id, result, "Split")
+
     def _refresh_after_edit(
         clip_id: str | None,
         result: TimelineEditResult,
@@ -272,6 +353,7 @@ def main() -> int:
     view.timeline_scene.trim_start_intent_created.connect(apply_trim_start_intent)
     view.timeline_scene.trim_end_intent_created.connect(apply_trim_end_intent)
     view.delete_intent_created.connect(apply_delete_intent)
+    view.split_intent_created.connect(apply_split_intent)
     preview_panel.play_requested.connect(play)
     preview_panel.pause_requested.connect(pause)
     preview_panel.seek_requested.connect(seek)
@@ -287,9 +369,14 @@ def main() -> int:
     undo_shortcut.activated.connect(undo)
     redo_shortcut = QShortcut(QKeySequence("Ctrl+Shift+Z"), window)
     redo_shortcut.activated.connect(redo)
+    split_shortcut = QShortcut(QKeySequence("Ctrl+B"), window)
+    split_shortcut.activated.connect(
+        lambda: view.request_split(coordinator.preview.state.playhead)
+    )
     window._movix_save_shortcut = save_shortcut  # type: ignore[attr-defined]
     window._movix_undo_shortcut = undo_shortcut  # type: ignore[attr-defined]
     window._movix_redo_shortcut = redo_shortcut  # type: ignore[attr-defined]
+    window._movix_split_shortcut = split_shortcut  # type: ignore[attr-defined]
     configure_preview_timeline()
     display_preview_state(coordinator.preview.state)
 
@@ -302,6 +389,8 @@ def main() -> int:
     update_window_title()
     window.resize(1100, 850)
     window.show()
+    if args.exit_after_ms is not None:
+        QTimer.singleShot(max(0, args.exit_after_ms), app.quit)
     return int(app.exec())
 
 
@@ -327,6 +416,14 @@ def _build_demo_project() -> Project:
     from simple_plan_to_project import build_demo_plan
 
     return compile_simple_plan(build_demo_plan())
+
+
+def _parse_frame_rate(value: str) -> FrameRate:
+    try:
+        numerator_text, denominator_text = value.split("/", 1)
+        return FrameRate(int(numerator_text), int(denominator_text))
+    except (TypeError, ValueError) as error:
+        raise ValueError("edit rate must use numerator/denominator") from error
 
 
 def _format_edit_error(error: CoreError | object) -> str:

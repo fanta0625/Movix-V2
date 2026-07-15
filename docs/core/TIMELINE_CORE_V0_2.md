@@ -239,6 +239,14 @@ delete_linked_av(...)
 
 为防止关系被绕过，对已关联成员调用单 Clip `move`、`trim_start`、`trim_end`、`split`、`delete_clip` 或 `merge_split` 仍返回 `linked_edit_required`，Project 不变。未关联 Clip 的既有行为不变；调用方不得顺序调用两个单 Clip API 模拟关联编辑。
 
+### 5.5 editing 层的关联快照与回放边界
+
+`movix.editing` 消费上述 Core 聚合 API，但不改变 Core 模型。`LinkedAVSnapshot` 只保存一个 link、两个完整 `ClipSnapshot` 及各自 Track ID；不保存整个 Track/Project、相邻 Clip、binding、PyAV/Qt 对象或文件路径。音频 `source_range` 以精确逻辑 `TimeRange` 进入快照、相等比较和 undo/redo，不按 `sample_rate` 量化。
+
+Session 收到任一成员的 move、双向 trim、delete 或 split 请求时，先通过 `find_av_clip_link_for_clip()` 解析关系，再只调用一个对应 Core 聚合 API。一次用户动作只产生一个 `HistoryEntry`；split command 永久记录首次成功产生的右侧 video/audio/link 三 ID，redo 显式复用。
+
+undo/redo 只比较 command 参与的 link、Clip 内容和 Track ID。参与实体变化返回 `history_conflict`；无关 Clip 不直接构成冲突，但可能由 Core 最终校验返回 `clip_overlap`。Stream binding 不属于快照差异，bound/unbound/mixed pair 的领域 history 结果相同。任何 Core 拒绝或 history conflict 都不得改变 Project、entries、cursor 或保存基线。
+
 ## 6. 原子性与校验顺序
 
 link 创建、pair 插入和每个关联编辑都遵循：

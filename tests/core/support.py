@@ -8,11 +8,15 @@ from unittest import TestCase
 from movix.core import (
     Asset,
     AudioStream,
+    ContainerStreamBinding,
     CoreError,
     ErrorCode,
     FrameRate,
+    LinkedAVClips,
     Project,
+    StreamKind,
     Time,
+    TimeRange,
     Timeline,
     TimelineEditor,
     Track,
@@ -30,6 +34,17 @@ class Scenario:
     video_track: Track
     audio_track: Track
     subtitle_track: Track
+
+
+@dataclass(frozen=True, slots=True)
+class LinkedAVScenario:
+    project: Project
+    asset: Asset
+    timeline: Timeline
+    editor: TimelineEditor
+    video_track: Track
+    audio_track: Track
+    pair: LinkedAVClips
 
 
 def make_scenario(
@@ -79,6 +94,93 @@ def make_scenario(
         video_track=video_track,
         audio_track=audio_track,
         subtitle_track=subtitle_track,
+    )
+
+
+def make_linked_av_scenario(
+    *,
+    edit_rate: FrameRate = FrameRate(25, 1),
+    source_rate: FrameRate | None = FrameRate(25, 1),
+    video_bound: bool = False,
+    audio_bound: bool = False,
+    video_presentation_offset: Time = Time.seconds(1),
+    audio_presentation_offset: Time = Time.zero(),
+    asset_start: Time = Time.seconds(2),
+    duration: Time = Time.seconds(4),
+    video_duration: Time = Time.seconds(20),
+    audio_duration: Time = Time.seconds(20),
+) -> LinkedAVScenario:
+    project = Project.create(name="Linked contract", project_id="project-linked")
+    asset = project.add_asset(
+        asset_id="asset-1",
+        name="Linked camera",
+        uri="media/camera-av.mp4",
+        streams=(
+            VideoStream(
+                id="video-0",
+                duration=video_duration,
+                frame_rate=source_rate,
+                presentation_offset=video_presentation_offset,
+                binding=(
+                    ContainerStreamBinding(2, StreamKind.VIDEO, 101)
+                    if video_bound
+                    else None
+                ),
+            ),
+            AudioStream(
+                id="audio-0",
+                duration=audio_duration,
+                sample_rate=48_000,
+                presentation_offset=audio_presentation_offset,
+                binding=(
+                    ContainerStreamBinding(5, StreamKind.AUDIO, 102)
+                    if audio_bound
+                    else None
+                ),
+            ),
+        ),
+    )
+    timeline = project.create_timeline(
+        timeline_id="timeline-1",
+        name="Main",
+        edit_rate=edit_rate,
+    )
+    project.set_main_timeline(timeline.id)
+    editor = project.edit_timeline(timeline.id)
+    video_track = editor.add_track(
+        track_id="track-v1",
+        name="V1",
+        kind=TrackKind.VIDEO,
+    )
+    audio_track = editor.add_track(
+        track_id="track-a1",
+        name="A1",
+        kind=TrackKind.AUDIO,
+    )
+    pair = editor.insert_linked_av_clips(
+        video_track_id=video_track.id,
+        audio_track_id=audio_track.id,
+        asset_id=asset.id,
+        video_stream_id="video-0",
+        audio_stream_id="audio-0",
+        at=Time.zero(),
+        asset_source_range=TimeRange(asset_start, duration),
+        video_clip_id="clip-video-left",
+        audio_clip_id="clip-audio-left",
+        link_id="link-left",
+        video_name="Camera",
+        audio_name="Camera audio",
+        video_metadata={"movix.test": {"take": 1}},
+        audio_metadata={"movix.test": {"channels": [1, 2]}},
+    )
+    return LinkedAVScenario(
+        project=project,
+        asset=asset,
+        timeline=timeline,
+        editor=editor,
+        video_track=video_track,
+        audio_track=audio_track,
+        pair=pair,
     )
 
 

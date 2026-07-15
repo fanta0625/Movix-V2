@@ -3,18 +3,37 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from movix.core import CoreError, EntityId, MediaClip, Project, Time, TimelineEditor
+from movix.core import (
+    CoreError,
+    EntityId,
+    LinkedAVSplitIds,
+    MediaClip,
+    Project,
+    Time,
+    TimeRange,
+    TimelineEditor,
+)
 
-from ._snapshots import ClipSnapshot
+from ._snapshots import (
+    AVClipLinkSnapshot,
+    ClipSnapshot,
+    LinkedAVSnapshot,
+    PlacedClipSnapshot,
+)
 from .commands import (
     ClipEditState,
     DeleteClipCommand,
+    DeleteLinkedAVCommand,
     EditCommand,
     HistoryEntry,
     MoveClipCommand,
+    MoveLinkedAVCommand,
     SplitClipCommand,
+    SplitLinkedAVCommand,
     TrimClipEndCommand,
     TrimClipStartCommand,
+    TrimLinkedAVEndCommand,
+    TrimLinkedAVStartCommand,
 )
 from .history import EditHistory
 
@@ -63,6 +82,28 @@ class TimelineEditSession:
         new_start: Time,
         target_track_id: EntityId | None = None,
     ) -> EditSessionResult:
+        try:
+            linked = self._linked_snapshot_for_clip(clip_id)
+        except CoreError as error:
+            return EditSessionResult(False, error)
+        if linked is not None:
+            target_video_track_id = None
+            target_audio_track_id = None
+            if target_track_id is not None:
+                if clip_id == linked.video.clip.clip_id:
+                    target_video_track_id = target_track_id
+                else:
+                    target_audio_track_id = target_track_id
+            return self._perform_linked(
+                linked,
+                MoveLinkedAVCommand,
+                lambda editor: editor.move_linked_av(
+                    linked.link.link_id,
+                    new_start=new_start,
+                    target_video_track_id=target_video_track_id,
+                    target_audio_track_id=target_audio_track_id,
+                ),
+            )
         return self._perform(
             clip_id,
             MoveClipCommand,
@@ -74,6 +115,19 @@ class TimelineEditSession:
         )
 
     def trim_start(self, clip_id: EntityId, *, new_start: Time) -> EditSessionResult:
+        try:
+            linked = self._linked_snapshot_for_clip(clip_id)
+        except CoreError as error:
+            return EditSessionResult(False, error)
+        if linked is not None:
+            return self._perform_linked(
+                linked,
+                TrimLinkedAVStartCommand,
+                lambda editor: editor.trim_linked_av_start(
+                    linked.link.link_id,
+                    new_start,
+                ),
+            )
         return self._perform(
             clip_id,
             TrimClipStartCommand,
@@ -81,6 +135,19 @@ class TimelineEditSession:
         )
 
     def trim_end(self, clip_id: EntityId, *, new_end: Time) -> EditSessionResult:
+        try:
+            linked = self._linked_snapshot_for_clip(clip_id)
+        except CoreError as error:
+            return EditSessionResult(False, error)
+        if linked is not None:
+            return self._perform_linked(
+                linked,
+                TrimLinkedAVEndCommand,
+                lambda editor: editor.trim_linked_av_end(
+                    linked.link.link_id,
+                    new_end,
+                ),
+            )
         return self._perform(
             clip_id,
             TrimClipEndCommand,
@@ -88,6 +155,26 @@ class TimelineEditSession:
         )
 
     def delete(self, clip_id: EntityId) -> EditSessionResult:
+        try:
+            linked = self._linked_snapshot_for_clip(clip_id)
+        except CoreError as error:
+            return EditSessionResult(False, error)
+        if linked is not None:
+            try:
+                self._project.edit_timeline(self._timeline_id).delete_linked_av(
+                    linked.link.link_id
+                )
+            except CoreError as error:
+                return EditSessionResult(False, error)
+            self._history.record(
+                HistoryEntry(
+                    DeleteLinkedAVCommand(
+                        timeline_id=self._timeline_id,
+                        deleted=linked,
+                    )
+                )
+            )
+            return EditSessionResult(True)
         try:
             track_id, deleted = self._snapshot(clip_id)
             self._project.edit_timeline(self._timeline_id).delete_clip(clip_id)
@@ -105,6 +192,37 @@ class TimelineEditSession:
         return EditSessionResult(True)
 
     def split(self, clip_id: EntityId, *, at: Time) -> EditSessionResult:
+        try:
+            linked = self._linked_snapshot_for_clip(clip_id)
+        except CoreError as error:
+            return EditSessionResult(False, error)
+        if linked is not None:
+            try:
+                result = self._project.edit_timeline(
+                    self._timeline_id
+                ).split_linked_av(linked.link.link_id, at)
+                left_after = self._linked_snapshot(result.left.link.id)
+                right_after = self._linked_snapshot(result.right.link.id)
+            except CoreError as error:
+                return EditSessionResult(False, error)
+            right_ids = LinkedAVSplitIds(
+                right_video_clip_id=result.right.video.id,
+                right_audio_clip_id=result.right.audio.id,
+                right_link_id=result.right.link.id,
+            )
+            self._history.record(
+                HistoryEntry(
+                    SplitLinkedAVCommand(
+                        timeline_id=self._timeline_id,
+                        split_at=at,
+                        before=linked,
+                        left_after=left_after,
+                        right_after=right_after,
+                        right_ids=right_ids,
+                    )
+                )
+            )
+            return EditSessionResult(True)
         try:
             track_id, before = self._snapshot(clip_id)
             result = self._project.edit_timeline(self._timeline_id).split(clip_id, at)
@@ -168,12 +286,148 @@ class TimelineEditSession:
             )
         return EditSessionResult(True)
 
+    def _perform_linked(
+        self,
+        before: LinkedAVSnapshot,
+        command_type: Callable[
+            [EntityId, LinkedAVSnapshot, LinkedAVSnapshot], EditCommand
+        ],
+        operation: Callable[[TimelineEditor], object],
+    ) -> EditSessionResult:
+        try:
+            operation(self._project.edit_timeline(self._timeline_id))
+            after = self._linked_snapshot(before.link.link_id)
+        except CoreError as error:
+            return EditSessionResult(False, error)
+        if before != after:
+            self._history.record(
+                HistoryEntry(command_type(self._timeline_id, before, after))
+            )
+        return EditSessionResult(True)
+
     def _replay(self, command: EditCommand, *, reverse: bool) -> EditSessionResult:
+        if isinstance(command, DeleteLinkedAVCommand):
+            return self._replay_linked_delete(command, reverse=reverse)
+        if isinstance(command, SplitLinkedAVCommand):
+            return self._replay_linked_split(command, reverse=reverse)
+        if isinstance(
+            command,
+            (MoveLinkedAVCommand, TrimLinkedAVStartCommand, TrimLinkedAVEndCommand),
+        ):
+            return self._replay_linked_edit(command, reverse=reverse)
         if isinstance(command, DeleteClipCommand):
             return self._replay_delete(command, reverse=reverse)
         if isinstance(command, SplitClipCommand):
             return self._replay_split(command, reverse=reverse)
         return self._replay_clip_edit(command, reverse=reverse)
+
+    def _replay_linked_edit(
+        self,
+        command: (
+            MoveLinkedAVCommand
+            | TrimLinkedAVStartCommand
+            | TrimLinkedAVEndCommand
+        ),
+        *,
+        reverse: bool,
+    ) -> EditSessionResult:
+        expected = command.after if reverse else command.before
+        if not self._matches_linked_snapshot(expected):
+            return self._history_conflict()
+        try:
+            (command.revert if reverse else command.apply)(
+                self._project.edit_timeline(self._timeline_id)
+            )
+        except CoreError as error:
+            return EditSessionResult(False, error)
+        target = command.before if reverse else command.after
+        if not self._matches_linked_snapshot(target):
+            raise AssertionError("Linked A/V edit replay must reach its target state")
+        return self._complete_replay(reverse=reverse)
+
+    def _replay_linked_delete(
+        self,
+        command: DeleteLinkedAVCommand,
+        *,
+        reverse: bool,
+    ) -> EditSessionResult:
+        deleted = command.deleted
+        if reverse:
+            if (
+                self._clip_exists(deleted.video.clip.clip_id)
+                or self._clip_exists(deleted.audio.clip.clip_id)
+                or self._link_exists(deleted.link.link_id)
+                or not self._track_exists(deleted.video.track_id)
+                or not self._track_exists(deleted.audio.track_id)
+            ):
+                return self._history_conflict()
+            try:
+                self._restore_linked_snapshot(deleted)
+            except CoreError as error:
+                return EditSessionResult(False, error)
+            if not self._matches_linked_snapshot(deleted):
+                raise AssertionError("Linked delete undo must restore the deleted pair")
+        else:
+            if not self._matches_linked_snapshot(deleted):
+                return self._history_conflict()
+            try:
+                self._project.edit_timeline(
+                    self._timeline_id
+                ).delete_linked_av(deleted.link.link_id)
+            except CoreError as error:
+                return EditSessionResult(False, error)
+            if (
+                self._clip_exists(deleted.video.clip.clip_id)
+                or self._clip_exists(deleted.audio.clip.clip_id)
+                or self._link_exists(deleted.link.link_id)
+            ):
+                raise AssertionError("Linked delete redo must remove the pair")
+        return self._complete_replay(reverse=reverse)
+
+    def _replay_linked_split(
+        self,
+        command: SplitLinkedAVCommand,
+        *,
+        reverse: bool,
+    ) -> EditSessionResult:
+        editor = self._project.edit_timeline(self._timeline_id)
+        if reverse:
+            if not (
+                self._matches_linked_snapshot(command.left_after)
+                and self._matches_linked_snapshot(command.right_after)
+            ):
+                return self._history_conflict()
+            try:
+                editor.merge_linked_av_split(
+                    command.left_after.link.link_id,
+                    command.right_after.link.link_id,
+                )
+            except CoreError as error:
+                return EditSessionResult(False, error)
+            if not self._matches_linked_snapshot(command.before):
+                raise AssertionError("Linked split undo must restore the original pair")
+        else:
+            if (
+                not self._matches_linked_snapshot(command.before)
+                or self._clip_exists(command.right_ids.right_video_clip_id)
+                or self._clip_exists(command.right_ids.right_audio_clip_id)
+                or self._link_exists(command.right_ids.right_link_id)
+            ):
+                return self._history_conflict()
+            try:
+                editor.split_linked_av(
+                    command.before.link.link_id,
+                    command.split_at,
+                    right_ids=command.right_ids,
+                )
+            except CoreError as error:
+                return EditSessionResult(False, error)
+            if not (
+                self._matches_linked_snapshot(command.left_after)
+                and self._matches_linked_snapshot(command.right_after)
+            ):
+                raise AssertionError("Linked split redo must restore both pairs")
+        return self._complete_replay(reverse=reverse)
 
     def _replay_clip_edit(
         self,
@@ -331,6 +585,74 @@ class TimelineEditSession:
             return
         raise AssertionError("ClipSnapshot type must be media or text")
 
+    def _restore_linked_snapshot(self, snapshot: LinkedAVSnapshot) -> None:
+        video = snapshot.video.clip
+        audio = snapshot.audio.clip
+        if (
+            video.clip_type != "media"
+            or audio.clip_type != "media"
+            or video.asset_id is None
+            or audio.asset_id is None
+            or video.asset_id != audio.asset_id
+            or video.stream_id is None
+            or audio.stream_id is None
+            or video.source_range is None
+            or audio.source_range is None
+            or video.conform is None
+        ):
+            raise AssertionError("Linked A/V snapshot must contain a complete media pair")
+        asset = self._project.get_asset(video.asset_id)
+        video_stream = asset.get_stream(video.stream_id)
+        asset_source_range = TimeRange(
+            start=video_stream.presentation_offset + video.source_range.start,
+            duration=video.source_range.duration,
+        )
+        self._project.edit_timeline(self._timeline_id).insert_linked_av_clips(
+            video_track_id=snapshot.video.track_id,
+            audio_track_id=snapshot.audio.track_id,
+            asset_id=video.asset_id,
+            video_stream_id=video.stream_id,
+            audio_stream_id=audio.stream_id,
+            at=video.timeline_range.start,
+            asset_source_range=asset_source_range,
+            video_clip_id=video.clip_id,
+            audio_clip_id=audio.clip_id,
+            link_id=snapshot.link.link_id,
+            video_conform=video.conform,
+            video_name=video.name,
+            audio_name=audio.name,
+            video_metadata=video.thaw_metadata(),
+            audio_metadata=audio.thaw_metadata(),
+        )
+
+    def _linked_snapshot_for_clip(
+        self,
+        clip_id: EntityId,
+    ) -> LinkedAVSnapshot | None:
+        timeline = self._project.get_timeline(self._timeline_id)
+        link = timeline.find_av_clip_link_for_clip(clip_id)
+        return None if link is None else self._linked_snapshot(link.id)
+
+    def _linked_snapshot(self, link_id: EntityId) -> LinkedAVSnapshot:
+        timeline = self._project.get_timeline(self._timeline_id)
+        link = timeline.get_av_clip_link(link_id)
+        video_track_id, video = self._snapshot(link.video_clip_id)
+        audio_track_id, audio = self._snapshot(link.audio_clip_id)
+        if video.clip_type != "media" or audio.clip_type != "media":
+            raise AssertionError("AVClipLink members must be MediaClips")
+        return LinkedAVSnapshot(
+            link=AVClipLinkSnapshot.from_link(link),
+            video=PlacedClipSnapshot(video_track_id, video),
+            audio=PlacedClipSnapshot(audio_track_id, audio),
+        )
+
+    def _matches_linked_snapshot(self, expected: LinkedAVSnapshot) -> bool:
+        try:
+            current = self._linked_snapshot(expected.link.link_id)
+        except CoreError:
+            return False
+        return current == expected
+
     def _matches_snapshot(
         self,
         track_id: EntityId,
@@ -345,6 +667,13 @@ class TimelineEditSession:
     def _clip_exists(self, clip_id: EntityId) -> bool:
         try:
             self._snapshot(clip_id)
+        except CoreError:
+            return False
+        return True
+
+    def _link_exists(self, link_id: EntityId) -> bool:
+        try:
+            self._project.get_timeline(self._timeline_id).get_av_clip_link(link_id)
         except CoreError:
             return False
         return True
