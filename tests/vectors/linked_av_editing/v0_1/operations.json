@@ -1,0 +1,2929 @@
+{
+  "vector_schema": "movix.linked_av_editing.vector.v0.1",
+  "cases": [
+    {
+      "name": "bound_cross_track_move",
+      "project": {
+        "schema": "movix.project.v0.2",
+        "id": "project-vector",
+        "name": "Linked vector",
+        "main_timeline_id": "timeline-1",
+        "metadata": {},
+        "assets": [
+          {
+            "id": "asset-1",
+            "name": "Camera",
+            "uri": "media/camera.mp4",
+            "metadata": {},
+            "streams": [
+              {
+                "kind": "video",
+                "id": "video-0",
+                "duration": {
+                  "value": 20,
+                  "timescale": 1
+                },
+                "presentation_offset": {
+                  "value": 1,
+                  "timescale": 1
+                },
+                "frame_rate_mode": "constant",
+                "frame_rate": {
+                  "numerator": 25,
+                  "denominator": 1
+                },
+                "display_transform": {
+                  "rotation_degrees_cw": 0,
+                  "mirrored_horizontally": false
+                },
+                "binding": {
+                  "type": "container_stream",
+                  "container_stream_index": 2,
+                  "kind": "video",
+                  "format_stream_id": 102
+                },
+                "metadata": {}
+              },
+              {
+                "kind": "audio",
+                "id": "audio-0",
+                "duration": {
+                  "value": 20,
+                  "timescale": 1
+                },
+                "presentation_offset": {
+                  "value": 0,
+                  "timescale": 1
+                },
+                "sample_rate": 48000,
+                "binding": {
+                  "type": "container_stream",
+                  "container_stream_index": 5,
+                  "kind": "audio",
+                  "format_stream_id": 105
+                },
+                "metadata": {}
+              }
+            ]
+          }
+        ],
+        "timelines": [
+          {
+            "id": "timeline-1",
+            "name": "Main",
+            "edit_rate": {
+              "numerator": 25,
+              "denominator": 1
+            },
+            "metadata": {},
+            "tracks": [
+              {
+                "id": "track-v1",
+                "name": "V1",
+                "kind": "video",
+                "metadata": {},
+                "items": [
+                  {
+                    "type": "media",
+                    "id": "video-left",
+                    "name": "Camera",
+                    "asset_id": "asset-1",
+                    "stream_id": "video-0",
+                    "source_range": {
+                      "start": {
+                        "value": 1,
+                        "timescale": 1
+                      },
+                      "duration": {
+                        "value": 2,
+                        "timescale": 1
+                      }
+                    },
+                    "timeline_range": {
+                      "start": {
+                        "value": 0,
+                        "timescale": 1
+                      },
+                      "duration": {
+                        "value": 2,
+                        "timescale": 1
+                      }
+                    },
+                    "conform": "none",
+                    "metadata": {
+                      "movix.test": {
+                        "role": "picture"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "track-a1",
+                "name": "A1",
+                "kind": "audio",
+                "metadata": {},
+                "items": [
+                  {
+                    "type": "media",
+                    "id": "audio-left",
+                    "name": "Camera audio",
+                    "asset_id": "asset-1",
+                    "stream_id": "audio-0",
+                    "source_range": {
+                      "start": {
+                        "value": 2,
+                        "timescale": 1
+                      },
+                      "duration": {
+                        "value": 2,
+                        "timescale": 1
+                      }
+                    },
+                    "timeline_range": {
+                      "start": {
+                        "value": 0,
+                        "timescale": 1
+                      },
+                      "duration": {
+                        "value": 2,
+                        "timescale": 1
+                      }
+                    },
+                    "conform": "none",
+                    "metadata": {
+                      "movix.test": {
+                        "role": "original"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "track-v2",
+                "name": "V2",
+                "kind": "video",
+                "metadata": {},
+                "items": []
+              },
+              {
+                "id": "track-a2",
+                "name": "A2",
+                "kind": "audio",
+                "metadata": {},
+                "items": []
+              }
+            ],
+            "av_clip_links": [
+              {
+                "id": "link-left",
+                "video_clip_id": "video-left",
+                "audio_clip_id": "audio-left"
+              }
+            ]
+          }
+        ]
+      },
+      "timeline_id": "timeline-1",
+      "operation": {
+        "type": "move_linked_av",
+        "link_id": "link-left",
+        "new_start": {
+          "value": 3,
+          "timescale": 1
+        },
+        "target_video_track_id": "track-v2",
+        "target_audio_track_id": "track-a2"
+      },
+      "expected": {
+        "project": {
+          "schema": "movix.project.v0.2",
+          "id": "project-vector",
+          "name": "Linked vector",
+          "main_timeline_id": "timeline-1",
+          "metadata": {},
+          "assets": [
+            {
+              "id": "asset-1",
+              "name": "Camera",
+              "uri": "media/camera.mp4",
+              "metadata": {},
+              "streams": [
+                {
+                  "kind": "video",
+                  "id": "video-0",
+                  "duration": {
+                    "value": 20,
+                    "timescale": 1
+                  },
+                  "presentation_offset": {
+                    "value": 1,
+                    "timescale": 1
+                  },
+                  "frame_rate_mode": "constant",
+                  "frame_rate": {
+                    "numerator": 25,
+                    "denominator": 1
+                  },
+                  "display_transform": {
+                    "rotation_degrees_cw": 0,
+                    "mirrored_horizontally": false
+                  },
+                  "binding": {
+                    "type": "container_stream",
+                    "container_stream_index": 2,
+                    "kind": "video",
+                    "format_stream_id": 102
+                  },
+                  "metadata": {}
+                },
+                {
+                  "kind": "audio",
+                  "id": "audio-0",
+                  "duration": {
+                    "value": 20,
+                    "timescale": 1
+                  },
+                  "presentation_offset": {
+                    "value": 0,
+                    "timescale": 1
+                  },
+                  "sample_rate": 48000,
+                  "binding": {
+                    "type": "container_stream",
+                    "container_stream_index": 5,
+                    "kind": "audio",
+                    "format_stream_id": 105
+                  },
+                  "metadata": {}
+                }
+              ]
+            }
+          ],
+          "timelines": [
+            {
+              "id": "timeline-1",
+              "name": "Main",
+              "edit_rate": {
+                "numerator": 25,
+                "denominator": 1
+              },
+              "metadata": {},
+              "tracks": [
+                {
+                  "id": "track-v1",
+                  "name": "V1",
+                  "kind": "video",
+                  "metadata": {},
+                  "items": []
+                },
+                {
+                  "id": "track-a1",
+                  "name": "A1",
+                  "kind": "audio",
+                  "metadata": {},
+                  "items": []
+                },
+                {
+                  "id": "track-v2",
+                  "name": "V2",
+                  "kind": "video",
+                  "metadata": {},
+                  "items": [
+                    {
+                      "type": "media",
+                      "id": "video-left",
+                      "name": "Camera",
+                      "asset_id": "asset-1",
+                      "stream_id": "video-0",
+                      "source_range": {
+                        "start": {
+                          "value": 1,
+                          "timescale": 1
+                        },
+                        "duration": {
+                          "value": 2,
+                          "timescale": 1
+                        }
+                      },
+                      "timeline_range": {
+                        "start": {
+                          "value": 3,
+                          "timescale": 1
+                        },
+                        "duration": {
+                          "value": 2,
+                          "timescale": 1
+                        }
+                      },
+                      "conform": "none",
+                      "metadata": {
+                        "movix.test": {
+                          "role": "picture"
+                        }
+                      }
+                    }
+                  ]
+                },
+                {
+                  "id": "track-a2",
+                  "name": "A2",
+                  "kind": "audio",
+                  "metadata": {},
+                  "items": [
+                    {
+                      "type": "media",
+                      "id": "audio-left",
+                      "name": "Camera audio",
+                      "asset_id": "asset-1",
+                      "stream_id": "audio-0",
+                      "source_range": {
+                        "start": {
+                          "value": 2,
+                          "timescale": 1
+                        },
+                        "duration": {
+                          "value": 2,
+                          "timescale": 1
+                        }
+                      },
+                      "timeline_range": {
+                        "start": {
+                          "value": 3,
+                          "timescale": 1
+                        },
+                        "duration": {
+                          "value": 2,
+                          "timescale": 1
+                        }
+                      },
+                      "conform": "none",
+                      "metadata": {
+                        "movix.test": {
+                          "role": "original"
+                        }
+                      }
+                    }
+                  ]
+                }
+              ],
+              "av_clip_links": [
+                {
+                  "id": "link-left",
+                  "video_clip_id": "video-left",
+                  "audio_clip_id": "audio-left"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "mixed_binding_trim_start_with_offset",
+      "project": {
+        "schema": "movix.project.v0.2",
+        "id": "project-vector",
+        "name": "Linked vector",
+        "main_timeline_id": "timeline-1",
+        "metadata": {},
+        "assets": [
+          {
+            "id": "asset-1",
+            "name": "Camera",
+            "uri": "media/camera.mp4",
+            "metadata": {},
+            "streams": [
+              {
+                "kind": "video",
+                "id": "video-0",
+                "duration": {
+                  "value": 20,
+                  "timescale": 1
+                },
+                "presentation_offset": {
+                  "value": 1,
+                  "timescale": 1
+                },
+                "frame_rate_mode": "constant",
+                "frame_rate": {
+                  "numerator": 25,
+                  "denominator": 1
+                },
+                "display_transform": {
+                  "rotation_degrees_cw": 0,
+                  "mirrored_horizontally": false
+                },
+                "binding": {
+                  "type": "container_stream",
+                  "container_stream_index": 2,
+                  "kind": "video",
+                  "format_stream_id": 102
+                },
+                "metadata": {}
+              },
+              {
+                "kind": "audio",
+                "id": "audio-0",
+                "duration": {
+                  "value": 20,
+                  "timescale": 1
+                },
+                "presentation_offset": {
+                  "value": 0,
+                  "timescale": 1
+                },
+                "sample_rate": 48000,
+                "binding": null,
+                "metadata": {}
+              }
+            ]
+          }
+        ],
+        "timelines": [
+          {
+            "id": "timeline-1",
+            "name": "Main",
+            "edit_rate": {
+              "numerator": 25,
+              "denominator": 1
+            },
+            "metadata": {},
+            "tracks": [
+              {
+                "id": "track-v1",
+                "name": "V1",
+                "kind": "video",
+                "metadata": {},
+                "items": [
+                  {
+                    "type": "media",
+                    "id": "video-left",
+                    "name": "Camera",
+                    "asset_id": "asset-1",
+                    "stream_id": "video-0",
+                    "source_range": {
+                      "start": {
+                        "value": 1,
+                        "timescale": 1
+                      },
+                      "duration": {
+                        "value": 2,
+                        "timescale": 1
+                      }
+                    },
+                    "timeline_range": {
+                      "start": {
+                        "value": 0,
+                        "timescale": 1
+                      },
+                      "duration": {
+                        "value": 2,
+                        "timescale": 1
+                      }
+                    },
+                    "conform": "none",
+                    "metadata": {
+                      "movix.test": {
+                        "role": "picture"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "track-a1",
+                "name": "A1",
+                "kind": "audio",
+                "metadata": {},
+                "items": [
+                  {
+                    "type": "media",
+                    "id": "audio-left",
+                    "name": "Camera audio",
+                    "asset_id": "asset-1",
+                    "stream_id": "audio-0",
+                    "source_range": {
+                      "start": {
+                        "value": 2,
+                        "timescale": 1
+                      },
+                      "duration": {
+                        "value": 2,
+                        "timescale": 1
+                      }
+                    },
+                    "timeline_range": {
+                      "start": {
+                        "value": 0,
+                        "timescale": 1
+                      },
+                      "duration": {
+                        "value": 2,
+                        "timescale": 1
+                      }
+                    },
+                    "conform": "none",
+                    "metadata": {
+                      "movix.test": {
+                        "role": "original"
+                      }
+                    }
+                  }
+                ]
+              }
+            ],
+            "av_clip_links": [
+              {
+                "id": "link-left",
+                "video_clip_id": "video-left",
+                "audio_clip_id": "audio-left"
+              }
+            ]
+          }
+        ]
+      },
+      "timeline_id": "timeline-1",
+      "operation": {
+        "type": "trim_linked_av_start",
+        "link_id": "link-left",
+        "new_start": {
+          "value": 1,
+          "timescale": 1
+        }
+      },
+      "expected": {
+        "project": {
+          "schema": "movix.project.v0.2",
+          "id": "project-vector",
+          "name": "Linked vector",
+          "main_timeline_id": "timeline-1",
+          "metadata": {},
+          "assets": [
+            {
+              "id": "asset-1",
+              "name": "Camera",
+              "uri": "media/camera.mp4",
+              "metadata": {},
+              "streams": [
+                {
+                  "kind": "video",
+                  "id": "video-0",
+                  "duration": {
+                    "value": 20,
+                    "timescale": 1
+                  },
+                  "presentation_offset": {
+                    "value": 1,
+                    "timescale": 1
+                  },
+                  "frame_rate_mode": "constant",
+                  "frame_rate": {
+                    "numerator": 25,
+                    "denominator": 1
+                  },
+                  "display_transform": {
+                    "rotation_degrees_cw": 0,
+                    "mirrored_horizontally": false
+                  },
+                  "binding": {
+                    "type": "container_stream",
+                    "container_stream_index": 2,
+                    "kind": "video",
+                    "format_stream_id": 102
+                  },
+                  "metadata": {}
+                },
+                {
+                  "kind": "audio",
+                  "id": "audio-0",
+                  "duration": {
+                    "value": 20,
+                    "timescale": 1
+                  },
+                  "presentation_offset": {
+                    "value": 0,
+                    "timescale": 1
+                  },
+                  "sample_rate": 48000,
+                  "binding": null,
+                  "metadata": {}
+                }
+              ]
+            }
+          ],
+          "timelines": [
+            {
+              "id": "timeline-1",
+              "name": "Main",
+              "edit_rate": {
+                "numerator": 25,
+                "denominator": 1
+              },
+              "metadata": {},
+              "tracks": [
+                {
+                  "id": "track-v1",
+                  "name": "V1",
+                  "kind": "video",
+                  "metadata": {},
+                  "items": [
+                    {
+                      "type": "media",
+                      "id": "video-left",
+                      "name": "Camera",
+                      "asset_id": "asset-1",
+                      "stream_id": "video-0",
+                      "source_range": {
+                        "start": {
+                          "value": 2,
+                          "timescale": 1
+                        },
+                        "duration": {
+                          "value": 1,
+                          "timescale": 1
+                        }
+                      },
+                      "timeline_range": {
+                        "start": {
+                          "value": 1,
+                          "timescale": 1
+                        },
+                        "duration": {
+                          "value": 1,
+                          "timescale": 1
+                        }
+                      },
+                      "conform": "none",
+                      "metadata": {
+                        "movix.test": {
+                          "role": "picture"
+                        }
+                      }
+                    }
+                  ]
+                },
+                {
+                  "id": "track-a1",
+                  "name": "A1",
+                  "kind": "audio",
+                  "metadata": {},
+                  "items": [
+                    {
+                      "type": "media",
+                      "id": "audio-left",
+                      "name": "Camera audio",
+                      "asset_id": "asset-1",
+                      "stream_id": "audio-0",
+                      "source_range": {
+                        "start": {
+                          "value": 3,
+                          "timescale": 1
+                        },
+                        "duration": {
+                          "value": 1,
+                          "timescale": 1
+                        }
+                      },
+                      "timeline_range": {
+                        "start": {
+                          "value": 1,
+                          "timescale": 1
+                        },
+                        "duration": {
+                          "value": 1,
+                          "timescale": 1
+                        }
+                      },
+                      "conform": "none",
+                      "metadata": {
+                        "movix.test": {
+                          "role": "original"
+                        }
+                      }
+                    }
+                  ]
+                }
+              ],
+              "av_clip_links": [
+                {
+                  "id": "link-left",
+                  "video_clip_id": "video-left",
+                  "audio_clip_id": "audio-left"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "unbound_trim_end",
+      "project": {
+        "schema": "movix.project.v0.2",
+        "id": "project-vector",
+        "name": "Linked vector",
+        "main_timeline_id": "timeline-1",
+        "metadata": {},
+        "assets": [
+          {
+            "id": "asset-1",
+            "name": "Camera",
+            "uri": "media/camera.mp4",
+            "metadata": {},
+            "streams": [
+              {
+                "kind": "video",
+                "id": "video-0",
+                "duration": {
+                  "value": 20,
+                  "timescale": 1
+                },
+                "presentation_offset": {
+                  "value": 1,
+                  "timescale": 1
+                },
+                "frame_rate_mode": "constant",
+                "frame_rate": {
+                  "numerator": 25,
+                  "denominator": 1
+                },
+                "display_transform": {
+                  "rotation_degrees_cw": 0,
+                  "mirrored_horizontally": false
+                },
+                "binding": null,
+                "metadata": {}
+              },
+              {
+                "kind": "audio",
+                "id": "audio-0",
+                "duration": {
+                  "value": 20,
+                  "timescale": 1
+                },
+                "presentation_offset": {
+                  "value": 0,
+                  "timescale": 1
+                },
+                "sample_rate": 48000,
+                "binding": null,
+                "metadata": {}
+              }
+            ]
+          }
+        ],
+        "timelines": [
+          {
+            "id": "timeline-1",
+            "name": "Main",
+            "edit_rate": {
+              "numerator": 25,
+              "denominator": 1
+            },
+            "metadata": {},
+            "tracks": [
+              {
+                "id": "track-v1",
+                "name": "V1",
+                "kind": "video",
+                "metadata": {},
+                "items": [
+                  {
+                    "type": "media",
+                    "id": "video-left",
+                    "name": "Camera",
+                    "asset_id": "asset-1",
+                    "stream_id": "video-0",
+                    "source_range": {
+                      "start": {
+                        "value": 1,
+                        "timescale": 1
+                      },
+                      "duration": {
+                        "value": 2,
+                        "timescale": 1
+                      }
+                    },
+                    "timeline_range": {
+                      "start": {
+                        "value": 0,
+                        "timescale": 1
+                      },
+                      "duration": {
+                        "value": 2,
+                        "timescale": 1
+                      }
+                    },
+                    "conform": "none",
+                    "metadata": {
+                      "movix.test": {
+                        "role": "picture"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "track-a1",
+                "name": "A1",
+                "kind": "audio",
+                "metadata": {},
+                "items": [
+                  {
+                    "type": "media",
+                    "id": "audio-left",
+                    "name": "Camera audio",
+                    "asset_id": "asset-1",
+                    "stream_id": "audio-0",
+                    "source_range": {
+                      "start": {
+                        "value": 2,
+                        "timescale": 1
+                      },
+                      "duration": {
+                        "value": 2,
+                        "timescale": 1
+                      }
+                    },
+                    "timeline_range": {
+                      "start": {
+                        "value": 0,
+                        "timescale": 1
+                      },
+                      "duration": {
+                        "value": 2,
+                        "timescale": 1
+                      }
+                    },
+                    "conform": "none",
+                    "metadata": {
+                      "movix.test": {
+                        "role": "original"
+                      }
+                    }
+                  }
+                ]
+              }
+            ],
+            "av_clip_links": [
+              {
+                "id": "link-left",
+                "video_clip_id": "video-left",
+                "audio_clip_id": "audio-left"
+              }
+            ]
+          }
+        ]
+      },
+      "timeline_id": "timeline-1",
+      "operation": {
+        "type": "trim_linked_av_end",
+        "link_id": "link-left",
+        "new_end": {
+          "value": 1,
+          "timescale": 1
+        }
+      },
+      "expected": {
+        "project": {
+          "schema": "movix.project.v0.2",
+          "id": "project-vector",
+          "name": "Linked vector",
+          "main_timeline_id": "timeline-1",
+          "metadata": {},
+          "assets": [
+            {
+              "id": "asset-1",
+              "name": "Camera",
+              "uri": "media/camera.mp4",
+              "metadata": {},
+              "streams": [
+                {
+                  "kind": "video",
+                  "id": "video-0",
+                  "duration": {
+                    "value": 20,
+                    "timescale": 1
+                  },
+                  "presentation_offset": {
+                    "value": 1,
+                    "timescale": 1
+                  },
+                  "frame_rate_mode": "constant",
+                  "frame_rate": {
+                    "numerator": 25,
+                    "denominator": 1
+                  },
+                  "display_transform": {
+                    "rotation_degrees_cw": 0,
+                    "mirrored_horizontally": false
+                  },
+                  "binding": null,
+                  "metadata": {}
+                },
+                {
+                  "kind": "audio",
+                  "id": "audio-0",
+                  "duration": {
+                    "value": 20,
+                    "timescale": 1
+                  },
+                  "presentation_offset": {
+                    "value": 0,
+                    "timescale": 1
+                  },
+                  "sample_rate": 48000,
+                  "binding": null,
+                  "metadata": {}
+                }
+              ]
+            }
+          ],
+          "timelines": [
+            {
+              "id": "timeline-1",
+              "name": "Main",
+              "edit_rate": {
+                "numerator": 25,
+                "denominator": 1
+              },
+              "metadata": {},
+              "tracks": [
+                {
+                  "id": "track-v1",
+                  "name": "V1",
+                  "kind": "video",
+                  "metadata": {},
+                  "items": [
+                    {
+                      "type": "media",
+                      "id": "video-left",
+                      "name": "Camera",
+                      "asset_id": "asset-1",
+                      "stream_id": "video-0",
+                      "source_range": {
+                        "start": {
+                          "value": 1,
+                          "timescale": 1
+                        },
+                        "duration": {
+                          "value": 1,
+                          "timescale": 1
+                        }
+                      },
+                      "timeline_range": {
+                        "start": {
+                          "value": 0,
+                          "timescale": 1
+                        },
+                        "duration": {
+                          "value": 1,
+                          "timescale": 1
+                        }
+                      },
+                      "conform": "none",
+                      "metadata": {
+                        "movix.test": {
+                          "role": "picture"
+                        }
+                      }
+                    }
+                  ]
+                },
+                {
+                  "id": "track-a1",
+                  "name": "A1",
+                  "kind": "audio",
+                  "metadata": {},
+                  "items": [
+                    {
+                      "type": "media",
+                      "id": "audio-left",
+                      "name": "Camera audio",
+                      "asset_id": "asset-1",
+                      "stream_id": "audio-0",
+                      "source_range": {
+                        "start": {
+                          "value": 2,
+                          "timescale": 1
+                        },
+                        "duration": {
+                          "value": 1,
+                          "timescale": 1
+                        }
+                      },
+                      "timeline_range": {
+                        "start": {
+                          "value": 0,
+                          "timescale": 1
+                        },
+                        "duration": {
+                          "value": 1,
+                          "timescale": 1
+                        }
+                      },
+                      "conform": "none",
+                      "metadata": {
+                        "movix.test": {
+                          "role": "original"
+                        }
+                      }
+                    }
+                  ]
+                }
+              ],
+              "av_clip_links": [
+                {
+                  "id": "link-left",
+                  "video_clip_id": "video-left",
+                  "audio_clip_id": "audio-left"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "mixed_exact_30000_1001_48khz_split",
+      "project": {
+        "schema": "movix.project.v0.2",
+        "id": "project-vector",
+        "name": "Linked vector",
+        "main_timeline_id": "timeline-1",
+        "metadata": {},
+        "assets": [
+          {
+            "id": "asset-1",
+            "name": "Camera",
+            "uri": "media/camera.mp4",
+            "metadata": {},
+            "streams": [
+              {
+                "kind": "video",
+                "id": "video-0",
+                "duration": {
+                  "value": 20,
+                  "timescale": 1
+                },
+                "presentation_offset": {
+                  "value": 1001,
+                  "timescale": 30000
+                },
+                "frame_rate_mode": "constant",
+                "frame_rate": {
+                  "numerator": 30000,
+                  "denominator": 1001
+                },
+                "display_transform": {
+                  "rotation_degrees_cw": 0,
+                  "mirrored_horizontally": false
+                },
+                "binding": null,
+                "metadata": {}
+              },
+              {
+                "kind": "audio",
+                "id": "audio-0",
+                "duration": {
+                  "value": 20,
+                  "timescale": 1
+                },
+                "presentation_offset": {
+                  "value": 0,
+                  "timescale": 1
+                },
+                "sample_rate": 48000,
+                "binding": {
+                  "type": "container_stream",
+                  "container_stream_index": 5,
+                  "kind": "audio",
+                  "format_stream_id": 105
+                },
+                "metadata": {}
+              }
+            ]
+          }
+        ],
+        "timelines": [
+          {
+            "id": "timeline-1",
+            "name": "Main",
+            "edit_rate": {
+              "numerator": 30000,
+              "denominator": 1001
+            },
+            "metadata": {},
+            "tracks": [
+              {
+                "id": "track-v1",
+                "name": "V1",
+                "kind": "video",
+                "metadata": {},
+                "items": [
+                  {
+                    "type": "media",
+                    "id": "video-left",
+                    "name": "Camera",
+                    "asset_id": "asset-1",
+                    "stream_id": "video-0",
+                    "source_range": {
+                      "start": {
+                        "value": 1001,
+                        "timescale": 30000
+                      },
+                      "duration": {
+                        "value": 3003,
+                        "timescale": 30000
+                      }
+                    },
+                    "timeline_range": {
+                      "start": {
+                        "value": 0,
+                        "timescale": 1
+                      },
+                      "duration": {
+                        "value": 3003,
+                        "timescale": 30000
+                      }
+                    },
+                    "conform": "none",
+                    "metadata": {
+                      "movix.test": {
+                        "role": "picture"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "track-a1",
+                "name": "A1",
+                "kind": "audio",
+                "metadata": {},
+                "items": [
+                  {
+                    "type": "media",
+                    "id": "audio-left",
+                    "name": "Camera audio",
+                    "asset_id": "asset-1",
+                    "stream_id": "audio-0",
+                    "source_range": {
+                      "start": {
+                        "value": 1001,
+                        "timescale": 15000
+                      },
+                      "duration": {
+                        "value": 3003,
+                        "timescale": 30000
+                      }
+                    },
+                    "timeline_range": {
+                      "start": {
+                        "value": 0,
+                        "timescale": 1
+                      },
+                      "duration": {
+                        "value": 3003,
+                        "timescale": 30000
+                      }
+                    },
+                    "conform": "none",
+                    "metadata": {
+                      "movix.test": {
+                        "role": "original"
+                      }
+                    }
+                  }
+                ]
+              }
+            ],
+            "av_clip_links": [
+              {
+                "id": "link-left",
+                "video_clip_id": "video-left",
+                "audio_clip_id": "audio-left"
+              }
+            ]
+          }
+        ]
+      },
+      "timeline_id": "timeline-1",
+      "operation": {
+        "type": "split_linked_av",
+        "link_id": "link-left",
+        "at": {
+          "value": 1001,
+          "timescale": 30000
+        },
+        "right_ids": {
+          "video_clip_id": "video-right",
+          "audio_clip_id": "audio-right",
+          "link_id": "link-right"
+        }
+      },
+      "expected": {
+        "project": {
+          "schema": "movix.project.v0.2",
+          "id": "project-vector",
+          "name": "Linked vector",
+          "main_timeline_id": "timeline-1",
+          "metadata": {},
+          "assets": [
+            {
+              "id": "asset-1",
+              "name": "Camera",
+              "uri": "media/camera.mp4",
+              "metadata": {},
+              "streams": [
+                {
+                  "kind": "video",
+                  "id": "video-0",
+                  "duration": {
+                    "value": 20,
+                    "timescale": 1
+                  },
+                  "presentation_offset": {
+                    "value": 1001,
+                    "timescale": 30000
+                  },
+                  "frame_rate_mode": "constant",
+                  "frame_rate": {
+                    "numerator": 30000,
+                    "denominator": 1001
+                  },
+                  "display_transform": {
+                    "rotation_degrees_cw": 0,
+                    "mirrored_horizontally": false
+                  },
+                  "binding": null,
+                  "metadata": {}
+                },
+                {
+                  "kind": "audio",
+                  "id": "audio-0",
+                  "duration": {
+                    "value": 20,
+                    "timescale": 1
+                  },
+                  "presentation_offset": {
+                    "value": 0,
+                    "timescale": 1
+                  },
+                  "sample_rate": 48000,
+                  "binding": {
+                    "type": "container_stream",
+                    "container_stream_index": 5,
+                    "kind": "audio",
+                    "format_stream_id": 105
+                  },
+                  "metadata": {}
+                }
+              ]
+            }
+          ],
+          "timelines": [
+            {
+              "id": "timeline-1",
+              "name": "Main",
+              "edit_rate": {
+                "numerator": 30000,
+                "denominator": 1001
+              },
+              "metadata": {},
+              "tracks": [
+                {
+                  "id": "track-v1",
+                  "name": "V1",
+                  "kind": "video",
+                  "metadata": {},
+                  "items": [
+                    {
+                      "type": "media",
+                      "id": "video-left",
+                      "name": "Camera",
+                      "asset_id": "asset-1",
+                      "stream_id": "video-0",
+                      "source_range": {
+                        "start": {
+                          "value": 1001,
+                          "timescale": 30000
+                        },
+                        "duration": {
+                          "value": 1001,
+                          "timescale": 30000
+                        }
+                      },
+                      "timeline_range": {
+                        "start": {
+                          "value": 0,
+                          "timescale": 1
+                        },
+                        "duration": {
+                          "value": 1001,
+                          "timescale": 30000
+                        }
+                      },
+                      "conform": "none",
+                      "metadata": {
+                        "movix.test": {
+                          "role": "picture"
+                        }
+                      }
+                    },
+                    {
+                      "type": "media",
+                      "id": "video-right",
+                      "name": "Camera",
+                      "asset_id": "asset-1",
+                      "stream_id": "video-0",
+                      "source_range": {
+                        "start": {
+                          "value": 1001,
+                          "timescale": 15000
+                        },
+                        "duration": {
+                          "value": 1001,
+                          "timescale": 15000
+                        }
+                      },
+                      "timeline_range": {
+                        "start": {
+                          "value": 1001,
+                          "timescale": 30000
+                        },
+                        "duration": {
+                          "value": 1001,
+                          "timescale": 15000
+                        }
+                      },
+                      "conform": "none",
+                      "metadata": {
+                        "movix.test": {
+                          "role": "picture"
+                        }
+                      }
+                    }
+                  ]
+                },
+                {
+                  "id": "track-a1",
+                  "name": "A1",
+                  "kind": "audio",
+                  "metadata": {},
+                  "items": [
+                    {
+                      "type": "media",
+                      "id": "audio-left",
+                      "name": "Camera audio",
+                      "asset_id": "asset-1",
+                      "stream_id": "audio-0",
+                      "source_range": {
+                        "start": {
+                          "value": 1001,
+                          "timescale": 15000
+                        },
+                        "duration": {
+                          "value": 1001,
+                          "timescale": 30000
+                        }
+                      },
+                      "timeline_range": {
+                        "start": {
+                          "value": 0,
+                          "timescale": 1
+                        },
+                        "duration": {
+                          "value": 1001,
+                          "timescale": 30000
+                        }
+                      },
+                      "conform": "none",
+                      "metadata": {
+                        "movix.test": {
+                          "role": "original"
+                        }
+                      }
+                    },
+                    {
+                      "type": "media",
+                      "id": "audio-right",
+                      "name": "Camera audio",
+                      "asset_id": "asset-1",
+                      "stream_id": "audio-0",
+                      "source_range": {
+                        "start": {
+                          "value": 1001,
+                          "timescale": 10000
+                        },
+                        "duration": {
+                          "value": 1001,
+                          "timescale": 15000
+                        }
+                      },
+                      "timeline_range": {
+                        "start": {
+                          "value": 1001,
+                          "timescale": 30000
+                        },
+                        "duration": {
+                          "value": 1001,
+                          "timescale": 15000
+                        }
+                      },
+                      "conform": "none",
+                      "metadata": {
+                        "movix.test": {
+                          "role": "original"
+                        }
+                      }
+                    }
+                  ]
+                }
+              ],
+              "av_clip_links": [
+                {
+                  "id": "link-left",
+                  "video_clip_id": "video-left",
+                  "audio_clip_id": "audio-left"
+                },
+                {
+                  "id": "link-right",
+                  "video_clip_id": "video-right",
+                  "audio_clip_id": "audio-right"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "bound_strict_merge",
+      "project": {
+        "schema": "movix.project.v0.2",
+        "id": "project-vector",
+        "name": "Linked vector",
+        "main_timeline_id": "timeline-1",
+        "metadata": {},
+        "assets": [
+          {
+            "id": "asset-1",
+            "name": "Camera",
+            "uri": "media/camera.mp4",
+            "metadata": {},
+            "streams": [
+              {
+                "kind": "video",
+                "id": "video-0",
+                "duration": {
+                  "value": 20,
+                  "timescale": 1
+                },
+                "presentation_offset": {
+                  "value": 1,
+                  "timescale": 1
+                },
+                "frame_rate_mode": "constant",
+                "frame_rate": {
+                  "numerator": 25,
+                  "denominator": 1
+                },
+                "display_transform": {
+                  "rotation_degrees_cw": 0,
+                  "mirrored_horizontally": false
+                },
+                "binding": {
+                  "type": "container_stream",
+                  "container_stream_index": 2,
+                  "kind": "video",
+                  "format_stream_id": 102
+                },
+                "metadata": {}
+              },
+              {
+                "kind": "audio",
+                "id": "audio-0",
+                "duration": {
+                  "value": 20,
+                  "timescale": 1
+                },
+                "presentation_offset": {
+                  "value": 0,
+                  "timescale": 1
+                },
+                "sample_rate": 48000,
+                "binding": {
+                  "type": "container_stream",
+                  "container_stream_index": 5,
+                  "kind": "audio",
+                  "format_stream_id": 105
+                },
+                "metadata": {}
+              }
+            ]
+          }
+        ],
+        "timelines": [
+          {
+            "id": "timeline-1",
+            "name": "Main",
+            "edit_rate": {
+              "numerator": 25,
+              "denominator": 1
+            },
+            "metadata": {},
+            "tracks": [
+              {
+                "id": "track-v1",
+                "name": "V1",
+                "kind": "video",
+                "metadata": {},
+                "items": [
+                  {
+                    "type": "media",
+                    "id": "video-left",
+                    "name": "Camera",
+                    "asset_id": "asset-1",
+                    "stream_id": "video-0",
+                    "source_range": {
+                      "start": {
+                        "value": 1,
+                        "timescale": 1
+                      },
+                      "duration": {
+                        "value": 1,
+                        "timescale": 1
+                      }
+                    },
+                    "timeline_range": {
+                      "start": {
+                        "value": 0,
+                        "timescale": 1
+                      },
+                      "duration": {
+                        "value": 1,
+                        "timescale": 1
+                      }
+                    },
+                    "conform": "none",
+                    "metadata": {
+                      "movix.test": {
+                        "role": "picture"
+                      }
+                    }
+                  },
+                  {
+                    "type": "media",
+                    "id": "video-right",
+                    "name": "Camera",
+                    "asset_id": "asset-1",
+                    "stream_id": "video-0",
+                    "source_range": {
+                      "start": {
+                        "value": 2,
+                        "timescale": 1
+                      },
+                      "duration": {
+                        "value": 1,
+                        "timescale": 1
+                      }
+                    },
+                    "timeline_range": {
+                      "start": {
+                        "value": 1,
+                        "timescale": 1
+                      },
+                      "duration": {
+                        "value": 1,
+                        "timescale": 1
+                      }
+                    },
+                    "conform": "none",
+                    "metadata": {
+                      "movix.test": {
+                        "role": "picture"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "track-a1",
+                "name": "A1",
+                "kind": "audio",
+                "metadata": {},
+                "items": [
+                  {
+                    "type": "media",
+                    "id": "audio-left",
+                    "name": "Camera audio",
+                    "asset_id": "asset-1",
+                    "stream_id": "audio-0",
+                    "source_range": {
+                      "start": {
+                        "value": 2,
+                        "timescale": 1
+                      },
+                      "duration": {
+                        "value": 1,
+                        "timescale": 1
+                      }
+                    },
+                    "timeline_range": {
+                      "start": {
+                        "value": 0,
+                        "timescale": 1
+                      },
+                      "duration": {
+                        "value": 1,
+                        "timescale": 1
+                      }
+                    },
+                    "conform": "none",
+                    "metadata": {
+                      "movix.test": {
+                        "role": "original"
+                      }
+                    }
+                  },
+                  {
+                    "type": "media",
+                    "id": "audio-right",
+                    "name": "Camera audio",
+                    "asset_id": "asset-1",
+                    "stream_id": "audio-0",
+                    "source_range": {
+                      "start": {
+                        "value": 3,
+                        "timescale": 1
+                      },
+                      "duration": {
+                        "value": 1,
+                        "timescale": 1
+                      }
+                    },
+                    "timeline_range": {
+                      "start": {
+                        "value": 1,
+                        "timescale": 1
+                      },
+                      "duration": {
+                        "value": 1,
+                        "timescale": 1
+                      }
+                    },
+                    "conform": "none",
+                    "metadata": {
+                      "movix.test": {
+                        "role": "original"
+                      }
+                    }
+                  }
+                ]
+              }
+            ],
+            "av_clip_links": [
+              {
+                "id": "link-left",
+                "video_clip_id": "video-left",
+                "audio_clip_id": "audio-left"
+              },
+              {
+                "id": "link-right",
+                "video_clip_id": "video-right",
+                "audio_clip_id": "audio-right"
+              }
+            ]
+          }
+        ]
+      },
+      "timeline_id": "timeline-1",
+      "operation": {
+        "type": "merge_linked_av_split",
+        "left_link_id": "link-left",
+        "right_link_id": "link-right"
+      },
+      "expected": {
+        "project": {
+          "schema": "movix.project.v0.2",
+          "id": "project-vector",
+          "name": "Linked vector",
+          "main_timeline_id": "timeline-1",
+          "metadata": {},
+          "assets": [
+            {
+              "id": "asset-1",
+              "name": "Camera",
+              "uri": "media/camera.mp4",
+              "metadata": {},
+              "streams": [
+                {
+                  "kind": "video",
+                  "id": "video-0",
+                  "duration": {
+                    "value": 20,
+                    "timescale": 1
+                  },
+                  "presentation_offset": {
+                    "value": 1,
+                    "timescale": 1
+                  },
+                  "frame_rate_mode": "constant",
+                  "frame_rate": {
+                    "numerator": 25,
+                    "denominator": 1
+                  },
+                  "display_transform": {
+                    "rotation_degrees_cw": 0,
+                    "mirrored_horizontally": false
+                  },
+                  "binding": {
+                    "type": "container_stream",
+                    "container_stream_index": 2,
+                    "kind": "video",
+                    "format_stream_id": 102
+                  },
+                  "metadata": {}
+                },
+                {
+                  "kind": "audio",
+                  "id": "audio-0",
+                  "duration": {
+                    "value": 20,
+                    "timescale": 1
+                  },
+                  "presentation_offset": {
+                    "value": 0,
+                    "timescale": 1
+                  },
+                  "sample_rate": 48000,
+                  "binding": {
+                    "type": "container_stream",
+                    "container_stream_index": 5,
+                    "kind": "audio",
+                    "format_stream_id": 105
+                  },
+                  "metadata": {}
+                }
+              ]
+            }
+          ],
+          "timelines": [
+            {
+              "id": "timeline-1",
+              "name": "Main",
+              "edit_rate": {
+                "numerator": 25,
+                "denominator": 1
+              },
+              "metadata": {},
+              "tracks": [
+                {
+                  "id": "track-v1",
+                  "name": "V1",
+                  "kind": "video",
+                  "metadata": {},
+                  "items": [
+                    {
+                      "type": "media",
+                      "id": "video-left",
+                      "name": "Camera",
+                      "asset_id": "asset-1",
+                      "stream_id": "video-0",
+                      "source_range": {
+                        "start": {
+                          "value": 1,
+                          "timescale": 1
+                        },
+                        "duration": {
+                          "value": 2,
+                          "timescale": 1
+                        }
+                      },
+                      "timeline_range": {
+                        "start": {
+                          "value": 0,
+                          "timescale": 1
+                        },
+                        "duration": {
+                          "value": 2,
+                          "timescale": 1
+                        }
+                      },
+                      "conform": "none",
+                      "metadata": {
+                        "movix.test": {
+                          "role": "picture"
+                        }
+                      }
+                    }
+                  ]
+                },
+                {
+                  "id": "track-a1",
+                  "name": "A1",
+                  "kind": "audio",
+                  "metadata": {},
+                  "items": [
+                    {
+                      "type": "media",
+                      "id": "audio-left",
+                      "name": "Camera audio",
+                      "asset_id": "asset-1",
+                      "stream_id": "audio-0",
+                      "source_range": {
+                        "start": {
+                          "value": 2,
+                          "timescale": 1
+                        },
+                        "duration": {
+                          "value": 2,
+                          "timescale": 1
+                        }
+                      },
+                      "timeline_range": {
+                        "start": {
+                          "value": 0,
+                          "timescale": 1
+                        },
+                        "duration": {
+                          "value": 2,
+                          "timescale": 1
+                        }
+                      },
+                      "conform": "none",
+                      "metadata": {
+                        "movix.test": {
+                          "role": "original"
+                        }
+                      }
+                    }
+                  ]
+                }
+              ],
+              "av_clip_links": [
+                {
+                  "id": "link-left",
+                  "video_clip_id": "video-left",
+                  "audio_clip_id": "audio-left"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "unbound_delete",
+      "project": {
+        "schema": "movix.project.v0.2",
+        "id": "project-vector",
+        "name": "Linked vector",
+        "main_timeline_id": "timeline-1",
+        "metadata": {},
+        "assets": [
+          {
+            "id": "asset-1",
+            "name": "Camera",
+            "uri": "media/camera.mp4",
+            "metadata": {},
+            "streams": [
+              {
+                "kind": "video",
+                "id": "video-0",
+                "duration": {
+                  "value": 20,
+                  "timescale": 1
+                },
+                "presentation_offset": {
+                  "value": 1,
+                  "timescale": 1
+                },
+                "frame_rate_mode": "constant",
+                "frame_rate": {
+                  "numerator": 25,
+                  "denominator": 1
+                },
+                "display_transform": {
+                  "rotation_degrees_cw": 0,
+                  "mirrored_horizontally": false
+                },
+                "binding": null,
+                "metadata": {}
+              },
+              {
+                "kind": "audio",
+                "id": "audio-0",
+                "duration": {
+                  "value": 20,
+                  "timescale": 1
+                },
+                "presentation_offset": {
+                  "value": 0,
+                  "timescale": 1
+                },
+                "sample_rate": 48000,
+                "binding": null,
+                "metadata": {}
+              }
+            ]
+          }
+        ],
+        "timelines": [
+          {
+            "id": "timeline-1",
+            "name": "Main",
+            "edit_rate": {
+              "numerator": 25,
+              "denominator": 1
+            },
+            "metadata": {},
+            "tracks": [
+              {
+                "id": "track-v1",
+                "name": "V1",
+                "kind": "video",
+                "metadata": {},
+                "items": [
+                  {
+                    "type": "media",
+                    "id": "video-left",
+                    "name": "Camera",
+                    "asset_id": "asset-1",
+                    "stream_id": "video-0",
+                    "source_range": {
+                      "start": {
+                        "value": 1,
+                        "timescale": 1
+                      },
+                      "duration": {
+                        "value": 2,
+                        "timescale": 1
+                      }
+                    },
+                    "timeline_range": {
+                      "start": {
+                        "value": 0,
+                        "timescale": 1
+                      },
+                      "duration": {
+                        "value": 2,
+                        "timescale": 1
+                      }
+                    },
+                    "conform": "none",
+                    "metadata": {
+                      "movix.test": {
+                        "role": "picture"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "track-a1",
+                "name": "A1",
+                "kind": "audio",
+                "metadata": {},
+                "items": [
+                  {
+                    "type": "media",
+                    "id": "audio-left",
+                    "name": "Camera audio",
+                    "asset_id": "asset-1",
+                    "stream_id": "audio-0",
+                    "source_range": {
+                      "start": {
+                        "value": 2,
+                        "timescale": 1
+                      },
+                      "duration": {
+                        "value": 2,
+                        "timescale": 1
+                      }
+                    },
+                    "timeline_range": {
+                      "start": {
+                        "value": 0,
+                        "timescale": 1
+                      },
+                      "duration": {
+                        "value": 2,
+                        "timescale": 1
+                      }
+                    },
+                    "conform": "none",
+                    "metadata": {
+                      "movix.test": {
+                        "role": "original"
+                      }
+                    }
+                  }
+                ]
+              }
+            ],
+            "av_clip_links": [
+              {
+                "id": "link-left",
+                "video_clip_id": "video-left",
+                "audio_clip_id": "audio-left"
+              }
+            ]
+          }
+        ]
+      },
+      "timeline_id": "timeline-1",
+      "operation": {
+        "type": "delete_linked_av",
+        "link_id": "link-left"
+      },
+      "expected": {
+        "project": {
+          "schema": "movix.project.v0.2",
+          "id": "project-vector",
+          "name": "Linked vector",
+          "main_timeline_id": "timeline-1",
+          "metadata": {},
+          "assets": [
+            {
+              "id": "asset-1",
+              "name": "Camera",
+              "uri": "media/camera.mp4",
+              "metadata": {},
+              "streams": [
+                {
+                  "kind": "video",
+                  "id": "video-0",
+                  "duration": {
+                    "value": 20,
+                    "timescale": 1
+                  },
+                  "presentation_offset": {
+                    "value": 1,
+                    "timescale": 1
+                  },
+                  "frame_rate_mode": "constant",
+                  "frame_rate": {
+                    "numerator": 25,
+                    "denominator": 1
+                  },
+                  "display_transform": {
+                    "rotation_degrees_cw": 0,
+                    "mirrored_horizontally": false
+                  },
+                  "binding": null,
+                  "metadata": {}
+                },
+                {
+                  "kind": "audio",
+                  "id": "audio-0",
+                  "duration": {
+                    "value": 20,
+                    "timescale": 1
+                  },
+                  "presentation_offset": {
+                    "value": 0,
+                    "timescale": 1
+                  },
+                  "sample_rate": 48000,
+                  "binding": null,
+                  "metadata": {}
+                }
+              ]
+            }
+          ],
+          "timelines": [
+            {
+              "id": "timeline-1",
+              "name": "Main",
+              "edit_rate": {
+                "numerator": 25,
+                "denominator": 1
+              },
+              "metadata": {},
+              "tracks": [
+                {
+                  "id": "track-v1",
+                  "name": "V1",
+                  "kind": "video",
+                  "metadata": {},
+                  "items": []
+                },
+                {
+                  "id": "track-a1",
+                  "name": "A1",
+                  "kind": "audio",
+                  "metadata": {},
+                  "items": []
+                }
+              ],
+              "av_clip_links": []
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "mixed_move_video_overlap_is_atomic",
+      "project": {
+        "schema": "movix.project.v0.2",
+        "id": "project-vector",
+        "name": "Linked vector",
+        "main_timeline_id": "timeline-1",
+        "metadata": {},
+        "assets": [
+          {
+            "id": "asset-1",
+            "name": "Camera",
+            "uri": "media/camera.mp4",
+            "metadata": {},
+            "streams": [
+              {
+                "kind": "video",
+                "id": "video-0",
+                "duration": {
+                  "value": 20,
+                  "timescale": 1
+                },
+                "presentation_offset": {
+                  "value": 1,
+                  "timescale": 1
+                },
+                "frame_rate_mode": "constant",
+                "frame_rate": {
+                  "numerator": 25,
+                  "denominator": 1
+                },
+                "display_transform": {
+                  "rotation_degrees_cw": 0,
+                  "mirrored_horizontally": false
+                },
+                "binding": {
+                  "type": "container_stream",
+                  "container_stream_index": 2,
+                  "kind": "video",
+                  "format_stream_id": 102
+                },
+                "metadata": {}
+              },
+              {
+                "kind": "audio",
+                "id": "audio-0",
+                "duration": {
+                  "value": 20,
+                  "timescale": 1
+                },
+                "presentation_offset": {
+                  "value": 0,
+                  "timescale": 1
+                },
+                "sample_rate": 48000,
+                "binding": null,
+                "metadata": {}
+              }
+            ]
+          }
+        ],
+        "timelines": [
+          {
+            "id": "timeline-1",
+            "name": "Main",
+            "edit_rate": {
+              "numerator": 25,
+              "denominator": 1
+            },
+            "metadata": {},
+            "tracks": [
+              {
+                "id": "track-v1",
+                "name": "V1",
+                "kind": "video",
+                "metadata": {},
+                "items": [
+                  {
+                    "type": "media",
+                    "id": "video-left",
+                    "name": "Camera",
+                    "asset_id": "asset-1",
+                    "stream_id": "video-0",
+                    "source_range": {
+                      "start": {
+                        "value": 1,
+                        "timescale": 1
+                      },
+                      "duration": {
+                        "value": 2,
+                        "timescale": 1
+                      }
+                    },
+                    "timeline_range": {
+                      "start": {
+                        "value": 0,
+                        "timescale": 1
+                      },
+                      "duration": {
+                        "value": 2,
+                        "timescale": 1
+                      }
+                    },
+                    "conform": "none",
+                    "metadata": {
+                      "movix.test": {
+                        "role": "picture"
+                      }
+                    }
+                  },
+                  {
+                    "type": "media",
+                    "id": "video-blocker",
+                    "name": "",
+                    "asset_id": "asset-1",
+                    "stream_id": "video-0",
+                    "source_range": {
+                      "start": {
+                        "value": 10,
+                        "timescale": 1
+                      },
+                      "duration": {
+                        "value": 1,
+                        "timescale": 1
+                      }
+                    },
+                    "timeline_range": {
+                      "start": {
+                        "value": 3,
+                        "timescale": 1
+                      },
+                      "duration": {
+                        "value": 1,
+                        "timescale": 1
+                      }
+                    },
+                    "conform": "none",
+                    "metadata": {}
+                  }
+                ]
+              },
+              {
+                "id": "track-a1",
+                "name": "A1",
+                "kind": "audio",
+                "metadata": {},
+                "items": [
+                  {
+                    "type": "media",
+                    "id": "audio-left",
+                    "name": "Camera audio",
+                    "asset_id": "asset-1",
+                    "stream_id": "audio-0",
+                    "source_range": {
+                      "start": {
+                        "value": 2,
+                        "timescale": 1
+                      },
+                      "duration": {
+                        "value": 2,
+                        "timescale": 1
+                      }
+                    },
+                    "timeline_range": {
+                      "start": {
+                        "value": 0,
+                        "timescale": 1
+                      },
+                      "duration": {
+                        "value": 2,
+                        "timescale": 1
+                      }
+                    },
+                    "conform": "none",
+                    "metadata": {
+                      "movix.test": {
+                        "role": "original"
+                      }
+                    }
+                  }
+                ]
+              }
+            ],
+            "av_clip_links": [
+              {
+                "id": "link-left",
+                "video_clip_id": "video-left",
+                "audio_clip_id": "audio-left"
+              }
+            ]
+          }
+        ]
+      },
+      "timeline_id": "timeline-1",
+      "operation": {
+        "type": "move_linked_av",
+        "link_id": "link-left",
+        "new_start": {
+          "value": 3,
+          "timescale": 1
+        }
+      },
+      "expected_error": {
+        "code": "clip_overlap"
+      }
+    },
+    {
+      "name": "unbound_trim_source_bounds_is_atomic",
+      "project": {
+        "schema": "movix.project.v0.2",
+        "id": "project-vector",
+        "name": "Linked vector",
+        "main_timeline_id": "timeline-1",
+        "metadata": {},
+        "assets": [
+          {
+            "id": "asset-1",
+            "name": "Camera",
+            "uri": "media/camera.mp4",
+            "metadata": {},
+            "streams": [
+              {
+                "kind": "video",
+                "id": "video-0",
+                "duration": {
+                  "value": 20,
+                  "timescale": 1
+                },
+                "presentation_offset": {
+                  "value": 1,
+                  "timescale": 1
+                },
+                "frame_rate_mode": "constant",
+                "frame_rate": {
+                  "numerator": 25,
+                  "denominator": 1
+                },
+                "display_transform": {
+                  "rotation_degrees_cw": 0,
+                  "mirrored_horizontally": false
+                },
+                "binding": null,
+                "metadata": {}
+              },
+              {
+                "kind": "audio",
+                "id": "audio-0",
+                "duration": {
+                  "value": 20,
+                  "timescale": 1
+                },
+                "presentation_offset": {
+                  "value": 0,
+                  "timescale": 1
+                },
+                "sample_rate": 48000,
+                "binding": null,
+                "metadata": {}
+              }
+            ]
+          }
+        ],
+        "timelines": [
+          {
+            "id": "timeline-1",
+            "name": "Main",
+            "edit_rate": {
+              "numerator": 25,
+              "denominator": 1
+            },
+            "metadata": {},
+            "tracks": [
+              {
+                "id": "track-v1",
+                "name": "V1",
+                "kind": "video",
+                "metadata": {},
+                "items": [
+                  {
+                    "type": "media",
+                    "id": "video-left",
+                    "name": "Camera",
+                    "asset_id": "asset-1",
+                    "stream_id": "video-0",
+                    "source_range": {
+                      "start": {
+                        "value": 1,
+                        "timescale": 1
+                      },
+                      "duration": {
+                        "value": 2,
+                        "timescale": 1
+                      }
+                    },
+                    "timeline_range": {
+                      "start": {
+                        "value": 0,
+                        "timescale": 1
+                      },
+                      "duration": {
+                        "value": 2,
+                        "timescale": 1
+                      }
+                    },
+                    "conform": "none",
+                    "metadata": {
+                      "movix.test": {
+                        "role": "picture"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "track-a1",
+                "name": "A1",
+                "kind": "audio",
+                "metadata": {},
+                "items": [
+                  {
+                    "type": "media",
+                    "id": "audio-left",
+                    "name": "Camera audio",
+                    "asset_id": "asset-1",
+                    "stream_id": "audio-0",
+                    "source_range": {
+                      "start": {
+                        "value": 2,
+                        "timescale": 1
+                      },
+                      "duration": {
+                        "value": 2,
+                        "timescale": 1
+                      }
+                    },
+                    "timeline_range": {
+                      "start": {
+                        "value": 0,
+                        "timescale": 1
+                      },
+                      "duration": {
+                        "value": 2,
+                        "timescale": 1
+                      }
+                    },
+                    "conform": "none",
+                    "metadata": {
+                      "movix.test": {
+                        "role": "original"
+                      }
+                    }
+                  }
+                ]
+              }
+            ],
+            "av_clip_links": [
+              {
+                "id": "link-left",
+                "video_clip_id": "video-left",
+                "audio_clip_id": "audio-left"
+              }
+            ]
+          }
+        ]
+      },
+      "timeline_id": "timeline-1",
+      "operation": {
+        "type": "trim_linked_av_start",
+        "link_id": "link-left",
+        "new_start": {
+          "value": -2,
+          "timescale": 1
+        }
+      },
+      "expected_error": {
+        "code": "source_out_of_bounds"
+      }
+    },
+    {
+      "name": "single_clip_move_requires_linked_api",
+      "project": {
+        "schema": "movix.project.v0.2",
+        "id": "project-vector",
+        "name": "Linked vector",
+        "main_timeline_id": "timeline-1",
+        "metadata": {},
+        "assets": [
+          {
+            "id": "asset-1",
+            "name": "Camera",
+            "uri": "media/camera.mp4",
+            "metadata": {},
+            "streams": [
+              {
+                "kind": "video",
+                "id": "video-0",
+                "duration": {
+                  "value": 20,
+                  "timescale": 1
+                },
+                "presentation_offset": {
+                  "value": 1,
+                  "timescale": 1
+                },
+                "frame_rate_mode": "constant",
+                "frame_rate": {
+                  "numerator": 25,
+                  "denominator": 1
+                },
+                "display_transform": {
+                  "rotation_degrees_cw": 0,
+                  "mirrored_horizontally": false
+                },
+                "binding": {
+                  "type": "container_stream",
+                  "container_stream_index": 2,
+                  "kind": "video",
+                  "format_stream_id": 102
+                },
+                "metadata": {}
+              },
+              {
+                "kind": "audio",
+                "id": "audio-0",
+                "duration": {
+                  "value": 20,
+                  "timescale": 1
+                },
+                "presentation_offset": {
+                  "value": 0,
+                  "timescale": 1
+                },
+                "sample_rate": 48000,
+                "binding": {
+                  "type": "container_stream",
+                  "container_stream_index": 5,
+                  "kind": "audio",
+                  "format_stream_id": 105
+                },
+                "metadata": {}
+              }
+            ]
+          }
+        ],
+        "timelines": [
+          {
+            "id": "timeline-1",
+            "name": "Main",
+            "edit_rate": {
+              "numerator": 25,
+              "denominator": 1
+            },
+            "metadata": {},
+            "tracks": [
+              {
+                "id": "track-v1",
+                "name": "V1",
+                "kind": "video",
+                "metadata": {},
+                "items": [
+                  {
+                    "type": "media",
+                    "id": "video-left",
+                    "name": "Camera",
+                    "asset_id": "asset-1",
+                    "stream_id": "video-0",
+                    "source_range": {
+                      "start": {
+                        "value": 1,
+                        "timescale": 1
+                      },
+                      "duration": {
+                        "value": 2,
+                        "timescale": 1
+                      }
+                    },
+                    "timeline_range": {
+                      "start": {
+                        "value": 0,
+                        "timescale": 1
+                      },
+                      "duration": {
+                        "value": 2,
+                        "timescale": 1
+                      }
+                    },
+                    "conform": "none",
+                    "metadata": {
+                      "movix.test": {
+                        "role": "picture"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "track-a1",
+                "name": "A1",
+                "kind": "audio",
+                "metadata": {},
+                "items": [
+                  {
+                    "type": "media",
+                    "id": "audio-left",
+                    "name": "Camera audio",
+                    "asset_id": "asset-1",
+                    "stream_id": "audio-0",
+                    "source_range": {
+                      "start": {
+                        "value": 2,
+                        "timescale": 1
+                      },
+                      "duration": {
+                        "value": 2,
+                        "timescale": 1
+                      }
+                    },
+                    "timeline_range": {
+                      "start": {
+                        "value": 0,
+                        "timescale": 1
+                      },
+                      "duration": {
+                        "value": 2,
+                        "timescale": 1
+                      }
+                    },
+                    "conform": "none",
+                    "metadata": {
+                      "movix.test": {
+                        "role": "original"
+                      }
+                    }
+                  }
+                ]
+              }
+            ],
+            "av_clip_links": [
+              {
+                "id": "link-left",
+                "video_clip_id": "video-left",
+                "audio_clip_id": "audio-left"
+              }
+            ]
+          }
+        ]
+      },
+      "timeline_id": "timeline-1",
+      "operation": {
+        "type": "move_clip",
+        "clip_id": "video-left",
+        "new_start": {
+          "value": 3,
+          "timescale": 1
+        }
+      },
+      "expected_error": {
+        "code": "linked_edit_required"
+      }
+    },
+    {
+      "name": "strict_merge_rejects_incompatible_fields",
+      "project": {
+        "schema": "movix.project.v0.2",
+        "id": "project-vector",
+        "name": "Linked vector",
+        "main_timeline_id": "timeline-1",
+        "metadata": {},
+        "assets": [
+          {
+            "id": "asset-1",
+            "name": "Camera",
+            "uri": "media/camera.mp4",
+            "metadata": {},
+            "streams": [
+              {
+                "kind": "video",
+                "id": "video-0",
+                "duration": {
+                  "value": 20,
+                  "timescale": 1
+                },
+                "presentation_offset": {
+                  "value": 1,
+                  "timescale": 1
+                },
+                "frame_rate_mode": "constant",
+                "frame_rate": {
+                  "numerator": 25,
+                  "denominator": 1
+                },
+                "display_transform": {
+                  "rotation_degrees_cw": 0,
+                  "mirrored_horizontally": false
+                },
+                "binding": null,
+                "metadata": {}
+              },
+              {
+                "kind": "audio",
+                "id": "audio-0",
+                "duration": {
+                  "value": 20,
+                  "timescale": 1
+                },
+                "presentation_offset": {
+                  "value": 0,
+                  "timescale": 1
+                },
+                "sample_rate": 48000,
+                "binding": null,
+                "metadata": {}
+              }
+            ]
+          }
+        ],
+        "timelines": [
+          {
+            "id": "timeline-1",
+            "name": "Main",
+            "edit_rate": {
+              "numerator": 25,
+              "denominator": 1
+            },
+            "metadata": {},
+            "tracks": [
+              {
+                "id": "track-v1",
+                "name": "V1",
+                "kind": "video",
+                "metadata": {},
+                "items": [
+                  {
+                    "type": "media",
+                    "id": "video-left",
+                    "name": "Camera",
+                    "asset_id": "asset-1",
+                    "stream_id": "video-0",
+                    "source_range": {
+                      "start": {
+                        "value": 1,
+                        "timescale": 1
+                      },
+                      "duration": {
+                        "value": 2,
+                        "timescale": 1
+                      }
+                    },
+                    "timeline_range": {
+                      "start": {
+                        "value": 0,
+                        "timescale": 1
+                      },
+                      "duration": {
+                        "value": 2,
+                        "timescale": 1
+                      }
+                    },
+                    "conform": "none",
+                    "metadata": {
+                      "movix.test": {
+                        "role": "picture"
+                      }
+                    }
+                  },
+                  {
+                    "type": "media",
+                    "id": "video-right",
+                    "name": "Different",
+                    "asset_id": "asset-1",
+                    "stream_id": "video-0",
+                    "source_range": {
+                      "start": {
+                        "value": 3,
+                        "timescale": 1
+                      },
+                      "duration": {
+                        "value": 1,
+                        "timescale": 1
+                      }
+                    },
+                    "timeline_range": {
+                      "start": {
+                        "value": 2,
+                        "timescale": 1
+                      },
+                      "duration": {
+                        "value": 1,
+                        "timescale": 1
+                      }
+                    },
+                    "conform": "none",
+                    "metadata": {
+                      "movix.test": {
+                        "role": "picture"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "track-a1",
+                "name": "A1",
+                "kind": "audio",
+                "metadata": {},
+                "items": [
+                  {
+                    "type": "media",
+                    "id": "audio-left",
+                    "name": "Camera audio",
+                    "asset_id": "asset-1",
+                    "stream_id": "audio-0",
+                    "source_range": {
+                      "start": {
+                        "value": 2,
+                        "timescale": 1
+                      },
+                      "duration": {
+                        "value": 2,
+                        "timescale": 1
+                      }
+                    },
+                    "timeline_range": {
+                      "start": {
+                        "value": 0,
+                        "timescale": 1
+                      },
+                      "duration": {
+                        "value": 2,
+                        "timescale": 1
+                      }
+                    },
+                    "conform": "none",
+                    "metadata": {
+                      "movix.test": {
+                        "role": "original"
+                      }
+                    }
+                  },
+                  {
+                    "type": "media",
+                    "id": "audio-right",
+                    "name": "Camera audio",
+                    "asset_id": "asset-1",
+                    "stream_id": "audio-0",
+                    "source_range": {
+                      "start": {
+                        "value": 4,
+                        "timescale": 1
+                      },
+                      "duration": {
+                        "value": 1,
+                        "timescale": 1
+                      }
+                    },
+                    "timeline_range": {
+                      "start": {
+                        "value": 2,
+                        "timescale": 1
+                      },
+                      "duration": {
+                        "value": 1,
+                        "timescale": 1
+                      }
+                    },
+                    "conform": "none",
+                    "metadata": {
+                      "movix.test": {
+                        "role": "original"
+                      }
+                    }
+                  }
+                ]
+              }
+            ],
+            "av_clip_links": [
+              {
+                "id": "link-left",
+                "video_clip_id": "video-left",
+                "audio_clip_id": "audio-left"
+              },
+              {
+                "id": "link-right",
+                "video_clip_id": "video-right",
+                "audio_clip_id": "audio-right"
+              }
+            ]
+          }
+        ]
+      },
+      "timeline_id": "timeline-1",
+      "operation": {
+        "type": "merge_linked_av_split",
+        "left_link_id": "link-left",
+        "right_link_id": "link-right"
+      },
+      "expected_error": {
+        "code": "invalid_av_link"
+      }
+    }
+  ]
+}

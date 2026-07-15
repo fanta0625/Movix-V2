@@ -6,7 +6,13 @@ from ._project_json import (
     PROJECT_JSON_SUPPORTED_SCHEMAS,
 )
 from ._types import EntityId, JSONValue, Metadata, SecondsValue
-from .editor import LinkedAVClips, SplitResult, TimelineEditor
+from .editor import (
+    LinkedAVClips,
+    LinkedAVSplitIds,
+    LinkedAVSplitResult,
+    SplitResult,
+    TimelineEditor,
+)
 from .enums import ConformPolicy, StreamKind, TrackKind, VideoFrameRateMode
 from .errors import CoreError, ErrorCode
 from .media_time import (
@@ -47,6 +53,8 @@ __all__ = [
     "FrameRate",
     "JSONValue",
     "LinkedAVClips",
+    "LinkedAVSplitIds",
+    "LinkedAVSplitResult",
     "MediaClip",
     "Metadata",
     "Project",

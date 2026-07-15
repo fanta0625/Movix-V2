@@ -42,11 +42,11 @@ Qt Timeline 编辑
 
 ## 2. 当前状态
 
-v0.1 至 v0.8、v0.9.1“领域契约、物理流绑定与 Project JSON 演进”和 v0.9.2“媒体探测与真实 Asset 导入”均已完成。此前未提交的 v0.9 AI/concierge 研究提案已撤回，不属于当前开发主线。当前下一步为 v0.9.3“Core 关联 A/V 原子编辑”，见 `docs/architecture/MOVIX_V2_V0_9_PLAN.md`。
+v0.1 至 v0.8、v0.9.1“领域契约、物理流绑定与 Project JSON 演进”、v0.9.2“媒体探测与真实 Asset 导入”和 v0.9.3“Core 关联 A/V 原子编辑”均已完成。此前未提交的 v0.9 AI/concierge 研究提案已撤回，不属于当前开发主线。当前下一步为 v0.9.4“editing/app undo/redo 与最小桌面产品接入验收”，见 `docs/architecture/MOVIX_V2_V0_9_PLAN.md`。
 
 当前已具备：
 
-- `movix.core`：Core v0.2 精确时间与工程模型；Stream binding/presentation offset、显式视频帧率模式/显示变换、与 binding 解耦的 `AVClipLink`、连续音频逻辑 source time，以及 link 查询/创建和既有单 Clip 编辑 API。
+- `movix.core`：Core v0.2 精确时间与工程模型；Stream binding/presentation offset、显式视频帧率模式/显示变换、与 binding 解耦的 `AVClipLink`、连续音频逻辑 source time、link 查询/创建，以及 linked A/V move/双向 trim/split/strict merge/delete 原子 API；单 Clip API 继续保护 linked member。
 - Project JSON：writer 只输出规范 `movix.project.v0.2`；reader 接受 v0.1/v0.2，v0.1 单向迁移不推断 binding、offset、显示变换或 link。
 - `movix.media`：独立于 Qt 的 optional PyAV 本地媒体探测；不可变纯 `MediaProbe`、显式 cadence 模式、精确 PTS offset、正交 display transform、全局 index binding、严格 bound stream 选择和一次 `add_asset()` 原子真实 Asset 导入。
 - `movix.core` 媒体时间解析：纯只读 `resolve_video_at()`、content/gap/outside、bottom -> top 视频层、精确 source/sample time 与可选 source frame。
@@ -58,7 +58,7 @@ v0.1 至 v0.8、v0.9.1“领域契约、物理流绑定与 Project JSON 演进�
 - `movix.ui.qt`：除 Timeline 编辑视图外，当前已有只消费纯数据 PreviewState/Request 的静音预览面板、fake adapter 与 Qt 私有 PyAV 真实媒体 adapter；真实 `QImage` 不进入平台无关 DTO。该现有能力将继续演进为第一代正式桌面产品 UI。
 - `examples/timeline_viewer.py`：拖动、双向裁剪、Delete、Ctrl+S、Ctrl+Z、Ctrl+Shift+Z，以及静音真实媒体 content/gap/outside/error、play/pause/seek 的最小闭环；`--fake-media` 保留无媒体路径。
 
-当前自动测试基线：395 tests passed；PySide6、PyAV 与真实媒体 probe/import tests 均实际执行，0 skip。
+当前自动测试基线：444 tests passed；PySide6、PyAV 与真实媒体 probe/import tests 均实际执行，0 skip。
 
 ## 3. 当前架构与不变量
 
@@ -112,7 +112,7 @@ v0.9 已形成并确认“真实素材导入与关联 A/V 编辑基础”阶段�
 - `ContainerStreamBinding` 明确分离 Core Stream ID 与物理 container stream index；binding 可为空，非空时须自身合法并与 Stream kind 一致。
 - VideoStream/AudioStream 保存可独立存在于 unbound Stream 的 `presentation_offset`；VideoStream 还保存显式 `VideoFrameRateMode` 和正交 `VideoDisplayTransform`，Core 不执行 cadence scan。
 - Timeline 以 `AVClipLink` 关系实体表达同 Asset 视频/原声音频；校验角色、相同 Timeline range 与共同 Asset presentation range，不要求 binding，bound/unbound/mixed 均合法。
-- `link_av_clips()` 与 `insert_linked_av_clips()` 提供查询/创建闭环；v0.9.3 成组编辑完成前，单 Clip API 对 linked member 返回 `linked_edit_required`，不会破坏关系。
+- `link_av_clips()` 与 `insert_linked_av_clips()` 提供查询/创建闭环；单 Clip API 对 linked member 返回 `linked_edit_required`，不会破坏关系。
 - AudioClip `source_range` 已演进为连续精确逻辑时间，`sample_rate` 不再拒绝或舍入编辑边界。
 - Project JSON v0.2 已成为唯一 writer 格式；legacy v0.1 reader 填充零 offset、unbound、identity transform、无 link，并保留既有合法时间。
 
@@ -124,10 +124,18 @@ v0.9.2 已实现：
 - `select_bound_stream()` 固定 unbound/index/kind/format ID 的严格选择与 `media_binding_*` 错误；不按唯一流、类型序号或 Core ID 回退。现有 v0.8 Qt reference adapter 尚未迁移到该 binding-aware 边界，后续桌面接入不得复用其旧猜测行为。
 - CC0 真实 fixtures 覆盖 `30000/1001 + 48 kHz` offset、多视频/多音频、video-only、VFR 和 90° display matrix；normalized-probe JSON 向量与 SHA-256 清单已提交。
 
-当前下一步是 v0.9.3 Core 关联 A/V 原子编辑。仍有效的后续设计方向是：
+v0.9.3 已实现：
+
+- `move_linked_av()`、双向 linked trim、`split_linked_av()`、`merge_linked_av_split()` 和 `delete_linked_av()` 以 link 为聚合边界，跨 video/audio Track 构造完整候选 Timeline 后只 replacement 一次。
+- move 可分别选择 video/audio target Track；trim、split 和 strict merge 保持共同 Timeline/Asset presentation range，binding 缺失或 mixed 不影响领域结果，VFR/unknown 状态不被重新解释。
+- `LinkedAVSplitIds` 固定右侧 video/audio/link 三 ID，左侧三 ID 保留；strict merge 只接受当前可观察状态与 split 完全兼容的 pair，不是通用 merge。
+- 所有关联编辑失败保持规范 Project JSON 完全不变；single-Clip API 继续返回 `linked_edit_required`，unlinked 行为不变。
+- `movix.linked_av_editing.vector.v0.1` 固定 bound/unbound/mixed、offset、跨 Track、精确 `30000/1001 + 48 kHz` 逻辑 Time、严格 merge 与错误原子性；不计算或保存物理 sample index。
+
+当前下一步是 v0.9.4 editing/app undo/redo 与最小桌面产品接入验收。仍有效的后续设计方向是：
 
 - 后续 link/edit/history/Project JSON 继续保留连续精确逻辑音频时间，不提前量化到物理 sample。
-- 关联 move、双向 trim、split、delete 由 Core 跨 Track 一次原子提交，editing 以一个多成员 HistoryEntry 支持 undo/redo 和保存基线。
+- editing 以一个多成员 HistoryEntry 调用既有 Core 聚合 API，支持关联 move、双向 trim、split、delete 的 undo/redo、局部冲突和保存基线；不得顺序回放两个单 Clip command。
 - Simple Plan JSON v0.1 保持不变；Qt 是第一代正式产品 UI，v0.9 只接入本地媒体 bootstrap、绑定流选择、关联状态与纯 intent 编辑。bootstrap 必须在 Session 前成功保存完整 v0.2 基线，不能把未保存导入误报为 clean；本阶段仍不实现关联规则或音频播放。
 
 当前产品路线固定为：v0.9 真实素材导入与关联 A/V 编辑；v0.10 桌面带声音 A/V 同步预览；v0.11 最小硬切 MP4 导出与首个端到端闭环；v0.12 桌面产品 UX、错误恢复和发布打包。v0.9 详细目标、API/JSON 草案、测试向量、实施拆分和子任务提示词见阶段计划。

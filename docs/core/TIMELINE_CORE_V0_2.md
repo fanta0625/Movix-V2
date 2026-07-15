@@ -2,7 +2,7 @@
 
 ## 1. 文档状态
 
-- 状态：v0.2 已实现领域契约（v0.9.1）
+- 状态：v0.2 已实现领域契约与关联 A/V 原子编辑（v0.9.1 / v0.9.3）
 - 前一版本：`TIMELINE_CORE_V0_1.md`
 - Python 公共接口：`TIMELINE_CORE_PYTHON_API_V0_2.md`
 - 持久化格式：`../formats/PROJECT_JSON_V0_2.md`
@@ -20,12 +20,13 @@ v0.2 建立：
 5. 关联 pair 的查询、已有 Clip 关联和原子创建 API。
 6. 连续、精确的音频逻辑 source time。
 7. Project JSON v0.2 与 v0.1 单向迁移。
+8. 关联 A/V 的跨 Track 原子 move、trim、split、strict merge 和 delete。
 
 v0.2 不实现：
 
 - PyAV、媒体探测、文件访问或真实媒体导入。
 - cadence scan；Core 只保存调用方已经明确提供的帧率状态。
-- 关联 move、trim、split、delete、undo/redo 或 editing history。
+- editing history、undo/redo、app/Qt 接入或通用 transaction/batch。
 - 音频解析、播放、物理 sample 选择、重采样或导出。
 - Qt、app、Compiler schema 演进、通用 ClipGroup、detach 或 J/L cut。
 
@@ -208,22 +209,47 @@ insert_linked_av_clips(...)
 
 两个 API 都不要求 binding，不访问 URI 或媒体文件，也不猜测 Stream。
 
-### 5.3 v0.9.1 编辑保护边界
+### 5.3 关联 A/V 原子编辑
 
-v0.9.1 尚未提供关联 move/trim/split/delete。为防止关系被既有单 Clip API 破坏，对已关联成员调用单 Clip `move`、`trim_start`、`trim_end`、`split`、`delete_clip` 或 `merge_split` 返回 `linked_edit_required`，Project 不变。
+TimelineEditor 提供专用聚合操作：
 
-后续 v0.9.3 将新增专用的跨 Track 关联编辑 API；本契约不授权调用方顺序编辑两个成员。
+```text
+move_linked_av(...)
+trim_linked_av_start(...)
+trim_linked_av_end(...)
+split_linked_av(...)
+merge_linked_av_split(...)
+delete_linked_av(...)
+```
+
+共同规则：
+
+- API 以 link ID 定位完整 pair；两个成员可以位于不同的 video/audio Track。
+- move 同时改变两个 Timeline start，可分别选择新的 video/audio Track，source range 不变。
+- trim_start 对两个成员应用相同 Timeline delta，并等量改变各自本地 source start；trim_end 保持 start 不变并同步改变 duration。
+- 所有 source time 都是精确逻辑 `Time`。音频不按 `sample_rate` 舍入，`presentation_offset` 即使位于 unbound Stream 也参与共同 Asset range 校验。
+- binding 可双 bound、双 unbound 或 mixed，不改变任何关联编辑结果。
+- Core 不执行 cadence scan；VFR/unknown 等显式 Stream 状态原样保留。
+
+`split_linked_av()` 要求切点严格位于共同 Timeline range 内部。左侧 video/audio/link 保留原三个 ID；右侧使用 `LinkedAVSplitIds` 中的三个显式 ID，或在 `right_ids=None` 时生成三个当前可用 ID。返回的 `LinkedAVSplitResult` 同时包含左右完整 pair，调用方可记录实际 ID 做稳定重放。
+
+`merge_linked_av_split()` 是 split 的严格结构性逆操作，不是通用 merge。左右两个完整 link 必须具有相同成员 Track、Asset/Stream、name、metadata、conform，且 Timeline、各成员本地 source range 与共同 Asset presentation range 连续。成功后保留左侧三个 ID 并删除右侧三个实体；Core 只证明当前可观察状态兼容，不保存或推断 split 血缘。
+
+`delete_linked_av()` 一次删除 link 和两个成员，并返回删除前的完整 `LinkedAVClips`。v0.2 不提供 detach、保留单侧成员、J/L cut 或通用 ClipGroup。
+
+为防止关系被绕过，对已关联成员调用单 Clip `move`、`trim_start`、`trim_end`、`split`、`delete_clip` 或 `merge_split` 仍返回 `linked_edit_required`，Project 不变。未关联 Clip 的既有行为不变；调用方不得顺序调用两个单 Clip API 模拟关联编辑。
 
 ## 6. 原子性与校验顺序
 
-link 创建和 pair 插入遵循：
+link 创建、pair 插入和每个关联编辑都遵循：
 
-1. 校验参数、ID、Track、Asset 和 Stream。
-2. 在内存中构造两个候选 Clip、候选 Track 和完整候选 Timeline。
-3. 校验 Timeline 结构、同轨重叠、link 成员和共同 Asset presentation range。
-4. 只有全部成功后替换 Project 中的 Timeline。
+1. 校验参数类型、显式 ID，并定位完整 link、成员、Track、Asset 和 Stream。
+2. 校验目标 Track、时间范围、source bounds、视频 frame/conform 与 strict merge 兼容性。
+3. 在内存中构造全部候选 Clip、Track、link 集合和一个完整候选 Timeline；Track 构造器校验规范排序与同轨重叠。
+4. 校验完整 Timeline 的引用、角色、唯一性、共同 Timeline/Asset presentation range 和 link 成员唯一性。
+5. 只有全部成功后调用一次 Timeline replacement。
 
-任何 `CoreError` 下，调用前后的 `project.to_dict()` 必须等价。禁止先插入 video、再插入 audio、最后补 link。
+任何 `CoreError` 下，调用前后的 `project.to_dict()` 必须等价。禁止先编辑 video、再编辑 audio、最后修复 link，也不提供通用 transaction/batch 或失败后的自动 detach。
 
 `Project.validate()` 校验所有 MediaClip 引用、Track/Stream 角色、已知 source bounds 和全部 `AVClipLink`。binding 缺失不是 Project 或 link 错误。
 
@@ -248,4 +274,4 @@ v0.2 新增稳定错误代码：
 - v0.1 已合法工程迁移后继续合法；v0.2 可以表达更多连续音频逻辑边界。
 - media-time resolver 的 content/gap/outside、layer 顺序和 conform 语义未改变。
 
-v0.2 契约测试必须覆盖 binding 值校验、frame-rate mode 组合、显示变换、bound/unbound/mixed link、offset 映射、失败原子性、v0.1 migration、v0.2 round-trip，以及 `30000/1001 + 48 kHz` 精确逻辑时间。
+v0.2 契约测试必须覆盖 binding 值校验、frame-rate mode 组合、显示变换、bound/unbound/mixed link、offset 映射、关联 move/双向 trim/split/strict merge/delete、跨 Track overlap、显式三 ID、single-Clip 保护、失败原子性、v0.1 migration、v0.2 round-trip，以及 `30000/1001 + 48 kHz` 精确逻辑时间。该精确时间用例不计算或持久化物理 sample index。

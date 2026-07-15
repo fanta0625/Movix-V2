@@ -2,7 +2,7 @@
 
 ## 1. 文档状态
 
-- 状态：v0.2 API 已实现（v0.9.1）
+- 状态：v0.2 API 已实现（v0.9.1 / v0.9.3）
 - 对应领域规格：`TIMELINE_CORE_V0_2.md`
 - 前一版本：`TIMELINE_CORE_PYTHON_API_V0_1.md`
 - 公共导入路径：`movix.core`
@@ -18,6 +18,8 @@ from movix.core import (
     AVClipLink,
     ContainerStreamBinding,
     LinkedAVClips,
+    LinkedAVSplitIds,
+    LinkedAVSplitResult,
     PROJECT_JSON_LEGACY_SCHEMAS,
     PROJECT_JSON_SUPPORTED_SCHEMAS,
     VideoDisplayTransform,
@@ -247,9 +249,81 @@ audio local start = asset start - audio presentation_offset
 - 两个 Clip 和 link 的自动 ID 独立生成，显式 ID 必须可用。
 - Core 先构造完整候选 Timeline，全部通过后一次替换；不暴露部分 pair。
 
-## 7. 已关联成员的单 Clip API
+## 7. 关联 A/V 编辑 API
 
-v0.9.1 没有公开 linked move/trim/split/delete。以下既有 API 若目标属于 `AVClipLink`，抛出 `linked_edit_required`，Project 不变：
+### 7.1 结果和值类型
+
+```python
+@dataclass(frozen=True, slots=True)
+class LinkedAVSplitIds:
+    right_video_clip_id: EntityId
+    right_audio_clip_id: EntityId
+    right_link_id: EntityId
+
+
+@dataclass(frozen=True, slots=True)
+class LinkedAVSplitResult:
+    left: LinkedAVClips
+    right: LinkedAVClips
+```
+
+`LinkedAVSplitIds` 的三个字段都必须是合法 ID，两个 Clip ID 必须不同。占用检查在 split 调用中执行；TimelineItem 和 link 仍使用各自既有 ID 命名空间。
+
+### 7.2 聚合操作
+
+```python
+class TimelineEditor:
+    def move_linked_av(
+        self,
+        link_id: EntityId,
+        *,
+        new_start: Time,
+        target_video_track_id: EntityId | None = None,
+        target_audio_track_id: EntityId | None = None,
+    ) -> LinkedAVClips: ...
+
+    def trim_linked_av_start(
+        self,
+        link_id: EntityId,
+        new_start: Time,
+    ) -> LinkedAVClips: ...
+
+    def trim_linked_av_end(
+        self,
+        link_id: EntityId,
+        new_end: Time,
+    ) -> LinkedAVClips: ...
+
+    def split_linked_av(
+        self,
+        link_id: EntityId,
+        at: Time,
+        *,
+        right_ids: LinkedAVSplitIds | None = None,
+    ) -> LinkedAVSplitResult: ...
+
+    def merge_linked_av_split(
+        self,
+        left_link_id: EntityId,
+        right_link_id: EntityId,
+    ) -> LinkedAVClips: ...
+
+    def delete_linked_av(self, link_id: EntityId) -> LinkedAVClips: ...
+```
+
+行为：
+
+- `move_linked_av()` 同步移动两个成员；两个 target Track 独立可选，省略时各自保留原 Track。
+- 两个 trim API 接收 Timeline 绝对时间。start trim 同步平移两个本地 source start，end trim 保持 source start；都保留精确逻辑 Time。
+- split 左侧保留原 video/audio/link ID，右侧使用或生成三个可用 ID；返回值公开全部实际实体。
+- strict merge 只接受当前可观察状态与合法 split 完全兼容的左右 pair，保留左侧 ID 并删除右侧实体。
+- delete 返回删除前完整 pair。
+- 所有操作在完整候选 Timeline 校验后只调用一次 replacement；任一 `CoreError` 下 Project 不变。
+- binding 缺失或 mixed 不触发 CoreError；`presentation_offset` 继续参与共同 Asset presentation range。
+
+### 7.3 单 Clip 防破坏边界
+
+以下既有 API 若目标属于 `AVClipLink`，抛出 `linked_edit_required`，Project 不变：
 
 ```text
 delete_clip
@@ -260,7 +334,7 @@ split
 merge_split
 ```
 
-未关联 Clip 的既有行为不变。调用方不得通过依次操作两个成员模拟原子关联编辑。
+未关联 Clip 的既有行为不变。调用方必须先用 `find_av_clip_link_for_clip()` 解析关系，再调用关联 API；不得通过依次操作两个成员模拟原子关联编辑。
 
 ## 8. Project API 与持久化
 
@@ -293,6 +367,8 @@ LINKED_EDIT_REQUIRED = "linked_edit_required"
 ```
 
 调用方继续只判断 `CoreError.code`，不解析英文 message。link 错误 details 会尽可能包含 link/member/Track/Stream ID；路径使用稳定实体路径或 Project JSON 字段路径。
+
+关联编辑继续复用 `invalid_time` / `invalid_time_range`、`duplicate_id`、`entity_not_found`、`track_type_mismatch`、`clip_overlap`、`source_out_of_bounds` 与视频 frame/conform 错误。strict merge 的结构兼容性失败使用 `invalid_av_link`。显式 split ID 在定位 link 前完成格式和占用检查；任何失败均不提交候选 Timeline。
 
 ## 10. 最小示例
 

@@ -16,7 +16,7 @@ docs/PROJECT_CONTEXT.md
 
 ## 2. 当前核心链路
 
-Movix v2 已完成从 v0.1 到 v0.8 的工程、编辑与参考预览基础，并已完成 v0.9.1 的 Core v0.2 / Project JSON v0.2 领域契约演进和 v0.9.2 媒体探测/真实 Asset 导入：
+Movix v2 已完成从 v0.1 到 v0.8 的工程、编辑与参考预览基础，并已完成 v0.9.1 的 Core v0.2 / Project JSON v0.2 领域契约演进、v0.9.2 媒体探测/真实 Asset 导入和 v0.9.3 Core 关联 A/V 原子编辑：
 
 ```text
 Simple Plan JSON
@@ -46,7 +46,7 @@ TimelineViewModel
 Qt Scene
 ```
 
-当前最小编辑能力包括移动、双向裁剪、delete、split、显式保存、undo/redo 与保存基线；Qt 的 delete 入口和 v0.7 真实 smoke 已完成。v0.8.1 Core resolver、v0.8.2 app/fake preview 与 v0.8.3 PyAV 静音真实媒体预览均已完成。当前路线是 desktop-first、not desktop-only，Qt 是第一代正式产品 UI。v0.9.1 已实现 binding、presentation offset、显式视频帧率/显示状态、与 binding 解耦的 `AVClipLink`、连续音频逻辑时间和 Project JSON v0.2；v0.9.2 已实现 Qt-independent `movix.media`、真实 probe/import、严格物理 binding 选择、fixtures 和向量；下一步为 v0.9.3 Core 关联 A/V 原子编辑。
+当前最小编辑能力包括移动、双向裁剪、delete、split、显式保存、undo/redo 与保存基线；Qt 的 delete 入口和 v0.7 真实 smoke 已完成。v0.8.1 Core resolver、v0.8.2 app/fake preview 与 v0.8.3 PyAV 静音真实媒体预览均已完成。当前路线是 desktop-first、not desktop-only，Qt 是第一代正式产品 UI。v0.9.1 已实现 binding、presentation offset、显式视频帧率/显示状态、与 binding 解耦的 `AVClipLink`、连续音频逻辑时间和 Project JSON v0.2；v0.9.2 已实现 Qt-independent `movix.media`、真实 probe/import、严格物理 binding 选择、fixtures 和向量；v0.9.3 已实现 linked A/V 六类 Core 原子编辑、显式三 ID、strict merge 和语言无关向量；下一步为 v0.9.4 editing/app/Qt 接入验收。
 
 ## 3. 文档列表
 
@@ -54,8 +54,8 @@ Qt Scene
 | --- | --- | --- |
 | `PROJECT_CONTEXT.md` | 当前上下文入口 | 每次开始新任务前优先读 |
 | `product/MOVIX_V2_PRODUCT.md` | 当前 desktop-first 产品定位与 v0.9–v0.12 路线 | 讨论第一代桌面产品、普通创作者、AI-first、最低闭环和专业 NLE 边界时读 |
-| `core/TIMELINE_CORE_V0_2.md` | 当前 Core v0.2 增量领域规格 | 修改 Stream binding/presentation、视频状态、连续音频时间或 A/V link 时优先读；未修改语义回看 v0.1 |
-| `core/TIMELINE_CORE_PYTHON_API_V0_2.md` | 当前 Core v0.2 Python API 契约 | 修改 v0.2 Core API、测试或公开导入时优先读；未修改 API 回看 v0.1 |
+| `core/TIMELINE_CORE_V0_2.md` | 当前 Core v0.2 增量领域规格 | 修改 Stream binding/presentation、视频状态、连续音频时间、A/V link 或关联原子编辑时优先读；未修改语义回看 v0.1 |
+| `core/TIMELINE_CORE_PYTHON_API_V0_2.md` | 当前 Core v0.2 Python API 契约 | 修改 v0.2 Core API、关联编辑、测试或公开导入时优先读；未修改 API 回看 v0.1 |
 | `core/TIMELINE_CORE_V0_1.md` | Core v0.1 基础领域规格 | 回顾基础时间、实体、单 Clip 编辑和媒体时间解析语义时读 |
 | `core/TIMELINE_CORE_PYTHON_API_V0_1.md` | Core v0.1 基础 Python API 契约 | 回顾 v0.2 未修改的既有 API 时读 |
 | `formats/PROJECT_JSON_V0_2.md` | 当前工程保存与 v0.1 迁移格式 | 修改 Project JSON v0.2、保存/加载或迁移逻辑时读 |
@@ -69,7 +69,7 @@ Qt Scene
 | `architecture/MOVIX_V2_V0_6_PLAN.md` | v0.6 可撤销编辑基础设施已完成并验收 | 设计 editing 模块、命令历史、undo/redo、redo 分支和保存基线时读 |
 | `architecture/MOVIX_V2_V0_7_PLAN.md` | v0.7 结构性编辑可撤销闭环已完成并验收 | 回顾 delete / split undo/redo、多实体原子性和平台无关历史时读 |
 | `architecture/MOVIX_V2_V0_8_PLAN.md` | v0.8 全阶段已完成 | 回顾 media time resolver/语言无关向量、playhead/app、PyAV Qt 私有真实媒体预览、fixture 与阶段验收时读 |
-| `architecture/MOVIX_V2_V0_9_PLAN.md` | v0.9.1、v0.9.2 已完成；下一步为 v0.9.3 | 设计或实施真实素材探测/导入、最小 Qt 产品接入、显式 cadence scan、物理容器流绑定、与 binding 解耦的 A/V Clip 关系、连续音频逻辑时间、Project JSON v0.2、跨 Track 原子编辑和多成员 history 时读 |
+| `architecture/MOVIX_V2_V0_9_PLAN.md` | v0.9.1、v0.9.2、v0.9.3 已完成；下一步为 v0.9.4 | 设计或实施真实素材探测/导入、最小 Qt 产品接入、显式 cadence scan、物理容器流绑定、与 binding 解耦的 A/V Clip 关系、连续音频逻辑时间、Project JSON v0.2、跨 Track 原子编辑和多成员 history 时读 |
 | `architecture/MOVIX_V2_PORTABILITY_STRATEGY.md` | desktop-first 下的可移植性与 Qt 正式产品边界 | 讨论桌面/未来移动顺序、Qt 产品职责、Core 可移植性、媒体/导出平台边界或未来原生 Core 时读 |
 
 ## 4. 文档分层

@@ -2,14 +2,14 @@
 
 ## 文档状态
 
-- 状态：设计已由战略总对话确认；v0.9.1、v0.9.2 已完成，下一步为 v0.9.3。
+- 状态：设计已由战略总对话确认；v0.9.1、v0.9.2、v0.9.3 已完成，下一步为 v0.9.4。
 - 前置成果：v0.1 至 v0.8 和 v0.9.1 已完成；Core v0.2 已有 Stream binding/presentation offset、显式视频帧率模式/显示变换、连续音频逻辑时间、与 binding 解耦的 `AVClipLink` 及查询/创建 API；Project JSON writer 已提升为 v0.2 并支持 v0.1 单向迁移。editing 已有单 Clip 操作的会话内 undo/redo、redo 分支和保存基线；Qt 已有私有 PyAV 静音参考预览。
 - 本阶段定位：为第一代 Qt 桌面产品建立真实本地媒体导入基础，把物理流确定性转换为带绑定的 Core Asset/AssetStream，并建立与 binding 解耦的同源视频/原声音频领域关系、跨 Track 原子编辑、可撤销历史和最小桌面产品接入。
 - 真实来源：本文固定 v0.9 的设计与实施顺序。v0.9.1 当前公开行为以 `TIMELINE_CORE_V0_2.md`、`TIMELINE_CORE_PYTHON_API_V0_2.md`、`PROJECT_JSON_V0_2.md` 和契约测试为准；v0.9.2 媒体公开行为以 `MEDIA_PROBE_IMPORT_V0_1.md`、normalized-probe 向量、真实 fixtures 和 `tests/media` 契约测试为准；后续子阶段在完成前仍以已实现契约为边界，不能只依赖本文草案。
 - 当前文档冲突处理：`docs/PROJECT_CONTEXT.md`、`docs/DOCUMENTATION_INDEX.md` 与本任务输入均把 v0.8 视为已完成；`MOVIX_V2_V0_8_PLAN.md` 开头仍有一处“最终鼠标复测等待中”的旧状态文字。按仓库真实来源层级，以当前 Context 和本任务明确意图为准，本阶段不追改已完成的 v0.8 历史计划。
 - 与 v0.8 历史行为的演进：v0.8 在 Project 尚无 binding 时允许“容器内恰好一条视频流”的参考预览；v0.9 的 binding-aware 物理消费者不再把唯一流当作稳定绑定。v0.9 实施后，任何 unbound Stream 的真实媒体请求都明确返回 `media_binding_missing`，但该 Stream 及其 `AVClipLink` 在 Core 领域中仍可合法存在。此变化只写入新契约，不追改 v0.8 历史计划。
 - 与产品路线的演进：v0.8 的 Qt reference-only、“完成后停止扩张 Qt”和 mobile-first 结论是历史阶段边界，已由当前 **desktop-first、not desktop-only** 路线替代。Qt 从 v0.9 起是第一代正式产品 UI，但领域真相、媒体时间、A/V link、编辑原子性和物理媒体后端仍不得进入 Qt Scene/ViewModel 私有状态。v0.8 历史计划保持原样。
-- 实施进度：v0.9.1 已完成 Core/Project JSON/测试/契约文档；v0.9.2 已新增 `movix.media`、optional `[media]` PyAV、不可变 probe、原子真实 Asset 导入、严格 binding 选择、normalized-probe 向量和五个可再生真实 fixtures。Core runtime、Simple Plan v0.1、v0.8 历史计划和 Qt 行为均未修改；下一步为 v0.9.3 Core 关联 A/V 原子编辑。
+- 实施进度：v0.9.1 已完成 Core/Project JSON/测试/契约文档；v0.9.2 已新增 `movix.media`、optional `[media]` PyAV、不可变 probe、原子真实 Asset 导入、严格 binding 选择、normalized-probe 向量和五个可再生真实 fixtures；v0.9.3 已完成 linked A/V 六类 Core 原子编辑、显式三 ID、strict merge、single-Clip 防破坏与语言无关向量。Core runtime dependency、Simple Plan v0.1、v0.8 历史计划和 Qt 行为均未修改；下一步为 v0.9.4 editing/app/Qt 接入验收。
 
 ## 1. 目标、非目标与阶段闭环
 
@@ -1128,7 +1128,7 @@ docs/DOCUMENTATION_INDEX.md
 
 完成结果：`movix.media` 已公开 `CadenceProbeMode`、不可变 `MediaProbe`/stream/diagnostic/error、`probe_local_media()`、`import_probed_asset()` 与 `select_bound_stream()`；`[media]` optional runtime 使用 `av>=16,<18`，并在 PyAV 17.1.0 上通过真实 CFR/VFR/offset/rotation/multistream fixtures。默认探测只读取首 timing/display 证据并保守输出 unknown，FULL_SCAN 才按完整 PTS 分类；导入一次 `add_asset()` 且全部 Stream bound；unbound 选择稳定返回 `media_binding_missing`。契约见 `docs/media/MEDIA_PROBE_IMPORT_V0_1.md`。
 
-### v0.9.3 Core 关联 A/V 原子编辑
+### v0.9.3 Core 关联 A/V 原子编辑（已完成）
 
 目标：
 
@@ -1139,6 +1139,8 @@ docs/DOCUMENTATION_INDEX.md
 非目标：editing history、app intent、Qt、媒体解码、音频播放。
 
 验收门：bound/unbound/mixed link 得到相同领域编辑结果；30000/1001 + 48 kHz 边界在 move/trim/split 后保持精确逻辑 Time；每种错误前后规范 Project JSON 完全等价；split/merge 多次往返 ID 和 ranges 稳定；unlinked 单 Clip 回归不变。
+
+完成结果：`TimelineEditor` 已公开 linked move、双向 trim、split、strict merge 和 delete；`LinkedAVSplitIds` 固定右侧 video/audio/link 三 ID，`LinkedAVSplitResult` 返回左右完整 pair。每个成功操作构造完整候选 Track/link/Timeline 后只调用一次 replacement，所有失败保持规范 Project JSON 不变；single-Clip API 继续返回 `linked_edit_required`。Core/unit 与 `movix.linked_av_editing.vector.v0.1` 向量已覆盖 bound/unbound/mixed、跨 Track overlap、source bounds、presentation offset、VFR、严格 merge、显式/自动 ID 和 `30000/1001 + 48 kHz` 精确逻辑 Time；未引入物理 sample 量化或媒体依赖。
 
 ### v0.9.4 editing/app undo/redo 与最小桌面产品接入验收
 

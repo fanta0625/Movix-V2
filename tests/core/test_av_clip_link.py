@@ -351,6 +351,8 @@ def test_single_clip_edit_apis_protect_link_members_atomically() -> None:
         lambda: editor.split(pair.audio.id, Time.seconds(1)),
         lambda: editor.delete_clip(pair.video.id),
         lambda: editor.merge_split(pair.video.id, pair.audio.id),
+        lambda: editor.merge_split(pair.video.id, pair.video.id),
+        lambda: editor.merge_split(pair.video.id, "missing"),
     )
 
     for operation in operations:

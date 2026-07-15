@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 from uuid import uuid4
 
 from ._types import EntityId, Metadata
@@ -36,6 +36,46 @@ class LinkedAVClips:
     link: AVClipLink
     video: MediaClip
     audio: MediaClip
+
+
+@dataclass(frozen=True, slots=True)
+class LinkedAVSplitIds:
+    right_video_clip_id: EntityId
+    right_audio_clip_id: EntityId
+    right_link_id: EntityId
+
+    def __post_init__(self) -> None:
+        video_id = validate_entity_id(self.right_video_clip_id)
+        audio_id = validate_entity_id(self.right_audio_clip_id)
+        validate_entity_id(self.right_link_id)
+        if video_id == audio_id:
+            raise CoreError(
+                ErrorCode.DUPLICATE_ID,
+                "Linked split right-side Clip IDs must be distinct",
+                entity_id=video_id,
+                details={
+                    "right_video_clip_id": video_id,
+                    "right_audio_clip_id": audio_id,
+                },
+            )
+
+
+@dataclass(frozen=True, slots=True)
+class LinkedAVSplitResult:
+    left: LinkedAVClips
+    right: LinkedAVClips
+
+
+@dataclass(frozen=True, slots=True)
+class _LocatedLinkedAV:
+    timeline: Timeline
+    link: AVClipLink
+    video_track: Track
+    video: MediaClip
+    video_stream: VideoStream
+    audio_track: Track
+    audio: MediaClip
+    audio_stream: AudioStream
 
 
 class TimelineEditor:
@@ -364,6 +404,443 @@ class TimelineEditor:
         )
         return LinkedAVClips(link=link, video=video_clip, audio=audio_clip)
 
+    def move_linked_av(
+        self,
+        link_id: EntityId,
+        *,
+        new_start: Time,
+        target_video_track_id: EntityId | None = None,
+        target_audio_track_id: EntityId | None = None,
+    ) -> LinkedAVClips:
+        if not isinstance(new_start, Time):
+            raise CoreError(
+                ErrorCode.INVALID_TIME,
+                "Linked A/V new_start must be a Time",
+                details={"new_start": repr(new_start)},
+            )
+        resolved_video_track_id = (
+            None
+            if target_video_track_id is None
+            else validate_entity_id(target_video_track_id)
+        )
+        resolved_audio_track_id = (
+            None
+            if target_audio_track_id is None
+            else validate_entity_id(target_audio_track_id)
+        )
+        located = self._locate_linked_av(link_id)
+        video_track = (
+            located.video_track
+            if resolved_video_track_id is None
+            else located.timeline.get_track(resolved_video_track_id)
+        )
+        audio_track = (
+            located.audio_track
+            if resolved_audio_track_id is None
+            else located.timeline.get_track(resolved_audio_track_id)
+        )
+        self._ensure_linked_track_kind(
+            located,
+            video_track,
+            expected=TrackKind.VIDEO,
+            clip_id=located.video.id,
+        )
+        self._ensure_linked_track_kind(
+            located,
+            audio_track,
+            expected=TrackKind.AUDIO,
+            clip_id=located.audio.id,
+        )
+
+        timeline_range = TimeRange(
+            start=new_start,
+            duration=located.video.timeline_range.duration,
+        )
+        video = cast(
+            MediaClip,
+            self._copy_item(located.video, timeline_range=timeline_range),
+        )
+        audio = cast(
+            MediaClip,
+            self._copy_item(located.audio, timeline_range=timeline_range),
+        )
+        self._validate_existing_media_clip(video_track, video)
+        self._validate_existing_media_clip(audio_track, audio)
+        tracks = self._candidate_linked_tracks(
+            located.timeline,
+            remove_item_ids={located.video.id, located.audio.id},
+            additions={
+                video_track.id: (video,),
+                audio_track.id: (audio,),
+            },
+        )
+        self._commit_timeline(
+            tracks=tracks,
+            av_clip_links=located.timeline.av_clip_links,
+        )
+        return LinkedAVClips(link=located.link, video=video, audio=audio)
+
+    def trim_linked_av_start(
+        self,
+        link_id: EntityId,
+        new_start: Time,
+    ) -> LinkedAVClips:
+        if not isinstance(new_start, Time):
+            raise CoreError(
+                ErrorCode.INVALID_TIME,
+                "Linked A/V trim start must be a Time",
+                details={"new_start": repr(new_start)},
+            )
+        located = self._locate_linked_av(link_id)
+        if new_start >= located.video.timeline_range.end:
+            raise CoreError(
+                ErrorCode.INVALID_TIME_RANGE,
+                "Linked trim_start must remain before the pair end",
+                entity_id=located.link.id,
+                details=self._linked_details(located),
+            )
+
+        delta = new_start - located.video.timeline_range.start
+        duration = located.video.timeline_range.duration - delta
+        timeline_range = TimeRange(start=new_start, duration=duration)
+        video_source_range = TimeRange(
+            start=located.video.source_range.start + delta,
+            duration=duration,
+        )
+        audio_source_range = TimeRange(
+            start=located.audio.source_range.start + delta,
+            duration=duration,
+        )
+        self._ensure_linked_source_range_available(
+            located,
+            located.video_stream,
+            video_source_range,
+            clip_id=located.video.id,
+        )
+        self._ensure_linked_source_range_available(
+            located,
+            located.audio_stream,
+            audio_source_range,
+            clip_id=located.audio.id,
+        )
+        video = cast(
+            MediaClip,
+            self._copy_item(
+                located.video,
+                source_range=video_source_range,
+                timeline_range=timeline_range,
+            ),
+        )
+        audio = cast(
+            MediaClip,
+            self._copy_item(
+                located.audio,
+                source_range=audio_source_range,
+                timeline_range=timeline_range,
+            ),
+        )
+        self._validate_existing_media_clip(located.video_track, video)
+        self._validate_existing_media_clip(located.audio_track, audio)
+        tracks = self._candidate_linked_tracks(
+            located.timeline,
+            remove_item_ids={located.video.id, located.audio.id},
+            additions={
+                located.video_track.id: (video,),
+                located.audio_track.id: (audio,),
+            },
+        )
+        self._commit_timeline(
+            tracks=tracks,
+            av_clip_links=located.timeline.av_clip_links,
+        )
+        return LinkedAVClips(link=located.link, video=video, audio=audio)
+
+    def trim_linked_av_end(
+        self,
+        link_id: EntityId,
+        new_end: Time,
+    ) -> LinkedAVClips:
+        if not isinstance(new_end, Time):
+            raise CoreError(
+                ErrorCode.INVALID_TIME,
+                "Linked A/V trim end must be a Time",
+                details={"new_end": repr(new_end)},
+            )
+        located = self._locate_linked_av(link_id)
+        if new_end <= located.video.timeline_range.start:
+            raise CoreError(
+                ErrorCode.INVALID_TIME_RANGE,
+                "Linked trim_end must remain after the pair start",
+                entity_id=located.link.id,
+                details=self._linked_details(located),
+            )
+
+        duration = new_end - located.video.timeline_range.start
+        timeline_range = TimeRange(
+            start=located.video.timeline_range.start,
+            duration=duration,
+        )
+        video_source_range = TimeRange(
+            start=located.video.source_range.start,
+            duration=duration,
+        )
+        audio_source_range = TimeRange(
+            start=located.audio.source_range.start,
+            duration=duration,
+        )
+        self._ensure_linked_source_range_available(
+            located,
+            located.video_stream,
+            video_source_range,
+            clip_id=located.video.id,
+        )
+        self._ensure_linked_source_range_available(
+            located,
+            located.audio_stream,
+            audio_source_range,
+            clip_id=located.audio.id,
+        )
+        video = cast(
+            MediaClip,
+            self._copy_item(
+                located.video,
+                source_range=video_source_range,
+                timeline_range=timeline_range,
+            ),
+        )
+        audio = cast(
+            MediaClip,
+            self._copy_item(
+                located.audio,
+                source_range=audio_source_range,
+                timeline_range=timeline_range,
+            ),
+        )
+        self._validate_existing_media_clip(located.video_track, video)
+        self._validate_existing_media_clip(located.audio_track, audio)
+        tracks = self._candidate_linked_tracks(
+            located.timeline,
+            remove_item_ids={located.video.id, located.audio.id},
+            additions={
+                located.video_track.id: (video,),
+                located.audio_track.id: (audio,),
+            },
+        )
+        self._commit_timeline(
+            tracks=tracks,
+            av_clip_links=located.timeline.av_clip_links,
+        )
+        return LinkedAVClips(link=located.link, video=video, audio=audio)
+
+    def split_linked_av(
+        self,
+        link_id: EntityId,
+        at: Time,
+        *,
+        right_ids: LinkedAVSplitIds | None = None,
+    ) -> LinkedAVSplitResult:
+        if not isinstance(at, Time):
+            raise CoreError(
+                ErrorCode.INVALID_TIME,
+                "Linked A/V split position must be a Time",
+                details={"at": repr(at)},
+            )
+        resolved_right_ids = self._resolve_linked_split_ids(right_ids)
+        located = self._locate_linked_av(link_id)
+        if not located.video.timeline_range.contains_strict(at):
+            raise CoreError(
+                ErrorCode.INVALID_TIME_RANGE,
+                "Split position must be strictly inside the linked pair",
+                entity_id=located.link.id,
+                details={**self._linked_details(located), "at": repr(at)},
+            )
+
+        offset = at - located.video.timeline_range.start
+        right_duration = located.video.timeline_range.duration - offset
+        left_timeline_range = TimeRange(
+            start=located.video.timeline_range.start,
+            duration=offset,
+        )
+        right_timeline_range = TimeRange(start=at, duration=right_duration)
+        left_video = cast(
+            MediaClip,
+            self._copy_item(
+                located.video,
+                source_range=TimeRange(
+                    start=located.video.source_range.start,
+                    duration=offset,
+                ),
+                timeline_range=left_timeline_range,
+            ),
+        )
+        right_video = cast(
+            MediaClip,
+            self._copy_item(
+                located.video,
+                id=resolved_right_ids.right_video_clip_id,
+                source_range=TimeRange(
+                    start=located.video.source_range.start + offset,
+                    duration=right_duration,
+                ),
+                timeline_range=right_timeline_range,
+            ),
+        )
+        left_audio = cast(
+            MediaClip,
+            self._copy_item(
+                located.audio,
+                source_range=TimeRange(
+                    start=located.audio.source_range.start,
+                    duration=offset,
+                ),
+                timeline_range=left_timeline_range,
+            ),
+        )
+        right_audio = cast(
+            MediaClip,
+            self._copy_item(
+                located.audio,
+                id=resolved_right_ids.right_audio_clip_id,
+                source_range=TimeRange(
+                    start=located.audio.source_range.start + offset,
+                    duration=right_duration,
+                ),
+                timeline_range=right_timeline_range,
+            ),
+        )
+        for track, clip in (
+            (located.video_track, left_video),
+            (located.video_track, right_video),
+            (located.audio_track, left_audio),
+            (located.audio_track, right_audio),
+        ):
+            self._validate_existing_media_clip(track, clip)
+
+        right_link = AVClipLink(
+            id=resolved_right_ids.right_link_id,
+            video_clip_id=right_video.id,
+            audio_clip_id=right_audio.id,
+        )
+        tracks = self._candidate_linked_tracks(
+            located.timeline,
+            remove_item_ids={located.video.id, located.audio.id},
+            additions={
+                located.video_track.id: (left_video, right_video),
+                located.audio_track.id: (left_audio, right_audio),
+            },
+        )
+        self._commit_timeline(
+            tracks=tracks,
+            av_clip_links=(*located.timeline.av_clip_links, right_link),
+        )
+        return LinkedAVSplitResult(
+            left=LinkedAVClips(
+                link=located.link,
+                video=left_video,
+                audio=left_audio,
+            ),
+            right=LinkedAVClips(
+                link=right_link,
+                video=right_video,
+                audio=right_audio,
+            ),
+        )
+
+    def merge_linked_av_split(
+        self,
+        left_link_id: EntityId,
+        right_link_id: EntityId,
+    ) -> LinkedAVClips:
+        left_id = validate_entity_id(left_link_id)
+        right_id = validate_entity_id(right_link_id)
+        if left_id == right_id:
+            raise CoreError(
+                ErrorCode.INVALID_AV_LINK,
+                "Linked split merge requires two distinct links",
+                entity_id=left_id,
+                details={"left_link_id": left_id, "right_link_id": right_id},
+            )
+        left = self._locate_linked_av(left_id)
+        right = self._locate_linked_av(right_id)
+        self._ensure_linked_split_compatible(left, right)
+
+        duration = (
+            left.video.timeline_range.duration
+            + right.video.timeline_range.duration
+        )
+        timeline_range = TimeRange(
+            start=left.video.timeline_range.start,
+            duration=duration,
+        )
+        video = cast(
+            MediaClip,
+            self._copy_item(
+                left.video,
+                source_range=TimeRange(
+                    start=left.video.source_range.start,
+                    duration=duration,
+                ),
+                timeline_range=timeline_range,
+            ),
+        )
+        audio = cast(
+            MediaClip,
+            self._copy_item(
+                left.audio,
+                source_range=TimeRange(
+                    start=left.audio.source_range.start,
+                    duration=duration,
+                ),
+                timeline_range=timeline_range,
+            ),
+        )
+        self._validate_existing_media_clip(left.video_track, video)
+        self._validate_existing_media_clip(left.audio_track, audio)
+        tracks = self._candidate_linked_tracks(
+            left.timeline,
+            remove_item_ids={
+                left.video.id,
+                left.audio.id,
+                right.video.id,
+                right.audio.id,
+            },
+            additions={
+                left.video_track.id: (video,),
+                left.audio_track.id: (audio,),
+            },
+        )
+        self._commit_timeline(
+            tracks=tracks,
+            av_clip_links=tuple(
+                link
+                for link in left.timeline.av_clip_links
+                if link.id != right.link.id
+            ),
+        )
+        return LinkedAVClips(link=left.link, video=video, audio=audio)
+
+    def delete_linked_av(self, link_id: EntityId) -> LinkedAVClips:
+        located = self._locate_linked_av(link_id)
+        deleted = LinkedAVClips(
+            link=located.link,
+            video=located.video,
+            audio=located.audio,
+        )
+        tracks = self._candidate_linked_tracks(
+            located.timeline,
+            remove_item_ids={located.video.id, located.audio.id},
+            additions={},
+        )
+        self._commit_timeline(
+            tracks=tracks,
+            av_clip_links=tuple(
+                link
+                for link in located.timeline.av_clip_links
+                if link.id != located.link.id
+            ),
+        )
+        return deleted
+
     def insert_text_clip(
         self,
         *,
@@ -620,6 +1097,8 @@ class TimelineEditor:
     ) -> TimelineItem:
         left_id = validate_entity_id(left_clip_id)
         right_id = validate_entity_id(right_clip_id)
+        _, left_track, left = self._locate_item(left_id)
+        self._ensure_item_not_linked(left.id)
         if left_id == right_id:
             raise CoreError(
                 ErrorCode.INVALID_CLIP,
@@ -627,9 +1106,7 @@ class TimelineEditor:
                 entity_id=left_id,
             )
 
-        _, left_track, left = self._locate_item(left_id)
         _, right_track, right = self._locate_item(right_id)
-        self._ensure_item_not_linked(left.id)
         self._ensure_item_not_linked(right.id)
         self._ensure_split_compatible(left_track, left, right_track, right)
 
@@ -747,6 +1224,276 @@ class TimelineEditor:
                 path=f"timelines.{self.timeline.id}.av_clip_links.{link.id}",
                 details={"link_id": link.id, "clip_id": item_id},
             )
+
+    def _locate_linked_av(self, link_id: EntityId) -> _LocatedLinkedAV:
+        timeline = self.timeline
+        link = timeline.get_av_clip_link(link_id)
+        _, video_track, video_item = self._locate_item(link.video_clip_id)
+        _, audio_track, audio_item = self._locate_item(link.audio_clip_id)
+        if (
+            not isinstance(video_item, MediaClip)
+            or video_track.kind != TrackKind.VIDEO
+        ):
+            raise CoreError(
+                ErrorCode.TRACK_TYPE_MISMATCH,
+                "Linked video member must be a MediaClip on a video Track",
+                entity_id=link.id,
+                path=f"timelines.{timeline.id}.av_clip_links.{link.id}",
+                details={
+                    "link_id": link.id,
+                    "video_clip_id": link.video_clip_id,
+                    "track_id": video_track.id,
+                },
+            )
+        if (
+            not isinstance(audio_item, MediaClip)
+            or audio_track.kind != TrackKind.AUDIO
+        ):
+            raise CoreError(
+                ErrorCode.TRACK_TYPE_MISMATCH,
+                "Linked audio member must be a MediaClip on an audio Track",
+                entity_id=link.id,
+                path=f"timelines.{timeline.id}.av_clip_links.{link.id}",
+                details={
+                    "link_id": link.id,
+                    "audio_clip_id": link.audio_clip_id,
+                    "track_id": audio_track.id,
+                },
+            )
+
+        self._project._validate_av_clip_link(timeline, link)
+        asset = self._project.get_asset(video_item.asset_id)
+        video_stream = asset.get_stream(video_item.stream_id)
+        audio_stream = asset.get_stream(audio_item.stream_id)
+        if not isinstance(video_stream, VideoStream) or not isinstance(
+            audio_stream, AudioStream
+        ):
+            raise CoreError(
+                ErrorCode.TRACK_TYPE_MISMATCH,
+                "Linked members must reference video and audio streams",
+                entity_id=link.id,
+                path=f"timelines.{timeline.id}.av_clip_links.{link.id}",
+                details={
+                    "link_id": link.id,
+                    "video_clip_id": video_item.id,
+                    "audio_clip_id": audio_item.id,
+                },
+            )
+        self._validate_media_clip(video_track, video_stream, video_item)
+        self._validate_media_clip(audio_track, audio_stream, audio_item)
+        return _LocatedLinkedAV(
+            timeline=timeline,
+            link=link,
+            video_track=video_track,
+            video=video_item,
+            video_stream=video_stream,
+            audio_track=audio_track,
+            audio=audio_item,
+            audio_stream=audio_stream,
+        )
+
+    def _ensure_linked_track_kind(
+        self,
+        located: _LocatedLinkedAV,
+        track: Track,
+        *,
+        expected: TrackKind,
+        clip_id: EntityId,
+    ) -> None:
+        if track.kind != expected:
+            raise CoreError(
+                ErrorCode.TRACK_TYPE_MISMATCH,
+                "Linked A/V target Track has the wrong role",
+                entity_id=clip_id,
+                path=f"timelines.{located.timeline.id}.tracks.{track.id}",
+                details={
+                    **self._linked_details(located),
+                    "track_id": track.id,
+                    "track_kind": track.kind.value,
+                    "expected_track_kind": expected.value,
+                },
+            )
+
+    def _ensure_linked_source_range_available(
+        self,
+        located: _LocatedLinkedAV,
+        stream: VideoStream | AudioStream,
+        source_range: TimeRange,
+        *,
+        clip_id: EntityId,
+    ) -> None:
+        if source_range.start < Time.zero():
+            raise CoreError(
+                ErrorCode.SOURCE_OUT_OF_BOUNDS,
+                "Linked edit starts before the Stream source range",
+                entity_id=clip_id,
+                path="source_range",
+                details={
+                    **self._linked_details(located),
+                    "stream_id": stream.id,
+                    "source_start": repr(source_range.start),
+                },
+            )
+        if stream.duration is not None and source_range.end > stream.duration:
+            raise CoreError(
+                ErrorCode.SOURCE_OUT_OF_BOUNDS,
+                "Linked edit exceeds the Stream source duration",
+                entity_id=clip_id,
+                path="source_range",
+                details={
+                    **self._linked_details(located),
+                    "stream_id": stream.id,
+                    "stream_duration": repr(stream.duration),
+                },
+            )
+
+    def _resolve_linked_split_ids(
+        self,
+        right_ids: LinkedAVSplitIds | None,
+    ) -> LinkedAVSplitIds:
+        if right_ids is None:
+            video_id = self._new_item_id()
+            resolved = LinkedAVSplitIds(
+                right_video_clip_id=video_id,
+                right_audio_clip_id=self._new_item_id(excluded={video_id}),
+                right_link_id=self._new_av_link_id(),
+            )
+        elif isinstance(right_ids, LinkedAVSplitIds):
+            resolved = LinkedAVSplitIds(
+                right_video_clip_id=right_ids.right_video_clip_id,
+                right_audio_clip_id=right_ids.right_audio_clip_id,
+                right_link_id=right_ids.right_link_id,
+            )
+        else:
+            raise CoreError(
+                ErrorCode.INVALID_ID,
+                "right_ids must be LinkedAVSplitIds or None",
+                details={"right_ids_type": type(right_ids).__name__},
+            )
+
+        self._ensure_item_id_available(resolved.right_video_clip_id)
+        self._ensure_item_id_available(resolved.right_audio_clip_id)
+        self._ensure_av_link_id_available(resolved.right_link_id)
+        return resolved
+
+    def _candidate_linked_tracks(
+        self,
+        timeline: Timeline,
+        *,
+        remove_item_ids: set[EntityId],
+        additions: dict[EntityId, tuple[MediaClip, ...]],
+    ) -> tuple[Track, ...]:
+        tracks: list[Track] = []
+        for track in timeline.tracks:
+            extra_items = additions.get(track.id, ())
+            if extra_items or any(
+                item.id in remove_item_ids for item in track.items
+            ):
+                remaining = [
+                    item
+                    for item in track.items
+                    if item.id not in remove_item_ids
+                ]
+                remaining.extend(extra_items)
+                tracks.append(self._copy_track(track, items=remaining))
+            else:
+                tracks.append(track)
+        return tuple(tracks)
+
+    def _ensure_linked_split_compatible(
+        self,
+        left: _LocatedLinkedAV,
+        right: _LocatedLinkedAV,
+    ) -> None:
+        if (
+            left.video_track.id != right.video_track.id
+            or left.audio_track.id != right.audio_track.id
+        ):
+            self._raise_linked_split_incompatible(
+                left,
+                right,
+                "Linked split merge requires matching member Tracks",
+            )
+        if left.video.timeline_range.end != right.video.timeline_range.start:
+            self._raise_linked_split_incompatible(
+                left,
+                right,
+                "Linked split merge requires consecutive Timeline ranges",
+            )
+        for left_clip, right_clip in (
+            (left.video, right.video),
+            (left.audio, right.audio),
+        ):
+            if (
+                left_clip.name != right_clip.name
+                or left_clip.asset_id != right_clip.asset_id
+                or left_clip.stream_id != right_clip.stream_id
+                or left_clip.conform != right_clip.conform
+                or left_clip.metadata != right_clip.metadata
+            ):
+                self._raise_linked_split_incompatible(
+                    left,
+                    right,
+                    "Linked split merge requires compatible member fields",
+                )
+            if left_clip.source_range.end != right_clip.source_range.start:
+                self._raise_linked_split_incompatible(
+                    left,
+                    right,
+                    "Linked split merge requires consecutive source ranges",
+                )
+
+        left_asset_range = TimeRange(
+            start=(
+                left.video_stream.presentation_offset
+                + left.video.source_range.start
+            ),
+            duration=left.video.source_range.duration,
+        )
+        right_asset_range = TimeRange(
+            start=(
+                right.video_stream.presentation_offset
+                + right.video.source_range.start
+            ),
+            duration=right.video.source_range.duration,
+        )
+        if left_asset_range.end != right_asset_range.start:
+            self._raise_linked_split_incompatible(
+                left,
+                right,
+                "Linked split merge requires consecutive Asset presentation ranges",
+            )
+
+    def _raise_linked_split_incompatible(
+        self,
+        left: _LocatedLinkedAV,
+        right: _LocatedLinkedAV,
+        message: str,
+    ) -> None:
+        raise CoreError(
+            ErrorCode.INVALID_AV_LINK,
+            message,
+            entity_id=left.link.id,
+            path=f"timelines.{left.timeline.id}.av_clip_links.{left.link.id}",
+            details={
+                "left_link_id": left.link.id,
+                "right_link_id": right.link.id,
+                "left_video_clip_id": left.video.id,
+                "left_audio_clip_id": left.audio.id,
+                "right_video_clip_id": right.video.id,
+                "right_audio_clip_id": right.audio.id,
+            },
+        )
+
+    def _linked_details(
+        self,
+        located: _LocatedLinkedAV,
+    ) -> dict[str, EntityId]:
+        return {
+            "link_id": located.link.id,
+            "video_clip_id": located.video.id,
+            "audio_clip_id": located.audio.id,
+        }
 
     def _local_source_range(
         self,
