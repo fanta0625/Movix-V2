@@ -16,7 +16,7 @@ docs/PROJECT_CONTEXT.md
 
 ## 2. 当前核心链路
 
-Movix v2 已完成从 v0.1 到 v0.8 的工程、编辑与参考预览基础，v0.9.1–v0.9.4 的 Core/Project JSON v0.2、媒体探测/导入、关联 A/V 原子编辑与正式 Qt 接入，以及 v0.10.1 平台无关 preview audio resolution/sample-grid/phase 契约。全量自动测试基线为 525 passed、0 skipped，PySide6/PyAV 均实际执行；用户已确认 v0.9 bound/unbound 真实 Qt 窗口人工 smoke 全部通过：
+Movix v2 已完成从 v0.1 到 v0.8 的工程、编辑与参考预览基础，v0.9.1–v0.9.4 的 Core/Project JSON v0.2、媒体探测/导入、关联 A/V 原子编辑与正式 Qt 接入，以及 v0.10.1 平台无关 audio resolution/sample-grid/phase 契约和 v0.10.2 纯 A/V transport/state/ports/fakes。全量自动测试基线为 561 passed、0 skipped，PySide6/PyAV 均实际执行；用户已确认 v0.9 bound/unbound 真实 Qt 窗口人工 smoke 全部通过：
 
 ```text
 Simple Plan JSON
@@ -46,7 +46,7 @@ TimelineViewModel
 Qt Scene
 ```
 
-当前最小编辑能力包括单 Clip 与 linked A/V move、双向 trim、delete、split、显式保存、undo/redo 与保存基线。Qt 是第一代正式产品 UI；v0.9.4 已接入安全本地 bootstrap、link 投影/纯 intent、严格物理 binding 选择、display transform 和 unbound 明确错误。v0.10 带声音 A/V 同步预览设计已战略确认；v0.10.1 已实现 visible linked original audio、精确 sample-grid/resampler phase 纯契约与语言无关向量，当前等待 v0.10.2 app 状态机/fakes。processed-duration observation audio master、PyAV + QAudioSink、逐候选设备格式精确验证与真实 Qt/device 验收仍属于后续 v0.10.2–v0.10.4。soft/hard sync 与 buffer 数值只是阶段工程调优默认。v0.10 尚未形成可听预览，MP4 导出和第一代桌面产品闭环也未完成。
+当前最小编辑能力包括单 Clip 与 linked A/V move、双向 trim、delete、split、显式保存、undo/redo 与保存基线。Qt 是第一代正式产品 UI；v0.9.4 已接入安全本地 bootstrap、link 投影/纯 intent、严格物理 binding 选择、display transform 和 unbound 明确错误。v0.10 带声音 A/V 同步预览设计已战略确认；v0.10.1 已实现 visible linked original audio、精确 sample-grid/resampler phase 纯契约与向量，v0.10.2 已实现 processed-duration audio master、monotonic silent fallback、buffer/sync/EOS 状态机和 deterministic fakes。PyAV + QAudioSink、逐候选设备格式精确验证与正式 Qt/device 验收仍属于 v0.10.3–v0.10.4。soft/hard sync 与 buffer 数值只是阶段工程调优默认。v0.10 尚未形成可听预览，MP4 导出和第一代桌面产品闭环也未完成。
 
 ## 3. 文档列表
 
@@ -63,6 +63,7 @@ Qt Scene
 | `formats/SIMPLE_PLAN_JSON_V0_1.md` | Compiler 输入格式 | 修改 Simple Plan 或 Compiler 时读 |
 | `media/MEDIA_PROBE_IMPORT_V0_1.md` | 当前本地媒体 probe/import Python 契约 | 修改 optional PyAV、MediaProbe、PTS/cadence/display、真实 Asset 导入或严格 binding 选择时读 |
 | `media/AUDIO_PLAYBACK_RESOLUTION_V0_1.md` | 当前平台无关 preview audio/sample-grid/phase 契约 | 修改 visible linked audio 解析、exact ceil、绝对 output grid、physical PTS 映射、`source_time(k)` 或语言无关 audio playback 向量时读 |
+| `app/AV_PREVIEW_COORDINATION_V0_1.md` | 当前平台无关 A/V transport/state/ports/fakes 契约 | 修改 processed-duration master、play/pause/seek/refresh、buffer/sync、组合 EOS、错误、generation/epoch、fake 或 editing refresh 时读 |
 | `architecture/MOVIX_V2_ARCHITECTURE_V0_2.md` | v0.2 历史模块架构记录 | 回顾 UI / ViewModel 初始边界时读；当前边界先读 Context |
 | `architecture/MOVIX_V2_V0_3_PLAN.md` | v0.3 最小可编辑 Timeline 已完成记录 | 回顾选择、拖动移动、app 协调者、刷新 Scene、保存 Project JSON 时读 |
 | `architecture/MOVIX_V2_V0_4_PLAN.md` | v0.4 最小裁剪 Timeline 已完成记录 | 回顾单 Clip 向内裁剪、协调者、Qt 手柄与保存闭环时读 |
@@ -71,7 +72,7 @@ Qt Scene
 | `architecture/MOVIX_V2_V0_7_PLAN.md` | v0.7 结构性编辑可撤销闭环已完成并验收 | 回顾 delete / split undo/redo、多实体原子性和平台无关历史时读 |
 | `architecture/MOVIX_V2_V0_8_PLAN.md` | v0.8 全阶段已完成 | 回顾 media time resolver/语言无关向量、playhead/app、PyAV Qt 私有真实媒体预览、fixture 与阶段验收时读 |
 | `architecture/MOVIX_V2_V0_9_PLAN.md` | v0.9 全阶段已完成并最终验收 | 回顾真实素材探测/导入、最小 Qt 产品接入、显式 cadence scan、物理容器流绑定、与 binding 解耦的 A/V Clip 关系、连续音频逻辑时间、Project JSON v0.2、跨 Track 原子编辑和多成员 history 时读 |
-| `architecture/MOVIX_V2_V0_10_PLAN.md` | v0.10 设计已战略确认；v0.10.1 已完成，等待 v0.10.2 | 实施带声音 A/V 同步预览、processed-duration master observation、sync/漂移、buffer/device/线程、PyAV/Qt backend、错误、测试门槛和剩余 v0.10.x 子任务时读 |
+| `architecture/MOVIX_V2_V0_10_PLAN.md` | v0.10 设计已战略确认；v0.10.1/v0.10.2 已完成，等待 v0.10.3 | 实施带声音 A/V 同步预览、processed-duration master observation、sync/漂移、buffer/device/线程、PyAV/Qt backend、错误、测试门槛和剩余 v0.10.x 子任务时读 |
 | `architecture/MOVIX_V2_PORTABILITY_STRATEGY.md` | desktop-first 下的可移植性与 Qt 正式产品边界 | 讨论桌面/未来移动顺序、Qt 产品职责、Core 可移植性、媒体/导出平台边界或未来原生 Core 时读 |
 
 ## 4. 文档分层
@@ -111,6 +112,7 @@ docs/formats/PROJECT_JSON_V0_2.md
 docs/formats/SIMPLE_PLAN_JSON_V0_1.md
 docs/media/MEDIA_PROBE_IMPORT_V0_1.md
 docs/media/AUDIO_PLAYBACK_RESOLUTION_V0_1.md
+docs/app/AV_PREVIEW_COORDINATION_V0_1.md
 ```
 
 要求：
@@ -167,7 +169,8 @@ docs/
 ├── architecture/
 ├── core/
 ├── formats/
-└── media/
+├── media/
+└── app/
 ```
 
 后续文档继续增加时，再考虑新增：

@@ -42,7 +42,7 @@ Qt Timeline 编辑
 
 ## 2. 当前状态
 
-v0.1 至 v0.8，以及 v0.9.1“领域契约、物理流绑定与 Project JSON 演进”、v0.9.2“媒体探测与真实 Asset 导入”、v0.9.3“Core 关联 A/V 原子编辑”和 v0.9.4“editing/app undo/redo 与最小桌面产品接入”均已完成。用户已确认 v0.9 计划第 14.3 节 bound/unbound 真实 Qt 窗口人工 smoke 全部通过，v0.9 已最终验收完成。此前未提交的 v0.9 AI/concierge 研究提案已撤回，不属于当前开发主线。
+v0.1 至 v0.8、v0.9.1–v0.9.4，以及 v0.10.1“平台无关音频解析与 sample-grid/phase 契约”和 v0.10.2“App A/V 状态机、fake clock/device 与同步调度”均已完成。用户已确认 v0.9 计划第 14.3 节 bound/unbound 真实 Qt 窗口人工 smoke 全部通过，v0.9 已最终验收完成。v0.10 全阶段仍在进行中，当前尚未接入真实音频 backend 或正式 Qt transport。
 
 当前已具备：
 
@@ -54,12 +54,13 @@ v0.1 至 v0.8，以及 v0.9.1“领域契约、物理流绑定与 Project JSON �
 - `movix.ui`：纯 Python intent；ViewModel 投影 link/partner 状态但不校验关系；PySide6 Timeline Viewer 提供共同选中反馈和 `clip_id + Time` split intent。
 - `movix.app`：任一 linked member intent 解析为同一关系，双向 trim clamp 取两条 Track 与两个 Stream 约束交集；每次成功或拒绝均重建 ViewModel 并刷新 preview generation。
 - `movix.app.bootstrap`：默认 `CadenceProbeMode.NONE`，在活跃 Session 前完成真实 probe/import、显式 video/audio 全局 index 选择、pair 构建和安全首次保存；目标目录临时文件完整写入并原子 replace 成功后才创建 clean Session。取消或任一步失败不覆盖旧工程、不暴露 Session。
-- `movix.app` 预览协调：持有当前 Project/Timeline、精确 playhead 与 play/pause/seek，构造带纯 binding/display transform 的不可变 PreviewRequest，并用单调 generation 丢弃陈旧 frame/error；v0.10.1 的 `resolve_preview_audio_at()` 只读选择当前 visible video 的 linked original audio，并显式返回 content、gap/unlinked/video-only silence 或 outside。
+- `movix.app` 预览协调：既有 `PreviewCoordinator` 继续承担 v0.9 正式 Qt 静音单帧兼容；v0.10.1 的 `resolve_preview_audio_at()` 只读选择当前 visible video 的 linked original audio，并显式返回 content、gap/unlinked/video-only silence 或 outside。v0.10.2 的 `AVPreviewCoordinator` 是唯一 A/V transport 真相，以不可变状态/错误 DTO 和纯端口固定 play/pause/resume/seek/refresh/retry/close、generation/device epoch、audio/monotonic master、buffer/sync、组合 EOS 与 stale 过滤。
+- `movix.app` playback fakes：`FakePlaybackClock`、`FakeAudioDevice`、`FakeAudioDecoder`、`FakeVideoDecoder` 不依赖 PyAV、PySide6 或真实设备；fake device 可内部按 frame 推进，但 app 只消费 `processed_duration: Time` 与纯 sink state。`TimelineEditCoordinator` 仅在调用方显式传入同 Project/Timeline 的 A/V coordinator 时刷新新状态，默认 Qt 路径不会隐式创建第二套 transport。
 - `movix.editing`：纯 Python、平台无关的单 Clip 与 linked A/V move / trim / delete / split undo/redo；关联 history 保存 link + 两个 placed Clip snapshots，一次动作一个 entry，split redo 固定三个右侧 ID，binding 不参与冲突。
 - `movix.ui.qt`：真实 adapter 在完整 container stream table 中严格按 binding 全局 index/kind/format ID 选择视频流，unbound 返回 `media_binding_missing`，并在 QImage 边界应用 display transform；不回退唯一流。
 - `examples/timeline_viewer.py`：支持打开工程，或通过 `--bootstrap-media` + 显式 video/audio stream index 创建/import/link/首次保存后进入正式 Qt 路径；编辑入口包括 move、双向 trim、Delete、Ctrl+B split、Ctrl+S、undo/redo 和静音真实预览。
 
-当前自动测试基线：525 passed、0 skipped；PySide6、PyAV、真实 probe/import、Qt Scene 和 Qt real-media 测试均实际执行。v0.10.1 新增直接/语言无关向量定向测试 39 项。正式 Qt 入口已实际完成一次真实 create/import/link/安全首次保存，并分别启动 bound/unbound sample，无 traceback；用户已确认 v0.9 bound/unbound 真实窗口人工交互全部通过。
+当前自动测试基线：561 passed、0 skipped；PySide6、PyAV、真实 probe/import、Qt Scene 和 Qt real-media 测试均实际执行。v0.10.1 新增直接/语言无关向量定向测试 39 项；v0.10.2 新增纯状态/端口/fake/edit-refresh 测试 36 项，相关 App/preview 定向回归 69 passed。正式 Qt 入口已实际完成一次真实 create/import/link/安全首次保存，并分别启动 bound/unbound sample，无 traceback；用户已确认 v0.9 bound/unbound 真实窗口人工交互全部通过。v0.10.2 未要求也未执行真实声卡或 audible Qt smoke。
 
 ## 3. 当前架构与不变量
 
@@ -73,6 +74,13 @@ Qt transport/seek Intent -> movix.app PreviewCoordinator -> resolve_video_at()
                           PreviewState / PreviewRequest
                                       ↓
                   Qt Panel / FakeMediaAdapter / RealMediaAdapter
+
+纯 A/V transport Intent -> movix.app AVPreviewCoordinator
+                                  ├──→ resolve_preview_audio_at()
+                                  ├──→ movix.media sample/playback 纯值
+                                  └──→ clock/device/audio/video 纯端口
+                                               ↓
+                                   v0.10.2 deterministic fakes
 
 Local Path -> movix.media probe -> immutable MediaProbe
                                   ↓
@@ -153,11 +161,11 @@ v0.9.4 已完成并最终验收：
 - app 任一成员 intent、双 Track/双 Stream clamp、安全 bootstrap 与 create/open 分支已落地；Asset import 不进入活跃 Timeline history。
 - Qt link feedback、Ctrl+B split、严格 binding 多流选择、unbound 错误和 display transform 已落地；bound/unbound sample Projects 位于 `tests/fixtures/media/`。
 
-v0.10“桌面带声音 A/V 同步预览”设计已战略确认；v0.10.1“平台无关音频解析与 sample-grid/phase 契约”已完成，当前等待 v0.10.2，见 `docs/architecture/MOVIX_V2_V0_10_PLAN.md` 与 `docs/media/AUDIO_PLAYBACK_RESOLUTION_V0_1.md`。已实现部分把当前 visible video 的 AVClipLink 原声作为唯一节目源，以精确有理 ceil 规则把逻辑半开 Time 映射到绝对 Timeline output sample grid，并以纯 API 固定 `timeline_time = T0 + ((p - physical_first_presentation_time) - S0)`、`source_time(k)`、相邻 phase 和只读性。尚未实现的桌面 backend 仍采用战略确认的 PyAV 解码/重采样与 QAudioSink 输出方向；app 只消费 `processed_duration: Time` 设备 observation，不能把 `processedUSecs()` 反推为精确已播放 PCM frame 数。48 kHz stereo Int16 优先及受限 fallback 的每个候选必须逐一通过 `QAudioDevice.isFormatSupported`。soft/hard sync 与 buffer 数值是 v0.10 初始工程调优值，不进入 Project/JSON；v0.10.3 可凭真实设备证据调整并同步 ADR/测试默认。
+v0.10“桌面带声音 A/V 同步预览”设计已战略确认；v0.10.1 与 v0.10.2 已完成，当前等待 v0.10.3 前置 ADR 与真实 backend 实施，见 `docs/architecture/MOVIX_V2_V0_10_PLAN.md`、`docs/media/AUDIO_PLAYBACK_RESOLUTION_V0_1.md` 与 `docs/app/AV_PREVIEW_COORDINATION_V0_1.md`。已实现部分把当前 visible video 的 AVClipLink 原声作为唯一节目源，以精确有理 ceil 规则映射绝对 Timeline output grid，并以纯 API 固定 physical PTS/resampler phase；纯 app 状态机进一步固定 run 级 audio/monotonic master、`processed_duration: Time` observation、buffer/sync、组合 EOS、错误与生命周期。尚未实现的桌面 backend 仍采用战略确认的 PyAV 解码/重采样与 QAudioSink 输出方向；不能把 `processedUSecs()` 反推为精确已播放 PCM frame 数。48 kHz stereo Int16 优先及受限 fallback 的每个候选必须逐一通过 `QAudioDevice.isFormatSupported`。soft/hard sync 与 buffer 数值是 v0.10 初始工程调优值，不进入 Project/JSON；v0.10.3 可凭真实设备证据调整并同步 ADR/测试默认。
 
 v0.9 的完成范围仅为真实素材导入与关联 A/V 编辑基础；不代表带声音预览完成，不代表 MP4 导出完成，也不代表第一代桌面产品闭环完成。
 
-当前产品路线固定为：v0.9 真实素材导入与关联 A/V 编辑；v0.10 桌面带声音 A/V 同步预览；v0.11 最小硬切 MP4 导出与首个端到端闭环；v0.12 桌面产品 UX、错误恢复和发布打包。v0.10 计划第 17 节总体方向及 1–10 项已战略确认，v0.10.1 已完成且没有遗留阻塞；当前下一步是 v0.10.2“App A/V 状态机、fake clock/device 与同步调度”。桌面 playback backend/master clock ADR 必须在 v0.10.3 真实 backend 实施前完成，不阻塞 v0.10.2。
+当前产品路线固定为：v0.9 真实素材导入与关联 A/V 编辑；v0.10 桌面带声音 A/V 同步预览；v0.11 最小硬切 MP4 导出与首个端到端闭环；v0.12 桌面产品 UX、错误恢复和发布打包。v0.10 计划第 17 节总体方向及 1–10 项已战略确认，v0.10.1/v0.10.2 均已完成且没有遗留实现阻塞；当前下一步是 v0.10.3“PyAV 连续音频后端与 Qt QAudioSink adapter”。桌面 playback backend/master clock ADR 必须先完成并回流战略总对话；任何依赖或版本范围变化仍需单独确认。
 
 ## 5. 按任务阅读文档
 
@@ -165,6 +173,7 @@ v0.9 的完成范围仅为真实素材导入与关联 A/V 编辑基础；不代�
 - 修改 Project JSON：优先读 `docs/formats/PROJECT_JSON_V0_2.md`；legacy 语义再回看 `docs/formats/PROJECT_JSON_V0_1.md`
 - 修改本地媒体 probe/import、cadence/display 归一化或物理 binding 选择：`docs/media/MEDIA_PROBE_IMPORT_V0_1.md`
 - 修改 preview audio 节目解析、sample-grid、physical PTS 或 resampler phase 纯契约：`docs/media/AUDIO_PLAYBACK_RESOLUTION_V0_1.md`
+- 修改平台无关 A/V transport 状态、端口、processed-duration master、buffer/sync、EOS、错误、fake 或 editing refresh：`docs/app/AV_PREVIEW_COORDINATION_V0_1.md`
 - 修改 Simple Plan 或 Compiler：`docs/formats/SIMPLE_PLAN_JSON_V0_1.md`
 - 修改 UI、app、editing 或回顾 v0.7：优先读 `docs/architecture/MOVIX_V2_V0_7_PLAN.md`，并按需回顾 `docs/architecture/MOVIX_V2_V0_6_PLAN.md`、`docs/architecture/MOVIX_V2_ARCHITECTURE_V0_2.md`
 - 设计或实现媒体时间解析、playhead、Qt 参考预览：`docs/architecture/MOVIX_V2_V0_8_PLAN.md`
@@ -181,6 +190,7 @@ v0.9 的完成范围仅为真实素材导入与关联 A/V 编辑基础；不代�
 python -m pytest
 python -m pytest tests\media
 python -m pytest tests\media\test_audio_time.py tests\app\test_preview_audio.py tests\app\test_audio_playback_vectors.py
+python -m pytest tests\app\test_av_preview_coordinator.py tests\app\test_av_preview_edit_refresh.py tests\app\test_playback_fakes.py
 python -m pytest tests\editing
 python examples\timeline_viewer.py tests\fixtures\media\preview_project.movix.json
 ```

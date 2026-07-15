@@ -298,7 +298,7 @@ Python 参考适配器位于 `tests/app/test_audio_playback_vectors.py`。向量
 
 ## 11. 后续阶段边界
 
-- v0.10.2 才实现 app A/V transport/state machine、fake clock/device/decoder、processed-duration observation、sync 和组合 EOS。
+- v0.10.2 已实现 app A/V transport/state machine、fake clock/device/decoder、processed-duration observation、sync 和组合 EOS；公开行为见 `docs/app/AV_PREVIEW_COORDINATION_V0_1.md`。
 - v0.10.3 才实现 PyAV decode/resample phase 证明、严格物理 binding、QAudioSink adapter、设备格式逐候选验证、buffer/worker/cancel 生命周期和真实 fixture。
 - v0.10.4 才接入正式 Qt transport 并执行真实声卡/audible sync smoke。
-- 桌面 playback backend/master clock ADR 是 v0.10.3 前置门槛，不阻塞本 v0.1 契约。
+- 桌面 playback backend/master clock ADR 是 v0.10.3 前置门槛，不阻塞本 v0.1 契约或已完成的纯 v0.10.2 状态机。

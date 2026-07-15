@@ -1,0 +1,1518 @@
+from __future__ import annotations
+
+from dataclasses import replace
+from fractions import Fraction
+
+from movix.core import (
+    CoreError,
+    EntityId,
+    ErrorCode,
+    FrameRate,
+    Project,
+    ResolvedVideoContent,
+    ResolvedVideoGap,
+    ResolvedVideoOutsideTimeline,
+    Time,
+    TimeRange,
+    Timeline,
+    resolve_video_at,
+)
+from movix.media import AudioSampleFormat, audio_sample_index_at_or_after
+
+from .playback import (
+    AVPlaybackTuning,
+    AVPreviewFrame,
+    AVPreviewState,
+    AudioDecodeRequest,
+    AudioDecoderPort,
+    AudioDeviceObservation,
+    AudioDevicePort,
+    AudioDeviceRunState,
+    PCMBlock,
+    PCMBuffered,
+    PlaybackClockKind,
+    PlaybackClockPort,
+    PlaybackError,
+    PlaybackErrorKind,
+    PlaybackPortFailure,
+    PlaybackStatus,
+    PlaybackWorkerFinished,
+    PlaybackWorkerKind,
+    VideoDecoderPort,
+    VisualStatus,
+)
+from .preview import _align_to_edit_rate, _build_preview_request
+from .preview_audio import (
+    ResolvedPreviewAudioContent,
+    ResolvedPreviewAudioSilence,
+    ResolvedPreviewOutsideTimeline,
+    resolve_preview_audio_at,
+)
+
+
+class AVPreviewCoordinator:
+    """Coordinate platform-independent A/V playback state through pure ports."""
+
+    def __init__(
+        self,
+        *,
+        project: Project,
+        timeline_id: EntityId,
+        clock: PlaybackClockPort,
+        audio_device: AudioDevicePort | None = None,
+        audio_decoder: AudioDecoderPort | None = None,
+        video_decoder: VideoDecoderPort | None = None,
+        tuning: AVPlaybackTuning = AVPlaybackTuning(),
+    ) -> None:
+        if not isinstance(project, Project):
+            raise TypeError("project must be a Project")
+        timeline = project.get_timeline(timeline_id)
+        if not isinstance(clock.now, Time):
+            raise TypeError("clock.now must be a Time")
+        if not isinstance(tuning, AVPlaybackTuning):
+            raise TypeError("tuning must be an AVPlaybackTuning")
+        self._project = project
+        self._timeline_id = timeline.id
+        self._clock = clock
+        self._audio_device = audio_device
+        self._audio_decoder = audio_decoder
+        self._video_decoder = video_decoder
+        self._tuning = tuning
+        self._generation = 0
+        self._device_epoch = 0
+        self._audio_request_sequence = 0
+        self._closed = False
+        self._epoch_prepared = False
+        self._epoch_timeline_anchor = Time.zero()
+        self._epoch_output_start = 0
+        self._submitted_end_frame = 0
+        self._last_processed_duration = Time.zero()
+        self._buffer_cursor = Time.zero()
+        self._pending_audio_request: AudioDecodeRequest | None = None
+        self._video_frames: list[AVPreviewFrame] = []
+        self._video_request_pending = None
+        self._monotonic_anchor = clock.now
+        self._monotonic_position_anchor = Time.zero()
+        self._visual_lag_anchor: Time | None = None
+        self._hard_exceeded_since: Time | None = None
+        self._state = self._new_generation(
+            position=Time.zero(),
+            requested_playing=False,
+            reset_device=False,
+        )
+
+    @property
+    def project(self) -> Project:
+        return self._project
+
+    @property
+    def timeline_id(self) -> EntityId:
+        return self._timeline_id
+
+    @property
+    def state(self) -> AVPreviewState:
+        return self._state
+
+    @property
+    def tuning(self) -> AVPlaybackTuning:
+        return self._tuning
+
+    @property
+    def edit_rate(self) -> FrameRate:
+        return self._timeline.edit_rate
+
+    @property
+    def _timeline(self) -> Timeline:
+        return self._project.get_timeline(self._timeline_id)
+
+    def play(self) -> AVPreviewState:
+        self._ensure_open()
+        status = self._state.playback_status
+        if status is PlaybackStatus.ERROR:
+            return self._state
+        if status is PlaybackStatus.ENDED:
+            return self._new_generation(
+                position=Time.zero(),
+                requested_playing=True,
+                reset_device=self._device_epoch > 0,
+            )
+        if status in (
+            PlaybackStatus.PLAYING,
+            PlaybackStatus.BUFFERING,
+            PlaybackStatus.SEEKING,
+        ) and self._state.requested_playing:
+            return self._state
+
+        self._state = replace(self._state, requested_playing=True)
+        if self._state.clock_kind is PlaybackClockKind.AUDIO_DEVICE:
+            return self._play_with_audio_clock()
+        return self._play_with_monotonic_clock()
+
+    def pause(self) -> AVPreviewState:
+        self._ensure_open()
+        status = self._state.playback_status
+        if status in (
+            PlaybackStatus.PAUSED,
+            PlaybackStatus.ENDED,
+            PlaybackStatus.ERROR,
+        ):
+            if status is PlaybackStatus.PAUSED:
+                self._state = replace(self._state, requested_playing=False)
+            return self._state
+
+        if status in (PlaybackStatus.BUFFERING, PlaybackStatus.SEEKING):
+            if self._pending_audio_request is not None and self._audio_decoder is not None:
+                self._audio_decoder.cancel(generation=self._generation)
+                self._pending_audio_request = None
+            self._state = replace(
+                self._state,
+                requested_playing=False,
+                playback_status=PlaybackStatus.PAUSED,
+                audio_request=None,
+                pending_audio_work=False,
+            )
+            return self._state
+
+        if self._state.clock_kind is PlaybackClockKind.AUDIO_DEVICE:
+            self._capture_audio_position()
+            if self._state.playback_status is PlaybackStatus.ERROR:
+                return self._state
+            if self._audio_device is not None and self._device_epoch > 0:
+                try:
+                    if self._state.device_state is AudioDeviceRunState.ACTIVE:
+                        self._audio_device.suspend(device_epoch=self._device_epoch)
+                        device_state = AudioDeviceRunState.SUSPENDED
+                    else:
+                        device_state = self._state.device_state
+                except PlaybackPortFailure as error:
+                    return self._set_port_error(error)
+            else:
+                device_state = self._state.device_state
+            if self._pending_audio_request is not None and self._audio_decoder is not None:
+                self._audio_decoder.cancel(generation=self._generation)
+                self._pending_audio_request = None
+            self._state = replace(
+                self._state,
+                requested_playing=False,
+                playback_status=PlaybackStatus.PAUSED,
+                audio_request=None,
+                pending_audio_work=False,
+                device_state=device_state,
+            )
+            return self._state
+
+        self._capture_monotonic_position()
+        if self._state.playback_status is PlaybackStatus.ENDED:
+            return self._state
+        self._state = replace(
+            self._state,
+            requested_playing=False,
+            playback_status=PlaybackStatus.PAUSED,
+        )
+        return self._state
+
+    def seek(self, at: Time) -> AVPreviewState:
+        self._ensure_open()
+        if not isinstance(at, Time):
+            raise TypeError("at must be a Time")
+        if at < Time.zero():
+            return self._invalid_seek(at)
+        self._capture_current_position()
+        requested = self._state.requested_playing
+        aligned = _align_to_edit_rate(at, self.edit_rate)
+        if aligned >= self._timeline.duration:
+            aligned = self._timeline.duration
+        return self._new_generation(
+            position=aligned,
+            requested_playing=requested,
+            reset_device=self._device_epoch > 0,
+        )
+
+    def refresh(self) -> AVPreviewState:
+        """Invalidate all runtime work and re-plan the exact current position."""
+        self._ensure_open()
+        self._capture_current_position()
+        return self._new_generation(
+            position=self._state.position,
+            requested_playing=self._state.requested_playing,
+            reset_device=self._device_epoch > 0,
+        )
+
+    def retry(self) -> AVPreviewState:
+        self._ensure_open()
+        if self._state.playback_status is not PlaybackStatus.ERROR:
+            return self._state
+        return self._new_generation(
+            position=self._state.position,
+            requested_playing=self._state.requested_playing,
+            reset_device=self._device_epoch > 0,
+        )
+
+    def pump(self) -> AVPreviewState:
+        """Process one deterministic scheduler wakeup without owning a timer."""
+        self._ensure_open()
+        if self._state.playback_status is PlaybackStatus.PLAYING:
+            if self._state.clock_kind is PlaybackClockKind.AUDIO_DEVICE:
+                if self._audio_device is None:
+                    return self._set_error(
+                        PlaybackErrorKind.AUDIO_DEVICE,
+                        "audio_output_device_missing",
+                        "Audio-device playback requires an audio device port",
+                    )
+                try:
+                    observation = self._audio_device.observation(
+                        device_epoch=self._device_epoch
+                    )
+                except PlaybackPortFailure as error:
+                    return self._set_port_error(error)
+                return self.accept_audio_device_observation(observation)
+            self._capture_monotonic_position()
+            if self._state.playback_status is PlaybackStatus.PLAYING:
+                self._sync_visual()
+            return self._state
+
+        if self._state.playback_status is PlaybackStatus.BUFFERING:
+            if self._state.clock_kind is PlaybackClockKind.AUDIO_DEVICE:
+                self._ensure_audio_fill()
+                self._maybe_start_audio()
+            else:
+                self._maybe_start_monotonic()
+        return self._state
+
+    def accept_video_frame(self, frame: AVPreviewFrame) -> AVPreviewState:
+        if not isinstance(frame, AVPreviewFrame):
+            raise TypeError("frame must be an AVPreviewFrame")
+        if self._closed or frame.generation != self._generation:
+            return self._state
+        self._video_frames.append(frame)
+        self._video_frames.sort(key=lambda value: value.presentation_time.to_fraction())
+        self._video_frames = self._video_frames[-8:]
+        request = self._state.video_request
+        if (
+            request is not None
+            and frame.clip_id == request.clip_id
+            and frame.presentation_time == request.timeline_time
+        ):
+            self._video_request_pending = None
+        self._select_video_frame()
+        if self._state.playback_status is PlaybackStatus.BUFFERING:
+            if self._state.clock_kind is PlaybackClockKind.AUDIO_DEVICE:
+                self._maybe_start_audio()
+            else:
+                self._maybe_start_monotonic()
+        return self._state
+
+    def accept_pcm_buffered(self, result: PCMBuffered) -> AVPreviewState:
+        if not isinstance(result, PCMBuffered):
+            raise TypeError("result must be a PCMBuffered")
+        pending = self._pending_audio_request
+        if (
+            self._closed
+            or pending is None
+            or result.generation != self._generation
+            or result.device_epoch != self._device_epoch
+            or result.request_id != pending.request_id
+        ):
+            return self._state
+        if result.timeline_range != pending.timeline_range:
+            return self._set_error(
+                PlaybackErrorKind.PLAYBACK,
+                "playback_audio_result_mismatch",
+                "Audio result range does not match the pending request",
+            )
+
+        expected_start = audio_sample_index_at_or_after(
+            pending.timeline_range.start,
+            pending.output_spec.sample_rate,
+        )
+        expected_end = audio_sample_index_at_or_after(
+            pending.timeline_range.end,
+            pending.output_spec.sample_rate,
+        )
+        blocks = result.blocks
+        if not blocks or blocks[0].output_start_frame != expected_start:
+            return self._set_error(
+                PlaybackErrorKind.PLAYBACK,
+                "playback_buffer_discontinuity",
+                "Audio result does not start at the requested output index",
+            )
+        if blocks[-1].output_end_frame != expected_end:
+            return self._set_error(
+                PlaybackErrorKind.PLAYBACK,
+                "playback_buffer_discontinuity",
+                "Completed audio result does not end at the requested output index",
+            )
+        if not self._write_pcm_blocks(blocks):
+            return self._state
+
+        self._buffer_cursor = pending.timeline_range.end
+        self._pending_audio_request = None
+        self._state = replace(
+            self._state,
+            audio_request=None,
+            pending_audio_work=False,
+            buffered_until=self._buffer_cursor,
+            submitted_until=self._buffer_cursor,
+        )
+        self._ensure_audio_fill()
+        self._maybe_start_audio()
+        return self._state
+
+    def accept_audio_device_observation(
+        self,
+        observation: AudioDeviceObservation,
+    ) -> AVPreviewState:
+        if not isinstance(observation, AudioDeviceObservation):
+            raise TypeError("observation must be an AudioDeviceObservation")
+        if self._closed or observation.device_epoch != self._device_epoch:
+            return self._state
+        if self._state.playback_status in (
+            PlaybackStatus.ENDED,
+            PlaybackStatus.ERROR,
+        ):
+            return self._state
+        if observation.processed_duration < Time.zero():
+            return self._set_error(
+                PlaybackErrorKind.PLAYBACK,
+                "playback_clock_invalid",
+                "Audio processed duration cannot be negative",
+            )
+        if observation.state is AudioDeviceRunState.ERROR:
+            return self._set_error(
+                PlaybackErrorKind.AUDIO_DEVICE,
+                "audio_output_fatal",
+                "Audio device reported a fatal state",
+            )
+        if observation.discontinuity:
+            return self._rebuffer_from_current("audio_clock_epoch_discontinuity")
+        if self._state.playback_status is PlaybackStatus.PAUSED:
+            return self._state
+
+        processed = self._clamp_processed_duration(observation.processed_duration)
+        if self._state.playback_status is PlaybackStatus.ERROR:
+            return self._state
+        position = self._epoch_timeline_anchor + processed
+        if position > self._timeline.duration:
+            position = self._timeline.duration
+        self._last_processed_duration = processed
+        self._state = replace(
+            self._state,
+            position=position,
+            device_state=observation.state,
+        )
+        self._sync_segment()
+        self._sync_visual()
+        if self._state.playback_status is PlaybackStatus.ERROR:
+            return self._state
+
+        if self._audio_eos_ready(observation.state):
+            return self._finish_eos()
+        if (
+            observation.state is AudioDeviceRunState.IDLE
+            and self._state.requested_playing
+        ):
+            return self._rebuffer_from_current("audio_output_underrun")
+
+        if self._state.requested_playing:
+            self._ensure_audio_fill()
+            if self._state.playback_status is PlaybackStatus.BUFFERING:
+                self._maybe_start_audio()
+            elif self._state.playback_status is PlaybackStatus.PLAYING:
+                self._check_hard_video_lag()
+        return self._state
+
+    def accept_error(self, error: PlaybackError) -> AVPreviewState:
+        if not isinstance(error, PlaybackError):
+            raise TypeError("error must be a PlaybackError")
+        if (
+            self._closed
+            or error.generation != self._generation
+            or error.device_epoch not in (0, self._device_epoch)
+        ):
+            return self._state
+        return self._enter_error(error)
+
+    def accept_worker_finished(
+        self,
+        event: PlaybackWorkerFinished,
+    ) -> AVPreviewState:
+        if not isinstance(event, PlaybackWorkerFinished):
+            raise TypeError("event must be a PlaybackWorkerFinished")
+        if (
+            self._closed
+            or event.generation != self._generation
+            or event.device_epoch not in (0, self._device_epoch)
+        ):
+            return self._state
+        diagnostic = f"{event.kind.value}_worker_finished"
+        self._append_diagnostic(diagnostic)
+        return self._state
+
+    def close(self) -> AVPreviewState:
+        if self._closed:
+            return self._state
+        old_generation = self._generation
+        self._closed = True
+        self._generation += 1
+        if self._device_epoch > 0 and self._audio_device is not None:
+            previous_epoch = self._device_epoch
+            self._device_epoch += 1
+            try:
+                self._audio_device.reset(
+                    device_epoch=self._device_epoch,
+                    output_start_frame=audio_sample_index_at_or_after(
+                        self._state.position,
+                        self._audio_device.output_spec.sample_rate,
+                    ),
+                )
+                self._audio_device.stop(device_epoch=self._device_epoch)
+            except PlaybackPortFailure:
+                try:
+                    self._audio_device.stop(device_epoch=previous_epoch)
+                except PlaybackPortFailure:
+                    pass
+        self._cancel_workers(old_generation)
+        if self._audio_decoder is not None:
+            self._audio_decoder.close()
+        if self._video_decoder is not None:
+            self._video_decoder.close()
+        if self._audio_device is not None:
+            self._audio_device.close()
+        self._pending_audio_request = None
+        self._video_frames.clear()
+        self._state = AVPreviewState(
+            generation=self._generation,
+            device_epoch=self._device_epoch,
+            position=self._state.position,
+            video_time=self._state.video_time,
+            requested_playing=False,
+            playback_status=PlaybackStatus.CLOSED,
+            visual_status=VisualStatus.OUTSIDE,
+            clock_kind=self._state.clock_kind,
+            buffered_until=None,
+            submitted_until=None,
+            segment=None,
+            video_request=None,
+            audio_request=None,
+            frame=None,
+            error=None,
+            device_state=AudioDeviceRunState.STOPPED,
+            pending_audio_work=False,
+            all_output_submitted=False,
+            dropped_video_frames=self._state.dropped_video_frames,
+            diagnostics=self._state.diagnostics,
+        )
+        return self._state
+
+    def _new_generation(
+        self,
+        *,
+        position: Time,
+        requested_playing: bool,
+        reset_device: bool,
+    ) -> AVPreviewState:
+        old_generation = self._generation
+        if old_generation > 0:
+            self._cancel_workers(old_generation)
+        reset_failure: PlaybackPortFailure | None = None
+        self._epoch_prepared = False
+        if reset_device and self._audio_device is not None:
+            previous_epoch = self._device_epoch
+            self._device_epoch += 1
+            output_start = audio_sample_index_at_or_after(
+                position,
+                self._audio_device.output_spec.sample_rate,
+            )
+            try:
+                self._audio_device.reset(
+                    device_epoch=self._device_epoch,
+                    output_start_frame=output_start,
+                )
+                self._epoch_prepared = True
+            except PlaybackPortFailure as error:
+                reset_failure = error
+                try:
+                    self._audio_device.stop(device_epoch=previous_epoch)
+                except PlaybackPortFailure:
+                    pass
+        self._generation += 1
+        self._pending_audio_request = None
+        self._video_frames.clear()
+        self._video_request_pending = None
+        self._visual_lag_anchor = None
+        self._hard_exceeded_since = None
+        self._buffer_cursor = position
+        self._epoch_timeline_anchor = position
+        self._last_processed_duration = Time.zero()
+        if self._audio_device is not None:
+            self._epoch_output_start = audio_sample_index_at_or_after(
+                position,
+                self._audio_device.output_spec.sample_rate,
+            )
+        else:
+            self._epoch_output_start = 0
+        self._submitted_end_frame = self._epoch_output_start
+        self._monotonic_anchor = self._clock.now
+        self._monotonic_position_anchor = position
+
+        duration = self._timeline.duration
+        if position >= duration:
+            self._state = AVPreviewState(
+                generation=self._generation,
+                device_epoch=self._device_epoch,
+                position=duration,
+                video_time=duration,
+                requested_playing=False,
+                playback_status=PlaybackStatus.ENDED,
+                visual_status=VisualStatus.OUTSIDE,
+                clock_kind=PlaybackClockKind.MONOTONIC,
+                buffered_until=None,
+                submitted_until=None,
+                segment=None,
+                video_request=None,
+                audio_request=None,
+                frame=None,
+                error=None,
+                device_state=AudioDeviceRunState.STOPPED,
+                pending_audio_work=False,
+                all_output_submitted=True,
+            )
+            return self._state
+
+        try:
+            clock_kind = (
+                PlaybackClockKind.AUDIO_DEVICE
+                if self._has_future_linked_audio(position)
+                else PlaybackClockKind.MONOTONIC
+            )
+            segment = resolve_preview_audio_at(
+                self._project,
+                self._timeline_id,
+                position,
+            )
+            video_time, visual_status, video_request = self._resolve_visual(position)
+        except CoreError as error:
+            self._state = self._base_error_state(
+                position=position,
+                requested_playing=requested_playing,
+                kind=PlaybackErrorKind.CORE,
+                code=error.code.value,
+                message=error.message,
+            )
+            return self._state
+
+        self._state = AVPreviewState(
+            generation=self._generation,
+            device_epoch=self._device_epoch,
+            position=position,
+            video_time=video_time,
+            requested_playing=requested_playing,
+            playback_status=PlaybackStatus.PAUSED,
+            visual_status=visual_status,
+            clock_kind=clock_kind,
+            buffered_until=position if self._epoch_prepared else None,
+            submitted_until=position if self._epoch_prepared else None,
+            segment=segment,
+            video_request=video_request,
+            audio_request=None,
+            frame=None,
+            error=None,
+            device_state=AudioDeviceRunState.STOPPED,
+            pending_audio_work=False,
+            all_output_submitted=False,
+        )
+        if reset_failure is not None:
+            return self._set_port_error(reset_failure)
+        self._issue_video_request(video_request)
+        if requested_playing:
+            if clock_kind is PlaybackClockKind.AUDIO_DEVICE:
+                return self._play_with_audio_clock()
+            return self._play_with_monotonic_clock()
+        return self._state
+
+    def _play_with_audio_clock(self) -> AVPreviewState:
+        if self._audio_device is None:
+            return self._set_error(
+                PlaybackErrorKind.AUDIO_DEVICE,
+                "audio_output_device_missing",
+                "Linked audio playback requires an audio device port",
+            )
+        if self._audio_decoder is None:
+            return self._set_error(
+                PlaybackErrorKind.PLAYBACK,
+                "playback_audio_decoder_missing",
+                "Linked audio playback requires an audio decoder port",
+            )
+        if not self._epoch_prepared:
+            if not self._prepare_audio_epoch():
+                return self._state
+        self._state = replace(
+            self._state,
+            requested_playing=True,
+            playback_status=PlaybackStatus.BUFFERING,
+        )
+        self._ensure_audio_fill()
+        self._maybe_start_audio()
+        return self._state
+
+    def _play_with_monotonic_clock(self) -> AVPreviewState:
+        self._state = replace(
+            self._state,
+            requested_playing=True,
+            playback_status=PlaybackStatus.BUFFERING,
+        )
+        self._maybe_start_monotonic()
+        return self._state
+
+    def _prepare_audio_epoch(self) -> bool:
+        if self._audio_device is None:
+            return False
+        self._device_epoch += 1
+        self._epoch_timeline_anchor = self._state.position
+        self._epoch_output_start = audio_sample_index_at_or_after(
+            self._state.position,
+            self._audio_device.output_spec.sample_rate,
+        )
+        self._submitted_end_frame = self._epoch_output_start
+        self._last_processed_duration = Time.zero()
+        self._buffer_cursor = self._state.position
+        try:
+            self._audio_device.reset(
+                device_epoch=self._device_epoch,
+                output_start_frame=self._epoch_output_start,
+            )
+        except PlaybackPortFailure as error:
+            self._set_port_error(error)
+            return False
+        self._epoch_prepared = True
+        self._state = replace(
+            self._state,
+            device_epoch=self._device_epoch,
+            buffered_until=self._state.position,
+            submitted_until=self._state.position,
+            device_state=AudioDeviceRunState.STOPPED,
+            all_output_submitted=False,
+        )
+        return True
+
+    def _ensure_audio_fill(self) -> None:
+        if (
+            self._state.playback_status is PlaybackStatus.ERROR
+            or not self._epoch_prepared
+            or self._pending_audio_request is not None
+            or self._audio_device is None
+        ):
+            return
+        duration = self._timeline.duration
+        if (
+            self._state.playback_status is PlaybackStatus.PLAYING
+            and self._buffer_cursor - self._state.position
+            > self._tuning.low_watermark
+        ):
+            return
+        target = min(self._state.position + self._tuning.high_watermark, duration)
+        if self._buffer_cursor >= target:
+            self._mark_all_output_if_complete()
+            return
+
+        while self._buffer_cursor < target and self._pending_audio_request is None:
+            resolution = resolve_preview_audio_at(
+                self._project,
+                self._timeline_id,
+                self._buffer_cursor,
+            )
+            if isinstance(resolution, ResolvedPreviewOutsideTimeline):
+                self._buffer_cursor = duration
+                break
+            if not isinstance(
+                resolution,
+                (ResolvedPreviewAudioContent, ResolvedPreviewAudioSilence),
+            ):
+                self._set_error(
+                    PlaybackErrorKind.PLAYBACK,
+                    "playback_plan_invalid",
+                    "Audio preview plan returned an unsupported segment",
+                )
+                return
+            range_end = min(resolution.timeline_range.end, target)
+            if range_end <= self._buffer_cursor:
+                self._set_error(
+                    PlaybackErrorKind.PLAYBACK,
+                    "playback_plan_no_progress",
+                    "Audio preview segment did not advance the buffer cursor",
+                )
+                return
+            segment_range = TimeRange(
+                self._buffer_cursor,
+                range_end - self._buffer_cursor,
+            )
+            output_start = audio_sample_index_at_or_after(
+                segment_range.start,
+                self._audio_device.output_spec.sample_rate,
+            )
+            output_end = audio_sample_index_at_or_after(
+                segment_range.end,
+                self._audio_device.output_spec.sample_rate,
+            )
+            if output_start != self._submitted_end_frame:
+                self._set_error(
+                    PlaybackErrorKind.PLAYBACK,
+                    "playback_buffer_discontinuity",
+                    "Audio plan does not continue the absolute output grid",
+                )
+                return
+            if output_start == output_end:
+                self._buffer_cursor = range_end
+                self._state = replace(
+                    self._state,
+                    buffered_until=self._buffer_cursor,
+                    submitted_until=self._buffer_cursor,
+                )
+                continue
+
+            if isinstance(resolution, ResolvedPreviewAudioSilence):
+                blocks = self._make_silence_blocks(output_start, output_end)
+                if not self._write_pcm_blocks(blocks):
+                    return
+                self._buffer_cursor = range_end
+                self._state = replace(
+                    self._state,
+                    buffered_until=self._buffer_cursor,
+                    submitted_until=self._buffer_cursor,
+                )
+                continue
+
+            if resolution.binding is None:
+                self._set_error(
+                    PlaybackErrorKind.MEDIA,
+                    "media_binding_missing",
+                    "Selected linked audio stream has no physical binding",
+                )
+                return
+            source_range = TimeRange(
+                resolution.source_range.start,
+                segment_range.duration,
+            )
+            self._audio_request_sequence += 1
+            request = AudioDecodeRequest(
+                generation=self._generation,
+                device_epoch=self._device_epoch,
+                request_id=self._audio_request_sequence,
+                timeline_id=resolution.timeline_id,
+                timeline_range=segment_range,
+                link_id=resolution.link_id,
+                clip_id=resolution.clip_id,
+                asset_id=resolution.asset_id,
+                stream_id=resolution.stream_id,
+                linked_video_stream_id=resolution.linked_video_stream_id,
+                uri=resolution.uri,
+                source_range=source_range,
+                presentation_offset=resolution.presentation_offset,
+                linked_video_presentation_offset=(
+                    resolution.linked_video_presentation_offset
+                ),
+                declared_sample_rate=resolution.declared_sample_rate,
+                binding=resolution.binding,
+                linked_video_binding=resolution.linked_video_binding,
+                output_spec=self._audio_device.output_spec,
+            )
+            self._pending_audio_request = request
+            self._state = replace(
+                self._state,
+                audio_request=request,
+                pending_audio_work=True,
+            )
+            if self._audio_decoder is None:
+                self._set_error(
+                    PlaybackErrorKind.PLAYBACK,
+                    "playback_audio_decoder_missing",
+                    "Audio content requires an audio decoder port",
+                )
+                return
+            try:
+                self._audio_decoder.request(request)
+            except PlaybackPortFailure as error:
+                self._set_port_error(error)
+            return
+
+        self._mark_all_output_if_complete()
+
+    def _mark_all_output_if_complete(self) -> None:
+        complete = (
+            self._buffer_cursor >= self._timeline.duration
+            and self._pending_audio_request is None
+        )
+        self._state = replace(
+            self._state,
+            all_output_submitted=complete,
+            pending_audio_work=self._pending_audio_request is not None,
+        )
+
+    def _maybe_start_audio(self) -> None:
+        if (
+            self._state.playback_status is not PlaybackStatus.BUFFERING
+            or not self._state.requested_playing
+            or self._state.clock_kind is not PlaybackClockKind.AUDIO_DEVICE
+            or self._audio_device is None
+        ):
+            return
+        if (
+            self._state.all_output_submitted
+            and self._submitted_end_frame == self._epoch_output_start
+        ):
+            self._finish_eos()
+            return
+        if not self._visual_ready():
+            return
+        buffered = self._buffer_cursor - self._state.position
+        if (
+            buffered < self._tuning.minimum_preroll
+            and not self._state.all_output_submitted
+        ):
+            return
+        try:
+            if self._state.device_state is AudioDeviceRunState.SUSPENDED:
+                self._audio_device.resume(device_epoch=self._device_epoch)
+            else:
+                self._audio_device.start(device_epoch=self._device_epoch)
+        except PlaybackPortFailure as error:
+            self._set_port_error(error)
+            return
+        self._state = replace(
+            self._state,
+            playback_status=PlaybackStatus.PLAYING,
+            device_state=AudioDeviceRunState.ACTIVE,
+        )
+
+    def _maybe_start_monotonic(self) -> None:
+        if (
+            self._state.playback_status is not PlaybackStatus.BUFFERING
+            or not self._state.requested_playing
+            or not self._visual_ready()
+        ):
+            return
+        self._monotonic_anchor = self._clock.now
+        self._monotonic_position_anchor = self._state.position
+        self._state = replace(self._state, playback_status=PlaybackStatus.PLAYING)
+
+    def _capture_current_position(self) -> None:
+        if self._state.playback_status is not PlaybackStatus.PLAYING:
+            return
+        if self._state.clock_kind is PlaybackClockKind.AUDIO_DEVICE:
+            self._capture_audio_position()
+        else:
+            self._capture_monotonic_position()
+
+    def _capture_audio_position(self) -> None:
+        if self._audio_device is None or self._device_epoch <= 0:
+            return
+        try:
+            observation = self._audio_device.observation(
+                device_epoch=self._device_epoch
+            )
+        except PlaybackPortFailure as error:
+            self._set_port_error(error)
+            return
+        if observation.device_epoch != self._device_epoch:
+            return
+        if observation.processed_duration < Time.zero():
+            self._set_error(
+                PlaybackErrorKind.PLAYBACK,
+                "playback_clock_invalid",
+                "Audio processed duration cannot be negative",
+            )
+            return
+        if observation.state is AudioDeviceRunState.ERROR:
+            self._set_error(
+                PlaybackErrorKind.AUDIO_DEVICE,
+                "audio_output_fatal",
+                "Audio device reported a fatal state",
+            )
+            return
+        if observation.discontinuity:
+            self._rebuffer_from_current("audio_clock_epoch_discontinuity")
+            return
+        processed = self._clamp_processed_duration(observation.processed_duration)
+        position = min(
+            self._epoch_timeline_anchor + processed,
+            self._timeline.duration,
+        )
+        self._last_processed_duration = processed
+        self._state = replace(
+            self._state,
+            position=position,
+            device_state=observation.state,
+        )
+        self._sync_segment()
+        self._sync_visual()
+
+    def _capture_monotonic_position(self) -> None:
+        now = self._clock.now
+        if now < self._monotonic_anchor:
+            self._set_error(
+                PlaybackErrorKind.PLAYBACK,
+                "playback_clock_invalid",
+                "Monotonic playback clock moved backwards",
+            )
+            return
+        position = self._monotonic_position_anchor + (now - self._monotonic_anchor)
+        if position >= self._timeline.duration:
+            self._finish_eos()
+            return
+        self._state = replace(self._state, position=position)
+        self._sync_segment()
+        self._sync_visual()
+
+    def _clamp_processed_duration(self, raw: Time) -> Time:
+        if self._audio_device is None:
+            return Time.zero()
+        submitted = Time(
+            self._submitted_end_frame - self._epoch_output_start,
+            self._audio_device.output_spec.sample_rate,
+        )
+        value = raw
+        if value < self._last_processed_duration:
+            value = self._last_processed_duration
+            self._append_diagnostic("audio_clock_regression_clamped")
+        if value > submitted:
+            value = submitted
+            self._append_diagnostic("audio_clock_ahead_clamped")
+        return value
+
+    def _audio_eos_ready(self, state: AudioDeviceRunState) -> bool:
+        if self._audio_device is None:
+            return False
+        submitted = Time(
+            self._submitted_end_frame - self._epoch_output_start,
+            self._audio_device.output_spec.sample_rate,
+        )
+        return (
+            self._state.all_output_submitted
+            and self._pending_audio_request is None
+            and not self._state.pending_audio_work
+            and self._last_processed_duration >= submitted
+            and state is AudioDeviceRunState.IDLE
+        )
+
+    def _finish_eos(self) -> AVPreviewState:
+        if self._audio_device is not None and self._device_epoch > 0:
+            try:
+                self._audio_device.stop(device_epoch=self._device_epoch)
+            except PlaybackPortFailure as error:
+                return self._set_port_error(error)
+        self._cancel_workers(self._generation)
+        duration = self._timeline.duration
+        self._pending_audio_request = None
+        self._video_frames.clear()
+        self._state = replace(
+            self._state,
+            position=duration,
+            video_time=duration,
+            requested_playing=False,
+            playback_status=PlaybackStatus.ENDED,
+            visual_status=VisualStatus.OUTSIDE,
+            buffered_until=duration,
+            submitted_until=duration,
+            segment=None,
+            video_request=None,
+            audio_request=None,
+            frame=None,
+            error=None,
+            device_state=AudioDeviceRunState.STOPPED,
+            pending_audio_work=False,
+            all_output_submitted=True,
+        )
+        return self._state
+
+    def _rebuffer_from_current(self, diagnostic: str) -> AVPreviewState:
+        if self._audio_device is None:
+            return self._set_error(
+                PlaybackErrorKind.AUDIO_DEVICE,
+                "audio_output_device_missing",
+                "Cannot rebuild an audio epoch without an audio device",
+            )
+        if self._audio_decoder is not None:
+            self._audio_decoder.cancel(generation=self._generation)
+        self._pending_audio_request = None
+        previous_epoch = self._device_epoch
+        self._device_epoch += 1
+        self._epoch_timeline_anchor = self._state.position
+        self._epoch_output_start = audio_sample_index_at_or_after(
+            self._state.position,
+            self._audio_device.output_spec.sample_rate,
+        )
+        self._submitted_end_frame = self._epoch_output_start
+        self._last_processed_duration = Time.zero()
+        self._buffer_cursor = self._state.position
+        try:
+            self._audio_device.reset(
+                device_epoch=self._device_epoch,
+                output_start_frame=self._epoch_output_start,
+            )
+        except PlaybackPortFailure as error:
+            try:
+                self._audio_device.stop(device_epoch=previous_epoch)
+            except PlaybackPortFailure:
+                pass
+            return self._set_port_error(error)
+        self._epoch_prepared = True
+        self._visual_lag_anchor = None
+        self._hard_exceeded_since = None
+        self._state = replace(
+            self._state,
+            device_epoch=self._device_epoch,
+            playback_status=(
+                PlaybackStatus.BUFFERING
+                if self._state.requested_playing
+                else PlaybackStatus.PAUSED
+            ),
+            buffered_until=self._state.position,
+            submitted_until=self._state.position,
+            audio_request=None,
+            device_state=AudioDeviceRunState.STOPPED,
+            pending_audio_work=False,
+            all_output_submitted=False,
+            diagnostics=self._state.diagnostics + (diagnostic,),
+        )
+        if not self._state.requested_playing:
+            return self._state
+        self._ensure_audio_fill()
+        self._maybe_start_audio()
+        return self._state
+
+    def _sync_segment(self) -> None:
+        if self._state.position >= self._timeline.duration:
+            self._state = replace(self._state, segment=None)
+            return
+        try:
+            segment = resolve_preview_audio_at(
+                self._project,
+                self._timeline_id,
+                self._state.position,
+            )
+        except CoreError as error:
+            self._set_error(
+                PlaybackErrorKind.CORE,
+                error.code.value,
+                error.message,
+            )
+            return
+        self._state = replace(self._state, segment=segment)
+
+    def _resolve_visual(self, position: Time):
+        if position >= self._timeline.duration:
+            return position, VisualStatus.OUTSIDE, None
+        video_time = _floor_to_edit_rate(position, self.edit_rate)
+        resolution = resolve_video_at(self._project, self._timeline_id, video_time)
+        if isinstance(resolution, ResolvedVideoContent):
+            return (
+                video_time,
+                VisualStatus.LOADING,
+                _build_preview_request(
+                    self._project,
+                    resolution,
+                    generation=self._generation,
+                ),
+            )
+        if isinstance(resolution, ResolvedVideoGap):
+            return video_time, VisualStatus.GAP, None
+        if isinstance(resolution, ResolvedVideoOutsideTimeline):
+            return video_time, VisualStatus.OUTSIDE, None
+        raise TypeError("unsupported video time resolution")
+
+    def _sync_visual(self) -> None:
+        if self._state.playback_status in (
+            PlaybackStatus.ERROR,
+            PlaybackStatus.CLOSED,
+        ):
+            return
+        try:
+            video_time, visual_status, request = self._resolve_visual(
+                self._state.position
+            )
+        except CoreError as error:
+            self._set_error(
+                PlaybackErrorKind.CORE,
+                error.code.value,
+                error.message,
+            )
+            return
+        previous_request = self._state.video_request
+        self._state = replace(
+            self._state,
+            video_time=video_time,
+            visual_status=visual_status,
+            video_request=request,
+            frame=None if request is None else self._state.frame,
+        )
+        if request is None:
+            self._visual_lag_anchor = None
+            self._hard_exceeded_since = None
+            return
+        if (
+            previous_request is None
+            or previous_request.timeline_time != request.timeline_time
+            or previous_request.clip_id != request.clip_id
+        ):
+            self._issue_video_request(request)
+        self._select_video_frame()
+        self._check_hard_video_lag()
+
+    def _issue_video_request(self, request) -> None:
+        if request is None or self._video_decoder is None:
+            return
+        if self._video_request_pending == request:
+            return
+        try:
+            self._video_decoder.request(request)
+        except PlaybackPortFailure as error:
+            self._set_port_error(error)
+            return
+        self._video_request_pending = request
+
+    def _select_video_frame(self) -> None:
+        request = self._state.video_request
+        if request is None:
+            return
+        eligible = [
+            frame
+            for frame in self._video_frames
+            if frame.generation == self._generation
+            and frame.clip_id == request.clip_id
+            and frame.presentation_time <= self._state.position
+        ]
+        if not eligible:
+            self._state = replace(
+                self._state,
+                visual_status=VisualStatus.LOADING,
+                frame=None,
+            )
+            if self._visual_lag_anchor is None:
+                self._visual_lag_anchor = request.timeline_time
+            return
+        frame = max(eligible, key=lambda value: value.presentation_time.to_fraction())
+        lag = self._state.position - frame.presentation_time
+        if lag > self._soft_sync_tolerance:
+            self._video_frames.remove(frame)
+            self._state = replace(
+                self._state,
+                visual_status=VisualStatus.LOADING,
+                frame=None,
+                dropped_video_frames=self._state.dropped_video_frames + 1,
+            )
+            if self._visual_lag_anchor is None:
+                self._visual_lag_anchor = frame.presentation_time
+            return
+        self._state = replace(
+            self._state,
+            visual_status=VisualStatus.FRAME,
+            frame=frame,
+        )
+        self._visual_lag_anchor = frame.presentation_time
+        self._hard_exceeded_since = None
+
+    def _check_hard_video_lag(self) -> None:
+        if (
+            self._state.clock_kind is not PlaybackClockKind.AUDIO_DEVICE
+            or self._state.playback_status is not PlaybackStatus.PLAYING
+            or not self._state.requested_playing
+            or self._state.visual_status is VisualStatus.GAP
+            or self._state.video_request is None
+        ):
+            self._hard_exceeded_since = None
+            return
+        anchor = (
+            self._state.frame.presentation_time
+            if self._state.frame is not None
+            else self._visual_lag_anchor
+        )
+        if anchor is None:
+            anchor = self._state.video_request.timeline_time
+            self._visual_lag_anchor = anchor
+        lag = self._state.position - anchor
+        if lag <= self._hard_sync_threshold:
+            self._hard_exceeded_since = None
+            return
+        if self._hard_exceeded_since is None:
+            self._hard_exceeded_since = self._state.position
+            return
+        if self._state.position - self._hard_exceeded_since >= self._tuning.hard_sync_hold:
+            self._rebuffer_from_current("hard_video_rebuffer")
+
+    @property
+    def _soft_sync_tolerance(self) -> Time:
+        return max(self.edit_rate.frame_duration, self._tuning.soft_sync_floor)
+
+    @property
+    def _hard_sync_threshold(self) -> Time:
+        frame = self.edit_rate.frame_duration
+        return max(frame + frame + frame, self._tuning.hard_sync_floor)
+
+    def _visual_ready(self) -> bool:
+        return self._state.visual_status in (VisualStatus.FRAME, VisualStatus.GAP)
+
+    def _has_future_linked_audio(self, position: Time) -> bool:
+        cursor = position
+        duration = self._timeline.duration
+        while cursor < duration:
+            resolution = resolve_preview_audio_at(
+                self._project,
+                self._timeline_id,
+                cursor,
+            )
+            if isinstance(resolution, ResolvedPreviewAudioContent):
+                return True
+            if isinstance(resolution, ResolvedPreviewOutsideTimeline):
+                return False
+            if not isinstance(resolution, ResolvedPreviewAudioSilence):
+                return False
+            if resolution.timeline_range.end <= cursor:
+                raise CoreError(
+                    ErrorCode.INVALID_PROJECT,
+                    "Preview audio segment did not advance",
+                    entity_id=self._timeline_id,
+                )
+            cursor = resolution.timeline_range.end
+        return False
+
+    def _make_silence_blocks(
+        self,
+        output_start: int,
+        output_end: int,
+    ) -> tuple[PCMBlock, ...]:
+        if self._audio_device is None:
+            return ()
+        rate = self._audio_device.output_spec.sample_rate
+        block_frames = max(
+            1,
+            audio_sample_index_at_or_after(self._tuning.pcm_block_target, rate),
+        )
+        bytes_per_frame = _bytes_per_output_frame(self._audio_device.output_spec)
+        blocks = []
+        start = output_start
+        while start < output_end:
+            end = min(start + block_frames, output_end)
+            blocks.append(
+                PCMBlock(
+                    generation=self._generation,
+                    device_epoch=self._device_epoch,
+                    output_start_frame=start,
+                    output_end_frame=end,
+                    payload=bytes((end - start) * bytes_per_frame),
+                )
+            )
+            start = end
+        return tuple(blocks)
+
+    def _write_pcm_blocks(self, blocks: tuple[PCMBlock, ...]) -> bool:
+        if self._audio_device is None:
+            self._set_error(
+                PlaybackErrorKind.AUDIO_DEVICE,
+                "audio_output_device_missing",
+                "PCM cannot be submitted without an audio device",
+            )
+            return False
+        expected = self._submitted_end_frame
+        cap_end = audio_sample_index_at_or_after(
+            min(
+                self._state.position + self._tuning.hard_queue_cap,
+                self._timeline.duration,
+            ),
+            self._audio_device.output_spec.sample_rate,
+        )
+        bytes_per_frame = _bytes_per_output_frame(self._audio_device.output_spec)
+        for block in blocks:
+            if (
+                block.generation != self._generation
+                or block.device_epoch != self._device_epoch
+            ):
+                self._set_error(
+                    PlaybackErrorKind.PLAYBACK,
+                    "playback_buffer_identity_mismatch",
+                    "PCM block identity does not match its current result",
+                )
+                return False
+            if block.output_start_frame != expected or block.output_end_frame > cap_end:
+                self._set_error(
+                    PlaybackErrorKind.PLAYBACK,
+                    "playback_buffer_discontinuity",
+                    "PCM block is discontinuous or exceeds the bounded queue cap",
+                )
+                return False
+            if len(block.payload) != block.output_frame_count * bytes_per_frame:
+                self._set_error(
+                    PlaybackErrorKind.PLAYBACK,
+                    "playback_buffer_payload_invalid",
+                    "PCM payload length does not match its output frame range",
+                )
+                return False
+            expected = block.output_end_frame
+
+        for block in blocks:
+            try:
+                self._audio_device.write(block)
+            except PlaybackPortFailure as error:
+                self._set_port_error(error)
+                return False
+        self._submitted_end_frame = expected
+        return True
+
+    def _invalid_seek(self, at: Time) -> AVPreviewState:
+        self._capture_current_position()
+        current = self._state.position
+        state = self._new_generation(
+            position=current,
+            requested_playing=self._state.requested_playing,
+            reset_device=self._device_epoch > 0,
+        )
+        if state.playback_status is PlaybackStatus.ERROR:
+            return state
+        return self._set_error(
+            PlaybackErrorKind.CORE,
+            ErrorCode.INVALID_TIME.value,
+            f"Preview seek time must be non-negative: {at!r}",
+        )
+
+    def _set_port_error(self, error: PlaybackPortFailure) -> AVPreviewState:
+        return self._set_error(error.kind, error.code, error.message)
+
+    def _set_error(
+        self,
+        kind: PlaybackErrorKind,
+        code: str,
+        message: str,
+    ) -> AVPreviewState:
+        return self._enter_error(
+            PlaybackError(
+                generation=self._generation,
+                device_epoch=self._device_epoch,
+                kind=kind,
+                code=code,
+                message=message,
+            )
+        )
+
+    def _enter_error(self, error: PlaybackError) -> AVPreviewState:
+        if self._audio_device is not None and self._device_epoch > 0:
+            previous_epoch = self._device_epoch
+            self._device_epoch += 1
+            output_start = audio_sample_index_at_or_after(
+                self._state.position,
+                self._audio_device.output_spec.sample_rate,
+            )
+            try:
+                self._audio_device.reset(
+                    device_epoch=self._device_epoch,
+                    output_start_frame=output_start,
+                )
+                self._audio_device.stop(device_epoch=self._device_epoch)
+            except PlaybackPortFailure:
+                try:
+                    self._audio_device.stop(device_epoch=previous_epoch)
+                except PlaybackPortFailure:
+                    pass
+            self._epoch_output_start = output_start
+            self._submitted_end_frame = output_start
+            self._last_processed_duration = Time.zero()
+            self._buffer_cursor = self._state.position
+            self._epoch_prepared = False
+        self._cancel_workers(self._generation)
+        self._pending_audio_request = None
+        self._state = replace(
+            self._state,
+            device_epoch=self._device_epoch,
+            playback_status=PlaybackStatus.ERROR,
+            visual_status=VisualStatus.ERROR,
+            buffered_until=None,
+            submitted_until=None,
+            video_request=None,
+            audio_request=None,
+            frame=None,
+            error=error,
+            device_state=AudioDeviceRunState.STOPPED,
+            pending_audio_work=False,
+            all_output_submitted=False,
+        )
+        return self._state
+
+    def _base_error_state(
+        self,
+        *,
+        position: Time,
+        requested_playing: bool,
+        kind: PlaybackErrorKind,
+        code: str,
+        message: str,
+    ) -> AVPreviewState:
+        error = PlaybackError(
+            generation=self._generation,
+            device_epoch=self._device_epoch,
+            kind=kind,
+            code=code,
+            message=message,
+        )
+        return AVPreviewState(
+            generation=self._generation,
+            device_epoch=self._device_epoch,
+            position=position,
+            video_time=_floor_to_edit_rate(
+                max(Time.zero(), position),
+                self.edit_rate,
+            ),
+            requested_playing=requested_playing,
+            playback_status=PlaybackStatus.ERROR,
+            visual_status=VisualStatus.ERROR,
+            clock_kind=PlaybackClockKind.MONOTONIC,
+            buffered_until=None,
+            submitted_until=None,
+            segment=None,
+            video_request=None,
+            audio_request=None,
+            frame=None,
+            error=error,
+            device_state=AudioDeviceRunState.STOPPED,
+            pending_audio_work=False,
+            all_output_submitted=False,
+        )
+
+    def _cancel_workers(self, generation: int) -> None:
+        if generation <= 0:
+            return
+        if self._audio_decoder is not None:
+            self._audio_decoder.cancel(generation=generation)
+        if self._video_decoder is not None:
+            self._video_decoder.cancel(generation=generation)
+
+    def _append_diagnostic(self, code: str) -> None:
+        if code in self._state.diagnostics:
+            return
+        self._state = replace(
+            self._state,
+            diagnostics=self._state.diagnostics + (code,),
+        )
+
+    def _ensure_open(self) -> None:
+        if self._closed:
+            raise RuntimeError("AV preview coordinator is closed")
+
+
+def _floor_to_edit_rate(at: Time, edit_rate: FrameRate) -> Time:
+    frame_position = at.to_fraction() * Fraction(
+        edit_rate.numerator,
+        edit_rate.denominator,
+    )
+    frame_count = frame_position.numerator // frame_position.denominator
+    return Time.frames(frame_count, edit_rate)
+
+
+def _bytes_per_output_frame(output_spec) -> int:
+    bytes_per_sample = {
+        AudioSampleFormat.UINT8: 1,
+        AudioSampleFormat.INT16: 2,
+        AudioSampleFormat.INT32: 4,
+        AudioSampleFormat.FLOAT32: 4,
+    }[output_spec.sample_format]
+    return output_spec.channel_count * bytes_per_sample
+
+
+__all__ = ["AVPreviewCoordinator"]

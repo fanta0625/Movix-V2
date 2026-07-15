@@ -27,6 +27,8 @@ from movix.ui import (
 )
 from movix.ui.viewmodel import TimelineViewModel
 
+from .av_preview import AVPreviewCoordinator
+from .playback import AVPreviewState, PlaybackStatus
 from .preview import PreviewCoordinator
 
 
@@ -36,6 +38,7 @@ class TimelineEditResult:
     view_model: TimelineViewModel
     preview_state: PreviewState
     error: CoreError | EditingError | None = None
+    av_preview_state: AVPreviewState | None = None
 
     def __post_init__(self) -> None:
         if self.accepted and self.error is not None:
@@ -58,6 +61,7 @@ class TimelineEditCoordinator:
         ruler_height: int = 32,
         tick_interval: Time = Time.seconds(1),
         project_json_path: str | PathLike[str] | None = None,
+        av_preview: AVPreviewCoordinator | None = None,
     ) -> None:
         if not isinstance(project, Project):
             raise TypeError("project must be a Project")
@@ -77,6 +81,14 @@ class TimelineEditCoordinator:
             project=project,
             timeline_id=self._timeline_id,
         )
+        if av_preview is not None:
+            if not isinstance(av_preview, AVPreviewCoordinator):
+                raise TypeError("av_preview must be an AVPreviewCoordinator or None")
+            if av_preview.project is not project:
+                raise ValueError("av_preview must use the coordinator Project")
+            if av_preview.timeline_id != self._timeline_id:
+                raise ValueError("av_preview must use the coordinator Timeline")
+        self._av_preview = av_preview
 
     @property
     def project(self) -> Project:
@@ -101,6 +113,10 @@ class TimelineEditCoordinator:
     @property
     def preview(self) -> PreviewCoordinator:
         return self._preview
+
+    @property
+    def av_preview(self) -> AVPreviewCoordinator | None:
+        return self._av_preview
 
     def build_view_model(self) -> TimelineViewModel:
         return TimelineViewModel.from_timeline(
@@ -322,10 +338,30 @@ class TimelineEditCoordinator:
         return self._session.trim_end(clip_id, new_end=current_end)
 
     def _to_result(self, result: EditSessionResult) -> TimelineEditResult:
+        av_preview_state = (
+            None if self._av_preview is None else self._av_preview.refresh()
+        )
+        if av_preview_state is None:
+            preview_state = self._preview.refresh()
+        else:
+            preview_state = self._preview.seek(av_preview_state.video_time)
+            if (
+                av_preview_state.requested_playing
+                and av_preview_state.playback_status
+                not in (
+                    PlaybackStatus.ENDED,
+                    PlaybackStatus.ERROR,
+                    PlaybackStatus.CLOSED,
+                )
+            ):
+                preview_state = self._preview.play()
+            else:
+                preview_state = self._preview.pause()
         return TimelineEditResult(
             accepted=result.accepted,
             view_model=self.build_view_model(),
-            preview_state=self._preview.refresh(),
+            preview_state=preview_state,
+            av_preview_state=av_preview_state,
             error=result.error,
         )
 

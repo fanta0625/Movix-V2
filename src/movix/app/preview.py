@@ -169,25 +169,10 @@ class PreviewCoordinator:
             )
 
         if isinstance(resolution, ResolvedVideoContent):
-            visible = resolution.visible
-            asset = self._project.get_asset(visible.asset_id)
-            stream = asset.get_stream(visible.stream_id)
-            if not isinstance(stream, VideoStream):
-                raise AssertionError("Resolved video content must reference a VideoStream")
-            request = PreviewRequest(
+            request = _build_preview_request(
+                self._project,
+                resolution,
                 generation=generation,
-                timeline_id=resolution.timeline_id,
-                timeline_time=resolution.timeline_time,
-                track_id=visible.track_id,
-                clip_id=visible.clip_id,
-                asset_id=visible.asset_id,
-                stream_id=visible.stream_id,
-                uri=asset.uri,
-                source_time=visible.source_time,
-                sample_time=visible.sample_time,
-                source_frame=visible.source_frame,
-                binding=stream.binding,
-                display_transform=stream.display_transform,
             )
             return PreviewState(
                 generation=generation,
@@ -250,6 +235,34 @@ def _align_to_edit_rate(at: Time, edit_rate: FrameRate) -> Time:
 def _nearest_frame_count(frame_position: Fraction) -> int:
     rounded = frame_position + Fraction(1, 2)
     return rounded.numerator // rounded.denominator
+
+
+def _build_preview_request(
+    project: Project,
+    resolution: ResolvedVideoContent,
+    *,
+    generation: int,
+) -> PreviewRequest:
+    visible = resolution.visible
+    asset = project.get_asset(visible.asset_id)
+    stream = asset.get_stream(visible.stream_id)
+    if not isinstance(stream, VideoStream):
+        raise AssertionError("Resolved video content must reference a VideoStream")
+    return PreviewRequest(
+        generation=generation,
+        timeline_id=resolution.timeline_id,
+        timeline_time=resolution.timeline_time,
+        track_id=visible.track_id,
+        clip_id=visible.clip_id,
+        asset_id=visible.asset_id,
+        stream_id=visible.stream_id,
+        uri=asset.uri,
+        source_time=visible.source_time,
+        sample_time=visible.sample_time,
+        source_frame=visible.source_frame,
+        binding=stream.binding,
+        display_transform=stream.display_transform,
+    )
 
 
 __all__ = ["PreviewCoordinator"]

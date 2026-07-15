@@ -1,0 +1,729 @@
+from __future__ import annotations
+
+from dataclasses import dataclass, replace
+
+import pytest
+
+from movix.app import (
+    AVPreviewCoordinator,
+    AVPreviewFrame,
+    AudioDeviceRunState,
+    FakeAudioDecoder,
+    FakeAudioDevice,
+    FakePlaybackClock,
+    FakeVideoDecoder,
+    PlaybackClockKind,
+    PlaybackError,
+    PlaybackErrorKind,
+    PlaybackStatus,
+    PlaybackWorkerFinished,
+    PlaybackWorkerKind,
+    VisualStatus,
+)
+from movix.core import FrameRate, Time, TimeRange, TrackKind
+
+from tests.core.support import make_linked_av_scenario, make_scenario
+
+
+@dataclass(frozen=True, slots=True)
+class _Harness:
+    coordinator: AVPreviewCoordinator
+    clock: FakePlaybackClock
+    device: FakeAudioDevice
+    audio_decoder: FakeAudioDecoder
+    video_decoder: FakeVideoDecoder
+
+
+def test_open_preroll_pause_and_resume_use_exact_duration_observation() -> None:
+    harness = _linked_harness()
+    coordinator = harness.coordinator
+
+    initial = coordinator.state
+    buffering = coordinator.play()
+    coordinator.accept_video_frame(harness.video_decoder.complete_next())
+    playing = coordinator.accept_pcm_buffered(
+        harness.audio_decoder.complete_next(marker_byte=3)
+    )
+    observed = coordinator.accept_audio_device_observation(
+        harness.device.advance_frames(1_601)
+    )
+    paused = coordinator.pause()
+    resumed = coordinator.play()
+
+    assert initial.playback_status is PlaybackStatus.PAUSED
+    assert initial.clock_kind is PlaybackClockKind.AUDIO_DEVICE
+    assert buffering.playback_status is PlaybackStatus.BUFFERING
+    assert playing.playback_status is PlaybackStatus.PLAYING
+    assert observed.position == Time(1_601, 48_000)
+    assert paused.position == Time(1_601, 48_000)
+    assert paused.video_time == Time.zero()
+    assert paused.playback_status is PlaybackStatus.PAUSED
+    assert resumed.playback_status is PlaybackStatus.PLAYING
+    assert resumed.device_epoch == playing.device_epoch
+    assert ("suspend", playing.device_epoch) in harness.device.effects
+    assert ("resume", playing.device_epoch) in harness.device.effects
+
+
+def test_silent_only_run_uses_monotonic_clock_without_audio_device() -> None:
+    scenario = make_scenario(source_rate=None)
+    scenario.editor.insert_media_clip(
+        track_id=scenario.video_track.id,
+        clip_id="clip-video-unlinked",
+        asset_id=scenario.asset.id,
+        stream_id="video-0",
+        at=Time.zero(),
+        source_range=TimeRange(Time.zero(), Time.seconds(1)),
+    )
+    harness = _harness(scenario.project, scenario.timeline.id)
+    coordinator = harness.coordinator
+
+    coordinator.accept_video_frame(harness.video_decoder.complete_next())
+    playing = coordinator.play()
+    harness.clock.advance(Time(1, 10))
+    advanced = coordinator.pump()
+
+    assert playing.clock_kind is PlaybackClockKind.MONOTONIC
+    assert playing.playback_status is PlaybackStatus.PLAYING
+    assert advanced.position == Time(1, 10)
+    assert harness.device.effects == ()
+    assert harness.audio_decoder.requests == ()
+
+
+def test_pause_while_waiting_for_silent_visual_does_not_advance_clock() -> None:
+    scenario = make_scenario(source_rate=None)
+    scenario.editor.insert_media_clip(
+        track_id=scenario.video_track.id,
+        clip_id="clip-video-unlinked",
+        asset_id=scenario.asset.id,
+        stream_id="video-0",
+        at=Time.zero(),
+        source_range=TimeRange(Time.zero(), Time.seconds(1)),
+    )
+    harness = _harness(scenario.project, scenario.timeline.id)
+
+    buffering = harness.coordinator.play()
+    harness.clock.advance(Time(1, 2))
+    paused = harness.coordinator.pause()
+
+    assert buffering.playback_status is PlaybackStatus.BUFFERING
+    assert paused.playback_status is PlaybackStatus.PAUSED
+    assert paused.position == Time.zero()
+    assert not paused.requested_playing
+
+
+def test_seek_into_tail_after_last_link_reselects_monotonic_for_remaining_run() -> None:
+    scenario = make_linked_av_scenario(
+        source_rate=None,
+        video_bound=True,
+        audio_bound=True,
+        duration=Time.seconds(1),
+    )
+    subtitle_track = scenario.editor.add_track(
+        track_id="track-s1",
+        name="S1",
+        kind=TrackKind.SUBTITLE,
+    )
+    scenario.editor.insert_text_clip(
+        track_id=subtitle_track.id,
+        clip_id="duration-marker",
+        text="tail",
+        timeline_range=TimeRange(Time.zero(), Time.seconds(2)),
+    )
+    harness = _harness(scenario.project, scenario.timeline.id)
+
+    tail = harness.coordinator.seek(Time(3, 2))
+
+    assert tail.position == Time(38, 25)
+    assert tail.clock_kind is PlaybackClockKind.MONOTONIC
+    assert tail.visual_status is VisualStatus.GAP
+
+
+def test_gap_with_future_linked_audio_keeps_audio_master_and_submits_silence() -> None:
+    scenario = make_linked_av_scenario(
+        source_rate=None,
+        video_bound=True,
+        audio_bound=True,
+    )
+    scenario.editor.move_linked_av(
+        scenario.pair.link.id,
+        new_start=Time.seconds(1),
+    )
+    harness = _harness(scenario.project, scenario.timeline.id)
+
+    state = harness.coordinator.play()
+
+    assert state.clock_kind is PlaybackClockKind.AUDIO_DEVICE
+    assert state.visual_status is VisualStatus.GAP
+    assert state.playback_status is PlaybackStatus.PLAYING
+    assert harness.audio_decoder.requests == ()
+    assert harness.device.queued_blocks
+    assert all(set(block.payload) <= {0} for block in harness.device.queued_blocks)
+
+
+def test_audio_master_crosses_gap_to_linked_content_in_one_epoch() -> None:
+    scenario = make_linked_av_scenario(
+        source_rate=None,
+        video_bound=True,
+        audio_bound=True,
+        duration=Time.seconds(1),
+    )
+    scenario.editor.move_linked_av(
+        scenario.pair.link.id,
+        new_start=Time.seconds(1),
+    )
+    harness = _harness(scenario.project, scenario.timeline.id)
+    harness.coordinator.seek(Time(24, 25))
+    old_epoch = harness.coordinator.state.device_epoch
+
+    buffering = harness.coordinator.play()
+    playing = harness.coordinator.accept_pcm_buffered(
+        harness.audio_decoder.complete_next(marker_byte=9)
+    )
+    crossed = harness.coordinator.accept_audio_device_observation(
+        harness.device.advance_frames(2_400)
+    )
+
+    assert buffering.visual_status is VisualStatus.GAP
+    assert playing.playback_status is PlaybackStatus.PLAYING
+    assert crossed.device_epoch == old_epoch + 1
+    assert crossed.position == Time(101, 100)
+    assert crossed.segment is not None
+    assert getattr(crossed.segment, "link_id", None) == scenario.pair.link.id
+    assert any(set(block.payload) <= {0} for block in harness.device.accepted_blocks)
+    assert any(set(block.payload) == {9} for block in harness.device.accepted_blocks)
+
+
+def test_adjacent_linked_hard_cut_keeps_absolute_pcm_continuity() -> None:
+    scenario = make_linked_av_scenario(
+        source_rate=None,
+        video_bound=True,
+        audio_bound=True,
+        duration=Time.seconds(1),
+    )
+    next_pair = scenario.editor.insert_linked_av_clips(
+        video_track_id=scenario.video_track.id,
+        audio_track_id=scenario.audio_track.id,
+        asset_id=scenario.asset.id,
+        video_stream_id="video-0",
+        audio_stream_id="audio-0",
+        at=Time.seconds(1),
+        asset_source_range=TimeRange(Time.seconds(3), Time.seconds(1)),
+        video_clip_id="clip-video-next",
+        audio_clip_id="clip-audio-next",
+        link_id="link-next",
+    )
+    harness = _harness(scenario.project, scenario.timeline.id)
+    harness.coordinator.seek(Time(24, 25))
+    harness.coordinator.play()
+    harness.coordinator.accept_video_frame(harness.video_decoder.complete_next())
+    harness.coordinator.accept_pcm_buffered(
+        harness.audio_decoder.complete_next(marker_byte=3)
+    )
+    playing = harness.coordinator.accept_pcm_buffered(
+        harness.audio_decoder.complete_next(marker_byte=7)
+    )
+    crossed = harness.coordinator.accept_audio_device_observation(
+        harness.device.advance_frames(2_400)
+    )
+
+    blocks = harness.device.accepted_blocks
+    assert playing.playback_status is PlaybackStatus.PLAYING
+    assert all(
+        left.output_end_frame == right.output_start_frame
+        for left, right in zip(blocks, blocks[1:])
+    )
+    assert crossed.position == Time(101, 100)
+    assert crossed.segment is not None
+    assert getattr(crossed.segment, "link_id", None) == next_pair.link.id
+    assert crossed.video_request is not None
+    assert crossed.video_request.clip_id == next_pair.video.id
+
+
+def test_unbound_link_is_media_error_and_never_silent_fallback() -> None:
+    scenario = make_linked_av_scenario(source_rate=None)
+    harness = _harness(scenario.project, scenario.timeline.id)
+    harness.coordinator.accept_video_frame(harness.video_decoder.complete_next())
+
+    state = harness.coordinator.play()
+
+    assert state.clock_kind is PlaybackClockKind.AUDIO_DEVICE
+    assert state.playback_status is PlaybackStatus.ERROR
+    assert state.error is not None
+    assert state.error.kind is PlaybackErrorKind.MEDIA
+    assert state.error.code == "media_binding_missing"
+
+
+def test_zero_output_frame_segment_skips_to_eos_without_decoder_or_loop() -> None:
+    scenario = make_linked_av_scenario(
+        edit_rate=FrameRate(96_000),
+        source_rate=None,
+        video_bound=True,
+        audio_bound=True,
+        duration=Time(1, 96_000),
+    )
+    scenario.editor.move_linked_av(
+        scenario.pair.link.id,
+        new_start=Time(1, 96_000),
+    )
+    harness = _harness(scenario.project, scenario.timeline.id)
+    sought = harness.coordinator.seek(Time(1, 96_000))
+    assert sought.video_request is not None
+    harness.coordinator.accept_video_frame(harness.video_decoder.complete_next())
+
+    ended = harness.coordinator.play()
+
+    assert ended.playback_status is PlaybackStatus.ENDED
+    assert ended.position == scenario.project.get_timeline(scenario.timeline.id).duration
+    assert ended.error is None
+    assert harness.audio_decoder.requests == ()
+
+
+def test_zero_output_frame_segment_advances_to_next_content_request() -> None:
+    scenario = make_linked_av_scenario(
+        edit_rate=FrameRate(96_000),
+        source_rate=None,
+        video_bound=True,
+        audio_bound=True,
+        duration=Time(1, 96_000),
+    )
+    scenario.editor.move_linked_av(
+        scenario.pair.link.id,
+        new_start=Time(1, 96_000),
+    )
+    scenario.editor.insert_linked_av_clips(
+        video_track_id=scenario.video_track.id,
+        audio_track_id=scenario.audio_track.id,
+        asset_id=scenario.asset.id,
+        video_stream_id="video-0",
+        audio_stream_id="audio-0",
+        at=Time(2, 96_000),
+        asset_source_range=TimeRange(Time.seconds(3), Time(4, 96_000)),
+        video_clip_id="clip-video-next",
+        audio_clip_id="clip-audio-next",
+        link_id="link-next",
+    )
+    harness = _harness(scenario.project, scenario.timeline.id)
+    harness.coordinator.seek(Time(1, 96_000))
+    harness.coordinator.accept_video_frame(harness.video_decoder.complete_next())
+
+    state = harness.coordinator.play()
+
+    assert state.playback_status is PlaybackStatus.BUFFERING
+    assert len(harness.audio_decoder.pending_requests) == 1
+    assert (
+        harness.audio_decoder.pending_requests[0].timeline_range.start
+        == Time(2, 96_000)
+    )
+
+
+def test_eos_requires_submitted_processed_and_idle_drain_together() -> None:
+    harness = _linked_harness(duration=Time(1, 5))
+    _prime_audio_playback(harness)
+    assert harness.coordinator.state.all_output_submitted
+
+    processed_but_active = harness.coordinator.accept_audio_device_observation(
+        harness.device.set_processed_frames(harness.device.submitted_frame_count)
+    )
+    drained = harness.coordinator.accept_audio_device_observation(
+        harness.device.drain()
+    )
+
+    assert processed_but_active.playback_status is PlaybackStatus.PLAYING
+    assert drained.playback_status is PlaybackStatus.ENDED
+    assert drained.position == Time(1, 5)
+
+
+def test_seek_outside_ends_and_play_restarts_new_generation_from_zero() -> None:
+    harness = _linked_harness(duration=Time.seconds(1))
+
+    ended = harness.coordinator.seek(Time.seconds(5))
+    restarted = harness.coordinator.play()
+
+    assert ended.playback_status is PlaybackStatus.ENDED
+    assert ended.visual_status is VisualStatus.OUTSIDE
+    assert ended.position == Time.seconds(1)
+    assert restarted.generation == ended.generation + 1
+    assert restarted.position == Time.zero()
+    assert restarted.requested_playing
+    assert restarted.playback_status is PlaybackStatus.BUFFERING
+
+
+def test_idle_with_pending_decode_is_underrun_not_eos() -> None:
+    harness = _linked_harness()
+    harness.coordinator.play()
+    harness.coordinator.accept_video_frame(harness.video_decoder.complete_next())
+    old_epoch = harness.coordinator.state.device_epoch
+
+    state = harness.coordinator.accept_audio_device_observation(
+        harness.device.idle()
+    )
+
+    assert state.playback_status is PlaybackStatus.BUFFERING
+    assert state.device_epoch == old_epoch + 1
+    assert "audio_output_underrun" in state.diagnostics
+    assert state.playback_status is not PlaybackStatus.ENDED
+
+
+def test_processed_duration_regression_clamps_and_discontinuity_rebuilds_epoch() -> None:
+    harness = _linked_harness()
+    _prime_audio_playback(harness)
+    first = harness.coordinator.accept_audio_device_observation(
+        harness.device.advance_frames(1_000)
+    )
+    regressed = harness.coordinator.accept_audio_device_observation(
+        harness.device.set_raw_observation(
+            Time(999, 48_000),
+            state=AudioDeviceRunState.ACTIVE,
+        )
+    )
+    old_epoch = regressed.device_epoch
+    rebuilt = harness.coordinator.accept_audio_device_observation(
+        harness.device.discontinue()
+    )
+
+    assert regressed.position == first.position == Time(1_000, 48_000)
+    assert "audio_clock_regression_clamped" in regressed.diagnostics
+    assert rebuilt.generation == regressed.generation
+    assert rebuilt.device_epoch == old_epoch + 1
+    assert rebuilt.playback_status is PlaybackStatus.BUFFERING
+    assert "audio_clock_epoch_discontinuity" in rebuilt.diagnostics
+
+
+def test_paused_epoch_ignores_late_progress_but_rebuilds_explicit_discontinuity() -> None:
+    harness = _linked_harness()
+    _prime_audio_playback(harness)
+    harness.coordinator.accept_audio_device_observation(
+        harness.device.advance_frames(1_000)
+    )
+    paused = harness.coordinator.pause()
+
+    unchanged = harness.coordinator.accept_audio_device_observation(
+        harness.device.set_raw_observation(
+            Time(2_000, 48_000),
+            state=AudioDeviceRunState.SUSPENDED,
+        )
+    )
+    rebuilt = harness.coordinator.accept_audio_device_observation(
+        harness.device.discontinue()
+    )
+
+    assert unchanged is paused
+    assert unchanged.position == Time(1_000, 48_000)
+    assert rebuilt.position == unchanged.position
+    assert rebuilt.device_epoch == unchanged.device_epoch + 1
+    assert rebuilt.playback_status is PlaybackStatus.PAUSED
+    assert not rebuilt.requested_playing
+    assert "audio_clock_epoch_discontinuity" in rebuilt.diagnostics
+
+
+def test_future_video_is_held_and_late_video_is_dropped() -> None:
+    scenario = make_scenario(source_rate=None)
+    scenario.editor.insert_media_clip(
+        track_id=scenario.video_track.id,
+        clip_id="clip-video",
+        asset_id=scenario.asset.id,
+        stream_id="video-0",
+        at=Time.zero(),
+        source_range=TimeRange(Time.zero(), Time.seconds(1)),
+    )
+    harness = _harness(scenario.project, scenario.timeline.id)
+    coordinator = harness.coordinator
+    current_request = coordinator.state.video_request
+    assert current_request is not None
+    coordinator.accept_video_frame(harness.video_decoder.complete_next(label="zero"))
+    coordinator.play()
+    future = AVPreviewFrame(
+        generation=coordinator.state.generation,
+        clip_id=current_request.clip_id,
+        presentation_time=Time(2, 25),
+        label="future",
+    )
+    held = coordinator.accept_video_frame(future)
+    harness.clock.advance(Time(1, 25))
+    before = coordinator.pump()
+    harness.clock.advance(Time(1, 25))
+    reached = coordinator.pump()
+
+    assert held.frame is not None and held.frame.label == "zero"
+    assert before.frame is not None and before.frame.label == "zero"
+    assert reached.frame == future
+
+    harness.clock.advance(Time(3, 25))
+    coordinator.pump()
+    dropped_before = coordinator.state.dropped_video_frames
+    late = AVPreviewFrame(
+        generation=coordinator.state.generation,
+        clip_id=current_request.clip_id,
+        presentation_time=Time.zero(),
+        label="late",
+    )
+    dropped = coordinator.accept_video_frame(late)
+    assert dropped.dropped_video_frames > dropped_before
+    assert dropped.frame != late
+
+
+def test_hard_video_lag_rebuffers_audio_without_changing_rate() -> None:
+    harness = _linked_harness()
+    _prime_audio_playback(harness)
+    old_epoch = harness.coordinator.state.device_epoch
+    old_rate = harness.device.output_spec.sample_rate
+
+    harness.coordinator.accept_audio_device_observation(
+        harness.device.set_processed_frames(6_240)
+    )
+    state = harness.coordinator.accept_audio_device_observation(
+        harness.device.set_processed_frames(11_520)
+    )
+
+    assert state.device_epoch == old_epoch + 1
+    assert state.playback_status is PlaybackStatus.BUFFERING
+    assert "hard_video_rebuffer" in state.diagnostics
+    assert harness.device.output_spec.sample_rate == old_rate
+
+
+def test_low_high_watermarks_refill_without_exceeding_queue_cap() -> None:
+    harness = _linked_harness()
+    _prime_audio_playback(harness)
+    coordinator = harness.coordinator
+    assert len(harness.audio_decoder.requests) == 1
+    assert coordinator.state.buffered_until == Time(1, 4)
+
+    request = coordinator.state.video_request
+    assert request is not None
+    coordinator.accept_video_frame(
+        AVPreviewFrame(
+            coordinator.state.generation,
+            request.clip_id,
+            Time(1, 25),
+            "frame-1",
+        )
+    )
+    coordinator.accept_audio_device_observation(
+        harness.device.set_processed_frames(2_400)
+    )
+    assert len(harness.audio_decoder.requests) == 1
+
+    coordinator.accept_video_frame(
+        AVPreviewFrame(
+            coordinator.state.generation,
+            request.clip_id,
+            Time(1, 5),
+            "frame-5",
+        )
+    )
+    refilling = coordinator.accept_audio_device_observation(
+        harness.device.set_processed_frames(9_600)
+    )
+
+    assert len(harness.audio_decoder.requests) == 2
+    assert refilling.pending_audio_work
+    assert refilling.audio_request is not None
+    assert refilling.audio_request.timeline_range.end == Time(9, 20)
+    assert refilling.audio_request.timeline_range.end - refilling.position <= Time(1, 2)
+
+
+def test_device_write_failure_enters_error_and_retry_builds_new_generation() -> None:
+    harness = _linked_harness()
+    project_before = harness.coordinator.project.to_dict()
+    harness.coordinator.play()
+    harness.coordinator.accept_video_frame(harness.video_decoder.complete_next())
+    harness.device.fail_next(
+        "write",
+        code="audio_output_io_failed",
+        message="injected write failure",
+    )
+    failed = harness.coordinator.accept_pcm_buffered(
+        harness.audio_decoder.complete_next()
+    )
+    old_generation = failed.generation
+    old_epoch = failed.device_epoch
+    retried = harness.coordinator.retry()
+
+    assert failed.playback_status is PlaybackStatus.ERROR
+    assert failed.error is not None
+    assert failed.error.kind is PlaybackErrorKind.AUDIO_DEVICE
+    assert failed.error.code == "audio_output_io_failed"
+    assert retried.generation == old_generation + 1
+    assert retried.device_epoch == old_epoch + 1
+    assert retried.requested_playing
+    assert retried.playback_status is PlaybackStatus.BUFFERING
+    assert harness.coordinator.project.to_dict() == project_before
+
+
+def test_malformed_inner_pcm_identity_fails_before_any_block_is_accepted() -> None:
+    harness = _linked_harness()
+    harness.coordinator.play()
+    harness.coordinator.accept_video_frame(harness.video_decoder.complete_next())
+    result = harness.audio_decoder.complete_next()
+    malformed = replace(
+        result,
+        blocks=(
+            replace(
+                result.blocks[0],
+                device_epoch=result.blocks[0].device_epoch + 1,
+            ),
+            *result.blocks[1:],
+        ),
+    )
+
+    failed = harness.coordinator.accept_pcm_buffered(malformed)
+
+    assert failed.playback_status is PlaybackStatus.ERROR
+    assert failed.error is not None
+    assert failed.error.kind is PlaybackErrorKind.PLAYBACK
+    assert failed.error.code == "playback_buffer_identity_mismatch"
+    assert harness.device.accepted_blocks == ()
+
+
+def test_reset_failure_stops_old_epoch_and_enters_structured_error() -> None:
+    harness = _linked_harness()
+    _prime_audio_playback(harness)
+    old_epoch = harness.coordinator.state.device_epoch
+    harness.device.fail_next(
+        "reset",
+        code="audio_output_open_failed",
+        message="injected reset failure",
+    )
+
+    failed = harness.coordinator.seek(Time.seconds(1))
+
+    assert failed.playback_status is PlaybackStatus.ERROR
+    assert failed.error is not None
+    assert failed.error.kind is PlaybackErrorKind.AUDIO_DEVICE
+    assert failed.error.code == "audio_output_open_failed"
+    assert ("stop", old_epoch) in harness.device.effects
+
+
+def test_current_decoder_error_is_terminal_but_project_remains_read_only() -> None:
+    harness = _linked_harness()
+    before = harness.coordinator.project.to_dict()
+    harness.coordinator.play()
+    current = harness.coordinator.state
+
+    failed = harness.coordinator.accept_error(
+        PlaybackError(
+            generation=current.generation,
+            device_epoch=current.device_epoch,
+            kind=PlaybackErrorKind.MEDIA,
+            code="media_decode_failed",
+            message="injected decode failure",
+        )
+    )
+
+    assert failed.playback_status is PlaybackStatus.ERROR
+    assert failed.error is not None
+    assert failed.error.code == "media_decode_failed"
+    assert harness.coordinator.project.to_dict() == before
+
+
+def test_fatal_device_state_is_structured_error_without_silent_fallback() -> None:
+    harness = _linked_harness()
+    _prime_audio_playback(harness)
+    old_epoch = harness.coordinator.state.device_epoch
+    assert harness.device.queued_blocks
+
+    failed = harness.coordinator.accept_audio_device_observation(
+        harness.device.fatal()
+    )
+
+    assert failed.playback_status is PlaybackStatus.ERROR
+    assert failed.error is not None
+    assert failed.error.kind is PlaybackErrorKind.AUDIO_DEVICE
+    assert failed.error.code == "audio_output_fatal"
+    assert failed.clock_kind is PlaybackClockKind.AUDIO_DEVICE
+    assert failed.device_epoch == old_epoch + 1
+    assert harness.device.queued_blocks == ()
+
+
+def test_seek_and_close_discard_stale_pcm_frame_error_and_finished_events() -> None:
+    harness = _linked_harness()
+    coordinator = harness.coordinator
+    coordinator.play()
+    old_video = harness.video_decoder.complete_next()
+    old_pcm = harness.audio_decoder.complete_next()
+    old_state = coordinator.state
+
+    sought = coordinator.seek(Time.seconds(1))
+    stale_error = PlaybackError(
+        generation=old_state.generation,
+        device_epoch=old_state.device_epoch,
+        kind=PlaybackErrorKind.MEDIA,
+        code="stale",
+        message="stale result",
+    )
+    stale_finished = PlaybackWorkerFinished(
+        generation=old_state.generation,
+        device_epoch=old_state.device_epoch,
+        kind=PlaybackWorkerKind.AUDIO,
+    )
+
+    assert coordinator.accept_video_frame(old_video) is sought
+    assert coordinator.accept_pcm_buffered(old_pcm) is sought
+    assert coordinator.accept_error(stale_error) is sought
+    assert coordinator.accept_worker_finished(stale_finished) is sought
+    assert harness.device.queued_blocks == ()
+
+    before_close_generation = coordinator.state.generation
+    closed = coordinator.close()
+    assert closed.playback_status is PlaybackStatus.CLOSED
+    assert closed.generation == before_close_generation + 1
+    assert harness.audio_decoder.retained_tasks == 0
+    assert harness.video_decoder.retained_tasks == 0
+    assert harness.device.queued_blocks == ()
+    assert coordinator.accept_pcm_buffered(old_pcm) is closed
+    with pytest.raises(RuntimeError, match="closed"):
+        coordinator.play()
+
+
+def test_seek_uses_nearest_edit_frame_and_negative_seek_is_structured_error() -> None:
+    harness = _linked_harness()
+
+    aligned = harness.coordinator.seek(Time(3, 100))
+    invalid = harness.coordinator.seek(Time(-1, 100))
+
+    assert aligned.position == Time(1, 25)
+    assert invalid.playback_status is PlaybackStatus.ERROR
+    assert invalid.error is not None
+    assert invalid.error.kind is PlaybackErrorKind.CORE
+    assert invalid.error.code == "invalid_time"
+
+
+def _linked_harness(*, duration: Time = Time.seconds(4)) -> _Harness:
+    scenario = make_linked_av_scenario(
+        source_rate=None,
+        video_bound=True,
+        audio_bound=True,
+        duration=duration,
+    )
+    return _harness(scenario.project, scenario.timeline.id)
+
+
+def _harness(project, timeline_id: str) -> _Harness:
+    clock = FakePlaybackClock()
+    device = FakeAudioDevice()
+    audio_decoder = FakeAudioDecoder()
+    video_decoder = FakeVideoDecoder()
+    coordinator = AVPreviewCoordinator(
+        project=project,
+        timeline_id=timeline_id,
+        clock=clock,
+        audio_device=device,
+        audio_decoder=audio_decoder,
+        video_decoder=video_decoder,
+    )
+    return _Harness(
+        coordinator=coordinator,
+        clock=clock,
+        device=device,
+        audio_decoder=audio_decoder,
+        video_decoder=video_decoder,
+    )
+
+
+def _prime_audio_playback(harness: _Harness) -> None:
+    harness.coordinator.play()
+    if harness.video_decoder.pending_request is not None:
+        harness.coordinator.accept_video_frame(harness.video_decoder.complete_next())
+    assert harness.audio_decoder.pending_requests
+    harness.coordinator.accept_pcm_buffered(harness.audio_decoder.complete_next())
+    assert harness.coordinator.state.playback_status is PlaybackStatus.PLAYING
