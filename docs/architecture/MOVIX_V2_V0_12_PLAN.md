@@ -4,7 +4,7 @@
 
 - 状态：设计已于 2026-07-17 经战略总对话确认。
 - 实施授权：未授权。本计划的确认不授权任何 Python/Qt 实现、依赖变更或 Git 提交。
-- 子阶段状态：v0.12.1 已于 2026-07-17 形成完整推荐设计，待用户完成设计、视觉与交互审阅；v0.12.2 仍未授权。
+- 子阶段状态：v0.12.1 已于 2026-07-17 完成推荐设计并经用户审阅接受；Light/Dark、DPI 和真实窗口手感留待 v0.12.2 实现后人工验收。下一步是 v0.12.2 纯设计评审，Qt 实现仍未授权。
 - 前置状态：v0.1–v0.11 均已完成；v0.11.3 与 v0.11 已于 2026-07-16 完成自动、真实导出和 Windows 交互人工验收。
 - 阶段重划：v0.12 不承担正式发布、安装包、签名、升级渠道、受控发行 runtime 或发布法律审批。上述内容整体延后到用户明确决定正式发布时的独立阶段。
 - 真实来源：产品与架构边界以当前 Product/Architecture 文档及 ADR 为准；公开格式和行为以长期契约与契约测试为准；当前实现以代码与测试结果为准；当前阶段状态以 `docs/PROJECT_CONTEXT.md` 为准。
@@ -389,7 +389,7 @@ ADR-0002 已固定的 development/reference 与正式分发边界继续有效；
 
 #### 11.1.1 推荐方案与设计状态
 
-v0.12.1 采用一套固定推荐方案，不保留并列候选：
+v0.12.1 采用一套固定推荐方案，不保留并列候选；该方案已于 2026-07-17 经用户审阅接受：
 
 > 使用单工程、单主窗口、固定上下分区和固定右侧辅助区。素材在左，画布预览在上部中央，Timeline 横跨底部；导出使用右侧辅助区，未来属性检查器复用同一稳定位置但当前不显示。所有业务操作通过统一 command/intent 路由进入 app，不由 Widget、Scene 或 `QGraphicsItem` 直接修改工程。
 
@@ -642,7 +642,7 @@ Global Toolbar 只放 `New / Open / Import | Undo / Redo | Save | Export`。所�
 | 步骤 | 主入口与用户反馈 | 失败或取消路径 |
 | --- | --- | --- |
 | 1. 首次启动 | Welcome 显示 New、Open、空 recent；有 recovery 时显示醒目卡片 | settings 损坏回默认，不阻止启动；诊断记录稳定 code |
-| 2. 新建工程 | `File > New` 或 Welcome；直接打开 native Save dialog，默认 `.movix`；app 使用已确认产品默认 `25/1` 创建空 Timeline并原子首次保存，成功后进入 clean 空工程 | cancel 保持原页面/原 Project；目标存在先确认；序列化/权限/磁盘失败不激活新 Project、不覆盖旧文件 |
+| 2. 新建工程 | `File > New` 或 Welcome；直接打开 native Save dialog，默认 `.movix`；app 使用 v0.12.2 设计评审明确决定的 edit rate 创建空 Timeline并原子首次保存，成功后进入 clean 空工程 | edit rate 未决时不得由 Qt 顺手选择或开始实现；cancel 保持原页面/原 Project；目标存在先确认；序列化/权限/磁盘失败不激活新 Project、不覆盖旧文件 |
 | 3. 打开工程 | `File > Open`/Recent；filter 优先 `.movix` 与 legacy `.movix.json`，最终以 schema 校验，不仅凭扩展名 | corrupt/unsupported 使用 modal 错误摘要；当前 Project 不变；可打开 Diagnostics/返回 |
 | 4. legacy 输入 | v0.1 或 `.movix.json` 只读加载并在标题/状态栏标记 legacy source | 普通 Save 转为 Save As，默认 sibling `.movix`；不自动覆盖/迁移 legacy 源 |
 | 5. 导入一个或多个媒体 | Media `Import` 或 `Ctrl+I`；native multi-file dialog后进入 modal import review，后台 probe，逐文件显示结果 | probe cancel 时 Project 不变；错误留在对应行，可移除失败文件后继续；confirm 前不提交 |
@@ -778,47 +778,52 @@ canvas/export preset 的唯一 session owner应位于app层纯状态，初值为
 8. **MediaLibrary/Thumbnail DTO**：Asset/stream/online/thumbnail request/result纯值、bounded worker/cache、generation/revision stale过滤；QImage/QPixmap留在Qt adapter。
 9. **Relink/Recovery/Diagnostics契约**：分别在v0.12.4实现前固定严格候选验证、独立snapshot/index、redaction和platform directory ports。
 10. **命令可用性模型**：统一`enabled + reason_code + user_text`，让menu、toolbar、shortcut和status bar不产生四套判断。
+11. **新工程 edit rate 产品政策**：在 v0.12.2 设计评审中明确固定产品默认值或普通用户可理解的选择流程，并说明其对 Preview/Export CFR 的共同约束；该决定属于 app/产品契约，不得由 Qt 控件、当前媒体或导出 preset 自动猜测。
 
-上述1、2、10是v0.12.2实现前置；3–8主要是v0.12.3前置；9是v0.12.4前置。任何实现若要求Qt直接读取/替换Project、计算source/sample/PTS/binding/encoding，必须停止并先补契约。
+上述1、2、10、11是v0.12.2实现前置；3–8主要是v0.12.3前置；9是v0.12.4前置。任何实现若要求Qt直接读取/替换Project、计算source/sample/PTS/binding/encoding，必须停止并先补契约。
 
 #### 11.1.14 v0.12.2 可直接采用的验收清单
 
 v0.12.2评审和实现应逐项验收：
 
-1. 存在独立产品application/composition root和`QMainWindow`；`examples/timeline_viewer.py`不再承担产品壳职责；
-2. Welcome与Editor是明确页面；无工程时不创建demo，New/Open失败不替换当前页面/Project；
-3. Menu、Toolbar、Status Bar与命令identity符合11.1.6；同一QAction被menu/toolbar复用；未实现的后续命令不伪装可用；
-4. 默认1440×900、最小1024×680、56/44 vertical split、Media/Preview/Auxiliary边界符合设计；restore会clamp off-screen/非法sizes；
-5. Preview和Timeline不能被关闭/拖出；Media仅显式折叠；Export Panel按需占用固定右侧辅助区，关闭Panel不取消job；
-6. 当前Timeline move/trim/split/delete/undo/redo和A/V Preview接入产品壳，拒绝/ERROR不再只写stderr；
-7. Export继续显式preset/provider、单job、覆盖确认、progress/cancel/retry/open-output；编辑中的新变化不改变active job snapshot；
-8. `DocumentSession`统一new/open/recent/save/save-as/close/dirty；`.movix`默认，legacy打开不自动改写，普通Save转Save As；
-9. New/Save/Save As使用原子保存；成功才推进baseline，失败保持Project/history/dirty/path/旧文件；
-10. dirty Close/New/Open/Exit共用Save/Discard/Cancel；Save失败不关闭；active export共用wait/cancel close gate；
-11. Text input focus下Delete/Space/Left/Right/Home/Ctrl+Z不触发Timeline/Playback；Timeline focus和disabled reason有自动测试；
-12. Light/Dark来自集中semantic tokens；切换不改变Project canonical JSON、history cursor、dirty、preview position或export state；现有Scene/Preview硬编码色不继续扩散；
-13. 普通信息、Panel error、global non-modal strip、modal和Diagnostics边界按11.1.10实现；结构化code驱动恢复建议，不解析英文message；
-14. 所有platform adapter、worker和timer在关闭后释放；rapid open/close/save/play/export不出现thread destroyed、traceback或退出挂起；
-15. Windows/Linux Qt offscreen测试准确报告skip；真实窗口人工检查窗口最小尺寸、splitter、菜单、focus、Light/Dark和高DPI；
-16. v0.12.2只实现其授权范围，不提前实现relink/recovery/thumbnail/canvas算法，不引入installer、依赖升级或正式provider。
+1. 实现前的纯设计评审已经明确新工程 edit rate、`DocumentSession`、完整 dirty baseline、原子保存和 command-state 契约；Qt 不拥有这些决定；
+2. 存在独立产品application/composition root和`QMainWindow`；`examples/timeline_viewer.py`不再承担产品壳职责；
+3. Welcome与Editor是明确页面；无工程时不创建demo，New/Open失败不替换当前页面/Project；
+4. Menu、Toolbar、Status Bar与命令identity符合11.1.6；同一QAction被menu/toolbar复用；未实现的后续命令不伪装可用；
+5. 默认1440×900、最小1024×680、56/44 vertical split、Media/Preview/Auxiliary边界符合设计；restore会clamp off-screen/非法sizes；
+6. Preview和Timeline不能被关闭/拖出；Media仅显式折叠；Export Panel按需占用固定右侧辅助区，关闭Panel不取消job；
+7. 当前Timeline move/trim/split/delete/undo/redo和A/V Preview接入产品壳，拒绝/ERROR不再只写stderr；
+8. Export继续显式preset/provider、单job、覆盖确认、progress/cancel/retry/open-output；编辑中的新变化不改变active job snapshot；
+9. `DocumentSession`统一new/open/recent/save/save-as/close/dirty；`.movix`默认，legacy打开不自动改写，普通Save转Save As；
+10. New/Save/Save As使用原子保存；成功才推进baseline，失败保持Project/history/dirty/path/旧文件；
+11. dirty Close/New/Open/Exit共用Save/Discard/Cancel；Save失败不关闭；active export共用wait/cancel close gate；
+12. Text input focus下Delete/Space/Left/Right/Home/Ctrl+Z不触发Timeline/Playback；Timeline focus和disabled reason有自动测试；
+13. Light/Dark来自集中semantic tokens；切换不改变Project canonical JSON、history cursor、dirty、preview position或export state；现有Scene/Preview硬编码色不继续扩散；
+14. 普通信息、Panel error、global non-modal strip、modal和Diagnostics边界按11.1.10实现；结构化code驱动恢复建议，不解析英文message；
+15. 所有platform adapter、worker和timer在关闭后释放；rapid open/close/save/play/export不出现thread destroyed、traceback或退出挂起；
+16. Windows/Linux Qt offscreen测试准确报告skip；真实窗口人工检查窗口最小尺寸、splitter、菜单、focus、Light/Dark和高DPI；
+17. v0.12.2只实现其授权范围，不提前实现relink/recovery/thumbnail/canvas算法，不引入installer、依赖升级或正式provider。
 
 自动测试不能代替真实视觉确认。v0.12.2完成时仍须按仓库UI规则提供Windows手动命令和清单；Linux真实smoke属于v0.12最终门槛，但shell阶段应尽早执行一次。
 
-#### 11.1.15 未决风险、用户确认项与停止条件
+#### 11.1.15 已确认决策、未决问题、后置人工验收与停止条件
 
-本设计给出推荐值，但以下内容必须由用户在v0.12.2授权前进行真实设计审阅：
+用户已于 2026-07-17 明确接受：
 
-- 接受“底部Timeline横跨全宽、左Media、中央Preview、右侧按需Export/未来Inspector槽”的唯一布局；
-- 接受默认1440×900、最小1024×680、上部/Timeline为56/44及Media/Auxiliary建议宽度；
-- 接受New Project先选择`.movix`路径并原子创建，而不是先进入未保存Untitled会话；
-- 接受新工程不暴露专业frame-rate设置，暂沿用app显式产品默认`25/1`；若不同意，需先设计普通用户可理解的创建选项；
-- 接受legacy v0.1或`.movix.json`打开后普通Save强制转Save As到`.movix`，不就地覆盖legacy源；
-- 接受Asset selection不切换source preview、Clip selection不自动seek，Preview始终是Timeline program monitor；
-- 接受Add to Timeline使用用户确认stream的完整共同合法range并append到Timeline末尾，整个linked pair作为一个可undo history动作；
-- 接受canvas每个Project session初值None，必须显式选横/竖，且不写Project或跨session自动恢复；
-- 接受Export为非模态右侧任务，运行时允许继续编辑/保存，但禁止切换/关闭Project直至完成或取消；
-- 审阅Light/Dark视觉层级、实际文字长度、图标辨识、warning/offline/selection非颜色表达和125%–200%DPI；
-- 审阅Welcome、空工程、recovery card、dirty close、save failed和offline的真实窗口操作手感。
+- 当前首版信息架构、默认布局与比例；真实窗口 smoke 只可微调比例，不得改变信息架构；
+- New Project 先选择 `.movix` 路径，以原子创建和恢复语义优先；
+- legacy 工程普通 Save 强制转 Save As，不静默覆盖或迁移原文件；
+- v0.12 不建设 source monitor，Asset selection 不改变 Timeline program preview；
+- Add to Timeline 使用用户确认 stream 的完整共同合法 range、append 到 Timeline 末尾，并作为一次可 undo 的 linked pair history 动作；
+- canvas 每个 Project session 初值为 None，必须显式选择且不进入 Project JSON；
+- 本节其余菜单、状态、焦点、反馈和任务边界可作为后续设计评审基线。
+
+唯一尚未确定的 v0.12.2 产品决策是**新工程 edit rate**。`25/1` 只是当前示例/bootstrap 默认，不是已确认的产品默认。v0.12.2 设计评审必须明确固定默认值或选择流程，并同步 Preview/Export CFR 约束；Qt 实现不得顺手选定。
+
+以下内容依赖真实 Widget 和主题实现，只能在 v0.12.2 实现后人工验收，不是授权实现前的条件：
+
+- Light/Dark 视觉层级、实际文字长度、图标辨识、warning/offline/selection 的非颜色表达和 125%–200% DPI；
+- Welcome、空工程、dirty close、save failed 等 v0.12.2 已实现状态的真实窗口操作手感；recovery/offline 的完整手感分别留到其实现子阶段。
 
 已知风险：
 
@@ -832,8 +837,8 @@ v0.12.2评审和实现应逐项验收：
 
 停止条件：
 
-1. 用户未确认上述主布局和高风险交互，不开始v0.12.2 shell实现；
-2. v0.12.2若无法先固定DocumentSession、原子保存和command state，不以Qt临时字段绕过；
+1. 未先完成 v0.12.2 纯设计评审并决定新工程 edit rate、`DocumentSession`、完整 dirty baseline、原子保存和 command-state 契约，不开始 Qt shell 实现；
+2. v0.12.2 若无法先固定上述契约，不以 Qt 临时字段绕过；
 3. 任何失败/取消会破坏Project/history/dirty/旧文件/recovery/成功output时立即停止；
 4. 需要QDock任意布局、多工程tab、source monitor、专业frame-rate/codec面板才能继续时，回流产品边界而非扩张；
 5. 需要修改Project JSON保存playhead/selection/canvas/theme/window/recent/export状态时，必须另行长期契约评审；
@@ -843,11 +848,22 @@ v0.12.2评审和实现应逐项验收：
 
 本节已经固定主窗口、默认布局、尺寸/缩放/折叠、区域职责、菜单/Toolbar/快捷键、主链路、状态/恢复、焦点/选择、反馈层级、长任务、状态所有权、跨平台/DPI和v0.12.2验收条件。
 
-设计完成只表示满足进入v0.12.2设计评审的文档条件；仍需用户审阅11.1.15中的视觉/交互决策。用户确认设计并单独授权前，不得开始v0.12.2实现。
+v0.12.1 已完成并经用户审阅接受，满足进入 v0.12.2 纯设计评审的条件。Light/Dark、DPI 和真实窗口手感属于实现后的人工验收，不阻塞设计授权；v0.12.2 实现仍需在纯设计评审完成后获得单独授权。
 
 ### 11.2 v0.12.2 产品外壳、主题与工程生命周期
 
-前置门槛：v0.12.1 设计经战略确认；v0.12.2 获单独实现授权。
+当前状态：尚未开始。下一步只进行 v0.12.2 纯设计评审，不直接实现 Qt。
+
+设计评审必须优先固定：
+
+- app `DocumentSession` 及 active Project/path/session lifecycle；
+- 覆盖 history 与非 history Project mutation 的完整 dirty baseline；
+- New/Save/Save As 的原子保存、失败与 baseline 推进契约；
+- menu/toolbar/shortcut 共用的 command-state 与禁用原因契约；
+- 新工程 edit rate 的产品政策及其 Preview/Export CFR 一致性；
+- v0.12.2 实现前聚焦同步 `EXPORT_COORDINATION_V0_1.md` 与 `EXPORT_BACKEND_V0_1.md` 的旧阶段分配，把正式发布责任明确延后；该同步不需要新 ADR，也不改变 export 公开行为。
+
+前置门槛：v0.12.1 设计已审阅接受；上述 v0.12.2 设计经用户确认；v0.12.2 再获得单独实现授权。
 
 范围：
 

@@ -174,9 +174,9 @@ v0.9 的完成范围仅为真实素材导入与关联 A/V 编辑基础；不代�
 
 当前产品路线固定为：v0.9真实素材导入与关联A/V编辑；v0.10桌面带声音A/V同步预览；v0.11最小硬切MP4导出与首个端到端闭环；v0.12桌面产品UI、工程生命周期与错误恢复。v0.11.3与v0.11已于2026-07-16最终验收完成。当前plan、backend与coordination公开行为分别见`docs/export/EXPORT_PLAN_V0_1.md`、`docs/export/EXPORT_BACKEND_V0_1.md`和`docs/export/EXPORT_COORDINATION_V0_1.md`；`ExportPlan`只冻结Project语义，不冻结源媒体字节，source revision仍无完整内容哈希。当前竖屏输出采用完整fit与black padding，不crop、不stretch；预览尚不模拟所选导出画布。
 
-v0.12“桌面产品UI、工程生命周期与错误恢复”总边界已于2026-07-17获得战略确认，见`docs/architecture/MOVIX_V2_V0_12_PLAN.md`；实施仍未授权。计划固定`.movix`继续承载Project JSON v0.2且普通保存不使用ZIP；第一代继续使用Qt Widgets + QGraphicsView并建立Light/Dark语义主题；补齐产品主窗口、素材区、Timeline playhead/最小缩略图、画布感知预览、原子保存、dirty close、offline relink、crash recovery和诊断。Windows/Linux在v0.12完成同一平台无关语义、CI/offscreen及开发环境真实窗口兼容验证，但不做installer或正式支持声明；转场、特效、关键帧、插件系统、QML迁移与专业NLE能力明确延后。v0.12.1推荐设计已于同日写入阶段计划，固定单工程QMainWindow、固定Media/Preview/Timeline/右侧辅助区、菜单命令、状态/焦点/反馈和v0.12.2验收边界，当前待用户设计与真实视觉交互审阅。
+v0.12“桌面产品UI、工程生命周期与错误恢复”总边界已于2026-07-17获得战略确认，见`docs/architecture/MOVIX_V2_V0_12_PLAN.md`；实施仍未授权。计划固定`.movix`继续承载Project JSON v0.2且普通保存不使用ZIP；第一代继续使用Qt Widgets + QGraphicsView并建立Light/Dark语义主题；补齐产品主窗口、素材区、Timeline playhead/最小缩略图、画布感知预览、原子保存、dirty close、offline relink、crash recovery和诊断。Windows/Linux在v0.12完成同一平台无关语义、CI/offscreen及开发环境真实窗口兼容验证，但不做installer或正式支持声明；转场、特效、关键帧、插件系统、QML迁移与专业NLE能力明确延后。v0.12.1推荐设计已于同日写入阶段计划并经用户审阅接受，固定单工程QMainWindow、固定Media/Preview/Timeline/右侧辅助区、菜单命令、状态/焦点/反馈和v0.12.2验收边界。Light/Dark、DPI和真实窗口手感留待实现后人工验收；新工程edit rate是唯一未决产品决策，不得由Qt顺手选定。
 
-已接受的ADR-0002及v0.11最终证据固定：当前含libx264 DLL的wheel只用于development/reference与测试，不进入正式安装包；h264_mf software仍只是当前单机非分发candidate。V2颜色政策是已战略授权并验收通过的profile revision 2，不改变provider revision。2026-07-17阶段重划后，正式build、wheel/DLL、installer、SBOM、许可证材料与法律/发布审批统一延后到用户明确决定发布时的独立阶段，不再是v0.12完成门槛。下一步是审阅v0.12.1主窗口与信息架构设计；审阅完成不自动授权或开始v0.12.2。
+已接受的ADR-0002及v0.11最终证据固定：当前含libx264 DLL的wheel只用于development/reference与测试，不进入正式安装包；h264_mf software仍只是当前单机非分发candidate。V2颜色政策是已战略授权并验收通过的profile revision 2，不改变provider revision。2026-07-17阶段重划后，正式build、wheel/DLL、installer、SBOM、许可证材料与法律/发布审批统一延后到用户明确决定发布时的独立阶段，不再是v0.12完成门槛。下一步是v0.12.2纯设计评审，优先固定`DocumentSession`、完整dirty baseline、原子保存、command-state和新工程edit rate；仍不直接实现Qt。实现前还应聚焦同步两份export文档的旧阶段分配，不需要新ADR。
 
 ## 5. 按任务阅读文档
 
