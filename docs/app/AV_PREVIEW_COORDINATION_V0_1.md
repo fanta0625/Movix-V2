@@ -8,7 +8,7 @@
 - 阶段来源：`MOVIX_V2_V0_10_PLAN.md` 第 6–8、11–12、17 节。
 - 真实来源：本文与 `tests/app/test_av_preview_*.py`、`tests/app/test_playback_fakes.py` 共同固定公开行为。
 
-本文定义平台无关的 A/V transport 状态、master clock observation、buffer/sync 调度、纯端口、fake 实现、错误和生命周期。它不定义 PyAV decode/resample、真实 PCM backend、QAudioSink、Qt adapter、真实声卡、输出格式协商实现或真实设备调优。
+本文定义平台无关的 A/V transport 状态、master clock observation、buffer/sync 调度、纯端口、fake 实现、错误和生命周期。v0.10.3 的 `PyAVAudioDecoderAdapter` 与 `QtAudioDeviceAdapter` 已实现这些端口，但 PyAV decode/resample、QAudioSink、输出格式协商及设备调优仍是 adapter 实现细节，不改变本文公开状态机契约。
 
 ## 2. 模块与依赖边界
 

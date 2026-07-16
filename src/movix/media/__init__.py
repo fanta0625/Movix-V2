@@ -11,6 +11,13 @@ from .audio_time import (
 from .binding import select_bound_stream
 from .errors import MediaError, MediaErrorDetails
 from .importing import import_probed_asset
+from .playback_audio import (
+    AudioDecodeCancelled,
+    DecodedAudioSegment,
+    DecodedPCMBlock,
+    PyAVAudioDecodeRequest,
+    decode_audio_with_pyav,
+)
 from .probe import (
     CadenceProbeMode,
     IgnoredStream,
@@ -24,9 +31,12 @@ from .probe import (
 
 __all__ = [
     "AudioOutputSpec",
+    "AudioDecodeCancelled",
     "AudioSampleFormat",
     "AudioSampleWindow",
     "CadenceProbeMode",
+    "DecodedAudioSegment",
+    "DecodedPCMBlock",
     "IgnoredStream",
     "MediaDiagnostic",
     "MediaError",
@@ -35,7 +45,9 @@ __all__ = [
     "ProbedAudioStream",
     "ProbedStream",
     "ProbedVideoStream",
+    "PyAVAudioDecodeRequest",
     "audio_sample_index_at_or_after",
+    "decode_audio_with_pyav",
     "import_probed_asset",
     "map_audio_physical_time_to_timeline",
     "probe_local_media",

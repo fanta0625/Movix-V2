@@ -2,9 +2,9 @@
 
 ## 文档状态
 
-- 状态：设计已战略确认；v0.10.1、v0.10.2 已完成；`ADR-0001` 已于 2026-07-16 战略终审接受并明确授权 v0.10.3。当前进入 v0.10.3 真实 backend 实施，v0.10 全阶段仍在进行中。
+- 状态：设计已战略确认；v0.10.1–v0.10.3 已完成。`ADR-0001` 已接受且 v0.10.3 单设备验证义务已回写；当前等待 v0.10.4 正式 Qt transport 接入与阶段验收，v0.10 全阶段仍在进行中。
 - 设计日期：2026-07-15。
-- 前置成果：v0.1 至 v0.9 已完成；v0.10.1 新增平台无关 preview audio resolution、sample-grid/phase 纯 API、独立契约和语言无关向量；v0.10.2 新增纯 `AVPreviewCoordinator`、状态/端口 DTO、确定性 fake clock/device/decoder、buffer/sync/EOS 调度及 editing refresh 接入。当前自动测试基线为 561 passed、0 skipped，PySide6、PyAV 与既有真实 Qt/media 测试均实际执行，v0.9 bound/unbound 真实窗口 smoke 已由用户确认通过。
+- 前置成果：v0.1 至 v0.9 已完成；v0.10.1 新增平台无关 preview audio resolution、sample-grid/phase 纯 API、独立契约和语言无关向量；v0.10.2 新增纯 `AVPreviewCoordinator`、状态/端口 DTO、确定性 fake clock/device/decoder、buffer/sync/EOS 调度及 editing refresh 接入；v0.10.3 新增 PyAV phase-correct 连续 PCM backend、bounded continuous video adapter、QAudioSink adapter、同步 fixture 和真实设备技术验证。当前自动测试基线为 581 passed、0 skipped。
 - 本阶段定位：在不改变 Core 工程真相、Project JSON 或 editing history 的前提下，为第一代 Qt 桌面产品建立可播放、可暂停、可 seek、可跨硬切/gap/相邻 Clip 边界运行的带声音 A/V 同步预览。
 - 真实来源：本文固定战略总对话确认后的 v0.10 阶段契约；v0.10.1 的公开 sample/time 行为写入 `docs/media/AUDIO_PLAYBACK_RESOLUTION_V0_1.md` 与语言无关向量，v0.10.2 的平台无关 transport 行为写入 `docs/app/AV_PREVIEW_COORDINATION_V0_1.md`。契约和测试固定已实现公开行为，后续真实 backend/Qt 实际运行行为仍以对应代码与测试为准。
 - 历史冲突处理：v0.8 历史计划开头仍保留“最终鼠标复测等待中”、mobile-first 与 Qt reference-only 旧状态，v0.9 已完成计划仍把“进入 v0.10 独立设计”记作当时下一步；当前 PROJECT_CONTEXT、产品/可移植性文档、本计划状态与本任务输入已明确 v0.8/v0.9 完成、desktop-first 路线及 v0.10 战略确认。本文沿用当前来源，不追改已完成历史计划。
@@ -716,7 +716,7 @@ v0.10 初始工程调优值：
 - pause 期间 queue 不超过 hard cap；seek/edit/close 立即清空。
 - QAudioSink 只接收当前 generation/epoch、连续 output indexes 的 PCM block。发现 index gap/overlap 是内部 playback error，不能写入 device。
 
-这些值是当前实现起点，不进入 Project/Project JSON/history，也不是永久公共格式或跨版本 wire 契约。v0.10.2 的 fake 测试使用当前默认；v0.10.3 必须在 Windows 真实设备测量后验证，可凭可复现证据调整，并把阶段采用值和理由写回 ADR、实现默认与测试默认，不能留下不可见 magic numbers。
+这些值是当前实现起点，不进入 Project/Project JSON/history，也不是永久公共格式或跨版本 wire 契约。v0.10.2 的 fake 测试使用当前默认；v0.10.3 已完成 Windows 单设备测量并把保留理由写回 ADR，结果没有触发默认值调整。后续多设备证据仍可按相同门槛调整，不能留下不可见 magic numbers。
 
 ### 8.3 generation、epoch 与取消
 
@@ -859,7 +859,7 @@ desktop-preview = [
 - PyAV 和 PySide6 已是 optional runtime。
 - v0.10 只开始使用 PySide6.QtMultimedia.QAudioSink，不把它变成 Core runtime。
 - 本设计不修改 pyproject.toml；实施前仍应验证 PySide6 6.8 与当前 6.11 环境的 API 交集。
-- 2026-07-15 PyPI 已存在 PyAV 18，但仓库明确声明 av>=16,<18，当前 fixture/测试基线是 17.1.0；本计划不授权升级。v0.10.3 应按实际安装的 17.x API/源码复核，任何版本范围变化单独回战略总对话。
+- 2026-07-15 PyPI 已存在 PyAV 18，但仓库明确声明 av>=16,<18，当前 fixture/测试基线是 17.1.0；本计划不授权升级。v0.10.3 已按实际安装的 17.1.0 API/行为验证，任何版本范围变化单独回战略总对话。
 - v0.12 再决定正式产品 bundle、FFmpeg/Qt 许可审计、安装器和平台 matrix。
 
 ### 10.4 ADR
@@ -1072,7 +1072,7 @@ FakeDecoder 至少能：
 | Qt offscreen | 每个 QAudioFormat 候选逐一 `isFormatSupported`、QAudioSink processed-duration adapter、不反推 frame count、sink state/EOS、panel 状态、timer 只唤醒不推进真相 |
 | real media | flash/tone marker、multi-stream binding、offset、adjacent cuts、gap、EOS、video-only |
 
-截至 v0.10.2，表中 pure audio mapping、app plan、state machine、fake device、sync scheduler 和 cancellation 六层已由纯测试覆盖；PyAV audio integration、Qt offscreen 新音频路径与 real media/audible 证据仍属于 v0.10.3–v0.10.4。
+截至 v0.10.3，表中 pure audio mapping、app plan、state machine、fake device、sync scheduler、cancellation、PyAV audio integration 和 Qt/QAudioSink 技术路径均已有自动或真实设备证据；正式 Qt 产品路径与用户可听确认仍属于 v0.10.4。
 
 ### 12.4 fixtures
 
@@ -1189,7 +1189,7 @@ offscreen、fake device 或“QAudioSink start 成功”都不能替代真实扬
 - `FakePlaybackClock`、`FakeAudioDevice`、`FakeAudioDecoder`、`FakeVideoDecoder` 已覆盖 preroll、水位/cap、gap silence、future hold、late drop、hard rebuffer、组合 EOS、underrun、clock clamp/discontinuity、错误、stale result 与 close。
 - `TimelineEditCoordinator` 可显式接入同 Project/Timeline 的 A/V coordinator；edit、undo、redo 和 rejected edit 均先 reset/cancel 再刷新 generation，legacy `preview_state` 只作兼容投影。
 - `docs/app/AV_PREVIEW_COORDINATION_V0_1.md` 已固定迁移职责和公开行为；v0.9 正式 Qt 静音单帧路径保持不变，本子版本未修改 Qt 或接入真实 backend。
-- v0.10.2 新增 36 项测试；App/preview 定向回归 69 passed，全量基线 561 passed、0 skipped。Project JSON、Simple Plan、Core、依赖、PyAV/Qt、真实 fixture 均未修改；其后 `ADR-0001` 已终审接受并授权 v0.10.3，下一步为真实 backend 实施。
+- v0.10.2 新增 36 项测试；当时 App/preview 定向回归 69 passed、全量基线 561 passed、0 skipped。Project JSON、Simple Plan、Core、依赖、PyAV/Qt、真实 fixture 均未修改；其后的 `ADR-0001` 终审与 v0.10.3 实施现均已完成。
 
 目标：
 
@@ -1203,6 +1203,17 @@ offscreen、fake device 或“QAudioSink start 成功”都不能替代真实扬
 - movix.app不导入PyAV/PySide6；不改依赖。
 
 ### v0.10.3 PyAV连续音频后端与Qt QAudioSink adapter
+
+状态：已完成。实现结果：
+
+- `movix.media` 公开 immutable `PyAVAudioDecodeRequest`、`DecodedPCMBlock`、`DecodedAudioSegment`、协作取消标记与同步 worker-side decode 入口；PyAV 对象不越过 media 边界。
+- backend 按 container global index、kind 与可选 format ID 严格选流，按物理 first PTS 和保存的 A/V presentation offset 校验素材，以 Timeline phase 重基每个 `AudioResampler` input PTS，并裁到唯一 absolute output grid。
+- `movix.ui.qt` 提供单 worker `PyAVAudioDecoderAdapter`、逐候选精确验证的格式协商和 writable-QIODevice `QtAudioDeviceAdapter`；只向 app 暴露 `processed_duration: Time` 与纯 sink state。
+- `PyAVVideoDecoderAdapter` 把既有严格单帧 decode 组装成 bounded one-worker port，实际 Qt image 留在 Qt 私有 DTO，仅向 app 转发 Timeline presentation 纯 frame；replacement/generation/cancel/close 过滤不形成第二套 transport。
+- generation/device epoch、bounded PCM、absolute index 连续性、reset/cancel/close、stale result/error/finished 与结构化 media/device failure 均在 adapter 边界落实；v0.9 静音单帧正式 Qt 路径未修改。
+- 新增可再生成的 32 秒 flash/tone MP4、30 秒 bound Project、README 与 SHA-256；新增 20 项 PyAV/Qt 测试，全量基线 581 passed、0 skipped。
+- Windows 11、PySide6/Qt 6.11.1、PyAV 17.1.0、`USB2.0 Device` 技术 smoke 为 30.240 秒：两条真实 PyAV pipeline 解码 738 个视频帧并识别全部 30 个 flash marker；首选 48 kHz stereo Int16 支持，请求/实际 buffer 均 19,200 bytes，调度侧最大 skew 40 ms，underrun/hard rebuffer/warning/traceback 均为 0，rapid seek/close 后 retained audio/video task 均为 0。详细版本与限制见 ADR-0001 validation record。
+- 未新增或升级依赖，未改 Core、Project JSON、Simple Plan、history 或正式 Qt transport。现有 tuning 默认保留；单设备结果不构成多设备或声学呈现保证。
 
 目标：
 
@@ -1349,7 +1360,7 @@ v0.10.1–v0.10.4属于同一A/V预览能力族，全部写入本计划，不为
 5. transport：pause保留设备observation精度下的exact continuous `Time`，不是声学sample-exact时间戳；seek仍对齐最近edit frame；seek/edit/refresh reset旧PCM，若此前playing则preroll后自动恢复；EOS必须结合已提交范围、无pending、processed observation与sink drain state，最终规范到duration。
 6. 输出格式：优先48k stereo Int16，失败后接受受限device preferred mono/stereo格式；每个候选都必须逐一通过当前`QAudioDevice.isFormatSupported`精确验证，不从能力范围猜组合；v0.10不承诺surround。
 7. backend：PyAV decode/resample + QAudioSink QIODevice；QMediaPlayer不作真相，sounddevice/miniaudio只作触发式备选。
-8. ADR：桌面playback backend/master clock 已写入并正式接受 `ADR-0001`，v0.10.3 已获实现授权。任何依赖范围、版本范围或非调优契约变化仍需单独战略确认。
+8. ADR：桌面playback backend/master clock 已写入并正式接受 `ADR-0001`，v0.10.3 已完成且验证记录已回写。任何依赖范围、版本范围或非调优契约变化仍需单独战略确认。
 9. buffer默认：20ms block、100ms preroll、60/250ms水位、500ms上限、请求100ms sink ring均为v0.10初始工程调优值，不进入Project/JSON或永久公共格式；v0.10.3可凭真实设备证据调整，并同步ADR、实现与测试默认。
 10. 阶段拆分：按v0.10.1契约、v0.10.2纯状态/fakes、v0.10.3真实backend、v0.10.4正式Qt验收四步实施。
 
@@ -1363,11 +1374,11 @@ v0.10只有同时满足以下项目才完成：
 2. 平台无关audio resolution/sample-grid契约和向量落地。（v0.10.1 已完成）
 3. 逻辑Time、physical PTS/sample和output sample三层没有混用或回写，resampler Timeline phase由向量和真实backend共同证明。
 4. adjacent cut、gap、outside、组合EOS的半开边界、sample count与相邻phase确定。
-5. audio processed-duration observation master、soft/hard sync与drift策略由fake-clock测试覆盖；调优值按当前ADR/测试默认一致。（纯 app/fake 部分已由 v0.10.2 完成；真实设备证据待 v0.10.3）
+5. audio processed-duration observation master、soft/hard sync与drift策略由fake-clock测试覆盖；真实 QAudioSink 单设备证据已回写 ADR，调优值按当前ADR/测试默认一致。
 6. play/pause/seek/edit refresh清旧frame和旧PCM，stale generation不可见/不可听。（纯 app/fake 部分已由 v0.10.2 完成）
 7. strict video/audio binding、offset、offline与decode错误不回退。
 8. PyAV和QAudioSink只在media/Qt边界；Core/editing/app无第三方污染。
-9. buffer、worker、取消和close无无界增长或已知fixture挂起。（纯端口/fake 部分已由 v0.10.2 完成；真实 worker 待 v0.10.3）
+9. buffer、worker、取消和close无无界增长或已知fixture挂起；真实 worker 的 rapid reset/close 后 retained task 为 0。
 10. 自动测试全绿，关键PyAV/Qt/audio-device测试未全部skip。
 11. bound multistream/sync、unbound和video-only真实Qt smoke通过并由用户确认。
 12. Project JSON/history未新增播放状态，sample量化未写回。（v0.10.1/v0.10.2 持续满足）

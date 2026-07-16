@@ -46,7 +46,7 @@ TimelineViewModel
 Qt Scene
 ```
 
-当前最小编辑能力包括单 Clip 与 linked A/V move、双向 trim、delete、split、显式保存、undo/redo 与保存基线。Qt 是第一代正式产品 UI；v0.9.4 已接入安全本地 bootstrap、link 投影/纯 intent、严格物理 binding 选择、display transform 和 unbound 明确错误。v0.10 带声音 A/V 同步预览设计已战略确认；v0.10.1 已实现 visible linked original audio、精确 sample-grid/resampler phase 纯契约与向量，v0.10.2 已实现 processed-duration audio master、monotonic silent fallback、buffer/sync/EOS 状态机和 deterministic fakes。第一代桌面 PyAV + QAudioSink backend 与 master observation 已由 `ADR-0001` 正式接受，v0.10.3 已获实现授权。逐候选设备格式精确验证与正式 Qt/device 验收仍属于 v0.10.3–v0.10.4；soft/hard sync 与 buffer 数值只是阶段工程调优默认。v0.10 尚未形成可听预览，MP4 导出和第一代桌面产品闭环也未完成。
+当前最小编辑能力包括单 Clip 与 linked A/V move、双向 trim、delete、split、显式保存、undo/redo 与保存基线。Qt 是第一代正式产品 UI；v0.9.4 已接入安全本地 bootstrap、link 投影/纯 intent、严格物理 binding 选择、display transform 和 unbound 明确错误。v0.10.1 已实现 visible linked original audio 与精确 sample-grid/resampler phase，v0.10.2 已实现 processed-duration master、buffer/sync/EOS 状态机和 deterministic fakes，v0.10.3 已实现第一代 PyAV 连续音频 backend、QAudioSink adapter、逐候选格式验证及真实设备技术 smoke。soft/hard sync 与 buffer 数值仍只是阶段工程调优默认。v0.10 尚待 v0.10.4 正式 Qt transport 与用户可听验收；MP4 导出和第一代桌面产品闭环也未完成。
 
 ## 3. 文档列表
 
@@ -72,7 +72,7 @@ Qt Scene
 | `architecture/MOVIX_V2_V0_7_PLAN.md` | v0.7 结构性编辑可撤销闭环已完成并验收 | 回顾 delete / split undo/redo、多实体原子性和平台无关历史时读 |
 | `architecture/MOVIX_V2_V0_8_PLAN.md` | v0.8 全阶段已完成 | 回顾 media time resolver/语言无关向量、playhead/app、PyAV Qt 私有真实媒体预览、fixture 与阶段验收时读 |
 | `architecture/MOVIX_V2_V0_9_PLAN.md` | v0.9 全阶段已完成并最终验收 | 回顾真实素材探测/导入、最小 Qt 产品接入、显式 cadence scan、物理容器流绑定、与 binding 解耦的 A/V Clip 关系、连续音频逻辑时间、Project JSON v0.2、跨 Track 原子编辑和多成员 history 时读 |
-| `architecture/MOVIX_V2_V0_10_PLAN.md` | v0.10 设计已战略确认；v0.10.1/v0.10.2 已完成，ADR-0001 已接受并授权 v0.10.3 | 实施带声音 A/V 同步预览、processed-duration master observation、sync/漂移、buffer/device/线程、PyAV/Qt backend、错误、测试门槛和剩余 v0.10.x 子任务时读 |
+| `architecture/MOVIX_V2_V0_10_PLAN.md` | v0.10 设计已战略确认；v0.10.1–v0.10.3 已完成，等待 v0.10.4 正式 Qt 接入与阶段验收 | 实施带声音 A/V 同步预览、processed-duration master observation、sync/漂移、buffer/device/线程、PyAV/Qt backend、错误、测试门槛和剩余 v0.10.x 子任务时读 |
 | `architecture/MOVIX_V2_PORTABILITY_STRATEGY.md` | desktop-first 下的可移植性与 Qt 正式产品边界 | 讨论桌面/未来移动顺序、Qt 产品职责、Core 可移植性、媒体/导出平台边界或未来原生 Core 时读 |
 | `adr/0001-desktop-playback-backend-and-master-clock.md` | 已接受；2026-07-16 终审并授权 v0.10.3 | 审核或实现第一代桌面 PyAV/QAudioSink backend、processed-duration master、格式协商、替换触发条件与真实设备验证时读 |
 

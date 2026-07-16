@@ -5,6 +5,7 @@ from fractions import Fraction
 from importlib.util import find_spec
 from os import PathLike
 from pathlib import Path
+from threading import Event
 from urllib.parse import unquote, urlsplit
 from urllib.request import url2pathname
 
@@ -20,6 +21,13 @@ except ModuleNotFoundError as error:
     raise
 
 from movix.core import EntityId, StreamKind, Time, VideoDisplayTransform
+from movix.app import (
+    AVPreviewFrame,
+    PlaybackError,
+    PlaybackErrorKind,
+    PlaybackWorkerFinished,
+    PlaybackWorkerKind,
+)
 from movix.ui import PreviewError, PreviewErrorKind, PreviewFrame, PreviewRequest
 
 
@@ -215,6 +223,204 @@ class RealMediaAdapter(QObject):
             and request.generation == generation
             and request.clip_id == clip_id
         )
+
+
+@dataclass(frozen=True, slots=True)
+class QtAVPreviewFrame:
+    """One decoded Qt image paired with its app Timeline presentation value."""
+
+    request: PreviewRequest
+    frame: AVPreviewFrame
+    image: QImage
+    source_presentation_time: Time
+    source_frame: int | None
+    media_path: Path
+
+
+@dataclass(frozen=True, slots=True)
+class _PlaybackVideoFailure:
+    request: PreviewRequest
+    error: PlaybackError
+
+
+class _PlaybackVideoDecodeTask(QRunnable):
+    def __init__(self, request: PreviewRequest, project_directory: Path | None) -> None:
+        super().__init__()
+        self.setAutoDelete(False)
+        self.request = request
+        self.project_directory = project_directory
+        self.cancelled = Event()
+        self.signals = _DecodeSignals()
+
+    @Slot()
+    def run(self) -> None:
+        try:
+            decoded = decode_preview_frame(
+                self.request,
+                project_directory=self.project_directory,
+            )
+            if self.cancelled.is_set():
+                return
+            frame = AVPreviewFrame(
+                generation=self.request.generation,
+                clip_id=self.request.clip_id,
+                presentation_time=self.request.timeline_time,
+                label=decoded.to_preview_frame().label,
+            )
+            self.signals.frame_ready.emit(
+                QtAVPreviewFrame(
+                    request=self.request,
+                    frame=frame,
+                    image=decoded.image,
+                    source_presentation_time=decoded.presentation_time,
+                    source_frame=decoded.source_frame,
+                    media_path=decoded.media_path,
+                )
+            )
+        except _MediaDecodeError as error:
+            if not self.cancelled.is_set():
+                self.signals.error_ready.emit(
+                    _PlaybackVideoFailure(
+                        request=self.request,
+                        error=PlaybackError(
+                            generation=self.request.generation,
+                            device_epoch=0,
+                            kind=PlaybackErrorKind.MEDIA,
+                            code=error.code,
+                            message=error.message,
+                        ),
+                    )
+                )
+        except Exception as error:
+            if not self.cancelled.is_set():
+                self.signals.error_ready.emit(
+                    _PlaybackVideoFailure(
+                        request=self.request,
+                        error=PlaybackError(
+                            generation=self.request.generation,
+                            device_epoch=0,
+                            kind=PlaybackErrorKind.MEDIA,
+                            code="media_decode_failed",
+                            message=f"Unexpected video worker failure: {error}",
+                        ),
+                    )
+                )
+        finally:
+            self.signals.finished.emit(self)
+
+
+class PyAVVideoDecoderAdapter(QObject):
+    """Bounded one-worker bridge from PreviewRequest to app AVPreviewFrame."""
+
+    frame_ready = Signal(object)
+    qt_frame_ready = Signal(object)
+    error_ready = Signal(object)
+    worker_finished = Signal(object)
+
+    def __init__(
+        self,
+        parent: QObject | None = None,
+        *,
+        project_directory: str | PathLike[str] | None,
+    ) -> None:
+        super().__init__(parent)
+        self._project_directory = (
+            None if project_directory is None else Path(project_directory)
+        )
+        self._latest_request: PreviewRequest | None = None
+        self._tasks: set[_PlaybackVideoDecodeTask] = set()
+        self._closed = False
+        self._thread_pool = QThreadPool(self)
+        self._thread_pool.setMaxThreadCount(1)
+
+    @property
+    def retained_tasks(self) -> int:
+        return len(self._tasks)
+
+    def request(self, request: PreviewRequest) -> None:
+        if not isinstance(request, PreviewRequest):
+            raise TypeError("request must be a PreviewRequest")
+        if self._closed:
+            raise RuntimeError("PyAV video decoder adapter is closed")
+        if request == self._latest_request:
+            return
+        self._cancel_all_tasks()
+        self._latest_request = request
+        task = _PlaybackVideoDecodeTask(request, self._project_directory)
+        task.signals.frame_ready.connect(self._forward_frame)
+        task.signals.error_ready.connect(self._forward_error)
+        task.signals.finished.connect(self._task_finished)
+        self._tasks.add(task)
+        self._thread_pool.start(task)
+
+    def cancel(self, *, generation: int) -> None:
+        if self._closed:
+            return
+        for task in tuple(self._tasks):
+            if task.request.generation != generation:
+                continue
+            task.cancelled.set()
+            if self._thread_pool.tryTake(task):
+                self._release_task(task)
+        if (
+            self._latest_request is not None
+            and self._latest_request.generation == generation
+        ):
+            self._latest_request = None
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        self._latest_request = None
+        self._cancel_all_tasks()
+        self._thread_pool.waitForDone(-1)
+        for task in tuple(self._tasks):
+            self._release_task(task)
+
+    @Slot(object)
+    def _forward_frame(self, result: QtAVPreviewFrame) -> None:
+        if self._matches(result.request):
+            self.qt_frame_ready.emit(result)
+            self.frame_ready.emit(result.frame)
+
+    @Slot(object)
+    def _forward_error(self, failure: _PlaybackVideoFailure) -> None:
+        if self._matches(failure.request):
+            self.error_ready.emit(failure.error)
+
+    @Slot(object)
+    def _task_finished(self, task: _PlaybackVideoDecodeTask) -> None:
+        if (
+            not task.cancelled.is_set()
+            and self._latest_request == task.request
+            and not self._closed
+        ):
+            self.worker_finished.emit(
+                PlaybackWorkerFinished(
+                    generation=task.request.generation,
+                    device_epoch=0,
+                    kind=PlaybackWorkerKind.VIDEO,
+                )
+            )
+        self._release_task(task)
+
+    def _cancel_all_tasks(self) -> None:
+        for task in tuple(self._tasks):
+            task.cancelled.set()
+            if self._thread_pool.tryTake(task):
+                self._release_task(task)
+
+    def _release_task(self, task: _PlaybackVideoDecodeTask) -> None:
+        if task not in self._tasks:
+            return
+        task.signals.frame_ready.disconnect(self._forward_frame)
+        task.signals.error_ready.disconnect(self._forward_error)
+        task.signals.finished.disconnect(self._task_finished)
+        self._tasks.remove(task)
+
+    def _matches(self, request: PreviewRequest) -> bool:
+        return not self._closed and self._latest_request == request
 
 
 def media_dependency_available() -> bool:

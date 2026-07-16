@@ -3,9 +3,22 @@
 try:
     from movix.ui import MoveClipIntent, TrimClipEndIntent, TrimClipStartIntent
 
+    from .audio_playback import (
+        PyAVAudioDecoderAdapter,
+        QtAudioDeviceAdapter,
+        QtAudioFormatAttempt,
+        QtAudioFormatSelection,
+        select_qt_audio_output_format,
+    )
     from .fake_media import FakeMediaAdapter
     from .preview_panel import ReferencePreviewPanel
-    from .real_media import QtPreviewFrame, RealMediaAdapter, decode_preview_frame
+    from .real_media import (
+        PyAVVideoDecoderAdapter,
+        QtAVPreviewFrame,
+        QtPreviewFrame,
+        RealMediaAdapter,
+        decode_preview_frame,
+    )
     from .timeline_scene import TimelineScene
     from .timeline_view import TimelineView
 except ModuleNotFoundError as error:
@@ -18,6 +31,12 @@ except ModuleNotFoundError as error:
 __all__ = [
     "FakeMediaAdapter",
     "MoveClipIntent",
+    "PyAVAudioDecoderAdapter",
+    "PyAVVideoDecoderAdapter",
+    "QtAVPreviewFrame",
+    "QtAudioDeviceAdapter",
+    "QtAudioFormatAttempt",
+    "QtAudioFormatSelection",
     "ReferencePreviewPanel",
     "QtPreviewFrame",
     "RealMediaAdapter",
@@ -26,4 +45,5 @@ __all__ = [
     "TrimClipEndIntent",
     "TrimClipStartIntent",
     "TimelineView",
+    "select_qt_audio_output_format",
 ]

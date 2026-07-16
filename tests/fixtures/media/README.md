@@ -43,6 +43,34 @@ libavfilter 11.14.101、libswscale 9.5.101、libswresample 6.3.101。
 不同 PyAV/FFmpeg patch 版本可能产生字节不同但语义等价的编码结果；重新生成后必须运行
 probe 契约测试并显式更新 `SHA256SUMS`，不能静默接受 hash 漂移。
 
+## v0.10.3 A/V sync playback
+
+`av_sync_preview.mp4` 是 32 秒、160×96、25 fps CFR、48 kHz mono AAC 的
+flash/tone 技术 fixture。每个整秒的首帧闪白，同时产生 40 ms、1 kHz tone burst；
+其余时间静音。三个十秒区间使用不同底色，便于观察 hard cut 后是否继续显示新段。
+
+`av_sync_preview_project.movix.json` 严格绑定全局 video index 0 / audio index 1，
+包含：
+
+- `0..10s` 第一段；
+- `10..10.48s` gap；
+- `10.48..20.48s` 第二段；
+- `20.48s` 相邻 hard cut，第三段跳到 source `22s`；
+- Timeline 在 `30s` 结束。
+
+重新生成媒体与 Project：
+
+```powershell
+python -m pip install -e ".[media]"
+python tests\fixtures\media\generate_av_sync_fixture.py
+```
+
+当前规范媒体 hash 为
+`b9ac0857315e1601ed0c74e16645a714e526208abd812f1bc43cfdd30e58dd40`；
+Project JSON 的规范 hash 为
+`689324be4123a64f810a34fd4ab5c6ddee723f6ec62131e4115e6a4601f8bc26`。
+Project JSON 不进入媒体二进制 SHA 清单，但生成脚本会同时输出这两个 hash 供核对。
+
 ## SHA-256
 
 `SHA256SUMS` 是提交二进制的规范清单：
@@ -50,6 +78,7 @@ probe 契约测试并显式更新 `SHA256SUMS`，不能静默接受 hash 漂移�
 ```text
 d81369da2673ac2de02a6c7b80ed2aa14959cb1004b004b41394378758294989  av_cfr_offset.mp4
 f589507023e90c94f696e073ad220e9311b5d110f87075762e6ef4e4beaa863e  av_multistream.mp4
+b9ac0857315e1601ed0c74e16645a714e526208abd812f1bc43cfdd30e58dd40  av_sync_preview.mp4
 b9e170ef743fbf7fd1c6ada62ba04eaf25f6e899e3a8451b2e3f0f7ee9a00ee7  preview_25fps.mp4
 6652115bdec5904a0c1071d3c759a789329c9119973f77631d529e1a9048885d  video_only.mp4
 ff877d22dbadc11262dae5afffc4ec10228767a63cb9e23c961af006879042b2  video_rotated.mp4

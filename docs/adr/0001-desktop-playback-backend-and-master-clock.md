@@ -4,6 +4,7 @@
 - 日期：2026-07-16
 - 战略终审日期：2026-07-16
 - 实施授权：v0.10.3“PyAV 连续音频后端与 Qt QAudioSink adapter”已获授权
+- 实施状态：v0.10.3 已于 2026-07-16 完成，单设备验证记录见本文末
 - 适用范围：Movix v2 第一代 Qt 桌面产品的 v0.10 带声音 A/V 同步预览
 - 相关文档：`docs/architecture/MOVIX_V2_V0_10_PLAN.md`、`docs/media/AUDIO_PLAYBACK_RESOLUTION_V0_1.md`、`docs/app/AV_PREVIEW_COORDINATION_V0_1.md`
 
@@ -170,7 +171,7 @@ PortAudio 提供 stream time 与 callback timing，官方也把它们用于音�
 
 ## Limitations
 
-- 本 ADR 没有真实 Windows 音频设备测量结果，也没有证明上述初始 buffer/sync 数值足以满足用户感知同步；这些仍是 v0.10.3 的待验证假设。
+- v0.10.3 已取得一台 Windows USB 输出设备的技术测量结果，但尚未形成多设备/多 Qt backend 矩阵，也不能据此证明所有设备上的用户感知同步；正式产品路径与用户可听确认仍属于 v0.10.4。
 - `processed_duration` 不补偿未知的系统 mixer、driver、Bluetooth 或扬声器声学 latency；v0.10 不承诺专业校准或跨设备 sample-exact lip sync。
 - 第一代 backend 只播放 visible linked original audio，不提供混音、音量、波形、J/L cut、变速追赶、audio-only program 或专业 transport。
 - 本决定不处理恶意/损坏 codec 导致第三方调用长期不返回的进程级隔离；v0.10 仍采用 cooperative cancellation，不强杀 Python/FFmpeg worker。
@@ -205,6 +206,19 @@ v0.10.3 必须产生下列证据；任何关键假设失败都应停止实现扩
 10. **决策回写**：把真实设备结果、保留或调整后的阶段 tuning 默认写回本 ADR、v0.10 计划和测试默认。若需要新增 package、升级 PyAV/PySide6、改变 version range 或改写非调优契约，立即停止并请求战略确认。
 
 v0.10.3 的技术 smoke 不替代 v0.10.4 正式 Qt 产品路径与用户可听同步验收。
+
+## v0.10.3 validation record（2026-07-16）
+
+本次实现与验证未改变本 ADR 的 backend、clock、依赖范围或非调优契约：
+
+- 环境：Windows 11 `10.0.26200`、Python 3.13.14、PySide6/Qt 6.11.1、PyAV 17.1.0；FFmpeg libraries 为 libavutil 60.26.101、libavcodec 62.28.101、libavformat 62.12.101、libavdevice 62.3.101、libavfilter 11.14.101、libswscale 9.5.101、libswresample 6.3.101。
+- 设备：`扬声器 (USB2.0 Device)`。逐候选验证的第一个完整格式 `48 kHz / stereo / Int16` 即由 `isFormatSupported()` 返回 true；未猜测能力范围组合，也未进入 fallback。
+- buffer：请求 100 ms，即 19,200 bytes；`start()` 后实际值同为 19,200 bytes。20 ms block、100 ms preroll、60/250 ms 水位、500 ms cap 与现有 soft/hard sync 默认均保留，不因单设备结果升级为永久契约。
+- fixture：可再生成的 32 秒 flash/tone MP4 及 30 秒 bound Project 覆盖连续播放、10 秒处 gap、10.48 秒恢复、20.48 秒相邻 hard cut 和组合 EOS。
+- 真实 PyAV video + PyAV audio + QAudioSink 技术 smoke 连续运行 30.240 秒，实际解码 738 个视频帧并识别全部 30 个预期白闪 marker；run 包含 pause/resume、上述边界、EOS 后 20 次 rapid seek/reset 与 close。调度侧最大 video/master observation 差为 40 ms，underrun 0、hard rebuffer 0、warning 0、traceback 0，close 后 retained audio/video task 均为 0。该数值不是声学 latency 或 sample-exact 呈现测量。
+- 自动测试覆盖严格 global binding/kind/format ID、unbound/offline、分数 `T0/S0` 与 first PTS/presentation offset、44.1↔48 kHz、相邻 segment phase、零 frame window、格式候选、processed-duration observation、stale generation/epoch、reset/close、真实短 QAudioSink drain，以及连续 PyAV video adapter 的实际 flash 解码与 replacement 过滤。
+
+结论：当前证据没有触发 replacement trigger，也不支持调整阶段 tuning 默认。最低允许的 Qt 6.8 仅通过共同 API 约束与源码/契约检查，本机未安装 Qt 6.8；其他 Windows 设备、Bluetooth/高延迟路径、设备热切换及正式产品 UI 的可听体验仍待后续矩阵验证。
 
 ## Official references
 

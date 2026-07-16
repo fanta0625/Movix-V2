@@ -44,6 +44,7 @@ UNBOUND_LINKED_PROJECT_PATH = (
     FIXTURE_DIRECTORY / "linked_av_unbound_project.movix.json"
 )
 MEDIA_PATH = FIXTURE_DIRECTORY / "preview_25fps.mp4"
+SYNC_PROJECT_PATH = FIXTURE_DIRECTORY / "av_sync_preview_project.movix.json"
 MEDIA_SHA256 = "b9e170ef743fbf7fd1c6ada62ba04eaf25f6e899e3a8451b2e3f0f7ee9a00ee7"
 
 
@@ -663,6 +664,57 @@ def test_edit_undo_redo_invalidates_real_frame_and_uses_current_project() -> Non
     assert undone.preview_state.generation < redone.preview_state.generation
     assert not panel.set_preview_frame(qt_frame)
     panel.close()
+
+
+def test_playback_video_adapter_decodes_real_flash_and_filters_replacement() -> None:
+    _ensure_app()
+    project = Project.load_json(SYNC_PROJECT_PATH)
+    coordinator = PreviewCoordinator(project=project, timeline_id="sync-timeline")
+    first = coordinator.seek(Time.zero())
+    assert first.request is not None
+
+    from movix.ui.qt import PyAVVideoDecoderAdapter
+
+    adapter = PyAVVideoDecoderAdapter(project_directory=SYNC_PROJECT_PATH.parent)
+    frames = []
+    qt_frames = []
+    errors = []
+    adapter.frame_ready.connect(frames.append)
+    adapter.qt_frame_ready.connect(qt_frames.append)
+    adapter.error_ready.connect(errors.append)
+    adapter.request(first.request)
+    _wait_until(lambda: bool(frames))
+
+    assert not errors
+    assert frames[0].presentation_time == Time.zero()
+    assert qt_frames[0].image.pixelColor(80, 48).red() >= 240
+
+    second_request = replace(
+        first.request,
+        timeline_time=Time.seconds("0.4"),
+        source_time=Time.seconds("0.4"),
+        sample_time=Time.seconds("0.4"),
+        source_frame=10,
+    )
+    third_request = replace(
+        first.request,
+        timeline_time=Time.seconds("0.8"),
+        source_time=Time.seconds("0.8"),
+        sample_time=Time.seconds("0.8"),
+        source_frame=20,
+    )
+    adapter.request(second_request)
+    adapter.request(third_request)
+    _wait_until(
+        lambda: any(
+            frame.presentation_time == third_request.timeline_time for frame in frames
+        )
+    )
+    assert all(
+        frame.presentation_time != second_request.timeline_time for frame in frames[1:]
+    )
+    adapter.close()
+    assert adapter.retained_tasks == 0
 
 
 def _make_preview_coordinator() -> PreviewCoordinator:

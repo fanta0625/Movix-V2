@@ -296,9 +296,23 @@ schema 固定为 `movix.audio_playback.vector.v0.1`。向量覆盖：
 
 Python 参考适配器位于 `tests/app/test_audio_playback_vectors.py`。向量不是服务 wire format，也不承诺 PCM bit-exact。
 
-## 11. 后续阶段边界
+## 11. v0.10.3 PyAV 消费结果
+
+v0.10.3 已在 `movix.media` 公开以下纯值/入口：
+
+- `PyAVAudioDecodeRequest`：一个已解析 content segment 的严格物理 binding、精确 Timeline/source range、presentation offset、输出格式与 block target；
+- `DecodedPCMBlock`：半开、连续的 absolute output frame indexes 与 immutable bytes；
+- `DecodedAudioSegment`：规范 `AudioSampleWindow`、物理 A/V first PTS、phase time base、首个重基 input time 与完整 bounded blocks；
+- `decode_audio_with_pyav()`：同步 worker-side decode/resample 函数；PyAV 对象不越过调用边界；
+- `AudioDecodeCancelled`：协作取消信号，不映射为媒体失败。
+
+backend 按 binding 的 container global index、kind 与可选 format ID 严格选流；unbound、offline、sample-rate/presentation-offset mismatch、decode/resample/PTS/内容不足均结构化失败，不回退唯一流或填充内容静音。每个 input frame PTS 按本文 Timeline 映射重基后送入 `AudioResampler`，最终只保留绝对 output grid 的规范窗口；不同 resampler 的 PCM bit pattern 仍不属于契约。
+
+零 output-frame window 返回合法空 block tuple；非空窗口必须由从 `output_start_frame` 到 `output_end_frame` 的连续 blocks 完整覆盖。默认 block target 为 20 ms，只是 v0.10 工程调优值。
+
+## 12. 后续阶段边界
 
 - v0.10.2 已实现 app A/V transport/state machine、fake clock/device/decoder、processed-duration observation、sync 和组合 EOS；公开行为见 `docs/app/AV_PREVIEW_COORDINATION_V0_1.md`。
-- v0.10.3 才实现 PyAV decode/resample phase 证明、严格物理 binding、QAudioSink adapter、设备格式逐候选验证、buffer/worker/cancel 生命周期和真实 fixture。
+- v0.10.3 已实现 PyAV decode/resample phase、严格物理 binding、QAudioSink adapter、设备格式逐候选验证、buffer/worker/cancel 生命周期和真实 fixture；Qt adapter 不改变本文纯映射契约。
 - v0.10.4 才接入正式 Qt transport 并执行真实声卡/audible sync smoke。
 - 桌面 playback backend/master clock ADR 是 v0.10.3 前置门槛，不阻塞本 v0.1 契约或已完成的纯 v0.10.2 状态机。
