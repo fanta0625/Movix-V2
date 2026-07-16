@@ -42,7 +42,7 @@ Qt Timeline 编辑
 
 ## 2. 当前状态
 
-v0.1至v0.9、v0.10.1–v0.10.4、v0.11.1和v0.11.2均已完成。用户已于2026-07-16确认v0.10.4真实窗口、扬声器同步与操作手感人工验收通过，因此v0.10全阶段最终完成。v0.11设计已战略确认；ADR-0002已接受。v0.11.3首轮人工验收发现严格V1颜色政策拒绝常见未声明颜色metadata的HD素材；战略授权的`STANDARD_H264_SDR_V2`受限假设bugfix现已完成自动与真实导出验证，等待Windows交互颜色/A/V重新验收。人工确认前v0.11全阶段仍未完成。
+v0.1至v0.11均已完成。用户已于2026-07-16确认v0.10.4真实窗口、扬声器同步与操作手感人工验收通过，因此v0.10全阶段最终完成；同日又确认v0.11.3 Windows交互桌面最终人工验收全部通过，因此v0.11.3与v0.11全阶段最终完成。v0.11.3首轮人工验收发现的未声明HD颜色问题已由战略授权的`STANDARD_H264_SDR_V2`受限假设政策修复，并完成自动、真实导出与系统播放器主观验收。ADR-0002保持Accepted。
 
 当前已具备：
 
@@ -63,7 +63,7 @@ v0.1至v0.9、v0.10.1–v0.10.4、v0.11.1和v0.11.2均已完成。用户已于20
 - `movix.ui.qt`：bounded PyAV A/V worker、逐候选 QAudioFormat 验证、QAudioSink writable-QIODevice 输出与 processed-duration observation 已由 `QtAVPreviewController` 接入同一 `AVPreviewState`；唯一 5 ms QTimer 只调用 `pump()`。导出新增`ExportPanel/QtExportController`，只提交显式横/竖屏preset、MP4路径与确认后的replace intent，轮询纯state/progress、按code投影恢复建议，并可按用户点击用系统播放器打开completed目标；Qt不读取Project或解析source/sample/PTS/codec参数。
 - `examples/timeline_viewer.py`：正式默认路径已组装`AVPreviewCoordinator`与`ExportCoordinator`；export显式固定`STANDARD_H264_SDR_V2 + LIBX264_REFERENCE_V1`和Project目录context，关闭窗口先协作关闭export worker再关闭preview。当前libx264仍仅为development/reference，不是正式分发批准。
 
-当前自动测试基线：705 passed、0 skipped；PySide6、PyAV、Qt、真实audio-device以及libx264/h264_mf真实编码测试均实际执行。V1/V2、全部/部分缺失、逐类冲突、原子失败、结构化assumption和两个provider共同合同已有自动证据。重新标记的30秒sync Project真实导出750帧且不使用假设；无标记1280×720 fixture由两个provider真实导出；用户本机不入Git的2560×1440 `test1.mp4`完整导出315帧H.264/AAC，receipt记录四字段假设并重新打开验证。pytest退出码为0，但总结后仍输出已知Windows临时目录清理`PermissionError`。现在只等待Windows系统播放器对`test1`输出的灰雾、黑位、偏色、A/V和结束行为主观检查，以及横/竖屏/覆盖/取消等剩余人工项。
+最终自动测试基线：705 passed、0 skipped；PySide6、PyAV、Qt、真实audio-device以及libx264/h264_mf真实编码测试均实际执行。V1/V2、全部/部分缺失、逐类冲突、原子失败、结构化assumption和两个provider共同合同已有自动证据。重新标记的30秒sync Project真实导出750帧且不使用假设；无标记1280×720 fixture由两个provider真实导出；用户本机不入Git的2560×1440 `test1.mp4`完整导出315帧H.264/AAC，receipt记录四字段假设并重新打开验证。pytest退出码为0，但总结后仍输出已知Windows临时目录清理`PermissionError`。2026-07-16最终人工验收确认：`test1` V2输出无明显灰雾、黑位压缩、偏色或异常肤色，声音、A/V同步、时长与结束行为正常；sync fixture的闪白/提示音、gap和hard cut正确；正式Qt横/竖屏、bound sync、multistream、video-only、unbound/offline/媒体变化、existing target覆盖确认、取消清理、快速关闭与系统播放器播放清单全部通过，unbound明确显示`media_binding_missing`，控制台无影响验收的traceback、线程销毁警告或退出挂起。
 
 ## 3. 当前架构与不变量
 
@@ -172,9 +172,9 @@ v0.10“桌面带声音 A/V 同步预览”设计已战略确认；v0.10.1–v0.
 
 v0.9 的完成范围仅为真实素材导入与关联 A/V 编辑基础；不代表带声音预览完成，不代表 MP4 导出完成，也不代表第一代桌面产品闭环完成。
 
-当前产品路线固定为：v0.9真实素材导入与关联A/V编辑；v0.10桌面带声音A/V同步预览；v0.11最小硬切MP4导出与首个端到端闭环；v0.12桌面产品UX、错误恢复和发布打包。v0.11.3 V2颜色bugfix自动完成、等待重新人工验收。当前plan、backend与coordination公开行为分别见`docs/export/EXPORT_PLAN_V0_1.md`、`docs/export/EXPORT_BACKEND_V0_1.md`和`docs/export/EXPORT_COORDINATION_V0_1.md`；`ExportPlan`只冻结Project语义，不冻结源媒体字节。
+当前产品路线固定为：v0.9真实素材导入与关联A/V编辑；v0.10桌面带声音A/V同步预览；v0.11最小硬切MP4导出与首个端到端闭环；v0.12桌面产品UX、错误恢复和发布打包。v0.11.3与v0.11已于2026-07-16最终验收完成。当前plan、backend与coordination公开行为分别见`docs/export/EXPORT_PLAN_V0_1.md`、`docs/export/EXPORT_BACKEND_V0_1.md`和`docs/export/EXPORT_COORDINATION_V0_1.md`；`ExportPlan`只冻结Project语义，不冻结源媒体字节，source revision仍无完整内容哈希。当前竖屏输出采用完整fit与black padding，不crop、不stretch；预览尚不模拟所选导出画布，画布感知预览只作为v0.12 UX候选。
 
-已接受的ADR-0002及v0.11.2证据固定：当前含libx264 DLL的wheel只用于开发/reference与测试，不进入正式Windows安装包；h264_mf software仅有当前单机非分发证据。V2颜色政策是已战略授权的profile revision 2，不改变provider revision。下一步只能重新执行本阶段Windows交互人工验收与发现问题的bugfix；人工确认前不得关闭v0.11或进入v0.12。
+已接受的ADR-0002及v0.11最终证据固定：当前含libx264 DLL的wheel只用于development/reference与测试，不进入正式Windows安装包；h264_mf software仍只是当前单机非分发candidate。V2颜色政策是已战略授权并验收通过的profile revision 2，不改变provider revision。正式build、wheel/DLL、installer、SBOM、许可证材料与法律/发布审批仍属于v0.12。下一步是v0.12独立设计；尚未授权v0.12实现。
 
 ## 5. 按任务阅读文档
 
@@ -192,8 +192,8 @@ v0.9 的完成范围仅为真实素材导入与关联 A/V 编辑基础；不代�
 - 修改平台无关 ExportPlan、RenderSegment、preset、CFR/48 kHz grid、source revision observation纯端口或 vectors：`docs/export/EXPORT_PLAN_V0_1.md`
 - 修改typed profile/spec/capability、PyAV offline render、颜色/PTS/audio输入、MP4验证或原子发布：`docs/export/EXPORT_BACKEND_V0_1.md`
 - 修改job identity、state/progress、bounded worker、cancel/retry/close、fake或Qt导出入口：`docs/export/EXPORT_COORDINATION_V0_1.md`
-- 审核第一代桌面 MP4 codec provider、编码策略、FFmpeg/PyAV build、GPL/LGPL、分发责任和替换条件：`docs/adr/0002-desktop-export-codec-provider-and-distribution.md`；已接受，v0.11.2证据已回写；v0.11.3已另行授权，v0.12仍未授权
-- 设计或实施最小硬切MP4导出、媒体revision、codec/mux、原子文件与job生命周期：`docs/architecture/MOVIX_V2_V0_11_PLAN.md`；v0.11.1/.2已完成，v0.11.3 V2颜色bugfix自动完成、等待重新人工验收
+- 审核第一代桌面 MP4 codec provider、编码策略、FFmpeg/PyAV build、GPL/LGPL、分发责任和替换条件：`docs/adr/0002-desktop-export-codec-provider-and-distribution.md`；已接受，v0.11最终证据已回写；v0.12实现仍未授权
+- 回顾最小硬切MP4导出、媒体revision、codec/mux、原子文件与job生命周期：`docs/architecture/MOVIX_V2_V0_11_PLAN.md`；v0.11.1–v0.11.3与v0.11全阶段均已最终完成
 - 讨论平台边界或未来原生 Core：`docs/architecture/MOVIX_V2_PORTABILITY_STRATEGY.md`
 - 讨论产品方向：`docs/product/MOVIX_V2_PRODUCT.md`
 

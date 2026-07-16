@@ -4,7 +4,7 @@
 
 - 契约版本：`movix.export_backend.v0.1`
 - 实现阶段：Movix v2 v0.11.2；source color profile V2于v0.11.3人工验收bugfix补充
-- 状态：backend与V2 bugfix已通过自动/真实PyAV编码验证，等待v0.11.3重新人工验收，2026-07-16
+- 状态：backend与V2 bugfix已于2026-07-16通过自动、真实PyAV编码与Windows交互桌面最终验收；v0.11.3及v0.11全阶段最终完成
 - Python 公共入口：`movix.export`
 - 架构决策：Accepted ADR-0002
 
@@ -236,12 +236,14 @@ RGB round-trip指标受colorspace conversion主导，只作可重复回归证据
 
 v0.11.3颜色bugfix证据：全量`705 passed、0 skipped`。V1继续拒绝无标记HD；V2接受全部/部分缺失的合格HD字段，逐项拒绝明确full/BT.2020/PQ、10-bit、4:2:2、RGB、非方形像素与未标记SD；冲突失败不发布target。`export_unspecified_hd_720p.mp4`由脚本生成并让四个颜色字段保持unspecified，libx264 v1与h264_mf software candidate v1均实际通过V2共同输出合同，provider revision未升级。重新生成的160×96 sync fixture显式声明BT.709 limited，完整30秒Project真实导出750帧且assumption为空。用户本机未入Git的2560×1440 H.264/AAC `test1.mp4`完整导出315帧，receipt记录四字段`assumed_bt709_limited`，输出重新打开验证为1920×1080 H.264/AAC、BT.709 limited、首PTS 0、faststart。
 
+同一最终基线中PySide6、PyAV、libx264与h264_mf相关测试均实际执行。2026-07-16 Windows系统播放器人工验收确认：`test1` V2输出无明显灰雾、黑位压缩、偏色或异常肤色，声音、A/V同步、时长与结束行为正常；sync fixture的闪白/提示音、gap和hard cut正确；横屏与竖屏输出均通过，竖屏采用完整fit与black padding，不crop、不stretch。
+
 ## 12. 限制与下一阶段
 
-- profile spike使用程序生成的talking-head/运动/细节代理，不等同真实真人讲话素材的感知质量验收；正式profile升级前仍应补充获许可真人素材与人工伪影检查。
+- `test1`已提供一次真实素材的本机系统播放器主观颜色/A/V验收，但不等同获许可、多内容、多机器的广泛感知质量与兼容性矩阵。
 - 当前只证明本机h264_mf基础技术合同，不证明正式Windows build、installer或跨Windows版本/播放器兼容。
 - AAC tail门槛已验证当前FFmpeg组合；跨允许版本仍需CI/发布矩阵。
 - 常量状态回归只约束Movix持有的decoded frame/audio descriptor/验证对象；尚无覆盖任意长真实MP4与不同FFmpeg构建的进程RSS上限证据。
 - 无完整source内容哈希；无directory-fsync portability保证；无subprocess强取消。
-- v0.11.3已实现公开coordinator/worker/progress/Qt入口，当前等待Windows交互人工验收；长期行为见`EXPORT_COORDINATION_V0_1.md`。人工确认前仍不得把v0.11全阶段标记完成。
-- v0.12仍负责受控no-GPL/no-nonfree build、wheel/DLL/installer、SBOM、notices、对应源码、Windows矩阵和正式法律/发布审批。
+- v0.11.3公开coordinator/worker/progress/Qt入口与Windows人工验收已完成；长期行为见`EXPORT_COORDINATION_V0_1.md`。当前预览不模拟所选导出画布，画布感知预览只作为v0.12 UX候选。
+- 当前libx264仍只用于development/reference；h264_mf仍只是当前单机非分发candidate。v0.12仍负责受控no-GPL/no-nonfree build、wheel/DLL/installer、SBOM、notices、对应源码、Windows矩阵和正式法律/发布审批。下一步是v0.12独立设计，尚未授权实现。

@@ -4,7 +4,7 @@
 
 - 契约版本：`movix.export_coordination.v0.1`
 - 实现阶段：Movix v2 v0.11.3
-- 状态：首轮实现及V2颜色bugfix自动验收已完成，等待Windows交互重新人工验收；人工确认前不得关闭v0.11
+- 状态：已于2026-07-16完成自动、真实导出与Windows交互桌面最终验收；v0.11.3及v0.11全阶段最终完成
 - Python 公共入口：`movix.export`
 - Qt 公共入口：`movix.ui.qt.ExportPanel`、`movix.ui.qt.QtExportController`
 
@@ -126,19 +126,19 @@ cancel、error 或 completed 都不调用 editing API，不移动 history cursor
 
 ## 9. 自动与人工验收
 
-自动测试覆盖 fake lifecycle、active job、unique/stale identity、20,000-frame常量状态、rapid cancel/close、Project/history只读、edit/undo/redo snapshot、replace intent、Qt offscreen路径/preset/overwrite/progress/错误/重试/关闭，以及真实 PyAV coordinator 导出并重新打开 verified MP4。
+最终自动基线为705 passed、0 skipped；PySide6、PyAV、libx264与h264_mf相关测试均实际执行。覆盖fake lifecycle、active job、unique/stale identity、20,000-frame常量状态、rapid cancel/close、Project/history只读、edit/undo/redo snapshot、replace intent、Qt offscreen路径/preset/overwrite/progress/错误/重试/关闭，以及真实PyAV coordinator导出并重新打开verified MP4。
 
-Windows 交互桌面人工验收仍必须执行，offscreen 不能替代。建议命令：
+2026-07-16用户已在Windows交互桌面执行最终人工验收；所用正式入口包括：
 
 ```powershell
 python examples\timeline_viewer.py tests\fixtures\media\av_sync_preview_project.movix.json
 ```
 
-需分别选择横/竖屏并用系统播放器检查画面、声音、方向、fit/黑边、同步、时长和结束行为；还需覆盖 multistream、video-only、unbound、offline、媒体变化、取消、existing target 拒绝/确认覆盖及快速开始/取消/关闭。
+验收确认正式Qt横屏与竖屏、bound sync、multistream、video-only、unbound/offline/媒体变化、existing target取消覆盖与确认覆盖、取消清理、快速关闭和unbound `media_binding_missing`清单全部正常；系统播放器确认`test1` V2输出无明显灰雾、黑位压缩、偏色或异常肤色，声音、A/V同步、时长与结束行为正常，sync fixture的闪白/提示音、gap与hard cut正确；控制台无影响验收的traceback、线程销毁警告或退出挂起。竖屏输出采用完整fit与black padding，不crop、不stretch。
 
 ## 10. 剩余风险
 
 - coordinator 不强杀第三方调用；若 PyAV/FFmpeg 长期不返回，close 也必须等待，subprocess 强取消需后续 ADR；
 - ExportPlan 不冻结媒体 bytes，轻量 revision observation 仍有 v0.11.2 已记录的原地改写漏检风险；
-- 当前 composition 使用 development/reference libx264，wheel/DLL/installer/SBOM/许可证与正式 Windows provider 审批仍属于 v0.12；
-- offscreen 测试不证明真实窗口交互、系统文件对话框、播放器关联、A/V 主观同步或多 Windows 环境兼容性。
+- 当前composition使用development/reference libx264；h264_mf仍只是当前单机非分发candidate。正式build、wheel/DLL、installer、SBOM、许可证与法律/发布审批仍属于v0.12；
+- 当前预览不模拟所选导出画布；画布感知预览只是v0.12 UX候选。v0.12需独立设计，尚未授权实现。

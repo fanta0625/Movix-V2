@@ -3,7 +3,7 @@
 - 状态：Accepted
 - 日期：2026-07-16
 - 战略终审日期：2026-07-16
-- 实施授权：v0.11.2 已实现；v0.11.3已另行授权，人工验收颜色bugfix新增profile V2并完成自动验证，等待重新人工验收；Accepted 本身不授权v0.12
+- 实施授权：v0.11.2与v0.11.3均已实现并于2026-07-16完成最终验收；Accepted本身不授权v0.12实现
 - 适用范围：Movix v2 第一代 Windows 桌面产品的 v0.11 最小硬切 MP4 导出、开发/reference backend，以及 v0.12 正式分发门槛
 - 相关文档：`docs/architecture/MOVIX_V2_V0_11_PLAN.md`、`docs/export/EXPORT_PLAN_V0_1.md`、`docs/export/EXPORT_COORDINATION_V0_1.md`、`docs/architecture/MOVIX_V2_PORTABILITY_STRATEGY.md`
 
@@ -438,6 +438,7 @@ v0.11.2 已获得单独授权并完成；其 h264_mf spike 没有推翻共同契
 - 当前没有受控Windows FFmpeg/PyAV build、installer、SBOM或正式法律审批；这些属于v0.12。
 - Windows system provider减少随包携带libx264需求，但不构成H.264/AAC专利无责任声明。
 - development libx264与h264_mf不承诺质量、速度、bitrate或packet ordering相同。
+- source revision仍是轻量observation，没有完整媒体内容哈希，保留原地改写漏检风险。
 - 决定不覆盖macOS/Linux正式export、hardware、移动端或cloud render。
 
 ## Replacement triggers
@@ -473,9 +474,9 @@ Accepted不表示：
 - h264_mf已经跨Windows版本/架构/播放器验证或正式批准；
 - 正式Windows PyAV/FFmpeg build、wheel/DLL或installer已经存在；
 - GPL/LGPL或H.264/AAC地区审批已经完成；
-- v0.11.2的实现自动授权后续阶段；v0.11.3已由战略总对话另行授权，v0.12仍未授权。
+- v0.11.2的实现自动授权后续阶段；v0.11.3曾由战略总对话另行授权并已完成，v0.12实现仍未授权。
 
-v0.11.2实施证据已回流本ADR；v0.11.3已另行授权。人工验收颜色bugfix新增`STANDARD_H264_SDR_V2(profile_revision=2)`，V1和provider revision保持不变；自动证据为705 passed、0 skipped，并已真实导出显式标记sync fixture、无标记HD fixture与不入Git的`test1.mp4`。当前等待Windows交互颜色/A/V重新验收，不授权v0.12正式分发工作。
+v0.11.2与v0.11.3实施证据已回流本ADR。人工验收颜色bugfix新增`STANDARD_H264_SDR_V2(profile_revision=2)`：只对合格HD source真正缺失的颜色字段显式承担BT.709 limited假设，V1与两个provider revision保持不变，假设进入结构化receipt。最终自动证据为705 passed、0 skipped，PySide6、PyAV、libx264与h264_mf相关测试均实际执行；显式标记sync fixture、无标记HD fixture与不入Git的`test1.mp4`均完成真实导出。2026-07-16 Windows人工验收确认`test1`无明显灰雾、黑位压缩、偏色或异常肤色，声音、A/V同步、时长和结束行为正常；正式Qt横/竖屏、覆盖确认、取消清理、快速关闭与结构化unbound错误均通过。v0.11.3与v0.11全阶段最终完成。libx264仍仅为development/reference，h264_mf仍为当前单机非分发candidate；正式build、installer、SBOM、许可证与法律/发布审批属于v0.12。下一步是v0.12独立设计，尚未授权实现。
 
 ## Official references
 

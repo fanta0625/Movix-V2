@@ -2,10 +2,10 @@
 
 ## 文档状态
 
-- 状态：设计已于 2026-07-16 经战略总对话确认；v0.11.1 与 v0.11.2 均已完成；v0.11.3首轮人工验收发现的未声明HD颜色问题已由`STANDARD_H264_SDR_V2`受限假设bugfix完成自动与真实导出验证，等待Windows交互颜色/A/V重新验收。人工确认前v0.11仍未完成。
+- 状态：设计已于2026-07-16经战略总对话确认；v0.11.1、v0.11.2与v0.11.3均已完成。用户已于同日确认`STANDARD_H264_SDR_V2`颜色bugfix及Windows交互桌面人工验收全部通过，因此v0.11全阶段最终完成。
 - 设计日期：2026-07-16。
 - 特殊阶段状态：v0.10.1–v0.10.4 已完成；用户已于 2026-07-16 确认真实窗口、扬声器同步和操作手感人工验收通过，v0.10 最终关闭。
-- 实施门槛：v0.11.1 已完成；ADR-0002 已接受；v0.11.2 已完成；v0.11.3 V2颜色政策bugfix已完成自动验收。当前门槛是Windows交互重新人工验收，不得进入v0.12。
+- 实施门槛：v0.11.1已完成；ADR-0002已接受；v0.11.2已完成；v0.11.3及V2颜色政策bugfix已完成自动、真实导出和Windows交互人工验收。下一步是v0.12独立设计，尚未授权v0.12实现。
 - 依赖状态：本设计不新增或修改依赖；继续评估现有 `av>=16,<18` 与 bundled FFmpeg。任何依赖范围、encoder provider 或非调优契约变化必须重新战略确认。
 - 真实来源：本计划记录战略确认后的 v0.11 目标架构与阶段契约；当前 Core/Project/media 行为仍分别以现有契约、代码与测试为准。实施后形成的公开行为必须另写长期契约并由测试固定。H.264 encoder provider、编码策略与分发边界以已接受的 ADR-0002 为准。
 
@@ -786,7 +786,7 @@ v0.11 只有同时满足以下条件才完成：
 
 ### v0.11.3 ExportCoordinator、Qt入口与阶段验收
 
-状态：首轮自动实现及V2颜色bugfix自动验收均已完成，等待Windows交互桌面重新人工验收。人工验收完成前不得关闭v0.11或进入v0.12。
+状态：已于2026-07-16完成自动实现、V2颜色bugfix、真实导出与Windows交互桌面最终人工验收；v0.11.3与v0.11全阶段最终完成。
 
 目标：实现 job identity、progress/cancel/retry/close、composition root 与最小 Qt UI，完成自动和真实 Windows 导出闭环。
 
@@ -794,7 +794,7 @@ v0.11 只有同时满足以下条件才完成：
 
 首轮自动证据：新增平台无关`ExportCoordinator`、公开纯state/progress/error/port、`FakeExportBackend`与单worker；PyAV backend按实际video frame/audio sample counts报告进度；formal Qt composition提供无默认方向的横/竖屏选择、MP4路径、overwrite确认、取消/重试、结构化错误和系统播放器入口。20,000-frame状态、rapid start/cancel/close、stale event、Project/history只读、edit/undo/redo snapshot、Qt offscreen和真实backend coordinator均已覆盖。首轮v0.11/export/app/UI定向103 passed；全量685 passed、0 skipped；后续V2证据见20.1节。
 
-未完成：Windows交互桌面横屏/竖屏、bound sync、multistream、video-only、unbound/offline/媒体变化、取消、existing target和系统播放器主观画面/声音/同步/结束行为验收。offscreen不能替代这些证据。
+最终人工证据：用户在Windows交互桌面确认正式Qt横屏与竖屏导出、bound sync、multistream、video-only、unbound/offline/媒体变化、existing target覆盖确认与取消、取消清理、快速关闭和unbound `media_binding_missing`清单全部通过；系统播放器确认`test1` V2输出无明显灰雾、黑位压缩、偏色或异常肤色，声音、A/V同步、时长和结束行为正常；sync fixture的闪白/提示音、gap与hard cut正确；控制台无影响验收的traceback、线程销毁警告或退出挂起。
 
 不为文件数量机械拆分更多子版本。若 v0.11.2 的 codec/provider证据推翻 ADR，停止并回流，不进入 Qt接入。
 
@@ -804,7 +804,7 @@ v0.12 负责 Movix-controlled no-GPL/no-nonfree FFmpeg/PyAV build、正式 wheel
 
 ## 16. 可复制实施提示词
 
-v0.10人工验收、v0.11.1与v0.11.2自动验收均已通过。v0.11.1、ADR-0002和v0.11.2提示词保留作历史实施记录；v0.11.3已完成自动实现与验收，等待人工验收。
+v0.10人工验收以及v0.11.1–v0.11.3全部自动与人工验收均已通过。v0.11.1、ADR-0002和v0.11.2提示词保留作历史实施记录；v0.11已最终完成。v0.12需独立设计，尚未授权实现。
 
 ### 16.1 v0.11.1 提示词
 
@@ -899,7 +899,7 @@ v0.10人工验收、v0.11.1与v0.11.2自动验收均已通过。v0.11.1、ADR-00
 15. v0.11.2 负责 reference backend、编码政策/spec、实际输出合规与 `h264_mf` 非分发 spike；v0.12 负责受控 build、正式 installer/SBOM/许可证材料、法律/发布审批和最终批准或替换 release candidate。
 16. v0.11.3人工验收颜色bugfix新增`STANDARD_H264_SDR_V2`：只对合格HD source的真正UNSPECIFIED字段承担BT.709 limited假设；V1严格政策与两个provider revision均保持不变，假设进入结构化receipt。
 
-ADR-0002长期决策与v0.11.2实施均已完成。v0.11.3已完成自动实现与验收，等待Windows交互人工验收。当前h264_mf单机技术验证不代表正式Windows build/installer已存在、跨平台/播放器矩阵或法律审批已完成。
+ADR-0002长期决策与v0.11.2实施均已完成。v0.11.3与v0.11全阶段已完成Windows交互人工验收并最终关闭。当前h264_mf单机技术验证不代表正式Windows build/installer已存在、跨平台/播放器矩阵或法律审批已完成；v0.12实现仍未授权。
 
 ## 18. v0.11.1 实施验收记录
 
@@ -934,7 +934,7 @@ source revision 收尾新增 canonical signature/comparison、显式 Project dir
 
 阶段结论（当时）：v0.11.2完成时，v0.11.3 ExportCoordinator/Qt入口尚未开始且未获授权。v0.11.3后续已另行授权并完成自动实现，当前状态见下节。
 
-## 20. v0.11.3 自动实施验收记录
+## 20. v0.11.3 实施与最终验收记录
 
 2026-07-16完成自动范围：
 
@@ -950,7 +950,7 @@ source revision 收尾新增 canonical signature/comparison、显式 Project dir
 
 阶段结论（首轮自动实现）：v0.11.3自动实现完成后进入Windows交互人工验收。人工验收发现严格V1颜色政策拒绝自有未标记低分辨率fixture与常见未标记HD真实素材；战略总对话随后授权V2受限假设bugfix。修复和重新人工确认前不得把v0.11标记完成或进入v0.12。
 
-### 20.1 人工验收颜色政策 bugfix（自动完成，等待重新人工验收）
+### 20.1 人工验收颜色政策 bugfix（最终完成）
 
 战略授权新增`STANDARD_H264_SDR_V2(profile_revision=2)`，颜色政策归属`EncoderProfileFamily`并进入`ResolvedEncodingSpec/ExportReceipt`；V1严格政策保持不变，既有两个provider revision不变。V2只可对8-bit 4:2:0、明确SAR 1:1、至少1280×720（允许横竖互换）的素材，将缺失的primaries/transfer/matrix/range显式补作BT.709 limited；任何已声明字段必须相容。明确full range、BT.2020/P3/其他广色域、PQ/HLG/HDR、10/12-bit、4:2:2/4:4:4/RGB、非方形像素与未声明颜色的SD/低分辨率继续拒绝。
 
@@ -965,6 +965,14 @@ source revision 收尾新增 canonical signature/comparison、显式 Project dir
 - 自有160×96 sync fixture已重新生成并显式写入BT.709 limited，SHA-256更新；新增2帧1280×720无颜色标记fixture及生成脚本/SHA；
 - V1继续拒绝无标记HD；V2接受全部/部分缺失，逐项冲突和包络外输入拒绝且不发布；libx264/h264_mf均实际完成V2无标记HD共同合同；
 - 完整sync Project真实导出750帧且assumption为空；不入Git的`test1.mp4`真实导出315帧H.264/AAC，receipt记录四字段假设并重新打开验证为BT.709 limited、首PTS 0、faststart；
-- 全量705 passed、0 skipped；v0.11/export/app/UI定向124 passed；`python -m compileall -q src tests examples`与`git diff --check`通过。pytest退出码0，仍有既有Windows临时目录清理`PermissionError`。
+- 全量705 passed、0 skipped；v0.11/export/app/UI定向124 passed；PySide6、PyAV、libx264与h264_mf相关测试均实际执行；`python -m compileall -q src tests examples`与`git diff --check`通过。pytest退出码0，仍有既有Windows临时目录清理`PermissionError`。
 
-阶段结论：V2颜色bugfix自动实现完成，等待用户用系统播放器检查`test1-movix-v0113-v2.mp4`是否存在灰雾、黑位压缩、偏色或A/V异常，并继续完成横/竖屏、覆盖、取消与关闭等人工清单。重新人工确认前v0.11仍未完成。
+2026-07-16 Windows交互桌面最终人工验收结论：
+
+- `test1-movix-v0113-v2.mp4`无明显灰雾、黑位压缩、偏色或异常肤色，声音、A/V同步、时长和结束行为正常；
+- sync fixture的闪白/提示音、gap与hard cut正确；
+- 正式Qt UI横屏与竖屏、bound sync、multistream、video-only、unbound/offline和媒体变化清单全部通过；竖屏采用完整fit与black padding，不crop、不stretch；
+- existing target取消覆盖与确认覆盖、取消不留目标/temp、快速开始/取消/关闭均通过；
+- unbound工程明确显示`media_binding_missing`；控制台无影响验收的traceback、线程销毁警告或退出挂起。
+
+阶段结论：v0.11.3与v0.11全阶段最终验收完成。source revision仍无完整内容哈希；当前预览尚不模拟所选导出画布，画布感知预览仅作为v0.12 UX候选。libx264仍只用于development/reference，h264_mf仍只是单机非分发candidate；正式build、installer、SBOM、许可证与法律/发布审批属于v0.12。下一步是v0.12独立设计，尚未授权实现。

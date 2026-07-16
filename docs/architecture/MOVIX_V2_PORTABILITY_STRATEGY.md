@@ -47,7 +47,7 @@ movix.ui.qt（第一代桌面产品 UI）
 
 本地路径 ─→ movix.media（v0.9，optional PyAV）─→ movix.core Asset/Stream
 播放器请求 ─→ 桌面媒体适配器（v0.10）─→ 瞬时 A/V 输出
-导出请求 ─→ 后续导出边界（v0.11）─→ 本地 MP4
+导出请求 ─→ 导出边界（v0.11）─→ 本地 MP4
 
 Simple Plan JSON -> movix.compiler -> movix.core.Project
 ```
@@ -61,7 +61,7 @@ Simple Plan JSON -> movix.compiler -> movix.core.Project
 - `movix.ui.qt` 是第一代正式桌面 UI，可以依赖 PySide6 和明确的桌面媒体适配器，但 Qt 对象、输入事件、播放器状态和 decoder handle 不得越过其平台边界。
 - `movix.media` 可以依赖 core 的纯值类型与 optional 媒体库；Core 不反向依赖 media，PyAV/container/frame 不进入 Project。
 - `movix.app` 负责组装 intent、editing、Core 和视图刷新；当前 Qt 以及未来任何移动适配器都不得绕过 Core 写工程。
-- v0.11的导出边界已战略确认，见`MOVIX_V2_V0_11_PLAN.md`；exporter消费Core/media契约，而codec、muxer、进度和临时文件不能进入Core。v0.11.1/.2已实现。ADR-0002的开发/reference `libx264`与Windows `h264_mf` software release candidate显式分层已落地，当前candidate只有单机非分发证据；macOS/Linux正式provider后续单独决策。v0.11.3仍未获得实现授权。
+- v0.11导出边界及第一代桌面闭环已于2026-07-16最终验收完成，见`MOVIX_V2_V0_11_PLAN.md`；exporter消费Core/media契约，而codec、muxer、进度和临时文件不能进入Core。ADR-0002的development/reference `libx264`与Windows `h264_mf` software release candidate显式分层已落地，当前candidate仍只有单机非分发证据；macOS/Linux正式provider后续单独决策。正式build、installer、SBOM、许可证和法律审批属于v0.12；下一步是v0.12独立设计，尚未授权实现。
 
 Core 始终是工程真相。Qt 窗口、ViewModel、QGraphicsItem、播放器状态、decoder、音频设备、导出进度以及未来移动界面状态都不能成为另一份工程真相。
 
@@ -82,7 +82,7 @@ Core 始终是工程真相。Qt 窗口、ViewModel、QGraphicsItem、播放器�
 | 物理流绑定 | Core Stream ID 与容器物理 stream index 分离；binding 是纯数据且可为空；真实导入必须 bound，物理消费者对 unbound 明确失败 | v0.9 设计已固定，实施后进入 Core v0.2 / Project JSON v0.2；PyAV `Stream` 对象不属于契约 |
 | A/V 关系 | `AVClipLink` 的成员角色、same Asset、共同 Timeline/Asset presentation range 与关联原子编辑；link 合法性不依赖 binding | v0.9 设计已固定；未来桌面和移动 UI 都只能提交 link/Clip ID intent，不能各自推断 partner |
 | 音频逻辑时间 | AudioClip `source_range` 是连续精确逻辑时间，不以 `sample_rate` 拒绝边界；物理量化不得回写 Project | v0.9 固定领域边界；v0.10 才定义确定性 sample 选择、裁剪或重采样与 A/V 时钟 |
-| 最小输出边界 | 导出读取同一Project、binding、display transform、A/V timing和明确output settings；成功/失败与临时文件语义确定 | v0.11.1/.2已实现平台无关ExportPlan、两个显式preset、CFR/48 kHz grid、source revision、typed provider/spec/capability、PyAV reference backend、验证与原子发布；v0.11.3 Qt闭环未实现。MP4/codec/muxer对象不进入Core；Windows candidate不决定未来移动、macOS或Linux backend |
+| 最小输出边界 | 导出读取同一Project、binding、display transform、A/V timing和明确output settings；成功/失败与临时文件语义确定 | v0.11.1–v0.11.3已实现并最终验收平台无关ExportPlan、两个显式preset、CFR/48 kHz grid、source revision、typed provider/spec/capability、PyAV reference backend、验证/原子发布及Qt闭环。source revision无完整内容哈希；MP4/codec/muxer对象不进入Core；Windows candidate不决定未来移动、macOS或Linux backend |
 
 `pixel_x_to_time()` 只解决桌面 UI 像素到 Timeline Time 的输入换算，不是媒体时间映射契约。Qt 可以正式使用它构建产品交互，但未来移动端触摸坐标仍应在平台 UI 内转换为同一领域 Time 后提交 intent。
 
