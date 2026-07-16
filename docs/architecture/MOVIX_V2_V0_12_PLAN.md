@@ -4,6 +4,7 @@
 
 - 状态：设计已于 2026-07-17 经战略总对话确认。
 - 实施授权：未授权。本计划的确认不授权任何 Python/Qt 实现、依赖变更或 Git 提交。
+- 子阶段状态：v0.12.1 已于 2026-07-17 形成完整推荐设计，待用户完成设计、视觉与交互审阅；v0.12.2 仍未授权。
 - 前置状态：v0.1–v0.11 均已完成；v0.11.3 与 v0.11 已于 2026-07-16 完成自动、真实导出和 Windows 交互人工验收。
 - 阶段重划：v0.12 不承担正式发布、安装包、签名、升级渠道、受控发行 runtime 或发布法律审批。上述内容整体延后到用户明确决定正式发布时的独立阶段。
 - 真实来源：产品与架构边界以当前 Product/Architecture 文档及 ADR 为准；公开格式和行为以长期契约与契约测试为准；当前实现以代码与测试结果为准；当前阶段状态以 `docs/PROJECT_CONTEXT.md` 为准。
@@ -386,6 +387,464 @@ ADR-0002 已固定的 development/reference 与正式分发边界继续有效；
 
 本子阶段只做设计，不实现代码。
 
+#### 11.1.1 推荐方案与设计状态
+
+v0.12.1 采用一套固定推荐方案，不保留并列候选：
+
+> 使用单工程、单主窗口、固定上下分区和固定右侧辅助区。素材在左，画布预览在上部中央，Timeline 横跨底部；导出使用右侧辅助区，未来属性检查器复用同一稳定位置但当前不显示。所有业务操作通过统一 command/intent 路由进入 app，不由 Widget、Scene 或 `QGraphicsItem` 直接修改工程。
+
+本设计面向普通创作者，不提供多工作区、任意 Dock、多工程标签、自由面板编排或专业 NLE 工具模式。v0.12.1 完成后可以进入 v0.12.2 **设计评审**，但不自动授权 v0.12.2 实现。
+
+设计中的名称是产品语义名称；最终可本地化标签可以使用中文。顶级菜单的规范 identity 仍记为 `File / Edit / View / Playback / Help`，不能因翻译产生两套命令。
+
+#### 11.1.2 当前代码基线与产品化差距
+
+截至 v0.12.1 设计开始时，仓库真实代码状态是：
+
+- `examples/timeline_viewer.py` 是唯一完整 Qt composition root；它创建普通 `QWidget`，按 Preview、Export、Timeline 纵向堆叠并设置 `1100 × 850`，不是 `QMainWindow` 产品壳；
+- 当前没有产品应用入口、菜单栏、工具栏、素材 Panel、主状态栏、启动页、最近工程、设置或诊断视图；
+- `TimelineView/TimelineScene` 已支持 linked selection、move、双向 trim、Delete 和 `Ctrl+B` split intent，但没有跨轨道 playhead、标尺 seek、缩略图或产品级缩放控制；
+- `ReferencePreviewPanel + QtAVPreviewController` 已消费唯一 `AVPreviewState`，具备 play/pause/seek/retry、buffering/EOS/error 和带声音预览，但当前只做素材比例 fit，不模拟所选导出画布；
+- `ExportPanel + QtExportController` 已具备显式横/竖 preset、目标路径、覆盖确认、进度、取消、重试、完成后打开和结构化错误投影；它当前永久占用示例纵向布局，产品壳应改放到按需展开的右侧辅助区；
+- `TimelineEditCoordinator.save_project()` 仍直接调用 `Project.save_json()` 覆盖目标；bootstrap 只有首次创建路径使用 sibling temp + replace。v0.12.2 不能复用前者声称原子保存已完成；
+- Scene、Preview 中仍存在局部硬编码颜色，当前没有集中 Light/Dark semantic token；
+- 当前公开 UI intent 只有 move/trim/delete/split。新建/打开/导入/加入 Timeline/另存为/关闭/relink/recovery/canvas selection 仍缺少统一 app intent 或 document session；
+- 当前 `TimelineViewModel` 只投影 Track、Clip、tick 和几何数据；素材列表、playhead、thumbnail、document state、selection、notification、canvas 和 diagnostics DTO 尚不存在。
+
+因此 v0.12.1 只固定目标形态和所需前置，不把计划描述成当前能力。
+
+#### 11.1.3 主窗口信息架构
+
+产品窗口固定为：
+
+```text
+QMainWindow
+├── Menu Bar
+├── Global Toolbar
+├── optional global notification strip
+├── Central Widget
+│   └── Vertical Splitter
+│       ├── Upper Workspace
+│       │   └── Horizontal Splitter
+│       │       ├── Media Panel
+│       │       ├── Canvas Preview Panel
+│       │       └── Auxiliary Panel Slot
+│       │           ├── Export Task Panel（v0.12 已有真实用途）
+│       │           └── Future Inspector（只保留位置，当前不显示）
+│       └── Timeline Panel
+└── Status Bar
+```
+
+不使用 `QDockWidget`，不允许拖出、浮动、重排或保存任意 Dock topology。右侧辅助区一次只显示一个产品定义的 Panel；v0.12 只使用 Export，未来 Inspector 必须等属性语义形成长期契约后才能进入该位置。
+
+正常编辑线框：
+
+```text
+┌ Movix — Project.movix* ──────────────────────────────────────────────┐
+│ File  Edit  View  Playback  Help                                     │
+├───────────────────────────────────────────────────────────────────────┤
+│ New  Open  Import │ Undo Redo │ Save │ Export                        │
+├─────────────────────── optional notification strip ──────────────────┤
+│┌ Media ───────────┐│┌ Canvas Preview ─────────────┐│┌ Export ───────┐│
+││ Import media     │││ [横屏] [竖屏]               │││ preset/path   ││
+││ ✓ shot-01.mp4    │││                            │││ progress      ││
+││ ! shot-02.mp4    │││       fit / center         │││ Cancel/Retry  ││
+││                  │││       black padding        │││               ││
+││ Add to Timeline  │││  Play/Pause  00:03 / 00:12 │││               ││
+│└──────────────────┘│└────────────────────────────┘│└───────────────┘│
+├══════════════════════ vertical splitter ══════════════════════════════┤
+│ Timeline   [−] [100%] [+]                                             │
+│ 00:00       00:05       00:10                                         │
+│ V1   [clip A────────][clip B────────]                                  │
+│ A1   [clip A────────][clip B────────]                                  │
+│                         │ playhead                                     │
+└───────────────────────────────────────────────────────────────────────┤
+│ Ready / last action              00:03.120   100%   Landscape         │
+└───────────────────────────────────────────────────────────────────────┘
+```
+
+Export Panel 关闭时，Preview 占据其空间；关闭 Panel 只隐藏任务视图，不取消 active export。状态栏持续显示任务摘要，`File > Export MP4` 或工具栏 Export 重新打开同一任务。
+
+空工程线框：
+
+```text
+┌ Movix — Empty Project.movix ─────────────────────────────────────────┐
+│ File  Edit  View  Playback  Help                                     │
+├───────────────────────────────────────────────────────────────────────┤
+│ New  Open  Import │ Undo(disabled) Redo(disabled) │ Save × │ Export ×│
+├───────────────────────────────────────────────────────────────────────┤
+│┌ Media ───────────┐│┌ Canvas Preview ───────────────────────────────┐│
+││ No media yet     │││ Timeline is empty                            ││
+││ [Import media]   │││ Choose a canvas after adding media           ││
+│└──────────────────┘│└───────────────────────────────────────────────┘│
+├═══════════════════════════════════════════════════════════════════════┤
+│ Timeline                                                              │
+│  Import media, confirm streams, then use “Add to Timeline”.           │
+└───────────────────────────────────────────────────────────────────────┤
+│ Empty project · saved                                                  │
+└───────────────────────────────────────────────────────────────────────┘
+```
+
+异常/恢复线框：
+
+```text
+┌ Movix ───────────────────────────────────────────────────────────────┐
+│ File  Edit  View  Playback  Help                                     │
+├───────────────────────────────────────────────────────────────────────┤
+│                         Welcome to Movix                              │
+│                  [New Project]  [Open Project]                        │
+│                                                                       │
+│  ┌ Recovery candidate ─────────────────────────────────────────────┐  │
+│  │ Project A · newer than last successful save                    │  │
+│  │ Original file will not be overwritten automatically.           │  │
+│  │ [Recover as dirty document] [Discard candidate] [Details]      │  │
+│  └─────────────────────────────────────────────────────────────────┘  │
+│                                                                       │
+│  Recent Projects                                                      │
+│  Project B.movix                                                       │
+└───────────────────────────────────────────────────────────────────────┤
+│ Recovery available · no project opened                                │
+└───────────────────────────────────────────────────────────────────────┘
+```
+
+首次启动且没有工程时只显示 Welcome/Recent/Recovery 页面，不创建 demo Project，不显示空白专业工作区，也不要求命令行参数。打开或新建成功后才切换到 Editor 页面；失败时原页面或原 active Project 保持不变。
+
+#### 11.1.4 窗口尺寸、比例、Splitter 与折叠
+
+所有尺寸使用 Qt logical pixel，不以物理像素或固定 DPI 计算：
+
+| 项目 | 推荐值与规则 |
+| --- | --- |
+| 首次默认窗口 | `1440 × 900` logical px；先限制在当前可用屏幕区域内再显示 |
+| 产品最小窗口 | `1024 × 680` logical px；系统字体增大导致内容不足时 Panel 内滚动，不裁掉主操作 |
+| 上部工作区 / Timeline | 初始 `56% / 44%`；上部最小约 320，Timeline 最小约 220，均不能拖到 0 |
+| Media Panel | 初始约上部宽度的 24%，推荐 280–320；最小 240；不因内容名称自动变宽 |
+| Preview | 吃掉其余弹性空间；推荐最小 480；画面只按共同 canvas contract fit |
+| Auxiliary Panel | 关闭时宽度为 0；打开 Export 时初始 320，允许约 280–380；不浮动 |
+| Splitter restore | 保存在应用设置；启动时按当前屏幕和最小值 clamp；损坏/过期设置回到默认比例 |
+
+折叠规则固定为：
+
+- Media Panel 可由自身 header 和 `View > Media Panel` 显式折叠为窄边栏；窗口缩小时不静默改变用户折叠偏好；
+- Auxiliary Panel 可关闭；active export 仍继续，状态栏提供重新打开入口；
+- Preview 和 Timeline 是产品主链路，不提供关闭、浮动或完全折叠；
+- Timeline header 自带局部 zoom controls；它们不进入全局 Toolbar，也不通过 `QGraphicsView` 任意二维缩放改变轨道高度；
+- 保存的窗口位置若落在已移除显示器之外，恢复到当前主屏可见区域；最大化状态可以保存，但不保存全屏或任意 Dock 信息；
+- 右侧未来 Inspector 只保留插入边界，不显示空 Panel、不提供 disabled “Properties” 命令，也不伪造属性模型。
+
+#### 11.1.5 主要区域职责、非职责与阶段真实性
+
+| 区域 | 职责 | 明确非职责 | 成为真实产品 UI 的阶段 |
+| --- | --- | --- | --- |
+| Welcome | New/Open/Recent、recovery candidate 摘要 | 不创建 demo、不展示工程真相 | shell 在 v0.12.2；recovery card 在 v0.12.4 |
+| Menu/Toolbar | 统一 QAction/command 入口、enabled/reason 投影 | 不直接写 Project 或各自维护状态 | v0.12.2；后续命令随能力上线才显示 |
+| Media Panel | Asset 列表、名称/时长/缩略图/online 状态、stream 确认、Add to Timeline、Relink 入口 | 不做文件夹/标签/搜索/代理，不成为 Asset 数据源，不提供删除资产 | 骨架 v0.12.2；真实导入/thumbnail/Add 在 v0.12.3；Relink 在 v0.12.4 |
+| Preview | 单一 Timeline program preview、canvas preset、transport、时间读数、局部错误/重试 | 不是 source monitor；素材选择不切换 source preview；不计算 source time、PTS、sample 或 fit 参数 | 复用 A/V preview 于 v0.12.2；canvas-aware 在 v0.12.3 |
+| Timeline | 标尺、playhead、Track/Clip、关联选择和受限硬切编辑、水平滚动/缩放 | 不持有 Project，不提供效果/转场/波形/关键帧/任意工具模式 | 既有编辑嵌入 v0.12.2；playhead/thumbnail/zoom 完成于 v0.12.3 |
+| Auxiliary Export | preset 摘要、目标、progress/cancel/retry/open output、结构化恢复建议 | 不构造 ExportPlan、不持有 codec/provider 真相、不形成队列 | 现有能力在 v0.12.2 产品化嵌入 |
+| Status Bar | 短期普通反馈、document/task 摘要、position/zoom/canvas | 不显示长 traceback，不代替可操作错误 Panel | v0.12.2 |
+| Future Inspector | 未来呈现 selection 对应的已契约属性 | v0.12 不显示、不编辑任何属性、不建立插件接口 | 仅设计保留位置，无实现阶段 |
+| Diagnostics | 本地只读诊断、复制摘要、打开日志目录 | 不默认包含完整路径/Project/媒体内容，不远程上报 | v0.12.4 独立 modeless window |
+
+v0.12.2 是内部子阶段，不是假装完成的产品版本。尚未实现的 Import、canvas、relink、recovery、diagnostics 命令在对应能力上线前不进入最终菜单或工具栏；开发构建若需要展示 Panel 骨架，必须明确标记“尚未接入”，不得以无原因 disabled action 冒充可用功能。
+
+#### 11.1.6 菜单、工具栏与命令矩阵
+
+最小菜单固定为：
+
+```text
+File
+    New Project
+    Open Project…
+    Open Recent >
+    Close Project
+    ─────────────
+    Save
+    Save As…
+    ─────────────
+    Import Media…
+    Export MP4…
+    ─────────────
+    Exit
+
+Edit
+    Undo
+    Redo
+    ─────────────
+    Split Clip at Playhead
+    Delete Selected Clip
+    ─────────────
+    Preferences…                 # v0.12.4 才显示
+
+View
+    Media Panel
+    ─────────────
+    Timeline Zoom In
+    Timeline Zoom Out
+    Timeline Zoom Reset
+    ─────────────
+    Theme > Light / Dark
+
+Playback
+    Play / Pause
+    Go to Beginning
+    Previous Frame
+    Next Frame
+
+Help
+    Diagnostics…                 # v0.12.4 才显示
+    Open Log Folder              # v0.12.4 才显示
+    ─────────────
+    About Movix
+```
+
+不加入 Cut/Copy/Paste、Select All、Effect、Transition、Workspace、Window、Render Queue、Codec Settings 或 Properties 菜单；当前没有对应产品语义。
+
+Global Toolbar 只放 `New / Open / Import | Undo / Redo | Save | Export`。所有按钮复用同一 QAction 和 command router，不创建第二套 callback。Play/Pause 属于 Preview，Add/Relink 属于 Media，zoom 属于 Timeline header。
+
+下表中的 `...Intent`、`...ViewModel` 和 document/session 名称只是用于说明责任与纯数据边界的概念标签，不预先规定 v0.12.2–v0.12.4 的 Python 类名或文件结构。实现前仍须先搜索现有公开 API，并在对应契约中决定最终名称。
+
+下表中 `P/H/D/U/J` 分别表示持久 Project、editing history、dirty、瞬时 UI/session、export job：
+
+| 命令 | 菜单 / Toolbar | 快捷键 | 启用条件与禁用原因呈现 | 纯 intent / app 能力 | 影响 |
+| --- | --- | --- | --- | --- | --- |
+| New Project | File / 是 | `Ctrl+N` | 无 modal、无 save/import、无 active export；否则 status tip 说明正在完成的任务 | **缺口** `NewProjectIntent` + document lifecycle | 新建并首次原子保存成功后切换 P；clean |
+| Open Project | File / 是 | `Ctrl+O` | 同上；dirty 先走三分支 | **缺口** `OpenProjectIntent` | 切换 active P；不修改源文件 |
+| Open Recent | File / 否 | 无 | 有 recent path；缺失项点击后给可恢复通知并允许移除 | 同 Open + recent settings | U |
+| Close Project | File / 否 | `Ctrl+W` | 有 active Project；active export 需先完成/取消 | **缺口** `CloseProjectIntent` | 释放 session；dirty 走三分支 |
+| Save | File / 是 | `Ctrl+S` | active 且 dirty；legacy source 强制转 Save As；saving 时禁用 | **缺口** 原子 `SaveProjectIntent` | 不改 P/H；成功推进保存基线并清 D |
+| Save As | File / 否 | `Ctrl+Shift+S` | active 且未 saving/export close | **缺口** `SaveProjectAsIntent` | 成功更换 path、清 D；旧文件不变 |
+| Import Media | File / 是 | `Ctrl+I` | active、未 saving；probe/commit active 时禁用并显示“正在导入” | **缺口** batch probe/import intent | confirm 后 P+D；默认不进 H |
+| Add to Timeline | Media local / 否 | 无 | 单一 Asset、有已确认 stream、无 active drag/save | **缺口** `AddAssetToTimelineIntent` | 一次原子 P+H+D，linked pair append |
+| Relink Media | Media local / 否 | 无 | offline Asset 且 v0.12.4 validator 可用 | **缺口** strict relink intent | 成功 P+D；失败全不变 |
+| Export MP4 | File / 是 | `Ctrl+E` | active、Timeline 非空、canvas 已显式选择、无 active job | 已有 coordinator start；缺 shared canvas intent | 新 J；不改 P/H/D |
+| Exit | File / 否 | 系统 `Alt+F4`；Linux 可显示 `Ctrl+Q` | 无 blocking modal；dirty/export 走统一 close gate | app shutdown intent | 不改工程；协作 close worker |
+| Undo | Edit / 是 | `Ctrl+Z` | Timeline focus、`can_undo`、无 drag/save；文本控件优先自己的 undo | 已有 `TimelineEditCoordinator.undo()` | P+H+D；刷新 preview |
+| Redo | Edit / 是 | `Ctrl+Shift+Z`；Windows 接受 `Ctrl+Y` alias | 同 Undo，需 `can_redo` | 已有 `redo()` | P+H+D；刷新 preview |
+| Split | Edit / 否 | `Ctrl+B` | Timeline focus、有效 Clip selection、无 drag、`video_time` 在 Clip 内 | 已有 `SplitClipIntent` | P+H+D |
+| Delete Clip | Edit / 否 | `Delete` | Timeline focus、有效 Clip selection、无 drag | 已有 `DeleteClipIntent` | P+H+D；不删除 Asset |
+| Media Panel | View / 否 | 无 | active Editor | Qt shell layout intent | U/settings only |
+| Zoom In/Out/Reset | View / Timeline local | `Ctrl+=` / `Ctrl+-` / `Ctrl+0` | Timeline focus或菜单调用；达到边界时说明 | **需调整** timeline scale intent/ViewModel rebuild | U/settings only |
+| Theme Light/Dark | View / 否 | 无 | 总是可用，无 active theme transition | **缺口** theme settings intent | U/settings；不改 D |
+| Play/Pause | Playback / Preview local | `Space` | Preview/Timeline focus、非文本输入、非 ERROR/CLOSED；ERROR 提示 Retry | 已有 `play()/pause()` | U only |
+| Go to Beginning | Playback / 否 | `Home` | Preview/Timeline focus、有 active Project | 已有 `seek(Time.zero())` | U only |
+| Previous/Next Frame | Playback / 否 | `Left` / `Right` | Preview/Timeline focus、无 drag；app 按 edit rate clamp | **缺口** frame-step intent | U only |
+| Retry Preview | Preview local / 否 | 无 | `PlaybackStatus.ERROR` | 已有 `retry()` | U only |
+| Cancel/Retry Export | Export local / 否 | 无 | 按 `ExportState` | 已有 `cancel()/retry()` | J only |
+| Preferences | Edit / 否 | 无 | v0.12.4 settings 可用 | **缺口** settings intent | settings only |
+| Diagnostics / Logs | Help / 否 | 无 | v0.12.4 diagnostics 可用 | **缺口** diagnostics DTO/platform port | U only |
+| About | Help / 否 | 无 | 总是可用 | Qt static app metadata | U only |
+
+被禁用 QAction 的 tooltip/status tip 必须说明原因。用户通过快捷键尝试当前不可用的编辑命令时，command router 在状态栏短暂显示同一原因；不能静默吞掉，也不能弹出错误对话框。
+
+#### 11.1.7 产品主链路与失败路径
+
+| 步骤 | 主入口与用户反馈 | 失败或取消路径 |
+| --- | --- | --- |
+| 1. 首次启动 | Welcome 显示 New、Open、空 recent；有 recovery 时显示醒目卡片 | settings 损坏回默认，不阻止启动；诊断记录稳定 code |
+| 2. 新建工程 | `File > New` 或 Welcome；直接打开 native Save dialog，默认 `.movix`；app 使用已确认产品默认 `25/1` 创建空 Timeline并原子首次保存，成功后进入 clean 空工程 | cancel 保持原页面/原 Project；目标存在先确认；序列化/权限/磁盘失败不激活新 Project、不覆盖旧文件 |
+| 3. 打开工程 | `File > Open`/Recent；filter 优先 `.movix` 与 legacy `.movix.json`，最终以 schema 校验，不仅凭扩展名 | corrupt/unsupported 使用 modal 错误摘要；当前 Project 不变；可打开 Diagnostics/返回 |
+| 4. legacy 输入 | v0.1 或 `.movix.json` 只读加载并在标题/状态栏标记 legacy source | 普通 Save 转为 Save As，默认 sibling `.movix`；不自动覆盖/迁移 legacy 源 |
+| 5. 导入一个或多个媒体 | Media `Import` 或 `Ctrl+I`；native multi-file dialog后进入 modal import review，后台 probe，逐文件显示结果 | probe cancel 时 Project 不变；错误留在对应行，可移除失败文件后继续；confirm 前不提交 |
+| 6. 显式确认 stream | 选中 Asset 后在 Media Panel 选择 video 和 original audio global stream；唯一 stream 可预选但仍需用户按 Confirm；允许明确 “No audio” | 未确认或 kind/index/ID 不合法时 Add disabled并给原因；不猜第一条或替代流 |
+| 7. 加入 Timeline | `Add to Timeline`；app 以所选 stream 的完整共同合法 presentation range，在 Timeline 末尾 append，一次创建 linked A/V；新增 pair 被选中并聚焦 Timeline | app 无法确定合法范围或 Track/Stream 不兼容时结构化拒绝；Project/history/dirty 全不变 |
+| 8. move/trim/split/delete | Timeline pointer + `Delete/Ctrl+B`，Undo/Redo 菜单/toolbar | 拒绝显示非模态局部提示；保留 selection，刷新同一 preview generation，不产生 history entry |
+| 9. playhead | 点击 ruler 或拖动跨轨 playhead；Preview time readout同步同一 `AVPreviewState.position` | 非法 seek 由 app 结构化拒绝；stale frame/error 不改变当前位置 |
+| 10. 带声音预览 | Preview Play/Pause 或 Timeline/Preview focus下 Space；buffering spinner和状态文字在 Preview | media/binding/device失败留在 Preview overlay并提供 Retry；不修改 Project/history/dirty，不 silent fallback |
+| 11. 横/竖画布 | Project session 激活时初值为 None；用户在 Preview header显式选横屏或竖屏，随后 Preview按共同 fit/center/black语义显示 | 未选时 Preview显示单一明确 CTA，Export disabled；不按素材或窗口猜测 |
+| 12. 保存/另存为 | Save 状态在状态栏；成功后标题去 `*`；Save As 成功后新路径成为 active path | saving 时锁定 Project mutation；失败显示全局非模态 error strip，保持 dirty、旧路径和旧文件 |
+| 13. 关闭 dirty 工程 | window close、New、Open、Close Project 共用 modal `Save / Discard / Cancel` | Save失败时对话框不关闭工程；Discard明确放弃当前内存变化和该session拥有的recovery快照，但不删除原工程文件；Cancel回到编辑 |
+| 14. 重新打开 | Recent/Open 重新建立 session、空 history、position 0、无 selection、canvas None | offline 不使合法 Project load失败；进入可编辑 offline 状态；schema/corrupt 则原子拒绝 |
+| 15. 导出 MP4 | Export 打开右侧 Panel；显示当前 canvas、选路径、覆盖确认、start snapshot、progress、cancel/retry/open output | offline/binding/provider/save path/output错误按 code给恢复建议；失败/取消不发布目标、不改 P/H/D；旧成功输出保留 |
+| 16. offline/relink | Media badge、Clip hatch、Preview overlay共同标识；Media `Relink` 选择候选后 app严格校验 | mismatch 不替换 URI/binding；失败状态保持；成功后 dirty并 refresh preview/thumbnail |
+| 17. recovery candidate | Welcome card或打开同源工程前的选择；Recover 创建独立 active Project、空 history、dirty，标题加“Recovered” | 不自动覆盖 original；损坏候选可查看/放弃但不阻止打开原文件；清理失败不破坏候选或原文件 |
+
+Open dialog 允许用户通过 `All files` 选择其他扩展名，但 loader 只接受受支持 schema；Save As 未输入扩展名时追加 `.movix`，输入其他扩展名时要求确认并规范为 `.movix`。扩展名不是绕过 schema 的安全边界。
+
+#### 11.1.8 界面状态、恢复与真实所有者
+
+| 状态 | 用户看到什么 / 主操作位置 | Modal、编辑与关闭 | 恢复 | 真实状态所有者 |
+| --- | --- | --- | --- | --- |
+| 首次启动无工程 | Welcome New/Open/Recent | 非 modal；无编辑；可关闭 | 新建或打开 | Qt shell + recent settings；无 Project |
+| 空工程 | 空 Media/Preview/Timeline CTA | 可保存/关闭；Export disabled | Import | Core Project + document session |
+| 已导入、Timeline 为空 | Asset list可选，Add CTA；Preview仍是 empty Timeline | 可编辑 Asset session selection；可关闭走 dirty | Confirm streams + Add | Core Asset；selection/app document session |
+| 正常编辑 | canvas frame、playhead、Clip、enabled commands | 非 modal | 正常操作 | Core + editing + preview各自拥有真相 |
+| clean | 标题无 `*`，status “Saved” | Close不询问；active export例外 | 无 | document saved baseline |
+| dirty | 标题 ProjectName`*`，Save enabled | Close/New/Open触发三分支 | Save/Discard/Cancel | app document session；不能只依赖 Qt title |
+| Paused | 稳定 frame/gap、Play enabled | 可编辑/seek/close | Play | `AVPreviewCoordinator` |
+| Buffering/Seeking | Preview局部 spinner和“Buffering…”；Pause可撤销 playing intent | 不阻止工程编辑/保存；close协作取消 | 等待、Pause或错误后Retry | `AVPreviewCoordinator` + adapters |
+| Playing | Pause按钮、连续position/playhead | 编辑允许；edit后按契约 refresh/buffer | Pause/seek/EOS | `AVPreviewCoordinator` |
+| EOS | duration位置、Replay语义的Play | 不阻止 | Play从0重启或seek | `AVPreviewCoordinator` `ENDED` |
+| media offline / binding缺失 | Asset offline badge、Clip warning hatch、Preview error overlay | 不阻止 Core edit/save/close；Export可打开但preflight失败 | Relink或重新导入；binding不fallback | Core URI/binding + media observation/error DTO |
+| saving | 状态栏 indeterminate task、Save disabled | 暂停 Project mutation/New/Open；Preview可用；关闭等待terminal | 成功clean；失败dirty | app document lifecycle worker/state |
+| save failed | global error strip，含 Retry/Save As/Details | 非 modal；继续编辑；dirty close仍阻止退出 | 修路径/空间后Retry或Save As | app structured save error |
+| export preflight/running | 右侧 progress；Panel关后状态栏task capsule | 非 modal，允许edit/undo/redo/save；禁止New/Open/Close Project；app close需等待或取消 | Cancel；失败后Retry或新Start | `ExportCoordinator` immutable job |
+| export cancelling | progress改为“Cancelling and cleaning…” | 禁止再次Start/Retry及project switch；关闭等待worker | terminal cancelled/error | `ExportCoordinator` |
+| export success | success notification + Open Output | 不阻止编辑/关闭 | 新Start可导出当前版本 | coordinator receipt；不进 Project |
+| export failed/cancelled | Panel结构化code与建议、Retry | 不阻止编辑；Retry使用冻结request并明确标注 | Retry旧snapshot或Start当前Project | `ExportCoordinator` |
+| recovery candidate | Welcome card或同源open选择 | 普通启动非 modal；打开同源时 modal choice；不阻止退出 | Recover/Discard/Open saved | app recovery storage/index |
+| Project corrupt/schema unsupported | modal摘要，current Project保持 | 阻止本次open，不阻止原工程编辑/关闭 | 选其他文件、Diagnostics | Core loader error + document lifecycle |
+| 当前操作不可用 | disabled action reason或快捷键后的status message | 不 modal，不改变状态 | 满足条件后自动enable | command state projection |
+| diagnostics available | Help打开独立modeless只读窗口 | 不抢占主编辑；复制/打开日志为显式动作 | 关闭窗口即可 | diagnostics DTO + platform adapter |
+
+Playback failure 与 export failure 互不覆盖；状态栏只显示优先级最高的短摘要，详细信息仍在所属 Panel。任何 adapter error 都不能被 Qt 转换为 Project mutation。
+
+#### 11.1.9 焦点、选择、快捷键与联动
+
+选择规则固定为：
+
+1. v0.12 只有一个 UI selection session，状态为 `none | asset(asset_id) | timeline_clips(primary_clip_id, linked_partner_id?)`；它是纯 runtime state，不进入 Project/history/JSON。
+2. 点击 Media Asset 清除 Timeline Clip selection；点击 Timeline Clip 清除当前 Asset selection。未来 Inspector 只消费该 selection，不拥有它。
+3. linked A/V 任一成员被点击时，selection 投影同一 pair；primary ID保留用户点击成员，Delete/Split等 intent仍交给 app解析关系。
+4. Asset selection 只改变 Media Panel 详情/stream选择/Add enabled state，不把 Preview切为 source monitor，不移动 playhead。
+5. Clip selection不自动seek，不改变 canvas preset。Preview始终显示 Timeline playhead处的节目。
+6. Add成功后选择新 pair并把键盘焦点交给 Timeline；Delete成功后清 selection；move/trim/split/rejected edit在 ID仍有效时保留selection。
+7. Project open/new/recovery 后 selection清空；playhead由 preview coordinator初始化为0；canvas preset初始化为None。
+
+焦点与快捷键规则固定为：
+
+- `Delete`、`Ctrl+B`、Undo/Redo仅在 Timeline 或其非文本 child 拥有focus时执行 Timeline命令；Media focus下 Delete不删除Asset；
+- `Space/Home/Left/Right`只在 Preview canvas或Timeline focus下成为transport命令；Asset list、菜单、toolbar button、dialog不劫持；
+- `QLineEdit/QTextEdit/QPlainTextEdit/QComboBox`及可编辑spin/filename字段拥有focus时，文本编辑的 Space、Delete、Left/Right、Home、Ctrl+Z/Redo优先，Timeline command router暂停；
+- 文档级 `Ctrl+N/O/S/Shift+S/I/E`可在主窗口普通文本控件focus下执行，但任何 modal dialog打开时由dialog接管；
+- active drag期间 Delete/Split/Undo/Redo/zoom和project switch禁用；`Esc`只取消当前未提交drag/对话选择，不产生Project intent；
+- native file dialog或modal关闭后恢复触发前focus；Import成功聚焦新Asset，Add成功聚焦Timeline，Open非空工程聚焦Timeline，空工程聚焦Import CTA；
+- command router只发送纯ID、`Time`、path intent或enum；不得从focus widget读取Project实体或计算source time。
+
+playhead 的唯一真实状态是 `AVPreviewState.position`；frame-aligned split使用 `video_time`。Timeline Scene、Preview time label和status bar都是同一state投影，不能互相回写float坐标。pointer x先由纯time-mapping边界转换为`Time`，再发送seek intent。
+
+canvas/export preset 的唯一 session owner应位于app层纯状态，初值为None。Preview header选择后，Export Panel只显示同一值；start时Export job复制preset到immutable request。运行中修改session canvas不改变已有job，Panel必须显示“导出启动时的画布”。该session state不进入Project/history/dirty/settings。
+
+#### 11.1.10 信息、警告、错误、诊断与长任务
+
+反馈层级固定为：
+
+| 层级 | 使用场景 | 不应使用 |
+| --- | --- | --- |
+| Status Bar | 保存成功、selection/command unavailable、当前position/zoom/canvas、后台任务短摘要 | 长错误、多个action、traceback |
+| Panel 内提示/overlay | empty state、offline Asset、preview buffering/error、export progress/error、stream未确认 | 跨Project破坏性选择 |
+| 全局非模态 notification strip | save failed、recent missing、recovery cleanup failed等跨Panel且可继续编辑的问题；最多显示一个，后续排队 | dirty close、覆盖确认、schema open失败 |
+| 非模态短通知 | import完成、export成功、output opened；自动消失但可在status回看最后结果 | 用户必须作选择的失败 |
+| Modal dialog | native open/save、import stream review、target overwrite、dirty close、同源recovery选择、corrupt/unsupported open | playback普通错误、edit rejected、buffering、export progress |
+| Diagnostics window | 稳定code、版本/provider/capability/receipt、脱敏路径、复制摘要、打开日志 | 自动上传、默认暴露完整路径/Project/媒体 |
+
+长任务规则：
+
+- Import probe：modal review内有逐文件progress和Cancel；confirm前无Project mutation；commit必须作为app原子批次，任一失败保持批次前Project；
+- Save：短任务也公开`saving`状态；期间锁定所有持久Project mutation，成功后才推进baseline；Cancel不是首版需求，关闭等待当前原子save返回；
+- Preview：buffering只占Preview局部；Pause撤销requested-playing并协作取消无用worker，不弹全局progress；
+- Export：非模态、单job；关闭Panel不Cancel；用户关闭应用时若job active，modal只给“继续等待/返回编辑”和“取消导出并关闭”。选择Cancel后主窗口保持可见但禁止project switch，直到coordinator terminal并完成close；
+- 不提供“强制杀线程”按钮。第三方调用若长期不返回，必须记录为已知停止条件，不能谎报已取消或已关闭；
+- 任一失败/取消不得改变Project/history/dirty、旧工程文件、recovery candidate、已有成功output或原子publication语义。
+
+#### 11.1.11 UI 区域到数据、状态与依赖的映射
+
+| UI 区域 | 显示数据 | 状态所有者 | 发出的 intent | 依赖 ViewModel/DTO | 不得直接访问 |
+| --- | --- | --- | --- | --- | --- |
+| Welcome | recent/recovery摘要 | settings/recovery app state | New/Open/Recover/Discard | `WelcomeViewModel`（缺口） | Core内部、recovery文件内容、PyAV |
+| Menu/Toolbar | command label/enabled/reason | app command state | command ID +纯payload | `CommandState`（缺口） | 直接 Project mutation、Widget callback真相 |
+| Media Panel | Asset摘要、streams、online、thumbnail | Core Project + media observation + selection session | Import/SelectAsset/ConfirmStreams/Add/Relink | `MediaLibraryViewModel`、`StreamChoiceDTO`、thumbnail DTO（缺口） | PyAV stream/container、QGraphicsItem、直接binding写入 |
+| Preview | canvas frame、transport、position/error | app preview + canvas session | Play/Pause/Seek/Retry/SelectCanvas | 已有 `AVPreviewState`/frame；缺 canvas DTO | Project查询、source/sample/PTS、export scale计算 |
+| Timeline | Track/Clip/ticks/playhead/thumbnail/selection | Core投影 + editing + preview + selection | move/trim/split/delete/seek/zoom/select | 已有 `TimelineViewModel`；缺 playhead/thumbnail/selection投影 | Core副本、decoder、float工程时间 |
+| Export Panel | preset snapshot、path、progress/error/receipt | canvas session + ExportCoordinator | Start/Cancel/Retry/OpenOutput | 已有 `ExportState/Progress/Error`；需共享canvas projection | Project、ExportPlan构造、codec/provider选择、PyAV |
+| Status Bar | document/task/position/zoom摘要 | document/preview/export/notification projection | open task Panel/clear notice | `StatusBarViewModel`（缺口） | 日志解析、错误message语义判断 |
+| Dialogs | 当前transaction纯输入/错误摘要 | document/import/recovery command state | Confirm/Cancel +纯值 | typed request/result DTO（缺口） | 部分Project、临时Qt对象进入app |
+| Diagnostics | 脱敏runtime与receipt | diagnostics aggregator | Copy/OpenLogFolder | `DiagnosticsSummary`（缺口） | 完整Project、媒体内容、默认完整本地路径 |
+| Future Inspector | 未实现 | 未来app selection/property契约 | v0.12无intent | v0.12无DTO | metadata伪效果、直接Core/Qt对象编辑 |
+
+#### 11.1.12 Windows/Linux 与高 DPI 约束
+
+- Windows/Linux 使用同一信息架构、command ID、状态机、错误码和测试；差异只在native file dialog、标准按钮顺序、系统关闭快捷键、打开文件/日志目录和应用数据目录adapter；
+- 使用 `QDialogButtonBox` standard roles，让 Windows/Linux 按平台排列按钮；不能用视觉左右位置表达“Save/Discard/Cancel”语义；
+- Windows路径、Linux path/case/symlink差异不得进入Core或UI分支；所有path由app/platform port归一化，UI只显示脱敏basename或用户明确请求的完整路径；
+- `.movix`文件关联、双击启动、单实例转发不属于v0.12；Open dialog是共同入口；
+- 不依赖hover作为唯一操作入口；warning/offline/selection除颜色外还必须有图标、文字或线型；键盘focus indicator在Light/Dark均清晰；
+- 使用system font与`QFontMetrics`，不固定文字像素高度；长文件名elide并在tooltip显示，按钮不得因125%/150%/200% scale截断主动作；
+- icon使用vector或DPR-aware resource；Qt logical size与device pixel ratio分离，不手工把scene坐标乘DPR；thumbnail request/cache key需区分logical target和effective DPR/revision；
+- 100%–200% DPI和系统字体放大时，Preview/Timeline保持主空间，Media/Export内容可滚动；不缩小字体来满足最小窗口；
+- 首次实现至少以Light/Dark、1024×680、1440×900、125%/150%/200%DPI、长中英文文件名和键盘导航做offscreen检查；最终仍需Windows和Linux真实窗口smoke。
+
+#### 11.1.13 实现前必须补齐的 app/契约前置
+
+本设计暴露以下真实缺口；这里只记录推荐边界，不在v0.12.1实现：
+
+1. **DocumentSession**：app成为active Project、path、canonical/legacy source、save state、dirty、close gate和worker lifecycle的唯一owner。dirty必须覆盖import/relink等非history Project mutation，不能继续只由Timeline history cursor代表全部document dirty。
+2. **原子保存契约**：New/Save/Save As需共同typed request/result/error、sibling temp ownership、serialize+validate+atomic publish、旧文件保护和baseline推进规则。当前直接`Project.save_json(path)`不可作为产品Save。
+3. **Batch import transaction**：Qt只提交paths和用户确认的stream indices；app/media完成probe结果投影与全批次原子commit。取消/任一commit失败不得留下部分Assets。
+4. **AddAssetToTimelineIntent**：固定Asset/stream IDs、append at Timeline end、完整共同合法presentation range、Track选择、linked/unlinked创建、ID allocation、一次history entry与失败原子性；Qt不计算range或分配ID。
+5. **统一SelectionState**：从当前Scene私有selected ID提升为纯session coordination，以支持Media/Timeline互斥选择和未来Inspector；仍不进入Project。
+6. **TimelinePlayhead/Zoom ViewModel**：`position`与`video_time`分别投影；pointer映射使用`Time/FrameRate`；zoom重建纯layout而不是任意二维scene scale。
+7. **CanvasSessionState**：复用`ExportPresetId`和共同fit/center/black纯语义，Preview与Export共享一个session owner；Qt不复制画布算法。
+8. **MediaLibrary/Thumbnail DTO**：Asset/stream/online/thumbnail request/result纯值、bounded worker/cache、generation/revision stale过滤；QImage/QPixmap留在Qt adapter。
+9. **Relink/Recovery/Diagnostics契约**：分别在v0.12.4实现前固定严格候选验证、独立snapshot/index、redaction和platform directory ports。
+10. **命令可用性模型**：统一`enabled + reason_code + user_text`，让menu、toolbar、shortcut和status bar不产生四套判断。
+
+上述1、2、10是v0.12.2实现前置；3–8主要是v0.12.3前置；9是v0.12.4前置。任何实现若要求Qt直接读取/替换Project、计算source/sample/PTS/binding/encoding，必须停止并先补契约。
+
+#### 11.1.14 v0.12.2 可直接采用的验收清单
+
+v0.12.2评审和实现应逐项验收：
+
+1. 存在独立产品application/composition root和`QMainWindow`；`examples/timeline_viewer.py`不再承担产品壳职责；
+2. Welcome与Editor是明确页面；无工程时不创建demo，New/Open失败不替换当前页面/Project；
+3. Menu、Toolbar、Status Bar与命令identity符合11.1.6；同一QAction被menu/toolbar复用；未实现的后续命令不伪装可用；
+4. 默认1440×900、最小1024×680、56/44 vertical split、Media/Preview/Auxiliary边界符合设计；restore会clamp off-screen/非法sizes；
+5. Preview和Timeline不能被关闭/拖出；Media仅显式折叠；Export Panel按需占用固定右侧辅助区，关闭Panel不取消job；
+6. 当前Timeline move/trim/split/delete/undo/redo和A/V Preview接入产品壳，拒绝/ERROR不再只写stderr；
+7. Export继续显式preset/provider、单job、覆盖确认、progress/cancel/retry/open-output；编辑中的新变化不改变active job snapshot；
+8. `DocumentSession`统一new/open/recent/save/save-as/close/dirty；`.movix`默认，legacy打开不自动改写，普通Save转Save As；
+9. New/Save/Save As使用原子保存；成功才推进baseline，失败保持Project/history/dirty/path/旧文件；
+10. dirty Close/New/Open/Exit共用Save/Discard/Cancel；Save失败不关闭；active export共用wait/cancel close gate；
+11. Text input focus下Delete/Space/Left/Right/Home/Ctrl+Z不触发Timeline/Playback；Timeline focus和disabled reason有自动测试；
+12. Light/Dark来自集中semantic tokens；切换不改变Project canonical JSON、history cursor、dirty、preview position或export state；现有Scene/Preview硬编码色不继续扩散；
+13. 普通信息、Panel error、global non-modal strip、modal和Diagnostics边界按11.1.10实现；结构化code驱动恢复建议，不解析英文message；
+14. 所有platform adapter、worker和timer在关闭后释放；rapid open/close/save/play/export不出现thread destroyed、traceback或退出挂起；
+15. Windows/Linux Qt offscreen测试准确报告skip；真实窗口人工检查窗口最小尺寸、splitter、菜单、focus、Light/Dark和高DPI；
+16. v0.12.2只实现其授权范围，不提前实现relink/recovery/thumbnail/canvas算法，不引入installer、依赖升级或正式provider。
+
+自动测试不能代替真实视觉确认。v0.12.2完成时仍须按仓库UI规则提供Windows手动命令和清单；Linux真实smoke属于v0.12最终门槛，但shell阶段应尽早执行一次。
+
+#### 11.1.15 未决风险、用户确认项与停止条件
+
+本设计给出推荐值，但以下内容必须由用户在v0.12.2授权前进行真实设计审阅：
+
+- 接受“底部Timeline横跨全宽、左Media、中央Preview、右侧按需Export/未来Inspector槽”的唯一布局；
+- 接受默认1440×900、最小1024×680、上部/Timeline为56/44及Media/Auxiliary建议宽度；
+- 接受New Project先选择`.movix`路径并原子创建，而不是先进入未保存Untitled会话；
+- 接受新工程不暴露专业frame-rate设置，暂沿用app显式产品默认`25/1`；若不同意，需先设计普通用户可理解的创建选项；
+- 接受legacy v0.1或`.movix.json`打开后普通Save强制转Save As到`.movix`，不就地覆盖legacy源；
+- 接受Asset selection不切换source preview、Clip selection不自动seek，Preview始终是Timeline program monitor；
+- 接受Add to Timeline使用用户确认stream的完整共同合法range并append到Timeline末尾，整个linked pair作为一个可undo history动作；
+- 接受canvas每个Project session初值None，必须显式选横/竖，且不写Project或跨session自动恢复；
+- 接受Export为非模态右侧任务，运行时允许继续编辑/保存，但禁止切换/关闭Project直至完成或取消；
+- 审阅Light/Dark视觉层级、实际文字长度、图标辨识、warning/offline/selection非颜色表达和125%–200%DPI；
+- 审阅Welcome、空工程、recovery card、dirty close、save failed和offline的真实窗口操作手感。
+
+已知风险：
+
+- 当前editing dirty只覆盖history cursor，无法覆盖import/relink等Project mutation；DocumentSession契约未形成前不得实现产品lifecycle；
+- 当前没有batch import/Add history能力；若实现只能partial import或由Qt分配ID/时间，v0.12.3必须停止；
+- Preview与Export共享canvas语义尚无长期DTO；两边各写一套fit算法时停止验收；
+- 当前`QGraphicsView.scale()`是二维view transform，不等于产品级horizontal Timeline zoom；若导致轨高/文字/点击映射随缩放失真，必须改为纯layout scale；
+- 当前export close协作等待第三方调用，没有强杀保证；真实窗口若出现长期退出挂起，不得以“已请求取消”通过验收；
+- Linux native dialog、字体和音频/Qt行为尚无本阶段真实窗口证据，Windows视觉通过不能代替Linux；
+- `EXPORT_COORDINATION_V0_1.md`第143行及`EXPORT_BACKEND_V0_1.md`部分末尾仍把正式build/installer/SBOM写为v0.12责任，已被2026-07-17 Context、v0.12 Plan和ADR-0002顶部阶段重划替代；这是文档同步债务，不得据此把发布工作带回v0.12。
+
+停止条件：
+
+1. 用户未确认上述主布局和高风险交互，不开始v0.12.2 shell实现；
+2. v0.12.2若无法先固定DocumentSession、原子保存和command state，不以Qt临时字段绕过；
+3. 任何失败/取消会破坏Project/history/dirty/旧文件/recovery/成功output时立即停止；
+4. 需要QDock任意布局、多工程tab、source monitor、专业frame-rate/codec面板才能继续时，回流产品边界而非扩张；
+5. 需要修改Project JSON保存playhead/selection/canvas/theme/window/recent/export状态时，必须另行长期契约评审；
+6. 需要新依赖、QML、插件/效果伪接口、正式provider或installer时，超出v0.12.1授权并停止。
+
+#### 11.1.16 v0.12.1 结论
+
+本节已经固定主窗口、默认布局、尺寸/缩放/折叠、区域职责、菜单/Toolbar/快捷键、主链路、状态/恢复、焦点/选择、反馈层级、长任务、状态所有权、跨平台/DPI和v0.12.2验收条件。
+
+设计完成只表示满足进入v0.12.2设计评审的文档条件；仍需用户审阅11.1.15中的视觉/交互决策。用户确认设计并单独授权前，不得开始v0.12.2实现。
+
 ### 11.2 v0.12.2 产品外壳、主题与工程生命周期
 
 前置门槛：v0.12.1 设计经战略确认；v0.12.2 获单独实现授权。
@@ -512,7 +971,12 @@ v0.12 完成不表示：
 
 ## 15. 已知文档债务
 
-当前仍有一处独立文档债务：根 `README.md` 仍写 v0.2-alpha、Project JSON v0.1、150 tests 和只读 viewer，不代表当前 v0.11 完成状态。README 应在后续聚焦入口文档任务中更新；不得用其过期描述覆盖当前契约。
+当前仍有两类独立文档债务：
+
+- 根 `README.md` 仍写 v0.2-alpha、Project JSON v0.1、150 tests 和只读 viewer，不代表当前 v0.11 完成状态；
+- `EXPORT_COORDINATION_V0_1.md` 第 143 行与 `EXPORT_BACKEND_V0_1.md` 部分末尾仍把正式 build、installer、SBOM 和发布审批分配给 v0.12；该历史分配已被 2026-07-17 的 Context、本计划和 ADR-0002 顶部阶段重划明确替代，当前 v0.12 不承担发布工程。
+
+这些内容应在后续聚焦文档同步任务中更新；不得用其过期描述覆盖当前产品与架构边界。
 
 ## 16. 当前结论
 
@@ -526,4 +990,4 @@ v0.12 的总边界是桌面产品 UI、工程生命周期和错误恢复，不�
 6. Windows/Linux 保持同一平台无关语义并完成开发兼容验证，但不做安装包或正式支持声明。
 7. 转场、特效、关键帧、通用 render graph、插件系统和 QML 均不属于 v0.12。
 8. 正式发布所需的系统版本、渠道、installer、签名、PySide6 许可和受控媒体 runtime 全部延后。
-9. 下一步是 v0.12.1“桌面产品主窗口与信息架构”的纯设计；尚未授权开始。
+9. v0.12.1“桌面产品主窗口与信息架构”推荐设计已经形成；下一步是用户设计审阅。审阅通过也不自动授权 v0.12.2 实现。
