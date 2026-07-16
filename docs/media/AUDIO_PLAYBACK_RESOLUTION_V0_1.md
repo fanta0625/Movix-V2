@@ -314,5 +314,5 @@ backend 按 binding 的 container global index、kind 与可选 format ID 严格
 
 - v0.10.2 已实现 app A/V transport/state machine、fake clock/device/decoder、processed-duration observation、sync 和组合 EOS；公开行为见 `docs/app/AV_PREVIEW_COORDINATION_V0_1.md`。
 - v0.10.3 已实现 PyAV decode/resample phase、严格物理 binding、QAudioSink adapter、设备格式逐候选验证、buffer/worker/cancel 生命周期和真实 fixture；Qt adapter 不改变本文纯映射契约。
-- v0.10.4 已接入正式 Qt transport并通过自动/offscreen 与短真实 QAudioSink controller 测试；真实窗口和用户 audible sync smoke 仍待确认，因此 v0.10 尚未最终完成。
+- v0.10.4 已接入正式 Qt transport并通过自动/offscreen、短真实 QAudioSink controller测试，以及用户于 2026-07-16 确认的真实窗口/audible sync人工验收；v0.10 已最终完成。
 - 桌面 playback backend/master clock ADR 是 v0.10.3 前置门槛，不阻塞本 v0.1 契约或已完成的纯 v0.10.2 状态机。

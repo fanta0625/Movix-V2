@@ -42,7 +42,7 @@ Qt Timeline 编辑
 
 ## 2. 当前状态
 
-v0.1 至 v0.8、v0.9.1–v0.9.4，以及 v0.10.1–v0.10.3 均已完成。v0.10.4“正式 Qt transport 接入与阶段验收”的自动实现已完成，当前等待用户完成真实窗口、扬声器与操作手感验收；在该确认前 v0.10 全阶段仍未最终完成。v0.11 设计已于 2026-07-16 经战略总对话确认，但代码、测试、fixture 和 Qt 实施仍未授权，并继续以 v0.10 人工验收通过为硬门槛；ADR-0002 的纯文档设计与终审可并行。
+v0.1 至 v0.9，以及 v0.10.1–v0.10.4 均已完成。用户已于 2026-07-16 确认 v0.10.4 真实窗口、扬声器同步与操作手感人工验收通过，因此 v0.10“桌面带声音 A/V 同步预览”全阶段最终完成。v0.11 设计已战略确认且实现门槛已解除；下一实施任务是 v0.11.1，尚未开始。ADR-0002 仍必须在 v0.11.2 backend 实施前终审接受。
 
 当前已具备：
 
@@ -60,7 +60,7 @@ v0.1 至 v0.8、v0.9.1–v0.9.4，以及 v0.10.1–v0.10.3 均已完成。v0.10.
 - `movix.ui.qt`：bounded PyAV A/V worker、逐候选 QAudioFormat 验证、QAudioSink writable-QIODevice 输出与 processed-duration observation 已由 `QtAVPreviewController` 接入同一 `AVPreviewState`；唯一 5 ms QTimer 只调用 `pump()`。panel 直接显示 playback/visual/clock/device 状态和结构化错误，QImage 必须匹配完整 `PreviewRequest` identity。
 - `examples/timeline_viewer.py`：正式默认路径已切换为 `AVPreviewCoordinator` + PyAV A/V adapters + `QtAudioDeviceAdapter`；支持 play/pause/resume/seek/retry、带声音 linked A/V、video-only monotonic silent fallback、编辑刷新、保存和既有 timeline 编辑。旧静音 transport timer 与 `RealMediaAdapter` composition 已移除。
 
-当前自动测试基线：590 passed、0 skipped；PySide6、PyAV、Qt、真实 audio-device 测试均实际执行。v0.10.4 新增 9 项正式 controller/composition/policy 测试：real QAudioSink play/pause/seek、rejected-edit reset、精确 QImage identity、rapid transport/close、bound/unbound/video-only offscreen 入口、legacy timer 移除、连续 position 与帧对齐 video_time 分离及 ERROR 控件状态。v0.10.3 的 30.240 秒单设备技术证据继续有效，但不替代本阶段要求的真实窗口与用户可听确认。
+当前自动测试基线：590 passed、0 skipped；PySide6、PyAV、Qt、真实 audio-device 测试均实际执行。v0.10.4 新增 9 项正式 controller/composition/policy 测试：real QAudioSink play/pause/seek、rejected-edit reset、精确 QImage identity、rapid transport/close、bound/unbound/video-only offscreen 入口、legacy timer 移除、连续 position 与帧对齐 video_time 分离及 ERROR 控件状态。v0.10.3 的 30.240 秒单设备技术证据与用户随后确认的真实窗口/可听人工验收共同构成 v0.10 阶段证据；这仍不代表多设备或 sample-exact 声学保证。
 
 ## 3. 当前架构与不变量
 
@@ -159,7 +159,7 @@ v0.10“桌面带声音 A/V 同步预览”设计已战略确认；v0.10.1–v0.
 
 v0.9 的完成范围仅为真实素材导入与关联 A/V 编辑基础；不代表带声音预览完成，不代表 MP4 导出完成，也不代表第一代桌面产品闭环完成。
 
-当前产品路线固定为：v0.9 真实素材导入与关联 A/V 编辑；v0.10 桌面带声音 A/V 同步预览；v0.11 最小硬切 MP4 导出与首个端到端闭环；v0.12 桌面产品 UX、错误恢复和发布打包。v0.10.4 自动实现已完成；当前阶段门槛是用户按 v0.10 计划第 12.5 节确认真实窗口、扬声器同步和操作手感。确认前不得标记 v0.10 完成或实施 v0.11。`docs/architecture/MOVIX_V2_V0_11_PLAN.md` 已战略确认两个显式 1080p 横/竖屏 preset、平台无关 plan/grid、媒体 revision复核、原子发布和 v0.11.1–v0.11.3 拆分；`ExportPlan` 只冻结 Project 语义，不冻结源媒体字节。H.264 provider 与分发边界仍由 ADR-0002 决定。任何依赖范围、版本范围或非调优契约变化仍需单独确认。
+当前产品路线固定为：v0.9 真实素材导入与关联 A/V 编辑；v0.10 桌面带声音 A/V 同步预览；v0.11 最小硬切 MP4 导出与首个端到端闭环；v0.12 桌面产品 UX、错误恢复和发布打包。v0.10 已最终完成，v0.11.1 现为下一实施任务。`docs/architecture/MOVIX_V2_V0_11_PLAN.md` 已战略确认两个显式 1080p 横/竖屏 preset、平台无关 plan/grid、媒体 revision复核、原子发布和 v0.11.1–v0.11.3 拆分；`ExportPlan` 只冻结 Project 语义，不冻结源媒体字节。H.264 provider 与分发边界仍由 ADR-0002 决定，因而 v0.11.2 尚不可开始。v0.11 MP4 导出和 v0.12 产品化仍未完成；任何依赖范围、版本范围或非调优契约变化仍需单独确认。
 
 ## 5. 按任务阅读文档
 
@@ -174,7 +174,7 @@ v0.9 的完成范围仅为真实素材导入与关联 A/V 编辑基础；不代�
 - 设计或实现媒体时间解析、playhead、Qt 参考预览：`docs/architecture/MOVIX_V2_V0_8_PLAN.md`
 - 设计或实现真实媒体探测/导入、物理流绑定、A/V Clip 关系与关联原子编辑：`docs/architecture/MOVIX_V2_V0_9_PLAN.md`
 - 设计或实现带声音 A/V 同步预览、audio sample mapping、master clock、buffer/device 与 Qt/PyAV 播放：`docs/architecture/MOVIX_V2_V0_10_PLAN.md`
-- 设计或审核最小硬切 MP4 导出、两个显式 1080p preset、ExportPlan、CFR/音频 grid、媒体 revision、codec/mux、原子文件与 job 生命周期：`docs/architecture/MOVIX_V2_V0_11_PLAN.md`；设计已确认，实施仍等待 v0.10 人工验收
+- 设计或实施最小硬切 MP4 导出、两个显式 1080p preset、ExportPlan、CFR/音频 grid、媒体 revision、codec/mux、原子文件与 job 生命周期：`docs/architecture/MOVIX_V2_V0_11_PLAN.md`；v0.11.1 可开始，v0.11.2 仍等待 ADR-0002
 - 讨论平台边界或未来原生 Core：`docs/architecture/MOVIX_V2_PORTABILITY_STRATEGY.md`
 - 讨论产品方向：`docs/product/MOVIX_V2_PRODUCT.md`
 

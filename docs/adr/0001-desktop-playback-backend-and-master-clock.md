@@ -5,7 +5,7 @@
 - 战略终审日期：2026-07-16
 - 实施授权：v0.10.3“PyAV 连续音频后端与 Qt QAudioSink adapter”已获授权
 - 实施状态：v0.10.3 已于 2026-07-16 完成，单设备验证记录见本文末
-- 产品接入状态：v0.10.4 自动实现已完成，等待用户真实窗口与可听验收；ADR 决策未变化
+- 产品接入状态：v0.10.4 已完成并于 2026-07-16 通过用户真实窗口与可听验收；v0.10 全阶段完成，ADR 决策未变化
 - 适用范围：Movix v2 第一代 Qt 桌面产品的 v0.10 带声音 A/V 同步预览
 - 相关文档：`docs/architecture/MOVIX_V2_V0_10_PLAN.md`、`docs/media/AUDIO_PLAYBACK_RESOLUTION_V0_1.md`、`docs/app/AV_PREVIEW_COORDINATION_V0_1.md`
 
@@ -172,7 +172,7 @@ PortAudio 提供 stream time 与 callback timing，官方也把它们用于音�
 
 ## Limitations
 
-- v0.10.3 已取得一台 Windows USB 输出设备的技术测量结果，但尚未形成多设备/多 Qt backend 矩阵，也不能据此证明所有设备上的用户感知同步；正式产品路径与用户可听确认仍属于 v0.10.4。
+- v0.10.3 已取得一台 Windows USB 输出设备的技术测量结果，v0.10.4 正式产品路径与用户可听确认也已通过；但尚未形成多设备/多 Qt backend 矩阵，不能据此证明所有设备上的用户感知同步。
 - `processed_duration` 不补偿未知的系统 mixer、driver、Bluetooth 或扬声器声学 latency；v0.10 不承诺专业校准或跨设备 sample-exact lip sync。
 - 第一代 backend 只播放 visible linked original audio，不提供混音、音量、波形、J/L cut、变速追赶、audio-only program 或专业 transport。
 - 本决定不处理恶意/损坏 codec 导致第三方调用长期不返回的进程级隔离；v0.10 仍采用 cooperative cancellation，不强杀 Python/FFmpeg worker。
@@ -206,7 +206,7 @@ v0.10.3 必须产生下列证据；任何关键假设失败都应停止实现扩
 9. **错误与只读性**：offline、decode/resample、format/device/open/write/fatal 错误按现有纯 DTO 映射；任何失败不改变 Project/history/dirty/cursor/saved_cursor，也不降级为静音或唯一流 fallback。
 10. **决策回写**：把真实设备结果、保留或调整后的阶段 tuning 默认写回本 ADR、v0.10 计划和测试默认。若需要新增 package、升级 PyAV/PySide6、改变 version range 或改写非调优契约，立即停止并请求战略确认。
 
-v0.10.3 的技术 smoke 不替代 v0.10.4 正式 Qt 产品路径与用户可听同步验收。
+v0.10.3 的技术 smoke 与 v0.10.4 正式 Qt 产品路径/用户可听同步验收是互补证据；后者已于 2026-07-16 由用户确认通过。
 
 ## v0.10.3 validation record（2026-07-16）
 
@@ -219,7 +219,7 @@ v0.10.3 的技术 smoke 不替代 v0.10.4 正式 Qt 产品路径与用户可听�
 - 真实 PyAV video + PyAV audio + QAudioSink 技术 smoke 连续运行 30.240 秒，实际解码 738 个视频帧并识别全部 30 个预期白闪 marker；run 包含 pause/resume、上述边界、EOS 后 20 次 rapid seek/reset 与 close。调度侧最大 video/master observation 差为 40 ms，underrun 0、hard rebuffer 0、warning 0、traceback 0，close 后 retained audio/video task 均为 0。该数值不是声学 latency 或 sample-exact 呈现测量。
 - 自动测试覆盖严格 global binding/kind/format ID、unbound/offline、分数 `T0/S0` 与 first PTS/presentation offset、44.1↔48 kHz、相邻 segment phase、零 frame window、格式候选、processed-duration observation、stale generation/epoch、reset/close、真实短 QAudioSink drain，以及连续 PyAV video adapter 的实际 flash 解码与 replacement 过滤。
 
-结论：当前证据没有触发 replacement trigger，也不支持调整阶段 tuning 默认。最低允许的 Qt 6.8 仅通过共同 API 约束与源码/契约检查，本机未安装 Qt 6.8；其他 Windows 设备、Bluetooth/高延迟路径、设备热切换及正式产品 UI 的可听体验仍待后续矩阵验证。
+结论：当前证据没有触发 replacement trigger，也不支持调整阶段 tuning 默认。最低允许的 Qt 6.8 仅通过共同 API 约束与源码/契约检查，本机未安装 Qt 6.8；用户已确认本次正式产品 UI 可听体验通过，但其他 Windows 设备、Bluetooth/高延迟路径与设备热切换仍待后续矩阵验证。
 
 ## Official references
 

@@ -282,7 +282,7 @@ rejected edit 也执行同一刷新。无论 refresh、media/device/playback err
 - edit/undo/redo/rejected refresh 与 Project/history/dirty 原子性；
 - legacy-only 模式不隐式创建 A/V transport。
 
-v0.10.3 已补齐 PyAV resampler phase、真实 QAudioSink observation、设备 format support 与真实 worker/thread 技术证据。v0.10.4 已完成正式 Qt controller/composition 自动接入，但真实窗口和用户 audible A/V sync 确认仍是阶段关闭门槛。
+v0.10.3 已补齐 PyAV resampler phase、真实 QAudioSink observation、设备 format support 与真实 worker/thread 技术证据。v0.10.4 已完成正式 Qt controller/composition 自动接入；用户已于 2026-07-16 确认真实窗口和 audible A/V sync 人工验收通过，v0.10 阶段关闭。
 
 ## 14. v0.10.4 正式 Qt 消费边界
 
@@ -293,4 +293,4 @@ v0.10.3 已补齐 PyAV resampler phase、真实 QAudioSink observation、设备 
 - 帧对齐编辑 intent（正式 Ctrl+B）使用 `AVPreviewState.video_time`，不得使用可能处于 edit-frame 之间的连续 `position`；对齐仍由 app/Core 既有解析提供。
 - `PlaybackStatus.ERROR` 时正式 panel 禁用 Play/Pause、启用 Retry；seek 保持现有错误恢复入口。
 - formal editing result 直接显示 `TimelineEditResult.av_preview_state`；legacy projection 不驱动 timer 或 decoder。
-- 当前自动实现已完成，用户真实窗口/扬声器确认前本契约不宣告 v0.10 最终验收。
+- 自动实现与用户真实窗口/扬声器验收均已完成，本契约对应的 v0.10 产品路径已最终验收；多设备或 sample-exact 声学保证仍不在范围内。

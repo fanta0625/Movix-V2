@@ -2,7 +2,7 @@
 
 ## 文档状态
 
-- 状态：v0.10.1–v0.10.3 已完成；v0.10.4 自动实现完成，等待用户进行真实窗口、扬声器与操作手感验收。人工确认前 v0.10 全阶段未最终完成。战略总对话允许 v0.11 纯设计并行，但任何 v0.11 实施仍以本阶段人工验收通过为硬门槛。
+- 状态：v0.10.1–v0.10.4 全部完成；用户已于 2026-07-16 确认真实窗口、扬声器同步与操作手感人工验收通过，v0.10 全阶段最终完成。v0.11.1 实施门槛已解除。
 - 设计日期：2026-07-15。
 - 前置成果：v0.1 至 v0.9 已完成；v0.10.1–v0.10.3 已完成 sample/phase、纯 coordinator/fakes 与 PyAV/QAudioSink backend。v0.10.4 已把正式 `timeline_viewer.py` composition root 切换到唯一 `AVPreviewCoordinator`、Qt A/V adapters 和 AV state panel。当前自动测试基线为 590 passed、0 skipped。
 - 本阶段定位：在不改变 Core 工程真相、Project JSON 或 editing history 的前提下，为第一代 Qt 桌面产品建立可播放、可暂停、可 seek、可跨硬切/gap/相邻 Clip 边界运行的带声音 A/V 同步预览。
@@ -1123,6 +1123,8 @@ python examples\timeline_viewer.py tests\fixtures\media\preview_project.movix.js
 
 offscreen、fake device 或“QAudioSink start 成功”都不能替代真实扬声器/耳机 smoke。
 
+验收结果（2026-07-16）：用户确认本节要求的真实窗口、可听同步与交互人工测试通过。该确认关闭 v0.10 产品路径门槛，但不扩张为多设备矩阵、Bluetooth 支持或 sample-exact 声学时间戳保证。
+
 ### 12.6 v0.10 完成门槛
 
 只有同时满足以下条件才能标记 v0.10 完成：
@@ -1138,6 +1140,8 @@ offscreen、fake device 或“QAudioSink start 成功”都不能替代真实扬
 9. 用户确认 audible A/V sync、cut、gap、pause/resume 与 seek 手感；未确认前不关闭阶段。
 10. Project JSON/history/Core 无 decoder、buffer、device、clock 或 sample quantization。
 11. 文档状态、PROJECT_CONTEXT 和索引同步；v0.11/export 与 v0.12/productization 仍明确未完成。
+
+完成结论（2026-07-16）：以上门槛全部满足，v0.10 最终完成。v0.11 MP4 导出与 v0.12 产品化仍未完成。
 
 ## 13. 风险与缓解
 
@@ -1233,7 +1237,7 @@ offscreen、fake device 或“QAudioSink start 成功”都不能替代真实扬
 
 ### v0.10.4 正式Qt transport接入与阶段验收
 
-状态：自动实现完成，等待用户人工验收；v0.10 尚未最终完成。实现结果：
+状态：已完成并通过用户人工验收；v0.10 全阶段最终完成。实现结果：
 
 - 正式 Viewer 默认 composition root 只创建一个 `AVPreviewCoordinator`，由 `MonotonicPlaybackClock`、按节目需要创建的 QAudioSink/audio decoder 和 bounded video decoder 组装；video-only 工程不打开音频设备。
 - `QtAVPreviewController` 拥有唯一 5 ms wakeup timer，只调用 `pump()`；play/pause/resume/seek/retry、PCM/frame/error/finished 回传和 close 均进入同一 coordinator。
@@ -1244,7 +1248,7 @@ offscreen、fake device 或“QAudioSink start 成功”都不能替代真实扬
 - 新增 9 项测试；bound sync、unbound、video-only 正式入口均完成 offscreen 创建/关闭，real QAudioSink controller 覆盖 play/pause/seek/rejected-edit reset；Ctrl+B 的连续 position/frame-aligned video_time 回归与 ERROR 控件状态已固定。全量 590 passed、0 skipped，无 retained worker、traceback 或 QObject/QThread 销毁警告。
 - 未新增依赖，未修改 Core、Project JSON、Simple Plan 或 history 契约。
 
-剩余门槛：用户仍需按第 12.5 节完成真实窗口/扬声器 smoke，确认声音、flash、cut、gap、EOS、编辑刷新、错误、rapid transport/close 和操作手感。自动/offscreen 结果不能替代该确认。
+人工验收：用户已于 2026-07-16 确认第 12.5 节真实窗口/扬声器 smoke 通过，阶段门槛关闭。自动/offscreen 结果与该用户确认共同构成验收证据。
 
 目标：
 
@@ -1399,3 +1403,5 @@ v0.10只有同时满足以下项目才完成：
 11. bound multistream/sync、unbound和video-only真实Qt smoke通过并由用户确认。
 12. Project JSON/history未新增播放状态，sample量化未写回。（v0.10.1/v0.10.2 持续满足）
 13. v0.11最小MP4导出与v0.12产品化仍明确未完成。
+
+总表结论（2026-07-16）：13 项均已满足；v0.10 全阶段最终完成。下一阶段为 v0.11.1 平台无关 ExportPlan 实施。
