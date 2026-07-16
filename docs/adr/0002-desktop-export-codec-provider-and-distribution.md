@@ -3,13 +3,13 @@
 - 状态：Accepted
 - 日期：2026-07-16
 - 战略终审日期：2026-07-16
-- 实施授权：无；Accepted 只确认长期架构与阶段责任，不自动授权 v0.11.2
+- 实施授权：v0.11.2 已于 2026-07-16 获战略总对话单独授权并实现；Accepted 本身仍不自动授权 v0.11.3 或 v0.12
 - 适用范围：Movix v2 第一代 Windows 桌面产品的 v0.11 最小硬切 MP4 导出、开发/reference backend，以及 v0.12 正式分发门槛
 - 相关文档：`docs/architecture/MOVIX_V2_V0_11_PLAN.md`、`docs/export/EXPORT_PLAN_V0_1.md`、`docs/architecture/MOVIX_V2_PORTABILITY_STRATEGY.md`
 
 ## Context
 
-v0.11.1 已固定平台无关 `ExportPlan`、top-visible + linked original audio、绝对 CFR/48 kHz grids、source revision observation 与两个显式 1080p 横/竖屏 preset。v0.11.2 将首次通过 PyAV/FFmpeg 执行 decode、display transform、scale/color conversion、audio resample、H.264/AAC encode 与 MP4 mux。因此必须分离：
+v0.11.1 已固定平台无关 `ExportPlan`、top-visible + linked original audio、绝对 CFR/48 kHz grids、source revision observation 与两个显式 1080p 横/竖屏 preset。v0.11.2 随后通过 PyAV/FFmpeg 落实 decode、display transform、scale/color conversion、audio resample、H.264/AAC encode 与 MP4 mux，并保持以下分离：
 
 1. Project/Timeline 决定的成片语义；
 2. Movix 版本化的编码产品政策与显式 provider variant；
@@ -80,7 +80,7 @@ provider    = h264_mf
 hw_encoding = 0
 ```
 
-`h264_mf`只是release candidate：尚未完成真实编码验证，不是法律或发布批准的artifact。正式Windows build、wheel/DLL、installer、SBOM和法律审批属于v0.12，不是v0.11.2完成门槛。
+`h264_mf`只是release candidate：v0.11.2 已在当前 Windows 开发机完成非分发真实编码验证，但它不是法律或发布批准的artifact。正式Windows build、wheel/DLL、installer、SBOM和法律审批属于v0.12，不是v0.11.2完成门槛。
 
 provider只能由显式、版本化的 build/job profile选择；同一job运行期间禁止静默fallback。OpenH264、NVENC/QSV/AMF等硬件provider和ffmpeg CLI只是replacement candidates。选择另一provider必须创建新job并生成新的执行规格，不能在失败job内部切换。
 
@@ -120,7 +120,7 @@ ProviderAdapter + private backend
 
 `ExportPlan`不得包含provider选择、`libx264`/`h264_mf`私有参数、CRF、FFmpeg AVOptions字典、runtime capability、hardware device、worker、buffer或file handle。
 
-当前已经完成的`ExportPlan v0.1`尚未拥有完整颜色DTO。不得追溯声称v0.11.1已经实现；v0.11.2若获授权，必须先以纯Python API、vectors、tests和`EXPORT_PLAN_V0_1.md`增量补齐颜色合同，然后才能写真实backend输出。该增量不修改Core、Project JSON、Simple Plan或history。
+历史 v0.11.1 完成时的`ExportPlan v0.1`尚未拥有完整颜色DTO，不得追溯声称当时已经实现。v0.11.2 已先以纯Python API、vectors、tests和`EXPORT_PLAN_V0_1.md`增量补齐颜色合同，再实现真实backend输出；该增量没有修改Core、Project JSON、Simple Plan或history。
 
 #### 2.2 EncoderProfileFamily / ProviderVariant
 
@@ -357,7 +357,7 @@ _pyav_backend.py  私有 PyAV/FFmpeg 执行边界
 
 ### 暂缓backend
 
-如果v0.11.2未获单独授权，安全结果是停在已完成的v0.11.1；若获授权后h264_mf spike推翻共同契约，则停止当前阶段并回流。两种情况都不得用development artifact冒充release build。
+v0.11.2 已获得单独授权并完成；其 h264_mf spike 没有推翻共同契约。若后续平台证据推翻当前结果，仍必须停止并回流，不得用development artifact冒充release build。
 
 ## Consequences
 
@@ -416,10 +416,21 @@ _pyav_backend.py  私有 PyAV/FFmpeg 执行边界
 4. 正式GPL/LGPL、notices、对应源码与H.264/AAC地区性法律/发布审批；
 5. 正式批准h264_mf，或触发新ADR选择replacement。
 
+## v0.11.2 implementation evidence（2026-07-16）
+
+- `OutputColorContract`、typed profile/provider、纯 `ResolvedEncodingSpec`、只接受/拒绝的 `CapabilityReport` 与 canonical frame/audio descriptors 已实现；
+- libx264 reference v1 固定 CRF20、fast、2秒GOP、2 B-frame、High/Level 4.2、scene-cut disabled、AAC-LC 128 kb/s；
+- private PyAV backend 已实现 strict binding、保守`UNKNOWN/None`视频cadence revision observation、真实PTS CFR选择、display/color conversion、phase-correct 48 kHz audio、H.264/AAC/faststart MP4、流式验证、六阶段取消映射与发布前receipt/原子发布；
+- `h264_mf hw_encoding=0` 在当前 Windows/PyAV 17.1.0/FFmpeg 8.1.1 环境，对两个画布及25/30/30000/1001完成exact-canvas open/encode/flush/mux/reopen；quality 50/70/90真实输出均通过共同合同，candidate revision 1固定quality 70；
+- 自动证据为export/media定向155 passed、全量663 passed、0 skipped；真实libx264/h264_mf编码测试均实际执行；
+- 没有改变`av>=16,<18`，没有新增依赖，也没有构建正式wheel/DLL/installer/SBOM或执行法律审批。
+
+详细参数、输出验证和剩余风险见`docs/export/EXPORT_BACKEND_V0_1.md`。这些证据补充ADR，不改变Accepted决策正文和v0.12责任。
+
 ## Limitations
 
-- Accepted不证明h264_mf已经open/encode/flush/mux成功；当前只有名称和静态capability观察。
-- 当前没有完整颜色DTO、typed profile、ResolvedEncodingSpec或backend实现；这些属于尚未授权的v0.11.2。
+- 当前开发机已证明h264_mf software基础open/encode/flush/mux/reopen与共同输出合同，但这只是单机非分发技术证据，不等于正式批准或Windows兼容矩阵。
+- 完整颜色DTO、typed profile、ResolvedEncodingSpec与libx264 reference backend已在v0.11.2实现；长期行为见`docs/export/EXPORT_BACKEND_V0_1.md`。
 - 当前没有受控Windows FFmpeg/PyAV build、installer、SBOM或正式法律审批；这些属于v0.12。
 - Windows system provider减少随包携带libx264需求，但不构成H.264/AAC专利无责任声明。
 - development libx264与h264_mf不承诺质量、速度、bitrate或packet ordering相同。
@@ -455,13 +466,12 @@ Accepted表示战略总对话已经接受：
 
 Accepted不表示：
 
-- h264_mf已经真实验证或正式批准；
+- h264_mf已经跨Windows版本/架构/播放器验证或正式批准；
 - 正式Windows PyAV/FFmpeg build、wheel/DLL或installer已经存在；
 - GPL/LGPL或H.264/AAC地区审批已经完成；
-- 完整颜色合同、profiles、spec或backend已经实现；
-- v0.11.2已经获得实现授权。
+- v0.11.2的实现自动授权v0.11.3或v0.12。
 
-下一步必须先把本次文档结论回流战略总对话，再由战略总对话单独决定是否授权v0.11.2。
+v0.11.2实施证据已回流本ADR；下一步仍由战略总对话单独决定是否授权v0.11.3。
 
 ## Official references
 

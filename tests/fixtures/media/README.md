@@ -71,6 +71,30 @@ Project JSON 的规范 hash 为
 `689324be4123a64f810a34fd4ab5c6ddee723f6ec62131e4115e6a4601f8bc26`。
 Project JSON 不进入媒体二进制 SHA 清单，但生成脚本会同时输出这两个 hash 供核对。
 
+## v0.11.2 offline export
+
+`export_bt709_multistream.mp4` 是 4 秒、160×96 的严格 binding 与 audio phase
+输入 fixture：物理 stream table 固定为 25 fps video 0、50 fps video 1、
+44.1 kHz stereo audio 2、48 kHz stereo audio 3。两路视频明确写入 SDR BT.709
+primaries/transfer/matrix、limited range、square-pixel、8-bit 4:2:0 metadata；每秒
+首帧闪白，两路视频底色不同。两路音频每秒包含 40 ms、660 Hz marker。
+
+`export_bt709_vfr.mp4` 是显式 VFR PTS 输入，呈现时刻为
+`0, .04, .08, .16, .20, .24, .36, .40, .48, .60, .64, .80, .92` 秒，
+并携带同一 BT.709 limited metadata。它用于证明 exporter 按真实 PTS 做 CFR
+zero-order hold，而不是使用平均帧率索引。
+
+两者均为脚本生成的 CC0 测试图形/音调，不是编码质量素材。重新生成：
+
+```powershell
+python -m pip install -e ".[media]"
+python tests\fixtures\media\generate_export_fixtures.py
+```
+
+当前由 PyAV 17.1.0 / FFmpeg 8.1.1 生成，规范 hash 分别为
+`1ee350b4ed53dce233defa67802b2d6c7797d243da41dd9f4565de7c8211264a` 和
+`c700668b054caec9b37b3746c1f7809a8fbda28693776d7710bc0d4526c18c46`。
+
 ## SHA-256
 
 `SHA256SUMS` 是提交二进制的规范清单：
@@ -79,6 +103,8 @@ Project JSON 不进入媒体二进制 SHA 清单，但生成脚本会同时输�
 d81369da2673ac2de02a6c7b80ed2aa14959cb1004b004b41394378758294989  av_cfr_offset.mp4
 f589507023e90c94f696e073ad220e9311b5d110f87075762e6ef4e4beaa863e  av_multistream.mp4
 b9ac0857315e1601ed0c74e16645a714e526208abd812f1bc43cfdd30e58dd40  av_sync_preview.mp4
+1ee350b4ed53dce233defa67802b2d6c7797d243da41dd9f4565de7c8211264a  export_bt709_multistream.mp4
+c700668b054caec9b37b3746c1f7809a8fbda28693776d7710bc0d4526c18c46  export_bt709_vfr.mp4
 b9e170ef743fbf7fd1c6ada62ba04eaf25f6e899e3a8451b2e3f0f7ee9a00ee7  preview_25fps.mp4
 6652115bdec5904a0c1071d3c759a789329c9119973f77631d529e1a9048885d  video_only.mp4
 ff877d22dbadc11262dae5afffc4ec10228767a63cb9e23c961af006879042b2  video_rotated.mp4

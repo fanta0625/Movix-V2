@@ -1,0 +1,234 @@
+# Movix PyAV Export Backend v0.1 契约
+
+## 1. 状态与范围
+
+- 契约版本：`movix.export_backend.v0.1`
+- 实现阶段：Movix v2 v0.11.2
+- 状态：已实现并通过自动与真实 PyAV 编码验证，2026-07-16
+- Python 公共入口：`movix.export`
+- 架构决策：Accepted ADR-0002
+
+本契约固定第一代离线 MP4 reference backend 的纯策略、输入时间、颜色、capability、source revision、编码/mux、验证与原子发布行为。v0.11.2 是同步、协作取消的bounded pipeline；Movix自有decoded frame/audio block/descriptor/验证状态不随输出时长线性累计，但不把该证据扩大为第三方FFmpeg muxer内部或整个进程RSS的严格常量上限。公开 job 状态、worker、progress、retry、close 与 Qt 入口属于 v0.11.3。
+
+本实现没有修改 Core、Project JSON、Simple Plan、editing history 或依赖范围。PyAV/FFmpeg 对象、frame、PCM、packet、container 与 file handle 只存在于 private `_pyav_backend.py` 生命周期。
+
+## 2. 四段式编码边界
+
+```text
+ExportPlan
+    + EncoderProfileFamily / explicit ProviderVariant
+        ↓ resolve_encoding_spec()：纯函数
+ResolvedEncodingSpec
+        ↓ inspect_pyav_capability()：只接受或拒绝
+CapabilityReport / private prepared context
+        ↓
+export_with_pyav() / private PyAV backend
+```
+
+### 2.1 ExportPlan
+
+`ExportPlan` 继续是成片语义真相，包含两个显式画布、精确 CFR、duration、frame/sample counts、节目 partition 和 `OutputColorContract`。它不包含 provider、CRF、FFmpeg options、runtime capability、设备或文件 handle。
+
+### 2.2 Profile family 与 provider variant
+
+第一代固定：
+
+```text
+profile_family   = movix.standard-h264-sdr
+profile_revision = 1
+
+reference provider_id       = ffmpeg.libx264
+reference provider_revision = 1
+
+Windows candidate provider_id       = ffmpeg.h264_mf
+Windows candidate provider_revision = 1
+```
+
+policy 是类型化不可变值，不公开无约束 FFmpeg options 字典。显式 provider 失败只返回结构化错误；同一 job 不切换 provider、codec、pixel format、硬件或 CLI。
+
+### 2.3 ResolvedEncodingSpec
+
+纯 resolver 完整确定 provider identity、encoder、画布、精确 time base、输入 pixel/sample format、颜色转换、rate control、GOP、B-frame、profile/level、scene-cut、AAC-LC/bitrate、MP4/faststart、timestamp 与 metadata policy。capability 不参与填充或修改 spec。
+
+spec 不进入 Project JSON、Simple Plan、history 或 dirty；它原样进入 `ExportBackendRequest` 与 `ExportReceipt`，使输出可追溯到 profile/provider revision。
+
+### 2.4 CapabilityReport
+
+`inspect_pyav_capability()` 先检查 exact encoder format、native AAC、MP4 muxer与required filters，再在系统临时目录执行 exact-canvas 最小 encoder open/encode/flush/mux/reopen probe。该 probe 在读取正式源媒体和创建目标 sibling temp 前完成。
+
+report 只返回 supported，或 issues + provider/PyAV/FFmpeg identity；不修改 spec，也不 fallback。
+
+## 3. 完整输出颜色合同
+
+`OutputColorContract` 已在 v0.11.2 补入 ExportPlan v0.1：
+
+```text
+dynamic range       = SDR
+primaries           = BT.709
+transfer            = BT.709
+matrix              = BT.709
+range               = limited
+sample aspect ratio = 1:1
+bit depth           = 8
+chroma subsampling  = 4:2:0
+```
+
+四个概念保持独立：
+
+- `output_color_contract`：ExportPlan 成片语义；
+- `SourceColorObservation`：真实 decoded frame/stream metadata；
+- `ColorConversionPolicy.EXPLICIT_BT709_LIMITED`：backend 明确转换；
+- `encoder_input_pixel_format`：libx264 为 `yuv420p`，h264_mf 为 `nv12`。
+
+第一代 source policy 是 `REQUIRE_DECLARED_SUPPORTED_SDR`。primaries、transfer、matrix、range、SAR 或 bit depth 缺失/未知，HDR/广色域，或不能证明为 square-pixel 8-bit SDR BT.709 limited 时返回 `export_source_color_unsupported`。backend 不调用 FFmpeg 默认猜测；通过检查后仍显式指定 input/output colorspace/range 并验证输出 metadata。
+
+## 4. 固定 profile revision 1
+
+### 4.1 libx264 reference v1
+
+```text
+encoder              = libx264
+input pixel format   = yuv420p
+rate control         = CRF 20
+preset               = fast
+H.264 profile        = high
+level                = 4.2
+GOP                  = ceil(2 seconds × exact output rate)
+max B-frames         = 2
+scene cut            = disabled
+AAC encoder/profile  = native aac / LC
+AAC input            = fltp, stereo, 48 kHz
+AAC bitrate          = 128000
+MP4                   = ordinary, non-fragmented, faststart
+metadata             = minimal deterministic Movix profile/provider identity
+```
+
+### 4.2 h264_mf software candidate v1
+
+```text
+encoder              = h264_mf
+hw_encoding          = 0
+input pixel format   = nv12
+rate control         = quality
+quality              = 70
+GOP                  = ceil(2 seconds × exact output rate)
+max B-frames         = 0
+level / scene cut    = DERIVE_AND_VALIDATE
+AAC / MP4            = 与 reference profile 相同外部合同
+```
+
+`DERIVE_AND_VALIDATE` 是显式政策，不允许 capability 填写 spec；backend 接受 provider 的受限派生结果并通过重新打开的共同输出合同验证。该 candidate 已通过当前 Windows 开发机的基础技术 spike，但仍不是正式分发 provider，详见 ADR-0002。
+
+## 5. Canonical 输入与时间
+
+### 5.1 视频
+
+公共 `VideoFrameDescriptor` 只包含：
+
+```text
+frame_index = 0, 1, 2, ...
+pts         = frame_index
+duration    = 1 tick
+time_base   = frame_rate.denominator / frame_rate.numerator
+```
+
+第一帧 PTS=0，后续严格单调。`resolve_export_video_frame()` 决定每一输出 frame 的 Timeline/source target。private source session 按 bound physical stream 的真实 frame PTS 做 zero-order hold；25→30、25→50、50→25 和 VFR→CFR 均不使用 average-rate 索引。provider 不补、丢、插帧或重新解释 Timeline。
+
+display pipeline 固定为 Core mirror/rotation → fit → 居中 black pad → explicit BT.709 limited conversion → provider input format，不 crop、不 stretch。
+
+### 5.2 音频
+
+公共 `AudioBlockDescriptor` 只包含 `start_sample/sample_count`。所有 block 在 absolute 48 kHz stereo grid 上从 0 连续、无重叠、无空洞；最后一块可短于 AAC frame size。backend只保存当前连续性cursor与累计count，每个block产生时增量校验，不保留随Timeline时长线性增长的descriptor序列。
+
+content chunk 直接复用 v0.10 `decode_audio_with_pyav()`：strict binding、physical first PTS、presentation-offset验证、44.1/48 kHz resample、fractional Timeline phase重基、absolute output crop。gap、unlinked 与 CFR tail padding写 stereo Int16 zero。编码前只把 bounded Int16 interleaved block转换为 spec 的 `fltp`；不改变逻辑 sample index。
+
+AAC priming/end padding不由 packet count推断。临时 MP4重新 decode 后要求第一有效 audio PTS=0、frame PTS落在48 kHz grid且连续，decoded tail相对逻辑 count为 `0..1024` samples；超界结构化失败。
+
+## 6. Source revision 与 strict binding
+
+`PyAVSourceRevisionObserver(job_id)`：
+
+- 相对 URI 只相对 `SourceRevisionContext.project_directory`；缺失时返回 `relative_media_uri_without_project`，不使用 cwd；
+- 绝对 path/file URI无需 Project目录；
+- canonical path、file identity、size、mtime与selected stream signature进入观察；observation time不参与比较；
+- Core Stream ID从不当作container index；复用 `select_bound_pyav_stream()` 严格检查global index、kind与可选format ID；
+- 当前observer不执行视频cadence完整扫描，和`CadenceProbeMode.NONE`策略一致：每条selected video明确记录`VideoFrameRateMode.UNKNOWN`与`frame_rate=None`；两字段进入canonical selected-stream signature，不使用header average/base/guessed rate推断；
+- 每个source在preflight建立baseline，在首次消费、每次reopen和publish前复核；变化返回`media_changed_during_export`。
+
+不做完整内容哈希，因此保留同size/mtime/stream signature原地改写可能漏检的v0.11.1风险。
+
+## 7. Pipeline、取消和内存边界
+
+v0.11.2 在调用线程执行一个同步 pipeline，不建立公开worker/job状态机。视频最多保留当前/下一source frame与一个converted output frame；音频按`ExecutionPolicy.audio_block_frames`切块，默认4,800 samples。A/V按absolute presentation time交错提交，不让muxer等待整条stream。发布前的MP4验证也逐个decode并只保留count、前一PTS、首帧颜色字段和audio cursor，不`list()`整条video/audio输出。
+
+当前支持的执行政策固定为一个调用线程、两个前瞻值、sibling temp；其他worker/queue/temp目录组合明确拒绝。取消在resolve/preflight、逐frame、逐audio block、flush、verify和publish边界协作检查；内部取消只负责携带实际`ExportPhase`，离开backend前统一转换为公开`ExportBackendError(CANCELLED)`，不得泄漏private异常。不强杀第三方调用。失败/取消清理本job temp，不发布target。
+
+## 8. 原子文件策略
+
+1. preflight provider、source revision、target intent；
+2. exclusive reserve同目录随机sibling `.<target>.movix-<job>-<uuid>.tmp.mp4`；
+3. encode/mux/flush/close；
+4. 重新打开验证完整输出；
+5. publish前再次复核全部source revision；
+6. temp `fsync`，读取temp size并构造完整receipt；
+7. 最后一次publish取消检查；replace intent使用原子replace；当前Windows no-clobber使用同文件系统、目标存在即失败的atomic rename，rename会覆盖目标的平台使用hard-link publish后unlink temp；
+8. publication helper返回后不再stat/open目标或清理temp，不执行可能把已发布成功重新报告为失败的文件系统操作，只返回已准备的receipt。
+
+Windows no-clobber rename与replace成功后不再执行文件I/O。其他平台的no-clobber hard-link一旦创建目标即视为commit；其后的sibling temp unlink若失败不会逆转调用结果或把完整目标报告成失败。正常路径会清除temp；异常cleanup本身不构成额外durability保证。目标已存在、权限、disk full、validation、source变化、取消或atomic capability失败都不会覆盖已有成功target。Windows不虚报directory fsync；正式durability/installer范围留v0.12。
+
+## 9. OutputValidationReport
+
+临时文件发布前必须以流式decode验证，不得保留全部decoded video/audio frame：
+
+- top-level MP4 atoms合法、`moov`早于`mdat`、无`moof`；
+- 恰好一条H.264 video，按plan有零或一条AAC-LC audio；
+- exact canvas、frame count、first PTS=0、严格CFR presentation grid；
+- decoded `yuv420p`/`nv12`为8-bit 4:2:0，BT.709 primaries/transfer/matrix、limited、SAR 1:1；
+- 48 kHz stereo、audio sample grid连续、priming/end padding在门槛内；
+- video-only没有伪造audio stream。
+
+receipt保存完整spec、baseline revisions、validation、输出bytes、wall-clock耗时和bounded buffer峰值估计；这些都在atomic publication前准备完成，且不写回Project/history。
+
+## 10. 稳定错误与阶段
+
+内部阶段固定为 `RESOLVE/PREFLIGHT/RENDER/FLUSH/VERIFY/PUBLISH`。任一阶段的协作取消均返回公开`ExportBackendErrorCode.CANCELLED`并保留触发检查的真实phase；private取消异常不得越过backend入口。其他`ExportBackendError`同样以稳定code、phase、path/entity/details为上层真相；PyAV/FFmpeg文本只进入diagnostics。
+
+错误覆盖profile/provider/color、binding/offline/revision、encoder/muxer/filter、open/options、timestamp/count、decode/resample/encode/mux、validation、target/disk/permission/atomic publish与cancelled。不得解析英文message或用black/silence掩盖bound content失败。
+
+## 11. Fixture、spike与证据
+
+新增CC0可再生成fixtures：
+
+- `export_bt709_multistream.mp4`：25/50 fps BT.709 video + 44.1/48 kHz stereo audio，四个物理global indexes；
+- `export_bt709_vfr.mp4`：显式非均匀真实PTS。
+
+生成脚本、README、许可说明与SHA-256均在`tests/fixtures/media/`。
+
+2026-07-16 current-machine spike：Windows 11 `10.0.26200`、AMD Ryzen 5 5600X 6C/12T、Python 3.13.14、PyAV 17.1.0、FFmpeg 8.1.1。required encoders/muxer/filters实际可用。
+
+libx264用320×180/180×320、25/30/30000/1001、1.2秒合成talking-head gradient proxy、高运动checker、screen-detail lines、暗场gradient、静态、tone覆盖候选：
+
+| candidate | output bytes范围 | encode realtime范围 | Python tracked peak | RGB round-trip PSNR范围 |
+| --- | ---: | ---: | ---: | ---: |
+| CRF18/medium/AAC160k | 56,998–60,557 | 6.30–6.53× | 216–416 KB | 25.56–26.56 dB |
+| CRF20/medium/AAC128k | 49,411–54,035 | 6.61–6.92× | 196–416 KB | 25.62–26.45 dB |
+| CRF20/fast/AAC128k | 49,739–53,759 | 6.52–6.91× | 196–416 KB | 25.99–26.45 dB |
+| CRF23/medium/AAC96k | 40,830–44,541 | 6.56–7.01× | 196–416 KB | 25.65–26.66 dB |
+
+RGB round-trip指标受colorspace conversion主导，只作可重复回归证据，不宣称感知质量绝对值。v1选择CRF20/fast/AAC128k，在CRF18体积成本与CRF23压缩风险之间保守取中；benchmark不进入普通CI。
+
+真实backend 1秒1920×1080、25fps、44.1→48k reference样例：0.325秒、58,397 bytes、25 frames、48,000逻辑samples、AAC tail 128、buffer峰值约3.11 MB，全部output验证通过。
+
+`h264_mf hw_encoding=0` exact-canvas probe在1920×1080与1080×1920、25/30/30000/1001全部通过。quality 50/70/90的10-frame真实MP4比较均通过共同合同；横屏文件65,744/66,354/69,198 bytes，竖屏65,776/65,938/67,230 bytes，耗时约0.196–0.230秒。candidate v1固定quality 70；仍需v0.12正式build、Windows矩阵、system-player与发布/法律审批。
+
+自动证据：export/media定向`155 passed`；全量`663 passed、0 skipped`。常量状态测试覆盖20,000个decoded video frame、20,000个decoded audio frame和100,000个audio descriptor；六个backend phase的取消、verify/publish失败、发布后无I/O、旧目标保护和job temp清理均有回归。真实PyAV/libx264/h264_mf/MP4测试均实际执行。
+
+## 12. 限制与下一阶段
+
+- profile spike使用程序生成的talking-head/运动/细节代理，不等同真实真人讲话素材的感知质量验收；正式profile升级前仍应补充获许可真人素材与人工伪影检查。
+- 当前只证明本机h264_mf基础技术合同，不证明正式Windows build、installer或跨Windows版本/播放器兼容。
+- AAC tail门槛已验证当前FFmpeg组合；跨允许版本仍需CI/发布矩阵。
+- 常量状态回归只约束Movix持有的decoded frame/audio descriptor/验证对象；尚无覆盖任意长真实MP4与不同FFmpeg构建的进程RSS上限证据。
+- 无完整source内容哈希；无directory-fsync portability保证；无subprocess强取消。
+- v0.11.3尚未实现公开coordinator/worker/progress/Qt入口；不得把v0.11全阶段标记完成。
+- v0.12仍负责受控no-GPL/no-nonfree build、wheel/DLL/installer、SBOM、notices、对应源码、Windows矩阵和正式法律/发布审批。

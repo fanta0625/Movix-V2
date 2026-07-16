@@ -34,6 +34,60 @@ class ExportFitMode(str, Enum):
     FIT = "fit"
 
 
+class ExportDynamicRange(str, Enum):
+    SDR = "sdr"
+
+
+class ExportColorPrimaries(str, Enum):
+    BT709 = "bt709"
+
+
+class ExportColorTransfer(str, Enum):
+    BT709 = "bt709"
+
+
+class ExportColorMatrix(str, Enum):
+    BT709 = "bt709"
+
+
+class ExportColorRange(str, Enum):
+    LIMITED = "limited"
+
+
+class ExportChromaSubsampling(str, Enum):
+    YUV420 = "4:2:0"
+
+
+@dataclass(frozen=True, slots=True)
+class OutputColorContract:
+    dynamic_range: ExportDynamicRange = ExportDynamicRange.SDR
+    primaries: ExportColorPrimaries = ExportColorPrimaries.BT709
+    transfer: ExportColorTransfer = ExportColorTransfer.BT709
+    matrix: ExportColorMatrix = ExportColorMatrix.BT709
+    range: ExportColorRange = ExportColorRange.LIMITED
+    sample_aspect_ratio_numerator: int = 1
+    sample_aspect_ratio_denominator: int = 1
+    bit_depth: int = 8
+    chroma_subsampling: ExportChromaSubsampling = ExportChromaSubsampling.YUV420
+
+    def __post_init__(self) -> None:
+        if (
+            self.dynamic_range is not ExportDynamicRange.SDR
+            or self.primaries is not ExportColorPrimaries.BT709
+            or self.transfer is not ExportColorTransfer.BT709
+            or self.matrix is not ExportColorMatrix.BT709
+            or self.range is not ExportColorRange.LIMITED
+            or self.sample_aspect_ratio_numerator != 1
+            or self.sample_aspect_ratio_denominator != 1
+            or self.bit_depth != 8
+            or self.chroma_subsampling is not ExportChromaSubsampling.YUV420
+        ):
+            raise ValueError(
+                "OutputColorContract v0.1 must be SDR BT.709 limited, "
+                "square-pixel, 8-bit 4:2:0"
+            )
+
+
 class ExportAudioSilenceReason(str, Enum):
     VIDEO_GAP = "video_gap"
     VISIBLE_VIDEO_UNLINKED = "visible_video_unlinked"
@@ -52,6 +106,7 @@ class ExportVideoSpec:
     frame_rate: FrameRate
     pixel_format: str = "yuv420p"
     fit_mode: ExportFitMode = ExportFitMode.FIT
+    output_color_contract: OutputColorContract = OutputColorContract()
 
     def __post_init__(self) -> None:
         for field, value in (("width", self.width), ("height", self.height)):
@@ -68,6 +123,11 @@ class ExportVideoSpec:
             raise ValueError("ExportVideoSpec pixel_format must be non-empty")
         if not isinstance(self.fit_mode, ExportFitMode):
             raise TypeError("ExportVideoSpec fit_mode must be an ExportFitMode")
+        if not isinstance(self.output_color_contract, OutputColorContract):
+            raise TypeError(
+                "ExportVideoSpec output_color_contract must be an "
+                "OutputColorContract"
+            )
 
 
 @dataclass(frozen=True, slots=True)
@@ -433,6 +493,12 @@ __all__ = [
     "EXPORT_PLAN_VERSION",
     "ExportAudioSilenceReason",
     "ExportAudioSpec",
+    "ExportChromaSubsampling",
+    "ExportColorMatrix",
+    "ExportColorPrimaries",
+    "ExportColorRange",
+    "ExportColorTransfer",
+    "ExportDynamicRange",
     "ExportFitMode",
     "ExportPlan",
     "ExportPreset",
@@ -441,6 +507,7 @@ __all__ = [
     "ExportVideoFrameTarget",
     "ExportVideoSpec",
     "ObservedSourceStream",
+    "OutputColorContract",
     "RenderSegment",
     "RenderSource",
     "SourceMediaRevision",

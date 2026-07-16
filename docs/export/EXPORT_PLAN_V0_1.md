@@ -3,7 +3,7 @@
 ## 1. 状态与范围
 
 - 契约版本：`movix.export_plan.v0.1`
-- 实现阶段：Movix v2 v0.11.1
+- 实现阶段：Movix v2 v0.11.1；完整颜色纯契约于 v0.11.2 补齐
 - 状态：已实现并通过自动测试，2026-07-16
 - Python 公共入口：`movix.export`
 
@@ -22,7 +22,7 @@ movix.core   不依赖 movix.export
 movix.media  不依赖 movix.export
 ```
 
-`movix.export` v0.1 不导入 PyAV、PySide6 或平台文件 API。`SourceRevisionObserver` 只是后端以后实现的 I/O port；plan builder 不调用它。
+`models.py`、`planning.py` 与 `revision.py` 纯契约不导入 PyAV、PySide6 或平台文件 API。`SourceRevisionObserver` 是 I/O port；plan builder 不调用它。v0.11.2 private backend 与本纯 plan 层的边界见 `EXPORT_BACKEND_V0_1.md`。
 
 `ExportPlan`、`RenderSegment`、source DTO、preset、revision request/observation 都不进入 Project JSON、Simple Plan、editing history 或 dirty 计算。
 
@@ -41,6 +41,7 @@ movix.media  不依赖 movix.export
 - video codec intent：`h264`；
 - audio codec intent：`aac_lc`；
 - pixel format：`yuv420p`；
+- output color：SDR、BT.709 primaries/transfer/matrix、limited range、square pixel、8-bit 4:2:0；
 - display：完整 fit、居中、黑底，不 crop、不 stretch；
 - audio logical grid：48,000 Hz、stereo；
 - video CFR：精确等于 Timeline `edit_rate`。
@@ -52,18 +53,18 @@ v0.1 只接受以下 Timeline edit rate：
 50/1, 60000/1001, 60/1
 ```
 
-这些字段是 plan intent，不证明本机存在对应 encoder/muxer。codec provider、编码策略与分发边界以已接受的 ADR-0002 为准，并且只在获得单独授权的 v0.11.2 中进行 capability preflight。
+这些字段是 plan intent，不证明本机存在对应 encoder/muxer。codec provider、编码策略与分发边界以已接受的 ADR-0002 为准；v0.11.2 backend 对完整 resolved spec 执行 capability preflight。
 
-### 3.1 完整输出颜色契约尚未实现
+### 3.1 完整输出颜色契约
 
-当前 ExportPlan v0.1 只携带既有 `yuv420p` format intent，尚未实现类型化的完整 `output_color_contract`，不得追溯声称 v0.11.1 已经固定或验证完整颜色行为。ADR-0002 已确认第一代目标是 SDR、BT.709 primaries/transfer/matrix、limited range、square pixel、8-bit 4:2:0，并要求区分：
+v0.11.2 已按战略前置要求为 ExportPlan v0.1 增加类型化、不可变 `OutputColorContract`，固定 SDR、BT.709 primaries/transfer/matrix、limited range、square pixel、8-bit 4:2:0。历史 v0.11.1 完成时尚无该字段；本节是 v0.11.2 的显式纯契约补充，不追溯改写当时实现状态。必须区分：
 
 - 属于 ExportPlan 成片语义的 `output_color_contract`；
-- v0.11.2 真实 probe/decode 得到的 `source_color_observation`；
+- v0.11.2 真实 decode 得到的 `SourceColorObservation`；
 - private backend 执行的 `color_conversion`；
 - `ResolvedEncodingSpec` 固定的 `encoder_input_pixel_format`。
 
-v0.11.2 获得实现授权后，必须先更新纯 DTO/API、语言无关 vectors、本契约与自动测试，再开始真实 backend 输出。该前置补充不修改 Core、Project JSON、Simple Plan 或 history；missing、unknown、HDR/广色域或不受支持的 source color 不能交给 FFmpeg 默认猜测。
+纯 DTO/API、语言无关 vectors与自动测试均已同步；该补充没有修改 Core、Project JSON、Simple Plan 或 history。missing、unknown、HDR/广色域或不受支持的 source color 由 backend 结构化拒绝，不能交给 FFmpeg 默认猜测。
 
 ## 4. 公开 API
 
@@ -267,6 +268,8 @@ audio_frame_count = Q_48000(encoded_duration)
 
 成功结果 `SourceMediaRevision` 是 job-private 纯 observation，包含 job ID、逻辑 URI、canonical path、可用 file identity、size、mtime、observation time，以及严格 probe 后所选物理 stream 的 binding、time base、first presentation time、duration和相关视频/audio字段。每个 `ObservedSourceStream` 以 `(asset_id, core_stream_id)` 对应 `SourceRevisionRequest` 中一个 selected stream；物理 binding 是该 stream signature 的一部分，不得用 Core Stream ID 作为 container index。
 
+当前v0.11.2 `PyAVSourceRevisionObserver`采用与媒体探测`CadenceProbeMode.NONE`相同的保守政策，不为revision observation完整扫描视频：selected video固定记录`frame_rate_mode=VideoFrameRateMode.UNKNOWN`与`frame_rate=None`。这两个明确值仍属于下述canonical signature；header average/base/guessed rate不成为cadence事实。
+
 ### 10.1 revision signature 与比较
 
 不得用 `SourceMediaRevision` dataclass 的普通 `==` 作为“媒体是否变化”的契约，因为 observation DTO 仍保留诊断用 `observed_at_ns`。调用方必须使用 `source_revision_signature()` 或 `compare_source_revisions()`：
@@ -325,6 +328,7 @@ v0.1 固定以下可观察行为：
 - hard cut不合并、无关 lower-layer 边界最大合并；
 - video-only、VFR target、display transform、unbound；
 - source revision request/observation/context 纯值、canonical signature comparison、顺序无关与重复/缺失拒绝；
+- 完整 `OutputColorContract` 的精确纯值与语言无关vector；
 - `build_export_plan()` 完整只读和 DTO immutability。
 
-本契约通过不代表完整输出颜色契约、MP4、codec、PyAV backend、文件原子发布或 Qt 导出入口已完成。ADR-0002 已于 2026-07-16 终审接受，但不自动授权开始 v0.11.2；v0.11.2 仍需战略总对话单独授权。
+本契约及v0.11.2颜色补充通过不代表Qt导出入口或v0.11全阶段完成。PyAV backend、MP4与原子发布的当前公开行为见 `EXPORT_BACKEND_V0_1.md`；v0.11.3仍需战略总对话单独授权。

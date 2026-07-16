@@ -42,6 +42,7 @@ from .models import (
     ExportVideoFrameKind,
     ExportVideoFrameTarget,
     ExportVideoSpec,
+    OutputColorContract,
     RenderSegment,
     SourceRevisionRequest,
     SourceStreamRequirement,
@@ -117,6 +118,7 @@ def get_export_preset(
             frame_rate=frame_rate,
             pixel_format="yuv420p",
             fit_mode=ExportFitMode.FIT,
+            output_color_contract=OutputColorContract(),
         ),
         audio=ExportAudioSpec(),
     )

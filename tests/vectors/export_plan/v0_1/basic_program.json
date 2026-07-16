@@ -147,6 +147,16 @@
         "plan_version": "movix.export_plan.v0.1",
         "preset_id": "movix.mp4.h264_aac.landscape_1080p.v0_1",
         "canvas": [1920, 1080],
+        "output_color_contract": {
+          "dynamic_range": "sdr",
+          "primaries": "bt709",
+          "transfer": "bt709",
+          "matrix": "bt709",
+          "range": "limited",
+          "sample_aspect_ratio": [1, 1],
+          "bit_depth": 8,
+          "chroma_subsampling": "4:2:0"
+        },
         "timeline_duration": { "value": 2, "timescale": 1 },
         "encoded_duration": { "value": 2, "timescale": 1 },
         "video_frame_count": 50,
@@ -202,6 +212,16 @@
         "plan_version": "movix.export_plan.v0.1",
         "preset_id": "movix.mp4.h264_aac.portrait_1080p.v0_1",
         "canvas": [1080, 1920],
+        "output_color_contract": {
+          "dynamic_range": "sdr",
+          "primaries": "bt709",
+          "transfer": "bt709",
+          "matrix": "bt709",
+          "range": "limited",
+          "sample_aspect_ratio": [1, 1],
+          "bit_depth": 8,
+          "chroma_subsampling": "4:2:0"
+        },
         "timeline_duration": { "value": 2, "timescale": 1 },
         "encoded_duration": { "value": 2, "timescale": 1 },
         "video_frame_count": 50,

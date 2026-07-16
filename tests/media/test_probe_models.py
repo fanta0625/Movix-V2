@@ -40,6 +40,7 @@ def test_media_public_api_exports_probe_import_binding_and_audio_time() -> None:
         "probe_local_media",
         "resolve_audio_sample_window",
         "select_bound_stream",
+        "select_bound_pyav_stream",
     }
 
     assert set(media.__all__) == expected

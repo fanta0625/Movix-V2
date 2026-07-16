@@ -160,8 +160,8 @@ def decode_audio_with_pyav(
     av = _load_pyav()
     container = _open_input(av, request.media_path)
     try:
-        audio_stream = _select_bound_stream(container, audio_binding)
-        video_stream = _select_bound_stream(container, video_binding)
+        audio_stream = select_bound_pyav_stream(container, audio_binding)
+        video_stream = select_bound_pyav_stream(container, video_binding)
         source_rate = _audio_sample_rate(audio_stream)
         if request.declared_sample_rate is None:
             raise _media_error(
@@ -587,7 +587,10 @@ def _require_binding(
     return binding
 
 
-def _select_bound_stream(container: Any, binding: ContainerStreamBinding) -> Any:
+def select_bound_pyav_stream(container: Any, binding: ContainerStreamBinding) -> Any:
+    """Strictly select one PyAV-like stream by the saved global binding."""
+    if not isinstance(binding, ContainerStreamBinding):
+        raise TypeError("binding must be a ContainerStreamBinding")
     stream = next(
         (
             candidate
@@ -633,7 +636,7 @@ def _first_presentation_time(
 
     probe_container = _open_input(av, path)
     try:
-        probe_stream = _select_bound_stream(probe_container, binding)
+        probe_stream = select_bound_pyav_stream(probe_container, binding)
         for frame in probe_container.decode(probe_stream):
             return _frame_time(frame)
     except (OSError, av.error.FFmpegError) as error:
@@ -778,4 +781,5 @@ __all__ = [
     "DecodedPCMBlock",
     "PyAVAudioDecodeRequest",
     "decode_audio_with_pyav",
+    "select_bound_pyav_stream",
 ]

@@ -1,0 +1,154 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+from movix.core import (
+    AudioStream,
+    ConformPolicy,
+    ContainerStreamBinding,
+    FrameRate,
+    Project,
+    StreamKind,
+    Time,
+    TimeRange,
+    TrackKind,
+    VideoDisplayTransform,
+    VideoFrameRateMode,
+    VideoStream,
+)
+from movix.export import (
+    ExportBackendRequest,
+    ExportPresetId,
+    LIBX264_REFERENCE_V1,
+    STANDARD_H264_SDR_V1,
+    SourceRevisionContext,
+    build_export_plan,
+    resolve_encoding_spec,
+)
+
+
+MEDIA_ROOT = Path(__file__).parents[1] / "fixtures" / "media"
+
+
+def make_backend_project(
+    *,
+    media_name: str = "export_bt709_multistream.mp4",
+    edit_rate: FrameRate = FrameRate(25),
+    source_rate: FrameRate | None = FrameRate(25),
+    source_mode: VideoFrameRateMode | None = None,
+    video_index: int = 0,
+    video_format_id: int = 1,
+    audio_index: int | None = 2,
+    audio_format_id: int = 3,
+    audio_rate: int = 44_100,
+    duration: Time = Time.seconds(1),
+    source_start: Time = Time.zero(),
+    transform: VideoDisplayTransform = VideoDisplayTransform(),
+    bound: bool = True,
+) -> tuple[Project, str]:
+    project = Project.create(name="Backend", project_id="backend-project")
+    streams = [
+        VideoStream(
+            id="video-selected",
+            duration=Time.seconds(4),
+            frame_rate=source_rate,
+            frame_rate_mode=source_mode,
+            display_transform=transform,
+            binding=(
+                ContainerStreamBinding(video_index, StreamKind.VIDEO, video_format_id)
+                if bound
+                else None
+            ),
+        )
+    ]
+    if audio_index is not None:
+        streams.append(
+            AudioStream(
+                id="audio-selected",
+                duration=Time.seconds(4),
+                sample_rate=audio_rate,
+                binding=(
+                    ContainerStreamBinding(
+                        audio_index,
+                        StreamKind.AUDIO,
+                        audio_format_id,
+                    )
+                    if bound
+                    else None
+                ),
+            )
+        )
+    asset = project.add_asset(
+        asset_id="asset-selected",
+        name="Fixture",
+        uri=media_name,
+        streams=tuple(streams),
+    )
+    timeline = project.create_timeline(
+        timeline_id="timeline-main",
+        name="Main",
+        edit_rate=edit_rate,
+    )
+    project.set_main_timeline(timeline.id)
+    editor = project.edit_timeline(timeline.id)
+    video_track = editor.add_track(track_id="v1", name="V1", kind=TrackKind.VIDEO)
+    audio_track = editor.add_track(track_id="a1", name="A1", kind=TrackKind.AUDIO)
+    conform = (
+        ConformPolicy.NONE
+        if source_rate is None or source_rate == edit_rate
+        else ConformPolicy.NEAREST_FRAME
+    )
+    if audio_index is None:
+        editor.insert_media_clip(
+            track_id=video_track.id,
+            asset_id=asset.id,
+            stream_id="video-selected",
+            at=Time.zero(),
+            source_range=TimeRange(source_start, duration),
+            clip_id="video-left",
+            conform=conform,
+        )
+    else:
+        editor.insert_linked_av_clips(
+            video_track_id=video_track.id,
+            audio_track_id=audio_track.id,
+            asset_id=asset.id,
+            video_stream_id="video-selected",
+            audio_stream_id="audio-selected",
+            at=Time.zero(),
+            asset_source_range=TimeRange(source_start, duration),
+            video_clip_id="video-left",
+            audio_clip_id="audio-left",
+            link_id="link-left",
+            video_conform=conform,
+        )
+    return project, timeline.id
+
+
+def make_backend_request(
+    project: Project,
+    timeline_id: str,
+    target: Path,
+    *,
+    preset_id: ExportPresetId = ExportPresetId.LANDSCAPE_1080P_V0_1,
+    replace_existing: bool = False,
+    project_directory: Path = MEDIA_ROOT,
+    job_id: str = "job-test",
+) -> ExportBackendRequest:
+    plan = build_export_plan(project, timeline_id, preset_id)
+    spec = resolve_encoding_spec(
+        plan,
+        STANDARD_H264_SDR_V1,
+        LIBX264_REFERENCE_V1,
+    )
+    return ExportBackendRequest(
+        job_id=job_id,
+        plan=plan,
+        spec=spec,
+        source_context=SourceRevisionContext(str(project_directory)),
+        target_path=str(target),
+        replace_existing=replace_existing,
+    )
+
+
+__all__ = ["MEDIA_ROOT", "make_backend_project", "make_backend_request"]

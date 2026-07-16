@@ -64,6 +64,21 @@ def _plan_to_json(plan: object, inspect_frames: list[int]) -> dict[str, Any]:
         "plan_version": plan.plan_version,
         "preset_id": plan.preset.id.value,
         "canvas": [plan.preset.video.width, plan.preset.video.height],
+        "output_color_contract": {
+            "dynamic_range": plan.preset.video.output_color_contract.dynamic_range.value,
+            "primaries": plan.preset.video.output_color_contract.primaries.value,
+            "transfer": plan.preset.video.output_color_contract.transfer.value,
+            "matrix": plan.preset.video.output_color_contract.matrix.value,
+            "range": plan.preset.video.output_color_contract.range.value,
+            "sample_aspect_ratio": [
+                plan.preset.video.output_color_contract.sample_aspect_ratio_numerator,
+                plan.preset.video.output_color_contract.sample_aspect_ratio_denominator,
+            ],
+            "bit_depth": plan.preset.video.output_color_contract.bit_depth,
+            "chroma_subsampling": (
+                plan.preset.video.output_color_contract.chroma_subsampling.value
+            ),
+        },
         "timeline_duration": _time_to_json(plan.timeline_duration),
         "encoded_duration": _time_to_json(plan.encoded_duration),
         "video_frame_count": plan.video_frame_count,

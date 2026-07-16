@@ -17,6 +17,7 @@ from .playback_audio import (
     DecodedPCMBlock,
     PyAVAudioDecodeRequest,
     decode_audio_with_pyav,
+    select_bound_pyav_stream,
 )
 from .probe import (
     CadenceProbeMode,
@@ -52,5 +53,6 @@ __all__ = [
     "map_audio_physical_time_to_timeline",
     "probe_local_media",
     "resolve_audio_sample_window",
+    "select_bound_pyav_stream",
     "select_bound_stream",
 ]

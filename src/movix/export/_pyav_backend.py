@@ -1,0 +1,1660 @@
+from __future__ import annotations
+
+from array import array
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass
+from fractions import Fraction
+from os import (
+    O_CREAT,
+    O_EXCL,
+    O_WRONLY,
+    close as close_fd,
+    fsync,
+    link,
+    name as os_name,
+    open as open_fd,
+)
+from pathlib import Path
+from sys import byteorder
+from time import monotonic, time_ns
+from tempfile import TemporaryDirectory
+from typing import Any
+from urllib.parse import unquote, urlsplit
+from urllib.request import url2pathname
+from uuid import uuid4
+
+from movix.core import (
+    ContainerStreamBinding,
+    StreamKind,
+    Time,
+    TimeRange,
+    VideoFrameRateMode,
+)
+from movix.media import (
+    AudioDecodeCancelled,
+    AudioOutputSpec,
+    AudioSampleFormat,
+    MediaError,
+    PyAVAudioDecodeRequest,
+    decode_audio_with_pyav,
+    select_bound_pyav_stream,
+)
+
+from .backend import (
+    ExportBackendRequest,
+    ExportReceipt,
+    OutputValidationReport,
+)
+from .errors import (
+    ExportBackendError,
+    ExportBackendErrorCode,
+    ExportPhase,
+    _export_backend_error,
+)
+from .models import (
+    AudioRenderSource,
+    ExportColorMatrix,
+    ExportColorPrimaries,
+    ExportColorRange,
+    ExportColorTransfer,
+    ExportDynamicRange,
+    ExportPlan,
+    ExportVideoFrameKind,
+    ObservedSourceStream,
+    RenderSegment,
+    SourceMediaRevision,
+    SourceRevisionContext,
+    SourceRevisionRequest,
+    VideoRenderSource,
+)
+from .planning import resolve_export_video_frame
+from .profiles import ProviderId, RateControlMode, SceneCutPolicy
+from .resolving import CapabilityIssue, CapabilityReport, ResolvedEncodingSpec
+from .revision import SourceRevisionComparison, compare_source_revisions
+from .validation import (
+    AudioBlockDescriptor,
+    SourceColorObservation,
+    VideoFrameDescriptor,
+    _AudioBlockPartitionValidator,
+    validate_source_color,
+)
+
+
+_FFMPEG_BT709 = 1
+_FFMPEG_LIMITED = 1
+_REQUIRED_FILTERS = frozenset(
+    {"buffer", "buffersink", "scale", "pad", "format", "colorspace", "hflip", "transpose"}
+)
+_AUDIO_OUTPUT_SPEC = AudioOutputSpec(
+    sample_rate=48_000,
+    channel_count=2,
+    sample_format=AudioSampleFormat.INT16,
+)
+
+
+class _ExportCancelled(Exception):
+    def __init__(self, phase: ExportPhase) -> None:
+        self.phase = phase
+        super().__init__(phase.value)
+
+
+@dataclass(slots=True)
+class _BufferedFrame:
+    descriptor: VideoFrameDescriptor
+    payload: Any
+
+
+@dataclass(slots=True)
+class _BufferedAudio:
+    descriptor: AudioBlockDescriptor
+    payload: bytes
+
+
+class PyAVSourceRevisionObserver:
+    """Local-file revision observer used by one explicit export job."""
+
+    def __init__(self, job_id: str) -> None:
+        if not isinstance(job_id, str) or not job_id:
+            raise ValueError("job_id must be non-empty")
+        self._job_id = job_id
+
+    def observe(
+        self,
+        request: SourceRevisionRequest,
+        *,
+        context: SourceRevisionContext,
+    ) -> SourceMediaRevision:
+        path = _resolve_media_path(request.uri, context)
+        try:
+            canonical = path.resolve(strict=True)
+            before = canonical.stat()
+        except FileNotFoundError as error:
+            raise _export_backend_error(
+                ExportBackendErrorCode.MEDIA_OFFLINE,
+                "Source media is offline",
+                ExportPhase.PREFLIGHT,
+                path=str(path),
+            ) from error
+        except PermissionError as error:
+            raise _export_backend_error(
+                ExportBackendErrorCode.PERMISSION_DENIED,
+                "Permission denied while observing source media",
+                ExportPhase.PREFLIGHT,
+                path=str(path),
+            ) from error
+        except OSError as error:
+            raise _export_backend_error(
+                ExportBackendErrorCode.MEDIA_REVISION_UNVERIFIABLE,
+                "Source media revision cannot be observed",
+                ExportPhase.PREFLIGHT,
+                path=str(path),
+                diagnostics=(str(error),),
+            ) from error
+        if not canonical.is_file():
+            raise _export_backend_error(
+                ExportBackendErrorCode.MEDIA_OFFLINE,
+                "Source media path is not a regular file",
+                ExportPhase.PREFLIGHT,
+                path=str(canonical),
+            )
+
+        av = _load_pyav()
+        try:
+            container = av.open(str(canonical), mode="r")
+        except (OSError, av.error.FFmpegError) as error:
+            raise _export_backend_error(
+                ExportBackendErrorCode.MEDIA_OFFLINE,
+                "Source media cannot be opened",
+                ExportPhase.PREFLIGHT,
+                path=str(canonical),
+                diagnostics=(str(error),),
+            ) from error
+        try:
+            streams = tuple(
+                _observe_stream(av, canonical, container, requirement)
+                for requirement in request.streams
+            )
+        finally:
+            container.close()
+        try:
+            after = canonical.stat()
+        except OSError as error:
+            raise _export_backend_error(
+                ExportBackendErrorCode.MEDIA_CHANGED,
+                "Source media changed while it was being observed",
+                ExportPhase.PREFLIGHT,
+                path=str(canonical),
+                diagnostics=(str(error),),
+            ) from error
+        if (
+            before.st_size != after.st_size
+            or before.st_mtime_ns != after.st_mtime_ns
+            or _file_identity(before) != _file_identity(after)
+        ):
+            raise _export_backend_error(
+                ExportBackendErrorCode.MEDIA_CHANGED,
+                "Source media changed while it was being observed",
+                ExportPhase.PREFLIGHT,
+                path=str(canonical),
+            )
+        return SourceMediaRevision(
+            job_id=self._job_id,
+            uri=request.uri,
+            canonical_path=str(canonical),
+            file_identity=_file_identity(after),
+            size_bytes=after.st_size,
+            modified_time_ns=after.st_mtime_ns,
+            observed_at_ns=time_ns(),
+            streams=streams,
+        )
+
+
+def inspect_pyav_capability(spec: ResolvedEncodingSpec) -> CapabilityReport:
+    if not isinstance(spec, ResolvedEncodingSpec):
+        raise TypeError("spec must be a ResolvedEncodingSpec")
+    issues: list[CapabilityIssue] = []
+    diagnostics: list[str] = []
+    try:
+        av = _load_pyav()
+    except ExportBackendError as error:
+        issues.append(CapabilityIssue("pyav", error.code.value, error.message))
+        return CapabilityReport(spec=spec, supported=False, issues=tuple(issues))
+
+    _inspect_codec(
+        av,
+        spec.video_encoder_name,
+        "video",
+        spec.encoder_input_pixel_format,
+        issues,
+        diagnostics,
+    )
+    _inspect_codec(
+        av,
+        spec.audio_encoder_name,
+        "audio",
+        spec.encoder_input_sample_format,
+        issues,
+        diagnostics,
+    )
+    try:
+        av.format.ContainerFormat(spec.muxer_name, "w")
+    except Exception as error:
+        diagnostics.append(str(error))
+        issues.append(
+            CapabilityIssue(
+                "muxer",
+                "muxer_unavailable",
+                "The required MP4 muxer is unavailable",
+            )
+        )
+    available_filters = set(getattr(av.filter, "filters_available", ()))
+    for name in sorted(_REQUIRED_FILTERS - available_filters):
+        issues.append(CapabilityIssue("filter", "filter_unavailable", name))
+
+    if not issues:
+        try:
+            _minimal_roundtrip_probe(av, spec)
+        except Exception as error:
+            diagnostics.append(str(error))
+            issues.append(
+                CapabilityIssue(
+                    "prepared_session",
+                    "context_open_failed",
+                    "The resolved spec failed its minimal encoder/muxer round-trip",
+                )
+            )
+    return CapabilityReport(
+        spec=spec,
+        supported=not issues,
+        issues=tuple(issues),
+        provider_identity=f"pyav:{av.__version__}/{spec.video_encoder_name}",
+        ffmpeg_version=str(av.ffmpeg_version_info),
+        diagnostics=tuple(diagnostics),
+    )
+
+
+def export_with_pyav(
+    request: ExportBackendRequest,
+    *,
+    cancelled: Callable[[], bool] | None = None,
+) -> ExportReceipt:
+    if not isinstance(request, ExportBackendRequest):
+        raise TypeError("request must be an ExportBackendRequest")
+    is_cancelled = cancelled or _never_cancelled
+    target = Path(request.target_path)
+    temp: Path | None = None
+    published = False
+    try:
+        _check_cancelled(is_cancelled, ExportPhase.RESOLVE)
+        _validate_request_spec(request)
+
+        capability = inspect_pyav_capability(request.spec)
+        if not capability.supported:
+            issue = capability.issues[0]
+            code = (
+                ExportBackendErrorCode.FILTER_UNAVAILABLE
+                if issue.field == "filter"
+                else ExportBackendErrorCode.PROVIDER_UNAVAILABLE
+            )
+            raise _export_backend_error(
+                code,
+                "The explicit encoding provider cannot prepare this resolved spec",
+                ExportPhase.PREFLIGHT,
+                details={"field": issue.field, "reason": issue.code},
+                diagnostics=capability.diagnostics,
+            )
+
+        observer = PyAVSourceRevisionObserver(request.job_id)
+        baselines: dict[str, SourceMediaRevision] = {}
+        for source_request in request.plan.source_revision_requests:
+            baselines[source_request.uri] = observer.observe(
+                source_request,
+                context=request.source_context,
+            )
+        _check_cancelled(is_cancelled, ExportPhase.PREFLIGHT)
+        target = _validate_target(request)
+        temp = (
+            target.parent
+            / f".{target.name}.movix-{request.job_id}-{uuid4().hex}.tmp.mp4"
+        )
+        _exclusive_reserve(temp)
+        started = monotonic()
+        peak_buffer_bytes = _write_output(
+            request,
+            temp,
+            observer,
+            baselines,
+            is_cancelled,
+        )
+        _check_cancelled(is_cancelled, ExportPhase.VERIFY)
+        validation = _validate_output(
+            temp,
+            request.plan,
+            request.spec,
+            is_cancelled,
+        )
+        _check_cancelled(is_cancelled, ExportPhase.PUBLISH)
+        _revalidate_all(request, observer, baselines, phase=ExportPhase.PUBLISH)
+        _check_cancelled(is_cancelled, ExportPhase.PUBLISH)
+        _sync_file(temp)
+        output_size_bytes = _output_size(temp)
+        receipt = ExportReceipt(
+            job_id=request.job_id,
+            target_path=str(target),
+            spec=request.spec,
+            source_revisions=tuple(
+                baselines[item.uri] for item in request.plan.source_revision_requests
+            ),
+            validation=validation,
+            output_size_bytes=output_size_bytes,
+            elapsed_seconds=monotonic() - started,
+            peak_buffer_bytes=peak_buffer_bytes,
+        )
+        _check_cancelled(is_cancelled, ExportPhase.PUBLISH)
+        _publish(temp, target, replace_existing=request.replace_existing)
+        published = True
+        return receipt
+    except _ExportCancelled as error:
+        raise _export_backend_error(
+            ExportBackendErrorCode.CANCELLED,
+            "Export was cancelled",
+            error.phase,
+            path=str(target),
+        ) from error
+    finally:
+        if temp is not None and not published:
+            _cleanup_temp(temp)
+
+
+def _write_output(
+    request: ExportBackendRequest,
+    temp: Path,
+    observer: PyAVSourceRevisionObserver,
+    baselines: dict[str, SourceMediaRevision],
+    cancelled: Callable[[], bool],
+) -> int:
+    av = _load_pyav()
+    options = {"movflags": "+faststart"} if request.spec.faststart else {}
+    try:
+        container = av.open(str(temp), mode="w", format=request.spec.muxer_name, options=options)
+    except (OSError, av.error.FFmpegError) as error:
+        raise _map_output_open_error(temp, error) from error
+    video_stream = None
+    audio_stream = None
+    try:
+        video_stream, audio_stream = _configure_output_streams(
+            container,
+            request.spec,
+            has_audio=request.plan.has_audio_stream,
+        )
+        video_iter = _iter_video_frames(
+            request,
+            observer,
+            baselines,
+            cancelled,
+        )
+        audio_iter = (
+            _iter_audio_blocks(request, observer, baselines, cancelled)
+            if request.plan.has_audio_stream
+            else iter(())
+        )
+        next_video = _next_or_none(video_iter)
+        next_audio = _next_or_none(audio_iter)
+        peak_buffer_bytes = 0
+        while next_video is not None or next_audio is not None:
+            _check_cancelled(cancelled, ExportPhase.RENDER)
+            render_audio = next_video is None or (
+                next_audio is not None
+                and Fraction(next_audio.descriptor.start_sample, 48_000)
+                < Fraction(
+                    next_video.descriptor.frame_index,
+                    1,
+                )
+                * request.spec.video_time_base
+            )
+            if render_audio:
+                assert next_audio is not None and audio_stream is not None
+                peak_buffer_bytes = max(peak_buffer_bytes, len(next_audio.payload))
+                frame = _audio_frame_from_s16(av, next_audio)
+                _encode_and_mux(container, audio_stream, frame, ExportPhase.RENDER)
+                next_audio = _next_or_none(audio_iter)
+            else:
+                assert next_video is not None
+                peak_buffer_bytes = max(
+                    peak_buffer_bytes,
+                    request.spec.width * request.spec.height * 3 // 2,
+                )
+                _encode_and_mux(
+                    container,
+                    video_stream,
+                    next_video.payload,
+                    ExportPhase.RENDER,
+                )
+                next_video = _next_or_none(video_iter)
+
+        _check_cancelled(cancelled, ExportPhase.FLUSH)
+        for stream in (video_stream, audio_stream):
+            if stream is None:
+                continue
+            _encode_and_mux(container, stream, None, ExportPhase.FLUSH)
+    except ExportBackendError:
+        _close_after_failure(container)
+        raise
+    except _ExportCancelled:
+        _close_after_failure(container)
+        raise
+    except (OSError, av.error.FFmpegError) as error:
+        _close_after_failure(container)
+        raise _export_backend_error(
+            ExportBackendErrorCode.MUXER_WRITE_FAILED,
+            "PyAV/FFmpeg failed while rendering or muxing",
+            ExportPhase.RENDER,
+            path=str(temp),
+            diagnostics=(str(error),),
+        ) from error
+    try:
+        container.close()
+    except (OSError, av.error.FFmpegError) as error:
+        raise _export_backend_error(
+            ExportBackendErrorCode.MUXER_WRITE_FAILED,
+            "FFmpeg failed while closing the MP4 container",
+            ExportPhase.FLUSH,
+            path=str(temp),
+            diagnostics=(str(error),),
+        ) from error
+    return peak_buffer_bytes
+
+
+def _close_after_failure(container: Any) -> None:
+    try:
+        container.close()
+    except Exception:
+        pass
+
+
+def _iter_video_frames(
+    request: ExportBackendRequest,
+    observer: PyAVSourceRevisionObserver,
+    baselines: dict[str, SourceMediaRevision],
+    cancelled: Callable[[], bool],
+) -> Iterator[_BufferedFrame]:
+    session: _VideoSegmentSession | None = None
+    active_segment = -1
+    try:
+        for frame_index in range(request.plan.video_frame_count):
+            _check_cancelled(cancelled, ExportPhase.RENDER)
+            target = resolve_export_video_frame(request.plan, frame_index)
+            descriptor = VideoFrameDescriptor(frame_index, frame_index, 1)
+            if target.kind is ExportVideoFrameKind.BLACK:
+                payload = _black_video_frame(_load_pyav(), request.spec, descriptor)
+            else:
+                segment = request.plan.segments[target.segment_index]
+                assert segment.video is not None and target.sample_time is not None
+                if active_segment != target.segment_index:
+                    if session is not None:
+                        session.close()
+                    _revalidate_uri(
+                        segment.video.uri,
+                        request,
+                        observer,
+                        baselines,
+                        phase=ExportPhase.RENDER,
+                    )
+                    session = _VideoSegmentSession(
+                        segment.video,
+                        request.source_context,
+                        request.spec,
+                    )
+                    active_segment = target.segment_index
+                assert session is not None
+                payload = session.render(target.sample_time, descriptor)
+            yield _BufferedFrame(descriptor, payload)
+    finally:
+        if session is not None:
+            session.close()
+
+
+def _iter_audio_blocks(
+    request: ExportBackendRequest,
+    observer: PyAVSourceRevisionObserver,
+    baselines: dict[str, SourceMediaRevision],
+    cancelled: Callable[[], bool],
+) -> Iterator[_BufferedAudio]:
+    partition = _AudioBlockPartitionValidator(request.plan.audio_frame_count)
+    block_size = request.execution_policy.audio_block_frames
+    for segment in request.plan.segments:
+        start = segment.audio_output_window.start_frame
+        end = segment.audio_output_window.end_frame
+        while start < end:
+            _check_cancelled(cancelled, ExportPhase.RENDER)
+            block_end = min(start + block_size, end)
+            descriptor = AudioBlockDescriptor(start, block_end - start)
+            partition.accept(descriptor)
+            if segment.audio is None:
+                payload = bytes(descriptor.sample_count * 4)
+            else:
+                _revalidate_uri(
+                    segment.audio.uri,
+                    request,
+                    observer,
+                    baselines,
+                    phase=ExportPhase.RENDER,
+                )
+                payload = _decode_audio_chunk(
+                    segment,
+                    segment.audio,
+                    request.source_context,
+                    descriptor,
+                    cancelled,
+                )
+            yield _BufferedAudio(descriptor, payload)
+            start = block_end
+    padding = request.plan.audio_padding_window
+    if padding is not None:
+        start = padding.start_frame
+        while start < padding.end_frame:
+            _check_cancelled(cancelled, ExportPhase.RENDER)
+            block_end = min(start + block_size, padding.end_frame)
+            descriptor = AudioBlockDescriptor(start, block_end - start)
+            partition.accept(descriptor)
+            yield _BufferedAudio(descriptor, bytes(descriptor.sample_count * 4))
+            start = block_end
+    partition.finish()
+
+
+class _VideoSegmentSession:
+    def __init__(
+        self,
+        source: VideoRenderSource,
+        context: SourceRevisionContext,
+        spec: ResolvedEncodingSpec,
+    ) -> None:
+        binding = _require_binding(source.binding, StreamKind.VIDEO)
+        path = _resolve_media_path(source.uri, context)
+        av = _load_pyav()
+        try:
+            self._container = av.open(str(path), mode="r")
+            self._stream = select_bound_pyav_stream(self._container, binding)
+        except MediaError as error:
+            raise _map_media_error(error, ExportPhase.RENDER, str(path)) from error
+        except (OSError, av.error.FFmpegError) as error:
+            raise _export_backend_error(
+                ExportBackendErrorCode.DECODER_FAILED,
+                "Bound video source cannot be opened",
+                ExportPhase.RENDER,
+                path=str(path),
+                diagnostics=(str(error),),
+            ) from error
+        self._source = source
+        self._spec = spec
+        self._time_base = _positive_fraction(self._stream.time_base, "video time base")
+        self._physical_first = _first_presentation_time(
+            av,
+            path,
+            self._stream,
+            binding,
+        )
+        self._frames: Iterator[Any] | None = None
+        self._previous: Any | None = None
+        self._previous_time: Fraction | None = None
+        self._next: Any | None = None
+        self._next_time: Fraction | None = None
+        self._transformer: _FrameTransformer | None = None
+
+    def render(self, sample_time: Time, descriptor: VideoFrameDescriptor) -> Any:
+        physical_target = self._physical_first.to_fraction() + sample_time.to_fraction()
+        if self._frames is None:
+            timestamp = _floor_fraction(physical_target / self._time_base)
+            try:
+                self._container.seek(
+                    timestamp,
+                    backward=True,
+                    any_frame=False,
+                    stream=self._stream,
+                )
+                self._frames = iter(self._container.decode(self._stream))
+            except Exception as error:
+                raise _export_backend_error(
+                    ExportBackendErrorCode.DECODER_FAILED,
+                    "Unable to seek bound video stream",
+                    ExportPhase.RENDER,
+                    diagnostics=(str(error),),
+                ) from error
+        selected = self._select_at(physical_target)
+        if self._transformer is None:
+            observation = _source_color_observation(selected, self._stream)
+            validate_source_color(observation, self._spec)
+            self._transformer = _FrameTransformer(
+                _load_pyav(),
+                selected,
+                self._source,
+                self._spec,
+            )
+        output = self._transformer.convert(selected)
+        _set_video_descriptor(output, descriptor, self._spec)
+        return output
+
+    def _select_at(self, target: Fraction) -> Any:
+        assert self._frames is not None
+        while self._next_time is None or self._next_time <= target:
+            if self._next is not None:
+                self._previous = self._next
+                self._previous_time = self._next_time
+            try:
+                candidate = next(self._frames)
+            except StopIteration:
+                self._next = None
+                self._next_time = None
+                break
+            candidate_time = _frame_presentation_time(candidate)
+            if self._previous_time is not None and candidate_time <= self._previous_time:
+                raise _export_backend_error(
+                    ExportBackendErrorCode.TIMESTAMP_VIOLATION,
+                    "Decoded video PTS is not strictly increasing",
+                    ExportPhase.RENDER,
+                )
+            self._next = candidate
+            self._next_time = candidate_time
+            if candidate_time > target:
+                break
+        if self._next_time == target and self._next is not None:
+            return self._next
+        if self._previous is not None and self._previous_time is not None:
+            return self._previous
+        if self._next is not None and self._next_time == target:
+            return self._next
+        raise _export_backend_error(
+            ExportBackendErrorCode.DECODER_FAILED,
+            "No decoded video frame owns the requested physical PTS",
+            ExportPhase.RENDER,
+            details={"target": target},
+        )
+
+    def close(self) -> None:
+        _close_after_failure(self._container)
+
+
+class _FrameTransformer:
+    def __init__(
+        self,
+        av: Any,
+        template: Any,
+        source: VideoRenderSource,
+        spec: ResolvedEncodingSpec,
+    ) -> None:
+        graph = av.filter.Graph()
+        first = graph.add_buffer(template=template)
+        nodes = [first]
+        if source.display_transform.mirrored_horizontally:
+            nodes.append(graph.add("hflip"))
+        rotation = source.display_transform.rotation_degrees_cw
+        if rotation == 90:
+            nodes.append(graph.add("transpose", "clock"))
+        elif rotation == 180:
+            nodes.extend((graph.add("transpose", "clock"), graph.add("transpose", "clock")))
+        elif rotation == 270:
+            nodes.append(graph.add("transpose", "cclock"))
+        nodes.append(
+            graph.add(
+                "scale",
+                f"{spec.width}:{spec.height}:force_original_aspect_ratio=decrease:"
+                "force_divisible_by=2:in_range=tv:out_range=tv",
+            )
+        )
+        nodes.append(
+            graph.add(
+                "pad",
+                f"{spec.width}:{spec.height}:(ow-iw)/2:(oh-ih)/2:color=black",
+            )
+        )
+        nodes.append(
+            graph.add(
+                "colorspace",
+                "iall=bt709:irange=tv:all=bt709:range=tv",
+            )
+        )
+        nodes.append(graph.add("format", f"pix_fmts={spec.encoder_input_pixel_format}"))
+        sink = graph.add("buffersink")
+        nodes.append(sink)
+        graph.link_nodes(*nodes)
+        graph.configure()
+        self._graph = graph
+        self._source = first
+        self._sink = sink
+
+    def convert(self, frame: Any) -> Any:
+        try:
+            self._source.push(frame)
+            output = self._sink.pull()
+        except Exception as error:
+            raise _export_backend_error(
+                ExportBackendErrorCode.SOURCE_COLOR_UNSUPPORTED,
+                "FFmpeg could not apply the explicit display/color conversion",
+                ExportPhase.RENDER,
+                diagnostics=(str(error),),
+            ) from error
+        output.color_primaries = _FFMPEG_BT709
+        output.color_trc = _FFMPEG_BT709
+        output.colorspace = _FFMPEG_BT709
+        output.color_range = _FFMPEG_LIMITED
+        return output
+
+
+def _decode_audio_chunk(
+    segment: RenderSegment,
+    source: AudioRenderSource,
+    context: SourceRevisionContext,
+    descriptor: AudioBlockDescriptor,
+    cancelled: Callable[[], bool],
+) -> bytes:
+    start = Time(descriptor.start_sample, 48_000)
+    end = Time(descriptor.end_sample, 48_000)
+    timeline_range = TimeRange.from_start_end(start, end)
+    source_start = source.source_range.start + (start - segment.timeline_range.start)
+    request = PyAVAudioDecodeRequest(
+        media_path=_resolve_media_path(source.uri, context),
+        timeline_range=timeline_range,
+        source_range=TimeRange(source_start, timeline_range.duration),
+        presentation_offset=source.presentation_offset,
+        linked_video_presentation_offset=source.linked_video_presentation_offset,
+        declared_sample_rate=source.declared_sample_rate,
+        binding=source.binding,
+        linked_video_binding=source.linked_video_binding,
+        output_spec=_AUDIO_OUTPUT_SPEC,
+        block_target=timeline_range.duration,
+    )
+    try:
+        decoded = decode_audio_with_pyav(request, cancelled=cancelled)
+    except AudioDecodeCancelled as error:
+        raise _ExportCancelled(ExportPhase.RENDER) from error
+    except MediaError as error:
+        raise _map_media_error(error, ExportPhase.RENDER, str(request.media_path)) from error
+    payload = b"".join(block.payload for block in decoded.blocks)
+    expected = descriptor.sample_count * 4
+    if len(payload) != expected:
+        raise _export_backend_error(
+            ExportBackendErrorCode.FRAME_COUNT_MISMATCH,
+            "Decoded PCM payload does not match its absolute sample window",
+            ExportPhase.RENDER,
+            details={"expected_bytes": expected, "actual_bytes": len(payload)},
+        )
+    return payload
+
+
+def _configure_output_streams(
+    container: Any,
+    spec: ResolvedEncodingSpec,
+    *,
+    has_audio: bool,
+) -> tuple[Any, Any | None]:
+    try:
+        video = container.add_stream(spec.video_encoder_name, rate=_frame_rate_fraction(spec))
+        video.width = spec.width
+        video.height = spec.height
+        video.pix_fmt = spec.encoder_input_pixel_format
+        video.time_base = spec.video_time_base
+        video.codec_context.time_base = spec.video_time_base
+        video.codec_context.gop_size = spec.gop_size
+        video.codec_context.max_b_frames = spec.max_b_frames
+        video.codec_context.profile = spec.h264_profile
+        video.codec_context.color_primaries = _FFMPEG_BT709
+        video.codec_context.color_trc = _FFMPEG_BT709
+        video.codec_context.colorspace = _FFMPEG_BT709
+        video.codec_context.color_range = _FFMPEG_LIMITED
+        video.codec_context.options = _video_codec_options(spec)
+        video.metadata.clear()
+        audio = None
+        if has_audio:
+            audio = container.add_stream(spec.audio_encoder_name, rate=spec.audio_sample_rate)
+            audio.layout = spec.audio_channel_layout
+            audio.bit_rate = spec.audio_bitrate
+            audio.codec_context.profile = "LC"
+            audio.time_base = Fraction(1, spec.audio_sample_rate)
+            audio.codec_context.time_base = Fraction(1, spec.audio_sample_rate)
+            audio.metadata.clear()
+        container.metadata.clear()
+        container.metadata["encoder"] = (
+            f"Movix/{spec.profile_family.value}/{spec.profile_revision}/"
+            f"{spec.provider_id}/{spec.provider_revision}"
+        )
+        return video, audio
+    except Exception as error:
+        raise _export_backend_error(
+            ExportBackendErrorCode.ENCODER_OPEN_FAILED,
+            "FFmpeg rejected the resolved encoding spec",
+            ExportPhase.PREFLIGHT,
+            diagnostics=(str(error),),
+        ) from error
+
+
+def _video_codec_options(spec: ResolvedEncodingSpec) -> dict[str, str]:
+    options: dict[str, str] = {}
+    if spec.provider_id == ProviderId.LIBX264.value:
+        if spec.rate_control_mode is not RateControlMode.CRF:
+            raise ValueError("libx264 v1 requires CRF")
+        options.update(
+            {
+                "crf": str(spec.quality_value),
+                "preset": str(spec.encoder_preset),
+                "level": str(spec.h264_level),
+            }
+        )
+        if spec.scene_cut_policy is SceneCutPolicy.DISABLED:
+            options["sc_threshold"] = "0"
+    elif spec.provider_id == ProviderId.H264_MF.value:
+        options.update(
+            {
+                "hw_encoding": "0",
+                "rate_control": "quality",
+                "quality": str(spec.quality_value),
+            }
+        )
+    else:
+        raise ValueError(f"Unsupported provider: {spec.provider_id}")
+    return options
+
+
+def _minimal_roundtrip_probe(av: Any, spec: ResolvedEncodingSpec) -> None:
+    with TemporaryDirectory(prefix="movix-capability-") as directory:
+        path = Path(directory) / "roundtrip.mp4"
+        options = {"movflags": "+faststart"} if spec.faststart else {}
+        with av.open(
+            str(path), mode="w", format=spec.muxer_name, options=options
+        ) as container:
+            video, audio = _configure_output_streams(container, spec, has_audio=True)
+            descriptor = VideoFrameDescriptor(0, 0, 1)
+            for packet in video.encode(_black_video_frame(av, spec, descriptor)):
+                container.mux(packet)
+            audio_frame = av.AudioFrame(format="fltp", layout="stereo", samples=1_024)
+            for plane in audio_frame.planes:
+                plane.update(bytes(plane.buffer_size))
+            audio_frame.sample_rate = spec.audio_sample_rate
+            audio_frame.pts = 0
+            audio_frame.time_base = Fraction(1, spec.audio_sample_rate)
+            assert audio is not None
+            for packet in audio.encode(audio_frame):
+                container.mux(packet)
+            for stream in (video, audio):
+                for packet in stream.encode():
+                    container.mux(packet)
+        if not path.exists() or path.stat().st_size == 0:
+            raise RuntimeError("encoder/muxer probe produced no bytes")
+        with av.open(str(path), mode="r") as reopened:
+            if len(reopened.streams.video) != 1 or len(reopened.streams.audio) != 1:
+                raise RuntimeError("encoder/muxer probe stream table is invalid")
+
+
+def _black_video_frame(
+    av: Any,
+    spec: ResolvedEncodingSpec,
+    descriptor: VideoFrameDescriptor,
+) -> Any:
+    frame = av.VideoFrame(spec.width, spec.height, spec.encoder_input_pixel_format)
+    for index, plane in enumerate(frame.planes):
+        value = 16 if index == 0 else 128
+        plane.update(bytes([value]) * plane.buffer_size)
+    frame.color_primaries = _FFMPEG_BT709
+    frame.color_trc = _FFMPEG_BT709
+    frame.colorspace = _FFMPEG_BT709
+    frame.color_range = _FFMPEG_LIMITED
+    _set_video_descriptor(frame, descriptor, spec)
+    return frame
+
+
+def _set_video_descriptor(
+    frame: Any,
+    descriptor: VideoFrameDescriptor,
+    spec: ResolvedEncodingSpec,
+) -> None:
+    frame.pts = descriptor.pts
+    frame.time_base = spec.video_time_base
+    frame.duration = descriptor.duration
+
+
+def _audio_frame_from_s16(av: Any, block: _BufferedAudio) -> Any:
+    values = array("h")
+    values.frombytes(block.payload)
+    if byteorder != "little":
+        values.byteswap()
+    if len(values) != block.descriptor.sample_count * 2:
+        raise _export_backend_error(
+            ExportBackendErrorCode.FRAME_COUNT_MISMATCH,
+            "PCM block does not contain stereo Int16 samples",
+            ExportPhase.RENDER,
+        )
+    frame = av.AudioFrame(
+        format="fltp",
+        layout="stereo",
+        samples=block.descriptor.sample_count,
+    )
+    left = array("f", (values[index] / 32768.0 for index in range(0, len(values), 2)))
+    right = array("f", (values[index] / 32768.0 for index in range(1, len(values), 2)))
+    frame.planes[0].update(left.tobytes())
+    frame.planes[1].update(right.tobytes())
+    frame.sample_rate = 48_000
+    frame.pts = block.descriptor.start_sample
+    frame.time_base = Fraction(1, 48_000)
+    return frame
+
+
+def _encode_and_mux(container: Any, stream: Any, frame: Any, phase: ExportPhase) -> None:
+    try:
+        for packet in stream.encode(frame):
+            container.mux(packet)
+    except Exception as error:
+        code = (
+            ExportBackendErrorCode.ENCODE_FAILED
+            if phase is ExportPhase.RENDER
+            else ExportBackendErrorCode.MUXER_WRITE_FAILED
+        )
+        raise _export_backend_error(
+            code,
+            "Encoder or muxer rejected canonical input",
+            phase,
+            diagnostics=(str(error),),
+        ) from error
+
+
+def _validate_output(
+    path: Path,
+    plan: ExportPlan,
+    spec: ResolvedEncodingSpec,
+    cancelled: Callable[[], bool],
+) -> OutputValidationReport:
+    av = _load_pyav()
+    try:
+        container = av.open(str(path), mode="r")
+    except Exception as error:
+        raise _export_backend_error(
+            ExportBackendErrorCode.OUTPUT_VALIDATION_FAILED,
+            "Temporary MP4 cannot be reopened",
+            ExportPhase.VERIFY,
+            path=str(path),
+            diagnostics=(str(error),),
+        ) from error
+    try:
+        if "mp4" not in container.format.name.split(","):
+            raise ValueError("output container is not MP4")
+        videos = tuple(container.streams.video)
+        audios = tuple(container.streams.audio)
+        if len(videos) != 1 or len(audios) != (1 if plan.has_audio_stream else 0):
+            raise ValueError("unexpected output stream table")
+        video = videos[0]
+        if video.codec_context.name != "h264":
+            raise ValueError("output video codec is not H.264")
+        if (
+            video.codec_context.width != spec.width
+            or video.codec_context.height != spec.height
+        ):
+            raise ValueError("output canvas does not match the resolved spec")
+        decoded_video_frame_count = 0
+        first_video_pts: int | None = None
+        previous_video_pts: int | None = None
+        output_pixel_format: str | None = None
+        for frame in container.decode(video):
+            _check_cancelled(cancelled, ExportPhase.VERIFY)
+            if frame.pts is None or frame.time_base is None:
+                raise ValueError("decoded video frame has no PTS")
+            frame_pts = int(frame.pts)
+            frame_time = Fraction(frame_pts) * Fraction(frame.time_base)
+            expected_time = Fraction(decoded_video_frame_count) * spec.video_time_base
+            if frame_time != expected_time:
+                raise ValueError("decoded video PTS do not match the absolute CFR grid")
+            if previous_video_pts is not None and frame_pts <= previous_video_pts:
+                raise ValueError("decoded video PTS are not strictly increasing")
+            if decoded_video_frame_count == 0:
+                first_video_pts = frame_pts
+                output_pixel_format = frame.format.name
+                if (
+                    output_pixel_format not in {"yuv420p", "nv12"}
+                    or frame.color_primaries != _FFMPEG_BT709
+                    or frame.color_trc != _FFMPEG_BT709
+                    or frame.colorspace != _FFMPEG_BT709
+                    or frame.color_range != _FFMPEG_LIMITED
+                ):
+                    raise ValueError(
+                        "decoded output does not preserve the color contract"
+                    )
+            previous_video_pts = frame_pts
+            decoded_video_frame_count += 1
+        frame = None
+        if decoded_video_frame_count != plan.video_frame_count:
+            raise ValueError(
+                f"video frame count {decoded_video_frame_count} "
+                f"!= {plan.video_frame_count}"
+            )
+        if first_video_pts is None or output_pixel_format is None:
+            raise ValueError("output contains no decoded video frame")
+        sar = video.sample_aspect_ratio
+        if sar is not None and Fraction(sar) != 1:
+            raise ValueError("output sample aspect ratio is not square")
+
+        decoded_audio_samples = 0
+        if audios:
+            audio_codec = audios[0].codec_context
+            if audio_codec.name != "aac" or audio_codec.profile != "LC":
+                raise ValueError("output audio codec is not AAC-LC")
+            if audio_codec.sample_rate != 48_000 or audio_codec.layout.name != "stereo":
+                raise ValueError("output audio is not 48 kHz stereo")
+            container.seek(0, backward=True, any_frame=False)
+            cursor = 0
+            has_decoded_audio = False
+            for frame in container.decode(audios[0]):
+                _check_cancelled(cancelled, ExportPhase.VERIFY)
+                if frame.pts is None or frame.time_base is None:
+                    raise ValueError("decoded AAC frame has no PTS")
+                if not has_decoded_audio:
+                    first_audio_time = Fraction(frame.pts) * Fraction(frame.time_base)
+                    if first_audio_time != 0:
+                        raise ValueError(
+                            "decoded AAC presentation does not start at logical zero"
+                        )
+                    has_decoded_audio = True
+                start = _round_exact_sample_time(frame.pts, frame.time_base)
+                if start != cursor:
+                    raise ValueError("decoded AAC sample grid is not contiguous")
+                cursor += frame.samples
+            frame = None
+            if not has_decoded_audio:
+                raise ValueError("planned AAC stream decodes no audio")
+            decoded_audio_samples = cursor
+            tail_error = decoded_audio_samples - plan.audio_frame_count
+            if tail_error < 0 or tail_error > 1_024:
+                raise ValueError("AAC priming/end padding exceeds the v0.11.2 tolerance")
+        else:
+            tail_error = 0
+        atoms = _top_level_mp4_atoms(path)
+        faststart = (
+            "moov" in atoms
+            and "mdat" in atoms
+            and atoms.index("moov") < atoms.index("mdat")
+        )
+        fragmented = "moof" in atoms
+        if spec.faststart and not faststart:
+            raise ValueError("MP4 faststart atom order was not produced")
+        if fragmented:
+            raise ValueError("fragmented MP4 output is outside the v0.11 envelope")
+        return OutputValidationReport(
+            container="mp4",
+            video_codec=video.codec_context.name,
+            audio_codec=audios[0].codec_context.name if audios else None,
+            width=video.codec_context.width,
+            height=video.codec_context.height,
+            decoded_video_frame_count=decoded_video_frame_count,
+            expected_video_frame_count=plan.video_frame_count,
+            decoded_audio_sample_count=decoded_audio_samples,
+            expected_audio_sample_count=plan.audio_frame_count if audios else 0,
+            audio_tail_error_samples=tail_error,
+            first_video_pts=first_video_pts,
+            video_pts_strictly_increasing=True,
+            output_pixel_format=output_pixel_format,
+            color_primaries="bt709",
+            color_transfer="bt709",
+            color_matrix="bt709",
+            color_range="limited",
+            sample_aspect_ratio="1:1",
+            faststart=faststart,
+            fragmented=fragmented,
+        )
+    except (ExportBackendError, _ExportCancelled):
+        raise
+    except Exception as error:
+        raise _export_backend_error(
+            ExportBackendErrorCode.OUTPUT_VALIDATION_FAILED,
+            "Temporary MP4 does not satisfy the resolved output contract",
+            ExportPhase.VERIFY,
+            path=str(path),
+            diagnostics=(str(error),),
+        ) from error
+    finally:
+        _close_after_failure(container)
+
+
+def _source_color_observation(frame: Any, stream: Any) -> SourceColorObservation:
+    components = tuple(frame.format.components)
+    bit_depth = max((component.bits for component in components), default=None)
+    sar_value = getattr(stream, "sample_aspect_ratio", None)
+    try:
+        sar = Fraction(sar_value) if sar_value is not None else None
+    except (TypeError, ValueError, ZeroDivisionError):
+        sar = None
+    return SourceColorObservation(
+        dynamic_range=(
+            ExportDynamicRange.SDR
+            if frame.color_trc == _FFMPEG_BT709
+            else None
+        ),
+        primaries=(
+            ExportColorPrimaries.BT709
+            if frame.color_primaries == _FFMPEG_BT709
+            else None
+        ),
+        transfer=(
+            ExportColorTransfer.BT709
+            if frame.color_trc == _FFMPEG_BT709
+            else None
+        ),
+        matrix=(
+            ExportColorMatrix.BT709
+            if frame.colorspace == _FFMPEG_BT709
+            else None
+        ),
+        range=(
+            ExportColorRange.LIMITED
+            if frame.color_range == _FFMPEG_LIMITED
+            else None
+        ),
+        sample_aspect_ratio_numerator=sar.numerator if sar is not None else None,
+        sample_aspect_ratio_denominator=sar.denominator if sar is not None else None,
+        bit_depth=bit_depth,
+        pixel_format=frame.format.name,
+    )
+def _observe_stream(
+    av: Any,
+    path: Path,
+    container: Any,
+    requirement: Any,
+) -> ObservedSourceStream:
+    binding = _require_binding(requirement.binding, requirement.kind)
+    try:
+        stream = select_bound_pyav_stream(container, binding)
+    except MediaError as error:
+        raise _map_media_error(error, ExportPhase.PREFLIGHT, str(path)) from error
+    time_base = _positive_fraction(stream.time_base, "stream time base")
+    first = _first_presentation_time(av, path, stream, binding)
+    duration = (
+        Time.seconds(Fraction(stream.duration) * time_base)
+        if stream.duration is not None
+        else None
+    )
+    codec = stream.codec_context
+    return ObservedSourceStream(
+        asset_id=requirement.asset_id,
+        core_stream_id=requirement.core_stream_id,
+        binding=binding,
+        time_base=time_base,
+        first_presentation_time=first,
+        duration=duration,
+        width=codec.width if requirement.kind is StreamKind.VIDEO else None,
+        height=codec.height if requirement.kind is StreamKind.VIDEO else None,
+        frame_rate_mode=(
+            VideoFrameRateMode.UNKNOWN
+            if requirement.kind is StreamKind.VIDEO
+            else None
+        ),
+        frame_rate=None,
+        sample_rate=(
+            codec.sample_rate if requirement.kind is StreamKind.AUDIO else None
+        ),
+    )
+
+
+def _first_presentation_time(
+    av: Any,
+    path: Path,
+    stream: Any,
+    binding: ContainerStreamBinding,
+) -> Time:
+    time_base = _positive_fraction(stream.time_base, "stream time base")
+    if stream.start_time is not None:
+        return Time.seconds(Fraction(stream.start_time) * time_base)
+    probe = av.open(str(path), mode="r")
+    try:
+        selected = select_bound_pyav_stream(probe, binding)
+        for frame in probe.decode(selected):
+            return Time.seconds(_frame_presentation_time(frame))
+    finally:
+        probe.close()
+    raise _export_backend_error(
+        ExportBackendErrorCode.TIMESTAMP_VIOLATION,
+        "Bound stream has no first presentation PTS",
+        ExportPhase.PREFLIGHT,
+        path=str(path),
+    )
+
+
+def _resolve_media_path(uri: str, context: SourceRevisionContext) -> Path:
+    direct = Path(uri)
+    if direct.is_absolute():
+        return direct
+    parsed = urlsplit(uri)
+    if parsed.scheme:
+        if parsed.scheme.lower() != "file" or parsed.netloc not in ("", "localhost"):
+            raise _export_backend_error(
+                ExportBackendErrorCode.MEDIA_OFFLINE,
+                "Only local file media URIs are supported",
+                ExportPhase.PREFLIGHT,
+                path=uri,
+            )
+        result = Path(url2pathname(unquote(parsed.path)))
+        if not result.is_absolute():
+            raise _export_backend_error(
+                ExportBackendErrorCode.MEDIA_OFFLINE,
+                "File URI is not an absolute local path",
+                ExportPhase.PREFLIGHT,
+                path=uri,
+            )
+        return result
+    if context.project_directory is None:
+        raise _export_backend_error(
+            ExportBackendErrorCode.RELATIVE_MEDIA_URI_WITHOUT_PROJECT,
+            "Relative media URI requires the Project JSON directory",
+            ExportPhase.PREFLIGHT,
+            path=uri,
+        )
+    return Path(context.project_directory) / direct
+
+
+def _revalidate_all(
+    request: ExportBackendRequest,
+    observer: PyAVSourceRevisionObserver,
+    baselines: dict[str, SourceMediaRevision],
+    *,
+    phase: ExportPhase,
+) -> None:
+    for item in request.plan.source_revision_requests:
+        _revalidate_uri(item.uri, request, observer, baselines, phase=phase)
+
+
+def _revalidate_uri(
+    uri: str,
+    request: ExportBackendRequest,
+    observer: PyAVSourceRevisionObserver,
+    baselines: dict[str, SourceMediaRevision],
+    *,
+    phase: ExportPhase,
+) -> None:
+    revision_request = next(
+        item for item in request.plan.source_revision_requests if item.uri == uri
+    )
+    current = observer.observe(revision_request, context=request.source_context)
+    if (
+        compare_source_revisions(
+            baselines[uri],
+            current,
+            request=revision_request,
+        )
+        is SourceRevisionComparison.CHANGED
+    ):
+        raise _export_backend_error(
+            ExportBackendErrorCode.MEDIA_CHANGED,
+            "Source media changed during export",
+            phase,
+            path=current.canonical_path,
+        )
+
+
+def _validate_request_spec(request: ExportBackendRequest) -> None:
+    plan = request.plan
+    spec = request.spec
+    mismatches = {
+        "width": (plan.preset.video.width, spec.width),
+        "height": (plan.preset.video.height, spec.height),
+        "frame_rate": (plan.preset.video.frame_rate, spec.frame_rate),
+        "color": (plan.preset.video.output_color_contract, spec.output_color_contract),
+        "audio_rate": (plan.preset.audio.sample_rate, spec.audio_sample_rate),
+    }
+    bad = {key: value for key, value in mismatches.items() if value[0] != value[1]}
+    if bad:
+        raise _export_backend_error(
+            ExportBackendErrorCode.PROVIDER_UNSUPPORTED_PLAN,
+            "Resolved encoding spec does not match its ExportPlan",
+            ExportPhase.RESOLVE,
+            details=bad,
+        )
+    policy = request.execution_policy
+    if (
+        policy.worker_count != 1
+        or policy.queue_depth != 2
+        or policy.temporary_directory is not None
+    ):
+        raise _export_backend_error(
+            ExportBackendErrorCode.PROVIDER_UNSUPPORTED_PLAN,
+            "v0.11.2 uses one synchronous bounded pipeline and sibling temp files",
+            ExportPhase.RESOLVE,
+            details={
+                "worker_count": policy.worker_count,
+                "queue_depth": policy.queue_depth,
+                "temporary_directory": policy.temporary_directory,
+            },
+        )
+
+
+def _validate_target(request: ExportBackendRequest) -> Path:
+    target = Path(request.target_path).resolve()
+    if target.suffix.lower() != ".mp4" or not target.parent.is_dir():
+        raise _export_backend_error(
+            ExportBackendErrorCode.TARGET_INVALID,
+            "Export target must be an MP4 in an existing directory",
+            ExportPhase.PREFLIGHT,
+            path=str(target),
+        )
+    if target.exists() and not request.replace_existing:
+        raise _export_backend_error(
+            ExportBackendErrorCode.TARGET_EXISTS,
+            "Export target already exists and replace was not authorized",
+            ExportPhase.PREFLIGHT,
+            path=str(target),
+        )
+    return target
+
+
+def _exclusive_reserve(path: Path) -> None:
+    try:
+        fd = open_fd(path, O_WRONLY | O_CREAT | O_EXCL, 0o600)
+    except PermissionError as error:
+        raise _export_backend_error(
+            ExportBackendErrorCode.PERMISSION_DENIED,
+            "Cannot create sibling export temporary file",
+            ExportPhase.PREFLIGHT,
+            path=str(path),
+        ) from error
+    except OSError as error:
+        raise _export_backend_error(
+            ExportBackendErrorCode.TARGET_INVALID,
+            "Cannot reserve sibling export temporary file",
+            ExportPhase.PREFLIGHT,
+            path=str(path),
+            diagnostics=(str(error),),
+        ) from error
+    close_fd(fd)
+
+
+def _sync_file(path: Path) -> None:
+    try:
+        with path.open("rb+") as handle:
+            fsync(handle.fileno())
+    except PermissionError as error:
+        raise _export_backend_error(
+            ExportBackendErrorCode.PERMISSION_DENIED,
+            "Cannot synchronize completed export temporary file",
+            ExportPhase.PUBLISH,
+            path=str(path),
+        ) from error
+    except OSError as error:
+        code = (
+            ExportBackendErrorCode.DISK_FULL
+            if getattr(error, "winerror", None) == 112
+            else ExportBackendErrorCode.MUXER_WRITE_FAILED
+        )
+        raise _export_backend_error(
+            code,
+            "Cannot synchronize completed export temporary file",
+            ExportPhase.PUBLISH,
+            path=str(path),
+            diagnostics=(str(error),),
+        ) from error
+
+
+def _output_size(path: Path) -> int:
+    try:
+        return path.stat().st_size
+    except PermissionError as error:
+        raise _export_backend_error(
+            ExportBackendErrorCode.PERMISSION_DENIED,
+            "Cannot read completed export size before publication",
+            ExportPhase.PUBLISH,
+            path=str(path),
+        ) from error
+    except OSError as error:
+        raise _export_backend_error(
+            ExportBackendErrorCode.MUXER_WRITE_FAILED,
+            "Cannot read completed export size before publication",
+            ExportPhase.PUBLISH,
+            path=str(path),
+            diagnostics=(str(error),),
+        ) from error
+
+
+def _publish(temp: Path, target: Path, *, replace_existing: bool) -> None:
+    try:
+        if replace_existing:
+            temp.replace(target)
+        elif os_name == "nt":
+            temp.rename(target)
+        else:
+            link(temp, target)
+    except FileExistsError as error:
+        raise _export_backend_error(
+            ExportBackendErrorCode.TARGET_EXISTS,
+            "Export target appeared before atomic publication",
+            ExportPhase.PUBLISH,
+            path=str(target),
+        ) from error
+    except PermissionError as error:
+        raise _export_backend_error(
+            ExportBackendErrorCode.PERMISSION_DENIED,
+            "Atomic export publication was denied",
+            ExportPhase.PUBLISH,
+            path=str(target),
+        ) from error
+    except OSError as error:
+        raise _export_backend_error(
+            ExportBackendErrorCode.ATOMIC_PUBLISH_UNSUPPORTED,
+            "Filesystem cannot provide the requested atomic publication",
+            ExportPhase.PUBLISH,
+            path=str(target),
+            diagnostics=(str(error),),
+        ) from error
+    if not replace_existing and os_name != "nt":
+        try:
+            temp.unlink()
+        except OSError:
+            # The hard link is already the complete published target. Cleanup
+            # cannot turn that committed success into a caller-visible failure.
+            pass
+
+
+def _cleanup_temp(path: Path) -> None:
+    try:
+        path.unlink()
+    except FileNotFoundError:
+        pass
+    except OSError:
+        pass
+
+
+def _top_level_mp4_atoms(path: Path) -> tuple[str, ...]:
+    atoms: list[str] = []
+    size_bytes = path.stat().st_size
+    with path.open("rb") as handle:
+        offset = 0
+        while offset + 8 <= size_bytes:
+            handle.seek(offset)
+            header = handle.read(8)
+            atom_size = int.from_bytes(header[:4], "big")
+            atom_type = header[4:8].decode("ascii", errors="replace")
+            header_size = 8
+            if atom_size == 1:
+                extended = handle.read(8)
+                if len(extended) != 8:
+                    raise ValueError("truncated extended MP4 atom")
+                atom_size = int.from_bytes(extended, "big")
+                header_size = 16
+            elif atom_size == 0:
+                atom_size = size_bytes - offset
+            if atom_size < header_size or offset + atom_size > size_bytes:
+                raise ValueError("invalid top-level MP4 atom size")
+            atoms.append(atom_type)
+            offset += atom_size
+        if offset != size_bytes:
+            raise ValueError("trailing bytes after top-level MP4 atoms")
+    return tuple(atoms)
+
+
+def _round_exact_sample_time(pts: int, time_base: Any) -> int:
+    value = Fraction(pts) * Fraction(time_base) * 48_000
+    if value.denominator != 1:
+        raise ValueError("decoded audio PTS is not on the 48 kHz sample grid")
+    return value.numerator
+
+
+def _frame_presentation_time(frame: Any) -> Fraction:
+    if frame.pts is None or frame.time_base is None:
+        raise _export_backend_error(
+            ExportBackendErrorCode.TIMESTAMP_VIOLATION,
+            "Decoded video frame has no usable PTS/time base",
+            ExportPhase.RENDER,
+        )
+    return Fraction(frame.pts) * Fraction(frame.time_base)
+
+
+def _positive_fraction(value: Any, field: str) -> Fraction:
+    try:
+        result = Fraction(value)
+    except (TypeError, ValueError, ZeroDivisionError) as error:
+        raise _export_backend_error(
+            ExportBackendErrorCode.TIMESTAMP_VIOLATION,
+            f"Physical {field} is unavailable",
+            ExportPhase.PREFLIGHT,
+        ) from error
+    if result <= 0:
+        raise _export_backend_error(
+            ExportBackendErrorCode.TIMESTAMP_VIOLATION,
+            f"Physical {field} must be positive",
+            ExportPhase.PREFLIGHT,
+        )
+    return result
+
+
+def _require_binding(
+    binding: ContainerStreamBinding | None,
+    kind: StreamKind,
+) -> ContainerStreamBinding:
+    if binding is None:
+        raise _export_backend_error(
+            ExportBackendErrorCode.MEDIA_BINDING_MISSING,
+            f"Core {kind.value} stream has no physical binding",
+            ExportPhase.PREFLIGHT,
+        )
+    if binding.kind is not kind:
+        raise _export_backend_error(
+            ExportBackendErrorCode.MEDIA_BINDING_KIND_MISMATCH,
+            f"Saved binding is not a {kind.value} binding",
+            ExportPhase.PREFLIGHT,
+        )
+    return binding
+
+
+def _map_media_error(error: MediaError, phase: ExportPhase, path: str) -> ExportBackendError:
+    mapping = {
+        "media_binding_missing": ExportBackendErrorCode.MEDIA_BINDING_MISSING,
+        "media_binding_index_missing": ExportBackendErrorCode.MEDIA_BINDING_INDEX_MISSING,
+        "media_binding_kind_mismatch": ExportBackendErrorCode.MEDIA_BINDING_KIND_MISMATCH,
+        "media_binding_id_mismatch": ExportBackendErrorCode.MEDIA_BINDING_ID_MISMATCH,
+        "media_file_missing": ExportBackendErrorCode.MEDIA_OFFLINE,
+        "media_access_denied": ExportBackendErrorCode.PERMISSION_DENIED,
+        "media_audio_timing_unavailable": ExportBackendErrorCode.RESAMPLE_FAILED,
+        "media_audio_sample_rate_mismatch": ExportBackendErrorCode.RESAMPLE_FAILED,
+        "media_resample_phase_unrepresentable": ExportBackendErrorCode.RESAMPLE_FAILED,
+        "media_presentation_offset_mismatch": ExportBackendErrorCode.RESAMPLE_FAILED,
+        "media_audio_pts_discontinuity": ExportBackendErrorCode.TIMESTAMP_VIOLATION,
+        "media_audio_sample_unavailable": ExportBackendErrorCode.RESAMPLE_FAILED,
+    }
+    return _export_backend_error(
+        mapping.get(error.code, ExportBackendErrorCode.DECODER_FAILED),
+        error.message,
+        phase,
+        path=path,
+        details={"media_error_code": error.code},
+        diagnostics=(str(error),),
+    )
+
+
+def _map_output_open_error(path: Path, error: Exception) -> ExportBackendError:
+    if isinstance(error, PermissionError):
+        code = ExportBackendErrorCode.PERMISSION_DENIED
+    elif getattr(error, "winerror", None) == 112:
+        code = ExportBackendErrorCode.DISK_FULL
+    else:
+        code = ExportBackendErrorCode.ENCODER_OPEN_FAILED
+    return _export_backend_error(
+        code,
+        "Output container or encoder could not be opened",
+        ExportPhase.PREFLIGHT,
+        path=str(path),
+        diagnostics=(str(error),),
+    )
+
+
+def _inspect_codec(
+    av: Any,
+    name: str,
+    kind: str,
+    required_format: str,
+    issues: list[CapabilityIssue],
+    diagnostics: list[str],
+) -> None:
+    try:
+        codec = av.codec.Codec(name, "w")
+    except Exception as error:
+        diagnostics.append(str(error))
+        issues.append(
+            CapabilityIssue(
+                kind,
+                "encoder_unavailable",
+                f"The required {kind} encoder is unavailable",
+            )
+        )
+        return
+    formats = codec.video_formats if kind == "video" else codec.audio_formats
+    names = {value.name for value in formats or ()}
+    if required_format not in names:
+        issues.append(
+            CapabilityIssue(
+                f"{kind}_format",
+                "format_unsupported",
+                f"{name} does not support {required_format}",
+            )
+        )
+
+
+def _load_pyav() -> Any:
+    try:
+        import av
+    except ModuleNotFoundError as error:
+        raise _export_backend_error(
+            ExportBackendErrorCode.PROVIDER_UNAVAILABLE,
+            "PyAV is not installed",
+            ExportPhase.PREFLIGHT,
+        ) from error
+    return av
+
+
+def _frame_rate_fraction(spec: ResolvedEncodingSpec) -> Fraction:
+    return Fraction(spec.frame_rate.numerator, spec.frame_rate.denominator)
+
+
+def _file_identity(stat_result: Any) -> str | None:
+    device = getattr(stat_result, "st_dev", None)
+    inode = getattr(stat_result, "st_ino", None)
+    if device is None or inode is None:
+        return None
+    return f"{device}:{inode}"
+
+
+def _floor_fraction(value: Fraction) -> int:
+    return value.numerator // value.denominator
+
+
+def _next_or_none(iterator: Iterator[Any]) -> Any | None:
+    try:
+        return next(iterator)
+    except StopIteration:
+        return None
+
+
+def _check_cancelled(cancelled: Callable[[], bool], phase: ExportPhase) -> None:
+    if cancelled():
+        raise _ExportCancelled(phase)
+
+
+def _never_cancelled() -> bool:
+    return False
+
+
+__all__ = [
+    "PyAVSourceRevisionObserver",
+    "export_with_pyav",
+    "inspect_pyav_capability",
+]

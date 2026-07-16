@@ -31,6 +31,12 @@ from movix.export import (
     EXPORT_AUDIO_SAMPLE_RATE,
     EXPORT_PLAN_VERSION,
     ExportAudioSilenceReason,
+    ExportChromaSubsampling,
+    ExportColorMatrix,
+    ExportColorPrimaries,
+    ExportColorRange,
+    ExportColorTransfer,
+    ExportDynamicRange,
     ExportFitMode,
     ExportPlanError,
     ExportPlanErrorCode,
@@ -67,6 +73,18 @@ def test_explicit_versioned_presets_share_fixed_product_envelope(
     assert preset.video.frame_rate == FrameRate(30_000, 1_001)
     assert preset.video.pixel_format == "yuv420p"
     assert preset.video.fit_mode is ExportFitMode.FIT
+    color = preset.video.output_color_contract
+    assert color.dynamic_range is ExportDynamicRange.SDR
+    assert color.primaries is ExportColorPrimaries.BT709
+    assert color.transfer is ExportColorTransfer.BT709
+    assert color.matrix is ExportColorMatrix.BT709
+    assert color.range is ExportColorRange.LIMITED
+    assert (
+        color.sample_aspect_ratio_numerator,
+        color.sample_aspect_ratio_denominator,
+    ) == (1, 1)
+    assert color.bit_depth == 8
+    assert color.chroma_subsampling is ExportChromaSubsampling.YUV420
     assert preset.audio.sample_rate == 48_000
     assert preset.audio.channel_count == 2
     assert (preset.container, preset.video_codec, preset.audio_codec) == (

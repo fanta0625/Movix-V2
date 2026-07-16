@@ -2,10 +2,10 @@
 
 ## 文档状态
 
-- 状态：设计已于 2026-07-16 经战略总对话确认；v0.11.1 已于 2026-07-16 实现并通过自动验收，阶段停止在 v0.11.2 门槛前。
+- 状态：设计已于 2026-07-16 经战略总对话确认；v0.11.1 与 v0.11.2 均已实现并通过自动验收，阶段停止在 v0.11.3 门槛前。
 - 设计日期：2026-07-16。
 - 特殊阶段状态：v0.10.1–v0.10.4 已完成；用户已于 2026-07-16 确认真实窗口、扬声器同步和操作手感人工验收通过，v0.10 最终关闭。
-- 实施门槛：v0.11.1 已完成。ADR-0002 已于 2026-07-16 经战略总对话终审接受；v0.11.2 仍需单独实现授权，本状态不授权自行进入 backend。
+- 实施门槛：v0.11.1 已完成；ADR-0002 已接受；v0.11.2 已于 2026-07-16 获单独授权并完成。v0.11.3 尚未获得实现授权，不得自行进入 coordinator/Qt 接入。
 - 依赖状态：本设计不新增或修改依赖；继续评估现有 `av>=16,<18` 与 bundled FFmpeg。任何依赖范围、encoder provider 或非调优契约变化必须重新战略确认。
 - 真实来源：本计划记录战略确认后的 v0.11 目标架构与阶段契约；当前 Core/Project/media 行为仍分别以现有契约、代码与测试为准。实施后形成的公开行为必须另写长期契约并由测试固定。H.264 encoder provider、编码策略与分发边界以已接受的 ADR-0002 为准。
 
@@ -156,7 +156,7 @@ v0.11 只公开两个受限、版本化产品 preset；Qt 后续必须让用户�
 | --- | --- |
 | container | ISO BMFF/MP4，普通非 fragmented 文件，`faststart` |
 | video codec | H.264/AVC；具体 encoder provider 由 ADR-0002 决定 |
-| video pixel format | 8-bit `yuv420p` |
+| video pixel format | 8-bit 4:2:0；libx264输入`yuv420p`，h264_mf候选输入`nv12`，共同输出合同不以内存layout混同 |
 | output color | SDR、BT.709 primaries/transfer/matrix、limited range、square pixel、8-bit 4:2:0 |
 | canvas | 由所选 preset 精确给出 1920×1080 或 1080×1920；square-pixel，黑色背景 |
 | scaling | keep aspect ratio、完整 fit、居中 letterbox/pillarbox；不 crop |
@@ -168,7 +168,7 @@ v0.11 只公开两个受限、版本化产品 preset；Qt 后续必须让用户�
 
 两个 preset 都不写入 Project，也没有隐式默认方向。Qt 选择结果作为纯 `preset_id` 进入 export request，并完整冻结在该 job 的 `ExportPlan`。v0.11 不支持任意画布、方形 preset、用户自定义尺寸或专业 bitrate/profile/GOP 参数。测试可以显式使用更小的同语义画布以降低成本，但测试 override 不是用户 preset。
 
-当前已完成的 ExportPlan v0.1 尚未包含完整、类型化的 `output_color_contract`，不得追溯声称 v0.11.1 已实现上述颜色字段。v0.11.2 获得授权后，必须先完成纯 DTO、公开 API、语言无关 vectors、契约和测试补充，再开始真实 backend 输出；该补充不进入 Core、Project JSON、Simple Plan 或 history。
+历史 v0.11.1 完成时 ExportPlan v0.1 尚未包含完整、类型化的 `output_color_contract`，不得追溯声称当时已实现。v0.11.2 已先完成纯 DTO、公开API、语言无关vectors、契约和测试补充，再开始真实backend输出；该补充没有进入Core、Project JSON、Simple Plan或history。
 
 ### 4.2 CFR allowlist
 
@@ -183,7 +183,7 @@ v0.11 只公开两个受限、版本化产品 preset；Qt 后续必须让用户�
 
 ### 4.3 codec capability 与 ADR 门槛
 
-ADR-0002 已接受开发与正式分发分层：v0.11.2 的开发/reference backend 通过 PyAV direct library API 显式使用 `libx264`、FFmpeg native `aac` 与 MP4 muxer；当前含 `libx264` DLL 的 PyAV wheel 只用于开发和自动测试，不进入第一代正式 Windows 安装包。`h264_mf` + `hw_encoding=0` 是首选 Windows release candidate，但尚未通过真实输出、受控构建、安装包、兼容性或法律/发布审批，不得描述为已批准的正式 provider。
+ADR-0002 已接受开发与正式分发分层：v0.11.2 的开发/reference backend 通过 PyAV direct library API 显式使用 `libx264`、FFmpeg native `aac` 与 MP4 muxer；当前含 `libx264` DLL 的 PyAV wheel 只用于开发和自动测试，不进入第一代正式 Windows 安装包。`h264_mf` + `hw_encoding=0` 已通过当前开发机非分发真实输出spike，仍只是Windows release candidate；受控构建、安装包、跨Windows/播放器兼容性及法律/发布审批尚未完成，不得描述为已批准正式provider。
 
 因此：
 
@@ -191,7 +191,7 @@ ADR-0002 已接受开发与正式分发分层：v0.11.2 的开发/reference back
 2. 缺少任一能力时返回结构化错误；不得自动退到 MPEG-4 Part 2、无声文件、其他 H.264 provider 或 ffmpeg CLI。
 3. 开发与正式 release provider 必须由显式 build/job profile 固定，运行中不得在 `libx264`、`h264_mf`、硬件 encoder 或 CLI 间 fallback。PyAV wheel/FFmpeg 构建来源、native AAC/MP4、filters、桌面分发责任与替换条件见已接受的 ADR-0002。
 4. 本计划不升级或修改 `av>=16,<18`，也不把当前环境的 encoder 集合写成依赖范围保证。
-5. ADR-0002 接受不等于 v0.11.2 实现授权；正式受控 no-GPL/no-nonfree build、wheel/DLL、installer、SBOM、许可证材料与法律/发布审批属于 v0.12，不是 v0.11.2 完成条件。
+5. ADR-0002 的接受与 v0.11.2 的单独授权已分别完成；这不授权v0.11.3/v0.12。正式受控no-GPL/no-nonfree build、wheel/DLL、installer、SBOM、许可证材料与法律/发布审批属于v0.12。
 
 参考官方资料：
 
@@ -229,7 +229,7 @@ backend preflight 对 `ExportPlan` 中每个唯一 URI 建立 job-private `Sourc
 
 - 规范本地路径及平台可取得的 file identity；
 - file size 与高精度 modification time；
-- 严格 re-probe 后被引用物理 stream 的 global index、kind、可选 format ID、time base、first PTS、duration，以及相关视频尺寸/cadence或音频 sample rate；
+- 严格 re-probe 后被引用物理 stream 的 global index、kind、可选 format ID、time base、first PTS、duration，以及相关视频尺寸/cadence或音频 sample rate；v0.11.2 `PyAVSourceRevisionObserver`不执行`FULL_SCAN`，因此selected video明确观察为`VideoFrameRateMode.UNKNOWN`与`frame_rate=None`，不得从header rate候选推断；
 - observation 建立时间和对应 job ID。
 
 composition root 还必须为 job 建立纯 `SourceRevisionContext(project_directory: str | None)` 并在每次 observe 时显式传入。它不进入 `ExportPlan`、Project JSON、history 或 source identity。相对 URI 只能相对该目录解析；缺少目录返回 `relative_media_uri_without_project`，不得回退 process current working directory。绝对本地 path/`file:` URI不要求该目录。
@@ -240,6 +240,8 @@ revision 是否变化必须使用 v0.11.1 公开的 canonical signature/comparis
 - `job_id`、逻辑 URI、canonical path、file identity、size、mtime 精确比较；
 - selected stream 以稳定 `(asset_id, core_stream_id)` 对应 plan requirement；identity 缺失/重复/额外被拒绝，binding、time base、first PTS、duration和视频/audio格式字段完整比较；
 - stream 顺序规范化；重复、缺失或额外 selected observation 被拒绝；任一 signature 字段不同返回 `changed`。
+
+`frame_rate_mode/frame_rate`是selected stream signature字段；即使当前轻量observer固定产生`UNKNOWN/None`也必须参与稳定比较，不能在canonicalization时丢弃。
 
 验证顺序固定：
 
@@ -524,6 +526,8 @@ progress 是可丢弃 observation，不写 Project。百分比由整数 counts �
 
 v0.11.2 只增加内部/诊断 `ExportPhase`：`RESOLVE`、`PREFLIGHT`、`RENDER`、`FLUSH`、`VERIFY`、`PUBLISH`。它用于错误定位和 receipt，不是第二套公开 job 状态机；公开 `ExportStatus`、progress、cancel、retry 与 close 仍由 v0.11.3 统一建立。
 
+v0.11.2 backend的协作取消在上述每个phase边界检查；内部取消异常必须在同步backend入口统一转换为公开`ExportBackendError(CANCELLED)`并保留真实phase，不得向调用方泄漏private异常或把所有取消误报为`RENDER`。
+
 ### 9.2 端口草案
 
 ```python
@@ -571,12 +575,12 @@ job 使用 start 时生成的 `ExportPlan` Project 语义 snapshot。后续 edit
 
 1. 验证父目录、目标 intent 与可用基本权限；磁盘空间只能做提示，不能替代写入错误处理。
 2. 以 exclusive create 建立 sibling temp。
-3. 完成全部 encode/mux/close/verify，对 temp 文件 flush + `fsync`。
+3. 完成全部 encode/mux/close/流式verify，对 temp 文件 flush + `fsync`；verify逐个消费decoded video/audio frame，只保留计数、相邻PTS/audio cursor与首帧合同字段。
 4. `replace_existing=True` 时才允许使用原子 replace 覆盖目标。
 5. `replace_existing=False` 时必须使用同文件系统的 atomic no-clobber publication；不能用 `exists()` 后 `replace()` 的竞态序列。建议优先尝试 hard-link publish 后 unlink temp；平台/文件系统不支持时返回 `export_atomic_publish_unsupported`。
-6. 支持的平台在 publish 后同步父目录；不支持 directory fsync 的平台记录 capability，不虚报已有该 durability 保证。
+6. 发布前读取temp size并构造完整receipt；atomic publication helper返回后不得再stat/open目标或执行可能导致“目标已发布但调用失败”的文件系统操作。支持的平台若要提供directory fsync，必须在不破坏该结果一致性的独立设计中明确；当前Windows实现不虚报该durability保证。
 
-成功事件只能在 publish 后发出。取消、codec/mux、磁盘、fsync、校验或 publish 失败只清理本 job temp；已有目标保持 byte-for-byte 不变，除非用户显式授权 replace 且 atomic replace 已成功。
+成功事件只能在 publish 后发出。当前Windows no-clobber使用目标存在即失败的atomic rename，成功后不再执行文件I/O；rename会覆盖目标的平台使用hard-link，创建目标后的temp unlink cleanup不得把已commit成功重新报告为失败。正常路径仍清除temp。取消、codec/mux、磁盘、fsync、校验或 publish commit前失败只清理本 job temp；已有目标保持 byte-for-byte 不变，除非用户显式授权 replace 且 atomic replace 已成功。
 
 ### 10.2 crash 恢复边界
 
@@ -767,7 +771,7 @@ v0.11 只有同时满足以下条件才完成：
 
 ### v0.11.2 PyAV offline render、encode/mux 与原子文件
 
-前置：ADR-0002 已接受；v0.11.2 仍未获得单独实现授权。获得授权后，必须先补齐 ExportPlan `output_color_contract` 的纯 DTO/API/vectors/测试和长期契约，再消费真实媒体或创建目标临时文件。
+前置：ADR-0002 已接受；v0.11.2 已于2026-07-16获得单独实现授权。实现按门槛先补齐ExportPlan `output_color_contract`纯DTO/API/vectors/测试和长期契约，再消费真实媒体或创建目标临时文件。
 
 目标：
 
@@ -777,6 +781,8 @@ v0.11 只有同时满足以下条件才完成：
 4. 以 2–3 组候选调研 `libx264` 的 rate control/quality、GOP、B-frame、AAC bitrate等参数；`h264_mf` 只有通过基础 open/encode/flush/mux 后才进入同样的 2–3 组比较。矩阵覆盖横/竖屏、25/30/30000/1001、讲话、高运动、屏幕文字、暗场/渐变、静态、hard cut/gap、有声/video-only与奇数时长；记录 capability、文件大小、耗时/实时倍率、峰值内存、SSIM/PSNR或可重复指标、人工伪影、播放器兼容性、A/V同步、帧数和时长。证据完成后固定具体 profile/provider revision，不能静默改同一 revision。
 
 完成门槛：真实 fixtures 覆盖两个画布、25→30/25→50/50→25/VFR→CFR、hard cut/gap/transform/multistream/audio phase/AAC priming/faststart与导出期间媒体替换；错误和取消不发布部分文件；实际 MP4 的 stream table、BT.709 limited颜色标记、PTS、frame count、audio marker 与 duration 通过。v0.11.2 不以正式 wheel/DLL、installer、SBOM、许可证/对应源码材料或法律终审为完成条件。
+
+状态：已于2026-07-16完成，并在提交阻塞复核后补齐流式output verify、audio descriptor增量校验、六阶段取消phase、发布前receipt与轻量视频cadence observation。长期公开行为见`docs/export/EXPORT_BACKEND_V0_1.md`。完整颜色、typed profile/spec/capability、strict source revision、libx264 reference backend、两个可再生成BT.709 fixtures、真实MP4 verify/atomic publish均已实现；Windows `h264_mf hw_encoding=0` 对两个画布及25/30/30000/1001完成基础与共同合同spike。全量自动证据为663 passed、0 skipped。没有新增依赖、修改Core/Project JSON/history或实现Qt/coordinator。
 
 ### v0.11.3 ExportCoordinator、Qt入口与阶段验收
 
@@ -792,7 +798,7 @@ v0.12 负责 Movix-controlled no-GPL/no-nonfree FFmpeg/PyAV build、正式 wheel
 
 ## 16. 可复制实施提示词
 
-v0.10 人工验收和 v0.11.1 自动验收均已通过。v0.11.1 与 ADR-0002 提示词保留作历史实施记录；ADR-0002 已接受，但不自动授予 backend 实现权限。v0.11.2 仍需战略总对话单独授权。
+v0.10人工验收、v0.11.1与v0.11.2自动验收均已通过。v0.11.1、ADR-0002和v0.11.2提示词保留作历史实施记录；v0.11.3仍需战略总对话单独授权。
 
 ### 16.1 v0.11.1 提示词
 
@@ -881,12 +887,12 @@ v0.10 人工验收和 v0.11.1 自动验收均已通过。v0.11.1 与 ADR-0002 �
 9. 显式 overwrite intent、同目录 temp、verify 后 atomic replace/no-clobber；不支持安全 no-clobber 的文件系统明确失败。
 10. job 使用启动时 immutable Project 语义 snapshot；导出期间编辑不影响当前 job。该 snapshot 不冻结源媒体字节，backend 必须执行第 5.2 节 revision observation/revalidation，并公开无完整内容哈希的剩余风险。
 11. v0.11.1/.2/.3 三段实施；v0.10 人工验收曾是任何 v0.11 代码的硬门槛，并已于 2026-07-16 由用户确认满足。
-12. ADR-0002 已接受：PyAV direct API；开发/reference 使用显式 `libx264` + native AAC + MP4；当前含 libx264 wheel 不进入正式 Windows 安装包；`h264_mf hw_encoding=0` 只是未验证 release candidate；provider 显式选择且无静默 fallback。
+12. ADR-0002 已接受：PyAV direct API；开发/reference 使用显式 `libx264` + native AAC + MP4；当前含 libx264 wheel 不进入正式 Windows 安装包；`h264_mf hw_encoding=0` 是当前单机技术spike通过、但未获正式分发批准的release candidate；provider显式选择且无静默fallback。
 13. 编码采用 `ExportPlan + EncoderProfileFamily/ProviderVariant -> ResolvedEncodingSpec -> CapabilityReport/PreparedSession -> ProviderAdapter/backend` 四段式契约。capability 只能接受或拒绝完整 spec。
-14. 第一代输出颜色合同固定为 SDR BT.709 primaries/transfer/matrix、limited、square pixel、8-bit 4:2:0；当前 ExportPlan v0.1 尚未实现，v0.11.2 必须先补纯 DTO/vectors/tests/contract。
+14. 第一代输出颜色合同固定为 SDR BT.709 primaries/transfer/matrix、limited、square pixel、8-bit 4:2:0；v0.11.2 已补齐纯DTO/vectors/tests/contract并落实显式转换/验证。
 15. v0.11.2 负责 reference backend、编码政策/spec、实际输出合规与 `h264_mf` 非分发 spike；v0.12 负责受控 build、正式 installer/SBOM/许可证材料、法律/发布审批和最终批准或替换 release candidate。
 
-ADR-0002 的长期决策已无待接受项。唯一当前阶段门槛是：v0.11.2 尚未获得战略总对话的单独实现授权。ADR Accepted 不代表 `h264_mf` 已验证、正式 Windows build/installer 已存在、法律审批已完成、v0.11.2 已实现或已自动获准开始。
+ADR-0002长期决策与v0.11.2实施均已完成。当前阶段门槛转为：v0.11.3尚未获得战略总对话的单独实现授权。当前h264_mf单机技术验证不代表正式Windows build/installer已存在、跨平台/播放器矩阵或法律审批已完成。
 
 ## 18. v0.11.1 实施验收记录
 
@@ -902,4 +908,21 @@ ADR-0002 的长期决策已无待接受项。唯一当前阶段门槛是：v0.11
 
 source revision 收尾新增 canonical signature/comparison、显式 Project directory job context、selected observation规范化与验证。自动证据：export 定向 42 passed；全量 632 passed、0 skipped。`compileall` 与 `git diff --check` 结果随本子版本交付记录。
 
-阶段结论：v0.11.1 完成；MP4、PyAV encode/mux、真实文件、worker 和 Qt 均未开始。ADR-0002 已于 2026-07-16 终审接受；下一步仍由战略总对话单独决定是否授权 v0.11.2。
+当时阶段结论：v0.11.1完成时，MP4、PyAV encode/mux、真实文件、worker和Qt均未开始；随后ADR-0002接受并单独授权了v0.11.2。该历史记录不覆盖下方v0.11.2当前验收状态。
+
+## 19. v0.11.2 实施验收记录
+
+2026-07-16完成：
+
+- ExportPlan v0.1增量加入完整`OutputColorContract`，历史v0.11.1状态保持可追溯；
+- `EncoderProfileFamily/ProviderVariant`、纯`ResolvedEncodingSpec`、只接受/拒绝的`CapabilityReport`、`VideoFrameDescriptor/AudioBlockDescriptor`与`ExecutionPolicy`；
+- libx264 reference v1固定CRF20/fast、2秒GOP、2 B-frame、High/Level 4.2、scene-cut disabled、AAC-LC 128 kb/s；
+- strict binding/source revision、真实PTS CFR选择、Core transform、fit/pad、显式BT.709 limited、v0.10 audio phase、bounded A/V交错、flush/verify/faststart与atomic replace/no-clobber；
+- output video/audio流式decode验证、audio descriptor常量状态校验、`PyAVSourceRevisionObserver`视频`UNKNOWN/None`及其canonical signature参与；
+- CC0 `export_bt709_multistream.mp4`和`export_bt709_vfr.mp4`及generator/README/SHA-256；
+- 25→30、25→50、50→25、VFR→CFR、两个画布、hard cut/gap、44.1→48k、fractional phase、AAC tail、video-only、multistream、unbound/offline/color、媒体变化、六个phase的cancel、disk/permission模拟、verify/publish失败、existing target与replace、发布后无额外I/O；
+- Windows h264_mf software对两个画布、25/30/30000/1001基础probe，以及quality50/70/90真实输出比较；candidate v1固定quality70，仍非正式分发批准。
+
+验收：export/media定向155 passed；全量663 passed、0 skipped；`compileall`与`git diff --check`通过，真实PyAV/libx264/h264_mf测试实际执行。依赖仍为`av>=16,<18`，未修改Core、Project JSON、Simple Plan、history、Qt或依赖。pytest进程退出码为0，但当前Windows环境在测试总结后仍输出pytest临时目录清理`PermissionError`，不计为测试失败，也不声称已修复该环境问题。详细环境、参数、耗时/内存、输出合同和风险见`docs/export/EXPORT_BACKEND_V0_1.md`。
+
+阶段结论：v0.11.2完成；v0.11.3 ExportCoordinator/Qt入口尚未开始且未获授权，v0.11全阶段仍未完成。

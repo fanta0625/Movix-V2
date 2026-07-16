@@ -20,6 +20,8 @@ def test_committed_media_fixtures_match_sha256_manifest() -> None:
         "av_cfr_offset.mp4",
         "av_multistream.mp4",
         "av_sync_preview.mp4",
+        "export_bt709_multistream.mp4",
+        "export_bt709_vfr.mp4",
         "preview_25fps.mp4",
         "video_only.mp4",
         "video_rotated.mp4",

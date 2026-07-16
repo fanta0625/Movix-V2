@@ -1,0 +1,872 @@
+from __future__ import annotations
+
+from collections.abc import Callable
+from os import utime
+from pathlib import Path
+from shutil import copy2
+from sys import platform
+from dataclasses import replace
+from array import array
+from fractions import Fraction
+from types import SimpleNamespace
+
+import av
+import pytest
+
+from movix.core import (
+    ConformPolicy,
+    FrameRate,
+    LinkedAVSplitIds,
+    Time,
+    TimeRange,
+    TrackKind,
+    VideoDisplayTransform,
+    VideoFrameRateMode,
+)
+from movix.export import (
+    ExportBackendError,
+    ExportBackendErrorCode,
+    ExportPhase,
+    ExportPresetId,
+    ExportBackendRequest,
+    H264_MF_SOFTWARE_CANDIDATE_V1,
+    PyAVSourceRevisionObserver,
+    STANDARD_H264_SDR_V1,
+    SourceRevisionComparison,
+    SourceRevisionContext,
+    compare_source_revisions,
+    export_with_pyav,
+    inspect_pyav_capability,
+    resolve_encoding_spec,
+    source_revision_signature,
+)
+
+from .backend_support import MEDIA_ROOT, make_backend_project, make_backend_request
+
+
+@pytest.mark.parametrize(
+    (
+        "source_rate",
+        "source_mode",
+        "video_index",
+        "video_format_id",
+        "edit_rate",
+        "duration",
+        "expected_frames",
+        "media_name",
+    ),
+    [
+        (
+            FrameRate(25),
+            None,
+            0,
+            1,
+            FrameRate(30),
+            Time(2, 5),
+            12,
+            "export_bt709_multistream.mp4",
+        ),
+        (
+            FrameRate(25),
+            None,
+            0,
+            1,
+            FrameRate(50),
+            Time(2, 5),
+            20,
+            "export_bt709_multistream.mp4",
+        ),
+        (
+            FrameRate(50),
+            None,
+            1,
+            2,
+            FrameRate(25),
+            Time(2, 5),
+            10,
+            "export_bt709_multistream.mp4",
+        ),
+        (
+            None,
+            VideoFrameRateMode.VARIABLE,
+            0,
+            1,
+            FrameRate(25),
+            Time(4, 5),
+            20,
+            "export_bt709_vfr.mp4",
+        ),
+    ],
+)
+def test_real_pts_cadence_conversion_matches_absolute_cfr_grid(
+    tmp_path: Path,
+    source_rate: FrameRate | None,
+    source_mode: VideoFrameRateMode | None,
+    video_index: int,
+    video_format_id: int,
+    edit_rate: FrameRate,
+    duration: Time,
+    expected_frames: int,
+    media_name: str,
+) -> None:
+    project, timeline_id = make_backend_project(
+        media_name=media_name,
+        edit_rate=edit_rate,
+        source_rate=source_rate,
+        source_mode=source_mode,
+        video_index=video_index,
+        video_format_id=video_format_id,
+        audio_index=None if source_rate is None else 2,
+        duration=duration,
+    )
+    before = project.to_dict()
+    request = make_backend_request(project, timeline_id, tmp_path / "cadence.mp4")
+
+    receipt = export_with_pyav(request)
+
+    assert receipt.validation.decoded_video_frame_count == expected_frames
+    assert receipt.validation.first_video_pts == 0
+    assert receipt.validation.video_pts_strictly_increasing
+    assert receipt.validation.faststart
+    assert not receipt.validation.fragmented
+    assert project.to_dict() == before
+    if source_rate is None:
+        with av.open(receipt.target_path) as container:
+            output_frames = list(container.decode(container.streams.video[0]))
+        repeated_a = _center_rgb(output_frames[2])
+        repeated_b = _center_rgb(output_frames[3])
+        changed = _center_rgb(output_frames[4])
+        assert sum(abs(left - right) for left, right in zip(repeated_a, repeated_b)) < 8
+        assert sum(abs(left - right) for left, right in zip(repeated_b, changed)) > 3
+
+
+def test_portrait_transform_hard_cut_gap_and_44100_audio_are_verified(
+    tmp_path: Path,
+) -> None:
+    project, timeline_id = make_backend_project(
+        duration=Time(2, 5),
+        transform=VideoDisplayTransform(
+            rotation_degrees_cw=90,
+            mirrored_horizontally=True,
+        ),
+    )
+    editor = project.edit_timeline(timeline_id)
+    editor.move_linked_av("link-left", new_start=Time.zero())
+    editor.insert_linked_av_clips(
+        video_track_id="v1",
+        audio_track_id="a1",
+        asset_id="asset-selected",
+        video_stream_id="video-selected",
+        audio_stream_id="audio-selected",
+        at=Time(3, 5),
+        asset_source_range=TimeRange(Time.seconds(1), Time(2, 5)),
+        video_clip_id="video-right",
+        audio_clip_id="audio-right",
+        link_id="link-right",
+    )
+    subtitle = editor.add_track(track_id="s1", name="Duration", kind=TrackKind.SUBTITLE)
+    editor.insert_text_clip(
+        track_id=subtitle.id,
+        clip_id="duration",
+        text="duration",
+        timeline_range=TimeRange(Time.zero(), Time.seconds(1)),
+    )
+    request = make_backend_request(
+        project,
+        timeline_id,
+        tmp_path / "portrait.mp4",
+        preset_id=ExportPresetId.PORTRAIT_1080P_V0_1,
+    )
+
+    receipt = export_with_pyav(request)
+
+    assert (receipt.validation.width, receipt.validation.height) == (1_080, 1_920)
+    assert receipt.validation.audio_codec == "aac"
+    assert receipt.validation.expected_audio_sample_count == 48_000
+    assert 0 <= receipt.validation.audio_tail_error_samples <= 1_024
+    assert receipt.validation.output_pixel_format == "yuv420p"
+    assert receipt.validation.color_primaries == "bt709"
+    assert receipt.validation.color_range == "limited"
+    assert receipt.peak_buffer_bytes <= 1_080 * 1_920 * 3 // 2
+    with av.open(receipt.target_path) as container:
+        video_frames = list(container.decode(container.streams.video[0]))
+    assert _mean_luma(video_frames[12]) < 30
+    assert _mean_luma(video_frames[15]) > 180
+    gap_level, marker_level = _gap_and_marker_levels(Path(receipt.target_path))
+    assert gap_level < 100
+    assert marker_level > 500
+
+
+def test_multistream_binding_selects_requested_video_and_audio(tmp_path: Path) -> None:
+    project, timeline_id = make_backend_project(
+        source_rate=FrameRate(50),
+        video_index=1,
+        video_format_id=2,
+        audio_index=2,
+        audio_format_id=3,
+        duration=Time(2, 5),
+    )
+    request = make_backend_request(project, timeline_id, tmp_path / "selected.mp4")
+    observer = PyAVSourceRevisionObserver(request.job_id)
+
+    revision = observer.observe(
+        request.plan.source_revision_requests[0],
+        context=request.source_context,
+    )
+    receipt = export_with_pyav(request)
+
+    assert [stream.binding.container_stream_index for stream in revision.streams] == [
+        2,
+        1,
+    ]
+    video_observation = next(
+        stream
+        for stream in revision.streams
+        if stream.frame_rate_mode is not None
+    )
+    assert video_observation.frame_rate_mode is VideoFrameRateMode.UNKNOWN
+    assert video_observation.frame_rate is None
+    repeated = observer.observe(
+        request.plan.source_revision_requests[0],
+        context=request.source_context,
+    )
+    assert source_revision_signature(
+        revision,
+        request=request.plan.source_revision_requests[0],
+    ) == source_revision_signature(
+        repeated,
+        request=request.plan.source_revision_requests[0],
+    )
+    changed = replace(
+        repeated,
+        streams=tuple(
+            replace(
+                stream,
+                frame_rate_mode=VideoFrameRateMode.CONSTANT,
+                frame_rate=FrameRate(50),
+            )
+            if stream.core_stream_id == video_observation.core_stream_id
+            else stream
+            for stream in repeated.streams
+        ),
+    )
+    assert (
+        compare_source_revisions(
+            revision,
+            changed,
+            request=request.plan.source_revision_requests[0],
+        )
+        is SourceRevisionComparison.CHANGED
+    )
+    with av.open(receipt.target_path) as container:
+        frames = list(container.decode(container.streams.video[0]))
+    rgb = frames[5].reformat(format="rgb24")
+    raw = bytes(rgb.planes[0])
+    offset = (rgb.height // 2) * rgb.planes[0].line_size + (rgb.width // 2) * 3
+    red, green, _ = raw[offset : offset + 3]
+    assert green > red
+
+
+def test_capability_report_accepts_complete_spec_without_mutating_it(
+    tmp_path: Path,
+) -> None:
+    project, timeline_id = make_backend_project(duration=Time(1, 5))
+    request = make_backend_request(project, timeline_id, tmp_path / "capability.mp4")
+    before = request.spec
+
+    report = inspect_pyav_capability(request.spec)
+
+    assert report.supported
+    assert report.spec is before
+    assert report.provider_identity is not None
+    assert report.ffmpeg_version is not None
+
+    unsupported = replace(request.spec, video_encoder_name="missing_movix_encoder")
+    rejected = inspect_pyav_capability(unsupported)
+    assert not rejected.supported
+    assert rejected.spec is unsupported
+    assert any(issue.field == "video" for issue in rejected.issues)
+
+
+def test_unbound_relative_without_context_and_unknown_color_fail_structurally(
+    tmp_path: Path,
+) -> None:
+    unbound, timeline_id = make_backend_project(bound=False, duration=Time(1, 5))
+    request = make_backend_request(unbound, timeline_id, tmp_path / "unbound.mp4")
+    with pytest.raises(ExportBackendError) as missing:
+        export_with_pyav(request)
+    assert missing.value.code is ExportBackendErrorCode.MEDIA_BINDING_MISSING
+
+    relative, timeline_id = make_backend_project(duration=Time(1, 5))
+    request = make_backend_request(relative, timeline_id, tmp_path / "relative.mp4")
+    request = request.__class__(
+        job_id=request.job_id,
+        plan=request.plan,
+        spec=request.spec,
+        source_context=SourceRevisionContext(None),
+        target_path=request.target_path,
+        replace_existing=False,
+    )
+    with pytest.raises(ExportBackendError) as no_context:
+        export_with_pyav(request)
+    assert no_context.value.code is (
+        ExportBackendErrorCode.RELATIVE_MEDIA_URI_WITHOUT_PROJECT
+    )
+
+    unknown, timeline_id = make_backend_project(
+        media_name="preview_25fps.mp4",
+        audio_index=None,
+        duration=Time(1, 5),
+    )
+    request = make_backend_request(unknown, timeline_id, tmp_path / "unknown.mp4")
+    with pytest.raises(ExportBackendError) as color:
+        export_with_pyav(request)
+    assert color.value.code is ExportBackendErrorCode.SOURCE_COLOR_UNSUPPORTED
+    assert not Path(request.target_path).exists()
+
+    wrong_id, timeline_id = make_backend_project(
+        video_format_id=999,
+        duration=Time(1, 5),
+    )
+    request = make_backend_request(wrong_id, timeline_id, tmp_path / "wrong-id.mp4")
+    with pytest.raises(ExportBackendError) as mismatch:
+        export_with_pyav(request)
+    assert mismatch.value.code is ExportBackendErrorCode.MEDIA_BINDING_ID_MISMATCH
+
+    offline, timeline_id = make_backend_project(
+        media_name="missing-export-source.mp4",
+        duration=Time(1, 5),
+    )
+    request = make_backend_request(offline, timeline_id, tmp_path / "offline.mp4")
+    with pytest.raises(ExportBackendError) as missing_file:
+        export_with_pyav(request)
+    assert missing_file.value.code is ExportBackendErrorCode.MEDIA_OFFLINE
+
+
+def test_existing_target_cancel_and_media_change_never_publish_partial_output(
+    tmp_path: Path,
+) -> None:
+    project, timeline_id = make_backend_project(duration=Time(1, 5))
+    target = tmp_path / "existing.mp4"
+    target.write_bytes(b"successful-old-output")
+    request = make_backend_request(project, timeline_id, target)
+    with pytest.raises(ExportBackendError) as exists:
+        export_with_pyav(request)
+    assert exists.value.code is ExportBackendErrorCode.TARGET_EXISTS
+    assert target.read_bytes() == b"successful-old-output"
+
+    cancelled_target = tmp_path / "cancelled.mp4"
+    request = make_backend_request(project, timeline_id, cancelled_target)
+    with pytest.raises(ExportBackendError) as cancelled:
+        export_with_pyav(request, cancelled=lambda: True)
+    assert cancelled.value.code is ExportBackendErrorCode.CANCELLED
+    assert not cancelled_target.exists()
+
+    copied = tmp_path / "changing.mp4"
+    copy2(MEDIA_ROOT / "export_bt709_multistream.mp4", copied)
+    changing, timeline_id = make_backend_project(
+        media_name=copied.name,
+        duration=Time(1, 5),
+    )
+    output = tmp_path / "changed-output.mp4"
+    request = make_backend_request(
+        changing,
+        timeline_id,
+        output,
+        project_directory=tmp_path,
+    )
+    calls = 0
+
+    def mutate_source() -> bool:
+        nonlocal calls
+        calls += 1
+        if calls == 3:
+            current = copied.stat().st_mtime_ns
+            utime(copied, ns=(current + 1_000_000, current + 1_000_000))
+        return False
+
+    with pytest.raises(ExportBackendError) as changed:
+        export_with_pyav(request, cancelled=mutate_source)
+    assert changed.value.code is ExportBackendErrorCode.MEDIA_CHANGED
+    assert not output.exists()
+    assert not tuple(tmp_path.glob(".*.tmp.mp4"))
+
+
+@pytest.mark.parametrize(
+    "code",
+    [ExportBackendErrorCode.DISK_FULL, ExportBackendErrorCode.PERMISSION_DENIED],
+)
+def test_structured_io_failure_cleans_temp_and_preserves_target(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    code: ExportBackendErrorCode,
+) -> None:
+    import movix.export._pyav_backend as implementation
+
+    project, timeline_id = make_backend_project(duration=Time(1, 5))
+    target = tmp_path / "io-failure.mp4"
+    target.write_bytes(b"existing-success")
+    request = make_backend_request(
+        project,
+        timeline_id,
+        target,
+        replace_existing=True,
+    )
+
+    def fail_write(*args: object, **kwargs: object) -> int:
+        del args, kwargs
+        raise ExportBackendError(code, "simulated I/O failure", ExportPhase.RENDER)
+
+    monkeypatch.setattr(implementation, "_write_output", fail_write)
+    with pytest.raises(ExportBackendError) as failure:
+        export_with_pyav(request)
+
+    assert failure.value.code is code
+    assert target.read_bytes() == b"existing-success"
+    assert not tuple(tmp_path.glob(".*.tmp.mp4"))
+
+
+def test_explicit_replace_publishes_only_complete_verified_output(tmp_path: Path) -> None:
+    project, timeline_id = make_backend_project(duration=Time(1, 5))
+    target = tmp_path / "replace.mp4"
+    target.write_bytes(b"old")
+    request = make_backend_request(
+        project,
+        timeline_id,
+        target,
+        replace_existing=True,
+    )
+
+    receipt = export_with_pyav(request)
+
+    assert target.read_bytes() != b"old"
+    assert target.stat().st_size == receipt.output_size_bytes
+    assert receipt.validation.faststart
+    assert not receipt.validation.fragmented
+
+
+def test_output_validation_streams_decoded_video_and_audio_frames(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import movix.export._pyav_backend as implementation
+
+    frame_count = 20_000
+    audio_frame_count = 20_000
+    live = {"video": 0, "audio": 0}
+    maximum = {"video": 0, "audio": 0}
+
+    class TrackedFrame:
+        def __init__(
+            self,
+            kind: str,
+            pts: int,
+            time_base: Fraction,
+            *,
+            samples: int = 0,
+        ) -> None:
+            self.kind = kind
+            self.pts = pts
+            self.time_base = time_base
+            self.samples = samples
+            self.format = SimpleNamespace(name="yuv420p")
+            self.color_primaries = 1
+            self.color_trc = 1
+            self.colorspace = 1
+            self.color_range = 1
+            live[kind] += 1
+            maximum[kind] = max(maximum[kind], live[kind])
+
+        def __del__(self) -> None:
+            live[self.kind] -= 1
+
+    video_stream = SimpleNamespace(
+        codec_context=SimpleNamespace(name="h264", width=1_920, height=1_080),
+        sample_aspect_ratio=Fraction(1),
+    )
+    audio_stream = SimpleNamespace(
+        codec_context=SimpleNamespace(
+            name="aac",
+            profile="LC",
+            sample_rate=48_000,
+            layout=SimpleNamespace(name="stereo"),
+        )
+    )
+
+    class FakeContainer:
+        format = SimpleNamespace(name="mp4")
+        streams = SimpleNamespace(video=(video_stream,), audio=(audio_stream,))
+
+        def decode(self, stream: object) -> object:
+            if stream is video_stream:
+                return (
+                    TrackedFrame("video", index, Fraction(1, 25))
+                    for index in range(frame_count)
+                )
+            return (
+                TrackedFrame(
+                    "audio",
+                    index,
+                    Fraction(1, 48_000),
+                    samples=1,
+                )
+                for index in range(audio_frame_count)
+            )
+
+        def seek(self, *args: object, **kwargs: object) -> None:
+            del args, kwargs
+
+        def close(self) -> None:
+            pass
+
+    container = FakeContainer()
+    fake_av = SimpleNamespace(open=lambda *args, **kwargs: container)
+    monkeypatch.setattr(implementation, "_load_pyav", lambda: fake_av)
+    monkeypatch.setattr(
+        implementation,
+        "_top_level_mp4_atoms",
+        lambda path: ("moov", "mdat"),
+    )
+    plan = SimpleNamespace(
+        has_audio_stream=True,
+        video_frame_count=frame_count,
+        audio_frame_count=audio_frame_count,
+    )
+    spec = SimpleNamespace(
+        width=1_920,
+        height=1_080,
+        video_time_base=Fraction(1, 25),
+        faststart=True,
+    )
+
+    report = implementation._validate_output(
+        tmp_path / "streaming.mp4",
+        plan,
+        spec,
+        lambda: False,
+    )
+
+    assert report.decoded_video_frame_count == frame_count
+    assert report.decoded_audio_sample_count == audio_frame_count
+    assert maximum["video"] <= 2
+    assert maximum["audio"] <= 2
+
+
+def test_long_timeline_audio_descriptor_validation_keeps_constant_state(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import movix.export._pyav_backend as implementation
+
+    live = 0
+    maximum = 0
+    block_count = 100_000
+
+    class TrackedDescriptor:
+        def __init__(self, start_sample: int, sample_count: int) -> None:
+            nonlocal live, maximum
+            self.start_sample = start_sample
+            self.sample_count = sample_count
+            live += 1
+            maximum = max(maximum, live)
+
+        @property
+        def end_sample(self) -> int:
+            return self.start_sample + self.sample_count
+
+        def __del__(self) -> None:
+            nonlocal live
+            live -= 1
+
+    monkeypatch.setattr(implementation, "AudioBlockDescriptor", TrackedDescriptor)
+    request = SimpleNamespace(
+        execution_policy=SimpleNamespace(audio_block_frames=1),
+        plan=SimpleNamespace(
+            segments=(
+                SimpleNamespace(
+                    audio_output_window=SimpleNamespace(
+                        start_frame=0,
+                        end_frame=block_count,
+                    ),
+                    audio=None,
+                ),
+            ),
+            audio_padding_window=None,
+            audio_frame_count=block_count,
+        ),
+    )
+
+    seen = 0
+    for block in implementation._iter_audio_blocks(
+        request,
+        SimpleNamespace(),
+        {},
+        lambda: False,
+    ):
+        seen += 1
+        del block
+
+    assert seen == block_count
+    assert maximum <= 2
+
+
+@pytest.mark.parametrize("phase", tuple(ExportPhase))
+def test_cancel_at_every_backend_phase_is_public_and_preserves_target(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    phase: ExportPhase,
+) -> None:
+    import movix.export._pyav_backend as implementation
+
+    project, timeline_id = make_backend_project(duration=Time(1, 25))
+    target = tmp_path / f"cancel-{phase.value}.mp4"
+    target.write_bytes(b"previous-complete-output")
+    request = make_backend_request(
+        project,
+        timeline_id,
+        target,
+        replace_existing=True,
+    )
+    original_check_cancelled = implementation._check_cancelled
+    active_phase: ExportPhase | None = None
+
+    def track_phase(
+        cancelled: Callable[[], bool],
+        current_phase: ExportPhase,
+    ) -> None:
+        nonlocal active_phase
+        active_phase = current_phase
+        original_check_cancelled(cancelled, current_phase)
+
+    monkeypatch.setattr(implementation, "_check_cancelled", track_phase)
+
+    with pytest.raises(ExportBackendError) as cancelled:
+        export_with_pyav(request, cancelled=lambda: active_phase is phase)
+
+    assert cancelled.value.code is ExportBackendErrorCode.CANCELLED
+    assert cancelled.value.phase is phase
+    assert target.read_bytes() == b"previous-complete-output"
+    assert not tuple(tmp_path.glob(".*.tmp.mp4"))
+
+
+@pytest.mark.parametrize(
+    ("helper_name", "code", "phase"),
+    [
+        (
+            "_validate_output",
+            ExportBackendErrorCode.OUTPUT_VALIDATION_FAILED,
+            ExportPhase.VERIFY,
+        ),
+        (
+            "_publish",
+            ExportBackendErrorCode.ATOMIC_PUBLISH_UNSUPPORTED,
+            ExportPhase.PUBLISH,
+        ),
+    ],
+)
+def test_verify_or_publish_failure_preserves_target_and_cleans_temp(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    helper_name: str,
+    code: ExportBackendErrorCode,
+    phase: ExportPhase,
+) -> None:
+    import movix.export._pyav_backend as implementation
+
+    project, timeline_id = make_backend_project(duration=Time(1, 25))
+    target = tmp_path / f"failure-{phase.value}.mp4"
+    target.write_bytes(b"previous-complete-output")
+    request = make_backend_request(
+        project,
+        timeline_id,
+        target,
+        replace_existing=True,
+    )
+
+    def fail(*args: object, **kwargs: object) -> None:
+        del args, kwargs
+        raise ExportBackendError(code, "simulated staged failure", phase)
+
+    monkeypatch.setattr(implementation, helper_name, fail)
+
+    with pytest.raises(ExportBackendError) as failure:
+        export_with_pyav(request)
+
+    assert failure.value.code is code
+    assert failure.value.phase is phase
+    assert target.read_bytes() == b"previous-complete-output"
+    assert not tuple(tmp_path.glob(".*.tmp.mp4"))
+
+
+def test_receipt_is_prepared_before_atomic_publish_and_no_io_follows_commit(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import movix.export._pyav_backend as implementation
+
+    project, timeline_id = make_backend_project(duration=Time(1, 25))
+    target = tmp_path / "prebuilt-receipt.mp4"
+    request = make_backend_request(project, timeline_id, target)
+    original_publish = implementation._publish
+    original_stat = Path.stat
+    original_open = Path.open
+    original_cleanup = implementation._cleanup_temp
+    committed = False
+
+    def publish(*args: object, **kwargs: object) -> None:
+        nonlocal committed
+        original_publish(*args, **kwargs)
+        committed = True
+
+    def guarded_stat(path: Path, *args: object, **kwargs: object) -> object:
+        if committed:
+            raise AssertionError("filesystem stat occurred after atomic publish")
+        return original_stat(path, *args, **kwargs)
+
+    def guarded_open(path: Path, *args: object, **kwargs: object) -> object:
+        if committed:
+            raise AssertionError("filesystem open occurred after atomic publish")
+        return original_open(path, *args, **kwargs)
+
+    def guarded_cleanup(path: Path) -> None:
+        if committed:
+            raise AssertionError("temporary cleanup occurred after atomic publish")
+        original_cleanup(path)
+
+    monkeypatch.setattr(implementation, "_publish", publish)
+    monkeypatch.setattr(Path, "stat", guarded_stat)
+    monkeypatch.setattr(Path, "open", guarded_open)
+    monkeypatch.setattr(implementation, "_cleanup_temp", guarded_cleanup)
+
+    receipt = export_with_pyav(request)
+    committed = False
+    payload = target.read_bytes()
+
+    assert payload
+    assert receipt.output_size_bytes == len(payload)
+    assert not tuple(tmp_path.glob(".*.tmp.mp4"))
+
+
+def test_fractional_audio_phase_and_adjacent_segments_keep_absolute_grid(
+    tmp_path: Path,
+) -> None:
+    project, timeline_id = make_backend_project(
+        edit_rate=FrameRate(30),
+        source_rate=FrameRate(25),
+        duration=Time(2, 5),
+        source_start=Time(1, 1_000),
+    )
+    editor = project.edit_timeline(timeline_id)
+    editor.insert_linked_av_clips(
+        video_track_id="v1",
+        audio_track_id="a1",
+        asset_id="asset-selected",
+        video_stream_id="video-selected",
+        audio_stream_id="audio-selected",
+        at=Time(2, 5),
+        asset_source_range=TimeRange(Time(1001, 1000), Time(2, 5)),
+        video_clip_id="video-right",
+        audio_clip_id="audio-right",
+        link_id="link-right",
+        video_conform=ConformPolicy.NEAREST_FRAME,
+    )
+    request = make_backend_request(project, timeline_id, tmp_path / "phase.mp4")
+
+    receipt = export_with_pyav(request)
+
+    assert receipt.validation.expected_audio_sample_count == 38_400
+    assert receipt.validation.decoded_video_frame_count == 24
+    assert 0 <= receipt.validation.audio_tail_error_samples <= 1_024
+
+
+@pytest.mark.skipif(platform != "win32", reason="h264_mf is a Windows release candidate")
+@pytest.mark.parametrize(
+    ("preset_id", "rate"),
+    [
+        (ExportPresetId.LANDSCAPE_1080P_V0_1, FrameRate(25)),
+        (ExportPresetId.PORTRAIT_1080P_V0_1, FrameRate(30_000, 1_001)),
+    ],
+)
+def test_h264_mf_software_candidate_runs_shared_output_contract(
+    tmp_path: Path,
+    preset_id: ExportPresetId,
+    rate: FrameRate,
+) -> None:
+    project, timeline_id = make_backend_project(
+        edit_rate=rate,
+        source_rate=FrameRate(25),
+        duration=Time.frames(10, rate),
+    )
+    base = make_backend_request(
+        project,
+        timeline_id,
+        tmp_path / "unused.mp4",
+        preset_id=preset_id,
+    )
+    spec = resolve_encoding_spec(
+        base.plan,
+        STANDARD_H264_SDR_V1,
+        H264_MF_SOFTWARE_CANDIDATE_V1,
+    )
+    target = tmp_path / "h264-mf.mp4"
+    request = ExportBackendRequest(
+        job_id="h264-mf-software",
+        plan=base.plan,
+        spec=spec,
+        source_context=base.source_context,
+        target_path=str(target),
+        replace_existing=False,
+    )
+
+    receipt = export_with_pyav(request)
+
+    assert receipt.spec.hardware_encoding is False
+    assert receipt.validation.video_codec == "h264"
+    assert receipt.validation.audio_codec == "aac"
+    assert receipt.validation.color_primaries == "bt709"
+    assert receipt.validation.first_video_pts == 0
+    assert receipt.validation.faststart
+
+
+def _center_rgb(frame: object) -> tuple[int, int, int]:
+    rgb = frame.reformat(format="rgb24")
+    raw = bytes(rgb.planes[0])
+    offset = (rgb.height // 2) * rgb.planes[0].line_size + (rgb.width // 2) * 3
+    return tuple(raw[offset : offset + 3])  # type: ignore[return-value]
+
+
+def _mean_luma(frame: object) -> float:
+    yuv = frame.reformat(format="yuv420p")
+    plane = yuv.planes[0]
+    raw = bytes(plane)
+    values = [
+        value
+        for row in range(yuv.height)
+        for value in raw[row * plane.line_size : row * plane.line_size + yuv.width]
+    ]
+    return sum(values) / len(values)
+
+
+def _gap_and_marker_levels(path: Path) -> tuple[float, float]:
+    samples = array("h")
+    with av.open(str(path)) as container:
+        stream = container.streams.audio[0]
+        resampler = av.AudioResampler(format="s16", layout="stereo", rate=48_000)
+        for decoded in container.decode(stream):
+            for frame in resampler.resample(decoded):
+                payload = bytes(frame.planes[0])[: frame.samples * 4]
+                block = array("h")
+                block.frombytes(payload)
+                samples.extend(block)
+        for frame in resampler.resample(None):
+            payload = bytes(frame.planes[0])[: frame.samples * 4]
+            block = array("h")
+            block.frombytes(payload)
+            samples.extend(block)
+
+    def level(start: float, end: float) -> float:
+        first = int(start * 48_000) * 2
+        last = int(end * 48_000) * 2
+        values = samples[first:last]
+        return sum(abs(value) for value in values) / len(values)
+
+    return level(0.45, 0.55), level(0.605, 0.635)

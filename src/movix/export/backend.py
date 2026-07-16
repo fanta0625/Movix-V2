@@ -1,0 +1,128 @@
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass
+
+from .models import ExportPlan, SourceMediaRevision, SourceRevisionContext
+from .models import SourceRevisionRequest
+from .resolving import (
+    CapabilityReport,
+    ExecutionPolicy,
+    ResolvedEncodingSpec,
+)
+
+
+@dataclass(frozen=True, slots=True)
+class ExportBackendRequest:
+    job_id: str
+    plan: ExportPlan
+    spec: ResolvedEncodingSpec
+    source_context: SourceRevisionContext
+    target_path: str
+    replace_existing: bool
+    execution_policy: ExecutionPolicy = ExecutionPolicy()
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.job_id, str) or not self.job_id:
+            raise ValueError("ExportBackendRequest job_id must be non-empty")
+        if not isinstance(self.plan, ExportPlan):
+            raise TypeError("ExportBackendRequest plan must be an ExportPlan")
+        if not isinstance(self.spec, ResolvedEncodingSpec):
+            raise TypeError("ExportBackendRequest spec must be a ResolvedEncodingSpec")
+        if not isinstance(self.source_context, SourceRevisionContext):
+            raise TypeError(
+                "ExportBackendRequest source_context must be a SourceRevisionContext"
+            )
+        if not isinstance(self.target_path, str) or not self.target_path:
+            raise ValueError("ExportBackendRequest target_path must be non-empty")
+        if not isinstance(self.replace_existing, bool):
+            raise TypeError("ExportBackendRequest replace_existing must be bool")
+        if not isinstance(self.execution_policy, ExecutionPolicy):
+            raise TypeError(
+                "ExportBackendRequest execution_policy must be an ExecutionPolicy"
+            )
+
+
+@dataclass(frozen=True, slots=True)
+class OutputValidationReport:
+    container: str
+    video_codec: str
+    audio_codec: str | None
+    width: int
+    height: int
+    decoded_video_frame_count: int
+    expected_video_frame_count: int
+    decoded_audio_sample_count: int
+    expected_audio_sample_count: int
+    audio_tail_error_samples: int
+    first_video_pts: int
+    video_pts_strictly_increasing: bool
+    output_pixel_format: str
+    color_primaries: str
+    color_transfer: str
+    color_matrix: str
+    color_range: str
+    sample_aspect_ratio: str
+    faststart: bool
+    fragmented: bool
+
+
+@dataclass(frozen=True, slots=True)
+class ExportReceipt:
+    job_id: str
+    target_path: str
+    spec: ResolvedEncodingSpec
+    source_revisions: tuple[SourceMediaRevision, ...]
+    validation: OutputValidationReport
+    output_size_bytes: int
+    elapsed_seconds: float
+    peak_buffer_bytes: int
+
+    def __post_init__(self) -> None:
+        revisions = tuple(self.source_revisions)
+        if any(not isinstance(value, SourceMediaRevision) for value in revisions):
+            raise TypeError("ExportReceipt source_revisions contain an invalid value")
+        object.__setattr__(self, "source_revisions", revisions)
+
+
+class PyAVSourceRevisionObserver:
+    """Strict local-file/PyAV observer for one export job identity."""
+
+    def __init__(self, job_id: str) -> None:
+        from ._pyav_backend import PyAVSourceRevisionObserver as _Observer
+
+        self._implementation = _Observer(job_id)
+
+    def observe(
+        self,
+        request: SourceRevisionRequest,
+        *,
+        context: SourceRevisionContext,
+    ) -> SourceMediaRevision:
+        return self._implementation.observe(request, context=context)
+
+
+def inspect_pyav_capability(spec: ResolvedEncodingSpec) -> CapabilityReport:
+    from ._pyav_backend import inspect_pyav_capability as _inspect
+
+    return _inspect(spec)
+
+
+def export_with_pyav(
+    request: ExportBackendRequest,
+    *,
+    cancelled: Callable[[], bool] | None = None,
+) -> ExportReceipt:
+    from ._pyav_backend import export_with_pyav as _export
+
+    return _export(request, cancelled=cancelled)
+
+
+__all__ = [
+    "ExportBackendRequest",
+    "ExportReceipt",
+    "OutputValidationReport",
+    "PyAVSourceRevisionObserver",
+    "export_with_pyav",
+    "inspect_pyav_capability",
+]

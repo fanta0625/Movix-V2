@@ -213,6 +213,8 @@ def select_bound_stream(
 
 `select_bound_stream()` 返回纯 `ProbedStream`，不泄露 PyAV 对象。decoder/exporter 打开真实 container 后必须执行同一全局 index/kind/optional ID 校验。
 
+v0.11.2 将v0.10 playback decoder中已有的同序校验提炼为公开optional-backend API `select_bound_pyav_stream(container, binding)`，供media/export private PyAV模块复用。它按global index、kind和optional format ID严格返回PyAV-like stream，失败仍使用同一`media_binding_*`错误且绝不fallback。该API不是纯probe/plan值，不得进入Core、Project JSON、app状态或公开DTO payload。
+
 v0.9.4 的 Qt `RealMediaAdapter` 已迁移到该边界：app 构造的纯 `PreviewRequest` 携带目标 VideoStream 的 `binding` 与 `display_transform`；adapter 在完整 `container.streams` 中按全局 index 定位，并校验 kind 与可选 format ID。`binding=None` 在打开或扫描容器前返回 `media_binding_missing`，即使文件只有一条视频流也不回退。解码得到 `QImage` 后按 Core 语义先水平镜像、再顺时针旋转；Qt 不查询或改写 Project。
 
 ## 7. 结构化错误
