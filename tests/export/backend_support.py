@@ -18,6 +18,7 @@ from movix.core import (
 )
 from movix.export import (
     ExportBackendRequest,
+    EncoderProfileFamily,
     ExportPresetId,
     LIBX264_REFERENCE_V1,
     STANDARD_H264_SDR_V1,
@@ -134,11 +135,12 @@ def make_backend_request(
     replace_existing: bool = False,
     project_directory: Path = MEDIA_ROOT,
     job_id: str = "job-test",
+    profile_family: EncoderProfileFamily = STANDARD_H264_SDR_V1,
 ) -> ExportBackendRequest:
     plan = build_export_plan(project, timeline_id, preset_id)
     spec = resolve_encoding_spec(
         plan,
-        STANDARD_H264_SDR_V1,
+        profile_family,
         LIBX264_REFERENCE_V1,
     )
     return ExportBackendRequest(

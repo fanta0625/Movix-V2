@@ -53,11 +53,7 @@ from .errors import (
 )
 from .models import (
     AudioRenderSource,
-    ExportColorMatrix,
-    ExportColorPrimaries,
-    ExportColorRange,
-    ExportColorTransfer,
-    ExportDynamicRange,
+    ExportChromaSubsampling,
     ExportPlan,
     ExportVideoFrameKind,
     ObservedSourceStream,
@@ -73,6 +69,9 @@ from .resolving import CapabilityIssue, CapabilityReport, ResolvedEncodingSpec
 from .revision import SourceRevisionComparison, compare_source_revisions
 from .validation import (
     AudioBlockDescriptor,
+    SourceColorAssumption,
+    SourceColorDecision,
+    SourceColorFieldState,
     SourceColorObservation,
     VideoFrameDescriptor,
     _AudioBlockPartitionValidator,
@@ -81,6 +80,8 @@ from .validation import (
 
 
 _FFMPEG_BT709 = 1
+_FFMPEG_COLOR_UNSPECIFIED = 2
+_FFMPEG_RANGE_UNSPECIFIED = 0
 _FFMPEG_LIMITED = 1
 _REQUIRED_FILTERS = frozenset(
     {"buffer", "buffersink", "scale", "pad", "format", "colorspace", "hflip", "transpose"}
@@ -108,6 +109,12 @@ class _BufferedFrame:
 class _BufferedAudio:
     descriptor: AudioBlockDescriptor
     payload: bytes
+
+
+@dataclass(frozen=True, slots=True)
+class _WriteOutputResult:
+    peak_buffer_bytes: int
+    color_assumptions: tuple[SourceColorAssumption, ...]
 
 
 class PyAVSourceRevisionObserver:
@@ -277,6 +284,8 @@ def export_with_pyav(
     request: ExportBackendRequest,
     *,
     cancelled: Callable[[], bool] | None = None,
+    phase_changed: Callable[[ExportPhase], None] | None = None,
+    progress: Callable[[int, int], None] | None = None,
 ) -> ExportReceipt:
     if not isinstance(request, ExportBackendRequest):
         raise TypeError("request must be an ExportBackendRequest")
@@ -284,10 +293,14 @@ def export_with_pyav(
     target = Path(request.target_path)
     temp: Path | None = None
     published = False
+    report_phase = phase_changed or _ignore_phase
+    report_progress = progress or _ignore_progress
     try:
+        report_phase(ExportPhase.RESOLVE)
         _check_cancelled(is_cancelled, ExportPhase.RESOLVE)
         _validate_request_spec(request)
 
+        report_phase(ExportPhase.PREFLIGHT)
         capability = inspect_pyav_capability(request.spec)
         if not capability.supported:
             issue = capability.issues[0]
@@ -319,13 +332,16 @@ def export_with_pyav(
         )
         _exclusive_reserve(temp)
         started = monotonic()
-        peak_buffer_bytes = _write_output(
+        write_result = _write_output(
             request,
             temp,
             observer,
             baselines,
             is_cancelled,
+            report_phase,
+            report_progress,
         )
+        report_phase(ExportPhase.VERIFY)
         _check_cancelled(is_cancelled, ExportPhase.VERIFY)
         validation = _validate_output(
             temp,
@@ -333,6 +349,7 @@ def export_with_pyav(
             request.spec,
             is_cancelled,
         )
+        report_phase(ExportPhase.PUBLISH)
         _check_cancelled(is_cancelled, ExportPhase.PUBLISH)
         _revalidate_all(request, observer, baselines, phase=ExportPhase.PUBLISH)
         _check_cancelled(is_cancelled, ExportPhase.PUBLISH)
@@ -348,7 +365,8 @@ def export_with_pyav(
             validation=validation,
             output_size_bytes=output_size_bytes,
             elapsed_seconds=monotonic() - started,
-            peak_buffer_bytes=peak_buffer_bytes,
+            peak_buffer_bytes=write_result.peak_buffer_bytes,
+            color_assumptions=write_result.color_assumptions,
         )
         _check_cancelled(is_cancelled, ExportPhase.PUBLISH)
         _publish(temp, target, replace_existing=request.replace_existing)
@@ -372,7 +390,9 @@ def _write_output(
     observer: PyAVSourceRevisionObserver,
     baselines: dict[str, SourceMediaRevision],
     cancelled: Callable[[], bool],
-) -> int:
+    phase_changed: Callable[[ExportPhase], None],
+    progress: Callable[[int, int], None],
+) -> _WriteOutputResult:
     av = _load_pyav()
     options = {"movflags": "+faststart"} if request.spec.faststart else {}
     try:
@@ -387,11 +407,24 @@ def _write_output(
             request.spec,
             has_audio=request.plan.has_audio_stream,
         )
+        phase_changed(ExportPhase.RENDER)
+        progress(0, 0)
+        color_assumptions: dict[
+            tuple[str, str, str], SourceColorAssumption
+        ] = {}
         video_iter = _iter_video_frames(
             request,
             observer,
             baselines,
             cancelled,
+            lambda assumption: color_assumptions.setdefault(
+                (
+                    assumption.asset_id,
+                    assumption.core_stream_id,
+                    assumption.uri,
+                ),
+                assumption,
+            ),
         )
         audio_iter = (
             _iter_audio_blocks(request, observer, baselines, cancelled)
@@ -401,6 +434,8 @@ def _write_output(
         next_video = _next_or_none(video_iter)
         next_audio = _next_or_none(audio_iter)
         peak_buffer_bytes = 0
+        completed_video_frames = 0
+        completed_audio_frames = 0
         while next_video is not None or next_audio is not None:
             _check_cancelled(cancelled, ExportPhase.RENDER)
             render_audio = next_video is None or (
@@ -417,6 +452,8 @@ def _write_output(
                 peak_buffer_bytes = max(peak_buffer_bytes, len(next_audio.payload))
                 frame = _audio_frame_from_s16(av, next_audio)
                 _encode_and_mux(container, audio_stream, frame, ExportPhase.RENDER)
+                completed_audio_frames = next_audio.descriptor.end_sample
+                progress(completed_video_frames, completed_audio_frames)
                 next_audio = _next_or_none(audio_iter)
             else:
                 assert next_video is not None
@@ -430,8 +467,11 @@ def _write_output(
                     next_video.payload,
                     ExportPhase.RENDER,
                 )
+                completed_video_frames = next_video.descriptor.frame_index + 1
+                progress(completed_video_frames, completed_audio_frames)
                 next_video = _next_or_none(video_iter)
 
+        phase_changed(ExportPhase.FLUSH)
         _check_cancelled(cancelled, ExportPhase.FLUSH)
         for stream in (video_stream, audio_stream):
             if stream is None:
@@ -462,7 +502,10 @@ def _write_output(
             path=str(temp),
             diagnostics=(str(error),),
         ) from error
-    return peak_buffer_bytes
+    return _WriteOutputResult(
+        peak_buffer_bytes=peak_buffer_bytes,
+        color_assumptions=tuple(color_assumptions.values()),
+    )
 
 
 def _close_after_failure(container: Any) -> None:
@@ -477,6 +520,7 @@ def _iter_video_frames(
     observer: PyAVSourceRevisionObserver,
     baselines: dict[str, SourceMediaRevision],
     cancelled: Callable[[], bool],
+    color_assumption: Callable[[SourceColorAssumption], None],
 ) -> Iterator[_BufferedFrame]:
     session: _VideoSegmentSession | None = None
     active_segment = -1
@@ -504,6 +548,7 @@ def _iter_video_frames(
                         segment.video,
                         request.source_context,
                         request.spec,
+                        color_assumption,
                     )
                     active_segment = target.segment_index
                 assert session is not None
@@ -568,6 +613,7 @@ class _VideoSegmentSession:
         source: VideoRenderSource,
         context: SourceRevisionContext,
         spec: ResolvedEncodingSpec,
+        color_assumption: Callable[[SourceColorAssumption], None],
     ) -> None:
         binding = _require_binding(source.binding, StreamKind.VIDEO)
         path = _resolve_media_path(source.uri, context)
@@ -587,6 +633,7 @@ class _VideoSegmentSession:
             ) from error
         self._source = source
         self._spec = spec
+        self._color_assumption = color_assumption
         self._time_base = _positive_fraction(self._stream.time_base, "video time base")
         self._physical_first = _first_presentation_time(
             av,
@@ -623,7 +670,11 @@ class _VideoSegmentSession:
         selected = self._select_at(physical_target)
         if self._transformer is None:
             observation = _source_color_observation(selected, self._stream)
-            validate_source_color(observation, self._spec)
+            decision = validate_source_color(observation, self._spec)
+            if decision.assumed_bt709_limited:
+                self._color_assumption(
+                    _source_color_assumption(self._source, observation, decision)
+                )
             self._transformer = _FrameTransformer(
                 _load_pyav(),
                 selected,
@@ -1118,36 +1169,105 @@ def _source_color_observation(frame: Any, stream: Any) -> SourceColorObservation
         sar = Fraction(sar_value) if sar_value is not None else None
     except (TypeError, ValueError, ZeroDivisionError):
         sar = None
+    raw_primaries = _raw_color_value(frame.color_primaries)
+    raw_transfer = _raw_color_value(frame.color_trc)
+    raw_matrix = _raw_color_value(frame.colorspace)
+    raw_range = _raw_color_value(frame.color_range)
+    chroma_subsampling = _chroma_subsampling(frame)
     return SourceColorObservation(
-        dynamic_range=(
-            ExportDynamicRange.SDR
-            if frame.color_trc == _FFMPEG_BT709
-            else None
+        dynamic_range=_color_field_state(
+            raw_transfer,
+            target=_FFMPEG_BT709,
+            unspecified=_FFMPEG_COLOR_UNSPECIFIED,
         ),
-        primaries=(
-            ExportColorPrimaries.BT709
-            if frame.color_primaries == _FFMPEG_BT709
-            else None
+        primaries=_color_field_state(
+            raw_primaries,
+            target=_FFMPEG_BT709,
+            unspecified=_FFMPEG_COLOR_UNSPECIFIED,
         ),
-        transfer=(
-            ExportColorTransfer.BT709
-            if frame.color_trc == _FFMPEG_BT709
-            else None
+        transfer=_color_field_state(
+            raw_transfer,
+            target=_FFMPEG_BT709,
+            unspecified=_FFMPEG_COLOR_UNSPECIFIED,
         ),
-        matrix=(
-            ExportColorMatrix.BT709
-            if frame.colorspace == _FFMPEG_BT709
-            else None
+        matrix=_color_field_state(
+            raw_matrix,
+            target=_FFMPEG_BT709,
+            unspecified=_FFMPEG_COLOR_UNSPECIFIED,
         ),
-        range=(
-            ExportColorRange.LIMITED
-            if frame.color_range == _FFMPEG_LIMITED
-            else None
-        ),
+        range=_source_range_state(raw_range, frame.format.name),
         sample_aspect_ratio_numerator=sar.numerator if sar is not None else None,
         sample_aspect_ratio_denominator=sar.denominator if sar is not None else None,
+        width=frame.width,
+        height=frame.height,
         bit_depth=bit_depth,
+        chroma_subsampling=chroma_subsampling,
         pixel_format=frame.format.name,
+        raw_primaries=raw_primaries,
+        raw_transfer=raw_transfer,
+        raw_matrix=raw_matrix,
+        raw_range=raw_range,
+    )
+
+
+def _raw_color_value(value: Any) -> int | None:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _color_field_state(
+    raw_value: int | None,
+    *,
+    target: int,
+    unspecified: int,
+) -> SourceColorFieldState:
+    if raw_value == target:
+        return SourceColorFieldState.TARGET
+    if raw_value == unspecified:
+        return SourceColorFieldState.UNSPECIFIED
+    return SourceColorFieldState.CONFLICTING
+
+
+def _source_range_state(
+    raw_value: int | None,
+    pixel_format: str,
+) -> SourceColorFieldState:
+    if pixel_format.startswith("yuvj"):
+        return SourceColorFieldState.CONFLICTING
+    return _color_field_state(
+        raw_value,
+        target=_FFMPEG_LIMITED,
+        unspecified=_FFMPEG_RANGE_UNSPECIFIED,
+    )
+
+
+def _chroma_subsampling(frame: Any) -> ExportChromaSubsampling | None:
+    pixel_format = frame.format
+    if pixel_format.is_rgb:
+        return None
+    if (
+        pixel_format.chroma_width(frame.width) == (frame.width + 1) // 2
+        and pixel_format.chroma_height(frame.height) == (frame.height + 1) // 2
+    ):
+        return ExportChromaSubsampling.YUV420
+    return None
+
+
+def _source_color_assumption(
+    source: VideoRenderSource,
+    observation: SourceColorObservation,
+    decision: SourceColorDecision,
+) -> SourceColorAssumption:
+    return SourceColorAssumption(
+        code="assumed_bt709_limited",
+        asset_id=source.asset_id,
+        core_stream_id=source.stream_id,
+        uri=source.uri,
+        assumed_fields=decision.assumed_fields,
+        width=observation.width,
+        height=observation.height,
     )
 def _observe_stream(
     av: Any,
@@ -1651,6 +1771,14 @@ def _check_cancelled(cancelled: Callable[[], bool], phase: ExportPhase) -> None:
 
 def _never_cancelled() -> bool:
     return False
+
+
+def _ignore_phase(phase: ExportPhase) -> None:
+    del phase
+
+
+def _ignore_progress(completed_video_frames: int, completed_audio_frames: int) -> None:
+    del completed_video_frames, completed_audio_frames
 
 
 __all__ = [

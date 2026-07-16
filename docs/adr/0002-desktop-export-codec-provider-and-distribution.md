@@ -3,9 +3,9 @@
 - 状态：Accepted
 - 日期：2026-07-16
 - 战略终审日期：2026-07-16
-- 实施授权：v0.11.2 已于 2026-07-16 获战略总对话单独授权并实现；Accepted 本身仍不自动授权 v0.11.3 或 v0.12
+- 实施授权：v0.11.2 已实现；v0.11.3已另行授权，人工验收颜色bugfix新增profile V2并完成自动验证，等待重新人工验收；Accepted 本身不授权v0.12
 - 适用范围：Movix v2 第一代 Windows 桌面产品的 v0.11 最小硬切 MP4 导出、开发/reference backend，以及 v0.12 正式分发门槛
-- 相关文档：`docs/architecture/MOVIX_V2_V0_11_PLAN.md`、`docs/export/EXPORT_PLAN_V0_1.md`、`docs/architecture/MOVIX_V2_PORTABILITY_STRATEGY.md`
+- 相关文档：`docs/architecture/MOVIX_V2_V0_11_PLAN.md`、`docs/export/EXPORT_PLAN_V0_1.md`、`docs/export/EXPORT_COORDINATION_V0_1.md`、`docs/architecture/MOVIX_V2_PORTABILITY_STRATEGY.md`
 
 ## Context
 
@@ -137,11 +137,15 @@ provider_revision
 
 ```text
 profile_family   = movix.standard-h264-sdr
-profile_revision = 1
+profile_revision = 1（严格声明）或 2（受限HD未声明颜色假设）
 
 provider_id       = ffmpeg.libx264  或 ffmpeg.h264_mf
 provider_revision = 1
 ```
+
+`source_color_policy`归属`EncoderProfileFamily`并进入`ResolvedEncodingSpec/ExportReceipt`，不归属provider。V1保留`REQUIRE_DECLARED_SUPPORTED_SDR`且不追溯改变。V2使用`ASSUME_UNSPECIFIED_HD_BT709_LIMITED`：仅对8-bit 4:2:0、明确SAR 1:1、至少1280×720（横竖可互换），且primaries/transfer/matrix/range已声明字段全部与BT.709 limited相容的source，补齐真正UNSPECIFIED的字段。成功必须以结构化`assumed_bt709_limited`写入receipt。
+
+V2继续拒绝明确full range、BT.2020/P3/其他广色域、PQ/HLG/其他HDR transfer、10/12-bit、4:2:2/4:4:4/RGB、非方形像素与未声明颜色的SD/低分辨率素材。`SourceColorObservation`必须保留`UNSPECIFIED/TARGET/CONFLICTING`三态及原始FFmpeg值，不能把明确冲突压成缺失。BT.709输出合同、preset、ExportPlan、Project JSON与两个provider variant/revision均不改变；这只是经战略授权的profile family政策升级，不需要新ADR。
 
 共同profile family表达相同外部输出目标；provider variant可使用不同rate-control与私有参数，不要求参数等价。明确禁止建立 `libx264 CRF 20 == h264_mf quality 70` 之类跨provider等价假设。
 
@@ -212,7 +216,7 @@ chroma subsampling  = 4:2:0
 
 `nv12`与`yuv420p`是不同内存布局，但可服务同一输出颜色合同。backend/filter必须显式完成转换并写正确输出metadata；不得依赖FFmpeg/provider默认猜测。
 
-第一代只接受能够被证明归一化到目标的受支持SDR source observation。source primaries/transfer/matrix/range缺失、未知、矛盾或属于HDR/unsupported color时必须由类型化政策明确拒绝并返回稳定错误；v0.11.2不得临时加入无记录的FFmpeg默认。若真实素材需要“缺失metadata时显式假定BT.709”等产品政策，必须先回流战略总对话、版本化颜色政策并增加vectors/tests。
+V1只接受能够被证明归一化到目标的受支持SDR source observation。source primaries/transfer/matrix/range缺失、未知、矛盾或属于HDR/unsupported color时必须由类型化政策明确拒绝并返回稳定错误；v0.11.2不得临时加入无记录的FFmpeg默认。人工验收后，真实素材所需的“缺失metadata时显式假定BT.709”已先回流战略总对话，并以本ADR 2.2节所述V2版本化政策和tests实施；这不改写V1。
 
 ### 4. Canonical视频帧与音频输入合同
 
@@ -469,12 +473,14 @@ Accepted不表示：
 - h264_mf已经跨Windows版本/架构/播放器验证或正式批准；
 - 正式Windows PyAV/FFmpeg build、wheel/DLL或installer已经存在；
 - GPL/LGPL或H.264/AAC地区审批已经完成；
-- v0.11.2的实现自动授权v0.11.3或v0.12。
+- v0.11.2的实现自动授权后续阶段；v0.11.3已由战略总对话另行授权，v0.12仍未授权。
 
-v0.11.2实施证据已回流本ADR；下一步仍由战略总对话单独决定是否授权v0.11.3。
+v0.11.2实施证据已回流本ADR；v0.11.3已另行授权。人工验收颜色bugfix新增`STANDARD_H264_SDR_V2(profile_revision=2)`，V1和provider revision保持不变；自动证据为705 passed、0 skipped，并已真实导出显式标记sync fixture、无标记HD fixture与不入Git的`test1.mp4`。当前等待Windows交互颜色/A/V重新验收，不授权v0.12正式分发工作。
 
 ## Official references
 
+- ITU-R [Recommendation BT.709](https://www.itu.int/rec/R-REC-BT.709/en)
+- FFmpeg [color metadata/range/filter definitions](https://www.ffmpeg.org/ffmpeg-all.html)
 - PyAV [official repository / installation](https://github.com/PyAV-Org/PyAV#installation)
 - PyAV [license](https://pyav.org/docs/stable/development/license.html)
 - FFmpeg [License and Legal Considerations](https://ffmpeg.org/legal.html)

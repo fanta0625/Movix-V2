@@ -48,6 +48,8 @@ probe 契约测试并显式更新 `SHA256SUMS`，不能静默接受 hash 漂移�
 `av_sync_preview.mp4` 是 32 秒、160×96、25 fps CFR、48 kHz mono AAC 的
 flash/tone 技术 fixture。每个整秒的首帧闪白，同时产生 40 ms、1 kHz tone burst；
 其余时间静音。三个十秒区间使用不同底色，便于观察 hard cut 后是否继续显示新段。
+视频 stream 与 decoded frame 显式写入 BT.709 primaries/transfer/matrix、limited
+range；它是低分辨率自有技术 fixture，不依赖 V2 的 HD 未声明颜色假设。
 
 `av_sync_preview_project.movix.json` 严格绑定全局 video index 0 / audio index 1，
 包含：
@@ -66,7 +68,7 @@ python tests\fixtures\media\generate_av_sync_fixture.py
 ```
 
 当前规范媒体 hash 为
-`b9ac0857315e1601ed0c74e16645a714e526208abd812f1bc43cfdd30e58dd40`；
+`74e55038b3a0dcc61857d6183b25aa5b79918aaf1f9d7ed5300590e2ac8c962b`；
 Project JSON 的规范 hash 为
 `689324be4123a64f810a34fd4ab5c6ddee723f6ec62131e4115e6a4601f8bc26`。
 Project JSON 不进入媒体二进制 SHA 清单，但生成脚本会同时输出这两个 hash 供核对。
@@ -84,6 +86,11 @@ primaries/transfer/matrix、limited range、square-pixel、8-bit 4:2:0 metadata�
 并携带同一 BT.709 limited metadata。它用于证明 exporter 按真实 PTS 做 CFR
 zero-order hold，而不是使用平均帧率索引。
 
+`export_unspecified_hd_720p.mp4` 是2帧、1280×720、25 fps、video-only的
+8-bit 4:2:0、SAR 1:1 fixture。它有意让primaries/transfer/matrix/range保持
+FFmpeg `unspecified`，用于固定`STANDARD_H264_SDR_V2`的受限
+`ASSUME_UNSPECIFIED_HD_BT709_LIMITED`路径；V1必须继续拒绝它。
+
 两者均为脚本生成的 CC0 测试图形/音调，不是编码质量素材。重新生成：
 
 ```powershell
@@ -92,8 +99,9 @@ python tests\fixtures\media\generate_export_fixtures.py
 ```
 
 当前由 PyAV 17.1.0 / FFmpeg 8.1.1 生成，规范 hash 分别为
-`1ee350b4ed53dce233defa67802b2d6c7797d243da41dd9f4565de7c8211264a` 和
-`c700668b054caec9b37b3746c1f7809a8fbda28693776d7710bc0d4526c18c46`。
+`1ee350b4ed53dce233defa67802b2d6c7797d243da41dd9f4565de7c8211264a`、
+`c700668b054caec9b37b3746c1f7809a8fbda28693776d7710bc0d4526c18c46`和
+`efd21cc271383aca1c20aaa5193016cf52020140291574df15991758c1b0dcf9`。
 
 ## SHA-256
 
@@ -102,9 +110,10 @@ python tests\fixtures\media\generate_export_fixtures.py
 ```text
 d81369da2673ac2de02a6c7b80ed2aa14959cb1004b004b41394378758294989  av_cfr_offset.mp4
 f589507023e90c94f696e073ad220e9311b5d110f87075762e6ef4e4beaa863e  av_multistream.mp4
-b9ac0857315e1601ed0c74e16645a714e526208abd812f1bc43cfdd30e58dd40  av_sync_preview.mp4
+74e55038b3a0dcc61857d6183b25aa5b79918aaf1f9d7ed5300590e2ac8c962b  av_sync_preview.mp4
 1ee350b4ed53dce233defa67802b2d6c7797d243da41dd9f4565de7c8211264a  export_bt709_multistream.mp4
 c700668b054caec9b37b3746c1f7809a8fbda28693776d7710bc0d4526c18c46  export_bt709_vfr.mp4
+efd21cc271383aca1c20aaa5193016cf52020140291574df15991758c1b0dcf9  export_unspecified_hd_720p.mp4
 b9e170ef743fbf7fd1c6ada62ba04eaf25f6e899e3a8451b2e3f0f7ee9a00ee7  preview_25fps.mp4
 6652115bdec5904a0c1071d3c759a789329c9119973f77631d529e1a9048885d  video_only.mp4
 ff877d22dbadc11262dae5afffc4ec10228767a63cb9e23c961af006879042b2  video_rotated.mp4

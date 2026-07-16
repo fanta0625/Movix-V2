@@ -22,6 +22,13 @@ from movix.app import (
     has_future_linked_preview_audio,
 )
 from movix.core import CoreError, FrameRate, Project, Time, TimeRange
+from movix.export import (
+    ExportCoordinator,
+    LIBX264_REFERENCE_V1,
+    PyAVExportBackend,
+    STANDARD_H264_SDR_V2,
+    SourceRevisionContext,
+)
 from movix.media import MediaError
 from movix.ui import (
     DeleteClipIntent,
@@ -160,6 +167,8 @@ def main() -> int:
             PyAVVideoDecoderAdapter,
             QtAudioDeviceAdapter,
             QtAVPreviewController,
+            QtExportController,
+            ExportPanel,
             ReferencePreviewPanel,
             TimelineView,
         )
@@ -214,9 +223,11 @@ def main() -> int:
     )
     view_model = coordinator.build_view_model()
     preview_panel = ReferencePreviewPanel(window)
+    export_panel = ExportPanel(window)
     view = TimelineView(view_model, window)
     layout = QVBoxLayout(window)
     layout.addWidget(preview_panel)
+    layout.addWidget(export_panel)
     layout.addWidget(view, 1)
 
     def configure_preview_timeline() -> None:
@@ -245,6 +256,24 @@ def main() -> int:
                 message=startup_audio_error.message,
             )
         )
+
+    export_coordinator = ExportCoordinator(
+        project=project,
+        timeline_id=timeline_id,
+        backend=PyAVExportBackend(),
+        profile_family=STANDARD_H264_SDR_V2,
+        provider_variant=LIBX264_REFERENCE_V1,
+        source_context=SourceRevisionContext(
+            str(args.project_json.resolve().parent)
+            if args.project_json is not None
+            else None
+        ),
+    )
+    export_controller = QtExportController(
+        coordinator=export_coordinator,
+        panel=export_panel,
+        parent=window,
+    )
 
     def update_window_title() -> None:
         dirty_marker = " *" if coordinator.is_dirty else ""
@@ -363,10 +392,12 @@ def main() -> int:
     window._movix_redo_shortcut = redo_shortcut  # type: ignore[attr-defined]
     window._movix_split_shortcut = split_shortcut  # type: ignore[attr-defined]
 
-    def shutdown_preview() -> None:
+    def shutdown_desktop_workers() -> None:
+        export_controller.close()
         preview_controller.close()
 
-    app.aboutToQuit.connect(shutdown_preview)
+    app.aboutToQuit.connect(shutdown_desktop_workers)
+    window._movix_export_controller = export_controller  # type: ignore[attr-defined]
     update_window_title()
     window.resize(1100, 850)
     window.show()

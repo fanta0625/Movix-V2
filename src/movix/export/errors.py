@@ -57,6 +57,7 @@ class ExportBackendErrorCode(str, Enum):
     PERMISSION_DENIED = "export_permission_denied"
     ATOMIC_PUBLISH_UNSUPPORTED = "export_atomic_publish_unsupported"
     CANCELLED = "export_cancelled"
+    BACKEND_UNEXPECTED = "export_backend_unexpected"
 
 
 ExportPlanErrorDetails = tuple[tuple[str, str], ...]

@@ -3,13 +3,16 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from .errors import ExportPhase
 from .models import ExportPlan, SourceMediaRevision, SourceRevisionContext
 from .models import SourceRevisionRequest
+from .profiles import SourceColorPolicy
 from .resolving import (
     CapabilityReport,
     ExecutionPolicy,
     ResolvedEncodingSpec,
 )
+from .validation import SourceColorAssumption
 
 
 @dataclass(frozen=True, slots=True)
@@ -77,12 +80,25 @@ class ExportReceipt:
     output_size_bytes: int
     elapsed_seconds: float
     peak_buffer_bytes: int
+    color_assumptions: tuple[SourceColorAssumption, ...] = ()
 
     def __post_init__(self) -> None:
         revisions = tuple(self.source_revisions)
         if any(not isinstance(value, SourceMediaRevision) for value in revisions):
             raise TypeError("ExportReceipt source_revisions contain an invalid value")
         object.__setattr__(self, "source_revisions", revisions)
+        assumptions = tuple(self.color_assumptions)
+        if any(
+            not isinstance(value, SourceColorAssumption) for value in assumptions
+        ):
+            raise TypeError(
+                "ExportReceipt color_assumptions contain an invalid value"
+            )
+        object.__setattr__(self, "color_assumptions", assumptions)
+
+    @property
+    def source_color_policy(self) -> SourceColorPolicy:
+        return self.spec.source_color_policy
 
 
 class PyAVSourceRevisionObserver:
@@ -112,10 +128,17 @@ def export_with_pyav(
     request: ExportBackendRequest,
     *,
     cancelled: Callable[[], bool] | None = None,
+    phase_changed: Callable[[ExportPhase], None] | None = None,
+    progress: Callable[[int, int], None] | None = None,
 ) -> ExportReceipt:
     from ._pyav_backend import export_with_pyav as _export
 
-    return _export(request, cancelled=cancelled)
+    return _export(
+        request,
+        cancelled=cancelled,
+        phase_changed=phase_changed,
+        progress=progress,
+    )
 
 
 __all__ = [

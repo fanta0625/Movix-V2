@@ -42,7 +42,7 @@ Qt Timeline 编辑
 
 ## 2. 当前状态
 
-v0.1至v0.9、v0.10.1–v0.10.4、v0.11.1和v0.11.2均已完成。用户已于2026-07-16确认v0.10.4真实窗口、扬声器同步与操作手感人工验收通过，因此v0.10全阶段最终完成。v0.11设计已战略确认；ADR-0002已接受；v0.11.2“PyAV offline render、H.264/AAC MP4与原子文件”已于2026-07-16获得单独授权并通过自动/真实PyAV编码验收。v0.11.3 ExportCoordinator/Qt入口尚未实现且未获授权，因此v0.11全阶段仍未完成。
+v0.1至v0.9、v0.10.1–v0.10.4、v0.11.1和v0.11.2均已完成。用户已于2026-07-16确认v0.10.4真实窗口、扬声器同步与操作手感人工验收通过，因此v0.10全阶段最终完成。v0.11设计已战略确认；ADR-0002已接受。v0.11.3首轮人工验收发现严格V1颜色政策拒绝常见未声明颜色metadata的HD素材；战略授权的`STANDARD_H264_SDR_V2`受限假设bugfix现已完成自动与真实导出验证，等待Windows交互颜色/A/V重新验收。人工确认前v0.11全阶段仍未完成。
 
 当前已具备：
 
@@ -50,7 +50,8 @@ v0.1至v0.9、v0.10.1–v0.10.4、v0.11.1和v0.11.2均已完成。用户已于20
 - Project JSON：writer 只输出规范 `movix.project.v0.2`；reader 接受 v0.1/v0.2，v0.1 单向迁移不推断 binding、offset、显示变换或 link。
 - `movix.media`：独立于 Qt 的 optional PyAV 本地媒体探测；不可变纯 `MediaProbe`、显式 cadence 模式、精确 PTS offset、正交 display transform、全局 index binding、严格 bound stream 选择和一次 `add_asset()` 原子真实 Asset 导入；v0.10.1 又增加无 PyAV/Qt I/O 的 `AudioOutputSpec`、exact ceil sample ownership、绝对 Timeline output grid、`source_time(k)` 与 physical PTS phase 纯映射，v0.10.3 以公开纯 request/result DTO 和同步 worker-side 入口落实严格 PyAV decode/resample。
 - `movix.export` plan：两个显式1080p横/竖屏preset、immutable `ExportPlan`/`RenderSegment`、top-visible + linked original audio、最大连续partition、edit-rate CFR absolute grid、48 kHz absolute audio grid、尾部padding、gap/video-only和结构化plan error。source revision契约提供canonical signature/comparison，忽略observation time、规范化selected stream顺序并拒绝重复/缺失；job context显式携带可选Project目录，禁止相对URI按cwd猜测。plan只冻结Project语义，不冻结媒体字节；unbound保留，不回退。v0.11.2已增量补齐类型化`OutputColorContract`，但不追溯声称v0.11.1当时已有该字段。
-- `movix.export` backend：四段式`ExportPlan + EncoderProfileFamily/ProviderVariant -> ResolvedEncodingSpec -> CapabilityReport -> private PyAV backend`已实现。libx264 reference v1固定CRF20/fast、2秒GOP、2 B-frame、High/Level4.2、AAC-LC128k；strict binding/revision、真实PTS CFR选择、BT.709 limited转换、44.1/48k phase-correct audio、bounded交错、流式MP4验证、audio descriptor增量校验、六阶段公开取消映射、发布前receipt与atomic replace/no-clobber已落地。轻量revision observer的视频cadence明确为`UNKNOWN/None`且参与signature。`h264_mf hw_encoding=0`当前单机技术spike通过，仍只是未获正式分发批准的candidate。
+- `movix.export` backend：四段式`ExportPlan + EncoderProfileFamily/ProviderVariant -> ResolvedEncodingSpec -> CapabilityReport -> private PyAV backend`已实现。V1严格要求完整BT.709 limited声明；V2以三态`UNSPECIFIED/TARGET/CONFLICTING`只对8-bit 4:2:0、SAR 1:1、至少1280×720的HD source补齐真正缺失字段，冲突/高位深/非4:2:0/非方形/未标记SD继续拒绝。假设以结构化`assumed_bt709_limited`进入receipt。两个provider revision、编码参数、OutputColorContract、preset、ExportPlan与Project JSON均未改变。
+- `movix.export` coordination：不可变`ExportState/ExportProgress/ExportError`、唯一job identity、单active job、单bounded worker、stale event丢弃、确定性video/audio counts、协作cancel、同一immutable request retry和同步close已实现；`FakeExportBackend`与`PyAVExportBackend`公开端口不泄漏PyAV对象。job在start时冻结Project语义，后续edit/undo/redo/save不改变正在导出的plan；close清除Project/backend/request/future/receipt引用。
 - `movix.core` 媒体时间解析：纯只读 `resolve_video_at()`、content/gap/outside、bottom -> top 视频层、精确 source/sample time 与可选 source frame。
 - `movix.compiler`：Simple Plan JSON 编译为合法 Core Project。
 - `movix.ui`：纯 Python intent；ViewModel 投影 link/partner 状态但不校验关系；PySide6 Timeline Viewer 提供共同选中反馈和 `clip_id + Time` split intent。
@@ -59,10 +60,10 @@ v0.1至v0.9、v0.10.1–v0.10.4、v0.11.1和v0.11.2均已完成。用户已于20
 - `movix.app` 预览协调：`AVPreviewCoordinator` 已成为正式 Qt 路径唯一 transport 真相，以不可变状态/错误 DTO 和纯端口固定 play/pause/resume/seek/refresh/retry/close、generation/device epoch、audio/monotonic master、buffer/sync、组合 EOS 与 stale 过滤。既有 `PreviewCoordinator` 仅为兼容消费者保留；当 editing coordinator 连接 A/V coordinator 时，它只生成同一 `video_time` 的暂停投影，不再独立 play/advance。
 - `movix.app` playback fakes：`FakePlaybackClock`、`FakeAudioDevice`、`FakeAudioDecoder`、`FakeVideoDecoder` 不依赖 PyAV、PySide6 或真实设备；fake device 可内部按 frame 推进，但 app 只消费 `processed_duration: Time` 与纯 sink state。`TimelineEditCoordinator` 仅在调用方显式传入同 Project/Timeline 的 A/V coordinator 时刷新新状态，默认 Qt 路径不会隐式创建第二套 transport。
 - `movix.editing`：纯 Python、平台无关的单 Clip 与 linked A/V move / trim / delete / split undo/redo；关联 history 保存 link + 两个 placed Clip snapshots，一次动作一个 entry，split redo 固定三个右侧 ID，binding 不参与冲突。
-- `movix.ui.qt`：bounded PyAV A/V worker、逐候选 QAudioFormat 验证、QAudioSink writable-QIODevice 输出与 processed-duration observation 已由 `QtAVPreviewController` 接入同一 `AVPreviewState`；唯一 5 ms QTimer 只调用 `pump()`。panel 直接显示 playback/visual/clock/device 状态和结构化错误，QImage 必须匹配完整 `PreviewRequest` identity。
-- `examples/timeline_viewer.py`：正式默认路径已切换为 `AVPreviewCoordinator` + PyAV A/V adapters + `QtAudioDeviceAdapter`；支持 play/pause/resume/seek/retry、带声音 linked A/V、video-only monotonic silent fallback、编辑刷新、保存和既有 timeline 编辑。旧静音 transport timer 与 `RealMediaAdapter` composition 已移除。
+- `movix.ui.qt`：bounded PyAV A/V worker、逐候选 QAudioFormat 验证、QAudioSink writable-QIODevice 输出与 processed-duration observation 已由 `QtAVPreviewController` 接入同一 `AVPreviewState`；唯一 5 ms QTimer 只调用 `pump()`。导出新增`ExportPanel/QtExportController`，只提交显式横/竖屏preset、MP4路径与确认后的replace intent，轮询纯state/progress、按code投影恢复建议，并可按用户点击用系统播放器打开completed目标；Qt不读取Project或解析source/sample/PTS/codec参数。
+- `examples/timeline_viewer.py`：正式默认路径已组装`AVPreviewCoordinator`与`ExportCoordinator`；export显式固定`STANDARD_H264_SDR_V2 + LIBX264_REFERENCE_V1`和Project目录context，关闭窗口先协作关闭export worker再关闭preview。当前libx264仍仅为development/reference，不是正式分发批准。
 
-当前自动测试基线：663 passed、0 skipped；PySide6、PyAV、Qt、真实audio-device以及libx264/h264_mf真实编码测试均实际执行。export当前73项，其中`test_pyav_export_backend.py`为26项；export/media定向155项。v0.11.2无需Qt smoke，但实际生成并重开验证了两个画布、25→30/25→50/50→25/VFR→CFR、hard cut/gap、44.1→48k、fractional phase、AAC tail、video-only、multistream、错误/六阶段取消、媒体变化、流式验证和原子发布。常量状态回归使用20,000个video frame、20,000个audio frame与100,000个audio descriptor；它证明相关Python验证路径不保留完整序列，不等同跨任意FFmpeg版本的进程RSS上限保证。pytest退出码为0，但当前Windows环境在总结后仍输出临时目录清理`PermissionError`。v0.10.3的30.240秒单设备技术证据与用户可听验收仍只证明v0.10范围。
+当前自动测试基线：705 passed、0 skipped；PySide6、PyAV、Qt、真实audio-device以及libx264/h264_mf真实编码测试均实际执行。V1/V2、全部/部分缺失、逐类冲突、原子失败、结构化assumption和两个provider共同合同已有自动证据。重新标记的30秒sync Project真实导出750帧且不使用假设；无标记1280×720 fixture由两个provider真实导出；用户本机不入Git的2560×1440 `test1.mp4`完整导出315帧H.264/AAC，receipt记录四字段假设并重新打开验证。pytest退出码为0，但总结后仍输出已知Windows临时目录清理`PermissionError`。现在只等待Windows系统播放器对`test1`输出的灰雾、黑位、偏色、A/V和结束行为主观检查，以及横/竖屏/覆盖/取消等剩余人工项。
 
 ## 3. 当前架构与不变量
 
@@ -83,6 +84,8 @@ Local Path -> movix.media probe -> immutable MediaProbe
                          atomic Core Asset import
 
 ExportPlan + explicit profile/provider
+        ↓ ExportCoordinator unique job + one bounded worker
+pure state/progress ← QtExportController
         ↓ pure ResolvedEncodingSpec + capability accept/reject
 private PyAV export backend
         ↓ strict source revision / exact PTS+sample grids
@@ -169,9 +172,9 @@ v0.10“桌面带声音 A/V 同步预览”设计已战略确认；v0.10.1–v0.
 
 v0.9 的完成范围仅为真实素材导入与关联 A/V 编辑基础；不代表带声音预览完成，不代表 MP4 导出完成，也不代表第一代桌面产品闭环完成。
 
-当前产品路线固定为：v0.9真实素材导入与关联A/V编辑；v0.10桌面带声音A/V同步预览；v0.11最小硬切MP4导出与首个端到端闭环；v0.12桌面产品UX、错误恢复和发布打包。v0.10最终完成，v0.11.1/.2也已完成。当前plan与backend公开行为分别见`docs/export/EXPORT_PLAN_V0_1.md`和`docs/export/EXPORT_BACKEND_V0_1.md`；`ExportPlan`只冻结Project语义，不冻结源媒体字节。
+当前产品路线固定为：v0.9真实素材导入与关联A/V编辑；v0.10桌面带声音A/V同步预览；v0.11最小硬切MP4导出与首个端到端闭环；v0.12桌面产品UX、错误恢复和发布打包。v0.11.3 V2颜色bugfix自动完成、等待重新人工验收。当前plan、backend与coordination公开行为分别见`docs/export/EXPORT_PLAN_V0_1.md`、`docs/export/EXPORT_BACKEND_V0_1.md`和`docs/export/EXPORT_COORDINATION_V0_1.md`；`ExportPlan`只冻结Project语义，不冻结源媒体字节。
 
-已接受的ADR-0002及v0.11.2证据固定：当前含libx264 DLL的wheel只用于开发/reference与测试，不进入正式Windows安装包；h264_mf software仅有当前单机非分发证据。v0.12才负责受控no-GPL/no-nonfree build、wheel/DLL/installer、SBOM/许可证材料、Windows矩阵、法律/发布审批和正式批准或替换candidate。下一步只能在战略总对话单独授权后开始v0.11.3；v0.11全阶段、Qt导出闭环和v0.12产品化仍未完成。任何依赖范围、provider、profile revision或非调优契约变化仍需单独确认。
+已接受的ADR-0002及v0.11.2证据固定：当前含libx264 DLL的wheel只用于开发/reference与测试，不进入正式Windows安装包；h264_mf software仅有当前单机非分发证据。V2颜色政策是已战略授权的profile revision 2，不改变provider revision。下一步只能重新执行本阶段Windows交互人工验收与发现问题的bugfix；人工确认前不得关闭v0.11或进入v0.12。
 
 ## 5. 按任务阅读文档
 
@@ -188,8 +191,9 @@ v0.9 的完成范围仅为真实素材导入与关联 A/V 编辑基础；不代�
 - 设计或实现带声音 A/V 同步预览、audio sample mapping、master clock、buffer/device 与 Qt/PyAV 播放：`docs/architecture/MOVIX_V2_V0_10_PLAN.md`
 - 修改平台无关 ExportPlan、RenderSegment、preset、CFR/48 kHz grid、source revision observation纯端口或 vectors：`docs/export/EXPORT_PLAN_V0_1.md`
 - 修改typed profile/spec/capability、PyAV offline render、颜色/PTS/audio输入、MP4验证或原子发布：`docs/export/EXPORT_BACKEND_V0_1.md`
-- 审核第一代桌面 MP4 codec provider、编码策略、FFmpeg/PyAV build、GPL/LGPL、分发责任和替换条件：`docs/adr/0002-desktop-export-codec-provider-and-distribution.md`；已接受，v0.11.2证据已回写，但不自动授权v0.11.3/v0.12
-- 设计或实施最小硬切MP4导出、媒体revision、codec/mux、原子文件与job生命周期：`docs/architecture/MOVIX_V2_V0_11_PLAN.md`；v0.11.1/.2已完成，v0.11.3未授权
+- 修改job identity、state/progress、bounded worker、cancel/retry/close、fake或Qt导出入口：`docs/export/EXPORT_COORDINATION_V0_1.md`
+- 审核第一代桌面 MP4 codec provider、编码策略、FFmpeg/PyAV build、GPL/LGPL、分发责任和替换条件：`docs/adr/0002-desktop-export-codec-provider-and-distribution.md`；已接受，v0.11.2证据已回写；v0.11.3已另行授权，v0.12仍未授权
+- 设计或实施最小硬切MP4导出、媒体revision、codec/mux、原子文件与job生命周期：`docs/architecture/MOVIX_V2_V0_11_PLAN.md`；v0.11.1/.2已完成，v0.11.3 V2颜色bugfix自动完成、等待重新人工验收
 - 讨论平台边界或未来原生 Core：`docs/architecture/MOVIX_V2_PORTABILITY_STRATEGY.md`
 - 讨论产品方向：`docs/product/MOVIX_V2_PRODUCT.md`
 

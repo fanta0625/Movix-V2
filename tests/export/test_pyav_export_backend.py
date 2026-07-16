@@ -29,9 +29,14 @@ from movix.export import (
     ExportPhase,
     ExportPresetId,
     ExportBackendRequest,
+    ExportChromaSubsampling,
     H264_MF_SOFTWARE_CANDIDATE_V1,
+    LIBX264_REFERENCE_V1,
     PyAVSourceRevisionObserver,
     STANDARD_H264_SDR_V1,
+    STANDARD_H264_SDR_V2,
+    SourceColorFieldState,
+    SourceColorObservation,
     SourceRevisionComparison,
     SourceRevisionContext,
     compare_source_revisions,
@@ -341,6 +346,170 @@ def test_unbound_relative_without_context_and_unknown_color_fail_structurally(
     with pytest.raises(ExportBackendError) as missing_file:
         export_with_pyav(request)
     assert missing_file.value.code is ExportBackendErrorCode.MEDIA_OFFLINE
+
+
+def test_v1_rejects_unspecified_hd_but_v2_exports_with_structured_assumption(
+    tmp_path: Path,
+) -> None:
+    project, timeline_id = make_backend_project(
+        media_name="export_unspecified_hd_720p.mp4",
+        audio_index=None,
+        duration=Time(2, 25),
+    )
+    v1_request = make_backend_request(
+        project,
+        timeline_id,
+        tmp_path / "v1-rejected.mp4",
+    )
+    with pytest.raises(ExportBackendError) as rejected:
+        export_with_pyav(v1_request)
+    assert rejected.value.code is ExportBackendErrorCode.SOURCE_COLOR_UNSUPPORTED
+    assert not Path(v1_request.target_path).exists()
+
+    v2_request = make_backend_request(
+        project,
+        timeline_id,
+        tmp_path / "v2-assumed.mp4",
+        profile_family=STANDARD_H264_SDR_V2,
+    )
+    receipt = export_with_pyav(v2_request)
+
+    assert Path(v2_request.target_path).is_file()
+    assert receipt.source_color_policy is (
+        STANDARD_H264_SDR_V2.source_color_policy
+    )
+    assert len(receipt.color_assumptions) == 1
+    assumption = receipt.color_assumptions[0]
+    assert assumption.code == "assumed_bt709_limited"
+    assert assumption.assumed_fields == ("matrix", "primaries", "range", "transfer")
+    assert (assumption.width, assumption.height) == (1_280, 720)
+    assert receipt.validation.color_primaries == "bt709"
+    assert receipt.validation.color_range == "limited"
+
+
+def test_regenerated_sync_fixture_is_explicit_bt709_limited_under_v1(
+    tmp_path: Path,
+) -> None:
+    project, timeline_id = make_backend_project(
+        media_name="av_sync_preview.mp4",
+        audio_index=1,
+        audio_format_id=2,
+        audio_rate=48_000,
+        duration=Time(1, 25),
+    )
+    request = make_backend_request(project, timeline_id, tmp_path / "sync-v1.mp4")
+
+    receipt = export_with_pyav(request)
+
+    assert receipt.spec.profile_revision == 1
+    assert receipt.color_assumptions == ()
+    assert receipt.validation.color_primaries == "bt709"
+    assert receipt.validation.color_range == "limited"
+
+
+def test_explicit_conflicting_color_is_not_treated_as_unspecified_or_published(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import movix.export._pyav_backend as implementation
+
+    project, timeline_id = make_backend_project(
+        media_name="export_unspecified_hd_720p.mp4",
+        audio_index=None,
+        duration=Time(1, 25),
+    )
+    request = make_backend_request(
+        project,
+        timeline_id,
+        tmp_path / "conflicting.mp4",
+        profile_family=STANDARD_H264_SDR_V2,
+    )
+    conflict = SourceColorObservation(
+        dynamic_range=SourceColorFieldState.CONFLICTING,
+        primaries=SourceColorFieldState.CONFLICTING,
+        transfer=SourceColorFieldState.CONFLICTING,
+        matrix=SourceColorFieldState.CONFLICTING,
+        range=SourceColorFieldState.CONFLICTING,
+        sample_aspect_ratio_numerator=1,
+        sample_aspect_ratio_denominator=1,
+        width=1_280,
+        height=720,
+        bit_depth=8,
+        chroma_subsampling=ExportChromaSubsampling.YUV420,
+        pixel_format="yuv420p",
+        raw_primaries=9,
+        raw_transfer=16,
+        raw_matrix=9,
+        raw_range=2,
+    )
+    monkeypatch.setattr(implementation, "_source_color_observation", lambda *_: conflict)
+
+    with pytest.raises(ExportBackendError) as captured:
+        export_with_pyav(request)
+
+    assert captured.value.code is ExportBackendErrorCode.SOURCE_COLOR_UNSUPPORTED
+    assert not Path(request.target_path).exists()
+
+
+def test_raw_ffmpeg_color_values_preserve_unspecified_target_and_conflict_states() -> None:
+    import movix.export._pyav_backend as implementation
+
+    frame = av.VideoFrame(1_280, 720, "yuv420p")
+    stream = SimpleNamespace(sample_aspect_ratio=Fraction(1))
+    frame.color_primaries = 2
+    frame.color_trc = 1
+    frame.colorspace = 9
+    frame.color_range = 2
+
+    observation = implementation._source_color_observation(frame, stream)
+
+    assert observation.primaries is SourceColorFieldState.UNSPECIFIED
+    assert observation.transfer is SourceColorFieldState.TARGET
+    assert observation.dynamic_range is SourceColorFieldState.TARGET
+    assert observation.matrix is SourceColorFieldState.CONFLICTING
+    assert observation.range is SourceColorFieldState.CONFLICTING
+    assert observation.raw_primaries == 2
+    assert observation.raw_matrix == 9
+    assert observation.raw_range == 2
+
+
+@pytest.mark.parametrize(
+    "provider",
+    (LIBX264_REFERENCE_V1, H264_MF_SOFTWARE_CANDIDATE_V1),
+)
+def test_v2_unspecified_hd_runs_shared_provider_output_contract(
+    tmp_path: Path,
+    provider,
+) -> None:
+    if provider is H264_MF_SOFTWARE_CANDIDATE_V1 and platform != "win32":
+        pytest.skip("h264_mf is a Windows release candidate")
+    project, timeline_id = make_backend_project(
+        media_name="export_unspecified_hd_720p.mp4",
+        audio_index=None,
+        duration=Time(1, 25),
+    )
+    base = make_backend_request(
+        project,
+        timeline_id,
+        tmp_path / "unused.mp4",
+        profile_family=STANDARD_H264_SDR_V2,
+    )
+    spec = resolve_encoding_spec(base.plan, STANDARD_H264_SDR_V2, provider)
+    request = replace(
+        base,
+        job_id=f"v2-{provider.provider_id.value}",
+        spec=spec,
+        target_path=str(tmp_path / f"{provider.provider_id.value}.mp4"),
+    )
+
+    receipt = export_with_pyav(request)
+
+    assert receipt.spec.provider_revision == 1
+    assert receipt.spec.profile_revision == 2
+    assert receipt.color_assumptions[0].code == "assumed_bt709_limited"
+    assert receipt.validation.video_codec == "h264"
+    assert receipt.validation.color_primaries == "bt709"
+    assert receipt.validation.color_range == "limited"
 
 
 def test_existing_target_cancel_and_media_change_never_publish_partial_output(

@@ -1,0 +1,430 @@
+from __future__ import annotations
+
+from threading import enumerate as enumerate_threads
+
+import pytest
+
+from movix.app import TimelineEditCoordinator
+from movix.core import (
+    ContainerStreamBinding,
+    FrameRate,
+    Project,
+    StreamKind,
+    Time,
+    TimeRange,
+    TrackKind,
+    VideoStream,
+)
+from movix.export import (
+    ExportBackendError,
+    ExportBackendErrorCode,
+    ExportCoordinator,
+    ExportCoordinatorError,
+    ExportCoordinatorErrorCode,
+    ExportCallbacks,
+    ExportPhase,
+    ExportPresetId,
+    ExportStatus,
+    FakeExportBackend,
+    LIBX264_REFERENCE_V1,
+    PyAVExportBackend,
+    STANDARD_H264_SDR_V1,
+    SourceRevisionContext,
+)
+from movix.ui import MoveClipIntent
+
+from tests.export.backend_support import MEDIA_ROOT, make_backend_project
+from tests.export.support import make_export_scenario
+
+
+def test_fake_backend_start_progress_completed_and_close() -> None:
+    coordinator, backend = _coordinator()
+    started = coordinator.start(
+        preset_id=ExportPresetId.LANDSCAPE_1080P_V0_1,
+        target_path="complete.mp4",
+        replace_existing=False,
+    )
+    job_id = backend.wait_until_running()
+
+    backend.emit_progress(
+        job_id,
+        completed_video_frames=25,
+        completed_audio_frames=48_000,
+    )
+    progress = coordinator.state.progress
+    assert started.job_id == job_id
+    assert coordinator.state.status is ExportStatus.RUNNING
+    assert progress is not None
+    assert progress.completed_video_frames == 25
+    assert progress.completed_audio_frames == 48_000
+    assert progress.rendered_through == Time.seconds(1)
+    assert progress.fraction_completed == pytest.approx(0.5)
+
+    backend.complete(job_id)
+    completed = coordinator.wait_for_terminal(timeout=2)
+    assert completed.status is ExportStatus.COMPLETED
+    assert completed.progress is not None
+    assert completed.progress.fraction_completed == 1
+    assert coordinator.receipt is not None
+    assert coordinator.retained_worker_count == 0
+    assert coordinator.close().status is ExportStatus.CLOSED
+    assert backend.is_closed
+    assert backend.retained_job_count == 0
+
+
+def test_only_one_active_job_is_allowed() -> None:
+    coordinator, backend = _coordinator()
+    coordinator.start(
+        preset_id=ExportPresetId.LANDSCAPE_1080P_V0_1,
+        target_path="first.mp4",
+        replace_existing=False,
+    )
+    backend.wait_until_running()
+
+    with pytest.raises(ExportCoordinatorError) as captured:
+        coordinator.start(
+            preset_id=ExportPresetId.PORTRAIT_1080P_V0_1,
+            target_path="second.mp4",
+            replace_existing=False,
+        )
+
+    assert captured.value.code is ExportCoordinatorErrorCode.JOB_ACTIVE
+    assert len(backend.requests) == 1
+    coordinator.close()
+
+
+def test_cancel_retry_uses_new_identity_and_same_immutable_request_semantics() -> None:
+    coordinator, backend = _coordinator()
+    first = coordinator.start(
+        preset_id=ExportPresetId.PORTRAIT_1080P_V0_1,
+        target_path="retry.mp4",
+        replace_existing=True,
+    )
+    first_id = backend.wait_until_running()
+    first_plan = backend.requests[0].plan
+
+    cancelling = coordinator.cancel()
+    cancelled = coordinator.wait_for_terminal(timeout=2)
+    assert cancelling.status in (ExportStatus.CANCELLING, ExportStatus.CANCELLED)
+    assert cancelled.status is ExportStatus.CANCELLED
+    assert cancelled.error is not None
+    assert cancelled.error.code == "export_cancelled"
+
+    retried = coordinator.retry()
+    second_id = backend.wait_until_running()
+    assert retried.job_id == second_id
+    assert second_id != first_id == first.job_id
+    assert backend.requests[1].plan is first_plan
+    assert backend.requests[1].replace_existing
+    backend.complete(second_id)
+    assert coordinator.wait_for_terminal(timeout=2).status is ExportStatus.COMPLETED
+    coordinator.close()
+
+
+def test_stale_progress_error_and_finished_events_are_discarded() -> None:
+    coordinator, backend = _coordinator()
+    first = coordinator.start(
+        preset_id=ExportPresetId.LANDSCAPE_1080P_V0_1,
+        target_path="first.mp4",
+        replace_existing=False,
+    )
+    first_id = backend.wait_until_running()
+    backend.complete(first_id)
+    coordinator.wait_for_terminal(timeout=2)
+    old_receipt = coordinator.receipt
+    assert old_receipt is not None
+
+    second = coordinator.start(
+        preset_id=ExportPresetId.PORTRAIT_1080P_V0_1,
+        target_path="second.mp4",
+        replace_existing=False,
+    )
+    second_id = backend.wait_until_running()
+    current = coordinator.state
+    stale_error = ExportBackendError(
+        ExportBackendErrorCode.MEDIA_OFFLINE,
+        "stale",
+        ExportPhase.PREFLIGHT,
+    )
+
+    assert coordinator.accept_progress(first.job_id, 1, 1) is current
+    assert coordinator.accept_error(first.job_id, stale_error) is current
+    assert coordinator.accept_completed(first.job_id, old_receipt) is current
+    assert coordinator.state.job_id == second.job_id == second_id
+    backend.complete(second_id)
+    coordinator.wait_for_terminal(timeout=2)
+    coordinator.close()
+
+
+def test_structured_backend_error_is_retryable_without_project_mutation() -> None:
+    scenario = make_export_scenario()
+    editing = TimelineEditCoordinator(
+        project=scenario.project,
+        timeline_id=scenario.timeline_id,
+    )
+    before = scenario.project.to_dict()
+    coordinator, backend = _coordinator(
+        project=scenario.project,
+        timeline_id=scenario.timeline_id,
+    )
+    state = coordinator.start(
+        preset_id=ExportPresetId.LANDSCAPE_1080P_V0_1,
+        target_path="offline.mp4",
+        replace_existing=False,
+    )
+    job_id = backend.wait_until_running()
+    backend.fail(
+        job_id,
+        ExportBackendError(
+            ExportBackendErrorCode.MEDIA_OFFLINE,
+            "source is offline",
+            ExportPhase.PREFLIGHT,
+            path="source.mp4",
+        ),
+    )
+    failed = coordinator.wait_for_terminal(timeout=2)
+
+    assert state.job_id == job_id
+    assert failed.status is ExportStatus.ERROR
+    assert failed.error is not None
+    assert failed.error.code == "media_offline"
+    assert failed.error.phase == "preflight"
+    assert failed.error.retryable
+    assert scenario.project.to_dict() == before
+    assert not editing.is_dirty
+    coordinator.close()
+
+
+def test_edit_undo_redo_during_export_do_not_change_started_plan() -> None:
+    scenario = make_export_scenario()
+    editing = TimelineEditCoordinator(
+        project=scenario.project,
+        timeline_id=scenario.timeline_id,
+    )
+    coordinator, backend = _coordinator(
+        project=scenario.project,
+        timeline_id=scenario.timeline_id,
+    )
+    coordinator.start(
+        preset_id=ExportPresetId.LANDSCAPE_1080P_V0_1,
+        target_path="snapshot.mp4",
+        replace_existing=False,
+    )
+    job_id = backend.wait_until_running()
+    started_plan = backend.requests[0].plan
+    started_duration = started_plan.timeline_duration
+
+    moved = editing.apply_move_intent(
+        MoveClipIntent("video-left", Time.seconds(1))
+    )
+    undone = editing.undo()
+    redone = editing.redo()
+
+    assert moved.accepted and undone.accepted and redone.accepted
+    assert editing.is_dirty
+    assert started_plan.timeline_duration == started_duration == Time.seconds(2)
+    assert backend.requests[0].plan is started_plan
+    assert scenario.project.get_timeline(scenario.timeline_id).duration == Time.seconds(3)
+    backend.complete(job_id)
+    assert coordinator.wait_for_terminal(timeout=2).status is ExportStatus.COMPLETED
+    assert editing.is_dirty
+    coordinator.close()
+
+
+def test_long_timeline_keeps_one_segment_one_progress_and_one_worker() -> None:
+    project, timeline_id = _long_project()
+    coordinator, backend = _coordinator(project=project, timeline_id=timeline_id)
+    coordinator.start(
+        preset_id=ExportPresetId.LANDSCAPE_1080P_V0_1,
+        target_path="long.mp4",
+        replace_existing=False,
+    )
+    job_id = backend.wait_until_running()
+    request = backend.requests[0]
+
+    assert request.plan.video_frame_count == 20_000
+    assert len(request.plan.segments) == 1
+    assert coordinator.state.progress is not None
+    assert len(coordinator.state.progress.__dataclass_fields__) == 5
+    assert coordinator.retained_worker_count == 1
+    coordinator.cancel()
+    assert coordinator.wait_for_terminal(timeout=2).status is ExportStatus.CANCELLED
+    assert coordinator.retained_worker_count == 0
+    coordinator.close()
+
+
+def test_explicit_replace_intent_is_preserved_in_backend_request() -> None:
+    coordinator, backend = _coordinator()
+    coordinator.start(
+        preset_id=ExportPresetId.LANDSCAPE_1080P_V0_1,
+        target_path="existing.mp4",
+        replace_existing=False,
+    )
+    first_id = backend.wait_until_running()
+    assert not backend.requests[0].replace_existing
+    coordinator.cancel()
+    coordinator.wait_for_terminal(timeout=2)
+
+    coordinator.start(
+        preset_id=ExportPresetId.LANDSCAPE_1080P_V0_1,
+        target_path="existing.mp4",
+        replace_existing=True,
+    )
+    second_id = backend.wait_until_running()
+    assert second_id != first_id
+    assert backend.requests[1].replace_existing
+    coordinator.close()
+
+
+def test_rapid_start_cancel_close_releases_worker_thread_and_job_refs() -> None:
+    baseline = {
+        thread.ident
+        for thread in enumerate_threads()
+        if thread.name.startswith("movix-export")
+    }
+    for index in range(12):
+        coordinator, backend = _coordinator()
+        coordinator.start(
+            preset_id=ExportPresetId.LANDSCAPE_1080P_V0_1,
+            target_path=f"rapid-{index}.mp4",
+            replace_existing=False,
+        )
+        backend.wait_until_running()
+        coordinator.cancel()
+        closed = coordinator.close()
+        assert closed.status is ExportStatus.CLOSED
+        assert coordinator.retained_worker_count == 0
+        assert backend.retained_job_count == 0
+    remaining = {
+        thread.ident
+        for thread in enumerate_threads()
+        if thread.name.startswith("movix-export")
+    }
+    assert remaining <= baseline
+
+
+def test_real_backend_coordinator_exports_and_reopens_verified_mp4(tmp_path) -> None:
+    av = pytest.importorskip("av", reason="PyAV is required by the export extra")
+    project, timeline_id = make_backend_project(duration=Time(1, 25))
+    backend = _RecordingPyAVBackend()
+    coordinator = ExportCoordinator(
+        project=project,
+        timeline_id=timeline_id,
+        backend=backend,
+        profile_family=STANDARD_H264_SDR_V1,
+        provider_variant=LIBX264_REFERENCE_V1,
+        source_context=SourceRevisionContext(str(MEDIA_ROOT)),
+    )
+    target = tmp_path / "coordinator.mp4"
+    coordinator.start(
+        preset_id=ExportPresetId.LANDSCAPE_1080P_V0_1,
+        target_path=str(target),
+        replace_existing=False,
+    )
+
+    completed = coordinator.wait_for_terminal(timeout=60)
+    assert completed.status is ExportStatus.COMPLETED
+    assert target.is_file()
+    assert coordinator.receipt is not None
+    assert coordinator.receipt.validation.decoded_video_frame_count == 1
+    assert backend.phases == [
+        ExportPhase.RESOLVE,
+        ExportPhase.PREFLIGHT,
+        ExportPhase.RENDER,
+        ExportPhase.FLUSH,
+        ExportPhase.VERIFY,
+        ExportPhase.PUBLISH,
+    ]
+    assert backend.progress_events[-1] == (1, 1_920)
+    with av.open(str(target), mode="r") as container:
+        assert len(container.streams.video) == 1
+        assert len(container.streams.audio) == 1
+        assert container.streams.video[0].width == 1920
+        assert container.streams.video[0].height == 1080
+    coordinator.close()
+
+
+class _RecordingPyAVBackend:
+    def __init__(self) -> None:
+        self._delegate = PyAVExportBackend()
+        self.phases: list[ExportPhase] = []
+        self.progress_events: list[tuple[int, int]] = []
+
+    def run(self, request, callbacks):
+        def phase_changed(phase: ExportPhase) -> None:
+            self.phases.append(phase)
+            callbacks.phase_changed(phase)
+
+        def progress(video: int, audio: int) -> None:
+            self.progress_events.append((video, audio))
+            callbacks.progress(video, audio)
+
+        return self._delegate.run(
+            request,
+            ExportCallbacks(callbacks.cancelled, phase_changed, progress),
+        )
+
+    def cancel(self, job_id: str) -> None:
+        self._delegate.cancel(job_id)
+
+    def close(self) -> None:
+        self._delegate.close()
+
+
+def _coordinator(
+    *,
+    project: Project | None = None,
+    timeline_id: str | None = None,
+) -> tuple[ExportCoordinator, FakeExportBackend]:
+    if project is None:
+        scenario = make_export_scenario()
+        project = scenario.project
+        timeline_id = scenario.timeline_id
+    assert timeline_id is not None
+    backend = FakeExportBackend(auto_complete=False)
+    coordinator = ExportCoordinator(
+        project=project,
+        timeline_id=timeline_id,
+        backend=backend,
+        profile_family=STANDARD_H264_SDR_V1,
+        provider_variant=LIBX264_REFERENCE_V1,
+        source_context=SourceRevisionContext(None),
+    )
+    return coordinator, backend
+
+
+def _long_project() -> tuple[Project, str]:
+    project = Project.create(name="Long", project_id="long-project")
+    asset = project.add_asset(
+        asset_id="asset-long",
+        name="Long source",
+        uri="long.mp4",
+        streams=(
+            VideoStream(
+                id="video-long",
+                duration=Time.seconds(800),
+                frame_rate=FrameRate(25),
+                binding=ContainerStreamBinding(0, StreamKind.VIDEO, 1),
+            ),
+        ),
+    )
+    timeline = project.create_timeline(
+        timeline_id="timeline-long",
+        name="Long",
+        edit_rate=FrameRate(25),
+    )
+    project.set_main_timeline(timeline.id)
+    track = project.edit_timeline(timeline.id).add_track(
+        track_id="v1",
+        name="V1",
+        kind=TrackKind.VIDEO,
+    )
+    project.edit_timeline(timeline.id).insert_media_clip(
+        track_id=track.id,
+        clip_id="video-long",
+        asset_id=asset.id,
+        stream_id="video-long",
+        at=Time.zero(),
+        source_range=TimeRange(Time.zero(), Time.seconds(800)),
+    )
+    return project, timeline.id

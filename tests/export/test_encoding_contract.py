@@ -12,20 +12,18 @@ from movix.export import (
     EncoderProfileFamilyId,
     ExportBackendError,
     ExportBackendErrorCode,
-    ExportColorMatrix,
-    ExportColorPrimaries,
-    ExportColorRange,
-    ExportColorTransfer,
-    ExportDynamicRange,
+    ExportChromaSubsampling,
     ExportPresetId,
     H264_MF_SOFTWARE_CANDIDATE_V1,
     LIBX264_REFERENCE_V1,
     ProviderId,
     RateControlMode,
     STANDARD_H264_SDR_V1,
+    STANDARD_H264_SDR_V2,
     SceneCutPolicy,
     H264LevelPolicy,
     SourceColorObservation,
+    SourceColorFieldState,
     SourceColorPolicy,
     VideoFrameDescriptor,
     build_export_plan,
@@ -52,15 +50,22 @@ def _plan() -> object:
 
 def _bt709_observation() -> SourceColorObservation:
     return SourceColorObservation(
-        dynamic_range=ExportDynamicRange.SDR,
-        primaries=ExportColorPrimaries.BT709,
-        transfer=ExportColorTransfer.BT709,
-        matrix=ExportColorMatrix.BT709,
-        range=ExportColorRange.LIMITED,
+        dynamic_range=SourceColorFieldState.TARGET,
+        primaries=SourceColorFieldState.TARGET,
+        transfer=SourceColorFieldState.TARGET,
+        matrix=SourceColorFieldState.TARGET,
+        range=SourceColorFieldState.TARGET,
         sample_aspect_ratio_numerator=1,
         sample_aspect_ratio_denominator=1,
+        width=1_920,
+        height=1_080,
         bit_depth=8,
+        chroma_subsampling=ExportChromaSubsampling.YUV420,
         pixel_format="yuv420p",
+        raw_primaries=1,
+        raw_transfer=1,
+        raw_matrix=1,
+        raw_range=1,
     )
 
 
@@ -123,6 +128,25 @@ def test_provider_revision_changes_spec_without_changing_plan() -> None:
     assert not hasattr(plan, "provider_id")
 
 
+@pytest.mark.parametrize(
+    "provider",
+    (LIBX264_REFERENCE_V1, H264_MF_SOFTWARE_CANDIDATE_V1),
+)
+def test_profile_v2_changes_only_source_color_policy_not_provider_mapping(
+    provider,
+) -> None:
+    plan = _plan()
+    v1 = resolve_encoding_spec(plan, STANDARD_H264_SDR_V1, provider)
+    v2 = resolve_encoding_spec(plan, STANDARD_H264_SDR_V2, provider)
+
+    assert v2.provider_revision == v1.provider_revision == 1
+    assert replace(
+        v2,
+        profile_revision=v1.profile_revision,
+        source_color_policy=v1.source_color_policy,
+    ) == v1
+
+
 def test_h264_mf_is_explicit_software_variant_not_fallback() -> None:
     spec = resolve_encoding_spec(
         _plan(),
@@ -145,21 +169,114 @@ def test_source_color_requires_complete_declared_bt709_limited() -> None:
         STANDARD_H264_SDR_V1,
         LIBX264_REFERENCE_V1,
     )
-    validate_source_color(_bt709_observation(), spec)
+    decision = validate_source_color(_bt709_observation(), spec)
+    assert not decision.assumed_bt709_limited
 
     with pytest.raises(ExportBackendError) as missing:
         validate_source_color(
-            replace(_bt709_observation(), primaries=None),
+            replace(
+                _bt709_observation(),
+                primaries=SourceColorFieldState.UNSPECIFIED,
+                raw_primaries=2,
+            ),
             spec,
         )
     with pytest.raises(ExportBackendError) as full_range:
         validate_source_color(
-            replace(_bt709_observation(), range=None),
+            replace(
+                _bt709_observation(),
+                range=SourceColorFieldState.CONFLICTING,
+                raw_range=2,
+            ),
             spec,
         )
 
     assert missing.value.code is ExportBackendErrorCode.SOURCE_COLOR_UNSUPPORTED
     assert full_range.value.code is ExportBackendErrorCode.SOURCE_COLOR_UNSUPPORTED
+
+
+@pytest.mark.parametrize(
+    "missing_fields",
+    (
+        ("primaries", "transfer", "matrix", "range"),
+        ("primaries",),
+        ("transfer", "range"),
+        ("matrix",),
+    ),
+)
+def test_v2_assumes_only_unspecified_hd_bt709_limited_fields(
+    missing_fields: tuple[str, ...],
+) -> None:
+    spec = resolve_encoding_spec(
+        _plan(),
+        STANDARD_H264_SDR_V2,
+        LIBX264_REFERENCE_V1,
+    )
+    changes = {
+        field: SourceColorFieldState.UNSPECIFIED for field in missing_fields
+    }
+    changes.update(
+        {f"raw_{field}": 0 if field == "range" else 2 for field in missing_fields}
+    )
+    if "transfer" in missing_fields:
+        changes["dynamic_range"] = SourceColorFieldState.UNSPECIFIED
+    observation = replace(_bt709_observation(), **changes)
+
+    decision = validate_source_color(observation, spec)
+
+    assert decision.assumed_bt709_limited
+    assert decision.assumed_fields == tuple(sorted(missing_fields))
+    assert spec.profile_revision == 2
+    assert spec.source_color_policy is (
+        SourceColorPolicy.ASSUME_UNSPECIFIED_HD_BT709_LIMITED
+    )
+
+
+@pytest.mark.parametrize(
+    ("changes", "reason"),
+    (
+        ({"range": SourceColorFieldState.CONFLICTING, "raw_range": 2}, "full"),
+        (
+            {"primaries": SourceColorFieldState.CONFLICTING, "raw_primaries": 9},
+            "bt2020",
+        ),
+        (
+            {
+                "transfer": SourceColorFieldState.CONFLICTING,
+                "dynamic_range": SourceColorFieldState.CONFLICTING,
+                "raw_transfer": 16,
+            },
+            "pq",
+        ),
+        ({"bit_depth": 10, "pixel_format": "yuv420p10le"}, "10-bit"),
+        ({"chroma_subsampling": None, "pixel_format": "yuv422p"}, "4:2:2"),
+        ({"chroma_subsampling": None, "pixel_format": "rgb24"}, "rgb"),
+        ({"sample_aspect_ratio_numerator": 4}, "non-square"),
+        (
+            {
+                "width": 640,
+                "height": 480,
+                "primaries": SourceColorFieldState.UNSPECIFIED,
+                "raw_primaries": 2,
+            },
+            "unspecified-sd",
+        ),
+    ),
+)
+def test_v2_rejects_conflicts_and_sources_outside_assumption_envelope(
+    changes: dict[str, object],
+    reason: str,
+) -> None:
+    del reason
+    spec = resolve_encoding_spec(
+        _plan(),
+        STANDARD_H264_SDR_V2,
+        LIBX264_REFERENCE_V1,
+    )
+    with pytest.raises(ExportBackendError) as captured:
+        validate_source_color(replace(_bt709_observation(), **changes), spec)
+
+    assert captured.value.code is ExportBackendErrorCode.SOURCE_COLOR_UNSUPPORTED
 
 
 def test_canonical_frame_and_audio_descriptors_reject_timestamp_gaps() -> None:

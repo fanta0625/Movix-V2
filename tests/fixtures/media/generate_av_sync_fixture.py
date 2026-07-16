@@ -48,6 +48,10 @@ def _write_media(av: object, path: Path) -> None:
         video.gop_size = VIDEO_RATE
         video.time_base = Fraction(1, VIDEO_RATE)
         video.codec_context.time_base = Fraction(1, VIDEO_RATE)
+        video.codec_context.color_primaries = 1
+        video.codec_context.color_trc = 1
+        video.codec_context.colorspace = 1
+        video.codec_context.color_range = 1
         video.metadata["title"] = "flash-25fps"
 
         audio = container.add_stream("aac", rate=AUDIO_RATE)
@@ -99,6 +103,10 @@ def _video_frame(av: object, frame_index: int) -> object:
     plane.update(b"".join(row + padding for _ in range(HEIGHT)))
     frame.pts = frame_index
     frame.time_base = Fraction(1, VIDEO_RATE)
+    frame.color_primaries = 1
+    frame.color_trc = 1
+    frame.colorspace = 1
+    frame.color_range = 1
     return frame
 
 

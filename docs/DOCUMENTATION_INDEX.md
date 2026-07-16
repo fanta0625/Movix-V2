@@ -16,7 +16,7 @@ docs/PROJECT_CONTEXT.md
 
 ## 2. 当前核心链路
 
-Movix v2已完成v0.1–v0.8工程/编辑/参考预览基础，v0.9.1–v0.9.4 Core/Project JSON v0.2、媒体探测/导入、关联A/V原子编辑与正式Qt接入，v0.10.1–v0.10.4带声音预览，以及v0.11.1 ExportPlan和v0.11.2 PyAV offline H.264/AAC MP4 reference backend。全量自动测试基线为663 passed、0 skipped；PySide6、PyAV、libx264、h264_mf和真实audio-device测试均实际执行；用户已确认v0.10真实窗口、可听同步与操作手感：
+Movix v2已完成v0.1–v0.8工程/编辑/参考预览基础，v0.9.1–v0.9.4 Core/Project JSON v0.2、媒体探测/导入、关联A/V原子编辑与正式Qt接入，v0.10.1–v0.10.4带声音预览，以及v0.11.1 ExportPlan、v0.11.2 backend和v0.11.3 coordinator/Qt入口。人工验收颜色bugfix新增profile V2并完成自动验证。全量自动测试基线为705 passed、0 skipped；PySide6、PyAV、libx264、h264_mf和真实audio-device测试均实际执行；v0.11.3仍等待重新人工验收：
 
 ```text
 Simple Plan JSON
@@ -32,6 +32,8 @@ Local Path -> movix.media -> immutable MediaProbe -> bound Core Asset
 ExportPlan + explicit encoding profile
         -> ResolvedEncodingSpec
         -> capability accept/reject
+        -> ExportCoordinator one bounded worker
+        -> Qt pure state/progress
         -> verified temporary MP4
         -> atomic publication
 ```
@@ -52,7 +54,7 @@ TimelineViewModel
 Qt Scene
 ```
 
-当前最小编辑与v0.10正式transport均已完成。v0.11设计与ADR-0002已确认；v0.11.1纯plan和v0.11.2 typed encoding/profile/capability、libx264 reference backend、h264_mf非分发spike、真实PTS/audio phase、MP4验证和原子发布均已完成。v0.11.3 ExportCoordinator/Qt入口尚未实现且未获授权，所以v0.11全阶段未完成；v0.12正式构建、安装包和发布合规未开始。
+当前最小编辑与v0.10正式transport均已完成。v0.11.1纯plan、v0.11.2 backend、v0.11.3 coordinator/Qt与V2颜色bugfix自动实现均已完成。v0.11.3等待Windows交互重新人工验收，所以v0.11全阶段仍未完成；v0.12未开始。
 
 ## 3. 文档列表
 
@@ -71,7 +73,8 @@ Qt Scene
 | `media/AUDIO_PLAYBACK_RESOLUTION_V0_1.md` | 当前平台无关 preview audio/sample-grid/phase 契约 | 修改 visible linked audio 解析、exact ceil、绝对 output grid、physical PTS 映射、`source_time(k)` 或语言无关 audio playback 向量时读 |
 | `app/AV_PREVIEW_COORDINATION_V0_1.md` | 当前平台无关 A/V transport/state/ports/fakes 契约 | 修改 processed-duration master、play/pause/seek/refresh、buffer/sync、组合 EOS、错误、generation/epoch、fake 或 editing refresh 时读 |
 | `export/EXPORT_PLAN_V0_1.md` | 当前平台无关ExportPlan v0.1契约；v0.11.1实现，v0.11.2补齐完整颜色纯值 | 修改显式preset、top-visible节目、RenderSegment、CFR/48 kHz grid、OutputColorContract、source revision纯端口或vectors时读 |
-| `export/EXPORT_BACKEND_V0_1.md` | v0.11.2 PyAV offline export backend契约；已实现 | 修改typed profile/spec/capability、严格source、颜色/PTS/audio输入、libx264/h264_mf、MP4验证、取消或原子发布时读 |
+| `export/EXPORT_BACKEND_V0_1.md` | v0.11.2 backend及v0.11.3 source color profile V2契约；自动验证完成 | 修改typed profile/spec/capability、source颜色政策/三态/assumption、PTS/audio、provider、MP4验证或原子发布时读 |
+| `export/EXPORT_COORDINATION_V0_1.md` | v0.11.3 job/coordinator/Qt导出入口契约；等待重新人工验收 | 修改job identity、state/progress、worker、cancel/retry/close、fake、Qt路径/覆盖确认/错误投影或桌面导出闭环时读 |
 | `architecture/MOVIX_V2_ARCHITECTURE_V0_2.md` | v0.2 历史模块架构记录 | 回顾 UI / ViewModel 初始边界时读；当前边界先读 Context |
 | `architecture/MOVIX_V2_V0_3_PLAN.md` | v0.3 最小可编辑 Timeline 已完成记录 | 回顾选择、拖动移动、app 协调者、刷新 Scene、保存 Project JSON 时读 |
 | `architecture/MOVIX_V2_V0_4_PLAN.md` | v0.4 最小裁剪 Timeline 已完成记录 | 回顾单 Clip 向内裁剪、协调者、Qt 手柄与保存闭环时读 |
@@ -81,10 +84,10 @@ Qt Scene
 | `architecture/MOVIX_V2_V0_8_PLAN.md` | v0.8 全阶段已完成 | 回顾 media time resolver/语言无关向量、playhead/app、PyAV Qt 私有真实媒体预览、fixture 与阶段验收时读 |
 | `architecture/MOVIX_V2_V0_9_PLAN.md` | v0.9 全阶段已完成并最终验收 | 回顾真实素材探测/导入、最小 Qt 产品接入、显式 cadence scan、物理容器流绑定、与 binding 解耦的 A/V Clip 关系、连续音频逻辑时间、Project JSON v0.2、跨 Track 原子编辑和多成员 history 时读 |
 | `architecture/MOVIX_V2_V0_10_PLAN.md` | v0.10 全阶段已于 2026-07-16 最终完成 | 回顾带声音 A/V 同步预览、processed-duration master、Qt transport、错误、生命周期和完成证据时读 |
-| `architecture/MOVIX_V2_V0_11_PLAN.md` | 设计已战略确认；v0.11.1/.2已完成；v0.11.3未授权 | 设计或实施最小硬切MP4、横/竖屏preset、plan/backend、原子输出、job/进度/取消、Qt入口和阶段拆分时读 |
+| `architecture/MOVIX_V2_V0_11_PLAN.md` | v0.11.1/.2已完成；v0.11.3 V2颜色bugfix自动完成、等待重新人工验收 | 设计或实施最小硬切MP4、颜色政策、原子输出、job/进度/取消、Qt入口和阶段拆分时读 |
 | `architecture/MOVIX_V2_PORTABILITY_STRATEGY.md` | desktop-first 下的可移植性与 Qt 正式产品边界 | 讨论桌面/未来移动顺序、Qt 产品职责、Core 可移植性、媒体/导出平台边界或未来原生 Core 时读 |
 | `adr/0001-desktop-playback-backend-and-master-clock.md` | 已接受；2026-07-16 终审并授权 v0.10.3 | 审核或实现第一代桌面 PyAV/QAudioSink backend、processed-duration master、格式协商、替换触发条件与真实设备验证时读 |
-| `adr/0002-desktop-export-codec-provider-and-distribution.md` | Accepted；v0.11.2已单独授权并回写证据；不自动授权v0.11.3/v0.12 | 审核桌面MP4开发/reference与release candidate provider、编码策略、PyAV/FFmpeg build、native AAC/MP4、GPL/LGPL、地区专利责任与分发证据时读 |
+| `adr/0002-desktop-export-codec-provider-and-distribution.md` | Accepted；v0.11.2证据已回写；v0.11.3已另行授权，v0.12未授权 | 审核桌面MP4开发/reference与release candidate provider、编码策略、PyAV/FFmpeg build、native AAC/MP4、GPL/LGPL、地区专利责任与分发证据时读 |
 
 ## 4. 文档分层
 
@@ -126,6 +129,7 @@ docs/media/AUDIO_PLAYBACK_RESOLUTION_V0_1.md
 docs/app/AV_PREVIEW_COORDINATION_V0_1.md
 docs/export/EXPORT_PLAN_V0_1.md
 docs/export/EXPORT_BACKEND_V0_1.md
+docs/export/EXPORT_COORDINATION_V0_1.md
 ```
 
 要求：
@@ -202,6 +206,7 @@ docs/
 ├── core/
 ├── formats/
 ├── media/
+├── export/
 └── app/
 ```
 

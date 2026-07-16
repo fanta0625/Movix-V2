@@ -17,13 +17,10 @@ from .profiles import (
     ProviderVariant,
     RateControlMode,
     SceneCutPolicy,
+    SourceColorPolicy,
     StreamTimeBasePolicy,
     TimestampOriginPolicy,
 )
-
-
-class SourceColorPolicy(str, Enum):
-    REQUIRE_DECLARED_SUPPORTED_SDR = "require_declared_supported_sdr"
 
 
 class ColorConversionPolicy(str, Enum):
@@ -134,7 +131,14 @@ def resolve_encoding_spec(
         raise TypeError("family must be an EncoderProfileFamily")
     if not isinstance(variant, ProviderVariant):
         raise TypeError("variant must be a ProviderVariant")
-    if family.profile_family is not EncoderProfileFamilyId.STANDARD_H264_SDR:
+    if (
+        family.profile_family is not EncoderProfileFamilyId.STANDARD_H264_SDR
+        or (family.profile_revision, family.source_color_policy)
+        not in {
+            (1, SourceColorPolicy.REQUIRE_DECLARED_SUPPORTED_SDR),
+            (2, SourceColorPolicy.ASSUME_UNSPECIFIED_HD_BT709_LIMITED),
+        }
+    ):
         raise _export_backend_error(
             ExportBackendErrorCode.PROFILE_NOT_FOUND,
             "Encoder profile family is not built into this Movix version",
@@ -167,7 +171,7 @@ def resolve_encoding_spec(
         ),
         encoder_input_pixel_format=variant.encoder_input_pixel_format,
         output_color_contract=plan.preset.video.output_color_contract,
-        source_color_policy=SourceColorPolicy.REQUIRE_DECLARED_SUPPORTED_SDR,
+        source_color_policy=family.source_color_policy,
         color_conversion_policy=ColorConversionPolicy.EXPLICIT_BT709_LIMITED,
         rate_control_mode=variant.rate_control_mode,
         quality_value=variant.quality_value,

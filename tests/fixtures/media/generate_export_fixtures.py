@@ -16,7 +16,7 @@ DURATION_SECONDS = 4
 DEFAULT_OUTPUT_DIRECTORY = Path(__file__).parent
 
 
-def generate_fixtures(output_directory: Path) -> tuple[Path, Path]:
+def generate_fixtures(output_directory: Path) -> tuple[Path, Path, Path]:
     try:
         import av
     except ModuleNotFoundError as error:
@@ -26,9 +26,11 @@ def generate_fixtures(output_directory: Path) -> tuple[Path, Path]:
     output_directory.mkdir(parents=True, exist_ok=True)
     multi = output_directory / "export_bt709_multistream.mp4"
     vfr = output_directory / "export_bt709_vfr.mp4"
+    unspecified_hd = output_directory / "export_unspecified_hd_720p.mp4"
     _write_multistream(av, multi)
     _write_vfr(av, vfr)
-    return multi, vfr
+    _write_unspecified_hd(av, unspecified_hd)
+    return multi, vfr, unspecified_hd
 
 
 def _write_multistream(av: object, path: Path) -> None:
@@ -79,6 +81,38 @@ def _write_vfr(av: object, path: Path) -> None:
             frame = _video_frame(av, index, 25, 2)
             frame.pts = pts
             frame.time_base = time_base
+            for packet in stream.encode(frame):
+                container.mux(packet)
+        for packet in stream.encode():
+            container.mux(packet)
+
+
+def _write_unspecified_hd(av: object, path: Path) -> None:
+    rate = Fraction(25)
+    with av.open(
+        str(path),
+        mode="w",
+        format="mp4",
+        options={"movflags": "+faststart"},
+    ) as container:
+        stream = container.add_stream("mpeg4", rate=rate)
+        stream.width = 1_280
+        stream.height = 720
+        stream.pix_fmt = "yuv420p"
+        stream.bit_rate = 250_000
+        stream.gop_size = 25
+        stream.time_base = Fraction(1, 25)
+        stream.codec_context.time_base = stream.time_base
+        stream.metadata["title"] = "unspecified-hd-720p"
+        for index in range(2):
+            frame = av.VideoFrame(1_280, 720, "rgb24")
+            color = (32, 96, 192) if index == 0 else (192, 96, 32)
+            row = bytes(color) * frame.width
+            plane = frame.planes[0]
+            padding = bytes(plane.line_size - frame.width * 3)
+            plane.update(b"".join(row + padding for _ in range(frame.height)))
+            frame.pts = index
+            frame.time_base = Fraction(1, 25)
             for packet in stream.encode(frame):
                 container.mux(packet)
         for packet in stream.encode():

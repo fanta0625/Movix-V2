@@ -3,12 +3,12 @@
 ## 1. 状态与范围
 
 - 契约版本：`movix.export_backend.v0.1`
-- 实现阶段：Movix v2 v0.11.2
-- 状态：已实现并通过自动与真实 PyAV 编码验证，2026-07-16
+- 实现阶段：Movix v2 v0.11.2；source color profile V2于v0.11.3人工验收bugfix补充
+- 状态：backend与V2 bugfix已通过自动/真实PyAV编码验证，等待v0.11.3重新人工验收，2026-07-16
 - Python 公共入口：`movix.export`
 - 架构决策：Accepted ADR-0002
 
-本契约固定第一代离线 MP4 reference backend 的纯策略、输入时间、颜色、capability、source revision、编码/mux、验证与原子发布行为。v0.11.2 是同步、协作取消的bounded pipeline；Movix自有decoded frame/audio block/descriptor/验证状态不随输出时长线性累计，但不把该证据扩大为第三方FFmpeg muxer内部或整个进程RSS的严格常量上限。公开 job 状态、worker、progress、retry、close 与 Qt 入口属于 v0.11.3。
+本契约固定第一代离线 MP4 reference backend 的纯策略、输入时间、颜色、capability、source revision、编码/mux、验证与原子发布行为。v0.11.2 是同步、协作取消的bounded pipeline；Movix自有decoded frame/audio block/descriptor/验证状态不随输出时长线性累计，但不把该证据扩大为第三方FFmpeg muxer内部或整个进程RSS的严格常量上限。v0.11.3已接入公开job/Qt并在人工验收bugfix中增加profile V2；两个provider revision、编码参数、OutputColorContract、preset、ExportPlan与Project JSON均未改变。job行为见`EXPORT_COORDINATION_V0_1.md`。
 
 本实现没有修改 Core、Project JSON、Simple Plan、editing history 或依赖范围。PyAV/FFmpeg 对象、frame、PCM、packet、container 与 file handle 只存在于 private `_pyav_backend.py` 生命周期。
 
@@ -35,7 +35,7 @@ export_with_pyav() / private PyAV backend
 
 ```text
 profile_family   = movix.standard-h264-sdr
-profile_revision = 1
+profile_revision = 1（严格声明）或 2（受限HD未声明假设）
 
 reference provider_id       = ffmpeg.libx264
 reference provider_revision = 1
@@ -44,11 +44,11 @@ Windows candidate provider_id       = ffmpeg.h264_mf
 Windows candidate provider_revision = 1
 ```
 
-policy 是类型化不可变值，不公开无约束 FFmpeg options 字典。显式 provider 失败只返回结构化错误；同一 job 不切换 provider、codec、pixel format、硬件或 CLI。
+`source_color_policy`归属`EncoderProfileFamily`：V1为`REQUIRE_DECLARED_SUPPORTED_SDR`，V2为`ASSUME_UNSPECIFIED_HD_BT709_LIMITED`。policy 是类型化不可变值，不公开无约束 FFmpeg options 字典。显式 provider 失败只返回结构化错误；同一 job 不切换 provider、codec、pixel format、硬件或 CLI。
 
 ### 2.3 ResolvedEncodingSpec
 
-纯 resolver 完整确定 provider identity、encoder、画布、精确 time base、输入 pixel/sample format、颜色转换、rate control、GOP、B-frame、profile/level、scene-cut、AAC-LC/bitrate、MP4/faststart、timestamp 与 metadata policy。capability 不参与填充或修改 spec。
+纯 resolver 完整确定 provider identity、encoder、画布、精确 time base、输入 pixel/sample format、`source_color_policy`、颜色转换、rate control、GOP、B-frame、profile/level、scene-cut、AAC-LC/bitrate、MP4/faststart、timestamp 与 metadata policy。capability 不参与填充或修改 spec。
 
 spec 不进入 Project JSON、Simple Plan、history 或 dirty；它原样进入 `ExportBackendRequest` 与 `ExportReceipt`，使输出可追溯到 profile/provider revision。
 
@@ -80,9 +80,20 @@ chroma subsampling  = 4:2:0
 - `ColorConversionPolicy.EXPLICIT_BT709_LIMITED`：backend 明确转换；
 - `encoder_input_pixel_format`：libx264 为 `yuv420p`，h264_mf 为 `nv12`。
 
-第一代 source policy 是 `REQUIRE_DECLARED_SUPPORTED_SDR`。primaries、transfer、matrix、range、SAR 或 bit depth 缺失/未知，HDR/广色域，或不能证明为 square-pixel 8-bit SDR BT.709 limited 时返回 `export_source_color_unsupported`。backend 不调用 FFmpeg 默认猜测；通过检查后仍显式指定 input/output colorspace/range 并验证输出 metadata。
+`STANDARD_H264_SDR_V1(profile_revision=1)`保持原严格政策`REQUIRE_DECLARED_SUPPORTED_SDR`：primaries、transfer、matrix、range全部必须明确为BT.709 limited；缺失和冲突都返回`export_source_color_unsupported`，不追溯放宽。
 
-## 4. 固定 profile revision 1
+`STANDARD_H264_SDR_V2(profile_revision=2)`使用`ASSUME_UNSPECIFIED_HD_BT709_LIMITED`。`SourceColorObservation`以`UNSPECIFIED/TARGET/CONFLICTING`三态保存dynamic-range派生、primaries、transfer、matrix与range，并保留原始FFmpeg整数值；不得再把缺失和明确冲突都压成`None`。V2只在以下条件全部满足时补齐缺失字段：
+
+- decoded source为8-bit 4:2:0且明确SAR 1:1；
+- `max(width,height) >= 1280`且`min(width,height) >= 720`，允许横竖互换；
+- primaries/transfer/matrix/range每个字段只能是TARGET或UNSPECIFIED；已声明字段必须为目标值；
+- 至少一个字段UNSPECIFIED，补齐值固定为BT.709 primaries/transfer/matrix与limited range。
+
+任一明确full range、BT.2020/P3/其他广色域、PQ/HLG/其他HDR transfer、10/12-bit、4:2:2/4:4:4/RGB、非方形像素或未声明颜色的SD/低分辨率素材继续结构化拒绝。FFmpeg把unknown/BT.709/BT.2020/P3、PQ/HLG和limited/full表达为不同值；Movix先分类再决策，不能依赖filter/provider默认值。
+
+成功使用V2假设时，`ExportReceipt.color_assumptions`包含结构化`SourceColorAssumption(code="assumed_bt709_limited", asset_id, core_stream_id, uri, assumed_fields, width, height)`；`receipt.source_color_policy`从完整spec公开。完全声明的BT.709 limited source不产生assumption。通过政策检查后，backend仍显式指定input/output BT.709 limited并验证输出metadata。
+
+## 4. 固定 provider revision 1
 
 ### 4.1 libx264 reference v1
 
@@ -223,6 +234,8 @@ RGB round-trip指标受colorspace conversion主导，只作可重复回归证据
 
 自动证据：export/media定向`155 passed`；全量`663 passed、0 skipped`。常量状态测试覆盖20,000个decoded video frame、20,000个decoded audio frame和100,000个audio descriptor；六个backend phase的取消、verify/publish失败、发布后无I/O、旧目标保护和job temp清理均有回归。真实PyAV/libx264/h264_mf/MP4测试均实际执行。
 
+v0.11.3颜色bugfix证据：全量`705 passed、0 skipped`。V1继续拒绝无标记HD；V2接受全部/部分缺失的合格HD字段，逐项拒绝明确full/BT.2020/PQ、10-bit、4:2:2、RGB、非方形像素与未标记SD；冲突失败不发布target。`export_unspecified_hd_720p.mp4`由脚本生成并让四个颜色字段保持unspecified，libx264 v1与h264_mf software candidate v1均实际通过V2共同输出合同，provider revision未升级。重新生成的160×96 sync fixture显式声明BT.709 limited，完整30秒Project真实导出750帧且assumption为空。用户本机未入Git的2560×1440 H.264/AAC `test1.mp4`完整导出315帧，receipt记录四字段`assumed_bt709_limited`，输出重新打开验证为1920×1080 H.264/AAC、BT.709 limited、首PTS 0、faststart。
+
 ## 12. 限制与下一阶段
 
 - profile spike使用程序生成的talking-head/运动/细节代理，不等同真实真人讲话素材的感知质量验收；正式profile升级前仍应补充获许可真人素材与人工伪影检查。
@@ -230,5 +243,5 @@ RGB round-trip指标受colorspace conversion主导，只作可重复回归证据
 - AAC tail门槛已验证当前FFmpeg组合；跨允许版本仍需CI/发布矩阵。
 - 常量状态回归只约束Movix持有的decoded frame/audio descriptor/验证对象；尚无覆盖任意长真实MP4与不同FFmpeg构建的进程RSS上限证据。
 - 无完整source内容哈希；无directory-fsync portability保证；无subprocess强取消。
-- v0.11.3尚未实现公开coordinator/worker/progress/Qt入口；不得把v0.11全阶段标记完成。
+- v0.11.3已实现公开coordinator/worker/progress/Qt入口，当前等待Windows交互人工验收；长期行为见`EXPORT_COORDINATION_V0_1.md`。人工确认前仍不得把v0.11全阶段标记完成。
 - v0.12仍负责受控no-GPL/no-nonfree build、wheel/DLL/installer、SBOM、notices、对应源码、Windows矩阵和正式法律/发布审批。

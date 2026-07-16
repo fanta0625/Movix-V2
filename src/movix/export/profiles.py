@@ -8,6 +8,13 @@ class EncoderProfileFamilyId(str, Enum):
     STANDARD_H264_SDR = "movix.standard-h264-sdr"
 
 
+class SourceColorPolicy(str, Enum):
+    REQUIRE_DECLARED_SUPPORTED_SDR = "require_declared_supported_sdr"
+    ASSUME_UNSPECIFIED_HD_BT709_LIMITED = (
+        "assume_unspecified_hd_bt709_limited"
+    )
+
+
 class ProviderId(str, Enum):
     LIBX264 = "ffmpeg.libx264"
     H264_MF = "ffmpeg.h264_mf"
@@ -48,6 +55,7 @@ class StreamTimeBasePolicy(str, Enum):
 class EncoderProfileFamily:
     profile_family: EncoderProfileFamilyId
     profile_revision: int
+    source_color_policy: SourceColorPolicy
 
     def __post_init__(self) -> None:
         if not isinstance(self.profile_family, EncoderProfileFamilyId):
@@ -58,6 +66,8 @@ class EncoderProfileFamily:
             or self.profile_revision <= 0
         ):
             raise ValueError("profile_revision must be a positive integer")
+        if not isinstance(self.source_color_policy, SourceColorPolicy):
+            raise TypeError("source_color_policy must be a SourceColorPolicy")
 
 
 @dataclass(frozen=True, slots=True)
@@ -131,6 +141,13 @@ class ProviderVariant:
 STANDARD_H264_SDR_V1 = EncoderProfileFamily(
     profile_family=EncoderProfileFamilyId.STANDARD_H264_SDR,
     profile_revision=1,
+    source_color_policy=SourceColorPolicy.REQUIRE_DECLARED_SUPPORTED_SDR,
+)
+
+STANDARD_H264_SDR_V2 = EncoderProfileFamily(
+    profile_family=EncoderProfileFamilyId.STANDARD_H264_SDR,
+    profile_revision=2,
+    source_color_policy=SourceColorPolicy.ASSUME_UNSPECIFIED_HD_BT709_LIMITED,
 )
 
 LIBX264_REFERENCE_V1 = ProviderVariant(
@@ -197,7 +214,9 @@ __all__ = [
     "ProviderVariant",
     "RateControlMode",
     "STANDARD_H264_SDR_V1",
+    "STANDARD_H264_SDR_V2",
     "SceneCutPolicy",
+    "SourceColorPolicy",
     "StreamTimeBasePolicy",
     "TimestampOriginPolicy",
 ]

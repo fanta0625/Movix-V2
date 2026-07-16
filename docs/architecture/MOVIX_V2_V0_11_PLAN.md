@@ -2,10 +2,10 @@
 
 ## 文档状态
 
-- 状态：设计已于 2026-07-16 经战略总对话确认；v0.11.1 与 v0.11.2 均已实现并通过自动验收，阶段停止在 v0.11.3 门槛前。
+- 状态：设计已于 2026-07-16 经战略总对话确认；v0.11.1 与 v0.11.2 均已完成；v0.11.3首轮人工验收发现的未声明HD颜色问题已由`STANDARD_H264_SDR_V2`受限假设bugfix完成自动与真实导出验证，等待Windows交互颜色/A/V重新验收。人工确认前v0.11仍未完成。
 - 设计日期：2026-07-16。
 - 特殊阶段状态：v0.10.1–v0.10.4 已完成；用户已于 2026-07-16 确认真实窗口、扬声器同步和操作手感人工验收通过，v0.10 最终关闭。
-- 实施门槛：v0.11.1 已完成；ADR-0002 已接受；v0.11.2 已于 2026-07-16 获单独授权并完成。v0.11.3 尚未获得实现授权，不得自行进入 coordinator/Qt 接入。
+- 实施门槛：v0.11.1 已完成；ADR-0002 已接受；v0.11.2 已完成；v0.11.3 V2颜色政策bugfix已完成自动验收。当前门槛是Windows交互重新人工验收，不得进入v0.12。
 - 依赖状态：本设计不新增或修改依赖；继续评估现有 `av>=16,<18` 与 bundled FFmpeg。任何依赖范围、encoder provider 或非调优契约变化必须重新战略确认。
 - 真实来源：本计划记录战略确认后的 v0.11 目标架构与阶段契约；当前 Core/Project/media 行为仍分别以现有契约、代码与测试为准。实施后形成的公开行为必须另写长期契约并由测试固定。H.264 encoder provider、编码策略与分发边界以已接受的 ADR-0002 为准。
 
@@ -191,7 +191,7 @@ ADR-0002 已接受开发与正式分发分层：v0.11.2 的开发/reference back
 2. 缺少任一能力时返回结构化错误；不得自动退到 MPEG-4 Part 2、无声文件、其他 H.264 provider 或 ffmpeg CLI。
 3. 开发与正式 release provider 必须由显式 build/job profile 固定，运行中不得在 `libx264`、`h264_mf`、硬件 encoder 或 CLI 间 fallback。PyAV wheel/FFmpeg 构建来源、native AAC/MP4、filters、桌面分发责任与替换条件见已接受的 ADR-0002。
 4. 本计划不升级或修改 `av>=16,<18`，也不把当前环境的 encoder 集合写成依赖范围保证。
-5. ADR-0002 的接受与 v0.11.2 的单独授权已分别完成；这不授权v0.11.3/v0.12。正式受控no-GPL/no-nonfree build、wheel/DLL、installer、SBOM、许可证材料与法律/发布审批属于v0.12。
+5. ADR-0002 的接受、v0.11.2 与 v0.11.3 的单独授权已分别完成；这不授权v0.12。正式受控no-GPL/no-nonfree build、wheel/DLL、installer、SBOM、许可证材料与法律/发布审批属于v0.12。
 
 参考官方资料：
 
@@ -383,7 +383,7 @@ decoded coded image
 
 不允许 stretch 或 crop。正交 mirror/rotation 使用 PyAV `Filter.Graph` 驱动 FFmpeg `hflip`/`transpose` 等成熟 filter；缩放与 pixel-format/color conversion 使用 PyAV/FFmpeg 成熟能力。不能在 Python 中手写逐 pixel 旋转、缩放或颜色转换。PyAV 官方 API支持 [filter graph](https://pyav.org/docs/stable/api/filter.html) 以及 [明确 width、height、format 与 interpolation 的 reformat](https://pyav.org/docs/stable/api/video.html#video-reformatters)。输出宽高必须为正偶数；所需 filter 在 preflight 中缺失时结构化失败。
 
-必须区分 `output_color_contract`、真实 probe/decode 得到的 `source_color_observation`、backend 执行的 `color_conversion` 与 `encoder_input_pixel_format`。输出合同固定为 SDR BT.709 primaries/transfer/matrix、limited range、square pixel、8-bit 4:2:0；`libx264` variant 可使用 `yuv420p`，`h264_mf` variant 可使用 `nv12`，两者内存布局不同但必须满足同一外部颜色合同。缺失、未知、HDR/广色域、alpha、非 square-pixel 或无法安全归一化的 source observation 第一代一律结构化拒绝，不得依赖 FFmpeg 默认猜测；若以后允许明确假设，必须通过新版本政策和战略确认。
+必须区分 `output_color_contract`、真实 probe/decode 得到的 `source_color_observation`、backend 执行的 `color_conversion` 与 `encoder_input_pixel_format`。输出合同固定为 SDR BT.709 primaries/transfer/matrix、limited range、square pixel、8-bit 4:2:0；`libx264` variant 可使用 `yuv420p`，`h264_mf` variant 可使用 `nv12`，两者内存布局不同但必须满足同一外部颜色合同。原V1对缺失、未知、HDR/广色域、alpha、非 square-pixel 或无法安全归一化的source observation一律结构化拒绝。后续人工验收已按本句门槛获得战略授权，以profile V2增加受限HD未声明假设；V1历史行为不改，详见20.1节。
 
 ## 7. linked original audio、sample grid 与 AAC
 
@@ -524,7 +524,7 @@ class ExportState:
 
 progress 是可丢弃 observation，不写 Project。百分比由整数 counts 派生；不得用 packet bytes 或 wall-clock 猜 Timeline 进度。
 
-v0.11.2 只增加内部/诊断 `ExportPhase`：`RESOLVE`、`PREFLIGHT`、`RENDER`、`FLUSH`、`VERIFY`、`PUBLISH`。它用于错误定位和 receipt，不是第二套公开 job 状态机；公开 `ExportStatus`、progress、cancel、retry 与 close 仍由 v0.11.3 统一建立。
+v0.11.2 只增加内部/诊断 `ExportPhase`：`RESOLVE`、`PREFLIGHT`、`RENDER`、`FLUSH`、`VERIFY`、`PUBLISH`。它用于错误定位和 receipt，不是第二套公开 job 状态机；v0.11.3已统一建立公开 `ExportStatus`、progress、cancel、retry 与 close，长期行为见`docs/export/EXPORT_COORDINATION_V0_1.md`。
 
 v0.11.2 backend的协作取消在上述每个phase边界检查；内部取消异常必须在同步backend入口统一转换为公开`ExportBackendError(CANCELLED)`并保留真实phase，不得向调用方泄漏private异常或把所有取消误报为`RENDER`。
 
@@ -658,7 +658,7 @@ v0.11.2 的稳定 backend 错误层至少覆盖 `PROFILE_NOT_FOUND`、`PROVIDER_
 7. video-only；
 8. unbound、offline、corrupt、PTS discontinuity 错误工程。
 
-真实 PTS cadence fixture 还必须覆盖 25→30、25→50、50→25 与 VFR→CFR；颜色 fixture 覆盖可证明 BT.709 source，以及 missing/unknown/HDR/unsupported source observation 的结构化拒绝。
+真实 PTS cadence fixture 还必须覆盖 25→30、25→50、50→25 与 VFR→CFR；颜色fixture覆盖显式BT.709、V1 missing拒绝、V2合格HD missing假设，以及明确HDR/full/unsupported observation拒绝。
 
 生成脚本、README、许可来源和 SHA-256 必须提交；测试不依赖用户私有媒体。
 
@@ -740,7 +740,7 @@ v0.11 只有同时满足以下条件才完成：
 | VFR source frame ownership错误 | 重复/跳过错误画面 | raw frame PTS + zero-order hold；禁止 average-rate索引 |
 | 长 GOP seek/decode成本 | hard cut多时慢 | segment内顺序 decode、按 source locality复用私有 decode session；先正确后优化 |
 | 1080p 横/竖屏对低配机成本高 | letterbox或导出慢 | 两个受限 preset 均实测峰值内存/耗时；不自动猜方向；更多画布留后续 |
-| source color metadata 缺失、未知或不受支持 | 无法证明满足固定 BT.709 limited 输出合同 | v0.11.2 显式 observation/conversion；第一代结构化拒绝，不让 FFmpeg 默认猜测 |
+| source color metadata 缺失、未知或不受支持 | 常见HD素材无法导出，或错误假设HDR/full source | V1保持严格；V2只补合格HD的UNSPECIFIED三态，CONFLICTING始终拒绝；assumption进入结构化receipt，不让FFmpeg默认猜测 |
 | hard cut resampler状态泄漏 | 跨 cut 音频污染 | 每 segment reset/flush/crop，absolute grid marker测试 |
 | no-clobber跨文件系统能力差异 | 无法保证目标不被竞态覆盖 | same-dir temp + atomic no-clobber capability；不支持即失败 |
 | PyAV第三方调用不可取消 | close慢或挂起 | cooperative checkpoints；重复证据超门槛时评估 subprocess/CLI |
@@ -786,9 +786,15 @@ v0.11 只有同时满足以下条件才完成：
 
 ### v0.11.3 ExportCoordinator、Qt入口与阶段验收
 
+状态：首轮自动实现及V2颜色bugfix自动验收均已完成，等待Windows交互桌面重新人工验收。人工验收完成前不得关闭v0.11或进入v0.12。
+
 目标：实现 job identity、progress/cancel/retry/close、composition root 与最小 Qt UI，完成自动和真实 Windows 导出闭环。
 
 完成门槛：rapid cancel/close无 retained worker/temp；target原子性、Project 语义 snapshot、媒体 revision变化、结构化错误与横/竖屏人工系统播放器验收通过；v0.11 文档最终收尾。
+
+首轮自动证据：新增平台无关`ExportCoordinator`、公开纯state/progress/error/port、`FakeExportBackend`与单worker；PyAV backend按实际video frame/audio sample counts报告进度；formal Qt composition提供无默认方向的横/竖屏选择、MP4路径、overwrite确认、取消/重试、结构化错误和系统播放器入口。20,000-frame状态、rapid start/cancel/close、stale event、Project/history只读、edit/undo/redo snapshot、Qt offscreen和真实backend coordinator均已覆盖。首轮v0.11/export/app/UI定向103 passed；全量685 passed、0 skipped；后续V2证据见20.1节。
+
+未完成：Windows交互桌面横屏/竖屏、bound sync、multistream、video-only、unbound/offline/媒体变化、取消、existing target和系统播放器主观画面/声音/同步/结束行为验收。offscreen不能替代这些证据。
 
 不为文件数量机械拆分更多子版本。若 v0.11.2 的 codec/provider证据推翻 ADR，停止并回流，不进入 Qt接入。
 
@@ -798,7 +804,7 @@ v0.12 负责 Movix-controlled no-GPL/no-nonfree FFmpeg/PyAV build、正式 wheel
 
 ## 16. 可复制实施提示词
 
-v0.10人工验收、v0.11.1与v0.11.2自动验收均已通过。v0.11.1、ADR-0002和v0.11.2提示词保留作历史实施记录；v0.11.3仍需战略总对话单独授权。
+v0.10人工验收、v0.11.1与v0.11.2自动验收均已通过。v0.11.1、ADR-0002和v0.11.2提示词保留作历史实施记录；v0.11.3已完成自动实现与验收，等待人工验收。
 
 ### 16.1 v0.11.1 提示词
 
@@ -891,8 +897,9 @@ v0.10人工验收、v0.11.1与v0.11.2自动验收均已通过。v0.11.1、ADR-00
 13. 编码采用 `ExportPlan + EncoderProfileFamily/ProviderVariant -> ResolvedEncodingSpec -> CapabilityReport/PreparedSession -> ProviderAdapter/backend` 四段式契约。capability 只能接受或拒绝完整 spec。
 14. 第一代输出颜色合同固定为 SDR BT.709 primaries/transfer/matrix、limited、square pixel、8-bit 4:2:0；v0.11.2 已补齐纯DTO/vectors/tests/contract并落实显式转换/验证。
 15. v0.11.2 负责 reference backend、编码政策/spec、实际输出合规与 `h264_mf` 非分发 spike；v0.12 负责受控 build、正式 installer/SBOM/许可证材料、法律/发布审批和最终批准或替换 release candidate。
+16. v0.11.3人工验收颜色bugfix新增`STANDARD_H264_SDR_V2`：只对合格HD source的真正UNSPECIFIED字段承担BT.709 limited假设；V1严格政策与两个provider revision均保持不变，假设进入结构化receipt。
 
-ADR-0002长期决策与v0.11.2实施均已完成。当前阶段门槛转为：v0.11.3尚未获得战略总对话的单独实现授权。当前h264_mf单机技术验证不代表正式Windows build/installer已存在、跨平台/播放器矩阵或法律审批已完成。
+ADR-0002长期决策与v0.11.2实施均已完成。v0.11.3已完成自动实现与验收，等待Windows交互人工验收。当前h264_mf单机技术验证不代表正式Windows build/installer已存在、跨平台/播放器矩阵或法律审批已完成。
 
 ## 18. v0.11.1 实施验收记录
 
@@ -925,4 +932,39 @@ source revision 收尾新增 canonical signature/comparison、显式 Project dir
 
 验收：export/media定向155 passed；全量663 passed、0 skipped；`compileall`与`git diff --check`通过，真实PyAV/libx264/h264_mf测试实际执行。依赖仍为`av>=16,<18`，未修改Core、Project JSON、Simple Plan、history、Qt或依赖。pytest进程退出码为0，但当前Windows环境在测试总结后仍输出pytest临时目录清理`PermissionError`，不计为测试失败，也不声称已修复该环境问题。详细环境、参数、耗时/内存、输出合同和风险见`docs/export/EXPORT_BACKEND_V0_1.md`。
 
-阶段结论：v0.11.2完成；v0.11.3 ExportCoordinator/Qt入口尚未开始且未获授权，v0.11全阶段仍未完成。
+阶段结论（当时）：v0.11.2完成时，v0.11.3 ExportCoordinator/Qt入口尚未开始且未获授权。v0.11.3后续已另行授权并完成自动实现，当前状态见下节。
+
+## 20. v0.11.3 自动实施验收记录
+
+2026-07-16完成自动范围：
+
+- `movix.export`新增不可变`ExportState/ExportProgress/ExportError`、`ExportBackendPort/ExportCallbacks`、唯一job identity、单active job、单bounded worker、stale过滤、cancel/retry/close与公开fake；
+- v0.11.2 PyAV backend新增六阶段observation及按实际video frame/audio sample累计的确定性progress callback，不改变profile/provider revision；
+- retry复用同一immutable plan/spec并生成新job identity；start之后的edit/undo/redo/save不改变正在导出的Project语义；
+- `ExportPanel/QtExportController`只提交显式横/竖屏preset、MP4 path与确认后的replace intent，轮询纯state并映射结构化错误；completed目标可按用户点击交给系统播放器；
+- `examples/timeline_viewer.py`首轮composition显式组装profile/provider、Project目录context、export worker和close顺序；V2 bugfix后正式profile更新为`STANDARD_H264_SDR_V2`，provider仍为`LIBX264_REFERENCE_V1`；app未导入PyAV/PySide6，Qt未读取Project或解析source/sample/PTS/codec；
+- cancel/backend failure不改变Project/history/dirty，existing target/no-clobber/replace仍由既有atomic backend守护；rapid lifecycle无retained Future、thread或fake job；
+- 新增长期契约`docs/export/EXPORT_COORDINATION_V0_1.md`并登记索引。
+
+首轮自动验收：v0.11/export/app/UI定向103 passed；全量685 passed、0 skipped。V2颜色bugfix完成后基线为705 passed、0 skipped，详见20.1节。pytest进程退出码为0，但测试总结后仍出现既有Windows临时目录清理`PermissionError`，不计为测试失败，也不声称已修复该环境问题。
+
+阶段结论（首轮自动实现）：v0.11.3自动实现完成后进入Windows交互人工验收。人工验收发现严格V1颜色政策拒绝自有未标记低分辨率fixture与常见未标记HD真实素材；战略总对话随后授权V2受限假设bugfix。修复和重新人工确认前不得把v0.11标记完成或进入v0.12。
+
+### 20.1 人工验收颜色政策 bugfix（自动完成，等待重新人工验收）
+
+战略授权新增`STANDARD_H264_SDR_V2(profile_revision=2)`，颜色政策归属`EncoderProfileFamily`并进入`ResolvedEncodingSpec/ExportReceipt`；V1严格政策保持不变，既有两个provider revision不变。V2只可对8-bit 4:2:0、明确SAR 1:1、至少1280×720（允许横竖互换）的素材，将缺失的primaries/transfer/matrix/range显式补作BT.709 limited；任何已声明字段必须相容。明确full range、BT.2020/P3/其他广色域、PQ/HLG/HDR、10/12-bit、4:2:2/4:4:4/RGB、非方形像素与未声明颜色的SD/低分辨率继续拒绝。
+
+`SourceColorObservation`必须区分`UNSPECIFIED/TARGET/CONFLICTING`，成功假设必须以结构化`assumed_bt709_limited`进入receipt/诊断。自有160×96 sync fixture应重新生成并显式标记BT.709 limited；另增可再生成无标记1280×720短fixture。用户本机`E:\projects\movix-test\test1.mp4`只作真实回归，不进入Git。
+
+实现与证据：
+
+- `SourceColorPolicy`已移入`EncoderProfileFamily`；V1为严格声明，V2为受限HD假设，完整policy进入`ResolvedEncodingSpec`并可从`ExportReceipt.source_color_policy`读取；
+- observation保留五项`UNSPECIFIED/TARGET/CONFLICTING`状态和四个原始FFmpeg整数；V2只补真正缺失字段，任一冲突、full/PQ/BT.2020、高位深、非4:2:0/RGB、非方形像素或未标记SD均拒绝；
+- `ExportReceipt.color_assumptions`以`SourceColorAssumption(code="assumed_bt709_limited", ...)`结构化记录source identity、字段、宽高；
+- `STANDARD_H264_SDR_V1`、`LIBX264_REFERENCE_V1`、`H264_MF_SOFTWARE_CANDIDATE_V1`保持原revision/参数；正式Qt composition只把profile family切到V2；OutputColorContract、preset、ExportPlan与Project JSON未改；
+- 自有160×96 sync fixture已重新生成并显式写入BT.709 limited，SHA-256更新；新增2帧1280×720无颜色标记fixture及生成脚本/SHA；
+- V1继续拒绝无标记HD；V2接受全部/部分缺失，逐项冲突和包络外输入拒绝且不发布；libx264/h264_mf均实际完成V2无标记HD共同合同；
+- 完整sync Project真实导出750帧且assumption为空；不入Git的`test1.mp4`真实导出315帧H.264/AAC，receipt记录四字段假设并重新打开验证为BT.709 limited、首PTS 0、faststart；
+- 全量705 passed、0 skipped；v0.11/export/app/UI定向124 passed；`python -m compileall -q src tests examples`与`git diff --check`通过。pytest退出码0，仍有既有Windows临时目录清理`PermissionError`。
+
+阶段结论：V2颜色bugfix自动实现完成，等待用户用系统播放器检查`test1-movix-v0113-v2.mp4`是否存在灰雾、黑位压缩、偏色或A/V异常，并继续完成横/竖屏、覆盖、取消与关闭等人工清单。重新人工确认前v0.11仍未完成。

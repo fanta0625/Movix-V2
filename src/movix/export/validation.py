@@ -2,42 +2,124 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass
+from enum import Enum
 
 from .errors import ExportBackendErrorCode, ExportPhase, _export_backend_error
-from .models import (
-    ExportColorMatrix,
-    ExportColorPrimaries,
-    ExportColorRange,
-    ExportColorTransfer,
-    ExportDynamicRange,
-)
+from .models import ExportChromaSubsampling
+from .profiles import SourceColorPolicy
 from .resolving import ResolvedEncodingSpec
+
+
+class SourceColorFieldState(str, Enum):
+    UNSPECIFIED = "unspecified"
+    TARGET = "target"
+    CONFLICTING = "conflicting"
 
 
 @dataclass(frozen=True, slots=True)
 class SourceColorObservation:
-    dynamic_range: ExportDynamicRange | None
-    primaries: ExportColorPrimaries | None
-    transfer: ExportColorTransfer | None
-    matrix: ExportColorMatrix | None
-    range: ExportColorRange | None
+    dynamic_range: SourceColorFieldState
+    primaries: SourceColorFieldState
+    transfer: SourceColorFieldState
+    matrix: SourceColorFieldState
+    range: SourceColorFieldState
     sample_aspect_ratio_numerator: int | None
     sample_aspect_ratio_denominator: int | None
+    width: int
+    height: int
     bit_depth: int | None
+    chroma_subsampling: ExportChromaSubsampling | None
     pixel_format: str
+    raw_primaries: int | None = None
+    raw_transfer: int | None = None
+    raw_matrix: int | None = None
+    raw_range: int | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.pixel_format, str) or not self.pixel_format:
             raise ValueError("SourceColorObservation pixel_format must be non-empty")
         for field, value in (
+            ("dynamic_range", self.dynamic_range),
+            ("primaries", self.primaries),
+            ("transfer", self.transfer),
+            ("matrix", self.matrix),
+            ("range", self.range),
+        ):
+            if not isinstance(value, SourceColorFieldState):
+                raise TypeError(f"{field} must be a SourceColorFieldState")
+        for field, value in (
             ("sample_aspect_ratio_numerator", self.sample_aspect_ratio_numerator),
             ("sample_aspect_ratio_denominator", self.sample_aspect_ratio_denominator),
+            ("width", self.width),
+            ("height", self.height),
             ("bit_depth", self.bit_depth),
         ):
             if value is not None and (
                 isinstance(value, bool) or not isinstance(value, int) or value <= 0
             ):
                 raise ValueError(f"{field} must be positive or None")
+        if self.chroma_subsampling is not None and not isinstance(
+            self.chroma_subsampling,
+            ExportChromaSubsampling,
+        ):
+            raise TypeError(
+                "chroma_subsampling must be ExportChromaSubsampling or None"
+            )
+        for field, value in (
+            ("raw_primaries", self.raw_primaries),
+            ("raw_transfer", self.raw_transfer),
+            ("raw_matrix", self.raw_matrix),
+            ("raw_range", self.raw_range),
+        ):
+            if value is not None and (
+                isinstance(value, bool) or not isinstance(value, int) or value < 0
+            ):
+                raise ValueError(f"{field} must be non-negative or None")
+
+
+@dataclass(frozen=True, slots=True)
+class SourceColorDecision:
+    assumed_fields: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        fields = tuple(self.assumed_fields)
+        allowed = {"primaries", "transfer", "matrix", "range"}
+        if any(field not in allowed for field in fields):
+            raise ValueError("SourceColorDecision contains an unsupported field")
+        object.__setattr__(self, "assumed_fields", tuple(sorted(set(fields))))
+
+    @property
+    def assumed_bt709_limited(self) -> bool:
+        return bool(self.assumed_fields)
+
+
+@dataclass(frozen=True, slots=True)
+class SourceColorAssumption:
+    code: str
+    asset_id: str
+    core_stream_id: str
+    uri: str
+    assumed_fields: tuple[str, ...]
+    width: int
+    height: int
+
+    def __post_init__(self) -> None:
+        if self.code != "assumed_bt709_limited":
+            raise ValueError("SourceColorAssumption code is unsupported")
+        for field, value in (
+            ("asset_id", self.asset_id),
+            ("core_stream_id", self.core_stream_id),
+            ("uri", self.uri),
+        ):
+            if not isinstance(value, str) or not value:
+                raise ValueError(f"{field} must be non-empty")
+        decision = SourceColorDecision(self.assumed_fields)
+        if not decision.assumed_bt709_limited:
+            raise ValueError("SourceColorAssumption requires assumed fields")
+        object.__setattr__(self, "assumed_fields", decision.assumed_fields)
+        for field, value in (("width", self.width), ("height", self.height)):
+            if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+                raise ValueError(f"{field} must be positive")
 
 
 @dataclass(frozen=True, slots=True)
@@ -119,42 +201,78 @@ class _AudioBlockPartitionValidator:
 def validate_source_color(
     observation: SourceColorObservation,
     spec: ResolvedEncodingSpec,
-) -> None:
+) -> SourceColorDecision:
     if not isinstance(observation, SourceColorObservation):
         raise TypeError("observation must be a SourceColorObservation")
     if not isinstance(spec, ResolvedEncodingSpec):
         raise TypeError("spec must be a ResolvedEncodingSpec")
-    supported = (
-        observation.dynamic_range is ExportDynamicRange.SDR
-        and observation.primaries is ExportColorPrimaries.BT709
-        and observation.transfer is ExportColorTransfer.BT709
-        and observation.matrix is ExportColorMatrix.BT709
-        and observation.range is ExportColorRange.LIMITED
-        and observation.sample_aspect_ratio_numerator == 1
+    envelope_supported = (
+        observation.sample_aspect_ratio_numerator == 1
         and observation.sample_aspect_ratio_denominator == 1
         and observation.bit_depth == 8
+        and observation.chroma_subsampling is ExportChromaSubsampling.YUV420
     )
-    if not supported:
-        raise _export_backend_error(
-            ExportBackendErrorCode.SOURCE_COLOR_UNSUPPORTED,
-            "Source color metadata cannot be safely normalized by v0.11.2",
-            ExportPhase.PREFLIGHT,
-            details={
-                "dynamic_range": observation.dynamic_range,
-                "primaries": observation.primaries,
-                "transfer": observation.transfer,
-                "matrix": observation.matrix,
-                "range": observation.range,
-                "sample_aspect_ratio_numerator": (
-                    observation.sample_aspect_ratio_numerator
-                ),
-                "sample_aspect_ratio_denominator": (
-                    observation.sample_aspect_ratio_denominator
-                ),
-                "bit_depth": observation.bit_depth,
-                "pixel_format": observation.pixel_format,
-            },
+    fields = {
+        "primaries": observation.primaries,
+        "transfer": observation.transfer,
+        "matrix": observation.matrix,
+        "range": observation.range,
+    }
+    has_conflict = (
+        observation.dynamic_range is SourceColorFieldState.CONFLICTING
+        or any(value is SourceColorFieldState.CONFLICTING for value in fields.values())
+    )
+    assumed_fields = tuple(
+        field
+        for field, value in fields.items()
+        if value is SourceColorFieldState.UNSPECIFIED
+    )
+    fully_declared_target = (
+        observation.dynamic_range is SourceColorFieldState.TARGET
+        and all(value is SourceColorFieldState.TARGET for value in fields.values())
+    )
+    allowed_assumption = (
+        spec.source_color_policy
+        is SourceColorPolicy.ASSUME_UNSPECIFIED_HD_BT709_LIMITED
+        and not has_conflict
+        and bool(assumed_fields)
+        and all(
+            value in (SourceColorFieldState.TARGET, SourceColorFieldState.UNSPECIFIED)
+            for value in fields.values()
         )
+        and max(observation.width, observation.height) >= 1_280
+        and min(observation.width, observation.height) >= 720
+    )
+    if envelope_supported and (fully_declared_target or allowed_assumption):
+        return SourceColorDecision(assumed_fields if allowed_assumption else ())
+    raise _export_backend_error(
+        ExportBackendErrorCode.SOURCE_COLOR_UNSUPPORTED,
+        "Source color metadata is outside the explicit profile policy",
+        ExportPhase.PREFLIGHT,
+        details={
+            "source_color_policy": spec.source_color_policy.value,
+            "dynamic_range": observation.dynamic_range.value,
+            "primaries": observation.primaries.value,
+            "transfer": observation.transfer.value,
+            "matrix": observation.matrix.value,
+            "range": observation.range.value,
+            "sample_aspect_ratio_numerator": (
+                observation.sample_aspect_ratio_numerator
+            ),
+            "sample_aspect_ratio_denominator": (
+                observation.sample_aspect_ratio_denominator
+            ),
+            "width": observation.width,
+            "height": observation.height,
+            "bit_depth": observation.bit_depth,
+            "chroma_subsampling": observation.chroma_subsampling,
+            "pixel_format": observation.pixel_format,
+            "raw_primaries": observation.raw_primaries,
+            "raw_transfer": observation.raw_transfer,
+            "raw_matrix": observation.raw_matrix,
+            "raw_range": observation.raw_range,
+        },
+    )
 
 
 def validate_audio_block_partition(
@@ -170,6 +288,9 @@ def validate_audio_block_partition(
 
 __all__ = [
     "AudioBlockDescriptor",
+    "SourceColorAssumption",
+    "SourceColorDecision",
+    "SourceColorFieldState",
     "SourceColorObservation",
     "VideoFrameDescriptor",
     "validate_audio_block_partition",

@@ -331,4 +331,4 @@ v0.1 固定以下可观察行为：
 - 完整 `OutputColorContract` 的精确纯值与语言无关vector；
 - `build_export_plan()` 完整只读和 DTO immutability。
 
-本契约及v0.11.2颜色补充通过不代表Qt导出入口或v0.11全阶段完成。PyAV backend、MP4与原子发布的当前公开行为见 `EXPORT_BACKEND_V0_1.md`；v0.11.3仍需战略总对话单独授权。
+本契约及v0.11.2颜色补充通过不单独代表Qt导出入口或v0.11全阶段完成。PyAV backend、MP4与原子发布的当前公开行为见 `EXPORT_BACKEND_V0_1.md`；已获授权并实施中的v0.11.3 job/Qt行为见 `EXPORT_COORDINATION_V0_1.md`。
