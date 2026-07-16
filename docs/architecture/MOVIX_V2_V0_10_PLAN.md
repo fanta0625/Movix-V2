@@ -2,7 +2,7 @@
 
 ## 文档状态
 
-- 状态：v0.10.1–v0.10.3 已完成；v0.10.4 自动实现完成，等待用户进行真实窗口、扬声器与操作手感验收。人工确认前 v0.10 全阶段未最终完成，不进入 v0.11。
+- 状态：v0.10.1–v0.10.3 已完成；v0.10.4 自动实现完成，等待用户进行真实窗口、扬声器与操作手感验收。人工确认前 v0.10 全阶段未最终完成。战略总对话允许 v0.11 纯设计并行，但任何 v0.11 实施仍以本阶段人工验收通过为硬门槛。
 - 设计日期：2026-07-15。
 - 前置成果：v0.1 至 v0.9 已完成；v0.10.1–v0.10.3 已完成 sample/phase、纯 coordinator/fakes 与 PyAV/QAudioSink backend。v0.10.4 已把正式 `timeline_viewer.py` composition root 切换到唯一 `AVPreviewCoordinator`、Qt A/V adapters 和 AV state panel。当前自动测试基线为 590 passed、0 skipped。
 - 本阶段定位：在不改变 Core 工程真相、Project JSON 或 editing history 的前提下，为第一代 Qt 桌面产品建立可播放、可暂停、可 seek、可跨硬切/gap/相邻 Clip 边界运行的带声音 A/V 同步预览。

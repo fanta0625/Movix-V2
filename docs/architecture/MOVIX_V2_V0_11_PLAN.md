@@ -1,0 +1,799 @@
+# Movix v2 v0.11 最小硬切 MP4 导出与第一代桌面端到端闭环计划
+
+## 文档状态
+
+- 状态：设计已于 2026-07-16 经战略总对话确认；代码实施等待 v0.10 人工验收通过，当前不构成实现授权。
+- 设计日期：2026-07-16。
+- 特殊阶段状态：v0.10.1–v0.10.3 已完成；v0.10.4 自动实现完成，但真实窗口、扬声器同步和操作手感仍等待用户在 Windows 本机验收。v0.10 未最终完成，v0.11 实现未授权。
+- 实施门槛：只有用户通过 v0.10 人工验收并明确启动 v0.11.1 后，才能开始任何 v0.11 代码、测试、fixture 或 Qt UI 实施。ADR-0002 还必须在 v0.11.2 backend 实施前终审接受。
+- 依赖状态：本设计不新增或修改依赖；继续评估现有 `av>=16,<18` 与 bundled FFmpeg。任何依赖范围、encoder provider 或非调优契约变化必须重新战略确认。
+- 真实来源：本计划记录战略确认后的 v0.11 目标架构与阶段契约；当前 Core/Project/media 行为仍分别以现有契约、代码与测试为准。实施后形成的公开行为必须另写长期契约并由测试固定。H.264 encoder provider 与分发边界仍由独立 ADR-0002 决定。
+
+## 1. 目标、非目标与用户闭环
+
+### 1.1 目标
+
+v0.11 建立从合法 Core `Project`/`Timeline` 到本地可播放 MP4 的最小离线导出闭环：
+
+1. 输出当前 top-visible video program，以及该可见视频的 linked original audio。
+2. 支持 source trim、相邻 Clip、hard cut、gap、video-only、linked A/V 与 EOS。
+3. 把 Timeline 精确时间映射到单一 CFR 视频 grid 和 48 kHz 音频 grid。
+4. 严格消费物理 stream binding、presentation offset、display transform 与 v0.10 audio phase 契约。
+5. 使用成熟的 PyAV/FFmpeg decode、scale、resample、encode 和 mux 能力，不自行实现 codec、muxer、resampler 或 scaler。
+6. 提供平台无关、不可变的 export plan、状态、进度、取消与错误语义。
+7. 只在完整文件关闭、校验与原子发布成功后报告完成；失败或取消不修改 Project，也不破坏已有成功输出。
+8. 在第一代 Qt Viewer 中提供最小路径选择、开始/取消、进度与错误展示，形成创建/打开工程到 MP4 输出的桌面闭环。
+
+### 1.2 非目标
+
+v0.11 不做：
+
+- 转场、字幕烧录、TextClip 渲染、特效、调色、LUT 或专业色彩管理；
+- 多路混音、音量、pan、ducking、波形、J/L cut 或 loudness normalization；
+- crop 模式、自由/方形画布、自动猜测横竖方向、关键帧、画中画或合成参数 UI；
+- 硬件编码、两遍编码、多分辨率预设、编码队列或后台服务；
+- VFR 输出、image sequence、MOV/WebM、专业中间格式或行业工程互操作；
+- 导出结果、job、进度、临时文件或 codec 配置写回 Project JSON/history；
+- 移动端 exporter、云渲染、上传、分享或发布打包；
+- v0.12 的完整设备/磁盘恢复 UX。
+
+若 top-visible layer 是当前不能渲染的 `TextClip` 或未来效果对象，第一代 exporter 明确失败，不静默忽略或生成与 Timeline 不一致的画面。
+
+### 1.3 用户可验证闭环
+
+```text
+打开合法 bound 工程
+        ↓
+选择“导出 MP4”和目标路径
+        ↓
+预检 Project、媒体、binding、encoder/muxer 与目标目录
+        ↓
+后台生成 CFR 视频 + 可选 AAC 音频
+        ↓
+关闭并校验临时 MP4
+        ↓
+原子发布目标文件
+        ↓
+外部播放器可播放，画面、声音、hard cut、gap 与 Timeline 一致
+```
+
+## 2. 必须复用的现有契约
+
+### 2.1 Core 与节目选择
+
+- `Project` 是唯一工程真相；exporter 只读。
+- `resolve_video_at()` 固定 bottom-to-top layer 顺序，`ResolvedVideoContent.visible` 是 top-visible layer。
+- `MediaClip.source_range`、`timeline_range`、`ConformPolicy`、`VideoDisplayTransform` 与 `AVClipLink` 不由 exporter 重新解释。
+- 第一代音频节目继续采用 v0.10 的政策：当前可见视频的 linked original audio。未 linked、video-only 或 gap 输出规范 silence；linked audio 的 binding/媒体失败不能静音降级。
+- Core Stream ID 永远不能当作 container stream index；只能按 `ContainerStreamBinding.container_stream_index`、kind 与可选 format ID 严格选流。
+
+### 2.2 精确时间与音频 phase
+
+- 全部工程时间使用 `Time`、`TimeRange`、`FrameRate` 和 `Fraction`；不得用 float 决定 ownership、PTS 或边界。
+- 区间一律半开 `[start, end)`。
+- 音频继续使用 `Q_R(t) = ceil(t * R)` 与绝对 Timeline output grid。
+- 对输出 sample `k`，`source_time(k)` 与 v0.10 契约一致；不能按每个 Clip duration 独立 round。
+- resampler 输入 PTS 必须满足：
+
+```text
+timeline_time = T0 + ((p - physical_first_presentation_time) - S0)
+```
+
+或提供逐 sample 可证明等价的重基方法。不能只选择 source sample ownership 后裁成目标长度。
+
+### 2.3 不允许复用的瞬时对象
+
+preview decoder、QAudioSink、device clock、PCM queue、QImage、worker task 与 `AVPreviewState` 都不是离线导出真相。v0.11 可以复用纯时间函数、binding selector、错误映射模式和 fixture 生成方式，但不能把实时 transport 状态机变成 export job。
+
+## 3. 推荐架构与模块边界
+
+### 3.1 推荐模块
+
+新增顶级 `movix.export`，而不是把离线输出塞进 `movix.media`、`movix.app.preview` 或 `movix.ui.qt`：
+
+```text
+Project + Timeline + ExportPreset
+              ↓
+movix.export.plan
+  immutable ExportPlan / RenderSegment / exact grids
+              ↓
+movix.export.coordination
+  ExportCoordinator / ports / state / progress / cancel
+              ↓
+movix.export.pyav_backend（private PyAV boundary）
+  decode → transform/scale → resample → encode → mux → verify
+              ↓
+sibling temporary MP4 → atomic publication
+
+movix.ui.qt
+  path chooser + start/cancel + state/error projection only
+```
+
+第一代不新建 `movix.render`：当前没有第二个稳定消费者，提前拆出通用 render graph 会扩大抽象面。若 v0.12 或后续出现缩略图、代理、服务端 render 等至少两个真实消费者，再从 `movix.export.plan` 提炼共享 render 层。
+
+### 3.2 依赖方向
+
+```text
+movix.core       标准库 only
+movix.media      → movix.core + optional PyAV（既有 probe/decode/time 能力）
+movix.export     → movix.core + movix.media public pure/binding/time API
+                  PyAV 仅限 private backend 模块
+movix.app        → movix.export public plan/coordinator/state API
+                  不直接导入 PyAV/PySide6
+movix.ui.qt      → movix.app / movix.export public API + PySide6
+                  不解析 Project、source time、sample grid 或 mux PTS
+composition root → 组装 export coordinator、backend、worker 与 Qt panel
+```
+
+`movix.core`、Project JSON、Simple Plan、editing 和 history 均不依赖 `movix.export`。PyAV `Container`、`Stream`、`Frame`、`Packet`、codec context 与 scaler/resampler 对象不得进入公开 DTO。
+
+### 3.3 为什么不是其他模块
+
+| 候选 | 结论 | 原因 |
+| --- | --- | --- |
+| `movix.media` | 不作为 export job 所有者 | media 负责物理媒体与时间/采样原语；目标文件、进度、取消和发布是独立产品能力 |
+| `movix.render` | v0.11 不建立 | 尚无稳定的多消费者 render graph，容易提前抽象特效/合成 |
+| `movix.app` | 只负责应用组装 | app 不应持有 codec/muxer，也不应把后台 job 状态混入 Project session |
+| `movix.ui.qt` | 只做 adapter/UI | Qt 不持有 export truth，不计算 Timeline/source/sample time |
+| `movix.export` | 推荐 | 能同时容纳纯 plan/coordinator 和可替换 backend，并保持 Core/media/UI 边界清晰 |
+
+## 4. 第一代输出产品包络
+
+### 4.1 推荐 preset
+
+v0.11 只公开两个受限、版本化产品 preset；Qt 后续必须让用户明确选择，不按第一条素材、窗口尺寸、metadata 或文件名自动猜测方向：
+
+| preset ID | 画布 | 产品语义 |
+| --- | --- | --- |
+| `movix.mp4.h264_aac.landscape_1080p.v0_1` | 1920 × 1080 | 横屏 1080p |
+| `movix.mp4.h264_aac.portrait_1080p.v0_1` | 1080 × 1920 | 竖屏 1080p |
+
+两者共享下列格式包络：
+
+| 项目 | v0.11 推荐值 |
+| --- | --- |
+| container | ISO BMFF/MP4，普通非 fragmented 文件，`faststart` |
+| video codec | H.264/AVC；具体 encoder provider 由 ADR-0002 决定 |
+| video pixel format | 8-bit `yuv420p` |
+| canvas | 由所选 preset 精确给出 1920×1080 或 1080×1920；square-pixel，黑色背景 |
+| scaling | keep aspect ratio、完整 fit、居中 letterbox/pillarbox；不 crop |
+| output frame rate | 与 Timeline `edit_rate` 相同，限第 4.2 节 allowlist |
+| audio codec | FFmpeg native AAC-LC |
+| audio | 48,000 Hz、stereo、encoder 接受的 planar format；逻辑输入 grid 仍为精确 48 kHz stereo PCM |
+| audio presence | 整段存在任一可见 linked audio 时创建一条 AAC stream；否则不创建 audio stream |
+| metadata | 最小确定 metadata；不得写入 Project 私有状态或本地绝对源路径 |
+
+两个 preset 都不写入 Project，也没有隐式默认方向。Qt 选择结果作为纯 `preset_id` 进入 export request，并完整冻结在该 job 的 `ExportPlan`。v0.11 不支持任意画布、方形 preset、用户自定义尺寸或专业 bitrate/profile/GOP 参数。测试可以显式使用更小的同语义画布以降低成本，但测试 override 不是用户 preset。
+
+### 4.2 CFR allowlist
+
+输出 rate 等于 Timeline `edit_rate`，第一代只接受：
+
+```text
+24000/1001, 24/1, 25/1, 30000/1001, 30/1,
+50/1, 60000/1001, 60/1
+```
+
+不做隐式 rate conversion。其他 edit rate 返回 `export_frame_rate_unsupported`，由后续产品版本显式扩张。
+
+### 4.3 codec capability 与 ADR 门槛
+
+当前开发环境的 PyAV 17.1.0/bundled FFmpeg 可发现 `libx264`、native `aac` 与 MP4 muxer，但这只是一台机器的候选证据。FFmpeg 官方文档明确外部 encoder 是否存在取决于构建配置，且 GPL 可选组件会改变 FFmpeg 整体许可条件。战略确认固定 H.264/AAC/MP4 格式，不提前把 `libx264` 固定为最终分发 provider。
+
+因此：
+
+1. 每次 job 在创建临时文件前精确打开/探测 `mp4` muxer、ADR-0002 选定的 H.264 encoder、`aac` encoder 及所需 pixel/sample format。
+2. 缺少任一能力时返回结构化错误；不得自动退到 MPEG-4 Part 2、无声文件、其他 H.264 provider 或 ffmpeg CLI。
+3. `libx264` 是 ADR-0002 的推荐候选，不是本计划已经接受的最终 provider。PyAV wheel/FFmpeg 构建来源、桌面分发许可与未来替换条件由 ADR-0002 在 v0.11.2 backend 实施前独立终审。
+4. 本计划不升级或修改 `av>=16,<18`，也不把当前环境的 encoder 集合写成依赖范围保证。
+
+参考官方资料：
+
+- [PyAV output container / add_stream / mux API](https://pyav.org/docs/stable/api/container.html#output-containers)
+- [PyAV stream encode 与 time base](https://pyav.org/docs/stable/api/stream.html#transcoding)
+- [PyAV encoding time-base 说明](https://pyav.org/docs/stable/api/time.html#encoding)
+- [FFmpeg libx264 encoder](https://ffmpeg.org/ffmpeg-codecs.html#libx264_002c-libx264rgb)
+- [FFmpeg native AAC encoder](https://ffmpeg.org/ffmpeg-codecs.html#aac)
+- [FFmpeg MOV/MP4 muxer 与 faststart](https://ffmpeg.org/ffmpeg-formats.html#mov_002c-mp4_002c-ismv)
+- [FFmpeg license 与可选 GPL 组件](https://ffmpeg.org/legal.html)
+
+## 5. ExportPlan 与 RenderSegment 契约
+
+### 5.1 两阶段、Project 语义 snapshot
+
+`build_export_plan()` 在 UI thread 或纯 app 层从某一时刻的 Project 读取完整不可变语义 snapshot。job 启动后的编辑不改变该 job；下一次导出重新建 plan。
+
+```text
+mutable Project at start
+        ↓ read-only snapshot
+immutable ExportPlan
+        ↓ backend preflight（I/O/capability）
+private PreparedExportSession
+```
+
+公开 `ExportPlan` 不保存 PyAV/Qt 对象、文件 handle、decoder、encoder、buffer、clock、worker 或 progress。backend 的物理 first PTS、codec context 与临时路径只存在于 job 生命周期。
+
+这里的 immutable 只冻结 Project 语义：Timeline、Clip/source range、binding、display transform、preset 与精确 grids。它不复制、不锁定，也不以完整内容哈希冻结 URI 指向的源媒体字节。源媒体在 job 期间仍可能离线、被替换或原地改变，必须按第 5.2 节单独观察和复核。
+
+### 5.2 源媒体 revision observation
+
+backend preflight 对 `ExportPlan` 中每个唯一 URI 建立 job-private `SourceMediaRevision` observation。它不是 Project 字段或长期媒体 identity，至少记录：
+
+- 规范本地路径及平台可取得的 file identity；
+- file size 与高精度 modification time；
+- 严格 re-probe 后被引用物理 stream 的 global index、kind、可选 format ID、time base、first PTS、duration，以及相关视频尺寸/cadence或音频 sample rate；
+- observation 建立时间和对应 job ID。
+
+验证顺序固定：
+
+1. temp 创建前 stat + strict probe，建立初始 observation；无法建立则 `media_revision_unverifiable`。
+2. 每个 source 首次消费和每次重新打开 container 前重新 stat/probe；与初始 observation 不同则 `media_changed_during_export`。
+3. 尽量对同一消费 session 保持已经验证的 input handle；不能用 Core URI 在中途静默切换到新文件。
+4. 所有 source 消费结束、临时 MP4 校验完成且原子发布之前，再次复核每个 observation；变化即失败并删除 temp，不发布 target。
+5. offline、binding mismatch、PTS/stream table变化继续使用更具体的既有 media error；明确的文件 revision变化使用 `media_changed_during_export`。
+
+v0.11 不要求对每个大媒体做完整内容哈希，因为它会增加一次完整 I/O pass 和启动延迟。剩余风险必须公开：若文件被原地改写但平台 file identity、size、mtime 和所选 stream probe signature 全部保持不变，轻量 observation 可能漏检；已读字节也不能被事后证明与 preflight 完全一致。若真实测试显示该风险不可接受，应以 content hash、稳定文件 snapshot/lease 或导入时 fingerprint 设计回流战略总对话，不能在 backend 私自增加 Project 字段。
+
+### 5.3 DTO 草案
+
+```python
+class ExportPresetId(str, Enum):
+    LANDSCAPE_1080P_V0_1 = "movix.mp4.h264_aac.landscape_1080p.v0_1"
+    PORTRAIT_1080P_V0_1 = "movix.mp4.h264_aac.portrait_1080p.v0_1"
+
+@dataclass(frozen=True, slots=True)
+class ExportVideoSpec:
+    width: int
+    height: int
+    frame_rate: FrameRate
+    pixel_format: str
+    fit_mode: ExportFitMode
+
+@dataclass(frozen=True, slots=True)
+class ExportAudioSpec:
+    sample_rate: int
+    channels: int
+
+@dataclass(frozen=True, slots=True)
+class ExportPreset:
+    id: ExportPresetId
+    container: str
+    video_codec: str
+    audio_codec: str
+    video: ExportVideoSpec
+    audio: ExportAudioSpec
+
+@dataclass(frozen=True, slots=True)
+class RenderSource:
+    asset_id: EntityId
+    stream_id: EntityId
+    clip_id: EntityId
+    uri: str
+    binding: ContainerStreamBinding | None
+    presentation_offset: Time
+    source_range: TimeRange
+
+@dataclass(frozen=True, slots=True)
+class RenderSegment:
+    timeline_range: TimeRange
+    video: RenderSource | None
+    audio: RenderSource | None
+    video_display_transform: VideoDisplayTransform | None
+    audio_silence_reason: str | None
+
+@dataclass(frozen=True, slots=True)
+class ExportPlan:
+    plan_version: str
+    project_id: EntityId
+    timeline_id: EntityId
+    timeline_duration: Time
+    encoded_duration: Time
+    video_frame_count: int
+    audio_frame_count: int
+    has_audio_stream: bool
+    preset: ExportPreset
+    segments: tuple[RenderSegment, ...]
+
+def build_export_plan(
+    project: Project,
+    timeline_id: EntityId,
+    preset_id: ExportPresetId,
+) -> ExportPlan: ...
+```
+
+字段名称是 API 草案，实施前可按仓库风格收敛；长期语义是 immutable Project snapshot、显式 `preset.id`、半开 segment、严格 source identity 和精确输出 counts。`ExportPlan` 不进入 Project JSON，也不承诺以 Python dataclass 布局作为跨语言 wire format。`SourceMediaRevision` 是 backend/job-private observation，不进入该长期 DTO。
+
+### 5.4 segment 构造
+
+1. 候选边界来自 Timeline `0/duration` 与所有 video item 的 start/end。
+2. 每个候选区间左端在 Timeline edit grid 上调用现有 `resolve_video_at()`。
+3. top-visible Clip 不变且 linked-audio 选择结果不变的相邻区间合并为最大连续 `RenderSegment`。
+4. video gap 的 `video=None`，输出黑场；audio gap/unlinked/video-only 的 `audio=None`，若全局存在 audio stream 则输出 silence。
+5. content segment 保存 Core Stream ID 仅作领域 identity，同时保存 binding；backend 只能用 binding 选择物理流。
+6. 相邻 segment 必须完整 partition `[0, timeline_duration)`，不得 overlap、遗漏、零长度或不前进。
+
+如果 Timeline 没有任何 video content，第一代返回 `export_no_video_program`；不以纯黑视频猜测画布或节目。
+
+## 6. 视频 frame grid、source 映射与显示规则
+
+### 6.1 绝对 CFR grid
+
+令输出 rate 为 `F`，Timeline duration 为 `D`：
+
+```text
+N = ceil(D * F)
+t(n) = n / F,  0 <= n < N
+encoded_duration = N / F
+```
+
+每个 output frame `n` 拥有 `[t(n), t(n+1))`，其画面在左端 `t(n)` 解析。由于输出 rate 等于 Timeline edit rate，所有 `t(n)` 都能直接进入现有 Core resolver，不在 exporter 复制帧对齐算法。
+
+若 `D` 不对齐 `F`，最后一帧只覆盖剩余 Timeline 内容，其编码 packet duration 仍为一整帧；`[D, encoded_duration)` 输出黑场和 silence，尾部扩展严格小于一帧。该规则避免生成非 CFR 尾帧。需要战略总对话确认它是第一代可接受的时长语义。
+
+### 6.2 source frame 选择
+
+对 content frame：
+
+1. 调用 `resolve_video_at(project, timeline_id, t(n))` 得到既有 `sample_time` 与 conform 结果。
+2. 严格打开 bound physical video stream。
+3. 目标物理呈现时刻为：
+
+```text
+p_target = physical_first_presentation_time + sample_time
+```
+
+4. 从此前关键帧 seek 后顺序 decode，以 frame PTS 为真相；不得使用 container frame count 或平均 rate 推算物理 frame。
+5. CFR/已知 source frame 可用 Core `source_frame` 作额外一致性检查，但不能替代 PTS。
+6. VFR/unknown cadence 使用 zero-order hold：选择 PTS 最大且 `p_frame <= p_target` 的 frame，并要求下一 frame PTS `> p_target`；若目标处于首帧之前、PTS 缺失/倒退或无法证明 ownership，结构化失败。
+7. hard cut 在 Timeline 左边界立即切到右侧 segment，不做 dissolve、crossfade 或跨 Clip frame hold。
+
+### 6.3 display transform 与画布
+
+处理顺序固定：
+
+```text
+decoded coded image
+  → Core VideoDisplayTransform（先水平镜像，再顺时针旋转）
+  → 按比例缩放到所选 1920×1080 或 1080×1920 画布内
+  → 黑底居中 letterbox/pillarbox
+  → yuv420p
+```
+
+不允许 stretch 或 crop。正交 mirror/rotation 使用 PyAV `Filter.Graph` 驱动 FFmpeg `hflip`/`transpose` 等成熟 filter；缩放与 pixel-format conversion 使用 PyAV `VideoFrame.reformat()`/FFmpeg libswscale。不能在 Python 中手写逐 pixel 旋转、缩放或颜色转换。PyAV 官方 API支持 [filter graph](https://pyav.org/docs/stable/api/filter.html) 以及 [明确 width、height、format 与 interpolation 的 reformat](https://pyav.org/docs/stable/api/video.html#video-reformatters)。输出宽高必须为正偶数；所需 filter 在 preflight 中缺失时结构化失败。
+
+v0.11 不承诺 HDR、广色域、alpha 或非 square-pixel source 的专业处理。发现不能安全归一化的 sample aspect ratio、色彩参数或 pixel format 时返回 `export_video_format_unsupported`，不得静默产生明显错误的画面。色彩管理扩展留后续 ADR/阶段。
+
+## 7. linked original audio、sample grid 与 AAC
+
+### 7.1 是否创建 audio stream
+
+- 若 `[0,D)` 存在任一 top-visible video 的 linked original audio，创建一条 AAC stream，并覆盖完整 `[0, encoded_duration)`。
+- 该 stream 在 video gap、可见视频 unlinked/video-only 以及尾部 CFR 扩展中写规范 digital silence。
+- 若整段没有 linked audio，则输出真正 video-only MP4，不创建全静音 audio stream。
+- 只要选择结果是 linked content，unbound、offline、stream mismatch、decode 或 resample 失败都使 job 失败；不得降级为 silence。
+
+### 7.2 绝对 output sample grid
+
+输出 rate `R=48000`：
+
+```text
+A = Q_R(encoded_duration) = ceil(encoded_duration * R)
+segment [a,b) owns [Q_R(a), Q_R(b))
+```
+
+所有 segment 的 output windows 必须连续 partition `[0,A)`。每个 content output sample `k` 使用 v0.10 已有 `source_time(k)`；gap sample 写 stereo zero。hard cut 处 reset/flush resampler，随后裁到右侧绝对 window，但相位仍由 Timeline grid 决定，不能从零重新 round duration。
+
+### 7.3 physical PTS 与 phase
+
+每个 content segment严格复用 v0.10：
+
+```text
+timeline_time = T0 + ((p - physical_first_presentation_time) - S0)
+```
+
+`AudioResampler` 输入 PTS必须重基到该 Timeline 仿射映射，或用向量证明等价。presentation offset 用于验证 linked A/V 物理起点关系；它不允许替代 physical frame PTS，也不允许写回量化后的 source range。
+
+### 7.4 AAC frame、priming 与 padding
+
+逻辑 PCM 输入严格为 `A` 个 48 kHz stereo frames。AAC encoder 可能按自身 `frame_size` 缓冲，并产生 priming/end padding；因此：
+
+- 必须给 audio frames 设置 sample-index PTS，并 flush encoder；
+- mux 后以实际 stream/packet time base 为准，不假定 header 后 time base 不变；
+- 不把 AAC packet 数 × frame_size 声称为逻辑节目 sample count；
+- 技术验收需要重新 decode 输出，验证有效呈现区间、tone/cut/gap 与 A/V marker，而不是只数压缩 packet；
+- 若当前 MP4 mux/encoder 组合不能将 priming/padding 表达为满足第 12 节门槛的有效时间线，返回 `export_audio_timing_unsupported`，不得用人工常量猜偏移。
+
+## 8. encode、mux 与 PTS 规则
+
+### 8.1 time base
+
+- video codec frame time base 设为 `1/F`；输入 frame PTS 为绝对 frame index `n`。
+- audio codec frame time base 设为 `1/48000`；输入 frame PTS 为绝对 output sample index。
+- output stream time base 只作 muxer hint；写 header 后必须读取实际 codec/stream time base。
+- packet 在 mux 前按 PyAV/FFmpeg 要求从 codec time base rescale 到 stream time base。
+- 所有 muxed DTS 必须单调，PTS 必须保留呈现顺序；不能用 float seconds 赋值。
+- 两条 stream 都从逻辑 0 开始。B-frame reorder 允许 DTS 与 PTS 不同，但不允许负的可见节目起点或不可解释的 A/V offset。
+
+### 8.2 encode/mux 顺序
+
+backend 可以按有界队列交错 render 音视频，但最终必须：
+
+1. 先完成 capability/preflight，再创建临时输出；
+2. video/audio 分别按绝对 index 连续提交；
+3. 对两 encoder 显式 flush；
+4. mux 所有尾 packet并写 trailer；
+5. 关闭 container 与文件 handle；
+6. 重新打开临时 MP4 做最小结构校验；
+7. `faststart` 完成后才允许原子发布。
+
+FFmpeg MP4 muxer 的 `faststart` 会执行第二遍移动 `moov` atom，可能增加耗时；该步骤属于临时文件构建，不属于发布后的后台修补。
+
+## 9. job、进度、取消与生命周期
+
+### 9.1 状态 DTO
+
+```python
+class ExportStatus(str, Enum):
+    IDLE = "idle"
+    PREFLIGHT = "preflight"
+    RUNNING = "running"
+    CANCELLING = "cancelling"
+    COMPLETED = "completed"
+    CANCELLED = "cancelled"
+    ERROR = "error"
+    CLOSED = "closed"
+
+@dataclass(frozen=True, slots=True)
+class ExportProgress:
+    completed_video_frames: int
+    total_video_frames: int
+    completed_audio_frames: int
+    total_audio_frames: int
+    rendered_through: Time
+
+@dataclass(frozen=True, slots=True)
+class ExportState:
+    job_id: str | None
+    status: ExportStatus
+    progress: ExportProgress | None
+    target_path: str | None
+    error: ExportError | None
+```
+
+progress 是可丢弃 observation，不写 Project。百分比由整数 counts 派生；不得用 packet bytes 或 wall-clock 猜 Timeline 进度。
+
+### 9.2 端口草案
+
+```python
+class ExportBackendPort(Protocol):
+    def run(self, request: ExportBackendRequest, callbacks: ExportCallbacks) -> None: ...
+    def cancel(self, job_id: str) -> None: ...
+    def close(self) -> None: ...
+
+class ExportCoordinator:
+    def start(self, project: Project, timeline_id: EntityId,
+              target_path: str, *, preset_id: ExportPresetId,
+              replace_existing: bool) -> ExportState: ...
+    def cancel(self) -> ExportState: ...
+    def retry(self) -> ExportState: ...
+    def close(self) -> ExportState: ...
+```
+
+实际 API 应把 `build_export_plan()` 与后台 start 分开，使纯计划可以独立测试；Qt 只提交 timeline identity、目标路径和已确认的 overwrite intent。
+
+### 9.3 worker 与取消
+
+- 同一 coordinator 第一代只允许一个 active job；再次 start 返回 `export_job_active`。
+- job 使用唯一 `job_id`；所有 progress/error/finished 事件必须匹配，stale event 无效。
+- GUI thread 不执行 probe/decode/scale/resample/encode/mux/fsync 或验证。
+- 内部队列必须 bounded；视频 frame、PCM 和 encoded packet 都不能随 duration 无界积累。
+- cancel 是协作式：在 demux/decode/frame/encode/mux 边界检查；停止产生新工作，关闭 backend并删除 temp，不发布 target。
+- 不强杀正在执行的第三方调用。若本地文件上的 PyAV 调用不能在可接受时间返回，未来以 replacement trigger 评估 subprocess，不在 v0.11 预建。
+- close 顺序：拒绝新 intent → 请求 cancel → 等待 worker 有界退出 → 清理 temp/handle → 状态 CLOSED。不得留下 non-daemon worker、retained task 或退出挂起。
+
+### 9.4 编辑并发
+
+job 使用 start 时生成的 `ExportPlan` Project 语义 snapshot。后续 edit/undo/redo/save 不改变正在导出的 Timeline 语义，也不取消 job；UI 明确显示“导出的是启动时工程版本”。这不保证源媒体字节不可变；媒体 revision 按第 5.2 节复核，发生变化时 job 失败。导出成功/失败不得移动 history cursor、`saved_cursor` 或 dirty。
+
+## 10. 目标文件、临时文件与原子发布
+
+### 10.1 基本策略
+
+临时文件必须位于目标文件同一目录，使用不可预测 job identity，例如：
+
+```text
+.<target-name>.movix-<job-id>.tmp.mp4
+```
+
+流程：
+
+1. 验证父目录、目标 intent 与可用基本权限；磁盘空间只能做提示，不能替代写入错误处理。
+2. 以 exclusive create 建立 sibling temp。
+3. 完成全部 encode/mux/close/verify，对 temp 文件 flush + `fsync`。
+4. `replace_existing=True` 时才允许使用原子 replace 覆盖目标。
+5. `replace_existing=False` 时必须使用同文件系统的 atomic no-clobber publication；不能用 `exists()` 后 `replace()` 的竞态序列。建议优先尝试 hard-link publish 后 unlink temp；平台/文件系统不支持时返回 `export_atomic_publish_unsupported`。
+6. 支持的平台在 publish 后同步父目录；不支持 directory fsync 的平台记录 capability，不虚报已有该 durability 保证。
+
+成功事件只能在 publish 后发出。取消、codec/mux、磁盘、fsync、校验或 publish 失败只清理本 job temp；已有目标保持 byte-for-byte 不变，除非用户显式授权 replace 且 atomic replace 已成功。
+
+### 10.2 crash 恢复边界
+
+v0.11 启动时可识别自身命名的 stale temp 并提示/安全清理，但不能按模糊 glob 删除任意文件。完整 crash-recovery UX 属于 v0.12。目标 MP4 一旦原子发布即视为成功输出，不依赖 Project 记录来证明。
+
+## 11. 错误语义
+
+`ExportError` 是纯值，至少包含 `code`、`message`、`phase`、可选 asset/stream/clip ID、path 与 backend diagnostics。UI 按 code 显示恢复建议，不解析英文 message。
+
+| code | phase | 语义 | 是否可 retry |
+| --- | --- | --- | --- |
+| `export_invalid_project` | plan | Project/Timeline 不合法或发生不可能的 plan partition | 修复工程后 |
+| `export_no_video_program` | plan | 没有可导出 video content | 否，需编辑 |
+| `export_unsupported_item` | plan | top-visible 内容不是 v0.11 支持的 MediaClip | 否，需编辑/后续版本 |
+| `export_frame_rate_unsupported` | plan | edit rate 不在 allowlist | 否，需显式新 preset |
+| `media_binding_missing` | preflight | 被消费的 Core stream unbound | 重新导入/修复 binding |
+| `media_binding_index_missing` | preflight | global index 不存在 | 重新绑定 |
+| `media_binding_kind_mismatch` | preflight | 物理 kind 不符 | 重新绑定 |
+| `media_binding_id_mismatch` | preflight | format ID 不符 | 重新绑定 |
+| `media_offline` | preflight/decode | URI 不可访问 | 媒体恢复后 |
+| `media_revision_unverifiable` | preflight | 无法为本地源建立最低 revision observation | 修复路径/文件系统后 |
+| `media_changed_during_export` | preflight/render/verify | file identity、size、mtime 或所选 stream probe signature 相对初始 observation 变化 | 恢复稳定媒体后重新开始 |
+| `export_decoder_failed` | render | decode/PTS/corrupt media 失败 | 视素材 |
+| `export_video_format_unsupported` | render | transform/SAR/pixel/color 无法在包络内安全处理 | 否或换素材 |
+| `export_audio_timing_unsupported` | render | PTS discontinuity、phase 或 AAC timing 无法证明 | 视素材/backend |
+| `export_encoder_unavailable` | preflight | ADR 选定的 H.264 provider 或 `aac` 不可写/不支持完整格式 | 安装受支持构建后 |
+| `export_muxer_unavailable` | preflight | MP4 muxer 不可写 | 安装受支持构建后 |
+| `export_encode_failed` | encode | encoder open/submit/flush 失败 | 视 backend |
+| `export_mux_failed` | mux | packet/time base/trailer/faststart 失败 | 可重试 |
+| `export_target_exists` | publish | 未授权 overwrite 且 target 已存在 | 换路径/显式确认 |
+| `export_target_invalid` | preflight | 路径、父目录或扩展名不合法 | 修正路径 |
+| `export_disk_full` | write/publish | 写入或 fsync 报磁盘空间不足 | 释放空间后 |
+| `export_permission_denied` | write/publish | temp/target 无权限 | 修正权限后 |
+| `export_atomic_publish_unsupported` | publish | 无法满足 no-clobber 原子发布 | 换支持文件系统/显式策略 |
+| `export_verification_failed` | verify | 临时 MP4 stream table/PTS/duration 不满足契约 | 视 backend |
+| `export_cancelled` | any | 用户协作取消；不是 media error | 可重新开始 |
+| `export_job_active` | coordination | 已有 active job | 等待/取消当前 job |
+| `export_internal_error` | any | 未映射异常 | 保留 diagnostics |
+
+失败一律不改变 Project、history、dirty、cursor 或 `saved_cursor`。不得用黑场/silence 掩盖 bound content 的物理失败。
+
+## 12. 自动测试、fixture 与实际导出验收
+
+### 12.1 纯 plan/向量
+
+建立版本化、语言无关 export-plan vectors，覆盖：
+
+- top-visible layer、相邻 hard cut、source trim、gap、video-only、linked A/V；
+- 25、30000/1001 及 allowlist 边界；`N=ceil(D*F)` 与尾部小于一帧 pad；
+- maximal segment partition、零长度防护、outside/EOS；
+- display transform identity/90/180/270/mirror；
+- linked audio content/silence 选择和全局 `has_audio_stream`；
+- 48 kHz absolute windows、相邻 partition、分数 T0/S0/first PTS/presentation offset 与 `source_time(k)`；
+- VFR/unknown cadence 输出 frame target time，不把平均帧率当 ownership；
+- unbound 在纯 plan 中保留合法值，但 physical preflight 明确失败；
+- 横屏/竖屏两个 preset ID、精确画布、显式选择和无自动方向推断；
+- build plan 前后规范 Project JSON 完全相同，history/session state 不变。
+
+### 12.2 backend fixture
+
+可再生成 fixture 至少包含：
+
+1. flash/tone linked A/V，含相邻 hard cut、gap、EOS；
+2. 30000/1001 video + 48 kHz audio，非零/分数 presentation origin；
+3. 44.1→48 kHz 与 48→48 kHz相邻音频 segment marker；
+4. VFR/unknown cadence，明显颜色/编号 frame PTS；
+5. 90°/mirror display transform；
+6. multi-video/multi-audio，非首个 global index binding；
+7. video-only；
+8. unbound、offline、corrupt、PTS discontinuity 错误工程。
+
+生成脚本、README、许可来源和 SHA-256 必须提交；测试不依赖用户私有媒体。
+
+### 12.3 输出文件结构验证
+
+用 PyAV 重新打开实际 MP4，验证：
+
+- container 可读，恰有一条 H.264 video；按计划有零或一条 AAC audio；
+- 分别实际生成横屏 1920×1080 与竖屏 1080×1920；codec names/profile、yuv420p、CFR rate 与 48 kHz stereo 符合所选 preset；
+- video decoded frame count恰为 `N`，frame presentation times 覆盖 `n/F`；
+- stream/packet DTS 单调，PTS/time base 可精确换算，首个可见 presentation 为 0；
+- decoded output duration 等于 `encoded_duration`，允许的容器报告误差必须由精确 time base 界定；
+- hard cut 两侧画面 marker 在预期 frame index切换，gap 是黑场；
+- 有声项目的逻辑 PCM 输入数为 `A`；重新 decode 后通过 marker/correlation 验证 tone、silence、cut 和 A/V skew，不用压缩 packet count 代替有效 sample 验证；
+- video-only 没有 audio stream；linked unbound/missing 不产生“成功的静音 MP4”。
+
+### 12.4 coordinator、I/O 与生命周期测试
+
+- fake backend 覆盖 start/progress/cancel/retry/error/close 与 stale job event；
+- bounded queue 和长 timeline 不线性增长内存；
+- rapid start/cancel/close 无 retained worker 或 temp；
+- disk full、permission、encoder/muxer unavailable、verify failure、fsync/publish failure；
+- existing target + no replace 保持 byte-for-byte；显式 replace 只在完整成功后原子切换；
+- cancel 或任一失败不发布部分 MP4，不修改 Project/history/dirty；
+- 编辑发生在 job 期间时，输出继续使用启动时 Project 语义 snapshot；
+- preflight 后、首次消费前、两次 container open 之间及发布前替换/修改媒体均得到 `media_changed_during_export`，不发布 temp；
+- fake/stat/probe observation 覆盖 file identity、size、mtime、stream table/PTS变化，以及无法建立 observation；
+- 增加“相同 size/mtime/probe signature 的模拟原地改写可能漏检”测试或契约性风险断言，不把轻量 observation误称为内容完整性证明。
+
+### 12.5 Qt/offscreen 与人工验收
+
+Qt 自动测试只证明 intent/state projection：选择 `.mp4`、overwrite confirmation、start/cancel、progress/error、关闭窗口。Qt 不读取 Project、不计算 PTS。
+
+真实 Windows 桌面验收至少检查：
+
+- bound sync fixture 与普通相机/手机素材能导出并由系统播放器播放；
+- source trim、相邻 cut、gap、EOS 的画面/声音位置；
+- multi-stream 严格输出指定物理流；
+- 分别明确选择横屏和竖屏 preset，确认 UI 不自动猜测方向且输出画布正确；
+- video-only 没有异常静音轨；unbound/offline 明确失败；
+- 导出期间编辑不会改变正在进行的 Project 语义 snapshot；替换/修改源媒体则明确失败且不发布；
+- 取消、磁盘错误、已有目标和关闭窗口不留下误报成功或挂起；
+- 控制台无 traceback、worker/QObject 销毁警告；
+- 记录 OS、PyAV、FFmpeg library versions、encoder/muxer、输出 stream table、时长、frame/sample 验证、峰值内存和实际耗时。
+
+### 12.6 完成门槛
+
+v0.11 只有同时满足以下条件才完成：
+
+1. v0.10 已由用户完成人工验收并最终关闭；
+2. 本计划已战略确认，codec/provider ADR-0002 已终审接受；
+3. 纯 plan/time/audio 契约、PyAV backend、atomic publication、job/coordinator 与 Qt入口全部实现；
+4. 定向、全量 pytest、compileall 与 `git diff --check` 通过，所有 skip 已解释；
+5. 真实 MP4 自动结构/内容验证和 Windows 人工导出通过；
+6. Project/history/dirty/已有输出失败原子性，以及 source revision preflight/复核/变化失败有证据；
+7. Context、索引、长期 export 契约和 ADR状态同步。
+
+## 13. 第三方方案比较
+
+| 方案 | 优点 | 缺点 | 结论 |
+| --- | --- | --- | --- |
+| 现有 PyAV + bundled FFmpeg | 已有依赖与 strict binding/PTS/resampler经验；库内直接传精确 Fraction/Frame/Packet；可统一 decode/scale/encode/mux | encoder 集合依构建；API/time-base 与 codec delay需集成验证；libx264 分发许可需确认 | 推荐第一代 backend |
+| 直接调用 ffmpeg CLI | filter graph、codec/mux覆盖成熟，进程取消/隔离较强 | 仓库未声明可执行文件依赖；部署、命令转义、进度协议与 stream binding映射形成第二套边界 | 不选；若 PyAV encode/mux稳定性触发替换条件再评估 |
+| Qt Multimedia | 与桌面 UI 同栈 | 主要面向 capture/playback；难以表达当前精确离线 Timeline、严格 per-stream binding、sample phase 和 atomic mux plan | 不选 |
+| 自研 codec/mux/scaler/resampler | 无 | 风险和范围不可接受，重复成熟库 | 禁止 |
+| 其他 Python 编码库 | 可能简化单项 API | 新依赖、能力/维护/打包未知，仍需 FFmpeg 类底层 | v0.11 不引入 |
+
+## 14. 风险、限制与 replacement triggers
+
+| 风险/限制 | 影响 | 缓解或触发条件 |
+| --- | --- | --- |
+| ADR 选择的 H.264 provider 在某些 PyAV/FFmpeg 构建缺失 | 无法输出承诺的 H.264 | preflight精确探测；不 fallback；ADR确认provider与分发 |
+| GPL/codec patent/分发要求未审查 | v0.12 无法安全发布 | ADR-0002 + 发布前合规审查；本计划不是法律意见 |
+| PyAV encode/time-base API 在 16/17 差异 | 最低版本失败或 PTS错误 | 只用版本范围共同 API；至少两端版本 CI/定向验证，否则提升版本需战略确认 |
+| AAC priming/padding | 开头/结尾或 A/V offset错误 | decoded-output marker验证；无法表达则 timing error，不猜常量 |
+| VFR source frame ownership错误 | 重复/跳过错误画面 | raw frame PTS + zero-order hold；禁止 average-rate索引 |
+| 长 GOP seek/decode成本 | hard cut多时慢 | segment内顺序 decode、按 source locality复用私有 decode session；先正确后优化 |
+| 1080p 横/竖屏对低配机成本高 | letterbox或导出慢 | 两个受限 preset 均实测峰值内存/耗时；不自动猜方向；更多画布留后续 |
+| 色彩/SAR范围过宽 | 不同播放器观感不一致 | v0.11保守包络与错误；后续色彩 ADR |
+| hard cut resampler状态泄漏 | 跨 cut 音频污染 | 每 segment reset/flush/crop，absolute grid marker测试 |
+| no-clobber跨文件系统能力差异 | 无法保证目标不被竞态覆盖 | same-dir temp + atomic no-clobber capability；不支持即失败 |
+| PyAV第三方调用不可取消 | close慢或挂起 | cooperative checkpoints；重复证据超门槛时评估 subprocess/CLI |
+| plan 与 preview节目政策分叉 | 预览和导出不同 | 契约向量共享 expected policy；后续有第二消费者时再提炼 shared program resolver |
+| immutable plan 被误解为媒体字节 snapshot | 导出期间替换素材可能混入不同 revision | stat + strict probe observation、每次 reopen与发布前复核；明确不做完整 hash 的剩余风险 |
+| 原地改写保持 size/mtime/probe signature | 轻量 observation 可能漏检 | 文档与测试不得声称内容完整性；证据不足时触发 hash/snapshot/lease 新设计 |
+| 单机成功被误当发布闭环 | 其他OS/播放器失败 | 多文件/播放器实际导出矩阵；v0.12再处理打包 |
+
+建议 backend replacement triggers：
+
+- 在支持的 `av>=16,<18`/目标 OS 上无法稳定取得 H.264/AAC/MP4 能力；
+- PyAV 无法可靠表达 codec/stream time-base rescale、AAC priming 或 trailer/faststart；
+- cooperative cancel/close 多次出现不可接受挂起；
+- 直接库模式无法满足原子输出或可诊断错误门槛；
+- 发布许可/分发策略不能接受当前 `libx264` provider。
+
+触发后先做 ADR，不在实现中悄悄切 CLI、硬件 encoder 或其他 codec。
+
+## 15. v0.11.x 实施拆分
+
+### v0.11.1 平台无关 ExportPlan、frame grid 与节目契约
+
+目标：实现 `movix.export` 纯 DTO/plan builder、top-visible + linked original audio segment、CFR/48 kHz grids、错误和语言无关向量。无 PyAV、Qt、worker或文件写入。
+
+完成门槛：两个显式 preset、所有 plan partition、frame/sample counts、VFR target、display intent、gap/video-only/unbound只读与 Project/history不变有确定测试；长期 export plan 契约明确只冻结 Project 语义，并定义 source revision port/observation 输入。
+
+### v0.11.2 PyAV offline render、encode/mux 与原子文件
+
+前置：ADR-0002 已接受。目标：实现 strict binding-aware decode、源媒体 revision preflight/reopen/final revalidation、PTS frame selection、两个 preset 的 display transform/fit、phase-correct audio、H.264/AAC encode、MP4 mux/verify、bounded pipeline和atomic publication。
+
+完成门槛：真实 fixtures 覆盖两个画布、hard cut/gap/VFR/transform/multistream/audio phase与导出期间媒体替换；错误和取消不发布部分文件；实际 MP4 stream table、PTS、frame count、audio marker 与 duration 通过。
+
+### v0.11.3 ExportCoordinator、Qt入口与阶段验收
+
+目标：实现 job identity、progress/cancel/retry/close、composition root 与最小 Qt UI，完成自动和真实 Windows 导出闭环。
+
+完成门槛：rapid cancel/close无 retained worker/temp；target原子性、Project 语义 snapshot、媒体 revision变化、结构化错误与横/竖屏人工系统播放器验收通过；v0.11 文档最终收尾。
+
+不为文件数量机械拆分更多子版本。若 v0.11.2 的 codec/provider证据推翻 ADR，停止并回流，不进入 Qt接入。
+
+## 16. 可复制实施提示词
+
+以下实施提示词只有在 v0.10 人工验收通过并明确启动相应子版本后才可执行。本设计已经战略确认；ADR-0002 提示词是仍可在等待 v0.10 人工验收时独立执行的纯文档任务。
+
+### 16.1 v0.11.1 提示词
+
+~~~text
+请为 Movix v2 实现 v0.11.1“平台无关 ExportPlan、frame grid 与节目契约”。
+
+前置门槛：v0.10 已完成人工验收并最终关闭；v0.11 设计已战略确认，v0.11.1 已获得实现授权。若任一门槛未满足，只报告阻塞，不实施。
+
+目标：新增 movix.export 纯 Python 边界，实现两个显式版本化preset（1920×1080横屏、1080×1920竖屏）、immutable ExportPlan/RenderSegment、top-visible video + linked original audio、最大连续 segment、CFR absolute video grid、48 kHz absolute audio grid、gap black/silence、video-only与结构化 plan error；建立长期 export plan 契约和语言无关 JSON vectors。明确plan只冻结Project语义，并定义backend source revision observation所需纯端口/值，不声称冻结媒体字节。
+
+非目标：不接 PyAV encode/decode、Qt、worker、真实文件、临时文件或 codec capability；不修改 Core、Project JSON、Simple Plan、history或依赖。
+
+优先阅读：docs/PROJECT_CONTEXT.md、MOVIX_V2_V0_11_PLAN.md、Core v0.2/API、PROJECT_JSON_V0_2、AUDIO_PLAYBACK_RESOLUTION_V0_1、v0.10计划，以及现有 resolve_video_at、resolve_preview_audio_at、binding/sample-window tests。开始前用 rg 搜索 plan/render/export/resolution/grid helper，不创建 utils.py。
+
+边界与不变量：Core保持无第三方依赖；movix.export依赖core和media公开纯值；复用top-visible和linked original audio语义；Core Stream ID不作物理index；Time/Fraction和半开区间唯一；音频Q_R=ceil、absolute grid与source_time(k)不变；所有API只读，plan不进入Project/history。
+
+交付：公开纯DTO/API与__init__导出、契约文档、tests/vectors/export_plan/v0_1及适配器、单元/向量测试；覆盖两个preset显式选择、25与30000/1001、尾帧pad、hard cut/gap/video-only/linked、多层、transform、VFR target、unbound、source revision observation输入和只读。同步v0.11计划、Context和索引。
+
+验收：定向测试、全量python -m pytest、compileall、git diff --check；不运行Qt或真实导出。不提交Git，除非用户明确要求。完成后回流战略总对话，不能自行开始v0.11.2。
+~~~
+
+### 16.2 ADR-0002 提示词
+
+~~~text
+请为 Movix v2 完成 v0.11.2 前置 ADR：“第一代 MP4 export codec/provider 与分发边界”。本任务只修改文档，不实现代码、测试、fixture、Qt或依赖。
+
+当前阶段：v0.11设计已战略确认，但v0.10仍等待人工验收、v0.11代码未授权；ADR纯文档设计与终审可并行。优先阅读PROJECT_CONTEXT、v0.11计划、ADR-0001、pyproject与当前PyAV/FFmpeg版本证据，并仅用PyAV/FFmpeg官方资料核对。
+
+必须决策：MP4 + H.264/AVC + AAC-LC；是否接受libx264作为第一代encoder provider；encoder/muxer精确capability preflight；无静默codec fallback；av>=16,<18范围；GPL/FFmpeg构建与未来桌面分发责任；缺失能力、许可不可接受、time-base/AAC timing不稳定时的replacement triggers。ADR不是法律意见，但不得掩盖发布合规门槛。
+
+交付：docs/adr/0002-...，包含Context、Decision、Alternatives、Consequences、Limitations、Replacement triggers和v0.11.2验证义务；同步索引/Context/计划。git diff --check；不跑pytest或实际编码；不提交Git。ADR需战略终审接受后才能授权v0.11.2。
+~~~
+
+### 16.3 v0.11.2 提示词
+
+~~~text
+请为 Movix v2 实现 v0.11.2“PyAV offline render、H.264/AAC MP4 与原子文件”。
+
+前置门槛：v0.10已最终关闭；v0.11.1已完成；codec/provider ADR已战略接受；v0.11.2已明确授权。若需要新增依赖或改变av>=16,<18，立即停止回流。
+
+目标：按ExportPlan实现严格binding-aware PyAV decode；对每个唯一源建立preflight revision observation，并在首次消费、每次reopen和发布前复核；用raw PTS选择CFR source frame；按显式横屏/竖屏preset应用Core display transform、fit/letterbox与yuv420p；复用v0.10 phase契约生成连续48k stereo PCM；编码H.264/AAC并mux普通faststart MP4；实现bounded pipeline、协作取消、temp verify和atomic publish。
+
+非目标：不接正式Qt UI，不做转场/字幕/特效/混音/硬件编码/任意画布/更多preset；不做完整媒体内容哈希；不修改Core、Project JSON、history或产品范围。
+
+优先阅读：PROJECT_CONTEXT、v0.11计划与长期export契约、ADR-0002、ADR-0001、AUDIO_PLAYBACK_RESOLUTION_V0_1、MEDIA_PROBE_IMPORT_V0_1，以及现有PyAV audio/video binding/phase adapters和fixtures。先rg复用strict selector、phase、atomic save和error helper。
+
+不变量：Stream ID不作container index；physical PTS为真相；VFR zero-order hold；video/audio绝对grid；resampler PTS重基；linked physical失败不黑/静音降级；ExportPlan只冻结Project语义；媒体revision变化结构化失败且不发布；PyAV对象不越过private backend；失败/取消不改Project/history且不触碰已有成功target；close不强杀第三方调用。
+
+交付：backend/纯request-result、capability probe、source revision observation/revalidation、atomic publisher、可再生成fixtures/README/SHA-256、PyAV与I/O测试、实际MP4结构/PTS/frame/audio marker验证、文档状态。覆盖两个画布、hard cut、gap、EOS、VFR、transform、44.1↔48k、fractional phase、multistream、unbound/offline、媒体替换/修改、encoder缺失、disk full、cancel/close，并明确无完整hash的剩余风险。
+
+验收：定向和全量pytest、compileall、git diff --check；实际执行PyAV关键测试并报告skip、版本、codec/muxer、耗时/内存。无需正式Qt产品验收。不提交Git。完成后回流，不能自行开始v0.11.3。
+~~~
+
+### 16.4 v0.11.3 提示词
+
+~~~text
+请为 Movix v2 实现并最终验收 v0.11.3“ExportCoordinator、正式Qt入口与桌面端到端闭环”。
+
+前置：v0.10已最终关闭；v0.11.1/.2及ADR已验收；本任务已获实现授权。
+
+目标：建立平台无关job state/progress/cancel/retry/close和bounded worker；接入正式timeline_viewer composition root；Qt只选择路径、确认overwrite、开始/取消并显示纯state/error；完成Project到系统播放器可播放MP4的第一代桌面闭环。
+
+非目标：不做编码队列、两个已确认preset以外的画布、发布打包、完整恢复UX、移动端、特效/字幕/混音；不改Core、Project JSON、Simple Plan或history；不新增依赖。
+
+优先阅读：PROJECT_CONTEXT、v0.11计划/契约/ADR、v0.10正式Qt composition、session/editing state和现有worker close tests。先rg现有job/generation/progress/dialog/atomic/close能力，避免第二套状态或timer。
+
+不变量：job使用启动时immutable Project语义snapshot，但不声称冻结媒体字节；stale job event无效；GUI thread不做媒体/文件I/O；Qt只明确提交横屏或竖屏preset ID，不猜方向；导出失败不改dirty/history；媒体变化或其他失败不发布target；target只在完整verify后原子发布；关闭不留worker/temp；Qt不解析Project/source/sample/PTS。
+
+交付：coordinator/ports/fakes、Qt最小入口、offscreen测试、错误/取消/overwrite/lifecycle覆盖、自动MP4和真实Windows人工验收记录、Context/索引/计划/ADR最终状态。
+
+验收：v0.11定向测试、全量pytest、compileall、git diff --check，报告所有skip；分别真实导出横屏/竖屏、bound sync、multistream、video-only、unbound/offline、媒体变化、cancel/existing target/close并用外部播放器检查。人工确认前不得把v0.11标记完成或进入v0.12。不执行Git commit，除非用户明确要求。完成后回流战略总对话。
+~~~
+
+## 17. 战略总对话已确认的选择与剩余 ADR 门槛
+
+战略总对话已于 2026-07-16 确认：
+
+1. `movix.export` 是新顶级边界，v0.11 不提前建立通用 `movix.render`。
+2. 第一代格式包络是 MP4 + H.264/AVC + AAC-LC、8-bit yuv420p、48 kHz stereo。
+3. 公开两个显式、版本化 preset：1920×1080 横屏和 1080×1920 竖屏；两者 fit/居中、不 crop、不 stretch。Qt 不自动猜方向，不支持任意/方形画布或专业编码参数。
+4. 输出 CFR 等于 Timeline edit rate并采用第 4.2 节 allowlist；不隐式换帧率。
+5. `N=ceil(D*F)`；非帧对齐 Timeline 尾部补黑/静音到 `N/F`，扩展小于一帧。
+6. VFR/unknown source 按 raw PTS zero-order hold 到 CFR grid。
+7. 任一可见 linked audio 则全片一条 AAC、gap/unlinked处 silence；全片无 linked audio 则无 audio stream。
+8. encoder/muxer精确 preflight，缺失即失败且无静默 codec fallback。
+9. 显式 overwrite intent、同目录 temp、verify 后 atomic replace/no-clobber；不支持安全 no-clobber 的文件系统明确失败。
+10. job 使用启动时 immutable Project 语义 snapshot；导出期间编辑不影响当前 job。该 snapshot 不冻结源媒体字节，backend 必须执行第 5.2 节 revision observation/revalidation，并公开无完整内容哈希的剩余风险。
+11. v0.11.1/.2/.3 三段实施；v0.10 人工验收仍是任何 v0.11 代码的硬门槛。
+
+唯一仍需独立长期决策的是 H.264 encoder provider、FFmpeg/PyAV 构建来源、分发许可与替换条件。`libx264` 只作为推荐候选，不是本计划固定的最终分发决策；ADR-0002 可在等待 v0.10 人工验收时独立设计并终审，但必须在 v0.11.2 backend 实施前正式接受。
