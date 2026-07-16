@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from os import PathLike
 from pathlib import Path
 
@@ -345,18 +345,21 @@ class TimelineEditCoordinator:
             preview_state = self._preview.refresh()
         else:
             preview_state = self._preview.seek(av_preview_state.video_time)
-            if (
-                av_preview_state.requested_playing
-                and av_preview_state.playback_status
-                not in (
-                    PlaybackStatus.ENDED,
-                    PlaybackStatus.ERROR,
-                    PlaybackStatus.CLOSED,
-                )
-            ):
-                preview_state = self._preview.play()
-            else:
-                preview_state = self._preview.pause()
+            # Legacy PreviewState is a compatibility projection only.  The
+            # internal v0.9 coordinator remains paused and never owns a timer
+            # once AVPreviewCoordinator is present.
+            preview_state = replace(
+                preview_state,
+                is_playing=(
+                    av_preview_state.requested_playing
+                    and av_preview_state.playback_status
+                    not in (
+                        PlaybackStatus.ENDED,
+                        PlaybackStatus.ERROR,
+                        PlaybackStatus.CLOSED,
+                    )
+                ),
+            )
         return TimelineEditResult(
             accepted=result.accepted,
             view_model=self.build_view_model(),

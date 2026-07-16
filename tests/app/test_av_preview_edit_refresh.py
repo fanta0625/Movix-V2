@@ -60,6 +60,8 @@ def test_rejected_edit_refreshes_av_generation_and_resets_old_pcm_atomically() -
     assert result.av_preview_state.playback_status is PlaybackStatus.BUFFERING
     assert result.preview_state.playhead == result.av_preview_state.video_time
     assert result.preview_state.is_playing
+    assert coordinator.preview.state.playhead == result.av_preview_state.video_time
+    assert not coordinator.preview.state.is_playing
     assert scenario.project.to_dict() == before_project
     assert coordinator._session.history.cursor == before_cursor  # type: ignore[attr-defined]
     assert coordinator._session.history.saved_cursor == before_saved_cursor  # type: ignore[attr-defined]

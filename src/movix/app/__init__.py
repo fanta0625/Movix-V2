@@ -16,6 +16,7 @@ from .playback import (
     AudioDeviceObservation,
     AudioDevicePort,
     AudioDeviceRunState,
+    MonotonicPlaybackClock,
     PCMBlock,
     PCMBuffered,
     PlaybackClockKind,
@@ -42,6 +43,7 @@ from .preview_audio import (
     ResolvedPreviewAudioContent,
     ResolvedPreviewAudioSilence,
     ResolvedPreviewOutsideTimeline,
+    has_future_linked_preview_audio,
     resolve_preview_audio_at,
 )
 from .timeline_editing import TimelineEditCoordinator, TimelineEditResult
@@ -62,6 +64,7 @@ __all__ = [
     "FakePlaybackClock",
     "FakeVideoDecoder",
     "LinkedAVBootstrapRequest",
+    "MonotonicPlaybackClock",
     "PCMBlock",
     "PCMBuffered",
     "PlaybackClockKind",
@@ -83,6 +86,7 @@ __all__ = [
     "VideoDecoderPort",
     "VisualStatus",
     "bootstrap_linked_av_project",
+    "has_future_linked_preview_audio",
     "open_project_for_editing",
     "resolve_preview_audio_at",
 ]

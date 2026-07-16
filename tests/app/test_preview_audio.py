@@ -9,6 +9,7 @@ from movix.app import (
     ResolvedPreviewAudioContent,
     ResolvedPreviewAudioSilence,
     ResolvedPreviewOutsideTimeline,
+    has_future_linked_preview_audio,
     resolve_preview_audio_at,
 )
 from movix.core import (
@@ -259,6 +260,25 @@ def test_adjacent_linked_cut_selects_right_link_at_half_open_boundary() -> None:
     assert right.link_id == split.right.link.id == "link-right"
     assert right.timeline_range.start == Time.seconds(2)
     assert right.source_range.start == split.right.audio.source_range.start
+
+
+def test_future_linked_audio_scan_crosses_gap_without_inferring_from_link_count() -> None:
+    scenario = make_linked_av_scenario(source_rate=None)
+    scenario.editor.move_linked_av(
+        scenario.pair.link.id,
+        new_start=Time.seconds(1),
+    )
+
+    assert has_future_linked_preview_audio(
+        scenario.project,
+        scenario.timeline.id,
+        Time.zero(),
+    )
+    assert not has_future_linked_preview_audio(
+        scenario.project,
+        scenario.timeline.id,
+        scenario.project.get_timeline(scenario.timeline.id).duration,
+    )
 
 
 def test_invalid_time_is_core_error_and_project_remains_unchanged() -> None:

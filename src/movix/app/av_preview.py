@@ -46,6 +46,7 @@ from .preview_audio import (
     ResolvedPreviewAudioContent,
     ResolvedPreviewAudioSilence,
     ResolvedPreviewOutsideTimeline,
+    has_future_linked_preview_audio,
     resolve_preview_audio_at,
 )
 
@@ -1252,28 +1253,11 @@ class AVPreviewCoordinator:
         return self._state.visual_status in (VisualStatus.FRAME, VisualStatus.GAP)
 
     def _has_future_linked_audio(self, position: Time) -> bool:
-        cursor = position
-        duration = self._timeline.duration
-        while cursor < duration:
-            resolution = resolve_preview_audio_at(
-                self._project,
-                self._timeline_id,
-                cursor,
-            )
-            if isinstance(resolution, ResolvedPreviewAudioContent):
-                return True
-            if isinstance(resolution, ResolvedPreviewOutsideTimeline):
-                return False
-            if not isinstance(resolution, ResolvedPreviewAudioSilence):
-                return False
-            if resolution.timeline_range.end <= cursor:
-                raise CoreError(
-                    ErrorCode.INVALID_PROJECT,
-                    "Preview audio segment did not advance",
-                    entity_id=self._timeline_id,
-                )
-            cursor = resolution.timeline_range.end
-        return False
+        return has_future_linked_preview_audio(
+            self._project,
+            self._timeline_id,
+            position,
+        )
 
     def _make_silence_blocks(
         self,

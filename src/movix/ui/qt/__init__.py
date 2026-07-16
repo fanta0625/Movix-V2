@@ -10,6 +10,7 @@ try:
         QtAudioFormatSelection,
         select_qt_audio_output_format,
     )
+    from .av_preview_controller import QtAVPreviewController
     from .fake_media import FakeMediaAdapter
     from .preview_panel import ReferencePreviewPanel
     from .real_media import (
@@ -34,6 +35,7 @@ __all__ = [
     "PyAVAudioDecoderAdapter",
     "PyAVVideoDecoderAdapter",
     "QtAVPreviewFrame",
+    "QtAVPreviewController",
     "QtAudioDeviceAdapter",
     "QtAudioFormatAttempt",
     "QtAudioFormatSelection",

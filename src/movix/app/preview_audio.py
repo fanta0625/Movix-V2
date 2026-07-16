@@ -211,6 +211,32 @@ def resolve_preview_audio_at(
     )
 
 
+def has_future_linked_preview_audio(
+    project: Project,
+    timeline_id: EntityId,
+    at: Time = Time.zero(),
+) -> bool:
+    """Return whether the visible program has linked audio at or after ``at``."""
+    cursor = at
+    timeline = project.get_timeline(timeline_id)
+    while cursor < timeline.duration:
+        resolution = resolve_preview_audio_at(project, timeline.id, cursor)
+        if isinstance(resolution, ResolvedPreviewAudioContent):
+            return True
+        if isinstance(resolution, ResolvedPreviewOutsideTimeline):
+            return False
+        if not isinstance(resolution, ResolvedPreviewAudioSilence):
+            return False
+        if resolution.timeline_range.end <= cursor:
+            raise CoreError(
+                ErrorCode.INVALID_PROJECT,
+                "Preview audio segment did not advance",
+                entity_id=timeline.id,
+            )
+        cursor = resolution.timeline_range.end
+    return False
+
+
 def _floor_to_edit_rate(at: Time, timeline: Timeline) -> Time:
     frame_position = at.to_fraction() * Fraction(
         timeline.edit_rate.numerator,
@@ -279,5 +305,6 @@ __all__ = [
     "ResolvedPreviewAudioContent",
     "ResolvedPreviewAudioSilence",
     "ResolvedPreviewOutsideTimeline",
+    "has_future_linked_preview_audio",
     "resolve_preview_audio_at",
 ]

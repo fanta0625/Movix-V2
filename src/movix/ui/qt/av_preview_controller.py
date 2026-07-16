@@ -1,0 +1,200 @@
+from __future__ import annotations
+
+try:
+    from PySide6.QtCore import QObject, QTimer, Slot
+except ModuleNotFoundError as error:
+    if error.name == "PySide6":
+        raise ModuleNotFoundError(
+            "movix.ui.qt requires PySide6. Install PySide6 to use the Qt viewer."
+        ) from error
+    raise
+
+from movix.app import (
+    AVPreviewCoordinator,
+    AVPreviewState,
+    PCMBuffered,
+    PlaybackError,
+    PlaybackStatus,
+    PlaybackWorkerFinished,
+)
+from movix.core import Time
+
+from .audio_playback import PyAVAudioDecoderAdapter, QtAudioDeviceAdapter
+from .preview_panel import ReferencePreviewPanel
+from .real_media import PyAVVideoDecoderAdapter, QtAVPreviewFrame
+
+
+class QtAVPreviewController(QObject):
+    """Qt composition glue; AVPreviewCoordinator remains the only state owner."""
+
+    def __init__(
+        self,
+        *,
+        coordinator: AVPreviewCoordinator,
+        panel: ReferencePreviewPanel,
+        audio_decoder: PyAVAudioDecoderAdapter | None,
+        video_decoder: PyAVVideoDecoderAdapter,
+        audio_device: QtAudioDeviceAdapter | None,
+        parent: QObject | None = None,
+        pump_interval_ms: int = 5,
+    ) -> None:
+        super().__init__(parent)
+        if not isinstance(coordinator, AVPreviewCoordinator):
+            raise TypeError("coordinator must be an AVPreviewCoordinator")
+        if not isinstance(panel, ReferencePreviewPanel):
+            raise TypeError("panel must be a ReferencePreviewPanel")
+        if audio_decoder is not None and not isinstance(
+            audio_decoder, PyAVAudioDecoderAdapter
+        ):
+            raise TypeError("audio_decoder must be PyAVAudioDecoderAdapter or None")
+        if not isinstance(video_decoder, PyAVVideoDecoderAdapter):
+            raise TypeError("video_decoder must be a PyAVVideoDecoderAdapter")
+        if audio_device is not None and not isinstance(
+            audio_device, QtAudioDeviceAdapter
+        ):
+            raise TypeError("audio_device must be QtAudioDeviceAdapter or None")
+        if isinstance(pump_interval_ms, bool) or not isinstance(pump_interval_ms, int):
+            raise TypeError("pump_interval_ms must be an integer")
+        if pump_interval_ms <= 0:
+            raise ValueError("pump_interval_ms must be positive")
+
+        self._coordinator = coordinator
+        self._panel = panel
+        self._audio_decoder = audio_decoder
+        self._video_decoder = video_decoder
+        self._audio_device = audio_device
+        self._closed = False
+        self._timer = QTimer(self)
+        self._timer.setInterval(pump_interval_ms)
+        self._timer.timeout.connect(self.pump)
+
+        panel.play_requested.connect(self.play)
+        panel.pause_requested.connect(self.pause)
+        panel.retry_requested.connect(self.retry)
+        panel.seek_requested.connect(self.seek)
+        if audio_decoder is not None:
+            audio_decoder.pcm_buffered.connect(self.accept_pcm_buffered)
+            audio_decoder.error_ready.connect(self.accept_error)
+            audio_decoder.worker_finished.connect(self.accept_worker_finished)
+        video_decoder.qt_frame_ready.connect(self.accept_qt_video_frame)
+        video_decoder.error_ready.connect(self.accept_error)
+        video_decoder.worker_finished.connect(self.accept_worker_finished)
+        self.display_state(coordinator.state)
+        # AVPreviewCoordinator resolves its initial visual request during
+        # construction. Re-issuing is idempotent while a task is live and
+        # recovers a result that finished before Qt signal wiring existed.
+        if coordinator.state.video_request is not None:
+            video_decoder.request(coordinator.state.video_request)
+
+    @property
+    def coordinator(self) -> AVPreviewCoordinator:
+        return self._coordinator
+
+    @property
+    def timer_active(self) -> bool:
+        return self._timer.isActive()
+
+    @property
+    def is_closed(self) -> bool:
+        return self._closed
+
+    @Slot()
+    def play(self) -> None:
+        if not self._closed:
+            self.display_state(self._coordinator.play())
+
+    @Slot()
+    def pause(self) -> None:
+        if not self._closed:
+            self.display_state(self._coordinator.pause())
+
+    @Slot(object)
+    def seek(self, at: Time) -> None:
+        if not self._closed:
+            self.display_state(self._coordinator.seek(at))
+
+    @Slot()
+    def retry(self) -> None:
+        if not self._closed:
+            self.display_state(self._coordinator.retry())
+
+    @Slot()
+    def pump(self) -> None:
+        """One scheduler wakeup; QTimer never advances Timeline state itself."""
+        if not self._closed:
+            self.display_state(self._coordinator.pump())
+
+    @Slot(object)
+    def accept_pcm_buffered(self, result: PCMBuffered) -> None:
+        if not self._closed:
+            self.display_state(self._coordinator.accept_pcm_buffered(result))
+
+    @Slot(object)
+    def accept_qt_video_frame(self, result: QtAVPreviewFrame) -> None:
+        if self._closed:
+            return
+        state = self._coordinator.accept_video_frame(result.frame)
+        self.display_state(state)
+        self._panel.set_av_preview_frame(result)
+
+    @Slot(object)
+    def accept_error(self, error: PlaybackError) -> None:
+        if not self._closed:
+            self.display_state(self._coordinator.accept_error(error))
+
+    @Slot(object)
+    def accept_worker_finished(self, event: PlaybackWorkerFinished) -> None:
+        if not self._closed:
+            self.display_state(self._coordinator.accept_worker_finished(event))
+
+    def display_state(self, state: AVPreviewState) -> None:
+        if not isinstance(state, AVPreviewState):
+            raise TypeError("state must be an AVPreviewState")
+        self._panel.set_av_preview_state(state)
+        should_pump = state.requested_playing and state.playback_status in (
+            PlaybackStatus.SEEKING,
+            PlaybackStatus.BUFFERING,
+            PlaybackStatus.PLAYING,
+        )
+        if should_pump:
+            self._timer.start()
+        else:
+            self._timer.stop()
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        self._timer.stop()
+        self._disconnect_signals()
+        self._panel.set_av_preview_state(self._coordinator.close())
+
+    def _disconnect_signals(self) -> None:
+        connections = [
+            (self._panel.play_requested, self.play),
+            (self._panel.pause_requested, self.pause),
+            (self._panel.retry_requested, self.retry),
+            (self._panel.seek_requested, self.seek),
+            (self._video_decoder.qt_frame_ready, self.accept_qt_video_frame),
+            (self._video_decoder.error_ready, self.accept_error),
+            (self._video_decoder.worker_finished, self.accept_worker_finished),
+        ]
+        if self._audio_decoder is not None:
+            connections.extend(
+                (
+                    (self._audio_decoder.pcm_buffered, self.accept_pcm_buffered),
+                    (self._audio_decoder.error_ready, self.accept_error),
+                    (
+                        self._audio_decoder.worker_finished,
+                        self.accept_worker_finished,
+                    ),
+                )
+            )
+        for signal, slot in connections:
+            try:
+                signal.disconnect(slot)
+            except (RuntimeError, TypeError):
+                pass
+
+
+__all__ = ["QtAVPreviewController"]

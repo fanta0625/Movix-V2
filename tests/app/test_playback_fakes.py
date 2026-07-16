@@ -42,6 +42,7 @@ def test_av_playback_api_is_public_and_pure_values_are_immutable() -> None:
         "AudioDeviceObservation",
         "FakeAudioDevice",
         "FakePlaybackClock",
+        "MonotonicPlaybackClock",
         "PCMBlock",
         "PlaybackStatus",
     }

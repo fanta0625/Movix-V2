@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import Enum
+from time import monotonic_ns
 from typing import Protocol
 
 from movix.core import ContainerStreamBinding, EntityId, Time, TimeRange
@@ -318,6 +319,17 @@ class PlaybackClockPort(Protocol):
     def now(self) -> Time: ...
 
 
+class MonotonicPlaybackClock:
+    """Process-local monotonic playback clock using exact nanosecond Time values."""
+
+    def __init__(self) -> None:
+        self._origin_ns = monotonic_ns()
+
+    @property
+    def now(self) -> Time:
+        return Time(monotonic_ns() - self._origin_ns, 1_000_000_000)
+
+
 class AudioDevicePort(Protocol):
     @property
     def output_spec(self) -> AudioOutputSpec: ...
@@ -371,6 +383,7 @@ __all__ = [
     "AudioDeviceRunState",
     "PCMBlock",
     "PCMBuffered",
+    "MonotonicPlaybackClock",
     "PlaybackClockKind",
     "PlaybackClockPort",
     "PlaybackError",

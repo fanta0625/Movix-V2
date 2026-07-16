@@ -42,7 +42,7 @@ Qt Timeline 编辑
 
 ## 2. 当前状态
 
-v0.1 至 v0.8、v0.9.1–v0.9.4，以及 v0.10.1“平台无关音频解析与 sample-grid/phase 契约”、v0.10.2“App A/V 状态机、fake clock/device 与同步调度”和 v0.10.3“PyAV 连续音频后端与 Qt QAudioSink adapter”均已完成。用户已确认 v0.9 计划第 14.3 节 bound/unbound 真实 Qt 窗口人工 smoke 全部通过，v0.9 已最终验收完成。v0.10 全阶段仍在进行中；真实 backend 已完成技术验证，但尚未接入 v0.10.4 正式 Qt 产品 transport。
+v0.1 至 v0.8、v0.9.1–v0.9.4，以及 v0.10.1–v0.10.3 均已完成。v0.10.4“正式 Qt transport 接入与阶段验收”的自动实现已完成，当前等待用户完成真实窗口、扬声器与操作手感验收；在该确认前 v0.10 全阶段仍未最终完成，也不得进入 v0.11。
 
 当前已具备：
 
@@ -54,13 +54,13 @@ v0.1 至 v0.8、v0.9.1–v0.9.4，以及 v0.10.1“平台无关音频解析与 s
 - `movix.ui`：纯 Python intent；ViewModel 投影 link/partner 状态但不校验关系；PySide6 Timeline Viewer 提供共同选中反馈和 `clip_id + Time` split intent。
 - `movix.app`：任一 linked member intent 解析为同一关系，双向 trim clamp 取两条 Track 与两个 Stream 约束交集；每次成功或拒绝均重建 ViewModel 并刷新 preview generation。
 - `movix.app.bootstrap`：默认 `CadenceProbeMode.NONE`，在活跃 Session 前完成真实 probe/import、显式 video/audio 全局 index 选择、pair 构建和安全首次保存；目标目录临时文件完整写入并原子 replace 成功后才创建 clean Session。取消或任一步失败不覆盖旧工程、不暴露 Session。
-- `movix.app` 预览协调：既有 `PreviewCoordinator` 继续承担 v0.9 正式 Qt 静音单帧兼容；v0.10.1 的 `resolve_preview_audio_at()` 只读选择当前 visible video 的 linked original audio，并显式返回 content、gap/unlinked/video-only silence 或 outside。v0.10.2 的 `AVPreviewCoordinator` 是唯一 A/V transport 真相，以不可变状态/错误 DTO 和纯端口固定 play/pause/resume/seek/refresh/retry/close、generation/device epoch、audio/monotonic master、buffer/sync、组合 EOS 与 stale 过滤。
+- `movix.app` 预览协调：`AVPreviewCoordinator` 已成为正式 Qt 路径唯一 transport 真相，以不可变状态/错误 DTO 和纯端口固定 play/pause/resume/seek/refresh/retry/close、generation/device epoch、audio/monotonic master、buffer/sync、组合 EOS 与 stale 过滤。既有 `PreviewCoordinator` 仅为兼容消费者保留；当 editing coordinator 连接 A/V coordinator 时，它只生成同一 `video_time` 的暂停投影，不再独立 play/advance。
 - `movix.app` playback fakes：`FakePlaybackClock`、`FakeAudioDevice`、`FakeAudioDecoder`、`FakeVideoDecoder` 不依赖 PyAV、PySide6 或真实设备；fake device 可内部按 frame 推进，但 app 只消费 `processed_duration: Time` 与纯 sink state。`TimelineEditCoordinator` 仅在调用方显式传入同 Project/Timeline 的 A/V coordinator 时刷新新状态，默认 Qt 路径不会隐式创建第二套 transport。
 - `movix.editing`：纯 Python、平台无关的单 Clip 与 linked A/V move / trim / delete / split undo/redo；关联 history 保存 link + 两个 placed Clip snapshots，一次动作一个 entry，split redo 固定三个右侧 ID，binding 不参与冲突。
-- `movix.ui.qt`：v0.9 真实 adapter 在完整 container stream table 中严格按 binding 全局 index/kind/format ID 选择视频流，unbound 返回 `media_binding_missing`，并在 QImage 边界应用 display transform；v0.10.3 增加 bounded PyAV A/V worker、逐候选 QAudioFormat 验证、QAudioSink writable-QIODevice 输出与 processed-duration observation。Qt/PyAV 对象不进入 app 状态或 Project。
-- `examples/timeline_viewer.py`：支持打开工程，或通过 `--bootstrap-media` + 显式 video/audio stream index 创建/import/link/首次保存后进入正式 Qt 路径；编辑入口包括 move、双向 trim、Delete、Ctrl+B split、Ctrl+S、undo/redo 和静音真实预览。
+- `movix.ui.qt`：bounded PyAV A/V worker、逐候选 QAudioFormat 验证、QAudioSink writable-QIODevice 输出与 processed-duration observation 已由 `QtAVPreviewController` 接入同一 `AVPreviewState`；唯一 5 ms QTimer 只调用 `pump()`。panel 直接显示 playback/visual/clock/device 状态和结构化错误，QImage 必须匹配完整 `PreviewRequest` identity。
+- `examples/timeline_viewer.py`：正式默认路径已切换为 `AVPreviewCoordinator` + PyAV A/V adapters + `QtAudioDeviceAdapter`；支持 play/pause/resume/seek/retry、带声音 linked A/V、video-only monotonic silent fallback、编辑刷新、保存和既有 timeline 编辑。旧静音 transport timer 与 `RealMediaAdapter` composition 已移除。
 
-当前自动测试基线：581 passed、0 skipped；PySide6、PyAV、真实 probe/import、Qt Scene、Qt real-media、PyAV A/V adapter、audio phase 与短 QAudioSink 测试均实际执行。v0.10.1 新增直接/语言无关向量定向测试 39 项；v0.10.2 新增纯状态/端口/fake/edit-refresh 测试 36 项；v0.10.3 新增真实 PyAV/Qt adapter 测试 20 项。v0.10.3 在 Windows 11 + USB2.0 Device 上完成 30.240 秒技术 smoke：实际 PyAV 解码 738 个视频帧并识别全部 30 个 flash marker，48 kHz stereo Int16 请求/实际 buffer 均为 19,200 bytes，调度侧最大 skew 40 ms，underrun/hard rebuffer/warning/traceback 均为 0，并覆盖 pause/resume、gap、相邻 hard cut、EOS、20 次 rapid seek/reset 和 close。该证据不替代 v0.10.4 正式 UI 与用户可听验收。
+当前自动测试基线：590 passed、0 skipped；PySide6、PyAV、Qt、真实 audio-device 测试均实际执行。v0.10.4 新增 9 项正式 controller/composition/policy 测试：real QAudioSink play/pause/seek、rejected-edit reset、精确 QImage identity、rapid transport/close、bound/unbound/video-only offscreen 入口、legacy timer 移除、连续 position 与帧对齐 video_time 分离及 ERROR 控件状态。v0.10.3 的 30.240 秒单设备技术证据继续有效，但不替代本阶段要求的真实窗口与用户可听确认。
 
 ## 3. 当前架构与不变量
 
@@ -69,18 +69,12 @@ UI Intent -> movix.app -> movix.editing -> movix.core
                                   ↓
                          TimelineViewModel -> Qt Scene
 
-Qt transport/seek Intent -> movix.app PreviewCoordinator -> resolve_video_at()
-                                      ↓
-                          PreviewState / PreviewRequest
-                                      ↓
-                  Qt Panel / FakeMediaAdapter / RealMediaAdapter
-
-纯 A/V transport Intent -> movix.app AVPreviewCoordinator
+Qt transport/seek Intent -> movix.app AVPreviewCoordinator
                                   ├──→ resolve_preview_audio_at()
                                   ├──→ movix.media sample/playback 纯值
                                   └──→ clock/device/audio/video 纯端口
                                                ↓
-                                   v0.10.2 deterministic fakes
+                     PyAV A/V adapters + QAudioSink + Qt panel
 
 Local Path -> movix.media probe -> immutable MediaProbe
                                   ↓
@@ -165,7 +159,7 @@ v0.10“桌面带声音 A/V 同步预览”设计已战略确认；v0.10.1–v0.
 
 v0.9 的完成范围仅为真实素材导入与关联 A/V 编辑基础；不代表带声音预览完成，不代表 MP4 导出完成，也不代表第一代桌面产品闭环完成。
 
-当前产品路线固定为：v0.9 真实素材导入与关联 A/V 编辑；v0.10 桌面带声音 A/V 同步预览；v0.11 最小硬切 MP4 导出与首个端到端闭环；v0.12 桌面产品 UX、错误恢复和发布打包。v0.10.1–v0.10.3 已完成且没有遗留实现阻塞；当前下一步是 v0.10.4“正式 Qt transport 接入与阶段验收”。任何依赖范围、版本范围或非调优契约变化仍需单独确认。
+当前产品路线固定为：v0.9 真实素材导入与关联 A/V 编辑；v0.10 桌面带声音 A/V 同步预览；v0.11 最小硬切 MP4 导出与首个端到端闭环；v0.12 桌面产品 UX、错误恢复和发布打包。v0.10.4 自动实现已完成；当前唯一阶段门槛是用户按 v0.10 计划第 12.5 节确认真实窗口、扬声器同步和操作手感。确认前不得标记 v0.10 完成或进入 v0.11。任何依赖范围、版本范围或非调优契约变化仍需单独确认。
 
 ## 5. 按任务阅读文档
 

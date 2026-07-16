@@ -2,9 +2,9 @@
 
 ## 文档状态
 
-- 状态：设计已战略确认；v0.10.1–v0.10.3 已完成。`ADR-0001` 已接受且 v0.10.3 单设备验证义务已回写；当前等待 v0.10.4 正式 Qt transport 接入与阶段验收，v0.10 全阶段仍在进行中。
+- 状态：v0.10.1–v0.10.3 已完成；v0.10.4 自动实现完成，等待用户进行真实窗口、扬声器与操作手感验收。人工确认前 v0.10 全阶段未最终完成，不进入 v0.11。
 - 设计日期：2026-07-15。
-- 前置成果：v0.1 至 v0.9 已完成；v0.10.1 新增平台无关 preview audio resolution、sample-grid/phase 纯 API、独立契约和语言无关向量；v0.10.2 新增纯 `AVPreviewCoordinator`、状态/端口 DTO、确定性 fake clock/device/decoder、buffer/sync/EOS 调度及 editing refresh 接入；v0.10.3 新增 PyAV phase-correct 连续 PCM backend、bounded continuous video adapter、QAudioSink adapter、同步 fixture 和真实设备技术验证。当前自动测试基线为 581 passed、0 skipped。
+- 前置成果：v0.1 至 v0.9 已完成；v0.10.1–v0.10.3 已完成 sample/phase、纯 coordinator/fakes 与 PyAV/QAudioSink backend。v0.10.4 已把正式 `timeline_viewer.py` composition root 切换到唯一 `AVPreviewCoordinator`、Qt A/V adapters 和 AV state panel。当前自动测试基线为 590 passed、0 skipped。
 - 本阶段定位：在不改变 Core 工程真相、Project JSON 或 editing history 的前提下，为第一代 Qt 桌面产品建立可播放、可暂停、可 seek、可跨硬切/gap/相邻 Clip 边界运行的带声音 A/V 同步预览。
 - 真实来源：本文固定战略总对话确认后的 v0.10 阶段契约；v0.10.1 的公开 sample/time 行为写入 `docs/media/AUDIO_PLAYBACK_RESOLUTION_V0_1.md` 与语言无关向量，v0.10.2 的平台无关 transport 行为写入 `docs/app/AV_PREVIEW_COORDINATION_V0_1.md`。契约和测试固定已实现公开行为，后续真实 backend/Qt 实际运行行为仍以对应代码与测试为准。
 - 历史冲突处理：v0.8 历史计划开头仍保留“最终鼠标复测等待中”、mobile-first 与 Qt reference-only 旧状态，v0.9 已完成计划仍把“进入 v0.10 独立设计”记作当时下一步；当前 PROJECT_CONTEXT、产品/可移植性文档、本计划状态与本任务输入已明确 v0.8/v0.9 完成、desktop-first 路线及 v0.10 战略确认。本文沿用当前来源，不追改已完成历史计划。
@@ -1099,7 +1099,10 @@ FakeDecoder 至少能：
 python examples\timeline_viewer.py tests\fixtures\media\linked_av_project.movix.json
 python examples\timeline_viewer.py tests\fixtures\media\av_sync_preview_project.movix.json
 python examples\timeline_viewer.py tests\fixtures\media\linked_av_unbound_project.movix.json
+python examples\timeline_viewer.py tests\fixtures\media\preview_project.movix.json
 ~~~
+
+其中 `preview_project.movix.json` 是无 `AVClipLink` 的 video-only 工程，用于确认不打开音频设备的 monotonic silent fallback。offline 检查可在关闭 Viewer 后临时重命名对应 MP4，再重开工程；完成后恢复原文件名。设备失败检查仅使用系统安全的输出设备禁用/断开操作，不修改 Project。
 
 人工检查清单：
 
@@ -1229,6 +1232,19 @@ offscreen、fake device 或“QAudioSink start 成功”都不能替代真实扬
 - 推荐方案不新增package；任何版本下限或依赖变化必须返回战略总对话确认。
 
 ### v0.10.4 正式Qt transport接入与阶段验收
+
+状态：自动实现完成，等待用户人工验收；v0.10 尚未最终完成。实现结果：
+
+- 正式 Viewer 默认 composition root 只创建一个 `AVPreviewCoordinator`，由 `MonotonicPlaybackClock`、按节目需要创建的 QAudioSink/audio decoder 和 bounded video decoder 组装；video-only 工程不打开音频设备。
+- `QtAVPreviewController` 拥有唯一 5 ms wakeup timer，只调用 `pump()`；play/pause/resume/seek/retry、PCM/frame/error/finished 回传和 close 均进入同一 coordinator。
+- `ReferencePreviewPanel` 直接消费 `AVPreviewState`，展示 playback/visual/clock/device、结构化 media/audio_device/playback error 和 Retry；Qt image 必须匹配完整当前 `PreviewRequest` 与已接受 `AVPreviewFrame`。
+- 正式 Ctrl+B 只把 app 已解析、帧对齐的 `AVPreviewState.video_time` 作为纯 split intent `Time`；连续 master observation `position` 不直接进入 Core split，Qt 不实现第二套对齐算法。ERROR 状态禁用 Play/Pause、仅启用 Retry，seek 继续作为既有恢复入口。
+- `TimelineEditCoordinator` 连接 A/V coordinator 后，每次成功/拒绝 edit、undo、redo 都刷新 generation/device epoch 并保留 requested-playing；legacy `PreviewState` 只作同一 video time 的暂停兼容投影，不独立 play/advance。
+- 正式 close 先停止 controller timer，再由 coordinator reset/stop device、cancel/close workers 并等待安全结束。正式入口已移除 v0.9 `playback_timer` 与 `RealMediaAdapter` transport 接线。
+- 新增 9 项测试；bound sync、unbound、video-only 正式入口均完成 offscreen 创建/关闭，real QAudioSink controller 覆盖 play/pause/seek/rejected-edit reset；Ctrl+B 的连续 position/frame-aligned video_time 回归与 ERROR 控件状态已固定。全量 590 passed、0 skipped，无 retained worker、traceback 或 QObject/QThread 销毁警告。
+- 未新增依赖，未修改 Core、Project JSON、Simple Plan 或 history 契约。
+
+剩余门槛：用户仍需按第 12.5 节完成真实窗口/扬声器 smoke，确认声音、flash、cut、gap、EOS、编辑刷新、错误、rapid transport/close 和操作手感。自动/offscreen 结果不能替代该确认。
 
 目标：
 

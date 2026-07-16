@@ -10,20 +10,22 @@ if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
 from movix.app import (
+    AVPreviewCoordinator,
+    AVPreviewState,
     LinkedAVBootstrapRequest,
+    MonotonicPlaybackClock,
+    PlaybackError,
+    PlaybackPortFailure,
     TimelineEditCoordinator,
     TimelineEditResult,
     bootstrap_linked_av_project,
+    has_future_linked_preview_audio,
 )
 from movix.core import CoreError, FrameRate, Project, Time, TimeRange
 from movix.media import MediaError
 from movix.ui import (
     DeleteClipIntent,
     MoveClipIntent,
-    PreviewError,
-    PreviewFrame,
-    PreviewState,
-    PreviewStatus,
     SplitClipIntent,
     TrimClipEndIntent,
     TrimClipStartIntent,
@@ -98,16 +100,6 @@ def parse_args() -> argparse.Namespace:
         default="1",
         help="Time ruler tick interval in seconds. Defaults to 1.",
     )
-    parser.add_argument(
-        "--fake-media",
-        action="store_true",
-        help="Use the v0.8.2 fake media adapter instead of decoding local video.",
-    )
-    parser.add_argument(
-        "--fake-error",
-        action="store_true",
-        help="Use the fake adapter and return an error for every content request.",
-    )
     return parser.parse_args()
 
 
@@ -159,23 +151,15 @@ def main() -> int:
         print("Project has no main timeline. Pass --timeline-id.", file=sys.stderr)
         return 2
     timeline = project.get_timeline(timeline_id)
-    coordinator = TimelineEditCoordinator(
-        project=project,
-        timeline_id=timeline_id,
-        pixels_per_second=args.pixels_per_second,
-        tick_interval=Time.seconds(args.tick_interval),
-        project_json_path=args.project_json,
-    )
-    view_model = coordinator.build_view_model()
-
     try:
-        from PySide6.QtGui import QKeySequence, QShortcut
         from PySide6.QtCore import QTimer
+        from PySide6.QtGui import QKeySequence, QShortcut
         from PySide6.QtWidgets import QApplication, QVBoxLayout, QWidget
         from movix.ui.qt import (
-            FakeMediaAdapter,
-            QtPreviewFrame,
-            RealMediaAdapter,
+            PyAVAudioDecoderAdapter,
+            PyAVVideoDecoderAdapter,
+            QtAudioDeviceAdapter,
+            QtAVPreviewController,
             ReferencePreviewPanel,
             TimelineView,
         )
@@ -190,30 +174,50 @@ def main() -> int:
 
     app = QApplication.instance() or QApplication(sys.argv)
     window = QWidget()
+    project_directory = (
+        args.project_json.resolve().parent
+        if args.project_json is not None
+        else Path.cwd()
+    )
+    video_decoder = PyAVVideoDecoderAdapter(
+        window,
+        project_directory=project_directory,
+    )
+    audio_decoder = None
+    audio_device = None
+    startup_audio_error: PlaybackPortFailure | None = None
+    if has_future_linked_preview_audio(project, timeline_id):
+        audio_decoder = PyAVAudioDecoderAdapter(
+            window,
+            project_directory=project_directory,
+        )
+        try:
+            audio_device = QtAudioDeviceAdapter(window)
+        except PlaybackPortFailure as error:
+            startup_audio_error = error
+
+    av_preview = AVPreviewCoordinator(
+        project=project,
+        timeline_id=timeline_id,
+        clock=MonotonicPlaybackClock(),
+        audio_device=audio_device,
+        audio_decoder=audio_decoder,
+        video_decoder=video_decoder,
+    )
+    coordinator = TimelineEditCoordinator(
+        project=project,
+        timeline_id=timeline_id,
+        pixels_per_second=args.pixels_per_second,
+        tick_interval=Time.seconds(args.tick_interval),
+        project_json_path=args.project_json,
+        av_preview=av_preview,
+    )
+    view_model = coordinator.build_view_model()
     preview_panel = ReferencePreviewPanel(window)
     view = TimelineView(view_model, window)
     layout = QVBoxLayout(window)
     layout.addWidget(preview_panel)
     layout.addWidget(view, 1)
-    if args.fake_media or args.fake_error:
-        media_adapter = FakeMediaAdapter(
-            window,
-            auto_error=args.fake_error,
-        )
-    else:
-        project_directory = (
-            args.project_json.resolve().parent
-            if args.project_json is not None
-            else Path.cwd()
-        )
-        media_adapter = RealMediaAdapter(
-            window,
-            project_directory=project_directory,
-        )
-    playback_timer = QTimer(window)
-    playback_timer.setInterval(
-        max(1, 1000 * timeline.edit_rate.denominator // timeline.edit_rate.numerator)
-    )
 
     def configure_preview_timeline() -> None:
         current_timeline = project.get_timeline(timeline_id)
@@ -222,50 +226,40 @@ def main() -> int:
             duration=current_timeline.duration,
         )
 
-    def display_preview_state(state: PreviewState) -> None:
-        preview_panel.set_preview_state(state)
-        if state.status == PreviewStatus.LOADING and state.request is not None:
-            media_adapter.request(state.request)
-        else:
-            media_adapter.clear()
-        if not state.is_playing:
-            playback_timer.stop()
-
-    def accept_fake_frame(frame: PreviewFrame) -> None:
-        display_preview_state(coordinator.preview.accept_frame(frame))
-
-    def accept_real_frame(frame: QtPreviewFrame) -> None:
-        state = coordinator.preview.accept_frame(frame.to_preview_frame())
-        display_preview_state(state)
-        preview_panel.set_preview_frame(frame)
-
-    def accept_fake_error(error: PreviewError) -> None:
-        display_preview_state(coordinator.preview.accept_error(error))
-
-    def play() -> None:
-        state = coordinator.preview.play()
-        display_preview_state(state)
-        if state.is_playing:
-            playback_timer.start()
-
-    def pause() -> None:
-        display_preview_state(coordinator.preview.pause())
-
-    def seek(at: Time) -> None:
-        display_preview_state(coordinator.preview.seek(at))
-
-    def advance() -> None:
-        display_preview_state(coordinator.preview.advance())
+    configure_preview_timeline()
+    preview_controller = QtAVPreviewController(
+        coordinator=av_preview,
+        panel=preview_panel,
+        audio_decoder=audio_decoder,
+        video_decoder=video_decoder,
+        audio_device=audio_device,
+        parent=window,
+    )
+    if startup_audio_error is not None:
+        preview_controller.accept_error(
+            PlaybackError(
+                generation=av_preview.state.generation,
+                device_epoch=av_preview.state.device_epoch,
+                kind=startup_audio_error.kind,
+                code=startup_audio_error.code,
+                message=startup_audio_error.message,
+            )
+        )
 
     def update_window_title() -> None:
         dirty_marker = " *" if coordinator.is_dirty else ""
         window.setWindowTitle(f"{project.name} - {timeline.name}{dirty_marker}")
 
+    def display_edit_preview(result: TimelineEditResult) -> None:
+        if result.av_preview_state is None:
+            raise RuntimeError("Formal Qt editing requires AVPreviewCoordinator state")
+        preview_controller.display_state(result.av_preview_state)
+
     def apply_move_intent(intent: MoveClipIntent) -> None:
         result = coordinator.apply_move_intent(intent)
         view.set_view_model(result.view_model)
         configure_preview_timeline()
-        display_preview_state(result.preview_state)
+        display_edit_preview(result)
         try:
             view.timeline_scene.select_clip(intent.clip_id)
         except ValueError:
@@ -289,7 +283,7 @@ def main() -> int:
         result = coordinator.apply_delete_intent(intent)
         view.set_view_model(result.view_model)
         configure_preview_timeline()
-        display_preview_state(result.preview_state)
+        display_edit_preview(result)
         if not result.accepted:
             try:
                 view.timeline_scene.select_clip(intent.clip_id)
@@ -313,7 +307,7 @@ def main() -> int:
     ) -> None:
         view.set_view_model(result.view_model)
         configure_preview_timeline()
-        display_preview_state(result.preview_state)
+        display_edit_preview(result)
         if clip_id is not None:
             try:
                 view.timeline_scene.select_clip(clip_id)
@@ -354,15 +348,6 @@ def main() -> int:
     view.timeline_scene.trim_end_intent_created.connect(apply_trim_end_intent)
     view.delete_intent_created.connect(apply_delete_intent)
     view.split_intent_created.connect(apply_split_intent)
-    preview_panel.play_requested.connect(play)
-    preview_panel.pause_requested.connect(pause)
-    preview_panel.seek_requested.connect(seek)
-    if isinstance(media_adapter, RealMediaAdapter):
-        media_adapter.frame_ready.connect(accept_real_frame)
-    else:
-        media_adapter.frame_ready.connect(accept_fake_frame)
-    media_adapter.error_ready.connect(accept_fake_error)
-    playback_timer.timeout.connect(advance)
     save_shortcut = QShortcut(QKeySequence.StandardKey.Save, window)
     save_shortcut.activated.connect(save_project)
     undo_shortcut = QShortcut(QKeySequence("Ctrl+Z"), window)
@@ -371,19 +356,15 @@ def main() -> int:
     redo_shortcut.activated.connect(redo)
     split_shortcut = QShortcut(QKeySequence("Ctrl+B"), window)
     split_shortcut.activated.connect(
-        lambda: view.request_split(coordinator.preview.state.playhead)
+        lambda: view.request_split(_formal_split_time(av_preview.state))
     )
     window._movix_save_shortcut = save_shortcut  # type: ignore[attr-defined]
     window._movix_undo_shortcut = undo_shortcut  # type: ignore[attr-defined]
     window._movix_redo_shortcut = redo_shortcut  # type: ignore[attr-defined]
     window._movix_split_shortcut = split_shortcut  # type: ignore[attr-defined]
-    configure_preview_timeline()
-    display_preview_state(coordinator.preview.state)
 
     def shutdown_preview() -> None:
-        playback_timer.stop()
-        media_adapter.close()
-        coordinator.preview.close()
+        preview_controller.close()
 
     app.aboutToQuit.connect(shutdown_preview)
     update_window_title()
@@ -424,6 +405,13 @@ def _parse_frame_rate(value: str) -> FrameRate:
         return FrameRate(int(numerator_text), int(denominator_text))
     except (TypeError, ValueError) as error:
         raise ValueError("edit rate must use numerator/denominator") from error
+
+
+def _formal_split_time(state: AVPreviewState) -> Time:
+    """Use the app-owned frame-aligned video time for a pure split intent."""
+    if not isinstance(state, AVPreviewState):
+        raise TypeError("state must be an AVPreviewState")
+    return state.video_time
 
 
 def _format_edit_error(error: CoreError | object) -> str:

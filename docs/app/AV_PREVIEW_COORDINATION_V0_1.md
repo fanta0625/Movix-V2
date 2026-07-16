@@ -258,7 +258,7 @@ hard condition hold = 100 ms master progress
 3. generation+1，从当前 Project 重新解析 segment/request。
 4. 保留原 `requested_playing`；需要播放时回到 BUFFERING。
 5. 生成 `TimelineEditResult.av_preview_state`。
-6. legacy `preview_state` 只 seek 到新 `video_time` 做兼容投影。
+6. legacy `preview_state` 只 seek 到新 `video_time` 并以 immutable flag 投影 requested-playing；其内部 v0.9 coordinator 保持暂停，不再独立 play/advance。
 
 rejected edit 也执行同一刷新。无论 refresh、media/device/playback error 成功与否：
 
@@ -282,4 +282,15 @@ rejected edit 也执行同一刷新。无论 refresh、media/device/playback err
 - edit/undo/redo/rejected refresh 与 Project/history/dirty 原子性；
 - legacy-only 模式不隐式创建 A/V transport。
 
-v0.10.2 不证明 PyAV resampler phase、真实 QAudioSink observation、设备 format support、真实 worker/thread 生命周期或 audible A/V sync；这些分别属于 v0.10.3/0.10.4。桌面 playback backend/master clock ADR 仍是 v0.10.3 前置门槛。
+v0.10.3 已补齐 PyAV resampler phase、真实 QAudioSink observation、设备 format support 与真实 worker/thread 技术证据。v0.10.4 已完成正式 Qt controller/composition 自动接入，但真实窗口和用户 audible A/V sync 确认仍是阶段关闭门槛。
+
+## 14. v0.10.4 正式 Qt 消费边界
+
+- `MonotonicPlaybackClock` 是标准库纳秒 observation 的纯 `PlaybackClockPort` 实现，仅供 silent-only run 使用。
+- `has_future_linked_preview_audio()` 复用节目解析跨 gap 查询未来 linked audio；composition root 据此决定是否创建音频设备，不根据 `AVClipLink` 数量猜测。
+- `QtAVPreviewController` 不持有第二份 transport state；唯一 QTimer 只唤醒 `AVPreviewCoordinator.pump()`。
+- panel 只发送纯 `Time` intent并显示 `AVPreviewState`；不查询 Project、不解析 source/sample time。
+- 帧对齐编辑 intent（正式 Ctrl+B）使用 `AVPreviewState.video_time`，不得使用可能处于 edit-frame 之间的连续 `position`；对齐仍由 app/Core 既有解析提供。
+- `PlaybackStatus.ERROR` 时正式 panel 禁用 Play/Pause、启用 Retry；seek 保持现有错误恢复入口。
+- formal editing result 直接显示 `TimelineEditResult.av_preview_state`；legacy projection 不驱动 timer 或 decoder。
+- 当前自动实现已完成，用户真实窗口/扬声器确认前本契约不宣告 v0.10 最终验收。

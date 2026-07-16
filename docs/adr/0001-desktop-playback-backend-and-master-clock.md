@@ -5,6 +5,7 @@
 - 战略终审日期：2026-07-16
 - 实施授权：v0.10.3“PyAV 连续音频后端与 Qt QAudioSink adapter”已获授权
 - 实施状态：v0.10.3 已于 2026-07-16 完成，单设备验证记录见本文末
+- 产品接入状态：v0.10.4 自动实现已完成，等待用户真实窗口与可听验收；ADR 决策未变化
 - 适用范围：Movix v2 第一代 Qt 桌面产品的 v0.10 带声音 A/V 同步预览
 - 相关文档：`docs/architecture/MOVIX_V2_V0_10_PLAN.md`、`docs/media/AUDIO_PLAYBACK_RESOLUTION_V0_1.md`、`docs/app/AV_PREVIEW_COORDINATION_V0_1.md`
 

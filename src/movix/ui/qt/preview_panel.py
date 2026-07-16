@@ -21,9 +21,10 @@ except ModuleNotFoundError as error:
     raise
 
 from movix.core import FrameRate, Time
+from movix.app import AVPreviewState, PlaybackStatus, VisualStatus
 from movix.ui import PreviewState, PreviewStatus
 
-from .real_media import QtPreviewFrame
+from .real_media import QtAVPreviewFrame, QtPreviewFrame
 
 
 class ReferencePreviewPanel(QWidget):
@@ -31,6 +32,7 @@ class ReferencePreviewPanel(QWidget):
 
     play_requested = Signal()
     pause_requested = Signal()
+    retry_requested = Signal()
     seek_requested = Signal(object)
 
     def __init__(self, parent: QWidget | None = None) -> None:
@@ -38,7 +40,9 @@ class ReferencePreviewPanel(QWidget):
         self._edit_rate: FrameRate | None = None
         self._duration = Time.zero()
         self._state: PreviewState | None = None
+        self._av_state: AVPreviewState | None = None
         self._qt_frame: QtPreviewFrame | None = None
+        self._qt_av_frame: QtAVPreviewFrame | None = None
 
         self._preview_label = QLabel("Preview not initialized", self)
         self._preview_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -56,12 +60,14 @@ class ReferencePreviewPanel(QWidget):
 
         self._play_button = QPushButton("Play", self)
         self._pause_button = QPushButton("Pause", self)
+        self._retry_button = QPushButton("Retry", self)
         self._playhead_slider = QSlider(Qt.Orientation.Horizontal, self)
         self._playhead_label = QLabel("00:00.000 / 00:00.000", self)
 
         controls = QHBoxLayout()
         controls.addWidget(self._play_button)
         controls.addWidget(self._pause_button)
+        controls.addWidget(self._retry_button)
         controls.addWidget(self._playhead_slider, 1)
         controls.addWidget(self._playhead_label)
 
@@ -72,6 +78,7 @@ class ReferencePreviewPanel(QWidget):
 
         self._play_button.clicked.connect(self.play_requested.emit)
         self._pause_button.clicked.connect(self.pause_requested.emit)
+        self._retry_button.clicked.connect(self.retry_requested.emit)
         self._playhead_slider.sliderMoved.connect(self._emit_seek)
         self._playhead_slider.sliderReleased.connect(
             lambda: self._emit_seek(self._playhead_slider.value())
@@ -80,6 +87,10 @@ class ReferencePreviewPanel(QWidget):
     @property
     def state(self) -> PreviewState | None:
         return self._state
+
+    @property
+    def av_state(self) -> AVPreviewState | None:
+        return self._av_state
 
     @property
     def preview_text(self) -> str:
@@ -102,12 +113,31 @@ class ReferencePreviewPanel(QWidget):
         return self._play_button.isEnabled()
 
     @property
+    def pause_enabled(self) -> bool:
+        return self._pause_button.isEnabled()
+
+    @property
+    def retry_enabled(self) -> bool:
+        return self._retry_button.isEnabled()
+
+    @property
+    def seek_enabled(self) -> bool:
+        return self._playhead_slider.isEnabled()
+
+    @property
     def has_preview_image(self) -> bool:
-        return self._qt_frame is not None and not self._preview_label.pixmap().isNull()
+        return (
+            (self._qt_frame is not None or self._qt_av_frame is not None)
+            and not self._preview_label.pixmap().isNull()
+        )
 
     @property
     def qt_frame(self) -> QtPreviewFrame | None:
         return self._qt_frame
+
+    @property
+    def qt_av_frame(self) -> QtAVPreviewFrame | None:
+        return self._qt_av_frame
 
     def configure_timeline(self, *, edit_rate: FrameRate, duration: Time) -> None:
         if not isinstance(edit_rate, FrameRate):
@@ -117,13 +147,18 @@ class ReferencePreviewPanel(QWidget):
         self._edit_rate = edit_rate
         self._duration = duration
         self._playhead_slider.setRange(0, _duration_frame_count(duration, edit_rate))
-        playhead = Time.zero() if self._state is None else self._state.playhead
+        if self._av_state is not None:
+            playhead = self._av_state.position
+        else:
+            playhead = Time.zero() if self._state is None else self._state.playhead
         self._playhead_label.setText(_format_transport_time(playhead, duration))
 
     def set_preview_state(self, state: PreviewState) -> None:
         if not isinstance(state, PreviewState):
             raise TypeError("state must be a PreviewState")
         self._state = state
+        self._av_state = None
+        self._qt_av_frame = None
         if not self._qt_frame_matches_state(state):
             self._clear_preview_image()
             self._preview_label.setText(_preview_text(state))
@@ -142,6 +177,40 @@ class ReferencePreviewPanel(QWidget):
         is_closed = state.status == PreviewStatus.CLOSED
         self._play_button.setEnabled(not state.is_playing and not is_closed)
         self._pause_button.setEnabled(state.is_playing and not is_closed)
+        self._playhead_slider.setEnabled(not is_closed)
+        self._retry_button.setEnabled(False)
+
+    def set_av_preview_state(self, state: AVPreviewState) -> None:
+        """Render the sole formal A/V transport state without deriving media time."""
+        if not isinstance(state, AVPreviewState):
+            raise TypeError("state must be an AVPreviewState")
+        self._av_state = state
+        self._state = None
+        self._qt_frame = None
+        if not self._qt_av_frame_matches_state(state):
+            self._clear_preview_image()
+            self._preview_label.setText(_av_preview_text(state))
+        else:
+            self._render_preview_image()
+        self._diagnostics_label.setText(_av_diagnostics_text(state))
+        self._playhead_label.setText(
+            _format_transport_time(state.position, self._duration)
+        )
+        if self._edit_rate is not None:
+            self._playhead_slider.blockSignals(True)
+            self._playhead_slider.setValue(
+                _time_frame_count(state.position, self._edit_rate)
+            )
+            self._playhead_slider.blockSignals(False)
+        is_closed = state.playback_status is PlaybackStatus.CLOSED
+        is_error = state.playback_status is PlaybackStatus.ERROR
+        self._play_button.setEnabled(
+            not state.requested_playing and not is_closed and not is_error
+        )
+        self._pause_button.setEnabled(
+            state.requested_playing and not is_closed and not is_error
+        )
+        self._retry_button.setEnabled(is_error)
         self._playhead_slider.setEnabled(not is_closed)
 
     def set_preview_frame(self, frame: QtPreviewFrame) -> bool:
@@ -167,14 +236,29 @@ class ReferencePreviewPanel(QWidget):
         self._render_preview_image()
         return True
 
+    def set_av_preview_frame(self, frame: QtAVPreviewFrame) -> bool:
+        """Display an image only for the exact current app video request."""
+        if not isinstance(frame, QtAVPreviewFrame):
+            raise TypeError("frame must be a QtAVPreviewFrame")
+        state = self._av_state
+        if state is None or state.visual_status is not VisualStatus.FRAME:
+            return False
+        if not _qt_av_frame_matches_state(frame, state):
+            return False
+        self._qt_av_frame = frame
+        self._render_preview_image()
+        return True
+
     def clear_preview_image(self) -> None:
         self._clear_preview_image()
-        if self._state is not None:
+        if self._av_state is not None:
+            self._preview_label.setText(_av_preview_text(self._av_state))
+        elif self._state is not None:
             self._preview_label.setText(_preview_text(self._state))
 
     def resizeEvent(self, event: QResizeEvent) -> None:
         super().resizeEvent(event)
-        if self._qt_frame is not None:
+        if self._qt_frame is not None or self._qt_av_frame is not None:
             self._render_preview_image()
 
     def _emit_seek(self, frame_count: int) -> None:
@@ -198,16 +282,25 @@ class ReferencePreviewPanel(QWidget):
             and frame.clip_id == accepted_frame.clip_id
         )
 
+    def _qt_av_frame_matches_state(self, state: AVPreviewState) -> bool:
+        frame = self._qt_av_frame
+        return frame is not None and _qt_av_frame_matches_state(frame, state)
+
     def _clear_preview_image(self) -> None:
         self._qt_frame = None
+        self._qt_av_frame = None
         self._preview_label.clear()
 
     def _render_preview_image(self) -> None:
-        frame = self._qt_frame
-        if frame is None:
+        image = (
+            self._qt_av_frame.image
+            if self._qt_av_frame is not None
+            else None if self._qt_frame is None else self._qt_frame.image
+        )
+        if image is None:
             return
         target_size = self._preview_label.contentsRect().size()
-        pixmap = QPixmap.fromImage(frame.image)
+        pixmap = QPixmap.fromImage(image)
         if target_size.width() > 0 and target_size.height() > 0:
             pixmap = pixmap.scaled(
                 target_size,
@@ -232,6 +325,78 @@ def _preview_text(state: PreviewState) -> str:
     if state.status == PreviewStatus.CLOSED:
         return "PREVIEW CLOSED"
     return state.status.value.upper()
+
+
+def _qt_av_frame_matches_state(
+    frame: QtAVPreviewFrame,
+    state: AVPreviewState,
+) -> bool:
+    return (
+        state.visual_status is VisualStatus.FRAME
+        and state.video_request is not None
+        and state.frame is not None
+        and frame.request == state.video_request
+        and frame.frame == state.frame
+        and frame.frame.generation == state.generation
+    )
+
+
+def _av_preview_text(state: AVPreviewState) -> str:
+    if state.playback_status is PlaybackStatus.ERROR and state.error is not None:
+        return (
+            f"ERROR [{state.error.kind.value}/{state.error.code}]\n"
+            f"{state.error.message}"
+        )
+    if state.playback_status is PlaybackStatus.CLOSED:
+        return "PREVIEW CLOSED"
+    if state.visual_status is VisualStatus.LOADING:
+        return "LOADING\nMedia request in flight"
+    if state.visual_status is VisualStatus.FRAME and state.frame is not None:
+        return state.frame.label
+    if state.visual_status is VisualStatus.GAP:
+        return "GAP\nNo visible video; canonical silence"
+    if state.visual_status is VisualStatus.OUTSIDE:
+        return (
+            "END OF TIMELINE"
+            if state.playback_status is PlaybackStatus.ENDED
+            else "OUTSIDE TIMELINE"
+        )
+    return state.visual_status.value.upper()
+
+
+def _av_diagnostics_text(state: AVPreviewState) -> str:
+    lines = [
+        f"generation={state.generation}",
+        f"device_epoch={state.device_epoch}",
+        f"timeline_time={_format_time(state.position)}",
+        f"video_time={_format_time(state.video_time)}",
+        f"transport={state.playback_status.value}",
+        f"requested_playing={str(state.requested_playing).lower()}",
+        f"visual={state.visual_status.value}",
+        f"clock={state.clock_kind.value}",
+        f"device={state.device_state.value}",
+    ]
+    request = state.video_request
+    if request is not None:
+        lines.extend(
+            (
+                f"clip={request.clip_id}",
+                f"asset={request.asset_id}",
+                f"stream={request.stream_id}",
+                f"source_time={_format_time(request.source_time)}",
+                f"sample_time={_format_time(request.sample_time)}",
+                "source_frame="
+                + (
+                    "unknown"
+                    if request.source_frame is None
+                    else str(request.source_frame)
+                ),
+                f"uri={request.uri}",
+            )
+        )
+    if state.diagnostics:
+        lines.append("events=" + ",".join(state.diagnostics))
+    return "  |  ".join(lines)
 
 
 def _diagnostics_text(state: PreviewState) -> str:

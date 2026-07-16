@@ -342,7 +342,7 @@ class PyAVVideoDecoderAdapter(QObject):
             raise TypeError("request must be a PreviewRequest")
         if self._closed:
             raise RuntimeError("PyAV video decoder adapter is closed")
-        if request == self._latest_request:
+        if request == self._latest_request and self._tasks:
             return
         self._cancel_all_tasks()
         self._latest_request = request
