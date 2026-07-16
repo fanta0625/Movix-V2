@@ -1,0 +1,238 @@
+{
+  "vector_schema": "movix.export_plan.vector.v0.1",
+  "project": {
+    "schema": "movix.project.v0.2",
+    "id": "export-vector-project",
+    "name": "Export vector",
+    "main_timeline_id": "timeline-main",
+    "metadata": {},
+    "assets": [
+      {
+        "id": "asset-av",
+        "name": "A/V source",
+        "uri": "media/vector-av.mp4",
+        "metadata": {},
+        "streams": [
+          {
+            "kind": "video",
+            "id": "video-0",
+            "duration": { "value": 10, "timescale": 1 },
+            "presentation_offset": { "value": 0, "timescale": 1 },
+            "frame_rate_mode": "unknown",
+            "frame_rate": null,
+            "display_transform": {
+              "rotation_degrees_cw": 0,
+              "mirrored_horizontally": false
+            },
+            "binding": {
+              "type": "container_stream",
+              "container_stream_index": 3,
+              "kind": "video",
+              "format_stream_id": 30
+            },
+            "metadata": {}
+          },
+          {
+            "kind": "audio",
+            "id": "audio-0",
+            "duration": { "value": 10, "timescale": 1 },
+            "presentation_offset": { "value": 0, "timescale": 1 },
+            "sample_rate": 44100,
+            "binding": {
+              "type": "container_stream",
+              "container_stream_index": 6,
+              "kind": "audio",
+              "format_stream_id": 60
+            },
+            "metadata": {}
+          }
+        ]
+      }
+    ],
+    "timelines": [
+      {
+        "id": "timeline-main",
+        "name": "Main",
+        "edit_rate": { "numerator": 25, "denominator": 1 },
+        "metadata": {},
+        "tracks": [
+          {
+            "id": "v1",
+            "name": "V1",
+            "kind": "video",
+            "metadata": {},
+            "items": [
+              {
+                "type": "media",
+                "id": "video-a",
+                "name": "Video",
+                "asset_id": "asset-av",
+                "stream_id": "video-0",
+                "source_range": {
+                  "start": { "value": 1, "timescale": 2 },
+                  "duration": { "value": 1, "timescale": 1 }
+                },
+                "timeline_range": {
+                  "start": { "value": 0, "timescale": 1 },
+                  "duration": { "value": 1, "timescale": 1 }
+                },
+                "conform": "none",
+                "metadata": {}
+              }
+            ]
+          },
+          {
+            "id": "a1",
+            "name": "A1",
+            "kind": "audio",
+            "metadata": {},
+            "items": [
+              {
+                "type": "media",
+                "id": "audio-a",
+                "name": "Audio",
+                "asset_id": "asset-av",
+                "stream_id": "audio-0",
+                "source_range": {
+                  "start": { "value": 1, "timescale": 2 },
+                  "duration": { "value": 1, "timescale": 1 }
+                },
+                "timeline_range": {
+                  "start": { "value": 0, "timescale": 1 },
+                  "duration": { "value": 1, "timescale": 1 }
+                },
+                "conform": "none",
+                "metadata": {}
+              }
+            ]
+          },
+          {
+            "id": "s1",
+            "name": "Duration",
+            "kind": "subtitle",
+            "metadata": {},
+            "items": [
+              {
+                "type": "text",
+                "id": "duration",
+                "name": "",
+                "text": "duration",
+                "timeline_range": {
+                  "start": { "value": 0, "timescale": 1 },
+                  "duration": { "value": 2, "timescale": 1 }
+                },
+                "metadata": {}
+              }
+            ]
+          }
+        ],
+        "av_clip_links": [
+          {
+            "id": "link-a",
+            "video_clip_id": "video-a",
+            "audio_clip_id": "audio-a"
+          }
+        ]
+      }
+    ]
+  },
+  "cases": [
+    {
+      "name": "landscape_linked_then_gap",
+      "timeline_id": "timeline-main",
+      "preset_id": "movix.mp4.h264_aac.landscape_1080p.v0_1",
+      "inspect_frames": [0, 25],
+      "expected": {
+        "kind": "plan",
+        "plan_version": "movix.export_plan.v0.1",
+        "preset_id": "movix.mp4.h264_aac.landscape_1080p.v0_1",
+        "canvas": [1920, 1080],
+        "timeline_duration": { "value": 2, "timescale": 1 },
+        "encoded_duration": { "value": 2, "timescale": 1 },
+        "video_frame_count": 50,
+        "timeline_audio_frame_count": 96000,
+        "audio_frame_count": 96000,
+        "has_audio_stream": true,
+        "audio_padding_window": null,
+        "segments": [
+          {
+            "timeline_range": {
+              "start": { "value": 0, "timescale": 1 },
+              "duration": { "value": 1, "timescale": 1 }
+            },
+            "video_clip_id": "video-a",
+            "audio_clip_id": "audio-a",
+            "audio_silence_reason": null,
+            "audio_window": [0, 48000]
+          },
+          {
+            "timeline_range": {
+              "start": { "value": 1, "timescale": 1 },
+              "duration": { "value": 1, "timescale": 1 }
+            },
+            "video_clip_id": null,
+            "audio_clip_id": null,
+            "audio_silence_reason": "video_gap",
+            "audio_window": [48000, 96000]
+          }
+        ],
+        "frames": [
+          {
+            "frame_index": 0,
+            "kind": "content",
+            "timeline_time": { "value": 0, "timescale": 1 },
+            "source_time": { "value": 1, "timescale": 2 }
+          },
+          {
+            "frame_index": 25,
+            "kind": "black",
+            "timeline_time": { "value": 1, "timescale": 1 },
+            "source_time": null
+          }
+        ]
+      }
+    },
+    {
+      "name": "portrait_uses_same_program_and_grids",
+      "timeline_id": "timeline-main",
+      "preset_id": "movix.mp4.h264_aac.portrait_1080p.v0_1",
+      "inspect_frames": [],
+      "expected": {
+        "kind": "plan",
+        "plan_version": "movix.export_plan.v0.1",
+        "preset_id": "movix.mp4.h264_aac.portrait_1080p.v0_1",
+        "canvas": [1080, 1920],
+        "timeline_duration": { "value": 2, "timescale": 1 },
+        "encoded_duration": { "value": 2, "timescale": 1 },
+        "video_frame_count": 50,
+        "timeline_audio_frame_count": 96000,
+        "audio_frame_count": 96000,
+        "has_audio_stream": true,
+        "audio_padding_window": null,
+        "segments": [
+          {
+            "timeline_range": {
+              "start": { "value": 0, "timescale": 1 },
+              "duration": { "value": 1, "timescale": 1 }
+            },
+            "video_clip_id": "video-a",
+            "audio_clip_id": "audio-a",
+            "audio_silence_reason": null,
+            "audio_window": [0, 48000]
+          },
+          {
+            "timeline_range": {
+              "start": { "value": 1, "timescale": 1 },
+              "duration": { "value": 1, "timescale": 1 }
+            },
+            "video_clip_id": null,
+            "audio_clip_id": null,
+            "audio_silence_reason": "video_gap",
+            "audio_window": [48000, 96000]
+          }
+        ],
+        "frames": []
+      }
+    }
+  ]
+}

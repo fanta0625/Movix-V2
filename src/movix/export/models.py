@@ -1,0 +1,452 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from enum import Enum
+from fractions import Fraction
+from typing import TypeAlias
+
+from movix.core import (
+    ConformPolicy,
+    ContainerStreamBinding,
+    EntityId,
+    FrameRate,
+    StreamKind,
+    Time,
+    TimeRange,
+    VideoDisplayTransform,
+    VideoFrameRateMode,
+)
+from movix.media import AudioSampleWindow, audio_sample_index_at_or_after
+
+from .errors import ExportPlanErrorCode, _export_plan_error
+
+
+EXPORT_PLAN_VERSION = "movix.export_plan.v0.1"
+EXPORT_AUDIO_SAMPLE_RATE = 48_000
+
+
+class ExportPresetId(str, Enum):
+    LANDSCAPE_1080P_V0_1 = "movix.mp4.h264_aac.landscape_1080p.v0_1"
+    PORTRAIT_1080P_V0_1 = "movix.mp4.h264_aac.portrait_1080p.v0_1"
+
+
+class ExportFitMode(str, Enum):
+    FIT = "fit"
+
+
+class ExportAudioSilenceReason(str, Enum):
+    VIDEO_GAP = "video_gap"
+    VISIBLE_VIDEO_UNLINKED = "visible_video_unlinked"
+    VIDEO_ONLY_ASSET = "video_only_asset"
+
+
+class ExportVideoFrameKind(str, Enum):
+    CONTENT = "content"
+    BLACK = "black"
+
+
+@dataclass(frozen=True, slots=True)
+class ExportVideoSpec:
+    width: int
+    height: int
+    frame_rate: FrameRate
+    pixel_format: str = "yuv420p"
+    fit_mode: ExportFitMode = ExportFitMode.FIT
+
+    def __post_init__(self) -> None:
+        for field, value in (("width", self.width), ("height", self.height)):
+            if (
+                isinstance(value, bool)
+                or not isinstance(value, int)
+                or value <= 0
+                or value % 2 != 0
+            ):
+                raise ValueError(f"ExportVideoSpec {field} must be a positive even integer")
+        if not isinstance(self.frame_rate, FrameRate):
+            raise TypeError("ExportVideoSpec frame_rate must be a FrameRate")
+        if not isinstance(self.pixel_format, str) or not self.pixel_format:
+            raise ValueError("ExportVideoSpec pixel_format must be non-empty")
+        if not isinstance(self.fit_mode, ExportFitMode):
+            raise TypeError("ExportVideoSpec fit_mode must be an ExportFitMode")
+
+
+@dataclass(frozen=True, slots=True)
+class ExportAudioSpec:
+    sample_rate: int = EXPORT_AUDIO_SAMPLE_RATE
+    channel_count: int = 2
+
+    def __post_init__(self) -> None:
+        if self.sample_rate != EXPORT_AUDIO_SAMPLE_RATE or self.channel_count != 2:
+            raise ValueError("ExportAudioSpec v0.1 must be 48 kHz stereo")
+
+
+@dataclass(frozen=True, slots=True)
+class ExportPreset:
+    id: ExportPresetId
+    container: str
+    video_codec: str
+    audio_codec: str
+    video: ExportVideoSpec
+    audio: ExportAudioSpec
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.id, ExportPresetId):
+            raise TypeError("ExportPreset id must be an ExportPresetId")
+        for field, value in (
+            ("container", self.container),
+            ("video_codec", self.video_codec),
+            ("audio_codec", self.audio_codec),
+        ):
+            if not isinstance(value, str) or not value:
+                raise ValueError(f"ExportPreset {field} must be non-empty")
+        if not isinstance(self.video, ExportVideoSpec) or not isinstance(
+            self.audio,
+            ExportAudioSpec,
+        ):
+            raise TypeError("ExportPreset specs must use export spec value types")
+
+
+@dataclass(frozen=True, slots=True)
+class VideoRenderSource:
+    track_id: EntityId
+    clip_id: EntityId
+    asset_id: EntityId
+    stream_id: EntityId
+    uri: str
+    binding: ContainerStreamBinding | None
+    presentation_offset: Time
+    source_range: TimeRange
+    conform: ConformPolicy
+    frame_rate: FrameRate | None
+    frame_rate_mode: VideoFrameRateMode
+    stream_duration: Time | None
+    display_transform: VideoDisplayTransform
+
+
+@dataclass(frozen=True, slots=True)
+class AudioRenderSource:
+    link_id: EntityId
+    track_id: EntityId
+    clip_id: EntityId
+    asset_id: EntityId
+    stream_id: EntityId
+    linked_video_stream_id: EntityId
+    uri: str
+    binding: ContainerStreamBinding | None
+    linked_video_binding: ContainerStreamBinding | None
+    presentation_offset: Time
+    linked_video_presentation_offset: Time
+    source_range: TimeRange
+    declared_sample_rate: int | None
+    source_sample_window: AudioSampleWindow | None
+
+
+@dataclass(frozen=True, slots=True)
+class AudioOutputWindow:
+    timeline_range: TimeRange
+    sample_rate: int
+    start_frame: int
+    end_frame: int
+
+    def __post_init__(self) -> None:
+        expected_start = audio_sample_index_at_or_after(
+            self.timeline_range.start,
+            self.sample_rate,
+        )
+        expected_end = audio_sample_index_at_or_after(
+            self.timeline_range.end,
+            self.sample_rate,
+        )
+        if self.start_frame != expected_start or self.end_frame != expected_end:
+            raise _export_plan_error(
+                ExportPlanErrorCode.INVALID_PROJECT,
+                "Audio output window must use the canonical absolute ceil grid",
+                details={
+                    "actual_start": self.start_frame,
+                    "actual_end": self.end_frame,
+                    "expected_start": expected_start,
+                    "expected_end": expected_end,
+                },
+            )
+
+    @property
+    def frame_count(self) -> int:
+        return self.end_frame - self.start_frame
+
+
+@dataclass(frozen=True, slots=True)
+class RenderSegment:
+    timeline_range: TimeRange
+    video: VideoRenderSource | None
+    audio: AudioRenderSource | None
+    audio_output_window: AudioOutputWindow
+    audio_silence_reason: ExportAudioSilenceReason | None
+
+    def __post_init__(self) -> None:
+        if self.audio_output_window.timeline_range != self.timeline_range:
+            raise ValueError("RenderSegment audio window must match timeline_range")
+        if (self.audio is None) != (self.audio_silence_reason is not None):
+            raise ValueError(
+                "RenderSegment must contain audio or an explicit silence reason"
+            )
+
+    def source_time_for_output_frame(self, output_frame: int) -> Time:
+        if self.audio is None:
+            raise _export_plan_error(
+                ExportPlanErrorCode.AUDIO_FRAME_OUT_OF_RANGE,
+                "A silence segment has no source time",
+                details={"output_frame": output_frame},
+            )
+        if (
+            isinstance(output_frame, bool)
+            or not isinstance(output_frame, int)
+            or not self.audio_output_window.start_frame
+            <= output_frame
+            < self.audio_output_window.end_frame
+        ):
+            raise _export_plan_error(
+                ExportPlanErrorCode.AUDIO_FRAME_OUT_OF_RANGE,
+                "Output audio frame is outside the RenderSegment",
+                details={
+                    "output_frame": output_frame,
+                    "start_frame": self.audio_output_window.start_frame,
+                    "end_frame": self.audio_output_window.end_frame,
+                },
+            )
+        timeline_time = Time(output_frame, self.audio_output_window.sample_rate)
+        return self.audio.source_range.start + (
+            timeline_time - self.timeline_range.start
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class ExportVideoFrameTarget:
+    frame_index: int
+    timeline_time: Time
+    segment_index: int
+    kind: ExportVideoFrameKind
+    source_time: Time | None = None
+    sample_time: Time | None = None
+    source_frame: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class SourceStreamRequirement:
+    asset_id: EntityId
+    core_stream_id: EntityId
+    kind: StreamKind
+    binding: ContainerStreamBinding | None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.kind, StreamKind):
+            raise TypeError("SourceStreamRequirement kind must be a StreamKind")
+        if self.binding is not None and self.binding.kind is not self.kind:
+            raise ValueError("Source stream binding kind must match requirement kind")
+
+
+@dataclass(frozen=True, slots=True)
+class SourceRevisionRequest:
+    uri: str
+    streams: tuple[SourceStreamRequirement, ...]
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.uri, str) or not self.uri.strip():
+            raise ValueError("SourceRevisionRequest uri must be non-empty")
+        streams = tuple(self.streams)
+        if not streams or any(
+            not isinstance(stream, SourceStreamRequirement) for stream in streams
+        ):
+            raise TypeError(
+                "SourceRevisionRequest streams must contain source requirements"
+            )
+        identities = tuple(
+            (stream.asset_id, stream.core_stream_id) for stream in streams
+        )
+        if len(set(identities)) != len(identities):
+            raise ValueError(
+                "SourceRevisionRequest selected stream identities must be unique"
+            )
+        object.__setattr__(self, "streams", streams)
+
+
+@dataclass(frozen=True, slots=True)
+class ObservedSourceStream:
+    asset_id: EntityId
+    core_stream_id: EntityId
+    binding: ContainerStreamBinding
+    time_base: Fraction
+    first_presentation_time: Time
+    duration: Time | None
+    width: int | None = None
+    height: int | None = None
+    frame_rate_mode: VideoFrameRateMode | None = None
+    frame_rate: FrameRate | None = None
+    sample_rate: int | None = None
+
+    def __post_init__(self) -> None:
+        for field, value in (
+            ("asset_id", self.asset_id),
+            ("core_stream_id", self.core_stream_id),
+        ):
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"ObservedSourceStream {field} must be non-empty")
+        if not isinstance(self.binding, ContainerStreamBinding):
+            raise TypeError("ObservedSourceStream binding must be bound")
+        if not isinstance(self.time_base, Fraction) or self.time_base <= 0:
+            raise ValueError("ObservedSourceStream time_base must be positive Fraction")
+        if not isinstance(self.first_presentation_time, Time):
+            raise TypeError("Observed source first presentation time must be Time")
+        if self.duration is not None and not isinstance(self.duration, Time):
+            raise TypeError("Observed source duration must be Time or None")
+        for field, value in (("width", self.width), ("height", self.height)):
+            if value is not None and (
+                isinstance(value, bool) or not isinstance(value, int) or value <= 0
+            ):
+                raise ValueError(f"ObservedSourceStream {field} must be positive")
+        if self.sample_rate is not None and (
+            isinstance(self.sample_rate, bool)
+            or not isinstance(self.sample_rate, int)
+            or self.sample_rate <= 0
+        ):
+            raise ValueError("Observed source sample_rate must be positive")
+
+
+@dataclass(frozen=True, slots=True)
+class SourceMediaRevision:
+    job_id: str
+    uri: str
+    canonical_path: str
+    file_identity: str | None
+    size_bytes: int
+    modified_time_ns: int
+    observed_at_ns: int
+    streams: tuple[ObservedSourceStream, ...]
+
+    def __post_init__(self) -> None:
+        for field, value in (
+            ("job_id", self.job_id),
+            ("uri", self.uri),
+            ("canonical_path", self.canonical_path),
+        ):
+            if not isinstance(value, str) or not value:
+                raise ValueError(f"SourceMediaRevision {field} must be non-empty")
+        if self.file_identity is not None and not isinstance(
+            self.file_identity,
+            str,
+        ):
+            raise TypeError("SourceMediaRevision file_identity must be str or None")
+        for field, value in (
+            ("size_bytes", self.size_bytes),
+            ("observed_at_ns", self.observed_at_ns),
+        ):
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise ValueError(f"SourceMediaRevision {field} must be non-negative")
+        if isinstance(self.modified_time_ns, bool) or not isinstance(
+            self.modified_time_ns,
+            int,
+        ):
+            raise TypeError("SourceMediaRevision modified_time_ns must be an integer")
+        streams = tuple(self.streams)
+        if not streams or any(
+            not isinstance(stream, ObservedSourceStream) for stream in streams
+        ):
+            raise TypeError(
+                "SourceMediaRevision streams must contain observed streams"
+            )
+        object.__setattr__(self, "streams", streams)
+
+
+@dataclass(frozen=True, slots=True)
+class SourceRevisionContext:
+    """Job-level path context supplied by the composition root, not the plan."""
+
+    project_directory: str | None
+
+    def __post_init__(self) -> None:
+        if self.project_directory is not None and (
+            not isinstance(self.project_directory, str)
+            or not self.project_directory.strip()
+        ):
+            raise ValueError(
+                "SourceRevisionContext project_directory must be non-empty or None"
+            )
+
+
+@dataclass(frozen=True, slots=True)
+class SourceRevisionSignature:
+    job_id: str
+    uri: str
+    canonical_path: str
+    file_identity: str | None
+    size_bytes: int
+    modified_time_ns: int
+    streams: tuple[ObservedSourceStream, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class ExportPlan:
+    plan_version: str
+    project_id: EntityId
+    timeline_id: EntityId
+    timeline_duration: Time
+    encoded_duration: Time
+    video_frame_count: int
+    timeline_audio_frame_count: int
+    audio_frame_count: int
+    has_audio_stream: bool
+    preset: ExportPreset
+    segments: tuple[RenderSegment, ...]
+    audio_padding_window: AudioOutputWindow | None
+    source_revision_requests: tuple[SourceRevisionRequest, ...]
+
+    def __post_init__(self) -> None:
+        if self.plan_version != EXPORT_PLAN_VERSION:
+            raise ValueError("ExportPlan plan_version is not supported")
+        for field, value in (
+            ("video_frame_count", self.video_frame_count),
+            ("timeline_audio_frame_count", self.timeline_audio_frame_count),
+            ("audio_frame_count", self.audio_frame_count),
+        ):
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise ValueError(f"ExportPlan {field} must be non-negative")
+        segments = tuple(self.segments)
+        requests = tuple(self.source_revision_requests)
+        if not segments or any(not isinstance(value, RenderSegment) for value in segments):
+            raise TypeError("ExportPlan segments must contain RenderSegment values")
+        if not requests or any(
+            not isinstance(value, SourceRevisionRequest) for value in requests
+        ):
+            raise TypeError(
+                "ExportPlan source_revision_requests must contain request values"
+            )
+        object.__setattr__(self, "segments", segments)
+        object.__setattr__(self, "source_revision_requests", requests)
+
+
+RenderSource: TypeAlias = VideoRenderSource | AudioRenderSource
+
+
+__all__ = [
+    "AudioOutputWindow",
+    "AudioRenderSource",
+    "EXPORT_AUDIO_SAMPLE_RATE",
+    "EXPORT_PLAN_VERSION",
+    "ExportAudioSilenceReason",
+    "ExportAudioSpec",
+    "ExportFitMode",
+    "ExportPlan",
+    "ExportPreset",
+    "ExportPresetId",
+    "ExportVideoFrameKind",
+    "ExportVideoFrameTarget",
+    "ExportVideoSpec",
+    "ObservedSourceStream",
+    "RenderSegment",
+    "RenderSource",
+    "SourceMediaRevision",
+    "SourceRevisionContext",
+    "SourceRevisionRequest",
+    "SourceRevisionSignature",
+    "SourceStreamRequirement",
+    "VideoRenderSource",
+]

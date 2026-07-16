@@ -2,10 +2,10 @@
 
 ## 文档状态
 
-- 状态：设计已于 2026-07-16 经战略总对话确认；v0.10 人工验收门槛已通过，v0.11.1 为下一项已授权实施任务，尚未开始。
+- 状态：设计已于 2026-07-16 经战略总对话确认；v0.11.1 已于 2026-07-16 实现并通过自动验收，阶段停止在 v0.11.2 门槛前。
 - 设计日期：2026-07-16。
 - 特殊阶段状态：v0.10.1–v0.10.4 已完成；用户已于 2026-07-16 确认真实窗口、扬声器同步和操作手感人工验收通过，v0.10 最终关闭。
-- 实施门槛：v0.11.1 的 v0.10 前置门槛已满足，可在下一实施任务中开始。ADR-0002 还必须在 v0.11.2 backend 实施前终审接受；本状态不授权跳过子版本验收或直接进入 v0.11.2。
+- 实施门槛：v0.11.1 已完成。ADR-0002 还必须在 v0.11.2 backend 实施前终审接受，并且 v0.11.2 仍需单独实现授权；本状态不授权自行进入 backend。
 - 依赖状态：本设计不新增或修改依赖；继续评估现有 `av>=16,<18` 与 bundled FFmpeg。任何依赖范围、encoder provider 或非调优契约变化必须重新战略确认。
 - 真实来源：本计划记录战略确认后的 v0.11 目标架构与阶段契约；当前 Core/Project/media 行为仍分别以现有契约、代码与测试为准。实施后形成的公开行为必须另写长期契约并由测试固定。H.264 encoder provider 与分发边界仍由独立 ADR-0002 决定。
 
@@ -224,6 +224,15 @@ backend preflight 对 `ExportPlan` 中每个唯一 URI 建立 job-private `Sourc
 - 严格 re-probe 后被引用物理 stream 的 global index、kind、可选 format ID、time base、first PTS、duration，以及相关视频尺寸/cadence或音频 sample rate；
 - observation 建立时间和对应 job ID。
 
+composition root 还必须为 job 建立纯 `SourceRevisionContext(project_directory: str | None)` 并在每次 observe 时显式传入。它不进入 `ExportPlan`、Project JSON、history 或 source identity。相对 URI 只能相对该目录解析；缺少目录返回 `relative_media_uri_without_project`，不得回退 process current working directory。绝对本地 path/`file:` URI不要求该目录。
+
+revision 是否变化必须使用 v0.11.1 公开的 canonical signature/comparison API，不能直接依赖 observation dataclass equality：
+
+- `observed_at_ns` 只作诊断，不参与变化判断；
+- `job_id`、逻辑 URI、canonical path、file identity、size、mtime 精确比较；
+- selected stream 以稳定 `(asset_id, core_stream_id)` 对应 plan requirement；identity 缺失/重复/额外被拒绝，binding、time base、first PTS、duration和视频/audio格式字段完整比较；
+- stream 顺序规范化；重复、缺失或额外 selected observation 被拒绝；任一 signature 字段不同返回 `changed`。
+
 验证顺序固定：
 
 1. temp 创建前 stat + strict probe，建立初始 observation；无法建立则 `media_revision_unverifiable`。
@@ -289,10 +298,12 @@ class ExportPlan:
     timeline_duration: Time
     encoded_duration: Time
     video_frame_count: int
+    timeline_audio_frame_count: int
     audio_frame_count: int
     has_audio_stream: bool
     preset: ExportPreset
     segments: tuple[RenderSegment, ...]
+    audio_padding_window: AudioOutputWindow | None
 
 def build_export_plan(
     project: Project,
@@ -381,7 +392,7 @@ A = Q_R(encoded_duration) = ceil(encoded_duration * R)
 segment [a,b) owns [Q_R(a), Q_R(b))
 ```
 
-所有 segment 的 output windows 必须连续 partition `[0,A)`。每个 content output sample `k` 使用 v0.10 已有 `source_time(k)`；gap sample 写 stereo zero。hard cut 处 reset/flush resampler，随后裁到右侧绝对 window，但相位仍由 Timeline grid 决定，不能从零重新 round duration。
+所有 Project segment 的 output windows 必须连续 partition `[0,Q_R(D))`。若 `D < encoded_duration`，独立 `audio_padding_window` 拥有 `[Q_R(D),A)` 并写 stereo zero；它不是 Project 节目 segment。两者合计完整 partition `[0,A)`。每个 content output sample `k` 使用 v0.10 已有 `source_time(k)`；gap sample 写 stereo zero。hard cut 处 reset/flush resampler，随后裁到右侧绝对 window，但相位仍由 Timeline grid 决定，不能从零重新 round duration。
 
 ### 7.3 physical PTS 与 phase
 
@@ -535,6 +546,7 @@ v0.11 启动时可识别自身命名的 stale temp 并提示/安全清理，但�
 | `media_binding_kind_mismatch` | preflight | 物理 kind 不符 | 重新绑定 |
 | `media_binding_id_mismatch` | preflight | format ID 不符 | 重新绑定 |
 | `media_offline` | preflight/decode | URI 不可访问 | 媒体恢复后 |
+| `relative_media_uri_without_project` | preflight | 相对媒体 URI 缺少显式 Project JSON 目录；不得按 current working directory 猜测 | 从已保存工程启动或提供工程目录 |
 | `media_revision_unverifiable` | preflight | 无法为本地源建立最低 revision observation | 修复路径/文件系统后 |
 | `media_changed_during_export` | preflight/render/verify | file identity、size、mtime 或所选 stream probe signature 相对初始 observation 变化 | 恢复稳定媒体后重新开始 |
 | `export_decoder_failed` | render | decode/PTS/corrupt media 失败 | 视素材 |
@@ -690,6 +702,8 @@ v0.11 只有同时满足以下条件才完成：
 
 完成门槛：两个显式 preset、所有 plan partition、frame/sample counts、VFR target、display intent、gap/video-only/unbound只读与 Project/history不变有确定测试；长期 export plan 契约明确只冻结 Project 语义，并定义 source revision port/observation 输入。
 
+状态：已于 2026-07-16 完成并完成 source revision 契约收尾。实现位于 `movix.export`，长期公开行为见 `docs/export/EXPORT_PLAN_V0_1.md`，语言无关 vectors 位于 `tests/vectors/export_plan/v0_1/`。export 定向共 42 项；全量基线为 632 passed、0 skipped。未接入 PyAV、Qt、真实媒体或输出文件。
+
 ### v0.11.2 PyAV offline render、encode/mux 与原子文件
 
 前置：ADR-0002 已接受。目标：实现 strict binding-aware decode、源媒体 revision preflight/reopen/final revalidation、PTS frame selection、两个 preset 的 display transform/fit、phase-correct audio、H.264/AAC encode、MP4 mux/verify、bounded pipeline和atomic publication。
@@ -706,7 +720,7 @@ v0.11 只有同时满足以下条件才完成：
 
 ## 16. 可复制实施提示词
 
-v0.10 人工验收已经通过，v0.11.1 提示词现可作为下一实施任务使用。本设计已经战略确认；ADR-0002 仍可独立执行，但必须在 v0.11.2 前终审接受。
+v0.10 人工验收和 v0.11.1 自动验收均已通过。v0.11.1 提示词保留作历史实施记录；ADR-0002 仍必须在 v0.11.2 前终审接受，且终审不自动授予 backend 实现权限。
 
 ### 16.1 v0.11.1 提示词
 
@@ -733,7 +747,7 @@ v0.10 人工验收已经通过，v0.11.1 提示词现可作为下一实施任务
 ~~~text
 请为 Movix v2 完成 v0.11.2 前置 ADR：“第一代 MP4 export codec/provider 与分发边界”。本任务只修改文档，不实现代码、测试、fixture、Qt或依赖。
 
-当前阶段：v0.10已最终完成，v0.11设计已战略确认，v0.11.1为下一实施任务；ADR纯文档设计与终审可独立推进。优先阅读PROJECT_CONTEXT、v0.11计划、ADR-0001、pyproject与当前PyAV/FFmpeg版本证据，并仅用PyAV/FFmpeg官方资料核对。
+当前阶段：v0.10已最终完成，v0.11设计已战略确认，v0.11.1已实现并通过自动验收；ADR纯文档设计与终审可独立推进。优先阅读PROJECT_CONTEXT、v0.11计划、长期export契约、ADR-0001、pyproject与当前PyAV/FFmpeg版本证据，并仅用PyAV/FFmpeg官方资料核对。
 
 必须决策：MP4 + H.264/AVC + AAC-LC；是否接受libx264作为第一代encoder provider；encoder/muxer精确capability preflight；无静默codec fallback；av>=16,<18范围；GPL/FFmpeg构建与未来桌面分发责任；缺失能力、许可不可接受、time-base/AAC timing不稳定时的replacement triggers。ADR不是法律意见，但不得掩盖发布合规门槛。
 
@@ -797,3 +811,19 @@ v0.10 人工验收已经通过，v0.11.1 提示词现可作为下一实施任务
 11. v0.11.1/.2/.3 三段实施；v0.10 人工验收曾是任何 v0.11 代码的硬门槛，并已于 2026-07-16 由用户确认满足。
 
 唯一仍需独立长期决策的是 H.264 encoder provider、FFmpeg/PyAV 构建来源、分发许可与替换条件。`libx264` 只作为推荐候选，不是本计划固定的最终分发决策；ADR-0002 必须在 v0.11.2 backend 实施前正式接受，不阻塞 v0.11.1。
+
+## 18. v0.11.1 实施验收记录
+
+2026-07-16 完成的平台无关范围：
+
+- `movix.export` 只依赖 Core 与 media 公开纯值/API，没有新增依赖；
+- 两个显式 versioned preset、immutable plan/source/revision DTO、结构化 plan errors；
+- top-visible + linked original audio、最大连续半开 segment、gap black/silence、video-only；
+- 25 与 30000/1001 absolute CFR grid、48 kHz absolute audio grid、fractional tail padding；
+- 44.1 kHz source ownership、unknown source rate、VFR target、display transform、hard cut 与 unbound preservation；
+- backend revision request/context/observation与 canonical comparison API只表达轻量观察；observation time不参与比较，selected stream顺序规范化且重复/缺失被拒绝，不声称内容哈希或媒体 byte snapshot；
+- `build_export_plan()` Project 只读与所有公开 DTO immutable。
+
+source revision 收尾新增 canonical signature/comparison、显式 Project directory job context、selected observation规范化与验证。自动证据：export 定向 42 passed；全量 632 passed、0 skipped。`compileall` 与 `git diff --check` 结果随本子版本交付记录。
+
+阶段结论：v0.11.1 完成；MP4、PyAV encode/mux、真实文件、worker 和 Qt 均未开始。下一步只能先完成并终审 ADR-0002，再由战略总对话单独授权 v0.11.2。

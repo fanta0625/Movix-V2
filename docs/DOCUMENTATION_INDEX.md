@@ -16,7 +16,7 @@ docs/PROJECT_CONTEXT.md
 
 ## 2. 当前核心链路
 
-Movix v2 已完成从 v0.1 到 v0.8 的工程、编辑与参考预览基础，v0.9.1–v0.9.4 的 Core/Project JSON v0.2、媒体探测/导入、关联 A/V 原子编辑与正式 Qt 接入，以及 v0.10.1 平台无关 audio resolution/sample-grid/phase 契约和 v0.10.2 纯 A/V transport/state/ports/fakes。全量自动测试基线为 590 passed、0 skipped，PySide6/PyAV 均实际执行；用户已确认 v0.9 bound/unbound 真实 Qt 窗口人工 smoke 全部通过：
+Movix v2 已完成从 v0.1 到 v0.8 的工程、编辑与参考预览基础，v0.9.1–v0.9.4 的 Core/Project JSON v0.2、媒体探测/导入、关联 A/V 原子编辑与正式 Qt 接入，v0.10.1–v0.10.4 带声音预览，以及 v0.11.1 平台无关 ExportPlan/frame-grid/节目与 source revision 契约。全量自动测试基线为 632 passed、0 skipped，PySide6/PyAV 均实际执行；用户已确认 v0.10 真实窗口、可听同步与操作手感：
 
 ```text
 Simple Plan JSON
@@ -46,7 +46,7 @@ TimelineViewModel
 Qt Scene
 ```
 
-当前最小编辑能力包括单 Clip 与 linked A/V move、双向 trim、delete、split、显式保存、undo/redo 与保存基线。v0.10.1–v0.10.4 的 sample/phase、纯状态机、PyAV/QAudioSink backend 与正式 Qt transport 已完成，`AVPreviewCoordinator` 是唯一正式 transport 真相；用户已于 2026-07-16 确认真实窗口、扬声器和操作手感验收通过，v0.10 全阶段最终完成。v0.11 最小 MP4 导出设计已战略确认，v0.11.1 可开始；H.264 provider 等待 ADR-0002，v0.12 发布产品化未开始。
+当前最小编辑能力包括单 Clip 与 linked A/V move、双向 trim、delete、split、显式保存、undo/redo 与保存基线。v0.10.1–v0.10.4 的 sample/phase、纯状态机、PyAV/QAudioSink backend 与正式 Qt transport 已完成，`AVPreviewCoordinator` 是唯一正式 transport 真相；用户已于 2026-07-16 确认真实窗口、扬声器和操作手感验收通过，v0.10 全阶段最终完成。v0.11 最小 MP4 导出设计已战略确认，v0.11.1 纯 plan 已完成；H.264 provider 与 v0.11.2 实现仍等待 ADR-0002 终审和单独授权，v0.12 发布产品化未开始。
 
 ## 3. 文档列表
 
@@ -64,6 +64,7 @@ Qt Scene
 | `media/MEDIA_PROBE_IMPORT_V0_1.md` | 当前本地媒体 probe/import Python 契约 | 修改 optional PyAV、MediaProbe、PTS/cadence/display、真实 Asset 导入或严格 binding 选择时读 |
 | `media/AUDIO_PLAYBACK_RESOLUTION_V0_1.md` | 当前平台无关 preview audio/sample-grid/phase 契约 | 修改 visible linked audio 解析、exact ceil、绝对 output grid、physical PTS 映射、`source_time(k)` 或语言无关 audio playback 向量时读 |
 | `app/AV_PREVIEW_COORDINATION_V0_1.md` | 当前平台无关 A/V transport/state/ports/fakes 契约 | 修改 processed-duration master、play/pause/seek/refresh、buffer/sync、组合 EOS、错误、generation/epoch、fake 或 editing refresh 时读 |
+| `export/EXPORT_PLAN_V0_1.md` | 当前平台无关 ExportPlan v0.1 契约；v0.11.1 已实现 | 修改显式 preset、top-visible节目、RenderSegment、CFR/48 kHz grid、source revision context/signature/comparison或 export plan vectors 时读 |
 | `architecture/MOVIX_V2_ARCHITECTURE_V0_2.md` | v0.2 历史模块架构记录 | 回顾 UI / ViewModel 初始边界时读；当前边界先读 Context |
 | `architecture/MOVIX_V2_V0_3_PLAN.md` | v0.3 最小可编辑 Timeline 已完成记录 | 回顾选择、拖动移动、app 协调者、刷新 Scene、保存 Project JSON 时读 |
 | `architecture/MOVIX_V2_V0_4_PLAN.md` | v0.4 最小裁剪 Timeline 已完成记录 | 回顾单 Clip 向内裁剪、协调者、Qt 手柄与保存闭环时读 |
@@ -73,7 +74,7 @@ Qt Scene
 | `architecture/MOVIX_V2_V0_8_PLAN.md` | v0.8 全阶段已完成 | 回顾 media time resolver/语言无关向量、playhead/app、PyAV Qt 私有真实媒体预览、fixture 与阶段验收时读 |
 | `architecture/MOVIX_V2_V0_9_PLAN.md` | v0.9 全阶段已完成并最终验收 | 回顾真实素材探测/导入、最小 Qt 产品接入、显式 cadence scan、物理容器流绑定、与 binding 解耦的 A/V Clip 关系、连续音频逻辑时间、Project JSON v0.2、跨 Track 原子编辑和多成员 history 时读 |
 | `architecture/MOVIX_V2_V0_10_PLAN.md` | v0.10 全阶段已于 2026-07-16 最终完成 | 回顾带声音 A/V 同步预览、processed-duration master、Qt transport、错误、生命周期和完成证据时读 |
-| `architecture/MOVIX_V2_V0_11_PLAN.md` | 设计已于 2026-07-16 战略确认；v0.11.1 可开始，v0.11.2 等待 ADR-0002 | 设计或实施最小硬切 MP4、横/竖屏 preset、ExportPlan/RenderSegment、CFR/48 kHz grid、媒体 revision、PyAV encode/mux、原子输出、job/进度/取消和阶段拆分时读 |
+| `architecture/MOVIX_V2_V0_11_PLAN.md` | 设计已于 2026-07-16 战略确认；v0.11.1 已完成，v0.11.2 等待 ADR-0002 终审与单独授权 | 设计或实施最小硬切 MP4、横/竖屏 preset、ExportPlan/RenderSegment、CFR/48 kHz grid、媒体 revision、PyAV encode/mux、原子输出、job/进度/取消和阶段拆分时读 |
 | `architecture/MOVIX_V2_PORTABILITY_STRATEGY.md` | desktop-first 下的可移植性与 Qt 正式产品边界 | 讨论桌面/未来移动顺序、Qt 产品职责、Core 可移植性、媒体/导出平台边界或未来原生 Core 时读 |
 | `adr/0001-desktop-playback-backend-and-master-clock.md` | 已接受；2026-07-16 终审并授权 v0.10.3 | 审核或实现第一代桌面 PyAV/QAudioSink backend、processed-duration master、格式协商、替换触发条件与真实设备验证时读 |
 
@@ -115,6 +116,7 @@ docs/formats/SIMPLE_PLAN_JSON_V0_1.md
 docs/media/MEDIA_PROBE_IMPORT_V0_1.md
 docs/media/AUDIO_PLAYBACK_RESOLUTION_V0_1.md
 docs/app/AV_PREVIEW_COORDINATION_V0_1.md
+docs/export/EXPORT_PLAN_V0_1.md
 ```
 
 要求：
