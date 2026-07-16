@@ -52,7 +52,18 @@ v0.1 只接受以下 Timeline edit rate：
 50/1, 60000/1001, 60/1
 ```
 
-这些字段是 plan intent，不证明本机存在对应 encoder/muxer。codec provider 与分发选择仍由 ADR-0002 决定，并且在 v0.11.2 才进行 capability preflight。
+这些字段是 plan intent，不证明本机存在对应 encoder/muxer。codec provider、编码策略与分发边界以已接受的 ADR-0002 为准，并且只在获得单独授权的 v0.11.2 中进行 capability preflight。
+
+### 3.1 完整输出颜色契约尚未实现
+
+当前 ExportPlan v0.1 只携带既有 `yuv420p` format intent，尚未实现类型化的完整 `output_color_contract`，不得追溯声称 v0.11.1 已经固定或验证完整颜色行为。ADR-0002 已确认第一代目标是 SDR、BT.709 primaries/transfer/matrix、limited range、square pixel、8-bit 4:2:0，并要求区分：
+
+- 属于 ExportPlan 成片语义的 `output_color_contract`；
+- v0.11.2 真实 probe/decode 得到的 `source_color_observation`；
+- private backend 执行的 `color_conversion`；
+- `ResolvedEncodingSpec` 固定的 `encoder_input_pixel_format`。
+
+v0.11.2 获得实现授权后，必须先更新纯 DTO/API、语言无关 vectors、本契约与自动测试，再开始真实 backend 输出。该前置补充不修改 Core、Project JSON、Simple Plan 或 history；missing、unknown、HDR/广色域或不受支持的 source color 不能交给 FFmpeg 默认猜测。
 
 ## 4. 公开 API
 
@@ -316,4 +327,4 @@ v0.1 固定以下可观察行为：
 - source revision request/observation/context 纯值、canonical signature comparison、顺序无关与重复/缺失拒绝；
 - `build_export_plan()` 完整只读和 DTO immutability。
 
-本契约通过不代表 MP4、codec、PyAV backend、文件原子发布或 Qt 导出入口已完成。ADR-0002 终审接受仍是 v0.11.2 的硬门槛。
+本契约通过不代表完整输出颜色契约、MP4、codec、PyAV backend、文件原子发布或 Qt 导出入口已完成。ADR-0002 已于 2026-07-16 终审接受，但不自动授权开始 v0.11.2；v0.11.2 仍需战略总对话单独授权。

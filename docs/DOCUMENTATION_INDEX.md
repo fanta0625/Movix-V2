@@ -46,7 +46,7 @@ TimelineViewModel
 Qt Scene
 ```
 
-当前最小编辑能力包括单 Clip 与 linked A/V move、双向 trim、delete、split、显式保存、undo/redo 与保存基线。v0.10.1–v0.10.4 的 sample/phase、纯状态机、PyAV/QAudioSink backend 与正式 Qt transport 已完成，`AVPreviewCoordinator` 是唯一正式 transport 真相；用户已于 2026-07-16 确认真实窗口、扬声器和操作手感验收通过，v0.10 全阶段最终完成。v0.11 最小 MP4 导出设计已战略确认，v0.11.1 纯 plan 已完成；H.264 provider 与 v0.11.2 实现仍等待 ADR-0002 终审和单独授权，v0.12 发布产品化未开始。
+当前最小编辑能力包括单 Clip 与 linked A/V move、双向 trim、delete、split、显式保存、undo/redo 与保存基线。v0.10.1–v0.10.4 的 sample/phase、纯状态机、PyAV/QAudioSink backend 与正式 Qt transport 已完成，`AVPreviewCoordinator` 是唯一正式 transport 真相；用户已于 2026-07-16 确认真实窗口、扬声器和操作手感验收通过，v0.10 全阶段最终完成。v0.11 最小 MP4 导出设计已战略确认，v0.11.1 纯 plan 已完成；ADR-0002 codec/provider/编码策略/build/distribution 已于 2026-07-16 终审接受，但 v0.11.2 仍等待单独实现授权，v0.12 发布产品化未开始。
 
 ## 3. 文档列表
 
@@ -74,9 +74,10 @@ Qt Scene
 | `architecture/MOVIX_V2_V0_8_PLAN.md` | v0.8 全阶段已完成 | 回顾 media time resolver/语言无关向量、playhead/app、PyAV Qt 私有真实媒体预览、fixture 与阶段验收时读 |
 | `architecture/MOVIX_V2_V0_9_PLAN.md` | v0.9 全阶段已完成并最终验收 | 回顾真实素材探测/导入、最小 Qt 产品接入、显式 cadence scan、物理容器流绑定、与 binding 解耦的 A/V Clip 关系、连续音频逻辑时间、Project JSON v0.2、跨 Track 原子编辑和多成员 history 时读 |
 | `architecture/MOVIX_V2_V0_10_PLAN.md` | v0.10 全阶段已于 2026-07-16 最终完成 | 回顾带声音 A/V 同步预览、processed-duration master、Qt transport、错误、生命周期和完成证据时读 |
-| `architecture/MOVIX_V2_V0_11_PLAN.md` | 设计已于 2026-07-16 战略确认；v0.11.1 已完成，v0.11.2 等待 ADR-0002 终审与单独授权 | 设计或实施最小硬切 MP4、横/竖屏 preset、ExportPlan/RenderSegment、CFR/48 kHz grid、媒体 revision、PyAV encode/mux、原子输出、job/进度/取消和阶段拆分时读 |
+| `architecture/MOVIX_V2_V0_11_PLAN.md` | 设计已于 2026-07-16 战略确认；v0.11.1 已完成；ADR-0002 已接受，v0.11.2 未授权 | 设计或实施最小硬切 MP4、横/竖屏 preset、ExportPlan/RenderSegment、CFR/48 kHz grid、媒体 revision、编码策略、PyAV encode/mux、原子输出、job/进度/取消和阶段拆分时读 |
 | `architecture/MOVIX_V2_PORTABILITY_STRATEGY.md` | desktop-first 下的可移植性与 Qt 正式产品边界 | 讨论桌面/未来移动顺序、Qt 产品职责、Core 可移植性、媒体/导出平台边界或未来原生 Core 时读 |
 | `adr/0001-desktop-playback-backend-and-master-clock.md` | 已接受；2026-07-16 终审并授权 v0.10.3 | 审核或实现第一代桌面 PyAV/QAudioSink backend、processed-duration master、格式协商、替换触发条件与真实设备验证时读 |
+| `adr/0002-desktop-export-codec-provider-and-distribution.md` | Accepted；2026-07-16 战略终审；不自动授权 v0.11.2 | 审核桌面 MP4 的开发/reference 与 release candidate provider、版本化编码策略、ResolvedEncodingSpec、PyAV/FFmpeg build、native AAC/MP4、GPL/LGPL、地区专利责任、capability与分发证据时读 |
 
 ## 4. 文档分层
 
@@ -160,6 +161,7 @@ docs/architecture/MOVIX_V2_PORTABILITY_STRATEGY.md
 
 ```text
 docs/adr/0001-desktop-playback-backend-and-master-clock.md
+docs/adr/0002-desktop-export-codec-provider-and-distribution.md
 ```
 
 要求：
