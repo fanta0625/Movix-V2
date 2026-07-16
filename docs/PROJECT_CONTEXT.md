@@ -172,9 +172,11 @@ v0.10“桌面带声音 A/V 同步预览”设计已战略确认；v0.10.1–v0.
 
 v0.9 的完成范围仅为真实素材导入与关联 A/V 编辑基础；不代表带声音预览完成，不代表 MP4 导出完成，也不代表第一代桌面产品闭环完成。
 
-当前产品路线固定为：v0.9真实素材导入与关联A/V编辑；v0.10桌面带声音A/V同步预览；v0.11最小硬切MP4导出与首个端到端闭环；v0.12桌面产品UX、错误恢复和发布打包。v0.11.3与v0.11已于2026-07-16最终验收完成。当前plan、backend与coordination公开行为分别见`docs/export/EXPORT_PLAN_V0_1.md`、`docs/export/EXPORT_BACKEND_V0_1.md`和`docs/export/EXPORT_COORDINATION_V0_1.md`；`ExportPlan`只冻结Project语义，不冻结源媒体字节，source revision仍无完整内容哈希。当前竖屏输出采用完整fit与black padding，不crop、不stretch；预览尚不模拟所选导出画布，画布感知预览只作为v0.12 UX候选。
+当前产品路线固定为：v0.9真实素材导入与关联A/V编辑；v0.10桌面带声音A/V同步预览；v0.11最小硬切MP4导出与首个端到端闭环；v0.12桌面产品UX、错误恢复和发布打包。v0.11.3与v0.11已于2026-07-16最终验收完成。当前plan、backend与coordination公开行为分别见`docs/export/EXPORT_PLAN_V0_1.md`、`docs/export/EXPORT_BACKEND_V0_1.md`和`docs/export/EXPORT_COORDINATION_V0_1.md`；`ExportPlan`只冻结Project语义，不冻结源媒体字节，source revision仍无完整内容哈希。当前竖屏输出采用完整fit与black padding，不crop、不stretch；预览尚不模拟所选导出画布。
 
-已接受的ADR-0002及v0.11最终证据固定：当前含libx264 DLL的wheel只用于development/reference与测试，不进入正式Windows安装包；h264_mf software仍只是当前单机非分发candidate。V2颜色政策是已战略授权并验收通过的profile revision 2，不改变provider revision。正式build、wheel/DLL、installer、SBOM、许可证材料与法律/发布审批仍属于v0.12。下一步是v0.12独立设计；尚未授权v0.12实现。
+v0.12“Windows桌面产品化、工程恢复与可分发Release Candidate”总边界草案已于2026-07-17建立，见`docs/architecture/MOVIX_V2_V0_12_PLAN.md`，当前状态为Draft、等待战略终审，实施未授权。草案固定`.movix`继续承载Project JSON v0.2且普通保存不使用ZIP；第一代继续使用Qt Widgets + QGraphicsView并建立Light/Dark语义主题；补齐产品主窗口、素材区、Timeline playhead/最小缩略图、画布感知预览、原子保存、dirty close、offline relink、crash recovery、诊断和Windows x64发布。Linux在v0.12只做CI/开发兼容验证，不承诺正式发行；转场、特效、关键帧、插件系统、QML迁移与专业NLE能力明确延后。
+
+已接受的ADR-0002及v0.11最终证据固定：当前含libx264 DLL的wheel只用于development/reference与测试，不进入正式Windows安装包；h264_mf software仍只是当前单机非分发candidate。V2颜色政策是已战略授权并验收通过的profile revision 2，不改变provider revision。正式build、wheel/DLL、installer、SBOM、许可证材料与法律/发布审批仍属于v0.12。下一步是战略终审v0.12总边界与Windows分发未决选择；在此之前不开始v0.12.1或任何UI/发布实现。
 
 ## 5. 按任务阅读文档
 
@@ -194,6 +196,7 @@ v0.9 的完成范围仅为真实素材导入与关联 A/V 编辑基础；不代�
 - 修改job identity、state/progress、bounded worker、cancel/retry/close、fake或Qt导出入口：`docs/export/EXPORT_COORDINATION_V0_1.md`
 - 审核第一代桌面 MP4 codec provider、编码策略、FFmpeg/PyAV build、GPL/LGPL、分发责任和替换条件：`docs/adr/0002-desktop-export-codec-provider-and-distribution.md`；已接受，v0.11最终证据已回写；v0.12实现仍未授权
 - 回顾最小硬切MP4导出、媒体revision、codec/mux、原子文件与job生命周期：`docs/architecture/MOVIX_V2_V0_11_PLAN.md`；v0.11.1–v0.11.3与v0.11全阶段均已最终完成
+- 设计或审核`.movix`产品文件、Qt产品壳、主题、素材区、Timeline playhead/缩略图、画布预览、原子保存、relink/recovery、Windows发布与Linux兼容边界：`docs/architecture/MOVIX_V2_V0_12_PLAN.md`；当前为Draft，等待战略终审，实现未授权
 - 讨论平台边界或未来原生 Core：`docs/architecture/MOVIX_V2_PORTABILITY_STRATEGY.md`
 - 讨论产品方向：`docs/product/MOVIX_V2_PRODUCT.md`
 

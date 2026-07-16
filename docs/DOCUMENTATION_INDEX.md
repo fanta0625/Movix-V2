@@ -54,7 +54,7 @@ TimelineViewModel
 Qt Scene
 ```
 
-当前最小编辑、v0.10正式transport与v0.11第一代桌面导出闭环均已完成。v0.11.1纯plan、v0.11.2 backend、v0.11.3 coordinator/Qt与V2颜色bugfix均已最终验收。下一步是v0.12独立设计，v0.12实现尚未授权。
+当前最小编辑、v0.10正式transport与v0.11第一代桌面导出闭环均已完成。v0.11.1纯plan、v0.11.2 backend、v0.11.3 coordinator/Qt与V2颜色bugfix均已最终验收。v0.12桌面产品UX、错误恢复与Windows发布总边界草案已于2026-07-17建立，等待战略终审；v0.12实现尚未授权。
 
 ## 3. 文档列表
 
@@ -85,6 +85,7 @@ Qt Scene
 | `architecture/MOVIX_V2_V0_9_PLAN.md` | v0.9 全阶段已完成并最终验收 | 回顾真实素材探测/导入、最小 Qt 产品接入、显式 cadence scan、物理容器流绑定、与 binding 解耦的 A/V Clip 关系、连续音频逻辑时间、Project JSON v0.2、跨 Track 原子编辑和多成员 history 时读 |
 | `architecture/MOVIX_V2_V0_10_PLAN.md` | v0.10 全阶段已于 2026-07-16 最终完成 | 回顾带声音 A/V 同步预览、processed-duration master、Qt transport、错误、生命周期和完成证据时读 |
 | `architecture/MOVIX_V2_V0_11_PLAN.md` | v0.11.1–v0.11.3及v0.11全阶段已于2026-07-16最终完成 | 回顾最小硬切MP4、颜色政策、原子输出、job/进度/取消、Qt入口和阶段拆分时读 |
+| `architecture/MOVIX_V2_V0_12_PLAN.md` | Draft；桌面产品化、恢复与Windows发布总边界已建立，等待战略终审；实现未授权 | 设计或审核`.movix`、产品主窗口、主题、素材区、playhead/缩略图、画布预览、原子保存、relink/recovery、Windows打包或Linux兼容边界时读 |
 | `architecture/MOVIX_V2_PORTABILITY_STRATEGY.md` | desktop-first 下的可移植性与 Qt 正式产品边界 | 讨论桌面/未来移动顺序、Qt 产品职责、Core 可移植性、媒体/导出平台边界或未来原生 Core 时读 |
 | `adr/0001-desktop-playback-backend-and-master-clock.md` | 已接受；2026-07-16 终审并授权 v0.10.3 | 审核或实现第一代桌面 PyAV/QAudioSink backend、processed-duration master、格式协商、替换触发条件与真实设备验证时读 |
 | `adr/0002-desktop-export-codec-provider-and-distribution.md` | Accepted；v0.11最终证据已回写；v0.12实现未授权 | 审核桌面MP4开发/reference与release candidate provider、编码策略、PyAV/FFmpeg build、native AAC/MP4、GPL/LGPL、地区专利责任与分发证据时读 |
@@ -156,6 +157,7 @@ docs/architecture/MOVIX_V2_V0_8_PLAN.md
 docs/architecture/MOVIX_V2_V0_9_PLAN.md
 docs/architecture/MOVIX_V2_V0_10_PLAN.md
 docs/architecture/MOVIX_V2_V0_11_PLAN.md
+docs/architecture/MOVIX_V2_V0_12_PLAN.md
 docs/architecture/MOVIX_V2_PORTABILITY_STRATEGY.md
 ```
 
