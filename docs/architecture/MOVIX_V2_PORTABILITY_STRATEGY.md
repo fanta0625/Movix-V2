@@ -61,7 +61,7 @@ Simple Plan JSON -> movix.compiler -> movix.core.Project
 - `movix.ui.qt` 是第一代正式桌面 UI，可以依赖 PySide6 和明确的桌面媒体适配器，但 Qt 对象、输入事件、播放器状态和 decoder handle 不得越过其平台边界。
 - `movix.media` 可以依赖 core 的纯值类型与 optional 媒体库；Core 不反向依赖 media，PyAV/container/frame 不进入 Project。
 - `movix.app` 负责组装 intent、editing、Core 和视图刷新；当前 Qt 以及未来任何移动适配器都不得绕过 Core 写工程。
-- v0.11导出边界及第一代桌面闭环已于2026-07-16最终验收完成，见`MOVIX_V2_V0_11_PLAN.md`；exporter消费Core/media契约，而codec、muxer、进度和临时文件不能进入Core。ADR-0002的development/reference `libx264`与Windows `h264_mf` software release candidate显式分层已落地，当前candidate仍只有单机非分发证据；macOS/Linux正式provider后续单独决策。正式build、installer、SBOM、许可证和法律审批属于v0.12；下一步是v0.12独立设计，尚未授权实现。
+- v0.11导出边界及第一代桌面闭环已于2026-07-16最终验收完成，见`MOVIX_V2_V0_11_PLAN.md`；exporter消费Core/media契约，而codec、muxer、进度和临时文件不能进入Core。ADR-0002的development/reference `libx264`与Windows `h264_mf` software release candidate显式分层已落地，当前candidate仍只有单机非分发证据；macOS/Linux正式provider后续单独决策。2026-07-17战略重划后，正式build、installer、SBOM、许可证和法律审批不再属于v0.12，统一延后到用户明确决定发布时的独立阶段。
 
 Core 始终是工程真相。Qt 窗口、ViewModel、QGraphicsItem、播放器状态、decoder、音频设备、导出进度以及未来移动界面状态都不能成为另一份工程真相。
 
@@ -71,7 +71,7 @@ Core 始终是工程真相。Qt 窗口、ViewModel、QGraphicsItem、播放器�
 
 | 契约 | 必须固定的内容 | 当前事实与缺口 |
 | --- | --- | --- |
-| Project JSON | schema 版本、规范输出、实体引用、Track/Item 顺序、metadata、合法加载和失败行为 | `movix.project.v0.1` 已实现；history、UI、缓存和媒体文件不进入格式。URI 仍由平台解释，不能只依赖 Windows 绝对路径 |
+| Project JSON | schema 版本、规范输出、实体引用、Track/Item 顺序、metadata、合法加载和失败行为 | writer只输出规范`movix.project.v0.2`，reader接受v0.1/v0.2；history、UI、缓存和媒体文件不进入格式。URI仍由平台解释，不能只依赖Windows绝对路径 |
 | 时间语义 | `Time`、`FrameRate`、`TimeRange` 的有理数表示、半开区间、帧对齐、禁止 float | Core 与两种 JSON 契约已固定；任何远程 API 或原生实现都必须保持精确值，不能退化为浮点秒 |
 | 编辑 intent | 操作类型、稳定实体 ID、Timeline 绝对 Time、可选目标 Track 和拒绝结果 | 当前 move/双向 trim/delete/split intent 是 Python 纯数据类型；跨进程 wire format 尚未设计，不能把现有 dataclass 布局当协议 |
 | HistoryEntry | 命令前后领域值、稳定 ID、cursor、redo 分支、`saved_cursor` 和 dirty 语义 | 当前是内存中的 Python 参考实现，不写入 Project JSON；可移植的是回放语义，不是 Python 类或对象序列化 |
@@ -108,9 +108,9 @@ Core 始终是工程真相。Qt 窗口、ViewModel、QGraphicsItem、播放器�
 | v0.9 | 真实素材导入、稳定 binding、`AVClipLink` 与关联编辑/history、Qt 最小桌面接入 | 建立 Core v0.2 / Project JSON v0.2；Qt 不实现 link、source-time 或原子规则 |
 | v0.10 | 桌面带声音的 A/V 同步预览 | 先定义平台无关 audio resolution/sample mapping 与 A/V sync 输入，再由 Qt/PyAV 桌面适配 |
 | v0.11 | 最小硬切 MP4 导出与首个产品闭环 | exporter 消费 Project/binding/timing；codec/muxer 保持后端私有，失败不改写 Project |
-| v0.12 | 桌面 UX、错误恢复和发布打包 | 改善 Qt 产品路径和分发，不把窗口/播放器/安装器状态推入 Core |
+| v0.12 | 桌面产品 UI、工程生命周期与错误恢复 | 改善 Qt 产品路径、`.movix`、素材/Timeline/预览、诊断和恢复；Windows/Linux做开发兼容验证，不承担正式分发 |
 
-每一阶段都服务第一代桌面产品，但不得为了快速完成 UI 复制领域规则。v0.9 不提前播放音频或导出；v0.10 不扩张专业混音；v0.11 不扩张特效/通用编码工作站；v0.12 不以发布为由引入专业 NLE 功能面。
+每一阶段都服务第一代桌面产品，但不得为了快速完成 UI 复制领域规则。v0.9 不提前播放音频或导出；v0.10 不扩张专业混音；v0.11 不扩张特效/通用编码工作站；v0.12 不引入专业 NLE 功能面，也不提前建设正式发布工程。
 
 完成桌面产品闭环前不启动移动端、服务端、上传、账号或云工程。未来若决定移动产品，再基于第 9 节重新评估部署方式；当前没有推荐服务端 Python Core 或共享原生 Core 的优先级。
 
@@ -120,7 +120,7 @@ Core 始终是工程真相。Qt 窗口、ViewModel、QGraphicsItem、播放器�
 
 1. 创建/打开本地工程、导入本地媒体和呈现明确错误。
 2. 展示 Core Project，并为普通创作者提供受限 Timeline 编辑、undo/redo 和保存入口。
-3. 在 v0.10 提供 A/V transport 与同步预览，在 v0.11 提供最小 MP4 导出入口，在 v0.12 完成错误恢复和发布体验。
+3. 在 v0.10 提供 A/V transport 与同步预览，在 v0.11 提供最小 MP4 导出入口，在 v0.12 完成产品 UI、工程生命周期与错误恢复。
 4. 承担自动测试之外的真实窗口、媒体、音频设备、保存重开和导出 smoke。
 5. 在不污染工程语义的前提下提供 AI 结果解释、诊断和少量高级信息。
 
@@ -172,7 +172,7 @@ v0.8 已正式定义为：
 
 移动端已延后，不再作为当前工程投入门槛。至少在以下事实具备后，才开启新的战略设计：
 
-1. v0.9–v0.12 已形成可安装、可创建/打开工程、可导入、可关联编辑、可 A/V 预览、可保存重开并可导出 MP4 的桌面产品闭环。
+1. v0.9–v0.12 已形成可从开发环境启动、可创建/打开工程、可导入、可关联编辑、可 A/V 预览、可保存重开、可恢复并可导出 MP4 的桌面产品闭环；正式安装与分发另行决策。
 2. Core v0.2、Project JSON v0.2、媒体时间、A/V link、音频逻辑时间、编辑原子性和必要语言无关测试向量已经稳定，能够作为第二平台验收基线。
 3. 已明确普通创作者为何需要移动入口，以及移动首版是否要求本地编辑、离线媒体、云 AI 或跨设备工程；不能只因为“视频常在手机拍摄”就启动实现。
 4. 已定义移动端最小工作流和非目标，并评估文件访问、后台生命周期、音视频播放、导出、包体、性能和隐私约束。

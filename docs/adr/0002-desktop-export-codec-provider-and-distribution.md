@@ -4,8 +4,10 @@
 - 日期：2026-07-16
 - 战略终审日期：2026-07-16
 - 实施授权：v0.11.2与v0.11.3均已实现并于2026-07-16完成最终验收；Accepted本身不授权v0.12实现
-- 适用范围：Movix v2 第一代 Windows 桌面产品的 v0.11 最小硬切 MP4 导出、开发/reference backend，以及 v0.12 正式分发门槛
+- 适用范围：Movix v2 第一代桌面产品的 v0.11 最小硬切 MP4 导出、开发/reference backend，以及未来正式分发门槛
 - 相关文档：`docs/architecture/MOVIX_V2_V0_11_PLAN.md`、`docs/export/EXPORT_PLAN_V0_1.md`、`docs/export/EXPORT_COORDINATION_V0_1.md`、`docs/architecture/MOVIX_V2_PORTABILITY_STRATEGY.md`
+
+> 2026-07-17阶段重划：本文原先将受控build、installer、SBOM和法律/发布审批分配给v0.12。用户已明确v0.12不发布产品；这些义务及验证门槛本身保持不变，但统一延后到用户明确决定发布时的独立阶段。下文出现的“v0.12 release”保留为历史责任分配，不再是当前v0.12完成条件。
 
 ## Context
 
@@ -476,7 +478,7 @@ Accepted不表示：
 - GPL/LGPL或H.264/AAC地区审批已经完成；
 - v0.11.2的实现自动授权后续阶段；v0.11.3曾由战略总对话另行授权并已完成，v0.12实现仍未授权。
 
-v0.11.2与v0.11.3实施证据已回流本ADR。人工验收颜色bugfix新增`STANDARD_H264_SDR_V2(profile_revision=2)`：只对合格HD source真正缺失的颜色字段显式承担BT.709 limited假设，V1与两个provider revision保持不变，假设进入结构化receipt。最终自动证据为705 passed、0 skipped，PySide6、PyAV、libx264与h264_mf相关测试均实际执行；显式标记sync fixture、无标记HD fixture与不入Git的`test1.mp4`均完成真实导出。2026-07-16 Windows人工验收确认`test1`无明显灰雾、黑位压缩、偏色或异常肤色，声音、A/V同步、时长和结束行为正常；正式Qt横/竖屏、覆盖确认、取消清理、快速关闭与结构化unbound错误均通过。v0.11.3与v0.11全阶段最终完成。libx264仍仅为development/reference，h264_mf仍为当前单机非分发candidate；正式build、installer、SBOM、许可证与法律/发布审批属于v0.12。下一步是v0.12独立设计，尚未授权实现。
+v0.11.2与v0.11.3实施证据已回流本ADR。人工验收颜色bugfix新增`STANDARD_H264_SDR_V2(profile_revision=2)`：只对合格HD source真正缺失的颜色字段显式承担BT.709 limited假设，V1与两个provider revision保持不变，假设进入结构化receipt。最终自动证据为705 passed、0 skipped，PySide6、PyAV、libx264与h264_mf相关测试均实际执行；显式标记sync fixture、无标记HD fixture与不入Git的`test1.mp4`均完成真实导出。2026-07-16 Windows人工验收确认`test1`无明显灰雾、黑位压缩、偏色或异常肤色，声音、A/V同步、时长和结束行为正常；正式Qt横/竖屏、覆盖确认、取消清理、快速关闭与结构化unbound错误均通过。v0.11.3与v0.11全阶段最终完成。libx264仍仅为development/reference，h264_mf仍为当前单机非分发candidate；正式build、installer、SBOM、许可证与法律/发布审批延后到未来正式发布阶段。当前v0.12只做桌面产品UI、工程生命周期与错误恢复。
 
 ## Official references
 

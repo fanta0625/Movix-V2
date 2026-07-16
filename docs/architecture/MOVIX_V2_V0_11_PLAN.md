@@ -5,9 +5,11 @@
 - 状态：设计已于2026-07-16经战略总对话确认；v0.11.1、v0.11.2与v0.11.3均已完成。用户已于同日确认`STANDARD_H264_SDR_V2`颜色bugfix及Windows交互桌面人工验收全部通过，因此v0.11全阶段最终完成。
 - 设计日期：2026-07-16。
 - 特殊阶段状态：v0.10.1–v0.10.4 已完成；用户已于 2026-07-16 确认真实窗口、扬声器同步和操作手感人工验收通过，v0.10 最终关闭。
-- 实施门槛：v0.11.1已完成；ADR-0002已接受；v0.11.2已完成；v0.11.3及V2颜色政策bugfix已完成自动、真实导出和Windows交互人工验收。下一步是v0.12独立设计，尚未授权v0.12实现。
+- 实施门槛：v0.11.1已完成；ADR-0002已接受；v0.11.2已完成；v0.11.3及V2颜色政策bugfix已完成自动、真实导出和Windows交互人工验收。v0.12总设计已于2026-07-17确认，实施仍未授权。
 - 依赖状态：本设计不新增或修改依赖；继续评估现有 `av>=16,<18` 与 bundled FFmpeg。任何依赖范围、encoder provider 或非调优契约变化必须重新战略确认。
 - 真实来源：本计划记录战略确认后的 v0.11 目标架构与阶段契约；当前 Core/Project/media 行为仍分别以现有契约、代码与测试为准。实施后形成的公开行为必须另写长期契约并由测试固定。H.264 encoder provider、编码策略与分发边界以已接受的 ADR-0002 为准。
+
+> 2026-07-17阶段重划：本历史计划原先把正式build、installer、SBOM与法律/发布审批分配给v0.12。用户已明确v0.12不发布产品；相关正式分发义务保持不变，但延后到未来独立发布阶段。本文其他“v0.12正式发布”表述只解释当时责任分配，不覆盖当前v0.12计划。
 
 ## 1. 目标、非目标与用户闭环
 
@@ -798,13 +800,13 @@ v0.11 只有同时满足以下条件才完成：
 
 不为文件数量机械拆分更多子版本。若 v0.11.2 的 codec/provider证据推翻 ADR，停止并回流，不进入 Qt接入。
 
-### v0.12 正式构建、安装包与合规发布门槛
+### 后续正式构建、安装包与合规发布门槛（原计划分配给 v0.12）
 
-v0.12 负责 Movix-controlled no-GPL/no-nonfree FFmpeg/PyAV build、正式 wheel/DLL/Windows installer、可复现 build recipe/source/patch/configure line/hash/signature、SBOM/binary inventory、license notices与对应源码提供方式、Windows版本/架构矩阵、安装/卸载/升级/回滚/DLL加载路径，以及正式GPL/LGPL审查和H.264/AAC目标地区法律/发布审批。`h264_mf` 只有在这些证据和真实输出门槛全部满足后才可正式批准；否则必须通过新战略决定替换。macOS/Linux正式 provider 也在各自阶段单独决策，不能自动沿用开发 `libx264` profile。
+未来用户明确决定发布时的独立阶段负责 Movix-controlled no-GPL/no-nonfree FFmpeg/PyAV build、正式 wheel/DLL/installer、可复现 build recipe/source/patch/configure line/hash/signature、SBOM/binary inventory、license notices与对应源码提供方式、目标系统版本/架构矩阵、安装/卸载/升级/回滚/DLL加载路径，以及正式GPL/LGPL审查和H.264/AAC目标地区法律/发布审批。`h264_mf` 只有在这些证据和真实输出门槛全部满足后才可正式批准；否则必须通过新战略决定替换。Windows、macOS与Linux正式 provider 均在发布阶段按目标平台单独决策，不能自动沿用开发 `libx264` profile。
 
 ## 16. 可复制实施提示词
 
-v0.10人工验收以及v0.11.1–v0.11.3全部自动与人工验收均已通过。v0.11.1、ADR-0002和v0.11.2提示词保留作历史实施记录；v0.11已最终完成。v0.12需独立设计，尚未授权实现。
+v0.10人工验收以及v0.11.1–v0.11.3全部自动与人工验收均已通过。v0.11.1、ADR-0002和v0.11.2提示词保留作历史实施记录；v0.11已最终完成。v0.12总设计后续已确认，但实现仍需逐段单独授权。
 
 ### 16.1 v0.11.1 提示词
 
@@ -896,10 +898,10 @@ v0.10人工验收以及v0.11.1–v0.11.3全部自动与人工验收均已通过�
 12. ADR-0002 已接受：PyAV direct API；开发/reference 使用显式 `libx264` + native AAC + MP4；当前含 libx264 wheel 不进入正式 Windows 安装包；`h264_mf hw_encoding=0` 是当前单机技术spike通过、但未获正式分发批准的release candidate；provider显式选择且无静默fallback。
 13. 编码采用 `ExportPlan + EncoderProfileFamily/ProviderVariant -> ResolvedEncodingSpec -> CapabilityReport/PreparedSession -> ProviderAdapter/backend` 四段式契约。capability 只能接受或拒绝完整 spec。
 14. 第一代输出颜色合同固定为 SDR BT.709 primaries/transfer/matrix、limited、square pixel、8-bit 4:2:0；v0.11.2 已补齐纯DTO/vectors/tests/contract并落实显式转换/验证。
-15. v0.11.2 负责 reference backend、编码政策/spec、实际输出合规与 `h264_mf` 非分发 spike；v0.12 负责受控 build、正式 installer/SBOM/许可证材料、法律/发布审批和最终批准或替换 release candidate。
+15. v0.11.2 负责 reference backend、编码政策/spec、实际输出合规与 `h264_mf` 非分发 spike；受控 build、正式 installer/SBOM/许可证材料、法律/发布审批和最终批准或替换 release candidate 已从原 v0.12 分配延后到未来正式发布阶段。
 16. v0.11.3人工验收颜色bugfix新增`STANDARD_H264_SDR_V2`：只对合格HD source的真正UNSPECIFIED字段承担BT.709 limited假设；V1严格政策与两个provider revision均保持不变，假设进入结构化receipt。
 
-ADR-0002长期决策与v0.11.2实施均已完成。v0.11.3与v0.11全阶段已完成Windows交互人工验收并最终关闭。当前h264_mf单机技术验证不代表正式Windows build/installer已存在、跨平台/播放器矩阵或法律审批已完成；v0.12实现仍未授权。
+ADR-0002长期决策与v0.11.2实施均已完成。v0.11.3与v0.11全阶段已完成Windows交互人工验收并最终关闭。当前h264_mf单机技术验证不代表正式build/installer已存在、跨平台/播放器矩阵或法律审批已完成；这些发布责任延后。v0.12实现仍未授权。
 
 ## 18. v0.11.1 实施验收记录
 
@@ -975,4 +977,4 @@ source revision 收尾新增 canonical signature/comparison、显式 Project dir
 - existing target取消覆盖与确认覆盖、取消不留目标/temp、快速开始/取消/关闭均通过；
 - unbound工程明确显示`media_binding_missing`；控制台无影响验收的traceback、线程销毁警告或退出挂起。
 
-阶段结论：v0.11.3与v0.11全阶段最终验收完成。source revision仍无完整内容哈希；当前预览尚不模拟所选导出画布，画布感知预览仅作为v0.12 UX候选。libx264仍只用于development/reference，h264_mf仍只是单机非分发candidate；正式build、installer、SBOM、许可证与法律/发布审批属于v0.12。下一步是v0.12独立设计，尚未授权实现。
+阶段结论：v0.11.3与v0.11全阶段最终验收完成。source revision仍无完整内容哈希；当前预览尚不模拟所选导出画布，画布感知预览已进入后续v0.12产品UX边界。libx264仍只用于development/reference，h264_mf仍只是单机非分发candidate；正式build、installer、SBOM、许可证与法律/发布审批已延后到未来发布阶段。v0.12总设计已确认，实现仍未授权。
