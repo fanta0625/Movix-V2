@@ -124,7 +124,7 @@ movix.app       可以依赖 core、editing、ui.viewmodel、纯 Python ui inten
 
 - Core 是工程真相；ViewModel 和 QGraphicsItem 都不是数据源。
 - editing history 只保存平台无关领域数据；回放只能调用 `TimelineEditor` API。
-- dirty 由 history cursor 与保存基线派生；编辑历史不写入 Project JSON。
+- 当前实现的Timeline editing dirty由history cursor与local saved cursor派生；编辑历史不写入Project JSON。v0.12.2实现前设计已要求DocumentSession改用完整规范Project snapshot作为document dirty真相，history cursor只作优化；该设计尚未实现。
 - 每次编辑、undo 或 redo 后，由 app 从 Core 重建 ViewModel 并刷新 Scene。
 - app 对有实际扩展空间的过量向外 trim intent 做保守边界收敛，Core 仍执行最终合法性验证；Qt Scene 不持有 Source range 或 Project 副本。
 - 每次编辑、undo 或 redo 后，app 还必须从当前 Project 重新解析 playhead；PreviewRequest 使用单调 generation，陈旧 frame/error 不得覆盖当前状态。
@@ -174,9 +174,9 @@ v0.9 的完成范围仅为真实素材导入与关联 A/V 编辑基础；不代�
 
 当前产品路线固定为：v0.9真实素材导入与关联A/V编辑；v0.10桌面带声音A/V同步预览；v0.11最小硬切MP4导出与首个端到端闭环；v0.12桌面产品UI、工程生命周期与错误恢复。v0.11.3与v0.11已于2026-07-16最终验收完成。当前plan、backend与coordination公开行为分别见`docs/export/EXPORT_PLAN_V0_1.md`、`docs/export/EXPORT_BACKEND_V0_1.md`和`docs/export/EXPORT_COORDINATION_V0_1.md`；`ExportPlan`只冻结Project语义，不冻结源媒体字节，source revision仍无完整内容哈希。当前竖屏输出采用完整fit与black padding，不crop、不stretch；预览尚不模拟所选导出画布。
 
-v0.12“桌面产品UI、工程生命周期与错误恢复”总边界已于2026-07-17获得战略确认，见`docs/architecture/MOVIX_V2_V0_12_PLAN.md`；实施仍未授权。计划固定`.movix`继续承载Project JSON v0.2且普通保存不使用ZIP；第一代继续使用Qt Widgets + QGraphicsView并建立Light/Dark语义主题；补齐产品主窗口、素材区、Timeline playhead/最小缩略图、画布感知预览、原子保存、dirty close、offline relink、crash recovery和诊断。Windows/Linux在v0.12完成同一平台无关语义、CI/offscreen及开发环境真实窗口兼容验证，但不做installer或正式支持声明；转场、特效、关键帧、插件系统、QML迁移与专业NLE能力明确延后。v0.12.1推荐设计已于同日写入阶段计划并经用户审阅接受，固定单工程QMainWindow、固定Media/Preview/Timeline/右侧辅助区、菜单命令、状态/焦点/反馈和v0.12.2验收边界。Light/Dark、DPI和真实窗口手感留待实现后人工验收；新工程edit rate是唯一未决产品决策，不得由Qt顺手选定。
+v0.12“桌面产品UI、工程生命周期与错误恢复”总边界已于2026-07-17获得战略确认，见`docs/architecture/MOVIX_V2_V0_12_PLAN.md`；实施仍未授权。计划固定`.movix`继续承载Project JSON v0.2且普通保存不使用ZIP；第一代继续使用Qt Widgets + QGraphicsView并建立Light/Dark语义主题；补齐产品主窗口、素材区、Timeline playhead/最小缩略图、画布感知预览、原子保存、dirty close、offline relink、crash recovery和诊断。Windows/Linux在v0.12完成同一平台无关语义、CI/offscreen及开发环境真实窗口兼容验证，但不做installer或正式支持声明；转场、特效、关键帧、插件系统、QML迁移与专业NLE能力明确延后。v0.12.1推荐设计已于同日写入阶段计划并经用户审阅接受，固定单工程QMainWindow、固定Media/Preview/Timeline/右侧辅助区、菜单命令、状态/焦点/反馈和v0.12.2验收边界。Light/Dark、DPI和真实窗口手感留待实现后人工验收。
 
-已接受的ADR-0002及v0.11最终证据固定：当前含libx264 DLL的wheel只用于development/reference与测试，不进入正式安装包；h264_mf software仍只是当前单机非分发candidate。V2颜色政策是已战略授权并验收通过的profile revision 2，不改变provider revision。2026-07-17阶段重划后，正式build、wheel/DLL、installer、SBOM、许可证材料与法律/发布审批统一延后到用户明确决定发布时的独立阶段，不再是v0.12完成门槛。下一步是v0.12.2纯设计评审，优先固定`DocumentSession`、完整dirty baseline、原子保存、command-state和新工程edit rate；仍不直接实现Qt。实现前还应聚焦同步两份export文档的旧阶段分配，不需要新ADR。
+v0.12.2实现前`docs/app/DOCUMENT_LIFECYCLE_V0_1.md`已于2026-07-17经用户审阅通过：单active DocumentSession、完整规范Project snapshot dirty baseline、verified sibling temp原子保存、session/operation/revision stale隔离、统一command-state及New/Open/Save/Save As/Close/Exit状态流均已收敛；新工程固定`FrameRate(30, 1)`也已确认。v0.12.3 Add to Timeline对已知且与30/1不兼容的CFR必须显式使用Core既有`ConformPolicy.NEAREST_FRAME`，60/30等兼容整数倍率沿用`NONE`，VFR/unknown使用`NONE`并走raw PTS zero-order hold；这不授权v0.12.2实现import或conform。v0.12.2代码实现仍未授权，bootstrap当前25/1默认不得修改。Light/Dark、DPI和真实窗口手感只在实现后人工验收。已接受的ADR-0002及v0.11最终证据继续固定：当前含libx264 DLL的wheel只用于development/reference与测试，h264_mf software仍是单机非分发candidate；两份export契约的旧阶段分配已聚焦同步，正式build、installer、SBOM、许可证和发布审批统一延后到未来独立发布阶段，不改变公开export行为或批准当前provider分发。
 
 ## 5. 按任务阅读文档
 
@@ -185,6 +185,7 @@ v0.12“桌面产品UI、工程生命周期与错误恢复”总边界已于2026
 - 修改本地媒体 probe/import、cadence/display 归一化或物理 binding 选择：`docs/media/MEDIA_PROBE_IMPORT_V0_1.md`
 - 修改 preview audio 节目解析、sample-grid、physical PTS 或 resampler phase 纯契约：`docs/media/AUDIO_PLAYBACK_RESOLUTION_V0_1.md`
 - 修改平台无关 A/V transport 状态、端口、processed-duration master、buffer/sync、EOS、错误、fake 或 editing refresh：`docs/app/AV_PREVIEW_COORDINATION_V0_1.md`
+- 设计或实现`.movix`活动DocumentSession、完整dirty baseline、原子保存、工程切换、command-state或新工程edit rate：`docs/app/DOCUMENT_LIFECYCLE_V0_1.md`；契约与30/1已审阅确认，代码实现仍须单独授权
 - 审核或实现第一代桌面 playback backend、QAudioSink master observation、格式协商、替换触发条件与真实设备证据：`docs/adr/0001-desktop-playback-backend-and-master-clock.md`
 - 修改 Simple Plan 或 Compiler：`docs/formats/SIMPLE_PLAN_JSON_V0_1.md`
 - 修改 UI、app、editing 或回顾 v0.7：优先读 `docs/architecture/MOVIX_V2_V0_7_PLAN.md`，并按需回顾 `docs/architecture/MOVIX_V2_V0_6_PLAN.md`、`docs/architecture/MOVIX_V2_ARCHITECTURE_V0_2.md`

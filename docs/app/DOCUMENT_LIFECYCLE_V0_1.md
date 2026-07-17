@@ -1,0 +1,678 @@
+# Movix App Document Lifecycle v0.1 契约
+
+## 1. 文档状态与范围
+
+- 契约版本：`movix.document_lifecycle.v0.1`。
+- 设计阶段：Movix v2 v0.12.2 实现前设计评审。
+- 状态：本契约已于2026-07-17经用户审阅通过，新工程`FrameRate(30, 1)`政策已确认；v0.12.2代码实现未授权。
+- 未来公共入口：`movix.app`；本文不预先规定最终 Python 文件名或类名。
+- 前置契约：Project JSON v0.2、editing history、A/V preview coordination、export coordination。
+
+本文固定第一代单工程桌面产品的活动文档会话、完整 dirty baseline、New/Open/Save/Save As/Close/Exit、原子工程 publication、command-state 和新工程 edit rate 产品政策。它是 app 层长期行为契约，不替代 Project JSON、Core editing、preview 或 export 契约。
+
+本文只设计 v0.12 生命周期真正需要的边界，不建立通用 application framework、多文档框架、后台保存队列或插件式 command bus。
+
+### 1.1 当前实现基线与缺口
+
+本评审以 2026-07-17 的实际代码和契约测试为准：
+
+- `EditHistory.is_dirty`与`TimelineEditSession.is_dirty`只比较history cursor和local saved cursor；Timeline undo回保存点有效，但import/relink等非history Project mutation没有完整document baseline；
+- `TimelineEditCoordinator.save_project()`当前直接调用`Project.save_json()`后`mark_saved()`，不能作为产品级原子Save；
+- desktop bootstrap已有同目录temp + `os.replace()`的局部原子保存helper，测试覆盖write/replace失败保护旧目标；它尚未统一New/Open/Save As、完整round-trip验证、source kind、dirty与session stale隔离；
+- Open当前通过`Project.load_json()`读取，v0.1可内存迁移为v0.2且不自动改写源文件；产品层尚无legacy强制Save As会话；
+- `ExportCoordinator`在start时冻结immutable plan，运行期间Project edit/undo/redo/save不改该plan；close会请求协作取消并同步等待worker，第三方调用没有强杀保证；
+- Project JSON v0.2已经稳定持久化`Timeline.edit_rate`，因此本设计不需要schema变更。
+
+这些条目描述当前实现，不把局部bootstrap helper或editing dirty扩大为产品DocumentSession已经存在。
+
+## 2. 目标与非目标
+
+目标：
+
+- app 层只有一个活动 DocumentSession；
+- Project、path、source kind、dirty baseline 和 child coordinator 生命周期有唯一所有者；
+- dirty 覆盖 history 与非 history Project mutation；
+- New/Open/Save/Save As/Close/Exit 具有失败原子性和明确门禁；
+- menu、toolbar、shortcut 和 status bar 消费同一 command-state；
+- Qt、worker 或旧 session 的 stale 结果不能覆盖当前状态；
+- Windows/Linux 的文件 publication 差异不进入 Core 或 Qt 业务判断；
+- 新工程 edit rate 是明确产品政策，并与 Timeline、Preview 和 Export CFR 一致。
+
+非目标：
+
+- 修改 Project JSON schema 或把 lifecycle state 写入 Project；
+- 保存 history、selection、playhead、canvas、theme、window geometry、recent paths、preview 或 export job；
+- autosave、crash recovery、stale temp 全局扫描或 recovery candidate 管理；
+- import、Add to Timeline、relink 或 thumbnail 的具体实现；
+- 多工程 tab、多窗口 Project、后台持久化 job queue 或跨进程锁；
+- source monitor、专业 frame-rate 设置页或运行中改变 Timeline edit rate；
+- installer、正式 provider、发布 runtime 或分发审批。
+
+## 3. 模块与依赖边界
+
+```text
+Qt QAction / dialog / shortcut / close event
+        ↓ pure command + path/confirmation + interaction context
+movix.app DocumentSession
+        ├── Core Project（持久工程真相）
+        ├── TimelineEditSession（平台无关 history）
+        ├── AVPreviewCoordinator（瞬时 transport）
+        ├── ExportCoordinator（瞬时 immutable job）
+        └── ProjectStoragePort（load / verified atomic publication）
+                    ↓
+          standard-library platform adapter
+```
+
+边界固定为：
+
+- `movix.core` 不依赖 editing、app、ui、media、export 或平台文件 API；
+- `movix.editing` 只依赖 Core 与标准库，只保存平台无关 history entry；
+- `movix.app` 拥有 document lifecycle、纯状态 DTO、dirty snapshot、命令协调和 child coordinator 引用，不导入 PySide6 或 PyAV；
+- `movix.ui.qt` 拥有 `QFileDialog`、modal Widget、QAction、focus observation 和视觉投影，只提交纯 intent，不调用 `Project.save_json()`/`load_json()`；
+- Project storage adapter 可以使用 `Path`、临时文件、flush/fsync、rename/replace/hard-link 等平台能力，但不持有 Qt/PyAV 对象；
+- Preview/export backend 继续按各自契约持有 decoder/device/container/encoder；这些对象不进入 DocumentState、Project、history 或 storage DTO；
+- provider 由 composition root 显式选择，不因 DocumentSession 切换平台或失败而 fallback。
+
+## 4. DocumentSession 概念模型
+
+本文的类型名是规范概念；实现前仍须搜索现有 API 并选择清晰的最终 Python 名称。
+
+### 4.1 DocumentStatus
+
+状态固定为：
+
+```text
+NO_DOCUMENT -> OPENING -> READY | NO_DOCUMENT
+READY       -> OPENING -> READY  （成功换成新 session；失败保留旧 session）
+READY       -> SAVING  -> READY
+READY       -> CLOSING -> NO_DOCUMENT | CLOSED
+NO_DOCUMENT -> CLOSED
+```
+
+语义：
+
+| 状态 | active document | 允许的行为 |
+| --- | --- | --- |
+| `NO_DOCUMENT` | 无 | New、Open、theme、Help、Exit |
+| `OPENING` | 可以仍保留旧 active document | 候选完整加载/创建中；持久 mutation 与第二次切换禁用 |
+| `READY` | 恰好一个 | 按 command-state 编辑、保存、预览和导出 |
+| `SAVING` | 恰好一个 | Project mutation 禁用；既有 preview/export 可继续 |
+| `CLOSING` | 旧 active document 在 child worker 关闭前仍保留 | 拒绝新 intent；等待协作关闭 |
+| `CLOSED` | 无 | application 已关闭；所有 intent 拒绝 |
+
+失败不创建一个会丢失 active truth 的永久 `ERROR` 文档状态：
+
+- New/Open 失败回到开始前的 `NO_DOCUMENT` 或 `READY`，旧 active Project 不变，并设置结构化 `last_error`；
+- Save/Save As 失败回到同一 active session 的 `READY`，path、baseline、history 和 dirty 不变；
+- dirty close 中 Save 失败回到 `READY` 且保持 dirty，不关闭窗口；
+- child worker 尚未协作退出时保持 `CLOSING`，不得谎报 closed；
+- 下一次成功操作或用户显式清除通知可以清理 `last_error`，但错误本身不成为工程真相。
+
+### 4.2 DocumentSourceKind
+
+活动文档来源固定为：
+
+| kind | 判定 | Save 行为 | 初始 dirty |
+| --- | --- | --- | --- |
+| `CANONICAL` | observed schema 为 `movix.project.v0.2` 且产品路径最终扩展名按Unicode casefold后为`.movix`；或New/Save As成功 | Save 原子替换 active path | false |
+| `LEGACY` | observed schema 为 v0.1，或路径不是产品 `.movix`（包括 `.movix.json`），即使内存已是 v0.2 | 普通 Save 必须路由到 Save As；不就地改写源文件 | false |
+| `RECOVERED` | 用户从独立 recovery snapshot 激活；v0.12.4 才实现 | Save 必须路由到 Save As | true |
+
+扩展名只决定产品 lifecycle，不决定 schema 合法性。扩展名判定在Windows/Linux共同使用casefold规则，不依赖宿主文件系统是否大小写敏感；Save As规范输出小写`.movix`。Open必须读取JSON内的`schema`；合法v0.2放在`.movix.json`中仍可打开，但按`LEGACY`处理并强制Save As。`.movix`中的v0.1仍是`LEGACY`。其他扩展名只有通过显式All Files选择且内容schema受支持时才可打开，打开后同样是`LEGACY`。
+
+### 4.3 活动状态与内部所有权
+
+DocumentSession 内部拥有：
+
+- active Core `Project`；
+- active main Timeline ID；v0.12 单工程 UI 只打开 `main_timeline_id`，缺失时产品 Open 失败，但不改变 Project JSON 格式合法性；
+- active canonical path 或 legacy/recovery source path；
+- observed input schema 与 `DocumentSourceKind`；
+- `session_id`、`state_revision`、当前 `operation_id`；
+- current persistent snapshot 与 saved baseline；
+- Timeline editing session/history；
+- preview/export coordinator 的 app 级生命周期引用；
+- 结构化 `last_error` 与 pending close continuation；
+- 当前纯 selection/canvas 等 session state 的协调引用，但它们不参与 dirty。
+
+公开 `DocumentState` DTO 至少投影：
+
+```text
+status
+state_revision
+session_id | None
+operation_id | None
+project_id / timeline_id | None
+display_name
+path | None
+source_kind | None
+observed_schema | None
+project_revision
+is_dirty
+last_error | None
+```
+
+`DocumentState` 不包含 Project 实体、history entry、decoder/device/backend、QWidget/QObject、future/thread、文件 handle 或完整 JSON payload。Qt 只消费该 DTO 与专用 ViewModel，不从 Project 反向推断 lifecycle。
+
+## 5. Session identity、revision 与 stale 隔离
+
+三种 identity 不得混用：
+
+- `session_id`：每次 New/Open/Recover **成功激活**后生成的新 opaque identity；Core Project ID、文件路径或 Timeline ID 不能替代它；
+- `operation_id`：每次 New/Open/Save/Save As/Close 的唯一 identity；
+- `state_revision`：Document/command projection 的单调 revision，每次可观察状态、dirty、history、focus/selection/modal/drag、preview/export gate 或 checked state 改变时递增。
+
+worker/result acceptance 固定为：
+
+1. Save/Close 结果必须同时匹配当前 `session_id + operation_id`；
+2. New/Open 候选在激活前只匹配当前 `operation_id`，激活时才创建新 `session_id`；
+3. mismatch、已取消、已替代或 CLOSED 后结果全部丢弃，不更新 active Project、path、baseline、dirty、error 或 command-state；
+4. stale temp 只允许由创建它的 operation 做 best-effort 清理；不得按宽泛 glob 删除其他 operation/进程的文件；
+5. command 执行也携带调用方观察到的 `session_id/state_revision`，执行前由 app 再校验。
+
+命令门禁使同一时刻最多一个 document I/O operation；identity 检查仍是防御性契约，不能因为“正常 UI 不会发生”而省略。
+
+## 6. 完整 dirty baseline
+
+### 6.1 持久 Project snapshot
+
+dirty 的唯一真相是**当前持久 Project 语义**与**最近成功 publication 对应的保存基线**是否相等，不是 Qt boolean，也不等于 history cursor。
+
+平台无关 snapshot 算法固定为：
+
+1. 调用 `Project.validate()`；
+2. 取得 `Project.to_dict()` 的规范 v0.2 值；
+3. 以 UTF-8 JSON 生成 normalized bytes：object key 递归排序、数组保持 Project writer 的领域顺序、`ensure_ascii=False`、禁止 NaN/Infinity、无无意义空白；
+4. 保存 normalized bytes，并计算 SHA-256 作为快速比较/诊断 signature；
+5. signature 相同仍以 normalized bytes 精确比较，不能只凭 hash 把理论碰撞判为 clean。
+
+该 normalized bytes 只服务 app dirty/baseline，不是第二套 Project JSON schema，也不要求磁盘文件使用紧凑格式。磁盘 writer 继续输出 Project JSON v0.2 的 UTF-8、2 空格缩进格式。
+
+DocumentSession 缓存：
+
+```text
+current_snapshot
+saved_baseline: snapshot | None
+project_revision: non-negative monotonic integer
+```
+
+每次被 app 接受且真正改变持久 Project 的操作后重建 `current_snapshot` 并递增 `project_revision`；拒绝、no-op、selection、playback 或 export event 不递增。实现不得让 Qt 在每次 paint 中重新序列化 Project。
+
+dirty 固定为：
+
+```text
+is_dirty = saved_baseline is None
+           or current_snapshot.normalized_bytes
+              != saved_baseline.normalized_bytes
+```
+
+### 6.2 editing saved cursor 的地位
+
+`EditHistory.saved_cursor` 继续用于 Timeline history 内的局部优化、redo branch invalidation 与既有测试，但不再是完整 document dirty truth：
+
+- 只有 Timeline edit 发生且没有其他 Project mutation 时，cursor 回到保存点通常与完整 snapshot clean 一致；
+- import/relink 可以改变 Project 而不创建 history entry，此时 `cursor == saved_cursor` 但 DocumentSession 仍必须 dirty；
+- Save/Save As 成功后可以调用 editing `mark_saved()` 作为优化，同时以 publication snapshot 更新完整 baseline；
+- history cursor 与 baseline 不一致时，以完整 snapshot 为准；
+- undo/redo 后必须刷新 snapshot，不能只复制 `TimelineEditSession.is_dirty`；
+- 新 edit 删除包含旧 save cursor 的 redo branch时，history 的 `saved_cursor=None` 仍有效，但 DocumentSession 仍以 snapshot 判断最终 dirty。
+
+### 6.3 必须覆盖的行为
+
+| 行为 | baseline / dirty 结果 |
+| --- | --- |
+| New 首次 publication 成功 | baseline=新 Project snapshot，clean，history 空 |
+| 打开 canonical | baseline=加载后 v0.2 Project snapshot，clean |
+| 打开 legacy | baseline=迁移后内存 v0.2 snapshot，clean；source kind 强制 Save As |
+| Timeline edit / Add to Timeline | current 改变，dirty；Add 是一次 history entry |
+| undo 回到完整 baseline | clean，即使此前 dirty |
+| redo 离开 baseline | dirty |
+| import Asset | current 改变、project revision递增、dirty；默认不要求 history entry |
+| relink | current 改变、dirty；v0.12.4 单独固定原子 API，不 silent rebind |
+| recovery 激活 | baseline=None，history 空，dirty |
+| Save / Save As 成功 | baseline=本次实际 published snapshot，clean |
+| Save / Save As 失败或 publication 前取消 | baseline/path/source kind不变，dirty不被清除 |
+| Save 后继续编辑 | 新 current 与baseline不同，dirty |
+| active export期间编辑/undo/redo/save | dirty按当前Project与baseline计算；已启动ExportPlan不变 |
+| theme/playhead/selection/canvas/window/preview/export progress | snapshot不变，不造成dirty |
+
+打开文件的原始空白、object key 顺序或 legacy/v0.2 表达差异不直接造成 dirty；dirty 比较的是加载/迁移后的持久 Project 语义。offline 物理文件 observation 本身不改变 Project，也不造成 dirty；成功 relink 修改 URI/binding 后才 dirty。
+
+## 7. ProjectStoragePort 与原子 publication
+
+### 7.1 端口职责
+
+app 需要一个可 fake 的 Project storage 边界，概念能力为：
+
+```text
+load_candidate(path, operation_id) -> LoadedProjectCandidate
+publish(snapshot, target, replace_existing, operation_id) -> PublicationReceipt
+```
+
+`LoadedProjectCandidate` 至少包含完整合法 Project、observed schema、resolved path 和 main Timeline ID。`PublicationReceipt` 至少包含 target、published snapshot signature、replace intent、publication method 和如实声明的 durability level。
+
+Qt 不实现或调用该端口；Core 也不依赖它。现有 `Project.save_json()/load_json()` 可以作为序列化/解析能力被 adapter 复用，但当前直接覆盖式 `TimelineEditCoordinator.save_project()` 不能作为产品 Save。
+
+### 7.2 保存前冻结与验证
+
+Save/Save As 进入 `SAVING` 后禁止所有持久 Project mutation，并冻结本次 Project snapshot。publication 固定顺序：
+
+1. `Project.validate()`；
+2. 生成规范 v0.2 pretty JSON bytes 与第6节 normalized snapshot；
+3. 在内存重新解析 pretty JSON，构造完整 Project、`validate()`，并确认 normalized snapshot完全相等；
+4. 在目标同目录 exclusive 创建 sibling temp；
+5. 完整写入、flush、按平台能力 `fsync` 文件并关闭 handle；
+6. 从 temp 重新完整读取、迁移/验证并确认 snapshot相等；
+7. 在 publication 边界再次执行 replace/no-clobber intent；
+8. 通过平台 adapter 原子 publish；
+9. publication helper 返回后不再对目标执行可能把已提交成功反报为失败的 I/O；
+10. app 只在匹配当前 session/operation 的成功 receipt 后更新 path/source kind/baseline并回到 `READY`。
+
+同目录 sibling temp 用于保持同一文件系统。命名空间固定包含明确产品标记和 operation identity，例如：
+
+```text
+.<target-name>.movix-save-<operation-id>-<random>.tmp
+```
+
+v0.12.2 只清理当前 operation 明确创建的 temp。跨启动 stale temp 扫描、recovery index 和用户可见恢复属于 v0.12.4。
+
+### 7.3 replace、no-clobber 与 durability
+
+- 普通 Save 对 active canonical path 使用 `replace_existing=True`；
+- New/Save As 默认 `replace_existing=False`；目标已存在时 Qt 先显示明确覆盖确认，确认后 app 才收到 `replace_existing=True`；
+- Qt 的 `exists()` 检查只服务交互，不替代 adapter 在 publication 时的竞态安全判断；
+- replace 使用平台可证明的同文件系统 atomic replace；
+- no-clobber 在 Windows/Linux 分别使用能保证“目标出现即失败”且 publication 原子的 adapter 策略；不能用 `exists()` 后普通 replace；
+- 文件系统无法提供所请求原子语义时返回结构化 `document_atomic_publish_unsupported`，不能降级为直接覆盖；
+- Windows/Linux rename/replace、hard-link、sharing violation、case sensitivity、symlink 和 directory fsync 差异只存在于 storage adapter 与测试；
+- receipt 必须区分 file-data synced、directory-entry synced 或平台未声明的 durability。atomic publication 不等于所有平台断电后必然持久，UI/文档不得扩大承诺。
+
+失败或取消时 best-effort 删除本 operation temp；清理失败只进入 diagnostics，不得覆盖主要错误，也不得删除旧工程或其他 temp。
+
+## 8. New、Open、Save、Save As、Close 与 Exit
+
+### 8.1 共同切换门禁
+
+New/Open/Close/Exit 在执行切换前固定检查：
+
+1. 没有第二个 document operation；
+2. 没有 active Timeline drag 或 blocking modal；
+3. 没有 saving/import commit；
+4. 没有 active export job；New/Open/Close Project 返回 `export_active`，Exit/窗口关闭则让用户选择返回编辑、等待，或协作取消并等到 terminal；
+5. active dirty document 已走 Save/Discard/Cancel。
+
+Export 运行期间仍允许编辑、undo/redo和Save；只禁止 Project/session 切换。Preview 在保存期间可以继续。Save期间新的Project mutation、New/Open/Close与新Export start禁用；已有Export继续其冻结plan。
+
+dirty gate 的 Discard 是“允许在**成功切换/关闭 commit时**放弃内存变化”，不是立即销毁旧 session。New/Open 候选随后失败时，旧 active Project仍保持可用；Save分支已经成功保存产生的baseline更新则保留。
+
+### 8.2 New Project
+
+流程固定为：
+
+```text
+通过共同门禁/dirty gate
+    -> Qt 选择并确认目标 .movix path
+    -> cancel: 无 app I/O、旧session不变
+    -> app 以已确认edit rate构造 Project + main Timeline + V1/A1空Track
+    -> 完整验证
+    -> 首次原子publication
+    -> publication成功后才激活新session、空history、clean
+```
+
+目标已存在必须显式确认。构造、序列化、temp写入、验证或publication任一步失败时不激活部分Project、不替换旧active session、不覆盖未确认目标。
+
+### 8.3 Open Project
+
+流程固定为：
+
+1. 通过共同门禁/dirty gate；
+2. Qt 返回用户明确选择的 path；dialog cancel无app operation；
+3. storage读取UTF-8 JSON并记录observed schema；
+4. `Project.from_dict()`完成v0.1→v0.2内存迁移和完整Core校验；
+5. 产品层要求非空`main_timeline_id`并能取得该Timeline；
+6. 计算current/baseline snapshot；不访问媒体文件，不因offline拒绝合法Project；
+7. 候选全部成功后才关闭旧child coordinators并原子替换active session；
+8. 新session history为空、position=0、selection=None、canvas=None、dirty=false；
+9. 根据schema+扩展名设置CANONICAL或LEGACY。
+
+JSON损坏、unsupported schema、缺main Timeline或其他校验失败只更新结构化error；旧active Project、path、history、preview/export和dirty不变。offline media在激活后由media observation投影警告，不触发binding fallback。
+
+### 8.4 Save
+
+- 只允许active `CANONICAL` document；clean时命令disabled，reason为`document_clean`；
+- LEGACY/RECOVERED普通Save返回`document_save_as_required`，Qt打开Save As流程，不就地写源path；
+- READY→SAVING时冻结snapshot并锁定Project mutation；
+- active export可以继续，仍使用启动时plan；
+- publication成功且receipt identity匹配后更新baseline，调用history `mark_saved()`作优化，回READY/clean；
+- 失败回READY，保持path/source kind/baseline/history/current Project和dirty；
+- v0.12.2不提供保存中途用户取消。OS/window close可登记pending close，等待Save terminal；Save失败时不得关闭。
+
+### 8.5 Save As
+
+- CANONICAL、LEGACY、RECOVERED均可调用；
+- dialog cancel没有I/O，不改变任何状态；
+- target必须规范为`.movix`，existing target覆盖需显式确认；
+- 成功publication后才把active path切到新target、source kind切为CANONICAL、observed schema切为v0.2并更新baseline/clean；
+- 失败时旧path/source kind/baseline/history/Project/dirty全部保持，旧文件和目标既有文件byte-for-byte不变；
+- Save As不是Project clone或多文档打开；成功后当前session继续使用新path，`session_id`不变、`state_revision`递增；Project内容未变，因此`project_revision`不递增。
+
+### 8.6 Close Project 与 Exit
+
+Close/Exit共用生命周期释放顺序；`Close Project`在active export期间不可发起，Exit/窗口关闭可以进入export gate：
+
+```text
+active export gate（等待或cancel并等待terminal）
+    -> active save/import gate
+    -> dirty gate（Save / Discard / Cancel）
+    -> status=CLOSING
+    -> export coordinator.close()
+    -> preview coordinator.close()
+    -> 释放editing/session引用
+    -> Close: NO_DOCUMENT
+       Exit: CLOSED
+```
+
+- clean document不显示dirty对话框；
+- dirty + Save：CANONICAL执行Save，LEGACY/RECOVERED执行Save As；成功后继续close，失败/cancel回READY；
+- dirty + Discard：不写磁盘；v0.12.4 recovery snapshot是否清理由recovery契约决定；
+- dirty + Cancel：无状态改变；
+- active export取消必须等coordinator terminal/close，不能强杀；第三方调用不返回时保持CLOSING并提示等待，不能谎报closed；
+- 没有active document的Exit直接关闭application级资源。
+
+## 9. Child coordinator 生命周期
+
+- 每个active `session_id`最多有一个Timeline editing session、一个正式A/V transport和一个ExportCoordinator；
+- 新session不会复用旧session history、preview generation、export job/request/receipt或selection；
+- Open/New候选Project在完整验证成功前不创建对用户可见的active child state；
+- session切换前active export必须terminal，随后`ExportCoordinator.close()`清除Project/backend/request/future/receipt引用；
+- preview close递增自身generation并丢弃stale frame/error；DocumentSession的session identity是外层第二道隔离；
+- worker或adapter启动失败可以在新document激活后成为preview/export结构化运行时错误，不得把Qt/PyAV对象塞回Project；
+- document save不重建preview/export，不改变playhead或activeExportPlan；
+- DocumentSession close不强杀线程，不绕过各child契约的协作close。
+
+## 10. Command-state 契约
+
+### 10.1 统一数据模型
+
+一个不可变command projection至少包含：
+
+```text
+command_id: stable string identity
+enabled: bool
+reason_code: stable string | None
+user_text: localized display text | None
+visible: bool
+checked: bool | None
+session_id: opaque string | None
+state_revision: non-negative integer
+```
+
+规则：
+
+- `enabled=True`时`reason_code=None`；disabled时必须有稳定reason code；
+- `user_text`用于tooltip/status bar，可本地化，不是业务判断字段；
+- `checked`只用于theme、Media Panel等真实二态命令；普通命令为None；
+- `visible=False`用于当前产品阶段尚未实现的命令；production UI不以永久disabled占位伪装功能；
+- menu、toolbar、shortcut和status bar都消费同一projection；QAction可以被menu/toolbar复用；
+- Qt不得读取Widget enabled、标题中的`*`、Panel文本或Project实体来反推命令合法性。
+
+### 10.2 稳定 identity
+
+v0.12.2至少固定以下identity族：
+
+```text
+document.new / document.open / document.open_recent
+document.close / document.save / document.save_as / application.exit
+edit.undo / edit.redo / edit.split / edit.delete
+view.media_panel / view.timeline_zoom_in / view.timeline_zoom_out
+view.timeline_zoom_reset / view.theme_light / view.theme_dark
+playback.toggle / playback.begin / playback.previous_frame
+playback.next_frame / playback.retry
+export.open_panel / export.start / export.cancel / export.retry
+export.open_output
+help.about
+```
+
+后续 `media.import/add/relink`、`preferences`、`diagnostics/open_logs` 可以预留identity，但在能力实现前`visible=False`。不得用不同中文/英文label创建不同command identity。
+
+### 10.3 交互上下文
+
+Qt只向app提供纯interaction observation：
+
+```text
+focus_scope = GLOBAL | TIMELINE | PREVIEW | MEDIA | TEXT_INPUT
+modal_active: bool
+timeline_drag_active: bool
+selection summary
+panel/theme checked state
+```
+
+menu/toolbar取得临时focus时保留触发前content focus scope。app结合DocumentState、history、preview/export state与该纯context生成command projection，不导入QWidget类型。
+
+### 10.4 禁用原因与主要规则
+
+稳定reason code至少包括：
+
+```text
+no_document
+document_opening
+document_saving
+document_closing
+document_clean
+document_save_as_required
+modal_active
+timeline_drag_active
+export_active
+export_job_active
+no_selection
+focus_outside_scope
+nothing_to_undo
+nothing_to_redo
+preview_error
+timeline_empty
+canvas_unselected
+feature_unavailable
+command_state_stale
+```
+
+主要生成规则：
+
+| 条件 | 影响 |
+| --- | --- |
+| NO_DOCUMENT | 只启用New/Open/theme/Help/Exit |
+| OPENING/CLOSING | 除必要的task-local cancel/wait投影外，document/edit命令全禁用 |
+| SAVING | Project mutation、New/Open/Close、新Export禁用；preview/view/theme与既有Export task仍可用 |
+| READY clean | Save禁用`document_clean`；Save As可用 |
+| READY LEGACY/RECOVERED | dirty时普通Save启用但执行固定进入Save As；clean LEGACY的Save禁用`document_clean`而Save As仍可用；任何情况都不能直接覆盖源path |
+| active export | edit/undo/redo/Save可用；New/Open/Close Project禁用`export_active`；Exit保持可用并进入wait/cancel gate；Start禁用`export_job_active`；Cancel按ExportState启用 |
+| modal active | 全局shortcut不执行；dialog local action接管 |
+| active drag | Delete/Split/Undo/Redo/zoom/Save/Save As和session switch禁用；Esc只取消未提交drag |
+| TEXT_INPUT focus | Delete/Space/Home/Left/Right/Ctrl+Z等由文本控件处理；Timeline/Playback shortcut禁用 |
+| 无Clip selection | Split/Delete禁用`no_selection` |
+| history不可undo/redo | 对应命令禁用`nothing_to_undo/nothing_to_redo` |
+
+### 10.5 stale projection 与执行前复核
+
+command invocation必须携带调用方观察到的`session_id + state_revision`：
+
+1. revision/session mismatch时app返回`command_state_stale`和最新projection，无副作用；
+2. identity匹配后app仍重新检查当前document status、dirty、history、selection、focus、drag、modal、preview/export和payload；
+3. QFileDialog存在检查、QAction enabled或shortcut context都不能替代app复核；
+4. 失败返回结构化reason/error并刷新command snapshot，不弹无关modal；
+5. 同一命令从menu、toolbar或shortcut到达app时使用完全相同的执行入口。
+
+## 11. 新工程 edit rate 产品政策
+
+### 11.1 方案评估
+
+| 方案 | 评价 | 结论 |
+| --- | --- | --- |
+| 固定产品默认 | New可在导入前完成；普通用户无需理解帧率；Timeline/Preview/Export一致且可测 | 已确认 |
+| New时让用户选择23.976/25/29.97/30等 | 在没有素材时要求普通用户作专业选择，增加首要路径负担 | v0.12拒绝 |
+| 根据首个媒体推导 | New发生在Import前；多流/VFR/多素材没有唯一答案，且会让metadata静默拥有工程语义 | 拒绝 |
+| 按系统地区、canvas或export preset猜测 | 不透明、不可移植，且横/竖画布与时间rate正交 | 拒绝 |
+
+### 11.2 已确认政策
+
+v0.12新工程固定使用：
+
+```text
+FrameRate(30, 1)
+```
+
+确认理由：
+
+- 面向普通创作者和在线分享，30 fps是比25 fps更中性的首版桌面/社交产品默认；
+- exact integer 30易理解，不把`30000/1001`的广播历史复杂度暴露给用户；
+- 当前ExportPlan allowlist明确支持30/1，Preview和Core精确时间无需新增能力；
+- New在Import前创建，固定政策避免first-media inference、多素材冲突和Project rate迟改；
+- 任何固定rate都会对不同cadence素材做确定性重复/丢弃；选择30/1不能消除该取舍，但能把规则固定、可测试且不静默改变工程。
+
+### 11.3 已知素材后果
+
+在既有Core conform与Preview/Export节目选择语义下，输出Timeline仍保持时长与A/V同步，但运动cadence可能改变：
+
+| source cadence | 30/1 Timeline/Export后果 |
+| --- | --- |
+| 30/1 | 一对一cadence |
+| 30000/1001 | 约每33.37秒重复一次输出frame以维持exact 30 CFR |
+| 25/1 | 每秒约5个输出frame由既有source frame重复 |
+| 24000/1001 | 每秒约6.024个输出frame由既有source frame重复 |
+| 24/1 | 每秒约6个输出frame重复 |
+| 50/1 | 每秒约20个source frame不被30 CFR选择 |
+| 60000/1001 | 约一半source frame不被选择 |
+| 60/1 | 每两个source frame选择一个；与30/1为兼容整数倍率 |
+| VFR/unknown | 继续按真实presentation PTS选择，不使用header average/base/guessed rate改写Project |
+
+这不是自动变速；Timeline duration、source time与48 kHz audio grid保持精确。UI可以在后续提供诊断信息，但v0.12不弹专业cadence设置或自动改Project rate。
+
+### 11.4 v0.12.3 Add to Timeline 的 Core conform 约束
+
+新工程固定30/1后，v0.12.3 Add to Timeline必须由app根据既有Core契约显式选择video Clip的`ConformPolicy`：
+
+- source声明已知CFR且`source_rate.is_compatible_with(timeline.edit_rate)`为false时，使用`ConformPolicy.NEAREST_FRAME`；25、24、`24000/1001`、`30000/1001`、50及`60000/1001`对30/1均属于该路径；
+- source声明已知CFR且两者为兼容整数倍率时沿用`ConformPolicy.NONE`；30/30与60/30属于该路径，并继续满足source range边界对齐约束；
+- VFR或unknown没有可供Core执行fixed-rate兼容检查的可靠source rate，只能使用`ConformPolicy.NONE`，Preview/Export继续按真实presentation PTS执行raw PTS zero-order hold；不得把header average/base或猜测rate写回Project；
+- linked audio Clip继续使用`ConformPolicy.NONE`，不把video conform政策扩展到audio；
+- Qt、媒体metadata层和export preset不得自行选择conform；v0.12.3的Add intent必须一次性提交完整合法的video/audio Clip集合，并保持单次undo语义。
+
+这是新工程30/1政策对既有Core契约的影响回写，不修改Core或Project JSON，也不在v0.12.2实现import、Add to Timeline、cadence判断或conform选择。
+
+### 11.5 对各层的约束
+
+- New只由app产品政策创建`Timeline.edit_rate=30/1`；Qt不传裸数字、不看媒体metadata；
+- `AVPreviewState.video_time`按30/1 floor，`position`仍是连续精确Time；
+- frame-aligned move/trim/split与Timeline ruler使用同一30/1；
+- Export CFR严格等于持久Timeline edit rate，不能由canvas/provider修改；
+- Project JSON v0.2已经持久化Timeline `edit_rate`，无需schema变更；
+- 打开已有工程保留其持久rate，不迁移到30/1；当前export allowlist外的既有rate仍由ExportPlan结构化拒绝；
+- v0.12不允许创建后修改edit rate。未来若增加创建时选择或修改既有Timeline rate，必须另行设计Clip边界、history、Preview/Export与Project迁移语义。
+
+本节的30/1是已确认产品政策，只适用于新工程；已有工程保留持久edit rate。该确认不授权代码实现，因此在用户另行授权v0.12.2前不得修改bootstrap当前25/1默认或开始Python/Qt实现。
+
+## 12. 结构化错误边界
+
+Document lifecycle error至少区分：
+
+```text
+document_operation_active
+document_no_active_project
+document_invalid_path
+document_target_exists
+document_source_not_file
+document_access_denied
+document_invalid_json
+document_schema_unsupported
+document_project_invalid
+document_main_timeline_missing
+document_save_as_required
+document_temp_create_failed
+document_write_failed
+document_verify_failed
+document_disk_full
+document_permission_denied
+document_replace_failed
+document_atomic_publish_unsupported
+document_operation_stale
+document_child_close_pending
+```
+
+- Core loader的稳定`ErrorCode/path/details`应作为cause/details保留；app不解析英文message；
+- platform adapter把OSError分类到稳定document code，原始异常只进diagnostics；
+- user cancellation是明确的cancel result，不伪造error；
+- 任一error/cancel不得修改Project、history、baseline、dirty、旧path、旧文件或已有成功export output。
+
+## 13. 自动测试设计
+
+v0.12.2实现至少新增平台无关app/fake storage契约测试：
+
+1. NO_DOCUMENT→New成功只在publication后激活，clean、空history并使用已确认的30/1；
+2. New dialog取消、existing target未确认、temp写入/verify/replace失败均不创建active session、不覆盖旧文件；
+3. 有旧active session时New/Open候选失败保持旧Project/path/history/dirty；
+4. Open corrupt JSON、unsupported schema、invalid Project、missing main Timeline原子拒绝；
+5. Open canonical clean；Open v0.1或`.movix.json` clean但source kind LEGACY且Save强制Save As；
+6. Open含offline URI成功，不访问媒体、不fallback binding；
+7. Timeline edit、undo/redo回到/离开baseline的dirty正确；redo branch丢弃不误清dirty；
+8. fake import/relink Project mutation在history cursor不变时仍dirty；
+9. recovery source baseline=None且dirty、history空；
+10. Save成功才更新baseline/mark_saved；permission/disk/temp/verify/replace失败保持dirty和旧文件byte-for-byte；
+11. Save As成功切path/kind/baseline；失败保持旧path/source/history/dirty和两个目标文件；
+12. normalized snapshot忽略object key顺序/pretty空白，但任一持久字段变化导致dirty；
+13. theme/playhead/selection/canvas/window/preview/export progress不改变snapshot、project_revision或dirty；
+14. SAVING期间edit/undo/redo/import/relink/New/Open/Close/new Export被结构化拒绝；
+15. active Export期间edit/undo/redo/Save允许且不改变started ExportPlan；New/Open/Close Project拒绝，Exit/窗口关闭进入wait/cancel gate且只在terminal后提交关闭；
+16. dirty close的Save/Discard/Cancel三分支，Save失败不关闭；legacy Save分支进入Save As；
+17. save/open result的session/operation mismatch被丢弃，不能覆盖新session；
+18. stale command-state invocation返回`command_state_stale`，即使旧QAction显示enabled也无副作用；
+19. menu/toolbar/shortcut对同command identity得到相同enabled/reason；TEXT_INPUT/modal/drag/focus规则一致；
+20. Project storage Windows/Linux fake覆盖replace/no-clobber、sharing violation、atomic unsupported、cleanup失败和durability receipt；平台差异不进入Core；
+21. Close按export→preview→editing顺序协作释放，stale child event不跨session；
+22. 全部失败/取消保持Project canonical dict、history cursor、baseline、dirty、recovery候选和既有成功output不变量。
+
+Qt offscreen测试至少覆盖QAction复用、visible/checked/reason投影、dirty标题、legacy Save As route、dirty close对话框、text focus与stale projection。涉及PySide6的skip必须准确报告。
+
+## 14. Windows/Linux 实现后手动验收
+
+本节不是实现授权前阻塞项；v0.12.2代码完成后至少人工检查：
+
+- native New/Open/Save As dialog的`.movix`默认扩展名、existing target确认与Cancel；
+- canonical/legacy标题与Save/Save As路由；
+- dirty标题、Save成功/失败和close三分支；
+- 保存期间编辑命令禁用原因、窗口close等待行为；
+- active export期间可编辑/保存但不能切换Project，cancel后可关闭；
+- Windows文件占用/permission错误与Linux permission/rename差异映射为稳定恢复建议；
+- 1024×680、1440×900、Light/Dark、125%–200%DPI、长中英文路径和focus可读性；
+- 快速New/Open/Close/Exit不出现thread destroyed、traceback、旧frame/progress覆盖或退出挂起。
+
+Windows和至少一个Linux开发环境的真实窗口smoke仍是v0.12最终门槛，不等于正式发行支持。
+
+## 15. v0.12.2 实现目标、非目标与停止条件
+
+实现目标：
+
+- 建立本文DocumentSession、storage fake/adapter、dirty baseline和command-state纯app能力；
+- 让QMainWindow产品壳只投影本文状态和v0.12.1信息架构；
+- 复用现有Timeline editing、A/V preview和ExportCoordinator，不改写其领域语义；
+- 完成`.movix` New/Open/Save/Save As、legacy route、dirty close、Light/Dark和产品化错误呈现。
+
+实现非目标：
+
+- v0.12.3 import/Add/playhead/thumbnail/canvas-aware preview；
+- v0.12.4 relink/recovery/stale-temp扫描/settings/diagnostics完整能力；
+- Project JSON schema、Core语义、codec/provider、依赖或发布工程变更。
+
+停止条件：
+
+1. 用户尚未单独授权v0.12.2代码实现；
+2. 实现需要Qt直接读写Project JSON、设置dirty boolean或计算frame/source/PTS/sample/encoding；
+3. Save无法做到verified sibling temp +明确atomic publication，或失败会推进baseline/覆盖旧文件；
+4. history cursor被当作完整dirty truth；
+5. stale result/command能跨session改变状态；
+6. child worker不能协作close却被UI报告已关闭；
+7. 需要新增依赖、修改Project schema、引入installer/正式provider或提前开始v0.12.3/v0.12.4。
+
+## 16. 当前结论
+
+DocumentSession、完整dirty、原子保存、工程切换、command-state、identity/stale、模块边界和验收场景已经收敛并通过用户审阅。新工程固定30/1已经确认为产品政策；v0.12.3 Add to Timeline必须按第11.4节显式复用既有Core conform契约。
+
+设计评审门槛已经满足，但这不授权代码实现。只有用户下一步单独明确授权后，v0.12.2代码实现才可以开始。

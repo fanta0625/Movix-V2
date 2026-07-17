@@ -10,6 +10,8 @@
 
 本契约固定第一代离线 MP4 reference backend 的纯策略、输入时间、颜色、capability、source revision、编码/mux、验证与原子发布行为。v0.11.2 是同步、协作取消的bounded pipeline；Movix自有decoded frame/audio block/descriptor/验证状态不随输出时长线性累计，但不把该证据扩大为第三方FFmpeg muxer内部或整个进程RSS的严格常量上限。v0.11.3已接入公开job/Qt并在人工验收bugfix中增加profile V2；两个provider revision、编码参数、OutputColorContract、preset、ExportPlan与Project JSON均未改变。job行为见`EXPORT_COORDINATION_V0_1.md`。
 
+> 2026-07-17阶段重划：本文backend公开行为与证据保持不变。受控build、wheel/DLL、installer、SBOM、notices、对应源码、平台矩阵和法律/发布审批已从v0.12延后到用户决定正式发布时的独立阶段；ADR-0002的门槛继续有效。本次同步不批准当前wheel、libx264或h264_mf正式分发，不改变profile/provider revision、receipt、颜色、时间或原子输出契约。
+
 本实现没有修改 Core、Project JSON、Simple Plan、editing history 或依赖范围。PyAV/FFmpeg 对象、frame、PCM、packet、container 与 file handle 只存在于 private `_pyav_backend.py` 生命周期。
 
 ## 2. 四段式编码边界
@@ -185,7 +187,7 @@ v0.11.2 在调用线程执行一个同步 pipeline，不建立公开worker/job�
 7. 最后一次publish取消检查；replace intent使用原子replace；当前Windows no-clobber使用同文件系统、目标存在即失败的atomic rename，rename会覆盖目标的平台使用hard-link publish后unlink temp；
 8. publication helper返回后不再stat/open目标或清理temp，不执行可能把已发布成功重新报告为失败的文件系统操作，只返回已准备的receipt。
 
-Windows no-clobber rename与replace成功后不再执行文件I/O。其他平台的no-clobber hard-link一旦创建目标即视为commit；其后的sibling temp unlink若失败不会逆转调用结果或把完整目标报告成失败。正常路径会清除temp；异常cleanup本身不构成额外durability保证。目标已存在、权限、disk full、validation、source变化、取消或atomic capability失败都不会覆盖已有成功target。Windows不虚报directory fsync；正式durability/installer范围留v0.12。
+Windows no-clobber rename与replace成功后不再执行文件I/O。其他平台的no-clobber hard-link一旦创建目标即视为commit；其后的sibling temp unlink若失败不会逆转调用结果或把完整目标报告成失败。正常路径会清除temp；异常cleanup本身不构成额外durability保证。目标已存在、权限、disk full、validation、source变化、取消或atomic capability失败都不会覆盖已有成功target。Windows不虚报directory fsync；正式分发所需的完整durability/installer矩阵留待未来独立发布阶段。
 
 ## 9. OutputValidationReport
 
@@ -230,7 +232,7 @@ RGB round-trip指标受colorspace conversion主导，只作可重复回归证据
 
 真实backend 1秒1920×1080、25fps、44.1→48k reference样例：0.325秒、58,397 bytes、25 frames、48,000逻辑samples、AAC tail 128、buffer峰值约3.11 MB，全部output验证通过。
 
-`h264_mf hw_encoding=0` exact-canvas probe在1920×1080与1080×1920、25/30/30000/1001全部通过。quality 50/70/90的10-frame真实MP4比较均通过共同合同；横屏文件65,744/66,354/69,198 bytes，竖屏65,776/65,938/67,230 bytes，耗时约0.196–0.230秒。candidate v1固定quality 70；仍需v0.12正式build、Windows矩阵、system-player与发布/法律审批。
+`h264_mf hw_encoding=0` exact-canvas probe在1920×1080与1080×1920、25/30/30000/1001全部通过。quality 50/70/90的10-frame真实MP4比较均通过共同合同；横屏文件65,744/66,354/69,198 bytes，竖屏65,776/65,938/67,230 bytes，耗时约0.196–0.230秒。candidate v1固定quality 70；正式build、Windows矩阵、system-player与发布/法律审批仍须在未来独立发布阶段完成。
 
 自动证据：export/media定向`155 passed`；全量`663 passed、0 skipped`。常量状态测试覆盖20,000个decoded video frame、20,000个decoded audio frame和100,000个audio descriptor；六个backend phase的取消、verify/publish失败、发布后无I/O、旧目标保护和job temp清理均有回归。真实PyAV/libx264/h264_mf/MP4测试均实际执行。
 
@@ -245,5 +247,5 @@ v0.11.3颜色bugfix证据：全量`705 passed、0 skipped`。V1继续拒绝无�
 - AAC tail门槛已验证当前FFmpeg组合；跨允许版本仍需CI/发布矩阵。
 - 常量状态回归只约束Movix持有的decoded frame/audio descriptor/验证对象；尚无覆盖任意长真实MP4与不同FFmpeg构建的进程RSS上限证据。
 - 无完整source内容哈希；无directory-fsync portability保证；无subprocess强取消。
-- v0.11.3公开coordinator/worker/progress/Qt入口与Windows人工验收已完成；长期行为见`EXPORT_COORDINATION_V0_1.md`。当前预览不模拟所选导出画布，画布感知预览只作为v0.12 UX候选。
-- 当前libx264仍只用于development/reference；h264_mf仍只是当前单机非分发candidate。v0.12仍负责受控no-GPL/no-nonfree build、wheel/DLL/installer、SBOM、notices、对应源码、Windows矩阵和正式法律/发布审批。下一步是v0.12独立设计，尚未授权实现。
+- v0.11.3公开coordinator/worker/progress/Qt入口与Windows人工验收已完成；长期行为见`EXPORT_COORDINATION_V0_1.md`。当前预览不模拟所选导出画布；其产品位置已由v0.12.1固定，共同preset/fit语义的实现属于v0.12.3，尚未授权。
+- 当前libx264仍只用于development/reference；h264_mf仍只是当前单机非分发candidate。受控no-GPL/no-nonfree build、wheel/DLL/installer、SBOM、notices、对应源码、Windows矩阵和正式法律/发布审批统一延后到用户决定正式发布时的独立阶段。

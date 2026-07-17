@@ -7,6 +7,7 @@
 - legacy reader：`movix.project.v0.1`
 - 对应 API：`Project.to_dict()`、`Project.from_dict()`、`Project.save_json()`、`Project.load_json()`
 - 对应领域：`../core/TIMELINE_CORE_V0_2.md`
+- 产品文件生命周期：`../app/DOCUMENT_LIFECYCLE_V0_1.md`
 
 本文定义 Timeline Core v0.2 的规范持久化表示和 v0.1 单向迁移。`PROJECT_JSON_V0_1.md` 保留为历史格式契约，其既有字段语义不被重定义。
 
@@ -48,6 +49,19 @@ writer: Core v0.2 Project -> v0.2 only
 ```
 
 不存在 v0.1 downgrade writer。加载 v0.1 不会自动改写源文件；只有调用方显式保存时才输出 v0.2。
+
+### 3.1 `.movix` 产品扩展名
+
+v0.12桌面产品默认使用：
+
+```text
+*.movix                  产品文件扩展名
+movix.project.v0.2       文件内容schema
+```
+
+`.movix`不是第二套格式，不创建Project JSON v0.3，不使用ZIP，也不内嵌媒体、history或UI state。Core `load_json()`仍按内容schema判断，不按扩展名决定合法性。
+
+产品app继续允许用户显式打开legacy v0.1与`.movix.json`文件；它们完整加载/迁移后在内存中是Core v0.2 Project，但普通Save必须由DocumentSession路由到Save As并默认输出小写`.movix`，不得静默覆盖或迁移源文件。产品扩展名判定在Windows/Linux共同使用casefold规则；v0.2内容若位于非`.movix`路径也按legacy产品来源处理。该lifecycle分类不改变本文schema读写方向。
 
 ## 4. 顶层结构
 

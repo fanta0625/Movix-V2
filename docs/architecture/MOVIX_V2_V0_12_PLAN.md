@@ -4,7 +4,7 @@
 
 - 状态：设计已于 2026-07-17 经战略总对话确认。
 - 实施授权：未授权。本计划的确认不授权任何 Python/Qt 实现、依赖变更或 Git 提交。
-- 子阶段状态：v0.12.1 已于 2026-07-17 完成推荐设计并经用户审阅接受；Light/Dark、DPI 和真实窗口手感留待 v0.12.2 实现后人工验收。下一步是 v0.12.2 纯设计评审，Qt 实现仍未授权。
+- 子阶段状态：v0.12.1 已于2026-07-17完成推荐设计并经用户审阅接受；v0.12.2实现前Document Lifecycle契约已于同日经用户审阅通过，新工程`FrameRate(30, 1)`政策已确认。Light/Dark、DPI和真实窗口手感留待实现后人工验收；Python/Qt实现仍未授权。
 - 前置状态：v0.1–v0.11 均已完成；v0.11.3 与 v0.11 已于 2026-07-16 完成自动、真实导出和 Windows 交互人工验收。
 - 阶段重划：v0.12 不承担正式发布、安装包、签名、升级渠道、受控发行 runtime 或发布法律审批。上述内容整体延后到用户明确决定正式发布时的独立阶段。
 - 真实来源：产品与架构边界以当前 Product/Architecture 文档及 ADR 为准；公开格式和行为以长期契约与契约测试为准；当前实现以代码与测试结果为准；当前阶段状态以 `docs/PROJECT_CONTEXT.md` 为准。
@@ -310,7 +310,8 @@ movix.ui.qt
 | 状态 | 所有者 | 是否进入 Project JSON |
 | --- | --- | --- |
 | Project/Timeline/Asset/Stream/Clip/link | Core Project | 是 |
-| editing history/cursor/saved baseline | editing session | 否 |
+| editing history/cursor/local saved cursor | editing session | 否 |
+| document path/source kind/full saved baseline/dirty/session identity | app DocumentSession | 否 |
 | playhead/playing/buffer/device epoch | app preview coordination | 否 |
 | export job/progress/receipt | export coordination/diagnostics | 否 |
 | selection/window geometry/panel sizes/theme/recent paths | Qt/app settings | 否 |
@@ -324,7 +325,7 @@ Qt、ViewModel、QGraphicsItem、QImage/QPixmap、QAudioSink、PyAV container/fr
 在对应实现开始前，至少应评估并按需建立或更新：
 
 - Project JSON v0.2：说明 `.movix` 产品扩展名不改变 schema；
-- app 工程生命周期：document state、原子保存、dirty close、recovery 与 stale temp；
+- app 工程生命周期：document state、完整 dirty baseline、原子保存、command-state、dirty close、identity/stale 与 child coordinator 生命周期；当前设计见 `../app/DOCUMENT_LIFECYCLE_V0_1.md`；
 - media/app relink：候选验证、稳定错误、Asset/binding 原子更新；
 - thumbnail request/result：纯时间/binding/revision 输入与 stale 规则；
 - 画布感知预览：复用 export preset 和 fit/center/black 行为。
@@ -833,11 +834,11 @@ v0.12.2评审和实现应逐项验收：
 - 当前`QGraphicsView.scale()`是二维view transform，不等于产品级horizontal Timeline zoom；若导致轨高/文字/点击映射随缩放失真，必须改为纯layout scale；
 - 当前export close协作等待第三方调用，没有强杀保证；真实窗口若出现长期退出挂起，不得以“已请求取消”通过验收；
 - Linux native dialog、字体和音频/Qt行为尚无本阶段真实窗口证据，Windows视觉通过不能代替Linux；
-- `EXPORT_COORDINATION_V0_1.md`第143行及`EXPORT_BACKEND_V0_1.md`部分末尾仍把正式build/installer/SBOM写为v0.12责任，已被2026-07-17 Context、v0.12 Plan和ADR-0002顶部阶段重划替代；这是文档同步债务，不得据此把发布工作带回v0.12。
+- 两份 export 契约中过期的正式 build/installer/SBOM 阶段归属已在 v0.12.2 设计评审中同步到“用户决定正式发布时的独立阶段”；这不批准当前 wheel、`libx264` 或 `h264_mf` 正式分发，也不改变既有 export 行为契约。
 
 停止条件：
 
-1. 未先完成 v0.12.2 纯设计评审并决定新工程 edit rate、`DocumentSession`、完整 dirty baseline、原子保存和 command-state 契约，不开始 Qt shell 实现；
+1. 用户未另行明确授权v0.12.2代码实现时，不开始Qt shell实现；
 2. v0.12.2 若无法先固定上述契约，不以 Qt 临时字段绕过；
 3. 任何失败/取消会破坏Project/history/dirty/旧文件/recovery/成功output时立即停止；
 4. 需要QDock任意布局、多工程tab、source monitor、专业frame-rate/codec面板才能继续时，回流产品边界而非扩张；
@@ -852,18 +853,67 @@ v0.12.1 已完成并经用户审阅接受，满足进入 v0.12.2 纯设计评审
 
 ### 11.2 v0.12.2 产品外壳、主题与工程生命周期
 
-当前状态：尚未开始。下一步只进行 v0.12.2 纯设计评审，不直接实现 Qt。
+当前状态：实现前设计已于2026-07-17经用户审阅通过，详见`../app/DOCUMENT_LIFECYCLE_V0_1.md`；新工程固定`30/1`已确认。该确认不授权代码实现，下一步仍须用户单独明确授权。
 
-设计评审必须优先固定：
+#### 11.2.1 实现前设计评审结论
 
-- app `DocumentSession` 及 active Project/path/session lifecycle；
-- 覆盖 history 与非 history Project mutation 的完整 dirty baseline；
-- New/Save/Save As 的原子保存、失败与 baseline 推进契约；
-- menu/toolbar/shortcut 共用的 command-state 与禁用原因契约；
-- 新工程 edit rate 的产品政策及其 Preview/Export CFR 一致性；
-- v0.12.2 实现前聚焦同步 `EXPORT_COORDINATION_V0_1.md` 与 `EXPORT_BACKEND_V0_1.md` 的旧阶段分配，把正式发布责任明确延后；该同步不需要新 ADR，也不改变 export 公开行为。
+DocumentSession 推荐边界固定为：
 
-前置门槛：v0.12.1 设计已审阅接受；上述 v0.12.2 设计经用户确认；v0.12.2 再获得单独实现授权。
+- app 同时最多拥有一个 active document；状态为 `NO_DOCUMENT / OPENING / READY / SAVING / CLOSING / CLOSED`；
+- New/Open 候选完整构造、迁移、校验成功前保留旧 active session；失败回原稳定状态并只更新结构化 error；
+- 每次成功激活使用新的 opaque `session_id`，document I/O 使用唯一 `operation_id`，公开 projection 使用单调 `state_revision`；stale worker/command结果全部丢弃；
+- active Project、main Timeline ID、path、source kind、完整saved baseline、dirty和child coordinator生命周期由DocumentSession拥有；Qt只消费纯state/ViewModel；
+- canonical `.movix`、legacy v0.1/`.movix.json`和recovered来源显式区分；legacy/recovered普通Save强制路由Save As；
+- editing history只保存Timeline领域命令；preview/export分别保持既有唯一状态真相，不进入Project或DocumentState payload。
+
+完整dirty固定为：
+
+```text
+current = Project.validate()
+          -> Project.to_dict()
+          -> recursively key-sorted normalized UTF-8 JSON bytes
+
+is_dirty = saved_baseline is None
+           or current.normalized_bytes != saved_baseline.normalized_bytes
+```
+
+- normalized snapshot另带SHA-256作快速比较和诊断，但相同hash仍比较bytes；
+- `EditHistory.saved_cursor`只作局部优化，不是document truth；
+- Timeline edit/undo/redo、import、Add和relink后都重建snapshot；
+- canonical/legacy打开后clean，recovery激活后baseline为空且dirty；
+- Save/Save As只有verified atomic publication成功后才更新baseline；失败/取消不清dirty；
+- theme、playhead、selection、canvas、window、preview与export state不改变Project snapshot。
+
+原子保存与工程切换固定为：
+
+1. Project完整validate并生成pretty writer bytes与normalized snapshot；
+2. 内存round-trip重新构造/验证并比较snapshot；
+3. 在目标同目录exclusive创建带operation identity的sibling temp；
+4. 完整write/flush/file fsync/close；
+5. 从temp重新读取、验证并比较snapshot；
+6. 以明确replace/no-clobber intent调用平台publication adapter；
+7. helper返回后不做会把已提交成功反报为失败的目标I/O；
+8. app只接受匹配session/operation的receipt，再更新path/source/baseline。
+
+New首次publication成功后才激活clean Project；Open先完整读取schema、迁移、校验和main Timeline，再替换active session，offline不阻止打开。Save As失败保持旧path/source/Project/history/baseline/dirty；dirty Close/Exit固定为Save/Discard/Cancel，active export必须先terminal或协作cancel并等待。atomic publication不扩大为全平台断电持久性，Windows/Linux差异只留storage adapter。
+
+Command-state固定为同一不可变projection：稳定`command_id`、`enabled`、结构化`reason_code`、本地化`user_text`、`visible`、可选`checked`、`session_id/state_revision`。menu/toolbar/shortcut/status bar共用同一projection；Qt只提交纯focus/modal/drag/selection context。执行前app再次核对session/revision和全部业务条件；旧projection返回`command_state_stale`且无副作用。后续未实现功能在production UI隐藏，不用永久disabled占位。
+
+新工程 edit rate 已确认固定为`FrameRate(30, 1)`：
+
+- 不在New时要求普通用户理解23.976/25/29.97/30；
+- 不根据首个媒体、metadata、系统地区、canvas或export preset猜测；
+- 已有工程保留Project JSON中的edit rate；
+- 新工程的Timeline frame grid、`video_time`和Export CFR共同使用30/1；
+- v0.12.3 Add to Timeline对已知CFR必须复用Core兼容性规则：25、24、`24000/1001`、`30000/1001`、50和`60000/1001`等与30/1不兼容的rate显式使用`ConformPolicy.NEAREST_FRAME`，60/30等兼容整数倍率沿用`NONE`；
+- VFR/unknown使用`NONE`并继续按raw PTS zero-order hold；该影响回写不授权v0.12.2实现import或conform；
+- v0.12不允许创建后修改edit rate。
+
+取舍、逐cadence后果和既有Core conform影响见app契约第11节。用户另行授权v0.12.2前不得修改bootstrap当前默认或开始Python/Qt实现。
+
+#### 11.2.2 经授权后的实现范围
+
+前置门槛中，v0.12.1设计审阅、app长期契约审阅和新工程edit rate产品决定均已满足；当前只等待用户单独明确授权v0.12.2代码实现。
 
 范围：
 
@@ -875,6 +925,8 @@ v0.12.1 已完成并经用户审阅接受，满足进入 v0.12.2 纯设计评审
 - 产品化错误呈现。
 
 本子阶段不实现 relink/recovery、缩略图或特效。
+
+实现还必须满足app契约第13节自动场景和第15节停止条件。Light/Dark、DPI、窗口比例和真实操作手感只在代码完成后人工验收，不是实现授权前的设计阻塞项。
 
 ### 11.3 v0.12.3 素材区、Timeline playhead、缩略图与画布预览
 
@@ -987,12 +1039,7 @@ v0.12 完成不表示：
 
 ## 15. 已知文档债务
 
-当前仍有两类独立文档债务：
-
-- 根 `README.md` 仍写 v0.2-alpha、Project JSON v0.1、150 tests 和只读 viewer，不代表当前 v0.11 完成状态；
-- `EXPORT_COORDINATION_V0_1.md` 第 143 行与 `EXPORT_BACKEND_V0_1.md` 部分末尾仍把正式 build、installer、SBOM 和发布审批分配给 v0.12；该历史分配已被 2026-07-17 的 Context、本计划和 ADR-0002 顶部阶段重划明确替代，当前 v0.12 不承担发布工程。
-
-这些内容应在后续聚焦文档同步任务中更新；不得用其过期描述覆盖当前产品与架构边界。
+当前仍有一处独立文档债务：根 `README.md` 仍写 v0.2-alpha、Project JSON v0.1、150 tests 和只读 viewer，不代表当前 v0.11 完成状态。两份export契约的旧v0.12发布责任已在v0.12.2实现前设计评审中聚焦同步为未来独立发布阶段；不得用历史阶段分配覆盖当前产品与架构边界。
 
 ## 16. 当前结论
 
@@ -1006,4 +1053,4 @@ v0.12 的总边界是桌面产品 UI、工程生命周期和错误恢复，不�
 6. Windows/Linux 保持同一平台无关语义并完成开发兼容验证，但不做安装包或正式支持声明。
 7. 转场、特效、关键帧、通用 render graph、插件系统和 QML 均不属于 v0.12。
 8. 正式发布所需的系统版本、渠道、installer、签名、PySide6 许可和受控媒体 runtime 全部延后。
-9. v0.12.1“桌面产品主窗口与信息架构”推荐设计已经形成；下一步是用户设计审阅。审阅通过也不自动授权 v0.12.2 实现。
+9. v0.12.1已审阅接受；v0.12.2实现前Document Lifecycle契约与新工程30/1政策也已审阅确认，但代码实现仍须用户下一步单独明确授权。

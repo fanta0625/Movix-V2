@@ -10,6 +10,8 @@
 
 本契约固定第一代桌面导出的 job identity、状态、确定性进度、协作取消、重试、错误、单 worker 和 close 生命周期。它把 v0.11.1 的 immutable `ExportPlan` 与 v0.11.2 的同步 PyAV backend 接成正式桌面入口，但不建立多任务队列、后台持久化、跨进程恢复或新的编码参数真相。
 
+> 2026-07-17阶段重划：本文公开job/Qt行为保持不变。正式build、wheel/DLL、installer、SBOM、许可证材料和法律/发布审批已从v0.12延后到用户决定正式发布时的独立阶段；ADR-0002的development/reference与正式分发门槛继续有效。本次同步不批准当前wheel、libx264或h264_mf正式分发，也不改变profile、provider、receipt或编码契约。
+
 ## 2. 模块与依赖边界
 
 ```text
@@ -58,7 +60,7 @@ video-only job 的 audio total 为 0。存在 audio stream 时，`rendered_throu
 
 ## 4. start、identity 与 snapshot
 
-`ExportCoordinator` 构造时必须显式收到 Project/timeline、`ExportBackendPort`、`EncoderProfileFamily`、`ProviderVariant`、`SourceRevisionContext` 与 `ExecutionPolicy`。没有默认 provider，也没有运行中 fallback。正式composition root当前显式使用`STANDARD_H264_SDR_V2 + LIBX264_REFERENCE_V1`；V2只改变已授权的source color policy，不改变provider revision或编码参数，也不把libx264批准为v0.12正式分发provider。
+`ExportCoordinator` 构造时必须显式收到 Project/timeline、`ExportBackendPort`、`EncoderProfileFamily`、`ProviderVariant`、`SourceRevisionContext` 与 `ExecutionPolicy`。没有默认 provider，也没有运行中 fallback。正式composition root当前显式使用`STANDARD_H264_SDR_V2 + LIBX264_REFERENCE_V1`；V2只改变已授权的source color policy，不改变provider revision或编码参数，也不批准libx264成为正式分发provider。
 
 `start()` 只接收用户 intent：`preset_id/target_path/replace_existing`。start 在调用线程执行纯 `build_export_plan()` 和纯 `resolve_encoding_spec()`，随后立即把 immutable `ExportBackendRequest` 交给单 worker。GUI 线程不执行 probe、decode、scale、resample、encode、mux、verify、fsync 或 publish。
 
@@ -140,5 +142,5 @@ python examples\timeline_viewer.py tests\fixtures\media\av_sync_preview_project.
 
 - coordinator 不强杀第三方调用；若 PyAV/FFmpeg 长期不返回，close 也必须等待，subprocess 强取消需后续 ADR；
 - ExportPlan 不冻结媒体 bytes，轻量 revision observation 仍有 v0.11.2 已记录的原地改写漏检风险；
-- 当前composition使用development/reference libx264；h264_mf仍只是当前单机非分发candidate。正式build、wheel/DLL、installer、SBOM、许可证与法律/发布审批仍属于v0.12；
-- 当前预览不模拟所选导出画布；画布感知预览只是v0.12 UX候选。v0.12需独立设计，尚未授权实现。
+- 当前composition使用development/reference libx264；h264_mf仍只是当前单机非分发candidate。正式build、wheel/DLL、installer、SBOM、许可证与法律/发布审批延后到用户决定正式发布时的独立阶段；
+- 当前预览不模拟所选导出画布；其产品位置与显式选择行为已在v0.12.1固定，共同preset/fit语义的实现属于v0.12.3，尚未授权。

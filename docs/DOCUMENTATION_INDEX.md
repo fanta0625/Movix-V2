@@ -54,7 +54,7 @@ TimelineViewModel
 Qt Scene
 ```
 
-当前最小编辑、v0.10正式transport与v0.11第一代桌面导出闭环均已完成。v0.11.1纯plan、v0.11.2 backend、v0.11.3 coordinator/Qt与V2颜色bugfix均已最终验收。v0.12桌面产品UI、工程生命周期与错误恢复总边界已于2026-07-17获得战略确认；v0.12.1主窗口与信息架构推荐设计已完成并经用户审阅接受。下一步是v0.12.2纯设计评审，Qt实现尚未授权，正式发布工程延后。
+当前最小编辑、v0.10正式transport与v0.11第一代桌面导出闭环均已完成。v0.11.1纯plan、v0.11.2 backend、v0.11.3 coordinator/Qt与V2颜色bugfix均已最终验收。v0.12桌面产品UI、工程生命周期与错误恢复总边界已于2026-07-17获得战略确认；v0.12.1主窗口设计已完成并经用户审阅接受。v0.12.2实现前DocumentSession/dirty/save/command-state契约与新工程30/1政策也已审阅确认；Qt实现仍须单独授权，正式发布工程延后。
 
 ## 3. 文档列表
 
@@ -72,6 +72,7 @@ Qt Scene
 | `media/MEDIA_PROBE_IMPORT_V0_1.md` | 当前本地媒体 probe/import Python 契约 | 修改 optional PyAV、MediaProbe、PTS/cadence/display、真实 Asset 导入或严格 binding 选择时读 |
 | `media/AUDIO_PLAYBACK_RESOLUTION_V0_1.md` | 当前平台无关 preview audio/sample-grid/phase 契约 | 修改 visible linked audio 解析、exact ceil、绝对 output grid、physical PTS 映射、`source_time(k)` 或语言无关 audio playback 向量时读 |
 | `app/AV_PREVIEW_COORDINATION_V0_1.md` | 当前平台无关 A/V transport/state/ports/fakes 契约 | 修改 processed-duration master、play/pause/seek/refresh、buffer/sync、组合 EOS、错误、generation/epoch、fake 或 editing refresh 时读 |
+| `app/DOCUMENT_LIFECYCLE_V0_1.md` | v0.12.2实现前app契约；已审阅通过，30/1 edit rate已确认，代码未授权 | 设计或实现DocumentSession、完整dirty baseline、原子保存、New/Open/Save As/Close、command-state、session stale隔离或新工程edit rate时读 |
 | `export/EXPORT_PLAN_V0_1.md` | 当前平台无关ExportPlan v0.1契约；v0.11.1实现，v0.11.2补齐完整颜色纯值 | 修改显式preset、top-visible节目、RenderSegment、CFR/48 kHz grid、OutputColorContract、source revision纯端口或vectors时读 |
 | `export/EXPORT_BACKEND_V0_1.md` | v0.11.2 backend及v0.11.3 source color profile V2契约；最终验收完成 | 修改typed profile/spec/capability、source颜色政策/三态/assumption、PTS/audio、provider、MP4验证或原子发布时读 |
 | `export/EXPORT_COORDINATION_V0_1.md` | v0.11.3 job/coordinator/Qt导出入口契约；最终验收完成 | 修改job identity、state/progress、worker、cancel/retry/close、fake、Qt路径/覆盖确认/错误投影或桌面导出闭环时读 |
@@ -85,7 +86,7 @@ Qt Scene
 | `architecture/MOVIX_V2_V0_9_PLAN.md` | v0.9 全阶段已完成并最终验收 | 回顾真实素材探测/导入、最小 Qt 产品接入、显式 cadence scan、物理容器流绑定、与 binding 解耦的 A/V Clip 关系、连续音频逻辑时间、Project JSON v0.2、跨 Track 原子编辑和多成员 history 时读 |
 | `architecture/MOVIX_V2_V0_10_PLAN.md` | v0.10 全阶段已于 2026-07-16 最终完成 | 回顾带声音 A/V 同步预览、processed-duration master、Qt transport、错误、生命周期和完成证据时读 |
 | `architecture/MOVIX_V2_V0_11_PLAN.md` | v0.11.1–v0.11.3及v0.11全阶段已于2026-07-16最终完成 | 回顾最小硬切MP4、颜色政策、原子输出、job/进度/取消、Qt入口和阶段拆分时读 |
-| `architecture/MOVIX_V2_V0_12_PLAN.md` | 总边界已战略确认；v0.12.1设计已审阅接受；下一步为v0.12.2纯设计评审，Qt实现未授权 | 设计或审核`.movix`、产品主窗口、主题、素材区、playhead/缩略图、画布预览、原子保存、relink/recovery或Windows/Linux开发兼容边界时读 |
+| `architecture/MOVIX_V2_V0_12_PLAN.md` | 总边界、v0.12.1和v0.12.2实现前设计均已确认；Qt实现仍须单独授权 | 设计或审核`.movix`、产品主窗口、主题、素材区、playhead/缩略图、画布预览、原子保存、relink/recovery或Windows/Linux开发兼容边界时读 |
 | `architecture/MOVIX_V2_PORTABILITY_STRATEGY.md` | desktop-first 下的可移植性与 Qt 正式产品边界 | 讨论桌面/未来移动顺序、Qt 产品职责、Core 可移植性、媒体/导出平台边界或未来原生 Core 时读 |
 | `adr/0001-desktop-playback-backend-and-master-clock.md` | 已接受；2026-07-16 终审并授权 v0.10.3 | 审核或实现第一代桌面 PyAV/QAudioSink backend、processed-duration master、格式协商、替换触发条件与真实设备验证时读 |
 | `adr/0002-desktop-export-codec-provider-and-distribution.md` | Accepted；v0.11最终证据已回写；正式分发责任已从v0.12延后到未来发布阶段 | 审核桌面MP4开发/reference与release candidate provider、编码策略、PyAV/FFmpeg build、native AAC/MP4、GPL/LGPL、地区专利责任与分发证据时读 |
@@ -128,6 +129,7 @@ docs/formats/SIMPLE_PLAN_JSON_V0_1.md
 docs/media/MEDIA_PROBE_IMPORT_V0_1.md
 docs/media/AUDIO_PLAYBACK_RESOLUTION_V0_1.md
 docs/app/AV_PREVIEW_COORDINATION_V0_1.md
+docs/app/DOCUMENT_LIFECYCLE_V0_1.md
 docs/export/EXPORT_PLAN_V0_1.md
 docs/export/EXPORT_BACKEND_V0_1.md
 docs/export/EXPORT_COORDINATION_V0_1.md
