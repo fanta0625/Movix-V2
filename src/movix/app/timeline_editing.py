@@ -62,6 +62,7 @@ class TimelineEditCoordinator:
         tick_interval: Time = Time.seconds(1),
         project_json_path: str | PathLike[str] | None = None,
         av_preview: AVPreviewCoordinator | None = None,
+        editing_session: TimelineEditSession | None = None,
     ) -> None:
         if not isinstance(project, Project):
             raise TypeError("project must be a Project")
@@ -76,7 +77,18 @@ class TimelineEditCoordinator:
         self._project_json_path = (
             None if project_json_path is None else Path(project_json_path)
         )
-        self._session = TimelineEditSession(project=project, timeline_id=self._timeline_id)
+        if editing_session is None:
+            editing_session = TimelineEditSession(
+                project=project,
+                timeline_id=self._timeline_id,
+            )
+        elif not isinstance(editing_session, TimelineEditSession):
+            raise TypeError("editing_session must be a TimelineEditSession or None")
+        elif editing_session.project is not project:
+            raise ValueError("editing_session must use the coordinator Project")
+        elif editing_session.timeline_id != self._timeline_id:
+            raise ValueError("editing_session must use the coordinator Timeline")
+        self._session = editing_session
         self._preview = PreviewCoordinator(
             project=project,
             timeline_id=self._timeline_id,
@@ -109,6 +121,10 @@ class TimelineEditCoordinator:
     @property
     def is_dirty(self) -> bool:
         return self._session.is_dirty
+
+    @property
+    def editing_session(self) -> TimelineEditSession:
+        return self._session
 
     @property
     def preview(self) -> PreviewCoordinator:

@@ -54,7 +54,7 @@ TimelineViewModel
 Qt Scene
 ```
 
-当前最小编辑、v0.10正式transport与v0.11第一代桌面导出闭环均已完成。v0.11.1纯plan、v0.11.2 backend、v0.11.3 coordinator/Qt与V2颜色bugfix均已最终验收。v0.12桌面产品UI、工程生命周期与错误恢复总边界已于2026-07-17获得战略确认；v0.12.1主窗口设计已完成并经用户审阅接受。v0.12.2实现前DocumentSession/dirty/save/command-state契约与新工程30/1政策也已审阅确认；Qt实现仍须单独授权，正式发布工程延后。
+当前最小编辑、v0.10正式transport与v0.11第一代桌面导出闭环均已完成。v0.11.1纯plan、v0.11.2 backend、v0.11.3 coordinator/Qt与V2颜色bugfix均已最终验收。v0.12桌面产品UI、工程生命周期与错误恢复总边界已于2026-07-17获得战略确认；v0.12.1主窗口设计已完成并经用户审阅接受。v0.12.2实现前DocumentSession/dirty/save/command-state契约与新工程30/1政策也已审阅确认；Batch A storage基础与Batch B1 DocumentSession基础/New/Open/完整dirty已实施，Save/Close/command-state/Qt仍须后续按批次授权，正式发布工程延后。
 
 ## 3. 文档列表
 
@@ -72,7 +72,7 @@ Qt Scene
 | `media/MEDIA_PROBE_IMPORT_V0_1.md` | 当前本地媒体 probe/import Python 契约 | 修改 optional PyAV、MediaProbe、PTS/cadence/display、真实 Asset 导入或严格 binding 选择时读 |
 | `media/AUDIO_PLAYBACK_RESOLUTION_V0_1.md` | 当前平台无关 preview audio/sample-grid/phase 契约 | 修改 visible linked audio 解析、exact ceil、绝对 output grid、physical PTS 映射、`source_time(k)` 或语言无关 audio playback 向量时读 |
 | `app/AV_PREVIEW_COORDINATION_V0_1.md` | 当前平台无关 A/V transport/state/ports/fakes 契约 | 修改 processed-duration master、play/pause/seek/refresh、buffer/sync、组合 EOS、错误、generation/epoch、fake 或 editing refresh 时读 |
-| `app/DOCUMENT_LIFECYCLE_V0_1.md` | v0.12.2实现前app契约；已审阅通过，30/1 edit rate已确认，代码未授权 | 设计或实现DocumentSession、完整dirty baseline、原子保存、New/Open/Save As/Close、command-state、session stale隔离或新工程edit rate时读 |
+| `app/DOCUMENT_LIFECYCLE_V0_1.md` | v0.12.2 app契约；已审阅通过，30/1已确认，Batch A与Batch B1已实施，后续批次待授权 | 设计或实现DocumentSession、完整dirty baseline、原子保存、New/Open/Save As/Close、command-state、session stale隔离或新工程edit rate时读 |
 | `export/EXPORT_PLAN_V0_1.md` | 当前平台无关ExportPlan v0.1契约；v0.11.1实现，v0.11.2补齐完整颜色纯值 | 修改显式preset、top-visible节目、RenderSegment、CFR/48 kHz grid、OutputColorContract、source revision纯端口或vectors时读 |
 | `export/EXPORT_BACKEND_V0_1.md` | v0.11.2 backend及v0.11.3 source color profile V2契约；最终验收完成 | 修改typed profile/spec/capability、source颜色政策/三态/assumption、PTS/audio、provider、MP4验证或原子发布时读 |
 | `export/EXPORT_COORDINATION_V0_1.md` | v0.11.3 job/coordinator/Qt导出入口契约；最终验收完成 | 修改job identity、state/progress、worker、cancel/retry/close、fake、Qt路径/覆盖确认/错误投影或桌面导出闭环时读 |

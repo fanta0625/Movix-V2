@@ -6,6 +6,18 @@ from .bootstrap import (
     bootstrap_linked_av_project,
     open_project_for_editing,
 )
+from .document_session import (
+    DocumentError,
+    DocumentErrorDetails,
+    DocumentSession,
+    DocumentSessionError,
+    DocumentSessionErrorCode,
+    DocumentSourceKind,
+    DocumentState,
+    DocumentStatus,
+    NewProjectRequest,
+    OpenProjectRequest,
+)
 from .av_preview import AVPreviewCoordinator
 from .playback import (
     AVPlaybackTuning,
@@ -76,6 +88,14 @@ __all__ = [
     "AudioDevicePort",
     "AudioDeviceRunState",
     "DesktopBootstrapResult",
+    "DocumentError",
+    "DocumentErrorDetails",
+    "DocumentSession",
+    "DocumentSessionError",
+    "DocumentSessionErrorCode",
+    "DocumentSourceKind",
+    "DocumentState",
+    "DocumentStatus",
     "FakeAudioDecoder",
     "FakeAudioDevice",
     "FakePlaybackClock",
@@ -84,6 +104,8 @@ __all__ = [
     "LinkedAVBootstrapRequest",
     "LoadedProjectCandidate",
     "MonotonicPlaybackClock",
+    "NewProjectRequest",
+    "OpenProjectRequest",
     "PCMBlock",
     "PCMBuffered",
     "PlaybackClockKind",

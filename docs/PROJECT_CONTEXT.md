@@ -57,7 +57,7 @@ v0.1至v0.11均已完成。用户已于2026-07-16确认v0.10.4真实窗口、扬
 - `movix.ui`：纯 Python intent；ViewModel 投影 link/partner 状态但不校验关系；PySide6 Timeline Viewer 提供共同选中反馈和 `clip_id + Time` split intent。
 - `movix.app`：任一 linked member intent 解析为同一关系，双向 trim clamp 取两条 Track 与两个 Stream 约束交集；每次成功或拒绝均重建 ViewModel 并刷新 preview generation。
 - `movix.app.bootstrap`：默认 `CadenceProbeMode.NONE`，在活跃 Session 前完成真实 probe/import、显式 video/audio 全局 index 选择、pair 构建和安全首次保存；目标目录临时文件完整写入并原子 replace 成功后才创建 clean Session。取消或任一步失败不覆盖旧工程、不暴露 Session。
-- `movix.app` Project persistence：v0.12.2首个实施批次已建立完整规范`ProjectSnapshot`（normalized UTF-8 bytes + SHA-256且bytes参与最终比较）、纯`ProjectStoragePort`请求/候选/receipt/结构化错误、无Qt/PyAV的确定性`FakeProjectStorage`及标准库verified sibling temp adapter；bootstrap已复用该publication边界。完整`DocumentSession`、command-state、New/Open/Save/Save As/Close/Exit状态机和Qt产品壳仍未实现。
+- `movix.app` Project persistence：v0.12.2 Batch A已建立完整规范`ProjectSnapshot`（normalized UTF-8 bytes + SHA-256且bytes参与最终比较）、纯`ProjectStoragePort`请求/候选/receipt/结构化错误、无Qt/PyAV的确定性`FakeProjectStorage`及标准库verified sibling temp adapter；bootstrap已复用该publication边界。Batch B1已新增纯Python `DocumentSession`、不可变`DocumentState`、带显式`discard_dirty` gate的New/Open、完整snapshot dirty、session/operation/revision stale隔离和单一`TimelineEditSession`注入边界。New在publication前冻结规范target、session identity与完整activation，publication返回后只做纯receipt字段校验和内存提交。Save/Save As、Close/Exit、command-state、Qt产品壳及child coordinator生命周期仍未实现。
 - `movix.app` 预览协调：`AVPreviewCoordinator` 已成为正式 Qt 路径唯一 transport 真相，以不可变状态/错误 DTO 和纯端口固定 play/pause/resume/seek/refresh/retry/close、generation/device epoch、audio/monotonic master、buffer/sync、组合 EOS 与 stale 过滤。既有 `PreviewCoordinator` 仅为兼容消费者保留；当 editing coordinator 连接 A/V coordinator 时，它只生成同一 `video_time` 的暂停投影，不再独立 play/advance。
 - `movix.app` playback fakes：`FakePlaybackClock`、`FakeAudioDevice`、`FakeAudioDecoder`、`FakeVideoDecoder` 不依赖 PyAV、PySide6 或真实设备；fake device 可内部按 frame 推进，但 app 只消费 `processed_duration: Time` 与纯 sink state。`TimelineEditCoordinator` 仅在调用方显式传入同 Project/Timeline 的 A/V coordinator 时刷新新状态，默认 Qt 路径不会隐式创建第二套 transport。
 - `movix.editing`：纯 Python、平台无关的单 Clip 与 linked A/V move / trim / delete / split undo/redo；关联 history 保存 link + 两个 placed Clip snapshots，一次动作一个 entry，split redo 固定三个右侧 ID，binding 不参与冲突。
@@ -66,7 +66,7 @@ v0.1至v0.11均已完成。用户已于2026-07-16确认v0.10.4真实窗口、扬
 
 最终自动测试基线：705 passed、0 skipped；PySide6、PyAV、Qt、真实audio-device以及libx264/h264_mf真实编码测试均实际执行。V1/V2、全部/部分缺失、逐类冲突、原子失败、结构化assumption和两个provider共同合同已有自动证据。重新标记的30秒sync Project真实导出750帧且不使用假设；无标记1280×720 fixture由两个provider真实导出；用户本机不入Git的2560×1440 `test1.mp4`完整导出315帧H.264/AAC，receipt记录四字段假设并重新打开验证。pytest退出码为0，但总结后仍输出已知Windows临时目录清理`PermissionError`。2026-07-16最终人工验收确认：`test1` V2输出无明显灰雾、黑位压缩、偏色或异常肤色，声音、A/V同步、时长与结束行为正常；sync fixture的闪白/提示音、gap和hard cut正确；正式Qt横/竖屏、bound sync、multistream、video-only、unbound/offline/媒体变化、existing target覆盖确认、取消清理、快速关闭与系统播放器播放清单全部通过，unbound明确显示`media_binding_missing`，控制台无影响验收的traceback、线程销毁警告或退出挂起。
 
-v0.12.2首个Project snapshot与storage基础批次及提交前错误消费返修共加入59项测试后，当前全量自动基线为764 passed、0 skipped；已知Windows pytest临时目录清理`PermissionError`仍只在成功总结后的atexit输出，pytest退出码保持0。
+v0.12.2 Batch A及提交前错误消费返修共加入59项测试；Batch B1加入40项DocumentSession/New/Open/full dirty/dirty gate/receipt与publication前activation准备测试。当前全量自动基线为804 passed、0 skipped；已知Windows pytest临时目录清理`PermissionError`仍只在成功总结后的atexit输出，pytest退出码保持0。
 
 ## 3. 当前架构与不变量
 
@@ -127,7 +127,7 @@ movix.app       可以依赖 core、editing、ui.viewmodel、纯 Python ui inten
 
 - Core 是工程真相；ViewModel 和 QGraphicsItem 都不是数据源。
 - editing history 只保存平台无关领域数据；回放只能调用 `TimelineEditor` API。
-- 当前实现的Timeline editing dirty由history cursor与local saved cursor派生；编辑历史不写入Project JSON。v0.12.2实现前设计已要求DocumentSession改用完整规范Project snapshot作为document dirty真相，history cursor只作优化；该设计尚未实现。
+- `TimelineEditSession.is_dirty`继续只表示history cursor与local saved cursor的局部状态，编辑历史不写入Project JSON；Batch B1由`DocumentSession`以完整规范Project snapshot与saved baseline的bytes比较投影`DocumentState.is_dirty`。Timeline edit/undo/redo通过DocumentSession拥有的唯一editing session回调刷新snapshot，非history Project mutation通过显式app刷新入口处理；history cursor不再充当document dirty真相。
 - 每次编辑、undo 或 redo 后，由 app 从 Core 重建 ViewModel 并刷新 Scene。
 - app 对有实际扩展空间的过量向外 trim intent 做保守边界收敛，Core 仍执行最终合法性验证；Qt Scene 不持有 Source range 或 Project 副本。
 - 每次编辑、undo 或 redo 后，app 还必须从当前 Project 重新解析 playhead；PreviewRequest 使用单调 generation，陈旧 frame/error 不得覆盖当前状态。
@@ -177,9 +177,9 @@ v0.9 的完成范围仅为真实素材导入与关联 A/V 编辑基础；不代�
 
 当前产品路线固定为：v0.9真实素材导入与关联A/V编辑；v0.10桌面带声音A/V同步预览；v0.11最小硬切MP4导出与首个端到端闭环；v0.12桌面产品UI、工程生命周期与错误恢复。v0.11.3与v0.11已于2026-07-16最终验收完成。当前plan、backend与coordination公开行为分别见`docs/export/EXPORT_PLAN_V0_1.md`、`docs/export/EXPORT_BACKEND_V0_1.md`和`docs/export/EXPORT_COORDINATION_V0_1.md`；`ExportPlan`只冻结Project语义，不冻结源媒体字节，source revision仍无完整内容哈希。当前竖屏输出采用完整fit与black padding，不crop、不stretch；预览尚不模拟所选导出画布。
 
-v0.12“桌面产品UI、工程生命周期与错误恢复”总边界已于2026-07-17获得战略确认，见`docs/architecture/MOVIX_V2_V0_12_PLAN.md`；当前只有v0.12.2首个Project snapshot与storage基础批次已获授权并实施，其余实现未授权。计划固定`.movix`继续承载Project JSON v0.2且普通保存不使用ZIP；第一代继续使用Qt Widgets + QGraphicsView并建立Light/Dark语义主题；补齐产品主窗口、素材区、Timeline playhead/最小缩略图、画布感知预览、原子保存、dirty close、offline relink、crash recovery和诊断。Windows/Linux在v0.12完成同一平台无关语义、CI/offscreen及开发环境真实窗口兼容验证，但不做installer或正式支持声明；转场、特效、关键帧、插件系统、QML迁移与专业NLE能力明确延后。v0.12.1推荐设计已于同日写入阶段计划并经用户审阅接受，固定单工程QMainWindow、固定Media/Preview/Timeline/右侧辅助区、菜单命令、状态/焦点/反馈和v0.12.2验收边界。Light/Dark、DPI和真实窗口手感留待实现后人工验收。
+v0.12“桌面产品UI、工程生命周期与错误恢复”总边界已于2026-07-17获得战略确认，见`docs/architecture/MOVIX_V2_V0_12_PLAN.md`；当前v0.12.2 Batch A与Batch B1已获授权并实施，后续Batch B2/C/D/E/F仍须按批次明确授权。计划固定`.movix`继续承载Project JSON v0.2且普通保存不使用ZIP；第一代继续使用Qt Widgets + QGraphicsView并建立Light/Dark语义主题；补齐产品主窗口、素材区、Timeline playhead/最小缩略图、画布感知预览、原子保存、dirty close、offline relink、crash recovery和诊断。Windows/Linux在v0.12完成同一平台无关语义、CI/offscreen及开发环境真实窗口兼容验证，但不做installer或正式支持声明；转场、特效、关键帧、插件系统、QML迁移与专业NLE能力明确延后。v0.12.1推荐设计已于同日写入阶段计划并经用户审阅接受，固定单工程QMainWindow、固定Media/Preview/Timeline/右侧辅助区、菜单命令、状态/焦点/反馈和v0.12.2验收边界。Light/Dark、DPI和真实窗口手感留待实现后人工验收。
 
-v0.12.2实现前`docs/app/DOCUMENT_LIFECYCLE_V0_1.md`已于2026-07-17经用户审阅通过：单active DocumentSession、完整规范Project snapshot dirty baseline、verified sibling temp原子保存、session/operation/revision stale隔离、统一command-state及New/Open/Save/Save As/Close/Exit状态流均已收敛；新工程固定`FrameRate(30, 1)`也已确认。2026-07-18单独授权的首个实施批次仅完成Project snapshot与storage基础，未实现完整DocumentSession或Qt产品壳，也不代表v0.12.2完成。v0.12.3 Add to Timeline对已知且与30/1不兼容的CFR必须显式使用Core既有`ConformPolicy.NEAREST_FRAME`，60/30等兼容整数倍率沿用`NONE`，VFR/unknown使用`NONE`并走raw PTS zero-order hold；当前批次不授权实现import或conform，bootstrap当前25/1默认保持不变。Light/Dark、DPI和真实窗口手感只在对应实现后人工验收。已接受的ADR-0002及v0.11最终证据继续固定：当前含libx264 DLL的wheel只用于development/reference与测试，h264_mf software仍是单机非分发candidate；两份export契约的旧阶段分配已聚焦同步，正式build、installer、SBOM、许可证和发布审批统一延后到未来独立发布阶段，不改变公开export行为或批准当前provider分发。
+v0.12.2实现前`docs/app/DOCUMENT_LIFECYCLE_V0_1.md`已于2026-07-17经用户审阅通过：单active DocumentSession、完整规范Project snapshot dirty baseline、verified sibling temp原子保存、session/operation/revision stale隔离、统一command-state及New/Open/Save/Save As/Close/Exit状态流均已收敛；新工程固定`FrameRate(30, 1)`也已确认。2026-07-18实施的Batch A完成Project snapshot与storage基础，Batch B1继续完成DocumentSession基础、New/Open与完整dirty，但不包含Save/Save As、Close/Exit、command-state、child coordinator lifecycle或Qt产品壳，也不代表v0.12.2完成。下一实施批次为Batch B2 Save/Save As、SAVING门禁、冻结snapshot与stale receipt，仍须战略总对话复核并明确授权。v0.12.3 Add to Timeline对已知且与30/1不兼容的CFR必须显式使用Core既有`ConformPolicy.NEAREST_FRAME`，60/30等兼容整数倍率沿用`NONE`，VFR/unknown使用`NONE`并走raw PTS zero-order hold；当前批次未实现import或conform，bootstrap当前25/1默认保持不变。Light/Dark、DPI和真实窗口手感只在对应实现后人工验收。已接受的ADR-0002及v0.11最终证据继续固定：当前含libx264 DLL的wheel只用于development/reference与测试，h264_mf software仍是单机非分发candidate；两份export契约的旧阶段分配已聚焦同步，正式build、installer、SBOM、许可证和发布审批统一延后到未来独立发布阶段，不改变公开export行为或批准当前provider分发。
 
 ## 5. 按任务阅读文档
 
@@ -188,7 +188,7 @@ v0.12.2实现前`docs/app/DOCUMENT_LIFECYCLE_V0_1.md`已于2026-07-17经用户�
 - 修改本地媒体 probe/import、cadence/display 归一化或物理 binding 选择：`docs/media/MEDIA_PROBE_IMPORT_V0_1.md`
 - 修改 preview audio 节目解析、sample-grid、physical PTS 或 resampler phase 纯契约：`docs/media/AUDIO_PLAYBACK_RESOLUTION_V0_1.md`
 - 修改平台无关 A/V transport 状态、端口、processed-duration master、buffer/sync、EOS、错误、fake 或 editing refresh：`docs/app/AV_PREVIEW_COORDINATION_V0_1.md`
-- 设计或实现`.movix`活动DocumentSession、完整dirty baseline、原子保存、工程切换、command-state或新工程edit rate：`docs/app/DOCUMENT_LIFECYCLE_V0_1.md`；契约与30/1已审阅确认，代码实现仍须单独授权
+- 设计或实现`.movix`活动DocumentSession、完整dirty baseline、原子保存、工程切换、command-state或新工程edit rate：`docs/app/DOCUMENT_LIFECYCLE_V0_1.md`；契约与30/1已审阅确认，Batch A与B1已实施，后续生命周期能力仍须按批次单独授权
 - 审核或实现第一代桌面 playback backend、QAudioSink master observation、格式协商、替换触发条件与真实设备证据：`docs/adr/0001-desktop-playback-backend-and-master-clock.md`
 - 修改 Simple Plan 或 Compiler：`docs/formats/SIMPLE_PLAN_JSON_V0_1.md`
 - 修改 UI、app、editing 或回顾 v0.7：优先读 `docs/architecture/MOVIX_V2_V0_7_PLAN.md`，并按需回顾 `docs/architecture/MOVIX_V2_V0_6_PLAN.md`、`docs/architecture/MOVIX_V2_ARCHITECTURE_V0_2.md`
@@ -200,7 +200,7 @@ v0.12.2实现前`docs/app/DOCUMENT_LIFECYCLE_V0_1.md`已于2026-07-17经用户�
 - 修改job identity、state/progress、bounded worker、cancel/retry/close、fake或Qt导出入口：`docs/export/EXPORT_COORDINATION_V0_1.md`
 - 审核第一代桌面 MP4 codec provider、编码策略、FFmpeg/PyAV build、GPL/LGPL、分发责任和替换条件：`docs/adr/0002-desktop-export-codec-provider-and-distribution.md`；已接受，v0.11最终证据已回写，正式分发责任已延后到未来发布阶段
 - 回顾最小硬切MP4导出、媒体revision、codec/mux、原子文件与job生命周期：`docs/architecture/MOVIX_V2_V0_11_PLAN.md`；v0.11.1–v0.11.3与v0.11全阶段均已最终完成
-- 设计或审核`.movix`产品文件、Qt产品壳、主题、素材区、Timeline playhead/缩略图、画布预览、原子保存、relink/recovery及Windows/Linux开发兼容边界：`docs/architecture/MOVIX_V2_V0_12_PLAN.md`；设计已战略确认，当前仅Project snapshot与storage基础获得实施授权并落地
+- 设计或审核`.movix`产品文件、Qt产品壳、主题、素材区、Timeline playhead/缩略图、画布预览、原子保存、relink/recovery及Windows/Linux开发兼容边界：`docs/architecture/MOVIX_V2_V0_12_PLAN.md`；设计已战略确认，当前Batch A与Batch B1已实施，后续批次仍待授权
 - 讨论平台边界或未来原生 Core：`docs/architecture/MOVIX_V2_PORTABILITY_STRATEGY.md`
 - 讨论产品方向：`docs/product/MOVIX_V2_PRODUCT.md`
 

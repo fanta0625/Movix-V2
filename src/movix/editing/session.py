@@ -54,10 +54,29 @@ class EditSessionResult:
 
 
 class TimelineEditSession:
-    def __init__(self, *, project: Project, timeline_id: EntityId) -> None:
+    def __init__(
+        self,
+        *,
+        project: Project,
+        timeline_id: EntityId,
+        persistent_change_callback: Callable[[], None] | None = None,
+    ) -> None:
         self._project = project
         self._timeline_id = project.get_timeline(timeline_id).id
         self._history = EditHistory()
+        if persistent_change_callback is not None and not callable(
+            persistent_change_callback
+        ):
+            raise TypeError("persistent_change_callback must be callable or None")
+        self._persistent_change_callback = persistent_change_callback
+
+    @property
+    def project(self) -> Project:
+        return self._project
+
+    @property
+    def timeline_id(self) -> EntityId:
+        return self._timeline_id
 
     @property
     def history(self) -> EditHistory:
@@ -174,6 +193,7 @@ class TimelineEditSession:
                     )
                 )
             )
+            self._notify_persistent_change()
             return EditSessionResult(True)
         try:
             track_id, deleted = self._snapshot(clip_id)
@@ -189,6 +209,7 @@ class TimelineEditSession:
                 )
             )
         )
+        self._notify_persistent_change()
         return EditSessionResult(True)
 
     def split(self, clip_id: EntityId, *, at: Time) -> EditSessionResult:
@@ -222,6 +243,7 @@ class TimelineEditSession:
                     )
                 )
             )
+            self._notify_persistent_change()
             return EditSessionResult(True)
         try:
             track_id, before = self._snapshot(clip_id)
@@ -243,6 +265,7 @@ class TimelineEditSession:
                 )
             )
         )
+        self._notify_persistent_change()
         return EditSessionResult(True)
 
     def undo(self) -> EditSessionResult:
@@ -284,6 +307,7 @@ class TimelineEditSession:
             self._history.record(
                 HistoryEntry(command_type(self._timeline_id, clip_id, before, after))
             )
+            self._notify_persistent_change()
         return EditSessionResult(True)
 
     def _perform_linked(
@@ -303,6 +327,7 @@ class TimelineEditSession:
             self._history.record(
                 HistoryEntry(command_type(self._timeline_id, before, after))
             )
+            self._notify_persistent_change()
         return EditSessionResult(True)
 
     def _replay(self, command: EditCommand, *, reverse: bool) -> EditSessionResult:
@@ -533,7 +558,12 @@ class TimelineEditSession:
             self._history.complete_undo()
         else:
             self._history.complete_redo()
+        self._notify_persistent_change()
         return EditSessionResult(True)
+
+    def _notify_persistent_change(self) -> None:
+        if self._persistent_change_callback is not None:
+            self._persistent_change_callback()
 
     def _history_conflict(self) -> EditSessionResult:
         return EditSessionResult(

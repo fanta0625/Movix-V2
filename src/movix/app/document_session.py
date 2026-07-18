@@ -1,0 +1,928 @@
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from enum import Enum
+from pathlib import Path
+from uuid import uuid4
+
+from movix.core import (
+    PROJECT_JSON_SCHEMA,
+    CoreError,
+    FrameRate,
+    Project,
+    TrackKind,
+)
+from movix.editing import TimelineEditSession
+
+from .project_snapshot import ProjectSnapshot, create_project_snapshot
+from .project_storage import (
+    LoadedProjectCandidate,
+    ProjectLoadRequest,
+    ProjectPublicationReceipt,
+    ProjectPublishRequest,
+    ProjectStorageError,
+    ProjectStorageErrorCode,
+    ProjectStoragePhase,
+    ProjectStoragePort,
+)
+
+
+class DocumentStatus(str, Enum):
+    NO_DOCUMENT = "no_document"
+    OPENING = "opening"
+    READY = "ready"
+    SAVING = "saving"
+    CLOSING = "closing"
+    CLOSED = "closed"
+
+
+class DocumentSourceKind(str, Enum):
+    CANONICAL = "canonical"
+    LEGACY = "legacy"
+    RECOVERED = "recovered"
+
+
+class DocumentSessionErrorCode(str, Enum):
+    OPERATION_ACTIVE = "document_operation_active"
+    OPERATION_STALE = "document_operation_stale"
+    DIRTY_CONFIRMATION_REQUIRED = "document_dirty_confirmation_required"
+    MAIN_TIMELINE_MISSING = "document_main_timeline_missing"
+    NO_ACTIVE_PROJECT = "document_no_active_project"
+    INVALID_PATH = "document_invalid_path"
+    PERMISSION_DENIED = "document_permission_denied"
+    PROJECT_INVALID = "document_project_invalid"
+    OPERATION_FAILED = "document_operation_failed"
+
+
+DocumentErrorDetails = tuple[tuple[str, str], ...]
+
+
+@dataclass(frozen=True, slots=True)
+class DocumentError:
+    code: str
+    message: str
+    phase: str
+    operation_id: str | None = None
+    path: Path | None = None
+    cause_code: str | None = None
+    cause_path: str | None = None
+    details: DocumentErrorDetails = ()
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.code, str) or not self.code:
+            raise ValueError("DocumentError code must be non-empty")
+        if not isinstance(self.message, str):
+            raise TypeError("DocumentError message must be a string")
+        if not isinstance(self.phase, str) or not self.phase:
+            raise ValueError("DocumentError phase must be non-empty")
+        if self.operation_id is not None:
+            _validate_identity(self.operation_id, "operation_id")
+        if self.path is not None and not isinstance(self.path, Path):
+            object.__setattr__(self, "path", Path(self.path))
+        object.__setattr__(self, "details", _freeze_details(self.details))
+
+
+@dataclass(frozen=True, slots=True)
+class DocumentSessionError(Exception):
+    code: DocumentSessionErrorCode
+    message: str
+    phase: str
+    operation_id: str | None = None
+    path: Path | None = None
+    cause_code: str | None = None
+    cause_path: str | None = None
+    details: DocumentErrorDetails = ()
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.code, DocumentSessionErrorCode):
+            raise TypeError("DocumentSessionError code is invalid")
+        if not isinstance(self.message, str):
+            raise TypeError("DocumentSessionError message must be a string")
+        if not isinstance(self.phase, str) or not self.phase:
+            raise ValueError("DocumentSessionError phase must be non-empty")
+        if self.operation_id is not None:
+            _validate_identity(self.operation_id, "operation_id")
+        if self.path is not None and not isinstance(self.path, Path):
+            object.__setattr__(self, "path", Path(self.path))
+        object.__setattr__(self, "details", _freeze_details(self.details))
+        Exception.__init__(self, self.message)
+
+    def __str__(self) -> str:
+        return self.message
+
+
+@dataclass(frozen=True, slots=True)
+class NewProjectRequest:
+    target: Path
+    project_name: str
+    replace_existing: bool
+    discard_dirty: bool = False
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "target", _absolute_path(self.target, "target"))
+        if not isinstance(self.project_name, str):
+            raise TypeError("NewProjectRequest project_name must be a string")
+        if not isinstance(self.replace_existing, bool):
+            raise TypeError("NewProjectRequest replace_existing must be bool")
+        if not isinstance(self.discard_dirty, bool):
+            raise TypeError("NewProjectRequest discard_dirty must be bool")
+
+
+@dataclass(frozen=True, slots=True)
+class OpenProjectRequest:
+    path: Path
+    discard_dirty: bool = False
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "path", _absolute_path(self.path, "path"))
+        if not isinstance(self.discard_dirty, bool):
+            raise TypeError("OpenProjectRequest discard_dirty must be bool")
+
+
+@dataclass(frozen=True, slots=True)
+class DocumentState:
+    status: DocumentStatus
+    state_revision: int
+    session_id: str | None
+    operation_id: str | None
+    project_id: str | None
+    timeline_id: str | None
+    display_name: str | None
+    path: Path | None
+    source_kind: DocumentSourceKind | None
+    observed_schema: str | None
+    project_revision: int
+    is_dirty: bool
+    last_error: DocumentError | None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.status, DocumentStatus):
+            raise TypeError("DocumentState status must be a DocumentStatus")
+        for name, value in (
+            ("state_revision", self.state_revision),
+            ("project_revision", self.project_revision),
+        ):
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise ValueError(f"DocumentState {name} must be non-negative")
+        if self.session_id is not None:
+            _validate_identity(self.session_id, "session_id")
+        if self.operation_id is not None:
+            _validate_identity(self.operation_id, "operation_id")
+        if self.path is not None and not isinstance(self.path, Path):
+            object.__setattr__(self, "path", Path(self.path))
+        if self.source_kind is not None and not isinstance(
+            self.source_kind, DocumentSourceKind
+        ):
+            raise TypeError("DocumentState source_kind is invalid")
+        if not isinstance(self.is_dirty, bool):
+            raise TypeError("DocumentState is_dirty must be bool")
+        if self.last_error is not None and not isinstance(
+            self.last_error, DocumentError
+        ):
+            raise TypeError("DocumentState last_error is invalid")
+
+
+@dataclass(frozen=True, slots=True)
+class _ActiveDocument:
+    project: Project
+    timeline_id: str
+    path: Path
+    source_kind: DocumentSourceKind
+    observed_schema: str
+    current_snapshot: ProjectSnapshot
+    saved_baseline: ProjectSnapshot
+    editing_session: TimelineEditSession
+
+
+@dataclass(frozen=True, slots=True)
+class _PreparedActivation:
+    active: _ActiveDocument
+    session_id: str
+    project_revision: int
+
+
+class DocumentSession:
+    """Own the active Project, its saved baseline, and one editing history."""
+
+    def __init__(
+        self,
+        *,
+        storage: ProjectStoragePort,
+        operation_id_factory: Callable[[], str] | None = None,
+        session_id_factory: Callable[[], str] | None = None,
+    ) -> None:
+        for method_name in ("load_candidate", "publish"):
+            if not callable(getattr(storage, method_name, None)):
+                raise TypeError(
+                    f"storage must provide a callable {method_name}() method"
+                )
+        if operation_id_factory is not None and not callable(operation_id_factory):
+            raise TypeError("operation_id_factory must be callable or None")
+        if session_id_factory is not None and not callable(session_id_factory):
+            raise TypeError("session_id_factory must be callable or None")
+        self._storage = storage
+        self._operation_id_factory = operation_id_factory or _new_operation_id
+        self._session_id_factory = session_id_factory or _new_session_id
+        self._used_operation_ids: set[str] = set()
+        self._used_session_ids: set[str] = set()
+        self._status = DocumentStatus.NO_DOCUMENT
+        self._state_revision = 0
+        self._project_revision = 0
+        self._session_id: str | None = None
+        self._operation_id: str | None = None
+        self._active: _ActiveDocument | None = None
+        self._last_error: DocumentError | None = None
+
+    @property
+    def state(self) -> DocumentState:
+        active = self._active
+        return DocumentState(
+            status=self._status,
+            state_revision=self._state_revision,
+            session_id=self._session_id,
+            operation_id=self._operation_id,
+            project_id=None if active is None else active.project.id,
+            timeline_id=None if active is None else active.timeline_id,
+            display_name=None if active is None else active.project.name,
+            path=None if active is None else active.path,
+            source_kind=None if active is None else active.source_kind,
+            observed_schema=None if active is None else active.observed_schema,
+            project_revision=self._project_revision,
+            is_dirty=self._is_dirty(),
+            last_error=self._last_error,
+        )
+
+    @property
+    def current_project(self) -> Project | None:
+        return None if self._active is None else self._active.project
+
+    @property
+    def timeline_edit_session(self) -> TimelineEditSession | None:
+        return None if self._active is None else self._active.editing_session
+
+    def new_project(self, request: NewProjectRequest) -> DocumentState:
+        if not isinstance(request, NewProjectRequest):
+            raise TypeError("request must be a NewProjectRequest")
+        operation_id, previous_status, previous_error = self._begin_opening(
+            discard_dirty=request.discard_dirty
+        )
+        try:
+            if request.target.suffix.casefold() != ".movix":
+                raise DocumentSessionError(
+                    code=DocumentSessionErrorCode.INVALID_PATH,
+                    message="New Project target must use the .movix extension",
+                    phase="prepare",
+                    operation_id=operation_id,
+                    path=request.target,
+                )
+            normalized_target = _normalize_publication_target(
+                request.target,
+                operation_id=operation_id,
+            )
+            project = _create_empty_project(request.project_name)
+            snapshot = create_project_snapshot(project)
+            timeline_id = project.main_timeline_id
+            if timeline_id is None:
+                raise AssertionError("New Project must have a main Timeline")
+            prepared = self._prepare_activation(
+                project=project,
+                timeline_id=timeline_id,
+                path=normalized_target,
+                source_kind=DocumentSourceKind.CANONICAL,
+                observed_schema=PROJECT_JSON_SCHEMA,
+                snapshot=snapshot,
+                operation_id=operation_id,
+            )
+            receipt = self._storage.publish(
+                ProjectPublishRequest(
+                    snapshot=snapshot,
+                    target=normalized_target,
+                    replace_existing=request.replace_existing,
+                    operation_id=operation_id,
+                )
+            )
+            self._validate_publication_receipt(
+                receipt,
+                snapshot=snapshot,
+                target=normalized_target,
+                replace_existing=request.replace_existing,
+                operation_id=operation_id,
+            )
+            self._commit_activation(
+                prepared,
+                operation_id=operation_id,
+            )
+            return self.state
+        except ProjectStorageError as error:
+            self._handle_storage_failure(
+                error,
+                operation_id=operation_id,
+                previous_status=previous_status,
+                previous_error=previous_error,
+            )
+            raise
+        except DocumentSessionError as error:
+            self._finish_failure(
+                operation_id,
+                previous_status=previous_status,
+                error=(
+                    previous_error
+                    if error.code is DocumentSessionErrorCode.OPERATION_STALE
+                    else _document_error(error)
+                ),
+            )
+            raise
+        except CoreError as error:
+            wrapped = _project_invalid_error(
+                error,
+                operation_id=operation_id,
+                phase="prepare",
+                path=request.target,
+            )
+            self._finish_failure(
+                operation_id,
+                previous_status=previous_status,
+                error=_document_error(wrapped),
+            )
+            raise wrapped from error
+        except Exception as error:
+            self._finish_unexpected_failure(
+                error,
+                operation_id=operation_id,
+                previous_status=previous_status,
+                path=request.target,
+            )
+            raise
+
+    def open_project(self, request: OpenProjectRequest) -> DocumentState:
+        if not isinstance(request, OpenProjectRequest):
+            raise TypeError("request must be an OpenProjectRequest")
+        operation_id, previous_status, previous_error = self._begin_opening(
+            discard_dirty=request.discard_dirty
+        )
+        try:
+            candidate = self._storage.load_candidate(
+                ProjectLoadRequest(path=request.path, operation_id=operation_id)
+            )
+            snapshot, timeline_id = self._validate_loaded_candidate(
+                candidate,
+                requested_path=request.path,
+                operation_id=operation_id,
+            )
+            prepared = self._prepare_activation(
+                project=candidate.project,
+                timeline_id=timeline_id,
+                path=candidate.resolved_path,
+                source_kind=_source_kind(candidate),
+                observed_schema=candidate.observed_schema,
+                snapshot=snapshot,
+                operation_id=operation_id,
+            )
+            self._commit_activation(prepared, operation_id=operation_id)
+            return self.state
+        except ProjectStorageError as error:
+            self._handle_storage_failure(
+                error,
+                operation_id=operation_id,
+                previous_status=previous_status,
+                previous_error=previous_error,
+            )
+            raise
+        except DocumentSessionError as error:
+            self._finish_failure(
+                operation_id,
+                previous_status=previous_status,
+                error=(
+                    previous_error
+                    if error.code is DocumentSessionErrorCode.OPERATION_STALE
+                    else _document_error(error)
+                ),
+            )
+            raise
+        except CoreError as error:
+            wrapped = _project_invalid_error(
+                error,
+                operation_id=operation_id,
+                phase="validate_candidate",
+                path=request.path,
+            )
+            self._finish_failure(
+                operation_id,
+                previous_status=previous_status,
+                error=_document_error(wrapped),
+            )
+            raise wrapped from error
+        except Exception as error:
+            self._finish_unexpected_failure(
+                error,
+                operation_id=operation_id,
+                previous_status=previous_status,
+                path=request.path,
+            )
+            raise
+
+    def refresh_project_state(self) -> bool:
+        active = self._active
+        if active is None:
+            raise DocumentSessionError(
+                code=DocumentSessionErrorCode.NO_ACTIVE_PROJECT,
+                message="No active Project is available to refresh",
+                phase="refresh",
+            )
+        if self._status is not DocumentStatus.READY:
+            raise DocumentSessionError(
+                code=DocumentSessionErrorCode.OPERATION_ACTIVE,
+                message="Persistent Project state cannot refresh during document I/O",
+                phase="gate",
+                operation_id=self._operation_id,
+            )
+        snapshot = create_project_snapshot(active.project)
+        if active.current_snapshot.matches(snapshot):
+            return False
+        self._active = _ActiveDocument(
+            project=active.project,
+            timeline_id=active.timeline_id,
+            path=active.path,
+            source_kind=active.source_kind,
+            observed_schema=active.observed_schema,
+            current_snapshot=snapshot,
+            saved_baseline=active.saved_baseline,
+            editing_session=active.editing_session,
+        )
+        self._project_revision += 1
+        self._state_revision += 1
+        return True
+
+    def _begin_opening(
+        self,
+        *,
+        discard_dirty: bool,
+    ) -> tuple[str, DocumentStatus, DocumentError | None]:
+        if self._operation_id is not None or self._status not in (
+            DocumentStatus.NO_DOCUMENT,
+            DocumentStatus.READY,
+        ):
+            raise DocumentSessionError(
+                code=DocumentSessionErrorCode.OPERATION_ACTIVE,
+                message="Another document operation is already active",
+                phase="gate",
+                operation_id=self._operation_id,
+            )
+        if self._is_dirty() and not discard_dirty:
+            raise DocumentSessionError(
+                code=DocumentSessionErrorCode.DIRTY_CONFIRMATION_REQUIRED,
+                message="Dirty Project replacement requires discard confirmation",
+                phase="gate",
+                path=None if self._active is None else self._active.path,
+            )
+        operation_id = self._next_identity(
+            self._operation_id_factory,
+            self._used_operation_ids,
+            "operation_id",
+        )
+        previous_status = self._status
+        previous_error = self._last_error
+        self._operation_id = operation_id
+        self._status = DocumentStatus.OPENING
+        self._state_revision += 1
+        return operation_id, previous_status, previous_error
+
+    def _validate_loaded_candidate(
+        self,
+        candidate: LoadedProjectCandidate,
+        *,
+        requested_path: Path,
+        operation_id: str,
+    ) -> tuple[ProjectSnapshot, str]:
+        if not isinstance(candidate, LoadedProjectCandidate):
+            raise TypeError("Project storage returned an invalid load candidate")
+        if candidate.operation_id != operation_id:
+            raise _stale_operation_error(
+                operation_id,
+                actual_operation_id=candidate.operation_id,
+                path=requested_path,
+            )
+        snapshot = create_project_snapshot(candidate.project)
+        if not snapshot.matches(candidate.snapshot):
+            raise ProjectStorageError(
+                code=ProjectStorageErrorCode.VERIFY_FAILED,
+                message="Loaded Project candidate snapshot does not match its Project",
+                phase=ProjectStoragePhase.VERIFY,
+                operation_id=operation_id,
+                path=candidate.resolved_path,
+                details=(
+                    ("candidate_sha256", candidate.snapshot.sha256),
+                    ("actual_sha256", snapshot.sha256),
+                ),
+            )
+        timeline_id = candidate.main_timeline_id
+        if timeline_id is None:
+            raise DocumentSessionError(
+                code=DocumentSessionErrorCode.MAIN_TIMELINE_MISSING,
+                message="Project has no main Timeline",
+                phase="validate_candidate",
+                operation_id=operation_id,
+                path=candidate.resolved_path,
+            )
+        if timeline_id != candidate.project.main_timeline_id:
+            raise DocumentSessionError(
+                code=DocumentSessionErrorCode.PROJECT_INVALID,
+                message="Loaded Project candidate main Timeline identity is inconsistent",
+                phase="validate_candidate",
+                operation_id=operation_id,
+                path=candidate.resolved_path,
+            )
+        candidate.project.get_timeline(timeline_id)
+        return snapshot, timeline_id
+
+    def _validate_publication_receipt(
+        self,
+        receipt: ProjectPublicationReceipt,
+        *,
+        snapshot: ProjectSnapshot,
+        target: Path,
+        replace_existing: bool,
+        operation_id: str,
+    ) -> None:
+        if not isinstance(receipt, ProjectPublicationReceipt):
+            raise TypeError("Project storage returned an invalid publication receipt")
+        if receipt.operation_id != operation_id:
+            raise _stale_operation_error(
+                operation_id,
+                actual_operation_id=receipt.operation_id,
+                path=target,
+            )
+        if (
+            receipt.published_sha256 != snapshot.sha256
+            or receipt.replace_existing is not replace_existing
+            or not receipt.target.is_absolute()
+            or receipt.target != target
+        ):
+            raise ProjectStorageError(
+                code=ProjectStorageErrorCode.VERIFY_FAILED,
+                message="Project publication receipt does not match the request",
+                phase=ProjectStoragePhase.PUBLISH,
+                operation_id=operation_id,
+                path=receipt.target,
+                details=(
+                    ("expected_sha256", snapshot.sha256),
+                    ("actual_sha256", receipt.published_sha256),
+                    ("requested_target", str(target)),
+                    ("receipt_target", str(receipt.target)),
+                ),
+            )
+
+    def _prepare_activation(
+        self,
+        *,
+        project: Project,
+        timeline_id: str,
+        path: Path,
+        source_kind: DocumentSourceKind,
+        observed_schema: str,
+        snapshot: ProjectSnapshot,
+        operation_id: str,
+    ) -> _PreparedActivation:
+        if self._operation_id != operation_id:
+            raise _stale_operation_error(
+                operation_id,
+                actual_operation_id=self._operation_id,
+                path=path,
+            )
+        project.get_timeline(timeline_id)
+        try:
+            session_id = self._next_identity(
+                self._session_id_factory,
+                self._used_session_ids,
+                "session_id",
+            )
+        except (TypeError, ValueError) as error:
+            raise DocumentSessionError(
+                code=DocumentSessionErrorCode.OPERATION_FAILED,
+                message="Document activation identity preparation failed",
+                phase="prepare_activation",
+                operation_id=operation_id,
+                path=path,
+                details=(("failure_type", type(error).__name__),),
+            ) from error
+        try:
+            editing_session = TimelineEditSession(
+                project=project,
+                timeline_id=timeline_id,
+                persistent_change_callback=self.refresh_project_state,
+            )
+        except (CoreError, TypeError, ValueError, RuntimeError) as error:
+            raise DocumentSessionError(
+                code=DocumentSessionErrorCode.OPERATION_FAILED,
+                message="Document editing session preparation failed",
+                phase="prepare_activation",
+                operation_id=operation_id,
+                path=path,
+                cause_code=(
+                    error.code.value if isinstance(error, CoreError) else None
+                ),
+                cause_path=error.path if isinstance(error, CoreError) else None,
+                details=(("failure_type", type(error).__name__),),
+            ) from error
+        previous_snapshot = (
+            None if self._active is None else self._active.current_snapshot
+        )
+        active = _ActiveDocument(
+            project=project,
+            timeline_id=timeline_id,
+            path=path,
+            source_kind=source_kind,
+            observed_schema=observed_schema,
+            current_snapshot=snapshot,
+            saved_baseline=snapshot,
+            editing_session=editing_session,
+        )
+        project_revision = self._project_revision + int(
+            previous_snapshot is None or not previous_snapshot.matches(snapshot)
+        )
+        return _PreparedActivation(
+            active=active,
+            session_id=session_id,
+            project_revision=project_revision,
+        )
+
+    def _commit_activation(
+        self,
+        prepared: _PreparedActivation,
+        *,
+        operation_id: str,
+    ) -> None:
+        if self._operation_id != operation_id:
+            raise _stale_operation_error(
+                operation_id,
+                actual_operation_id=self._operation_id,
+                path=prepared.active.path,
+            )
+        self._active = prepared.active
+        self._session_id = prepared.session_id
+        self._project_revision = prepared.project_revision
+        self._operation_id = None
+        self._status = DocumentStatus.READY
+        self._last_error = None
+        self._state_revision += 1
+
+    def _handle_storage_failure(
+        self,
+        error: ProjectStorageError,
+        *,
+        operation_id: str,
+        previous_status: DocumentStatus,
+        previous_error: DocumentError | None,
+    ) -> None:
+        if error.operation_id != operation_id:
+            stale = _stale_operation_error(
+                operation_id,
+                actual_operation_id=error.operation_id,
+                path=error.path,
+            )
+            self._finish_failure(
+                operation_id,
+                previous_status=previous_status,
+                error=previous_error,
+            )
+            raise stale from error
+        self._finish_failure(
+            operation_id,
+            previous_status=previous_status,
+            error=_document_error(error),
+        )
+
+    def _finish_unexpected_failure(
+        self,
+        error: Exception,
+        *,
+        operation_id: str,
+        previous_status: DocumentStatus,
+        path: Path,
+    ) -> None:
+        self._finish_failure(
+            operation_id,
+            previous_status=previous_status,
+            error=DocumentError(
+                code=DocumentSessionErrorCode.OPERATION_FAILED.value,
+                message="Document operation failed unexpectedly",
+                phase="operation",
+                operation_id=operation_id,
+                path=path,
+                details=(("exception_type", type(error).__name__),),
+            ),
+        )
+
+    def _finish_failure(
+        self,
+        operation_id: str,
+        *,
+        previous_status: DocumentStatus,
+        error: DocumentError | None,
+    ) -> None:
+        if self._operation_id != operation_id:
+            return
+        self._operation_id = None
+        self._status = previous_status
+        self._last_error = error
+        self._state_revision += 1
+
+    def _is_dirty(self) -> bool:
+        active = self._active
+        return active is not None and not active.current_snapshot.matches(
+            active.saved_baseline
+        )
+
+    @staticmethod
+    def _next_identity(
+        factory: Callable[[], str],
+        used: set[str],
+        field: str,
+    ) -> str:
+        value = factory()
+        _validate_identity(value, field)
+        if value in used:
+            raise ValueError(f"{field} factory returned a duplicate identity")
+        used.add(value)
+        return value
+
+
+def _create_empty_project(project_name: str) -> Project:
+    project = Project.create(name=project_name)
+    timeline = project.create_timeline(
+        name="Main",
+        edit_rate=FrameRate(30, 1),
+    )
+    project.set_main_timeline(timeline.id)
+    editor = project.edit_timeline(timeline.id)
+    editor.add_track(name="V1", kind=TrackKind.VIDEO)
+    editor.add_track(name="A1", kind=TrackKind.AUDIO)
+    project.validate()
+    return project
+
+
+def _source_kind(candidate: LoadedProjectCandidate) -> DocumentSourceKind:
+    if (
+        candidate.observed_schema == PROJECT_JSON_SCHEMA
+        and candidate.resolved_path.suffix.casefold() == ".movix"
+    ):
+        return DocumentSourceKind.CANONICAL
+    return DocumentSourceKind.LEGACY
+
+
+def _new_operation_id() -> str:
+    return f"document-operation-{uuid4().hex}"
+
+
+def _new_session_id() -> str:
+    return f"document-session-{uuid4().hex}"
+
+
+def _absolute_path(value: object, field: str) -> Path:
+    try:
+        path = Path(value)  # type: ignore[arg-type]
+    except TypeError as error:
+        raise TypeError(f"{field} must be path-like") from error
+    if not path.is_absolute():
+        raise ValueError(
+            f"{field} must be absolute; relative paths are not resolved from cwd"
+        )
+    return path
+
+
+def _normalize_publication_target(
+    path: Path,
+    *,
+    operation_id: str,
+) -> Path:
+    try:
+        return path.parent.resolve(strict=False) / path.name
+    except (OSError, RuntimeError) as error:
+        code = (
+            DocumentSessionErrorCode.PERMISSION_DENIED
+            if isinstance(error, PermissionError)
+            else DocumentSessionErrorCode.INVALID_PATH
+        )
+        raise DocumentSessionError(
+            code=code,
+            message="Project publication target could not be normalized",
+            phase="prepare",
+            operation_id=operation_id,
+            path=path,
+            details=(
+                ("failure_type", type(error).__name__),
+                ("errno", repr(getattr(error, "errno", None))),
+                ("winerror", repr(getattr(error, "winerror", None))),
+            ),
+        ) from error
+
+
+def _validate_identity(value: object, field: str) -> None:
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{field} must be a non-empty string")
+
+
+def _freeze_details(value: object) -> DocumentErrorDetails:
+    try:
+        pairs = tuple(tuple(pair) for pair in value)  # type: ignore[arg-type]
+    except TypeError as error:
+        raise TypeError("Document error details must contain string pairs") from error
+    if any(
+        len(pair) != 2
+        or not isinstance(pair[0], str)
+        or not isinstance(pair[1], str)
+        for pair in pairs
+    ):
+        raise TypeError("Document error details must contain string pairs")
+    return tuple(sorted(pairs))
+
+
+def _mapping_details(value: Mapping[str, object]) -> DocumentErrorDetails:
+    return tuple(
+        sorted(
+            (key, item if isinstance(item, str) else repr(item))
+            for key, item in value.items()
+        )
+    )
+
+
+def _document_error(
+    error: ProjectStorageError | DocumentSessionError,
+) -> DocumentError:
+    if isinstance(error, ProjectStorageError):
+        return DocumentError(
+            code=error.code.value,
+            message=error.message,
+            phase=error.phase.value,
+            operation_id=error.operation_id,
+            path=error.path,
+            cause_code=error.cause_code,
+            cause_path=error.cause_path,
+            details=error.details,
+        )
+    return DocumentError(
+        code=error.code.value,
+        message=error.message,
+        phase=error.phase,
+        operation_id=error.operation_id,
+        path=error.path,
+        cause_code=error.cause_code,
+        cause_path=error.cause_path,
+        details=error.details,
+    )
+
+
+def _project_invalid_error(
+    cause: CoreError,
+    *,
+    operation_id: str,
+    phase: str,
+    path: Path,
+) -> DocumentSessionError:
+    details = dict(cause.details)
+    if cause.entity_id is not None:
+        details["cause_entity_id"] = cause.entity_id
+    return DocumentSessionError(
+        code=DocumentSessionErrorCode.PROJECT_INVALID,
+        message="Project failed Core validation",
+        phase=phase,
+        operation_id=operation_id,
+        path=path,
+        cause_code=cause.code.value,
+        cause_path=cause.path,
+        details=_mapping_details(details),
+    )
+
+
+def _stale_operation_error(
+    expected_operation_id: str,
+    *,
+    actual_operation_id: str | None,
+    path: Path | None,
+) -> DocumentSessionError:
+    return DocumentSessionError(
+        code=DocumentSessionErrorCode.OPERATION_STALE,
+        message="Document operation result identity is stale",
+        phase="accept_result",
+        operation_id=expected_operation_id,
+        path=path,
+        details=(
+            ("expected_operation_id", expected_operation_id),
+            ("actual_operation_id", repr(actual_operation_id)),
+        ),
+    )
+
+
+__all__ = [
+    "DocumentError",
+    "DocumentErrorDetails",
+    "DocumentSession",
+    "DocumentSessionError",
+    "DocumentSessionErrorCode",
+    "DocumentSourceKind",
+    "DocumentState",
+    "DocumentStatus",
+    "NewProjectRequest",
+    "OpenProjectRequest",
+]
