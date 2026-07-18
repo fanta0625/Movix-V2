@@ -3,8 +3,8 @@
 ## 1. 文档状态
 
 - 状态：设计已于 2026-07-17 经战略总对话确认。
-- 实施授权：2026-07-18已按批次授权并实施v0.12.2 Batch A“Project snapshot与storage基础”、Batch B1“DocumentSession基础、New/Open与完整dirty”和Batch B2a“SAVING状态、持久mutation前置门禁与canonical Save”；Batch B2b/C/D/E/F仍须后续明确授权。本计划的确认本身不授权其他Python/Qt实现、依赖变更或Git提交。
-- 子阶段状态：v0.12.1 已于2026-07-17完成推荐设计并经用户审阅接受；v0.12.2实现前Document Lifecycle契约已于同日经用户审阅通过，新工程`FrameRate(30, 1)`政策已确认。Batch A已建立snapshot、storage端口/fake/标准库adapter并由bootstrap复用；Batch B1已建立纯Python DocumentSession、New/Open、完整dirty和共享editing history；Batch B2a已实际执行canonical Save的SAVING状态、冻结publication、纯receipt/session/operation acceptance及mutation前置guard，并固定clean source统一返回`document_clean`、dirty LEGACY/RECOVERED路由Save As，当前全量自动基线为827 passed、0 skipped。Save As/Close/command-state/Qt产品壳尚未实现，v0.12.2整体仍未完成；Light/Dark、DPI和真实窗口手感留待对应实现后人工验收。
+- 实施授权：2026-07-18已按批次授权并实施v0.12.2 Batch A“Project snapshot与storage基础”、Batch B1“DocumentSession基础、New/Open与完整dirty”、Batch B2a“SAVING状态、持久mutation前置门禁与canonical Save”和Batch B2b“Save As publication”；Batch C/D/E/F仍须后续明确授权。本计划的确认本身不授权其他Python/Qt实现、依赖变更或Git提交。
+- 子阶段状态：v0.12.1 已于2026-07-17完成推荐设计并经用户审阅接受；v0.12.2实现前Document Lifecycle契约已于同日经用户审阅通过，新工程`FrameRate(30, 1)`政策已确认。Batch A已建立snapshot、storage端口/fake/标准库adapter并由bootstrap复用；Batch B1已建立纯Python DocumentSession、New/Open、完整dirty和共享editing history；Batch B2a已实际执行canonical Save的SAVING状态、冻结publication、纯receipt/session/operation acceptance及mutation前置guard，并固定clean source统一返回`document_clean`、dirty LEGACY/RECOVERED路由Save As；Batch B2b已实际执行Save As publication，新增`SaveAsProjectRequest`与`save_project_as()`，覆盖扩展名规范化、replace intent、clean/dirty CANONICAL/LEGACY/RECOVERED路由、storage失败与stale receipt原子性，当前全量自动基线为878 passed、0 skipped。Close/Exit/command-state/Qt产品壳尚未实现，v0.12.2整体仍未完成；Light/Dark、DPI和真实窗口手感留待对应实现后人工验收。
 - 前置状态：v0.1–v0.11 均已完成；v0.11.3 与 v0.11 已于 2026-07-16 完成自动、真实导出和 Windows 交互人工验收。
 - 阶段重划：v0.12 不承担正式发布、安装包、签名、升级渠道、受控发行 runtime 或发布法律审批。上述内容整体延后到用户明确决定正式发布时的独立阶段。
 - 真实来源：产品与架构边界以当前 Product/Architecture 文档及 ADR 为准；公开格式和行为以长期契约与契约测试为准；当前实现以代码与测试结果为准；当前阶段状态以 `docs/PROJECT_CONTEXT.md` 为准。
@@ -853,7 +853,7 @@ v0.12.1 已完成并经用户审阅接受，满足进入 v0.12.2 纯设计评审
 
 ### 11.2 v0.12.2 产品外壳、主题与工程生命周期
 
-当前状态：实现前设计已于2026-07-17经用户审阅通过，详见`../app/DOCUMENT_LIFECYCLE_V0_1.md`；新工程固定`30/1`已确认。2026-07-18 Batch A、Batch B1与Batch B2a已按受限范围落地；Save As、Close/Exit、command-state、child coordinator生命周期和Qt产品壳仍未实现。
+当前状态：实现前设计已于2026-07-17经用户审阅通过，详见`../app/DOCUMENT_LIFECYCLE_V0_1.md`；新工程固定`30/1`已确认。2026-07-18 Batch A、Batch B1、Batch B2a与Batch B2b已按受限范围落地；Close/Exit、command-state、child coordinator生命周期和Qt产品壳仍未实现。
 
 #### 11.2.1 实现前设计评审结论
 
@@ -913,7 +913,7 @@ Command-state固定为同一不可变projection：稳定`command_id`、`enabled`
 
 #### 11.2.2 经授权后的实现范围
 
-前置门槛中，v0.12.1设计审阅、app长期契约审阅和新工程edit rate产品决定均已满足；Batch A、Batch B1与Batch B2a已单独授权实施。Batch B2a只完成canonical Save；Save As publication仍待Batch B2b，之后的Close/Exit、command-state、Qt产品壳及本节其余范围仍须继续按批次明确授权。
+前置门槛中，v0.12.1设计审阅、app长期契约审阅和新工程edit rate产品决定均已满足；Batch A、Batch B1、Batch B2a与Batch B2b已单独授权实施。Batch B2a只完成canonical Save；Batch B2b完成Save As publication（`SaveAsProjectRequest`、`save_project_as()`、扩展名规范化、replace intent、clean/dirty CANONICAL/LEGACY/RECOVERED路由、storage失败与stale receipt原子性）；之后的Close/Exit、command-state、Qt产品壳及本节其余范围仍须继续按批次明确授权。
 
 范围：
 
@@ -1053,4 +1053,4 @@ v0.12 的总边界是桌面产品 UI、工程生命周期和错误恢复，不�
 6. Windows/Linux 保持同一平台无关语义并完成开发兼容验证，但不做安装包或正式支持声明。
 7. 转场、特效、关键帧、通用 render graph、插件系统和 QML 均不属于 v0.12。
 8. 正式发布所需的系统版本、渠道、installer、签名、PySide6 许可和受控媒体 runtime 全部延后。
-9. v0.12.1已审阅接受；v0.12.2实现前Document Lifecycle契约与新工程30/1政策也已审阅确认；当前Batch A、Batch B1与Batch B2a已实施，Save As/Close/command-state/Qt产品壳等v0.12.2其余代码仍须后续明确授权。
+9. v0.12.1已审阅接受；v0.12.2实现前Document Lifecycle契约与新工程30/1政策也已审阅确认；当前Batch A、Batch B1、Batch B2a与Batch B2b已实施，Close/Exit/command-state/Qt产品壳等v0.12.2其余代码仍须后续明确授权。

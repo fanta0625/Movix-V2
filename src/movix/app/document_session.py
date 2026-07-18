@@ -144,6 +144,20 @@ class OpenProjectRequest:
 
 
 @dataclass(frozen=True, slots=True)
+class SaveAsProjectRequest:
+    target: Path
+    replace_existing: bool
+
+    def __post_init__(self) -> None:
+        absolute = _absolute_path(self.target, "target")
+        object.__setattr__(
+            self, "target", absolute.with_name(_normalize_save_as_filename(absolute))
+        )
+        if not isinstance(self.replace_existing, bool):
+            raise TypeError("SaveAsProjectRequest replace_existing must be bool")
+
+
+@dataclass(frozen=True, slots=True)
 class DocumentState:
     status: DocumentStatus
     state_revision: int
@@ -476,10 +490,19 @@ class DocumentSession:
             active = self._active
             if active is None:
                 raise AssertionError("Save candidate must remain active")
+            target = _normalize_publication_target(
+                active.path,
+                operation_id=operation_id,
+            )
             prepared = self._prepare_save(
                 active=active,
                 snapshot=snapshot,
                 operation_id=operation_id,
+                target=target,
+                replace_existing=True,
+                resulting_path=active.path,
+                resulting_source_kind=active.source_kind,
+                resulting_observed_schema=active.observed_schema,
             )
             receipt = self._storage.publish(prepared.request)
             self._validate_publication_receipt(
@@ -487,6 +510,100 @@ class DocumentSession:
                 snapshot=prepared.snapshot,
                 target=prepared.target,
                 replace_existing=True,
+                operation_id=prepared.operation_id,
+            )
+            self._validate_save_identity(prepared)
+            self._commit_save(prepared)
+            return self.state
+        except ProjectStorageError as error:
+            self._handle_storage_failure(
+                error,
+                operation_id=operation_id,
+                previous_status=previous_status,
+                previous_error=previous_error,
+            )
+            raise
+        except DocumentSessionError as error:
+            self._finish_failure(
+                operation_id,
+                previous_status=previous_status,
+                error=(
+                    previous_error
+                    if error.code is DocumentSessionErrorCode.OPERATION_STALE
+                    else _document_error(error)
+                ),
+            )
+            raise
+        except CoreError as error:
+            wrapped = _project_invalid_error(
+                error,
+                operation_id=operation_id,
+                phase="prepare_save",
+                path=active.path,
+            )
+            self._finish_failure(
+                operation_id,
+                previous_status=previous_status,
+                error=_document_error(wrapped),
+            )
+            raise wrapped from error
+        except Exception as error:
+            self._finish_unexpected_failure(
+                error,
+                operation_id=operation_id,
+                previous_status=previous_status,
+                path=active.path,
+            )
+            raise
+
+    def save_project_as(self, request: SaveAsProjectRequest) -> DocumentState:
+        if not isinstance(request, SaveAsProjectRequest):
+            raise TypeError("request must be a SaveAsProjectRequest")
+        active = self._require_save_candidate()
+        try:
+            observed_snapshot = create_project_snapshot(active.project)
+        except CoreError as error:
+            raise DocumentSessionError(
+                code=DocumentSessionErrorCode.PROJECT_INVALID,
+                message="Project failed Core validation before Save As",
+                phase="prepare_save",
+                path=active.path,
+                cause_code=error.code.value,
+                cause_path=error.path,
+                details=_mapping_details(dict(error.details)),
+            ) from error
+        self._accept_observed_snapshot(observed_snapshot)
+        active = self._active
+        if active is None:
+            raise AssertionError("Save As candidate must remain active")
+
+        operation_id, previous_status, previous_error = self._begin_saving()
+        try:
+            snapshot = create_project_snapshot(active.project)
+            self._accept_observed_snapshot(snapshot)
+            active = self._active
+            if active is None:
+                raise AssertionError("Save As candidate must remain active")
+            normalized_target = _normalize_save_as_target(
+                request.target,
+                operation_id=operation_id,
+            )
+            prepared = self._prepare_save(
+                active=active,
+                snapshot=snapshot,
+                operation_id=operation_id,
+                target=normalized_target,
+                replace_existing=request.replace_existing,
+                resulting_path=normalized_target,
+                resulting_source_kind=DocumentSourceKind.CANONICAL,
+                resulting_observed_schema=PROJECT_JSON_SCHEMA,
+            )
+            receipt = self._storage.publish(prepared.request)
+            self._validate_publication_receipt(
+                receipt,
+                snapshot=prepared.snapshot,
+                target=prepared.target,
+                replace_existing=request.replace_existing,
                 operation_id=prepared.operation_id,
             )
             self._validate_save_identity(prepared)
@@ -770,6 +887,11 @@ class DocumentSession:
         active: _ActiveDocument,
         snapshot: ProjectSnapshot,
         operation_id: str,
+        target: Path,
+        replace_existing: bool,
+        resulting_path: Path,
+        resulting_source_kind: DocumentSourceKind,
+        resulting_observed_schema: str,
     ) -> _PreparedSave:
         if self._operation_id != operation_id:
             raise _stale_operation_error(
@@ -791,16 +913,12 @@ class DocumentSession:
             ) from error
         if session_id is None:
             raise AssertionError("Validated session identity cannot be None")
-        target = _normalize_publication_target(
-            active.path,
-            operation_id=operation_id,
-        )
         active_after = _ActiveDocument(
             project=active.project,
             timeline_id=active.timeline_id,
-            path=active.path,
-            source_kind=active.source_kind,
-            observed_schema=active.observed_schema,
+            path=resulting_path,
+            source_kind=resulting_source_kind,
+            observed_schema=resulting_observed_schema,
             current_snapshot=snapshot,
             saved_baseline=snapshot,
             editing_session=active.editing_session,
@@ -808,7 +926,7 @@ class DocumentSession:
         request = ProjectPublishRequest(
             snapshot=snapshot,
             target=target,
-            replace_existing=True,
+            replace_existing=replace_existing,
             operation_id=operation_id,
         )
         return _PreparedSave(
@@ -1112,6 +1230,46 @@ def _normalize_publication_target(
         ) from error
 
 
+def _normalize_save_as_filename(path: Path) -> str:
+    """Return the canonical lowercase ``.movix`` filename for ``path``.
+
+    This is a pure string operation. It never touches the filesystem and must
+    not call ``resolve()``/``exists()``/``stat()``. Extension rules:
+
+      - ``project``                  -> ``project.movix``  (append)
+      - ``project.MOVIX``            -> ``project.movix``  (casefold suffix)
+      - ``project.json``             -> ``project.movix``  (replace suffix)
+      - ``project.movix.json``       -> ``project.movix``  (strip .json, casefold)
+      - any other suffix             -> ``project.movix``  (replace suffix)
+
+    The final product extension is always lowercase ``.movix``. Relative paths
+    must be rejected earlier by ``SaveAsProjectRequest``.
+    """
+    name = path.name
+    lower_name = name.casefold()
+    if lower_name.endswith(".movix.json"):
+        stem = name[: -len(".movix.json")]
+        return f"{stem}.movix"
+    if not path.suffix:
+        return f"{name}.movix"
+    return f"{path.stem}.movix"
+
+
+def _normalize_save_as_target(
+    path: Path,
+    *,
+    operation_id: str,
+) -> Path:
+    """Resolve the parent directory of an already filename-normalized target.
+
+    The filename must already be canonical lowercase ``.movix`` (typically via
+    ``_normalize_save_as_filename`` at DTO construction time). The parent
+    directory is resolved the same way as ``_normalize_publication_target`` so
+    that structural path errors map to ``DocumentSessionError``.
+    """
+    return _normalize_publication_target(path, operation_id=operation_id)
+
+
 def _validate_identity(value: object, field: str) -> None:
     if not isinstance(value, str) or not value.strip():
         raise ValueError(f"{field} must be a non-empty string")
@@ -1239,4 +1397,5 @@ __all__ = [
     "DocumentStatus",
     "NewProjectRequest",
     "OpenProjectRequest",
+    "SaveAsProjectRequest",
 ]

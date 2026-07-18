@@ -17,6 +17,7 @@ from .document_session import (
     DocumentStatus,
     NewProjectRequest,
     OpenProjectRequest,
+    SaveAsProjectRequest,
 )
 from .av_preview import AVPreviewCoordinator
 from .playback import (
@@ -134,6 +135,7 @@ __all__ = [
     "ResolvedPreviewAudioContent",
     "ResolvedPreviewAudioSilence",
     "ResolvedPreviewOutsideTimeline",
+    "SaveAsProjectRequest",
     "StandardLibraryProjectStorage",
     "TimelineEditCoordinator",
     "TimelineEditResult",

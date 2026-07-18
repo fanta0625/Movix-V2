@@ -23,6 +23,7 @@ from movix.app import (
     ProjectStorageError,
     ProjectStorageErrorCode,
     ProjectStoragePhase,
+    SaveAsProjectRequest,
     StandardLibraryProjectStorage,
     TimelineEditCoordinator,
     create_project_snapshot,
@@ -1576,6 +1577,872 @@ def test_refresh_without_active_project_uses_structured_error() -> None:
         session.refresh_project_state()
 
     assert raised.value.code is DocumentSessionErrorCode.NO_ACTIVE_PROJECT
+
+
+# ---------------------------------------------------------------------------
+# Save As publication (Batch B2b)
+# ---------------------------------------------------------------------------
+
+
+def test_save_as_without_active_document_is_structured_and_has_no_io(
+    tmp_path: Path,
+) -> None:
+    storage = FakeProjectStorage()
+    session = DocumentSession(storage=storage)
+    target = tmp_path / "absolute.movix"
+    before = session.state
+
+    with pytest.raises(DocumentSessionError) as raised:
+        session.save_project_as(SaveAsProjectRequest(target, replace_existing=False))
+
+    assert raised.value.code is DocumentSessionErrorCode.NO_ACTIVE_PROJECT
+    assert session.state == before
+    assert storage.effects == ()
+
+
+def test_save_as_during_opening_is_rejected_before_publication(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "project.movix"
+    target = tmp_path / "target.movix"
+
+    class _SaveAsDuringLoadStorage(FakeProjectStorage):
+        def __init__(self, files: dict[Path, bytes]) -> None:
+            super().__init__(files)
+            self.session: DocumentSession | None = None
+            self.reentrant_error: DocumentSessionError | None = None
+
+        def load_candidate(self, request: ProjectLoadRequest):
+            assert self.session is not None
+            try:
+                self.session.save_project_as(
+                    SaveAsProjectRequest(target, replace_existing=False)
+                )
+            except DocumentSessionError as error:
+                self.reentrant_error = error
+            return super().load_candidate(request)
+
+    storage = _SaveAsDuringLoadStorage(
+        {source: _project_bytes(make_linked_av_scenario().project)}
+    )
+    session = DocumentSession(storage=storage)
+    storage.session = session
+
+    state = session.open_project(OpenProjectRequest(source))
+
+    assert state.status is DocumentStatus.READY
+    assert storage.reentrant_error is not None
+    assert (
+        storage.reentrant_error.code
+        is DocumentSessionErrorCode.OPERATION_ACTIVE
+    )
+    assert target not in storage.paths
+
+
+def test_save_as_during_saving_is_rejected_before_publication(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "saving.movix"
+    target = tmp_path / "save-as-target.movix"
+    storage = _ReentrantSaveStorage(
+        {path: _project_bytes(make_linked_av_scenario().project)}
+    )
+    session = DocumentSession(storage=storage)
+    storage.session = session
+    session.open_project(OpenProjectRequest(path))
+    editing = session.timeline_edit_session
+    assert editing is not None
+    assert editing.move("clip-video-left", new_start=Time.seconds(1)).accepted
+    before = session.state
+
+    captured: list[DocumentSessionError | None] = []
+
+    def attempt_save_as_during_save(_request: ProjectPublishRequest) -> None:
+        try:
+            session.save_project_as(
+                SaveAsProjectRequest(target, replace_existing=False)
+            )
+        except DocumentSessionError as error:
+            captured.append(error)
+        else:
+            captured.append(None)
+
+    storage.on_publish = attempt_save_as_during_save
+
+    saved = session.save_project()
+
+    assert saved.status is DocumentStatus.READY
+    assert len(captured) == 1
+    assert captured[0] is not None
+    assert captured[0].code is DocumentSessionErrorCode.SAVING
+    assert not saved.is_dirty
+    assert target not in storage.paths
+
+
+def test_clean_canonical_save_as_switches_path_source_schema_and_baseline(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "clean-canonical.movix"
+    target = tmp_path / "target-clean-canonical.movix"
+    storage = FakeProjectStorage(
+        {source: _project_bytes(make_linked_av_scenario().project)}
+    )
+    session = DocumentSession(storage=storage)
+    session.open_project(OpenProjectRequest(source))
+    before = session.state
+    editing = session.timeline_edit_session
+    assert editing is not None
+    frozen = create_project_snapshot(session.current_project)
+
+    saved = session.save_project_as(
+        SaveAsProjectRequest(target, replace_existing=False)
+    )
+
+    assert saved.status is DocumentStatus.READY
+    assert saved.path == target
+    assert saved.source_kind is DocumentSourceKind.CANONICAL
+    assert saved.observed_schema == PROJECT_JSON_SCHEMA
+    assert saved.session_id == before.session_id
+    assert saved.project_revision == before.project_revision
+    assert saved.state_revision == before.state_revision + 2
+    assert not saved.is_dirty
+    assert saved.last_error is None
+    assert editing.history.saved_cursor == editing.history.cursor == 0
+    published = storage.read_file(target)
+    assert create_project_snapshot(Project.from_dict(json.loads(published))).matches(
+        frozen
+    )
+
+
+def test_dirty_canonical_save_as_switches_path_source_schema_and_baseline(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "dirty-canonical.movix"
+    target = tmp_path / "target-dirty-canonical.movix"
+    storage = FakeProjectStorage(
+        {source: _project_bytes(make_linked_av_scenario().project)}
+    )
+    session = DocumentSession(storage=storage)
+    session.open_project(OpenProjectRequest(source))
+    editing = session.timeline_edit_session
+    assert editing is not None
+    assert editing.move("clip-video-left", new_start=Time.seconds(1)).accepted
+    before = session.state
+    frozen = create_project_snapshot(session.current_project)
+    source_bytes = storage.read_file(source)
+
+    saved = session.save_project_as(
+        SaveAsProjectRequest(target, replace_existing=False)
+    )
+
+    assert saved.status is DocumentStatus.READY
+    assert saved.path == target
+    assert saved.source_kind is DocumentSourceKind.CANONICAL
+    assert saved.observed_schema == PROJECT_JSON_SCHEMA
+    assert saved.session_id == before.session_id
+    assert saved.project_revision == before.project_revision
+    assert saved.state_revision == before.state_revision + 2
+    assert not saved.is_dirty
+    assert editing.history.saved_cursor == editing.history.cursor == 1
+    published = storage.read_file(target)
+    assert create_project_snapshot(Project.from_dict(json.loads(published))).matches(
+        frozen
+    )
+    assert storage.read_file(source) == source_bytes
+
+
+def test_clean_legacy_save_as_switches_to_canonical(tmp_path: Path) -> None:
+    source = tmp_path / "clean-legacy.movix.json"
+    target = tmp_path / "target-from-legacy.movix"
+    source_bytes = _project_bytes(make_linked_av_scenario().project)
+    storage = FakeProjectStorage({source: source_bytes})
+    session = DocumentSession(storage=storage)
+    session.open_project(OpenProjectRequest(source))
+    before = session.state
+    assert before.source_kind is DocumentSourceKind.LEGACY
+
+    saved = session.save_project_as(
+        SaveAsProjectRequest(target, replace_existing=False)
+    )
+
+    assert saved.path == target
+    assert saved.source_kind is DocumentSourceKind.CANONICAL
+    assert saved.observed_schema == PROJECT_JSON_SCHEMA
+    assert not saved.is_dirty
+    assert saved.session_id == before.session_id
+    assert storage.read_file(source) == source_bytes
+
+
+def test_dirty_legacy_save_as_switches_to_canonical(tmp_path: Path) -> None:
+    source = tmp_path / "dirty-legacy.movix.json"
+    target = tmp_path / "target-from-dirty-legacy.movix"
+    source_bytes = _project_bytes(make_linked_av_scenario().project)
+    storage = FakeProjectStorage({source: source_bytes})
+    session = DocumentSession(storage=storage)
+    session.open_project(OpenProjectRequest(source))
+    editing = session.timeline_edit_session
+    assert editing is not None
+    assert editing.move("clip-video-left", new_start=Time.seconds(1)).accepted
+    before = session.state
+    assert before.source_kind is DocumentSourceKind.LEGACY
+    assert before.is_dirty
+
+    saved = session.save_project_as(
+        SaveAsProjectRequest(target, replace_existing=False)
+    )
+
+    assert saved.path == target
+    assert saved.source_kind is DocumentSourceKind.CANONICAL
+    assert saved.observed_schema == PROJECT_JSON_SCHEMA
+    assert not saved.is_dirty
+    assert saved.session_id == before.session_id
+    assert editing.history.saved_cursor == editing.history.cursor == 1
+    assert storage.read_file(source) == source_bytes
+
+
+def test_recovered_save_as_switches_to_canonical(tmp_path: Path) -> None:
+    source = tmp_path / "recovered.movix"
+    target = tmp_path / "target-from-recovered.movix"
+    source_bytes = _project_bytes(make_linked_av_scenario().project)
+    storage = FakeProjectStorage({source: source_bytes})
+    session = DocumentSession(storage=storage)
+    session.open_project(OpenProjectRequest(source))
+    active = session._active  # type: ignore[attr-defined]
+    assert active is not None
+    session._active = replace(  # type: ignore[attr-defined]
+        active, source_kind=DocumentSourceKind.RECOVERED
+    )
+    before = session.state
+    assert before.source_kind is DocumentSourceKind.RECOVERED
+
+    saved = session.save_project_as(
+        SaveAsProjectRequest(target, replace_existing=False)
+    )
+
+    assert saved.path == target
+    assert saved.source_kind is DocumentSourceKind.CANONICAL
+    assert saved.observed_schema == PROJECT_JSON_SCHEMA
+    assert not saved.is_dirty
+    assert saved.session_id == before.session_id
+
+
+def test_dirty_recovered_save_as_switches_to_canonical(tmp_path: Path) -> None:
+    source = tmp_path / "dirty-recovered.movix"
+    target = tmp_path / "target-from-dirty-recovered.movix"
+    source_bytes = _project_bytes(make_linked_av_scenario().project)
+    storage = FakeProjectStorage({source: source_bytes})
+    session = DocumentSession(storage=storage)
+    session.open_project(OpenProjectRequest(source))
+    editing = session.timeline_edit_session
+    assert editing is not None
+    assert editing.move("clip-video-left", new_start=Time.seconds(1)).accepted
+    active = session._active  # type: ignore[attr-defined]
+    assert active is not None
+    session._active = replace(  # type: ignore[attr-defined]
+        active, source_kind=DocumentSourceKind.RECOVERED
+    )
+    before = session.state
+    assert before.source_kind is DocumentSourceKind.RECOVERED
+    assert before.is_dirty
+
+    saved = session.save_project_as(
+        SaveAsProjectRequest(target, replace_existing=False)
+    )
+
+    assert saved.path == target
+    assert saved.source_kind is DocumentSourceKind.CANONICAL
+    assert not saved.is_dirty
+    assert editing.history.saved_cursor == editing.history.cursor == 1
+
+
+@pytest.mark.parametrize(
+    ("raw_name", "expected_name"),
+    [
+        ("project", "project.movix"),
+        ("project.MOVIX", "project.movix"),
+        ("project.json", "project.movix"),
+        ("project.movix.json", "project.movix"),
+        ("project.MOVIX.JSON", "project.movix"),
+        ("project.movix", "project.movix"),
+        ("project.txt", "project.movix"),
+        ("already.lower.movix", "already.lower.movix"),
+    ],
+)
+def test_save_as_normalizes_target_extension_to_lowercase_movix(
+    tmp_path: Path,
+    raw_name: str,
+    expected_name: str,
+) -> None:
+    source = tmp_path / "source.movix"
+    raw_target = tmp_path / raw_name
+    expected_target = tmp_path / expected_name
+    storage = FakeProjectStorage(
+        {source: _project_bytes(make_linked_av_scenario().project)}
+    )
+    session = DocumentSession(storage=storage)
+    session.open_project(OpenProjectRequest(source))
+
+    saved = session.save_project_as(
+        SaveAsProjectRequest(raw_target, replace_existing=False)
+    )
+
+    assert saved.path == expected_target
+    assert expected_target in storage.paths
+
+
+def test_save_as_rejects_relative_path_at_request_construction() -> None:
+    with pytest.raises(ValueError, match="must be absolute"):
+        SaveAsProjectRequest(Path("relative.movix"), replace_existing=False)
+
+
+@pytest.mark.parametrize(
+    ("raw_name", "expected_name"),
+    [
+        ("project", "project.movix"),
+        ("project.MOVIX", "project.movix"),
+        ("project.json", "project.movix"),
+        ("project.movix.json", "project.movix"),
+        ("project.MOVIX.JSON", "project.movix"),
+        ("project.movix", "project.movix"),
+        ("project.txt", "project.movix"),
+        ("already.lower.movix", "already.lower.movix"),
+    ],
+)
+def test_save_as_request_target_is_filename_normalized_at_construction(
+    tmp_path: Path,
+    raw_name: str,
+    expected_name: str,
+) -> None:
+    request = SaveAsProjectRequest(
+        tmp_path / raw_name, replace_existing=False
+    )
+
+    assert request.target.name == expected_name
+    assert request.target.parent == tmp_path
+    assert request.target.is_absolute()
+
+
+def test_save_as_request_target_preserves_parent_directory(tmp_path: Path) -> None:
+    nested = tmp_path / "nested" / "dir"
+    nested.mkdir(parents=True)
+
+    request = SaveAsProjectRequest(
+        nested / "movie.json", replace_existing=True
+    )
+
+    assert request.target == nested / "movie.movix"
+    assert request.replace_existing is True
+
+
+def test_save_as_request_rejects_non_bool_replace_existing(tmp_path: Path) -> None:
+    with pytest.raises(TypeError, match="replace_existing must be bool"):
+        SaveAsProjectRequest(tmp_path / "target.movix", replace_existing="true")  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("replace_existing", [False, True])
+def test_save_as_replace_intent_is_passed_to_storage(
+    tmp_path: Path,
+    replace_existing: bool,
+) -> None:
+    source = tmp_path / "source.movix"
+    target = tmp_path / "target.movix"
+    storage = _ObservingStorage(
+        {source: _project_bytes(make_linked_av_scenario().project)}
+    )
+    session = DocumentSession(storage=storage)
+    storage.session = session
+    session.open_project(OpenProjectRequest(source))
+    if replace_existing:
+        target.write_text("pre-existing")
+
+    saved = session.save_project_as(
+        SaveAsProjectRequest(target, replace_existing=replace_existing)
+    )
+
+    assert saved.status is DocumentStatus.READY
+    published = storage.published_requests[-1]
+    assert published.replace_existing is replace_existing
+    assert published.target == target
+
+
+def test_save_as_no_clobber_rejects_existing_target_without_io(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "source.movix"
+    target = tmp_path / "existing.movix"
+    existing_bytes = b"do-not-overwrite"
+    storage = FakeProjectStorage(
+        {
+            source: _project_bytes(make_linked_av_scenario().project),
+            target: existing_bytes,
+        }
+    )
+    session = DocumentSession(storage=storage)
+    session.open_project(OpenProjectRequest(source))
+    before = session.state
+
+    with pytest.raises(ProjectStorageError) as raised:
+        session.save_project_as(
+            SaveAsProjectRequest(target, replace_existing=False)
+        )
+
+    assert raised.value.code is ProjectStorageErrorCode.TARGET_EXISTS
+    assert storage.read_file(target) == existing_bytes
+    assert session.state.path == before.path
+    assert session.state.source_kind is before.source_kind
+    assert session.state.is_dirty is False
+
+
+def test_save_as_replace_existing_overwrites_target(tmp_path: Path) -> None:
+    source = tmp_path / "source.movix"
+    target = tmp_path / "overwrite.movix"
+    existing_bytes = b"old-content"
+    storage = FakeProjectStorage(
+        {
+            source: _project_bytes(make_linked_av_scenario().project),
+            target: existing_bytes,
+        }
+    )
+    session = DocumentSession(storage=storage)
+    session.open_project(OpenProjectRequest(source))
+
+    saved = session.save_project_as(
+        SaveAsProjectRequest(target, replace_existing=True)
+    )
+
+    assert saved.status is DocumentStatus.READY
+    assert saved.path == target
+    assert storage.read_file(target) != existing_bytes
+
+
+def test_standard_storage_save_as_publishes_canonical_movix_file(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "standard-source.movix"
+    target = tmp_path / "standard-target.movix"
+    source.write_bytes(_project_bytes(make_linked_av_scenario().project))
+    session = DocumentSession(storage=StandardLibraryProjectStorage())
+    session.open_project(OpenProjectRequest(source))
+    editing = session.timeline_edit_session
+    assert editing is not None
+    assert editing.move("clip-video-left", new_start=Time.seconds(2)).accepted
+
+    saved = session.save_project_as(
+        SaveAsProjectRequest(target, replace_existing=False)
+    )
+
+    assert not saved.is_dirty
+    assert saved.path == target
+    assert saved.source_kind is DocumentSourceKind.CANONICAL
+    restored = Project.load_json(target)
+    assert restored.get_timeline("timeline-1").get_item(
+        "clip-video-left"
+    ).timeline_range.start == Time.seconds(2)
+    source_bytes = source.read_bytes()
+    restored_source = Project.load_json(source)
+    assert restored_source.get_timeline("timeline-1").get_item(
+        "clip-video-left"
+    ).timeline_range.start == Time.seconds(0)
+
+
+def test_save_as_success_preserves_session_project_revision_and_history_identity(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "identity.movix"
+    target = tmp_path / "identity-target.movix"
+    storage = FakeProjectStorage(
+        {source: _project_bytes(make_linked_av_scenario().project)}
+    )
+    session = DocumentSession(
+        storage=storage,
+        operation_id_factory=_IdentityFactory("open", "save-as"),
+        session_id_factory=_IdentityFactory("stable-session"),
+    )
+    session.open_project(OpenProjectRequest(source))
+    editing = session.timeline_edit_session
+    project = session.current_project
+    assert editing is not None and project is not None
+    assert editing.move("clip-video-left", new_start=Time.seconds(1)).accepted
+    before = session.state
+    before_history_entries = editing.history.entries
+    before_history_object = editing.history
+
+    saved = session.save_project_as(
+        SaveAsProjectRequest(target, replace_existing=False)
+    )
+
+    assert saved.session_id == before.session_id == "stable-session"
+    assert saved.project_revision == before.project_revision
+    assert saved.project_id == before.project_id
+    assert saved.timeline_id == before.timeline_id
+    assert session.timeline_edit_session is editing
+    assert editing.history is before_history_object
+    assert editing.history.entries == before_history_entries
+    assert editing.history.saved_cursor == editing.history.cursor == 1
+    assert session.current_project is project
+
+
+def test_save_as_observes_uncached_project_change_before_publication(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "uncached.movix"
+    target = tmp_path / "uncached-target.movix"
+    storage = FakeProjectStorage(
+        {source: _project_bytes(make_linked_av_scenario().project)}
+    )
+    session = DocumentSession(storage=storage)
+    session.open_project(OpenProjectRequest(source))
+    project = session.current_project
+    assert project is not None
+    clean = session.state
+    session.guard_persistent_mutation()
+    project.create_timeline(name="Uncached", edit_rate=FrameRate(30, 1))
+
+    saved = session.save_project_as(
+        SaveAsProjectRequest(target, replace_existing=False)
+    )
+
+    assert not saved.is_dirty
+    assert saved.project_revision == clean.project_revision + 1
+    assert saved.path == target
+    assert saved.source_kind is DocumentSourceKind.CANONICAL
+    published = storage.read_file(target)
+    restored = Project.from_dict(json.loads(published))
+    assert any(t.name == "Uncached" for t in restored.timelines)
+
+
+@pytest.mark.parametrize(
+    ("phase", "code"),
+    [
+        (ProjectStoragePhase.WRITE, ProjectStorageErrorCode.WRITE_FAILED),
+        (ProjectStoragePhase.FLUSH, ProjectStorageErrorCode.WRITE_FAILED),
+        (ProjectStoragePhase.VERIFY, ProjectStorageErrorCode.VERIFY_FAILED),
+        (ProjectStoragePhase.WRITE, ProjectStorageErrorCode.PERMISSION_DENIED),
+        (ProjectStoragePhase.FLUSH, ProjectStorageErrorCode.DISK_FULL),
+        (
+            ProjectStoragePhase.PUBLISH,
+            ProjectStorageErrorCode.SHARING_VIOLATION,
+        ),
+        (ProjectStoragePhase.PUBLISH, ProjectStorageErrorCode.REPLACE_FAILED),
+        (
+            ProjectStoragePhase.PUBLISH,
+            ProjectStorageErrorCode.ATOMIC_PUBLISH_UNSUPPORTED,
+        ),
+    ],
+)
+def test_save_as_storage_failures_preserve_state_project_history_and_files(
+    tmp_path: Path,
+    phase: ProjectStoragePhase,
+    code: ProjectStorageErrorCode,
+) -> None:
+    """Normal storage failure: publication never completed, so the target file
+    is byte-for-byte unchanged. This is distinct from a port violation where
+    storage completed publication then returned a forged receipt.
+    """
+    source = tmp_path / "failure-source.movix"
+    target = tmp_path / "failure-target.movix"
+    source_bytes = _project_bytes(make_linked_av_scenario().project)
+    target_bytes = b"pre-existing-target-bytes"
+    storage = FakeProjectStorage(
+        {
+            source: source_bytes,
+            target: target_bytes,
+        }
+    )
+    session = DocumentSession(storage=storage)
+    session.open_project(OpenProjectRequest(source))
+    editing = session.timeline_edit_session
+    project = session.current_project
+    assert editing is not None and project is not None
+    assert editing.move("clip-video-left", new_start=Time.seconds(1)).accepted
+    before = session.state
+    before_project = project.to_dict()
+    before_entries = editing.history.entries
+    before_cursor = editing.history.cursor
+    before_saved_cursor = editing.history.saved_cursor
+    storage.fail_next(phase, code=code)
+
+    with pytest.raises(ProjectStorageError) as raised:
+        session.save_project_as(
+            SaveAsProjectRequest(target, replace_existing=True)
+        )
+
+    assert raised.value.code is code
+    assert _active_truth(session.state) == _active_truth(before)
+    assert session.state.last_error is not None
+    assert session.state.last_error.code == code.value
+    assert project.to_dict() == before_project
+    assert editing.history.entries == before_entries
+    assert editing.history.cursor == before_cursor
+    assert editing.history.saved_cursor == before_saved_cursor
+    assert storage.read_file(source) == source_bytes
+    assert storage.read_file(target) == target_bytes
+
+
+@pytest.mark.parametrize("mismatch", ["operation", "hash", "replace", "target"])
+def test_save_as_rejects_mismatched_receipt_without_advancing_baseline(
+    tmp_path: Path,
+    mismatch: str,
+) -> None:
+    """Port violation boundary: storage completed publication then returned a
+    forged receipt. App must reject the receipt and not advance path/source/
+    schema/baseline/history, but it cannot roll back the external target that
+    the storage already published. This is distinct from a normal storage
+    failure where publication never completed and the target file is unchanged.
+    """
+    source = tmp_path / f"mismatch-{mismatch}-source.movix"
+    target = tmp_path / f"mismatch-{mismatch}-target.movix"
+
+    def mutate(receipt: ProjectPublicationReceipt) -> ProjectPublicationReceipt:
+        if mismatch == "operation":
+            return replace(receipt, operation_id="stale-save-as-operation")
+        if mismatch == "hash":
+            return replace(receipt, published_sha256="0" * 64)
+        if mismatch == "replace":
+            return replace(receipt, replace_existing=not receipt.replace_existing)
+        return replace(
+            receipt,
+            target=receipt.target.with_name("different-target.movix"),
+        )
+
+    storage = _ReceiptMutatingStorage(
+        {source: _project_bytes(make_linked_av_scenario().project)},
+        mutate,
+    )
+    session = DocumentSession(storage=storage)
+    session.open_project(OpenProjectRequest(source))
+    editing = session.timeline_edit_session
+    assert editing is not None
+    assert editing.move("clip-video-left", new_start=Time.seconds(1)).accepted
+
+    with pytest.raises((DocumentSessionError, ProjectStorageError)) as raised:
+        session.save_project_as(
+            SaveAsProjectRequest(target, replace_existing=False)
+        )
+
+    if mismatch == "operation":
+        assert isinstance(raised.value, DocumentSessionError)
+        assert raised.value.code is DocumentSessionErrorCode.OPERATION_STALE
+    else:
+        assert isinstance(raised.value, ProjectStorageError)
+        assert raised.value.code is ProjectStorageErrorCode.VERIFY_FAILED
+    assert session.state.status is DocumentStatus.READY
+    assert session.state.is_dirty
+    assert session.state.path == source
+    assert session.state.source_kind is DocumentSourceKind.CANONICAL
+    assert editing.history.saved_cursor == 0
+    # The fake storage completed publication before returning the forged
+    # receipt. App rejects the receipt but cannot roll back the external
+    # target; this is a storage port violation, not a normal failure.
+    assert target in storage.paths
+
+
+def test_save_as_rejects_stale_session_receipt_without_advancing_baseline(
+    tmp_path: Path,
+) -> None:
+    """Port violation boundary: storage completed publication, then a stale
+    session identity was injected before the receipt returned. App must reject
+    the stale receipt and not advance path/source/schema/baseline/history, but
+    it cannot roll back the external target that the storage already published.
+    """
+    source = tmp_path / "stale-session-source.movix"
+    target = tmp_path / "stale-session-target.movix"
+    storage = _StaleSessionReceiptStorage(
+        {source: _project_bytes(make_linked_av_scenario().project)}
+    )
+    session = DocumentSession(
+        storage=storage,
+        session_id_factory=_IdentityFactory("original-session"),
+    )
+    storage.session = session
+    session.open_project(OpenProjectRequest(source))
+    editing = session.timeline_edit_session
+    assert editing is not None
+    assert editing.move("clip-video-left", new_start=Time.seconds(1)).accepted
+
+    with pytest.raises(DocumentSessionError) as raised:
+        session.save_project_as(
+            SaveAsProjectRequest(target, replace_existing=False)
+        )
+
+    assert raised.value.code is DocumentSessionErrorCode.OPERATION_STALE
+    assert session.state.status is DocumentStatus.READY
+    assert session.state.session_id == "replacement-session"
+    assert session.state.is_dirty
+    assert session.state.path == source
+    assert editing.history.saved_cursor == 0
+    # The fake storage completed publication before the stale session was
+    # injected. App rejects the receipt but cannot roll back the external
+    # target; this is a storage port violation, not a normal failure.
+    assert target in storage.paths
+
+
+def test_save_as_does_not_resolve_paths_after_publish_returns(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = tmp_path / "post-publish-source.movix"
+    target = tmp_path / "post-publish-target.movix"
+    storage = _PostPublishResolveGuardStorage(
+        {source: _project_bytes(make_linked_av_scenario().project)}
+    )
+    session = DocumentSession(storage=storage)
+    session.open_project(OpenProjectRequest(source))
+    editing = session.timeline_edit_session
+    assert editing is not None
+    assert editing.move("clip-video-left", new_start=Time.seconds(1)).accepted
+    original_resolve = Path.resolve
+
+    def guard_resolve(value: Path, strict: bool = False) -> Path:
+        if storage.publish_returned:
+            raise AssertionError("Path.resolve called after Save As publication")
+        return original_resolve(value, strict=strict)
+
+    monkeypatch.setattr(Path, "resolve", guard_resolve)
+
+    saved = session.save_project_as(
+        SaveAsProjectRequest(target, replace_existing=False)
+    )
+
+    assert storage.publish_returned
+    assert saved.status is DocumentStatus.READY
+    assert not saved.is_dirty
+    assert saved.path == target
+
+
+def test_save_as_saving_rejects_mutations_and_document_reentry(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "saving-source.movix"
+    new_target = tmp_path / "blocked-new.movix"
+    save_as_target = tmp_path / "blocked-save-as.movix"
+    storage = _ReentrantSaveStorage(
+        {source: _project_bytes(make_linked_av_scenario().project)}
+    )
+    operation_ids = _IdentityFactory(
+        "open-saving-as",
+        "save-as-saving",
+        "must-not-be-consumed",
+    )
+    session = DocumentSession(
+        storage=storage,
+        operation_id_factory=operation_ids,
+    )
+    storage.session = session
+    session.open_project(OpenProjectRequest(source))
+    editing = session.timeline_edit_session
+    project = session.current_project
+    assert editing is not None and project is not None
+    assert editing.move("clip-video-left", new_start=Time.seconds(1)).accepted
+    coordinator = TimelineEditCoordinator(
+        project=project,
+        timeline_id=session.state.timeline_id,
+        editing_session=editing,
+    )
+
+    def verify_reentrant_gates(_request: ProjectPublishRequest) -> None:
+        before_project = project.to_dict()
+        before_entries = editing.history.entries
+        before_cursor = editing.history.cursor
+        before_saved_cursor = editing.history.saved_cursor
+        before_state = session.state
+        before_effects = storage.effects
+        edit_results = (
+            editing.move("clip-video-left", new_start=Time.seconds(3)),
+            editing.trim_start("clip-video-left", new_start=Time.seconds(1)),
+            editing.trim_end("clip-video-left", new_end=Time.seconds(8)),
+            editing.delete("clip-video-left"),
+            editing.split("clip-video-left", at=Time.seconds(4)),
+            editing.undo(),
+            editing.redo(),
+        )
+        for result in edit_results:
+            assert not result.accepted
+            assert isinstance(result.error, EditingError)
+            assert result.error.code == DocumentSessionErrorCode.SAVING.value
+        coordinated = coordinator.apply_move_intent(
+            MoveClipIntent("clip-video-left", Time.seconds(3))
+        )
+        assert not coordinated.accepted
+        assert isinstance(coordinated.error, EditingError)
+        assert coordinated.error.code == DocumentSessionErrorCode.SAVING.value
+        for operation in (
+            lambda: session.new_project(
+                NewProjectRequest(
+                    new_target,
+                    "Blocked",
+                    replace_existing=False,
+                    discard_dirty=True,
+                )
+            ),
+            lambda: session.open_project(
+                OpenProjectRequest(source, discard_dirty=True)
+            ),
+            session.save_project,
+            lambda: session.save_project_as(
+                SaveAsProjectRequest(save_as_target, replace_existing=False)
+            ),
+            session.guard_persistent_mutation,
+            session.refresh_project_state,
+        ):
+            with pytest.raises(DocumentSessionError) as raised:
+                operation()
+            assert raised.value.code is DocumentSessionErrorCode.SAVING
+            assert session.state == before_state
+        assert project.to_dict() == before_project
+        assert editing.history.entries == before_entries
+        assert editing.history.cursor == before_cursor
+        assert editing.history.saved_cursor == before_saved_cursor
+        assert storage.effects == before_effects
+
+    storage.on_publish = verify_reentrant_gates
+
+    saved = session.save_project_as(
+        SaveAsProjectRequest(
+            tmp_path / "save-as-success.movix", replace_existing=False
+        )
+    )
+
+    assert saved.status is DocumentStatus.READY
+    assert not saved.is_dirty
+    assert saved.source_kind is DocumentSourceKind.CANONICAL
+    assert operation_ids.calls == 2
+
+
+def test_save_as_target_normalization_failure_restores_ready_without_io(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = tmp_path / "norm-fail-source.movix"
+    target = tmp_path / "norm-fail-target.movix"
+    storage = FakeProjectStorage(
+        {source: _project_bytes(make_linked_av_scenario().project)}
+    )
+    session = DocumentSession(storage=storage)
+    session.open_project(OpenProjectRequest(source))
+    before = session.state
+    effects = storage.effects
+
+    def fail_resolve(_path: Path, strict: bool = False) -> Path:
+        del strict
+        raise PermissionError("injected Save As target normalization failure")
+
+    monkeypatch.setattr(Path, "resolve", fail_resolve)
+
+    with pytest.raises(DocumentSessionError) as raised:
+        session.save_project_as(
+            SaveAsProjectRequest(target, replace_existing=False)
+        )
+
+    assert raised.value.code is DocumentSessionErrorCode.PERMISSION_DENIED
+    assert raised.value.phase == "prepare"
+    assert storage.effects == effects
+    assert _active_truth(session.state) == _active_truth(before)
+    assert session.state.last_error is not None
+    assert (
+        session.state.last_error.code
+        == DocumentSessionErrorCode.PERMISSION_DENIED.value
+    )
 
 
 def _open_linked_session(tmp_path: Path) -> DocumentSession:

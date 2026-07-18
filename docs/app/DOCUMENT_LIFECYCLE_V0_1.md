@@ -4,8 +4,8 @@
 
 - 契约版本：`movix.document_lifecycle.v0.1`。
 - 设计阶段：Movix v2 v0.12.2 实现前设计评审。
-- 状态：本契约已于2026-07-17经用户审阅通过，新工程`FrameRate(30, 1)`政策已确认；2026-07-18 Batch A已完成Project snapshot与storage基础，Batch B1已完成DocumentSession基础、New/Open与完整dirty，Batch B2a已完成SAVING状态、持久mutation前置门禁与canonical Save。Save As publication、Close/Exit、command-state、child coordinator生命周期和Qt产品壳仍未实现。
-- 公共入口：`movix.app`；storage实际类型见第7.1节，Batch B1/B2a实际生命周期类型和方法见第4、8.4节。后续批次不得用当前类型边界提前声称Save As/Close/Qt能力已经存在。
+- 状态：本契约已于2026-07-17经用户审阅通过，新工程`FrameRate(30, 1)`政策已确认；2026-07-18 Batch A已完成Project snapshot与storage基础，Batch B1已完成DocumentSession基础、New/Open与完整dirty，Batch B2a已完成SAVING状态、持久mutation前置门禁与canonical Save，Batch B2b已完成Save As publication（`SaveAsProjectRequest`、`save_project_as()`、扩展名规范化、replace intent、clean/dirty CANONICAL/LEGACY/RECOVERED路由、storage失败与stale receipt原子性）。Close/Exit、command-state、child coordinator生命周期和Qt产品壳仍未实现。
+- 公共入口：`movix.app`；storage实际类型见第7.1节，Batch B1/B2a/B2b实际生命周期类型和方法见第4、8.4、8.5节。后续批次不得用当前类型边界提前声称Close/Exit/Qt能力已经存在。
 - 前置契约：Project JSON v0.2、editing history、A/V preview coordination、export coordination。
 
 本文固定第一代单工程桌面产品的活动文档会话、完整 dirty baseline、New/Open/Save/Save As/Close/Exit、原子工程 publication、command-state 和新工程 edit rate 产品政策。它是 app 层长期行为契约，不替代 Project JSON、Core editing、preview 或 export 契约。
@@ -23,7 +23,7 @@
 - `ExportCoordinator`在start时冻结immutable plan，运行期间Project edit/undo/redo/save不改该plan；close会请求协作取消并同步等待worker，第三方调用没有强杀保证；
 - Project JSON v0.2已经稳定持久化`Timeline.edit_rate`，因此本设计不需要schema变更。
 
-这些条目描述当前实现；DocumentSession当前只覆盖基础状态、New/Open、完整dirty与canonical Save，不把局部bootstrap helper或后续Save As/Close/Qt行为描述为已经存在。
+这些条目描述当前实现；DocumentSession当前只覆盖基础状态、New/Open、完整dirty、canonical Save与Save As publication，不把局部bootstrap helper或后续Close/Exit/Qt行为描述为已经存在。
 
 ## 2. 目标与非目标
 
@@ -75,7 +75,7 @@ movix.app DocumentSession
 
 ## 4. DocumentSession 概念模型
 
-Batch B1的公开Python名称已固定为`DocumentSession`、`DocumentState`、`DocumentStatus`、`DocumentSourceKind`、`DocumentError`、`DocumentSessionError`、`DocumentSessionErrorCode`、`NewProjectRequest`与`OpenProjectRequest`，均从`movix.app`显式导出。New/Open请求以`discard_dirty: bool = False`明确表达Discard授权；dirty且未授权时在operation identity与`OPENING`之前返回`document_dirty_confirmation_required`，不改变任何状态或error。Batch B2a在同一`DocumentSession`上公开无payload的`save_project()`与`guard_persistent_mutation()`，并实际执行`DocumentStatus.SAVING`；新增稳定code为`document_saving`、`document_clean`与`document_save_as_required`。`DocumentStatus.CLOSING/CLOSED`与`DocumentSourceKind.RECOVERED`仍只建立类型边界，不代表对应流程已实现。
+Batch B1的公开Python名称已固定为`DocumentSession`、`DocumentState`、`DocumentStatus`、`DocumentSourceKind`、`DocumentError`、`DocumentSessionError`、`DocumentSessionErrorCode`、`NewProjectRequest`、`OpenProjectRequest`与`SaveAsProjectRequest`，均从`movix.app`显式导出。New/Open请求以`discard_dirty: bool = False`明确表达Discard授权；dirty且未授权时在operation identity与`OPENING`之前返回`document_dirty_confirmation_required`，不改变任何状态或error。Batch B2a在同一`DocumentSession`上公开无payload的`save_project()`与`guard_persistent_mutation()`，并实际执行`DocumentStatus.SAVING`；新增稳定code为`document_saving`、`document_clean`与`document_save_as_required`。Batch B2b新增`save_project_as(request: SaveAsProjectRequest) -> DocumentState`，`SaveAsProjectRequest`为不可变`target: Path`+`replace_existing: bool`，CANONICAL/LEGACY/RECOVERED无论clean/dirty均允许，成功后切换path/source/schema/baseline、调用`mark_saved()`、session_id不变、project_revision不递增、state_revision正常递增。`DocumentStatus.CLOSING/CLOSED`与`DocumentSourceKind.RECOVERED`仍只建立类型边界，不代表对应流程已实现。
 
 ### 4.1 DocumentStatus
 
@@ -253,11 +253,13 @@ publish(snapshot, target, replace_existing, operation_id) -> PublicationReceipt
 
 `LoadedProjectCandidate` 至少包含完整合法 Project、observed schema、resolved path 和 main Timeline ID。`PublicationReceipt` 至少包含 target、published snapshot signature、replace intent、publication method 和如实声明的 durability level。
 
-Batch A的公开Python映射已经固定为`ProjectSnapshot`/`create_project_snapshot()`、`ProjectLoadRequest`、`ProjectPublishRequest`、`LoadedProjectCandidate`、`ProjectPublicationReceipt`、`ProjectStorageError`、`ProjectStoragePort`、`FakeProjectStorage`和`StandardLibraryProjectStorage`，均由`movix.app`显式导出。Batch B1/B2a的DocumentSession消费该边界实现New/Open/canonical Save；没有修改snapshot/storage算法或提前实现Save As/Close。
+Batch A的公开Python映射已经固定为`ProjectSnapshot`/`create_project_snapshot()`、`ProjectLoadRequest`、`ProjectPublishRequest`、`LoadedProjectCandidate`、`ProjectPublicationReceipt`、`ProjectStorageError`、`ProjectStoragePort`、`FakeProjectStorage`和`StandardLibraryProjectStorage`，均由`movix.app`显式导出。Batch B1/B2a/B2b的DocumentSession消费该边界实现New/Open/canonical Save/Save As；没有修改snapshot/storage算法或提前实现Close。
 
 Batch B1的New在调用storage前先规范化并冻结publication target，验证main Timeline与候选session identity，构造唯一`TimelineEditSession`并准备完整activation；规范target直接进入`ProjectPublishRequest`。publication返回后的receipt acceptance只比较类型、operation identity、snapshot SHA-256、replace intent和预先冻结的绝对target，不再调用`resolve()`、`exists()`、`stat()`或`samefile()`；成功后只提交预先准备的内存状态。候选session identity在publication失败时不进入公开`DocumentState`。
 
-Batch B2a的Save先用真实Project snapshot接收可能尚未刷新的持久变化并与saved baseline比较；所有source kind在clean时均返回`document_clean`且不生成operation identity或执行I/O，dirty后才按source kind路由。dirty LEGACY/RECOVERED返回`document_save_as_required`，只有dirty CANONICAL生成operation identity并进入SAVING，再重新构造并冻结请求snapshot、session identity、规范target、`replace_existing=True`和成功后的active baseline。publication返回后复用同一纯receipt字段校验，再纯值核对当前session/operation/active identity；成功提交只执行history `mark_saved()`、baseline/current snapshot替换和READY状态更新。失败或stale不推进baseline/history，已发布却返回伪造receipt的端口违约只结构化拒绝而不尝试回滚外部提交。
+Batch B2a的Save先用真实Project snapshot接收可能尚未刷新的持久变化并与saved baseline比较；所有source kind在clean时均返回`document_clean`且不生成operation identity或执行I/O，dirty后才按source kind路由。dirty LEGACY/RECOVERED返回`document_save_as_required`，只有dirty CANONICAL生成operation identity并进入SAVING，再重新构造并冻结请求snapshot、session identity、规范target、`replace_existing=True`和成功后的active baseline。publication返回后复用同一纯receipt字段校验，再纯值核对当前session/operation/active identity；成功提交只执行history `mark_saved()`、baseline/current snapshot替换和READY状态更新。正常storage failure（publication未完成）不推进baseline/history，原工程文件与目标既有文件byte-for-byte不变；若storage已完成publication却返回伪造/mismatched receipt，app只结构化拒绝并保持原active session的path/source/schema/baseline/history/dirty，但不尝试回滚外部已发布的target——这是storage端口违约边界，不等于正常failure的文件不变保证。
+
+Batch B2b的Save As在`_require_save_candidate()`通过后先用真实Project snapshot接收尚未刷新的持久变化，然后进入SAVING并冻结请求snapshot、session identity与规范化绝对target。`SaveAsProjectRequest`在DTO构造时即完成纯文件名/扩展名规范化（`project`→`project.movix`、`project.MOVIX`→`project.movix`、`project.json`→`project.movix`、`project.movix.json`→`project.movix`，其他后缀替换为`.movix`），相对路径在构造时直接拒绝；DTO构造不执行任何文件系统I/O，父目录`resolve(strict=False)`仍在`save_project_as()`的publication preparation阶段执行以便映射结构化路径错误。`replace_existing`必须显式传入，false为竞态安全no-clobber，true才允许replace。CANONICAL/LEGACY/RECOVERED无论clean/dirty均进入同一publication路径。publication返回后复用B2a的纯receipt校验（operation_id、SHA-256、replace intent、target identity）和session/operation/active identity纯值核对；成功提交切换active path为新target、source kind为CANONICAL、observed schema为v0.2、baseline为冻结snapshot，调用history `mark_saved()`，session_id不变，project_revision不因Save As本身递增，state_revision正常递增。正常storage failure（publication未完成）保持原path/source/schema/baseline/history/dirty，原工程文件与目标既有文件byte-for-byte不变；若storage已完成publication却返回伪造/mismatched receipt或测试注入stale session，app只结构化拒绝并保持原active session，但不尝试回滚外部已发布的target。
 
 Qt 不实现或调用该端口；Core 也不依赖它。现有 `Project.save_json()/load_json()` 可以作为序列化/解析能力被 adapter 复用，但当前直接覆盖式 `TimelineEditCoordinator.save_project()` 不能作为产品 Save。
 
@@ -358,12 +360,18 @@ JSON损坏、unsupported schema、缺main Timeline或其他校验失败只更新
 
 ### 8.5 Save As
 
-- CANONICAL、LEGACY、RECOVERED均可调用；
-- dialog cancel没有I/O，不改变任何状态；
-- target必须规范为`.movix`，existing target覆盖需显式确认；
+Batch B2b已实现`DocumentSession.save_project_as(request: SaveAsProjectRequest) -> DocumentState`，公开不可变请求类型`SaveAsProjectRequest(target: Path, replace_existing: bool)`从`movix.app`显式导出。实现规则：
+
+- CANONICAL、LEGACY、RECOVERED均可调用，无论clean或dirty；
+- dialog cancel没有I/O，不改变任何状态（调用方在Qt层完成）；
+- `SaveAsProjectRequest`在DTO构造时即完成纯文件名/扩展名规范化（不执行文件系统I/O），构造后`request.target`即为规范化后的绝对`.movix`路径；父目录`resolve(strict=False)`仍在`save_project_as()`的publication preparation阶段执行；
+- 扩展名规范化规则：`project`→`project.movix`（追加）、`project.MOVIX`→`project.movix`（casefold后缀）、`project.json`→`project.movix`（替换后缀）、`project.movix.json`→`project.movix`（剥离`.json`并casefold）、其他后缀→`project.movix`（替换后缀）；相对路径在请求构造时直接拒绝；
+- existing target覆盖只由`replace_existing: bool`表达且必须显式传入；
 - 成功publication后才把active path切到新target、source kind切为CANONICAL、observed schema切为v0.2并更新baseline/clean；
-- 失败时旧path/source kind/baseline/history/Project/dirty全部保持，旧文件和目标既有文件byte-for-byte不变；
-- Save As不是Project clone或多文档打开；成功后当前session继续使用新path，`session_id`不变、`state_revision`递增；Project内容未变，因此`project_revision`不递增。
+- 正常storage failure（publication未完成）保持旧path/source kind/baseline/history/Project/dirty，旧文件和目标既有文件byte-for-byte不变；
+- 若storage已完成publication却返回伪造/mismatched receipt或测试注入stale session，app只结构化拒绝并保持原active session的path/source/schema/baseline/history/dirty，但不尝试回滚外部已发布的target——这是storage端口违约边界，不等于正常failure的文件不变保证；
+- Save As不是Project clone或多文档打开；成功后当前session继续使用新path，`session_id`不变、`state_revision`递增；Project内容未变，因此`project_revision`不递增；
+- 复用B2a的SAVING状态、mutation guard、冻结请求snapshot/session/operation/target、storage failure handler和stale receipt纯值校验。
 
 ### 8.6 Close Project 与 Exit
 
@@ -675,9 +683,9 @@ Windows和至少一个Linux开发环境的真实窗口smoke仍是v0.12最终门�
 
 停止条件：
 
-1. 实现超出当前Batch B2a授权，提前进入Save As publication、Close/Exit、child coordinator生命周期、command-state或Qt产品壳；
+1. 实现超出当前Batch B2b授权，提前进入Close/Exit、child coordinator生命周期、command-state或Qt产品壳；
 2. 实现需要Qt直接读写Project JSON、设置dirty boolean或计算frame/source/PTS/sample/encoding；
-3. Save无法做到verified sibling temp +明确atomic publication，或失败会推进baseline/覆盖旧文件；
+3. Save或Save As无法做到verified sibling temp +明确atomic publication，或失败会推进baseline/覆盖旧文件；
 4. history cursor被当作完整dirty truth；
 5. stale result/command能跨session改变状态；
 6. child worker不能协作close却被UI报告已关闭；
@@ -687,4 +695,4 @@ Windows和至少一个Linux开发环境的真实窗口smoke仍是v0.12最终门�
 
 DocumentSession、完整dirty、原子保存、工程切换、command-state、identity/stale、模块边界和验收场景已经收敛并通过用户审阅。新工程固定30/1已经确认为产品政策；v0.12.3 Add to Timeline必须按第11.4节显式复用既有Core conform契约。
 
-设计评审门槛已经满足。2026-07-18 Batch A已落实Project snapshot与storage基础，Batch B1已落实DocumentSession基础、New/Open与完整dirty，Batch B2a已落实SAVING状态、持久mutation前置门禁和canonical Save，并固定clean source统一返回`document_clean`、dirty LEGACY/RECOVERED路由Save As；当前全量自动基线为827 passed、0 skipped。Save As publication仍待Batch B2b，Close/Exit、child coordinator生命周期、command-state、Qt产品壳及其余v0.12.2行为仍须后续明确授权和实施，当前不得把完整Batch B2、完整DocumentSession或v0.12.2标记为完成。
+设计评审门槛已经满足。2026-07-18 Batch A已落实Project snapshot与storage基础，Batch B1已落实DocumentSession基础、New/Open与完整dirty，Batch B2a已落实SAVING状态、持久mutation前置门禁和canonical Save，Batch B2b已落实Save As publication（`SaveAsProjectRequest`、`save_project_as()`、扩展名规范化、replace intent、clean/dirty CANONICAL/LEGACY/RECOVERED路由、storage失败与stale receipt原子性），并固定clean source统一返回`document_clean`、dirty LEGACY/RECOVERED路由Save As；当前全量自动基线为878 passed、0 skipped。Close/Exit、child coordinator生命周期、command-state、Qt产品壳及其余v0.12.2行为仍须后续明确授权和实施，当前不得把完整Batch B2、完整DocumentSession或v0.12.2标记为完成。
