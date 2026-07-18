@@ -4,8 +4,8 @@
 
 - 契约版本：`movix.document_lifecycle.v0.1`。
 - 设计阶段：Movix v2 v0.12.2 实现前设计评审。
-- 状态：本契约已于2026-07-17经用户审阅通过，新工程`FrameRate(30, 1)`政策已确认；v0.12.2代码实现未授权。
-- 未来公共入口：`movix.app`；本文不预先规定最终 Python 文件名或类名。
+- 状态：本契约已于2026-07-17经用户审阅通过，新工程`FrameRate(30, 1)`政策已确认；2026-07-18首个实施批次已单独授权并完成Project snapshot与storage基础，完整DocumentSession和Qt产品壳仍未实现。
+- 公共入口：`movix.app`；首批storage实际类型见第7.1节，其余生命周期类型名仍不由本文预先规定。
 - 前置契约：Project JSON v0.2、editing history、A/V preview coordination、export coordination。
 
 本文固定第一代单工程桌面产品的活动文档会话、完整 dirty baseline、New/Open/Save/Save As/Close/Exit、原子工程 publication、command-state 和新工程 edit rate 产品政策。它是 app 层长期行为契约，不替代 Project JSON、Core editing、preview 或 export 契约。
@@ -18,8 +18,8 @@
 
 - `EditHistory.is_dirty`与`TimelineEditSession.is_dirty`只比较history cursor和local saved cursor；Timeline undo回保存点有效，但import/relink等非history Project mutation没有完整document baseline；
 - `TimelineEditCoordinator.save_project()`当前直接调用`Project.save_json()`后`mark_saved()`，不能作为产品级原子Save；
-- desktop bootstrap已有同目录temp + `os.replace()`的局部原子保存helper，测试覆盖write/replace失败保护旧目标；它尚未统一New/Open/Save As、完整round-trip验证、source kind、dirty与session stale隔离；
-- Open当前通过`Project.load_json()`读取，v0.1可内存迁移为v0.2且不自动改写源文件；产品层尚无legacy强制Save As会话；
+- desktop bootstrap已复用app公开Project storage adapter，不再持有第二套局部原子保存helper；该adapter已覆盖完整round-trip、verified sibling temp、replace/no-clobber和结构化错误，但bootstrap仍不等于New/Open/Save As、source kind、dirty或session stale隔离；
+- desktop bootstrap open已复用Project storage adapter读取，v0.1仍只在内存迁移为v0.2且不自动改写源文件；产品层尚无DocumentSession Open和legacy强制Save As会话；
 - `ExportCoordinator`在start时冻结immutable plan，运行期间Project edit/undo/redo/save不改该plan；close会请求协作取消并同步等待worker，第三方调用没有强杀保证；
 - Project JSON v0.2已经稳定持久化`Timeline.edit_rate`，因此本设计不需要schema变更。
 
@@ -250,6 +250,8 @@ publish(snapshot, target, replace_existing, operation_id) -> PublicationReceipt
 ```
 
 `LoadedProjectCandidate` 至少包含完整合法 Project、observed schema、resolved path 和 main Timeline ID。`PublicationReceipt` 至少包含 target、published snapshot signature、replace intent、publication method 和如实声明的 durability level。
+
+首个实施批次的公开Python映射已经固定为`ProjectSnapshot`/`create_project_snapshot()`、`ProjectLoadRequest`、`ProjectPublishRequest`、`LoadedProjectCandidate`、`ProjectPublicationReceipt`、`ProjectStorageError`、`ProjectStoragePort`、`FakeProjectStorage`和`StandardLibraryProjectStorage`，均由`movix.app`显式导出。此映射只落实本节storage边界，不预先实现DocumentSession状态机。
 
 Qt 不实现或调用该端口；Core 也不依赖它。现有 `Project.save_json()/load_json()` 可以作为序列化/解析能力被 adapter 复用，但当前直接覆盖式 `TimelineEditCoordinator.save_project()` 不能作为产品 Save。
 
@@ -663,7 +665,7 @@ Windows和至少一个Linux开发环境的真实窗口smoke仍是v0.12最终门�
 
 停止条件：
 
-1. 用户尚未单独授权v0.12.2代码实现；
+1. 实现超出用户当前单独授权的Project snapshot与storage基础批次，提前进入完整DocumentSession、command-state或Qt产品壳；
 2. 实现需要Qt直接读写Project JSON、设置dirty boolean或计算frame/source/PTS/sample/encoding；
 3. Save无法做到verified sibling temp +明确atomic publication，或失败会推进baseline/覆盖旧文件；
 4. history cursor被当作完整dirty truth；
@@ -675,4 +677,4 @@ Windows和至少一个Linux开发环境的真实窗口smoke仍是v0.12最终门�
 
 DocumentSession、完整dirty、原子保存、工程切换、command-state、identity/stale、模块边界和验收场景已经收敛并通过用户审阅。新工程固定30/1已经确认为产品政策；v0.12.3 Add to Timeline必须按第11.4节显式复用既有Core conform契约。
 
-设计评审门槛已经满足，但这不授权代码实现。只有用户下一步单独明确授权后，v0.12.2代码实现才可以开始。
+设计评审门槛已经满足。2026-07-18首个受限实施批次只落实Project snapshot与storage基础；完整DocumentSession、command-state、Qt产品壳及其余v0.12.2行为仍须后续明确授权和实施，当前不得把v0.12.2标记为完成。

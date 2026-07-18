@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from os import PathLike, replace
+from os import PathLike
 from pathlib import Path
-from tempfile import NamedTemporaryFile
+from uuid import uuid4
 
 from movix.core import (
     AudioStream,
@@ -22,6 +22,12 @@ from movix.media import (
     probe_local_media,
 )
 
+from .project_snapshot import create_project_snapshot
+from .project_storage import (
+    ProjectLoadRequest,
+    ProjectPublishRequest,
+    StandardLibraryProjectStorage,
+)
 from .timeline_editing import TimelineEditCoordinator
 
 
@@ -165,7 +171,13 @@ def open_project_for_editing(
     timeline_id: EntityId | None = None,
 ) -> TimelineEditCoordinator:
     path = Path(project_json_path).resolve()
-    project = Project.load_json(path)
+    candidate = StandardLibraryProjectStorage().load_candidate(
+        ProjectLoadRequest(
+            path=path,
+            operation_id=f"bootstrap-open-{uuid4().hex}",
+        )
+    )
+    project = candidate.project
     resolved_timeline_id = timeline_id or project.main_timeline_id
     if resolved_timeline_id is None:
         raise ValueError("Project has no main Timeline; timeline_id is required")
@@ -223,26 +235,14 @@ def _save_project_atomically(
     overwrite_existing: bool,
 ) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
-    if target.exists() and not overwrite_existing:
-        raise FileExistsError(f"Project JSON already exists: {target}")
-    temporary_path: Path | None = None
-    try:
-        with NamedTemporaryFile(
-            mode="wb",
-            prefix=f".{target.name}.",
-            suffix=".tmp",
-            dir=target.parent,
-            delete=False,
-        ) as temporary:
-            temporary_path = Path(temporary.name)
-        project.save_json(temporary_path)
-        if target.exists() and not overwrite_existing:
-            raise FileExistsError(f"Project JSON already exists: {target}")
-        replace(temporary_path, target)
-        temporary_path = None
-    finally:
-        if temporary_path is not None:
-            temporary_path.unlink(missing_ok=True)
+    StandardLibraryProjectStorage().publish(
+        ProjectPublishRequest(
+            snapshot=create_project_snapshot(project),
+            target=target,
+            replace_existing=overwrite_existing,
+            operation_id=f"bootstrap-save-{uuid4().hex}",
+        )
+    )
 
 
 __all__ = [

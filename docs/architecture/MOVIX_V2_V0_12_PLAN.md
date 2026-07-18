@@ -3,8 +3,8 @@
 ## 1. 文档状态
 
 - 状态：设计已于 2026-07-17 经战略总对话确认。
-- 实施授权：未授权。本计划的确认不授权任何 Python/Qt 实现、依赖变更或 Git 提交。
-- 子阶段状态：v0.12.1 已于2026-07-17完成推荐设计并经用户审阅接受；v0.12.2实现前Document Lifecycle契约已于同日经用户审阅通过，新工程`FrameRate(30, 1)`政策已确认。Light/Dark、DPI和真实窗口手感留待实现后人工验收；Python/Qt实现仍未授权。
+- 实施授权：2026-07-18仅单独授权v0.12.2首个“Project snapshot与storage基础”实施批次；完整DocumentSession、Qt产品壳和后续批次未授权。本计划的确认本身不授权其他Python/Qt实现、依赖变更或Git提交。
+- 子阶段状态：v0.12.1 已于2026-07-17完成推荐设计并经用户审阅接受；v0.12.2实现前Document Lifecycle契约已于同日经用户审阅通过，新工程`FrameRate(30, 1)`政策已确认。首个实施批次已建立snapshot、storage端口/fake/标准库adapter并由bootstrap复用，但v0.12.2整体仍未完成；Light/Dark、DPI和真实窗口手感留待对应实现后人工验收。
 - 前置状态：v0.1–v0.11 均已完成；v0.11.3 与 v0.11 已于 2026-07-16 完成自动、真实导出和 Windows 交互人工验收。
 - 阶段重划：v0.12 不承担正式发布、安装包、签名、升级渠道、受控发行 runtime 或发布法律审批。上述内容整体延后到用户明确决定正式发布时的独立阶段。
 - 真实来源：产品与架构边界以当前 Product/Architecture 文档及 ADR 为准；公开格式和行为以长期契约与契约测试为准；当前实现以代码与测试结果为准；当前阶段状态以 `docs/PROJECT_CONTEXT.md` 为准。
@@ -849,11 +849,11 @@ v0.12.2评审和实现应逐项验收：
 
 本节已经固定主窗口、默认布局、尺寸/缩放/折叠、区域职责、菜单/Toolbar/快捷键、主链路、状态/恢复、焦点/选择、反馈层级、长任务、状态所有权、跨平台/DPI和v0.12.2验收条件。
 
-v0.12.1 已完成并经用户审阅接受，满足进入 v0.12.2 纯设计评审的条件。Light/Dark、DPI 和真实窗口手感属于实现后的人工验收，不阻塞设计授权；v0.12.2 实现仍需在纯设计评审完成后获得单独授权。
+v0.12.1 已完成并经用户审阅接受，满足进入 v0.12.2 纯设计评审的条件。Light/Dark、DPI 和真实窗口手感属于实现后的人工验收，不阻塞设计授权；后续仅首个Project snapshot与storage基础批次获得了单独授权，v0.12.2其余实现仍须继续按批次授权。
 
 ### 11.2 v0.12.2 产品外壳、主题与工程生命周期
 
-当前状态：实现前设计已于2026-07-17经用户审阅通过，详见`../app/DOCUMENT_LIFECYCLE_V0_1.md`；新工程固定`30/1`已确认。该确认不授权代码实现，下一步仍须用户单独明确授权。
+当前状态：实现前设计已于2026-07-17经用户审阅通过，详见`../app/DOCUMENT_LIFECYCLE_V0_1.md`；新工程固定`30/1`已确认。2026-07-18仅首个Project snapshot与storage基础批次获得单独授权并落地，完整DocumentSession和Qt产品壳仍未实现。
 
 #### 11.2.1 实现前设计评审结论
 
@@ -909,11 +909,11 @@ Command-state固定为同一不可变projection：稳定`command_id`、`enabled`
 - VFR/unknown使用`NONE`并继续按raw PTS zero-order hold；该影响回写不授权v0.12.2实现import或conform；
 - v0.12不允许创建后修改edit rate。
 
-取舍、逐cadence后果和既有Core conform影响见app契约第11节。用户另行授权v0.12.2前不得修改bootstrap当前默认或开始Python/Qt实现。
+取舍、逐cadence后果和既有Core conform影响见app契约第11节。当前受限storage批次不得修改bootstrap的`25/1`默认或开始DocumentSession、Qt产品壳、import或conform实现。
 
 #### 11.2.2 经授权后的实现范围
 
-前置门槛中，v0.12.1设计审阅、app长期契约审阅和新工程edit rate产品决定均已满足；当前只等待用户单独明确授权v0.12.2代码实现。
+前置门槛中，v0.12.1设计审阅、app长期契约审阅和新工程edit rate产品决定均已满足；首个Project snapshot与storage基础批次已单独授权实施。后续DocumentSession、Qt产品壳及本节其余范围仍须继续按批次明确授权。
 
 范围：
 
@@ -1053,4 +1053,4 @@ v0.12 的总边界是桌面产品 UI、工程生命周期和错误恢复，不�
 6. Windows/Linux 保持同一平台无关语义并完成开发兼容验证，但不做安装包或正式支持声明。
 7. 转场、特效、关键帧、通用 render graph、插件系统和 QML 均不属于 v0.12。
 8. 正式发布所需的系统版本、渠道、installer、签名、PySide6 许可和受控媒体 runtime 全部延后。
-9. v0.12.1已审阅接受；v0.12.2实现前Document Lifecycle契约与新工程30/1政策也已审阅确认，但代码实现仍须用户下一步单独明确授权。
+9. v0.12.1已审阅接受；v0.12.2实现前Document Lifecycle契约与新工程30/1政策也已审阅确认；当前仅Project snapshot与storage基础批次已实施，v0.12.2其余代码仍须后续明确授权。

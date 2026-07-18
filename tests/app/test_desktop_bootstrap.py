@@ -7,6 +7,8 @@ import pytest
 
 from movix.app import (
     LinkedAVBootstrapRequest,
+    ProjectStorageError,
+    ProjectStorageErrorCode,
     bootstrap_linked_av_project,
     open_project_for_editing,
 )
@@ -144,15 +146,20 @@ def test_bootstrap_temp_write_failure_never_overwrites_existing_project(
     target = tmp_path / "existing.movix.json"
     target.write_text("existing", encoding="utf-8")
 
-    def fail_after_partial_write(self: Project, path: object) -> None:
-        Path(path).write_text("partial", encoding="utf-8")
+    import movix.app.project_storage as storage_module
+
+    original_write = storage_module._write_bytes
+
+    def fail_after_partial_write(handle: object, payload: bytes) -> int:
+        original_write(handle, payload[:7])
         raise OSError("simulated save failure")
 
-    monkeypatch.setattr(Project, "save_json", fail_after_partial_write)
+    monkeypatch.setattr(storage_module, "_write_bytes", fail_after_partial_write)
 
-    with pytest.raises(OSError, match="simulated save failure"):
+    with pytest.raises(ProjectStorageError) as raised:
         bootstrap_linked_av_project(_request(target, overwrite=True))
 
+    assert raised.value.code is ProjectStorageErrorCode.WRITE_FAILED
     assert target.read_text(encoding="utf-8") == "existing"
     assert list(tmp_path.glob(".*.tmp")) == []
 
@@ -163,16 +170,17 @@ def test_bootstrap_replace_failure_never_overwrites_existing_project(
 ) -> None:
     target = tmp_path / "existing.movix.json"
     target.write_text("existing", encoding="utf-8")
-    import movix.app.bootstrap as bootstrap_module
+    import movix.app.project_storage as storage_module
 
     def fail_replace(source: object, destination: object) -> None:
         raise OSError("simulated replace failure")
 
-    monkeypatch.setattr(bootstrap_module, "replace", fail_replace)
+    monkeypatch.setattr(storage_module.os, "replace", fail_replace)
 
-    with pytest.raises(OSError, match="simulated replace failure"):
+    with pytest.raises(ProjectStorageError) as raised:
         bootstrap_linked_av_project(_request(target, overwrite=True))
 
+    assert raised.value.code is ProjectStorageErrorCode.REPLACE_FAILED
     assert target.read_text(encoding="utf-8") == "existing"
     assert list(tmp_path.glob(".*.tmp")) == []
 

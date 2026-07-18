@@ -16,6 +16,7 @@ from movix.app import (
     MonotonicPlaybackClock,
     PlaybackError,
     PlaybackPortFailure,
+    ProjectStorageError,
     TimelineEditCoordinator,
     TimelineEditResult,
     bootstrap_linked_av_project,
@@ -144,6 +145,13 @@ def main() -> int:
         project.validate()
     except CoreError as error:
         print(_format_core_error("Project JSON load failed", error), file=sys.stderr)
+        return 2
+    except ProjectStorageError as error:
+        print(
+            f"Project storage failed: {error.code.value} "
+            f"[{error.phase.value}]: {error}",
+            file=sys.stderr,
+        )
         return 2
     except OSError as error:
         print(f"Project JSON initialization failed: {error}", file=sys.stderr)

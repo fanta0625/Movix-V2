@@ -1,14 +1,21 @@
 from __future__ import annotations
 
+import builtins
 from dataclasses import replace
 import importlib.util
 import os
 import subprocess
 import sys
+from argparse import Namespace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 
+from movix.app import (
+    ProjectStorageError,
+    ProjectStorageErrorCode,
+    ProjectStoragePhase,
+)
 from movix.core import CoreError, Project
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -16,6 +23,7 @@ EXAMPLES = ROOT / "examples"
 if str(EXAMPLES) not in sys.path:
     sys.path.insert(0, str(EXAMPLES))
 
+import timeline_viewer
 from timeline_viewer import _formal_split_time, _load_project
 
 import pytest
@@ -51,6 +59,65 @@ class TimelineViewerProjectPathContractTests(TestCase):
                 _load_project(path)
 
             self.assertEqual(path.read_text(encoding="utf-8"), contents)
+
+
+def test_main_reports_structured_storage_error_before_qt_initialization(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    args = Namespace(
+        project_json=tmp_path / "project.movix",
+        bootstrap_media=tmp_path / "source.mp4",
+        video_stream_index=0,
+        audio_stream_index=1,
+        asset_start="0",
+        asset_duration="1",
+        edit_rate="25/1",
+        overwrite_project=True,
+        exit_after_ms=None,
+        timeline_id=None,
+        pixels_per_second=100,
+        tick_interval="1",
+    )
+    failure = ProjectStorageError(
+        code=ProjectStorageErrorCode.WRITE_FAILED,
+        message="simulated structured storage failure",
+        phase=ProjectStoragePhase.WRITE,
+        operation_id="viewer-storage-failure",
+        path=args.project_json,
+    )
+    monkeypatch.setattr(timeline_viewer, "parse_args", lambda: args)
+
+    def fail_bootstrap(request: object) -> None:
+        del request
+        raise failure
+
+    monkeypatch.setattr(
+        timeline_viewer,
+        "bootstrap_linked_av_project",
+        fail_bootstrap,
+    )
+    original_import = builtins.__import__
+    qt_imports: list[str] = []
+
+    def guarded_import(name: str, *values: object, **keywords: object) -> object:
+        if name == "PySide6" or name.startswith("PySide6."):
+            qt_imports.append(name)
+            raise AssertionError("Qt initialization must not run after storage failure")
+        return original_import(name, *values, **keywords)
+
+    monkeypatch.setattr(builtins, "__import__", guarded_import)
+
+    result = timeline_viewer.main()
+    captured = capsys.readouterr()
+
+    assert result == 2
+    assert ProjectStorageErrorCode.WRITE_FAILED.value in captured.err
+    assert "[write]" in captured.err
+    assert "simulated structured storage failure" in captured.err
+    assert "Traceback" not in captured.err
+    assert qt_imports == []
 
 
 @pytest.mark.skipif(
