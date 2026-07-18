@@ -59,15 +59,21 @@ class TimelineEditSession:
         *,
         project: Project,
         timeline_id: EntityId,
+        persistent_mutation_guard: Callable[[], EditingError | None] | None = None,
         persistent_change_callback: Callable[[], None] | None = None,
     ) -> None:
         self._project = project
         self._timeline_id = project.get_timeline(timeline_id).id
         self._history = EditHistory()
+        if persistent_mutation_guard is not None and not callable(
+            persistent_mutation_guard
+        ):
+            raise TypeError("persistent_mutation_guard must be callable or None")
         if persistent_change_callback is not None and not callable(
             persistent_change_callback
         ):
             raise TypeError("persistent_change_callback must be callable or None")
+        self._persistent_mutation_guard = persistent_mutation_guard
         self._persistent_change_callback = persistent_change_callback
 
     @property
@@ -101,6 +107,9 @@ class TimelineEditSession:
         new_start: Time,
         target_track_id: EntityId | None = None,
     ) -> EditSessionResult:
+        blocked = self._guard_persistent_mutation()
+        if blocked is not None:
+            return blocked
         try:
             linked = self._linked_snapshot_for_clip(clip_id)
         except CoreError as error:
@@ -134,6 +143,9 @@ class TimelineEditSession:
         )
 
     def trim_start(self, clip_id: EntityId, *, new_start: Time) -> EditSessionResult:
+        blocked = self._guard_persistent_mutation()
+        if blocked is not None:
+            return blocked
         try:
             linked = self._linked_snapshot_for_clip(clip_id)
         except CoreError as error:
@@ -154,6 +166,9 @@ class TimelineEditSession:
         )
 
     def trim_end(self, clip_id: EntityId, *, new_end: Time) -> EditSessionResult:
+        blocked = self._guard_persistent_mutation()
+        if blocked is not None:
+            return blocked
         try:
             linked = self._linked_snapshot_for_clip(clip_id)
         except CoreError as error:
@@ -174,6 +189,9 @@ class TimelineEditSession:
         )
 
     def delete(self, clip_id: EntityId) -> EditSessionResult:
+        blocked = self._guard_persistent_mutation()
+        if blocked is not None:
+            return blocked
         try:
             linked = self._linked_snapshot_for_clip(clip_id)
         except CoreError as error:
@@ -213,6 +231,9 @@ class TimelineEditSession:
         return EditSessionResult(True)
 
     def split(self, clip_id: EntityId, *, at: Time) -> EditSessionResult:
+        blocked = self._guard_persistent_mutation()
+        if blocked is not None:
+            return blocked
         try:
             linked = self._linked_snapshot_for_clip(clip_id)
         except CoreError as error:
@@ -269,6 +290,9 @@ class TimelineEditSession:
         return EditSessionResult(True)
 
     def undo(self) -> EditSessionResult:
+        blocked = self._guard_persistent_mutation()
+        if blocked is not None:
+            return blocked
         entry = self._history.undo_entry()
         if entry is None:
             return EditSessionResult(
@@ -278,6 +302,9 @@ class TimelineEditSession:
         return self._replay(entry.command, reverse=True)
 
     def redo(self) -> EditSessionResult:
+        blocked = self._guard_persistent_mutation()
+        if blocked is not None:
+            return blocked
         entry = self._history.redo_entry()
         if entry is None:
             return EditSessionResult(
@@ -564,6 +591,19 @@ class TimelineEditSession:
     def _notify_persistent_change(self) -> None:
         if self._persistent_change_callback is not None:
             self._persistent_change_callback()
+
+    def _guard_persistent_mutation(self) -> EditSessionResult | None:
+        guard = self._persistent_mutation_guard
+        if guard is None:
+            return None
+        error = guard()
+        if error is None:
+            return None
+        if not isinstance(error, EditingError):
+            raise TypeError(
+                "persistent_mutation_guard must return EditingError or None"
+            )
+        return EditSessionResult(False, error)
 
     def _history_conflict(self) -> EditSessionResult:
         return EditSessionResult(

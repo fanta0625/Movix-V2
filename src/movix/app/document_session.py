@@ -13,7 +13,7 @@ from movix.core import (
     Project,
     TrackKind,
 )
-from movix.editing import TimelineEditSession
+from movix.editing import EditingError, TimelineEditSession
 
 from .project_snapshot import ProjectSnapshot, create_project_snapshot
 from .project_storage import (
@@ -46,6 +46,9 @@ class DocumentSourceKind(str, Enum):
 class DocumentSessionErrorCode(str, Enum):
     OPERATION_ACTIVE = "document_operation_active"
     OPERATION_STALE = "document_operation_stale"
+    SAVING = "document_saving"
+    CLEAN = "document_clean"
+    SAVE_AS_REQUIRED = "document_save_as_required"
     DIRTY_CONFIRMATION_REQUIRED = "document_dirty_confirmation_required"
     MAIN_TIMELINE_MISSING = "document_main_timeline_missing"
     NO_ACTIVE_PROJECT = "document_no_active_project"
@@ -200,6 +203,17 @@ class _PreparedActivation:
     active: _ActiveDocument
     session_id: str
     project_revision: int
+
+
+@dataclass(frozen=True, slots=True)
+class _PreparedSave:
+    active_before: _ActiveDocument
+    active_after: _ActiveDocument
+    snapshot: ProjectSnapshot
+    session_id: str
+    operation_id: str
+    target: Path
+    request: ProjectPublishRequest
 
 
 class DocumentSession:
@@ -422,6 +436,128 @@ class DocumentSession:
             )
             raise
 
+    def save_project(self) -> DocumentState:
+        active = self._require_save_candidate()
+        try:
+            observed_snapshot = create_project_snapshot(active.project)
+        except CoreError as error:
+            raise DocumentSessionError(
+                code=DocumentSessionErrorCode.PROJECT_INVALID,
+                message="Project failed Core validation before Save",
+                phase="prepare_save",
+                path=active.path,
+                cause_code=error.code.value,
+                cause_path=error.path,
+                details=_mapping_details(dict(error.details)),
+            ) from error
+        self._accept_observed_snapshot(observed_snapshot)
+        active = self._active
+        if active is None:
+            raise AssertionError("Save candidate must remain active")
+        if observed_snapshot.matches(active.saved_baseline):
+            raise DocumentSessionError(
+                code=DocumentSessionErrorCode.CLEAN,
+                message="Project has no persistent changes to save",
+                phase="gate",
+                path=active.path,
+            )
+        if active.source_kind is not DocumentSourceKind.CANONICAL:
+            raise DocumentSessionError(
+                code=DocumentSessionErrorCode.SAVE_AS_REQUIRED,
+                message="This Project source requires Save As",
+                phase="gate",
+                path=active.path,
+            )
+
+        operation_id, previous_status, previous_error = self._begin_saving()
+        try:
+            snapshot = create_project_snapshot(active.project)
+            self._accept_observed_snapshot(snapshot)
+            active = self._active
+            if active is None:
+                raise AssertionError("Save candidate must remain active")
+            prepared = self._prepare_save(
+                active=active,
+                snapshot=snapshot,
+                operation_id=operation_id,
+            )
+            receipt = self._storage.publish(prepared.request)
+            self._validate_publication_receipt(
+                receipt,
+                snapshot=prepared.snapshot,
+                target=prepared.target,
+                replace_existing=True,
+                operation_id=prepared.operation_id,
+            )
+            self._validate_save_identity(prepared)
+            self._commit_save(prepared)
+            return self.state
+        except ProjectStorageError as error:
+            self._handle_storage_failure(
+                error,
+                operation_id=operation_id,
+                previous_status=previous_status,
+                previous_error=previous_error,
+            )
+            raise
+        except DocumentSessionError as error:
+            self._finish_failure(
+                operation_id,
+                previous_status=previous_status,
+                error=(
+                    previous_error
+                    if error.code is DocumentSessionErrorCode.OPERATION_STALE
+                    else _document_error(error)
+                ),
+            )
+            raise
+        except CoreError as error:
+            wrapped = _project_invalid_error(
+                error,
+                operation_id=operation_id,
+                phase="prepare_save",
+                path=active.path,
+            )
+            self._finish_failure(
+                operation_id,
+                previous_status=previous_status,
+                error=_document_error(wrapped),
+            )
+            raise wrapped from error
+        except Exception as error:
+            self._finish_unexpected_failure(
+                error,
+                operation_id=operation_id,
+                previous_status=previous_status,
+                path=active.path,
+            )
+            raise
+
+    def guard_persistent_mutation(self) -> None:
+        active = self._active
+        if self._status is DocumentStatus.SAVING:
+            raise DocumentSessionError(
+                code=DocumentSessionErrorCode.SAVING,
+                message="Persistent Project mutation is disabled during Save",
+                phase="gate",
+                operation_id=self._operation_id,
+                path=None if active is None else active.path,
+            )
+        if active is None:
+            raise DocumentSessionError(
+                code=DocumentSessionErrorCode.NO_ACTIVE_PROJECT,
+                message="No active Project is available to mutate",
+                phase="gate",
+            )
+        if self._operation_id is not None or self._status is not DocumentStatus.READY:
+            raise DocumentSessionError(
+                code=DocumentSessionErrorCode.OPERATION_ACTIVE,
+                message="Persistent Project mutation is disabled during document I/O",
+                phase="gate",
+                operation_id=self._operation_id,
+                path=active.path,
+            )
+
     def refresh_project_state(self) -> bool:
         active = self._active
         if active is None:
@@ -430,14 +566,61 @@ class DocumentSession:
                 message="No active Project is available to refresh",
                 phase="refresh",
             )
-        if self._status is not DocumentStatus.READY:
+        self.guard_persistent_mutation()
+        snapshot = create_project_snapshot(active.project)
+        return self._accept_observed_snapshot(snapshot)
+
+    def _require_save_candidate(self) -> _ActiveDocument:
+        active = self._active
+        if self._status is DocumentStatus.SAVING:
             raise DocumentSessionError(
-                code=DocumentSessionErrorCode.OPERATION_ACTIVE,
-                message="Persistent Project state cannot refresh during document I/O",
+                code=DocumentSessionErrorCode.SAVING,
+                message="A Project Save is already active",
                 phase="gate",
                 operation_id=self._operation_id,
+                path=None if active is None else active.path,
             )
-        snapshot = create_project_snapshot(active.project)
+        if self._status is DocumentStatus.NO_DOCUMENT and active is None:
+            raise DocumentSessionError(
+                code=DocumentSessionErrorCode.NO_ACTIVE_PROJECT,
+                message="No active Project is available to save",
+                phase="gate",
+            )
+        if self._operation_id is not None or self._status is not DocumentStatus.READY:
+            raise DocumentSessionError(
+                code=DocumentSessionErrorCode.OPERATION_ACTIVE,
+                message="Another document operation is already active",
+                phase="gate",
+                operation_id=self._operation_id,
+                path=None if active is None else active.path,
+            )
+        if active is None:
+            raise DocumentSessionError(
+                code=DocumentSessionErrorCode.NO_ACTIVE_PROJECT,
+                message="No active Project is available to save",
+                phase="gate",
+            )
+        return active
+
+    def _begin_saving(
+        self,
+    ) -> tuple[str, DocumentStatus, DocumentError | None]:
+        operation_id = self._next_identity(
+            self._operation_id_factory,
+            self._used_operation_ids,
+            "operation_id",
+        )
+        previous_status = self._status
+        previous_error = self._last_error
+        self._operation_id = operation_id
+        self._status = DocumentStatus.SAVING
+        self._state_revision += 1
+        return operation_id, previous_status, previous_error
+
+    def _accept_observed_snapshot(self, snapshot: ProjectSnapshot) -> bool:
+        active = self._active
+        if active is None:
+            raise AssertionError("A Project snapshot requires an active document")
         if active.current_snapshot.matches(snapshot):
             return False
         self._active = _ActiveDocument(
@@ -459,6 +642,14 @@ class DocumentSession:
         *,
         discard_dirty: bool,
     ) -> tuple[str, DocumentStatus, DocumentError | None]:
+        if self._status is DocumentStatus.SAVING:
+            raise DocumentSessionError(
+                code=DocumentSessionErrorCode.SAVING,
+                message="Project switching is disabled during Save",
+                phase="gate",
+                operation_id=self._operation_id,
+                path=None if self._active is None else self._active.path,
+            )
         if self._operation_id is not None or self._status not in (
             DocumentStatus.NO_DOCUMENT,
             DocumentStatus.READY,
@@ -573,6 +764,106 @@ class DocumentSession:
                 ),
             )
 
+    def _prepare_save(
+        self,
+        *,
+        active: _ActiveDocument,
+        snapshot: ProjectSnapshot,
+        operation_id: str,
+    ) -> _PreparedSave:
+        if self._operation_id != operation_id:
+            raise _stale_operation_error(
+                operation_id,
+                actual_operation_id=self._operation_id,
+                path=active.path,
+            )
+        session_id = self._session_id
+        try:
+            _validate_identity(session_id, "session_id")
+        except ValueError as error:
+            raise DocumentSessionError(
+                code=DocumentSessionErrorCode.OPERATION_FAILED,
+                message="Document Save session identity preparation failed",
+                phase="prepare_save",
+                operation_id=operation_id,
+                path=active.path,
+                details=(("failure_type", type(error).__name__),),
+            ) from error
+        if session_id is None:
+            raise AssertionError("Validated session identity cannot be None")
+        target = _normalize_publication_target(
+            active.path,
+            operation_id=operation_id,
+        )
+        active_after = _ActiveDocument(
+            project=active.project,
+            timeline_id=active.timeline_id,
+            path=active.path,
+            source_kind=active.source_kind,
+            observed_schema=active.observed_schema,
+            current_snapshot=snapshot,
+            saved_baseline=snapshot,
+            editing_session=active.editing_session,
+        )
+        request = ProjectPublishRequest(
+            snapshot=snapshot,
+            target=target,
+            replace_existing=True,
+            operation_id=operation_id,
+        )
+        return _PreparedSave(
+            active_before=active,
+            active_after=active_after,
+            snapshot=snapshot,
+            session_id=session_id,
+            operation_id=operation_id,
+            target=target,
+            request=request,
+        )
+
+    def _validate_save_identity(self, prepared: _PreparedSave) -> None:
+        if self._operation_id != prepared.operation_id:
+            raise _stale_operation_error(
+                prepared.operation_id,
+                actual_operation_id=self._operation_id,
+                path=prepared.target,
+            )
+        if self._session_id != prepared.session_id:
+            raise _stale_session_error(
+                prepared.session_id,
+                actual_session_id=self._session_id,
+                operation_id=prepared.operation_id,
+                path=prepared.target,
+            )
+        if self._active is not prepared.active_before:
+            raise _stale_session_error(
+                prepared.session_id,
+                actual_session_id=self._session_id,
+                operation_id=prepared.operation_id,
+                path=prepared.target,
+            )
+
+    def _commit_save(self, prepared: _PreparedSave) -> None:
+        prepared.active_before.editing_session.mark_saved()
+        self._active = prepared.active_after
+        self._operation_id = None
+        self._status = DocumentStatus.READY
+        self._last_error = None
+        self._state_revision += 1
+
+    def _editing_mutation_error(self, project: Project) -> EditingError | None:
+        active = self._active
+        if active is None or active.project is not project:
+            return EditingError(
+                DocumentSessionErrorCode.OPERATION_STALE.value,
+                "Editing session no longer belongs to the active document",
+            )
+        try:
+            self.guard_persistent_mutation()
+        except DocumentSessionError as error:
+            return EditingError(error.code.value, error.message)
+        return None
+
     def _prepare_activation(
         self,
         *,
@@ -610,6 +901,9 @@ class DocumentSession:
             editing_session = TimelineEditSession(
                 project=project,
                 timeline_id=timeline_id,
+                persistent_mutation_guard=(
+                    lambda: self._editing_mutation_error(project)
+                ),
                 persistent_change_callback=self.refresh_project_state,
             )
         except (CoreError, TypeError, ValueError, RuntimeError) as error:
@@ -910,6 +1204,26 @@ def _stale_operation_error(
         details=(
             ("expected_operation_id", expected_operation_id),
             ("actual_operation_id", repr(actual_operation_id)),
+        ),
+    )
+
+
+def _stale_session_error(
+    expected_session_id: str,
+    *,
+    actual_session_id: str | None,
+    operation_id: str,
+    path: Path | None,
+) -> DocumentSessionError:
+    return DocumentSessionError(
+        code=DocumentSessionErrorCode.OPERATION_STALE,
+        message="Document Save result session identity is stale",
+        phase="accept_result",
+        operation_id=operation_id,
+        path=path,
+        details=(
+            ("expected_session_id", expected_session_id),
+            ("actual_session_id", repr(actual_session_id)),
         ),
     )
 

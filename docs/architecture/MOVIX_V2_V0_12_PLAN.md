@@ -3,8 +3,8 @@
 ## 1. 文档状态
 
 - 状态：设计已于 2026-07-17 经战略总对话确认。
-- 实施授权：2026-07-18已按批次授权并实施v0.12.2 Batch A“Project snapshot与storage基础”和Batch B1“DocumentSession基础、New/Open与完整dirty”；Batch B2/C/D/E/F仍须后续明确授权。本计划的确认本身不授权其他Python/Qt实现、依赖变更或Git提交。
-- 子阶段状态：v0.12.1 已于2026-07-17完成推荐设计并经用户审阅接受；v0.12.2实现前Document Lifecycle契约已于同日经用户审阅通过，新工程`FrameRate(30, 1)`政策已确认。Batch A已建立snapshot、storage端口/fake/标准库adapter并由bootstrap复用；Batch B1已建立纯Python DocumentSession、带显式dirty discard gate的New/Open、完整dirty、publication前完整activation准备与纯receipt target校验、identity/revision stale隔离和共享editing history边界，当前全量自动基线为804 passed、0 skipped。Save/Close/command-state/Qt产品壳尚未实现，v0.12.2整体仍未完成；Light/Dark、DPI和真实窗口手感留待对应实现后人工验收。
+- 实施授权：2026-07-18已按批次授权并实施v0.12.2 Batch A“Project snapshot与storage基础”、Batch B1“DocumentSession基础、New/Open与完整dirty”和Batch B2a“SAVING状态、持久mutation前置门禁与canonical Save”；Batch B2b/C/D/E/F仍须后续明确授权。本计划的确认本身不授权其他Python/Qt实现、依赖变更或Git提交。
+- 子阶段状态：v0.12.1 已于2026-07-17完成推荐设计并经用户审阅接受；v0.12.2实现前Document Lifecycle契约已于同日经用户审阅通过，新工程`FrameRate(30, 1)`政策已确认。Batch A已建立snapshot、storage端口/fake/标准库adapter并由bootstrap复用；Batch B1已建立纯Python DocumentSession、New/Open、完整dirty和共享editing history；Batch B2a已实际执行canonical Save的SAVING状态、冻结publication、纯receipt/session/operation acceptance及mutation前置guard，并固定clean source统一返回`document_clean`、dirty LEGACY/RECOVERED路由Save As，当前全量自动基线为827 passed、0 skipped。Save As/Close/command-state/Qt产品壳尚未实现，v0.12.2整体仍未完成；Light/Dark、DPI和真实窗口手感留待对应实现后人工验收。
 - 前置状态：v0.1–v0.11 均已完成；v0.11.3 与 v0.11 已于 2026-07-16 完成自动、真实导出和 Windows 交互人工验收。
 - 阶段重划：v0.12 不承担正式发布、安装包、签名、升级渠道、受控发行 runtime 或发布法律审批。上述内容整体延后到用户明确决定正式发布时的独立阶段。
 - 真实来源：产品与架构边界以当前 Product/Architecture 文档及 ADR 为准；公开格式和行为以长期契约与契约测试为准；当前实现以代码与测试结果为准；当前阶段状态以 `docs/PROJECT_CONTEXT.md` 为准。
@@ -645,7 +645,7 @@ Global Toolbar 只放 `New / Open / Import | Undo / Redo | Save | Export`。所�
 | 1. 首次启动 | Welcome 显示 New、Open、空 recent；有 recovery 时显示醒目卡片 | settings 损坏回默认，不阻止启动；诊断记录稳定 code |
 | 2. 新建工程 | `File > New` 或 Welcome；直接打开 native Save dialog，默认 `.movix`；app 使用 v0.12.2 设计评审明确决定的 edit rate 创建空 Timeline并原子首次保存，成功后进入 clean 空工程 | edit rate 未决时不得由 Qt 顺手选择或开始实现；cancel 保持原页面/原 Project；目标存在先确认；序列化/权限/磁盘失败不激活新 Project、不覆盖旧文件 |
 | 3. 打开工程 | `File > Open`/Recent；filter 优先 `.movix` 与 legacy `.movix.json`，最终以 schema 校验，不仅凭扩展名 | corrupt/unsupported 使用 modal 错误摘要；当前 Project 不变；可打开 Diagnostics/返回 |
-| 4. legacy 输入 | v0.1 或 `.movix.json` 只读加载并在标题/状态栏标记 legacy source | 普通 Save 转为 Save As，默认 sibling `.movix`；不自动覆盖/迁移 legacy 源 |
+| 4. legacy 输入 | v0.1 或 `.movix.json` 只读加载并在标题/状态栏标记 legacy source | clean普通Save为无副作用`document_clean`；dirty普通Save转为Save As，默认 sibling `.movix`；不自动覆盖/迁移 legacy 源 |
 | 5. 导入一个或多个媒体 | Media `Import` 或 `Ctrl+I`；native multi-file dialog后进入 modal import review，后台 probe，逐文件显示结果 | probe cancel 时 Project 不变；错误留在对应行，可移除失败文件后继续；confirm 前不提交 |
 | 6. 显式确认 stream | 选中 Asset 后在 Media Panel 选择 video 和 original audio global stream；唯一 stream 可预选但仍需用户按 Confirm；允许明确 “No audio” | 未确认或 kind/index/ID 不合法时 Add disabled并给原因；不猜第一条或替代流 |
 | 7. 加入 Timeline | `Add to Timeline`；app 以所选 stream 的完整共同合法 presentation range，在 Timeline 末尾 append，一次创建 linked A/V；新增 pair 被选中并聚焦 Timeline | app 无法确定合法范围或 Track/Stream 不兼容时结构化拒绝；Project/history/dirty 全不变 |
@@ -795,7 +795,7 @@ v0.12.2评审和实现应逐项验收：
 6. Preview和Timeline不能被关闭/拖出；Media仅显式折叠；Export Panel按需占用固定右侧辅助区，关闭Panel不取消job；
 7. 当前Timeline move/trim/split/delete/undo/redo和A/V Preview接入产品壳，拒绝/ERROR不再只写stderr；
 8. Export继续显式preset/provider、单job、覆盖确认、progress/cancel/retry/open-output；编辑中的新变化不改变active job snapshot；
-9. `DocumentSession`统一new/open/recent/save/save-as/close/dirty；`.movix`默认，legacy打开不自动改写，普通Save转Save As；
+9. `DocumentSession`统一new/open/recent/save/save-as/close/dirty；`.movix`默认，legacy打开不自动改写，clean普通Save为无副作用`document_clean`，dirty普通Save转Save As；
 10. New/Save/Save As使用原子保存；成功才推进baseline，失败保持Project/history/dirty/path/旧文件；
 11. dirty Close/New/Open/Exit共用Save/Discard/Cancel；Save失败不关闭；active export共用wait/cancel close gate；
 12. Text input focus下Delete/Space/Left/Right/Home/Ctrl+Z不触发Timeline/Playback；Timeline focus和disabled reason有自动测试；
@@ -813,7 +813,7 @@ v0.12.2评审和实现应逐项验收：
 
 - 当前首版信息架构、默认布局与比例；真实窗口 smoke 只可微调比例，不得改变信息架构；
 - New Project 先选择 `.movix` 路径，以原子创建和恢复语义优先；
-- legacy 工程普通 Save 强制转 Save As，不静默覆盖或迁移原文件；
+- legacy 工程clean普通Save返回`document_clean`，dirty普通Save强制转Save As，不静默覆盖或迁移原文件；
 - v0.12 不建设 source monitor，Asset selection 不改变 Timeline program preview；
 - Add to Timeline 使用用户确认 stream 的完整共同合法 range、append 到 Timeline 末尾，并作为一次可 undo 的 linked pair history 动作；
 - canvas 每个 Project session 初值为 None，必须显式选择且不进入 Project JSON；
@@ -849,11 +849,11 @@ v0.12.2评审和实现应逐项验收：
 
 本节已经固定主窗口、默认布局、尺寸/缩放/折叠、区域职责、菜单/Toolbar/快捷键、主链路、状态/恢复、焦点/选择、反馈层级、长任务、状态所有权、跨平台/DPI和v0.12.2验收条件。
 
-v0.12.1 已完成并经用户审阅接受，满足进入 v0.12.2 纯设计评审的条件。Light/Dark、DPI 和真实窗口手感属于实现后的人工验收，不阻塞设计授权；后续Batch A与Batch B1已获得单独授权并实施，v0.12.2其余实现仍须继续按批次授权。
+v0.12.1 已完成并经用户审阅接受，满足进入 v0.12.2 纯设计评审的条件。Light/Dark、DPI 和真实窗口手感属于实现后的人工验收，不阻塞设计授权；后续Batch A、Batch B1与Batch B2a已获得单独授权并实施，v0.12.2其余实现仍须继续按批次授权。
 
 ### 11.2 v0.12.2 产品外壳、主题与工程生命周期
 
-当前状态：实现前设计已于2026-07-17经用户审阅通过，详见`../app/DOCUMENT_LIFECYCLE_V0_1.md`；新工程固定`30/1`已确认。2026-07-18 Batch A与Batch B1已按受限范围落地；Save/Save As、Close/Exit、command-state、child coordinator生命周期和Qt产品壳仍未实现。
+当前状态：实现前设计已于2026-07-17经用户审阅通过，详见`../app/DOCUMENT_LIFECYCLE_V0_1.md`；新工程固定`30/1`已确认。2026-07-18 Batch A、Batch B1与Batch B2a已按受限范围落地；Save As、Close/Exit、command-state、child coordinator生命周期和Qt产品壳仍未实现。
 
 #### 11.2.1 实现前设计评审结论
 
@@ -863,7 +863,7 @@ DocumentSession 推荐边界固定为：
 - New/Open 候选完整构造、迁移、校验成功前保留旧 active session；失败回原稳定状态并只更新结构化 error；
 - 每次成功激活使用新的 opaque `session_id`，document I/O 使用唯一 `operation_id`，公开 projection 使用单调 `state_revision`；stale worker/command结果全部丢弃；
 - active Project、main Timeline ID、path、source kind、完整saved baseline、dirty和child coordinator生命周期由DocumentSession拥有；Qt只消费纯state/ViewModel；
-- canonical `.movix`、legacy v0.1/`.movix.json`和recovered来源显式区分；legacy/recovered普通Save强制路由Save As；
+- canonical `.movix`、legacy v0.1/`.movix.json`和recovered来源显式区分；所有clean source普通Save均返回`document_clean`，dirty legacy/recovered普通Save强制路由Save As；
 - editing history只保存Timeline领域命令；preview/export分别保持既有唯一状态真相，不进入Project或DocumentState payload。
 
 完整dirty固定为：
@@ -913,7 +913,7 @@ Command-state固定为同一不可变projection：稳定`command_id`、`enabled`
 
 #### 11.2.2 经授权后的实现范围
 
-前置门槛中，v0.12.1设计审阅、app长期契约审阅和新工程edit rate产品决定均已满足；Batch A与Batch B1已单独授权实施。下一批Batch B2为Save/Save As、SAVING门禁、冻结snapshot与stale receipt；其后的Close/Exit、command-state、Qt产品壳及本节其余范围仍须继续按批次明确授权。
+前置门槛中，v0.12.1设计审阅、app长期契约审阅和新工程edit rate产品决定均已满足；Batch A、Batch B1与Batch B2a已单独授权实施。Batch B2a只完成canonical Save；Save As publication仍待Batch B2b，之后的Close/Exit、command-state、Qt产品壳及本节其余范围仍须继续按批次明确授权。
 
 范围：
 
@@ -1053,4 +1053,4 @@ v0.12 的总边界是桌面产品 UI、工程生命周期和错误恢复，不�
 6. Windows/Linux 保持同一平台无关语义并完成开发兼容验证，但不做安装包或正式支持声明。
 7. 转场、特效、关键帧、通用 render graph、插件系统和 QML 均不属于 v0.12。
 8. 正式发布所需的系统版本、渠道、installer、签名、PySide6 许可和受控媒体 runtime 全部延后。
-9. v0.12.1已审阅接受；v0.12.2实现前Document Lifecycle契约与新工程30/1政策也已审阅确认；当前Batch A与Batch B1已实施，Save/Close/command-state/Qt产品壳等v0.12.2其余代码仍须后续明确授权。
+9. v0.12.1已审阅接受；v0.12.2实现前Document Lifecycle契约与新工程30/1政策也已审阅确认；当前Batch A、Batch B1与Batch B2a已实施，Save As/Close/command-state/Qt产品壳等v0.12.2其余代码仍须后续明确授权。
