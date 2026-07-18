@@ -2,12 +2,13 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
-from dataclasses import fields, replace
+from dataclasses import FrozenInstanceError, fields, replace
 from pathlib import Path
 
 import pytest
 
 from movix.app import (
+    CloseProjectRequest,
     DocumentSession,
     DocumentSessionError,
     DocumentSessionErrorCode,
@@ -2443,6 +2444,695 @@ def test_save_as_target_normalization_failure_restores_ready_without_io(
         session.state.last_error.code
         == DocumentSessionErrorCode.PERMISSION_DENIED.value
     )
+
+
+# ---------------------------------------------------------------------------
+# Close Project state flow and dirty decision gate (Batch C1)
+# ---------------------------------------------------------------------------
+
+
+def test_close_without_active_document_is_structured_and_has_no_identity_or_io(
+) -> None:
+    storage = FakeProjectStorage()
+    operation_ids = _IdentityFactory("must-not-be-consumed")
+    session = DocumentSession(
+        storage=storage,
+        operation_id_factory=operation_ids,
+    )
+    before = session.state
+
+    with pytest.raises(DocumentSessionError) as raised:
+        session.close_project(CloseProjectRequest())
+
+    assert raised.value.code is DocumentSessionErrorCode.NO_ACTIVE_PROJECT
+    assert raised.value.operation_id is None
+    assert session.state == before
+    assert session.current_project is None
+    assert session.timeline_edit_session is None
+    assert operation_ids.calls == 0
+    assert storage.effects == ()
+
+
+def test_close_request_is_immutable_and_validates_discard_dirty_bool(
+    tmp_path: Path,
+) -> None:
+    request = CloseProjectRequest()
+
+    assert request.discard_dirty is False
+    with pytest.raises(FrozenInstanceError):
+        request.discard_dirty = True  # type: ignore[misc]
+    with pytest.raises(TypeError, match="discard_dirty must be bool"):
+        CloseProjectRequest(discard_dirty=1)  # type: ignore[arg-type]
+
+    session = _open_linked_session(tmp_path)
+    before = session.state
+    with pytest.raises(TypeError, match="request must be a CloseProjectRequest"):
+        session.close_project(object())  # type: ignore[arg-type]
+    assert session.state == before
+
+
+def test_clean_canonical_close_releases_active_truth_without_io_or_revision_reset(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "clean-close.movix"
+    source_bytes = _project_bytes(make_linked_av_scenario().project)
+    storage = FakeProjectStorage({path: source_bytes})
+    operation_ids = _IdentityFactory("open-clean-close", "close-clean")
+    session = DocumentSession(
+        storage=storage,
+        operation_id_factory=operation_ids,
+        session_id_factory=_IdentityFactory("clean-close-session"),
+    )
+    session.open_project(OpenProjectRequest(path))
+    project = session.current_project
+    editing = session.timeline_edit_session
+    before = session.state
+    effects = storage.effects
+    assert project is not None and editing is not None
+    before_project = project.to_dict()
+    before_history = editing.history.entries
+
+    closed = session.close_project(CloseProjectRequest())
+
+    assert closed == DocumentState(
+        status=DocumentStatus.NO_DOCUMENT,
+        state_revision=before.state_revision + 2,
+        session_id=None,
+        operation_id=None,
+        project_id=None,
+        timeline_id=None,
+        display_name=None,
+        path=None,
+        source_kind=None,
+        observed_schema=None,
+        project_revision=before.project_revision,
+        is_dirty=False,
+        last_error=None,
+    )
+    assert session.current_project is None
+    assert session.timeline_edit_session is None
+    assert session._active is None  # type: ignore[attr-defined]
+    assert storage.effects == effects
+    assert storage.read_file(path) == source_bytes
+    assert project.to_dict() == before_project
+    assert editing.history.entries == before_history
+    assert operation_ids.calls == 2
+
+
+def test_clean_legacy_close_does_not_rewrite_legacy_source(tmp_path: Path) -> None:
+    path = tmp_path / "clean-close.movix.json"
+    source_bytes = _project_bytes(make_linked_av_scenario().project)
+    storage = FakeProjectStorage({path: source_bytes})
+    session = DocumentSession(storage=storage)
+    opened = session.open_project(OpenProjectRequest(path))
+    effects = storage.effects
+    assert opened.source_kind is DocumentSourceKind.LEGACY
+    assert not opened.is_dirty
+
+    closed = session.close_project(CloseProjectRequest())
+
+    assert closed.status is DocumentStatus.NO_DOCUMENT
+    assert storage.effects == effects
+    assert storage.read_file(path) == source_bytes
+
+
+def test_dirty_close_confirmation_preserves_identity_error_history_and_file(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "dirty-close.movix"
+    bad_path = tmp_path / "bad.movix"
+    source_bytes = _project_bytes(make_linked_av_scenario().project)
+    storage = FakeProjectStorage({path: source_bytes, bad_path: b"bad-json"})
+    operation_ids = _IdentityFactory(
+        "open-dirty-close",
+        "open-bad",
+        "must-not-be-consumed",
+    )
+    session = DocumentSession(
+        storage=storage,
+        operation_id_factory=operation_ids,
+    )
+    session.open_project(OpenProjectRequest(path))
+    with pytest.raises(ProjectStorageError):
+        session.open_project(OpenProjectRequest(bad_path))
+    project = session.current_project
+    editing = session.timeline_edit_session
+    assert project is not None and editing is not None
+    assert editing.move("clip-video-left", new_start=Time.seconds(1)).accepted
+    before = session.state
+    effects = storage.effects
+    history = (
+        editing.history.entries,
+        editing.history.cursor,
+        editing.history.saved_cursor,
+    )
+    assert before.is_dirty and before.last_error is not None
+
+    with pytest.raises(DocumentSessionError) as raised:
+        session.close_project(CloseProjectRequest(discard_dirty=False))
+
+    assert (
+        raised.value.code
+        is DocumentSessionErrorCode.DIRTY_CONFIRMATION_REQUIRED
+    )
+    assert raised.value.operation_id is None
+    assert session.state == before
+    assert session.current_project is project
+    assert session.timeline_edit_session is editing
+    assert (
+        editing.history.entries,
+        editing.history.cursor,
+        editing.history.saved_cursor,
+    ) == history
+    assert storage.effects == effects
+    assert storage.read_file(path) == source_bytes
+    assert operation_ids.calls == 2
+
+
+def test_close_observes_uncached_non_history_mutation_before_dirty_gate(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "uncached-close.movix"
+    storage = FakeProjectStorage(
+        {path: _project_bytes(make_linked_av_scenario().project)}
+    )
+    operation_ids = _IdentityFactory("open-uncached", "must-not-be-consumed")
+    session = DocumentSession(
+        storage=storage,
+        operation_id_factory=operation_ids,
+    )
+    session.open_project(OpenProjectRequest(path))
+    project = session.current_project
+    editing = session.timeline_edit_session
+    assert project is not None and editing is not None
+    before = session.state
+    effects = storage.effects
+    active_before = session._active  # type: ignore[attr-defined]
+    assert active_before is not None
+    baseline = active_before.saved_baseline
+    project.create_timeline(name="Uncached", edit_rate=FrameRate(30, 1))
+    assert session.state == before
+
+    with pytest.raises(DocumentSessionError) as raised:
+        session.close_project(CloseProjectRequest())
+
+    assert (
+        raised.value.code
+        is DocumentSessionErrorCode.DIRTY_CONFIRMATION_REQUIRED
+    )
+    after = session.state
+    assert after.status is DocumentStatus.READY
+    assert after.operation_id is None
+    assert after.is_dirty
+    assert after.project_revision == before.project_revision + 1
+    assert after.state_revision == before.state_revision + 1
+    assert after.session_id == before.session_id
+    assert after.project_id == before.project_id
+    assert after.timeline_id == before.timeline_id
+    assert after.display_name == before.display_name
+    assert after.path == before.path
+    assert after.source_kind is before.source_kind
+    assert after.observed_schema == before.observed_schema
+    assert after.last_error == before.last_error
+    assert session.current_project is project
+    assert session.timeline_edit_session is editing
+    assert editing.history.entries == ()
+    assert editing.history.cursor == editing.history.saved_cursor == 0
+    active_after = session._active  # type: ignore[attr-defined]
+    assert active_after is not None
+    assert active_after.saved_baseline is baseline
+    assert active_after.current_snapshot.matches(create_project_snapshot(project))
+    assert storage.effects == effects
+    assert operation_ids.calls == 1
+
+
+def test_close_rejects_invalid_core_project_before_identity_or_release(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "invalid-close.movix"
+    storage = FakeProjectStorage(
+        {path: _project_bytes(make_linked_av_scenario().project)}
+    )
+    operation_ids = _IdentityFactory("open-invalid", "must-not-be-consumed")
+    session = DocumentSession(
+        storage=storage,
+        operation_id_factory=operation_ids,
+    )
+    session.open_project(OpenProjectRequest(path))
+    project = session.current_project
+    editing = session.timeline_edit_session
+    assert project is not None and editing is not None
+    clip = project.get_timeline("timeline-1").get_item("clip-video-left")
+    object.__setattr__(clip, "asset_id", "missing-asset")
+    before = session.state
+    effects = storage.effects
+
+    with pytest.raises(DocumentSessionError) as raised:
+        session.close_project(CloseProjectRequest(discard_dirty=True))
+
+    assert raised.value.code is DocumentSessionErrorCode.PROJECT_INVALID
+    assert raised.value.operation_id is None
+    assert session.state == before
+    assert session.current_project is project
+    assert session.timeline_edit_session is editing
+    assert storage.effects == effects
+    assert operation_ids.calls == 1
+
+
+def test_dirty_discard_close_keeps_source_project_and_history_byte_for_byte(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "discard-close.movix"
+    source_bytes = _project_bytes(make_linked_av_scenario().project)
+    storage = FakeProjectStorage({path: source_bytes})
+    session = DocumentSession(storage=storage)
+    session.open_project(OpenProjectRequest(path))
+    project = session.current_project
+    editing = session.timeline_edit_session
+    assert project is not None and editing is not None
+    assert editing.move("clip-video-left", new_start=Time.seconds(1)).accepted
+    before = session.state
+    project.create_timeline(name="Uncached discard", edit_rate=FrameRate(30, 1))
+    assert session.state == before
+    before_project = project.to_dict()
+    before_history = editing.history.entries
+    effects = storage.effects
+
+    closed = session.close_project(CloseProjectRequest(discard_dirty=True))
+
+    assert closed.status is DocumentStatus.NO_DOCUMENT
+    assert closed.project_revision == before.project_revision + 1
+    assert closed.state_revision == before.state_revision + 3
+    assert storage.effects == effects
+    assert storage.read_file(path) == source_bytes
+    assert project.to_dict() == before_project
+    assert editing.history.entries == before_history
+    assert editing.history.cursor == 1
+    assert editing.history.saved_cursor == 0
+
+
+def test_dirty_canonical_save_success_then_second_close_continues(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "save-then-close.movix"
+    storage = FakeProjectStorage(
+        {path: _project_bytes(make_linked_av_scenario().project)}
+    )
+    session = DocumentSession(storage=storage)
+    session.open_project(OpenProjectRequest(path))
+    editing = session.timeline_edit_session
+    assert editing is not None
+    assert editing.move("clip-video-left", new_start=Time.seconds(1)).accepted
+
+    with pytest.raises(DocumentSessionError) as raised:
+        session.close_project(CloseProjectRequest())
+    assert (
+        raised.value.code
+        is DocumentSessionErrorCode.DIRTY_CONFIRMATION_REQUIRED
+    )
+
+    saved = session.save_project()
+    saved_bytes = storage.read_file(path)
+    effects_after_save = storage.effects
+    closed = session.close_project(CloseProjectRequest())
+
+    assert saved.status is DocumentStatus.READY and not saved.is_dirty
+    assert closed.status is DocumentStatus.NO_DOCUMENT
+    assert storage.effects == effects_after_save
+    assert storage.read_file(path) == saved_bytes
+
+
+def test_canonical_save_failure_keeps_ready_dirty_and_caller_does_not_close(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "save-failure-before-close.movix"
+    source_bytes = _project_bytes(make_linked_av_scenario().project)
+    storage = FakeProjectStorage({path: source_bytes})
+    session = DocumentSession(storage=storage)
+    session.open_project(OpenProjectRequest(path))
+    editing = session.timeline_edit_session
+    assert editing is not None
+    assert editing.move("clip-video-left", new_start=Time.seconds(1)).accepted
+    with pytest.raises(DocumentSessionError):
+        session.close_project(CloseProjectRequest())
+    storage.fail_next(
+        ProjectStoragePhase.WRITE,
+        code=ProjectStorageErrorCode.WRITE_FAILED,
+    )
+
+    with pytest.raises(ProjectStorageError):
+        session.save_project()
+
+    assert session.state.status is DocumentStatus.READY
+    assert session.state.is_dirty
+    assert session.current_project is not None
+    assert session.timeline_edit_session is editing
+    assert storage.read_file(path) == source_bytes
+
+
+def test_dirty_legacy_save_as_success_then_second_close_keeps_source(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "legacy-save-close.movix.json"
+    target = tmp_path / "legacy-save-close.movix"
+    source_bytes = _project_bytes(make_linked_av_scenario().project)
+    storage = FakeProjectStorage({source: source_bytes})
+    session = DocumentSession(storage=storage)
+    session.open_project(OpenProjectRequest(source))
+    editing = session.timeline_edit_session
+    assert editing is not None
+    assert editing.move("clip-video-left", new_start=Time.seconds(1)).accepted
+
+    with pytest.raises(DocumentSessionError) as close_required:
+        session.close_project(CloseProjectRequest())
+    assert (
+        close_required.value.code
+        is DocumentSessionErrorCode.DIRTY_CONFIRMATION_REQUIRED
+    )
+    with pytest.raises(DocumentSessionError) as save_as_required:
+        session.save_project()
+    assert (
+        save_as_required.value.code
+        is DocumentSessionErrorCode.SAVE_AS_REQUIRED
+    )
+
+    saved = session.save_project_as(
+        SaveAsProjectRequest(target, replace_existing=False)
+    )
+    target_bytes = storage.read_file(target)
+    effects_after_save_as = storage.effects
+    closed = session.close_project(CloseProjectRequest())
+
+    assert saved.source_kind is DocumentSourceKind.CANONICAL
+    assert saved.path == target and not saved.is_dirty
+    assert closed.status is DocumentStatus.NO_DOCUMENT
+    assert storage.read_file(source) == source_bytes
+    assert storage.read_file(target) == target_bytes
+    assert storage.effects == effects_after_save_as
+
+
+def test_legacy_save_as_failure_or_caller_cancel_does_not_close(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "legacy-save-as-failure.movix.json"
+    target = tmp_path / "legacy-save-as-failure.movix"
+    source_bytes = _project_bytes(make_linked_av_scenario().project)
+    storage = FakeProjectStorage({source: source_bytes})
+    session = DocumentSession(storage=storage)
+    session.open_project(OpenProjectRequest(source))
+    editing = session.timeline_edit_session
+    assert editing is not None
+    assert editing.move("clip-video-left", new_start=Time.seconds(1)).accepted
+    with pytest.raises(DocumentSessionError):
+        session.close_project(CloseProjectRequest())
+    with pytest.raises(DocumentSessionError) as save_as_required:
+        session.save_project()
+    assert (
+        save_as_required.value.code
+        is DocumentSessionErrorCode.SAVE_AS_REQUIRED
+    )
+    storage.fail_next(
+        ProjectStoragePhase.WRITE,
+        code=ProjectStorageErrorCode.WRITE_FAILED,
+    )
+
+    with pytest.raises(ProjectStorageError):
+        session.save_project_as(
+            SaveAsProjectRequest(target, replace_existing=False)
+        )
+
+    after_failure = session.state
+    assert after_failure.status is DocumentStatus.READY
+    assert after_failure.is_dirty
+    assert session.timeline_edit_session is editing
+    assert storage.read_file(source) == source_bytes
+    assert target not in storage.paths
+
+    # Save As dialog Cancel and dirty dialog Cancel are caller decisions:
+    # neither calls DocumentSession again.
+    cancelled = session.state
+    assert cancelled == after_failure
+    assert session.current_project is not None
+
+
+def test_closing_retains_active_until_commit_then_releases_all_owned_references(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session = _open_linked_session(tmp_path)
+    project = session.current_project
+    editing = session.timeline_edit_session
+    active = session._active  # type: ignore[attr-defined]
+    assert project is not None and editing is not None and active is not None
+    before = session.state
+    observed: list[DocumentState] = []
+    original_commit = session._commit_close  # type: ignore[attr-defined]
+
+    def observe_commit(prepared: object) -> None:
+        closing = session.state
+        observed.append(closing)
+        assert closing.status is DocumentStatus.CLOSING
+        assert closing.session_id == before.session_id
+        assert closing.operation_id is not None
+        assert closing.project_id == before.project_id
+        assert closing.path == before.path
+        assert session.current_project is project
+        assert session.timeline_edit_session is editing
+        assert session._active is active  # type: ignore[attr-defined]
+        original_commit(prepared)
+
+    monkeypatch.setattr(session, "_commit_close", observe_commit)
+
+    closed = session.close_project(CloseProjectRequest())
+
+    assert len(observed) == 1
+    assert closed.status is DocumentStatus.NO_DOCUMENT
+    assert closed.session_id is None and closed.operation_id is None
+    assert session.current_project is None
+    assert session.timeline_edit_session is None
+    assert session._active is None  # type: ignore[attr-defined]
+    assert closed.project_revision == before.project_revision
+    assert closed.state_revision == before.state_revision + 2
+
+
+def test_closing_rejects_edits_document_reentry_and_persistent_mutation(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = tmp_path / "closing-gates.movix"
+    new_target = tmp_path / "closing-new.movix"
+    save_as_target = tmp_path / "closing-save-as.movix"
+    storage = FakeProjectStorage(
+        {source: _project_bytes(make_linked_av_scenario().project)}
+    )
+    operation_ids = _IdentityFactory(
+        "open-closing-gates",
+        "close-gates",
+        "must-not-be-consumed",
+    )
+    session = DocumentSession(
+        storage=storage,
+        operation_id_factory=operation_ids,
+    )
+    session.open_project(OpenProjectRequest(source))
+    project = session.current_project
+    editing = session.timeline_edit_session
+    assert project is not None and editing is not None
+    original_commit = session._commit_close  # type: ignore[attr-defined]
+
+    def verify_closing_gates(prepared: object) -> None:
+        before_state = session.state
+        before_project = project.to_dict()
+        before_entries = editing.history.entries
+        before_cursor = editing.history.cursor
+        before_saved_cursor = editing.history.saved_cursor
+        before_effects = storage.effects
+        for result in (
+            editing.move("clip-video-left", new_start=Time.seconds(1)),
+            editing.undo(),
+            editing.redo(),
+        ):
+            assert not result.accepted
+            assert isinstance(result.error, EditingError)
+            assert result.error.code == DocumentSessionErrorCode.OPERATION_ACTIVE.value
+            assert session.state == before_state
+        for operation in (
+            lambda: session.new_project(
+                NewProjectRequest(
+                    new_target,
+                    "Blocked",
+                    replace_existing=False,
+                    discard_dirty=True,
+                )
+            ),
+            lambda: session.open_project(
+                OpenProjectRequest(source, discard_dirty=True)
+            ),
+            session.save_project,
+            lambda: session.save_project_as(
+                SaveAsProjectRequest(save_as_target, replace_existing=False)
+            ),
+            lambda: session.close_project(
+                CloseProjectRequest(discard_dirty=True)
+            ),
+            session.guard_persistent_mutation,
+            session.refresh_project_state,
+        ):
+            with pytest.raises(DocumentSessionError) as raised:
+                operation()
+            assert raised.value.code is DocumentSessionErrorCode.OPERATION_ACTIVE
+            assert session.state == before_state
+        assert project.to_dict() == before_project
+        assert editing.history.entries == before_entries
+        assert editing.history.cursor == before_cursor
+        assert editing.history.saved_cursor == before_saved_cursor
+        assert storage.effects == before_effects
+        original_commit(prepared)
+
+    monkeypatch.setattr(session, "_commit_close", verify_closing_gates)
+
+    closed = session.close_project(CloseProjectRequest())
+
+    assert closed.status is DocumentStatus.NO_DOCUMENT
+    assert operation_ids.calls == 2
+    assert save_as_target not in storage.paths
+    assert new_target not in storage.paths
+
+
+def test_old_editing_session_is_stale_after_close_and_cannot_mutate_old_project(
+    tmp_path: Path,
+) -> None:
+    session = _open_linked_session(tmp_path)
+    project = session.current_project
+    editing = session.timeline_edit_session
+    assert project is not None and editing is not None
+    assert editing.move("clip-video-left", new_start=Time.seconds(1)).accepted
+    assert editing.move("clip-video-left", new_start=Time.seconds(2)).accepted
+    assert editing.undo().accepted
+    before_project = project.to_dict()
+    before_entries = editing.history.entries
+    before_cursor = editing.history.cursor
+
+    session.close_project(CloseProjectRequest(discard_dirty=True))
+    closed = session.state
+    for result in (
+        editing.move("clip-video-left", new_start=Time.seconds(3)),
+        editing.undo(),
+        editing.redo(),
+    ):
+        assert not result.accepted
+        assert isinstance(result.error, EditingError)
+        assert result.error.code == DocumentSessionErrorCode.OPERATION_STALE.value
+        assert session.state == closed
+    assert project.to_dict() == before_project
+    assert editing.history.entries == before_entries
+    assert editing.history.cursor == before_cursor
+
+
+def test_close_success_clears_existing_last_error(tmp_path: Path) -> None:
+    source = tmp_path / "close-clears-error.movix"
+    bad_path = tmp_path / "bad.movix"
+    storage = FakeProjectStorage(
+        {
+            source: _project_bytes(make_linked_av_scenario().project),
+            bad_path: b"bad-json",
+        }
+    )
+    session = DocumentSession(storage=storage)
+    session.open_project(OpenProjectRequest(source))
+    with pytest.raises(ProjectStorageError):
+        session.open_project(OpenProjectRequest(bad_path))
+    before = session.state
+    assert before.status is DocumentStatus.READY
+    assert not before.is_dirty and before.last_error is not None
+
+    closed = session.close_project(CloseProjectRequest())
+
+    assert closed.status is DocumentStatus.NO_DOCUMENT
+    assert closed.last_error is None
+
+
+@pytest.mark.parametrize(
+    "close_identity",
+    ["", "open-and-duplicate"],
+)
+def test_invalid_or_duplicate_close_operation_identity_is_atomic(
+    tmp_path: Path,
+    close_identity: str,
+) -> None:
+    path = tmp_path / f"identity-{close_identity or 'invalid'}.movix"
+    storage = FakeProjectStorage(
+        {path: _project_bytes(make_linked_av_scenario().project)}
+    )
+    operation_ids = _IdentityFactory("open-and-duplicate", close_identity)
+    session = DocumentSession(
+        storage=storage,
+        operation_id_factory=operation_ids,
+    )
+    session.open_project(OpenProjectRequest(path))
+    project = session.current_project
+    editing = session.timeline_edit_session
+    before = session.state
+    effects = storage.effects
+    assert project is not None and editing is not None
+
+    with pytest.raises(DocumentSessionError) as raised:
+        session.close_project(CloseProjectRequest())
+
+    assert raised.value.code is DocumentSessionErrorCode.OPERATION_FAILED
+    assert raised.value.phase == "prepare_close"
+    assert raised.value.operation_id is None
+    assert session.state == before
+    assert session.current_project is project
+    assert session.timeline_edit_session is editing
+    assert storage.effects == effects
+    assert operation_ids.calls == 2
+
+
+def test_close_then_open_uses_new_session_and_old_editing_cannot_cross_session(
+    tmp_path: Path,
+) -> None:
+    first = tmp_path / "close-first.movix"
+    second = tmp_path / "close-second.movix"
+    storage = FakeProjectStorage(
+        {
+            first: _project_bytes(make_linked_av_scenario().project),
+            second: _project_bytes(_project_with_identity("second-project")),
+        }
+    )
+    session = DocumentSession(
+        storage=storage,
+        operation_id_factory=_IdentityFactory(
+            "open-first",
+            "close-first",
+            "open-second",
+        ),
+        session_id_factory=_IdentityFactory("first-session", "second-session"),
+    )
+    first_state = session.open_project(OpenProjectRequest(first))
+    old_project = session.current_project
+    old_editing = session.timeline_edit_session
+    assert old_project is not None and old_editing is not None
+
+    session.close_project(CloseProjectRequest())
+    second_state = session.open_project(OpenProjectRequest(second))
+    new_project = session.current_project
+    before_stale_attempt = session.state
+    old_project_before = old_project.to_dict()
+    assert new_project is not None
+
+    stale = old_editing.move("clip-video-left", new_start=Time.seconds(1))
+
+    assert first_state.session_id == "first-session"
+    assert second_state.session_id == "second-session"
+    assert second_state.session_id != first_state.session_id
+    assert second_state.project_id == "second-project"
+    assert not stale.accepted
+    assert isinstance(stale.error, EditingError)
+    assert stale.error.code == DocumentSessionErrorCode.OPERATION_STALE.value
+    assert session.state == before_stale_attempt
+    assert session.current_project is new_project
+    assert old_project.to_dict() == old_project_before
 
 
 def _open_linked_session(tmp_path: Path) -> DocumentSession:

@@ -7,6 +7,7 @@ from .bootstrap import (
     open_project_for_editing,
 )
 from .document_session import (
+    CloseProjectRequest,
     DocumentError,
     DocumentErrorDetails,
     DocumentSession,
@@ -88,6 +89,7 @@ __all__ = [
     "AudioDeviceObservation",
     "AudioDevicePort",
     "AudioDeviceRunState",
+    "CloseProjectRequest",
     "DesktopBootstrapResult",
     "DocumentError",
     "DocumentErrorDetails",

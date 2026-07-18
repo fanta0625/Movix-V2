@@ -116,6 +116,15 @@ class DocumentSessionError(Exception):
 
 
 @dataclass(frozen=True, slots=True)
+class CloseProjectRequest:
+    discard_dirty: bool = False
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.discard_dirty, bool):
+            raise TypeError("CloseProjectRequest discard_dirty must be bool")
+
+
+@dataclass(frozen=True, slots=True)
 class NewProjectRequest:
     target: Path
     project_name: str
@@ -228,6 +237,13 @@ class _PreparedSave:
     operation_id: str
     target: Path
     request: ProjectPublishRequest
+
+
+@dataclass(frozen=True, slots=True)
+class _PreparedClose:
+    active_before: _ActiveDocument
+    session_id: str
+    operation_id: str
 
 
 class DocumentSession:
@@ -447,6 +463,58 @@ class DocumentSession:
                 operation_id=operation_id,
                 previous_status=previous_status,
                 path=request.path,
+            )
+            raise
+
+    def close_project(self, request: CloseProjectRequest) -> DocumentState:
+        if not isinstance(request, CloseProjectRequest):
+            raise TypeError("request must be a CloseProjectRequest")
+        active = self._require_close_candidate()
+        try:
+            observed_snapshot = create_project_snapshot(active.project)
+        except CoreError as error:
+            raise _project_invalid_error(
+                error,
+                operation_id=None,
+                phase="prepare_close",
+                path=active.path,
+            ) from error
+        self._accept_observed_snapshot(observed_snapshot)
+        active = self._active
+        if active is None:
+            raise AssertionError("Close candidate must remain active")
+        if (
+            not request.discard_dirty
+            and not active.current_snapshot.matches(active.saved_baseline)
+        ):
+            raise DocumentSessionError(
+                code=DocumentSessionErrorCode.DIRTY_CONFIRMATION_REQUIRED,
+                message="Dirty Project close requires confirmation",
+                phase="gate",
+                path=active.path,
+            )
+
+        prepared, previous_status, previous_error = self._begin_closing(active)
+        try:
+            self._commit_close(prepared)
+            return self.state
+        except DocumentSessionError as error:
+            self._finish_failure(
+                prepared.operation_id,
+                previous_status=previous_status,
+                error=(
+                    previous_error
+                    if error.code is DocumentSessionErrorCode.OPERATION_STALE
+                    else _document_error(error)
+                ),
+            )
+            raise
+        except Exception as error:
+            self._finish_unexpected_failure(
+                error,
+                operation_id=prepared.operation_id,
+                previous_status=previous_status,
+                path=active.path,
             )
             raise
 
@@ -718,6 +786,99 @@ class DocumentSession:
                 phase="gate",
             )
         return active
+
+    def _require_close_candidate(self) -> _ActiveDocument:
+        active = self._active
+        if self._status is DocumentStatus.SAVING:
+            raise DocumentSessionError(
+                code=DocumentSessionErrorCode.SAVING,
+                message="Project Close is disabled during Save",
+                phase="gate",
+                operation_id=self._operation_id,
+                path=None if active is None else active.path,
+            )
+        if self._status is DocumentStatus.NO_DOCUMENT and active is None:
+            raise DocumentSessionError(
+                code=DocumentSessionErrorCode.NO_ACTIVE_PROJECT,
+                message="No active Project is available to close",
+                phase="gate",
+            )
+        if self._operation_id is not None or self._status is not DocumentStatus.READY:
+            raise DocumentSessionError(
+                code=DocumentSessionErrorCode.OPERATION_ACTIVE,
+                message="Another document operation is already active",
+                phase="gate",
+                operation_id=self._operation_id,
+                path=None if active is None else active.path,
+            )
+        if active is None:
+            raise DocumentSessionError(
+                code=DocumentSessionErrorCode.NO_ACTIVE_PROJECT,
+                message="No active Project is available to close",
+                phase="gate",
+            )
+        return active
+
+    def _begin_closing(
+        self,
+        active: _ActiveDocument,
+    ) -> tuple[_PreparedClose, DocumentStatus, DocumentError | None]:
+        session_id = self._session_id
+        try:
+            _validate_identity(session_id, "session_id")
+            operation_id = self._next_identity(
+                self._operation_id_factory,
+                self._used_operation_ids,
+                "operation_id",
+            )
+        except (TypeError, ValueError) as error:
+            raise DocumentSessionError(
+                code=DocumentSessionErrorCode.OPERATION_FAILED,
+                message="Document Close identity preparation failed",
+                phase="prepare_close",
+                path=active.path,
+                details=(("failure_type", type(error).__name__),),
+            ) from error
+        if session_id is None:
+            raise AssertionError("Validated session identity cannot be None")
+        previous_status = self._status
+        previous_error = self._last_error
+        self._operation_id = operation_id
+        self._status = DocumentStatus.CLOSING
+        self._state_revision += 1
+        return (
+            _PreparedClose(
+                active_before=active,
+                session_id=session_id,
+                operation_id=operation_id,
+            ),
+            previous_status,
+            previous_error,
+        )
+
+    def _commit_close(self, prepared: _PreparedClose) -> None:
+        if self._operation_id != prepared.operation_id:
+            raise _stale_operation_error(
+                prepared.operation_id,
+                actual_operation_id=self._operation_id,
+                path=prepared.active_before.path,
+            )
+        if (
+            self._session_id != prepared.session_id
+            or self._active is not prepared.active_before
+        ):
+            raise _stale_session_error(
+                prepared.session_id,
+                actual_session_id=self._session_id,
+                operation_id=prepared.operation_id,
+                path=prepared.active_before.path,
+            )
+        self._active = None
+        self._session_id = None
+        self._operation_id = None
+        self._status = DocumentStatus.NO_DOCUMENT
+        self._last_error = None
+        self._state_revision += 1
 
     def _begin_saving(
         self,
@@ -1328,7 +1489,7 @@ def _document_error(
 def _project_invalid_error(
     cause: CoreError,
     *,
-    operation_id: str,
+    operation_id: str | None,
     phase: str,
     path: Path,
 ) -> DocumentSessionError:
@@ -1387,6 +1548,7 @@ def _stale_session_error(
 
 
 __all__ = [
+    "CloseProjectRequest",
     "DocumentError",
     "DocumentErrorDetails",
     "DocumentSession",
