@@ -71,6 +71,7 @@ Qt Scene
 | `formats/SIMPLE_PLAN_JSON_V0_1.md` | Compiler 输入格式 | 修改 Simple Plan 或 Compiler 时读 |
 | `media/MEDIA_PROBE_IMPORT_V0_1.md` | 当前本地媒体 probe/import Python 契约 | 修改 optional PyAV、MediaProbe、PTS/cadence/display、真实 Asset 导入或严格 binding 选择时读 |
 | `media/AUDIO_PLAYBACK_RESOLUTION_V0_1.md` | 当前平台无关 preview audio/sample-grid/phase 契约 | 修改 visible linked audio 解析、exact ceil、绝对 output grid、physical PTS 映射、`source_time(k)` 或语言无关 audio playback 向量时读 |
+| `app/APP_PYTHON_API_V0_1.md` | 当前 `movix.app` 公共 Python 导入面与能力族地图 | 查找 app 公共名称、owner module、详细契约入口、状态/revision owner或新增公开 API 时读；行为仍以对应详细契约与测试为准 |
 | `app/AV_PREVIEW_COORDINATION_V0_1.md` | 当前平台无关 A/V transport/state/ports/fakes 契约 | 修改 processed-duration master、play/pause/seek/refresh、buffer/sync、组合 EOS、错误、generation/epoch、fake 或 editing refresh 时读 |
 | `app/DOCUMENT_LIFECYCLE_V0_1.md` | v0.12.2 app契约；已审阅通过，30/1已确认，Batch A至C2c2已按授权实施且完整C2c已完成，后续批次待授权 | 设计或实现DocumentSession、完整dirty baseline、原子保存、New/Open/Save/Save As/Close/Exit、child lifecycle、command-state、session stale隔离或新工程edit rate时读 |
 | `export/EXPORT_PLAN_V0_1.md` | 当前平台无关ExportPlan v0.1契约；v0.11.1实现，v0.11.2补齐完整颜色纯值 | 修改显式preset、top-visible节目、RenderSegment、CFR/48 kHz grid、OutputColorContract、source revision纯端口或vectors时读 |
@@ -128,6 +129,7 @@ docs/formats/PROJECT_JSON_V0_2.md
 docs/formats/SIMPLE_PLAN_JSON_V0_1.md
 docs/media/MEDIA_PROBE_IMPORT_V0_1.md
 docs/media/AUDIO_PLAYBACK_RESOLUTION_V0_1.md
+docs/app/APP_PYTHON_API_V0_1.md
 docs/app/AV_PREVIEW_COORDINATION_V0_1.md
 docs/app/DOCUMENT_LIFECYCLE_V0_1.md
 docs/export/EXPORT_PLAN_V0_1.md

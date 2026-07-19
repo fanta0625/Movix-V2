@@ -183,6 +183,7 @@ v0.12.2实现前`docs/app/DOCUMENT_LIFECYCLE_V0_1.md`已于2026-07-17经用户�
 
 ## 5. 按任务阅读文档
 
+- 盘点、使用或演进`movix.app`公共导入面：先读`docs/app/APP_PYTHON_API_V0_1.md`查找能力族、owner module和详细契约入口；公开名称以`movix.app.__all__`为准，行为仍以对应契约与测试为准
 - 修改 Core v0.2 新语义或 API：优先读 `docs/core/TIMELINE_CORE_V0_2.md`、`docs/core/TIMELINE_CORE_PYTHON_API_V0_2.md`；基础语义再回看两份 v0.1 契约
 - 修改 Project JSON：优先读 `docs/formats/PROJECT_JSON_V0_2.md`；legacy 语义再回看 `docs/formats/PROJECT_JSON_V0_1.md`
 - 修改本地媒体 probe/import、cadence/display 归一化或物理 binding 选择：`docs/media/MEDIA_PROBE_IMPORT_V0_1.md`
