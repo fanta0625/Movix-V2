@@ -3,8 +3,8 @@
 ## 1. 文档状态
 
 - 状态：设计已于 2026-07-17 经战略总对话确认。
-- 实施授权：2026-07-18已按批次授权并实施v0.12.2 Batch A“Project snapshot与storage基础”、Batch B1“DocumentSession基础、New/Open与完整dirty”、Batch B2a“SAVING状态、持久mutation前置门禁与canonical Save”和Batch B2b“Save As publication”；2026-07-19已授权并实施Batch C1“Close Project状态流与dirty decision gate”及Batch C2a“Close Project child coordinator lifecycle”。Exit/CLOSED、active export wait/cancel、command-state、Qt产品壳及其他Batch仍须后续明确授权。本计划的确认本身不授权其他Python/Qt实现、依赖变更或Git提交。
-- 子阶段状态：v0.12.1 已于2026-07-17完成推荐设计并经用户审阅接受；v0.12.2实现前Document Lifecycle契约已于同日经用户审阅通过，新工程`FrameRate(30, 1)`政策已确认。Batch A已建立snapshot、storage端口/fake/标准库adapter并由bootstrap复用；Batch B1已建立纯Python DocumentSession、New/Open、完整dirty和共享editing history；Batch B2a已实际执行canonical Save的SAVING状态、冻结publication、纯receipt/session/operation acceptance及mutation前置guard，并固定clean source统一返回`document_clean`、dirty LEGACY/RECOVERED路由Save As；Batch B2b已实际执行Save As publication；Batch C1已完成Close Project snapshot/dirty gate；Batch C2a已完成session-bound preview/export Protocol、active export前置gate、`export -> preview -> editing`严格关闭顺序、child失败保持CLOSING和只续接剩余步骤的continuation。Save/Save As成功后由调用方第二次Close，Cancel不调用app。最终自动基线见`docs/PROJECT_CONTEXT.md`。Exit/CLOSED、active export wait/cancel、command-state和Qt产品壳尚未实现，v0.12.2整体仍未完成；Light/Dark、DPI和真实窗口手感留待对应实现后人工验收。
+- 实施授权：2026-07-18已按批次授权并实施v0.12.2 Batch A“Project snapshot与storage基础”、Batch B1“DocumentSession基础、New/Open与完整dirty”、Batch B2a“SAVING状态、持久mutation前置门禁与canonical Save”和Batch B2b“Save As publication”；2026-07-19已授权并实施Batch C1“Close Project状态流与dirty decision gate”、Batch C2a“Close Project child coordinator lifecycle”及Batch C2b“Application Exit / CLOSED与active export wait/cancel lifecycle”。command-state、Qt产品壳及其他Batch仍须后续明确授权。本计划的确认本身不授权其他Python/Qt实现、依赖变更或Git提交。
+- 子阶段状态：v0.12.1 已于2026-07-17完成推荐设计并经用户审阅接受；v0.12.2实现前Document Lifecycle契约已于同日经用户审阅通过，新工程`FrameRate(30, 1)`政策已确认。Batch A已建立snapshot、storage端口/fake/标准库adapter并由bootstrap复用；Batch B1已建立纯Python DocumentSession、New/Open、完整dirty和共享editing history；Batch B2a已实际执行canonical Save的SAVING状态、冻结publication、纯receipt/session/operation acceptance及mutation前置guard，并固定clean source统一返回`document_clean`、dirty LEGACY/RECOVERED路由Save As；Batch B2b已实际执行Save As publication；Batch C1已完成Close Project snapshot/dirty gate；Batch C2a已完成session-bound preview/export Protocol、active export前置gate、`export -> preview -> editing`严格关闭顺序、child失败保持CLOSING和只续接剩余步骤的continuation；Batch C2b已完成纯app Exit API、active export非阻塞WAIT/CANCEL、Close/Exit pending目的地隔离与不可逆`CLOSED`。最终自动基线见`docs/PROJECT_CONTEXT.md`。command-state、Qt产品壳、QAction和`QMainWindow.closeEvent`尚未实现，v0.12.2整体仍未完成；Light/Dark、DPI和真实窗口手感留待对应实现后人工验收。
 - 前置状态：v0.1–v0.11 均已完成；v0.11.3 与 v0.11 已于 2026-07-16 完成自动、真实导出和 Windows 交互人工验收。
 - 阶段重划：v0.12 不承担正式发布、安装包、签名、升级渠道、受控发行 runtime 或发布法律审批。上述内容整体延后到用户明确决定正式发布时的独立阶段。
 - 真实来源：产品与架构边界以当前 Product/Architecture 文档及 ADR 为准；公开格式和行为以长期契约与契约测试为准；当前实现以代码与测试结果为准；当前阶段状态以 `docs/PROJECT_CONTEXT.md` 为准。
@@ -619,7 +619,7 @@ Global Toolbar 只放 `New / Open / Import | Undo / Redo | Save | Export`。所�
 | Add to Timeline | Media local / 否 | 无 | 单一 Asset、有已确认 stream、无 active drag/save | **缺口** `AddAssetToTimelineIntent` | 一次原子 P+H+D，linked pair append |
 | Relink Media | Media local / 否 | 无 | offline Asset 且 v0.12.4 validator 可用 | **缺口** strict relink intent | 成功 P+D；失败全不变 |
 | Export MP4 | File / 是 | `Ctrl+E` | active、Timeline 非空、canvas 已显式选择、无 active job | 已有 coordinator start；缺 shared canvas intent | 新 J；不改 P/H/D |
-| Exit | File / 否 | 系统 `Alt+F4`；Linux 可显示 `Ctrl+Q` | 无 blocking modal；dirty/export 走统一 close gate | app shutdown intent | 不改工程；协作 close worker |
+| Exit | File / 否 | 系统 `Alt+F4`；Linux 可显示 `Ctrl+Q` | 无 blocking modal；dirty/export 走统一 close gate | Batch C2b已有纯app `exit_application()`/continuation；Qt dialog与window intent仍缺 | 不改工程；协作close worker，terminal后提交CLOSED |
 | Undo | Edit / 是 | `Ctrl+Z` | Timeline focus、`can_undo`、无 drag/save；文本控件优先自己的 undo | 已有 `TimelineEditCoordinator.undo()` | P+H+D；刷新 preview |
 | Redo | Edit / 是 | `Ctrl+Shift+Z`；Windows 接受 `Ctrl+Y` alias | 同 Undo，需 `can_redo` | 已有 `redo()` | P+H+D；刷新 preview |
 | Split | Edit / 否 | `Ctrl+B` | Timeline focus、有效 Clip selection、无 drag、`video_time` 在 Clip 内 | 已有 `SplitClipIntent` | P+H+D |
@@ -849,11 +849,11 @@ v0.12.2评审和实现应逐项验收：
 
 本节已经固定主窗口、默认布局、尺寸/缩放/折叠、区域职责、菜单/Toolbar/快捷键、主链路、状态/恢复、焦点/选择、反馈层级、长任务、状态所有权、跨平台/DPI和v0.12.2验收条件。
 
-v0.12.1 已完成并经用户审阅接受，满足进入 v0.12.2 纯设计评审的条件。Light/Dark、DPI 和真实窗口手感属于实现后的人工验收，不阻塞设计授权；后续Batch A、Batch B1、Batch B2a、Batch B2b、Batch C1与Batch C2a已获得单独授权并实施，v0.12.2其余实现仍须继续按批次授权。
+v0.12.1 已完成并经用户审阅接受，满足进入 v0.12.2 纯设计评审的条件。Light/Dark、DPI 和真实窗口手感属于实现后的人工验收，不阻塞设计授权；后续Batch A、Batch B1、Batch B2a、Batch B2b、Batch C1、Batch C2a与Batch C2b已获得单独授权并实施，v0.12.2其余实现仍须继续按批次授权。
 
 ### 11.2 v0.12.2 产品外壳、主题与工程生命周期
 
-当前状态：实现前设计已于2026-07-17经用户审阅通过，详见`../app/DOCUMENT_LIFECYCLE_V0_1.md`；新工程固定`30/1`已确认。2026-07-18 Batch A、Batch B1、Batch B2a与Batch B2b已按受限范围落地；2026-07-19 Batch C1已完成Close Project基础，Batch C2a已完成active export gate、child coordinator严格关闭顺序与pending continuation。Exit/CLOSED、active export wait/cancel、command-state和Qt产品壳仍未实现。
+当前状态：实现前设计已于2026-07-17经用户审阅通过，详见`../app/DOCUMENT_LIFECYCLE_V0_1.md`；新工程固定`30/1`已确认。2026-07-18 Batch A、Batch B1、Batch B2a与Batch B2b已按受限范围落地；2026-07-19 Batch C1已完成Close Project基础，Batch C2a已完成active export gate、child coordinator严格关闭顺序与pending continuation，Batch C2b已完成Application Exit、active export非阻塞WAIT/CANCEL与`CLOSED`最终态。command-state和Qt产品壳仍未实现。
 
 #### 11.2.1 实现前设计评审结论
 
@@ -895,7 +895,7 @@ is_dirty = saved_baseline is None
 7. helper返回后不做会把已提交成功反报为失败的目标I/O；
 8. app只接受匹配session/operation的receipt，再更新path/source/baseline。
 
-New首次publication成功后才激活clean Project；Open先完整读取schema、迁移、校验和main Timeline，再替换active session，offline不阻止打开。Save As失败保持旧path/source/Project/history/baseline/dirty；dirty Close/Exit固定为Save/Discard/Cancel。Batch C1完成Close snapshot/dirty gate；Batch C2a令Close Project在active export时只返回`export_active`，不等待、不取消，并在进入CLOSING后严格执行`export -> preview -> editing/document release`。child `close()`只有正常返回才表示完整关闭，抛出异常时保持CLOSING；具体coordinator必须支持retry-safe continuation，`AVPreviewCoordinator`在partial close期间封锁新transport操作、记录剩余资源步骤且只在全部完成后投影CLOSED。`continue_close_project()`复核原session/operation/active identity并只续接剩余步骤。Save/Save As成功后由调用方第二次Close，Cancel不调用app。Exit的active export wait/cancel和CLOSED提交留给后续C2b。atomic publication不扩大为全平台断电持久性，Windows/Linux差异只留storage adapter。
+New首次publication成功后才激活clean Project；Open先完整读取schema、迁移、校验和main Timeline，再替换active session，offline不阻止打开。Save As失败保持旧path/source/Project/history/baseline/dirty；dirty Close/Exit固定为Save/Discard/Cancel。Batch C1完成Close snapshot/dirty gate；Batch C2a令Close Project在active export时只返回`export_active`，不等待、不取消，并在进入CLOSING后严格执行`export -> preview -> editing/document release`。child `close()`只有正常返回才表示完整关闭，抛出异常时保持CLOSING；具体coordinator必须支持retry-safe continuation，`AVPreviewCoordinator`在partial close期间封锁新transport操作、记录剩余资源步骤且只在全部完成后投影CLOSED。Batch C2b令Exit在snapshot前要求active export的显式WAIT/CANCEL；dirty gate通过前不调用cancel。WAIT不cancel，CANCEL正常返回只表示intent被接受，两者都不调用`wait_for_terminal()`，而是在`has_active_job`为true时立即返回CLOSING，供未来Qt/controller再次调用`continue_exit_application()`；terminal前不得`export.close()`或释放document。pending显式冻结Close的NO_DOCUMENT或Exit的CLOSED目的地，两个continuation不能交叉。`CLOSED`不可逆，全部document intent在I/O/identity/history/child effect前拒绝。Save/Save As成功后由调用方第二次调用相应Close/Exit，Cancel或返回编辑不调用app。atomic publication不扩大为全平台断电持久性，Windows/Linux差异只留storage adapter。
 
 Command-state固定为同一不可变projection：稳定`command_id`、`enabled`、结构化`reason_code`、本地化`user_text`、`visible`、可选`checked`、`session_id/state_revision`。menu/toolbar/shortcut/status bar共用同一projection；Qt只提交纯focus/modal/drag/selection context。执行前app再次核对session/revision和全部业务条件；旧projection返回`command_state_stale`且无副作用。后续未实现功能在production UI隐藏，不用永久disabled占位。
 
@@ -913,7 +913,7 @@ Command-state固定为同一不可变projection：稳定`command_id`、`enabled`
 
 #### 11.2.2 经授权后的实现范围
 
-前置门槛中，v0.12.1设计审阅、app长期契约审阅和新工程edit rate产品决定均已满足；Batch A、Batch B1、Batch B2a、Batch B2b、Batch C1与Batch C2a已单独授权实施。Batch B2a只完成canonical Save；Batch B2b完成Save As publication；Batch C1完成`CloseProjectRequest`、真实snapshot接受与dirty decision gate；Batch C2a完成app-owned child Protocol、session-bound attach、active export前置gate、严格关闭顺序、pending continuation和stale identity隔离。Exit/CLOSED、active export wait/cancel、command-state、Qt产品壳及本节其余范围仍须继续按批次明确授权。
+前置门槛中，v0.12.1设计审阅、app长期契约审阅和新工程edit rate产品决定均已满足；Batch A、Batch B1、Batch B2a、Batch B2b、Batch C1、Batch C2a与Batch C2b已单独授权实施。Batch B2a只完成canonical Save；Batch B2b完成Save As publication；Batch C1完成`CloseProjectRequest`、真实snapshot接受与dirty decision gate；Batch C2a完成app-owned child Protocol、session-bound attach、active export前置gate、严格关闭顺序、pending continuation和stale identity隔离；Batch C2b完成`ExitApplicationRequest`/`ExitExportAction`、active export非阻塞WAIT/CANCEL、Close/Exit目的地隔离与不可逆`CLOSED`。command-state、Qt产品壳及本节其余范围仍须继续按批次明确授权；C2b完成不代表完整v0.12.2完成。
 
 范围：
 
@@ -1053,4 +1053,4 @@ v0.12 的总边界是桌面产品 UI、工程生命周期和错误恢复，不�
 6. Windows/Linux 保持同一平台无关语义并完成开发兼容验证，但不做安装包或正式支持声明。
 7. 转场、特效、关键帧、通用 render graph、插件系统和 QML 均不属于 v0.12。
 8. 正式发布所需的系统版本、渠道、installer、签名、PySide6 许可和受控媒体 runtime 全部延后。
-9. v0.12.1已审阅接受；v0.12.2实现前Document Lifecycle契约与新工程30/1政策也已审阅确认；当前Batch A、Batch B1、Batch B2a、Batch B2b、Batch C1与Batch C2a已实施。C2a已完成Close Project child lifecycle，但Exit/CLOSED、active export wait/cancel、command-state、Qt产品壳等v0.12.2其余代码仍须后续明确授权。
+9. v0.12.1已审阅接受；v0.12.2实现前Document Lifecycle契约与新工程30/1政策也已审阅确认；当前Batch A、Batch B1、Batch B2a、Batch B2b、Batch C1、Batch C2a与Batch C2b已实施。C2b已完成纯app Application Exit、active export非阻塞WAIT/CANCEL与不可逆CLOSED，但command-state、Qt产品壳、`QMainWindow.closeEvent`等v0.12.2其余代码仍须后续明确授权。

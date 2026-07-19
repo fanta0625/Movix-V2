@@ -61,6 +61,9 @@ class DocumentSessionErrorCode(str, Enum):
     PERMISSION_DENIED = "document_permission_denied"
     PROJECT_INVALID = "document_project_invalid"
     EXPORT_ACTIVE = "export_active"
+    EXPORT_EXIT_CONFIRMATION_REQUIRED = (
+        "document_export_exit_confirmation_required"
+    )
     CHILD_CLOSE_PENDING = "document_child_close_pending"
     OPERATION_FAILED = "document_operation_failed"
 
@@ -129,6 +132,29 @@ class CloseProjectRequest:
     def __post_init__(self) -> None:
         if not isinstance(self.discard_dirty, bool):
             raise TypeError("CloseProjectRequest discard_dirty must be bool")
+
+
+class ExitExportAction(str, Enum):
+    WAIT = "wait"
+    CANCEL = "cancel"
+
+
+@dataclass(frozen=True, slots=True)
+class ExitApplicationRequest:
+    discard_dirty: bool = False
+    active_export_action: ExitExportAction | None = None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.discard_dirty, bool):
+            raise TypeError("ExitApplicationRequest discard_dirty must be bool")
+        if self.active_export_action is not None and not isinstance(
+            self.active_export_action,
+            ExitExportAction,
+        ):
+            raise TypeError(
+                "ExitApplicationRequest active_export_action must be "
+                "an ExitExportAction or None"
+            )
 
 
 @dataclass(frozen=True, slots=True)
@@ -252,6 +278,11 @@ class _CloseStep(str, Enum):
     RELEASE = "release"
 
 
+class _CloseDestination(str, Enum):
+    NO_DOCUMENT = "no_document"
+    CLOSED = "closed"
+
+
 @dataclass(frozen=True, slots=True)
 class _PendingClose:
     active_before: _ActiveDocument
@@ -259,6 +290,9 @@ class _PendingClose:
     operation_id: str
     export: DocumentExportLifecyclePort | None
     preview: DocumentPreviewLifecyclePort | None
+    destination: _CloseDestination
+    export_action: ExitExportAction | None
+    cancel_intent_sent: bool
     step: _CloseStep
 
 
@@ -332,6 +366,7 @@ class DocumentSession:
         export: DocumentExportLifecyclePort | None = None,
         preview: DocumentPreviewLifecyclePort | None = None,
     ) -> DocumentState:
+        self._reject_closed(phase="attach_child")
         active = self._active
         if export is None and preview is None:
             raise _child_registration_error(
@@ -409,6 +444,7 @@ class DocumentSession:
         return self.state
 
     def new_project(self, request: NewProjectRequest) -> DocumentState:
+        self._reject_closed(phase="gate")
         if not isinstance(request, NewProjectRequest):
             raise TypeError("request must be a NewProjectRequest")
         operation_id, previous_status, previous_error = self._begin_opening(
@@ -503,6 +539,7 @@ class DocumentSession:
             raise
 
     def open_project(self, request: OpenProjectRequest) -> DocumentState:
+        self._reject_closed(phase="gate")
         if not isinstance(request, OpenProjectRequest):
             raise TypeError("request must be an OpenProjectRequest")
         operation_id, previous_status, previous_error = self._begin_opening(
@@ -570,6 +607,7 @@ class DocumentSession:
             raise
 
     def close_project(self, request: CloseProjectRequest) -> DocumentState:
+        self._reject_closed(phase="gate")
         if not isinstance(request, CloseProjectRequest):
             raise TypeError("request must be a CloseProjectRequest")
         active = self._require_close_candidate()
@@ -609,10 +647,18 @@ class DocumentSession:
                 path=active.path,
             )
 
-        pending = self._begin_closing(active)
-        return self._continue_pending_close(pending)
+        pending = self._begin_closing(
+            active,
+            destination=_CloseDestination.NO_DOCUMENT,
+            export_action=None,
+        )
+        return self._continue_pending_close(
+            pending,
+            expected_destination=_CloseDestination.NO_DOCUMENT,
+        )
 
     def continue_close_project(self) -> DocumentState:
+        self._reject_closed(phase="continue_close")
         active = self._active
         if self._status is not DocumentStatus.CLOSING:
             raise DocumentSessionError(
@@ -631,9 +677,118 @@ class DocumentSession:
                 operation_id=self._operation_id,
                 path=None if active is None else active.path,
             )
-        return self._continue_pending_close(pending)
+        self._require_pending_destination(
+            pending,
+            expected=_CloseDestination.NO_DOCUMENT,
+            phase="continue_close",
+        )
+        return self._continue_pending_close(
+            pending,
+            expected_destination=_CloseDestination.NO_DOCUMENT,
+        )
+
+    def exit_application(
+        self,
+        request: ExitApplicationRequest,
+    ) -> DocumentState:
+        self._reject_closed(phase="gate_exit")
+        if not isinstance(request, ExitApplicationRequest):
+            raise TypeError("request must be an ExitApplicationRequest")
+        if self._status is DocumentStatus.NO_DOCUMENT and self._active is None:
+            if self._operation_id is not None:
+                raise DocumentSessionError(
+                    code=DocumentSessionErrorCode.OPERATION_ACTIVE,
+                    message="Another document operation is already active",
+                    phase="gate_exit",
+                    operation_id=self._operation_id,
+                )
+            self._commit_empty_exit()
+            return self.state
+
+        active = self._require_exit_candidate()
+        export = self._export_child
+        if export is not None:
+            export_active = self._read_export_active(
+                export,
+                path=active.path,
+                phase="gate_exit_export",
+            )
+            if export_active and request.active_export_action is None:
+                raise DocumentSessionError(
+                    code=DocumentSessionErrorCode.EXPORT_EXIT_CONFIRMATION_REQUIRED,
+                    message=(
+                        "Application Exit requires an active export decision"
+                    ),
+                    phase="gate_exit_export",
+                    path=active.path,
+                )
+
+        try:
+            observed_snapshot = create_project_snapshot(active.project)
+        except CoreError as error:
+            raise _project_invalid_error(
+                error,
+                operation_id=None,
+                phase="prepare_exit",
+                path=active.path,
+            ) from error
+        self._accept_observed_snapshot(observed_snapshot)
+        active = self._active
+        if active is None:
+            raise AssertionError("Exit candidate must remain active")
+        if (
+            not request.discard_dirty
+            and not active.current_snapshot.matches(active.saved_baseline)
+        ):
+            raise DocumentSessionError(
+                code=DocumentSessionErrorCode.DIRTY_CONFIRMATION_REQUIRED,
+                message="Dirty Project exit requires confirmation",
+                phase="gate",
+                path=active.path,
+            )
+
+        pending = self._begin_closing(
+            active,
+            destination=_CloseDestination.CLOSED,
+            export_action=request.active_export_action,
+        )
+        return self._continue_pending_close(
+            pending,
+            expected_destination=_CloseDestination.CLOSED,
+        )
+
+    def continue_exit_application(self) -> DocumentState:
+        self._reject_closed(phase="continue_exit")
+        active = self._active
+        if self._status is not DocumentStatus.CLOSING:
+            raise DocumentSessionError(
+                code=DocumentSessionErrorCode.OPERATION_ACTIVE,
+                message="Application Exit continuation requires CLOSING status",
+                phase="continue_exit",
+                operation_id=self._operation_id,
+                path=None if active is None else active.path,
+            )
+        pending = self._pending_close
+        if pending is None:
+            raise DocumentSessionError(
+                code=DocumentSessionErrorCode.OPERATION_STALE,
+                message="No pending Application Exit continuation is available",
+                phase="continue_exit",
+                operation_id=self._operation_id,
+                path=None if active is None else active.path,
+            )
+        self._require_pending_destination(
+            pending,
+            expected=_CloseDestination.CLOSED,
+            phase="continue_exit",
+        )
+        return self._continue_pending_close(
+            pending,
+            expected_destination=_CloseDestination.CLOSED,
+        )
 
     def save_project(self) -> DocumentState:
+        self._reject_closed(phase="gate")
         active = self._require_save_candidate()
         try:
             observed_snapshot = create_project_snapshot(active.project)
@@ -740,6 +895,7 @@ class DocumentSession:
             raise
 
     def save_project_as(self, request: SaveAsProjectRequest) -> DocumentState:
+        self._reject_closed(phase="gate")
         if not isinstance(request, SaveAsProjectRequest):
             raise TypeError("request must be a SaveAsProjectRequest")
         active = self._require_save_candidate()
@@ -834,6 +990,7 @@ class DocumentSession:
             raise
 
     def guard_persistent_mutation(self) -> None:
+        self._reject_closed(phase="gate")
         active = self._active
         if self._status is DocumentStatus.SAVING:
             raise DocumentSessionError(
@@ -859,6 +1016,7 @@ class DocumentSession:
             )
 
     def refresh_project_state(self) -> bool:
+        self._reject_closed(phase="refresh")
         active = self._active
         if active is None:
             raise DocumentSessionError(
@@ -961,9 +1119,38 @@ class DocumentSession:
             )
         return active
 
+    def _require_exit_candidate(self) -> _ActiveDocument:
+        active = self._active
+        if self._status is DocumentStatus.SAVING:
+            raise DocumentSessionError(
+                code=DocumentSessionErrorCode.SAVING,
+                message="Application Exit is disabled during Save",
+                phase="gate",
+                operation_id=self._operation_id,
+                path=None if active is None else active.path,
+            )
+        if self._operation_id is not None or self._status is not DocumentStatus.READY:
+            raise DocumentSessionError(
+                code=DocumentSessionErrorCode.OPERATION_ACTIVE,
+                message="Another document operation is already active",
+                phase="gate",
+                operation_id=self._operation_id,
+                path=None if active is None else active.path,
+            )
+        if active is None:
+            raise DocumentSessionError(
+                code=DocumentSessionErrorCode.NO_ACTIVE_PROJECT,
+                message="No active Project is available for Application Exit",
+                phase="gate",
+            )
+        return active
+
     def _begin_closing(
         self,
         active: _ActiveDocument,
+        *,
+        destination: _CloseDestination,
+        export_action: ExitExportAction | None,
     ) -> _PendingClose:
         session_id = self._session_id
         try:
@@ -989,6 +1176,9 @@ class DocumentSession:
             operation_id=operation_id,
             export=self._export_child,
             preview=self._preview_child,
+            destination=destination,
+            export_action=export_action,
+            cancel_intent_sent=False,
             step=_CloseStep.EXPORT,
         )
         self._pending_close = pending
@@ -997,7 +1187,12 @@ class DocumentSession:
         self._state_revision += 1
         return pending
 
-    def _continue_pending_close(self, pending: _PendingClose) -> DocumentState:
+    def _continue_pending_close(
+        self,
+        pending: _PendingClose,
+        *,
+        expected_destination: _CloseDestination,
+    ) -> DocumentState:
         if self._close_in_progress:
             raise DocumentSessionError(
                 code=DocumentSessionErrorCode.OPERATION_ACTIVE,
@@ -1006,6 +1201,11 @@ class DocumentSession:
                 operation_id=pending.operation_id,
                 path=pending.active_before.path,
             )
+        self._require_pending_destination(
+            pending,
+            expected=expected_destination,
+            phase="continue_close",
+        )
         self._validate_close_identity(pending)
         self._close_in_progress = True
         try:
@@ -1026,11 +1226,46 @@ class DocumentSession:
                                 cause=error,
                             )
                         if export_active:
-                            self._fail_child_close(
-                                pending,
-                                child_kind="export",
-                                reason="export_became_active",
-                            )
+                            if pending.destination is _CloseDestination.NO_DOCUMENT:
+                                self._fail_child_close(
+                                    pending,
+                                    child_kind="export",
+                                    reason="export_became_active",
+                                )
+                            if (
+                                pending.export_action is ExitExportAction.CANCEL
+                                and not pending.cancel_intent_sent
+                            ):
+                                try:
+                                    pending.export.cancel()
+                                except Exception as error:
+                                    self._fail_child_close(
+                                        pending,
+                                        child_kind="export",
+                                        reason="cancel_failed",
+                                        cause=error,
+                                    )
+                                next_pending = replace(
+                                    pending,
+                                    cancel_intent_sent=True,
+                                )
+                                self._advance_close_step(pending, next_pending)
+                                pending = next_pending
+                                try:
+                                    export_active = self._read_export_active(
+                                        pending.export,
+                                        path=pending.active_before.path,
+                                        phase="wait_exit_export",
+                                    )
+                                except DocumentSessionError as error:
+                                    self._fail_child_close(
+                                        pending,
+                                        child_kind="export",
+                                        reason="active_query_failed",
+                                        cause=error,
+                                    )
+                            if export_active:
+                                return self.state
                         try:
                             pending.export.close()
                         except Exception as error:
@@ -1162,6 +1397,27 @@ class DocumentSession:
                 path=pending.active_before.path,
             )
 
+    def _require_pending_destination(
+        self,
+        pending: _PendingClose,
+        *,
+        expected: _CloseDestination,
+        phase: str,
+    ) -> None:
+        if pending.destination is expected:
+            return
+        raise DocumentSessionError(
+            code=DocumentSessionErrorCode.OPERATION_STALE,
+            message="Document Close continuation destination is stale",
+            phase=phase,
+            operation_id=pending.operation_id,
+            path=pending.active_before.path,
+            details=(
+                ("expected_destination", expected.value),
+                ("actual_destination", repr(pending.destination)),
+            ),
+        )
+
     def _commit_close(self, pending: _PendingClose) -> None:
         self._validate_close_identity(pending)
         if pending.step is not _CloseStep.RELEASE:
@@ -1178,9 +1434,30 @@ class DocumentSession:
         self._pending_close = None
         self._session_id = None
         self._operation_id = None
-        self._status = DocumentStatus.NO_DOCUMENT
+        self._status = DocumentStatus(pending.destination.value)
         self._last_error = None
         self._state_revision += 1
+
+    def _commit_empty_exit(self) -> None:
+        if self._status is not DocumentStatus.NO_DOCUMENT or self._active is not None:
+            raise AssertionError("Empty Application Exit requires NO_DOCUMENT")
+        self._export_child = None
+        self._preview_child = None
+        self._pending_close = None
+        self._session_id = None
+        self._operation_id = None
+        self._status = DocumentStatus.CLOSED
+        self._last_error = None
+        self._state_revision += 1
+
+    def _reject_closed(self, *, phase: str) -> None:
+        if self._status is not DocumentStatus.CLOSED:
+            return
+        raise DocumentSessionError(
+            code=DocumentSessionErrorCode.OPERATION_ACTIVE,
+            message="DocumentSession is permanently closed",
+            phase=phase,
+        )
 
     def _begin_saving(
         self,
@@ -1769,20 +2046,37 @@ def _validate_child_port(
             path=path,
             details=(("child_kind", child_kind),),
         )
-    if (
-        child_kind == "export"
-        and getattr_static(
-            child,
-            "has_active_job",
-            _MISSING_CHILD_ATTRIBUTE,
-        )
-        is _MISSING_CHILD_ATTRIBUTE
-    ):
-        raise _child_registration_error(
-            "Document export coordinator must provide has_active_job",
-            path=path,
-            details=(("child_kind", child_kind),),
-        )
+    if child_kind == "export":
+        if (
+            getattr_static(
+                child,
+                "has_active_job",
+                _MISSING_CHILD_ATTRIBUTE,
+            )
+            is _MISSING_CHILD_ATTRIBUTE
+        ):
+            raise _child_registration_error(
+                "Document export coordinator must provide has_active_job",
+                path=path,
+                details=(("child_kind", child_kind),),
+            )
+        try:
+            cancel = getattr(child, "cancel")
+        except Exception as error:
+            raise _child_registration_error(
+                "Document export coordinator does not provide cancel()",
+                path=path,
+                details=(
+                    ("child_kind", child_kind),
+                    ("failure_type", type(error).__name__),
+                ),
+            ) from error
+        if not callable(cancel):
+            raise _child_registration_error(
+                "Document export coordinator cancel must be callable",
+                path=path,
+                details=(("child_kind", child_kind),),
+            )
 
 
 def _child_registration_error(
@@ -1921,6 +2215,8 @@ __all__ = [
     "DocumentSourceKind",
     "DocumentState",
     "DocumentStatus",
+    "ExitApplicationRequest",
+    "ExitExportAction",
     "NewProjectRequest",
     "OpenProjectRequest",
     "SaveAsProjectRequest",

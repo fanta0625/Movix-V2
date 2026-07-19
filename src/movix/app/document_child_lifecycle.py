@@ -9,6 +9,10 @@ class DocumentExportLifecyclePort(Protocol):
     @property
     def has_active_job(self) -> bool: ...
 
+    def cancel(self) -> object:
+        """Accept a cooperative cancel intent without implying terminal state."""
+        ...
+
     def close(self) -> object:
         """Return only after full close; raise while retryable work remains."""
         ...

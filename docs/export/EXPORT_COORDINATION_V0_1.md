@@ -7,7 +7,7 @@
 - 状态：已于2026-07-16完成自动、真实导出与Windows交互桌面最终验收；v0.11.3及v0.11全阶段最终完成
 - Python 公共入口：`movix.export`
 - Qt 公共入口：`movix.ui.qt.ExportPanel`、`movix.ui.qt.QtExportController`
-- v0.12.2 Batch C2a增量：`ExportCoordinator.has_active_job`提供受锁保护的纯只读lifecycle查询，使app可以通过结构化Protocol执行Close Project gate；`movix.export`不依赖`movix.app`，既有job/close状态机不变。
+- v0.12.2 Batch C2a/C2b增量：`ExportCoordinator.has_active_job`提供受锁保护的纯只读lifecycle查询，使app可以通过结构化Protocol执行Close Project和Application Exit terminal gate；C2b的app-owned export lifecycle port再消费既有`cancel()`。`movix.export`不依赖`movix.app`，既有job/cancel/close状态机不变。
 
 本契约固定第一代桌面导出的 job identity、状态、确定性进度、协作取消、重试、错误、单 worker 和 close 生命周期。它把 v0.11.1 的 immutable `ExportPlan` 与 v0.11.2 的同步 PyAV backend 接成正式桌面入口，但不建立多任务队列、后台持久化、跨进程恢复或新的编码参数真相。
 
@@ -90,6 +90,8 @@ private backend 在实际完成每个视频 encode/mux 输入和每个音频 blo
 ## 6. cancel、retry 与 close
 
 cancel 是幂等、协作式 intent：状态先进入 `cancelling`；coordinator 设置 cancellation event，并调用 backend `cancel(job_id)`；PyAV backend 在既有六阶段和 render/decode/mux 边界检查；取消映射为 `export_cancelled`；未 publish 的 sibling temp 被清除，既有目标保持不变。
+
+`cancel()`正常返回只表示协作取消intent已被接受，不表示job已经terminal；调用方仍须以`has_active_job`为terminal gate。v0.12.2 Batch C2b的Application Exit因此不会调用`wait_for_terminal()`阻塞UI线程，而是在active时保持DocumentSession `CLOSING`，由后续controller在export状态变化或定时投影时调用app continuation。`has_active_job`为true期间不得调用`ExportCoordinator.close()`或释放active document；terminal后才允许按export→preview→document顺序close。Close Project保持既有行为：active时只返回`export_active`，既不等待也不取消。
 
 retry 只允许用于持有完整 immutable request 的 `error/cancelled` job。Project plan error、active job、completed/idle 或 close 后不隐式重建 job。
 
