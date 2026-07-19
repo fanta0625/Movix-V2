@@ -4,7 +4,7 @@
 
 - 契约版本：`movix.document_lifecycle.v0.1`。
 - 设计阶段：Movix v2 v0.12.2 实现前设计评审。
-- 状态：本契约已于2026-07-17经用户审阅通过，新工程`FrameRate(30, 1)`政策已确认；2026-07-18 Batch A已完成Project snapshot与storage基础，Batch B1已完成DocumentSession基础、New/Open与完整dirty，Batch B2a已完成SAVING状态、持久mutation前置门禁与canonical Save，Batch B2b已完成Save As publication；2026-07-19 Batch C1已完成同步Close Project基础与dirty decision gate，Batch C2a已完成Close Project的active export gate、session-bound child coordinator生命周期、严格关闭顺序与pending continuation，Batch C2b已完成纯app Application Exit、active export非阻塞WAIT/CANCEL continuation与不可逆`CLOSED`提交，Batch C2c1已完成共享New/Open switch pending、双重export gate与publication/activation安全边界，Batch C2c2已完成真实`ExportCoordinator`/`AVPreviewCoordinator` switch集成与对抗性硬化。完整C2c已完成；command-state、Qt产品壳和`QMainWindow.closeEvent`仍未实现。
+- 状态：本契约已于2026-07-17经用户审阅通过，新工程`FrameRate(30, 1)`政策已确认；2026-07-18 Batch A已完成Project snapshot与storage基础，Batch B1已完成DocumentSession基础、New/Open与完整dirty，Batch B2a已完成SAVING状态、持久mutation前置门禁与canonical Save，Batch B2b已完成Save As publication；2026-07-19 Batch C1已完成同步Close Project基础与dirty decision gate，Batch C2a已完成Close Project的active export gate、session-bound child coordinator生命周期、严格关闭顺序与pending continuation，Batch C2b已完成纯app Application Exit、active export非阻塞WAIT/CANCEL continuation与不可逆`CLOSED`提交，Batch C2c1已完成共享New/Open switch pending、双重export gate与publication/activation安全边界，Batch C2c2已完成真实`ExportCoordinator`/`AVPreviewCoordinator` switch集成与对抗性硬化。完整C2c已完成；2026-07-19 Batch D1a已锁定command-state设计契约，但D1 Python实现、D2 router、Qt产品壳和`QMainWindow.closeEvent`仍未实现。
 - 公共入口：`movix.app`；storage实际类型见第7.1节，Batch B1/B2a/B2b/C1/C2a/C2b/C2c1实际生命周期类型和方法见第4、8.2至8.6、9节，C2c2没有新增公开类型或方法。后续批次不得用当前类型边界提前声称command-state、Qt产品壳或recovery能力已经存在。
 - 前置契约：Project JSON v0.2、editing history、A/V preview coordination、export coordination。
 
@@ -156,11 +156,12 @@ last_error | None
 
 ## 5. Session identity、revision 与 stale 隔离
 
-三种 identity 不得混用：
+Document lifecycle 与 command-state 使用彼此独立的 revision owner。以下 identity 不得混用：
 
 - `session_id`：每次 New/Open/Recover为候选私下生成、只在**成功激活**时进入公开状态的新opaque identity；Core Project ID、文件路径或Timeline ID不能替代它；
 - `operation_id`：每次 New/Open/Save/Save As/Close 的唯一 identity；
-- `state_revision`：Document/command projection 的单调 revision，每次可观察状态、dirty、history、focus/selection/modal/drag、preview/export gate 或 checked state 改变时递增。
+- `DocumentState.state_revision`：只属于`DocumentSession`实际拥有和观察到的document lifecycle projection；它不为focus、selection、modal、drag、preview、export或checked state代记revision，也不是command-state revision；
+- `CommandStateCoordinator.command_revision`：只属于第10节的command语义projection；一个应用生命周期只创建一个coordinator，不能用`DocumentState.state_revision`、tuple/hash、Core ID或进程全局变量替代。
 
 worker/result acceptance 固定为：
 
@@ -168,7 +169,8 @@ worker/result acceptance 固定为：
 2. New/Open在候选准备期间生成合法唯一的私有candidate `session_id`和唯一`TimelineEditSession`，但激活前公开状态仍只投影旧`session_id`并匹配当前`operation_id`；
 3. mismatch、已取消、已替代或 CLOSED 后结果全部丢弃，不更新 active Project、path、baseline、dirty、error 或 command-state；
 4. stale temp 只允许由创建它的 operation 做 best-effort 清理；不得按宽泛 glob 删除其他 operation/进程的文件；
-5. command 执行也携带调用方观察到的 `session_id/state_revision`，执行前由 app 再校验。
+5. D2 command invocation携带调用方观察到的`CommandStateSnapshot.session_id + document_revision + command_revision`；stale门禁以`session_id + command_revision`为准，`document_revision`用于关联调用方观察到的document projection，不能因它单独变化而把语义未变的命令误判stale；
+6. identity匹配后D2仍必须从当前真实owner重新做业务preflight，不能把snapshot当作执行授权或Project副本。
 
 命令门禁使同一时刻最多一个 document I/O operation；identity 检查仍是防御性契约，不能因为“正常 UI 不会发生”而省略。
 
@@ -465,114 +467,324 @@ Batch C2c2已完成真实coordinator switch硬化：Event门控真实`ExportCoor
 
 ## 10. Command-state 契约
 
-### 10.1 统一数据模型
+本节是Batch D1a锁定后的长期契约。D1a只修改文档；D1 Python实现、D2 router和E阶段Qt接线仍未实现。D1实现文件固定为`src/movix/app/command_state.py`，只依赖标准库、`movix.core`、`movix.editing`和`movix.app`内部纯Python状态类型；不得导入Qt、PySide6、PyAV、`ExportCoordinator`、`ExportState`或`ExportStatus`，`movix.export`也不得反向依赖`movix.app`。
 
-一个不可变command projection至少包含：
+### 10.1 公开类型与准确签名
 
-```text
-command_id: stable string identity
-enabled: bool
-reason_code: stable string | None
-user_text: localized display text | None
-visible: bool
-checked: bool | None
-session_id: opaque string | None
-state_revision: non-negative integer
+D1计划公开且只公开以下10个名称；D1a不得把它们加入当前`movix.app.__all__`或`APP_PYTHON_API_V0_1.md`。其中6个值DTO必须使用`@dataclass(frozen=True, slots=True)`；3个enum不是dataclass，`CommandStateCoordinator`是唯一有内部可变revision的对象。
+
+```python
+class CommandId(str, Enum): ...
+class CommandReasonCode(str, Enum): ...
+class FocusScope(str, Enum): ...
+
+@dataclass(frozen=True, slots=True)
+class SelectionSummary:
+    selected_clip_id: EntityId | None = None
+
+@dataclass(frozen=True, slots=True)
+class CommandInteractionContext:
+    focus_scope: FocusScope
+    modal_active: bool
+    timeline_drag_active: bool
+    selection: SelectionSummary
+    media_panel_visible: bool
+    export_panel_visible: bool
+    theme_light_active: bool
+    canvas_preset_selected: bool
+
+@dataclass(frozen=True, slots=True)
+class PreviewCommandObservation:
+    playback_status: PlaybackStatus
+    requested_playing: bool
+    video_time: Time
+
+@dataclass(frozen=True, slots=True)
+class ExportCommandObservation:
+    active_job_id: str | None
+    cancel_available: bool
+    retry_job_id: str | None
+    output_path: str | None
+
+@dataclass(frozen=True, slots=True)
+class CommandState:
+    command_id: CommandId
+    enabled: bool
+    reason_code: CommandReasonCode | None
+    user_text: str | None
+    visible: bool
+    checked: bool | None
+
+@dataclass(frozen=True, slots=True)
+class CommandStateSnapshot:
+    session_id: str | None
+    document_revision: int
+    command_revision: int
+    states: tuple[CommandState, ...]
+
+    def state_for(self, command_id: CommandId) -> CommandState: ...
+
+class CommandStateCoordinator:
+    def __init__(
+        self,
+        *,
+        available_commands: Iterable[CommandId],
+    ) -> None: ...
+
+    def project(
+        self,
+        *,
+        document_state: DocumentState,
+        project: Project | None,
+        editing_session: TimelineEditSession | None,
+        interaction: CommandInteractionContext,
+        preview: PreviewCommandObservation | None,
+        export: ExportCommandObservation | None,
+    ) -> CommandStateSnapshot: ...
 ```
 
-规则：
+准确不变量：
 
-- `enabled=True`时`reason_code=None`；disabled时必须有稳定reason code；
-- `user_text`用于tooltip/status bar，可本地化，不是业务判断字段；
-- `checked`只用于theme、Media Panel等真实二态命令；普通命令为None；
-- `visible=False`用于当前产品阶段尚未实现的命令；production UI不以永久disabled占位伪装功能；
-- menu、toolbar、shortcut和status bar都消费同一projection；QAction可以被menu/toolbar复用；
-- Qt不得读取Widget enabled、标题中的`*`、Panel文本或Project实体来反推命令合法性。
+- `FocusScope`的member/value固定为`GLOBAL="global"`、`TIMELINE="timeline"`、`PREVIEW="preview"`、`MEDIA="media"`、`TEXT_INPUT="text_input"`；
+- `SelectionSummary`这个名称在D1只表示最小Clip primary identity；非空值必须是非空字符串，但是否存在及是否属于当前Timeline由app/Core复核。不得因名称较宽而加入`selected_asset_id`、linked partner或完整Media selection。若未来希望收窄名称，推荐在实现授权前另行改为`ClipSelectionObservation`，但D1a当前固定名称仍为`SelectionSummary`；
+- `CommandInteractionContext`只含纯动态projection；`focus_scope`必须是`FocusScope`，其余字段必须是bool而不能接受整数代替。Panel/theme checked observation沿用app/Qt协调边界，`theme_light_active=False`唯一表示Dark，v0.12没有System/第三方theme。`canvas_preset_selected`只表达Export Start gate，不携带preset identity或export payload；它的truth owner不是Qt，具体边界见第10.3节；
+- `PreviewCommandObservation`要求真实`PlaybackStatus`、bool和`Time`，并由`AVPreviewState.playback_status/requested_playing/video_time`逐字段纯映射；不得携带generation、device epoch、position、frame、buffer、worker、error message或diagnostics；
+- `ExportCommandObservation`由未来composition root从同一真实`ExportCoordinator`的`has_active_job`、`state`、`receipt`和`last_request`转换。`active_job_id`只在真实active job存在时携带其identity；`retry_job_id`只在当前`retry()`合法时携带冻结`last_request.job_id`；`output_path`只来自与当前COMPLETED state匹配的成功receipt；progress、error message和backend对象不进入该DTO；
+- `cancel_available=True`要求`active_job_id is not None`；`retry_job_id`不得与active job并存；`output_path`不得与active/retry target并存；所有非空identity/path必须是非空字符串。当前coordinator处于CANCELLING时可以保持`active_job_id`但令`cancel_available=False`；
+- `CommandState`的enum/bool字段必须是对应准确类型；`enabled=True`当且仅当`reason_code is None`，disabled必须有reason。非空`user_text`必须是字符串，但D1 coordinator固定只生成`None`，本地化赋值属于E阶段；
+- hidden state固定为`visible=False, enabled=False, reason_code=FEATURE_UNAVAILABLE, checked=None, user_text=None`，不受其他输入覆盖；
+- visible checkable command即使disabled也保留真实bool `checked`：`view.media_panel`映射`media_panel_visible`，`export.open_panel`映射`export_panel_visible`，Light/Dark分别映射`theme_light_active/not theme_light_active`，`playback.toggle`映射`requested_playing`（无preview时为False）；其他命令`checked=None`；
+- `CommandStateSnapshot.session_id`非空时必须是非空字符串；两个revision必须是非bool的非负整数。`states`必须恰好包含28个`CommandId`各一次，并严格按第10.2节enum声明顺序排列；不按构造参数顺序、set顺序或当前可见集合裁剪。`state_for()`只接受`CommandId`并返回唯一条目；错误类型输入抛`TypeError`，snapshot缺失/重复/乱序在构造时抛`ValueError`；
+- `document_revision`逐次复制本次输入`DocumentState.state_revision`；`session_id`逐次复制本次输入`DocumentState.session_id`。单条`CommandState`不得重复携带session或revision identity。
 
-### 10.2 稳定 identity
+### 10.2 CommandId全集、顺序与当前可见能力
 
-v0.12.2至少固定以下identity族：
+`CommandId`成员名、value和规范顺序固定如下，不能用label、本地化文本或shortcut替代identity：
 
-```text
-document.new / document.open / document.open_recent
-document.close / document.save / document.save_as / application.exit
-edit.undo / edit.redo / edit.split / edit.delete
-view.media_panel / view.timeline_zoom_in / view.timeline_zoom_out
-view.timeline_zoom_reset / view.theme_light / view.theme_dark
-playback.toggle / playback.begin / playback.previous_frame
-playback.next_frame / playback.retry
-export.open_panel / export.start / export.cancel / export.retry
-export.open_output
-help.about
-```
-
-后续 `media.import/add/relink`、`preferences`、`diagnostics/open_logs` 可以预留identity，但在能力实现前`visible=False`。不得用不同中文/英文label创建不同command identity。
-
-### 10.3 交互上下文
-
-Qt只向app提供纯interaction observation：
-
-```text
-focus_scope = GLOBAL | TIMELINE | PREVIEW | MEDIA | TEXT_INPUT
-modal_active: bool
-timeline_drag_active: bool
-selection summary
-panel/theme checked state
-```
-
-menu/toolbar取得临时focus时保留触发前content focus scope。app结合DocumentState、history、preview/export state与该纯context生成command projection，不导入QWidget类型。
-
-### 10.4 禁用原因与主要规则
-
-稳定reason code至少包括：
-
-```text
-no_document
-document_opening
-document_saving
-document_closing
-document_clean
-document_save_as_required
-modal_active
-timeline_drag_active
-export_active
-export_job_active
-no_selection
-focus_outside_scope
-nothing_to_undo
-nothing_to_redo
-preview_error
-timeline_empty
-canvas_unselected
-feature_unavailable
-command_state_stale
-```
-
-主要生成规则：
-
-| 条件 | 影响 |
+| Enum member | value |
 | --- | --- |
-| NO_DOCUMENT | 只启用New/Open/theme/Help/Exit |
-| OPENING/CLOSING | 除必要的task-local cancel/wait投影外，document/edit命令全禁用 |
-| SAVING | Project mutation、New/Open/Close、新Export禁用；preview/view/theme与既有Export task仍可用 |
-| READY clean | Save禁用`document_clean`；Save As可用 |
-| READY LEGACY/RECOVERED | dirty时普通Save启用但执行固定进入Save As；clean LEGACY的Save禁用`document_clean`而Save As仍可用；任何情况都不能直接覆盖源path |
-| active export | edit/undo/redo/Save可用；New/Open/Close Project禁用`export_active`；Exit保持可用并进入wait/cancel gate；Start禁用`export_job_active`；Cancel按ExportState启用 |
-| modal active | 全局shortcut不执行；dialog local action接管 |
-| active drag | Delete/Split/Undo/Redo/zoom/Save/Save As和session switch禁用；Esc只取消未提交drag |
-| TEXT_INPUT focus | Delete/Space/Home/Left/Right/Ctrl+Z等由文本控件处理；Timeline/Playback shortcut禁用 |
-| 无Clip selection | Split/Delete禁用`no_selection` |
-| history不可undo/redo | 对应命令禁用`nothing_to_undo/nothing_to_redo` |
+| `DOCUMENT_NEW` | `document.new` |
+| `DOCUMENT_OPEN` | `document.open` |
+| `DOCUMENT_OPEN_RECENT` | `document.open_recent` |
+| `DOCUMENT_CLOSE` | `document.close` |
+| `DOCUMENT_SAVE` | `document.save` |
+| `DOCUMENT_SAVE_AS` | `document.save_as` |
+| `APPLICATION_EXIT` | `application.exit` |
+| `EDIT_UNDO` | `edit.undo` |
+| `EDIT_REDO` | `edit.redo` |
+| `EDIT_SPLIT` | `edit.split` |
+| `EDIT_DELETE` | `edit.delete` |
+| `VIEW_MEDIA_PANEL` | `view.media_panel` |
+| `VIEW_TIMELINE_ZOOM_IN` | `view.timeline_zoom_in` |
+| `VIEW_TIMELINE_ZOOM_OUT` | `view.timeline_zoom_out` |
+| `VIEW_TIMELINE_ZOOM_RESET` | `view.timeline_zoom_reset` |
+| `VIEW_THEME_LIGHT` | `view.theme_light` |
+| `VIEW_THEME_DARK` | `view.theme_dark` |
+| `PLAYBACK_TOGGLE` | `playback.toggle` |
+| `PLAYBACK_BEGIN` | `playback.begin` |
+| `PLAYBACK_PREVIOUS_FRAME` | `playback.previous_frame` |
+| `PLAYBACK_NEXT_FRAME` | `playback.next_frame` |
+| `PLAYBACK_RETRY` | `playback.retry` |
+| `EXPORT_OPEN_PANEL` | `export.open_panel` |
+| `EXPORT_START` | `export.start` |
+| `EXPORT_CANCEL` | `export.cancel` |
+| `EXPORT_RETRY` | `export.retry` |
+| `EXPORT_OPEN_OUTPUT` | `export.open_output` |
+| `HELP_ABOUT` | `help.about` |
 
-### 10.5 stale projection 与执行前复核
+`available_commands`由composition root在创建唯一`CommandStateCoordinator`时显式给出，并由constructor一次性验证类型、拒绝重复后冻结；它不属于`CommandInteractionContext`，Qt不能逐次提交或伪造。Snapshot始终投影28条；是否属于冻结集合只决定`visible`。
 
-command invocation必须携带调用方观察到的`session_id + state_revision`：
+当前能力完成前，下列6项不得出现在composition root的`available_commands`，因此必须按hidden规则投影：
 
-1. revision/session mismatch时app返回`command_state_stale`和最新projection，无副作用；
-2. identity匹配后app仍重新检查当前document status、dirty、history、selection、focus、drag、modal、preview/export和payload；
-3. QFileDialog存在检查、QAction enabled或shortcut context都不能替代app复核；
-4. 失败返回结构化reason/error并刷新command snapshot，不弹无关modal；
-5. 同一命令从menu、toolbar或shortcut到达app时使用完全相同的执行入口。
+```text
+document.open_recent
+view.timeline_zoom_in
+view.timeline_zoom_out
+view.timeline_zoom_reset
+playback.previous_frame
+playback.next_frame
+```
+
+其余22项是当前command-state可见能力基线，D1b的baseline fixture必须把它们全部传入；这只固定projection visibility，不声称D2 handler或E阶段QAction已经实现。特定测试composition可以显式传入更小子集验证hidden规则，但产品composition不得无说明隐藏已实现能力。
+
+不得提前增加`media.import`、`media.add`、`media.relink`、preferences或diagnostics/logs identity；未来能力上线必须先修改本契约和对应测试，不能只向enum追加字符串。
+
+### 10.3 输入truth owner、依赖与组合校验
+
+| 输入事实 | 唯一truth owner | D1消费方式 | 明确禁止 |
+| --- | --- | --- | --- |
+| document status/session/path/source/dirty/revisions | `DocumentSession` / `DocumentState` | 直接读取；snapshot复制session和document revision | Qt提交dirty、source、revision或last error推断 |
+| active Project、Timeline内容、Clip/link与严格split区间 | Core `Project`/`Timeline` | 用`project_id/timeline_id`核对对象；`get_item()`与`find_av_clip_link_for_clip()`只读推导 | Qt提交Project合法性、linked partner或split bool |
+| undo/redo | 当前唯一`TimelineEditSession` | 读取`can_undo/can_redo` | Qt或ViewModel提交history bool |
+| focus/modal/drag/primary selection与Panel/theme checked observation | app/Qt交互协调边界 | 只读`CommandInteractionContext`对应字段 | QWidget/QAction/QGraphicsItem对象进入app |
+| canvas preset selection gate | 未来app-owned `CanvasSessionState` | composition root从app状态读取并组装为`CommandInteractionContext.canvas_preset_selected`；D1b只消费该bool | Qt直接提交或伪造`canvas_preset_selected`业务真相 |
+| preview transport | `AVPreviewCoordinator` / `AVPreviewState` | composition纯映射为`PreviewCommandObservation` | Qt提交preview status、playing truth或generation |
+| export job/receipt/request | `ExportCoordinator` | composition纯映射为`ExportCommandObservation` | `command_state.py`导入具体export类型；Qt提交active/retry/output truth |
+| capability集合 | composition root | constructor冻结 | interaction逐帧改变或Qt伪造 |
+| `command_revision` | 唯一`CommandStateCoordinator`实例 | 比较第10.8节语义key | tuple/hash、process global或DocumentState代记 |
+
+`project()`是纯projection；除coordinator自己的revision/key缓存外不修改任何输入owner。结构校验在生成snapshot和推进revision前完成：
+
+1. 参数类型不符抛`TypeError`；DTO内部bool、enum、identity及互斥关系不合法也在各DTO构造时抛`TypeError`或`ValueError`；
+2. `NO_DOCUMENT/CLOSED`必须没有Project、editing session、preview/export observation和selected Clip；
+3. `READY/SAVING/CLOSING`必须有同一active Project与editing session；`OPENING`可以没有旧active document，也可以继续携带旧active document，但`DocumentState`是否有`session_id/project_id/timeline_id`必须与两对象同时存在或同时不存在一致；
+4. 有active Project时，`project.id == document_state.project_id`，`editing_session.project is project`，`editing_session.timeline_id == document_state.timeline_id`，且该Timeline必须可由Project取得；不一致抛`ValueError`，不能降级成disabled state；
+5. preview/export observation可以在active document的child尚未组装、已关闭或partial close后为`None`；D1将其分别视为preview closed与没有可操作export task，但不伪造owner状态；无active document却提供它们属于组合错误；
+6. `SelectionSummary.selected_clip_id=None`表示无选择；非空ID若在当前Timeline不存在是允许的stale observation，不抛组合错误，按`no_selection`投影。存在时linked partner只由Core查询推导；
+7. 组合校验、Core identity查询或Project验证失败时不返回snapshot、不改变last semantic key，也不推进`command_revision`。
+
+最小selection派生规则固定为：选中项不存在时为stale；存在且未link时command target key为`("clip", clip_id)`；存在且属于`AVClipLink`时key为`("av_link", link.id)`，点击video或audio member都得到同一执行target。Split合法性只检查当前`PreviewCommandObservation.video_time`是否满足选中Clip（linked pair两成员range相同）的`timeline_range.start < video_time < timeline_range.end`；边界点、range外、stale selection或无preview均不合法。
+
+### 10.4 CommandReasonCode全集与语义
+
+`CommandReasonCode`成员名与value固定如下，共25项；不得在D1b自行增加code：
+
+| Enum member | value | 稳定语义 |
+| --- | --- | --- |
+| `NO_DOCUMENT` | `no_document` | 没有active document |
+| `DOCUMENT_CLOSED` | `document_closed` | application document session已不可逆CLOSED |
+| `DOCUMENT_OPENING` | `document_opening` | 当前OPENING阻止该命令 |
+| `DOCUMENT_SAVING` | `document_saving` | 当前SAVING阻止该命令 |
+| `DOCUMENT_CLOSING` | `document_closing` | 当前CLOSING阻止该命令 |
+| `DOCUMENT_CLEAN` | `document_clean` | Save没有持久变化可提交 |
+| `DOCUMENT_SAVE_AS_REQUIRED` | `document_save_as_required` | D2直接Save preflight要求转Save As；D1对dirty legacy/recovered的Save保持enabled，因此不把它用作该状态的disabled reason |
+| `MODAL_ACTIVE` | `modal_active` | modal dialog接管全局command |
+| `TIMELINE_DRAG_ACTIVE` | `timeline_drag_active` | 未提交Timeline drag阻止冲突命令 |
+| `EXPORT_ACTIVE` | `export_active` | active export阻止document switch |
+| `EXPORT_JOB_ACTIVE` | `export_job_active` | active export阻止新Start |
+| `EXPORT_JOB_INACTIVE` | `export_job_inactive` | 当前没有可再次接收Cancel的active job；包括已进入不可重复Cancel的清理态 |
+| `NO_SELECTION` | `no_selection` | 当前命令没有可执行Clip target；对Split同时覆盖缺失/stale selection和`video_time`不在严格内部，不能改用`feature_unavailable` |
+| `FOCUS_OUTSIDE_SCOPE` | `focus_outside_scope` | 当前content focus不属于命令scope |
+| `NOTHING_TO_UNDO` | `nothing_to_undo` | history不可undo |
+| `NOTHING_TO_REDO` | `nothing_to_redo` | history不可redo |
+| `PREVIEW_CLOSED` | `preview_closed` | preview observation缺失或status为CLOSED |
+| `PREVIEW_ERROR` | `preview_error` | transport命令被preview ERROR阻止 |
+| `PREVIEW_RETRY_UNAVAILABLE` | `preview_retry_unavailable` | preview当前不是可Retry的ERROR |
+| `TIMELINE_EMPTY` | `timeline_empty` | 当前Timeline没有任何item |
+| `CANVAS_UNSELECTED` | `canvas_unselected` | Start前尚未显式选择canvas preset |
+| `EXPORT_RETRY_UNAVAILABLE` | `export_retry_unavailable` | 没有真实可Retry的last request |
+| `EXPORT_OUTPUT_UNAVAILABLE` | `export_output_unavailable` | 没有当前真实成功receipt output |
+| `FEATURE_UNAVAILABLE` | `feature_unavailable` | capability未实现且command hidden；不得作为普通业务状态兜底 |
+| `COMMAND_STATE_STALE` | `command_state_stale` | D2 invocation的session/command revision已陈旧；D1 projection不以此禁用当前snapshot |
+
+### 10.5 确定性precedence
+
+同一命令只产生一个reason。实现必须按以下层级短路，不能依赖dict/set遍历或调用方判断顺序：
+
+1. **Capability**：不在冻结`available_commands`中的命令直接按hidden规则返回`feature_unavailable`；其他状态不覆盖它。
+2. **Terminal**：visible command在`CLOSED`全部返回`document_closed`。
+3. **Modal**：其余visible command在`modal_active=True`全部返回`modal_active`；dialog local按钮不属于这28个global command。
+4. **Operation task-local正例**：在`OPENING/SAVING/CLOSING`，有旧/当前`session_id`时`export.open_panel`可用；`export.open_output`只有`output_path`存在时可用；`export.cancel`只有`cancel_available=True`时可用。正例先于operation reason；条件不成立则不构成例外并进入第5层。`export.retry`会创建新job，永不属于task-local例外。
+5. **Document operation**：未获例外的命令按`OPENING -> document_opening`、`SAVING -> document_saving`、`CLOSING -> document_closing`禁用；但OPENING仍允许Light/Dark和About，SAVING仍允许Light/Dark、About、Media Panel以及按正常family规则运行的preview和已实现view命令，CLOSING没有其他allow-list。
+6. **Document absence**：`NO_DOCUMENT`按第10.6节投影，其余document-bound命令返回`no_document`。
+7. **Timeline drag**：在READY/SAVING allow-list内，drag对New/Open/Close/Save/Save As/Exit、全部edit命令和Timeline zoom命令返回`timeline_drag_active`。
+8. **Active export switch gate**：READY下`document.new/document.open/document.close`在active job时返回`export_active`；Exit、Save、Save As和edit不受该gate影响。若drag与active export同时存在，第7层的`timeline_drag_active`胜出。
+9. **Command family**：最后按第10.7节各命令的固定次序判断dirty/history/focus/selection/preview/export/canvas。
+
+family内部的关键冲突固定为：
+
+- playback toggle/begin按`preview_closed -> preview_error -> timeline_empty -> focus_outside_scope`判断，因此Preview ERROR与focus不匹配同时存在时使用`preview_error`；
+- Split/Delete按`focus_outside_scope -> timeline_empty -> no_selection`判断；Split的严格区间不合法使用`no_selection`；
+- Export Start按`export_job_active -> timeline_empty -> canvas_unselected`判断；
+- operation状态下，真实task-local正例先于`document_opening/saving/closing`，负例回到operation reason，而不是返回task自身inactive/unavailable reason；READY下才使用`export_job_inactive/export_retry_unavailable/export_output_unavailable`。
+
+### 10.6 DocumentStatus × command family矩阵
+
+以下矩阵先应用hidden、CLOSED和modal层，再按状态解释；“family规则”指第10.7节，仍会应用drag/focus等后续条件。
+
+| DocumentStatus | document/application | edit | view/theme/help | playback | export |
+| --- | --- | --- | --- | --- | --- |
+| `CLOSED` | 全部`document_closed` | 同左 | 同左 | 同左 | 同左 |
+| `NO_DOCUMENT` | New、Open、Exit enabled；Open Recent仍hidden；Close/Save/Save As为`no_document` | `no_document` | Light/Dark、About enabled；Media Panel和zoom为`no_document`（zoom当前先命中hidden） | `no_document` | `no_document` |
+| `OPENING` | `document_opening` | `document_opening` | Light/Dark、About enabled；其余`document_opening` | `document_opening` | 只允许第10.5节task-local正例；其余含Start/Retry为`document_opening` |
+| `SAVING` | 全部含Exit为`document_saving` | `document_saving` | Light/Dark、About、Media Panel及未来已实现zoom走family规则 | toggle/begin/retry走family规则；frame step当前hidden | 只允许task-local正例；Start/Retry为`document_saving` |
+| `CLOSING` | `document_closing` | `document_closing` | `document_closing` | `document_closing` | 只允许task-local正例；其余含Retry为`document_closing` |
+| `READY` | family规则 | family规则 | family规则 | family规则 | family规则 |
+
+New/Open/Close不会自动cancel export。READY active export时这三项使用`export_active`；Application Exit继续enabled并在D2进入既有WAIT/CANCEL lifecycle。operation状态的`export.cancel`也只提交真实coordinator的协作cancel，不声称terminal。
+
+### 10.7 READY及SAVING allow-list的逐命令规则
+
+下表与第10.5节共同使28个CommandId都有唯一结果。`enabled`表示通过所有更高precedence后无reason。
+
+| CommandId | 最终family规则 |
+| --- | --- |
+| `document.new` / `document.open` | READY enabled；drag先禁用，active export随后禁用 |
+| `document.open_recent` | 当前始终hidden |
+| `document.close` | READY需active document；drag先禁用，active export随后禁用 |
+| `document.save` | drag先禁用；`is_dirty=False`为`document_clean`；dirty时enabled。CANONICAL执行普通Save；LEGACY/RECOVERED仍enabled但D2固定路由Save As，不得覆盖source path |
+| `document.save_as` | drag先禁用；READY无论clean/dirty及CANONICAL/LEGACY/RECOVERED均enabled；active export不阻止 |
+| `application.exit` | drag先禁用；READY enabled，active export不禁用而进入WAIT/CANCEL gate |
+| `edit.undo` | drag后依次要求focus为TIMELINE、`editing_session.can_undo=True`；否则`focus_outside_scope`或`nothing_to_undo` |
+| `edit.redo` | 同Undo，最后使用`nothing_to_redo` |
+| `edit.split` | drag后依次要求TIMELINE focus、Timeline非空、当前可执行Split target；最后失败为`no_selection` |
+| `edit.delete` | drag后依次要求TIMELINE focus、Timeline非空、有效selected Clip/link target；最后失败为`no_selection` |
+| `view.media_panel` | active editor时enabled，`checked=media_panel_visible`；SAVING仍可用 |
+| `view.timeline_zoom_in/out/reset` | 当前始终hidden。未来上线前必须另行固定zoom bounds observation与reason，不能在本契约下提前visible |
+| `view.theme_light/dark` | 除CLOSING/CLOSED/modal外enabled；checked互为反值，改变theme不改变Project/dirty |
+| `playback.toggle` | preview缺失/CLOSED为`preview_closed`，ERROR为`preview_error`，Timeline空为`timeline_empty`，focus不在TIMELINE/PREVIEW为`focus_outside_scope`，否则enabled；checked映射`requested_playing` |
+| `playback.begin` | 与toggle相同gate和顺序，但`checked=None` |
+| `playback.previous_frame/next_frame` | 当前始终hidden |
+| `playback.retry` | preview缺失/CLOSED为`preview_closed`；status为ERROR时enabled；其他status为`preview_retry_unavailable`；不要求content focus |
+| `export.open_panel` | READY有active document即enabled，checked映射`export_panel_visible`；operation状态按task-local规则 |
+| `export.start` | 依次要求无active job、Timeline非空、`canvas_preset_selected=True`；失败依次为`export_job_active/timeline_empty/canvas_unselected` |
+| `export.cancel` | READY仅`cancel_available=True`时enabled，否则`export_job_inactive`；operation状态只允许正例 |
+| `export.retry` | READY仅`retry_job_id is not None`时enabled，否则`export_retry_unavailable`；operation状态从不例外 |
+| `export.open_output` | READY仅`output_path is not None`时enabled，否则`export_output_unavailable`；operation状态只允许正例 |
+| `help.about` | 除CLOSING/CLOSED/modal外enabled |
+
+`FocusScope`全集固定为`GLOBAL/TIMELINE/PREVIEW/MEDIA/TEXT_INPUT`。Undo/Redo/Split/Delete只接受TIMELINE；toggle/begin只接受TIMELINE或PREVIEW；其他当前visible命令不做focus gate。menu/toolbar取得临时focus时必须继续提交触发前content scope；`TEXT_INPUT`因此稳定阻止Timeline/Playback shortcut，但不阻止Ctrl+N/O/S等document命令。
+
+Timeline empty定义为当前main Timeline没有任何item，不从duration label、Scene rect或Preview frame推断。Preview ERROR不阻止Core edit；Split继续使用状态中可观察的精确`video_time`和Core严格区间。selection stale只影响selection命令，不作为输入组合异常。
+
+### 10.8 独立command_revision与语义key
+
+一个应用生命周期只创建一个`CommandStateCoordinator`。constructor不分配revision；第一次**成功**`project()`返回`command_revision=0`并缓存语义key，后续只有key变化才加1。相同语义的重复projection保持原值；校验失败不推进。新document session不重建coordinator，session改变通过key推进revision。counter是实例内非负单调整数，不使用hash值、tuple本身、时间戳或进程全局变量冒充revision。
+
+revision比较先把原始preview observation规范为一个内部、非公开的preview execution mode：
+
+```text
+preview is None或PlaybackStatus.CLOSED -> CLOSED
+PlaybackStatus.ERROR                     -> ERROR
+PlaybackStatus.ENDED                     -> ENDED
+PAUSED/SEEKING/BUFFERING/PLAYING          -> READY
+```
+
+原始`playback_status`仍保留在`PreviewCommandObservation`并用于纯projection；该normalized mode只服务`command_revision`语义比较，不新增公开enum或字段。语义key精确由以下内容组成：
+
+1. 28条state的`command_id/visible/enabled/reason_code/checked`规范tuple（D1的`user_text`恒为None，不单独比较）；
+2. `session_id`、`project_id`、`timeline_id`、`project_revision`、active `path`和`source_kind`；
+3. Core派生的规范selection execution target key：无/stale、单Clip ID或AV link ID；
+4. normalized preview execution mode与`PreviewCommandObservation.requested_playing`；Split合法性只通过第1项的门禁结果进入；
+5. export的`active_job_id`、`retry_job_id`和成功`output_path`。
+
+该key明确产生以下结果：
+
+- 任一`project_revision`变化都递增，即使28条enabled结果暂时相同，因为当前Save/Export执行目标的Project语义已变化；
+- `requested_playing`变化递增，因为`playback.toggle`的checked与执行目标变化；
+- normalized mode在`CLOSED/ERROR/ENDED/READY`之间变化时递增：CLOSED/ERROR改变门禁，ENDED与READY的Play/Toggle执行目标不同，ENDED会从0重新开始；
+- `PAUSED/SEEKING/BUFFERING/PLAYING`之间切换时，如果`requested_playing`、最终CommandState、Split合法性和其他执行target均不变，不得仅因transport内部阶段变化而递增；
+- 成功export的`output_path`变化递增；active cancel target或retry frozen request identity变化也递增；
+- selection在无/stale、不同单Clip或不同AV link target之间变化递增；点击同一linked pair的另一个member不递增，因为执行target仍是同一link；
+- Split合法/不合法翻转会改变`edit.split`state并递增；playhead在同一选中Clip严格合法区间内连续移动不递增；
+- focus从一种scope切到另一种但所有command state不变时不递增；Panel/theme checked或任一gate/reason变化通过第1项递增。
+
+明确忽略：
+
+- `DocumentState.state_revision`/snapshot中的`document_revision`本身、`operation_id`、`display_name`、`observed_schema`和`last_error`；仅这些变化且命令语义不变时`command_revision`不递增，但返回Snapshot仍携带最新`document_revision`；
+- raw Project DTO/canonical bytes、history cursor数值和entry内容；只比较显式`project_revision`与最终can_undo/can_redo projection；
+- raw selected member ID在它规范到同一AV link target时的变化，以及Qt item/selection对象；
+- preview generation、device epoch、连续`position/video_time`、visual/frame/error payload、buffer、submitted range、worker、dropped frame、diagnostics，以及normalized READY组内的原始transport phase变化；只有normalized mode、requested playing或Split最终合法性变化才进入key；`video_time`本身不直接比较；
+- export progress、phase、error message/diagnostics和backend状态细节；只有门禁bool及active/retry/output执行target变化才进入key。
+
+### 10.9 D1、D2与E阶段边界
+
+- **D1a（本任务）**：只锁定本文与阶段计划，不实现Python、不新增测试、不修改公共导出；
+- **D1b（后续单独授权）**：在`movix.app.command_state`实现上述10个类型、纯projection、确定性precedence、组合校验和独立revision，并同步`movix.app.__all__`、API地图与纯Python契约测试；只消费`canvas_preset_selected`布尔projection，不实现`CanvasSessionState`，也不执行命令；
+- **D2（后续单独授权）**：实现`CommandInvocation`、`CommandRouter`、`session_id + command_revision` stale preflight、payload校验、handler路由和dialog两阶段复核。D2 invocation仍携带snapshot的`document_revision`供关联/诊断，但document revision单独变化不构成stale；identity通过后必须重读所有truth owner；
+- **E（后续单独授权）**：实现Qt QAction、focus adapter、dialogs、本地化`user_text`、composition root与产品窗口。QAction只消费snapshot；Qt只能提交focus、modal、drag、最小selection与Panel/theme checked observation；canvas方向只能通过`SelectCanvas`/preset intent进入app，Qt不能直接提交`canvas_preset_selected`。composition root从未来app-owned `CanvasSessionState`读取canvas gate；该state及共享preset具体实现仍属于后续v0.12.3授权范围。Qt也不能提交或伪造dirty、can_undo/can_redo、export active/retry/output、preview status或Project/Clip/link/Split合法性。
+
+D2 stale时返回`command_state_stale`与最新Snapshot且无副作用。QFileDialog检查、QAction enabled、shortcut context、旧snapshot或UI label都不能替代D2 preflight；同一CommandId从menu、toolbar或shortcut进入同一路由。D1不得提前建立generic command bus、plugin framework、handler registry扩展协议或dialog状态机，E不得把QWidget/QAction变成业务真相。
 
 ## 11. 新工程 edit rate 产品政策
 
