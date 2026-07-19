@@ -4,8 +4,8 @@
 
 - 契约版本：`movix.document_lifecycle.v0.1`。
 - 设计阶段：Movix v2 v0.12.2 实现前设计评审。
-- 状态：本契约已于2026-07-17经用户审阅通过，新工程`FrameRate(30, 1)`政策已确认；2026-07-18 Batch A已完成Project snapshot与storage基础，Batch B1已完成DocumentSession基础、New/Open与完整dirty，Batch B2a已完成SAVING状态、持久mutation前置门禁与canonical Save，Batch B2b已完成Save As publication；2026-07-19 Batch C1已完成同步Close Project基础与dirty decision gate，Batch C2a已完成Close Project的active export gate、session-bound child coordinator生命周期、严格关闭顺序与pending continuation，Batch C2b已完成纯app Application Exit、active export非阻塞WAIT/CANCEL continuation与不可逆`CLOSED`提交，Batch C2c1已完成共享New/Open switch pending、双重export gate与publication/activation安全边界，Batch C2c2已完成真实`ExportCoordinator`/`AVPreviewCoordinator` switch集成与对抗性硬化。完整C2c已完成；同日Batch D1a已锁定command-state契约，Batch D1b已实现纯app command-state，D1整体完成。D2 router、Qt产品壳和`QMainWindow.closeEvent`仍未实现。
-- 公共入口：`movix.app`；storage实际类型见第7.1节，Batch B1/B2a/B2b/C1/C2a/C2b/C2c1实际生命周期类型和方法见第4、8.2至8.6、9节，C2c2没有新增公开类型或方法，D1b的10个command-state公开类型见第10节。后续批次不得用当前类型边界提前声称D2 router、Qt产品壳或recovery能力已经存在。
+- 状态：本契约已于2026-07-17经用户审阅通过，新工程`FrameRate(30, 1)`政策已确认；2026-07-18 Batch A已完成Project snapshot与storage基础，Batch B1已完成DocumentSession基础、New/Open与完整dirty，Batch B2a已完成SAVING状态、持久mutation前置门禁与canonical Save，Batch B2b已完成Save As publication；2026-07-19 Batch C1已完成同步Close Project基础与dirty decision gate，Batch C2a已完成Close Project的active export gate、session-bound child coordinator生命周期、严格关闭顺序与pending continuation，Batch C2b已完成纯app Application Exit、active export非阻塞WAIT/CANCEL continuation与不可逆`CLOSED`提交，Batch C2c1已完成共享New/Open switch pending、双重export gate与publication/activation安全边界，Batch C2c2已完成真实`ExportCoordinator`/`AVPreviewCoordinator` switch集成与对抗性硬化。完整C2c已完成；同日Batch D1a已锁定command-state契约，Batch D1b已实现纯app command-state，D1整体完成；Batch D2a又锁定独立[Command Routing v0.1](COMMAND_ROUTING_V0_1.md)计划契约。D2 Python实现、Qt产品壳和`QMainWindow.closeEvent`仍未实现。
+- 公共入口：`movix.app`；storage实际类型见第7.1节，Batch B1/B2a/B2b/C1/C2a/C2b/C2c1实际生命周期类型和方法见第4、8.2至8.6、9节，C2c2没有新增公开类型或方法，D1b的10个command-state公开类型见第10节。Command Routing契约第2节列出的D2名称当前只是已锁定的计划API，尚未进入`movix.app.__all__`；后续批次不得用计划类型提前声称D2 router、Qt产品壳或recovery能力已经存在。
 - 前置契约：Project JSON v0.2、editing history、A/V preview coordination、export coordination。
 
 本文固定第一代单工程桌面产品的活动文档会话、完整 dirty baseline、New/Open/Save/Save As/Close/Exit、原子工程 publication、command-state 和新工程 edit rate 产品政策。它是 app 层长期行为契约，不替代 Project JSON、Core editing、preview 或 export 契约。
@@ -23,7 +23,7 @@
 - `ExportCoordinator`在start时冻结immutable plan，运行期间Project edit/undo/redo/save不改该plan；close会请求协作取消并同步等待worker，第三方调用没有强杀保证；
 - Project JSON v0.2已经稳定持久化`Timeline.edit_rate`，因此本设计不需要schema变更。
 
-这些条目描述当前实现；DocumentSession当前覆盖基础状态、完整dirty、canonical Save、Save As publication、带active export gate和child coordinator continuation的同步Close Project、Application Exit的非阻塞WAIT/CANCEL gate与`CLOSED`最终提交，以及共享New/Open OPENING switch continuation。C2c2已用Event门控真实`ExportCoordinator`和确定性失败端口驱动的真实`AVPreviewCoordinator`验证该switch边界，没有修改公开实现；D1b已在独立`movix.app.command_state`模块实现纯projection。当前实现仍不代表D2 router、Qt产品壳、窗口`closeEvent`或recovery行为已经存在。
+这些条目描述当前实现；DocumentSession当前覆盖基础状态、完整dirty、canonical Save、Save As publication、带active export gate和child coordinator continuation的同步Close Project、Application Exit的非阻塞WAIT/CANCEL gate与`CLOSED`最终提交，以及共享New/Open OPENING switch continuation。C2c2已用Event门控真实`ExportCoordinator`和确定性失败端口驱动的真实`AVPreviewCoordinator`验证该switch边界，没有修改公开实现；D1b已在独立`movix.app.command_state`模块实现纯projection；D2a只锁定router设计。当前实现仍不代表D2 Python、Qt产品壳、窗口`closeEvent`或recovery行为已经存在。
 
 ## 2. 目标与非目标
 
@@ -467,7 +467,7 @@ Batch C2c2已完成真实coordinator switch硬化：Event门控真实`ExportCoor
 
 ## 10. Command-state 契约
 
-本节是Batch D1a锁定后的长期契约。D1b已按本节在`src/movix/app/command_state.py`完成Python实现；D2 router和E阶段Qt接线仍未实现。该模块只依赖标准库、`movix.core`、`movix.editing`和`movix.app`内部纯Python状态类型；不得导入Qt、PySide6、PyAV、`ExportCoordinator`、`ExportState`或`ExportStatus`，`movix.export`也不得反向依赖`movix.app`。
+第10.1至10.9节是Batch D1a锁定后的command-state长期契约。D1b已按这些小节在`src/movix/app/command_state.py`完成Python实现；第10.10节只保留与独立[Command Routing v0.1](COMMAND_ROUTING_V0_1.md)计划契约的集成摘要，D2 Python和E阶段Qt接线仍未实现。`command_state.py`只依赖标准库、`movix.core`、`movix.editing`和`movix.app`内部纯Python状态类型；不得导入Qt、PySide6、PyAV、`ExportCoordinator`、`ExportState`或`ExportStatus`，`movix.export`也不得反向依赖`movix.app`。未来`command_router.py`同样保持纯Python，并通过Command Routing契约第4节的app-owned窄端口隔离具体export类型。
 
 ### 10.1 公开类型与准确签名
 
@@ -781,10 +781,19 @@ PAUSED/SEEKING/BUFFERING/PLAYING          -> READY
 
 - **D1a（已完成）**：只锁定本文与阶段计划，不实现Python、不新增测试、不修改公共导出；
 - **D1b（已完成）**：已在`movix.app.command_state`实现上述10个类型、纯projection、确定性precedence、组合校验和独立revision，并同步`movix.app.__all__`、API地图与纯Python契约测试；只消费`canvas_preset_selected`布尔projection，不实现`CanvasSessionState`，也不执行命令；
-- **D2（后续单独授权）**：实现`CommandInvocation`、`CommandRouter`、`session_id + command_revision` stale preflight、payload校验、handler路由和dialog两阶段复核。D2 invocation仍携带snapshot的`document_revision`供关联/诊断，但document revision单独变化不构成stale；identity通过后必须重读所有truth owner；
+- **D2a（已完成）**：独立[Command Routing v0.1](COMMAND_ROUTING_V0_1.md)第2至10节已锁定准确计划API、closed payload/result、context/export窄端口、28条route、dialog两阶段与pending continuation；本批次不实现Python、不新增测试、不修改`movix.app.__all__`；
+- **D2b（后续单独授权）**：按Command Routing契约第10节锁定的D2b1内部foundation与D2b2完整router/公开提交边界实施；D2b1不创建或公开部分工作的`CommandRouter`，D2b2才完成真实handler、post-handler projection并一次性公开23个计划名称。invocation仍携带snapshot的`document_revision`供关联/诊断，但document revision单独变化不构成stale；identity通过后必须重读所有truth owner；
 - **E（后续单独授权）**：实现Qt QAction、focus adapter、dialogs、本地化`user_text`、composition root与产品窗口。QAction只消费snapshot；Qt只能提交focus、modal、drag、最小selection与Panel/theme checked observation；canvas方向只能通过`SelectCanvas`/preset intent进入app，Qt不能直接提交`canvas_preset_selected`。composition root从未来app-owned `CanvasSessionState`读取canvas gate；该state及共享preset具体实现仍属于后续v0.12.3授权范围。Qt也不能提交或伪造dirty、can_undo/can_redo、export active/retry/output、preview status或Project/Clip/link/Split合法性。
 
-D2 stale时返回`command_state_stale`与最新Snapshot且无副作用。QFileDialog检查、QAction enabled、shortcut context、旧snapshot或UI label都不能替代D2 preflight；同一CommandId从menu、toolbar或shortcut进入同一路由。D1不得提前建立generic command bus、plugin framework、handler registry扩展协议或dialog状态机，E不得把QWidget/QAction变成业务真相。
+D2 stale时返回`command_state_stale`与最新Snapshot且无副作用。QFileDialog检查、QAction enabled、shortcut context、旧snapshot或UI label都不能替代D2 preflight；同一CommandId从menu、toolbar或shortcut进入同一路由。D2不得建立generic command bus、plugin framework、handler registry扩展协议或通用dialog状态机，E不得把QWidget/QAction变成业务真相。
+
+### 10.10 Command Router集成摘要
+
+D1由唯一`CommandStateCoordinator`负责纯command-state projection，不执行命令；D2负责`CommandInvocation`、长期`CommandRouter`、两次fresh gate、typed result/dialog/effect与purpose-bound continuation；E负责Qt、QAction、modal dialog、composition root和shell effect实际执行。Command Router的完整计划契约已经迁移到[Command Routing v0.1](COMMAND_ROUTING_V0_1.md)，本文不再重复D2 DTO签名、28条route或测试矩阵。
+
+一个应用生命周期只创建一个`CommandStateCoordinator`和一个长期`CommandRouter`。stale identity固定为`session_id + command_revision`，`document_revision`只用于关联与诊断；router不缓存旧Project、editing、preview或export owner，每次都通过provider重新解析fresh context并复核真实owner，owner自身仍拥有最终事务与合法性边界。
+
+D2b1只实现owner module内不公开的internal foundation，不创建或公开半成品`CommandRouter`；D2b2完成全部visible route、三类DocumentSession continuation、真实owner集成和post-handler projection后，才一次性公开23个计划名称。D2b2完成前当前`movix.app`公共入口仍为82项，不得声称D2、完整`DocumentSession`、Qt产品壳或v0.12.2已经完成。
 
 ## 11. 新工程 edit rate 产品政策
 
@@ -967,7 +976,7 @@ Windows和至少一个Linux开发环境的真实窗口smoke仍是v0.12最终门�
 
 停止条件：
 
-1. 实现超出已授权并完成的Batch D1，提前进入D2 router、Qt产品壳、QAction/`QMainWindow.closeEvent`或recovery；
+1. 实现超出已授权的纯设计Batch D2a，提前进入D2 Python、Qt产品壳、QAction/`QMainWindow.closeEvent`或recovery；
 2. 实现需要Qt直接读写Project JSON、设置dirty boolean或计算frame/source/PTS/sample/encoding；
 3. Save或Save As无法做到verified sibling temp +明确atomic publication，或失败会推进baseline/覆盖旧文件；
 4. history cursor被当作完整dirty truth；
@@ -977,6 +986,6 @@ Windows和至少一个Linux开发环境的真实窗口smoke仍是v0.12最终门�
 
 ## 16. 当前结论
 
-DocumentSession、完整dirty、原子保存、工程切换、command-state、identity/stale、模块边界和验收场景已经收敛并通过用户审阅。新工程固定30/1已经确认为产品政策；v0.12.3 Add to Timeline必须按第11.4节显式复用既有Core conform契约。
+DocumentSession、完整dirty、原子保存、工程切换、command-state、identity/stale、模块边界和验收场景已经收敛并通过对应批次设计锁定；Command Router计划API与行为由独立[Command Routing v0.1](COMMAND_ROUTING_V0_1.md)契约拥有。新工程固定30/1已经确认为产品政策；v0.12.3 Add to Timeline必须按第11.4节显式复用既有Core conform契约。
 
-设计评审门槛已经满足。2026-07-18 Batch A已落实Project snapshot与storage基础，Batch B1已落实DocumentSession基础、New/Open与完整dirty，Batch B2a已落实SAVING状态、持久mutation前置门禁和canonical Save，Batch B2b已落实Save As publication；2026-07-19 Batch C1已落实`CloseProjectRequest`、真实snapshot接受与dirty gate，Batch C2a已落实session-bound preview/export child、active export前置gate、`export -> preview -> editing`严格关闭顺序与只续接剩余步骤的pending continuation，Batch C2b已落实`ExitApplicationRequest`/`ExitExportAction`、非阻塞WAIT/CANCEL、Close/Exit目的地隔离与不可逆`CLOSED`，Batch C2c1已落实共享New/Open OPENING pending、双重export gate、publication/activation双提交域与purpose/stale隔离，Batch C2c2已落实真实coordinator switch集成、资源级partial-close和receipt端口违约硬化，Batch D1a/D1b已完成command-state契约锁定与纯app实现。Save/Save As成功后仍由调用方第二次调用相应Close或Exit，Cancel/返回编辑仍不调用app。最终全量自动基线见`PROJECT_CONTEXT.md`。完整C2c与D1已经完成；D2 router、Qt产品壳、`QMainWindow.closeEvent`及其余v0.12.2行为仍须后续明确授权和实施，当前不得把完整DocumentSession或v0.12.2标记为完成。
+设计评审门槛已经满足。2026-07-18 Batch A已落实Project snapshot与storage基础，Batch B1已落实DocumentSession基础、New/Open与完整dirty，Batch B2a已落实SAVING状态、持久mutation前置门禁和canonical Save，Batch B2b已落实Save As publication；2026-07-19 Batch C1已落实`CloseProjectRequest`、真实snapshot接受与dirty gate，Batch C2a已落实session-bound preview/export child、active export前置gate、`export -> preview -> editing`严格关闭顺序与只续接剩余步骤的pending continuation，Batch C2b已落实`ExitApplicationRequest`/`ExitExportAction`、非阻塞WAIT/CANCEL、Close/Exit目的地隔离与不可逆`CLOSED`，Batch C2c1已落实共享New/Open OPENING pending、双重export gate、publication/activation双提交域与purpose/stale隔离，Batch C2c2已落实真实coordinator switch集成、资源级partial-close和receipt端口违约硬化，Batch D1a/D1b已完成command-state契约锁定与纯app实现，Batch D2a已锁定并归档独立Command Router计划契约。Save/Save As成功后仍由调用方以最新identity重新调用相应父命令，Cancel/返回编辑仍不调用app。最终全量自动基线见`PROJECT_CONTEXT.md`。完整C2c与D1已经完成；D2b1 internal foundation是下一实施批次，D2 Python、Qt产品壳、`QMainWindow.closeEvent`及其余v0.12.2行为仍须后续明确授权和实施，当前不得把D2、完整DocumentSession或v0.12.2标记为完成。
