@@ -6,7 +6,7 @@ import weakref
 from collections.abc import Callable
 from dataclasses import FrozenInstanceError, fields, replace
 from pathlib import Path
-from threading import Event
+from threading import Event, enumerate as enumerate_threads
 
 import pytest
 
@@ -285,6 +285,40 @@ class _LifecyclePreview:
             self.close_failures -= 1
             raise RuntimeError("injected preview close failure")
         return object()
+
+
+class _EventGatedTerminalBackend:
+    """Keep one real ExportCoordinator worker active until the test releases it."""
+
+    def __init__(self) -> None:
+        self.started = Event()
+        self.release = Event()
+        self.cancel_calls = 0
+        self.close_calls = 0
+
+    def run(self, request: object, callbacks: object) -> object:
+        del request
+        self.started.set()
+        if not self.release.wait(timeout=2):
+            raise RuntimeError("event-gated export backend timed out")
+        if callbacks.cancelled():  # type: ignore[attr-defined]
+            raise ExportBackendError(
+                ExportBackendErrorCode.CANCELLED,
+                "Event-gated export accepted cancellation",
+                ExportPhase.RENDER,
+            )
+        raise ExportBackendError(
+            ExportBackendErrorCode.ENCODE_FAILED,
+            "Event-gated export reached its deterministic terminal state",
+            ExportPhase.RENDER,
+        )
+
+    def cancel(self, job_id: str) -> None:
+        assert job_id
+        self.cancel_calls += 1
+
+    def close(self) -> None:
+        self.close_calls += 1
 
 
 def test_initial_state_is_no_document_and_contains_no_active_payload() -> None:
@@ -1302,34 +1336,82 @@ def test_open_candidate_validation_failures_do_not_close_old_children(
     assert export.close_calls == preview.close_calls == 0
 
 
-def test_new_forged_receipt_does_not_close_old_children(tmp_path: Path) -> None:
-    old_path = tmp_path / "forged-old.movix"
-    target = tmp_path / "forged-target.movix"
-    wrong = tmp_path / "forged-wrong.movix"
-    storage = _WrongReceiptTargetStorage(
-        wrong,
-        {old_path: _project_bytes(make_linked_av_scenario().project)},
-    )
+@pytest.mark.parametrize("mismatch", ["operation", "hash", "replace", "target"])
+def test_new_receipt_port_violation_keeps_old_children_and_published_target(
+    tmp_path: Path,
+    mismatch: str,
+) -> None:
+    """A forged receipt is a port violation after publication, not a normal
+    publication failure. The app rejects activation but cannot roll back the
+    target that storage already committed.
+    """
+    old_path = tmp_path / f"forged-{mismatch}-old.movix"
+    target = tmp_path / f"forged-{mismatch}-target.movix"
+
+    def mutate(receipt: ProjectPublicationReceipt) -> ProjectPublicationReceipt:
+        if mismatch == "operation":
+            return replace(receipt, operation_id="stale-new-operation")
+        if mismatch == "hash":
+            return replace(receipt, published_sha256="0" * 64)
+        if mismatch == "replace":
+            return replace(receipt, replace_existing=not receipt.replace_existing)
+        return replace(
+            receipt,
+            target=receipt.target.with_name("forged-different-target.movix"),
+        )
+
+    old_bytes = _project_bytes(make_linked_av_scenario().project)
+    storage = _ReceiptMutatingStorage({old_path: old_bytes}, mutate)
     session = DocumentSession(storage=storage)
     session.open_project(OpenProjectRequest(old_path))
     export = _LifecycleExport([])
     preview = _LifecyclePreview([])
     session_id = session.state.session_id
-    assert session_id is not None
+    old_project = session.current_project
+    old_editing = session.timeline_edit_session
+    assert (
+        session_id is not None
+        and old_project is not None
+        and old_editing is not None
+    )
     session.attach_child_coordinators(
         session_id=session_id,
         export=export,
         preview=preview,
     )
+    before = session.state
+    history_before = old_editing.history.entries
 
-    with pytest.raises(ProjectStorageError):
+    with pytest.raises((DocumentSessionError, ProjectStorageError)) as raised:
         session.new_project(
             NewProjectRequest(target, "Forged", replace_existing=False)
         )
 
+    if mismatch == "operation":
+        assert isinstance(raised.value, DocumentSessionError)
+        assert raised.value.code is DocumentSessionErrorCode.OPERATION_STALE
+        assert raised.value.phase == "accept_result"
+        assert session.state.last_error == before.last_error
+    else:
+        assert isinstance(raised.value, ProjectStorageError)
+        assert raised.value.code is ProjectStorageErrorCode.VERIFY_FAILED
+        assert raised.value.phase is ProjectStoragePhase.PUBLISH
+        assert session.state.last_error is not None
+        assert (
+            session.state.last_error.code
+            == ProjectStorageErrorCode.VERIFY_FAILED.value
+        )
     assert session.state.status is DocumentStatus.READY
+    assert session.state.session_id == before.session_id
     assert session.state.path == old_path
+    assert session.current_project is old_project
+    assert session.timeline_edit_session is old_editing
+    assert old_editing.history.entries == history_before
     assert target in storage.paths
+    assert storage.read_file(target)
+    assert storage.read_file(old_path) == old_bytes
+    assert export.active_queries == 1
+    assert export.cancel_calls == 0
     assert export.close_calls == preview.close_calls == 0
 
 
@@ -1769,6 +1851,428 @@ def test_successful_switch_closes_children_then_activates_fresh_history_and_stal
     gc.collect()
     assert export_ref() is None
     assert preview_ref() is None
+
+
+# ---------------------------------------------------------------------------
+# Real coordinator document switch integration (Batch C2c2)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("kind", ["new", "open"])
+def test_real_export_coordinator_initial_switch_gate_is_atomic_and_non_blocking(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    kind: str,
+) -> None:
+    baseline_workers = {
+        thread.ident
+        for thread in enumerate_threads()
+        if thread.name.startswith("movix-export")
+    }
+    scenario = make_export_scenario()
+    old_path = tmp_path / f"real-initial-{kind}-old.movix"
+    candidate_path = tmp_path / f"real-initial-{kind}-candidate.movix"
+    files = {old_path: _project_bytes(scenario.project)}
+    if kind == "open":
+        files[candidate_path] = _project_bytes(
+            _project_with_identity("real-initial-candidate")
+        )
+    storage = _SwitchHookStorage(files)
+    operation_ids = _IdentityFactory("open-old", "must-not-consume")
+    session_ids = _IdentityFactory("old-session", "must-not-consume")
+    session = DocumentSession(
+        storage=storage,
+        operation_id_factory=operation_ids,
+        session_id_factory=session_ids,
+    )
+    session.open_project(OpenProjectRequest(old_path))
+    project = session.current_project
+    editing = session.timeline_edit_session
+    timeline_id = session.state.timeline_id
+    session_id = session.state.session_id
+    assert project is not None and editing is not None
+    assert timeline_id is not None and session_id is not None
+    coordinator, backend = _event_gated_export_coordinator(project, timeline_id)
+    session.attach_child_coordinators(
+        session_id=session_id,
+        export=coordinator,
+    )
+    project.create_timeline(name="Unobserved", edit_rate=FrameRate(30, 1))
+    active_before = session._active  # type: ignore[attr-defined]
+    assert active_before is not None
+    snapshot_before = active_before.current_snapshot
+    baseline_before = active_before.saved_baseline
+    before = session.state
+    effects_before = storage.effects
+    load_calls_before = storage.load_calls
+    publish_calls_before = storage.publish_calls
+    app_calls = {"cancel": 0, "wait": 0, "close": 0}
+    original_wait = coordinator.wait_for_terminal
+    original_close = coordinator.close
+
+    def reject_cancel() -> object:
+        app_calls["cancel"] += 1
+        raise AssertionError("DocumentSession must not cancel a switch export")
+
+    def reject_wait(timeout: float | None = None) -> object:
+        del timeout
+        app_calls["wait"] += 1
+        raise AssertionError("DocumentSession must not wait for a switch export")
+
+    def reject_close() -> object:
+        app_calls["close"] += 1
+        raise AssertionError("DocumentSession must not close an active export")
+
+    monkeypatch.setattr(coordinator, "cancel", reject_cancel)
+    monkeypatch.setattr(coordinator, "wait_for_terminal", reject_wait)
+    monkeypatch.setattr(coordinator, "close", reject_close)
+    try:
+        coordinator.start(
+            preset_id=ExportPresetId.LANDSCAPE_1080P_V0_1,
+            target_path=str(tmp_path / f"real-initial-{kind}.mp4"),
+            replace_existing=False,
+        )
+        assert backend.started.wait(timeout=2)
+
+        with pytest.raises(DocumentSessionError) as raised:
+            _invoke_document_switch(session, kind, candidate_path)
+
+        assert raised.value.code is DocumentSessionErrorCode.EXPORT_ACTIVE
+        assert session.state == before
+        assert session._active is active_before  # type: ignore[attr-defined]
+        assert active_before.current_snapshot is snapshot_before
+        assert active_before.saved_baseline is baseline_before
+        assert session.current_project is project
+        assert session.timeline_edit_session is editing
+        assert session._pending_switch is None  # type: ignore[attr-defined]
+        assert operation_ids.calls == 1
+        assert session_ids.calls == 1
+        assert storage.effects == effects_before
+        assert storage.load_calls == load_calls_before
+        assert storage.publish_calls == publish_calls_before
+        assert app_calls == {"cancel": 0, "wait": 0, "close": 0}
+        assert backend.cancel_calls == backend.close_calls == 0
+    finally:
+        backend.release.set()
+        try:
+            if coordinator.has_active_job:
+                original_wait(timeout=2)
+        finally:
+            if not coordinator.is_closed:
+                original_close()
+
+    assert coordinator.state.status is ExportStatus.CLOSED
+    assert coordinator.retained_worker_count == 0
+    assert backend.close_calls == 1
+    remaining_workers = {
+        thread.ident
+        for thread in enumerate_threads()
+        if thread.name.startswith("movix-export")
+    }
+    assert remaining_workers <= baseline_workers
+
+
+@pytest.mark.parametrize("kind", ["new", "open"])
+def test_real_export_coordinator_candidate_race_waits_for_terminal_then_switches(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    kind: str,
+) -> None:
+    baseline_workers = {
+        thread.ident
+        for thread in enumerate_threads()
+        if thread.name.startswith("movix-export")
+    }
+    scenario = make_export_scenario()
+    old_path = tmp_path / f"real-race-{kind}-old.movix"
+    candidate_path = tmp_path / f"real-race-{kind}-candidate.movix"
+    files = {old_path: _project_bytes(scenario.project)}
+    if kind == "open":
+        files[candidate_path] = _project_bytes(
+            _project_with_identity("real-race-candidate")
+        )
+    storage = _SwitchHookStorage(files)
+    session = DocumentSession(storage=storage)
+    session.open_project(OpenProjectRequest(old_path))
+    old_project = session.current_project
+    old_editing = session.timeline_edit_session
+    timeline_id = session.state.timeline_id
+    session_id = session.state.session_id
+    assert old_project is not None and old_editing is not None
+    assert timeline_id is not None and session_id is not None
+    old_state = session.state
+    old_history = old_editing.history.entries
+    coordinator, backend = _event_gated_export_coordinator(
+        old_project,
+        timeline_id,
+    )
+    preview = _LifecyclePreview([])
+    session.attach_child_coordinators(
+        session_id=session_id,
+        export=coordinator,
+        preview=preview,
+    )
+    baseline_loads = storage.load_calls
+    app_calls = {"cancel": 0, "wait": 0, "close": 0}
+    original_wait = coordinator.wait_for_terminal
+    original_close = coordinator.close
+
+    def reject_cancel() -> object:
+        app_calls["cancel"] += 1
+        raise AssertionError("DocumentSession must not cancel a switch export")
+
+    def reject_wait(timeout: float | None = None) -> object:
+        del timeout
+        app_calls["wait"] += 1
+        raise AssertionError("DocumentSession must not wait for a switch export")
+
+    def observe_close() -> object:
+        app_calls["close"] += 1
+        if not backend.release.is_set():
+            raise AssertionError("DocumentSession closed export before terminal")
+        return original_close()
+
+    monkeypatch.setattr(coordinator, "cancel", reject_cancel)
+    monkeypatch.setattr(coordinator, "wait_for_terminal", reject_wait)
+    monkeypatch.setattr(coordinator, "close", observe_close)
+
+    def start_raced_export() -> None:
+        coordinator.start(
+            preset_id=ExportPresetId.LANDSCAPE_1080P_V0_1,
+            target_path=str(tmp_path / f"real-race-{kind}.mp4"),
+            replace_existing=False,
+        )
+        assert backend.started.wait(timeout=2)
+
+    if kind == "new":
+        storage.after_publish = start_raced_export
+    else:
+        storage.after_load = start_raced_export
+
+    try:
+        with pytest.raises(DocumentSessionError) as raised:
+            _invoke_document_switch(session, kind, candidate_path)
+
+        pending = session.state
+        assert raised.value.code is DocumentSessionErrorCode.CHILD_CLOSE_PENDING
+        assert pending.status is DocumentStatus.OPENING
+        assert pending.session_id == old_state.session_id
+        assert pending.path == old_path
+        assert pending.project_id == old_state.project_id
+        assert pending.timeline_id == old_state.timeline_id
+        assert pending.project_revision == old_state.project_revision
+        assert pending.is_dirty == old_state.is_dirty
+        assert session.current_project is old_project
+        assert session.timeline_edit_session is old_editing
+        assert old_editing.history.entries == old_history
+        assert coordinator.has_active_job
+        assert not coordinator.is_closed
+        assert preview.close_calls == 0
+        assert app_calls == {"cancel": 0, "wait": 0, "close": 0}
+        candidate_calls = (storage.load_calls, storage.publish_calls)
+        if kind == "new":
+            assert candidate_path in storage.paths
+            assert storage.publish_calls == 1
+        else:
+            assert storage.load_calls == baseline_loads + 1
+
+        with pytest.raises(DocumentSessionError) as still_active:
+            session.continue_document_switch()
+
+        assert still_active.value.code is DocumentSessionErrorCode.CHILD_CLOSE_PENDING
+        assert session.state == pending
+        assert (storage.load_calls, storage.publish_calls) == candidate_calls
+        assert preview.close_calls == 0
+        assert app_calls == {"cancel": 0, "wait": 0, "close": 0}
+        assert backend.cancel_calls == backend.close_calls == 0
+
+        backend.release.set()
+        terminal = original_wait(timeout=2)
+        assert terminal.status is ExportStatus.ERROR
+        assert not coordinator.has_active_job
+
+        ready = session.continue_document_switch()
+
+        assert ready.status is DocumentStatus.READY
+        assert ready.path == candidate_path
+        assert ready.session_id != old_state.session_id
+        assert (storage.load_calls, storage.publish_calls) == candidate_calls
+        assert storage.publish_calls == int(kind == "new")
+        assert storage.load_calls == baseline_loads + int(kind == "open")
+        assert app_calls == {"cancel": 0, "wait": 0, "close": 1}
+        assert backend.cancel_calls == 0
+        assert backend.close_calls == 1
+        assert preview.close_calls == 1
+        assert coordinator.state.status is ExportStatus.CLOSED
+        assert coordinator.retained_worker_count == 0
+        if kind == "new":
+            assert candidate_path in storage.paths
+    finally:
+        backend.release.set()
+        try:
+            if coordinator.has_active_job:
+                original_wait(timeout=2)
+        finally:
+            if not coordinator.is_closed:
+                original_close()
+
+    remaining_workers = {
+        thread.ident
+        for thread in enumerate_threads()
+        if thread.name.startswith("movix-export")
+    }
+    assert remaining_workers <= baseline_workers
+
+
+@pytest.mark.parametrize("failing_resource", ["audio_decoder", "audio_device"])
+def test_real_av_preview_partial_close_switch_retries_only_remaining_resources(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    failing_resource: str,
+) -> None:
+    old_path = tmp_path / f"preview-{failing_resource}-old.movix"
+    target = tmp_path / f"preview-{failing_resource}-new.movix"
+    storage = _SwitchHookStorage(
+        {old_path: _project_bytes(make_linked_av_scenario().project)}
+    )
+    session = DocumentSession(storage=storage)
+    session.open_project(OpenProjectRequest(old_path))
+    old_project = session.current_project
+    old_editing = session.timeline_edit_session
+    timeline_id = session.state.timeline_id
+    old_session_id = session.state.session_id
+    assert old_project is not None and old_editing is not None
+    assert timeline_id is not None and old_session_id is not None
+    old_project_before = old_project.to_dict()
+    audio_decoder = FakeAudioDecoder()
+    video_decoder = FakeVideoDecoder()
+    audio_device = FakeAudioDevice()
+    preview = AVPreviewCoordinator(
+        project=old_project,
+        timeline_id=timeline_id,
+        clock=FakePlaybackClock(),
+        audio_device=audio_device,
+        audio_decoder=audio_decoder,
+        video_decoder=video_decoder,
+    )
+    cancel_calls = {"audio": 0, "video": 0}
+    close_calls = {"audio_decoder": 0, "video_decoder": 0, "audio_device": 0}
+    failures = {failing_resource: 1}
+    original_audio_cancel = audio_decoder.cancel
+    original_video_cancel = video_decoder.cancel
+    original_audio_close = audio_decoder.close
+    original_video_close = video_decoder.close
+    original_device_close = audio_device.close
+
+    def cancel_audio(*, generation: int) -> None:
+        cancel_calls["audio"] += 1
+        original_audio_cancel(generation=generation)
+
+    def cancel_video(*, generation: int) -> None:
+        cancel_calls["video"] += 1
+        original_video_cancel(generation=generation)
+
+    def close_resource(name: str, close: Callable[[], None]) -> None:
+        close_calls[name] += 1
+        if failures.get(name, 0):
+            failures[name] -= 1
+            raise RuntimeError(f"injected {name} close failure")
+        close()
+
+    monkeypatch.setattr(audio_decoder, "cancel", cancel_audio)
+    monkeypatch.setattr(video_decoder, "cancel", cancel_video)
+    monkeypatch.setattr(
+        audio_decoder,
+        "close",
+        lambda: close_resource("audio_decoder", original_audio_close),
+    )
+    monkeypatch.setattr(
+        video_decoder,
+        "close",
+        lambda: close_resource("video_decoder", original_video_close),
+    )
+    monkeypatch.setattr(
+        audio_device,
+        "close",
+        lambda: close_resource("audio_device", original_device_close),
+    )
+    session.attach_child_coordinators(
+        session_id=old_session_id,
+        preview=preview,
+    )
+    expected_close_calls = (
+        {"audio_decoder": 2, "video_decoder": 1, "audio_device": 1}
+        if failing_resource == "audio_decoder"
+        else {"audio_decoder": 1, "video_decoder": 1, "audio_device": 2}
+    )
+    activation_calls = 0
+    original_commit = session._commit_document_switch  # type: ignore[attr-defined]
+
+    def observe_activation(pending: object) -> None:
+        nonlocal activation_calls
+        activation_calls += 1
+        assert preview.state.playback_status is PlaybackStatus.CLOSED
+        assert cancel_calls == {"audio": 1, "video": 1}
+        assert close_calls == expected_close_calls
+        original_commit(pending)
+
+    monkeypatch.setattr(session, "_commit_document_switch", observe_activation)
+
+    with pytest.raises(DocumentSessionError) as raised:
+        session.new_project(
+            NewProjectRequest(target, "Preview retry", replace_existing=False)
+        )
+
+    assert raised.value.code is DocumentSessionErrorCode.CHILD_CLOSE_PENDING
+    assert session.state.status is DocumentStatus.OPENING
+    assert session.state.session_id == old_session_id
+    assert session.state.path == old_path
+    assert session.current_project is old_project
+    assert session.timeline_edit_session is old_editing
+    assert preview.state.playback_status is not PlaybackStatus.CLOSED
+    assert storage.publish_calls == 1
+    assert target in storage.paths
+    assert cancel_calls == {"audio": 1, "video": 1}
+    assert activation_calls == 0
+    if failing_resource == "audio_decoder":
+        assert close_calls == {
+            "audio_decoder": 1,
+            "video_decoder": 0,
+            "audio_device": 0,
+        }
+    else:
+        assert close_calls == {
+            "audio_decoder": 1,
+            "video_decoder": 1,
+            "audio_device": 1,
+        }
+
+    ready = session.continue_document_switch()
+
+    assert ready.status is DocumentStatus.READY
+    assert ready.path == target
+    assert ready.session_id != old_session_id
+    assert storage.publish_calls == 1
+    assert target in storage.paths
+    assert preview.state.playback_status is PlaybackStatus.CLOSED
+    assert cancel_calls == {"audio": 1, "video": 1}
+    assert close_calls == expected_close_calls
+    assert activation_calls == 1
+    state_after_switch = session.state
+    for result in (
+        old_editing.move("clip-video-left", new_start=Time.seconds(1)),
+        old_editing.undo(),
+        old_editing.redo(),
+    ):
+        assert not result.accepted
+        assert isinstance(result.error, EditingError)
+        assert result.error.code == DocumentSessionErrorCode.OPERATION_STALE.value
+        assert session.state == state_after_switch
+    assert old_project.to_dict() == old_project_before
+    closed_preview = preview.state
+    calls_after_close = (cancel_calls.copy(), close_calls.copy())
+    assert preview.close() is closed_preview
+    assert (cancel_calls, close_calls) == calls_after_close
 
 
 def test_save_without_active_document_is_structured_and_has_no_io() -> None:
@@ -5217,6 +5721,22 @@ def test_real_export_coordinator_cancel_terminal_and_exit_continuation(
         backend.release.set()
         if not coordinator.is_closed:
             coordinator.close()
+
+
+def _event_gated_export_coordinator(
+    project: Project,
+    timeline_id: str,
+) -> tuple[ExportCoordinator, _EventGatedTerminalBackend]:
+    backend = _EventGatedTerminalBackend()
+    coordinator = ExportCoordinator(
+        project=project,
+        timeline_id=timeline_id,
+        backend=backend,
+        profile_family=STANDARD_H264_SDR_V1,
+        provider_variant=LIBX264_REFERENCE_V1,
+        source_context=SourceRevisionContext(None),
+    )
+    return coordinator, backend
 
 
 def _open_linked_session(tmp_path: Path) -> DocumentSession:
