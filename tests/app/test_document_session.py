@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import gc
 import json
+import weakref
 from collections.abc import Callable
 from dataclasses import FrozenInstanceError, fields, replace
 from pathlib import Path
@@ -8,14 +10,21 @@ from pathlib import Path
 import pytest
 
 from movix.app import (
+    AVPreviewCoordinator,
     CloseProjectRequest,
+    DocumentExportLifecyclePort,
+    DocumentPreviewLifecyclePort,
     DocumentSession,
     DocumentSessionError,
     DocumentSessionErrorCode,
     DocumentSourceKind,
     DocumentState,
     DocumentStatus,
+    FakeAudioDecoder,
+    FakeAudioDevice,
     FakeProjectStorage,
+    FakePlaybackClock,
+    FakeVideoDecoder,
     NewProjectRequest,
     OpenProjectRequest,
     ProjectLoadRequest,
@@ -24,6 +33,7 @@ from movix.app import (
     ProjectStorageError,
     ProjectStorageErrorCode,
     ProjectStoragePhase,
+    PlaybackStatus,
     SaveAsProjectRequest,
     StandardLibraryProjectStorage,
     TimelineEditCoordinator,
@@ -153,6 +163,66 @@ class _StaleSessionReceiptStorage(FakeProjectStorage):
         assert self.session is not None
         self.session._session_id = "replacement-session"  # type: ignore[attr-defined]
         return receipt
+
+
+class _LifecycleExport:
+    def __init__(
+        self,
+        events: list[str],
+        *,
+        active: bool = False,
+        active_observations: list[bool] | None = None,
+        close_failures: int = 0,
+        on_close: Callable[[], None] | None = None,
+    ) -> None:
+        self.events = events
+        self.active = active
+        self.active_observations = active_observations
+        self.close_failures = close_failures
+        self.on_close = on_close
+        self.active_queries = 0
+        self.close_calls = 0
+
+    @property
+    def has_active_job(self) -> bool:
+        self.active_queries += 1
+        if self.active_observations:
+            return self.active_observations.pop(0)
+        return self.active
+
+    def close(self) -> object:
+        self.close_calls += 1
+        self.events.append("export")
+        if self.on_close is not None:
+            self.on_close()
+        if self.close_failures:
+            self.close_failures -= 1
+            raise RuntimeError("injected export close failure")
+        return object()
+
+
+class _LifecyclePreview:
+    def __init__(
+        self,
+        events: list[str],
+        *,
+        close_failures: int = 0,
+        on_close: Callable[[], None] | None = None,
+    ) -> None:
+        self.events = events
+        self.close_failures = close_failures
+        self.on_close = on_close
+        self.close_calls = 0
+
+    def close(self) -> object:
+        self.close_calls += 1
+        self.events.append("preview")
+        if self.on_close is not None:
+            self.on_close()
+        if self.close_failures:
+            self.close_failures -= 1
+            raise RuntimeError("injected preview close failure")
+        return object()
 
 
 def test_initial_state_is_no_document_and_contains_no_active_payload() -> None:
@@ -2975,6 +3045,10 @@ def test_closing_rejects_edits_document_reentry_and_persistent_mutation(
             lambda: session.close_project(
                 CloseProjectRequest(discard_dirty=True)
             ),
+            lambda: session.attach_child_coordinators(
+                session_id=before_state.session_id or "",
+                preview=_LifecyclePreview([]),
+            ),
             session.guard_persistent_mutation,
             session.refresh_project_state,
         ):
@@ -3133,6 +3207,511 @@ def test_close_then_open_uses_new_session_and_old_editing_cannot_cross_session(
     assert session.state == before_stale_attempt
     assert session.current_project is new_project
     assert old_project.to_dict() == old_project_before
+
+
+# ---------------------------------------------------------------------------
+# Close Project child coordinator lifecycle (Batch C2a)
+# ---------------------------------------------------------------------------
+
+
+def test_child_lifecycle_protocols_are_public_and_attach_only_changes_state_revision(
+    tmp_path: Path,
+) -> None:
+    session = _open_linked_session(tmp_path)
+    before = session.state
+    events: list[str] = []
+    export = _LifecycleExport(events)
+    preview = _LifecyclePreview(events)
+
+    attached = session.attach_child_coordinators(
+        session_id=before.session_id or "",
+        export=export,
+        preview=preview,
+    )
+
+    assert DocumentExportLifecyclePort.__name__ == "DocumentExportLifecyclePort"
+    assert DocumentPreviewLifecyclePort.__name__ == "DocumentPreviewLifecyclePort"
+    assert attached.state_revision == before.state_revision + 1
+    assert attached.project_revision == before.project_revision
+    assert attached.is_dirty == before.is_dirty
+    assert attached.last_error == before.last_error
+    assert export.active_queries == 0
+    assert events == []
+
+
+def test_child_attach_stale_empty_and_duplicate_registration_is_atomic(
+    tmp_path: Path,
+) -> None:
+    session = _open_linked_session(tmp_path)
+    current_session_id = session.state.session_id
+    assert current_session_id is not None
+    events: list[str] = []
+    export = _LifecycleExport(events)
+    session.attach_child_coordinators(
+        session_id=current_session_id,
+        export=export,
+    )
+    before = session.state
+    replacement_export = _LifecycleExport(events)
+    candidate_preview = _LifecyclePreview(events)
+
+    with pytest.raises(DocumentSessionError) as empty:
+        session.attach_child_coordinators(session_id=current_session_id)
+    with pytest.raises(DocumentSessionError) as stale:
+        session.attach_child_coordinators(
+            session_id="stale-session",
+            preview=candidate_preview,
+        )
+    with pytest.raises(DocumentSessionError) as duplicate:
+        session.attach_child_coordinators(
+            session_id=current_session_id,
+            export=replacement_export,
+            preview=candidate_preview,
+        )
+
+    assert empty.value.code is DocumentSessionErrorCode.OPERATION_FAILED
+    assert stale.value.code is DocumentSessionErrorCode.OPERATION_STALE
+    assert duplicate.value.code is DocumentSessionErrorCode.OPERATION_FAILED
+    assert session.state == before
+    assert session._export_child is export  # type: ignore[attr-defined]
+    assert session._preview_child is None  # type: ignore[attr-defined]
+    assert export.active_queries == 0
+    assert replacement_export.active_queries == 0
+    assert events == []
+
+
+def test_child_attach_without_active_document_is_structured_and_atomic() -> None:
+    session = DocumentSession(storage=FakeProjectStorage())
+    before = session.state
+    preview = _LifecyclePreview([])
+
+    with pytest.raises(DocumentSessionError) as raised:
+        session.attach_child_coordinators(
+            session_id="missing-session",
+            preview=preview,
+        )
+
+    assert raised.value.code is DocumentSessionErrorCode.NO_ACTIVE_PROJECT
+    assert session.state == before
+    assert preview.close_calls == 0
+
+
+def test_active_export_gate_precedes_snapshot_dirty_identity_children_and_io(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "active-export.movix"
+    storage = FakeProjectStorage(
+        {path: _project_bytes(make_linked_av_scenario().project)}
+    )
+    operation_ids = _IdentityFactory("open-active-export", "must-not-consume")
+    session = DocumentSession(
+        storage=storage,
+        operation_id_factory=operation_ids,
+    )
+    session.open_project(OpenProjectRequest(path))
+    events: list[str] = []
+    export = _LifecycleExport(events, active=True)
+    preview = _LifecyclePreview(events)
+    session_id = session.state.session_id
+    assert session_id is not None
+    session.attach_child_coordinators(
+        session_id=session_id,
+        export=export,
+        preview=preview,
+    )
+    project = session.current_project
+    active_before = session._active  # type: ignore[attr-defined]
+    assert project is not None and active_before is not None
+    project.create_timeline(name="Unobserved", edit_rate=FrameRate(30, 1))
+    before = session.state
+    effects = storage.effects
+
+    with pytest.raises(DocumentSessionError) as raised:
+        session.close_project(CloseProjectRequest(discard_dirty=True))
+
+    assert raised.value.code is DocumentSessionErrorCode.EXPORT_ACTIVE
+    assert session.state == before
+    assert session._active is active_before  # type: ignore[attr-defined]
+    assert operation_ids.calls == 1
+    assert storage.effects == effects
+    assert export.active_queries == 1
+    assert export.close_calls == preview.close_calls == 0
+    assert events == []
+
+
+def test_dirty_close_without_discard_does_not_close_children(tmp_path: Path) -> None:
+    session = _open_linked_session(tmp_path)
+    editing = session.timeline_edit_session
+    assert editing is not None
+    assert editing.move("clip-video-left", new_start=Time.seconds(1)).accepted
+    events: list[str] = []
+    export = _LifecycleExport(events)
+    preview = _LifecyclePreview(events)
+    session_id = session.state.session_id
+    assert session_id is not None
+    session.attach_child_coordinators(
+        session_id=session_id,
+        export=export,
+        preview=preview,
+    )
+    before = session.state
+
+    with pytest.raises(DocumentSessionError) as raised:
+        session.close_project(CloseProjectRequest())
+
+    assert raised.value.code is DocumentSessionErrorCode.DIRTY_CONFIRMATION_REQUIRED
+    assert session.state == before
+    assert export.active_queries == 1
+    assert export.close_calls == preview.close_calls == 0
+    assert events == []
+
+
+@pytest.mark.parametrize("discard_dirty", [False, True])
+def test_close_order_is_export_preview_then_editing_release(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    discard_dirty: bool,
+) -> None:
+    session = _open_linked_session(tmp_path)
+    project = session.current_project
+    editing = session.timeline_edit_session
+    assert project is not None and editing is not None
+    if discard_dirty:
+        assert editing.move("clip-video-left", new_start=Time.seconds(1)).accepted
+    events: list[str] = []
+
+    def observe_child_close() -> None:
+        assert session.state.status is DocumentStatus.CLOSING
+        assert session.current_project is project
+        assert session.timeline_edit_session is editing
+
+    export = _LifecycleExport(events, on_close=observe_child_close)
+    preview = _LifecyclePreview(events, on_close=observe_child_close)
+    session_id = session.state.session_id
+    assert session_id is not None
+    session.attach_child_coordinators(
+        session_id=session_id,
+        export=export,
+        preview=preview,
+    )
+    original_commit = session._commit_close  # type: ignore[attr-defined]
+
+    def observe_release(pending: object) -> None:
+        events.append("editing")
+        assert session.current_project is project
+        assert session.timeline_edit_session is editing
+        original_commit(pending)
+
+    monkeypatch.setattr(session, "_commit_close", observe_release)
+
+    closed = session.close_project(
+        CloseProjectRequest(discard_dirty=discard_dirty)
+    )
+
+    assert closed.status is DocumentStatus.NO_DOCUMENT
+    assert events == ["export", "preview", "editing"]
+    assert export.close_calls == preview.close_calls == 1
+    assert session.current_project is None
+    assert session.timeline_edit_session is None
+
+
+def test_export_close_failure_stays_closing_and_retry_finishes_remaining_steps(
+    tmp_path: Path,
+) -> None:
+    session = _open_linked_session(tmp_path)
+    project = session.current_project
+    editing = session.timeline_edit_session
+    assert project is not None and editing is not None
+    project_before = project.to_dict()
+    history_before = editing.history.entries
+    events: list[str] = []
+    export = _LifecycleExport(events, close_failures=1)
+    preview = _LifecyclePreview(events)
+    session_id = session.state.session_id
+    assert session_id is not None
+    session.attach_child_coordinators(
+        session_id=session_id,
+        export=export,
+        preview=preview,
+    )
+
+    with pytest.raises(DocumentSessionError) as raised:
+        session.close_project(CloseProjectRequest())
+
+    pending = session.state
+    assert raised.value.code is DocumentSessionErrorCode.CHILD_CLOSE_PENDING
+    assert pending.status is DocumentStatus.CLOSING
+    assert pending.last_error is not None
+    assert pending.last_error.code == "document_child_close_pending"
+    assert session.current_project is project
+    assert session.timeline_edit_session is editing
+    assert project.to_dict() == project_before
+    assert editing.history.entries == history_before
+    assert events == ["export"]
+    assert preview.close_calls == 0
+
+    closed = session.continue_close_project()
+
+    assert closed.status is DocumentStatus.NO_DOCUMENT
+    assert closed.last_error is None
+    assert events == ["export", "export", "preview"]
+    assert export.close_calls == 2
+    assert preview.close_calls == 1
+
+
+def test_preview_close_failure_retries_preview_without_reclosing_export(
+    tmp_path: Path,
+) -> None:
+    session = _open_linked_session(tmp_path)
+    project = session.current_project
+    editing = session.timeline_edit_session
+    assert project is not None and editing is not None
+    events: list[str] = []
+    export = _LifecycleExport(events)
+    preview = _LifecyclePreview(events, close_failures=1)
+    session_id = session.state.session_id
+    assert session_id is not None
+    session.attach_child_coordinators(
+        session_id=session_id,
+        export=export,
+        preview=preview,
+    )
+
+    with pytest.raises(DocumentSessionError) as raised:
+        session.close_project(CloseProjectRequest())
+
+    assert raised.value.code is DocumentSessionErrorCode.CHILD_CLOSE_PENDING
+    assert session.state.status is DocumentStatus.CLOSING
+    assert session.current_project is project
+    assert session.timeline_edit_session is editing
+    assert events == ["export", "preview"]
+    assert export.close_calls == 1
+
+    closed = session.continue_close_project()
+
+    assert closed.status is DocumentStatus.NO_DOCUMENT
+    assert events == ["export", "preview", "preview"]
+    assert export.close_calls == 1
+    assert preview.close_calls == 2
+
+
+def test_export_becoming_active_after_initial_gate_stays_pending_without_close(
+    tmp_path: Path,
+) -> None:
+    session = _open_linked_session(tmp_path)
+    events: list[str] = []
+    export = _LifecycleExport(
+        events,
+        active_observations=[False, True, False],
+    )
+    preview = _LifecyclePreview(events)
+    session_id = session.state.session_id
+    assert session_id is not None
+    session.attach_child_coordinators(
+        session_id=session_id,
+        export=export,
+        preview=preview,
+    )
+
+    with pytest.raises(DocumentSessionError) as raised:
+        session.close_project(CloseProjectRequest())
+
+    assert raised.value.code is DocumentSessionErrorCode.CHILD_CLOSE_PENDING
+    assert session.state.status is DocumentStatus.CLOSING
+    assert export.active_queries == 2
+    assert export.close_calls == preview.close_calls == 0
+    assert events == []
+
+    closed = session.continue_close_project()
+
+    assert closed.status is DocumentStatus.NO_DOCUMENT
+    assert export.active_queries == 3
+    assert events == ["export", "preview"]
+
+
+def test_continue_close_requires_pending_current_closing_identity(
+    tmp_path: Path,
+) -> None:
+    session = _open_linked_session(tmp_path)
+    before = session.state
+
+    with pytest.raises(DocumentSessionError) as not_closing:
+        session.continue_close_project()
+
+    assert not_closing.value.code is DocumentSessionErrorCode.OPERATION_ACTIVE
+    assert session.state == before
+
+    session._status = DocumentStatus.CLOSING  # type: ignore[attr-defined]
+    with pytest.raises(DocumentSessionError) as no_pending:
+        session.continue_close_project()
+    assert no_pending.value.code is DocumentSessionErrorCode.OPERATION_STALE
+    assert session.current_project is not None
+
+
+def test_close_success_clears_child_strong_refs_and_new_session_does_not_reuse(
+    tmp_path: Path,
+) -> None:
+    session = _open_linked_session(tmp_path)
+    events: list[str] = []
+    export = _LifecycleExport(events)
+    preview = _LifecyclePreview(events)
+    export_ref = weakref.ref(export)
+    preview_ref = weakref.ref(preview)
+    session_id = session.state.session_id
+    assert session_id is not None
+    session.attach_child_coordinators(
+        session_id=session_id,
+        export=export,
+        preview=preview,
+    )
+
+    session.close_project(CloseProjectRequest())
+    assert session._export_child is None  # type: ignore[attr-defined]
+    assert session._preview_child is None  # type: ignore[attr-defined]
+    assert session._pending_close is None  # type: ignore[attr-defined]
+    del export
+    del preview
+    gc.collect()
+    assert export_ref() is None
+    assert preview_ref() is None
+
+    opened = session.new_project(
+        NewProjectRequest(
+            tmp_path / "new-session.movix",
+            "New session",
+            replace_existing=False,
+        )
+    )
+    session.close_project(CloseProjectRequest())
+    assert opened.status is DocumentStatus.READY
+    assert events == ["export", "preview"]
+
+
+def test_stale_close_continuation_cannot_close_or_release_new_session(
+    tmp_path: Path,
+) -> None:
+    session = _open_linked_session(tmp_path)
+    events: list[str] = []
+    export = _LifecycleExport(events, close_failures=1)
+    session_id = session.state.session_id
+    assert session_id is not None
+    session.attach_child_coordinators(session_id=session_id, export=export)
+    with pytest.raises(DocumentSessionError):
+        session.close_project(CloseProjectRequest())
+    stale_pending = session._pending_close  # type: ignore[attr-defined]
+    assert stale_pending is not None
+    session.continue_close_project()
+    new_state = session.new_project(
+        NewProjectRequest(
+            tmp_path / "replacement.movix",
+            "Replacement",
+            replace_existing=False,
+        )
+    )
+    new_project = session.current_project
+    calls_before = export.close_calls
+    session._pending_close = stale_pending  # type: ignore[attr-defined]
+    session._operation_id = stale_pending.operation_id  # type: ignore[attr-defined]
+    session._status = DocumentStatus.CLOSING  # type: ignore[attr-defined]
+
+    with pytest.raises(DocumentSessionError) as raised:
+        session.continue_close_project()
+
+    assert raised.value.code is DocumentSessionErrorCode.OPERATION_STALE
+    assert session.current_project is new_project
+    assert session.state.project_id == new_state.project_id
+    assert export.close_calls == calls_before
+
+
+def test_real_av_preview_coordinator_is_closed_through_document_lifecycle(
+    tmp_path: Path,
+) -> None:
+    session = _open_linked_session(tmp_path)
+    project = session.current_project
+    timeline_id = session.state.timeline_id
+    session_id = session.state.session_id
+    assert project is not None and timeline_id is not None and session_id is not None
+    preview = AVPreviewCoordinator(
+        project=project,
+        timeline_id=timeline_id,
+        clock=FakePlaybackClock(),
+    )
+    session.attach_child_coordinators(
+        session_id=session_id,
+        preview=preview,
+    )
+
+    closed = session.close_project(CloseProjectRequest())
+
+    assert closed.status is DocumentStatus.NO_DOCUMENT
+    assert preview.state.playback_status is PlaybackStatus.CLOSED
+
+
+def test_real_av_preview_audio_close_failure_keeps_document_pending_until_retry(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session = _open_linked_session(tmp_path)
+    project = session.current_project
+    editing = session.timeline_edit_session
+    timeline_id = session.state.timeline_id
+    session_id = session.state.session_id
+    assert (
+        project is not None
+        and editing is not None
+        and timeline_id is not None
+        and session_id is not None
+    )
+    audio_decoder = FakeAudioDecoder()
+    video_decoder = FakeVideoDecoder()
+    audio_device = FakeAudioDevice()
+    preview = AVPreviewCoordinator(
+        project=project,
+        timeline_id=timeline_id,
+        clock=FakePlaybackClock(),
+        audio_device=audio_device,
+        audio_decoder=audio_decoder,
+        video_decoder=video_decoder,
+    )
+    close_calls = 0
+    close_failures = 1
+    original_close = audio_decoder.close
+
+    def close_audio_decoder() -> None:
+        nonlocal close_calls, close_failures
+        close_calls += 1
+        if close_failures:
+            close_failures -= 1
+            raise RuntimeError("injected audio decoder close failure")
+        original_close()
+
+    monkeypatch.setattr(audio_decoder, "close", close_audio_decoder)
+    session.attach_child_coordinators(
+        session_id=session_id,
+        preview=preview,
+    )
+
+    with pytest.raises(DocumentSessionError) as raised:
+        session.close_project(CloseProjectRequest())
+
+    pending = session.state
+    assert raised.value.code is DocumentSessionErrorCode.CHILD_CLOSE_PENDING
+    assert pending.status is DocumentStatus.CLOSING
+    assert pending.last_error is not None
+    assert pending.last_error.code == "document_child_close_pending"
+    assert preview.state.playback_status is not PlaybackStatus.CLOSED
+    assert session.current_project is project
+    assert session.timeline_edit_session is editing
+    assert close_calls == 1
+
+    closed = session.continue_close_project()
+
+    assert closed.status is DocumentStatus.NO_DOCUMENT
+    assert closed.last_error is None
+    assert preview.state.playback_status is PlaybackStatus.CLOSED
+    assert session.current_project is None
+    assert session.timeline_edit_session is None
+    assert close_calls == 2
 
 
 def _open_linked_session(tmp_path: Path) -> DocumentSession:

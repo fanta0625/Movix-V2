@@ -20,6 +20,10 @@ from .document_session import (
     OpenProjectRequest,
     SaveAsProjectRequest,
 )
+from .document_child_lifecycle import (
+    DocumentExportLifecyclePort,
+    DocumentPreviewLifecyclePort,
+)
 from .av_preview import AVPreviewCoordinator
 from .playback import (
     AVPlaybackTuning,
@@ -93,6 +97,8 @@ __all__ = [
     "DesktopBootstrapResult",
     "DocumentError",
     "DocumentErrorDetails",
+    "DocumentExportLifecyclePort",
+    "DocumentPreviewLifecyclePort",
     "DocumentSession",
     "DocumentSessionError",
     "DocumentSessionErrorCode",

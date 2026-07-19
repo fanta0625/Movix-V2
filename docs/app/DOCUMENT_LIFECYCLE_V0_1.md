@@ -4,8 +4,8 @@
 
 - 契约版本：`movix.document_lifecycle.v0.1`。
 - 设计阶段：Movix v2 v0.12.2 实现前设计评审。
-- 状态：本契约已于2026-07-17经用户审阅通过，新工程`FrameRate(30, 1)`政策已确认；2026-07-18 Batch A已完成Project snapshot与storage基础，Batch B1已完成DocumentSession基础、New/Open与完整dirty，Batch B2a已完成SAVING状态、持久mutation前置门禁与canonical Save，Batch B2b已完成Save As publication；2026-07-19 Batch C1已完成无child coordinator注册时的同步Close Project基础与dirty decision gate。Exit、active export gate、pending close continuation、child coordinator生命周期、command-state和Qt产品壳仍未实现。
-- 公共入口：`movix.app`；storage实际类型见第7.1节，Batch B1/B2a/B2b/C1实际生命周期类型和方法见第4、8.4、8.5、8.6节。后续批次不得用当前类型边界提前声称Exit、child coordinator或Qt能力已经存在。
+- 状态：本契约已于2026-07-17经用户审阅通过，新工程`FrameRate(30, 1)`政策已确认；2026-07-18 Batch A已完成Project snapshot与storage基础，Batch B1已完成DocumentSession基础、New/Open与完整dirty，Batch B2a已完成SAVING状态、持久mutation前置门禁与canonical Save，Batch B2b已完成Save As publication；2026-07-19 Batch C1已完成同步Close Project基础与dirty decision gate，Batch C2a已完成Close Project的active export gate、session-bound child coordinator生命周期、严格关闭顺序与pending continuation。Exit/CLOSED、active export wait/cancel、command-state和Qt产品壳仍未实现。
+- 公共入口：`movix.app`；storage实际类型见第7.1节，Batch B1/B2a/B2b/C1/C2a实际生命周期类型和方法见第4、8.4、8.5、8.6、9节。后续批次不得用当前类型边界提前声称Exit/CLOSED、command-state或Qt能力已经存在。
 - 前置契约：Project JSON v0.2、editing history、A/V preview coordination、export coordination。
 
 本文固定第一代单工程桌面产品的活动文档会话、完整 dirty baseline、New/Open/Save/Save As/Close/Exit、原子工程 publication、command-state 和新工程 edit rate 产品政策。它是 app 层长期行为契约，不替代 Project JSON、Core editing、preview 或 export 契约。
@@ -23,7 +23,7 @@
 - `ExportCoordinator`在start时冻结immutable plan，运行期间Project edit/undo/redo/save不改该plan；close会请求协作取消并同步等待worker，第三方调用没有强杀保证；
 - Project JSON v0.2已经稳定持久化`Timeline.edit_rate`，因此本设计不需要schema变更。
 
-这些条目描述当前实现；DocumentSession当前覆盖基础状态、New/Open、完整dirty、canonical Save、Save As publication，以及无child coordinator注册时的同步Close Project基础。它不代表Exit、active export gate、pending close continuation、child coordinator生命周期、command-state或Qt行为已经存在。
+这些条目描述当前实现；DocumentSession当前覆盖基础状态、New/Open、完整dirty、canonical Save、Save As publication，以及带active export gate和child coordinator continuation的同步Close Project。它不代表Exit/CLOSED、active export wait/cancel、command-state或Qt行为已经存在。
 
 ## 2. 目标与非目标
 
@@ -75,7 +75,7 @@ movix.app DocumentSession
 
 ## 4. DocumentSession 概念模型
 
-Batch B1的公开Python名称已固定为`DocumentSession`、`DocumentState`、`DocumentStatus`、`DocumentSourceKind`、`DocumentError`、`DocumentSessionError`、`DocumentSessionErrorCode`、`NewProjectRequest`、`OpenProjectRequest`与`SaveAsProjectRequest`，均从`movix.app`显式导出。New/Open请求以`discard_dirty: bool = False`明确表达Discard授权；dirty且未授权时在operation identity与`OPENING`之前返回`document_dirty_confirmation_required`，不改变任何状态或error。Batch B2a在同一`DocumentSession`上公开无payload的`save_project()`与`guard_persistent_mutation()`，并实际执行`DocumentStatus.SAVING`；新增稳定code为`document_saving`、`document_clean`与`document_save_as_required`。Batch B2b新增`save_project_as(request: SaveAsProjectRequest) -> DocumentState`，`SaveAsProjectRequest`为不可变`target: Path`+`replace_existing: bool`，CANONICAL/LEGACY/RECOVERED无论clean/dirty均允许，成功后切换path/source/schema/baseline、调用`mark_saved()`、session_id不变、project_revision不递增、state_revision正常递增。Batch C1新增公开不可变`CloseProjectRequest(discard_dirty: bool = False)`与`DocumentSession.close_project(request) -> DocumentState`，实际执行无child coordinator路径的`READY -> CLOSING -> NO_DOCUMENT`。`DocumentStatus.CLOSED`与`DocumentSourceKind.RECOVERED`仍只建立类型边界，不代表Exit或recovery流程已实现。
+Batch B1的公开Python名称已固定为`DocumentSession`、`DocumentState`、`DocumentStatus`、`DocumentSourceKind`、`DocumentError`、`DocumentSessionError`、`DocumentSessionErrorCode`、`NewProjectRequest`、`OpenProjectRequest`与`SaveAsProjectRequest`，均从`movix.app`显式导出。New/Open请求以`discard_dirty: bool = False`明确表达Discard授权；dirty且未授权时在operation identity与`OPENING`之前返回`document_dirty_confirmation_required`，不改变任何状态或error。Batch B2a在同一`DocumentSession`上公开无payload的`save_project()`与`guard_persistent_mutation()`，并实际执行`DocumentStatus.SAVING`；新增稳定code为`document_saving`、`document_clean`与`document_save_as_required`。Batch B2b新增`save_project_as(request: SaveAsProjectRequest) -> DocumentState`，`SaveAsProjectRequest`为不可变`target: Path`+`replace_existing: bool`，CANONICAL/LEGACY/RECOVERED无论clean/dirty均允许，成功后切换path/source/schema/baseline、调用`mark_saved()`、session_id不变、project_revision不递增、state_revision正常递增。Batch C1新增公开不可变`CloseProjectRequest(discard_dirty: bool = False)`与`DocumentSession.close_project(request) -> DocumentState`，实际执行`READY -> CLOSING -> NO_DOCUMENT`。Batch C2a新增app-owned结构化`DocumentExportLifecyclePort`（`has_active_job`、`close()`）、`DocumentPreviewLifecyclePort`（`close()`）、`attach_child_coordinators()`与`continue_close_project()`；稳定code新增`export_active`与`document_child_close_pending`。`DocumentStatus.CLOSED`与`DocumentSourceKind.RECOVERED`仍只建立类型边界，不代表Exit或recovery流程已实现。
 
 ### 4.1 DocumentStatus
 
@@ -315,7 +315,7 @@ Export 运行期间仍允许编辑、undo/redo和Save；只禁止 Project/sessio
 
 dirty gate 的 Discard 是“允许在**成功切换/关闭 commit时**放弃内存变化”，不是立即销毁旧 session。New/Open 候选随后失败时，旧 active Project仍保持可用；Save分支已经成功保存产生的baseline更新则保留。
 
-Batch C1只在当前没有注册child coordinator的同步Close Project路径落实第1、3、5项中DocumentSession可独立判断的门禁：第二个document operation/SAVING会结构化拒绝；Close在未分配operation identity前从真实Core Project生成并接受完整snapshot，invalid Project返回`document_project_invalid`，新观察到的持久变化先更新current snapshot、dirty与revisions，随后dirty且未授权返回`document_dirty_confirmation_required`。active export、drag/modal/import gate及child生命周期统一留给Batch C2；本批不重构既有New/Open dirty gate，也不接受调用方可伪造的`export_active: bool`。
+Batch C1落实了第二个document operation/SAVING gate、真实Project snapshot接受与dirty gate。Batch C2a在同一Close入口中把结构化export child的`has_active_job`查询放到snapshot之前：active时返回`export_active`，不进入CLOSING、不接受snapshot、不分配operation identity、不调用child且不执行storage I/O；进入CLOSING后在实际`export.close()`前再次查询，以覆盖初始gate后的竞态。drag/modal/import gate仍待后续command-state/Qt批次；DocumentSession不接受调用方可伪造的`export_active: bool`。
 
 ### 8.2 New Project
 
@@ -380,7 +380,8 @@ Batch B2b已实现`DocumentSession.save_project_as(request: SaveAsProjectRequest
 Close/Exit共用生命周期释放顺序；`Close Project`在active export期间不可发起，Exit/窗口关闭可以进入export gate：
 
 ```text
-active export gate（等待或cancel并等待terminal）
+Close Project: active export -> export_active（不等待、不取消）
+Exit: active export -> 等待或cancel并等待terminal（后续C2b）
     -> active save/import gate
     -> dirty gate（Save / Discard / Cancel）
     -> status=CLOSING
@@ -407,18 +408,31 @@ Batch C1已实现上述长期流程中**没有child coordinator注册时**的同
 - dirty + Cancel是调用方不再次调用DocumentSession，完全不改变状态且不产生`document_close_cancelled`；dirty + Discard不写磁盘、不删除或改写原工程文件；
 - Close commit后清空session/operation identity与所有active投影并清理既有last_error；外部仍引用旧`TimelineEditSession`时，mutation guard稳定返回`document_operation_stale`，不得改变已关闭或未来新session。
 
-Batch C1不实现Exit/CLOSED、active export gate、pending close continuation、export/preview coordinator关闭顺序、recovery snapshot清理、command-state或Qt。完整Close/Exit和完整DocumentSession仍未完成，后续由Batch C2继续。
+Batch C2a在C1基础上完成Close Project child lifecycle：
+
+- `attach_child_coordinators(session_id=..., export=..., preview=...)`只允许当前READY session；至少提供一种child，同种child只允许注册一次，stale/empty/duplicate均原子结构化拒绝。注册不执行storage I/O、child close或Project mutation；成功只按gate变化递增`state_revision`，不递增`project_revision`；
+- 初始Close gate顺序固定为active document/status、`export.has_active_job`、snapshot接受与dirty、operation identity、CLOSING。active export只返回`export_active`，不等待、不取消且不改变DocumentState/history/file；
+- 进入CLOSING前冻结session/operation/active document、两类child引用和当前步骤；实际释放顺序严格为`export.close() -> preview.close() -> editing/document release`；child返回的具体对象被忽略，app不导入export/preview具体状态类型；
+- CLOSING后再次确认export未变为active；若变为active、child查询/close抛出异常或当前步骤不能完成，返回`document_child_close_pending`并保持CLOSING，Project/path/source/schema/snapshot/baseline/history/editing继续可观察；
+- `continue_close_project()`只复核冻结identity并续接剩余步骤，不重新执行dirty gate、不生成新operation identity。export成功后preview失败时不会重复export close；stale continuation不得关闭child或释放新session；
+- 全部child正常返回后才提交NO_DOCUMENT并清除pending、child强引用、editing和active document；无child路径继续保持C1同步语义。
+
+Batch C2a仍不实现Exit/CLOSED、active export wait/cancel选择、recovery snapshot清理、command-state或Qt。完整Exit、完整DocumentSession和完整v0.12.2仍未完成。
 
 ## 9. Child coordinator 生命周期
 
 - 每个active `session_id`最多有一个Timeline editing session、一个正式A/V transport和一个ExportCoordinator；
+- app以`DocumentExportLifecyclePort`与`DocumentPreviewLifecyclePort`结构化拥有child生命周期，不导入`movix.export`具体类型、`ExportState`、`ExportStatus`、Qt或PyAV；`ExportCoordinator.has_active_job`与现有`AVPreviewCoordinator.close()`直接满足该边界；
+- lifecycle port的`close()`正常返回只表示该child已经完整关闭；抛出异常表示当前关闭步骤尚未完成。具体coordinator必须提供retry-safe close：再次调用只续接或安全重试未完成步骤，不得把partial close伪装成无异常的成功返回；app也不得用第二次no-op返回掩盖已知的partial close；
+- child必须用当前READY `session_id`显式注册；stale session、无active document、非READY、empty或duplicate注册均无副作用；
 - 新session不会复用旧session history、preview generation、export job/request/receipt或selection；
 - Open/New候选Project在完整验证成功前不创建对用户可见的active child state；
 - session切换前active export必须terminal，随后`ExportCoordinator.close()`清除Project/backend/request/future/receipt引用；
-- preview close递增自身generation并丢弃stale frame/error；DocumentSession的session identity是外层第二道隔离；
+- preview close开始后立即封锁play/pause/seek/refresh/retry/pump等新transport操作并丢弃stale frame/error；`AVPreviewCoordinator`分别记录worker cancellation、audio decoder、video decoder与audio device关闭进度，失败重试不重复已经成功的资源步骤，只有全部步骤正常完成后才设置`PlaybackStatus.CLOSED`并让后续close幂等。DocumentSession的session identity是外层第二道隔离；
 - worker或adapter启动失败可以在新document激活后成为preview/export结构化运行时错误，不得把Qt/PyAV对象塞回Project；
 - document save不重建preview/export，不改变playhead或activeExportPlan；
-- DocumentSession close不强杀线程，不绕过各child契约的协作close。
+- Close Project遇到active export只返回`export_active`，不等待、不取消；active export的wait/cancel属于后续Exit批次；
+- DocumentSession close不强杀线程，不绕过各child契约的协作close；child close失败保持CLOSING，continuation只续接未完成步骤。
 
 ## 10. Command-state 契约
 
@@ -628,6 +642,7 @@ document_permission_denied
 document_replace_failed
 document_atomic_publish_unsupported
 document_operation_stale
+export_active
 document_child_close_pending
 ```
 
@@ -666,6 +681,8 @@ v0.12.2实现至少新增平台无关app/fake storage契约测试：
 
 Batch C1新增19项DocumentSession契约测试，覆盖NO_DOCUMENT/type/identity拒绝、clean CANONICAL/LEGACY Close、真实snapshot接受与invalid/dirty gate、Discard无I/O、Save/Save As两步续接、Cancel不调用app、CLOSING中间态与全部重入拒绝、commit引用释放、revision/last_error、旧editing stale隔离及Close后新session。全量基线更新为897 passed、0 skipped；已知Windows pytest临时目录清理`PermissionError`仍只在成功总结后的atexit输出，pytest退出码保持0。
 
+Batch C2a及partial-close返修新增19项测试，覆盖Protocol公开导出、READY/session-bound attach、empty/stale/duplicate原子拒绝、active export前置gate、clean/Discard严格顺序、dirty未授权不调用child、export/preview分别失败与只续接剩余步骤、初始gate后export转active、CLOSING mutation gate、child强引用清理、新session隔离、stale continuation、`ExportCoordinator.has_active_job`各状态，以及真实`AVPreviewCoordinator.close()`成功集成、audio decoder失败时DocumentSession保持CLOSING、video decoder/audio device失败后的剩余步骤续接、partial close transport封锁和最终幂等。当前全量基线为916 passed、0 skipped；PySide6、PyAV、Qt与真实编码相关测试实际执行，pytest退出码为0。
+
 Qt offscreen测试至少覆盖QAction复用、visible/checked/reason投影、dirty标题、legacy Save As route、dirty close对话框、text focus与stale projection。涉及PySide6的skip必须准确报告。
 
 ## 14. Windows/Linux 实现后手动验收
@@ -700,7 +717,7 @@ Windows和至少一个Linux开发环境的真实窗口smoke仍是v0.12最终门�
 
 停止条件：
 
-1. 实现超出当前Batch C1授权，提前进入Exit/CLOSED、active export gate、pending close continuation、child coordinator生命周期、command-state或Qt产品壳；
+1. 实现超出当前Batch C2a授权，提前进入Exit/CLOSED、active export wait/cancel、command-state或Qt产品壳；
 2. 实现需要Qt直接读写Project JSON、设置dirty boolean或计算frame/source/PTS/sample/encoding；
 3. Save或Save As无法做到verified sibling temp +明确atomic publication，或失败会推进baseline/覆盖旧文件；
 4. history cursor被当作完整dirty truth；
@@ -712,4 +729,4 @@ Windows和至少一个Linux开发环境的真实窗口smoke仍是v0.12最终门�
 
 DocumentSession、完整dirty、原子保存、工程切换、command-state、identity/stale、模块边界和验收场景已经收敛并通过用户审阅。新工程固定30/1已经确认为产品政策；v0.12.3 Add to Timeline必须按第11.4节显式复用既有Core conform契约。
 
-设计评审门槛已经满足。2026-07-18 Batch A已落实Project snapshot与storage基础，Batch B1已落实DocumentSession基础、New/Open与完整dirty，Batch B2a已落实SAVING状态、持久mutation前置门禁和canonical Save，Batch B2b已落实Save As publication；2026-07-19 Batch C1已落实`CloseProjectRequest`、真实snapshot接受与dirty gate，以及无child coordinator注册时的同步`READY -> CLOSING -> NO_DOCUMENT`，Save/Save As成功后由调用方第二次Close，Cancel不调用app，当前全量自动基线为897 passed、0 skipped。Exit、active export gate、pending close continuation、child coordinator生命周期、command-state、Qt产品壳及其余v0.12.2行为仍须后续明确授权和实施，当前不得把完整Close/Exit、完整DocumentSession或v0.12.2标记为完成。
+设计评审门槛已经满足。2026-07-18 Batch A已落实Project snapshot与storage基础，Batch B1已落实DocumentSession基础、New/Open与完整dirty，Batch B2a已落实SAVING状态、持久mutation前置门禁和canonical Save，Batch B2b已落实Save As publication；2026-07-19 Batch C1已落实`CloseProjectRequest`、真实snapshot接受与dirty gate，Batch C2a已落实session-bound preview/export child、active export前置gate、`export -> preview -> editing`严格关闭顺序与只续接剩余步骤的pending continuation。Save/Save As成功后仍由调用方第二次Close，Cancel仍不调用app。最终全量自动基线见`PROJECT_CONTEXT.md`。Exit/CLOSED、active export wait/cancel、command-state、Qt产品壳及其余v0.12.2行为仍须后续明确授权和实施，当前不得把完整Exit、完整DocumentSession或v0.12.2标记为完成。

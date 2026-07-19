@@ -7,6 +7,7 @@
 - 状态：已于2026-07-16完成自动、真实导出与Windows交互桌面最终验收；v0.11.3及v0.11全阶段最终完成
 - Python 公共入口：`movix.export`
 - Qt 公共入口：`movix.ui.qt.ExportPanel`、`movix.ui.qt.QtExportController`
+- v0.12.2 Batch C2a增量：`ExportCoordinator.has_active_job`提供受锁保护的纯只读lifecycle查询，使app可以通过结构化Protocol执行Close Project gate；`movix.export`不依赖`movix.app`，既有job/close状态机不变。
 
 本契约固定第一代桌面导出的 job identity、状态、确定性进度、协作取消、重试、错误、单 worker 和 close 生命周期。它把 v0.11.1 的 immutable `ExportPlan` 与 v0.11.2 的同步 PyAV backend 接成正式桌面入口，但不建立多任务队列、后台持久化、跨进程恢复或新的编码参数真相。
 
@@ -57,6 +58,8 @@ rendered_through: Time
 video-only job 的 audio total 为 0。存在 audio stream 时，`rendered_through` 是已完成 video grid 时间与 audio grid 时间的较小值；不存在 audio stream 时取 video grid 时间。UI 百分比由 video 完成比例与 audio 完成比例确定性派生，不使用 wall-clock、packet bytes、目标文件大小或经验速度。
 
 `ExportError` 是纯值，保存稳定 `code`、`phase`、message、可选 path/entity/details/diagnostics 与 `retryable`。Qt 按 code 显示恢复建议，不解析 backend 英文 message。
+
+`ExportCoordinator.has_active_job`只读返回当前是否仍持有active job identity：`preflight/running/cancelling`为true，`idle/completed/cancelled/error/closed`为false。该属性不等待、不取消、不推进状态，也不暴露`ExportStatus`给app层；close后的查询稳定为false。
 
 ## 4. start、identity 与 snapshot
 

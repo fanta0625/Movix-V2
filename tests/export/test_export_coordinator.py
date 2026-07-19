@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from threading import enumerate as enumerate_threads
+from time import monotonic, sleep
 
 import pytest
 
@@ -65,6 +66,7 @@ def test_fake_backend_start_progress_completed_and_close() -> None:
     assert completed.status is ExportStatus.COMPLETED
     assert completed.progress is not None
     assert completed.progress.fraction_completed == 1
+    assert not coordinator.has_active_job
     assert coordinator.receipt is not None
     assert coordinator.retained_worker_count == 0
     assert coordinator.close().status is ExportStatus.CLOSED
@@ -91,6 +93,45 @@ def test_only_one_active_job_is_allowed() -> None:
     assert captured.value.code is ExportCoordinatorErrorCode.JOB_ACTIVE
     assert len(backend.requests) == 1
     coordinator.close()
+
+
+def test_has_active_job_tracks_preflight_running_cancelling_and_terminal_states(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    coordinator, backend = _coordinator()
+    assert coordinator.state.status is ExportStatus.IDLE
+    assert not coordinator.has_active_job
+
+    started = coordinator.start(
+        preset_id=ExportPresetId.LANDSCAPE_1080P_V0_1,
+        target_path="active-lifecycle.mp4",
+        replace_existing=False,
+    )
+    assert started.status is ExportStatus.PREFLIGHT
+    assert coordinator.has_active_job
+
+    job_id = backend.wait_until_running()
+    deadline = monotonic() + 2
+    while coordinator.state.status is not ExportStatus.RUNNING:
+        if monotonic() >= deadline:
+            raise TimeoutError("export coordinator did not publish RUNNING")
+        sleep(0.001)
+    assert coordinator.state.status is ExportStatus.RUNNING
+    assert coordinator.has_active_job
+
+    monkeypatch.setattr(backend, "cancel", lambda _job_id: None)
+    cancelling = coordinator.cancel()
+    assert cancelling.status is ExportStatus.CANCELLING
+    assert coordinator.has_active_job
+
+    backend.complete(job_id)
+    cancelled = coordinator.wait_for_terminal(timeout=2)
+    assert cancelled.status is ExportStatus.CANCELLED
+    assert not coordinator.has_active_job
+
+    closed = coordinator.close()
+    assert closed.status is ExportStatus.CLOSED
+    assert not coordinator.has_active_job
 
 
 def test_cancel_retry_uses_new_identity_and_same_immutable_request_semantics() -> None:

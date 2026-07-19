@@ -675,6 +675,169 @@ def test_seek_and_close_discard_stale_pcm_frame_error_and_finished_events() -> N
         coordinator.play()
 
 
+def test_video_decoder_close_failure_retries_only_remaining_close_steps(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    harness = _linked_harness()
+    events: list[str] = []
+    cancel_calls = {"audio": 0, "video": 0}
+    video_failures = 1
+    audio_cancel = harness.audio_decoder.cancel
+    video_cancel = harness.video_decoder.cancel
+    audio_close = harness.audio_decoder.close
+    video_close = harness.video_decoder.close
+    device_close = harness.device.close
+
+    def cancel_audio(*, generation: int) -> None:
+        cancel_calls["audio"] += 1
+        audio_cancel(generation=generation)
+
+    def cancel_video(*, generation: int) -> None:
+        cancel_calls["video"] += 1
+        video_cancel(generation=generation)
+
+    def close_audio() -> None:
+        events.append("audio_decoder")
+        audio_close()
+
+    def close_video() -> None:
+        nonlocal video_failures
+        events.append("video_decoder")
+        if video_failures:
+            video_failures -= 1
+            raise RuntimeError("injected video decoder close failure")
+        video_close()
+
+    def close_device() -> None:
+        events.append("audio_device")
+        device_close()
+
+    monkeypatch.setattr(harness.audio_decoder, "cancel", cancel_audio)
+    monkeypatch.setattr(harness.video_decoder, "cancel", cancel_video)
+    monkeypatch.setattr(harness.audio_decoder, "close", close_audio)
+    monkeypatch.setattr(harness.video_decoder, "close", close_video)
+    monkeypatch.setattr(harness.device, "close", close_device)
+
+    with pytest.raises(RuntimeError, match="video decoder"):
+        harness.coordinator.close()
+
+    assert harness.coordinator.state.playback_status is not PlaybackStatus.CLOSED
+    assert events == ["audio_decoder", "video_decoder"]
+
+    closed = harness.coordinator.close()
+
+    assert closed.playback_status is PlaybackStatus.CLOSED
+    assert events == [
+        "audio_decoder",
+        "video_decoder",
+        "video_decoder",
+        "audio_device",
+    ]
+    assert cancel_calls == {"audio": 1, "video": 1}
+
+
+def test_audio_device_close_failure_does_not_repeat_completed_decoder_close(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    harness = _linked_harness()
+    events: list[str] = []
+    device_failures = 1
+    audio_close = harness.audio_decoder.close
+    video_close = harness.video_decoder.close
+    device_close = harness.device.close
+
+    def close_audio() -> None:
+        events.append("audio_decoder")
+        audio_close()
+
+    def close_video() -> None:
+        events.append("video_decoder")
+        video_close()
+
+    def close_device() -> None:
+        nonlocal device_failures
+        events.append("audio_device")
+        if device_failures:
+            device_failures -= 1
+            raise RuntimeError("injected audio device close failure")
+        device_close()
+
+    monkeypatch.setattr(harness.audio_decoder, "close", close_audio)
+    monkeypatch.setattr(harness.video_decoder, "close", close_video)
+    monkeypatch.setattr(harness.device, "close", close_device)
+
+    with pytest.raises(RuntimeError, match="audio device"):
+        harness.coordinator.close()
+
+    assert harness.coordinator.state.playback_status is not PlaybackStatus.CLOSED
+    assert events == ["audio_decoder", "video_decoder", "audio_device"]
+
+    closed = harness.coordinator.close()
+
+    assert closed.playback_status is PlaybackStatus.CLOSED
+    assert events == [
+        "audio_decoder",
+        "video_decoder",
+        "audio_device",
+        "audio_device",
+    ]
+
+
+def test_partial_close_blocks_transport_and_completed_close_is_idempotent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    harness = _linked_harness()
+    close_calls = {"audio": 0, "video": 0, "device": 0}
+    audio_failures = 1
+    audio_close = harness.audio_decoder.close
+    video_close = harness.video_decoder.close
+    device_close = harness.device.close
+
+    def close_audio() -> None:
+        nonlocal audio_failures
+        close_calls["audio"] += 1
+        if audio_failures:
+            audio_failures -= 1
+            raise RuntimeError("injected audio decoder close failure")
+        audio_close()
+
+    def close_video() -> None:
+        close_calls["video"] += 1
+        video_close()
+
+    def close_device() -> None:
+        close_calls["device"] += 1
+        device_close()
+
+    monkeypatch.setattr(harness.audio_decoder, "close", close_audio)
+    monkeypatch.setattr(harness.video_decoder, "close", close_video)
+    monkeypatch.setattr(harness.device, "close", close_device)
+
+    with pytest.raises(RuntimeError, match="audio decoder"):
+        harness.coordinator.close()
+
+    partial = harness.coordinator.state
+    assert partial.playback_status is not PlaybackStatus.CLOSED
+    for operation in (
+        harness.coordinator.play,
+        harness.coordinator.pause,
+        lambda: harness.coordinator.seek(Time.zero()),
+        harness.coordinator.refresh,
+        harness.coordinator.retry,
+        harness.coordinator.pump,
+    ):
+        with pytest.raises(RuntimeError, match="closing"):
+            operation()
+
+    closed = harness.coordinator.close()
+    calls_after_close = close_calls.copy()
+    closed_again = harness.coordinator.close()
+
+    assert closed.playback_status is PlaybackStatus.CLOSED
+    assert closed_again is closed
+    assert close_calls == calls_after_close == {"audio": 2, "video": 1, "device": 1}
+
+
 def test_seek_uses_nearest_edit_frame_and_negative_seek_is_structured_error() -> None:
     harness = _linked_harness()
 

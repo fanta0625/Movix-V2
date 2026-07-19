@@ -249,6 +249,11 @@ class ExportCoordinator:
             return int(self._future is not None)
 
     @property
+    def has_active_job(self) -> bool:
+        with self._lock:
+            return self._active_job_id is not None
+
+    @property
     def is_closed(self) -> bool:
         with self._lock:
             return self._closed

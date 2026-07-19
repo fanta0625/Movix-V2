@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from enum import Enum
 from fractions import Fraction
 
 from movix.core import (
@@ -51,6 +52,16 @@ from .preview_audio import (
 )
 
 
+class _AVPreviewCloseStep(str, Enum):
+    QUIESCE_OUTPUT = "quiesce_output"
+    CANCEL_AUDIO_WORKER = "cancel_audio_worker"
+    CANCEL_VIDEO_WORKER = "cancel_video_worker"
+    CLOSE_AUDIO_DECODER = "close_audio_decoder"
+    CLOSE_VIDEO_DECODER = "close_video_decoder"
+    CLOSE_AUDIO_DEVICE = "close_audio_device"
+    COMPLETE = "complete"
+
+
 class AVPreviewCoordinator:
     """Coordinate platform-independent A/V playback state through pure ports."""
 
@@ -83,6 +94,9 @@ class AVPreviewCoordinator:
         self._device_epoch = 0
         self._audio_request_sequence = 0
         self._closed = False
+        self._closing = False
+        self._close_generation: int | None = None
+        self._close_step: _AVPreviewCloseStep | None = None
         self._epoch_prepared = False
         self._epoch_timeline_anchor = Time.zero()
         self._epoch_output_start = 0
@@ -283,7 +297,7 @@ class AVPreviewCoordinator:
     def accept_video_frame(self, frame: AVPreviewFrame) -> AVPreviewState:
         if not isinstance(frame, AVPreviewFrame):
             raise TypeError("frame must be an AVPreviewFrame")
-        if self._closed or frame.generation != self._generation:
+        if self._closing or self._closed or frame.generation != self._generation:
             return self._state
         self._video_frames.append(frame)
         self._video_frames.sort(key=lambda value: value.presentation_time.to_fraction())
@@ -308,7 +322,8 @@ class AVPreviewCoordinator:
             raise TypeError("result must be a PCMBuffered")
         pending = self._pending_audio_request
         if (
-            self._closed
+            self._closing
+            or self._closed
             or pending is None
             or result.generation != self._generation
             or result.device_epoch != self._device_epoch
@@ -365,7 +380,11 @@ class AVPreviewCoordinator:
     ) -> AVPreviewState:
         if not isinstance(observation, AudioDeviceObservation):
             raise TypeError("observation must be an AudioDeviceObservation")
-        if self._closed or observation.device_epoch != self._device_epoch:
+        if (
+            self._closing
+            or self._closed
+            or observation.device_epoch != self._device_epoch
+        ):
             return self._state
         if self._state.playback_status in (
             PlaybackStatus.ENDED,
@@ -426,7 +445,8 @@ class AVPreviewCoordinator:
         if not isinstance(error, PlaybackError):
             raise TypeError("error must be a PlaybackError")
         if (
-            self._closed
+            self._closing
+            or self._closed
             or error.generation != self._generation
             or error.device_epoch not in (0, self._device_epoch)
         ):
@@ -440,7 +460,8 @@ class AVPreviewCoordinator:
         if not isinstance(event, PlaybackWorkerFinished):
             raise TypeError("event must be a PlaybackWorkerFinished")
         if (
-            self._closed
+            self._closing
+            or self._closed
             or event.generation != self._generation
             or event.device_epoch not in (0, self._device_epoch)
         ):
@@ -452,9 +473,63 @@ class AVPreviewCoordinator:
     def close(self) -> AVPreviewState:
         if self._closed:
             return self._state
-        old_generation = self._generation
-        self._closed = True
-        self._generation += 1
+
+        if not self._closing:
+            self._closing = True
+            self._close_generation = self._generation
+            self._generation += 1
+            self._close_step = _AVPreviewCloseStep.QUIESCE_OUTPUT
+
+        while True:
+            step = self._close_step
+            if step is _AVPreviewCloseStep.QUIESCE_OUTPUT:
+                self._quiesce_output_for_close()
+                self._close_step = _AVPreviewCloseStep.CANCEL_AUDIO_WORKER
+                continue
+
+            if step is _AVPreviewCloseStep.CANCEL_AUDIO_WORKER:
+                if (
+                    self._close_generation is not None
+                    and self._close_generation > 0
+                    and self._audio_decoder is not None
+                ):
+                    self._audio_decoder.cancel(generation=self._close_generation)
+                self._close_step = _AVPreviewCloseStep.CANCEL_VIDEO_WORKER
+                continue
+
+            if step is _AVPreviewCloseStep.CANCEL_VIDEO_WORKER:
+                if (
+                    self._close_generation is not None
+                    and self._close_generation > 0
+                    and self._video_decoder is not None
+                ):
+                    self._video_decoder.cancel(generation=self._close_generation)
+                self._close_step = _AVPreviewCloseStep.CLOSE_AUDIO_DECODER
+                continue
+
+            if step is _AVPreviewCloseStep.CLOSE_AUDIO_DECODER:
+                if self._audio_decoder is not None:
+                    self._audio_decoder.close()
+                self._close_step = _AVPreviewCloseStep.CLOSE_VIDEO_DECODER
+                continue
+
+            if step is _AVPreviewCloseStep.CLOSE_VIDEO_DECODER:
+                if self._video_decoder is not None:
+                    self._video_decoder.close()
+                self._close_step = _AVPreviewCloseStep.CLOSE_AUDIO_DEVICE
+                continue
+
+            if step is _AVPreviewCloseStep.CLOSE_AUDIO_DEVICE:
+                if self._audio_device is not None:
+                    self._audio_device.close()
+                self._close_step = _AVPreviewCloseStep.COMPLETE
+                continue
+
+            if step is not _AVPreviewCloseStep.COMPLETE:
+                raise RuntimeError("AV preview close progress is invalid")
+            return self._complete_close()
+
+    def _quiesce_output_for_close(self) -> None:
         if self._device_epoch > 0 and self._audio_device is not None:
             previous_epoch = self._device_epoch
             self._device_epoch += 1
@@ -472,15 +547,12 @@ class AVPreviewCoordinator:
                     self._audio_device.stop(device_epoch=previous_epoch)
                 except PlaybackPortFailure:
                     pass
-        self._cancel_workers(old_generation)
-        if self._audio_decoder is not None:
-            self._audio_decoder.close()
-        if self._video_decoder is not None:
-            self._video_decoder.close()
-        if self._audio_device is not None:
-            self._audio_device.close()
+
+    def _complete_close(self) -> AVPreviewState:
         self._pending_audio_request = None
         self._video_frames.clear()
+        self._video_request_pending = None
+        self._epoch_prepared = False
         self._state = AVPreviewState(
             generation=self._generation,
             device_epoch=self._device_epoch,
@@ -503,6 +575,10 @@ class AVPreviewCoordinator:
             dropped_video_frames=self._state.dropped_video_frames,
             diagnostics=self._state.diagnostics,
         )
+        self._closed = True
+        self._closing = False
+        self._close_generation = None
+        self._close_step = None
         return self._state
 
     def _new_generation(
@@ -1476,8 +1552,8 @@ class AVPreviewCoordinator:
         )
 
     def _ensure_open(self) -> None:
-        if self._closed:
-            raise RuntimeError("AV preview coordinator is closed")
+        if self._closing or self._closed:
+            raise RuntimeError("AV preview coordinator is closing or closed")
 
 
 def _floor_to_edit_rate(at: Time, edit_rate: FrameRate) -> Time:
