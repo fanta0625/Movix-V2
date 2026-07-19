@@ -1,0 +1,709 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from enum import Enum
+from inspect import signature
+from pathlib import Path
+from typing import Protocol, TypeAlias
+
+from .av_preview import AVPreviewCoordinator
+from .command_state import (
+    CommandId,
+    CommandInteractionContext,
+    CommandStateSnapshot,
+    ExportCommandObservation,
+)
+from .document_session import DocumentSession, ExitExportAction
+from .timeline_editing import TimelineEditCoordinator
+
+
+class CommandResultStatus(str, Enum):
+    EXECUTED = "executed"
+    REJECTED = "rejected"
+    COMMAND_STATE_STALE = "command_state_stale"
+    DIALOG_REQUIRED = "dialog_required"
+    EFFECT_REQUIRED = "effect_required"
+    DIALOG_CANCELLED = "dialog_cancelled"
+    PENDING = "pending"
+    OWNER_ERROR = "owner_error"
+
+
+class CommandDialogKind(str, Enum):
+    NEW_PROJECT_TARGET = "new_project_target"
+    OPEN_PROJECT_PATH = "open_project_path"
+    SAVE_AS_TARGET = "save_as_target"
+    DOCUMENT_DIRTY = "document_dirty"
+    EXIT_EXPORT = "exit_export"
+    EXPORT_TARGET = "export_target"
+
+
+class CommandShellEffectKind(str, Enum):
+    SET_MEDIA_PANEL_VISIBLE = "set_media_panel_visible"
+    SET_EXPORT_PANEL_VISIBLE = "set_export_panel_visible"
+    ACTIVATE_LIGHT_THEME = "activate_light_theme"
+    ACTIVATE_DARK_THEME = "activate_dark_theme"
+    SHOW_ABOUT = "show_about"
+    OPEN_OUTPUT = "open_output"
+    CLOSE_APPLICATION = "close_application"
+
+
+class DocumentDirtyAction(str, Enum):
+    SAVE = "save"
+    DISCARD = "discard"
+
+
+class CommandContinuationKind(str, Enum):
+    REINVOKE_COMMAND = "reinvoke_command"
+    DOCUMENT_SWITCH = "document_switch"
+    CLOSE_PROJECT = "close_project"
+    EXIT_APPLICATION = "exit_application"
+    EXPORT_JOB = "export_job"
+
+
+@dataclass(frozen=True, slots=True)
+class NewProjectCommandPayload:
+    target: Path
+    replace_existing: bool
+    dirty_action: DocumentDirtyAction | None = None
+    dirty_project_revision: int | None = None
+
+    def __post_init__(self) -> None:
+        target = _absolute_path(self.target, "target")
+        if not target.name.casefold().endswith(".movix"):
+            raise ValueError("target must use the .movix extension")
+        object.__setattr__(self, "target", target)
+        _validate_bool(self.replace_existing, "replace_existing")
+        _validate_dirty_pair(
+            self.dirty_action,
+            self.dirty_project_revision,
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class OpenProjectCommandPayload:
+    path: Path
+    dirty_action: DocumentDirtyAction | None = None
+    dirty_project_revision: int | None = None
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "path", _absolute_path(self.path, "path"))
+        _validate_dirty_pair(
+            self.dirty_action,
+            self.dirty_project_revision,
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class SaveAsCommandPayload:
+    target: Path
+    replace_existing: bool
+    source_project_revision: int
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "target", _absolute_path(self.target, "target"))
+        _validate_bool(self.replace_existing, "replace_existing")
+        _validate_revision(
+            self.source_project_revision,
+            "source_project_revision",
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class CloseProjectCommandPayload:
+    dirty_action: DocumentDirtyAction
+    dirty_project_revision: int
+
+    def __post_init__(self) -> None:
+        _validate_dirty_action(self.dirty_action, "dirty_action")
+        _validate_revision(
+            self.dirty_project_revision,
+            "dirty_project_revision",
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class ExitApplicationCommandPayload:
+    dirty_action: DocumentDirtyAction | None = None
+    dirty_project_revision: int | None = None
+    active_export_action: ExitExportAction | None = None
+    active_export_job_id: str | None = None
+
+    def __post_init__(self) -> None:
+        _validate_dirty_pair(
+            self.dirty_action,
+            self.dirty_project_revision,
+        )
+        if self.active_export_action is not None and not isinstance(
+            self.active_export_action,
+            ExitExportAction,
+        ):
+            raise TypeError("active_export_action must be an ExitExportAction or None")
+        if self.active_export_job_id is not None:
+            _validate_identity(
+                self.active_export_job_id,
+                "active_export_job_id",
+            )
+        if (self.active_export_action is None) != (
+            self.active_export_job_id is None
+        ):
+            raise ValueError(
+                "active_export_action and active_export_job_id must coexist"
+            )
+
+
+@dataclass(frozen=True, slots=True)
+class ExportStartCommandPayload:
+    target: Path
+    replace_existing: bool
+
+    def __post_init__(self) -> None:
+        target = _absolute_path(self.target, "target")
+        if not target.name.endswith(".mp4"):
+            raise ValueError("target must use the .mp4 extension")
+        object.__setattr__(self, "target", target)
+        _validate_bool(self.replace_existing, "replace_existing")
+
+
+@dataclass(frozen=True, slots=True)
+class CommandDialogCancelledPayload:
+    dialog_kind: CommandDialogKind
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.dialog_kind, CommandDialogKind):
+            raise TypeError("dialog_kind must be a CommandDialogKind")
+
+
+CommandPayload: TypeAlias = (
+    NewProjectCommandPayload
+    | OpenProjectCommandPayload
+    | SaveAsCommandPayload
+    | CloseProjectCommandPayload
+    | ExitApplicationCommandPayload
+    | ExportStartCommandPayload
+    | CommandDialogCancelledPayload
+    | None
+)
+
+
+_COMMAND_PAYLOAD_TYPES = (
+    NewProjectCommandPayload,
+    OpenProjectCommandPayload,
+    SaveAsCommandPayload,
+    CloseProjectCommandPayload,
+    ExitApplicationCommandPayload,
+    ExportStartCommandPayload,
+    CommandDialogCancelledPayload,
+)
+
+
+@dataclass(frozen=True, slots=True)
+class CommandInvocation:
+    command_id: CommandId
+    session_id: str | None
+    document_revision: int
+    command_revision: int
+    payload: CommandPayload = None
+    continuation_id: str | None = None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.command_id, CommandId):
+            raise TypeError("command_id must be a CommandId")
+        if self.session_id is not None:
+            _validate_identity(self.session_id, "session_id")
+        _validate_revision(self.document_revision, "document_revision")
+        _validate_revision(self.command_revision, "command_revision")
+        if self.payload is not None and not isinstance(
+            self.payload,
+            _COMMAND_PAYLOAD_TYPES,
+        ):
+            raise TypeError("payload must belong to the closed CommandPayload union")
+        if self.continuation_id is not None:
+            _validate_identity(self.continuation_id, "continuation_id")
+
+
+_OWNER_NAMES = frozenset(
+    {"router", "document", "core", "editing", "preview", "export"}
+)
+
+
+@dataclass(frozen=True, slots=True)
+class CommandOwnerError:
+    owner: str
+    code: str
+    message: str
+    phase: str | None = None
+    details: tuple[tuple[str, str], ...] = ()
+
+    def __post_init__(self) -> None:
+        _validate_identity(self.owner, "owner")
+        if self.owner not in _OWNER_NAMES:
+            raise ValueError("owner is not a recognized command owner")
+        _validate_identity(self.code, "code")
+        if not isinstance(self.message, str):
+            raise TypeError("message must be a string")
+        if self.phase is not None:
+            _validate_identity(self.phase, "phase")
+        object.__setattr__(self, "details", _freeze_details(self.details))
+
+
+_DIALOG_COMMAND_IDS = {
+    CommandDialogKind.NEW_PROJECT_TARGET: frozenset({CommandId.DOCUMENT_NEW}),
+    CommandDialogKind.OPEN_PROJECT_PATH: frozenset({CommandId.DOCUMENT_OPEN}),
+    CommandDialogKind.SAVE_AS_TARGET: frozenset(
+        {
+            CommandId.DOCUMENT_SAVE,
+            CommandId.DOCUMENT_SAVE_AS,
+            CommandId.DOCUMENT_NEW,
+            CommandId.DOCUMENT_OPEN,
+            CommandId.DOCUMENT_CLOSE,
+            CommandId.APPLICATION_EXIT,
+        }
+    ),
+    CommandDialogKind.DOCUMENT_DIRTY: frozenset(
+        {
+            CommandId.DOCUMENT_NEW,
+            CommandId.DOCUMENT_OPEN,
+            CommandId.DOCUMENT_CLOSE,
+            CommandId.APPLICATION_EXIT,
+        }
+    ),
+    CommandDialogKind.EXIT_EXPORT: frozenset({CommandId.APPLICATION_EXIT}),
+    CommandDialogKind.EXPORT_TARGET: frozenset({CommandId.EXPORT_START}),
+}
+
+
+@dataclass(frozen=True, slots=True)
+class CommandDialogRequest:
+    dialog_kind: CommandDialogKind
+    command_id: CommandId
+    suggested_path: Path | None = None
+    document_project_revision: int | None = None
+    export_job_id: str | None = None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.dialog_kind, CommandDialogKind):
+            raise TypeError("dialog_kind must be a CommandDialogKind")
+        if not isinstance(self.command_id, CommandId):
+            raise TypeError("command_id must be a CommandId")
+        if self.command_id not in _DIALOG_COMMAND_IDS[self.dialog_kind]:
+            raise ValueError("dialog_kind is not valid for command_id")
+        if self.suggested_path is not None:
+            object.__setattr__(
+                self,
+                "suggested_path",
+                _absolute_path(self.suggested_path, "suggested_path"),
+            )
+        if self.document_project_revision is not None:
+            _validate_revision(
+                self.document_project_revision,
+                "document_project_revision",
+            )
+        if self.export_job_id is not None:
+            _validate_identity(self.export_job_id, "export_job_id")
+        _validate_dialog_fields(self)
+
+
+_EFFECT_COMMAND_IDS = {
+    CommandShellEffectKind.SET_MEDIA_PANEL_VISIBLE: CommandId.VIEW_MEDIA_PANEL,
+    CommandShellEffectKind.SET_EXPORT_PANEL_VISIBLE: CommandId.EXPORT_OPEN_PANEL,
+    CommandShellEffectKind.ACTIVATE_LIGHT_THEME: CommandId.VIEW_THEME_LIGHT,
+    CommandShellEffectKind.ACTIVATE_DARK_THEME: CommandId.VIEW_THEME_DARK,
+    CommandShellEffectKind.SHOW_ABOUT: CommandId.HELP_ABOUT,
+    CommandShellEffectKind.OPEN_OUTPUT: CommandId.EXPORT_OPEN_OUTPUT,
+    CommandShellEffectKind.CLOSE_APPLICATION: CommandId.APPLICATION_EXIT,
+}
+
+
+@dataclass(frozen=True, slots=True)
+class CommandShellEffect:
+    kind: CommandShellEffectKind
+    target_visible: bool | None = None
+    output_path: Path | None = None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.kind, CommandShellEffectKind):
+            raise TypeError("kind must be a CommandShellEffectKind")
+        if self.target_visible is not None:
+            _validate_bool(self.target_visible, "target_visible")
+        if self.output_path is not None:
+            object.__setattr__(
+                self,
+                "output_path",
+                _absolute_path(self.output_path, "output_path"),
+            )
+        panel_kinds = {
+            CommandShellEffectKind.SET_MEDIA_PANEL_VISIBLE,
+            CommandShellEffectKind.SET_EXPORT_PANEL_VISIBLE,
+        }
+        if self.kind in panel_kinds:
+            if self.target_visible is None or self.output_path is not None:
+                raise ValueError("panel effects require only target_visible")
+        elif self.kind is CommandShellEffectKind.OPEN_OUTPUT:
+            if self.output_path is None or self.target_visible is not None:
+                raise ValueError("OPEN_OUTPUT requires only output_path")
+        elif self.target_visible is not None or self.output_path is not None:
+            raise ValueError("this effect kind does not accept an additional value")
+
+
+_CONTINUATION_COMMAND_IDS = {
+    CommandContinuationKind.REINVOKE_COMMAND: frozenset(
+        {
+            CommandId.DOCUMENT_NEW,
+            CommandId.DOCUMENT_OPEN,
+            CommandId.DOCUMENT_CLOSE,
+            CommandId.APPLICATION_EXIT,
+        }
+    ),
+    CommandContinuationKind.DOCUMENT_SWITCH: frozenset(
+        {CommandId.DOCUMENT_NEW, CommandId.DOCUMENT_OPEN}
+    ),
+    CommandContinuationKind.CLOSE_PROJECT: frozenset({CommandId.DOCUMENT_CLOSE}),
+    CommandContinuationKind.EXIT_APPLICATION: frozenset(
+        {CommandId.APPLICATION_EXIT}
+    ),
+    CommandContinuationKind.EXPORT_JOB: frozenset(
+        {
+            CommandId.EXPORT_START,
+            CommandId.EXPORT_CANCEL,
+            CommandId.EXPORT_RETRY,
+        }
+    ),
+}
+_TOKEN_CONTINUATION_KINDS = frozenset(
+    {
+        CommandContinuationKind.DOCUMENT_SWITCH,
+        CommandContinuationKind.CLOSE_PROJECT,
+        CommandContinuationKind.EXIT_APPLICATION,
+    }
+)
+
+
+@dataclass(frozen=True, slots=True)
+class CommandContinuation:
+    kind: CommandContinuationKind
+    command_id: CommandId
+    session_id: str | None
+    continuation_id: str | None = None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.kind, CommandContinuationKind):
+            raise TypeError("kind must be a CommandContinuationKind")
+        if not isinstance(self.command_id, CommandId):
+            raise TypeError("command_id must be a CommandId")
+        if self.command_id not in _CONTINUATION_COMMAND_IDS[self.kind]:
+            raise ValueError("continuation kind is not valid for command_id")
+        if self.session_id is not None:
+            _validate_identity(self.session_id, "session_id")
+        if self.continuation_id is not None:
+            _validate_identity(self.continuation_id, "continuation_id")
+        if self.kind in _TOKEN_CONTINUATION_KINDS:
+            if self.continuation_id is None:
+                raise ValueError("this continuation kind requires continuation_id")
+        elif self.continuation_id is not None:
+            raise ValueError("this continuation kind does not accept continuation_id")
+
+
+@dataclass(frozen=True, slots=True)
+class CommandResult:
+    status: CommandResultStatus
+    command_id: CommandId
+    snapshot: CommandStateSnapshot
+    error: CommandOwnerError | None = None
+    dialog: CommandDialogRequest | None = None
+    effect: CommandShellEffect | None = None
+    continuation: CommandContinuation | None = None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.status, CommandResultStatus):
+            raise TypeError("status must be a CommandResultStatus")
+        if not isinstance(self.command_id, CommandId):
+            raise TypeError("command_id must be a CommandId")
+        if not isinstance(self.snapshot, CommandStateSnapshot):
+            raise TypeError("snapshot must be a CommandStateSnapshot")
+        if self.error is not None and not isinstance(self.error, CommandOwnerError):
+            raise TypeError("error must be a CommandOwnerError or None")
+        if self.dialog is not None and not isinstance(
+            self.dialog,
+            CommandDialogRequest,
+        ):
+            raise TypeError("dialog must be a CommandDialogRequest or None")
+        if self.effect is not None and not isinstance(self.effect, CommandShellEffect):
+            raise TypeError("effect must be a CommandShellEffect or None")
+        if self.continuation is not None and not isinstance(
+            self.continuation,
+            CommandContinuation,
+        ):
+            raise TypeError("continuation must be a CommandContinuation or None")
+        _validate_result_fields(self)
+        if self.dialog is not None and self.dialog.command_id is not self.command_id:
+            raise ValueError("dialog command_id must match result command_id")
+        if self.effect is not None and (
+            _EFFECT_COMMAND_IDS[self.effect.kind] is not self.command_id
+        ):
+            raise ValueError("effect command_id must match result command_id")
+        if self.continuation is not None and (
+            self.continuation.command_id is not self.command_id
+        ):
+            raise ValueError("continuation command_id must match result command_id")
+
+
+class CommandExportPort(Protocol):
+    @property
+    def session_id(self) -> str: ...
+
+    @property
+    def project_id(self) -> str: ...
+
+    @property
+    def timeline_id(self) -> str: ...
+
+    def observe(self) -> ExportCommandObservation: ...
+
+    def start(
+        self,
+        *,
+        target: Path,
+        replace_existing: bool,
+    ) -> CommandOwnerError | None: ...
+
+    def cancel(self) -> CommandOwnerError | None: ...
+
+    def retry(self) -> CommandOwnerError | None: ...
+
+
+@dataclass(frozen=True, slots=True)
+class CommandRouteContext:
+    document_session: DocumentSession
+    timeline_editing: TimelineEditCoordinator | None
+    preview: AVPreviewCoordinator | None
+    export: CommandExportPort | None
+    interaction: CommandInteractionContext
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.document_session, DocumentSession):
+            raise TypeError("document_session must be a DocumentSession")
+        if self.timeline_editing is not None and not isinstance(
+            self.timeline_editing,
+            TimelineEditCoordinator,
+        ):
+            raise TypeError(
+                "timeline_editing must be a TimelineEditCoordinator or None"
+            )
+        if self.preview is not None and not isinstance(
+            self.preview,
+            AVPreviewCoordinator,
+        ):
+            raise TypeError("preview must be an AVPreviewCoordinator or None")
+        if not isinstance(self.interaction, CommandInteractionContext):
+            raise TypeError("interaction must be a CommandInteractionContext")
+        _validate_export_port(self.export)
+
+
+class CommandRouterContextProvider(Protocol):
+    def resolve(self) -> CommandRouteContext: ...
+
+
+def _validate_bool(value: object, field: str) -> None:
+    if not isinstance(value, bool):
+        raise TypeError(f"{field} must be a bool")
+
+
+def _validate_revision(value: object, field: str) -> None:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise TypeError(f"{field} must be an integer")
+    if value < 0:
+        raise ValueError(f"{field} must be non-negative")
+
+
+def _validate_identity(value: object, field: str) -> None:
+    if not isinstance(value, str):
+        raise TypeError(f"{field} must be a string")
+    if not value.strip():
+        raise ValueError(f"{field} must be non-empty")
+
+
+def _absolute_path(value: object, field: str) -> Path:
+    try:
+        path = Path(value)  # type: ignore[arg-type]
+    except TypeError as error:
+        raise TypeError(f"{field} must be path-like") from error
+    if not path.is_absolute():
+        raise ValueError(f"{field} must be an absolute path")
+    return path
+
+
+def _validate_dirty_action(value: object, field: str) -> None:
+    if not isinstance(value, DocumentDirtyAction):
+        raise TypeError(f"{field} must be a DocumentDirtyAction")
+
+
+def _validate_dirty_pair(
+    action: DocumentDirtyAction | None,
+    revision: int | None,
+) -> None:
+    if action is not None:
+        _validate_dirty_action(action, "dirty_action")
+    if revision is not None:
+        _validate_revision(revision, "dirty_project_revision")
+    if (action is None) != (revision is None):
+        raise ValueError("dirty_action and dirty_project_revision must coexist")
+
+
+def _freeze_details(value: object) -> tuple[tuple[str, str], ...]:
+    try:
+        raw_pairs = tuple(value)  # type: ignore[arg-type]
+    except TypeError as error:
+        raise TypeError("details must contain string pairs") from error
+    pairs: list[tuple[str, str]] = []
+    for raw_pair in raw_pairs:
+        if isinstance(raw_pair, str):
+            raise TypeError("details must contain string pairs")
+        try:
+            pair = tuple(raw_pair)  # type: ignore[arg-type]
+        except TypeError as error:
+            raise TypeError("details must contain string pairs") from error
+        if (
+            len(pair) != 2
+            or not isinstance(pair[0], str)
+            or not isinstance(pair[1], str)
+        ):
+            raise TypeError("details must contain string pairs")
+        pairs.append((pair[0], pair[1]))
+    return tuple(sorted(pairs))
+
+
+def _validate_dialog_fields(request: CommandDialogRequest) -> None:
+    kind = request.dialog_kind
+    if kind in {
+        CommandDialogKind.NEW_PROJECT_TARGET,
+        CommandDialogKind.OPEN_PROJECT_PATH,
+        CommandDialogKind.EXPORT_TARGET,
+    }:
+        if (
+            request.document_project_revision is not None
+            or request.export_job_id is not None
+        ):
+            raise ValueError("target/path dialogs only accept suggested_path")
+        return
+    if kind is CommandDialogKind.SAVE_AS_TARGET:
+        if (
+            request.document_project_revision is None
+            or request.export_job_id is not None
+        ):
+            raise ValueError(
+                "SAVE_AS_TARGET requires document_project_revision only"
+            )
+        return
+    if kind is CommandDialogKind.DOCUMENT_DIRTY:
+        if (
+            request.suggested_path is not None
+            or request.document_project_revision is None
+            or request.export_job_id is not None
+        ):
+            raise ValueError(
+                "DOCUMENT_DIRTY requires document_project_revision only"
+            )
+        return
+    if kind is CommandDialogKind.EXIT_EXPORT:
+        if (
+            request.suggested_path is not None
+            or request.document_project_revision is not None
+            or request.export_job_id is None
+        ):
+            raise ValueError("EXIT_EXPORT requires export_job_id only")
+        return
+    raise AssertionError("CommandDialogKind has no field validation")
+
+
+def _validate_result_fields(result: CommandResult) -> None:
+    status = result.status
+    if status in {
+        CommandResultStatus.EXECUTED,
+        CommandResultStatus.DIALOG_CANCELLED,
+    }:
+        if any(
+            value is not None
+            for value in (
+                result.error,
+                result.dialog,
+                result.effect,
+                result.continuation,
+            )
+        ):
+            raise ValueError(f"{status.value} does not accept additional fields")
+        return
+    if status in {
+        CommandResultStatus.REJECTED,
+        CommandResultStatus.COMMAND_STATE_STALE,
+        CommandResultStatus.OWNER_ERROR,
+    }:
+        if (
+            result.error is None
+            or result.dialog is not None
+            or result.effect is not None
+            or result.continuation is not None
+        ):
+            raise ValueError(f"{status.value} requires only error")
+        return
+    if status is CommandResultStatus.DIALOG_REQUIRED:
+        if (
+            result.dialog is None
+            or result.error is not None
+            or result.effect is not None
+            or result.continuation is not None
+        ):
+            raise ValueError("dialog_required requires only dialog")
+        return
+    if status is CommandResultStatus.EFFECT_REQUIRED:
+        if (
+            result.effect is None
+            or result.error is not None
+            or result.dialog is not None
+            or result.continuation is not None
+        ):
+            raise ValueError("effect_required requires only effect")
+        return
+    if status is CommandResultStatus.PENDING:
+        if (
+            result.continuation is None
+            or result.dialog is not None
+            or result.effect is not None
+        ):
+            raise ValueError("pending requires continuation and optional error")
+        return
+    raise AssertionError("CommandResultStatus has no field validation")
+
+
+def _validate_export_port(value: object | None) -> None:
+    if value is None:
+        return
+    for name in ("session_id", "project_id", "timeline_id"):
+        try:
+            identity = getattr(value, name)
+        except Exception as error:
+            raise TypeError(f"export must provide readable {name}") from error
+        _validate_identity(identity, f"export.{name}")
+    method_calls = {
+        "observe": (),
+        "start": (),
+        "cancel": (),
+        "retry": (),
+    }
+    for name in method_calls:
+        try:
+            method = getattr(value, name)
+        except Exception as error:
+            raise TypeError(f"export must provide {name}()") from error
+        if not callable(method):
+            raise TypeError(f"export.{name} must be callable")
+        try:
+            method_signature = signature(method)
+            if name == "start":
+                method_signature.bind(
+                    target=Path("unused"),
+                    replace_existing=False,
+                )
+            else:
+                method_signature.bind()
+        except (TypeError, ValueError) as error:
+            raise TypeError(f"export.{name} has an incompatible signature") from error
