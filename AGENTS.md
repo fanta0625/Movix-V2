@@ -186,6 +186,48 @@ time_mapping.py
 
 这些文件名必须表达具体领域职责，不能成为杂物箱。
 
+## 公共 API 地图与数据结构契约规则
+
+Package API Map 是包公共导入面的**当前导航**，不是计划 API 登记表、运行时 manifest 或全项目数据结构大全。只有已经实现、已经公开，并且能够从该包约定的公共入口导入的名称，才能进入对应 API 地图及当前公开数量。
+
+计划中但尚未实现或尚未公开的公共候选名称，包括已经存在于 owner module 的私有 foundation，只能保留在对应 Design、Plan 或 Contract 文档中。不得因为设计已经锁定、私有 foundation 已有代码或定向测试已经通过，就提前把名称加入当前 API 地图、当前公开数量或阶段完成声明。
+
+Package API Map 只承担以下导航职责：
+
+```text
+列出当前公共名称
+标明 owner module
+按能力族概括简要职责
+链接详细 Contract 与契约测试入口
+```
+
+API 地图不得重复定义完整字段、枚举值、Protocol 细节、状态机、错误模型、revision 规则、continuation 语义或行为矩阵，也不得逐步演变为全项目数据结构汇总。DTO、enum、Protocol、状态模型、revision owner、错误模型、continuation 和行为矩阵由对应领域或 owner module 的详细 Contract 拥有；API 地图只指向这些真实来源。
+
+不得创建全局且持续膨胀的 `DATA_STRUCTURES`、`MODELS` 或类似汇总文档。一组数据结构出现以下一个或多个边界时，应评估是否建立独立领域 Contract：
+
+```text
+形成独立 owner module
+存在跨模块公共 Protocol
+拥有独立状态、revision、错误或 continuation 模型
+需要跨阶段长期复用
+详细内容已经明显超出父阶段或父契约的可读范围
+```
+
+是否拆分必须结合 owner 边界、长期契约价值与父文档可读性共同判断，不设置机械的行数阈值，也不因满足单个条件就自动新建文档。新建独立 Contract 仍必须满足“文档维护规则”中的独立文档门槛，并登记到 `docs/DOCUMENTATION_INDEX.md`；小功能优先留在已有领域 Contract 或阶段文档的合适章节中。
+
+新增、删除、重命名或改变公共 API 时，必须同步检查：
+
+```text
+owner module
+package __init__.py 的显式导入
+__all__
+对应详细 Contract
+Package API Map
+公共导入 / 导出契约测试
+```
+
+只有阶段能力、完成状态或下一步实际变化时，才更新 `docs/PROJECT_CONTEXT.md`。公共 API 测试应直接验证代码公开面，例如 `__all__` 的唯一性、准确名称和公共入口导入；不得把 Markdown API 地图解析成运行时 manifest、测试 oracle 或代码真相。私有 foundation 可以从 owner module 进行定向测试，但在完整公共能力完成前仍属于内部实现，不得仅因代码可导入就登记为公共 API。
+
 ## 开发命令
 
 pytest 是项目默认测试框架，通过开发依赖安装：
