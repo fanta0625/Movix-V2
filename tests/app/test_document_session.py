@@ -121,8 +121,12 @@ class _ReentrantStorage(FakeProjectStorage):
 
 
 class _WrongReceiptTargetStorage(FakeProjectStorage):
-    def __init__(self, wrong_target: Path) -> None:
-        super().__init__()
+    def __init__(
+        self,
+        wrong_target: Path,
+        files: dict[Path, bytes] | None = None,
+    ) -> None:
+        super().__init__(files)
         self._wrong_target = wrong_target
 
     def publish(self, request: ProjectPublishRequest):
@@ -180,13 +184,36 @@ class _StaleSessionReceiptStorage(FakeProjectStorage):
         return receipt
 
 
+class _SwitchHookStorage(FakeProjectStorage):
+    def __init__(self, files: dict[Path, bytes] | None = None) -> None:
+        super().__init__(files)
+        self.load_calls = 0
+        self.publish_calls = 0
+        self.after_load: Callable[[], None] | None = None
+        self.after_publish: Callable[[], None] | None = None
+
+    def load_candidate(self, request: ProjectLoadRequest):
+        self.load_calls += 1
+        candidate = super().load_candidate(request)
+        if self.after_load is not None:
+            self.after_load()
+        return candidate
+
+    def publish(self, request: ProjectPublishRequest):
+        self.publish_calls += 1
+        receipt = super().publish(request)
+        if self.after_publish is not None:
+            self.after_publish()
+        return receipt
+
+
 class _LifecycleExport:
     def __init__(
         self,
         events: list[str],
         *,
         active: bool = False,
-        active_observations: list[bool] | None = None,
+        active_observations: list[object] | None = None,
         cancel_failures: int = 0,
         close_failures: int = 0,
         on_cancel: Callable[[], None] | None = None,
@@ -208,7 +235,10 @@ class _LifecycleExport:
     def has_active_job(self) -> bool:
         self.active_queries += 1
         if self.active_observations:
-            return self.active_observations.pop(0)
+            observation = self.active_observations.pop(0)
+            if isinstance(observation, Exception):
+                raise observation
+            return observation  # type: ignore[return-value]
         return self.active
 
     def close(self) -> object:
@@ -984,6 +1014,761 @@ def test_reentrant_document_operation_is_rejected_before_second_io(
         is DocumentSessionErrorCode.OPERATION_ACTIVE
     )
     assert [phase for _, phase in storage.effects] == [ProjectStoragePhase.LOAD]
+
+
+# ---------------------------------------------------------------------------
+# New/Open document switch child lifecycle (Batch C2c1)
+# ---------------------------------------------------------------------------
+
+
+def test_document_switch_continuation_is_public_on_exported_session(
+    tmp_path: Path,
+) -> None:
+    session = _open_linked_session(tmp_path)
+
+    assert callable(DocumentSession.continue_document_switch)
+    with pytest.raises(DocumentSessionError) as raised:
+        session.continue_document_switch()
+
+    assert raised.value.code is DocumentSessionErrorCode.OPERATION_ACTIVE
+
+
+@pytest.mark.parametrize("kind", ["new", "open"])
+def test_switch_active_export_gate_precedes_snapshot_identity_io_and_children(
+    tmp_path: Path,
+    kind: str,
+) -> None:
+    old_path = tmp_path / f"{kind}-active-old.movix"
+    candidate_path = tmp_path / f"{kind}-active-candidate.movix"
+    files = {old_path: _project_bytes(make_linked_av_scenario().project)}
+    if kind == "open":
+        files[candidate_path] = _project_bytes(
+            _project_with_identity("active-candidate")
+        )
+    storage = FakeProjectStorage(files)
+    operation_ids = _IdentityFactory("open-old", "must-not-consume")
+    session = DocumentSession(
+        storage=storage,
+        operation_id_factory=operation_ids,
+    )
+    session.open_project(OpenProjectRequest(old_path))
+    export = _LifecycleExport([], active=True)
+    preview = _LifecyclePreview([])
+    session_id = session.state.session_id
+    project = session.current_project
+    assert session_id is not None and project is not None
+    session.attach_child_coordinators(
+        session_id=session_id,
+        export=export,
+        preview=preview,
+    )
+    project.create_timeline(name="Unobserved", edit_rate=FrameRate(30, 1))
+    active_before = session._active  # type: ignore[attr-defined]
+    before = session.state
+    effects = storage.effects
+
+    with pytest.raises(DocumentSessionError) as raised:
+        _invoke_document_switch(session, kind, candidate_path)
+
+    assert raised.value.code is DocumentSessionErrorCode.EXPORT_ACTIVE
+    assert session.state == before
+    assert session._active is active_before  # type: ignore[attr-defined]
+    assert operation_ids.calls == 1
+    assert storage.effects == effects
+    assert export.active_queries == 1
+    assert export.cancel_calls == export.close_calls == 0
+    assert preview.close_calls == 0
+
+
+@pytest.mark.parametrize("kind", ["new", "open"])
+@pytest.mark.parametrize(
+    "observation",
+    [RuntimeError("activity failed"), object()],
+    ids=["raises", "non-bool"],
+)
+def test_switch_export_activity_observation_failure_is_atomic(
+    tmp_path: Path,
+    kind: str,
+    observation: object,
+) -> None:
+    old_path = tmp_path / f"{kind}-query-old.movix"
+    candidate_path = tmp_path / f"{kind}-query-candidate.movix"
+    files = {old_path: _project_bytes(make_linked_av_scenario().project)}
+    if kind == "open":
+        files[candidate_path] = _project_bytes(
+            _project_with_identity("query-candidate")
+        )
+    storage = FakeProjectStorage(files)
+    operation_ids = _IdentityFactory("open-query", "must-not-consume")
+    session = DocumentSession(
+        storage=storage,
+        operation_id_factory=operation_ids,
+    )
+    session.open_project(OpenProjectRequest(old_path))
+    export = _LifecycleExport([], active_observations=[observation])
+    session_id = session.state.session_id
+    assert session_id is not None
+    session.attach_child_coordinators(session_id=session_id, export=export)
+    before = session.state
+    effects = storage.effects
+
+    with pytest.raises(DocumentSessionError) as raised:
+        _invoke_document_switch(session, kind, candidate_path)
+
+    assert raised.value.code is DocumentSessionErrorCode.OPERATION_FAILED
+    assert session.state == before
+    assert storage.effects == effects
+    assert operation_ids.calls == 1
+    assert export.active_queries == 1
+    assert export.cancel_calls == export.close_calls == 0
+
+
+@pytest.mark.parametrize("kind", ["new", "open"])
+def test_switch_accepts_uncached_snapshot_before_dirty_confirmation(
+    tmp_path: Path,
+    kind: str,
+) -> None:
+    old_path = tmp_path / f"{kind}-dirty-old.movix"
+    candidate_path = tmp_path / f"{kind}-dirty-candidate.movix"
+    files = {old_path: _project_bytes(make_linked_av_scenario().project)}
+    if kind == "open":
+        files[candidate_path] = _project_bytes(
+            _project_with_identity("dirty-candidate")
+        )
+    storage = FakeProjectStorage(files)
+    operation_ids = _IdentityFactory("open-dirty", "must-not-consume")
+    session = DocumentSession(
+        storage=storage,
+        operation_id_factory=operation_ids,
+    )
+    session.open_project(OpenProjectRequest(old_path))
+    project = session.current_project
+    export = _LifecycleExport([])
+    session_id = session.state.session_id
+    assert project is not None and session_id is not None
+    session.attach_child_coordinators(session_id=session_id, export=export)
+    before = session.state
+    effects = storage.effects
+    project.create_timeline(name="Uncached", edit_rate=FrameRate(30, 1))
+
+    with pytest.raises(DocumentSessionError) as raised:
+        _invoke_document_switch(session, kind, candidate_path)
+
+    after = session.state
+    assert raised.value.code is DocumentSessionErrorCode.DIRTY_CONFIRMATION_REQUIRED
+    assert after.status is DocumentStatus.READY
+    assert after.operation_id is None and after.is_dirty
+    assert after.project_revision == before.project_revision + 1
+    assert after.state_revision == before.state_revision + 1
+    assert storage.effects == effects
+    assert operation_ids.calls == 1
+    assert export.active_queries == 1
+    assert export.cancel_calls == export.close_calls == 0
+
+
+@pytest.mark.parametrize("kind", ["new", "open"])
+def test_discard_candidate_failure_preserves_old_session_and_children(
+    tmp_path: Path,
+    kind: str,
+) -> None:
+    old_path = tmp_path / f"{kind}-failure-old.movix"
+    candidate_path = tmp_path / f"{kind}-failure-candidate.movix"
+    files = {old_path: _project_bytes(make_linked_av_scenario().project)}
+    if kind == "open":
+        files[candidate_path] = b"bad-json"
+    storage = FakeProjectStorage(files)
+    session = DocumentSession(storage=storage)
+    session.open_project(OpenProjectRequest(old_path))
+    editing = session.timeline_edit_session
+    project = session.current_project
+    assert editing is not None and project is not None
+    assert editing.move("clip-video-left", new_start=Time.seconds(1)).accepted
+    export = _LifecycleExport([])
+    preview = _LifecyclePreview([])
+    session_id = session.state.session_id
+    assert session_id is not None
+    session.attach_child_coordinators(
+        session_id=session_id,
+        export=export,
+        preview=preview,
+    )
+    if kind == "new":
+        storage.fail_next(ProjectStoragePhase.WRITE)
+    before = session.state
+    before_project = project.to_dict()
+    before_history = editing.history.entries
+
+    with pytest.raises(ProjectStorageError):
+        _invoke_document_switch(
+            session,
+            kind,
+            candidate_path,
+            discard_dirty=True,
+        )
+
+    assert _active_truth(session.state) == _active_truth(before)
+    assert session.current_project is project
+    assert session.timeline_edit_session is editing
+    assert project.to_dict() == before_project
+    assert editing.history.entries == before_history
+    assert export.active_queries == 1
+    assert export.cancel_calls == export.close_calls == 0
+    assert preview.close_calls == 0
+
+
+def test_new_rejects_normalized_active_path_before_publication_or_child_close(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "same-active.movix"
+    normalized_alias = tmp_path / "missing-parent" / ".." / path.name
+    storage = _SwitchHookStorage(
+        {path: _project_bytes(make_linked_av_scenario().project)}
+    )
+    session = DocumentSession(storage=storage)
+    session.open_project(OpenProjectRequest(path))
+    export = _LifecycleExport([])
+    preview = _LifecyclePreview([])
+    session_id = session.state.session_id
+    assert session_id is not None
+    session.attach_child_coordinators(
+        session_id=session_id,
+        export=export,
+        preview=preview,
+    )
+
+    with pytest.raises(DocumentSessionError) as raised:
+        session.new_project(
+            NewProjectRequest(
+                normalized_alias,
+                "Same path",
+                replace_existing=True,
+            )
+        )
+
+    assert raised.value.code is DocumentSessionErrorCode.INVALID_PATH
+    assert dict(raised.value.details)["reason"] == "target_is_active_document"
+    assert storage.publish_calls == 0
+    assert export.close_calls == preview.close_calls == 0
+
+
+@pytest.mark.parametrize(
+    "failure_kind",
+    ["parse", "schema", "main_timeline"],
+)
+def test_open_candidate_validation_failures_do_not_close_old_children(
+    tmp_path: Path,
+    failure_kind: str,
+) -> None:
+    old_path = tmp_path / f"{failure_kind}-old.movix"
+    candidate_path = tmp_path / f"{failure_kind}-candidate.movix"
+    if failure_kind == "parse":
+        payload = b"not-json"
+    elif failure_kind == "schema":
+        payload = json.dumps(
+            {"schema": "movix.project.v999"}
+        ).encode("utf-8")
+    else:
+        missing_main = Project.create(name="Missing main")
+        missing_main.create_timeline(
+            name="Unused",
+            edit_rate=FrameRate(24, 1),
+        )
+        payload = _project_bytes(missing_main)
+    storage = FakeProjectStorage(
+        {
+            old_path: _project_bytes(make_linked_av_scenario().project),
+            candidate_path: payload,
+        }
+    )
+    session = DocumentSession(storage=storage)
+    session.open_project(OpenProjectRequest(old_path))
+    old_project = session.current_project
+    old_editing = session.timeline_edit_session
+    export = _LifecycleExport([])
+    preview = _LifecyclePreview([])
+    session.attach_child_coordinators(
+        session_id=session.state.session_id or "",
+        export=export,
+        preview=preview,
+    )
+
+    with pytest.raises((ProjectStorageError, DocumentSessionError)):
+        session.open_project(OpenProjectRequest(candidate_path))
+
+    assert session.state.status is DocumentStatus.READY
+    assert session.state.path == old_path
+    assert session.current_project is old_project
+    assert session.timeline_edit_session is old_editing
+    assert export.close_calls == preview.close_calls == 0
+
+
+def test_new_forged_receipt_does_not_close_old_children(tmp_path: Path) -> None:
+    old_path = tmp_path / "forged-old.movix"
+    target = tmp_path / "forged-target.movix"
+    wrong = tmp_path / "forged-wrong.movix"
+    storage = _WrongReceiptTargetStorage(
+        wrong,
+        {old_path: _project_bytes(make_linked_av_scenario().project)},
+    )
+    session = DocumentSession(storage=storage)
+    session.open_project(OpenProjectRequest(old_path))
+    export = _LifecycleExport([])
+    preview = _LifecyclePreview([])
+    session_id = session.state.session_id
+    assert session_id is not None
+    session.attach_child_coordinators(
+        session_id=session_id,
+        export=export,
+        preview=preview,
+    )
+
+    with pytest.raises(ProjectStorageError):
+        session.new_project(
+            NewProjectRequest(target, "Forged", replace_existing=False)
+        )
+
+    assert session.state.status is DocumentStatus.READY
+    assert session.state.path == old_path
+    assert target in storage.paths
+    assert export.close_calls == preview.close_calls == 0
+
+
+def test_open_candidate_preparation_failure_does_not_close_old_children(
+    tmp_path: Path,
+) -> None:
+    old_path = tmp_path / "prepare-old.movix"
+    candidate_path = tmp_path / "prepare-candidate.movix"
+    storage = FakeProjectStorage(
+        {
+            old_path: _project_bytes(make_linked_av_scenario().project),
+            candidate_path: _project_bytes(
+                _project_with_identity("prepare-candidate")
+            ),
+        }
+    )
+    session = DocumentSession(
+        storage=storage,
+        session_id_factory=_IdentityFactory("old-session", ""),
+    )
+    session.open_project(OpenProjectRequest(old_path))
+    export = _LifecycleExport([])
+    preview = _LifecyclePreview([])
+    session.attach_child_coordinators(
+        session_id=session.state.session_id or "",
+        export=export,
+        preview=preview,
+    )
+
+    with pytest.raises(DocumentSessionError) as raised:
+        session.open_project(OpenProjectRequest(candidate_path))
+
+    assert raised.value.code is DocumentSessionErrorCode.OPERATION_FAILED
+    assert session.state.status is DocumentStatus.READY
+    assert session.state.path == old_path
+    assert export.close_calls == preview.close_calls == 0
+
+
+@pytest.mark.parametrize("kind", ["new", "open"])
+def test_candidate_export_race_stays_opening_and_continuation_does_no_io(
+    tmp_path: Path,
+    kind: str,
+) -> None:
+    old_path = tmp_path / f"{kind}-race-old.movix"
+    candidate_path = tmp_path / f"{kind}-race-candidate.movix"
+    files = {old_path: _project_bytes(make_linked_av_scenario().project)}
+    if kind == "open":
+        files[candidate_path] = _project_bytes(
+            _project_with_identity("race-candidate")
+        )
+    storage = _SwitchHookStorage(files)
+    session = DocumentSession(storage=storage)
+    session.open_project(OpenProjectRequest(old_path))
+    baseline_loads = storage.load_calls
+    export = _LifecycleExport([])
+    preview = _LifecyclePreview([])
+    session.attach_child_coordinators(
+        session_id=session.state.session_id or "",
+        export=export,
+        preview=preview,
+    )
+    if kind == "new":
+        storage.after_publish = lambda: setattr(export, "active", True)
+    else:
+        storage.after_load = lambda: setattr(export, "active", True)
+
+    with pytest.raises(DocumentSessionError) as raised:
+        _invoke_document_switch(session, kind, candidate_path)
+
+    pending_state = session.state
+    details = dict(raised.value.details)
+    assert raised.value.code is DocumentSessionErrorCode.CHILD_CLOSE_PENDING
+    assert pending_state.status is DocumentStatus.OPENING
+    assert pending_state.path == old_path
+    assert details["purpose"] == f"{kind}_project"
+    assert details["switch_step"] == "export"
+    assert details["child_kind"] == "export"
+    assert details["reason"] == "export_became_active"
+    assert details["publication_committed"] == (
+        "true" if kind == "new" else "false"
+    )
+    assert details["candidate_path"] == str(candidate_path)
+    calls = (storage.load_calls, storage.publish_calls)
+    with pytest.raises(DocumentSessionError) as still_active:
+        session.continue_document_switch()
+    assert still_active.value.code is DocumentSessionErrorCode.CHILD_CLOSE_PENDING
+    assert session.state == pending_state
+    assert (storage.load_calls, storage.publish_calls) == calls
+    assert export.cancel_calls == export.close_calls == preview.close_calls == 0
+
+    export.active = False
+    ready = session.continue_document_switch()
+
+    assert ready.status is DocumentStatus.READY
+    assert ready.path == candidate_path
+    assert storage.load_calls == baseline_loads + int(kind == "open")
+    assert storage.publish_calls == int(kind == "new")
+    assert export.cancel_calls == 0
+    assert export.close_calls == preview.close_calls == 1
+    if kind == "new":
+        assert candidate_path in storage.paths
+
+
+@pytest.mark.parametrize("kind", ["new", "open"])
+@pytest.mark.parametrize(
+    "observation",
+    [RuntimeError("post-candidate query failed"), object()],
+    ids=["raises", "non-bool"],
+)
+def test_post_candidate_export_observation_failure_is_retryable_without_io(
+    tmp_path: Path,
+    kind: str,
+    observation: object,
+) -> None:
+    old_path = tmp_path / f"{kind}-post-query-old.movix"
+    candidate_path = tmp_path / f"{kind}-post-query-candidate.movix"
+    files = {old_path: _project_bytes(make_linked_av_scenario().project)}
+    if kind == "open":
+        files[candidate_path] = _project_bytes(
+            _project_with_identity("post-query-candidate")
+        )
+    storage = _SwitchHookStorage(files)
+    session = DocumentSession(storage=storage)
+    session.open_project(OpenProjectRequest(old_path))
+    baseline_loads = storage.load_calls
+    export = _LifecycleExport(
+        [],
+        active_observations=[False, observation],
+    )
+    preview = _LifecyclePreview([])
+    session.attach_child_coordinators(
+        session_id=session.state.session_id or "",
+        export=export,
+        preview=preview,
+    )
+
+    with pytest.raises(DocumentSessionError) as raised:
+        _invoke_document_switch(session, kind, candidate_path)
+
+    assert raised.value.code is DocumentSessionErrorCode.CHILD_CLOSE_PENDING
+    details = dict(raised.value.details)
+    assert details["switch_step"] == "export"
+    assert details["child_kind"] == "export"
+    assert details["reason"] == "active_query_failed"
+    assert session.state.status is DocumentStatus.OPENING
+    assert session.state.path == old_path
+    assert export.close_calls == preview.close_calls == 0
+    candidate_calls = (storage.load_calls, storage.publish_calls)
+
+    ready = session.continue_document_switch()
+
+    assert ready.status is DocumentStatus.READY
+    assert ready.path == candidate_path
+    assert (storage.load_calls, storage.publish_calls) == candidate_calls
+    assert storage.load_calls == baseline_loads + int(kind == "open")
+    assert storage.publish_calls == int(kind == "new")
+    assert export.close_calls == preview.close_calls == 1
+
+
+@pytest.mark.parametrize("kind", ["new", "open"])
+@pytest.mark.parametrize("failing_child", ["export", "preview"])
+def test_switch_child_failure_retries_only_remaining_steps_and_candidate_io_once(
+    tmp_path: Path,
+    kind: str,
+    failing_child: str,
+) -> None:
+    old_path = tmp_path / f"{kind}-{failing_child}-old.movix"
+    candidate_path = tmp_path / f"{kind}-{failing_child}-candidate.movix"
+    files = {old_path: _project_bytes(make_linked_av_scenario().project)}
+    if kind == "open":
+        files[candidate_path] = _project_bytes(
+            _project_with_identity(f"{failing_child}-candidate")
+        )
+    storage = _SwitchHookStorage(files)
+    session = DocumentSession(storage=storage)
+    session.open_project(OpenProjectRequest(old_path))
+    baseline_loads = storage.load_calls
+    old_project = session.current_project
+    old_editing = session.timeline_edit_session
+    old_session_id = session.state.session_id
+    events: list[str] = []
+    export = _LifecycleExport(
+        events,
+        close_failures=int(failing_child == "export"),
+    )
+    preview = _LifecyclePreview(
+        events,
+        close_failures=int(failing_child == "preview"),
+    )
+    session.attach_child_coordinators(
+        session_id=old_session_id or "",
+        export=export,
+        preview=preview,
+    )
+
+    with pytest.raises(DocumentSessionError) as raised:
+        _invoke_document_switch(session, kind, candidate_path)
+
+    details = dict(raised.value.details)
+    assert raised.value.code is DocumentSessionErrorCode.CHILD_CLOSE_PENDING
+    assert session.state.status is DocumentStatus.OPENING
+    assert session.state.session_id == old_session_id
+    assert session.current_project is old_project
+    assert session.timeline_edit_session is old_editing
+    assert details["purpose"] == f"{kind}_project"
+    assert details["child_kind"] == failing_child
+    assert details["reason"] == "close_failed"
+    assert details["publication_committed"] == (
+        "true" if kind == "new" else "false"
+    )
+    calls = (storage.load_calls, storage.publish_calls)
+    if kind == "new":
+        assert candidate_path in storage.paths
+        assert storage.publish_calls == 1
+    if failing_child == "preview":
+        assert export.close_calls == 1
+
+    ready = session.continue_document_switch()
+
+    assert ready.status is DocumentStatus.READY
+    assert ready.path == candidate_path
+    assert (storage.load_calls, storage.publish_calls) == calls
+    assert storage.load_calls == baseline_loads + int(kind == "open")
+    assert storage.publish_calls == int(kind == "new")
+    assert export.cancel_calls == 0
+    assert export.close_calls == 1 + int(failing_child == "export")
+    assert preview.close_calls == 1 + int(failing_child == "preview")
+
+
+def test_preview_pending_releases_successfully_closed_export_reference(
+    tmp_path: Path,
+) -> None:
+    old_path = tmp_path / "release-export-old.movix"
+    target = tmp_path / "release-export-target.movix"
+    storage = FakeProjectStorage(
+        {old_path: _project_bytes(make_linked_av_scenario().project)}
+    )
+    session = DocumentSession(storage=storage)
+    session.open_project(OpenProjectRequest(old_path))
+    export = _LifecycleExport([])
+    preview = _LifecyclePreview([], close_failures=1)
+    export_ref = weakref.ref(export)
+    session.attach_child_coordinators(
+        session_id=session.state.session_id or "",
+        export=export,
+        preview=preview,
+    )
+
+    with pytest.raises(DocumentSessionError):
+        session.new_project(
+            NewProjectRequest(target, "Release", replace_existing=False)
+        )
+
+    pending = session._pending_switch  # type: ignore[attr-defined]
+    assert pending is not None
+    assert pending.step.value == "preview"
+    assert pending.export is None
+    assert pending.origin.export is None
+    del export
+    gc.collect()
+    assert export_ref() is None
+
+    assert session.continue_document_switch().status is DocumentStatus.READY
+
+
+def test_switch_and_close_exit_continuations_cannot_cross_purposes(
+    tmp_path: Path,
+) -> None:
+    switch_path = tmp_path / "cross-switch.movix"
+    switch_session = _open_linked_session(tmp_path)
+    switch_export = _LifecycleExport([], active=False)
+    switch_session.attach_child_coordinators(
+        session_id=switch_session.state.session_id or "",
+        export=switch_export,
+    )
+    switch_export.active_observations = [False, True]
+    with pytest.raises(DocumentSessionError):
+        switch_session.new_project(
+            NewProjectRequest(switch_path, "Cross", replace_existing=False)
+        )
+    calls_before = switch_export.close_calls
+
+    for continuation, expected in (
+        (switch_session.continue_close_project, "close_project"),
+        (switch_session.continue_exit_application, "exit_application"),
+    ):
+        with pytest.raises(DocumentSessionError) as raised:
+            continuation()
+        assert raised.value.code is DocumentSessionErrorCode.OPERATION_STALE
+        details = dict(raised.value.details)
+        assert details["expected_purpose"] == expected
+        assert details["actual_purpose"] == "new_project"
+        assert switch_export.close_calls == calls_before
+
+    close_session = _open_linked_session(tmp_path)
+    close_export = _LifecycleExport([], close_failures=1)
+    close_session.attach_child_coordinators(
+        session_id=close_session.state.session_id or "",
+        export=close_export,
+    )
+    with pytest.raises(DocumentSessionError):
+        close_session.close_project(CloseProjectRequest())
+    with pytest.raises(DocumentSessionError) as close_cross:
+        close_session.continue_document_switch()
+    assert close_cross.value.code is DocumentSessionErrorCode.OPERATION_STALE
+    assert dict(close_cross.value.details) == {
+        "actual_purpose": "close_project",
+        "expected_purpose": "document_switch",
+    }
+
+    exit_session = _open_linked_session(tmp_path)
+    exit_export = _LifecycleExport([], active=True)
+    exit_session.attach_child_coordinators(
+        session_id=exit_session.state.session_id or "",
+        export=exit_export,
+    )
+    exit_session.exit_application(
+        ExitApplicationRequest(active_export_action=ExitExportAction.WAIT)
+    )
+    with pytest.raises(DocumentSessionError) as exit_cross:
+        exit_session.continue_document_switch()
+    assert exit_cross.value.code is DocumentSessionErrorCode.OPERATION_STALE
+    assert dict(exit_cross.value.details) == {
+        "actual_purpose": "exit_application",
+        "expected_purpose": "document_switch",
+    }
+
+
+def test_stale_switch_operation_and_old_pending_cannot_affect_new_session(
+    tmp_path: Path,
+) -> None:
+    session = _open_linked_session(tmp_path)
+    target = tmp_path / "stale-switch.movix"
+    old_export = _LifecycleExport([], active_observations=[False, True])
+    session.attach_child_coordinators(
+        session_id=session.state.session_id or "",
+        export=old_export,
+    )
+    with pytest.raises(DocumentSessionError):
+        session.new_project(
+            NewProjectRequest(target, "Stale", replace_existing=False)
+        )
+    stale_pending = session._pending_switch  # type: ignore[attr-defined]
+    assert stale_pending is not None
+    operation_id = stale_pending.origin.operation_id
+    session._operation_id = "replacement-operation"  # type: ignore[attr-defined]
+
+    with pytest.raises(DocumentSessionError) as stale_operation:
+        session.continue_document_switch()
+
+    assert stale_operation.value.code is DocumentSessionErrorCode.OPERATION_STALE
+    assert "expected_purpose" in dict(stale_operation.value.details)
+    assert old_export.close_calls == 0
+    session._operation_id = operation_id  # type: ignore[attr-defined]
+    old_export.active = False
+    ready = session.continue_document_switch()
+    new_project = session.current_project
+    assert ready.status is DocumentStatus.READY and new_project is not None
+    new_export = _LifecycleExport([])
+    session.attach_child_coordinators(
+        session_id=ready.session_id or "",
+        export=new_export,
+    )
+    old_calls = old_export.close_calls
+    session._pending_switch = stale_pending  # type: ignore[attr-defined]
+    session._operation_id = operation_id  # type: ignore[attr-defined]
+    session._status = DocumentStatus.OPENING  # type: ignore[attr-defined]
+
+    with pytest.raises(DocumentSessionError) as stale_session:
+        session.continue_document_switch()
+
+    assert stale_session.value.code is DocumentSessionErrorCode.OPERATION_STALE
+    details = dict(stale_session.value.details)
+    assert "expected_purpose" in details and "actual_purpose" in details
+    assert session.current_project is new_project
+    assert old_export.close_calls == old_calls
+    assert new_export.close_calls == 0
+
+
+@pytest.mark.parametrize("kind", ["new", "open"])
+def test_successful_switch_closes_children_then_activates_fresh_history_and_stales_old_editing(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    kind: str,
+) -> None:
+    old_path = tmp_path / f"{kind}-success-old.movix"
+    candidate_path = tmp_path / f"{kind}-success-candidate.movix"
+    files = {old_path: _project_bytes(make_linked_av_scenario().project)}
+    if kind == "open":
+        files[candidate_path] = _project_bytes(
+            _project_with_identity("success-candidate")
+        )
+    storage = FakeProjectStorage(files)
+    session = DocumentSession(storage=storage)
+    session.open_project(OpenProjectRequest(old_path))
+    old_project = session.current_project
+    old_editing = session.timeline_edit_session
+    assert old_project is not None and old_editing is not None
+    old_project_before = old_project.to_dict()
+    events: list[str] = []
+    export = _LifecycleExport(events)
+    preview = _LifecyclePreview(events)
+    export_ref = weakref.ref(export)
+    preview_ref = weakref.ref(preview)
+    session.attach_child_coordinators(
+        session_id=session.state.session_id or "",
+        export=export,
+        preview=preview,
+    )
+    original_commit = session._commit_document_switch  # type: ignore[attr-defined]
+
+    def observe_activation(pending: object) -> None:
+        events.append("activate")
+        assert session.state.status is DocumentStatus.OPENING
+        assert session.current_project is old_project
+        assert session.timeline_edit_session is old_editing
+        original_commit(pending)
+
+    monkeypatch.setattr(session, "_commit_document_switch", observe_activation)
+
+    ready = _invoke_document_switch(session, kind, candidate_path)
+
+    assert ready.status is DocumentStatus.READY
+    assert events == ["export", "preview", "activate"]
+    assert session._pending_switch is None  # type: ignore[attr-defined]
+    new_editing = session.timeline_edit_session
+    assert new_editing is not None and new_editing is not old_editing
+    assert new_editing.history.entries == ()
+    assert new_editing.history.cursor == new_editing.history.saved_cursor == 0
+    stale = old_editing.move("clip-video-left", new_start=Time.seconds(1))
+    assert not stale.accepted
+    assert isinstance(stale.error, EditingError)
+    assert stale.error.code == DocumentSessionErrorCode.OPERATION_STALE.value
+    assert old_project.to_dict() == old_project_before
+    del export
+    del preview
+    gc.collect()
+    assert export_ref() is None
+    assert preview_ref() is None
 
 
 def test_save_without_active_document_is_structured_and_has_no_io() -> None:
@@ -4260,6 +5045,7 @@ def test_closed_is_irreversible_and_all_document_intents_have_no_effects(
         lambda: session.close_project(CloseProjectRequest()),
         lambda: session.exit_application(ExitApplicationRequest()),
         session.continue_close_project,
+        session.continue_document_switch,
         session.continue_exit_application,
         lambda: session.attach_child_coordinators(
             session_id=session_id,
@@ -4441,6 +5227,32 @@ def _open_linked_session(tmp_path: Path) -> DocumentSession:
     session = DocumentSession(storage=storage)
     session.open_project(OpenProjectRequest(path))
     return session
+
+
+def _invoke_document_switch(
+    session: DocumentSession,
+    kind: str,
+    candidate_path: Path,
+    *,
+    discard_dirty: bool = False,
+) -> DocumentState:
+    if kind == "new":
+        return session.new_project(
+            NewProjectRequest(
+                candidate_path,
+                "Candidate",
+                replace_existing=False,
+                discard_dirty=discard_dirty,
+            )
+        )
+    if kind == "open":
+        return session.open_project(
+            OpenProjectRequest(
+                candidate_path,
+                discard_dirty=discard_dirty,
+            )
+        )
+    raise AssertionError(f"Unknown document switch kind: {kind}")
 
 
 def _project_bytes(project: Project) -> bytes:

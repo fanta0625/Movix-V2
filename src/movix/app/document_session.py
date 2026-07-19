@@ -296,6 +296,41 @@ class _PendingClose:
     step: _CloseStep
 
 
+class _DocumentSwitchKind(str, Enum):
+    NEW = "new_project"
+    OPEN = "open_project"
+
+
+class _DocumentSwitchStep(str, Enum):
+    EXPORT = "export"
+    PREVIEW = "preview"
+    ACTIVATE = "activate"
+
+
+@dataclass(frozen=True, slots=True)
+class _DocumentSwitchOrigin:
+    kind: _DocumentSwitchKind
+    previous_status: DocumentStatus
+    previous_error: DocumentError | None
+    active_before: _ActiveDocument | None
+    session_id: str | None
+    operation_id: str
+    export: DocumentExportLifecyclePort | None
+    preview: DocumentPreviewLifecyclePort | None
+
+
+@dataclass(frozen=True, slots=True)
+class _PendingDocumentSwitch:
+    origin: _DocumentSwitchOrigin
+    prepared: _PreparedActivation
+    publication_receipt: ProjectPublicationReceipt | None
+    publication_committed: bool
+    candidate_path: Path
+    export: DocumentExportLifecyclePort | None
+    preview: DocumentPreviewLifecyclePort | None
+    step: _DocumentSwitchStep
+
+
 class DocumentSession:
     """Own the active Project, its saved baseline, and one editing history."""
 
@@ -330,7 +365,9 @@ class DocumentSession:
         self._export_child: DocumentExportLifecyclePort | None = None
         self._preview_child: DocumentPreviewLifecyclePort | None = None
         self._pending_close: _PendingClose | None = None
+        self._pending_switch: _PendingDocumentSwitch | None = None
         self._close_in_progress = False
+        self._switch_in_progress = False
 
     @property
     def state(self) -> DocumentState:
@@ -447,9 +484,12 @@ class DocumentSession:
         self._reject_closed(phase="gate")
         if not isinstance(request, NewProjectRequest):
             raise TypeError("request must be a NewProjectRequest")
-        operation_id, previous_status, previous_error = self._begin_opening(
-            discard_dirty=request.discard_dirty
+        self._prepare_document_switch_gate(
+            discard_dirty=request.discard_dirty,
+            kind=_DocumentSwitchKind.NEW,
         )
+        origin = self._begin_opening(kind=_DocumentSwitchKind.NEW)
+        operation_id = origin.operation_id
         try:
             if request.target.suffix.casefold() != ".movix":
                 raise DocumentSessionError(
@@ -463,6 +503,20 @@ class DocumentSession:
                 request.target,
                 operation_id=operation_id,
             )
+            if (
+                origin.active_before is not None
+                and normalized_target == origin.active_before.path
+            ):
+                raise DocumentSessionError(
+                    code=DocumentSessionErrorCode.INVALID_PATH,
+                    message=(
+                        "New Project target cannot replace the active document"
+                    ),
+                    phase="prepare",
+                    operation_id=operation_id,
+                    path=normalized_target,
+                    details=(("reason", "target_is_active_document"),),
+                )
             project = _create_empty_project(request.project_name)
             snapshot = create_project_snapshot(project)
             timeline_id = project.main_timeline_id
@@ -492,25 +546,26 @@ class DocumentSession:
                 replace_existing=request.replace_existing,
                 operation_id=operation_id,
             )
-            self._commit_activation(
-                prepared,
-                operation_id=operation_id,
+            pending = self._install_pending_switch(
+                origin,
+                prepared=prepared,
+                publication_receipt=receipt,
+                publication_committed=True,
             )
-            return self.state
         except ProjectStorageError as error:
             self._handle_storage_failure(
                 error,
                 operation_id=operation_id,
-                previous_status=previous_status,
-                previous_error=previous_error,
+                previous_status=origin.previous_status,
+                previous_error=origin.previous_error,
             )
             raise
         except DocumentSessionError as error:
             self._finish_failure(
                 operation_id,
-                previous_status=previous_status,
+                previous_status=origin.previous_status,
                 error=(
-                    previous_error
+                    origin.previous_error
                     if error.code is DocumentSessionErrorCode.OPERATION_STALE
                     else _document_error(error)
                 ),
@@ -525,7 +580,7 @@ class DocumentSession:
             )
             self._finish_failure(
                 operation_id,
-                previous_status=previous_status,
+                previous_status=origin.previous_status,
                 error=_document_error(wrapped),
             )
             raise wrapped from error
@@ -533,18 +588,22 @@ class DocumentSession:
             self._finish_unexpected_failure(
                 error,
                 operation_id=operation_id,
-                previous_status=previous_status,
+                previous_status=origin.previous_status,
                 path=request.target,
             )
             raise
+        return self._continue_pending_switch(pending)
 
     def open_project(self, request: OpenProjectRequest) -> DocumentState:
         self._reject_closed(phase="gate")
         if not isinstance(request, OpenProjectRequest):
             raise TypeError("request must be an OpenProjectRequest")
-        operation_id, previous_status, previous_error = self._begin_opening(
-            discard_dirty=request.discard_dirty
+        self._prepare_document_switch_gate(
+            discard_dirty=request.discard_dirty,
+            kind=_DocumentSwitchKind.OPEN,
         )
+        origin = self._begin_opening(kind=_DocumentSwitchKind.OPEN)
+        operation_id = origin.operation_id
         try:
             candidate = self._storage.load_candidate(
                 ProjectLoadRequest(path=request.path, operation_id=operation_id)
@@ -563,22 +622,26 @@ class DocumentSession:
                 snapshot=snapshot,
                 operation_id=operation_id,
             )
-            self._commit_activation(prepared, operation_id=operation_id)
-            return self.state
+            pending = self._install_pending_switch(
+                origin,
+                prepared=prepared,
+                publication_receipt=None,
+                publication_committed=False,
+            )
         except ProjectStorageError as error:
             self._handle_storage_failure(
                 error,
                 operation_id=operation_id,
-                previous_status=previous_status,
-                previous_error=previous_error,
+                previous_status=origin.previous_status,
+                previous_error=origin.previous_error,
             )
             raise
         except DocumentSessionError as error:
             self._finish_failure(
                 operation_id,
-                previous_status=previous_status,
+                previous_status=origin.previous_status,
                 error=(
-                    previous_error
+                    origin.previous_error
                     if error.code is DocumentSessionErrorCode.OPERATION_STALE
                     else _document_error(error)
                 ),
@@ -593,7 +656,7 @@ class DocumentSession:
             )
             self._finish_failure(
                 operation_id,
-                previous_status=previous_status,
+                previous_status=origin.previous_status,
                 error=_document_error(wrapped),
             )
             raise wrapped from error
@@ -601,10 +664,44 @@ class DocumentSession:
             self._finish_unexpected_failure(
                 error,
                 operation_id=operation_id,
-                previous_status=previous_status,
+                previous_status=origin.previous_status,
                 path=request.path,
             )
             raise
+        return self._continue_pending_switch(pending)
+
+    def continue_document_switch(self) -> DocumentState:
+        self._reject_closed(phase="continue_switch")
+        active = self._active
+        if self._pending_close is not None:
+            raise _stale_continuation_purpose_error(
+                expected_purpose="document_switch",
+                actual_purpose=_close_purpose(self._pending_close),
+                operation_id=self._pending_close.operation_id,
+                path=self._pending_close.active_before.path,
+            )
+        if self._status is not DocumentStatus.OPENING:
+            raise DocumentSessionError(
+                code=DocumentSessionErrorCode.OPERATION_ACTIVE,
+                message="Document Switch continuation requires OPENING status",
+                phase="continue_switch",
+                operation_id=self._operation_id,
+                path=None if active is None else active.path,
+            )
+        pending = self._pending_switch
+        if pending is None:
+            raise DocumentSessionError(
+                code=DocumentSessionErrorCode.OPERATION_STALE,
+                message="No pending Document Switch continuation is available",
+                phase="continue_switch",
+                operation_id=self._operation_id,
+                path=None if active is None else active.path,
+                details=(
+                    ("expected_purpose", "document_switch"),
+                    ("actual_purpose", "none"),
+                ),
+            )
+        return self._continue_pending_switch(pending)
 
     def close_project(self, request: CloseProjectRequest) -> DocumentState:
         self._reject_closed(phase="gate")
@@ -660,6 +757,13 @@ class DocumentSession:
     def continue_close_project(self) -> DocumentState:
         self._reject_closed(phase="continue_close")
         active = self._active
+        if self._pending_switch is not None:
+            raise _stale_continuation_purpose_error(
+                expected_purpose="close_project",
+                actual_purpose=self._pending_switch.origin.kind.value,
+                operation_id=self._pending_switch.origin.operation_id,
+                path=self._pending_switch.candidate_path,
+            )
         if self._status is not DocumentStatus.CLOSING:
             raise DocumentSessionError(
                 code=DocumentSessionErrorCode.OPERATION_ACTIVE,
@@ -760,6 +864,13 @@ class DocumentSession:
     def continue_exit_application(self) -> DocumentState:
         self._reject_closed(phase="continue_exit")
         active = self._active
+        if self._pending_switch is not None:
+            raise _stale_continuation_purpose_error(
+                expected_purpose="exit_application",
+                actual_purpose=self._pending_switch.origin.kind.value,
+                operation_id=self._pending_switch.origin.operation_id,
+                path=self._pending_switch.candidate_path,
+            )
         if self._status is not DocumentStatus.CLOSING:
             raise DocumentSessionError(
                 code=DocumentSessionErrorCode.OPERATION_ACTIVE,
@@ -1145,6 +1256,326 @@ class DocumentSession:
             )
         return active
 
+    def _install_pending_switch(
+        self,
+        origin: _DocumentSwitchOrigin,
+        *,
+        prepared: _PreparedActivation,
+        publication_receipt: ProjectPublicationReceipt | None,
+        publication_committed: bool,
+    ) -> _PendingDocumentSwitch:
+        self._validate_switch_origin(origin, path=prepared.active.path)
+        if origin.kind is _DocumentSwitchKind.NEW:
+            if publication_receipt is None or not publication_committed:
+                raise DocumentSessionError(
+                    code=DocumentSessionErrorCode.OPERATION_FAILED,
+                    message="New Project switch requires accepted publication",
+                    phase="prepare_switch",
+                    operation_id=origin.operation_id,
+                    path=prepared.active.path,
+                    details=(("purpose", origin.kind.value),),
+                )
+        elif publication_receipt is not None or publication_committed:
+            raise DocumentSessionError(
+                code=DocumentSessionErrorCode.OPERATION_FAILED,
+                message="Open Project switch cannot own publication evidence",
+                phase="prepare_switch",
+                operation_id=origin.operation_id,
+                path=prepared.active.path,
+                details=(("purpose", origin.kind.value),),
+            )
+        export = origin.export
+        preview = origin.preview
+        pending = _PendingDocumentSwitch(
+            origin=replace(origin, export=None, preview=None),
+            prepared=prepared,
+            publication_receipt=publication_receipt,
+            publication_committed=publication_committed,
+            candidate_path=prepared.active.path,
+            export=export,
+            preview=preview,
+            step=_DocumentSwitchStep.EXPORT,
+        )
+        self._pending_switch = pending
+        self._validate_switch_identity(pending)
+        return pending
+
+    def _continue_pending_switch(
+        self,
+        pending: _PendingDocumentSwitch,
+    ) -> DocumentState:
+        if self._switch_in_progress:
+            raise DocumentSessionError(
+                code=DocumentSessionErrorCode.OPERATION_ACTIVE,
+                message="Document Switch continuation is already running",
+                phase="continue_switch",
+                operation_id=pending.origin.operation_id,
+                path=pending.candidate_path,
+                details=(("purpose", pending.origin.kind.value),),
+            )
+        self._validate_switch_identity(pending)
+        self._switch_in_progress = True
+        try:
+            while True:
+                if pending.step is _DocumentSwitchStep.EXPORT:
+                    if pending.export is not None:
+                        try:
+                            export_active = self._read_export_active(
+                                pending.export,
+                                path=pending.candidate_path,
+                                phase="switch_export",
+                            )
+                        except DocumentSessionError as error:
+                            self._fail_switch_child(
+                                pending,
+                                child_kind="export",
+                                reason="active_query_failed",
+                                cause=error,
+                            )
+                        if export_active:
+                            self._fail_switch_child(
+                                pending,
+                                child_kind="export",
+                                reason="export_became_active",
+                            )
+                        try:
+                            pending.export.close()
+                        except Exception as error:
+                            self._fail_switch_child(
+                                pending,
+                                child_kind="export",
+                                reason="close_failed",
+                                cause=error,
+                            )
+                    next_pending = replace(
+                        pending,
+                        export=None,
+                        step=_DocumentSwitchStep.PREVIEW,
+                    )
+                    self._advance_switch_step(
+                        pending,
+                        next_pending,
+                        completed_child_kind="export",
+                    )
+                    pending = next_pending
+                    continue
+
+                if pending.step is _DocumentSwitchStep.PREVIEW:
+                    if pending.preview is not None:
+                        try:
+                            pending.preview.close()
+                        except Exception as error:
+                            self._fail_switch_child(
+                                pending,
+                                child_kind="preview",
+                                reason="close_failed",
+                                cause=error,
+                            )
+                    next_pending = replace(
+                        pending,
+                        preview=None,
+                        step=_DocumentSwitchStep.ACTIVATE,
+                    )
+                    self._advance_switch_step(
+                        pending,
+                        next_pending,
+                        completed_child_kind="preview",
+                    )
+                    pending = next_pending
+                    continue
+
+                self._commit_document_switch(pending)
+                return self.state
+        finally:
+            self._switch_in_progress = False
+
+    def _advance_switch_step(
+        self,
+        pending: _PendingDocumentSwitch,
+        next_pending: _PendingDocumentSwitch,
+        *,
+        completed_child_kind: str,
+    ) -> None:
+        self._validate_switch_identity(pending)
+        if completed_child_kind == "export":
+            if pending.step is not _DocumentSwitchStep.EXPORT:
+                raise AssertionError("Export switch step is not current")
+            self._export_child = None
+        elif completed_child_kind == "preview":
+            if pending.step is not _DocumentSwitchStep.PREVIEW:
+                raise AssertionError("Preview switch step is not current")
+            self._preview_child = None
+        else:
+            raise AssertionError("Document switch child kind is invalid")
+        self._pending_switch = next_pending
+        self._validate_switch_identity(next_pending)
+
+    def _fail_switch_child(
+        self,
+        pending: _PendingDocumentSwitch,
+        *,
+        child_kind: str,
+        reason: str,
+        cause: Exception | None = None,
+    ) -> None:
+        details = [
+            ("purpose", pending.origin.kind.value),
+            ("switch_step", pending.step.value),
+            ("child_kind", child_kind),
+            ("reason", reason),
+            (
+                "publication_committed",
+                "true" if pending.publication_committed else "false",
+            ),
+            ("candidate_path", str(pending.candidate_path)),
+        ]
+        if cause is not None:
+            details.append(("failure_type", type(cause).__name__))
+        error = DocumentSessionError(
+            code=DocumentSessionErrorCode.CHILD_CLOSE_PENDING,
+            message="Document switch child coordinator close is pending",
+            phase="switch_child",
+            operation_id=pending.origin.operation_id,
+            path=pending.candidate_path,
+            details=tuple(details),
+        )
+        self._validate_switch_identity(pending)
+        projected = _document_error(error)
+        if self._last_error != projected:
+            self._last_error = projected
+            self._state_revision += 1
+        if cause is None:
+            raise error
+        raise error from cause
+
+    def _validate_switch_origin(
+        self,
+        origin: _DocumentSwitchOrigin,
+        *,
+        path: Path,
+    ) -> None:
+        if self._status is not DocumentStatus.OPENING:
+            raise _stale_switch_operation_error(
+                origin,
+                actual_operation_id=self._operation_id,
+                actual_purpose=_current_continuation_purpose(self),
+                path=path,
+            )
+        if self._operation_id != origin.operation_id:
+            raise _stale_switch_operation_error(
+                origin,
+                actual_operation_id=self._operation_id,
+                actual_purpose=_current_continuation_purpose(self),
+                path=path,
+            )
+        if (
+            self._active is not origin.active_before
+            or self._session_id != origin.session_id
+        ):
+            raise _stale_switch_session_error(
+                origin,
+                actual_session_id=self._session_id,
+                actual_purpose=_current_continuation_purpose(self),
+                operation_id=origin.operation_id,
+                path=path,
+            )
+        if (
+            self._export_child is not origin.export
+            or self._preview_child is not origin.preview
+        ):
+            raise _stale_switch_child_error(origin, path=path)
+        if self._pending_close is not None or self._pending_switch is not None:
+            raise _stale_continuation_purpose_error(
+                expected_purpose=origin.kind.value,
+                actual_purpose=(
+                    _close_purpose(self._pending_close)
+                    if self._pending_close is not None
+                    else "document_switch"
+                ),
+                operation_id=origin.operation_id,
+                path=path,
+            )
+
+    def _validate_switch_identity(
+        self,
+        pending: _PendingDocumentSwitch,
+    ) -> None:
+        origin = pending.origin
+        if self._status is not DocumentStatus.OPENING:
+            raise _stale_switch_operation_error(
+                origin,
+                actual_operation_id=self._operation_id,
+                actual_purpose=_current_continuation_purpose(self),
+                path=pending.candidate_path,
+            )
+        if self._pending_switch is not pending:
+            raise _stale_switch_operation_error(
+                origin,
+                actual_operation_id=(
+                    None
+                    if self._pending_switch is None
+                    else self._pending_switch.origin.operation_id
+                ),
+                actual_purpose=_current_continuation_purpose(self),
+                path=pending.candidate_path,
+            )
+        if self._operation_id != origin.operation_id:
+            raise _stale_switch_operation_error(
+                origin,
+                actual_operation_id=self._operation_id,
+                actual_purpose=_current_continuation_purpose(self),
+                path=pending.candidate_path,
+            )
+        if (
+            self._active is not origin.active_before
+            or self._session_id != origin.session_id
+        ):
+            raise _stale_switch_session_error(
+                origin,
+                actual_session_id=self._session_id,
+                actual_purpose=_current_continuation_purpose(self),
+                operation_id=origin.operation_id,
+                path=pending.candidate_path,
+            )
+        if (
+            self._export_child is not pending.export
+            or self._preview_child is not pending.preview
+        ):
+            raise _stale_switch_child_error(origin, path=pending.candidate_path)
+        if self._pending_close is not None:
+            raise _stale_continuation_purpose_error(
+                expected_purpose=origin.kind.value,
+                actual_purpose=_close_purpose(self._pending_close),
+                operation_id=origin.operation_id,
+                path=pending.candidate_path,
+            )
+
+    def _commit_document_switch(
+        self,
+        pending: _PendingDocumentSwitch,
+    ) -> None:
+        self._validate_switch_identity(pending)
+        if pending.step is not _DocumentSwitchStep.ACTIVATE:
+            raise DocumentSessionError(
+                code=DocumentSessionErrorCode.OPERATION_FAILED,
+                message="Document Switch activation step is not ready",
+                phase="commit_switch",
+                operation_id=pending.origin.operation_id,
+                path=pending.candidate_path,
+                details=(("purpose", pending.origin.kind.value),),
+            )
+        prepared = pending.prepared
+        self._active = prepared.active
+        self._export_child = None
+        self._preview_child = None
+        self._pending_switch = None
+        self._session_id = prepared.session_id
+        self._project_revision = prepared.project_revision
+        self._operation_id = None
+        self._status = DocumentStatus.READY
+        self._last_error = None
+        self._state_revision += 1
+
     def _begin_closing(
         self,
         active: _ActiveDocument,
@@ -1406,6 +1837,11 @@ class DocumentSession:
     ) -> None:
         if pending.destination is expected:
             return
+        expected_purpose = (
+            "close_project"
+            if expected is _CloseDestination.NO_DOCUMENT
+            else "exit_application"
+        )
         raise DocumentSessionError(
             code=DocumentSessionErrorCode.OPERATION_STALE,
             message="Document Close continuation destination is stale",
@@ -1413,6 +1849,8 @@ class DocumentSession:
             operation_id=pending.operation_id,
             path=pending.active_before.path,
             details=(
+                ("expected_purpose", expected_purpose),
+                ("actual_purpose", _close_purpose(pending)),
                 ("expected_destination", expected.value),
                 ("actual_destination", repr(pending.destination)),
             ),
@@ -1420,6 +1858,13 @@ class DocumentSession:
 
     def _commit_close(self, pending: _PendingClose) -> None:
         self._validate_close_identity(pending)
+        if self._pending_switch is not None:
+            raise _stale_continuation_purpose_error(
+                expected_purpose=_close_purpose(pending),
+                actual_purpose=self._pending_switch.origin.kind.value,
+                operation_id=pending.operation_id,
+                path=pending.active_before.path,
+            )
         if pending.step is not _CloseStep.RELEASE:
             raise DocumentSessionError(
                 code=DocumentSessionErrorCode.OPERATION_FAILED,
@@ -1441,6 +1886,8 @@ class DocumentSession:
     def _commit_empty_exit(self) -> None:
         if self._status is not DocumentStatus.NO_DOCUMENT or self._active is not None:
             raise AssertionError("Empty Application Exit requires NO_DOCUMENT")
+        if self._pending_switch is not None:
+            raise AssertionError("Empty Application Exit cannot own a switch pending")
         self._export_child = None
         self._preview_child = None
         self._pending_close = None
@@ -1494,11 +1941,8 @@ class DocumentSession:
         self._state_revision += 1
         return True
 
-    def _begin_opening(
-        self,
-        *,
-        discard_dirty: bool,
-    ) -> tuple[str, DocumentStatus, DocumentError | None]:
+    def _require_switch_candidate(self) -> _ActiveDocument | None:
+        active = self._active
         if self._status is DocumentStatus.SAVING:
             raise DocumentSessionError(
                 code=DocumentSessionErrorCode.SAVING,
@@ -1516,25 +1960,109 @@ class DocumentSession:
                 message="Another document operation is already active",
                 phase="gate",
                 operation_id=self._operation_id,
+                path=None if active is None else active.path,
             )
-        if self._is_dirty() and not discard_dirty:
+        if self._status is DocumentStatus.READY and active is None:
+            raise DocumentSessionError(
+                code=DocumentSessionErrorCode.NO_ACTIVE_PROJECT,
+                message="A ready document switch requires an active Project",
+                phase="gate",
+            )
+        return active
+
+    def _prepare_document_switch_gate(
+        self,
+        *,
+        discard_dirty: bool,
+        kind: _DocumentSwitchKind,
+    ) -> None:
+        active = self._require_switch_candidate()
+        if active is None:
+            return
+        export = self._export_child
+        if export is not None and self._read_export_active(
+            export,
+            path=active.path,
+            phase="gate_switch_export",
+        ):
+            raise DocumentSessionError(
+                code=DocumentSessionErrorCode.EXPORT_ACTIVE,
+                message="Project switching is disabled while an export job is active",
+                phase="gate_switch_export",
+                path=active.path,
+                details=(("purpose", kind.value),),
+            )
+        try:
+            observed_snapshot = create_project_snapshot(active.project)
+        except CoreError as error:
+            raise _project_invalid_error(
+                error,
+                operation_id=None,
+                phase="prepare_switch",
+                path=active.path,
+            ) from error
+        self._accept_observed_snapshot(observed_snapshot)
+        active = self._active
+        if active is None:
+            raise AssertionError("Document switch candidate must remain active")
+        if (
+            not discard_dirty
+            and not active.current_snapshot.matches(active.saved_baseline)
+        ):
             raise DocumentSessionError(
                 code=DocumentSessionErrorCode.DIRTY_CONFIRMATION_REQUIRED,
                 message="Dirty Project replacement requires discard confirmation",
                 phase="gate",
-                path=None if self._active is None else self._active.path,
+                path=active.path,
+                details=(("purpose", kind.value),),
             )
-        operation_id = self._next_identity(
-            self._operation_id_factory,
-            self._used_operation_ids,
-            "operation_id",
-        )
+
+    def _begin_opening(
+        self,
+        *,
+        kind: _DocumentSwitchKind,
+    ) -> _DocumentSwitchOrigin:
+        active = self._active
+        session_id = self._session_id
+        try:
+            if active is not None:
+                _validate_identity(session_id, "session_id")
+            elif session_id is not None:
+                raise ValueError(
+                    "session_id must be None without an active document"
+                )
+            operation_id = self._next_identity(
+                self._operation_id_factory,
+                self._used_operation_ids,
+                "operation_id",
+            )
+        except (TypeError, ValueError) as error:
+            raise DocumentSessionError(
+                code=DocumentSessionErrorCode.OPERATION_FAILED,
+                message="Document Switch identity preparation failed",
+                phase="prepare_switch",
+                path=None if active is None else active.path,
+                details=(
+                    ("purpose", kind.value),
+                    ("failure_type", type(error).__name__),
+                ),
+            ) from error
         previous_status = self._status
         previous_error = self._last_error
+        origin = _DocumentSwitchOrigin(
+            kind=kind,
+            previous_status=previous_status,
+            previous_error=previous_error,
+            active_before=active,
+            session_id=session_id,
+            operation_id=operation_id,
+            export=self._export_child,
+            preview=self._preview_child,
+        )
         self._operation_id = operation_id
         self._status = DocumentStatus.OPENING
         self._state_revision += 1
-        return operation_id, previous_status, previous_error
+        return origin
 
     def _validate_loaded_candidate(
         self,
@@ -1799,29 +2327,6 @@ class DocumentSession:
             project_revision=project_revision,
         )
 
-    def _commit_activation(
-        self,
-        prepared: _PreparedActivation,
-        *,
-        operation_id: str,
-    ) -> None:
-        if self._operation_id != operation_id:
-            raise _stale_operation_error(
-                operation_id,
-                actual_operation_id=self._operation_id,
-                path=prepared.active.path,
-            )
-        self._active = prepared.active
-        self._export_child = None
-        self._preview_child = None
-        self._pending_close = None
-        self._session_id = prepared.session_id
-        self._project_revision = prepared.project_revision
-        self._operation_id = None
-        self._status = DocumentStatus.READY
-        self._last_error = None
-        self._state_revision += 1
-
     def _handle_storage_failure(
         self,
         error: ProjectStorageError,
@@ -1878,6 +2383,11 @@ class DocumentSession:
     ) -> None:
         if self._operation_id != operation_id:
             return
+        if (
+            self._pending_switch is not None
+            and self._pending_switch.origin.operation_id == operation_id
+        ):
+            self._pending_switch = None
         self._operation_id = None
         self._status = previous_status
         self._last_error = error
@@ -2163,6 +2673,108 @@ def _project_invalid_error(
         cause_code=cause.code.value,
         cause_path=cause.path,
         details=_mapping_details(details),
+    )
+
+
+def _close_purpose(pending: _PendingClose) -> str:
+    if pending.destination is _CloseDestination.NO_DOCUMENT:
+        return "close_project"
+    return "exit_application"
+
+
+def _current_continuation_purpose(session: DocumentSession) -> str:
+    if session._pending_switch is not None:
+        return session._pending_switch.origin.kind.value
+    if session._pending_close is not None:
+        return _close_purpose(session._pending_close)
+    if session._status is DocumentStatus.OPENING:
+        return "document_switch"
+    if session._status is DocumentStatus.CLOSING:
+        return "document_close"
+    return "none"
+
+
+def _stale_continuation_purpose_error(
+    *,
+    expected_purpose: str,
+    actual_purpose: str,
+    operation_id: str | None,
+    path: Path | None,
+) -> DocumentSessionError:
+    return DocumentSessionError(
+        code=DocumentSessionErrorCode.OPERATION_STALE,
+        message="Document continuation purpose is stale",
+        phase="continue_operation",
+        operation_id=operation_id,
+        path=path,
+        details=(
+            ("expected_purpose", expected_purpose),
+            ("actual_purpose", actual_purpose),
+        ),
+    )
+
+
+def _stale_switch_operation_error(
+    origin: _DocumentSwitchOrigin,
+    *,
+    actual_operation_id: str | None,
+    actual_purpose: str,
+    path: Path | None,
+) -> DocumentSessionError:
+    return DocumentSessionError(
+        code=DocumentSessionErrorCode.OPERATION_STALE,
+        message="Document Switch operation identity is stale",
+        phase="accept_result",
+        operation_id=origin.operation_id,
+        path=path,
+        details=(
+            ("expected_operation_id", origin.operation_id),
+            ("actual_operation_id", repr(actual_operation_id)),
+            ("expected_purpose", origin.kind.value),
+            ("actual_purpose", actual_purpose),
+        ),
+    )
+
+
+def _stale_switch_session_error(
+    origin: _DocumentSwitchOrigin,
+    *,
+    actual_session_id: str | None,
+    actual_purpose: str,
+    operation_id: str,
+    path: Path | None,
+) -> DocumentSessionError:
+    return DocumentSessionError(
+        code=DocumentSessionErrorCode.OPERATION_STALE,
+        message="Document Switch session identity is stale",
+        phase="accept_result",
+        operation_id=operation_id,
+        path=path,
+        details=(
+            ("expected_session_id", repr(origin.session_id)),
+            ("actual_session_id", repr(actual_session_id)),
+            ("expected_purpose", origin.kind.value),
+            ("actual_purpose", actual_purpose),
+        ),
+    )
+
+
+def _stale_switch_child_error(
+    origin: _DocumentSwitchOrigin,
+    *,
+    path: Path | None,
+) -> DocumentSessionError:
+    return DocumentSessionError(
+        code=DocumentSessionErrorCode.OPERATION_STALE,
+        message="Document Switch child identity is stale",
+        phase="accept_result",
+        operation_id=origin.operation_id,
+        path=path,
+        details=(
+            ("expected_purpose", origin.kind.value),
+            ("actual_purpose", origin.kind.value),
+            ("reason", "child_identity_mismatch"),
+        ),
     )
 
 
