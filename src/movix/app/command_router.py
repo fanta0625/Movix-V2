@@ -1,13 +1,15 @@
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from enum import Enum
 from inspect import signature
 from pathlib import Path
 from typing import Protocol, TypeAlias
 
-from movix.core import Project
-from movix.editing import TimelineEditSession
+from movix.core import CoreError, ErrorCode, MediaClip, Project, TextClip
+from movix.editing import EditingError, TimelineEditSession
+from movix.ui import DeleteClipIntent, SplitClipIntent
 
 from .av_preview import AVPreviewCoordinator
 from .command_state import (
@@ -24,7 +26,7 @@ from .document_session import (
     DocumentStatus,
     ExitExportAction,
 )
-from .timeline_editing import TimelineEditCoordinator
+from .timeline_editing import TimelineEditCoordinator, TimelineEditResult
 
 
 class CommandResultStatus(str, Enum):
@@ -562,9 +564,122 @@ class CommandRouter:
                 projection_b,
                 gate_b.route,
             )
+        if gate_b.route.owner is _CommandRouteOwner.EDITING:
+            return self._dispatch_editing(
+                invocation,
+                projection_b,
+                gate_b.route,
+            )
         raise NotImplementedError(
             f"Command route {invocation.command_id.value} is not implemented "
-            "at the internal D2b2b1 checkpoint"
+            "at the internal D2b2b2a checkpoint"
+        )
+
+    def _dispatch_editing(
+        self,
+        invocation: CommandInvocation,
+        projection: _FreshCommandProjection,
+        route: _CommandRoute,
+    ) -> CommandResult:
+        editing = projection.context.timeline_editing
+        if (
+            editing is None
+            or projection.project is None
+            or projection.editing_session is None
+            or projection.document_state.timeline_id is None
+        ):
+            return _router_rejection(
+                invocation,
+                projection.snapshot,
+                _COMMAND_OWNER_UNAVAILABLE_CODE,
+                "Editing owner is not available in the current lifecycle",
+            )
+
+        intent: DeleteClipIntent | SplitClipIntent | None = None
+        if route.target in {
+            _CommandRouteTarget.EDIT_DELETE,
+            _CommandRouteTarget.EDIT_SPLIT,
+        }:
+            selected_member_id = (
+                projection.context.interaction.selection.selected_clip_id
+            )
+            if selected_member_id is None:
+                return _no_selection_rejection(invocation, projection.snapshot)
+            timeline = projection.project.get_timeline(
+                projection.document_state.timeline_id
+            )
+            try:
+                item = timeline.get_item(selected_member_id)
+            except CoreError as error:
+                if error.code is ErrorCode.ENTITY_NOT_FOUND:
+                    return _no_selection_rejection(invocation, projection.snapshot)
+                raise
+            if not isinstance(item, (MediaClip, TextClip)):
+                return _no_selection_rejection(invocation, projection.snapshot)
+            try:
+                timeline.find_av_clip_link_for_clip(selected_member_id)
+            except CoreError as error:
+                if error.code is ErrorCode.ENTITY_NOT_FOUND:
+                    return _no_selection_rejection(invocation, projection.snapshot)
+                raise
+
+            if route.target is _CommandRouteTarget.EDIT_DELETE:
+                intent = DeleteClipIntent(selected_member_id)
+            else:
+                preview = projection.preview
+                if preview is None:
+                    return _no_selection_rejection(invocation, projection.snapshot)
+                at = preview.video_time
+                if not (
+                    item.timeline_range.start < at < item.timeline_range.end
+                ):
+                    return _no_selection_rejection(invocation, projection.snapshot)
+                intent = SplitClipIntent(selected_member_id, at)
+
+        try:
+            if route.target is _CommandRouteTarget.EDIT_UNDO:
+                owner_result = editing.undo()
+            elif route.target is _CommandRouteTarget.EDIT_REDO:
+                owner_result = editing.redo()
+            elif route.target is _CommandRouteTarget.EDIT_DELETE:
+                if not isinstance(intent, DeleteClipIntent):
+                    raise AssertionError("delete route must provide DeleteClipIntent")
+                owner_result = editing.apply_delete_intent(intent)
+            elif route.target is _CommandRouteTarget.EDIT_SPLIT:
+                if not isinstance(intent, SplitClipIntent):
+                    raise AssertionError("split route must provide SplitClipIntent")
+                owner_result = editing.apply_split_intent(intent)
+            else:
+                raise AssertionError("editing route target has no handler implementation")
+        except (CoreError, EditingError) as error:
+            projection_c = self._fresh_projection()
+            return _owner_error_result(invocation, projection_c.snapshot, error)
+
+        if not isinstance(owner_result, TimelineEditResult):
+            raise TypeError(
+                "TimelineEditCoordinator editing handlers must return "
+                "TimelineEditResult"
+            )
+        if owner_result.accepted:
+            if owner_result.error is not None:
+                raise TypeError(
+                    "accepted TimelineEditResult cannot include an error"
+                )
+            projection_c = self._fresh_projection()
+            return CommandResult(
+                CommandResultStatus.EXECUTED,
+                invocation.command_id,
+                projection_c.snapshot,
+            )
+        if not isinstance(owner_result.error, (CoreError, EditingError)):
+            raise TypeError(
+                "rejected TimelineEditResult must include CoreError or EditingError"
+            )
+        projection_c = self._fresh_projection()
+        return _owner_error_result(
+            invocation,
+            projection_c.snapshot,
+            owner_result.error,
         )
 
     def _fresh_projection(self) -> _FreshCommandProjection:
@@ -825,6 +940,8 @@ _ROUTER_OWNER = "router"
 _COMMAND_STATE_STALE_CODE = "command_state_stale"
 _COMMAND_CONTINUATION_INVALID_CODE = "command_continuation_invalid"
 _COMMAND_PAYLOAD_INVALID_CODE = "command_payload_invalid"
+_COMMAND_OWNER_UNAVAILABLE_CODE = "command_owner_unavailable"
+_NO_SELECTION_CODE = "no_selection"
 
 
 @dataclass(frozen=True, slots=True)
@@ -1015,6 +1132,64 @@ def _router_rejection(
         snapshot,
         code,
         message,
+    )
+
+
+def _no_selection_rejection(
+    invocation: CommandInvocation,
+    snapshot: CommandStateSnapshot,
+) -> CommandResult:
+    return _router_rejection(
+        invocation,
+        snapshot,
+        _NO_SELECTION_CODE,
+        "A fresh executable Clip selection is required",
+    )
+
+
+def _owner_error_result(
+    invocation: CommandInvocation,
+    snapshot: CommandStateSnapshot,
+    error: CoreError | EditingError,
+) -> CommandResult:
+    return CommandResult(
+        CommandResultStatus.OWNER_ERROR,
+        invocation.command_id,
+        snapshot,
+        error=_owner_error(error),
+    )
+
+
+def _owner_error(error: CoreError | EditingError) -> CommandOwnerError:
+    if isinstance(error, EditingError):
+        return CommandOwnerError(
+            "editing",
+            error.code,
+            error.message,
+        )
+    if isinstance(error, CoreError):
+        return CommandOwnerError(
+            "core",
+            error.code.value,
+            error.message,
+            phase=error.path,
+            details=tuple(
+                (key, _stringify_core_detail(value))
+                for key, value in error.details.items()
+            ),
+        )
+    raise TypeError("error must be a CoreError or EditingError")
+
+
+def _stringify_core_detail(value: object) -> str:
+    if isinstance(value, str):
+        return value
+    return json.dumps(
+        value,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+        allow_nan=False,
     )
 
 

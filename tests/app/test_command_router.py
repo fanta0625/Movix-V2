@@ -10,7 +10,9 @@ import pytest
 
 import movix.app as app
 import movix.app.command_router as command_router
-from movix.core import FrameRate
+from movix.core import CoreError, ErrorCode, FrameRate, Time, Timeline
+from movix.editing import EditingError
+from movix.ui import DeleteClipIntent, SplitClipIntent
 from movix.app.command_router import (
     CloseProjectCommandPayload,
     CommandContinuation,
@@ -58,7 +60,7 @@ from movix.app.playback import PlaybackStatus
 from movix.app.playback_fakes import FakePlaybackClock
 from movix.app.project_storage_fakes import FakeProjectStorage
 from movix.app.av_preview import AVPreviewCoordinator
-from movix.app.timeline_editing import TimelineEditCoordinator
+from movix.app.timeline_editing import TimelineEditCoordinator, TimelineEditResult
 
 from tests.core.support import make_linked_av_scenario, make_scenario
 
@@ -1974,7 +1976,7 @@ def test_snapshot_reads_only_projection_surfaces_and_mutates_no_owner() -> None:
     assert editing_session.history == history_before
     assert preview.state is preview_before
     assert export.calls == ["observe"]
-    runtime_source = inspect.getsource(CommandRouter)
+    runtime_source = inspect.getsource(CommandRouter._fresh_projection)
     for forbidden_call in (
         ".new_project(",
         ".open_project(",
@@ -3300,9 +3302,28 @@ def test_dispatch_shell_routes_do_not_call_any_owner_mutation(
     assert provider.calls == 2
 
 
-def test_dispatch_unimplemented_enabled_route_is_an_owner_free_checkpoint(
+@pytest.mark.parametrize(
+    "command_id",
+    (
+        CommandId.DOCUMENT_NEW,
+        CommandId.PLAYBACK_TOGGLE,
+        CommandId.EXPORT_START,
+    ),
+)
+def test_dispatch_remaining_routes_are_an_owner_free_checkpoint(
+    command_id: CommandId,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    snapshot = _gate_snapshot(
+        session_id=None,
+        document_revision=0,
+        command_revision=0,
+    )
+    monkeypatch.setattr(
+        CommandStateCoordinator,
+        "project",
+        lambda self, **kwargs: snapshot,
+    )
     session = _document_session()
     provider = _ContextProvider(
         _no_document_context(session),
@@ -3322,8 +3343,801 @@ def test_dispatch_unimplemented_enabled_route_is_an_owner_free_checkpoint(
 
     with pytest.raises(NotImplementedError):
         router.dispatch(
-            CommandInvocation(CommandId.DOCUMENT_NEW, None, 0, 0)
+            CommandInvocation(command_id, None, 0, 0)
         )
 
     assert owner_calls == []
     assert provider.calls == 2
+
+
+def _timeline_interaction(selected_clip_id: str | None) -> CommandInteractionContext:
+    return replace(
+        _interaction(),
+        focus_scope=FocusScope.TIMELINE,
+        selection=SelectionSummary(selected_clip_id),
+    )
+
+
+def _rejected_timeline_result(
+    editing: TimelineEditCoordinator,
+    error: CoreError | EditingError,
+) -> TimelineEditResult:
+    return TimelineEditResult(
+        False,
+        editing.build_view_model(),
+        editing.preview.refresh(),
+        error,
+    )
+
+
+def _force_router_snapshot(
+    monkeypatch: pytest.MonkeyPatch,
+    snapshot: CommandStateSnapshot,
+) -> None:
+    monkeypatch.setattr(
+        CommandStateCoordinator,
+        "project",
+        lambda self, **kwargs: snapshot,
+    )
+
+
+@pytest.mark.parametrize(
+    ("command_id", "method_name"),
+    (
+        (CommandId.EDIT_UNDO, "undo"),
+        (CommandId.EDIT_REDO, "redo"),
+    ),
+)
+def test_dispatch_undo_redo_use_only_b_owner_and_return_snapshot_c(
+    command_id: CommandId,
+    method_name: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session = _ready_session(linked=True)
+    editing_a = _editing_for(session)
+    editing_b = _editing_for(session)
+    editing_session = session.timeline_edit_session
+    assert editing_session is not None
+    assert editing_b.apply_delete_intent(
+        DeleteClipIntent("clip-video-left")
+    ).accepted
+    if command_id is CommandId.EDIT_REDO:
+        assert editing_b.undo().accepted
+    state_before = session.state
+    original_handler = getattr(editing_b, method_name)
+    calls: list[str] = []
+
+    def forbidden_a():
+        calls.append("a")
+        raise AssertionError("Snapshot A owner must not be called")
+
+    def call_b():
+        calls.append("b")
+        return original_handler()
+
+    monkeypatch.setattr(editing_a, method_name, forbidden_a)
+    monkeypatch.setattr(editing_b, method_name, call_b)
+    context_a = _ready_context(
+        session,
+        timeline_editing=editing_a,
+        interaction=_timeline_interaction(None),
+    )
+    context_b = _ready_context(
+        session,
+        timeline_editing=editing_b,
+        interaction=_timeline_interaction(None),
+    )
+    provider = _ContextProvider(context_a, context_b, context_b)
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+
+    result = router.dispatch(
+        CommandInvocation(
+            command_id,
+            state_before.session_id,
+            state_before.state_revision,
+            0,
+        )
+    )
+
+    assert result.status is CommandResultStatus.EXECUTED
+    assert calls == ["b"]
+    assert provider.calls == 3
+    assert result.snapshot.document_revision == session.state.state_revision
+    assert result.snapshot.document_revision == state_before.state_revision + 1
+    if command_id is CommandId.EDIT_UNDO:
+        assert not session.state.is_dirty
+        assert not editing_session.can_undo
+        assert editing_session.can_redo
+        assert not result.snapshot.state_for(CommandId.EDIT_UNDO).enabled
+        assert result.snapshot.state_for(CommandId.EDIT_REDO).enabled
+    else:
+        assert session.state.is_dirty
+        assert editing_session.can_undo
+        assert not editing_session.can_redo
+        assert result.snapshot.state_for(CommandId.EDIT_UNDO).enabled
+        assert not result.snapshot.state_for(CommandId.EDIT_REDO).enabled
+
+
+@pytest.mark.parametrize("command_id", (CommandId.EDIT_DELETE, CommandId.EDIT_SPLIT))
+def test_dispatch_structural_edit_success_uses_real_owner_and_snapshot_c(
+    command_id: CommandId,
+) -> None:
+    session = _ready_session(linked=True)
+    preview = _preview_for(session) if command_id is CommandId.EDIT_SPLIT else None
+    if preview is not None:
+        preview.seek(Time.seconds(2))
+    editing = _editing_for(session, preview=preview)
+    interaction = _timeline_interaction("clip-video-left")
+    context = _ready_context(
+        session,
+        timeline_editing=editing,
+        preview=preview,
+        interaction=interaction,
+    )
+    provider = _ContextProvider(context, context, context)
+    state_before = session.state
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+
+    result = router.dispatch(
+        CommandInvocation(
+            command_id,
+            state_before.session_id,
+            state_before.state_revision,
+            0,
+        )
+    )
+
+    assert result.status is CommandResultStatus.EXECUTED
+    assert result.error is None
+    assert result.snapshot.document_revision == session.state.state_revision
+    assert result.snapshot.document_revision == state_before.state_revision + 1
+    assert session.state.is_dirty
+    assert result.snapshot.state_for(CommandId.EDIT_UNDO).enabled
+    assert provider.calls == 3
+
+
+@pytest.mark.parametrize("error_kind", ("editing", "core"))
+def test_dispatch_returned_owner_error_maps_and_uses_snapshot_c(
+    error_kind: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session = _ready_session(linked=True)
+    editing = _editing_for(session)
+    assert editing.apply_delete_intent(DeleteClipIntent("clip-video-left")).accepted
+    error: CoreError | EditingError
+    if error_kind == "editing":
+        error = EditingError("history_conflict", "History changed")
+    else:
+        error = CoreError(
+            ErrorCode.INVALID_CLIP,
+            "Invalid Clip",
+            path="timelines.timeline-1.items.clip-video-left",
+            details={"reason": "changed"},
+        )
+    monkeypatch.setattr(
+        editing,
+        "undo",
+        lambda: _rejected_timeline_result(editing, error),
+    )
+    context_b = _ready_context(
+        session,
+        timeline_editing=editing,
+        interaction=_timeline_interaction(None),
+    )
+    context_c = _ready_context(
+        session,
+        timeline_editing=editing,
+        interaction=replace(
+            _timeline_interaction(None),
+            media_panel_visible=False,
+        ),
+    )
+    provider = _ContextProvider(context_b, context_b, context_c)
+    state = session.state
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+
+    result = router.dispatch(
+        CommandInvocation(
+            CommandId.EDIT_UNDO,
+            state.session_id,
+            state.state_revision,
+            0,
+        )
+    )
+
+    assert result.status is CommandResultStatus.OWNER_ERROR
+    assert result.error is not None
+    assert result.error.owner == error_kind
+    assert result.error.code == (
+        "history_conflict" if error_kind == "editing" else "invalid_clip"
+    )
+    assert result.snapshot.state_for(CommandId.VIEW_MEDIA_PANEL).checked is False
+    assert provider.calls == 3
+
+
+@pytest.mark.parametrize("error_kind", ("editing", "core"))
+def test_dispatch_thrown_known_owner_error_maps_after_snapshot_c(
+    error_kind: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session = _ready_session(linked=True)
+    editing = _editing_for(session)
+    assert editing.apply_delete_intent(DeleteClipIntent("clip-video-left")).accepted
+    error: CoreError | EditingError = (
+        EditingError("guarded", "Editing is guarded")
+        if error_kind == "editing"
+        else CoreError(ErrorCode.INVALID_TIMELINE, "Timeline invalid")
+    )
+
+    def raise_known():
+        raise error
+
+    monkeypatch.setattr(editing, "undo", raise_known)
+    context = _ready_context(
+        session,
+        timeline_editing=editing,
+        interaction=_timeline_interaction(None),
+    )
+    provider = _ContextProvider(context, context, context)
+    state = session.state
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+
+    result = router.dispatch(
+        CommandInvocation(
+            CommandId.EDIT_UNDO,
+            state.session_id,
+            state.state_revision,
+            0,
+        )
+    )
+
+    assert result.status is CommandResultStatus.OWNER_ERROR
+    assert result.error is not None
+    assert result.error.owner == error_kind
+    assert provider.calls == 3
+
+
+def test_core_error_mapping_preserves_path_and_stably_stringifies_details(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session = _ready_session(linked=True)
+    editing = _editing_for(session)
+    assert editing.apply_delete_intent(DeleteClipIntent("clip-video-left")).accepted
+    error = CoreError(
+        ErrorCode.INVALID_CLIP,
+        "Invalid Clip",
+        entity_id="clip-video-left",
+        path="timelines.timeline-1.items.clip-video-left",
+        details={
+            "string": "原值",
+            "number": 7,
+            "bool": True,
+            "null": None,
+            "list": ["b", 2, False, None],
+            "dict": {"z": 1, "a": "甲"},
+        },
+    )
+
+    def raise_core():
+        raise error
+
+    monkeypatch.setattr(editing, "undo", raise_core)
+    context = _ready_context(
+        session,
+        timeline_editing=editing,
+        interaction=_timeline_interaction(None),
+    )
+    provider = _ContextProvider(context, context, context)
+    state = session.state
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+
+    result = router.dispatch(
+        CommandInvocation(
+            CommandId.EDIT_UNDO,
+            state.session_id,
+            state.state_revision,
+            0,
+        )
+    )
+
+    assert result.error == CommandOwnerError(
+        "core",
+        "invalid_clip",
+        "Invalid Clip",
+        phase="timelines.timeline-1.items.clip-video-left",
+        details=(
+            ("bool", "true"),
+            ("dict", '{"a":"甲","z":1}'),
+            ("list", '["b",2,false,null]'),
+            ("null", "null"),
+            ("number", "7"),
+            ("string", "原值"),
+        ),
+    )
+    assert all(key != "entity_id" for key, _ in result.error.details)
+    assert provider.calls == 3
+
+
+def test_unknown_editing_handler_exception_propagates_without_snapshot_c(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session = _ready_session(linked=True)
+    editing = _editing_for(session)
+    assert editing.apply_delete_intent(DeleteClipIntent("clip-video-left")).accepted
+
+    def explode():
+        raise RuntimeError("unexpected owner bug")
+
+    monkeypatch.setattr(editing, "undo", explode)
+    context = _ready_context(
+        session,
+        timeline_editing=editing,
+        interaction=_timeline_interaction(None),
+    )
+    provider = _ContextProvider(context, context)
+    state = session.state
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+
+    with pytest.raises(RuntimeError, match="unexpected owner bug"):
+        router.dispatch(
+            CommandInvocation(
+                CommandId.EDIT_UNDO,
+                state.session_id,
+                state.state_revision,
+                0,
+            )
+        )
+
+    assert provider.calls == 2
+
+
+def test_post_handler_projection_failure_propagates_instead_of_returning_b(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session = _ready_session(linked=True)
+    editing = _editing_for(session)
+    assert editing.apply_delete_intent(DeleteClipIntent("clip-video-left")).accepted
+    context = _ready_context(
+        session,
+        timeline_editing=editing,
+        interaction=_timeline_interaction(None),
+    )
+    provider = _ContextProvider(context, context, object())
+    state = session.state
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+
+    with pytest.raises(TypeError, match="must return CommandRouteContext"):
+        router.dispatch(
+            CommandInvocation(
+                CommandId.EDIT_UNDO,
+                state.session_id,
+                state.state_revision,
+                0,
+            )
+        )
+
+    assert editing.can_redo
+    assert provider.calls == 3
+
+
+@pytest.mark.parametrize("violation", ("return_type", "error_type"))
+def test_editing_handler_result_contract_violations_raise_type_error(
+    violation: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session = _ready_session(linked=True)
+    editing = _editing_for(session)
+    assert editing.apply_delete_intent(DeleteClipIntent("clip-video-left")).accepted
+    returned: object
+    if violation == "return_type":
+        returned = object()
+    else:
+        returned = _rejected_timeline_result(
+            editing,
+            EditingError("controlled", "Controlled"),
+        )
+        object.__setattr__(returned, "error", ValueError("wrong error type"))
+    monkeypatch.setattr(editing, "undo", lambda: returned)
+    context = _ready_context(
+        session,
+        timeline_editing=editing,
+        interaction=_timeline_interaction(None),
+    )
+    provider = _ContextProvider(context, context)
+    state = session.state
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+
+    with pytest.raises(TypeError):
+        router.dispatch(
+            CommandInvocation(
+                CommandId.EDIT_UNDO,
+                state.session_id,
+                state.state_revision,
+                0,
+            )
+        )
+
+    assert provider.calls == 2
+
+
+def test_missing_partial_lifecycle_editing_owner_rejects_with_snapshot_b(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session = _ready_session(linked=True)
+    session._status = DocumentStatus.SAVING
+    session._operation_id = "operation-2"
+    snapshot = _gate_snapshot(
+        session_id=session.state.session_id,
+        document_revision=session.state.state_revision,
+        command_revision=0,
+    )
+    _force_router_snapshot(monkeypatch, snapshot)
+    context = _ready_context(session, timeline_editing=None)
+    provider = _ContextProvider(context, context)
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+
+    result = router.dispatch(
+        CommandInvocation(
+            CommandId.EDIT_UNDO,
+            snapshot.session_id,
+            snapshot.document_revision,
+            snapshot.command_revision,
+        )
+    )
+
+    assert result.status is CommandResultStatus.REJECTED
+    assert result.snapshot is snapshot
+    assert result.error is not None
+    assert result.error.owner == "router"
+    assert result.error.code == "command_owner_unavailable"
+    assert provider.calls == 2
+
+
+@pytest.mark.parametrize("selected_member_id", (None, "missing-clip"))
+def test_delete_fresh_missing_or_stale_selection_rejects_before_owner(
+    selected_member_id: str | None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session = _ready_session(linked=True)
+    editing = _editing_for(session)
+    snapshot = _gate_snapshot(
+        session_id=session.state.session_id,
+        document_revision=session.state.state_revision,
+        command_revision=0,
+    )
+    _force_router_snapshot(monkeypatch, snapshot)
+    calls: list[DeleteClipIntent] = []
+    monkeypatch.setattr(
+        editing,
+        "apply_delete_intent",
+        lambda intent: calls.append(intent),
+    )
+    context = _ready_context(
+        session,
+        timeline_editing=editing,
+        interaction=_timeline_interaction(selected_member_id),
+    )
+    provider = _ContextProvider(context, context)
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+
+    result = router.dispatch(
+        CommandInvocation(
+            CommandId.EDIT_DELETE,
+            snapshot.session_id,
+            snapshot.document_revision,
+            snapshot.command_revision,
+        )
+    )
+
+    assert result.status is CommandResultStatus.REJECTED
+    assert result.snapshot is snapshot
+    assert result.error is not None
+    assert result.error.owner == "router"
+    assert result.error.code == "no_selection"
+    assert calls == []
+    assert provider.calls == 2
+
+
+@pytest.mark.parametrize(
+    "selected_member_id",
+    ("clip-video-left", "clip-audio-left"),
+)
+def test_delete_uses_b_selected_member_and_rechecks_core_link(
+    selected_member_id: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session = _ready_session(linked=True)
+    editing_a = _editing_for(session)
+    editing_b = _editing_for(session)
+    snapshot = _gate_snapshot(
+        session_id=session.state.session_id,
+        document_revision=session.state.state_revision,
+        command_revision=0,
+    )
+    _force_router_snapshot(monkeypatch, snapshot)
+    link_queries: list[str] = []
+    original_link_query = Timeline.find_av_clip_link_for_clip
+
+    def record_link_query(timeline: Timeline, clip_id: str):
+        link_queries.append(clip_id)
+        return original_link_query(timeline, clip_id)
+
+    monkeypatch.setattr(Timeline, "find_av_clip_link_for_clip", record_link_query)
+    intents: list[DeleteClipIntent] = []
+    returned_error = EditingError("controlled", "Controlled rejection")
+
+    def record_delete(intent: DeleteClipIntent) -> TimelineEditResult:
+        intents.append(intent)
+        return _rejected_timeline_result(editing_b, returned_error)
+
+    monkeypatch.setattr(editing_b, "apply_delete_intent", record_delete)
+    other_member = (
+        "clip-audio-left"
+        if selected_member_id == "clip-video-left"
+        else "clip-video-left"
+    )
+    context_a = _ready_context(
+        session,
+        timeline_editing=editing_a,
+        interaction=_timeline_interaction(other_member),
+    )
+    context_b = _ready_context(
+        session,
+        timeline_editing=editing_b,
+        interaction=_timeline_interaction(selected_member_id),
+    )
+    provider = _ContextProvider(context_a, context_b, context_b)
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+
+    result = router.dispatch(
+        CommandInvocation(
+            CommandId.EDIT_DELETE,
+            snapshot.session_id,
+            snapshot.document_revision,
+            snapshot.command_revision,
+        )
+    )
+
+    assert result.status is CommandResultStatus.OWNER_ERROR
+    assert intents == [DeleteClipIntent(selected_member_id)]
+    assert link_queries == [selected_member_id]
+    assert tuple(field.name for field in fields(intents[0])) == ("clip_id",)
+    assert provider.calls == 3
+
+
+@pytest.mark.parametrize("missing", ("selection", "preview"))
+def test_split_missing_fresh_selection_or_preview_rejects_before_owner(
+    missing: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session = _ready_session(linked=True)
+    preview = None if missing == "preview" else _preview_for(session)
+    if preview is not None:
+        preview.seek(Time.seconds(2))
+    editing = _editing_for(session, preview=preview)
+    selected = None if missing == "selection" else "clip-video-left"
+    snapshot = _gate_snapshot(
+        session_id=session.state.session_id,
+        document_revision=session.state.state_revision,
+        command_revision=0,
+    )
+    _force_router_snapshot(monkeypatch, snapshot)
+    calls: list[SplitClipIntent] = []
+    monkeypatch.setattr(
+        editing,
+        "apply_split_intent",
+        lambda intent: calls.append(intent),
+    )
+    context = _ready_context(
+        session,
+        timeline_editing=editing,
+        preview=preview,
+        interaction=_timeline_interaction(selected),
+    )
+    provider = _ContextProvider(context, context)
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+
+    result = router.dispatch(
+        CommandInvocation(
+            CommandId.EDIT_SPLIT,
+            snapshot.session_id,
+            snapshot.document_revision,
+            snapshot.command_revision,
+        )
+    )
+
+    assert result.status is CommandResultStatus.REJECTED
+    assert result.error is not None
+    assert result.error.owner == "router"
+    assert result.error.code == "no_selection"
+    assert calls == []
+    assert provider.calls == 2
+
+
+@pytest.mark.parametrize("position", ("before", "start", "end", "after"))
+def test_split_strictly_rejects_boundaries_and_outside_range(
+    position: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session = _ready_session(linked=True)
+    preview = _preview_for(session)
+    editing = _editing_for(session, preview=preview)
+    project = session.current_project
+    assert project is not None
+    timeline = project.get_timeline("timeline-1")
+    item = timeline.get_item("clip-video-left")
+    positions = {
+        "before": item.timeline_range.start - Time.seconds(1),
+        "start": item.timeline_range.start,
+        "end": item.timeline_range.end,
+        "after": item.timeline_range.end + Time.seconds(1),
+    }
+    at = positions[position]
+    snapshot = _gate_snapshot(
+        session_id=session.state.session_id,
+        document_revision=session.state.state_revision,
+        command_revision=0,
+    )
+    _force_router_snapshot(monkeypatch, snapshot)
+    monkeypatch.setattr(
+        command_router,
+        "_observe_preview",
+        lambda owner: PreviewCommandObservation(
+            PlaybackStatus.PAUSED,
+            False,
+            at,
+        ),
+    )
+    calls: list[SplitClipIntent] = []
+    monkeypatch.setattr(
+        editing,
+        "apply_split_intent",
+        lambda intent: calls.append(intent),
+    )
+    context = _ready_context(
+        session,
+        timeline_editing=editing,
+        preview=preview,
+        interaction=_timeline_interaction("clip-video-left"),
+    )
+    provider = _ContextProvider(context, context)
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+
+    result = router.dispatch(
+        CommandInvocation(
+            CommandId.EDIT_SPLIT,
+            snapshot.session_id,
+            snapshot.document_revision,
+            snapshot.command_revision,
+        )
+    )
+
+    assert result.status is CommandResultStatus.REJECTED
+    assert result.error is not None
+    assert result.error.code == "no_selection"
+    assert calls == []
+    assert provider.calls == 2
+
+
+@pytest.mark.parametrize(
+    "selected_member_id",
+    ("clip-video-left", "clip-audio-left"),
+)
+def test_split_uses_only_b_preview_and_selected_member_after_core_link_recheck(
+    selected_member_id: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session = _ready_session(linked=True)
+    preview_a = _preview_for(session)
+    preview_b = _preview_for(session)
+    editing_a = _editing_for(session, preview=preview_a)
+    editing_b = _editing_for(session, preview=preview_b)
+    snapshot = _gate_snapshot(
+        session_id=session.state.session_id,
+        document_revision=session.state.state_revision,
+        command_revision=0,
+    )
+    _force_router_snapshot(monkeypatch, snapshot)
+    observations = iter((Time.seconds(1), Time.seconds(2), Time.seconds(3)))
+    monkeypatch.setattr(
+        command_router,
+        "_observe_preview",
+        lambda owner: PreviewCommandObservation(
+            PlaybackStatus.PAUSED,
+            False,
+            next(observations),
+        ),
+    )
+    link_queries: list[str] = []
+    original_link_query = Timeline.find_av_clip_link_for_clip
+
+    def record_link_query(timeline: Timeline, clip_id: str):
+        link_queries.append(clip_id)
+        return original_link_query(timeline, clip_id)
+
+    monkeypatch.setattr(Timeline, "find_av_clip_link_for_clip", record_link_query)
+    intents: list[SplitClipIntent] = []
+
+    def record_split(intent: SplitClipIntent) -> TimelineEditResult:
+        intents.append(intent)
+        return _rejected_timeline_result(
+            editing_b,
+            EditingError("controlled", "Controlled rejection"),
+        )
+
+    monkeypatch.setattr(editing_b, "apply_split_intent", record_split)
+    other_member = (
+        "clip-audio-left"
+        if selected_member_id == "clip-video-left"
+        else "clip-video-left"
+    )
+    context_a = _ready_context(
+        session,
+        timeline_editing=editing_a,
+        preview=preview_a,
+        interaction=_timeline_interaction(other_member),
+    )
+    context_b = _ready_context(
+        session,
+        timeline_editing=editing_b,
+        preview=preview_b,
+        interaction=_timeline_interaction(selected_member_id),
+    )
+    provider = _ContextProvider(context_a, context_b, context_b)
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+
+    result = router.dispatch(
+        CommandInvocation(
+            CommandId.EDIT_SPLIT,
+            snapshot.session_id,
+            snapshot.document_revision,
+            snapshot.command_revision,
+        )
+    )
+
+    assert result.status is CommandResultStatus.OWNER_ERROR
+    assert intents == [SplitClipIntent(selected_member_id, Time.seconds(2))]
+    assert link_queries == [selected_member_id]
+    assert provider.calls == 3

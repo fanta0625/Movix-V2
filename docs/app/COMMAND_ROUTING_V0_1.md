@@ -3,10 +3,10 @@
 ## 1. 文档状态、范围与真实来源
 
 - 契约版本：`movix.command_routing.v0.1`。
-- 状态：Batch D2a已经锁定本计划Contract；Batch D2b1 internal foundation、Batch D2b2a fresh context/snapshot runtime与Batch D2b2b1 dispatch gate/纯shell effects已经由纯Python实现和契约测试验证。
+- 状态：Batch D2a已经锁定本计划Contract；Batch D2b1 internal foundation、Batch D2b2a fresh context/snapshot runtime、Batch D2b2b1 dispatch gate/纯shell effects与Batch D2b2b2a四条editing route已经由纯Python实现和契约测试验证。
 - 计划owner module：`src/movix/app/command_router.py`。
 - 当前公共入口仍为82项唯一`movix.app`名称；本契约计划的23个名称在D2b2完整完成前都不是当前公共API，API地图与`movix.app.__all__`不得提前登记。
-- D2b1已经完成22个owner-module-only计划名称及私有28条classification、dispatch/continuation gate、New Project名称规范化和结构化result kernel；D2b2a又在owner module内建立fresh `snapshot()` runtime。D2b2b1现已实现`dispatch()`的两次fresh gate与`view.media_panel`、`view.theme_light`、`view.theme_dark`、`export.open_panel`、`help.about`五条纯shell effect route；`continue_pending()`、其余真实owner handler、continuation registry、post-handler projection及23项公共提交仍属于后续检查点。本文不能用于声称D2b2、D2、完整`DocumentSession`、Qt产品壳或v0.12.2已经完成。
+- D2b1已经完成22个owner-module-only计划名称及私有28条classification、dispatch/continuation gate、New Project名称规范化和结构化result kernel；D2b2a又在owner module内建立fresh `snapshot()` runtime，D2b2b1实现两次fresh gate与五条纯shell effect。D2b2b2a现已让`edit.undo/redo/split/delete`调用projection B中的真实`TimelineEditCoordinator`，并在成功、结构化返回失败或已知异常后fresh project得到Snapshot C；`continue_pending()`、三条preview route、export/document真实handler、continuation registry及23项公共提交仍属于后续检查点。本文不能用于声称D2b2b2、D2b2、D2、完整`DocumentSession`、Qt产品壳或v0.12.2已经完成。
 
 本文拥有Command Router的计划公开API、DTO/closed payload/result不变量、router生命周期与fresh gate、错误/pending语义、28条route、dialog/dirty/cancel、purpose-bound continuation、truth owner边界、测试矩阵及D2b1/D2b2/E拆分。DocumentSession生命周期与D1 command-state仍由[Document Lifecycle v0.1](DOCUMENT_LIFECYCLE_V0_1.md)拥有；当前公共导入面只以[Movix App Python API v0.1地图](APP_PYTHON_API_V0_1.md)和代码`movix.app.__all__`为准；阶段状态与下一步只以[PROJECT_CONTEXT](../PROJECT_CONTEXT.md)为准。
 
@@ -20,10 +20,11 @@
 | D2b1 internal foundation当前运行行为 | `src/movix/app/command_router.py`已有私有foundation代码与`tests/app/test_command_router.py`契约测试 |
 | D2b2a snapshot runtime当前运行行为 | `src/movix/app/command_router.py`已有owner-module-only `CommandRouter`构造、fresh resolve/identity/observation/project与`snapshot()`代码，以及`tests/app/test_command_router.py`契约测试 |
 | D2b2b1 dispatch gate/纯shell effects当前运行行为 | 同一owner module已有`dispatch()`两次fresh gate及五条纯shell effect route；合法cancel和其他early rejection只执行A gate，成功effect携带B；尚未授权的visible route以内部检查点阻止owner调用 |
-| D2b2b2至D2b2d完整router当前运行行为 | 尚未实现；editing/preview/export/document handler、`continue_pending()`、continuation registry、post-handler projection及公共提交边界仍以本Contract为准 |
+| D2b2b2a editing当前运行行为 | 同一owner module已有四条真实editing route、projection B owner/selection/Core link/preview time preflight、`TimelineEditResult`与Core/Editing错误映射，以及成功和结构化失败后的Snapshot C |
+| D2b2b2b至D2b2d完整router当前运行行为 | 尚未实现；preview/export/document handler、`continue_pending()`、continuation registry及公共提交边界仍以本Contract为准 |
 | 当前阶段状态和下一步 | `docs/PROJECT_CONTEXT.md` |
 
-D2保持纯Python，不导入Qt、PySide6或PyAV，也不让`movix.export`反向依赖`movix.app`。已经完成的D2b1、D2b2a与D2b2b1只落实内部foundation、snapshot runtime、两次fresh dispatch gate和五条纯shell effect，没有重新裁决任何字段、枚举、route、stale、dialog、dirty、continuation、owner或批次边界；D2b2b2至D2b2d仍须遵守这些已锁定语义。
+D2保持纯Python，不导入Qt、PySide6或PyAV，也不让`movix.export`反向依赖`movix.app`。已经完成的D2b1、D2b2a、D2b2b1与D2b2b2a只落实内部foundation、snapshot runtime、两次fresh dispatch gate、五条纯shell effect和四条editing route，没有重新裁决任何字段、枚举、route、stale、dialog、dirty、continuation、owner或批次边界；D2b2b2b至D2b2d仍须遵守这些已锁定语义。
 
 ## 2. D2计划公开API与准确签名
 
@@ -291,6 +292,8 @@ router内部结构化映射固定为：
 | `PlaybackError` | `preview` | `error.code`，phase使用`error.kind.value` |
 | `CommandExportPort` | `export` | port返回的稳定code/phase/details |
 
+`EditingError`固定映射`code=error.code`、`message=error.message`、`phase=None`、`details=()`。`CoreError`固定映射`code=error.code.value`、`message=error.message`、`phase=error.path`（缺失时为None）和原`error.details`，不自动加入`entity_id`。因`CommandOwnerError.details`只接受字符串pair，Core details中的字符串值保持原值，其他合法JSON值使用`json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)`转换为稳定紧凑JSON；最终pair顺序仍由`CommandOwnerError`不变量规范化。router不得从message反推code、phase、entity或恢复行为。
+
 `CommandRouter`不依赖也不直接调用`ProjectStoragePort`。所有storage操作仍由`DocumentSession`拥有；其映射后的`DocumentSessionError`是router唯一可达的storage失败边界。
 
 不得解析英文message选择恢复流程。已知owner错误返回`OWNER_ERROR`；`DocumentSessionErrorCode.CHILD_CLOSE_PENDING`以及返回后仍处于OPENING/CLOSING的retry-safe child失败改为`PENDING`并保留映射后的error，因为公开恢复入口是continuation而不是重新调用原始owner方法。Export Start/Cancel/Retry成功提交异步job后也返回`PENDING/EXPORT_JOB`，但没有router continuation token；E只观察export state，不轮询`continue_pending()`。
@@ -400,12 +403,13 @@ token由router在确认owner已经进入pending后用标准库`uuid4().hex`生�
 
 D2负责invocation/result/payload校验、两次fresh stale gate、owner preflight、固定route、typed dialog/shell effect、错误映射和窄continuation correlation。E负责QAction复用、focus adapter、modal/native dialog、status tip本地化、composition root、私有export adapter、实际Panel/theme/About/Open Output/Close Application行为、QMainWindow/closeEvent与真实窗口smoke。D2纯Python不要求窗口smoke。
 
-D2b1已经完成；D2b2的检查点只控制实施长度，不改变最终公开行为。原D2b2b进一步拆为D2b2b1、D2b2b2、D2b2b3：
+D2b1已经完成；D2b2的检查点只控制实施长度，不改变最终公开行为。原D2b2b进一步拆为D2b2b1、D2b2b2、D2b2b3，其中D2b2b2又按实施长度拆为D2b2b2a与D2b2b2b：
 
 - **D2b1 internal router foundation（已完成）**：`command_router.py`中的22个计划enum、payload/result DTO与Protocol仍只存在于owner module；私有不可变route metadata完整覆盖28个CommandId，普通dispatch与continuation结构gate、合法cancel映射、New Project名称规范化和router result构造基础已经实现。该检查点定向测试365 passed、全量测试1419 passed且0 skipped，没有创建`CommandRouter`，也未执行真实Document/editing/preview/export mutation；当前`movix.app.__all__`仍为82项；
 - **D2b2a fresh context与snapshot runtime（已完成）**：owner module内的`CommandRouter`只实现构造期依赖检查、逐次fresh `resolve()`、Document/editing/preview/export identity复核、最小preview/export observation、注入的唯一`CommandStateCoordinator.project()`与`snapshot()`；不缓存某次context或owner，不存在`dispatch()`/`continue_pending()`，仍不公开。定向测试395 passed，全量测试1449 passed、0 skipped；
 - **D2b2b1 dispatch gate与纯shell effects（已完成）**：owner-module-only `CommandRouter.dispatch()`严格执行参数类型检查、Snapshot A gate、仅A通过才执行的Snapshot B gate；两次都复用同一gate顺序。当前只完整执行`view.media_panel`、`view.theme_light`、`view.theme_dark`、`export.open_panel`、`help.about`五条纯shell route，effect只描述E阶段行为并使用B context/B Snapshot，router不改变Widget、Panel、theme或interaction。其他已通过A/B的visible route在调用owner前触发明确的内部`NotImplementedError`检查点；该保护只是分批实施期间的owner-module-only安全边界，不是公共Contract、稳定reason/error code或最终行为。新增16个测试函数、30个收集用例；定向425 passed、全量1479 passed且0 skipped；
-- **D2b2b2 editing与preview routes（下一批）**：实现`edit.undo/redo/split/delete`四条editing route及`playback.toggle/begin/retry`三条preview route。每次handler成功或返回/抛出可结构化映射的失败后，都必须立即对对应fresh owner执行post-handler fresh projection并把该Snapshot放入结果；该义务不能整体延后到D2b2d；
+- **D2b2b2a editing routes（已完成）**：`edit.undo/redo`只调用projection B的current `TimelineEditCoordinator`；Delete/Split从B的selection重新取得active Timeline item并调用Core link查询，intent始终携带selected member ID，Split时间只取B的preview `video_time`并严格排除start/end/区间外。owner缺失与fresh target失败在B返回router rejection且不project C；handler成功、返回结构化失败或抛已知`CoreError/EditingError`后恰好第三次resolve/project并只返回Snapshot C。新增14个测试函数、28个收集用例，Command Router定向453 passed；最终全量基线见`PROJECT_CONTEXT.md`；
+- **D2b2b2b preview routes（下一批）**：实现`playback.toggle/begin/retry`三条preview route，并在handler成功或可结构化失败后立即执行post-handler fresh projection；不得进入export/document/continuation或公共提交；
 - **D2b2b3 remaining export routes（未开始）**：实现`export.start/cancel/retry/open_output`四条剩余export route及相应fresh owner/error/pending/effect语义；
 - **D2b2c document create/open/save（未开始）**：实现New/Open/Save/Save As及document-switch continuation；
 - **D2b2d close/exit与公共提交（未开始）**：实现Close/Exit、剩余continuation与post-handler projection，完整D2b2验证通过后一次性把全部23个计划名称加入`movix.app.__all__`，同步`APP_PYTHON_API_V0_1.md`与阶段状态。产品私有export adapter与Qt仍留E。
