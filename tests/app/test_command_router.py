@@ -150,16 +150,31 @@ class _ExportPort:
         project_id: str = "project-1",
         timeline_id: str = "timeline-1",
         observation: ExportCommandObservation | object | None = None,
+        name: str = "export",
+        events: list[str] | None = None,
     ) -> None:
         self.calls: list[str] = []
+        self.start_calls: list[tuple[Path, bool]] = []
+        self.results: dict[str, object | None] = {
+            "start": None,
+            "cancel": None,
+            "retry": None,
+        }
         self._session_id = session_id
         self._project_id = project_id
         self._timeline_id = timeline_id
+        self._name = name
+        self._events = events
         self.observation = (
             ExportCommandObservation(None, False, None, None)
             if observation is None
             else observation
         )
+
+    def _record(self, call: str) -> None:
+        self.calls.append(call)
+        if self._events is not None:
+            self._events.append(f"{self._name}.{call}")
 
     @property
     def session_id(self) -> str:
@@ -174,7 +189,7 @@ class _ExportPort:
         return self._timeline_id
 
     def observe(self) -> ExportCommandObservation:
-        self.calls.append("observe")
+        self._record("observe")
         return self.observation  # type: ignore[return-value]
 
     def start(
@@ -183,16 +198,17 @@ class _ExportPort:
         target: Path,
         replace_existing: bool,
     ) -> CommandOwnerError | None:
-        self.calls.append("start")
-        return None
+        self._record("start")
+        self.start_calls.append((target, replace_existing))
+        return self.results["start"]  # type: ignore[return-value]
 
     def cancel(self) -> CommandOwnerError | None:
-        self.calls.append("cancel")
-        return None
+        self._record("cancel")
+        return self.results["cancel"]  # type: ignore[return-value]
 
     def retry(self) -> CommandOwnerError | None:
-        self.calls.append("retry")
-        return None
+        self._record("retry")
+        return self.results["retry"]  # type: ignore[return-value]
 
 
 def _document_session() -> DocumentSession:
@@ -315,6 +331,27 @@ def _ready_context(
         preview=preview,
         export=export,
         interaction=_interaction() if interaction is None else interaction,
+    )
+
+
+def _export_for(
+    session: DocumentSession,
+    observation: ExportCommandObservation | object | None = None,
+    *,
+    name: str = "export",
+    events: list[str] | None = None,
+) -> _ExportPort:
+    state = session.state
+    assert state.session_id is not None
+    assert state.project_id is not None
+    assert state.timeline_id is not None
+    return _ExportPort(
+        session_id=state.session_id,
+        project_id=state.project_id,
+        timeline_id=state.timeline_id,
+        observation=observation,
+        name=name,
+        events=events,
     )
 
 
@@ -1335,9 +1372,14 @@ def test_router_module_has_no_forbidden_imports_or_public_annotations() -> None:
         or module.startswith("movix.export")
         for module in imported_modules
     )
-    assert "ExportCoordinator" not in source
-    assert "ExportState" not in source
-    assert "ExportStatus" not in source
+    for forbidden in (
+        "ExportCoordinator",
+        "ExportState",
+        "ExportStatus",
+        "ExportRequest",
+        "ExportReceipt",
+    ):
+        assert forbidden not in source
 
     annotation_text = " ".join(
         str(annotation)
@@ -1349,6 +1391,8 @@ def test_router_module_has_no_forbidden_imports_or_public_annotations() -> None:
         "ExportCoordinator",
         "ExportState",
         "ExportStatus",
+        "ExportRequest",
+        "ExportReceipt",
         "PySide6",
         "PyAV",
         "QWidget",
@@ -3331,10 +3375,6 @@ def test_dispatch_shell_routes_do_not_call_any_owner_mutation(
         CommandId.DOCUMENT_SAVE,
         CommandId.DOCUMENT_SAVE_AS,
         CommandId.APPLICATION_EXIT,
-        CommandId.EXPORT_START,
-        CommandId.EXPORT_CANCEL,
-        CommandId.EXPORT_RETRY,
-        CommandId.EXPORT_OPEN_OUTPUT,
     ),
 )
 def test_dispatch_remaining_routes_are_an_owner_free_checkpoint(
@@ -3380,13 +3420,739 @@ def test_dispatch_remaining_routes_are_an_owner_free_checkpoint(
             unexpected_document_call,
         )
 
-    with pytest.raises(NotImplementedError, match="D2b2b2b checkpoint"):
+    with pytest.raises(NotImplementedError, match="D2b2b3 checkpoint"):
         router.dispatch(
             CommandInvocation(command_id, None, 0, 0)
         )
 
     assert owner_calls == []
     assert provider.calls == 2
+
+
+def test_dispatch_export_start_dialog_uses_b_port_without_handler_or_c(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session = _ready_session(linked=True)
+    editing = _editing_for(session)
+    events: list[str] = []
+    export_a = _export_for(session, name="a", events=events)
+    export_b = _export_for(session, name="b", events=events)
+    snapshot_a = _gate_snapshot(
+        session_id=session.state.session_id,
+        document_revision=10,
+        command_revision=0,
+    )
+    snapshot_b = _gate_snapshot(
+        session_id=session.state.session_id,
+        document_revision=11,
+        command_revision=0,
+    )
+    snapshots = iter((snapshot_a, snapshot_b))
+    monkeypatch.setattr(
+        CommandStateCoordinator,
+        "project",
+        lambda self, **kwargs: next(snapshots),
+    )
+    provider = _ContextProvider(
+        _ready_context(session, timeline_editing=editing, export=export_a),
+        _ready_context(session, timeline_editing=editing, export=export_b),
+    )
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+
+    result = router.dispatch(
+        CommandInvocation(
+            CommandId.EXPORT_START,
+            snapshot_a.session_id,
+            snapshot_a.document_revision,
+            snapshot_a.command_revision,
+        )
+    )
+
+    assert result.status is CommandResultStatus.DIALOG_REQUIRED
+    assert result.snapshot is snapshot_b
+    assert result.dialog == CommandDialogRequest(
+        CommandDialogKind.EXPORT_TARGET,
+        CommandId.EXPORT_START,
+        suggested_path=None,
+    )
+    assert result.error is result.effect is result.continuation is None
+    assert events == ["a.observe", "b.observe"]
+    assert export_a.start_calls == export_b.start_calls == []
+    assert provider.calls == 2
+
+
+def test_dispatch_export_start_dialog_cancel_uses_only_snapshot_a_port() -> None:
+    session = _ready_session(linked=True)
+    editing = _editing_for(session)
+    export = _export_for(session)
+    provider = _ContextProvider(
+        _ready_context(session, timeline_editing=editing, export=export)
+    )
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+
+    result = router.dispatch(
+        CommandInvocation(
+            CommandId.EXPORT_START,
+            session.state.session_id,
+            session.state.state_revision,
+            0,
+            CommandDialogCancelledPayload(CommandDialogKind.EXPORT_TARGET),
+        )
+    )
+
+    assert result.status is CommandResultStatus.DIALOG_CANCELLED
+    assert result.error is result.dialog is result.effect is result.continuation is None
+    assert export.calls == ["observe"]
+    assert export.start_calls == []
+    assert provider.calls == 1
+
+
+@pytest.mark.parametrize(
+    ("command_id", "method_name", "observation_ab", "observation_c", "payload"),
+    (
+        (
+            CommandId.EXPORT_START,
+            "start",
+            ExportCommandObservation(None, False, None, None),
+            ExportCommandObservation("job-started", True, None, None),
+            ExportStartCommandPayload(_absolute("routed-start.mp4"), True),
+        ),
+        (
+            CommandId.EXPORT_CANCEL,
+            "cancel",
+            ExportCommandObservation("job-active", True, None, None),
+            ExportCommandObservation("job-active", False, None, None),
+            None,
+        ),
+        (
+            CommandId.EXPORT_RETRY,
+            "retry",
+            ExportCommandObservation(None, False, "job-failed", None),
+            ExportCommandObservation("job-retry", True, None, None),
+            None,
+        ),
+    ),
+)
+def test_dispatch_export_mutations_use_only_b_port_and_return_pending_c(
+    command_id: CommandId,
+    method_name: str,
+    observation_ab: ExportCommandObservation,
+    observation_c: ExportCommandObservation,
+    payload: CommandPayload,
+) -> None:
+    session = _ready_session(linked=True)
+    editing = _editing_for(session)
+    events: list[str] = []
+    export_a = _export_for(
+        session,
+        observation_ab,
+        name="a",
+        events=events,
+    )
+    export_b = _export_for(
+        session,
+        observation_ab,
+        name="b",
+        events=events,
+    )
+    export_c = _export_for(
+        session,
+        observation_c,
+        name="c",
+        events=events,
+    )
+    provider = _ContextProvider(
+        _ready_context(session, timeline_editing=editing, export=export_a),
+        _ready_context(session, timeline_editing=editing, export=export_b),
+        _ready_context(session, timeline_editing=editing, export=export_c),
+    )
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+
+    result = router.dispatch(
+        CommandInvocation(
+            command_id,
+            session.state.session_id,
+            session.state.state_revision,
+            0,
+            payload,
+        )
+    )
+
+    assert result.status is CommandResultStatus.PENDING
+    assert result.error is result.dialog is result.effect is None
+    assert result.continuation == CommandContinuation(
+        CommandContinuationKind.EXPORT_JOB,
+        command_id,
+        result.snapshot.session_id,
+        continuation_id=None,
+    )
+    assert result.continuation.continuation_id is None
+    assert result.snapshot.command_revision == 1
+    assert events == [
+        "a.observe",
+        "b.observe",
+        f"b.{method_name}",
+        "c.observe",
+    ]
+    assert export_a.calls == ["observe"]
+    assert export_c.calls == ["observe"]
+    if method_name == "start":
+        assert export_b.start_calls == [(_absolute("routed-start.mp4"), True)]
+    else:
+        assert export_b.start_calls == []
+    assert provider.calls == 3
+
+
+def test_export_pending_continuation_session_identity_comes_from_snapshot_c(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session = _ready_session(linked=True)
+    editing = _editing_for(session)
+    export = _export_for(session)
+    snapshot_a = _gate_snapshot(
+        session_id=session.state.session_id,
+        document_revision=1,
+        command_revision=0,
+    )
+    snapshot_b = _gate_snapshot(
+        session_id=session.state.session_id,
+        document_revision=2,
+        command_revision=0,
+    )
+    snapshot_c = _gate_snapshot(
+        session_id="snapshot-c-session",
+        document_revision=3,
+        command_revision=1,
+    )
+    snapshots = iter((snapshot_a, snapshot_b, snapshot_c))
+    monkeypatch.setattr(
+        CommandStateCoordinator,
+        "project",
+        lambda self, **kwargs: next(snapshots),
+    )
+    context = _ready_context(session, timeline_editing=editing, export=export)
+    provider = _ContextProvider(context, context, context)
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+
+    result = router.dispatch(
+        _gate_invocation(
+            CommandId.EXPORT_START,
+            snapshot_a,
+            payload=ExportStartCommandPayload(_absolute("session-c.mp4"), False),
+        )
+    )
+
+    assert result.status is CommandResultStatus.PENDING
+    assert result.snapshot is snapshot_c
+    assert result.continuation is not None
+    assert result.continuation.session_id == "snapshot-c-session"
+    assert result.continuation.continuation_id is None
+    assert provider.calls == 3
+
+
+@pytest.mark.parametrize(
+    ("command_id", "method_name", "observation", "payload"),
+    (
+        (
+            CommandId.EXPORT_START,
+            "start",
+            ExportCommandObservation(None, False, None, None),
+            ExportStartCommandPayload(_absolute("owner-error.mp4"), False),
+        ),
+        (
+            CommandId.EXPORT_CANCEL,
+            "cancel",
+            ExportCommandObservation("job-active", True, None, None),
+            None,
+        ),
+        (
+            CommandId.EXPORT_RETRY,
+            "retry",
+            ExportCommandObservation(None, False, "job-failed", None),
+            None,
+        ),
+    ),
+)
+def test_export_owner_error_is_preserved_exactly_and_uses_snapshot_c(
+    command_id: CommandId,
+    method_name: str,
+    observation: ExportCommandObservation,
+    payload: CommandPayload,
+) -> None:
+    session = _ready_session(linked=True)
+    editing = _editing_for(session)
+    error = CommandOwnerError(
+        "export",
+        "target_unavailable",
+        "目标暂不可用",
+        phase="submission",
+        details=(("target", "locked.mp4"), ("retryable", "true")),
+    )
+    export = _export_for(session, observation)
+    export.results[method_name] = error
+    context_ab = _ready_context(
+        session,
+        timeline_editing=editing,
+        export=export,
+    )
+    context_c = _ready_context(
+        session,
+        timeline_editing=editing,
+        export=export,
+        interaction=replace(_interaction(), media_panel_visible=False),
+    )
+    provider = _ContextProvider(context_ab, context_ab, context_c)
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+
+    result = router.dispatch(
+        CommandInvocation(
+            command_id,
+            session.state.session_id,
+            session.state.state_revision,
+            0,
+            payload,
+        )
+    )
+
+    assert result.status is CommandResultStatus.OWNER_ERROR
+    assert result.error is error
+    assert result.error == CommandOwnerError(
+        "export",
+        "target_unavailable",
+        "目标暂不可用",
+        phase="submission",
+        details=(("retryable", "true"), ("target", "locked.mp4")),
+    )
+    assert result.snapshot.state_for(CommandId.VIEW_MEDIA_PANEL).checked is False
+    assert export.calls == ["observe", "observe", method_name, "observe"]
+    assert provider.calls == 3
+
+
+@pytest.mark.parametrize(
+    "invalid_result",
+    (
+        CommandOwnerError("router", "wrong_owner", "Wrong owner"),
+        object(),
+    ),
+)
+def test_export_handler_contract_violations_raise_type_error_without_snapshot_c(
+    invalid_result: object,
+) -> None:
+    session = _ready_session(linked=True)
+    editing = _editing_for(session)
+    export = _export_for(session)
+    export.results["start"] = invalid_result
+    context = _ready_context(session, timeline_editing=editing, export=export)
+    provider = _ContextProvider(context, context)
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+
+    with pytest.raises(TypeError):
+        router.dispatch(
+            CommandInvocation(
+                CommandId.EXPORT_START,
+                session.state.session_id,
+                session.state.state_revision,
+                0,
+                ExportStartCommandPayload(_absolute("invalid-result.mp4"), False),
+            )
+        )
+
+    assert export.calls == ["observe", "observe", "start"]
+    assert provider.calls == 2
+
+
+def test_unknown_export_handler_exception_propagates_without_snapshot_c(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session = _ready_session(linked=True)
+    editing = _editing_for(session)
+    export = _export_for(session)
+    error = RuntimeError("unexpected export adapter bug")
+
+    def explode(*, target: Path, replace_existing: bool) -> None:
+        export._record("start")
+        raise error
+
+    monkeypatch.setattr(export, "start", explode)
+    context = _ready_context(session, timeline_editing=editing, export=export)
+    provider = _ContextProvider(context, context)
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+
+    with pytest.raises(RuntimeError) as raised:
+        router.dispatch(
+            CommandInvocation(
+                CommandId.EXPORT_START,
+                session.state.session_id,
+                session.state.state_revision,
+                0,
+                ExportStartCommandPayload(_absolute("explode.mp4"), True),
+            )
+        )
+
+    assert raised.value is error
+    assert export.calls == ["observe", "observe", "start"]
+    assert provider.calls == 2
+
+
+def test_export_post_handler_projection_failure_propagates_at_third_resolve() -> None:
+    session = _ready_session(linked=True)
+    editing = _editing_for(session)
+    export = _export_for(session)
+    context = _ready_context(session, timeline_editing=editing, export=export)
+    provider = _ContextProvider(context, context, object())
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+
+    with pytest.raises(TypeError, match="must return CommandRouteContext"):
+        router.dispatch(
+            CommandInvocation(
+                CommandId.EXPORT_START,
+                session.state.session_id,
+                session.state.state_revision,
+                0,
+                ExportStartCommandPayload(_absolute("projection-fails.mp4"), False),
+            )
+        )
+
+    assert export.calls == ["observe", "observe", "start"]
+    assert provider.calls == 3
+
+
+@pytest.mark.parametrize(
+    ("command_id", "payload"),
+    (
+        (CommandId.EXPORT_START, None),
+        (CommandId.EXPORT_CANCEL, None),
+        (CommandId.EXPORT_RETRY, None),
+        (CommandId.EXPORT_OPEN_OUTPUT, None),
+    ),
+)
+def test_missing_export_port_rejects_with_snapshot_b(
+    command_id: CommandId,
+    payload: CommandPayload,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    snapshot_a = _gate_snapshot(
+        session_id=None,
+        document_revision=1,
+        command_revision=0,
+    )
+    snapshot_b = _gate_snapshot(
+        session_id=None,
+        document_revision=2,
+        command_revision=0,
+    )
+    snapshots = iter((snapshot_a, snapshot_b))
+    monkeypatch.setattr(
+        CommandStateCoordinator,
+        "project",
+        lambda self, **kwargs: next(snapshots),
+    )
+    session = _document_session()
+    context = _no_document_context(session)
+    provider = _ContextProvider(context, context)
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+
+    result = router.dispatch(
+        _gate_invocation(command_id, snapshot_a, payload=payload)
+    )
+
+    assert result.status is CommandResultStatus.REJECTED
+    assert result.snapshot is snapshot_b
+    assert result.error is not None
+    assert result.error.owner == "router"
+    assert result.error.code == "command_owner_unavailable"
+    assert result.dialog is result.effect is result.continuation is None
+    assert provider.calls == 2
+
+
+@pytest.mark.parametrize(
+    ("command_id", "observation", "expected_code"),
+    (
+        (
+            CommandId.EXPORT_START,
+            ExportCommandObservation("job-active", True, None, None),
+            "export_job_active",
+        ),
+        (
+            CommandId.EXPORT_CANCEL,
+            ExportCommandObservation(None, False, None, None),
+            "export_job_inactive",
+        ),
+        (
+            CommandId.EXPORT_RETRY,
+            ExportCommandObservation(None, False, None, None),
+            "export_retry_unavailable",
+        ),
+    ),
+)
+def test_export_state_gate_rejections_do_not_call_port_handlers(
+    command_id: CommandId,
+    observation: ExportCommandObservation,
+    expected_code: str,
+) -> None:
+    session = _ready_session(linked=True)
+    editing = _editing_for(session)
+    export = _export_for(session, observation)
+    context = _ready_context(session, timeline_editing=editing, export=export)
+    provider = _ContextProvider(context)
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+
+    result = router.dispatch(
+        CommandInvocation(
+            command_id,
+            session.state.session_id,
+            session.state.state_revision,
+            0,
+        )
+    )
+
+    assert result.status is CommandResultStatus.REJECTED
+    assert result.error is not None
+    assert result.error.code == expected_code
+    assert export.calls == ["observe"]
+    assert export.start_calls == []
+    assert provider.calls == 1
+
+
+@pytest.mark.parametrize(
+    ("command_id", "observation_a", "observation_b"),
+    (
+        (
+            CommandId.EXPORT_START,
+            ExportCommandObservation(None, False, None, None),
+            ExportCommandObservation("job-active", True, None, None),
+        ),
+        (
+            CommandId.EXPORT_RETRY,
+            ExportCommandObservation(None, False, "job-failed-a", None),
+            ExportCommandObservation(None, False, "job-failed-b", None),
+        ),
+        (
+            CommandId.EXPORT_OPEN_OUTPUT,
+            ExportCommandObservation(
+                None,
+                False,
+                None,
+                str(_absolute("output-a.mp4")),
+            ),
+            ExportCommandObservation(
+                None,
+                False,
+                None,
+                str(_absolute("output-b.mp4")),
+            ),
+        ),
+    ),
+)
+def test_export_target_change_between_a_and_b_is_stale_without_side_effect(
+    command_id: CommandId,
+    observation_a: ExportCommandObservation,
+    observation_b: ExportCommandObservation,
+) -> None:
+    session = _ready_session(linked=True)
+    editing = _editing_for(session)
+    export_a = _export_for(session, observation_a)
+    export_b = _export_for(session, observation_b)
+    provider = _ContextProvider(
+        _ready_context(session, timeline_editing=editing, export=export_a),
+        _ready_context(session, timeline_editing=editing, export=export_b),
+    )
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+
+    result = router.dispatch(
+        CommandInvocation(
+            command_id,
+            session.state.session_id,
+            session.state.state_revision,
+            0,
+        )
+    )
+
+    assert result.status is CommandResultStatus.COMMAND_STATE_STALE
+    assert result.error is not None
+    assert result.error.code == "command_state_stale"
+    assert result.effect is None
+    assert export_a.calls == export_b.calls == ["observe"]
+    assert export_a.start_calls == export_b.start_calls == []
+    assert provider.calls == 2
+
+
+def test_export_open_output_uses_only_b_path_and_revalidates_absolute_path(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session = _ready_session(linked=True)
+    editing = _editing_for(session)
+    output_a = str(_absolute("open-a.mp4"))
+    output_b = str(_absolute("open-b.mp4"))
+    events: list[str] = []
+    export_a = _export_for(
+        session,
+        ExportCommandObservation(None, False, None, output_a),
+        name="a",
+        events=events,
+    )
+    export_b = _export_for(
+        session,
+        ExportCommandObservation(None, False, None, output_b),
+        name="b",
+        events=events,
+    )
+    snapshot = _gate_snapshot(
+        session_id=session.state.session_id,
+        document_revision=session.state.state_revision,
+        command_revision=0,
+    )
+    _force_router_snapshot(monkeypatch, snapshot)
+    absolute_checks: list[tuple[object, str]] = []
+    original_absolute_path = command_router._absolute_path
+
+    def recording_absolute_path(value: object, field: str) -> Path:
+        absolute_checks.append((value, field))
+        return original_absolute_path(value, field)
+
+    monkeypatch.setattr(
+        command_router,
+        "_absolute_path",
+        recording_absolute_path,
+    )
+    provider = _ContextProvider(
+        _ready_context(session, timeline_editing=editing, export=export_a),
+        _ready_context(session, timeline_editing=editing, export=export_b),
+    )
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+
+    result = router.dispatch(
+        _gate_invocation(CommandId.EXPORT_OPEN_OUTPUT, snapshot)
+    )
+
+    assert result.status is CommandResultStatus.EFFECT_REQUIRED
+    assert result.snapshot is snapshot
+    assert result.effect == CommandShellEffect(
+        CommandShellEffectKind.OPEN_OUTPUT,
+        output_path=Path(output_b),
+    )
+    assert result.error is result.dialog is result.continuation is None
+    assert events == ["a.observe", "b.observe"]
+    assert export_a.calls == export_b.calls == ["observe"]
+    assert [
+        value
+        for value, field in absolute_checks
+        if field == "export observation output_path"
+    ] == [output_a, output_b, output_b]
+    assert provider.calls == 2
+
+
+def test_export_open_output_relative_b_path_raises_without_effect_or_c() -> None:
+    session = _ready_session(linked=True)
+    editing = _editing_for(session)
+    export_a = _export_for(
+        session,
+        ExportCommandObservation(
+            None,
+            False,
+            None,
+            str(_absolute("valid-output.mp4")),
+        ),
+    )
+    export_b = _export_for(
+        session,
+        ExportCommandObservation(None, False, None, "relative/output.mp4"),
+    )
+    provider = _ContextProvider(
+        _ready_context(session, timeline_editing=editing, export=export_a),
+        _ready_context(session, timeline_editing=editing, export=export_b),
+    )
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+
+    with pytest.raises(ValueError, match="must be an absolute path"):
+        router.dispatch(
+            CommandInvocation(
+                CommandId.EXPORT_OPEN_OUTPUT,
+                session.state.session_id,
+                session.state.state_revision,
+                0,
+            )
+        )
+
+    assert export_a.calls == export_b.calls == ["observe"]
+    assert provider.calls == 2
+
+
+def test_export_open_output_rejects_payload_path_before_snapshot_b() -> None:
+    session = _ready_session(linked=True)
+    editing = _editing_for(session)
+    export = _export_for(
+        session,
+        ExportCommandObservation(
+            None,
+            False,
+            None,
+            str(_absolute("completed-output.mp4")),
+        ),
+    )
+    provider = _ContextProvider(
+        _ready_context(session, timeline_editing=editing, export=export)
+    )
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+
+    result = router.dispatch(
+        CommandInvocation(
+            CommandId.EXPORT_OPEN_OUTPUT,
+            session.state.session_id,
+            session.state.state_revision,
+            0,
+            ExportStartCommandPayload(_absolute("qt-submitted.mp4"), False),
+        )
+    )
+
+    assert result.status is CommandResultStatus.REJECTED
+    assert result.error is not None
+    assert result.error.code == "command_payload_invalid"
+    assert result.effect is None
+    assert export.calls == ["observe"]
+    assert provider.calls == 1
 
 
 def _timeline_interaction(selected_clip_id: str | None) -> CommandInteractionContext:

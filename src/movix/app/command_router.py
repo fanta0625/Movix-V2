@@ -577,9 +577,15 @@ class CommandRouter:
                 projection_b,
                 gate_b.route,
             )
+        if gate_b.route.owner is _CommandRouteOwner.EXPORT:
+            return self._dispatch_export(
+                invocation,
+                projection_b,
+                gate_b.route,
+            )
         raise NotImplementedError(
             f"Command route {invocation.command_id.value} is not implemented "
-            "at the internal D2b2b2b checkpoint"
+            "at the internal D2b2b3 checkpoint"
         )
 
     def _dispatch_editing(
@@ -742,6 +748,103 @@ class CommandRouter:
             CommandResultStatus.EXECUTED,
             invocation.command_id,
             projection_c.snapshot,
+        )
+
+    def _dispatch_export(
+        self,
+        invocation: CommandInvocation,
+        projection: _FreshCommandProjection,
+        route: _CommandRoute,
+    ) -> CommandResult:
+        export = projection.context.export
+        observation = projection.export
+        if export is None or observation is None:
+            return _router_rejection(
+                invocation,
+                projection.snapshot,
+                _COMMAND_OWNER_UNAVAILABLE_CODE,
+                "Export owner is not available in the current lifecycle",
+            )
+
+        if route.target is _CommandRouteTarget.EXPORT_OPEN_OUTPUT:
+            if observation.output_path is None:
+                return _router_rejection(
+                    invocation,
+                    projection.snapshot,
+                    _COMMAND_OWNER_UNAVAILABLE_CODE,
+                    "Export output is not available in the current lifecycle",
+                )
+            output_path = _absolute_path(
+                observation.output_path,
+                "export observation output_path",
+            )
+            return CommandResult(
+                CommandResultStatus.EFFECT_REQUIRED,
+                invocation.command_id,
+                projection.snapshot,
+                effect=CommandShellEffect(
+                    CommandShellEffectKind.OPEN_OUTPUT,
+                    output_path=output_path,
+                ),
+            )
+
+        if route.target is _CommandRouteTarget.EXPORT_START:
+            payload = invocation.payload
+            if payload is None:
+                return CommandResult(
+                    CommandResultStatus.DIALOG_REQUIRED,
+                    invocation.command_id,
+                    projection.snapshot,
+                    dialog=CommandDialogRequest(
+                        CommandDialogKind.EXPORT_TARGET,
+                        invocation.command_id,
+                    ),
+                )
+            if not isinstance(payload, ExportStartCommandPayload):
+                raise AssertionError(
+                    "export start gate must provide its typed payload"
+                )
+            owner_result = export.start(
+                target=payload.target,
+                replace_existing=payload.replace_existing,
+            )
+        elif route.target is _CommandRouteTarget.EXPORT_CANCEL:
+            owner_result = export.cancel()
+        elif route.target is _CommandRouteTarget.EXPORT_RETRY:
+            owner_result = export.retry()
+        else:
+            raise AssertionError("export route target has no handler implementation")
+
+        if owner_result is not None and not isinstance(
+            owner_result,
+            CommandOwnerError,
+        ):
+            raise TypeError(
+                "CommandExportPort mutation handlers must return "
+                "CommandOwnerError or None"
+            )
+        if owner_result is not None and owner_result.owner != "export":
+            raise TypeError(
+                "CommandExportPort mutation errors must use the export owner"
+            )
+
+        projection_c = self._fresh_projection()
+        if owner_result is not None:
+            return CommandResult(
+                CommandResultStatus.OWNER_ERROR,
+                invocation.command_id,
+                projection_c.snapshot,
+                error=owner_result,
+            )
+        return CommandResult(
+            CommandResultStatus.PENDING,
+            invocation.command_id,
+            projection_c.snapshot,
+            continuation=CommandContinuation(
+                CommandContinuationKind.EXPORT_JOB,
+                invocation.command_id,
+                projection_c.snapshot.session_id,
+            ),
         )
 
     def _fresh_projection(self) -> _FreshCommandProjection:

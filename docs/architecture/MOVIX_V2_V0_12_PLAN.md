@@ -3,8 +3,8 @@
 ## 1. 文档状态
 
 - 状态：设计已于 2026-07-17 经战略总对话确认。
-- 实施授权：2026-07-18已按批次授权并实施v0.12.2 Batch A“Project snapshot与storage基础”、Batch B1“DocumentSession基础、New/Open与完整dirty”、Batch B2a“SAVING状态、持久mutation前置门禁与canonical Save”和Batch B2b“Save As publication”；2026-07-19已授权并实施Batch C1“Close Project状态流与dirty decision gate”、Batch C2a“Close Project child coordinator lifecycle”、Batch C2b“Application Exit / CLOSED与active export wait/cancel lifecycle”、Batch C2c1“共享New/Open document switch lifecycle与核心publication安全边界”、Batch C2c2“真实coordinator document switch集成与对抗性硬化”、Batch D1a“command-state契约锁定”及Batch D1b“纯app command-state实现”，并授权Batch D2a只做“command router契约锁定”；2026-07-20已授权并完成Batch D2b1“internal router foundation”、Batch D2b2a“fresh context/snapshot runtime”、Batch D2b2b1“dispatch gate/纯shell effects”、Batch D2b2b2a“四条editing route/post-handler projection”与Batch D2b2b2b“三条preview route/post-handler projection”。完整C2c、D1、D2b1、D2b2b1与D2b2b2已完成；D2b2b3及后续Command Router、Qt产品壳与其他Batch仍须后续明确授权。本计划的确认本身不授权D2b2b3至D2b2d、其他Python/Qt实现、依赖变更或Git提交。
-- 子阶段状态：v0.12.1 已于2026-07-17完成推荐设计并经用户审阅接受；v0.12.2实现前Document Lifecycle契约与新工程`FrameRate(30, 1)`政策已确认。Batch A至D2b2b2b已按各自受限范围实施；D2b2b2已完成四条editing route与三条preview route，后者只使用B owner/B `requested_playing`并在合法成功或`PlaybackError`后返回Snapshot C。最终自动基线见`docs/PROJECT_CONTEXT.md`。完整C2c、D1、D2b1、D2b2b1与D2b2b2已完成；D2b2b3是下一实施批次，export/document handler、continuation registry、23项公共提交、Qt产品壳、QAction、`QMainWindow.closeEvent`和v0.12.2整体尚未完成；Light/Dark、DPI和真实窗口手感留待对应实现后人工验收。
+- 实施授权：2026-07-18已按批次授权并实施v0.12.2 Batch A“Project snapshot与storage基础”、Batch B1“DocumentSession基础、New/Open与完整dirty”、Batch B2a“SAVING状态、持久mutation前置门禁与canonical Save”和Batch B2b“Save As publication”；2026-07-19已授权并实施Batch C1“Close Project状态流与dirty decision gate”、Batch C2a“Close Project child coordinator lifecycle”、Batch C2b“Application Exit / CLOSED与active export wait/cancel lifecycle”、Batch C2c1“共享New/Open document switch lifecycle与核心publication安全边界”、Batch C2c2“真实coordinator document switch集成与对抗性硬化”、Batch D1a“command-state契约锁定”及Batch D1b“纯app command-state实现”，并授权Batch D2a只做“command router契约锁定”；2026-07-20已授权并完成Batch D2b1“internal router foundation”、Batch D2b2a“fresh context/snapshot runtime”、Batch D2b2b1“dispatch gate/纯shell effects”、Batch D2b2b2a“四条editing route/post-handler projection”、Batch D2b2b2b“三条preview route/post-handler projection”与Batch D2b2b3“四条remaining export routes”。完整C2c、D1、D2b1、D2b2b1、D2b2b2与D2b2b已完成；D2b2c及后续Command Router、Qt产品壳与其他Batch仍须后续明确授权。本计划的确认本身不授权D2b2c至D2b2d、其他Python/Qt实现、依赖变更或Git提交。
+- 子阶段状态：v0.12.1 已于2026-07-17完成推荐设计并经用户审阅接受；v0.12.2实现前Document Lifecycle契约与新工程`FrameRate(30, 1)`政策已确认。Batch A至D2b2b3已按各自受限范围实施；D2b2b已完成纯shell、editing、preview与export routes，export mutation只使用B port并在合法成功或owner error后返回Snapshot C，Start dialog/Open Output返回Snapshot B。最终自动基线见`docs/PROJECT_CONTEXT.md`。完整C2c、D1、D2b1、D2b2b1、D2b2b2与D2b2b已完成；D2b2c是下一实施批次，document handler、continuation registry、23项公共提交、Qt产品壳、QAction、`QMainWindow.closeEvent`和v0.12.2整体尚未完成；Light/Dark、DPI和真实窗口手感留待对应实现后人工验收。
 - 前置状态：v0.1–v0.11 均已完成；v0.11.3 与 v0.11 已于 2026-07-16 完成自动、真实导出和 Windows 交互人工验收。
 - 阶段重划：v0.12 不承担正式发布、安装包、签名、升级渠道、受控发行 runtime 或发布法律审批。上述内容整体延后到用户明确决定正式发布时的独立阶段。
 - 真实来源：产品与架构边界以当前 Product/Architecture 文档及 ADR 为准；公开格式和行为以长期契约与契约测试为准；当前实现以代码与测试结果为准；当前阶段状态以 `docs/PROJECT_CONTEXT.md` 为准。
@@ -850,11 +850,11 @@ v0.12.2评审和实现应逐项验收：
 
 本节已经固定主窗口、默认布局、尺寸/缩放/折叠、区域职责、菜单/Toolbar/快捷键、主链路、状态/恢复、焦点/选择、反馈层级、长任务、状态所有权、跨平台/DPI和v0.12.2验收条件。
 
-v0.12.1 已完成并经用户审阅接受，满足进入 v0.12.2 纯设计评审的条件。Light/Dark、DPI 和真实窗口手感属于实现后的人工验收，不阻塞设计授权；后续Batch A至Batch D2b2b2b已按各自受限范围获得单独授权并实施，完整C2c、D1、D2b1、D2b2b1与D2b2b2已完成，v0.12.2其余实现仍须继续按批次授权。
+v0.12.1 已完成并经用户审阅接受，满足进入 v0.12.2 纯设计评审的条件。Light/Dark、DPI 和真实窗口手感属于实现后的人工验收，不阻塞设计授权；后续Batch A至Batch D2b2b3已按各自受限范围获得单独授权并实施，完整C2c、D1、D2b1、D2b2b1、D2b2b2与D2b2b已完成，v0.12.2其余实现仍须继续按批次授权。
 
 ### 11.2 v0.12.2 产品外壳、主题与工程生命周期
 
-当前状态：实现前设计已于2026-07-17经用户审阅通过，Document lifecycle与command-state见`../app/DOCUMENT_LIFECYCLE_V0_1.md`，Command Router计划契约见`../app/COMMAND_ROUTING_V0_1.md`；新工程固定`30/1`已确认。Batch A至D2b2b1已按受限范围落地；2026-07-20 Batch D2b2b2a完成四条editing route，Batch D2b2b2b完成三条preview route，二者均在handler后fresh project得到Snapshot C，D2b2b2整体完成。完整C2c、D1、D2b1、D2b2b1与D2b2b2已完成；下一实施批次为D2b2b3，`continue_pending()`、export/document handler、continuation registry、23项公共提交和Qt产品壳仍未实现。
+当前状态：实现前设计已于2026-07-17经用户审阅通过，Document lifecycle与command-state见`../app/DOCUMENT_LIFECYCLE_V0_1.md`，Command Router计划契约见`../app/COMMAND_ROUTING_V0_1.md`；新工程固定`30/1`已确认。Batch A至D2b2b1已按受限范围落地；2026-07-20 Batch D2b2b2完成四条editing route和三条preview route，Batch D2b2b3完成四条remaining export route，D2b2b整体完成。完整C2c、D1、D2b1、D2b2b1、D2b2b2与D2b2b已完成；下一实施批次为D2b2c，`continue_pending()`、六条document/application handler、continuation registry、23项公共提交和Qt产品壳仍未实现。
 
 #### 11.2.1 实现前设计评审结论
 
@@ -914,7 +914,7 @@ Batch D1a已把command-state锁定为批量不可变projection，D1b已按该契
 
 #### 11.2.2 经授权后的实现范围
 
-前置门槛中，v0.12.1设计审阅、app长期契约审阅和新工程edit rate产品决定均已满足；Batch A至D2b2b1已分别获得授权并实施，Batch D2b2b2又已按受限范围完成四条editing route、三条preview route与post-handler projection。完整C2c、D1、D2b1、D2b2b1与D2b2b2已完成；D2b2b3、E、Qt产品壳及本节其余范围仍须继续按批次明确授权，v0.12.2整体仍未完成。
+前置门槛中，v0.12.1设计审阅、app长期契约审阅和新工程edit rate产品决定均已满足；Batch A至D2b2b1已分别获得授权并实施，Batch D2b2b2又已按受限范围完成四条editing route、三条preview route与post-handler projection，Batch D2b2b3完成四条export route及相应B/C projection。完整C2c、D1、D2b1、D2b2b1、D2b2b2与D2b2b已完成；D2b2c、E、Qt产品壳及本节其余范围仍须继续按批次明确授权，v0.12.2整体仍未完成。
 
 范围：
 
@@ -940,8 +940,8 @@ D2b1已经完成；D2b2的检查点只控制实施长度、不改变最终行为
 3. **D2b2b1 dispatch gate与纯shell effects（已完成）**：实现参数类型检查、Snapshot A/B两次fresh gate和`view.media_panel`、`view.theme_light`、`view.theme_dark`、`export.open_panel`、`help.about`五条纯shell effect；合法cancel及其他early gate只resolve一次，成功effect使用B context/B Snapshot且恰好resolve两次；尚未授权route在owner调用前由内部检查点保护，该保护不是公共行为。新增16个测试函数、30个收集用例；定向425 passed、全量1479 passed且0 skipped；
 4. **D2b2b2a editing routes（已完成）**：四条route调用projection B的真实`TimelineEditCoordinator`，Delete/Split重新读取B selection、Core item/link和preview `video_time`；handler成功或Core/Editing结构化失败后第三次fresh project得到Snapshot C。新增14个测试函数、28个收集用例，定向453 passed；最终全量基线见`PROJECT_CONTEXT.md`；
 5. **D2b2b2b preview routes（已完成，D2b2b2整体完成）**：三条route只调用projection B的`AVPreviewCoordinator`；toggle以B `requested_playing`选择play/pause，begin调用`seek(Time.zero())`，retry沿用ERROR gate，成功和合法`PlaybackError`后均fresh project得到Snapshot C。新增11个测试函数、21个收集用例，定向474 passed、全量1528 passed且0 skipped；
-6. **D2b2b3 remaining export routes（下一批）**：实现`export.start/cancel/retry/open_output`四条剩余export route；
-7. **D2b2c New/Open/Save/Save As（未开始）**：实现四类document route及document-switch continuation；
+6. **D2b2b3 remaining export routes（已完成，D2b2b整体完成）**：四条route只使用projection B的fresh session-bound `CommandExportPort`及B observation；Start dialog/Open Output effect返回B且不生成C，Start/Cancel/Retry成功提交返回无token的`PENDING/EXPORT_JOB + Snapshot C`，export owner error字段原样保留并返回C，port返回违约与未知异常不伪造结果。新增14个测试函数、22个收集用例，定向496 passed、全量1550 passed且0 skipped；
+7. **D2b2c New/Open/Save/Save As（下一批）**：实现四类document route及document-switch continuation；
 8. **D2b2d Close/Exit与公共提交（未开始）**：实现剩余document route、continuation、post-handler projection，并在完整handler/owner error测试通过后一次性公开全部23个计划名称，同步`APP_PYTHON_API_V0_1.md`与阶段状态。
 
 拆分不是功能扩张。`CommandRouteContext`持有具体Document/editing/preview owner，完整dispatch又要求真实handler与post-handler Snapshot，因此当前受限`CommandRouter`仍只存在于owner module且不是完整router；D2不实现Qt或CanvasSessionState。产品composition、私有export adapter、QAction/dialog/Panel/theme/About/Open Output和真实窗口验收仍属于E；D2b2完整完成前23个名称均不是当前API，不能声称`CommandRouter`是当前公共可执行API，也不得标记D2完成。
@@ -1071,4 +1071,4 @@ v0.12 的总边界是桌面产品 UI、工程生命周期和错误恢复，不�
 6. Windows/Linux 保持同一平台无关语义并完成开发兼容验证，但不做安装包或正式支持声明。
 7. 转场、特效、关键帧、通用 render graph、插件系统和 QML 均不属于 v0.12。
 8. 正式发布所需的系统版本、渠道、installer、签名、PySide6 许可和受控媒体 runtime 全部延后。
-9. v0.12.1已审阅接受；v0.12.2实现前Document Lifecycle契约与新工程30/1政策也已审阅确认；当前Batch A至D2b2b2b已实施，完整C2c、D1、D2b1、D2b2b1与D2b2b2已完成，Batch D2a契约及D2b2a snapshot runtime也已完成。D2b2b3至D2b2d的export/document handler、continuation registry、23项公共提交、Qt产品壳、`QMainWindow.closeEvent`等v0.12.2其余代码仍须后续明确授权；D2b2、D2、完整DocumentSession与v0.12.2均未完成。
+9. v0.12.1已审阅接受；v0.12.2实现前Document Lifecycle契约与新工程30/1政策也已审阅确认；当前Batch A至D2b2b3已实施，完整C2c、D1、D2b1、D2b2b1、D2b2b2与D2b2b已完成，Batch D2a契约及D2b2a snapshot runtime也已完成。D2b2c至D2b2d的document handler、continuation registry、23项公共提交、Qt产品壳、`QMainWindow.closeEvent`等v0.12.2其余代码仍须后续明确授权；D2b2、D2、完整DocumentSession与v0.12.2均未完成。
