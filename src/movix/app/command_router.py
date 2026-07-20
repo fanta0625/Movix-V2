@@ -30,6 +30,7 @@ from .document_session import (
     DocumentSourceKind,
     DocumentState,
     DocumentStatus,
+    ExitApplicationRequest,
     ExitExportAction,
     NewProjectRequest,
     OpenProjectRequest,
@@ -557,6 +558,9 @@ class _DocumentContinuationRecord:
             CommandContinuationKind.CLOSE_PROJECT: {
                 CommandId.DOCUMENT_CLOSE,
             },
+            CommandContinuationKind.EXIT_APPLICATION: {
+                CommandId.APPLICATION_EXIT,
+            },
         }
         if self.purpose not in command_ids:
             raise ValueError("document continuation purpose is invalid")
@@ -659,9 +663,14 @@ class CommandRouter:
             and gate_b.route.target is _CommandRouteTarget.DOCUMENT_CLOSE
         ):
             return self._dispatch_document_close(invocation, projection_b)
-        raise NotImplementedError(
-            f"Command route {invocation.command_id.value} is not implemented "
-            "at the internal D2b2d1 checkpoint"
+        if (
+            gate_b.route.owner is _CommandRouteOwner.DOCUMENT
+            and gate_b.route.target is _CommandRouteTarget.APPLICATION_EXIT
+        ):
+            return self._dispatch_application_exit(invocation, projection_b)
+        raise AssertionError(
+            f"Command route {invocation.command_id.value} has no dispatch "
+            "implementation"
         )
 
     def continue_pending(
@@ -705,6 +714,11 @@ class CommandRouter:
                 invocation,
                 projection_a,
                 record,
+            )
+        if record.purpose is CommandContinuationKind.EXIT_APPLICATION:
+            raise NotImplementedError(
+                "EXIT_APPLICATION continuation is not implemented at the "
+                "internal D2b2d2a checkpoint"
             )
         raise AssertionError("document continuation purpose has no implementation")
 
@@ -872,6 +886,7 @@ class CommandRouter:
         expected_status = {
             CommandContinuationKind.DOCUMENT_SWITCH: DocumentStatus.OPENING,
             CommandContinuationKind.CLOSE_PROJECT: DocumentStatus.CLOSING,
+            CommandContinuationKind.EXIT_APPLICATION: DocumentStatus.CLOSING,
         }.get(record.purpose)
         return (
             expected_status is not None
@@ -896,6 +911,7 @@ class CommandRouter:
             in {
                 CommandContinuationKind.DOCUMENT_SWITCH,
                 CommandContinuationKind.CLOSE_PROJECT,
+                CommandContinuationKind.EXIT_APPLICATION,
             }
             and invocation.command_id in _CONTINUATION_COMMAND_IDS[record.purpose]
         )
@@ -1202,6 +1218,135 @@ class CommandRouter:
             ),
         )
 
+    def _dispatch_application_exit(
+        self,
+        invocation: CommandInvocation,
+        projection: _FreshCommandProjection,
+    ) -> CommandResult:
+        document_session = projection.context.document_session
+        document_state = projection.document_state
+        payload = invocation.payload
+
+        if isinstance(payload, SaveAsCommandPayload):
+            if (
+                not document_state.is_dirty
+                or document_state.source_kind
+                not in {
+                    DocumentSourceKind.LEGACY,
+                    DocumentSourceKind.RECOVERED,
+                }
+            ):
+                return _payload_rejection(invocation, projection.snapshot)
+            if payload.source_project_revision != document_state.project_revision:
+                return _save_as_target_dialog_result(invocation, projection)
+            request = SaveAsProjectRequest(
+                payload.target,
+                replace_existing=payload.replace_existing,
+            )
+            return self._save_document_for_reinvoke(
+                invocation,
+                lambda: document_session.save_project_as(request),
+            )
+
+        if payload is not None and not isinstance(
+            payload,
+            ExitApplicationCommandPayload,
+        ):
+            raise AssertionError(
+                "Application Exit gate must provide ExitApplicationCommandPayload"
+            )
+
+        active_export_action = (
+            None if payload is None else payload.active_export_action
+        )
+        active_export_job_id = (
+            None if payload is None else payload.active_export_job_id
+        )
+        fresh_export_job_id = (
+            None if projection.export is None else projection.export.active_job_id
+        )
+        if fresh_export_job_id is not None and (
+            active_export_action is None
+            or active_export_job_id != fresh_export_job_id
+        ):
+            return _exit_export_dialog_result(
+                invocation,
+                projection,
+                export_job_id=fresh_export_job_id,
+            )
+
+        dirty_action = None if payload is None else payload.dirty_action
+        dirty_project_revision = (
+            None if payload is None else payload.dirty_project_revision
+        )
+        if not document_state.is_dirty:
+            if dirty_action is not None or dirty_project_revision is not None:
+                return _payload_rejection(invocation, projection.snapshot)
+            discard_dirty = False
+        else:
+            if dirty_action is None or dirty_project_revision is None:
+                return _document_dirty_dialog_result(invocation, projection)
+            if dirty_project_revision != document_state.project_revision:
+                return _document_dirty_dialog_result(invocation, projection)
+            if dirty_action is DocumentDirtyAction.SAVE:
+                if document_state.source_kind is DocumentSourceKind.CANONICAL:
+                    return self._save_document_for_reinvoke(
+                        invocation,
+                        document_session.save_project,
+                    )
+                if document_state.source_kind in {
+                    DocumentSourceKind.LEGACY,
+                    DocumentSourceKind.RECOVERED,
+                }:
+                    return _save_as_target_dialog_result(invocation, projection)
+                raise AssertionError("dirty document must have a source kind")
+            if dirty_action is not DocumentDirtyAction.DISCARD:
+                raise AssertionError("dirty action is not implemented")
+            discard_dirty = True
+
+        request = ExitApplicationRequest(
+            discard_dirty=discard_dirty,
+            active_export_action=active_export_action,
+        )
+        try:
+            owner_result = document_session.exit_application(request)
+        except DocumentSessionError as error:
+            projection_c = self._fresh_projection()
+            if (
+                error.code is DocumentSessionErrorCode.CHILD_CLOSE_PENDING
+                and projection_c.document_state.status is DocumentStatus.CLOSING
+            ):
+                return self._exit_application_pending_result(
+                    invocation,
+                    projection_c,
+                    error=error,
+                )
+            return _owner_error_result(invocation, projection_c.snapshot, error)
+
+        if not isinstance(owner_result, DocumentState):
+            raise TypeError(
+                "DocumentSession Application Exit handler must return DocumentState"
+            )
+        projection_c = self._fresh_projection()
+        if owner_result != projection_c.document_state:
+            raise RuntimeError(
+                "DocumentSession Application Exit result does not match the fresh "
+                "projection"
+            )
+        if projection_c.document_state.status is DocumentStatus.CLOSING:
+            return self._exit_application_pending_result(invocation, projection_c)
+        if projection_c.document_state.status is not DocumentStatus.CLOSED:
+            raise RuntimeError(
+                "DocumentSession Application Exit handler must project CLOSING or "
+                "CLOSED"
+            )
+        return CommandResult(
+            CommandResultStatus.EFFECT_REQUIRED,
+            invocation.command_id,
+            projection_c.snapshot,
+            effect=CommandShellEffect(CommandShellEffectKind.CLOSE_APPLICATION),
+        )
+
     def _document_switch_pending_result(
         self,
         invocation: CommandInvocation,
@@ -1270,6 +1415,42 @@ class CommandRouter:
             purpose=CommandContinuationKind.CLOSE_PROJECT,
         )
 
+    def _exit_application_pending_result(
+        self,
+        invocation: CommandInvocation,
+        projection: _FreshCommandProjection,
+        *,
+        error: DocumentSessionError | None = None,
+    ) -> CommandResult:
+        if projection.snapshot.session_id != invocation.session_id:
+            raise RuntimeError(
+                "Application Exit session identity changed before continuation "
+                "installation"
+            )
+        continuation_id = self._install_exit_application_continuation(projection)
+        return CommandResult(
+            CommandResultStatus.PENDING,
+            invocation.command_id,
+            projection.snapshot,
+            error=None if error is None else _owner_error(error),
+            continuation=CommandContinuation(
+                CommandContinuationKind.EXIT_APPLICATION,
+                invocation.command_id,
+                projection.snapshot.session_id,
+                continuation_id,
+            ),
+        )
+
+    def _install_exit_application_continuation(
+        self,
+        projection: _FreshCommandProjection,
+    ) -> str:
+        return self._install_document_continuation(
+            CommandId.APPLICATION_EXIT,
+            projection,
+            purpose=CommandContinuationKind.EXIT_APPLICATION,
+        )
+
     def _install_document_continuation(
         self,
         command_id: CommandId,
@@ -1280,6 +1461,7 @@ class CommandRouter:
         required_status = {
             CommandContinuationKind.DOCUMENT_SWITCH: DocumentStatus.OPENING,
             CommandContinuationKind.CLOSE_PROJECT: DocumentStatus.CLOSING,
+            CommandContinuationKind.EXIT_APPLICATION: DocumentStatus.CLOSING,
         }.get(purpose)
         if required_status is None:
             raise ValueError("document continuation purpose is not routable")
@@ -2009,6 +2191,24 @@ def _document_dirty_dialog_result(
             CommandDialogKind.DOCUMENT_DIRTY,
             invocation.command_id,
             document_project_revision=projection.document_state.project_revision,
+        ),
+    )
+
+
+def _exit_export_dialog_result(
+    invocation: CommandInvocation,
+    projection: _FreshCommandProjection,
+    *,
+    export_job_id: str,
+) -> CommandResult:
+    return CommandResult(
+        CommandResultStatus.DIALOG_REQUIRED,
+        invocation.command_id,
+        projection.snapshot,
+        dialog=CommandDialogRequest(
+            CommandDialogKind.EXIT_EXPORT,
+            invocation.command_id,
+            export_job_id=export_job_id,
         ),
     )
 

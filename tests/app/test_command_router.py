@@ -58,6 +58,7 @@ from movix.app.document_session import (
     DocumentSourceKind,
     DocumentState,
     DocumentStatus,
+    ExitApplicationRequest,
     ExitExportAction,
     NewProjectRequest,
     OpenProjectRequest,
@@ -247,8 +248,14 @@ class _ContextProvider:
 
 
 class _LiveDocumentContextProvider:
-    def __init__(self, session: DocumentSession) -> None:
+    def __init__(
+        self,
+        session: DocumentSession,
+        *,
+        export: object | None = None,
+    ) -> None:
         self._session = session
+        self._export = export
         self.calls = 0
 
     def resolve(self) -> CommandRouteContext:
@@ -262,7 +269,9 @@ class _LiveDocumentContextProvider:
             document_session=self._session,
             timeline_editing=timeline_editing,
             preview=None,
-            export=None,
+            export=(
+                None if self._session.current_project is None else self._export
+            ),
             interaction=_interaction(),
         )
 
@@ -3458,56 +3467,21 @@ def test_dispatch_shell_routes_do_not_call_any_owner_mutation(
     assert provider.calls == 2
 
 
-def test_dispatch_remaining_routes_are_an_owner_free_checkpoint(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    command_id = CommandId.APPLICATION_EXIT
-    snapshot = _gate_snapshot(
-        session_id=None,
-        document_revision=0,
-        command_revision=0,
-    )
-    monkeypatch.setattr(
-        CommandStateCoordinator,
-        "project",
-        lambda self, **kwargs: snapshot,
-    )
+def test_application_exit_dispatch_replaces_the_old_route_checkpoint() -> None:
     session = _document_session()
-    provider = _ContextProvider(
-        _no_document_context(session),
-        _no_document_context(session),
-    )
+    provider = _LiveDocumentContextProvider(session)
     router = CommandRouter(
         command_state=_command_state(),
         context_provider=provider,
     )
-    owner_calls: list[str] = []
+    result = router.dispatch(CommandInvocation(CommandId.APPLICATION_EXIT, None, 0, 0))
 
-    def unexpected_document_call(*args, **kwargs):
-        owner_calls.append("document")
-        raise AssertionError("document owner must not be called")
-
-    for method_name in (
-        "new_project",
-        "open_project",
-        "close_project",
-        "save_project",
-        "save_project_as",
-        "exit_application",
-    ):
-        monkeypatch.setattr(
-            DocumentSession,
-            method_name,
-            unexpected_document_call,
-        )
-
-    with pytest.raises(NotImplementedError, match="D2b2d1 checkpoint"):
-        router.dispatch(
-            CommandInvocation(command_id, None, 0, 0)
-        )
-
-    assert owner_calls == []
-    assert provider.calls == 2
+    assert result.status is CommandResultStatus.EFFECT_REQUIRED
+    assert result.effect == CommandShellEffect(
+        CommandShellEffectKind.CLOSE_APPLICATION
+    )
+    assert session.state.status is DocumentStatus.CLOSED
+    assert provider.calls == 3
 
 
 def test_dispatch_export_start_dialog_uses_b_port_without_handler_or_c(
@@ -7131,9 +7105,17 @@ def test_document_continuation_record_is_private_immutable_and_purpose_bound() -
         CommandContinuationKind.CLOSE_PROJECT,
     )
     assert close_record.purpose is CommandContinuationKind.CLOSE_PROJECT
-    with pytest.raises(ValueError, match="purpose"):
+    exit_record = record_type(
+        "c" * 32,
+        CommandId.APPLICATION_EXIT,
+        "session-1",
+        "operation-3",
+        CommandContinuationKind.EXIT_APPLICATION,
+    )
+    assert exit_record.purpose is CommandContinuationKind.EXIT_APPLICATION
+    with pytest.raises(ValueError, match="command_id"):
         record_type(
-            "c" * 32,
+            "d" * 32,
             CommandId.DOCUMENT_OPEN,
             "session-1",
             "operation-1",
@@ -8259,7 +8241,8 @@ def test_close_post_handler_projection_failure_propagates_without_token() -> Non
 
 
 class _DocumentLifecycleExport:
-    def __init__(self) -> None:
+    def __init__(self, *, active: bool = False) -> None:
+        self.active = active
         self.active_queries = 0
         self.cancel_calls = 0
         self.close_calls = 0
@@ -8267,7 +8250,7 @@ class _DocumentLifecycleExport:
     @property
     def has_active_job(self) -> bool:
         self.active_queries += 1
-        return False
+        return self.active
 
     def cancel(self) -> None:
         self.cancel_calls += 1
@@ -9616,3 +9599,1220 @@ def test_close_tokens_are_unique_and_never_reused_across_router_lifetime() -> No
     }
     assert first_preview.close_calls == 2
     assert second_preview.close_calls == 1
+
+
+# ---------------------------------------------------------------------------
+# Application Exit dispatch and EXIT_APPLICATION token installation (D2b2d2a)
+# ---------------------------------------------------------------------------
+
+
+def _active_exit_context(
+    session: DocumentSession,
+    *,
+    job_id: str | None,
+) -> tuple[_DocumentLifecycleExport, _ExportPort, _LiveDocumentContextProvider]:
+    lifecycle_export = _DocumentLifecycleExport(active=job_id is not None)
+    session_id = session.state.session_id
+    assert session_id is not None
+    session.attach_child_coordinators(
+        session_id=session_id,
+        export=lifecycle_export,
+    )
+    command_export = _export_for(
+        session,
+        ExportCommandObservation(
+            job_id,
+            job_id is not None,
+            None,
+            None,
+        ),
+    )
+    provider = _LiveDocumentContextProvider(session, export=command_export)
+    return lifecycle_export, command_export, provider
+
+
+@pytest.mark.parametrize("active_document", (False, True), ids=("none", "clean"))
+def test_exit_direct_closed_returns_close_application_effect_from_snapshot_c(
+    active_document: bool,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    if active_document:
+        session, _ = _document_route_session(
+            source_name="exit-direct-clean.movix",
+            source_kind=DocumentSourceKind.CANONICAL,
+            dirty=False,
+        )
+    else:
+        session = _document_session()
+    initial = session.state
+    requests: list[ExitApplicationRequest] = []
+    original = DocumentSession.exit_application
+
+    def record_exit(
+        self: DocumentSession,
+        request: ExitApplicationRequest,
+    ) -> DocumentState:
+        requests.append(request)
+        return original(self, request)
+
+    monkeypatch.setattr(DocumentSession, "exit_application", record_exit)
+    provider = _LiveDocumentContextProvider(session)
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+    result = router.dispatch(
+        CommandInvocation(
+            CommandId.APPLICATION_EXIT,
+            initial.session_id,
+            initial.state_revision,
+            0,
+        )
+    )
+
+    assert result.status is CommandResultStatus.EFFECT_REQUIRED
+    assert result.effect == CommandShellEffect(
+        CommandShellEffectKind.CLOSE_APPLICATION
+    )
+    assert result.snapshot.document_revision == session.state.state_revision
+    assert result.snapshot.document_revision > initial.state_revision
+    assert result.snapshot.session_id is None
+    assert result.error is result.dialog is result.continuation is None
+    assert requests == [ExitApplicationRequest(discard_dirty=False)]
+    assert session.state.status is DocumentStatus.CLOSED
+    assert router._continuation_registry == {}  # type: ignore[attr-defined]
+    assert provider.calls == 3
+
+
+def test_clean_exit_rejects_dirty_pair_without_calling_owner(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session, _ = _document_route_session(
+        source_name="exit-clean-dirty-pair.movix",
+        source_kind=DocumentSourceKind.CANONICAL,
+        dirty=False,
+    )
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("clean Exit must reject a dirty decision")
+
+    monkeypatch.setattr(DocumentSession, "exit_application", forbidden)
+    provider = _LiveDocumentContextProvider(session)
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+    result = router.dispatch(
+        CommandInvocation(
+            CommandId.APPLICATION_EXIT,
+            session.state.session_id,
+            session.state.state_revision,
+            0,
+            ExitApplicationCommandPayload(
+                DocumentDirtyAction.DISCARD,
+                session.state.project_revision,
+            ),
+        )
+    )
+
+    assert result.status is CommandResultStatus.REJECTED
+    assert result.error is not None
+    assert result.error.code == "command_payload_invalid"
+    assert session.state.status is DocumentStatus.READY
+    assert provider.calls == 2
+
+
+@pytest.mark.parametrize(
+    "document_case",
+    ("no_document", "clean_canonical", "dirty_canonical"),
+)
+def test_exit_save_as_payload_is_rejected_outside_dirty_legacy_recovered_phase(
+    document_case: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    if document_case == "no_document":
+        session = _document_session()
+    else:
+        session, _ = _document_route_session(
+            source_name=f"exit-save-as-invalid-{document_case}.movix",
+            source_kind=DocumentSourceKind.CANONICAL,
+            dirty=document_case == "dirty_canonical",
+        )
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("invalid Exit Save As phase must call no owner")
+
+    monkeypatch.setattr(DocumentSession, "save_project_as", forbidden)
+    monkeypatch.setattr(DocumentSession, "exit_application", forbidden)
+    provider = _LiveDocumentContextProvider(session)
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+    result = router.dispatch(
+        CommandInvocation(
+            CommandId.APPLICATION_EXIT,
+            session.state.session_id,
+            session.state.state_revision,
+            0,
+            SaveAsCommandPayload(
+                _absolute(f"{document_case}-exit-invalid-target.movix"),
+                False,
+                session.state.project_revision,
+            ),
+        )
+    )
+
+    assert result.status is CommandResultStatus.REJECTED
+    assert result.error is not None
+    assert result.error.code == "command_payload_invalid"
+    assert provider.calls == 2
+
+
+@pytest.mark.parametrize("revision_delta", (None, 1), ids=("missing", "stale"))
+def test_dirty_exit_missing_or_stale_decision_requests_fresh_dirty_dialog_b(
+    revision_delta: int | None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session, storage = _document_route_session(
+        source_name=f"exit-dirty-{revision_delta}.movix",
+        source_kind=DocumentSourceKind.CANONICAL,
+        dirty=True,
+    )
+    effects = storage.effects
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("dirty Exit dialog must not call an owner")
+
+    for method_name in ("save_project", "exit_application"):
+        monkeypatch.setattr(DocumentSession, method_name, forbidden)
+    provider = _LiveDocumentContextProvider(session)
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+    revision = session.state.project_revision
+    payload = (
+        None
+        if revision_delta is None
+        else ExitApplicationCommandPayload(
+            DocumentDirtyAction.DISCARD,
+            revision + revision_delta,
+        )
+    )
+    result = router.dispatch(
+        CommandInvocation(
+            CommandId.APPLICATION_EXIT,
+            session.state.session_id,
+            session.state.state_revision,
+            0,
+            payload,
+        )
+    )
+
+    assert result.status is CommandResultStatus.DIALOG_REQUIRED
+    assert result.dialog == CommandDialogRequest(
+        CommandDialogKind.DOCUMENT_DIRTY,
+        CommandId.APPLICATION_EXIT,
+        document_project_revision=revision,
+    )
+    assert result.snapshot.document_revision == session.state.state_revision
+    assert session.state.is_dirty
+    assert storage.effects == effects
+    assert provider.calls == 2
+
+
+def test_dirty_exit_discard_constructs_exact_request(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session, storage = _document_route_session(
+        source_name="exit-discard.movix",
+        source_kind=DocumentSourceKind.CANONICAL,
+        dirty=True,
+    )
+    effects = storage.effects
+    requests: list[ExitApplicationRequest] = []
+    original = DocumentSession.exit_application
+
+    def record_exit(
+        self: DocumentSession,
+        request: ExitApplicationRequest,
+    ) -> DocumentState:
+        requests.append(request)
+        return original(self, request)
+
+    monkeypatch.setattr(DocumentSession, "exit_application", record_exit)
+    provider = _LiveDocumentContextProvider(session)
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+    result = router.dispatch(
+        CommandInvocation(
+            CommandId.APPLICATION_EXIT,
+            session.state.session_id,
+            session.state.state_revision,
+            0,
+            ExitApplicationCommandPayload(
+                DocumentDirtyAction.DISCARD,
+                session.state.project_revision,
+            ),
+        )
+    )
+
+    assert result.status is CommandResultStatus.EFFECT_REQUIRED
+    assert requests == [ExitApplicationRequest(discard_dirty=True)]
+    assert session.state.status is DocumentStatus.CLOSED
+    assert storage.effects == effects
+    assert provider.calls == 3
+
+
+def test_dirty_canonical_exit_save_reinvokes_before_exit_or_cancel(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session, storage = _document_route_session(
+        source_name="exit-save.movix",
+        source_kind=DocumentSourceKind.CANONICAL,
+        dirty=True,
+    )
+    lifecycle_export, command_export, provider = _active_exit_context(
+        session,
+        job_id="job-save",
+    )
+
+    def forbidden_exit(*args, **kwargs):
+        raise AssertionError("Save success must not Exit in the same dispatch")
+
+    monkeypatch.setattr(DocumentSession, "exit_application", forbidden_exit)
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+    result = router.dispatch(
+        CommandInvocation(
+            CommandId.APPLICATION_EXIT,
+            session.state.session_id,
+            session.state.state_revision,
+            0,
+            ExitApplicationCommandPayload(
+                DocumentDirtyAction.SAVE,
+                session.state.project_revision,
+                ExitExportAction.CANCEL,
+                "job-save",
+            ),
+        )
+    )
+
+    assert result.status is CommandResultStatus.PENDING
+    assert result.continuation == CommandContinuation(
+        CommandContinuationKind.REINVOKE_COMMAND,
+        CommandId.APPLICATION_EXIT,
+        session.state.session_id,
+    )
+    assert not session.state.is_dirty
+    assert session.state.status is DocumentStatus.READY
+    assert lifecycle_export.cancel_calls == 0
+    assert command_export.calls == ["observe", "observe", "observe"]
+    assert sum(
+        phase is ProjectStoragePhase.PUBLISH for _, phase in storage.effects
+    ) == 1
+    assert router._continuation_registry == {}  # type: ignore[attr-defined]
+    assert provider.calls == 3
+
+
+@pytest.mark.parametrize(
+    ("source_kind", "source_name"),
+    (
+        (DocumentSourceKind.LEGACY, "exit-save-legacy.movix.json"),
+        (DocumentSourceKind.RECOVERED, "exit-save-recovered.movix"),
+    ),
+)
+def test_dirty_legacy_recovered_exit_save_requests_save_as_after_export_choice(
+    source_kind: DocumentSourceKind,
+    source_name: str,
+) -> None:
+    session, _ = _document_route_session(
+        source_name=source_name,
+        source_kind=source_kind,
+        dirty=True,
+    )
+    lifecycle_export, _, provider = _active_exit_context(
+        session,
+        job_id="job-save-as-dialog",
+    )
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+    result = router.dispatch(
+        CommandInvocation(
+            CommandId.APPLICATION_EXIT,
+            session.state.session_id,
+            session.state.state_revision,
+            0,
+            ExitApplicationCommandPayload(
+                DocumentDirtyAction.SAVE,
+                session.state.project_revision,
+                ExitExportAction.CANCEL,
+                "job-save-as-dialog",
+            ),
+        )
+    )
+
+    assert result.status is CommandResultStatus.DIALOG_REQUIRED
+    assert result.dialog == CommandDialogRequest(
+        CommandDialogKind.SAVE_AS_TARGET,
+        CommandId.APPLICATION_EXIT,
+        document_project_revision=session.state.project_revision,
+    )
+    assert lifecycle_export.cancel_calls == 0
+    assert session.state.is_dirty
+    assert provider.calls == 2
+
+
+@pytest.mark.parametrize("revision_delta", (0, 1), ids=("save", "stale"))
+@pytest.mark.parametrize(
+    ("source_kind", "source_name"),
+    (
+        (DocumentSourceKind.LEGACY, "exit-save-as-legacy.movix.json"),
+        (DocumentSourceKind.RECOVERED, "exit-save-as-recovered.movix"),
+    ),
+)
+def test_exit_save_as_substep_ignores_active_export_and_reinvokes_or_reprompts(
+    source_kind: DocumentSourceKind,
+    source_name: str,
+    revision_delta: int,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session, storage = _document_route_session(
+        source_name=source_name,
+        source_kind=source_kind,
+        dirty=True,
+    )
+    lifecycle_export, _, provider = _active_exit_context(
+        session,
+        job_id="job-save-as",
+    )
+
+    def forbidden_exit(*args, **kwargs):
+        raise AssertionError("Save As substep must not Exit")
+
+    monkeypatch.setattr(DocumentSession, "exit_application", forbidden_exit)
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+    revision = session.state.project_revision
+    target = _absolute(f"{source_kind.value}-exit-target.json")
+    result = router.dispatch(
+        CommandInvocation(
+            CommandId.APPLICATION_EXIT,
+            session.state.session_id,
+            session.state.state_revision,
+            0,
+            SaveAsCommandPayload(target, True, revision + revision_delta),
+        )
+    )
+
+    assert lifecycle_export.cancel_calls == 0
+    assert session.state.status is DocumentStatus.READY
+    if revision_delta:
+        assert result.status is CommandResultStatus.DIALOG_REQUIRED
+        assert result.dialog == CommandDialogRequest(
+            CommandDialogKind.SAVE_AS_TARGET,
+            CommandId.APPLICATION_EXIT,
+            document_project_revision=revision,
+        )
+        assert session.state.source_kind is source_kind
+        assert session.state.is_dirty
+        assert target.with_suffix(".movix") not in storage.paths
+        assert provider.calls == 2
+    else:
+        assert result.status is CommandResultStatus.PENDING
+        assert result.continuation == CommandContinuation(
+            CommandContinuationKind.REINVOKE_COMMAND,
+            CommandId.APPLICATION_EXIT,
+            session.state.session_id,
+        )
+        assert session.state.path == target.with_suffix(".movix")
+        assert session.state.source_kind is DocumentSourceKind.CANONICAL
+        assert not session.state.is_dirty
+        assert provider.calls == 3
+
+
+@pytest.mark.parametrize("save_kind", ("canonical", "save_as"))
+def test_exit_save_failure_returns_document_error_without_exit_or_cancel(
+    save_kind: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source_kind = (
+        DocumentSourceKind.CANONICAL
+        if save_kind == "canonical"
+        else DocumentSourceKind.LEGACY
+    )
+    source_name = (
+        "exit-save-failure.movix"
+        if save_kind == "canonical"
+        else "exit-save-as-failure.movix.json"
+    )
+    session, storage = _document_route_session(
+        source_name=source_name,
+        source_kind=source_kind,
+        dirty=True,
+    )
+    storage.fail_next(ProjectStoragePhase.WRITE, message=f"{save_kind} failed")
+    lifecycle_export, _, provider = _active_exit_context(
+        session,
+        job_id="job-save-failure",
+    )
+
+    def forbidden_exit(*args, **kwargs):
+        raise AssertionError("failed Save must not Exit")
+
+    monkeypatch.setattr(DocumentSession, "exit_application", forbidden_exit)
+    if save_kind == "canonical":
+        payload: ExitApplicationCommandPayload | SaveAsCommandPayload = (
+            ExitApplicationCommandPayload(
+                DocumentDirtyAction.SAVE,
+                session.state.project_revision,
+                ExitExportAction.CANCEL,
+                "job-save-failure",
+            )
+        )
+    else:
+        payload = SaveAsCommandPayload(
+            _absolute("exit-save-as-failure-target.movix"),
+            False,
+            session.state.project_revision,
+        )
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+    result = router.dispatch(
+        CommandInvocation(
+            CommandId.APPLICATION_EXIT,
+            session.state.session_id,
+            session.state.state_revision,
+            0,
+            payload,
+        )
+    )
+
+    assert result.status is CommandResultStatus.OWNER_ERROR
+    assert result.error is not None
+    assert result.error.owner == "document"
+    assert result.error.code == DocumentSessionErrorCode.WRITE_FAILED.value
+    assert lifecycle_export.cancel_calls == 0
+    assert session.state.status is DocumentStatus.READY
+    assert session.state.is_dirty
+    assert provider.calls == 3
+
+
+@pytest.mark.parametrize(
+    "dialog_kind",
+    (CommandDialogKind.EXIT_EXPORT, CommandDialogKind.DOCUMENT_DIRTY),
+)
+def test_exit_dialog_cancel_uses_only_snapshot_a_and_has_no_side_effect(
+    dialog_kind: CommandDialogKind,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session, storage = _document_route_session(
+        source_name=f"exit-cancel-{dialog_kind.value}.movix",
+        source_kind=DocumentSourceKind.CANONICAL,
+        dirty=True,
+    )
+    lifecycle_export, command_export, provider = _active_exit_context(
+        session,
+        job_id="job-dialog-cancel",
+    )
+    effects = storage.effects
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("dialog cancel must not call a document owner")
+
+    for method_name in ("save_project", "save_project_as", "exit_application"):
+        monkeypatch.setattr(DocumentSession, method_name, forbidden)
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+    result = router.dispatch(
+        CommandInvocation(
+            CommandId.APPLICATION_EXIT,
+            session.state.session_id,
+            session.state.state_revision,
+            0,
+            CommandDialogCancelledPayload(dialog_kind),
+        )
+    )
+
+    assert result.status is CommandResultStatus.DIALOG_CANCELLED
+    assert result.snapshot.document_revision == session.state.state_revision
+    assert result.error is result.dialog is result.effect is result.continuation is None
+    assert lifecycle_export.cancel_calls == 0
+    assert command_export.calls == ["observe"]
+    assert storage.effects == effects
+    assert router._continuation_registry == {}  # type: ignore[attr-defined]
+    assert provider.calls == 1
+
+
+@pytest.mark.parametrize("choice", (None, "wrong-job"), ids=("missing", "mismatch"))
+def test_exit_active_export_requests_fresh_job_identity_before_dirty(
+    choice: str | None,
+) -> None:
+    session, _ = _document_route_session(
+        source_name=f"exit-export-{choice}.movix",
+        source_kind=DocumentSourceKind.CANONICAL,
+        dirty=True,
+    )
+    lifecycle_export, command_export, provider = _active_exit_context(
+        session,
+        job_id="fresh-job",
+    )
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+    payload = (
+        None
+        if choice is None
+        else ExitApplicationCommandPayload(
+            DocumentDirtyAction.DISCARD,
+            session.state.project_revision,
+            ExitExportAction.CANCEL,
+            choice,
+        )
+    )
+    result = router.dispatch(
+        CommandInvocation(
+            CommandId.APPLICATION_EXIT,
+            session.state.session_id,
+            session.state.state_revision,
+            0,
+            payload,
+        )
+    )
+
+    assert result.status is CommandResultStatus.DIALOG_REQUIRED
+    assert result.dialog == CommandDialogRequest(
+        CommandDialogKind.EXIT_EXPORT,
+        CommandId.APPLICATION_EXIT,
+        export_job_id="fresh-job",
+    )
+    assert lifecycle_export.cancel_calls == 0
+    assert lifecycle_export.active_queries == 0
+    assert command_export.calls == ["observe", "observe"]
+    assert session.state.is_dirty
+    assert provider.calls == 2
+
+
+def test_exit_export_job_change_advances_command_revision_and_stales_old_invocation() -> None:
+    session, _ = _document_route_session(
+        source_name="exit-export-command-revision.movix",
+        source_kind=DocumentSourceKind.CANONICAL,
+        dirty=False,
+    )
+    lifecycle_export, command_export, provider = _active_exit_context(
+        session,
+        job_id="job-before",
+    )
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+    observed = router.snapshot()
+    command_export.observation = ExportCommandObservation(
+        "job-after",
+        True,
+        None,
+        None,
+    )
+    result = router.dispatch(
+        CommandInvocation(
+            CommandId.APPLICATION_EXIT,
+            observed.session_id,
+            observed.document_revision,
+            observed.command_revision,
+            ExitApplicationCommandPayload(
+                active_export_action=ExitExportAction.WAIT,
+                active_export_job_id="job-before",
+            ),
+        )
+    )
+
+    assert result.status is CommandResultStatus.COMMAND_STATE_STALE
+    assert result.error is not None
+    assert result.error.code == "command_state_stale"
+    assert result.snapshot.command_revision > observed.command_revision
+    assert lifecycle_export.active_queries == 0
+    assert lifecycle_export.cancel_calls == 0
+    assert command_export.calls == ["observe", "observe"]
+    assert provider.calls == 2
+
+
+def test_exit_matched_cancel_choice_reaches_dirty_gate_before_cancel_side_effect() -> None:
+    session, _ = _document_route_session(
+        source_name="exit-export-before-dirty.movix",
+        source_kind=DocumentSourceKind.CANONICAL,
+        dirty=True,
+    )
+    lifecycle_export, command_export, provider = _active_exit_context(
+        session,
+        job_id="job-before-dirty",
+    )
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+    result = router.dispatch(
+        CommandInvocation(
+            CommandId.APPLICATION_EXIT,
+            session.state.session_id,
+            session.state.state_revision,
+            0,
+            ExitApplicationCommandPayload(
+                active_export_action=ExitExportAction.CANCEL,
+                active_export_job_id="job-before-dirty",
+            ),
+        )
+    )
+
+    assert result.status is CommandResultStatus.DIALOG_REQUIRED
+    assert result.dialog == CommandDialogRequest(
+        CommandDialogKind.DOCUMENT_DIRTY,
+        CommandId.APPLICATION_EXIT,
+        document_project_revision=session.state.project_revision,
+    )
+    assert lifecycle_export.cancel_calls == 0
+    assert lifecycle_export.active_queries == 0
+    assert command_export.calls == ["observe", "observe"]
+    assert provider.calls == 2
+
+
+@pytest.mark.parametrize("action", tuple(ExitExportAction))
+def test_exit_wait_cancel_are_non_blocking_and_install_exit_token(
+    action: ExitExportAction,
+) -> None:
+    session, _ = _document_route_session(
+        source_name=f"exit-active-{action.value}.movix",
+        source_kind=DocumentSourceKind.CANONICAL,
+        dirty=False,
+    )
+    lifecycle_export, command_export, provider = _active_exit_context(
+        session,
+        job_id=f"job-{action.value}",
+    )
+    preview = _FailingDocumentPreview(failures=0)
+    session.attach_child_coordinators(
+        session_id=session.state.session_id or "",
+        preview=preview,
+    )
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+    result = router.dispatch(
+        CommandInvocation(
+            CommandId.APPLICATION_EXIT,
+            session.state.session_id,
+            session.state.state_revision,
+            0,
+            ExitApplicationCommandPayload(
+                active_export_action=action,
+                active_export_job_id=f"job-{action.value}",
+            ),
+        )
+    )
+
+    assert result.status is CommandResultStatus.PENDING
+    assert result.error is None
+    assert result.continuation is not None
+    assert result.continuation.kind is CommandContinuationKind.EXIT_APPLICATION
+    token = result.continuation.continuation_id
+    assert token is not None
+    assert session.state.status is DocumentStatus.CLOSING
+    assert lifecycle_export.cancel_calls == (
+        1 if action is ExitExportAction.CANCEL else 0
+    )
+    assert lifecycle_export.close_calls == 0
+    assert preview.close_calls == 0
+    assert session.current_project is not None
+    assert session.timeline_edit_session is not None
+    assert command_export.calls == ["observe", "observe", "observe"]
+    assert "cancel" not in command_export.calls
+    record = router._continuation_registry[token]  # type: ignore[attr-defined]
+    assert record.command_id is CommandId.APPLICATION_EXIT
+    assert record.session_id == result.snapshot.session_id
+    assert record.operation_id == session.state.operation_id
+    assert record.purpose is CommandContinuationKind.EXIT_APPLICATION
+    assert router._used_continuation_ids == {token}  # type: ignore[attr-defined]
+    assert provider.calls == 3
+
+
+@pytest.mark.parametrize("action", tuple(ExitExportAction))
+def test_exit_terminal_old_export_choice_is_safely_accepted(
+    action: ExitExportAction,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session, _ = _document_route_session(
+        source_name=f"exit-terminal-{action.value}.movix",
+        source_kind=DocumentSourceKind.CANONICAL,
+        dirty=False,
+    )
+    lifecycle_export, command_export, provider = _active_exit_context(
+        session,
+        job_id=None,
+    )
+    requests: list[ExitApplicationRequest] = []
+    original = DocumentSession.exit_application
+
+    def record_exit(
+        self: DocumentSession,
+        request: ExitApplicationRequest,
+    ) -> DocumentState:
+        requests.append(request)
+        return original(self, request)
+
+    monkeypatch.setattr(DocumentSession, "exit_application", record_exit)
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+    result = router.dispatch(
+        CommandInvocation(
+            CommandId.APPLICATION_EXIT,
+            session.state.session_id,
+            session.state.state_revision,
+            0,
+            ExitApplicationCommandPayload(
+                active_export_action=action,
+                active_export_job_id="old-terminal-job",
+            ),
+        )
+    )
+
+    assert result.status is CommandResultStatus.EFFECT_REQUIRED
+    assert result.effect == CommandShellEffect(
+        CommandShellEffectKind.CLOSE_APPLICATION
+    )
+    assert requests == [ExitApplicationRequest(active_export_action=action)]
+    assert lifecycle_export.cancel_calls == 0
+    assert lifecycle_export.close_calls == 1
+    assert command_export.calls == ["observe", "observe"]
+    assert session.state.status is DocumentStatus.CLOSED
+    assert provider.calls == 3
+
+
+def test_exit_child_pending_error_installs_token_and_maps_every_field() -> None:
+    session, _ = _document_route_session(
+        source_name="exit-child-pending.movix",
+        source_kind=DocumentSourceKind.CANONICAL,
+        dirty=False,
+    )
+    session_id = session.state.session_id
+    assert session_id is not None
+    preview = _FailingDocumentPreview()
+    session.attach_child_coordinators(session_id=session_id, preview=preview)
+    provider = _LiveDocumentContextProvider(session)
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+    result = router.dispatch(
+        CommandInvocation(
+            CommandId.APPLICATION_EXIT,
+            session_id,
+            session.state.state_revision,
+            0,
+        )
+    )
+
+    assert result.status is CommandResultStatus.PENDING
+    assert result.error is not None
+    assert result.error.owner == "document"
+    assert result.error.code == DocumentSessionErrorCode.CHILD_CLOSE_PENDING.value
+    assert result.error.phase == "close_child"
+    assert dict(result.error.details) == {
+        "child_kind": "preview",
+        "close_step": "preview",
+        "failure_type": "RuntimeError",
+        "reason": "close_failed",
+    }
+    assert result.continuation is not None
+    assert result.continuation.kind is CommandContinuationKind.EXIT_APPLICATION
+    assert session.state.status is DocumentStatus.CLOSING
+    assert preview.close_calls == 1
+    assert provider.calls == 3
+
+
+def test_exit_non_child_document_error_preserves_fields_and_uses_snapshot_c(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session, _ = _document_route_session(
+        source_name="exit-owner-error.movix",
+        source_kind=DocumentSourceKind.CANONICAL,
+        dirty=False,
+    )
+    owner_error = DocumentSessionError(
+        DocumentSessionErrorCode.OPERATION_FAILED,
+        "exit owner failed",
+        "exit_child",
+        operation_id="exit-operation",
+        path=_absolute("exit-owner-error.movix"),
+        cause_code="preview_close_failed",
+        cause_path="audio/device",
+        details=(("purpose", "exit_application"), ("child_kind", "preview")),
+    )
+
+    def fail(self: DocumentSession, request: ExitApplicationRequest) -> DocumentState:
+        self._state_revision += 1  # type: ignore[attr-defined]
+        raise owner_error
+
+    monkeypatch.setattr(DocumentSession, "exit_application", fail)
+    provider = _LiveDocumentContextProvider(session)
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+    result = router.dispatch(
+        CommandInvocation(
+            CommandId.APPLICATION_EXIT,
+            session.state.session_id,
+            session.state.state_revision,
+            0,
+        )
+    )
+
+    assert result.status is CommandResultStatus.OWNER_ERROR
+    assert result.error == CommandOwnerError(
+        "document",
+        DocumentSessionErrorCode.OPERATION_FAILED.value,
+        "exit owner failed",
+        phase="exit_child",
+        details=(
+            ("cause_code", "preview_close_failed"),
+            ("cause_path", "audio/device"),
+            ("child_kind", "preview"),
+            ("purpose", "exit_application"),
+        ),
+    )
+    assert result.snapshot.document_revision == session.state.state_revision
+    assert result.continuation is None
+    assert router._continuation_registry == {}  # type: ignore[attr-defined]
+    assert provider.calls == 3
+
+
+@pytest.mark.parametrize(
+    "behavior",
+    (
+        "wrong_return",
+        "result_mismatch",
+        "illegal_status",
+        "session_mismatch",
+        "unknown_exception",
+    ),
+)
+def test_exit_owner_protocol_failures_propagate_without_token(
+    behavior: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session, _ = _document_route_session(
+        source_name=f"exit-protocol-{behavior}.movix",
+        source_kind=DocumentSourceKind.CANONICAL,
+        dirty=False,
+    )
+    old_state = session.state
+    original = DocumentSession.exit_application
+    unknown = LookupError("unknown Exit failure")
+
+    def violate(
+        self: DocumentSession,
+        request: ExitApplicationRequest,
+    ) -> object:
+        if behavior == "wrong_return":
+            return object()
+        if behavior == "unknown_exception":
+            raise unknown
+        if behavior == "result_mismatch":
+            assert original(self, request).status is DocumentStatus.CLOSED
+            return old_state
+        if behavior == "session_mismatch":
+            self._status = DocumentStatus.CLOSING  # type: ignore[attr-defined]
+            self._operation_id = "exit-session-mismatch"  # type: ignore[attr-defined]
+            self._session_id = "another-session"  # type: ignore[attr-defined]
+            return self.state
+        return self.state
+
+    monkeypatch.setattr(DocumentSession, "exit_application", violate)
+    provider = _LiveDocumentContextProvider(session)
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+    invocation = CommandInvocation(
+        CommandId.APPLICATION_EXIT,
+        old_state.session_id,
+        old_state.state_revision,
+        0,
+    )
+    if behavior == "wrong_return":
+        expectation = pytest.raises(TypeError, match="must return DocumentState")
+    elif behavior == "unknown_exception":
+        expectation = pytest.raises(LookupError)
+    elif behavior == "result_mismatch":
+        expectation = pytest.raises(RuntimeError, match="does not match")
+    elif behavior == "session_mismatch":
+        expectation = pytest.raises(RuntimeError, match="session identity changed")
+    else:
+        expectation = pytest.raises(RuntimeError, match="CLOSING or CLOSED")
+    with expectation as raised:
+        router.dispatch(invocation)
+    if behavior == "unknown_exception":
+        assert raised.value is unknown
+    assert router._continuation_registry == {}  # type: ignore[attr-defined]
+    assert router._used_continuation_ids == set()  # type: ignore[attr-defined]
+    assert provider.calls == (
+        3
+        if behavior in {"result_mismatch", "illegal_status", "session_mismatch"}
+        else 2
+    )
+
+
+def test_exit_post_handler_projection_failure_propagates_without_token() -> None:
+    session, _ = _document_route_session(
+        source_name="exit-post-projection.movix",
+        source_kind=DocumentSourceKind.CANONICAL,
+        dirty=False,
+    )
+    context = _ready_context(session, timeline_editing=_editing_for(session))
+    provider = _ContextProvider(context, context, object())
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+
+    with pytest.raises(TypeError, match="must return CommandRouteContext"):
+        router.dispatch(
+            CommandInvocation(
+                CommandId.APPLICATION_EXIT,
+                session.state.session_id,
+                session.state.state_revision,
+                0,
+            )
+        )
+
+    assert session.state.status is DocumentStatus.CLOSED
+    assert router._continuation_registry == {}  # type: ignore[attr-defined]
+    assert router._used_continuation_ids == set()  # type: ignore[attr-defined]
+    assert provider.calls == 3
+
+
+def _start_router_exit_pending(
+    *,
+    label: str,
+) -> tuple[
+    DocumentSession,
+    _LiveDocumentContextProvider,
+    CommandRouter,
+    CommandResult,
+    _DocumentLifecycleExport,
+    _ExportPort,
+]:
+    session, _ = _document_route_session(
+        source_name=f"{label}.movix",
+        source_kind=DocumentSourceKind.CANONICAL,
+        dirty=False,
+    )
+    lifecycle_export, command_export, provider = _active_exit_context(
+        session,
+        job_id=f"{label}-job",
+    )
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+    pending = router.dispatch(
+        CommandInvocation(
+            CommandId.APPLICATION_EXIT,
+            session.state.session_id,
+            session.state.state_revision,
+            0,
+            ExitApplicationCommandPayload(
+                active_export_action=ExitExportAction.WAIT,
+                active_export_job_id=f"{label}-job",
+            ),
+        )
+    )
+    assert pending.status is CommandResultStatus.PENDING
+    assert pending.continuation is not None
+    assert pending.continuation.kind is CommandContinuationKind.EXIT_APPLICATION
+    assert pending.continuation.continuation_id is not None
+    assert session.state.status is DocumentStatus.CLOSING
+    return (
+        session,
+        provider,
+        router,
+        pending,
+        lifecycle_export,
+        command_export,
+    )
+
+
+def test_exit_continuation_checkpoint_is_exact_and_side_effect_free(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session, provider, router, pending, lifecycle_export, command_export = (
+        _start_router_exit_pending(label="exit-checkpoint")
+    )
+    token = pending.continuation.continuation_id  # type: ignore[union-attr]
+    registry_before = dict(router._continuation_registry)  # type: ignore[attr-defined]
+    used_before = set(router._used_continuation_ids)  # type: ignore[attr-defined]
+    calls_before = provider.calls
+    export_queries_before = lifecycle_export.active_queries
+    command_calls_before = list(command_export.calls)
+
+    def forbidden(self: DocumentSession) -> DocumentState:
+        raise AssertionError("Exit checkpoint must not call a continuation owner")
+
+    for method_name in (
+        "continue_document_switch",
+        "continue_close_project",
+        "continue_exit_application",
+    ):
+        monkeypatch.setattr(DocumentSession, method_name, forbidden)
+    with pytest.raises(NotImplementedError, match="D2b2d2a checkpoint"):
+        router.continue_pending(_continue_invocation(pending))
+
+    assert router._continuation_registry == registry_before  # type: ignore[attr-defined]
+    assert router._used_continuation_ids == used_before  # type: ignore[attr-defined]
+    assert tuple(router._continuation_registry) == (token,)  # type: ignore[attr-defined]
+    assert session.state.status is DocumentStatus.CLOSING
+    assert lifecycle_export.active_queries == export_queries_before
+    assert command_export.calls == command_calls_before + ["observe"]
+    assert provider.calls == calls_before + 1
+
+
+@pytest.mark.parametrize(
+    "invalid_case",
+    (
+        "unknown",
+        "cross_command",
+        "record_session",
+        "record_operation",
+        "record_purpose",
+        "record_token",
+    ),
+)
+def test_invalid_exit_correlation_is_rejected_before_checkpoint_or_owner(
+    invalid_case: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session, provider, router, pending, _, _ = _start_router_exit_pending(
+        label=f"exit-invalid-{invalid_case}"
+    )
+    token = pending.continuation.continuation_id  # type: ignore[union-attr]
+    assert token is not None
+    command_id = CommandId.APPLICATION_EXIT
+    invocation_token = token
+    record = router._continuation_registry[token]  # type: ignore[attr-defined]
+    if invalid_case == "unknown":
+        invocation_token = "f" * 32
+    elif invalid_case == "cross_command":
+        command_id = CommandId.DOCUMENT_CLOSE
+    elif invalid_case == "record_session":
+        object.__setattr__(record, "session_id", "another-session")
+    elif invalid_case == "record_operation":
+        object.__setattr__(record, "operation_id", "another-operation")
+    elif invalid_case == "record_purpose":
+        object.__setattr__(
+            record,
+            "purpose",
+            CommandContinuationKind.CLOSE_PROJECT,
+        )
+    elif invalid_case == "record_token":
+        object.__setattr__(record, "continuation_id", "e" * 32)
+    registry_before = dict(router._continuation_registry)  # type: ignore[attr-defined]
+    used_before = set(router._used_continuation_ids)  # type: ignore[attr-defined]
+    calls_before = provider.calls
+
+    def forbidden(self: DocumentSession) -> DocumentState:
+        raise AssertionError("invalid Exit token must not call an owner")
+
+    for method_name in (
+        "continue_document_switch",
+        "continue_close_project",
+        "continue_exit_application",
+    ):
+        monkeypatch.setattr(DocumentSession, method_name, forbidden)
+    result = router.continue_pending(
+        _continue_invocation(
+            pending,
+            command_id=command_id,
+            continuation_id=invocation_token,
+        )
+    )
+
+    assert result.status is CommandResultStatus.REJECTED
+    assert result.error is not None
+    assert result.error.code == "command_continuation_invalid"
+    assert router._continuation_registry == registry_before  # type: ignore[attr-defined]
+    assert router._used_continuation_ids == used_before  # type: ignore[attr-defined]
+    assert session.state.status is DocumentStatus.CLOSING
+    assert provider.calls == calls_before + 1
+
+
+def test_same_operation_cannot_mix_exit_close_or_switch_purposes() -> None:
+    _, _, router, pending, _, _ = _start_router_exit_pending(
+        label="exit-purpose-conflict"
+    )
+    token = pending.continuation.continuation_id  # type: ignore[union-attr]
+    assert token is not None
+    projection = router._fresh_projection()  # type: ignore[attr-defined]
+
+    assert router._install_exit_application_continuation(projection) == token  # type: ignore[attr-defined]
+    with pytest.raises(RuntimeError, match="conflicting correlation"):
+        router._install_close_project_continuation(projection)  # type: ignore[attr-defined]
+
+    exit_record = router._continuation_registry[token]  # type: ignore[attr-defined]
+    router._continuation_registry[token] = command_router._DocumentContinuationRecord(  # type: ignore[attr-defined]
+        token,
+        CommandId.DOCUMENT_NEW,
+        exit_record.session_id,
+        exit_record.operation_id,
+        CommandContinuationKind.DOCUMENT_SWITCH,
+    )
+    with pytest.raises(RuntimeError, match="conflicting correlation"):
+        router._install_exit_application_continuation(projection)  # type: ignore[attr-defined]
+
+    assert tuple(router._continuation_registry) == (token,)  # type: ignore[attr-defined]
+    assert router._used_continuation_ids == {token}  # type: ignore[attr-defined]
+
+
+def test_only_internal_checkpoint_is_exit_continuation() -> None:
+    source = Path(command_router.__file__).read_text(encoding="utf-8")
+    assert source.count("NotImplementedError") == 1
+    assert "EXIT_APPLICATION continuation is not implemented" in source
+    assert "Command route {invocation.command_id.value} is not implemented" not in source
+
+
+def test_d2b2d2a_documentation_status_is_consistent_and_not_public() -> None:
+    repository = Path(command_router.__file__).parents[3]
+    paths = {
+        "index": repository / "docs" / "DOCUMENTATION_INDEX.md",
+        "context": repository / "docs" / "PROJECT_CONTEXT.md",
+        "routing": repository / "docs" / "app" / "COMMAND_ROUTING_V0_1.md",
+        "lifecycle": repository / "docs" / "app" / "DOCUMENT_LIFECYCLE_V0_1.md",
+        "plan": repository / "docs" / "architecture" / "MOVIX_V2_V0_12_PLAN.md",
+    }
+    text = {name: path.read_text(encoding="utf-8") for name, path in paths.items()}
+
+    for name, content in text.items():
+        assert "D2b2d2a已完成" in content, name
+        assert "D2b2d2b" in content, name
+        assert "EXIT_APPLICATION continuation仍未完成" in content, name
+    assert "D2b2c1b已完成" not in text["index"].split("## 3.", 1)[0]
+    assert "105个唯一名称" not in text["index"]
+    assert "CommandRouter`仍只存在于owner module" in text["context"]
+    assert len(app.__all__) == len(set(app.__all__)) == 82
+    assert not hasattr(app, "CommandRouter")
