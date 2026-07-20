@@ -22,9 +22,12 @@ from .command_state import (
 )
 from .document_session import (
     DocumentSession,
+    DocumentSessionError,
+    DocumentSourceKind,
     DocumentState,
     DocumentStatus,
     ExitExportAction,
+    SaveAsProjectRequest,
 )
 from .playback import AVPreviewState, PlaybackError, PlaybackStatus
 from .timeline_editing import TimelineEditCoordinator, TimelineEditResult
@@ -583,9 +586,95 @@ class CommandRouter:
                 projection_b,
                 gate_b.route,
             )
+        if (
+            gate_b.route.owner is _CommandRouteOwner.DOCUMENT
+            and gate_b.route.target
+            in {
+                _CommandRouteTarget.DOCUMENT_SAVE,
+                _CommandRouteTarget.DOCUMENT_SAVE_AS,
+            }
+        ):
+            return self._dispatch_document_save(
+                invocation,
+                projection_b,
+                gate_b.route,
+            )
         raise NotImplementedError(
             f"Command route {invocation.command_id.value} is not implemented "
-            "at the internal D2b2b3 checkpoint"
+            "at the internal D2b2c1a checkpoint"
+        )
+
+    def _dispatch_document_save(
+        self,
+        invocation: CommandInvocation,
+        projection: _FreshCommandProjection,
+        route: _CommandRoute,
+    ) -> CommandResult:
+        document_session = projection.context.document_session
+        document_state = projection.document_state
+        payload = invocation.payload
+
+        if route.target is _CommandRouteTarget.DOCUMENT_SAVE:
+            if document_state.source_kind is DocumentSourceKind.CANONICAL:
+                if payload is not None:
+                    return _payload_rejection(invocation, projection.snapshot)
+                handler = document_session.save_project
+            elif document_state.source_kind in {
+                DocumentSourceKind.LEGACY,
+                DocumentSourceKind.RECOVERED,
+            }:
+                if payload is None:
+                    return _save_as_target_dialog_result(invocation, projection)
+                if not isinstance(payload, SaveAsCommandPayload):
+                    raise AssertionError(
+                        "legacy Save gate must provide SaveAsCommandPayload"
+                    )
+                if (
+                    payload.source_project_revision
+                    != document_state.project_revision
+                ):
+                    return _save_as_target_dialog_result(invocation, projection)
+                request = SaveAsProjectRequest(
+                    payload.target,
+                    replace_existing=payload.replace_existing,
+                )
+                handler = lambda: document_session.save_project_as(request)
+            else:
+                raise AssertionError(
+                    "enabled Save route must have a document source kind"
+                )
+        elif route.target is _CommandRouteTarget.DOCUMENT_SAVE_AS:
+            if payload is None:
+                return _save_as_target_dialog_result(invocation, projection)
+            if not isinstance(payload, SaveAsCommandPayload):
+                raise AssertionError(
+                    "Save As gate must provide SaveAsCommandPayload"
+                )
+            if payload.source_project_revision != document_state.project_revision:
+                return _save_as_target_dialog_result(invocation, projection)
+            request = SaveAsProjectRequest(
+                payload.target,
+                replace_existing=payload.replace_existing,
+            )
+            handler = lambda: document_session.save_project_as(request)
+        else:
+            raise AssertionError("document save route target has no implementation")
+
+        try:
+            owner_result = handler()
+        except DocumentSessionError as error:
+            projection_c = self._fresh_projection()
+            return _owner_error_result(invocation, projection_c.snapshot, error)
+
+        if not isinstance(owner_result, DocumentState):
+            raise TypeError(
+                "DocumentSession Save handlers must return DocumentState"
+            )
+        projection_c = self._fresh_projection()
+        return CommandResult(
+            CommandResultStatus.EXECUTED,
+            invocation.command_id,
+            projection_c.snapshot,
         )
 
     def _dispatch_editing(
@@ -1156,6 +1245,22 @@ def _shell_effect_result(
     )
 
 
+def _save_as_target_dialog_result(
+    invocation: CommandInvocation,
+    projection: _FreshCommandProjection,
+) -> CommandResult:
+    return CommandResult(
+        CommandResultStatus.DIALOG_REQUIRED,
+        invocation.command_id,
+        projection.snapshot,
+        dialog=CommandDialogRequest(
+            CommandDialogKind.SAVE_AS_TARGET,
+            invocation.command_id,
+            document_project_revision=projection.document_state.project_revision,
+        ),
+    )
+
+
 def _dispatch_invocation_gate(
     invocation: CommandInvocation,
     snapshot: CommandStateSnapshot,
@@ -1315,7 +1420,7 @@ def _no_selection_rejection(
 def _owner_error_result(
     invocation: CommandInvocation,
     snapshot: CommandStateSnapshot,
-    error: CoreError | EditingError | PlaybackError,
+    error: CoreError | DocumentSessionError | EditingError | PlaybackError,
 ) -> CommandResult:
     return CommandResult(
         CommandResultStatus.OWNER_ERROR,
@@ -1326,8 +1431,21 @@ def _owner_error_result(
 
 
 def _owner_error(
-    error: CoreError | EditingError | PlaybackError,
+    error: CoreError | DocumentSessionError | EditingError | PlaybackError,
 ) -> CommandOwnerError:
+    if isinstance(error, DocumentSessionError):
+        details = list(error.details)
+        if error.cause_code is not None:
+            details.append(("cause_code", error.cause_code))
+        if error.cause_path is not None:
+            details.append(("cause_path", error.cause_path))
+        return CommandOwnerError(
+            "document",
+            error.code.value,
+            error.message,
+            phase=error.phase,
+            details=tuple(details),
+        )
     if isinstance(error, EditingError):
         return CommandOwnerError(
             "editing",
@@ -1353,7 +1471,10 @@ def _owner_error(
             phase=error.kind.value,
             details=error.details,
         )
-    raise TypeError("error must be a CoreError, EditingError, or PlaybackError")
+    raise TypeError(
+        "error must be a CoreError, DocumentSessionError, EditingError, "
+        "or PlaybackError"
+    )
 
 
 def _stringify_core_detail(value: object) -> str:

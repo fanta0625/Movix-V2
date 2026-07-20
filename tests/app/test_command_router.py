@@ -52,10 +52,16 @@ from movix.app.command_state import (
 )
 from movix.app.document_session import (
     DocumentSession,
+    DocumentSessionError,
+    DocumentSessionErrorCode,
+    DocumentSourceKind,
+    DocumentState,
     DocumentStatus,
     ExitExportAction,
     OpenProjectRequest,
+    SaveAsProjectRequest,
 )
+from movix.app.project_storage import ProjectStoragePhase
 from movix.app.playback import (
     AVPreviewState,
     PlaybackError,
@@ -284,6 +290,49 @@ def _ready_session(
     )
     session.open_project(OpenProjectRequest(source))
     return session
+
+
+def _document_route_session(
+    *,
+    source_name: str,
+    source_kind: DocumentSourceKind,
+    dirty: bool,
+) -> tuple[DocumentSession, FakeProjectStorage]:
+    project = make_linked_av_scenario().project
+    source = _absolute(source_name)
+    storage = FakeProjectStorage(
+        {
+            source: json.dumps(
+                project.to_dict(),
+                ensure_ascii=False,
+                indent=2,
+            ).encode("utf-8")
+        }
+    )
+    operation_ids = iter(("open-operation", "save-operation"))
+    session = DocumentSession(
+        storage=storage,
+        operation_id_factory=operation_ids.__next__,
+        session_id_factory=lambda: "session-1",
+    )
+    session.open_project(OpenProjectRequest(source))
+    if dirty:
+        editing_session = session.timeline_edit_session
+        assert editing_session is not None
+        assert editing_session.move(
+            "clip-video-left",
+            new_start=Time.seconds(1),
+        ).accepted
+    if source_kind is DocumentSourceKind.RECOVERED:
+        active = session._active  # type: ignore[attr-defined]
+        assert active is not None
+        session._active = replace(  # type: ignore[attr-defined]
+            active,
+            source_kind=DocumentSourceKind.RECOVERED,
+        )
+    assert session.state.source_kind is source_kind
+    assert session.state.is_dirty is dirty
+    return session, storage
 
 
 def _editing_for(
@@ -1370,8 +1419,10 @@ def test_router_module_has_no_forbidden_imports_or_public_annotations() -> None:
         module == "av"
         or module.startswith("PySide6")
         or module.startswith("movix.export")
+        or module.startswith("movix.ui.qt")
         for module in imported_modules
     )
+    assert "ProjectStorageError" not in source
     for forbidden in (
         "ExportCoordinator",
         "ExportState",
@@ -3372,8 +3423,6 @@ def test_dispatch_shell_routes_do_not_call_any_owner_mutation(
         CommandId.DOCUMENT_NEW,
         CommandId.DOCUMENT_OPEN,
         CommandId.DOCUMENT_CLOSE,
-        CommandId.DOCUMENT_SAVE,
-        CommandId.DOCUMENT_SAVE_AS,
         CommandId.APPLICATION_EXIT,
     ),
 )
@@ -3420,7 +3469,7 @@ def test_dispatch_remaining_routes_are_an_owner_free_checkpoint(
             unexpected_document_call,
         )
 
-    with pytest.raises(NotImplementedError, match="D2b2b3 checkpoint"):
+    with pytest.raises(NotImplementedError, match="D2b2c1a checkpoint"):
         router.dispatch(
             CommandInvocation(command_id, None, 0, 0)
         )
@@ -5477,4 +5526,717 @@ def test_preview_post_handler_projection_failure_propagates_at_third_resolve(
         )
 
     assert preview.state.requested_playing
+    assert provider.calls == 3
+
+
+def test_canonical_save_uses_only_projection_b_document_owner_and_returns_c(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session_a, storage_a = _document_route_session(
+        source_name="save-owner-a.movix",
+        source_kind=DocumentSourceKind.CANONICAL,
+        dirty=True,
+    )
+    session_b, storage_b = _document_route_session(
+        source_name="save-owner-b.movix",
+        source_kind=DocumentSourceKind.CANONICAL,
+        dirty=True,
+    )
+    editing_a = _editing_for(session_a)
+    editing_b = _editing_for(session_b)
+    snapshot_a = _gate_snapshot(
+        session_id=session_a.state.session_id,
+        document_revision=10,
+        command_revision=0,
+    )
+    snapshot_b = _gate_snapshot(
+        session_id=session_b.state.session_id,
+        document_revision=11,
+        command_revision=0,
+    )
+    snapshot_c = _gate_snapshot(
+        session_id=session_b.state.session_id,
+        document_revision=12,
+        command_revision=1,
+        disabled_command=CommandId.DOCUMENT_SAVE,
+        disabled_reason=CommandReasonCode.DOCUMENT_CLEAN,
+    )
+    snapshots = iter((snapshot_a, snapshot_b, snapshot_c))
+    monkeypatch.setattr(
+        CommandStateCoordinator,
+        "project",
+        lambda self, **kwargs: next(snapshots),
+    )
+    calls: list[DocumentSession] = []
+    original_save = DocumentSession.save_project
+
+    def record_save(self: DocumentSession):
+        calls.append(self)
+        return original_save(self)
+
+    monkeypatch.setattr(DocumentSession, "save_project", record_save)
+    effects_a = storage_a.effects
+    source_b = session_b.state.path
+    assert source_b is not None
+    bytes_b = storage_b.read_file(source_b)
+    provider = _ContextProvider(
+        _ready_context(session_a, timeline_editing=editing_a),
+        _ready_context(session_b, timeline_editing=editing_b),
+        _ready_context(session_b, timeline_editing=editing_b),
+    )
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+
+    result = router.dispatch(
+        _gate_invocation(CommandId.DOCUMENT_SAVE, snapshot_a)
+    )
+
+    assert result.status is CommandResultStatus.EXECUTED
+    assert result.snapshot is snapshot_c
+    assert result.error is result.dialog is result.effect is result.continuation is None
+    assert calls == [session_b]
+    assert storage_a.effects == effects_a
+    assert storage_b.read_file(source_b) != bytes_b
+    assert not session_b.state.is_dirty
+    assert session_a.state.is_dirty
+    assert provider.calls == 3
+
+
+@pytest.mark.parametrize(
+    ("source_kind", "source_name"),
+    (
+        (DocumentSourceKind.LEGACY, "save-dialog-legacy.movix.json"),
+        (DocumentSourceKind.RECOVERED, "save-dialog-recovered.movix"),
+    ),
+)
+def test_legacy_and_recovered_save_request_save_as_without_overwriting_source(
+    source_kind: DocumentSourceKind,
+    source_name: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session, storage = _document_route_session(
+        source_name=source_name,
+        source_kind=source_kind,
+        dirty=True,
+    )
+    editing = _editing_for(session)
+    source = session.state.path
+    assert source is not None
+    source_bytes = storage.read_file(source)
+    effects = storage.effects
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("Save dialog must not call DocumentSession storage entrypoints")
+
+    monkeypatch.setattr(DocumentSession, "save_project", forbidden)
+    monkeypatch.setattr(DocumentSession, "save_project_as", forbidden)
+    context = _ready_context(session, timeline_editing=editing)
+    provider = _ContextProvider(context, context)
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+
+    result = router.dispatch(
+        CommandInvocation(
+            CommandId.DOCUMENT_SAVE,
+            session.state.session_id,
+            session.state.state_revision,
+            0,
+        )
+    )
+
+    assert result.status is CommandResultStatus.DIALOG_REQUIRED
+    assert result.dialog == CommandDialogRequest(
+        CommandDialogKind.SAVE_AS_TARGET,
+        CommandId.DOCUMENT_SAVE,
+        document_project_revision=session.state.project_revision,
+    )
+    assert result.snapshot.document_revision == session.state.state_revision
+    assert result.error is result.effect is result.continuation is None
+    assert storage.effects == effects
+    assert storage.read_file(source) == source_bytes
+    assert session.state.source_kind is source_kind
+    assert session.state.is_dirty
+    assert provider.calls == 2
+
+
+def test_save_as_without_payload_requests_target_from_snapshot_b(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session, storage = _document_route_session(
+        source_name="save-as-dialog.movix",
+        source_kind=DocumentSourceKind.CANONICAL,
+        dirty=False,
+    )
+    editing = _editing_for(session)
+    effects = storage.effects
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("Save As dialog must not call DocumentSession")
+
+    monkeypatch.setattr(DocumentSession, "save_project_as", forbidden)
+    context = _ready_context(session, timeline_editing=editing)
+    provider = _ContextProvider(context, context)
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+
+    result = router.dispatch(
+        CommandInvocation(
+            CommandId.DOCUMENT_SAVE_AS,
+            session.state.session_id,
+            session.state.state_revision,
+            0,
+        )
+    )
+
+    assert result.status is CommandResultStatus.DIALOG_REQUIRED
+    assert result.dialog == CommandDialogRequest(
+        CommandDialogKind.SAVE_AS_TARGET,
+        CommandId.DOCUMENT_SAVE_AS,
+        suggested_path=None,
+        document_project_revision=session.state.project_revision,
+    )
+    assert result.error is result.effect is result.continuation is None
+    assert storage.effects == effects
+    assert provider.calls == 2
+
+
+@pytest.mark.parametrize(
+    ("command_id", "source_kind", "source_name", "dirty"),
+    (
+        (
+            CommandId.DOCUMENT_SAVE,
+            DocumentSourceKind.LEGACY,
+            "matching-save.movix.json",
+            True,
+        ),
+        (
+            CommandId.DOCUMENT_SAVE_AS,
+            DocumentSourceKind.CANONICAL,
+            "matching-save-as.movix",
+            False,
+        ),
+    ),
+)
+def test_save_routes_pass_matching_target_and_replace_to_projection_b_owner(
+    command_id: CommandId,
+    source_kind: DocumentSourceKind,
+    source_name: str,
+    dirty: bool,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session, storage = _document_route_session(
+        source_name=source_name,
+        source_kind=source_kind,
+        dirty=dirty,
+    )
+    editing = _editing_for(session)
+    source = session.state.path
+    assert source is not None
+    source_bytes = storage.read_file(source)
+    target = _absolute(f"{command_id.name.casefold()}-target.movix")
+    calls: list[tuple[DocumentSession, SaveAsProjectRequest]] = []
+    original_save_as = DocumentSession.save_project_as
+
+    def record_save_as(
+        self: DocumentSession,
+        request: SaveAsProjectRequest,
+    ):
+        calls.append((self, request))
+        return original_save_as(self, request)
+
+    monkeypatch.setattr(DocumentSession, "save_project_as", record_save_as)
+    context = _ready_context(session, timeline_editing=editing)
+    provider = _ContextProvider(context, context, context)
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+    source_revision = session.state.project_revision
+
+    result = router.dispatch(
+        CommandInvocation(
+            command_id,
+            session.state.session_id,
+            session.state.state_revision,
+            0,
+            SaveAsCommandPayload(target, True, source_revision),
+        )
+    )
+
+    assert result.status is CommandResultStatus.EXECUTED
+    assert calls == [
+        (
+            session,
+            SaveAsProjectRequest(target, replace_existing=True),
+        )
+    ]
+    assert result.snapshot.document_revision == session.state.state_revision
+    assert session.state.path == target
+    assert session.state.source_kind is DocumentSourceKind.CANONICAL
+    assert not session.state.is_dirty
+    assert storage.read_file(source) == source_bytes
+    assert target in storage.paths
+    assert provider.calls == 3
+
+
+@pytest.mark.parametrize(
+    ("command_id", "source_kind", "source_name", "dirty"),
+    (
+        (
+            CommandId.DOCUMENT_SAVE,
+            DocumentSourceKind.LEGACY,
+            "stale-save.movix.json",
+            True,
+        ),
+        (
+            CommandId.DOCUMENT_SAVE_AS,
+            DocumentSourceKind.CANONICAL,
+            "stale-save-as.movix",
+            False,
+        ),
+    ),
+)
+def test_save_routes_re_request_dialog_when_source_revision_changed(
+    command_id: CommandId,
+    source_kind: DocumentSourceKind,
+    source_name: str,
+    dirty: bool,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session, storage = _document_route_session(
+        source_name=source_name,
+        source_kind=source_kind,
+        dirty=dirty,
+    )
+    editing = _editing_for(session)
+    effects = storage.effects
+    target = _absolute(f"{command_id.name.casefold()}-stale-target.movix")
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("stale source revision must not call a document owner")
+
+    monkeypatch.setattr(DocumentSession, "save_project", forbidden)
+    monkeypatch.setattr(DocumentSession, "save_project_as", forbidden)
+    context = _ready_context(session, timeline_editing=editing)
+    provider = _ContextProvider(context, context)
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+    current_revision = session.state.project_revision
+
+    result = router.dispatch(
+        CommandInvocation(
+            command_id,
+            session.state.session_id,
+            session.state.state_revision,
+            0,
+            SaveAsCommandPayload(target, False, current_revision + 1),
+        )
+    )
+
+    assert result.status is CommandResultStatus.DIALOG_REQUIRED
+    assert result.dialog == CommandDialogRequest(
+        CommandDialogKind.SAVE_AS_TARGET,
+        command_id,
+        document_project_revision=current_revision,
+    )
+    assert result.error is result.effect is result.continuation is None
+    assert storage.effects == effects
+    assert target not in storage.paths
+    assert provider.calls == 2
+
+
+def test_canonical_save_rejects_save_as_payload_as_wrong_phase(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session, storage = _document_route_session(
+        source_name="canonical-wrong-phase.movix",
+        source_kind=DocumentSourceKind.CANONICAL,
+        dirty=True,
+    )
+    editing = _editing_for(session)
+    effects = storage.effects
+    target = _absolute("canonical-wrong-phase-target.movix")
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("wrong-phase payload must not call a document owner")
+
+    monkeypatch.setattr(DocumentSession, "save_project", forbidden)
+    monkeypatch.setattr(DocumentSession, "save_project_as", forbidden)
+    context = _ready_context(session, timeline_editing=editing)
+    provider = _ContextProvider(context, context)
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+
+    result = router.dispatch(
+        CommandInvocation(
+            CommandId.DOCUMENT_SAVE,
+            session.state.session_id,
+            session.state.state_revision,
+            0,
+            SaveAsCommandPayload(
+                target,
+                False,
+                session.state.project_revision,
+            ),
+        )
+    )
+
+    assert result.status is CommandResultStatus.REJECTED
+    assert result.error is not None
+    assert result.error.owner == "router"
+    assert result.error.code == "command_payload_invalid"
+    assert result.dialog is result.effect is result.continuation is None
+    assert storage.effects == effects
+    assert target not in storage.paths
+    assert provider.calls == 2
+
+
+@pytest.mark.parametrize(
+    ("session_id_b", "command_revision_b"),
+    (("changed-session", 0), ("session-1", 1)),
+)
+def test_save_as_dialog_resume_obeys_fresh_b_stale_gate(
+    session_id_b: str,
+    command_revision_b: int,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session, storage = _document_route_session(
+        source_name="save-as-dialog-stale.movix",
+        source_kind=DocumentSourceKind.CANONICAL,
+        dirty=False,
+    )
+    editing = _editing_for(session)
+    snapshot_a = _gate_snapshot(
+        session_id=session.state.session_id,
+        document_revision=20,
+        command_revision=0,
+    )
+    snapshot_b = _gate_snapshot(
+        session_id=session_id_b,
+        document_revision=21,
+        command_revision=command_revision_b,
+    )
+    snapshots = iter((snapshot_a, snapshot_b))
+    monkeypatch.setattr(
+        CommandStateCoordinator,
+        "project",
+        lambda self, **kwargs: next(snapshots),
+    )
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("stale dialog response must not call DocumentSession")
+
+    monkeypatch.setattr(DocumentSession, "save_project_as", forbidden)
+    context = _ready_context(session, timeline_editing=editing)
+    provider = _ContextProvider(context, context)
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+    target = _absolute("save-as-dialog-stale-target.movix")
+
+    result = router.dispatch(
+        _gate_invocation(
+            CommandId.DOCUMENT_SAVE_AS,
+            snapshot_a,
+            payload=SaveAsCommandPayload(
+                target,
+                False,
+                session.state.project_revision,
+            ),
+        )
+    )
+
+    assert result.status is CommandResultStatus.COMMAND_STATE_STALE
+    assert result.snapshot is snapshot_b
+    assert result.error is not None
+    assert result.error.code == "command_state_stale"
+    assert target not in storage.paths
+    assert provider.calls == 2
+
+
+@pytest.mark.parametrize(
+    "command_id",
+    (CommandId.DOCUMENT_SAVE, CommandId.DOCUMENT_SAVE_AS),
+)
+def test_save_dialog_cancel_uses_only_snapshot_a_and_has_no_side_effect(
+    command_id: CommandId,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session, storage = _document_route_session(
+        source_name="save-dialog-cancel.movix.json",
+        source_kind=DocumentSourceKind.LEGACY,
+        dirty=True,
+    )
+    editing = _editing_for(session)
+    effects = storage.effects
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("dialog cancel must not call DocumentSession")
+
+    monkeypatch.setattr(DocumentSession, "save_project", forbidden)
+    monkeypatch.setattr(DocumentSession, "save_project_as", forbidden)
+    provider = _ContextProvider(
+        _ready_context(session, timeline_editing=editing)
+    )
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+
+    result = router.dispatch(
+        CommandInvocation(
+            command_id,
+            session.state.session_id,
+            session.state.state_revision,
+            0,
+            CommandDialogCancelledPayload(CommandDialogKind.SAVE_AS_TARGET),
+        )
+    )
+
+    assert result.status is CommandResultStatus.DIALOG_CANCELLED
+    assert result.error is result.dialog is result.effect is result.continuation is None
+    assert storage.effects == effects
+    assert session.state.is_dirty
+    assert provider.calls == 1
+
+
+def test_document_session_error_maps_all_router_fields_and_returns_snapshot_c(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session, _ = _document_route_session(
+        source_name="document-owner-error.movix",
+        source_kind=DocumentSourceKind.CANONICAL,
+        dirty=True,
+    )
+    editing = _editing_for(session)
+    snapshot_a = _gate_snapshot(
+        session_id=session.state.session_id,
+        document_revision=30,
+        command_revision=0,
+    )
+    snapshot_b = _gate_snapshot(
+        session_id=session.state.session_id,
+        document_revision=31,
+        command_revision=0,
+    )
+    snapshot_c = _gate_snapshot(
+        session_id=session.state.session_id,
+        document_revision=32,
+        command_revision=1,
+    )
+    snapshots = iter((snapshot_a, snapshot_b, snapshot_c))
+    monkeypatch.setattr(
+        CommandStateCoordinator,
+        "project",
+        lambda self, **kwargs: next(snapshots),
+    )
+    owner_error = DocumentSessionError(
+        DocumentSessionErrorCode.WRITE_FAILED,
+        "document write failed",
+        "write",
+        operation_id="save-operation",
+        path=_absolute("document-owner-error.movix"),
+        cause_code="winerror_32",
+        cause_path="locked-target.movix",
+        details=(("retryable", "true"), ("attempt", "1")),
+    )
+
+    def raise_owner_error(self: DocumentSession):
+        assert self is session
+        raise owner_error
+
+    monkeypatch.setattr(DocumentSession, "save_project", raise_owner_error)
+    context = _ready_context(session, timeline_editing=editing)
+    provider = _ContextProvider(context, context, context)
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+
+    result = router.dispatch(
+        _gate_invocation(CommandId.DOCUMENT_SAVE, snapshot_a)
+    )
+
+    assert result.status is CommandResultStatus.OWNER_ERROR
+    assert result.snapshot is snapshot_c
+    assert result.error == CommandOwnerError(
+        "document",
+        DocumentSessionErrorCode.WRITE_FAILED.value,
+        "document write failed",
+        phase="write",
+        details=(
+            ("attempt", "1"),
+            ("cause_code", "winerror_32"),
+            ("cause_path", "locked-target.movix"),
+            ("retryable", "true"),
+        ),
+    )
+    assert not hasattr(result.error, "operation_id")
+    assert not hasattr(result.error, "path")
+    assert result.dialog is result.effect is result.continuation is None
+    assert provider.calls == 3
+
+
+def test_real_document_storage_failure_reaches_router_only_as_document_error() -> None:
+    session, storage = _document_route_session(
+        source_name="real-storage-failure.movix",
+        source_kind=DocumentSourceKind.CANONICAL,
+        dirty=True,
+    )
+    editing = _editing_for(session)
+    source = session.state.path
+    assert source is not None
+    source_bytes = storage.read_file(source)
+    storage.fail_next(
+        ProjectStoragePhase.WRITE,
+        message="simulated router storage write failure",
+    )
+    context = _ready_context(session, timeline_editing=editing)
+    provider = _ContextProvider(context, context, context)
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+
+    result = router.dispatch(
+        CommandInvocation(
+            CommandId.DOCUMENT_SAVE,
+            session.state.session_id,
+            session.state.state_revision,
+            0,
+        )
+    )
+
+    assert result.status is CommandResultStatus.OWNER_ERROR
+    assert result.error == CommandOwnerError(
+        "document",
+        DocumentSessionErrorCode.WRITE_FAILED.value,
+        "simulated router storage write failure",
+        phase=ProjectStoragePhase.WRITE.value,
+    )
+    assert result.snapshot.document_revision == session.state.state_revision
+    assert session.state.is_dirty
+    assert storage.read_file(source) == source_bytes
+    assert provider.calls == 3
+
+
+def test_unknown_document_handler_exception_propagates_without_snapshot_c(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session, storage = _document_route_session(
+        source_name="unknown-save-as-error.movix",
+        source_kind=DocumentSourceKind.CANONICAL,
+        dirty=False,
+    )
+    editing = _editing_for(session)
+    error = RuntimeError("unexpected document owner bug")
+
+    def explode(
+        self: DocumentSession,
+        request: SaveAsProjectRequest,
+    ) -> DocumentState:
+        raise error
+
+    monkeypatch.setattr(DocumentSession, "save_project_as", explode)
+    context = _ready_context(session, timeline_editing=editing)
+    provider = _ContextProvider(context, context)
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+    target = _absolute("unknown-save-as-error-target.movix")
+
+    with pytest.raises(RuntimeError) as raised:
+        router.dispatch(
+            CommandInvocation(
+                CommandId.DOCUMENT_SAVE_AS,
+                session.state.session_id,
+                session.state.state_revision,
+                0,
+                SaveAsCommandPayload(
+                    target,
+                    False,
+                    session.state.project_revision,
+                ),
+            )
+        )
+
+    assert raised.value is error
+    assert target not in storage.paths
+    assert provider.calls == 2
+
+
+def test_document_handler_return_contract_violation_raises_without_snapshot_c(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session, _ = _document_route_session(
+        source_name="invalid-save-return.movix",
+        source_kind=DocumentSourceKind.CANONICAL,
+        dirty=True,
+    )
+    editing = _editing_for(session)
+    monkeypatch.setattr(DocumentSession, "save_project", lambda self: object())
+    context = _ready_context(session, timeline_editing=editing)
+    provider = _ContextProvider(context, context)
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+
+    with pytest.raises(TypeError, match="must return DocumentState"):
+        router.dispatch(
+            CommandInvocation(
+                CommandId.DOCUMENT_SAVE,
+                session.state.session_id,
+                session.state.state_revision,
+                0,
+            )
+        )
+
+    assert provider.calls == 2
+
+
+def test_document_post_handler_projection_failure_propagates_at_third_resolve() -> None:
+    session, storage = _document_route_session(
+        source_name="save-as-post-projection.movix",
+        source_kind=DocumentSourceKind.CANONICAL,
+        dirty=False,
+    )
+    editing = _editing_for(session)
+    context = _ready_context(session, timeline_editing=editing)
+    provider = _ContextProvider(context, context, object())
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+    target = _absolute("save-as-post-projection-target.movix")
+
+    with pytest.raises(TypeError, match="must return CommandRouteContext"):
+        router.dispatch(
+            CommandInvocation(
+                CommandId.DOCUMENT_SAVE_AS,
+                session.state.session_id,
+                session.state.state_revision,
+                0,
+                SaveAsCommandPayload(
+                    target,
+                    False,
+                    session.state.project_revision,
+                ),
+            )
+        )
+
+    assert target in storage.paths
+    assert session.state.path == target
     assert provider.calls == 3
