@@ -51,6 +51,7 @@ from movix.app.command_state import (
     SelectionSummary,
 )
 from movix.app.document_session import (
+    CloseProjectRequest,
     DocumentSession,
     DocumentSessionError,
     DocumentSessionErrorCode,
@@ -1458,6 +1459,7 @@ def test_router_module_has_no_forbidden_imports_or_public_annotations() -> None:
         for module in imported_modules
     )
     assert "ProjectStorageError" not in source
+    assert "ProjectStoragePort" not in source
     for forbidden in (
         "ExportCoordinator",
         "ExportState",
@@ -3456,17 +3458,10 @@ def test_dispatch_shell_routes_do_not_call_any_owner_mutation(
     assert provider.calls == 2
 
 
-@pytest.mark.parametrize(
-    "command_id",
-    (
-        CommandId.DOCUMENT_CLOSE,
-        CommandId.APPLICATION_EXIT,
-    ),
-)
 def test_dispatch_remaining_routes_are_an_owner_free_checkpoint(
-    command_id: CommandId,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    command_id = CommandId.APPLICATION_EXIT
     snapshot = _gate_snapshot(
         session_id=None,
         document_revision=0,
@@ -3506,7 +3501,7 @@ def test_dispatch_remaining_routes_are_an_owner_free_checkpoint(
             unexpected_document_call,
         )
 
-    with pytest.raises(NotImplementedError, match="D2b2c1b2 checkpoint"):
+    with pytest.raises(NotImplementedError, match="D2b2d1 checkpoint"):
         router.dispatch(
             CommandInvocation(command_id, None, 0, 0)
         )
@@ -7102,8 +7097,8 @@ def test_new_open_direct_opening_return_also_installs_token_without_error(
     assert provider.calls == 3
 
 
-def test_document_switch_record_is_private_immutable_and_purpose_bound() -> None:
-    record_type = command_router._DocumentSwitchContinuationRecord
+def test_document_continuation_record_is_private_immutable_and_purpose_bound() -> None:
+    record_type = command_router._DocumentContinuationRecord
     record = record_type(
         "a" * 32,
         CommandId.DOCUMENT_NEW,
@@ -7128,23 +7123,31 @@ def test_document_switch_record_is_private_immutable_and_purpose_bound() -> None
     )
     with pytest.raises(FrozenInstanceError):
         record.command_id = CommandId.DOCUMENT_OPEN  # type: ignore[misc]
-    with pytest.raises(ValueError, match="command_id"):
-        record_type(
-            "b" * 32,
-            CommandId.DOCUMENT_CLOSE,
-            "session-1",
-            "operation-1",
-            CommandContinuationKind.DOCUMENT_SWITCH,
-        )
+    close_record = record_type(
+        "b" * 32,
+        CommandId.DOCUMENT_CLOSE,
+        "session-1",
+        "operation-2",
+        CommandContinuationKind.CLOSE_PROJECT,
+    )
+    assert close_record.purpose is CommandContinuationKind.CLOSE_PROJECT
     with pytest.raises(ValueError, match="purpose"):
         record_type(
             "c" * 32,
             CommandId.DOCUMENT_OPEN,
             "session-1",
             "operation-1",
-            CommandContinuationKind.CLOSE_PROJECT,
+            CommandContinuationKind.EXIT_APPLICATION,
         )
-    assert "_DocumentSwitchContinuationRecord" not in app.__all__
+    with pytest.raises(ValueError, match="command_id"):
+        record_type(
+            "d" * 32,
+            CommandId.DOCUMENT_CLOSE,
+            "session-1",
+            "operation-1",
+            CommandContinuationKind.DOCUMENT_SWITCH,
+        )
+    assert "_DocumentContinuationRecord" not in app.__all__
 
 
 def test_same_switch_operation_reuses_one_live_token_and_rejects_cross_command() -> None:
@@ -7460,6 +7463,793 @@ def test_open_owner_failure_preserves_old_active_project() -> None:
     assert session.state.path == old_state.path
     assert session.current_project is old_project
     assert session.timeline_edit_session is old_editing
+    assert provider.calls == 3
+
+
+# ---------------------------------------------------------------------------
+# Close Project route and CLOSE_PROJECT token installation (D2b2d1)
+# ---------------------------------------------------------------------------
+
+
+def test_clean_close_calls_fresh_owner_with_exact_request_and_returns_terminal_c(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session, storage = _document_route_session(
+        source_name="close-clean.movix",
+        source_kind=DocumentSourceKind.CANONICAL,
+        dirty=False,
+    )
+    effects = storage.effects
+    calls: list[tuple[DocumentSession, CloseProjectRequest]] = []
+    original = DocumentSession.close_project
+
+    def record_close(
+        self: DocumentSession,
+        request: CloseProjectRequest,
+    ) -> DocumentState:
+        calls.append((self, request))
+        return original(self, request)
+
+    monkeypatch.setattr(DocumentSession, "close_project", record_close)
+    provider = _LiveDocumentContextProvider(session)
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+
+    result = router.dispatch(
+        CommandInvocation(
+            CommandId.DOCUMENT_CLOSE,
+            session.state.session_id,
+            session.state.state_revision,
+            0,
+        )
+    )
+
+    assert result.status is CommandResultStatus.EXECUTED
+    assert result.snapshot.session_id is None
+    assert result.error is result.dialog is result.effect is result.continuation is None
+    assert calls == [(session, CloseProjectRequest(discard_dirty=False))]
+    assert session.state.status is DocumentStatus.NO_DOCUMENT
+    assert session.current_project is None
+    assert storage.effects == effects
+    assert router._continuation_registry == {}  # type: ignore[attr-defined]
+    assert provider.calls == 3
+
+
+def test_clean_close_rejects_dirty_payload_without_calling_owner(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session, storage = _document_route_session(
+        source_name="close-clean-payload.movix",
+        source_kind=DocumentSourceKind.CANONICAL,
+        dirty=False,
+    )
+    effects = storage.effects
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("clean Close must reject a dirty decision")
+
+    monkeypatch.setattr(DocumentSession, "close_project", forbidden)
+    provider = _LiveDocumentContextProvider(session)
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+    result = router.dispatch(
+        CommandInvocation(
+            CommandId.DOCUMENT_CLOSE,
+            session.state.session_id,
+            session.state.state_revision,
+            0,
+            CloseProjectCommandPayload(
+                DocumentDirtyAction.DISCARD,
+                session.state.project_revision,
+            ),
+        )
+    )
+
+    assert result.status is CommandResultStatus.REJECTED
+    assert result.error is not None
+    assert result.error.owner == "router"
+    assert result.error.code == "command_payload_invalid"
+    assert session.state.status is DocumentStatus.READY
+    assert storage.effects == effects
+    assert provider.calls == 2
+
+
+@pytest.mark.parametrize("revision_delta", (None, 1), ids=("missing", "stale"))
+def test_dirty_close_missing_or_stale_decision_requests_fresh_dirty_dialog_b(
+    revision_delta: int | None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session, storage = _document_route_session(
+        source_name=f"close-dirty-{revision_delta}.movix",
+        source_kind=DocumentSourceKind.CANONICAL,
+        dirty=True,
+    )
+    effects = storage.effects
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("dirty dialog must not call Close or Save")
+
+    monkeypatch.setattr(DocumentSession, "close_project", forbidden)
+    monkeypatch.setattr(DocumentSession, "save_project", forbidden)
+    provider = _LiveDocumentContextProvider(session)
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+    revision = session.state.project_revision
+    payload = (
+        None
+        if revision_delta is None
+        else CloseProjectCommandPayload(
+            DocumentDirtyAction.DISCARD,
+            revision + revision_delta,
+        )
+    )
+
+    result = router.dispatch(
+        CommandInvocation(
+            CommandId.DOCUMENT_CLOSE,
+            session.state.session_id,
+            session.state.state_revision,
+            0,
+            payload,
+        )
+    )
+
+    assert result.status is CommandResultStatus.DIALOG_REQUIRED
+    assert result.dialog == CommandDialogRequest(
+        CommandDialogKind.DOCUMENT_DIRTY,
+        CommandId.DOCUMENT_CLOSE,
+        document_project_revision=revision,
+    )
+    assert result.snapshot.document_revision == session.state.state_revision
+    assert result.error is result.effect is result.continuation is None
+    assert session.state.is_dirty
+    assert storage.effects == effects
+    assert provider.calls == 2
+
+
+def test_dirty_close_discard_constructs_exact_request_without_storage_io(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session, storage = _document_route_session(
+        source_name="close-discard.movix",
+        source_kind=DocumentSourceKind.CANONICAL,
+        dirty=True,
+    )
+    effects = storage.effects
+    calls: list[CloseProjectRequest] = []
+    original = DocumentSession.close_project
+
+    def record_close(
+        self: DocumentSession,
+        request: CloseProjectRequest,
+    ) -> DocumentState:
+        assert self is session
+        calls.append(request)
+        return original(self, request)
+
+    monkeypatch.setattr(DocumentSession, "close_project", record_close)
+    provider = _LiveDocumentContextProvider(session)
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+    result = router.dispatch(
+        CommandInvocation(
+            CommandId.DOCUMENT_CLOSE,
+            session.state.session_id,
+            session.state.state_revision,
+            0,
+            CloseProjectCommandPayload(
+                DocumentDirtyAction.DISCARD,
+                session.state.project_revision,
+            ),
+        )
+    )
+
+    assert result.status is CommandResultStatus.EXECUTED
+    assert calls == [CloseProjectRequest(discard_dirty=True)]
+    assert session.state.status is DocumentStatus.NO_DOCUMENT
+    assert storage.effects == effects
+    assert provider.calls == 3
+
+
+def test_dirty_canonical_close_save_reinvokes_without_calling_close(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session, storage = _document_route_session(
+        source_name="close-save.movix",
+        source_kind=DocumentSourceKind.CANONICAL,
+        dirty=True,
+    )
+    close_calls: list[str] = []
+
+    def forbidden_close(*args, **kwargs):
+        close_calls.append("close")
+        raise AssertionError("Save success must not Close in the same dispatch")
+
+    monkeypatch.setattr(DocumentSession, "close_project", forbidden_close)
+    provider = _LiveDocumentContextProvider(session)
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+    result = router.dispatch(
+        CommandInvocation(
+            CommandId.DOCUMENT_CLOSE,
+            session.state.session_id,
+            session.state.state_revision,
+            0,
+            CloseProjectCommandPayload(
+                DocumentDirtyAction.SAVE,
+                session.state.project_revision,
+            ),
+        )
+    )
+
+    assert result.status is CommandResultStatus.PENDING
+    assert result.continuation == CommandContinuation(
+        CommandContinuationKind.REINVOKE_COMMAND,
+        CommandId.DOCUMENT_CLOSE,
+        session.state.session_id,
+    )
+    assert result.continuation.continuation_id is None
+    assert not session.state.is_dirty
+    assert session.state.status is DocumentStatus.READY
+    assert close_calls == []
+    assert sum(
+        phase is ProjectStoragePhase.PUBLISH for _, phase in storage.effects
+    ) == 1
+    assert router._continuation_registry == {}  # type: ignore[attr-defined]
+    assert provider.calls == 3
+
+
+@pytest.mark.parametrize(
+    ("source_kind", "source_name"),
+    (
+        (DocumentSourceKind.LEGACY, "close-legacy.movix.json"),
+        (DocumentSourceKind.RECOVERED, "close-recovered.movix"),
+    ),
+)
+def test_dirty_legacy_recovered_close_save_requests_save_as_b_without_owner(
+    source_kind: DocumentSourceKind,
+    source_name: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session, storage = _document_route_session(
+        source_name=source_name,
+        source_kind=source_kind,
+        dirty=True,
+    )
+    effects = storage.effects
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("legacy/recovered Close Save must request Save As")
+
+    for method_name in ("save_project", "save_project_as", "close_project"):
+        monkeypatch.setattr(DocumentSession, method_name, forbidden)
+    provider = _LiveDocumentContextProvider(session)
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+    revision = session.state.project_revision
+    result = router.dispatch(
+        CommandInvocation(
+            CommandId.DOCUMENT_CLOSE,
+            session.state.session_id,
+            session.state.state_revision,
+            0,
+            CloseProjectCommandPayload(DocumentDirtyAction.SAVE, revision),
+        )
+    )
+
+    assert result.status is CommandResultStatus.DIALOG_REQUIRED
+    assert result.dialog == CommandDialogRequest(
+        CommandDialogKind.SAVE_AS_TARGET,
+        CommandId.DOCUMENT_CLOSE,
+        document_project_revision=revision,
+    )
+    assert session.state.source_kind is source_kind
+    assert session.state.is_dirty
+    assert storage.effects == effects
+    assert provider.calls == 2
+
+
+@pytest.mark.parametrize(
+    ("source_kind", "source_name"),
+    (
+        (DocumentSourceKind.LEGACY, "close-save-as-legacy.movix.json"),
+        (DocumentSourceKind.RECOVERED, "close-save-as-recovered.movix"),
+    ),
+)
+def test_dirty_legacy_recovered_close_save_as_reinvokes_without_close(
+    source_kind: DocumentSourceKind,
+    source_name: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session, storage = _document_route_session(
+        source_name=source_name,
+        source_kind=source_kind,
+        dirty=True,
+    )
+
+    def forbidden_close(*args, **kwargs):
+        raise AssertionError("Save As success must not Close in the same dispatch")
+
+    monkeypatch.setattr(DocumentSession, "close_project", forbidden_close)
+    provider = _LiveDocumentContextProvider(session)
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+    target = _absolute(f"{source_kind.value}-close-target.json")
+    result = router.dispatch(
+        CommandInvocation(
+            CommandId.DOCUMENT_CLOSE,
+            session.state.session_id,
+            session.state.state_revision,
+            0,
+            SaveAsCommandPayload(
+                target,
+                True,
+                session.state.project_revision,
+            ),
+        )
+    )
+
+    assert result.status is CommandResultStatus.PENDING
+    assert result.continuation == CommandContinuation(
+        CommandContinuationKind.REINVOKE_COMMAND,
+        CommandId.DOCUMENT_CLOSE,
+        session.state.session_id,
+    )
+    assert session.state.path == target.with_suffix(".movix")
+    assert session.state.source_kind is DocumentSourceKind.CANONICAL
+    assert not session.state.is_dirty
+    assert target.with_suffix(".movix") in storage.paths
+    assert router._continuation_registry == {}  # type: ignore[attr-defined]
+    assert provider.calls == 3
+
+
+@pytest.mark.parametrize(
+    ("source_kind", "source_name"),
+    (
+        (DocumentSourceKind.LEGACY, "close-save-as-stale.movix.json"),
+        (DocumentSourceKind.RECOVERED, "close-save-as-stale-recovered.movix"),
+    ),
+)
+def test_close_save_as_stale_revision_re_requests_fresh_target_without_owner(
+    source_kind: DocumentSourceKind,
+    source_name: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session, storage = _document_route_session(
+        source_name=source_name,
+        source_kind=source_kind,
+        dirty=True,
+    )
+    effects = storage.effects
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("stale Close Save As target must call no owner")
+
+    monkeypatch.setattr(DocumentSession, "save_project_as", forbidden)
+    monkeypatch.setattr(DocumentSession, "close_project", forbidden)
+    provider = _LiveDocumentContextProvider(session)
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+    revision = session.state.project_revision
+    result = router.dispatch(
+        CommandInvocation(
+            CommandId.DOCUMENT_CLOSE,
+            session.state.session_id,
+            session.state.state_revision,
+            0,
+            SaveAsCommandPayload(
+                _absolute("close-save-as-stale-target.movix"),
+                False,
+                revision + 1,
+            ),
+        )
+    )
+
+    assert result.status is CommandResultStatus.DIALOG_REQUIRED
+    assert result.dialog == CommandDialogRequest(
+        CommandDialogKind.SAVE_AS_TARGET,
+        CommandId.DOCUMENT_CLOSE,
+        document_project_revision=revision,
+    )
+    assert session.state.source_kind is source_kind
+    assert session.state.is_dirty
+    assert storage.effects == effects
+    assert provider.calls == 2
+
+
+@pytest.mark.parametrize("save_kind", ("canonical", "save_as"))
+def test_close_save_failure_returns_owner_error_and_never_calls_close(
+    save_kind: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source_kind = (
+        DocumentSourceKind.CANONICAL
+        if save_kind == "canonical"
+        else DocumentSourceKind.LEGACY
+    )
+    source_name = (
+        "close-save-failure.movix"
+        if save_kind == "canonical"
+        else "close-save-as-failure.movix.json"
+    )
+    session, storage = _document_route_session(
+        source_name=source_name,
+        source_kind=source_kind,
+        dirty=True,
+    )
+    storage.fail_next(
+        ProjectStoragePhase.WRITE,
+        message=f"{save_kind} failed",
+    )
+
+    def forbidden_close(*args, **kwargs):
+        raise AssertionError("failed Save/Save As must never call Close")
+
+    monkeypatch.setattr(DocumentSession, "close_project", forbidden_close)
+    provider = _LiveDocumentContextProvider(session)
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+    payload: CloseProjectCommandPayload | SaveAsCommandPayload
+    if save_kind == "canonical":
+        payload = CloseProjectCommandPayload(
+            DocumentDirtyAction.SAVE,
+            session.state.project_revision,
+        )
+    else:
+        payload = SaveAsCommandPayload(
+            _absolute("close-save-as-failure-target.movix"),
+            False,
+            session.state.project_revision,
+        )
+
+    result = router.dispatch(
+        CommandInvocation(
+            CommandId.DOCUMENT_CLOSE,
+            session.state.session_id,
+            session.state.state_revision,
+            0,
+            payload,
+        )
+    )
+
+    assert result.status is CommandResultStatus.OWNER_ERROR
+    assert result.error is not None
+    assert result.error.owner == "document"
+    assert result.error.code == DocumentSessionErrorCode.WRITE_FAILED.value
+    assert result.error.message == f"{save_kind} failed"
+    assert session.state.status is DocumentStatus.READY
+    assert session.state.is_dirty
+    assert router._continuation_registry == {}  # type: ignore[attr-defined]
+    assert provider.calls == 3
+
+
+def test_close_dialog_cancel_uses_snapshot_a_and_never_calls_document_owner(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session, storage = _document_route_session(
+        source_name="close-dialog-cancel.movix",
+        source_kind=DocumentSourceKind.CANONICAL,
+        dirty=True,
+    )
+    effects = storage.effects
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("dialog cancel must not call a document owner")
+
+    for method_name in ("save_project", "save_project_as", "close_project"):
+        monkeypatch.setattr(DocumentSession, method_name, forbidden)
+    provider = _LiveDocumentContextProvider(session)
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+    result = router.dispatch(
+        CommandInvocation(
+            CommandId.DOCUMENT_CLOSE,
+            session.state.session_id,
+            session.state.state_revision,
+            0,
+            CommandDialogCancelledPayload(CommandDialogKind.DOCUMENT_DIRTY),
+        )
+    )
+
+    assert result.status is CommandResultStatus.DIALOG_CANCELLED
+    assert result.snapshot.document_revision == session.state.state_revision
+    assert result.error is result.dialog is result.effect is result.continuation is None
+    assert session.state.status is DocumentStatus.READY
+    assert session.state.is_dirty
+    assert storage.effects == effects
+    assert provider.calls == 1
+
+
+def test_close_document_error_maps_every_field_and_uses_snapshot_c(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session, _ = _document_route_session(
+        source_name="close-owner-error.movix",
+        source_kind=DocumentSourceKind.CANONICAL,
+        dirty=False,
+    )
+    owner_error = DocumentSessionError(
+        DocumentSessionErrorCode.OPERATION_FAILED,
+        "close owner failed",
+        "close_child",
+        operation_id="close-operation",
+        path=_absolute("close-owner-error.movix"),
+        cause_code="preview_close_failed",
+        cause_path="audio/device",
+        details=(("child_kind", "preview"), ("retryable", "true")),
+    )
+
+    def fail_close(
+        self: DocumentSession,
+        request: CloseProjectRequest,
+    ) -> DocumentState:
+        assert self is session
+        assert request == CloseProjectRequest()
+        raise owner_error
+
+    monkeypatch.setattr(DocumentSession, "close_project", fail_close)
+    provider = _LiveDocumentContextProvider(session)
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+    result = router.dispatch(
+        CommandInvocation(
+            CommandId.DOCUMENT_CLOSE,
+            session.state.session_id,
+            session.state.state_revision,
+            0,
+        )
+    )
+
+    assert result.status is CommandResultStatus.OWNER_ERROR
+    assert result.error == CommandOwnerError(
+        "document",
+        DocumentSessionErrorCode.OPERATION_FAILED.value,
+        "close owner failed",
+        phase="close_child",
+        details=(
+            ("cause_code", "preview_close_failed"),
+            ("cause_path", "audio/device"),
+            ("child_kind", "preview"),
+            ("retryable", "true"),
+        ),
+    )
+    assert result.snapshot.document_revision == session.state.state_revision
+    assert session.state.status is DocumentStatus.READY
+    assert router._continuation_registry == {}  # type: ignore[attr-defined]
+    assert provider.calls == 3
+
+
+@pytest.mark.parametrize("normal_return", (False, True), ids=("child-error", "normal"))
+def test_close_closing_installs_bound_token_with_optional_child_error(
+    normal_return: bool,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session, _ = _document_route_session(
+        source_name=f"close-pending-{normal_return}.movix",
+        source_kind=DocumentSourceKind.CANONICAL,
+        dirty=False,
+    )
+    session_id = session.state.session_id
+    assert session_id is not None
+    preview = _FailingDocumentPreview()
+    session.attach_child_coordinators(session_id=session_id, preview=preview)
+    if normal_return:
+        original = DocumentSession.close_project
+
+        def return_closing(
+            self: DocumentSession,
+            request: CloseProjectRequest,
+        ) -> DocumentState:
+            try:
+                original(self, request)
+            except DocumentSessionError as error:
+                assert error.code is DocumentSessionErrorCode.CHILD_CLOSE_PENDING
+                return self.state
+            raise AssertionError("failing preview must keep Close CLOSING")
+
+        monkeypatch.setattr(DocumentSession, "close_project", return_closing)
+    provider = _LiveDocumentContextProvider(session)
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+    result = router.dispatch(
+        CommandInvocation(
+            CommandId.DOCUMENT_CLOSE,
+            session_id,
+            session.state.state_revision,
+            0,
+        )
+    )
+
+    assert result.status is CommandResultStatus.PENDING
+    assert result.continuation is not None
+    assert result.continuation.kind is CommandContinuationKind.CLOSE_PROJECT
+    assert result.continuation.command_id is CommandId.DOCUMENT_CLOSE
+    assert result.continuation.session_id == result.snapshot.session_id == session_id
+    token = result.continuation.continuation_id
+    assert token is not None and len(token) == 32
+    record = router._continuation_registry[token]  # type: ignore[attr-defined]
+    assert record.command_id is CommandId.DOCUMENT_CLOSE
+    assert record.session_id == session_id
+    assert record.operation_id == session.state.operation_id
+    assert record.purpose is CommandContinuationKind.CLOSE_PROJECT
+    assert (result.error is None) is normal_return
+    if result.error is not None:
+        assert result.error.owner == "document"
+        assert result.error.code == DocumentSessionErrorCode.CHILD_CLOSE_PENDING.value
+    assert session.state.status is DocumentStatus.CLOSING
+    assert preview.close_calls == 1
+    assert router._used_continuation_ids == {token}  # type: ignore[attr-defined]
+    assert provider.calls == 3
+
+
+def test_close_is_rejected_by_snapshot_a_export_gate_without_owner_or_exit_dialog(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session, _ = _document_route_session(
+        source_name="close-export-active.movix",
+        source_kind=DocumentSourceKind.CANONICAL,
+        dirty=False,
+    )
+    editing = _editing_for(session)
+    export = _export_for(
+        session,
+        ExportCommandObservation("active-job", True, None, None),
+    )
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("export gate must stop before DocumentSession Close")
+
+    monkeypatch.setattr(DocumentSession, "close_project", forbidden)
+    context = _ready_context(
+        session,
+        timeline_editing=editing,
+        export=export,
+    )
+    provider = _ContextProvider(context)
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+    result = router.dispatch(
+        CommandInvocation(
+            CommandId.DOCUMENT_CLOSE,
+            session.state.session_id,
+            session.state.state_revision,
+            0,
+        )
+    )
+
+    assert result.status is CommandResultStatus.REJECTED
+    assert result.error is not None
+    assert result.error.code == CommandReasonCode.EXPORT_ACTIVE.value
+    assert result.dialog is None
+    assert session.state.status is DocumentStatus.READY
+    assert export.calls == ["observe"]
+    assert provider.calls == 1
+
+
+@pytest.mark.parametrize("failure", ("unknown", "return", "result_mismatch", "status"))
+def test_close_owner_protocol_failures_propagate_without_token(
+    failure: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session, _ = _document_route_session(
+        source_name=f"close-protocol-{failure}.movix",
+        source_kind=DocumentSourceKind.CANONICAL,
+        dirty=False,
+    )
+    original_state = session.state
+    unknown = LookupError("unknown close failure")
+
+    def invalid(
+        self: DocumentSession,
+        request: CloseProjectRequest,
+    ) -> object:
+        if failure == "unknown":
+            raise unknown
+        if failure == "return":
+            return object()
+        if failure == "result_mismatch":
+            DocumentSession.close_project(self, request)
+            return original_state
+        return self.state
+
+    original = DocumentSession.close_project
+    if failure == "result_mismatch":
+        def mismatch(
+            self: DocumentSession,
+            request: CloseProjectRequest,
+        ) -> DocumentState:
+            original(self, request)
+            return original_state
+
+        handler = mismatch
+    else:
+        handler = invalid
+    monkeypatch.setattr(DocumentSession, "close_project", handler)
+    provider = _LiveDocumentContextProvider(session)
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+    invocation = CommandInvocation(
+        CommandId.DOCUMENT_CLOSE,
+        session.state.session_id,
+        session.state.state_revision,
+        0,
+    )
+
+    if failure == "unknown":
+        with pytest.raises(LookupError) as raised:
+            router.dispatch(invocation)
+        assert raised.value is unknown
+        assert provider.calls == 2
+    elif failure == "return":
+        with pytest.raises(TypeError, match="must return DocumentState"):
+            router.dispatch(invocation)
+        assert provider.calls == 2
+    elif failure == "result_mismatch":
+        with pytest.raises(RuntimeError, match="does not match"):
+            router.dispatch(invocation)
+        assert provider.calls == 3
+    else:
+        with pytest.raises(RuntimeError, match="CLOSING or NO_DOCUMENT"):
+            router.dispatch(invocation)
+        assert provider.calls == 3
+    assert router._continuation_registry == {}  # type: ignore[attr-defined]
+    assert router._used_continuation_ids == set()  # type: ignore[attr-defined]
+
+
+def test_close_post_handler_projection_failure_propagates_without_token() -> None:
+    session, _ = _document_route_session(
+        source_name="close-post-projection.movix",
+        source_kind=DocumentSourceKind.CANONICAL,
+        dirty=False,
+    )
+    context = _ready_context(session, timeline_editing=_editing_for(session))
+    provider = _ContextProvider(context, context, object())
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+
+    with pytest.raises(TypeError, match="must return CommandRouteContext"):
+        router.dispatch(
+            CommandInvocation(
+                CommandId.DOCUMENT_CLOSE,
+                session.state.session_id,
+                session.state.state_revision,
+                0,
+            )
+        )
+
+    assert session.state.status is DocumentStatus.NO_DOCUMENT
+    assert router._continuation_registry == {}  # type: ignore[attr-defined]
+    assert router._used_continuation_ids == set()  # type: ignore[attr-defined]
     assert provider.calls == 3
 
 
@@ -8200,3 +8990,629 @@ def test_continuation_projection_contract_violation_does_not_consume_token(
     assert tuple(router._continuation_registry) == (token,)  # type: ignore[attr-defined]
     assert router._used_continuation_ids == {token}  # type: ignore[attr-defined]
     assert provider.calls == calls_before + 2
+
+
+# ---------------------------------------------------------------------------
+# CLOSE_PROJECT continuation routing and token lifecycle (D2b2d1)
+# ---------------------------------------------------------------------------
+
+
+def _start_router_close_pending(
+    *,
+    label: str,
+    preview_failures: int = 1,
+    attach_export: bool = False,
+) -> tuple[
+    DocumentSession,
+    _LiveDocumentContextProvider,
+    CommandRouter,
+    CommandResult,
+    _FailingDocumentPreview,
+    _DocumentLifecycleExport | None,
+]:
+    session, _ = _document_route_session(
+        source_name=f"{label}.movix",
+        source_kind=DocumentSourceKind.CANONICAL,
+        dirty=False,
+    )
+    session_id = session.state.session_id
+    assert session_id is not None
+    preview = _FailingDocumentPreview(failures=preview_failures)
+    export = _DocumentLifecycleExport() if attach_export else None
+    session.attach_child_coordinators(
+        session_id=session_id,
+        export=export,
+        preview=preview,
+    )
+    provider = _LiveDocumentContextProvider(session)
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+    pending = router.dispatch(
+        CommandInvocation(
+            CommandId.DOCUMENT_CLOSE,
+            session_id,
+            session.state.state_revision,
+            0,
+        )
+    )
+    assert pending.status is CommandResultStatus.PENDING
+    assert pending.continuation is not None
+    assert pending.continuation.kind is CommandContinuationKind.CLOSE_PROJECT
+    assert pending.continuation.continuation_id is not None
+    assert session.state.status is DocumentStatus.CLOSING
+    return session, provider, router, pending, preview, export
+
+
+@pytest.mark.parametrize("stale_field", ("session", "command_revision"))
+def test_close_continuation_stale_returns_a_without_owner_or_consumption(
+    stale_field: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session, provider, router, pending, _, _ = _start_router_close_pending(
+        label=f"close-continue-stale-{stale_field}"
+    )
+    token = pending.continuation.continuation_id  # type: ignore[union-attr]
+    calls_before = provider.calls
+
+    def forbidden(self: DocumentSession) -> DocumentState:
+        raise AssertionError("stale Close continuation must not call owner")
+
+    monkeypatch.setattr(DocumentSession, "continue_close_project", forbidden)
+    result = router.continue_pending(
+        _continue_invocation(
+            pending,
+            session_id=(
+                "stale-session"
+                if stale_field == "session"
+                else pending.snapshot.session_id
+            ),
+            command_revision=(
+                pending.snapshot.command_revision + 1
+                if stale_field == "command_revision"
+                else pending.snapshot.command_revision
+            ),
+        )
+    )
+
+    assert result.status is CommandResultStatus.COMMAND_STATE_STALE
+    assert result.error is not None
+    assert result.error.code == "command_state_stale"
+    assert result.snapshot == pending.snapshot
+    assert tuple(router._continuation_registry) == (token,)  # type: ignore[attr-defined]
+    assert router._used_continuation_ids == {token}  # type: ignore[attr-defined]
+    assert session.state.status is DocumentStatus.CLOSING
+    assert provider.calls == calls_before + 1
+
+
+def test_close_continuation_ignores_document_revision_and_disabled_command_state() -> None:
+    session, provider, router, pending, preview, _ = _start_router_close_pending(
+        label="close-continue-document-revision"
+    )
+    token = pending.continuation.continuation_id  # type: ignore[union-attr]
+    assert not pending.snapshot.state_for(CommandId.DOCUMENT_CLOSE).enabled
+    assert (
+        pending.snapshot.state_for(CommandId.DOCUMENT_CLOSE).reason_code
+        is CommandReasonCode.DOCUMENT_CLOSING
+    )
+    calls_before = provider.calls
+
+    result = router.continue_pending(
+        _continue_invocation(
+            pending,
+            document_revision=pending.snapshot.document_revision + 100,
+        )
+    )
+
+    assert result.status is CommandResultStatus.EXECUTED
+    assert result.snapshot.session_id is None
+    assert session.state.status is DocumentStatus.NO_DOCUMENT
+    assert token not in router._continuation_registry  # type: ignore[attr-defined]
+    assert router._used_continuation_ids == {token}  # type: ignore[attr-defined]
+    assert preview.close_calls == 2
+    assert provider.calls == calls_before + 2
+
+
+def test_close_continuation_structure_gate_preserves_live_token(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session, provider, router, pending, _, _ = _start_router_close_pending(
+        label="close-continue-structure"
+    )
+    token = pending.continuation.continuation_id  # type: ignore[union-attr]
+
+    def forbidden(self: DocumentSession) -> DocumentState:
+        raise AssertionError("invalid Close continuation must not call owner")
+
+    monkeypatch.setattr(DocumentSession, "continue_close_project", forbidden)
+    stale = router.continue_pending(
+        _continue_invocation(
+            pending,
+            session_id="stale-session",
+            payload=CloseProjectCommandPayload(DocumentDirtyAction.DISCARD, 0),
+            continuation_id=None,
+        )
+    )
+    missing = router.continue_pending(
+        _continue_invocation(pending, continuation_id=None)
+    )
+    with_payload = router.continue_pending(
+        _continue_invocation(
+            pending,
+            payload=CloseProjectCommandPayload(DocumentDirtyAction.DISCARD, 0),
+        )
+    )
+
+    assert stale.status is CommandResultStatus.COMMAND_STATE_STALE
+    assert stale.error is not None and stale.error.code == "command_state_stale"
+    assert missing.status is CommandResultStatus.REJECTED
+    assert missing.error is not None
+    assert missing.error.code == "command_continuation_invalid"
+    assert with_payload.status is CommandResultStatus.REJECTED
+    assert with_payload.error is not None
+    assert with_payload.error.code == "command_payload_invalid"
+    assert tuple(router._continuation_registry) == (token,)  # type: ignore[attr-defined]
+    assert router._used_continuation_ids == {token}  # type: ignore[attr-defined]
+    assert session.state.status is DocumentStatus.CLOSING
+    assert provider.calls == 6
+
+
+@pytest.mark.parametrize(
+    "invalid_case",
+    (
+        "unknown",
+        "cross_command",
+        "record_session",
+        "record_operation",
+        "record_purpose",
+        "record_token",
+    ),
+)
+def test_invalid_close_correlation_never_calls_owner_or_mutates_tokens(
+    invalid_case: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session, provider, router, pending, _, _ = _start_router_close_pending(
+        label=f"close-continue-invalid-{invalid_case}"
+    )
+    token = pending.continuation.continuation_id  # type: ignore[union-attr]
+    assert token is not None
+    command_id = CommandId.DOCUMENT_CLOSE
+    invocation_token = token
+    record = router._continuation_registry[token]  # type: ignore[attr-defined]
+    if invalid_case == "unknown":
+        invocation_token = "f" * 32
+    elif invalid_case == "cross_command":
+        command_id = CommandId.APPLICATION_EXIT
+    elif invalid_case == "record_session":
+        object.__setattr__(record, "session_id", "another-session")
+    elif invalid_case == "record_operation":
+        object.__setattr__(record, "operation_id", "another-operation")
+    elif invalid_case == "record_purpose":
+        object.__setattr__(
+            record,
+            "purpose",
+            CommandContinuationKind.DOCUMENT_SWITCH,
+        )
+    elif invalid_case == "record_token":
+        object.__setattr__(record, "continuation_id", "e" * 32)
+    registry_before = dict(router._continuation_registry)  # type: ignore[attr-defined]
+    used_before = set(router._used_continuation_ids)  # type: ignore[attr-defined]
+    calls_before = provider.calls
+
+    def forbidden(self: DocumentSession) -> DocumentState:
+        raise AssertionError("invalid Close correlation must not call owner")
+
+    monkeypatch.setattr(DocumentSession, "continue_close_project", forbidden)
+    result = router.continue_pending(
+        _continue_invocation(
+            pending,
+            command_id=command_id,
+            continuation_id=invocation_token,
+        )
+    )
+
+    assert result.status is CommandResultStatus.REJECTED
+    assert result.error is not None
+    assert result.error.owner == "router"
+    assert result.error.code == "command_continuation_invalid"
+    assert router._continuation_registry == registry_before  # type: ignore[attr-defined]
+    assert router._used_continuation_ids == used_before  # type: ignore[attr-defined]
+    assert session.state.status is DocumentStatus.CLOSING
+    assert provider.calls == calls_before + 1
+
+
+def test_close_child_retry_reuses_exact_token_and_only_retries_remaining_child() -> None:
+    session, provider, router, pending, preview, export = (
+        _start_router_close_pending(
+            label="close-continue-retry",
+            preview_failures=2,
+            attach_export=True,
+        )
+    )
+    assert export is not None
+    token = pending.continuation.continuation_id  # type: ignore[union-attr]
+    assert export.close_calls == 1
+    assert preview.close_calls == 1
+    calls_before = provider.calls
+
+    still_pending = router.continue_pending(_continue_invocation(pending))
+
+    assert still_pending.status is CommandResultStatus.PENDING
+    assert still_pending.error is not None
+    assert still_pending.error.owner == "document"
+    assert still_pending.error.code == DocumentSessionErrorCode.CHILD_CLOSE_PENDING.value
+    assert still_pending.continuation == CommandContinuation(
+        CommandContinuationKind.CLOSE_PROJECT,
+        CommandId.DOCUMENT_CLOSE,
+        still_pending.snapshot.session_id,
+        token,
+    )
+    assert tuple(router._continuation_registry) == (token,)  # type: ignore[attr-defined]
+    assert router._used_continuation_ids == {token}  # type: ignore[attr-defined]
+    assert export.close_calls == 1
+    assert preview.close_calls == 2
+    assert provider.calls == calls_before + 2
+
+    completed = router.continue_pending(_continue_invocation(still_pending))
+
+    assert completed.status is CommandResultStatus.EXECUTED
+    assert completed.snapshot.session_id is None
+    assert session.state.status is DocumentStatus.NO_DOCUMENT
+    assert token not in router._continuation_registry  # type: ignore[attr-defined]
+    assert router._used_continuation_ids == {token}  # type: ignore[attr-defined]
+    assert export.close_calls == 1
+    assert preview.close_calls == 3
+    assert provider.calls == calls_before + 4
+
+
+def test_close_child_pending_error_preserves_all_fields_and_same_token(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session, provider, router, pending, _, _ = _start_router_close_pending(
+        label="close-continue-error-fields"
+    )
+    token = pending.continuation.continuation_id  # type: ignore[union-attr]
+    owner_error = DocumentSessionError(
+        DocumentSessionErrorCode.CHILD_CLOSE_PENDING,
+        "mapped Close child pending",
+        "close_child_custom",
+        operation_id=session.state.operation_id,
+        path=_absolute("close-continue-error-fields.movix"),
+        cause_code="audio_device_close_failed",
+        cause_path="audio/device",
+        details=(("purpose", "close_project"), ("child_kind", "preview")),
+    )
+
+    def fail(self: DocumentSession) -> DocumentState:
+        raise owner_error
+
+    monkeypatch.setattr(DocumentSession, "continue_close_project", fail)
+    calls_before = provider.calls
+    result = router.continue_pending(_continue_invocation(pending))
+
+    assert result.status is CommandResultStatus.PENDING
+    assert result.error is not None
+    assert result.error.owner == "document"
+    assert result.error.code == owner_error.code.value
+    assert result.error.message == owner_error.message
+    assert result.error.phase == owner_error.phase
+    assert dict(result.error.details) == {
+        "cause_code": "audio_device_close_failed",
+        "cause_path": "audio/device",
+        "child_kind": "preview",
+        "purpose": "close_project",
+    }
+    assert result.continuation is not None
+    assert result.continuation.continuation_id == token
+    assert tuple(router._continuation_registry) == (token,)  # type: ignore[attr-defined]
+    assert provider.calls == calls_before + 2
+
+
+def test_normal_closing_return_reuses_close_token_without_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, provider, router, pending, _, _ = _start_router_close_pending(
+        label="close-continue-normal-closing"
+    )
+    token = pending.continuation.continuation_id  # type: ignore[union-attr]
+
+    def remain_closing(self: DocumentSession) -> DocumentState:
+        return self.state
+
+    monkeypatch.setattr(DocumentSession, "continue_close_project", remain_closing)
+    calls_before = provider.calls
+    result = router.continue_pending(_continue_invocation(pending))
+
+    assert result.status is CommandResultStatus.PENDING
+    assert result.error is None
+    assert result.continuation == CommandContinuation(
+        CommandContinuationKind.CLOSE_PROJECT,
+        CommandId.DOCUMENT_CLOSE,
+        result.snapshot.session_id,
+        token,
+    )
+    assert tuple(router._continuation_registry) == (token,)  # type: ignore[attr-defined]
+    assert router._used_continuation_ids == {token}  # type: ignore[attr-defined]
+    assert provider.calls == calls_before + 2
+
+
+def test_close_terminal_calls_only_close_owner_and_consumes_live_record(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session, provider, router, pending, preview, _ = _start_router_close_pending(
+        label="close-continue-terminal"
+    )
+    token = pending.continuation.continuation_id  # type: ignore[union-attr]
+    calls_before = provider.calls
+
+    def forbidden(self: DocumentSession) -> DocumentState:
+        raise AssertionError("Close token must not call another continuation owner")
+
+    monkeypatch.setattr(DocumentSession, "continue_document_switch", forbidden)
+    monkeypatch.setattr(DocumentSession, "continue_exit_application", forbidden)
+
+    result = router.continue_pending(_continue_invocation(pending))
+
+    assert result.status is CommandResultStatus.EXECUTED
+    assert result.snapshot.session_id is None
+    assert result.error is result.dialog is result.effect is result.continuation is None
+    assert session.state.status is DocumentStatus.NO_DOCUMENT
+    assert token not in router._continuation_registry  # type: ignore[attr-defined]
+    assert router._used_continuation_ids == {token}  # type: ignore[attr-defined]
+    assert preview.close_calls == 2
+    assert provider.calls == calls_before + 2
+
+
+def test_consumed_close_token_is_invalid_without_calling_any_continuation_owner(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session, provider, router, pending, _, _ = _start_router_close_pending(
+        label="close-continue-consumed"
+    )
+    token = pending.continuation.continuation_id  # type: ignore[union-attr]
+    assert router.continue_pending(_continue_invocation(pending)).status is CommandResultStatus.EXECUTED
+    latest = router.snapshot()
+    calls_before = provider.calls
+
+    def forbidden(self: DocumentSession) -> DocumentState:
+        raise AssertionError("consumed Close token must not call an owner")
+
+    monkeypatch.setattr(DocumentSession, "continue_close_project", forbidden)
+    monkeypatch.setattr(DocumentSession, "continue_document_switch", forbidden)
+    result = router.continue_pending(
+        CommandInvocation(
+            CommandId.DOCUMENT_CLOSE,
+            latest.session_id,
+            latest.document_revision,
+            latest.command_revision,
+            continuation_id=token,
+        )
+    )
+
+    assert result.status is CommandResultStatus.REJECTED
+    assert result.error is not None
+    assert result.error.code == "command_continuation_invalid"
+    assert token not in router._continuation_registry  # type: ignore[attr-defined]
+    assert router._used_continuation_ids == {token}  # type: ignore[attr-defined]
+    assert session.state.status is DocumentStatus.NO_DOCUMENT
+    assert provider.calls == calls_before + 1
+
+
+def test_close_non_child_owner_error_uses_snapshot_c_without_consuming_token(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, provider, router, pending, _, _ = _start_router_close_pending(
+        label="close-continue-owner-error"
+    )
+    token = pending.continuation.continuation_id  # type: ignore[union-attr]
+    owner_error = DocumentSessionError(
+        DocumentSessionErrorCode.OPERATION_FAILED,
+        "structured Close continuation failure",
+        "continue_close",
+        details=(("reason", "test_failure"),),
+    )
+
+    def fail(self: DocumentSession) -> DocumentState:
+        raise owner_error
+
+    monkeypatch.setattr(DocumentSession, "continue_close_project", fail)
+    calls_before = provider.calls
+    result = router.continue_pending(_continue_invocation(pending))
+
+    assert result.status is CommandResultStatus.OWNER_ERROR
+    assert result.error == CommandOwnerError(
+        "document",
+        DocumentSessionErrorCode.OPERATION_FAILED.value,
+        "structured Close continuation failure",
+        phase="continue_close",
+        details=(("reason", "test_failure"),),
+    )
+    assert result.continuation is None
+    assert tuple(router._continuation_registry) == (token,)  # type: ignore[attr-defined]
+    assert router._used_continuation_ids == {token}  # type: ignore[attr-defined]
+    assert provider.calls == calls_before + 2
+
+
+@pytest.mark.parametrize("behavior", ("wrong_return", "unknown_exception"))
+def test_close_continuation_owner_protocol_failure_does_not_consume_token(
+    behavior: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, provider, router, pending, _, _ = _start_router_close_pending(
+        label=f"close-continue-protocol-{behavior}"
+    )
+    token = pending.continuation.continuation_id  # type: ignore[union-attr]
+    unknown = LookupError("unknown Close continuation failure")
+
+    def invalid(self: DocumentSession) -> object:
+        if behavior == "unknown_exception":
+            raise unknown
+        return object()
+
+    monkeypatch.setattr(DocumentSession, "continue_close_project", invalid)
+    calls_before = provider.calls
+    if behavior == "unknown_exception":
+        with pytest.raises(LookupError) as raised:
+            router.continue_pending(_continue_invocation(pending))
+        assert raised.value is unknown
+    else:
+        with pytest.raises(TypeError, match="must return DocumentState"):
+            router.continue_pending(_continue_invocation(pending))
+
+    assert tuple(router._continuation_registry) == (token,)  # type: ignore[attr-defined]
+    assert router._used_continuation_ids == {token}  # type: ignore[attr-defined]
+    assert provider.calls == calls_before + 1
+
+
+def test_close_continuation_post_projection_failure_does_not_consume_token(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session, _, router, pending, _, _ = _start_router_close_pending(
+        label="close-continue-post-projection"
+    )
+    token = pending.continuation.continuation_id  # type: ignore[union-attr]
+    context = CommandRouteContext(
+        session,
+        _editing_for(session),
+        None,
+        None,
+        _interaction(),
+    )
+    failing_provider = _ContextProvider(context, object())
+    router._context_provider = failing_provider  # type: ignore[attr-defined]
+
+    def remain_closing(self: DocumentSession) -> DocumentState:
+        return self.state
+
+    monkeypatch.setattr(DocumentSession, "continue_close_project", remain_closing)
+    with pytest.raises(TypeError, match="must return CommandRouteContext"):
+        router.continue_pending(_continue_invocation(pending))
+
+    assert tuple(router._continuation_registry) == (token,)  # type: ignore[attr-defined]
+    assert router._used_continuation_ids == {token}  # type: ignore[attr-defined]
+    assert failing_provider.calls == 2
+
+
+@pytest.mark.parametrize("violation", ("result_mismatch", "illegal_status"))
+def test_close_continuation_projection_violation_does_not_consume_token(
+    violation: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session, provider, router, pending, _, _ = _start_router_close_pending(
+        label=f"close-continue-contract-{violation}"
+    )
+    token = pending.continuation.continuation_id  # type: ignore[union-attr]
+    closing = session.state
+    original = DocumentSession.continue_close_project
+
+    def violate(self: DocumentSession) -> DocumentState:
+        if violation == "result_mismatch":
+            assert original(self).status is DocumentStatus.NO_DOCUMENT
+            return closing
+        self._status = DocumentStatus.SAVING  # type: ignore[attr-defined]
+        return self.state
+
+    monkeypatch.setattr(DocumentSession, "continue_close_project", violate)
+    calls_before = provider.calls
+    match = (
+        "does not match"
+        if violation == "result_mismatch"
+        else "CLOSING or NO_DOCUMENT"
+    )
+    with pytest.raises(RuntimeError, match=match):
+        router.continue_pending(_continue_invocation(pending))
+
+    assert tuple(router._continuation_registry) == (token,)  # type: ignore[attr-defined]
+    assert router._used_continuation_ids == {token}  # type: ignore[attr-defined]
+    assert provider.calls == calls_before + 2
+
+
+def test_same_document_operation_cannot_overwrite_close_token_with_other_purpose() -> None:
+    _, _, router, pending, _, _ = _start_router_close_pending(
+        label="close-continuation-conflict"
+    )
+    token = pending.continuation.continuation_id  # type: ignore[union-attr]
+    projection = router._fresh_projection()  # type: ignore[attr-defined]
+
+    assert router._install_close_project_continuation(projection) == token  # type: ignore[attr-defined]
+    close_record = router._continuation_registry[token]  # type: ignore[attr-defined]
+    router._continuation_registry[token] = command_router._DocumentContinuationRecord(  # type: ignore[attr-defined]
+        token,
+        CommandId.DOCUMENT_NEW,
+        close_record.session_id,
+        close_record.operation_id,
+        CommandContinuationKind.DOCUMENT_SWITCH,
+    )
+    with pytest.raises(RuntimeError, match="conflicting correlation"):
+        router._install_close_project_continuation(projection)  # type: ignore[attr-defined]
+
+    assert tuple(router._continuation_registry) == (token,)  # type: ignore[attr-defined]
+    assert router._used_continuation_ids == {token}  # type: ignore[attr-defined]
+
+
+def test_close_tokens_are_unique_and_never_reused_across_router_lifetime() -> None:
+    first_path = _absolute("close-token-first.movix")
+    second_path = _absolute("close-token-second.movix")
+    project_bytes = json.dumps(
+        make_scenario().project.to_dict(),
+        ensure_ascii=False,
+        indent=2,
+    ).encode("utf-8")
+    storage = FakeProjectStorage(
+        {
+            first_path: project_bytes,
+            second_path: project_bytes,
+        }
+    )
+    operation_ids = iter(("open-first", "close-first", "open-second", "close-second"))
+    session_ids = iter(("session-first", "session-second"))
+    session = DocumentSession(
+        storage=storage,
+        operation_id_factory=operation_ids.__next__,
+        session_id_factory=session_ids.__next__,
+    )
+    session.open_project(OpenProjectRequest(first_path))
+    first_preview = _FailingDocumentPreview()
+    session.attach_child_coordinators(
+        session_id=session.state.session_id or "",
+        preview=first_preview,
+    )
+    provider = _LiveDocumentContextProvider(session)
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+    first = router.dispatch(
+        CommandInvocation(
+            CommandId.DOCUMENT_CLOSE,
+            session.state.session_id,
+            session.state.state_revision,
+            0,
+        )
+    )
+    first_token = first.continuation.continuation_id  # type: ignore[union-attr]
+    assert router.continue_pending(_continue_invocation(first)).status is CommandResultStatus.EXECUTED
+
+    session.open_project(OpenProjectRequest(second_path))
+    second_preview = _FailingDocumentPreview()
+    session.attach_child_coordinators(
+        session_id=session.state.session_id or "",
+        preview=second_preview,
+    )
+    latest = router.snapshot()
+    second = router.dispatch(
+        _gate_invocation(CommandId.DOCUMENT_CLOSE, latest)
+    )
+    second_token = second.continuation.continuation_id  # type: ignore[union-attr]
+
+    assert first_token is not None
+    assert second_token is not None and second_token != first_token
+    assert tuple(router._continuation_registry) == (second_token,)  # type: ignore[attr-defined]
+    assert router._used_continuation_ids == {  # type: ignore[attr-defined]
+        first_token,
+        second_token,
+    }
+    assert first_preview.close_calls == 2
+    assert second_preview.close_calls == 1

@@ -23,6 +23,7 @@ from .command_state import (
     PreviewCommandObservation,
 )
 from .document_session import (
+    CloseProjectRequest,
     DocumentSession,
     DocumentSessionError,
     DocumentSessionErrorCode,
@@ -536,7 +537,7 @@ class _FreshCommandProjection:
 
 
 @dataclass(frozen=True, slots=True)
-class _DocumentSwitchContinuationRecord:
+class _DocumentContinuationRecord:
     continuation_id: str
     command_id: CommandId
     session_id: str | None
@@ -545,16 +546,22 @@ class _DocumentSwitchContinuationRecord:
 
     def __post_init__(self) -> None:
         _validate_identity(self.continuation_id, "continuation_id")
-        if self.command_id not in {
-            CommandId.DOCUMENT_NEW,
-            CommandId.DOCUMENT_OPEN,
-        }:
-            raise ValueError("document switch continuation command_id is invalid")
         if self.session_id is not None:
             _validate_identity(self.session_id, "session_id")
         _validate_identity(self.operation_id, "operation_id")
-        if self.purpose is not CommandContinuationKind.DOCUMENT_SWITCH:
-            raise ValueError("document switch continuation purpose is invalid")
+        command_ids = {
+            CommandContinuationKind.DOCUMENT_SWITCH: {
+                CommandId.DOCUMENT_NEW,
+                CommandId.DOCUMENT_OPEN,
+            },
+            CommandContinuationKind.CLOSE_PROJECT: {
+                CommandId.DOCUMENT_CLOSE,
+            },
+        }
+        if self.purpose not in command_ids:
+            raise ValueError("document continuation purpose is invalid")
+        if self.command_id not in command_ids[self.purpose]:
+            raise ValueError("document continuation command_id is invalid")
 
 
 class CommandRouter:
@@ -576,9 +583,7 @@ class CommandRouter:
         _validate_context_provider(context_provider)
         self._command_state = command_state
         self._context_provider = context_provider
-        self._continuation_registry: dict[
-            str, _DocumentSwitchContinuationRecord
-        ] = {}
+        self._continuation_registry: dict[str, _DocumentContinuationRecord] = {}
         self._used_continuation_ids: set[str] = set()
 
     def snapshot(self) -> CommandStateSnapshot:
@@ -649,9 +654,14 @@ class CommandRouter:
                 gate_b.route,
                 project_name=gate_b.project_name,
             )
+        if (
+            gate_b.route.owner is _CommandRouteOwner.DOCUMENT
+            and gate_b.route.target is _CommandRouteTarget.DOCUMENT_CLOSE
+        ):
+            return self._dispatch_document_close(invocation, projection_b)
         raise NotImplementedError(
             f"Command route {invocation.command_id.value} is not implemented "
-            "at the internal D2b2c1b2 checkpoint"
+            "at the internal D2b2d1 checkpoint"
         )
 
     def continue_pending(
@@ -670,7 +680,7 @@ class CommandRouter:
         if continuation_id is None:
             raise AssertionError("continuation gate must require a token")
         record = self._continuation_registry.get(continuation_id)
-        if not self._document_switch_continuation_matches(
+        if not self._document_continuation_matches(
             invocation,
             projection_a,
             record,
@@ -679,11 +689,32 @@ class CommandRouter:
                 invocation,
                 projection_a.snapshot,
                 _COMMAND_CONTINUATION_INVALID_CODE,
-                "Continuation token does not match a live document switch",
+                "Continuation token does not match a live document operation",
             )
 
         if record is None:
-            raise AssertionError("document switch correlation requires a record")
+            raise AssertionError("document correlation requires a record")
+        if record.purpose is CommandContinuationKind.DOCUMENT_SWITCH:
+            return self._continue_document_switch(
+                invocation,
+                projection_a,
+                record,
+            )
+        if record.purpose is CommandContinuationKind.CLOSE_PROJECT:
+            return self._continue_close_project(
+                invocation,
+                projection_a,
+                record,
+            )
+        raise AssertionError("document continuation purpose has no implementation")
+
+    def _continue_document_switch(
+        self,
+        invocation: CommandInvocation,
+        projection_a: _FreshCommandProjection,
+        record: _DocumentContinuationRecord,
+    ) -> CommandResult:
+        continuation_id = record.continuation_id
         try:
             owner_result = (
                 projection_a.context.document_session.continue_document_switch()
@@ -692,7 +723,7 @@ class CommandRouter:
             projection_c = self._fresh_projection()
             if (
                 error.code is DocumentSessionErrorCode.CHILD_CLOSE_PENDING
-                and self._document_switch_continuation_matches(
+                and self._document_continuation_matches(
                     invocation,
                     projection_c,
                     record,
@@ -718,7 +749,7 @@ class CommandRouter:
                 "match the fresh projection"
             )
         if projection_c.document_state.status is DocumentStatus.OPENING:
-            if not self._document_switch_continuation_matches(
+            if not self._document_continuation_matches(
                 invocation,
                 projection_c,
                 record,
@@ -737,9 +768,8 @@ class CommandRouter:
                 "DocumentSession document switch continuation must project "
                 "OPENING or READY"
             )
-        if not self._document_switch_record_matches_invocation(
-            invocation,
-            record,
+        if not self._document_terminal_correlation_matches(
+            invocation, projection_a, record
         ):
             raise RuntimeError(
                 "Document switch continuation correlation changed before "
@@ -752,47 +782,141 @@ class CommandRouter:
             projection_c.snapshot,
         )
 
-    def _document_switch_continuation_matches(
+    def _continue_close_project(
+        self,
+        invocation: CommandInvocation,
+        projection_a: _FreshCommandProjection,
+        record: _DocumentContinuationRecord,
+    ) -> CommandResult:
+        continuation_id = record.continuation_id
+        try:
+            owner_result = (
+                projection_a.context.document_session.continue_close_project()
+            )
+        except DocumentSessionError as error:
+            projection_c = self._fresh_projection()
+            if (
+                error.code is DocumentSessionErrorCode.CHILD_CLOSE_PENDING
+                and self._document_continuation_matches(
+                    invocation,
+                    projection_c,
+                    record,
+                )
+            ):
+                return self._continued_close_project_pending_result(
+                    invocation,
+                    projection_c,
+                    record,
+                    error=error,
+                )
+            return _owner_error_result(invocation, projection_c.snapshot, error)
+
+        if not isinstance(owner_result, DocumentState):
+            raise TypeError(
+                "DocumentSession Close Project continuation must return "
+                "DocumentState"
+            )
+        projection_c = self._fresh_projection()
+        if owner_result != projection_c.document_state:
+            raise RuntimeError(
+                "DocumentSession Close Project continuation result does not "
+                "match the fresh projection"
+            )
+        if projection_c.document_state.status is DocumentStatus.CLOSING:
+            if not self._document_continuation_matches(
+                invocation,
+                projection_c,
+                record,
+            ):
+                raise RuntimeError(
+                    "DocumentSession Close Project continuation returned "
+                    "CLOSING without matching correlation"
+                )
+            return self._continued_close_project_pending_result(
+                invocation,
+                projection_c,
+                record,
+            )
+        if projection_c.document_state.status is not DocumentStatus.NO_DOCUMENT:
+            raise RuntimeError(
+                "DocumentSession Close Project continuation must project "
+                "CLOSING or NO_DOCUMENT"
+            )
+        if not self._document_terminal_correlation_matches(
+            invocation, projection_a, record
+        ):
+            raise RuntimeError(
+                "Close Project continuation correlation changed before "
+                "terminal consumption"
+            )
+        del self._continuation_registry[continuation_id]
+        return CommandResult(
+            CommandResultStatus.EXECUTED,
+            invocation.command_id,
+            projection_c.snapshot,
+        )
+
+    def _document_continuation_matches(
         self,
         invocation: CommandInvocation,
         projection: _FreshCommandProjection,
-        record: _DocumentSwitchContinuationRecord | None,
+        record: _DocumentContinuationRecord | None,
     ) -> bool:
-        if not self._document_switch_record_matches_invocation(
+        if not self._document_record_matches_invocation(
             invocation,
             record,
         ):
             return False
         if record is None:
-            raise AssertionError("document switch correlation requires a record")
+            raise AssertionError("document correlation requires a record")
+        expected_status = {
+            CommandContinuationKind.DOCUMENT_SWITCH: DocumentStatus.OPENING,
+            CommandContinuationKind.CLOSE_PROJECT: DocumentStatus.CLOSING,
+        }.get(record.purpose)
         return (
-            record.session_id == projection.snapshot.session_id
-            and projection.document_state.status is DocumentStatus.OPENING
+            expected_status is not None
+            and record.session_id == projection.snapshot.session_id
+            and projection.document_state.status is expected_status
             and projection.document_state.operation_id == record.operation_id
         )
 
-    def _document_switch_record_matches_invocation(
+    def _document_record_matches_invocation(
         self,
         invocation: CommandInvocation,
-        record: _DocumentSwitchContinuationRecord | None,
+        record: _DocumentContinuationRecord | None,
     ) -> bool:
         continuation_id = invocation.continuation_id
         return (
             continuation_id is not None
-            and isinstance(record, _DocumentSwitchContinuationRecord)
+            and isinstance(record, _DocumentContinuationRecord)
             and self._continuation_registry.get(continuation_id) is record
             and record.continuation_id == continuation_id
-            and invocation.command_id
-            in {CommandId.DOCUMENT_NEW, CommandId.DOCUMENT_OPEN}
             and record.command_id is invocation.command_id
-            and record.purpose is CommandContinuationKind.DOCUMENT_SWITCH
+            and record.purpose
+            in {
+                CommandContinuationKind.DOCUMENT_SWITCH,
+                CommandContinuationKind.CLOSE_PROJECT,
+            }
+            and invocation.command_id in _CONTINUATION_COMMAND_IDS[record.purpose]
+        )
+
+    def _document_terminal_correlation_matches(
+        self,
+        invocation: CommandInvocation,
+        projection_a: _FreshCommandProjection,
+        record: _DocumentContinuationRecord,
+    ) -> bool:
+        return (
+            self._document_record_matches_invocation(invocation, record)
+            and record.session_id == projection_a.snapshot.session_id
+            and record.operation_id == projection_a.document_state.operation_id
         )
 
     def _continued_document_switch_pending_result(
         self,
         invocation: CommandInvocation,
         projection: _FreshCommandProjection,
-        record: _DocumentSwitchContinuationRecord,
+        record: _DocumentContinuationRecord,
         *,
         error: DocumentSessionError | None = None,
     ) -> CommandResult:
@@ -803,6 +927,27 @@ class CommandRouter:
             error=None if error is None else _owner_error(error),
             continuation=CommandContinuation(
                 CommandContinuationKind.DOCUMENT_SWITCH,
+                invocation.command_id,
+                projection.snapshot.session_id,
+                record.continuation_id,
+            ),
+        )
+
+    def _continued_close_project_pending_result(
+        self,
+        invocation: CommandInvocation,
+        projection: _FreshCommandProjection,
+        record: _DocumentContinuationRecord,
+        *,
+        error: DocumentSessionError | None = None,
+    ) -> CommandResult:
+        return CommandResult(
+            CommandResultStatus.PENDING,
+            invocation.command_id,
+            projection.snapshot,
+            error=None if error is None else _owner_error(error),
+            continuation=CommandContinuation(
+                CommandContinuationKind.CLOSE_PROJECT,
                 invocation.command_id,
                 projection.snapshot.session_id,
                 record.continuation_id,
@@ -935,6 +1080,104 @@ class CommandRouter:
             projection_c.snapshot,
         )
 
+    def _dispatch_document_close(
+        self,
+        invocation: CommandInvocation,
+        projection: _FreshCommandProjection,
+    ) -> CommandResult:
+        document_session = projection.context.document_session
+        document_state = projection.document_state
+        payload = invocation.payload
+
+        if isinstance(payload, SaveAsCommandPayload):
+            if (
+                not document_state.is_dirty
+                or document_state.source_kind
+                not in {
+                    DocumentSourceKind.LEGACY,
+                    DocumentSourceKind.RECOVERED,
+                }
+            ):
+                return _payload_rejection(invocation, projection.snapshot)
+            if payload.source_project_revision != document_state.project_revision:
+                return _save_as_target_dialog_result(invocation, projection)
+            request = SaveAsProjectRequest(
+                payload.target,
+                replace_existing=payload.replace_existing,
+            )
+            return self._save_document_for_reinvoke(
+                invocation,
+                lambda: document_session.save_project_as(request),
+            )
+
+        if payload is None:
+            if document_state.is_dirty:
+                return _document_dirty_dialog_result(invocation, projection)
+            discard_dirty = False
+        else:
+            if not isinstance(payload, CloseProjectCommandPayload):
+                raise AssertionError(
+                    "Close Project gate must provide CloseProjectCommandPayload"
+                )
+            if not document_state.is_dirty:
+                return _payload_rejection(invocation, projection.snapshot)
+            if payload.dirty_project_revision != document_state.project_revision:
+                return _document_dirty_dialog_result(invocation, projection)
+            if payload.dirty_action is DocumentDirtyAction.SAVE:
+                if document_state.source_kind is DocumentSourceKind.CANONICAL:
+                    return self._save_document_for_reinvoke(
+                        invocation,
+                        document_session.save_project,
+                    )
+                if document_state.source_kind in {
+                    DocumentSourceKind.LEGACY,
+                    DocumentSourceKind.RECOVERED,
+                }:
+                    return _save_as_target_dialog_result(invocation, projection)
+                raise AssertionError("dirty document must have a source kind")
+            if payload.dirty_action is not DocumentDirtyAction.DISCARD:
+                raise AssertionError("dirty action is not implemented")
+            discard_dirty = True
+
+        request = CloseProjectRequest(discard_dirty=discard_dirty)
+        try:
+            owner_result = document_session.close_project(request)
+        except DocumentSessionError as error:
+            projection_c = self._fresh_projection()
+            if (
+                error.code is DocumentSessionErrorCode.CHILD_CLOSE_PENDING
+                and projection_c.document_state.status is DocumentStatus.CLOSING
+            ):
+                return self._close_project_pending_result(
+                    invocation,
+                    projection_c,
+                    error=error,
+                )
+            return _owner_error_result(invocation, projection_c.snapshot, error)
+
+        if not isinstance(owner_result, DocumentState):
+            raise TypeError(
+                "DocumentSession Close Project handler must return DocumentState"
+            )
+        projection_c = self._fresh_projection()
+        if owner_result != projection_c.document_state:
+            raise RuntimeError(
+                "DocumentSession Close Project result does not match the fresh "
+                "projection"
+            )
+        if projection_c.document_state.status is DocumentStatus.CLOSING:
+            return self._close_project_pending_result(invocation, projection_c)
+        if projection_c.document_state.status is not DocumentStatus.NO_DOCUMENT:
+            raise RuntimeError(
+                "DocumentSession Close Project handler must project CLOSING or "
+                "NO_DOCUMENT"
+            )
+        return CommandResult(
+            CommandResultStatus.EXECUTED,
+            invocation.command_id,
+            projection_c.snapshot,
+        )
+
     def _save_document_for_reinvoke(
         self,
         invocation: CommandInvocation,
@@ -988,15 +1231,67 @@ class CommandRouter:
         command_id: CommandId,
         projection: _FreshCommandProjection,
     ) -> str:
+        return self._install_document_continuation(
+            command_id,
+            projection,
+            purpose=CommandContinuationKind.DOCUMENT_SWITCH,
+        )
+
+    def _close_project_pending_result(
+        self,
+        invocation: CommandInvocation,
+        projection: _FreshCommandProjection,
+        *,
+        error: DocumentSessionError | None = None,
+    ) -> CommandResult:
+        continuation_id = self._install_close_project_continuation(
+            projection,
+        )
+        return CommandResult(
+            CommandResultStatus.PENDING,
+            invocation.command_id,
+            projection.snapshot,
+            error=None if error is None else _owner_error(error),
+            continuation=CommandContinuation(
+                CommandContinuationKind.CLOSE_PROJECT,
+                invocation.command_id,
+                projection.snapshot.session_id,
+                continuation_id,
+            ),
+        )
+
+    def _install_close_project_continuation(
+        self,
+        projection: _FreshCommandProjection,
+    ) -> str:
+        return self._install_document_continuation(
+            CommandId.DOCUMENT_CLOSE,
+            projection,
+            purpose=CommandContinuationKind.CLOSE_PROJECT,
+        )
+
+    def _install_document_continuation(
+        self,
+        command_id: CommandId,
+        projection: _FreshCommandProjection,
+        *,
+        purpose: CommandContinuationKind,
+    ) -> str:
+        required_status = {
+            CommandContinuationKind.DOCUMENT_SWITCH: DocumentStatus.OPENING,
+            CommandContinuationKind.CLOSE_PROJECT: DocumentStatus.CLOSING,
+        }.get(purpose)
+        if required_status is None:
+            raise ValueError("document continuation purpose is not routable")
         document_state = projection.document_state
-        if document_state.status is not DocumentStatus.OPENING:
+        if document_state.status is not required_status:
             raise RuntimeError(
-                "Document switch continuation requires an OPENING projection"
+                "Document continuation requires its pending lifecycle projection"
             )
         operation_id = document_state.operation_id
         if operation_id is None:
             raise RuntimeError(
-                "Document switch continuation requires an operation identity"
+                "Document continuation requires an operation identity"
             )
 
         for record in self._continuation_registry.values():
@@ -1005,22 +1300,22 @@ class CommandRouter:
             if (
                 record.command_id is not command_id
                 or record.session_id != projection.snapshot.session_id
-                or record.purpose is not CommandContinuationKind.DOCUMENT_SWITCH
+                or record.purpose is not purpose
             ):
                 raise RuntimeError(
-                    "Document switch operation already has conflicting correlation"
+                    "Document operation already has conflicting correlation"
                 )
             return record.continuation_id
 
         continuation_id = uuid4().hex
         while continuation_id in self._used_continuation_ids:
             continuation_id = uuid4().hex
-        record = _DocumentSwitchContinuationRecord(
+        record = _DocumentContinuationRecord(
             continuation_id=continuation_id,
             command_id=command_id,
             session_id=projection.snapshot.session_id,
             operation_id=operation_id,
-            purpose=CommandContinuationKind.DOCUMENT_SWITCH,
+            purpose=purpose,
         )
         self._continuation_registry[continuation_id] = record
         self._used_continuation_ids.add(continuation_id)
