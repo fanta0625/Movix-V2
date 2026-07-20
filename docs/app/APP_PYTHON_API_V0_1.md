@@ -4,7 +4,7 @@
 
 - 状态：当前 `movix.app` 公共 Python 导入面地图。
 - 公共导入路径：`movix.app`。
-- 当前清单：2026-07-19 的 `movix.app.__init__.__all__`，共 82 个唯一名称。
+- 当前清单：2026-07-20 的 `movix.app.__init__.__all__`，共 82 个唯一名称。
 - 目的：按能力族导航公共类型、函数、Protocol、coordinator、adapter 与测试支持 fake，并指向拥有行为定义的详细契约。
 
 本文不重新定义 Document lifecycle、A/V Preview、Project storage、Core、editing 或 export 行为，也不替代代码和契约测试。本文不是全项目数据结构大全，不记录私有 helper、内部 pending/prepared 状态或 Qt 内部类。
@@ -55,7 +55,7 @@ from movix.app import DocumentSession, AVPreviewCoordinator
 | Persistent semantic snapshot | `ProjectSnapshot`, `create_project_snapshot` | `movix.app.project_snapshot` | 验证完整 Core Project，生成规范 UTF-8 bytes 与 SHA-256；相等性最终比较完整 bytes | [Document Lifecycle](DOCUMENT_LIFECYCLE_V0_1.md) §6 | 当前不可变值与纯函数；不是第二套 Project schema |
 | Load request and candidate | `ProjectLoadRequest`, `LoadedProjectCandidate` | `movix.app.project_storage` | 冻结绝对 source path/operation identity，并返回已解析验证的 Project、observed schema、main Timeline 与 snapshot | [Document Lifecycle](DOCUMENT_LIFECYCLE_V0_1.md) §7、§8.3 | 当前不可变 DTO；candidate 不是 active session |
 | Publication request and receipt | `ProjectPublishRequest`, `ProjectPublicationReceipt`, `ProjectPublicationMethod`, `ProjectDurability` | `movix.app.project_storage` | 冻结 snapshot/target/replace intent/operation identity，并以 receipt 描述已提交 target、方法和如实 durability | [Document Lifecycle](DOCUMENT_LIFECYCLE_V0_1.md) §7 | 当前不可变 DTO/枚举；receipt 是端口提交证据，不是 Project truth |
-| Structured storage failure | `ProjectStorageError`, `ProjectStorageErrorCode`, `ProjectStorageErrorDetails`, `ProjectStorageDiagnostic`, `ProjectStoragePhase` | `movix.app.project_storage` | 以稳定 code/phase/details/diagnostics 表达 load、round-trip、temp、write、verify、publish 与 cleanup 失败 | [Document Lifecycle](DOCUMENT_LIFECYCLE_V0_1.md) §7、§12 与 `tests/app/test_project_storage.py` | 当前；调用方判断 code/phase，不解析英文 message |
+| Structured storage failure | `ProjectStorageError`, `ProjectStorageErrorCode`, `ProjectStorageErrorDetails`, `ProjectStorageDiagnostic`, `ProjectStoragePhase` | `movix.app.project_storage` | 以稳定 code/phase/details/diagnostics 表达`ProjectStoragePort`及其直接storage/bootstrap调用边界的当前结构化错误；当前DocumentSession的New/Open/Save/Save As在恢复状态后仍可能重新抛出该错误 | [Document Lifecycle](DOCUMENT_LIFECYCLE_V0_1.md) §7、§12 与 `tests/app/test_project_storage.py` | 当前storage错误边界；DocumentSession统一出口尚待D2b2c0b，完整目标映射由Document Lifecycle拥有 |
 | Storage boundary and adapter | `ProjectStoragePort`, `StandardLibraryProjectStorage` | `movix.app.project_storage` | 定义 load/publish 纯端口，并提供 verified sibling-temp、replace/no-clobber 的标准库实现 | [Document Lifecycle](DOCUMENT_LIFECYCLE_V0_1.md) §7 与 `tests/app/test_project_storage_adapter.py` | 当前 Protocol/平台 adapter；平台文件语义不得进入 Core 或 Qt 业务判断 |
 
 ### 3.3 Document lifecycle / child ports（16）
@@ -65,7 +65,7 @@ from movix.app import DocumentSession, AVPreviewCoordinator
 | Active document owner | `DocumentSession` | `movix.app.document_session` | 拥有唯一 active Project、path/source、完整 dirty baseline、editing session、child lifecycle、document operation 与 stale 隔离 | [Document Lifecycle](DOCUMENT_LIFECYCLE_V0_1.md) §4–§9 | 当前；Batch A–C2c 已实现，D2 router、Qt 产品壳与完整 DocumentSession 仍未完成 |
 | Lifecycle projection | `DocumentState`, `DocumentStatus`, `DocumentSourceKind` | `movix.app.document_session` | 投影 document status、session/operation identity、path/source、document/project revision、dirty 与结构化 last error | [Document Lifecycle](DOCUMENT_LIFECYCLE_V0_1.md) §4–§6 | 当前不可变 DTO/枚举；`RECOVERED` 仅建立边界，recovery 流程尚未实现 |
 | Document requests and exit choice | `NewProjectRequest`, `OpenProjectRequest`, `SaveAsProjectRequest`, `CloseProjectRequest`, `ExitApplicationRequest`, `ExitExportAction` | `movix.app.document_session` | 冻结 path/replace/discard 等显式 intent；Exit 的 WAIT/CANCEL 只表达非阻塞协作选择 | [Document Lifecycle](DOCUMENT_LIFECYCLE_V0_1.md) §8 | 当前不可变 DTO/枚举；普通 Save 与 continuation 直接使用 `DocumentSession` 方法，不制造空 request DTO |
-| Lifecycle errors | `DocumentError`, `DocumentErrorDetails`, `DocumentSessionError`, `DocumentSessionErrorCode` | `movix.app.document_session` | 分离投影中的 last error 与调用拒绝异常，并提供稳定 code/phase/cause/details | [Document Lifecycle](DOCUMENT_LIFECYCLE_V0_1.md) §12 与 `tests/app/test_document_session.py` | 当前；业务判断使用 code，不解析 message |
+| Lifecycle errors | `DocumentError`, `DocumentErrorDetails`, `DocumentSessionError`, `DocumentSessionErrorCode` | `movix.app.document_session` | 分离投影中的last error与调用异常；`DocumentSessionError`当前负责lifecycle校验、operation、dirty、saving、close/exit与child lifecycle等结构化错误 | [Document Lifecycle](DOCUMENT_LIFECYCLE_V0_1.md) §12 与 `tests/app/test_document_session.py` | 当前storage failure尚未全部统一到该类型；统一出口与异常链目标尚待D2b2c0b，业务判断使用code而不解析message |
 | Child lifecycle ports | `DocumentExportLifecyclePort`, `DocumentPreviewLifecyclePort` | `movix.app.document_child_lifecycle` | 让 document close/switch 只依赖 app-owned `has_active_job`/cooperative cancel/close 形状 | [Document Lifecycle](DOCUMENT_LIFECYCLE_V0_1.md) §8.6、§9 | 当前 Protocol；不导入具体 export/preview 状态或 coordinator 类型 |
 
 ### 3.4 Timeline editing coordination（2）
