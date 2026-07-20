@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import ast
 import inspect
-from dataclasses import FrozenInstanceError, fields
+from dataclasses import FrozenInstanceError, fields, replace
 from pathlib import Path
 
 import pytest
@@ -36,6 +36,7 @@ from movix.app.command_router import (
 from movix.app.command_state import (
     CommandId,
     CommandInteractionContext,
+    CommandReasonCode,
     CommandState,
     CommandStateSnapshot,
     ExportCommandObservation,
@@ -1215,3 +1216,743 @@ def test_router_module_has_no_forbidden_imports_or_public_annotations() -> None:
         "QAction",
     ):
         assert forbidden not in annotation_text
+
+
+_GATE_HIDDEN_COMMANDS = frozenset(
+    {
+        CommandId.DOCUMENT_OPEN_RECENT,
+        CommandId.VIEW_TIMELINE_ZOOM_IN,
+        CommandId.VIEW_TIMELINE_ZOOM_OUT,
+        CommandId.VIEW_TIMELINE_ZOOM_RESET,
+        CommandId.PLAYBACK_PREVIOUS_FRAME,
+        CommandId.PLAYBACK_NEXT_FRAME,
+    }
+)
+
+
+def _gate_snapshot(
+    *,
+    session_id: str | None = "session-1",
+    document_revision: int = 3,
+    command_revision: int = 5,
+    disabled_command: CommandId | None = None,
+    disabled_reason: CommandReasonCode = CommandReasonCode.MODAL_ACTIVE,
+) -> CommandStateSnapshot:
+    states: list[CommandState] = []
+    for command_id in CommandId:
+        if command_id in _GATE_HIDDEN_COMMANDS:
+            states.append(
+                CommandState(
+                    command_id,
+                    False,
+                    CommandReasonCode.FEATURE_UNAVAILABLE,
+                    None,
+                    False,
+                    None,
+                )
+            )
+            continue
+        disabled = command_id is disabled_command
+        states.append(
+            CommandState(
+                command_id,
+                not disabled,
+                disabled_reason if disabled else None,
+                None,
+                True,
+                False if command_id in _CHECKABLE_COMMANDS else None,
+            )
+        )
+    return CommandStateSnapshot(
+        session_id,
+        document_revision,
+        command_revision,
+        tuple(states),
+    )
+
+
+def _gate_invocation(
+    command_id: CommandId,
+    snapshot: CommandStateSnapshot,
+    *,
+    payload: CommandPayload = None,
+    continuation_id: str | None = None,
+) -> CommandInvocation:
+    return CommandInvocation(
+        command_id,
+        snapshot.session_id,
+        snapshot.document_revision,
+        snapshot.command_revision,
+        payload,
+        continuation_id,
+    )
+
+
+_VISIBLE_ROUTE_CASES = (
+    (CommandId.DOCUMENT_NEW, "document", "document_new", None),
+    (CommandId.DOCUMENT_OPEN, "document", "document_open", None),
+    (CommandId.DOCUMENT_CLOSE, "document", "document_close", None),
+    (CommandId.DOCUMENT_SAVE, "document", "document_save", None),
+    (CommandId.DOCUMENT_SAVE_AS, "document", "document_save_as", None),
+    (
+        CommandId.APPLICATION_EXIT,
+        "document",
+        "application_exit",
+        CommandShellEffectKind.CLOSE_APPLICATION,
+    ),
+    (CommandId.EDIT_UNDO, "editing", "edit_undo", None),
+    (CommandId.EDIT_REDO, "editing", "edit_redo", None),
+    (CommandId.EDIT_SPLIT, "editing", "edit_split", None),
+    (CommandId.EDIT_DELETE, "editing", "edit_delete", None),
+    (
+        CommandId.VIEW_MEDIA_PANEL,
+        "shell",
+        "view_media_panel",
+        CommandShellEffectKind.SET_MEDIA_PANEL_VISIBLE,
+    ),
+    (
+        CommandId.VIEW_THEME_LIGHT,
+        "shell",
+        "view_theme_light",
+        CommandShellEffectKind.ACTIVATE_LIGHT_THEME,
+    ),
+    (
+        CommandId.VIEW_THEME_DARK,
+        "shell",
+        "view_theme_dark",
+        CommandShellEffectKind.ACTIVATE_DARK_THEME,
+    ),
+    (CommandId.PLAYBACK_TOGGLE, "preview", "playback_toggle", None),
+    (CommandId.PLAYBACK_BEGIN, "preview", "playback_begin", None),
+    (CommandId.PLAYBACK_RETRY, "preview", "playback_retry", None),
+    (
+        CommandId.EXPORT_OPEN_PANEL,
+        "shell",
+        "export_open_panel",
+        CommandShellEffectKind.SET_EXPORT_PANEL_VISIBLE,
+    ),
+    (CommandId.EXPORT_START, "export", "export_start", None),
+    (CommandId.EXPORT_CANCEL, "export", "export_cancel", None),
+    (CommandId.EXPORT_RETRY, "export", "export_retry", None),
+    (
+        CommandId.EXPORT_OPEN_OUTPUT,
+        "export",
+        "export_open_output",
+        CommandShellEffectKind.OPEN_OUTPUT,
+    ),
+    (
+        CommandId.HELP_ABOUT,
+        "shell",
+        "help_about",
+        CommandShellEffectKind.SHOW_ABOUT,
+    ),
+)
+
+
+def test_private_route_classification_is_complete_ordered_and_fixed() -> None:
+    routes = command_router._COMMAND_ROUTES
+    assert len(routes) == 28
+    assert tuple(route.command_id for route in routes) == tuple(CommandId)
+    assert len({route.command_id for route in routes}) == 28
+    assert sum(route.visible for route in routes) == 22
+    assert {
+        route.command_id for route in routes if not route.visible
+    } == _GATE_HIDDEN_COMMANDS
+    for route in routes:
+        assert command_router._route_for(route.command_id) is route
+        if route.visible:
+            assert route.owner is not None
+            assert route.target is not None
+            assert not callable(route.target)
+        else:
+            assert route.owner is None
+            assert route.target is None
+            assert route.effect_kind is None
+            assert route.payload_types == ()
+    with pytest.raises(FrozenInstanceError):
+        routes[0].visible = False
+
+
+@pytest.mark.parametrize(
+    ("command_id", "owner", "target", "effect_kind"),
+    _VISIBLE_ROUTE_CASES,
+)
+def test_each_visible_route_has_the_exact_internal_execution_classification(
+    command_id: CommandId,
+    owner: str,
+    target: str,
+    effect_kind: CommandShellEffectKind | None,
+) -> None:
+    route = command_router._route_for(command_id)
+    assert route.visible
+    assert route.owner.value == owner
+    assert route.target.value == target
+    assert route.effect_kind is effect_kind
+
+
+def test_private_kernel_names_stay_out_of_the_public_entrypoint() -> None:
+    private_names = (
+        "_CommandRouteOwner",
+        "_CommandRouteTarget",
+        "_CommandRoute",
+        "_COMMAND_ROUTES",
+        "_COMMAND_IDS",
+        "_ROUTER_OWNER",
+        "_COMMAND_STATE_STALE_CODE",
+        "_COMMAND_CONTINUATION_INVALID_CODE",
+        "_COMMAND_PAYLOAD_INVALID_CODE",
+        "_CommandGateOutcome",
+        "_route_for",
+        "_dispatch_invocation_gate",
+        "_continuation_invocation_gate",
+        "_normalize_project_name",
+        "_stale_result",
+        "_payload_rejection",
+        "_router_rejection",
+        "_router_error_result",
+        "_dialog_cancelled_result",
+    )
+    assert all(hasattr(command_router, name) for name in private_names)
+    assert all(name not in app.__all__ for name in private_names)
+    assert all(not hasattr(app, name) for name in private_names)
+    assert len(app.__all__) == len(set(app.__all__)) == 82
+    assert not hasattr(command_router, "CommandRouter")
+
+
+@pytest.mark.parametrize(
+    ("session_id", "command_revision"),
+    (("session-2", 5), ("session-1", 6)),
+)
+def test_dispatch_gate_rejects_only_stale_session_or_command_revision(
+    session_id: str,
+    command_revision: int,
+) -> None:
+    snapshot = _gate_snapshot()
+    invocation = CommandInvocation(
+        CommandId.DOCUMENT_NEW,
+        session_id,
+        99,
+        command_revision,
+        payload=CommandDialogCancelledPayload(
+            CommandDialogKind.NEW_PROJECT_TARGET
+        ),
+        continuation_id="token-1",
+    )
+    outcome = command_router._dispatch_invocation_gate(invocation, snapshot)
+    assert not outcome.passed
+    assert outcome.result is not None
+    assert outcome.result.status is CommandResultStatus.COMMAND_STATE_STALE
+    assert outcome.result.snapshot is snapshot
+    assert outcome.result.error is not None
+    assert outcome.result.error.owner == "router"
+    assert outcome.result.error.code == "command_state_stale"
+    assert outcome.result.dialog is None
+    assert outcome.result.effect is None
+    assert outcome.result.continuation is None
+
+
+def test_document_revision_alone_never_makes_dispatch_stale() -> None:
+    snapshot = _gate_snapshot(document_revision=20)
+    invocation = _gate_invocation(CommandId.DOCUMENT_NEW, snapshot)
+    invocation = replace(invocation, document_revision=19)
+    outcome = command_router._dispatch_invocation_gate(invocation, snapshot)
+    assert outcome.passed
+    assert outcome.result is None
+
+
+def test_dispatch_token_precedes_cancel_state_and_payload_gates() -> None:
+    snapshot = _gate_snapshot(
+        disabled_command=CommandId.DOCUMENT_NEW,
+        disabled_reason=CommandReasonCode.MODAL_ACTIVE,
+    )
+    invocation = _gate_invocation(
+        CommandId.DOCUMENT_NEW,
+        snapshot,
+        payload=CommandDialogCancelledPayload(
+            CommandDialogKind.NEW_PROJECT_TARGET
+        ),
+        continuation_id="token-1",
+    )
+    outcome = command_router._dispatch_invocation_gate(invocation, snapshot)
+    assert outcome.result is not None
+    assert outcome.result.status is CommandResultStatus.REJECTED
+    assert outcome.result.snapshot is snapshot
+    assert outcome.result.error is not None
+    assert outcome.result.error.code == "command_continuation_invalid"
+
+
+_CANCEL_CASES = tuple(
+    (
+        kind,
+        command_id,
+        (kind, command_id) in _DIALOG_CASES,
+    )
+    for kind in CommandDialogKind
+    for command_id in CommandId
+)
+
+
+@pytest.mark.parametrize(("kind", "command_id", "valid"), _CANCEL_CASES)
+def test_every_legal_and_illegal_dialog_cancel_mapping(
+    kind: CommandDialogKind,
+    command_id: CommandId,
+    valid: bool,
+) -> None:
+    snapshot = _gate_snapshot()
+    invocation = _gate_invocation(
+        command_id,
+        snapshot,
+        payload=CommandDialogCancelledPayload(kind),
+    )
+    outcome = command_router._dispatch_invocation_gate(invocation, snapshot)
+    assert outcome.result is not None
+    assert outcome.result.snapshot is snapshot
+    if valid:
+        assert outcome.result.status is CommandResultStatus.DIALOG_CANCELLED
+        assert outcome.result.error is None
+        assert outcome.result.dialog is None
+        assert outcome.result.effect is None
+        assert outcome.result.continuation is None
+        return
+    assert outcome.result.status is CommandResultStatus.REJECTED
+    assert outcome.result.error is not None
+    expected = (
+        "feature_unavailable"
+        if command_id in _GATE_HIDDEN_COMMANDS
+        else "command_payload_invalid"
+    )
+    assert outcome.result.error.code == expected
+
+
+def test_stale_precedes_a_legal_dialog_cancel() -> None:
+    snapshot = _gate_snapshot()
+    invocation = _gate_invocation(
+        CommandId.DOCUMENT_OPEN,
+        snapshot,
+        payload=CommandDialogCancelledPayload(
+            CommandDialogKind.OPEN_PROJECT_PATH
+        ),
+    )
+    invocation = replace(invocation, session_id="old-session")
+    outcome = command_router._dispatch_invocation_gate(invocation, snapshot)
+    assert outcome.result is not None
+    assert outcome.result.status is CommandResultStatus.COMMAND_STATE_STALE
+    assert outcome.result.snapshot is snapshot
+
+
+def test_invalid_cancel_reaches_a_fresh_disabled_reason() -> None:
+    snapshot = _gate_snapshot(
+        disabled_command=CommandId.DOCUMENT_SAVE,
+        disabled_reason=CommandReasonCode.DOCUMENT_CLEAN,
+    )
+    invocation = _gate_invocation(
+        CommandId.DOCUMENT_SAVE,
+        snapshot,
+        payload=CommandDialogCancelledPayload(
+            CommandDialogKind.OPEN_PROJECT_PATH
+        ),
+    )
+    outcome = command_router._dispatch_invocation_gate(invocation, snapshot)
+    assert outcome.result is not None
+    assert outcome.result.snapshot is snapshot
+    assert outcome.result.error is not None
+    assert outcome.result.error.code == "document_clean"
+
+
+@pytest.mark.parametrize(
+    ("command_id", "disabled_reason", "expected_code"),
+    (
+        (
+            CommandId.DOCUMENT_OPEN_RECENT,
+            None,
+            "feature_unavailable",
+        ),
+        (
+            CommandId.EDIT_UNDO,
+            CommandReasonCode.NOTHING_TO_UNDO,
+            "nothing_to_undo",
+        ),
+    ),
+)
+def test_hidden_or_disabled_state_precedes_a_wrong_payload(
+    command_id: CommandId,
+    disabled_reason: CommandReasonCode | None,
+    expected_code: str,
+) -> None:
+    snapshot = _gate_snapshot(
+        disabled_command=command_id if disabled_reason is not None else None,
+        disabled_reason=(
+            disabled_reason
+            if disabled_reason is not None
+            else CommandReasonCode.MODAL_ACTIVE
+        ),
+    )
+    invocation = _gate_invocation(
+        command_id,
+        snapshot,
+        payload=NewProjectCommandPayload(_absolute("wrong.movix"), False),
+    )
+    outcome = command_router._dispatch_invocation_gate(invocation, snapshot)
+    assert outcome.result is not None
+    assert outcome.result.snapshot is snapshot
+    assert outcome.result.error is not None
+    assert outcome.result.error.code == expected_code
+
+
+_PAYLOAD_ROUTE_CASES = (
+    (
+        CommandId.DOCUMENT_NEW,
+        (
+            None,
+            NewProjectCommandPayload(_absolute("new.movix"), False),
+            SaveAsCommandPayload(_absolute("save.movix"), False, 3),
+            CommandDialogCancelledPayload(
+                CommandDialogKind.NEW_PROJECT_TARGET
+            ),
+        ),
+        OpenProjectCommandPayload(_absolute("open.movix")),
+    ),
+    (
+        CommandId.DOCUMENT_OPEN,
+        (
+            None,
+            OpenProjectCommandPayload(_absolute("open.movix")),
+            SaveAsCommandPayload(_absolute("save.movix"), False, 3),
+            CommandDialogCancelledPayload(
+                CommandDialogKind.OPEN_PROJECT_PATH
+            ),
+        ),
+        NewProjectCommandPayload(_absolute("new.movix"), False),
+    ),
+    (
+        CommandId.DOCUMENT_CLOSE,
+        (
+            None,
+            CloseProjectCommandPayload(DocumentDirtyAction.DISCARD, 3),
+            SaveAsCommandPayload(_absolute("save.movix"), False, 3),
+            CommandDialogCancelledPayload(CommandDialogKind.DOCUMENT_DIRTY),
+        ),
+        OpenProjectCommandPayload(_absolute("open.movix")),
+    ),
+    (
+        CommandId.DOCUMENT_SAVE,
+        (
+            None,
+            SaveAsCommandPayload(_absolute("save.movix"), False, 3),
+            CommandDialogCancelledPayload(CommandDialogKind.SAVE_AS_TARGET),
+        ),
+        NewProjectCommandPayload(_absolute("new.movix"), False),
+    ),
+    (
+        CommandId.DOCUMENT_SAVE_AS,
+        (
+            None,
+            SaveAsCommandPayload(_absolute("save.movix"), False, 3),
+            CommandDialogCancelledPayload(CommandDialogKind.SAVE_AS_TARGET),
+        ),
+        OpenProjectCommandPayload(_absolute("open.movix")),
+    ),
+    (
+        CommandId.APPLICATION_EXIT,
+        (
+            None,
+            ExitApplicationCommandPayload(),
+            SaveAsCommandPayload(_absolute("save.movix"), False, 3),
+            CommandDialogCancelledPayload(CommandDialogKind.EXIT_EXPORT),
+        ),
+        NewProjectCommandPayload(_absolute("new.movix"), False),
+    ),
+    (
+        CommandId.EXPORT_START,
+        (
+            None,
+            ExportStartCommandPayload(_absolute("output.mp4"), False),
+            CommandDialogCancelledPayload(CommandDialogKind.EXPORT_TARGET),
+        ),
+        NewProjectCommandPayload(_absolute("new.movix"), False),
+    ),
+)
+
+
+@pytest.mark.parametrize(
+    ("command_id", "allowed_payloads", "wrong_payload"),
+    _PAYLOAD_ROUTE_CASES,
+)
+def test_seven_payload_routes_have_exact_closed_static_shapes(
+    command_id: CommandId,
+    allowed_payloads: tuple[CommandPayload, ...],
+    wrong_payload: CommandPayload,
+) -> None:
+    snapshot = _gate_snapshot()
+    route = command_router._route_for(command_id)
+    assert route.payload_types == tuple(
+        type(payload) for payload in allowed_payloads if payload is not None
+    )
+    for payload in allowed_payloads:
+        outcome = command_router._dispatch_invocation_gate(
+            _gate_invocation(command_id, snapshot, payload=payload),
+            snapshot,
+        )
+        if isinstance(payload, CommandDialogCancelledPayload):
+            assert outcome.result is not None
+            assert outcome.result.status is CommandResultStatus.DIALOG_CANCELLED
+        else:
+            assert outcome.passed
+    rejected = command_router._dispatch_invocation_gate(
+        _gate_invocation(command_id, snapshot, payload=wrong_payload),
+        snapshot,
+    )
+    assert rejected.result is not None
+    assert rejected.result.snapshot is snapshot
+    assert rejected.result.error is not None
+    assert rejected.result.error.code == "command_payload_invalid"
+
+
+_PAYLOAD_COMMANDS = frozenset(case[0] for case in _PAYLOAD_ROUTE_CASES)
+_NONE_ONLY_VISIBLE_COMMANDS = tuple(
+    command_id
+    for command_id in CommandId
+    if command_id not in _GATE_HIDDEN_COMMANDS
+    and command_id not in _PAYLOAD_COMMANDS
+)
+
+
+@pytest.mark.parametrize("command_id", _NONE_ONLY_VISIBLE_COMMANDS)
+def test_every_other_visible_route_accepts_only_none_payload(
+    command_id: CommandId,
+) -> None:
+    snapshot = _gate_snapshot()
+    accepted = command_router._dispatch_invocation_gate(
+        _gate_invocation(command_id, snapshot),
+        snapshot,
+    )
+    assert accepted.passed
+    rejected = command_router._dispatch_invocation_gate(
+        _gate_invocation(
+            command_id,
+            snapshot,
+            payload=NewProjectCommandPayload(_absolute("wrong.movix"), False),
+        ),
+        snapshot,
+    )
+    assert rejected.result is not None
+    assert rejected.result.snapshot is snapshot
+    assert rejected.result.error is not None
+    assert rejected.result.error.code == "command_payload_invalid"
+
+
+@pytest.mark.parametrize(
+    ("filename", "expected"),
+    (
+        ("My Edit.movix", "My Edit"),
+        ("Archive.movix.MOVIX", "Archive.movix"),
+        ("UnchangedCase.MOVIX", "UnchangedCase"),
+    ),
+)
+def test_new_project_name_removes_only_the_final_case_insensitive_suffix(
+    filename: str,
+    expected: str,
+) -> None:
+    snapshot = _gate_snapshot()
+    payload = NewProjectCommandPayload(_absolute(filename), False)
+    outcome = command_router._dispatch_invocation_gate(
+        _gate_invocation(CommandId.DOCUMENT_NEW, snapshot, payload=payload),
+        snapshot,
+    )
+    assert outcome.passed
+    assert outcome.project_name == expected
+    assert not hasattr(payload, "project_name")
+
+
+@pytest.mark.parametrize("filename", (".movix", ".MOVIX"))
+def test_empty_new_project_basename_is_a_structured_payload_rejection(
+    filename: str,
+) -> None:
+    snapshot = _gate_snapshot()
+    payload = NewProjectCommandPayload(_absolute(filename), False)
+    outcome = command_router._dispatch_invocation_gate(
+        _gate_invocation(CommandId.DOCUMENT_NEW, snapshot, payload=payload),
+        snapshot,
+    )
+    assert not outcome.passed
+    assert outcome.project_name is None
+    assert outcome.result is not None
+    assert outcome.result.status is CommandResultStatus.REJECTED
+    assert outcome.result.snapshot is snapshot
+    assert outcome.result.error is not None
+    assert outcome.result.error.owner == "router"
+    assert outcome.result.error.code == "command_payload_invalid"
+
+
+def test_continuation_structure_gate_has_the_fixed_priority_and_no_state_gate() -> None:
+    snapshot = _gate_snapshot()
+    payload = NewProjectCommandPayload(_absolute("new.movix"), False)
+
+    stale = _gate_invocation(CommandId.DOCUMENT_NEW, snapshot, payload=payload)
+    stale = replace(stale, session_id="old-session")
+    stale_outcome = command_router._continuation_invocation_gate(stale, snapshot)
+    assert stale_outcome.result is not None
+    assert stale_outcome.result.snapshot is snapshot
+    assert stale_outcome.result.error is not None
+    assert stale_outcome.result.error.code == "command_state_stale"
+
+    missing = _gate_invocation(
+        CommandId.DOCUMENT_NEW,
+        snapshot,
+        payload=payload,
+    )
+    missing_outcome = command_router._continuation_invocation_gate(
+        missing,
+        snapshot,
+    )
+    assert missing_outcome.result is not None
+    assert missing_outcome.result.error is not None
+    assert missing_outcome.result.error.code == "command_continuation_invalid"
+
+    token_with_payload = replace(missing, continuation_id="token-1")
+    payload_outcome = command_router._continuation_invocation_gate(
+        token_with_payload,
+        snapshot,
+    )
+    assert payload_outcome.result is not None
+    assert payload_outcome.result.error is not None
+    assert payload_outcome.result.error.code == "command_payload_invalid"
+
+    hidden_with_token = _gate_invocation(
+        CommandId.DOCUMENT_OPEN_RECENT,
+        snapshot,
+        continuation_id="token-1",
+    )
+    passed = command_router._continuation_invocation_gate(
+        hidden_with_token,
+        snapshot,
+    )
+    assert passed.passed
+    assert passed.result is None
+
+
+def test_dispatch_gate_is_stateless_and_reusable_for_snapshot_a_and_b() -> None:
+    snapshot_a = _gate_snapshot()
+    invocation = _gate_invocation(CommandId.DOCUMENT_NEW, snapshot_a)
+    states_before = snapshot_a.states
+
+    first = command_router._dispatch_invocation_gate(invocation, snapshot_a)
+    repeated = command_router._dispatch_invocation_gate(invocation, snapshot_a)
+    assert first.passed and repeated.passed
+    assert first is not repeated
+    assert snapshot_a.states is states_before
+
+    revision_b = _gate_snapshot(command_revision=6)
+    stale = command_router._dispatch_invocation_gate(invocation, revision_b)
+    assert stale.result is not None
+    assert stale.result.status is CommandResultStatus.COMMAND_STATE_STALE
+    assert stale.result.snapshot is revision_b
+
+    document_b = _gate_snapshot(document_revision=4)
+    document_fresh = command_router._dispatch_invocation_gate(
+        invocation,
+        document_b,
+    )
+    assert document_fresh.passed
+
+    disabled_b = _gate_snapshot(
+        disabled_command=CommandId.DOCUMENT_NEW,
+        disabled_reason=CommandReasonCode.MODAL_ACTIVE,
+    )
+    disabled = command_router._dispatch_invocation_gate(
+        invocation,
+        disabled_b,
+    )
+    assert disabled.result is not None
+    assert disabled.result.snapshot is disabled_b
+    assert disabled.result.error is not None
+    assert disabled.result.error.code == "modal_active"
+
+    wrong_payload = replace(
+        invocation,
+        payload=OpenProjectCommandPayload(_absolute("open.movix")),
+    )
+    revalidated = command_router._dispatch_invocation_gate(
+        wrong_payload,
+        snapshot_a,
+    )
+    assert revalidated.result is not None
+    assert revalidated.result.snapshot is snapshot_a
+    assert revalidated.result.error is not None
+    assert revalidated.result.error.code == "command_payload_invalid"
+
+
+def test_private_result_helpers_build_exact_structured_results() -> None:
+    snapshot = _gate_snapshot()
+    invocation = _gate_invocation(CommandId.DOCUMENT_NEW, snapshot)
+    stale = command_router._router_error_result(
+        CommandResultStatus.COMMAND_STATE_STALE,
+        invocation,
+        snapshot,
+        command_router._COMMAND_STATE_STALE_CODE,
+        "diagnostic only",
+    )
+    continuation = command_router._router_rejection(
+        invocation,
+        snapshot,
+        command_router._COMMAND_CONTINUATION_INVALID_CODE,
+        "diagnostic only",
+    )
+    payload = command_router._payload_rejection(invocation, snapshot)
+    cancelled = command_router._dialog_cancelled_result(invocation, snapshot)
+    assert stale.status is CommandResultStatus.COMMAND_STATE_STALE
+    assert stale.error is not None
+    assert stale.error.code == "command_state_stale"
+    assert continuation.error is not None
+    assert continuation.error.code == "command_continuation_invalid"
+    assert payload.error is not None
+    assert payload.error.code == "command_payload_invalid"
+    assert cancelled.status is CommandResultStatus.DIALOG_CANCELLED
+    for result in (stale, continuation, payload):
+        assert result.snapshot is snapshot
+        assert result.error is not None
+        assert result.error.owner == "router"
+        assert result.dialog is None
+        assert result.effect is None
+        assert result.continuation is None
+    assert cancelled.snapshot is snapshot
+    assert cancelled.error is None
+    assert cancelled.dialog is None
+    assert cancelled.effect is None
+    assert cancelled.continuation is None
+
+
+def test_private_gates_cannot_resolve_context_or_call_any_owner() -> None:
+    dispatch_signature = inspect.signature(
+        command_router._dispatch_invocation_gate
+    )
+    continuation_signature = inspect.signature(
+        command_router._continuation_invocation_gate
+    )
+    assert tuple(dispatch_signature.parameters) == ("invocation", "snapshot")
+    assert tuple(continuation_signature.parameters) == (
+        "invocation",
+        "snapshot",
+    )
+    kernel_source = "\n".join(
+        (
+            inspect.getsource(command_router._dispatch_invocation_gate),
+            inspect.getsource(command_router._continuation_invocation_gate),
+            inspect.getsource(command_router._stale_result),
+            inspect.getsource(command_router._router_error_result),
+        )
+    )
+    for forbidden_call in (
+        ".resolve(",
+        ".project(",
+        ".observe(",
+        ".start(",
+        ".cancel(",
+        ".retry(",
+        ".undo(",
+        ".redo(",
+        ".play(",
+        ".pause(",
+        ".seek(",
+    ):
+        assert forbidden_call not in kernel_source

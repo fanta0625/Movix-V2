@@ -503,6 +503,415 @@ class CommandRouterContextProvider(Protocol):
     def resolve(self) -> CommandRouteContext: ...
 
 
+class _CommandRouteOwner(str, Enum):
+    DOCUMENT = "document"
+    EDITING = "editing"
+    PREVIEW = "preview"
+    EXPORT = "export"
+    SHELL = "shell"
+
+
+class _CommandRouteTarget(str, Enum):
+    DOCUMENT_NEW = "document_new"
+    DOCUMENT_OPEN = "document_open"
+    DOCUMENT_CLOSE = "document_close"
+    DOCUMENT_SAVE = "document_save"
+    DOCUMENT_SAVE_AS = "document_save_as"
+    APPLICATION_EXIT = "application_exit"
+    EDIT_UNDO = "edit_undo"
+    EDIT_REDO = "edit_redo"
+    EDIT_SPLIT = "edit_split"
+    EDIT_DELETE = "edit_delete"
+    VIEW_MEDIA_PANEL = "view_media_panel"
+    VIEW_THEME_LIGHT = "view_theme_light"
+    VIEW_THEME_DARK = "view_theme_dark"
+    PLAYBACK_TOGGLE = "playback_toggle"
+    PLAYBACK_BEGIN = "playback_begin"
+    PLAYBACK_RETRY = "playback_retry"
+    EXPORT_OPEN_PANEL = "export_open_panel"
+    EXPORT_START = "export_start"
+    EXPORT_CANCEL = "export_cancel"
+    EXPORT_RETRY = "export_retry"
+    EXPORT_OPEN_OUTPUT = "export_open_output"
+    HELP_ABOUT = "help_about"
+
+
+@dataclass(frozen=True, slots=True)
+class _CommandRoute:
+    command_id: CommandId
+    visible: bool
+    owner: _CommandRouteOwner | None
+    target: _CommandRouteTarget | None
+    effect_kind: CommandShellEffectKind | None = None
+    payload_types: tuple[type[object], ...] = ()
+
+
+_COMMAND_ROUTES = (
+    _CommandRoute(
+        CommandId.DOCUMENT_NEW,
+        True,
+        _CommandRouteOwner.DOCUMENT,
+        _CommandRouteTarget.DOCUMENT_NEW,
+        payload_types=(
+            NewProjectCommandPayload,
+            SaveAsCommandPayload,
+            CommandDialogCancelledPayload,
+        ),
+    ),
+    _CommandRoute(
+        CommandId.DOCUMENT_OPEN,
+        True,
+        _CommandRouteOwner.DOCUMENT,
+        _CommandRouteTarget.DOCUMENT_OPEN,
+        payload_types=(
+            OpenProjectCommandPayload,
+            SaveAsCommandPayload,
+            CommandDialogCancelledPayload,
+        ),
+    ),
+    _CommandRoute(CommandId.DOCUMENT_OPEN_RECENT, False, None, None),
+    _CommandRoute(
+        CommandId.DOCUMENT_CLOSE,
+        True,
+        _CommandRouteOwner.DOCUMENT,
+        _CommandRouteTarget.DOCUMENT_CLOSE,
+        payload_types=(
+            CloseProjectCommandPayload,
+            SaveAsCommandPayload,
+            CommandDialogCancelledPayload,
+        ),
+    ),
+    _CommandRoute(
+        CommandId.DOCUMENT_SAVE,
+        True,
+        _CommandRouteOwner.DOCUMENT,
+        _CommandRouteTarget.DOCUMENT_SAVE,
+        payload_types=(SaveAsCommandPayload, CommandDialogCancelledPayload),
+    ),
+    _CommandRoute(
+        CommandId.DOCUMENT_SAVE_AS,
+        True,
+        _CommandRouteOwner.DOCUMENT,
+        _CommandRouteTarget.DOCUMENT_SAVE_AS,
+        payload_types=(SaveAsCommandPayload, CommandDialogCancelledPayload),
+    ),
+    _CommandRoute(
+        CommandId.APPLICATION_EXIT,
+        True,
+        _CommandRouteOwner.DOCUMENT,
+        _CommandRouteTarget.APPLICATION_EXIT,
+        CommandShellEffectKind.CLOSE_APPLICATION,
+        (
+            ExitApplicationCommandPayload,
+            SaveAsCommandPayload,
+            CommandDialogCancelledPayload,
+        ),
+    ),
+    _CommandRoute(
+        CommandId.EDIT_UNDO,
+        True,
+        _CommandRouteOwner.EDITING,
+        _CommandRouteTarget.EDIT_UNDO,
+    ),
+    _CommandRoute(
+        CommandId.EDIT_REDO,
+        True,
+        _CommandRouteOwner.EDITING,
+        _CommandRouteTarget.EDIT_REDO,
+    ),
+    _CommandRoute(
+        CommandId.EDIT_SPLIT,
+        True,
+        _CommandRouteOwner.EDITING,
+        _CommandRouteTarget.EDIT_SPLIT,
+    ),
+    _CommandRoute(
+        CommandId.EDIT_DELETE,
+        True,
+        _CommandRouteOwner.EDITING,
+        _CommandRouteTarget.EDIT_DELETE,
+    ),
+    _CommandRoute(
+        CommandId.VIEW_MEDIA_PANEL,
+        True,
+        _CommandRouteOwner.SHELL,
+        _CommandRouteTarget.VIEW_MEDIA_PANEL,
+        CommandShellEffectKind.SET_MEDIA_PANEL_VISIBLE,
+    ),
+    _CommandRoute(CommandId.VIEW_TIMELINE_ZOOM_IN, False, None, None),
+    _CommandRoute(CommandId.VIEW_TIMELINE_ZOOM_OUT, False, None, None),
+    _CommandRoute(CommandId.VIEW_TIMELINE_ZOOM_RESET, False, None, None),
+    _CommandRoute(
+        CommandId.VIEW_THEME_LIGHT,
+        True,
+        _CommandRouteOwner.SHELL,
+        _CommandRouteTarget.VIEW_THEME_LIGHT,
+        CommandShellEffectKind.ACTIVATE_LIGHT_THEME,
+    ),
+    _CommandRoute(
+        CommandId.VIEW_THEME_DARK,
+        True,
+        _CommandRouteOwner.SHELL,
+        _CommandRouteTarget.VIEW_THEME_DARK,
+        CommandShellEffectKind.ACTIVATE_DARK_THEME,
+    ),
+    _CommandRoute(
+        CommandId.PLAYBACK_TOGGLE,
+        True,
+        _CommandRouteOwner.PREVIEW,
+        _CommandRouteTarget.PLAYBACK_TOGGLE,
+    ),
+    _CommandRoute(
+        CommandId.PLAYBACK_BEGIN,
+        True,
+        _CommandRouteOwner.PREVIEW,
+        _CommandRouteTarget.PLAYBACK_BEGIN,
+    ),
+    _CommandRoute(CommandId.PLAYBACK_PREVIOUS_FRAME, False, None, None),
+    _CommandRoute(CommandId.PLAYBACK_NEXT_FRAME, False, None, None),
+    _CommandRoute(
+        CommandId.PLAYBACK_RETRY,
+        True,
+        _CommandRouteOwner.PREVIEW,
+        _CommandRouteTarget.PLAYBACK_RETRY,
+    ),
+    _CommandRoute(
+        CommandId.EXPORT_OPEN_PANEL,
+        True,
+        _CommandRouteOwner.SHELL,
+        _CommandRouteTarget.EXPORT_OPEN_PANEL,
+        CommandShellEffectKind.SET_EXPORT_PANEL_VISIBLE,
+    ),
+    _CommandRoute(
+        CommandId.EXPORT_START,
+        True,
+        _CommandRouteOwner.EXPORT,
+        _CommandRouteTarget.EXPORT_START,
+        payload_types=(
+            ExportStartCommandPayload,
+            CommandDialogCancelledPayload,
+        ),
+    ),
+    _CommandRoute(
+        CommandId.EXPORT_CANCEL,
+        True,
+        _CommandRouteOwner.EXPORT,
+        _CommandRouteTarget.EXPORT_CANCEL,
+    ),
+    _CommandRoute(
+        CommandId.EXPORT_RETRY,
+        True,
+        _CommandRouteOwner.EXPORT,
+        _CommandRouteTarget.EXPORT_RETRY,
+    ),
+    _CommandRoute(
+        CommandId.EXPORT_OPEN_OUTPUT,
+        True,
+        _CommandRouteOwner.EXPORT,
+        _CommandRouteTarget.EXPORT_OPEN_OUTPUT,
+        CommandShellEffectKind.OPEN_OUTPUT,
+    ),
+    _CommandRoute(
+        CommandId.HELP_ABOUT,
+        True,
+        _CommandRouteOwner.SHELL,
+        _CommandRouteTarget.HELP_ABOUT,
+        CommandShellEffectKind.SHOW_ABOUT,
+    ),
+)
+_COMMAND_IDS = tuple(CommandId)
+
+_ROUTER_OWNER = "router"
+_COMMAND_STATE_STALE_CODE = "command_state_stale"
+_COMMAND_CONTINUATION_INVALID_CODE = "command_continuation_invalid"
+_COMMAND_PAYLOAD_INVALID_CODE = "command_payload_invalid"
+
+
+@dataclass(frozen=True, slots=True)
+class _CommandGateOutcome:
+    route: _CommandRoute
+    result: CommandResult | None = None
+    project_name: str | None = None
+
+    @property
+    def passed(self) -> bool:
+        return self.result is None
+
+
+def _route_for(command_id: CommandId) -> _CommandRoute:
+    return _COMMAND_ROUTES[_COMMAND_IDS.index(command_id)]
+
+
+def _dispatch_invocation_gate(
+    invocation: CommandInvocation,
+    snapshot: CommandStateSnapshot,
+) -> _CommandGateOutcome:
+    route = _route_for(invocation.command_id)
+    stale = _stale_result(invocation, snapshot)
+    if stale is not None:
+        return _CommandGateOutcome(route, stale)
+    if invocation.continuation_id is not None:
+        return _CommandGateOutcome(
+            route,
+            _router_rejection(
+                invocation,
+                snapshot,
+                _COMMAND_CONTINUATION_INVALID_CODE,
+                "Normal dispatch does not accept a continuation token",
+            ),
+        )
+    if isinstance(invocation.payload, CommandDialogCancelledPayload) and (
+        invocation.command_id
+        in _DIALOG_COMMAND_IDS[invocation.payload.dialog_kind]
+    ):
+        return _CommandGateOutcome(
+            route,
+            _dialog_cancelled_result(invocation, snapshot),
+        )
+
+    state = snapshot.state_for(invocation.command_id)
+    if not state.visible or not state.enabled:
+        if state.reason_code is None:
+            raise AssertionError("disabled command state must provide a reason")
+        return _CommandGateOutcome(
+            route,
+            _router_rejection(
+                invocation,
+                snapshot,
+                state.reason_code.value,
+                "Command is not available in the current state",
+            ),
+        )
+    if isinstance(invocation.payload, CommandDialogCancelledPayload):
+        return _CommandGateOutcome(
+            route,
+            _payload_rejection(invocation, snapshot),
+        )
+    if invocation.payload is not None and not isinstance(
+        invocation.payload,
+        route.payload_types,
+    ):
+        return _CommandGateOutcome(
+            route,
+            _payload_rejection(invocation, snapshot),
+        )
+
+    project_name: str | None = None
+    if isinstance(invocation.payload, NewProjectCommandPayload):
+        project_name = _normalize_project_name(invocation.payload.target)
+        if project_name is None:
+            return _CommandGateOutcome(
+                route,
+                _payload_rejection(invocation, snapshot),
+            )
+    return _CommandGateOutcome(route, project_name=project_name)
+
+
+def _continuation_invocation_gate(
+    invocation: CommandInvocation,
+    snapshot: CommandStateSnapshot,
+) -> _CommandGateOutcome:
+    route = _route_for(invocation.command_id)
+    stale = _stale_result(invocation, snapshot)
+    if stale is not None:
+        return _CommandGateOutcome(route, stale)
+    if invocation.continuation_id is None:
+        return _CommandGateOutcome(
+            route,
+            _router_rejection(
+                invocation,
+                snapshot,
+                _COMMAND_CONTINUATION_INVALID_CODE,
+                "Continuation dispatch requires a continuation token",
+            ),
+        )
+    if invocation.payload is not None:
+        return _CommandGateOutcome(
+            route,
+            _payload_rejection(invocation, snapshot),
+        )
+    return _CommandGateOutcome(route)
+
+
+def _normalize_project_name(target: Path) -> str | None:
+    basename = target.name
+    suffix = ".movix"
+    if basename.casefold().endswith(suffix):
+        basename = basename[: -len(suffix)]
+    return basename or None
+
+
+def _stale_result(
+    invocation: CommandInvocation,
+    snapshot: CommandStateSnapshot,
+) -> CommandResult | None:
+    if (
+        invocation.session_id == snapshot.session_id
+        and invocation.command_revision == snapshot.command_revision
+    ):
+        return None
+    return _router_error_result(
+        CommandResultStatus.COMMAND_STATE_STALE,
+        invocation,
+        snapshot,
+        _COMMAND_STATE_STALE_CODE,
+        "Command state identity is stale",
+    )
+
+
+def _payload_rejection(
+    invocation: CommandInvocation,
+    snapshot: CommandStateSnapshot,
+) -> CommandResult:
+    return _router_rejection(
+        invocation,
+        snapshot,
+        _COMMAND_PAYLOAD_INVALID_CODE,
+        "Payload is not valid for the command and phase",
+    )
+
+
+def _router_rejection(
+    invocation: CommandInvocation,
+    snapshot: CommandStateSnapshot,
+    code: str,
+    message: str,
+) -> CommandResult:
+    return _router_error_result(
+        CommandResultStatus.REJECTED,
+        invocation,
+        snapshot,
+        code,
+        message,
+    )
+
+
+def _router_error_result(
+    status: CommandResultStatus,
+    invocation: CommandInvocation,
+    snapshot: CommandStateSnapshot,
+    code: str,
+    message: str,
+) -> CommandResult:
+    return CommandResult(
+        status,
+        invocation.command_id,
+        snapshot,
+        error=CommandOwnerError(_ROUTER_OWNER, code, message),
+    )
+
+
+def _dialog_cancelled_result(
+    invocation: CommandInvocation,
+    snapshot: CommandStateSnapshot,
+) -> CommandResult:
+    return CommandResult(
+        CommandResultStatus.DIALOG_CANCELLED,
+        invocation.command_id,
+        snapshot,
+    )
+
+
 def _validate_bool(value: object, field: str) -> None:
     if not isinstance(value, bool):
         raise TypeError(f"{field} must be a bool")

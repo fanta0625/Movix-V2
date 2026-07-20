@@ -3,8 +3,8 @@
 ## 1. 文档状态
 
 - 状态：设计已于 2026-07-17 经战略总对话确认。
-- 实施授权：2026-07-18已按批次授权并实施v0.12.2 Batch A“Project snapshot与storage基础”、Batch B1“DocumentSession基础、New/Open与完整dirty”、Batch B2a“SAVING状态、持久mutation前置门禁与canonical Save”和Batch B2b“Save As publication”；2026-07-19已授权并实施Batch C1“Close Project状态流与dirty decision gate”、Batch C2a“Close Project child coordinator lifecycle”、Batch C2b“Application Exit / CLOSED与active export wait/cancel lifecycle”、Batch C2c1“共享New/Open document switch lifecycle与核心publication安全边界”、Batch C2c2“真实coordinator document switch集成与对抗性硬化”、Batch D1a“command-state契约锁定”及Batch D1b“纯app command-state实现”，并授权Batch D2a只做“command router契约锁定”。完整C2c与D1已完成，D2a契约已锁定；D2 Python、Qt产品壳及其他Batch仍须后续明确授权。本计划的确认本身不授权其他Python/Qt实现、依赖变更或Git提交。
-- 子阶段状态：v0.12.1 已于2026-07-17完成推荐设计并经用户审阅接受；v0.12.2实现前Document Lifecycle契约已于同日经用户审阅通过，新工程`FrameRate(30, 1)`政策已确认。Batch A已建立snapshot、storage端口/fake/标准库adapter并由bootstrap复用；Batch B1已建立纯Python DocumentSession、New/Open、完整dirty和共享editing history；Batch B2a已实际执行canonical Save的SAVING状态、冻结publication、纯receipt/session/operation acceptance及mutation前置guard，并固定clean source统一返回`document_clean`、dirty LEGACY/RECOVERED路由Save As；Batch B2b已实际执行Save As publication；Batch C1已完成Close Project snapshot/dirty gate；Batch C2a已完成session-bound preview/export Protocol、active export前置gate、`export -> preview -> editing`严格关闭顺序、child失败保持CLOSING和只续接剩余步骤的continuation；Batch C2b已完成纯app Exit API、active export非阻塞WAIT/CANCEL、Close/Exit pending目的地隔离与不可逆`CLOSED`；Batch C2c1已完成共享New/Open OPENING pending、双重export gate、candidate/publication失败边界、`export -> preview -> activate` continuation与purpose/stale隔离；Batch C2c2已用真实`ExportCoordinator`/`AVPreviewCoordinator`完成初始gate、二次竞态、partial-close和receipt违约硬化；Batch D1已完成28命令纯projection、固定reason precedence、组合复核与独立revision；Batch D2a已在独立[Command Routing v0.1](../app/COMMAND_ROUTING_V0_1.md)计划契约中锁定23个计划公开名称、两次fresh gate、28条固定route、typed dialog/effect和purpose-bound continuation。最终自动基线见`docs/PROJECT_CONTEXT.md`。完整C2c与D1已完成，D2a只完成设计；D2b1 internal foundation是下一实施批次，D2 Python、Qt产品壳、QAction、`QMainWindow.closeEvent`和v0.12.2整体尚未完成；Light/Dark、DPI和真实窗口手感留待对应实现后人工验收。
+- 实施授权：2026-07-18已按批次授权并实施v0.12.2 Batch A“Project snapshot与storage基础”、Batch B1“DocumentSession基础、New/Open与完整dirty”、Batch B2a“SAVING状态、持久mutation前置门禁与canonical Save”和Batch B2b“Save As publication”；2026-07-19已授权并实施Batch C1“Close Project状态流与dirty decision gate”、Batch C2a“Close Project child coordinator lifecycle”、Batch C2b“Application Exit / CLOSED与active export wait/cancel lifecycle”、Batch C2c1“共享New/Open document switch lifecycle与核心publication安全边界”、Batch C2c2“真实coordinator document switch集成与对抗性硬化”、Batch D1a“command-state契约锁定”及Batch D1b“纯app command-state实现”，并授权Batch D2a只做“command router契约锁定”；2026-07-20已授权并完成Batch D2b1“internal router foundation”。完整C2c、D1与D2b1已完成；D2b2 complete router/public submission、Qt产品壳及其他Batch仍须后续明确授权。本计划的确认本身不授权D2b2、其他Python/Qt实现、依赖变更或Git提交。
+- 子阶段状态：v0.12.1 已于2026-07-17完成推荐设计并经用户审阅接受；v0.12.2实现前Document Lifecycle契约已于同日经用户审阅通过，新工程`FrameRate(30, 1)`政策已确认。Batch A已建立snapshot、storage端口/fake/标准库adapter并由bootstrap复用；Batch B1已建立纯Python DocumentSession、New/Open、完整dirty和共享editing history；Batch B2a已实际执行canonical Save的SAVING状态、冻结publication、纯receipt/session/operation acceptance及mutation前置guard，并固定clean source统一返回`document_clean`、dirty LEGACY/RECOVERED路由Save As；Batch B2b已实际执行Save As publication；Batch C1已完成Close Project snapshot/dirty gate；Batch C2a已完成session-bound preview/export Protocol、active export前置gate、`export -> preview -> editing`严格关闭顺序、child失败保持CLOSING和只续接剩余步骤的continuation；Batch C2b已完成纯app Exit API、active export非阻塞WAIT/CANCEL、Close/Exit pending目的地隔离与不可逆`CLOSED`；Batch C2c1已完成共享New/Open OPENING pending、双重export gate、candidate/publication失败边界、`export -> preview -> activate` continuation与purpose/stale隔离；Batch C2c2已用真实`ExportCoordinator`/`AVPreviewCoordinator`完成初始gate、二次竞态、partial-close和receipt违约硬化；Batch D1已完成28命令纯projection、固定reason precedence、组合复核与独立revision；Batch D2a已在独立[Command Routing v0.1](../app/COMMAND_ROUTING_V0_1.md)计划契约中锁定23个计划公开名称、两次fresh gate、28条固定route、typed dialog/effect和purpose-bound continuation；Batch D2b1已完成22个owner-module-only foundation名称及私有classification/gate/result kernel。最终自动基线见`docs/PROJECT_CONTEXT.md`。完整C2c、D1与D2b1已完成；D2b2 complete router/public submission是下一实施批次，`CommandRouter`、真实owner route、continuation registry、post-handler projection、23项公共提交、Qt产品壳、QAction、`QMainWindow.closeEvent`和v0.12.2整体尚未完成；Light/Dark、DPI和真实窗口手感留待对应实现后人工验收。
 - 前置状态：v0.1–v0.11 均已完成；v0.11.3 与 v0.11 已于 2026-07-16 完成自动、真实导出和 Windows 交互人工验收。
 - 阶段重划：v0.12 不承担正式发布、安装包、签名、升级渠道、受控发行 runtime 或发布法律审批。上述内容整体延后到用户明确决定正式发布时的独立阶段。
 - 真实来源：产品与架构边界以当前 Product/Architecture 文档及 ADR 为准；公开格式和行为以长期契约与契约测试为准；当前实现以代码与测试结果为准；当前阶段状态以 `docs/PROJECT_CONTEXT.md` 为准。
@@ -326,7 +326,7 @@ Qt、ViewModel、QGraphicsItem、QImage/QPixmap、QAudioSink、PyAV container/fr
 
 - Project JSON v0.2：说明 `.movix` 产品扩展名不改变 schema；
 - app 工程生命周期：document state、完整 dirty baseline、原子保存、command-state、dirty close、identity/stale 与 child coordinator 生命周期；当前设计见 `../app/DOCUMENT_LIFECYCLE_V0_1.md`；
-- app Command Router：计划API、fresh gate、route、dialog/dirty、continuation与truth owner边界；D2a已锁定的计划契约见`../app/COMMAND_ROUTING_V0_1.md`，D2 Python尚未实现；
+- app Command Router：计划API、fresh gate、route、dialog/dirty、continuation与truth owner边界；D2a已锁定的计划契约见`../app/COMMAND_ROUTING_V0_1.md`，D2b1内部foundation已经实现，D2b2完整`CommandRouter`、真实owner运行行为、continuation registry和公共提交尚未实现；
 - media/app relink：候选验证、稳定错误、Asset/binding 原子更新；
 - thumbnail request/result：纯时间/binding/revision 输入与 stale 规则；
 - 画布感知预览：复用 export preset 和 fit/center/black 行为。
@@ -850,11 +850,11 @@ v0.12.2评审和实现应逐项验收：
 
 本节已经固定主窗口、默认布局、尺寸/缩放/折叠、区域职责、菜单/Toolbar/快捷键、主链路、状态/恢复、焦点/选择、反馈层级、长任务、状态所有权、跨平台/DPI和v0.12.2验收条件。
 
-v0.12.1 已完成并经用户审阅接受，满足进入 v0.12.2 纯设计评审的条件。Light/Dark、DPI 和真实窗口手感属于实现后的人工验收，不阻塞设计授权；后续Batch A、Batch B1、Batch B2a、Batch B2b、Batch C1、Batch C2a、Batch C2b、Batch C2c1与Batch C2c2已获得单独授权并实施，完整C2c已完成，v0.12.2其余实现仍须继续按批次授权。
+v0.12.1 已完成并经用户审阅接受，满足进入 v0.12.2 纯设计评审的条件。Light/Dark、DPI 和真实窗口手感属于实现后的人工验收，不阻塞设计授权；后续Batch A至Batch D2b1已按各自受限范围获得单独授权并实施，完整C2c、D1与D2b1已完成，v0.12.2其余实现仍须继续按批次授权。
 
 ### 11.2 v0.12.2 产品外壳、主题与工程生命周期
 
-当前状态：实现前设计已于2026-07-17经用户审阅通过，Document lifecycle与command-state见`../app/DOCUMENT_LIFECYCLE_V0_1.md`，Command Router计划契约见`../app/COMMAND_ROUTING_V0_1.md`；新工程固定`30/1`已确认。2026-07-18 Batch A、Batch B1、Batch B2a与Batch B2b已按受限范围落地；2026-07-19 Batch C1已完成Close Project基础，Batch C2a已完成active export gate、child coordinator严格关闭顺序与pending continuation，Batch C2b已完成Application Exit、active export非阻塞WAIT/CANCEL与`CLOSED`最终态，Batch C2c1已完成共享New/Open switch lifecycle与核心publication安全边界，Batch C2c2已完成真实coordinator集成与对抗性硬化，Batch D1a/D1b已完成command-state契约与纯app实现，Batch D2a已完成command router契约锁定。完整C2c与D1已完成；下一实施批次为D2b1 internal foundation，D2 Python和Qt产品壳仍未实现。
+当前状态：实现前设计已于2026-07-17经用户审阅通过，Document lifecycle与command-state见`../app/DOCUMENT_LIFECYCLE_V0_1.md`，Command Router计划契约见`../app/COMMAND_ROUTING_V0_1.md`；新工程固定`30/1`已确认。2026-07-18 Batch A、Batch B1、Batch B2a与Batch B2b已按受限范围落地；2026-07-19 Batch C1已完成Close Project基础，Batch C2a已完成active export gate、child coordinator严格关闭顺序与pending continuation，Batch C2b已完成Application Exit、active export非阻塞WAIT/CANCEL与`CLOSED`最终态，Batch C2c1已完成共享New/Open switch lifecycle与核心publication安全边界，Batch C2c2已完成真实coordinator集成与对抗性硬化，Batch D1a/D1b已完成command-state契约与纯app实现，Batch D2a已完成command router契约锁定；2026-07-20 Batch D2b1已完成22个owner-module-only foundation名称和私有classification/gate/result kernel。完整C2c、D1与D2b1已完成；下一实施批次为D2b2 complete router/public submission，`CommandRouter`、真实owner route、continuation registry、post-handler projection、23项公共提交和Qt产品壳仍未实现。
 
 #### 11.2.1 实现前设计评审结论
 
@@ -914,7 +914,7 @@ Batch D1a已把command-state锁定为批量不可变projection，D1b已按该契
 
 #### 11.2.2 经授权后的实现范围
 
-前置门槛中，v0.12.1设计审阅、app长期契约审阅和新工程edit rate产品决定均已满足；Batch A、Batch B1、Batch B2a、Batch B2b、Batch C1、Batch C2a、Batch C2b、Batch C2c1、Batch C2c2、Batch D1a与Batch D1b已单独授权实施，Batch D2a已单独授权只做设计。Batch B2a只完成canonical Save；Batch B2b完成Save As publication；Batch C1完成`CloseProjectRequest`、真实snapshot接受与dirty decision gate；Batch C2a完成app-owned child Protocol、session-bound attach、active export前置gate、严格关闭顺序、pending continuation和stale identity隔离；Batch C2b完成`ExitApplicationRequest`/`ExitExportAction`、active export非阻塞WAIT/CANCEL、Close/Exit目的地隔离与不可逆`CLOSED`；Batch C2c1完成`continue_document_switch()`、共享New/Open pending、双重export gate、publication/activation双提交域与purpose隔离；Batch C2c2完成真实coordinator switch集成、partial-close和receipt违约硬化；Batch D1a/D1b完成command-state契约锁定、纯projection、公开API与测试；Batch D2a完成独立[Command Routing v0.1](../app/COMMAND_ROUTING_V0_1.md)计划契约锁定但没有实现名称。完整C2c与D1已完成；D2 Python、E、Qt产品壳及本节其余范围仍须继续按批次明确授权，v0.12.2整体仍未完成。
+前置门槛中，v0.12.1设计审阅、app长期契约审阅和新工程edit rate产品决定均已满足；Batch A、Batch B1、Batch B2a、Batch B2b、Batch C1、Batch C2a、Batch C2b、Batch C2c1、Batch C2c2、Batch D1a、Batch D1b、Batch D2a与Batch D2b1已分别获得授权并实施。Batch B2a只完成canonical Save；Batch B2b完成Save As publication；Batch C1完成`CloseProjectRequest`、真实snapshot接受与dirty decision gate；Batch C2a完成app-owned child Protocol、session-bound attach、active export前置gate、严格关闭顺序、pending continuation和stale identity隔离；Batch C2b完成`ExitApplicationRequest`/`ExitExportAction`、active export非阻塞WAIT/CANCEL、Close/Exit目的地隔离与不可逆`CLOSED`；Batch C2c1完成`continue_document_switch()`、共享New/Open pending、双重export gate、publication/activation双提交域与purpose隔离；Batch C2c2完成真实coordinator switch集成、partial-close和receipt违约硬化；Batch D1a/D1b完成command-state契约锁定、纯projection、公开API与测试；Batch D2a完成独立[Command Routing v0.1](../app/COMMAND_ROUTING_V0_1.md)计划契约锁定，Batch D2b1完成22个owner-module-only foundation名称和私有classification/gate/result kernel。完整C2c、D1与D2b1已完成；D2b2、E、Qt产品壳及本节其余范围仍须继续按批次明确授权，v0.12.2整体仍未完成。
 
 范围：
 
@@ -931,14 +931,14 @@ Batch D1a已把command-state锁定为批量不可变projection，D1b已按该契
 
 #### 11.2.3 Batch D2 command router拆分
 
-Batch D2a已经只通过文档锁定router边界，准确签名、不变量、28条route、result/error、两阶段dialog、pending continuation和测试矩阵以独立[Command Routing v0.1](../app/COMMAND_ROUTING_V0_1.md)计划契约为准。计划API当前不存在，不登记到当前API地图，也不改变82项`movix.app.__all__`。
+Batch D2a已经通过文档锁定router边界，准确签名、不变量、28条route、result/error、两阶段dialog、pending continuation和测试矩阵以独立[Command Routing v0.1](../app/COMMAND_ROUTING_V0_1.md)计划契约为准。D2b1实现的22个foundation名称仍只存在于owner module；23项计划公共API尚未提交，不登记到当前API地图，也不改变82项`movix.app.__all__`。
 
-D2实现锁定为两个仍须单独授权的批次：
+D2实现锁定为两个单独授权的批次，D2b1已经完成，D2b2为下一批：
 
-1. **D2b1 internal router foundation**：只在`command_router.py`实现计划enum、payload/result DTO、Protocol及必要validation，以及私有route classification、stale/payload gate和result构造基础；测试可以直接导入owner module并使用fake context/port，但不执行真实Document/editing/preview/export mutation，不创建或公开真实owner route不完整的`CommandRouter`，不加入`movix.app.__all__`、不登记当前API/105总数，也不把`PROJECT_CONTEXT.md`改成D2已实现；
-2. **D2b2 complete router and public submission**：实现完整`CommandRouter`、全部22个visible route和三类purpose-bound continuation，接入真实`DocumentSession`、`TimelineEditCoordinator`、`AVPreviewCoordinator`及test-local `CommandExportPort`；完整handler成功、owner error与post-handler projection测试通过后，才在同一批次一次性公开全部23个计划名称，并同步`APP_PYTHON_API_V0_1.md`、`PROJECT_CONTEXT.md`与阶段状态。
+1. **D2b1 internal router foundation（已完成）**：`command_router.py`已经实现22个owner-module-only计划enum、payload/result DTO与Protocol，以及私有不可变28条route classification、无状态dispatch/continuation gate、合法cancel映射、New Project名称规范化和结构化result kernel；定向365 passed、全量1419 passed且0 skipped。未执行真实Document/editing/preview/export mutation，未创建`CommandRouter`，未修改82项`movix.app.__all__`或API地图；
+2. **D2b2 complete router and public submission**：实现完整`CommandRouter`、全部22个visible route、purpose-bound continuation registry和三类DocumentSession continuation，接入真实`DocumentSession`、`TimelineEditCoordinator`、`AVPreviewCoordinator`及test-local `CommandExportPort`；完整handler成功、owner error与post-handler projection测试通过后，才在同一批次一次性公开全部23个计划名称，并同步`APP_PYTHON_API_V0_1.md`、`PROJECT_CONTEXT.md`与阶段状态。
 
-拆分不是功能扩张。`CommandRouteContext`持有具体Document/editing/preview owner，完整dispatch又要求真实handler与post-handler Snapshot，因此D2b1不能暴露半成品公共router；D2b1不创建generic bus/registry/dialog framework，D2b2不实现Qt或CanvasSessionState。产品composition、私有export adapter、QAction/dialog/Panel/theme/About/Open Output和真实窗口验收仍属于E；D2b2完成前23个名称均不是当前API，不能声称`CommandRouter`是当前公共可执行API，也不得标记D2完成。
+拆分不是功能扩张。`CommandRouteContext`持有具体Document/editing/preview owner，完整dispatch又要求真实handler与post-handler Snapshot，因此D2b1没有暴露半成品公共router；D2b1未创建generic bus/registry/dialog framework，D2b2不实现Qt或CanvasSessionState。产品composition、私有export adapter、QAction/dialog/Panel/theme/About/Open Output和真实窗口验收仍属于E；D2b2完成前23个名称均不是当前API，不能声称`CommandRouter`是当前公共可执行API，也不得标记D2完成。
 
 ### 11.3 v0.12.3 素材区、Timeline playhead、缩略图与画布预览
 
@@ -1065,4 +1065,4 @@ v0.12 的总边界是桌面产品 UI、工程生命周期和错误恢复，不�
 6. Windows/Linux 保持同一平台无关语义并完成开发兼容验证，但不做安装包或正式支持声明。
 7. 转场、特效、关键帧、通用 render graph、插件系统和 QML 均不属于 v0.12。
 8. 正式发布所需的系统版本、渠道、installer、签名、PySide6 许可和受控媒体 runtime 全部延后。
-9. v0.12.1已审阅接受；v0.12.2实现前Document Lifecycle契约与新工程30/1政策也已审阅确认；当前Batch A、Batch B1、Batch B2a、Batch B2b、Batch C1、Batch C2a、Batch C2b、Batch C2c1、Batch C2c2与Batch D1已实施，完整C2c与D1已完成；Batch D2a又完成router契约锁定。D2 Python、Qt产品壳、`QMainWindow.closeEvent`等v0.12.2其余代码仍须后续明确授权；D2、完整DocumentSession与v0.12.2均未完成。
+9. v0.12.1已审阅接受；v0.12.2实现前Document Lifecycle契约与新工程30/1政策也已审阅确认；当前Batch A至Batch D2b1已实施，完整C2c、D1与D2b1已完成，Batch D2a也已完成router契约锁定。D2b2完整`CommandRouter`、真实owner route、continuation registry、post-handler projection、23项公共提交、Qt产品壳、`QMainWindow.closeEvent`等v0.12.2其余代码仍须后续明确授权；D2、完整DocumentSession与v0.12.2均未完成。
