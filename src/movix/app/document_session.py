@@ -57,9 +57,23 @@ class DocumentSessionErrorCode(str, Enum):
     DIRTY_CONFIRMATION_REQUIRED = "document_dirty_confirmation_required"
     MAIN_TIMELINE_MISSING = "document_main_timeline_missing"
     NO_ACTIVE_PROJECT = "document_no_active_project"
-    INVALID_PATH = "document_invalid_path"
-    PERMISSION_DENIED = "document_permission_denied"
-    PROJECT_INVALID = "document_project_invalid"
+    INVALID_PATH = ProjectStorageErrorCode.INVALID_PATH.value
+    TARGET_EXISTS = ProjectStorageErrorCode.TARGET_EXISTS.value
+    SOURCE_NOT_FILE = ProjectStorageErrorCode.SOURCE_NOT_FILE.value
+    ACCESS_DENIED = ProjectStorageErrorCode.ACCESS_DENIED.value
+    INVALID_JSON = ProjectStorageErrorCode.INVALID_JSON.value
+    SCHEMA_UNSUPPORTED = ProjectStorageErrorCode.SCHEMA_UNSUPPORTED.value
+    PROJECT_INVALID = ProjectStorageErrorCode.PROJECT_INVALID.value
+    TEMP_CREATE_FAILED = ProjectStorageErrorCode.TEMP_CREATE_FAILED.value
+    WRITE_FAILED = ProjectStorageErrorCode.WRITE_FAILED.value
+    VERIFY_FAILED = ProjectStorageErrorCode.VERIFY_FAILED.value
+    DISK_FULL = ProjectStorageErrorCode.DISK_FULL.value
+    PERMISSION_DENIED = ProjectStorageErrorCode.PERMISSION_DENIED.value
+    SHARING_VIOLATION = ProjectStorageErrorCode.SHARING_VIOLATION.value
+    REPLACE_FAILED = ProjectStorageErrorCode.REPLACE_FAILED.value
+    ATOMIC_PUBLISH_UNSUPPORTED = (
+        ProjectStorageErrorCode.ATOMIC_PUBLISH_UNSUPPORTED.value
+    )
     EXPORT_ACTIVE = "export_active"
     EXPORT_EXIT_CONFIRMATION_REQUIRED = (
         "document_export_exit_confirmation_required"
@@ -553,13 +567,13 @@ class DocumentSession:
                 publication_committed=True,
             )
         except ProjectStorageError as error:
-            self._handle_storage_failure(
+            document_error = self._handle_storage_failure(
                 error,
                 operation_id=operation_id,
                 previous_status=origin.previous_status,
                 previous_error=origin.previous_error,
             )
-            raise
+            raise document_error from error
         except DocumentSessionError as error:
             self._finish_failure(
                 operation_id,
@@ -629,13 +643,13 @@ class DocumentSession:
                 publication_committed=False,
             )
         except ProjectStorageError as error:
-            self._handle_storage_failure(
+            document_error = self._handle_storage_failure(
                 error,
                 operation_id=operation_id,
                 previous_status=origin.previous_status,
                 previous_error=origin.previous_error,
             )
-            raise
+            raise document_error from error
         except DocumentSessionError as error:
             self._finish_failure(
                 operation_id,
@@ -965,13 +979,13 @@ class DocumentSession:
             self._commit_save(prepared)
             return self.state
         except ProjectStorageError as error:
-            self._handle_storage_failure(
+            document_error = self._handle_storage_failure(
                 error,
                 operation_id=operation_id,
                 previous_status=previous_status,
                 previous_error=previous_error,
             )
-            raise
+            raise document_error from error
         except DocumentSessionError as error:
             self._finish_failure(
                 operation_id,
@@ -1060,13 +1074,13 @@ class DocumentSession:
             self._commit_save(prepared)
             return self.state
         except ProjectStorageError as error:
-            self._handle_storage_failure(
+            document_error = self._handle_storage_failure(
                 error,
                 operation_id=operation_id,
                 previous_status=previous_status,
                 previous_error=previous_error,
             )
-            raise
+            raise document_error from error
         except DocumentSessionError as error:
             self._finish_failure(
                 operation_id,
@@ -2334,7 +2348,7 @@ class DocumentSession:
         operation_id: str,
         previous_status: DocumentStatus,
         previous_error: DocumentError | None,
-    ) -> None:
+    ) -> DocumentSessionError:
         if error.operation_id != operation_id:
             stale = _stale_operation_error(
                 operation_id,
@@ -2352,6 +2366,7 @@ class DocumentSession:
             previous_status=previous_status,
             error=_document_error(error),
         )
+        return _document_session_error_from_storage(error)
 
     def _finish_unexpected_failure(
         self,
@@ -2625,6 +2640,21 @@ def _mapping_details(value: Mapping[str, object]) -> DocumentErrorDetails:
             (key, item if isinstance(item, str) else repr(item))
             for key, item in value.items()
         )
+    )
+
+
+def _document_session_error_from_storage(
+    error: ProjectStorageError,
+) -> DocumentSessionError:
+    return DocumentSessionError(
+        code=DocumentSessionErrorCode(error.code.value),
+        message=error.message,
+        phase=error.phase.value,
+        operation_id=error.operation_id,
+        path=error.path,
+        cause_code=error.cause_code,
+        cause_path=error.cause_path,
+        details=error.details,
     )
 
 

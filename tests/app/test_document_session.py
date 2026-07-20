@@ -8,6 +8,7 @@ from dataclasses import FrozenInstanceError, fields, replace
 from pathlib import Path
 from threading import Event, enumerate as enumerate_threads
 
+import movix.app as app
 import pytest
 
 from movix.app import (
@@ -33,6 +34,7 @@ from movix.app import (
     ProjectLoadRequest,
     ProjectPublicationReceipt,
     ProjectPublishRequest,
+    ProjectStorageDiagnostic,
     ProjectStorageError,
     ProjectStorageErrorCode,
     ProjectStoragePhase,
@@ -132,6 +134,16 @@ class _WrongReceiptTargetStorage(FakeProjectStorage):
     def publish(self, request: ProjectPublishRequest):
         receipt = super().publish(request)
         return replace(receipt, target=self._wrong_target)
+
+
+class _ExactPublishFailureStorage(FakeProjectStorage):
+    def __init__(self, error: ProjectStorageError) -> None:
+        super().__init__()
+        self.error = error
+
+    def publish(self, request: ProjectPublishRequest):
+        del request
+        raise self.error
 
 
 class _PostPublishResolveGuardStorage(FakeProjectStorage):
@@ -321,6 +333,128 @@ class _EventGatedTerminalBackend:
         self.close_calls += 1
 
 
+def test_document_session_error_codes_cover_all_project_storage_codes() -> None:
+    assert len(ProjectStorageErrorCode) == 15
+    assert len(app.__all__) == len(set(app.__all__)) == 82
+    assert app.DocumentSessionErrorCode is DocumentSessionErrorCode
+    assert not hasattr(DocumentSessionErrorCode, "STORAGE_FAILURE")
+
+    for storage_code in ProjectStorageErrorCode:
+        document_code = DocumentSessionErrorCode(storage_code.value)
+        assert document_code.name == storage_code.name
+        assert document_code.value == storage_code.value
+
+
+def test_storage_failure_wrapper_preserves_fields_cause_and_diagnostics(
+    tmp_path: Path,
+) -> None:
+    target = tmp_path / "wrapped.movix"
+    diagnostic = ProjectStorageDiagnostic(
+        code="document_cleanup_failed",
+        message="temporary cleanup failed",
+        phase=ProjectStoragePhase.CLEANUP,
+        path=tmp_path / "owned.tmp",
+    )
+    storage_error = ProjectStorageError(
+        code=ProjectStorageErrorCode.REPLACE_FAILED,
+        message="publication failed with complete context",
+        phase=ProjectStoragePhase.PUBLISH,
+        operation_id="wrapped-publication",
+        path=target,
+        cause_code="winerror_32",
+        cause_path="replace.target",
+        details=(("attempt", "replace"), ("platform", "windows")),
+        diagnostics=(diagnostic,),
+    )
+    session = DocumentSession(
+        storage=_ExactPublishFailureStorage(storage_error),
+        operation_id_factory=_IdentityFactory("wrapped-publication"),
+    )
+
+    with pytest.raises(DocumentSessionError) as raised:
+        session.new_project(
+            NewProjectRequest(target, "Wrapped", replace_existing=True)
+        )
+
+    wrapped = raised.value
+    assert (
+        wrapped.code,
+        wrapped.message,
+        wrapped.phase,
+        wrapped.operation_id,
+        wrapped.path,
+        wrapped.cause_code,
+        wrapped.cause_path,
+        wrapped.details,
+    ) == (
+        DocumentSessionErrorCode.REPLACE_FAILED,
+        storage_error.message,
+        storage_error.phase.value,
+        storage_error.operation_id,
+        storage_error.path,
+        storage_error.cause_code,
+        storage_error.cause_path,
+        storage_error.details,
+    )
+    assert wrapped.__cause__ is storage_error
+    assert storage_error.diagnostics == (diagnostic,)
+    assert not hasattr(wrapped, "diagnostics")
+    assert all(key != "diagnostics" for key, _value in wrapped.details)
+    assert session.state.status is DocumentStatus.NO_DOCUMENT
+    assert session.state.operation_id is None
+    assert session.current_project is None
+    last_error = session.state.last_error
+    assert last_error is not None and not isinstance(last_error, Exception)
+    assert (
+        last_error.code,
+        last_error.message,
+        last_error.phase,
+        last_error.operation_id,
+        last_error.path,
+        last_error.cause_code,
+        last_error.cause_path,
+        last_error.details,
+    ) == (
+        storage_error.code.value,
+        storage_error.message,
+        storage_error.phase.value,
+        storage_error.operation_id,
+        storage_error.path,
+        storage_error.cause_code,
+        storage_error.cause_path,
+        storage_error.details,
+    )
+
+
+def test_storage_failure_with_stale_operation_keeps_original_error_as_cause(
+    tmp_path: Path,
+) -> None:
+    target = tmp_path / "stale-storage.movix"
+    storage_error = ProjectStorageError(
+        code=ProjectStorageErrorCode.WRITE_FAILED,
+        message="stale storage result",
+        phase=ProjectStoragePhase.WRITE,
+        operation_id="wrong-storage-operation",
+        path=target,
+    )
+    session = DocumentSession(
+        storage=_ExactPublishFailureStorage(storage_error),
+        operation_id_factory=_IdentityFactory("current-document-operation"),
+    )
+
+    with pytest.raises(DocumentSessionError) as raised:
+        session.new_project(
+            NewProjectRequest(target, "Stale", replace_existing=False)
+        )
+
+    assert raised.value.code is DocumentSessionErrorCode.OPERATION_STALE
+    assert raised.value.operation_id == "current-document-operation"
+    assert raised.value.__cause__ is storage_error
+    assert session.state.status is DocumentStatus.NO_DOCUMENT
+    assert session.state.operation_id is None
+    assert session.state.last_error is None
+
+
 def test_initial_state_is_no_document_and_contains_no_active_payload() -> None:
     session = DocumentSession(storage=FakeProjectStorage())
 
@@ -428,12 +562,12 @@ def test_new_failure_preserves_old_active_truth_history_and_target_bytes(
     before = session.state
     assert current is not None and editing is not None
 
-    with pytest.raises(ProjectStorageError) as raised:
+    with pytest.raises(DocumentSessionError) as raised:
         session.new_project(
             NewProjectRequest(target, "Replacement", replace_existing=True)
         )
 
-    assert raised.value.code is code
+    assert raised.value.code is DocumentSessionErrorCode(code.value)
     after = session.state
     assert _active_truth(after) == _active_truth(before)
     assert session.current_project is current
@@ -452,7 +586,7 @@ def test_new_failure_without_old_document_does_not_activate(
     storage.fail_next(ProjectStoragePhase.WRITE)
     session = DocumentSession(storage=storage)
 
-    with pytest.raises(ProjectStorageError):
+    with pytest.raises(DocumentSessionError):
         session.new_project(
             NewProjectRequest(target, "Never Active", replace_existing=False)
         )
@@ -468,12 +602,12 @@ def test_new_no_clobber_requires_explicit_replace_intent(tmp_path: Path) -> None
     storage = FakeProjectStorage({target: old_bytes})
     session = DocumentSession(storage=storage)
 
-    with pytest.raises(ProjectStorageError) as raised:
+    with pytest.raises(DocumentSessionError) as raised:
         session.new_project(
             NewProjectRequest(target, "No Clobber", replace_existing=False)
         )
 
-    assert raised.value.code is ProjectStorageErrorCode.TARGET_EXISTS
+    assert raised.value.code is DocumentSessionErrorCode.TARGET_EXISTS
     assert storage.read_file(target) == old_bytes
     assert session.state.status is DocumentStatus.NO_DOCUMENT
 
@@ -544,7 +678,7 @@ def test_dirty_active_open_without_discard_preserves_existing_error_and_revision
         session_id_factory=_IdentityFactory("old-session"),
     )
     session.open_project(OpenProjectRequest(old_path))
-    with pytest.raises(ProjectStorageError):
+    with pytest.raises(DocumentSessionError):
         session.open_project(OpenProjectRequest(bad_path))
     editing = session.timeline_edit_session
     project = session.current_project
@@ -589,7 +723,7 @@ def test_dirty_discard_authorization_does_not_destroy_old_session_on_open_failur
     before_document = project.to_dict()
     before_history = editing.history.entries
 
-    with pytest.raises(ProjectStorageError):
+    with pytest.raises(DocumentSessionError):
         session.open_project(
             OpenProjectRequest(bad_path, discard_dirty=True)
         )
@@ -647,13 +781,14 @@ def test_new_rejects_receipt_with_matching_identity_hash_but_wrong_target(
     storage = _WrongReceiptTargetStorage(wrong_target)
     session = DocumentSession(storage=storage)
 
-    with pytest.raises(ProjectStorageError) as raised:
+    with pytest.raises(DocumentSessionError) as raised:
         session.new_project(
             NewProjectRequest(target, "Wrong receipt", replace_existing=False)
         )
 
-    assert raised.value.code is ProjectStorageErrorCode.VERIFY_FAILED
-    assert raised.value.phase is ProjectStoragePhase.PUBLISH
+    assert raised.value.code is DocumentSessionErrorCode.VERIFY_FAILED
+    assert raised.value.phase == ProjectStoragePhase.PUBLISH.value
+    assert isinstance(raised.value.__cause__, ProjectStorageError)
     assert session.state.status is DocumentStatus.NO_DOCUMENT
     assert session.state.path is None
     assert session.state.session_id is None
@@ -950,10 +1085,12 @@ def test_open_storage_validation_failures_are_atomic_and_structured(
     current = session.current_project
     editing = session.timeline_edit_session
 
-    with pytest.raises(ProjectStorageError):
+    with pytest.raises(DocumentSessionError) as raised:
         session.open_project(OpenProjectRequest(bad_path))
 
     after = session.state
+    assert raised.value.code is DocumentSessionErrorCode(expected_code)
+    assert isinstance(raised.value.__cause__, ProjectStorageError)
     assert _active_truth(after) == _active_truth(before)
     assert session.current_project is current
     assert session.timeline_edit_session is editing
@@ -1015,7 +1152,7 @@ def test_stale_candidate_cannot_activate_or_replace_the_previous_error(
         }
     )
     session = DocumentSession(storage=storage)
-    with pytest.raises(ProjectStorageError):
+    with pytest.raises(DocumentSessionError):
         session.open_project(OpenProjectRequest(bad_path))
     previous_error = session.state.last_error
 
@@ -1232,7 +1369,7 @@ def test_discard_candidate_failure_preserves_old_session_and_children(
     before_project = project.to_dict()
     before_history = editing.history.entries
 
-    with pytest.raises(ProjectStorageError):
+    with pytest.raises(DocumentSessionError):
         _invoke_document_switch(
             session,
             kind,
@@ -1326,7 +1463,7 @@ def test_open_candidate_validation_failures_do_not_close_old_children(
         preview=preview,
     )
 
-    with pytest.raises((ProjectStorageError, DocumentSessionError)):
+    with pytest.raises(DocumentSessionError):
         session.open_project(OpenProjectRequest(candidate_path))
 
     assert session.state.status is DocumentStatus.READY
@@ -1382,7 +1519,7 @@ def test_new_receipt_port_violation_keeps_old_children_and_published_target(
     before = session.state
     history_before = old_editing.history.entries
 
-    with pytest.raises((DocumentSessionError, ProjectStorageError)) as raised:
+    with pytest.raises(DocumentSessionError) as raised:
         session.new_project(
             NewProjectRequest(target, "Forged", replace_existing=False)
         )
@@ -1393,9 +1530,9 @@ def test_new_receipt_port_violation_keeps_old_children_and_published_target(
         assert raised.value.phase == "accept_result"
         assert session.state.last_error == before.last_error
     else:
-        assert isinstance(raised.value, ProjectStorageError)
-        assert raised.value.code is ProjectStorageErrorCode.VERIFY_FAILED
-        assert raised.value.phase is ProjectStoragePhase.PUBLISH
+        assert raised.value.code is DocumentSessionErrorCode.VERIFY_FAILED
+        assert raised.value.phase == ProjectStoragePhase.PUBLISH.value
+        assert isinstance(raised.value.__cause__, ProjectStorageError)
         assert session.state.last_error is not None
         assert (
             session.state.last_error.code
@@ -2670,10 +2807,10 @@ def test_save_storage_failures_preserve_file_dirty_project_and_history(
     before_saved_cursor = editing.history.saved_cursor
     storage.fail_next(phase, code=code)
 
-    with pytest.raises(ProjectStorageError) as raised:
+    with pytest.raises(DocumentSessionError) as raised:
         session.save_project()
 
-    assert raised.value.code is code
+    assert raised.value.code is DocumentSessionErrorCode(code.value)
     assert _active_truth(session.state) == _active_truth(before)
     assert session.state.last_error is not None
     assert session.state.last_error.code == code.value
@@ -2734,10 +2871,11 @@ def test_save_rejects_mismatched_receipt_without_advancing_baseline(
     assert editing is not None
     assert editing.move("clip-video-left", new_start=Time.seconds(1)).accepted
 
-    with pytest.raises(ProjectStorageError) as raised:
+    with pytest.raises(DocumentSessionError) as raised:
         session.save_project()
 
-    assert raised.value.code is ProjectStorageErrorCode.VERIFY_FAILED
+    assert raised.value.code is DocumentSessionErrorCode.VERIFY_FAILED
+    assert isinstance(raised.value.__cause__, ProjectStorageError)
     assert session.state.status is DocumentStatus.READY
     assert session.state.is_dirty
     assert editing.history.saved_cursor == 0
@@ -3374,12 +3512,12 @@ def test_save_as_no_clobber_rejects_existing_target_without_io(
     session.open_project(OpenProjectRequest(source))
     before = session.state
 
-    with pytest.raises(ProjectStorageError) as raised:
+    with pytest.raises(DocumentSessionError) as raised:
         session.save_project_as(
             SaveAsProjectRequest(target, replace_existing=False)
         )
 
-    assert raised.value.code is ProjectStorageErrorCode.TARGET_EXISTS
+    assert raised.value.code is DocumentSessionErrorCode.TARGET_EXISTS
     assert storage.read_file(target) == existing_bytes
     assert session.state.path == before.path
     assert session.state.source_kind is before.source_kind
@@ -3555,12 +3693,12 @@ def test_save_as_storage_failures_preserve_state_project_history_and_files(
     before_saved_cursor = editing.history.saved_cursor
     storage.fail_next(phase, code=code)
 
-    with pytest.raises(ProjectStorageError) as raised:
+    with pytest.raises(DocumentSessionError) as raised:
         session.save_project_as(
             SaveAsProjectRequest(target, replace_existing=True)
         )
 
-    assert raised.value.code is code
+    assert raised.value.code is DocumentSessionErrorCode(code.value)
     assert _active_truth(session.state) == _active_truth(before)
     assert session.state.last_error is not None
     assert session.state.last_error.code == code.value
@@ -3608,7 +3746,7 @@ def test_save_as_rejects_mismatched_receipt_without_advancing_baseline(
     assert editing is not None
     assert editing.move("clip-video-left", new_start=Time.seconds(1)).accepted
 
-    with pytest.raises((DocumentSessionError, ProjectStorageError)) as raised:
+    with pytest.raises(DocumentSessionError) as raised:
         session.save_project_as(
             SaveAsProjectRequest(target, replace_existing=False)
         )
@@ -3617,8 +3755,8 @@ def test_save_as_rejects_mismatched_receipt_without_advancing_baseline(
         assert isinstance(raised.value, DocumentSessionError)
         assert raised.value.code is DocumentSessionErrorCode.OPERATION_STALE
     else:
-        assert isinstance(raised.value, ProjectStorageError)
-        assert raised.value.code is ProjectStorageErrorCode.VERIFY_FAILED
+        assert raised.value.code is DocumentSessionErrorCode.VERIFY_FAILED
+        assert isinstance(raised.value.__cause__, ProjectStorageError)
     assert session.state.status is DocumentStatus.READY
     assert session.state.is_dirty
     assert session.state.path == source
@@ -3966,7 +4104,7 @@ def test_dirty_close_confirmation_preserves_identity_error_history_and_file(
         operation_id_factory=operation_ids,
     )
     session.open_project(OpenProjectRequest(path))
-    with pytest.raises(ProjectStorageError):
+    with pytest.raises(DocumentSessionError):
         session.open_project(OpenProjectRequest(bad_path))
     project = session.current_project
     editing = session.timeline_edit_session
@@ -4173,7 +4311,7 @@ def test_canonical_save_failure_keeps_ready_dirty_and_caller_does_not_close(
         code=ProjectStorageErrorCode.WRITE_FAILED,
     )
 
-    with pytest.raises(ProjectStorageError):
+    with pytest.raises(DocumentSessionError):
         session.save_project()
 
     assert session.state.status is DocumentStatus.READY
@@ -4249,7 +4387,7 @@ def test_legacy_save_as_failure_or_caller_cancel_does_not_close(
         code=ProjectStorageErrorCode.WRITE_FAILED,
     )
 
-    with pytest.raises(ProjectStorageError):
+    with pytest.raises(DocumentSessionError):
         session.save_project_as(
             SaveAsProjectRequest(target, replace_existing=False)
         )
@@ -4437,7 +4575,7 @@ def test_close_success_clears_existing_last_error(tmp_path: Path) -> None:
     )
     session = DocumentSession(storage=storage)
     session.open_project(OpenProjectRequest(source))
-    with pytest.raises(ProjectStorageError):
+    with pytest.raises(DocumentSessionError):
         session.open_project(OpenProjectRequest(bad_path))
     before = session.state
     assert before.status is DocumentStatus.READY
