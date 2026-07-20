@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum
 from inspect import signature
 from pathlib import Path
 from typing import Protocol, TypeAlias
+from uuid import uuid4
 
 from movix.core import CoreError, ErrorCode, MediaClip, Project, TextClip, Time
 from movix.editing import EditingError, TimelineEditSession
@@ -23,10 +25,13 @@ from .command_state import (
 from .document_session import (
     DocumentSession,
     DocumentSessionError,
+    DocumentSessionErrorCode,
     DocumentSourceKind,
     DocumentState,
     DocumentStatus,
     ExitExportAction,
+    NewProjectRequest,
+    OpenProjectRequest,
     SaveAsProjectRequest,
 )
 from .playback import AVPreviewState, PlaybackError, PlaybackStatus
@@ -530,8 +535,35 @@ class _FreshCommandProjection:
     snapshot: CommandStateSnapshot
 
 
+@dataclass(frozen=True, slots=True)
+class _DocumentSwitchContinuationRecord:
+    continuation_id: str
+    command_id: CommandId
+    session_id: str | None
+    operation_id: str
+    purpose: CommandContinuationKind
+
+    def __post_init__(self) -> None:
+        _validate_identity(self.continuation_id, "continuation_id")
+        if self.command_id not in {
+            CommandId.DOCUMENT_NEW,
+            CommandId.DOCUMENT_OPEN,
+        }:
+            raise ValueError("document switch continuation command_id is invalid")
+        if self.session_id is not None:
+            _validate_identity(self.session_id, "session_id")
+        _validate_identity(self.operation_id, "operation_id")
+        if self.purpose is not CommandContinuationKind.DOCUMENT_SWITCH:
+            raise ValueError("document switch continuation purpose is invalid")
+
+
 class CommandRouter:
-    __slots__ = ("_command_state", "_context_provider")
+    __slots__ = (
+        "_command_state",
+        "_context_provider",
+        "_continuation_registry",
+        "_used_continuation_ids",
+    )
 
     def __init__(
         self,
@@ -544,6 +576,10 @@ class CommandRouter:
         _validate_context_provider(context_provider)
         self._command_state = command_state
         self._context_provider = context_provider
+        self._continuation_registry: dict[
+            str, _DocumentSwitchContinuationRecord
+        ] = {}
+        self._used_continuation_ids: set[str] = set()
 
     def snapshot(self) -> CommandStateSnapshot:
         return self._fresh_projection().snapshot
@@ -599,10 +635,241 @@ class CommandRouter:
                 projection_b,
                 gate_b.route,
             )
+        if (
+            gate_b.route.owner is _CommandRouteOwner.DOCUMENT
+            and gate_b.route.target
+            in {
+                _CommandRouteTarget.DOCUMENT_NEW,
+                _CommandRouteTarget.DOCUMENT_OPEN,
+            }
+        ):
+            return self._dispatch_document_switch(
+                invocation,
+                projection_b,
+                gate_b.route,
+                project_name=gate_b.project_name,
+            )
         raise NotImplementedError(
             f"Command route {invocation.command_id.value} is not implemented "
-            "at the internal D2b2c1a checkpoint"
+            "at the internal D2b2c1b1 checkpoint"
         )
+
+    def _dispatch_document_switch(
+        self,
+        invocation: CommandInvocation,
+        projection: _FreshCommandProjection,
+        route: _CommandRoute,
+        *,
+        project_name: str | None,
+    ) -> CommandResult:
+        document_session = projection.context.document_session
+        document_state = projection.document_state
+        payload = invocation.payload
+
+        if payload is None:
+            return _document_switch_target_dialog_result(invocation, projection, route)
+
+        if isinstance(payload, SaveAsCommandPayload):
+            if (
+                not document_state.is_dirty
+                or document_state.source_kind
+                not in {
+                    DocumentSourceKind.LEGACY,
+                    DocumentSourceKind.RECOVERED,
+                }
+            ):
+                return _payload_rejection(invocation, projection.snapshot)
+            if payload.source_project_revision != document_state.project_revision:
+                return _save_as_target_dialog_result(invocation, projection)
+            request = SaveAsProjectRequest(
+                payload.target,
+                replace_existing=payload.replace_existing,
+            )
+            return self._save_document_for_reinvoke(
+                invocation,
+                lambda: document_session.save_project_as(request),
+            )
+
+        if route.target is _CommandRouteTarget.DOCUMENT_NEW:
+            if not isinstance(payload, NewProjectCommandPayload):
+                raise AssertionError("New gate must provide NewProjectCommandPayload")
+        elif route.target is _CommandRouteTarget.DOCUMENT_OPEN:
+            if not isinstance(payload, OpenProjectCommandPayload):
+                raise AssertionError("Open gate must provide OpenProjectCommandPayload")
+        else:
+            raise AssertionError("document switch route target has no implementation")
+
+        dirty_action = payload.dirty_action
+        dirty_project_revision = payload.dirty_project_revision
+        if not document_state.is_dirty:
+            if dirty_action is not None or dirty_project_revision is not None:
+                return _payload_rejection(invocation, projection.snapshot)
+            discard_dirty = False
+        else:
+            if dirty_action is None or dirty_project_revision is None:
+                return _document_dirty_dialog_result(invocation, projection)
+            if dirty_project_revision != document_state.project_revision:
+                return _document_dirty_dialog_result(invocation, projection)
+            if dirty_action is DocumentDirtyAction.SAVE:
+                if document_state.source_kind is DocumentSourceKind.CANONICAL:
+                    return self._save_document_for_reinvoke(
+                        invocation,
+                        document_session.save_project,
+                    )
+                if document_state.source_kind in {
+                    DocumentSourceKind.LEGACY,
+                    DocumentSourceKind.RECOVERED,
+                }:
+                    return _save_as_target_dialog_result(invocation, projection)
+                raise AssertionError("dirty document must have a source kind")
+            if dirty_action is not DocumentDirtyAction.DISCARD:
+                raise AssertionError("dirty action is not implemented")
+            discard_dirty = True
+
+        if route.target is _CommandRouteTarget.DOCUMENT_NEW:
+            if project_name is None:
+                raise AssertionError("New gate must provide normalized project_name")
+            request = NewProjectRequest(
+                payload.target,
+                project_name,
+                replace_existing=payload.replace_existing,
+                discard_dirty=discard_dirty,
+            )
+            handler = lambda: document_session.new_project(request)
+        else:
+            request = OpenProjectRequest(
+                payload.path,
+                discard_dirty=discard_dirty,
+            )
+            handler = lambda: document_session.open_project(request)
+
+        try:
+            owner_result = handler()
+        except DocumentSessionError as error:
+            projection_c = self._fresh_projection()
+            if (
+                error.code is DocumentSessionErrorCode.CHILD_CLOSE_PENDING
+                and projection_c.document_state.status is DocumentStatus.OPENING
+            ):
+                return self._document_switch_pending_result(
+                    invocation,
+                    projection_c,
+                    error=error,
+                )
+            return _owner_error_result(invocation, projection_c.snapshot, error)
+
+        if not isinstance(owner_result, DocumentState):
+            raise TypeError("DocumentSession New/Open handlers must return DocumentState")
+        projection_c = self._fresh_projection()
+        if owner_result.status is DocumentStatus.OPENING:
+            if projection_c.document_state.status is not DocumentStatus.OPENING:
+                raise RuntimeError(
+                    "DocumentSession returned OPENING without an OPENING projection"
+                )
+            return self._document_switch_pending_result(
+                invocation,
+                projection_c,
+            )
+        if projection_c.document_state.status is not DocumentStatus.READY:
+            raise RuntimeError(
+                "DocumentSession New/Open terminal result must project READY"
+            )
+        return CommandResult(
+            CommandResultStatus.EXECUTED,
+            invocation.command_id,
+            projection_c.snapshot,
+        )
+
+    def _save_document_for_reinvoke(
+        self,
+        invocation: CommandInvocation,
+        handler: Callable[[], DocumentState],
+    ) -> CommandResult:
+        try:
+            owner_result = handler()
+        except DocumentSessionError as error:
+            projection_c = self._fresh_projection()
+            return _owner_error_result(invocation, projection_c.snapshot, error)
+        if not isinstance(owner_result, DocumentState):
+            raise TypeError("DocumentSession Save handlers must return DocumentState")
+        projection_c = self._fresh_projection()
+        return CommandResult(
+            CommandResultStatus.PENDING,
+            invocation.command_id,
+            projection_c.snapshot,
+            continuation=CommandContinuation(
+                CommandContinuationKind.REINVOKE_COMMAND,
+                invocation.command_id,
+                projection_c.snapshot.session_id,
+            ),
+        )
+
+    def _document_switch_pending_result(
+        self,
+        invocation: CommandInvocation,
+        projection: _FreshCommandProjection,
+        *,
+        error: DocumentSessionError | None = None,
+    ) -> CommandResult:
+        continuation_id = self._install_document_switch_continuation(
+            invocation.command_id,
+            projection,
+        )
+        return CommandResult(
+            CommandResultStatus.PENDING,
+            invocation.command_id,
+            projection.snapshot,
+            error=None if error is None else _owner_error(error),
+            continuation=CommandContinuation(
+                CommandContinuationKind.DOCUMENT_SWITCH,
+                invocation.command_id,
+                projection.snapshot.session_id,
+                continuation_id,
+            ),
+        )
+
+    def _install_document_switch_continuation(
+        self,
+        command_id: CommandId,
+        projection: _FreshCommandProjection,
+    ) -> str:
+        document_state = projection.document_state
+        if document_state.status is not DocumentStatus.OPENING:
+            raise RuntimeError(
+                "Document switch continuation requires an OPENING projection"
+            )
+        operation_id = document_state.operation_id
+        if operation_id is None:
+            raise RuntimeError(
+                "Document switch continuation requires an operation identity"
+            )
+
+        for record in self._continuation_registry.values():
+            if record.operation_id != operation_id:
+                continue
+            if (
+                record.command_id is not command_id
+                or record.session_id != projection.snapshot.session_id
+                or record.purpose is not CommandContinuationKind.DOCUMENT_SWITCH
+            ):
+                raise RuntimeError(
+                    "Document switch operation already has conflicting correlation"
+                )
+            return record.continuation_id
+
+        continuation_id = uuid4().hex
+        while continuation_id in self._used_continuation_ids:
+            continuation_id = uuid4().hex
+        record = _DocumentSwitchContinuationRecord(
+            continuation_id=continuation_id,
+            command_id=command_id,
+            session_id=projection.snapshot.session_id,
+            operation_id=operation_id,
+            purpose=CommandContinuationKind.DOCUMENT_SWITCH,
+        )
+        self._continuation_registry[continuation_id] = record
+        self._used_continuation_ids.add(continuation_id)
+        return continuation_id
 
     def _dispatch_document_save(
         self,
@@ -1255,6 +1522,41 @@ def _save_as_target_dialog_result(
         projection.snapshot,
         dialog=CommandDialogRequest(
             CommandDialogKind.SAVE_AS_TARGET,
+            invocation.command_id,
+            document_project_revision=projection.document_state.project_revision,
+        ),
+    )
+
+
+def _document_switch_target_dialog_result(
+    invocation: CommandInvocation,
+    projection: _FreshCommandProjection,
+    route: _CommandRoute,
+) -> CommandResult:
+    if route.target is _CommandRouteTarget.DOCUMENT_NEW:
+        dialog_kind = CommandDialogKind.NEW_PROJECT_TARGET
+    elif route.target is _CommandRouteTarget.DOCUMENT_OPEN:
+        dialog_kind = CommandDialogKind.OPEN_PROJECT_PATH
+    else:
+        raise AssertionError("document switch target dialog route is invalid")
+    return CommandResult(
+        CommandResultStatus.DIALOG_REQUIRED,
+        invocation.command_id,
+        projection.snapshot,
+        dialog=CommandDialogRequest(dialog_kind, invocation.command_id),
+    )
+
+
+def _document_dirty_dialog_result(
+    invocation: CommandInvocation,
+    projection: _FreshCommandProjection,
+) -> CommandResult:
+    return CommandResult(
+        CommandResultStatus.DIALOG_REQUIRED,
+        invocation.command_id,
+        projection.snapshot,
+        dialog=CommandDialogRequest(
+            CommandDialogKind.DOCUMENT_DIRTY,
             invocation.command_id,
             document_project_revision=projection.document_state.project_revision,
         ),

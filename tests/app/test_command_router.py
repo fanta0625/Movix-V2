@@ -58,6 +58,7 @@ from movix.app.document_session import (
     DocumentState,
     DocumentStatus,
     ExitExportAction,
+    NewProjectRequest,
     OpenProjectRequest,
     SaveAsProjectRequest,
 )
@@ -244,6 +245,39 @@ class _ContextProvider:
         return context  # type: ignore[return-value]
 
 
+class _LiveDocumentContextProvider:
+    def __init__(self, session: DocumentSession) -> None:
+        self._session = session
+        self.calls = 0
+
+    def resolve(self) -> CommandRouteContext:
+        self.calls += 1
+        timeline_editing = (
+            None
+            if self._session.timeline_edit_session is None
+            else _editing_for(self._session)
+        )
+        return CommandRouteContext(
+            document_session=self._session,
+            timeline_editing=timeline_editing,
+            preview=None,
+            export=None,
+            interaction=_interaction(),
+        )
+
+
+class _FailingDocumentPreview:
+    def __init__(self, *, failures: int = 1) -> None:
+        self.failures = failures
+        self.close_calls = 0
+
+    def close(self) -> None:
+        self.close_calls += 1
+        if self.failures > 0:
+            self.failures -= 1
+            raise RuntimeError("preview close is pending")
+
+
 def _command_state() -> CommandStateCoordinator:
     return CommandStateCoordinator(
         available_commands=tuple(
@@ -310,10 +344,11 @@ def _document_route_session(
         }
     )
     operation_ids = iter(("open-operation", "save-operation"))
+    session_ids = iter(("session-1", "session-2"))
     session = DocumentSession(
         storage=storage,
         operation_id_factory=operation_ids.__next__,
-        session_id_factory=lambda: "session-1",
+        session_id_factory=session_ids.__next__,
     )
     session.open_project(OpenProjectRequest(source))
     if dirty:
@@ -3420,8 +3455,6 @@ def test_dispatch_shell_routes_do_not_call_any_owner_mutation(
 @pytest.mark.parametrize(
     "command_id",
     (
-        CommandId.DOCUMENT_NEW,
-        CommandId.DOCUMENT_OPEN,
         CommandId.DOCUMENT_CLOSE,
         CommandId.APPLICATION_EXIT,
     ),
@@ -3469,7 +3502,7 @@ def test_dispatch_remaining_routes_are_an_owner_free_checkpoint(
             unexpected_document_call,
         )
 
-    with pytest.raises(NotImplementedError, match="D2b2c1a checkpoint"):
+    with pytest.raises(NotImplementedError, match="D2b2c1b1 checkpoint"):
         router.dispatch(
             CommandInvocation(command_id, None, 0, 0)
         )
@@ -6239,4 +6272,1188 @@ def test_document_post_handler_projection_failure_propagates_at_third_resolve() 
 
     assert target in storage.paths
     assert session.state.path == target
+    assert provider.calls == 3
+
+
+# ---------------------------------------------------------------------------
+# New/Open document routes and DOCUMENT_SWITCH token installation (D2b2c1b1)
+# ---------------------------------------------------------------------------
+
+
+def _document_switch_payload(
+    command_id: CommandId,
+    path: Path,
+    *,
+    dirty_action: DocumentDirtyAction | None = None,
+    dirty_project_revision: int | None = None,
+) -> NewProjectCommandPayload | OpenProjectCommandPayload:
+    if command_id is CommandId.DOCUMENT_NEW:
+        return NewProjectCommandPayload(
+            path,
+            False,
+            dirty_action,
+            dirty_project_revision,
+        )
+    if command_id is CommandId.DOCUMENT_OPEN:
+        return OpenProjectCommandPayload(
+            path,
+            dirty_action,
+            dirty_project_revision,
+        )
+    raise AssertionError("document switch test command is invalid")
+
+
+@pytest.mark.parametrize(
+    ("command_id", "dialog_kind"),
+    (
+        (CommandId.DOCUMENT_NEW, CommandDialogKind.NEW_PROJECT_TARGET),
+        (CommandId.DOCUMENT_OPEN, CommandDialogKind.OPEN_PROJECT_PATH),
+    ),
+)
+def test_new_open_none_request_target_dialog_from_b_without_owner_or_token(
+    command_id: CommandId,
+    dialog_kind: CommandDialogKind,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session = _document_session()
+    provider = _LiveDocumentContextProvider(session)
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("target dialog must not call DocumentSession")
+
+    monkeypatch.setattr(DocumentSession, "new_project", forbidden)
+    monkeypatch.setattr(DocumentSession, "open_project", forbidden)
+
+    result = router.dispatch(CommandInvocation(command_id, None, 0, 0))
+
+    assert result.status is CommandResultStatus.DIALOG_REQUIRED
+    assert result.dialog == CommandDialogRequest(dialog_kind, command_id)
+    assert result.snapshot.document_revision == session.state.state_revision
+    assert result.error is result.effect is result.continuation is None
+    assert router._continuation_registry == {}  # type: ignore[attr-defined]
+    assert router._used_continuation_ids == set()  # type: ignore[attr-defined]
+    assert provider.calls == 2
+
+
+@pytest.mark.parametrize(
+    ("command_id", "has_document"),
+    (
+        (CommandId.DOCUMENT_NEW, False),
+        (CommandId.DOCUMENT_OPEN, False),
+        (CommandId.DOCUMENT_NEW, True),
+        (CommandId.DOCUMENT_OPEN, True),
+    ),
+)
+def test_new_open_clean_or_no_document_reject_dirty_pair_without_owner(
+    command_id: CommandId,
+    has_document: bool,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    if has_document:
+        session, storage = _document_route_session(
+            source_name=f"clean-pair-{command_id.name.casefold()}.movix",
+            source_kind=DocumentSourceKind.CANONICAL,
+            dirty=False,
+        )
+    else:
+        storage = FakeProjectStorage()
+        session = DocumentSession(storage=storage)
+    provider = _LiveDocumentContextProvider(session)
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+    effects = storage.effects
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("wrong dirty phase must not call DocumentSession")
+
+    monkeypatch.setattr(DocumentSession, "new_project", forbidden)
+    monkeypatch.setattr(DocumentSession, "open_project", forbidden)
+    path = _absolute(f"clean-pair-{command_id.name.casefold()}-target.movix")
+
+    result = router.dispatch(
+        CommandInvocation(
+            command_id,
+            session.state.session_id,
+            session.state.state_revision,
+            0,
+            _document_switch_payload(
+                command_id,
+                path,
+                dirty_action=DocumentDirtyAction.DISCARD,
+                dirty_project_revision=session.state.project_revision,
+            ),
+        )
+    )
+
+    assert result.status is CommandResultStatus.REJECTED
+    assert result.error is not None
+    assert result.error.owner == "router"
+    assert result.error.code == "command_payload_invalid"
+    assert result.dialog is result.effect is result.continuation is None
+    assert storage.effects == effects
+    assert provider.calls == 2
+
+
+@pytest.mark.parametrize("command_id", (CommandId.DOCUMENT_NEW, CommandId.DOCUMENT_OPEN))
+@pytest.mark.parametrize("revision_delta", (None, 1), ids=("missing", "stale"))
+def test_new_open_dirty_missing_or_stale_decision_requests_dirty_dialog_b(
+    command_id: CommandId,
+    revision_delta: int | None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session, storage = _document_route_session(
+        source_name=f"dirty-gate-{command_id.name.casefold()}.movix",
+        source_kind=DocumentSourceKind.CANONICAL,
+        dirty=True,
+    )
+    provider = _LiveDocumentContextProvider(session)
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+    effects = storage.effects
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("dirty dialog must not call a document owner")
+
+    for method_name in ("new_project", "open_project", "save_project"):
+        monkeypatch.setattr(DocumentSession, method_name, forbidden)
+    revision = session.state.project_revision
+    payload = (
+        _document_switch_payload(
+            command_id,
+            _absolute(f"dirty-gate-{command_id.name.casefold()}-target.movix"),
+        )
+        if revision_delta is None
+        else _document_switch_payload(
+            command_id,
+            _absolute(f"dirty-gate-{command_id.name.casefold()}-target.movix"),
+            dirty_action=DocumentDirtyAction.DISCARD,
+            dirty_project_revision=revision + revision_delta,
+        )
+    )
+
+    result = router.dispatch(
+        CommandInvocation(
+            command_id,
+            session.state.session_id,
+            session.state.state_revision,
+            0,
+            payload,
+        )
+    )
+
+    assert result.status is CommandResultStatus.DIALOG_REQUIRED
+    assert result.dialog == CommandDialogRequest(
+        CommandDialogKind.DOCUMENT_DIRTY,
+        command_id,
+        document_project_revision=revision,
+    )
+    assert result.error is result.effect is result.continuation is None
+    assert storage.effects == effects
+    assert session.state.is_dirty
+    assert provider.calls == 2
+
+
+@pytest.mark.parametrize("command_id", (CommandId.DOCUMENT_NEW, CommandId.DOCUMENT_OPEN))
+def test_new_open_discard_calls_only_projection_b_owner_with_exact_request(
+    command_id: CommandId,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session_a, _ = _document_route_session(
+        source_name=f"discard-a-{command_id.name.casefold()}.movix",
+        source_kind=DocumentSourceKind.CANONICAL,
+        dirty=True,
+    )
+    session_b, _ = _document_route_session(
+        source_name=f"discard-b-{command_id.name.casefold()}.movix",
+        source_kind=DocumentSourceKind.CANONICAL,
+        dirty=True,
+    )
+    editing_a = _editing_for(session_a)
+    editing_b = _editing_for(session_b)
+    snapshot_a = _gate_snapshot(
+        session_id=session_a.state.session_id,
+        document_revision=40,
+        command_revision=0,
+    )
+    snapshot_b = _gate_snapshot(
+        session_id=session_b.state.session_id,
+        document_revision=41,
+        command_revision=0,
+    )
+    snapshot_c = _gate_snapshot(
+        session_id=session_b.state.session_id,
+        document_revision=42,
+        command_revision=1,
+    )
+    snapshots = iter((snapshot_a, snapshot_b, snapshot_c))
+    monkeypatch.setattr(
+        CommandStateCoordinator,
+        "project",
+        lambda self, **kwargs: next(snapshots),
+    )
+    path = _absolute(f"discard-{command_id.name.casefold()}-target.movix")
+    requests: list[tuple[DocumentSession, object]] = []
+
+    if command_id is CommandId.DOCUMENT_NEW:
+        def record_new(
+            self: DocumentSession,
+            request: NewProjectRequest,
+        ) -> DocumentState:
+            requests.append((self, request))
+            return self.state
+
+        monkeypatch.setattr(DocumentSession, "new_project", record_new)
+    else:
+        def record_open(
+            self: DocumentSession,
+            request: OpenProjectRequest,
+        ) -> DocumentState:
+            requests.append((self, request))
+            return self.state
+
+        monkeypatch.setattr(DocumentSession, "open_project", record_open)
+
+    provider = _ContextProvider(
+        _ready_context(session_a, timeline_editing=editing_a),
+        _ready_context(session_b, timeline_editing=editing_b),
+        _ready_context(session_b, timeline_editing=editing_b),
+    )
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+    revision = session_b.state.project_revision
+
+    result = router.dispatch(
+        _gate_invocation(
+            command_id,
+            snapshot_a,
+            payload=_document_switch_payload(
+                command_id,
+                path,
+                dirty_action=DocumentDirtyAction.DISCARD,
+                dirty_project_revision=revision,
+            ),
+        )
+    )
+
+    assert result.status is CommandResultStatus.EXECUTED
+    assert result.snapshot is snapshot_c
+    assert len(requests) == 1 and requests[0][0] is session_b
+    request = requests[0][1]
+    if command_id is CommandId.DOCUMENT_NEW:
+        assert request == NewProjectRequest(
+            path,
+            "discard-document_new-target",
+            replace_existing=False,
+            discard_dirty=True,
+        )
+    else:
+        assert request == OpenProjectRequest(path, discard_dirty=True)
+    assert session_a.state.is_dirty and session_b.state.is_dirty
+    assert provider.calls == 3
+
+
+@pytest.mark.parametrize("command_id", (CommandId.DOCUMENT_NEW, CommandId.DOCUMENT_OPEN))
+def test_new_open_canonical_save_returns_reinvoke_c_without_parent_handler(
+    command_id: CommandId,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session, storage = _document_route_session(
+        source_name=f"save-parent-{command_id.name.casefold()}.movix",
+        source_kind=DocumentSourceKind.CANONICAL,
+        dirty=True,
+    )
+    provider = _LiveDocumentContextProvider(session)
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+    parent_calls: list[str] = []
+
+    def forbidden_parent(*args, **kwargs):
+        parent_calls.append("parent")
+        raise AssertionError("Save success must not continue the parent command")
+
+    monkeypatch.setattr(DocumentSession, "new_project", forbidden_parent)
+    monkeypatch.setattr(DocumentSession, "open_project", forbidden_parent)
+    revision = session.state.project_revision
+
+    result = router.dispatch(
+        CommandInvocation(
+            command_id,
+            session.state.session_id,
+            session.state.state_revision,
+            0,
+            _document_switch_payload(
+                command_id,
+                _absolute(f"save-parent-{command_id.name.casefold()}-target.movix"),
+                dirty_action=DocumentDirtyAction.SAVE,
+                dirty_project_revision=revision,
+            ),
+        )
+    )
+
+    assert result.status is CommandResultStatus.PENDING
+    assert result.continuation == CommandContinuation(
+        CommandContinuationKind.REINVOKE_COMMAND,
+        command_id,
+        session.state.session_id,
+    )
+    assert result.continuation.continuation_id is None
+    assert result.error is result.dialog is result.effect is None
+    assert not session.state.is_dirty
+    assert parent_calls == []
+    assert sum(
+        phase is ProjectStoragePhase.PUBLISH
+        for _, phase in storage.effects
+    ) == 1
+    assert router._continuation_registry == {}  # type: ignore[attr-defined]
+    assert provider.calls == 3
+
+
+@pytest.mark.parametrize("command_id", (CommandId.DOCUMENT_NEW, CommandId.DOCUMENT_OPEN))
+@pytest.mark.parametrize(
+    ("source_kind", "source_name"),
+    (
+        (DocumentSourceKind.LEGACY, "legacy.movix.json"),
+        (DocumentSourceKind.RECOVERED, "recovered.movix"),
+    ),
+)
+def test_new_open_legacy_recovered_save_requests_save_as_without_owner(
+    command_id: CommandId,
+    source_kind: DocumentSourceKind,
+    source_name: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session, storage = _document_route_session(
+        source_name=f"{command_id.name.casefold()}-{source_name}",
+        source_kind=source_kind,
+        dirty=True,
+    )
+    provider = _LiveDocumentContextProvider(session)
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+    effects = storage.effects
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("legacy/recovered Save must request Save As first")
+
+    for method_name in (
+        "save_project",
+        "save_project_as",
+        "new_project",
+        "open_project",
+    ):
+        monkeypatch.setattr(DocumentSession, method_name, forbidden)
+    revision = session.state.project_revision
+
+    result = router.dispatch(
+        CommandInvocation(
+            command_id,
+            session.state.session_id,
+            session.state.state_revision,
+            0,
+            _document_switch_payload(
+                command_id,
+                _absolute(f"legacy-parent-{command_id.name.casefold()}.movix"),
+                dirty_action=DocumentDirtyAction.SAVE,
+                dirty_project_revision=revision,
+            ),
+        )
+    )
+
+    assert result.status is CommandResultStatus.DIALOG_REQUIRED
+    assert result.dialog == CommandDialogRequest(
+        CommandDialogKind.SAVE_AS_TARGET,
+        command_id,
+        document_project_revision=revision,
+    )
+    assert storage.effects == effects
+    assert session.state.path is not None
+    assert session.state.source_kind is source_kind
+    assert session.state.is_dirty
+    assert provider.calls == 2
+
+
+@pytest.mark.parametrize("command_id", (CommandId.DOCUMENT_NEW, CommandId.DOCUMENT_OPEN))
+def test_new_open_save_as_substep_uses_matching_b_revision_and_reinvokes(
+    command_id: CommandId,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session, storage = _document_route_session(
+        source_name=f"parent-save-as-{command_id.name.casefold()}.movix.json",
+        source_kind=DocumentSourceKind.LEGACY,
+        dirty=True,
+    )
+    provider = _LiveDocumentContextProvider(session)
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+    source = session.state.path
+    assert source is not None
+    source_bytes = storage.read_file(source)
+    target = _absolute(f"parent-save-as-{command_id.name.casefold()}-target.json")
+    parent_calls: list[str] = []
+
+    def forbidden_parent(*args, **kwargs):
+        parent_calls.append("parent")
+        raise AssertionError("Save As success must not continue the parent command")
+
+    monkeypatch.setattr(DocumentSession, "new_project", forbidden_parent)
+    monkeypatch.setattr(DocumentSession, "open_project", forbidden_parent)
+
+    result = router.dispatch(
+        CommandInvocation(
+            command_id,
+            session.state.session_id,
+            session.state.state_revision,
+            0,
+            SaveAsCommandPayload(
+                target,
+                True,
+                session.state.project_revision,
+            ),
+        )
+    )
+
+    normalized_target = target.with_suffix(".movix")
+    assert result.status is CommandResultStatus.PENDING
+    assert result.continuation == CommandContinuation(
+        CommandContinuationKind.REINVOKE_COMMAND,
+        command_id,
+        session.state.session_id,
+    )
+    assert result.snapshot.document_revision == session.state.state_revision
+    assert session.state.path == normalized_target
+    assert session.state.source_kind is DocumentSourceKind.CANONICAL
+    assert not session.state.is_dirty
+    assert storage.read_file(source) == source_bytes
+    assert normalized_target in storage.paths
+    assert parent_calls == []
+    assert router._continuation_registry == {}  # type: ignore[attr-defined]
+    assert provider.calls == 3
+
+
+@pytest.mark.parametrize("command_id", (CommandId.DOCUMENT_NEW, CommandId.DOCUMENT_OPEN))
+def test_new_open_save_as_stale_revision_re_requests_b_without_owner(
+    command_id: CommandId,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session, storage = _document_route_session(
+        source_name=f"parent-save-as-stale-{command_id.name.casefold()}.movix.json",
+        source_kind=DocumentSourceKind.LEGACY,
+        dirty=True,
+    )
+    provider = _LiveDocumentContextProvider(session)
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+    effects = storage.effects
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("stale Save As payload must not call a document owner")
+
+    for method_name in ("save_project_as", "new_project", "open_project"):
+        monkeypatch.setattr(DocumentSession, method_name, forbidden)
+    revision = session.state.project_revision
+
+    result = router.dispatch(
+        CommandInvocation(
+            command_id,
+            session.state.session_id,
+            session.state.state_revision,
+            0,
+            SaveAsCommandPayload(
+                _absolute(f"parent-save-as-stale-{command_id.name.casefold()}-target.movix"),
+                False,
+                revision + 1,
+            ),
+        )
+    )
+
+    assert result.status is CommandResultStatus.DIALOG_REQUIRED
+    assert result.dialog == CommandDialogRequest(
+        CommandDialogKind.SAVE_AS_TARGET,
+        command_id,
+        document_project_revision=revision,
+    )
+    assert storage.effects == effects
+    assert provider.calls == 2
+
+
+@pytest.mark.parametrize(
+    ("command_id", "source_kind", "dirty"),
+    (
+        (CommandId.DOCUMENT_NEW, DocumentSourceKind.CANONICAL, True),
+        (CommandId.DOCUMENT_OPEN, DocumentSourceKind.CANONICAL, True),
+        (CommandId.DOCUMENT_NEW, DocumentSourceKind.CANONICAL, False),
+        (CommandId.DOCUMENT_OPEN, DocumentSourceKind.LEGACY, False),
+    ),
+)
+def test_new_open_save_as_wrong_phase_is_payload_invalid_without_owner(
+    command_id: CommandId,
+    source_kind: DocumentSourceKind,
+    dirty: bool,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    suffix = ".movix" if source_kind is DocumentSourceKind.CANONICAL else ".movix.json"
+    session, storage = _document_route_session(
+        source_name=f"wrong-save-as-{command_id.name.casefold()}{suffix}",
+        source_kind=source_kind,
+        dirty=dirty,
+    )
+    provider = _LiveDocumentContextProvider(session)
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+    effects = storage.effects
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("wrong Save As phase must not call a document owner")
+
+    for method_name in ("save_project_as", "new_project", "open_project"):
+        monkeypatch.setattr(DocumentSession, method_name, forbidden)
+
+    result = router.dispatch(
+        CommandInvocation(
+            command_id,
+            session.state.session_id,
+            session.state.state_revision,
+            0,
+            SaveAsCommandPayload(
+                _absolute(f"wrong-save-as-{command_id.name.casefold()}-target.movix"),
+                False,
+                session.state.project_revision,
+            ),
+        )
+    )
+
+    assert result.status is CommandResultStatus.REJECTED
+    assert result.error is not None
+    assert result.error.owner == "router"
+    assert result.error.code == "command_payload_invalid"
+    assert result.dialog is result.effect is result.continuation is None
+    assert storage.effects == effects
+    assert provider.calls == 2
+
+
+@pytest.mark.parametrize("command_id", (CommandId.DOCUMENT_NEW, CommandId.DOCUMENT_OPEN))
+def test_new_open_real_terminal_success_returns_executed_c(
+    command_id: CommandId,
+) -> None:
+    target = _absolute(f"terminal-{command_id.name.casefold()}.MOVIX")
+    storage = FakeProjectStorage()
+    if command_id is CommandId.DOCUMENT_OPEN:
+        storage.add_file(
+            target,
+            json.dumps(
+                make_scenario().project.to_dict(),
+                ensure_ascii=False,
+                indent=2,
+            ).encode("utf-8"),
+        )
+    operation_ids = iter(("terminal-operation",))
+    session_ids = iter(("terminal-session",))
+    session = DocumentSession(
+        storage=storage,
+        operation_id_factory=operation_ids.__next__,
+        session_id_factory=session_ids.__next__,
+    )
+    provider = _LiveDocumentContextProvider(session)
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+
+    result = router.dispatch(
+        CommandInvocation(
+            command_id,
+            None,
+            0,
+            0,
+            _document_switch_payload(command_id, target),
+        )
+    )
+
+    assert result.status is CommandResultStatus.EXECUTED
+    assert result.snapshot.session_id == "terminal-session"
+    assert result.snapshot.document_revision == session.state.state_revision
+    assert result.error is result.dialog is result.effect is result.continuation is None
+    assert session.state.status is DocumentStatus.READY
+    assert session.state.path == target
+    assert router._continuation_registry == {}  # type: ignore[attr-defined]
+    if command_id is CommandId.DOCUMENT_NEW:
+        assert session.current_project is not None
+        assert session.current_project.name == "terminal-document_new"
+    assert provider.calls == 3
+
+
+@pytest.mark.parametrize(
+    ("command_id", "expected_code", "expected_phase"),
+    (
+        (
+            CommandId.DOCUMENT_NEW,
+            DocumentSessionErrorCode.WRITE_FAILED,
+            ProjectStoragePhase.WRITE.value,
+        ),
+        (
+            CommandId.DOCUMENT_OPEN,
+            DocumentSessionErrorCode.INVALID_JSON,
+            ProjectStoragePhase.LOAD.value,
+        ),
+    ),
+)
+def test_new_open_real_storage_failure_maps_only_document_error_and_c(
+    command_id: CommandId,
+    expected_code: DocumentSessionErrorCode,
+    expected_phase: str,
+) -> None:
+    target = _absolute(f"storage-failure-{command_id.name.casefold()}.movix")
+    storage = FakeProjectStorage()
+    if command_id is CommandId.DOCUMENT_NEW:
+        storage.fail_next(ProjectStoragePhase.WRITE, message="router write failed")
+    else:
+        storage.add_file(target, b"not-json")
+    session = DocumentSession(storage=storage)
+    provider = _LiveDocumentContextProvider(session)
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+
+    result = router.dispatch(
+        CommandInvocation(
+            command_id,
+            None,
+            0,
+            0,
+            _document_switch_payload(command_id, target),
+        )
+    )
+
+    assert result.status is CommandResultStatus.OWNER_ERROR
+    assert result.error is not None
+    assert result.error.owner == "document"
+    assert result.error.code == expected_code.value
+    assert result.error.phase == expected_phase
+    assert result.snapshot.document_revision == session.state.state_revision
+    assert result.dialog is result.effect is result.continuation is None
+    assert session.state.status is DocumentStatus.NO_DOCUMENT
+    assert session.current_project is None
+    assert router._continuation_registry == {}  # type: ignore[attr-defined]
+    assert provider.calls == 3
+
+
+@pytest.mark.parametrize("command_id", (CommandId.DOCUMENT_NEW, CommandId.DOCUMENT_OPEN))
+def test_new_open_child_pending_installs_bound_document_switch_token_c(
+    command_id: CommandId,
+) -> None:
+    session, storage = _document_route_session(
+        source_name=f"pending-old-{command_id.name.casefold()}.movix",
+        source_kind=DocumentSourceKind.CANONICAL,
+        dirty=False,
+    )
+    old_session_id = session.state.session_id
+    old_path = session.state.path
+    old_project = session.current_project
+    preview = _FailingDocumentPreview()
+    assert old_session_id is not None
+    session.attach_child_coordinators(
+        session_id=old_session_id,
+        preview=preview,
+    )
+    target = _absolute(f"pending-{command_id.name.casefold()}-target.movix")
+    if command_id is CommandId.DOCUMENT_OPEN:
+        storage.add_file(
+            target,
+            json.dumps(
+                make_scenario().project.to_dict(),
+                ensure_ascii=False,
+                indent=2,
+            ).encode("utf-8"),
+        )
+    provider = _LiveDocumentContextProvider(session)
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+
+    result = router.dispatch(
+        CommandInvocation(
+            command_id,
+            old_session_id,
+            session.state.state_revision,
+            0,
+            _document_switch_payload(command_id, target),
+        )
+    )
+
+    assert result.status is CommandResultStatus.PENDING
+    assert result.snapshot.document_revision == session.state.state_revision
+    assert result.error is not None
+    assert result.error.owner == "document"
+    assert result.error.code == DocumentSessionErrorCode.CHILD_CLOSE_PENDING.value
+    assert result.continuation is not None
+    assert result.continuation.kind is CommandContinuationKind.DOCUMENT_SWITCH
+    assert result.continuation.command_id is command_id
+    assert result.continuation.session_id == result.snapshot.session_id == old_session_id
+    token = result.continuation.continuation_id
+    assert token is not None and len(token) == 32
+    assert int(token, 16) >= 0
+    registry = router._continuation_registry  # type: ignore[attr-defined]
+    assert tuple(registry) == (token,)
+    record = registry[token]
+    assert record.continuation_id == token
+    assert record.command_id is command_id
+    assert record.session_id == old_session_id
+    assert record.operation_id == session.state.operation_id
+    assert record.purpose is CommandContinuationKind.DOCUMENT_SWITCH
+    assert session.state.status is DocumentStatus.OPENING
+    assert session.state.path == old_path
+    assert session.current_project is old_project
+    assert preview.close_calls == 1
+    assert provider.calls == 3
+
+
+@pytest.mark.parametrize("command_id", (CommandId.DOCUMENT_NEW, CommandId.DOCUMENT_OPEN))
+def test_new_open_direct_opening_return_also_installs_token_without_error(
+    command_id: CommandId,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session, storage = _document_route_session(
+        source_name=f"direct-opening-old-{command_id.name.casefold()}.movix",
+        source_kind=DocumentSourceKind.CANONICAL,
+        dirty=False,
+    )
+    old_session_id = session.state.session_id
+    preview = _FailingDocumentPreview()
+    assert old_session_id is not None
+    session.attach_child_coordinators(
+        session_id=old_session_id,
+        preview=preview,
+    )
+    target = _absolute(f"direct-opening-{command_id.name.casefold()}-target.movix")
+    if command_id is CommandId.DOCUMENT_OPEN:
+        storage.add_file(
+            target,
+            json.dumps(
+                make_scenario().project.to_dict(),
+                ensure_ascii=False,
+                indent=2,
+            ).encode("utf-8"),
+        )
+    method_name = (
+        "new_project"
+        if command_id is CommandId.DOCUMENT_NEW
+        else "open_project"
+    )
+    original = getattr(DocumentSession, method_name)
+
+    def return_opening(self: DocumentSession, request: object) -> DocumentState:
+        try:
+            original(self, request)
+        except DocumentSessionError as error:
+            assert error.code is DocumentSessionErrorCode.CHILD_CLOSE_PENDING
+            return self.state
+        raise AssertionError("failing preview must keep the switch OPENING")
+
+    monkeypatch.setattr(DocumentSession, method_name, return_opening)
+    provider = _LiveDocumentContextProvider(session)
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+
+    result = router.dispatch(
+        CommandInvocation(
+            command_id,
+            old_session_id,
+            session.state.state_revision,
+            0,
+            _document_switch_payload(command_id, target),
+        )
+    )
+
+    assert result.status is CommandResultStatus.PENDING
+    assert result.error is None
+    assert result.continuation is not None
+    assert result.continuation.kind is CommandContinuationKind.DOCUMENT_SWITCH
+    assert result.continuation.command_id is command_id
+    assert result.continuation.continuation_id in router._continuation_registry  # type: ignore[attr-defined]
+    assert session.state.status is DocumentStatus.OPENING
+    assert provider.calls == 3
+
+
+def test_document_switch_record_is_private_immutable_and_purpose_bound() -> None:
+    record_type = command_router._DocumentSwitchContinuationRecord
+    record = record_type(
+        "a" * 32,
+        CommandId.DOCUMENT_NEW,
+        "session-1",
+        "operation-1",
+        CommandContinuationKind.DOCUMENT_SWITCH,
+    )
+
+    assert tuple(field.name for field in fields(record)) == (
+        "continuation_id",
+        "command_id",
+        "session_id",
+        "operation_id",
+        "purpose",
+    )
+    assert record_type.__slots__ == (
+        "continuation_id",
+        "command_id",
+        "session_id",
+        "operation_id",
+        "purpose",
+    )
+    with pytest.raises(FrozenInstanceError):
+        record.command_id = CommandId.DOCUMENT_OPEN  # type: ignore[misc]
+    with pytest.raises(ValueError, match="command_id"):
+        record_type(
+            "b" * 32,
+            CommandId.DOCUMENT_CLOSE,
+            "session-1",
+            "operation-1",
+            CommandContinuationKind.DOCUMENT_SWITCH,
+        )
+    with pytest.raises(ValueError, match="purpose"):
+        record_type(
+            "c" * 32,
+            CommandId.DOCUMENT_OPEN,
+            "session-1",
+            "operation-1",
+            CommandContinuationKind.CLOSE_PROJECT,
+        )
+    assert "_DocumentSwitchContinuationRecord" not in app.__all__
+
+
+def test_same_switch_operation_reuses_one_live_token_and_rejects_cross_command() -> None:
+    session, storage = _document_route_session(
+        source_name="same-operation-old.movix",
+        source_kind=DocumentSourceKind.CANONICAL,
+        dirty=False,
+    )
+    session_id = session.state.session_id
+    assert session_id is not None
+    preview = _FailingDocumentPreview()
+    session.attach_child_coordinators(session_id=session_id, preview=preview)
+    provider = _LiveDocumentContextProvider(session)
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+    target = _absolute("same-operation-new.movix")
+
+    result = router.dispatch(
+        CommandInvocation(
+            CommandId.DOCUMENT_NEW,
+            session_id,
+            session.state.state_revision,
+            0,
+            NewProjectCommandPayload(target, False),
+        )
+    )
+    assert result.continuation is not None
+    token = result.continuation.continuation_id
+    projection = router._fresh_projection()  # type: ignore[attr-defined]
+
+    assert (
+        router._install_document_switch_continuation(  # type: ignore[attr-defined]
+            CommandId.DOCUMENT_NEW,
+            projection,
+        )
+        == token
+    )
+    assert len(router._continuation_registry) == 1  # type: ignore[attr-defined]
+    with pytest.raises(RuntimeError, match="conflicting correlation"):
+        router._install_document_switch_continuation(  # type: ignore[attr-defined]
+            CommandId.DOCUMENT_OPEN,
+            projection,
+        )
+    assert tuple(router._continuation_registry) == (token,)  # type: ignore[attr-defined]
+    assert router._used_continuation_ids == {token}  # type: ignore[attr-defined]
+    assert sum(
+        phase is ProjectStoragePhase.PUBLISH
+        for _, phase in storage.effects
+    ) == 1
+
+
+def test_document_switch_tokens_are_never_reused_across_router_lifetime() -> None:
+    old_path = _absolute("token-lifetime-old.movix")
+    new_path = _absolute("token-lifetime-new.movix")
+    open_path = _absolute("token-lifetime-open.movix")
+    project_bytes = json.dumps(
+        make_scenario().project.to_dict(),
+        ensure_ascii=False,
+        indent=2,
+    ).encode("utf-8")
+    storage = FakeProjectStorage(
+        {
+            old_path: project_bytes,
+            open_path: project_bytes,
+        }
+    )
+    operation_ids = iter(("open-old", "new-switch", "open-switch"))
+    session_ids = iter(("old-session", "new-session", "open-session"))
+    session = DocumentSession(
+        storage=storage,
+        operation_id_factory=operation_ids.__next__,
+        session_id_factory=session_ids.__next__,
+    )
+    session.open_project(OpenProjectRequest(old_path))
+    first_preview = _FailingDocumentPreview()
+    session.attach_child_coordinators(
+        session_id=session.state.session_id or "",
+        preview=first_preview,
+    )
+    provider = _LiveDocumentContextProvider(session)
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+
+    first = router.dispatch(
+        CommandInvocation(
+            CommandId.DOCUMENT_NEW,
+            session.state.session_id,
+            session.state.state_revision,
+            0,
+            NewProjectCommandPayload(new_path, False),
+        )
+    )
+    assert first.continuation is not None
+    first_token = first.continuation.continuation_id
+    assert first_token is not None
+    assert session.continue_document_switch().status is DocumentStatus.READY
+
+    second_preview = _FailingDocumentPreview()
+    session.attach_child_coordinators(
+        session_id=session.state.session_id or "",
+        preview=second_preview,
+    )
+    latest = router.snapshot()
+    second = router.dispatch(
+        _gate_invocation(
+            CommandId.DOCUMENT_OPEN,
+            latest,
+            payload=OpenProjectCommandPayload(open_path),
+        )
+    )
+
+    assert second.status is CommandResultStatus.PENDING
+    assert second.continuation is not None
+    second_token = second.continuation.continuation_id
+    assert second_token is not None and second_token != first_token
+    assert set(router._continuation_registry) == {  # type: ignore[attr-defined]
+        first_token,
+        second_token,
+    }
+    assert router._used_continuation_ids == {  # type: ignore[attr-defined]
+        first_token,
+        second_token,
+    }
+    assert router._continuation_registry[first_token].command_id is CommandId.DOCUMENT_NEW  # type: ignore[attr-defined]
+    assert router._continuation_registry[second_token].command_id is CommandId.DOCUMENT_OPEN  # type: ignore[attr-defined]
+    assert first_preview.close_calls == 2
+    assert second_preview.close_calls == 1
+
+
+@pytest.mark.parametrize("command_id", (CommandId.DOCUMENT_NEW, CommandId.DOCUMENT_OPEN))
+def test_child_pending_without_opening_is_owner_error_and_installs_no_token(
+    command_id: CommandId,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session = _document_session()
+    provider = _LiveDocumentContextProvider(session)
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+    owner_error = DocumentSessionError(
+        DocumentSessionErrorCode.CHILD_CLOSE_PENDING,
+        "inconsistent pending",
+        "switch_child",
+        operation_id="not-installed",
+    )
+
+    def raise_pending(*args, **kwargs):
+        raise owner_error
+
+    method_name = (
+        "new_project"
+        if command_id is CommandId.DOCUMENT_NEW
+        else "open_project"
+    )
+    monkeypatch.setattr(DocumentSession, method_name, raise_pending)
+
+    result = router.dispatch(
+        CommandInvocation(
+            command_id,
+            None,
+            0,
+            0,
+            _document_switch_payload(
+                command_id,
+                _absolute(f"inconsistent-{command_id.name.casefold()}.movix"),
+            ),
+        )
+    )
+
+    assert result.status is CommandResultStatus.OWNER_ERROR
+    assert result.error == CommandOwnerError(
+        "document",
+        DocumentSessionErrorCode.CHILD_CLOSE_PENDING.value,
+        "inconsistent pending",
+        phase="switch_child",
+    )
+    assert result.continuation is None
+    assert router._continuation_registry == {}  # type: ignore[attr-defined]
+    assert provider.calls == 3
+
+
+@pytest.mark.parametrize(
+    ("command_id", "behavior"),
+    (
+        (CommandId.DOCUMENT_NEW, "exception"),
+        (CommandId.DOCUMENT_OPEN, "return"),
+    ),
+)
+def test_new_open_unknown_exception_and_return_violation_propagate_without_c(
+    command_id: CommandId,
+    behavior: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session = _document_session()
+    provider = _LiveDocumentContextProvider(session)
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+    error = RuntimeError("unknown document switch failure")
+
+    def invalid_handler(*args, **kwargs):
+        if behavior == "exception":
+            raise error
+        return object()
+
+    method_name = (
+        "new_project"
+        if command_id is CommandId.DOCUMENT_NEW
+        else "open_project"
+    )
+    monkeypatch.setattr(DocumentSession, method_name, invalid_handler)
+    invocation = CommandInvocation(
+        command_id,
+        None,
+        0,
+        0,
+        _document_switch_payload(
+            command_id,
+            _absolute(f"invalid-owner-{command_id.name.casefold()}.movix"),
+        ),
+    )
+
+    if behavior == "exception":
+        with pytest.raises(RuntimeError) as raised:
+            router.dispatch(invocation)
+        assert raised.value is error
+    else:
+        with pytest.raises(TypeError, match="must return DocumentState"):
+            router.dispatch(invocation)
+
+    assert provider.calls == 2
+    assert session.state.status is DocumentStatus.NO_DOCUMENT
+    assert router._continuation_registry == {}  # type: ignore[attr-defined]
+
+
+@pytest.mark.parametrize("command_id", (CommandId.DOCUMENT_NEW, CommandId.DOCUMENT_OPEN))
+def test_new_open_post_handler_projection_failure_propagates_at_third_resolve(
+    command_id: CommandId,
+) -> None:
+    target = _absolute(f"post-projection-{command_id.name.casefold()}.movix")
+    storage = FakeProjectStorage()
+    if command_id is CommandId.DOCUMENT_OPEN:
+        storage.add_file(
+            target,
+            json.dumps(
+                make_scenario().project.to_dict(),
+                ensure_ascii=False,
+                indent=2,
+            ).encode("utf-8"),
+        )
+    session = DocumentSession(storage=storage)
+    context = _no_document_context(session)
+    provider = _ContextProvider(context, context, object())
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+
+    with pytest.raises(TypeError, match="must return CommandRouteContext"):
+        router.dispatch(
+            CommandInvocation(
+                command_id,
+                None,
+                0,
+                0,
+                _document_switch_payload(command_id, target),
+            )
+        )
+
+    assert provider.calls == 3
+    assert session.state.status is DocumentStatus.READY
+    assert session.state.path == target
+
+
+def test_open_owner_failure_preserves_old_active_project() -> None:
+    session, storage = _document_route_session(
+        source_name="open-failure-old.movix",
+        source_kind=DocumentSourceKind.CANONICAL,
+        dirty=False,
+    )
+    old_state = session.state
+    old_project = session.current_project
+    old_editing = session.timeline_edit_session
+    target = _absolute("open-failure-invalid.movix")
+    storage.add_file(target, b"not-json")
+    provider = _LiveDocumentContextProvider(session)
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+
+    result = router.dispatch(
+        CommandInvocation(
+            CommandId.DOCUMENT_OPEN,
+            old_state.session_id,
+            old_state.state_revision,
+            0,
+            OpenProjectCommandPayload(target),
+        )
+    )
+
+    assert result.status is CommandResultStatus.OWNER_ERROR
+    assert result.error is not None
+    assert result.error.code == DocumentSessionErrorCode.INVALID_JSON.value
+    assert session.state.status is DocumentStatus.READY
+    assert session.state.session_id == old_state.session_id
+    assert session.state.path == old_state.path
+    assert session.current_project is old_project
+    assert session.timeline_edit_session is old_editing
     assert provider.calls == 3
