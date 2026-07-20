@@ -542,6 +542,31 @@ class CommandRouter:
     def snapshot(self) -> CommandStateSnapshot:
         return self._fresh_projection().snapshot
 
+    def dispatch(self, invocation: CommandInvocation) -> CommandResult:
+        if not isinstance(invocation, CommandInvocation):
+            raise TypeError("invocation must be a CommandInvocation")
+
+        projection_a = self._fresh_projection()
+        gate_a = _dispatch_invocation_gate(invocation, projection_a.snapshot)
+        if gate_a.result is not None:
+            return gate_a.result
+
+        projection_b = self._fresh_projection()
+        gate_b = _dispatch_invocation_gate(invocation, projection_b.snapshot)
+        if gate_b.result is not None:
+            return gate_b.result
+
+        if gate_b.route.owner is _CommandRouteOwner.SHELL:
+            return _shell_effect_result(
+                invocation,
+                projection_b,
+                gate_b.route,
+            )
+        raise NotImplementedError(
+            f"Command route {invocation.command_id.value} is not implemented "
+            "at the internal D2b2b1 checkpoint"
+        )
+
     def _fresh_projection(self) -> _FreshCommandProjection:
         context = self._context_provider.resolve()
         if not isinstance(context, CommandRouteContext):
@@ -815,6 +840,38 @@ class _CommandGateOutcome:
 
 def _route_for(command_id: CommandId) -> _CommandRoute:
     return _COMMAND_ROUTES[_COMMAND_IDS.index(command_id)]
+
+
+def _shell_effect_result(
+    invocation: CommandInvocation,
+    projection: _FreshCommandProjection,
+    route: _CommandRoute,
+) -> CommandResult:
+    if route.owner is not _CommandRouteOwner.SHELL or route.effect_kind is None:
+        raise AssertionError("route must be a pure shell effect route")
+
+    target_visible: bool | None = None
+    if route.target is _CommandRouteTarget.VIEW_MEDIA_PANEL:
+        target_visible = not projection.context.interaction.media_panel_visible
+    elif route.target is _CommandRouteTarget.EXPORT_OPEN_PANEL:
+        target_visible = not projection.context.interaction.export_panel_visible
+    elif route.target not in {
+        _CommandRouteTarget.VIEW_THEME_LIGHT,
+        _CommandRouteTarget.VIEW_THEME_DARK,
+        _CommandRouteTarget.HELP_ABOUT,
+    }:
+        raise AssertionError("shell route target has no effect implementation")
+
+    effect = CommandShellEffect(
+        route.effect_kind,
+        target_visible=target_visible,
+    )
+    return CommandResult(
+        CommandResultStatus.EFFECT_REQUIRED,
+        invocation.command_id,
+        projection.snapshot,
+        effect=effect,
+    )
 
 
 def _dispatch_invocation_gate(

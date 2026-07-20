@@ -1335,7 +1335,7 @@ def test_router_module_has_no_forbidden_imports_or_public_annotations() -> None:
         assert forbidden not in annotation_text
 
 
-def test_command_router_has_only_the_authorized_snapshot_runtime_surface() -> None:
+def test_command_router_has_only_the_authorized_d2b2b1_runtime_surface() -> None:
     constructor = inspect.signature(CommandRouter.__init__)
     assert tuple(constructor.parameters) == (
         "self",
@@ -1347,10 +1347,13 @@ def test_command_router_has_only_the_authorized_snapshot_runtime_surface() -> No
         for name in ("command_state", "context_provider")
     )
     assert tuple(inspect.signature(CommandRouter.snapshot).parameters) == ("self",)
+    assert tuple(inspect.signature(CommandRouter.dispatch).parameters) == (
+        "self",
+        "invocation",
+    )
     assert tuple(inspect.signature(CommandRouter._fresh_projection).parameters) == (
         "self",
     )
-    assert not hasattr(CommandRouter, "dispatch")
     assert not hasattr(CommandRouter, "continue_pending")
     assert command_router.CommandRouter is CommandRouter
     assert "CommandRouter" not in app.__all__
@@ -2176,6 +2179,7 @@ def test_private_kernel_names_stay_out_of_the_public_entrypoint() -> None:
         "_COMMAND_PAYLOAD_INVALID_CODE",
         "_CommandGateOutcome",
         "_route_for",
+        "_shell_effect_result",
         "_dispatch_invocation_gate",
         "_continuation_invocation_gate",
         "_normalize_project_name",
@@ -2736,3 +2740,590 @@ def test_private_gates_cannot_resolve_context_or_call_any_owner() -> None:
         ".seek(",
     ):
         assert forbidden_call not in kernel_source
+
+
+def _no_document_context(
+    session: DocumentSession,
+    *,
+    interaction: CommandInteractionContext | None = None,
+) -> CommandRouteContext:
+    return CommandRouteContext(
+        session,
+        None,
+        None,
+        None,
+        _interaction() if interaction is None else interaction,
+    )
+
+
+@pytest.mark.parametrize("invocation", (None, {}, object()))
+def test_dispatch_requires_command_invocation_before_resolving(
+    invocation: object,
+) -> None:
+    provider = _ContextProvider()
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+
+    with pytest.raises(TypeError):
+        router.dispatch(invocation)  # type: ignore[arg-type]
+
+    assert provider.calls == 0
+
+
+@pytest.mark.parametrize(
+    ("session_id", "command_revision"),
+    (("stale-session", 0), (None, 1)),
+)
+def test_dispatch_stale_identity_stops_after_snapshot_a(
+    session_id: str | None,
+    command_revision: int,
+) -> None:
+    session = _document_session()
+    provider = _ContextProvider(_no_document_context(session))
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+    invocation = CommandInvocation(
+        CommandId.HELP_ABOUT,
+        session_id,
+        99,
+        command_revision,
+    )
+
+    result = router.dispatch(invocation)
+
+    assert result.status is CommandResultStatus.COMMAND_STATE_STALE
+    assert result.error is not None
+    assert result.error.code == "command_state_stale"
+    assert result.effect is None
+    assert provider.calls == 1
+
+
+def test_dispatch_ignores_document_revision_for_both_fresh_gates() -> None:
+    session = _document_session()
+    provider = _ContextProvider(
+        _no_document_context(session),
+        _no_document_context(session),
+    )
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+    invocation = CommandInvocation(CommandId.HELP_ABOUT, None, 99, 0)
+
+    result = router.dispatch(invocation)
+
+    assert result.status is CommandResultStatus.EFFECT_REQUIRED
+    assert result.snapshot.document_revision == 0
+    assert provider.calls == 2
+
+
+def test_dispatch_continuation_token_stops_after_snapshot_a() -> None:
+    session = _document_session()
+    provider = _ContextProvider(_no_document_context(session))
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+    invocation = CommandInvocation(
+        CommandId.HELP_ABOUT,
+        None,
+        0,
+        0,
+        continuation_id="token-1",
+    )
+
+    result = router.dispatch(invocation)
+
+    assert result.status is CommandResultStatus.REJECTED
+    assert result.error is not None
+    assert result.error.code == "command_continuation_invalid"
+    assert result.effect is None
+    assert provider.calls == 1
+
+
+def test_dispatch_legal_dialog_cancel_uses_only_snapshot_a() -> None:
+    session = _document_session()
+    provider = _ContextProvider(_no_document_context(session))
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+    invocation = CommandInvocation(
+        CommandId.DOCUMENT_NEW,
+        None,
+        0,
+        0,
+        CommandDialogCancelledPayload(CommandDialogKind.NEW_PROJECT_TARGET),
+    )
+
+    result = router.dispatch(invocation)
+
+    assert result.status is CommandResultStatus.DIALOG_CANCELLED
+    assert result.snapshot.session_id is None
+    assert result.snapshot.command_revision == 0
+    assert result.error is result.dialog is result.effect is result.continuation is None
+    assert provider.calls == 1
+
+
+@pytest.mark.parametrize(
+    ("command_id", "interaction", "expected_code"),
+    (
+        (
+            CommandId.DOCUMENT_OPEN_RECENT,
+            _interaction(),
+            "feature_unavailable",
+        ),
+        (
+            CommandId.HELP_ABOUT,
+            replace(_interaction(), modal_active=True),
+            "modal_active",
+        ),
+        (CommandId.HELP_ABOUT, _interaction(), "command_payload_invalid"),
+    ),
+)
+def test_dispatch_illegal_cancel_obeys_state_then_payload_order(
+    command_id: CommandId,
+    interaction: CommandInteractionContext,
+    expected_code: str,
+) -> None:
+    session = _document_session()
+    provider = _ContextProvider(
+        _no_document_context(session, interaction=interaction)
+    )
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+    invocation = CommandInvocation(
+        command_id,
+        None,
+        0,
+        0,
+        CommandDialogCancelledPayload(CommandDialogKind.NEW_PROJECT_TARGET),
+    )
+
+    result = router.dispatch(invocation)
+
+    assert result.status is CommandResultStatus.REJECTED
+    assert result.error is not None
+    assert result.error.code == expected_code
+    assert result.effect is None
+    assert provider.calls == 1
+
+
+@pytest.mark.parametrize(
+    "payload",
+    (
+        None,
+        NewProjectCommandPayload(_absolute("hidden.movix"), False),
+        CommandDialogCancelledPayload(CommandDialogKind.NEW_PROJECT_TARGET),
+    ),
+)
+def test_dispatch_hidden_command_is_stably_feature_unavailable(
+    payload: CommandPayload,
+) -> None:
+    session = _document_session()
+    provider = _ContextProvider(_no_document_context(session))
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+    invocation = CommandInvocation(
+        CommandId.DOCUMENT_OPEN_RECENT,
+        None,
+        0,
+        0,
+        payload,
+    )
+
+    result = router.dispatch(invocation)
+
+    assert result.error is not None
+    assert result.error.code == "feature_unavailable"
+    assert result.effect is None
+    assert provider.calls == 1
+
+
+def test_dispatch_disabled_state_precedes_wrong_payload() -> None:
+    session = _document_session()
+    interaction = replace(_interaction(), modal_active=True)
+    provider = _ContextProvider(
+        _no_document_context(session, interaction=interaction)
+    )
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+    invocation = CommandInvocation(
+        CommandId.HELP_ABOUT,
+        None,
+        0,
+        0,
+        NewProjectCommandPayload(_absolute("wrong.movix"), False),
+    )
+
+    result = router.dispatch(invocation)
+
+    assert result.error is not None
+    assert result.error.code == "modal_active"
+    assert result.effect is None
+    assert provider.calls == 1
+
+
+def test_dispatch_wrong_payload_stops_before_snapshot_b() -> None:
+    session = _document_session()
+    provider = _ContextProvider(_no_document_context(session))
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+    invocation = CommandInvocation(
+        CommandId.HELP_ABOUT,
+        None,
+        0,
+        0,
+        NewProjectCommandPayload(_absolute("wrong.movix"), False),
+    )
+
+    result = router.dispatch(invocation)
+
+    assert result.error is not None
+    assert result.error.code == "command_payload_invalid"
+    assert result.effect is None
+    assert provider.calls == 1
+
+
+def test_dispatch_semantic_change_between_gates_returns_snapshot_b_stale() -> None:
+    session = _ready_session()
+    editing = _editing_for(session)
+    state = session.state
+    context_a = _ready_context(session, timeline_editing=editing)
+    context_b = _ready_context(
+        session,
+        timeline_editing=editing,
+        interaction=replace(_interaction(), media_panel_visible=False),
+    )
+    provider = _ContextProvider(context_a, context_b)
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+    invocation = CommandInvocation(
+        CommandId.VIEW_MEDIA_PANEL,
+        state.session_id,
+        state.state_revision,
+        0,
+    )
+
+    result = router.dispatch(invocation)
+
+    assert result.status is CommandResultStatus.COMMAND_STATE_STALE
+    assert result.snapshot.command_revision == 1
+    assert result.snapshot.state_for(CommandId.VIEW_MEDIA_PANEL).checked is False
+    assert result.effect is None
+    assert provider.calls == 2
+
+
+def test_dispatch_snapshot_b_disabled_reason_wins_when_identity_is_still_fresh(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    snapshot_a = _gate_snapshot(
+        session_id=None,
+        document_revision=0,
+        command_revision=0,
+    )
+    snapshot_b = _gate_snapshot(
+        session_id=None,
+        document_revision=0,
+        command_revision=0,
+        disabled_command=CommandId.VIEW_MEDIA_PANEL,
+        disabled_reason=CommandReasonCode.MODAL_ACTIVE,
+    )
+    snapshots = iter((snapshot_a, snapshot_b))
+    monkeypatch.setattr(
+        CommandStateCoordinator,
+        "project",
+        lambda self, **kwargs: next(snapshots),
+    )
+    session = _document_session()
+    provider = _ContextProvider(
+        _no_document_context(session),
+        _no_document_context(session),
+    )
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+
+    result = router.dispatch(
+        CommandInvocation(CommandId.VIEW_MEDIA_PANEL, None, 0, 0)
+    )
+
+    assert result.status is CommandResultStatus.REJECTED
+    assert result.snapshot is snapshot_b
+    assert result.error is not None
+    assert result.error.code == "modal_active"
+    assert result.effect is None
+    assert provider.calls == 2
+
+
+@pytest.mark.parametrize(
+    ("command_id", "field_name", "visible"),
+    (
+        (CommandId.VIEW_MEDIA_PANEL, "media_panel_visible", False),
+        (CommandId.VIEW_MEDIA_PANEL, "media_panel_visible", True),
+        (CommandId.EXPORT_OPEN_PANEL, "export_panel_visible", False),
+        (CommandId.EXPORT_OPEN_PANEL, "export_panel_visible", True),
+    ),
+)
+def test_dispatch_panel_effect_reads_target_from_fresh_context_b(
+    command_id: CommandId,
+    field_name: str,
+    visible: bool,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    snapshot_a = _gate_snapshot(
+        session_id=None,
+        document_revision=0,
+        command_revision=0,
+    )
+    snapshot_b = _gate_snapshot(
+        session_id=None,
+        document_revision=0,
+        command_revision=0,
+    )
+    snapshots = iter((snapshot_a, snapshot_b))
+    monkeypatch.setattr(
+        CommandStateCoordinator,
+        "project",
+        lambda self, **kwargs: next(snapshots),
+    )
+    session = _document_session()
+    interaction_a = replace(_interaction(), **{field_name: not visible})
+    interaction_b = replace(_interaction(), **{field_name: visible})
+    context_a = _no_document_context(session, interaction=interaction_a)
+    context_b = _no_document_context(session, interaction=interaction_b)
+    provider = _ContextProvider(context_a, context_b)
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+
+    result = router.dispatch(CommandInvocation(command_id, None, 0, 0))
+
+    assert context_a is not context_b
+    assert result.snapshot is snapshot_b
+    assert result.effect is not None
+    assert result.effect.target_visible is not visible
+    assert provider.calls == 2
+
+
+_SHELL_DISPATCH_CASES = (
+    (
+        CommandId.VIEW_MEDIA_PANEL,
+        CommandShellEffectKind.SET_MEDIA_PANEL_VISIBLE,
+        False,
+    ),
+    (
+        CommandId.VIEW_THEME_LIGHT,
+        CommandShellEffectKind.ACTIVATE_LIGHT_THEME,
+        None,
+    ),
+    (
+        CommandId.VIEW_THEME_DARK,
+        CommandShellEffectKind.ACTIVATE_DARK_THEME,
+        None,
+    ),
+    (
+        CommandId.EXPORT_OPEN_PANEL,
+        CommandShellEffectKind.SET_EXPORT_PANEL_VISIBLE,
+        True,
+    ),
+    (CommandId.HELP_ABOUT, CommandShellEffectKind.SHOW_ABOUT, None),
+)
+
+
+@pytest.mark.parametrize(
+    ("command_id", "effect_kind", "target_visible"),
+    _SHELL_DISPATCH_CASES,
+)
+def test_dispatch_five_shell_routes_return_exact_effect_result(
+    command_id: CommandId,
+    effect_kind: CommandShellEffectKind,
+    target_visible: bool | None,
+) -> None:
+    session = _ready_session()
+    editing = _editing_for(session)
+    state = session.state
+    context_a = _ready_context(session, timeline_editing=editing)
+    context_b = _ready_context(session, timeline_editing=editing)
+    provider = _ContextProvider(context_a, context_b)
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+
+    result = router.dispatch(
+        CommandInvocation(command_id, state.session_id, 91, 0)
+    )
+
+    assert result.status is CommandResultStatus.EFFECT_REQUIRED
+    assert result.command_id is command_id
+    assert result.snapshot.session_id == state.session_id
+    assert result.snapshot.document_revision == state.state_revision
+    assert result.snapshot.command_revision == 0
+    assert result.effect == CommandShellEffect(
+        effect_kind,
+        target_visible=target_visible,
+    )
+    assert result.error is result.dialog is result.continuation is None
+    assert provider.calls == 2
+
+
+def test_dispatch_uses_the_same_gate_twice_and_returns_snapshot_b(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session = _document_session()
+    provider = _ContextProvider(
+        _no_document_context(session),
+        _no_document_context(session),
+    )
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+    snapshots: list[CommandStateSnapshot] = []
+    original_gate = command_router._dispatch_invocation_gate
+
+    def recording_gate(
+        invocation: CommandInvocation,
+        snapshot: CommandStateSnapshot,
+    ):
+        snapshots.append(snapshot)
+        return original_gate(invocation, snapshot)
+
+    monkeypatch.setattr(command_router, "_dispatch_invocation_gate", recording_gate)
+
+    result = router.dispatch(
+        CommandInvocation(CommandId.HELP_ABOUT, None, 0, 0)
+    )
+
+    assert len(snapshots) == 2
+    assert snapshots[0] is not snapshots[1]
+    assert result.snapshot is snapshots[1]
+    assert provider.calls == 2
+
+
+def test_dispatch_shell_routes_do_not_call_any_owner_mutation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session = _ready_session(linked=True)
+    preview = _preview_for(session)
+    editing = _editing_for(session, preview=preview)
+    state = session.state
+    assert state.session_id is not None
+    assert state.project_id is not None
+    assert state.timeline_id is not None
+    export = _ExportPort(
+        session_id=state.session_id,
+        project_id=state.project_id,
+        timeline_id=state.timeline_id,
+    )
+    provider = _ContextProvider(
+        _ready_context(
+            session,
+            timeline_editing=editing,
+            preview=preview,
+            export=export,
+        ),
+        _ready_context(
+            session,
+            timeline_editing=editing,
+            preview=preview,
+            export=export,
+        ),
+    )
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+    mutation_calls: list[str] = []
+
+    def forbidden(name: str):
+        def record(*args, **kwargs):
+            mutation_calls.append(name)
+            raise AssertionError(f"unexpected owner mutation: {name}")
+
+        return record
+
+    for owner_type, method_names in (
+        (
+            DocumentSession,
+            (
+                "new_project",
+                "open_project",
+                "save_project",
+                "save_project_as",
+                "close_project",
+                "exit_application",
+            ),
+        ),
+        (
+            TimelineEditCoordinator,
+            ("undo", "redo", "apply_delete_intent", "apply_split_intent"),
+        ),
+        (AVPreviewCoordinator, ("play", "pause", "seek", "retry")),
+    ):
+        for method_name in method_names:
+            monkeypatch.setattr(
+                owner_type,
+                method_name,
+                forbidden(f"{owner_type.__name__}.{method_name}"),
+            )
+
+    result = router.dispatch(
+        CommandInvocation(
+            CommandId.HELP_ABOUT,
+            state.session_id,
+            state.state_revision,
+            0,
+        )
+    )
+
+    assert result.status is CommandResultStatus.EFFECT_REQUIRED
+    assert mutation_calls == []
+    assert export.calls == ["observe", "observe"]
+    assert provider.calls == 2
+
+
+def test_dispatch_unimplemented_enabled_route_is_an_owner_free_checkpoint(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session = _document_session()
+    provider = _ContextProvider(
+        _no_document_context(session),
+        _no_document_context(session),
+    )
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+    owner_calls: list[str] = []
+
+    def unexpected_new_project(*args, **kwargs):
+        owner_calls.append("new_project")
+        raise AssertionError("document owner must not be called")
+
+    monkeypatch.setattr(DocumentSession, "new_project", unexpected_new_project)
+
+    with pytest.raises(NotImplementedError):
+        router.dispatch(
+            CommandInvocation(CommandId.DOCUMENT_NEW, None, 0, 0)
+        )
+
+    assert owner_calls == []
+    assert provider.calls == 2
