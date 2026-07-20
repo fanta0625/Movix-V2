@@ -10,7 +10,7 @@ import pytest
 
 import movix.app as app
 import movix.app.command_router as command_router
-from movix.core import CoreError, ErrorCode, FrameRate, Time, Timeline
+from movix.core import CoreError, ErrorCode, FrameRate, Time, TimeRange, Timeline
 from movix.editing import EditingError
 from movix.ui import DeleteClipIntent, SplitClipIntent
 from movix.app.command_router import (
@@ -56,7 +56,12 @@ from movix.app.document_session import (
     ExitExportAction,
     OpenProjectRequest,
 )
-from movix.app.playback import PlaybackStatus
+from movix.app.playback import (
+    AVPreviewState,
+    PlaybackError,
+    PlaybackErrorKind,
+    PlaybackStatus,
+)
 from movix.app.playback_fakes import FakePlaybackClock
 from movix.app.project_storage_fakes import FakeProjectStorage
 from movix.app.av_preview import AVPreviewCoordinator
@@ -227,10 +232,25 @@ def _command_state() -> CommandStateCoordinator:
     )
 
 
-def _ready_session(*, linked: bool = False) -> DocumentSession:
-    project = (
-        make_linked_av_scenario().project if linked else make_scenario().project
-    )
+def _ready_session(
+    *,
+    linked: bool = False,
+    preview_content: bool = False,
+) -> DocumentSession:
+    if linked and preview_content:
+        raise ValueError("linked and preview_content are mutually exclusive fixtures")
+    if linked:
+        project = make_linked_av_scenario().project
+    else:
+        scenario = make_scenario()
+        if preview_content:
+            scenario.editor.insert_text_clip(
+                track_id=scenario.subtitle_track.id,
+                text="Preview gap",
+                timeline_range=TimeRange(Time.zero(), Time.seconds(4)),
+                clip_id="preview-text",
+            )
+        project = scenario.project
     source = _absolute("router-ready.movix")
     storage = FakeProjectStorage(
         {
@@ -1337,7 +1357,7 @@ def test_router_module_has_no_forbidden_imports_or_public_annotations() -> None:
         assert forbidden not in annotation_text
 
 
-def test_command_router_has_only_the_authorized_d2b2b1_runtime_surface() -> None:
+def test_command_router_has_only_the_authorized_internal_runtime_surface() -> None:
     constructor = inspect.signature(CommandRouter.__init__)
     assert tuple(constructor.parameters) == (
         "self",
@@ -3306,8 +3326,15 @@ def test_dispatch_shell_routes_do_not_call_any_owner_mutation(
     "command_id",
     (
         CommandId.DOCUMENT_NEW,
-        CommandId.PLAYBACK_TOGGLE,
+        CommandId.DOCUMENT_OPEN,
+        CommandId.DOCUMENT_CLOSE,
+        CommandId.DOCUMENT_SAVE,
+        CommandId.DOCUMENT_SAVE_AS,
+        CommandId.APPLICATION_EXIT,
         CommandId.EXPORT_START,
+        CommandId.EXPORT_CANCEL,
+        CommandId.EXPORT_RETRY,
+        CommandId.EXPORT_OPEN_OUTPUT,
     ),
 )
 def test_dispatch_remaining_routes_are_an_owner_free_checkpoint(
@@ -3335,13 +3362,25 @@ def test_dispatch_remaining_routes_are_an_owner_free_checkpoint(
     )
     owner_calls: list[str] = []
 
-    def unexpected_new_project(*args, **kwargs):
-        owner_calls.append("new_project")
+    def unexpected_document_call(*args, **kwargs):
+        owner_calls.append("document")
         raise AssertionError("document owner must not be called")
 
-    monkeypatch.setattr(DocumentSession, "new_project", unexpected_new_project)
+    for method_name in (
+        "new_project",
+        "open_project",
+        "close_project",
+        "save_project",
+        "save_project_as",
+        "exit_application",
+    ):
+        monkeypatch.setattr(
+            DocumentSession,
+            method_name,
+            unexpected_document_call,
+        )
 
-    with pytest.raises(NotImplementedError):
+    with pytest.raises(NotImplementedError, match="D2b2b2b checkpoint"):
         router.dispatch(
             CommandInvocation(command_id, None, 0, 0)
         )
@@ -4140,4 +4179,536 @@ def test_split_uses_only_b_preview_and_selected_member_after_core_link_recheck(
     assert result.status is CommandResultStatus.OWNER_ERROR
     assert intents == [SplitClipIntent(selected_member_id, Time.seconds(2))]
     assert link_queries == [selected_member_id]
+    assert provider.calls == 3
+
+
+@pytest.mark.parametrize(
+    ("requested_playing_b", "expected_method"),
+    ((False, "play"), (True, "pause")),
+)
+def test_dispatch_toggle_uses_only_b_owner_and_b_requested_playing(
+    requested_playing_b: bool,
+    expected_method: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session = _ready_session(preview_content=True)
+    preview_a = _preview_for(session)
+    preview_b = _preview_for(session)
+    if requested_playing_b:
+        preview_b.play()
+    else:
+        preview_a.play()
+    assert preview_a.state.requested_playing is not requested_playing_b
+    assert preview_b.state.requested_playing is requested_playing_b
+    editing_a = _editing_for(session, preview=preview_a)
+    editing_b = _editing_for(session, preview=preview_b)
+    snapshot = _gate_snapshot(
+        session_id=session.state.session_id,
+        document_revision=session.state.state_revision,
+        command_revision=0,
+    )
+    _force_router_snapshot(monkeypatch, snapshot)
+    calls: list[str] = []
+
+    def forbidden_a() -> AVPreviewState:
+        calls.append("a")
+        raise AssertionError("Snapshot A preview owner must not be called")
+
+    def forbidden_b() -> AVPreviewState:
+        calls.append("wrong-b-method")
+        raise AssertionError("toggle selected the wrong B owner method")
+
+    original_b = getattr(preview_b, expected_method)
+
+    def call_b() -> AVPreviewState:
+        calls.append(expected_method)
+        return original_b()
+
+    monkeypatch.setattr(preview_a, "play", forbidden_a)
+    monkeypatch.setattr(preview_a, "pause", forbidden_a)
+    monkeypatch.setattr(
+        preview_b,
+        "pause" if expected_method == "play" else "play",
+        forbidden_b,
+    )
+    monkeypatch.setattr(preview_b, expected_method, call_b)
+    context_a = _ready_context(
+        session,
+        timeline_editing=editing_a,
+        preview=preview_a,
+        interaction=_timeline_interaction(None),
+    )
+    context_b = _ready_context(
+        session,
+        timeline_editing=editing_b,
+        preview=preview_b,
+        interaction=_timeline_interaction(None),
+    )
+    provider = _ContextProvider(context_a, context_b, context_b)
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+
+    result = router.dispatch(
+        CommandInvocation(
+            CommandId.PLAYBACK_TOGGLE,
+            snapshot.session_id,
+            snapshot.document_revision,
+            snapshot.command_revision,
+        )
+    )
+
+    assert result.status is CommandResultStatus.EXECUTED
+    assert calls == [expected_method]
+    assert provider.calls == 3
+
+
+def test_dispatch_toggle_success_returns_c_with_fresh_requested_playing() -> None:
+    session = _ready_session(preview_content=True)
+    preview = _preview_for(session)
+    editing = _editing_for(session, preview=preview)
+    context = _ready_context(
+        session,
+        timeline_editing=editing,
+        preview=preview,
+        interaction=_timeline_interaction(None),
+    )
+    provider = _ContextProvider(context, context, context)
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+
+    result = router.dispatch(
+        CommandInvocation(
+            CommandId.PLAYBACK_TOGGLE,
+            session.state.session_id,
+            session.state.state_revision,
+            0,
+        )
+    )
+
+    assert result.status is CommandResultStatus.EXECUTED
+    assert preview.state.requested_playing
+    assert result.snapshot.command_revision == 1
+    assert result.snapshot.state_for(CommandId.PLAYBACK_TOGGLE).checked is True
+    assert provider.calls == 3
+
+
+def test_dispatch_toggle_ended_uses_real_play_restart_from_zero() -> None:
+    session = _ready_session(preview_content=True)
+    preview = _preview_for(session)
+    ended = preview.seek(Time.seconds(10_000))
+    assert ended.playback_status is PlaybackStatus.ENDED
+    editing = _editing_for(session, preview=preview)
+    context = _ready_context(
+        session,
+        timeline_editing=editing,
+        preview=preview,
+        interaction=_timeline_interaction(None),
+    )
+    provider = _ContextProvider(context, context, context)
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+
+    result = router.dispatch(
+        CommandInvocation(
+            CommandId.PLAYBACK_TOGGLE,
+            session.state.session_id,
+            session.state.state_revision,
+            0,
+        )
+    )
+
+    assert result.status is CommandResultStatus.EXECUTED
+    assert preview.state.generation == ended.generation + 1
+    assert preview.state.position == Time.zero()
+    assert preview.state.requested_playing
+    assert provider.calls == 3
+
+
+def test_dispatch_begin_calls_only_b_seek_with_time_zero(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session = _ready_session(preview_content=True)
+    preview_a = _preview_for(session)
+    preview_b = _preview_for(session)
+    preview_a.seek(Time.seconds(1))
+    preview_b.seek(Time.seconds(2))
+    editing_a = _editing_for(session, preview=preview_a)
+    editing_b = _editing_for(session, preview=preview_b)
+    calls: list[Time] = []
+
+    def forbidden_a(at: Time) -> AVPreviewState:
+        raise AssertionError(f"Snapshot A seek must not be called: {at}")
+
+    original_seek = preview_b.seek
+
+    def seek_b(at: Time) -> AVPreviewState:
+        calls.append(at)
+        return original_seek(at)
+
+    monkeypatch.setattr(preview_a, "seek", forbidden_a)
+    monkeypatch.setattr(preview_b, "seek", seek_b)
+    context_a = _ready_context(
+        session,
+        timeline_editing=editing_a,
+        preview=preview_a,
+        interaction=_timeline_interaction(None),
+    )
+    context_b = _ready_context(
+        session,
+        timeline_editing=editing_b,
+        preview=preview_b,
+        interaction=_timeline_interaction(None),
+    )
+    provider = _ContextProvider(context_a, context_b, context_b)
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+
+    result = router.dispatch(
+        CommandInvocation(
+            CommandId.PLAYBACK_BEGIN,
+            session.state.session_id,
+            session.state.state_revision,
+            0,
+        )
+    )
+
+    assert result.status is CommandResultStatus.EXECUTED
+    assert calls == [Time.zero()]
+    assert preview_b.state.position == Time.zero()
+    assert provider.calls == 3
+
+
+def test_dispatch_retry_calls_only_b_owner_and_c_reflects_recovery(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session = _ready_session(preview_content=True)
+    preview_a = _preview_for(session)
+    preview_b = _preview_for(session)
+    preview_a.seek(Time(-1, 100))
+    preview_b.seek(Time(-1, 100))
+    editing_a = _editing_for(session, preview=preview_a)
+    editing_b = _editing_for(session, preview=preview_b)
+    calls: list[str] = []
+
+    def forbidden_a() -> AVPreviewState:
+        calls.append("a")
+        raise AssertionError("Snapshot A retry must not be called")
+
+    original_retry = preview_b.retry
+
+    def retry_b() -> AVPreviewState:
+        calls.append("b")
+        return original_retry()
+
+    monkeypatch.setattr(preview_a, "retry", forbidden_a)
+    monkeypatch.setattr(preview_b, "retry", retry_b)
+    context_a = _ready_context(
+        session,
+        timeline_editing=editing_a,
+        preview=preview_a,
+        interaction=_timeline_interaction(None),
+    )
+    context_b = _ready_context(
+        session,
+        timeline_editing=editing_b,
+        preview=preview_b,
+        interaction=_timeline_interaction(None),
+    )
+    provider = _ContextProvider(context_a, context_b, context_b)
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+
+    result = router.dispatch(
+        CommandInvocation(
+            CommandId.PLAYBACK_RETRY,
+            session.state.session_id,
+            session.state.state_revision,
+            0,
+        )
+    )
+
+    retry_state = result.snapshot.state_for(CommandId.PLAYBACK_RETRY)
+    assert result.status is CommandResultStatus.EXECUTED
+    assert calls == ["b"]
+    assert preview_b.state.playback_status is not PlaybackStatus.ERROR
+    assert not retry_state.enabled
+    assert retry_state.reason_code is CommandReasonCode.PREVIEW_RETRY_UNAVAILABLE
+    assert result.snapshot.state_for(CommandId.PLAYBACK_TOGGLE).enabled
+    assert provider.calls == 3
+
+
+def test_dispatch_retry_non_error_is_rejected_by_state_gate_without_owner(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session = _ready_session(preview_content=True)
+    preview = _preview_for(session)
+    editing = _editing_for(session, preview=preview)
+
+    def forbidden_retry() -> AVPreviewState:
+        raise AssertionError("retry owner must not be called outside ERROR")
+
+    monkeypatch.setattr(preview, "retry", forbidden_retry)
+    context = _ready_context(
+        session,
+        timeline_editing=editing,
+        preview=preview,
+        interaction=_timeline_interaction(None),
+    )
+    provider = _ContextProvider(context)
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+
+    result = router.dispatch(
+        CommandInvocation(
+            CommandId.PLAYBACK_RETRY,
+            session.state.session_id,
+            session.state.state_revision,
+            0,
+        )
+    )
+
+    assert result.status is CommandResultStatus.REJECTED
+    assert result.error is not None
+    assert result.error.owner == "router"
+    assert result.error.code == "preview_retry_unavailable"
+    assert provider.calls == 1
+
+
+def test_missing_preview_owner_rejects_with_b_without_projecting_c(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session = _ready_session(preview_content=True)
+    editing = _editing_for(session)
+    snapshot = _gate_snapshot(
+        session_id=session.state.session_id,
+        document_revision=session.state.state_revision,
+        command_revision=0,
+    )
+    _force_router_snapshot(monkeypatch, snapshot)
+    context = _ready_context(
+        session,
+        timeline_editing=editing,
+        preview=None,
+        interaction=_timeline_interaction(None),
+    )
+    provider = _ContextProvider(context, context)
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+
+    result = router.dispatch(
+        CommandInvocation(
+            CommandId.PLAYBACK_TOGGLE,
+            snapshot.session_id,
+            snapshot.document_revision,
+            snapshot.command_revision,
+        )
+    )
+
+    assert result.status is CommandResultStatus.REJECTED
+    assert result.snapshot is snapshot
+    assert result.error is not None
+    assert result.error.owner == "router"
+    assert result.error.code == "command_owner_unavailable"
+    assert provider.calls == 2
+
+
+def test_preview_error_mapping_is_exact_and_uses_snapshot_c(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session = _ready_session(preview_content=True)
+    preview = _preview_for(session)
+    preview.seek(Time(-1, 100))
+    error = PlaybackError(
+        preview.state.generation,
+        preview.state.device_epoch,
+        PlaybackErrorKind.MEDIA,
+        "media_decode_failed",
+        "媒体解码失败",
+        details=(("stream", "audio-2"), ("attempt", "retry")),
+    )
+    returned = replace(preview.state, error=error)
+    monkeypatch.setattr(preview, "retry", lambda: returned)
+    editing = _editing_for(session, preview=preview)
+    context_b = _ready_context(
+        session,
+        timeline_editing=editing,
+        preview=preview,
+        interaction=_timeline_interaction(None),
+    )
+    context_c = _ready_context(
+        session,
+        timeline_editing=editing,
+        preview=preview,
+        interaction=replace(
+            _timeline_interaction(None),
+            media_panel_visible=False,
+        ),
+    )
+    provider = _ContextProvider(context_b, context_b, context_c)
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+
+    result = router.dispatch(
+        CommandInvocation(
+            CommandId.PLAYBACK_RETRY,
+            session.state.session_id,
+            session.state.state_revision,
+            0,
+        )
+    )
+
+    assert result.status is CommandResultStatus.OWNER_ERROR
+    assert result.error == CommandOwnerError(
+        "preview",
+        "media_decode_failed",
+        "媒体解码失败",
+        phase="media",
+        details=(("attempt", "retry"), ("stream", "audio-2")),
+    )
+    assert all(
+        key not in {"generation", "device_epoch"}
+        for key, _ in result.error.details
+    )
+    assert result.snapshot.state_for(CommandId.VIEW_MEDIA_PANEL).checked is False
+    assert provider.calls == 3
+
+
+@pytest.mark.parametrize(
+    "violation",
+    ("return_type", "error_missing", "error_on_non_error"),
+)
+def test_preview_handler_contract_violations_raise_without_snapshot_c(
+    violation: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session = _ready_session(preview_content=True)
+    preview = _preview_for(session)
+    error = PlaybackError(
+        preview.state.generation,
+        preview.state.device_epoch,
+        PlaybackErrorKind.PLAYBACK,
+        "controlled",
+        "Controlled failure",
+    )
+    returned: object
+    if violation == "return_type":
+        returned = object()
+    elif violation == "error_missing":
+        returned = replace(
+            preview.state,
+            playback_status=PlaybackStatus.ERROR,
+            error=None,
+        )
+    else:
+        returned = replace(preview.state, error=error)
+    monkeypatch.setattr(preview, "play", lambda: returned)
+    editing = _editing_for(session, preview=preview)
+    context = _ready_context(
+        session,
+        timeline_editing=editing,
+        preview=preview,
+        interaction=_timeline_interaction(None),
+    )
+    provider = _ContextProvider(context, context)
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+
+    with pytest.raises(TypeError):
+        router.dispatch(
+            CommandInvocation(
+                CommandId.PLAYBACK_TOGGLE,
+                session.state.session_id,
+                session.state.state_revision,
+                0,
+            )
+        )
+
+    assert provider.calls == 2
+
+
+def test_unknown_preview_handler_exception_propagates_without_snapshot_c(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session = _ready_session(preview_content=True)
+    preview = _preview_for(session)
+    error = RuntimeError("unexpected preview bug")
+
+    def explode() -> AVPreviewState:
+        raise error
+
+    monkeypatch.setattr(preview, "play", explode)
+    editing = _editing_for(session, preview=preview)
+    context = _ready_context(
+        session,
+        timeline_editing=editing,
+        preview=preview,
+        interaction=_timeline_interaction(None),
+    )
+    provider = _ContextProvider(context, context)
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+
+    with pytest.raises(RuntimeError) as raised:
+        router.dispatch(
+            CommandInvocation(
+                CommandId.PLAYBACK_TOGGLE,
+                session.state.session_id,
+                session.state.state_revision,
+                0,
+            )
+        )
+
+    assert raised.value is error
+    assert provider.calls == 2
+
+
+def test_preview_post_handler_projection_failure_propagates_at_third_resolve(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session = _ready_session(preview_content=True)
+    preview = _preview_for(session)
+    editing = _editing_for(session, preview=preview)
+    context = _ready_context(
+        session,
+        timeline_editing=editing,
+        preview=preview,
+        interaction=_timeline_interaction(None),
+    )
+    provider = _ContextProvider(context, context, object())
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+
+    with pytest.raises(TypeError, match="must return CommandRouteContext"):
+        router.dispatch(
+            CommandInvocation(
+                CommandId.PLAYBACK_TOGGLE,
+                session.state.session_id,
+                session.state.state_revision,
+                0,
+            )
+        )
+
+    assert preview.state.requested_playing
     assert provider.calls == 3

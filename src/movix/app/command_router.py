@@ -7,7 +7,7 @@ from inspect import signature
 from pathlib import Path
 from typing import Protocol, TypeAlias
 
-from movix.core import CoreError, ErrorCode, MediaClip, Project, TextClip
+from movix.core import CoreError, ErrorCode, MediaClip, Project, TextClip, Time
 from movix.editing import EditingError, TimelineEditSession
 from movix.ui import DeleteClipIntent, SplitClipIntent
 
@@ -26,6 +26,7 @@ from .document_session import (
     DocumentStatus,
     ExitExportAction,
 )
+from .playback import AVPreviewState, PlaybackError, PlaybackStatus
 from .timeline_editing import TimelineEditCoordinator, TimelineEditResult
 
 
@@ -570,9 +571,15 @@ class CommandRouter:
                 projection_b,
                 gate_b.route,
             )
+        if gate_b.route.owner is _CommandRouteOwner.PREVIEW:
+            return self._dispatch_preview(
+                invocation,
+                projection_b,
+                gate_b.route,
+            )
         raise NotImplementedError(
             f"Command route {invocation.command_id.value} is not implemented "
-            "at the internal D2b2b2a checkpoint"
+            "at the internal D2b2b2b checkpoint"
         )
 
     def _dispatch_editing(
@@ -680,6 +687,61 @@ class CommandRouter:
             invocation,
             projection_c.snapshot,
             owner_result.error,
+        )
+
+    def _dispatch_preview(
+        self,
+        invocation: CommandInvocation,
+        projection: _FreshCommandProjection,
+        route: _CommandRoute,
+    ) -> CommandResult:
+        preview = projection.context.preview
+        observation = projection.preview
+        if preview is None or observation is None:
+            return _router_rejection(
+                invocation,
+                projection.snapshot,
+                _COMMAND_OWNER_UNAVAILABLE_CODE,
+                "Preview owner is not available in the current lifecycle",
+            )
+
+        if route.target is _CommandRouteTarget.PLAYBACK_TOGGLE:
+            owner_result = (
+                preview.pause()
+                if observation.requested_playing
+                else preview.play()
+            )
+        elif route.target is _CommandRouteTarget.PLAYBACK_BEGIN:
+            owner_result = preview.seek(Time.zero())
+        elif route.target is _CommandRouteTarget.PLAYBACK_RETRY:
+            owner_result = preview.retry()
+        else:
+            raise AssertionError("preview route target has no handler implementation")
+
+        if not isinstance(owner_result, AVPreviewState):
+            raise TypeError(
+                "AVPreviewCoordinator preview handlers must return AVPreviewState"
+            )
+        if owner_result.playback_status is PlaybackStatus.ERROR:
+            if not isinstance(owner_result.error, PlaybackError):
+                raise TypeError(
+                    "ERROR AVPreviewState must include a PlaybackError"
+                )
+            projection_c = self._fresh_projection()
+            return _owner_error_result(
+                invocation,
+                projection_c.snapshot,
+                owner_result.error,
+            )
+        if owner_result.error is not None:
+            raise TypeError(
+                "non-ERROR AVPreviewState cannot include a PlaybackError"
+            )
+        projection_c = self._fresh_projection()
+        return CommandResult(
+            CommandResultStatus.EXECUTED,
+            invocation.command_id,
+            projection_c.snapshot,
         )
 
     def _fresh_projection(self) -> _FreshCommandProjection:
@@ -1150,7 +1212,7 @@ def _no_selection_rejection(
 def _owner_error_result(
     invocation: CommandInvocation,
     snapshot: CommandStateSnapshot,
-    error: CoreError | EditingError,
+    error: CoreError | EditingError | PlaybackError,
 ) -> CommandResult:
     return CommandResult(
         CommandResultStatus.OWNER_ERROR,
@@ -1160,7 +1222,9 @@ def _owner_error_result(
     )
 
 
-def _owner_error(error: CoreError | EditingError) -> CommandOwnerError:
+def _owner_error(
+    error: CoreError | EditingError | PlaybackError,
+) -> CommandOwnerError:
     if isinstance(error, EditingError):
         return CommandOwnerError(
             "editing",
@@ -1178,7 +1242,15 @@ def _owner_error(error: CoreError | EditingError) -> CommandOwnerError:
                 for key, value in error.details.items()
             ),
         )
-    raise TypeError("error must be a CoreError or EditingError")
+    if isinstance(error, PlaybackError):
+        return CommandOwnerError(
+            "preview",
+            error.code,
+            error.message,
+            phase=error.kind.value,
+            details=error.details,
+        )
+    raise TypeError("error must be a CoreError, EditingError, or PlaybackError")
 
 
 def _stringify_core_detail(value: object) -> str:

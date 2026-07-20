@@ -54,7 +54,7 @@ TimelineViewModel
 Qt Scene
 ```
 
-当前最小编辑、v0.10正式transport与v0.11第一代桌面导出闭环均已完成。v0.12桌面产品UI、工程生命周期与错误恢复总边界已获战略确认；v0.12.2 Batch A至D2b2b1的既有状态保持不变，Batch D2b2b2a四条editing route与post-handler Snapshot C也已实施。完整C2c、D1、D2b1、D2b2b1与D2b2b2a已完成；D2a Command Router计划契约已经锁定，下一实施批次为D2b2b2b，Qt仍须后续按批次授权，正式发布工程延后。
+当前最小编辑、v0.10正式transport与v0.11第一代桌面导出闭环均已完成。v0.12桌面产品UI、工程生命周期与错误恢复总边界已获战略确认；v0.12.2 Batch A至D2b2b1的既有状态保持不变，D2b2b2四条editing route、三条preview route与post-handler Snapshot C也已实施。完整C2c、D1、D2b1、D2b2b1与D2b2b2已完成；D2a Command Router计划契约已经锁定，下一实施批次为D2b2b3，Qt仍须后续按批次授权，正式发布工程延后。
 
 ## 3. 文档列表
 
@@ -73,8 +73,8 @@ Qt Scene
 | `media/AUDIO_PLAYBACK_RESOLUTION_V0_1.md` | 当前平台无关 preview audio/sample-grid/phase 契约 | 修改 visible linked audio 解析、exact ceil、绝对 output grid、physical PTS 映射、`source_time(k)` 或语言无关 audio playback 向量时读 |
 | `app/APP_PYTHON_API_V0_1.md` | 当前 `movix.app` 公共 Python 导入面与能力族地图 | 查找 app 公共名称、owner module、详细契约入口、状态/revision owner或新增公开 API 时读；行为仍以对应详细契约与测试为准 |
 | `app/AV_PREVIEW_COORDINATION_V0_1.md` | 当前平台无关 A/V transport/state/ports/fakes 契约 | 修改 processed-duration master、play/pause/seek/refresh、buffer/sync、组合 EOS、错误、generation/epoch、fake 或 editing refresh 时读 |
-| `app/DOCUMENT_LIFECYCLE_V0_1.md` | v0.12.2 DocumentSession lifecycle、D1 command-state与30/1契约；Batch A至D2b2b2a已按授权实施 | 设计或实现DocumentSession、完整dirty baseline、原子保存、New/Open/Save/Save As/Close/Exit、child lifecycle、command-state、session stale隔离或新工程edit rate时读；D2详细行为转读Command Routing契约 |
-| `app/COMMAND_ROUTING_V0_1.md` | D2a契约、D2b1 internal foundation、D2b2a snapshot runtime、D2b2b1 dispatch/纯shell effects与D2b2b2a editing routes已完成；D2b2b2b为下一批 | 设计、实现或审核D2计划API、payload/result、fresh gate、28条route、dialog/dirty、continuation、truth owner及D2b1/D2b2/E边界时读 |
+| `app/DOCUMENT_LIFECYCLE_V0_1.md` | v0.12.2 DocumentSession lifecycle、D1 command-state与30/1契约；Batch A至D2b2b2b已按授权实施 | 设计或实现DocumentSession、完整dirty baseline、原子保存、New/Open/Save/Save As/Close/Exit、child lifecycle、command-state、session stale隔离或新工程edit rate时读；D2详细行为转读Command Routing契约 |
+| `app/COMMAND_ROUTING_V0_1.md` | D2a契约、D2b1 internal foundation、D2b2a snapshot runtime、D2b2b1 dispatch/纯shell effects与D2b2b2 editing/preview routes已完成；D2b2b3为下一批 | 设计、实现或审核D2计划API、payload/result、fresh gate、28条route、dialog/dirty、continuation、truth owner及D2b1/D2b2/E边界时读 |
 | `export/EXPORT_PLAN_V0_1.md` | 当前平台无关ExportPlan v0.1契约；v0.11.1实现，v0.11.2补齐完整颜色纯值 | 修改显式preset、top-visible节目、RenderSegment、CFR/48 kHz grid、OutputColorContract、source revision纯端口或vectors时读 |
 | `export/EXPORT_BACKEND_V0_1.md` | v0.11.2 backend及v0.11.3 source color profile V2契约；最终验收完成 | 修改typed profile/spec/capability、source颜色政策/三态/assumption、PTS/audio、provider、MP4验证或原子发布时读 |
 | `export/EXPORT_COORDINATION_V0_1.md` | v0.11.3 job/coordinator/Qt导出入口契约；最终验收完成，C2a/C2b增量供app消费active-job与cancel lifecycle | 修改job identity、state/progress、worker、active-job查询、cancel/retry/close、fake、Qt路径/覆盖确认/错误投影或桌面导出闭环时读 |
@@ -88,7 +88,7 @@ Qt Scene
 | `architecture/MOVIX_V2_V0_9_PLAN.md` | v0.9 全阶段已完成并最终验收 | 回顾真实素材探测/导入、最小 Qt 产品接入、显式 cadence scan、物理容器流绑定、与 binding 解耦的 A/V Clip 关系、连续音频逻辑时间、Project JSON v0.2、跨 Track 原子编辑和多成员 history 时读 |
 | `architecture/MOVIX_V2_V0_10_PLAN.md` | v0.10 全阶段已于 2026-07-16 最终完成 | 回顾带声音 A/V 同步预览、processed-duration master、Qt transport、错误、生命周期和完成证据时读 |
 | `architecture/MOVIX_V2_V0_11_PLAN.md` | v0.11.1–v0.11.3及v0.11全阶段已于2026-07-16最终完成 | 回顾最小硬切MP4、颜色政策、原子输出、job/进度/取消、Qt入口和阶段拆分时读 |
-| `architecture/MOVIX_V2_V0_12_PLAN.md` | 总边界、v0.12.1和v0.12.2实现前设计均已确认；Batch A至D2b2b2a已实施，下一步D2b2b2b | 设计或审核`.movix`、产品主窗口、主题、素材区、playhead/缩略图、画布预览、原子保存、relink/recovery或Windows/Linux开发兼容边界时读 |
+| `architecture/MOVIX_V2_V0_12_PLAN.md` | 总边界、v0.12.1和v0.12.2实现前设计均已确认；Batch A至D2b2b2b已实施，下一步D2b2b3 | 设计或审核`.movix`、产品主窗口、主题、素材区、playhead/缩略图、画布预览、原子保存、relink/recovery或Windows/Linux开发兼容边界时读 |
 | `architecture/MOVIX_V2_PORTABILITY_STRATEGY.md` | desktop-first 下的可移植性与 Qt 正式产品边界 | 讨论桌面/未来移动顺序、Qt 产品职责、Core 可移植性、媒体/导出平台边界或未来原生 Core 时读 |
 | `adr/0001-desktop-playback-backend-and-master-clock.md` | 已接受；2026-07-16 终审并授权 v0.10.3 | 审核或实现第一代桌面 PyAV/QAudioSink backend、processed-duration master、格式协商、替换触发条件与真实设备验证时读 |
 | `adr/0002-desktop-export-codec-provider-and-distribution.md` | Accepted；v0.11最终证据已回写；正式分发责任已从v0.12延后到未来发布阶段 | 审核桌面MP4开发/reference与release candidate provider、编码策略、PyAV/FFmpeg build、native AAC/MP4、GPL/LGPL、地区专利责任与分发证据时读 |
