@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import ast
 import inspect
+import json
 from dataclasses import FrozenInstanceError, fields, replace
 from pathlib import Path
 
@@ -9,6 +10,7 @@ import pytest
 
 import movix.app as app
 import movix.app.command_router as command_router
+from movix.core import FrameRate
 from movix.app.command_router import (
     CloseProjectCommandPayload,
     CommandContinuation,
@@ -23,6 +25,7 @@ from movix.app.command_router import (
     CommandResult,
     CommandResultStatus,
     CommandRouteContext,
+    CommandRouter,
     CommandRouterContextProvider,
     CommandShellEffect,
     CommandShellEffectKind,
@@ -38,21 +41,26 @@ from movix.app.command_state import (
     CommandInteractionContext,
     CommandReasonCode,
     CommandState,
+    CommandStateCoordinator,
     CommandStateSnapshot,
     ExportCommandObservation,
     FocusScope,
+    PreviewCommandObservation,
     SelectionSummary,
 )
 from movix.app.document_session import (
     DocumentSession,
+    DocumentStatus,
     ExitExportAction,
+    OpenProjectRequest,
 )
+from movix.app.playback import PlaybackStatus
 from movix.app.playback_fakes import FakePlaybackClock
 from movix.app.project_storage_fakes import FakeProjectStorage
 from movix.app.av_preview import AVPreviewCoordinator
 from movix.app.timeline_editing import TimelineEditCoordinator
 
-from tests.core.support import make_scenario
+from tests.core.support import make_linked_av_scenario, make_scenario
 
 
 _FOUNDATION_NAMES = (
@@ -128,24 +136,39 @@ def _snapshot() -> CommandStateSnapshot:
 
 
 class _ExportPort:
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        *,
+        session_id: str = "session-1",
+        project_id: str = "project-1",
+        timeline_id: str = "timeline-1",
+        observation: ExportCommandObservation | object | None = None,
+    ) -> None:
         self.calls: list[str] = []
+        self._session_id = session_id
+        self._project_id = project_id
+        self._timeline_id = timeline_id
+        self.observation = (
+            ExportCommandObservation(None, False, None, None)
+            if observation is None
+            else observation
+        )
 
     @property
     def session_id(self) -> str:
-        return "session-1"
+        return self._session_id
 
     @property
     def project_id(self) -> str:
-        return "project-1"
+        return self._project_id
 
     @property
     def timeline_id(self) -> str:
-        return "timeline-1"
+        return self._timeline_id
 
     def observe(self) -> ExportCommandObservation:
         self.calls.append("observe")
-        return ExportCommandObservation(None, False, None, None)
+        return self.observation  # type: ignore[return-value]
 
     def start(
         self,
@@ -176,6 +199,100 @@ def _context(export: object | None = None) -> CommandRouteContext:
         preview=None,
         export=export,
         interaction=_interaction(),
+    )
+
+
+class _ContextProvider:
+    def __init__(self, *contexts: object) -> None:
+        self._contexts = contexts
+        self.calls = 0
+
+    def resolve(self) -> CommandRouteContext:
+        if self.calls >= len(self._contexts):
+            raise AssertionError("resolve() was called more often than expected")
+        context = self._contexts[self.calls]
+        self.calls += 1
+        return context  # type: ignore[return-value]
+
+
+def _command_state() -> CommandStateCoordinator:
+    return CommandStateCoordinator(
+        available_commands=tuple(
+            route.command_id
+            for route in command_router._COMMAND_ROUTES
+            if route.visible
+        )
+    )
+
+
+def _ready_session(*, linked: bool = False) -> DocumentSession:
+    project = (
+        make_linked_av_scenario().project if linked else make_scenario().project
+    )
+    source = _absolute("router-ready.movix")
+    storage = FakeProjectStorage(
+        {
+            source: json.dumps(
+                project.to_dict(),
+                ensure_ascii=False,
+                indent=2,
+            ).encode("utf-8")
+        }
+    )
+    session = DocumentSession(
+        storage=storage,
+        operation_id_factory=lambda: "operation-1",
+        session_id_factory=lambda: "session-1",
+    )
+    session.open_project(OpenProjectRequest(source))
+    return session
+
+
+def _editing_for(
+    session: DocumentSession,
+    *,
+    preview: AVPreviewCoordinator | None = None,
+) -> TimelineEditCoordinator:
+    state = session.state
+    project = session.current_project
+    editing_session = session.timeline_edit_session
+    assert project is not None
+    assert state.timeline_id is not None
+    assert editing_session is not None
+    return TimelineEditCoordinator(
+        project=project,
+        timeline_id=state.timeline_id,
+        av_preview=preview,
+        editing_session=editing_session,
+    )
+
+
+def _preview_for(session: DocumentSession) -> AVPreviewCoordinator:
+    state = session.state
+    project = session.current_project
+    assert project is not None
+    assert state.timeline_id is not None
+    return AVPreviewCoordinator(
+        project=project,
+        timeline_id=state.timeline_id,
+        clock=FakePlaybackClock(),
+    )
+
+
+def _ready_context(
+    session: DocumentSession,
+    *,
+    timeline_editing: TimelineEditCoordinator | None,
+    preview: AVPreviewCoordinator | None = None,
+    export: object | None = None,
+    interaction: CommandInteractionContext | None = None,
+) -> CommandRouteContext:
+    return CommandRouteContext(
+        document_session=session,
+        timeline_editing=timeline_editing,
+        preview=preview,
+        export=export,
+        interaction=_interaction() if interaction is None else interaction,
     )
 
 
@@ -224,9 +341,9 @@ def test_enum_members_and_values_are_exact() -> None:
     ]
 
 
-def test_owner_module_contains_only_the_22_internal_foundation_names() -> None:
+def test_owner_module_contains_22_foundations_and_snapshot_runtime() -> None:
     assert all(hasattr(command_router, name) for name in _FOUNDATION_NAMES)
-    assert not hasattr(command_router, "CommandRouter")
+    assert command_router.CommandRouter is CommandRouter
     assert "__all__" not in command_router.__dict__
 
 
@@ -1218,6 +1335,662 @@ def test_router_module_has_no_forbidden_imports_or_public_annotations() -> None:
         assert forbidden not in annotation_text
 
 
+def test_command_router_has_only_the_authorized_snapshot_runtime_surface() -> None:
+    constructor = inspect.signature(CommandRouter.__init__)
+    assert tuple(constructor.parameters) == (
+        "self",
+        "command_state",
+        "context_provider",
+    )
+    assert all(
+        constructor.parameters[name].kind is inspect.Parameter.KEYWORD_ONLY
+        for name in ("command_state", "context_provider")
+    )
+    assert tuple(inspect.signature(CommandRouter.snapshot).parameters) == ("self",)
+    assert tuple(inspect.signature(CommandRouter._fresh_projection).parameters) == (
+        "self",
+    )
+    assert not hasattr(CommandRouter, "dispatch")
+    assert not hasattr(CommandRouter, "continue_pending")
+    assert command_router.CommandRouter is CommandRouter
+    assert "CommandRouter" not in app.__all__
+    assert not hasattr(app, "CommandRouter")
+    assert len(app.__all__) == len(set(app.__all__)) == 82
+
+
+def test_command_router_constructor_validates_dependencies_without_resolving() -> None:
+    class _NonCallableProvider:
+        resolve = None
+
+    class _RequiredArgumentProvider:
+        def resolve(self, required: object) -> CommandRouteContext:
+            raise AssertionError(required)
+
+    coordinator = _command_state()
+    provider = _ContextProvider()
+    router = CommandRouter(
+        command_state=coordinator,
+        context_provider=provider,
+    )
+    assert router._command_state is coordinator
+    assert router._context_provider is provider
+    assert provider.calls == 0
+    assert not hasattr(router, "__dict__")
+
+    with pytest.raises(TypeError):
+        CommandRouter(command_state=object(), context_provider=provider)  # type: ignore[arg-type]
+    for invalid_provider in (
+        object(),
+        _NonCallableProvider(),
+        _RequiredArgumentProvider(),
+    ):
+        with pytest.raises(TypeError):
+            CommandRouter(
+                command_state=coordinator,
+                context_provider=invalid_provider,  # type: ignore[arg-type]
+            )
+    assert provider.calls == 0
+
+
+def test_snapshot_rejects_provider_return_type_as_composition_error() -> None:
+    provider = _ContextProvider(object())
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+    with pytest.raises(TypeError):
+        router.snapshot()
+    assert provider.calls == 1
+
+
+def test_snapshot_resolves_and_projects_afresh_without_revision_churn(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session = _document_session()
+    first_context = CommandRouteContext(
+        session,
+        None,
+        None,
+        None,
+        _interaction(),
+    )
+    second_context = CommandRouteContext(
+        session,
+        None,
+        None,
+        None,
+        _interaction(),
+    )
+    provider = _ContextProvider(first_context, second_context)
+    coordinator = _command_state()
+    project_calls: list[CommandStateCoordinator] = []
+    original_project = CommandStateCoordinator.project
+
+    def recording_project(self, **kwargs):
+        project_calls.append(self)
+        return original_project(self, **kwargs)
+
+    monkeypatch.setattr(CommandStateCoordinator, "project", recording_project)
+    router = CommandRouter(
+        command_state=coordinator,
+        context_provider=provider,
+    )
+
+    first = router.snapshot()
+    second = router.snapshot()
+
+    assert provider.calls == 2
+    assert project_calls == [coordinator, coordinator]
+    assert first_context is not second_context
+    assert first.command_revision == second.command_revision == 0
+    assert first.document_revision == second.document_revision == 0
+
+
+def test_fresh_interaction_change_advances_command_revision() -> None:
+    session = _document_session()
+    visible = _interaction()
+    hidden = replace(visible, media_panel_visible=False)
+    provider = _ContextProvider(
+        CommandRouteContext(session, None, None, None, visible),
+        CommandRouteContext(session, None, None, None, hidden),
+    )
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+
+    first = router.snapshot()
+    second = router.snapshot()
+
+    assert first.state_for(CommandId.VIEW_MEDIA_PANEL).checked is True
+    assert second.state_for(CommandId.VIEW_MEDIA_PANEL).checked is False
+    assert second.command_revision == first.command_revision + 1
+
+
+def test_fresh_selection_change_advances_command_revision() -> None:
+    session = _ready_session(linked=True)
+    editing = _editing_for(session)
+    unselected = replace(
+        _interaction(),
+        focus_scope=FocusScope.TIMELINE,
+        selection=SelectionSummary(),
+    )
+    selected = replace(
+        unselected,
+        selection=SelectionSummary("clip-video-left"),
+    )
+    provider = _ContextProvider(
+        _ready_context(
+            session,
+            timeline_editing=editing,
+            interaction=unselected,
+        ),
+        _ready_context(
+            session,
+            timeline_editing=editing,
+            interaction=selected,
+        ),
+    )
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+
+    first = router.snapshot()
+    second = router.snapshot()
+
+    assert second.state_for(CommandId.EDIT_DELETE).enabled
+    assert second.command_revision == first.command_revision + 1
+
+
+def test_preview_projection_uses_only_the_three_command_observation_fields() -> None:
+    session = _ready_session(linked=True)
+    preview = _preview_for(session)
+    editing = _editing_for(session, preview=preview)
+    context = _ready_context(
+        session,
+        timeline_editing=editing,
+        preview=preview,
+    )
+    provider = _ContextProvider(context, context, context)
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+
+    first = router._fresh_projection()
+    state = preview.state
+    assert first.preview == PreviewCommandObservation(
+        state.playback_status,
+        state.requested_playing,
+        state.video_time,
+    )
+    preview._state = replace(state, generation=state.generation + 1)
+    generation_only = router.snapshot()
+    preview._state = replace(preview.state, requested_playing=True)
+    requested = router.snapshot()
+
+    assert generation_only.command_revision == first.snapshot.command_revision
+    assert requested.command_revision == generation_only.command_revision + 1
+    assert tuple(field.name for field in fields(PreviewCommandObservation)) == (
+        "playback_status",
+        "requested_playing",
+        "video_time",
+    )
+
+
+def test_export_observation_is_fresh_and_advances_execution_target_revision() -> None:
+    session = _ready_session()
+    editing = _editing_for(session)
+    state = session.state
+    assert state.session_id is not None
+    assert state.project_id is not None
+    assert state.timeline_id is not None
+    export = _ExportPort(
+        session_id=state.session_id,
+        project_id=state.project_id,
+        timeline_id=state.timeline_id,
+    )
+    context = _ready_context(
+        session,
+        timeline_editing=editing,
+        export=export,
+    )
+    provider = _ContextProvider(context, context)
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+
+    first = router.snapshot()
+    export.observation = ExportCommandObservation("job-1", True, None, None)
+    second = router.snapshot()
+
+    assert export.calls == ["observe", "observe"]
+    assert second.state_for(CommandId.EXPORT_CANCEL).enabled
+    assert second.command_revision == first.command_revision + 1
+
+
+def test_document_revision_alone_is_fresh_without_command_revision_change() -> None:
+    session = _ready_session()
+    editing = _editing_for(session)
+    context = _ready_context(session, timeline_editing=editing)
+    provider = _ContextProvider(context, context)
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+
+    first = router.snapshot()
+    session._state_revision += 1
+    second = router.snapshot()
+
+    assert second.document_revision == first.document_revision + 1
+    assert second.command_revision == first.command_revision
+
+
+@pytest.mark.parametrize("owner_name", ("editing", "preview", "export"))
+def test_context_without_active_document_rejects_every_owner(
+    owner_name: str,
+) -> None:
+    scenario = make_scenario()
+    preview = AVPreviewCoordinator(
+        project=scenario.project,
+        timeline_id=scenario.timeline.id,
+        clock=FakePlaybackClock(),
+    )
+    editing = TimelineEditCoordinator(
+        project=scenario.project,
+        timeline_id=scenario.timeline.id,
+    )
+    values: dict[str, object | None] = {
+        "timeline_editing": None,
+        "preview": None,
+        "export": None,
+    }
+    values[{"editing": "timeline_editing"}.get(owner_name, owner_name)] = {
+        "editing": editing,
+        "preview": preview,
+        "export": _ExportPort(),
+    }[owner_name]
+    export = values["export"]
+    context = CommandRouteContext(
+        document_session=_document_session(),
+        timeline_editing=values["timeline_editing"],  # type: ignore[arg-type]
+        preview=values["preview"],  # type: ignore[arg-type]
+        export=export,
+        interaction=_interaction(),
+    )
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=_ContextProvider(context),
+    )
+
+    with pytest.raises(ValueError):
+        router.snapshot()
+    if isinstance(export, _ExportPort):
+        assert export.calls == []
+
+
+def test_ready_active_document_requires_timeline_editing_before_projection() -> None:
+    session = _ready_session()
+    valid = _ready_context(
+        session,
+        timeline_editing=_editing_for(session),
+    )
+    provider = _ContextProvider(
+        _ready_context(session, timeline_editing=None),
+        valid,
+    )
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+
+    with pytest.raises(ValueError):
+        router.snapshot()
+    assert router.snapshot().command_revision == 0
+
+
+@pytest.mark.parametrize(
+    "status",
+    (DocumentStatus.OPENING, DocumentStatus.SAVING, DocumentStatus.CLOSING),
+)
+def test_operation_status_allows_timeline_editing_to_be_temporarily_missing(
+    status: DocumentStatus,
+) -> None:
+    session = _ready_session()
+    session._status = status
+    session._operation_id = "operation-2"
+    context = _ready_context(session, timeline_editing=None)
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=_ContextProvider(context),
+    )
+
+    snapshot = router.snapshot()
+
+    assert snapshot.session_id == session.state.session_id
+    assert snapshot.document_revision == session.state.state_revision
+
+
+@pytest.mark.parametrize("mismatch", ("project", "timeline", "editing_session"))
+def test_timeline_editing_identity_mismatch_is_rejected_before_projection(
+    mismatch: str,
+) -> None:
+    session = _ready_session()
+    project = session.current_project
+    state = session.state
+    assert project is not None
+    assert state.timeline_id is not None
+    if mismatch == "project":
+        other = make_scenario()
+        editing = TimelineEditCoordinator(
+            project=other.project,
+            timeline_id=other.timeline.id,
+        )
+    elif mismatch == "timeline":
+        other_timeline = project.create_timeline(
+            name="Other",
+            edit_rate=FrameRate(25, 1),
+            timeline_id="timeline-other",
+        )
+        editing = TimelineEditCoordinator(
+            project=project,
+            timeline_id=other_timeline.id,
+        )
+    else:
+        editing = TimelineEditCoordinator(
+            project=project,
+            timeline_id=state.timeline_id,
+        )
+    context = _ready_context(session, timeline_editing=editing)
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=_ContextProvider(context),
+    )
+
+    with pytest.raises(ValueError):
+        router.snapshot()
+
+
+def test_timeline_editing_preview_identity_must_match_context_preview() -> None:
+    session = _ready_session()
+    editing_preview = _preview_for(session)
+    context_preview = _preview_for(session)
+    editing = _editing_for(session, preview=editing_preview)
+    context = _ready_context(
+        session,
+        timeline_editing=editing,
+        preview=context_preview,
+    )
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=_ContextProvider(context),
+    )
+
+    with pytest.raises(ValueError):
+        router.snapshot()
+
+
+@pytest.mark.parametrize("mismatch", ("project", "timeline"))
+def test_preview_project_or_timeline_mismatch_is_rejected(
+    mismatch: str,
+) -> None:
+    session = _ready_session()
+    project = session.current_project
+    assert project is not None
+    editing = _editing_for(session)
+    if mismatch == "project":
+        other = make_scenario()
+        preview = AVPreviewCoordinator(
+            project=other.project,
+            timeline_id=other.timeline.id,
+            clock=FakePlaybackClock(),
+        )
+    else:
+        other_timeline = project.create_timeline(
+            name="Other",
+            edit_rate=FrameRate(25, 1),
+            timeline_id="timeline-other",
+        )
+        preview = AVPreviewCoordinator(
+            project=project,
+            timeline_id=other_timeline.id,
+            clock=FakePlaybackClock(),
+        )
+    context = _ready_context(
+        session,
+        timeline_editing=editing,
+        preview=preview,
+    )
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=_ContextProvider(context),
+    )
+
+    with pytest.raises(ValueError):
+        router.snapshot()
+
+
+@pytest.mark.parametrize("mismatch", ("session_id", "project_id", "timeline_id"))
+def test_export_identity_mismatch_is_rejected_without_observing(
+    mismatch: str,
+) -> None:
+    session = _ready_session()
+    state = session.state
+    assert state.session_id is not None
+    assert state.project_id is not None
+    assert state.timeline_id is not None
+    identities = {
+        "session_id": state.session_id,
+        "project_id": state.project_id,
+        "timeline_id": state.timeline_id,
+    }
+    identities[mismatch] = f"wrong-{mismatch}"
+    export = _ExportPort(**identities)
+    context = _ready_context(
+        session,
+        timeline_editing=_editing_for(session),
+        export=export,
+    )
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=_ContextProvider(context),
+    )
+
+    with pytest.raises(ValueError):
+        router.snapshot()
+    assert export.calls == []
+
+
+@pytest.mark.parametrize(
+    ("observation", "expected"),
+    (
+        (object(), TypeError),
+        (ExportCommandObservation(None, False, None, "relative/out.mp4"), ValueError),
+    ),
+)
+def test_export_observation_contract_violations_fail_before_projection(
+    observation: object,
+    expected: type[Exception],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def guard_resolve(*args, **kwargs):
+        raise AssertionError("Path.resolve() must not interpret export output paths")
+
+    monkeypatch.setattr(Path, "resolve", guard_resolve)
+    session = _ready_session()
+    state = session.state
+    assert state.session_id is not None
+    assert state.project_id is not None
+    assert state.timeline_id is not None
+    export = _ExportPort(
+        session_id=state.session_id,
+        project_id=state.project_id,
+        timeline_id=state.timeline_id,
+        observation=observation,
+    )
+    context = _ready_context(
+        session,
+        timeline_editing=_editing_for(session),
+        export=export,
+    )
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=_ContextProvider(context),
+    )
+
+    with pytest.raises(expected):
+        router.snapshot()
+    assert export.calls == ["observe"]
+
+
+def test_absolute_export_output_path_is_preserved_in_fresh_projection() -> None:
+    session = _ready_session()
+    state = session.state
+    assert state.session_id is not None
+    assert state.project_id is not None
+    assert state.timeline_id is not None
+    observation = ExportCommandObservation(
+        None,
+        False,
+        None,
+        str(_absolute("completed.mp4")),
+    )
+    export = _ExportPort(
+        session_id=state.session_id,
+        project_id=state.project_id,
+        timeline_id=state.timeline_id,
+        observation=observation,
+    )
+    context = _ready_context(
+        session,
+        timeline_editing=_editing_for(session),
+        export=export,
+    )
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=_ContextProvider(context),
+    )
+
+    projected = router._fresh_projection()
+
+    assert projected.context is context
+    assert projected.export is observation
+    assert projected.snapshot.state_for(CommandId.EXPORT_OPEN_OUTPUT).enabled
+
+
+def test_composition_failure_does_not_advance_command_revision() -> None:
+    session = _ready_session()
+    editing = _editing_for(session)
+    state = session.state
+    assert state.session_id is not None
+    assert state.project_id is not None
+    assert state.timeline_id is not None
+    valid_export = _ExportPort(
+        session_id=state.session_id,
+        project_id=state.project_id,
+        timeline_id=state.timeline_id,
+    )
+    invalid_export = _ExportPort(
+        session_id=state.session_id,
+        project_id=state.project_id,
+        timeline_id=state.timeline_id,
+        observation=ExportCommandObservation(
+            None,
+            False,
+            None,
+            "relative/out.mp4",
+        ),
+    )
+    valid_context = _ready_context(
+        session,
+        timeline_editing=editing,
+        export=valid_export,
+    )
+    invalid_context = _ready_context(
+        session,
+        timeline_editing=editing,
+        export=invalid_export,
+    )
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=_ContextProvider(
+            valid_context,
+            invalid_context,
+            valid_context,
+        ),
+    )
+
+    first = router.snapshot()
+    with pytest.raises(ValueError):
+        router.snapshot()
+    repeated = router.snapshot()
+
+    assert first.command_revision == repeated.command_revision == 0
+
+
+def test_snapshot_reads_only_projection_surfaces_and_mutates_no_owner() -> None:
+    session = _ready_session(linked=True)
+    preview = _preview_for(session)
+    editing = _editing_for(session, preview=preview)
+    state = session.state
+    project = session.current_project
+    editing_session = session.timeline_edit_session
+    assert project is not None
+    assert editing_session is not None
+    assert state.session_id is not None
+    assert state.project_id is not None
+    assert state.timeline_id is not None
+    export = _ExportPort(
+        session_id=state.session_id,
+        project_id=state.project_id,
+        timeline_id=state.timeline_id,
+    )
+    context = _ready_context(
+        session,
+        timeline_editing=editing,
+        preview=preview,
+        export=export,
+    )
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=_ContextProvider(context),
+    )
+    document_before = session.state
+    project_before = project.to_dict()
+    history_before = editing_session.history
+    preview_before = preview.state
+
+    snapshot = router.snapshot()
+
+    assert snapshot.session_id == state.session_id
+    assert session.state == document_before
+    assert project.to_dict() == project_before
+    assert editing_session.history == history_before
+    assert preview.state is preview_before
+    assert export.calls == ["observe"]
+    runtime_source = inspect.getsource(CommandRouter)
+    for forbidden_call in (
+        ".new_project(",
+        ".open_project(",
+        ".save_project(",
+        ".save_project_as(",
+        ".close_project(",
+        ".exit_application(",
+        ".undo(",
+        ".redo(",
+        ".play(",
+        ".pause(",
+        ".seek(",
+        ".start(",
+        ".cancel(",
+        ".retry(",
+    ):
+        assert forbidden_call not in runtime_source
+
+
 _GATE_HIDDEN_COMMANDS = frozenset(
     {
         CommandId.DOCUMENT_OPEN_RECENT,
@@ -1411,12 +2184,19 @@ def test_private_kernel_names_stay_out_of_the_public_entrypoint() -> None:
         "_router_rejection",
         "_router_error_result",
         "_dialog_cancelled_result",
+        "_FreshCommandProjection",
+        "_validate_context_provider",
+        "_validate_fresh_owner_identity",
+        "_observe_preview",
+        "_observe_export",
     )
     assert all(hasattr(command_router, name) for name in private_names)
     assert all(name not in app.__all__ for name in private_names)
     assert all(not hasattr(app, name) for name in private_names)
     assert len(app.__all__) == len(set(app.__all__)) == 82
-    assert not hasattr(command_router, "CommandRouter")
+    assert hasattr(command_router, "CommandRouter")
+    assert "CommandRouter" not in app.__all__
+    assert not hasattr(app, "CommandRouter")
 
 
 @pytest.mark.parametrize(

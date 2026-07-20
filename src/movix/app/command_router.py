@@ -6,14 +6,24 @@ from inspect import signature
 from pathlib import Path
 from typing import Protocol, TypeAlias
 
+from movix.core import Project
+from movix.editing import TimelineEditSession
+
 from .av_preview import AVPreviewCoordinator
 from .command_state import (
     CommandId,
     CommandInteractionContext,
+    CommandStateCoordinator,
     CommandStateSnapshot,
     ExportCommandObservation,
+    PreviewCommandObservation,
 )
-from .document_session import DocumentSession, ExitExportAction
+from .document_session import (
+    DocumentSession,
+    DocumentState,
+    DocumentStatus,
+    ExitExportAction,
+)
 from .timeline_editing import TimelineEditCoordinator
 
 
@@ -501,6 +511,71 @@ class CommandRouteContext:
 
 class CommandRouterContextProvider(Protocol):
     def resolve(self) -> CommandRouteContext: ...
+
+
+@dataclass(frozen=True, slots=True)
+class _FreshCommandProjection:
+    context: CommandRouteContext
+    document_state: DocumentState
+    project: Project | None
+    editing_session: TimelineEditSession | None
+    preview: PreviewCommandObservation | None
+    export: ExportCommandObservation | None
+    snapshot: CommandStateSnapshot
+
+
+class CommandRouter:
+    __slots__ = ("_command_state", "_context_provider")
+
+    def __init__(
+        self,
+        *,
+        command_state: CommandStateCoordinator,
+        context_provider: CommandRouterContextProvider,
+    ) -> None:
+        if not isinstance(command_state, CommandStateCoordinator):
+            raise TypeError("command_state must be a CommandStateCoordinator")
+        _validate_context_provider(context_provider)
+        self._command_state = command_state
+        self._context_provider = context_provider
+
+    def snapshot(self) -> CommandStateSnapshot:
+        return self._fresh_projection().snapshot
+
+    def _fresh_projection(self) -> _FreshCommandProjection:
+        context = self._context_provider.resolve()
+        if not isinstance(context, CommandRouteContext):
+            raise TypeError("context_provider.resolve() must return CommandRouteContext")
+
+        document_session = context.document_session
+        document_state = document_session.state
+        project = document_session.current_project
+        editing_session = document_session.timeline_edit_session
+        _validate_fresh_owner_identity(
+            context=context,
+            document_state=document_state,
+            project=project,
+            editing_session=editing_session,
+        )
+        preview = _observe_preview(context.preview)
+        export = _observe_export(context.export)
+        snapshot = self._command_state.project(
+            document_state=document_state,
+            project=project,
+            editing_session=editing_session,
+            interaction=context.interaction,
+            preview=preview,
+            export=export,
+        )
+        return _FreshCommandProjection(
+            context=context,
+            document_state=document_state,
+            project=project,
+            editing_session=editing_session,
+            preview=preview,
+            export=export,
+            snapshot=snapshot,
+        )
 
 
 class _CommandRouteOwner(str, Enum):
@@ -1116,3 +1191,141 @@ def _validate_export_port(value: object | None) -> None:
                 method_signature.bind()
         except (TypeError, ValueError) as error:
             raise TypeError(f"export.{name} has an incompatible signature") from error
+
+
+def _validate_context_provider(value: object) -> None:
+    try:
+        resolve = getattr(value, "resolve")
+    except Exception as error:
+        raise TypeError("context_provider must provide resolve()") from error
+    if not callable(resolve):
+        raise TypeError("context_provider.resolve must be callable")
+    try:
+        signature(resolve).bind()
+    except (TypeError, ValueError) as error:
+        raise TypeError(
+            "context_provider.resolve has an incompatible signature"
+        ) from error
+
+
+def _validate_fresh_owner_identity(
+    *,
+    context: CommandRouteContext,
+    document_state: DocumentState,
+    project: Project | None,
+    editing_session: TimelineEditSession | None,
+) -> None:
+    if not isinstance(document_state, DocumentState):
+        raise TypeError("document_session.state must be a DocumentState")
+    if project is not None and not isinstance(project, Project):
+        raise TypeError("document_session.current_project must be a Project or None")
+    if editing_session is not None and not isinstance(
+        editing_session,
+        TimelineEditSession,
+    ):
+        raise TypeError(
+            "document_session.timeline_edit_session must be a "
+            "TimelineEditSession or None"
+        )
+
+    editing = context.timeline_editing
+    preview = context.preview
+    export = context.export
+    if project is None:
+        if editing_session is not None or any(
+            value is not None for value in (editing, preview, export)
+        ):
+            raise ValueError("a context without an active document cannot include owners")
+        return
+
+    if document_state.status not in {
+        DocumentStatus.OPENING,
+        DocumentStatus.READY,
+        DocumentStatus.SAVING,
+        DocumentStatus.CLOSING,
+    }:
+        raise ValueError("an active document requires an active lifecycle status")
+    if any(
+        value is None
+        for value in (
+            document_state.session_id,
+            document_state.project_id,
+            document_state.timeline_id,
+        )
+    ):
+        raise ValueError("active document identity must be complete")
+    if project.id != document_state.project_id:
+        raise ValueError("Project identity does not match DocumentState")
+    if not any(
+        timeline.id == document_state.timeline_id for timeline in project.timelines
+    ):
+        raise ValueError("Timeline identity does not match the active Project")
+    if editing_session is None:
+        raise ValueError("an active document requires its TimelineEditSession")
+    if editing_session.project is not project:
+        raise ValueError("DocumentSession editing session must use the active Project")
+    if editing_session.timeline_id != document_state.timeline_id:
+        raise ValueError("DocumentSession editing session must use the active Timeline")
+
+    if document_state.status is DocumentStatus.READY and editing is None:
+        raise ValueError("READY active document requires timeline_editing")
+    if editing is not None:
+        if editing.project is not project:
+            raise ValueError("timeline_editing must use the active Project")
+        if editing.timeline_id != document_state.timeline_id:
+            raise ValueError("timeline_editing must use the active Timeline")
+        if editing.editing_session is not editing_session:
+            raise ValueError(
+                "timeline_editing must use the DocumentSession editing session"
+            )
+        if editing.av_preview is not preview:
+            raise ValueError(
+                "timeline_editing.av_preview must match the context preview"
+            )
+
+    if preview is not None:
+        if preview.project is not project:
+            raise ValueError("preview must use the active Project")
+        if preview.timeline_id != document_state.timeline_id:
+            raise ValueError("preview must use the active Timeline")
+
+    if export is not None:
+        expected_identities = {
+            "session_id": document_state.session_id,
+            "project_id": document_state.project_id,
+            "timeline_id": document_state.timeline_id,
+        }
+        for name, expected in expected_identities.items():
+            try:
+                actual = getattr(export, name)
+            except Exception as error:
+                raise TypeError(f"export must provide readable {name}") from error
+            _validate_identity(actual, f"export.{name}")
+            if actual != expected:
+                raise ValueError(f"export.{name} does not match the active document")
+
+
+def _observe_preview(
+    preview: AVPreviewCoordinator | None,
+) -> PreviewCommandObservation | None:
+    if preview is None:
+        return None
+    state = preview.state
+    return PreviewCommandObservation(
+        playback_status=state.playback_status,
+        requested_playing=state.requested_playing,
+        video_time=state.video_time,
+    )
+
+
+def _observe_export(
+    export: CommandExportPort | None,
+) -> ExportCommandObservation | None:
+    if export is None:
+        return None
+    observation = export.observe()
+    if not isinstance(observation, ExportCommandObservation):
+        raise TypeError("export.observe() must return ExportCommandObservation")
+    if observation.output_path is not None:
+        _absolute_path(observation.output_path, "export observation output_path")
+    return observation

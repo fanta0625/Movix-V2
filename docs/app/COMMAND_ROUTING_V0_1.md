@@ -3,10 +3,10 @@
 ## 1. 文档状态、范围与真实来源
 
 - 契约版本：`movix.command_routing.v0.1`。
-- 状态：Batch D2a已经锁定本计划Contract；Batch D2b1 internal foundation已经由纯Python实现和契约测试验证。
+- 状态：Batch D2a已经锁定本计划Contract；Batch D2b1 internal foundation与Batch D2b2a fresh context/snapshot runtime已经由纯Python实现和契约测试验证。
 - 计划owner module：`src/movix/app/command_router.py`。
 - 当前公共入口仍为82项唯一`movix.app`名称；本契约计划的23个名称在D2b2完整完成前都不是当前公共API，API地图与`movix.app.__all__`不得提前登记。
-- D2b1已经完成22个owner-module-only计划名称及私有28条classification、dispatch/continuation gate、New Project名称规范化和结构化result kernel；`CommandRouter`、真实owner route、post-handler projection及23项公共提交仍属于下一批D2b2。本文不能用于声称D2、完整`DocumentSession`、Qt产品壳或v0.12.2已经完成。
+- D2b1已经完成22个owner-module-only计划名称及私有28条classification、dispatch/continuation gate、New Project名称规范化和结构化result kernel；D2b2a又在owner module内建立仅支持构造与fresh `snapshot()`的非公开`CommandRouter`。`dispatch()`、`continue_pending()`、真实owner handler、continuation registry、post-handler projection及23项公共提交仍属于D2b2b至D2b2d。本文不能用于声称D2b2、D2、完整`DocumentSession`、Qt产品壳或v0.12.2已经完成。
 
 本文拥有Command Router的计划公开API、DTO/closed payload/result不变量、router生命周期与fresh gate、错误/pending语义、28条route、dialog/dirty/cancel、purpose-bound continuation、truth owner边界、测试矩阵及D2b1/D2b2/E拆分。DocumentSession生命周期与D1 command-state仍由[Document Lifecycle v0.1](DOCUMENT_LIFECYCLE_V0_1.md)拥有；当前公共导入面只以[Movix App Python API v0.1地图](APP_PYTHON_API_V0_1.md)和代码`movix.app.__all__`为准；阶段状态与下一步只以[PROJECT_CONTEXT](../PROJECT_CONTEXT.md)为准。
 
@@ -18,14 +18,15 @@
 | DocumentSession与D1 command-state行为 | `DOCUMENT_LIFECYCLE_V0_1.md`及已有契约测试 |
 | 当前实际公共导入面 | `movix.app.__all__`与`APP_PYTHON_API_V0_1.md` |
 | D2b1 internal foundation当前运行行为 | `src/movix/app/command_router.py`已有私有foundation代码与`tests/app/test_command_router.py`契约测试 |
-| D2b2 complete router当前运行行为 | 尚未实现；`CommandRouter`、真实owner route、continuation registry、post-handler projection及公共提交边界仍以本Contract为准 |
+| D2b2a snapshot runtime当前运行行为 | `src/movix/app/command_router.py`已有owner-module-only `CommandRouter`构造、fresh resolve/identity/observation/project与`snapshot()`代码，以及`tests/app/test_command_router.py`契约测试 |
+| D2b2b至D2b2d完整router当前运行行为 | 尚未实现；`dispatch()`、`continue_pending()`、真实owner handler、continuation registry、post-handler projection及公共提交边界仍以本Contract为准 |
 | 当前阶段状态和下一步 | `docs/PROJECT_CONTEXT.md` |
 
-D2保持纯Python，不导入Qt、PySide6或PyAV，也不让`movix.export`反向依赖`movix.app`。已经完成的D2b1只落实内部foundation，没有重新裁决任何字段、枚举、route、stale、dialog、dirty、continuation、owner或批次边界；D2b2仍须遵守这些已锁定语义。
+D2保持纯Python，不导入Qt、PySide6或PyAV，也不让`movix.export`反向依赖`movix.app`。已经完成的D2b1与D2b2a只落实内部foundation及snapshot runtime，没有重新裁决任何字段、枚举、route、stale、dialog、dirty、continuation、owner或批次边界；D2b2b至D2b2d仍须遵守这些已锁定语义。
 
 ## 2. D2计划公开API与准确签名
 
-Batch D2的owner module固定为`src/movix/app/command_router.py`。只有D2b2完整router、真实owner route和post-handler projection全部完成后，才一次性公开且只公开以下23个名称；D2a不创建这些名称，D2b1已在owner module中建立其中22个foundation名称但仍不公开，两个批次都未提前修改当前82项`movix.app.__all__`。D2b2同步API地图后，计划总数为`82 + 23 = 105`个唯一名称。
+Batch D2的owner module固定为`src/movix/app/command_router.py`。只有D2b2完整router、真实owner route和post-handler projection全部完成后，才一次性公开且只公开以下23个名称；D2b1已在owner module中建立其中22个foundation名称，D2b2a建立了仅有snapshot runtime的`CommandRouter`，但两者仍都不公开且未修改当前82项`movix.app.__all__`。D2b2d最终同步API地图后，计划总数为`82 + 23 = 105`个唯一名称。
 
 ```python
 class CommandResultStatus(str, Enum):
@@ -377,7 +378,7 @@ token由router在确认owner已经进入pending后用标准库`uuid4().hex`生�
 
 后续`tests/app/test_command_router.py`至少固定：
 
-1. 23个最终计划公开名称、所有DTO frozen/slots、严格bool/identity/revision/path/字段互斥、closed payload与result组合；D2b1从owner module直接验证尚未公开的foundation，D2b2才验证23项一次性加入`movix.app.__all__`及总数105；
+1. 23个最终计划公开名称、所有DTO frozen/slots、严格bool/identity/revision/path/字段互斥、closed payload与result组合；D2b1/D2b2a从owner module直接验证尚未公开的foundation与snapshot runtime，D2b2d才验证23项一次性加入`movix.app.__all__`及总数105；
 2. 全部28个CommandId逐项route classification，六个hidden命令无handler/effect；
 3. session stale、command revision stale，以及document revision单独变化不stale；
 4. stale/disabled/hidden/wrong payload/invalid continuation/owner缺失均无handler side effect并返回规定阶段的Snapshot；hidden加任意非cancel wrong payload稳定为`feature_unavailable`，普通dispatch带token为`command_continuation_invalid`，continuation带payload为`command_payload_invalid`；
@@ -398,9 +399,12 @@ token由router在确认owner已经进入pending后用标准库`uuid4().hex`生�
 
 D2负责invocation/result/payload校验、两次fresh stale gate、owner preflight、固定route、typed dialog/shell effect、错误映射和窄continuation correlation。E负责QAction复用、focus adapter、modal/native dialog、status tip本地化、composition root、私有export adapter、实际Panel/theme/About/Open Output/Close Application行为、QMainWindow/closeEvent与真实窗口smoke。D2纯Python不要求窗口smoke。
 
-D2b实施边界锁定为两个分别授权的批次；D2b1已经完成，D2b2是下一实施批次：
+D2b1已经完成；D2b2进一步拆为四个只控制实施长度、不改变最终公开行为的检查点：
 
-- **D2b1 internal router foundation（已完成）**：`command_router.py`中的22个计划enum、payload/result DTO与Protocol仍只存在于owner module；私有不可变route metadata完整覆盖28个CommandId，普通dispatch与continuation结构gate、合法cancel映射、New Project名称规范化和router result构造基础已经实现。定向测试365 passed，全量测试1419 passed、0 skipped；当前`movix.app.__all__`仍为82项，`CommandRouter`不存在，未执行真实Document/editing/preview/export mutation；
-- **D2b2 complete router and public submission**：实现完整`CommandRouter`、全部22个visible route和三类purpose-bound DocumentSession continuation，接入真实`DocumentSession`、`TimelineEditCoordinator`、`AVPreviewCoordinator`及test-local `CommandExportPort`。只有完整handler成功、owner error和post-handler projection测试通过后，才在同一批次把全部23个计划名称一次性加入`movix.app.__all__`，同步`APP_PYTHON_API_V0_1.md`、`PROJECT_CONTEXT.md`与阶段状态；产品私有export adapter与Qt仍留E。
+- **D2b1 internal router foundation（已完成）**：`command_router.py`中的22个计划enum、payload/result DTO与Protocol仍只存在于owner module；私有不可变route metadata完整覆盖28个CommandId，普通dispatch与continuation结构gate、合法cancel映射、New Project名称规范化和router result构造基础已经实现。该检查点定向测试365 passed、全量测试1419 passed且0 skipped，没有创建`CommandRouter`，也未执行真实Document/editing/preview/export mutation；当前`movix.app.__all__`仍为82项；
+- **D2b2a fresh context与snapshot runtime（已完成）**：owner module内的`CommandRouter`只实现构造期依赖检查、逐次fresh `resolve()`、Document/editing/preview/export identity复核、最小preview/export observation、注入的唯一`CommandStateCoordinator.project()`与`snapshot()`；不缓存某次context或owner，不存在`dispatch()`/`continue_pending()`，仍不公开。定向测试395 passed，全量测试1449 passed、0 skipped；
+- **D2b2b dispatch及16条非document route（下一批）**：实现普通dispatch的两次fresh gate及非document执行分支，但不提前实现document workflow或最终公共提交；
+- **D2b2c document create/open/save（未开始）**：实现New/Open/Save/Save As及document-switch continuation；
+- **D2b2d close/exit与公共提交（未开始）**：实现Close/Exit、剩余continuation与post-handler projection，完整D2b2验证通过后一次性把全部23个计划名称加入`movix.app.__all__`，同步`APP_PYTHON_API_V0_1.md`与阶段状态。产品私有export adapter与Qt仍留E。
 
-拆分理由是：计划新增23个公共名称与两个窄Protocol，一次覆盖22个visible route，同时包含router kernel、四类真实owner、dialog和continuation，并需要大量跨Document/editing/preview/export集成测试。`CommandRouteContext`使用具体Document/editing/preview owner，完整dispatch又必须调用真实handler并生成post-handler Snapshot，所以已经完成的D2b1没有暴露部分工作的公共`CommandRouter`。D2b2仍须单独授权；其完整完成前23个名称都不登记为当前API，也不得声称`CommandRouter`是当前公共可执行API或标记D2完成。
+拆分理由是：计划新增23个公共名称与两个窄Protocol，一次覆盖22个visible route，同时包含router kernel、四类真实owner、dialog和continuation，并需要大量跨Document/editing/preview/export集成测试。`CommandRouteContext`使用具体Document/editing/preview owner，完整dispatch又必须调用真实handler并生成post-handler Snapshot；因此D2b2a的`CommandRouter`只可从owner module定向导入，不能被描述为当前公共或完整router。D2b2完整完成前23个名称都不登记为当前API，也不得标记D2完成。
