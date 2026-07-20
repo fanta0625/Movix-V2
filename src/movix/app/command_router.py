@@ -651,7 +651,162 @@ class CommandRouter:
             )
         raise NotImplementedError(
             f"Command route {invocation.command_id.value} is not implemented "
-            "at the internal D2b2c1b1 checkpoint"
+            "at the internal D2b2c1b2 checkpoint"
+        )
+
+    def continue_pending(
+        self,
+        invocation: CommandInvocation,
+    ) -> CommandResult:
+        if not isinstance(invocation, CommandInvocation):
+            raise TypeError("invocation must be a CommandInvocation")
+
+        projection_a = self._fresh_projection()
+        gate = _continuation_invocation_gate(invocation, projection_a.snapshot)
+        if gate.result is not None:
+            return gate.result
+
+        continuation_id = invocation.continuation_id
+        if continuation_id is None:
+            raise AssertionError("continuation gate must require a token")
+        record = self._continuation_registry.get(continuation_id)
+        if not self._document_switch_continuation_matches(
+            invocation,
+            projection_a,
+            record,
+        ):
+            return _router_rejection(
+                invocation,
+                projection_a.snapshot,
+                _COMMAND_CONTINUATION_INVALID_CODE,
+                "Continuation token does not match a live document switch",
+            )
+
+        if record is None:
+            raise AssertionError("document switch correlation requires a record")
+        try:
+            owner_result = (
+                projection_a.context.document_session.continue_document_switch()
+            )
+        except DocumentSessionError as error:
+            projection_c = self._fresh_projection()
+            if (
+                error.code is DocumentSessionErrorCode.CHILD_CLOSE_PENDING
+                and self._document_switch_continuation_matches(
+                    invocation,
+                    projection_c,
+                    record,
+                )
+            ):
+                return self._continued_document_switch_pending_result(
+                    invocation,
+                    projection_c,
+                    record,
+                    error=error,
+                )
+            return _owner_error_result(invocation, projection_c.snapshot, error)
+
+        if not isinstance(owner_result, DocumentState):
+            raise TypeError(
+                "DocumentSession document switch continuation must return "
+                "DocumentState"
+            )
+        projection_c = self._fresh_projection()
+        if owner_result != projection_c.document_state:
+            raise RuntimeError(
+                "DocumentSession document switch continuation result does not "
+                "match the fresh projection"
+            )
+        if projection_c.document_state.status is DocumentStatus.OPENING:
+            if not self._document_switch_continuation_matches(
+                invocation,
+                projection_c,
+                record,
+            ):
+                raise RuntimeError(
+                    "DocumentSession document switch continuation returned "
+                    "OPENING without matching correlation"
+                )
+            return self._continued_document_switch_pending_result(
+                invocation,
+                projection_c,
+                record,
+            )
+        if projection_c.document_state.status is not DocumentStatus.READY:
+            raise RuntimeError(
+                "DocumentSession document switch continuation must project "
+                "OPENING or READY"
+            )
+        if not self._document_switch_record_matches_invocation(
+            invocation,
+            record,
+        ):
+            raise RuntimeError(
+                "Document switch continuation correlation changed before "
+                "terminal consumption"
+            )
+        del self._continuation_registry[continuation_id]
+        return CommandResult(
+            CommandResultStatus.EXECUTED,
+            invocation.command_id,
+            projection_c.snapshot,
+        )
+
+    def _document_switch_continuation_matches(
+        self,
+        invocation: CommandInvocation,
+        projection: _FreshCommandProjection,
+        record: _DocumentSwitchContinuationRecord | None,
+    ) -> bool:
+        if not self._document_switch_record_matches_invocation(
+            invocation,
+            record,
+        ):
+            return False
+        if record is None:
+            raise AssertionError("document switch correlation requires a record")
+        return (
+            record.session_id == projection.snapshot.session_id
+            and projection.document_state.status is DocumentStatus.OPENING
+            and projection.document_state.operation_id == record.operation_id
+        )
+
+    def _document_switch_record_matches_invocation(
+        self,
+        invocation: CommandInvocation,
+        record: _DocumentSwitchContinuationRecord | None,
+    ) -> bool:
+        continuation_id = invocation.continuation_id
+        return (
+            continuation_id is not None
+            and isinstance(record, _DocumentSwitchContinuationRecord)
+            and self._continuation_registry.get(continuation_id) is record
+            and record.continuation_id == continuation_id
+            and invocation.command_id
+            in {CommandId.DOCUMENT_NEW, CommandId.DOCUMENT_OPEN}
+            and record.command_id is invocation.command_id
+            and record.purpose is CommandContinuationKind.DOCUMENT_SWITCH
+        )
+
+    def _continued_document_switch_pending_result(
+        self,
+        invocation: CommandInvocation,
+        projection: _FreshCommandProjection,
+        record: _DocumentSwitchContinuationRecord,
+        *,
+        error: DocumentSessionError | None = None,
+    ) -> CommandResult:
+        return CommandResult(
+            CommandResultStatus.PENDING,
+            invocation.command_id,
+            projection.snapshot,
+            error=None if error is None else _owner_error(error),
+            continuation=CommandContinuation(
+                CommandContinuationKind.DOCUMENT_SWITCH,
+                invocation.command_id,
+                projection.snapshot.session_id,
+                record.continuation_id,
+            ),
         )
 
     def _dispatch_document_switch(
