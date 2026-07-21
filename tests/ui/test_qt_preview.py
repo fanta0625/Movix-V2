@@ -23,11 +23,13 @@ pytestmark = pytest.mark.skipif(
 def test_qt_preview_boundary_does_not_resolve_or_map_source_time() -> None:
     qt_root = Path(__file__).resolve().parents[2] / "src" / "movix" / "ui" / "qt"
     # The v0.10.3 audio adapter consumes an already-resolved app request; the
-    # legacy v0.9 preview UI must still not resolve Timeline truth itself.
+    # private command-action projection consumes command snapshots rather than
+    # preview truth. The legacy v0.9 preview UI must still not resolve Timeline
+    # truth itself.
     source = "\n".join(
         path.read_text(encoding="utf-8")
         for path in qt_root.glob("*.py")
-        if path.name != "audio_playback.py"
+        if path.name not in {"audio_playback.py", "command_actions.py"}
     )
 
     assert "resolve_video_at" not in source

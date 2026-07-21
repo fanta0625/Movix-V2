@@ -4,7 +4,7 @@
 
 - 契约版本：`movix.document_lifecycle.v0.1`。
 - 设计阶段：Movix v2 v0.12.2 实现前设计评审。
-- 状态：本契约已于2026-07-17经用户审阅通过，新工程`FrameRate(30, 1)`政策已确认；DocumentSession本体的Batch A至C2c及D1/D2既有分批状态保持。D2b2d3已完成完整Router审计与一次性公共提交，D2b2d、完整D2b2c、D2b2与D2已完成。E1a已锁定 private Session Runtime Owner Handoff 的受限方案 A，E1b已完成其 private runtime provider/bundle、fresh READY handoff、一次性 preview binding seam 与纯 Python/Router 回归；E2a已完成Timeline primary Clip selection与drag-active只读Qt观察信号，E2b1已完成私有Qt interaction adapter。E2b其余QAction/dialog、composition root、Qt产品壳、完整DocumentSession、v0.12.2和v0.12仍未完成，后续必须返回战略总对话重新拆分和授权。
+- 状态：本契约已于2026-07-17经用户审阅通过，新工程`FrameRate(30, 1)`政策已确认；DocumentSession本体的Batch A至C2c及D1/D2既有分批状态保持。D2b2d3已完成完整Router审计与一次性公共提交，D2b2d、完整D2b2c、D2b2与D2已完成。E1a已锁定 private Session Runtime Owner Handoff 的受限方案 A，E1b已完成其 private runtime provider/bundle、fresh READY handoff、一次性 preview binding seam 与纯 Python/Router 回归；E2a已完成Timeline primary Clip selection与drag-active只读Qt观察信号，E2b1已完成私有Qt interaction adapter，E2b2a已完成私有QAction registry、reason中文投影与revision防陈旧投影。Router dispatch、dialog、composition root、Qt产品壳、完整DocumentSession、v0.12.2和v0.12仍未完成，后续必须返回战略总对话重新拆分和授权。
 - 公共入口：`movix.app`；storage实际类型见第7.1节，Batch B1/B2a/B2b/C1/C2a/C2b/C2c1实际生命周期类型和方法见第4、8.2至8.6、9节，C2c2没有新增公开类型或方法，D1b的10个command-state公开类型见第10节。Command Routing契约第2节列出的23项Router API已一次性公开，`movix.app.__all__`当前为105个唯一名称，`CommandRouter`可从`movix.app`导入。后续批次不得借公共Router提前声称产品私有export adapter、Qt产品壳、shell effect实际执行或recovery能力已经存在。
 - 前置契约：Project JSON v0.2、editing history、A/V preview coordination、export coordination。
 
@@ -642,7 +642,7 @@ playback.previous_frame
 playback.next_frame
 ```
 
-其余22项是当前command-state可见能力基线，D1b的baseline fixture必须把它们全部传入；这只固定projection visibility，不声称D2b2 handler或E阶段QAction已经实现。特定测试composition可以显式传入更小子集验证hidden规则，但产品composition不得无说明隐藏已实现能力。
+其余22项是当前command-state可见能力基线，D1b的baseline fixture必须把它们全部传入；E2b2a已为这22项建立私有QAction registry，但这不声称menu、toolbar、Router dispatch、dialog或完整shortcut反馈已经实现。特定测试composition可以显式传入更小子集验证hidden规则，但产品composition不得无说明隐藏已实现能力。
 
 不得提前增加`media.import`、`media.add`、`media.relink`、preferences或diagnostics/logs identity；未来能力上线必须先修改本契约和对应测试，不能只向enum追加字符串。
 
@@ -692,6 +692,14 @@ modal、Panel、theme和canvas仍分别由未来真实dialog transaction、shell
 
 最小selection派生规则固定为：选中项不存在时为stale；存在且未link时command target key为`("clip", clip_id)`；存在且属于`AVClipLink`时key为`("av_link", link.id)`，点击video或audio member都得到同一执行target。Split合法性只检查当前`PreviewCommandObservation.video_time`是否满足选中Clip（linked pair两成员range相同）的`timeline_range.start < video_time < timeline_range.end`；边界点、range外、stale selection或无preview均不合法。
 
+#### 10.3.3 E2b2a Qt Command Action Registry（已完成，私有）
+
+`src/movix/ui/qt/command_actions.py`中的`_QtCommandActionRegistry`是产品命令专用的私有Qt投影层，不进入`movix.ui.qt.__all__`或任何app公共API。它只从`movix.app`公共入口导入`CommandId`、`CommandReasonCode`、`CommandState`与`CommandStateSnapshot`，并只为第10.2节当前可见的22个CommandId创建一个且仅一个由registry拥有的`QAction`。六个当前hidden CommandId、Import、Preferences、Diagnostics、Relink及任何未来能力都没有产品QAction；`action_for(command_id)`只接受`CommandId`，返回生命周期内同一对象或对未注册的合法ID报`KeyError`，绝不从显示文字反查identity。
+
+registry不读取或保存Widget tree、Core、DocumentSession、editing、preview、export、interaction adapter或任何owner状态；它不导入或调用Router/Invocation、不会构造invocation、dialog、effect或continuation。QAction的`triggered`只通过私有`command_triggered`信号发送一次纯`CommandId`。checkable action在Qt自行toggle后，registry会先恢复最近成功snapshot的`checked`再发送信号；QAction的enabled/shortcut从不是Router授权，后续执行层仍必须以fresh Router gate为准。
+
+registry创建后先保持所有action不可见且disabled，直到首次成功投影；没有平行`QShortcut`路径。`close()`幂等断开每个action的内部trigger连接并令action不可用，不创建timer、thread或后台资源。当前尚无menu、toolbar、dispatch/result driver、disabled shortcut状态栏反馈或真实产品窗口；其中快捷键尝试的反馈明确留给后续trigger/result driver，不能将本registry宣称为完整shortcut体验。
+
 ### 10.4 CommandReasonCode全集与语义
 
 `CommandReasonCode`成员名与value固定如下，共25项；不得在D1b自行增加code：
@@ -723,6 +731,40 @@ modal、Panel、theme和canvas仍分别由未来真实dialog transaction、shell
 | `EXPORT_OUTPUT_UNAVAILABLE` | `export_output_unavailable` | 没有当前真实成功receipt output |
 | `FEATURE_UNAVAILABLE` | `feature_unavailable` | capability未实现且command hidden；不得作为普通业务状态兜底 |
 | `COMMAND_STATE_STALE` | `command_state_stale` | D2 invocation的session/command revision已陈旧；D1 projection不以此禁用当前snapshot |
+
+#### 10.4.1 E2b2a QAction禁用原因中文投影（已完成）
+
+registry集中维护下列稳定中文文案；它只消费结构化`CommandReasonCode`，不解析Router error message、异常文本或英文message。visible disabled state若未来带有非空且去除空白后仍非空的`user_text`，该值已被视为明确本地化覆盖；空白`user_text`仍回退此表。当前D1 coordinator固定生成`user_text=None`，本批不改变它。
+
+| `CommandReasonCode` | QAction tooltip/status tip 中文文案 |
+| --- | --- |
+| `NO_DOCUMENT` | 请先新建或打开工程 |
+| `DOCUMENT_CLOSED` | 工程已关闭，请新建或打开工程 |
+| `DOCUMENT_OPENING` | 正在打开工程，请稍候 |
+| `DOCUMENT_SAVING` | 正在保存工程，请稍候 |
+| `DOCUMENT_CLOSING` | 正在关闭工程，请稍候 |
+| `DOCUMENT_CLEAN` | 工程没有需要保存的更改 |
+| `DOCUMENT_SAVE_AS_REQUIRED` | 请使用“另存为”选择新位置 |
+| `MODAL_ACTIVE` | 请先完成当前对话框 |
+| `TIMELINE_DRAG_ACTIVE` | 请先完成当前拖拽 |
+| `EXPORT_ACTIVE` | 请先完成或取消当前导出 |
+| `EXPORT_JOB_ACTIVE` | 已有导出任务正在进行 |
+| `EXPORT_JOB_INACTIVE` | 当前没有可取消的导出任务 |
+| `NO_SELECTION` | 请先选择一个可编辑的片段 |
+| `FOCUS_OUTSIDE_SCOPE` | 请将焦点切换到可操作区域 |
+| `NOTHING_TO_UNDO` | 没有可撤销的操作 |
+| `NOTHING_TO_REDO` | 没有可重做的操作 |
+| `PREVIEW_CLOSED` | 请先打开工程预览 |
+| `PREVIEW_ERROR` | 预览出错，请重试预览 |
+| `PREVIEW_RETRY_UNAVAILABLE` | 当前预览无需重试 |
+| `TIMELINE_EMPTY` | 时间轴为空，请先添加片段 |
+| `CANVAS_UNSELECTED` | 请先选择导出画布 |
+| `EXPORT_RETRY_UNAVAILABLE` | 当前没有可重试的导出 |
+| `EXPORT_OUTPUT_UNAVAILABLE` | 当前没有可打开的导出文件 |
+| `FEATURE_UNAVAILABLE` | 当前功能暂不可用 |
+| `COMMAND_STATE_STALE` | 命令状态已更新，请重试 |
+
+所有disabled action必须用同一条文案设置tooltip和status tip。重新投影为enabled时，registry会清除已设置的禁用原因；Qt对空tooltip按自身规则回退显示action text不构成保留旧原因。hidden action同时为不可见和disabled，因此也不会从其action shortcut触发。
 
 ### 10.5 确定性precedence
 
@@ -834,6 +876,18 @@ PAUSED/SEEKING/BUFFERING/PLAYING          -> READY
 - preview generation、device epoch、连续`position/video_time`、visual/frame/error payload、buffer、submitted range、worker、dropped frame、diagnostics，以及normalized READY组内的原始transport phase变化；只有normalized mode、requested playing或Split最终合法性变化才进入key；`video_time`本身不直接比较；
 - export progress、phase、error message/diagnostics和backend状态细节；只有门禁bool及active/retry/output执行target变化才进入key。
 
+#### 10.8.1 E2b2a QAction snapshot application（已完成）
+
+`_QtCommandActionRegistry.apply_snapshot(snapshot) -> bool`只接受真实`CommandStateSnapshot`。在修改任何QAction前，它必须验证完整28项规范顺序的snapshot及所有`CommandState`字段，并为当前22项先计算完整presentation；校验或计算失败时所有action保持此前状态。每个已注册action的`visible`、`enabled`和checkable action的`checked`只来自同CommandId的state，非checkable action固定不checkable；registry不参考Widget、action当前checked、Project或任何owner状态重新计算。
+
+registry只记录最近一次**成功**应用的`command_revision`与完整action presentation，绝不自行推进、伪造或重置revision：
+
+1. 首次或更高revision完整应用并返回`True`；
+2. 更小revision不修改任一action并返回`False`；
+3. 相同revision且全部action presentation一致时幂等返回`False`；`document_revision`单独变化不影响这个判断；
+4. 相同revision但任一`visible`、`enabled`、`reason_code`、effective disabled text或`checked`不同，属于上游契约违约，必须在任何修改前fail-fast；
+5. disabled action同时以同一条第10.4.1节文案设置tooltip/status tip；enabled action清除旧禁用原因；hidden action仍同时不可见、disabled且不能由其shortcut触发。
+
 ### 10.9 D1、D2与E阶段边界
 
 - **D1a（已完成）**：只锁定本文与阶段计划，不实现Python、不新增测试、不修改公共导出；
@@ -856,7 +910,8 @@ PAUSED/SEEKING/BUFFERING/PLAYING          -> READY
 - **D2b2d3（已完成；D2b2d、完整D2b2c、D2b2与D2整体完成）**：完整审计确认28条route、三类document continuation、fresh gate、owner/error/pending及依赖边界；23项Router API已一次性公开，公共入口为105项唯一名称，Router内部checkpoint为0；
 - **E2a（已完成）**：只在既有`TimelineScene`/`TimelineView`落实第10.3.1节的primary Clip selection与drag-active只读观察信号及Qt offscreen回归；没有创建`CommandInteractionContext` provider、Router接线、QAction、dialog、focus/modal/Panel/theme observer、Canvas/Export接线或Qt continuation timer，也没有改变任何app/Core/editing运行行为或公共导出。
 - **E2b1（已完成）**：第10.3.2节的私有Qt interaction adapter已把E2a primary selection/drag、QApplication focus和外部窄provider组装为每次fresh的`CommandInteractionContext`，但没有接入Router、QAction或产品composition，也没有改变app公共API。
-- **E2b其余范围（后续单独授权）**：实现QAction、dialogs、本地化`user_text`、composition root与产品窗口。QAction只消费snapshot；Qt只能提交focus、modal、drag、最小selection与Panel/theme checked observation；canvas方向只能通过`SelectCanvas`/preset intent进入app，Qt不能直接提交`canvas_preset_selected`。composition root从未来app-owned `CanvasSessionState`读取canvas gate；该state及共享preset具体实现仍属于后续v0.12.3授权范围。Qt也不能提交或伪造dirty、can_undo/can_redo、export active/retry/output、preview status或Project/Clip/link/Split合法性。
+- **E2b2a（已完成）**：第10.3.3、10.4.1与10.8.1节的私有registry为固定22项可见CommandId创建唯一QAction，集中投影中文disabled reason、visible/enabled/checked与revision防陈旧规则，并且只发送纯`CommandId`。它未接入Router、dialog、menu、toolbar、status bar、shell effect或产品composition，也没有改变app公共API。
+- **E2b其余范围（后续单独授权）**：实现trigger/result dispatch driver、dialogs、menu/toolbar、disabled shortcut反馈、composition root与产品窗口；未来若需要上游提供`user_text`，仍须在D1契约内单独授权。Qt只能提交focus、modal、drag、最小selection与Panel/theme checked observation；canvas方向只能通过`SelectCanvas`/preset intent进入app，Qt不能直接提交`canvas_preset_selected`。composition root从未来app-owned `CanvasSessionState`读取canvas gate；该state及共享preset具体实现仍属于后续v0.12.3授权范围。Qt也不能提交或伪造dirty、can_undo/can_redo、export active/retry/output、preview status或Project/Clip/link/Split合法性。
 
 D2 stale时返回`command_state_stale`与最新Snapshot且无副作用。QFileDialog检查、QAction enabled、shortcut context、旧snapshot或UI label都不能替代D2 preflight；同一CommandId从menu、toolbar或shortcut进入同一路由。D2不得建立generic command bus、plugin framework、handler registry扩展协议或通用dialog状态机，E不得把QWidget/QAction变成业务真相。
 
@@ -866,7 +921,7 @@ D1由唯一`CommandStateCoordinator`负责纯command-state projection，不执�
 
 一个应用生命周期只创建一个`CommandStateCoordinator`和一个长期`CommandRouter`。stale identity固定为`session_id + command_revision`，`document_revision`只用于关联与诊断；router不缓存旧Project、editing、preview或export owner，每次都通过provider重新解析fresh context并复核真实owner，owner自身仍拥有最终事务与合法性边界。
 
-D2b1至D2b2d2b既有完成范围保持；D2b2d3已完成最终审计、公共导入与API地图同步。当前`movix.app`公共入口为105项唯一名称，`CommandRouter`可从`movix.app`导入；D2b2d、完整D2b2c、D2b2和D2已完成。E2a与E2b1已完成Timeline primary selection/drag、focus与外部窄provider到fresh私有`CommandInteractionContext`的观察组装，但未接入Router或QAction。完整`DocumentSession`、产品私有export adapter、E2b其余QAction/dialog、composition root、`QMainWindow.closeEvent`、shell effect实际执行、Qt产品壳及v0.12.2仍未完成。
+D2b1至D2b2d2b既有完成范围保持；D2b2d3已完成最终审计、公共导入与API地图同步。当前`movix.app`公共入口为105项唯一名称，`CommandRouter`可从`movix.app`导入；D2b2d、完整D2b2c、D2b2和D2已完成。E2a/E2b1已完成Timeline primary selection/drag、focus与外部窄provider到fresh私有`CommandInteractionContext`的观察组装；E2b2a已完成只消费snapshot的私有QAction registry，但仍未接入Router。完整`DocumentSession`、产品私有export adapter、dispatch/result driver、dialog、menu/toolbar、composition root、`QMainWindow.closeEvent`、shell effect实际执行、Qt产品壳及v0.12.2仍未完成。
 
 ## 11. 新工程 edit rate 产品政策
 
@@ -1120,7 +1175,7 @@ Windows和至少一个Linux开发环境的真实窗口smoke仍是v0.12最终门�
 
 停止条件：
 
-1. Batch D2b2c0a契约锁定、D2b2c0b四入口storage异常出口、D2b2c1a Save/Save As、D2b2c1b New/Open与DOCUMENT_SWITCH、D2b2d1 Close/CLOSE_PROJECT、D2b2d2a Exit普通dispatch、D2b2d2b EXIT_APPLICATION continuation及D2b2d3最终审计/公共提交均已完成。后续不得未经授权进入Qt/E阶段产品壳、QAction/`QMainWindow.closeEvent`与recovery；
+1. Batch D2b2c0a契约锁定、D2b2c0b四入口storage异常出口、D2b2c1a Save/Save As、D2b2c1b New/Open与DOCUMENT_SWITCH、D2b2d1 Close/CLOSE_PROJECT、D2b2d2a Exit普通dispatch、D2b2d2b EXIT_APPLICATION continuation及D2b2d3最终审计/公共提交均已完成。E2a/E2b1/E2b2a的私有观察与QAction投影检查点也已完成；后续不得未经授权进入dispatch driver、dialog、menu/toolbar、产品壳、`QMainWindow.closeEvent`与recovery；
 2. 实现需要Qt直接读写Project JSON、设置dirty boolean或计算frame/source/PTS/sample/encoding；
 3. Save或Save As无法做到verified sibling temp +明确atomic publication，或失败会推进baseline/覆盖旧文件；
 4. history cursor被当作完整dirty truth；
@@ -1132,4 +1187,4 @@ Windows和至少一个Linux开发环境的真实窗口smoke仍是v0.12最终门�
 
 DocumentSession、完整dirty、原子保存、工程切换、command-state、identity/stale、模块边界和验收场景已经收敛并通过对应批次设计锁定；Command Router计划API与行为由独立[Command Routing v0.1](COMMAND_ROUTING_V0_1.md)契约拥有。新工程固定30/1已经确认为产品政策；v0.12.3 Add to Timeline必须按第11.4节显式复用既有Core conform契约。
 
-设计评审门槛已经满足。DocumentSession本体至C2c、D1 command-state及D2全部完成范围保持。D2b2d3已完成最终Router审计与一次性公共提交；Save/Save As成功后仍由调用方以最新identity重新调用Exit，dialog Cancel仍不调用app。D2b2d、完整D2b2c、D2b2和D2可标记完成；E2a与E2b1已完成Timeline primary selection/drag-active、focus与窄provider到fresh私有context的观察边界。E2b其余QAction、Qt产品壳、`QMainWindow.closeEvent`、shell effect实际执行、完整DocumentSession及其余v0.12.2行为仍须后续明确授权和实施；Canvas/Export阶段归属与Qt continuation timer仍未决。
+设计评审门槛已经满足。DocumentSession本体至C2c、D1 command-state及D2全部完成范围保持。D2b2d3已完成最终Router审计与一次性公共提交；Save/Save As成功后仍由调用方以最新identity重新调用Exit，dialog Cancel仍不调用app。D2b2d、完整D2b2c、D2b2和D2可标记完成；E2a/E2b1已完成Timeline primary selection/drag-active、focus与窄provider到fresh私有context的观察边界，E2b2a已完成私有QAction snapshot/reason投影。E2b其余dispatch driver/dialog、Qt产品壳、`QMainWindow.closeEvent`、shell effect实际执行、完整DocumentSession及其余v0.12.2行为仍须后续明确授权和实施；Canvas/Export阶段归属与Qt continuation timer仍未决。
