@@ -123,6 +123,314 @@ class QtTimelineViewerSmokeTests(TestCase):
         self.assertFalse(subtitle_item.isSelected())
         self.assertEqual(scenario.project.to_dict(), before_project)
 
+    def test_scene_selection_signal_emits_only_primary_changes_after_feedback(
+        self,
+    ) -> None:
+        self._ensure_app()
+
+        from PySide6.QtCore import QPointF
+
+        from movix.ui.qt import TimelineScene
+
+        _, view_model = self._make_view_model_with_clips()
+        scene = TimelineScene(view_model)
+        items = _clip_items_by_id(scene)
+        observed: list[tuple[object, object, bool, bool]] = []
+        scene.selected_clip_id_changed.connect(
+            lambda clip_id: observed.append(
+                (
+                    clip_id,
+                    scene.selected_clip_id,
+                    items["clip-video"].is_clip_selected,
+                    items["clip-subtitle"].is_clip_selected,
+                )
+            )
+        )
+
+        scene.select_clip("clip-video")
+        scene.select_clip("clip-video")
+        scene.select_at(items["clip-subtitle"].sceneBoundingRect().center())
+        scene.select_at(QPointF(1, 1))
+        scene.clear_clip_selection()
+
+        self.assertEqual(
+            observed,
+            [
+                ("clip-video", "clip-video", True, False),
+                ("clip-subtitle", "clip-subtitle", False, True),
+                (None, None, False, False),
+            ],
+        )
+        self.assertTrue(
+            all(clip_id is None or type(clip_id) is str for clip_id, *_ in observed)
+        )
+
+    def test_linked_selection_signal_retains_clicked_primary_clip_id(self) -> None:
+        self._ensure_app()
+
+        from movix.ui.qt import TimelineScene
+
+        scenario = make_linked_av_scenario()
+        view_model = TimelineViewModel.from_timeline(
+            scenario.project.get_timeline("timeline-1")
+        )
+        scene = TimelineScene(view_model)
+        items = _clip_items_by_id(scene)
+        observed: list[tuple[object, object, bool, bool]] = []
+        scene.selected_clip_id_changed.connect(
+            lambda clip_id: observed.append(
+                (
+                    clip_id,
+                    scene.selected_clip_id,
+                    items["clip-video-left"].is_clip_selected,
+                    items["clip-audio-left"].is_clip_selected,
+                )
+            )
+        )
+
+        scene.select_clip("clip-video-left")
+        scene.select_clip("clip-audio-left")
+
+        self.assertEqual(
+            observed,
+            [
+                ("clip-video-left", "clip-video-left", True, True),
+                ("clip-audio-left", "clip-audio-left", True, True),
+            ],
+        )
+
+    def test_drag_active_signal_emits_once_per_drag_and_zero_delta_release(
+        self,
+    ) -> None:
+        self._ensure_app()
+
+        from movix.ui.qt import TimelineScene
+
+        _, view_model = self._make_view_model_with_clips()
+        scene = TimelineScene(view_model)
+        clip_item = _clip_items_by_id(scene)["clip-video"]
+        center = clip_item.sceneBoundingRect().center()
+        observed: list[tuple[bool, bool]] = []
+        intents: list[object] = []
+        scene.drag_active_changed.connect(
+            lambda active: observed.append((active, scene.has_active_drag))
+        )
+        scene.move_intent_created.connect(intents.append)
+        scene.trim_start_intent_created.connect(intents.append)
+        scene.trim_end_intent_created.connect(intents.append)
+
+        self.assertTrue(scene.handle_mouse_press(center))
+        self.assertTrue(scene.handle_mouse_move(center))
+        self.assertTrue(scene.handle_mouse_move(center))
+        self.assertIsNone(scene.handle_mouse_release(center))
+
+        self.assertEqual(observed, [(True, True), (False, False)])
+        self.assertTrue(all(type(active) is bool for active, _ in observed))
+        self.assertEqual(intents, [])
+
+    def test_drag_inactive_signal_precedes_move_and_trim_intents(self) -> None:
+        self._ensure_app()
+
+        from PySide6.QtCore import QPointF
+
+        from movix.ui.qt import TimelineScene
+
+        _, view_model = self._make_view_model_with_clips()
+        for intent_kind in ("move", "trim_start", "trim_end"):
+            scene = TimelineScene(view_model)
+            scene.select_clip("clip-video")
+            clip_item = _clip_items_by_id(scene)["clip-video"]
+            rect = clip_item.sceneBoundingRect()
+            if intent_kind == "move":
+                press_pos = rect.center()
+                release_pos = _offset(press_pos, 40)
+            elif intent_kind == "trim_start":
+                press_pos = QPointF(rect.left() + 1, rect.center().y())
+                release_pos = _offset(press_pos, 40)
+            else:
+                press_pos = QPointF(rect.right() - 1, rect.center().y())
+                release_pos = _offset(press_pos, -40)
+
+            order: list[tuple[object, ...]] = []
+            scene.drag_active_changed.connect(
+                lambda active, current_scene=scene: order.append(
+                    ("drag", active, current_scene.has_active_drag)
+                )
+            )
+            scene.move_intent_created.connect(
+                lambda intent: order.append(("move", intent))
+            )
+            scene.trim_start_intent_created.connect(
+                lambda intent: order.append(("trim_start", intent))
+            )
+            scene.trim_end_intent_created.connect(
+                lambda intent: order.append(("trim_end", intent))
+            )
+
+            self.assertTrue(scene.handle_mouse_press(press_pos))
+            self.assertTrue(scene.handle_mouse_move(release_pos))
+            self.assertIsNotNone(scene.handle_mouse_release(release_pos))
+
+            self.assertEqual(order[0], ("drag", True, True))
+            self.assertEqual(order[1], ("drag", False, False))
+            self.assertEqual(
+                [event[0] for event in order],
+                ["drag", "drag", intent_kind],
+            )
+
+    def test_clear_selection_cancels_drag_before_primary_clear_without_intent(
+        self,
+    ) -> None:
+        self._ensure_app()
+
+        from movix.ui.qt import TimelineScene
+
+        _, view_model = self._make_view_model_with_clips()
+        scene = TimelineScene(view_model)
+        clip_item = _clip_items_by_id(scene)["clip-video"]
+        center = clip_item.sceneBoundingRect().center()
+        order: list[tuple[object, ...]] = []
+        intents: list[object] = []
+        scene.drag_active_changed.connect(
+            lambda active: order.append(("drag", active, scene.has_active_drag))
+        )
+        scene.selected_clip_id_changed.connect(
+            lambda clip_id: order.append(
+                (
+                    "selection",
+                    clip_id,
+                    scene.selected_clip_id,
+                    clip_item.is_clip_selected,
+                )
+            )
+        )
+        scene.move_intent_created.connect(intents.append)
+        scene.trim_start_intent_created.connect(intents.append)
+        scene.trim_end_intent_created.connect(intents.append)
+
+        scene.select_clip("clip-video")
+        order.clear()
+        self.assertTrue(scene.handle_mouse_press(center))
+        self.assertTrue(scene.handle_mouse_move(_offset(center, 40)))
+        order.clear()
+
+        scene.clear_clip_selection()
+
+        self.assertEqual(
+            order,
+            [
+                ("drag", False, False),
+                ("selection", None, None, False),
+            ],
+        )
+        self.assertEqual(intents, [])
+
+    def test_render_clears_observations_once_and_idle_render_is_silent(self) -> None:
+        self._ensure_app()
+
+        from movix.ui.qt import TimelineScene
+
+        _, view_model = self._make_view_model_with_clips()
+        scene = TimelineScene(view_model)
+        clip_item = _clip_items_by_id(scene)["clip-video"]
+        center = clip_item.sceneBoundingRect().center()
+        observed: list[tuple[object, ...]] = []
+        intents: list[object] = []
+        scene.drag_active_changed.connect(
+            lambda active: observed.append(("drag", active, scene.has_active_drag))
+        )
+        scene.selected_clip_id_changed.connect(
+            lambda clip_id: observed.append(
+                ("selection", clip_id, scene.selected_clip_id)
+            )
+        )
+        scene.move_intent_created.connect(intents.append)
+        scene.trim_start_intent_created.connect(intents.append)
+        scene.trim_end_intent_created.connect(intents.append)
+
+        scene.select_clip("clip-video")
+        self.assertTrue(scene.handle_mouse_press(center))
+        observed.clear()
+
+        scene.set_view_model(view_model)
+
+        self.assertEqual(
+            observed,
+            [
+                ("drag", False, False),
+                ("selection", None, None),
+            ],
+        )
+        self.assertEqual(intents, [])
+        self.assertFalse(scene.has_active_drag)
+        self.assertIsNone(scene.selected_clip_id)
+
+        scene.set_view_model(view_model)
+
+        self.assertEqual(
+            observed,
+            [
+                ("drag", False, False),
+                ("selection", None, None),
+            ],
+        )
+
+    def test_view_forwards_scene_observation_signals_once(self) -> None:
+        self._ensure_app()
+
+        from movix.ui.qt import TimelineView
+
+        _, view_model = self._make_view_model_with_clips()
+        view = TimelineView(view_model)
+        scene = view.timeline_scene
+        scene_selected: list[object] = []
+        scene_drag: list[bool] = []
+        view_selected: list[tuple[object, object]] = []
+        view_drag: list[tuple[bool, bool]] = []
+        scene.selected_clip_id_changed.connect(scene_selected.append)
+        scene.drag_active_changed.connect(scene_drag.append)
+        view.selected_clip_id_changed.connect(
+            lambda clip_id: view_selected.append(
+                (clip_id, view.timeline_scene.selected_clip_id)
+            )
+        )
+        view.drag_active_changed.connect(
+            lambda active: view_drag.append(
+                (active, view.timeline_scene.has_active_drag)
+            )
+        )
+
+        scene.select_clip("clip-video")
+        clip_item = _clip_items_by_id(scene)["clip-video"]
+        center = clip_item.sceneBoundingRect().center()
+        self.assertTrue(scene.handle_mouse_press(center))
+        self.assertTrue(scene.handle_mouse_move(_offset(center, 40)))
+        self.assertIsNotNone(scene.handle_mouse_release(_offset(center, 40)))
+        scene.clear_clip_selection()
+
+        self.assertEqual(scene_selected, ["clip-video", None])
+        self.assertEqual(view_selected, [("clip-video", "clip-video"), (None, None)])
+        self.assertEqual(scene_drag, [True, False])
+        self.assertEqual(view_drag, [(True, True), (False, False)])
+        self.assertTrue(
+            all(clip_id is None or type(clip_id) is str for clip_id in scene_selected)
+        )
+        self.assertTrue(all(type(active) is bool for active in scene_drag))
+
+        view.set_view_model(view_model)
+        view.timeline_scene.select_clip("clip-video")
+
+        self.assertEqual(scene_selected, ["clip-video", None, "clip-video"])
+        self.assertEqual(
+            view_selected,
+            [
+                ("clip-video", "clip-video"),
+                (None, None),
+                ("clip-video", "clip-video"),
+            ],
+        )
+        view.close()
+
     def test_unselected_clip_press_can_select_and_drag_same_gesture(self) -> None:
         app = self._ensure_app()
         self.assertIsNotNone(app)
@@ -288,10 +596,15 @@ class QtTimelineViewerSmokeTests(TestCase):
         view.show()
         app.processEvents()
 
+        selected_payloads: list[object] = []
+        view.selected_clip_id_changed.connect(selected_payloads.append)
         clip_items = _clip_items_by_id(view.timeline_scene)
         video_center = view.mapFromScene(
             clip_items["clip-video"].sceneBoundingRect().center()
         )
+
+        view.timeline_scene.select_clip("clip-video")
+        view.timeline_scene.clear_clip_selection()
 
         QTest.mouseClick(
             view.viewport(),
@@ -310,6 +623,10 @@ class QtTimelineViewerSmokeTests(TestCase):
         )
 
         self.assertIsNone(view.timeline_scene.selected_clip_id)
+        self.assertEqual(
+            selected_payloads,
+            ["clip-video", None, "clip-video", None],
+        )
         view.close()
 
     def test_gutter_click_jitter_does_not_pan_or_hide_track_items(self) -> None:

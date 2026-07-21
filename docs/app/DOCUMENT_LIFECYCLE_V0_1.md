@@ -4,7 +4,7 @@
 
 - 契约版本：`movix.document_lifecycle.v0.1`。
 - 设计阶段：Movix v2 v0.12.2 实现前设计评审。
-- 状态：本契约已于2026-07-17经用户审阅通过，新工程`FrameRate(30, 1)`政策已确认；DocumentSession本体的Batch A至C2c及D1/D2既有分批状态保持。D2b2d3已完成完整Router审计与一次性公共提交，D2b2d、完整D2b2c、D2b2与D2已完成。E1a已锁定 private Session Runtime Owner Handoff 的受限方案 A，E1b已完成其 private runtime provider/bundle、fresh READY handoff、一次性 preview binding seam 与纯 Python/Router 回归；Qt产品壳、完整DocumentSession、v0.12.2和v0.12仍未完成，后续必须返回战略总对话重新拆分和授权。
+- 状态：本契约已于2026-07-17经用户审阅通过，新工程`FrameRate(30, 1)`政策已确认；DocumentSession本体的Batch A至C2c及D1/D2既有分批状态保持。D2b2d3已完成完整Router审计与一次性公共提交，D2b2d、完整D2b2c、D2b2与D2已完成。E1a已锁定 private Session Runtime Owner Handoff 的受限方案 A，E1b已完成其 private runtime provider/bundle、fresh READY handoff、一次性 preview binding seam 与纯 Python/Router 回归；E2a已完成Timeline primary Clip selection与drag-active只读Qt观察信号。E2b完整Qt interaction adapter、Qt产品壳、完整DocumentSession、v0.12.2和v0.12仍未完成，后续必须返回战略总对话重新拆分和授权。
 - 公共入口：`movix.app`；storage实际类型见第7.1节，Batch B1/B2a/B2b/C1/C2a/C2b/C2c1实际生命周期类型和方法见第4、8.2至8.6、9节，C2c2没有新增公开类型或方法，D1b的10个command-state公开类型见第10节。Command Routing契约第2节列出的23项Router API已一次性公开，`movix.app.__all__`当前为105个唯一名称，`CommandRouter`可从`movix.app`导入。后续批次不得借公共Router提前声称产品私有export adapter、Qt产品壳、shell effect实际执行或recovery能力已经存在。
 - 前置契约：Project JSON v0.2、editing history、A/V preview coordination、export coordination。
 
@@ -660,6 +660,16 @@ playback.next_frame
 | capability集合 | composition root | constructor冻结 | interaction逐帧改变或Qt伪造 |
 | `command_revision` | 唯一`CommandStateCoordinator`实例 | 比较第10.8节语义key | tuple/hash、process global或DocumentState代记 |
 
+#### 10.3.1 E2a Timeline primary selection / drag observation（已完成）
+
+E2a只提供既有Timeline Qt层到未来composition的窄观察面，不创建或组装`CommandInteractionContext`，不调用`CommandStateCoordinator.project()`或`CommandRouter`。`TimelineScene`拥有唯一的primary Clip ID观察值，`TimelineView`只转发，不建立第二套交互状态。
+
+1. `selected_clip_id_changed`的payload只能是`EntityId`字符串或`None`。`TimelineScene.selected_clip_id`是唯一primary Clip ID；linked partner可以共同高亮但不进入payload。仅`None -> ID`、不同`ID -> ID`或`ID -> None`发送，重复选择、重复清除、mouse move与无selection语义变化的render不发送；同步slot执行时primary property和linked visual feedback已经对应payload。
+2. `drag_active_changed`的payload只能是严格`bool`。有效Clip press建立`_DragState`时从`False -> True`发送一次；release、取消selection或ViewModel重建清理该state时从`True -> False`发送一次。release先清理drag observation并发送`False`，再发送既有move/trim intent；清除同时存在的drag和selection固定先发`False`，再发selection `None`。无active drag的release/cancel、constructor初始状态、mouse move或普通render不发送冗余`False`/`True`。
+3. `TimelineView`逐次转发Scene的同名纯payload，不重新查询Project、Core link、`TimelineViewModel`或`QGraphicsItem`，不计算linked partner/完整selection，也不在`set_view_model()`时附加额外连接。
+
+E2a不观察focus/modal/Panel/theme/canvas，不实现统一selection业务模型、完整E2b Qt interaction adapter、QAction/dialog/result driver、Canvas/Export接线或Qt continuation timer。未来adapter仍只能把这些纯观察值与其他已授权truth owner组合为`CommandInteractionContext`；Qt不得据此伪造Project、Core link、history、preview或export事实。
+
 `project()`是纯projection；除coordinator自己的revision/key缓存外不修改任何输入owner。结构校验在生成snapshot和推进revision前完成：
 
 1. 参数类型不符抛`TypeError`；DTO内部bool、enum、identity及互斥关系不合法也在各DTO构造时抛`TypeError`或`ValueError`；
@@ -834,7 +844,8 @@ PAUSED/SEEKING/BUFFERING/PLAYING          -> READY
 - **D2b2d2a（已完成）**：完成application.exit普通dispatch、fresh export/dirty、Save/Save As/Discard、直接CLOSED effect、DocumentSessionError映射及EXIT_APPLICATION token安装；私有document continuation record/registry最小扩展到三类purpose。application.exit普通route checkpoint已被Exit continuation checkpoint替代；
 - **D2b2d2b（已完成）**：实现`continue_exit_application()` routing、EXIT_APPLICATION同token retry、child pending错误映射与CLOSED terminal消费；Router内部`NotImplementedError` checkpoint已归零；
 - **D2b2d3（已完成；D2b2d、完整D2b2c、D2b2与D2整体完成）**：完整审计确认28条route、三类document continuation、fresh gate、owner/error/pending及依赖边界；23项Router API已一次性公开，公共入口为105项唯一名称，Router内部checkpoint为0；
-- **E（后续单独授权）**：实现Qt QAction、focus adapter、dialogs、本地化`user_text`、composition root与产品窗口。QAction只消费snapshot；Qt只能提交focus、modal、drag、最小selection与Panel/theme checked observation；canvas方向只能通过`SelectCanvas`/preset intent进入app，Qt不能直接提交`canvas_preset_selected`。composition root从未来app-owned `CanvasSessionState`读取canvas gate；该state及共享preset具体实现仍属于后续v0.12.3授权范围。Qt也不能提交或伪造dirty、can_undo/can_redo、export active/retry/output、preview status或Project/Clip/link/Split合法性。
+- **E2a（已完成）**：只在既有`TimelineScene`/`TimelineView`落实第10.3.1节的primary Clip selection与drag-active只读观察信号及Qt offscreen回归；没有创建`CommandInteractionContext` provider、Router接线、QAction、dialog、focus/modal/Panel/theme observer、Canvas/Export接线或Qt continuation timer，也没有改变任何app/Core/editing运行行为或公共导出。
+- **E2b及E其余范围（后续单独授权）**：实现完整Qt interaction adapter、QAction、focus adapter、dialogs、本地化`user_text`、composition root与产品窗口。QAction只消费snapshot；Qt只能提交focus、modal、drag、最小selection与Panel/theme checked observation；canvas方向只能通过`SelectCanvas`/preset intent进入app，Qt不能直接提交`canvas_preset_selected`。composition root从未来app-owned `CanvasSessionState`读取canvas gate；该state及共享preset具体实现仍属于后续v0.12.3授权范围。Qt也不能提交或伪造dirty、can_undo/can_redo、export active/retry/output、preview status或Project/Clip/link/Split合法性。
 
 D2 stale时返回`command_state_stale`与最新Snapshot且无副作用。QFileDialog检查、QAction enabled、shortcut context、旧snapshot或UI label都不能替代D2 preflight；同一CommandId从menu、toolbar或shortcut进入同一路由。D2不得建立generic command bus、plugin framework、handler registry扩展协议或通用dialog状态机，E不得把QWidget/QAction变成业务真相。
 
@@ -844,7 +855,7 @@ D1由唯一`CommandStateCoordinator`负责纯command-state projection，不执�
 
 一个应用生命周期只创建一个`CommandStateCoordinator`和一个长期`CommandRouter`。stale identity固定为`session_id + command_revision`，`document_revision`只用于关联与诊断；router不缓存旧Project、editing、preview或export owner，每次都通过provider重新解析fresh context并复核真实owner，owner自身仍拥有最终事务与合法性边界。
 
-D2b1至D2b2d2b既有完成范围保持；D2b2d3已完成最终审计、公共导入与API地图同步。当前`movix.app`公共入口为105项唯一名称，`CommandRouter`可从`movix.app`导入；D2b2d、完整D2b2c、D2b2和D2已完成。完整`DocumentSession`、产品私有export adapter、Qt QAction/dialog/focus adapter、composition root、`QMainWindow.closeEvent`、shell effect实际执行、Qt产品壳及v0.12.2仍未完成。
+D2b1至D2b2d2b既有完成范围保持；D2b2d3已完成最终审计、公共导入与API地图同步。当前`movix.app`公共入口为105项唯一名称，`CommandRouter`可从`movix.app`导入；D2b2d、完整D2b2c、D2b2和D2已完成。E2a已完成Timeline primary selection/drag-active只读信号，但未把它们组装为`CommandInteractionContext`。完整`DocumentSession`、产品私有export adapter、E2b Qt interaction adapter、QAction/dialog、composition root、`QMainWindow.closeEvent`、shell effect实际执行、Qt产品壳及v0.12.2仍未完成。
 
 ## 11. 新工程 edit rate 产品政策
 
@@ -1110,4 +1121,4 @@ Windows和至少一个Linux开发环境的真实窗口smoke仍是v0.12最终门�
 
 DocumentSession、完整dirty、原子保存、工程切换、command-state、identity/stale、模块边界和验收场景已经收敛并通过对应批次设计锁定；Command Router计划API与行为由独立[Command Routing v0.1](COMMAND_ROUTING_V0_1.md)契约拥有。新工程固定30/1已经确认为产品政策；v0.12.3 Add to Timeline必须按第11.4节显式复用既有Core conform契约。
 
-设计评审门槛已经满足。DocumentSession本体至C2c、D1 command-state及D2全部完成范围保持。D2b2d3已完成最终Router审计与一次性公共提交；Save/Save As成功后仍由调用方以最新identity重新调用Exit，dialog Cancel仍不调用app。D2b2d、完整D2b2c、D2b2和D2可标记完成；下一步返回战略总对话决定E阶段拆分。Qt产品壳、`QMainWindow.closeEvent`、shell effect实际执行、完整DocumentSession及其余v0.12.2行为仍须后续明确授权和实施。
+设计评审门槛已经满足。DocumentSession本体至C2c、D1 command-state及D2全部完成范围保持。D2b2d3已完成最终Router审计与一次性公共提交；Save/Save As成功后仍由调用方以最新identity重新调用Exit，dialog Cancel仍不调用app。D2b2d、完整D2b2c、D2b2和D2可标记完成；E2a已完成Timeline primary selection/drag-active只读观察信号。E2b完整Qt interaction adapter、Qt产品壳、`QMainWindow.closeEvent`、shell effect实际执行、完整DocumentSession及其余v0.12.2行为仍须后续明确授权和实施；Canvas/Export阶段归属与Qt continuation timer仍未决。

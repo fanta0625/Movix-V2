@@ -23,6 +23,8 @@ class TimelineView(QGraphicsView):
 
     delete_intent_created = Signal(object)
     split_intent_created = Signal(object)
+    selected_clip_id_changed = Signal(object)
+    drag_active_changed = Signal(bool)
 
     def __init__(
         self,
@@ -31,6 +33,12 @@ class TimelineView(QGraphicsView):
     ) -> None:
         super().__init__(parent)
         self._timeline_scene = TimelineScene(parent=self)
+        self._timeline_scene.selected_clip_id_changed.connect(
+            self._forward_selected_clip_id_changed
+        )
+        self._timeline_scene.drag_active_changed.connect(
+            self._forward_drag_active_changed
+        )
         self.setScene(self._timeline_scene)
         self._configure_view()
         if view_model is not None:
@@ -73,6 +81,12 @@ class TimelineView(QGraphicsView):
             event.accept()
             return
         super().keyPressEvent(event)
+
+    def _forward_selected_clip_id_changed(self, clip_id: object) -> None:
+        self.selected_clip_id_changed.emit(clip_id)
+
+    def _forward_drag_active_changed(self, active: bool) -> None:
+        self.drag_active_changed.emit(active)
 
     def _configure_view(self) -> None:
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)

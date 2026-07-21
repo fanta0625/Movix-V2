@@ -337,6 +337,8 @@ class TimelineScene(QGraphicsScene):
     move_intent_created = Signal(object)
     trim_start_intent_created = Signal(object)
     trim_end_intent_created = Signal(object)
+    selected_clip_id_changed = Signal(object)
+    drag_active_changed = Signal(bool)
 
     def __init__(
         self,
@@ -427,15 +429,15 @@ class TimelineScene(QGraphicsScene):
             selected_ids.add(selected_item.linked_partner_clip_id)
         for item_id, item in self._clip_items.items():
             item.set_clip_selected(item_id in selected_ids)
-        self._selected_clip_id = clip_id
         self._request_repaint()
+        self._set_selected_clip_id(clip_id)
 
     def clear_clip_selection(self) -> None:
         self._cancel_drag_feedback()
         for item in self._clip_items.values():
             item.set_clip_selected(False)
-        self._selected_clip_id = None
         self._request_repaint()
+        self._set_selected_clip_id(None)
 
     def handle_mouse_press(self, scene_pos: QPointF) -> bool:
         self._last_move_intent = None
@@ -451,13 +453,15 @@ class TimelineScene(QGraphicsScene):
 
         drag_mode = clip_item.trim_handle_at(scene_pos) or _DragMode.MOVE
         self.select_clip(clip_item.clip_id)
-        self._drag_state = _DragState(
-            item=clip_item,
-            mode=drag_mode,
-            press_scene_x=_scene_x_to_fraction(scene_pos),
-            original_pos_x=float(clip_item.pos().x()),
-            original_pos_y=float(clip_item.pos().y()),
-            original_rect=clip_item.rect(),
+        self._set_drag_state(
+            _DragState(
+                item=clip_item,
+                mode=drag_mode,
+                press_scene_x=_scene_x_to_fraction(scene_pos),
+                original_pos_x=float(clip_item.pos().x()),
+                original_pos_y=float(clip_item.pos().y()),
+                original_rect=clip_item.rect(),
+            )
         )
         return True
 
@@ -486,7 +490,7 @@ class TimelineScene(QGraphicsScene):
             return None
 
         delta = _drag_delta(drag_state, scene_pos)
-        self._drag_state = None
+        self._set_drag_state(None)
         self._has_handled_left_press = False
         self._restore_drag_item(drag_state)
         if delta == 0:
@@ -557,11 +561,10 @@ class TimelineScene(QGraphicsScene):
         super().mouseReleaseEvent(event)
 
     def _render(self) -> None:
+        self.clear_clip_selection()
         self.clear()
         self._clip_items.clear()
         self._grid_item = None
-        self._selected_clip_id = None
-        self._drag_state = None
         self._last_move_intent = None
         self._last_trim_start_intent = None
         self._last_trim_end_intent = None
@@ -631,8 +634,21 @@ class TimelineScene(QGraphicsScene):
     def _cancel_drag_feedback(self) -> None:
         drag_state = self._drag_state
         if drag_state is not None:
+            self._set_drag_state(None)
             self._restore_drag_item(drag_state)
-            self._drag_state = None
+
+    def _set_selected_clip_id(self, clip_id: EntityId | None) -> None:
+        if self._selected_clip_id == clip_id:
+            return
+        self._selected_clip_id = clip_id
+        self.selected_clip_id_changed.emit(clip_id)
+
+    def _set_drag_state(self, drag_state: _DragState | None) -> None:
+        was_active = self._drag_state is not None
+        is_active = drag_state is not None
+        self._drag_state = drag_state
+        if was_active != is_active:
+            self.drag_active_changed.emit(is_active)
 
     def _restore_drag_item(self, drag_state: _DragState) -> None:
         drag_state.item.setPos(
