@@ -79,7 +79,7 @@ from movix.app.timeline_editing import TimelineEditCoordinator, TimelineEditResu
 from tests.core.support import make_linked_av_scenario, make_scenario
 
 
-_FOUNDATION_NAMES = (
+_ROUTER_PUBLIC_NAMES = (
     "CommandResultStatus",
     "CommandDialogKind",
     "CommandShellEffectKind",
@@ -98,10 +98,11 @@ _FOUNDATION_NAMES = (
     "CommandDialogRequest",
     "CommandShellEffect",
     "CommandContinuation",
-    "CommandResult",
     "CommandExportPort",
     "CommandRouteContext",
     "CommandRouterContextProvider",
+    "CommandRouter",
+    "CommandResult",
 )
 _CHECKABLE_COMMANDS = frozenset(
     {
@@ -494,19 +495,72 @@ def test_enum_members_and_values_are_exact() -> None:
     ]
 
 
-def test_owner_module_contains_22_foundations_and_snapshot_runtime() -> None:
-    assert all(hasattr(command_router, name) for name in _FOUNDATION_NAMES)
+def test_owner_module_contains_locked_router_public_surface() -> None:
+    assert len(_ROUTER_PUBLIC_NAMES) == len(set(_ROUTER_PUBLIC_NAMES)) == 23
+    assert all(hasattr(command_router, name) for name in _ROUTER_PUBLIC_NAMES)
     assert command_router.CommandRouter is CommandRouter
     assert "__all__" not in command_router.__dict__
 
 
-def test_foundation_stays_out_of_the_movix_app_public_entrypoint() -> None:
-    assert len(app.__all__) == 82
-    assert len(set(app.__all__)) == 82
-    assert all(name not in app.__all__ for name in _FOUNDATION_NAMES)
-    assert all(not hasattr(app, name) for name in _FOUNDATION_NAMES)
-    assert "CommandRouter" not in app.__all__
-    assert not hasattr(app, "CommandRouter")
+def test_router_public_entrypoint_exports_exact_locked_names() -> None:
+    from movix.app import (
+        CloseProjectCommandPayload as PublicCloseProjectCommandPayload,
+        CommandContinuation as PublicCommandContinuation,
+        CommandContinuationKind as PublicCommandContinuationKind,
+        CommandDialogCancelledPayload as PublicCommandDialogCancelledPayload,
+        CommandDialogKind as PublicCommandDialogKind,
+        CommandDialogRequest as PublicCommandDialogRequest,
+        CommandExportPort as PublicCommandExportPort,
+        CommandInvocation as PublicCommandInvocation,
+        CommandOwnerError as PublicCommandOwnerError,
+        CommandPayload as PublicCommandPayload,
+        CommandResult as PublicCommandResult,
+        CommandResultStatus as PublicCommandResultStatus,
+        CommandRouteContext as PublicCommandRouteContext,
+        CommandRouter as PublicCommandRouter,
+        CommandRouterContextProvider as PublicCommandRouterContextProvider,
+        CommandShellEffect as PublicCommandShellEffect,
+        CommandShellEffectKind as PublicCommandShellEffectKind,
+        DocumentDirtyAction as PublicDocumentDirtyAction,
+        ExitApplicationCommandPayload as PublicExitApplicationCommandPayload,
+        ExportStartCommandPayload as PublicExportStartCommandPayload,
+        NewProjectCommandPayload as PublicNewProjectCommandPayload,
+        OpenProjectCommandPayload as PublicOpenProjectCommandPayload,
+        SaveAsCommandPayload as PublicSaveAsCommandPayload,
+    )
+
+    public_objects = (
+        PublicCommandResultStatus,
+        PublicCommandDialogKind,
+        PublicCommandShellEffectKind,
+        PublicDocumentDirtyAction,
+        PublicCommandContinuationKind,
+        PublicNewProjectCommandPayload,
+        PublicOpenProjectCommandPayload,
+        PublicSaveAsCommandPayload,
+        PublicCloseProjectCommandPayload,
+        PublicExitApplicationCommandPayload,
+        PublicExportStartCommandPayload,
+        PublicCommandDialogCancelledPayload,
+        PublicCommandPayload,
+        PublicCommandInvocation,
+        PublicCommandOwnerError,
+        PublicCommandDialogRequest,
+        PublicCommandShellEffect,
+        PublicCommandContinuation,
+        PublicCommandExportPort,
+        PublicCommandRouteContext,
+        PublicCommandRouterContextProvider,
+        PublicCommandRouter,
+        PublicCommandResult,
+    )
+    assert len(app.__all__) == len(set(app.__all__)) == 105
+    assert all(name in app.__all__ for name in _ROUTER_PUBLIC_NAMES)
+    assert all(
+        public_object is getattr(app, name) is getattr(command_router, name)
+        for name, public_object in zip(_ROUTER_PUBLIC_NAMES, public_objects, strict=True)
+    )
+    assert len(set(app.__all__) - set(_ROUTER_PUBLIC_NAMES)) == 82
 
 
 def test_all_value_dtos_are_frozen_and_slotted() -> None:
@@ -722,7 +776,7 @@ def test_dialog_cancelled_payload_requires_dialog_enum() -> None:
 
 def test_command_payload_alias_is_the_closed_union() -> None:
     annotation = str(CommandPayload)
-    assert all(name in annotation for name in _FOUNDATION_NAMES[5:12])
+    assert all(name in annotation for name in _ROUTER_PUBLIC_NAMES[5:12])
     invocation = CommandInvocation(
         CommandId.DOCUMENT_NEW,
         "session-1",
@@ -1523,9 +1577,8 @@ def test_command_router_has_only_the_authorized_internal_runtime_surface() -> No
     )
     assert callable(CommandRouter.continue_pending)
     assert command_router.CommandRouter is CommandRouter
-    assert "CommandRouter" not in app.__all__
-    assert not hasattr(app, "CommandRouter")
-    assert len(app.__all__) == len(set(app.__all__)) == 82
+    assert app.CommandRouter is CommandRouter
+    assert len(app.__all__) == len(set(app.__all__)) == 105
 
 
 def test_command_router_constructor_validates_dependencies_without_resolving() -> None:
@@ -2335,6 +2388,8 @@ def test_each_visible_route_has_the_exact_internal_execution_classification(
 
 def test_private_kernel_names_stay_out_of_the_public_entrypoint() -> None:
     private_names = (
+        "_FreshCommandProjection",
+        "_DocumentContinuationRecord",
         "_CommandRouteOwner",
         "_CommandRouteTarget",
         "_CommandRoute",
@@ -2355,7 +2410,6 @@ def test_private_kernel_names_stay_out_of_the_public_entrypoint() -> None:
         "_router_rejection",
         "_router_error_result",
         "_dialog_cancelled_result",
-        "_FreshCommandProjection",
         "_validate_context_provider",
         "_validate_fresh_owner_identity",
         "_observe_preview",
@@ -2364,10 +2418,12 @@ def test_private_kernel_names_stay_out_of_the_public_entrypoint() -> None:
     assert all(hasattr(command_router, name) for name in private_names)
     assert all(name not in app.__all__ for name in private_names)
     assert all(not hasattr(app, name) for name in private_names)
-    assert len(app.__all__) == len(set(app.__all__)) == 82
+    for name in ("_continuation_registry", "_used_continuation_ids"):
+        assert name not in app.__all__
+        assert not hasattr(app, name)
+    assert len(app.__all__) == len(set(app.__all__)) == 105
     assert hasattr(command_router, "CommandRouter")
-    assert "CommandRouter" not in app.__all__
-    assert not hasattr(app, "CommandRouter")
+    assert app.CommandRouter is command_router.CommandRouter
 
 
 @pytest.mark.parametrize(
@@ -11314,7 +11370,7 @@ def test_command_router_has_no_not_implemented_checkpoint() -> None:
     assert "Command route {invocation.command_id.value} is not implemented" not in source
 
 
-def test_d2b2d2b_documentation_status_is_consistent_and_not_public() -> None:
+def test_d2b2d3_documentation_status_is_consistent_and_public() -> None:
     repository = Path(command_router.__file__).parents[3]
     paths = {
         "index": repository / "docs" / "DOCUMENTATION_INDEX.md",
@@ -11326,13 +11382,11 @@ def test_d2b2d2b_documentation_status_is_consistent_and_not_public() -> None:
     text = {name: path.read_text(encoding="utf-8") for name, path in paths.items()}
 
     for name, content in text.items():
-        assert "D2b2d2b已完成" in content, name
-        assert "D2b2d3" in content, name
-        assert "EXIT_APPLICATION continuation已实现" in content, name
-        assert "EXIT_APPLICATION continuation仍未完成" not in content, name
+        assert "D2b2d3已完成" in content, name
+        assert "105个唯一名称" in content, name
+        assert "23项Router API已一次性公开" in content, name
+        assert "D2b2d3仍未完成" not in content, name
     assert "D2b2c1b已完成" not in text["index"].split("## 3.", 1)[0]
-    assert "105个唯一名称" not in text["index"]
-    assert "CommandRouter`仍只存在于owner module" in text["context"]
-    assert len(app.__all__) == len(set(app.__all__)) == 82
-    assert not hasattr(app, "CommandRouter")
-    assert CommandRouter is command_router.CommandRouter
+    assert "CommandRouter`现在可从`movix.app`导入" in text["context"]
+    assert len(app.__all__) == len(set(app.__all__)) == 105
+    assert app.CommandRouter is CommandRouter is command_router.CommandRouter

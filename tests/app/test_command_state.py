@@ -214,8 +214,8 @@ def _manual_states() -> tuple[CommandState, ...]:
 
 
 def test_public_imports_and_app_all_are_complete_and_unique() -> None:
-    assert len(app.__all__) == 82
-    assert len(set(app.__all__)) == 82
+    assert len(app.__all__) == 105
+    assert len(set(app.__all__)) == 105
     assert all(name in app.__all__ for name in _PUBLIC_NAMES)
     assert all(getattr(app, name) is globals()[name] for name in _PUBLIC_NAMES)
 

@@ -4,7 +4,7 @@
 
 - 状态：当前 `movix.app` 公共 Python 导入面地图。
 - 公共导入路径：`movix.app`。
-- 当前清单：2026-07-20 的 `movix.app.__init__.__all__`，共 82 个唯一名称。
+- 当前清单：2026-07-21 的 `movix.app.__init__.__all__`，共 105 个唯一名称。
 - 目的：按能力族导航公共类型、函数、Protocol、coordinator、adapter 与测试支持 fake，并指向拥有行为定义的详细契约。
 
 本文不重新定义 Document lifecycle、A/V Preview、Project storage、Core、editing 或 export 行为，也不替代代码和契约测试。本文不是全项目数据结构大全，不记录私有 helper、内部 pending/prepared 状态或 Qt 内部类。
@@ -18,7 +18,7 @@
 | 当前实际运行行为 | owner module 代码与测试 |
 | 当前阶段状态和下一步 | `docs/PROJECT_CONTEXT.md` |
 
-本地图中的“当前”表示名称已位于公共导入面，不表示相关产品阶段已经全部完成。Batch D1纯app command-state已实现；D2 router、完整 `DocumentSession`、Qt 产品壳和 v0.12.2 整体仍未完成，阶段结论只以 `PROJECT_CONTEXT.md` 为准。
+本地图中的“当前”表示名称已位于公共导入面，不表示相关产品阶段已经全部完成。Batch D1 command-state与D2纯Python Command Router已实现并公开；完整 `DocumentSession`、产品私有export adapter、Qt产品壳和v0.12.2整体仍未完成，阶段结论只以 `PROJECT_CONTEXT.md` 为准。
 
 ## 2. 公共导入规则
 
@@ -62,7 +62,7 @@ from movix.app import DocumentSession, AVPreviewCoordinator
 
 | Capability | Public symbols | Owner module | Role | Detailed contract | Stability / notes |
 | --- | --- | --- | --- | --- | --- |
-| Active document owner | `DocumentSession` | `movix.app.document_session` | 拥有唯一 active Project、path/source、完整 dirty baseline、editing session、child lifecycle、document operation 与 stale 隔离 | [Document Lifecycle](DOCUMENT_LIFECYCLE_V0_1.md) §4–§9 | 当前；Batch A–C2c 已实现，D2 router、Qt 产品壳与完整 DocumentSession 仍未完成 |
+| Active document owner | `DocumentSession` | `movix.app.document_session` | 拥有唯一 active Project、path/source、完整 dirty baseline、editing session、child lifecycle、document operation 与 stale 隔离 | [Document Lifecycle](DOCUMENT_LIFECYCLE_V0_1.md) §4–§9 | 当前；Batch A–C2c 已实现，Qt产品壳与完整DocumentSession仍未完成 |
 | Lifecycle projection | `DocumentState`, `DocumentStatus`, `DocumentSourceKind` | `movix.app.document_session` | 投影 document status、session/operation identity、path/source、document/project revision、dirty 与结构化 last error | [Document Lifecycle](DOCUMENT_LIFECYCLE_V0_1.md) §4–§6 | 当前不可变 DTO/枚举；`RECOVERED` 仅建立边界，recovery 流程尚未实现 |
 | Document requests and exit choice | `NewProjectRequest`, `OpenProjectRequest`, `SaveAsProjectRequest`, `CloseProjectRequest`, `ExitApplicationRequest`, `ExitExportAction` | `movix.app.document_session` | 冻结 path/replace/discard 等显式 intent；Exit 的 WAIT/CANCEL 只表达非阻塞协作选择 | [Document Lifecycle](DOCUMENT_LIFECYCLE_V0_1.md) §8 | 当前不可变 DTO/枚举；普通 Save 与 continuation 直接使用 `DocumentSession` 方法，不制造空 request DTO |
 | Lifecycle errors | `DocumentError`, `DocumentErrorDetails`, `DocumentSessionError`, `DocumentSessionErrorCode` | `movix.app.document_session` | 分离投影中的last error与调用异常；`DocumentSessionError`是DocumentSession公开操作的统一结构化异常出口，code覆盖lifecycle及映射后的storage失败 | [Document Lifecycle](DOCUMENT_LIFECYCLE_V0_1.md) §12 与 `tests/app/test_document_session.py` | 当前统一document错误边界；业务判断使用code而不解析message，storage diagnostics只通过异常链保留 |
@@ -93,16 +93,26 @@ from movix.app import DocumentSession, AVPreviewCoordinator
 | --- | --- | --- | --- | --- | --- |
 | Command identity and reason enums | `CommandId`, `CommandReasonCode`, `FocusScope` | `movix.app.command_state` | 固定28个command identity、25个结构化disabled reason和五类content focus scope | [Document Lifecycle](DOCUMENT_LIFECYCLE_V0_1.md) §10 与 `tests/app/test_command_state.py` | 当前纯app公共identity；label、本地化、shortcut与D2 invocation不属于这些enum |
 | Interaction and child observations | `SelectionSummary`, `CommandInteractionContext`, `PreviewCommandObservation`, `ExportCommandObservation` | `movix.app.command_state` | 以不可变最小DTO接收app/交互、preview与export truth owner的纯projection | [Document Lifecycle](DOCUMENT_LIFECYCLE_V0_1.md) §10.1、§10.3 | 当前；不携带Qt/PyAV对象，也不导入具体export状态类型；canvas只消费app-owned bool observation |
-| Batch command projection | `CommandState`, `CommandStateSnapshot`, `CommandStateCoordinator` | `movix.app.command_state` | 复核Document/Core/editing组合，生成28条规范有序状态，并按执行语义key拥有独立单调`command_revision` | [Document Lifecycle](DOCUMENT_LIFECYCLE_V0_1.md) §10.5–§10.8 与 `tests/app/test_command_state.py` | 当前D1纯projection；不执行命令，D2 stale preflight/router仍未实现 |
+| Batch command projection | `CommandState`, `CommandStateSnapshot`, `CommandStateCoordinator` | `movix.app.command_state` | 复核Document/Core/editing组合，生成28条规范有序状态，并按执行语义key拥有独立单调`command_revision` | [Document Lifecycle](DOCUMENT_LIFECYCLE_V0_1.md) §10.5–§10.8 与 `tests/app/test_command_state.py` | 当前D1纯projection；不执行命令，执行与stale preflight由D2 `CommandRouter`拥有 |
 
-### 3.7 Fake / test-support API（5）
+### 3.7 Command routing（23）
+
+| Capability | Public symbols | Owner module | Role | Detailed contract | Stability / notes |
+| --- | --- | --- | --- | --- | --- |
+| Result、dialog、effect与dirty/continuation种类 | `CommandResultStatus`, `CommandDialogKind`, `CommandShellEffectKind`, `DocumentDirtyAction`, `CommandContinuationKind` | `movix.app.command_router` | 为命令结果、shell请求、document选择与异步目的地提供稳定类型标识 | [Command Routing](COMMAND_ROUTING_V0_1.md)与 `tests/app/test_command_router.py` | 当前纯Python enum；详细枚举值与合法组合由Command Routing契约拥有 |
+| Typed invocation payload | `NewProjectCommandPayload`, `OpenProjectCommandPayload`, `SaveAsCommandPayload`, `CloseProjectCommandPayload`, `ExitApplicationCommandPayload`, `ExportStartCommandPayload`, `CommandDialogCancelledPayload`, `CommandPayload` | `movix.app.command_router` | 表达受校验的dialog返回、dirty选择、export选择与closed payload union | [Command Routing](COMMAND_ROUTING_V0_1.md)与 `tests/app/test_command_router.py` | 当前不可变DTO与类型别名；字段和route适配规则不在本地图重复定义 |
+| Invocation、result与结构化输出 | `CommandInvocation`, `CommandOwnerError`, `CommandDialogRequest`, `CommandShellEffect`, `CommandContinuation`, `CommandResult` | `movix.app.command_router` | 在shell与owner边界间传递调用identity、统一错误、dialog/effect、continuation和结果 | [Command Routing](COMMAND_ROUTING_V0_1.md)与 `tests/app/test_command_router.py` | 当前公共消息边界；不泄漏DocumentState、Core结果、preview状态或具体export DTO |
+| Fresh owner context boundary | `CommandExportPort`, `CommandRouteContext`, `CommandRouterContextProvider` | `movix.app.command_router` | 提供窄export Protocol及每次fresh resolve所需的组合视图/provider | [Command Routing](COMMAND_ROUTING_V0_1.md)与 `tests/app/test_command_router.py` | 当前纯Python边界；产品私有export adapter与composition root属于后续E阶段 |
+| Command dispatch runtime | `CommandRouter` | `movix.app.command_router` | 生成fresh snapshot，执行28条固定route，并推进purpose-bound document continuation | [Command Routing](COMMAND_ROUTING_V0_1.md)与 `tests/app/test_command_router.py` | 当前D2公共runtime；只返回typed shell effect，不直接操作Qt或关闭窗口 |
+
+### 3.8 Fake / test-support API（5）
 
 | Capability | Public symbols | Owner module | Role | Detailed contract | Stability / notes |
 | --- | --- | --- | --- | --- | --- |
 | Playback fake ports | `FakePlaybackClock`, `FakeAudioDevice`, `FakeAudioDecoder`, `FakeVideoDecoder` | `movix.app.playback_fakes` | 为 generation/epoch、buffer、cancel、failure、retained work 与 close 提供无 Qt/PyAV/线程的确定性端口实现 | [A/V Preview](AV_PREVIEW_COORDINATION_V0_1.md) §5、§13 与 `tests/app/test_playback_fakes.py` | 测试支持公共边界；不是产品 runtime 状态真相 |
 | Project storage fake | `FakeProjectStorage` | `movix.app.project_storage_fakes` | 提供内存文件、阶段化失败、temp ownership、replace/no-clobber 与 receipt 的确定性 storage 实现 | [Document Lifecycle](DOCUMENT_LIFECYCLE_V0_1.md) §7、§13 与 `tests/app/test_project_storage.py` | 测试支持公共边界；不模拟宿主文件系统的全部平台差异 |
 
-能力族计数为 `4 + 15 + 16 + 2 + 30 + 10 + 5 = 82`。维护者应以 `movix.app.__all__` 与本节反向核对；仅在 owner module 中出现不等于已经公开。
+能力族计数为 `4 + 15 + 16 + 2 + 30 + 10 + 23 + 5 = 105`。维护者应以 `movix.app.__all__` 与本节反向核对；仅在 owner module 中出现不等于已经公开。
 
 ## 4. 状态真相与 revision owner
 
@@ -114,7 +124,7 @@ from movix.app import DocumentSession, AVPreviewCoordinator
 | `DocumentState.project_revision` | `DocumentSession` 对 active Project 持久语义变化的观察 | `DocumentSession` 在接受真实 Project 变化时单调推进；selection/playback/export、Save As 本身不推进 | history cursor 不是完整 document revision 或 dirty 真相 |
 | `AVPreviewState` / `generation` / `device_epoch` | `AVPreviewCoordinator` 是正式 runtime transport 真相 | `AVPreviewCoordinator` 分别拥有 plan generation 与 device epoch | 只做 runtime stale 隔离；不进入 Project、document dirty 或 editing history |
 | Export state/job revision | `movix.export` 的公开 export coordinator/state 契约 | 由 `movix.export` 自身拥有 | 具体 `ExportState`、`ExportStatus` 等不属于 `movix.app` 公共 API；app 当前只消费 child lifecycle Protocol |
-| `CommandStateSnapshot.command_revision` | 唯一应用生命周期内的`CommandStateCoordinator` | coordinator第一次成功projection为0；只在28条状态、session/Project/selection、规范preview mode/requested playing或export target语义key变化时单调推进 | 独立于document revision、preview generation与export progress；D1 snapshot不是执行授权，D2仍须stale gate与真实owner preflight |
+| `CommandStateSnapshot.command_revision` | 唯一应用生命周期内的`CommandStateCoordinator` | coordinator第一次成功projection为0；只在28条状态、session/Project/selection、规范preview mode/requested playing或export target语义key变化时单调推进 | 独立于document revision、preview generation与export progress；D1 snapshot不是执行授权，D2 Router仍执行stale gate与真实owner preflight |
 
 ## 5. 明确不公开的实现细节
 
@@ -125,21 +135,22 @@ from movix.app import DocumentSession, AVPreviewCoordinator
 - storage、preview、playback 和 bootstrap 中的内部 normalization、validation、candidate preparation、temp publication 或 close-progress helper。
 - Qt adapters、`QWidget`、`QAction`、`QObject`、PySide6/PyAV 对象和 composition root 内部类。
 - `movix.export` 的具体 coordinator/state/status/progress/receipt 类型；它们由 `movix.export` 自己公开和拥有。
+- Command Router的private route enum/table、fresh projection、continuation record/registry、error mapper、payload validator及其他内部helper。
 - owner module 中未被 `movix.app.__all__` 导出的名称，即使测试或实现当前能够通过内部路径导入。
 
 `FakeProjectStorage`、`FakePlaybackClock`、`FakeAudioDevice`、`FakeAudioDecoder` 和 `FakeVideoDecoder` 是有意公开的测试支持边界，但它们不拥有产品状态，也不能作为真实文件系统、设备、decoder 或 UI 行为的最终真相。
 
-## 6. 下一扩展点：D2 command router
+## 6. 当前 Command Router 公共边界
 
-Batch D1已完成纯command-state公共边界。下一步D2才允许新增`CommandInvocation`、`CommandRouter`、`session_id + command_revision` stale preflight、payload校验和handler路由；这些名称当前不属于`movix.app`公共API。
+Batch D2b2d3已完成完整Router审计，23项Router API已一次性公开；`movix.app.__all__`当前为105个唯一名称，`CommandRouter`可从`movix.app`导入。28条route与DOCUMENT_SWITCH、CLOSE_PROJECT、EXIT_APPLICATION三类document continuation已有最终纯Python行为，Router内部没有`NotImplementedError` checkpoint。
 
-D2必须继续保持：
+当前公共边界继续保持：
 
 1. snapshot只表达调用方观察到的纯projection，不是执行授权或Project副本；
 2. identity通过后仍从DocumentSession、Core、editing、preview和export真实owner重新preflight；
 3. `document_revision`只用于关联/诊断，不因其单独变化误判stale；
 4. Qt只消费snapshot并发送纯invocation，不把QAction/QWidget状态变成业务真相；
-5. 具体`movix.export`状态类型继续不进入`movix.app`公共导入面。
+5. 具体`movix.export`状态类型继续不进入`movix.app`公共导入面；产品私有export adapter、Qt QAction/dialog/focus adapter、composition root与shell effect实际执行属于后续E阶段。
 
 ## 7. API 演进检查清单
 

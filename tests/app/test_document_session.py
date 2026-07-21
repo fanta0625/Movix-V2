@@ -335,7 +335,7 @@ class _EventGatedTerminalBackend:
 
 def test_document_session_error_codes_cover_all_project_storage_codes() -> None:
     assert len(ProjectStorageErrorCode) == 15
-    assert len(app.__all__) == len(set(app.__all__)) == 82
+    assert len(app.__all__) == len(set(app.__all__)) == 105
     assert app.DocumentSessionErrorCode is DocumentSessionErrorCode
     assert not hasattr(DocumentSessionErrorCode, "STORAGE_FAILURE")
 
