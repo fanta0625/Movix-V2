@@ -3,8 +3,8 @@
 ## 1. 文档状态
 
 - 状态：设计已于 2026-07-17 经战略总对话确认。
-- 实施授权：2026-07-18至2026-07-21的Batch A至D2b2d3授权与实现保持。D2b2d3已完成完整Router审计与一次性公共提交，D2b2d、完整D2b2c、D2b2与D2已完成；E1a/E1b的受限Session Runtime Owner Handoff、E2a的Timeline primary Clip selection/drag-active只读观察信号、E2b1私有Qt interaction adapter、E2b2a私有QAction registry/reason投影、E2b2b私有单次dispatch bridge，以及E2b2c1私有typed dialog + reinvoke transaction foundation均已完成。E2b其余native dialog adapter、focus恢复、完整result driver、Router token continuation driver、shell effects、disabled shortcut反馈、menu/toolbar、composition root、产品私有export adapter、Qt产品壳与其他Batch仍须后续明确授权；未经用户明确要求不得Git提交。
-- 子阶段状态：v0.12.1 已于2026-07-17完成推荐设计并经用户审阅接受；v0.12.2实现前Document Lifecycle契约与新工程`FrameRate(30, 1)`政策已确认。23项Router API已一次性公开，公共入口现为105个唯一名称，`CommandRouter`可从`movix.app`导入；28条route和三类continuation已有最终纯Python行为，Router内部`NotImplementedError` checkpoint为0。E1b private runtime handoff、E2a Timeline primary Clip selection/drag-active只读观察信号、E2b1 private interaction adapter、E2b2a private QAction registry、E2b2b private dispatch bridge与E2b2c1 private typed dialog/reinvoke foundation已完成；E2b其余Qt产品壳、native dialog、focus恢复、完整result driver、Router token continuation、shell effect实际执行、disabled shortcut反馈、menu/toolbar、composition root、完整DocumentSession和v0.12.2整体尚未完成；Light/Dark、DPI和真实窗口手感留待对应实现后人工验收。
+- 实施授权：2026-07-18至2026-07-21的Batch A至D2b2d3授权与实现保持。D2b2d3已完成完整Router审计与一次性公共提交，D2b2d、完整D2b2c、D2b2与D2已完成；E1a/E1b的受限Session Runtime Owner Handoff、E2a的Timeline primary Clip selection/drag-active只读观察信号、E2b1私有Qt interaction adapter、E2b2a私有QAction registry/reason投影、E2b2b私有单次dispatch bridge、E2b2c1私有typed dialog + reinvoke transaction foundation，以及E2b2c2私有native Qt typed dialog adapter均已完成。E2b其余产品composition接线、真实窗口native dialog人工验收、完整result driver、Router token continuation driver、shell effects、disabled shortcut反馈、menu/toolbar、QMainWindow/closeEvent、composition root、产品私有export adapter、Qt产品壳与其他Batch仍须后续明确授权；未经用户明确要求不得Git提交。
+- 子阶段状态：v0.12.1 已于2026-07-17完成推荐设计并经用户审阅接受；v0.12.2实现前Document Lifecycle契约与新工程`FrameRate(30, 1)`政策已确认。23项Router API已一次性公开，公共入口现为105个唯一名称，`CommandRouter`可从`movix.app`导入；28条route和三类continuation已有最终纯Python行为，Router内部`NotImplementedError` checkpoint为0。E1b private runtime handoff、E2a Timeline primary Clip selection/drag-active只读观察信号、E2b1 private interaction adapter、E2b2a private QAction registry、E2b2b private dispatch bridge、E2b2c1 private typed dialog/reinvoke foundation与E2b2c2 private native typed dialog adapter已完成；E2b其余Qt产品壳、产品composition接线、真实窗口native dialog人工验收、完整result driver、Router token continuation、shell effect实际执行、disabled shortcut反馈、menu/toolbar、QMainWindow/closeEvent、composition root、完整DocumentSession和v0.12.2整体尚未完成；Light/Dark、DPI和真实窗口手感留待对应实现后人工验收。
 - 前置状态：v0.1–v0.11 均已完成；v0.11.3 与 v0.11 已于 2026-07-16 完成自动、真实导出和 Windows 交互人工验收。
 - 阶段重划：v0.12 不承担正式发布、安装包、签名、升级渠道、受控发行 runtime 或发布法律审批。上述内容整体延后到用户明确决定正式发布时的独立阶段。
 - 真实来源：产品与架构边界以当前 Product/Architecture 文档及 ADR 为准；公开格式和行为以长期契约与契约测试为准；当前实现以代码与测试结果为准；当前阶段状态以 `docs/PROJECT_CONTEXT.md` 为准。
@@ -854,7 +854,7 @@ v0.12.1 已完成并经用户审阅接受，满足进入 v0.12.2 纯设计评审
 
 ### 11.2 v0.12.2 产品外壳、主题与工程生命周期
 
-当前状态：实现前设计已于2026-07-17经用户审阅通过，Document lifecycle与command-state见`../app/DOCUMENT_LIFECYCLE_V0_1.md`，Command Router契约见`../app/COMMAND_ROUTING_V0_1.md`；新工程固定`30/1`已确认。Batch A至D2b2d3既有范围保持，D2及23项Router公共提交已完成；E1a 已完成 Session Runtime Owner Handoff 的受限方案 A 契约锁定，E1b已完成受限 private provider/runtime bundle、fresh READY handoff、一次性 preview binding seam 与纯 Python/Router 回归；E2a已完成既有TimelineScene/TimelineView的primary Clip selection与drag-active只读观察信号，E2b1已完成私有Qt interaction adapter，E2b2a已完成私有QAction registry、reason中文投影和revision防陈旧规则，E2b2b已完成私有单次dispatch bridge，E2b2c1已完成fake/private typed dialog、modal与fresh reinvoke transaction foundation。E2b其余native dialog adapter、focus恢复、完整result driver、Router token continuation driver、shell effects、disabled shortcut反馈、menu/toolbar、composition root、Qt产品壳、完整DocumentSession和v0.12.2仍未完成；后续必须返回战略总对话重新拆分和授权。
+当前状态：实现前设计已于2026-07-17经用户审阅通过，Document lifecycle与command-state见`../app/DOCUMENT_LIFECYCLE_V0_1.md`，Command Router契约见`../app/COMMAND_ROUTING_V0_1.md`；新工程固定`30/1`已确认。Batch A至D2b2d3既有范围保持，D2及23项Router公共提交已完成；E1a 已完成 Session Runtime Owner Handoff 的受限方案 A 契约锁定，E1b已完成受限 private provider/runtime bundle、fresh READY handoff、一次性 preview binding seam 与纯 Python/Router 回归；E2a已完成既有TimelineScene/TimelineView的primary Clip selection与drag-active只读观察信号，E2b1已完成私有Qt interaction adapter，E2b2a已完成私有QAction registry、reason中文投影和revision防陈旧规则，E2b2b已完成私有单次dispatch bridge，E2b2c1已完成fake/private typed dialog、modal与fresh reinvoke transaction foundation，E2b2c2已完成native Qt typed dialog、路径规范化、独立overwrite确认边界与focus恢复。E2b其余产品composition接线、真实窗口native dialog人工验收、完整result driver、Router token continuation driver、shell effects、disabled shortcut反馈、menu/toolbar、QMainWindow/closeEvent、composition root、Qt产品壳、完整DocumentSession和v0.12.2仍未完成；后续必须返回战略总对话重新拆分和授权。
 
 #### 11.2.1 实现前设计评审结论
 
@@ -915,7 +915,7 @@ Batch D1a已把command-state锁定为批量不可变projection，D1b已按该契
 
 #### 11.2.2 经授权后的实现范围
 
-前置门槛中，v0.12.1设计审阅、app长期契约审阅和新工程edit rate产品决定均已满足；Batch A至D2b2d3既有实现保持，D2、E1b、E2a、E2b1、E2b2a、E2b2b与E2b2c1已完成。E1a 的受限方案 A 已落实为 E1b private runtime handoff；E2b1只落实私有Qt interaction observation adapter，E2b2a只落实私有QAction registry/reason投影，E2b2b只落实私有单次dispatch与result snapshot刷新，E2b2c1只落实fake/private typed dialog、modal与无token reinvoke transaction foundation，不是完整result driver、composition root或产品窗口。Qt产品壳和本节其余范围仍须继续按批次明确授权，v0.12.2整体仍未完成。
+前置门槛中，v0.12.1设计审阅、app长期契约审阅和新工程edit rate产品决定均已满足；Batch A至D2b2d3既有实现保持，D2、E1b、E2a、E2b1、E2b2a、E2b2b、E2b2c1与E2b2c2已完成。E1a 的受限方案 A 已落实为 E1b private runtime handoff；E2b1只落实私有Qt interaction observation adapter，E2b2a只落实私有QAction registry/reason投影，E2b2b只落实私有单次dispatch与result snapshot刷新，E2b2c1只落实fake/private typed dialog、modal与无token reinvoke transaction foundation，E2b2c2只落实native Qt typed dialog纯值映射、路径规范化、独立overwrite确认边界与focus恢复，不是完整result driver、composition root或产品窗口。Qt产品壳和本节其余范围仍须继续按批次明确授权，v0.12.2整体仍未完成。
 
 范围：
 
@@ -1032,6 +1032,12 @@ E2b2c1在`src/movix/ui/qt/command_result_driver.py`实现私有`_QtCommandModalS
 New/Open/Close/Exit的dirty Save或Save As成功产生无token`REINVOKE_COMMAND`时，driver只经bridge创建新的普通invocation：New/Open保留已确认target/path但清除dirty pair，Close使用`None`，Exit使用`None`并清除旧dirty/export pair。effect、DOCUMENT_SWITCH/CLOSE_PROJECT/EXIT_APPLICATION、EXPORT_JOB及所有terminal/error result不解释、不执行，清理transaction后原样下游转发。transaction不保存snapshot、revision、document/Core/owner/token/QWidget；fake/private paths与PySide6 offscreen已验证。
 
 本检查点不实现native `QFileDialog`/`QMessageBox` adapter、focus恢复、完整result driver、Router token continuation driver、shell effects、disabled shortcut反馈、menu/toolbar、composition root或产品窗口；E、v0.12.2和v0.12仍未完成。
+
+#### 11.2.10 E2b2c2：Native Qt Typed Command Dialog Adapter（已完成，私有实现）
+
+E2b2c2在`src/movix/ui/qt/command_dialogs.py`实现私有`_QtNativeCommandDialogPort`，不新增`movix.ui.qt`或`movix.app`公开名称。它用`QFileDialog`实现New/Open/Save As/Export纯路径选择，用`QMessageBox`实现两类overwrite、dirty Save/Discard/Cancel和active-export WAIT/CANCEL/返回编辑；Project目标复用公开`SaveAsProjectRequest`的无I/O`.movix`规范化，Export目标只做局部纯`.mp4`规范化。三个save dialog均关闭内置overwrite确认，第二个明确确认继续由driver在目标存在时发起；adapter本身不检查目标存在性、不创建payload/invocation、不调用bridge/Router、不保存transaction或owner truth。每个调用结束后只在原widget仍有效、可见、enabled且允许focus时尽力恢复focus。PySide6 offscreen测试已覆盖native mapping、路径、独立overwrite、focus和一次真实`_QtCommandResultDriver`集成。
+
+本检查点不实现产品composition接线、真实窗口native dialog人工验收、完整result driver、Router token continuation driver、shell effects、disabled shortcut反馈、menu/toolbar、QMainWindow/closeEvent、composition root或产品窗口；E、v0.12.2和v0.12仍未完成。
 
 ### 11.3 v0.12.3 素材区、Timeline playhead、缩略图与画布预览
 
@@ -1158,4 +1164,4 @@ v0.12 的总边界是桌面产品 UI、工程生命周期和错误恢复，不�
 6. Windows/Linux 保持同一平台无关语义并完成开发兼容验证，但不做安装包或正式支持声明。
 7. 转场、特效、关键帧、通用 render graph、插件系统和 QML 均不属于 v0.12。
 8. 正式发布所需的系统版本、渠道、installer、签名、PySide6 许可和受控媒体 runtime 全部延后。
-9. v0.12.1已审阅接受；v0.12.2实现前Document Lifecycle契约与新工程30/1政策也已审阅确认；当前Batch A至D2b2d3已按受限范围实施，D2及23项Router公共提交已完成。E1a 的 Session Runtime Owner Handoff 受限方案 A 已由 E1b 落实为 private runtime handoff，E2a已完成Timeline primary Clip selection/drag-active只读观察信号，E2b1已完成私有Qt interaction adapter，E2b2a已完成私有QAction registry/reason投影，E2b2b已完成私有单次dispatch与result snapshot刷新，E2b2c1已完成私有typed dialog/reinvoke transaction foundation。native dialog adapter、focus恢复、完整result driver、Router token continuation driver、shell effects、disabled shortcut反馈、menu/toolbar、composition root、Qt产品壳、`QMainWindow.closeEvent`、完整DocumentSession等v0.12.2其余代码仍须后续明确授权；Canvas/Export阶段归属与Qt continuation timer仍未决，E、v0.12.2与v0.12均未完成。
+9. v0.12.1已审阅接受；v0.12.2实现前Document Lifecycle契约与新工程30/1政策也已审阅确认；当前Batch A至D2b2d3已按受限范围实施，D2及23项Router公共提交已完成。E1a 的 Session Runtime Owner Handoff 受限方案 A 已由 E1b 落实为 private runtime handoff，E2a已完成Timeline primary Clip selection/drag-active只读观察信号，E2b1已完成私有Qt interaction adapter，E2b2a已完成私有QAction registry/reason投影，E2b2b已完成私有单次dispatch与result snapshot刷新，E2b2c1已完成私有typed dialog/reinvoke transaction foundation，E2b2c2已完成私有native Qt typed dialog adapter。产品composition接线、真实窗口native dialog人工验收、完整result driver、Router token continuation driver、shell effects、disabled shortcut反馈、menu/toolbar、composition root、Qt产品壳、`QMainWindow.closeEvent`、完整DocumentSession等v0.12.2其余代码仍须后续明确授权；Canvas/Export阶段归属与Qt continuation timer仍未决，E、v0.12.2与v0.12均未完成。
