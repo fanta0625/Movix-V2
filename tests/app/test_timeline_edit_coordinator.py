@@ -6,7 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 
-from movix.app import TimelineEditCoordinator
+from movix.app import AVPreviewCoordinator, FakePlaybackClock, TimelineEditCoordinator
 from movix.core import ErrorCode, FrameRate, Project, Time, TimeRange
 from movix.ui import (
     DeleteClipIntent,
@@ -548,6 +548,67 @@ class TimelineEditCoordinatorContractTests(TestCase):
             coordinator.apply_delete_intent(object())  # type: ignore[arg-type]
         with self.assertRaises(TypeError):
             coordinator.apply_split_intent(object())  # type: ignore[arg-type]
+
+    def test_private_av_preview_binding_is_one_way_and_idempotent(self) -> None:
+        scenario = _make_scenario_with_video_clip()
+        coordinator = TimelineEditCoordinator(
+            project=scenario.project,
+            timeline_id=scenario.timeline.id,
+        )
+        preview = AVPreviewCoordinator(
+            project=scenario.project,
+            timeline_id=scenario.timeline.id,
+            clock=FakePlaybackClock(),
+        )
+        replacement = AVPreviewCoordinator(
+            project=scenario.project,
+            timeline_id=scenario.timeline.id,
+            clock=FakePlaybackClock(),
+        )
+        coordinator_identity = coordinator
+
+        self.assertIs(coordinator._bind_av_preview(preview), preview)
+        self.assertIs(coordinator._bind_av_preview(preview), preview)
+        self.assertIs(coordinator, coordinator_identity)
+        self.assertIs(coordinator.av_preview, preview)
+        with self.assertRaisesRegex(ValueError, "replace"):
+            coordinator._bind_av_preview(replacement)
+        with self.assertRaisesRegex(ValueError, "unbind"):
+            coordinator._bind_av_preview(None)
+        self.assertIs(coordinator.av_preview, preview)
+
+    def test_private_av_preview_binding_rejects_identity_and_type_without_mutation(
+        self,
+    ) -> None:
+        scenario = _make_scenario_with_video_clip()
+        coordinator = TimelineEditCoordinator(
+            project=scenario.project,
+            timeline_id=scenario.timeline.id,
+        )
+        other_project_preview = AVPreviewCoordinator(
+            project=_make_scenario_with_video_clip().project,
+            timeline_id="timeline-1",
+            clock=FakePlaybackClock(),
+        )
+        other_timeline = scenario.project.create_timeline(
+            name="Other timeline",
+            edit_rate=FrameRate(24, 1),
+        )
+        other_timeline_preview = AVPreviewCoordinator(
+            project=scenario.project,
+            timeline_id=other_timeline.id,
+            clock=FakePlaybackClock(),
+        )
+
+        with self.assertRaisesRegex(TypeError, "AVPreviewCoordinator"):
+            coordinator._bind_av_preview(object())  # type: ignore[arg-type]
+        with self.assertRaisesRegex(ValueError, "Project"):
+            coordinator._bind_av_preview(other_project_preview)
+        with self.assertRaisesRegex(ValueError, "Timeline"):
+            coordinator._bind_av_preview(other_timeline_preview)
+        self.assertIsNone(coordinator.av_preview)
+
+
 def _make_scenario_with_video_clip():
     scenario = make_scenario()
     scenario.editor.insert_media_clip(

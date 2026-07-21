@@ -295,9 +295,9 @@ v0.10.3 已补齐 PyAV resampler phase、真实 QAudioSink observation、设备 
 - formal editing result 直接显示 `TimelineEditResult.av_preview_state`；legacy projection 不驱动 timer 或 decoder。
 - 自动实现与用户真实窗口/扬声器验收均已完成，本契约对应的 v0.10 产品路径已最终验收；多设备或 sample-exact 声学保证仍不在范围内。
 
-## 15. v0.12.2 composition 增量：Session Runtime Owner Handoff（E1a）
+## 15. v0.12.2 composition 增量：Session Runtime Owner Handoff（E1a/E1b）
 
-本节是明确标记的 **v0.12.2 E1a composition 增量**，只补充后续 session runtime owner handoff 的边界；不追改第3节和第12节已经完成的 v0.10 兼容/编辑结论，也不表示 E runtime 或 Qt 产品壳已经实现。
+本节是明确标记的 **v0.12.2 E1a/E1b composition 增量**：E1a 锁定 session runtime owner handoff 边界，E1b 已完成受限的 private provider/runtime bundle 与一次性 preview binding seam 纯 Python 实现；它不追改第3节和第12节已经完成的 v0.10 兼容/编辑结论，也不表示 E 整体 runtime、Qt 产品壳、真实 factory/adapter 或 composition root 已经实现。
 
 - private provider 在任一 resolve 首次观察到没有对应 bundle 的 fresh READY session 时，必须立即创建并缓存最小 `TimelineEditCoordinator(..., editing_session=DocumentSession.timeline_edit_session, av_preview=None)`；该首次观察可来自普通 `router.snapshot()`、Snapshot A 或 Snapshot C。同一 session 的 coordinator identity 稳定，后置 preview 组装不得替换该对象。
 - 真实 `AVPreviewCoordinator` 只能在 Router 返回后由 composition staged 创建，并先验证与当前 DocumentSession 的 Project/Timeline/session identity；它不是 provider resolve 的副作用，provider 不导入 Qt、PySide6、PyAV、decoder、audio device、worker 或 timer。

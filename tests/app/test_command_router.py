@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 import movix.app as app
+from movix.app._command_context import _CommandContextProvider
 import movix.app.command_router as command_router
 from movix.core import CoreError, ErrorCode, FrameRate, Time, TimeRange, Timeline
 from movix.editing import EditingError
@@ -6929,6 +6930,108 @@ def test_new_open_real_terminal_success_returns_executed_c(
         assert session.current_project is not None
         assert session.current_project.name == "terminal-document_new"
     assert provider.calls == 3
+
+
+@pytest.mark.parametrize("command_id", (CommandId.DOCUMENT_NEW, CommandId.DOCUMENT_OPEN))
+def test_private_provider_materializes_direct_terminal_snapshot_c_owner(
+    command_id: CommandId,
+) -> None:
+    target = _absolute(f"private-provider-{command_id.name.casefold()}.movix")
+    storage = FakeProjectStorage()
+    if command_id is CommandId.DOCUMENT_OPEN:
+        storage.add_file(
+            target,
+            json.dumps(
+                make_scenario().project.to_dict(),
+                ensure_ascii=False,
+                indent=2,
+            ).encode("utf-8"),
+        )
+    session_ids = iter(("private-terminal-session",))
+    session = DocumentSession(
+        storage=storage,
+        session_id_factory=session_ids.__next__,
+    )
+    provider = _CommandContextProvider(
+        document_session=session,
+        interaction_provider=_interaction,
+    )
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+
+    result = router.dispatch(
+        CommandInvocation(
+            command_id,
+            None,
+            0,
+            0,
+            _document_switch_payload(command_id, target),
+        )
+    )
+
+    bundle = provider._bundle  # type: ignore[attr-defined]
+    assert result.status is CommandResultStatus.EXECUTED
+    assert session.state.status is DocumentStatus.READY
+    assert bundle is not None
+    assert bundle.session_id == result.snapshot.session_id
+    assert bundle.timeline_editing.project is session.current_project
+    assert bundle.timeline_editing.editing_session is session.timeline_edit_session
+    assert bundle.preview is bundle.timeline_editing.av_preview is None
+
+
+def test_private_provider_handoff_uses_new_owner_at_switch_terminal_snapshot_c() -> None:
+    session, storage = _document_route_session(
+        source_name="private-provider-switch-old.movix",
+        source_kind=DocumentSourceKind.CANONICAL,
+        dirty=False,
+    )
+    provider = _CommandContextProvider(
+        document_session=session,
+        interaction_provider=_interaction,
+    )
+    old_context = provider.resolve()
+    old_bundle = provider._bundle  # type: ignore[attr-defined]
+    old_editing = old_context.timeline_editing
+    assert old_bundle is not None and old_editing is not None
+    preview = _FailingDocumentPreview()
+    session.attach_child_coordinators(
+        session_id=session.state.session_id or "",
+        preview=preview,
+    )
+    router = CommandRouter(
+        command_state=_command_state(),
+        context_provider=provider,
+    )
+    target = _absolute("private-provider-switch-new.movix")
+    state = session.state
+
+    pending = router.dispatch(
+        CommandInvocation(
+            CommandId.DOCUMENT_NEW,
+            state.session_id,
+            state.state_revision,
+            0,
+            _document_switch_payload(CommandId.DOCUMENT_NEW, target),
+        )
+    )
+
+    assert pending.status is CommandResultStatus.PENDING
+    assert session.state.status is DocumentStatus.OPENING
+    assert provider._bundle is old_bundle  # type: ignore[attr-defined]
+    assert provider.resolve().timeline_editing is old_editing
+
+    terminal = router.continue_pending(_continue_invocation(pending))
+
+    bundle = provider._bundle  # type: ignore[attr-defined]
+    assert terminal.status is CommandResultStatus.EXECUTED
+    assert session.state.status is DocumentStatus.READY
+    assert bundle is not None and bundle is not old_bundle
+    assert bundle.timeline_editing is not old_editing
+    assert bundle.timeline_editing.editing_session is session.timeline_edit_session
+    assert terminal.snapshot.session_id == session.state.session_id
+    assert preview.close_calls == 2
 
 
 @pytest.mark.parametrize(

@@ -96,10 +96,7 @@ class TimelineEditCoordinator:
         if av_preview is not None:
             if not isinstance(av_preview, AVPreviewCoordinator):
                 raise TypeError("av_preview must be an AVPreviewCoordinator or None")
-            if av_preview.project is not project:
-                raise ValueError("av_preview must use the coordinator Project")
-            if av_preview.timeline_id != self._timeline_id:
-                raise ValueError("av_preview must use the coordinator Timeline")
+            self._validate_av_preview_identity(av_preview)
         self._av_preview = av_preview
 
     @property
@@ -133,6 +130,38 @@ class TimelineEditCoordinator:
     @property
     def av_preview(self) -> AVPreviewCoordinator | None:
         return self._av_preview
+
+    def _bind_av_preview(
+        self,
+        av_preview: AVPreviewCoordinator | None,
+    ) -> AVPreviewCoordinator:
+        """Bind the one composition-owned A/V preview for this coordinator.
+
+        This is deliberately private: E1b only needs a one-way handoff after a
+        staged composition has already validated the active document identity.
+        It never starts, refreshes, or closes the preview.
+        """
+
+        if av_preview is None:
+            raise ValueError("av_preview binding cannot be used to unbind")
+        if not isinstance(av_preview, AVPreviewCoordinator):
+            raise TypeError("av_preview binding requires an AVPreviewCoordinator")
+        if self._av_preview is av_preview:
+            return av_preview
+        if self._av_preview is not None:
+            raise ValueError("av_preview binding cannot replace the existing preview")
+        self._validate_av_preview_identity(av_preview)
+        self._av_preview = av_preview
+        return av_preview
+
+    def _validate_av_preview_identity(
+        self,
+        av_preview: AVPreviewCoordinator,
+    ) -> None:
+        if av_preview.project is not self._project:
+            raise ValueError("av_preview must use the coordinator Project")
+        if av_preview.timeline_id != self._timeline_id:
+            raise ValueError("av_preview must use the coordinator Timeline")
 
     def build_view_model(self) -> TimelineViewModel:
         return TimelineViewModel.from_timeline(

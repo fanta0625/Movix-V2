@@ -4,7 +4,7 @@
 
 - 契约版本：`movix.document_lifecycle.v0.1`。
 - 设计阶段：Movix v2 v0.12.2 实现前设计评审。
-- 状态：本契约已于2026-07-17经用户审阅通过，新工程`FrameRate(30, 1)`政策已确认；DocumentSession本体的Batch A至C2c及D1/D2既有分批状态保持。D2b2d3已完成完整Router审计与一次性公共提交，D2b2d、完整D2b2c、D2b2与D2已完成。E1a 已锁定 private Session Runtime Owner Handoff 的受限方案 A，但这只是文档契约；E1b runtime 实现、Qt产品壳、完整DocumentSession、v0.12.2和v0.12仍未完成。
+- 状态：本契约已于2026-07-17经用户审阅通过，新工程`FrameRate(30, 1)`政策已确认；DocumentSession本体的Batch A至C2c及D1/D2既有分批状态保持。D2b2d3已完成完整Router审计与一次性公共提交，D2b2d、完整D2b2c、D2b2与D2已完成。E1a已锁定 private Session Runtime Owner Handoff 的受限方案 A，E1b已完成其 private runtime provider/bundle、fresh READY handoff、一次性 preview binding seam 与纯 Python/Router 回归；Qt产品壳、完整DocumentSession、v0.12.2和v0.12仍未完成，后续必须返回战略总对话重新拆分和授权。
 - 公共入口：`movix.app`；storage实际类型见第7.1节，Batch B1/B2a/B2b/C1/C2a/C2b/C2c1实际生命周期类型和方法见第4、8.2至8.6、9节，C2c2没有新增公开类型或方法，D1b的10个command-state公开类型见第10节。Command Routing契约第2节列出的23项Router API已一次性公开，`movix.app.__all__`当前为105个唯一名称，`CommandRouter`可从`movix.app`导入。后续批次不得借公共Router提前声称产品私有export adapter、Qt产品壳、shell effect实际执行或recovery能力已经存在。
 - 前置契约：Project JSON v0.2、editing history、A/V preview coordination、export coordination。
 
@@ -466,9 +466,9 @@ Batch C2c2已完成真实coordinator switch硬化：Event门控真实`ExportCoor
 - New/Open/Close Project遇到active export均只返回`export_active`，不等待、不取消；只有Application Exit可以在dirty gate后执行非阻塞WAIT/CANCEL continuation；
 - DocumentSession close/switch不强杀线程，不绕过各child契约的协作close；child close失败时Close/Exit保持CLOSING，New/Open保持OPENING，各自continuation只续接未完成步骤且不能交叉。
 
-### 9.1 v0.12.2 E1a Session Runtime Owner Handoff（受限方案 A；仅契约）
+### 9.1 v0.12.2 E1a/E1b Session Runtime Owner Handoff（受限方案 A；私有实现完成）
 
-本增量只锁定 private composition 与本节既有 child lifecycle 的交界，未实现任何 E runtime，也不新增 `DocumentSession` 或 package 公共 API。DocumentSession 不持有 provider/bundle，不持有 QWidget、QObject、Qt factory 或具体 PyAV/export 类型；它仍是 attached preview/export child 的唯一实际 close authority。private provider 的当前-session bundle 只保存精确 runtime 引用与 `session_id/project_id/timeline_id` identity，不能复制或缓存本节第4.3节列出的 document truth。
+E1a 锁定 private composition 与本节既有 child lifecycle 的交界；E1b 已实现受限的 private provider/runtime bundle、fresh READY handoff 与一次性 preview binding seam，未新增 `DocumentSession` 或 package 公共 API。DocumentSession 不持有 provider/bundle，不持有 QWidget、QObject、Qt factory 或具体 PyAV/export 类型；它仍是 attached preview/export child 的唯一实际 close authority。private provider 的当前-session bundle 只保存精确 runtime 引用与 `session_id/project_id/timeline_id` identity，不能复制或缓存本节第4.3节列出的 document truth。
 
 READY active document 必须在 provider 任一 resolve 首次观察到没有对应 bundle 时，立即拥有一个匹配其唯一 `TimelineEditSession` 的 `TimelineEditCoordinator`。该首次观察可以来自普通 `router.snapshot()`、Snapshot A 或 Snapshot C；New/Open terminal 的 Snapshot C 只是其中一个必经场景。provider 以当前 Project、Timeline 和该 editing session 创建最小 coordinator（初始 `av_preview=None`）并按 `session_id` 缓存；同一 session 的 coordinator identity 稳定。provider 不创建或关闭真实 preview/export、Qt、PyAV、decoder、audio device、worker、timer 或 backend，也不得调用 `attach_child_coordinators()`。完整 resolve 限制与 binding seam 由 [Command Routing v0.1](COMMAND_ROUTING_V0_1.md) 第4.1节拥有。
 
@@ -504,7 +504,7 @@ OPENING/SAVING/CLOSING 的 active document 仍是本节的唯一 lifecycle truth
 
 ## 10. Command-state 契约
 
-第10.1至10.9节是Batch D1a锁定后的command-state长期契约。D1b已按这些小节在`src/movix/app/command_state.py`完成Python实现；第10.10节只保留与独立[Command Routing v0.1](COMMAND_ROUTING_V0_1.md)契约的集成摘要。D2b2d3已完成完整纯Python Router、28条route、三类continuation和23项公共提交；E1a 仅锁定后续 private runtime provider 的边界，E阶段Qt接线与 E1b runtime 仍未实现。`command_state.py`只依赖标准库、`movix.core`、`movix.editing`和`movix.app`内部纯Python状态类型；不得导入Qt、PySide6、PyAV、`ExportCoordinator`、`ExportState`或`ExportStatus`，`movix.export`也不得反向依赖`movix.app`。`command_router.py`同样保持纯Python，并通过Command Routing契约第4节的app-owned窄端口隔离具体export类型。
+第10.1至10.9节是Batch D1a锁定后的command-state长期契约。D1b已按这些小节在`src/movix/app/command_state.py`完成Python实现；第10.10节只保留与独立[Command Routing v0.1](COMMAND_ROUTING_V0_1.md)契约的集成摘要。D2b2d3已完成完整纯Python Router、28条route、三类continuation和23项公共提交；E1b 已完成受限 private runtime provider 的纯 Python 实现，但不包含任何 E 阶段 Qt 接线、factory、adapter 或 composition root。`command_state.py`只依赖标准库、`movix.core`、`movix.editing`和`movix.app`内部纯Python状态类型；不得导入Qt、PySide6、PyAV、`ExportCoordinator`、`ExportState`或`ExportStatus`，`movix.export`也不得反向依赖`movix.app`。`command_router.py`同样保持纯Python，并通过Command Routing契约第4节的app-owned窄端口隔离具体export类型。
 
 ### 10.1 公开类型与准确签名
 
