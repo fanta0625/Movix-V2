@@ -54,7 +54,7 @@ TimelineViewModel
 Qt Scene
 ```
 
-当前最小编辑、v0.10正式transport与v0.11第一代桌面导出闭环均已完成。v0.12桌面产品UI、工程生命周期与错误恢复总边界已获战略确认；v0.12.2 Batch D2b2d3已完成完整Command Router审计，23项Router API已一次性公开，`movix.app.__all__`现为105个唯一名称。`CommandRouter`可从`movix.app`导入，28条route和DOCUMENT_SWITCH、CLOSE_PROJECT、EXIT_APPLICATION三类continuation均已有最终纯Python行为，Router内部`NotImplementedError` checkpoint为0；D2b2d、完整D2b2c、D2b2与D2已完成。E1a已完成 Session Runtime Owner Handoff 的受限方案 A 契约锁定，E1b已完成其 private provider/runtime bundle、fresh READY owner handoff、一次性 preview binding seam 与纯 Python/Router 回归；E2a已完成既有TimelineScene/TimelineView的primary Clip selection/drag-active只读Qt观察信号。E2b完整Qt interaction adapter、真实factory/adapter、composition root、QAction/dialog、Qt产品壳、完整DocumentSession、v0.12.2与v0.12仍未完成，Canvas/Export阶段归属和Qt continuation timer仍未决。
+当前最小编辑、v0.10正式transport与v0.11第一代桌面导出闭环均已完成。v0.12桌面产品UI、工程生命周期与错误恢复总边界已获战略确认；v0.12.2 Batch D2b2d3已完成完整Command Router审计，23项Router API已一次性公开，`movix.app.__all__`现为105个唯一名称。`CommandRouter`可从`movix.app`导入，28条route和DOCUMENT_SWITCH、CLOSE_PROJECT、EXIT_APPLICATION三类continuation均已有最终纯Python行为，Router内部`NotImplementedError` checkpoint为0；D2b2d、完整D2b2c、D2b2与D2已完成。E1a已完成 Session Runtime Owner Handoff 的受限方案 A 契约锁定，E1b已完成其 private provider/runtime bundle、fresh READY owner handoff、一次性 preview binding seam 与纯 Python/Router 回归；E2a已完成既有TimelineScene/TimelineView的primary Clip selection/drag-active只读Qt观察信号，E2b1已完成私有Qt interaction adapter。E2b其余真实factory/adapter、composition root、QAction/dialog、Qt产品壳、完整DocumentSession、v0.12.2与v0.12仍未完成，Canvas/Export阶段归属和Qt continuation timer仍未决。
 
 ## 3. 文档列表
 
@@ -73,8 +73,8 @@ Qt Scene
 | `media/AUDIO_PLAYBACK_RESOLUTION_V0_1.md` | 当前平台无关 preview audio/sample-grid/phase 契约 | 修改 visible linked audio 解析、exact ceil、绝对 output grid、physical PTS 映射、`source_time(k)` 或语言无关 audio playback 向量时读 |
 | `app/APP_PYTHON_API_V0_1.md` | 当前 `movix.app` 公共 Python 导入面与能力族地图 | 查找 app 公共名称、owner module、详细契约入口、状态/revision owner或新增公开 API 时读；行为仍以对应详细契约与测试为准 |
 | `app/AV_PREVIEW_COORDINATION_V0_1.md` | 当前平台无关 A/V transport/state/ports/fakes 契约；附有明确标记的 v0.12.2 E1a composition 增量 | 修改 processed-duration master、play/pause/seek/refresh、buffer/sync、组合 EOS、错误、generation/epoch、fake、editing refresh 或 session-bound preview binding 边界时读 |
-| `app/DOCUMENT_LIFECYCLE_V0_1.md` | v0.12.2 DocumentSession lifecycle、D1 command-state、30/1与E1a/E1b handoff边界；D2、E1b和E2a Timeline观察信号已完成 | 设计或实现DocumentSession、完整dirty baseline、原子保存、New/Open/Save/Save As/Close/Exit、child lifecycle、结构化异常、command-state、session stale隔离、新工程edit rate、handoff close或Timeline interaction observation边界时读；D2详细行为转读Command Routing契约 |
-| `app/COMMAND_ROUTING_V0_1.md` | D2b2d3已完成完整Router审计与23项公共API提交；105项公共入口当前有效，E1a受限方案 A、E1b私有实现及未接线的E2a观察信号已完成 | 设计、实现或审核D2公共API、payload/result、fresh gate、28条route、dialog/dirty、错误映射、continuation、truth owner、private provider handoff、E2a/E2b interaction边界或E1b测试边界时读 |
+| `app/DOCUMENT_LIFECYCLE_V0_1.md` | v0.12.2 DocumentSession lifecycle、D1 command-state、30/1与E1a/E1b handoff边界；D2、E1b、E2a及私有E2b1 adapter已完成 | 设计或实现DocumentSession、完整dirty baseline、原子保存、New/Open/Save/Save As/Close/Exit、child lifecycle、结构化异常、command-state、session stale隔离、新工程edit rate、handoff close或Timeline interaction observation边界时读；D2详细行为转读Command Routing契约 |
+| `app/COMMAND_ROUTING_V0_1.md` | D2b2d3已完成完整Router审计与23项公共API提交；105项公共入口当前有效，E1a受限方案 A、E1b私有实现、E2a信号与私有E2b1 adapter已完成 | 设计、实现或审核D2公共API、payload/result、fresh gate、28条route、dialog/dirty、错误映射、continuation、truth owner、private provider handoff、E2a/E2b interaction边界或E1b/E2b1测试边界时读 |
 | `export/EXPORT_PLAN_V0_1.md` | 当前平台无关ExportPlan v0.1契约；v0.11.1实现，v0.11.2补齐完整颜色纯值 | 修改显式preset、top-visible节目、RenderSegment、CFR/48 kHz grid、OutputColorContract、source revision纯端口或vectors时读 |
 | `export/EXPORT_BACKEND_V0_1.md` | v0.11.2 backend及v0.11.3 source color profile V2契约；最终验收完成 | 修改typed profile/spec/capability、source颜色政策/三态/assumption、PTS/audio、provider、MP4验证或原子发布时读 |
 | `export/EXPORT_COORDINATION_V0_1.md` | v0.11.3 job/coordinator/Qt导出入口契约；最终验收完成，C2a/C2b增量供app消费active-job与cancel lifecycle | 修改job identity、state/progress、worker、active-job查询、cancel/retry/close、fake、Qt路径/覆盖确认/错误投影或桌面导出闭环时读 |
@@ -88,7 +88,7 @@ Qt Scene
 | `architecture/MOVIX_V2_V0_9_PLAN.md` | v0.9 全阶段已完成并最终验收 | 回顾真实素材探测/导入、最小 Qt 产品接入、显式 cadence scan、物理容器流绑定、与 binding 解耦的 A/V Clip 关系、连续音频逻辑时间、Project JSON v0.2、跨 Track 原子编辑和多成员 history 时读 |
 | `architecture/MOVIX_V2_V0_10_PLAN.md` | v0.10 全阶段已于 2026-07-16 最终完成 | 回顾带声音 A/V 同步预览、processed-duration master、Qt transport、错误、生命周期和完成证据时读 |
 | `architecture/MOVIX_V2_V0_11_PLAN.md` | v0.11.1–v0.11.3及v0.11全阶段已于2026-07-16最终完成 | 回顾最小硬切MP4、颜色政策、原子输出、job/进度/取消、Qt入口和阶段拆分时读 |
-| `architecture/MOVIX_V2_V0_12_PLAN.md` | 总边界、v0.12.1和v0.12.2实现前设计均已确认；D2、E1b与E2a已完成，E2b及后续范围待战略总对话授权 | 设计或审核`.movix`、产品主窗口、主题、素材区、playhead/缩略图、画布预览、原子保存、relink/recovery、Session Runtime Owner Handoff、Timeline interaction observation或Windows/Linux开发兼容边界时读 |
+| `architecture/MOVIX_V2_V0_12_PLAN.md` | 总边界、v0.12.1和v0.12.2实现前设计均已确认；D2、E1b、E2a与私有E2b1已完成，E2b其余及后续范围待战略总对话授权 | 设计或审核`.movix`、产品主窗口、主题、素材区、playhead/缩略图、画布预览、原子保存、relink/recovery、Session Runtime Owner Handoff、Timeline interaction observation或Windows/Linux开发兼容边界时读 |
 | `architecture/MOVIX_V2_PORTABILITY_STRATEGY.md` | desktop-first 下的可移植性与 Qt 正式产品边界 | 讨论桌面/未来移动顺序、Qt 产品职责、Core 可移植性、媒体/导出平台边界或未来原生 Core 时读 |
 | `adr/0001-desktop-playback-backend-and-master-clock.md` | 已接受；2026-07-16 终审并授权 v0.10.3 | 审核或实现第一代桌面 PyAV/QAudioSink backend、processed-duration master、格式协商、替换触发条件与真实设备验证时读 |
 | `adr/0002-desktop-export-codec-provider-and-distribution.md` | Accepted；v0.11最终证据已回写；正式分发责任已从v0.12延后到未来发布阶段 | 审核桌面MP4开发/reference与release candidate provider、编码策略、PyAV/FFmpeg build、native AAC/MP4、GPL/LGPL、地区专利责任与分发证据时读 |
