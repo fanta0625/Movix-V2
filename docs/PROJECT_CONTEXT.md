@@ -178,9 +178,9 @@ v0.9 的完成范围仅为真实素材导入与关联 A/V 编辑基础；不代�
 
 当前产品路线固定为：v0.9真实素材导入与关联A/V编辑；v0.10桌面带声音A/V同步预览；v0.11最小硬切MP4导出与首个端到端闭环；v0.12桌面产品UI、工程生命周期与错误恢复。v0.11.3与v0.11已于2026-07-16最终验收完成。当前plan、backend与coordination公开行为分别见`docs/export/EXPORT_PLAN_V0_1.md`、`docs/export/EXPORT_BACKEND_V0_1.md`和`docs/export/EXPORT_COORDINATION_V0_1.md`；`ExportPlan`只冻结Project语义，不冻结源媒体字节，source revision仍无完整内容哈希。当前竖屏输出采用完整fit与black padding，不crop、不stretch；预览尚不模拟所选导出画布。
 
-v0.12“桌面产品UI、工程生命周期与错误恢复”总边界已于2026-07-17获得战略确认，见`docs/architecture/MOVIX_V2_V0_12_PLAN.md`；当前v0.12.2 Batch A至D2b2d3已按受限范围实施。D2b2d3已完成完整Router审计与一次性公共提交，D2b2d、完整D2b2c、D2b2和D2整体均已完成；23项Router API已一次性公开，`movix.app.__all__`为105个唯一名称。下一步返回战略总对话，由用户决定并单独授权E阶段拆分；不得自动进入产品私有export adapter、Qt QAction/dialog/focus adapter、composition root、`QMainWindow.closeEvent`或shell effect实际执行。计划固定`.movix`继续承载Project JSON v0.2且普通保存不使用ZIP；第一代继续使用Qt Widgets + QGraphicsView并建立Light/Dark语义主题；Qt产品壳、完整DocumentSession、v0.12.2和v0.12仍未完成。
+v0.12“桌面产品UI、工程生命周期与错误恢复”总边界已于2026-07-17获得战略确认，见`docs/architecture/MOVIX_V2_V0_12_PLAN.md`；Batch A至D2b2d3与D2已完成，23项Router API已一次性公开，`movix.app.__all__`为105个唯一名称。E0/E0b只读复核确认：New/Open direct terminal 的 Snapshot C 必须在 Router 返回前取得新 READY session 的 editing owner。E1a 已完成该交接的**文档契约**，接受受限方案 A：private provider 按 `session_id` 惰性缓存稳定的最小 `TimelineEditCoordinator`，bundle 仅保存当前 session runtime 引用与外键 identity，DocumentSession 仍是唯一 document truth/attached-child close authority；真实 preview/export 仅在 Router 返回后由 composition staged 创建、校验和 attach。
 
-v0.12.2实现前`docs/app/DOCUMENT_LIFECYCLE_V0_1.md`已于2026-07-17经用户审阅通过。Batch A至D2b2d2b的DocumentSession、command-state与router增量保持既有完成状态；D2b2d3已完成最终Router审计、公共导入和API地图同步，Router内部不再有`NotImplementedError` checkpoint。D2、D2b2、完整D2b2c与D2b2d已完成；QAction、`QMainWindow.closeEvent`、Qt产品壳、recovery、完整DocumentSession与v0.12.2仍未完成。下一步由战略总对话决定是否另行授权E阶段；v0.12.3 Add to Timeline与ADR-0002既有约束不变。
+下一步仅是待单独授权的 E1b：实现聚焦的 private provider/runtime bundle、fresh READY resolve 受限惰性物化（包括普通 snapshot、Snapshot A 和 Snapshot C）、同 session coordinator identity、私有一次性 preview binding seam 与纯 Python 测试/依赖回归。E1a 没有实现任何 E runtime、Qt、factory、adapter、composition root、QAction/dialog、CanvasSessionState 或 continuation timer；Canvas/Export 阶段归属和 Qt timer 仍未决。Qt产品壳、完整DocumentSession、v0.12.2和v0.12仍未完成。
 
 ## 5. 按任务阅读文档
 
@@ -190,8 +190,8 @@ v0.12.2实现前`docs/app/DOCUMENT_LIFECYCLE_V0_1.md`已于2026-07-17经用户�
 - 修改本地媒体 probe/import、cadence/display 归一化或物理 binding 选择：`docs/media/MEDIA_PROBE_IMPORT_V0_1.md`
 - 修改 preview audio 节目解析、sample-grid、physical PTS 或 resampler phase 纯契约：`docs/media/AUDIO_PLAYBACK_RESOLUTION_V0_1.md`
 - 修改平台无关 A/V transport 状态、端口、processed-duration master、buffer/sync、EOS、错误、fake 或 editing refresh：`docs/app/AV_PREVIEW_COORDINATION_V0_1.md`
-- 设计或实现`.movix`活动DocumentSession、完整dirty baseline、原子保存、工程切换、command-state或新工程edit rate：`docs/app/DOCUMENT_LIFECYCLE_V0_1.md`；契约与30/1已审阅确认，Batch A至D2b2d3已按授权渐进实施；D2已完成，E与完整DocumentSession仍未完成
-- 设计、实现或审核Command Router公共API、payload/result、fresh gate、28条route、dialog/dirty、continuation与truth owner：`docs/app/COMMAND_ROUTING_V0_1.md`；D2b2d3及D2已完成，后续Qt/composition行为属于待单独授权的E阶段
+- 设计或实现`.movix`活动DocumentSession、完整dirty baseline、原子保存、工程切换、command-state或新工程edit rate：`docs/app/DOCUMENT_LIFECYCLE_V0_1.md`；D2已完成，E1a已锁定 session runtime handoff 契约，下一步仅可单独授权 E1b
+- 设计、实现或审核Command Router公共API、payload/result、fresh gate、28条route、dialog/dirty、continuation与truth owner：`docs/app/COMMAND_ROUTING_V0_1.md`；D2b2d3及D2已完成，E1a受限方案 A 与 E1b 私有 provider 边界见第4.1、10.1节
 - 审核或实现第一代桌面 playback backend、QAudioSink master observation、格式协商、替换触发条件与真实设备证据：`docs/adr/0001-desktop-playback-backend-and-master-clock.md`
 - 修改 Simple Plan 或 Compiler：`docs/formats/SIMPLE_PLAN_JSON_V0_1.md`
 - 修改 UI、app、editing 或回顾 v0.7：优先读 `docs/architecture/MOVIX_V2_V0_7_PLAN.md`，并按需回顾 `docs/architecture/MOVIX_V2_V0_6_PLAN.md`、`docs/architecture/MOVIX_V2_ARCHITECTURE_V0_2.md`
@@ -203,7 +203,7 @@ v0.12.2实现前`docs/app/DOCUMENT_LIFECYCLE_V0_1.md`已于2026-07-17经用户�
 - 修改job identity、state/progress、bounded worker、cancel/retry/close、fake或Qt导出入口：`docs/export/EXPORT_COORDINATION_V0_1.md`
 - 审核第一代桌面 MP4 codec provider、编码策略、FFmpeg/PyAV build、GPL/LGPL、分发责任和替换条件：`docs/adr/0002-desktop-export-codec-provider-and-distribution.md`；已接受，v0.11最终证据已回写，正式分发责任已延后到未来发布阶段
 - 回顾最小硬切MP4导出、媒体revision、codec/mux、原子文件与job生命周期：`docs/architecture/MOVIX_V2_V0_11_PLAN.md`；v0.11.1–v0.11.3与v0.11全阶段均已最终完成
-- 设计或审核`.movix`产品文件、Qt产品壳、主题、素材区、Timeline playhead/缩略图、画布预览、原子保存、relink/recovery及Windows/Linux开发兼容边界：`docs/architecture/MOVIX_V2_V0_12_PLAN.md`；设计已战略确认，当前Batch A至D2b2d3已实施，下一阶段须由战略总对话单独授权
+- 设计或审核`.movix`产品文件、Qt产品壳、主题、素材区、Timeline playhead/缩略图、画布预览、原子保存、relink/recovery及Windows/Linux开发兼容边界：`docs/architecture/MOVIX_V2_V0_12_PLAN.md`；E1a仅完成契约锁定，下一阶段 E1b 须由战略总对话单独授权
 - 讨论平台边界或未来原生 Core：`docs/architecture/MOVIX_V2_PORTABILITY_STRATEGY.md`
 - 讨论产品方向：`docs/product/MOVIX_V2_PRODUCT.md`
 

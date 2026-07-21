@@ -4,7 +4,7 @@
 
 - 契约版本：`movix.document_lifecycle.v0.1`。
 - 设计阶段：Movix v2 v0.12.2 实现前设计评审。
-- 状态：本契约已于2026-07-17经用户审阅通过，新工程`FrameRate(30, 1)`政策已确认；DocumentSession本体的Batch A至C2c及D1/D2既有分批状态保持。D2b2d3已完成完整Router审计与一次性公共提交，D2b2d、完整D2b2c、D2b2与D2已完成；Qt产品壳、完整DocumentSession、v0.12.2和v0.12仍未实现。
+- 状态：本契约已于2026-07-17经用户审阅通过，新工程`FrameRate(30, 1)`政策已确认；DocumentSession本体的Batch A至C2c及D1/D2既有分批状态保持。D2b2d3已完成完整Router审计与一次性公共提交，D2b2d、完整D2b2c、D2b2与D2已完成。E1a 已锁定 private Session Runtime Owner Handoff 的受限方案 A，但这只是文档契约；E1b runtime 实现、Qt产品壳、完整DocumentSession、v0.12.2和v0.12仍未完成。
 - 公共入口：`movix.app`；storage实际类型见第7.1节，Batch B1/B2a/B2b/C1/C2a/C2b/C2c1实际生命周期类型和方法见第4、8.2至8.6、9节，C2c2没有新增公开类型或方法，D1b的10个command-state公开类型见第10节。Command Routing契约第2节列出的23项Router API已一次性公开，`movix.app.__all__`当前为105个唯一名称，`CommandRouter`可从`movix.app`导入。后续批次不得借公共Router提前声称产品私有export adapter、Qt产品壳、shell effect实际执行或recovery能力已经存在。
 - 前置契约：Project JSON v0.2、editing history、A/V preview coordination、export coordination。
 
@@ -24,7 +24,7 @@
 - `ExportCoordinator`在start时冻结immutable plan，运行期间Project edit/undo/redo/save不改该plan；close会请求协作取消并同步等待worker，第三方调用没有强杀保证；
 - Project JSON v0.2已经稳定持久化`Timeline.edit_rate`，因此本设计不需要schema变更。
 
-这些条目描述当前实现；DocumentSession当前覆盖基础状态、完整dirty、canonical Save、Save As publication、带active export gate和child coordinator continuation的同步Close Project、Application Exit的非阻塞WAIT/CANCEL gate与`CLOSED`最终提交，以及共享New/Open OPENING switch continuation。D2b2d2a已在owner-module-only Router中接通Application Exit普通dispatch，D2b2d2b已接通fresh `continue_exit_application()`：active export与CLOSING复用原token，child error完整映射，CLOSED才消费live record并以Snapshot C返回typed shell effect。EXIT_APPLICATION continuation已实现，Router内部不再有`NotImplementedError` checkpoint。当前实现仍不代表D2b2d、D2b2c、D2b2、D2、公共提交、Qt产品壳、窗口`closeEvent`或recovery行为已经存在。
+这些条目描述当前实现；DocumentSession当前覆盖基础状态、完整dirty、canonical Save、Save As publication、带active export gate和child coordinator continuation的同步Close Project、Application Exit的非阻塞WAIT/CANCEL gate与`CLOSED`最终提交，以及共享New/Open OPENING switch continuation。D2b2d2a已接通Application Exit普通dispatch，D2b2d2b已接通fresh `continue_exit_application()`：active export与CLOSING复用原token，child error完整映射，CLOSED才消费live record并以Snapshot C返回typed shell effect。D2b2d3随后已完成完整Router审计和一次性公共提交；D2b2d、完整D2b2c、D2b2、D2及105项唯一公共入口均已存在，Router内部不再有`NotImplementedError` checkpoint。上述完成不表示 E1b runtime、Qt产品壳、窗口`closeEvent`或recovery行为已经存在。
 
 ## 2. 目标与非目标
 
@@ -466,9 +466,45 @@ Batch C2c2已完成真实coordinator switch硬化：Event门控真实`ExportCoor
 - New/Open/Close Project遇到active export均只返回`export_active`，不等待、不取消；只有Application Exit可以在dirty gate后执行非阻塞WAIT/CANCEL continuation；
 - DocumentSession close/switch不强杀线程，不绕过各child契约的协作close；child close失败时Close/Exit保持CLOSING，New/Open保持OPENING，各自continuation只续接未完成步骤且不能交叉。
 
+### 9.1 v0.12.2 E1a Session Runtime Owner Handoff（受限方案 A；仅契约）
+
+本增量只锁定 private composition 与本节既有 child lifecycle 的交界，未实现任何 E runtime，也不新增 `DocumentSession` 或 package 公共 API。DocumentSession 不持有 provider/bundle，不持有 QWidget、QObject、Qt factory 或具体 PyAV/export 类型；它仍是 attached preview/export child 的唯一实际 close authority。private provider 的当前-session bundle 只保存精确 runtime 引用与 `session_id/project_id/timeline_id` identity，不能复制或缓存本节第4.3节列出的 document truth。
+
+READY active document 必须在 provider 任一 resolve 首次观察到没有对应 bundle 时，立即拥有一个匹配其唯一 `TimelineEditSession` 的 `TimelineEditCoordinator`。该首次观察可以来自普通 `router.snapshot()`、Snapshot A 或 Snapshot C；New/Open terminal 的 Snapshot C 只是其中一个必经场景。provider 以当前 Project、Timeline 和该 editing session 创建最小 coordinator（初始 `av_preview=None`）并按 `session_id` 缓存；同一 session 的 coordinator identity 稳定。provider 不创建或关闭真实 preview/export、Qt、PyAV、decoder、audio device、worker、timer 或 backend，也不得调用 `attach_child_coordinators()`。完整 resolve 限制与 binding seam 由 [Command Routing v0.1](COMMAND_ROUTING_V0_1.md) 第4.1节拥有。
+
+以下时序把 runtime 引用交接与 DocumentSession terminal 明确分开：
+
+```text
+New/Open direct terminal:
+DocumentSession READY
+    -> Snapshot C provider 创建新 session 最小 editing owner
+    -> Router 返回
+    -> composition staged 创建真实 preview/export
+    -> identity 预校验 -> attach child
+    -> 私有 preview binding + bundle 发布
+    -> 下一次正常 router.snapshot() 吸收 attach state_revision
+
+DOCUMENT_SWITCH terminal:
+OPENING 保留旧 session bundle
+    -> DocumentSession 按既有 child close continuation 关闭旧 child
+    -> 激活新 READY session
+    -> continuation 的 Snapshot C 丢弃旧引用并创建新最小 editing owner
+    -> Router 返回后才组装新 child
+
+Close/Exit:
+CLOSING 保留旧 session bundle
+    -> DocumentSession 严格 export -> preview -> editing/document release
+    -> NO_DOCUMENT/CLOSED
+    -> provider 仅丢弃引用并返回三个 None owner
+```
+
+OPENING/SAVING/CLOSING 的 active document 仍是本节的唯一 lifecycle truth；provider 不能因 pending、Save、partial close 或 staged failure 提前释放、替换或重新创建既有 bundle。特别是同一 session 进入 SAVING 时，provider 继续返回完全相同的 `TimelineEditCoordinator`、preview 与 export 引用（包括相同的 None）；Save/Save As 不得创建、替换、绑定/解绑或丢弃 bundle，保存完成回 READY 后继续使用原 bundle。第9节既有的“document save 不重建 preview/export”不变量因此保持，不因 provider handoff 改变。只有 DocumentSession 到达新 READY 或 NO_DOCUMENT/CLOSED terminal 后才可切换/丢弃引用。attach 产生的 `state_revision` 不由 provider 手工合成或推送，只由后续 Router projection 自然读取。
+
+真正 preview/export 的 staged 构造、identity 预校验、attach 与私有 preview binding 属于 Router 返回后的 composition 串行提交。staged 创建或 stale attach 失败时，composition 只清理尚未 attach 的本地资源，当前 bundle、Project 和 DocumentSession truth 保持不变；provider 不补做 close。binding 资格必须先预校验。若 attach 后仍出现 binding 违约，已 attach child 不得被 provider/composition 解绑、替换、重复 attach 或自行 close，而由本节既有 Close/Switch/Exit continuation 继续承担关闭与 retry；该失败必须作为 composition contract failure 显式暴露。partial-close 同样不得以替换 coordinator 或重新建 child 掩盖。
+
 ## 10. Command-state 契约
 
-第10.1至10.9节是Batch D1a锁定后的command-state长期契约。D1b已按这些小节在`src/movix/app/command_state.py`完成Python实现；第10.10节只保留与独立[Command Routing v0.1](COMMAND_ROUTING_V0_1.md)计划契约的集成摘要。D2b1内部Python foundation、D2b2a fresh context/snapshot runtime、D2b2b shell/editing/preview/export routes与D2b2c1a Save/Save As routes已经实现；D2b2完整router与E阶段Qt接线仍未实现。`command_state.py`只依赖标准库、`movix.core`、`movix.editing`和`movix.app`内部纯Python状态类型；不得导入Qt、PySide6、PyAV、`ExportCoordinator`、`ExportState`或`ExportStatus`，`movix.export`也不得反向依赖`movix.app`。`command_router.py`同样保持纯Python，并通过Command Routing契约第4节的app-owned窄端口隔离具体export类型。
+第10.1至10.9节是Batch D1a锁定后的command-state长期契约。D1b已按这些小节在`src/movix/app/command_state.py`完成Python实现；第10.10节只保留与独立[Command Routing v0.1](COMMAND_ROUTING_V0_1.md)契约的集成摘要。D2b2d3已完成完整纯Python Router、28条route、三类continuation和23项公共提交；E1a 仅锁定后续 private runtime provider 的边界，E阶段Qt接线与 E1b runtime 仍未实现。`command_state.py`只依赖标准库、`movix.core`、`movix.editing`和`movix.app`内部纯Python状态类型；不得导入Qt、PySide6、PyAV、`ExportCoordinator`、`ExportState`或`ExportStatus`，`movix.export`也不得反向依赖`movix.app`。`command_router.py`同样保持纯Python，并通过Command Routing契约第4节的app-owned窄端口隔离具体export类型。
 
 ### 10.1 公开类型与准确签名
 
@@ -996,15 +1032,15 @@ v0.12.2实现至少新增平台无关app/fake storage契约测试：
 21. Close按export→preview→editing顺序协作释放，stale child event不跨session；
 22. 全部失败/取消保持Project canonical dict、history cursor、baseline、dirty、recovery候选和既有成功output不变量。
 
-Batch D2b2c0b已更新`tests/app/test_document_session.py`中四个公开入口的全部storage失败出口断言：逐项验证15个code的同名同值映射、八个包装字段、`__cause__` identity与diagnostics只留在cause，并保留New/Open/Save/Save As状态、文件、history、dirty、stale operation及receipt违约原子性场景。`tests/app/test_project_storage.py`、`tests/app/test_project_storage_adapter.py`和bootstrap直接storage调用测试继续断言`ProjectStorageError`，证明端口边界没有被上移或全局替换。当前`movix.app.__all__`仍为82项且唯一，没有新增公共名称。DocumentSession定向为212 passed；storage fake、adapter、bootstrap直接边界分别为17、12、9 passed；Command Router与command-state回归分别为496、77 passed；全量为1553 passed、0 skipped，全部退出码为0。
+Batch D2b2c0b已更新`tests/app/test_document_session.py`中四个公开入口的全部storage失败出口断言：逐项验证15个code的同名同值映射、八个包装字段、`__cause__` identity与diagnostics只留在cause，并保留New/Open/Save/Save As状态、文件、history、dirty、stale operation及receipt违约原子性场景。`tests/app/test_project_storage.py`、`tests/app/test_project_storage_adapter.py`和bootstrap直接storage调用测试继续断言`ProjectStorageError`，证明端口边界没有被上移或全局替换。**在该历史检查点**，`movix.app.__all__`仍为82项且唯一，没有新增公共名称。DocumentSession定向为212 passed；storage fake、adapter、bootstrap直接边界分别为17、12、9 passed；Command Router与command-state回归分别为496、77 passed；全量为1553 passed、0 skipped，全部退出码为0。
 
 Batch D2b2c1a新增13个Command Router测试函数、18个Save/Save As收集用例，覆盖CANONICAL/LEGACY/RECOVERED、B dialog/revision、target/replace、A/B/C owner与projection、合法cancel、完整document error字段映射、真实FakeProjectStorage失败穿过DocumentSession、未知异常、返回违约、post-projection失败和依赖扫描；剩余内部checkpoint从六条缩为New/Open/Close/Exit四条，因此Command Router定向净增16至512 passed。DocumentSession与command-state回归仍分别为212和77 passed；全量1569 passed、0 skipped，全部退出码为0。公共导出仍为82项，`CommandRouter`仍未从`movix.app`公开。
 
 Batch D2b2c1b1新增20个Command Router测试函数、44个New/Open收集用例，覆盖target/path、clean/no-document wrong dirty phase、dirty缺失/陈旧revision、B owner的Discard request、canonical Save、LEGACY/RECOVERED Save As、无token REINVOKE、真实terminal与storage failure、真实及直接返回OPENING的DOCUMENT_SWITCH pending、token record不可变性/UUID hex/唯一性/CommandId-session-operation-purpose绑定、同operation单live token、Router生命周期不复用，以及未知异常、返回违约和post-projection失败。内部checkpoint从New/Open/Close/Exit四条缩为Close/Exit两条，故定向净增42至554 passed；DocumentSession与command-state回归仍分别为212和77 passed，全量1611 passed、0 skipped，全部退出码为0。公共导出仍为82项，`continue_pending()`仍不存在。
 
-Batch D2b2c1b2新增15个Command Router测试函数、29个收集用例，覆盖准确方法签名与私有边界、Snapshot A stale/结构/token precedence、document revision非stale、OPENING disabled不作continuation授权、unknown/consumed/cross-command/purpose/session/operation/terminal拒绝、真实New/Open无重复publication/load、fresh Snapshot C、连续child失败只重试剩余步骤、同token retry、完整DocumentSessionError映射、READY消费、used-token保留、未知异常、owner返回违约与post-projection失败及精确resolve次数。Command Router定向583 passed，DocumentSession与command-state回归分别为212和77 passed；全量1640 passed、0 skipped，全部退出码为0。公共导出仍为82项且唯一，`CommandRouter`仍仅在owner module。
+Batch D2b2c1b2新增15个Command Router测试函数、29个收集用例，覆盖准确方法签名与私有边界、Snapshot A stale/结构/token precedence、document revision非stale、OPENING disabled不作continuation授权、unknown/consumed/cross-command/purpose/session/operation/terminal拒绝、真实New/Open无重复publication/load、fresh Snapshot C、连续child失败只重试剩余步骤、同token retry、完整DocumentSessionError映射、READY消费、used-token保留、未知异常、owner返回违约与post-projection失败及精确resolve次数。Command Router定向583 passed，DocumentSession与command-state回归分别为212和77 passed；全量1640 passed、0 skipped，全部退出码为0。**在该历史检查点**，公共导出仍为82项且唯一，`CommandRouter`仍仅在owner module。
 
-Batch D2b2d2a净增46个Command Router收集用例，覆盖Exit普通dispatch、fresh job/dirty precedence、Save/Save As、WAIT/CANCEL非阻塞、CLOSED effect、CLOSING token、错误/协议边界与purpose隔离。Batch D2b2d2b再净增18个收集用例，覆盖Exit continuation的一次Snapshot A、stale/structure/correlation gate、WAIT/CANCEL无重复cancel或wait、同token child retry、完整错误字段、CLOSED effect/消费和协议失败不提前消费。Command Router定向693 passed，DocumentSession + CommandState组合289 passed，全量1750 passed、0 skipped，真实退出码均为0。公共导出仍为82项且唯一，`CommandRouter`仍仅在owner module；Router内部`NotImplementedError` checkpoint为0。
+Batch D2b2d2a净增46个Command Router收集用例，覆盖Exit普通dispatch、fresh job/dirty precedence、Save/Save As、WAIT/CANCEL非阻塞、CLOSED effect、CLOSING token、错误/协议边界与purpose隔离。Batch D2b2d2b再净增18个收集用例，覆盖Exit continuation的一次Snapshot A、stale/structure/correlation gate、WAIT/CANCEL无重复cancel或wait、同token child retry、完整错误字段、CLOSED effect/消费和协议失败不提前消费。Command Router定向693 passed，DocumentSession + CommandState组合289 passed，全量1750 passed、0 skipped，真实退出码均为0。**在 D2b2d2b 历史检查点**，公共导出仍为82项且唯一，`CommandRouter`仍仅在owner module；D2b2d3 随后将其一次性公开为当前105项唯一入口。Router内部`NotImplementedError` checkpoint为0。
 
 Batch C1新增19项DocumentSession契约测试，覆盖NO_DOCUMENT/type/identity拒绝、clean CANONICAL/LEGACY Close、真实snapshot接受与invalid/dirty gate、Discard无I/O、Save/Save As两步续接、Cancel不调用app、CLOSING中间态与全部重入拒绝、commit引用释放、revision/last_error、旧editing stale隔离及Close后新session。全量基线更新为897 passed、0 skipped；已知Windows pytest临时目录清理`PermissionError`仍只在成功总结后的atexit输出，pytest退出码保持0。
 

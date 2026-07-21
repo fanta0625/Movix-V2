@@ -854,7 +854,7 @@ v0.12.1 已完成并经用户审阅接受，满足进入 v0.12.2 纯设计评审
 
 ### 11.2 v0.12.2 产品外壳、主题与工程生命周期
 
-当前状态：实现前设计已于2026-07-17经用户审阅通过，Document lifecycle与command-state见`../app/DOCUMENT_LIFECYCLE_V0_1.md`，Command Router契约见`../app/COMMAND_ROUTING_V0_1.md`；新工程固定`30/1`已确认。Batch A至D2b2d3既有范围保持，D2及23项Router公共提交已完成；Qt产品壳、完整DocumentSession和v0.12.2仍未实现。
+当前状态：实现前设计已于2026-07-17经用户审阅通过，Document lifecycle与command-state见`../app/DOCUMENT_LIFECYCLE_V0_1.md`，Command Router契约见`../app/COMMAND_ROUTING_V0_1.md`；新工程固定`30/1`已确认。Batch A至D2b2d3既有范围保持，D2及23项Router公共提交已完成；E1a 已完成 Session Runtime Owner Handoff 的受限方案 A 契约锁定，下一步 E1b 仍待单独授权。E1a 未实现运行时代码；Qt产品壳、完整DocumentSession和v0.12.2仍未完成。
 
 #### 11.2.1 实现前设计评审结论
 
@@ -915,7 +915,7 @@ Batch D1a已把command-state锁定为批量不可变projection，D1b已按该契
 
 #### 11.2.2 经授权后的实现范围
 
-前置门槛中，v0.12.1设计审阅、app长期契约审阅和新工程edit rate产品决定均已满足；Batch A至D2b2d3既有实现保持，D2已完成。后续E、Qt产品壳和本节其余范围仍须继续按批次明确授权，v0.12.2整体仍未完成。
+前置门槛中，v0.12.1设计审阅、app长期契约审阅和新工程edit rate产品决定均已满足；Batch A至D2b2d3既有实现保持，D2已完成。E1a 已完成仅文档的受限方案 A 锁定；后续 E1b、Qt产品壳和本节其余范围仍须继续按批次明确授权，v0.12.2整体仍未完成。
 
 范围：
 
@@ -953,6 +953,21 @@ D2b1已经完成；D2b2的检查点只控制实施长度、不改变最终行为
 15. **D2b2d3（已完成；D2b2d、完整D2b2c、D2b2与D2整体完成）**：完整审计确认28条route、三类document continuation、fresh A/B/C gate、owner/error/pending和依赖边界均符合Contract，Router内部checkpoint为0；23项Router API已一次性公开，`movix.app.__all__`为105个唯一名称，公共导入/identity、API地图与状态文档均已同步。没有修改Router运行行为。
 
 拆分不是功能扩张。`CommandRouteContext`持有具体Document/editing/preview owner，完整dispatch要求真实handler与post-handler Snapshot；D2b2d3完成后`CommandRouter`已成为纯Python公共执行入口。D2不实现Qt或CanvasSessionState；产品composition、私有export adapter、QAction/dialog/Panel/theme/About/Open Output/Close Application实际行为和真实窗口验收仍属于E。
+
+#### 11.2.4 E阶段：Session Runtime Owner Handoff（E0/E0b复核；E1a契约完成）
+
+E0/E0b只完成只读复核：New/Open 直接 terminal 会在 Router 返回前形成 Snapshot C；更一般地，private context provider 任一 resolve 首次观察到没有对应 bundle 的 fresh READY session 时都必须立即提供最小 `TimelineEditCoordinator`，该观察可来自普通 snapshot、Snapshot A 或 Snapshot C。E1a 已将下列**受限方案 A**写入 app 长期契约；E1a 是文档检查点，不修改 Python/测试、不新增运行时 API，也不表示 E、v0.12.2 或 v0.12 已完成。
+
+- private provider 在任一 resolve 首次观察到没有对应 bundle 的 fresh READY document 时，按 `DocumentSession.session_id` 一次性惰性创建并缓存最小 `TimelineEditCoordinator`；同一 session identity 稳定；
+- provider bundle 只是当前 session 的精确 runtime 引用/外键 identity 集合，不是 DocumentSession 之外的 document truth；
+- resolve 只读 DocumentSession 的 fresh state/Project/editing session 与纯 interaction，校验 identity、进行一次纯内存 memoization 并返回新的 immutable `CommandRouteContext`；
+- resolve 不触发 Qt/PyAV、decoder/device/worker/timer/export backend、文件 I/O、Project/history/document mutation、child attach 或任何资源 close；
+- 真实 preview/export 只在 Router 返回后由 composition staged 创建、identity 预校验和 attach；一次性私有 preview binding 只允许 None 到同 Project/Timeline preview，同一对象幂等，禁止替换/解绑/identity 错配；
+- OPENING/SAVING/CLOSING 保留既有 bundle，DocumentSession 仍是 attached child close authority；同一 session SAVING 时 coordinator、preview/export 引用完全稳定，Save/Save As 不得创建、替换、绑定/解绑或丢弃 bundle，回 READY 后继续复用；NO_DOCUMENT/CLOSED 后 provider 才只丢引用并返回三个 None owner；attach revision 只由下一次自然 Router snapshot 吸收。
+
+下一步 E1b 仍须单独授权，且只允许实现 private context provider/runtime bundle、任一 fresh READY resolve（普通 snapshot、Snapshot A 或 Snapshot C）的受限惰性物化、同 session coordinator identity、私有一次性 preview binding seam、纯 Python 测试以及 public API/禁止依赖回归。E1b 不得实现 Qt、真实 preview/export factory、private `CommandExportPort` adapter、QAction/dialog/result driver、composition root、QMainWindow、CanvasSessionState 或 continuation timer。
+
+E1b 自动测试至少验证普通 `router.snapshot()` 首次 READY 物化、Snapshot A/直接 terminal Snapshot C、DOCUMENT_SWITCH terminal、Close/Exit terminal 的 bundle 时序与 owner identity；同 session memoization、新 session 替换、SAVING 中 coordinator/preview/export identity 稳定、保存回 READY 复用与 partial-close 保留；staged failure、stale attach、binding 违约与清理边界；以及 `movix.app.__all__` 仍为105项唯一、公共签名不变、app 不新增 Qt/PySide6/PyAV/具体 export 依赖。Canvas/Export 阶段归属与 Qt continuation timer 继续留给后续战略决定。
 
 ### 11.3 v0.12.3 素材区、Timeline playhead、缩略图与画布预览
 
@@ -1079,4 +1094,4 @@ v0.12 的总边界是桌面产品 UI、工程生命周期和错误恢复，不�
 6. Windows/Linux 保持同一平台无关语义并完成开发兼容验证，但不做安装包或正式支持声明。
 7. 转场、特效、关键帧、通用 render graph、插件系统和 QML 均不属于 v0.12。
 8. 正式发布所需的系统版本、渠道、installer、签名、PySide6 许可和受控媒体 runtime 全部延后。
-9. v0.12.1已审阅接受；v0.12.2实现前Document Lifecycle契约与新工程30/1政策也已审阅确认；当前Batch A至D2b2d3已按受限范围实施，D2及23项Router公共提交已完成。下一步返回战略总对话决定E阶段拆分；Qt产品壳、`QMainWindow.closeEvent`、shell effect实际执行、完整DocumentSession等v0.12.2其余代码仍须后续明确授权，v0.12.2与v0.12均未完成。
+9. v0.12.1已审阅接受；v0.12.2实现前Document Lifecycle契约与新工程30/1政策也已审阅确认；当前Batch A至D2b2d3已按受限范围实施，D2及23项Router公共提交已完成。E1a 已完成 Session Runtime Owner Handoff 的受限方案 A 文档锁定；下一步仅是待单独授权的 E1b。Qt产品壳、`QMainWindow.closeEvent`、shell effect实际执行、完整DocumentSession等v0.12.2其余代码仍须后续明确授权，v0.12.2与v0.12均未完成。

@@ -294,3 +294,13 @@ v0.10.3 已补齐 PyAV resampler phase、真实 QAudioSink observation、设备 
 - `PlaybackStatus.ERROR` 时正式 panel 禁用 Play/Pause、启用 Retry；seek 保持现有错误恢复入口。
 - formal editing result 直接显示 `TimelineEditResult.av_preview_state`；legacy projection 不驱动 timer 或 decoder。
 - 自动实现与用户真实窗口/扬声器验收均已完成，本契约对应的 v0.10 产品路径已最终验收；多设备或 sample-exact 声学保证仍不在范围内。
+
+## 15. v0.12.2 composition 增量：Session Runtime Owner Handoff（E1a）
+
+本节是明确标记的 **v0.12.2 E1a composition 增量**，只补充后续 session runtime owner handoff 的边界；不追改第3节和第12节已经完成的 v0.10 兼容/编辑结论，也不表示 E runtime 或 Qt 产品壳已经实现。
+
+- private provider 在任一 resolve 首次观察到没有对应 bundle 的 fresh READY session 时，必须立即创建并缓存最小 `TimelineEditCoordinator(..., editing_session=DocumentSession.timeline_edit_session, av_preview=None)`；该首次观察可来自普通 `router.snapshot()`、Snapshot A 或 Snapshot C。同一 session 的 coordinator identity 稳定，后置 preview 组装不得替换该对象。
+- 真实 `AVPreviewCoordinator` 只能在 Router 返回后由 composition staged 创建，并先验证与当前 DocumentSession 的 Project/Timeline/session identity；它不是 provider resolve 的副作用，provider 不导入 Qt、PySide6、PyAV、decoder、audio device、worker 或 timer。
+- 唯一允许的私有 binding seam 只允许该 coordinator 的 `av_preview` 从 None 绑定到同一 Project/Timeline 的 A/V coordinator；同一对象重复绑定幂等，替换、解绑和 identity 错配禁止。bundle 的 preview 引用与 `TimelineEditCoordinator.av_preview` 必须在同一串行 composition 提交中为同一对象或均为 None；该 seam 不加入任何 package `__all__`。
+- DocumentSession 仍是已 attach preview 的 close authority。OPENING/SAVING/CLOSING/partial-close 保留既有 session bundle；同一 session SAVING 时 coordinator、preview 及 bundle 中已有的 export 引用完全稳定，Save/Save As 不得创建、替换、绑定/解绑或丢弃它们，回 READY 后继续复用。既有“document save 不重建 preview/export”不变量不变；NO_DOCUMENT/CLOSED 后 provider 才只丢引用，不重复 close。staged/attach/binding 失败的精确清理边界见 [Document Lifecycle v0.1](DOCUMENT_LIFECYCLE_V0_1.md) 第9.1节与 [Command Routing v0.1](COMMAND_ROUTING_V0_1.md) 第4.1节。
+- `attach_child_coordinators()` 产生的 `DocumentState.state_revision` 只由下一次正常 Router projection 吸收；不得为绑定或 preview 组装伪造 Snapshot、替代 Project truth 或改变 v0.10 transport state machine。

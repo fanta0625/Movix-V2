@@ -3,7 +3,7 @@
 ## 1. 文档状态、范围与真实来源
 
 - 契约版本：`movix.command_routing.v0.1`。
-- 状态：Batch D2b2d3已完成完整Router审计与一次性公共提交；23项Router API已一次性公开，`movix.app.__all__`现为105个唯一名称，`CommandRouter`可从`movix.app`导入。28条route和DOCUMENT_SWITCH、CLOSE_PROJECT、EXIT_APPLICATION三类continuation均已有最终纯Python行为，Router内部`NotImplementedError` checkpoint为0；D2b2d、完整D2b2c、D2b2与D2已完成。产品私有export adapter、Qt QAction/dialog/focus adapter、composition root、shell effect实际执行、Qt产品壳、完整DocumentSession、v0.12.2与v0.12仍未完成。
+- 状态：Batch D2b2d3已完成完整Router审计与一次性公共提交；23项Router API已一次性公开，`movix.app.__all__`现为105个唯一名称，`CommandRouter`可从`movix.app`导入。28条route和DOCUMENT_SWITCH、CLOSE_PROJECT、EXIT_APPLICATION三类continuation均已有最终纯Python行为，Router内部`NotImplementedError` checkpoint为0；D2b2d、完整D2b2c、D2b2与D2已完成。E1a 已完成 private Session Runtime Owner Handoff 的受限方案 A 契约锁定；E1b runtime 仍待单独授权。产品私有export adapter、Qt QAction/dialog/focus adapter、composition root、shell effect实际执行、Qt产品壳、完整DocumentSession、v0.12.2与v0.12仍未完成。
 - 计划owner module：`src/movix/app/command_router.py`。
 - 当前公共入口为105项唯一`movix.app`名称；第2节锁定的23个Command Router名称已经在D2b2d3一次性加入API地图与`movix.app.__all__`，其他private kernel仍不得登记。
 - D2b1至D2b2d1完成foundation、fresh A/B/C runtime、既有route与DOCUMENT_SWITCH/CLOSE_PROJECT continuation；D2b2d2a增加`application.exit`普通dispatch与EXIT_APPLICATION token安装，D2b2d2b完成Exit continuation，D2b2d3完成最终审计与公共提交。三类continuation继续复用唯一私有record/registry/used-token集合及既有gate/correlation helper；child pending复用原token，只有READY/NO_DOCUMENT/CLOSED合法terminal消费live record，所有协议失败均不提前消费。本文可以据此声明D2b2d、完整D2b2c、D2b2与D2完成，但不能声称完整`DocumentSession`、Qt产品壳、shell effect实际执行或v0.12.2已经完成。
@@ -270,6 +270,62 @@ router不把`DocumentState`、`TimelineEditResult`、`AVPreviewState`、具体ex
 
 无active document时`timeline_editing/preview/export`必须为None。READY active document缺少或错配`timeline_editing`属于composition contract violation；OPENING/SAVING/CLOSING允许它随真实partial lifecycle暂缺，对应命令通常先被operation state禁用，若仍到达需要该owner的执行路径则返回`REJECTED + command_owner_unavailable`。active document允许preview/export在尚未组装或partial-close后为None，但对应命令不得调用缺失owner；旧session owner、任一已存在owner identity不匹配、provider返回类型错误属于composition contract violation，抛`TypeError/ValueError`，不返回伪造Snapshot、不推进command revision。其他合法暂缺owner导致某个已enabled命令无法执行时同样返回`REJECTED + command_owner_unavailable`，不调用其他owner。
 
+### 4.1 v0.12.2 E1a：Session Runtime Owner Handoff（受限方案 A，契约完成）
+
+本节是 E1a 的**仅文档**composition 契约：它锁定后续私有 provider 的所有权交接，不表示 E 运行时代码、Qt 产品壳、真实 preview/export factory 或任何公开 API 已实现。它不修改 `CommandRouter`、`CommandRouterContextProvider`、`CommandRouteContext` 或 `DocumentSession` 的公共签名，也不改变 `movix.app.__all__` 的 105 个唯一名称。
+
+**bundle 的定位。** composition 可私有地按 `DocumentSession.session_id` 保存一个当前 session runtime owner bundle。它只是一组精确 runtime 引用与外键 identity，不是第二套 document truth。bundle 最多保存当前 session 的 `session_id/project_id/timeline_id`、稳定的 `TimelineEditCoordinator`，以及后续已成功交接的同 session preview/export runtime 引用；它不额外保存 Project 副本。尤其不得缓存 `DocumentState`、path、dirty、saved/current baseline、Project JSON、`CommandStateSnapshot`、export receipt 副本或任何 Qt 对象。DocumentSession 始终是 state、Project、唯一 `TimelineEditSession`、path、dirty、baseline、operation 及 attached child 实际 close 的唯一 owner；Router 继续不缓存 Project、context 或 owner。
+
+**受限 `resolve()`。** private provider 每次都必须返回一个新的不可变 `CommandRouteContext`；同一 session 的 bundle 可以被纯内存 memoize，但 context 本身不得复用。它只允许：
+
+1. 读取同一 `DocumentSession` 的当前 `state/current_project/timeline_edit_session`；
+2. 通过纯 Callable 或窄 Protocol 读取 `CommandInteractionContext`，并把它作为纯值放入 context；
+3. 用当前 session/project/timeline/editing-session identity 校验 bundle 中已有引用；
+4. 在任一 `resolve()` 首次观察到**没有对应 bundle**的 fresh READY active document 时，按 `session_id` 一次性惰性创建最小 `TimelineEditCoordinator(project, timeline_id, editing_session, av_preview=None)` 并缓存；同一 `session_id` 后续 resolve 必须返回同一 coordinator identity；
+5. 仅为上述当前 bundle 做一次纯内存的创建、替换或终态丢弃，再返回新的 immutable context。
+
+这次首次观察可以来自普通 `router.snapshot()`、普通 dispatch 的 Snapshot A，或 handler/continuation 后的 Snapshot C；它必须在本次 resolve 返回前完成，不能限定为 Snapshot C 或推迟到 Router 返回后。
+
+这里的最小 coordinator 不创建 Qt、PySide6、PyAV、decoder、audio device、worker、timer 或 export backend；它也不隐式创建真正的 `AVPreviewCoordinator`。provider 禁止文件 I/O、Project/history/document mutation、`attach_child_coordinators()`、任何真实媒体/后台/外部资源的创建或 close，以及为补救 partial close 而再次 close。它不得查询 `QWidget`/`QAction`；interaction 只能经上述纯 Callable/窄 Protocol 提供。
+
+**状态、首次 READY 物化与 Snapshot C 时序。** READY active document 的最小 editing owner 触发点是“任一 resolve 首次看到无对应 bundle 的 fresh READY”，而不是 Snapshot C 专属事件。New/Open direct terminal 与 DOCUMENT_SWITCH terminal 的 handler/continuation 后 Snapshot C 仍必须在 Router 返回前取得该 owner；普通 snapshot 或 Snapshot A 更早首次观察到 READY 时，同样必须立即物化。因此：
+
+```text
+New/Open direct terminal:
+DocumentSession READY
+    -> Snapshot C resolve 一次性创建该 session 的最小 editing owner
+    -> Router 返回
+    -> 后续 composition staged 创建真实 preview/export
+    -> identity 预校验并 attach child
+    -> 私有 preview binding 与 bundle 发布
+    -> 下一次 router.snapshot() 自然吸收 attach 产生的 state_revision
+
+DOCUMENT_SWITCH terminal:
+OPENING 保留旧 session bundle
+    -> DocumentSession 关闭旧 child
+    -> 激活新 READY session
+    -> continuation 的 Snapshot C 丢弃旧引用并创建新最小 editing owner
+    -> Router 返回
+    -> 后续 composition 组装新 child
+
+Close/Exit:
+CLOSING 保留旧 session bundle
+    -> DocumentSession 按 export -> preview -> editing/document release 关闭
+    -> NO_DOCUMENT/CLOSED terminal
+    -> provider 只丢弃引用，并返回 timeline_editing/preview/export 三个 None owner
+```
+
+OPENING/SAVING/CLOSING 期间，只要 DocumentSession 仍投影同一 active document，provider 必须保留并校验该 session 的既有 bundle，不能提前释放、替换或重建它。尤其同一 session 从 READY 进入 SAVING 时，resolve 必须继续返回完全相同的 `TimelineEditCoordinator`、preview 与 export 引用（包括相同的 None）；Save/Save As 不得创建、替换、绑定/解绑或丢弃 bundle，保存回到 READY 后继续使用原 bundle。第4节既有的 partial-lifecycle owner 暂缺只适用于从未拥有有效 bundle 的合法场景，不能成为 SAVING 丢弃或重建已存在 bundle 的例外；DocumentSession 的既有“document save 不重建 preview/export”不变量保持。只有 DocumentSession 已完成到新 READY 或 NO_DOCUMENT/CLOSED terminal，才允许切换或丢弃引用；provider 自身绝不再 close 已附加 child。attach 成功带来的 `DocumentState.state_revision` 只能由后续正常的 `router.snapshot()`/`_fresh_projection()` 吸收，composition 不伪造 Snapshot、强推 revision 或让 Router 缓存它。
+
+**后置真实 child 与一次性 preview binding seam。** 真正 preview/export 只能在 Router 返回后由 composition staged 创建；E1b 不实现 factory、具体 export adapter 或 composition root。未来创建者先验证 session/project/timeline identity，再以当前 `session_id` 调用 `DocumentSession.attach_child_coordinators()`。最小 `TimelineEditCoordinator` 的对象 identity 永不因后置 preview 组装而替换。只允许一个私有、一次性的 preview binding seam：
+
+- 只允许 `None ->` 同一 Project/Timeline 的 `AVPreviewCoordinator`；
+- 对同一对象的重复绑定幂等；禁止替换、解绑和 identity 错配；
+- `bundle.preview` 与 `timeline_editing.av_preview` 必须在同一个串行 composition 提交中一起发布，并始终是同一对象或均为 None；
+- 该 seam 不得进入任何 package `__all__`，不得改变现有公开构造或属性签名。
+
+staged preview/export 创建、identity 预校验或 stale attach 失败时，只有 composition 清理尚未 attach 的本地资源；当前 bundle 不变，Project 与 DocumentSession truth 不变。binding 的资格必须在 attach 前预校验；若 attach 后仍出现 binding 违约，composition 不得解绑、替换、补 attach 或自行 close 已附加 child，也不得发布不一致 bundle，而应暴露 composition contract failure。此时已附加资源仍由 DocumentSession 的 close/continuation 负责。partial-close 期间同理：DocumentSession 保留 close authority 和 retry 语义，provider 只保留旧 bundle 直到 terminal，不创建替代 owner、不补做资源清理。
+
 `snapshot()`每次执行上述resolve与D1 `project()`。`dispatch()`的handler/dialog/effect主线固定使用两次只读gate，合法dialog cancel是明确的无副作用一次gate例外：
 
 1. resolve并project得到fresh Snapshot A；只比较`invocation.session_id`与`A.session_id`、`invocation.command_revision`与`A.command_revision`；任一不同立即返回`COMMAND_STATE_STALE`、`router/command_state_stale`和A，无副作用；`document_revision`不同不拒绝；
@@ -378,6 +434,7 @@ token由router在确认owner已经进入pending后用标准库`uuid4().hex`生�
 | edit/history | current `TimelineEditCoordinator` + DocumentSession唯一`TimelineEditSession` | fresh selection/Core/link/split preflight后调用现有intent入口 | Qt提交partner、link target、can_undo或split bool |
 | preview | current `AVPreviewCoordinator` | fresh requested-playing决定play/pause，begin/retry调用现有入口 | Qt/PyAV状态、generation或旧requested-playing作truth |
 | export | session-bound `CommandExportPort` | 消费最小observation并调用start/cancel/retry | `movix.export`具体state/status/receipt/request进入app公共API |
+| session runtime owner handoff | private composition provider + 当前 session bundle | 在首次看到无对应 bundle 的 fresh READY resolve 中解析/校验最小 editing owner，后置发布已 attach runtime 引用 | 第二套 document truth、每次 resolve 重建、SAVING 时替换/解绑/丢弃、attach/close child、Qt/PyAV 或具体 export 类型进入 Router |
 | shell | typed `CommandShellEffect` | 计算fresh target并返回effect | router导入Qt或直接操作QWidget/QAction |
 
 `CommandExportPort`由E阶段composition root中的私有adapter承担：它可以依赖具体`ExportCoordinator`，但`command_router.py`和其公共签名不导入具体export状态类型；adapter逐次把真实state/request/receipt映射为`ExportCommandObservation`，并把具体export错误映射为`CommandOwnerError(owner="export", ...)`。`observe()`返回的非空`output_path`必须已是规范绝对输出路径；router生成`OPEN_OUTPUT`前仍转换为`Path`并复核绝对性，违反此port contract属于composition error，不能打开相对路径。adapter的`start()`还必须在调用时从未来app-owned canvas truth读取当前preset，再调用具体coordinator；Qt选项、`ExportPresetId`或字符串preset不得穿过`ExportStartCommandPayload`。在`CanvasSessionState`尚未授权实现时，D2只能以fake/test port验证该边界，不能把Qt临时selection升级为truth。
@@ -428,3 +485,25 @@ D2b1已经完成；D2b2的检查点只控制实施长度，不改变最终公开
 - **D2b2d3（已完成；D2b2d、完整D2b2c、D2b2与D2整体完成）**：完整审计确认28条route、A/B/C fresh gate、四类owner边界、三类document continuation、错误/pending语义、依赖边界与内部checkpoint均符合本Contract；23项Router API已一次性公开，`movix.app.__all__`更新为105个唯一名称，公共导入与owner identity契约测试同步完成。没有改变`command_router.py`运行行为；产品私有export adapter与Qt产品壳属于后续E阶段。
 
 拆分理由是：23个公共名称与两个窄Protocol一次覆盖22个visible route，同时包含router kernel、四类真实owner、dialog和continuation，并需要大量跨Document/editing/preview/export集成测试。D2b2d3完成前`CommandRouter`只可从owner module定向导入；当前完整纯Python Router已通过公共入口提供，但Qt/composition和shell effect实际执行仍不属于D2。
+
+### 10.1 E1b 准确实现范围与纯 Python 测试矩阵
+
+E1a 已完成受限方案 A 的契约锁定，但没有实现任何 E runtime。下一批 E1b 只有在用户单独授权后，才允许实现以下私有范围：
+
+- 聚焦的 private context provider/runtime bundle；
+- 按 session 的最小 `TimelineEditCoordinator` 惰性物化与同 session identity 稳定；
+- 任一 fresh READY resolve（普通 snapshot、Snapshot A 或 Snapshot C）所需的受限物化/memoization；
+- 上述私有一次性 preview binding seam；
+- 对应纯 Python 测试、既有 public API/禁止依赖回归。
+
+E1b 不得实现 Qt、真实 preview/export factory、private `CommandExportPort` adapter、QAction/dialog/result driver、composition root、QMainWindow、`CanvasSessionState` 或 continuation timer；也不得新建 service locator、generic lifecycle framework、command bus、plugin 系统或模糊 `utils/helpers` 模块。Canvas/Export 阶段归属与 Qt continuation timer 继续留给后续战略决定。
+
+E1b 的测试至少覆盖：
+
+1. 普通 `router.snapshot()`、Snapshot A 或直接 New/Open terminal 的 Snapshot C 首次观察到无 bundle 的 READY session 时，均在本次 resolve/Router 返回前取得最小 editing owner；同 session 多次 resolve 的 coordinator identity 稳定，但每次 context 为新的 immutable 值；
+2. DOCUMENT_SWITCH 的 OPENING 保留旧 bundle，continuation terminal 才丢弃旧引用并为新 READY session 创建新 owner；旧 owner 永不作为新 session handler target；
+3. OPENING/SAVING/CLOSING 均保留既有 bundle；其中 SAVING 的同一 session `TimelineEditCoordinator`、preview/export 引用完全稳定，Save/Save As 不创建、替换、绑定/解绑或丢弃 bundle，回到 READY 继续复用；partial-close 也不改变该规则，NO_DOCUMENT/CLOSED 才只丢引用并返回三个 None owner，provider 不调用 close；
+4. bundle 只缓存允许的 runtime 引用/identity，不缓存 document truth 或 Snapshot；`resolve()` 不 I/O、不 mutation、不 attach、不创建/关闭 Qt、PyAV、decoder、device、worker、timer 或 export backend；
+5. 后置 staged child 的失败、stale attach、binding 违约和 cleanup 边界；未 attach 资源由 composition 清理，已 attach 资源只由 DocumentSession 关闭；
+6. binding seam 的 None-to-same-preview、同对象幂等、替换/解绑/identity 错配拒绝，以及 bundle/TimelineEditCoordinator preview identity 一致；
+7. attach 的 `state_revision` 仅在下一次正常 Router projection 中出现，且 `movix.app.__all__` 仍为 105 个唯一名称、公共签名不变、app import graph 不新增 Qt/PySide6/PyAV/具体 `movix.export` 依赖。
