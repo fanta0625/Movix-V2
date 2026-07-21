@@ -716,9 +716,10 @@ class CommandRouter:
                 record,
             )
         if record.purpose is CommandContinuationKind.EXIT_APPLICATION:
-            raise NotImplementedError(
-                "EXIT_APPLICATION continuation is not implemented at the "
-                "internal D2b2d2a checkpoint"
+            return self._continue_exit_application(
+                invocation,
+                projection_a,
+                record,
             )
         raise AssertionError("document continuation purpose has no implementation")
 
@@ -870,6 +871,83 @@ class CommandRouter:
             projection_c.snapshot,
         )
 
+    def _continue_exit_application(
+        self,
+        invocation: CommandInvocation,
+        projection_a: _FreshCommandProjection,
+        record: _DocumentContinuationRecord,
+    ) -> CommandResult:
+        continuation_id = record.continuation_id
+        try:
+            owner_result = (
+                projection_a.context.document_session.continue_exit_application()
+            )
+        except DocumentSessionError as error:
+            projection_c = self._fresh_projection()
+            if (
+                error.code is DocumentSessionErrorCode.CHILD_CLOSE_PENDING
+                and self._document_continuation_matches(
+                    invocation,
+                    projection_c,
+                    record,
+                )
+            ):
+                return self._continued_exit_application_pending_result(
+                    invocation,
+                    projection_c,
+                    record,
+                    error=error,
+                )
+            return _owner_error_result(invocation, projection_c.snapshot, error)
+
+        if not isinstance(owner_result, DocumentState):
+            raise TypeError(
+                "DocumentSession Application Exit continuation must return "
+                "DocumentState"
+            )
+        projection_c = self._fresh_projection()
+        if owner_result != projection_c.document_state:
+            raise RuntimeError(
+                "DocumentSession Application Exit continuation result does not "
+                "match the fresh projection"
+            )
+        if projection_c.document_state.status is DocumentStatus.CLOSING:
+            if not self._document_continuation_matches(
+                invocation,
+                projection_c,
+                record,
+            ):
+                raise RuntimeError(
+                    "DocumentSession Application Exit continuation returned "
+                    "CLOSING without matching correlation"
+                )
+            return self._continued_exit_application_pending_result(
+                invocation,
+                projection_c,
+                record,
+            )
+        if projection_c.document_state.status is not DocumentStatus.CLOSED:
+            raise RuntimeError(
+                "DocumentSession Application Exit continuation must project "
+                "CLOSING or CLOSED"
+            )
+        if not self._document_terminal_correlation_matches(
+            invocation, projection_a, record
+        ):
+            raise RuntimeError(
+                "Application Exit continuation correlation changed before "
+                "terminal consumption"
+            )
+        del self._continuation_registry[continuation_id]
+        return CommandResult(
+            CommandResultStatus.EFFECT_REQUIRED,
+            invocation.command_id,
+            projection_c.snapshot,
+            effect=CommandShellEffect(
+                CommandShellEffectKind.CLOSE_APPLICATION
+            ),
+        )
+
     def _document_continuation_matches(
         self,
         invocation: CommandInvocation,
@@ -964,6 +1042,27 @@ class CommandRouter:
             error=None if error is None else _owner_error(error),
             continuation=CommandContinuation(
                 CommandContinuationKind.CLOSE_PROJECT,
+                invocation.command_id,
+                projection.snapshot.session_id,
+                record.continuation_id,
+            ),
+        )
+
+    def _continued_exit_application_pending_result(
+        self,
+        invocation: CommandInvocation,
+        projection: _FreshCommandProjection,
+        record: _DocumentContinuationRecord,
+        *,
+        error: DocumentSessionError | None = None,
+    ) -> CommandResult:
+        return CommandResult(
+            CommandResultStatus.PENDING,
+            invocation.command_id,
+            projection.snapshot,
+            error=None if error is None else _owner_error(error),
+            continuation=CommandContinuation(
+                CommandContinuationKind.EXIT_APPLICATION,
                 invocation.command_id,
                 projection.snapshot.session_id,
                 record.continuation_id,

@@ -10611,6 +10611,8 @@ def test_exit_post_handler_projection_failure_propagates_without_token() -> None
 def _start_router_exit_pending(
     *,
     label: str,
+    action: ExitExportAction = ExitExportAction.WAIT,
+    preview_failures: int | None = None,
 ) -> tuple[
     DocumentSession,
     _LiveDocumentContextProvider,
@@ -10618,6 +10620,7 @@ def _start_router_exit_pending(
     CommandResult,
     _DocumentLifecycleExport,
     _ExportPort,
+    _FailingDocumentPreview | None,
 ]:
     session, _ = _document_route_session(
         source_name=f"{label}.movix",
@@ -10628,6 +10631,16 @@ def _start_router_exit_pending(
         session,
         job_id=f"{label}-job",
     )
+    preview = (
+        None
+        if preview_failures is None
+        else _FailingDocumentPreview(failures=preview_failures)
+    )
+    if preview is not None:
+        session.attach_child_coordinators(
+            session_id=session.state.session_id or "",
+            preview=preview,
+        )
     router = CommandRouter(
         command_state=_command_state(),
         context_provider=provider,
@@ -10639,7 +10652,7 @@ def _start_router_exit_pending(
             session.state.state_revision,
             0,
             ExitApplicationCommandPayload(
-                active_export_action=ExitExportAction.WAIT,
+                active_export_action=action,
                 active_export_job_id=f"{label}-job",
             ),
         )
@@ -10656,14 +10669,17 @@ def _start_router_exit_pending(
         pending,
         lifecycle_export,
         command_export,
+        preview,
     )
 
 
-def test_exit_continuation_checkpoint_is_exact_and_side_effect_free(
+@pytest.mark.parametrize("stale_field", ("session", "command_revision"))
+def test_exit_continuation_stale_returns_snapshot_a_without_owner_or_consumption(
+    stale_field: str,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    session, provider, router, pending, lifecycle_export, command_export = (
-        _start_router_exit_pending(label="exit-checkpoint")
+    session, provider, router, pending, lifecycle_export, command_export, _ = (
+        _start_router_exit_pending(label=f"exit-stale-{stale_field}")
     )
     token = pending.continuation.continuation_id  # type: ignore[union-attr]
     registry_before = dict(router._continuation_registry)  # type: ignore[attr-defined]
@@ -10673,17 +10689,29 @@ def test_exit_continuation_checkpoint_is_exact_and_side_effect_free(
     command_calls_before = list(command_export.calls)
 
     def forbidden(self: DocumentSession) -> DocumentState:
-        raise AssertionError("Exit checkpoint must not call a continuation owner")
+        raise AssertionError("stale Exit continuation must not call an owner")
 
-    for method_name in (
-        "continue_document_switch",
-        "continue_close_project",
-        "continue_exit_application",
-    ):
-        monkeypatch.setattr(DocumentSession, method_name, forbidden)
-    with pytest.raises(NotImplementedError, match="D2b2d2a checkpoint"):
-        router.continue_pending(_continue_invocation(pending))
+    monkeypatch.setattr(DocumentSession, "continue_exit_application", forbidden)
+    result = router.continue_pending(
+        _continue_invocation(
+            pending,
+            session_id=(
+                "stale-session"
+                if stale_field == "session"
+                else pending.snapshot.session_id
+            ),
+            command_revision=(
+                pending.snapshot.command_revision + 1
+                if stale_field == "command_revision"
+                else pending.snapshot.command_revision
+            ),
+        )
+    )
 
+    assert result.status is CommandResultStatus.COMMAND_STATE_STALE
+    assert result.error is not None
+    assert result.error.code == "command_state_stale"
+    assert result.snapshot == pending.snapshot
     assert router._continuation_registry == registry_before  # type: ignore[attr-defined]
     assert router._used_continuation_ids == used_before  # type: ignore[attr-defined]
     assert tuple(router._continuation_registry) == (token,)  # type: ignore[attr-defined]
@@ -10691,6 +10719,98 @@ def test_exit_continuation_checkpoint_is_exact_and_side_effect_free(
     assert lifecycle_export.active_queries == export_queries_before
     assert command_export.calls == command_calls_before + ["observe"]
     assert provider.calls == calls_before + 1
+
+
+def test_exit_continuation_ignores_document_revision_and_global_disabled_state(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session, provider, router, pending, lifecycle_export, _, _ = (
+        _start_router_exit_pending(label="exit-document-revision")
+    )
+    token = pending.continuation.continuation_id  # type: ignore[union-attr]
+    assert not pending.snapshot.state_for(CommandId.APPLICATION_EXIT).enabled
+    assert (
+        pending.snapshot.state_for(CommandId.APPLICATION_EXIT).reason_code
+        is CommandReasonCode.DOCUMENT_CLOSING
+    )
+    lifecycle_export.active = False
+    calls: list[str] = []
+    original = DocumentSession.continue_exit_application
+
+    def record_exit(self: DocumentSession) -> DocumentState:
+        calls.append("continue_exit_application")
+        return original(self)
+
+    def forbidden(self: DocumentSession) -> DocumentState:
+        raise AssertionError("Exit token must not call another continuation owner")
+
+    monkeypatch.setattr(DocumentSession, "continue_exit_application", record_exit)
+    monkeypatch.setattr(DocumentSession, "continue_close_project", forbidden)
+    monkeypatch.setattr(DocumentSession, "continue_document_switch", forbidden)
+    calls_before = provider.calls
+    result = router.continue_pending(
+        _continue_invocation(
+            pending,
+            document_revision=pending.snapshot.document_revision + 100,
+        )
+    )
+
+    assert result.status is CommandResultStatus.EFFECT_REQUIRED
+    assert result.effect == CommandShellEffect(
+        CommandShellEffectKind.CLOSE_APPLICATION
+    )
+    assert result.snapshot.session_id is None
+    assert result.snapshot.document_revision == session.state.state_revision
+    assert result.error is result.dialog is result.continuation is None
+    assert calls == ["continue_exit_application"]
+    assert session.state.status is DocumentStatus.CLOSED
+    assert token not in router._continuation_registry  # type: ignore[attr-defined]
+    assert token in router._used_continuation_ids  # type: ignore[attr-defined]
+    assert provider.calls == calls_before + 2
+
+
+def test_exit_continuation_structure_gate_priority_preserves_live_token(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session, provider, router, pending, _, _, _ = _start_router_exit_pending(
+        label="exit-structure"
+    )
+    token = pending.continuation.continuation_id  # type: ignore[union-attr]
+
+    def forbidden(self: DocumentSession) -> DocumentState:
+        raise AssertionError("invalid Exit continuation must not call owner")
+
+    monkeypatch.setattr(DocumentSession, "continue_exit_application", forbidden)
+    stale = router.continue_pending(
+        _continue_invocation(
+            pending,
+            session_id="stale-session",
+            payload=ExitApplicationCommandPayload(),
+            continuation_id=None,
+        )
+    )
+    missing = router.continue_pending(
+        _continue_invocation(pending, continuation_id=None)
+    )
+    with_payload = router.continue_pending(
+        _continue_invocation(
+            pending,
+            payload=ExitApplicationCommandPayload(),
+        )
+    )
+
+    assert stale.status is CommandResultStatus.COMMAND_STATE_STALE
+    assert stale.error is not None and stale.error.code == "command_state_stale"
+    assert missing.status is CommandResultStatus.REJECTED
+    assert missing.error is not None
+    assert missing.error.code == "command_continuation_invalid"
+    assert with_payload.status is CommandResultStatus.REJECTED
+    assert with_payload.error is not None
+    assert with_payload.error.code == "command_payload_invalid"
+    assert tuple(router._continuation_registry) == (token,)  # type: ignore[attr-defined]
+    assert router._used_continuation_ids == {token}  # type: ignore[attr-defined]
+    assert session.state.status is DocumentStatus.CLOSING
+    assert provider.calls == 6
 
 
 @pytest.mark.parametrize(
@@ -10702,13 +10822,14 @@ def test_exit_continuation_checkpoint_is_exact_and_side_effect_free(
         "record_operation",
         "record_purpose",
         "record_token",
+        "record_type",
     ),
 )
-def test_invalid_exit_correlation_is_rejected_before_checkpoint_or_owner(
+def test_invalid_exit_correlation_never_calls_owner_or_mutates_tokens(
     invalid_case: str,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    session, provider, router, pending, _, _ = _start_router_exit_pending(
+    session, provider, router, pending, _, _, _ = _start_router_exit_pending(
         label=f"exit-invalid-{invalid_case}"
     )
     token = pending.continuation.continuation_id  # type: ignore[union-attr]
@@ -10732,6 +10853,8 @@ def test_invalid_exit_correlation_is_rejected_before_checkpoint_or_owner(
         )
     elif invalid_case == "record_token":
         object.__setattr__(record, "continuation_id", "e" * 32)
+    elif invalid_case == "record_type":
+        router._continuation_registry[token] = object()  # type: ignore[attr-defined]
     registry_before = dict(router._continuation_registry)  # type: ignore[attr-defined]
     used_before = set(router._used_continuation_ids)  # type: ignore[attr-defined]
     calls_before = provider.calls
@@ -10762,8 +10885,403 @@ def test_invalid_exit_correlation_is_rejected_before_checkpoint_or_owner(
     assert provider.calls == calls_before + 1
 
 
+@pytest.mark.parametrize("action", tuple(ExitExportAction))
+def test_exit_wait_cancel_continuation_is_non_blocking_and_reuses_exact_token(
+    action: ExitExportAction,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session, provider, router, pending, lifecycle_export, command_export, _ = (
+        _start_router_exit_pending(
+            label=f"exit-active-continue-{action.value}",
+            action=action,
+        )
+    )
+    token = pending.continuation.continuation_id  # type: ignore[union-attr]
+    cancel_calls_before = lifecycle_export.cancel_calls
+    close_calls_before = lifecycle_export.close_calls
+    command_calls_before = list(command_export.calls)
+    calls_before = provider.calls
+    wait_calls: list[str] = []
+
+    def forbidden_wait(*args, **kwargs) -> None:
+        wait_calls.append("wait_for_terminal")
+        raise AssertionError("Exit continuation must not wait for terminal")
+
+    monkeypatch.setattr(
+        lifecycle_export,
+        "wait_for_terminal",
+        forbidden_wait,
+        raising=False,
+    )
+    result = router.continue_pending(_continue_invocation(pending))
+
+    assert result.status is CommandResultStatus.PENDING
+    assert result.error is result.dialog is result.effect is None
+    assert result.continuation == CommandContinuation(
+        CommandContinuationKind.EXIT_APPLICATION,
+        CommandId.APPLICATION_EXIT,
+        result.snapshot.session_id,
+        token,
+    )
+    assert result.snapshot.document_revision == session.state.state_revision
+    assert tuple(router._continuation_registry) == (token,)  # type: ignore[attr-defined]
+    assert router._used_continuation_ids == {token}  # type: ignore[attr-defined]
+    assert lifecycle_export.cancel_calls == cancel_calls_before
+    assert lifecycle_export.close_calls == close_calls_before
+    assert wait_calls == []
+    assert command_export.calls == command_calls_before + ["observe", "observe"]
+    assert session.state.status is DocumentStatus.CLOSING
+    assert provider.calls == calls_before + 2
+
+
+def test_exit_child_pending_error_preserves_all_fields_and_same_token(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session, provider, router, pending, _, _, _ = _start_router_exit_pending(
+        label="exit-continue-error-fields"
+    )
+    token = pending.continuation.continuation_id  # type: ignore[union-attr]
+    owner_error = DocumentSessionError(
+        DocumentSessionErrorCode.CHILD_CLOSE_PENDING,
+        "mapped Exit child pending",
+        "exit_child_custom",
+        operation_id=session.state.operation_id,
+        path=_absolute("exit-continue-error-fields.movix"),
+        cause_code="audio_device_close_failed",
+        cause_path="audio/device",
+        details=(("purpose", "exit_application"), ("child_kind", "preview")),
+    )
+
+    def fail(self: DocumentSession) -> DocumentState:
+        raise owner_error
+
+    monkeypatch.setattr(DocumentSession, "continue_exit_application", fail)
+    calls_before = provider.calls
+    result = router.continue_pending(_continue_invocation(pending))
+
+    assert result.status is CommandResultStatus.PENDING
+    assert result.error is not None
+    assert result.error.owner == "document"
+    assert result.error.code == owner_error.code.value
+    assert result.error.message == owner_error.message
+    assert result.error.phase == owner_error.phase
+    assert dict(result.error.details) == {
+        "cause_code": "audio_device_close_failed",
+        "cause_path": "audio/device",
+        "child_kind": "preview",
+        "purpose": "exit_application",
+    }
+    assert result.continuation == CommandContinuation(
+        CommandContinuationKind.EXIT_APPLICATION,
+        CommandId.APPLICATION_EXIT,
+        result.snapshot.session_id,
+        token,
+    )
+    assert tuple(router._continuation_registry) == (token,)  # type: ignore[attr-defined]
+    assert router._used_continuation_ids == {token}  # type: ignore[attr-defined]
+    assert provider.calls == calls_before + 2
+
+
+def test_normal_closing_return_reuses_exit_token_without_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, provider, router, pending, _, _, _ = _start_router_exit_pending(
+        label="exit-normal-closing"
+    )
+    token = pending.continuation.continuation_id  # type: ignore[union-attr]
+
+    def remain_closing(self: DocumentSession) -> DocumentState:
+        return self.state
+
+    monkeypatch.setattr(
+        DocumentSession,
+        "continue_exit_application",
+        remain_closing,
+    )
+    calls_before = provider.calls
+    result = router.continue_pending(_continue_invocation(pending))
+
+    assert result.status is CommandResultStatus.PENDING
+    assert result.error is None
+    assert result.continuation == CommandContinuation(
+        CommandContinuationKind.EXIT_APPLICATION,
+        CommandId.APPLICATION_EXIT,
+        result.snapshot.session_id,
+        token,
+    )
+    assert tuple(router._continuation_registry) == (token,)  # type: ignore[attr-defined]
+    assert router._used_continuation_ids == {token}  # type: ignore[attr-defined]
+    assert provider.calls == calls_before + 2
+
+
+def test_exit_child_retry_only_advances_remaining_steps_and_terminal_consumes_token() -> None:
+    session, provider, router, pending, lifecycle_export, _, preview = (
+        _start_router_exit_pending(
+            label="exit-child-retry",
+            preview_failures=2,
+        )
+    )
+    assert preview is not None
+    token = pending.continuation.continuation_id  # type: ignore[union-attr]
+    lifecycle_export.active = False
+    calls_before = provider.calls
+
+    first_retry = router.continue_pending(_continue_invocation(pending))
+
+    assert first_retry.status is CommandResultStatus.PENDING
+    assert first_retry.error is not None
+    assert first_retry.error.code == DocumentSessionErrorCode.CHILD_CLOSE_PENDING.value
+    assert first_retry.continuation is not None
+    assert first_retry.continuation.continuation_id == token
+    assert lifecycle_export.close_calls == 1
+    assert preview.close_calls == 1
+    assert tuple(router._continuation_registry) == (token,)  # type: ignore[attr-defined]
+
+    second_retry = router.continue_pending(_continue_invocation(first_retry))
+
+    assert second_retry.status is CommandResultStatus.PENDING
+    assert second_retry.error is not None
+    assert second_retry.continuation is not None
+    assert second_retry.continuation.continuation_id == token
+    assert lifecycle_export.close_calls == 1
+    assert preview.close_calls == 2
+    assert tuple(router._continuation_registry) == (token,)  # type: ignore[attr-defined]
+
+    completed = router.continue_pending(_continue_invocation(second_retry))
+
+    assert completed.status is CommandResultStatus.EFFECT_REQUIRED
+    assert completed.effect == CommandShellEffect(
+        CommandShellEffectKind.CLOSE_APPLICATION
+    )
+    assert completed.snapshot.session_id is None
+    assert completed.error is completed.dialog is completed.continuation is None
+    assert session.state.status is DocumentStatus.CLOSED
+    assert lifecycle_export.close_calls == 1
+    assert preview.close_calls == 3
+    assert token not in router._continuation_registry  # type: ignore[attr-defined]
+    assert router._used_continuation_ids == {token}  # type: ignore[attr-defined]
+    assert provider.calls == calls_before + 6
+
+
+def test_consumed_exit_token_is_stably_invalid_without_calling_any_owner(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session, provider, router, pending, lifecycle_export, _, _ = (
+        _start_router_exit_pending(label="exit-consumed")
+    )
+    token = pending.continuation.continuation_id  # type: ignore[union-attr]
+    lifecycle_export.active = False
+    completed = router.continue_pending(_continue_invocation(pending))
+    assert completed.status is CommandResultStatus.EFFECT_REQUIRED
+    latest = router.snapshot()
+    calls_before = provider.calls
+
+    def forbidden(self: DocumentSession) -> DocumentState:
+        raise AssertionError("consumed Exit token must not call an owner")
+
+    for method_name in (
+        "continue_document_switch",
+        "continue_close_project",
+        "continue_exit_application",
+    ):
+        monkeypatch.setattr(DocumentSession, method_name, forbidden)
+    result = router.continue_pending(
+        CommandInvocation(
+            CommandId.APPLICATION_EXIT,
+            latest.session_id,
+            latest.document_revision,
+            latest.command_revision,
+            continuation_id=token,
+        )
+    )
+
+    assert result.status is CommandResultStatus.REJECTED
+    assert result.error is not None
+    assert result.error.code == "command_continuation_invalid"
+    assert token not in router._continuation_registry  # type: ignore[attr-defined]
+    assert router._used_continuation_ids == {token}  # type: ignore[attr-defined]
+    assert session.state.status is DocumentStatus.CLOSED
+    assert provider.calls == calls_before + 1
+
+
+def test_exit_non_child_owner_error_uses_snapshot_c_without_consuming_token(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session, provider, router, pending, _, _, _ = _start_router_exit_pending(
+        label="exit-continue-owner-error"
+    )
+    token = pending.continuation.continuation_id  # type: ignore[union-attr]
+    owner_error = DocumentSessionError(
+        DocumentSessionErrorCode.OPERATION_FAILED,
+        "structured Exit continuation failure",
+        "continue_exit",
+        details=(("reason", "test_failure"),),
+    )
+
+    def fail(self: DocumentSession) -> DocumentState:
+        self._state_revision += 1  # type: ignore[attr-defined]
+        raise owner_error
+
+    monkeypatch.setattr(DocumentSession, "continue_exit_application", fail)
+    calls_before = provider.calls
+    result = router.continue_pending(_continue_invocation(pending))
+
+    assert result.status is CommandResultStatus.OWNER_ERROR
+    assert result.error == CommandOwnerError(
+        "document",
+        DocumentSessionErrorCode.OPERATION_FAILED.value,
+        "structured Exit continuation failure",
+        phase="continue_exit",
+        details=(("reason", "test_failure"),),
+    )
+    assert result.snapshot.document_revision == session.state.state_revision
+    assert result.continuation is None
+    assert tuple(router._continuation_registry) == (token,)  # type: ignore[attr-defined]
+    assert router._used_continuation_ids == {token}  # type: ignore[attr-defined]
+    assert provider.calls == calls_before + 2
+
+
+@pytest.mark.parametrize("behavior", ("wrong_return", "unknown_exception"))
+def test_exit_continuation_owner_protocol_failure_does_not_consume_token(
+    behavior: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, provider, router, pending, _, _, _ = _start_router_exit_pending(
+        label=f"exit-continue-protocol-{behavior}"
+    )
+    token = pending.continuation.continuation_id  # type: ignore[union-attr]
+    unknown = LookupError("unknown Exit continuation failure")
+
+    def invalid(self: DocumentSession) -> object:
+        if behavior == "unknown_exception":
+            raise unknown
+        return object()
+
+    monkeypatch.setattr(DocumentSession, "continue_exit_application", invalid)
+    calls_before = provider.calls
+    if behavior == "unknown_exception":
+        with pytest.raises(LookupError) as raised:
+            router.continue_pending(_continue_invocation(pending))
+        assert raised.value is unknown
+    else:
+        with pytest.raises(TypeError, match="must return DocumentState"):
+            router.continue_pending(_continue_invocation(pending))
+
+    assert tuple(router._continuation_registry) == (token,)  # type: ignore[attr-defined]
+    assert router._used_continuation_ids == {token}  # type: ignore[attr-defined]
+    assert provider.calls == calls_before + 1
+
+
+def test_exit_continuation_post_projection_failure_does_not_consume_token(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session, _, router, pending, _, command_export, _ = (
+        _start_router_exit_pending(label="exit-continue-post-projection")
+    )
+    token = pending.continuation.continuation_id  # type: ignore[union-attr]
+    context = CommandRouteContext(
+        session,
+        _editing_for(session),
+        None,
+        command_export,
+        _interaction(),
+    )
+    failing_provider = _ContextProvider(context, object())
+    router._context_provider = failing_provider  # type: ignore[attr-defined]
+
+    def remain_closing(self: DocumentSession) -> DocumentState:
+        return self.state
+
+    monkeypatch.setattr(
+        DocumentSession,
+        "continue_exit_application",
+        remain_closing,
+    )
+    with pytest.raises(TypeError, match="must return CommandRouteContext"):
+        router.continue_pending(_continue_invocation(pending))
+
+    assert tuple(router._continuation_registry) == (token,)  # type: ignore[attr-defined]
+    assert router._used_continuation_ids == {token}  # type: ignore[attr-defined]
+    assert failing_provider.calls == 2
+
+
+@pytest.mark.parametrize("violation", ("result_mismatch", "illegal_status"))
+def test_exit_continuation_projection_violation_does_not_consume_token(
+    violation: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session, provider, router, pending, lifecycle_export, _, _ = (
+        _start_router_exit_pending(
+            label=f"exit-continue-contract-{violation}"
+        )
+    )
+    token = pending.continuation.continuation_id  # type: ignore[union-attr]
+    closing = session.state
+    original = DocumentSession.continue_exit_application
+    lifecycle_export.active = False
+
+    def violate(self: DocumentSession) -> DocumentState:
+        if violation == "result_mismatch":
+            assert original(self).status is DocumentStatus.CLOSED
+            return closing
+        self._status = DocumentStatus.SAVING  # type: ignore[attr-defined]
+        return self.state
+
+    monkeypatch.setattr(DocumentSession, "continue_exit_application", violate)
+    calls_before = provider.calls
+    match = (
+        "does not match"
+        if violation == "result_mismatch"
+        else "CLOSING or CLOSED"
+    )
+    with pytest.raises(RuntimeError, match=match):
+        router.continue_pending(_continue_invocation(pending))
+
+    assert tuple(router._continuation_registry) == (token,)  # type: ignore[attr-defined]
+    assert router._used_continuation_ids == {token}  # type: ignore[attr-defined]
+    assert provider.calls == calls_before + 2
+
+
+@pytest.mark.parametrize("phase", ("closing", "terminal"))
+def test_exit_continuation_correlation_change_does_not_consume_token(
+    phase: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, provider, router, pending, lifecycle_export, _, _ = (
+        _start_router_exit_pending(label=f"exit-correlation-{phase}")
+    )
+    token = pending.continuation.continuation_id  # type: ignore[union-attr]
+    record = router._continuation_registry[token]  # type: ignore[attr-defined]
+    original = DocumentSession.continue_exit_application
+    if phase == "terminal":
+        lifecycle_export.active = False
+
+    def change_correlation(self: DocumentSession) -> DocumentState:
+        result = self.state if phase == "closing" else original(self)
+        object.__setattr__(record, "operation_id", "changed-operation")
+        return result
+
+    monkeypatch.setattr(
+        DocumentSession,
+        "continue_exit_application",
+        change_correlation,
+    )
+    calls_before = provider.calls
+    match = (
+        "CLOSING without matching correlation"
+        if phase == "closing"
+        else "correlation changed before terminal consumption"
+    )
+    with pytest.raises(RuntimeError, match=match):
+        router.continue_pending(_continue_invocation(pending))
+
+    assert tuple(router._continuation_registry) == (token,)  # type: ignore[attr-defined]
+    assert router._used_continuation_ids == {token}  # type: ignore[attr-defined]
+    assert provider.calls == calls_before + 2
+
+
 def test_same_operation_cannot_mix_exit_close_or_switch_purposes() -> None:
-    _, _, router, pending, _, _ = _start_router_exit_pending(
+    _, _, router, pending, _, _, _ = _start_router_exit_pending(
         label="exit-purpose-conflict"
     )
     token = pending.continuation.continuation_id  # type: ignore[union-attr]
@@ -10789,14 +11307,14 @@ def test_same_operation_cannot_mix_exit_close_or_switch_purposes() -> None:
     assert router._used_continuation_ids == {token}  # type: ignore[attr-defined]
 
 
-def test_only_internal_checkpoint_is_exit_continuation() -> None:
+def test_command_router_has_no_not_implemented_checkpoint() -> None:
     source = Path(command_router.__file__).read_text(encoding="utf-8")
-    assert source.count("NotImplementedError") == 1
-    assert "EXIT_APPLICATION continuation is not implemented" in source
+    assert source.count("NotImplementedError") == 0
+    assert "EXIT_APPLICATION continuation is not implemented" not in source
     assert "Command route {invocation.command_id.value} is not implemented" not in source
 
 
-def test_d2b2d2a_documentation_status_is_consistent_and_not_public() -> None:
+def test_d2b2d2b_documentation_status_is_consistent_and_not_public() -> None:
     repository = Path(command_router.__file__).parents[3]
     paths = {
         "index": repository / "docs" / "DOCUMENTATION_INDEX.md",
@@ -10808,11 +11326,13 @@ def test_d2b2d2a_documentation_status_is_consistent_and_not_public() -> None:
     text = {name: path.read_text(encoding="utf-8") for name, path in paths.items()}
 
     for name, content in text.items():
-        assert "D2b2d2a已完成" in content, name
-        assert "D2b2d2b" in content, name
-        assert "EXIT_APPLICATION continuation仍未完成" in content, name
+        assert "D2b2d2b已完成" in content, name
+        assert "D2b2d3" in content, name
+        assert "EXIT_APPLICATION continuation已实现" in content, name
+        assert "EXIT_APPLICATION continuation仍未完成" not in content, name
     assert "D2b2c1b已完成" not in text["index"].split("## 3.", 1)[0]
     assert "105个唯一名称" not in text["index"]
     assert "CommandRouter`仍只存在于owner module" in text["context"]
     assert len(app.__all__) == len(set(app.__all__)) == 82
     assert not hasattr(app, "CommandRouter")
+    assert CommandRouter is command_router.CommandRouter

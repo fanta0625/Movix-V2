@@ -3,8 +3,8 @@
 ## 1. 文档状态
 
 - 状态：设计已于 2026-07-17 经战略总对话确认。
-- 实施授权：2026-07-18至2026-07-20的Batch A至D2b2d1既有授权与实现保持；本次受限授权又完成Batch D2b2d2a“application.exit普通dispatch、fresh export/dirty、CLOSED effect与EXIT_APPLICATION token安装”。EXIT_APPLICATION continuation仍未完成，下一实施检查点为D2b2d2b。D2b2c document Router、23项公共提交、Qt产品壳与其他Batch仍须后续明确授权；未经用户明确要求不得Git提交。
-- 子阶段状态：v0.12.1 已于2026-07-17完成推荐设计并经用户审阅接受；v0.12.2实现前Document Lifecycle契约与新工程`FrameRate(30, 1)`政策已确认。D2b2d2a已完成application.exit普通dispatch、fresh export/dirty流程、CLOSING token安装和直接CLOSED effect；application.exit普通route checkpoint已被Exit continuation checkpoint替代。EXIT_APPLICATION continuation仍未完成，下一实施检查点为D2b2d2b；公共入口仍为82项唯一名称，`CommandRouter`仍为owner-module-only。23项公共提交、Qt产品壳、QAction、`QMainWindow.closeEvent`和v0.12.2整体尚未完成；Light/Dark、DPI和真实窗口手感留待对应实现后人工验收。
+- 实施授权：2026-07-18至2026-07-20的Batch A至D2b2d1既有授权与实现保持；后续受限授权已完成Batch D2b2d2a“application.exit普通dispatch与EXIT_APPLICATION token安装”及D2b2d2b“EXIT_APPLICATION continuation、retry与CLOSED terminal消费”。下一实施检查点为D2b2d3完整Router审计与一次性公共提交。D2b2d、D2b2c、D2b2、D2、23项公共提交、Qt产品壳与其他Batch仍须后续明确授权；未经用户明确要求不得Git提交。
+- 子阶段状态：v0.12.1 已于2026-07-17完成推荐设计并经用户审阅接受；v0.12.2实现前Document Lifecycle契约与新工程`FrameRate(30, 1)`政策已确认。D2b2d2a已完成application.exit普通dispatch与CLOSING token安装；D2b2d2b完成后EXIT_APPLICATION continuation已实现，同token retry和CLOSED terminal effect/消费已有Router支持。Router内部已无`NotImplementedError` checkpoint。下一实施检查点为D2b2d3；公共入口仍为82项唯一名称，`CommandRouter`仍为owner-module-only。23项公共提交、Qt产品壳、QAction、`QMainWindow.closeEvent`和v0.12.2整体尚未完成；Light/Dark、DPI和真实窗口手感留待对应实现后人工验收。
 - 前置状态：v0.1–v0.11 均已完成；v0.11.3 与 v0.11 已于 2026-07-16 完成自动、真实导出和 Windows 交互人工验收。
 - 阶段重划：v0.12 不承担正式发布、安装包、签名、升级渠道、受控发行 runtime 或发布法律审批。上述内容整体延后到用户明确决定正式发布时的独立阶段。
 - 真实来源：产品与架构边界以当前 Product/Architecture 文档及 ADR 为准；公开格式和行为以长期契约与契约测试为准；当前实现以代码与测试结果为准；当前阶段状态以 `docs/PROJECT_CONTEXT.md` 为准。
@@ -326,7 +326,7 @@ Qt、ViewModel、QGraphicsItem、QImage/QPixmap、QAudioSink、PyAV container/fr
 
 - Project JSON v0.2：说明 `.movix` 产品扩展名不改变 schema；
 - app 工程生命周期：document state、完整 dirty baseline、原子保存、command-state、dirty close、identity/stale 与 child coordinator 生命周期；当前设计见 `../app/DOCUMENT_LIFECYCLE_V0_1.md`；
-- app Command Router：计划API、fresh gate、route、dialog/dirty、continuation与truth owner边界；D2a已锁定的计划契约见`../app/COMMAND_ROUTING_V0_1.md`，D2b1至D2b2d1既有受限实现保持。D2b2d2a已完成Exit普通dispatch与EXIT_APPLICATION token安装；EXIT_APPLICATION continuation仍未完成，公共提交尚未实现；
+- app Command Router：计划API、fresh gate、route、dialog/dirty、continuation与truth owner边界；D2a已锁定的计划契约见`../app/COMMAND_ROUTING_V0_1.md`，D2b1至D2b2d1既有受限实现保持。D2b2d2a已完成Exit普通dispatch与EXIT_APPLICATION token安装，D2b2d2b已完成EXIT_APPLICATION continuation；公共提交尚未实现；
 - media/app relink：候选验证、稳定错误、Asset/binding 原子更新；
 - thumbnail request/result：纯时间/binding/revision 输入与 stale 规则；
 - 画布感知预览：复用 export preset 和 fit/center/black 行为。
@@ -850,11 +850,11 @@ v0.12.2评审和实现应逐项验收：
 
 本节已经固定主窗口、默认布局、尺寸/缩放/折叠、区域职责、菜单/Toolbar/快捷键、主链路、状态/恢复、焦点/选择、反馈层级、长任务、状态所有权、跨平台/DPI和v0.12.2验收条件。
 
-v0.12.1 已完成并经用户审阅接受，满足进入 v0.12.2 纯设计评审的条件。Light/Dark、DPI 和真实窗口手感属于实现后的人工验收，不阻塞设计授权；后续Batch A至D2b2d2a已按各自受限范围获得单独授权并实施。D2b2d2a完成Exit普通dispatch与token安装；EXIT_APPLICATION continuation仍未完成，v0.12.2其余实现仍须继续按批次授权。
+v0.12.1 已完成并经用户审阅接受，满足进入 v0.12.2 纯设计评审的条件。Light/Dark、DPI 和真实窗口手感属于实现后的人工验收，不阻塞设计授权；后续Batch A至D2b2d2b已按各自受限范围获得单独授权并实施。D2b2d2b完成EXIT_APPLICATION continuation、retry与CLOSED terminal消费；v0.12.2其余实现仍须继续按批次授权。
 
 ### 11.2 v0.12.2 产品外壳、主题与工程生命周期
 
-当前状态：实现前设计已于2026-07-17经用户审阅通过，Document lifecycle与command-state见`../app/DOCUMENT_LIFECYCLE_V0_1.md`，Command Router计划契约见`../app/COMMAND_ROUTING_V0_1.md`；新工程固定`30/1`已确认。Batch A至D2b2d1既有范围保持，D2b2d2a已完成application.exit普通dispatch、fresh export/dirty、CLOSED effect与EXIT_APPLICATION token安装。EXIT_APPLICATION continuation仍未完成，下一实施检查点为D2b2d2b；23项公共提交和Qt产品壳仍未实现。
+当前状态：实现前设计已于2026-07-17经用户审阅通过，Document lifecycle与command-state见`../app/DOCUMENT_LIFECYCLE_V0_1.md`，Command Router计划契约见`../app/COMMAND_ROUTING_V0_1.md`；新工程固定`30/1`已确认。Batch A至D2b2d1既有范围保持，D2b2d2a已完成application.exit普通dispatch与EXIT_APPLICATION token安装，D2b2d2b已完成EXIT_APPLICATION continuation、retry与CLOSED terminal消费。下一实施检查点为D2b2d3完整Router审计与一次性公共提交；23项公共提交和Qt产品壳仍未实现。
 
 #### 11.2.1 实现前设计评审结论
 
@@ -915,7 +915,7 @@ Batch D1a已把command-state锁定为批量不可变projection，D1b已按该契
 
 #### 11.2.2 经授权后的实现范围
 
-前置门槛中，v0.12.1设计审阅、app长期契约审阅和新工程edit rate产品决定均已满足；Batch A至D2b2d1既有实现保持。D2b2d2a已按受限授权完成Exit普通dispatch、fresh export/dirty、CLOSED effect与CLOSING token安装。EXIT_APPLICATION continuation仍未完成，D2b2d2b及后续E、Qt产品壳和本节其余范围仍须继续按批次明确授权，v0.12.2整体仍未完成。
+前置门槛中，v0.12.1设计审阅、app长期契约审阅和新工程edit rate产品决定均已满足；Batch A至D2b2d1既有实现保持。D2b2d2a已按受限授权完成Exit普通dispatch与CLOSING token安装，D2b2d2b已完成EXIT_APPLICATION continuation、retry与CLOSED terminal消费。D2b2d3及后续E、Qt产品壳和本节其余范围仍须继续按批次明确授权，v0.12.2整体仍未完成。
 
 范围：
 
@@ -932,7 +932,7 @@ Batch D1a已把command-state锁定为批量不可变projection，D1b已按该契
 
 #### 11.2.3 Batch D2 command router拆分
 
-Batch D2a已经通过文档锁定router边界，准确签名、不变量、28条route、result/error、两阶段dialog、pending continuation和测试矩阵以独立[Command Routing v0.1](../app/COMMAND_ROUTING_V0_1.md)计划契约为准。D2b1实现的22个foundation名称和D2b2a至D2b2d2a的受限`CommandRouter`仍只存在于owner module；23项计划公共API尚未提交，不登记到当前API地图，也不改变82项`movix.app.__all__`。
+Batch D2a已经通过文档锁定router边界，准确签名、不变量、28条route、result/error、两阶段dialog、pending continuation和测试矩阵以独立[Command Routing v0.1](../app/COMMAND_ROUTING_V0_1.md)计划契约为准。D2b1实现的22个foundation名称和D2b2a至D2b2d2b的受限`CommandRouter`仍只存在于owner module；23项计划公共API尚未提交，不登记到当前API地图，也不改变82项`movix.app.__all__`。
 
 D2b1已经完成；D2b2的检查点只控制实施长度、不改变最终行为，原D2b2b进一步拆为D2b2b1、D2b2b2、D2b2b3，D2b2b2再拆为D2b2b2a与D2b2b2b：
 
@@ -949,7 +949,8 @@ D2b1已经完成；D2b2的检查点只控制实施长度、不改变最终行为
 11. **D2b2c1b2 continue_pending与token生命周期（已完成，D2b2c1b整体完成）**：直接复用D2b2c1b1的私有record、registry与used-token集合，实现`continue_pending()`、fresh `continue_document_switch()`调用、unknown/stale/cross-purpose拒绝、retry保留同一token及READY terminal消费/清理；没有重建另一套registry。新增15个测试函数、29个收集用例；Command Router定向583 passed，全量1640 passed且0 skipped；
 12. **D2b2d1 Close route与CLOSE_PROJECT continuation（已完成）**：实现clean/dirty Close、Save/Save As/Discard、Snapshot C、DocumentSessionError映射、CLOSING pending与CLOSE_PROJECT correlation/retry/NO_DOCUMENT消费；私有record只做DOCUMENT_SWITCH/CLOSE_PROJECT最小泛化并复用唯一registry/used-token集合。新增46个Close收集用例后定向629 passed、全量1686 passed且0 skipped，公共入口保持82项；
 13. **D2b2d2a application.exit普通dispatch（已完成）**：实现fresh active export job identity复核、dirty Save/Discard/Save As、准确`ExitApplicationRequest`、Snapshot C、直接CLOSED `CLOSE_APPLICATION` effect，以及CLOSING/child pending的EXIT_APPLICATION token安装。既有私有record/helper/registry最小扩展到三类purpose；合法Exit token只到无副作用内部continuation checkpoint。application.exit普通route checkpoint已移除，公共入口保持82项。净增46个Router收集用例后定向675 passed、DocumentSession + CommandState组合289 passed、全量1732 passed且0 skipped，真实退出码均为0。
-14. **D2b2d2b（下一实施检查点）**：实现`continue_exit_application()` routing、EXIT_APPLICATION retry与CLOSED terminal消费并移除内部checkpoint。EXIT_APPLICATION continuation仍未完成；23项公共提交、API地图、私有export adapter与Qt产品壳仍未完成。
+14. **D2b2d2b EXIT_APPLICATION continuation（已完成）**：复用既有document continuation record/registry/used-token与Snapshot A gate/correlation helper，只调用fresh `continue_exit_application()`。active export、正常CLOSING和`CHILD_CLOSE_PENDING`均复用原token；CLOSED在owner返回类型、Snapshot C一致性、terminal状态与Snapshot A correlation全部合法后才消费live record并返回typed `CLOSE_APPLICATION` effect。非法状态、correlation破坏、未知异常和post-projection失败均不提前消费；内部checkpoint已移除。净增18个Router收集用例后定向693 passed、DocumentSession + CommandState组合289 passed、全量1750 passed且0 skipped，真实退出码均为0。
+15. **D2b2d3（下一实施检查点）**：执行完整Router审计并一次性公开23项计划名称，同步`movix.app.__all__`、API地图与公共导入契约测试。D2b2d、D2b2c、D2b2、D2、私有export adapter与Qt产品壳仍未完成。
 
 拆分不是功能扩张。`CommandRouteContext`持有具体Document/editing/preview owner，完整dispatch又要求真实handler与post-handler Snapshot，因此当前受限`CommandRouter`仍只存在于owner module且不是完整router；D2不实现Qt或CanvasSessionState。产品composition、私有export adapter、QAction/dialog/Panel/theme/About/Open Output和真实窗口验收仍属于E；D2b2完整完成前23个名称均不是当前API，不能声称`CommandRouter`是当前公共可执行API，也不得标记D2完成。
 
@@ -1078,4 +1079,4 @@ v0.12 的总边界是桌面产品 UI、工程生命周期和错误恢复，不�
 6. Windows/Linux 保持同一平台无关语义并完成开发兼容验证，但不做安装包或正式支持声明。
 7. 转场、特效、关键帧、通用 render graph、插件系统和 QML 均不属于 v0.12。
 8. 正式发布所需的系统版本、渠道、installer、签名、PySide6 许可和受控媒体 runtime 全部延后。
-9. v0.12.1已审阅接受；v0.12.2实现前Document Lifecycle契约与新工程30/1政策也已审阅确认；当前Batch A至D2b2d2a已按受限范围实施。D2b2d2a已完成Exit普通dispatch与token安装；EXIT_APPLICATION continuation仍未完成，下一实施检查点是D2b2d2b。23项公共提交、Qt产品壳、`QMainWindow.closeEvent`等v0.12.2其余代码仍须后续明确授权；D2b2c、D2b2、D2、完整DocumentSession与v0.12.2均未完成。
+9. v0.12.1已审阅接受；v0.12.2实现前Document Lifecycle契约与新工程30/1政策也已审阅确认；当前Batch A至D2b2d2b已按受限范围实施。D2b2d2b已完成EXIT_APPLICATION continuation、retry与CLOSED terminal消费；下一实施检查点是D2b2d3完整Router审计与一次性公共提交。23项公共提交、Qt产品壳、`QMainWindow.closeEvent`等v0.12.2其余代码仍须后续明确授权；D2b2d、D2b2c、D2b2、D2、完整DocumentSession与v0.12.2均未完成。
