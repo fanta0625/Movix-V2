@@ -3,7 +3,7 @@
 ## 1. 文档状态、范围与真实来源
 
 - 契约版本：`movix.command_routing.v0.1`。
-- 当前状态：D2b2d3已完成，23项Router API已一次性公开，`movix.app.__all__`为105个唯一名称。E1b、E2a至E2b2d2c2b既有私有foundation已完成；E2b2d2c3a保留Product Shell契约设计，E2b2d2c3b已实现私有Product Shell、Welcome/Editor页面seam、Media/Export窄owner和QMainWindow一次性controller bind foundation；E2b2d2c3c1已完成私有semantic theme契约设计，E2b2d2c3c2已完成私有owner、token application与rollback实现，E2b2d2c3d1已实现私有Menu/Toolbar Command Surface。产品composition、真实结果驱动页面切换、产品默认主题/QSettings、feedback/status和teardown仍未实现。当前全量自动测试为2112 passed、0 skipped；`movix.ui.qt.__all__`为20项唯一名称；当前没有真实product composition或正式产品入口，不创建或要求运行临时人工harness，菜单、工具栏与快捷键人工产品验收延期至首次真实产品入口接线；Light/Dark可读性、不同DPI和真实产品布局仍是未人工确认风险，E、v0.12.2与v0.12仍未完成。
+- 当前状态：D2b2d3已完成，23项Router API已一次性公开，`movix.app.__all__`为105个唯一名称。E1b、E2a至E2b2d2c2b既有私有foundation已完成；E2b2d2c3a保留Product Shell契约设计，E2b2d2c3b已实现私有Product Shell、Welcome/Editor页面seam、Media/Export窄owner和QMainWindow一次性controller bind foundation；E2b2d2c3c1已完成私有semantic theme契约设计，E2b2d2c3c2已完成私有owner、token application与rollback实现，E2b2d2c3d1已实现私有Menu/Toolbar Command Surface。E2b2d2c3e1已完成最小 Canvas / Export composition边界契约设计，但Canvas Python foundation、private `CommandExportPort` adapter、runtime export binding、ExportPanel产品迁移和产品composition均未实现。当前全量自动测试为2112 passed、0 skipped；`movix.ui.qt.__all__`为20项唯一名称；当前没有真实product composition或正式产品入口，不创建或要求运行临时人工harness，菜单、工具栏与快捷键人工产品验收延期至首次真实产品入口接线；Light/Dark可读性、不同DPI和真实产品布局仍是未人工确认风险，E、v0.12.2与v0.12仍未完成。
 - 计划owner module：`src/movix/app/command_router.py`。
 - 当前公共入口为105项唯一`movix.app`名称；第2节锁定的23个Command Router名称已经在D2b2d3一次性加入API地图与`movix.app.__all__`，其他private kernel仍不得登记。
 - D2b1至D2b2d1完成foundation、fresh A/B/C runtime、既有route与DOCUMENT_SWITCH/CLOSE_PROJECT continuation；D2b2d2a增加`application.exit`普通dispatch与EXIT_APPLICATION token安装，D2b2d2b完成Exit continuation，D2b2d3完成最终审计与公共提交。三类continuation继续复用唯一私有record/registry/used-token集合及既有gate/correlation helper；child pending复用原token，只有READY/NO_DOCUMENT/CLOSED合法terminal消费live record，所有协议失败均不提前消费。本文可以据此声明D2b2d、完整D2b2c、D2b2与D2完成，但不能声称完整`DocumentSession`、Qt产品壳、shell effect实际执行或v0.12.2已经完成。
@@ -265,7 +265,7 @@ router不把`DocumentState`、`TimelineEditResult`、`AVPreviewState`、具体ex
 1. `document_session`是应用生命周期内同一个`DocumentSession`；router逐次读取其`state/current_project/timeline_edit_session`；
 2. `timeline_editing`是当前session的`TimelineEditCoordinator`；DocumentStatus为READY且存在active document时它必须存在，并共享同一个Project、Timeline和DocumentSession唯一`TimelineEditSession`。OPENING/SAVING/CLOSING的真实partial lifecycle允许它暂缺；存在时仍必须identity一致，且其`av_preview`必须与context的`preview`是同一对象或两者都为None；
 3. `preview`存在时必须绑定fresh active Project/Timeline；router只从其fresh `state`组装`PreviewCommandObservation`；
-4. `export`存在时其`session_id/project_id/timeline_id`必须匹配fresh document identity，`observe()`只返回D1定义的最小`ExportCommandObservation`；非空`output_path`按port contract必须代表规范绝对输出路径；
+4. `export`存在时其`session_id/project_id/timeline_id`必须匹配fresh document identity，`observe()`只返回D1定义的最小`ExportCommandObservation`；非空`output_path`的路径值必须已经是规范绝对`Path`的字符串表示，adapter/Router只能验证既有值，禁止依据cwd对相对/非规范值解析、补全或作语义转换；违反即为composition/port contract violation，且不得生成`OPEN_OUTPUT` effect；
 5. `interaction`是composition从app-owned selection/focus/modal/drag/panel/theme/canvas observation组装的fresh纯值；Qt Widget/QAction不是context成员。
 
 E2a已经在既有`TimelineScene`与`TimelineView`提供primary Clip selection及drag-active的纯Qt观察信号。E2b1私有`_QtCommandInteractionAdapter`现在可以把这些值、QApplication focus和六个外部窄provider组装为新的`CommandInteractionContext`，并作为`_CommandContextProvider`的`interaction_provider` callback；它不读取Project/Core、不会调用Router，也不改变fresh gate、route或`CommandInteractionContext`签名。E2b2a私有`_QtCommandActionRegistry`随后只消费由这些真相最终形成的`CommandStateSnapshot`，投影QAction并发送纯`CommandId`，registry本身不调用Router。E2b2b私有`_QtCommandDispatchBridge`把这个纯`CommandId`接入既有Router：每次trigger先取得fresh snapshot并投影registry，再以同一identity执行一次普通dispatch；它先投影返回result snapshot，再发送typed result。E2b2c1私有driver在queued Qt调用栈中只消费`DIALOG_REQUIRED`与`PENDING/REINVOKE_COMMAND`：六类dialog均以既有typed DTO重新普通dispatch，cancel只提交`CommandDialogCancelledPayload`，每次fake/private port调用前后由纯modal observation触发fresh bridge projection；非REINVOKE pending、effect和terminal/error result只原样向下游发送。它不读取DocumentSession、Project、preview或export owner，不调用`continue_pending()`或执行effect。E2b2c2私有`_QtNativeCommandDialogPort`只实现这个既有窄port：原生file/message dialog结束后返回`Path`、bool、既有enum或None，不调用bridge/result driver、不修改modal state、不创建invocation、不调用Router，也不读取任何owner truth。E2b2d1私有`_QtCommandContinuationDriver`只消费E2b2c1下游typed result，为三类带token的document pending安装唯一active token并驱动`continue_pending()`；其他result原样下游发送。modal、Panel、theme和canvas继续只由各自真实owner provider提供，其余truth仍由第9节的owner边界约束。
@@ -670,6 +670,72 @@ Product Shell只托管既有Widget，不拥有theme mode或token；Timeline/Prev
 
 `close()`幂等地移除本surface建立的顶级菜单、submenu/separator/action引用与Toolbar引用；它不关闭或重设registry，不改变registry-owned QAction parent，不关闭window、bridge、Router或任何pipeline，也不触发命令。真实PySide6 offscreen测试覆盖完整菜单/Toolbar顺序、逐对象identity/owner、snapshot属性同步、触发次数、排除入口、Toolbar限制与幂等拆除。当前没有真实product composition或正式产品入口，菜单、工具栏与快捷键人工产品验收延期至首次真实产品入口接线；本批不声明composition、E、v0.12.2或v0.12完成。
 
+### 4.11 v0.12.2 E2b2d2c3e1：最小 Canvas / Export Composition Boundary（契约设计完成，尚未实现）
+
+本节只为正式 Product composition 锁定一条最小、单向的导出路径：
+
+```text
+Qt Canvas selection intent
+    -> app-owned Canvas session truth
+    -> CommandInteractionContext.canvas_preset_selected
+    -> Router EXPORT_START gate
+    -> private CommandExportPort adapter
+    -> ExportCoordinator
+```
+
+它不授权完整 Canvas Preview、视频合成、crop/position/scale、任意分辨率、多 Canvas、Canvas Project JSON、QSettings、Timeline playhead、缩略图、runtime factory、QMainWindow入口、feedback/status或旧`QtExportController`重构。它属于 v0.12.2 Product composition 的前置最小 foundation，不代表进入或完成 v0.12.3；Canvas-aware Preview 与共同 fit/center/black 像素语义仍是 v0.12.3 范围。
+
+**Canvas truth 与 identity。** 第一实现批在`src/movix/app/_canvas_session.py`建立私有、平台无关的`_CanvasSessionState`；该模块只依赖标准库，不进入`movix.app.__all__`或API地图。候选私有形状固定为一个严格的`_CanvasPreset(str, Enum)`，且闭合集合只有`LANDSCAPE="landscape"`和`PORTRAIT="portrait"`；一个不可变`_CanvasSessionSnapshot(session_id, selected_preset)`；以及`activate_ready_session(*, session_id)`、`select(*, session_id, preset)`、`observe(*, session_id)`与`clear_session(*, session_id)`。名称可在实现前按既有私有命名复核后微调，但不得改变这些职责、数据边界或集合。
+
+`session_id`必须是非空字符串，`preset`必须是准确的`_CanvasPreset`而不是字符串、`ExportPresetId`、编码 profile、QComboBox itemData或任意duck type。`select()`和`clear_session()`遇到没有当前 Canvas session 或session不匹配时必须以私有stale-session错误拒绝且不修改状态；`observe()`只读，精确匹配时返回不可变snapshot，不匹配或无session时返回`None`，供interaction统一投影为`False`。新 READY session 的`activate_ready_session()`创建`selected_preset=None`的新state；同一session的重复激活只能幂等，新的READY session可以原子替换旧session state，绝不复制旧选择。当前没有消费者需要比较 Canvas 内部更新顺序，因此本最小state**不增加revision**；未来只有出现独立的Canvas observation/stale consumer时才可另行授权增加。
+
+Canvas identity只表达横/竖画布语义，与codec、container、provider、H.264/AAC profile和当前1080p实现解耦。它不保存Project或`DocumentState`副本、QWidget/QComboBox、`ExportCoordinator`、`CommandStateSnapshot`、编码profile/provider、target path、导出job状态或receipt。Canvas选择不写入Project JSON、不进入editing history、不改变`DocumentSession` dirty、不是DocumentSession child，也不进入`export -> preview -> editing/document release`关闭顺序；不得从素材方向、窗口比例、文件名或旧export request猜测默认值。
+
+**Command-state边界。** `CommandInteractionContext`、`CommandState`、`CommandStateSnapshot`与`ExportStartCommandPayload`均保持现有公开字段和签名不变；绝不把具体Canvas identity放入其中。future interaction provider只能读取“Canvas snapshot的session与当前active document精确匹配，且`selected_preset is not None`”，否则`canvas_preset_selected=False`。因此Landscape切换到Portrait时bool保持`True`是合法且不会仅为传递preset而扩大command-state语义；command-state只拥有Export Start gate，不承担preset传输。
+
+**唯一 Canvas 到 export 映射。** 映射只存在于后述private adapter的一个总映射表，且必须完整、显式、无fallback：
+
+```text
+Canvas LANDSCAPE -> ExportPresetId.LANDSCAPE_1080P_V0_1
+Canvas PORTRAIT  -> ExportPresetId.PORTRAIT_1080P_V0_1
+```
+
+`CommandRouter`、Canvas owner、`ExportCoordinator`、QComboBox读取、`ExportStartCommandPayload`和`CommandStateCoordinator`都不得进行此映射。通常未选Canvas由Router的fresh gate以`canvas_unselected`拒绝，port不会被调用；如果同一精确Canvas session在Snapshot B后到adapter调用前变成`selected_preset=None`，adapter返回可映射的`CommandOwnerError(owner="export", code="canvas_unselected", phase="start")`且不调用coordinator。缺少Canvas snapshot、snapshot session与adapter session不一致的stale值、非`_CanvasPreset`值或不完整映射表都是composition contract violation，必须以`TypeError`/`ValueError`原样暴露，不能伪装成Router拒绝或选择一个默认preset。未知程序异常同样原样传播。
+
+**private `CommandExportPort` adapter。** concrete adapter固定放在未来私有Qt product-composition leaf（推荐`src/movix/ui/qt/_product_export.py`），而非`command_router.py`或`command_state.py`；它可以依赖public `CommandExportPort`、private Canvas state和具体`ExportCoordinator`，但不需要也不得持有QWidget、QComboBox、PyAV或Router。此位置保持`movix.app`的纯Python Router/command-state不依赖具体export类型，同时允许现有`movix.ui.qt -> movix.app/movix.export`方向；`movix.export`绝不反向依赖app。adapter的候选私有形状为`_CommandExportAdapter(session_id, project_id, timeline_id, coordinator, canvas_state)`，构造与每次使用都校验三项identity精确匹配当前bundle。
+
+它的唯一职责固定为：
+
+1. 包装精确同session的`ExportCoordinator`，通过`session_id/project_id/timeline_id`满足现有`CommandExportPort`；
+2. `observe()`逐次读取同一真实coordinator，不缓存或伪造state/request/receipt；active、retry和completed-output三种观察互斥。只有`PREFLIGHT/RUNNING/CANCELLING`的真实active job产生`active_job_id`，只有`ERROR/CANCELLED`且有冻结`last_request`才产生retry identity；`output_path`只在`COMPLETED`且success receipt的job/target与state精确匹配时产生，并且其路径值必须已经是规范绝对`Path`的字符串表示。adapter只验证该既有值，绝不依据cwd解析、补全、转换或修复；相对路径、非规范路径或与completed receipt/target不匹配的路径均为composition/port contract violation，原样暴露且不产生`OPEN_OUTPUT` effect；
+3. `start()`仅在调用瞬间读取同一Canvas state、执行上述唯一映射，再以Router payload给出的`target/replace_existing`调用`ExportCoordinator.start()`；
+4. `cancel()`与`retry()`只委托同一coordinator。retry只复用coordinator冻结的`last_request`，**不重新读取Canvas**；
+5. 将已知`ExportCoordinatorError`、已知即时preflight `ExportError`及上述明确的Canvas-unselected竞态转换为`CommandOwnerError(owner="export", ...)`；返回错误的owner不为`export`、端口/状态/receipt协议违约以及未知异常均原样传播；
+6. adapter绝不自行`close()` coordinator。`ExportCoordinator`本身才是`DocumentSession` attached export child；adapter仅是Router owner wrapper，不拥有document child生命周期。
+
+**runtime handoff与绑定。** 当前`_SessionRuntimeBundle.export`固定为`None`是E1b已实现的边界；未来只允许扩展为同session private `CommandExportPort`引用，不能改为具体export state或第二套document truth。Router返回的fresh READY结果只是不带写权限的候选触发：composition在写入任何Canvas truth前，必须重新读取当前`DocumentSession`，确认它仍准确为`READY`，且`session_id/project_id/timeline_id`与候选完全一致，并确认当前bundle/provider具备`None ->`该精确session tuple的binding资格。stale/旧session以及已经变为`OPENING`、`CLOSING`、`NO_DOCUMENT`或`CLOSED`的候选都不得调用`activate_ready_session()`，也不得替换或清除当前Canvas truth；freshness校验前的失败同样不得改变Canvas truth。
+
+`_CanvasSessionState.activate_ready_session()`本身不读取或反向依赖`DocumentSession`；只有完成上述freshness校验的composition才有权调用它。尚未发布的preview/coordinator/adapter是可清理的staged本地资源，与session-bound Canvas truth的正式activation严格区分。正式composition固定按以下顺序串行提交：
+
+```text
+收到Router返回的READY候选结果
+    -> 重新读取并验证当前精确READY identity及provider binding资格
+    -> 为该精确session activate或幂等确认Canvas truth（新session初值None）
+    -> staged创建并完整预校验preview、ExportCoordinator与adapter
+    -> DocumentSession.attach_child_coordinators(export=coordinator, preview=preview)
+    -> provider一次性绑定同session preview/export
+    -> 发布bundle中的同sessionruntime引用
+    -> bridge.refresh()自然读取attach后的state_revision
+```
+
+export binding只允许`None ->` 精确同session adapter；对同一对象重复binding幂等，禁止替换、解绑、跨session或跨Project/Timeline绑定。为避免半发布，provider必须先校验完整preview/export tuple再提交其bundle引用；SAVING期间保留完全相同对象，OPENING/CLOSING partial lifecycle保留旧bundle，只有NO_DOCUMENT/CLOSED才丢引用。`attach_child_coordinators()`对重复注册仍沿用既有拒绝规则，幂等只适用于同一对象的provider binding。
+
+freshness确认并完成Canvas activation后，如staged创建、完整预校验或attach前失败，composition只清理尚未attach的本地preview/coordinator/adapter资源；Canvas truth因仍准确属于当前READY session而保留。attach后若出现binding违约，provider或composition不得解绑、替换、补attach或自行关闭已经attached的child，也不得发布不一致bundle；`DocumentSession`继续按既有close/switch/exit continuation关闭并重试已attached child。adapter没有独立close步骤。provider不得创建`ExportCoordinator`、backend、worker或执行I/O；这些资源只能由Router返回后的composition staged path创建。
+
+**ExportPanel的唯一产品迁移路径。** 当前`ExportPanel + QtExportController` direct-start是既有example/非产品路径；产品composition不得实例化`QtExportController`，因为它既从QComboBox读取`ExportPresetId`又在`close()`中自行关闭coordinator，分别绕过Canvas truth/Router和DocumentSession close authority。未来由一个私有Product ExportPanel adapter独占接管同一Panel：Canvas控件只发送`LANDSCAPE/PORTRAIT`语义selection intent，成功提交到Canvas owner后才反映为控件选择；不读取或传递现有`selected_preset_id`/itemData作为产品真相。
+
+该adapter采用唯一的产品处理：隐藏legacy Browse按钮；保留只读target字段但仅投影真实coordinator state/receipt中的已接受target，绝不作为输入或Start gate；保留Start、Cancel、Retry、Open Output按钮但分别复用registry-owned `EXPORT_START`、`EXPORT_CANCEL`、`EXPORT_RETRY`、`EXPORT_OPEN_OUTPUT` QAction/同一dispatch链。Start以`None`进入既有Router typed `EXPORT_TARGET` dialog和overwrite transaction，开始时绝不读取QComboBox或target field；Panel只投影真实`ExportCoordinator`状态，不建立第二个callback bus。旧controller可继续服务现有example，不能进入Product composition。
+
 ## 5. 统一结果、错误与pending语义
 
 router内部结构化映射固定为：
@@ -727,7 +793,7 @@ Save/Save As作为dirty父命令的子步骤成功时，router不得在同一次
 | `export.start` | visible；`None/ExportStartCommandPayload/CommandDialogCancelledPayload` | fresh session-bound `CommandExportPort.start()`；port在调用瞬间从app-owned canvas truth读取preset，payload只提供target/replace | None请求Export target/replace流程；active/empty/canvas gate失败不调用port；成功提交返回`PENDING/EXPORT_JOB` |
 | `export.cancel` | visible；只允许None | fresh port重新读取真实active job后`cancel()` | 只发送协作cancel；成功通常仍active/CANCELLING，返回`PENDING/EXPORT_JOB` |
 | `export.retry` | visible；只允许None | fresh port重新读取真实frozen last request后`retry()` | 不接受Qt job/request；成功新job返回`PENDING/EXPORT_JOB` |
-| `export.open_output` | visible；只允许None | fresh `port.observe().output_path`，该值必须来自与COMPLETED state匹配的receipt并按port contract代表规范绝对输出路径 | router转换为`Path`并再次复核绝对性后返回`OPEN_OUTPUT` effect；绝不接受Qt提交path，output变化会先触发stale；相对路径是composition violation，不生成effect |
+| `export.open_output` | visible；只允许None | fresh `port.observe().output_path`，该值必须来自与COMPLETED state匹配的receipt，且已经是规范绝对`Path`的字符串表示 | router只将既有路径值作为`Path`验证，不得依据cwd对相对/非规范值解析、补全、作语义转换或修复；绝不接受Qt提交path，output变化会先触发stale；相对、非规范或receipt/target不匹配路径均为composition violation，不生成effect |
 | `help.about` | visible；只允许None | 无业务owner | 返回`SHOW_ABOUT` effect；真实窗口属于E |
 
 Panel/theme/About/Open Output是typed shell effect而不是Qt callback port；E2b2d2b已实现其私有typed port、post-effect snapshot与failure foundation，但没有native Widget/platform adapter或产品接线。expected shell failure只影响未来shell反馈，不回写Project、router或owner成功状态；协议违约和未知异常不伪造为反馈。所有hidden或fresh disabled命令，包括shortcut强行dispatch，都不得调用任何owner或生成业务effect。
@@ -768,11 +834,12 @@ token由router在确认owner已经进入pending后用标准库`uuid4().hex`生�
 | document lifecycle | 长期`DocumentSession` | 构造现有typed request、映射错误、调用准确continuation | 缓存旧Project/operation或模拟dirty |
 | edit/history | current `TimelineEditCoordinator` + DocumentSession唯一`TimelineEditSession` | fresh selection/Core/link/split preflight后调用现有intent入口 | Qt提交partner、link target、can_undo或split bool |
 | preview | current `AVPreviewCoordinator` | fresh requested-playing决定play/pause，begin/retry调用现有入口 | Qt/PyAV状态、generation或旧requested-playing作truth |
-| export | session-bound `CommandExportPort` | 消费最小observation并调用start/cancel/retry | `movix.export`具体state/status/receipt/request进入app公共API |
+| canvas session | private app-owned `_CanvasSessionState` | interaction provider只投影精确active session的selected/not-selected bool；adapter调用瞬间读取具体语义值 | Qt/QComboBox、`ExportPresetId`、codec/profile、Project JSON、history或dirty成为Canvas truth |
+| export | session-bound private `CommandExportPort` adapter | 消费最小observation并调用start/cancel/retry | `movix.export`具体state/status/receipt/request进入app公共API，或adapter取得DocumentSession child close authority |
 | session runtime owner handoff | private composition provider + 当前 session bundle | 在首次看到无对应 bundle 的 fresh READY resolve 中解析/校验最小 editing owner，后置发布已 attach runtime 引用 | 第二套 document truth、每次 resolve 重建、SAVING 时替换/解绑/丢弃、attach/close child、Qt/PyAV 或具体 export 类型进入 Router |
 | shell | typed `CommandShellEffect`；E2b2d2b私有typed port/driver foundation与后续实际Widget/platform adapter | router计算fresh target并返回effect；driver只作一次typed执行、post-effect refresh与completion通知 | router导入Qt或直接操作QWidget/QAction；driver读取业务owner或让下游重执行effect |
 
-`CommandExportPort`由E阶段composition root中的私有adapter承担：它可以依赖具体`ExportCoordinator`，但`command_router.py`和其公共签名不导入具体export状态类型；adapter逐次把真实state/request/receipt映射为`ExportCommandObservation`，并把具体export错误映射为`CommandOwnerError(owner="export", ...)`。`observe()`返回的非空`output_path`必须已是规范绝对输出路径；router生成`OPEN_OUTPUT`前仍转换为`Path`并复核绝对性，违反此port contract属于composition error，不能打开相对路径。adapter的`start()`还必须在调用时从未来app-owned canvas truth读取当前preset，再调用具体coordinator；Qt选项、`ExportPresetId`或字符串preset不得穿过`ExportStartCommandPayload`。在`CanvasSessionState`尚未授权实现时，D2只能以fake/test port验证该边界，不能把Qt临时selection升级为truth。
+`CommandExportPort`的私有adapter、Canvas owner、唯一mapping、错误分层、runtime绑定及Panel迁移以第4.11节为唯一详细来源。Router继续只依赖该窄Protocol并复核其absolute output path；`command_router.py`和公开签名不导入具体export状态类型，Qt选项、`ExportPresetId`或字符串preset不得穿过`ExportStartCommandPayload`。
 
 依赖方向保持：`movix.app.command_router -> movix.core/movix.editing/movix.ui`纯intent和`movix.app`内部纯Python owner；composition adapter可以依赖`movix.export`，`movix.export`不依赖`movix.app`；Qt/PySide6/PyAV都不进入router模块。
 
@@ -831,7 +898,7 @@ E1a 已完成受限方案 A 的契约锁定；E1b 已在该授权范围内完成
 - 上述私有一次性 preview binding seam；
 - 对应纯 Python 测试、既有 public API/禁止依赖回归。
 
-E1b 没有实现 Qt、真实 preview/export factory、private `CommandExportPort` adapter、QAction/dialog/result driver、composition root、QMainWindow、`CanvasSessionState` 或 continuation timer；也没有新建 service locator、generic lifecycle framework、command bus、plugin 系统或模糊 `utils/helpers` 模块。该检查点当时保留的 Qt continuation timer 已由第4.2节E2b2d1在独立私有边界内完成；Canvas/Export阶段归属仍留给后续战略决定。
+E1b 没有实现 Qt、真实 preview/export factory、private `CommandExportPort` adapter、QAction/dialog/result driver、composition root、QMainWindow、`CanvasSessionState` 或 continuation timer；也没有新建 service locator、generic lifecycle framework、command bus、plugin 系统或模糊 `utils/helpers` 模块。该检查点当时保留的 Qt continuation timer 已由第4.2节E2b2d1在独立私有边界内完成；该检查点当时将 Canvas/Export 阶段归属留给后续战略决定；该问题后来由 §4.11 E2b2d2c3e1 明确采用方案 B，但相关实现尚未开始。
 
 E1b 的测试至少覆盖：
 
