@@ -3,7 +3,7 @@
 ## 1. 文档状态、范围与真实来源
 
 - 契约版本：`movix.command_routing.v0.1`。
-- 状态：Batch D2b2d3已完成完整Router审计与一次性公共提交；23项Router API已一次性公开，`movix.app.__all__`现为105个唯一名称，`movix.ui.qt.__all__`仍为20个唯一名称，`CommandRouter`可从`movix.app`导入。28条route和DOCUMENT_SWITCH、CLOSE_PROJECT、EXIT_APPLICATION三类continuation均已有最终纯Python行为，Router内部`NotImplementedError` checkpoint为0；D2b2d、完整D2b2c、D2b2与D2已完成。E1a已完成 private Session Runtime Owner Handoff 的受限方案 A 契约锁定，E1b已完成其 private provider/runtime bundle、fresh READY handoff、一次性 preview binding seam 与纯 Python/Router 回归；E2a已完成Timeline primary Clip selection/drag-active只读Qt观察信号，E2b1已完成私有Qt interaction adapter，E2b2a已完成私有QAction registry与snapshot/reason投影，E2b2b已完成私有单次dispatch bridge，E2b2c1已完成私有typed dialog + `REINVOKE_COMMAND` transaction foundation，E2b2c2已完成私有native Qt typed dialog adapter，E2b2d1已完成私有Qt Router token continuation driver。E2b2d2a已锁定契约，E2b2d2b已在私有`command_shell_effects.py`完成typed driver/port foundation及PySide6 offscreen契约测试；它只使用fake/private port，不含native port、Widget/platform adapter、QMainWindow、closeEvent或composition root。产品composition接线、真实窗口native dialog人工验收、完整result driver其余分支、native shell effects、disabled shortcut反馈、menu/toolbar、QMainWindow/closeEvent、产品私有export adapter、composition root、Qt产品壳、完整DocumentSession、v0.12.2与v0.12仍未完成；后续必须返回战略总对话重新拆分和授权。
+- 状态：Batch D2b2d3已完成完整Router审计与一次性公共提交；23项Router API已一次性公开，`movix.app.__all__`现为105个唯一名称，`movix.ui.qt.__all__`仍为20个唯一名称，`CommandRouter`可从`movix.app`导入。28条route和DOCUMENT_SWITCH、CLOSE_PROJECT、EXIT_APPLICATION三类continuation均已有最终纯Python行为，Router内部`NotImplementedError` checkpoint为0；D2b2d、完整D2b2c、D2b2与D2已完成。E1a已完成 private Session Runtime Owner Handoff 的受限方案 A 契约锁定，E1b已完成其 private provider/runtime bundle、fresh READY handoff、一次性 preview binding seam 与纯 Python/Router 回归；E2a已完成Timeline primary Clip selection/drag-active只读Qt观察信号，E2b1已完成私有Qt interaction adapter，E2b2a已完成私有QAction registry与snapshot/reason投影，E2b2b已完成私有单次dispatch bridge，E2b2c1已完成私有typed dialog + `REINVOKE_COMMAND` transaction foundation，E2b2c2已完成私有native Qt typed dialog adapter，E2b2d1已完成私有Qt Router token continuation driver。E2b2d2a已锁定契约，E2b2d2b已在私有`command_shell_effects.py`完成typed driver/port foundation及PySide6 offscreen契约测试；E2b2d2c1已完成native shell、owner observation、普通close与terminal-close的契约设计。E2b2d2c1不构成Python或真实窗口实现授权：native port、真实owner、Widget/platform adapter、QMainWindow、closeEvent与composition root均未开始。产品composition接线、真实窗口native dialog人工验收、完整result driver其余分支、native shell effects、disabled shortcut反馈、menu/toolbar、产品私有export adapter、Qt产品壳、完整DocumentSession、v0.12.2与v0.12仍未完成；后续必须返回战略总对话重新拆分和授权。
 - 计划owner module：`src/movix/app/command_router.py`。
 - 当前公共入口为105项唯一`movix.app`名称；第2节锁定的23个Command Router名称已经在D2b2d3一次性加入API地图与`movix.app.__all__`，其他private kernel仍不得登记。
 - D2b1至D2b2d1完成foundation、fresh A/B/C runtime、既有route与DOCUMENT_SWITCH/CLOSE_PROJECT continuation；D2b2d2a增加`application.exit`普通dispatch与EXIT_APPLICATION token安装，D2b2d2b完成Exit continuation，D2b2d3完成最终审计与公共提交。三类continuation继续复用唯一私有record/registry/used-token集合及既有gate/correlation helper；child pending复用原token，只有READY/NO_DOCUMENT/CLOSED合法terminal消费live record，所有协议失败均不提前消费。本文可以据此声明D2b2d、完整D2b2c、D2b2与D2完成，但不能声称完整`DocumentSession`、Qt产品壳、shell effect实际执行或v0.12.2已经完成。
@@ -424,6 +424,72 @@ driver不得直接修改`CommandInteractionContext`、QAction checked值、`comm
 没有这个capability的系统关闭、Alt+F4或用户点击关闭按钮必须每次走普通`application.exit` dispatch链，并立即`ignore`该次close event；dirty/export dialog和document continuation pending期间窗口保持可见。该普通路径不得依据窗口可见性或本地bool绕开Router；只有上述唯一capability能使closeEvent accept。本批不实现QMainWindow、closeEvent或terminal-close port。
 
 E2b2d2b的39项PySide6 offscreen契约测试已覆盖七类精确mapping/参数、非effect透明传递、fake owner提交到fresh snapshot/registry/completion的严格顺序、About/Open Output/Close的统一refresh、expected failure不重放、port违规与未知异常原样传播、driver关闭后的无副作用，以及私有导出不变。terminal-close capability的消费/失效仍待真实窗口实现；真正存在产品窗口后再进行Panel/theme/About/Open Output与dirty/export/pending close的手动smoke。本批没有人工可触达的新路径，手动测试跳过。
+
+### 4.4 v0.12.2 E2b2d2c1：Native Qt Shell Effect Port、owner observation 与 terminal-close 边界（契约设计完成，未实现）
+
+E2b2d2c1只为后续真实 native shell effect 接线固定私有边界；没有新增或修改 Python、测试、公共 API、`movix.app.__all__`（仍为105项）或`movix.ui.qt.__all__`（仍为20项）。`command_shell_effects.py`中已完成的fake/private typed driver保持原样；本节不声称 native port、真实owner、QMainWindow、`closeEvent`、composition root、反馈投影或任何产品窗口已经实现。
+
+**文件与依赖方向。** 后续只允许以下私有形状，所有名称不得进入任何`__all__`：
+
+```text
+command_shell_effects._QtCommandShellEffectDriver
+        -> command_shell_port._QtNativeCommandShellEffectPort
+        -> Media / Export / semantic-theme / About / platform / close owners
+
+window_close._QtWindowCloseController
+        -> _QtApplicationExitRequestPort
+        -> composition 的 _QtBridgeApplicationExitRequestPort
+        -> 既有 _QtCommandDispatchBridge -> 同一 Router result pipeline
+```
+
+- `src/movix/ui/qt/command_shell_port.py`未来拥有`_QtNativeCommandShellEffectPort`和三个窄owner Protocol。它实现既有七方法`_QtCommandShellEffectPort`，只消费Router effect已给出的严格参数；不得读取或缓存Router result、Project、DocumentSession、export receipt、canvas、QAction或旧snapshot，也不得重新解析`CommandShellEffect`。
+- `_QtMediaPanelOwner`唯一提交方法为`set_media_panel_expanded(expanded: bool) -> bool`；`_QtExportPanelOwner`唯一提交方法为`set_export_panel_visible(visible: bool) -> bool`；`_QtSemanticThemeOwner`只提供`activate_light() -> bool`和`activate_dark() -> bool`。这里的bool是严格结果，不是Qt setter的宽松返回值。
+- 严格`True`表示目标观察值已由该真实owner提交，并已可由同一轮后续`_QtCommandInteractionAdapter` provider读取；严格`False`表示owner当前不可用且目标值未提交；非`bool`是协议违约；未知异常原样传播。native port分别把`False`映射为既有`media_panel_unavailable`、`export_panel_unavailable`或`theme_activation_failed`，不得新增failure code或宽泛捕获异常。
+- `src/movix/ui/qt/window_close.py`未来拥有绑定**当前**QMainWindow实例的一次性terminal-close controller/capability，以及唯一普通关闭请求窄Protocol；它不拥有DocumentSession、Router token、dirty或active-export判断。composition root只注入owner/port、连接既有链路并维护释放顺序，绝不建立第二条command bus、result pipeline或effect executor。
+
+**Panel与semantic theme的真实owner。** `SET_MEDIA_PANEL_VISIBLE`中的`True`表示Media内容区展开；`False`表示折叠为窄边栏，不能销毁Panel或丢失用户内容状态，也不改变Project、selection、media library truth或dirty。`SET_EXPORT_PANEL_VISIBLE=True`表示右侧Auxiliary slot显示**同一个**Export Panel；`False`表示slot关闭且宽度归零，不能取消active export、清progress、close coordinator或丢失job，重新显示必须回到同一任务状态。产品QMainWindow只执行实际Panel布局并提供这些owner的可观察值，不能把Widget可见性升级为业务真相。
+
+Light/Dark只有一个应用级semantic theme owner；theme是瞬时/设置状态，不进入Project JSON、history、dirty、preview或export。owner成功返回前`theme_light_active`必须已经可读，Light/Dark checked仍完全由fresh command snapshot投影，native port不得直接写QAction checked。完整token表、默认主题、QSettings persistence及具体视觉数值不在本批决定；Scene、Preview和其他Widget不得各自形成theme truth。
+
+**About与Open Output。** `show_about()`必须把当前live产品窗口作为native modal parent，禁止创建隐藏临时窗口。它复用既有`_QtCommandModalState`作为唯一modal observation：显示前设`active=True`，所有正常关闭、取消和异常退出路径均以`try/finally`恢复`False`；每次调用同时复用`_QtFocusRestoration`，不得复制另一套focus规则。用户正常关闭About是成功；无live产品parent或已关闭adapter可返回`about_unavailable`；native调用未知异常原样传播、不解析message。最小文案仅为Movix产品名及“桌面优先的视频编辑器”说明；不建立版本服务、更新检查或网络链接。关闭后由既有shell driver统一`bridge.refresh()`，port不得直接刷新registry或dispatch。
+
+`open_output(output_path: Path)`只消费Router effect提供的规范绝对`Path`，不得重新读取ExportCoordinator、receipt、QComboBox、Panel状态，也不得检查或修改目标文件。它精确调用`QUrl.fromLocalFile(str(output_path))`与`QDesktopServices.openUrl()`；严格`False`映射`output_open_failed`，`True`只表示平台已接受打开请求，不能声称播放器最终成功播放。不得改为打开目录、选择备用播放器、重试或吞掉未知异常。旧`QtExportController.open_output()`仍是历史/非产品路径；未来产品composition只能让Router effect路径成为产品入口。
+
+**普通系统关闭的唯一入口。** 禁止依赖disabled QAction的`trigger()`作为系统关闭入口。唯一方案是在`window_close.py`定义私有`_QtApplicationExitRequestPort`，只含`request_application_exit() -> None`；composition以唯一的`_QtBridgeApplicationExitRequestPort`实现它，方法体只调用既有`_QtCommandDispatchBridge.dispatch(CommandId.APPLICATION_EXIT)`，其typed result继续由既有dialog/reinvoke/continuation/effect链消费。不得以匿名callback、service locator、第二个Router或第二套result pipeline替代。
+
+未来QMainWindow的`closeEvent`必须委托`_QtWindowCloseController`：若没有可消费的terminal capability，先对**当前**event调用`ignore()`，随后恰好请求一次上述port；它不得直接调用DocumentSession、`QApplication.quit()`、`exit()`或强制销毁窗口，也不得读取dirty或active export。系统关闭、Alt+F4与标题栏关闭均走此分支；pending期间窗口保持可见。用户再次请求系统关闭是一次新的普通Router请求，不能用“已经请求退出”的local bool绕过Router。
+
+**terminal-close capability。** `_QtNativeCommandShellEffectPort.close_application()`只允许在收到既有`CLOSE_APPLICATION` effect时请求`_QtWindowCloseController`。controller仅在当前window live、adapter未关闭时，为该窗口和本次close事务建立一个私有、不可复制、不可复用的capability，然后对同一窗口调用一次`close()`：
+
+```text
+CLOSE_APPLICATION effect
+    -> controller 建立当前 window + transaction capability
+    -> window.close()
+    -> matching closeEvent 消费 capability、撤销它并 accept
+    -> window.close() 返回
+```
+
+capability不是global/static bool，不从窗口可见性推断，也不携带或伪造DocumentSession/Router token真相。匹配`closeEvent`只有在精确当前window、当前未消费capability存在时才可accept，且不得再dispatch、判断dirty/export或进入普通close链。无capability的event永远是普通分支。`window.close()`拒绝/返回失败、capability未被`closeEvent`消费、重复close、窗口销毁、port/controller关闭、新窗口或旧session/stale事件均必须撤销或使其失效；native port此类预期不可用结果返回`terminal_close_unavailable`，未知异常原样传播。
+
+**关闭完成与teardown顺序。** 下列顺序是严格不变量：
+
+```text
+Router确认 DocumentSession CLOSED
+    -> shell driver 收到 CLOSE_APPLICATION
+    -> native port 建立一次性 capability
+    -> window.close()
+    -> closeEvent 消费 capability 并 accept（不拆除pipeline）
+    -> window.close() 返回
+    -> native port 成功返回
+    -> shell driver 调用 bridge.refresh()
+    -> registry 应用 fresh CLOSED snapshot
+    -> effect_finished completion
+    -> composition 才关闭 shell driver/port/continuation driver/result driver/bridge/registry 并释放窗口
+```
+
+`closeEvent`不得同步关闭shell driver、bridge、registry、Router或任何command pipeline；产品窗口必须至少存活到native port返回、post-effect refresh和completion结束。QMainWindow不得设置`WA_DeleteOnClose`，否则不能在refresh前删除对象。composition只在terminal completion之后或事件循环退出后的受控阶段teardown，先断开下游effect消费者再释放port和窗口；普通close请求路径与terminal capability路径不可混淆。
+
+**后续验证边界。** 实现必须增加：三类owner严格True/False与观察提交顺序；七方法精确delegation/failure；About modal `try/finally`和focus；Open Output的Path/QUrl/openUrl结果；capability一次消费、撤销、窗口绑定/stale失效；普通`closeEvent`必经Router且terminal event不重复dispatch；close后仍完成refresh/registry/completion；严格teardown、rapid repeated close及driver/port/window关闭幂等。还必须断言无`QApplication.quit()`、`wait_for_terminal()`、第二timer或第二effect executor，且两个公共`__all__`数量不变。QMainWindow、closeEvent、Panel/theme真实Widget或产品composition一旦实现，必须在真实窗口进行Panel折叠、Export隐藏不中断任务、About focus、Open Output、dirty/export/pending系统关闭、Alt+F4和标题栏关闭的手动smoke；本设计批没有人工可触达新路径，手动测试跳过。
 
 `snapshot()`每次执行上述resolve与D1 `project()`。`dispatch()`的handler/dialog/effect主线固定使用两次只读gate，合法dialog cancel是明确的无副作用一次gate例外：
 
