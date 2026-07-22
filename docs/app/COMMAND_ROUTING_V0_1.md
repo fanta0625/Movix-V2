@@ -3,7 +3,7 @@
 ## 1. 文档状态、范围与真实来源
 
 - 契约版本：`movix.command_routing.v0.1`。
-- 当前状态：D2、E1b、E2a至E2b2d2c2b既有私有foundation已完成，command_shell_port.py native port已实现；E2b2d2c3a仅完成私有Product Shell owner、Welcome/Editor页面seam和QMainWindow一次性controller bind的契约设计。真实owners、产品QMainWindow/closeEvent接线、composition、theme、menu/toolbar、feedback/status和teardown仍未实现。当前全量自动测试基线为2063 passed、0 skipped；movix.app.__all__为105项唯一名称、movix.ui.qt.__all__为20项唯一名称；E、v0.12.2与v0.12仍未完成。
+- 当前状态：D2b2d3已完成，23项Router API已一次性公开，`movix.app.__all__`为105个唯一名称。E1b、E2a至E2b2d2c2b既有私有foundation已完成；E2b2d2c3a保留Product Shell契约设计，E2b2d2c3b已实现私有Product Shell、Welcome/Editor页面seam、Media/Export窄owner和QMainWindow一次性controller bind foundation。产品composition、真实结果驱动页面切换、theme、menu/toolbar、feedback/status和teardown仍未实现。当前全量自动测试基线为2084 passed、0 skipped；`movix.ui.qt.__all__`为20项唯一名称；E、v0.12.2与v0.12仍未完成。
 - 计划owner module：`src/movix/app/command_router.py`。
 - 当前公共入口为105项唯一`movix.app`名称；第2节锁定的23个Command Router名称已经在D2b2d3一次性加入API地图与`movix.app.__all__`，其他private kernel仍不得登记。
 - D2b1至D2b2d1完成foundation、fresh A/B/C runtime、既有route与DOCUMENT_SWITCH/CLOSE_PROJECT continuation；D2b2d2a增加`application.exit`普通dispatch与EXIT_APPLICATION token安装，D2b2d2b完成Exit continuation，D2b2d3完成最终审计与公共提交。三类continuation继续复用唯一私有record/registry/used-token集合及既有gate/correlation helper；child pending复用原token，只有READY/NO_DOCUMENT/CLOSED合法terminal消费live record，所有协议失败均不提前消费。本文可以据此声明D2b2d、完整D2b2c、D2b2与D2完成，但不能声称完整`DocumentSession`、Qt产品壳、shell effect实际执行或v0.12.2已经完成。
@@ -608,6 +608,16 @@ Shell结构实现批只建立Welcome/Editor页面与上述切换seam；真正页
 5. status/feedback projection；只消费completion与既有状态DTO，不回写owner、Router或业务真相。
 
 CanvasSessionState以及Canvas/Export阶段归属不在本设计内；它们既不阻塞Panel显隐，也不得由产品Shell顺手决定。
+
+### 4.8 v0.12.2 E2b2d2c3b：Private Product Shell、Welcome/Editor 与 Panel Owners Foundation（实现与自动测试完成；人工产品验收延期）
+
+本批新增私有`src/movix/ui/qt/product_shell.py`与`tests/ui/test_qt_product_shell.py`，不修改现有controller、native port、Router、DocumentSession、`__init__.py`或任何公共导出。`_QtProductShellWindow`是唯一私有`QMainWindow`结构owner：它创建空Menu Bar、Global Toolbar和Status Bar host，并以Central Page Host承载静态Welcome与Editor页面。Welcome初始可见且只显示产品名与“新建或打开工程后进入编辑器”的诚实说明；页面seam只切换`QStackedWidget`，不读取或推断document、session、Router result或业务状态。
+
+Editor严格复用构造器注入的同一`ReferencePreviewPanel`、`TimelineView`和`ExportPanel`实例。其垂直Splitter包含Upper Workspace和Timeline；Upper Workspace内的水平Splitter固定Media、Preview与Auxiliary Export slot。窗口默认`1440×900` logical px、最小`1024×680`，垂直初始目标约56%/44%，Upper最小320、Timeline最小220、Preview最小480，三者均不可完全折叠；不创建`QDockWidget`、菜单项、toolbar按钮、`QAction`、shortcut或状态内容。
+
+`_QtProductMediaPanelOwner`是Media expanded observation的唯一owner：首次Editor布局目标300 px（允许280–320）、最小240；严格bool的`False`只将同一Media内容折叠成48 px非零窄栏，`True`恢复本次owner生命周期内折叠前的合法展开宽度；同一内容Widget始终保留。`_QtProductExportPanelOwner`是Export visibility observation的唯一owner：严格bool的`False`隐藏Auxiliary slot并提交零宽并保存本次会话可见宽度，`True`首次以320 px显示、后续恢复该宽度；slot允许280–380，`ExportPanel`不被320 px最大宽度锁定且始终复用。两个owner均在返回严格`True`前提交可读观察，重复目标幂等；window本身不实现两个owner Protocol方法。
+
+窗口以`bind_close_controller()`一次性接收精确同一window的既有`_QtWindowCloseController`。错window/controller在保存引用前抛`ValueError`，重复bind抛`RuntimeError`；未绑定`closeEvent`先`ignore()`再抛`RuntimeError`，绑定后只委托一次controller。它不设置`WA_DeleteOnClose`，不读dirty/export/document，也不关闭任何pipeline；terminal capability accept后的completion与composition teardown仍留给后续批次。21项真实PySide6 offscreen测试覆盖结构、实例identity、Splitters、owner观察/复用、close异常及私有导出边界。本批没有真实产品入口，人工验收延期至首次真实QMainWindow/composition接线。
 
 ## 5. 统一结果、错误与pending语义
 

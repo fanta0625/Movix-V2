@@ -3,7 +3,7 @@
 ## 1. 文档状态
 
 - 状态：设计已于 2026-07-17 经战略总对话确认。
-- 当前实施状态：D2、E1b、E2a至E2b2d2c2b私有foundation已完成，c2b native port已实现；E2b2d2c3a仅完成独立Panel/theme owner、Welcome/Editor页面seam、私有Product Shell/QMainWindow一次性bind、唯一interaction observation与terminal completion后teardown的设计。真实owners、产品QMainWindow/closeEvent接线、composition、theme、menu/toolbar、feedback/status和teardown未实现。当前全量自动测试基线为2063 passed、0 skipped；公共__all__保持105/20且唯一；E、v0.12.2与v0.12仍未完成。
+- 当前实施状态：D2b2d3已完成，23项Router API已一次性公开，`movix.app.__all__`为105个唯一名称。E1b、E2a至E2b2d2c2b私有foundation已完成，c2b native port已实现；E2b2d2c3a保留独立Panel/theme owner、Welcome/Editor页面seam、私有Product Shell/QMainWindow一次性bind、唯一interaction observation与terminal completion后teardown的设计，E2b2d2c3b已落实其中的私有Shell结构、两页seam、Media/Export窄owner和close bind foundation。产品composition、theme、menu/toolbar、feedback/status和teardown未实现。当前全量自动测试基线为2084 passed、0 skipped；`movix.ui.qt.__all__`为20项唯一名称；E、v0.12.2与v0.12仍未完成。
 - 前置状态：v0.1–v0.11 均已完成；v0.11.3 与 v0.11 已于 2026-07-16 完成自动、真实导出和 Windows 交互人工验收。
 - 阶段重划：v0.12 不承担正式发布、安装包、签名、升级渠道、受控发行 runtime 或发布法律审批。上述内容整体延后到用户明确决定正式发布时的独立阶段。
 - 真实来源：产品与架构边界以当前 Product/Architecture 文档及 ADR 为准；公开格式和行为以长期契约与契约测试为准；当前实现以代码与测试结果为准；当前阶段状态以 `docs/PROJECT_CONTEXT.md` 为准。
@@ -1105,6 +1105,14 @@ Media的唯一expanded truth在`True`时展开、`False`时折叠为窄边栏且
 
 实施必须分为五个授权批次：Shell结构、Welcome/Editor页面与切换seam以及真实Panel owners；semantic theme owner与最小token应用；复用既有QAction registry的menu/toolbar；composition root、完整result pipeline接线、真实页面切换与terminal teardown；status/feedback projection。前四项中第1项是第2/3项的结构前置，第4项依赖前三项，第5项最后接入；不得合并授权。Media与Welcome在v0.12.2仍是诚实骨架，Editor复用`ReferencePreviewPanel`、`TimelineView`和同一个`ExportPanel`，Preview/Timeline不可关闭，Future Inspector不占位，`QDockWidget`/浮动/任意重排/多工作区继续禁止。Canvas/Export归属仍未决且不阻塞Panel显隐。
 
+#### 11.2.13d E2b2d2c3b：Private Product Shell、Welcome/Editor 与 Panel Owners Foundation（实现与自动测试完成；人工产品验收延期）
+
+本批已新增私有`product_shell.py`。`_QtProductShellWindow`以PySide6 Qt Widgets构造空Menu Bar、Global Toolbar、Central Page Host和Status Bar host；Global Toolbar固定为不可移动、不可浮动且只允许Top area。Central Host初始显示诚实Welcome，静态说明仅指向未来的新建/打开后编辑。Editor以垂直Splitter组织Upper Workspace与既有`TimelineView`，Upper Workspace以水平Splitter组织Media骨架、同一`ReferencePreviewPanel`与Auxiliary Export slot；不创建`QDockWidget`、QAction、菜单项、toolbar按钮、shortcut或status/feedback内容。默认和最小窗口尺寸为`1440×900`与`1024×680` logical px，垂直初始比例目标约56%/44%，Upper/Timeline/Preview最小尺寸为320/220/480，Preview与Timeline不可完全折叠。
+
+`_QtProductMediaPanelOwner`和`_QtProductExportPanelOwner`分别是唯一的strict-bool shell observation owner。Media首次目标300 px（允许280–320、最小240），折叠为48 px非零栏且在本次owner生命周期内恢复折叠前合法宽度并复用同一内容；Export初始隐藏、slot宽度为零，首次显示320 px、允许280–380，并在隐藏/再显示间恢复本次会话的合法可见宽度。slot而非`ExportPanel`约束该范围，Panel不被320 px最大宽度锁定；隐藏不会清进度、取消job或关闭任何coordinator。页面seam只切换`QStackedWidget`，不读取或推断DocumentSession/Project/Router状态，也不改写两类owner truth。
+
+window的`bind_close_controller()`只能接收由精确同一window构造的既有`_QtWindowCloseController`：wrong binding在保存前`ValueError`，重复bind为`RuntimeError`，未绑定closeEvent先ignore再`RuntimeError`，绑定后只委托controller；window不设置`WA_DeleteOnClose`，不读dirty/export，不自行dispatch、quit、exit或teardown。此foundation没有composition、真实result pipeline、自动页面状态、semantic theme、menu/toolbar、feedback/status或terminal teardown，也不改变Canvas/Export归属。真实PySide6 offscreen测试覆盖布局、实例复用、owners、close seam及私有导出边界；当前没有真实产品入口，人工验收延期至首次真实QMainWindow/composition接线。
+
 ### 11.3 v0.12.3 素材区、Timeline playhead、缩略图与画布预览
 
 前置门槛：产品 shell 和工程生命周期通过自动测试与真实窗口 smoke；v0.12.3 获单独授权。
@@ -1230,4 +1238,4 @@ v0.12 的总边界是桌面产品 UI、工程生命周期和错误恢复，不�
 6. Windows/Linux 保持同一平台无关语义并完成开发兼容验证，但不做安装包或正式支持声明。
 7. 转场、特效、关键帧、通用 render graph、插件系统和 QML 均不属于 v0.12。
 8. 正式发布所需的系统版本、渠道、installer、签名、PySide6 许可和受控媒体 runtime 全部延后。
-9. 当前实施事实：E2b2d2c2b私有native port已实现；E2b2d2c3a仅完成Product Shell owner、Welcome/Editor页面seam与QMainWindow close seam设计。真实owners、产品QMainWindow/closeEvent接线、composition、theme、menu/toolbar、feedback/status和teardown仍须逐批明确授权；全量基线为2063 passed、0 skipped，公共__all__保持105/20且唯一。Canvas/Export归属仍未决，E、v0.12.2与v0.12未完成。
+9. 当前实施事实：D2b2d3已完成，23项Router API已一次性公开，`movix.app.__all__`为105个唯一名称；E2b2d2c2b私有native port与E2b2d2c3b私有Product Shell/Panel owners/close bind foundation均已实现。产品composition、真实result驱动页面切换、theme、menu/toolbar、feedback/status和teardown仍须逐批明确授权；全量基线为2084 passed、0 skipped，`movix.ui.qt.__all__`为20项唯一名称。Canvas/Export归属仍未决，E、v0.12.2与v0.12未完成。
