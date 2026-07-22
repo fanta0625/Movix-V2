@@ -3,8 +3,7 @@
 ## 1. 文档状态
 
 - 状态：设计已于 2026-07-17 经战略总对话确认。
-- 实施授权：2026-07-18至2026-07-22的Batch A至D2b2d3及E2b2d1授权与实现保持；E2b2d2b已按聚焦授权完成。D2b2d3已完成完整Router审计与一次性公共提交，D2b2d、完整D2b2c、D2b2与D2已完成；E1a/E1b的受限Session Runtime Owner Handoff、E2a的Timeline primary Clip selection/drag-active只读观察信号、E2b1私有Qt interaction adapter、E2b2a私有QAction registry/reason投影、E2b2b私有单次dispatch bridge、E2b2c1私有typed dialog + reinvoke transaction foundation、E2b2c2私有native Qt typed dialog adapter、E2b2d1私有Qt Router token continuation driver，以及E2b2d2b私有Qt typed shell effect driver/port foundation均已完成。E2b2d2c1已完成native shell、owner observation、普通close、terminal capability与teardown的契约设计；E2b2d2c2a已按本次聚焦授权完成私有window-close controller foundation及PySide6 offscreen自动测试，用户于2026-07-22使用该foundation的临时真实Qt验证窗口完成针对性人工验收。它不构成native port、真实owner、产品composition、产品QMainWindow/closeEvent接线或teardown实现授权。E2b其余产品composition接线、真实窗口native dialog人工验收、完整result driver其余分支、native shell effect实际执行、disabled shortcut反馈、menu/toolbar、QMainWindow/closeEvent、composition root、产品私有export adapter、Qt产品壳与其他Batch仍须后续明确授权；未经用户明确要求不得Git提交。
-- 子阶段状态：v0.12.1 已于2026-07-17完成推荐设计并经用户审阅接受；v0.12.2实现前Document Lifecycle契约与新工程`FrameRate(30, 1)`政策已确认。23项Router API已一次性公开，公共入口现为105个唯一名称，`CommandRouter`可从`movix.app`导入；28条route和三类continuation已有最终纯Python行为，Router内部`NotImplementedError` checkpoint为0。E1b private runtime handoff、E2a Timeline primary Clip selection/drag-active只读观察信号、E2b1 private interaction adapter、E2b2a private QAction registry、E2b2b private dispatch bridge、E2b2c1 private typed dialog/reinvoke foundation、E2b2c2 private native typed dialog adapter、E2b2d1 private Router token continuation driver与E2b2d2b private shell effect driver/port foundation已完成；后者以fake/private port验证post-effect refresh、failure和close lifecycle。E2b2d2c1随后完成native terminal-close及owner observation的契约设计；E2b2d2c2a已实现私有window-close controller foundation并完成PySide6 offscreen自动测试，用户于2026-07-22使用该foundation的临时真实Qt验证窗口完成针对性人工验收，不含native port、真实owner、产品QMainWindow/closeEvent接线、composition或teardown实现。E2b其余Qt产品壳、产品composition接线、真实窗口native dialog人工验收、完整result driver其余分支、native shell effect实际执行、disabled shortcut反馈、menu/toolbar、QMainWindow/closeEvent、composition root、完整DocumentSession和v0.12.2整体尚未完成；Light/Dark、DPI和真实窗口手感留待对应实现后人工验收。
+- 当前实施状态：D2、E1b、E2a至E2b2d2c2b私有foundation已完成，c2b native port已实现；E2b2d2c3a仅完成独立Panel/theme owner、Welcome/Editor页面seam、私有Product Shell/QMainWindow一次性bind、唯一interaction observation与terminal completion后teardown的设计。真实owners、产品QMainWindow/closeEvent接线、composition、theme、menu/toolbar、feedback/status和teardown未实现。当前全量自动测试基线为2063 passed、0 skipped；公共__all__保持105/20且唯一；E、v0.12.2与v0.12仍未完成。
 - 前置状态：v0.1–v0.11 均已完成；v0.11.3 与 v0.11 已于 2026-07-16 完成自动、真实导出和 Windows 交互人工验收。
 - 阶段重划：v0.12 不承担正式发布、安装包、签名、升级渠道、受控发行 runtime 或发布法律审批。上述内容整体延后到用户明确决定正式发布时的独立阶段。
 - 真实来源：产品与架构边界以当前 Product/Architecture 文档及 ADR 为准；公开格式和行为以长期契约与契约测试为准；当前实现以代码与测试结果为准；当前阶段状态以 `docs/PROJECT_CONTEXT.md` 为准。
@@ -1085,6 +1084,27 @@ controller新增私有只读`is_bound_to(window)`，只比较构造时绑定的�
 
 本批仍未实现真实Panel/theme owner、产品`QMainWindow`或`closeEvent`接线、composition、feedback/status、pipeline teardown、`export.start`、Canvas或任何产品runtime factory。本批尚无真实产品入口，按当前协作规则不创建临时人工harness；About、focus、系统Open Output、terminal及真实owner的人工验收延期至产品`QMainWindow`/composition接线批次。不能声明E、v0.12.2或v0.12完成。
 
+#### 11.2.13c E2b2d2c3a：Product Shell Owner 与 `QMainWindow` Seam（契约设计完成，未实现）
+
+本设计以独立窄Media/Export/theme owner配合私有产品`QMainWindow`，不让window实现三个owner Protocol或承担业务真相。window只负责既定Menu Bar、Global Toolbar、optional notification strip、Central Page Host、Welcome/Editor、Vertical/Horizontal Splitter、Media/Preview/Auxiliary Export slot、Timeline与Status Bar的结构和`closeEvent`委托；它不直接执行业务命令、不拥有Project/DocumentSession/dirty/export job/Router token，也不得另建command bus、result pipeline或effect executor。无active document显示Welcome，fresh READY session/runtime才显示Editor，NO_DOCUMENT才回Welcome；New/Open失败、dialog取消或pending保持当前页面，CLOSED直接继续关闭链。页面仅为composition/result projection，Shell批只建立页面与切换seam，不接线真实切换，也不伪造Recent、Recovery或其他未实现能力。
+
+```text
+QMainWindow
+  Central Page Host
+    Welcome Page
+    Editor Page
+      Media
+      Preview
+      Auxiliary Export slot
+      Timeline
+```
+
+Media的唯一expanded truth在`True`时展开、`False`时折叠为窄边栏且保留内容；Export的唯一visible truth只显示/隐藏同一个`ExportPanel`，隐藏宽度归零且不影响active job或progress；应用级semantic theme owner在成功返回前提交可读的Light/Dark truth，并集中拥有最小token应用。三个interaction provider只读取这些owner，不读缓存result、QAction或重复本地bool。Panel/theme effect的固定顺序是owner提交 -> `bridge.refresh()` -> registry fresh snapshot -> completion。
+
+产品窗口先私有构造，composition再以同一实例构造bridge exit port、`_QtWindowCloseController`与native shell port，最后通过一次性不可替换private bind seam将controller交给window；未绑定close event ignore并抛`RuntimeError`，重复bind抛`RuntimeError`，错window/controller抛`ValueError`。后续`closeEvent`只委托controller，且严格保持`CLOSED -> CLOSE_APPLICATION -> accept -> native port返回 -> refresh -> registry -> completion -> teardown`；不设置`WA_DeleteOnClose`，不在accept后立即释放composition。
+
+实施必须分为五个授权批次：Shell结构、Welcome/Editor页面与切换seam以及真实Panel owners；semantic theme owner与最小token应用；复用既有QAction registry的menu/toolbar；composition root、完整result pipeline接线、真实页面切换与terminal teardown；status/feedback projection。前四项中第1项是第2/3项的结构前置，第4项依赖前三项，第5项最后接入；不得合并授权。Media与Welcome在v0.12.2仍是诚实骨架，Editor复用`ReferencePreviewPanel`、`TimelineView`和同一个`ExportPanel`，Preview/Timeline不可关闭，Future Inspector不占位，`QDockWidget`/浮动/任意重排/多工作区继续禁止。Canvas/Export归属仍未决且不阻塞Panel显隐。
+
 ### 11.3 v0.12.3 素材区、Timeline playhead、缩略图与画布预览
 
 前置门槛：产品 shell 和工程生命周期通过自动测试与真实窗口 smoke；v0.12.3 获单独授权。
@@ -1210,4 +1230,4 @@ v0.12 的总边界是桌面产品 UI、工程生命周期和错误恢复，不�
 6. Windows/Linux 保持同一平台无关语义并完成开发兼容验证，但不做安装包或正式支持声明。
 7. 转场、特效、关键帧、通用 render graph、插件系统和 QML 均不属于 v0.12。
 8. 正式发布所需的系统版本、渠道、installer、签名、PySide6 许可和受控媒体 runtime 全部延后。
-9. v0.12.1已审阅接受；v0.12.2实现前Document Lifecycle契约与新工程30/1政策也已审阅确认；当前Batch A至D2b2d3已按受限范围实施，D2及23项Router公共提交已完成。E1a 的 Session Runtime Owner Handoff 受限方案 A 已由 E1b 落实为 private runtime handoff，E2a已完成Timeline primary Clip selection/drag-active只读观察信号，E2b1已完成私有Qt interaction adapter，E2b2a已完成私有QAction registry/reason投影，E2b2b已完成私有单次dispatch与result snapshot刷新，E2b2c1已完成私有typed dialog/reinvoke transaction foundation，E2b2c2已完成私有native Qt typed dialog adapter，E2b2d1已完成私有Qt Router token continuation driver，E2b2d2b已完成私有typed shell effect driver/port foundation。产品composition接线、真实窗口native dialog人工验收、完整result driver其余分支、native shell effect实际执行、disabled shortcut反馈、menu/toolbar、composition root、Qt产品壳、`QMainWindow.closeEvent`、完整DocumentSession等v0.12.2其余代码仍须后续明确授权；Canvas/Export阶段归属仍未决，E、v0.12.2与v0.12均未完成。
+9. 当前实施事实：E2b2d2c2b私有native port已实现；E2b2d2c3a仅完成Product Shell owner、Welcome/Editor页面seam与QMainWindow close seam设计。真实owners、产品QMainWindow/closeEvent接线、composition、theme、menu/toolbar、feedback/status和teardown仍须逐批明确授权；全量基线为2063 passed、0 skipped，公共__all__保持105/20且唯一。Canvas/Export归属仍未决，E、v0.12.2与v0.12未完成。

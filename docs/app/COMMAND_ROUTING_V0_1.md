@@ -3,8 +3,7 @@
 ## 1. 文档状态、范围与真实来源
 
 - 契约版本：`movix.command_routing.v0.1`。
-- 状态：Batch D2b2d3已完成完整Router审计与一次性公共提交；23项Router API已一次性公开，`movix.app.__all__`现为105个唯一名称，`movix.ui.qt.__all__`仍为20个唯一名称，`CommandRouter`可从`movix.app`导入。28条route和DOCUMENT_SWITCH、CLOSE_PROJECT、EXIT_APPLICATION三类continuation均已有最终纯Python行为，Router内部`NotImplementedError` checkpoint为0；D2b2d、完整D2b2c、D2b2与D2已完成。E1a已完成 private Session Runtime Owner Handoff 的受限方案 A 契约锁定，E1b已完成其 private provider/runtime bundle、fresh READY handoff、一次性 preview binding seam 与纯 Python/Router 回归；E2a已完成Timeline primary Clip selection/drag-active只读Qt观察信号，E2b1已完成私有Qt interaction adapter，E2b2a已完成私有QAction registry与snapshot/reason投影，E2b2b已完成私有单次dispatch bridge，E2b2c1已完成私有typed dialog + `REINVOKE_COMMAND` transaction foundation，E2b2c2已完成私有native Qt typed dialog adapter，E2b2d1已完成私有Qt Router token continuation driver。E2b2d2a已锁定契约，E2b2d2b已在私有`command_shell_effects.py`完成typed driver/port foundation及PySide6 offscreen契约测试；E2b2d2c1已完成native shell、owner observation、普通close与terminal-close的契约设计。E2b2d2c1不构成Python或真实窗口实现授权：native port、真实owner、Widget/platform adapter、QMainWindow、closeEvent与composition root均未开始。产品composition接线、真实窗口native dialog人工验收、完整result driver其余分支、native shell effects、disabled shortcut反馈、menu/toolbar、产品私有export adapter、Qt产品壳、完整DocumentSession、v0.12.2与v0.12仍未完成；后续必须返回战略总对话重新拆分和授权。
-- E2b2d2c2a：在独立聚焦授权下已实现私有`window_close.py` controller foundation，16项PySide6 offscreen测试通过；使用该foundation的临时真实Qt验证窗口已于2026-07-22通过标题栏、Alt+F4、重复普通关闭与terminal按钮的针对性人工验收。仅覆盖普通close的bridge request与同步terminal capability；native shell port、真实owner、产品QMainWindow/closeEvent接线、post-effect refresh/completion及composition teardown仍未实现。
+- 当前状态：D2、E1b、E2a至E2b2d2c2b既有私有foundation已完成，command_shell_port.py native port已实现；E2b2d2c3a仅完成私有Product Shell owner、Welcome/Editor页面seam和QMainWindow一次性controller bind的契约设计。真实owners、产品QMainWindow/closeEvent接线、composition、theme、menu/toolbar、feedback/status和teardown仍未实现。当前全量自动测试基线为2063 passed、0 skipped；movix.app.__all__为105项唯一名称、movix.ui.qt.__all__为20项唯一名称；E、v0.12.2与v0.12仍未完成。
 - 计划owner module：`src/movix/app/command_router.py`。
 - 当前公共入口为105项唯一`movix.app`名称；第2节锁定的23个Command Router名称已经在D2b2d3一次性加入API地图与`movix.app.__all__`，其他private kernel仍不得登记。
 - D2b1至D2b2d1完成foundation、fresh A/B/C runtime、既有route与DOCUMENT_SWITCH/CLOSE_PROJECT continuation；D2b2d2a增加`application.exit`普通dispatch与EXIT_APPLICATION token安装，D2b2d2b完成Exit continuation，D2b2d3完成最终审计与公共提交。三类continuation继续复用唯一私有record/registry/used-token集合及既有gate/correlation helper；child pending复用原token，只有READY/NO_DOCUMENT/CLOSED合法terminal消费live record，所有协议失败均不提前消费。本文可以据此声明D2b2d、完整D2b2c、D2b2与D2完成，但不能声称完整`DocumentSession`、Qt产品壳、shell effect实际执行或v0.12.2已经完成。
@@ -540,6 +539,75 @@ Media、Export、Light与Dark只作一次精确委托：严格`True`返回成功
 port的`close()`幂等，关闭后七方法只对合法输入返回各自稳定expected failure且不再访问owner、About、平台打开或terminal controller；关闭port不关闭window、owner、modal state或controller。窗口销毁后About与terminal路径同样不产生native副作用。测试使用真实既有`_QtCommandShellEffectDriver`、bridge、registry、continuation driver、native port、controller、`QMainWindow`与`QCloseEvent`验证：owner先提交观察，随后fresh `bridge.refresh()`和registry投影，最后才发completion；expected failure也只刷新并完成一次，原effect不下游转发。terminal effect消费controller capability关闭测试窗口后，窗口未使用`WA_DeleteOnClose`，post-effect refresh、registry和completion仍在任何teardown之前完成。没有新增第二effect executor、timer、thread、自动重试或effect replay。
 
 新增identity回归后，相关PySide6 offscreen测试已覆盖上述私有边界、matching/mismatched window-controller及其零副作用；真实Panel/theme owner、产品`QMainWindow`/`closeEvent`接线、composition、feedback/status、teardown与产品路径均未实现。本批尚无真实产品入口，按当前协作规则不创建临时人工harness；About、focus、系统Open Output、terminal及真实owner的人工验收延期至产品`QMainWindow`/composition接线批次。这不声明E、v0.12.2或v0.12完成。
+
+### 4.7 v0.12.2 E2b2d2c3a：Product Shell owner 与 `QMainWindow` seam（契约设计完成，未实现）
+
+本节只锁定下一轮产品壳实现的私有职责与组装顺序。它不授权创建`QMainWindow`、Widget、layout、theme、menu/toolbar、composition root、feedback/status或任何产品入口；所有拟议名称继续私有，`movix.app.__all__`和`movix.ui.qt.__all__`保持105/20个唯一名称。
+
+**产品窗口与窄owner。** 推荐使用独立的窄owner/controller，而不是让产品`QMainWindow`实现三个owner Protocol或成为万能service bag。产品窗口只拥有窗口结构、Widget父子关系、Central Page Host、Splitter/Panel slot与`closeEvent`委托；它不拥有或缓存Project、DocumentSession、Router token、dirty、export job、Core真相或任何第二条command bus/result pipeline/effect executor，也不直接执行New/Open/Save/Exit等业务命令。完整产品壳稳定前，产品窗口类保持私有。
+
+三个owner各自拥有唯一的瞬时shell观察真相，并只向native port提供既有窄提交方法：
+
+- Media owner的expanded truth为严格bool。`True`表示Media内容区展开；`False`表示同一内容区折叠为窄边栏，不销毁Panel、不丢失内容或selection状态，也不改变Project、dirty或media library真相。`media_panel_visible_provider`必须直接读取此expanded truth。
+- Export owner只拥有右侧Auxiliary slot是否显示同一个`ExportPanel`。隐藏时该slot宽度归零；不得取消active job、清progress、关闭coordinator或重建Panel，重新显示仍投影同一任务。`export_panel_visible_provider`必须直接读取此owner truth。
+- Semantic theme owner是应用级唯一owner。Light/Dark激活成功返回前，`theme_light_active_provider`已经能读取新真相；集中semantic token的应用边界也只在此owner，不允许Panel、Scene或Preview形成第二套theme truth。theme不进入Project、history、dirty、preview或export。本阶段只锁定owner与最小token应用边界；具体视觉数值和全面视觉迁移留给后续主题实现范围，QSettings持久化留给独立设置范围。
+
+三个provider均不得读取缓存的Router result、`QAction.checked`或本地重复bool。每次owner成功提交后，唯一时序仍是：
+
+```text
+owner提交唯一观察真相
+    -> bridge.refresh()
+    -> registry应用fresh snapshot
+    -> effect completion
+```
+
+owner、native port与产品窗口都不得直接修改`QAction.checked`或`command_revision`。严格`False`仍表示未提交目标观察，沿用既有expected failure；非bool和未知异常继续是协议违约或原样异常。
+
+**窗口/controller组装seam。** 为解除controller构造时需要精确window、而window的`closeEvent`又要委托controller的循环，固定采用一次性私有bind：
+
+```text
+私有 Product QMainWindow 先构造（尚未展示，close seam未绑定）
+    -> composition构造既有registry / bridge / result链和普通exit request port
+    -> 用该精确window构造 _QtWindowCloseController
+    -> 构造native shell port（其is_bound_to(window)检查必须为True）
+    -> window以一次性私有bind seam接收该controller
+    -> 之后closeEvent只委托该controller
+```
+
+未绑定时`closeEvent`必须`ignore()`并以`RuntimeError`暴露composition契约违约，不能伪造普通exit dispatch；因此window只能在bind成功后展示。重复bind必须以`RuntimeError`拒绝，错window/controller或`is_bound_to(self) is not True`必须以`ValueError`在保存引用前拒绝；已绑定controller不可替换。绑定后的`closeEvent`不读取dirty/export、不调用DocumentSession，也不自行调用Router、`QApplication.quit()`或teardown。`WA_DeleteOnClose`继续禁止；accept之后也不得立即拆除任何pipeline，严格等待terminal completion后才由composition teardown。
+
+**产品壳结构。** 后续产品窗口只能按以下信息架构组装；本节不创建任何Widget：
+
+```text
+QMainWindow
+  Menu Bar
+  Global Toolbar
+  optional notification strip
+  Central Page Host
+    Welcome Page
+    Editor Page
+      Vertical Splitter
+        Horizontal Splitter
+          Media Panel
+          ReferencePreviewPanel
+          Auxiliary Export slot
+        TimelineView
+  Status Bar
+```
+
+Central Page Host及其当前页面只是composition/result projection，不是Project、DocumentSession或Router的第二真相；产品窗口不得直接读取DocumentSession。无active document时显示Welcome，不能展示空白专业编辑区；New/Open取得fresh READY session/runtime后才显示Editor；Close Project合法终态到达NO_DOCUMENT后才回到Welcome。New/Open失败、dialog取消或continuation pending必须保留当前页面；application exit到达CLOSED后直接进入既有`CLOSE_APPLICATION`关闭链，不先切换Welcome。不得为页面切换新增`CommandShellEffect`、Router route或本地document状态。
+
+Shell结构实现批只建立Welcome/Editor页面与上述切换seam；真正页面切换只能由后续composition/result接线驱动。Welcome在v0.12.2仅为诚实骨架，不伪造Recent、Recovery或尚未实现的业务能力。Media在v0.12.2同样只能是诚实骨架，不伪造Asset数据或Import能力；Editor复用既有`ReferencePreviewPanel`、`TimelineView`和同一个`ExportPanel`。Preview与Timeline不可关闭；Future Inspector不得创建空占位功能；`QDockWidget`、浮动、任意重排与多工作区继续禁止。
+
+**后续实施拆分。** 这些范围不得合并为一个实现批次，依赖顺序为：
+
+1. 私有产品Shell/QMainWindow结构、Welcome/Editor页面与切换seam，以及真实Media、Export窄owner；只建立父子关系、slot、页面seam和唯一观察真相，不接线真实composition页面切换。
+2. Semantic theme owner与最小semantic token应用；依赖稳定Widget边界，但不决定视觉数值、全面迁移或设置持久化。
+3. Menu/toolbar以既有`_QtCommandActionRegistry`复用同一`QAction`；不得创造第二套命令可用性或触发链。
+4. 私有composition root接线完整既有result pipeline、native port、一次性close seam与terminal completion后的teardown；它是首次真实产品入口，才允许相关人工验收。
+5. status/feedback projection；只消费completion与既有状态DTO，不回写owner、Router或业务真相。
+
+CanvasSessionState以及Canvas/Export阶段归属不在本设计内；它们既不阻塞Panel显隐，也不得由产品Shell顺手决定。
 
 ## 5. 统一结果、错误与pending语义
 
