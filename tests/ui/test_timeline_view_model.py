@@ -122,6 +122,46 @@ class TimelineViewModelContractTests(TestCase):
         self.assertEqual(clips_by_id["clip-subtitle"].label, "Greeting")
         self.assertEqual(clips_by_id["clip-subtitle"].track_kind, TrackKind.SUBTITLE)
 
+    def test_clip_color_legacy_display_hint_remains_unchanged(self) -> None:
+        from movix.ui.viewmodel.timeline import _clip_color
+
+        scenario = make_scenario()
+        scenario.editor.insert_media_clip(
+            clip_id="clip-video",
+            track_id=scenario.video_track.id,
+            asset_id=scenario.asset.id,
+            stream_id="video-0",
+            at=Time.zero(),
+            source_range=TimeRange(Time.zero(), Time.seconds(2)),
+        )
+        scenario.editor.insert_media_clip(
+            clip_id="clip-audio",
+            track_id=scenario.audio_track.id,
+            asset_id=scenario.asset.id,
+            stream_id="audio-0",
+            at=Time.zero(),
+            source_range=TimeRange(Time.zero(), Time.seconds(2)),
+        )
+        scenario.editor.insert_text_clip(
+            clip_id="clip-subtitle",
+            track_id=scenario.subtitle_track.id,
+            text="Hello",
+            timeline_range=TimeRange(Time.zero(), Time.seconds(2)),
+        )
+
+        view_model = TimelineViewModel.from_timeline(scenario.editor.timeline)
+        clips_by_id = {clip.id: clip for clip in view_model.clips}
+        video_item = scenario.editor.timeline.get_track("track-v1").items[0]
+        audio_item = scenario.editor.timeline.get_track("track-a1").items[0]
+        subtitle_item = scenario.editor.timeline.get_track("track-s1").items[0]
+
+        self.assertEqual(clips_by_id["clip-video"].color, "#3b82f6")
+        self.assertEqual(clips_by_id["clip-audio"].color, "#10b981")
+        self.assertEqual(clips_by_id["clip-subtitle"].color, "#f59e0b")
+        self.assertEqual(_clip_color(video_item, TrackKind.VIDEO), "#3b82f6")
+        self.assertEqual(_clip_color(audio_item, TrackKind.AUDIO), "#10b981")
+        self.assertEqual(_clip_color(subtitle_item, TrackKind.SUBTITLE), "#f59e0b")
+
     def test_time_ticks_cover_timeline_duration(self) -> None:
         scenario = make_scenario()
         scenario.editor.insert_text_clip(
@@ -147,4 +187,3 @@ class TimelineViewModelContractTests(TestCase):
         )
         self.assertEqual(view_model.duration, Time.seconds(4))
         self.assertEqual(view_model.content_width, Fraction(100, 1))
-

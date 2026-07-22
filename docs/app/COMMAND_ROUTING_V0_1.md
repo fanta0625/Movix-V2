@@ -3,7 +3,7 @@
 ## 1. 文档状态、范围与真实来源
 
 - 契约版本：`movix.command_routing.v0.1`。
-- 当前状态：D2b2d3已完成，23项Router API已一次性公开，`movix.app.__all__`为105个唯一名称。E1b、E2a至E2b2d2c2b既有私有foundation已完成；E2b2d2c3a保留Product Shell契约设计，E2b2d2c3b已实现私有Product Shell、Welcome/Editor页面seam、Media/Export窄owner和QMainWindow一次性controller bind foundation；E2b2d2c3c1已完成私有semantic theme owner与最小token application契约设计，尚未开始Python或Qt实现。产品composition、真实结果驱动页面切换、theme、menu/toolbar、feedback/status和teardown仍未实现。当前全量自动测试基线为2084 passed、0 skipped；`movix.ui.qt.__all__`为20项唯一名称；E、v0.12.2与v0.12仍未完成。
+- 当前状态：D2b2d3已完成，23项Router API已一次性公开，`movix.app.__all__`为105个唯一名称。E1b、E2a至E2b2d2c2b既有私有foundation已完成；E2b2d2c3a保留Product Shell契约设计，E2b2d2c3b已实现私有Product Shell、Welcome/Editor页面seam、Media/Export窄owner和QMainWindow一次性controller bind foundation；E2b2d2c3c1已完成私有semantic theme契约设计，E2b2d2c3c2已完成私有owner、token application与rollback实现。产品composition、真实结果驱动页面切换、产品默认主题/QSettings、menu/toolbar、feedback/status和teardown仍未实现。当前全量自动测试为2105 passed、0 skipped；`movix.ui.qt.__all__`为20项唯一名称；当前没有真实product composition或正式产品入口，不创建或要求运行临时人工harness，semantic theme视觉人工验收延期至首次真实产品入口接线；Light/Dark可读性、不同DPI和真实产品布局仍是未人工确认风险，E、v0.12.2与v0.12仍未完成。
 - 计划owner module：`src/movix/app/command_router.py`。
 - 当前公共入口为105项唯一`movix.app`名称；第2节锁定的23个Command Router名称已经在D2b2d3一次性加入API地图与`movix.app.__all__`，其他private kernel仍不得登记。
 - D2b1至D2b2d1完成foundation、fresh A/B/C runtime、既有route与DOCUMENT_SWITCH/CLOSE_PROJECT continuation；D2b2d2a增加`application.exit`普通dispatch与EXIT_APPLICATION token安装，D2b2d2b完成Exit continuation，D2b2d3完成最终审计与公共提交。三类continuation继续复用唯一私有record/registry/used-token集合及既有gate/correlation helper；child pending复用原token，只有READY/NO_DOCUMENT/CLOSED合法terminal消费live record，所有协议失败均不提前消费。本文可以据此声明D2b2d、完整D2b2c、D2b2与D2完成，但不能声称完整`DocumentSession`、Qt产品壳、shell effect实际执行或v0.12.2已经完成。
@@ -538,7 +538,7 @@ Media、Export、Light与Dark只作一次精确委托：严格`True`返回成功
 
 port的`close()`幂等，关闭后七方法只对合法输入返回各自稳定expected failure且不再访问owner、About、平台打开或terminal controller；关闭port不关闭window、owner、modal state或controller。窗口销毁后About与terminal路径同样不产生native副作用。测试使用真实既有`_QtCommandShellEffectDriver`、bridge、registry、continuation driver、native port、controller、`QMainWindow`与`QCloseEvent`验证：owner先提交观察，随后fresh `bridge.refresh()`和registry投影，最后才发completion；expected failure也只刷新并完成一次，原effect不下游转发。terminal effect消费controller capability关闭测试窗口后，窗口未使用`WA_DeleteOnClose`，post-effect refresh、registry和completion仍在任何teardown之前完成。没有新增第二effect executor、timer、thread、自动重试或effect replay。
 
-新增identity回归后，相关PySide6 offscreen测试已覆盖上述私有边界、matching/mismatched window-controller及其零副作用；真实Panel/theme owner、产品`QMainWindow`/`closeEvent`接线、composition、feedback/status、teardown与产品路径均未实现。本批尚无真实产品入口，按当前协作规则不创建临时人工harness；About、focus、系统Open Output、terminal及真实owner的人工验收延期至产品`QMainWindow`/composition接线批次。这不声明E、v0.12.2或v0.12完成。
+新增identity回归后，相关PySide6 offscreen测试已覆盖上述私有边界、matching/mismatched window-controller及其零副作用；此处的native port仍未接入真实Panel、产品`QMainWindow`/`closeEvent`、composition、feedback/status、teardown或产品路径。E2b2d2c3c2已单独实现semantic theme owner，并有定向回归把同一真实owner同时作为本port的theme owner和interaction adapter的getter provider，确认port成功提交后fresh interaction读取新bool且不直写QAction；这不是产品实际接线。本批尚无真实产品入口，按当前协作规则不创建临时人工harness；About、focus、系统Open Output、terminal及未接线产品能力的人工验收延期至产品`QMainWindow`/composition接线批次。这不声明E、v0.12.2或v0.12完成。
 
 ### 4.7 v0.12.2 E2b2d2c3a：Product Shell owner 与 `QMainWindow` seam（契约设计完成，未实现）
 
@@ -619,9 +619,9 @@ Editor严格复用构造器注入的同一`ReferencePreviewPanel`、`TimelineVie
 
 窗口以`bind_close_controller()`一次性接收精确同一window的既有`_QtWindowCloseController`。错window/controller在保存引用前抛`ValueError`，重复bind抛`RuntimeError`；未绑定`closeEvent`先`ignore()`再抛`RuntimeError`，绑定后只委托一次controller。它不设置`WA_DeleteOnClose`，不读dirty/export/document，也不关闭任何pipeline；terminal capability accept后的completion与composition teardown仍留给后续批次。21项真实PySide6 offscreen测试覆盖结构、实例identity、Splitters、owner观察/复用、close异常及私有导出边界。本批没有真实产品入口，人工验收延期至首次真实QMainWindow/composition接线。
 
-### 4.9 v0.12.2 E2b2d2c3c1：Private Qt Semantic Theme Owner 与最小 Token Application（契约设计完成，未实现）
+### 4.9 v0.12.2 E2b2d2c3c1/c2：Private Qt Semantic Theme Owner 与最小 Token Application（已实现；视觉人工验收延期至首次真实产品入口接线）
 
-本检查点只收敛后续私有foundation的契约；不创建`semantic_theme.py`、不修改Widget/Scene/QPalette/QSS、不给任何包增加公开名称，也不开始composition。具体token字段、现有视觉迁移范围和DPI验收由[v0.12 Plan §5.2](../architecture/MOVIX_V2_V0_12_PLAN.md#52-主题而不是皮肤插件)拥有；本节只拥有effect owner、provider、严格bool与失败提交顺序。
+E2b2d2c3c1锁定本私有foundation契约，E2b2d2c3c2已在`src/movix/ui/qt/semantic_theme.py`落实。实现不增加任何公共名称或composition：私有不可变21项token、显式初始Light/Dark、完整QPalette、唯一bounded QSS与Timeline/Preview固定sink均由同一owner同步提交；任一应用步骤异常按Preview、Timeline、QSS、palette逆序恢复并保持旧truth。具体token字段、现有视觉迁移范围和DPI验收仍由[v0.12 Plan §5.2](../architecture/MOVIX_V2_V0_12_PLAN.md#52-主题而不是皮肤插件)拥有；本节拥有effect owner、provider、严格bool与失败提交顺序。
 
 **唯一owner与依赖方向。** 后续推荐在`src/movix/ui/qt/semantic_theme.py`建立一个私有应用级owner及私有不可变纯token值；其名称、构造器和任何sink helper都不得进入`movix.ui.qt.__all__`、`movix.app.__all__`或API地图。依赖与注入固定为：
 
@@ -658,7 +658,7 @@ Product Shell只托管既有Widget，不拥有theme mode或token；Timeline/Prev
 
 任何sink的应用异常都必须按反向顺序恢复所有已触及的Preview、Timeline、QSS与palette，且不得提交目标truth；恢复成功后原样重新抛出该异常，不能降级为`False`、吞掉或自动重试。参与此foundation的私有sink必须能对同一GUI调用内捕获的状态作无异常恢复；不能满足该可逆条件的sink不得加入固定集合。`False`前置失败和幂等`True`都不得开始部分写入。不存在worker、QThread、QTimer、事件轮询、阻塞循环、文件I/O、网络或`QSettings`；跨GUI thread调用、token/sink协议违约及未知异常原样暴露。
 
-后续自动测试至少覆盖：显式初始Light/Dark和不从系统/palette猜测、两次激活幂等、成功返回前provider读到新truth、owner或固定GUI资源在写入前不可用时严格False、非bool/未知异常、每个sink失败的完整反向回滚、palette与完整QSS替换不累积，以及同一owner经native port和interaction provider的post-effect顺序。还必须证明`ClipView.color`与`_clip_color()`保持既有公开兼容输出、三个既有Qt类型无需theme构造参数、私有导出仍为105/20，以及无Qt worker/timer、无QSettings/PyAV/Core mutation或第二theme owner。真实Widget接线前不进行人工产品验收。
+`tests/ui/test_qt_semantic_theme.py`现以真实PySide6 offscreen覆盖两表闭合、实际小字号文字组合的内部4.5:1对比回归、显式初始值、幂等、严格False、跨线程/协议异常、完整palette/QSS、每一步失败逆序回滚、Scene/Preview原地更新与视频pixmap不变；同一文件还用同一真实owner定向注入native port和fresh interaction adapter，确认提交后的getter投影与不直写QAction。`test_qt_timeline_viewer.py`、`test_qt_preview.py`和`test_timeline_view_model.py`回归证明既有交互、构造兼容及`ClipView.color`/`_clip_color()`输出不变。当前没有真实product composition或正式产品入口，不创建或要求运行临时人工harness；semantic theme视觉人工验收延期至首次真实产品入口接线，Light/Dark可读性、不同DPI和真实产品布局仍是未人工确认风险。这些后续接线不在本批声明完成。
 
 ## 5. 统一结果、错误与pending语义
 

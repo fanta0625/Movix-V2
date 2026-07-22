@@ -20,11 +20,17 @@ except ModuleNotFoundError as error:
         ) from error
     raise
 
+from shiboken6 import isValid
+
 from movix.core import FrameRate, Time
 from movix.app import AVPreviewState, PlaybackStatus, VisualStatus
 from movix.ui import PreviewState, PreviewStatus
 
 from .real_media import QtAVPreviewFrame, QtPreviewFrame
+from .semantic_theme import (
+    _REFERENCE_PREVIEW_PLACEHOLDER_OBJECT_NAME,
+    _SemanticThemeTokens,
+)
 
 
 class ReferencePreviewPanel(QWidget):
@@ -43,15 +49,15 @@ class ReferencePreviewPanel(QWidget):
         self._av_state: AVPreviewState | None = None
         self._qt_frame: QtPreviewFrame | None = None
         self._qt_av_frame: QtAVPreviewFrame | None = None
+        self._semantic_theme_tokens: _SemanticThemeTokens | None = None
 
         self._preview_label = QLabel("Preview not initialized", self)
+        self._preview_label.setObjectName(
+            _REFERENCE_PREVIEW_PLACEHOLDER_OBJECT_NAME
+        )
         self._preview_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._preview_label.setMinimumHeight(180)
         self._preview_label.setWordWrap(True)
-        self._preview_label.setStyleSheet(
-            "background: #111827; color: #f8fafc; border: 1px solid #334155; "
-            "font-size: 16px; font-weight: 600; padding: 12px;"
-        )
         self._diagnostics_label = QLabel("", self)
         self._diagnostics_label.setTextInteractionFlags(
             Qt.TextInteractionFlag.TextSelectableByMouse
@@ -255,6 +261,29 @@ class ReferencePreviewPanel(QWidget):
             self._preview_label.setText(_av_preview_text(self._av_state))
         elif self._state is not None:
             self._preview_label.setText(_preview_text(self._state))
+
+    def _semantic_theme_sink_available(self) -> bool:
+        return isValid(self)
+
+    def _capture_semantic_theme_snapshot(self) -> object:
+        return self._semantic_theme_tokens
+
+    def _apply_semantic_theme_tokens(self, tokens: _SemanticThemeTokens) -> None:
+        if not isinstance(tokens, _SemanticThemeTokens):
+            raise TypeError("tokens must be _SemanticThemeTokens")
+        # The palette-independent placeholder QSS belongs exclusively to the
+        # application owner. This marker only records reversible sink delivery;
+        # it never chooses or owns a Light/Dark mode.
+        self._semantic_theme_tokens = tokens
+        self._preview_label.update()
+        self.update()
+
+    def _restore_semantic_theme_snapshot(self, snapshot: object) -> None:
+        if snapshot is not None and not isinstance(snapshot, _SemanticThemeTokens):
+            raise TypeError("preview theme snapshot is invalid")
+        self._semantic_theme_tokens = snapshot
+        self._preview_label.update()
+        self.update()
 
     def resizeEvent(self, event: QResizeEvent) -> None:
         super().resizeEvent(event)

@@ -20,6 +20,8 @@ except ModuleNotFoundError as error:
         ) from error
     raise
 
+from shiboken6 import isValid
+
 from movix.core import EntityId, TrackKind
 from movix.ui import MoveClipIntent, TrimClipEndIntent, TrimClipStartIntent
 from movix.ui.viewmodel import (
@@ -30,24 +32,14 @@ from movix.ui.viewmodel import (
     pixel_x_to_time,
 )
 
+from .semantic_theme import _LIGHT_TOKENS, _SemanticThemeTokens
+
 
 GUTTER_WIDTH: Final[int] = 128
 SCENE_MARGIN: Final[int] = 16
 CLIP_INSET: Final[int] = 6
 MIN_CLIP_WIDTH: Final[float] = 1.0
 TRIM_HANDLE_WIDTH: Final[float] = 8.0
-
-_BACKGROUND = QColor("#f8fafc")
-_RULER_BACKGROUND = QColor("#e2e8f0")
-_TRACK_BACKGROUND = QColor("#ffffff")
-_TRACK_BACKGROUND_ALT = QColor("#f1f5f9")
-_TRACK_BORDER = QColor("#cbd5e1")
-_TICK_MAJOR = QColor("#94a3b8")
-_TICK_GRID = QColor("#e2e8f0")
-_TEXT_PRIMARY = QColor("#0f172a")
-_TEXT_SECONDARY = QColor("#64748b")
-_CLIP_TEXT = QColor("#ffffff")
-_CLIP_SELECTED_BORDER = QColor("#0f172a")
 
 _Z_GRID_LAYER: Final[int] = 0
 _Z_CLIP: Final[int] = 10
@@ -83,6 +75,7 @@ class _TimelineGridItem(QGraphicsItem):
         content_height: float,
         scene_width: float,
         scene_height: float,
+        tokens: _SemanticThemeTokens,
     ) -> None:
         super().__init__()
         self._view_model = view_model
@@ -91,6 +84,7 @@ class _TimelineGridItem(QGraphicsItem):
         self._content_width = content_width
         self._content_height = content_height
         self._scene_rect = QRectF(0, 0, scene_width, scene_height)
+        self._tokens = tokens
         self.setZValue(_Z_GRID_LAYER)
         _disable_item_mouse_events(self)
 
@@ -114,15 +108,16 @@ class _TimelineGridItem(QGraphicsItem):
         ruler_height = float(view_model.ruler_height)
         full_width = GUTTER_WIDTH + self._content_width
         ruler_rect = QRectF(SCENE_MARGIN, self._timeline_top, full_width, ruler_height)
-        painter.setPen(QPen(_TRACK_BORDER))
-        painter.setBrush(QBrush(_RULER_BACKGROUND))
+        tokens = self._tokens
+        painter.setPen(QPen(QColor(tokens.border)))
+        painter.setBrush(QBrush(QColor(tokens.timeline_ruler)))
         painter.drawRect(ruler_rect)
         _paint_text(
             painter,
             view_model.timeline_name,
             x=SCENE_MARGIN + 8,
             y=self._timeline_top + 8,
-            color=_TEXT_PRIMARY,
+            color=QColor(tokens.text_primary),
             point_size=9,
             bold=True,
         )
@@ -130,14 +125,14 @@ class _TimelineGridItem(QGraphicsItem):
         content_bottom = self._timeline_top + self._content_height
         for tick in view_model.ticks:
             x = self._timeline_left + _fraction_to_float(tick.x)
-            painter.setPen(QPen(_TICK_MAJOR))
+            painter.setPen(QPen(QColor(tokens.border)))
             painter.drawLine(
                 int(round(x)),
                 int(round(self._timeline_top)),
                 int(round(x)),
                 int(round(self._timeline_top + ruler_height)),
             )
-            painter.setPen(QPen(_TICK_GRID))
+            painter.setPen(QPen(QColor(tokens.timeline_grid)))
             painter.drawLine(
                 int(round(x)),
                 int(round(self._timeline_top + ruler_height)),
@@ -149,17 +144,18 @@ class _TimelineGridItem(QGraphicsItem):
                 tick.label,
                 x=x + 4,
                 y=self._timeline_top + 6,
-                color=_TEXT_SECONDARY,
+                color=QColor(tokens.text_secondary),
                 point_size=8,
             )
 
     def _paint_tracks(self, painter: QPainter) -> None:
+        tokens = self._tokens
         for track in self._view_model.tracks:
             y = self._timeline_top + _fraction_to_float(track.y)
             background = (
-                _TRACK_BACKGROUND
+                tokens.surface
                 if track.index % 2 == 0
-                else _TRACK_BACKGROUND_ALT
+                else tokens.elevated_surface
             )
             track_rect = QRectF(
                 SCENE_MARGIN,
@@ -167,8 +163,8 @@ class _TimelineGridItem(QGraphicsItem):
                 GUTTER_WIDTH + self._content_width,
                 track.height,
             )
-            painter.setPen(QPen(_TRACK_BORDER))
-            painter.setBrush(QBrush(background))
+            painter.setPen(QPen(QColor(tokens.border)))
+            painter.setBrush(QBrush(QColor(background)))
             painter.drawRect(track_rect)
             painter.drawLine(
                 int(round(self._timeline_left)),
@@ -201,7 +197,7 @@ class _TimelineGridItem(QGraphicsItem):
             track.name,
             x=SCENE_MARGIN + 8,
             y=y + 10,
-            color=_TEXT_PRIMARY,
+            color=QColor(self._tokens.text_primary),
             point_size=9,
             bold=True,
         )
@@ -210,7 +206,7 @@ class _TimelineGridItem(QGraphicsItem):
             _track_kind_label(track.kind),
             x=SCENE_MARGIN + 8,
             y=y + 30,
-            color=_TEXT_SECONDARY,
+            color=QColor(self._tokens.text_secondary),
             point_size=8,
         )
 
@@ -218,7 +214,12 @@ class _TimelineGridItem(QGraphicsItem):
 class _TimelineClipItem(QGraphicsItem):
     """Rendered Clip block with a Core Clip ID for UI selection only."""
 
-    def __init__(self, clip: ClipView, rect: QRectF) -> None:
+    def __init__(
+        self,
+        clip: ClipView,
+        rect: QRectF,
+        tokens: _SemanticThemeTokens,
+    ) -> None:
         super().__init__()
         self._clip_id = clip.id
         self._timeline_x = clip.x
@@ -228,9 +229,13 @@ class _TimelineClipItem(QGraphicsItem):
         self._linked_partner_clip_id = clip.linked_partner_clip_id
         self._rect = rect
         self._is_clip_selected = False
-        self._normal_pen = QPen(_clip_border_color(clip), 1)
-        self._selected_pen = QPen(_CLIP_SELECTED_BORDER, 3)
-        self._brush = QBrush(QColor(clip.color))
+        self._clip_kind = clip.kind
+        self._track_kind = clip.track_kind
+        self._tokens = tokens
+        self._normal_pen = QPen()
+        self._selected_pen = QPen()
+        self._brush = QBrush()
+        self._refresh_theme_brushes()
         self.setZValue(_Z_CLIP)
         self.setFlag(
             QGraphicsItem.GraphicsItemFlag.ItemClipsChildrenToShape,
@@ -254,7 +259,7 @@ class _TimelineClipItem(QGraphicsItem):
         painter.drawRect(self._rect)
         if self._is_clip_selected:
             painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QBrush(QColor("#ffffff")))
+            painter.setBrush(QBrush(QColor(self._selected_color())))
             handle_width = min(TRIM_HANDLE_WIDTH, self._rect.width() / 2)
             painter.drawRect(
                 QRectF(self._rect.left(), self._rect.top(), handle_width, self._rect.height())
@@ -266,7 +271,7 @@ class _TimelineClipItem(QGraphicsItem):
             painter,
             self._label,
             self._rect.adjusted(8, 0, -8, 0),
-            color=_CLIP_TEXT,
+            color=QColor(self._tokens.text_on_accent),
             point_size=9,
             bold=True,
         )
@@ -276,7 +281,7 @@ class _TimelineClipItem(QGraphicsItem):
                 "AV",
                 x=self._rect.right() - 24,
                 y=self._rect.top() + 4,
-                color=_CLIP_TEXT,
+                color=QColor(self._tokens.text_on_accent),
                 point_size=7,
                 bold=True,
             )
@@ -309,6 +314,28 @@ class _TimelineClipItem(QGraphicsItem):
         self._is_clip_selected = selected
         self.setZValue(_Z_SELECTED_CLIP if selected else _Z_CLIP)
         self.update()
+
+    def _apply_semantic_theme_tokens(self, tokens: _SemanticThemeTokens) -> None:
+        self._tokens = tokens
+        self._refresh_theme_brushes()
+        self.update()
+
+    def _refresh_theme_brushes(self) -> None:
+        self._normal_pen = QPen(QColor(self._tokens.border), 1)
+        self._selected_pen = QPen(QColor(self._selected_color()), 3)
+        self._brush = QBrush(QColor(self._fill_color()))
+
+    def _fill_color(self) -> str:
+        if self._clip_kind is ClipKind.TEXT:
+            return self._tokens.accent
+        if self._track_kind == TrackKind.AUDIO:
+            return self._tokens.audio_clip
+        return self._tokens.video_clip
+
+    def _selected_color(self) -> str:
+        if self._is_linked:
+            return self._tokens.linked_selection
+        return self._tokens.selection
 
     def trim_handle_at(self, scene_pos: QPointF) -> _DragMode | None:
         if not self._is_clip_selected:
@@ -355,7 +382,13 @@ class TimelineScene(QGraphicsScene):
         self._last_trim_start_intent: TrimClipStartIntent | None = None
         self._last_trim_end_intent: TrimClipEndIntent | None = None
         self._has_handled_left_press: bool = False
-        self.setBackgroundBrush(QBrush(_BACKGROUND))
+        # Direct TimelineScene construction retains its existing visual family
+        # without introducing a product theme mode. The private owner replaces
+        # this value atomically whenever the product path provides one.
+        self._semantic_theme_tokens = _LIGHT_TOKENS
+        self.setBackgroundBrush(
+            QBrush(QColor(self._semantic_theme_tokens.timeline_background))
+        )
         if view_model is not None:
             self.set_view_model(view_model)
 
@@ -536,6 +569,29 @@ class TimelineScene(QGraphicsScene):
         self.trim_end_intent_created.emit(intent)
         return intent
 
+    def _semantic_theme_sink_available(self) -> bool:
+        return isValid(self)
+
+    def _capture_semantic_theme_snapshot(self) -> object:
+        return self._semantic_theme_tokens
+
+    def _apply_semantic_theme_tokens(self, tokens: _SemanticThemeTokens) -> None:
+        if not isinstance(tokens, _SemanticThemeTokens):
+            raise TypeError("tokens must be _SemanticThemeTokens")
+        self._semantic_theme_tokens = tokens
+        self.setBackgroundBrush(QBrush(QColor(tokens.timeline_background)))
+        if self._grid_item is not None:
+            self._grid_item._tokens = tokens
+            self._grid_item.update()
+        for item in self._clip_items.values():
+            item._apply_semantic_theme_tokens(tokens)
+        self._request_repaint()
+
+    def _restore_semantic_theme_snapshot(self, snapshot: object) -> None:
+        if not isinstance(snapshot, _SemanticThemeTokens):
+            raise TypeError("timeline theme snapshot must be _SemanticThemeTokens")
+        self._apply_semantic_theme_tokens(snapshot)
+
     def mousePressEvent(self, event: QGraphicsSceneMouseEvent) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
             handled = self.handle_mouse_press(event.scenePos())
@@ -590,6 +646,7 @@ class TimelineScene(QGraphicsScene):
             content_height=content_height,
             scene_width=scene_width,
             scene_height=scene_height,
+            tokens=self._semantic_theme_tokens,
         )
         self._add_clips(view_model, timeline_left, timeline_top)
 
@@ -603,6 +660,7 @@ class TimelineScene(QGraphicsScene):
         content_height: float,
         scene_width: float,
         scene_height: float,
+        tokens: _SemanticThemeTokens,
     ) -> None:
         grid_item = _TimelineGridItem(
             view_model,
@@ -612,6 +670,7 @@ class TimelineScene(QGraphicsScene):
             content_height=content_height,
             scene_width=scene_width,
             scene_height=scene_height,
+            tokens=tokens,
         )
         self._grid_item = grid_item
         self.addItem(grid_item)
@@ -627,7 +686,11 @@ class TimelineScene(QGraphicsScene):
             y = timeline_top + _fraction_to_float(clip.y) + CLIP_INSET
             width = max(MIN_CLIP_WIDTH, _fraction_to_float(clip.width))
             height = max(1.0, float(clip.height - CLIP_INSET * 2))
-            item = _TimelineClipItem(clip, QRectF(x, y, width, height))
+            item = _TimelineClipItem(
+                clip,
+                QRectF(x, y, width, height),
+                self._semantic_theme_tokens,
+            )
             self._clip_items[clip.id] = item
             self.addItem(item)
 
@@ -759,14 +822,6 @@ def _trimmed_timeline_x(drag_state: _DragState, delta: Fraction) -> Fraction:
 
 def _track_kind_label(kind: TrackKind) -> str:
     return kind.value.upper()
-
-
-def _clip_border_color(clip: ClipView) -> QColor:
-    if clip.kind == ClipKind.TEXT:
-        return QColor("#b45309")
-    if clip.track_kind == TrackKind.AUDIO:
-        return QColor("#047857")
-    return QColor("#1d4ed8")
 
 
 def _clip_item_from_graphics_item(
