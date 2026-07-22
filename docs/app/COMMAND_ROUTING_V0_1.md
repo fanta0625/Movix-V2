@@ -3,7 +3,7 @@
 ## 1. 文档状态、范围与真实来源
 
 - 契约版本：`movix.command_routing.v0.1`。
-- 当前状态：D2b2d3已完成，23项Router API已一次性公开，`movix.app.__all__`为105个唯一名称。E1b、E2a至E2b2d2c2b既有私有foundation已完成；E2b2d2c3a保留Product Shell契约设计，E2b2d2c3b已实现私有Product Shell、Welcome/Editor页面seam、Media/Export窄owner和QMainWindow一次性controller bind foundation。产品composition、真实结果驱动页面切换、theme、menu/toolbar、feedback/status和teardown仍未实现。当前全量自动测试基线为2084 passed、0 skipped；`movix.ui.qt.__all__`为20项唯一名称；E、v0.12.2与v0.12仍未完成。
+- 当前状态：D2b2d3已完成，23项Router API已一次性公开，`movix.app.__all__`为105个唯一名称。E1b、E2a至E2b2d2c2b既有私有foundation已完成；E2b2d2c3a保留Product Shell契约设计，E2b2d2c3b已实现私有Product Shell、Welcome/Editor页面seam、Media/Export窄owner和QMainWindow一次性controller bind foundation；E2b2d2c3c1已完成私有semantic theme owner与最小token application契约设计，尚未开始Python或Qt实现。产品composition、真实结果驱动页面切换、theme、menu/toolbar、feedback/status和teardown仍未实现。当前全量自动测试基线为2084 passed、0 skipped；`movix.ui.qt.__all__`为20项唯一名称；E、v0.12.2与v0.12仍未完成。
 - 计划owner module：`src/movix/app/command_router.py`。
 - 当前公共入口为105项唯一`movix.app`名称；第2节锁定的23个Command Router名称已经在D2b2d3一次性加入API地图与`movix.app.__all__`，其他private kernel仍不得登记。
 - D2b1至D2b2d1完成foundation、fresh A/B/C runtime、既有route与DOCUMENT_SWITCH/CLOSE_PROJECT continuation；D2b2d2a增加`application.exit`普通dispatch与EXIT_APPLICATION token安装，D2b2d2b完成Exit continuation，D2b2d3完成最终审计与公共提交。三类continuation继续复用唯一私有record/registry/used-token集合及既有gate/correlation helper；child pending复用原token，只有READY/NO_DOCUMENT/CLOSED合法terminal消费live record，所有协议失败均不提前消费。本文可以据此声明D2b2d、完整D2b2c、D2b2与D2完成，但不能声称完整`DocumentSession`、Qt产品壳、shell effect实际执行或v0.12.2已经完成。
@@ -618,6 +618,47 @@ Editor严格复用构造器注入的同一`ReferencePreviewPanel`、`TimelineVie
 `_QtProductMediaPanelOwner`是Media expanded observation的唯一owner：首次Editor布局目标300 px（允许280–320）、最小240；严格bool的`False`只将同一Media内容折叠成48 px非零窄栏，`True`恢复本次owner生命周期内折叠前的合法展开宽度；同一内容Widget始终保留。`_QtProductExportPanelOwner`是Export visibility observation的唯一owner：严格bool的`False`隐藏Auxiliary slot并提交零宽并保存本次会话可见宽度，`True`首次以320 px显示、后续恢复该宽度；slot允许280–380，`ExportPanel`不被320 px最大宽度锁定且始终复用。两个owner均在返回严格`True`前提交可读观察，重复目标幂等；window本身不实现两个owner Protocol方法。
 
 窗口以`bind_close_controller()`一次性接收精确同一window的既有`_QtWindowCloseController`。错window/controller在保存引用前抛`ValueError`，重复bind抛`RuntimeError`；未绑定`closeEvent`先`ignore()`再抛`RuntimeError`，绑定后只委托一次controller。它不设置`WA_DeleteOnClose`，不读dirty/export/document，也不关闭任何pipeline；terminal capability accept后的completion与composition teardown仍留给后续批次。21项真实PySide6 offscreen测试覆盖结构、实例identity、Splitters、owner观察/复用、close异常及私有导出边界。本批没有真实产品入口，人工验收延期至首次真实QMainWindow/composition接线。
+
+### 4.9 v0.12.2 E2b2d2c3c1：Private Qt Semantic Theme Owner 与最小 Token Application（契约设计完成，未实现）
+
+本检查点只收敛后续私有foundation的契约；不创建`semantic_theme.py`、不修改Widget/Scene/QPalette/QSS、不给任何包增加公开名称，也不开始composition。具体token字段、现有视觉迁移范围和DPI验收由[v0.12 Plan §5.2](../architecture/MOVIX_V2_V0_12_PLAN.md#52-主题而不是皮肤插件)拥有；本节只拥有effect owner、provider、严格bool与失败提交顺序。
+
+**唯一owner与依赖方向。** 后续推荐在`src/movix/ui/qt/semantic_theme.py`建立一个私有应用级owner及私有不可变纯token值；其名称、构造器和任何sink helper都不得进入`movix.ui.qt.__all__`、`movix.app.__all__`或API地图。依赖与注入固定为：
+
+```text
+QApplication + 显式初始Light/Dark + 固定Timeline/Preview视觉sink
+        -> semantic theme owner
+        -> private immutable semantic tokens
+
+composition（后续）
+        -> 同一owner的零参light-active getter -> _QtCommandInteractionAdapter
+        -> 同一owner -> _QtNativeCommandShellEffectPort
+
+command_shell_port.py
+        -> 既有窄 _QtSemanticThemeOwner Protocol（不导入具体owner）
+```
+
+Product Shell只托管既有Widget，不拥有theme mode或token；Timeline/Preview只消费owner提交的token，不能反向创建theme truth。owner不读取或缓存Router result、`QAction`、`CommandStateSnapshot`、Project、DocumentSession、history、preview position、export state、文件名或操作系统主题；当前palette/QSS只能在事务中被捕获为回滚快照，绝不能用于推断mode、成为可读theme truth或作为下一次配色来源。`command_shell_port.py`继续只依赖既有窄Protocol。不得建立通用皮肤系统、主题注册中心、plugin/service locator、动态脚本或第二个effect executor。
+
+**既有公共ViewModel与Qt类型兼容边界。** `ClipView.color: str`是既有公开frozen ViewModel字段，`_clip_color()`保持当前生成该字段的语义与输出；下一私有foundation不得删除、重命名、弃用、改变字段类型或重新解释该公开兼容行为。新的Qt semantic theme绘制路径只把它视为被忽略的legacy display hint，实际颜色由当前token及既有`ClipKind`、`TrackKind`、linked selection observation选择，不能再把该hint变成新的theme truth。`TimelineScene`、`TimelineView`与`ReferencePreviewPanel`同为既有公共Qt类型，theme只能通过私有sink adapter、私有方法或其他不进入`__all__`的seam提交token；不得给三个既有构造器新增theme参数或改变其现有构造方式，`examples/timeline_viewer.py`及其他既有调用方必须保持兼容。若将来要清理`ClipView.color`，必须另行作为公共ViewModel API/Contract演进任务授权。
+
+**唯一真相与显式初始值。** foundation只支持Light与Dark；没有System、第三方主题或自动跟随。构造必须接收严格bool的显式初始Light/Dark选择，并在owner可被使用前以同一原子应用路径完成初始视觉提交；它不得猜测产品默认值。产品默认值、未来`QSettings`恢复与其读取时机仍是后续composition/settings批次的产品决策。owner唯一可读主题真相是`theme_light_active`等价的严格bool getter；新的Qt产品主题运行路径的活动token只能由该bool从两份确定性内置表纯推导，不另存第二个mode、Widget bool或当前token缓存。后续interaction adapter的`theme_light_active_provider`必须直接绑定此getter。
+
+`activate_light()`与`activate_dark()`严格返回`bool`：目标已是当前truth时返回`True`且不重新建立palette/QSS/token对象、不调用sink、不累积QSS；成功返回前getter已读取目标值；`False`只表示owner或其固定GUI资源在写入前不可用，目标完全未提交；它不表示也不得引入owner的`closed`状态；非`bool`永远是协议违约。owner、native port和sink均不得直接写Light/Dark QAction的checked，checked仍只由post-effect fresh command snapshot投影。theme不得改变Project canonical JSON、history、dirty、preview position、export state或窗口结构。
+
+**同步提交、失败与回滚。** 每次非幂等激活只能在GUI thread作有限同步工作，固定顺序为：
+
+```text
+确认owner/QApplication/固定sink可用与GUI thread
+    -> 纯值解析完整目标token、完整QPalette和唯一完整bounded QSS
+    -> 捕获当前palette/QSS及Timeline/Preview可逆视觉状态
+    -> 应用QPalette -> 替换QSS -> 应用Timeline token -> 应用Preview token
+    -> 所有必要sink成功后才提交唯一theme_light_active truth
+```
+
+任何sink的应用异常都必须按反向顺序恢复所有已触及的Preview、Timeline、QSS与palette，且不得提交目标truth；恢复成功后原样重新抛出该异常，不能降级为`False`、吞掉或自动重试。参与此foundation的私有sink必须能对同一GUI调用内捕获的状态作无异常恢复；不能满足该可逆条件的sink不得加入固定集合。`False`前置失败和幂等`True`都不得开始部分写入。不存在worker、QThread、QTimer、事件轮询、阻塞循环、文件I/O、网络或`QSettings`；跨GUI thread调用、token/sink协议违约及未知异常原样暴露。
+
+后续自动测试至少覆盖：显式初始Light/Dark和不从系统/palette猜测、两次激活幂等、成功返回前provider读到新truth、owner或固定GUI资源在写入前不可用时严格False、非bool/未知异常、每个sink失败的完整反向回滚、palette与完整QSS替换不累积，以及同一owner经native port和interaction provider的post-effect顺序。还必须证明`ClipView.color`与`_clip_color()`保持既有公开兼容输出、三个既有Qt类型无需theme构造参数、私有导出仍为105/20，以及无Qt worker/timer、无QSettings/PyAV/Core mutation或第二theme owner。真实Widget接线前不进行人工产品验收。
 
 ## 5. 统一结果、错误与pending语义
 

@@ -3,7 +3,7 @@
 ## 1. 文档状态
 
 - 状态：设计已于 2026-07-17 经战略总对话确认。
-- 当前实施状态：D2b2d3已完成，23项Router API已一次性公开，`movix.app.__all__`为105个唯一名称。E1b、E2a至E2b2d2c2b私有foundation已完成，c2b native port已实现；E2b2d2c3a保留独立Panel/theme owner、Welcome/Editor页面seam、私有Product Shell/QMainWindow一次性bind、唯一interaction observation与terminal completion后teardown的设计，E2b2d2c3b已落实其中的私有Shell结构、两页seam、Media/Export窄owner和close bind foundation。产品composition、theme、menu/toolbar、feedback/status和teardown未实现。当前全量自动测试基线为2084 passed、0 skipped；`movix.ui.qt.__all__`为20项唯一名称；E、v0.12.2与v0.12仍未完成。
+- 当前实施状态：D2b2d3已完成，23项Router API已一次性公开，`movix.app.__all__`为105个唯一名称。E1b、E2a至E2b2d2c2b私有foundation已完成，c2b native port已实现；E2b2d2c3a保留独立Panel/theme owner、Welcome/Editor页面seam、私有Product Shell/QMainWindow一次性bind、唯一interaction observation与terminal completion后teardown的设计，E2b2d2c3b已落实其中的私有Shell结构、两页seam、Media/Export窄owner和close bind foundation，E2b2d2c3c1已完成私有semantic theme owner与最小token application契约设计，尚未开始Python或Qt实现。产品composition、theme、menu/toolbar、feedback/status和teardown未实现。当前全量自动测试基线为2084 passed、0 skipped；`movix.ui.qt.__all__`为20项唯一名称；E、v0.12.2与v0.12仍未完成。
 - 前置状态：v0.1–v0.11 均已完成；v0.11.3 与 v0.11 已于 2026-07-16 完成自动、真实导出和 Windows 交互人工验收。
 - 阶段重划：v0.12 不承担正式发布、安装包、签名、升级渠道、受控发行 runtime 或发布法律审批。上述内容整体延后到用户明确决定正式发布时的独立阶段。
 - 真实来源：产品与架构边界以当前 Product/Architecture 文档及 ADR 为准；公开格式和行为以长期契约与契约测试为准；当前实现以代码与测试结果为准；当前阶段状态以 `docs/PROJECT_CONTEXT.md` 为准。
@@ -219,23 +219,35 @@ PySide6 Qt Widgets
 
 ### 5.2 主题而不是皮肤插件
 
-v0.12 必须建立集中式语义 Theme token，至少覆盖：
+v0.12 只交付两个受控内置视觉模式：Light与Dark。E2b2d2c3c1已经锁定其私有semantic theme owner和最小token application契约；该检查点是设计完成，不是theme实现完成。foundation不支持System、第三方主题、皮肤脚本、动态QML、主题注册中心、service locator或布局插件。产品默认主题及未来应用设置恢复仍由后续composition/settings产品决策显式提供，不能从操作系统、当前palette、QAction、文件名或媒体推断。
 
-- window / surface / elevated surface；
-- border；
-- primary / secondary / disabled text；
-- accent / selection；
-- error / warning / success；
-- Timeline background / ruler / grid；
-- video clip / audio clip / linked selection；
-- playhead；
-- thumbnail placeholder。
+#### 5.2.1 闭合集合与值的地位
 
-标准 Widgets 使用统一 `QPalette`、受控 QSS 和图标资源；Timeline 自绘使用同一组语义 token。不得在各 Panel、Scene 或 Item 中散落互不关联的颜色常量。
+后续`semantic_theme.py`只允许为**新的Qt产品主题运行路径**建立两份集中、确定性、同字段的内置纯值表。私有不可变token值的闭合集合固定为：
 
-v0.12 交付 Light 与 Dark 两个受控内置主题。主题选择保存在应用设置，不进入 Project JSON/history，不改变 dirty。System 主题可以后续增加，但本阶段不允许第三方主题代码、动态 QML、皮肤脚本或布局插件。
+| 能力族 | token字段 |
+| --- | --- |
+| 通用surface | `window`、`surface`、`elevated_surface`、`border` |
+| 文字 | `text_primary`、`text_secondary`、`text_disabled`、`text_on_accent` |
+| 强调与状态 | `accent`、`selection`、`error`、`warning`、`success` |
+| Timeline | `timeline_background`、`timeline_ruler`、`timeline_grid` |
+| Clip与选择 | `video_clip`、`audio_clip`、`linked_selection` |
+| 未来既有产品能力的预留视觉 | `playhead`、`thumbnail_placeholder` |
 
-主题只改变视觉 token，不改变控件结构、菜单语义、Timeline 行为、模块边界或工程数据。
+Light/Dark缺任一字段、字段不一致、为新的主题路径在表外新增散落十六进制常量或按Widget临时拼颜色均为协议违约。具体`#RRGGBB`数值不是Project格式、公共API或长期产品契约；长期契约只固定字段、语义映射和“两张集中内置表”。新的主题路径中的QPalette、QSS和Scene绘制只能从激活表的token取色，不能在Product Shell、TimelineScene、Preview、Panel、Item或QAction另存颜色真相。既有公开`ClipView.color`及其`_clip_color()`生成值为公共兼容数据，保持原样但不驱动新的Qt产品主题；它不构成第二份theme truth，也不要求从整个代码库删除该十六进制值。
+
+#### 5.2.2 应用范围与现有硬编码迁移
+
+主题owner在一次成功切换中把同一套token应用到固定sink：
+
+1. **标准Qt Widgets：** 统一替换`QApplication`的完整`QPalette`。`Window/Base/AlternateBase/Button`分别消费`window/surface/elevated_surface/surface`，文字角色消费对应primary/disabled与`text_on_accent`，`Highlight`/link消费`selection`/`accent`，边框和中间明暗角色只从`border`推导。`ExportPanel`、Product Shell、Welcome与普通控件优先继承此palette，不建立自己的theme bool或颜色表。
+2. **bounded QSS：** 只允许owner以一次完整替换、不可追加的应用级QSS处理palette无法表达的既有预览占位外框。其固定selector仅覆盖`ReferencePreviewPanel`的命名placeholder label，颜色消费`thumbnail_placeholder`、`text_primary`与`border`；当前`font-size`、weight、padding和border宽度可保留为两主题相同的非token布局常量。Widget不得自行`setStyleSheet()`叠加颜色；重复激活不重新拼接或累积QSS。
+3. **Timeline自绘：** `TimelineScene`必须消费同一token值，原地更新网格和Clip item绘制而不重建ViewModel、Scene、geometry、selection、drag或edit intent。下一foundation迁移的是**当前Qt实际绘制所消费的颜色来源**，包括现有`_BACKGROUND`、ruler/track/grid/border/text常量、clip border、selected trim handle，以及当前由`ClipView.color`进入Qt绘制的video/audio/text颜色。Scene在新的主题路径中以既有`ClipKind`、`TrackKind`和linked selection observation选择`accent`、`video_clip`、`audio_clip`、`linked_selection`、`border`与`text_on_accent`；不再把`ClipView.color`或`_clip_border_color()`作为Qt颜色输入。`ClipView.color: str`与其既有`_clip_color()`输出必须保持公开兼容；在新的Qt semantic theme路径中它是被忽略的legacy display hint，本批不删除、弃用或改变它。若未来需要清理该字段，必须作为单独的公共ViewModel API/Contract演进任务重新授权。token提交只能走私有sink adapter、私有方法或其他不进入`__all__`的seam；不得改变`TimelineScene(...)`、`TimelineView(...)`或`ReferencePreviewPanel(...)`构造签名、要求现有调用方新增theme参数，或破坏`examples/timeline_viewer.py`的构造兼容性。
+4. **Preview：** `ReferencePreviewPanel`的现有`#111827/#f8fafc/#334155`占位QSS全部迁移到上述bounded QSS；无frame/loading/gap/error的外框和占位消费同一token。实际`QImage/QPixmap`视频帧只继续fit/center显示，主题不得重着色、调色、重新解码或改变其像素。
+
+目前没有playhead或缩略图真实绘制，故本foundation只定义`playhead`与`thumbnail_placeholder`，不伪造Widget或临时视觉。它们首次接入时必须直接消费该表，不能再引入颜色常量。这不是把Dark模式问题延期：所有当前实际有颜色的Timeline和Preview占位视觉均在下一最小实现范围；`TimelineView`和`ExportPanel`没有额外硬编码颜色要保留。
+
+主题只改变视觉token，不改变控件结构、菜单语义、Timeline编辑行为、Core、Project JSON、history、dirty、preview position、export state、窗口尺寸或DPR计算。token是逻辑颜色，不按物理DPR建立变体；Scene仍使用Qt logical coordinate，主题不得把scene坐标乘device pixel ratio。
 
 ## 6. 缩略图与缓存边界
 
@@ -853,7 +865,7 @@ v0.12.1 已完成并经用户审阅接受，满足进入 v0.12.2 纯设计评审
 
 ### 11.2 v0.12.2 产品外壳、主题与工程生命周期
 
-当前状态：实现前设计已于2026-07-17经用户审阅通过，Document lifecycle与command-state见`../app/DOCUMENT_LIFECYCLE_V0_1.md`，Command Router契约见`../app/COMMAND_ROUTING_V0_1.md`；新工程固定`30/1`已确认。Batch A至D2b2d3既有范围保持，D2及23项Router公共提交已完成；E1a 已完成 Session Runtime Owner Handoff 的受限方案 A 契约锁定，E1b已完成受限 private provider/runtime bundle、fresh READY handoff、一次性 preview binding seam 与纯 Python/Router 回归；E2a已完成既有TimelineScene/TimelineView的primary Clip selection与drag-active只读观察信号，E2b1已完成私有Qt interaction adapter，E2b2a已完成私有QAction registry、reason中文投影和revision防陈旧规则，E2b2b已完成私有单次dispatch bridge，E2b2c1已完成fake/private typed dialog、modal与fresh reinvoke transaction foundation，E2b2c2已完成native Qt typed dialog、路径规范化、独立overwrite确认边界与focus恢复，E2b2d1已完成私有单timer Router token continuation driver，E2b2d2b已完成私有shell effect driver/port foundation及39项PySide6 offscreen测试。E2b其余产品composition接线、真实窗口native dialog人工验收、完整result driver其余分支、native shell effects、disabled shortcut反馈、menu/toolbar、QMainWindow/closeEvent、composition root、Qt产品壳、完整DocumentSession和v0.12.2仍未完成；后续必须返回战略总对话重新拆分和授权。
+当前状态：实现前设计已于2026-07-17经用户审阅通过，Document lifecycle与command-state见`../app/DOCUMENT_LIFECYCLE_V0_1.md`，Command Router契约见`../app/COMMAND_ROUTING_V0_1.md`；新工程固定`30/1`已确认。Batch A至D2b2d3既有范围保持，D2及23项Router公共提交已完成；E1a 已完成 Session Runtime Owner Handoff 的受限方案 A 契约锁定，E1b已完成受限 private provider/runtime bundle、fresh READY handoff、一次性 preview binding seam 与纯 Python/Router 回归；E2a已完成既有TimelineScene/TimelineView的primary Clip selection与drag-active只读观察信号，E2b1已完成私有Qt interaction adapter，E2b2a已完成私有QAction registry、reason中文投影和revision防陈旧规则，E2b2b已完成私有单次dispatch bridge，E2b2c1已完成fake/private typed dialog、modal与fresh reinvoke transaction foundation，E2b2c2已完成native Qt typed dialog、路径规范化、独立overwrite确认边界与focus恢复，E2b2d1已完成私有单timer Router token continuation driver，E2b2d2b已完成私有shell effect driver/port foundation及39项PySide6 offscreen测试，E2b2d2c3c1已完成私有semantic theme owner与最小token application契约设计，尚未开始实现。E2b其余产品composition接线、真实窗口native dialog人工验收、完整result driver其余分支、native shell effects、disabled shortcut反馈、menu/toolbar、QMainWindow/closeEvent、composition root、Qt产品壳、完整DocumentSession和v0.12.2仍未完成；后续必须返回战略总对话重新拆分和授权。
 
 #### 11.2.1 实现前设计评审结论
 
@@ -1113,6 +1125,23 @@ Media的唯一expanded truth在`True`时展开、`False`时折叠为窄边栏且
 
 window的`bind_close_controller()`只能接收由精确同一window构造的既有`_QtWindowCloseController`：wrong binding在保存前`ValueError`，重复bind为`RuntimeError`，未绑定closeEvent先ignore再`RuntimeError`，绑定后只委托controller；window不设置`WA_DeleteOnClose`，不读dirty/export，不自行dispatch、quit、exit或teardown。此foundation没有composition、真实result pipeline、自动页面状态、semantic theme、menu/toolbar、feedback/status或terminal teardown，也不改变Canvas/Export归属。真实PySide6 offscreen测试覆盖布局、实例复用、owners、close seam及私有导出边界；当前没有真实产品入口，人工验收延期至首次真实QMainWindow/composition接线。
 
+#### 11.2.13e E2b2d2c3c1：Private Qt Semantic Theme Owner 与最小 Token Application（契约设计完成，未实现）
+
+本批只完成`semantic_theme.py`的私有owner、闭合token、fixed sink、失败原子性和lifecycle设计；没有创建文件、Python、Qt Widget、`QPalette`、QSS、测试或composition。owner必须显式接收初始Light/Dark bool，在构造成功前同步应用该模式；不定义产品默认值，不读取`QSettings`、System theme、palette或任何文件。它只有一个可读`theme_light_active` truth，当前token由该truth纯推导；同一getter注入interaction adapter，同一owner注入native shell port，Light/Dark QAction checked继续只读fresh command snapshot。
+
+非幂等切换先纯值构造完整token/palette/bounded QSS，再快照并依次应用应用级palette、一次完整替换的QSS、Timeline和Preview；所有sink成功后才提交truth。目标已激活时严格`True`且零写入；owner或固定GUI resource在写入前不可用时严格`False`且零写入，不新增`closed`状态；sink异常必须反向恢复全部已触及视觉并原样传播，绝不留下truth已切换而Timeline/Preview保留旧色的状态。没有worker、QThread、QTimer、事件轮询、重试、文件I/O、网络或QSettings，所有工作在GUI thread同步结束。
+
+下一私有实现必须至少新增自动矩阵：
+
+1. 显式初始Light与Dark、两表字段完全相同、Light/Dark切换和重复激活零额外palette/QSS/sink写入；
+2. owner成功返回前fresh provider读取新truth，native port的post-effect refresh后两条theme QAction checked互斥且不由owner直写；
+3. 完整QPalette和bounded QSS替换不累积，Timeline与Preview在同一提交中切换，实际视频帧像素保持不变；
+4. 任一固定sink应用失败均恢复旧palette/QSS/Timeline/Preview与旧truth；owner或固定GUI resource在写入前不可用时严格False，非bool与未知异常原样失败；
+5. Project canonical JSON、history cursor、DocumentSession dirty、preview position和export state完全不变；不导入PyAV、Core mutation、worker/timer、QSettings或插件依赖；
+6. `ClipView.color: str`及`_clip_color()`保持既有公开兼容输出，`TimelineScene(...)`、`TimelineView(...)`和`ReferencePreviewPanel(...)`保持既有构造兼容；私有导出边界仍为`movix.app.__all__` 105项唯一、`movix.ui.qt.__all__` 20项唯一，且设计候选不进入API地图。
+
+本批无人工可触达的新路径，手动测试跳过。后续实现若改变`TimelineScene`或`ReferencePreviewPanel`并使`examples/timeline_viewer.py`经过token路径，必须在自动测试后执行真实Qt smoke，至少检查Light/Dark切换、Timeline网格/Clip/linked selection、Preview占位与实际视频帧未被改色、文字/焦点可读性、125%/150%/200%DPI和控制台无traceback；仅尚未接入该example的纯私有foundation才可按仓库规则延期人工产品验收。
+
 ### 11.3 v0.12.3 素材区、Timeline playhead、缩略图与画布预览
 
 前置门槛：产品 shell 和工程生命周期通过自动测试与真实窗口 smoke；v0.12.3 获单独授权。
@@ -1238,4 +1267,4 @@ v0.12 的总边界是桌面产品 UI、工程生命周期和错误恢复，不�
 6. Windows/Linux 保持同一平台无关语义并完成开发兼容验证，但不做安装包或正式支持声明。
 7. 转场、特效、关键帧、通用 render graph、插件系统和 QML 均不属于 v0.12。
 8. 正式发布所需的系统版本、渠道、installer、签名、PySide6 许可和受控媒体 runtime 全部延后。
-9. 当前实施事实：D2b2d3已完成，23项Router API已一次性公开，`movix.app.__all__`为105个唯一名称；E2b2d2c2b私有native port与E2b2d2c3b私有Product Shell/Panel owners/close bind foundation均已实现。产品composition、真实result驱动页面切换、theme、menu/toolbar、feedback/status和teardown仍须逐批明确授权；全量基线为2084 passed、0 skipped，`movix.ui.qt.__all__`为20项唯一名称。Canvas/Export归属仍未决，E、v0.12.2与v0.12未完成。
+9. 当前实施事实：D2b2d3已完成，23项Router API已一次性公开，`movix.app.__all__`为105个唯一名称；E2b2d2c2b私有native port与E2b2d2c3b私有Product Shell/Panel owners/close bind foundation均已实现；E2b2d2c3c1已完成私有semantic theme owner与最小token application契约设计，实施尚未开始。产品composition、真实result驱动页面切换、theme、menu/toolbar、feedback/status和teardown仍须逐批明确授权；全量基线为2084 passed、0 skipped，`movix.ui.qt.__all__`为20项唯一名称。Canvas/Export归属仍未决，E、v0.12.2与v0.12未完成。

@@ -4,7 +4,7 @@
 
 - 契约版本：`movix.document_lifecycle.v0.1`。
 - 设计阶段：Movix v2 v0.12.2 实现前设计评审。
-- 当前状态：D2b2d3已完成，23项Router API已一次性公开，`movix.app.__all__`为105个唯一名称。E1b、E2a至E2b2d2c2b既有私有foundation已完成；E2b2d2c3a保留Product Shell/close seam设计，E2b2d2c3b已实现私有Widget结构、Welcome/Editor页面seam、Media/Export窄owner与一次性controller bind foundation。产品composition、真实结果驱动页面切换、theme、menu/toolbar、feedback/status和teardown仍未实现。当前全量自动测试基线为2084 passed、0 skipped；`movix.ui.qt.__all__`为20项唯一名称；E、v0.12.2与v0.12仍未完成。
+- 当前状态：D2b2d3已完成，23项Router API已一次性公开，`movix.app.__all__`为105个唯一名称。E1b、E2a至E2b2d2c2b既有私有foundation已完成；E2b2d2c3a保留Product Shell/close seam设计，E2b2d2c3b已实现私有Widget结构、Welcome/Editor页面seam、Media/Export窄owner与一次性controller bind foundation；E2b2d2c3c1已完成私有semantic theme owner与最小token application契约设计，尚未开始Python或Qt实现。产品composition、真实结果驱动页面切换、theme、menu/toolbar、feedback/status和teardown仍未实现。当前全量自动测试基线为2084 passed、0 skipped；`movix.ui.qt.__all__`为20项唯一名称；E、v0.12.2与v0.12仍未完成。
 - 公共入口：`movix.app`；storage实际类型见第7.1节，Batch B1/B2a/B2b/C1/C2a/C2b/C2c1实际生命周期类型和方法见第4、8.2至8.6、9节，C2c2没有新增公开类型或方法，D1b的10个command-state公开类型见第10节。Command Routing契约第2节列出的23项Router API已一次性公开，`movix.app.__all__`当前为105个唯一名称，`CommandRouter`可从`movix.app`导入。后续批次不得借公共Router提前声称产品私有export adapter、Qt产品壳、shell effect实际执行或recovery能力已经存在。
 - E2b2d2c当前实现边界：c2b已实现私有native port；c3a锁定Product Shell owner、Welcome/Editor页面与close seam设计，c3b已实现私有Product Shell、两页seam、Media/Export真实窄owner和一次性bind foundation。c1/c2a的历史检查点详见各自专节；产品composition与真实result/teardown接线仍未实现。
 - 前置契约：Project JSON v0.2、editing history、A/V preview coordination、export coordination。
@@ -807,6 +807,16 @@ CLOSED -> CLOSE_APPLICATION -> closeEvent accept -> native port返回
 Welcome初始显示，两个页面方法仅切换当前`QStackedWidget`；它们不根据READY/NO_DOCUMENT/CLOSED判断或保存第二份document状态。Upper/Timeline/Preview最小尺寸固定为320/220/480 logical px；Media首次目标300（允许280–320，最小240），折叠为48 px并在本次owner生命周期内恢复折叠前合法宽度；Export首次320、slot允许280–380，隐藏为零宽并恢复本次会话隐藏前宽度，且不对同一ExportPanel施加320 px maximumWidth。两个owner在`True`返回前均已提交可读观察，window不实现这两个窄方法。
 
 window必须先构造，再由composition用精确同一window构造既有controller并调用一次`bind_close_controller()`；错window/controller在保存前`ValueError`，重复bind为`RuntimeError`，未绑定closeEvent先ignore再`RuntimeError`，绑定后只调用一次`handle_close_event(self, event)`。本批未创建composition或teardown：terminal accept后仍遵循第10.3.12节的`CLOSED -> CLOSE_APPLICATION -> closeEvent accept -> native port返回 -> bridge.refresh -> registry -> completion -> composition teardown`。真实PySide6 offscreen测试已覆盖该私有foundation；没有真实产品入口，人工产品验收延期至首次真实QMainWindow/composition接线。
+
+#### 10.3.14 E2b2d2c3c1 Private Semantic Theme Owner 与 document/composition 交界（契约设计完成，未实现）
+
+semantic theme是应用级瞬时视觉/未来设置状态，不是DocumentSession child，也不是Project session state。DocumentSession不得保存、创建、关闭、重置或在New/Open/Save/Close/Exit中迁移theme；完整dirty snapshot、`project_revision`、history、preview transport/position和Export job均不观察主题切换。`CommandInteractionContext.theme_light_active`仍只是由同一个私有owner零参getter产生的fresh bool projection，不能被DocumentState、QAction或缓存result反向写入。
+
+后续composition的最小时序固定为：先按现有公共构造方式构造Product Shell及其既有`TimelineScene`/`TimelineView`/`ReferencePreviewPanel`实例；再以显式Light/Dark初始值构造唯一private semantic theme owner并完成初始token应用；随后把**同一实例**同时交给native shell port，并把其getter注入interaction adapter。owner仅经私有、非`__all__`的sink adapter或私有方法向既有Scene/Preview提交token，不要求任何公共构造器新增theme参数。Product Shell本身不保存mode，也不代理getter。foundation测试可以直接以显式QApplication和固定sink构造owner，但不得借此创建产品composition、页面切换或设置恢复。
+
+主题owner没有document child资源、timer、thread、worker、文件handle或信号订阅，因此最小foundation不需要新的`close()`/teardown API或第二个`closed`生命周期状态，也不得在terminal close时恢复系统palette、切换默认主题或触碰Widget结构。它在`CLOSED -> CLOSE_APPLICATION -> ... -> effect_finished`完成前保持可用；composition只在既有terminal completion之后按对象图释放其引用。该规则不改变DocumentSession既有`export -> preview -> editing/document release`顺序，也不给theme插入或重排任何child生命周期步骤。
+
+后续实现若修改既有`TimelineScene`或`ReferencePreviewPanel`并使`examples/timeline_viewer.py`经过新token路径，必须按仓库UI规则完成该example的真实Qt人工检查；只有尚未接入真实产品或example路径的纯私有foundation，且相关PySide6 offscreen与回归均通过时，人工产品验收才可延期。默认主题与`QSettings`恢复仍未决，不得由本owner或DocumentSession静默决定。
 
 ### 10.4 CommandReasonCode全集与语义
 
