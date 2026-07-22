@@ -182,6 +182,8 @@ v0.12“桌面产品UI、工程生命周期与错误恢复”总边界已于2026
 
 E2b1仅实现私有观察adapter：每次新建DTO、selection/drag session stale隔离、content root/text/chrome focus分类、外部modal/Panel/theme/canvas provider及可关闭Qt信号生命周期；它不读取Core/Project，不接入Router/QAction/shortcut，也不拥有canvas truth。E2b2a仅实现私有registry：它不读取owner或Widget tree、不调用Router/owner、每次trigger只发送纯`CommandId`。E2b2b仅把这个纯信号接入既有Router：每次trigger以fresh snapshot执行一次普通dispatch，先吸收返回result snapshot再发送typed result。E2b2c1在其结果通知上以queued私有driver消费六类typed dialog与`PENDING/REINVOKE_COMMAND`：每次fake/private port调用前后都更新纯Qt modal observation并fresh刷新bridge，New/Open/Close/Exit只保存最小用户intent后重建普通invocation；其他result原样下游转发，不执行effect或token continuation。E2b2c2只实现native Qt dialog port：target选择与overwrite仍保持两个独立modal，不调用bridge/result driver、不检查目标存在性、不保存任何transaction或owner状态。E2b2d1再从该driver下游只消费三类带token document pending：同token幂等、不同token fail-fast；每tick以latest snapshot identity恰好调用一次`continue_pending()`，stale保留token，terminal/error清理。它不处理REINVOKE、EXPORT_JOB、Canvas或shell effect，也不保存snapshot/owner业务真相。产品composition接线、真实窗口中的native dialog人工验收、完整result driver其余分支、shell effects、disabled shortcut反馈、menu/toolbar、QMainWindow/closeEvent、composition root和产品窗口仍未实现；真实 preview/export factory/adapter与CanvasSessionState也仍未实现。Canvas/Export阶段归属仍未决。E、v0.12.2和v0.12仍未完成。
 
+E2b2d2a已只完成Qt typed shell effect driver契约设计：未来私有`_QtCommandShellEffectDriver`位于E2b2d1下游，通过七个语义明确的私有port方法执行Panel、theme、About、Open Output与terminal close；非effect结果透明下游，effect只生成带post-effect fresh snapshot的私有completion，杜绝下游重放。成功及expected failure都会经既有bridge刷新snapshot与QAction registry；协议违约和未知异常原样传播，且没有自动重试。`CLOSE_APPLICATION`只在Router确认DocumentSession `CLOSED`后一次性授权真实窗口closeEvent accept；普通系统关闭/Alt+F4仍走`application.exit`并在pending时保持窗口可见。此为文档契约，Python driver、native port、Widget/platform adapter、QMainWindow、composition root、反馈投影与测试均未实现；`movix.app.__all__`仍为105项、`movix.ui.qt.__all__`仍为20项，Canvas/Export阶段归属仍未决，E、v0.12.2和v0.12均未完成。
+
 ## 5. 按任务阅读文档
 
 - 盘点、使用或演进`movix.app`公共导入面：先读`docs/app/APP_PYTHON_API_V0_1.md`查找能力族、owner module和详细契约入口；公开名称以`movix.app.__all__`为准，行为仍以对应契约与测试为准
@@ -190,8 +192,8 @@ E2b1仅实现私有观察adapter：每次新建DTO、selection/drag session stal
 - 修改本地媒体 probe/import、cadence/display 归一化或物理 binding 选择：`docs/media/MEDIA_PROBE_IMPORT_V0_1.md`
 - 修改 preview audio 节目解析、sample-grid、physical PTS 或 resampler phase 纯契约：`docs/media/AUDIO_PLAYBACK_RESOLUTION_V0_1.md`
 - 修改平台无关 A/V transport 状态、端口、processed-duration master、buffer/sync、EOS、错误、fake 或 editing refresh：`docs/app/AV_PREVIEW_COORDINATION_V0_1.md`
-- 设计或实现`.movix`活动DocumentSession、完整dirty baseline、原子保存、工程切换、command-state或新工程edit rate：`docs/app/DOCUMENT_LIFECYCLE_V0_1.md`；D2、E1b、E2a、E2b1、私有E2b2a registry、E2b2b单次dispatch bridge、E2b2c1 typed dialog/reinvoke foundation、E2b2c2 native typed dialog adapter与E2b2d1 Router token continuation driver已完成，其余E2b范围仍须战略总对话授权
-- 设计、实现或审核Command Router公共API、payload/result、fresh gate、28条route、dialog/dirty、continuation与truth owner：`docs/app/COMMAND_ROUTING_V0_1.md`；D2、E1b、私有E2b1 adapter、E2b2a registry、E2b2b bridge、E2b2c1 foundation、E2b2c2 native adapter与E2b2d1 continuation driver已完成；这些私有bridge/driver不改变Router行为，受限方案 A 的私有 handoff 边界见第4.1、10.1节
+- 设计或实现`.movix`活动DocumentSession、完整dirty baseline、原子保存、工程切换、command-state或新工程edit rate：`docs/app/DOCUMENT_LIFECYCLE_V0_1.md`；D2、E1b、E2a、E2b1、私有E2b2a registry、E2b2b单次dispatch bridge、E2b2c1 typed dialog/reinvoke foundation、E2b2c2 native typed dialog adapter与E2b2d1 Router token continuation driver已完成；E2b2d2a shell effect契约已锁定但未实现，其余E2b范围仍须战略总对话授权
+- 设计、实现或审核Command Router公共API、payload/result、fresh gate、28条route、dialog/dirty、continuation与truth owner：`docs/app/COMMAND_ROUTING_V0_1.md`；D2、E1b、私有E2b1 adapter、E2b2a registry、E2b2b bridge、E2b2c1 foundation、E2b2c2 native adapter与E2b2d1 continuation driver已完成，E2b2d2a shell effect driver/port契约仅完成设计；这些私有bridge/driver不改变Router行为，受限方案 A 的私有 handoff 边界见第4.1、10.1节
 - 审核或实现第一代桌面 playback backend、QAudioSink master observation、格式协商、替换触发条件与真实设备证据：`docs/adr/0001-desktop-playback-backend-and-master-clock.md`
 - 修改 Simple Plan 或 Compiler：`docs/formats/SIMPLE_PLAN_JSON_V0_1.md`
 - 修改 UI、app、editing 或回顾 v0.7：优先读 `docs/architecture/MOVIX_V2_V0_7_PLAN.md`，并按需回顾 `docs/architecture/MOVIX_V2_V0_6_PLAN.md`、`docs/architecture/MOVIX_V2_ARCHITECTURE_V0_2.md`
@@ -203,7 +205,7 @@ E2b1仅实现私有观察adapter：每次新建DTO、selection/drag session stal
 - 修改job identity、state/progress、bounded worker、cancel/retry/close、fake或Qt导出入口：`docs/export/EXPORT_COORDINATION_V0_1.md`
 - 审核第一代桌面 MP4 codec provider、编码策略、FFmpeg/PyAV build、GPL/LGPL、分发责任和替换条件：`docs/adr/0002-desktop-export-codec-provider-and-distribution.md`；已接受，v0.11最终证据已回写，正式分发责任已延后到未来发布阶段
 - 回顾最小硬切MP4导出、媒体revision、codec/mux、原子文件与job生命周期：`docs/architecture/MOVIX_V2_V0_11_PLAN.md`；v0.11.1–v0.11.3与v0.11全阶段均已最终完成
-- 设计或审核`.movix`产品文件、Qt产品壳、主题、素材区、Timeline playhead/缩略图、画布预览、原子保存、relink/recovery及Windows/Linux开发兼容边界：`docs/architecture/MOVIX_V2_V0_12_PLAN.md`；E1b私有handoff、E2a Timeline观察信号、E2b1私有interaction adapter、E2b2a私有QAction registry、E2b2b私有dispatch bridge、E2b2c1 typed dialog/reinvoke foundation、E2b2c2 native typed dialog adapter与E2b2d1 Router token continuation driver检查点已完成，E2b其余范围仍须战略总对话授权
+- 设计或审核`.movix`产品文件、Qt产品壳、主题、素材区、Timeline playhead/缩略图、画布预览、原子保存、relink/recovery及Windows/Linux开发兼容边界：`docs/architecture/MOVIX_V2_V0_12_PLAN.md`；E1b私有handoff、E2a Timeline观察信号、E2b1私有interaction adapter、E2b2a私有QAction registry、E2b2b私有dispatch bridge、E2b2c1 typed dialog/reinvoke foundation、E2b2c2 native typed dialog adapter与E2b2d1 Router token continuation driver检查点已完成；E2b2d2a shell effect契约仅完成设计，E2b其余范围仍须战略总对话授权
 - 讨论平台边界或未来原生 Core：`docs/architecture/MOVIX_V2_PORTABILITY_STRATEGY.md`
 - 讨论产品方向：`docs/product/MOVIX_V2_PRODUCT.md`
 
