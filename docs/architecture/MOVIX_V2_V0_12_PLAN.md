@@ -3,7 +3,7 @@
 ## 1. 文档状态
 
 - 状态：设计已于 2026-07-17 经战略总对话确认。
-- 当前实施状态：D2b2d3已完成，23项Router API已一次性公开，`movix.app.__all__`为105个唯一名称。E1b、E2a至E2b2d2c2b私有foundation已完成，c2b native port已实现；E2b2d2c3a保留独立Panel/theme owner、Welcome/Editor页面seam、私有Product Shell/QMainWindow一次性bind、唯一interaction observation与terminal completion后teardown的设计，E2b2d2c3b已落实其中的私有Shell结构、两页seam、Media/Export窄owner和close bind foundation，E2b2d2c3c1已完成私有semantic theme契约设计，E2b2d2c3c2已完成私有owner与最小token application实现，E2b2d2c3d1已实现私有Menu/Toolbar Command Surface，E2b2d2c3e1已完成最小Canvas / Export composition boundary契约设计。Canvas Python foundation、private adapter、runtime export binding、ExportPanel产品迁移和产品composition尚未实现。当前全量自动测试为2112 passed、0 skipped；`movix.ui.qt.__all__`为20项唯一名称；当前没有真实product composition或正式产品入口，不创建或要求运行临时人工harness，菜单、工具栏与快捷键人工产品验收延期至首次真实产品入口接线；Light/Dark可读性、不同DPI和真实产品布局仍是未人工确认风险，E、v0.12.2与v0.12仍未完成。
+- 当前实施状态：D2b2d3已完成，23项Router API已一次性公开，`movix.app.__all__`为105个唯一名称。E1b、E2a至E2b2d2c2b私有foundation已完成，c2b native port已实现；E2b2d2c3a保留独立Panel/theme owner、Welcome/Editor页面seam、私有Product Shell/QMainWindow一次性bind、唯一interaction observation与terminal completion后teardown的设计，E2b2d2c3b已落实其中的私有Shell结构、两页seam、Media/Export窄owner和close bind foundation，E2b2d2c3c1已完成私有semantic theme契约设计，E2b2d2c3c2已完成私有owner与最小token application实现，E2b2d2c3d1已实现私有Menu/Toolbar Command Surface，E2b2d2c3e1已完成最小Canvas / Export composition boundary契约设计，E2b2d2c3e2a已在`src/movix/app/_canvas_session.py`实现纯Python private Canvas session foundation，并由`tests/app/test_canvas_session.py`覆盖。private adapter、runtime export binding、ExportPanel产品迁移和产品composition尚未实现。当前全量自动测试为2140 passed、0 skipped；`movix.ui.qt.__all__`为20项唯一名称；当前没有真实product composition或正式产品入口，不创建或要求运行临时人工harness，菜单、工具栏与快捷键人工产品验收延期至首次真实产品入口接线；Light/Dark可读性、不同DPI和真实产品布局仍是未人工确认风险，E、v0.12.2与v0.12仍未完成。
 - 前置状态：v0.1–v0.11 均已完成；v0.11.3 与 v0.11 已于 2026-07-16 完成自动、真实导出和 Windows 交互人工验收。
 - 阶段重划：v0.12 不承担正式发布、安装包、签名、升级渠道、受控发行 runtime 或发布法律审批。上述内容整体延后到用户明确决定正式发布时的独立阶段。
 - 真实来源：产品与架构边界以当前 Product/Architecture 文档及 ADR 为准；公开格式和行为以长期契约与契约测试为准；当前实现以代码与测试结果为准；当前阶段状态以 `docs/PROJECT_CONTEXT.md` 为准。
@@ -554,7 +554,7 @@ Export Panel 关闭时，Preview 占据其空间；关闭 Panel 只隐藏任务�
 | Media Panel | Asset 列表、名称/时长/缩略图/online 状态、stream 确认、Add to Timeline、Relink 入口 | 不做文件夹/标签/搜索/代理，不成为 Asset 数据源，不提供删除资产 | 骨架 v0.12.2；真实导入/thumbnail/Add 在 v0.12.3；Relink 在 v0.12.4 |
 | Preview | 单一 Timeline program preview、canvas preset、transport、时间读数、局部错误/重试 | 不是 source monitor；素材选择不切换 source preview；不计算 source time、PTS、sample 或 fit 参数 | 复用 A/V preview 于 v0.12.2；canvas-aware 在 v0.12.3 |
 | Timeline | 标尺、playhead、Track/Clip、关联选择和受限硬切编辑、水平滚动/缩放 | 不持有 Project，不提供效果/转场/波形/关键帧/任意工具模式 | 既有编辑嵌入 v0.12.2；playhead/thumbnail/zoom 完成于 v0.12.3 |
-| Auxiliary Export | Canvas selection intent、Router target transaction、真实coordinator的progress/cancel/retry/open output投影与结构化恢复建议 | 不构造 ExportPlan、不持有 codec/provider/Canvas/export job 真相、不形成队列，也不走legacy direct-start | E2b2d2c3e1仅完成最小边界设计；后续v0.12.2独立批次产品化嵌入 |
+| Auxiliary Export | Canvas selection intent、Router target transaction、真实coordinator的progress/cancel/retry/open output投影与结构化恢复建议 | 不构造 ExportPlan、不持有 codec/provider/Canvas/export job 真相、不形成队列，也不走legacy direct-start | E2b2d2c3e1完成最小边界设计，E2b2d2c3e2a完成首个纯Python Canvas state批次；后续v0.12.2独立批次产品化嵌入 |
 | Status Bar | 短期普通反馈、document/task 摘要、position/zoom/canvas | 不显示长 traceback，不代替可操作错误 Panel | v0.12.2 |
 | Future Inspector | 未来呈现 selection 对应的已契约属性 | v0.12 不显示、不编辑任何属性、不建立插件接口 | 仅设计保留位置，无实现阶段 |
 | Diagnostics | 本地只读诊断、复制摘要、打开日志目录 | 不默认包含完整路径/Project/媒体内容，不远程上报 | v0.12.4 独立 modeless window |
@@ -630,7 +630,7 @@ Global Toolbar 只放 `New / Open / Import | Undo / Redo | Save | Export`。所�
 | Import Media | File / 是 | `Ctrl+I` | active、未 saving；probe/commit active 时禁用并显示“正在导入” | **缺口** batch probe/import intent | confirm 后 P+D；默认不进 H |
 | Add to Timeline | Media local / 否 | 无 | 单一 Asset、有已确认 stream、无 active drag/save | **缺口** `AddAssetToTimelineIntent` | 一次原子 P+H+D，linked pair append |
 | Relink Media | Media local / 否 | 无 | offline Asset 且 v0.12.4 validator 可用 | **缺口** strict relink intent | 成功 P+D；失败全不变 |
-| Export MP4 | File / 是 | `Ctrl+E` | active、Timeline 非空、Canvas session已显式选择、无 active job | E2b2d2c3e1已锁定Canvas intent -> app truth -> Router -> private adapter -> coordinator；实现尚缺 | 新 J；不改 P/H/D |
+| Export MP4 | File / 是 | `Ctrl+E` | active、Timeline 非空、Canvas session已显式选择、无 active job | E2b2d2c3e1已锁定Canvas intent -> app truth -> Router -> private adapter -> coordinator，E2b2d2c3e2a已实现其中Canvas state；adapter及产品接线仍缺 | 新 J；不改 P/H/D |
 | Exit | File / 否 | 系统 `Alt+F4`；Linux 可显示 `Ctrl+Q` | 无 blocking modal；dirty/export 走统一 close gate | Batch C2b已有纯app `exit_application()`/continuation；Qt dialog与window intent仍缺 | 不改工程；协作close worker，terminal后提交CLOSED |
 | Undo | Edit / 是 | `Ctrl+Z` | Timeline focus、`can_undo`、无 drag/save；文本控件优先自己的 undo | 已有 `TimelineEditCoordinator.undo()` | P+H+D；刷新 preview |
 | Redo | Edit / 是 | `Ctrl+Shift+Z`；Windows 接受 `Ctrl+Y` alias | 同 Undo，需 `can_redo` | 已有 `redo()` | P+H+D；刷新 preview |
@@ -978,7 +978,7 @@ E0/E0b完成只读复核：New/Open 直接 terminal 会在 Router 返回前形�
 
 E1b 已完成 private context provider/runtime bundle、任一 fresh READY resolve（普通 snapshot、Snapshot A 或 Snapshot C）的受限惰性物化、同 session coordinator identity、私有一次性 preview binding seam、纯 Python 测试以及 public API/禁止依赖回归。E1b 没有实现 Qt、真实 preview/export factory、private `CommandExportPort` adapter、QAction/dialog/result driver、composition root、QMainWindow、CanvasSessionState 或 continuation timer。
 
-E1b 自动测试已验证普通 `router.snapshot()` 首次 READY 物化、Snapshot A/直接 terminal Snapshot C、DOCUMENT_SWITCH terminal、Close/Exit terminal 的 bundle时序与owner identity；同session memoization、新session替换、SAVING中coordinator/preview/export identity稳定、保存回READY复用与partial-close保留；staged failure、stale attach、binding违约与清理边界；以及`movix.app.__all__`仍为105项唯一、公共签名不变、app不新增Qt/PySide6/PyAV/具体export依赖。该检查点当时保留的Qt continuation timer已由E2b2d1在第11.2.11节独立完成；E2b2d2c3e1随后只完成最小Canvas / Export composition boundary设计，具体foundation和adapter仍须按第11.2.13g的独立批次实现，其他后续能力必须返回战略总对话重新拆分和授权。
+E1b 自动测试已验证普通 `router.snapshot()` 首次 READY 物化、Snapshot A/直接 terminal Snapshot C、DOCUMENT_SWITCH terminal、Close/Exit terminal 的 bundle时序与owner identity；同session memoization、新session替换、SAVING中coordinator/preview/export identity稳定、保存回READY复用与partial-close保留；staged failure、stale attach、binding违约与清理边界；以及`movix.app.__all__`仍为105项唯一、公共签名不变、app不新增Qt/PySide6/PyAV/具体export依赖。该检查点当时保留的Qt continuation timer已由E2b2d1在第11.2.11节独立完成；E2b2d2c3e1随后完成最小Canvas / Export composition boundary设计，E2b2d2c3e2a已按第11.2.13g完成首个纯Python foundation批次，adapter及其他后续能力仍须返回战略总对话重新拆分和授权。
 
 #### 11.2.5 E2a：Timeline Interaction Observation Signals（已完成）
 
@@ -1176,12 +1176,12 @@ Router返回的READY只是一项候选触发。composition必须先重新读取�
 
 后续实现必须分为四个彼此独立的批次，不能合并：
 
-1. **纯Python private Canvas session foundation**：只实现app-owned state、严格横/竖identity、READY/Save/New/Open/Close/Exit生命周期和stale隔离；无Qt、export、Project JSON、history或公开API。
+1. **纯Python private Canvas session foundation（E2b2d2c3e2a，已完成）**：`src/movix/app/_canvas_session.py`只实现app-owned state、严格横/竖identity、READY/Save/New/Open/Close/Exit生命周期和stale隔离；`tests/app/test_canvas_session.py`覆盖其契约；无Qt、export、Project JSON、history或公开API。
 2. **private `CommandExportPort` adapter与runtime export binding**：实现唯一mapping、coordinator observation/error mapping、adapter/child区分、staged attach和bundle一次性preview/export binding；无Panel、QComboBox或产品入口。
 3. **Qt Canvas selection / ExportPanel product action adapter**：Canvas控件只提交semantic intent；隐藏legacy Browse，target字段只读投影，Start/Cancel/Retry/Open Output复用registry QAction与Router/dialog transaction；不实例化`QtExportController`，不创建第二callback bus。
 4. **Product composition root、真实runtime factory、页面切换和teardown**：组装实际Canvas/preview/export runtime、existing result chain、页面状态与DocumentSession terminal teardown；这是首次真实产品入口，才安排对应真实窗口人工验收。
 
-本批只更新契约，不修改Python、Qt、测试、`__init__.py`或公共API；未运行pytest。E2b2d2c3d1保持已完成，E2b2d2c3e1只完成最小设计，E、v0.12.2和v0.12仍未完成，尚未进入或完成v0.12.3。当前没有本批可人工触达的新路径，手动测试跳过。
+E2b2d2c3e1仅更新契约、未修改Python或测试的历史事实保持。E2b2d2c3e2a现已完成第一个独立实施批：未修改`__init__.py`或任何公共API，未接入DocumentSession、interaction provider、Router、private adapter、runtime bundle、Qt或产品composition；后三个批次仍未实现。该批定向测试为28 passed、指定app回归组合为1036 passed、全量自动测试为2140 passed，均为0 skipped、退出码0。E、v0.12.2和v0.12仍未完成，尚未进入或完成v0.12.3。当前没有本批可人工触达的新路径，手动测试跳过。
 
 ### 11.3 v0.12.3 素材区、Timeline playhead、缩略图与画布预览
 
@@ -1308,4 +1308,4 @@ v0.12 的总边界是桌面产品 UI、工程生命周期和错误恢复，不�
 6. Windows/Linux 保持同一平台无关语义并完成开发兼容验证，但不做安装包或正式支持声明。
 7. 转场、特效、关键帧、通用 render graph、插件系统和 QML 均不属于 v0.12。
 8. 正式发布所需的系统版本、渠道、installer、签名、PySide6 许可和受控媒体 runtime 全部延后。
-9. 当前实施事实：D2b2d3已完成，23项Router API已一次性公开，`movix.app.__all__`为105个唯一名称；E2b2d2c2b私有native port与E2b2d2c3b私有Product Shell/Panel owners/close bind foundation均已实现；E2b2d2c3c1完成契约设计，E2b2d2c3c2已实现私有semantic theme owner与最小token application，E2b2d2c3d1已实现私有Menu/Toolbar Command Surface，E2b2d2c3e1已完成最小Canvas / Export composition boundary设计。Canvas Python foundation、private `CommandExportPort` adapter、runtime export binding、ExportPanel产品迁移、产品composition、真实result驱动页面切换、产品默认主题/QSettings、feedback/status和teardown仍须逐批明确授权；全量自动测试为2112 passed、0 skipped，`movix.ui.qt.__all__`为20项唯一名称；当前没有真实product composition或正式产品入口，不创建或要求运行临时人工harness，菜单、工具栏与快捷键人工产品验收延期至首次真实产品入口接线；Light/Dark可读性、不同DPI和真实产品布局仍是未人工确认风险。E、v0.12.2与v0.12未完成，尚未进入或完成v0.12.3。
+9. 当前实施事实：D2b2d3已完成，23项Router API已一次性公开，`movix.app.__all__`为105个唯一名称；E2b2d2c2b私有native port与E2b2d2c3b私有Product Shell/Panel owners/close bind foundation均已实现；E2b2d2c3c1完成契约设计，E2b2d2c3c2已实现私有semantic theme owner与最小token application，E2b2d2c3d1已实现私有Menu/Toolbar Command Surface，E2b2d2c3e1已完成最小Canvas / Export composition boundary设计，E2b2d2c3e2a已在`src/movix/app/_canvas_session.py`完成私有Canvas state并由`tests/app/test_canvas_session.py`覆盖。private `CommandExportPort` adapter、runtime export binding、ExportPanel产品迁移、产品composition、真实result驱动页面切换、产品默认主题/QSettings、feedback/status和teardown仍须逐批明确授权；全量自动测试为2140 passed、0 skipped，`movix.ui.qt.__all__`为20项唯一名称；当前没有真实product composition或正式产品入口，不创建或要求运行临时人工harness，菜单、工具栏与快捷键人工产品验收延期至首次真实产品入口接线；Light/Dark可读性、不同DPI和真实产品布局仍是未人工确认风险。E、v0.12.2与v0.12未完成，尚未进入或完成v0.12.3。
