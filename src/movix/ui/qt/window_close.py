@@ -59,6 +59,13 @@ class _QtWindowCloseController:
         self._window_destroyed_slot = self._on_window_destroyed
         window.destroyed.connect(self._window_destroyed_slot)
 
+    def is_bound_to(self, window: QMainWindow) -> bool:
+        """Return whether this controller was constructed for this exact window."""
+
+        if not isinstance(window, QMainWindow):
+            raise TypeError("window must be a QMainWindow")
+        return window is self._window
+
     def handle_close_event(self, window: QMainWindow, event: QCloseEvent) -> None:
         """Handle the bound window's QMainWindow.closeEvent delegation."""
 

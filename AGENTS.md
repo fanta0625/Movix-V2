@@ -331,6 +331,31 @@ Simple Plan Compiler 输出
 
 Agent 不应把 offscreen 测试通过等同于 UI 已完成。
 
+### 私有 foundation 的人工验收延期
+
+当一次 Qt/UI 改动同时满足以下全部条件时：
+
+```text
+1. 改动仅为私有 foundation，尚未接入真实产品入口；
+2. 现有可运行 example 不会经过该改动路径；
+3. 相关真实 PySide6 offscreen 测试和回归测试均已通过。
+```
+
+不得为此创建临时验证窗口、临时人工 harness，也不得运行不经过改动路径的形式化 smoke。人工产品验收必须明确延期至首次接入真实 `QMainWindow`、composition 或产品入口的批次；交付中必须说明尚未完成人工产品验收及遗留风险。
+
+一旦改动接入以下任一真实产品路径，仍必须安排针对性人工测试：
+
+```text
+可见 Widget 或布局
+menu、toolbar、shortcut
+native dialog 产品接线
+主题和视觉状态
+composition root
+continuation 期间窗口响应
+产品 QMainWindow.closeEvent
+真实产品窗口生命周期
+```
+
 UI 任务完成时，最终回复必须包含：
 
 ```text
@@ -339,6 +364,8 @@ UI 任务完成时，最终回复必须包含：
 建议用户运行的手动命令
 需要手动检查的交互清单
 ```
+
+满足上述“私有 foundation 的人工验收延期”条件时，手动命令和交互清单应改为明确说明“当前没有真实产品路径可验收，人工验收延期至首次真实入口接线”，不得虚构临时验收命令。
 
 如果手动测试发现视觉或交互问题，不应进入下一阶段，应先作为当前阶段 bugfix 处理。
 

@@ -1075,6 +1075,16 @@ driver固定接在E2b2d1下游，透明转发非effect result；七类`EFFECT_RE
 
 本批自动测试基线保持为：新增测试16 passed、Qt命令链213 passed、全量2022 passed、0 skipped、退出码0。用户已于2026-07-22使用该私有foundation的临时真实Qt验证窗口完成针对性人工验收：标题栏和Alt+F4均保持窗口可见并增加普通exit请求，重复普通关闭不去重，terminal按钮输出`(True, False)`且不增加普通exit请求并正常关闭窗口，控制台无traceback、线程警告或退出挂起。本批不声明native shell effects、`_QtNativeCommandShellEffectPort`、真实Panel/theme/About/Open Output owner、产品QMainWindow/closeEvent接线、post-effect refresh/completion、composition teardown、E、v0.12.2或v0.12完成；这些能力仍未实现。
 
+#### 11.2.13b E2b2d2c2b：私有 Native Qt Shell Effect Port（实现与自动测试完成；人工产品验收延期）
+
+本批新增私有`command_shell_port.py`与39项PySide6 offscreen测试，不改既有shell driver、window-close controller、Router、DocumentSession、产品`QMainWindow`、`closeEvent`、composition或任何公共`__all__`；`movix.app.__all__`继续为105项唯一名称，`movix.ui.qt.__all__`继续为20项唯一名称。`_QtNativeCommandShellEffectPort`实现七个既有typed effect方法，仅委托Media/Export/semantic-theme窄owner、native About、平台Open Output和既有terminal-close controller。owner严格True/False、协议违约及unknown异常边界、About的modal/focus、绝对Path到`QUrl.fromLocalFile()`/`QDesktopServices.openUrl()`映射、port close和expected failure均已自动覆盖。
+
+controller新增私有只读`is_bound_to(window)`，只比较构造时绑定的精确同一`QMainWindow`。native port构造时通过该窄查询强制window/controller identity一致；任何错配均以`ValueError`在副作用前拒绝，不直接读取controller私有字段，也不改变既有close/capability行为。
+
+测试用集成使用真实既有shell driver、bridge、registry、continuation driver、native port、controller、`QMainWindow`和`QCloseEvent`确认owner先提交观察，随后读取fresh snapshot并投影registry，最后发送completion；expected failure不重放effect且只完成一次。terminal effect消费controller capability关闭测试窗口后，仍在无`WA_DeleteOnClose`、无teardown的条件下完成post-effect refresh/registry/completion。没有第二effect executor、timer、thread、自动重试或普通exit重派发。
+
+本批仍未实现真实Panel/theme owner、产品`QMainWindow`或`closeEvent`接线、composition、feedback/status、pipeline teardown、`export.start`、Canvas或任何产品runtime factory。本批尚无真实产品入口，按当前协作规则不创建临时人工harness；About、focus、系统Open Output、terminal及真实owner的人工验收延期至产品`QMainWindow`/composition接线批次。不能声明E、v0.12.2或v0.12完成。
+
 ### 11.3 v0.12.3 素材区、Timeline playhead、缩略图与画布预览
 
 前置门槛：产品 shell 和工程生命周期通过自动测试与真实窗口 smoke；v0.12.3 获单独授权。

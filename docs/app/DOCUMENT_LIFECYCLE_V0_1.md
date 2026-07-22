@@ -779,6 +779,14 @@ controller构造时只绑定一个当前QMainWindow和该窄request port；未�
 
 `tests/ui/test_qt_window_close.py`的16项PySide6 offscreen测试已实际覆盖上述普通/terminal QCloseEvent顺序、adapter、撤销、异常、窗口绑定、reentrant和`__all__`不变；Qt命令链为213 passed，全量为2022 passed、0 skipped、退出码0。用户已于2026-07-22在使用该私有foundation的临时真实Qt验证窗口中确认：标题栏、Alt+F4和重复普通关闭均保持窗口可见且每次增加普通exit请求；terminal按钮输出`(True, False)`、不增加普通exit请求并正常关闭窗口；控制台无traceback、线程警告或退出挂起。这不等于产品QMainWindow、产品`closeEvent`接线、native port、真实Panel/theme/About/Open Output owner、shell driver的post-close refresh/completion或composition teardown验收；它们仍未实现。不得据此声明native shell effect、E、v0.12.2或v0.12完成。
 
+#### 10.3.11 E2b2d2c2b 私有 Native Qt Shell Effect Port（实现与自动测试完成；人工产品验收延期）
+
+本批新增私有`command_shell_port.py`，以当前`QMainWindow`、三个窄owner、同一`_QtCommandModalState`和既有`_QtWindowCloseController`实现既有七方法`_QtCommandShellEffectPort`；没有修改driver、controller、Router、DocumentSession、公开API、产品窗口或composition。三个owner严格以`True`表示目标观察已提交并可供后续interaction读取，以`False`表示未提交，非`bool`和未知异常原样暴露。failure code、精确方法形状及About/Open Output语义以[Command Routing §4.6](COMMAND_ROUTING_V0_1.md)为准。
+
+controller新增私有只读`is_bound_to(window)`，只比较构造时的精确window identity。port只通过该窄查询确认controller绑定的正是About parent所属window；任何不匹配均在构造时以`ValueError`拒绝，不读取controller私有字段，也不触发任一窗口关闭或owner副作用。
+
+port只将terminal effect委托给controller，不直接关闭应用，也不在port或`closeEvent`拆除pipeline。真实shell driver与native port/controller的测试集成已验证严格顺序仍为`owner/native effect -> bridge.refresh -> registry fresh snapshot -> effect_finished -> future composition teardown`；terminal关闭测试窗口后仍可完成refresh、registry和completion，窗口没有`WA_DeleteOnClose`。port关闭幂等，且不关闭window、owner、modal state或controller。真实Panel/theme owner、产品`QMainWindow`/`closeEvent`、feedback、composition及teardown仍未实现；本批尚无真实产品入口，按当前协作规则不创建临时人工harness，About、focus、系统Open Output、terminal及真实owner的人工验收延期至产品`QMainWindow`/composition接线批次，不能据此声明E、v0.12.2或v0.12完成。
+
 ### 10.4 CommandReasonCode全集与语义
 
 `CommandReasonCode`成员名与value固定如下，共25项；不得在D1b自行增加code：

@@ -529,6 +529,18 @@ controller的`close()`幂等，只撤销live capability并断开window-destroyed
 
 `continue_pending()`也先取得Snapshot A并执行相同stale比较，但它不是再次触发那个当前可能disabled的global command，因此绝不使用该CommandId的visible/enabled作为continuation授权。stale通过后要求`continuation_id`非空且`payload is None`：缺少token返回`router/command_continuation_invalid`，任一非None payload返回`router/command_payload_invalid`；随后只复核token存在且未完成、CommandId与pending purpose完全匹配，再调用对应的`continue_document_switch()`、`continue_close_project()`或`continue_exit_application()`。unknown、consumed或cross-purpose token返回`router/command_continuation_invalid`且无副作用。stale不消费token，成功terminal后消费；child仍pending时复用同一token。
 
+### 4.6 v0.12.2 E2b2d2c2b：私有 Native Qt Shell Effect Port（实现与自动测试完成；人工产品验收延期）
+
+E2b2d2c2b新增私有`src/movix/ui/qt/command_shell_port.py`与`tests/ui/test_qt_command_shell_port.py`，未修改既有shell driver、window-close controller、Router、DocumentSession、公共导出或产品`QMainWindow`。`_QtNativeCommandShellEffectPort`实现既有七方法，并且只接收构造时注入的当前`QMainWindow`、三个窄owner、既有`_QtCommandModalState`、既有`_QtWindowCloseController`；`_QtMediaPanelOwner.set_media_panel_expanded(bool) -> bool`、`_QtExportPanelOwner.set_export_panel_visible(bool) -> bool`、`_QtSemanticThemeOwner.activate_light()/activate_dark() -> bool`均为唯一owner方法。所有这些名称继续保持私有，`movix.app.__all__`为105项唯一名称，`movix.ui.qt.__all__`为20项唯一名称。
+
+controller另有私有只读`is_bound_to(window: QMainWindow) -> bool`，只比较其构造时绑定的精确同一window实例；port构造时必须取得严格`True`，否则以`ValueError`拒绝，绝不读取controller的私有window字段。该检查不改变close/capability语义、不转移window ownership，也不读取dirty、Router token、session或窗口可见性。
+
+Media、Export、Light与Dark只作一次精确委托：严格`True`返回成功，严格`False`分别映射`media_panel_unavailable`、`export_panel_unavailable`或`theme_activation_failed`；非`bool`为协议违约，未知异常原样传播。该port不创建真实Panel、布局、semantic token、QSS、QPalette、QSettings或业务truth。`show_about()`仅以当前live `QMainWindow`为parent调用`QMessageBox.about(window, "Movix", "桌面优先的视频编辑器")`，在`try/finally`中将同一modal state设为`True -> False`，并复用既有`_QtFocusRestoration`；port关闭或窗口销毁时返回`about_unavailable`。`open_output()`只接受绝对`Path`，精确调用`QUrl.fromLocalFile(str(output_path))`和`QDesktopServices.openUrl()`，严格`False`映射`output_open_failed`，不检查、读取或修改目标文件。`close_application()`只委托已注入controller的`request_terminal_close()`，严格`False`映射`terminal_close_unavailable`；不直接调用window、应用退出或pipeline teardown。
+
+port的`close()`幂等，关闭后七方法只对合法输入返回各自稳定expected failure且不再访问owner、About、平台打开或terminal controller；关闭port不关闭window、owner、modal state或controller。窗口销毁后About与terminal路径同样不产生native副作用。测试使用真实既有`_QtCommandShellEffectDriver`、bridge、registry、continuation driver、native port、controller、`QMainWindow`与`QCloseEvent`验证：owner先提交观察，随后fresh `bridge.refresh()`和registry投影，最后才发completion；expected failure也只刷新并完成一次，原effect不下游转发。terminal effect消费controller capability关闭测试窗口后，窗口未使用`WA_DeleteOnClose`，post-effect refresh、registry和completion仍在任何teardown之前完成。没有新增第二effect executor、timer、thread、自动重试或effect replay。
+
+新增identity回归后，相关PySide6 offscreen测试已覆盖上述私有边界、matching/mismatched window-controller及其零副作用；真实Panel/theme owner、产品`QMainWindow`/`closeEvent`接线、composition、feedback/status、teardown与产品路径均未实现。本批尚无真实产品入口，按当前协作规则不创建临时人工harness；About、focus、系统Open Output、terminal及真实owner的人工验收延期至产品`QMainWindow`/composition接线批次。这不声明E、v0.12.2或v0.12完成。
+
 ## 5. 统一结果、错误与pending语义
 
 router内部结构化映射固定为：

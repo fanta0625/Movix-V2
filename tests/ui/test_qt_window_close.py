@@ -205,6 +205,25 @@ def test_controller_validates_window_and_exit_request_port_boundaries(
         )
 
 
+def test_controller_binding_identity_is_read_only_and_requires_a_qmainwindow(
+    make_window: Any,
+) -> None:
+    first_port = _RecordingExitRequestPort()
+    first_window, controller = make_window(first_port)
+    second_port = _RecordingExitRequestPort()
+    second_window, _second_controller = make_window(second_port)
+
+    assert controller.is_bound_to(first_window) is True
+    assert controller.is_bound_to(second_window) is False
+    with pytest.raises(TypeError, match="window must be a QMainWindow"):
+        controller.is_bound_to(object())
+
+    assert first_window.close_calls == 0
+    assert second_window.close_calls == 0
+    assert first_port.calls == 0
+    assert second_port.calls == 0
+
+
 def test_normal_close_event_ignores_before_request_and_keeps_window_visible(
     make_window: Any,
     qt_app: Any,
