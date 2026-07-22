@@ -109,6 +109,10 @@ def test_product_shell_is_private_qmainwindow_with_locked_window_sizes(
     assert not window.testAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
     assert window._menu_bar_host is window.menuBar()
     assert window._global_toolbar_host.actions() == []
+    assert window._command_surface_hosts() == (
+        window._menu_bar_host,
+        window._global_toolbar_host,
+    )
     assert window._global_toolbar_host.isMovable() is False
     assert window._global_toolbar_host.isFloatable() is False
     assert (

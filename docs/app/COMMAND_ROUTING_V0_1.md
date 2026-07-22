@@ -3,7 +3,7 @@
 ## 1. 文档状态、范围与真实来源
 
 - 契约版本：`movix.command_routing.v0.1`。
-- 当前状态：D2b2d3已完成，23项Router API已一次性公开，`movix.app.__all__`为105个唯一名称。E1b、E2a至E2b2d2c2b既有私有foundation已完成；E2b2d2c3a保留Product Shell契约设计，E2b2d2c3b已实现私有Product Shell、Welcome/Editor页面seam、Media/Export窄owner和QMainWindow一次性controller bind foundation；E2b2d2c3c1已完成私有semantic theme契约设计，E2b2d2c3c2已完成私有owner、token application与rollback实现。产品composition、真实结果驱动页面切换、产品默认主题/QSettings、menu/toolbar、feedback/status和teardown仍未实现。当前全量自动测试为2105 passed、0 skipped；`movix.ui.qt.__all__`为20项唯一名称；当前没有真实product composition或正式产品入口，不创建或要求运行临时人工harness，semantic theme视觉人工验收延期至首次真实产品入口接线；Light/Dark可读性、不同DPI和真实产品布局仍是未人工确认风险，E、v0.12.2与v0.12仍未完成。
+- 当前状态：D2b2d3已完成，23项Router API已一次性公开，`movix.app.__all__`为105个唯一名称。E1b、E2a至E2b2d2c2b既有私有foundation已完成；E2b2d2c3a保留Product Shell契约设计，E2b2d2c3b已实现私有Product Shell、Welcome/Editor页面seam、Media/Export窄owner和QMainWindow一次性controller bind foundation；E2b2d2c3c1已完成私有semantic theme契约设计，E2b2d2c3c2已完成私有owner、token application与rollback实现，E2b2d2c3d1已实现私有Menu/Toolbar Command Surface。产品composition、真实结果驱动页面切换、产品默认主题/QSettings、feedback/status和teardown仍未实现。当前全量自动测试为2112 passed、0 skipped；`movix.ui.qt.__all__`为20项唯一名称；当前没有真实product composition或正式产品入口，不创建或要求运行临时人工harness，菜单、工具栏与快捷键人工产品验收延期至首次真实产品入口接线；Light/Dark可读性、不同DPI和真实产品布局仍是未人工确认风险，E、v0.12.2与v0.12仍未完成。
 - 计划owner module：`src/movix/app/command_router.py`。
 - 当前公共入口为105项唯一`movix.app`名称；第2节锁定的23个Command Router名称已经在D2b2d3一次性加入API地图与`movix.app.__all__`，其他private kernel仍不得登记。
 - D2b1至D2b2d1完成foundation、fresh A/B/C runtime、既有route与DOCUMENT_SWITCH/CLOSE_PROJECT continuation；D2b2d2a增加`application.exit`普通dispatch与EXIT_APPLICATION token安装，D2b2d2b完成Exit continuation，D2b2d3完成最终审计与公共提交。三类continuation继续复用唯一私有record/registry/used-token集合及既有gate/correlation helper；child pending复用原token，只有READY/NO_DOCUMENT/CLOSED合法terminal消费live record，所有协议失败均不提前消费。本文可以据此声明D2b2d、完整D2b2c、D2b2与D2完成，但不能声称完整`DocumentSession`、Qt产品壳、shell effect实际执行或v0.12.2已经完成。
@@ -660,6 +660,16 @@ Product Shell只托管既有Widget，不拥有theme mode或token；Timeline/Prev
 
 `tests/ui/test_qt_semantic_theme.py`现以真实PySide6 offscreen覆盖两表闭合、实际小字号文字组合的内部4.5:1对比回归、显式初始值、幂等、严格False、跨线程/协议异常、完整palette/QSS、每一步失败逆序回滚、Scene/Preview原地更新与视频pixmap不变；同一文件还用同一真实owner定向注入native port和fresh interaction adapter，确认提交后的getter投影与不直写QAction。`test_qt_timeline_viewer.py`、`test_qt_preview.py`和`test_timeline_view_model.py`回归证明既有交互、构造兼容及`ClipView.color`/`_clip_color()`输出不变。当前没有真实product composition或正式产品入口，不创建或要求运行临时人工harness；semantic theme视觉人工验收延期至首次真实产品入口接线，Light/Dark可读性、不同DPI和真实产品布局仍是未人工确认风险。这些后续接线不在本批声明完成。
 
+### 4.10 v0.12.2 E2b2d2c3d1：Private Product Menu / Toolbar Command Surface Foundation（实现与自动测试完成；人工产品验收延期）
+
+`src/movix/ui/qt/product_commands.py`新增私有`_QtProductCommandSurface`。它一次接收既有`_QtProductShellWindow`和既有`_QtCommandActionRegistry`；Shell仅经私有`_command_surface_hosts()`给出自身既定的Menu Bar与Global Toolbar host。surface只把`registry.action_for(CommandId)`返回的同一`QAction`引用加入QMenu/QToolBar，绝不创建平行命令QAction、`QShortcut`、`QActionGroup`、trigger callback、Router invocation或第二条dispatch链。registry继续是所有命令QAction的parent和唯一状态投影owner。
+
+当前真实矩阵固定为：File含New、Open、Close、分隔、Save、Save As、分隔、Export MP4、分隔、Exit；Edit含Undo、Redo、分隔、Split、Delete；View含Media Panel、分隔、Theme子菜单（Light、Dark）；Playback含Play/Pause、Go to Beginning；Help含About。Global Toolbar只含New、Open、分隔、Undo、Redo、分隔、Save、分隔、Export MP4。Toolbar继续复用Shell的同一host，因此保持不可移动、不可浮动且只允许顶部区域。
+
+总体线框中的Import尚没有`media.import` CommandId；本批明确不显示Import，也不显示Open Recent、zoom、frame-step、Preferences、Diagnostics、Open Log Folder、Relink、Properties或任何Canvas入口。`PLAYBACK_RETRY`和`EXPORT_START/CANCEL/RETRY/OPEN_OUTPUT`仍只属于局部Preview/Export surface，不进入全局菜单或Toolbar。Light/Dark不使用额外`QActionGroup`，checked继续只来自fresh registry snapshot。
+
+`close()`幂等地移除本surface建立的顶级菜单、submenu/separator/action引用与Toolbar引用；它不关闭或重设registry，不改变registry-owned QAction parent，不关闭window、bridge、Router或任何pipeline，也不触发命令。真实PySide6 offscreen测试覆盖完整菜单/Toolbar顺序、逐对象identity/owner、snapshot属性同步、触发次数、排除入口、Toolbar限制与幂等拆除。当前没有真实product composition或正式产品入口，菜单、工具栏与快捷键人工产品验收延期至首次真实产品入口接线；本批不声明composition、E、v0.12.2或v0.12完成。
+
 ## 5. 统一结果、错误与pending语义
 
 router内部结构化映射固定为：
@@ -789,7 +799,7 @@ token由router在确认owner已经进入pending后用标准库`uuid4().hex`生�
 17. Export job异步pending不创建router continuation，具体export DTO不出现在公共annotation/result；
 18. import graph证明`command_router.py`无Qt/PySide6/PyAV和具体export state/status/receipt依赖。
 
-D2负责invocation/result/payload校验、两次fresh stale gate、owner preflight、固定route、typed dialog/shell effect、错误映射和窄continuation correlation。E2b2a已经落实QAction复用、snapshot/reason投影与纯CommandId notification；E2b2b已经落实私有单次普通dispatch与result snapshot刷新；E2b2c1已落实私有typed dialog/reinvoke transaction foundation、fake/private port、modal projection与fresh普通redispatch；E2b2c2已落实私有native dialog adapter、纯值路径规范化、独立overwrite确认边界与focus恢复；E2b2d1已落实私有三类document token continuation driver、唯一timer与latest snapshot identity；E2b2d2b已落实紧随其后的私有shell driver/typed port、七类mapping、fresh completion与expected failure foundation。E其余仍负责产品composition接线、真实窗口native dialog人工验收、完整result driver其余分支、native shell effect实际执行、disabled shortcut反馈、menu/toolbar、composition root、私有export adapter、实际Panel/theme/About/Open Output/Close Application行为、QMainWindow/closeEvent与真实窗口smoke。D2纯Python不要求窗口smoke。
+D2负责invocation/result/payload校验、两次fresh stale gate、owner preflight、固定route、typed dialog/shell effect、错误映射和窄continuation correlation。E2b2a已经落实QAction复用、snapshot/reason投影与纯CommandId notification；E2b2b已经落实私有单次普通dispatch与result snapshot刷新；E2b2c1已落实私有typed dialog/reinvoke transaction foundation、fake/private port、modal projection与fresh普通redispatch；E2b2c2已落实私有native dialog adapter、纯值路径规范化、独立overwrite确认边界与focus恢复；E2b2d1已落实私有三类document token continuation driver、唯一timer与latest snapshot identity；E2b2d2b已落实紧随其后的私有shell driver/typed port、七类mapping、fresh completion与expected failure foundation；E2b2d2c3d1已落实私有Menu/Toolbar对同一registry QAction的挂载。E其余仍负责产品composition接线、真实窗口native dialog人工验收、完整result driver其余分支、native shell effect实际执行、disabled shortcut反馈、composition root、私有export adapter、实际Panel/theme/About/Open Output/Close Application行为、QMainWindow/closeEvent与真实窗口smoke。D2纯Python不要求窗口smoke。
 
 D2b1已经完成；D2b2的检查点只控制实施长度，不改变最终公开行为。原D2b2b进一步拆为D2b2b1、D2b2b2、D2b2b3，其中D2b2b2又按实施长度拆为D2b2b2a与D2b2b2b；D2b2c1b再拆为D2b2c1b1的New/Open普通dispatch与token安装，以及D2b2c1b2的`continue_pending()`与token生命周期：
 

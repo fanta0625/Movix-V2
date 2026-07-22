@@ -3,7 +3,7 @@
 ## 1. 文档状态
 
 - 状态：设计已于 2026-07-17 经战略总对话确认。
-- 当前实施状态：D2b2d3已完成，23项Router API已一次性公开，`movix.app.__all__`为105个唯一名称。E1b、E2a至E2b2d2c2b私有foundation已完成，c2b native port已实现；E2b2d2c3a保留独立Panel/theme owner、Welcome/Editor页面seam、私有Product Shell/QMainWindow一次性bind、唯一interaction observation与terminal completion后teardown的设计，E2b2d2c3b已落实其中的私有Shell结构、两页seam、Media/Export窄owner和close bind foundation，E2b2d2c3c1已完成私有semantic theme契约设计，E2b2d2c3c2已完成私有owner与最小token application实现。产品composition、产品默认主题/QSettings、menu/toolbar、feedback/status和teardown未实现。当前全量自动测试为2105 passed、0 skipped；`movix.ui.qt.__all__`为20项唯一名称；当前没有真实product composition或正式产品入口，不创建或要求运行临时人工harness，semantic theme视觉人工验收延期至首次真实产品入口接线；Light/Dark可读性、不同DPI和真实产品布局仍是未人工确认风险，E、v0.12.2与v0.12仍未完成。
+- 当前实施状态：D2b2d3已完成，23项Router API已一次性公开，`movix.app.__all__`为105个唯一名称。E1b、E2a至E2b2d2c2b私有foundation已完成，c2b native port已实现；E2b2d2c3a保留独立Panel/theme owner、Welcome/Editor页面seam、私有Product Shell/QMainWindow一次性bind、唯一interaction observation与terminal completion后teardown的设计，E2b2d2c3b已落实其中的私有Shell结构、两页seam、Media/Export窄owner和close bind foundation，E2b2d2c3c1已完成私有semantic theme契约设计，E2b2d2c3c2已完成私有owner与最小token application实现，E2b2d2c3d1已完成私有Menu/Toolbar Command Surface。产品composition、产品默认主题/QSettings、feedback/status和teardown未实现。当前全量自动测试为2112 passed、0 skipped；`movix.ui.qt.__all__`为20项唯一名称；当前没有真实product composition或正式产品入口，不创建或要求运行临时人工harness，菜单、工具栏与快捷键人工产品验收延期至首次真实产品入口接线；Light/Dark可读性、不同DPI和真实产品布局仍是未人工确认风险，E、v0.12.2与v0.12仍未完成。
 - 前置状态：v0.1–v0.11 均已完成；v0.11.3 与 v0.11 已于 2026-07-16 完成自动、真实导出和 Windows 交互人工验收。
 - 阶段重划：v0.12 不承担正式发布、安装包、签名、升级渠道、受控发行 runtime 或发布法律审批。上述内容整体延后到用户明确决定正式发布时的独立阶段。
 - 真实来源：产品与架构边界以当前 Product/Architecture 文档及 ADR 为准；公开格式和行为以长期契约与契约测试为准；当前实现以代码与测试结果为准；当前阶段状态以 `docs/PROJECT_CONTEXT.md` 为准。
@@ -865,7 +865,7 @@ v0.12.1 已完成并经用户审阅接受，满足进入 v0.12.2 纯设计评审
 
 ### 11.2 v0.12.2 产品外壳、主题与工程生命周期
 
-当前状态：实现前设计已于2026-07-17经用户审阅通过，Document lifecycle与command-state见`../app/DOCUMENT_LIFECYCLE_V0_1.md`，Command Router契约见`../app/COMMAND_ROUTING_V0_1.md`；新工程固定`30/1`已确认。Batch A至D2b2d3既有范围保持，D2及23项Router公共提交已完成；E1a 已完成 Session Runtime Owner Handoff 的受限方案 A 契约锁定，E1b已完成受限 private provider/runtime bundle、fresh READY handoff、一次性 preview binding seam 与纯 Python/Router 回归；E2a已完成既有TimelineScene/TimelineView的primary Clip selection与drag-active只读观察信号，E2b1已完成私有Qt interaction adapter，E2b2a已完成私有QAction registry、reason中文投影和revision防陈旧规则，E2b2b已完成私有单次dispatch bridge，E2b2c1已完成fake/private typed dialog、modal与fresh reinvoke transaction foundation，E2b2c2已完成native Qt typed dialog、路径规范化、独立overwrite确认边界与focus恢复，E2b2d1已完成私有单timer Router token continuation driver，E2b2d2b已完成私有shell effect driver/port foundation及39项PySide6 offscreen测试，E2b2d2c3c1已完成私有semantic theme契约设计，E2b2d2c3c2已完成private owner、palette/QSS/Timeline/Preview token接线与rollback实现。E2b其余产品composition接线、完整result driver其余分支、native shell effects、disabled shortcut反馈、menu/toolbar、QMainWindow/closeEvent、composition root、完整DocumentSession和v0.12.2仍未完成；当前没有真实product composition或正式产品入口，不创建或要求运行临时人工harness，semantic theme视觉人工验收延期至首次真实产品入口接线；Light/Dark可读性、不同DPI和真实产品布局仍是未人工确认风险，后续必须返回战略总对话重新拆分和授权。
+当前状态：实现前设计已于2026-07-17经用户审阅通过，Document lifecycle与command-state见`../app/DOCUMENT_LIFECYCLE_V0_1.md`，Command Router契约见`../app/COMMAND_ROUTING_V0_1.md`；新工程固定`30/1`已确认。Batch A至D2b2d3既有范围保持，D2及23项Router公共提交已完成；E1a 已完成 Session Runtime Owner Handoff 的受限方案 A 契约锁定，E1b已完成受限 private provider/runtime bundle、fresh READY handoff、一次性 preview binding seam 与纯 Python/Router 回归；E2a已完成既有TimelineScene/TimelineView的primary Clip selection与drag-active只读观察信号，E2b1已完成私有Qt interaction adapter，E2b2a已完成私有QAction registry、reason中文投影和revision防陈旧规则，E2b2b已完成私有单次dispatch bridge，E2b2c1已完成fake/private typed dialog、modal与fresh reinvoke transaction foundation，E2b2c2已完成native Qt typed dialog、路径规范化、独立overwrite确认边界与focus恢复，E2b2d1已完成私有单timer Router token continuation driver，E2b2d2b已完成私有shell effect driver/port foundation及39项PySide6 offscreen测试，E2b2d2c3c1已完成私有semantic theme契约设计，E2b2d2c3c2已完成private owner、palette/QSS/Timeline/Preview token接线与rollback实现，E2b2d2c3d1已完成私有Menu/Toolbar Command Surface。E2b其余产品composition接线、完整result driver其余分支、native shell effects、disabled shortcut反馈、QMainWindow/closeEvent、composition root、完整DocumentSession和v0.12.2仍未完成；当前没有真实product composition或正式产品入口，不创建或要求运行临时人工harness，菜单、工具栏与快捷键人工产品验收延期至首次真实产品入口接线；Light/Dark可读性、不同DPI和真实产品布局仍是未人工确认风险，后续必须返回战略总对话重新拆分和授权。
 
 #### 11.2.1 实现前设计评审结论
 
@@ -1142,6 +1142,14 @@ E2b2d2c3c1完成设计，E2b2d2c3c2已新增私有`semantic_theme.py`、`tests/u
 
 本批已改变`TimelineScene`和`ReferencePreviewPanel`的可见绘制路径；真实PySide6 6.11.1 offscreen测试和全量自动测试2105 passed、0 skipped、退出码0均已实际执行。当前没有真实product composition或正式产品入口，不创建或要求运行临时人工harness；semantic theme视觉人工验收延期至首次真实产品入口接线。上述4.5:1仅为当前实际小字号组合的内部回归阈值，不构成全面无障碍认证；Light/Dark可读性、不同DPI和真实产品布局仍是未人工确认风险。
 
+#### 11.2.13f E2b2d2c3d1：Private Product Menu / Toolbar Command Surface Foundation（实现与自动测试完成；人工产品验收延期）
+
+本批新增私有`src/movix/ui/qt/product_commands.py`及`tests/ui/test_qt_product_commands.py`，并只在`product_shell.py`新增私有Menu Bar/Global Toolbar host seam。`_QtProductCommandSurface`一次接收同一私有Shell与同一`_QtCommandActionRegistry`，只把`action_for(CommandId)`返回的既有QAction加入菜单和既有Global Toolbar；没有平行QAction、QShortcut、QActionGroup、状态缓存、trigger callback、Router调用或第二条dispatch链。QAction继续由registry parent拥有，visible/enabled/checked/toolTip/statusTip/shortcut继续只由fresh snapshot决定。
+
+当前菜单为File（New、Open、Close、分隔、Save、Save As、分隔、Export MP4、分隔、Exit）、Edit（Undo、Redo、分隔、Split、Delete）、View（Media Panel、分隔、Theme > Light/Dark）、Playback（Play/Pause、Go to Beginning）与Help（About）；Global Toolbar为New、Open、分隔、Undo、Redo、分隔、Save、分隔、Export MP4。它继续使用Shell的同一不可移动、不可浮动、仅顶部区域Toolbar host。总体线框中的Import在本批明确省略：当前没有`media.import` CommandId，不得伪造入口；Open Recent、zoom、frame-step、Preferences、Diagnostics、Open Log Folder、Relink、Properties、未来Canvas，以及局部Preview Retry/Export Start/Cancel/Retry/Open Output也不进入该全局surface。
+
+surface的`close()`幂等移除自己建立的菜单、submenu/separator/action引用和Toolbar引用，但不关闭registry、window、bridge、Router或任何pipeline，不重新parent或删除registry QAction，也不触发命令。真实PySide6 offscreen测试覆盖五个顶级菜单、完整顺序、action identity/owner、snapshot同步、单次触发、排除入口、toolbar限制、幂等close、Shell回归与两个公共`__all__`数量。当前没有真实产品路径可验收，菜单、工具栏与快捷键人工验收延期至首次真实产品入口接线；本批不声明composition、E、v0.12.2或v0.12完成。
+
 ### 11.3 v0.12.3 素材区、Timeline playhead、缩略图与画布预览
 
 前置门槛：产品 shell 和工程生命周期通过自动测试与真实窗口 smoke；v0.12.3 获单独授权。
@@ -1267,4 +1275,4 @@ v0.12 的总边界是桌面产品 UI、工程生命周期和错误恢复，不�
 6. Windows/Linux 保持同一平台无关语义并完成开发兼容验证，但不做安装包或正式支持声明。
 7. 转场、特效、关键帧、通用 render graph、插件系统和 QML 均不属于 v0.12。
 8. 正式发布所需的系统版本、渠道、installer、签名、PySide6 许可和受控媒体 runtime 全部延后。
-9. 当前实施事实：D2b2d3已完成，23项Router API已一次性公开，`movix.app.__all__`为105个唯一名称；E2b2d2c2b私有native port与E2b2d2c3b私有Product Shell/Panel owners/close bind foundation均已实现；E2b2d2c3c1完成契约设计，E2b2d2c3c2已实现私有semantic theme owner与最小token application。产品composition、真实result驱动页面切换、产品默认主题/QSettings、menu/toolbar、feedback/status和teardown仍须逐批明确授权；全量自动测试为2105 passed、0 skipped，`movix.ui.qt.__all__`为20项唯一名称；当前没有真实product composition或正式产品入口，不创建或要求运行临时人工harness，semantic theme视觉人工验收延期至首次真实产品入口接线；Light/Dark可读性、不同DPI和真实产品布局仍是未人工确认风险。Canvas/Export归属仍未决，E、v0.12.2与v0.12未完成。
+9. 当前实施事实：D2b2d3已完成，23项Router API已一次性公开，`movix.app.__all__`为105个唯一名称；E2b2d2c2b私有native port与E2b2d2c3b私有Product Shell/Panel owners/close bind foundation均已实现；E2b2d2c3c1完成契约设计，E2b2d2c3c2已实现私有semantic theme owner与最小token application，E2b2d2c3d1已实现私有Menu/Toolbar Command Surface。产品composition、真实result驱动页面切换、产品默认主题/QSettings、feedback/status和teardown仍须逐批明确授权；全量自动测试为2112 passed、0 skipped，`movix.ui.qt.__all__`为20项唯一名称；当前没有真实product composition或正式产品入口，不创建或要求运行临时人工harness，菜单、工具栏与快捷键人工产品验收延期至首次真实产品入口接线；Light/Dark可读性、不同DPI和真实产品布局仍是未人工确认风险。Canvas/Export归属仍未决，E、v0.12.2与v0.12未完成。

@@ -4,7 +4,7 @@
 
 - 契约版本：`movix.document_lifecycle.v0.1`。
 - 设计阶段：Movix v2 v0.12.2 实现前设计评审。
-- 当前状态：D2b2d3已完成，23项Router API已一次性公开，`movix.app.__all__`为105个唯一名称。E1b、E2a至E2b2d2c2b既有私有foundation已完成；E2b2d2c3a保留Product Shell/close seam设计，E2b2d2c3b已实现私有Widget结构、Welcome/Editor页面seam、Media/Export窄owner与一次性controller bind foundation；E2b2d2c3c1已完成私有semantic theme契约设计，E2b2d2c3c2已完成私有owner、token application及失败回滚实现。产品composition、真实结果驱动页面切换、产品默认主题/QSettings、menu/toolbar、feedback/status和teardown仍未实现。当前全量自动测试为2105 passed、0 skipped；`movix.ui.qt.__all__`为20项唯一名称；当前没有真实product composition或正式产品入口，不创建或要求运行临时人工harness，semantic theme视觉人工验收延期至首次真实产品入口接线；Light/Dark可读性、不同DPI和真实产品布局仍是未人工确认风险，E、v0.12.2与v0.12仍未完成。
+- 当前状态：D2b2d3已完成，23项Router API已一次性公开，`movix.app.__all__`为105个唯一名称。E1b、E2a至E2b2d2c2b既有私有foundation已完成；E2b2d2c3a保留Product Shell/close seam设计，E2b2d2c3b已实现私有Widget结构、Welcome/Editor页面seam、Media/Export窄owner与一次性controller bind foundation；E2b2d2c3c1已完成私有semantic theme契约设计，E2b2d2c3c2已完成私有owner、token application及失败回滚实现，E2b2d2c3d1已实现私有Menu/Toolbar Command Surface。产品composition、真实结果驱动页面切换、产品默认主题/QSettings、feedback/status和teardown仍未实现。当前全量自动测试为2112 passed、0 skipped；`movix.ui.qt.__all__`为20项唯一名称；当前没有真实product composition或正式产品入口，不创建或要求运行临时人工harness，菜单、工具栏与快捷键人工产品验收延期至首次真实产品入口接线；Light/Dark可读性、不同DPI和真实产品布局仍是未人工确认风险，E、v0.12.2与v0.12仍未完成。
 - 公共入口：`movix.app`；storage实际类型见第7.1节，Batch B1/B2a/B2b/C1/C2a/C2b/C2c1实际生命周期类型和方法见第4、8.2至8.6、9节，C2c2没有新增公开类型或方法，D1b的10个command-state公开类型见第10节。Command Routing契约第2节列出的23项Router API已一次性公开，`movix.app.__all__`当前为105个唯一名称，`CommandRouter`可从`movix.app`导入。后续批次不得借公共Router提前声称产品私有export adapter、Qt产品壳、shell effect实际执行或recovery能力已经存在。
 - E2b2d2c当前实现边界：c2b已实现私有native port；c3a锁定Product Shell owner、Welcome/Editor页面与close seam设计，c3b已实现私有Product Shell、两页seam、Media/Export真实窄owner和一次性bind foundation。c1/c2a的历史检查点详见各自专节；产品composition与真实result/teardown接线仍未实现。
 - 前置契约：Project JSON v0.2、editing history、A/V preview coordination、export coordination。
@@ -643,7 +643,7 @@ playback.previous_frame
 playback.next_frame
 ```
 
-其余22项是当前command-state可见能力基线，D1b的baseline fixture必须把它们全部传入；E2b2a已为这22项建立私有QAction registry，但这不声称menu、toolbar、Router dispatch、dialog或完整shortcut反馈已经实现。特定测试composition可以显式传入更小子集验证hidden规则，但产品composition不得无说明隐藏已实现能力。
+其余22项是当前command-state可见能力基线，D1b的baseline fixture必须把它们全部传入；E2b2a已为这22项建立私有QAction registry，E2b2d2c3d1只从其中复用当前全局菜单/Toolbar所需的同一对象；这不声称产品composition、完整shortcut反馈或真实产品入口已经实现。特定测试composition可以显式传入更小子集验证hidden规则，但产品composition不得无说明隐藏已实现能力。
 
 不得提前增加`media.import`、`media.add`、`media.relink`、preferences或diagnostics/logs identity；未来能力上线必须先修改本契约和对应测试，不能只向enum追加字符串。
 
@@ -817,6 +817,12 @@ semantic theme是应用级瞬时视觉/未来设置状态，不是DocumentSessio
 主题owner没有document child资源、timer、thread、worker、文件handle或信号订阅，因此最小foundation不需要新的`close()`/teardown API或第二个`closed`生命周期状态，也不得在terminal close时恢复系统palette、切换默认主题或触碰Widget结构。它在`CLOSED -> CLOSE_APPLICATION -> ... -> effect_finished`完成前保持可用；composition只在既有terminal completion之后按对象图释放其引用。该规则不改变DocumentSession既有`export -> preview -> editing/document release`顺序，也不给theme插入或重排任何child生命周期步骤。
 
 当前没有真实product composition或正式产品入口；按本批决定不创建或要求运行临时人工harness，即使既有`TimelineScene`或`ReferencePreviewPanel`路径可由example经过。semantic theme视觉人工验收延期至首次真实产品入口接线；Light/Dark可读性、不同DPI和真实产品布局仍是未人工确认风险。默认主题与`QSettings`恢复仍未决，不得由本owner或DocumentSession静默决定。
+
+#### 10.3.15 E2b2d2c3d1 Private Product Menu / Toolbar Command Surface（实现与自动测试完成；人工产品验收延期）
+
+私有`_QtProductCommandSurface`只依赖既有registry与Product Shell的私有host seam，不读取或缓存`DocumentSession`、Project、history、preview/export状态、Panel/theme truth、snapshot、shortcut或disabled reason。Menu、Toolbar和既有shortcut因而逐对象共享registry-owned QAction；visible、enabled、checked、toolTip与statusTip继续仅由fresh `CommandStateSnapshot`投影。surface不连接`triggered`、不调用Router/bridge/owner、也不构造QActionGroup或第二套状态。
+
+其当前File/Edit/View/Playback/Help和六项Global Toolbar矩阵以Command Routing第4.10节为准；未实现Import及6个hidden CommandId、局部Preview/Export actions均不进入该全局surface。`close()`只幂等拆除surface自己的Menu/Toolbar引用，registry仍为QAction owner且继续可投影/触发；Shell、bridge、Router、window与pipeline均不关闭。当前没有真实产品路径可验收，菜单、工具栏与快捷键人工产品验收延期至首次真实产品入口接线。
 
 ### 10.4 CommandReasonCode全集与语义
 
@@ -1036,7 +1042,8 @@ E2b2b在每次普通dispatch前调用这条投影路径，并在发送typed resu
 - **E2b2c2（已完成，私有adapter）**：第10.3.6节的native Qt adapter实现同一窄port的纯值输入、路径规范化、独立overwrite确认边界与focus恢复，不增加公开API，不检查目标存在性，也不改变driver transaction语义。
 - **E2b2d1（已完成，私有driver）**：第10.3.7节的单timer driver只驱动三类带token的document continuation；每tick使用latest Router snapshot identity并恰好调用一次`continue_pending()`，stale保留token，terminal/error清理，不增加公开API，也不处理REINVOKE、EXPORT_JOB或shell effect。
 - **E2b2d2b（已完成，私有foundation）**：第10.3.8节的E2b2d1下游私有typed shell effect driver/port、七类mapping、post-effect refresh、expected failure与close lifecycle foundation已实现；39项PySide6 offscreen测试只使用fake/private port。没有native port、Widget/platform adapter、QMainWindow、closeEvent、terminal-close capability、composition root或feedback projection，也不增加公共API。
-- **E2b其余范围（后续单独授权）**：实现产品composition接线、真实窗口native dialog人工验收、完整result driver其余分支、shell effect实际执行、menu/toolbar、disabled shortcut反馈、QMainWindow/closeEvent、composition root与产品窗口；未来若需要上游提供`user_text`，仍须在D1契约内单独授权。Qt只能提交focus、modal、drag、最小selection与Panel/theme checked observation；canvas方向只能通过`SelectCanvas`/preset intent进入app，Qt不能直接提交`canvas_preset_selected`。composition root从未来app-owned `CanvasSessionState`读取canvas gate；该state及共享preset具体实现仍属于后续v0.12.3授权范围。Qt也不能提交或伪造dirty、can_undo/can_redo、export active/retry/output、preview status或Project/Clip/link/Split合法性。
+- **E2b2d2c3d1（已完成）**：私有surface把既有registry QAction挂到私有Product Shell的Menu Bar/Global Toolbar，并只拆自身引用；它不接入composition、状态栏反馈或完整shortcut反馈，也没有改变app公共API。
+- **E2b其余范围（后续单独授权）**：实现产品composition接线、真实窗口native dialog人工验收、完整result driver其余分支、shell effect实际执行、disabled shortcut反馈、QMainWindow/closeEvent、composition root与产品窗口；未来若需要上游提供`user_text`，仍须在D1契约内单独授权。Qt只能提交focus、modal、drag、最小selection与Panel/theme checked observation；canvas方向只能通过`SelectCanvas`/preset intent进入app，Qt不能直接提交`canvas_preset_selected`。composition root从未来app-owned `CanvasSessionState`读取canvas gate；该state及共享preset具体实现仍属于后续v0.12.3授权范围。Qt也不能提交或伪造dirty、can_undo/can_redo、export active/retry/output、preview status或Project/Clip/link/Split合法性。
 
 D2 stale时返回`command_state_stale`与最新Snapshot且无副作用。QFileDialog检查、QAction enabled、shortcut context、旧snapshot或UI label都不能替代D2 preflight；同一CommandId从menu、toolbar或shortcut进入同一路由。D2不得建立generic command bus、plugin framework、handler registry扩展协议或通用dialog状态机，E不得把QWidget/QAction变成业务真相。
 
@@ -1046,7 +1053,7 @@ D1由唯一`CommandStateCoordinator`负责纯command-state projection，不执�
 
 一个应用生命周期只创建一个`CommandStateCoordinator`和一个长期`CommandRouter`。stale identity固定为`session_id + command_revision`，`document_revision`只用于关联与诊断；router不缓存旧Project、editing、preview或export owner，每次都通过provider重新解析fresh context并复核真实owner，owner自身仍拥有最终事务与合法性边界。
 
-D2b1至D2b2d2b既有完成范围保持；D2b2d3已完成最终审计、公共导入与API地图同步。当前`movix.app`公共入口为105项唯一名称，`CommandRouter`可从`movix.app`导入；D2b2d、完整D2b2c、D2b2和D2已完成。E2a/E2b1已完成Timeline primary selection/drag、focus与外部窄provider到fresh私有`CommandInteractionContext`的观察组装；E2b2a已完成只消费snapshot的私有QAction registry，E2b2b已使其QAction进入普通Router dispatch并刷新result snapshot，E2b2c1已完成私有typed dialog/reinvoke transaction foundation，E2b2c2已完成私有native Qt typed dialog adapter，E2b2d1已完成只驱动三类document token的私有单timer continuation driver；E2b2d2b已完成紧随其后的私有shell driver/port、fresh completion、expected failure与close lifecycle foundation。产品composition接线、真实窗口native dialog人工验收、完整result driver其余分支、native shell effect实际执行、menu/toolbar、disabled shortcut反馈、composition root、`QMainWindow.closeEvent`、Qt产品壳、完整`DocumentSession`及v0.12.2仍未完成。
+D2b1至D2b2d2b既有完成范围保持；D2b2d3已完成最终审计、公共导入与API地图同步。当前`movix.app`公共入口为105项唯一名称，`CommandRouter`可从`movix.app`导入；D2b2d、完整D2b2c、D2b2和D2已完成。E2a/E2b1已完成Timeline primary selection/drag、focus与外部窄provider到fresh私有`CommandInteractionContext`的观察组装；E2b2a已完成只消费snapshot的私有QAction registry，E2b2b已使其QAction进入普通Router dispatch并刷新result snapshot，E2b2c1已完成私有typed dialog/reinvoke transaction foundation，E2b2c2已完成私有native Qt typed dialog adapter，E2b2d1已完成只驱动三类document token的私有单timer continuation driver；E2b2d2b已完成紧随其后的私有shell driver/port、fresh completion、expected failure与close lifecycle foundation；E2b2d2c3d1已完成私有Menu/Toolbar Command Surface。产品composition接线、真实窗口native dialog人工验收、完整result driver其余分支、native shell effect实际执行、disabled shortcut反馈、composition root、`QMainWindow.closeEvent`、完整`DocumentSession`及v0.12.2仍未完成。
 
 ## 11. 新工程 edit rate 产品政策
 
@@ -1300,7 +1307,7 @@ Windows和至少一个Linux开发环境的真实窗口smoke仍是v0.12最终门�
 
 停止条件：
 
-1. Batch D2b2c0a契约锁定、D2b2c0b四入口storage异常出口、D2b2c1a Save/Save As、D2b2c1b New/Open与DOCUMENT_SWITCH、D2b2d1 Close/CLOSE_PROJECT、D2b2d2a Exit普通dispatch、D2b2d2b EXIT_APPLICATION continuation及D2b2d3最终审计/公共提交均已完成。E2a/E2b1/E2b2a/E2b2b、E2b2c1、E2b2c2、E2b2d1与E2b2d2b的私有观察、QAction投影、单次dispatch、typed dialog/reinvoke、native typed dialog、Router token continuation和shell effect driver/port foundation检查点也已完成；后续不得未经授权进入产品composition接线、真实窗口dialog人工验收、完整result driver其余分支、native shell effect实际执行、menu/toolbar、产品壳、`QMainWindow.closeEvent`与recovery；
+1. Batch D2b2c0a契约锁定、D2b2c0b四入口storage异常出口、D2b2c1a Save/Save As、D2b2c1b New/Open与DOCUMENT_SWITCH、D2b2d1 Close/CLOSE_PROJECT、D2b2d2a Exit普通dispatch、D2b2d2b EXIT_APPLICATION continuation及D2b2d3最终审计/公共提交均已完成。E2a/E2b1/E2b2a/E2b2b、E2b2c1、E2b2c2、E2b2d1、E2b2d2b与E2b2d2c3d1的私有观察、QAction投影、单次dispatch、typed dialog/reinvoke、native typed dialog、Router token continuation、shell effect driver/port和Menu/Toolbar Command Surface foundation检查点也已完成；后续不得未经授权进入产品composition接线、真实窗口dialog人工验收、完整result driver其余分支、native shell effect实际执行、disabled shortcut反馈、`QMainWindow.closeEvent`与recovery；
 2. 实现需要Qt直接读写Project JSON、设置dirty boolean或计算frame/source/PTS/sample/encoding；
 3. Save或Save As无法做到verified sibling temp +明确atomic publication，或失败会推进baseline/覆盖旧文件；
 4. history cursor被当作完整dirty truth；
@@ -1312,4 +1319,4 @@ Windows和至少一个Linux开发环境的真实窗口smoke仍是v0.12最终门�
 
 DocumentSession、完整dirty、原子保存、工程切换、command-state、identity/stale、模块边界和验收场景已经收敛并通过对应批次设计锁定；Command Router计划API与行为由独立[Command Routing v0.1](COMMAND_ROUTING_V0_1.md)契约拥有。新工程固定30/1已经确认为产品政策；v0.12.3 Add to Timeline必须按第11.4节显式复用既有Core conform契约。
 
-设计评审门槛已经满足。DocumentSession本体至C2c、D1 command-state及D2全部完成范围保持。D2b2d3已完成最终Router审计与一次性公共提交；Save/Save As成功后仍由调用方以最新identity重新调用Exit，dialog Cancel仍不调用app。D2b2d、完整D2b2c、D2b2和D2可标记完成；E2a/E2b1已完成Timeline primary selection/drag-active、focus与窄provider到fresh私有context的观察边界，E2b2a已完成私有QAction snapshot/reason投影，E2b2b已完成私有单次dispatch与result snapshot刷新，E2b2c1已完成fake/private typed dialog、modal与fresh reinvoke foundation，E2b2c2已完成native Qt typed dialog、路径规范化、独立overwrite确认边界与focus恢复，E2b2d1已完成三类document token的私有单timer Router continuation driver，E2b2d2b已完成私有shell driver/port、post-effect refresh、expected failure和close lifecycle foundation。产品composition接线、真实窗口native dialog人工验收、完整result driver其余分支、native shell effect实际执行、disabled shortcut反馈、menu/toolbar、Qt产品壳、`QMainWindow.closeEvent`、完整DocumentSession及其余v0.12.2行为仍须后续明确授权和实施；Canvas/Export阶段归属仍未决，E、v0.12.2和v0.12均未完成。
+设计评审门槛已经满足。DocumentSession本体至C2c、D1 command-state及D2全部完成范围保持。D2b2d3已完成最终Router审计与一次性公共提交；Save/Save As成功后仍由调用方以最新identity重新调用Exit，dialog Cancel仍不调用app。D2b2d、完整D2b2c、D2b2和D2可标记完成；E2a/E2b1已完成Timeline primary selection/drag-active、focus与窄provider到fresh私有context的观察边界，E2b2a已完成私有QAction snapshot/reason投影，E2b2b已完成私有单次dispatch与result snapshot刷新，E2b2c1已完成fake/private typed dialog、modal与fresh reinvoke foundation，E2b2c2已完成native Qt typed dialog、路径规范化、独立overwrite确认边界与focus恢复，E2b2d1已完成三类document token的私有单timer Router continuation driver，E2b2d2b已完成私有shell driver/port、post-effect refresh、expected failure和close lifecycle foundation，E2b2d2c3d1已完成私有Menu/Toolbar Command Surface。产品composition接线、真实窗口native dialog人工验收、完整result driver其余分支、native shell effect实际执行、disabled shortcut反馈、`QMainWindow.closeEvent`、完整DocumentSession及其余v0.12.2行为仍须后续明确授权和实施；Canvas/Export阶段归属仍未决，E、v0.12.2和v0.12均未完成。

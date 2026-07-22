@@ -6,6 +6,7 @@ try:
     from PySide6.QtWidgets import (
         QLabel,
         QMainWindow,
+        QMenuBar,
         QSplitter,
         QStackedWidget,
         QToolBar,
@@ -260,6 +261,11 @@ class _QtProductShellWindow(QMainWindow):
         """Return whether the central host currently shows Editor."""
 
         return self._central_page_host.currentWidget() is self._editor_page
+
+    def _command_surface_hosts(self) -> tuple[QMenuBar, QToolBar]:
+        """Return the fixed menu and global-toolbar hosts for private assembly."""
+
+        return self._menu_bar_host, self._global_toolbar_host
 
     def bind_close_controller(
         self,
