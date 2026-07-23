@@ -137,7 +137,7 @@ movix.app       可以依赖 core、editing、ui.viewmodel、纯 Python ui inten
 
 ## 4. 当前下一步
 
-R0 已审核并提交。矩阵同时保留第一代同一产品主窗口多工程标签页的 P0 / LOCKED 决定，并新增专业 workspace、Media/Asset Management、多轨 Timeline/Editing、Source/Program Monitoring、Effects/Compositing/Keyframes、Titles/Graphics/Captions、Audio、Color、Export/Delivery、Interchange/Extensibility、AI Editing 与 Performance/Proxy/Cache 等长期需求入口。当前下一步是决定专业领域需求的分组与先后顺序；Preview、Timeline、Media、AI 及新增专业领域详细需求均未开始，专业 NLE 与多工程 workspace 架构也尚未设计。当前 Core/Project JSON/editing/Preview/Export 只覆盖有限语义，v0.12 Plan 与 Qt Product Shell 仍基于轻量、单活动工程假设；这些冲突只能由后续 Product、Architecture 和 Contract 工作显式处理，本 R0 不选择实现方案。E2b2d2c3f1 Product Composition / Preview Runtime Lifecycle、旧 composition 与全部代码实施继续暂停，旧草案不适合作为新的 composition 方案，不得恢复或标记完成。E、v0.12.2 和 v0.12 仍未完成，尚未进入 v0.12.3。
+R0 已审核并提交，仍是当前总需求产品基线。R1a Workspace / Project 详细产品需求基线已于 2026-07-24 通过战略审核，11 项产品决定保持锁定。当前下一详细需求领域为 Media / Asset Management，但尚未开始、尚未授权。多工程 workspace architecture、composition、E2b2d2c3f1 Product Composition / Preview Runtime Lifecycle 与全部代码实施继续暂停，旧草案不适合作为新的 composition 方案，不得恢复或标记完成。E、v0.12.2 和 v0.12 仍未完成，尚未进入 v0.12.3。
 
 v0.7 结构性编辑可撤销闭环已完成，并通过自动测试和真实 Qt smoke，见 `docs/architecture/MOVIX_V2_V0_7_PLAN.md`。Core 的确定性 `split(..., right_clip_id=...)`、严格原子 `merge_split()`、editing/app 的 delete/split 可撤销历史，以及 Qt 的选中 Clip Delete intent 闭环均已验收。v0.9.4 已在既有 playhead 上增加纯 `clip_id + Time` 的 Ctrl+B split intent；Scene 仍不分配 ID。
 
