@@ -4,7 +4,7 @@
 
 - 契约版本：`movix.document_lifecycle.v0.1`。
 - 设计阶段：Movix v2 v0.12.2 实现前设计评审。
-- 当前状态：D2b2d3已完成，23项Router API已一次性公开，`movix.app.__all__`为105个唯一名称。E1b、E2a至E2b2d2c2b既有私有foundation已完成；E2b2d2c3a保留Product Shell/close seam设计，E2b2d2c3b已实现私有Widget结构、Welcome/Editor页面seam、Media/Export窄owner与一次性controller bind foundation；E2b2d2c3c1已完成私有semantic theme契约设计，E2b2d2c3c2已完成私有owner、token application及失败回滚实现，E2b2d2c3d1已实现私有Menu/Toolbar Command Surface。E2b2d2c3e1已完成最小Canvas / Export composition契约设计，E2b2d2c3e2a已实现private Canvas session foundation，E2b2d2c3e2b已实现private adapter与runtime export binding；Panel产品迁移与composition仍未实现。当前全量自动测试为2171 passed、0 skipped；`movix.ui.qt.__all__`为20项唯一名称；当前没有真实product composition或正式产品入口，人工产品验收延期至首次真实产品入口接线；Light/Dark可读性、不同DPI和真实产品布局仍是未人工确认风险，E、v0.12.2与v0.12仍未完成。
+- 当前状态：D2b2d3已完成，23项Router API已一次性公开，`movix.app.__all__`为105个唯一名称。E1b、E2a至E2b2d2c2b既有私有foundation已完成；E2b2d2c3a保留Product Shell/close seam设计，E2b2d2c3b已实现私有Widget结构、Welcome/Editor页面seam、Media/Export窄owner与一次性controller bind foundation；E2b2d2c3c1已完成私有semantic theme契约设计，E2b2d2c3c2已完成私有owner、token application及失败回滚实现，E2b2d2c3d1已实现私有Menu/Toolbar Command Surface。E2b2d2c3e1已完成最小Canvas / Export composition契约设计，E2b2d2c3e2a已实现private Canvas session foundation，E2b2d2c3e2b已实现private adapter与runtime export binding，E2b2d2c3e2c1已锁定Product Canvas / ExportPanel action adapter生命周期契约；Panel adapter实现与composition仍未实现。当前全量自动测试仍为2171 passed、0 skipped；`movix.ui.qt.__all__`为20项唯一名称；当前没有真实product composition或正式产品入口，人工产品验收延期至首次真实产品入口接线；Light/Dark可读性、不同DPI和真实产品布局仍是未人工确认风险，E、v0.12.2与v0.12仍未完成。
 - 公共入口：`movix.app`；storage实际类型见第7.1节，Batch B1/B2a/B2b/C1/C2a/C2b/C2c1实际生命周期类型和方法见第4、8.2至8.6、9节，C2c2没有新增公开类型或方法，D1b的10个command-state公开类型见第10节。Command Routing契约第2节列出的23项Router API已一次性公开，`movix.app.__all__`当前为105个唯一名称，`CommandRouter`可从`movix.app`导入。后续批次不得借公共Router提前声称产品私有export adapter、Qt产品壳、shell effect实际执行或recovery能力已经存在。
 - E2b2d2c当前实现边界：c2b已实现私有native port；c3a锁定Product Shell owner、Welcome/Editor页面与close seam设计，c3b已实现私有Product Shell、两页seam、Media/Export真实窄owner和一次性bind foundation。c1/c2a的历史检查点详见各自专节；产品composition与真实result/teardown接线仍未实现。
 - 前置契约：Project JSON v0.2、editing history、A/V preview coordination、export coordination。
@@ -503,7 +503,7 @@ OPENING/SAVING/CLOSING 的 active document 仍是本节的唯一 lifecycle truth
 
 真正 preview/export 的 staged 构造、identity 预校验、attach 与私有 preview binding 属于 Router 返回后的 composition 串行提交。staged 创建或 stale attach 失败时，composition 只清理尚未 attach 的本地资源，当前 bundle、Project 和 DocumentSession truth 保持不变；provider 不补做 close。binding 资格必须先预校验。若 attach 后仍出现 binding 违约，已 attach child 不得被 provider/composition 解绑、替换、重复 attach 或自行 close，而由本节既有 Close/Switch/Exit continuation 继续承担关闭与 retry；该失败必须作为 composition contract failure 显式暴露。partial-close 同样不得以替换 coordinator 或重新建 child 掩盖。
 
-### 9.2 v0.12.2 E2b2d2c3e1：Canvas session、export child 与 runtime binding（前两批私有foundation已实现）
+### 9.2 v0.12.2 E2b2d2c3e1：Canvas session、export child 与 runtime binding（前两批私有foundation已实现；Panel adapter生命周期契约已锁定）
 
 本节拥有Canvas session与`DocumentSession`生命周期的交界；Canvas identity、private adapter、唯一preset mapping与产品Panel路径的详细定义由[Command Routing v0.1 §4.11](COMMAND_ROUTING_V0_1.md#411-v0122-e2b2d2c3e1canvas--export-composition-boundary)拥有。E2b2d2c3e2a已在`src/movix/app/_canvas_session.py`完成第一实现批，并由`tests/app/test_canvas_session.py`覆盖；该app-owned私有`_CanvasSessionState`只持有当前`session_id`和`selected_preset: _CanvasPreset | None`，没有revision、Project副本、`DocumentState`副本、Qt对象、coordinator、profile/provider、target path、job state或receipt。
 
@@ -536,6 +536,10 @@ runtime bundle现已从`_SessionRuntimeBundle.export: None`扩展为私有`Comma
 E2b2d2c3e2b的自动测试已证明tuple全部校验先于写入、同对象幂等、preview-only补齐、export-only/替换/解绑/cross-identity拒绝与失败原子性；SAVING/OPENING/CLOSING保留同一对象，新READY不继承，NO_DOCUMENT/CLOSED只丢provider引用。测试中的合法staged顺序把真实`ExportCoordinator`而非adapter附加为child；stale attach和attach前binding失败不关闭staged对象，attach后binding违约也不由provider/composition关闭或重复attach，后续Close仍由DocumentSession关闭真实preview/coordinator。binding本身不修改DocumentState，attach产生的`state_revision`仍只由后续正常Router projection读取。
 
 由此解决两类关闭权冲突：`QtExportController.close()`不能出现在Product composition，因为它会绕开DocumentSession直接关闭coordinator；private adapter也不能成为child。唯一child close owner始终是`DocumentSession`，唯一导出运行真相始终是`ExportCoordinator`。
+
+E2b2d2c3e2c1进一步锁定private Product ExportPanel adapter的外层Qt生命周期，但没有改变本节owner关系：adapter按exact `session_id/project_id/timeline_id`绑定当前runtime bundle中的同一private `CommandExportPort`，不是bundle新truth，也不是DocumentSession child。它只能在旧runtime仍对应同一Canvas session时投影；`SAVING/OPENING/CLOSING`期间不替换coordinator或adapter，NO_DOCUMENT/CLOSED或新READY handoff才由composition停止唯一observation pump并close旧UI adapter。active export不会因Panel隐藏、adapter close或pump停止而cancel、wait或close。
+
+同一个`ExportPanel`的复用顺序固定为：旧session terminal -> 停止旧runtime唯一pump -> 幂等close旧Panel adapter并释放exclusive Panel token -> 完成新session Canvas activation/runtime资格 -> 绑定新adapter -> 首次投影新Canvas None与新coordinator state。旧adapter在close后不得再写Panel；新adapter未绑定前也不得把旧Panel控件值当作新session truth。Panel adapter的close只断开自身Qt连接和恢复legacy seam，不清除Canvas state、不释放bundle、不关闭真实coordinator；真实child仍只由DocumentSession按既有export -> preview -> editing/document release顺序关闭。
 
 ## 10. Command-state 契约
 

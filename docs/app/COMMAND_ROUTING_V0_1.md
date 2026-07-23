@@ -3,7 +3,7 @@
 ## 1. 文档状态、范围与真实来源
 
 - 契约版本：`movix.command_routing.v0.1`。
-- 当前状态：D2b2d3已完成，23项Router API已一次性公开，`movix.app.__all__`为105个唯一名称。E1b、E2a至E2b2d2c2b既有私有foundation已完成；E2b2d2c3a保留Product Shell契约设计，E2b2d2c3b已实现私有Product Shell、Welcome/Editor页面seam、Media/Export窄owner和QMainWindow一次性controller bind foundation；E2b2d2c3c1已完成私有semantic theme契约设计，E2b2d2c3c2已完成私有owner、token application与rollback实现，E2b2d2c3d1已实现私有Menu/Toolbar Command Surface。E2b2d2c3e1已完成最小 Canvas / Export composition边界契约设计，E2b2d2c3e2a已实现纯Python private Canvas session foundation，E2b2d2c3e2b已实现private `CommandExportPort` adapter与runtime export binding；ExportPanel产品迁移和产品composition仍未实现。当前全量自动测试为2171 passed、0 skipped；`movix.ui.qt.__all__`为20项唯一名称；当前没有真实product composition或正式产品入口，不创建或要求运行临时人工harness，人工产品验收延期至首次真实产品入口接线；Light/Dark可读性、不同DPI和真实产品布局仍是未人工确认风险，E、v0.12.2与v0.12仍未完成。
+- 当前状态：D2b2d3已完成，23项Router API已一次性公开，`movix.app.__all__`为105个唯一名称。E1b、E2a至E2b2d2c2b既有私有foundation已完成；E2b2d2c3a保留Product Shell契约设计，E2b2d2c3b已实现私有Product Shell、Welcome/Editor页面seam、Media/Export窄owner和QMainWindow一次性controller bind foundation；E2b2d2c3c1已完成私有semantic theme契约设计，E2b2d2c3c2已完成私有owner、token application与rollback实现，E2b2d2c3d1已实现私有Menu/Toolbar Command Surface。E2b2d2c3e1已完成最小 Canvas / Export composition边界契约设计，E2b2d2c3e2a已实现纯Python private Canvas session foundation，E2b2d2c3e2b已实现private `CommandExportPort` adapter与runtime export binding，E2b2d2c3e2c1已锁定Product Canvas / ExportPanel action adapter运行时契约；Panel adapter实现和产品composition仍未实现。当前全量自动测试仍为2171 passed、0 skipped；`movix.ui.qt.__all__`为20项唯一名称；当前没有真实product composition或正式产品入口，不创建或要求运行临时人工harness，人工产品验收延期至首次真实产品入口接线；Light/Dark可读性、不同DPI和真实产品布局仍是未人工确认风险，E、v0.12.2与v0.12仍未完成。
 - 计划owner module：`src/movix/app/command_router.py`。
 - 当前公共入口为105项唯一`movix.app`名称；第2节锁定的23个Command Router名称已经在D2b2d3一次性加入API地图与`movix.app.__all__`，其他private kernel仍不得登记。
 - D2b1至D2b2d1完成foundation、fresh A/B/C runtime、既有route与DOCUMENT_SWITCH/CLOSE_PROJECT continuation；D2b2d2a增加`application.exit`普通dispatch与EXIT_APPLICATION token安装，D2b2d2b完成Exit continuation，D2b2d3完成最终审计与公共提交。三类continuation继续复用唯一私有record/registry/used-token集合及既有gate/correlation helper；child pending复用原token，只有READY/NO_DOCUMENT/CLOSED合法terminal消费live record，所有协议失败均不提前消费。本文可以据此声明D2b2d、完整D2b2c、D2b2与D2完成，但不能声称完整`DocumentSession`、Qt产品壳、shell effect实际执行或v0.12.2已经完成。
@@ -670,7 +670,7 @@ Product Shell只托管既有Widget，不拥有theme mode或token；Timeline/Prev
 
 `close()`幂等地移除本surface建立的顶级菜单、submenu/separator/action引用与Toolbar引用；它不关闭或重设registry，不改变registry-owned QAction parent，不关闭window、bridge、Router或任何pipeline，也不触发命令。真实PySide6 offscreen测试覆盖完整菜单/Toolbar顺序、逐对象identity/owner、snapshot属性同步、触发次数、排除入口、Toolbar限制与幂等拆除。当前没有真实product composition或正式产品入口，菜单、工具栏与快捷键人工产品验收延期至首次真实产品入口接线；本批不声明composition、E、v0.12.2或v0.12完成。
 
-### 4.11 v0.12.2 E2b2d2c3e1：最小 Canvas / Export Composition Boundary（契约设计完成，前两批私有foundation已实现）
+### 4.11 v0.12.2 E2b2d2c3e1：最小 Canvas / Export Composition Boundary（契约设计完成，前两批私有foundation已实现；E2b2d2c3e2c1 Panel action adapter契约已锁定）
 
 本节只为正式 Product composition 锁定一条最小、单向的导出路径：
 
@@ -757,6 +757,70 @@ freshness确认并完成Canvas activation后，如staged创建、完整预校验
 **ExportPanel的唯一产品迁移路径。** 当前`ExportPanel + QtExportController` direct-start是既有example/非产品路径；产品composition不得实例化`QtExportController`，因为它既从QComboBox读取`ExportPresetId`又在`close()`中自行关闭coordinator，分别绕过Canvas truth/Router和DocumentSession close authority。未来由一个私有Product ExportPanel adapter独占接管同一Panel：Canvas控件只发送`LANDSCAPE/PORTRAIT`语义selection intent，成功提交到Canvas owner后才反映为控件选择；不读取或传递现有`selected_preset_id`/itemData作为产品真相。
 
 该adapter采用唯一的产品处理：隐藏legacy Browse按钮；保留只读target字段但仅投影真实coordinator state/receipt中的已接受target，绝不作为输入或Start gate；保留Start、Cancel、Retry、Open Output按钮但分别复用registry-owned `EXPORT_START`、`EXPORT_CANCEL`、`EXPORT_RETRY`、`EXPORT_OPEN_OUTPUT` QAction/同一dispatch链。Start以`None`进入既有Router typed `EXPORT_TARGET` dialog和overwrite transaction，开始时绝不读取QComboBox或target field；Panel只投影真实`ExportCoordinator`状态，不建立第二个callback bus。旧controller可继续服务现有example，不能进入Product composition。
+
+**E2b2d2c3e2c1 Product Canvas / ExportPanel Action Adapter Contract。** 本批只锁定后续私有Qt实现，不授权Python、测试或产品接线。后续owner module固定为新的私有`src/movix/ui/qt/product_export_panel.py`，候选类名固定为`_QtProductExportPanelAdapter`；它不进入`movix.ui.qt.__all__`。该adapter按一个document session绑定，构造时必须同时接收并核对exact `session_id/project_id/timeline_id`、同session `_CommandExportAdapter`、同一`_CanvasSessionState`、一个既有`ExportPanel`、应用生命周期内既有`_QtCommandActionRegistry`与既有`_QtCommandDispatchBridge`。具体coordinator不作为第二个可替换依赖传入；Panel observation只能通过同一个`_CommandExportAdapter`的私有只读product observation seam抵达其已经包装的同一真实coordinator，从结构上排除“Router adapter一个coordinator、Panel另一个coordinator”。
+
+为使Panel取得target/progress/error/receipt与冻结Canvas而不复制映射，`_product_export.py`后续只允许增加一个最小私有只读observation seam。该seam必须复用现有`_read_coherent_state()`、`_CANVAS_EXPORT_PRESETS`和exact adapter identity，返回一次性的不可变product observation；它不是缓存、owner DTO或公共API。观察至少包含同一轮稳定读取的真实`ExportState`、匹配的`ExportBackendRequest | None`、匹配的`ExportReceipt | None`、当前exact Canvas snapshot，以及从冻结request推导出的`job_canvas | None`。反向显示不得建立第二张表：只能在`_CANVAS_EXPORT_PRESETS`中要求preset value恰好匹配一次；零个或多个匹配均为composition contract violation。Panel adapter不得直接访问coordinator私有锁，也不得保存跨刷新轮次的state/request/receipt副本。
+
+**Canvas控件与owner-first选择事务。** 产品模式复用`ExportPanel`现有同一个QComboBox，但不调用或读取`selected_preset_id`、`set_selected_preset()`、`currentData()`、`itemData()`，也不构造或接收`ExportPresetId`。这是v0.12.2在v0.12.3 Preview header selector尚未授权前的唯一临时Qt Canvas入口；当前不得同时创建第二个Preview selector。未来控件位置迁移仍必须绑定同一Canvas owner并另行授权，不得让两个控件同时可写。产品模式只按封闭的三个可见row处理：placeholder、Landscape、Portrait；row到semantic intent的局部表只产生准确的`_CanvasPreset.LANDSCAPE`或`_CanvasPreset.PORTRAIT`，不是Canvas到export映射。只订阅用户`activated(int)`；由owner投影导致的index变化始终使用`QSignalBlocker`，不得反向形成intent。
+
+一次用户选择的顺序固定为：
+
+```text
+收到用户activated(row)
+    -> 读取exact session的当前Canvas snapshot
+    -> 先用signal blocker恢复该权威snapshot对应row
+    -> placeholder：不调用select、不清除、不fallback，事务结束
+    -> Landscape/Portrait：构造准确semantic preset
+    -> _CanvasSessionState.select(session_id=exact session, preset=semantic)
+    -> 校验返回snapshot类型、session和preset均精确匹配
+    -> 用signal blocker提交返回snapshot对应的最终控件row
+    -> 恰好调用一次既有bridge.refresh()
+```
+
+新READY session第一次绑定/刷新时必须从owner的`selected_preset=None`投影placeholder，不能因QComboBox当前index、legacy itemData、上一session选择或窗口状态猜默认值。用户从Landscape/Portrait选择placeholder只恢复当前权威selection，不能形成未经授权的deselect。重复选择同一semantic值仍是owner的幂等`select()`；若Qt实际发送该`activated`事件，成功后仍执行一次fresh `bridge.refresh()`。初次`None -> selected`必须使Export Start gate和registry QAction立即吸收fresh projection；Landscape与Portrait互切即使`canvas_preset_selected`仍为True、`command_revision`因语义key不变而保持，也必须完成同一次refresh，不能伪造revision。
+
+adapter在调用owner前只接受exact enum和exact session。stale session、非法row/type、owner返回违约或`select()`抛出的未知异常都不得触发第二次Canvas mutation、不得dispatch命令，并在传播原异常前尽力重新读取同一exact session的权威snapshot恢复控件；若已无该session，保留最近一次已提交控件状态而不把placeholder写成新truth。既有真实`_CanvasSessionState.select()`对stale/type失败保持写入前原子拒绝；若未来owner在抛异常后改变truth即违反Canvas owner契约。`select()`成功是唯一Canvas commit point；其后的`bridge.refresh()`若失败，不得用旧值回滚已经提交的Canvas truth，而应重新投影当前owner并原样传播projection failure。Canvas变化始终不进入Project、history、dirty、payload或receipt。
+
+**四个局部按钮只复用registry QAction。** adapter绑定时必须逐一取得并保存以下同一对象identity，不能按text/objectName反查，也不能创建平行QAction、QShortcut或callback command：
+
+| Panel按钮 | 唯一QAction |
+| --- | --- |
+| Start | `registry.action_for(CommandId.EXPORT_START)` |
+| Cancel | `registry.action_for(CommandId.EXPORT_CANCEL)` |
+| Retry | `registry.action_for(CommandId.EXPORT_RETRY)` |
+| Open Output | `registry.action_for(CommandId.EXPORT_OPEN_OUTPUT)` |
+
+产品私有Panel seam在绑定期间临时移除这四个按钮既有`clicked -> *_requested.emit` legacy relay；adapter只建立`button.clicked -> exact QAction.trigger()`。因此产品按钮不会发送legacy Panel request signal，不直接调用`bridge.dispatch()`、Router、dialog port、coordinator、系统播放器或任何payload constructor。Start触发的是无payload `EXPORT_START` QAction，继续由registry -> bridge -> Router产生`EXPORT_TARGET` typed dialog并沿既有overwrite transaction执行；Panel和adapter不得构造`ExportStartCommandPayload`。Open Output同样只触发QAction，最终仍由Router `OPEN_OUTPUT` effect与既有shell result链执行，Panel不得读取系统播放器返回值或自行打开文件。
+
+adapter订阅四个QAction各自的`changed`，并把action的`text/icon/visible/enabled/checkable/checked/toolTip/statusTip`逐字段镜像到对应按钮；初次绑定也立即执行同一投影。尤其按钮的visible/enabled/checked/reason没有任何ExportState fallback。当前四个action均为非checkable，Panel不得因此另算checked。`ExportPanel.set_export_state()`现有active/error规则在产品模式绝不触及四个按钮；对绑定中的Panel调用legacy `set_export_state()`、`set_selected_preset()`、`set_target_path()`或`set_input_error()`必须fail-fast，防止外部legacy writer竞争。未绑定private adapter时，这些公共方法、五个既有request signal及构造行为完全按legacy保持。
+
+**Panel任务投影与当前/冻结Canvas。** 产品私有seam只更新非命令视图：只读target、progress、status、error、recovery、completed receipt摘要和单独的“导出启动时画布”只读label；它不得改变四个按钮，也不得按active/closed禁用当前Canvas QComboBox。当前Canvas始终由exact `_CanvasSessionState`投影到QComboBox，active job期间仍可切换。job Canvas只来自同一真实coordinator冻结的`last_request.plan.preset.id`，并只经`_CANVAS_EXPORT_PRESETS`的唯一反向匹配显示：
+
+| coordinator/request事实 | 当前Canvas显示 | 导出启动时Canvas显示 |
+| --- | --- | --- |
+| 新session、IDLE、尚未形成request的同步preflight ERROR | 当前Canvas owner值或placeholder | `—` |
+| PREFLIGHT/RUNNING/CANCELLING | 当前Canvas owner值，可继续变化 | 当前job immutable request的Canvas |
+| ERROR/CANCELLED且存在retry request | 当前Canvas owner值，可继续变化 | frozen `last_request`的Canvas |
+| retry后新job | 当前Canvas owner值 | 新job复用request中同一冻结Canvas，绝不重读当前Canvas |
+| COMPLETED且receipt匹配 | 当前Canvas owner值 | completed request的冻结Canvas |
+| CLOSED | 只作真实owner观察；通常由session teardown随后解绑 | `—` |
+
+target字段永久read-only，产品模式隐藏Browse。显示值只能是`ExportState.target_path`的原字符串；`None`显示为空。不得从QLineEdit反向读取，不得用receipt补写不同target，不得依据cwd补全、resolve、normpath或改变大小写。active/retry/completed observation必须分别校验state与request/receipt的job、target、project、timeline契约；COMPLETED只有exact receipt匹配时才显示“已验证输出”摘要，摘要至少只投影receipt存在性与`output_size_bytes`，不把codec/provider变成Panel选择。progress只来自`ExportState.progress`，error/recovery只来自同一`ExportState.error`及既有稳定code映射；无匹配request/receipt、非法preset或identity违约时整次Panel projection必须在写Widget前失败，不能部分更新或回退当前Canvas。
+
+**唯一异步刷新owner。** `_QtProductExportPanelAdapter`是被动adapter：没有QTimer、thread、worker、coordinator callback、event bus或轮询生命周期。未来Product composition必须拥有每个当前runtime唯一的50 ms Qt observation pump；同一时刻应用最多一个这类export pump。它从runtime发布开始到该runtime terminal teardown持续运行，即使ExportPanel隐藏也不停止。每tick固定先调用一次Panel adapter的只读owner projection，再调用一次既有`bridge.refresh()`，后者重新从同一`_CommandExportAdapter.observe()`生成active/retry/output command observation并投影registry QAction。worker可在两次读取间推进，因此单tick允许Panel至多落后一个pump周期；这只是同一coordinator的时间投影，不是第二份truth，下一tick必须收敛。Router fresh gate仍是按钮触发时的最终授权。
+
+命令result链在Start/Cancel/Retry普通dispatch后已经先应用result snapshot；唯一pump继续负责progress、terminal、receipt及随后active/retry/output变化，不创建`EXPORT_JOB` continuation或第二个result pipeline。Panel adapter、legacy `QtExportController`和composition不得各自再建export timer；产品路径尤其禁止实例化`QtExportController`。pump不拥有coordinator close，停止pump也不等于job terminal或child closed。
+
+**session binding、close与Panel复用。** Panel私有seam以adapter对象identity保存唯一binding token。一个Panel未释放旧token前，任何重复绑定（包括同对象再次bind）或第二个adapter都同步抛`RuntimeError`且零连接/Widget变化；不同Panel可以各自绑定，但Product Shell既有对象图只允许当前同一个ExportPanel。构造必须在任何Panel写入/连接前完成全部session/project/timeline、Canvas snapshot、command adapter、registry、bridge与四action identity校验，保证失败原子性。
+
+`close()`必须存在并幂等。第一次close只做：标记本adapter closed，断开它建立的Canvas activated、四个button click与四个QAction changed连接，释放exact Panel binding token，并恢复Panel原有legacy click relay、Browse可见性及基于最后`export_state`的legacy control policy。它不清空selection、target、progress/error/receipt文字，不关闭或reset Panel，不关闭registry/bridge/Canvas state/coordinator/DocumentSession/QAction，不dispatch、不取消/等待active export，也不调用`QtExportController.close()`。adapter不是DocumentSession child；active export期间关闭它只移除UI projection，job继续由DocumentSession拥有的同一coordinator运行。
+
+close后的显式refresh/select入口同步拒绝；已经排队但来自本adapter的Qt slot在closed guard下无副作用返回。composition必须在旧session terminal后、激活/绑定新session Panel adapter前先close旧adapter；旧adapter不得在新Canvas activation后再次投影共享Panel。释放后同一Panel可以绑定新session adapter；其首次owner projection把QComboBox投影为新session初值None，并从新coordinator IDLE清除旧任务视图。也可以在没有private adapter的情况下重新实例化legacy `QtExportController`，此时Panel五个public signal、itemData direct-start、legacy timer、public方法与controller的`close()`语义恢复原状；但Product composition永远不得选择该legacy路径。
+
+**未来实现文件与测试边界。** 后续实现原则上只允许新增`product_export_panel.py`，在`export_panel.py`加入上述exclusive/reversible私有seam，在`_product_export.py`加入复用现有coherent read与唯一mapping的私有product observation，并新增聚焦的PySide6 offscreen测试及必要的`tests/ui/test_qt_export.py` legacy回归。不得修改`command_router.py`、`command_state.py`、`document_session.py`、`movix.export`、`export_controller.py`、example或任一package `__init__.py`；若该范围不足必须先回流战略总对话。
+
+未来自动矩阵至少覆盖：semantic Landscape/Portrait owner-first事务、初值None、placeholder禁止clear/fallback、stale/type/未知失败原子性与控件恢复、成功后exact一次fresh bridge/QAction刷新；四按钮与registry QAction逐对象identity、无payloadStart/dialog/overwrite链、Browse隐藏/read-only target、按钮只读QAction且ExportState不得覆盖；target/progress/error/receipt精确投影、当前Canvas与frozen job Canvas分离、active期间切换不改变request、retry不重读Canvas、Open Output只走Router effect；单pump且adapter零timer、close幂等/断连/依赖对象不关闭、active job不取消、同Panel重复binding拒绝、跨session复用及旧adapter隔离；既有`QtExportController`测试保持通过，三个package `__all__`仍分别为105/20/91且唯一。
 
 ## 5. 统一结果、错误与pending语义
 

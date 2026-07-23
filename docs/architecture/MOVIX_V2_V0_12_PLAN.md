@@ -3,7 +3,7 @@
 ## 1. 文档状态
 
 - 状态：设计已于 2026-07-17 经战略总对话确认。
-- 当前实施状态：D2b2d3已完成，23项Router API已一次性公开，`movix.app.__all__`为105个唯一名称。E1b、E2a至E2b2d2c2b私有foundation已完成，c2b native port已实现；E2b2d2c3a保留独立Panel/theme owner、Welcome/Editor页面seam、私有Product Shell/QMainWindow一次性bind、唯一interaction observation与terminal completion后teardown的设计，E2b2d2c3b已落实其中的私有Shell结构、两页seam、Media/Export窄owner和close bind foundation，E2b2d2c3c1已完成私有semantic theme契约设计，E2b2d2c3c2已完成私有owner与最小token application实现，E2b2d2c3d1已实现私有Menu/Toolbar Command Surface，E2b2d2c3e1已完成最小Canvas / Export composition boundary契约设计，E2b2d2c3e2a已实现private Canvas session foundation，E2b2d2c3e2b已实现private `CommandExportPort` adapter与runtime export binding。ExportPanel产品迁移和产品composition尚未实现。当前全量自动测试为2171 passed、0 skipped；`movix.ui.qt.__all__`为20项唯一名称；当前没有真实product composition或正式产品入口，人工产品验收延期至首次真实产品入口接线；Light/Dark可读性、不同DPI和真实产品布局仍是未人工确认风险，E、v0.12.2与v0.12仍未完成。
+- 当前实施状态：D2b2d3已完成，23项Router API已一次性公开，`movix.app.__all__`为105个唯一名称。E1b、E2a至E2b2d2c2b私有foundation已完成，c2b native port已实现；E2b2d2c3a保留独立Panel/theme owner、Welcome/Editor页面seam、私有Product Shell/QMainWindow一次性bind、唯一interaction observation与terminal completion后teardown的设计，E2b2d2c3b已落实其中的私有Shell结构、两页seam、Media/Export窄owner和close bind foundation，E2b2d2c3c1已完成私有semantic theme契约设计，E2b2d2c3c2已完成私有owner与最小token application实现，E2b2d2c3d1已实现私有Menu/Toolbar Command Surface，E2b2d2c3e1已完成最小Canvas / Export composition boundary契约设计，E2b2d2c3e2a已实现private Canvas session foundation，E2b2d2c3e2b已实现private `CommandExportPort` adapter与runtime export binding，E2b2d2c3e2c1已锁定Product Canvas / ExportPanel action adapter契约。Panel adapter实现和产品composition尚未实现。当前全量自动测试仍为2171 passed、0 skipped；`movix.ui.qt.__all__`为20项唯一名称；当前没有真实product composition或正式产品入口，人工产品验收延期至首次真实产品入口接线；Light/Dark可读性、不同DPI和真实产品布局仍是未人工确认风险，E、v0.12.2与v0.12仍未完成。
 - 前置状态：v0.1–v0.11 均已完成；v0.11.3 与 v0.11 已于 2026-07-16 完成自动、真实导出和 Windows 交互人工验收。
 - 阶段重划：v0.12 不承担正式发布、安装包、签名、升级渠道、受控发行 runtime 或发布法律审批。上述内容整体延后到用户明确决定正式发布时的独立阶段。
 - 真实来源：产品与架构边界以当前 Product/Architecture 文档及 ADR 为准；公开格式和行为以长期契约与契约测试为准；当前实现以代码与测试结果为准；当前阶段状态以 `docs/PROJECT_CONTEXT.md` 为准。
@@ -726,7 +726,7 @@ Playback failure 与 export failure 互不覆盖；状态栏只显示优先级�
 
 playhead 的唯一真实状态是 `AVPreviewState.position`；frame-aligned split使用 `video_time`。Timeline Scene、Preview time label和status bar都是同一state投影，不能互相回写float坐标。pointer x先由纯time-mapping边界转换为`Time`，再发送seek intent。
 
-canvas/export preset 的唯一 session owner应位于app层纯状态，初值为None。Preview header选择后，Export Panel只显示同一值；start时Export job复制preset到immutable request。运行中修改session canvas不改变已有job，Panel必须显示“导出启动时的画布”。该session state不进入Project/history/dirty/settings。
+canvas/export preset 的唯一 session owner应位于app层纯状态，初值为None。v0.12.3最终信息架构仍由Preview header承载Canvas选择，Export Panel只显示同一值；但该Preview header控件尚未授权或实现。E2b2d2c3e2c1因此为v0.12.2最小产品路径临时复用现有`ExportPanel`同一个QComboBox作为唯一Qt Canvas selector，且只发送semantic intent；当前阶段不得同时再建Preview selector。未来迁移控件位置必须单独授权并继续复用同一app owner，不能形成两个可写selector或第二份truth。start时Export job复制preset到immutable request。运行中修改session canvas不改变已有job，Panel必须分别显示当前Canvas与“导出启动时的画布”。该session state不进入Project/history/dirty/settings。
 
 #### 11.1.10 信息、警告、错误、诊断与长任务
 
@@ -1150,7 +1150,7 @@ E2b2d2c3c1完成设计，E2b2d2c3c2已新增私有`semantic_theme.py`、`tests/u
 
 surface的`close()`幂等移除自己建立的菜单、submenu/separator/action引用和Toolbar引用，但不关闭registry、window、bridge、Router或任何pipeline，不重新parent或删除registry QAction，也不触发命令。真实PySide6 offscreen测试覆盖五个顶级菜单、完整顺序、action identity/owner、snapshot同步、单次触发、排除入口、toolbar限制、幂等close、Shell回归与两个公共`__all__`数量。当前没有真实产品路径可验收，菜单、工具栏与快捷键人工验收延期至首次真实产品入口接线；本批不声明composition、E、v0.12.2或v0.12完成。
 
-#### 11.2.13g E2b2d2c3e1：最小 Canvas / Export Composition Boundary（契约设计完成，前两批私有foundation已实现）
+#### 11.2.13g E2b2d2c3e1：最小 Canvas / Export Composition Boundary（契约设计完成，前两批私有foundation已实现；E2b2d2c3e2c1 Panel action adapter契约已锁定）
 
 战略总对话采用方案B，但本检查点只提前授权v0.12.2 Product composition所需的最小Canvas foundation，不授权完整v0.12.3。唯一正式方向固定为：
 
@@ -1178,10 +1178,10 @@ Router返回的READY只是一项候选触发。composition必须先重新读取�
 
 1. **纯Python private Canvas session foundation（E2b2d2c3e2a，已完成）**：`src/movix/app/_canvas_session.py`只实现app-owned state、严格横/竖identity、READY/Save/New/Open/Close/Exit生命周期和stale隔离；`tests/app/test_canvas_session.py`覆盖其契约；无Qt、export、Project JSON、history或公开API。
 2. **private `CommandExportPort` adapter与runtime export binding（E2b2d2c3e2b，已完成）**：`src/movix/ui/qt/_product_export.py`实现唯一mapping、同一真实coordinator observation/error mapping及无close的adapter；`src/movix/app/_command_context.py`实现bundle `CommandExportPort | None`与一次性preview/export tuple binding；真实coordinator staged attach和DocumentSession关闭权已有自动测试；无Panel、QComboBox或产品入口。
-3. **Qt Canvas selection / ExportPanel product action adapter**：Canvas控件只提交semantic intent；隐藏legacy Browse，target字段只读投影，Start/Cancel/Retry/Open Output复用registry QAction与Router/dialog transaction；不实例化`QtExportController`，不创建第二callback bus。
+3. **Qt Canvas selection / ExportPanel product action adapter（E2b2d2c3e2c1契约已锁定，未实现）**：复用同一QComboBox但只按row提交准确semantic intent，不读itemData/`ExportPresetId`；owner-first成功后才提交控件并调用既有`bridge.refresh()`。隐藏legacy Browse，target字段只读投影；四个局部按钮逐对象复用registry QAction，Start只走无payload Router/dialog/overwrite transaction，Open Output只走Router effect。Panel adapter被动且无timer；后续composition拥有唯一50 ms export observation pump，串行刷新同一coordinator的Panel projection与command-state/QAction。当前Canvas可在job运行中变化，单独的job Canvas只从immutable request经既有唯一mapping反向显示，retry不重读当前Canvas。adapter按session绑定、exclusive占用Panel、幂等close只断连且不关闭任何owner；Panel可在旧adapter关闭后安全复用。详细事务、stale、private seam、文件边界和测试矩阵以Command Routing第4.11节为准。
 4. **Product composition root、真实runtime factory、页面切换和teardown**：组装实际Canvas/preview/export runtime、existing result chain、页面状态与DocumentSession terminal teardown；这是首次真实产品入口，才安排对应真实窗口人工验收。
 
-E2b2d2c3e1仅更新契约、未修改Python或测试的历史事实保持。E2b2d2c3e2a完成第一个独立实施批；E2b2d2c3e2b现已完成第二批及审核内并发观察bugfix，不修改任何`__init__.py`、公共API、Router、DocumentSession或`movix.export`实现。adapter定向测试为22 passed，app回归为1236 passed，全量为2171 passed，均为0 skipped、退出码0；PySide6相关全量测试实际执行。后两个批次仍未实现，E、v0.12.2和v0.12仍未完成，尚未进入或完成v0.12.3。本批没有可人工触达的新路径，手动测试延期至首次真实Product composition入口接线。
+E2b2d2c3e1仅更新契约、未修改Python或测试的历史事实保持。E2b2d2c3e2a完成第一个独立实施批；E2b2d2c3e2b现已完成第二批及审核内并发观察bugfix，不修改任何`__init__.py`、公共API、Router、DocumentSession或`movix.export`实现。adapter定向测试为22 passed，app回归为1236 passed，全量为2171 passed，均为0 skipped、退出码0；PySide6相关全量测试实际执行。E2b2d2c3e2c1只完成第三批的运行时契约收敛，没有修改Python、测试或UI接线；第三批实现与第四批composition仍未实现。E、v0.12.2和v0.12仍未完成，尚未进入或完成v0.12.3。本批没有可人工触达的新路径，手动测试延期至首次真实Product composition入口接线。
 
 ### 11.3 v0.12.3 素材区、Timeline playhead、缩略图与画布预览
 
