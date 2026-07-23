@@ -8,7 +8,11 @@ from movix.core import EntityId, Project
 from movix.editing import TimelineEditSession
 
 from .av_preview import AVPreviewCoordinator
-from .command_router import CommandRouteContext
+from .command_router import (
+    CommandExportPort,
+    CommandRouteContext,
+    _validate_export_port,
+)
 from .command_state import CommandInteractionContext
 from .document_session import DocumentSession, DocumentState, DocumentStatus
 from .timeline_editing import TimelineEditCoordinator
@@ -23,7 +27,7 @@ class _SessionRuntimeBundle:
     timeline_id: EntityId
     timeline_editing: TimelineEditCoordinator
     preview: AVPreviewCoordinator | None = None
-    export: None = None
+    export: CommandExportPort | None = None
 
     def __post_init__(self) -> None:
         _validate_identity(self.session_id, "session_id")
@@ -43,7 +47,15 @@ class _SessionRuntimeBundle:
                 "bundle preview must match timeline_editing.av_preview"
             )
         if self.export is not None:
-            raise ValueError("E1b runtime bundles must not retain an export owner")
+            if self.preview is None:
+                raise ValueError("runtime bundle cannot retain export without preview")
+            _validate_export_port(self.export)
+            _validate_export_identity(
+                self.export,
+                session_id=self.session_id,
+                project_id=self.project_id,
+                timeline_id=self.timeline_id,
+            )
 
 
 class _CommandContextProvider:
@@ -172,6 +184,71 @@ class _CommandContextProvider:
             self._bundle = replace(bundle, preview=bound_preview)
         return bound_preview
 
+    def _bind_runtime(
+        self,
+        *,
+        session_id: str,
+        preview: AVPreviewCoordinator,
+        export: CommandExportPort,
+    ) -> tuple[AVPreviewCoordinator, CommandExportPort]:
+        """Atomically publish one same-session preview/export owner tuple."""
+
+        _validate_identity(session_id, "session_id")
+        if not isinstance(preview, AVPreviewCoordinator):
+            raise TypeError("runtime binding requires an AVPreviewCoordinator")
+        if export is None:
+            raise ValueError("runtime binding cannot be used to unbind export")
+        _validate_export_port(export)
+
+        document_state, project, editing_session = self._read_document()
+        if project is None:
+            raise ValueError("runtime binding requires an active Project")
+        active_session_id, project_id, timeline_id = _validate_active_document(
+            document_state=document_state,
+            project=project,
+            editing_session=editing_session,
+        )
+        if document_state.status is not DocumentStatus.READY:
+            raise ValueError("runtime binding requires a READY document")
+        if session_id != active_session_id:
+            raise ValueError("runtime binding session_id is stale")
+        bundle = self._bundle
+        if bundle is None:
+            raise ValueError("runtime binding requires the current runtime bundle")
+        self._validate_bundle(
+            bundle=bundle,
+            session_id=active_session_id,
+            project_id=project_id,
+            timeline_id=timeline_id,
+            project=project,
+            editing_session=editing_session,
+        )
+
+        # Validate the complete staged tuple before publishing either reference.
+        if preview.project is not project:
+            raise ValueError("runtime preview must use the active Project")
+        if preview.timeline_id != timeline_id:
+            raise ValueError("runtime preview must use the active Timeline")
+        _validate_export_identity(
+            export,
+            session_id=active_session_id,
+            project_id=project_id,
+            timeline_id=timeline_id,
+        )
+        if bundle.preview is not None and bundle.preview is not preview:
+            raise ValueError("runtime binding cannot replace the runtime preview")
+        if bundle.export is not None and bundle.export is not export:
+            raise ValueError("runtime binding cannot replace the runtime export owner")
+
+        bound_preview = bundle.timeline_editing._bind_av_preview(preview)
+        if bundle.preview is None or bundle.export is None:
+            self._bundle = replace(
+                bundle,
+                preview=bound_preview,
+                export=export,
+            )
+        return bound_preview, export
+
     def _resolve_ready_bundle(
         self,
         *,
@@ -297,7 +374,15 @@ class _CommandContextProvider:
                 "runtime bundle preview must match timeline_editing.av_preview"
             )
         if bundle.export is not None:
-            raise ValueError("E1b runtime bundles must not retain an export owner")
+            if bundle.preview is None:
+                raise ValueError("runtime bundle cannot retain export without preview")
+            _validate_export_port(bundle.export)
+            _validate_export_identity(
+                bundle.export,
+                session_id=session_id,
+                project_id=project_id,
+                timeline_id=timeline_id,
+            )
 
 
 def _validate_active_document(
@@ -341,6 +426,21 @@ def _validate_zero_argument_callable(value: object, field: str) -> None:
         signature(value).bind()
     except (TypeError, ValueError) as error:
         raise TypeError(f"{field} must accept no arguments") from error
+
+
+def _validate_export_identity(
+    export: CommandExportPort,
+    *,
+    session_id: str,
+    project_id: EntityId,
+    timeline_id: EntityId,
+) -> None:
+    if export.session_id != session_id:
+        raise ValueError("runtime export session_id does not match DocumentSession")
+    if export.project_id != project_id:
+        raise ValueError("runtime export project_id does not match DocumentSession")
+    if export.timeline_id != timeline_id:
+        raise ValueError("runtime export timeline_id does not match DocumentSession")
 
 
 def _validate_identity(value: object, field: str) -> None:

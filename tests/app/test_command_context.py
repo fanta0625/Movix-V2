@@ -12,6 +12,7 @@ import movix.app.command_router as command_router
 from movix.app._command_context import _CommandContextProvider
 from movix.app.av_preview import AVPreviewCoordinator
 from movix.app.command_router import (
+    CommandOwnerError,
     CommandInvocation,
     CommandResultStatus,
     CommandRouter,
@@ -22,6 +23,7 @@ from movix.app.command_state import (
     CommandStateCoordinator,
     FocusScope,
     SelectionSummary,
+    ExportCommandObservation,
 )
 from movix.app.document_session import (
     CloseProjectRequest,
@@ -88,6 +90,48 @@ class _CloseProbe:
         if self.failures > 0:
             self.failures -= 1
             raise RuntimeError("close remains pending")
+
+    @property
+    def has_active_job(self) -> bool:
+        return False
+
+    def cancel(self) -> None:
+        return None
+
+
+class _ExportPortProbe:
+    def __init__(
+        self,
+        *,
+        session_id: str,
+        project_id: str,
+        timeline_id: str,
+    ) -> None:
+        self.session_id = session_id
+        self.project_id = project_id
+        self.timeline_id = timeline_id
+        self.close_calls = 0
+
+    def observe(self) -> ExportCommandObservation:
+        return ExportCommandObservation(None, False, None, None)
+
+    def start(
+        self,
+        *,
+        target: Path,
+        replace_existing: bool,
+    ) -> CommandOwnerError | None:
+        del target, replace_existing
+        return None
+
+    def cancel(self) -> CommandOwnerError | None:
+        return None
+
+    def retry(self) -> CommandOwnerError | None:
+        return None
+
+    def close(self) -> None:
+        self.close_calls += 1
 
 
 class _ResolvingStorage(FakeProjectStorage):
@@ -167,6 +211,18 @@ def _preview_for(session: DocumentSession) -> AVPreviewCoordinator:
         project=project,
         timeline_id=state.timeline_id,
         clock=FakePlaybackClock(),
+    )
+
+
+def _export_for(session: DocumentSession, **overrides: str) -> _ExportPortProbe:
+    state = session.state
+    assert state.session_id is not None
+    assert state.project_id is not None
+    assert state.timeline_id is not None
+    return _ExportPortProbe(
+        session_id=overrides.get("session_id", state.session_id),
+        project_id=overrides.get("project_id", state.project_id),
+        timeline_id=overrides.get("timeline_id", state.timeline_id),
     )
 
 
@@ -311,13 +367,18 @@ def test_ready_saving_ready_keeps_all_runtime_references_identical() -> None:
     router = _router(provider)
     before_attach = router.snapshot()
     preview = _preview_for(session)
+    export = _export_for(session)
     session_id = session.state.session_id
     assert session_id is not None
     attached = session.attach_child_coordinators(
         session_id=session_id,
         preview=preview,
     )
-    provider._bind_preview(session_id=session_id, preview=preview)  # type: ignore[attr-defined]
+    provider._bind_runtime(  # type: ignore[attr-defined]
+        session_id=session_id,
+        preview=preview,
+        export=export,
+    )
     after_attach = router.snapshot()
     before = provider.resolve()
     editing_session = session.timeline_edit_session
@@ -339,7 +400,8 @@ def test_ready_saving_ready_keeps_all_runtime_references_identical() -> None:
     assert during[0].preview is before.preview is after.preview is preview
     assert after.timeline_editing is not None
     assert after.timeline_editing.av_preview is preview
-    assert during[0].export is before.export is after.export is None
+    assert during[0].export is before.export is after.export is export
+    assert export.close_calls == 0
     assert session.state.status is DocumentStatus.READY
 
 
@@ -363,10 +425,18 @@ def test_document_switch_opening_keeps_old_bundle_then_ready_replaces_it() -> No
     old_bundle = provider._bundle  # type: ignore[attr-defined]
     old_editing = old_context.timeline_editing
     assert old_bundle is not None and old_editing is not None
+    preview = _preview_for(session)
+    export = _export_for(session)
+    provider._bind_runtime(  # type: ignore[attr-defined]
+        session_id=session.state.session_id or "",
+        preview=preview,
+        export=export,
+    )
+    old_bundle = provider._bundle  # type: ignore[attr-defined]
     probe = _CloseProbe(failures=1)
     session.attach_child_coordinators(
         session_id=session.state.session_id or "",
-        preview=probe,
+        export=probe,
     )
 
     with pytest.raises(DocumentSessionError) as pending:
@@ -376,6 +446,8 @@ def test_document_switch_opening_keeps_old_bundle_then_ready_replaces_it() -> No
     opening_context = provider.resolve()
 
     assert opening_context.timeline_editing is old_editing
+    assert opening_context.preview is preview
+    assert opening_context.export is export
     assert provider._bundle is old_bundle  # type: ignore[attr-defined]
     assert probe.close_calls == 1
 
@@ -385,6 +457,8 @@ def test_document_switch_opening_keeps_old_bundle_then_ready_replaces_it() -> No
     assert session.state.status is DocumentStatus.READY
     assert ready_context.timeline_editing is not None
     assert ready_context.timeline_editing is not old_editing
+    assert ready_context.preview is None
+    assert ready_context.export is None
     assert provider._bundle is not old_bundle  # type: ignore[attr-defined]
     assert ready_context.timeline_editing.editing_session is session.timeline_edit_session
     assert probe.close_calls == 2
@@ -433,7 +507,12 @@ def test_closing_partial_close_keeps_bound_preview_until_terminal(
         session_id=session_id,
         preview=preview,
     )
-    provider._bind_preview(session_id=session_id, preview=preview)  # type: ignore[attr-defined]
+    export = _export_for(session)
+    provider._bind_runtime(  # type: ignore[attr-defined]
+        session_id=session_id,
+        preview=preview,
+        export=export,
+    )
     bound_bundle = provider._bundle  # type: ignore[attr-defined]
     assert bound_bundle is not bundle
     assert bound_bundle is not None
@@ -448,6 +527,7 @@ def test_closing_partial_close_keeps_bound_preview_until_terminal(
 
     assert first.timeline_editing is second.timeline_editing is before.timeline_editing
     assert first.preview is second.preview is preview
+    assert first.export is second.export is export
     assert first.timeline_editing is not None
     assert first.timeline_editing.av_preview is preview
     assert provider._bundle is bound_bundle  # type: ignore[attr-defined]
@@ -460,6 +540,7 @@ def test_closing_partial_close_keeps_bound_preview_until_terminal(
     assert terminal.timeline_editing is terminal.preview is terminal.export is None
     assert provider._bundle is None  # type: ignore[attr-defined]
     assert preview.state.playback_status is PlaybackStatus.CLOSED
+    assert export.close_calls == 0
     assert close_calls == 2
 
 
@@ -469,7 +550,15 @@ def test_close_and_exit_terminals_drop_runtime_references(terminal: str) -> None
     provider, _ = _provider(session)
     before = provider.resolve()
     old_editing = before.timeline_editing
-    assert old_editing is not None
+    session_id = session.state.session_id
+    assert old_editing is not None and session_id is not None
+    preview = _preview_for(session)
+    export = _export_for(session)
+    provider._bind_runtime(  # type: ignore[attr-defined]
+        session_id=session_id,
+        preview=preview,
+        export=export,
+    )
 
     if terminal == "close":
         session.close_project(CloseProjectRequest())
@@ -483,6 +572,7 @@ def test_close_and_exit_terminals_drop_runtime_references(terminal: str) -> None
     assert after.timeline_editing is after.preview is after.export is None
     assert provider._bundle is None  # type: ignore[attr-defined]
     assert old_editing.editing_session is not None
+    assert export.close_calls == 0
 
 
 @pytest.mark.parametrize("mismatch", ("project", "timeline", "editing_session"))
@@ -533,6 +623,171 @@ def test_preview_binding_publishes_the_same_object_to_bundle_and_context() -> No
     assert context.timeline_editing is editing
     assert context.preview is preview
     assert context.timeline_editing.av_preview is context.preview
+
+
+def test_runtime_tuple_binding_publishes_exact_owners_and_is_idempotent() -> None:
+    session, _ = _ready_session()
+    provider, _ = _provider(session)
+    before = provider.resolve()
+    session_id = session.state.session_id
+    assert session_id is not None and before.timeline_editing is not None
+    preview = _preview_for(session)
+    export = _export_for(session)
+
+    first = provider._bind_runtime(  # type: ignore[attr-defined]
+        session_id=session_id,
+        preview=preview,
+        export=export,
+    )
+    bundle = provider._bundle  # type: ignore[attr-defined]
+    second = provider._bind_runtime(  # type: ignore[attr-defined]
+        session_id=session_id,
+        preview=preview,
+        export=export,
+    )
+    context = provider.resolve()
+
+    assert first == second == (preview, export)
+    assert provider._bundle is bundle  # type: ignore[attr-defined]
+    assert bundle is not None
+    assert bundle.preview is preview
+    assert bundle.export is export
+    assert context.preview is preview
+    assert context.export is export
+    assert context.timeline_editing is before.timeline_editing
+    assert context.timeline_editing.av_preview is preview
+    assert export.close_calls == 0
+
+
+def test_runtime_tuple_binding_can_complete_existing_preview_only_bundle() -> None:
+    session, _ = _ready_session()
+    provider, _ = _provider(session)
+    provider.resolve()
+    session_id = session.state.session_id
+    assert session_id is not None
+    preview = _preview_for(session)
+    export = _export_for(session)
+    provider._bind_preview(session_id=session_id, preview=preview)  # type: ignore[attr-defined]
+    preview_only = provider._bundle  # type: ignore[attr-defined]
+
+    provider._bind_runtime(  # type: ignore[attr-defined]
+        session_id=session_id,
+        preview=preview,
+        export=export,
+    )
+
+    bound = provider._bundle  # type: ignore[attr-defined]
+    assert bound is not preview_only
+    assert bound is not None
+    assert bound.preview is preview
+    assert bound.export is export
+
+
+@pytest.mark.parametrize(
+    ("case", "expected"),
+    (
+        ("stale", "stale"),
+        ("project", "project_id"),
+        ("timeline", "timeline_id"),
+        ("preview_project", "active Project"),
+        ("preview_timeline", "active Timeline"),
+        ("unbind", "unbind"),
+    ),
+)
+def test_runtime_tuple_binding_failures_are_atomic(
+    case: str,
+    expected: str,
+) -> None:
+    session, _ = _ready_session(source_name=f"runtime-bind-{case}.movix")
+    provider, _ = _provider(session)
+    context = provider.resolve()
+    original_bundle = provider._bundle  # type: ignore[attr-defined]
+    session_id = session.state.session_id
+    assert original_bundle is not None
+    assert context.timeline_editing is not None
+    assert session_id is not None
+    preview = _preview_for(session)
+    export: object = _export_for(session)
+    bind_session = session_id
+
+    if case == "stale":
+        bind_session = "stale-session"
+    elif case == "project":
+        export = _export_for(session, project_id="different-project")
+    elif case == "timeline":
+        export = _export_for(session, timeline_id="different-timeline")
+    elif case == "preview_project":
+        preview = AVPreviewCoordinator(
+            project=make_linked_av_scenario().project,
+            timeline_id="timeline-1",
+            clock=FakePlaybackClock(),
+        )
+    elif case == "preview_timeline":
+        project = session.current_project
+        assert project is not None
+        other = project.create_timeline(name="Other", edit_rate=FrameRate(24))
+        preview = AVPreviewCoordinator(
+            project=project,
+            timeline_id=other.id,
+            clock=FakePlaybackClock(),
+        )
+    else:
+        export = None
+
+    with pytest.raises((TypeError, ValueError), match=expected):
+        provider._bind_runtime(  # type: ignore[attr-defined]
+            session_id=bind_session,
+            preview=preview,
+            export=export,  # type: ignore[arg-type]
+        )
+
+    assert provider._bundle is original_bundle  # type: ignore[attr-defined]
+    assert original_bundle.preview is None
+    assert original_bundle.export is None
+    assert context.timeline_editing.av_preview is None
+    if isinstance(export, _ExportPortProbe):
+        assert export.close_calls == 0
+
+
+def test_runtime_tuple_binding_rejects_replacement_and_export_only_bundle() -> None:
+    session, _ = _ready_session()
+    provider, _ = _provider(session)
+    context = provider.resolve()
+    session_id = session.state.session_id
+    assert context.timeline_editing is not None and session_id is not None
+    preview = _preview_for(session)
+    export = _export_for(session)
+    with pytest.raises(ValueError, match="without preview"):
+        command_context._SessionRuntimeBundle(
+            session_id=session_id,
+            project_id=export.project_id,
+            timeline_id=export.timeline_id,
+            timeline_editing=context.timeline_editing,
+            preview=None,
+            export=export,
+        )
+    provider._bind_runtime(  # type: ignore[attr-defined]
+        session_id=session_id,
+        preview=preview,
+        export=export,
+    )
+    bound_bundle = provider._bundle  # type: ignore[attr-defined]
+
+    with pytest.raises(ValueError, match="replace the runtime preview"):
+        provider._bind_runtime(  # type: ignore[attr-defined]
+            session_id=session_id,
+            preview=_preview_for(session),
+            export=export,
+        )
+    with pytest.raises(ValueError, match="replace the runtime export"):
+        provider._bind_runtime(  # type: ignore[attr-defined]
+            session_id=session_id,
+            preview=preview,
+            export=_export_for(session),
+        )
+    assert provider._bundle is bound_bundle  # type: ignore[attr-defined]
+    assert context.timeline_editing.av_preview is preview
+    assert export.close_calls == 0
 
 
 @pytest.mark.parametrize("mismatch", ("project", "timeline"))
