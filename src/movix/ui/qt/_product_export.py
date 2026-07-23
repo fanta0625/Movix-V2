@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
 from os.path import normpath
 from pathlib import Path
 from types import MappingProxyType
@@ -29,6 +30,20 @@ _CANVAS_EXPORT_PRESETS = MappingProxyType(
     }
 )
 _OBSERVATION_READ_LIMIT = 8
+
+
+@dataclass(frozen=True, slots=True)
+class _ProductExportObservation:
+    """One validated, non-cached product projection of the export owner."""
+
+    session_id: str
+    project_id: str
+    timeline_id: str
+    state: ExportState
+    request: ExportBackendRequest | None
+    receipt: ExportReceipt | None
+    canvas: _CanvasSessionSnapshot
+    job_canvas: _CanvasPreset | None
 
 
 class _CommandExportAdapter:
@@ -186,6 +201,53 @@ class _CommandExportAdapter:
         _require_export_state(state)
         return None
 
+    def _observe_product(
+        self,
+        *,
+        session_id: str,
+        project_id: str,
+        timeline_id: str,
+        canvas_state: _CanvasSessionState,
+    ) -> _ProductExportObservation:
+        """Read one strict product observation through this exact adapter."""
+
+        _validate_identity(session_id, "session_id")
+        _validate_identity(project_id, "project_id")
+        _validate_identity(timeline_id, "timeline_id")
+        if not isinstance(canvas_state, _CanvasSessionState):
+            raise TypeError("canvas_state must be a _CanvasSessionState")
+        if session_id != self._session_id:
+            raise ValueError("product session_id does not match command adapter")
+        if project_id != self._project_id:
+            raise ValueError("product project_id does not match command adapter")
+        if timeline_id != self._timeline_id:
+            raise ValueError("product timeline_id does not match command adapter")
+        if canvas_state is not self._canvas_state:
+            raise ValueError("product canvas_state does not match command adapter")
+
+        canvas = _require_canvas_snapshot(
+            canvas_state.observe(session_id=session_id),
+            session_id=session_id,
+        )
+        state, request, receipt = self._read_coherent_state()
+        request, receipt, job_canvas = _validate_product_export_truth(
+            state,
+            request,
+            receipt,
+            project_id=project_id,
+            timeline_id=timeline_id,
+        )
+        return _ProductExportObservation(
+            session_id=session_id,
+            project_id=project_id,
+            timeline_id=timeline_id,
+            state=state,
+            request=request,
+            receipt=receipt,
+            canvas=canvas,
+            job_canvas=job_canvas,
+        )
+
     def _read_coherent_state(
         self,
     ) -> tuple[ExportState, ExportBackendRequest | None, ExportReceipt | None]:
@@ -210,6 +272,131 @@ def _map_canvas_preset(value: _CanvasPreset) -> ExportPresetId:
         return _CANVAS_EXPORT_PRESETS[value]
     except KeyError as error:
         raise ValueError("Canvas preset has no export mapping") from error
+
+
+def _require_canvas_snapshot(
+    value: object,
+    *,
+    session_id: str,
+) -> _CanvasSessionSnapshot:
+    if value is None:
+        raise ValueError("Canvas snapshot is missing or stale")
+    if type(value) is not _CanvasSessionSnapshot:
+        raise TypeError("Canvas observe() must return a _CanvasSessionSnapshot")
+    if value.session_id != session_id:
+        raise ValueError("Canvas snapshot session_id is stale")
+    if value.selected_preset is not None and type(value.selected_preset) is not _CanvasPreset:
+        raise TypeError("Canvas snapshot preset must be a _CanvasPreset or None")
+    return value
+
+
+def _validate_product_export_truth(
+    state: ExportState,
+    request: ExportBackendRequest | None,
+    receipt: ExportReceipt | None,
+    *,
+    project_id: str,
+    timeline_id: str,
+) -> tuple[ExportBackendRequest | None, ExportReceipt | None, _CanvasPreset | None]:
+    status = state.status
+    if status in {ExportStatus.IDLE, ExportStatus.CLOSED}:
+        if state.job_id is not None or state.target_path is not None:
+            raise ValueError("idle/closed ExportState must not retain job or target")
+        if request is not None or receipt is not None:
+            raise ValueError("idle/closed export observation must not retain job truth")
+        return None, None, None
+
+    _require_job_id(state)
+    _require_target_path(state)
+    if status in {
+        ExportStatus.PREFLIGHT,
+        ExportStatus.RUNNING,
+        ExportStatus.CANCELLING,
+    }:
+        if request is None:
+            raise TypeError("active ExportState requires an ExportBackendRequest")
+        _validate_product_request(
+            state,
+            request,
+            project_id=project_id,
+            timeline_id=timeline_id,
+        )
+        if receipt is not None:
+            raise ValueError("active export observation must not contain a receipt")
+        return request, None, _reverse_canvas_preset(request.plan.preset.id)
+
+    if status in {ExportStatus.ERROR, ExportStatus.CANCELLED}:
+        if receipt is not None:
+            raise ValueError("retry export observation must not contain a receipt")
+        if request is None:
+            if status is ExportStatus.CANCELLED:
+                raise TypeError("CANCELLED ExportState requires a retry request")
+            return None, None, None
+        _validate_product_request(
+            state,
+            request,
+            project_id=project_id,
+            timeline_id=timeline_id,
+        )
+        return request, None, _reverse_canvas_preset(request.plan.preset.id)
+
+    if status is ExportStatus.COMPLETED:
+        if request is None:
+            raise TypeError("COMPLETED ExportState requires an ExportBackendRequest")
+        _validate_product_request(
+            state,
+            request,
+            project_id=project_id,
+            timeline_id=timeline_id,
+        )
+        if not isinstance(receipt, ExportReceipt):
+            raise TypeError("COMPLETED ExportState requires an ExportReceipt")
+        if receipt.job_id != request.job_id or receipt.job_id != state.job_id:
+            raise ValueError("completed receipt job_id does not match request/state")
+        if receipt.target_path != request.target_path or receipt.target_path != state.target_path:
+            raise ValueError("completed receipt target does not match request/state")
+        if isinstance(receipt.output_size_bytes, bool) or not isinstance(
+            receipt.output_size_bytes, int
+        ):
+            raise TypeError("receipt output_size_bytes must be an integer")
+        if receipt.output_size_bytes < 0:
+            raise ValueError("receipt output_size_bytes must be non-negative")
+        return request, receipt, _reverse_canvas_preset(request.plan.preset.id)
+
+    raise ValueError("ExportState contains an unsupported status")
+
+
+def _validate_product_request(
+    state: ExportState,
+    request: ExportBackendRequest,
+    *,
+    project_id: str,
+    timeline_id: str,
+) -> None:
+    if request.job_id != state.job_id:
+        raise ValueError("export request job_id does not match ExportState")
+    if request.target_path != state.target_path:
+        raise ValueError("export request target does not match ExportState")
+    if request.plan.project_id != project_id:
+        raise ValueError("export request project_id does not match adapter")
+    if request.plan.timeline_id != timeline_id:
+        raise ValueError("export request timeline_id does not match adapter")
+
+
+def _reverse_canvas_preset(value: object) -> _CanvasPreset:
+    if not isinstance(value, ExportPresetId):
+        raise TypeError("request plan preset id must be an ExportPresetId")
+    matches = tuple(
+        canvas
+        for canvas, export_preset in _CANVAS_EXPORT_PRESETS.items()
+        if export_preset is value
+    )
+    if len(matches) != 1:
+        raise ValueError("request preset must match exactly one Canvas preset")
+    match = matches[0]
+    if type(match) is not _CanvasPreset:
+        raise TypeError("Canvas export mapping keys must be _CanvasPreset values")
+    return match
 
 
 def _empty_observation() -> ExportCommandObservation:
