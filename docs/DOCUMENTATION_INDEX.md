@@ -54,14 +54,15 @@ TimelineViewModel
 Qt Scene
 ```
 
-当前最小编辑、v0.10正式transport与v0.11第一代桌面导出闭环均已完成。v0.12的D2b2d3已完成，23项Router API已一次性公开，`movix.app.__all__`为105个唯一名称；既有私有Product Shell、semantic theme与Product Menu/Toolbar foundation已实现，E2b2d2c3e1最小Canvas / Export composition boundary契约、E2b2d2c3e2a/e2b Canvas state/private adapter/runtime binding及E2b2d2c3e2c2 Product Canvas / ExportPanel action adapter已完成。Panel adapter仍未进入产品composition，唯一50 ms observation pump仍未实现，产品路径未实例化legacy `QtExportController`；当前全量自动测试为2196 passed、0 skipped，`movix.ui.qt.__all__`为20项唯一名称，E、v0.12.2与v0.12仍未完成，尚未进入或完成v0.12.3。当前没有真实product composition或正式产品入口，人工产品验收延期至首次真实Product composition入口接线；Light/Dark可读性、不同DPI和真实产品布局仍是未人工确认风险。
+当前最小编辑、v0.10正式transport与v0.11历史最小桌面导出闭环均已完成。v0.12的D2b2d3已完成，23项Router API已一次性公开，`movix.app.__all__`为105个唯一名称；既有私有Product Shell、semantic theme与Product Menu/Toolbar foundation已实现，E2b2d2c3e1最小Canvas / Export composition boundary契约、E2b2d2c3e2a/e2b Canvas state/private adapter/runtime binding及E2b2d2c3e2c2 Product Canvas / ExportPanel action adapter已完成。Panel adapter仍未进入产品composition，唯一50 ms observation pump仍未实现，产品路径未实例化legacy `QtExportController`；当前全量自动测试为2196 passed、0 skipped，`movix.ui.qt.__all__`为20项唯一名称，E、v0.12.2与v0.12仍未完成，尚未进入或完成v0.12.3。当前没有真实product composition或正式产品入口，人工产品验收延期至首次真实Product composition入口接线；Light/Dark可读性、不同DPI和真实产品布局仍是未人工确认风险。R0 已通过战略审核；现有轻量技术基础不构成第一代专业产品完成声明。
 
 ## 3. 文档列表
 
 | 文档 | 状态 | 什么时候读 |
 | --- | --- | --- |
 | `PROJECT_CONTEXT.md` | 当前上下文入口 | 每次开始新任务前优先读 |
-| `product/MOVIX_V2_PRODUCT.md` | 当前 desktop-first 产品定位与 v0.9–v0.12 路线 | 讨论第一代桌面产品、普通创作者、AI-first、最低闭环和专业 NLE 边界时读 |
+| `product/MOVIX_V2_PRODUCT.md` | 当前 desktop-first、not desktop-only 的 AI-first 专业 NLE 产品定位；v0.9–v0.12 仅保留为历史/当前实施包络 | 讨论专业目标用户、AI 与手动双向编辑、第一代专业闭环、长期能力方向和历史阶段边界时读 |
+| `product/DESKTOP_EDITOR_REQUIREMENTS_V0_1.md` | 第一代桌面编辑器总需求矩阵；当前已审核产品需求基线 | 讨论第一代与长期专业能力、多工程标签隔离、P0/P1/P2/OUT、LOCKED/OPEN/DEFERRED、AI/手动双向验收或后续专业领域需求边界时读 |
 | `core/TIMELINE_CORE_V0_2.md` | 当前 Core v0.2 增量领域规格 | 修改 Stream binding/presentation、视频状态、连续音频时间、A/V link 或关联原子编辑时优先读；未修改语义回看 v0.1 |
 | `core/TIMELINE_CORE_PYTHON_API_V0_2.md` | 当前 Core v0.2 Python API 契约 | 修改 v0.2 Core API、关联编辑、测试或公开导入时优先读；未修改 API 回看 v0.1 |
 | `core/TIMELINE_CORE_V0_1.md` | Core v0.1 基础领域规格 | 回顾基础时间、实体、单 Clip 编辑和媒体时间解析语义时读 |
@@ -95,7 +96,7 @@ Qt Scene
 
 ## 4. 文档分层
 
-Movix v2 文档分为四层。
+Movix v2 的长期真实来源按并行职责协作：Product / Requirements 决定用户需要什么；Architecture / ADR 约束长期边界、所有权和依赖方向；Contract 与契约测试固定公开行为、数据格式和不变量；Plan 安排实施顺序；代码与测试反映当前实际行为。Product / Requirements 与 Architecture / ADR 冲突时必须显式评审，任何一方都不得静默覆盖另一方。当前仓库文档分为以下五类；尚未创建的 Workspace、Media、Timeline、Monitoring、Effects、Titles、Audio、Color、Delivery、Interchange、AI 与 Performance 等专业领域需求将在获批后归入 Product 层，不由阶段 Plan 代替。
 
 ### 4.1 Context 层
 
@@ -114,7 +115,25 @@ docs/PROJECT_CONTEXT.md
 - 过期就更新，不追加历史流水账。
 - AI 协作时优先读取它。
 
-### 4.2 Contract 层
+### 4.2 Product 层
+
+记录长期产品定位、总需求矩阵和后续领域详细需求，不承载 API、数据结构或实现对象图。
+
+当前文件：
+
+```text
+docs/product/MOVIX_V2_PRODUCT.md
+docs/product/DESKTOP_EDITOR_REQUIREMENTS_V0_1.md
+```
+
+要求：
+
+- 产品定位回答服务谁、长期方向和边界。
+- 总需求矩阵回答用户任务、优先级、决策状态和可观察验收。
+- 专业领域详细需求只在获批后创建，并保持用户行为层表达；如何分组和先后顺序由 R0 后续战略任务决定。
+- 已有代码或阶段 Plan 不能自动覆盖 OPEN 产品决定。
+
+### 4.3 Contract 层
 
 详细契约文档，用于固定模块行为。
 
@@ -145,14 +164,13 @@ docs/export/EXPORT_COORDINATION_V0_1.md
 - 修改行为后同步更新契约。
 - 不把临时想法写进契约。
 
-### 4.3 Plan 层
+### 4.4 Plan 层
 
 阶段计划、架构草案与已完成的阶段记录。
 
 当前文件：
 
 ```text
-docs/product/MOVIX_V2_PRODUCT.md
 docs/architecture/MOVIX_V2_ARCHITECTURE_V0_2.md
 docs/architecture/MOVIX_V2_V0_3_PLAN.md
 docs/architecture/MOVIX_V2_V0_4_PLAN.md
@@ -173,7 +191,7 @@ docs/architecture/MOVIX_V2_PORTABILITY_STRATEGY.md
 - 不替代具体 API 契约。
 - 阶段变化时可以新增新版本文档。
 
-### 4.4 ADR 层
+### 4.5 ADR 层
 
 聚焦、可追踪的长期架构决策记录。编号使用四位单调序号，文件名采用 `NNNN-kebab-case.md`；状态与实现授权分别明确，只有已接受且明确授权的范围才能进入实施。
 

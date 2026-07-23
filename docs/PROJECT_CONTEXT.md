@@ -6,9 +6,9 @@
 
 Movix v2 第一阶段已建立 AI 可编程的视频编辑引擎与可视化时间轴编辑器基础。已确认的长期原则是：让 AI 根据素材和用户意图生成可继续编辑的 Timeline 工程，而不是只生成不可审计的最终视频。
 
-第二阶段战略方向已调整并确认：Movix 是 **desktop-first、not desktop-only**，第一代正式产品是面向普通创作者的 AI-first 桌面视频编辑产品。当前先用 Qt 完成本地工程、本地媒体、简单关联 A/V 编辑、带声音预览、保存重开和最小 MP4 导出闭环；Qt 可以继续发展为正式产品 UI，但不扩张为专业 NLE。Core、Project JSON、editing、媒体时间和编辑原子性继续保持平台无关，未来移动端复用这些契约而不承诺复用 Qt。当前不建设移动端、服务端、上传、账号或云工程。具体边界见 `docs/product/MOVIX_V2_PRODUCT.md` 与 `docs/architecture/MOVIX_V2_PORTABILITY_STRATEGY.md`。
+当前长期产品方向已调整并确认：Movix 是 **desktop-first、not desktop-only 的 AI-first 专业非线性视频编辑器**。专业剪辑师、专业内容创作者及需要专业控制能力的用户属于目标用户；AI 与手动编辑都是第一等方式，用户可从任一路径开始并反复切换，两者都必须作用于同一可审计 Core Project。此前“普通创作者唯一首要用户”“少量手动修正”和“不扩张为专业 NLE”的 Product 结论已被替代；现有代码与 v0.9–v0.12 仍只是有限技术/阶段基础，不代表完整专业能力已经实现。Core、Project JSON、editing、媒体时间和编辑原子性继续保持平台无关，未来移动端复用这些契约而不承诺复用 Qt。具体产品基线见 `docs/product/MOVIX_V2_PRODUCT.md` 与 `docs/product/DESKTOP_EDITOR_REQUIREMENTS_V0_1.md`；现有 `docs/architecture/MOVIX_V2_PORTABILITY_STRATEGY.md` 和 `docs/architecture/MOVIX_V2_V0_12_PLAN.md` 中的轻量定位与新方向存在待后续评审的显式冲突。
 
-当前主链路：
+当前已经实现的基础链路：
 
 ```text
 素材 + 用户意图
@@ -24,20 +24,20 @@ Project JSON 保存 / 加载
 Qt Timeline 编辑
 ```
 
-第一代桌面产品目标闭环：
+第一代 AI-first 专业 NLE 目标闭环：
 
 ```text
-创建 / 打开本地工程
+创建 / 打开多个独立本地工程
         ↓
-导入真实本地媒体
+导入、组织、检查与 relink 真实媒体
         ↓
-关联 A/V Timeline 编辑
+AI 首稿或手动 Timeline（任选起点）
         ↓
-带声音的 A/V 同步预览
+多轨、精确帧、Source / Program Monitoring
         ↓
-保存 / 重新打开
+AI 修改 ↔ 手动修改
         ↓
-最小硬切 MP4 导出
+保存 / 重开 / 恢复 / 可重复交付
 ```
 
 ## 2. 当前状态
@@ -137,6 +137,8 @@ movix.app       可以依赖 core、editing、ui.viewmodel、纯 Python ui inten
 
 ## 4. 当前下一步
 
+R0 已审核并提交。矩阵同时保留第一代同一产品主窗口多工程标签页的 P0 / LOCKED 决定，并新增专业 workspace、Media/Asset Management、多轨 Timeline/Editing、Source/Program Monitoring、Effects/Compositing/Keyframes、Titles/Graphics/Captions、Audio、Color、Export/Delivery、Interchange/Extensibility、AI Editing 与 Performance/Proxy/Cache 等长期需求入口。当前下一步是决定专业领域需求的分组与先后顺序；Preview、Timeline、Media、AI 及新增专业领域详细需求均未开始，专业 NLE 与多工程 workspace 架构也尚未设计。当前 Core/Project JSON/editing/Preview/Export 只覆盖有限语义，v0.12 Plan 与 Qt Product Shell 仍基于轻量、单活动工程假设；这些冲突只能由后续 Product、Architecture 和 Contract 工作显式处理，本 R0 不选择实现方案。E2b2d2c3f1 Product Composition / Preview Runtime Lifecycle、旧 composition 与全部代码实施继续暂停，旧草案不适合作为新的 composition 方案，不得恢复或标记完成。E、v0.12.2 和 v0.12 仍未完成，尚未进入 v0.12.3。
+
 v0.7 结构性编辑可撤销闭环已完成，并通过自动测试和真实 Qt smoke，见 `docs/architecture/MOVIX_V2_V0_7_PLAN.md`。Core 的确定性 `split(..., right_clip_id=...)`、严格原子 `merge_split()`、editing/app 的 delete/split 可撤销历史，以及 Qt 的选中 Clip Delete intent 闭环均已验收。v0.9.4 已在既有 playhead 上增加纯 `clip_id + Time` 的 Ctrl+B split intent；Scene 仍不分配 ID。
 
 v0.8 已完成“平台无关的媒体时间解析与桌面参考预览”，见 `docs/architecture/MOVIX_V2_V0_8_PLAN.md`。Core resolver、语言无关媒体时间向量、app/fake preview、Qt 私有 PyAV 真实媒体参考预览和最终裁剪回归均已有实现与验收记录。v0.8 的 reference-only、mobile-first 和“完成后停止扩张 Qt”属于历史阶段结论，已被当前 desktop-first 正式产品路线替代；不追改 v0.8 历史计划。
@@ -176,7 +178,7 @@ v0.10“桌面带声音 A/V 同步预览”设计已战略确认；v0.10.1–v0.
 
 v0.9 的完成范围仅为真实素材导入与关联 A/V 编辑基础；不代表带声音预览完成，不代表 MP4 导出完成，也不代表第一代桌面产品闭环完成。
 
-当前产品路线固定为：v0.9真实素材导入与关联A/V编辑；v0.10桌面带声音A/V同步预览；v0.11最小硬切MP4导出与首个端到端闭环；v0.12桌面产品UI、工程生命周期与错误恢复。v0.11.3与v0.11已于2026-07-16最终验收完成。当前plan、backend与coordination公开行为分别见`docs/export/EXPORT_PLAN_V0_1.md`、`docs/export/EXPORT_BACKEND_V0_1.md`和`docs/export/EXPORT_COORDINATION_V0_1.md`；`ExportPlan`只冻结Project语义，不冻结源媒体字节，source revision仍无完整内容哈希。当前竖屏输出采用完整fit与black padding，不crop、不stretch；预览尚不模拟所选导出画布。
+既有实施顺序为：v0.9真实素材导入与关联A/V编辑；v0.10桌面带声音A/V同步预览；v0.11最小硬切MP4导出与首个端到端闭环；v0.12桌面产品UI、工程生命周期与错误恢复。该顺序解释已完成历史与当前 v0.12 包络，不是新的专业 NLE 长期路线。v0.11.3与v0.11已于2026-07-16最终验收完成。当前plan、backend与coordination公开行为分别见`docs/export/EXPORT_PLAN_V0_1.md`、`docs/export/EXPORT_BACKEND_V0_1.md`和`docs/export/EXPORT_COORDINATION_V0_1.md`；`ExportPlan`只冻结Project语义，不冻结源媒体字节，source revision仍无完整内容哈希。当前竖屏输出采用完整fit与black padding，不crop、不stretch；预览尚不模拟所选导出画布。
 
 v0.12“桌面产品UI、工程生命周期与错误恢复”总边界已于2026-07-17获得战略确认，见`docs/architecture/MOVIX_V2_V0_12_PLAN.md`；Batch A至D2b2d3与D2已完成，23项Router API已一次性公开，`movix.app.__all__`为105个唯一名称。E0/E0b只读复核确认：New/Open direct terminal 的 Snapshot C 必须在 Router 返回前取得新 READY session 的 editing owner。E1a 已完成该交接的**文档契约**；E1b 已在受限方案 A 内完成 private provider/runtime bundle、任一 fresh READY resolve 的最小 `TimelineEditCoordinator` 惰性物化、同 session identity、一次性 private preview binding seam，以及纯 Python 与 Router 集成回归。E2a已完成既有`TimelineScene`/`TimelineView`的primary Clip selection与drag-active只读Qt观察信号；E2b1已完成私有Qt interaction adapter，把这些观察、QApplication focus和外部窄provider组装为fresh `CommandInteractionContext` callback；E2b2a已完成私有QAction registry，为22个可见route集中投影reason中文、visible/enabled/checked与command_revision防陈旧规则；E2b2b已完成私有单次dispatch bridge，使QAction可以进入普通Router dispatch并在结果后刷新QAction snapshot；E2b2c1已完成私有typed dialog + `REINVOKE_COMMAND` transaction foundation，fake/private dialog port已验证六类请求、取消、overwrite确认、modal observation及fresh普通redispatch；E2b2c2已完成私有native Qt typed dialog adapter，以`QFileDialog`/`QMessageBox`实现既有窄port的纯值映射、路径规范化、独立overwrite确认边界与每次调用后的尽力focus恢复，并通过PySide6 offscreen测试；E2b2d1已完成私有Qt Router token continuation driver，以单一50 ms timer、唯一active document token和latest Router snapshot identity非阻塞驱动DOCUMENT_SWITCH/CLOSE_PROJECT/EXIT_APPLICATION。bundle 仅保存当前 session runtime 引用与外键 identity，DocumentSession 仍是唯一 document truth/attached-child close authority；真实 preview/export 仍只允许在 Router 返回后由 composition staged 创建、校验和 attach。
 
