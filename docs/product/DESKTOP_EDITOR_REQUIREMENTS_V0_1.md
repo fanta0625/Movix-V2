@@ -4,6 +4,7 @@
 
 - 状态：R0 产品需求基线；已于 2026-07-23 通过战略审核。
 - R1a 状态：Workspace / Project 详细产品需求基线已于 2026-07-24 通过战略审核；11 项稳定决定已锁定，本文 R0 Requirement 编号、优先级和行级决策状态未被改写。
+- R1b 状态：[`MEDIA_ASSET_MANAGEMENT_REQUIREMENTS_V0_1.md`](MEDIA_ASSET_MANAGEMENT_REQUIREMENTS_V0_1.md) 已于2026-07-24通过战略审核，13项Media产品决策保持锁定；R0 Requirement ID、优先级和122条总数不变，`MED-009`因`OPEN-015`锁定而从`OPEN`收敛为`LOCKED`，其余Requirement行级状态不变；稳定决策仍为53项，其中已锁定24项、待用户决定29项。审核通过只建立Product / Requirements基线，不授权Architecture、Contract、Project JSON schema、workspace composition或代码实现。
 - 目标：为第一代桌面产品建立长期总需求入口，统一记录用户、端到端任务、产品优先级、决策状态和用户可观察验收。
 - 非目标：不设计类、Protocol、DTO、命令 payload、QAction、timer、pump、composition 对象图或算法；不修改 Preview、Timeline、Media、app、core、export 的技术 Contract；不调整 v0.12 实施拆分；不授权任何代码实施。
 - 适用用户：专业剪辑师、专业内容创作者，以及需要精确时间、可靠媒体管理、可控节目结构和专业交付能力的用户；AI 可以降低操作成本，但不限制专业手动控制深度。
@@ -99,7 +100,7 @@ Code / tests             反映当前实际行为
 | DOC-001 | 创建新工程 | 先选择规范 `.movix` 目标；成功时创建并选中新 clean 工程标签，不替换其他标签；取消、覆盖拒绝或失败不创建空标签 | P0 | LOCKED | 新工程成功后与既有工程并存；失败时标签集合、前台标签、既有工程和目标文件不变 | 本矩阵 | 新工程 edit rate 固定为 30/1；不得由媒体或 UI 猜测 |
 | DOC-002 | 打开已有工程 | 支持规范 `.movix` 和受支持 legacy 输入；成功时创建或聚焦对应标签，不替换其他标签；以内容/schema 校验，不凭扩展名猜测 | P0 | LOCKED | 合法工程完整恢复；损坏、不支持、取消或失败不创建空标签且既有标签不变 | 本矩阵 | offline 不阻止合法工程加载；同一路径行为见 OPEN-018 |
 | DOC-003 | 保存当前工程 | Save 只处理当前标签；成功后才显示已保存并清该标签 dirty，失败保留其内存工程、dirty、旧文件和可重试入口 | P0 | LOCKED | 模拟无权限/磁盘失败时不出现假成功、不改变其他标签，修复后可重试 | 本矩阵 | 必须遵守原子 publication、完整 dirty baseline 和失败不破坏边界 |
-| DOC-004 | 将当前工程另存为新位置 | Save As 只处理当前标签，显式选择目标并独立确认覆盖；成功后新路径成为该标签当前路径，旧文件不变 | P0 | LOCKED | 取消或失败不切路径、不改变其他标签；成功后标题和后续 Save 指向新文件 | 本矩阵 | `.movix` 规范化、覆盖确认和旧路径保护必须一致 |
+| DOC-004 | 将当前工程另存为新位置 | Save As 只处理当前标签，显式选择目标并独立确认覆盖；成功后新路径成为该标签当前路径，旧文件不变 | P0 | LOCKED | 取消或失败不切路径、不改变其他标签；成功后标题和后续 Save 指向新文件 | 本矩阵 | `.movix`规范化、覆盖确认和旧路径保护必须一致；OPEN-050已锁定混合媒体URI及Save As物理目标不变量 |
 | DOC-005 | 关闭 dirty 工程标签 | Close 只关闭当前标签，并只对该标签执行 Save/Discard/Cancel；Save 失败或 Cancel 时该标签保持原编辑状态，其他标签不得被错误关闭 | P0 | LOCKED | A dirty、B clean 时关闭 A 的三种选择结果可预测；B 的内容、路径、dirty 和任务均不受影响 | 本矩阵 | 不得绕过现有单工程 DocumentSession 的 dirty 与 child lifecycle 权限；多标签组合方式未定 |
 | DOC-006 | Preview 活动期间切换或关闭标签 | Preview 播放、buffering 或 seeking 不产生额外关闭确认；关闭所属标签时按现有单工程生命周期安全停止并关闭 Preview；切换标签时立即停止旧声音、暂停并保留最近稳定位置 | P0 | LOCKED | 除该标签既有 dirty 选择外无 Preview 专属确认；切到 B 后不再听见或看见 A，切回 A 可以继续；关闭后无播放或设备遗留 | Preview 详细需求（待建） | 不得绕过现有 DocumentSession 的 Preview 关闭权；多标签组合方式未定，锁定结果见 OPEN-020 |
 | DOC-007 | 快速重开最近工程 | 提供最近工程列表；选择有效项时按 Open 规则新增或聚焦标签，缺失项可移除且不会阻止其他操作 | P1 | LOCKED | 重启应用后不自动恢复标签集合；用户能从 Recent 打开仍存在的工程，缺失路径有恢复提示且不创建空标签 | 本矩阵 | 最近工程不是 P0 闭环条件；只保留 Recent 且 recovery 独立，见 OPEN-023 |
@@ -113,17 +114,17 @@ Code / tests             反映当前实际行为
 
 | ID | 用户场景 / 目标 | 可观察产品要求 | 优先级 | 决策 | 可验收结果 | 详细需求归属 | 依赖 / 冲突 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| MED-001 | 从产品入口导入媒体 | Editor 提供正式 Import 入口，选择文件后先显示检查结果，再由用户确认提交 | P0 | LOCKED | 用户无需命令行即可导入；取消或检查失败不改变工程 | Media 详细需求（待建） | 产品必须有正式入口；内部命令 identity 不是产品验收条件 |
-| MED-002 | 一次导入多个文件 | 多文件检查显示逐项成功/失败；确认提交应有明确的全批次结果，不能留下用户不知情的半导入 | P0 | LOCKED | 混合有效/无效文件时用户能移除失败项或取消，工程结果可解释 | Media 详细需求（待建） | 原子批次边界仍需详细需求和技术契约 |
-| MED-003 | 重复选择同一素材 | 产品必须明确复用、拒绝或创建独立 Asset 的规则，并向用户显示结果 | P0 | LOCKED | 再次导入同一路径/同内容时不产生不可解释重复项或静默合并 | Media 详细需求（待建） | 确定且可解释的处理已纳入；复用、拒绝或新建 Asset 见 OPEN-009 |
-| MED-004 | 导入多流容器 | 视频与原声音频流必须可见并由用户确认；不得静默猜第一条流或失败后回退 | P0 | LOCKED | 多视频/多音频素材可明确选择，也可明确选择无音频 | Media 详细需求（待建） | 产品确认流程不得改变严格 physical stream binding 边界 |
-| MED-005 | 在素材区识别内容 | 每个素材显示可理解名称、时长、最小代表图、已确认流以及 online/offline/错误状态 | P0 | LOCKED | 不打开外部工具即可区分素材和当前可用性；失败有稳定占位 | Media 详细需求（待建） | 缩略图采样与缓存需同 Timeline 详需协调 |
-| MED-006 | 把已确认素材加入节目 | 用户显式把素材加入目标 Sequence/Timeline；结果进入可撤销的同一工程并保持已定义的 A/V 关系 | P0 | LOCKED | 加入后可立即监看、编辑、撤销和重做；失败不留下片段或半关系 | Media / Asset Management + Timeline / Editing 详细需求（待建） | append、insert/overwrite、共同合法范围与原子性不得由 UI 重算 |
-| MED-007 | 打开时素材离线或运行中变化 | 工程仍可安全打开并明确标识受影响素材、Clip、Preview/Export；不得静默使用错误内容 | P0 | LOCKED | 移动、删除或修改源文件后，用户能知道影响并选择 relink 或安全退出 | Media 详细需求（待建） | “文件变化”处理策略仍见 OPEN-009 |
-| MED-008 | 重新定位已移动素材 | Relink 只恢复同一兼容媒体引用；不兼容候选被解释并拒绝，不静默 rebind 或替换内容 | P0 | LOCKED | 成功后 Preview/Export 使用新位置；失败时 URI、流选择和工程保持不变 | Media 详细需求（待建） | 严格兼容条件需详细需求与契约 |
-| MED-009 | 移除误导入的素材 | 产品必须决定是否允许移除未被 Timeline 使用的素材，以及素材已被使用时如何解释和拒绝 | P1 | OPEN | 用户不会因误导入永久背负无法清理的素材；首次 P1 交付前界面明确无删除能力且不提供误导入口 | Media 详细需求（待建） | v0.12 Plan 曾排除删除 Asset，但这仍是产品范围选择，见 OPEN-015 |
-| MED-010 | 组织和查找专业工程素材 | 产品支持 Media bins、文件夹或集合、搜索、筛选、排序和可见元数据；组织方式不得改变素材物理 identity | P1 | LOCKED | 在较大工程中可按稳定条件找到素材，移动或重命名组织项不会静默替换媒体内容 | Media / Asset Management 详细需求（待建） | 首次 P1 组织与搜索深度见 OPEN-028；当前 Project JSON 无完整专业资产组织模型 |
-| MED-011 | 检查和解释素材元数据 | 用户可查看并在受控边界内解释时间码、帧率、声道、色彩、代理和其他专业元数据，任何 override 都必须明确且可恢复 | P1 | LOCKED | 原始观测值与用户解释可区分；错误解释不会静默污染其他素材或物理流绑定 | Media / Asset Management 详细需求（待建） | 元数据集合和 override 范围见 OPEN-028；需后续 Core/Project/media 契约 |
+| MED-001 | 从产品入口导入媒体 | Editor 提供正式 Import 入口，选择文件后先显示检查结果，再由用户确认提交 | P0 | LOCKED | 用户无需命令行即可导入；取消或检查失败不改变工程 | [Media / Asset Management 详细需求](MEDIA_ASSET_MANAGEMENT_REQUIREMENTS_V0_1.md) | 产品必须有正式入口；OPEN-048已锁定一个确认有效集合形成一个可Undo/Redo的Project事务；内部命令identity不是验收条件 |
+| MED-002 | 一次导入多个文件 | 多文件检查显示逐项成功/失败；确认提交应有明确的全批次结果，不能留下用户不知情的半导入 | P0 | LOCKED | 混合有效/无效文件时用户能移除失败项或取消，工程结果可解释 | [Media / Asset Management 详细需求](MEDIA_ASSET_MANAGEMENT_REQUIREMENTS_V0_1.md) | OPEN-047已锁定用户确认有效集合整体原子提交；技术契约仍待设计 |
+| MED-003 | 重复选择同一素材 | 产品必须明确复用、拒绝或创建独立 Asset 的规则，并向用户显示结果 | P0 | LOCKED | 再次导入同一路径/同内容时不产生不可解释重复项或静默合并 | [Media / Asset Management 详细需求](MEDIA_ASSET_MANAGEMENT_REQUIREMENTS_V0_1.md) | OPEN-009已锁定保守同源与独立Replace；OPEN-051/053锁定跨重开baseline及无baseline接受 |
+| MED-004 | 导入多流容器 | 视频与原声音频流必须可见并由用户确认；不得静默猜第一条流或失败后回退 | P0 | LOCKED | 多视频/多音频素材可明确选择，也可明确选择无音频 | [Media / Asset Management 详细需求](MEDIA_ASSET_MANAGEMENT_REQUIREMENTS_V0_1.md) | 严格binding不变；OPEN-049/052已锁定全部支持Stream保留、确认集合与既有Asset严格原子重选 |
+| MED-005 | 在素材区识别内容 | 每个素材显示可理解名称、时长、最小代表图、已确认流以及 online/offline/错误状态 | P0 | LOCKED | 不打开外部工具即可区分素材和当前可用性；失败有稳定占位 | [Media / Asset Management 详细需求](MEDIA_ASSET_MANAGEMENT_REQUIREMENTS_V0_1.md) | 缩略图采样与缓存需同 Timeline 详需协调 |
+| MED-006 | 把已确认素材加入节目 | 用户显式把素材加入目标 Sequence/Timeline；结果进入可撤销的同一工程并保持已定义的 A/V 关系 | P0 | LOCKED | 加入后可立即监看、编辑、撤销和重做；失败不留下片段或半关系 | [Media / Asset Management 详细需求](MEDIA_ASSET_MANAGEMENT_REQUIREMENTS_V0_1.md) + Timeline / Editing 详细需求（待建） | append/insert/overwrite等不得由UI重算；OPEN-053已锁定无baseline时阻止Add |
+| MED-007 | 打开时素材离线或运行中变化 | 工程仍可安全打开并明确标识受影响素材、Clip、Preview/Export；不得静默使用错误内容 | P0 | LOCKED | 移动、删除或修改源文件后，用户能知道影响并选择 relink 或安全退出 | [Media / Asset Management 详细需求](MEDIA_ASSET_MANAGEMENT_REQUIREMENTS_V0_1.md) | OPEN-009/051/053已锁定独立Replace、工程baseline与无baseline消费 |
+| MED-008 | 重新定位已移动素材 | Relink 只恢复同一兼容媒体引用；不兼容候选被解释并拒绝，不静默 rebind 或替换内容 | P0 | LOCKED | 成功后 Preview/Export 使用新位置；失败时 URI、流选择和工程保持不变 | [Media / Asset Management 详细需求](MEDIA_ASSET_MANAGEMENT_REQUIREMENTS_V0_1.md) | Relink不得接受不同内容或替代OPEN-052重选；baseline匹配/无baseline边界见OPEN-051、OPEN-053 |
+| MED-009 | 移除误导入的素材 | 首次P1允许移除未被任何Clip、Sequence或其他持久对象引用的Asset；已引用时拒绝移除并定位引用，不级联删除Clip或其他持久对象 | P1 | LOCKED | 成功是Project mutation并造成dirty；取消、失败或stale保持Project、引用、history和dirty不变；未实现前不显示虚假或可点击但永远失败的入口 | [Media / Asset Management 详细需求](MEDIA_ASSET_MANAGEMENT_REQUIREMENTS_V0_1.md) | `OPEN-015`已锁定方案A；当前低层primitive不等于产品能力已经交付 |
+| MED-010 | 组织和查找专业工程素材 | 产品支持 Media bins、文件夹或集合、搜索、筛选、排序和可见元数据；组织方式不得改变素材物理 identity | P1 | LOCKED | 在较大工程中可按稳定条件找到素材，移动或重命名组织项不会静默替换媒体内容 | [Media / Asset Management 详细需求](MEDIA_ASSET_MANAGEMENT_REQUIREMENTS_V0_1.md) | OPEN-028已锁定受控层级bins、常用搜索/排序与受控metadata；当前Project JSON无完整专业资产组织模型 |
+| MED-011 | 检查和解释素材元数据 | 用户可查看并在受控边界内解释时间码、帧率、声道、色彩、代理和其他专业元数据，任何 override 都必须明确且可恢复 | P1 | LOCKED | 原始观测值与用户解释可区分；错误解释不会静默污染其他素材或物理流绑定 | [Media / Asset Management 详细需求](MEDIA_ASSET_MANAGEMENT_REQUIREMENTS_V0_1.md) | OPEN-028/038已锁定低风险override及cache/proxy/有限analysis；领域后果仍需对应Contract |
 
 ### 4.3 AI 首稿、确认与继续编辑
 
@@ -150,7 +151,7 @@ Code / tests             反映当前实际行为
 | TL-004 | 看见当前播放位置 | 跨轨 playhead 与 Preview 时间读数一致；gap/offline/错误下仍能理解当前位置 | P0 | LOCKED | 播放、暂停、seek、编辑刷新后各处位置没有可见分叉 | Timeline + Preview 详细需求（待建） | 能力已纳入；position 与帧对齐时间的用户表现仍需细化 |
 | TL-005 | 从 Timeline 导航 Preview | 支持点击标尺和拖动 playhead seek；快速操作有明确反馈，旧画面不回跳 | P0 | LOCKED | 头尾、Clip 边界、gap 和连续拖动均产生可预测节目位置 | Timeline + Preview 详细需求（待建） | 能力已纳入；seek/scrub 细节见 OPEN-005，暂停草案不作为来源 |
 | TL-006 | 查看短片与较长工程 | 支持水平滚动和面向时间轴的缩放；缩放不改变轨高、文字可读性或工程时间 | P0 | LOCKED | 缩放后点击、拖动、playhead 和 Clip 边界仍准确，达到边界有反馈 | Timeline 详细需求（待建） | 能力已纳入；范围、锚点和步进见 OPEN-007 |
-| TL-007 | 快速识别 Clip 内容 | Video Clip 提供最小代表缩略图，trim 后不会显示陈旧入点画面 | P1 | LOCKED | offline/unbound/decode failure 有稳定占位，快速 trim 不被旧结果覆盖 | Timeline + Media 详细需求（待建） | 最小缩略图已纳入；采样、密度和缓存见 OPEN-008 |
+| TL-007 | 快速识别 Clip 内容 | Video Clip 提供最小代表缩略图，trim 后不会显示陈旧入点画面 | P1 | LOCKED | offline/unbound/decode failure 有稳定占位，快速 trim 不被旧结果覆盖 | Timeline + Media 详细需求（待建） | OPEN-008已锁定稳定Media代表图与zoom/trim-sensitive Timeline filmstrip分离；量化密度仍待Timeline/Performance详需 |
 | TL-008 | 使用可扩展的专业 Timeline 工具体系 | Timeline 长期容纳专业选择、修剪、同步、轨道、标记、link/unlink、group 和工具模式；未交付能力不以失效入口伪装 | P1 | LOCKED | 新增工具仍作用于同一工程和历史，现有工具不会因模式扩展而产生不一致语义；关联或分组变化可审计、可撤销 | Timeline / Editing 详细需求（待建） | 当前轻量 Product Shell 和有限 intent 不能代替专业工具产品设计 |
 | TL-009 | 编辑多视频轨和多音频轨 | 第一代专业基础支持多个视频轨和多个音频轨，轨道顺序、目标/patch、track lock、sync lock 及可见/可听结果和编辑影响范围可理解 | P0 | LOCKED | 用户能构建并预览多轨节目；锁定或非目标轨不会被意外修改，sync lock 的影响可在执行前理解 | Timeline / Editing + Audio 详细需求（待建） | 轨道数量、类型、目标/patch、锁定与路由深度见 OPEN-029；当前 Core/Preview 语义有限 |
 | TL-010 | 从 Source 精确插入节目 | 支持基于 source range、目标轨与 playhead/标记执行 Insert 和 Overwrite，成功结果与失败原子性可预测 | P0 | LOCKED | 相同素材范围和目标在相同工程状态下产生可重复结果；未满足前置条件时工程不变 | Timeline / Editing + Preview / Monitoring 详细需求（待建） | 第一代 source/record、轨道 patch 与覆盖语义见 OPEN-031 |
@@ -160,7 +161,7 @@ Code / tests             反映当前实际行为
 | SEQ-001 | 在一个工程中组织多个节目 | 产品支持一个 Project 内存在并管理多个 Sequence，每个 Sequence 的内容、设置和当前状态可区分 | P1 | LOCKED | 用户可创建、命名、切换和保存多个 Sequence，编辑一个不会改变另一个 | [Workspace / Project 详细需求](WORKSPACE_PROJECT_REQUIREMENTS_V0_1.md) + Timeline / Editing 详细需求（待建） | 当前 Core/Project JSON 尚无完整多 Sequence 产品模型；首次 P1 交付深度见 OPEN-044 |
 | SEQ-002 | 复用复杂节目结构 | 产品长期支持嵌套 Sequence、compound 或经产品决定的等价复杂节目组织方式 | P2 | LOCKED | 复用结构仍可追踪来源、预览、编辑、保存和导出，不退化为不可审计渲染块 | Timeline / Editing 详细需求（待建） | 首次 P2 采用哪种组织模型见 OPEN-044 |
 | SEQ-003 | 保存专业节目设置 | New 时显式选择并保存第一代唯一 Sequence 的节目设置，唯一 Sequence 自动成为当前节目；设置在监看和导出间一致 | P0 | LOCKED | 保存重开后节目设置不丢失；Timeline、Program Monitor 与 Export 对其解释一致 | [Workspace / Project 详细需求](WORKSPACE_PROJECT_REQUIREMENTS_V0_1.md) + Preview / Monitoring、Export / Delivery 详细需求（待建） | 当前 Canvas 仅为会话态且 Project JSON 模型有限；锁定产品行为见 OPEN-039，具体字段/schema仍待设计 |
-| MC-001 | 编辑多机位节目 | 产品长期纳入素材同步、角度组织、多机位监看、角度切换、切点精修以及保存/导出一致性 | P2 | LOCKED | 同步依据和角度切换可审计；切点可继续精修，保存重开和 Export 保持角度与同步结果 | Timeline / Editing + Media / Asset Management + Preview / Monitoring 详细需求（待建） | 多视频轨不等于 multicam；首次 P2 交付深度见 OPEN-046 |
+| MC-001 | 编辑多机位节目 | 产品长期纳入素材同步、角度组织、多机位监看、角度切换、切点精修以及保存/导出一致性 | P2 | LOCKED | 同步依据和角度切换可审计；切点可继续精修，保存重开和 Export 保持角度与同步结果 | Timeline / Editing + Media / Asset Management + Preview / Monitoring 详细需求（待建） | OPEN-046已锁定timecode/音频/手动offset及角度组织的Media准备；监看/切换/精修归后续Timeline/Preview详需 |
 
 ### 4.5 Preview、Source / Program Monitoring 与输出画布
 
@@ -175,7 +176,7 @@ Code / tests             反映当前实际行为
 | PRE-007 | 快速 seek、编辑或切换工程标签 | 窗口保持响应；旧 frame/error 不得覆盖新位置、当前标签或新打开工程 | P0 | LOCKED | 连续 seek、编辑刷新、标签切换/关闭及 New/Open 后无旧画面回闪或旧错误投影 | Preview 详细需求（待建） | generation、session 和标签隔离是共同验收边界 |
 | PRE-008 | 调整监听响度或临时静音 | Preview 详细需求必须决定首次 P1 交付是否纳入音量与静音，以及控制作用域、初始值、恢复和错误反馈 | P1 | OPEN | 若纳入，用户能调整监听而不改变工程或导出音量；若未纳入该次交付，产品不出现失效控件 | Preview 详细需求（待建） | 只影响本地监听，不自动扩张为混音或 Project 属性，见 OPEN-017 |
 | PRE-009 | 使用速度、循环或全屏辅助检查 | Preview 详细需求必须分别决定播放速度、循环和全屏在首次 P2 交付中的范围 | P2 | OPEN | 每项都有明确范围状态；未纳入能力不以 disabled 控件伪装可用 | Preview 详细需求（待建） | 监看播放速度不改变工程内 Clip 时间映射；见 OPEN-017、TL-013 |
-| PRE-010 | 在 Source Monitor 检查素材 | 第一代提供独立 Source Monitor，用于选择素材流、查看 source time、设定可编辑范围并向目标 Sequence 执行受控编辑 | P0 | LOCKED | Source 与 Program 状态明确区分；选择 source range 不直接改变 Timeline，执行编辑后结果可预期 | Preview / Source and Program Monitoring 详细需求（待建） | 当前只有 Program Preview；source range、标记和轨道目标深度见 OPEN-030、OPEN-031 |
+| PRE-010 | 在 Source Monitor 检查素材 | 第一代提供独立 Source Monitor，用于选择素材流、查看 source time、设定可编辑范围并向目标 Sequence 执行受控编辑 | P0 | LOCKED | Source 与 Program 状态明确区分；选择 source range 不直接改变 Timeline，执行编辑后结果可预期 | Preview / Source and Program Monitoring 详细需求（待建） | 当前只有Program Preview；source range等见OPEN-030/031；OPEN-053已锁定unverified受限验证且source range不等于接受 |
 | PRE-011 | 使用专业监看辅助 | 产品支持扩展 timecode 显示、safe areas、缩放/像素检查、通道或经决定的监看 overlays；首次 P1 交付集合另行确定 | P1 | LOCKED | 辅助显示不写入工程内容或导出结果，开关前后播放位置和 Project 不变 | Preview / Source and Program Monitoring 详细需求（待建） | 第一代基础 timecode 属于精确导航；首次 P1 监看辅助和 scopes 边界见 OPEN-030、OPEN-037 |
 | CAN-001 | 选择并保存节目画布与输出格式 | 每个 Sequence 的画布/输出格式显式可见、可保存；第一代至少可靠覆盖已支持横/竖节目，不按媒体或窗口猜测 | P0 | LOCKED | 保存重开后设置不丢失；Program Monitor 与 Export 使用同一设置，未配置时有明确阻塞 | [Workspace / Project 详细需求](WORKSPACE_PROJECT_REQUIREMENTS_V0_1.md) + Preview / Monitoring 详细需求（待建） | 当前 Canvas 是不写 Project 的会话态，需后续 Product/Contract 显式评审 |
 | CAN-002 | 所见即所得地判断输出 | Preview 与 Export 使用同一方向和 fit/center/black 行为；不 crop、不 stretch | P0 | LOCKED | 横/竖真实导出与画布构图、比例和黑边一致 | Preview 详细需求（待建） | Preview 与 Export 必须共享语义 identity，不得各自猜测或复制规则 |
@@ -212,7 +213,7 @@ Code / tests             反映当前实际行为
 | PERF-001 | 感到应用启动和操作及时 | 为启动、打开、导入反馈、seek 反馈、常用编辑和关闭建立可测响应目标 | P0 | LOCKED | 在建议规模工程上有明确阈值和设备基线，不以“感觉流畅”代替 | 本矩阵 | 可测响应目标已纳入；具体设备与数值见 OPEN-012 |
 | PERF-002 | 知道第一代适合多大工程 | 明确建议媒体数量、Timeline 时长、Clip 数、分辨率/帧率和存储条件，并说明超出后的行为 | P0 | LOCKED | 文档和产品提示使用同一建议规模；超限不静默损坏工程 | 本矩阵 | 建议工程规模已纳入；具体媒体数、时长和 Clip 数等见 OPEN-012 |
 | PERF-003 | 长任务不拖死界面 | 媒体检查、缩略图、Preview、保存和 Export 使用有界后台工作；窗口持续响应并可安全关闭 | P0 | LOCKED | 压力场景无无界队列、永久 busy、线程销毁警告或退出挂起 | Preview/Timeline/Media 详细需求（待建） | 具体预算和缓存上限仍需各详需回答 |
-| PERF-004 | 在大工程中使用 proxy、cache 与后台分析 | 产品纳入可观察、可取消、可失效的 proxy/cache/background analysis，并区分原媒体、代理和生成缓存 | P1 | LOCKED | 切换代理或缓存不会改变工程语义与最终交付来源；过期结果不覆盖新媒体或新编辑 | Performance / Proxy / Cache 详细需求（待建） | 首次 P1 能力、磁盘预算、后台优先级和失效策略见 OPEN-038 |
+| PERF-004 | 在大工程中使用 proxy、cache 与后台分析 | 产品纳入可观察、可取消、可失效的 proxy/cache/background analysis，并区分原媒体、代理和生成缓存 | P1 | LOCKED | 切换代理或缓存不会改变工程语义与最终交付来源；过期结果不覆盖新媒体或新编辑 | Performance / Proxy / Cache 详细需求（待建） | OPEN-038已锁定cache管理、用户proxy与有限analysis；量化磁盘预算和后台资源政策仍待Performance详需 |
 
 ### 4.8 偏好、恢复边界、诊断与本地隐私
 
@@ -220,7 +221,7 @@ Code / tests             反映当前实际行为
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | SET-001 | 重启后保留合适的应用偏好 | 最小持久化包括主题、窗口/分隔比例、最近工程和最近目录；损坏设置回到安全默认 | P1 | LOCKED | 重启后恢复合理且仍在可见屏幕；设置损坏不阻止启动 | 本矩阵 | 不进入 Project JSON，不包含任意工作区 topology |
 | SET-002 | 获得恢复保护但不被打扰 | recovery 快照触发时机、频率、保留数量、清理和磁盘不足反馈必须明确 | P1 | LOCKED | 可模拟异常退出并预测候选数量、时间和清理结果 | 本矩阵 | 明确且有限的保存/清理政策已纳入；频率、数量、期限和磁盘预算见 OPEN-013 |
-| SET-003 | 保存后恢复真正的工程，而非临时界面 | Sequence/Timeline/媒体引用及已定义专业节目设置进入工程；playhead、选择、窗口、Preview/Export 任务和 editing history 等临时状态不伪装成工程内容 | P0 | LOCKED | 保存重开后专业工程内容和设置保持，瞬时 UI/任务按明确初始规则恢复 | [Workspace / Project 详细需求](WORKSPACE_PROJECT_REQUIREMENTS_V0_1.md) | 当前 Project JSON 未覆盖完整专业 NLE 数据模型；持久/瞬时边界需后续 Contract 扩展 |
+| SET-003 | 保存后恢复真正的工程，而非临时界面 | Sequence/Timeline/媒体引用及已定义专业节目设置进入工程；playhead、选择、窗口、Preview/Export 任务和 editing history 等临时状态不伪装成工程内容 | P0 | LOCKED | 保存重开后专业工程内容和设置保持，瞬时 UI/任务按明确初始规则恢复 | [Workspace / Project 详细需求](WORKSPACE_PROJECT_REQUIREMENTS_V0_1.md) | 当前Project JSON未覆盖完整专业NLE数据模型；全部支持Stream、确认集合与revision baseline持久已由OPEN-049/051锁定，无baseline接受见OPEN-053 |
 | DIA-001 | 自助了解失败环境 | 提供本地只读诊断视图，显示应用/平台/runtime、能力、稳定错误和最近导出摘要 | P1 | LOCKED | 用户能查看并复制足以排查的信息，不需要读 traceback | 本矩阵 | 不把内部数据结构变成产品字段合同 |
 | DIA-002 | 获取日志用于本地排查 | 提供 Open Log Folder 和 Copy Diagnostic Summary；操作失败有独立提示 | P1 | LOCKED | 用户显式操作后能找到日志或复制脱敏摘要 | 本矩阵 | 平台目录和打开动作需平台适配 |
 | DIA-003 | 保护素材和本地路径隐私 | 默认诊断/日志不包含媒体内容、完整工程或未经确认的完整路径；展示采用必要最小化 | P0 | LOCKED | 检查默认摘要和日志样本，无源内容或完整 Project 泄漏 | 本矩阵 | AI 若联网还须满足 AI-007 的额外决定 |
@@ -268,12 +269,12 @@ Code / tests             反映当前实际行为
 | P1 | 32 |
 | P2 | 13 |
 | OUT | 0 |
-| LOCKED | 110 |
-| OPEN | 6 |
+| LOCKED | 111 |
+| OPEN | 5 |
 | DEFERRED | 6 |
 | OUT（决策） | 0 |
 
-第 8 节保留 46 个稳定产品决策 ID，其中 11 项已锁定、35 项仍待用户决定。决策登记既可以细化行级 `LOCKED` 能力，也可以决定行级 `OPEN` 能力是否纳入，因此不应与 6 条行级 `OPEN` Requirement 混为同一计数。当前没有行级 `OUT`：原先笼统排除的专业能力已按第一代、优先增强和长期层级重新登记；这不表示全部能力都是第一代 P0。
+第8节保留53个稳定产品决策ID，其中24项已锁定、29项仍待用户决定。决策登记既可以细化行级`LOCKED`能力，也可以决定行级`OPEN`能力是否纳入，因此不应与5条行级`OPEN` Requirement混为同一计数。当前五条行级`OPEN`恰为`AI-006`、`PRE-008`、`PRE-009`、`CMD-004`和`VIS-004`。当前没有行级`OUT`：原先笼统排除的专业能力已按第一代、优先增强和长期层级重新登记；这不表示全部能力都是第一代P0。
 
 ## 6. 跨领域端到端验收场景
 
@@ -310,12 +311,15 @@ Code / tests             反映当前实际行为
 
 ## 8. 产品决策登记
 
-本节保留 `OPEN-001`–`OPEN-046` 的稳定 ID，不因决定完成而删除或重编号。当前共 46 项：已锁定 11 项，待用户决定 35 项。这里的决策状态独立于第 4 节 Requirement 行级 `LOCKED / OPEN / DEFERRED / OUT` 状态。
+本节保留`OPEN-001`–`OPEN-053`的稳定ID，不因决定完成而删除或重编号。当前共53项：已锁定24项，待用户决定29项。这里的决策状态独立于第4节Requirement行级`LOCKED / OPEN / DEFERRED / OUT`状态。
 
 ### 8.1 已锁定决策
 
 | 决策 ID | 已锁定结果 | 影响需求 | 详细来源 |
 | --- | --- | --- | --- |
+| OPEN-008 | 方案B：Media使用稳定、确定、revision-aware代表图；Timeline filmstrip随可见范围、zoom和trim按source mapping重采样 | TL-007、MED-005 | [Media / Asset Management §11、§15](MEDIA_ASSET_MANAGEMENT_REQUIREMENTS_V0_1.md) |
+| OPEN-009 | 方案A：保守可证明同源，不能证明不静默合并；第一代提供与Relink分离的显式原子Replace | MED-003、MED-007、MED-008 | [Media / Asset Management §9、§15](MEDIA_ASSET_MANAGEMENT_REQUIREMENTS_V0_1.md) |
+| OPEN-015 | 方案A：首次P1只移除未被任何持久对象引用的Asset；已引用时拒绝并定位，不级联删除Clip | MED-009 | [Media / Asset Management §13.1、§15](MEDIA_ASSET_MANAGEMENT_REQUIREMENTS_V0_1.md) |
 | OPEN-018 | 重复规范路径时聚焦已有标签，不创建第二个可写会话；Save As 命中另一已打开标签时拒绝并提供聚焦 | NAV-002、DOC-002 | [Workspace / Project §4.3、§4.5、§11](WORKSPACE_PROJECT_REQUIREMENTS_V0_1.md) |
 | OPEN-019 | Exit 使用汇总列表并允许逐标签 Save/Discard，整体可以 Cancel；失败标签保持打开 | DOC-012 | [Workspace / Project §7.2、§11](WORKSPACE_PROJECT_REQUIREMENTS_V0_1.md) |
 | OPEN-020 | 切换标签时旧 Preview 立即停止声音、暂停并保留最近稳定位置，切回后可以继续 | NAV-005、DOC-006、PRE-003、PRE-007 | [Workspace / Project §7.1、§11](WORKSPACE_PROJECT_REQUIREMENTS_V0_1.md) |
@@ -326,7 +330,17 @@ Code / tests             反映当前实际行为
 | OPEN-025 | 第一代不支持跨标签复制或拖放 Asset、Clip、Timeline/Sequence；标签排序拖动不受影响 | NAV-004、NAV-006、TL-001、MED-006 | [Workspace / Project §9.2、§11](WORKSPACE_PROJECT_REQUIREMENTS_V0_1.md) |
 | OPEN-026 | 关闭 active Export 所属标签时提供等待完成后关闭、协作取消后关闭、返回编辑；真实 terminal 前不得谎报完成 | DOC-011、DOC-012、EXP-003、EXP-004 | [Workspace / Project §7.1、§11](WORKSPACE_PROJECT_REQUIREMENTS_V0_1.md) |
 | OPEN-027 | 首次 P1 专业 Workspace 采用受控 Dock 与内置工作区预设，不承诺任意多窗口 topology | WS-001 | [Workspace / Project §10.2、§11](WORKSPACE_PROJECT_REQUIREMENTS_V0_1.md) |
+| OPEN-028 | 方案B：首次P1采用受控层级bins、常用搜索/筛选/排序和受控metadata，不预建通用资产数据库 | MED-010、MED-011 | [Media / Asset Management §13.2、§15](MEDIA_ASSET_MANAGEMENT_REQUIREMENTS_V0_1.md) |
+| OPEN-038 | 方案B：首次P1采用cache管理、用户控制proxy和有限background analysis；stale不使用，Export默认要求原媒体 | MED-011、PERF-004 | [Media / Asset Management §13.3、§15](MEDIA_ASSET_MANAGEMENT_REQUIREMENTS_V0_1.md) |
 | OPEN-039 | New 时显式选择并保存第一代唯一 Sequence 的节目设置；唯一 Sequence 自动成为当前节目，session-only Canvas 不得作为最终产品真相 | SEQ-003、CAN-001 | [Workspace / Project §4.1、§6.3、§11](WORKSPACE_PROJECT_REQUIREMENTS_V0_1.md) |
+| OPEN-046 | 方案B：首次P2 Media素材准备支持timecode、音频、手动offset及角度组织；监看、切换、切点、精修和输出归Timeline/Preview | MC-001 | [Media / Asset Management §13.4、§15](MEDIA_ASSET_MANAGEMENT_REQUIREMENTS_V0_1.md) |
+| OPEN-047 | 方案B：用户明确确认的有效集合整体原子Import；失败/排除项不进入集合，禁止partial commit | MED-002、FB-003 | [Media / Asset Management §7.5、§15](MEDIA_ASSET_MANAGEMENT_REQUIREMENTS_V0_1.md) |
+| OPEN-048 | 方案B：Import形成独立、可撤销、可重做的Project事务；Redo恢复相同Asset identity和持久Stream结果 | MED-001、DOC-003、TL-009 | [Media / Asset Management §7.6、§15](MEDIA_ASSET_MANAGEMENT_REQUIREMENTS_V0_1.md) |
+| OPEN-049 | 方案B：Asset保留全部受支持Stream，并持久区分用户已确认/默认使用集合 | MED-004、SET-003 | [Media / Asset Management §8、§15](MEDIA_ASSET_MANAGEMENT_REQUIREMENTS_V0_1.md) |
+| OPEN-050 | 方案A：工程目录内媒体使用project-relative URI，目录外使用绝对本地URI；relative只按工程目录解析 | DOC-004、MED-007、SET-003 | [Media / Asset Management §9.6、§15](MEDIA_ASSET_MANAGEMENT_REQUIREMENTS_V0_1.md) |
+| OPEN-051 | 方案A：工程携带轻量expected media identity/revision baseline；无baseline为unverified，Recheck/Relink不得重置预期 | MED-003、MED-007、MED-008、SET-003、PRO-001 | [Media / Asset Management §5–§6、§9、§15](MEDIA_ASSET_MANAGEMENT_REQUIREMENTS_V0_1.md) |
+| OPEN-052 | 方案C：既有及已引用Asset可严格原子重选Stream；只有全部引用合法时成功且绝不fallback | MED-004、MED-006、PRO-001 | [Media / Asset Management §8.4、§9.5、§15](MEDIA_ASSET_MANAGEMENT_REQUIREMENTS_V0_1.md) |
+| OPEN-053 | 方案B：无baseline时只允许持续标明unverified的Source验证，阻止Add、Program Preview和Export；独立接受事务建立baseline | MED-003、MED-006、MED-007、MED-008、PRE-010、SET-003、PRO-001 | [Media / Asset Management §6.5、§12、§15](MEDIA_ASSET_MANAGEMENT_REQUIREMENTS_V0_1.md) |
 
 ### 8.2 待用户决策
 
@@ -339,17 +353,13 @@ Code / tests             反映当前实际行为
 | OPEN-005 | “完整 Preview”的 seek、scrub、快速 seek、播放中 seek 和失败恢复基线是什么？ | PRE-001、TL-004、TL-005 |
 | OPEN-006 | 第一代逐帧导航在 VFR、gap、source/program 边界和无可见帧时如何确定并向用户表达？ | PRE-004 |
 | OPEN-007 | Timeline 缩放范围、步进、锚点、滚动保持位置和超界反馈是什么？ | TL-006 |
-| OPEN-008 | Timeline/Media 缩略图的采样点、密度、尺寸、刷新和占位规则是什么？ | TL-007、MED-005 |
-| OPEN-009 | 重复导入、同路径内容变化和真正 relink/替换素材之间如何区分？ | MED-003、MED-007、MED-008 |
 | OPEN-010 | Export “重试冻结请求”与“按当前工程重新开始”如何命名和呈现？ | EXP-005 |
 | OPEN-011 | 第一代键盘与无障碍最低范围及验收工具/平台是什么？ | CMD-004、VIS-004 |
 | OPEN-012 | 建议工程规模与启动、导入反馈、seek、编辑、关闭的量化响应目标是什么？ | PERF-001、PERF-002 |
 | OPEN-013 | recovery 的触发频率、保留数量/期限、清理和磁盘预算是什么？ | DOC-009、SET-002 |
 | OPEN-014 | 日志保留期、大小、轮转、手动清理和路径脱敏规则是什么？ | DIA-004 |
-| OPEN-015 | 移除素材是否纳入首次 P1 Media 交付；若纳入，未使用素材如何移除，已被使用时是拒绝、引导还是另行设计？ | MED-009 |
 | OPEN-016 | AI 变更摘要或解释是否纳入首次 P1 AI 透明度增强，最低需要说明哪些素材和剪辑决定？ | AI-006 |
 | OPEN-017 | 首次 P1 Preview 辅助是否纳入音量/静音，首次 P2 辅助如何安排播放速度、循环和全屏；各自的作用域与默认值是什么？ | PRE-008、PRE-009 |
-| OPEN-028 | 首次 P1 Media bins、组织、搜索、筛选、排序和元数据/override 交付的最低深度是什么？ | MED-010、MED-011 |
 | OPEN-029 | 第一代多视频/音频轨数量、轨道类型、目标/patch、track lock、sync lock、可见可听规则和基础音频路由是什么？ | TL-009、AUD-001 |
 | OPEN-030 | 第一代 Source/Program Monitor、基础 timecode、帧导航和 source range 达到什么深度；首次 P1 扩展 timecode/overlays/scopes 等监看辅助交付哪些能力？ | PRE-004、PRE-010、PRE-011 |
 | OPEN-031 | 第一代 insert/overwrite、基础 trim、blade、snapping 和 markers 各自达到什么深度？ | TL-001、TL-010、TL-012 |
@@ -359,23 +369,21 @@ Code / tests             反映当前实际行为
 | OPEN-035 | 首次 P1 titles/graphics/captions/subtitles 交付的类型、编辑深度、字体/资源错误及交付格式是什么？ | TIT-001、TIT-002 |
 | OPEN-036 | 第一代 audio levels、mute/solo 与 metering 基础达到什么深度；首次 P1 pan、bus、automation 和效果如何补强？ | AUD-001、AUD-002 |
 | OPEN-037 | 第一代色彩管理和输入/工作/监看/输出解释达到什么深度；首次 P1 基础校色与监看辅助、首次 P2 scopes/LUT/进阶调色如何分层？ | COL-001、COL-002、COL-003、PRE-011 |
-| OPEN-038 | 首次 P1 proxy/cache/background analysis 交付哪些能力；生成、失效、磁盘预算、后台优先级和最终交付源如何规定？ | MED-011、PERF-004 |
 | OPEN-040 | 首次 P1 专业 Export/Delivery 交付哪些预设、可调参数、报告、队列、批量版本和后台行为？ | EXP-007、EXP-008、PRO-002 |
 | OPEN-041 | 首批行业交换格式和插件/扩展面是什么；round-trip、降级、版本、安全与兼容目标如何分层？ | REL-007、REL-008 |
 | OPEN-042 | AI 作用范围、候选与当前工程基线、局部接受、冲突处理和 AI/手动历史单位如何向专业用户呈现？ | AI-003、AI-004、AI-005、AI-008、AI-009、AI-010 |
 | OPEN-043 | 首次 P1 高级修剪交付在 ripple、roll、slip、slide 中包含哪些操作；各自保持项、同步、失败和历史边界是什么？ | TL-011 |
 | OPEN-044 | 首次 P1 多 Sequence 交付如何创建、切换和保存；首次 P2 采用嵌套、compound 或其他复杂节目组织中的哪些能力？ | SEQ-001、SEQ-002 |
 | OPEN-045 | 首次 P1 工程内变速交付覆盖恒定慢放/快放、倒放、定格、speed ramp/time remapping 中的哪些能力；音频、source 映射和精度政策是什么？ | TL-013 |
-| OPEN-046 | 首次 P2 多机位交付覆盖哪些同步依据、角度组织、监看、切换和精修能力；大素材组性能与保存/导出一致性如何验收？ | MC-001 |
 
 ## 9. 后续详细需求文档应回答的问题
 
-本节定义产品需求领域及提问边界，不提供任务提示词、不授权实现，也不规定文档合并方式或实施顺序。R1a Workspace / Project 的 11 项产品决定已锁定，详细产品需求基线已于 2026-07-24 通过战略审核；其余领域的先后与合并仍须由战略任务决定，Timeline/Core 能力边界可能先影响 Preview、Effects、AI 与 composition，不能沿用旧固定顺序。
+本节定义产品需求领域及提问边界，不提供任务提示词、不授权实现，也不规定文档合并方式或实施顺序。R1a Workspace / Project 的11项产品决定已锁定并通过战略审核；R1b Media / Asset Management详细产品需求基线已于2026-07-24通过战略审核，13项Media产品决策保持锁定。其余领域的先后与合并仍须由战略任务决定，Timeline/Core能力边界可能先影响Preview、Effects、AI与composition，不能沿用旧固定顺序。
 
 | 领域 | 后续详细需求至少回答 |
 | --- | --- |
 | [Workspace / Project](WORKSPACE_PROJECT_REQUIREMENTS_V0_1.md) | 当前已审核详细产品需求基线；覆盖多标签、专业 workspace、Sequence/节目设置、持久与瞬时状态、dirty/recovery、跨标签操作以及每个 Project 的真相与隔离边界 |
-| Media / Asset Management | 导入、bins、组织、搜索、元数据解释、offline/relink、重复与移除、代理身份、多机位素材同步/角度组织、后台检查和跨标签素材边界 |
+| [Media / Asset Management](MEDIA_ASSET_MANAGEMENT_REQUIREMENTS_V0_1.md) | 详细产品需求基线已于2026-07-24通过战略审核，13项Media产品决策保持锁定；覆盖Import事务与Project Undo/Redo、Stream确认与重选、revision baseline、无baseline消费/接受、Media Panel、重复/变化、offline/Relink/Replace、URI/Save As、代表缩略图、Add交接、P1/P2资产能力及多标签任务隔离 |
 | Timeline / Editing | 多轨、目标/patch、track lock、sync lock、link/unlink/group、insert/overwrite、trim、ripple/roll/slip/slide、blade、snapping、markers、工程内变速/time remapping、多机位切换/精修、历史、工具模式、Sequence 与嵌套组织 |
 | Preview / Source and Program Monitoring | Source/Program 区分、source range、timecode、逐帧、seek/scrub、transport、overlays、多机位监看、gap/EOS/error、多标签切换及与 Timeline/Export 一致性 |
 | Effects / Compositing / Keyframes | transitions、效果栈、参数、合成层级、遮罩、关键帧、插值、错误、保存重开以及 Preview/Export 一致性 |
@@ -394,4 +402,4 @@ Code / tests             反映当前实际行为
 - 第一代同一产品主窗口多工程标签页现为 P0 / LOCKED；每个标签仍对应独立 Core Project，标签集合不进入 Project JSON。本决定与当前单活动会话、New/Open 替换、单 runtime provider 和 Qt Product Shell 单页面设计存在冲突，但本任务不解决其架构或契约实现，也不预选 `DocumentSession` 的多标签组合方式。
 - E2b2d2c3f1 Product Composition / Preview Runtime Lifecycle 设计及后续代码实施继续暂停；暂停草案不因本矩阵恢复、修补或完成。
 - E、v0.12.2 与 v0.12 继续未完成，仍未进入 v0.12.3。
-- R0 已审核完成且仍是总需求产品基线；11 项 Workspace / Project 产品决定已锁定，R1a 详细产品需求基线已于 2026-07-24 通过战略审核，其他专业领域详细需求尚未开始。本次审核不授权专业 NLE 所需 Architecture/Contract 扩展、多工程 workspace architecture、composition 或代码实施；不得恢复旧 Product composition 顺序。E、v0.12.2 与 v0.12 仍未完成，尚未进入 v0.12.3。
+- R0已审核完成且仍是总需求产品基线；11项Workspace / Project产品决定已锁定，R1a详细产品需求基线已于2026-07-24通过战略审核；R1b Media / Asset Management详细产品需求基线已于2026-07-24通过战略审核，13项Media产品决策保持锁定；其他专业领域详细需求尚未开始，也未由当前任务授权。本次状态同步不授权专业NLE所需Architecture/Contract/Project JSON schema扩展、多工程workspace architecture、workspace composition或代码实施；不得恢复旧Product composition顺序。E、v0.12.2与v0.12仍未完成，尚未进入v0.12.3。

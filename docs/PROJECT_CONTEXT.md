@@ -137,7 +137,7 @@ movix.app       可以依赖 core、editing、ui.viewmodel、纯 Python ui inten
 
 ## 4. 当前下一步
 
-R0 已审核并提交，仍是当前总需求产品基线。R1a Workspace / Project 详细产品需求基线已于 2026-07-24 通过战略审核，11 项产品决定保持锁定。当前下一详细需求领域为 Media / Asset Management，但尚未开始、尚未授权。多工程 workspace architecture、composition、E2b2d2c3f1 Product Composition / Preview Runtime Lifecycle 与全部代码实施继续暂停，旧草案不适合作为新的 composition 方案，不得恢复或标记完成。E、v0.12.2 和 v0.12 仍未完成，尚未进入 v0.12.3。
+R0已审核并提交，仍是当前总需求产品基线。R1a Workspace / Project详细产品需求基线已于2026-07-24通过战略审核，11项产品决定保持锁定。R1b Media / Asset Management详细产品需求基线已于2026-07-24通过战略审核，13项Media产品决策保持锁定；R0现有53项稳定决策、24项已锁定、29项待用户决定。Requirement ID、优先级和122条总数不变；`MED-009`因`OPEN-015`锁定而从`OPEN`收敛为`LOCKED`，其余行级状态不变，最新`LOCKED / OPEN / DEFERRED`统计为111/5/6。审核通过只建立Product / Requirements基线，不授权Architecture、Contract、Project JSON schema、workspace composition或代码实施。多工程workspace architecture、composition、E2b2d2c3f1 Product Composition / Preview Runtime Lifecycle与全部代码实施继续暂停，旧草案不适合作为新的composition方案，不得恢复或标记完成。E、v0.12.2和v0.12仍未完成，尚未进入v0.12.3；下一详细需求领域尚未由当前任务开始或授权。
 
 v0.7 结构性编辑可撤销闭环已完成，并通过自动测试和真实 Qt smoke，见 `docs/architecture/MOVIX_V2_V0_7_PLAN.md`。Core 的确定性 `split(..., right_clip_id=...)`、严格原子 `merge_split()`、editing/app 的 delete/split 可撤销历史，以及 Qt 的选中 Clip Delete intent 闭环均已验收。v0.9.4 已在既有 playhead 上增加纯 `clip_id + Time` 的 Ctrl+B split intent；Scene 仍不分配 ID。
 
@@ -208,6 +208,7 @@ v0.12“桌面产品UI、工程生命周期与错误恢复”总边界已于2026
 - 设计或审核`.movix`产品文件、Qt产品壳、主题、素材区、Timeline playhead/缩略图、画布预览、原子保存、relink/recovery及Windows/Linux开发兼容边界：`docs/architecture/MOVIX_V2_V0_12_PLAN.md`；E1b私有handoff、E2a Timeline观察信号、E2b1私有interaction adapter、E2b2a私有QAction registry、E2b2b私有dispatch bridge、E2b2c1 typed dialog/reinvoke foundation、E2b2c2 native typed dialog adapter、E2b2d1 Router token continuation driver、E2b2d2b shell effect driver/port foundation、E2b2d2c3e1最小Canvas / Export契约及E2b2d2c3e2c2 Panel action adapter实现已完成；其余实现范围仍须战略总对话授权
 - 讨论平台边界或未来原生 Core：`docs/architecture/MOVIX_V2_PORTABILITY_STRATEGY.md`
 - 讨论产品方向：`docs/product/MOVIX_V2_PRODUCT.md`
+- 查阅已通过战略审核的正式Import与Project Undo/Redo、Stream确认、revision baseline、无baseline消费与明确接受、Media Panel、重复/变化、offline/Relink/Replace、Stream重选、URI/Save As、代表缩略图、Add交接与P1/P2资产范围：`docs/product/MEDIA_ASSET_MANAGEMENT_REQUIREMENTS_V0_1.md`；R1b Media / Asset Management详细产品需求基线已于2026-07-24通过战略审核，13项Media产品决策保持锁定，不授权实现
 
 完整地图见 `docs/DOCUMENTATION_INDEX.md`。
 
