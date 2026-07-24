@@ -54,7 +54,7 @@ TimelineViewModel
 Qt Scene
 ```
 
-当前最小编辑、v0.10正式transport与v0.11历史最小桌面导出闭环均已完成。v0.12的D2b2d3已完成，23项Router API已一次性公开，`movix.app.__all__`为105个唯一名称；既有私有Product Shell、semantic theme与Product Menu/Toolbar foundation已实现，E2b2d2c3e1最小Canvas / Export composition boundary契约、E2b2d2c3e2a/e2b Canvas state/private adapter/runtime binding及E2b2d2c3e2c2 Product Canvas / ExportPanel action adapter已完成。Panel adapter仍未进入产品composition，唯一50 ms observation pump仍未实现，产品路径未实例化legacy `QtExportController`；当前全量自动测试为2196 passed、0 skipped，`movix.ui.qt.__all__`为20项唯一名称，E、v0.12.2与v0.12仍未完成，尚未进入或完成v0.12.3。当前没有真实product composition或正式产品入口，人工产品验收延期至首次真实Product composition入口接线；Light/Dark可读性、不同DPI和真实产品布局仍是未人工确认风险。R0已通过战略审核；R1a Workspace / Project、R1b Media / Asset Management、R1c Timeline / Editing与R1d Preview / Source & Program Monitoring详细产品需求基线均已于2026-07-24通过战略审核，R1d八项产品决定保持锁定，`OPEN-057`–`OPEN-060`保持稳定登记。当前稳定决策为60项、已锁定41项、待决19项，Requirement行级统计为`113 / 3 / 6`。审核通过只建立Product / Requirements基线；Architecture、ADR、Contract、Project JSON schema、Workspace composition、E2b2d2c3f1与实现继续暂停。现有轻量技术基础不构成第一代专业产品完成声明。
+当前最小编辑、v0.10正式transport与v0.11历史最小桌面导出闭环均已完成。v0.12的D2b2d3已完成，23项Router API已一次性公开，`movix.app.__all__`为105个唯一名称；既有私有Product Shell、semantic theme与Product Menu/Toolbar foundation已实现，E2b2d2c3e1最小Canvas / Export composition boundary契约、E2b2d2c3e2a/e2b Canvas state/private adapter/runtime binding及E2b2d2c3e2c2 Product Canvas / ExportPanel action adapter已完成。Panel adapter仍未进入产品composition，唯一50 ms observation pump仍未实现，产品路径未实例化legacy `QtExportController`；当前全量自动测试为2196 passed、0 skipped，`movix.ui.qt.__all__`为20项唯一名称，E、v0.12.2与v0.12仍未完成，尚未进入或完成v0.12.3。当前没有真实product composition或正式产品入口，人工产品验收延期至首次真实Product composition入口接线；Light/Dark可读性、不同DPI和真实产品布局仍是未人工确认风险。R0已通过战略审核；R1a Workspace / Project、R1b Media / Asset Management、R1c Timeline / Editing、R1d Preview / Source & Program Monitoring及R1e AI Editing详细产品需求基线均已于2026-07-24通过战略审核。R1e的13项AI产品决定保持锁定，`OPEN-001`–`OPEN-004`、`OPEN-016`、`OPEN-042`及`OPEN-061`–`OPEN-067`保持锁定。当前稳定决策为67项、已锁定54项、待决13项，Requirement行级统计为`114 / 2 / 6`，行级OPEN仅剩`CMD-004`与`VIS-004`。R1e审核通过只建立Product / Requirements基线，不授权AI Architecture、ADR、Contract、Project JSON/Simple Plan schema、模型/provider、网络、账号、Workspace composition、E2b2d2c3f1或代码实现；其他专业领域详细需求和后续顺序仍由战略总对话决定，当前不授权下一领域。现有轻量技术基础不构成第一代专业产品完成声明。
 
 ## 3. 文档列表
 
@@ -67,6 +67,7 @@ Qt Scene
 | `product/MEDIA_ASSET_MANAGEMENT_REQUIREMENTS_V0_1.md` | 详细产品需求基线已于2026-07-24通过战略审核，13项Media产品决策保持锁定；R0 ID、优先级和122条总数不变，`MED-009`从`OPEN`收敛为`LOCKED`，其余Requirement行级状态不变；不授权实现 | 讨论正式Import与Project Undo/Redo、多文件原子事务、Stream确认、revision baseline、无baseline消费与明确接受、Media Panel、重复/变化、offline/Relink/Replace、Stream重选、URI/Save As、代表缩略图、Add交接、P1/P2资产能力及多标签隔离时读 |
 | `product/TIMELINE_EDITING_REQUIREMENTS_V0_1.md` | R1c Timeline / Editing与第一代Sequence详细产品需求基线已于2026-07-24通过战略审核，九项Timeline产品决定保持锁定；审核不授权实现 | 查阅单Sequence节目结束与可导航范围、多轨与轨道控制、selection/playhead/zoom、Append/Insert/Overwrite、move/trim/blade/delete、snapping/marker、单一线性历史、offline/changed/unverified、filmstrip、P1高级修剪/变速/多Sequence及P2 nesting/multicam边界时读 |
 | `product/PREVIEW_MONITORING_REQUIREMENTS_V0_1.md` | R1d Preview / Source & Program Monitoring详细产品需求基线已于2026-07-24通过战略审核，八项产品决定保持锁定；不授权Architecture、ADR、Contract、Project JSON schema、Workspace composition、E2b2d2c3f1或实现 | 讨论Source/Program区别、transport、seek/scrub、逐帧、source range、timecode、A/V、gap/EOS、错误恢复、多标签、Canvas/Export一致性、P1/P2监看辅助及`OPEN-005/006/017/030/057–060`锁定结果时读 |
+| `product/AI_EDITING_REQUIREMENTS_V0_1.md` | R1e AI Editing 详细产品需求基线已于 2026-07-24 通过战略审核，13 项 AI 产品决定保持锁定；`OPEN-001`–`OPEN-004`、`OPEN-016`、`OPEN-042`及`OPEN-061`–`OPEN-067`保持锁定；审核只建立Product / Requirements基线，不授权Architecture、ADR、Contract、模型/provider、网络、composition或实现 | 讨论AI/手动任选起点、组合式intent、受控节目结构action family、scope/baseline、依赖闭合局部接受、每次Accept一个历史事务、stale不rebase、单active任务与队列、关闭/候选会话、隔离Preview、混合授权、渐进式媒体上下文、标准P1解释、专业影响面板、错误及P1/P2时读 |
 | `core/TIMELINE_CORE_V0_2.md` | 当前 Core v0.2 增量领域规格 | 修改 Stream binding/presentation、视频状态、连续音频时间、A/V link 或关联原子编辑时优先读；未修改语义回看 v0.1 |
 | `core/TIMELINE_CORE_PYTHON_API_V0_2.md` | 当前 Core v0.2 Python API 契约 | 修改 v0.2 Core API、关联编辑、测试或公开导入时优先读；未修改 API 回看 v0.1 |
 | `core/TIMELINE_CORE_V0_1.md` | Core v0.1 基础领域规格 | 回顾基础时间、实体、单 Clip 编辑和媒体时间解析语义时读 |
@@ -100,7 +101,7 @@ Qt Scene
 
 ## 4. 文档分层
 
-Movix v2的长期真实来源按并行职责协作：Product / Requirements决定用户需要什么；Architecture / ADR约束长期边界、所有权和依赖方向；Contract与契约测试固定公开行为、数据格式和不变量；Plan安排实施顺序；代码与测试反映当前实际行为。Product / Requirements与Architecture / ADR冲突时必须显式评审，任何一方都不得静默覆盖另一方。当前仓库文档分为以下五类；Workspace / Project的11项R1a产品决定、R1b Media / Asset Management的13项产品决定及R1c Timeline / Editing的九项产品决定均已锁定并通过战略审核。R1d Preview / Source & Program Monitoring详细产品需求基线已于2026-07-24通过战略审核，八项产品决定保持锁定。Effects、Titles、Audio、Color、Delivery、Interchange、AI与Performance等其余专业领域需求尚未开始，获批后归入Product层，不由阶段Plan代替。
+Movix v2的长期真实来源按并行职责协作：Product / Requirements决定用户需要什么；Architecture / ADR约束长期边界、所有权和依赖方向；Contract与契约测试固定公开行为、数据格式和不变量；Plan安排实施顺序；代码与测试反映当前实际行为。Product / Requirements与Architecture / ADR冲突时必须显式评审，任何一方都不得静默覆盖另一方。当前仓库文档分为以下五类；Workspace / Project的11项R1a产品决定、R1b Media / Asset Management的13项产品决定及R1c Timeline / Editing的九项产品决定均已锁定并通过战略审核。R1d Preview / Source & Program Monitoring详细产品需求基线已于2026-07-24通过战略审核，八项产品决定保持锁定。R1e AI Editing 详细产品需求基线已于 2026-07-24 通过战略审核，13 项 AI 产品决定保持锁定。Effects、Titles、Audio、Color、Delivery、Interchange与Performance等其余专业领域需求尚未开始，后续顺序仍由战略总对话决定，当前不授权下一领域。
 
 ### 4.1 Context 层
 
@@ -132,6 +133,7 @@ docs/product/WORKSPACE_PROJECT_REQUIREMENTS_V0_1.md
 docs/product/MEDIA_ASSET_MANAGEMENT_REQUIREMENTS_V0_1.md
 docs/product/TIMELINE_EDITING_REQUIREMENTS_V0_1.md
 docs/product/PREVIEW_MONITORING_REQUIREMENTS_V0_1.md
+docs/product/AI_EDITING_REQUIREMENTS_V0_1.md
 ```
 
 要求：
@@ -141,7 +143,8 @@ docs/product/PREVIEW_MONITORING_REQUIREMENTS_V0_1.md
 - Workspace / Project 的 11 项产品决定已锁定，R1a 详细产品需求基线已于 2026-07-24 通过战略审核；这不代表相关 Architecture、Contract、composition 或代码已获批。
 - R1b Media / Asset Management详细产品需求基线已于2026-07-24通过战略审核，13项Media产品决策保持锁定；审核通过只建立Product / Requirements基线，不授权Architecture、Contract、Project JSON schema、workspace composition或实现。
 - R1c Timeline / Editing与第一代Sequence详细产品需求基线已于2026-07-24通过战略审核，`OPEN-007/029/031/043/044/045/054/055/056`九项Timeline产品决定保持锁定；审核不授权Architecture、ADR、Contract、Project JSON schema、Workspace composition或实现。
-- R1d Preview / Source & Program Monitoring详细产品需求基线已于2026-07-24通过战略审核，八项产品决定保持锁定；`OPEN-057`–`OPEN-060`保持稳定登记。当前Requirement为122项，`P0 / P1 / P2 = 77 / 32 / 13`，行级`LOCKED / OPEN / DEFERRED = 113 / 3 / 6`；稳定决策为60项、已锁定41项、待决19项。审核通过只建立Product / Requirements基线；Architecture、ADR、Contract、Project JSON schema、Workspace composition、E2b2d2c3f1与实现继续暂停。
+- R1d Preview / Source & Program Monitoring详细产品需求基线已于2026-07-24通过战略审核，八项产品决定保持锁定；`OPEN-057`–`OPEN-060`保持稳定登记。审核通过只建立Product / Requirements基线；Architecture、ADR、Contract、Project JSON schema、Workspace composition、E2b2d2c3f1与实现继续暂停。
+- R1e AI Editing 详细产品需求基线已于 2026-07-24 通过战略审核，13 项 AI 产品决定保持锁定。`OPEN-001`–`OPEN-004`、`OPEN-016`、`OPEN-042`及`OPEN-061`–`OPEN-067`保持锁定。当前Requirement为122项，`P0 / P1 / P2 = 77 / 32 / 13`，行级`LOCKED / OPEN / DEFERRED = 114 / 2 / 6`；稳定决策为67项、已锁定54项、待决13项。审核通过只建立Product / Requirements基线，不授权AI Architecture、ADR、Contract、Project JSON/Simple Plan schema、模型/provider、网络、账号、Workspace composition、E2b2d2c3f1或代码实现；其他专业领域详细需求和后续顺序仍由战略总对话决定，当前不授权下一领域。
 - 专业领域详细需求保持用户行为层表达，不代替 Architecture、Contract 或实施 Plan。
 - 已有代码或阶段 Plan 不能自动覆盖 OPEN 产品决定。
 

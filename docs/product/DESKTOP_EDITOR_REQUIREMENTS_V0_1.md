@@ -6,7 +6,8 @@
 - R1a 状态：Workspace / Project 详细产品需求基线已于 2026-07-24 通过战略审核；11 项稳定决定已锁定，本文 R0 Requirement 编号、优先级和行级决策状态未被改写。
 - R1b 状态：[`MEDIA_ASSET_MANAGEMENT_REQUIREMENTS_V0_1.md`](MEDIA_ASSET_MANAGEMENT_REQUIREMENTS_V0_1.md) 已于2026-07-24通过战略审核，13项Media产品决策保持锁定；R0 Requirement ID、优先级和122条总数不变，`MED-009`因`OPEN-015`锁定而从`OPEN`收敛为`LOCKED`，其余Requirement行级状态不变。审核通过只建立Product / Requirements基线，不授权Architecture、Contract、Project JSON schema、workspace composition或代码实现。
 - R1c 状态：[`TIMELINE_EDITING_REQUIREMENTS_V0_1.md`](TIMELINE_EDITING_REQUIREMENTS_V0_1.md) 已于 2026-07-24 通过战略审核，成为 Timeline / Editing 与第一代 Sequence 详细产品需求基线，九项 Timeline 产品决定保持锁定；审核不授权 Architecture、ADR、Contract、Project JSON schema、Workspace composition 或代码实现。
-- R1d 状态：[`PREVIEW_MONITORING_REQUIREMENTS_V0_1.md`](PREVIEW_MONITORING_REQUIREMENTS_V0_1.md) 已成为Preview / Source & Program Monitoring详细产品需求基线，并于2026-07-24通过战略审核，八项产品决定保持锁定；`OPEN-057`–`OPEN-060`保持稳定登记。当前稳定决策共60项，其中已锁定41项、待决19项；Requirement行级统计为`113 / 3 / 6`。审核通过只建立Product / Requirements基线，不授权Architecture、ADR、Contract、Project JSON schema、Workspace composition、E2b2d2c3f1或实现。
+- R1d 状态：[`PREVIEW_MONITORING_REQUIREMENTS_V0_1.md`](PREVIEW_MONITORING_REQUIREMENTS_V0_1.md) 已成为Preview / Source & Program Monitoring详细产品需求基线，并于2026-07-24通过战略审核，八项产品决定保持锁定；`OPEN-057`–`OPEN-060`保持稳定登记。审核通过只建立Product / Requirements基线，不授权Architecture、ADR、Contract、Project JSON schema、Workspace composition、E2b2d2c3f1或实现。
+- R1e 状态：R1e AI Editing 详细产品需求基线已于 2026-07-24 通过战略审核，13 项 AI 产品决定保持锁定；详见[`AI_EDITING_REQUIREMENTS_V0_1.md`](AI_EDITING_REQUIREMENTS_V0_1.md)。`OPEN-001`–`OPEN-004`、`OPEN-016`、`OPEN-042`及`OPEN-061`–`OPEN-067`保持锁定。当前稳定决策共67项，其中已锁定54项、待决13项；Requirement行级统计为`114 / 2 / 6`。审核通过只建立Product / Requirements基线，不授权AI Architecture、ADR、Contract、Project JSON/Simple Plan schema、模型/provider、网络、账号、Workspace composition、E2b2d2c3f1或代码实现。
 - 目标：为第一代桌面产品建立长期总需求入口，统一记录用户、端到端任务、产品优先级、决策状态和用户可观察验收。
 - 非目标：不设计类、Protocol、DTO、命令 payload、QAction、timer、pump、composition 对象图或算法；不修改 Preview、Timeline、Media、app、core、export 的技术 Contract；不调整 v0.12 实施拆分；不授权任何代码实施。
 - 适用用户：专业剪辑师、专业内容创作者，以及需要精确时间、可靠媒体管理、可控节目结构和专业交付能力的用户；AI 可以降低操作成本，但不限制专业手动控制深度。
@@ -132,16 +133,16 @@ Code / tests             反映当前实际行为
 
 | ID | 用户场景 / 目标 | 可观察产品要求 | 优先级 | 决策 | 可验收结果 | 详细需求归属 | 依赖 / 冲突 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| AI-001 | 从 AI 意图开始专业编辑 | 第一代必须提供可理解、可控的意图入口；使用 AI 不要求先搭建完整 Timeline，也不移除进入专业手动编辑的能力 | P0 | LOCKED | 用户能基于工程素材表达目标并发起生成；取消不改工程，随时可以回到手动编辑 | AI Editing 详细需求（待建） | 自然语言、结构化引导或组合形态见 OPEN-001 |
-| AI-002 | 获得首稿或计划结果 | AI 结果必须可审阅，并说明使用了哪些素材和主要结构；候选表现不得破坏现有编辑 | P0 | LOCKED | 用户能区分“候选结果”和“已应用工程”，并能继续预览和编辑被接受的结果 | AI 详细需求（必须后续建立，当前未授权） | 可审阅、可编辑已纳入；候选表现和进入工程时机见 OPEN-003 |
-| AI-003 | 确认、拒绝或局部接受 AI 结果 | 用户必须能接受、拒绝、局部接受或继续调整结果；未确认部分不得覆盖当前工程 | P0 | LOCKED | 每种选择都有明确影响范围；拒绝后工程不变，局部接受后未授权区域保持原样且结果可审计 | AI Editing 详细需求（待建） | 候选粒度、进入工程时机和局部接受模型见 OPEN-003、OPEN-042 |
-| AI-004 | 在 AI 与手动编辑间反复切换 | 被接受的 AI 结果进入同一 Core Project；用户可继续专业手动编辑，并可对手动建立或已修改工程再次发起 AI 修改 | P0 | LOCKED | AI -> 手动 -> AI -> 手动可重复发生，Preview、保存、重开和 Export 始终观察同一工程 | AI Editing 详细需求（待建） | AI-first 不等于 AI-only；E2E-011 是第一代完成条件之一 |
-| AI-005 | 撤销或重做 AI 与手动变化 | AI 生成、接受、局部接受和后续手动编辑必须具有用户可理解、可撤销、可重做的历史边界 | P0 | LOCKED | 用户能预测 Undo/Redo 影响的 AI 或手动事务，不会把未授权范围一起撤销或覆盖 | AI Editing 详细需求（待建） | 具体撤销单位见 OPEN-004、OPEN-042 |
-| AI-006 | 理解 AI 为什么这样剪 | 首稿应提供足以支持确认和修改的简要依据或变更摘要，不要求暴露内部推理 | P1 | OPEN | 用户能定位使用/跳过的素材和主要剪辑决定 | AI 详细需求（必须后续建立，当前未授权） | 首次 P1 AI 透明度增强的范围和解释深度见 OPEN-016 |
-| AI-007 | 理解 AI 对网络和隐私的要求 | 在发送任何素材、文本或工程数据前明确告知本地/云端边界并获得用户动作 | P0 | LOCKED | 离线、失败、取消和隐私提示行为可验证；不得静默上传 | AI 详细需求（必须后续建立，当前未授权） | 明示和授权已纳入；本地、云端、混合及发送内容见 OPEN-002 |
-| AI-008 | 限定 AI 修改范围 | 用户可把 AI 意图明确限定到当前工程、选择区域、片段、轨道、Sequence 或指定节目目标；未授权范围保持不变 | P0 | LOCKED | 对局部范围发起修改后，候选和最终事务都能显示影响对象，范围外工程内容规范等价 | AI Editing 详细需求（待建） | 具体作用域入口和组合规则见 OPEN-042，不预选内部字段或协议 |
-| AI-009 | 防止过期 AI 结果覆盖新编辑 | AI 请求期间工程发生变化时，旧候选不得静默覆盖新工程；用户必须得到冲突说明并能重新生成、重新基于当前工程审阅或放弃 | P0 | LOCKED | 请求后继续手动编辑，再返回旧结果时不会丢失新编辑；任何应用动作都基于用户看见的明确基线 | AI Editing 详细需求（待建） | 保持 stale 与失败原子性；具体冲突体验见 OPEN-042 |
-| AI-010 | 在多工程标签中安全使用 AI | AI 请求、候选、进度、错误和结果严格归属发起标签；切换、关闭或重开标签不会把旧 AI 结果投影到当前标签 | P0 | LOCKED | A 发起 AI 后切到 B，B 不显示或接受 A 的候选；A 关闭后的异步完成不会复活或修改 B | AI Editing 详细需求（待建） + [Workspace / Project 详细需求](WORKSPACE_PROJECT_REQUIREMENTS_V0_1.md) | 与 NAV-004–006、FB-004 共用标签隔离边界 |
+| AI-001 | 从 AI 意图开始专业编辑 | 第一代必须提供可理解、可控的意图入口；使用 AI 不要求先搭建完整 Timeline，也不移除进入专业手动编辑的能力 | P0 | LOCKED | 用户能基于工程素材表达目标并发起生成；取消不改工程，随时可以回到手动编辑 | [AI Editing R1e](AI_EDITING_REQUIREMENTS_V0_1.md) | 自然语言、结构化引导或组合形态见 OPEN-001 |
+| AI-002 | 获得首稿或计划结果 | AI 结果必须可审阅，并说明使用了哪些素材和主要结构；候选表现不得破坏现有编辑 | P0 | LOCKED | 用户能区分“候选结果”和“已应用工程”，并能继续预览和编辑被接受的结果 | [AI Editing R1e](AI_EDITING_REQUIREMENTS_V0_1.md) | 可审阅、可编辑已纳入；候选表现和进入工程时机见 OPEN-003 |
+| AI-003 | 确认、拒绝或局部接受 AI 结果 | 用户必须能接受、拒绝、局部接受或继续调整结果；未确认部分不得覆盖当前工程 | P0 | LOCKED | 每种选择都有明确影响范围；拒绝后工程不变，局部接受后未授权区域保持原样且结果可审计 | [AI Editing R1e](AI_EDITING_REQUIREMENTS_V0_1.md) | 候选粒度、进入工程时机和局部接受模型见 OPEN-003、OPEN-042 |
+| AI-004 | 在 AI 与手动编辑间反复切换 | 被接受的 AI 结果进入同一 Core Project；用户可继续专业手动编辑，并可对手动建立或已修改工程再次发起 AI 修改 | P0 | LOCKED | AI -> 手动 -> AI -> 手动可重复发生，Preview、保存、重开和 Export 始终观察同一工程 | [AI Editing R1e](AI_EDITING_REQUIREMENTS_V0_1.md) | AI-first 不等于 AI-only；E2E-011 是第一代完成条件之一 |
+| AI-005 | 撤销或重做 AI 与手动变化 | AI 生成、接受、局部接受和后续手动编辑必须具有用户可理解、可撤销、可重做的历史边界 | P0 | LOCKED | 用户能预测 Undo/Redo 影响的 AI 或手动事务，不会把未授权范围一起撤销或覆盖 | [AI Editing R1e](AI_EDITING_REQUIREMENTS_V0_1.md) | 具体撤销单位见 OPEN-004、OPEN-042 |
+| AI-006 | 理解 AI 为什么这样剪 | 首稿应提供足以支持确认和修改的简要依据或变更摘要，不要求暴露内部推理；首次P1提供约束对应、结构依据、可定位引用和降级说明 | P1 | LOCKED | 用户能定位使用/跳过的素材和主要剪辑决定；增强解释与当前Project、候选、scope及证据一致，不展示chain-of-thought | [AI Editing R1e](AI_EDITING_REQUIREMENTS_V0_1.md) | `OPEN-016`已锁定首次P1标准增强解释 |
+| AI-007 | 理解 AI 对网络和隐私的要求 | 在发送任何素材、文本或工程数据前明确告知本地/云端边界并获得用户动作 | P0 | LOCKED | 离线、失败、取消和隐私提示行为可验证；不得静默上传 | [AI Editing R1e](AI_EDITING_REQUIREMENTS_V0_1.md) | `OPEN-002`锁定混合执行与数据分级授权，`OPEN-067`锁定渐进式媒体上下文 |
+| AI-008 | 限定 AI 修改范围 | 用户可把 AI 意图明确限定到当前工程、选择区域、片段、轨道、Sequence 或指定节目目标；未授权范围保持不变 | P0 | LOCKED | 对局部范围发起修改后，候选和最终事务都能显示影响对象，范围外工程内容规范等价 | [AI Editing R1e](AI_EDITING_REQUIREMENTS_V0_1.md) | 具体作用域入口和组合规则见 OPEN-042，不预选内部字段或协议 |
+| AI-009 | 防止过期 AI 结果覆盖新编辑 | AI 请求期间工程发生变化时，旧候选不得静默覆盖新工程；用户必须得到冲突说明并能重新生成、重新基于当前工程审阅或放弃 | P0 | LOCKED | 请求后继续手动编辑，再返回旧结果时不会丢失新编辑；任何应用动作都基于用户看见的明确基线 | [AI Editing R1e](AI_EDITING_REQUIREMENTS_V0_1.md) | 保持 stale 与失败原子性；具体冲突体验见 OPEN-042 |
+| AI-010 | 在多工程标签中安全使用 AI | AI 请求、候选、进度、错误和结果严格归属发起标签；切换、关闭或重开标签不会把旧 AI 结果投影到当前标签 | P0 | LOCKED | A 发起 AI 后切到 B，B 不显示或接受 A 的候选；A 关闭后的异步完成不会复活或修改 B | [AI Editing R1e](AI_EDITING_REQUIREMENTS_V0_1.md) + [Workspace / Project 详细需求](WORKSPACE_PROJECT_REQUIREMENTS_V0_1.md) | 与 NAV-004–006、FB-004 共用标签隔离边界 |
 
 ### 4.4 Timeline、专业编辑与 Sequence 组织
 
@@ -271,12 +272,12 @@ Code / tests             反映当前实际行为
 | P1 | 32 |
 | P2 | 13 |
 | OUT | 0 |
-| LOCKED | 113 |
-| OPEN | 3 |
+| LOCKED | 114 |
+| OPEN | 2 |
 | DEFERRED | 6 |
 | OUT（决策） | 0 |
 
-第8节保留60个稳定产品决策ID，其中41项已锁定、19项仍待用户决定。决策登记既可以细化行级`LOCKED`能力，也可以决定行级`OPEN`能力是否纳入，因此不应与3条行级`OPEN` Requirement混为同一计数。当前三条行级`OPEN`恰为`AI-006`、`CMD-004`和`VIS-004`。当前没有行级`OUT`：原先笼统排除的专业能力已按第一代、优先增强和长期层级重新登记；这不表示全部能力都是第一代P0。R1d八项决定锁定不改变任何Requirement ID或优先级，只将`PRE-008`、`PRE-009`从`OPEN`收敛为`LOCKED`。
+第8节保留67个连续稳定产品决策ID，其中54项已锁定、13项仍待用户决定。决策登记既可以细化行级`LOCKED`能力，也可以决定行级`OPEN`能力是否纳入，因此不应与2条行级`OPEN` Requirement混为同一计数。当前两条行级`OPEN`恰为`CMD-004`和`VIS-004`；`AI-006`因`OPEN-016`锁定而从`OPEN`收敛为`LOCKED`。当前没有行级`OUT`：原先笼统排除的专业能力已按第一代、优先增强和长期层级重新登记；这不表示全部能力都是第一代P0。
 
 ## 6. 跨领域端到端验收场景
 
@@ -313,18 +314,23 @@ Code / tests             反映当前实际行为
 
 ## 8. 产品决策登记
 
-本节连续保留`OPEN-001`–`OPEN-060`的稳定ID，不因决定完成而删除或重编号。当前共60项：已锁定41项，待用户决定19项。这里的决策状态独立于第4节Requirement行级`LOCKED / OPEN / DEFERRED / OUT`状态。
+本节连续保留`OPEN-001`–`OPEN-067`的稳定ID，不因决定完成而删除或重编号。当前共67项：已锁定54项，待用户决定13项。这里的决策状态独立于第4节Requirement行级`LOCKED / OPEN / DEFERRED / OUT`状态。
 
 ### 8.1 已锁定决策
 
 | 决策 ID | 已锁定结果 | 影响需求 | 详细来源 |
 | --- | --- | --- | --- |
+| OPEN-001 | 方案C：组合式AI意图入口，自然语言与持续可见的结构化scope/约束摘要双向一致；冲突、含糊和不支持项在提交前解决，文本焦点不触发Timeline/transport/全局快捷操作 | AI-001、AI-002 | [AI Editing §3、§16.1](AI_EDITING_REQUIREMENTS_V0_1.md) |
+| OPEN-002 | 方案C：本地/云端混合执行与数据分级授权；本地完成可行步骤，云端只接收用户明确授权的最小必要数据，各数据类别授权不得互相扩张 | AI-007、PRI-001 | [AI Editing §12、§16.1](AI_EDITING_REQUIREMENTS_V0_1.md) |
+| OPEN-003 | 方案B：隔离候选以依赖闭合变化组作为Partial Accept最小可理解单位；缺少依赖时明确补齐或拒绝，不产生非法部分提交 | AI-002、AI-003 | [AI Editing §7–§8、§16.1](AI_EDITING_REQUIREMENTS_V0_1.md) |
+| OPEN-004 | 方案A：每次实际Accept动作形成一个Project历史事务；Accept All一个事务，每次成功Partial Accept一个事务，仅调整候选选择不产生历史 | AI-005 | [AI Editing §8、§10、§16.1](AI_EDITING_REQUIREMENTS_V0_1.md) |
 | OPEN-005 | 方案T-B + A-A：Program playing seek与scrub release保持原播放意图；Source seek/scrub后暂停；P0两者scrub静音，audio jog/scrub留给未来P1增量 | PRE-001、TL-004、TL-005 | [Preview / Monitoring §5、§18.1](PREVIEW_MONITORING_REQUIREMENTS_V0_1.md) |
 | OPEN-006 | 方案A：Program最后节目帧Next到EOS，EOS Next可进入结束后节目帧网格；Source最后实际帧Next到source end，Previous返回最后实际帧；边界不伪造帧 | PRE-004 | [Preview / Monitoring §6、§18.2](PREVIEW_MONITORING_REQUIREMENTS_V0_1.md) |
 | OPEN-007 | 方案A：连续时间密度；pointer、可见playhead、viewport center分级锚定；P0提供Fit Sequence与Fit Selection | TL-006 | [Timeline / Editing §7](TIMELINE_EDITING_REQUIREMENTS_V0_1.md) |
 | OPEN-008 | 方案B：Media使用稳定、确定、revision-aware代表图；Timeline filmstrip随可见范围、zoom和trim按source mapping重采样 | TL-007、MED-005 | [Media / Asset Management §11、§15](MEDIA_ASSET_MANAGEMENT_REQUIREMENTS_V0_1.md) |
 | OPEN-009 | 方案A：保守可证明同源，不能证明不静默合并；第一代提供与Relink分离的显式原子Replace | MED-003、MED-007、MED-008 | [Media / Asset Management §9、§15](MEDIA_ASSET_MANAGEMENT_REQUIREMENTS_V0_1.md) |
 | OPEN-015 | 方案A：首次P1只移除未被任何持久对象引用的Asset；已引用时拒绝并定位，不级联删除Clip | MED-009 | [Media / Asset Management §13.1、§15](MEDIA_ASSET_MANAGEMENT_REQUIREMENTS_V0_1.md) |
+| OPEN-016 | 方案B：首次P1提供标准增强解释，包括约束对应、结构依据、可定位引用和降级说明；不展示chain-of-thought，解释与Project/候选/scope/证据一致 | AI-006 | [AI Editing §13、§15、§16.1](AI_EDITING_REQUIREMENTS_V0_1.md) |
 | OPEN-017 | PRE-008锁定D-A + S-A：首次P1交付应用级共享Preview volume/mute；PRE-009速度、Loop、Fullscreen均锁定方案A | PRE-008、PRE-009 | [Preview / Monitoring §15、§18.3](PREVIEW_MONITORING_REQUIREMENTS_V0_1.md) |
 | OPEN-018 | 重复规范路径时聚焦已有标签，不创建第二个可写会话；Save As 命中另一已打开标签时拒绝并提供聚焦 | NAV-002、DOC-002 | [Workspace / Project §4.3、§4.5、§11](WORKSPACE_PROJECT_REQUIREMENTS_V0_1.md) |
 | OPEN-019 | Exit 使用汇总列表并允许逐标签 Save/Discard，整体可以 Cancel；失败标签保持打开 | DOC-012 | [Workspace / Project §7.2、§11](WORKSPACE_PROJECT_REQUIREMENTS_V0_1.md) |
@@ -342,6 +348,7 @@ Code / tests             反映当前实际行为
 | OPEN-031 | 方案B：P0采用专业基础编辑，锁定source range消费、sync-lock Insert、多选/框选、snapping与名称/颜色sequence marker | TL-001、TL-010、TL-012 | [Timeline / Editing §5、§8–§9](TIMELINE_EDITING_REQUIREMENTS_V0_1.md) |
 | OPEN-038 | 方案B：首次P1采用cache管理、用户控制proxy和有限background analysis；stale不使用，Export默认要求原媒体 | MED-011、PERF-004 | [Media / Asset Management §13.3、§15](MEDIA_ASSET_MANAGEMENT_REQUIREMENTS_V0_1.md) |
 | OPEN-039 | New 时显式选择并保存第一代唯一 Sequence 的节目设置；唯一 Sequence 自动成为当前节目，session-only Canvas 不得作为最终产品真相 | SEQ-003、CAN-001 | [Workspace / Project §4.1、§6.3、§11](WORKSPACE_PROJECT_REQUIREMENTS_V0_1.md) |
+| OPEN-042 | 方案B：使用专业影响面板显示scope、baseline、对象/时间变化、依赖、stale差异和历史单位，并与Timeline/Media定位联动；不暴露内部schema或把隔离候选伪装为主Timeline内容 | AI-003、AI-004、AI-005、AI-008、AI-009、AI-010 | [AI Editing §5、§7–§10、§16.1](AI_EDITING_REQUIREMENTS_V0_1.md) |
 | OPEN-043 | 方案B：首次P1交付ripple trim与roll，slip/slide作为后续P1增量 | TL-011 | [Timeline / Editing §14.1](TIMELINE_EDITING_REQUIREMENTS_V0_1.md) |
 | OPEN-044 | 方案B：P1交付可生产的多Sequence集合，P2优先支持可审计nested Sequence | SEQ-001、SEQ-002 | [Timeline / Editing §14.2](TIMELINE_EDITING_REQUIREMENTS_V0_1.md) |
 | OPEN-045 | 方案B：首次P1支持恒定慢/快、reverse、freeze，speed ramp/time remapping作为后续P1增量 | TL-013 | [Timeline / Editing §14.3](TIMELINE_EDITING_REQUIREMENTS_V0_1.md) |
@@ -360,21 +367,23 @@ Code / tests             反映当前实际行为
 | OPEN-058 | 方案B：Source range按每标签、精确Asset + Stream组合保存；兼容且baseline不变的Relink保留，Replace/重选/changed/不兼容清除并提示 | PRE-010、MED-007、MED-008 | [Preview / Monitoring §7、§18.6](PREVIEW_MONITORING_REQUIREMENTS_V0_1.md) |
 | OPEN-059 | 方案A：持久编辑前playing则在fresh节目准备后继续，必要时先buffering；paused保持暂停，旧结果不回流，拒绝不改变transport | PRE-007、TL-004、TL-005 | [Preview / Monitoring §11、§18.7](PREVIEW_MONITORING_REQUIREMENTS_V0_1.md) |
 | OPEN-060 | 方案A：audio device失败先停声并持续显示错误；用户明确操作后才可visual-only，Retry设备与visual-only分离，不自动静音伪装成功 | PRE-002、PRE-006 | [Preview / Monitoring §12、§18.8](PREVIEW_MONITORING_REQUIREMENTS_V0_1.md) |
+| OPEN-061 | 方案B：第一代采用受控节目结构action family，覆盖可编辑hard-cut多轨首稿、明确scope内Append/Insert/Overwrite、基础move/双向trim/blade/delete、marker及已交付多轨控制 | AI-002、AI-004、TL-009、TL-010、TL-012 | [AI Editing §4、§16.2](AI_EDITING_REQUIREMENTS_V0_1.md) |
+| OPEN-062 | 方案A：第一代全应用最多一个active AI生成/应用任务，其他标签请求进入有界、可观察、可取消且保持原标签/Project/scope/授权归属的队列 | AI-010、PERF-003 | [AI Editing §11、§16.2](AI_EDITING_REQUIREMENTS_V0_1.md) |
+| OPEN-063 | 方案A：running/candidate标签关闭时提供取消或本地放弃后关闭、返回编辑；applying等待原子终态，Exit汇总处理且不建立无标签候选 | AI-010、DOC-005、DOC-012 | [AI Editing §11、§16.2](AI_EDITING_REQUIREMENTS_V0_1.md) |
+| OPEN-064 | 方案A：P0提供明确隔离的候选Preview，与Project、主Program Preview、Save、Export和Project history隔离 | AI-002、AI-003、PRE-001、EXP-001 | [AI Editing §7、§16.2](AI_EDITING_REQUIREMENTS_V0_1.md) |
+| OPEN-065 | 方案A：候选只在当前应用会话和原标签内保留；关闭原标签或退出应用后丢弃，不进入Project、Project JSON、recovery或跨重启缓存 | AI-002、AI-003、AI-010 | [AI Editing §7、§11、§16.2](AI_EDITING_REQUIREMENTS_V0_1.md) |
+| OPEN-066 | 方案A：P0不进行stale rebase；stale候选不能应用，只能放弃或基于当前Project重新生成，未来受控rebase须作为独立P1增量评审 | AI-009 | [AI Editing §9、§16.2](AI_EDITING_REQUIREMENTS_V0_1.md) |
+| OPEN-067 | 方案C：渐进式媒体上下文；本地建立准确身份/时间的紧凑初始上下文，默认不上传完整原媒体，按需取得授权准确帧/短代理并在精确切点前重新取证 | AI-007、MED-005、PRE-010、PRI-001 | [AI Editing §12.3–§12.4、§16.2](AI_EDITING_REQUIREMENTS_V0_1.md) |
 
 ### 8.2 待用户决策
 
 | 决策 ID | 需要决定的问题 | 影响需求 |
 | --- | --- | --- |
-| OPEN-001 | 第一代 AI 意图入口是自然语言、结构化引导，还是两者结合？ | AI-001、AI-002 |
-| OPEN-002 | 第一代 AI 在本地、云端还是混合执行；是否允许发送文本、代理或原媒体？ | AI-007、PRI-001 |
-| OPEN-003 | AI 候选在何时进入工程，接受/拒绝/修改的粒度是什么？ | AI-002、AI-003 |
-| OPEN-004 | AI 首稿与后续调整在 undo/redo 中以什么用户可理解的单位出现？ | AI-005 |
 | OPEN-010 | Export “重试冻结请求”与“按当前工程重新开始”如何命名和呈现？ | EXP-005 |
 | OPEN-011 | 第一代键盘与无障碍最低范围及验收工具/平台是什么？ | CMD-004、VIS-004 |
 | OPEN-012 | 建议工程规模与启动、导入反馈、seek、编辑、关闭的量化响应目标是什么？ | PERF-001、PERF-002 |
 | OPEN-013 | recovery 的触发频率、保留数量/期限、清理和磁盘预算是什么？ | DOC-009、SET-002 |
 | OPEN-014 | 日志保留期、大小、轮转、手动清理和路径脱敏规则是什么？ | DIA-004 |
-| OPEN-016 | AI 变更摘要或解释是否纳入首次 P1 AI 透明度增强，最低需要说明哪些素材和剪辑决定？ | AI-006 |
 | OPEN-032 | 首次 P1 transitions 交付包含哪些类型、时长、对齐、相邻 Clip 与失败行为？ | FX-001 |
 | OPEN-033 | 首次 P1 视频效果/合成交付包含哪些效果族、层级、参数、遮罩和 Preview/Export 一致性？ | FX-002 |
 | OPEN-034 | 首次 P1 keyframes 交付覆盖哪些参数、插值、时间基准和编辑操作？ | FX-003 |
@@ -383,7 +392,6 @@ Code / tests             反映当前实际行为
 | OPEN-037 | 第一代色彩管理和输入/工作/监看/输出解释达到什么深度；首次 P1 基础校色与监看辅助、首次 P2 scopes/LUT/进阶调色如何分层？ | COL-001、COL-002、COL-003、PRE-011 |
 | OPEN-040 | 首次 P1 专业 Export/Delivery 交付哪些预设、可调参数、报告、队列、批量版本和后台行为？ | EXP-007、EXP-008、PRO-002 |
 | OPEN-041 | 首批行业交换格式和插件/扩展面是什么；round-trip、降级、版本、安全与兼容目标如何分层？ | REL-007、REL-008 |
-| OPEN-042 | AI 作用范围、候选与当前工程基线、局部接受、冲突处理和 AI/手动历史单位如何向专业用户呈现？ | AI-003、AI-004、AI-005、AI-008、AI-009、AI-010 |
 
 ## 9. 后续详细需求文档应回答的问题
 
@@ -401,7 +409,7 @@ Code / tests             反映当前实际行为
 | Color | 输入解释、色彩管理、工作/监看/输出空间、基础校色、scopes、LUT 与后续专业调色模型 |
 | Export / Delivery | 节目设置、专业预设、参数、验证、可重复输出、报告、队列/批量/后台任务、覆盖、取消、重试及多标签归属 |
 | Interchange / Extensibility | 首批行业格式、round-trip 与损失报告、插件/效果扩展面、版本、沙箱、安全、兼容和缺失扩展行为 |
-| AI Editing | 从 AI 或手动开始、作用范围、候选、接受/拒绝/局部接受、stale 冲突、AI/手动历史、多标签隔离、解释、隐私及 E2E-007/E2E-011 |
+| [AI Editing](AI_EDITING_REQUIREMENTS_V0_1.md) | R1e AI Editing 详细产品需求基线已于 2026-07-24 通过战略审核，13 项 AI 产品决定保持锁定；覆盖组合式intent、受控节目结构action family、scope/baseline、依赖闭合局部接受、每次Accept一个历史事务、stale不rebase、单active任务与队列、关闭/候选会话、隔离Preview、混合授权、渐进媒体上下文、标准P1解释及专业影响面板；审核只建立Product / Requirements基线，不授权实现 |
 | Performance / Proxy / Cache | 建议专业工程规模、响应目标、proxy/cache/background analysis、资源预算、失效、磁盘与内存管理、取消及最终交付源 |
 
 ## 10. 对当前阶段的影响
@@ -412,4 +420,5 @@ Code / tests             反映当前实际行为
 - E2b2d2c3f1 Product Composition / Preview Runtime Lifecycle 设计及后续代码实施继续暂停；暂停草案不因本矩阵恢复、修补或完成。
 - R1c Timeline / Editing 与第一代 Sequence 详细产品需求基线已于 2026-07-24 通过战略审核，九项 Timeline 产品决定保持锁定；Architecture、ADR、Contract、Project JSON schema、Workspace composition 与全部代码实施继续暂停。
 - R1d Preview / Source & Program Monitoring详细产品需求基线已于2026-07-24通过战略审核，八项产品决定保持锁定，`OPEN-057`–`OPEN-060`保持稳定登记。审核通过只建立Product / Requirements基线；Architecture、ADR、Contract、Project JSON schema、Workspace composition、E2b2d2c3f1与全部代码实施继续暂停。
+- R1e AI Editing 详细产品需求基线已于 2026-07-24 通过战略审核，13 项 AI 产品决定保持锁定。原七项临时选择已登记为`OPEN-061`–`OPEN-067`，当前稳定决策为67项、已锁定54项、待决13项，`AI-006`为P1 / LOCKED，行级统计为`114 / 2 / 6`且仅`CMD-004`、`VIS-004`仍为OPEN。审核通过只建立Product / Requirements基线，不授权AI Architecture、ADR、Contract、Project JSON/Simple Plan schema、模型/provider、网络、账号、Workspace composition、E2b2d2c3f1或代码实现；其他专业领域详细需求和后续顺序仍由战略总对话决定，当前不授权下一领域。
 - E、v0.12.2 与 v0.12 继续未完成，仍未进入 v0.12.3。
