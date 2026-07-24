@@ -137,7 +137,7 @@ movix.app       可以依赖 core、editing、ui.viewmodel、纯 Python ui inten
 
 ## 4. 当前下一步
 
-R0已审核并提交，仍是当前总需求产品基线。R1a Workspace / Project详细产品需求基线已于2026-07-24通过战略审核，11项产品决定保持锁定。R1b Media / Asset Management详细产品需求基线已于2026-07-24通过战略审核，13项Media产品决策保持锁定。R1c Timeline / Editing与第一代Sequence详细产品需求基线已于2026-07-24通过战略审核，`OPEN-007/029/031/043/044/045/054/055/056`九项Timeline产品决定保持锁定；`OPEN-005`、`OPEN-030`等非R1c独占决定继续待决。当前共有56项稳定决策、33项已锁定、23项待决；Requirement ID、优先级、122条总数及`LOCKED / OPEN / DEFERRED = 111 / 5 / 6`行级统计均未改变。R1c审核不授权Architecture、ADR、Contract、Project JSON schema、Workspace composition或代码实施。其余专业领域详细需求、多工程workspace architecture、composition、E2b2d2c3f1 Product Composition / Preview Runtime Lifecycle与全部代码实施继续暂停，旧草案不适合作为新的composition方案，不得恢复或标记完成。E、v0.12.2和v0.12仍未完成，尚未进入v0.12.3。
+R0已审核并提交，仍是当前总需求产品基线。R1a Workspace / Project、R1b Media / Asset Management、R1c Timeline / Editing及第一代Sequence与R1d Preview / Source & Program Monitoring详细产品需求基线均已于2026-07-24通过战略审核。既有11项Workspace、13项Media、九项Timeline与八项Preview / Monitoring产品决定保持锁定；`OPEN-057`–`OPEN-060`保持稳定登记。当前共有60项稳定决策、41项已锁定、19项待决；Requirement ID、优先级和122条总数不变，`P0 / P1 / P2 = 77 / 32 / 13`，行级`LOCKED / OPEN / DEFERRED = 113 / 3 / 6`。审核通过只建立Product / Requirements基线，不授权Architecture、ADR、Contract、Project JSON schema、Workspace composition、E2b2d2c3f1或代码实施。独立Source Monitor仍未实现，当前仍为单活动runtime/provider，Canvas foundation仍是session-only，Preview/Export仍只有有限硬切节目语义，EOS后导航与当前实现仍有差距。其余专业领域详细需求、多工程workspace architecture、composition与全部代码实施继续暂停，旧草案不适合作为新的composition方案，不得恢复或标记完成。E、v0.12.2和v0.12仍未完成，尚未进入v0.12.3。
 
 v0.7 结构性编辑可撤销闭环已完成，并通过自动测试和真实 Qt smoke，见 `docs/architecture/MOVIX_V2_V0_7_PLAN.md`。Core 的确定性 `split(..., right_clip_id=...)`、严格原子 `merge_split()`、editing/app 的 delete/split 可撤销历史，以及 Qt 的选中 Clip Delete intent 闭环均已验收。v0.9.4 已在既有 playhead 上增加纯 `clip_id + Time` 的 Ctrl+B split intent；Scene 仍不分配 ID。
 
@@ -210,6 +210,7 @@ v0.12“桌面产品UI、工程生命周期与错误恢复”总边界已于2026
 - 讨论产品方向：`docs/product/MOVIX_V2_PRODUCT.md`
 - 查阅已通过战略审核的正式Import与Project Undo/Redo、Stream确认、revision baseline、无baseline消费与明确接受、Media Panel、重复/变化、offline/Relink/Replace、Stream重选、URI/Save As、代表缩略图、Add交接与P1/P2资产范围：`docs/product/MEDIA_ASSET_MANAGEMENT_REQUIREMENTS_V0_1.md`；R1b Media / Asset Management详细产品需求基线已于2026-07-24通过战略审核，13项Media产品决策保持锁定，不授权实现
 - 查阅已通过战略审核的Timeline / Editing与第一代Sequence详细产品需求基线：`docs/product/TIMELINE_EDITING_REQUIREMENTS_V0_1.md`；九项Timeline产品决定保持锁定，审核不授权Architecture、ADR、Contract、Project JSON schema、Workspace composition或实现
+- 查阅已通过战略审核的Preview / Source & Program Monitoring详细产品需求基线：`docs/product/PREVIEW_MONITORING_REQUIREMENTS_V0_1.md`；八项产品决定保持锁定，审核不授权Architecture、ADR、Contract、Project JSON schema、Workspace composition、E2b2d2c3f1或实现
 
 完整地图见 `docs/DOCUMENTATION_INDEX.md`。
 
