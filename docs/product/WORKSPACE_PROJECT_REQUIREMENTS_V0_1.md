@@ -263,9 +263,9 @@ Exit 使用一个汇总列表列出全部 dirty 标签，并允许逐标签选�
 
 ### 9.1 资源压力的诚实反馈
 
-- 第一代采用同时打开标签数量的软建议，不设置硬上限。具体建议数量由 Performance 详细需求、设备基线和真实性能测试决定；R1a 不写死数量或设备阈值。
+- 第一代采用同时打开约3个标签的软建议，不设置硬上限；该数值来自`OPEN-012`锁定的A基础专业规模与R1k基线。R1a仍不把数量写成schema或强制限制。
 - 超出建议规模时，提示必须说明这是资源建议而非禁止打开，并说明当前影响和用户可采取的动作；用户仍可继续打开标签。
-- 后台缩略图/媒体检查有界继续且当前标签优先；资源压力时允许暂停任务或丢弃可重建结果，但必须显示受影响标签、真实状态和恢复方式。
+- 后台缩略图/媒体检查有界继续且当前标签优先；资源压力时允许暂停任务或丢弃可重建结果，但必须显示受影响标签、真实状态和恢复方式。与Preview、Export、AI、proxy、filmstrip、waveform、scope及analysis竞争时，统一服从`OPEN-077`锁定的固定前台优先和后台公平性政策。
 - 第一代全应用最多一个 active Export；切换标签后继续运行并保持原标签归属。P1 队列或多任务另行设计。
 - 产品主窗口必须保持响应，迟到结果遵守 stale 隔离；资源政策不能造成 dirty 丢失、错误关闭、保存错误或跨标签状态混合。
 
@@ -306,10 +306,10 @@ Exit 使用一个汇总列表列出全部 dirty 标签，并允许逐标签选�
 | `OPEN-018` | 重复规范路径时聚焦已有标签，不创建第二个可写会话；Save As 命中另一已打开标签时拒绝并提供聚焦 | 规范路径、别名和 hardlink 的识别由后续 Architecture/Contract 设计 |
 | `OPEN-019` | Exit 使用 dirty 标签汇总列表，允许逐标签 Save/Discard，整体可 Cancel；失败标签保持打开 | 不决定对话框对象、continuation 或 composition |
 | `OPEN-020` | 切换标签时旧 Preview 立即停止声音、暂停并保留最近稳定位置，切回后可以继续 | buffering/seeking 期间如何取得稳定位置由 Preview 详细需求与 Contract 设计 |
-| `OPEN-021` | 后台 media/thumbnail 有界继续且当前标签优先；资源压力时可暂停或丢弃可重建结果，并诚实显示状态和恢复方式 | 具体并发、内存、磁盘和恢复预算由 Performance 详细需求决定 |
+| `OPEN-021` | 后台 media/thumbnail 有界继续且当前标签优先；资源压力时可暂停或丢弃可重建结果，并诚实显示状态和恢复方式 | 量化负载与可观察优先顺序服从[Performance / Proxy / Cache R1k基线](PERFORMANCE_PROXY_CACHE_REQUIREMENTS_V0_1.md)及`OPEN-077`；线程、worker和调度算法仍待Architecture |
 | `OPEN-022` | 第一代全应用最多一个 active Export；切换标签后继续运行并保持原标签归属 | P1 队列或多任务另行设计 |
 | `OPEN-023` | 第一代重启只保留 Recent Projects，不自动恢复上次标签集合；recovery 保持独立 | Recent 数量、排序以及 recovery 频率/保留政策仍由相应详细需求决定 |
-| `OPEN-024` | 第一代采用软建议且不设标签硬上限 | 具体建议数量由 Performance 详细需求、设备基线和真实性能测试决定，R1a 不锁定数值 |
+| `OPEN-024` | 第一代采用软建议且不设标签硬上限 | `OPEN-012`已把约3个同时打开标签锁定为A基础专业规模软建议；超出仍可继续并说明具体影响和动作 |
 | `OPEN-025` | 第一代不支持跨标签复制或拖放 Asset、Clip、Timeline/Sequence；标签排序拖动不受影响 | 未来若纳入，仍需设计实体 identity、history 和失败原子性 |
 | `OPEN-026` | 关闭 active Export 所属标签时提供等待完成后关闭、协作取消后关闭、返回编辑；真实 terminal 前不谎报完成 | 等待期间可操作范围和失败后的自动关闭政策仍需生命周期设计 |
 | `OPEN-027` | 首次 P1 专业 Workspace 采用受控 Dock 与内置工作区预设，不承诺任意多窗口 topology | 首批 Panel、用户自定义和多显示器范围由 P1 详细需求决定 |
@@ -378,10 +378,10 @@ Exit 使用一个汇总列表列出全部 dirty 标签，并允许逐标签选�
 | `WP-SC-009` 多 dirty Exit | A/B dirty、C clean -> 关闭产品主窗口 -> 在汇总列表逐标签选择 Save/Discard -> 注入Save失败/整体Cancel | 汇总列表完整标识A/B；整体Cancel阻止退出；失败标签保持打开和dirty，未经处置标签不关闭，已保存标签仍可见且clean | `DOC-012`、`FB-003` | `OPEN-019` |
 | `WP-SC-010` Preview 切换与关闭 | A playing/buffering/seeking -> 切B -> 切回A -> 关闭A | 切B时A声音立即停止，A暂停在最近稳定位置且B无A画面；切回A可继续；关闭无额外Preview确认且资源真实释放 | `DOC-006`、`PRE-007`、`PERF-003` | `OPEN-020` |
 | `WP-SC-011` 后台 Export 与关闭 | A启动唯一active Export -> 切B并编辑/保存 -> 回A -> 分别选择等待后关闭/取消后关闭/返回编辑 | Export切B后继续且始终标注A；等待或取消到真实terminal前A不关闭且不谎报；返回编辑保持A，B始终不受影响 | `DOC-011`、`DOC-012`、`EXP-003`、`EXP-004`、`EXP-005` | `OPEN-022`、`OPEN-026` |
-| `WP-SC-012` 后台 media/thumbnail | A/B同时检查媒体和生成缩略图 -> 快速切换 -> 关闭A -> 制造资源压力 | 任务有界继续且当前标签优先；压力时暂停或丢弃可重建结果并显示恢复方式；界面保持响应，A迟到结果不进入B，关闭后不复活A | `MED-005`、`PERF-002`、`PERF-003`、`FB-004` | `OPEN-021`、`OPEN-024` |
+| `WP-SC-012` 后台 media/thumbnail | A/B同时检查媒体和生成缩略图 -> 快速切换 -> 关闭A -> 制造资源压力 | 任务有界继续且当前标签优先；按固定前台顺序暂停或丢弃可重建结果并显示恢复方式；资源允许时后台有进展或显示等待原因，A迟到结果不进入B，关闭后不复活A | `MED-005`、`PERF-002`、`PERF-003`、`FB-004` | `OPEN-021`、`OPEN-024`、`OPEN-077` |
 | `WP-SC-013` AI 多标签 stale | A发起AI -> 切B手动编辑 -> 回A继续编辑 -> A旧候选到达 -> 关闭A | B从不显示/接受A候选；A候选说明基线已旧且不能静默应用；关闭后结果被丢弃 | `AI-009`、`AI-010`、`FB-004`、`PRO-001` | 无 |
 | `WP-SC-014` Recent、重启与 recovery | 打开A/B -> 正常退出/异常退出 -> 重启 -> 选择Recent或recovery | 重启不自动重开A/B，只保留Recent入口；Recent与recovery清晰分开；recovery不覆盖原文件，以dirty空history标签打开 | `DOC-007`、`DOC-009`、`SET-001`、`SET-002`、`SET-003` | `OPEN-023` |
-| `WP-SC-015` 标签数量和压力 | 打开标签直到超过产品显示的软建议 -> 继续打开、编辑、保存、切换与关闭 | 提示不含硬阻止且数量来自经验证的Performance政策；已有dirty不丢失，标签不被错误关闭，状态不跨标签混合，界面无永久busy或退出挂起 | `NAV-004`、`PERF-002`、`PERF-003` | `OPEN-024` |
+| `WP-SC-015` 标签数量和压力 | 打开约3个标签并继续超过软建议 -> 继续打开、编辑、保存、切换与关闭 | 提示不含硬阻止并指出超过A规模约3标签建议、具体影响与动作；已有dirty不丢失，标签不被错误关闭，状态不跨标签混合，界面无永久busy或退出挂起 | `NAV-004`、`PERF-002`、`PERF-003` | `OPEN-012`、`OPEN-024` |
 | `WP-SC-016` 跨标签拖放边界 | 将A的Asset/Clip/Timeline拖向B标签或复制粘贴 -> 排序标签 -> 在B独立导入同一文件 | 跨工程复制/拖放明确不支持且两个Project不变；标签排序正常；独立导入不共享Asset/history identity | `NAV-004`、`NAV-006`、`MED-006`、`TL-001`、`PRO-001` | `OPEN-025` |
 | `WP-SC-017` 失败/取消/stale 压力 | 快速切换、seek、Export Cancel、AI返回、thumbnail完成和Save失败交错 | 每个结果都标注所属标签与真实终态；无错误clean、误报取消、部分输出或跨标签覆盖 | `FB-003`、`FB-004`、`PRE-007`、`EXP-004`、`AI-009`、`PRO-001` | `OPEN-020`、`OPEN-021`、`OPEN-022` |
 | `WP-SC-018` 单一节目设置持久化 | New显式选择唯一Sequence的节目设置 -> 编辑 -> Save -> 重开 -> Preview -> Export | 唯一Sequence自动成为当前节目；设置重开不丢失；Timeline、Program Monitor、Export解释一致；selection/playhead/history/task不被恢复成工程内容 | `SEQ-003`、`CAN-001`、`SET-003` | `OPEN-039` |

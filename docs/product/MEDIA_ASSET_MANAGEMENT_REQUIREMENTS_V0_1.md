@@ -94,7 +94,7 @@
 | Source / Program Monitoring | Asset/Stream、source-time 语义、代表图与物理媒体状态 | Source Monitor transport、In/Out、当前 source range、Program playhead、逐帧和监看交互 |
 | Audio | 原始音频 Stream、语言/声道/sample rate observation 与选择 | 声道解释、clip/track level、mute/solo、路由、metering、mixing 和输出一致性 |
 | Color | 原始色彩 metadata observation、unknown/conflict 状态 | 输入/工作/监看/输出色彩政策、显示转换、校色和 scopes |
-| Performance | 待测 Import、probe、thumbnail、relink、proxy/cache 场景 | `OPEN-012` 的设备基线、建议规模、量化阈值和资源预算 |
+| Performance | Import、probe、thumbnail、relink、proxy/cache场景及其身份/失效输入 | 已锁定`OPEN-012`设备/规模/响应、`OPEN-075`–`OPEN-078`的proxy/cache/资源/analysis政策及可重复验收负载 |
 | AI | 当前工程的可用 Asset/Stream、用户选择和明确状态 | AI 作用范围、候选、解释、上传授权、stale 冲突和历史单位 |
 | Export | Project URI/binding、当前媒体 revision observation 和可用性 | 冻结节目、preflight、原媒体/代理政策、编码、输出原子性和报告 |
 | Multicam Timeline / Monitoring | 已准备的素材组、角度标签、同步依据与结果 | 多机位监看、实时角度切换、切点、精修、历史和节目输出 |
@@ -164,7 +164,7 @@ R1b 不选择 watcher、timer、worker 或线程模型，但锁定以下用户�
 - 长任务开始后媒体发生变化时，基于旧 observation 的结果为 stale，不得继续提交、显示或覆盖新状态；
 - 是否使用文件系统 watcher 只影响发现变化的及时性，属于后续 Architecture，不是 Project truth 或产品正确性的唯一来源。
 
-具体新鲜度窗口和量化响应由对应消费领域与 Performance 详细需求决定；R1b 不虚构数值。
+具体新鲜度窗口仍由对应消费领域与后续Contract决定；量化响应统一服从R1k已锁定的`OPEN-012`，R1b不另造数值。
 
 ### 6.4 Media Panel 汇总状态
 
@@ -443,7 +443,7 @@ Recheck 在 Relink 前后都只产生 observation，不能接受媒体、建立 
 
 | 画面 | 用户目的 | 时间语义 | R1b 边界 |
 | --- | --- | --- | --- |
-| Media representative thumbnail | 在 Asset 列表中稳定识别素材 | 一个稳定、确定、revision-aware且可解释的 Asset/Stream presentation time | 使用独立代表图政策；量化尺寸和缓存预算留给后续Performance需求 |
+| Media representative thumbnail | 在 Asset 列表中稳定识别素材 | 一个稳定、确定、revision-aware且可解释的 Asset/Stream presentation time | 使用独立代表图政策；普通cache预算服从`OPEN-076`，图像尺寸仍待后续Contract/实现验证 |
 | Source Monitor frame | 浏览源、播放、逐帧和设置 source range | 当前 Source Monitor position | Preview/Monitoring 详细需求拥有交互 |
 | Timeline Clip filmstrip | 随 Clip trim、可见宽度和缩放识别 Timeline 内容 | Clip source mapping + Timeline 可见范围 | Timeline 详细需求拥有密度、重采样和 trim-sensitive 规则 |
 
@@ -474,7 +474,7 @@ Media thumbnail 不能冒充 Source Monitor 当前帧；Timeline filmstrip 也�
 
 ### 11.4 Media代表图与Timeline filmstrip分离政策 — `OPEN-008`
 
-`OPEN-008` 已锁定方案B：Media使用稳定、确定、revision-aware的Asset代表图；Timeline filmstrip必须随可见范围、zoom和trim变化按Clip source mapping重新采样。Media代表图不能冒充Source Monitor当前帧，Timeline也不能长期复用单张Asset代表图掩盖source mapping变化。具体量化尺寸、缓存预算、Timeline密度和重采样算法由后续Timeline/Performance详细需求决定；这些参数尚待细化不表示`OPEN-008`仍处于待决状态。
+`OPEN-008` 已锁定方案B：Media使用稳定、确定、revision-aware的Asset代表图；Timeline filmstrip必须随可见范围、zoom和trim变化按Clip source mapping重新采样。Media代表图不能冒充Source Monitor当前帧，Timeline也不能长期复用单张Asset代表图掩盖source mapping变化。普通可重建cache预算服从`OPEN-076`；具体图像尺寸、Timeline密度和重采样算法仍待后续Contract/实现验证，这些参数尚未实现不表示`OPEN-008`仍处于待决状态。
 
 ## 12. Add to Sequence / Timeline 交接
 
@@ -517,7 +517,7 @@ Media thumbnail 不能冒充 Source Monitor 当前帧；Timeline filmstrip 也�
 
 ### 13.3 P1 proxy/cache/background analysis — `OPEN-038`
 
-首次P1采用cache管理、用户控制proxy和有限background analysis：
+首次P1继续采用`OPEN-038`锁定的cache管理、用户控制proxy和有限background analysis，并按R1k进一步量化：
 
 - 明确区分原媒体、proxy、thumbnail/cache 和分析结果；
 - proxy生成、启用、取消、失败、磁盘压力、失效和当前使用状态可观察；
@@ -527,6 +527,11 @@ Media thumbnail 不能冒充 Source Monitor 当前帧；Timeline filmstrip 也�
 - 清除可重建文件不损坏 Project。
 
 编辑/Preview可以使用有效proxy；Export默认要求原媒体，原媒体offline时明确阻塞。background analysis只纳入已有明确消费者和失效规则的结果，不建设通用分析数据库。
+
+- `OPEN-075`：产品可根据分辨率、codec复杂度、掉帧或资源压力提出非阻塞proxy建议，显示准确对象与预计空间；只有用户确认后才生成，“优先proxy”也只在结果fresh、完整且有效时自动用于Preview。
+- `OPEN-076`：普通可重建cache默认预算为cache卷10%，下限50GiB、上限300GiB，安全空闲为50GiB与卷容量10%较大者；只自动清理普通可重建cache，proxy默认由用户管理。预算下限不是预分配，安全余量不足时新增cache可降为零。
+- `OPEN-077`：Media派生任务服从固定前台优先；当前标签优先但后台不得永久饥饿，资源允许时取得可观察进展，否则显示等待原因和恢复动作。
+- `OPEN-078`：首次P1只允许Media代表图、Timeline waveform/filmstrip、当前Program scopes和AI任务明确请求的有界上下文；消费者必须已经有审核用途和真实交付入口，未交付消费者不得提前自动运行。
 
 ### 13.4 P2 multicam 素材准备 — `OPEN-046`
 
@@ -565,7 +570,7 @@ Media不拥有多机位监看、实时角度切换、切点、精修或节目输
 
 ### 14.3 性能测量场景
 
-R1b 不为 `OPEN-012` 虚构数值，但 Performance 详细需求必须量化以下 Media 场景：
+R1k已经通过`OPEN-012`锁定R档/A规模/B平衡响应，并要求后续benchmark在该基线上量化以下Media场景；这些数值是产品目标，不表示当前代码已经达到：
 
 - 选择大量文件后出现第一条可理解反馈的延迟；
 - Project 激活后大量 Asset 初始异步检查的首个状态、逐项完成与前台可操作性；
@@ -596,10 +601,10 @@ R1b 不为 `OPEN-012` 虚构数值，但 Performance 详细需求必须量化以
 | `OPEN-008` | 方案B：稳定、确定、revision-aware的Media代表图与zoom/trim-sensitive Timeline filmstrip分离 | Media不冒充Source当前帧；Timeline按可见范围、zoom、trim与source mapping重采样，量化参数留给后续详需 |
 | `OPEN-009` | 方案A：保守可证明同源；不能证明不合并；第一代交付独立原子Replace | changed不经Relink接受；Replace显示影响摘要，失败保持全部旧状态，不声称完整内容哈希 |
 | `OPEN-015` | 方案A：首次P1只移除未被任何持久对象引用的Asset | 已引用时拒绝并定位，不级联删除Clip；成功dirty，失败/取消全不变 |
-| `OPEN-021` | media/thumbnail 有界继续、当前标签优先；压力时可暂停或丢弃可重建结果并诚实反馈 | 适用于 probe、代表图、复查及未来 proxy/analysis；不授权无界后台工作 |
+| `OPEN-021` | media/thumbnail 有界继续、当前标签优先；压力时可暂停或丢弃可重建结果并诚实反馈 | 适用于probe、代表图、复查及proxy/analysis；具体可观察优先与公平性服从`OPEN-077`，不授权无界后台工作 |
 | `OPEN-025` | 第一代不支持跨标签复制或拖放 Asset、Clip、Timeline/Sequence | 同一文件在每个工程独立 Import；标签排序不受影响 |
 | `OPEN-028` | 方案B：首次P1采用受控层级bins、常用搜索/筛选/排序和受控metadata | 低风险display name/notes/tags可override；有领域后果的override等待对应详需/Contract，不预建通用资产数据库 |
-| `OPEN-038` | 方案B：首次P1采用cache管理、用户控制proxy和有限background analysis | proxy全生命周期可观察且不改媒体语义；stale不使用，Export默认要求原媒体，分析只服务明确消费者 |
+| `OPEN-038` | 方案B：首次P1采用cache管理、用户控制proxy和有限background analysis | 第一层行为不变；proxy建议后确认、cache预算、固定前台优先和允许analysis类别分别由`OPEN-075`–`OPEN-078`量化，stale不使用且Export默认要求原媒体 |
 | `OPEN-046` | 方案B：首次P2支持timecode、音频、手动offset同步入口及角度组织 | 保存逐角度可审计准备结果；监看、实时切换、切点、精修和节目输出仍属Timeline/Preview |
 | `OPEN-047` | 方案B：用户明确确认的有效集合整体原子Import | 失败/排除项不进入集合；有效集合一次全部成功或全部不变，禁止partial commit |
 | `OPEN-048` | 方案B：Import是独立、可撤销、可重做的Project事务 | 一个有效集合对应一个history事务；Undo/Redo恢复同一Asset identity与持久Stream结果，不伪装Timeline Clip编辑 |
@@ -721,7 +726,7 @@ R1b 不为 `OPEN-012` 虚构数值，但 Performance 详细需求必须量化以
 | `PRE-010` | §4.2、§6.5、§11.1、§12 | Source Monitor拥有source range和源监看；unverified只允许持续标识的受限验证 | `MA-SC-027`、`MA-SC-049`–`MA-SC-050` |
 | `AUD-001` | §8.1、§8.3 | Media提供原始音频；Audio拥有路由和电平 | `MA-SC-006`、`MA-SC-008` |
 | `COL-001` | §4.2、§11.2 | Media保留metadata状态；Color拥有解释 | `MA-SC-037` |
-| `PERF-001`–`PERF-004` | §11.3、§13.3、§14.3 | Media定义待测场景；Performance锁定量化目标 | `MA-SC-031`–`MA-SC-033`、`MA-SC-038` |
+| `PERF-001`–`PERF-004` | §11.3、§13.3、§14.3 | Media定义测量场景；R1k锁定量化目标与资源政策 | `MA-SC-031`–`MA-SC-033`、`MA-SC-038` |
 | `FB-001`–`FB-004` | §6、§10、§14.1–14.2 | Media投影稳定反馈并遵守标签stale | `MA-SC-002`、`MA-SC-023`、`MA-SC-032` |
 | `PRI-001` | §14.4 | Media本地闭环与脱敏 | `MA-SC-040` |
 | `PRO-001` | §2.3、§6.5、§8.4、§9、§14 | 精确binding、Relink/接受失败原子性和stale共同底线 | `MA-SC-004`、`MA-SC-014`、`MA-SC-017`、`MA-SC-048`–`MA-SC-050` |
@@ -788,7 +793,7 @@ R1b 不为 `OPEN-012` 虚构数值，但 Performance 详细需求必须量化以
 | `MA-SC-035` P1移除已引用Asset | 选择被Clip/Sequence或其他持久对象引用的Asset -> 请求移除 | 明确拒绝并定位引用；不级联删除Clip或其他对象，不dirty且不显示假成功 | `MED-009`、`OPEN-015` |
 | `MA-SC-036` P1 bins/search/metadata | 建受控层级bin -> 按名称/类型/online状态搜索筛选排序 -> 查看原始metadata并改display name/notes/tags -> 保存重开 | 组织不改变物理identity；原始/override可区分；低风险override与组织结果恢复且dirty准确；timecode/帧率/色彩/声道无越权override | `MED-010`、`MED-011`、`OPEN-028` |
 | `MA-SC-037` metadata到Audio/Color交接 | 查看语言/声道/色彩metadata -> 遇到unknown/conflict | Media如实展示观察，不自行改路由或猜色彩；下游按各自需求处理 | `MED-011`、`AUD-001`、`COL-001` |
-| `MA-SC-038` P1 proxy/cache | 生成/启用proxy -> 取消或制造失败 -> 原媒体变化/offline -> 清cache -> Export | 生成、启用、取消、失败、失效和磁盘状态可见；Project媒体语义不变；stale proxy不使用；Export要求原媒体且offline时明确阻塞；无静默上传 | `MED-011`、`PERF-004`、`OPEN-038` |
+| `MA-SC-038` P1 proxy/cache | 接受proxy建议并生成/启用 -> 取消或制造失败 -> 原媒体变化/offline -> 达到cache预算并清理 -> Export | 生成、启用、取消、失败、失效和磁盘状态可见；普通cache按自适应预算清理而proxy默认由用户管理；Project媒体语义不变；stale proxy不使用；Export要求原媒体且offline时明确阻塞；无静默上传 | `MED-011`、`PERF-004`、`OPEN-038`、`OPEN-075`–`OPEN-078` |
 | `MA-SC-039` P2 multicam准备 | 选择多Asset -> 分别使用timecode、音频和手动offset同步入口 -> 命名/排序并逐角度确认 -> 保存重开 | 各角度成功/失败隔离，准备结果和同步依据可审计恢复；不静默改时间/binding，不在Media中实现监看、切换、切点、精修或节目输出 | `MC-001`、`OPEN-046` |
 | `MA-SC-040` 隐私与断网闭环 | 断网启动 -> Import/probe/thumbnail/Relink -> 查看默认日志/诊断 | 本地闭环可用；无静默网络发送；默认摘要无媒体内容、完整Project或未经确认完整路径 | `PRI-001`、`PRO-001` |
 | `MA-SC-041` Import Project Undo/Redo | 一个有效集合Import成功 -> 执行Undo/Redo -> 查看Asset identity、确认Stream、Timeline Clip与dirty | Import形成一个Project history事务；Undo撤销该集合实际创建/改变的Asset结果，Redo恢复相同Asset identity和持久Stream结果；不创建/删除Timeline Clip，不伪装Timeline编辑 | `MED-001`、`DOC-003`、`OPEN-048` |

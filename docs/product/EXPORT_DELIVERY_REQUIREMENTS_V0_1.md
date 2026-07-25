@@ -20,7 +20,7 @@
 - 非目标：不设计 Architecture、ADR、Contract、Project JSON/Core 字段、DTO、schema、哈希、owner、Protocol、enum、线程、worker、进程、provider、编码/GPU/FFmpeg/PyAV 实现、UI 控件布局、实施顺序或版本计划；不授权代码实施。
 - 编号说明：本文使用 `EDL-REQ-###` 标识详细要求，使用 `EDL-SC-###` 标识产品验收场景；这些编号不是新的 R0 Requirement，不改变 R0 的 122 条 Requirement、优先级、行级状态或统计。
 
-R1j Export / Delivery详细产品需求基线已于2026-07-25通过战略审核，`OPEN-010`、`OPEN-040`与`OPEN-070`–`OPEN-074`保持锁定。全局稳定决定连续扩展为`OPEN-001`–`OPEN-074`；本次审核只建立Product / Requirements基线，不等于批准Architecture、ADR、Contract、Project JSON/Core、Workspace composition、E2b2d2c3f1、UI、Delivery实现或代码。
+R1j Export / Delivery详细产品需求基线已于2026-07-25通过战略审核，`OPEN-010`、`OPEN-040`与`OPEN-070`–`OPEN-074`保持锁定。经R1k状态同步后，全局稳定决定为连续唯一的`OPEN-001`–`OPEN-079`，共79项、已锁定75项、待决4项；本次审核只建立Product / Requirements基线，不等于批准Architecture、ADR、Contract、Project JSON/Core、Workspace composition、E2b2d2c3f1、UI、Delivery实现或代码。
 
 ## 3. 术语
 
@@ -283,7 +283,7 @@ R1j Export / Delivery详细产品需求基线已于2026-07-25通过战略审核�
 | `EDL-REQ-118` | report 应解释 provider/profile/capability identity、明确用户确认、受控假设、警告和不支持项；当前 reference provider不能被报告措辞包装成正式发布批准。 |
 | `EDL-REQ-119` | 每个目标报告路径、用途、覆盖结果、published/failed/cancelled/not attempted、可用时的大小/时长/验证摘要和Open Output独立结果。 |
 | `EDL-REQ-120` | failed/cancelled/stale任务也保留足以解释输入、阶段、错误、影响范围、清理和恢复动作的报告；失败报告不能声称产生有效输出。 |
-| `EDL-REQ-121` | 应用跨重启保留有界近期终态摘要，至少识别工程/Sequence、用途、目标、终态和完成时间；完整report由用户显式选择保存，并与应用摘要清楚区分。未保存详情按公开有限政策清理，默认不上传，摘要不无条件记录完整路径或敏感内容；本文不设计文件格式、schema、具体数量、期限或磁盘预算。 |
+| `EDL-REQ-121` | 应用跨重启保留有界近期终态摘要，至少识别工程/Sequence、用途、目标、终态和完成时间；按`OPEN-079`最多保留20项且最长30天，任一边界先到即清理，用户可手动清除摘要。完整report由用户显式选择保存并独立保留；摘要默认不上传、不无条件记录完整路径或敏感内容，也不恢复未完成队列。本文仍不设计文件格式或schema。 |
 
 ## 12. 错误、恢复与失败原子性
 
@@ -363,7 +363,7 @@ R1j Export / Delivery详细产品需求基线已于2026-07-25通过战略审核�
 | `OPEN-070` | 采用方案B：多文件逐文件原子并允许明确partial success；每个文件独立完整、验证并安全发布，某项失败不回滚其他成功项 | 总任务在混合结果时显示“部分成功”，逐项显示published/failed/cancelled/not attempted；取消、覆盖、新执行和report均按逐项目标准确表达 | 受控集合整体原子和任务提交时选择两套原子政策均未纳入首次P1；集合原子可作为后续增量 |
 | `OPEN-071` | 采用方案A：未完成队列只存在于当前应用会话，不跨重启保存或恢复pending/running请求、执行状态或中断任务卡 | 正常Exit先明确处理queued/active任务；异常重启后队列为空，不自动重跑或继续 | 未采用保存冻结请求后重提，也未采用检查点续作；终态近期摘要由`OPEN-073`独立拥有 |
 | `OPEN-072` | 采用方案A：首次P1支持当前Sequence的一组显式In/Out，使用精确帧边界并与全Sequence导出明确区分 | 摘要显示起点、终点、范围时长和“范围导出”；非法、空或越界范围在启动前阻止 | 多个命名范围集合和批量范围导出未纳入；In/Out跨重开持久性留给Timeline/Workspace后续产品交接，不预选schema或owner |
-| `OPEN-073` | 采用方案C：应用跨重启保留有界的近期终态任务摘要，完整report由用户显式保存 | 近期摘要至少识别工程/Sequence、用途、目标、终态和完成时间，并与用户保存的完整report清楚区分；未保存详情按公开有限政策清理 | 未采用仅当前会话，也未默认保留完整report历史；具体数量、期限和磁盘预算留给Performance/Recovery/Diagnostics量化 |
+| `OPEN-073` | 采用方案C：应用跨重启保留有界的近期终态任务摘要，完整report由用户显式保存 | 近期摘要至少识别工程/Sequence、用途、目标、终态和完成时间，并与用户保存的完整report清楚区分；`OPEN-079`进一步锁定最多20项、最长30天、任一边界先到即清理且可手动清除 | 未采用仅当前会话，也未默认保留完整report历史；文件格式、字段、路径脱敏和诊断交接仍待后续Contract/Diagnostics，不改变`OPEN-013`或`OPEN-014` |
 | `OPEN-074` | 采用方案B：失败任务的旧冻结请求仍完整有效时，允许“以此版本导出到新目标”；它完整preflight并建立新请求、新任务 | 原目标旧版本是Retry；新目标旧版本是新任务；当前工程也是新任务。三者名称、输入、目标和差异清楚可见 | 未采用禁止旧版换目标，也未采用统一组合式“再次导出”流程；旧冻结事实不可证明时入口直接阻止 |
 
 ## 16. 跨领域职责边界
@@ -430,7 +430,7 @@ R1j Export / Delivery详细产品需求基线已于2026-07-25通过战略审核�
 | `EDL-SC-039` | 打开scope/safe area/bypass，分别使用已确认和未确认missing color素材导出 | monitor辅助不进输出；已确认按冻结意图工作，未确认项阻止且不被backend假设绕过 | `EDL-REQ-137`–`EDL-REQ-139` |
 | `EDL-SC-040` | Sequence含Effects、Titles与主要Caption Track，分别请求无字幕/Burn-in/SRT | 已支持节目语义全部冻结且一致；effect/font/caption错误各自定位；embedded caption无入口 | `EDL-REQ-140`–`EDL-REQ-145` |
 | `EDL-SC-041` | P0查看完整Sequence；首次P1设置一组In/Out；再检查多Sequence/多命名范围/云发布/Interchange/plugin/embedded入口 | P0完整节目保持不变；P1摘要显示精确起止、时长和范围身份，非法/空/越界阻止且不从selection等猜测；多个命名范围、批量范围及其他未授权能力无入口 | `EDL-REQ-017`–`EDL-REQ-021`、`EDL-REQ-146`–`EDL-REQ-150`、`OPEN-072` |
-| `EDL-SC-042` | 依次完成success、partially succeeded、failed、cancelled、stale任务 -> 显式保存一份完整report -> 关闭并重启应用 | 应用只显示有界近期终态摘要所需字段且不无条件暴露完整路径/敏感内容；用户保存的完整report可独立定位，未保存详情按公开政策清理，摘要不冒充完整报告或可恢复队列 | `EDL-REQ-008`、`EDL-REQ-116`–`EDL-REQ-121`、`OPEN-073` |
+| `EDL-SC-042` | 依次完成success、partially succeeded、failed、cancelled、stale任务 -> 超过20项或30天 -> 手动清摘要 -> 显式保存一份完整report -> 重启应用 | 任一数量/期限边界先到即清理且用户可手动清除；应用摘要不无条件暴露完整路径/敏感内容，用户保存的完整report可独立定位且不被摘要清理删除，摘要不冒充完整报告或可恢复队列 | `EDL-REQ-008`、`EDL-REQ-116`–`EDL-REQ-121`、`OPEN-073`、`OPEN-079` |
 | `EDL-SC-043` | 失败任务原目标不可用 -> 当前工程已修改 -> 分别查看原目标Retry、新目标旧版本、当前工程三个动作 | 原目标Retry保持旧冻结请求和原目标；“以此版本导出到新目标”验证旧事实、确认新目标并建立新任务且不读当前工程；当前工程新建重新冻结；旧事实不可证明时只阻止旧版本新目标入口 | `EDL-REQ-048`–`EDL-REQ-060`、`OPEN-010`、`OPEN-074` |
 
 ## 18. 当前代码/Contract 与目标产品的显式差距
@@ -444,7 +444,7 @@ R1j Export / Delivery详细产品需求基线已于2026-07-25通过战略审核�
 | Audio产品mix缺失 | 消费冻结Project mix，不读监听状态 | 当前Preview/Export主要使用linked original audio与固定48 kHz stereo技术路径 | 不把固定采样率/codec提升为完整产品政策 |
 | 字幕交付缺失 | Burn-in/SRT分别检查、命名、发布和报告 | 当前Export明确不处理字幕，R1i只建立产品语义 | 记录Delivery/渲染/文件发布缺口，不设计schema |
 | Retry与新目标产品入口缺失 | 并列提供原目标旧版本Retry和按当前工程新建；旧冻结请求有效时另有旧版本新目标任务 | 当前coordinator可复用immutable request retry，但没有三动作完整产品表达 | 按`OPEN-010`与`OPEN-074`登记目标差距，不改变现有API |
-| 专业preset/queue缺失 | 受控用途、preset生命周期、逐项原子多文件、单任务report与当前会话等待队列 | 当前只有两个固定MP4 preset、单active job、无多任务queue | 按`OPEN-040`与`OPEN-070`–`OPEN-073`登记目标深度，不从代码倒推 |
+| 专业preset/queue缺失 | 受控用途、preset生命周期、逐项原子多文件、单任务report、当前会话等待队列与20项/30天摘要 | 当前只有两个固定MP4 preset、单active job、无多任务queue或摘要产品 | 按`OPEN-040`、`OPEN-070`–`OPEN-073`与`OPEN-079`登记目标深度，不从代码倒推 |
 | Open Output状态 | 发布成功与平台打开结果分开 | 当前Qt可交给系统播放器，但目标产品仍需跨多文件与独立结果表达 | 固定产品区分，不选择平台adapter |
 | provider与发布 | preset用途与正式能力可解释，不静默fallback | libx264是development/reference，h264_mf是单机non-distribution candidate | 遵守ADR-0002，不批准任何provider正式发布 |
 | 多标签产品 vs单runtime | 任务/队列按标签隔离并遵守Close/Exit | 当前产品composition、多标签runtime和唯一pump仍未完成 | 登记架构缺口，不预选owner或composition |
@@ -461,7 +461,7 @@ R1j Export / Delivery详细产品需求基线已于2026-07-25通过战略审核�
 - Media Contract 后续定义足以满足产品重复性的identity/revision证据与变化检测，不由Product指定哈希算法。
 - Audio/Color/Effects/Titles/Captions Contract与实现必须先形成可冻结、可执行、可报告的共同节目语义，Delivery才可宣称对应闭环；Color迁移不得重新决定R1g已锁定的用户确认政策。
 - ADR/发布工作后续决定正式provider、受控build、平台矩阵、SBOM、许可证与法律批准；现有reference/candidate不自动入选。
-- Performance 后续量化preflight、进度更新、建议工程规模、磁盘预算、队列资源、取消响应、长任务内存与窗口响应目标。
+- Performance / Proxy / Cache R1k基线已锁定R档/A规模/B响应、cache空间政策和固定前台优先；后续Architecture、Contract与benchmark必须继承这些目标，建立preflight、进度、队列资源、取消与长任务证据，不得重新选择产品档位。
 
 ### 19.2 未覆盖风险
 
@@ -470,17 +470,17 @@ R1j Export / Delivery详细产品需求基线已于2026-07-25通过战略审核�
 - 逐文件原子允许部分成功会增加用户误交付不完整集合的风险；任务状态、逐项report和后续请求必须持续避免把partial冒充完整成功。受控集合整体原子只作为后续增量，仍受文件系统、空间和平台publication能力限制。
 - 字体/字形可用不等于字体许可允许嵌入或分发；R1j不处理字体许可政策。
 - 高质量母版用途的具体参数、响度标准、字幕封装和QC报告深度仍需后续独立评审，但不得扩张`OPEN-040`锁定的首次P1产品包络。
-- 未完成队列不跨重启；近期终态摘要的具体数量、期限、磁盘预算、路径脱敏与诊断导出深度仍待Performance/Recovery/Diagnostics量化，但不得改变`OPEN-071`与`OPEN-073`的第一层产品行为。
+- 未完成队列不跨重启；近期终态摘要的数量和期限已由`OPEN-079`锁定为20项或30天、先到即清理并可手动清除。文件格式、字段、路径脱敏与诊断导出深度仍待后续Contract/Diagnostics，但不得改变`OPEN-071`、`OPEN-073`或`OPEN-079`。
 - 当前没有正式release provider与平台兼容矩阵，不能把本地开发成功宣传为正式分发能力。
 
 ## 20. 数量、评审状态与阶段影响
 
 - 本文包含连续唯一的 `EDL-REQ-001`–`EDL-REQ-150`，共 150 项详细要求。
 - 本文包含连续唯一的 `EDL-SC-001`–`EDL-SC-043`，共 43 项产品验收场景。
-- `OPEN-010`、`OPEN-040`与`OPEN-070`–`OPEN-074`均已锁定；全局稳定决定为连续唯一的`OPEN-001`–`OPEN-074`，共74项，其中已锁定69项、待决5项。
+- `OPEN-010`、`OPEN-040`与`OPEN-070`–`OPEN-074`均继续锁定，`OPEN-079`量化`OPEN-073`而不重开其第一层行为；全局稳定决定为连续唯一的`OPEN-001`–`OPEN-079`，共79项，其中已锁定75项、待决4项，待决集合仅`OPEN-011`、`OPEN-013`、`OPEN-014`、`OPEN-041`。
 - R0 Requirement仍为122项，`P0 / P1 / P2 = 77 / 32 / 13`，行级`LOCKED / OPEN / DEFERRED = 114 / 2 / 6`，行级OPEN仍只有`CMD-004`、`VIS-004`。
 - R0 与 R1a–R1i 的审核状态、既有锁定决定、Requirement优先级和行级状态均不改变。
 - 本文不修改任何Architecture、ADR、Contract、Project JSON/Core、Timeline、Media、Preview、Export、Qt、Python、测试、example、公共API或API Map。
 - Workspace architecture、composition、E2b2d2c3f1和全部代码实施继续暂停；E、v0.12.2与v0.12仍未完成，尚未进入v0.12.3。
-- 本稿不授权Performance / Proxy / Cache、Commands / Keyboard / Accessibility、Recovery / Diagnostics、Interchange / Extensibility或任何实现任务。
+- R1k Performance / Proxy / Cache产品基线已经审核，但本稿仍不授权其Architecture、Contract、benchmark或实现；Commands / Keyboard / Accessibility、Recovery / Diagnostics、Interchange / Extensibility及任何下一领域也未获授权。
 - 当前阶段状态：**R1j Export / Delivery详细产品需求基线已于2026-07-25通过战略审核，OPEN-010、OPEN-040与OPEN-070～OPEN-074保持锁定。**
