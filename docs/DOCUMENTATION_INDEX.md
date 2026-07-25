@@ -54,7 +54,7 @@ TimelineViewModel
 Qt Scene
 ```
 
-当前最小编辑、v0.10正式transport与v0.11历史最小桌面导出闭环均已完成。v0.12的D2b2d3已完成，23项Router API已一次性公开，`movix.app.__all__`为105个唯一名称；既有私有Product Shell、semantic theme与Product Menu/Toolbar foundation已实现，E2b2d2c3e1最小Canvas / Export composition boundary契约、E2b2d2c3e2a/e2b Canvas state/private adapter/runtime binding及E2b2d2c3e2c2 Product Canvas / ExportPanel action adapter已完成。Panel adapter仍未进入产品composition，唯一50 ms observation pump仍未实现，产品路径未实例化legacy `QtExportController`；当前全量自动测试为2196 passed、0 skipped，`movix.ui.qt.__all__`为20项唯一名称，E、v0.12.2与v0.12仍未完成，尚未进入或完成v0.12.3。当前没有真实product composition或正式产品入口，人工产品验收延期至首次真实Product composition入口接线；Light/Dark可读性、不同DPI和真实产品布局仍是未人工确认风险。R0已通过战略审核；R1a Workspace / Project、R1b Media / Asset Management、R1c Timeline / Editing、R1d Preview / Source & Program Monitoring及R1e AI Editing详细产品需求基线均已于2026-07-24通过战略审核。R1f Audio / Mixing 详细产品需求基线已于 2026-07-25 通过战略审核，`OPEN-036`、`OPEN-068` 与 `OPEN-069` 三项 Audio 产品决定保持锁定。当前稳定决策为69项、已锁定57项、待决12项，Requirement行级统计为`114 / 2 / 6`，行级OPEN仅剩`CMD-004`与`VIS-004`。R1f审核只建立Product / Requirements基线，不授权Audio Architecture、ADR、Contract、Project JSON/Core模型、Preview/Export重构、Qt UI、DSP、mixer graph、automation/effect owner、time-stretch库、composition或代码实现。现有轻量技术基础不构成第一代专业产品完成声明。
+当前最小编辑、v0.10正式transport与v0.11历史最小桌面导出闭环均已完成。v0.12的D2b2d3已完成，23项Router API已一次性公开，`movix.app.__all__`为105个唯一名称；既有私有Product Shell、semantic theme与Product Menu/Toolbar foundation已实现，E2b2d2c3e1最小Canvas / Export composition boundary契约、E2b2d2c3e2a/e2b Canvas state/private adapter/runtime binding及E2b2d2c3e2c2 Product Canvas / ExportPanel action adapter已完成。Panel adapter仍未进入产品composition，唯一50 ms observation pump仍未实现，产品路径未实例化legacy `QtExportController`；当前全量自动测试为2196 passed、0 skipped，`movix.ui.qt.__all__`为20项唯一名称，E、v0.12.2与v0.12仍未完成，尚未进入或完成v0.12.3。当前没有真实product composition或正式产品入口，人工产品验收延期至首次真实Product composition入口接线；Light/Dark可读性、不同DPI和真实产品布局仍是未人工确认风险。R0已通过战略审核；R1a Workspace / Project、R1b Media / Asset Management、R1c Timeline / Editing、R1d Preview / Source & Program Monitoring及R1e AI Editing详细产品需求基线均已于2026-07-24通过战略审核。R1f Audio / Mixing详细产品需求基线已于2026-07-25通过战略审核，`OPEN-036`、`OPEN-068`与`OPEN-069`保持锁定。R1g Color Management / Grading 详细产品需求基线已于 2026-07-25 通过战略审核，OPEN-037 保持锁定。当前稳定决策为69项、已锁定58项、待决11项，Requirement行级统计为`114 / 2 / 6`，行级OPEN仅剩`CMD-004`与`VIS-004`。审核只建立Product / Requirements基线，不授权Architecture、ADR、Contract、Project JSON/Core模型、Preview/Export重构、UI、色彩库/GPU、scope算法、composition或实现；现有轻量技术基础不构成第一代专业产品完成声明。
 
 ## 3. 文档列表
 
@@ -69,6 +69,7 @@ Qt Scene
 | `product/PREVIEW_MONITORING_REQUIREMENTS_V0_1.md` | R1d Preview / Source & Program Monitoring详细产品需求基线已于2026-07-24通过战略审核，八项产品决定保持锁定；不授权Architecture、ADR、Contract、Project JSON schema、Workspace composition、E2b2d2c3f1或实现 | 讨论Source/Program区别、transport、seek/scrub、逐帧、source range、timecode、A/V、gap/EOS、错误恢复、多标签、Canvas/Export一致性、P1/P2监看辅助及`OPEN-005/006/017/030/057–060`锁定结果时读 |
 | `product/AI_EDITING_REQUIREMENTS_V0_1.md` | R1e AI Editing 详细产品需求基线已于 2026-07-24 通过战略审核，13 项 AI 产品决定保持锁定；`OPEN-001`–`OPEN-004`、`OPEN-016`、`OPEN-042`及`OPEN-061`–`OPEN-067`保持锁定；审核只建立Product / Requirements基线，不授权Architecture、ADR、Contract、模型/provider、网络、composition或实现 | 讨论AI/手动任选起点、组合式intent、受控节目结构action family、scope/baseline、依赖闭合局部接受、每次Accept一个历史事务、stale不rebase、单active任务与队列、关闭/候选会话、隔离Preview、混合授权、渐进式媒体上下文、标准P1解释、专业影响面板、错误及P1/P2时读 |
 | `product/AUDIO_MIXING_REQUIREMENTS_V0_1.md` | R1f Audio / Mixing详细产品需求基线已于2026-07-25通过战略审核；`OPEN-036`、`OPEN-068`与`OPEN-069`三项Audio产品决定保持锁定；审核不授权实现 | 讨论Source Media/Project Mix/Preview Monitoring/Export四类边界，P0 Clip/Track level、mute/solo、Track/master meter、stereo显式channel control、history/dirty/stale/多标签，以及P1/P2 pan、bus/routing、automation、effects、loudness、变速、多机位和AI Audio时读 |
+| `product/COLOR_MANAGEMENT_REQUIREMENTS_V0_1.md` | R1g Color Management / Grading 详细产品需求基线已于 2026-07-25 通过战略审核，OPEN-037 保持锁定；审核不授权Architecture、Contract、Project JSON/Core模型、Preview/Export重构、UI、色彩库/GPU、scope算法、composition或实现 | 讨论第一代SDR / BT.709输入解释、missing确认、不可信颜色下Source受限警告查看与可靠Program/Export阻塞、统一program color intent、history/dirty/save/stale/多标签、首次P1单Video Clip手动静态基础校色与Program-only waveform/RGB Parade/vectorscope，以及P2 LUT/HDR/广色域/高级调色时读 |
 | `core/TIMELINE_CORE_V0_2.md` | 当前 Core v0.2 增量领域规格 | 修改 Stream binding/presentation、视频状态、连续音频时间、A/V link 或关联原子编辑时优先读；未修改语义回看 v0.1 |
 | `core/TIMELINE_CORE_PYTHON_API_V0_2.md` | 当前 Core v0.2 Python API 契约 | 修改 v0.2 Core API、关联编辑、测试或公开导入时优先读；未修改 API 回看 v0.1 |
 | `core/TIMELINE_CORE_V0_1.md` | Core v0.1 基础领域规格 | 回顾基础时间、实体、单 Clip 编辑和媒体时间解析语义时读 |
@@ -102,7 +103,7 @@ Qt Scene
 
 ## 4. 文档分层
 
-Movix v2的长期真实来源按并行职责协作：Product / Requirements决定用户需要什么；Architecture / ADR约束长期边界、所有权和依赖方向；Contract与契约测试固定公开行为、数据格式和不变量；Plan安排实施顺序；代码与测试反映当前实际行为。Product / Requirements与Architecture / ADR冲突时必须显式评审，任何一方都不得静默覆盖另一方。当前仓库文档分为以下五类；Workspace / Project的11项R1a产品决定、R1b Media / Asset Management的13项产品决定及R1c Timeline / Editing的九项产品决定均已锁定并通过战略审核。R1d Preview / Source & Program Monitoring详细产品需求基线已于2026-07-24通过战略审核，八项产品决定保持锁定。R1e AI Editing详细产品需求基线已于2026-07-24通过战略审核，13项AI产品决定保持锁定。R1f Audio / Mixing详细产品需求基线已于2026-07-25通过战略审核，`OPEN-036`、`OPEN-068`与`OPEN-069`三项Audio产品决定保持锁定；Effects、Titles、Color、Delivery、Interchange与Performance等其余专业领域需求尚未开始，后续顺序仍由战略总对话决定，当前不授权新的领域任务。
+Movix v2的长期真实来源按并行职责协作：Product / Requirements决定用户需要什么；Architecture / ADR约束长期边界、所有权和依赖方向；Contract与契约测试固定公开行为、数据格式和不变量；Plan安排实施顺序；代码与测试反映当前实际行为。Product / Requirements与Architecture / ADR冲突时必须显式评审，任何一方都不得静默覆盖另一方。当前仓库文档分为以下五类；Workspace / Project的11项R1a产品决定、R1b Media / Asset Management的13项产品决定及R1c Timeline / Editing的九项产品决定均已锁定并通过战略审核。R1d Preview / Source & Program Monitoring详细产品需求基线已于2026-07-24通过战略审核，八项产品决定保持锁定。R1e AI Editing详细产品需求基线已于2026-07-24通过战略审核，13项AI产品决定保持锁定。R1f Audio / Mixing详细产品需求基线已于2026-07-25通过战略审核，`OPEN-036`、`OPEN-068`与`OPEN-069`三项Audio产品决定保持锁定。R1g Color Management / Grading 详细产品需求基线已于 2026-07-25 通过战略审核，OPEN-037 保持锁定；Effects、Titles、Delivery、Interchange与Performance等其余专业领域需求尚未开始，后续顺序仍由战略总对话决定，当前不授权新的领域任务。
 
 ### 4.1 Context 层
 
@@ -136,6 +137,7 @@ docs/product/TIMELINE_EDITING_REQUIREMENTS_V0_1.md
 docs/product/PREVIEW_MONITORING_REQUIREMENTS_V0_1.md
 docs/product/AI_EDITING_REQUIREMENTS_V0_1.md
 docs/product/AUDIO_MIXING_REQUIREMENTS_V0_1.md
+docs/product/COLOR_MANAGEMENT_REQUIREMENTS_V0_1.md
 ```
 
 要求：
@@ -147,7 +149,8 @@ docs/product/AUDIO_MIXING_REQUIREMENTS_V0_1.md
 - R1c Timeline / Editing与第一代Sequence详细产品需求基线已于2026-07-24通过战略审核，`OPEN-007/029/031/043/044/045/054/055/056`九项Timeline产品决定保持锁定；审核不授权Architecture、ADR、Contract、Project JSON schema、Workspace composition或实现。
 - R1d Preview / Source & Program Monitoring详细产品需求基线已于2026-07-24通过战略审核，八项产品决定保持锁定；`OPEN-057`–`OPEN-060`保持稳定登记。审核通过只建立Product / Requirements基线；Architecture、ADR、Contract、Project JSON schema、Workspace composition、E2b2d2c3f1与实现继续暂停。
 - R1e AI Editing 详细产品需求基线已于 2026-07-24 通过战略审核，13 项 AI 产品决定保持锁定。`OPEN-001`–`OPEN-004`、`OPEN-016`、`OPEN-042`及`OPEN-061`–`OPEN-067`保持锁定。审核通过只建立Product / Requirements基线，不授权AI Architecture、ADR、Contract、Project JSON/Simple Plan schema、模型/provider、网络、账号、Workspace composition、E2b2d2c3f1或代码实现。
-- R1f Audio / Mixing详细产品需求基线已于2026-07-25通过战略审核，`OPEN-036`、`OPEN-068`与`OPEN-069`三项Audio产品决定保持锁定。当前Requirement为122项，`P0 / P1 / P2 = 77 / 32 / 13`，行级`LOCKED / OPEN / DEFERRED = 114 / 2 / 6`；稳定决策为69项、已锁定57项、待决12项。审核只建立Product / Requirements基线，不授权Audio Architecture、ADR、Contract、Project JSON/Core模型、Preview/Export重构、Qt UI、DSP、mixer graph、automation/effect owner、time-stretch库、composition或代码实现；Project mix、统一历史、多标签runtime、Preview/Export统一mix、automation/effect/speed模型和Performance数值仍是实现缺口。其他专业领域及后续顺序仍由战略总对话决定，当前不授权下一领域。
+- R1f Audio / Mixing详细产品需求基线已于2026-07-25通过战略审核，`OPEN-036`、`OPEN-068`与`OPEN-069`三项Audio产品决定保持锁定。审核只建立Product / Requirements基线，不授权Audio Architecture、ADR、Contract、Project JSON/Core模型、Preview/Export重构、Qt UI、DSP、mixer graph、automation/effect owner、time-stretch库、composition或代码实现；Project mix、统一历史、多标签runtime、Preview/Export统一mix、automation/effect/speed模型和Performance数值仍是实现缺口。
+- R1g Color Management / Grading 详细产品需求基线已于 2026-07-25 通过战略审核，OPEN-037 保持锁定。`OPEN-037`已按第一代SDR / BT.709、missing确认、不可信颜色下Source受限警告查看与可靠Program/Export阻塞、统一program color intent、首次P1单Video Clip手动色温/色调等静态基础校色与Program-only三种scopes、P2 LUT/HDR/高级调色完整收敛。当前Requirement为122项，`P0 / P1 / P2 = 77 / 32 / 13`，行级`LOCKED / OPEN / DEFERRED = 114 / 2 / 6`；稳定决策为69项、已锁定58项、待决11项。审核只建立Product / Requirements基线，不授权Color Architecture、ADR、Contract、Project JSON/Core模型、Preview/Export重构、UI、色彩库/GPU、scope算法、composition或代码实现；其他专业领域及后续顺序仍由战略总对话决定，当前不授权下一领域。
 - 专业领域详细需求保持用户行为层表达，不代替 Architecture、Contract 或实施 Plan。
 - 已有代码或阶段 Plan 不能自动覆盖 OPEN 产品决定。
 

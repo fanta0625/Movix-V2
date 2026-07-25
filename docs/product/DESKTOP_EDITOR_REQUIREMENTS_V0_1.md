@@ -8,7 +8,8 @@
 - R1c 状态：[`TIMELINE_EDITING_REQUIREMENTS_V0_1.md`](TIMELINE_EDITING_REQUIREMENTS_V0_1.md) 已于 2026-07-24 通过战略审核，成为 Timeline / Editing 与第一代 Sequence 详细产品需求基线，九项 Timeline 产品决定保持锁定；审核不授权 Architecture、ADR、Contract、Project JSON schema、Workspace composition 或代码实现。
 - R1d 状态：[`PREVIEW_MONITORING_REQUIREMENTS_V0_1.md`](PREVIEW_MONITORING_REQUIREMENTS_V0_1.md) 已成为Preview / Source & Program Monitoring详细产品需求基线，并于2026-07-24通过战略审核，八项产品决定保持锁定；`OPEN-057`–`OPEN-060`保持稳定登记。审核通过只建立Product / Requirements基线，不授权Architecture、ADR、Contract、Project JSON schema、Workspace composition、E2b2d2c3f1或实现。
 - R1e 状态：R1e AI Editing 详细产品需求基线已于 2026-07-24 通过战略审核，13 项 AI 产品决定保持锁定；详见[`AI_EDITING_REQUIREMENTS_V0_1.md`](AI_EDITING_REQUIREMENTS_V0_1.md)。`OPEN-001`–`OPEN-004`、`OPEN-016`、`OPEN-042`及`OPEN-061`–`OPEN-067`保持锁定。当前Requirement行级统计为`114 / 2 / 6`。审核通过只建立Product / Requirements基线，不授权AI Architecture、ADR、Contract、Project JSON/Simple Plan schema、模型/provider、网络、账号、Workspace composition、E2b2d2c3f1或代码实现。
-- R1f 状态：[`AUDIO_MIXING_REQUIREMENTS_V0_1.md`](AUDIO_MIXING_REQUIREMENTS_V0_1.md) 已成为详细产品需求基线；R1f Audio / Mixing 详细产品需求基线已于 2026-07-25 通过战略审核，`OPEN-036`、`OPEN-068` 与 `OPEN-069` 三项 Audio 产品决定保持锁定。当前稳定决定共69项，其中已锁定57项、待决12项；R0 Requirement仍为122项，优先级和行级状态不变。审核只建立Product / Requirements基线，不授权Audio Architecture、ADR、Contract、Project JSON/Core模型、Preview/Export重构、Qt UI、DSP、mixer graph、automation/effect owner、time-stretch库、composition或代码实现。
+- R1f 状态：[`AUDIO_MIXING_REQUIREMENTS_V0_1.md`](AUDIO_MIXING_REQUIREMENTS_V0_1.md) 已成为详细产品需求基线；R1f Audio / Mixing 详细产品需求基线已于 2026-07-25 通过战略审核，`OPEN-036`、`OPEN-068` 与 `OPEN-069` 三项 Audio 产品决定保持锁定。审核只建立Product / Requirements基线，不授权Audio Architecture、ADR、Contract、Project JSON/Core模型、Preview/Export重构、Qt UI、DSP、mixer graph、automation/effect owner、time-stretch库、composition或代码实现。
+- R1g 状态：[`COLOR_MANAGEMENT_REQUIREMENTS_V0_1.md`](COLOR_MANAGEMENT_REQUIREMENTS_V0_1.md) 已建立 Color Management / Grading 详细产品需求；R1g Color Management / Grading 详细产品需求基线已于 2026-07-25 通过战略审核，OPEN-037 保持锁定。`OPEN-037` 已按第一代 SDR / BT.709、missing确认、conflict阻塞、统一program color intent、Program/Export一致、首次P1单个Video Clip手动静态基础校色与Program-only三种scopes、P2 LUT/HDR/高级调色完整收敛；不可信颜色只允许Source持续警告下受限查看，可靠Program/Export均阻塞。当前稳定决定仍为69项，其中已锁定58项、待决11项；R0 Requirement、优先级和行级状态不变。本状态不授权Color Architecture、ADR、Contract、Project JSON/Core模型、Preview/Export重构、UI、色彩库/GPU、composition或实现。
 - 目标：为第一代桌面产品建立长期总需求入口，统一记录用户、端到端任务、产品优先级、决策状态和用户可观察验收。
 - 非目标：不设计类、Protocol、DTO、命令 payload、QAction、timer、pump、composition 对象图或算法；不修改 Preview、Timeline、Media、app、core、export 的技术 Contract；不调整 v0.12 实施拆分；不授权任何代码实施。
 - 适用用户：专业剪辑师、专业内容创作者，以及需要精确时间、可靠媒体管理、可控节目结构和专业交付能力的用户；AI 可以降低操作成本，但不限制专业手动控制深度。
@@ -243,9 +244,9 @@ Code / tests             反映当前实际行为
 | TIT-002 | 制作 captions 与 subtitles | 产品纳入字幕轨、时间、文本、样式及常见导入/导出边界，自动或 AI 结果仍须可审阅修改 | P1 | LOCKED | 字幕可精确对齐、批量检查、保存和交付；拒绝 AI 字幕不改变工程 | Titles / Graphics / Captions 详细需求（待建） | 首次 P1 字幕格式、烧录/sidecar 和 AI 边界见 OPEN-035 |
 | AUD-001 | 完成第一代专业音频平衡 | 第一代提供可观察的 clip/track level、mute、solo、metering 和基本声道控制，Preview 与 Export 对结果一致 | P0 | LOCKED | 用户可发现过载、静音或声道问题并完成基础平衡；保存重开和重复输出一致 | [Audio / Mixing R1f基线](AUDIO_MIXING_REQUIREMENTS_V0_1.md) | 当前只覆盖原声 A/V 与播放设备；第一代受控专业基础与stereo显式mapping见已锁定的OPEN-036、OPEN-068 |
 | AUD-002 | 进行混音、自动化与音频效果 | 产品纳入 mixing、pan、bus/routing、automation 和音频效果，并保持精确时间与可撤销参数历史 | P1 | LOCKED | 自动化和效果可编辑、监听、保存并在交付中一致复现 | [Audio / Mixing R1f基线](AUDIO_MIXING_REQUIREMENTS_V0_1.md) | 首次P1五类完成目标见已锁定的OPEN-036；变速音频边界见OPEN-069，目标可拆成独立可审核增量 |
-| COL-001 | 获得一致的专业色彩管理 | 第一代必须明确输入解释、工作/监看与输出色彩边界，并在未知或冲突素材上停止静默猜测 | P0 | LOCKED | 同一工程的 Program Monitor 与 Export 色彩意图一致；缺失或冲突 metadata 有明确政策和反馈 | Color 详细需求（待建） | 当前只有受限 SDR 输出政策；第一代色彩管理深度见 OPEN-037 |
-| COL-002 | 完成基础校色 | 产品纳入曝光、对比、白平衡、饱和度等基础校色与必要 scopes，参数可审计、可撤销 | P1 | LOCKED | 调整在 Preview、保存重开和 Export 一致；reset/disable 不损坏其他效果 | Color 详细需求（待建） | 首次 P1 校色工具与 scopes 见 OPEN-037 |
-| COL-003 | 进行长期专业调色 | 产品长期容纳二级校色、曲线、节点/层级、跟踪、专业 scopes、色彩空间变换与受控 LUT 工作流 | P2 | LOCKED | 高级调色仍作用于同一工程并可重复输出，不依赖 UI 私有状态 | Color 详细需求（待建） | 具体模型和交付层级见 OPEN-037；不得由当前 backend 能力倒推 |
+| COL-001 | 获得一致的专业色彩管理 | 第一代必须明确输入解释、工作/监看与输出色彩边界，并在未知或冲突素材上停止静默猜测 | P0 | LOCKED | 同一工程的 Program Monitor 与 Export 色彩意图一致；缺失或冲突 metadata 有明确政策和反馈 | [Color Management / Grading R1g](COLOR_MANAGEMENT_REQUIREMENTS_V0_1.md) | 当前只有受限 SDR 输出政策；第一代深度已由 OPEN-037 锁定，但尚未实现 |
+| COL-002 | 完成基础校色 | 产品纳入曝光、对比、白平衡、饱和度等基础校色与必要 scopes，参数可审计、可撤销 | P1 | LOCKED | 调整在 Preview、保存重开和 Export 一致；reset/disable 不损坏其他效果 | [Color Management / Grading R1g](COLOR_MANAGEMENT_REQUIREMENTS_V0_1.md) | 首次P1只对单个Video Clip提供曝光、对比度、手动色温/色调、饱和度、reset与临时bypass，三种scopes只测Program；均尚未实现 |
+| COL-003 | 进行长期专业调色 | 产品长期容纳二级校色、曲线、节点/层级、跟踪、专业 scopes、色彩空间变换与受控 LUT 工作流 | P2 | LOCKED | 高级调色仍作用于同一工程并可重复输出，不依赖 UI 私有状态 | [Color Management / Grading R1g](COLOR_MANAGEMENT_REQUIREMENTS_V0_1.md) | LUT、HDR、广色域与高级调色分层已由 OPEN-037 锁定；不得由当前 backend 能力倒推 |
 | PRO-001 | 相信专业编辑的精度和可靠性 | 所有已支持编辑、监看和交付能力必须使用明确时间、边界和来源；失败、取消、stale 与恢复不能静默改变工程 | P0 | LOCKED | 重复相同操作得到相同领域结果；故障注入后工程、历史、媒体引用和成功输出保持可解释 | 本矩阵 | 延续精确 Time/FrameRate、binding、A/V link、原子性与 stale 不变量 |
 | PRO-002 | 获得可重复的节目输出 | 相同冻结工程、媒体 revision 与交付设置应产生语义一致的结果和可追踪报告；变化必须可识别 | P0 | LOCKED | 保存重开后重复 Preview/Export 不出现无来源差异；媒体或设置变化时用户能知道输出为何不同 | Export / Delivery + Performance / Proxy / Cache 详细需求（待建） | 当前 source revision 仍有限；专业重复性需要后续 Contract 扩展 |
 
@@ -278,7 +279,7 @@ Code / tests             反映当前实际行为
 | DEFERRED | 6 |
 | OUT（决策） | 0 |
 
-第8节保留69个连续稳定产品决策ID，其中57项已锁定、12项仍待用户决定。决策登记既可以细化行级`LOCKED`能力，也可以决定行级`OPEN`能力是否纳入，因此不应与2条行级`OPEN` Requirement混为同一计数。当前两条行级`OPEN`恰为`CMD-004`和`VIS-004`；`AI-006`因`OPEN-016`锁定而从`OPEN`收敛为`LOCKED`。当前没有行级`OUT`：原先笼统排除的专业能力已按第一代、优先增强和长期层级重新登记；这不表示全部能力都是第一代P0。
+第8节保留69个连续稳定产品决策ID，其中58项已锁定、11项仍待用户决定。决策登记既可以细化行级`LOCKED`能力，也可以决定行级`OPEN`能力是否纳入，因此不应与2条行级`OPEN` Requirement混为同一计数。当前两条行级`OPEN`恰为`CMD-004`和`VIS-004`；`AI-006`因`OPEN-016`锁定而从`OPEN`收敛为`LOCKED`。当前没有行级`OUT`：原先笼统排除的专业能力已按第一代、优先增强和长期层级重新登记；这不表示全部能力都是第一代P0。
 
 ## 6. 跨领域端到端验收场景
 
@@ -315,7 +316,7 @@ Code / tests             反映当前实际行为
 
 ## 8. 产品决策登记
 
-本节连续保留`OPEN-001`–`OPEN-069`的稳定ID，不因决定完成而删除或重编号。当前共69项：已锁定57项，待用户决定12项。这里的决策状态独立于第4节Requirement行级`LOCKED / OPEN / DEFERRED / OUT`状态。
+本节连续保留`OPEN-001`–`OPEN-069`的稳定ID，不因决定完成而删除或重编号。当前共69项：已锁定58项，待用户决定11项。这里的决策状态独立于第4节Requirement行级`LOCKED / OPEN / DEFERRED / OUT`状态。
 
 ### 8.1 已锁定决策
 
@@ -348,6 +349,7 @@ Code / tests             反映当前实际行为
 | OPEN-030 | 方案L-B + O-B：P0响应式双Monitor；首次P1交付Program safe areas、双Monitor zoom/Fit/100% pixel、channel与扩展timecode，scopes仍服从OPEN-037 | PRE-004、PRE-010、PRE-011 | [Preview / Monitoring §3、§15、§17、§18.4](PREVIEW_MONITORING_REQUIREMENTS_V0_1.md) |
 | OPEN-031 | 方案B：P0采用专业基础编辑，锁定source range消费、sync-lock Insert、多选/框选、snapping与名称/颜色sequence marker | TL-001、TL-010、TL-012 | [Timeline / Editing §5、§8–§9](TIMELINE_EDITING_REQUIREMENTS_V0_1.md) |
 | OPEN-036 | 方案B：P0采用受控专业基础，提供Clip/Track level、Clip/Track mute、加法Track multi-solo且mute优先、每条Audio Track meter与一个master/program meter且无Clip meter，基础channel control服从OPEN-068，并纳入Project mix、统一历史、dirty、保存重开、stale、多标签及Preview/Export一致性；首次P1完成目标为Clip/Track pan、简单Clip头尾fades、一层受控submix、Track level/pan automation及小型内置纠正类audio effect stack | AUD-001、AUD-002 | [Audio / Mixing §13–§15](AUDIO_MIXING_REQUIREMENTS_V0_1.md) |
+| OPEN-037 | 第一代统一采用受控SDR / BT.709节目色彩目标；完整受支持metadata可形成明确解释，missing须由用户绑定准确标签、Asset/Stream、media revision与fresh observation后确认；颜色解释未就绪、conflict、unknown、unsupported或stale时，Source只允许持续明确警告下的受限查看且不得显示为颜色可靠，可靠Program Preview与Export均阻塞，不得用旧frame/cache、默认BT.709、扩展名、分辨率或观感fallback；Program Preview与Export共享同一节目色彩意图，monitor-only辅助、bypass与scopes不入Project/Export；首次P1只对单个Video Clip提供静态曝光、对比度、手动色温、手动色调、饱和度、reset与临时bypass，不含Track、Sequence master、跨Clip批量、keyframe/automation或高级调色；waveform、RGB Parade与vectorscope只测当前fresh Program节目画面，包含节目色彩意图和已交付Clip校色结果并排除monitor overlay，不提供测量目标切换；第一代和首次P1均无LUT，受控LUT、HDR、广色域、曲线、色轮、节点/图层、二级校色、遮罩、跟踪及高级调色进入P2；基于画面取样的白平衡辅助与非Program测量对象只登记为版本未定的后续增量 | COL-001、COL-002、COL-003、PRE-011 | [Color Management / Grading §14](COLOR_MANAGEMENT_REQUIREMENTS_V0_1.md) |
 | OPEN-038 | 方案B：首次P1采用cache管理、用户控制proxy和有限background analysis；stale不使用，Export默认要求原媒体 | MED-011、PERF-004 | [Media / Asset Management §13.3、§15](MEDIA_ASSET_MANAGEMENT_REQUIREMENTS_V0_1.md) |
 | OPEN-039 | New 时显式选择并保存第一代唯一 Sequence 的节目设置；唯一 Sequence 自动成为当前节目，session-only Canvas 不得作为最终产品真相 | SEQ-003、CAN-001 | [Workspace / Project §4.1、§6.3、§11](WORKSPACE_PROJECT_REQUIREMENTS_V0_1.md) |
 | OPEN-042 | 方案B：使用专业影响面板显示scope、baseline、对象/时间变化、依赖、stale差异和历史单位，并与Timeline/Media定位联动；不暴露内部schema或把隔离候选伪装为主Timeline内容 | AI-003、AI-004、AI-005、AI-008、AI-009、AI-010 | [AI Editing §5、§7–§10、§16.1](AI_EDITING_REQUIREMENTS_V0_1.md) |
@@ -392,7 +394,6 @@ Code / tests             反映当前实际行为
 | OPEN-033 | 首次 P1 视频效果/合成交付包含哪些效果族、层级、参数、遮罩和 Preview/Export 一致性？ | FX-002 |
 | OPEN-034 | 首次 P1 keyframes 交付覆盖哪些参数、插值、时间基准和编辑操作？ | FX-003 |
 | OPEN-035 | 首次 P1 titles/graphics/captions/subtitles 交付的类型、编辑深度、字体/资源错误及交付格式是什么？ | TIT-001、TIT-002 |
-| OPEN-037 | 第一代色彩管理和输入/工作/监看/输出解释达到什么深度；首次 P1 基础校色与监看辅助、首次 P2 scopes/LUT/进阶调色如何分层？ | COL-001、COL-002、COL-003、PRE-011 |
 | OPEN-040 | 首次 P1 专业 Export/Delivery 交付哪些预设、可调参数、报告、队列、批量版本和后台行为？ | EXP-007、EXP-008、PRO-002 |
 | OPEN-041 | 首批行业交换格式和插件/扩展面是什么；round-trip、降级、版本、安全与兼容目标如何分层？ | REL-007、REL-008 |
 
@@ -409,7 +410,7 @@ Code / tests             反映当前实际行为
 | Effects / Compositing / Keyframes | transitions、效果栈、参数、合成层级、遮罩、关键帧、插值、错误、保存重开以及 Preview/Export 一致性 |
 | Titles / Graphics / Captions | 标题、图形、字体/资源、动画边界、字幕轨、时间与样式、AI 辅助、导入/导出和缺失资源恢复 |
 | [Audio / Mixing](AUDIO_MIXING_REQUIREMENTS_V0_1.md) | R1f Audio / Mixing详细产品需求基线已于2026-07-25通过战略审核；覆盖Source Media/Project Mix/Preview Monitoring/Export四类边界，P0 clip/track level、mute/solo、Track/master metering、stereo显式channel mapping、统一历史、stale、多标签与Preview/Export一致性，以及P1/P2 pan、routing、automation、effects、loudness、变速、多机位和AI边界；`OPEN-036`、`OPEN-068`、`OPEN-069`三项Audio产品决定保持锁定 |
-| Color | 输入解释、色彩管理、工作/监看/输出空间、基础校色、scopes、LUT 与后续专业调色模型 |
+| [Color Management / Grading](COLOR_MANAGEMENT_REQUIREMENTS_V0_1.md) | R1g Color Management / Grading 详细产品需求基线已于 2026-07-25 通过战略审核，OPEN-037 保持锁定；覆盖第一代SDR / BT.709输入解释、missing确认、不可信颜色下Source受限警告查看与可靠Program/Export阻塞、统一program color intent、history/dirty/save/stale/多标签、首次P1单Video Clip手动静态基础校色与Program-only三种scopes，以及P2 LUT/HDR/广色域/高级调色边界；不授权实现 |
 | Export / Delivery | 节目设置、专业预设、参数、验证、可重复输出、报告、队列/批量/后台任务、覆盖、取消、重试及多标签归属 |
 | Interchange / Extensibility | 首批行业格式、round-trip 与损失报告、插件/效果扩展面、版本、沙箱、安全、兼容和缺失扩展行为 |
 | [AI Editing](AI_EDITING_REQUIREMENTS_V0_1.md) | R1e AI Editing 详细产品需求基线已于 2026-07-24 通过战略审核，13 项 AI 产品决定保持锁定；覆盖组合式intent、受控节目结构action family、scope/baseline、依赖闭合局部接受、每次Accept一个历史事务、stale不rebase、单active任务与队列、关闭/候选会话、隔离Preview、混合授权、渐进媒体上下文、标准P1解释及专业影响面板；审核只建立Product / Requirements基线，不授权实现 |
@@ -424,5 +425,6 @@ Code / tests             反映当前实际行为
 - R1c Timeline / Editing 与第一代 Sequence 详细产品需求基线已于 2026-07-24 通过战略审核，九项 Timeline 产品决定保持锁定；Architecture、ADR、Contract、Project JSON schema、Workspace composition 与全部代码实施继续暂停。
 - R1d Preview / Source & Program Monitoring详细产品需求基线已于2026-07-24通过战略审核，八项产品决定保持锁定，`OPEN-057`–`OPEN-060`保持稳定登记。审核通过只建立Product / Requirements基线；Architecture、ADR、Contract、Project JSON schema、Workspace composition、E2b2d2c3f1与全部代码实施继续暂停。
 - R1e AI Editing 详细产品需求基线已于 2026-07-24 通过战略审核，13 项 AI 产品决定保持锁定。原七项临时选择已登记为`OPEN-061`–`OPEN-067`，`AI-006`为P1 / LOCKED。审核通过只建立Product / Requirements基线，不授权AI Architecture、ADR、Contract、Project JSON/Simple Plan schema、模型/provider、网络、账号、Workspace composition、E2b2d2c3f1或代码实现。
-- R1f Audio / Mixing详细产品需求基线已于2026-07-25通过战略审核，`OPEN-036`、`OPEN-068`与`OPEN-069`三项Audio产品决定保持锁定。当前稳定决定为69项、已锁定57项、待决12项；行级统计仍为`114 / 2 / 6`且仅`CMD-004`、`VIS-004`为OPEN。首次P1五类能力是产品完成目标，可由后续Architecture、Contract与实现拆成独立可审核增量；五类全部真实交付前不得宣称首次P1 Audio范围完整完成。审核只建立Product / Requirements基线，不授权Audio Architecture、ADR、Contract、Project JSON/Core模型、Preview/Export重构、Qt UI、DSP、mixer graph、automation/effect owner、time-stretch库、composition或代码实现；Project mix、统一历史、多标签runtime、Preview/Export统一mix、automation/effect/speed模型和Performance数值仍是实现缺口。其他专业领域及后续顺序仍由战略总对话决定，当前不授权下一领域。
+- R1f Audio / Mixing详细产品需求基线已于2026-07-25通过战略审核，`OPEN-036`、`OPEN-068`与`OPEN-069`三项Audio产品决定保持锁定。首次P1五类能力是产品完成目标，可由后续Architecture、Contract与实现拆成独立可审核增量；五类全部真实交付前不得宣称首次P1 Audio范围完整完成。审核只建立Product / Requirements基线，不授权Audio Architecture、ADR、Contract、Project JSON/Core模型、Preview/Export重构、Qt UI、DSP、mixer graph、automation/effect owner、time-stretch库、composition或代码实现；Project mix、统一历史、多标签runtime、Preview/Export统一mix、automation/effect/speed模型和Performance数值仍是实现缺口。
+- R1g Color Management / Grading 详细产品需求基线已于 2026-07-25 通过战略审核，OPEN-037 保持锁定。当前稳定决定为69项、已锁定58项、待决11项；行级统计仍为`114 / 2 / 6`且仅`CMD-004`、`VIS-004`为OPEN。审核只建立Product / Requirements基线，不授权Color Architecture、ADR、Contract、Project JSON/Core模型、Preview/Export重构、UI、色彩库/GPU、scope算法、composition或代码实现；现有有限BT.709 Export foundation不等于完整色彩管理。Effects、Titles、Delivery、Interchange、Performance等其他专业领域及后续顺序仍由战略总对话决定，当前不授权下一领域。
 - E、v0.12.2 与 v0.12 继续未完成，仍未进入 v0.12.3。
