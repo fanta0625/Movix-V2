@@ -4,6 +4,7 @@
 
 - 状态：**R1a Workspace / Project 详细产品需求基线，已于 2026-07-24 通过战略审核。**
 - 上位产品基线：[`MOVIX_V2_PRODUCT.md`](MOVIX_V2_PRODUCT.md) 与 [`DESKTOP_EDITOR_REQUIREMENTS_V0_1.md`](DESKTOP_EDITOR_REQUIREMENTS_V0_1.md)。
+- Recovery交接：[`RECOVERY_DIAGNOSTICS_REQUIREMENTS_V0_1.md`](RECOVERY_DIAGNOSTICS_REQUIREMENTS_V0_1.md) 已于2026-07-26通过战略审核，正式拥有Recovery触发、保留、Save/Close/Discard生命周期和Diagnostics/日志边界；本文只同步直接受影响的Workspace用户行为。
 - 目标：细化第一代产品主窗口中的 Workspace、工程标签、前台命令作用域、保存/关闭/退出、任务隔离、恢复边界，以及第一代单一当前节目/Sequence 的用户行为。
 - 非目标：不决定内部对象图、owner/manager/router/composition 形状，不修改公开 API、Project JSON、Core、app、Preview、Export 或 AI 技术契约，也不授权代码实施。
 - 编号说明：本文使用 `WP-SC-###` 标识详细验收场景。这些编号不是新的 R0 Requirement，不改变、不重编号，也不计入 R0 的 122 条统计。
@@ -112,6 +113,7 @@ Media、Timeline、Preview、AI 与 Export 的领域内细节仍由各自后续�
 
 - New 先收集规范 `.movix` 目标、覆盖决定，并让用户显式选择第一代唯一 Sequence 的节目设置；用户取消任何必要步骤时都不创建文件或标签。
 - 成功创建的是一个 clean 标签，并与既有标签并存；不得替换或关闭当前标签。
+- New 成功前不存在可编辑标签，也不形成 recovery 候选；成功后已经存在规范 `.movix` 目标。产品不建立 Untitled、未命名或“先编辑后首次保存”的 Project 入口。
 - 目标存在时必须独立确认覆盖；拒绝、路径失败、校验失败或保存失败时，既有标签集合、当前标签和目标文件保持不变。
 - 新工程必须包含一个用户可见的唯一 Sequence，所选节目设置随工程保存，该 Sequence 自动成为当前节目；具体字段模型仍不由 R1a 决定。
 - 新工程建立失败不得留下可编辑的半标签或声称“已保存”的内存工程。
@@ -180,7 +182,7 @@ Media、Timeline、Preview、AI 与 Export 的领域内细节仍由各自后续�
 | 3. 每标签会话状态 | 标签打开身份、selection、playhead、焦点、Timeline scroll/zoom、临时 Panel 展开、未持久的查看状态 | 标签打开期间隔离；关闭或重启后可丢失，除非未来明确升级为应用设置 | 不造成 dirty |
 | 4. 应用级偏好 | theme、产品主窗口 geometry/splitter、workspace 布局、Recent、最近目录、提示偏好 | 保存到应用设置；损坏时安全回默认；不进入任一 Project | 不造成 dirty |
 | 5. Preview/Export/AI/background task 状态 | transport、frame、generation、导出 job/进度/receipt、AI 请求/候选、probe/thumbnail 队列 | 由运行时任务拥有；不伪装为工程保存内容；重启恢复范围需单独定义 | 不造成 dirty；接受结果后的 Project mutation另算 |
-| 6. recovery 数据 | 可恢复的 Project 持久内容快照、来源标识、时间与最小候选索引 | 独立存放，不覆盖原工程；恢复后以新的 dirty 标签打开 | recovery 写入本身不改变当前 dirty；恢复标签初始为 dirty |
+| 6. recovery 数据 | 可恢复的 Project 持久内容快照、来源标识、时间与最小候选索引 | 独立存放，不覆盖原工程；恢复后以新的 dirty、空 history 标签打开 | recovery 写入本身不改变当前 dirty；恢复标签初始为 dirty |
 
 “Project 持久内容”和“Sequence/节目持久内容”是用户职责分类，不预先决定它们在未来 schema 中的字段层级或 owner module。两者都属于可保存工程内容，并共同参与 dirty。
 
@@ -254,9 +256,10 @@ Exit 使用一个汇总列表列出全部 dirty 标签，并允许逐标签选�
 - 标签集合绝不进入任何单个 Project JSON。第一代重启只保留 Recent Projects，不自动恢复上次标签集合。
 - 启动进入 Welcome，并由用户从 Recent 或普通 Open 选择工程；Recent 路径失效按 Open 失败规则处理，不批量制造空标签。
 - recovery 继续作为独立机制，不能自动覆盖原工程，也不能让损坏候选阻止 Welcome 和普通 Open。
-- recovery 候选应显示来源工程、快照时间、与最近成功保存的关系，以及 Recover/Discard/Details 等明确动作；实际频率、保留期和清理预算仍由 `OPEN-013` 及后续 recovery 需求决定。
-- Recover 创建新的打开标签、空 history、dirty 状态和明确 recovered 标识；首次 Save 必须避免静默覆盖原文件。
-- 正常关闭标签、Discard dirty 与 recovery 候选清理之间的精确政策尚未由本 R1a 决定；界面必须如实说明候选是否保留，不能悄悄删除唯一可恢复副本。
+- recovery 候选显示来源工程、快照时间、与最近成功保存的关系，以及 Recover/Discard/Details 等明确动作；触发、保留、预算和清理由[`Recovery / Diagnostics正式基线`](RECOVERY_DIAGNOSTICS_REQUIREMENTS_V0_1.md)与已锁定`OPEN-013`拥有。
+- Recover 创建新的打开标签、空 history、dirty 状态和明确 recovered 标识；原文件不被覆盖，首次 Save 必须避免静默写回来源路径。
+- Save或Save As成功后只保留最新一个已被新保存基线覆盖的候选7天，归入“已保存安全副本”；正常clean Close后仍可从该分组找到，但不显示异常恢复警报。
+- 明确Discard dirty标签或Exit中的Discard时，用户必须在“删除本标签recovery”和“保留最新候选7天”之间明确二选一，不预选危险删除；选择保留后归入“你曾明确放弃的编辑”且不自动打开，选择删除后不再显示。
 - 应用异常退出时，Preview、Export、AI 和后台任务状态不作为恢复工程内容；重启后不得把中断任务显示为成功或继续运行。
 
 ## 9. 标签数量、资源压力与跨标签边界
@@ -308,7 +311,7 @@ Exit 使用一个汇总列表列出全部 dirty 标签，并允许逐标签选�
 | `OPEN-020` | 切换标签时旧 Preview 立即停止声音、暂停并保留最近稳定位置，切回后可以继续 | buffering/seeking 期间如何取得稳定位置由 Preview 详细需求与 Contract 设计 |
 | `OPEN-021` | 后台 media/thumbnail 有界继续且当前标签优先；资源压力时可暂停或丢弃可重建结果，并诚实显示状态和恢复方式 | 量化负载与可观察优先顺序服从[Performance / Proxy / Cache R1k基线](PERFORMANCE_PROXY_CACHE_REQUIREMENTS_V0_1.md)及`OPEN-077`；线程、worker和调度算法仍待Architecture |
 | `OPEN-022` | 第一代全应用最多一个 active Export；切换标签后继续运行并保持原标签归属 | P1 队列或多任务另行设计 |
-| `OPEN-023` | 第一代重启只保留 Recent Projects，不自动恢复上次标签集合；recovery 保持独立 | Recent 数量、排序以及 recovery 频率/保留政策仍由相应详细需求决定 |
+| `OPEN-023` | 第一代重启只保留 Recent Projects，不自动恢复上次标签集合；recovery 保持独立 | Recent 数量和排序仍由应用设置细化；recovery政策由[Recovery / Diagnostics正式基线](RECOVERY_DIAGNOSTICS_REQUIREMENTS_V0_1.md)与`OPEN-013`锁定 |
 | `OPEN-024` | 第一代采用软建议且不设标签硬上限 | `OPEN-012`已把约3个同时打开标签锁定为A基础专业规模软建议；超出仍可继续并说明具体影响和动作 |
 | `OPEN-025` | 第一代不支持跨标签复制或拖放 Asset、Clip、Timeline/Sequence；标签排序拖动不受影响 | 未来若纳入，仍需设计实体 identity、history 和失败原子性 |
 | `OPEN-026` | 关闭 active Export 所属标签时提供等待完成后关闭、协作取消后关闭、返回编辑；真实 terminal 前不谎报完成 | 等待期间可操作范围和失败后的自动关闭政策仍需生命周期设计 |
@@ -327,7 +330,7 @@ Exit 使用一个汇总列表列出全部 dirty 标签，并允许逐标签选�
 | 后台 Export/AI/media vs 当前关闭生命周期 | 多标签切换、关闭和 Exit 都需按标签管理任务 | 当前 `DocumentSession` 是 attached Preview/Export child 的唯一关闭 authority；Close 对 active Export拒绝，Exit才有 WAIT/CANCEL；AI/media 无同类多标签生命周期 | 固定用户底线和已锁定决策，不绕过当前关闭 authority，也不提出新的实现 owner |
 | P1 专业 Workspace vs 固定 Product Shell | P1 采用受控 Dock 与内置工作区预设 | v0.12 历史计划明确固定布局、不使用 Dock、不提供多工作区 | 作为阶段包络冲突保留，不据此修改历史 Plan 或选择 composition |
 | 长期产品要求 vs v0.12 历史包络 | desktop-first AI-first 专业 NLE、多标签、专业节目设置 | v0.12 计划按普通创作者、单工程、有限硬切和轻量 Shell 排期 | R1a 以当前 Product 基线为产品来源；不追改历史 Plan，不恢复旧 composition |
-| 重启/Recent/recovery | 三者必须清晰分离并可解释 | 当前 Product Shell Welcome 是静态骨架；Recent/recovery 尚未实现 | 形成产品边界，具体实现与 recovery 契约继续暂停 |
+| 重启/Recent/recovery | 三者必须清晰分离并可解释；Recovery触发、保留和生命周期已形成正式产品基线 | 当前 Product Shell Welcome 是静态骨架；Recent/recovery 尚未实现 | 维持已锁定产品边界，具体Architecture、Contract与实现继续暂停 |
 | 标签级命令/错误投影 vs 单一 command context | 全局命令只作用前台标签，后台错误带标签归属 | 当前 command context只解析一个 active document及其当前交互观察 | 只定义用户作用域和 stale 结果，不设计多标签 Router/composition |
 
 这些冲突不能通过同时修改 Product、Contract、Architecture 和代码来掩盖。11 项产品决定已经锁定并通过战略审核；Architecture、Contract、composition 与代码仍需在后续获得独立授权后才能决定所有权、对象图、格式和实施顺序。
@@ -380,7 +383,7 @@ Exit 使用一个汇总列表列出全部 dirty 标签，并允许逐标签选�
 | `WP-SC-011` 后台 Export 与关闭 | A启动唯一active Export -> 切B并编辑/保存 -> 回A -> 分别选择等待后关闭/取消后关闭/返回编辑 | Export切B后继续且始终标注A；等待或取消到真实terminal前A不关闭且不谎报；返回编辑保持A，B始终不受影响 | `DOC-011`、`DOC-012`、`EXP-003`、`EXP-004`、`EXP-005` | `OPEN-022`、`OPEN-026` |
 | `WP-SC-012` 后台 media/thumbnail | A/B同时检查媒体和生成缩略图 -> 快速切换 -> 关闭A -> 制造资源压力 | 任务有界继续且当前标签优先；按固定前台顺序暂停或丢弃可重建结果并显示恢复方式；资源允许时后台有进展或显示等待原因，A迟到结果不进入B，关闭后不复活A | `MED-005`、`PERF-002`、`PERF-003`、`FB-004` | `OPEN-021`、`OPEN-024`、`OPEN-077` |
 | `WP-SC-013` AI 多标签 stale | A发起AI -> 切B手动编辑 -> 回A继续编辑 -> A旧候选到达 -> 关闭A | B从不显示/接受A候选；A候选说明基线已旧且不能静默应用；关闭后结果被丢弃 | `AI-009`、`AI-010`、`FB-004`、`PRO-001` | 无 |
-| `WP-SC-014` Recent、重启与 recovery | 打开A/B -> 正常退出/异常退出 -> 重启 -> 选择Recent或recovery | 重启不自动重开A/B，只保留Recent入口；Recent与recovery清晰分开；recovery不覆盖原文件，以dirty空history标签打开 | `DOC-007`、`DOC-009`、`SET-001`、`SET-002`、`SET-003` | `OPEN-023` |
+| `WP-SC-014` Recent、重启与 recovery | 打开A/B -> 正常退出/异常退出 -> 重启 -> 选择Recent或recovery | 重启不自动重开A/B，只保留Recent入口；Recent与recovery清晰分开；Recover不覆盖原文件，以dirty空history新标签打开；Save安全副本和Discard保留项按锁定分组显示 | `DOC-007`、`DOC-009`、`SET-001`、`SET-002`、`SET-003` | `OPEN-013`、`OPEN-023` |
 | `WP-SC-015` 标签数量和压力 | 打开约3个标签并继续超过软建议 -> 继续打开、编辑、保存、切换与关闭 | 提示不含硬阻止并指出超过A规模约3标签建议、具体影响与动作；已有dirty不丢失，标签不被错误关闭，状态不跨标签混合，界面无永久busy或退出挂起 | `NAV-004`、`PERF-002`、`PERF-003` | `OPEN-012`、`OPEN-024` |
 | `WP-SC-016` 跨标签拖放边界 | 将A的Asset/Clip/Timeline拖向B标签或复制粘贴 -> 排序标签 -> 在B独立导入同一文件 | 跨工程复制/拖放明确不支持且两个Project不变；标签排序正常；独立导入不共享Asset/history identity | `NAV-004`、`NAV-006`、`MED-006`、`TL-001`、`PRO-001` | `OPEN-025` |
 | `WP-SC-017` 失败/取消/stale 压力 | 快速切换、seek、Export Cancel、AI返回、thumbnail完成和Save失败交错 | 每个结果都标注所属标签与真实终态；无错误clean、误报取消、部分输出或跨标签覆盖 | `FB-003`、`FB-004`、`PRE-007`、`EXP-004`、`AI-009`、`PRO-001` | `OPEN-020`、`OPEN-021`、`OPEN-022` |
@@ -393,7 +396,8 @@ Exit 使用一个汇总列表列出全部 dirty 标签，并允许逐标签选�
 ## 15. 评审结论与阶段影响
 
 - R1a Workspace / Project 详细产品需求已于 2026-07-24 通过战略审核，11 项产品决定均已锁定；R1a 内容审核完成。
-- R0 已完成且仍是已审核产品基线；其他专业领域详细需求尚未开始。
+- Recovery / Diagnostics详细产品需求已于2026-07-26通过战略审核；`OPEN-013`、`OPEN-014`与`OPEN-084`保持锁定，本文仅同步New、Recover与Save/Close/Discard的直接交接。
+- R0 已完成且仍是已审核产品基线；后续专业领域的当前状态以 docs/PROJECT_CONTEXT.md 与 docs/DOCUMENTATION_INDEX.md 为准，本文不重复维护。
 - 本文不改变任何公开行为、数据格式、模块边界、Architecture、ADR、Contract、Plan、Python、测试或 example。
 - 本次审核不授权 Workspace architecture、Contract、composition、Project Sequence 数据模型或任何代码实施；相关工作继续暂停。
 - E2b2d2c3f1 旧 Product Composition / Preview Runtime Lifecycle 草案继续暂停，不适合作为多标签方案。
