@@ -1,5 +1,7 @@
 # Movix Command Routing v0.1 契约
 
+> **当前行为与后继提议：** 本文继续拥有现有单 Router、单 active document 的实际公开行为与测试证据。路线 B 的 Workspace Router、per-tab delegation 与 origin-bound continuation 目标由提议中的 [Workspace Lifecycle / Command Delegation v0.1](WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md) 承接；该提议已按本轮意见修订但仍等待战略复审、尚未实现，也不改变当前 23 项 Router API。
+
 ## 1. 文档状态、范围与真实来源
 
 - 契约版本：`movix.command_routing.v0.1`。

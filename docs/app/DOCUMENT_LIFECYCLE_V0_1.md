@@ -1,5 +1,7 @@
 # Movix App Document Lifecycle v0.1 契约
 
+> **当前行为与后继提议：** 本文继续拥有现有单活动工程 `DocumentSession` 的实际公开行为与测试证据。路线 B 的多标签目标行为由提议中的 [Workspace Lifecycle / Command Delegation v0.1](WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md) 承接；该提议已按本轮意见修订但仍等待战略复审、尚未实现，也不授权静默删除本文公共 API。
+
 ## 1. 文档状态与范围
 
 - 契约版本：`movix.document_lifecycle.v0.1`。
