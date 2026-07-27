@@ -3,13 +3,13 @@
 ## 1. 文档状态、范围与真实来源
 
 - 契约版本：`movix.workspace_lifecycle_command_delegation.v0.1`。
-- 状态：**提议稿，已按本轮意见修订并等待战略总对话复审；不是 Accepted Contract。**
+- 状态：**已接受；2026-07-27 经战略总对话复审。**
 - 实施授权：无。本文不授权 Python、Qt、测试、Project JSON、Core、Sequence / Program、Monitoring 或 composition 实现。
 - 前置长期决策：已接受的 [Workspace / Composition Architecture](../architecture/MOVIX_V2_WORKSPACE_COMPOSITION_ARCHITECTURE.md) 与 [ADR-0003](../adr/0003-workspace-per-tab-session-and-composition-ownership.md)。
 - 产品来源：[Desktop Editor Requirements](../product/DESKTOP_EDITOR_REQUIREMENTS_V0_1.md)、[Workspace / Project Requirements](../product/WORKSPACE_PROJECT_REQUIREMENTS_V0_1.md)、[Commands / Keyboard / Accessibility Requirements](../product/COMMANDS_KEYBOARD_ACCESSIBILITY_REQUIREMENTS_V0_1.md)、[Recovery / Diagnostics Requirements](../product/RECOVERY_DIAGNOSTICS_REQUIREMENTS_V0_1.md)、[Export / Delivery Requirements](../product/EXPORT_DELIVERY_REQUIREMENTS_V0_1.md) 与 [Preview / Monitoring Requirements](../product/PREVIEW_MONITORING_REQUIREMENTS_V0_1.md)。
 - 当前行为来源：[Document Lifecycle v0.1](DOCUMENT_LIFECYCLE_V0_1.md)、[Command Routing v0.1](COMMAND_ROUTING_V0_1.md)、[A/V Preview Coordination v0.1](AV_PREVIEW_COORDINATION_V0_1.md)、[Export Coordination v0.1](../export/EXPORT_COORDINATION_V0_1.md) 及对应代码、契约测试。
 
-本文提议锁定路线 B 下 Workspace lifecycle 与 command delegation 的**目标公开行为**。本文出现的计划名称按第12节分别属于未来package-public候选、owner-internal/test seam或仅架构角色，都不是当前实现：不得据此把名称加入 [Movix App Python API v0.1](APP_PYTHON_API_V0_1.md)、`movix.app.__all__`、当前公开数量或代码。
+本文锁定路线 B 下 Workspace lifecycle 与 command delegation 的**目标公开行为**。本文出现的计划名称按第12节分别属于未来package-public候选、owner-internal/test seam或仅架构角色，都不是当前实现：不得据此把名称加入 [Movix App Python API v0.1](APP_PYTHON_API_V0_1.md)、`movix.app.__all__`、当前公开数量或代码。
 
 当前代码仍是一个应用级 `DocumentSession`、一个 `CommandRouter`、一个 `CommandStateCoordinator` 和一个 current-only `_CommandContextProvider` runtime bundle。现有 Contract 与测试继续拥有这些当前行为，直到后续经过授权的兼容、迁移和删除批次完成。本文不把未来行为伪装成已经实现。
 
@@ -31,7 +31,7 @@ per-tab Project Session 与 Project Command 的最终实现可以包装、拆分
 ```text
 用户行为和产品底线       -> 当前 Product / Requirements
 长期 owner 与依赖边界    -> Accepted Architecture + ADR-0003
-目标 Workspace 公开行为  -> 本提议 Contract（审核通过后才生效）
+目标 Workspace 公开行为  -> 本 Accepted Contract
 当前已公开行为           -> 现有 Contract + 契约测试
 当前实际运行行为         -> 代码 + 测试结果
 当前阶段与下一步         -> docs/PROJECT_CONTEXT.md
@@ -98,9 +98,11 @@ per-tab Project Session 与 Project Command 的最终实现可以包装、拆分
 
 `runtime_generation` 是 `runtime_id` 内单调不回退的**普通接受代次**，不是另一个owner。新command、progress、frame、error及普通异步callback只接受当前generation；普通current-tab switch和QWidget重建不得仅为视觉重建而更换`runtime_id`或推进generation。
 
-关闭接受域时必须在推进generation前，原子冻结仍需抵达terminal的既有child/task清单。每项清单记录发起generation、exact operation/job、可选slot lease、唯一允许的terminal event family，以及`ARMED -> CLAIMED -> CONSUMED`一次性状态与terminal/release步骤位，形成**retired-generation terminal capability**。随后例如从generation 7推进到generation 8：所有generation 7普通callback立即失效；只有清单中的exact terminal可以继续提交其原coordinator terminal并完成匹配的slot/lifecycle release。它不允许generation 7 progress、error、重试、新command或任意“同generation”callback通过，也不把current generation降回7。
+关闭接受域时必须在推进generation前，原子冻结仍需抵达terminal的既有child/task清单。每项清单记录发起generation、exact owning lifecycle `operation_id`、exact child operation/job、可选slot lease、唯一允许的terminal event family，以及`ARMED -> CLAIMED -> CONSUMED`一次性状态与terminal/release步骤位，形成**retired-generation terminal capability**。随后例如从generation 7推进到generation 8：所有generation 7普通callback立即失效；只有清单中的exact terminal可以继续提交其原coordinator terminal并完成匹配的slot/lifecycle release。它不允许generation 7 progress、error、重试、新command或任意“同generation”callback通过，也不把current generation降回7。
 
-exact terminal通过全部correlation后，retirement ledger必须先以compare-and-set把该capability从`ARMED`变为`CLAIMED`，再接触原coordinator；因此并发或重复terminal最多一个成为消费owner。该owner随后按journal步骤先让原coordinator提交terminal一次，再以同一correlation完成匹配release一次，最后标记`CONSUMED`。中途内部失败时保持`CLAIMED`与已完成步骤位、保守持有tab/slot，只允许同一ledger owner从未完成步骤继续；外部重复callback不能重新执行已提交步骤。cross-job、cross-slot、未登记旧generation或非`ARMED`结果均按continuation/callback rejection无副作用处理。该capability是Project Runtime内部retirement ledger，不是公开task truth或通用callback许可。
+exact terminal通过全部correlation后，retirement ledger必须先以compare-and-set把该capability从`ARMED`变为`CLAIMED`，再接触原coordinator；因此并发或重复terminal最多一个observation可以完成claim，但callback不会因此成为operation owner。exact operation owner随后按journal步骤先让原coordinator提交terminal一次，再以同一correlation完成匹配release一次，最后标记`CONSUMED`。中途内部失败时保持`CLAIMED`与已完成步骤位、保守持有tab/slot，只允许同一operation owner从未完成步骤继续；外部重复callback不能重新执行已提交步骤。cross-job、cross-slot、未登记旧generation或非`ARMED`结果均按continuation/callback rejection无副作用处理。
+
+retirement ledger的**存储、correlation校验和原子claim**属于origin Project Runtime；冻结capability的exact Close Tab或Exit Workspace transaction是其**operation owner**，只有该`operation_id`可以驱动后续journal步骤、内部重试与安全清除。terminal callback只是携带结果的证据，不是operation owner；领域coordinator仍唯一拥有job terminal真相，Export slot仍唯一拥有lease释放真相。current tab、外层Router、Qt对象和其他Close/Exit operation都不得接管、复制或重绑capability。若Exit聚合时某tab已由既有Close operation进入`CLOSING`，原Close operation继续拥有其ledger消费，Exit只能观察并等待该operation terminal，不能把capability迁入Exit。该capability不是公开task truth或通用callback许可。
 
 Core `project_id` 继续由 Core 拥有，用于领域相关性；它不能代替 `tab_id` 或 `session_id`。两个不同路径即使内容和 Core id 意外相同，也不因此自动成为同一 Workspace 标签；Project identity 冲突的领域政策留给后续 Core/格式迁移批次，Workspace 只执行本 Contract 的物理路径唯一性。
 
@@ -704,7 +706,7 @@ RETIREMENT_LEDGER_CONTRADICTION = "workspace_retirement_ledger_contradiction"
 
 ### 11.6 原候选错误码逐项分类
 
-本提议上一轮的23项`WorkspaceErrorCode`不再作为一个混合enum存在，逐项迁移如下：
+本Contract在提议阶段上一轮列出的23项`WorkspaceErrorCode`不再作为一个混合enum存在，逐项迁移如下：
 
 | 原候选member | 新层级与目标member |
 | --- | --- |
@@ -938,7 +940,7 @@ WorkspaceInvariantError
 20. A Export时B可New/Open/edit/save/close，但第二个Export从slot拒绝。
 21. Export从A启动后切B，slot/job/progress/receipt仍归A；B不能释放A slot。
 22. 关闭Export origin A支持Wait、协作Cancel、Return；terminal前A不移除，关闭B不受阻。
-23. A的Export在`runtime_generation=7`启动并绑定generation 7 lease；Close A先冻结exact terminal capability再推进到generation 8。generation 7 progress/error与非匹配terminal均拒绝；exact generation 7 terminal只让原coordinator提交terminal并释放该slot一次，重复terminal得到consumed rejection且不发生第二次release。
+23. A的Export在`runtime_generation=7`启动并绑定generation 7 lease；Close A以exact Close `operation_id`冻结terminal capability再推进到generation 8。generation 7 progress/error、错误operation owner与非匹配terminal均拒绝；exact generation 7 terminal只由原Close operation驱动原coordinator提交terminal并释放该slot一次，重复terminal得到consumed rejection且不发生第二次release；并发Exit只能等待原Close operation terminal，不能接管capability。
 24. stale、unknown、cross-tab、cross-job、cross-lease以及没有retired capability的旧generation terminal不能改变coordinator或释放slot。
 25. current在dialog/continuation期间改变，结果仍回origin；origin关闭后结果无副作用。
 26. unknown、consumed、cross-tab、cross-purpose、cross-command、wrong payload token不调用owner、不消费live合法token。
@@ -990,19 +992,19 @@ WorkspaceInvariantError
 | path双键registry/reservation | 当前只比较normalized active path且看不到其他tab | storage publication语义保留；跨tabidentity尚不存在 |
 | View可重建 | 当前ProductShell注入一组共享Preview/Timeline/Export Widget | QMainWindow壳/close seam可复用，固定editor对象图替代 |
 
-这些差距是显式迁移工作，不是当前 Contract 缺陷修复授权。本提议即使通过，也不能在未提供兼容路径时删除当前公共 API。
+这些差距是显式迁移工作，不是当前 Contract 缺陷修复授权。本Contract已经接受，也不能在未提供兼容路径时删除当前公共 API。
 
 ## 17. 未决实现风险与后继边界
 
-本 Contract 提议不留下产品选择题，但实现仍有以下需验证风险：
+本 Contract 不留下产品选择题，但实现仍有以下需验证风险：
 
 - 各目标平台能否为支持的local/network/removable volume提供同一observation/revalidation窗口内可关联的directory/file identity；底层ID可能改变或复用，实现不能承诺跨时间稳定。无法fresh复核或无法界定窗口的volume必须明确不支持可写Workspace，不能降级正确性。
 - atomic publication后file object identity更新与registry commit必须在平台adapter、storage receipt和Workspace之间形成可证明的handoff；实现前需要覆盖replace、ID复用、remount和失败注入。
-- runtime retirement ledger必须证明“冻结exact capability、推进generation、原coordinator terminal、slot/lifecycle release、标记consumed”的次序和最多一次语义；跨线程实现尤其需要避免coordinator已terminal但slot永久占用，或重复terminal双重release。
+- runtime retirement ledger必须证明“exact operation owner冻结capability、推进generation、原coordinator terminal、slot/lifecycle release、标记consumed”的次序和最多一次语义；跨线程实现尤其需要避免operation owner被重绑、coordinator已terminal但slot永久占用，或重复terminal双重release。
 - `CommandId` registry必须覆盖全部可触发命令且definition唯一；组合gate新增或版本迁移遗漏属于composition invariant，不能退回调用方自选scope/policy。
 - 多tab Exit的UI交互必须清楚表达“仍可整体返回”的`EXIT_PREPARING`与“已不可回退”的`EXITING`，否则用户可能误解task cancel。
 - partial teardown、slot conservative hold和invariant diagnostic需要Recovery/Diagnostics后继集成，但不能先发明Recovery格式。
 - 未来Project级统一history可以替换`TimelineEditSession`，但必须先迁移单工程线性history测试向量；本契约不定义其数据结构。
 - Monitoring后继Contract必须消费foreground lease和origin identity，不得重新建立current-preview truth。
 
-本修订提议通过战略总对话复审并完成单独授权前，不进入后继阶段，也不输出Sequence / Program或Monitoring下一批提示词。本Contract不决定两者顺序、不授权Workspace实现；任何未来后继都必须复用本文的tab/session/runtime identity、revision、origin和teardown边界。
+本Contract已于2026-07-27经战略总对话复审接受，但仍不授权Workspace实现。下一战略门是 **Sequence / Program Architecture**；进入该批次仍需独立任务授权，并且必须复用本文的tab/session/runtime identity、revision、origin和teardown边界。Monitoring后继仍须消费foreground lease与origin identity，其具体批次在Sequence / Program Architecture之后由战略总对话决定。
