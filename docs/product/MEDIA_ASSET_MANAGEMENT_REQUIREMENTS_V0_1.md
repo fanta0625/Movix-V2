@@ -3,6 +3,7 @@
 ## 1. 文档状态与职责
 
 - 状态：**R1b Media / Asset Management详细产品需求基线已于2026-07-24通过战略审核，13项Media产品决策保持锁定。**
+- 一致性澄清：产品负责人已于2026-07-27确认`OPEN-053`“接受当前媒体”成功进入`OPEN-054`统一Project history；该澄清不新增决定、不改变统计，也不授权实现。
 - 上位产品基线：[`MOVIX_V2_PRODUCT.md`](MOVIX_V2_PRODUCT.md)、[`DESKTOP_EDITOR_REQUIREMENTS_V0_1.md`](DESKTOP_EDITOR_REQUIREMENTS_V0_1.md) 与已审核的 [`WORKSPACE_PROJECT_REQUIREMENTS_V0_1.md`](WORKSPACE_PROJECT_REQUIREMENTS_V0_1.md)。
 - 当前技术契约入口：[`MEDIA_PROBE_IMPORT_V0_1.md`](../media/MEDIA_PROBE_IMPORT_V0_1.md)、[`TIMELINE_CORE_V0_2.md`](../core/TIMELINE_CORE_V0_2.md)、[`PROJECT_JSON_V0_2.md`](../formats/PROJECT_JSON_V0_2.md)、[`DOCUMENT_LIFECYCLE_V0_1.md`](../app/DOCUMENT_LIFECYCLE_V0_1.md) 与 [`EXPORT_PLAN_V0_1.md`](../export/EXPORT_PLAN_V0_1.md)。
 - 目标：定义第一代正式 Import、物理 Stream 确认、Media Panel、素材可用性、重复/变化、Relink/Replace、代表缩略图和 Add to Sequence 的用户可观察行为，并为 P1/P2 专业资产能力建立可评审边界。
@@ -191,10 +192,12 @@ Panel 汇总状态不能覆盖逐 Asset 状态，也不能用红色/绿色作为
 - 它不是 Recheck、Relink、Replace、Import 或任何 Stream fallback；Relink 后仍为unverified时，也必须另行执行本事务；
 - 提交前显示 Asset、URI、严格 Stream/binding、fresh media observation 和对 Preview/Timeline/Export 的影响摘要；
 - 请求和提交必须绑定精确工程标签、Asset identity、Project revision 与 media observation；
-- stale、取消或失败时，Project、baseline、dirty、Clip 和任务状态全部不变；
-- 成功后在Project中建立轻量 expected baseline，是 Project mutation并造成 dirty；
-- 成功不创建或修改 Clip，不改变 Timeline placement、A/V link 或 history；
-- 本文不规定 Widget、CommandId、Router、DTO、owner、字段、schema、哈希算法或内部比较机制。
+- stale、取消或失败时，Project、expected baseline、history、dirty、Clip 和任务状态全部不变；
+- 成功后在Project中建立当时明确接受的轻量 expected baseline，形成一个独立、用户可识别的 Project history事务并造成 dirty；
+- 成功不创建或修改 Clip，不改变 Timeline placement、Track 或 A/V link；
+- Undo恢复该事务接受前的expected baseline；首次接受通常因此恢复为无baseline的`unverified`，Add、Program Preview和Export限制重新生效；
+- Redo只恢复该history事务记录的exact accepted baseline，不使用当前fresh observation重新接受磁盘内容；若外部媒体已经变化，恢复旧baseline后通过正常比较得到`changed`；
+- 本文不规定 Widget、CommandId、Router、DTO、owner、字段、schema、哈希算法、具体revision或事务API及内部比较机制。
 
 ## 7. 第一代 Import 用户事务
 
@@ -612,7 +615,7 @@ R1k已经通过`OPEN-012`锁定R档/A规模/B平衡响应，并要求后续bench
 | `OPEN-050` | 方案A：工程内媒体使用project-relative URI，工程外使用绝对本地URI | relative只按工程目录解析；Save As保持物理目标，不按cwd猜测或暗中Copy/Package |
 | `OPEN-051` | 方案A：工程携带轻量expected media identity/revision baseline | 持久baseline变化dirty；重开与新observation比较，无baseline为unverified，Recheck/Relink不得重置预期 |
 | `OPEN-052` | 方案C：既有及已引用Asset可严格原子重选Stream | 全部引用、范围、时间和下游语义合法才成功；否则旧Stream/binding/Clip/history/dirty全不变且不fallback |
-| `OPEN-053` | 方案B：无baseline时只允许明确unverified的Source验证，阻止Add/Program/Export | 只有独立接受事务可建立Project baseline并dirty；Source range、Recheck、Relink、Replace、Import或fallback均不能代替 |
+| `OPEN-053` | 方案B：无baseline时只允许明确unverified的Source验证，阻止Add/Program/Export | 只有独立接受事务可建立Project baseline、形成一个Project history事务并dirty；Undo/Redo恢复事务记录的baseline而不重新接受磁盘内容；Source range、Recheck、Relink、Replace、Import或fallback均不能代替 |
 
 ### 15.2 `OPEN-008/009/015/028/038/046` 的历史取舍记录
 
@@ -700,7 +703,7 @@ R1k已经通过`OPEN-012`锁定R档/A规模/B平衡响应，并要求后续bench
 | B 允许受限Source Monitor验证，阻止其余消费 | Source Monitor持续显示明确unverified；Add to Sequence、Program Preview和Export在明确接受前阻塞 | 用户可核对源画面，同时防止未确认内容进入节目或交付 |
 | C 允许全部消费但持续警告 | Source、Add、Program Preview和Export均可继续，所有路径保留unverified警告 | 风险最高，错误媒体可能进入Timeline或输出 |
 
-**方案B已锁定。** 接受前只允许持续标明unverified的Source Monitor受限验证，阻止Add、Program Preview和Export。接受当前媒体必须使用§6.5的独立明确事务；Recheck、Relink、Replace、Import或Stream fallback都不能代替该接受。
+**方案B已锁定。** 接受前只允许持续标明unverified的Source Monitor受限验证，阻止Add、Program Preview和Export。接受当前媒体必须使用§6.5的独立明确事务；成功建立当时明确接受的expected baseline，形成一个独立Project history事务并造成dirty，但不创建或修改Clip、Timeline placement、Track或A/V link。Undo恢复接受前的baseline，首次接受通常回到无baseline的`unverified`并重新启用相应消费限制；Redo只恢复history中记录的exact accepted baseline，不按当前fresh observation重新接受磁盘内容，外部媒体已变化时应由正常比较得到`changed`。Recheck、Relink、Replace、Import或Stream fallback都不能代替该接受；失败、取消或stale全部无副作用。具体revision和事务API留给后继Contract。
 
 ## 16. R0 Requirement 追踪
 
@@ -805,7 +808,7 @@ R1k已经通过`OPEN-012`锁定R档/A规模/B平衡响应，并要求后续bench
 | `MA-SC-047` Replace交付与失败原子性 | 发现changed -> 打开独立Replace -> 查看影响摘要 -> 选择无法合法映射全部Stream/Clip的候选 | 第一代提供Replace且与Relink分离；失败保持URI/baseline/Stream/Clip/history/dirty，不能冒充Relink或留下部分映射 | `MED-003`、`MED-007`、`MED-008`、`OPEN-009` |
 | `MA-SC-048` 有baseline的Relink revision不匹配 | offline Asset有expected baseline -> 选择结构兼容但内容/revision不匹配候选 | Relink拒绝；baseline、URI、Stream、Clip、history和dirty全部保持，不用候选observation覆盖预期；只引导到独立Replace、恢复原媒体、Import新Asset或返回 | `MED-007`、`MED-008`、`PRO-001`、`OPEN-009`、`OPEN-051` |
 | `MA-SC-049` legacy/no-baseline消费 | 打开无baseline合法Project -> 激活检查 -> Recheck -> 尝试Source Monitor、Add、Program Preview和Export | Project正常打开并显示unverified；Recheck后仍不自证match；Source Monitor允许受限验证并持续标识，Add、Program Preview和Export明确阻塞 | `DOC-002`、`MED-003`、`MED-006`–`MED-008`、`PRE-010`、`OPEN-053` |
-| `MA-SC-050` 明确接受当前媒体 | unverified Asset取得fresh observation且严格binding通过 -> 查看摘要 -> 分别验证成功、取消、失败和stale -> 保存重开 | 成功在Project建立expected baseline并dirty；保存重开且媒体未变化时可重新得到match；取消/失败/stale时Project、baseline、dirty、Clip和任务状态全部不变 | `SET-003`、`MED-003`、`MED-006`–`MED-008`、`PRO-001`、`OPEN-051`、`OPEN-053` |
+| `MA-SC-050` 明确接受当前媒体 | unverified Asset取得fresh observation且严格binding通过 -> 查看摘要 -> 分别验证成功、取消、失败和stale -> Undo/Redo -> 外部媒体变化 -> 保存重开 | 成功建立当时明确接受的expected baseline，形成一个独立Project history事务并dirty，且不创建或修改Clip、Timeline placement、Track或A/V link；Undo恢复接受前baseline，首次接受通常回到unverified并重新阻止Add/Program Preview/Export；Redo恢复history记录的exact accepted baseline且不重新接受当前磁盘内容，外部媒体变化时正常比较为changed；保存重开且媒体未变化时可重新得到match；取消/失败/stale时Project、expected baseline、history、dirty、Clip和任务状态全部不变 | `SET-003`、`MED-003`、`MED-006`–`MED-008`、`PRO-001`、`OPEN-051`、`OPEN-053`、`OPEN-054` |
 
 ## 18. 决策收敛结论与阶段影响
 
