@@ -7,6 +7,7 @@
 - 前置状态：v0.1–v0.11 均已完成；v0.11.3 与 v0.11 已于 2026-07-16 完成自动、真实导出和 Windows 交互人工验收。
 - 阶段重划：v0.12 不承担正式发布、安装包、签名、升级渠道、受控发行 runtime 或发布法律审批。上述内容整体延后到用户明确决定正式发布时的独立阶段。
 - 真实来源：产品与架构边界以当前 Product/Architecture 文档及 ADR 为准；公开格式和行为以长期契约与契约测试为准；当前实现以代码与测试结果为准；当前阶段状态以 `docs/PROJECT_CONTEXT.md` 为准。
+- 路线 B 后继状态：产品负责人已确认不继续完成本文的单活动工程 composition，也不把当前 ProductShell、current-only runtime provider 或 session-only Canvas 提升为产品能力上限。本文继续作为 v0.12 历史计划和现有 foundation 来源；Workspace / per-tab owner 与 composition 后继边界已由 `MOVIX_V2_WORKSPACE_COMPOSITION_ARCHITECTURE.md` 和 ADR-0003 于2026-07-27战略审核接受。后继设计复用已验证语义和测试向量，不强制保留现有类，也不授权 Contract 或实现；旧 E、E2b2d2c3f1 和旧 v0.12.3 composition 顺序不再继续。
 
 本计划固定 v0.12 的产品包络、非目标、模块边界、阶段拆分和完成门槛。它不替代 Project JSON、媒体、预览或导出长期契约，也不把计划中的未来行为描述为当前已经实现。
 

@@ -2,21 +2,23 @@
 
 ## 1. 文档状态
 
-- 状态：当前架构原则；第二阶段 **desktop-first、not desktop-only** 平台顺序已确认。
+- 状态：当前可移植性架构原则；第二阶段 **desktop-first、not desktop-only** 平台顺序已确认。本文中把产品限制为“普通创作者、少量修正、非专业 NLE”的能力包络已经被当前 Product Requirements 与路线 B 替代，只保留为历史阶段说明。
 - 当前适用范围：第一代 Qt 桌面产品，以及未来移动端对领域契约的复用边界；服务端、上传和云工程不属于当前路线。
 - 已确认原则：第一代正式产品使用 Qt UI，但 Core、Project JSON、editing、媒体时间、A/V link 与编辑原子性继续保持平台无关；未来移动端复用语义和测试，不承诺直接复用 Qt、PyAV 或当前 Python 进程形态。
-- 已确认方向：先按 v0.9–v0.12 完成本地桌面产品闭环，再决定是否启动移动端。Qt 可以继续发展为正式产品 UI，但不扩张为专业 NLE，也不能成为工程真相。
+- 已确认方向：Qt 是第一代 desktop-first、AI-first 专业 NLE 的正式产品 UI；专业能力可以在 Qt 中持续交付，但 Core Project、Workspace、Project Session、history、task 和领域语义仍不得由 Qt 对象拥有。路线 B 的 Workspace / per-tab composition 长期 owner 已由 `MOVIX_V2_WORKSPACE_COMPOSITION_ARCHITECTURE.md` 与 ADR-0003 接受；per-tab Runtime 稳定存在，物理 QWidget 常驻只是一种可替换的实现策略。
 - 未作决定：移动端 UI 技术栈、是否需要共享原生 Core、未来移动媒体后端、服务架构和跨平台 UI 方案。
 
 本文定义 desktop-first 产品建设中必须维持的可移植边界。它不替代 Timeline Core、Project JSON、Simple Plan JSON、编辑历史、媒体导入或后续播放器/导出的具体契约。
 
 以下旧结论已被当前顺序替代：mobile-first 产品入口、Qt reference-only、v0.8 后停止扩张 Qt，以及优先评估“移动 UI + 服务端 Python Core”。v0.8 历史计划保持原样，只解释当时阶段；当前不建设服务端、上传或云工程。
 
-此次变化是产品平台顺序和现有 Qt 角色调整，没有引入新的语言、跨进程协议或不可逆依赖方向，因此暂不单建 ADR。只有未来决定共享原生 Core、固定服务协议、锁定生产媒体栈或改变长期模块边界时，再建立 ADR。
+此前 desktop-first 平台顺序调整本身没有引入新的语言、跨进程协议或不可逆依赖方向，因而当时未单建 ADR。路线 B 现在引入新的长期 Workspace / per-tab owner 与 composition 边界，已由接受的 ADR-0003 单独记录；未来决定共享原生 Core、固定服务协议或改变生产媒体栈时仍须另建 ADR。
+
+第 6 节仍包含 v0.9–v0.12 当时的轻量产品包络和实施顺序。凡其中“不扩张专业 NLE”或“v0.12 不引入专业 NLE 功能面”的文字与当前 Product Requirements 冲突，均只解释历史阶段，不再约束当前产品能力和路线 B composition；其可移植性约束、依赖方向和 Qt 不能成为工程真相的部分继续有效。
 
 ## 2. 第二阶段平台结论
 
-Movix 已确认以普通创作者为第一代正式产品的首要用户，并采用 **desktop-first、not desktop-only**。当前仓库的 Python Core/editing/app 与 Qt UI 将继续演进为第一代本地桌面视频编辑产品。
+Movix 已确认以专业剪辑师、专业内容创作者及需要精确、可靠、可控专业闭环的用户为正式产品用户，并采用 **desktop-first、not desktop-only**。当前仓库的 Python Core/editing/app 与 Qt UI 将继续演进为第一代本地 AI-first 专业非线性视频编辑产品。
 
 ```text
 创建 / 打开本地工程
@@ -25,12 +27,12 @@ Movix 已确认以普通创作者为第一代正式产品的首要用户，并�
           ↓
 Core Project -> 关联 A/V Timeline -> Editing / History
           ↓
-Qt 桌面 A/V 同步预览 + 少量领域修正
+Qt 桌面 Source/Program Monitoring + 专业手动编辑
           ↓
-保存 / 重新打开 -> 最小 MP4 导出
+保存 / 重新打开 -> 受控专业 Delivery / MP4 输出
 ```
 
-AI-first 和普通创作者定位不变：AI、Compiler、脚本或用户操作产生的结果都必须落入同一合法 Project，Qt 提供简单、可恢复的编辑入口，而不是迫使用户掌握专业 NLE。当前优先本地媒体、本地工程和本地输出，不以移动端、上传接受度或服务端能力作为桌面投入门槛。
+AI-first 专业 NLE 定位不改变共同工程真相：AI、Compiler、脚本或用户操作产生的结果都必须落入同一合法 Project；Qt 必须同时提供可恢复的 AI 入口和足够精确、可控的专业手动编辑入口。当前优先本地媒体、本地工程和本地输出，不以移动端、上传接受度或服务端能力作为桌面投入门槛。
 
 未来移动端只改变产品入口和平台适配，不得创建第二套工程语义。是否复用 Python、采用共享原生 Core、通过服务调用或重新实现 UI/播放器均留待未来；当前不选择技术栈。
 
@@ -119,10 +121,10 @@ Core 始终是工程真相。Qt 窗口、ViewModel、QGraphicsItem、播放器�
 桌面 Qt 是第一代正式产品 UI，可以持续承担：
 
 1. 创建/打开本地工程、导入本地媒体和呈现明确错误。
-2. 展示 Core Project，并为普通创作者提供受限 Timeline 编辑、undo/redo 和保存入口。
+2. 展示 Core Project，并按已审核 Product Requirements 递进提供专业 Timeline 编辑、undo/redo 和保存入口。
 3. 在 v0.10 提供 A/V transport 与同步预览，在 v0.11 提供最小 MP4 导出入口，在 v0.12 完成产品 UI、工程生命周期与错误恢复。
 4. 承担自动测试之外的真实窗口、媒体、音频设备、保存重开和导出 smoke。
-5. 在不污染工程语义的前提下提供 AI 结果解释、诊断和少量高级信息。
+5. 在不污染工程语义的前提下提供 AI 结果解释、诊断和专业工作流所需的信息。
 
 Qt 可以拥有正式产品所需的布局、对话框、选择态、拖动反馈、播放器控件、进度和平台错误呈现，但不能：
 
@@ -130,7 +132,7 @@ Qt 可以拥有正式产品所需的布局、对话框、选择态、拖动反�
 - 在 Scene 内寻找 A/V partner、推断 binding、计算 source/sample time 或顺序修改多 Track。
 - 把 decoder、播放器时钟、音频设备、帧缓存、导出任务或 UI 恢复状态写入 Project JSON/history。
 - 因桌面输入便利而改变半开区间、精确 Time、错误码、undo/redo 或失败原子性。
-- 以正式产品为由规划完整 Premiere/DaVinci 功能集。
+- 让 Qt 先于对应 Product、Architecture 与 Contract 私自定义专业领域语义；专业能力可以递进交付，但不能由视图层倒推能力边界。
 
 未来移动端可复用的是 Qt 所消费的契约和测试向量，不是 Qt Scene、播放器对象、快捷键、像素布局或桌面媒体后端。
 
@@ -174,7 +176,7 @@ v0.8 已正式定义为：
 
 1. v0.9–v0.12 已形成可从开发环境启动、可创建/打开工程、可导入、可关联编辑、可 A/V 预览、可保存重开、可恢复并可导出 MP4 的桌面产品闭环；正式安装与分发另行决策。
 2. Core v0.2、Project JSON v0.2、媒体时间、A/V link、音频逻辑时间、编辑原子性和必要语言无关测试向量已经稳定，能够作为第二平台验收基线。
-3. 已明确普通创作者为何需要移动入口，以及移动首版是否要求本地编辑、离线媒体、云 AI 或跨设备工程；不能只因为“视频常在手机拍摄”就启动实现。
+3. 已明确目标专业用户为何需要移动入口，以及移动首版是否要求本地编辑、离线媒体、云 AI 或跨设备工程；不能只因为“视频常在手机拍摄”就启动实现。
 4. 已定义移动端最小工作流和非目标，并评估文件访问、后台生命周期、音视频播放、导出、包体、性能和隐私约束。
 5. 战略总对话明确授权移动端范围；在此之前不选择 Swift/Kotlin、Flutter、React Native、服务端方案或共享原生 Core。
 

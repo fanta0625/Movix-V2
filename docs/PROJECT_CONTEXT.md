@@ -6,7 +6,7 @@
 
 Movix v2 第一阶段已建立 AI 可编程的视频编辑引擎与可视化时间轴编辑器基础。已确认的长期原则是：让 AI 根据素材和用户意图生成可继续编辑的 Timeline 工程，而不是只生成不可审计的最终视频。
 
-当前长期产品方向已调整并确认：Movix 是 **desktop-first、not desktop-only 的 AI-first 专业非线性视频编辑器**。专业剪辑师、专业内容创作者及需要专业控制能力的用户属于目标用户；AI 与手动编辑都是第一等方式，用户可从任一路径开始并反复切换，两者都必须作用于同一可审计 Core Project。此前“普通创作者唯一首要用户”“少量手动修正”和“不扩张为专业 NLE”的 Product 结论已被替代；现有代码与 v0.9–v0.12 仍只是有限技术/阶段基础，不代表完整专业能力已经实现。Core、Project JSON、editing、媒体时间和编辑原子性继续保持平台无关，未来移动端复用这些契约而不承诺复用 Qt。具体产品基线见 `docs/product/MOVIX_V2_PRODUCT.md` 与 `docs/product/DESKTOP_EDITOR_REQUIREMENTS_V0_1.md`；现有 `docs/architecture/MOVIX_V2_PORTABILITY_STRATEGY.md` 和 `docs/architecture/MOVIX_V2_V0_12_PLAN.md` 中的轻量定位与新方向存在待后续评审的显式冲突。
+当前长期产品方向已调整并确认：Movix 是 **desktop-first、not desktop-only 的 AI-first 专业非线性视频编辑器**。专业剪辑师、专业内容创作者及需要专业控制能力的用户属于目标用户；AI 与手动编辑都是第一等方式，用户可从任一路径开始并反复切换，两者都必须作用于同一可审计 Core Project。此前“普通创作者唯一首要用户”“少量手动修正”和“不扩张为专业 NLE”的 Product 结论已被替代；现有代码与 v0.9–v0.12 仍只是有限技术/阶段基础，不代表完整专业能力已经实现。Core、Project JSON、editing、媒体时间和编辑原子性继续保持平台无关，未来移动端复用这些契约而不承诺复用 Qt。具体产品基线见 `docs/product/MOVIX_V2_PRODUCT.md` 与 `docs/product/DESKTOP_EDITOR_REQUIREMENTS_V0_1.md`。产品负责人已确认路线 B；旧 Portability/v0.12 的轻量能力上限和单活动工程 composition 不再授权，Workspace / per-tab owner Architecture 与 ADR-0003 已于2026-07-27战略审核接受。
 
 当前已经实现的基础链路：
 
@@ -134,6 +134,7 @@ movix.app       可以依赖 core、editing、ui.viewmodel、纯 Python ui inten
 - 每次编辑、undo 或 redo 后，app 还必须从当前 Project 重新解析 playhead；PreviewRequest 使用单调 generation，陈旧 frame/error 不得覆盖当前状态。
 - Qt 不查询 Project、不计算 source/sample time；playhead、播放、加载、frame 与错误保持瞬时，不进入 Project JSON/history。
 - Qt 是正式产品 UI 也不改变上述边界；QGraphicsItem、ViewModel、decoder、播放器状态、音频设备和导出进度都不得成为工程真相。
+- 路线 B 的 Workspace / Composition 长期架构已经接受：应用级 Workspace 拥有标签集合、顺序、current tab、canonical path registry、聚合 Exit 与全局资源仲裁；每标签拥有 Project Session 语义和稳定 Project Runtime，application Workspace Router 只把 fresh 当前标签命令委托给对应 per-tab project command boundary。复用的是现有原子保存、dirty、线性history、stale、typed result和失败回滚语义及测试向量，不强制保留`DocumentSession`、`TimelineEditSession`或`CommandRouter`类；首版约3标签可常驻Widget，物理Qt View常驻不是长期不变量。现有app/export Contract和代码仍保持单活动工程行为，公开API迁移、Contract与实现均未获授权。
 
 ## 4. 当前下一步
 
@@ -161,7 +162,7 @@ Interchange / Extensibility已提交未来P2详细产品需求可评审稿，但
 
 当前共有84项连续稳定决定、83项已锁定、1项待决；待决集合仅`OPEN-041`。Requirement ID、优先级和122条总数不变，`P0 / P1 / P2 = 77 / 32 / 13`，行级`LOCKED / OPEN / DEFERRED = 116 / 0 / 6`，不再有行级OPEN。首次P1五类Audio能力、R1g静态基础校色/Program-only三种scopes、R1h Effects范围、R1i图文字幕范围、R1j受控Delivery范围、R1k proxy/cache/有限analysis范围及Commands的首次P1受控快捷键定制/经选择辅助摘要分别是产品完成目标；全部真实交付前不得宣称相应范围完整完成。Project mix、统一历史、多标签runtime、Preview/Export统一mix/color/effects/text语义、Color/Effects/Titles/Captions持久模型、Media原始色彩报告、校色/scopes、automation/effect/speed模型、SRT候选/sidecar、字体/glyph处理、专业Delivery preset/逐项原子多文件/会话队列/显式In/Out/近期摘要与report保存、proxy/cache/limited analysis产品闭环、性能fixture/benchmark、完整命令/焦点/键盘产品路径和真实NVDA/Narrator/视觉验收，以及Recovery/Diagnostics完整产品入口均是实现缺口。当前Core/Project JSON只有早期TextClip/subtitle Track文本与时间基础，没有完整Title/Lower Third/Graphic、字体、布局、样式或Fade语义；Preview/Export仍只有有限top-visible硬切、linked original audio与受限BT.709输出，且明确不处理字幕。独立Source Monitor、正式AI产品入口及候选/局部接受/stale Contract也未实现。
 
-收口后的下一战略门是等待战略总对话和产品负责人选择：继续既有v0.12实施路线，或先开始专业产品Architecture / ADR规划。当前不预选任一路线，也不发布架构或实现子任务。Workspace Architecture、ADR、Contract、Project JSON/Core扩展、composition、E2b2d2c3f1和全部新代码实施仍未授权；E、v0.12.2和v0.12仍未完成，尚未进入v0.12.3。
+产品负责人已选择路线 B，`MOVIX_V2_WORKSPACE_COMPOSITION_ARCHITECTURE.md` 与 ADR-0003 已接受，不再继续既有 v0.12 单活动工程 composition、旧 E/E2b2d2c3f1 或旧 v0.12.3 接线顺序。当前下一战略门是决定是否单独授权 Workspace lifecycle / command delegation Contract；在新授权前不得开始。随后再决定 Sequence/Program Architecture 与 Monitoring Contract 的批次顺序。Project JSON/Core扩展、composition和全部代码实施仍未授权；已公开API仍由当前Contract拥有，未来迁移不得静默删除。
 
 v0.7 结构性编辑可撤销闭环已完成，并通过自动测试和真实 Qt smoke，见 `docs/architecture/MOVIX_V2_V0_7_PLAN.md`。Core 的确定性 `split(..., right_clip_id=...)`、严格原子 `merge_split()`、editing/app 的 delete/split 可撤销历史，以及 Qt 的选中 Clip Delete intent 闭环均已验收。v0.9.4 已在既有 playhead 上增加纯 `clip_id + Time` 的 Ctrl+B split intent；Scene 仍不分配 ID。
 
@@ -230,6 +231,7 @@ v0.12“桌面产品UI、工程生命周期与错误恢复”总边界已于2026
 - 审核第一代桌面 MP4 codec provider、编码策略、FFmpeg/PyAV build、GPL/LGPL、分发责任和替换条件：`docs/adr/0002-desktop-export-codec-provider-and-distribution.md`；已接受，v0.11最终证据已回写，正式分发责任已延后到未来发布阶段
 - 回顾最小硬切MP4导出、媒体revision、codec/mux、原子文件与job生命周期：`docs/architecture/MOVIX_V2_V0_11_PLAN.md`；v0.11.1–v0.11.3与v0.11全阶段均已最终完成
 - 设计或审核`.movix`产品文件、Qt产品壳、主题、素材区、Timeline playhead/缩略图、画布预览、原子保存、relink/recovery及Windows/Linux开发兼容边界：`docs/architecture/MOVIX_V2_V0_12_PLAN.md`；E1b私有handoff、E2a Timeline观察信号、E2b1私有interaction adapter、E2b2a私有QAction registry、E2b2b私有dispatch bridge、E2b2c1 typed dialog/reinvoke foundation、E2b2c2 native typed dialog adapter、E2b2d1 Router token continuation driver、E2b2d2b shell effect driver/port foundation、E2b2d2c3e1最小Canvas / Export契约及E2b2d2c3e2c2 Panel action adapter实现已完成；其余实现范围仍须战略总对话授权
+- 设计或审核路线 B Workspace、per-tab Project Session/Runtime、current-tab command delegation、global task owner、可重建Qt View、现有类语义/测试向量迁移与旧v0.12 composition替代边界：`docs/architecture/MOVIX_V2_WORKSPACE_COMPOSITION_ARCHITECTURE.md`与`docs/adr/0003-workspace-per-tab-session-and-composition-ownership.md`；两者已于2026-07-27接受，不授权后继Contract或实现
 - 讨论平台边界或未来原生 Core：`docs/architecture/MOVIX_V2_PORTABILITY_STRATEGY.md`
 - 讨论产品方向：`docs/product/MOVIX_V2_PRODUCT.md`
 - 查阅已通过战略审核的正式Import与Project Undo/Redo、Stream确认、revision baseline、无baseline消费与明确接受、Media Panel、重复/变化、offline/Relink/Replace、Stream重选、URI/Save As、代表缩略图、Add交接与P1/P2资产范围：`docs/product/MEDIA_ASSET_MANAGEMENT_REQUIREMENTS_V0_1.md`；R1b Media / Asset Management详细产品需求基线已于2026-07-24通过战略审核，13项Media产品决策保持锁定，不授权实现

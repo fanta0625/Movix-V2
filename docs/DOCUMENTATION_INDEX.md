@@ -58,7 +58,7 @@ Qt Scene
 
 第一代P0/P1详细产品需求阶段已经收口：R1a～R1k、Commands / Keyboard / Accessibility与Recovery / Diagnostics详细产品需求基线均已通过战略审核。Interchange / Extensibility只建立了未来P2详细产品需求可评审稿，尚不是正式基线；`IEX-REQ-*`、`IEX-SC-*`与12项`IEX-DEC-CAND-*`都只是评审材料，候选均未选择，`OPEN-041`仍是唯一待决稳定决定，正式进入P2规划前不再推进。
 
-Release / Packaging / Platform Support继续按`DOC-010`、`REL-001`、`REL-002`保持P2 / DEFERRED，不建立详细需求，也不制作正式installer、自动升级、签名、SBOM、发行审批、系统文件关联或正式分发注册，不承诺正式Windows/Linux/macOS支持矩阵。Account / Cloud Project / Sync、Collaboration与Mobile继续按`REL-003`、`REL-004`、`REL-005`延期，不建立详细需求。稳定决定为84项、已锁定83项、待决1项，待决集合仅为`OPEN-041`；R0 Requirement仍为122项，`P0 / P1 / P2 = 77 / 32 / 13`，行级`LOCKED / OPEN / DEFERRED = 116 / 0 / 6`，无行级OPEN。需求写作完成不等于产品能力实现；Workspace Architecture、ADR、Contract、Project JSON/Core扩展、composition、E2b2d2c3f1和全部新代码实施仍未授权。下一战略门由战略总对话和产品负责人决定继续既有v0.12实施路线，还是先开始专业产品Architecture / ADR规划，本索引不预选路线。
+Release / Packaging / Platform Support继续按`DOC-010`、`REL-001`、`REL-002`保持P2 / DEFERRED，不建立详细需求，也不制作正式installer、自动升级、签名、SBOM、发行审批、系统文件关联或正式分发注册，不承诺正式Windows/Linux/macOS支持矩阵。Account / Cloud Project / Sync、Collaboration与Mobile继续按`REL-003`、`REL-004`、`REL-005`延期，不建立详细需求。稳定决定为84项、已锁定83项、待决1项，待决集合仅为`OPEN-041`；R0 Requirement仍为122项，`P0 / P1 / P2 = 77 / 32 / 13`，行级`LOCKED / OPEN / DEFERRED = 116 / 0 / 6`，无行级OPEN。产品负责人已选择路线 B，不再继续旧 v0.12 单活动工程 composition；Workspace / per-tab composition Architecture 与 ADR-0003 已于2026-07-27战略审核接受，复用的是已验证语义与测试向量而非现有类，per-tab Runtime 稳定存在而物理 QWidget 常驻仅是首版策略。Workspace Contract、Project JSON/Core扩展、composition、旧 E/E2b2d2c3f1、旧 v0.12.3和全部新代码仍未授权；`OPEN-041`保持唯一待决决定。
 
 ## 3. 文档列表
 
@@ -107,10 +107,12 @@ Release / Packaging / Platform Support继续按`DOC-010`、`REL-001`、`REL-002`
 | `architecture/MOVIX_V2_V0_9_PLAN.md` | v0.9 全阶段已完成并最终验收 | 回顾真实素材探测/导入、最小 Qt 产品接入、显式 cadence scan、物理容器流绑定、与 binding 解耦的 A/V Clip 关系、连续音频逻辑时间、Project JSON v0.2、跨 Track 原子编辑和多成员 history 时读 |
 | `architecture/MOVIX_V2_V0_10_PLAN.md` | v0.10 全阶段已于 2026-07-16 最终完成 | 回顾带声音 A/V 同步预览、processed-duration master、Qt transport、错误、生命周期和完成证据时读 |
 | `architecture/MOVIX_V2_V0_11_PLAN.md` | v0.11.1–v0.11.3及v0.11全阶段已于2026-07-16最终完成 | 回顾最小硬切MP4、颜色政策、原子输出、job/进度/取消、Qt入口和阶段拆分时读 |
-| `architecture/MOVIX_V2_V0_12_PLAN.md` | 总边界、v0.12.1和v0.12.2实现前设计均已确认；D2b2d3已完成、23项Router API已一次性公开，`movix.app.__all__`为105个唯一名称；既有Product Shell/theme/Menu/Toolbar foundation已实现，E2b2d2c3e1最小Canvas / Export composition边界设计及E2b2d2c3e2a/e2b/e2c2 Canvas state、private adapter、runtime binding与Panel action adapter已完成；真实产品composition、唯一pump及其余实现仍待战略总对话授权 | 设计或审核`.movix`、产品主窗口、主题、菜单/工具栏、素材区、playhead/缩略图、画布预览、原子保存、relink/recovery、Session Runtime Owner Handoff、Canvas/Export composition boundary、Product ExportPanel action adapter、Timeline interaction observation、QAction snapshot投影、私有dispatch bridge、typed dialog/reinvoke、native dialog adapter、Qt token continuation、semantic theme、shell effect/terminal-close或Windows/Linux开发兼容边界时读 |
-| `architecture/MOVIX_V2_PORTABILITY_STRATEGY.md` | desktop-first 下的可移植性与 Qt 正式产品边界 | 讨论桌面/未来移动顺序、Qt 产品职责、Core 可移植性、媒体/导出平台边界或未来原生 Core 时读 |
+| `architecture/MOVIX_V2_V0_12_PLAN.md` | 历史阶段计划；既有 foundation 状态保持，单活动工程 composition 已由路线 B 后继边界替代 | 回顾`.movix`、DocumentSession、Product Shell/theme/Menu/Toolbar、current-only runtime、Canvas/Export foundation、Qt command pipeline和历史实现证据时读；不得据此继续旧单活动 composition |
+| `architecture/MOVIX_V2_WORKSPACE_COMPOSITION_ARCHITECTURE.md` | 已接受；路线 B Workspace / per-tab session/runtime / 可重建Qt View composition长期架构，不授权 Contract 或实现 | 设计或审核多工程标签 owner、canonical path registry、current-tab command delegation、global task arbitration、New/Open/Close/Exit、stale callback、语义/测试向量迁移、composition root和v0.12替代边界时读 |
+| `architecture/MOVIX_V2_PORTABILITY_STRATEGY.md` | desktop-first 下的可移植性与 Qt 正式产品边界；旧“非专业 NLE”能力上限已明确标记为历史 | 讨论桌面/未来移动顺序、专业 Qt 产品职责、Core 可移植性、媒体/导出平台边界或未来原生 Core 时读 |
 | `adr/0001-desktop-playback-backend-and-master-clock.md` | 已接受；2026-07-16 终审并授权 v0.10.3 | 审核或实现第一代桌面 PyAV/QAudioSink backend、processed-duration master、格式协商、替换触发条件与真实设备验证时读 |
 | `adr/0002-desktop-export-codec-provider-and-distribution.md` | Accepted；v0.11最终证据已回写；正式分发责任已从v0.12延后到未来发布阶段 | 审核桌面MP4开发/reference与release candidate provider、编码策略、PyAV/FFmpeg build、native AAC/MP4、GPL/LGPL、地区专利责任与分发证据时读 |
+| `adr/0003-workspace-per-tab-session-and-composition-ownership.md` | 已接受；路线 B Workspace、per-tab session/runtime、两层命令路由、global Export slot、可重建Qt View与语义证据复用决策 | 审核长期 owner 方案、被拒绝替代、现有类迁移、后继 Contract 和 implementation 验证义务时读 |
 
 ## 4. 文档分层
 
@@ -228,6 +230,7 @@ docs/architecture/MOVIX_V2_V0_9_PLAN.md
 docs/architecture/MOVIX_V2_V0_10_PLAN.md
 docs/architecture/MOVIX_V2_V0_11_PLAN.md
 docs/architecture/MOVIX_V2_V0_12_PLAN.md
+docs/architecture/MOVIX_V2_WORKSPACE_COMPOSITION_ARCHITECTURE.md
 docs/architecture/MOVIX_V2_PORTABILITY_STRATEGY.md
 ```
 
@@ -246,6 +249,7 @@ docs/architecture/MOVIX_V2_PORTABILITY_STRATEGY.md
 ```text
 docs/adr/0001-desktop-playback-backend-and-master-clock.md
 docs/adr/0002-desktop-export-codec-provider-and-distribution.md
+docs/adr/0003-workspace-per-tab-session-and-composition-ownership.md
 ```
 
 要求：
