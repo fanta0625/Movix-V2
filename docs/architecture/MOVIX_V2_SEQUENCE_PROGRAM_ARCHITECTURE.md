@@ -1,0 +1,676 @@
+# Movix v2 Sequence / Program 长期架构
+
+## 1. 文档状态、范围与真实来源
+
+- 架构版本：`movix.sequence-program.v0.1`。
+- 状态：**Accepted；2026-07-27经战略总对话审核接受。**
+- 实施授权：无。接受本文只锁定长期Architecture边界，不授权Contract、代码、测试或产品接线。
+- 相关 ADR：[`ADR-0004`](../adr/0004-sequence-aggregate-and-shared-program-evaluation-ownership.md)，已于2026-07-27经战略总对话审核接受，实施授权同为无。
+- 已接受前置：[`Workspace 与 Composition 长期架构`](MOVIX_V2_WORKSPACE_COMPOSITION_ARCHITECTURE.md)、[`ADR-0003`](../adr/0003-workspace-per-tab-session-and-composition-ownership.md) 与 [`Workspace Lifecycle / Command Delegation`](../app/WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md)。
+- 直接产品来源：[`Workspace / Project`](../product/WORKSPACE_PROJECT_REQUIREMENTS_V0_1.md)、[`Timeline / Editing`](../product/TIMELINE_EDITING_REQUIREMENTS_V0_1.md)、[`Preview / Monitoring`](../product/PREVIEW_MONITORING_REQUIREMENTS_V0_1.md)、[`Export / Delivery`](../product/EXPORT_DELIVERY_REQUIREMENTS_V0_1.md)、[`Audio / Mixing`](../product/AUDIO_MIXING_REQUIREMENTS_V0_1.md) 与 [`Color Management`](../product/COLOR_MANAGEMENT_REQUIREMENTS_V0_1.md)。
+- 当前行为来源：[`Timeline Core v0.2`](../core/TIMELINE_CORE_V0_2.md)、[`Project JSON v0.2`](../formats/PROJECT_JSON_V0_2.md)、[`A/V Preview Coordination v0.1`](../app/AV_PREVIEW_COORDINATION_V0_1.md)、[`ExportPlan v0.1`](../export/EXPORT_PLAN_V0_1.md) 及对应代码和测试。
+
+本文拥有以下长期架构决定：产品Sequence与Core Timeline graph的聚合关系、ProgramSettings的持久owner、Project级mutation/history/revision交接、平台无关Program Semantic Evaluation的owner，以及Preview/Export consumer preflight边界。
+
+本文不拥有公开API、DTO、Protocol、enum、错误码、Project JSON字段、schema版本或迁移算法。文中的`Sequence`、`ProgramSettings`、`Program Semantic Evaluation`、`Consumer Preflight`、`movix.program`、`Project mutation boundary`等名称是架构角色或候选模块名，不是已实现或已登记的公共Python名称。
+
+真实来源优先级固定为：
+
+```text
+产品目标、用户结果和长期能力下限 -> 当前 Product / Requirements
+Sequence / Program owner 与依赖边界 -> 本 Architecture + ADR-0004
+当前公开行为与格式             -> 当前 Contract + 契约测试
+当前实际运行行为               -> 代码 + 测试结果
+阶段状态与下一步               -> docs/PROJECT_CONTEXT.md
+v0.12 Canvas / composition      -> 只解释历史 foundation
+```
+
+因此，本文只建立目标边界。当前 Core、Project JSON、Preview 与 Export Contract 在后继 Contract 和实现完成前继续描述当前行为，不因本文自动演进。
+
+## 2. 目标、非目标与关键不变量
+
+### 2.1 目标
+
+本架构必须回答并固定：
+
+1. 产品 Sequence 如何以排他的1:1所有权、在不复制 Track/Clip 内容的前提下复用当前 Timeline graph。
+2. 第一代每工程唯一用户可见 Sequence 的 identity、current-program 决定和持久设置 owner。
+3. edit rate、Canvas、节目音频、节目色彩以及未来节目级 effects/text 语义由谁持久拥有。
+4. Timeline 编辑、ProgramSettings 修改、AI 接受与手动提交如何进入同一 Project 线性 history、dirty、revision、Save/Reopen 和 stale 模型。
+5. Program Semantic Evaluation 如何把同一 Core Project/Sequence 解释成平台无关节目语义与共同能力需求，以及consumer/media/backend preflight如何在不改变节目内容的前提下验证实时或离线执行能力。
+6. Source Monitor、Program Monitor、Export request、application settings、per-tab Runtime 与 renderer/backend 的职责如何隔离。
+7. 当前 Core/JSON/editing/Compiler/Preview/Export 成果如何复用、降为 primitive、改变 owner 或被正式替代。
+8. 首个Sequence/Program产品闭环的完成条件及五个独立可验收子批次，但不授权Contract或实现。
+
+### 2.2 非目标
+
+本文不设计或决定：
+
+- Project JSON vNext 的 schema 名称、版本号、字段、默认值、ID 生成或迁移算法；
+- Sequence、ProgramSettings 或 Evaluation 的公开 Python API、DTO、Protocol、enum 或错误码；
+- 多 Sequence 产品交互、Sequence bin、nested Sequence、multicam 或当前 Sequence 切换；
+- 完整 P1/P2 effects、keyframes、专业混音、调色、titles、graphics、captions 或字体排版实现；
+- GPU renderer、音频 DSP、视频解码、字体/排版、代理/cache、硬件 API 或第三方库选择；
+- Source/Program Monitoring Contract、ExportPlan vNext Contract 或 Qt composition；
+- AI 产品入口、Release/Packaging、Interchange / Extensibility 或 `OPEN-041`；
+- 对当前 Contract、代码、测试、`__all__`、Package API Map 或当前公开数量的任何修改。
+
+### 2.3 不得破坏的不变量
+
+- Core Project 是每个工程标签唯一持久工程真相；Workspace、Runtime、Monitor、Export job、renderer、cache 与 Qt 都不是第二份真相。
+- 一个Sequence通过引用拥有exactly one Timeline/Track/Clip graph；该所有权是排他的1:1关系，同一可变graph在一个Project内最多归属一个Sequence。Project级容器或JSON表示不得把“可寻址”误当“可共享”。
+- 未来nested Sequence、multicam、compound或复用场景不得默认让多个Sequence共享同一可变graph；若未来确需共享、snapshot、copy-on-write或新的复合对象，必须另行通过产品、Architecture和Contract审核。
+- 视频source trim、Program时间位置、轨道归属/顺序、audio、text/title/caption、transition/cut，以及具有时间或对象归属的effects、mask和keyframe都属于同一Timeline graph或graph-owned领域对象；ProgramSettings只容纳真正Sequence-global根设置。
+- 第一代一个工程恰好一个用户可见、可编辑、可交付 Sequence；不能因 Core 当前支持多个 Timeline 就提前暴露多 Sequence。
+- ProgramSettings 是 Sequence 聚合内的持久节目设置，不是 session-only Canvas、Export preset、Monitor 偏好或 application setting。
+- ProgramSettings 与 Timeline editing 通过同一 Project mutation/history 边界提交；AI 不拥有私有 Timeline、私有 ProgramSettings 或独立 history。
+- Program Monitor 与 Export 对同一冻结 Project/Sequence/settings 使用同一Program Semantic Evaluation及同一平台无关能力需求；两端不得分别重解释Track、Canvas、audio、color、effects或text。
+- Source Monitor 只观察明确 Asset/Stream/source range，不把 Sequence Program 当作 Source 真相。
+- evaluator 只读、无 owner side effect；不拥有 Project、不修改 history、不持有 Qt/PyAV/GPU 对象。
+- renderer/backend 执行已决定的节目语义，不重新选择可见 Clip、音频贡献、Canvas、color、effects 或 text。
+- cache 只保存可重建派生结果；删除、失效或命中 cache 都不能改变 Project/Sequence/history/dirty。
+- 语义未知或不能可靠求值必须由semantic evaluation明确拒绝；媒体缺失、stale或consumer/backend能力不足必须由相应preflight明确阻塞或要求授权确认。实时与离线能力可以不同，但差异只能改变preflight结果，不能改变节目语义或能力需求。
+- 工程时间继续使用 `Time`、`FrameRate` 与 `TimeRange`；不得用 float 秒、像素位置、decoder PTS 或播放器时钟替代工程时间。
+
+## 3. 当前技术事实、产品解释与有意差距
+
+### 3.1 当前 Core / Project JSON 事实
+
+当前代码和 Contract 明确证明：
+
+- `Project` 持有 `timelines: tuple[Timeline, ...]` 和可空 `main_timeline_id`。
+- `Timeline` 自身持有稳定 ID、name、`edit_rate`、`Track` 集合与 `AVClipLink` 集合；`Track` 持有唯一的 `MediaClip | TextClip` items。
+- `Project.create_timeline()` 可以创建多个 Timeline；`set_main_timeline()` 只保存一个技术指针，main Timeline 不能直接删除，非 main Timeline 可以删除。
+- `Project.validate()` 只要求非空 `main_timeline_id` 指向已有 Timeline；它不要求 Project 恰好一个 Timeline，也不要求必须存在 main Timeline。
+- Project JSON v0.2 顶层原样保存 `main_timeline_id` 与完整 `timelines` 数组；每个 Timeline 保存 `edit_rate`、Track/Clip、精确 Time、display transform、binding 与 A/V link。
+- Simple Plan v0.1 只编译一个 `timeline`，完成后把它设为 main Timeline；这是当前 Compiler 输入形状，不是长期产品 Sequence 模型。
+
+这些事实只说明 Core 可以承载多个 Timeline graph，并有一个技术主指针。它们**不能**直接推出：
+
+- 用户已经拥有多个 Product Sequence；
+- `main_timeline_id` 就是长期 current Sequence identity；
+- 非 main Timeline 已经具有可编辑、可监看、可交付的产品生命周期；
+- Timeline 当前 `edit_rate` 足以表达完整 ProgramSettings；
+- Workspace 或 session 应拥有 current Sequence 真相。
+
+### 3.2 当前 editing / dirty / revision 事实
+
+- `TimelineEditSession` 构造时绑定一个 `timeline_id`；所有 command snapshot 与 history entry 都带该 Timeline identity。
+- 它只覆盖当前有限 Clip/linked A/V 编辑族，history cursor 与 local saved cursor 只解释局部 editing dirty。
+- `DocumentSession` 当前拥有一个 active Project、一个 TimelineEditSession、完整规范 Project snapshot/saved baseline 与 `project_revision`；Timeline edit/undo/redo 通过回调刷新完整 snapshot。
+- 非 history Project mutation 可以使 DocumentSession dirty 和 revision 变化，但不会形成 history entry。该事实证明完整 dirty 与有限 Timeline history 已经分离，也证明统一 Project history 尚未实现。
+
+因此，现有 snapshot/dirty/revision、线性 cursor、redo branch、失败原子性与 stale 测试向量应复用；`TimelineEditSession` 的 timeline-scoped history owner 不应升级为长期 Project history 上限。
+
+### 3.3 当前 Preview / Export / Canvas 事实
+
+- `resolve_video_at()` 按 Track 顺序返回 bottom-to-top 视频层，并把最后一层作为当前 `visible`；它不执行透明度、blend、effects、titles 或 color。
+- `resolve_preview_audio_at()` 选择 visible video 的 linked original audio；unlinked audio、audio-only Track 与其他音频 Clip 不参加当前节目。
+- `AVPreviewCoordinator` 构造时绑定显式 Project/Timeline，负责 transport、buffer、sync、generation、epoch 与 stale；节目解释仍直接依赖当前有限 resolver。
+- `build_export_plan()` 构造不可变 `ExportPlan`，同样按 top-visible video + linked original audio 建 segment，并固定当前两个输出 preset、Canvas、48 kHz stereo 和有限 color contract。
+- Preview与Export的当前契约测试直接比较同一segment边界的有限选择结果；这是一组有价值的共享语义测试向量，但不是完整专业Program Semantic Evaluation，也没有独立consumer preflight。
+- private `_CanvasSessionState` 只按 document `session_id` 保存横/竖选择，不进入 Project/history/dirty，New/Open 后重新为空。它符合 v0.12 的历史授权，却与当前“第一代节目设置持久化”的产品目标存在明确、有意差距。
+
+本架构不追改上述历史。目标实现完成前，当前程序仍只有有限 top-visible + linked original audio 路径，Canvas 仍是 session-only，ExportPlan 仍直接读取 Timeline。
+
+## 4. Sequence / Timeline 聚合方案比较
+
+### 4.1 方案总表
+
+| 比较项 | 方案 A：Timeline 直接演进为产品 Sequence | 方案 B：Sequence aggregate排他拥有唯一Timeline graph + ProgramSettings | 方案 C：ProgramSettings 放在 Project 全局，继续以 `main_timeline_id` 代表节目 |
+| --- | --- | --- | --- |
+| 用户最终看到什么 | 一个改名或扩展后的 Sequence/Timeline 对象 | 一个产品 Sequence；内部复用现有 Timeline graph，设置与内容同属一个聚合 | 用户仍看到“主 Timeline”，Program 设置看似工程全局 |
+| 两套节目真相 | 可避免两套 Track/Clip；但 Timeline 同时承担 graph、节目设置、产品聚合与未来多 Sequence 生命周期 | 无；Track/Clip 只存在于被引用的唯一 Timeline graph，Sequence 不复制内容 | Track/Clip 仍一套，但节目 identity 被 Project 全局设置与 main pointer 拼接，owner 分裂 |
+| 当前 Core / JSON 复用 | graph 复用最高；需要把大量 Program 责任塞进 Timeline，并重新解释现有名称/API | graph、精确时间、binding、A/V link 与大部分编辑测试直接复用；新增薄聚合与设置边界 | 代码改动看似最少；直接沿用 `Project.timelines` 与 `main_timeline_id` |
+| editing / Compiler 复用 | editing 可继续按 Timeline；Compiler 继续建一个对象 | editing primitive 继续作用同一 Timeline graph，但入口升级为 exact Sequence；Compiler 创建一个合法聚合 | editing 继续按 Timeline，Compiler 只设 main pointer；无法自然提交 Sequence-owned settings |
+| history / dirty / revision owner | 容易继续把 history 锁在 Timeline；Project 级 Media/settings mutation 仍需另补 | per-tab Project Session 拥有 revision/baseline，`movix.editing` 提供一个 Project 级线性事务语义；Sequence mutation 与 Timeline mutation同流 | settings mutation看似 Project 级，Timeline edit仍是 timeline-scoped，统一历史容易长期分叉 |
+| Program Monitor / Export 一致性 | 可在 Timeline 上建 evaluator，但 Timeline owner 会不断吸收跨域 Program 责任 | `movix.program` 对 exact Sequence 聚合求值，Preview/Export 共同消费同一语义 | 两端必须同时读取 Project global settings + main Timeline；current pointer与冻结语义容易分叉 |
+| 第一代唯一 Sequence | 可以；但对象名与当前多 Timeline 技术能力容易混同 | 可以；Project 结构不暴露选择器，唯一 Sequence 自动是 current Program | 表面最简单；实际把技术 main pointer误当产品选择器 |
+| 未来多 Sequence | 每个 Timeline 都可能被误认成 Sequence，难区分技术 graph、legacy graph 与产品聚合 | 自然增加多个 Sequence aggregate；每个仍只引用一份 graph和自己的 settings | Project global settings必须拆回各Sequence，main pointer语义也要重做 |
+| 迁移与返工风险 | 中到高：需扩张Timeline职责，现有API命名与未来领域都可能反复调整 | 中：需要新聚合、统一history和迁移；但owner稳定、旧graph可保留 | 初期低、长期最高：ProgramSettings owner和identity迟早迁移，保存/冻结/history全面返工 |
+| 第一批实现复杂度 | 中 | 中；比A多一层聚合，但能一次建立正确owner | 低表象；大量正确性被推迟而非消失 |
+
+### 4.2 选择
+
+**选择并接受方案 B：Sequence aggregate通过引用排他拥有唯一Timeline/Track/Clip graph，并拥有ProgramSettings。** 该决定已随本文与ADR-0004于2026-07-27经战略总对话审核接受。
+
+白话含义是：用户编辑的是一个 Sequence；这个 Sequence 的“剪辑内容”就是现有 Timeline graph，不复制 Track/Clip。Sequence 还拥有这档节目的持久设置。Timeline 继续专注精确时间、Track、Clip、link 与结构编辑；Sequence 负责把内容 graph、节目设置和稳定产品 identity 组合为一个可编辑、可监看、可交付的节目。
+
+结构关系固定为：
+
+```text
+Core Project
+    └── 第一代唯一 Sequence（稳定产品 identity）
+            ├── exclusively owns exactly one Timeline / Track / Clip graph
+            └── ProgramSettings
+```
+
+“引用”只描述当前Core/未来JSON可能通过identity定位graph，不表示共享所有权。长期领域约束固定为：
+
+```text
+Sequence 1 ──owns── 1 mutable Timeline graph
+mutable Timeline graph 1 ──belongs to── at most 1 Sequence in the Project
+```
+
+Project可以为了查找、迁移或序列化保留graph容器，但必须验证每个被Sequence使用的可变graph只有一个owner。未来多Sequence也必须各自拥有graph；nested、multicam、compound或模板复用不得未经新决策就共享可变graph。
+
+禁止以下双写：
+
+```text
+Sequence.tracks + Timeline.tracks
+Sequence.clips  + Timeline.items
+ProgramSettings.edit_rate 与可独立修改的 Timeline.edit_rate
+Project global Canvas 与 Sequence Canvas
+Export preset Canvas 与 Program Canvas
+```
+
+当前 `Timeline.edit_rate` 是 v0.2 真实字段和所有既有时间契约的输入。目标模型中 edit rate 的唯一产品 owner 是 ProgramSettings；后继 Contract/迁移必须消除可独立分叉的双写。若受控迁移期暂时保留现有 Timeline 表示，它只能是同一设置的受约束投影，并在加载、mutation 与保存边界验证严格一致，不能成为第二个可写入口。
+
+### 4.3 产品负责人确认的标准Timeline结构
+
+Timeline graph是AI与人工共同编辑的标准节目结构。以下内容必须存在于同一graph或由graph拥有、可从graph稳定到达的领域对象中：
+
+| 编辑语义 | graph归属 |
+| --- | --- |
+| 视频裁剪 | Clip的精确source trim/source mapping；不得只存在于decoder或UI像素状态 |
+| Program位置 | Clip/对象在节目时间轴上的精确位置、duration和半开边界 |
+| 轨道位置 | Track成员关系、Track顺序、layer/role等经Contract确认的graph语义；QGraphicsItem坐标不是owner |
+| audio | Audio Clip、A/V link及未来Track/Clip级mix、automation等对象局部语义 |
+| text/title/caption | Text、Title、Graphic、Caption Track/Clip/cue及其时间范围和对象局部样式/内容 |
+| transition/cut | cut关系及Transition对象；不能由Preview或Export临时猜测 |
+| effects/mask/keyframe | 凡具有时间范围、关键时间或明确Clip/Track/transition/text对象归属者，属于graph-owned领域对象 |
+
+ProgramSettings只容纳真正作用于整个Sequence的根设置，例如edit rate、Canvas/pixel geometry、Program audio/color intent，以及未来经独立Contract确认的全局policy或root selection。即使是Sequence-master effect，只要它是可编辑effect对象、具有顺序、参数、mask或keyframe，也应属于graph-owned节目对象；ProgramSettings最多保存不含这些对象内容的全局启用/选择意图。不能因为某能力会影响最终画面，就把Clip effect、mask、keyframe、transition、title或audio automation塞进ProgramSettings。
+
+该归属保证AI和手动操作修改的是同一结构：拆分Clip、改变source trim、移动到另一Track、添加音频/文本/转场/对象effect，均是同一Project history中的graph mutation；AI不存在私有Timeline或旁路Program模型。
+
+### 4.4 拒绝方案 A
+
+方案 A 不会天然复制 Track/Clip，但会让 Timeline 同时拥有 graph、ProgramSettings、产品 identity、未来多 Sequence 生命周期和 evaluator root。随着 audio、color、effects、titles/captions 增长，Timeline 会从清晰的编辑 graph 变成跨域万能对象。它也无法清楚区分当前技术 Timeline、legacy Timeline graph 与用户产品 Sequence。
+
+### 4.5 拒绝方案 C
+
+方案 C 把最少改动误当作稳定 owner。ProgramSettings 一旦放在 Project 全局，就无法自然支持未来每 Sequence 不同 Canvas/edit rate/mix/color；`main_timeline_id` 也会同时承担 legacy locator、current selector 和 Program identity。Preview/Export freeze 需要拼装多个 owner，Timeline edit与settings mutation更容易形成两条 history。未来拆回 Sequence 的返工会同时触及 Core、JSON、history、Preview 和 Export，因此拒绝。
+
+## 5. 第一代 Sequence identity 与 current Program
+
+### 5.1 稳定 identity owner
+
+- Sequence 的稳定 identity 由 Core Project 持久拥有，随 Save/Reopen 恢复。
+- Timeline graph 保留自身技术 identity；Sequence identity 与 Timeline identity 是两个不同概念，不能靠字符串相等或命名约定隐式绑定。
+- Sequence到Timeline graph的关联同时表达排他owner；Project合法性必须阻止两个Sequence指向同一可变graph，也必须阻止一个Sequence同时拥有多个graph。
+- Workspace/tab/runtime 只携带 exact Sequence identity 作为外键和 stale correlation，不生成、不替换、不拥有该 identity。
+- QWidget、TimelineView、Program panel、ExportPanel 或 QGraphicsItem 重建不影响 Sequence identity。
+
+### 5.2 第一代 current Program
+
+第一代 Project 只有一个用户可见 Sequence，因此“当前节目”由以下持久不变量决定：
+
+```text
+Project contains exactly one product Sequence
+=> that Sequence is the only editable/monitorable/deliverable Program
+```
+
+第一代不需要 session-only `current_sequence_id`，也不需要 Sequence selector。per-tab Runtime 可以缓存/携带 exact identity 以拒绝 stale callback，但无权选择另一个 Sequence。只有未来多 Sequence 产品需求和 Contract 获批后，才评审 per-tab current Sequence selection；不得提前实现隐藏选择器。
+
+### 5.3 `Project.timelines` 与 `main_timeline_id` 的后继解释
+
+- 当前 `Project.timelines` 是 Core v0.2 的 Timeline graph 容器；不能把数组长度解释成 Product Sequence 数量。
+- 当前 `main_timeline_id` 是 v0.2 的技术主 Timeline locator和迁移输入；不能继续作为目标 current Sequence truth。
+- 新建第一代目标Project由唯一Sequence排他拥有唯一graph，不依赖session current，也不从`main_timeline_id`动态决定节目。
+- v0.2 输入若恰有一个可解释 Timeline，`main_timeline_id` 可作为迁移证据之一；Sequence identity 与关联方式仍由后继迁移 Contract 决定。
+- v0.2输入含多个Timeline、缺失main、main无效或存在无法归属内容时，迁移不得猜测、丢弃或把全部Timeline自动公开成多Sequence。只有所有Timeline/Track/Clip语义得到无损交代才允许写出目标格式；JSON Migration子批次能力不足时必须阻止转换并保留源文件。
+
+## 6. ProgramSettings 长期 owner 与设置分类
+
+### 6.1 ProgramSettings owner
+
+ProgramSettings 属于 `movix.core` 内的 Sequence 聚合，是可保存、可审计、可撤销的持久节目语义。把它留在 Core 的原因是：Timeline、Program Monitor、Export、AI/手动 mutation 和 Save/Reopen 都必须依赖同一平台无关值；它不能由 app session、Qt、Export preset 或 renderer 代管。
+
+ProgramSettings 至少拥有以下概念族，但本架构不定义字段：
+
+| 概念族 | 唯一持久 owner 与边界 |
+| --- | --- |
+| edit rate | ProgramSettings 是产品 owner；Timeline 的时间/帧校验消费这一设置，不允许另一个可写 rate |
+| Canvas / raster / pixel geometry | ProgramSettings 拥有节目画面尺寸、像素几何和构图栅格意图；Monitor zoom和Export codec规格不拥有它 |
+| Program audio intent | ProgramSettings 拥有节目输出声道/基础混音根意图；Clip/Track level、mute/solo、pan、automation等对象局部内容仍由对应Clip/Track/Audio领域持久对象拥有 |
+| Program color intent | ProgramSettings 拥有统一节目色彩目标；Media raw observation/input interpretation与Clip grading仍由Media/Color对应持久对象拥有 |
+| effects / compositing节目级根 | ProgramSettings只为未来真正Sequence-global且不承载可编辑对象内容的policy/root selection保留归属；实际effect stack、参数、顺序、mask、keyframe及有时间/对象归属的语义均由graph拥有 |
+| titles / captions节目级根 | ProgramSettings只拥有未来经Contract确认的全局选择或节目根意图；Title/Graphic/Caption Track、Clip、cue、局部样式和时间语义均由graph拥有 |
+
+ProgramSettings 不是未来所有专业数据的万能字典。对象局部内容靠近其稳定 owner；只有真正影响整个 Sequence Program 的设置或根选择进入 ProgramSettings。后继领域 Contract 必须继续防止同义字段在 ProgramSettings、Track、Clip、Export request 和 UI state 中重复出现。
+
+### 6.2 状态分类
+
+| 状态类别 | 示例概念 | 是否持久 / 影响 history、dirty |
+| --- | --- | --- |
+| Core Project / Sequence | Sequence identity、唯一 graph 关联、ProgramSettings、Track/Clip/links、持久媒体/领域内容 | 持久；成功 mutation进入统一Project history并影响dirty |
+| per-tab Project Runtime | selection、playhead、transport、当前工具、未提交drag/audition、runtime generation、任务/错误观察 | 不持久；不直接进入history/dirty |
+| Source Monitor | 当前Asset/Stream、source position/range、source transport、受限unverified观察 | 不属于Sequence；range若只用于浏览不持久，显式Add后由Timeline mutation消费 |
+| Program Monitor monitor-only偏好 | zoom/Fit、safe areas、overlay、channel inspection、bypass、scope布局、held/degraded观察 | 不进入Project/JSON/Export；不dirty |
+| Export request / job | 目标路径、覆盖意图、交付preset/codec/container、输出范围、字幕交付选择、job identity/progress/report | request/job冻结但不成为ProgramSettings；不得覆盖节目Canvas/mix/color/effects/text真相 |
+| application settings | theme、窗口布局、最近路径、默认目录、设备/缓存偏好、快捷键等 | 属于应用设置；不进入Project history/dirty |
+
+Export 可以拥有“如何交付”的选择，不能拥有“节目本身是什么”。若交付规格需要缩放、编码或封装适配，它必须明确从已冻结 Program Canvas/semantics 派生，不能反向修改 Sequence。
+
+## 7. 统一 Project mutation、history、dirty 与 stale
+
+### 7.1 长期 owner
+
+- Core Project/Sequence 持有规范持久状态和领域合法性。
+- `movix.editing` 拥有平台无关 Project mutation transaction、command replay 与单一线性 history 语义，只依赖 core 和标准库。
+- 每标签 Project Session 拥有该 history 实例的生命周期、完整 Project saved baseline、Project revision、dirty、Save/Reopen 和 session stale boundary。
+- 第一代不建立独立 Sequence revision 或 ProgramSettings revision。所有持久 mutation 推进同一个 Project revision；需要更细 freshness 时由后继 Contract引用目标对象 identity与规范前后状态，而不是另建可分叉真相。
+
+### 7.2 提交规则
+
+Timeline edit、ProgramSettings 修改、Media mutation、未来 Color/Effects/Titles/Audio mutation和AI Accept都必须通过同一事务入口：
+
+```text
+manual intent 或 accepted AI candidate
+        ↓
+exact tab/session + Project + Sequence + expected Project revision
+        ↓
+一个 Project mutation transaction
+        ↓
+Core 构造并校验完整候选 Project/Sequence
+        ↓
+完整成功：提交一次、追加一个线性 history entry、推进 Project revision
+失败/取消/stale/no-op：Project/history/cursor/dirty/revision 全不变
+```
+
+具体事务 DTO、错误和API留给后继 Contract。架构只固定：
+
+- 一次用户可理解的 ProgramSettings 提交形成一个 Project history事务；多字段同一提交不拆成隐藏步骤。
+- Timeline edit与ProgramSettings提交按实际成功顺序进入同一history；Undo始终撤销最近一次Project事务，不按Panel或焦点分线。
+- Undo/Redo恢复ProgramSettings后，Program Monitor与新Export都从当前Project重新evaluation；旧evaluation/cache失去fresh资格。
+- Save不是history事务，只推进完整Project clean baseline；history不写入Project JSON，重开建立空history和clean baseline。
+- ProgramSettings保存重开后恢复；monitor-only偏好、runtime、job、history和cache不伪装为持久内容。
+- dirty由完整规范Project与saved baseline决定，不能只比较history cursor；history cursor仍用于Undo/Redo顺序。
+- AI只产生隔离候选；每次成功Accept通过同一mutation boundary进入普通Sequence/Program内容与同一history。AI provider、Compiler或候选区不得持有私有Timeline/history。
+
+### 7.3 stale 与冻结
+
+- mutation、evaluation、Preview结果和Export请求都必须绑定准确tab/session、Project、Sequence identity、Project revision、相关媒体revision及请求语义。
+- 任一 identity/revision/目标不匹配时拒绝应用或显示为current，不得按相同ID、相似画面或当前标签重新定向。
+- Program Monitor每次只投影当前Project revision的fresh evaluation；结果stale不改变Project。
+- Export start冻结发起标签的Project snapshot、exact Sequence identity、ProgramSettings、节目范围、媒体revision要求和已支持语义；之后edit/undo/redo/save或切换标签不改变已启动任务。
+- retry旧任务继续使用旧冻结语义；按当前Project导出必须新建请求。该边界沿用现有ExportCoordinator测试向量。
+
+## 8. Program Semantic Evaluation 与 Consumer Preflight
+
+### 8.1 纯节目语义数据流
+
+```text
+Core Project snapshot
+    + exact Sequence identity
+    + exclusively Sequence-owned Timeline graph
+    + ProgramSettings
+    + exact evaluation time or range
+                    ↓
+      movix.program Program Semantic Evaluation
+                    ↓
+immutable platform-independent program semantics
+    ├── ordered video layers / compositing intent
+    ├── audio program contributions / mix intent
+    ├── Canvas / pixel geometry intent
+    ├── color / effects / text semantics
+    ├── exact source/time/resource dependencies
+    └── platform-independent capability requirements
+```
+
+Semantic Evaluation只回答“这个Sequence在该时间或范围内是什么节目、忠实执行它需要什么”。它不接收当前decoder是否打开、GPU是否支持某效果、设备是否在线或文件是否存在等consumer/backend观察，也不因当前机器能力不同而改写节目内容。
+
+### 8.2 semantic evaluator 负责什么
+
+Program semantic evaluator负责平台无关、确定性的节目解释：
+
+- 定位exact Sequence及其排他拥有的唯一graph/settings，并拒绝identity或1:1 owner不一致；
+- 解释精确节目时间/range、Track层级、Clip可见/可听范围、source mapping、gap、cut/transition和节目边界；
+- 形成统一视频层级与合成顺序、音频贡献与mix intent、Canvas/pixel geometry、color、effects、mask、keyframe、titles/captions语义；
+- 声明所需Asset/Stream/binding、媒体revision约束及平台无关执行能力需求；
+- 对graph内未知、非法或当前Program语义Contract无法解释的内容产生明确semantic unsupported/invalid结果，而不是删除未知对象后继续；
+- 产生Program Monitor与Export共同消费的不可变节目语义和相同能力需求。
+
+本批不定义上述结果的具体DTO、字段、错误码或render instruction格式。
+
+### 8.3 semantic evaluator 不负责什么
+
+semantic evaluator：
+
+- 不拥有、缓存或修改Project；
+- 不提交mutation、不推进history/dirty/revision；
+- 不管理playhead、transport、worker、job、窗口、device或文件发布；
+- 不探测文件是否存在、媒体是否fresh、decoder/backend是否可用，也不执行consumer capability preflight；
+- 不打开媒体、不decode/encode、不执行音频DSP、字体塑形、GPU渲染或container I/O；
+- 不持有或导入`movix.media`具体backend、PyAV、PySide6、QObject、GPU texture、decoder、frame、packet、PCM、font handle或file handle；
+- 不把cache命中、设备能力、consumer性能预算或renderer近似结果写回ProgramSettings或语义结果。
+
+### 8.4 Consumer / Media / Backend Preflight
+
+Program Monitor与Export各自在consumer边界执行preflight：
+
+```text
+the same immutable program semantics + capability requirements
+                         +
+consumer request/policy（realtime monitor or frozen offline export）
+                         +
+adapted media readiness / revision observations
+                         +
+adapted renderer/backend/device capabilities
+                         ↓
+Program Monitor preflight          Export preflight
+                         ↓
+explicit executable / blocked / confirmation-required result
+                         ↓
+consumer scheduler + renderer/backend adapter
+```
+
+- Program Monitor preflight由Program Monitor coordination拥有，验证实时deadline、前台设备和realtime renderer能否忠实执行同一节目语义。
+- Export preflight由Export coordination拥有，针对冻结request验证离线renderer、codec/container、目标和媒体条件。
+- `movix.media`与backend只提供物理观察和能力事实；consumer adapter把具体PyAV/device/GPU状态转换成未来Preflight Contract定义的平台无关证据。
+- 实时与离线能力可以不同。例如离线backend可以满足某能力而实时backend不能；此时Export可以通过、Program Monitor必须明确blocked或按已授权monitor-only政策提示，不能生成另一份简化节目冒充同一Program。
+- 相反，实时可执行而所选Export provider不支持时，Program Monitor可以通过而Export明确阻塞；Export不得删除effect、caption、audio贡献或改变Canvas后继续。
+- capability差异、missing media、stale revision和I/O条件只改变各consumer的preflight结果，不改变semantic evaluation、节目内容或共同能力需求。
+- 两类preflight可以有不同性能策略、provider和错误呈现，但对同一能力需求的含义、证据来源和“不得静默忽略”规则必须由共同Contract约束。
+
+### 8.5 renderer/backend 负责什么
+
+renderer/backend只在相应preflight允许后，根据semantic evaluation执行像素、sample和I/O工作：
+
+- 严格选择已声明物理Stream，执行decode、resample、DSP、color transform、compositing、字体塑形/栅格化、GPU/CPU render、encode、mux与设备输出；
+- 使用成熟媒体、DSP、字体/排版和GPU库，不在Core或semantic evaluator中重写这些基础设施；
+- 报告capability、missing resource、decode/render失败和精确执行证据，供consumer更新preflight/runtime状态；
+- 可以选择满足相同语义的实时或离线执行策略、proxy或cache，但不能改变节目内容或静默跳过不支持语义。
+
+renderer不得重新决定visible Clip、Track层级、audio inclusion/mix、Canvas、program color、effect order、caption选择或text可见性。执行期间发现能力或媒体条件不满足时，必须失败并回到consumer preflight/runtime错误边界，不能现场改写节目。
+
+### 8.6 cache 边界
+
+- semantic evaluation cache、preflight observation cache、decoded frame/sample cache、render cache、scope或proxy都只保存可重建派生结果，且不得混淆各自owner。
+- cache key必须至少能区分Project/Sequence/revision、time/range、ProgramSettings、媒体revision、consumer capability/实现revision与请求语义；具体key/字段留给后继Contract。
+- stale cache不得供Program Monitor或Export冒充fresh；删除cache不改变Project/history/dirty或semantic evaluation含义。
+- Export job只能使用与其冻结输入及已通过preflight证据相符的cache；当前Project的新cache不能改变旧job。
+
+## 9. 模块与依赖边界
+
+### 9.1 目标模块图
+
+```text
+movix.compiler ───────────────→ movix.core
+movix.editing  ───────────────→ movix.core
+movix.program  ───────────────→ movix.core
+                                  Project / Sequence / ProgramSettings /
+                                  Timeline graph / exact time
+                                           │
+                                           ↓
+                         immutable program semantics
+                         + shared capability requirements
+                              ┌────────────┴────────────┐
+                              ↓                         ↓
+              Program Monitor coordination     Export coordination
+                    + realtime preflight         + offline preflight
+                              ↑                         ↑
+                              └────────────┬────────────┘
+                    adapted media readiness / backend capabilities
+                                           │
+                                           ↓
+                         renderer / platform adapters
+                  PyAV / Qt / audio device / GPU / font / file I/O
+```
+
+### 9.2 owner 与依赖决定
+
+- `movix.core`：拥有Project、Sequence、ProgramSettings、Timeline graph及领域合法性；不依赖program、editing、compiler、app、ui、export、PyAV、Qt或GPU。
+- `movix.compiler`：只依赖core和标准库；生成合法的第一代唯一Sequence及graph/settings，不持有节目真相，不自行发明unsupported专业语义。
+- `movix.editing`：只依赖core和标准库；拥有统一Project transaction/history语义，不依赖Program evaluator、Qt或backend。
+- 建议新增明确领域包 `movix.program`：只依赖core和标准库；拥有跨Preview/Export的只读Program Semantic Evaluation及平台无关能力需求，不拥有consumer preflight。
+- `movix.app`的Program Monitor coordination可以依赖core、program和media纯端口；拥有realtime transport/scheduling、realtime preflight与前台投影，不拥有节目解释。
+- `movix.export`可以依赖core、program和media公开纯能力；拥有freeze、offline preflight/scheduling、job、发布与report，不重解释graph/settings。
+- `movix.media`继续拥有physical observation、binding选择、decode/resample等纯值或后端；它不拥有Program，也不反向依赖program。具体媒体/backend事实由consumer adapter转换后进入preflight，不进入semantic evaluator。
+- renderer/backend是叶子消费者，可以依赖program语义与media/platform库；program不反向依赖任何renderer。
+- UI/ViewModel只消费Core/Program/runtime的不可变投影并发送intent；Qt不得持有Sequence、ProgramSettings、history、evaluation或renderer truth。
+
+### 9.3 为什么新增 `movix.program`
+
+Program Semantic Evaluation同时跨越video、audio、Canvas、color、effects和text，并被Preview与Export共同消费。继续放在`movix.app`会让Export依赖app或复制语义；继续放在`movix.export`会让Program Monitor依赖Delivery；全部塞进core会扩大Core责任并诱使媒体/render依赖污染core。
+
+明确的`movix.program`解决“谁拥有共享只读节目解释”这一长期owner问题。它不是`utils.py`、`helpers.py`或杂项容器，也不预建renderer/plugin万能接口。若未来仅有少量函数，模块仍以领域责任而不是代码量成立。
+
+本批不建议同时新建公共`movix.render`。renderer API、共享GPU/CPU执行图和第三方库尚未形成Contract；当前应把backend保持为program语义的叶子消费者，等出现稳定跨Preview/Export执行owner后再独立评审。
+
+## 10. Program Monitor、Export 与 Source Monitor
+
+### 10.1 Program Monitor
+
+Program Monitor：
+
+- 观察当前标签唯一Sequence在当前Program position/range的evaluation；
+- 拥有play/pause/seek/frame step、realtime scheduling、foreground audio device、fresh/held/degraded/error投影；
+- 可以请求逐时刻或有界窗口evaluation并使用派生cache；
+- 对共享节目语义和能力需求执行realtime preflight；媒体/backend能力不足时明确阻塞或呈现已授权的monitor-only状态，不改写节目；
+- 只把monitor-only zoom/overlay/bypass/scope偏好应用于显示，不改变evaluation的节目真相；
+- 不直接遍历Track选择visible Clip，不自行重建mix/color/effects/text。
+
+### 10.2 Export
+
+Export：
+
+- start时冻结origin tab、Project snapshot/revision、exact Sequence、ProgramSettings、节目range、媒体revision要求与delivery request；
+- 使用与Program Monitor相同的Program Semantic Evaluation Contract解释节目；
+- 对同一节目语义和能力需求执行独立offline preflight，并拥有离线分段/帧sample调度、encode/mux、目标/覆盖、原子publication、job/report；
+- 后续编辑不改变active job；旧语义retry与当前Project新任务保持可区分；
+- 不把Export preset、codec、target或renderer默认值反写Sequence。
+
+共享semantic evaluation不要求Preview与Export共享同一worker、cache实例、renderer、provider或性能策略。必须相同的是节目语义、时间边界和平台无关能力需求；realtime/offline preflight结果可以因实际能力不同而不同，但都必须显式、可解释且不得修改节目内容。
+
+### 10.3 Source Monitor
+
+Source Monitor不消费Sequence Program Semantic Evaluation，因为它回答的是“这条Asset/Stream在source time是什么”，不是“当前节目在Program time是什么”。它拥有独立source position/range/transport及unverified受限观察，不读取ProgramSettings、Track层级、Program mix、effects stack、主要Caption或Export范围。
+
+Source与Program可以共享：
+
+- 严格binding和媒体revision观察；
+- decoder、source-time/PTS/sample mapping primitive；
+- display transform、受控input color interpretation；
+- audio/video device/backend能力；
+- 按准确Asset/Stream/revision/time区分的可重建cache。
+
+它们不共享Sequence truth、Program playhead、Program range、Track选择、mix、Canvas、Program color/effects/text或history。
+
+## 11. 当前成果的复用、降级、改 owner 与替代
+
+| 当前成果 | 长期处理 | 说明 |
+| --- | --- | --- |
+| `Time` / `FrameRate` / `TimeRange` | 直接复用 | 继续是Sequence/Program精确时间基础，不引入float工程时间 |
+| Project/Timeline/Track/Clip/AVClipLink | graph语义直接复用并纳入Sequence排他1:1所有权 | Track/Clip仍只有一份；同一可变graph不得归属多个Sequence；Project/Timeline公开演进需后继Contract |
+| Clip trim/placement、Track顺序、audio/text/cut及未来对象effect | 统一归入Timeline graph或graph-owned领域对象 | 当前已有精确时间/Track/TextClip/A/V link直接复用；transition、title/caption、mask/keyframe等按未来领域Contract扩展同一graph，不进入ProgramSettings杂项 |
+| binding、presentation offset、display transform、exact source mapping | 直接复用 | v0.2迁移必须无损保留；供evaluation依赖和backend执行 |
+| `resolve_video_at()` | 降为Core低层time/layer primitive与首个闭环hard-cut测试向量 | 可被初始evaluator内部复用；`visible`不再代表完整Program上限 |
+| `resolve_preview_audio_at()` / audio sample mapping | 选择政策降为首个闭环受支持program policy；exact grid/phase primitive继续复用 | linked original audio不是专业mix上限；sample/PTS仍由media/backend执行 |
+| `TimelineEditSession` / EditHistory | 复用command原子性、cursor/branch/conflict向量；owner正式替代为Project级统一history | 类可替换；timeline_id仍是graph操作identity，不是history scope上限 |
+| `DocumentSession` snapshot/dirty/project_revision/save | 复用完整baseline、revision、stale与publication向量；长期放入per-tab Project Session | 当前单active类可替换，Workspace不拥有Program truth |
+| Simple Plan Compiler | 复用单graph生成基础；演进为生成一个合法Sequence | Compiler只产生Core Project，不成为AI/Program真相 |
+| `AVPreviewCoordinator` | 复用transport、generation/epoch、buffer/sync、stale/close向量；Program解析改由semantic evaluator，媒体/backend检查改由realtime preflight/adapter | coordinator/class可替换；不再直接定义节目选择或共享支持性上限 |
+| `ExportPlan` / ExportCoordinator | 复用immutable freeze、grid、partition、revision、job/cancel/retry/publication向量；计划构造改为消费semantic evaluation并执行offline preflight | ExportPlan v0.1继续是当前Contract，vNext另建Contract；不能因provider差异改写节目 |
+| PyAV Preview/Export backend | 保留为decode/resample/render/encode/I/O primitive和capability observation来源 | consumer adapter转换其能力供preflight；不进入Core/program，不决定Program语义；第三方库选择仍服从独立评审 |
+| private session-only Canvas foundation | 目标上正式替代；只复用strict semantic intent、session stale和UI测试思想 | 不能迁入Project truth、不能继续作为ProgramSettings owner，不修改其历史Contract |
+| 现有Preview/Export一致性测试 | 拆为共同hard-cut semantic向量与consumer preflight/adapter向量 | 保留top-visible、linked audio、gap、半开边界、freeze和失败原子性；新增“相同语义/需求、不同能力可得不同显式preflight结果”证据 |
+
+## 12. Project JSON vNext 概念边界与 v0.2 迁移输入
+
+### 12.1 vNext 需要承载的概念边界
+
+后继Project JSON版本至少需要能无损表达：
+
+- Project拥有的稳定Sequence identity及第一代唯一Sequence不变量；
+- Sequence与exactly one Timeline/Track/Clip graph的排他所有权关联，以及同一可变graph在Project内最多一个Sequence owner的不变量；
+- Sequence-owned ProgramSettings各概念族；
+- 未来已经通过Contract的节目级effects/text/audio/color声明及其owner关系，能区分Sequence-global根设置与graph-owned时间/对象语义；
+- 所有现有Asset/Stream/binding/display transform/A/V link/精确Time与Track/Clip内容；
+- 对未知或不支持持久内容的保留/阻塞政策。
+
+本文不定义字段、schema字符串、版本号、规范顺序、默认值、ID生成或迁移算法。
+
+Project JSON仍不得保存：
+
+- editing history/cursor、dirty、saved baseline或Project revision；
+- per-tab Runtime、selection、playhead、Source/Program transport；
+- monitor-only preference、Preview frame、scope、decoder/device；
+- Program Semantic Evaluation、consumer preflight结果、renderer指令、cache/proxy；
+- Export/AI job、progress、candidate或receipt。
+
+### 12.2 v0.2 作为迁移输入
+
+迁移必须把v0.2视为完整、合法、不可静默损失的输入，而不是“只有main Timeline有价值”的旧文件：
+
+- 保留全部Timeline/Track/Clip、实体identity、精确Time、edit rate、metadata、binding、presentation offset、display transform与A/V link；
+- 不从数组位置、名称、唯一性、URI、Stream ID或相似画面推断Sequence、binding或link；
+- `main_timeline_id`只能作为显式迁移证据之一，不能授权删除其他Timeline；
+- 若所有现有Timeline不能被目标模型无损交代，迁移必须阻止写回并保持源文件不变；不能用“第一代只有一个Sequence”作为丢内容理由；
+- 迁移后ProgramSettings的初始语义必须由后继Contract显式决定，不能从当前Export preset、窗口、Canvas session或媒体metadata猜测；
+- 迁移完成后再保存才写目标格式；加载或检测本身不自动覆盖v0.2源文件。
+
+首个产品闭环的JSON Migration子批次可只接受能够证明为单一有效节目graph的v0.2 fixture。含多个Timeline或语义歧义的合法v0.2 Project必须明确报告“不在该子批次迁移能力内”并保留原文件，直至Project JSON Migration Contract给出无损政策；这比静默取main Timeline更符合产品不变量。
+
+## 13. 概念归属矩阵
+
+| 概念 | 唯一 owner | 持久化 | history / dirty | revision owner | Program Monitor / Export消费 | Qt能否持有真相 |
+| --- | --- | --- | --- | --- | --- | --- |
+| Core Project | 每标签Core Project | 是 | 所有规范mutation影响dirty并进入统一history | per-tab Project Session的Project revision | 两者只读冻结/观察 | 否 |
+| Sequence | Core Project内Sequence聚合；通过引用排他拥有graph | 是 | identity/关联/设置变化为Project事务 | 同一Project revision，无独立current revision | 两者必须携带exact Sequence identity | 否 |
+| Timeline/Track/Clip graph | exactly one Sequence的排他Core所有物；同一可变graph最多一个owner | 是 | trim/placement/Track、audio/text/cut及对象effect等mutation进入统一Project history | 同一Project revision | semantic evaluator读取，消费者不直接各自遍历 | 否 |
+| ProgramSettings | Sequence聚合；仅Sequence-global根设置 | 是 | 修改一次一个Project事务并dirty | 同一Project revision | semantic evaluator统一解释；Export冻结 | 否 |
+| Project-level history | per-tab Project Session生命周期；语义由`movix.editing`拥有 | 否 | 自身就是唯一线性历史；Save不截断 | history cursor由history owner；Project revision由Project Session | Undo/Redo后两者重新evaluation | 否 |
+| per-tab Project Runtime | 每标签稳定Project Runtime | 否 | 否 | runtime generation自身；不替代Project revision | 保存Monitor/任务协调外键与freshness | 否，Qt只投影 |
+| Source Monitor | per-tab Source Monitor runtime | 否 | 浏览/range本身否 | source request/generation + media revision | 不消费Program；Export不读取其状态 | 否 |
+| Program Monitor | per-tab Program Monitor runtime及coordination | 否 | monitor-only状态否 | monitor generation；引用Project revision | realtime消费同一semantics/requirements并拥有realtime preflight | 否 |
+| Export request/job | origin tab的Export coordination；并发由Workspace全局仲裁 | job/report按Delivery政策，非Project JSON | 否，不反写Project | job identity/frozen request revision | 离线消费同一semantics/requirements并拥有offline preflight | 否 |
+| Program semantic evaluator | `movix.program`领域服务 | 否 | 否、只读 | 无可写revision；结果绑定输入revision | 生产共享平台无关节目语义与能力需求，不执行preflight | 否 |
+| Consumer preflight / adapters | Program Monitor或Export各自coordination；共同证据语义由后继Contract约束 | 否 | 否 | consumer request/generation或frozen job revision | 结合media/backend事实产生各自显式执行结果，不改节目 | 否 |
+| renderer/backend | Preview或Export叶子执行owner | 否 | 否 | request/job generation | preflight通过后执行semantics，不重解释 | 否 |
+| cache | 对应派生数据/cache manager | 否 | 否 | cache generation/key；不拥有Project revision | 只提供fresh可重建加速 | 否 |
+| Qt View | `movix.ui.qt` composition leaf | 只保存应用/UI设置，不保存Program | 否 | 无业务revision | 显示state并发送intent | **不能** |
+
+## 14. 首个 Sequence / Program 产品闭环（建议，不授权）
+
+第一阶段目标不再表述为一个可无限扩张的“第一批实现”，而是一个用户可验证的首个Sequence/Program产品闭环。闭环完成时，用户在真实产品路径创建/打开一个工程、编辑同一标准Timeline、修改持久节目设置、保存重开、Program Monitor查看并从同一节目语义启动Export；任何未支持或consumer能力不足均明确报告。
+
+该闭环必须拆成以下五个有顺序依赖、但各自拥有Contract/实现范围、自动测试和完成证据的子批次。任何子批次均需战略总对话单独授权和验收；本文不授权开始其中任一项。
+
+### 14.1 五个独立可验收子批次
+
+| 子批次 | 受控目标 | 独立验收证据 | 不得偷带 |
+| --- | --- | --- | --- |
+| 1. Model / History | 建立每Project唯一Sequence、排他1:1 graph ownership、Sequence-global ProgramSettings最小语义；Canvas/edit rate及现有Timeline mutation进入同一Project history/dirty/revision | Core合法性、graph owner排他、AI/手动同边界、settings与Timeline edit交错Undo/Redo、失败/no-op/stale原子测试 | JSON字段、evaluator、backend、Qt产品接线、多Sequence |
+| 2. JSON Migration | 定义并实现目标持久边界、Save/Reopen及v0.2受控迁移；单一可证明graph无损迁移，歧义/多Timeline安全阻塞 | identity/graph/settings round trip、全部精确Time/binding/display transform/A/V link保留、源文件不被失败迁移覆盖 | 猜测多Timeline归属、静默删除、顺带定义Program DTO |
+| 3. Program Semantic Evaluation | 建立纯`movix.program`求值，只支持当前hard-cut video、linked original audio、gap、精确时间、display transform与首个闭环Canvas，并声明共同能力需求 | 平台无关fixture证明Preview/Export输入得到相同semantics/requirements；非法或unknown graph语义明确拒绝；无Qt/PyAV/media backend依赖 | media readiness、provider选择、decode/render、consumer preflight |
+| 4. Consumer Preflight / Adapters | Program Monitor和Export分别把media/backend观察适配到realtime/offline preflight，并把当前resolver/PyAV/Export primitives接到共同semantics | 相同节目语义与能力需求下，能力相同结论一致；能力不同时允许不同显式preflight结果但语义不变；freeze/stale/failure证据 | QWidget产品布局、完整renderer、静默降级或consumer私有节目解释 |
+| 5. 产品接线 / 验收 | 在真实产品入口把Project Session、Timeline intent、Program Monitor和Export接成最小可见闭环，执行自动回归与针对性人工验收 | 新建/打开、Timeline编辑、Canvas/edit rate修改、Undo/Redo、Save/Reopen、Program显示、Export冻结及错误gate的产品路径证据；Qt smoke检查无traceback | 借机实现完整Workspace、多Sequence、P1/P2专业能力、release或AI产品入口 |
+
+子批次5可以依赖另行接受并实现的Workspace/composition前置，但不得以“产品接线”为名补做完整Workspace架构。若前置尚未就绪，应明确等待，不能以临时窗口冒充真实产品验收。
+
+### 14.2 闭环完成条件
+
+只有五个子批次全部独立验收后，才可以宣称首个Sequence/Program产品闭环完成：
+
+1. 新Project拥有持久Sequence、排他graph owner和ProgramSettings，保存重开不变。
+2. 标准Timeline结构与ProgramSettings mutation共享统一history、dirty和Project revision。
+3. Program Monitor与Export消费同一semantic evaluation及能力需求。
+4. realtime/offline能力差异只产生显式preflight差异，不改变节目内容。
+5. 用户能在真实产品路径完成编辑、监看、冻结导出和错误处理；自动测试不能替代最终UI smoke。
+
+### 14.3 明确不包含
+
+- 多Sequence、Sequence selector、nested Sequence或隐藏current Sequence；
+- P1/P2 effects/keyframes、专业mix、grading、titles/captions完整模型或执行；
+- 完整GPU renderer、节点/render graph、proxy/cache系统；
+- AI产品入口、候选UI或provider；
+- 完整Workspace Qt composition、旧E/E2b2d2c3f1或旧v0.12.3接线；子批次5只消费另行接受并实现的真实产品composition前置；
+- Release/Packaging、Interchange / Extensibility或`OPEN-041`；
+- 未经Contract审核的公开API、schema、字段或错误码。
+
+## 15. 架构验收场景
+
+后继Contract与实现至少应能把以下场景转成可执行证据：
+
+1. 新工程具有一个明确、持久的Sequence和ProgramSettings；Sequence排他拥有exactly one graph，无session current Sequence selector。
+2. 修改Canvas或其他节目设置造成同一工程dirty，并形成一个Project history事务。
+3. Undo/Redo节目设置后，Program Monitor与新Export对当前Project同步变化。
+4. Timeline edit与ProgramSettings修改按成功顺序进入同一线性history。
+5. 尝试让两个Sequence引用同一可变graph或让一个Sequence拥有两个graph时，Project合法性明确拒绝；未来nested/multicam不会绕过此约束。
+6. 视频拆分、source trim、Program位置和Track移动，以及audio/text/cut或对象effect mutation都落在同一graph/history；ProgramSettings中没有这些对象的副本。
+7. 保存重开后Sequence identity、排他graph关联、Timeline内容和ProgramSettings恢复，history为空且工程clean。
+8. Program Monitor与Export对同一hard-cut fixture得到相同Canvas、视频选择、音频节目、半开时间边界和平台无关能力需求。
+9. 对同一semantic evaluation，realtime backend能力不足而offline backend满足时，Program Monitor preflight明确阻塞、Export preflight可以通过；两端的节目语义和能力需求保持相同。
+10. Export provider不满足要求而realtime renderer满足时，Export明确阻塞且不删除effect/audio/text或改变Canvas；Program Monitor可继续消费原节目。
+11. Export启动后继续编辑、Undo/Redo或Save不改变已冻结任务；按当前工程需要新建任务。
+12. Source Monitor的range/transport不修改Sequence ProgramSettings或Program playhead。
+13. Program Monitor的zoom、overlay、bypass、scope布局或其他monitor-only偏好不进入Project JSON，也不改semantic evaluation。
+14. A/B工程标签具有独立Sequence、history、Project revision、Program runtime与Export归属；切换不改写任一节目。
+15. 缺失或不可信颜色/媒体信息时，semantic evaluator仍产生同一节目语义和依赖需求；Source可按产品规则受限查看，而可靠Program/Export分别通过preflight阻塞或要求已授权确认。
+16. 未来加入effects、titles、captions或audio mix时，扩展同一graph与semantic evaluation，不新建第二套Preview/Export节目求值；consumer只扩展preflight/adapter能力证据。
+17. v0.2迁移不会丢失任何Track/Clip、精确Time、binding、display transform或A/V link；不能无损处理时阻止写回。
+18. QWidget、Preview panel、ExportPanel或QGraphicsItem销毁重建不改变Sequence/Program真相；Core、Compiler、editing与Program语义层没有Qt/PyAV/GPU反向依赖，renderer失败不修改Project/history/dirty。
+
+## 16. 后继 Contract、ADR 与实施顺序
+
+### 16.1 必需后继 Contract
+
+建议按依赖顺序独立审核：
+
+1. **Sequence / Program Model Contract**：固定Sequence/ProgramSettings公开行为、唯一Sequence不变量、排他1:1 graph ownership、标准Timeline graph内容归属、合法性和mutation目标；不混入JSON字段。
+2. **Project-level Unified History Contract**：固定跨Timeline/settings/media/AI事务、cursor/branch/no-op/failure、dirty/revision与stale交接；与Model Contract共同构成子批次1，但仍各自拥有详细领域责任。
+3. **Project JSON Migration Contract**：固定v0.2输入分类、无损迁移、歧义阻塞、保存方向及未知内容政策。
+4. **Program Semantic Evaluation Contract**：固定纯Project/Sequence输入、节目语义、能力需求、时间/range、revision correlation和平台无关测试向量；明确排除media/backend preflight。
+5. **Consumer Preflight / Adapters Contract**：固定共同能力需求和media/backend观察如何进入realtime/offline preflight、允许的结果差异及不得改写节目规则；不定义具体PyAV/Qt对象。
+6. **Monitoring Contract**：在semantic evaluation与preflight边界稳定后固定Source/Program transport、monitor-only状态、realtime调度、错误与多标签runtime。
+7. **ExportPlan vNext Contract**：改为冻结Sequence/program semantics、capability requirements与Delivery request，并执行offline preflight，继承当前grid/revision/job/publication证据。
+
+子批次5“产品接线/验收”通常不需要新的长期领域Contract；它应依据上述已接受Contract、Workspace/composition前置及一份范围明确的实施计划完成真实产品接线和人工验收。若接线中发现新的长期owner问题，必须返回Architecture/ADR审核，不能埋入Qt adapter。
+
+这些Contract不得把Markdown API Map当运行时manifest，也不得在实现完成前把计划名称加入当前公共导入面。
+
+### 16.2 ADR 与Architecture分工
+
+- ADR-0004记录不可逆的聚合与owner选择：方案B、排他1:1 graph ownership、ProgramSettings只拥有Sequence-global根、共享semantic evaluator由独立平台无关`movix.program`拥有、consumer preflight不得改写节目。
+- 本Architecture记录当前事实、标准Timeline结构、设置分类、semantic/preflight数据流、模块边界、迁移约束、首个产品闭环拆批和验收场景。
+- 未来Contract拥有具体类型、字段、状态、错误、revision、continuation与行为矩阵。
+- Project JSON字段/schema/迁移算法只属于格式与迁移Contract。
+- renderer/GPU/audio DSP/font/第三方库只有形成长期不可逆选择时才另建ADR；本批不提前选择。
+
+## 17. 当前有意差距、风险与战略审核门
+
+### 17.1 当前代码与目标架构的有意差距
+
+- Core没有Sequence或ProgramSettings，也没有“同一可变graph最多一个Sequence owner”的合法性；Timeline自身持有edit rate，Project JSON v0.2没有持久Program设置。
+- `Project.timelines/main_timeline_id`仍是当前技术模型；DocumentSession仍只激活main Timeline并拥有一个TimelineEditSession。
+- 当前history只覆盖有限Timeline edit；非history Project mutation虽能dirty/revision，但没有统一历史事务。
+- Preview/Export仍分别直接读取当前有限resolver，并把节目选择、媒体条件和backend能力混在各自路径；没有`movix.program`、共享Program Semantic Evaluation或分离的consumer preflight边界。
+- Canvas仍是private session-only foundation；Program Monitor没有持久Canvas/Color/Mix/Effects/Text语义。
+- AVPreviewCoordinator、ExportPlan与PyAV backend继续按现有Contract运行；本文未修改它们。
+
+这些差距是后继设计和实现工作，不是当前Contract错误，也不能通过静默改文档状态掩盖。
+
+### 17.2 未决风险
+
+- 合法v0.2 Project可以含多个Timeline，而第一代只允许一个Product Sequence；无损迁移表示、排他owner建立和用户恢复路径必须由迁移Contract明确，JSON Migration子批次不能猜。
+- 排他1:1 graph ownership必须同时约束Core合法性、history mutation和JSON加载；只在某一层检查会留下alias或双写入口。未来nested/multicam需求可能触发新owner模型评审，但不能提前弱化当前约束。
+- ProgramSettings与graph-owned对象的分界会随effects/audio/text领域增长；若把有时间或对象归属的数据提升成global设置，会形成新的双重真相。
+- edit rate从Timeline技术字段迁到ProgramSettings唯一owner时，过渡表示可能产生双写风险；必须以单一mutation与严格一致性gate处理。
+- 统一Project history会覆盖Media、Timeline、ProgramSettings及未来专业对象，事务快照粒度、冲突检测和内存成本需要Contract与性能证据。
+- Program Semantic Evaluation跨video/audio/color/effects/text增长后可能需要增量求值；性能优化不得让Preview/Export语义分叉。
+- realtime/offline preflight各有owner，存在能力词汇、媒体观察和错误政策漂移风险；共同capability requirements和跨consumer向量必须防止“同名能力、不同含义”。
+- 当前top-visible + linked original audio测试只覆盖首个闭环硬切，不证明未来compositing/mix正确。
+- 字体、DSP、GPU和color执行能力仍未选择；缺少可靠backend时相应consumer preflight必须阻塞，可能暂时缩小可监看或可交付fixture，但不能静默降级语义。
+- 五个子批次跨Core、JSON、program、consumer和真实产品接线；任何一批未独立验收都不能用后续集成结果倒推其完成，Workspace/composition前置延迟也可能阻塞最终产品闭环。
+
+### 17.3 已接受状态与下一战略门
+
+本文与ADR-0004已于2026-07-27经战略总对话审核接受。接受范围仅限Architecture与ADR决定，**实施授权仍为无**：
+
+- 不得据此开始Core、Compiler、editing、app、export、Qt、测试或API Map修改；
+- 不得开始Project JSON Migration、Program Semantic Evaluation、Consumer Preflight/Adapters、Monitoring或产品接线；
+- 不得恢复旧E/E2b2d2c3f1或旧v0.12.3接线。
+
+下一战略门是首个产品闭环的 **子批次1：Model / History Contract**。该门只允许在后续明确授权后设计Sequence / Program Model与Project-level Unified History Contract；Contract接受前仍不授权代码、测试或实现。其余四个子批次继续等待各自前置与独立授权。
