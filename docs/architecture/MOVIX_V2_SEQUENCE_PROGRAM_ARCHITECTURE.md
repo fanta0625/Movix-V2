@@ -3,7 +3,7 @@
 ## 1. 文档状态、范围与真实来源
 
 - 架构版本：`movix.sequence-program.v0.1`。
-- 状态：**Accepted；2026-07-27经战略总对话审核接受，2026-07-28由`DEC-PROJECT-EDIT-001`修订编辑迁移路线。**
+- 状态：**Accepted；2026-07-27经战略总对话审核接受，2026-07-28由`DEC-PROJECT-EDIT-001`修订编辑迁移路线，2026-07-29的AUTH-NPE-D1-001增量由`REVIEW-NPE-D1-002`接受。**
 - 实施授权：无。接受本文只锁定长期Architecture边界，不授权Contract、代码、测试或产品接线。
 - 相关 ADR：[`ADR-0004`](../adr/0004-sequence-aggregate-and-shared-program-evaluation-ownership.md)，已于2026-07-27经战略总对话审核接受，实施授权同为无。
 - 已接受前置：[`Workspace 与 Composition 长期架构`](MOVIX_V2_WORKSPACE_COMPOSITION_ARCHITECTURE.md)、[`ADR-0003`](../adr/0003-workspace-per-tab-session-and-composition-ownership.md) 与 [`Workspace Lifecycle / Command Delegation`](../app/WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md)。
@@ -650,6 +650,38 @@ Project JSON仍不得保存：
 - 旧`TimelineEditSession`、`EditHistory`及仅服务其独立command stack的实现，在调用方迁移和引用扫描完成后删除；删除不是另建兼容期的理由；
 - Project JSON vNext尚未覆盖Sequence/ProgramSettings前，不得把当前v0.2 snapshot冒充新Project Session的完整持久baseline；原生API发布、JSON迁移、调用方切换与旧代码删除必须在设计中声明前置和原子切换点。
 
+#### 16.3.1 AUTH-NPE-D1-001 owner与依赖裁决
+
+2026-07-29的AUTH-NPE-D1-001设计选择`ProjectSession`唯一owner加`ProjectEditSession`能力façade：
+
+```text
+Workspace / per-tab lifecycle owner
+        -> movix.app.project_session.ProjectSession
+               ├── one atomic published Project/session state
+               ├── Project/history/revision/baseline/dirty/path
+               └── editing -> movix.editing.ProjectEditSession Protocol
+                                  -> owner-internal commit port
+```
+
+façade只能由`ProjectSession.editing`取得，不能直接构造，也不能保存独立Project/history/revision或terminal observation。公开operation是move/trim/delete/split/完整ProgramSettings replace等typed intent；exact before/after、linked closure、raw transaction/change和完整history entry保持editing owner-internal。公开history只观察cursor、can undo/redo及相邻entry metadata。关闭/替换后的旧ProjectSession owner保留不可推进的terminal editing observation，使旧façade的typed stale result仍携带非空旧session observation；façade只经owner port读取，不形成第二state container。准确签名、状态矩阵、迁移删除清单与后继未决项由[Project-level Unified History §5.3、§13.2–§13.9](../editing/PROJECT_UNIFIED_HISTORY_V0_1.md)拥有，本文不重复字段。
+
+依赖和公开停止线固定为：
+
+```text
+private M/H foundation（已接受）
+    -> private native editing façade foundation
+    -> target Project / JSON / complete snapshot Contract
+    -> target Project + JSON Migration implementation
+    -> ProjectSession / Workspace lifecycle Contract
+    -> private ProjectSession lifecycle owner test seam
+    -> test-only internal caller composition（不注册产品路径）
+    -> one atomic public/caller cutover and legacy removal
+```
+
+Project JSON Migration前可以实现并审核private native foundation，但不能形成package-public API：公共调用方尚无不暴露`LegacyV02SequenceProgramCandidate`、不猜`main_timeline_id`/`Timeline.edit_rate`且能完成真实Save/Open的取得路径。后续private ProjectSession与caller preparation也只能由测试显式装配，不得注册产品factory、bootstrap、composition、example或Qt产品入口，不得设置runtime selector/feature flag，也不得形成产品可达的新旧路线。私有准备批保持当前API数量与API Map不变；**唯一公共及产品可达切换只在最终atomic cutover发生**，该批必须同批公开新名称、迁移Document/session、Router、CommandStateCoordinator、TimelineEditCoordinator、runtime bundle/provider、bootstrap、composition、Qt和example，并删除旧Timeline owner/public入口。不存在schema分流、exception fallback、双constructor、per-tab新旧混用或deprecation双栈期。
+
+Save不是editing transaction。它在ProjectSession/Workspace已接受publication transaction内更新完整baseline、path/source和必要registry observation；history与Project revision不变，但published state identity及真实变化要求的session/tab/workspace revision刷新。Save前prepared edit因此stale，不能在Save后提交旧base。
+
 该修订不改变Sequence排他1:1 graph ownership、ProgramSettings owner、unified history语义、Program Semantic Evaluation或consumer preflight决定，也不撤销M1–M3/H1–H3已接受实现。
 
 ## 17. 当前有意差距、风险与战略审核门
@@ -686,4 +718,4 @@ Project JSON仍不得保存：
 - 不得开始Project JSON Migration、Program Semantic Evaluation、Consumer Preflight/Adapters、Monitoring或产品接线；
 - 不得恢复旧E/E2b2d2c3f1或旧v0.12.3接线。
 
-M1–M3/H1–H3已分别通过战略审核；`AUTH-H4-001`已在产生任何提交前撤回，compatibility adapter不再是候选路线。`AUTH-NPE-D1-001`（白话：只设计原生Project编辑API与直接迁移路线，不写代码）现只授权冻结目标公共入口、调用方切换、Project JSON前置、原子cutover与旧代码删除条件；设计接受后再分别授权实现。Project JSON Migration、Program Semantic Evaluation及其余子批次继续等待各自前置与独立授权。
+M1–M3/H1–H3已分别通过战略审核；`AUTH-H4-001`已在产生任何提交前撤回，compatibility adapter不再是候选路线。`AUTH-NPE-D1-001`已于2026-07-29形成§16.3.1及Unified History对应章节的设计，`REVIEW-NPE-D1-001`要求的契约返修已由`REVIEW-NPE-D1-002`接受。该接受没有代码、测试、schema、真实调用方或Qt实现授权；下一战略门是是否单独授权NPE-I1 private native foundation。Project JSON Migration、test-only private ProjectSession/caller preparation和atomic cutover仍须分别授权。Program Semantic Evaluation及其余子批次继续等待各自前置与独立授权。

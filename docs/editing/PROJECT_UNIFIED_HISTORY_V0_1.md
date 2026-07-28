@@ -5,7 +5,7 @@
 - 契约版本：`movix.project_unified_history.v0.1`。
 - 状态：**Accepted；2026-07-27经战略总对话审核接受。**
 - 日期：2026-07-27。
-- 实施状态：**H1–H3私有实现均已通过战略审核；AUTH-H3-001范围内的私有per-tab Project Session test seam最终由REVIEW-H3-002于2026-07-28接受。** H3接受范围包括私有per-tab owner、单一原子published editing state、H2的`prepare_project_execute/undo/redo`组合、preliminary exact guard、锁外candidate隔离与immutable snapshot、锁内重复final guard/single-use消费/state引用替换、post-commit best-effort observer、完整snapshot/baseline/dirty、纯内存Save/Reopen模拟，以及alias与多session隔离。REVIEW-H3-001是修复前的`Changes Required`裁决，最终接受裁决是REVIEW-H3-002。H3不进入包级公共API，不接真实storage、JSON、DocumentSession、TimelineEditSession、Workspace、Qt或产品路径。2026-07-28的`DEC-PROJECT-EDIT-001`已撤回未提交的`AUTH-H4-001` compatibility adapter路线，改为原生Project编辑API与真实调用方直接迁移；该修订不撤销H1–H3。
+- 实施状态：**H1–H3私有实现均已通过战略审核；AUTH-H3-001范围内的私有per-tab Project Session test seam最终由REVIEW-H3-002于2026-07-28接受。** H3接受范围包括私有per-tab owner、单一原子published editing state、H2的`prepare_project_execute/undo/redo`组合、preliminary exact guard、锁外candidate隔离与immutable snapshot、锁内重复final guard/single-use消费/state引用替换、post-commit best-effort observer、完整snapshot/baseline/dirty、纯内存Save/Reopen模拟，以及alias与多session隔离。REVIEW-H3-001是修复前的`Changes Required`裁决，最终接受裁决是REVIEW-H3-002。H3不进入包级公共API，不接真实storage、JSON、DocumentSession、TimelineEditSession、Workspace、Qt或产品路径。2026-07-28的`DEC-PROJECT-EDIT-001`已撤回未提交的`AUTH-H4-001` compatibility adapter路线，改为原生Project编辑API与真实调用方直接迁移；该修订不撤销H1–H3。**AUTH-NPE-D1-001已于2026-07-29形成本文§5.3、§13.2–§13.9的设计，`REVIEW-NPE-D1-001`要求的契约返修已由`REVIEW-NPE-D1-002`接受；没有授权或实施代码。**
 - 领域owner：`movix.editing`拥有平台无关Project mutation transaction、回放与单一线性history语义，只依赖`movix.core`和标准库。
 - 实例生命周期owner：每标签Project Session拥有history实例、完整saved baseline、dirty、Project revision、Save/Reopen与session stale接受域。
 - Model交接：[Sequence / Program Model v0.1](../core/SEQUENCE_PROGRAM_MODEL_V0_1.md)拥有Project/Sequence/ProgramSettings/graph领域值、合法性与候选替换；本文不重复定义模型字段或graph ownership。
@@ -151,37 +151,47 @@ committed_to_revision
 
 revision字段是历史相关性证据，不是undo时要恢复的revision值。undo/redo后Project revision继续向前推进。
 
-### 5.3 候选API可见性
+### 5.3 AUTH-NPE-D1-001 公共候选与可见性裁决
 
-未来package-public候选，不是当前实现：
+本节是2026-07-29形成、经`REVIEW-NPE-D1-001`要求返修并由`REVIEW-NPE-D1-002`接受的原生API设计，不是当前公共API登记。设计选择为：
 
 ```text
-ProjectEditSession
-ProjectEditResult
-ProjectEditStatus
-ProjectEditingError
-ProjectEditingErrorCode
-ProjectHistoryState
-ProjectHistoryEntry
-ProjectMutationOrigin
+movix.app.project_session.ProjectSession
+        └── editing: movix.editing.ProjectEditSession
 ```
 
-owner-internal/test seam候选，不进入package根/API Map：
+`ProjectSession`是每标签唯一published state与commit owner；`ProjectEditSession`是不可直接实例化的公共`Protocol`能力façade，只能从同一个`ProjectSession.editing`取得。owner-internal实现可以保存指向唯一owner commit/observation port的窄引用，但不得保存Project、history、cursor、revision、baseline、dirty、terminal observation或其可独立推进的副本。一个Project Session生命周期内重复读取`editing`必须得到同一个façade identity；新session必须得到新identity。关闭或替换后的旧façade只能从原ProjectSession owner取得稳定terminal editing observation并以typed stale拒绝mutation，不能改投current tab或新session；terminal observation的唯一owner与生命周期见§13.3。
+
+计划package-public的准确候选名称如下；在完整目标Project装配、公共取得路径和真实调用方cutover完成前，它们都不得进入`movix.editing.__all__`、API Map或当前数量：
+
+| 能力族 | 计划公共名称 | owner module | 结论 |
+| --- | --- | --- | --- |
+| façade与相关性 | `ProjectEditSession`, `ProjectEditVersion`, `ProjectEditObservation` | `movix.editing.project_session` | `ProjectEditSession`是Protocol；另外两者是frozen/slotted只读值 |
+| execute request | `ProjectEditRequest`, `ProjectEditOperation` | `movix.editing.project_edits` | request是typed intent集合，不是raw transaction/change；alias是closed union |
+| Timeline intents | `MoveClipEdit`, `TrimClipStartEdit`, `TrimClipEndEdit`, `DeleteClipEdit`, `SplitClipEdit` | `movix.editing.project_edits` | selected Clip ID只是显式目标；linked闭包由editing owner重新解析 |
+| Settings intent | `ReplaceProgramSettingsEdit` | `movix.editing.project_edits` | 携带完整目标`ProgramSettings`，与graph intent可在同一request提交 |
+| typed result/error | `ProjectEditResult`, `ProjectEditStatus`, `ProjectEditingError`, `ProjectEditingErrorCode` | `movix.editing.project_result` | result始终返回owner提供的非空current或terminal只读observation；领域拒绝不靠英文message |
+| history observation | `ProjectHistoryObservation`, `ProjectHistoryItemMetadata`, `ProjectMutationOrigin` | `movix.editing.project_history` | 只公开cursor/capability和相邻Undo/Redo metadata，不公开entry change payload |
+| per-tab唯一owner | `ProjectSession` | `movix.app.project_session` | 由Workspace owner-internal factory创建、计划从`movix.app`导出；调用方无公开constructor，完整lifecycle面在PJM后继批冻结 |
+
+`AVClipLinkSnapshot`、`ClipSnapshot`、`LinkedAVSnapshot`、`PlacedClipSnapshot`当前四个公共纯值没有产品调用方，只有editing内部与测试引用；它们可继续作为owner-internal graph snapshot primitive复用，但在breaking cutover后不再从package公共入口导出。当前21个`movix.editing`公共名称全部按第14节退出，目标公共面只由上表18个原生名称组成。
+
+owner-internal/test seam必须保持私有：
 
 ```text
 ProjectMutationTransaction
-ProjectChange
-TimelineGraphChange
+ProjectChange / ProjectChangeSet
+TimelineGraphChange / TimelineGraphParticipantState
 ProgramSettingsChange
+ProjectHistoryEntry / mutable history state
 CompositeProjectChangeBuilder
 ProjectSemanticSnapshot
-PreparedProjectCommit
-prepare_project_candidate
+PreparedProjectCommit / prepare_project_execute / undo / redo
+LegacyV02SequenceProgramCandidate
+_BoundProjectEditSession / _ProjectEditingCommitPort
 ```
 
-仅架构角色、不承诺同名类型：per-tab published editing state owner、Media mutation adapter、AI Accept adapter、accepted Workspace session/tab revision handoff、完整规范Project snapshot provider。
-
-候选`ProjectEditSession`只能是绑定per-tab Project Session唯一published state与commit port的平台无关能力façade，不是第二个state container。它不得另存或独立推进Project、entries、cursor、baseline、dirty或Project revision；`ProjectHistoryState`也只能是同一次published state读取产生的不可变observation。首批不冻结公开方法的最终Python签名。至少需要`execute(transaction)`、`undo()`、`redo()`和只读history observation，但public DTO是否直接暴露change细节要等实现与未来P1历史面板需求共同审核。
+`ProjectHistoryEntry`与change细节明确不公开。P1历史面板首版只需要相邻Undo/Redo的`name`、`impact_summary`、`origin`、`entry_id`和`transaction_id`；公开完整entries或closed changes会把内部回放表示永久升级为UI契约，当前没有该长期价值。需要历史列表时应先增加分页/窗口化observation Contract，而不是暴露owner的全部entry对象。
 
 owner-internal `PreparedProjectCommit`至少绑定exact `session_id`、opaque base state identity、base Project identity、expected Project revision、单次prepare identity与完整next published editing state。它只能提交一次：跨session、base state已替换、revision stale或成功后的重复应用都必须被最终guard拒绝且无副作用。该类型不包含commit callback、observer、I/O动作或“应用时重新计算”的closure。
 
@@ -320,23 +330,24 @@ Core/Model拒绝、overlap、source bounds、rate alignment、graph owner、媒�
 - 一旦一次原子commit已经成功，不能再报告“取消成功”并倒回；结果必须如实为committed。Close/Exit遇到AI applying时等待明确原子终态的Product规则保持。
 - cancellation不是history entry，也不清理旧redo branch。
 
-### 9.6 目标错误候选
+### 9.6 目标错误词汇
 
-以下是未来`ProjectEditingErrorCode`候选，不是当前enum：
+以下是AUTH-NPE-D1-001冻结的未来公共`ProjectEditingErrorCode`值，不是当前package-public enum：
 
 ```text
 nothing_to_undo
 nothing_to_redo
 session_stale
+session_not_editable
 project_stale
 target_stale
 mutation_conflict
 history_conflict
-invalid_transaction
+invalid_request
 transaction_failed
 ```
 
-`CANCELLED`和`NO_OP`属于typed status，不伪装成错误。Core/Model code通过结构化cause/details保留。
+当前private foundation中的`invalid_transaction`在最终公开前直接改为`invalid_request`，不保留兼容别名。`CANCELLED`和`NO_OP`属于typed status，不伪装成错误。Core/Model code通过结构化cause/details保留。
 
 ## 10. Project revision、Workspace revision交接、dirty、Save与Reopen
 
@@ -424,6 +435,333 @@ is_dirty = current_complete_project_semantics != saved_baseline
 - 当前Project JSON v0.2不含Sequence/ProgramSettings，真实Save/Open与composition切换必须等待或组合已接受的JSON Migration结果，不能从main、Timeline rate、Canvas session或UI状态猜出完整新模型。
 - 下一批先完成原生Project编辑API与直接调用链迁移设计；设计必须冻结公共面、前置依赖、原子cutover、测试迁移和删除条件，接受前不授权实现。
 
+### 13.2 准确签名草案与构造边界
+
+以下签名是AUTH-NPE-D1-001已接受的目标签名设计；代码尚未实现，当前不能从package根导入：
+
+```python
+class ProjectMutationOrigin(str, Enum):
+    MANUAL = "manual"
+    MEDIA = "media"
+    ACCEPTED_AI = "accepted_ai"
+
+@dataclass(frozen=True, slots=True)
+class ProjectEditVersion:
+    session_id: EntityId
+    project_id: EntityId
+    sequence_id: EntityId
+    graph_id: EntityId
+    project_revision: int
+
+@dataclass(frozen=True, slots=True)
+class ProjectHistoryItemMetadata:
+    entry_id: EntityId
+    transaction_id: EntityId
+    name: str
+    impact_summary: tuple[str, ...]
+    origin: ProjectMutationOrigin
+
+@dataclass(frozen=True, slots=True)
+class ProjectHistoryObservation:
+    session_id: EntityId
+    project_id: EntityId
+    sequence_id: EntityId
+    cursor: int
+    entry_count: int
+    can_undo: bool
+    can_redo: bool
+    next_undo: ProjectHistoryItemMetadata | None
+    next_redo: ProjectHistoryItemMetadata | None
+
+@dataclass(frozen=True, slots=True)
+class ProjectEditObservation:
+    version: ProjectEditVersion
+    history: ProjectHistoryObservation
+
+@dataclass(frozen=True, slots=True)
+class MoveClipEdit:
+    clip_id: EntityId
+    new_start: Time
+    target_track_id: EntityId | None = None
+
+@dataclass(frozen=True, slots=True)
+class TrimClipStartEdit:
+    clip_id: EntityId
+    new_start: Time
+
+@dataclass(frozen=True, slots=True)
+class TrimClipEndEdit:
+    clip_id: EntityId
+    new_end: Time
+
+@dataclass(frozen=True, slots=True)
+class DeleteClipEdit:
+    clip_id: EntityId
+
+@dataclass(frozen=True, slots=True)
+class SplitClipEdit:
+    clip_id: EntityId
+    at: Time
+
+@dataclass(frozen=True, slots=True)
+class ReplaceProgramSettingsEdit:
+    program_settings: ProgramSettings
+
+ProjectEditOperation: TypeAlias = (
+    MoveClipEdit
+    | TrimClipStartEdit
+    | TrimClipEndEdit
+    | DeleteClipEdit
+    | SplitClipEdit
+    | ReplaceProgramSettingsEdit
+)
+
+@dataclass(frozen=True, slots=True)
+class ProjectEditRequest:
+    expected: ProjectEditVersion
+    operations: tuple[ProjectEditOperation, ...]
+    name: str
+    impact_summary: tuple[str, ...] = ()
+    origin: ProjectMutationOrigin = ProjectMutationOrigin.MANUAL
+    transaction_id: EntityId | None = None
+
+class ProjectEditSession(Protocol):
+    @property
+    def session_id(self) -> EntityId: ...
+    @property
+    def project_id(self) -> EntityId: ...
+    @property
+    def sequence_id(self) -> EntityId: ...
+    @property
+    def graph_id(self) -> EntityId: ...
+    def observe(self) -> ProjectEditObservation: ...
+    def execute(self, request: ProjectEditRequest) -> ProjectEditResult: ...
+    def undo(self, *, expected: ProjectEditVersion) -> ProjectEditResult: ...
+    def redo(self, *, expected: ProjectEditVersion) -> ProjectEditResult: ...
+```
+
+`ProjectEditSession`没有公开constructor。目标`movix.app.project_session.ProjectSession`是计划加入`movix.app`公共入口的唯一owner类型，但不开放调用方constructor；它只在Workspace/New/Open完成完整目标Project装配后由app owner-internal factory创建，并提供：
+
+```python
+class ProjectSession:
+    @property
+    def editing(self) -> ProjectEditSession: ...
+```
+
+因此取得链固定为`Workspace已发布tab -> 该tab唯一ProjectSession -> ProjectSession.editing`；不得从current tab隐式重定向已取得的引用，也不得由editing包反向查找Workspace。这里有意不命名Workspace的tab/session查询方法或owner-internal factory：已接受Workspace Contract把`ProjectSession`首先定义为owner角色，并要求完整公开面由后继实施审核；在Project JSON Migration与Workspace实现前猜一个工厂名，会把未装配的目标模型提前固化成公共API。`ProjectSession`的完整New/Open/Save/Close构造和`ProjectSessionState`字段必须由后继Workspace/Project Session实施Contract一次冻结。该后继未完成前，不得先公开一个只能接收private `LegacyV02SequenceProgramCandidate`的`ProjectSession` constructor，也不得让公共调用方从`movix.editing`owner module取得`_BoundProjectEditSession`。若战略审核要求现在就冻结Workspace查询方法名，则本设计必须停住等待Workspace successor Contract，不能以当前`DocumentSession`方法代填。
+
+request校验固定为：所有identity非空，revision为非bool非负整数，`operations`是非空有序tuple且只含closed union；`name`去除空白后非空；summary为不可变字符串tuple；`transaction_id=None`时façade在一次execute内生成并在result/history中返回实际opaque identity，非None时只作correlation而不承诺跨调用幂等。wrong Python type/不合法DTO构造直接`TypeError`/`ValueError`；通过DTO后发生的session、stale、Core/Model或事务拒绝统一返回typed result。
+
+### 13.3 result、error与observation状态矩阵
+
+`ProjectEditResult`准确候选字段为：
+
+```python
+class ProjectEditStatus(str, Enum):
+    COMMITTED = "committed"
+    NO_OP = "no_op"
+    CANCELLED = "cancelled"
+    REJECTED = "rejected"
+
+class ProjectEditingErrorCode(str, Enum):
+    NOTHING_TO_UNDO = "nothing_to_undo"
+    NOTHING_TO_REDO = "nothing_to_redo"
+    SESSION_STALE = "session_stale"
+    SESSION_NOT_EDITABLE = "session_not_editable"
+    PROJECT_STALE = "project_stale"
+    TARGET_STALE = "target_stale"
+    MUTATION_CONFLICT = "mutation_conflict"
+    HISTORY_CONFLICT = "history_conflict"
+    INVALID_REQUEST = "invalid_request"
+    TRANSACTION_FAILED = "transaction_failed"
+
+class ProjectEditingError:
+    def __init__(
+        self,
+        code: ProjectEditingErrorCode,
+        message: str,
+        *,
+        details: Mapping[str, JSONValue] | None = None,
+        cause_code: str | None = None,
+        cause_path: str | None = None,
+    ) -> None: ...
+    @property
+    def code(self) -> ProjectEditingErrorCode: ...
+    @property
+    def message(self) -> str: ...
+    @property
+    def details(self) -> Mapping[str, JSONValue]: ...
+    @property
+    def cause_code(self) -> str | None: ...
+    @property
+    def cause_path(self) -> str | None: ...
+
+@dataclass(frozen=True, slots=True)
+class ProjectEditResult:
+    status: ProjectEditStatus
+    observation: ProjectEditObservation
+    transaction_id: EntityId | None = None
+    entry_id: EntityId | None = None
+    error: ProjectEditingError | None = None
+```
+
+`ProjectEditingError`是frozen/slotted不可变错误值，不是通过异常控制正常领域拒绝的Exception。constructor对`details`执行有限JSON校验和递归防御复制，owner-internal保存冻结表示；`details`属性每次返回隔离的防御副本，调用方即使改写取得的嵌套容器也不能改变error或owner-internal状态。这样无需把private `FrozenJSONDict`、`FrozenJSONList`或`FrozenJSONValue`升级为公共API。候选code固定为：`nothing_to_undo`、`nothing_to_redo`、`session_stale`、`session_not_editable`、`project_stale`、`target_stale`、`mutation_conflict`、`history_conflict`、`invalid_request`、`transaction_failed`。当前私有`invalid_transaction`在公开前改名为`invalid_request`；这是private foundation到public request词汇的校正，不是兼容别名。
+
+| 操作结果 | transaction_id | entry_id | error | observation与状态副作用 |
+| --- | --- | --- | --- | --- |
+| `COMMITTED` execute | 必须为实际ID | 必须为新entry | None | revision恰好+1；cursor/Project/snapshot/dirty同一次发布 |
+| `COMMITTED` undo/redo | 必须为被回放entry的原transaction ID | 必须为被回放entry | None | revision恰好+1；cursor移动，entries不变 |
+| `NO_OP` | execute必须为实际ID；undo/redo不产生该状态 | None | None | 返回同一published observation；不换state identity、revision、cursor或redo branch |
+| `CANCELLED` | 已生成/已知时携带，否则None | None | None | 只用于commit前明确取消；Project/history层完全不变；当前同步三方法没有独立public cancel入口 |
+| `REJECTED`，非terminal领域/stale/conflict错误 | request/entry已知时携带 | None | 必须 | observation来自该exact ProjectSession拒绝门禁所见的fresh published state；Project/history层不变 |
+| `REJECTED + SESSION_NOT_EDITABLE` | request已知时携带；undo/redo可为相邻entry原transaction ID | None | 必须 | 同一session仍active但mutation gate暂不可接受时返回owner的current observation；terminal publication成功后不再使用此code |
+| `REJECTED + SESSION_STALE` | request已知时携带，否则None | None | 必须 | expected correlation错误但owner仍active时返回该owner的current observation；旧façade所属session已关闭/替换时返回该旧owner保留的terminal observation，绝不返回successor/current tab observation |
+
+`ProjectHistoryObservation.next_undo`必须等于`entries[cursor - 1]`的metadata或None，`next_redo`必须等于`entries[cursor]`的metadata或None；`can_undo/can_redo`分别与这两个可选值严格一致。observation不包含Project、baseline、path、change payload或可写owner引用。完整Project只从同一次`ProjectSession`只读snapshot取得；目标Project当前仍待JSON Migration装配，因此不能在本批伪造一个仅含v0.2 Timeline的公共read model。
+
+`ProjectEditResult.observation`与`ProjectEditSession.observe()`保持非空，不引入terminal专用Optional分支。关闭、Reopen替换或tab移除必须按以下顺序闭合旧façade：
+
+1. 原`ProjectSession`在仍拥有唯一published editing state时，从该exact state纯投影出最后一个immutable `ProjectEditObservation`；此步骤不执行I/O、callback或candidate构造。
+2. owner在同一次lifecycle publication中关闭mutation acceptance、把该投影登记为自己的terminal editing observation，并使旧session identity退出Workspace活动集合；成功后该terminal observation不再推进。
+3. 旧façade继续只持有窄owner port。`observe()`通过port读取owner的terminal observation；`execute/undo/redo`通过同一port返回`REJECTED + SESSION_STALE`及同一个terminal observation。façade自身不得缓存、复制或重建terminal observation。
+4. 暂时不可编辑但尚未terminal的同一owner返回`SESSION_NOT_EDITABLE`及门禁时的current observation；一旦terminal publication完成，后续统一返回`SESSION_STALE`及terminal observation。
+5. terminal observation只含最后的version/history只读投影，不含Project、baseline、path、published state或可写history。terminal publication后旧owner释放/失活其可写published editing state，只保留session identity、terminal lifecycle状态与该投影供旧引用拒绝；它不是第二个state container。owner只需保留到其façade/continuation引用全部释放。
+
+terminal publication不能在未建立上述投影时宣告成功。关闭准备失败或取消时session仍active，旧façade继续观察current published state；不得制造半terminal observation，也不得把新ProjectSession的observation填入旧结果。
+
+### 13.4 intent到内部transaction的唯一构造职责
+
+Timeline UI intent到`MoveClipEdit`等公共operation的纯值翻译属于app `TimelineEditCoordinator`；**exact before/after snapshot、linked closure、内部`ProjectMutationTransaction`、change application order与history metadata规范化属于editing façade/owner-internal builder**。不新建公共Timeline adapter，也不让app coordinator构造`TimelineGraphChange`或直接调用H2 prepare函数。
+
+| public operation | façade读取与重验 | owner-internal change | linked / ID / no-op规则 |
+| --- | --- | --- | --- |
+| `MoveClipEdit` | exact Sequence graph、Clip、Track、link与expected version | 一个`TimelineGraphChange` | selected member命中link时闭合link+两Clip；target Track只映射selected member角色；前后相同为NO_OP |
+| `TrimClipStartEdit` / `TrimClipEndEdit` | exact边界、source、邻接overlap、rate alignment、link | 一个graph change | linked pair共同变化；app可作UX clamp，但façade/Core作最终授权且一次request最多一个entry |
+| `DeleteClipEdit` | exact Clip/link参与闭包 | 一个graph change | linked member删除整对及link；unlinked只删目标Clip；无partner遗漏 |
+| `SplitClipEdit` | strict内部时间、完整Clip/link与目标ID占用 | 一个graph change | candidate内生成并记录稳定right Clip/link IDs；Redo只回放记录值，不重新生成 |
+| `ReplaceProgramSettingsEdit` | exact Sequence、current settings、graph兼容性 | 一个`ProgramSettingsChange` | 相同完整settings为NO_OP；edit rate投影与graph最终统一验证 |
+
+一个`ProjectEditRequest.operations`可以同时含graph与settings operation。façade只捕获一次base Project，按closed family声明的依赖顺序在同一未发布candidate执行，完成后构造一个内部change set、一个entry和一次commit。公开tuple顺序表达用户事务的领域意图，不等于canonical entry排序；如果edit-rate与graph conform需要特殊依赖，owner-internal builder必须先闭合依赖或typed拒绝，不能让app/Qt猜顺序。Media和accepted AI未来各自提供窄intent builder，最终仍只向同一内部commit port交付closed changes；不得公开raw transaction作为绕过领域owner的万能入口。
+
+### 13.5 NPE-I1边界与JSON/Save/Open依赖图
+
+结论：**Project JSON Migration前，NPE-I1不能形成完整、有用且不误导的package-public API。** 它可以形成有价值的private native foundation，但公共导出必须停住。原因不是façade签名未知，而是公共取得路径尚不能产生包含真实Sequence、ProgramSettings、排他graph、完整snapshot与Save baseline的目标Project Session；公开只能靠`LegacyV02SequenceProgramCandidate`或从`main_timeline_id`/`Timeline.edit_rate`猜测，两者均被本设计禁止。
+
+```text
+M1-M3 + H1-H3（已接受private foundation）
+        ↓
+NPE-I1 private native intent façade foundation
+  - 实现上述DTO/Protocol的owner-module形状
+  - façade builder直接生成H2 internal transaction
+  - 只用显式完整test candidate；不公开、不接产品
+        ↓
+PJM-D1 target Project / JSON Migration / complete snapshot Contract
+        ↓
+PJM-I1 target Project + JSON Migration implementation
+  v0.2 classification -> explicit Sequence/ProgramSettings/graph
+  target writer + complete semantic snapshot
+        ↓
+PS-D1 ProjectSession / Workspace public lifecycle Contract
+        ↓
+PS-I1 private ProjectSession lifecycle owner test seam
+  未公开New/Open/Save/Save As语义；只由测试显式装配
+        ↓
+NPE-P1 test-only internal caller composition
+  私有adapter + 显式test harness；不注册产品bootstrap/composition
+        ↓
+NPE-CUT atomic public/caller cutover
+  唯一一次publish + 产品可达迁移 + remove old public/owner route
+```
+
+NPE-I1准确停止线：只允许`movix.editing`内部typed intents、façade implementation、internal transaction mapping和不经JSON的纯Pythoncontract tests；输入必须由测试明确提供完整Project/Sequence/graph/ProgramSettings，不得把`LegacyV02SequenceProgramCandidate`写入任一公共annotation、result、Protocol或factory。不得修改`__init__.py`、API Map、当前40/21/105数量，不得接DocumentSession、Router、bootstrap、composition、Qt/example、storage、path registry或真实Save/Open。它不是用户可取得的“preview public API”。
+
+PS-I1与NPE-P1同样只是未公开、测试专用的内部装配阶段：只允许测试以显式private fixture连接唯一ProjectSession owner、façade、app/runtime/Qt私有adapter；不得修改产品bootstrap、composition registration、example或公共`__init__.py`，不得提供runtime selector、feature flag、schema分支、异常回退、双factory或任何产品可达的新路线。此时仓库产品路径仍只运行尚未切换的旧路线；新路线只能在隔离test harness内整体证明。**唯一公共且产品可达的切换发生在NPE-CUT**，并在同一changeset删除旧路线，不存在提前启用新路线的“开关”。
+
+Save/Save As仍不是editing execute。ProjectSession在mutation gate关闭后捕获exact published state identity、完整Project snapshot、session/project revision和operation/path correlation，完成I/O与receipt复核，再在accepted Workspace §6.4/§6.5的prepared commit中更新baseline/path/source及registry。成功Save使Project revision和history完全不变，但必须替换published state identity、使Save前prepared edit stale，并推进真实变化要求的`session_revision`/`tab_revision`；Save As或operation/registry observation变化时再推进`workspace_revision`。失败/取消/stale保持baseline/path/Project/history，外层错误revision只按其owner Contract推进。
+
+### 13.6 真实调用方逐项迁移矩阵
+
+| 当前调用方/owner | 原子cutover后的目标 | 必改点 | 禁止保留 |
+| --- | --- | --- | --- |
+| `DocumentSession` | `movix.app.project_session.ProjectSession`每标签唯一owner | `_ActiveDocument`中的Project/history/baseline/revision合并进一个published state；`timeline_edit_session`改为稳定`editing` façade；New/Open只接完整目标Project | wrapper DocumentSession继续拥有Project、shadow baseline、callback refresh或兼容accessor |
+| `CommandRouter` | fresh exact `ProjectSession` + 当前runtime | editing result直接消费`ProjectEditResult`；Core cause从typed error映射；A/B/C gate与origin target保持 | 捕获旧`EditingError`、读取old session、按current重新选target |
+| `CommandStateCoordinator` | `ProjectSession`的同轮只读Project/edit observation | Undo/Redo只读`ProjectHistoryObservation.can_*`；selection/split从同一graph snapshot派生；semantic key保留session+project revision | 读取`EditHistory`、saved cursor或live mutableProject的另一时刻值 |
+| `TimelineEditCoordinator` | 无状态app intent adapter，绑定exact `ProjectSession`和其稳定façade | clamp/ViewModel/preview刷新使用fresh owner snapshot；每个move/trim/delete/split只提交一次typed request；undo/redo直接委托façade | optional自建session、`project_json_path/save_project()`、旧result映射、第二history |
+| `_CommandContextProvider` | 从Workspace/current tab解析exact ProjectSession与runtime bundle | 每次resolve取得同轮session observation；新READY建立只引用同session coordinator/façade的bundle | `document_session.current_project/timeline_edit_session`双读与fallback物化 |
+| `_SessionRuntimeBundle` | 保存ProjectSession外键identity、TimelineEditCoordinator、preview/export runtime引用 | editing identity校验改为`coordinator.project_editing is project_session.editing`；Save保持同bundle | Project副本、history/cursor/baseline/dirty缓存，或新旧editing二选一字段 |
+| bootstrap helpers | target Workspace/ProjectSession New/Open composition | `bootstrap_linked_av_project`和`open_project_for_editing`的产品调用改走完整装配及owner factory；返回session/runtime而非standalone coordinator | 直接`Project.load_json()`后构造旧coordinator、直接save/mark_saved |
+| product bootstrap/composition root | Workspace拥有factory、tab/session/runtime发布 | staged完整Project -> ProjectSession -> runtime -> router/context一次发布；失败不暴露partial owner | service locator、H3/legacy选择开关、环境变量fallback |
+| Qt入口/menu/toolbar/shortcut | 保持纯CommandId/UI intent，消费fresh result/projection | Timeline drag经current exact coordinator；Undo/Redo/Delete/Split仍走唯一Router；产品窗口不持有façade | Widget直接调用editing、缓存Project/version、第二command bus |
+| `examples/timeline_viewer.py`及samples | 显式使用目标bootstrap/ProjectSession/runtime | 在public cutover同批更新；展示路径只能命中新owner | 为示例保留standalone legacy constructor或old save path |
+
+Preview/Export当前需要Core Project引用的构造也必须改为消费同一ProjectSession发布的read snapshot/runtime binding；这不授权重写Preview/Export语义。若目标Core Project仍是可变class，公开observation必须给调用方隔离副本或不可写view，不能泄漏owner live alias。
+
+### 13.7 每标签原子cutover与旧实现删除
+
+“原子”既指repository公共面，也指运行时owner graph：cutover版本启动后，任一标签只能由目标factory创建`ProjectSession`；不存在按文件schema、feature flag、异常catch、环境变量或调用方类型回退旧owner。一个运行中的进程不热迁移旧session；版本升级后通过正常Open建立fresh ProjectSession与空history。
+
+NPE-CUT必须在同一审核批/同一可测试changeset完成：
+
+1. `movix.editing.__init__`加入第5.3节18个新名称，同时移除全部21个当前名称；不留deprecated alias。
+2. app public面加入最终已实现的`ProjectSession`及其lifecycle observation，并移除/替换`DocumentSession`编辑owner相关公开面；若Workspace migration仍未准备好，整个cutover不得开始。
+3. Document/session、Router、command-state、timeline coordinator、provider/bundle、bootstrap、composition、Qt入口、examples和全部测试fixture一次改用新owner。
+4. 删除`session.py`、`history.py`、`commands.py`中只服务旧Timeline栈的实现，以及旧`EditingError`、`EditSessionResult`与兼容callback guard；四个graph snapshot primitive仅按新owner内部需要私有保留，不继续公共导出。
+5. 删除`src/tests/examples`中的旧owner、旧constructor、旧accessor、旧command/result/error导入和身份断言；旧owner-module direct import也必须为零，不能仅从`__all__`隐藏。精确名称以本节扫描清单为准。文档中的历史/迁移说明允许保留名称，但每个命中必须审核为明确的退役事实，不得仍宣称可用。
+6. 禁止新增或保留清单中精确命名的旧/new editing owner selector、feature flag或factory。H3的Legacy candidate只允许仍未被目标Project替换的private migration tests临时引用，不能进入产品src链。
+7. 普通英文`compat`、`compatibility`或`fallback`不是零命中门禁；codec、字体、平台兼容与其他领域可以合法使用这些词。它们只能做分类审计，只有命中明确选择旧editing owner或在新路线失败后回退旧editing owner时才失败。
+8. 同批更新`__all__`唯一性/identity测试、Package API Map、详细Contract、示例和breaking release note；只有实际实现且公共入口可导入的名称计数。
+
+删除门禁是：目标Project JSON和完整snapshot已通过；New/Open/Save/Save As全部创建/保持同一ProjectSession；所有真实调用方与example已经迁移；Project graph/settings交错execute/undo/redo通过；`src/tests/examples` legacy可执行引用/导入为零，docs命中均已逐项归类为明确历史/退役说明；public import测试证明旧名称不可导入、新名称identity正确；全量回归通过。任一未满足就停止cutover，不得先删后补fallback，也不得先公开新入口形成双路线。
+
+建议扫描清单：
+
+```powershell
+rg -n "\bTimelineEditSession\b|\bEditHistory\b|\bEditSessionResult\b|\bTimelineEditResult\b|\bEditingError\b" src tests examples docs
+rg -n "\bTimelineEditSession\s*\(|\bEditHistory\s*\(" src tests examples
+rg -n "movix\.editing\.(session|history|commands)" src tests examples
+rg -n "MoveClipCommand|TrimClip(Start|End)Command|DeleteClipCommand|SplitClipCommand" src tests examples
+rg -n "MoveLinkedAVCommand|TrimLinkedAV(Start|End)Command|DeleteLinkedAVCommand|SplitLinkedAVCommand" src tests examples
+rg -n "\.timeline_edit_session\b|\.editing_session\b|\btimeline_edit_session\s*=|\bediting_session\s*=|\.history\.saved_cursor\b|\bsaved_cursor\b" src tests examples
+rg -n "\b(create_timeline_edit_session|make_timeline_edit_session|timeline_edit_session_factory)\b" src tests examples
+rg -n "\b(use_legacy_editing|use_timeline_edit_session|use_project_history|legacy_editing|editing_owner_selector)\b" src tests examples
+rg -n "LegacyV02SequenceProgramCandidate" src tests docs
+
+# 仅分类，不要求零命中；逐项确认没有“新editing失败后调用旧owner”的语义
+rg -n "\bcompat(ibility)?\b|\bfallback\b" src tests examples docs
+```
+
+`LegacyV02SequenceProgramCandidate`在JSON Migration完成前允许命中明确private core/editing migration foundation；NPE-CUT验收时，任何命中产品`src/movix/app`、public annotation、package `__init__.py`、bootstrap、composition、Qt或example都直接失败。owner/constructor/command/accessor的`docs`命中必须生成审核清单并确认只描述历史或breaking迁移；“全仓扫描”不等于删除历史文档里的旧名。selector/flag/factory清单是禁止出现的准确identifier集合；若实施期间选择了另一个名称规避清单，同样属于契约违规，应由composition、identity和mutation路径测试捕获。
+
+### 13.8 breaking API与测试迁移政策
+
+这是有意breaking migration，不设deprecation双栈期。private准备批保持当前公共面不变；只有NPE-CUT才在一个边界同时发布新API、删除旧API和迁移调用方。`movix.editing`目标公共数量按本设计为18；该数量只有实现审核证明18个名称均已实现、可从公共入口导入且旧21项均退出后，才可写入API Map。`movix.app`数量取决于同批最终ProjectSession/Workspace lifecycle公共面，本文不虚报计划数量；`movix.core`数量同理由Project JSON/目标模型实施决定。
+
+| 旧测试族 | 处理 | 必须保留的语义证据 | 必须删除/改写的形状断言 |
+| --- | --- | --- | --- |
+| Core Sequence/Program与M2/M3 | 迁为目标Project fixture后保留 | 排他1:1、exact settings、rate/Time、失败原子性、无JSON依赖的领域mutation | `LegacyV02SequenceProgramCandidate`是公共/长期输入 |
+| H1/H2/H3 private tests | 大部分保留并换目标Project owner | closed changes、application order、two-phase guard、alias隔离、Save baseline、observer failure、owner-held terminal editing observation | private candidate字段名、H3类名或owner-module import被当成公共承诺 |
+| TimelineEditSession普通/linked tests | 按行为逐项重写到façade | move/trim/delete/split、linked一次entry、stable IDs、conflict、精确Time、redo branch | constructor/method名、accepted bool、EditHistory/saved_cursor、旧command class identity |
+| DocumentSession tests | owner fixture重写 | mutation guard、verified publication、Save failure、stale old façade取得旧owner terminal observation、close/replace顺序 | `.timeline_edit_session`、façade缓存terminal值、callback refresh、application-global single active owner |
+| Coordinator/CommandState/Router tests | 直接迁移 | A/B/C fresh gate、selection/link/split preflight、typed error、post-result refresh | `EditingError`映射、`TimelineEditResult`形状、`editing_session is ...` |
+| bootstrap/example/Qt tests | public cutover同批更新 | 唯一owner identity、preview refresh、纯UI intent/CommandId | standalone coordinator/session、example-only fallback |
+
+公共导入测试必须直接检查代码公开面：新18项`__all__`准确、唯一、`from movix.editing import X` identity正确，全部21个旧名称从package根不可用，且旧session/history/command/result/error owner module不可导入；私有复用的snapshot实现只允许从私有owner module被内部测试定向导入。不得解析Markdown作为oracle。API Map只在NPE-CUT完成后更新，NPE-I1、JSON或private caller preparation阶段均保持当前40/21/105数量与地图不变。
+
+### 13.9 未决项、风险与推荐裁决
+
+`REVIEW-NPE-D1-002`接受并冻结以下AUTH-NPE-D1-001裁决：`ProjectSession`是唯一owner；`ProjectEditSession`是无独立状态且无公开constructor的能力façade；只公开typed intent/result/error与最小history observation；关闭/替换后由旧ProjectSession owner保留不可推进的terminal observation并保证result observation非空，façade不缓存；raw transaction/change/entry保持私有；Timeline coordinator只翻译intent；graph/settings共用一次execute/commit/history；Save只刷新baseline/path/session projection而不推进Project revision；最终以无双路线、无fallback的原子breaking cutover替换全部21个旧editing公共名。
+
+以下不是本设计内部矛盾，而是有明确owner和阻塞范围的后继未决项：
+
+| 后继必须冻结的事项 | owner / 最早批次 | 在冻结前阻塞什么 | 本设计推荐 |
+| --- | --- | --- | --- |
+| 目标Core Project的最终字段、Sequence装配、v0.2多Timeline歧义政策、目标JSON版本与完整snapshot | Project JSON Migration Contract | Public ProjectSession、真实New/Open/Save、NPE-CUT | 无损可证明才迁移；歧义阻塞且不覆盖源文件 |
+| Workspace按`tab_id`取得exact ProjectSession的方法名、owner-internal factory及完整lifecycle state | ProjectSession/Workspace successor Contract，PJM之后 | ProjectSession公共取得链、真实调用方迁移、app最终数量 | 不借当前DocumentSession命名；不开放ProjectSession constructor |
+| `movix.core`与`movix.app`最终公共名称和准确数量 | 对应实现审核 + NPE-CUT | API Map与breaking release note | 只按实际`__all__`登记，不以本设计猜数 |
+| Media、Import、Add/Insert/Overwrite与AI Accept的后继typed intent/change family | 各领域Contract | 对应领域进入统一history | 增加窄typed intent/builder；不开放raw transaction万能入口 |
+
+`REVIEW-NPE-D1-002`的接受结论只把本设计确立为NPE后继的边界依据；接受本身不授权`NPE-I1 private native foundation`，也不授权公共导出、Project JSON、ProjectSession lifecycle、真实调用方、Qt或旧实现删除。下一战略门是是否单独授权NPE-I1。若后继任务要求在PJM前就公开可取得的Project façade，或要求现在冻结Workspace factory/query名称，则应判定前置不足并停止，而不是暴露Legacy candidate或猜测目标Project。
+
 ## 14. 当前API、类与测试向量迁移表
 
 ### 14.1 `movix.editing`当前21项公共名称
@@ -431,14 +769,14 @@ is_dirty = current_complete_project_semantics != saved_baseline
 | 当前名称/能力族 | 目标结论 | 迁移义务 |
 | --- | --- | --- |
 | `TimelineEditSession` | 直接退役 | 不增加H3-backed模式或保留旧方法族的目标义务；真实调用方切换后删除公开导出与实现 |
-| `EditHistory` | 由`ProjectHistoryState`及唯一Project Session owner直接替代 | 不保留compatibility view、独立entries/cursor或local saved cursor；调用方迁移后删除 |
+| `EditHistory` | 公共只读消费由`ProjectHistoryObservation`替代；entries/cursor回放状态由唯一ProjectSession拥有的owner-internal mutable Project history state承载 | internal state不进入公共API；不保留compatibility view、独立entries/cursor或local saved cursor；调用方迁移后删除旧类 |
 | `HistoryEntry`、`EditCommand` | 由Project entry/closed change直接替代 | 不扩成开放跨领域union；无剩余直接使用者后删除 |
 | `MoveClipCommand`、`TrimClipStartCommand`、`TrimClipEndCommand` | 只保留可直接迁入`TimelineGraphChange`的before/after语义和测试 | 不要求保留类名、构造器或旧result映射 |
 | `DeleteClipCommand`、`SplitClipCommand` | 只保留完整Clip snapshot、稳定right ID和冲突语义 | 原生Project transaction测试直接覆盖，不经旧session |
 | `MoveLinkedAVCommand`、`TrimLinkedAVStartCommand`、`TrimLinkedAVEndCommand` | 只保留单一composite graph change语义 | 一次动作一个entry、exact pair与Time直接由新入口验证 |
 | `DeleteLinkedAVCommand`、`SplitLinkedAVCommand` | 只保留link+两Clip snapshot、三个right IDs与strict merge语义 | 无剩余直接使用者后删除旧command类 |
 | `ClipEditState` | 仅在原生transaction构造确有直接价值时保留为私有snapshot primitive | 不作为跨领域Project snapshot，不因旧API兼容而保留 |
-| `ClipSnapshot`、`PlacedClipSnapshot`、`AVClipLinkSnapshot`、`LinkedAVSnapshot` | 保留为受控graph snapshot primitive | platform-free、deep immutable、exact identity；不扩成整个Project快照 |
+| `ClipSnapshot`、`PlacedClipSnapshot`、`AVClipLinkSnapshot`、`LinkedAVSnapshot` | 可私有保留为受控graph snapshot primitive；退出package公共面 | platform-free、deep immutable、exact identity；不扩成整个Project快照，也不为旧公共导入保留alias |
 | `EditingError` | 由`ProjectEditingError`直接替代 | 调用方迁移到typed Project error；不建设compatibility映射层 |
 | `EditSessionResult` | 由typed `ProjectEditResult`直接替代 | 调用方直接区分COMMITTED/NO_OP/CANCELLED/REJECTED，不再以accepted bool承载 |
 
@@ -499,6 +837,9 @@ is_dirty = current_complete_project_semantics != saved_baseline
 27. `ProjectEditSession`及全部真实调用方只能观察/委托同一个published state；实例、引用、导入与mutation扫描证明产品路径不存在旧Timeline owner或第二份可独立推进的Project、entries、cursor。
 28. H3 Save成功模拟中Project revision保持不变而session/tab及必要workspace revision推进，command projection与dirty标题刷新；不因只缓存Project revision而stale，也不要求application `workspace_revision`在没有Workspace-owned变化时推进。
 29. H3 Save失败模拟证明Project、history、baseline、path、Project revision和可靠文件状态不变；storage/operation/error projection可以刷新并由对应owner推进相关session/tab revision，`workspace_revision`是否推进取决于Workspace-owned observation是否实际变化。
+30. active owner因expected session correlation错误返回`SESSION_STALE`时携带该owner的fresh current observation；同一owner暂时关闭mutation gate时返回`SESSION_NOT_EDITABLE`及current observation，Project/history层均不变。
+31. Close、Reopen替换和tab移除分别证明：旧owner在terminal publication前固化最后observation；旧façade的`observe/execute/undo/redo`都通过owner port取得同一个terminal observation，mutation结果为`REJECTED + SESSION_STALE`且`observation`非None；new/current ProjectSession observation绝不泄漏给旧façade。
+32. 结构/alias检查证明façade没有Project、history、cursor、revision、baseline、dirty或terminal observation字段/cache；terminal projection只由旧ProjectSession owner保留且不可推进，释放全部旧façade/continuation后可随owner回收，不形成第二state container。
 
 ## 16. 建议首批代码拆分与停止线
 
@@ -509,9 +850,15 @@ is_dirty = current_complete_project_semantics != saved_baseline
 | H1 history value foundation | private Project entry/result/error、PreparedProjectCommit及closed Timeline/Settings change | cursor/branch/no-op/纯数据/single-use correlation/依赖测试 | 不建立published owner，不改当前`__all__`、TimelineEditSession、DocumentSession |
 | H2 candidate transaction engine | execute/undo/redo/composite纯准备完整next state | interleaved settings/Timeline、canonical表示与依赖应用分离、失败/stale/conflict矩阵 | 不修改任何published state，不接Media/AI/Qt/Workspace/Save |
 | H3 per-tab Project Session test seam | private session拥有单一原子published editing state与commit gate，并模拟accepted revision handoff | base-state/single-use gate、Project revision、execute/undo/redo失败与外层error projection分层、Save成功/失败revision刷新、observer失败、Reopen空history、多session隔离 | 不做真实storage/JSON；不替换当前DocumentSession，不重新定义或直接推进Workspace revision |
-| Native Project editing API design/publication | 冻结并实现直接绑定唯一Project Session的原生Project编辑入口与typed结果/history observation | 单published-state identity、公共API/依赖、无第二Project/history、原生Timeline/settings交错向量 | 设计与实现分别授权；不接旧Timeline adapter，不提前迁移真实composition |
-| Direct caller migration | 在完整Sequence/ProgramSettings持久输入可用后，直接迁移DocumentSession、Router、composition及相关command-state/coordinator | 每标签唯一owner、New/Open/Save/Undo/Redo/stale/dirty与调用方全回归、原子cutover | 依赖Project JSON Migration与已接受迁移设计；不得长期双路线 |
-| Legacy editing removal | 删除无调用者的TimelineEditSession、EditHistory、旧command/result/error与过期测试 | 全仓引用/导入扫描、公共API与文档同步、全量回归 | 仅在真实调用方迁移完成后执行；不得保留隐藏fallback |
+| NPE-D1 design（本次草案） | 冻结§5.3与§13.2–§13.9的façade、结果、前置、迁移、删除和后继阻塞政策 | Product/Architecture/ADR/Contract交叉审核；无文档冲突 | 只改既有设计文档；不改Python、测试、schema、API Map或调用方 |
+| NPE-I1 private native foundation | owner-module-only DTO/Protocol implementation、intent builder到H2 internal transaction、graph/settings交错execute | 新签名shape、typed矩阵、无Legacy类型泄漏、无第二state、focused纯Python测试 | 前置为NPE-D1接受；不公开、不接app/JSON/storage/Qt/example，保持40/21/105 |
+| PJM-D1 target Project / JSON / snapshot设计 | 冻结目标Core Project装配、v0.2分类与歧义政策、target writer、完整snapshot和迁移错误 | Product/Model/格式/Workspace交叉审核；明确多Timeline停止线与源文件保护 | 只做设计；不改Core、schema实现、NPE、调用方或API Map |
+| PJM-I1 target Project + JSON Migration实现 | 实现已接受目标Project/Sequence/ProgramSettings装配、v0.2显式迁移、target writer与完整snapshot | 无损/歧义阻塞、Save/Reopen round trip fixture、完整baseline覆盖settings/graph | 前置为PJM-D1；不顺手公开NPE、建立真实ProjectSession或迁移调用方 |
+| PS-D1 ProjectSession / Workspace lifecycle设计 | 冻结owner-internal factory、按tab取得exact session的公共方法、ProjectSession state/New/Open/Save/Close签名及revision handoff | 与Accepted Workspace Contract及PJM结果一致；无Legacy constructor或current重定向 | 只做设计；前置为PJM-D1，实施前还须PJM-I1完成 |
+| PS-I1 private ProjectSession lifecycle owner test seam | 未公开实现每标签唯一owner及New/Open/Save/Save As语义，只供显式private fixture装配 | exact session/state/revision、terminal observation、Save不进Project revision、path/baseline失败原子性 | 前置为PJM-I1与PS-D1；不改公共入口、产品bootstrap/composition/example，不注册任何产品factory，不实例化旧Timeline owner作为新owner内部成员 |
+| NPE-P1 test-only internal caller preparation | 实现未公开app/runtime/Qt私有adapter，并由测试显式组装成单一新owner graph | isolated harness覆盖Router/command-state/coordinator/provider/bundle及Qt adapter协作；bootstrap/example迁移留到NPE-CUT | 不改产品registration/bootstrap/example；无runtime selector、feature flag、产品可达新路线、双factory或失败回退旧owner |
+| NPE-CUT atomic public cutover + legacy removal | 同一changeset公开18个新API、切换所有真实调用方、移除全部21个旧公共名称并删除旧owner实现 | §13.7全部门禁、公共导入、可执行legacy引用为零且docs历史命中已审核、graph/settings、Save/Open、Router/Qt/example全回归 | 任一前置不满足即整批停止；无deprecation alias、fallback、双constructor或分标签混用 |
+| NPE-POST documentation/release audit | 只校准实际API数量、Package API Map、release note和历史文档状态 | 代码`__all__`为oracle，文档索引/上下文与已完成证据一致 | 不补行为、不恢复legacy；若发现漏迁移回到CUT bugfix而非文档掩盖 |
 
 M1–M3与H1–H3已经按独立批次审核接受；它们不自动授权后继公共API、JSON或调用方迁移。`AUTH-H4-001`已在无提交状态撤回，任何后续任务不得继承“保留legacy standalone constructor”“维持旧Timeline方法族”“兼容history projection”或长期双路线要求。Media/AI真实change、Project JSON Migration、真实Save/Open、Workspace/per-tab composition、Router、Qt、Compiler、Program Evaluation、Runtime和产品入口仍须独立授权；原生API设计、实现、调用方迁移和旧代码删除也分别受各自停止线约束。
 
@@ -535,4 +882,4 @@ M1–M3与H1–H3已经按独立批次审核接受；它们不自动授权后继
 - 把“Project/history失败无副作用”误写成“所有外层revision不变”会压制真实错误观察；反向让History直接推进Workspace revision又会越权。H3必须分别断言内层不变和外层owner条件推进。
 - Project revision从每个新per-tab session的0开始，与当前application级DocumentSession跨切换计数不同；迁移必须始终携带session identity，不能比较裸revision。
 
-2026-07-27战略总对话已经接受：领域before/after表示、唯一published editing state/commit owner、canonical表示与依赖应用分离、PreparedProjectCommit接受域、Project与accepted Workspace revisions交接、Media exact baseline回放及H1–H3停止线。M1/H1、M2、M3、H2与H3已通过各自战略审核；H3最终由REVIEW-H3-002于2026-07-28接受。2026-07-28的`DEC-PROJECT-EDIT-001`进一步撤回`TimelineEditSession` compatibility adapter/H3-backed双路线，选择原生Project编辑API、真实调用方直接迁移和迁移后删除旧实现。`AUTH-NPE-D1-001`只授权先做该直接迁移的设计，不授权代码；Project JSON Migration及产品接线仍未授权，Architecture、ADR、本Contract和REVIEW-H3-002不自动授权后继实现。
+2026-07-27战略总对话已经接受：领域before/after表示、唯一published editing state/commit owner、canonical表示与依赖应用分离、PreparedProjectCommit接受域、Project与accepted Workspace revisions交接、Media exact baseline回放及H1–H3停止线。M1/H1、M2、M3、H2与H3已通过各自战略审核；H3最终由REVIEW-H3-002于2026-07-28接受。2026-07-28的`DEC-PROJECT-EDIT-001`进一步撤回`TimelineEditSession` compatibility adapter/H3-backed双路线，选择原生Project编辑API、真实调用方直接迁移和迁移后删除旧实现。AUTH-NPE-D1-001于2026-07-29产出的§5.3、§13.2–§13.9在`REVIEW-NPE-D1-001`要求返修后，已由`REVIEW-NPE-D1-002`接受；该接受不授权代码或任何后继实现。下一战略门是是否单独授权NPE-I1 private native foundation；Project JSON Migration、test-only private ProjectSession/caller preparation和atomic cutover仍须分别授权。Architecture、ADR、本Contract、REVIEW-H3-002与REVIEW-NPE-D1-002都不自动授权这些后继实现。
