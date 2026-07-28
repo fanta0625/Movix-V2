@@ -1,7 +1,7 @@
 # ADR-0004：Sequence 聚合与共享 Program Semantic Evaluation owner
 
-- 状态：**Accepted；2026-07-27经战略总对话审核接受**
-- 接受范围：方案B及本ADR所列owner、依赖与替换边界
+- 状态：**Accepted；2026-07-27经战略总对话审核接受，2026-07-28由`DEC-PROJECT-EDIT-001`修订编辑迁移路线**
+- 接受范围：方案B及本ADR所列owner、依赖与直接替换边界
 - 日期：2026-07-27
 - 实施授权：无
 - 适用范围：Movix v2 第一代 Sequence、ProgramSettings、统一 Program Semantic Evaluation 及 Preview/Export consumer preflight边界
@@ -48,6 +48,7 @@
 13. graph内unsupported/unknown/invalid语义由semantic evaluation明确拒绝；媒体缺失、stale或backend能力不足由对应consumer preflight明确阻塞或按已授权政策确认，任何一端都不能静默跳过。
 14. cache只保存与exact输入revision及相应能力/媒体证据绑定的可重建派生结果；cache状态不进入Project/history/dirty。
 15. 首个Sequence/Program产品闭环拆为Model/History、JSON Migration、Program Semantic Evaluation、Consumer Preflight/Adapters、产品接线/验收五个独立授权和验收子批次；前一批完成不能由后一批集成结果代替。
+16. 原生Project级编辑入口与per-tab Project Session/unified history是唯一目标编辑边界。旧`TimelineEditSession`、`EditHistory`及其独立command stack不演进为compatibility adapter，不保留H3-backed双构造路线，也不与新owner长期并存；只复用能够直接符合新模型且不引入影子Project/history/cursor的领域语义和测试向量。真实调用方直接迁移后删除旧实现。
 
 未来nested、multicam、compound或复用能力不得默认让多个Sequence共享同一可变graph。若未来产品确需其他ownership模型，必须作为本ADR的显式替换评审，而不是在实现中放松1:1约束。
 
@@ -67,6 +68,10 @@
 
 拒绝。该方案初期改动最少，但把legacy locator、current selector和Program identity混在一个指针上。未来多Sequence必须把全局settings拆回Sequence；Preview/Export freeze需要拼装Project global settings与main Timeline；settings和Timeline edit容易继续分属两条history，长期返工最大。
 
+### 方案 D：保留旧Timeline session并以compatibility adapter或双路线迁移
+
+拒绝。该方案即使让adapter委托Project Session，也会把旧方法族、旧result/error、兼容history projection和legacy standalone构造继续变成新架构的约束，并在迁移期扩大双owner、影子状态和调用方分叉风险。`DEC-PROJECT-EDIT-001`明确选择原生Project编辑API与调用方直接迁移：旧代码只按可直接复用的领域primitive和测试向量评估，不建立长期兼容层。
+
 ## Consequences
 
 正向后果：
@@ -82,7 +87,7 @@
 代价：
 
 - Core/Project JSON需要显式Sequence与ProgramSettings演进，并解决Timeline edit rate过渡；
-- 现有TimelineEditSession必须演进或替换为Project级统一history；
+- 现有`TimelineEditSession`、`EditHistory`及其独立command stack必须由原生Project级编辑入口直接替代，并在真实调用方迁移完成后删除；
 - Preview与Export需要迁移为Program Semantic Evaluation消费者，并分别建立realtime/offline preflight与media/backend adapter；
 - v0.2多Timeline输入需要独立无损迁移政策，JSON Migration子批次不能只取main后覆盖；
 - 新`movix.program`增加一个领域边界，需要Contract、语言无关向量和依赖测试；consumer preflight还需要共同能力词汇和跨consumer一致性证据。
@@ -127,6 +132,6 @@
 
 ## Accepted scope and next gate
 
-本ADR与Sequence / Program Architecture已于2026-07-27经战略总对话审核接受。**实施授权保持为无**；不得据本ADR开始Contract之外的设计、代码、测试、迁移、产品接线或恢复旧接线路径。
+本ADR与Sequence / Program Architecture已于2026-07-27经战略总对话审核接受；2026-07-28的`DEC-PROJECT-EDIT-001`只修订编辑迁移策略，白话含义是“直接建设并切换到原生Project编辑入口，不再维护旧Timeline兼容路线”。ADR本身不自动授权代码、迁移或产品接线，也不得据此恢复旧接线路径。
 
-下一战略门是首个产品闭环的 **子批次1：Model / History Contract**。只有后续明确授权才能开始Sequence / Program Model与Project-level Unified History Contract设计；Contract接受前不授权实现。Project JSON Migration、Program Semantic Evaluation、Consumer Preflight/Adapters及产品接线继续等待各自独立战略门。
+M1–M3/H1–H3已通过各自独立实施审核；`AUTH-H4-001`已撤回且未产生提交。`AUTH-NPE-D1-001`仅授权原生Project编辑API与真实调用链直接迁移设计，必须先明确目标API、Project JSON前置、DocumentSession/Router/composition cutover和旧实现删除条件；设计接受前不授权相应实现。Project JSON Migration、Program Semantic Evaluation、Consumer Preflight/Adapters及产品接线继续等待各自独立战略门。

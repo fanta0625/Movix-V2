@@ -3,7 +3,7 @@
 ## 1. 文档状态、范围与真实来源
 
 - 架构版本：`movix.sequence-program.v0.1`。
-- 状态：**Accepted；2026-07-27经战略总对话审核接受。**
+- 状态：**Accepted；2026-07-27经战略总对话审核接受，2026-07-28由`DEC-PROJECT-EDIT-001`修订编辑迁移路线。**
 - 实施授权：无。接受本文只锁定长期Architecture边界，不授权Contract、代码、测试或产品接线。
 - 相关 ADR：[`ADR-0004`](../adr/0004-sequence-aggregate-and-shared-program-evaluation-ownership.md)，已于2026-07-27经战略总对话审核接受，实施授权同为无。
 - 已接受前置：[`Workspace 与 Composition 长期架构`](MOVIX_V2_WORKSPACE_COMPOSITION_ARCHITECTURE.md)、[`ADR-0003`](../adr/0003-workspace-per-tab-session-and-composition-ownership.md) 与 [`Workspace Lifecycle / Command Delegation`](../app/WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md)。
@@ -100,7 +100,7 @@ v0.12 Canvas / composition      -> 只解释历史 foundation
 - `DocumentSession` 当前拥有一个 active Project、一个 TimelineEditSession、完整规范 Project snapshot/saved baseline 与 `project_revision`；Timeline edit/undo/redo 通过回调刷新完整 snapshot。
 - 非 history Project mutation 可以使 DocumentSession dirty 和 revision 变化，但不会形成 history entry。该事实证明完整 dirty 与有限 Timeline history 已经分离，也证明统一 Project history 尚未实现。
 
-因此，现有 snapshot/dirty/revision、线性 cursor、redo branch、失败原子性与 stale 测试向量应复用；`TimelineEditSession` 的 timeline-scoped history owner 不应升级为长期 Project history 上限。
+因此，现有 snapshot/dirty/revision、线性 cursor、redo branch、失败原子性与 stale **领域语义和测试向量**可以在直接符合新模型时复用；`TimelineEditSession`、`EditHistory`及其timeline-scoped owner本身不得升级、包装或适配为长期Project history，也不得与原生Project级入口形成双路线。
 
 ### 3.3 当前 Preview / Export / Canvas 事实
 
@@ -488,7 +488,7 @@ Source与Program可以共享：
 | binding、presentation offset、display transform、exact source mapping | 直接复用 | v0.2迁移必须无损保留；供evaluation依赖和backend执行 |
 | `resolve_video_at()` | 降为Core低层time/layer primitive与首个闭环hard-cut测试向量 | 可被初始evaluator内部复用；`visible`不再代表完整Program上限 |
 | `resolve_preview_audio_at()` / audio sample mapping | 选择政策降为首个闭环受支持program policy；exact grid/phase primitive继续复用 | linked original audio不是专业mix上限；sample/PTS仍由media/backend执行 |
-| `TimelineEditSession` / EditHistory | 复用command原子性、cursor/branch/conflict向量；owner正式替代为Project级统一history | 类可替换；timeline_id仍是graph操作identity，不是history scope上限 |
+| `TimelineEditSession` / `EditHistory` | 只复用能直接落入原生Project mutation/history的领域语义与测试向量；类和owner由原生Project级编辑入口直接替代 | 不建设compatibility adapter、双构造路线、影子Project/history/cursor或兼容history projection；真实调用方迁移完成后删除旧实现 |
 | `DocumentSession` snapshot/dirty/project_revision/save | 复用完整baseline、revision、stale与publication向量；长期放入per-tab Project Session | 当前单active类可替换，Workspace不拥有Program truth |
 | Simple Plan Compiler | 复用单graph生成基础；演进为生成一个合法Sequence | Compiler只产生Core Project，不成为AI/Program真相 |
 | `AVPreviewCoordinator` | 复用transport、generation/epoch、buffer/sync、stale/close向量；Program解析改由semantic evaluator，媒体/backend检查改由realtime preflight/adapter | coordinator/class可替换；不再直接定义节目选择或共享支持性上限 |
@@ -639,6 +639,19 @@ Project JSON仍不得保存：
 - Project JSON字段/schema/迁移算法只属于格式与迁移Contract。
 - renderer/GPU/audio DSP/font/第三方库只有形成长期不可逆选择时才另建ADR；本批不提前选择。
 
+### 16.3 原生Project编辑入口与直接迁移修订
+
+`DEC-PROJECT-EDIT-001`的白话含义是：新`Project` / `Sequence` / per-tab `ProjectSession` / unified history是唯一目标真相，不再花工程成本把旧`TimelineEditSession`改造成兼容层。后继设计和实施必须遵守：
+
+- 原生Project级编辑入口直接绑定唯一per-tab Project Session published state与commit边界，不另存Project、history、cursor、baseline、dirty或revision；
+- Timeline intent只是构造显式graph change的调用语义，不再对应独立Timeline session或history owner；
+- 现有类、方法和测试只有能直接消费原生入口且不引入兼容状态时才复用，不能直接复用的实现允许放弃；
+- `DocumentSession`、Router、composition及其他真实调用方必须按明确批次直接迁移到原生Project入口，同一标签不得同时保留新旧editing owner；
+- 旧`TimelineEditSession`、`EditHistory`及仅服务其独立command stack的实现，在调用方迁移和引用扫描完成后删除；删除不是另建兼容期的理由；
+- Project JSON vNext尚未覆盖Sequence/ProgramSettings前，不得把当前v0.2 snapshot冒充新Project Session的完整持久baseline；原生API发布、JSON迁移、调用方切换与旧代码删除必须在设计中声明前置和原子切换点。
+
+该修订不改变Sequence排他1:1 graph ownership、ProgramSettings owner、unified history语义、Program Semantic Evaluation或consumer preflight决定，也不撤销M1–M3/H1–H3已接受实现。
+
 ## 17. 当前有意差距、风险与战略审核门
 
 ### 17.1 当前代码与目标架构的有意差距
@@ -667,10 +680,10 @@ Project JSON仍不得保存：
 
 ### 17.3 已接受状态与下一战略门
 
-本文与ADR-0004已于2026-07-27经战略总对话审核接受。接受范围仅限Architecture与ADR决定，**实施授权仍为无**：
+本文与ADR-0004已于2026-07-27经战略总对话审核接受，并于2026-07-28通过`DEC-PROJECT-EDIT-001`把旧Timeline compatibility路线修订为原生Project编辑入口直接迁移。该Architecture修订本身不自动授权代码或产品接线：
 
-- 不得据此开始Core、Compiler、editing、app、export、Qt、测试或API Map修改；
+- 不得仅据此开始新的Core、Compiler、editing、app、export、Qt、测试或API Map修改；
 - 不得开始Project JSON Migration、Program Semantic Evaluation、Consumer Preflight/Adapters、Monitoring或产品接线；
 - 不得恢复旧E/E2b2d2c3f1或旧v0.12.3接线。
 
-下一战略门是首个产品闭环的 **子批次1：Model / History Contract**。该门只允许在后续明确授权后设计Sequence / Program Model与Project-level Unified History Contract；Contract接受前仍不授权代码、测试或实现。其余四个子批次继续等待各自前置与独立授权。
+M1–M3/H1–H3已分别通过战略审核；`AUTH-H4-001`已在产生任何提交前撤回，compatibility adapter不再是候选路线。`AUTH-NPE-D1-001`（白话：只设计原生Project编辑API与直接迁移路线，不写代码）现只授权冻结目标公共入口、调用方切换、Project JSON前置、原子cutover与旧代码删除条件；设计接受后再分别授权实现。Project JSON Migration、Program Semantic Evaluation及其余子批次继续等待各自前置与独立授权。
