@@ -36,6 +36,10 @@ from ._project_history import (
     TimelineGraphChange,
     TimelineGraphParticipantState,
 )
+from ._project_semantics import (
+    clone_project_candidate,
+    project_semantic_snapshot,
+)
 from ._snapshots import AVClipLinkSnapshot, ClipSnapshot, PlacedClipSnapshot
 
 
@@ -110,7 +114,7 @@ def prepare_project_execute(
         )
 
     try:
-        next_candidate = _clone_candidate(candidate)
+        next_candidate = clone_project_candidate(candidate)
         for change in transaction.changes.application_order:
             next_candidate = _apply_change(
                 next_candidate,
@@ -142,7 +146,9 @@ def prepare_project_execute(
             transaction_id=transaction.transaction_id,
         )
 
-    if _candidate_semantics(next_candidate) == _candidate_semantics(candidate):
+    if project_semantic_snapshot(next_candidate) == project_semantic_snapshot(
+        candidate
+    ):
         return ProjectEditResult(
             status=ProjectEditStatus.NO_OP,
             transaction_id=transaction.transaction_id,
@@ -280,7 +286,7 @@ def _prepare_replay(
     undo: bool,
 ) -> ProjectPreparationResult:
     try:
-        next_candidate = _clone_candidate(candidate)
+        next_candidate = clone_project_candidate(candidate)
         ordered_changes = entry.changes_in_application_order
         replay_changes = reversed(ordered_changes) if undo else ordered_changes
         for change in replay_changes:
@@ -307,7 +313,9 @@ def _prepare_replay(
             transaction_id=entry.transaction_id,
         )
 
-    if _candidate_semantics(next_candidate) == _candidate_semantics(candidate):
+    if project_semantic_snapshot(next_candidate) == project_semantic_snapshot(
+        candidate
+    ):
         return _reject(
             ProjectEditingErrorCode.HISTORY_CONFLICT,
             "History replay would not change the complete Project candidate",
@@ -596,31 +604,8 @@ def _link_snapshot(link: AVClipLink) -> AVClipLinkSnapshot:
 def _clone_candidate(
     candidate: LegacyV02SequenceProgramCandidate,
 ) -> LegacyV02SequenceProgramCandidate:
-    return replace_program_settings(
-        candidate=candidate,
-        project_id=candidate.project_id,
-        sequence_id=candidate.sequence_id,
-        timeline_id=candidate.timeline_id,
-        before_program_settings=candidate.program_settings,
-        after_program_settings=candidate.program_settings,
-    )
-
-
-def _candidate_semantics(candidate: LegacyV02SequenceProgramCandidate) -> tuple[object, ...]:
-    project = candidate.project
-    return (
-        project.id,
-        project.name,
-        dict(project.metadata),
-        project.assets,
-        project.timelines,
-        project.main_timeline_id,
-        candidate.model,
-        candidate.project_id,
-        candidate.sequence_id,
-        candidate.timeline_id,
-        candidate.program_settings,
-    )
+    """Compatibility alias for existing private H2 fault-injection tests."""
+    return clone_project_candidate(candidate)
 
 
 def _validate_common_correlation(
