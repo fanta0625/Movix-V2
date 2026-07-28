@@ -5,7 +5,7 @@
 - 契约版本：`movix.project_unified_history.v0.1`。
 - 状态：**Accepted；2026-07-27经战略总对话审核接受。**
 - 日期：2026-07-27。
-- 实施授权：**无。** 本文不授权Python、测试、Project JSON、API Map、`__init__.py`、`__all__`、Workspace、Qt、Media/AI产品入口或产品接线。
+- 实施状态：**H1私有foundation已由REVIEW-MH-003于2026-07-28通过战略审核。** H1是本Contract接受后另行授权并验收的窄实现批次；上位Architecture/ADR的接受本身不自动授权实现。该foundation只建立owner私有纯值、closed Timeline/Settings change、cursor/branch/no-op与prepared correlation，不是包级公共API或产品能力；H2/H3/H4、Project JSON、API Map、`__init__.py`、`__all__`、Workspace、Qt、Media/AI产品入口及产品接线仍未授权。
 - 领域owner：`movix.editing`拥有平台无关Project mutation transaction、回放与单一线性history语义，只依赖`movix.core`和标准库。
 - 实例生命周期owner：每标签Project Session拥有history实例、完整saved baseline、dirty、Project revision、Save/Reopen与session stale接受域。
 - Model交接：[Sequence / Program Model v0.1](../core/SEQUENCE_PROGRAM_MODEL_V0_1.md)拥有Project/Sequence/ProgramSettings/graph领域值、合法性与候选替换；本文不重复定义模型字段或graph ownership。
@@ -499,7 +499,7 @@ is_dirty = current_complete_project_semantics != saved_baseline
 
 ## 16. 建议首批代码拆分与停止线
 
-以下只是Contract复审通过后的授权候选：
+下表是已接受拆分；截至2026-07-28仅H1作为后续窄批次获准实施并已通过战略审核，H2/H3/H4仍不是当前实施许可：
 
 | 代码批 | 范围 | 独立验收 | 明确停止线 |
 | --- | --- | --- | --- |
@@ -508,7 +508,9 @@ is_dirty = current_complete_project_semantics != saved_baseline
 | H3 per-tab Project Session test seam | private session拥有单一原子published editing state与commit gate，并模拟accepted revision handoff | base-state/single-use gate、Project revision、execute/undo/redo失败与外层error projection分层、Save成功/失败revision刷新、observer失败、Reopen空history、多session隔离 | 不做真实storage/JSON；不替换当前DocumentSession，不重新定义或直接推进Workspace revision |
 | H4 Timeline compatibility adapter | 旧Timeline方法委托同一Project Session能力，迁移现有向量 | 单published-state identity、无第二份Project/history、现有editing测试向量映射 | 需独立公共API与调用方授权；不得在H1–H3偷带 |
 
-M1–M3与H1–H4是两份Contract接受的候选拆分，不代表同时获得实施授权。下一战略门仅为首个私有代码批：Model M1 + History H1。M2/M3、H2/H3/H4、Media/AI真实change、Project JSON、真实Save/Open、Workspace/per-tab composition、Router、Qt、Program Evaluation和产品入口仍未授权；涉及现有公开类和调用方的H4必须在private foundation验收后单独审核。
+M1–M3与H1–H4是两份Contract接受的候选拆分，不代表同时获得实施授权。Model M1 + History H1作为后续单独授权的窄批次已通过REVIEW-MH-003战略审核。M2/M3、H2/H3/H4、Media/AI真实change、Project JSON、真实Save/Open、Workspace/per-tab composition、Router、Qt、Program Evaluation和产品入口仍未授权；涉及现有公开类和调用方的H4必须在private foundation验收后单独审核。
+
+2026-07-28验收证据：H1已在`movix.editing`私有模块完成Project mutation/entry/result/error、合法history state、纯branch/no-op规范化、closed Timeline/ProgramSettings change、canonical表示与独立领域应用顺序，以及不含commit owner的prepared correlation/single-use identity数据。有序输入门禁与`ProjectEditingError.from_details()`非有限details校验作为额外私有hardening保留，不是新增Accepted Contract要求，也不改变通用snapshot语义。聚焦M1/H1测试共71 passed，`tests/core`与`tests/editing`组合367 passed，Project JSON + Compiler回归23 passed，全量2267 passed、0 skipped；当前公共API仍为`movix.core` 40项、`movix.editing` 21项、`movix.app` 105项且各自唯一，`TimelineEditSession`、`DocumentSession`和产品路径未修改。REVIEW-MH-003已接受该私有foundation；该结论不推进H2/H3/H4。
 
 ## 17. 风险、已接受范围与下一战略门
 
@@ -524,4 +526,4 @@ M1–M3与H1–H4是两份Contract接受的候选拆分，不代表同时获得�
 - 把“Project/history失败无副作用”误写成“所有外层revision不变”会压制真实错误观察；反向让History直接推进Workspace revision又会越权。H3必须分别断言内层不变和外层owner条件推进。
 - Project revision从每个新per-tab session的0开始，与当前application级DocumentSession跨切换计数不同；迁移必须始终携带session identity，不能比较裸revision。
 
-2026-07-27战略总对话已经接受：领域before/after表示、唯一published editing state/commit owner、canonical表示与依赖应用分离、PreparedProjectCommit接受域、Project与accepted Workspace revisions交接、`TimelineEditSession`替代/adapter路线、Media exact baseline回放及H1–H4拆分/停止线。实施授权继续为无。下一战略门仅审核首个私有代码批Model M1 + History H1；M2/M3、H2/H3/H4、Project JSON及产品接线仍未授权。
+2026-07-27战略总对话已经接受：领域before/after表示、唯一published editing state/commit owner、canonical表示与依赖应用分离、PreparedProjectCommit接受域、Project与accepted Workspace revisions交接、`TimelineEditSession`替代/adapter路线、Media exact baseline回放及H1–H4拆分/停止线。Architecture/ADR接受不自动授权实现；后续单独授权的H1私有foundation已于2026-07-28通过战略审核。下一步仅提交本批，提交后分别审核是否授权M2或H2；M2/M3、H2/H3/H4、Project JSON及产品接线当前仍未授权。
