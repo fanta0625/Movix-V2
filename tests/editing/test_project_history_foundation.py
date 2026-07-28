@@ -7,7 +7,11 @@ from threading import Thread
 import pytest
 
 import movix.editing as editing
-from movix.core import FrameRate, Time, TimeRange
+from movix.core import FrameRate, Project, Time, TimeRange
+from movix.core._legacy_v02_materialization import (
+    LegacyV02SequenceProgramCandidate,
+    materialize_legacy_v02_sequence_program_candidate,
+)
 from movix.core._sequence_program import ProgramCanvas, ProgramSettings
 from movix.editing import ClipSnapshot, PlacedClipSnapshot
 from movix.editing._project_history import (
@@ -32,6 +36,22 @@ def make_settings(*, width: int = 1_920) -> ProgramSettings:
     return ProgramSettings(
         edit_rate=FrameRate(30, 1),
         canvas=ProgramCanvas(width, 1_080, Fraction(1, 1)),
+    )
+
+
+def make_candidate() -> LegacyV02SequenceProgramCandidate:
+    project = Project.create(name="Project", project_id="project-1")
+    project.create_timeline(
+        name="Timeline",
+        timeline_id="timeline-1",
+        edit_rate=FrameRate(30, 1),
+    )
+    return materialize_legacy_v02_sequence_program_candidate(
+        legacy_project=project,
+        sequence_id="sequence-1",
+        sequence_name="Program",
+        timeline_id="timeline-1",
+        program_settings=make_settings(),
     )
 
 
@@ -418,6 +438,7 @@ def test_prepared_commit_binds_exact_base_and_single_use_identity_data() -> None
         expected_project_revision=7,
         prepare_id="prepare-1",
         transaction_id="transaction-1",
+        next_candidate=make_candidate(),
         next_project_revision=8,
         next_history=next_history,
     )
@@ -441,6 +462,7 @@ def test_prepared_commit_binds_exact_base_and_single_use_identity_data() -> None
         expected_project_revision=7,
         prepare_id="prepare-2",
         transaction_id="transaction-1",
+        next_candidate=make_candidate(),
         next_project_revision=8,
         next_history=next_history,
     )
@@ -459,6 +481,7 @@ def test_prepared_commit_rejects_revision_and_history_correlation_mismatch() -> 
             expected_project_revision=1,
             prepare_id="prepare-1",
             transaction_id="transaction-1",
+            next_candidate=make_candidate(),
             next_project_revision=3,
             next_history=history,
         )
@@ -472,6 +495,7 @@ def test_prepared_commit_rejects_revision_and_history_correlation_mismatch() -> 
             expected_project_revision=1,
             prepare_id="prepare-1",
             transaction_id="transaction-1",
+            next_candidate=make_candidate(),
             next_project_revision=2,
             next_history=history,
         )
