@@ -317,10 +317,12 @@ def test_foundation_does_not_change_the_core_package_surface() -> None:
     assert len(core.__all__) == 40
     assert len(core.__all__) == len(set(core.__all__))
     for name in (
+        "LegacyV02SequenceProgramCandidate",
         "ProgramCanvas",
         "ProgramSettings",
         "Sequence",
         "SequenceProgramModel",
+        "materialize_legacy_v02_sequence_program_candidate",
     ):
         assert name not in core.__all__
         assert not hasattr(core, name)

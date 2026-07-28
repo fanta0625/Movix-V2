@@ -5,7 +5,7 @@
 - 契约版本：`movix.sequence_program_model.v0.1`。
 - 状态：**Accepted；2026-07-27经战略总对话审核接受。**
 - 日期：2026-07-27。
-- 实施状态：**M1私有foundation已由REVIEW-MH-003于2026-07-28通过战略审核。** M1是本Contract接受后另行授权并验收的窄实现批次；上位Architecture/ADR的接受本身不自动授权实现。该foundation仅位于owner私有模块和定向测试，不是包级公共API或产品能力；M2/M3、Project JSON、Package API Map、`__init__.py`、`__all__`、Program Semantic Evaluation、Monitoring、Export、Workspace、Qt及产品接线仍未授权。
+- 实施状态：**M1私有foundation已由REVIEW-MH-003于2026-07-28通过战略审核；M2私有实现已由REVIEW-M2-001于2026-07-28通过战略审核。** M2只建立explicit legacy v0.2 single-Timeline materialization seam、strict rate/Canvas门禁及与输入双向无可写别名的隔离candidate，不是包级公共API、持久化或产品能力。Architecture、ADR或Contract的接受不会自动授权后续实现；M3、Project JSON、Package API Map、`__init__.py`、`__all__`、Program Semantic Evaluation、Monitoring、Export、Workspace、Qt及产品接线仍未授权。
 - 长期 owner：`movix.core` 拥有 Project、Sequence、ProgramSettings、Timeline graph 与领域合法性。
 - legacy v0.2输入仍由调用方拥有；foundation只拥有从输入值构造出的隔离目标candidate，不接管、不原地升级也不回写输入Project。
 - 配套Accepted Contract：[Project-level Unified History v0.1](../editing/PROJECT_UNIFIED_HISTORY_V0_1.md)。History 契约拥有事务顺序、cursor、branch、revision 交接与回放；本文不重复定义这些语义。
@@ -406,7 +406,7 @@ Model不得直接追加history、推进revision或设置dirty；History不得绕
 
 ## 13. 建议首批代码拆分与停止线
 
-下表是已接受拆分；截至2026-07-28仅M1作为后续窄批次获准实施并已通过战略审核，M2/M3仍不是当前实施许可：
+下表是已接受拆分；截至2026-07-28，M1与M2私有实现已分别通过REVIEW-MH-003与REVIEW-M2-001战略审核，M3仍不是当前实施许可：
 
 | 代码批 | 范围 | 独立验收 | 明确停止线 |
 | --- | --- | --- | --- |
@@ -414,9 +414,11 @@ Model不得直接追加history、推进revision或设置dirty；History不得绕
 | M2 显式v0.2 foundation seam | explicit single-Timeline输入、strict rate projection、隔离candidate构造 | 不读main、多Timeline/缺Canvas/不一致安全阻塞；输入/candidate双向mutation无影响；无可写别名且不依赖JSON复制 | 不接DocumentSession、Save/Open、Preview/Export，不接管或修改legacy输入 |
 | M3 settings mutation adapter | 只在未发布candidate中原子替换Canvas/rate并调用完整Model/Core校验 | exact identity、合法rate成功、非法rate失败原子 | 只供统一History内部消费，不新增产品入口 |
 
-M1–M3是本Contract接受的候选拆分，不代表同时获得实施授权。M1与History H1作为后续单独授权的窄批次已通过REVIEW-MH-003战略审核；M2/M3、正式Project公共演进、JSON round trip、多Timeline迁移、Compiler输出、产品New/Open及API公开仍未授权，必须留给后继独立审核。
+M1–M3是本Contract接受的候选拆分，不代表同时获得实施授权。M1与History H1已通过REVIEW-MH-003战略审核，M2私有实现已通过REVIEW-M2-001战略审核；这些结论都不会自动授权后续实现。M3、H2/H3/H4、正式Project公共演进、JSON round trip、多Timeline迁移、Compiler输出、产品New/Open及API公开仍未授权，必须留给后继独立审核。
 
 2026-07-28验收证据：M1已在`movix.core`私有模块完成`ProgramCanvas`、`ProgramSettings`、`Sequence`及显式Sequence/graph集合合法性。有序输入门禁作为额外私有hardening保留，不是新增Accepted Contract要求。聚焦M1/H1测试共71 passed，`tests/core`与`tests/editing`组合367 passed，Project JSON + Compiler回归23 passed，全量2267 passed、0 skipped。当前公共API仍为`movix.core` 40项、`movix.editing` 21项、`movix.app` 105项且各自唯一；Project/Project JSON/Compiler和包级公共入口未修改。REVIEW-MH-003已接受该私有foundation；该结论不推进M2/M3或产品能力状态。
+
+2026-07-28 M2实现及REVIEW-M2-001复现证据：`movix.core`私有legacy v0.2 materialization模块要求调用方显式提供Project、Sequence identity/name、Timeline identity与完整ProgramSettings；只接受exactly one Timeline，不读取或采用main，rate必须严格相等。隔离candidate逐领域构造Core Project并关联M1模型及exact identities，不调用Project JSON入口；测试以双向合法mutation和内部metadata/container引用审计证明Project、Asset/Stream、Timeline、Track、Clip、AVClipLink及metadata无可写别名。M1/M2聚焦47 passed，`tests/core` 312 passed，`tests/editing` 67 passed，Project JSON + Compiler回归23 passed，全量2279 passed、0 skipped；公共API仍为40/21/105且唯一，Core依赖扫描无反向依赖。REVIEW-M2-001已接受该私有实现；这不表示M2已成为公共API、持久化或产品能力。
 
 ## 14. 风险、已接受范围与下一战略门
 
@@ -428,4 +430,4 @@ M1–M3是本Contract接受的候选拆分，不代表同时获得实施授权�
 - 多Sequence/nested需求未来可能触发新Contract/ADR；在此之前不能以扩展性为由增加optional集合、shared graph或万能metadata。
 - 当前`Timeline.edit_rate`兼容投影仍是迁移风险；任何直接写入口或加载后不一致都必须失败，而不是以某一边为准自动修复。
 
-2026-07-27战略总对话已经接受：目标值对象最小字段、strict且与legacy输入无可写别名的v0.2 foundation seam、rate替换的“保持exact Time并重新验证”语义、错误分类及M1–M3拆分/停止线。Architecture/ADR接受不自动授权实现；后续单独授权的M1私有foundation已于2026-07-28通过战略审核。下一步仅提交本批，提交后分别审核是否授权M2或H2；M2/M3、H2/H3/H4、Project JSON及产品接线当前仍未授权。
+2026-07-27战略总对话已经接受：目标值对象最小字段、strict且与legacy输入无可写别名的v0.2 foundation seam、rate替换的“保持exact Time并重新验证”语义、错误分类及M1–M3拆分/停止线。M1私有foundation已于2026-07-28通过战略审核，M2私有实现已由REVIEW-M2-001于2026-07-28通过战略审核。Architecture、ADR与Contract的接受以及已完成批次的审核结论都不会自动授权后续实现；下一步仅提交已审核的M2六个文件，提交后再回到战略总对话决定是否另行授权后续批次。M3、H2/H3/H4、Project JSON Migration、Compiler演进、Program Semantic Evaluation、Workspace、Qt及产品接线仍未授权。
