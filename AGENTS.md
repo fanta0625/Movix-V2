@@ -44,6 +44,19 @@ AI 编程时，文档与代码各自承担不同职责，不能相互替代：
 
 子任务完成后，其结论、未决问题和对阶段状态的影响必须回流至战略总对话；长期事实仍以仓库文档为准。
 
+战略总对话默认只负责：用白话说明目标与阶段差距、拆分设计或实施子任务、发布可复制提示词，以及复审子任务回流。用户开始执行该提示词时，默认表示子任务已经发布；只有用户明确要求“你直接执行”或表达同等意思时，战略总对话才亲自修改仓库。不得因为战略总对话已经接受设计、给出授权建议或写出提示词，就自行越过该执行边界。
+
+面向用户与面向子任务采用不同表达层级：
+
+```text
+战略总对话：先用白话说明用户要得到什么、为什么现在做、做完后还缺什么。
+子任务提示词：使用准确Contract术语、目标/非目标、owner、依赖、不变量、验收和停止线。
+```
+
+不能要求用户通过阅读内部Contract才能理解本轮要做什么；也不能为了白话沟通而把正式子任务边界写得含糊。
+
+所有Agent共享同一工作区。开始任务前必须检查`git status`和相关diff，区分基准、已有子任务产物与本任务允许范围；不能仅因为改动不是当前Agent产生就把它当作无关用户改动。并行任务必须使用不重叠的文件范围；无法避开时先等待相关子任务回流。不得恢复、覆盖、格式化、提交或夹带其他任务的改动，也不得把共享dirty worktree中的全部diff都声称为本任务产物。
+
 开始新任务前，优先读取：
 
 ```text
@@ -59,12 +72,16 @@ Movix v2 是 Python 3.11+ 项目，使用 `src/` layout。
 当前主要模块：
 
 ```text
-src/movix/core/       Timeline Core、Project JSON、基础编辑语义
+src/movix/core/       Project、Timeline graph、时间、Project JSON与Core编辑语义
 src/movix/compiler/   Simple Plan JSON -> Core Project
-examples/             可运行演示
-tests/core/           Core 契约测试
-tests/compiler/       Compiler 契约测试
-docs/                 项目文档和契约
+src/movix/editing/    平台无关编辑事务、history与session能力
+src/movix/media/      媒体probe/import、binding、audio time与可选PyAV边界
+src/movix/export/     Export plan、profile/capability、backend与job coordination
+src/movix/app/        Document/command/preview/storage等应用协调与composition边界
+src/movix/ui/         纯UI intent、ViewModel及Qt adapter/rendering
+examples/             可运行演示与当前composition入口
+tests/                按core/compiler/editing/media/export/app/ui分域的契约与回归测试
+docs/                 Product、Architecture、ADR、Contract、API地图与当前上下文
 ```
 
 文档已经分级：
@@ -72,10 +89,16 @@ docs/                 项目文档和契约
 ```text
 docs/DOCUMENTATION_INDEX.md     文档总索引
 docs/PROJECT_CONTEXT.md         当前短上下文入口
+docs/PYTHON_PACKAGE_API_MAPS.md 当前所有Python包公共导入面地图
 docs/product/                   产品定位
 docs/architecture/              阶段架构
+docs/adr/                       长期架构决策
 docs/core/                      Core 规格和 Python API
+docs/editing/                   editing领域Contract
 docs/formats/                   Project JSON / Simple Plan JSON
+docs/media/                     媒体与音频时间Contract
+docs/export/                    Export Contract
+docs/app/                       app lifecycle、routing与API地图
 ```
 
 ## 模块边界
@@ -83,10 +106,15 @@ docs/formats/                   Project JSON / Simple Plan JSON
 必须保持依赖方向清晰：
 
 ```text
-movix.core      不依赖 compiler、ui、app
-movix.compiler  可以依赖 core
-movix.ui        后续可以依赖 core
-movix.app       后续负责组装 core、compiler、ui
+movix.core          不依赖compiler、editing、media、export、app或ui
+movix.compiler      可以依赖core
+movix.editing       只依赖core和标准库
+movix.media         可以依赖core与optional PyAV；不依赖Qt、app或editing
+movix.export        可以依赖core、movix.media公共API，并只在backend边界使用optional PyAV；纯plan/profile/capability层不依赖PyAV，整个包不依赖app、editing或Qt
+movix.ui / viewmodel 可以依赖core；保持纯Python且不依赖PySide6
+movix.app           可以依赖core、editing、ui的纯Python边界及media公共API；不得直接依赖PyAV/PySide6
+movix.ui.qt         可以依赖core、ui/viewmodel、app/media/export公共API与PySide6；只在既有adapter边界使用optional PyAV
+examples            是composition root，可以组装core、compiler、app、export与ui.qt
 ```
 
 当前核心原则：
@@ -94,7 +122,8 @@ movix.app       后续负责组装 core、compiler、ui
 ```text
 Core 是工程真相。
 Compiler 只生成合法 Core Project。
-UI 以后只是 Core 的视图，不持有工程真相。
+editing只通过Core领域边界改变工程，不保存Qt/PyAV对象。
+UI只是Core/app状态的视图和intent来源，不持有工程真相。
 QGraphicsItem 不能成为工程数据源。
 ```
 
@@ -151,6 +180,10 @@ movix.ui.qt 可以依赖 PySide6。
 ```text
 src/movix/core/
 src/movix/compiler/
+src/movix/editing/
+src/movix/media/
+src/movix/export/
+src/movix/app/
 src/movix/ui/
 对应模块的 __init__.py
 tests 中已有 helper
@@ -189,6 +222,8 @@ time_mapping.py
 ## 公共 API 地图与数据结构契约规则
 
 Package API Map 是包公共导入面的**当前导航**，不是计划 API 登记表、运行时 manifest 或全项目数据结构大全。只有已经实现、已经公开，并且能够从该包约定的公共入口导入的名称，才能进入对应 API 地图及当前公开数量。
+
+全包入口见`docs/PYTHON_PACKAGE_API_MAPS.md`；`movix.app`的105项详细能力族另见`docs/app/APP_PYTHON_API_V0_1.md`。代码`__all__`始终是当前名称的最终oracle，地图只做导航。
 
 计划中但尚未实现或尚未公开的公共候选名称，包括已经存在于 owner module 的私有 foundation，只能保留在对应 Design、Plan 或 Contract 文档中。不得因为设计已经锁定、私有 foundation 已有代码或定向测试已经通过，就提前把名称加入当前 API 地图、当前公开数量或阶段完成声明。
 
@@ -394,10 +429,11 @@ python examples\timeline_viewer.py
 
 ```text
 Core 语义 -> docs/core/
-Project JSON -> docs/formats/PROJECT_JSON_V0_1.md
+Project JSON -> docs/formats/PROJECT_JSON_V0_2.md（legacy输入再回看v0.1）
 Simple Plan -> docs/formats/SIMPLE_PLAN_JSON_V0_1.md
 模块边界 -> docs/architecture/
 当前阶段状态 -> docs/PROJECT_CONTEXT.md
+公共Python导入面 -> docs/PYTHON_PACKAGE_API_MAPS.md及对应包地图
 ```
 
 新增长文档时，必须在：
@@ -461,6 +497,8 @@ ADR 或需要单独归档的被替代决策
 ```
 
 新增内容前先检查已有阶段计划文档是否已有合适章节；优先补充、修订或标记其状态，而不是拆分为更多零散文件。
+
+`README.md`只作为项目级最终入口。本阶段不随每个内部设计、foundation或迁移批次滚动同步；除非用户明确要求，等产品阶段完成或对外入口需要统一发布时再集中校准。
 
 ## Git 约定
 

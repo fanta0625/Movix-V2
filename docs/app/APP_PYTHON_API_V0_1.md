@@ -4,10 +4,12 @@
 
 - 状态：当前 `movix.app` 公共 Python 导入面地图。
 - 公共导入路径：`movix.app`。
-- 当前清单：2026-07-21 的 `movix.app.__init__.__all__`，共 105 个唯一名称。
+- 当前清单：2026-07-29现场复核的`movix.app.__init__.__all__`，共105个唯一名称。
 - 目的：按能力族导航公共类型、函数、Protocol、coordinator、adapter 与测试支持 fake，并指向拥有行为定义的详细契约。
 
 本文不重新定义 Document lifecycle、A/V Preview、Project storage、Core、editing 或 export 行为，也不替代代码和契约测试。本文不是全项目数据结构大全，不记录私有 helper、内部 pending/prepared 状态或 Qt 内部类。
+
+所有包的当前计数与公共名称入口见[Python Package API Maps](../PYTHON_PACKAGE_API_MAPS.md)；本文只提供`movix.app`的细分能力导航。
 
 真实来源按以下顺序分工：
 
@@ -18,7 +20,7 @@
 | 当前实际运行行为 | owner module 代码与测试 |
 | 当前阶段状态和下一步 | `docs/PROJECT_CONTEXT.md` |
 
-本地图中的“当前”表示名称已位于公共导入面，不表示相关产品阶段已经全部完成。Batch D1 command-state与D2纯Python Command Router已实现并公开；完整 `DocumentSession`、产品私有export adapter、Qt产品壳和v0.12.2整体仍未完成，阶段结论只以 `PROJECT_CONTEXT.md` 为准。
+本地图中的“当前”只表示名称已位于公共导入面，不表示相关产品阶段已经全部完成；实现阶段、legacy运行事实和下一战略门只以[PROJECT_CONTEXT.md](../PROJECT_CONTEXT.md)为准。
 
 ## 2. 公共导入规则
 
@@ -114,19 +116,7 @@ from movix.app import DocumentSession, AVPreviewCoordinator
 
 能力族计数为 `4 + 15 + 16 + 2 + 30 + 10 + 23 + 5 = 105`。维护者应以 `movix.app.__all__` 与本节反向核对；仅在 owner module 中出现不等于已经公开。
 
-## 4. 状态真相与 revision owner
-
-| State / projection | Truth owner | Revision owner | Boundary |
-| --- | --- | --- | --- |
-| Core `Project` | `movix.core.Project` 是持久工程语义真相 | Core Project 自身没有 app revision；`DocumentSession`观察到实际持久变化后推进 `project_revision` | ViewModel、Qt item、preview/export/fake 都不是 Project 数据源 |
-| `ProjectSnapshot` | `movix.app.project_snapshot` 对某一完整持久 Project 语义的规范 bytes 快照 | 无独立 revision；SHA-256 是比较/诊断签名，最终相等性仍比较完整 bytes | 用于 current/baseline dirty 与 publication 验证，不进入 Project JSON |
-| `DocumentState.state_revision` | `DocumentSession` 的当前 lifecycle projection | `DocumentSession` 单调拥有；当前实现只覆盖其实际拥有和观察到的 document lifecycle 状态变化 | 不是 Project 内容版本，也不是 `command_revision`；其单独变化不会使command语义stale |
-| `DocumentState.project_revision` | `DocumentSession` 对 active Project 持久语义变化的观察 | `DocumentSession` 在接受真实 Project 变化时单调推进；selection/playback/export、Save As 本身不推进 | history cursor 不是完整 document revision 或 dirty 真相 |
-| `AVPreviewState` / `generation` / `device_epoch` | `AVPreviewCoordinator` 是正式 runtime transport 真相 | `AVPreviewCoordinator` 分别拥有 plan generation 与 device epoch | 只做 runtime stale 隔离；不进入 Project、document dirty 或 editing history |
-| Export state/job revision | `movix.export` 的公开 export coordinator/state 契约 | 由 `movix.export` 自身拥有 | 具体 `ExportState`、`ExportStatus` 等不属于 `movix.app` 公共 API；app 当前只消费 child lifecycle Protocol |
-| `CommandStateSnapshot.command_revision` | 唯一应用生命周期内的`CommandStateCoordinator` | coordinator第一次成功projection为0；只在28条状态、session/Project/selection、规范preview mode/requested playing或export target语义key变化时单调推进 | 独立于document revision、preview generation与export progress；D1 snapshot不是执行授权，D2 Router仍执行stale gate与真实owner preflight |
-
-## 5. 明确不公开的实现细节
+## 4. 明确不公开的实现细节
 
 以下内容均不属于 `movix.app` 公共 API：
 
@@ -140,19 +130,9 @@ from movix.app import DocumentSession, AVPreviewCoordinator
 
 `FakeProjectStorage`、`FakePlaybackClock`、`FakeAudioDevice`、`FakeAudioDecoder` 和 `FakeVideoDecoder` 是有意公开的测试支持边界，但它们不拥有产品状态，也不能作为真实文件系统、设备、decoder 或 UI 行为的最终真相。
 
-## 6. 当前 Command Router 公共边界
+状态、revision、错误和continuation的准确语义只由[Document Lifecycle](DOCUMENT_LIFECYCLE_V0_1.md)、[Command Routing](COMMAND_ROUTING_V0_1.md)与[A/V Preview](AV_PREVIEW_COORDINATION_V0_1.md)拥有，本地图不重复定义。
 
-Batch D2b2d3已完成完整Router审计，23项Router API已一次性公开；`movix.app.__all__`当前为105个唯一名称，`CommandRouter`可从`movix.app`导入。28条route与DOCUMENT_SWITCH、CLOSE_PROJECT、EXIT_APPLICATION三类document continuation已有最终纯Python行为，Router内部没有`NotImplementedError` checkpoint。
-
-当前公共边界继续保持：
-
-1. snapshot只表达调用方观察到的纯projection，不是执行授权或Project副本；
-2. identity通过后仍从DocumentSession、Core、editing、preview和export真实owner重新preflight；
-3. `document_revision`只用于关联/诊断，不因其单独变化误判stale；
-4. Qt只消费snapshot并发送纯invocation，不把QAction/QWidget状态变成业务真相；
-5. 具体`movix.export`状态类型继续不进入`movix.app`公共导入面；产品私有export adapter、Qt QAction/dialog/focus adapter、composition root与shell effect实际执行属于后续E阶段。
-
-## 7. API 演进检查清单
+## 5. API 演进检查清单
 
 新增、重命名、删除或改变 `movix.app` 公共 API 前，依次检查：
 
