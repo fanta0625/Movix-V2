@@ -30,7 +30,7 @@ v0.1–v0.11已经完成；v0.12只完成了大量平台无关和私有foundatio
 
 - `movix.core`：Core v0.2 Project/Timeline/Track/Clip/Stream/link、精确时间、单Clip及linked A/V原子编辑、媒体时间解析、v0.2 writer与v0.1/v0.2 reader。
 - `movix.compiler`：Simple Plan JSON编译为合法Core Project。
-- `movix.editing`：当前公开的legacy `TimelineEditSession`、线性`EditHistory`及move/trim/delete/split undo/redo；另有未公开的Sequence/Program与Project统一history foundation。
+- `movix.editing`：当前公开的legacy `TimelineEditSession`、线性`EditHistory`及move/trim/delete/split undo/redo；另有未公开的Sequence/Program、Project统一history及NPE-I1原生Project typed editing façade foundation。
 - `movix.media`：optional PyAV probe/import、严格stream binding、audio sample/time纯映射与同步decode边界。
 - `movix.export`：ExportPlan、profile/capability、PyAV backend、source revision与单active job coordinator。
 - `movix.app`：单活动`DocumentSession`、Project storage/snapshot、preview coordination、command-state与28条Command Router route；当前仍是旧单工程运行事实。
@@ -94,9 +94,7 @@ M1–M3与H1–H3私有foundation已经分别通过战略审核，但都不是�
 
 ## 5. 当前下一战略门
 
-下一战略门是：**是否单独授权NPE-I1 private native foundation。当前尚未授权。**
-
-NPE-I1如果获得授权，只允许实现未公开的typed intent、`ProjectEditSession` owner-module形状、到H2 internal transaction的映射和纯Python测试。它不得：
+`AUTH-NPE-I1-001`已经实施，等待战略总对话检查真实diff并作出审核裁决。实施范围仅包括owner-module-only DTO/enum/Protocol、无独立状态的bound façade、typed intent到H2 transaction的私有映射，以及纯Python测试：
 
 - 修改任何package `__init__.py`、`__all__`、API地图或当前数量；
 - 接入DocumentSession、Router、bootstrap、composition、Qt、example或真实产品路径；
@@ -104,7 +102,9 @@ NPE-I1如果获得授权，只允许实现未公开的typed intent、`ProjectEdi
 - 删除或改造当前`TimelineEditSession`；
 - 建立新旧路线选择器、fallback或产品可达第二路线。
 
-后续仍需分别设计/授权：Project JSON Migration、ProjectSession/Workspace lifecycle、test-only private caller preparation、NPE-CUT、Program Semantic Evaluation及consumer/runtime迁移。任何Architecture、ADR、Contract或审核接受都不自动授权代码。
+当前公共API仍为`movix.core` 40项、`movix.editing` 21项、`movix.app` 105项；Project JSON writer仍为v0.2且不保存Sequence/ProgramSettings。NPE-I1未公开、未接app/DocumentSession/Router/Qt/example、未修改真实Save/Open，也未删除或包装legacy Timeline editing。
+
+后续战略门仍需分别设计/授权：Project JSON Migration、ProjectSession/Workspace lifecycle、test-only private caller preparation、NPE-CUT、Program Semantic Evaluation及consumer/runtime迁移。NPE-I1实施或后续审核接受都不自动授权这些工作。
 
 ## 6. 依赖与数据结构导航
 

@@ -4,6 +4,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum
 from threading import Lock
+from typing import TYPE_CHECKING
 from uuid import uuid4
 
 from movix.core import CoreError, EntityId
@@ -32,6 +33,9 @@ from ._project_semantics import (
     clone_project_candidate,
     project_semantic_snapshot,
 )
+
+if TYPE_CHECKING:
+    from .project_session import ProjectEditSession
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,6 +71,17 @@ class ProjectSessionObservation:
     @property
     def graph_id(self) -> EntityId:
         return self.candidate.timeline_id
+
+
+@dataclass(frozen=True, slots=True)
+class _ProjectEditingStateObservation:
+    state_id: EntityId
+    session_id: EntityId
+    project_id: EntityId
+    sequence_id: EntityId
+    graph_id: EntityId
+    project_revision: int
+    history: ProjectHistoryState
 
 
 class ProjectSaveSimulationStatus(str, Enum):
@@ -149,6 +164,14 @@ class ProjectSession:
         )
         self._prepared: dict[EntityId, _PreparedRecord] = {}
         self._closed_prepare_ids: set[EntityId] = set()
+        from .project_session import (
+            _H3ProjectEditingCommitPort,
+            _bind_project_edit_session,
+        )
+
+        self._editing = _bind_project_edit_session(
+            _H3ProjectEditingCommitPort(self)
+        )
 
     @classmethod
     def reopen(
@@ -164,6 +187,11 @@ class ProjectSession:
     def session_id(self) -> EntityId:
         return self._session_id
 
+    @property
+    def editing(self) -> ProjectEditSession:
+        """Return the stable private NPE façade bound to this exact H3 owner."""
+        return self._editing
+
     def observe(self) -> ProjectSessionObservation:
         with self._lock:
             state = self._published
@@ -178,6 +206,188 @@ class ProjectSession:
             saved_baseline=state.saved_baseline,
             dirty=state.dirty,
         )
+
+    def _observe_editing_state(self) -> _ProjectEditingStateObservation:
+        """Project-free immutable projection for the bound editing façade."""
+        with self._lock:
+            state = self._published
+            candidate = state.candidate
+            return _ProjectEditingStateObservation(
+                state_id=state.state_id,
+                session_id=self._session_id,
+                project_id=candidate.project_id,
+                sequence_id=candidate.sequence_id,
+                graph_id=candidate.timeline_id,
+                project_revision=state.project_revision,
+                history=state.history,
+            )
+
+    def _capture_editing_candidate(
+        self,
+        *,
+        expected_state_id: EntityId,
+    ) -> LegacyV02SequenceProgramCandidate | None:
+        """Clone the exact base candidate only after façade correlation succeeds."""
+        state = self._capture_exact_editing_state(
+            expected_state_id=expected_state_id,
+        )
+        if state is None:
+            return None
+        candidate = state.candidate
+        return clone_project_candidate(candidate)
+
+    def _execute_editing_for_exact_state(
+        self,
+        transaction: ProjectMutationTransaction,
+        *,
+        expected_state_id: EntityId,
+    ) -> ProjectEditResult:
+        prepared = self._prepare_execute_for_exact_state(
+            transaction,
+            expected_state_id=expected_state_id,
+        )
+        if isinstance(prepared, ProjectEditResult):
+            return prepared
+        return self.commit(prepared)
+
+    def _undo_editing_for_exact_state(
+        self,
+        *,
+        expected_state_id: EntityId,
+        transaction_id: EntityId | None,
+    ) -> ProjectEditResult:
+        prepared = self._prepare_undo_for_exact_state(
+            expected_state_id=expected_state_id,
+            transaction_id=transaction_id,
+        )
+        if isinstance(prepared, ProjectEditResult):
+            return prepared
+        return self.commit(prepared)
+
+    def _redo_editing_for_exact_state(
+        self,
+        *,
+        expected_state_id: EntityId,
+        transaction_id: EntityId | None,
+    ) -> ProjectEditResult:
+        prepared = self._prepare_redo_for_exact_state(
+            expected_state_id=expected_state_id,
+            transaction_id=transaction_id,
+        )
+        if isinstance(prepared, ProjectEditResult):
+            return prepared
+        return self.commit(prepared)
+
+    def _prepare_execute_for_exact_state(
+        self,
+        transaction: ProjectMutationTransaction,
+        *,
+        expected_state_id: EntityId,
+    ) -> ProjectPreparationResult:
+        state = self._capture_exact_editing_state(
+            expected_state_id=expected_state_id,
+        )
+        if state is None:
+            return _exact_editing_state_replaced(
+                transaction_id=transaction.transaction_id,
+            )
+        result = prepare_project_execute(
+            candidate=state.candidate,
+            history=state.history,
+            project_revision=state.project_revision,
+            session_id=self._session_id,
+            base_state_id=state.state_id,
+            transaction=transaction,
+            entry_id=_new_id("entry"),
+            prepare_id=_new_id("prepare"),
+        )
+        return self._finish_exact_editing_preparation(
+            result,
+            expected_state_id=expected_state_id,
+        )
+
+    def _prepare_undo_for_exact_state(
+        self,
+        *,
+        expected_state_id: EntityId,
+        transaction_id: EntityId | None,
+    ) -> ProjectPreparationResult:
+        state = self._capture_exact_editing_state(
+            expected_state_id=expected_state_id,
+        )
+        if state is None:
+            return _exact_editing_state_replaced(
+                transaction_id=transaction_id,
+            )
+        result = prepare_project_undo(
+            candidate=state.candidate,
+            history=state.history,
+            project_revision=state.project_revision,
+            session_id=self._session_id,
+            base_state_id=state.state_id,
+            prepare_id=_new_id("prepare"),
+        )
+        return self._finish_exact_editing_preparation(
+            result,
+            expected_state_id=expected_state_id,
+            fallback_transaction_id=transaction_id,
+        )
+
+    def _prepare_redo_for_exact_state(
+        self,
+        *,
+        expected_state_id: EntityId,
+        transaction_id: EntityId | None,
+    ) -> ProjectPreparationResult:
+        state = self._capture_exact_editing_state(
+            expected_state_id=expected_state_id,
+        )
+        if state is None:
+            return _exact_editing_state_replaced(
+                transaction_id=transaction_id,
+            )
+        result = prepare_project_redo(
+            candidate=state.candidate,
+            history=state.history,
+            project_revision=state.project_revision,
+            session_id=self._session_id,
+            base_state_id=state.state_id,
+            prepare_id=_new_id("prepare"),
+        )
+        return self._finish_exact_editing_preparation(
+            result,
+            expected_state_id=expected_state_id,
+            fallback_transaction_id=transaction_id,
+        )
+
+    def _capture_exact_editing_state(
+        self,
+        *,
+        expected_state_id: EntityId,
+    ) -> _PublishedProjectState | None:
+        with self._lock:
+            state = self._published
+            if state.state_id != expected_state_id:
+                return None
+            return state
+
+    def _finish_exact_editing_preparation(
+        self,
+        result: ProjectPreparationResult,
+        *,
+        expected_state_id: EntityId,
+        fallback_transaction_id: EntityId | None = None,
+    ) -> ProjectPreparationResult:
+        if isinstance(result, PreparedProjectCommit):
+            return self._register_prepared(result)
+        with self._lock:
+            if self._published.state_id != expected_state_id:
+                return _exact_editing_state_replaced(
+                    transaction_id=(
+                        result.transaction_id or fallback_transaction_id
+                    ),
+                )
+            return result
 
     def prepare_execute(
         self,
@@ -654,6 +864,18 @@ def _reject(
         status=ProjectEditStatus.REJECTED,
         transaction_id=transaction_id,
         error=ProjectEditingError.from_details(code, message, details),
+    )
+
+
+def _exact_editing_state_replaced(
+    *,
+    transaction_id: EntityId | None = None,
+) -> ProjectEditResult:
+    return _reject(
+        ProjectEditingErrorCode.PROJECT_STALE,
+        "Exact Project editing state has been replaced",
+        {"reason": "exact_editing_state_replaced"},
+        transaction_id=transaction_id,
     )
 
 

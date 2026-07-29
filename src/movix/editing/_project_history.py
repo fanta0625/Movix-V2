@@ -19,6 +19,7 @@ from ._snapshots import (
     PlacedClipSnapshot,
     freeze_json,
 )
+from .project_history import ProjectMutationOrigin
 
 
 _T = TypeVar("_T")
@@ -230,12 +231,6 @@ class ProjectChangeSet:
     @property
     def is_no_op(self) -> bool:
         return not self.application_order
-
-
-class ProjectMutationOrigin(str, Enum):
-    MANUAL = "manual"
-    MEDIA = "media"
-    ACCEPTED_AI = "accepted_ai"
 
 
 def _validate_change_correlation(
