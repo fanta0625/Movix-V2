@@ -4,6 +4,7 @@
 
 - 契约版本：`movix.workspace_lifecycle_command_delegation.v0.1`。
 - 状态：**已接受；2026-07-27 经战略总对话复审。**
+- ProjectSession扩展状态：**完成New显式Sequence/Timeline名称、Close两类PENDING结果及无全局Workspace revision的continuation等返修后，`AUTH-PS-D1-001`已由`REVIEW-PS-D1-003`接受。该接受不改变既有已接受Workspace边界，也不授权PS-I1。**
 - 实施授权：无。本文不授权 Python、Qt、测试、Project JSON、Core、Sequence / Program、Monitoring 或 composition 实现。
 - 前置长期决策：已接受的 [Workspace / Composition Architecture](../architecture/MOVIX_V2_WORKSPACE_COMPOSITION_ARCHITECTURE.md) 与 [ADR-0003](../adr/0003-workspace-per-tab-session-and-composition-ownership.md)。
 - 产品来源：[Desktop Editor Requirements](../product/DESKTOP_EDITOR_REQUIREMENTS_V0_1.md)、[Workspace / Project Requirements](../product/WORKSPACE_PROJECT_REQUIREMENTS_V0_1.md)、[Commands / Keyboard / Accessibility Requirements](../product/COMMANDS_KEYBOARD_ACCESSIBILITY_REQUIREMENTS_V0_1.md)、[Recovery / Diagnostics Requirements](../product/RECOVERY_DIAGNOSTICS_REQUIREMENTS_V0_1.md)、[Export / Delivery Requirements](../product/EXPORT_DELIVERY_REQUIREMENTS_V0_1.md) 与 [Preview / Monitoring Requirements](../product/PREVIEW_MONITORING_REQUIREMENTS_V0_1.md)。
@@ -15,16 +16,17 @@
 
 ### 1.1 Contract owner 与文档组织决定
 
-目标 owner module 分为两个明确边界：
+目标 lifecycle / command owner module 分为三个明确边界：
 
 | 目标 owner module | 职责 | 不拥有 |
 | --- | --- | --- |
 | `movix.app.workspace` | Workspace、标签集合/顺序/current、路径 identity/registry/reservation、New/Open/Recent/Save As 协调、Close/Exit、全局 Export slot、immutable observation | Core Project 内容、per-tab history、Preview transport、Export job/progress、Qt 对象 |
+| `movix.app.project_session` | 每标签exact Project、唯一Project-wide history、完整semantic snapshot/baseline/dirty、path/source、project/session revision、stable editing façade与session lifecycle commit gate | 标签集合/current、全局路径registry/reservation、Project Runtime/任务真相、Qt对象 |
 | `movix.app.workspace_commands` | application-global 路由、fresh current-tab delegation、focus-local target、origin-bound dialog/continuation、长任务 allow-list gate | 通用 command bus、service locator、Project mutation、Qt focus 真相、领域任务真相 |
 
-per-tab Project Session 与 Project Command 的最终实现可以包装、拆分或替换当前类；本文只锁定 Workspace 消费的最小边界，不预选统一 Project history 的内部结构。建议的实现 owner 是 `movix.app.project_session` 与 `movix.app.project_commands`，但这两个模块的完整公开面须由后续实施计划审核。
+`AUTH-PS-D1-001`已将per-tab Project Session的目标owner固定为`movix.app.project_session`，其准确公开候选、staged factory和Workspace取得链见§12.5；这仍不是当前代码或公共导入事实。Project Command实现仍可包装或替换当前类，建议owner为`movix.app.project_commands`，完整公开面由后续实施计划审核。
 
-本批选择**一份 Contract、两个 owner module**，不再拆成第二份 Command Delegation Contract，理由是：Workspace/tab/session/runtime identity、revision、路径事务、Close/Exit、Export slot 和 continuation origin 共享同一相关性模型。拆成两份会重复定义 token、stale 和 teardown 接受域，反而容易产生两个不一致的真实来源。若未来 command surface 独立演进到明显超出本文可读范围，再以 successor Contract 拆分，不追溯复制本契约。
+本文继续选择**一份 Contract、三个owner module**，不另建ProjectSession或Command Delegation Contract，理由是：Workspace/tab/session/runtime identity、revision、路径事务、Save/Close/Exit、Export slot和continuation origin共享同一相关性与组合提交模型。拆开会重复定义token、stale、path truth交接和teardown接受域。若未来command surface独立演进到明显超出本文可读范围，再以successor Contract拆分，不追溯复制本契约。
 
 ### 1.2 真实来源优先级
 
@@ -309,7 +311,7 @@ identity_revision
 4. 命中另一fresh revalidated live reservation时以`WorkspaceOperationErrorCode.PATH_RESERVED`和owner operation correlation拒绝；不加入、接管或重复执行对方operation。调用方可以在该operation terminal后fresh重试。
 5. cancellation 和 publication 前失败必须释放 reservation，且释放也校验 exact reservation/operation identity。
 6. reservation 不可转让给另一 operation、tab 或 purpose；外部cross-purpose/cross-operation release无副作用并返回typed continuation rejection。只有registry内部已验证的reservation记录与其owner operation自相矛盾时才报告`WorkspaceInvariantError`。
-7. storage publication前fresh复检identity；publication后、registry commit前再次检查实际receipt target与新identity。任何一次检查都不能只信任registry中的cached `object_key`。
+7. storage publication前fresh复检identity并验证prepublication plan correlation；publication后只接受actual receipt与fresh target identity作为已发布事实。任何一次检查都不能只信任registry中的cached `object_key`。
 8. publication 前的 stale/changed identity 释放 reservation并返回可恢复错误；publication 已成功后的内部 commit 必须是事先准备好的不可失败步骤。
 9. 若 composition/invariant violation 使外部 publication 已成功但内部 commit 无法完成，系统不得声称回滚文件；reservation 保持隔离占用，Workspace 进入明确 diagnostic error，禁止该 identity 的后续写入，等待受控恢复或重启。
 
@@ -326,9 +328,11 @@ validate identities + expected owner revisions
         ↓
 reserve/stage（不改变 published truth）
         ↓
-执行可失败 I/O 或 child 协作
+准备temp/plan，执行可失败 I/O 或 child 协作
         ↓
-最终复核 identity/revision/receipt
+publication前最终复核 identity/revision/plan
+        ↓
+external publication -> actual receipt/outcome
         ↓
 在 Workspace owner 中单一 commit
         ↓
@@ -339,9 +343,9 @@ commit 前失败保持 published Workspace、未涉及标签和其 owner 不变�
 
 ### 6.2 New Project
 
-1. command 层先完成 target、节目初始设置和 overwrite 等所需用户决定；Workspace owner 不弹 UI。
+1. `NewWorkspaceProjectRequest`一次提供project、Sequence与Timeline三个显式name、absolute target、explicit replace、完整`ProgramSettings`和expected Workspace revision；Workspace owner不弹UI，该creation input已经闭合，不再由其他Contract补字段。
 2. 捕获 Workspace origin，创建 operation，inspect 并 reserve target。
-3. 在不可见 staged owner 中创建合法 Core Project、Project Session、history boundary 和 Project Runtime；任何失败不产生 tab。
+3. Workspace生成app operation/tab/session/runtime IDs；Core creation owner从exact `project_name/sequence_name/timeline_name/program_settings`生成Core project/sequence/graph IDs和合法Project，再在不可见staged owner中创建Project Session、空history boundary和Project Runtime；任何失败不产生tab。
 4. 冻结 snapshot/session/operation/target，执行 verified atomic publication；复用现有 no-clobber、receipt、hash、stale 与失败原子性测试向量。
 5. 复核 receipt 与 path identity；以一个 Workspace commit 注册路径、追加 tab、设置 current、发布 tab/session/runtime identity 并推进 revision。
 6. 新 tab 初始 clean。此前 current tab 不关闭、不替换、不重建。
@@ -351,8 +355,8 @@ commit 前失败保持 published Workspace、未涉及标签和其 owner 不变�
 ### 6.3 Open Project / Open Recent
 
 1. inspect existing regular file。identity 命中 published tab 时，不读文件、不建 candidate，原子切换 current 并返回 existing `tab_id`。
-2. 未命中时 reserve location/object keys，再加载与验证完整 Project candidate；不访问无关离线媒体来决定 Project 是否可打开。
-3. staged 创建 Project Session/history/Runtime；load/prepare 期间不出现 tab。
+2. 未命中时 reserve location/object keys，再加载与验证schema/shape；不访问无关离线媒体来决定Project是否可打开。v0.3直接得到完整candidate；legacy在迁移前返回§12.5.2的typed decision/continuation。
+3. legacy continuation只接受与decision匹配的完整`ProjectMigrationIntent`，Workspace原样交给Core并只消费`ProjectMigrationResult`；取消/失败释放raw candidate和reservation。迁移或v0.3 load成功后才staged创建Project Session/空history/Runtime；load/decision/prepare期间不出现tab。
 4. commit 前复检 path/volume/object identity，防止 load 与 publish 之间被替换。
 5. 一个 Workspace commit 注册路径、追加并选中新 tab；失败/取消释放 reservation 和 staged owners。
 
@@ -365,8 +369,10 @@ Save 是显式 `tab_id/session_id` 的 per-tab Project Session mutation：
 1. Workspace 验证 tab 的 registry claim 仍匹配目标 volume/location，并给该 tab 的现有 location 建立同 owner publication lease；它不占用第二个工程 identity。
 2. Project Session fresh 观察完整 Project snapshot，冻结 baseline/session/operation/path 与 replace intent，进入该 tab 的 `SAVING`；只阻止该 tab 的持久 mutation。
 3. B 标签仍可 edit/New/Open/save/close；current switch 也不改变 Save origin。
-4. verified publication 与 receipt 全部成功后才推进该 session baseline/dirty；失败保持 Project、history、baseline、path 和目标文件的既有可靠状态。
+4. prepublication plan、external publication与actual receipt按§12.5.5分层；只有明确发布前拒绝/`NOT_PUBLISHED`保证目标文件不变。actual receipt有效且`PUBLISHED`后才推进session baseline/dirty；发布后矛盾进入quarantine，不伪装普通Save失败。
 5. 成功只推进相关 tab/session 与必要的 workspace observation；不改变 `tab_id/session_id/runtime_id`。
+
+`AUTH-PS-D1-001`冻结后的准确request/result、READY/SAVING矩阵、Save前prepared edit stale及四类revision推进见§12.5.2、§12.5.4–§12.5.6。Save不是history transaction，不推进`project_revision`；所有source kind在clean时普通Save都是无I/O `NO_OP`，不生成operation ID。
 
 ### 6.5 Save As
 
@@ -379,6 +385,8 @@ Save As 是 Workspace reservation 与 per-tab publication 的组合事务：
 5. receipt 与 target identity 复核成功后，一个准备好的 commit 同时完成：registry 从旧 identity 切换到新 identity、session path/source/schema/baseline 更新、dirty 清除、reservation 转为 published claim。
 6. Save As 不更换 `tab_id/session_id/runtime_id`，也不因仅改变保存位置推进 Core `project_revision`；它推进 session/tab/workspace 相关 revision。
 7. cancellation/storage failure/stale 在 publication 前释放 reservation，保留旧 path/baseline/dirty/history。publication 后的内部 invariant failure 按第5.6节隔离，不虚构磁盘回滚。
+
+组合commit的唯一协调者、锁顺序与storage停止线由§12.5.5固定：Workspace同时持有Workspace gate与exact ProjectSession gate后完成两个无失败pointer swap，ProjectSession和Workspace不得分别提交path真相。普通plan mismatch只能在external publication前拒绝；actual publication后receipt/identity/composition矛盾属于quarantine invariant，不得伪装成普通`RECEIPT_MISMATCH`或声称可靠文件未变。
 
 ### 6.6 Switch Current Tab 与 Preview foreground lease
 
@@ -690,12 +698,14 @@ MISMATCH = "workspace_continuation_mismatch"
 EXPORT_SLOT_OWNER_MISMATCH = "workspace_export_slot_mismatch"
 COMMAND_REGISTRY_SCOPE_INVALID = "workspace_command_scope_invalid"
 OWNER_IDENTITY_CONTRADICTION = "workspace_owner_identity_contradiction"
+PUBLICATION_RECEIPT_CONTRADICTION = "workspace_publication_receipt_contradiction"
+PUBLICATION_OUTCOME_UNKNOWN = "workspace_publication_outcome_unknown"
 PUBLICATION_COMMIT_IMPOSSIBLE = "workspace_publication_commit_impossible"
 TERMINAL_OWNER_REBOUND = "workspace_terminal_owner_rebound"
 RETIREMENT_LEDGER_CONTRADICTION = "workspace_retirement_ledger_contradiction"
 ```
 
-不可能的 owner identity、publication 后 registry commit 失败、slot 与 coordinator job 矛盾、已 terminal child 被重新绑定等属于 `WorkspaceInvariantError`，不是“重试一下”的普通用户错误。处理固定为：
+不可能的 owner identity、`OUTCOME_UNKNOWN`、publication后actual receipt/identity contradiction、registry commit失败、slot与coordinator job矛盾、已terminal child被重新绑定等属于`WorkspaceInvariantError`，不是“重试一下”的普通用户错误。处理固定为：
 
 1. 不覆盖已有 Project/Workspace truth；
 2. 保守保留 reservation/slot/owner 引用，避免第二次写入或双重 teardown；
@@ -753,6 +763,16 @@ WorkspaceOperationPhase
 WorkspaceOperationState
 WorkspaceOperationErrorCode
 WorkspaceOperationError
+WorkspaceLifecycleResultStatus
+WorkspaceLifecyclePendingKind
+WorkspaceLifecycleContinuationKind
+WorkspaceLifecycleContinuation
+WorkspaceLifecycleResult
+LegacyMigrationDecision
+LegacyTimelineObservation
+CloseDirtyDecision
+CloseTaskDecision
+ContinueWorkspaceLifecycleRequest
 NewWorkspaceProjectRequest
 OpenWorkspaceProjectRequest
 OpenRecentProjectRequest
@@ -784,7 +804,20 @@ WorkspaceContinuationRejection
 WorkspaceCommandRouter
 ```
 
-请求 DTO 必须 immutable/frozen/slotted，显式携带所操作的target identity与expected revision，不接受`current=True`一类推迟到owner mutation时才解析的动态target。仅初始`CURRENT_TAB`/`FOCUS_LOCAL`命令允许省略explicit target，由Router在触发时fresh解析一次并立即固化。New的Sequence/Program初始设置字段故意不在本批锁定：目标请求只承接后续Sequence/Program Contract提供的已验证creation input，不得先发明字段或用`object`绕过类型边界。`Workspace`提供fresh `observe()`及New/Open/Recent/Save/Save As/Switch/Reorder/Close/Exit窄入口；它不是通用object registry。
+`movix.app.project_session`的未来package-public候选为：
+
+```text
+ProjectSession
+ProjectSessionStatus
+ProjectSessionState
+ProjectSessionObservation
+ProjectSessionOperationStatus
+ProjectSessionOperationResult
+ProjectSessionErrorCode
+ProjectSessionError
+```
+
+请求 DTO 必须 immutable/frozen/slotted，显式携带所操作的target identity与expected revision，不接受`current=True`一类推迟到owner mutation时才解析的动态target。仅初始`CURRENT_TAB`/`FOCUS_LOCAL`命令允许省略explicit target，由Router在触发时fresh解析一次并立即固化。§12.5.2已经冻结New的三个显式名称与完整`ProgramSettings` creation input、Open的legacy migration continuation及所有准确字段。`Workspace`提供fresh `observe()`及New/Open/Recent/Save/Save As/Switch/Reorder/Close/Exit窄入口；它不是通用object registry。
 
 `ExitTabDecision`固定区分`SAVE = "save"`与`DISCARD = "discard"`；整体Cancel属于Exit transaction结果，不伪装为某个tab decision。`CloseTaskAction`固定区分`WAIT = "wait"`、`CANCEL = "cancel"`与`RETURN_TO_EDITING = "return_to_editing"`。二者都必须绑定exact tab/task observation，不能应用到调用时的新current。
 
@@ -823,7 +856,7 @@ WorkspaceInvariantError
 - 可销毁/重建的Editor View及其纯View restore state；
 - application composition root与Qt effect/dialog adapter。
 
-`ProjectSession`、`ProjectRuntime`、`ProjectTab`等在本文首先是owner角色；实现可以包装、拆分、替换或使用更明确的私有名称。不得仅因架构图出现了角色就把它加入package公共面。
+`ProjectRuntime`、`ProjectTab`等在本文仍首先是owner角色；实现可以包装、拆分、替换或使用更明确的私有名称。`ProjectSession`已由§12.1/§12.5提升为明确的未来package-public候选，但`AUTH-PS-D1-001`完成与名称冻结都不等于当前实现、公开或接受，不得提前加入package根或API Map。
 
 ### 12.4 最小领域接口边界，不越界后续领域
 
@@ -836,6 +869,540 @@ WorkspaceInvariantError
 - Export job active/terminal identity。
 
 现有`CommandResult`的typed status/dialog/effect/owner error语义与`ProjectCommandPort`相关测试向量应尽量复用，但target/origin字段的破坏性变化必须用目标DTO和兼容adapter表达，不能静默重解释旧同名字段。本文不定义后续领域的transport、节目字段、renderer、候选结构或Project JSON；后续Contract应消费本节identity/revision/origin，不另建current-tab truth。
+
+### 12.5 ProjectSession lifecycle边界（AUTH-PS-D1-001）
+
+本节直接落实`WP-SC-002/006/007/008/009/018`与`TE-REQ-070–075、TE-SC-016`。目标是冻结每标签唯一ProjectSession及Workspace装配/取得/保存/关闭它的准确边界；非目标是实现代码、公开API、切换Project JSON、接入Router/Qt/composition或删除当前DocumentSession。`AUTH-PS-D1-001`是工程批次ID，不是PRD编号；完成两轮返修及continuation门禁收敛后，设计已由`REVIEW-PS-D1-003`接受。
+
+| PRD锚点 | 本设计落实 | 本批仍不完成 |
+| --- | --- | --- |
+| `WP-SC-002` | New/Open各自建立不可见staged ProjectSession，成功后成为不同tab/session；exact getter不依赖current | 不实现真实多标签或UI |
+| `WP-SC-006` | Workspace双键path registry/reservation；legacy只消费Core显式migration result；重复路径聚焦existing tab | 不实现平台path adapter或真实Open |
+| `WP-SC-007` | Save/Save As冻结exact state并按plan/outcome/receipt组合commit；发布前拒绝或NOT_PUBLISHED保持owner和可靠文件，发布后矛盾明确quarantine | 不实现storage/backend |
+| `WP-SC-008` | Close绑定exact tab/session/runtime，dirty Save/Discard/Cancel与terminal façade顺序固定 | 不实现Close协调或dialog |
+| `WP-SC-009` | Exit冻结全部tab的ProjectSession dirty observation并逐标签复用Save；单一失败不移除任何tab | 不实现聚合Exit UI/任务 |
+| `WP-SC-018` | 完整目标Project及Core v0.3 snapshot覆盖唯一Sequence、graph和ProgramSettings持久语义 | 不切当前v0.2 schema/writer |
+| `TE-REQ-070–075`、`TE-SC-016` | 每标签唯一Project-wide history、完整baseline/dirty、Save非history、revision与stale矩阵 | 不公开editing API、不迁移旧Timeline editing |
+
+#### 12.5.1 owner、依赖与唯一真相
+
+| 真相/能力 | 唯一owner | 允许的依赖或投影 | 明确禁止 |
+| --- | --- | --- | --- |
+| exact目标`Project`、唯一Project-wide history、current semantic snapshot、saved baseline、完整dirty、path/source/source schema、`project_revision/session_revision` | 每标签`ProjectSession` | Core目标Project与唯一v0.3 `ProjectSemanticSnapshot`；向Workspace投影摘要 | shadow Project、第二history/cursor、editing/app第二snapshot、Qt/PyAV对象 |
+| 标签集合/顺序/current、`tab_id -> session_id`绑定、canonical path registry/reservation、New/Open/Close/Exit协调 | `Workspace` | 通过exact identity取得ProjectSession；组合child observation | Project/history/baseline副本、无参current session getter、service locator |
+| path/source字段与registry claim的Save As组合提交 | Workspace作为事务协调者；字段分别仍由ProjectSession与Workspace拥有 | 同时持有Workspace lock与exact ProjectSession commit gate的一次prepared内存commit | 两个owner各自提交、按schema选择owner、失败fallback到旧owner |
+| typed Project编辑能力 | 同一ProjectSession的stable `ProjectEditSession` façade | `ProjectSession.editing`返回；façade只委托owner port | 公开constructor、独立Project/history/observation cache |
+| selection/playhead/Preview/Export/AI/media任务和generation | Project Runtime或对应coordinator | Workspace只读gate/terminal摘要 | 写入ProjectSession或dirty snapshot |
+
+ProjectSession的published state是一个不可分割引用，至少包含Project、history、current Core snapshot、saved baseline、dirty、path/source/source schema、project/session revision、status/operation/error及internal state identity。execute/undo/redo与Save/Close只通过同一个commit gate替换该引用；不存在独立推进的Project container、history container、baseline object或lifecycle side table。`ProgramSettings`和唯一Sequence/graph都属于Core Project，完整dirty因此自然覆盖`WP-SC-018`。
+
+#### 12.5.2 package-public候选的准确形状
+
+以下是未来`movix.app.project_session`候选形状，不是当前导出。`Project`与`ProjectSemanticSnapshot`指NPE-CUT后Core公共目标类型；在此之前PS-I1只能从private owner module显式装配，不能用`object`、Legacy candidate或protocol逃逸类型边界。
+
+```python
+class ProjectSessionStatus(str, Enum):
+    READY = "ready"
+    SAVING = "saving"
+    CLOSE_PREPARING = "close_preparing"
+    CLOSING = "closing"
+    CLOSED = "closed"
+
+class ProjectSessionOperationStatus(str, Enum):
+    COMMITTED = "committed"
+    NO_OP = "no_op"
+    CANCELLED = "cancelled"
+    REJECTED = "rejected"
+
+class ProjectSessionErrorCode(str, Enum):
+    SESSION_NOT_READY = "project_session_not_ready"
+    OPERATION_ACTIVE = "project_session_operation_active"
+    OPERATION_STALE = "project_session_operation_stale"
+    PROJECT_STALE = "project_session_project_stale"
+    SAVE_AS_REQUIRED = "project_session_save_as_required"
+    PUBLICATION_PLAN_MISMATCH = "project_session_publication_plan_mismatch"
+
+@dataclass(frozen=True, slots=True)
+class ProjectSessionError:
+    code: ProjectSessionErrorCode
+    message: str
+    phase: str
+    operation_id: EntityId | None = None
+    path: Path | None = None
+    cause_code: str | None = None
+    cause_path: str | None = None
+    details: tuple[tuple[str, str], ...] = ()
+
+@dataclass(frozen=True, slots=True)
+class ProjectSessionState:
+    status: ProjectSessionStatus
+    session_id: EntityId
+    operation_id: EntityId | None
+    project_id: EntityId
+    sequence_id: EntityId
+    graph_id: EntityId
+    display_name: str
+    path: Path
+    source_kind: DocumentSourceKind
+    source_schema: str
+    project_revision: int
+    session_revision: int
+    is_dirty: bool
+    last_error: ProjectSessionError | ProjectStorageError | None
+
+@dataclass(frozen=True, slots=True)
+class ProjectSessionObservation:
+    state: ProjectSessionState
+    project: Project | None
+    semantic_snapshot: ProjectSemanticSnapshot | None
+    editing: ProjectEditObservation
+
+@dataclass(frozen=True, slots=True)
+class ProjectSessionOperationResult:
+    status: ProjectSessionOperationStatus
+    operation_id: EntityId | None
+    session_id: EntityId
+    observation: ProjectSessionObservation
+    error: ProjectSessionError | ProjectStorageError | None = None
+
+class ProjectSession:
+    @property
+    def session_id(self) -> EntityId: ...
+    @property
+    def editing(self) -> ProjectEditSession: ...
+    def observe(self) -> ProjectSessionObservation: ...
+```
+
+`ProjectSessionOperationResult`只由`movix.app.project_session`拥有，不含`tab_id/tab_revision/workspace_revision`。其`operation_id` optional语义是封闭的：只有在任何operation allocation、state replacement和I/O之前判定的Save `NO_OP`使用`None`；`COMMITTED/CANCELLED/REJECTED`只要已经进入ProjectSession operation就必须携带真实ID。ProjectSession不产生lifecycle `PENDING`，也不知道decision/continuation；需要用户决定的Open/Close只由下述Workspace-owned结果承载。Workspace相关correlation只从outer `WorkspaceLifecycleResult.workspace_state`读取，不能反写inner result。
+
+所有DTO均校验identity非空、revision为非bool非负整数、path为absolute `Path`、source/schema与Project/snapshot严格一致。`ProjectSessionError`是普通失败的immutable值；未知异常不兜底包装。storage失败保留原`ProjectStorageErrorCode`、phase/path/cause/details，故`last_error/result.error`使用显式union，不把十五个storage code复制进第二个enum或折叠成`OPERATION_FAILED`。`DocumentSourceKind`按已接受迁移结论保留名称并迁到本owner module，值仍为`CANONICAL/LEGACY/RECOVERED`。
+
+active observation中的`project`是与同一次published state隔离复制的完整目标Project，不是live owner alias；`semantic_snapshot`必须由该exact Project经Core唯一算法产生。`editing`是同一次state的只读ProjectEdit observation，不是façade object。`CLOSED` terminal observation固定令`project=None`、`semantic_snapshot=None`，但保留最后state identity摘要和同一个不可推进的terminal editing observation；其中path/source只用于旧引用诊断，不再代表Workspace claim或可保存目标。因此旧引用不能继续持有或修改Project/history。普通拒绝结果返回该exact active owner的fresh observation；terminal旧引用只返回旧owner terminal observation，绝不重定向current或successor。
+
+直接Workspace lifecycle不复用`workspace_commands`的dialog/token DTO。decision、continuation与outer result全部由`movix.app.workspace`拥有，准确形状为：
+
+```python
+class WorkspaceLifecycleResultStatus(str, Enum):
+    COMMITTED = "committed"
+    NO_OP = "no_op"
+    PENDING = "pending"
+    CANCELLED = "cancelled"
+    REJECTED = "rejected"
+
+class WorkspaceLifecyclePendingKind(str, Enum):
+    DECISION_REQUIRED = "decision_required"
+    CHILD_TERMINAL = "child_terminal"
+
+class WorkspaceLifecycleContinuationKind(str, Enum):
+    LEGACY_MIGRATION = "legacy_migration"
+    CLOSE_DIRTY = "close_dirty"
+    CLOSE_TASK = "close_task"
+
+@dataclass(frozen=True, slots=True)
+class LegacyTimelineObservation:
+    timeline_id: EntityId
+    name: str
+    edit_rate: FrameRate
+
+@dataclass(frozen=True, slots=True)
+class LegacyMigrationDecision:
+    decision_id: EntityId
+    operation_id: EntityId
+    path: Path
+    source_schema: str
+    required_mode: ProjectMigrationMode
+    sequence_id: EntityId
+    timeline_id: EntityId
+    source_timeline: LegacyTimelineObservation | None
+
+@dataclass(frozen=True, slots=True)
+class CloseDirtyDecision:
+    decision_id: EntityId
+    operation_id: EntityId
+    tab_id: EntityId
+    session_id: EntityId
+    expected_tab_revision: int
+    expected_session_revision: int
+    runtime_id: EntityId
+    expected_runtime_revision: int
+    expected_runtime_generation: int
+    semantic_sha256: str
+    path: Path
+    allowed: tuple[ExitTabDecision, ...]
+
+@dataclass(frozen=True, slots=True)
+class CloseTaskDecision:
+    decision_id: EntityId
+    operation_id: EntityId
+    tab_id: EntityId
+    session_id: EntityId
+    expected_tab_revision: int
+    expected_session_revision: int
+    runtime_id: EntityId
+    expected_runtime_revision: int
+    expected_runtime_generation: int
+    task_observation_id: EntityId
+    allowed: tuple[CloseTaskAction, ...]
+
+@dataclass(frozen=True, slots=True)
+class WorkspaceLifecycleContinuation:
+    continuation_id: EntityId
+    kind: WorkspaceLifecycleContinuationKind
+    operation_id: EntityId
+    decision_id: EntityId
+    tab_id: EntityId | None = None
+    session_id: EntityId | None = None
+    expected_tab_revision: int | None = None
+    expected_session_revision: int | None = None
+    runtime_id: EntityId | None = None
+    expected_runtime_revision: int | None = None
+    expected_runtime_generation: int | None = None
+
+@dataclass(frozen=True, slots=True)
+class ContinueWorkspaceLifecycleRequest:
+    continuation: WorkspaceLifecycleContinuation
+    migration_intent: ProjectMigrationIntent | None = None
+    dirty_decision: ExitTabDecision | None = None
+    task_action: CloseTaskAction | None = None
+    cancel: bool = False
+
+@dataclass(frozen=True, slots=True)
+class WorkspaceLifecycleResult:
+    status: WorkspaceLifecycleResultStatus
+    operation_id: EntityId | None
+    workspace_state: WorkspaceState
+    pending_kind: WorkspaceLifecyclePendingKind | None = None
+    project_session_result: ProjectSessionOperationResult | None = None
+    decision: (
+        LegacyMigrationDecision | CloseDirtyDecision | CloseTaskDecision | None
+    ) = None
+    continuation: WorkspaceLifecycleContinuation | None = None
+    error: (
+        WorkspaceOperationError
+        | ProjectSessionError
+        | ProjectStorageError
+        | ProjectFormatError
+        | ProjectMigrationError
+        | None
+    ) = None
+```
+
+结果矩阵固定为：`PENDING + DECISION_REQUIRED`必须同时有非空`operation_id + decision + continuation`、`project_session_result=None`且`error=None`；`PENDING + CHILD_TERMINAL`必须有非空`operation_id`，但`decision=None`、`continuation=None`、`project_session_result=None`且`error=None`，只表示已接受关闭决定并等待该exact operation绑定的child terminal。所有非`PENDING`结果的`pending_kind=None`。`NO_OP`必须`operation_id=None`且decision/continuation/error均None，普通Save NO_OP还必须携带同为`NO_OP + operation_id=None`的fresh `project_session_result`；`COMMITTED/CANCELLED`没有decision/continuation/error；`REJECTED`没有decision/continuation并有exact typed error，operation尚未分配时允许`operation_id=None`。`project_session_result`只在exact ProjectSession已完成一次inner operation result时存在；它不能承载Workspace path/decision/continuation错误。Close PENDING对session状态的观察从`workspace_state`及exact getter取得，不伪造成inner commit result。`WorkspaceLifecyclePendingKind`及`pending_kind`字段只由`movix.app.workspace`拥有：`DECISION_REQUIRED`仅用于legacy migration或Close用户决定，`CHILD_TERMINAL`仅用于已进入CLOSING的Close operation；ProjectSession不定义镜像类型或字段。
+
+三类decision都是exact frozen observation，不是UI文案。Legacy decision的`required_mode`由零/单Timeline结构唯一决定：零Timeline为`CREATE_EMPTY_GRAPH`且Workspace/Core identity seam预分配`timeline_id`，单Timeline为`USE_EXISTING_GRAPH`且`timeline_id/source_timeline.timeline_id`必须等于源graph；多Timeline在产生decision前typed拒绝。`sequence_id`同样由owner-internal Core identity seam预分配。Close dirty decision绑定exact tab/session/runtime revisions、generation与semantic hash；Close task decision绑定同一owner correlation，并用Project Runtime生成的opaque `task_observation_id`绑定本次完整active-task集合，ProjectSession不解析任务。
+
+`WorkspaceLifecycleContinuation`不含也不派生`expected_workspace_revision`。初始New/Open/Close request仍用其`expected_workspace_revision`完成operation admission，但一旦Workspace发布decision/continuation，后续只校验该exact operation与decision及其真实owner依赖，current切换、reorder或其他不触及origin owner的Workspace publication不能仅因全局revision改变使continuation stale。
+
+kind矩阵也是封闭的：`LEGACY_MIGRATION`要求tab/session/runtime及其revision字段全为None，并在continue时fresh校验同一operation仍持有的reservation与source observation；`CLOSE_DIRTY/CLOSE_TASK`要求这些字段全部非None并逐值等于decision，继续时只复核exact tab/session/runtime identity及其所列revision/generation。`ContinueWorkspaceLifecycleRequest`必须满足`cancel=True`且其他三个payload全None，或`cancel=False`且只携带与continuation kind匹配的一个payload。直接owner遇到wrong kind、decision/operation/owner identity、相关owner revision、reservation/source observation、已消费token或旧task observation时返回`WorkspaceLifecycleResult(REJECTED)`及`WorkspaceOperationError(OPERATION_STALE)`，在frozen details中保留准确reason，不调用ProjectSession/Core。outer `workspace_commands`可以把该owner result包装成自己的command/continuation result，但直接Workspace owner不导入也不反向依赖`workspace_commands`；`movix.app.project_session`更不得导入Workspace lifecycle类型。
+
+`Workspace`相关准确入口为：
+
+```python
+class Workspace:
+    def new_project(
+        self,
+        request: NewWorkspaceProjectRequest,
+    ) -> WorkspaceLifecycleResult: ...
+
+    def open_project(
+        self,
+        request: OpenWorkspaceProjectRequest,
+    ) -> WorkspaceLifecycleResult: ...
+
+    def continue_lifecycle(
+        self,
+        request: ContinueWorkspaceLifecycleRequest,
+    ) -> WorkspaceLifecycleResult: ...
+
+    def get_project_session(
+        self,
+        *,
+        tab_id: EntityId,
+        session_id: EntityId,
+    ) -> ProjectSession: ...
+
+    def save_project(
+        self,
+        request: SaveWorkspaceProjectRequest,
+    ) -> WorkspaceLifecycleResult: ...
+
+    def save_project_as(
+        self,
+        request: SaveWorkspaceProjectAsRequest,
+    ) -> WorkspaceLifecycleResult: ...
+
+    def close_tab(
+        self,
+        request: CloseProjectTabRequest,
+    ) -> WorkspaceLifecycleResult: ...
+```
+
+`get_project_session`必须同时精确匹配`tab_id + session_id`；unknown tab抛`WorkspaceOperationError(TAB_UNKNOWN)`，session不匹配抛`WorkspaceOperationError(OPERATION_STALE)`且无副作用。它没有默认值、无参数/current版本、按Project id/path/schema查询、fallback或“最近session”。返回的引用identity在tab仍绑定该session时稳定；tab关闭后旧引用只观察自己的terminal owner。
+
+请求准确字段冻结为：
+
+```python
+@dataclass(frozen=True, slots=True)
+class NewWorkspaceProjectRequest:
+    project_name: str
+    sequence_name: str
+    timeline_name: str
+    target: Path
+    replace_existing: bool
+    program_settings: ProgramSettings
+    expected_workspace_revision: int
+
+@dataclass(frozen=True, slots=True)
+class OpenWorkspaceProjectRequest:
+    path: Path
+    expected_workspace_revision: int
+
+@dataclass(frozen=True, slots=True)
+class SaveWorkspaceProjectRequest:
+    tab_id: EntityId
+    session_id: EntityId
+    expected_tab_revision: int
+    expected_session_revision: int
+    expected_project_revision: int
+
+@dataclass(frozen=True, slots=True)
+class SaveWorkspaceProjectAsRequest:
+    tab_id: EntityId
+    session_id: EntityId
+    target: Path
+    replace_existing: bool
+    expected_tab_revision: int
+    expected_session_revision: int
+    expected_project_revision: int
+
+@dataclass(frozen=True, slots=True)
+class CloseProjectTabRequest:
+    tab_id: EntityId
+    session_id: EntityId
+    expected_workspace_revision: int
+    expected_tab_revision: int
+    expected_session_revision: int
+    expected_runtime_id: EntityId
+    expected_runtime_revision: int
+    expected_runtime_generation: int
+```
+
+New的`project_name/sequence_name/timeline_name`都必须是非空且已去除首尾空白的字符串（`value == value.strip()`）；Workspace只验证、不改写。三者均由调用方显式提供，不由PS-I1、Workspace或Core从文件名、默认常量或彼此名称推导。`target`必须是规范绝对`.movix` path，`replace_existing`必须显式，`program_settings`必须是完整且已通过Core验证的`ProgramSettings`；不得接收单独edit rate/canvas字段、dict或`object`。Open只接path和调用方观察到的Workspace revision；调用方不得预读文件、提交schema/source kind、main Timeline或可选migration intent。
+
+New/Open/Close初始请求中的`expected_workspace_revision`只用于创建operation前的Workspace topology/admission门禁，不复制进`WorkspaceLifecycleContinuation`。初始请求成功进入operation后，continuation的freshness由前述exact operation/decision与实际依赖owner决定。
+
+所有identity生成责任固定如下：调用方不为New/Open传`operation_id/tab_id/session_id/runtime_id/project_id/sequence_id/graph_id`。Workspace owner-internal identity seam在真正需要operation时生成`operation_id`，在candidate staging前生成app `tab_id/session_id/runtime_id`；New准确调用Accepted Core create边界`Project.create(name=request.project_name, sequence_name=request.sequence_name, timeline_name=request.timeline_name, program_settings=request.program_settings)`，不传三个可选Core ID，由Core Project creation owner生成`project_id/sequence_id/graph_id`。Open v0.3保留文件中的Core IDs；legacy Open由`LegacyMigrationDecision`提供owner预分配或源graph约束的`sequence_id/timeline_id`，continue时提交的`ProjectMigrationIntent`必须逐值匹配decision，不能自行换ID。所有identity在一次Workspace生命周期内不复用；失败candidate的ID永久退休但不进入公开tab。
+
+Open先inspect/reserve/load并读取schema。v0.3直接形成candidate；v0.1/v0.2只完成legacy shape/materialization和零/单/多Timeline分类，不迁移。零/单Timeline返回`PENDING + DECISION_REQUIRED + LegacyMigrationDecision + WorkspaceLifecycleContinuation`；调用方在`ContinueWorkspaceLifecycleRequest.migration_intent`中提供完整`ProjectMigrationIntent`，其中mode和IDs必须匹配decision，sequence name、CREATE_EMPTY_GRAPH的timeline name及完整ProgramSettings由用户/产品明确给出。Workspace fresh验证continuation/reservation/source observation后，把intent原样交给Core `migrate_legacy_project()`并只消费`ProjectMigrationResult`。Cancel释放reservation/raw candidate并消费token；成功migration也消费token。合法相关但被DTO/typed Core migration拒绝的payload返回同operation ID的`REJECTED`且不消费原continuation，调用方只有在source observation/reservation仍fresh时才能用原token修正intent或Cancel；correlation/source stale则消费token并释放operation。多Timeline不提供continuation，直接返回Core typed unsupported error。整个流程不得读取main、数组第一项或Timeline rate来自动构造intent；decision中观察到的source edit rate只供明确选择和Core最终验证。
+
+Save/Save As不检查无关`workspace_revision`，故B标签变化和current切换不使A保存stale；它们检查exact tab/session/project状态与path lease。Save As target无效、被另一tab拥有、已被其他operation reservation或identity改变，均在ProjectSession admission前返回对应`WorkspaceOperationError`，不创建ProjectSession operation/error；进入合法session operation后才在`WorkspaceLifecycleResult.project_session_result`携带inner结果。Close会改变topology/current并协同runtime，故声明其实际依赖的Workspace/tab/session/runtime revisions。初始Close request不携带decision；缺少dirty/task决定时由Workspace返回`PENDING + DECISION_REQUIRED`及exact typed decision/continuation，后续用户决定只走`continue_lifecycle()`，不重新调用`close_tab()`或把current解析为target。决定已接受而child尚未terminal时返回`PENDING + CHILD_TERMINAL`，不再产生decision或continuation；只有该Workspace close operation按§6.7持有的exact retired-generation terminal capability（匹配原`operation_id`、runtime generation、child operation/job及可选lease）可在匹配child terminal到达时继续内部teardown，调用方不得轮询、重放continuation或提交新的用户决定。Exit继续由§6.8的Workspace aggregate transaction拥有：一次冻结全部dirty ProjectSession observation，逐标签复用同一Save入口；任一Save失败只影响该exact tab，已经成功Save的tab保持clean，不虚构跨文件回滚。
+
+#### 12.5.3 唯一owner-internal staged factory
+
+准确factory只存在于`movix.app.project_session` owner module：
+
+```python
+@dataclass(frozen=True, slots=True)
+class _StageProjectSessionRequest:
+    operation_id: EntityId
+    session_id: EntityId
+    project: Project
+    semantic_snapshot: ProjectSemanticSnapshot
+    source_kind: DocumentSourceKind
+    source_schema: str
+    path: Path
+    saved_baseline: ProjectSemanticSnapshot | None
+
+def _stage_project_session(
+    request: _StageProjectSessionRequest,
+    /,
+) -> _StagedProjectSession: ...
+
+class _StagedProjectSession:
+    @property
+    def session(self) -> ProjectSession: ...
+    def _consume_for_workspace_commit(
+        self,
+        *,
+        operation_id: EntityId,
+    ) -> _ProjectSessionPublication: ...
+    def discard(self, *, operation_id: EntityId) -> None: ...
+```
+
+它不是可注册factory、Protocol registry或公开constructor。只有Workspace New/Open operation owner可以调用；不按schema、feature flag或环境选择实现。factory只做纯内存校验/隔离和owner装配：验证完整目标Project与Core snapshot相等；baseline非None时也必须是合法Core snapshot；dirty只由`semantic_snapshot != saved_baseline`计算，baseline=None固定dirty。随后创建初始空history/cursor 0/project revision 0/session revision 0、唯一stable editing façade和不可见published state。它不接收可独立撒谎的dirty boolean，不inspect/reserve path、不读写文件、不创建Runtime/Qt/Preview/Export。
+
+成功返回的`_StagedProjectSession`仍不可被`Workspace.observe()`、`get_project_session()`、Router或Qt取得。Workspace operation强持有staged handle和reservation；所有取消、load/validation/publication失败及final guard stale都由该operation在释放reservation后调用`discard()`。discard幂等地terminalize façade、释放可写Project/history并清除临时内存，不删除用户文件或扫描其他operation temp。只有Workspace已准备好不可失败的tab/registry/runtime组合commit后，才在该临界区调用`_consume_for_workspace_commit()`一次；成功结果直接进入该tab record，handle失去处置权。重复、cross-operation consume是composition invariant，不退化为新session。
+
+New与Open传入矩阵固定为：
+
+| 来源 | `project` / `semantic_snapshot` | source/path/schema | baseline/history/dirty |
+| --- | --- | --- | --- |
+| New | 已完整创建并验证的目标Project；Core唯一v0.3 snapshot | `CANONICAL`、规范`.movix` target、`movix.project.v0.3` | verified首次publication使用的同一snapshot作为baseline；空history；false |
+| canonical Open | v0.3 reader返回的完整目标Project及其Core snapshot | `CANONICAL`、打开的canonical path、v0.3 | snapshot作为baseline；空history；false |
+| legacy Open | **只消费**`ProjectMigrationResult.project`及其Core snapshot | `LEGACY`、原source path、`result.source_schema` | 迁移后目标snapshot作为内存baseline；空history；false；普通Save要求Save As |
+| future Recovery | 完整目标Project及Core snapshot | `RECOVERED`、recovery source schema/path | baseline=None；空history；true；不由本批实现 |
+
+legacy Open的Workspace/storage层只能把调用方显式提供且已验证的`ProjectMigrationIntent`交给Core，随后消费`ProjectMigrationResult`。不得读取`main_timeline_id`、数组第一项、Timeline `edit_rate`、文件名或schema来猜Sequence/graph/ProgramSettings；零/多Timeline与intent不匹配直接使用Core typed migration error，candidate不进入factory。
+
+#### 12.5.4 stable editing façade与单一commit gate
+
+`ProjectSession.editing`在同一session生命周期内使用object identity返回同一个`ProjectEditSession` façade。execute/undo/redo先经session status/identity门禁，再从唯一published state捕获exact internal state identity，锁外用`movix.editing`纯准备candidate，回到同一gate完成final exact guard和一次state引用替换。成功Project mutation同时替换Project/history/snapshot/dirty并推进project/session revision；NO_OP、取消、stale、conflict或Core失败不替换任何Project/history部分。
+
+Save进入`SAVING`本身就是published state replacement：它冻结exact Project、Core snapshot、history/baseline/path/source与internal state identity，关闭持久mutation gate并推进session projection。任何在Save前prepare但尚未commit的edit，都会因base state identity失配返回`PROJECT_STALE`；不得因为Project revision没有变化而误接受。Save完成或失败再发布新的READY state。façade identity不因这些replacement改变，也不保存一份待同步的状态。
+
+Close terminal publication顺序固定为：从exact active state投影最后editing observation；关闭普通mutation acceptance；在Workspace组合commit中发布ProjectSession `CLOSED`及façade terminal observation并移除tab/session绑定；释放可写Project/history。旧façade的observe/execute/undo/redo以后都经旧owner port返回同一terminal observation，mutation结果为`REJECTED + SESSION_STALE`。Close prepare取消或失败仍回READY，不产生terminal副本；进入不可回退CLOSING后不得复活READY。
+
+#### 12.5.5 Save、Save As与Close状态矩阵
+
+| 请求与起始状态 | 结果 | Project/history/baseline/path | 状态与错误 |
+| --- | --- | --- | --- |
+| Save，READY + clean `CANONICAL/LEGACY/RECOVERED` | `NO_OP` | 全部不变；不创建operation、不做I/O | READY；outer与inner result的`operation_id=None`，不写error/revision |
+| Save，READY + dirty canonical | verified publication成功 | Project/history/project revision不变；baseline=current snapshot；dirty=false；path/source不变 | `COMMITTED`，READY |
+| Save，READY + legacy/recovered且需要写入 | `REJECTED + SAVE_AS_REQUIRED` | 全部不变，不写源文件 | READY；session error可观察 |
+| Save As，target与本tab当前identity相同 | 按普通Save | 不建第二claim | 同普通Save |
+| Save As，合法新target且成功 | `COMMITTED` | Project/history/project revision不变；baseline=current snapshot；path切target；source=`CANONICAL`、schema=v0.3、dirty=false | READY；registry与session同一组合commit |
+| Save/Save As在external publication前取消、stale、plan mismatch，或outcome明确`NOT_PUBLISHED` | `CANCELLED`或`REJECTED` | Project/history/baseline/dirty/path、旧registry claim及既有可靠文件全部不变；Save As reservation释放 | READY；只允许对应error/operation投影变化 |
+| external publication后actual receipt/identity/composition矛盾或outcome unknown | invariant/quarantine，不是普通lifecycle result失败 | Project/history/baseline/path不得猜测推进或回滚；可靠文件已改变或未知；reservation保守隔离 | Workspace diagnostic/quarantine；禁止`RECEIPT_MISMATCH`、自动重试或“文件未变”文案 |
+| 任何Save/Save As在非READY、wrong session/revision或已有operation | `REJECTED` | 无I/O、无领域变化 | exact typed error；不重定向current |
+| Close prepare缺dirty/task决定 | outer `WorkspaceLifecycleResult(PENDING, pending_kind=DECISION_REQUIRED)` | 全部不变 | CLOSE_PREPARING；同一result返回exact typed decision + Workspace-owned continuation；ProjectSession inner result没有PENDING |
+| Close prepare Cancel/Return或Save失败/取消 | `CANCELLED`或`REJECTED` | tab/session/runtime继续存在；Save失败保持原dirty/path | 回READY；不terminalize façade |
+| Close已接受但child未terminal | outer `WorkspaceLifecycleResult(PENDING, pending_kind=CHILD_TERMINAL)` | Project/history仍由旧owner持有但mutation gate关闭 | CLOSING；decision/continuation均None；只由exact operation绑定的匹配child terminal继续剩余teardown |
+| Close全部terminal并commit | `COMMITTED` | tab/path claim移除；可写Project/history释放 | CLOSED terminal observation；Workspace选择相邻current |
+
+Save不是history transaction，不追加entry、不移动cursor、不截断redo、不推进`project_revision`。成功只更新baseline、dirty、必要的path/source/schema和session/tab/workspace projection。Save As的path切换不能由ProjectSession先改path、Workspace再改registry，也不能反向；Workspace作为唯一事务协调者获取锁的顺序固定为`Workspace -> exact ProjectSession`，在两个锁都持有时执行已准备好的两个无失败pointer swap，所有notification在释放两个锁后发送。ProjectSession observer必须取得session gate，Workspace observer必须取得Workspace gate，因此任何观察者都看不到一半提交。
+
+所有序列化、temp写入、fsync/durability、path inspection、identity/reservation、plan/receipt构造与验证都在内存commit锁外完成。下列类型准确位于`movix.app.project_storage` owner module，仅作为owner-internal port值，不进入package根公共面；Workspace消费它们，ProjectSession不直接操作文件。可实现的storage协议明确分三层：
+
+```python
+@dataclass(frozen=True, slots=True)
+class _PrepareProjectPublicationRequest:
+    operation_id: EntityId
+    project: Project
+    semantic_snapshot: ProjectSemanticSnapshot
+    target: Path
+    replace_existing: bool
+
+@dataclass(frozen=True, slots=True)
+class _PreparedProjectPublicationPlan:
+    plan_id: EntityId
+    operation_id: EntityId
+    target: Path
+    replace_existing: bool
+    snapshot_sha256: str
+    byte_count: int
+    expected_target_identity: ProjectPathIdentity | None
+    temp_artifact_id: EntityId
+
+class _ProjectPublicationDisposition(str, Enum):
+    NOT_PUBLISHED = "not_published"
+    PUBLISHED = "published"
+    OUTCOME_UNKNOWN = "outcome_unknown"
+
+@dataclass(frozen=True, slots=True)
+class _ProjectPublicationOutcome:
+    plan_id: EntityId
+    disposition: _ProjectPublicationDisposition
+    receipt: ProjectPublicationReceipt | None
+    actual_target_identity: ProjectPathIdentity | None
+    error: ProjectStorageError | None
+
+class _PreparedProjectPublicationPort(Protocol):
+    def prepare_publication(
+        self,
+        request: _PrepareProjectPublicationRequest,
+    ) -> _PreparedProjectPublicationPlan: ...
+    def publish_prepared(
+        self,
+        plan: _PreparedProjectPublicationPlan,
+    ) -> _ProjectPublicationOutcome: ...
+    def discard_prepared(
+        self,
+        plan: _PreparedProjectPublicationPlan,
+    ) -> None: ...
+```
+
+1. **prepublication plan correlation**：storage只写/验证operation-owned temp，尚未改变可靠target，返回plan。Workspace/ProjectSession在此时校验plan ID、operation、target、replace、snapshot hash、byte count、prepublication identity及final session/path guard。取消、stale、storage failure或plan mismatch只在这一层作为普通`CANCELLED/REJECTED`；`PUBLICATION_PLAN_MISMATCH`也只指这一层，并保证可靠target未改变。
+2. **external publication**：全部next memory values已准备、相关mutation/reservation gate已封闭后，storage对exact plan执行一次atomic/no-clobber publication。返回`NOT_PUBLISHED`的ordinary storage error必须保证target未改变；不能证明是否发布时必须返回`OUTCOME_UNKNOWN`，不得伪装成普通failure。
+3. **actual receipt**：只有外部publication实际完成后才存在actual `ProjectPublicationReceipt`与fresh `actual_target_identity`。`PUBLISHED`且二者与plan一致时，Workspace立即进入已准备的无失败内存组合commit；从这一刻不再接受用户取消、stale或普通ProjectSession rejection。
+
+Outcome字段矩阵固定为：`NOT_PUBLISHED`要求`receipt=None`、`actual_target_identity=None`、`error`非空；`PUBLISHED`要求receipt与actual identity非空且`error=None`；`OUTCOME_UNKNOWN`要求`receipt=None`且error非空，actual identity只作为不具提交授权的诊断hint。任何其他组合本身就是storage protocol invariant。plan是prepublication correlation，不得冒充receipt；receipt也不得在external publish前预造为成功证据。
+
+`discard_prepared()`只允许用于尚未调用`publish_prepared()`，或已明确返回`NOT_PUBLISHED`的exact plan；它只清理该plan的temp artifact。对`PUBLISHED/OUTCOME_UNKNOWN`调用discard属于protocol violation，不能借清理temp推断或回滚target。
+
+`PUBLISHED`之后actual receipt缺失、plan/operation/target/hash/replace/byte count矛盾、fresh identity无法关联，或prepared内存commit出现composition矛盾，都属于`WorkspaceInvariantError`与quarantine：可靠文件可能已经改变，reservation/owner必须保守保持隔离，结果不得使用普通`ProjectSessionErrorCode`、`ProjectStorageError`或`RECEIPT_MISMATCH`声称文件未变。`OUTCOME_UNKNOWN`同样进入quarantine/diagnostics，不能自动重试publication。只有明确发生在external publication调用前的拒绝，或明确`NOT_PUBLISHED` outcome，才享有“可靠target byte-for-byte不变”的普通失败保证。
+
+#### 12.5.6 revision推进矩阵
+
+每个owner的每次已提交语义变化恰好推进自己的revision一次；一个operation可以因`READY -> SAVING -> READY`有两次session/tab publication，不能压成一次，也不能因同一次state替换重复推进。准确矩阵如下；“+1”指该行单次publication：
+
+| publication/event | `project_revision` | `session_revision` | `tab_revision` | `workspace_revision` |
+| --- | ---: | ---: | ---: | ---: |
+| New/Open staged owner首次发布为tab | 初值0 | 初值0 | 初值0 | +1 |
+| execute/undo/redo `COMMITTED` | +1 | +1 | +1 | 0 |
+| edit NO_OP/reject且不保存owner error | 0 | 0 | 0 | 0 |
+| clean任意source普通Save `NO_OP` | 0 | 0 | 0 | 0 |
+| ProjectSession详细error内容发生变化，但tab-owned status/path/source/dirty/operation/attention投影不变 | 0 | +1 | 0 | 0 |
+| 同一ProjectSession error变化同时使ProjectTabState的status/path/source/dirty/operation/has_attention实际变化 | 0 | +1 | +1 | 0 |
+| Save/Save As admission：READY→SAVING且operation/lease公开 | 0 | +1 | +1 | +1 |
+| Save成功：SAVING→READY、baseline/dirty更新；普通Save claim等价 | 0 | +1 | +1 | +1（operation terminal） |
+| Save As reservation建立 | 0 | 0 | 0 | +1 |
+| reservation在session admission前因取消/stale/失败释放 | 0 | 0 | 0 | +1 |
+| Save As成功组合commit：path/source/baseline与registry切换 | 0 | +1 | +1 | +1 |
+| Save/Save As失败或取消：SAVING→READY并发布error/terminal operation | 0 | +1 | +1 | +1 |
+| receipt/stale在admission前拒绝且没有任何owner observation变化 | 0 | 0 | 0 | 0 |
+| Close READY→CLOSE_PREPARING | 0 | +1 | +1 | +1 |
+| Close prepare取消：CLOSE_PREPARING→READY | 0 | +1 | +1 | +1 |
+| Close acceptance：CLOSE_PREPARING→CLOSING | 0 | +1 | +1 | +1 |
+| Close final：session terminal + tab/claim移除 | 0 | +1 | +1（最终值后移除） | +1 |
+| current switch/reorder但child owner不变 | 0 | 0 | 0 | +1 |
+| B标签普通变化相对于A | A为0 | A为0 | A为0 | 0 |
+
+`session_revision`由ProjectSession拥有：只要其公开详细error值实际改变就必须+1，即使Project/history完全不变。`tab_revision`由Workspace tab record拥有，只在tab-owned `status/path/source/is_dirty/operation_id/has_attention`等实际投影变化时+1；child `last_error`不在`ProjectTabState`内，不能仅因详细error或`session_revision`相关性字段刷新就无条件推进tab revision。若error同时改变tab attention/status等字段，才按上表第二个error行推进。session只能交付prepared child projection，不能直接写tab revision。
+
+`workspace_revision`不汇总所有child内容；上表Save的+1来自Workspace-owned operation/lease/registry terminal语义，不是因为Project变了。若实现选择不公开普通Save lease/operation中间态，就必须相应删除那一行的Workspace publication，而不是悄悄多推进revision；最终API与测试必须二选一保持一致。本设计选择公开`WorkspaceOperationState`，故表中推进为必需。
+
+#### 12.5.7 当前DocumentSession/storage逐项迁移或删除
+
+| 当前名称/能力 | 目标迁移或删除 | 批次与保留证据 |
+| --- | --- | --- |
+| `DocumentSession` | 被`Workspace + per-tab ProjectSession`直接替代后删除；不保留current-only facade | NPE-CUT；保留Save失败原子性、stale、child close测试向量 |
+| `DocumentSession.__init__()` | composition改建唯一Workspace；ProjectSession无公开constructor并只由`_stage_project_session()`创建 | NPE-CUT删除旧constructor路径；NPE-P1只允许test-only显式装配 |
+| `DocumentState` | application字段迁`WorkspaceState`，per-project字段迁`ProjectSessionState/Observation`；删除混合DTO | NPE-CUT；不把NO_DOCUMENT/CLOSED与单标签READY混在一个enum |
+| `DocumentStatus` | `NO_DOCUMENT/application CLOSED`迁Workspace；READY/SAVING/CLOSING迁ProjectSession/ProjectTab；旧enum删除 | NPE-CUT |
+| `DocumentSourceKind` | 名称和值保留，owner移到`movix.app.project_session` | PS-I1可private复用；NPE-CUT公开迁移 |
+| `DocumentError` / `DocumentErrorDetails` | 分解为ProjectSession、Workspace、command/continuation和invariant typed error；旧类型删除 | NPE-CUT；保留phase/path/cause/details字段证据 |
+| `DocumentSessionError` / `DocumentSessionErrorCode` | storage code一对一进入`ProjectStorageError`分支，session lifecycle code迁`ProjectSessionErrorCode`；兼容期不改旧value，cutover删除 | PS-I1/NPE-P1准备，NPE-CUT删除；不保留`OPERATION_FAILED`兜底 |
+| `CloseProjectRequest` | 由exact `CloseProjectTabRequest`替代 | NPE-CUT；旧`discard_dirty: bool`不足以关联tab/task/revision |
+| `ExitApplicationRequest` / `ExitExportAction` | 由`ExitWorkspaceRequest`、per-tab `ExitTabDecision`和`CloseTaskAction`替代 | Workspace实现/CUT；多dirty计划由Workspace拥有 |
+| `NewProjectRequest` / `OpenProjectRequest` / `SaveAsProjectRequest` | 分别由§12.5.2准确Workspace request替代 | New含显式project/Sequence/Timeline名称与完整ProgramSettings；Open只含path/revision并经typed migration continuation；去除`discard_dirty`单工程语义 |
+| `.new_project()` / `.open_project()` / `.continue_document_switch()` | `Workspace.new_project/open_project/continue_lifecycle`替代 | New/Open新增或聚焦tab，不再关闭/替换current document；continuation owner是Workspace而非workspace_commands |
+| `.save_project()` / `.save_project_as()` | `Workspace.save_project(request)` / `.save_project_as(request)`替代 | exact tab/session/revision；直接返回`WorkspaceLifecycleResult`并可嵌inner ProjectSession result |
+| `.close_project()` / `.continue_close_project()` | `Workspace.close_tab(request)`及origin-bound continuation替代 | current变化不重定向；terminal由exact old owner保留 |
+| `.exit_application()` / `.continue_exit_application()` | Workspace aggregate Exit及continuation替代 | 冻结全部tab dirty/task；不委托某个current ProjectSession |
+| `.attach_child_coordinators()` | child ownership迁入per-tab Project Runtime/composition | ProjectSession不保存Preview/Export coordinator；NPE-CUT删除旧入口 |
+| `.state()` / `.current_project()` / `.timeline_edit_session()` | `Workspace.observe()`、exact `get_project_session()`、`ProjectSession.observe()/editing`替代后删除 | NPE-P1迁移调用方，NPE-CUT删除；无current fallback |
+| `guard_persistent_mutation()` | 语义迁入ProjectSession唯一commit gate，旧方法删除 | PS-I1；门禁必须先于clone/snapshot |
+| `refresh_project_state()` | 删除事后猜测；每次commit直接发布完整next state | PS-I1/NPE-P1 |
+| `ProjectSnapshot/create_project_snapshot()` | NPE-CUT删除；baseline直接消费Core唯一v0.3 `ProjectSemanticSnapshot` | PS-I1禁止引入第三算法；当前v0.2路径在cutover前保持 |
+| `ProjectLoadRequest` | 改为owner-internal load request，增加调用方显式`ProjectMigrationIntent`；不再以main Timeline为结果字段 | PS-I1只设计seam，真实I/O在Workspace/storage批 |
+| `LoadedProjectCandidate` | 改为owner-internal staged input：目标Project、Core snapshot、source schema/path及`ProjectMigrationResult` | 不含`main_timeline_id`，不猜目标模型；NPE-CUT删除旧shape |
+| `ProjectPublishRequest` | 拆成目标Project/Core snapshot的prepare request、`_PreparedProjectPublicationPlan`与exact external publish调用 | storage实施批；不接app `ProjectSnapshot`，plan阶段不改变可靠target |
+| `ProjectPublicationReceipt` | 只表示external publication后的actual receipt；保留target/hash/replace/method/durability/byte count/diagnostics语义 | prepublication correlation由plan拥有；发布后mismatch进入invariant/quarantine，不保证target未变 |
+| `ProjectPublicationMethod` / `ProjectDurability` | 作为receipt能力枚举保留，值不由ProjectSession猜测 | storage实施批按backend真实结果投影 |
+| `ProjectStorageErrorCode/Error/Diagnostic/Phase` | 保留owner与准确code/字段，作为ProjectSession result/error的typed storage分支 | 不复制code、不用generic wrapper |
+| `ProjectStoragePort`及standard/fake adapter | 升级为目标Project/v0.3 prepare plan + publication outcome port；fake覆盖NOT_PUBLISHED/PUBLISHED/OUTCOME_UNKNOWN | 实施批；不得同时支持产品v0.2/v0.3 selector，不把unknown伪装普通error |
+
+当前`movix.editing._project_semantics`的tuple snapshot和`movix.app.project_snapshot`的v0.2 bytes snapshot都不是目标baseline算法。PS-I1必须删除前者，或先把所有H3/NPE private调用点改成直接消费Core `create_project_semantic_snapshot()`后删除其名称；NPE-CUT再删除app旧算法。任何字段代理、hash转接或“相同结果”兼容包装仍算第二算法，验收必须扫描实现和调用点。
+
+#### 12.5.8 后继批次、交付物与停止线
+
+| 批次 | 前置 | 必须交付 | 停止线 |
+| --- | --- | --- | --- |
+| `PS-I1` | `REVIEW-PJM-I1-002`与`REVIEW-PS-D1-003`均已接受其设计前置；仍须另行明确授权实施 | private `movix.app.project_session` owner、唯一staged factory、target Project/Core snapshot装配、stable editing façade、terminal observation、纯内存Save/Close prepared commit seam、准确revision与第二editing snapshot删除；定向纯Python测试 | 不做真实I/O，不接Workspace/Router/Qt/composition/example，不公开API，不改40/21/105、API Map或v0.2 writer，不实例化legacy Timeline/Document owner为内部成员 |
+| `NPE-P1` | PS-I1实现与审核接受 | test-only private调用方准备：Router/coordinator/storage adapter/provider/bundle以exact tab/session装配单一新owner graph；覆盖Save/Close/stale/typed结果 | 产品registration/bootstrap/example不可达；不加selector/flag/factory registry/fallback，不删除旧公共API，不改schema/writer |
+| `NPE-CUT` | PS-I1、NPE-P1及所有consumer准备均已审核接受；目标public Core/app/editing名单与storage实现就绪 | 同一changeset切v0.3公共Project/schema/writer/Compiler/storage、公开Workspace/ProjectSession/editing、迁移app/Qt/example、删除DocumentSession/TimelineEditSession/旧snapshots与全部旧产品路线、同步API Map/文档/全量测试/人工smoke | 任一调用方、schema、导入、测试或产品入口仍需旧路线即整个cutover停止；不得分标签混用、fallback或双writer；不夹带尚未设计的Program Semantic Evaluation、Preview/Export runtime迁移 |
+
+本设计不授权以上任何实现。`PS-I1`完成也不授权`NPE-P1`，`NPE-P1`完成也不授权`NPE-CUT`；每批都需要独立任务与审核回流。
 
 ## 13. 当前公共 API 版本化迁移表
 
@@ -850,14 +1417,14 @@ WorkspaceInvariantError
 
 | 当前公开名称 | 目标结论 | 迁移义务 |
 | --- | --- | --- |
-| `DocumentSession` | **替代后删除；单工程语义迁入per-tab owner** | 不再是 application singleton、New/Open/Exit owner或应用 terminal；可先用compatibility facade，保留 atomic save、完整dirty、stale、失败回滚测试向量 |
+| `DocumentSession` | **替代后删除；单工程语义迁入per-tab owner** | 不再是 application singleton、New/Open/Exit owner或应用 terminal；NPE-P1只做产品不可达的目标调用方准备，NPE-CUT直接切换并删除，不建设目标compatibility facade；保留atomic save、完整dirty、stale、失败回滚测试向量 |
 | `DocumentState` | **替代** | 分解为 `ProjectTabState` + Project Session snapshot；不得继续混合应用无文档/终态与单工程状态 |
 | `DocumentStatus` | **替代** | application `NO_DOCUMENT/CLOSED` 转 Workspace；per-tab 使用目标 tab/session 状态，旧 enum 不静默加新含义 |
 | `DocumentSourceKind` | **降为per-tab，保留名称** | 作为 Project Session source kind，不再暗示application-level document |
 | `DocumentError` | **替代/分层** | Project Session error、Workspace operation error、command/continuation rejection与invariant diagnostic分开；保留字段映射和cause/details证据 |
 | `DocumentErrorDetails` | **替代后删除** | frozen details语义进入owner-specific error DTO，不成为全局错误杂物类型 |
-| `DocumentSessionError` | **降为 per-tab compatibility** | storage/session失败继续精确异常链；Workspace不得借它表达path registry/Exit/slot错误 |
-| `DocumentSessionErrorCode` | **降为 per-tab compatibility** | 现有code值在兼容期不重解释；新增Workspace code使用独立enum |
+| `DocumentSessionError` | **分解后删除** | storage失败保留为`ProjectStorageError`，session lifecycle失败迁`ProjectSessionError`；Workspace不得借它表达path registry/Exit/slot错误 |
+| `DocumentSessionErrorCode` | **分解后删除** | storage code值一对一保留，session code迁目标enum；当前公开期不重解释，NPE-CUT不保留compatibility alias |
 | `NewProjectRequest` | **转移/替代** | 目标为 Workspace New request；删除`discard_dirty`/document-switch含义，旧请求在兼容层退役 |
 | `OpenProjectRequest` | **转移/替代** | 目标为 Workspace Open request；不再替换当前工程，同路径返回existing tab |
 | `SaveAsProjectRequest` | **拆分/替代** | Workspace target reservation + origin Project Session publication；保留explicit replace与publication原子性 |
@@ -867,7 +1434,7 @@ WorkspaceInvariantError
 | `DocumentExportLifecyclePort` | **降为per-tab，兼容保留** | 保留active/terminal/cancel/close及retry语义；不作为application-global child port |
 | `DocumentPreviewLifecyclePort` | **降为per-tab，兼容保留** | 保留协作close/partial retry；前台lease另由Workspace协调 |
 
-兼容期可以保留 facade，但 facade 必须明确只服务 legacy single-document entry，不得让新 Workspace 通过 facade 重建旧 application singleton。
+当前legacy single-document入口在NPE-CUT前继续按现有Contract运行；目标Workspace不得通过它装配新ProjectSession。ProjectSession/Document生命周期不设产品可达兼容期：private preparation完成后由NPE-CUT同批切换全部调用方并删除旧入口。
 
 ### 13.2 Command state 10 项
 
@@ -912,7 +1479,7 @@ WorkspaceInvariantError
 | `CommandRouter` | **降为per-tab，兼容保留** | API adapter可继续提供inner router且implementation class可替换；application层由`WorkspaceCommandRouter`承担，fresh/typed/stale证据保留 |
 | `CommandResult` | **降为per-tab，兼容保留** | typed dialog/effect/continuation/error语义保留；outer result额外携带origin与Workspace/target correlation |
 
-迁移顺序必须先提供目标 API 与兼容 adapter、再迁移真实 composition/调用方、最后在独立破坏性 Contract 批次删除旧名称。Architecture 不能直接作为删除依据；每个旧名称都需要导入面、API Map、文档和契约测试同步变更。
+command领域允许按本表明确标注的inner compatibility保留；ProjectSession/Document/Timeline editing领域则按`DEC-PROJECT-EDIT-001`与§12.5.8执行private preparation后NPE-CUT原子切换，不建设产品可达兼容adapter。Architecture不能直接作为删除依据；每个旧名称都需要在cutover同步完成调用方、导入面、API Map、文档和契约测试变更。
 
 ## 14. 未来纯 Python 契约测试矩阵
 
@@ -931,7 +1498,7 @@ WorkspaceInvariantError
 11. A Save As到B路径在publication前拒绝；A/B状态和文件不变。
 12. New/Open/Save As reservation失败、取消、storage失败和stale都不遗留占用；cross-purpose release无副作用。
 13. A Saving时B仍可edit/New/Open/save/close；只有A持久mutation受限。
-14. Save/Save As publication failure保留Project、完整dirty、baseline、history、path和可靠目标文件状态。
+14. Save/Save As在external publication前失败或明确`NOT_PUBLISHED`时保留Project、完整dirty、baseline、history、path和可靠目标文件；PUBLISHED后矛盾/OUTCOME_UNKNOWN进入quarantine并不作该保证。
 15. A dirty、B clean，Close A Cancel/Save failure不改变B；A仍可编辑。
 16. Close A进入partial teardown后只重试剩余child，不能回READY；B不受影响。
 17. current switch前selection/playhead已是Project Runtime truth；即使没有QWidget/View restore提交，切换仍能正确完成且不改变两者。
@@ -957,6 +1524,20 @@ WorkspaceInvariantError
 37. 第11.6节全部原候选code逐项落在operation error、command/continuation rejection或invariant之一；operation error可由对应owner观察，rejection不写owner error，invariant进入diagnostic/quarantine，未知异常不被吞掉。
 38. 本迁移表每个旧公开名称都有导入兼容或明确破坏性删除测试；12.2/12.3节名称不会误入package根公共面或API Map。
 39. `movix.core`、`movix.compiler`不新增Workspace/Qt依赖；`movix.app.workspace*`不导入PySide6。
+40. `NewWorkspaceProjectRequest`准确验证非空`project_name/sequence_name/timeline_name`、absolute target、replace、完整ProgramSettings与expected revision；Accepted Core create逐值收到三个显式名称，调用方不能传任何app/Core ID，Workspace/Core各自生成的ID责任、失败退休与不复用均有断言。
+41. `OpenWorkspaceProjectRequest`只含path/expected revision；legacy零/单Timeline先返回Workspace-owned typed decision/continuation，再只消费匹配decision的显式`ProjectMigrationIntent`与Core `ProjectMigrationResult`。多Timeline、intent mismatch与typed migration error不进入factory，注入main、数组顺序或自动rate推断均不能改变目标选择。
+42. `_stage_project_session()`只接受完整目标Project与匹配的Core v0.3 semantic snapshot；New/canonical/legacy矩阵分别建立空history、revision 0和准确baseline/dirty/source，不存在公开constructor或Legacy candidate输入。
+43. `Workspace.get_project_session(tab_id=..., session_id=...)`必须双identity命中；unknown/stale无副作用，无参数/current/path/schema/project-id取得入口与fallback扫描为零。
+44. 同一ProjectSession的`editing`object identity稳定；façade字段/alias扫描证明不保存Project/history/baseline/dirty/revision/terminal observation，Save replacement不替换façade但使旧prepared edit stale。
+45. ProjectSession active observation的Project、Core snapshot与editing observation来自同一published state且可写alias隔离；CLOSED observation不含Project/snapshot并只返回旧owner terminal editing observation。
+46. clean `CANONICAL/LEGACY/RECOVERED`普通Save都返回NO_OP、不生成operation ID、不做I/O或推进revision；dirty canonical成功不建history、不动cursor、不推进project revision。
+47. Save As到同一identity退化为Save；到新identity成功在一个组合commit切换registry与session path/source/baseline，没有任何observer可见半提交。
+48. publication plan mismatch/final stale只在external publication前普通拒绝并保持可靠文件；`NOT_PUBLISHED`同样保证文件不变。PUBLISHED后的actual receipt/identity矛盾和OUTCOME_UNKNOWN进入invariant/quarantine，不返回普通RECEIPT_MISMATCH、不自动重试或声称回滚。
+49. Save进入SAVING后，Save前prepared execute/undo/redo全部因exact base state identity stale；Project revision相同不能绕过门禁。
+50. Close dirty/task缺决定时，直接`Workspace.close_tab()`返回同时含exact decision+continuation的`WorkspaceLifecycleResult(PENDING, pending_kind=DECISION_REQUIRED)`；决定已接受但child未terminal时返回`PENDING + CHILD_TERMINAL`且decision/continuation均None，只由同一operation的匹配child terminal继续。ProjectSession result无PENDING且两个owner都不导入`workspace_commands`。Cancel/Save失败回READY，final close保留旧façade terminal observation。
+51. §12.5.6逐行断言：ProjectSession详细error变化必推进session revision；只有tab-owned projection实际变化才推进tab revision，纯child error变化为0；B变化不推进A或workspace revision。
+52. 实现与调用点扫描证明ProjectSession dirty只消费Core `ProjectSemanticSnapshot`；当前DocumentSession/storage迁移条目各有目标测试或删除断言，NPE-P1不可达，NPE-CUT后无selector/fallback/双owner。
+53. A返回Close `PENDING + DECISION_REQUIRED`后，用户切换current到B并使`workspace_revision`推进；只要A的operation、decision、tab/session/runtime identity及其相关revision/generation仍fresh，A的合法continuation继续被接受且只作用于A。B的ProjectSession/Runtime/tab不变，current仍为B；实现不得要求或比较continuation上的全局Workspace revision。
 
 应直接复用现有测试向量的行为族包括：publication前完整准备、verified atomic publication、receipt/target/hash相关性、完整snapshot dirty、Save失败不推进baseline、history事务原子性、fresh A/B/C、token purpose/identity/不复用、无效token无副作用、late Export event丢弃、cooperative cancel、partial close只重试剩余步骤。可以重写fixture与owner，不要求保留原测试绑定的类。
 
@@ -982,6 +1563,7 @@ WorkspaceInvariantError
 | 目标契约 | 当前实际行为 | 迁移阶段前的解释 |
 | --- | --- | --- |
 | Workspace持有多个tab/current/registry | 一个`DocumentSession`持有一个active Project | 当前API继续有效，但不是目标产品上限 |
+| 每tab唯一`ProjectSession`、Core v0.3 snapshot与stable editing façade | H3/NPE/PJM分别是未装配private foundation，app仍使用DocumentSession与v0.2 `ProjectSnapshot` | `AUTH-PS-D1-001`只冻结目标边界；PS-I1/NPE-P1/NPE-CUT均未授权 |
 | New/Open新增tab或聚焦existing | 当前会关闭旧child并替换session | legacy document-switch仅作为测试语义来源 |
 | 每tab稳定runtime | `_CommandContextProvider`在新READY session清除旧bundle | current-only bundle将被替代，不继续投资其application边界 |
 | outer Workspace Router + per-tab boundary | 一个`CommandRouter`和一个`CommandStateCoordinator`代表应用/工程 | 目标API尚未公开，当前105项导入面不变 |
@@ -1004,7 +1586,7 @@ WorkspaceInvariantError
 - `CommandId` registry必须覆盖全部可触发命令且definition唯一；组合gate新增或版本迁移遗漏属于composition invariant，不能退回调用方自选scope/policy。
 - 多tab Exit的UI交互必须清楚表达“仍可整体返回”的`EXIT_PREPARING`与“已不可回退”的`EXITING`，否则用户可能误解task cancel。
 - partial teardown、slot conservative hold和invariant diagnostic需要Recovery/Diagnostics后继集成，但不能先发明Recovery格式。
-- 未来Project级统一history可以替换`TimelineEditSession`，但必须先迁移单工程线性history测试向量；本契约不定义其数据结构。
+- Project级统一history已由Accepted Unified History Contract定义；PS-I1必须把它与Core v0.3 snapshot装进同一ProjectSession owner，并迁移单工程线性history测试向量，不能再把该后继描述为未定义。
 - Monitoring后继Contract必须消费foreground lease和origin identity，不得重新建立current-preview truth。
 
-本Contract已于2026-07-27经战略总对话复审接受，但仍不授权Workspace实现。下一战略门是 **Sequence / Program Architecture**；进入该批次仍需独立任务授权，并且必须复用本文的tab/session/runtime identity、revision、origin和teardown边界。Monitoring后继仍须消费foreground lease与origin identity，其具体批次在Sequence / Program Architecture之后由战略总对话决定。
+本Contract主体已于2026-07-27经战略总对话复审接受，但仍不授权Workspace实现。完成`REVIEW-PS-D1-001/-002`要求的返修及continuation门禁收敛后，`AUTH-PS-D1-001`已由`REVIEW-PS-D1-003`接受。下一门是决定是否另行授权PS-I1；设计接受本身不授权Python、测试或产品接线。Monitoring后继仍须消费foreground lease与origin identity，不得重建current-preview truth。

@@ -1359,7 +1359,32 @@ Windows和至少一个Linux开发环境的真实窗口smoke仍是v0.12最终门�
 6. child worker不能协作close却被UI报告已关闭；
 7. 需要新增依赖、修改Project schema、引入installer/正式provider或提前开始v0.12.3/v0.12.4。
 
-## 16. 当前结论
+## 16. 目标后继与迁移关系（AUTH-PS-D1-001）
+
+本节只记录目标后继关系，不重解释或修改本文当前运行事实。当前代码仍由一个公开`DocumentSession`拥有单active v0.2 Project、`ProjectSnapshot` baseline、storage入口和application terminal；当前测试继续以本文为准，直到独立授权的NPE-CUT一次性切换完成。
+
+目标边界由[Workspace Lifecycle / Command Delegation §12.5](WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md#125-projectsession-lifecycle边界auth-ps-d1-001)拥有：Workspace管理多标签/current/path registry/reservation/New/Open/Close/Exit，每标签`movix.app.project_session.ProjectSession`唯一拥有完整目标Project、Project-wide history、Core v0.3 semantic snapshot/baseline/dirty、path/source和project/session revision。Workspace只能通过`get_project_session(*, tab_id, session_id)`取得exact owner；没有无参current getter、重定向、service locator或fallback。ProjectSession没有公开constructor，只能由Workspace operation调用owner-internal staged factory装配。
+
+当前到目标的逐项结论如下；完整storage DTO迁移表、签名、状态与revision矩阵以该§12.5为准：
+
+| 当前Document lifecycle能力 | 目标后继 | 删除/保留政策 |
+| --- | --- | --- |
+| `DocumentSession`单active owner | `Workspace + per-tab ProjectSession` | NPE-CUT直接替代后删除；不建设产品可达compatibility facade |
+| `DocumentState/DocumentStatus` | `WorkspaceState/ProjectTabState + ProjectSessionState/Observation` | application与per-tab状态分开后删除旧混合DTO/enum |
+| `DocumentSourceKind` | ProjectSession per-tab source kind | 保留名称和值，迁移owner |
+| `DocumentError*` / `DocumentSessionError*` | ProjectSession、ProjectStorage、Workspace operation、command rejection与invariant分层 | 字段和storage code证据保留；旧generic/混合类型cutover删除 |
+| current-only New/Open/Close/Exit requests | exact Workspace requests与Workspace-owned lifecycle result/continuation | New一次提供显式project/Sequence/Timeline名称与完整ProgramSettings；legacy Open经typed migration decision；continuation不携全局Workspace revision，只绑定exact operation/decision及相关owner；Close等待用户决定的PENDING携带exact decision/continuation，等待child terminal的PENDING不携带二者并只由exact operation/terminal继续；不依赖workspace_commands |
+| `current_project()` / `timeline_edit_session()` | exact ProjectSession observation与stable `editing` façade | 调用方在NPE-P1准备，NPE-CUT删除旧accessor；不提供current fallback |
+| app `ProjectSnapshot/create_project_snapshot()` | Core唯一v0.3 `ProjectSemanticSnapshot` | 当前v0.2产品行为保留至cutover；NPE-CUT删除，不做代理或第二算法 |
+| storage load/publish candidate | target Project/Core snapshot + 显式`ProjectMigrationResult` + prepared publication plan/outcome/actual receipt | legacy不得从main/数组第一项/Timeline rate猜目标；只有prepublication拒绝或NOT_PUBLISHED保证target不变 |
+
+Save目标语义不变的部分是verified publication、失败原子性与成功后clean；改变的是owner和完整内容范围。目标Save不是history transaction，不推进`project_revision`，只替换同一ProjectSession published state中的baseline/path/source/session projection；该state replacement必须让Save前prepared edit stale。所有source kind在clean时普通Save均为无I/O `NO_OP`且不生成operation ID。Save As由Workspace主持registry与ProjectSession path的单次prepared组合commit，两个owner不得分别提交path真相。
+
+目标publication把prepublication plan correlation、external publication和actual receipt分开：取消/stale/plan mismatch或明确`NOT_PUBLISHED`只在可靠target改变前作为普通失败并保证文件不变；`PUBLISHED`后的actual receipt/identity/composition矛盾和`OUTCOME_UNKNOWN`进入Workspace invariant/quarantine，不能伪装成普通`RECEIPT_MISMATCH`、自动重试或声称文件已回滚。ProjectSession详细error变化必推进`session_revision`；只有tab-owned status/path/source/dirty/operation/attention投影实际改变时才推进`tab_revision`，child详细error本身不构成无条件tab推进理由。
+
+`REVIEW-PS-D1-001`与`REVIEW-PS-D1-002`均为返修过程中的**Changes Required**裁决；完成全部返修后，`AUTH-PS-D1-001`已由`REVIEW-PS-D1-003`接受。该接受只完成设计，不授权PS-I1、NPE-P1、NPE-CUT，不改变本文公共API、v0.2 writer或现有测试。
+
+## 17. 当前结论
 
 DocumentSession、完整dirty、原子保存、工程切换、command-state、identity/stale、模块边界和验收场景已经收敛并通过对应批次设计锁定；Command Router计划API与行为由独立[Command Routing v0.1](COMMAND_ROUTING_V0_1.md)契约拥有。新工程固定30/1已经确认为产品政策；v0.12.3 Add to Timeline必须按第11.4节显式复用既有Core conform契约。
 
