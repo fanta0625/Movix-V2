@@ -77,6 +77,7 @@ API地图不是计划API清单、runtime manifest或数据结构大全。计划�
 | [TIMELINE_CORE_V0_1.md](core/TIMELINE_CORE_V0_1.md) | 回顾v0.2未替代的基础领域语义 |
 | [TIMELINE_CORE_PYTHON_API_V0_1.md](core/TIMELINE_CORE_PYTHON_API_V0_1.md) | 回顾v0.2未替代的基础Python API |
 | [SEQUENCE_PROGRAM_MODEL_V0_1.md](core/SEQUENCE_PROGRAM_MODEL_V0_1.md) | 审核目标Sequence/ProgramSettings/graph owner与M1–M3私有foundation |
+| [PROJECT_JSON_V0_3.md](formats/PROJECT_JSON_V0_3.md) | 审核严格单graph Project、ProgramSettings、v0.3迁移与snapshot；Product已同步，Review 4返修后仍Proposed，等待Review 5 |
 | [PROJECT_JSON_V0_2.md](formats/PROJECT_JSON_V0_2.md) | 修改当前writer、v0.1/v0.2 reader、保存/加载或迁移 |
 | [PROJECT_JSON_V0_1.md](formats/PROJECT_JSON_V0_1.md) | 回顾legacy v0.1输入格式 |
 | [SIMPLE_PLAN_JSON_V0_1.md](formats/SIMPLE_PLAN_JSON_V0_1.md) | 修改Simple Plan或Compiler |
@@ -109,7 +110,7 @@ API地图不是计划API清单、runtime manifest或数据结构大全。计划�
 | --- | --- |
 | `Project`, `Timeline`, `Track`, `Clip`, `Stream`, link, `Time` | `movix.core`；Core v0.1/v0.2领域与Python API Contract |
 | `Sequence`, `ProgramSettings`, graph ownership | 目标Core model；Sequence / Program Model与Sequence Architecture |
-| Project JSON schema与migration | `movix.core._project_json`；Project JSON v0.2/v0.1 Contract |
+| Project JSON schema与migration | 当前实现由`movix.core._project_json`与Project JSON v0.2/v0.1 Contract拥有；目标v0.3与legacy显式迁移见Project JSON v0.3 Contract |
 | 当前Timeline command/history/session | `movix.editing`；v0.6/v0.7/v0.9阶段记录与editing测试 |
 | 目标Project transaction/history/edit façade | `movix.editing` + per-tab `ProjectSession`；Project-level Unified History |
 | Media probe/import/binding/audio time | `movix.media`；Media Probe / Import与Audio Playback Resolution |

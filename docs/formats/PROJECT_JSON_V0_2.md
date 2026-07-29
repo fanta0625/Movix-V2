@@ -61,7 +61,7 @@ movix.project.v0.2       文件内容schema
 
 `.movix`不是第二套格式，不创建Project JSON v0.3，不使用ZIP，也不内嵌媒体、history或UI state。Core `load_json()`仍按内容schema判断，不按扩展名决定合法性。
 
-产品app继续允许用户显式打开legacy v0.1与`.movix.json`文件；它们完整加载/迁移后在内存中是Core v0.2 Project，但普通Save必须由DocumentSession路由到Save As并默认输出小写`.movix`，不得静默覆盖或迁移源文件。产品扩展名判定在Windows/Linux共同使用casefold规则；v0.2内容若位于非`.movix`路径也按legacy产品来源处理。该lifecycle分类不改变本文schema读写方向。
+产品app继续允许用户显式打开legacy v0.1与`.movix.json`文件；它们完整加载/迁移后在内存中是Core v0.2 Project，但两种普通Save结果必须区分：**clean legacy普通Save返回“无更改”且不执行I/O；dirty legacy普通Save返回Save As required并引导另存为小写`.movix`。两者都不得原地覆盖或迁移legacy源文件。** 产品扩展名判定在Windows/Linux共同使用casefold规则；v0.2内容若位于非`.movix`路径也按legacy产品来源处理。该澄清与当前Product、Document Lifecycle和代码一致，不新增compatibility路线，也不改变本文schema读写方向。
 
 ## 4. 顶层结构
 

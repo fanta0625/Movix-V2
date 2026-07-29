@@ -2,7 +2,7 @@
 
 ## 1. 文档状态与职责
 
-- 状态：**R1a Workspace / Project 详细产品需求基线，已于 2026-07-24 通过战略审核。**
+- 状态：**R1a Workspace / Project 详细产品需求基线，已于 2026-07-24 通过战略审核；`DEC-PJM-TARGET-001`及待审核v0.3 Contract已同步第一代单Sequence/单graph、ProgramSettings与legacy迁移目标，相关能力尚未实现。**
 - 上位产品基线：[`MOVIX_V2_PRODUCT.md`](MOVIX_V2_PRODUCT.md) 与 [`DESKTOP_EDITOR_REQUIREMENTS_V0_1.md`](DESKTOP_EDITOR_REQUIREMENTS_V0_1.md)。
 - Recovery交接：[`RECOVERY_DIAGNOSTICS_REQUIREMENTS_V0_1.md`](RECOVERY_DIAGNOSTICS_REQUIREMENTS_V0_1.md) 已于2026-07-26通过战略审核，正式拥有Recovery触发、保留、Save/Close/Discard生命周期和Diagnostics/日志边界；本文只同步直接受影响的Workspace用户行为。
 - 目标：细化第一代产品主窗口中的 Workspace、工程标签、前台命令作用域、保存/关闭/退出、任务隔离、恢复边界，以及第一代单一当前节目/Sequence 的用户行为。
@@ -115,7 +115,7 @@ Media、Timeline、Preview、AI 与 Export 的领域内细节仍由各自后续�
 - 成功创建的是一个 clean 标签，并与既有标签并存；不得替换或关闭当前标签。
 - New 成功前不存在可编辑标签，也不形成 recovery 候选；成功后已经存在规范 `.movix` 目标。产品不建立 Untitled、未命名或“先编辑后首次保存”的 Project 入口。
 - 目标存在时必须独立确认覆盖；拒绝、路径失败、校验失败或保存失败时，既有标签集合、当前标签和目标文件保持不变。
-- 新工程必须包含一个用户可见的唯一 Sequence，所选节目设置随工程保存，该 Sequence 自动成为当前节目；具体字段模型仍不由 R1a 决定。
+- 新工程目标必须包含恰一个Sequence和一个由其排他拥有的Timeline graph，该Sequence自动成为当前节目；其ProgramSettings明确持久保存edit rate与完整Canvas。准确字段由[Project JSON v0.3 Contract](../formats/PROJECT_JSON_V0_3.md)冻结，但当前New和writer尚未实现该目标。
 - 新工程建立失败不得留下可编辑的半标签或声称“已保存”的内存工程。
 
 ### 4.2 Open
@@ -124,7 +124,7 @@ Media、Timeline、Preview、AI 与 Export 的领域内细节仍由各自后续�
 - 完整加载成功后才创建或聚焦标签；损坏、不支持、取消或验证失败不创建标签。
 - 媒体 offline 不阻止合法 Project 打开；受影响素材、Clip、Preview 和 Export 在所属标签内显示明确状态，不静默换用其他文件或流。
 - legacy 输入不得被普通 Open 静默迁移或覆盖；后续保存按 Save As 路径处理。
-- Product Sequence 与当前 Core Timeline 的映射未设计完成前，Open 不能仅凭“存在多个 Timeline”宣称用户已打开多个 Sequence，也不能删除或改写无法映射的容器内容。
+- 第一代目标映射和legacy政策已冻结：v0.3合法输入恰有一个Sequence和一个排他graph；legacy单Timeline只通过显式exact intent迁移；legacy多Timeline不得猜`main_timeline_id`、取第一项、丢弃内容或自动建立多个Sequence，必须typed阻塞并保持源文件不变。该设计尚未接入当前Open。
 - 系统双击、文件关联、单实例转发和安装注册属于 `DOC-010` 的 P2 / DEFERRED 边界，第一代开发闭环不得显示虚假的“已关联”。未来若从系统路径进入 Open，也必须复用本文校验、重复路径和失败规则。
 
 ### 4.3 Recent 与重复路径
@@ -184,7 +184,7 @@ Media、Timeline、Preview、AI 与 Export 的领域内细节仍由各自后续�
 | 5. Preview/Export/AI/background task 状态 | transport、frame、generation、导出 job/进度/receipt、AI 请求/候选、probe/thumbnail 队列 | 由运行时任务拥有；不伪装为工程保存内容；重启恢复范围需单独定义 | 不造成 dirty；接受结果后的 Project mutation另算 |
 | 6. recovery 数据 | 可恢复的 Project 持久内容快照、来源标识、时间与最小候选索引 | 独立存放，不覆盖原工程；恢复后以新的 dirty、空 history 标签打开 | recovery 写入本身不改变当前 dirty；恢复标签初始为 dirty |
 
-“Project 持久内容”和“Sequence/节目持久内容”是用户职责分类，不预先决定它们在未来 schema 中的字段层级或 owner module。两者都属于可保存工程内容，并共同参与 dirty。
+“Project 持久内容”和“Sequence/节目持久内容”是用户职责分类；详细字段层级和owner由格式/领域Contract拥有。当前目标v0.3 Contract已冻结唯一Sequence、ProgramSettings(edit rate +完整Canvas)及排他Timeline graph装配，但尚未实现。两类内容都属于可保存工程内容，并共同参与dirty。
 
 ### 6.2 明确不得混入 Project JSON 的状态
 
@@ -202,10 +202,10 @@ Media、Timeline、Preview、AI 与 Export 的领域内细节仍由各自后续�
 - 第一代每个工程标签只向用户暴露一个当前节目/Sequence；没有创建、删除、复制、切换或嵌套 Sequence 的入口。
 - 当前节目承载第一代可编辑内容和节目设置；保存重开后内容与设置必须恢复。
 - 第一代 Program Monitor、Timeline 与 Export 必须指向同一个用户可见节目；不得各自选择不同“main”对象。
-- 多 Sequence 是 P1。P1 之前，即使底层容器能够保存多个 Timeline，也不能把该能力暴露为未经设计的多 Sequence 产品入口。
-- 当前 Core 已支持多个 Timeline 和 `main_timeline_id`，但 Product Sequence 与 Core Timeline 是否一一对应、如何选择或迁移尚未设计。本文不作映射结论。
-- 当前 Canvas foundation 是 session-only 且不进入 Project JSON；这与 `SEQ-003`、`CAN-001` 的 P0 持久节目设置要求直接冲突。后续 Architecture/Contract 必须先解决，R1a 不修改 schema 或实现。
-- New 必须让用户显式选择并保存第一代唯一 Sequence 的节目设置，唯一 Sequence 自动成为当前节目。具体字段模型仍待后续 Architecture/Contract 设计；新工程 edit rate 继续遵循 `DOC-001` 的固定 30/1 要求，设置不得由媒体、窗口或 session-only Canvas 猜测。
+- 多Sequence是P1。第一代目标Project内部也只能有一个Sequence和一个排他Timeline graph，不得把额外graph作为隐藏库存；未来多Sequence必须另行版本化设计。
+- `DEC-PJM-TARGET-001`与v0.3 Contract已经冻结第一代Sequence/Core graph映射：exactly one Sequence + exactly one排他graph；legacy单Timeline只接受显式exact迁移，legacy多Timelinetyped阻塞且源文件不变。
+- ProgramSettings已经冻结为edit rate和完整Canvas的持久唯一owner。当前Canvas foundation仍是session-only且不进入Project JSON，当前Core仍plural/main，writer仍为v0.2；这些是未实现差距，不是仍待设计的目标政策。
+- New必须让用户显式选择并保存第一代唯一Sequence的ProgramSettings，唯一Sequence自动成为当前节目；新工程edit rate继续遵循`DOC-001`固定30/1，完整Canvas必须显式提供，不得由媒体、窗口或session-only Canvas猜测。当前New尚未接入目标模型。
 
 ## 7. 切换、关闭与 Exit 的产品行为
 
@@ -316,7 +316,7 @@ Exit 使用一个汇总列表列出全部 dirty 标签，并允许逐标签选�
 | `OPEN-025` | 第一代不支持跨标签复制或拖放 Asset、Clip、Timeline/Sequence；标签排序拖动不受影响 | 未来若纳入，仍需设计实体 identity、history 和失败原子性 |
 | `OPEN-026` | 关闭 active Export 所属标签时提供等待完成后关闭、协作取消后关闭、返回编辑；真实 terminal 前不谎报完成 | 等待期间可操作范围和失败后的自动关闭政策仍需生命周期设计 |
 | `OPEN-027` | 首次 P1 专业 Workspace 采用受控 Dock 与内置工作区预设，不承诺任意多窗口 topology | 首批 Panel、用户自定义和多显示器范围由 P1 详细需求决定 |
-| `OPEN-039` | New 时显式选择并保存第一代唯一 Sequence 的节目设置；唯一 Sequence 自动成为当前节目；session-only Canvas 不能作为最终产品真相 | 具体设置字段、Project JSON schema、迁移及 Product Sequence/Core Timeline 映射仍待设计 |
+| `OPEN-039` | New时显式选择并保存第一代唯一Sequence的ProgramSettings；它包含edit rate与完整Canvas，唯一Sequence排他拥有唯一graph并自动成为当前节目 | v0.3字段/schema、单Sequence/单graph装配及legacy迁移政策已冻结但尚未实现；PJM-I1仍须独立授权 |
 
 ## 12. 当前来源冲突与待后续设计问题
 
@@ -325,8 +325,8 @@ Exit 使用一个汇总列表列出全部 dirty 标签，并允许逐标签选�
 | 多工程标签 vs 单活动会话 | 多个标签并存，每个独立 Project，New/Open 新增或聚焦 | `DocumentSession` 只拥有一个 active Project；New/Open 走替换和旧 child close | 显式记录；不决定每标签实例、包装 owner 或 manager |
 | 多标签 vs 单 runtime provider | 每标签 editing/Preview/Export owner 和异步结果隔离 | `_CommandContextProvider` 只缓存当前 session 的一个 runtime bundle，新 READY 会替换旧 bundle | 显式记录；不设计 provider 集合或 service locator |
 | 多标签 vs 当前单页面 Product Shell | Editor 需要标签条并随前台标签完整切换 | `_QtProductShellWindow` 只有 Welcome/Editor 两页和一组复用的 Preview/Timeline/Export Widget，没有工程标签模型 | 显式记录；不修改 Shell 或页面 composition |
-| 持久节目设置 vs session-only Canvas | 第一代节目设置保存重开并在三处一致 | 当前 private Canvas state只保存 session + 横/竖选择，不进 Project JSON，New/Open 初值 None | 认定为真实冲突；交给后续 Product/Architecture/Contract，不修改 schema |
-| Product Sequence vs Core Timeline | 第一代一个用户可见节目，P1 多 Sequence | Core 已支持多个 Timeline 和 `main_timeline_id`；当前会话只使用 main Timeline | 不宣称一一对应，不把容器能力提升为产品入口 |
+| 持久节目设置 vs session-only Canvas | ProgramSettings持久保存edit rate与完整Canvas，保存重开后三处一致 | 当前private Canvas仍只保存session状态且不进Project JSON；writer仍为v0.2 | v0.3目标字段已冻结但未实现；不得把设计完成写成当前Save/Open能力 |
+| Product Sequence vs Core Timeline | 第一代恰一Sequence和一个排他graph；legacy多Timelinetyped阻塞 | 当前Core仍plural timelines + `main_timeline_id`，当前会话只使用main | 映射/迁移政策已冻结但未实现；不猜main、不取第一项、不删除或改写源内容 |
 | 后台 Export/AI/media vs 当前关闭生命周期 | 多标签切换、关闭和 Exit 都需按标签管理任务 | 当前 `DocumentSession` 是 attached Preview/Export child 的唯一关闭 authority；Close 对 active Export拒绝，Exit才有 WAIT/CANCEL；AI/media 无同类多标签生命周期 | 固定用户底线和已锁定决策，不绕过当前关闭 authority，也不提出新的实现 owner |
 | P1 专业 Workspace vs 固定 Product Shell | P1 采用受控 Dock 与内置工作区预设 | v0.12 历史计划明确固定布局、不使用 Dock、不提供多工作区 | 作为阶段包络冲突保留，不据此修改历史 Plan 或选择 composition |
 | 长期产品要求 vs v0.12 历史包络 | desktop-first AI-first 专业 NLE、多标签、专业节目设置 | v0.12 计划按普通创作者、单工程、有限硬切和轻量 Shell 排期 | R1a 以当前 Product 基线为产品来源；不追改历史 Plan，不恢复旧 composition |
@@ -396,6 +396,7 @@ Exit 使用一个汇总列表列出全部 dirty 标签，并允许逐标签选�
 ## 15. 评审结论与阶段影响
 
 - R1a Workspace / Project 详细产品需求已于 2026-07-24 通过战略审核，11 项产品决定均已锁定；R1a 内容审核完成。
+- `DEC-PJM-TARGET-001`及v0.3 Contract已经冻结第一代单Sequence/单graph、ProgramSettings(edit rate +完整Canvas)和legacy迁移政策；这不是实现完成声明，当前Core、Canvas、writer与产品Open/New仍保持旧事实。
 - Recovery / Diagnostics详细产品需求已于2026-07-26通过战略审核；`OPEN-013`、`OPEN-014`与`OPEN-084`保持锁定，本文仅同步New、Recover与Save/Close/Discard的直接交接。
 - R0 已完成且仍是已审核产品基线；后续专业领域的当前状态以 docs/PROJECT_CONTEXT.md 与 docs/DOCUMENTATION_INDEX.md 为准，本文不重复维护。
 - 本文不改变任何公开行为、数据格式、模块边界、Architecture、ADR、Contract、Plan、Python、测试或 example。

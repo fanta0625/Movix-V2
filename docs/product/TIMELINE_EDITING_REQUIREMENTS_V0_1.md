@@ -2,7 +2,7 @@
 
 ## 1. 文档状态与职责
 
-- 状态：**R1c Timeline / Editing 与第一代 Sequence 详细产品需求基线已于 2026-07-24 通过战略审核，九项 Timeline 产品决定保持锁定。**
+- 状态：**R1c Timeline / Editing 与第一代 Sequence 详细产品需求基线已于 2026-07-24 通过战略审核，九项 Timeline 产品决定保持锁定；2026-07-29的`DEC-PJM-TARGET-001`作为`TE-REQ-004`后继修订，已同步第一代单Sequence/单graph产品映射。**
 - 上位产品基线：[`MOVIX_V2_PRODUCT.md`](MOVIX_V2_PRODUCT.md)、[`DESKTOP_EDITOR_REQUIREMENTS_V0_1.md`](DESKTOP_EDITOR_REQUIREMENTS_V0_1.md)、已审核的 [`WORKSPACE_PROJECT_REQUIREMENTS_V0_1.md`](WORKSPACE_PROJECT_REQUIREMENTS_V0_1.md) 与 [`MEDIA_ASSET_MANAGEMENT_REQUIREMENTS_V0_1.md`](MEDIA_ASSET_MANAGEMENT_REQUIREMENTS_V0_1.md)。
 - 目标：定义第一代单 Sequence 专业 Timeline、多轨编辑、选择与导航、基础编辑工具、历史、媒体异常、filmstrip，以及 P1/P2 专业能力的用户可观察行为。
 - 非目标：不设计 Core 类型、Project JSON 字段、owner、Protocol、DTO、runtime provider、composition root、Qt Widget/QGraphicsItem、signal、timer、线程、decoder 或缓存算法；不修改 Architecture、ADR、Contract、Plan、代码或测试；不授权实现。
@@ -30,13 +30,13 @@
 - 第一代不暴露多 Sequence、nested/compound、multicam editing、完整 link/unlink/group、ripple/roll/slip/slide、工程内变速或完整工具模式；这些不是永久 OUT，分层见第 14 节。
 - 本文不决定播放中移动 playhead 的 transport 后果、scrub 音频、逐帧 VFR 选择、Source/Program Monitor 控件深度或 decoder 恢复；这些继续属于 `OPEN-005`、`OPEN-030` 与 Preview/Monitoring 详细需求。
 - 本文不锁定轨道数、Clip 数、Timeline 时长、像素比例、缩略图采样密度、响应阈值或缓存预算；这些由 Performance 详细需求量化。
-- 本文不把现有 Core Timeline 直接命名为 Product Sequence，也不选择二者一一对应、包装或迁移方式。
+- 本文不把当前公开Core Timeline直接重命名为Product Sequence。`DEC-PJM-TARGET-001`已冻结第一代目标Project恰有一个Sequence和一个由其排他拥有的Timeline graph；准确目标类型、v0.3 schema与legacy迁移由[Project JSON v0.3 Contract](../formats/PROJECT_JSON_V0_3.md)拥有，尚未实现。
 - 本文不实现或修改任何公开 API、Package API Map、Project JSON schema、Qt 产品入口或测试。
 
 ### 2.3 不得破坏的不变量
 
 - 每个工程标签拥有独立 Project、history、selection、playhead、scroll、zoom、焦点、任务和 session identity；全局命令只作用当前标签。
-- 第一代每个工程只向用户暴露一个当前 Sequence；Timeline、Program Preview 与 Export 使用同一节目语义和节目设置。
+- 第一代每个工程恰有一个Sequence和一个由其排他拥有的Timeline graph；不得隐藏额外未归属graph。Timeline、Program Preview与Export使用同一节目语义和节目设置。
 - Sequence 内容与节目设置属于持久工程真相；selection、playhead、scroll、zoom、焦点、drag feedback、thumbnail/cache 和 Preview 状态是每标签会话或可重建状态，不进入 Project JSON，也不直接造成 dirty。
 - 工程时间使用精确时间与帧率语义；不得以模糊 float 秒、像素坐标、Widget 状态或 decoder position 作为工程真相。
 - UI、ViewModel、QGraphicsItem、selection model、filmstrip cache 和播放器都不是 Project/Sequence 真相。
@@ -55,7 +55,7 @@
 | `TE-REQ-001` | 第一代每个工程创建、打开或恢复后恰有一个用户可见的当前 Sequence；没有创建、删除、复制、切换或嵌套 Sequence 的入口。底层存在多个 Timeline 不能自动变成多个 Product Sequence。 |
 | `TE-REQ-002` | New 显式选择并持久化唯一 Sequence 的节目设置；edit rate 当前固定为 `30/1`，不得从媒体、窗口、Timeline zoom 或导出 preset 猜测。 |
 | `TE-REQ-003` | Timeline、Program Preview 与 Export 必须使用同一当前 Sequence 的内容、edit rate、节目内容结束时间与节目设置；任何区域无法解释该 Sequence 时应明确阻塞，而不是选择另一对象或默认值。Timeline 可导航范围不得被误用为节目 EOS 或 Export 时长。 |
-| `TE-REQ-004` | Product Sequence 与 Core Timeline 的映射留给后续 Architecture/Contract；R1c 不假定一一对应，也不授权删除、合并或改写当前无法映射的 Core 容器内容。 |
+| `TE-REQ-004` | 经`DEC-PJM-TARGET-001`后继修订，第一代目标Project必须是exactly one Sequence + exactly one由其排他拥有的Timeline graph；不得保留额外未归属graph。legacy v0.1/v0.2单Timeline只有在显式迁移参数exact匹配时进入目标；多Timeline不得猜main、取第一项、丢弃内容或自动转为多Sequence，必须typed阻塞且源文件保持不变。该目标映射已冻结但尚未实现。 |
 
 ### 3.2 时间范围、帧边界、gap 与 EOS
 
@@ -441,7 +441,7 @@ R1c 共锁定九项 Timeline 产品决定：六项既有决定 `OPEN-007`、`OPE
 | 冲突/缺口 | R1c 产品要求 | 当前来源或实际行为 | 本任务处理 |
 | --- | --- | --- | --- |
 | 专业多轨 vs 当前 Core/editing | P0多视频/音频轨、target/patch/lock/sync lock、Insert/Overwrite、marker/snapping | Core有多轨容器、同轨无重叠与基础轨操作；editing history只覆盖有限Clip/linked A/V move/trim/split/delete | 显式登记；不以已有primitive宣称产品完成，不修改Contract |
-| Product单Sequence vs Core多Timeline | 第一代只暴露一个当前Sequence，P1才多Sequence | Core可创建多个Timeline并有`main_timeline_id` | 不假定一一对应，不删除额外容器，不提前暴露入口 |
+| Product单Sequence vs Core多Timeline | 第一代目标Project恰有一个Sequence和一个排他graph；legacy多Timelinetyped阻塞并保留源文件 | 当前Core仍可创建plural Timeline并有`main_timeline_id`，产品仍运行旧模型 | `DEC-PJM-TARGET-001`与v0.3 Contract已冻结映射/迁移政策但尚未实现；不得把当前plural能力或main当目标证据 |
 | 统一用户历史 vs Timeline history | Import、Timeline、Media mutation、未来AI需要可预测顺序 | 当前`TimelineEditSession`只记录有限Clip操作；Document dirty用完整snapshot但没有统一Project事务序列 | `OPEN-054`已锁定单一线性用户历史；不选择owner/transaction实现 |
 | 专业选择/工具 vs Qt Timeline | P0 primary+linked companion+多选/框选、标尺/playhead、snap/marker、专业zoom | 当前Qt主要为单primary选择、linked反馈、基础drag/trim/Delete/Split；zoom直接二维scale且无完整产品playhead/filmstrip | 作为实际差距；不决定Widget/QGraphicsItem |
 | 完整Preview目标 vs暂停seek方案 | Timeline发seek intent，Preview需处理快速seek、播放中seek、stale frame | 当前AVPreview有generation/stale与seek基础；v0.12历史曾采用有限暂停/seek表达 | `OPEN-005`/`OPEN-030`继续待决，不把历史实现锁定为产品 |
@@ -455,6 +455,7 @@ R1c 共锁定九项 Timeline 产品决定：六项既有决定 `OPEN-007`、`OPE
 ## 20. 评审结论与阶段影响
 
 - R0、R1a、R1b 已审核；R1c Timeline / Editing 与第一代 Sequence 详细产品需求基线已于 2026-07-24 通过战略审核，九项 Timeline 产品决定保持锁定。
+- `DEC-PJM-TARGET-001`已作为`TE-REQ-004`后继修订同步到Product；这只表示目标映射和legacy多Timeline阻塞政策已冻结，不表示目标Project、v0.3 reader/writer、Save/Open或产品接线已经实现。
 - 六项既有决定 `OPEN-007`、`OPEN-029`、`OPEN-031`、`OPEN-043`、`OPEN-044`、`OPEN-045` 已由待决转为锁定；原两项决策问题已分别登记并锁定为 `OPEN-054`、`OPEN-055`，并新增锁定 `OPEN-056`。稳定决策统计为 56 项、已锁定 33 项、待决 23 项。
 - `OPEN-005`、`OPEN-030` 等非 R1c 独占决策继续待决；本文不锁定其 Preview/Monitoring 行为。
 - 本文不改变任何公开行为、数据格式、模块边界、Architecture、ADR、Contract、Plan、Python、测试、example 或 `__all__`。

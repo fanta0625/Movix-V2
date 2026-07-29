@@ -58,7 +58,7 @@ v0.12 Canvas / composition      -> 只解释历史 foundation
 ### 2.3 不得破坏的不变量
 
 - Core Project 是每个工程标签唯一持久工程真相；Workspace、Runtime、Monitor、Export job、renderer、cache 与 Qt 都不是第二份真相。
-- 一个Sequence通过引用拥有exactly one Timeline/Track/Clip graph；该所有权是排他的1:1关系，同一可变graph在一个Project内最多归属一个Sequence。Project级容器或JSON表示不得把“可寻址”误当“可共享”。
+- `DEC-PJM-TARGET-001`后，第一代目标Project恰有一个Sequence和一个Timeline/Track/Clip graph；唯一Sequence通过exact引用排他拥有该唯一graph。额外未归属graph、共享graph或第二graph均非法，Project级容器或JSON表示不得以“可寻址”为由保留隐藏graph。
 - 未来nested Sequence、multicam、compound或复用场景不得默认让多个Sequence共享同一可变graph；若未来确需共享、snapshot、copy-on-write或新的复合对象，必须另行通过产品、Architecture和Contract审核。
 - 视频source trim、Program时间位置、轨道归属/顺序、audio、text/title/caption、transition/cut，以及具有时间或对象归属的effects、mask和keyframe都属于同一Timeline graph或graph-owned领域对象；ProgramSettings只容纳真正Sequence-global根设置。
 - 第一代一个工程恰好一个用户可见、可编辑、可交付 Sequence；不能因 Core 当前支持多个 Timeline 就提前暴露多 Sequence。
@@ -152,7 +152,7 @@ Sequence 1 ──owns── 1 mutable Timeline graph
 mutable Timeline graph 1 ──belongs to── at most 1 Sequence in the Project
 ```
 
-Project可以为了查找、迁移或序列化保留graph容器，但必须验证每个被Sequence使用的可变graph只有一个owner。未来多Sequence也必须各自拥有graph；nested、multicam、compound或模板复用不得未经新决策就共享可变graph。
+第一代目标Project内部即使使用受约束集合实现graph存储，该集合cardinality也必须始终严格为1，且唯一元素就是唯一Sequence exact引用并排他拥有的graph。不得为查找、迁移或序列化保留额外未归属graph、隐藏graph或第二容器。未来多Sequence、nested、multicam、compound或模板复用需要更多graph时，必须另行版本化Product、Architecture、Model与schema设计；不得放松第一代不变量或共享当前可变graph。
 
 禁止以下双写：
 
@@ -164,7 +164,7 @@ Project global Canvas 与 Sequence Canvas
 Export preset Canvas 与 Program Canvas
 ```
 
-当前 `Timeline.edit_rate` 是 v0.2 真实字段和所有既有时间契约的输入。目标模型中 edit rate 的唯一产品 owner 是 ProgramSettings；后继 Contract/迁移必须消除可独立分叉的双写。若受控迁移期暂时保留现有 Timeline 表示，它只能是同一设置的受约束投影，并在加载、mutation 与保存边界验证严格一致，不能成为第二个可写入口。
+当前 `Timeline.edit_rate` 是 v0.2 真实字段和所有既有时间契约的输入，在PJM-I1期间继续只服务当前公开产品。目标模型中edit rate的唯一owner是ProgramSettings：private目标Timeline没有rate字段或constructor参数，private目标TimelineEditor只从exact所属Project的ProgramSettings取得alignment/conform输入。atomic cutover同批替换公共Timeline/TimelineEditor及调用方，不保留受约束投影、兼容constructor或双编辑器。
 
 ### 4.3 产品负责人确认的标准Timeline结构
 
@@ -216,10 +216,11 @@ Project contains exactly one product Sequence
 ### 5.3 `Project.timelines` 与 `main_timeline_id` 的后继解释
 
 - 当前 `Project.timelines` 是 Core v0.2 的 Timeline graph 容器；不能把数组长度解释成 Product Sequence 数量。
-- 当前 `main_timeline_id` 是 v0.2 的技术主 Timeline locator和迁移输入；不能继续作为目标 current Sequence truth。
-- 新建第一代目标Project由唯一Sequence排他拥有唯一graph，不依赖session current，也不从`main_timeline_id`动态决定节目。
-- v0.2 输入若恰有一个可解释 Timeline，`main_timeline_id` 可作为迁移证据之一；Sequence identity 与关联方式仍由后继迁移 Contract 决定。
-- v0.2输入含多个Timeline、缺失main、main无效或存在无法归属内容时，迁移不得猜测、丢弃或把全部Timeline自动公开成多Sequence。只有所有Timeline/Track/Clip语义得到无损交代才允许写出目标格式；JSON Migration子批次能力不足时必须阻止转换并保留源文件。
+- v0.2历史reader仍按[Project JSON v0.2 Contract](../formats/PROJECT_JSON_V0_2.md)解析并校验`main_timeline_id`；这是确认历史文档自身合法性的义务，不是目标迁移选择器。
+- `main_timeline_id`绝不作为目标Sequence identity、owned graph选择或迁移证据，也不从它派生任何目标ID/name。
+- 新建第一代目标Project由唯一Sequence排他拥有唯一graph，不依赖session current，也不为查找、迁移或序列化保留额外graph容器。
+- v0.1/v0.2恰有一个Timeline时，迁移只接受`ProjectMigrationIntent.timeline_id`与该Timeline exact identity相等；不读取main、不选择数组第一项。
+- v0.1/v0.2含多个Timeline时始终返回typed migration阻塞，不猜测、不丢弃、不选择main，也不自动公开成多Sequence；源文件保持不变。
 
 ## 6. ProgramSettings 长期 owner 与设置分类
 
@@ -524,14 +525,14 @@ Project JSON仍不得保存：
 
 迁移必须把v0.2视为完整、合法、不可静默损失的输入，而不是“只有main Timeline有价值”的旧文件：
 
-- 保留全部Timeline/Track/Clip、实体identity、精确Time、edit rate、metadata、binding、presentation offset、display transform与A/V link；
+- 单Timeline成功迁移必须保留该Timeline/Track/Clip、实体identity、精确Time、edit rate语义、metadata、binding、presentation offset、display transform与A/V link；多Timeline不迁移并保留全部源内容；
 - 不从数组位置、名称、唯一性、URI、Stream ID或相似画面推断Sequence、binding或link；
-- `main_timeline_id`只能作为显式迁移证据之一，不能授权删除其他Timeline；
-- 若所有现有Timeline不能被目标模型无损交代，迁移必须阻止写回并保持源文件不变；不能用“第一代只有一个Sequence”作为丢内容理由；
+- v0.2历史reader必须按历史Contract解析并校验`main_timeline_id`，但迁移器不得把它用于目标Sequence identity、owned graph选择或迁移证据；
+- 单Timeline迁移只接受`ProjectMigrationIntent.timeline_id`与源Timeline exact identity相等；多Timeline无论main值或intent内容如何都typed阻塞并保持源文件不变；
 - 迁移后ProgramSettings的初始语义必须由后继Contract显式决定，不能从当前Export preset、窗口、Canvas session或媒体metadata猜测；
 - 迁移完成后再保存才写目标格式；加载或检测本身不自动覆盖v0.2源文件。
 
-首个产品闭环的JSON Migration子批次可只接受能够证明为单一有效节目graph的v0.2 fixture。含多个Timeline或语义歧义的合法v0.2 Project必须明确报告“不在该子批次迁移能力内”并保留原文件，直至Project JSON Migration Contract给出无损政策；这比静默取main Timeline更符合产品不变量。
+[Project JSON v0.3 Contract](../formats/PROJECT_JSON_V0_3.md)现已冻结该政策：只有单Timeline且`ProjectMigrationIntent.timeline_id` exact匹配时才进入无损目标迁移；零Timeline只能显式增补；多Timeline始终typed阻塞并保留原文件。改变多Timeline政策必须由新的目标模型/schema版本审核，不能在PJM-I1内放松。
 
 ## 13. 概念归属矩阵
 
@@ -621,7 +622,7 @@ Project JSON仍不得保存：
 
 1. **Sequence / Program Model Contract**：固定Sequence/ProgramSettings公开行为、唯一Sequence不变量、排他1:1 graph ownership、标准Timeline graph内容归属、合法性和mutation目标；不混入JSON字段。
 2. **Project-level Unified History Contract**：固定跨Timeline/settings/media/AI事务、cursor/branch/no-op/failure、dirty/revision与stale交接；与Model Contract共同构成子批次1，但仍各自拥有详细领域责任。
-3. **Project JSON Migration Contract**：固定v0.2输入分类、无损迁移、歧义阻塞、保存方向及未知内容政策。
+3. **Project JSON Migration Contract**：`AUTH-PJM-D1-001`已按四轮Changes Required返修[Project JSON v0.3与Legacy Migration Contract](../formats/PROJECT_JSON_V0_3.md)，固定严格单graph内部表示、无任何rate projection的Timeline、唯一rate消费TimelineEditor、legacy迁移、Core唯一snapshot及破坏性cutover，并已同步Product真实来源；`REVIEW-PJM-D1-005`接受前不授权实现。
 4. **Program Semantic Evaluation Contract**：固定纯Project/Sequence输入、节目语义、能力需求、时间/range、revision correlation和平台无关测试向量；明确排除media/backend preflight。
 5. **Consumer Preflight / Adapters Contract**：固定共同能力需求和media/backend观察如何进入realtime/offline preflight、允许的结果差异及不得改写节目规则；不定义具体PyAV/Qt对象。
 6. **Monitoring Contract**：在semantic evaluation与preflight边界稳定后固定Source/Program transport、monitor-only状态、realtime调度、错误与多标签runtime。
@@ -671,18 +672,18 @@ façade只能由`ProjectSession.editing`取得，不能直接构造，也不能�
 private M/H foundation（已接受）
     -> private native editing façade foundation
     -> target Project / JSON / complete snapshot Contract
-    -> target Project + JSON Migration implementation
+    -> private target Project + JSON Migration foundation
     -> ProjectSession / Workspace lifecycle Contract
     -> private ProjectSession lifecycle owner test seam
     -> test-only internal caller composition（不注册产品路径）
     -> one atomic public/caller cutover and legacy removal
 ```
 
-Project JSON Migration前可以实现并审核private native foundation，但不能形成package-public API：公共调用方尚无不暴露`LegacyV02SequenceProgramCandidate`、不猜`main_timeline_id`/`Timeline.edit_rate`且能完成真实Save/Open的取得路径。后续private ProjectSession与caller preparation也只能由测试显式装配，不得注册产品factory、bootstrap、composition、example或Qt产品入口，不得设置runtime selector/feature flag，也不得形成产品可达的新旧路线。私有准备批保持当前API数量与API Map不变；**唯一公共及产品可达切换只在最终atomic cutover发生**，该批必须同批公开新名称、迁移Document/session、Router、CommandStateCoordinator、TimelineEditCoordinator、runtime bundle/provider、bootstrap、composition、Qt和example，并删除旧Timeline owner/public入口。不存在schema分流、exception fallback、双constructor、per-tab新旧混用或deprecation双栈期。
+Project JSON Migration前可以实现并审核private native foundation，但不能形成package-public API：公共调用方尚无不暴露`LegacyV02SequenceProgramCandidate`、不猜`main_timeline_id`/`Timeline.edit_rate`且能完成真实Save/Open的取得路径。`DEC-PJM-TARGET-001`进一步要求PJM-I1的目标Project、无rate Timeline、唯一rate消费TimelineEditor、v0.3 reader/writer/migration和snapshot也只能作为private foundation；当前公开v0.2 Project/Timeline/TimelineEditor/writer/Compiler/app调用链在此期间仍是唯一产品事实。后续private ProjectSession与caller preparation也只能由测试显式装配，不得注册产品factory、bootstrap、composition、example或Qt产品入口，不得设置runtime selector/feature flag，也不得形成产品可达的新旧路线。私有准备批保持当前API数量与API Map不变；**唯一公共及产品可达切换只在最终atomic cutover发生**，该批必须同批替换公共Project/Timeline/TimelineEditor、schema常量/writer/snapshot，迁移Compiler、Document/session、Router、CommandStateCoordinator、TimelineEditCoordinator、runtime bundle/provider、bootstrap、composition、Qt和example，并删除旧Project构造/plural/main、Timeline独立rate与兼容constructor、v0.2 writer产品路线、旧编辑owner/public入口及过期测试断言。不存在schema分流、exception fallback、双Project owner、双writer、双TimelineEditor、双constructor、per-tab新旧混用或deprecation双栈期。
 
 Save不是editing transaction。它在ProjectSession/Workspace已接受publication transaction内更新完整baseline、path/source和必要registry observation；history与Project revision不变，但published state identity及真实变化要求的session/tab/workspace revision刷新。Save前prepared edit因此stale，不能在Save后提交旧base。
 
-该修订不改变Sequence排他1:1 graph ownership、ProgramSettings owner、unified history语义、Program Semantic Evaluation或consumer preflight决定，也不撤销M1–M3/H1–H3已接受实现。
+该修订不改变ProgramSettings owner、unified history语义、Program Semantic Evaluation或consumer preflight决定。Sequence排他1:1关系由`DEC-PJM-TARGET-001`进一步收紧为第一代目标Project恰有一个graph；M1–M3/H1–H3的历史接受仍成立，但冲突private shape和测试不再约束PJM-I1，可直接更新或删除而不提供兼容行为。
 
 ## 17. 当前有意差距、风险与战略审核门
 
@@ -712,10 +713,12 @@ Save不是editing transaction。它在ProjectSession/Workspace已接受publicati
 
 ### 17.3 已接受状态与下一战略门
 
-本文与ADR-0004已于2026-07-27经战略总对话审核接受，并于2026-07-28通过`DEC-PROJECT-EDIT-001`把旧Timeline compatibility路线修订为原生Project编辑入口直接迁移。该Architecture修订本身不自动授权代码或产品接线：
+本文与ADR-0004已于2026-07-27经战略总对话审核接受，并于2026-07-28通过`DEC-PROJECT-EDIT-001`把旧Timeline compatibility路线修订为原生Project编辑入口直接迁移。2026-07-29的`DEC-PJM-TARGET-001`进一步作为后继裁决，把第一代目标Project收紧为exactly one Sequence + exactly one排他graph；冲突旧Contract/private foundation/API/test可在获授权实施中修改或删除，但不得提交半迁移产品状态。该Architecture修订本身不自动授权代码或产品接线：
 
 - 不得仅据此开始新的Core、Compiler、editing、app、export、Qt、测试或API Map修改；
-- 不得开始Project JSON Migration、Program Semantic Evaluation、Consumer Preflight/Adapters、Monitoring或产品接线；
+- 不得仅据此开始Project JSON Migration实现、Program Semantic Evaluation、Consumer Preflight/Adapters、Monitoring或产品接线；Project JSON设计须经独立授权和审核；
 - 不得恢复旧E/E2b2d2c3f1或旧v0.12.3接线。
 
-M1–M3/H1–H3已分别通过战略审核；`AUTH-H4-001`已在产生任何提交前撤回，compatibility adapter不再是候选路线。`AUTH-NPE-D1-001`已于2026-07-29形成§16.3.1及Unified History对应章节的设计，`REVIEW-NPE-D1-001`要求的契约返修已由`REVIEW-NPE-D1-002`接受。`AUTH-NPE-I1-001`现已按该边界实施owner-module-only private native foundation并等待战略审核：它只新增typed intent/observation/result/Protocol、无独立状态façade、到H2 transaction的映射和纯Python测试，保持当前公共API与Project JSON不变，未接app、真实调用方、Qt或产品路径，也未恢复compatibility adapter。Project JSON Migration、ProjectSession/Workspace lifecycle、test-only private caller preparation和atomic cutover仍须分别设计、授权与审核；Program Semantic Evaluation及其余子批次继续等待各自前置与独立授权。
+M1–M3/H1–H3已分别通过战略审核；`AUTH-H4-001`已在产生任何提交前撤回，compatibility adapter不再是候选路线。`AUTH-NPE-D1-001`已于2026-07-29形成§16.3.1及Unified History对应章节的设计，`REVIEW-NPE-D1-001`要求的契约返修已由`REVIEW-NPE-D1-002`接受。`AUTH-NPE-I1-001`已由`REVIEW-NPE-I1-004`接受；接受基线为`ace415e`，NPE私有实现主体由`2f46772`引入。该范围仍只含未公开typed intent/observation/result/Protocol、无独立状态façade、到H2 transaction的映射和纯Python测试，保持当前公共API与Project JSON不变，未接app、真实调用方、Qt或产品路径，也未恢复compatibility adapter。
+
+`REVIEW-PJM-D1-001`至`REVIEW-PJM-D1-004`均已裁决Changes Required；`AUTH-PJM-D1-001`现已同步Product与设计状态，仍为Proposed，当前下一战略门为`REVIEW-PJM-D1-005`。审核接受前不得开始`PJM-I1`；即使接受，PJM-I1也只允许private目标foundation，不公开、不接产品。ProjectSession/Workspace lifecycle、test-only private caller preparation和atomic cutover仍须分别设计、授权与审核。
