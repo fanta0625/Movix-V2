@@ -59,7 +59,7 @@ v0.1–v0.11已经完成；v0.12只完成了大量平台无关和私有foundatio
 
 当前writer只输出`movix.project.v0.2`，reader接受v0.1/v0.2。Project JSON v0.2尚不保存目标`Sequence`/`ProgramSettings`，当前公开Core `Project`也尚未原生包含完整目标模型；因此当前`ProjectSnapshot`不能冒充未来完整saved baseline。修改格式先读[Project JSON v0.2](formats/PROJECT_JSON_V0_2.md)，legacy迁移再回看v0.1。
 
-`AUTH-PJM-D1-001`已形成[Project JSON v0.3与Legacy Migration Contract](formats/PROJECT_JSON_V0_3.md)。`REVIEW-PJM-D1-001`至`REVIEW-PJM-D1-004`均裁决为**Changes Required**；当前返修已把单Sequence/单graph、ProgramSettings和legacy迁移政策同步回Product真实来源。设计仍为Proposed且未实现；当前writer、reader、公开Project/Timeline/TimelineEditor和snapshot事实完全不变。
+`AUTH-PJM-D1-001`已形成[Project JSON v0.3与Legacy Migration Contract](formats/PROJECT_JSON_V0_3.md)。`REVIEW-PJM-D1-001`至`REVIEW-PJM-D1-004`均裁决为**Changes Required**；返修把单Sequence/单graph、ProgramSettings和legacy迁移政策同步回Product真实来源后，设计已由`REVIEW-PJM-D1-005`接受。该接受只冻结目标Contract，不表示已经实现；当前writer、reader、公开Project/Timeline/TimelineEditor和snapshot事实完全不变。
 
 ## 4. 已接受目标架构与当前差距
 
@@ -106,7 +106,7 @@ M1–M3与H1–H3私有foundation已经分别通过战略审核，但都不是�
 
 当前公共API仍为`movix.core` 40项、`movix.editing` 21项、`movix.app` 105项；Project JSON writer仍为v0.2且不保存Sequence/ProgramSettings。NPE-I1未公开、未接app/DocumentSession/Router/Qt/example、未修改真实Save/Open，也未删除或包装legacy Timeline editing。
 
-`REVIEW-PJM-D1-001`至`REVIEW-PJM-D1-004`已经记录为Changes Required；`AUTH-PJM-D1-001`现已完成Product与设计状态同步，当前下一战略门是`REVIEW-PJM-D1-005`。审核接受前不得开始`PJM-I1`。
+`REVIEW-PJM-D1-001`至`REVIEW-PJM-D1-004`已经记录为Changes Required；完成Product与设计状态同步后，`AUTH-PJM-D1-001`已由`REVIEW-PJM-D1-005`接受。当前下一战略门是是否授权`AUTH-PJM-I1-001`；获得明确授权前不得开始`PJM-I1`。
 
 若后继获授权，`PJM-I1`也只能在private owner module实现不可产品到达的目标Project、v0.3 reader/writer/migration与Core唯一semantic snapshot；不得修改package导出、API Map或当前v0.2产品调用链。当前M1仍允许额外graph，公开Project仍是plural timelines/main selector与Timeline edit-rate形状，editing/app仍有各自旧snapshot算法，这些是已登记实施差距。PS-I1/NPE-P1只能显式测试装配private目标；最终必须由atomic cutover同批替换公共Project/schema/writer/Compiler/app、删除旧产品路线与过期断言，不得建立selector、fallback或长期双路线。ProjectSession/Workspace lifecycle、NPE-CUT、Program Semantic Evaluation及consumer/runtime迁移仍须分别设计、授权与审核。
 

@@ -436,4 +436,4 @@ M1–M3是本Contract接受的候选拆分，不代表同时获得实施授权�
 - 当前公开`Timeline.edit_rate`及依赖它的TimelineEditor仍是已登记实施差距；PJM-I1隔离实现无rate目标类型，atomic cutover必须同批替换公共Timeline/Editor及调用方，不能留下派生字段或双编辑器。
 - 当前M1 `SequenceProgramModel`与`test_sequence_program_foundation.py`仍允许唯一Sequence之外的额外graph；这是已登记实施差距，不是目标Contract的例外。PJM-I1必须修复private目标实现和测试，旧断言允许删除。
 
-2026-07-27战略总对话已经接受原Model基础；2026-07-29的`DEC-PJM-TARGET-001`进一步以目标v0.3和新产品需求为优先，将第一代Project收紧为exactly one Sequence + exactly one exclusively owned graph，并允许后继删除冲突的旧Contract形状、private foundation和测试断言；该后继修订现已同步Product。`REVIEW-PJM-D1-001`至`REVIEW-PJM-D1-004`均记录为Changes Required；AUTH-PJM-D1-001仍为Proposed，下一战略门为`REVIEW-PJM-D1-005`。PJM-I1、Compiler演进、Program Semantic Evaluation、Runtime、Workspace、Qt及产品接线仍未授权。
+2026-07-27战略总对话已经接受原Model基础；2026-07-29的`DEC-PJM-TARGET-001`进一步以目标v0.3和新产品需求为优先，将第一代Project收紧为exactly one Sequence + exactly one exclusively owned graph，并允许后继删除冲突的旧Contract形状、private foundation和测试断言；该后继修订现已同步Product。`REVIEW-PJM-D1-001`至`REVIEW-PJM-D1-004`均记录为Changes Required；完成返修后，`AUTH-PJM-D1-001`已由`REVIEW-PJM-D1-005`接受。当前下一战略门为是否授权`AUTH-PJM-I1-001`；PJM-I1、Compiler演进、Program Semantic Evaluation、Runtime、Workspace、Qt及产品接线仍未授权。

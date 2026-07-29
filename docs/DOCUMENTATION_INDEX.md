@@ -77,7 +77,7 @@ API地图不是计划API清单、runtime manifest或数据结构大全。计划�
 | [TIMELINE_CORE_V0_1.md](core/TIMELINE_CORE_V0_1.md) | 回顾v0.2未替代的基础领域语义 |
 | [TIMELINE_CORE_PYTHON_API_V0_1.md](core/TIMELINE_CORE_PYTHON_API_V0_1.md) | 回顾v0.2未替代的基础Python API |
 | [SEQUENCE_PROGRAM_MODEL_V0_1.md](core/SEQUENCE_PROGRAM_MODEL_V0_1.md) | 审核目标Sequence/ProgramSettings/graph owner与M1–M3私有foundation |
-| [PROJECT_JSON_V0_3.md](formats/PROJECT_JSON_V0_3.md) | 审核严格单graph Project、ProgramSettings、v0.3迁移与snapshot；Product已同步，Review 4返修后仍Proposed，等待Review 5 |
+| [PROJECT_JSON_V0_3.md](formats/PROJECT_JSON_V0_3.md) | 已接受的严格单graph Project、ProgramSettings、v0.3迁移与snapshot Contract；尚未实现或公开 |
 | [PROJECT_JSON_V0_2.md](formats/PROJECT_JSON_V0_2.md) | 修改当前writer、v0.1/v0.2 reader、保存/加载或迁移 |
 | [PROJECT_JSON_V0_1.md](formats/PROJECT_JSON_V0_1.md) | 回顾legacy v0.1输入格式 |
 | [SIMPLE_PLAN_JSON_V0_1.md](formats/SIMPLE_PLAN_JSON_V0_1.md) | 修改Simple Plan或Compiler |

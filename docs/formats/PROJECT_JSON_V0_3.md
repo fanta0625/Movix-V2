@@ -4,7 +4,7 @@
 
 - 契约版本：`movix.project_json.v0.3`。
 - schema：`movix.project.v0.3`。
-- 状态：**Proposed；`REVIEW-PJM-D1-001`至`REVIEW-PJM-D1-004`结论均为Changes Required，本版已同步Product真实来源，等待`REVIEW-PJM-D1-005`。**
+- 状态：**Accepted；`REVIEW-PJM-D1-001`至`REVIEW-PJM-D1-004`结论均为Changes Required，完成Product真实来源同步后由`REVIEW-PJM-D1-005`接受。该接受不表示代码、schema或产品能力已经实现。**
 - 实施授权：无。本文不修改当前Core、reader、writer、snapshot、storage、DocumentSession、Workspace、Qt、测试、公共API或Package API Map。
 - 格式与迁移owner：`movix.core`拥有目标Project装配、Project JSON语义、合法性和legacy到目标Project的纯领域迁移；`movix.app`后继ProjectSession/storage只协调path、source kind、原子publication、baseline和Save/Save As，不重定义字段或迁移结果。
 - 上位决定：[Sequence / Program Architecture](../architecture/MOVIX_V2_SEQUENCE_PROGRAM_ARCHITECTURE.md)、[Sequence / Program Model](../core/SEQUENCE_PROGRAM_MODEL_V0_1.md)、[ADR-0004](../adr/0004-sequence-aggregate-and-shared-program-evaluation-ownership.md)、[Workspace Composition Architecture](../architecture/MOVIX_V2_WORKSPACE_COMPOSITION_ARCHITECTURE.md)与[ADR-0003](../adr/0003-workspace-per-tab-session-and-composition-ownership.md)。
@@ -629,7 +629,8 @@ AUTH-PJM-D1-001 design
         ↓ REVIEW-PJM-D1-002 = Changes Required
         ↓ REVIEW-PJM-D1-003 = Changes Required
         ↓ REVIEW-PJM-D1-004 = Changes Required
-        ↓ REVIEW-PJM-D1-005（必须先接受本Contract）
+        ↓ REVIEW-PJM-D1-005 = Accepted
+        ↓ AUTH-PJM-I1-001（仍需独立授权）
 PJM-I1 private target Project + v0.3 reader/writer/migration/snapshot foundation
         ├── PS-D1可以在PJM-D1接受后设计
         └── PS-I1必须等待PJM-I1完成且PS-D1接受

@@ -2,7 +2,7 @@
 
 ## 1. 文档状态与职责
 
-- 状态：**R1a Workspace / Project 详细产品需求基线，已于 2026-07-24 通过战略审核；`DEC-PJM-TARGET-001`及待审核v0.3 Contract已同步第一代单Sequence/单graph、ProgramSettings与legacy迁移目标，相关能力尚未实现。**
+- 状态：**R1a Workspace / Project 详细产品需求基线，已于 2026-07-24 通过战略审核；`DEC-PJM-TARGET-001`及已由`REVIEW-PJM-D1-005`接受的v0.3 Contract已同步第一代单Sequence/单graph、ProgramSettings与legacy迁移目标，相关能力尚未实现。**
 - 上位产品基线：[`MOVIX_V2_PRODUCT.md`](MOVIX_V2_PRODUCT.md) 与 [`DESKTOP_EDITOR_REQUIREMENTS_V0_1.md`](DESKTOP_EDITOR_REQUIREMENTS_V0_1.md)。
 - Recovery交接：[`RECOVERY_DIAGNOSTICS_REQUIREMENTS_V0_1.md`](RECOVERY_DIAGNOSTICS_REQUIREMENTS_V0_1.md) 已于2026-07-26通过战略审核，正式拥有Recovery触发、保留、Save/Close/Discard生命周期和Diagnostics/日志边界；本文只同步直接受影响的Workspace用户行为。
 - 目标：细化第一代产品主窗口中的 Workspace、工程标签、前台命令作用域、保存/关闭/退出、任务隔离、恢复边界，以及第一代单一当前节目/Sequence 的用户行为。

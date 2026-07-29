@@ -622,7 +622,7 @@ Project JSON仍不得保存：
 
 1. **Sequence / Program Model Contract**：固定Sequence/ProgramSettings公开行为、唯一Sequence不变量、排他1:1 graph ownership、标准Timeline graph内容归属、合法性和mutation目标；不混入JSON字段。
 2. **Project-level Unified History Contract**：固定跨Timeline/settings/media/AI事务、cursor/branch/no-op/failure、dirty/revision与stale交接；与Model Contract共同构成子批次1，但仍各自拥有详细领域责任。
-3. **Project JSON Migration Contract**：`AUTH-PJM-D1-001`已按四轮Changes Required返修[Project JSON v0.3与Legacy Migration Contract](../formats/PROJECT_JSON_V0_3.md)，固定严格单graph内部表示、无任何rate projection的Timeline、唯一rate消费TimelineEditor、legacy迁移、Core唯一snapshot及破坏性cutover，并已同步Product真实来源；`REVIEW-PJM-D1-005`接受前不授权实现。
+3. **Project JSON Migration Contract**：`AUTH-PJM-D1-001`已按四轮Changes Required返修[Project JSON v0.3与Legacy Migration Contract](../formats/PROJECT_JSON_V0_3.md)，固定严格单graph内部表示、无任何rate projection的Timeline、唯一rate消费TimelineEditor、legacy迁移、Core唯一snapshot及破坏性cutover，并已同步Product真实来源；设计已由`REVIEW-PJM-D1-005`接受，但该裁决不授权实现。
 4. **Program Semantic Evaluation Contract**：固定纯Project/Sequence输入、节目语义、能力需求、时间/range、revision correlation和平台无关测试向量；明确排除media/backend preflight。
 5. **Consumer Preflight / Adapters Contract**：固定共同能力需求和media/backend观察如何进入realtime/offline preflight、允许的结果差异及不得改写节目规则；不定义具体PyAV/Qt对象。
 6. **Monitoring Contract**：在semantic evaluation与preflight边界稳定后固定Source/Program transport、monitor-only状态、realtime调度、错误与多标签runtime。
@@ -721,4 +721,4 @@ Save不是editing transaction。它在ProjectSession/Workspace已接受publicati
 
 M1–M3/H1–H3已分别通过战略审核；`AUTH-H4-001`已在产生任何提交前撤回，compatibility adapter不再是候选路线。`AUTH-NPE-D1-001`已于2026-07-29形成§16.3.1及Unified History对应章节的设计，`REVIEW-NPE-D1-001`要求的契约返修已由`REVIEW-NPE-D1-002`接受。`AUTH-NPE-I1-001`已由`REVIEW-NPE-I1-004`接受；接受基线为`ace415e`，NPE私有实现主体由`2f46772`引入。该范围仍只含未公开typed intent/observation/result/Protocol、无独立状态façade、到H2 transaction的映射和纯Python测试，保持当前公共API与Project JSON不变，未接app、真实调用方、Qt或产品路径，也未恢复compatibility adapter。
 
-`REVIEW-PJM-D1-001`至`REVIEW-PJM-D1-004`均已裁决Changes Required；`AUTH-PJM-D1-001`现已同步Product与设计状态，仍为Proposed，当前下一战略门为`REVIEW-PJM-D1-005`。审核接受前不得开始`PJM-I1`；即使接受，PJM-I1也只允许private目标foundation，不公开、不接产品。ProjectSession/Workspace lifecycle、test-only private caller preparation和atomic cutover仍须分别设计、授权与审核。
+`REVIEW-PJM-D1-001`至`REVIEW-PJM-D1-004`均已裁决Changes Required；`AUTH-PJM-D1-001`同步Product与设计状态后已由`REVIEW-PJM-D1-005`接受。当前下一战略门为是否授权`AUTH-PJM-I1-001`；获得明确授权后，PJM-I1也只允许private目标foundation，不公开、不接产品。ProjectSession/Workspace lifecycle、test-only private caller preparation和atomic cutover仍须分别设计、授权与审核。
