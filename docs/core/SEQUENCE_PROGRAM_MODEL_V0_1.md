@@ -5,7 +5,7 @@
 - 契约版本：`movix.sequence_program_model.v0.1`。
 - 状态：**Accepted，并由2026-07-29的`DEC-PJM-TARGET-001`作后继修订。** 原Accepted Model中“一个Sequence之外仍可存在其他可寻址graph”的宽松形状不再是目标。
 - 日期：2026-07-27。
-- 实施状态：**M1私有foundation已由REVIEW-MH-003通过战略审核；M2私有实现已由REVIEW-M2-001通过战略审核；M3私有实现已由REVIEW-M3-001于2026-07-28通过战略审核。** M2只建立explicit legacy v0.2 single-Timeline materialization seam与隔离candidate；M3只在该未发布candidate中按exact identity和调用方声明的before state原子替换ProgramSettings、同步Timeline rate投影并执行完整Model/Core校验。M1–M3都不是包级公共API、持久化或产品能力。**已知实施差距：当前M1 `SequenceProgramModel.timeline_graph_ids`及`tests/core/test_sequence_program_foundation.py`仍允许唯一Sequence之外存在额外graph；该断言已被`DEC-PJM-TARGET-001`替代。PJM-I1必须更新或放弃对应私有实现和旧测试，不提供兼容行为；本轮不修改代码或测试。**
+- 实施状态：**M1私有foundation已由REVIEW-MH-003通过战略审核；M2私有实现已由REVIEW-M2-001通过战略审核；M3私有实现已由REVIEW-M3-001于2026-07-28通过战略审核。`AUTH-PJM-I1-001`已由`REVIEW-PJM-I1-002`接受。** M2/M3继续只记录legacy candidate历史；PJM-I1已把M1 `SequenceProgramModel.timeline_graph_ids`和对应测试收紧为exactly one graph，并在独立private owner实现无rate目标Timeline/Editor与完整目标Project，没有为额外graph或rate投影建立兼容行为。以上仍都不是包级公共API或产品能力。
 - 长期 owner：`movix.core` 拥有 Project、Sequence、ProgramSettings、Timeline graph 与领域合法性。
 - legacy v0.2输入仍由调用方拥有；foundation只拥有从输入值构造出的隔离目标candidate，不接管、不原地升级也不回写输入Project。
 - 配套Accepted Contract：[Project-level Unified History v0.1](../editing/PROJECT_UNIFIED_HISTORY_V0_1.md)。History 契约拥有事务顺序、cursor、branch、revision 交接与回放；本文不重复定义这些语义。
@@ -434,6 +434,6 @@ M1–M3是本Contract接受的候选拆分，不代表同时获得实施授权�
 - 未来JSON Migration若选择不同的内存装配方式，可以替换foundation类，但不能放松exactly one Sequence、排他graph owner或单一edit rate owner。
 - 多Sequence/nested需求未来可能触发新Contract/ADR；在此之前不能以扩展性为由增加optional集合、shared graph或万能metadata。
 - 当前公开`Timeline.edit_rate`及依赖它的TimelineEditor仍是已登记实施差距；PJM-I1隔离实现无rate目标类型，atomic cutover必须同批替换公共Timeline/Editor及调用方，不能留下派生字段或双编辑器。
-- 当前M1 `SequenceProgramModel`与`test_sequence_program_foundation.py`仍允许唯一Sequence之外的额外graph；这是已登记实施差距，不是目标Contract的例外。PJM-I1必须修复private目标实现和测试，旧断言允许删除。
+- M1 `SequenceProgramModel`与`test_sequence_program_foundation.py`允许额外graph的过期形状已由PJM-I1修复；private模型现在只接受exactly one graph。
 
-2026-07-27战略总对话已经接受原Model基础；2026-07-29的`DEC-PJM-TARGET-001`进一步以目标v0.3和新产品需求为优先，将第一代Project收紧为exactly one Sequence + exactly one exclusively owned graph，并允许后继删除冲突的旧Contract形状、private foundation和测试断言；该后继修订现已同步Product。`REVIEW-PJM-D1-001`至`REVIEW-PJM-D1-004`均记录为Changes Required；完成返修后，`AUTH-PJM-D1-001`已由`REVIEW-PJM-D1-005`接受。当前下一战略门为是否授权`AUTH-PJM-I1-001`；PJM-I1、Compiler演进、Program Semantic Evaluation、Runtime、Workspace、Qt及产品接线仍未授权。
+2026-07-27战略总对话已经接受原Model基础；2026-07-29的`DEC-PJM-TARGET-001`进一步以目标v0.3和新产品需求为优先，将第一代Project收紧为exactly one Sequence + exactly one exclusively owned graph，并允许后继删除冲突的旧Contract形状、private foundation和测试断言；该后继修订现已同步Product。`AUTH-PJM-D1-001`已由`REVIEW-PJM-D1-005`接受，`AUTH-PJM-I1-001`已由`REVIEW-PJM-I1-002`接受。Compiler演进、Program Semantic Evaluation、Runtime、Workspace、Qt及产品接线仍未授权。

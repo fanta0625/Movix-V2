@@ -19,7 +19,7 @@ from .models import (
     Track,
     VideoStream,
 )
-from .time import Time, TimeRange
+from .time import FrameRate, Time, TimeRange
 
 if TYPE_CHECKING:
     from .models import Project
@@ -78,7 +78,108 @@ class _LocatedLinkedAV:
     audio_stream: AudioStream
 
 
-class TimelineEditor:
+def _validate_media_clip_for_edit_rate(
+    *,
+    timeline_id: EntityId,
+    edit_rate: FrameRate,
+    track: Track,
+    stream: VideoStream | AudioStream,
+    clip: MediaClip,
+) -> None:
+    if isinstance(stream, VideoStream):
+        if track.kind != TrackKind.VIDEO:
+            raise CoreError(
+                ErrorCode.TRACK_TYPE_MISMATCH,
+                "Video stream requires a video Track",
+                entity_id=clip.id,
+                path=f"timelines.{timeline_id}.tracks.{track.id}",
+            )
+        if not edit_rate.is_aligned(
+            clip.timeline_range.start
+        ) or not edit_rate.is_aligned(clip.timeline_range.end):
+            raise CoreError(
+                ErrorCode.FRAME_MISALIGNED,
+                "Video Clip timeline boundaries must align to edit_rate",
+                entity_id=clip.id,
+                path="timeline_range",
+            )
+        if stream.frame_rate is None:
+            if clip.conform != ConformPolicy.NONE:
+                raise CoreError(
+                    ErrorCode.UNSUPPORTED_CONFORM,
+                    "nearest_frame requires a known source frame_rate",
+                    entity_id=clip.id,
+                )
+        elif clip.conform == ConformPolicy.NONE:
+            if not stream.frame_rate.is_compatible_with(edit_rate):
+                raise CoreError(
+                    ErrorCode.CONFORM_REQUIRED,
+                    "Incompatible source and Timeline frame rates require conform",
+                    entity_id=clip.id,
+                    details={
+                        "source_rate": repr(stream.frame_rate),
+                        "edit_rate": repr(edit_rate),
+                    },
+                )
+            if not stream.frame_rate.is_aligned(
+                clip.source_range.start
+            ) or not stream.frame_rate.is_aligned(clip.source_range.end):
+                raise CoreError(
+                    ErrorCode.FRAME_MISALIGNED,
+                    "Video Clip source boundaries must align to source frames",
+                    entity_id=clip.id,
+                    path="source_range",
+                )
+    else:
+        if track.kind != TrackKind.AUDIO:
+            raise CoreError(
+                ErrorCode.TRACK_TYPE_MISMATCH,
+                "Audio stream requires an audio Track",
+                entity_id=clip.id,
+                path=f"timelines.{timeline_id}.tracks.{track.id}",
+            )
+        if clip.conform != ConformPolicy.NONE:
+            raise CoreError(
+                ErrorCode.UNSUPPORTED_CONFORM,
+                "Audio MediaClip does not support conform",
+                entity_id=clip.id,
+            )
+    if stream.duration is not None and clip.source_range.end > stream.duration:
+        raise CoreError(
+            ErrorCode.SOURCE_OUT_OF_BOUNDS,
+            "MediaClip source_range exceeds the source stream duration",
+            entity_id=clip.id,
+            path="source_range",
+            details={"stream_duration": repr(stream.duration)},
+        )
+
+
+def _validate_text_clip_for_edit_rate(
+    *,
+    timeline_id: EntityId,
+    edit_rate: FrameRate,
+    track: Track,
+    clip: TextClip,
+) -> None:
+    if track.kind != TrackKind.SUBTITLE:
+        raise CoreError(
+            ErrorCode.TRACK_TYPE_MISMATCH,
+            "TextClip requires a subtitle Track",
+            entity_id=clip.id,
+            path=f"timelines.{timeline_id}.tracks.{track.id}",
+        )
+    if not edit_rate.is_aligned(
+        clip.timeline_range.start
+    ) or not edit_rate.is_aligned(clip.timeline_range.end):
+        raise CoreError(
+            ErrorCode.FRAME_MISALIGNED,
+            "Text Clip timeline boundaries must align to edit_rate",
+            entity_id=clip.id,
+            path="timeline_range",
+        )
+
+
+class _TimelineEditorAlgorithms:
     def __init__(self, project: Project, timeline_id: EntityId) -> None:
         from .models import Project
 
@@ -95,6 +196,25 @@ class TimelineEditor:
     @property
     def timeline(self) -> Timeline:
         return self._project.get_timeline(self._timeline_id)
+
+    def _read_edit_rate(self) -> FrameRate:
+        return self.timeline.edit_rate
+
+    def _build_replacement_timeline(
+        self,
+        *,
+        current: Timeline,
+        tracks: tuple[Track, ...],
+        av_clip_links: tuple[AVClipLink, ...],
+    ) -> Timeline:
+        return Timeline(
+            id=current.id,
+            name=current.name,
+            edit_rate=current.edit_rate,
+            tracks=tracks,
+            metadata=current.metadata,
+            av_clip_links=av_clip_links,
+        )
 
     def add_track(
         self,
@@ -1164,12 +1284,9 @@ class TimelineEditor:
         av_clip_links: tuple[AVClipLink, ...],
     ) -> Timeline:
         current = self.timeline
-        updated = Timeline(
-            id=current.id,
-            name=current.name,
-            edit_rate=current.edit_rate,
+        updated = self._build_replacement_timeline(
+            current=current,
             tracks=tracks,
-            metadata=current.metadata,
             av_clip_links=av_clip_links,
         )
         self._project._replace_timeline(updated)
@@ -1538,72 +1655,13 @@ class TimelineEditor:
         clip: MediaClip,
     ) -> None:
         timeline = self.timeline
-        if isinstance(stream, VideoStream):
-            if track.kind != TrackKind.VIDEO:
-                raise CoreError(
-                    ErrorCode.TRACK_TYPE_MISMATCH,
-                    "Video stream requires a video Track",
-                    entity_id=clip.id,
-                    path=f"timelines.{timeline.id}.tracks.{track.id}",
-                )
-            if not timeline.edit_rate.is_aligned(
-                clip.timeline_range.start
-            ) or not timeline.edit_rate.is_aligned(clip.timeline_range.end):
-                raise CoreError(
-                    ErrorCode.FRAME_MISALIGNED,
-                    "Video Clip timeline boundaries must align to edit_rate",
-                    entity_id=clip.id,
-                    path="timeline_range",
-                )
-            if stream.frame_rate is None:
-                if clip.conform != ConformPolicy.NONE:
-                    raise CoreError(
-                        ErrorCode.UNSUPPORTED_CONFORM,
-                        "nearest_frame requires a known source frame_rate",
-                        entity_id=clip.id,
-                    )
-            elif clip.conform == ConformPolicy.NONE:
-                if not stream.frame_rate.is_compatible_with(timeline.edit_rate):
-                    raise CoreError(
-                        ErrorCode.CONFORM_REQUIRED,
-                        "Incompatible source and Timeline frame rates require conform",
-                        entity_id=clip.id,
-                        details={
-                            "source_rate": repr(stream.frame_rate),
-                            "edit_rate": repr(timeline.edit_rate),
-                        },
-                    )
-                if not stream.frame_rate.is_aligned(
-                    clip.source_range.start
-                ) or not stream.frame_rate.is_aligned(clip.source_range.end):
-                    raise CoreError(
-                        ErrorCode.FRAME_MISALIGNED,
-                        "Video Clip source boundaries must align to source frames",
-                        entity_id=clip.id,
-                        path="source_range",
-                    )
-        else:
-            if track.kind != TrackKind.AUDIO:
-                raise CoreError(
-                    ErrorCode.TRACK_TYPE_MISMATCH,
-                    "Audio stream requires an audio Track",
-                    entity_id=clip.id,
-                    path=f"timelines.{timeline.id}.tracks.{track.id}",
-                )
-            if clip.conform != ConformPolicy.NONE:
-                raise CoreError(
-                    ErrorCode.UNSUPPORTED_CONFORM,
-                    "Audio MediaClip does not support conform",
-                    entity_id=clip.id,
-                )
-        if stream.duration is not None and clip.source_range.end > stream.duration:
-            raise CoreError(
-                ErrorCode.SOURCE_OUT_OF_BOUNDS,
-                "MediaClip source_range exceeds the source stream duration",
-                entity_id=clip.id,
-                path="source_range",
-                details={"stream_duration": repr(stream.duration)},
-            )
+        _validate_media_clip_for_edit_rate(
+            timeline_id=timeline.id,
+            edit_rate=self._read_edit_rate(),
+            track=track,
+            stream=stream,
+            clip=clip,
+        )
 
     def _locate_item(
         self, item_id: EntityId
@@ -1695,22 +1753,12 @@ class TimelineEditor:
 
     def _validate_existing_text_clip(self, track: Track, clip: TextClip) -> None:
         timeline = self.timeline
-        if track.kind != TrackKind.SUBTITLE:
-            raise CoreError(
-                ErrorCode.TRACK_TYPE_MISMATCH,
-                "TextClip requires a subtitle Track",
-                entity_id=clip.id,
-                path=f"timelines.{timeline.id}.tracks.{track.id}",
-            )
-        if not timeline.edit_rate.is_aligned(
-            clip.timeline_range.start
-        ) or not timeline.edit_rate.is_aligned(clip.timeline_range.end):
-            raise CoreError(
-                ErrorCode.FRAME_MISALIGNED,
-                "Text Clip timeline boundaries must align to edit_rate",
-                entity_id=clip.id,
-                path="timeline_range",
-            )
+        _validate_text_clip_for_edit_rate(
+            timeline_id=timeline.id,
+            edit_rate=self._read_edit_rate(),
+            track=track,
+            clip=clip,
+        )
 
     def _ensure_split_compatible(
         self,
@@ -1799,3 +1847,7 @@ class TimelineEditor:
             candidate = str(uuid4())
             if candidate not in existing_ids:
                 return candidate
+
+
+class TimelineEditor(_TimelineEditorAlgorithms):
+    """Current public v0.2 Timeline editor."""

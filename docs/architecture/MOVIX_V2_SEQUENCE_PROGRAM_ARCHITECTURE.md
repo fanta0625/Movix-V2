@@ -721,4 +721,4 @@ Save不是editing transaction。它在ProjectSession/Workspace已接受publicati
 
 M1–M3/H1–H3已分别通过战略审核；`AUTH-H4-001`已在产生任何提交前撤回，compatibility adapter不再是候选路线。`AUTH-NPE-D1-001`已于2026-07-29形成§16.3.1及Unified History对应章节的设计，`REVIEW-NPE-D1-001`要求的契约返修已由`REVIEW-NPE-D1-002`接受。`AUTH-NPE-I1-001`已由`REVIEW-NPE-I1-004`接受；接受基线为`ace415e`，NPE私有实现主体由`2f46772`引入。该范围仍只含未公开typed intent/observation/result/Protocol、无独立状态façade、到H2 transaction的映射和纯Python测试，保持当前公共API与Project JSON不变，未接app、真实调用方、Qt或产品路径，也未恢复compatibility adapter。
 
-`REVIEW-PJM-D1-001`至`REVIEW-PJM-D1-004`均已裁决Changes Required；`AUTH-PJM-D1-001`同步Product与设计状态后已由`REVIEW-PJM-D1-005`接受。当前下一战略门为是否授权`AUTH-PJM-I1-001`；获得明确授权后，PJM-I1也只允许private目标foundation，不公开、不接产品。ProjectSession/Workspace lifecycle、test-only private caller preparation和atomic cutover仍须分别设计、授权与审核。
+`REVIEW-PJM-D1-001`至`REVIEW-PJM-D1-004`均已裁决Changes Required；`AUTH-PJM-D1-001`同步Product与设计状态后已由`REVIEW-PJM-D1-005`接受。`AUTH-PJM-I1-001`已由`REVIEW-PJM-I1-002`接受。该批仍只建立private目标Project、无rate Timeline/Editor、v0.3 reader/writer/migration与Core snapshot，不公开、不接产品。ProjectSession/Workspace lifecycle、test-only private caller preparation和atomic cutover仍须分别设计、授权与审核。

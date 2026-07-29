@@ -1,0 +1,406 @@
+from __future__ import annotations
+
+from os import PathLike
+from typing import TYPE_CHECKING, Sequence as SequenceCollection
+from uuid import uuid4
+
+from ._sequence_program import ProgramSettings, Sequence
+from ._target_timeline import _TargetTimeline, _TargetTimelineEditor
+from ._types import EntityId, JSONValue, Metadata
+from ._validation import metadata_snapshot, validate_entity_id, validate_metadata
+from .enums import TrackKind
+from .errors import CoreError, ErrorCode
+from .models import (
+    AVClipLink,
+    Asset,
+    AssetStream,
+    AudioStream,
+    MediaClip,
+    VideoStream,
+)
+from .time import TimeRange
+
+if TYPE_CHECKING:
+    from ._project_migration import ProjectMigrationIntent
+
+
+class _TargetProject:
+    def __init__(
+        self,
+        *,
+        id: EntityId,
+        name: str,
+        sequence: Sequence,
+        timeline: _TargetTimeline,
+        metadata: Metadata | None = None,
+    ) -> None:
+        project_id = validate_entity_id(id)
+        if not isinstance(name, str):
+            raise CoreError(
+                ErrorCode.INVALID_PROJECT,
+                "Project name must be a string",
+                entity_id=project_id,
+                details={"name": repr(name)},
+            )
+        self._id = project_id
+        self._name = name
+        self._assets: tuple[Asset, ...] = ()
+        self._sequence = sequence
+        self._timeline = timeline
+        self._metadata = validate_metadata(metadata)
+        self.validate()
+
+    @property
+    def id(self) -> EntityId:
+        return self._id
+
+    @property
+    def name(self) -> str:
+        return self._name
+
+    @property
+    def metadata(self) -> Metadata:
+        return metadata_snapshot(self._metadata)
+
+    @property
+    def assets(self) -> tuple[Asset, ...]:
+        return self._assets
+
+    @property
+    def sequence(self) -> Sequence:
+        return self._sequence
+
+    @property
+    def timeline(self) -> _TargetTimeline:
+        return self._timeline
+
+    @classmethod
+    def create(
+        cls,
+        *,
+        name: str,
+        sequence_name: str,
+        timeline_name: str,
+        program_settings: ProgramSettings,
+        project_id: EntityId | None = None,
+        sequence_id: EntityId | None = None,
+        timeline_id: EntityId | None = None,
+        metadata: Metadata | None = None,
+    ) -> _TargetProject:
+        resolved_project_id = (
+            str(uuid4()) if project_id is None else validate_entity_id(project_id)
+        )
+        resolved_sequence_id = (
+            str(uuid4()) if sequence_id is None else validate_entity_id(sequence_id)
+        )
+        resolved_timeline_id = (
+            str(uuid4()) if timeline_id is None else validate_entity_id(timeline_id)
+        )
+        timeline = _TargetTimeline(
+            id=resolved_timeline_id,
+            name=timeline_name,
+        )
+        sequence = Sequence(
+            id=resolved_sequence_id,
+            name=sequence_name,
+            timeline_id=resolved_timeline_id,
+            program_settings=program_settings,
+        )
+        return cls(
+            id=resolved_project_id,
+            name=name,
+            sequence=sequence,
+            timeline=timeline,
+            metadata=metadata,
+        )
+
+    def add_asset(
+        self,
+        *,
+        name: str,
+        uri: str,
+        streams: SequenceCollection[AssetStream],
+        asset_id: EntityId | None = None,
+        metadata: Metadata | None = None,
+    ) -> Asset:
+        resolved_id = (
+            str(uuid4()) if asset_id is None else validate_entity_id(asset_id)
+        )
+        if any(asset.id == resolved_id for asset in self._assets):
+            raise CoreError(
+                ErrorCode.DUPLICATE_ID,
+                "Asset ID already exists in Project",
+                entity_id=resolved_id,
+                path=f"assets.{resolved_id}",
+            )
+        asset = Asset(
+            id=resolved_id,
+            name=name,
+            uri=uri,
+            streams=streams,
+            metadata=metadata,
+        )
+        self._assets = (*self._assets, asset)
+        return asset
+
+    def remove_asset(self, asset_id: EntityId) -> Asset:
+        asset = self.get_asset(asset_id)
+        for track in self._timeline.tracks:
+            for item in track.items:
+                if isinstance(item, MediaClip) and item.asset_id == asset.id:
+                    raise CoreError(
+                        ErrorCode.ENTITY_IN_USE,
+                        "Asset is referenced by a MediaClip",
+                        entity_id=asset.id,
+                        path=f"timelines.{self._timeline.id}.items.{item.id}",
+                        details={"clip_id": item.id},
+                    )
+        self._assets = tuple(
+            value for value in self._assets if value.id != asset.id
+        )
+        return asset
+
+    def get_asset(self, asset_id: EntityId) -> Asset:
+        requested_id = validate_entity_id(asset_id)
+        for asset in self._assets:
+            if asset.id == requested_id:
+                return asset
+        raise CoreError(
+            ErrorCode.ENTITY_NOT_FOUND,
+            "Project asset was not found",
+            entity_id=requested_id,
+            path=f"assets.{requested_id}",
+            details={"entity_type": "asset"},
+        )
+
+    def get_sequence(self, sequence_id: EntityId) -> Sequence:
+        requested_id = validate_entity_id(sequence_id)
+        if requested_id == self._sequence.id:
+            return self._sequence
+        raise CoreError(
+            ErrorCode.ENTITY_NOT_FOUND,
+            "Project Sequence was not found",
+            entity_id=requested_id,
+            path=f"sequences.{requested_id}",
+            details={"entity_type": "sequence"},
+        )
+
+    def get_timeline(self, timeline_id: EntityId) -> _TargetTimeline:
+        requested_id = validate_entity_id(timeline_id)
+        if requested_id == self._timeline.id:
+            return self._timeline
+        raise CoreError(
+            ErrorCode.ENTITY_NOT_FOUND,
+            "Project Timeline was not found",
+            entity_id=requested_id,
+            path=f"timelines.{requested_id}",
+            details={"entity_type": "timeline"},
+        )
+
+    def edit_timeline(
+        self, timeline_id: EntityId
+    ) -> _TargetTimelineEditor:
+        requested_id = validate_entity_id(timeline_id)
+        self.get_timeline(requested_id)
+        self.validate()
+        return _TargetTimelineEditor(self, requested_id)
+
+    def validate(self) -> None:
+        if not isinstance(self._sequence, Sequence):
+            raise CoreError(
+                ErrorCode.INVALID_PROJECT,
+                "Target Project must contain exactly one Sequence",
+                path="sequence",
+            )
+        if not isinstance(self._timeline, _TargetTimeline):
+            raise CoreError(
+                ErrorCode.INVALID_PROJECT,
+                "Target Project must contain exactly one Timeline graph",
+                path="timeline",
+            )
+        if self._sequence.timeline_id != self._timeline.id:
+            raise CoreError(
+                ErrorCode.ENTITY_NOT_FOUND,
+                "Sequence must reference the exact Project Timeline graph",
+                entity_id=self._sequence.timeline_id,
+                path="sequence.timeline_id",
+                details={"timeline_id": self._timeline.id},
+            )
+
+        asset_ids: set[EntityId] = set()
+        for asset in self._assets:
+            if not isinstance(asset, Asset):
+                raise CoreError(
+                    ErrorCode.INVALID_ASSET,
+                    "Project assets must contain Asset values",
+                    details={"value_type": type(asset).__name__},
+                )
+            if asset.id in asset_ids:
+                raise CoreError(
+                    ErrorCode.DUPLICATE_ID,
+                    "Asset ID is duplicated in Project",
+                    entity_id=asset.id,
+                    path=f"assets.{asset.id}",
+                )
+            asset_ids.add(asset.id)
+        self._validate_timeline(self._timeline)
+
+    def to_dict(self) -> dict[str, JSONValue]:
+        from ._project_json_v03 import target_project_to_dict
+
+        return target_project_to_dict(self)
+
+    @classmethod
+    def from_dict(
+        cls,
+        data: object,
+        *,
+        legacy_migration: ProjectMigrationIntent | None = None,
+    ) -> _TargetProject:
+        from ._project_json_v03 import target_project_from_dict
+
+        return target_project_from_dict(
+            data,
+            legacy_migration=legacy_migration,
+        )
+
+    def save_json(self, path: str | PathLike[str]) -> None:
+        from ._project_json_v03 import save_target_project_json
+
+        save_target_project_json(self, path)
+
+    @classmethod
+    def load_json(
+        cls,
+        path: str | PathLike[str],
+        *,
+        legacy_migration: ProjectMigrationIntent | None = None,
+    ) -> _TargetProject:
+        from ._project_json_v03 import load_target_project_json
+
+        return load_target_project_json(path, legacy_migration=legacy_migration)
+
+    def _replace_timeline(self, timeline: _TargetTimeline) -> None:
+        if not isinstance(timeline, _TargetTimeline):
+            raise CoreError(
+                ErrorCode.INVALID_TIMELINE,
+                "Replacement value must be a target Timeline",
+            )
+        if timeline.id != self._timeline.id:
+            raise CoreError(
+                ErrorCode.ENTITY_NOT_FOUND,
+                "Replacement Timeline identity does not match the Project graph",
+                entity_id=timeline.id,
+                path=f"timelines.{timeline.id}",
+            )
+        self._validate_timeline(timeline)
+        self._timeline = timeline
+
+    def _replace_program_settings(
+        self, program_settings: ProgramSettings
+    ) -> None:
+        replacement = Sequence(
+            id=self._sequence.id,
+            name=self._sequence.name,
+            timeline_id=self._sequence.timeline_id,
+            program_settings=program_settings,
+        )
+        previous = self._sequence
+        self._sequence = replacement
+        try:
+            self._validate_timeline(self._timeline)
+        except Exception:
+            self._sequence = previous
+            raise
+
+    def _validate_timeline(self, timeline: _TargetTimeline) -> None:
+        editor = _TargetTimelineEditor(self, timeline.id)
+        for track in timeline.tracks:
+            for item in track.items:
+                if not isinstance(item, MediaClip):
+                    editor._validate_existing_text_clip(track, item)
+                    continue
+                asset = self.get_asset(item.asset_id)
+                stream = asset.get_stream(item.stream_id)
+                if isinstance(stream, VideoStream):
+                    expected_track_kind = TrackKind.VIDEO
+                else:
+                    expected_track_kind = TrackKind.AUDIO
+                if track.kind != expected_track_kind:
+                    raise CoreError(
+                        ErrorCode.TRACK_TYPE_MISMATCH,
+                        "MediaClip Track kind does not match its AssetStream",
+                        entity_id=item.id,
+                        path=(
+                            f"timelines.{timeline.id}.tracks.{track.id}."
+                            f"items.{item.id}"
+                        ),
+                        details={
+                            "track_id": track.id,
+                            "track_kind": track.kind.value,
+                            "stream_kind": stream.kind.value,
+                        },
+                    )
+                editor._validate_media_clip(track, stream, item)
+
+        for link in timeline.av_clip_links:
+            self._validate_av_clip_link(timeline, link)
+
+    def _validate_av_clip_link(
+        self, timeline: _TargetTimeline, link: AVClipLink
+    ) -> None:
+        video_clip = timeline.get_item(link.video_clip_id)
+        audio_clip = timeline.get_item(link.audio_clip_id)
+        if not isinstance(video_clip, MediaClip) or not isinstance(
+            audio_clip, MediaClip
+        ):
+            raise CoreError(
+                ErrorCode.INVALID_AV_LINK,
+                "AVClipLink members must both be MediaClips",
+                entity_id=link.id,
+                path=f"timelines.{timeline.id}.av_clip_links.{link.id}",
+            )
+        if video_clip.asset_id != audio_clip.asset_id:
+            raise CoreError(
+                ErrorCode.INVALID_AV_LINK,
+                "AVClipLink members must reference the same Asset",
+                entity_id=link.id,
+                path=f"timelines.{timeline.id}.av_clip_links.{link.id}",
+            )
+        asset = self.get_asset(video_clip.asset_id)
+        video_stream = asset.get_stream(video_clip.stream_id)
+        audio_stream = asset.get_stream(audio_clip.stream_id)
+        if not isinstance(video_stream, VideoStream) or not isinstance(
+            audio_stream, AudioStream
+        ):
+            raise CoreError(
+                ErrorCode.TRACK_TYPE_MISMATCH,
+                "AVClipLink members must reference video and audio streams",
+                entity_id=link.id,
+                path=f"timelines.{timeline.id}.av_clip_links.{link.id}",
+            )
+        video_asset_range = TimeRange(
+            start=(
+                video_stream.presentation_offset + video_clip.source_range.start
+            ),
+            duration=video_clip.source_range.duration,
+        )
+        audio_asset_range = TimeRange(
+            start=(
+                audio_stream.presentation_offset + audio_clip.source_range.start
+            ),
+            duration=audio_clip.source_range.duration,
+        )
+        if video_asset_range != audio_asset_range:
+            raise CoreError(
+                ErrorCode.INVALID_AV_LINK,
+                "AVClipLink members must map to the same Asset presentation range",
+                entity_id=link.id,
+                path=f"timelines.{timeline.id}.av_clip_links.{link.id}",
+                details={
+                    "video_clip_id": video_clip.id,
+                    "audio_clip_id": audio_clip.id,
+                    "video_asset_range": repr(video_asset_range),
+                    "audio_asset_range": repr(audio_asset_range),
+                },
+            )

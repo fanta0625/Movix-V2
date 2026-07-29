@@ -763,7 +763,7 @@ rg -n "\bcompat(ibility)?\b|\bfallback\b" src tests examples docs
 | `movix.core`与`movix.app`最终公共名称和准确数量 | 对应实现审核 + NPE-CUT | API Map与breaking release note | 只按实际`__all__`登记，不以本设计猜数 |
 | Media、Import、Add/Insert/Overwrite与AI Accept的后继typed intent/change family | 各领域Contract | 对应领域进入统一history | 增加窄typed intent/builder；不开放raw transaction万能入口 |
 
-`AUTH-NPE-I1-001`已由`REVIEW-NPE-I1-004`接受，但仍不授权公共导出、Project JSON、ProjectSession lifecycle、真实调用方、Qt或旧实现删除。前四轮PJM Review均为Changes Required；完成返修后，`AUTH-PJM-D1-001`已由`REVIEW-PJM-D1-005`接受。PJM-I1、PS、NPE-P1与NPE-CUT均未授权。若后继任务要求在PJM实现前就公开可取得的Project façade，或要求现在冻结Workspace factory/query名称，则应判定前置不足并停止，而不是暴露Legacy candidate或猜测目标Project。
+`AUTH-NPE-I1-001`已由`REVIEW-NPE-I1-004`接受，但仍不授权公共导出、ProjectSession lifecycle、真实调用方、Qt或旧实现删除。`AUTH-PJM-D1-001`已由`REVIEW-PJM-D1-005`接受，`AUTH-PJM-I1-001`已由`REVIEW-PJM-I1-002`接受；PJM private foundation仍不能成为公共façade取得路径。PS、NPE-P1与NPE-CUT均未授权。若后继任务要求在ProjectSession lifecycle前就公开可取得的Project façade，或要求现在冻结Workspace factory/query名称，则应判定前置不足并停止，而不是暴露Legacy candidate或猜测目标Project。
 
 ## 14. 当前API、类与测试向量迁移表
 
@@ -856,7 +856,7 @@ rg -n "\bcompat(ibility)?\b|\bfallback\b" src tests examples docs
 | NPE-D1 design（本次草案） | 冻结§5.3与§13.2–§13.9的façade、结果、前置、迁移、删除和后继阻塞政策 | Product/Architecture/ADR/Contract交叉审核；无文档冲突 | 只改既有设计文档；不改Python、测试、schema、API Map或调用方 |
 | NPE-I1 private native foundation | owner-module-only DTO/Protocol implementation、intent builder到H2 internal transaction、graph/settings交错execute | 新签名shape、typed矩阵、无Legacy类型泄漏、无第二state、focused纯Python测试 | 前置为NPE-D1接受；不公开、不接app/JSON/storage/Qt/example，保持40/21/105 |
 | PJM-D1 target Project / JSON / snapshot设计（Accepted） | Product与[Project JSON v0.3 Contract](../formats/PROJECT_JSON_V0_3.md)已同步目标映射、settings与legacy政策 | `REVIEW-PJM-D1-001`至`-004`均为Changes Required；`REVIEW-PJM-D1-005`已接受 | 接受不授权PJM-I1；不改当前Core、schema实现、NPE、调用方或API Map |
-| PJM-I1 private target Project + JSON Migration foundation | 只在private owner实现目标Project、`_TargetTimeline`/`_TargetTimelineEditor`、显式迁移、v0.3 reader/writer与Core唯一snapshot | 纯领域无损/歧义阻塞、ProgramSettings唯一rate消费、规范round trip、settings/graph完整snapshot | 前置为PJM-D1接受；当前公开Timeline/Editor不变，不公开、不加app测试、不接真实Save/Open，保持v0.2唯一产品事实 |
+| PJM-I1 private target Project + JSON Migration foundation（已由REVIEW-PJM-I1-002接受） | 只在private owner实现目标Project、`_TargetTimeline`/`_TargetTimelineEditor`、显式迁移、v0.3 reader/writer与Core唯一snapshot | 聚焦87 passed；Core 382、editing 191、compiler 11 passed；保存校验失败不改变已有文件，ProgramSettings唯一rate消费、规范round trip、无损/阻塞与完整snapshot均有证据 | 当前公开Timeline/Editor不变，不公开、不加app产品测试、不接真实Save/Open，保持v0.2唯一产品事实 |
 | PS-D1 ProjectSession / Workspace lifecycle设计 | 冻结owner-internal factory、按tab取得exact session的公共方法、ProjectSession state/New/Open/Save/Close签名及revision handoff | 与Accepted Workspace Contract及PJM结果一致；无Legacy constructor或current重定向 | 只做设计；前置为PJM-D1，实施前还须PJM-I1完成 |
 | PS-I1 private ProjectSession lifecycle owner test seam | 未公开实现每标签唯一owner及New/Open/Save/Save As语义，只供显式private fixture装配 | exact session/state/revision、terminal observation、Save不进Project revision、path/baseline失败原子性 | 前置为PJM-I1与PS-D1；不改公共入口、产品bootstrap/composition/example，不注册任何产品factory，不实例化旧Timeline owner作为新owner内部成员 |
 | NPE-P1 test-only internal caller preparation | 实现未公开app/runtime/Qt私有adapter，并由测试显式组装成单一新owner graph | isolated harness覆盖Router/command-state/coordinator/provider/bundle及Qt adapter协作；bootstrap/example迁移留到NPE-CUT | 不改产品registration/bootstrap/example；无runtime selector、feature flag、产品可达新路线、双factory或失败回退旧owner |
@@ -881,10 +881,10 @@ M1–M3与H1–H3已经按独立批次审核接受；它们不自动授权后继
 - 原生`ProjectEditSession`若另存Project/history，或真实调用方仍可到达旧`TimelineEditSession`/`EditHistory`，都会形成第二个published owner或合法旁路；state identity、实例、引用、导入与composition扫描必须作为硬验收。
 - PreparedProjectCommit若不绑定base state与single-use接受域，迟到或重复提交会覆盖更新；最终guard必须与原子替换属于同一Project Session owner临界区。
 - commit后observer异常若穿透为领域失败，调用方可能重试已提交transaction；通知必须位于commit之后并与command结果隔离。
-- 当前editing私有与app公开snapshot路径都基于旧Project语义，尚不能覆盖最终Sequence/ProgramSettings；PJM-I1必须建立Core唯一算法，PS-I1与atomic cutover依次让editing/app消费或删除旧算法，最终不得三套并存。
+- 当前editing私有与app公开snapshot路径仍基于旧Project语义，尚不能覆盖最终Sequence/ProgramSettings；PJM-I1已建立Core唯一目标算法，PS-I1与atomic cutover仍须依次让editing/app消费或删除旧算法，最终不得三套并存。
 - Media/AI后继可能需要新的closed change family；不得为省事引入开放mapping、任意callable或可I/O的command。
 - 只比较Project revision会漏掉Save后的baseline/dirty/path投影变化；H3必须消费accepted session/tab/workspace revision交接而不篡改其owner规则。
 - 把“Project/history失败无副作用”误写成“所有外层revision不变”会压制真实错误观察；反向让History直接推进Workspace revision又会越权。H3必须分别断言内层不变和外层owner条件推进。
 - Project revision从每个新per-tab session的0开始，与当前application级DocumentSession跨切换计数不同；迁移必须始终携带session identity，不能比较裸revision。
 
-2026-07-27战略总对话已经接受：领域before/after表示、唯一published editing state/commit owner、canonical表示与依赖应用分离、PreparedProjectCommit接受域、Project与accepted Workspace revisions交接、Media exact baseline回放及H1–H3停止线。M1/H1、M2、M3、H2与H3已通过各自战略审核；H3最终由REVIEW-H3-002于2026-07-28接受。2026-07-28的`DEC-PROJECT-EDIT-001`进一步撤回`TimelineEditSession` compatibility adapter/H3-backed双路线，选择原生Project编辑API、真实调用方直接迁移和迁移后删除旧实现。AUTH-NPE-D1-001于2026-07-29产出的§5.3、§13.2–§13.9在`REVIEW-NPE-D1-001`要求返修后，已由`REVIEW-NPE-D1-002`接受；`AUTH-NPE-I1-001`已由`REVIEW-NPE-I1-004`接受。`REVIEW-PJM-D1-001`至`REVIEW-PJM-D1-004`均裁决Changes Required；完成Product同步后，`AUTH-PJM-D1-001`已由`REVIEW-PJM-D1-005`接受。当前下一战略门为是否授权`AUTH-PJM-I1-001`；PJM-I1、ProjectSession/Workspace lifecycle、test-only private caller preparation、atomic cutover及Program Semantic Evaluation仍须分别授权、设计或审核。
+2026-07-27战略总对话已经接受：领域before/after表示、唯一published editing state/commit owner、canonical表示与依赖应用分离、PreparedProjectCommit接受域、Project与accepted Workspace revisions交接、Media exact baseline回放及H1–H3停止线。M1/H1、M2、M3、H2与H3已通过各自战略审核；H3最终由REVIEW-H3-002于2026-07-28接受。2026-07-28的`DEC-PROJECT-EDIT-001`进一步撤回`TimelineEditSession` compatibility adapter/H3-backed双路线，选择原生Project编辑API、真实调用方直接迁移和迁移后删除旧实现。`AUTH-NPE-I1-001`已由`REVIEW-NPE-I1-004`接受，`AUTH-PJM-D1-001`已由`REVIEW-PJM-D1-005`接受，`AUTH-PJM-I1-001`已由`REVIEW-PJM-I1-002`接受。ProjectSession/Workspace lifecycle、test-only private caller preparation、atomic cutover及Program Semantic Evaluation仍须分别授权、设计或审核。

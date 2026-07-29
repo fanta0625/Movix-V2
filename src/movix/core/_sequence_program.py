@@ -207,6 +207,15 @@ def validate_sequence_program_model(model: SequenceProgramModel) -> None:
             path="timeline_graph_ids",
         )
 
+    if len(model.timeline_graph_ids) != 1:
+        raise _model_error(
+            ErrorCode.INVALID_PROJECT,
+            "sequence_graph_count_mismatch",
+            "The first target model must contain exactly one Timeline graph",
+            path="timeline_graph_ids",
+            details={"timeline_graph_count": len(model.timeline_graph_ids)},
+        )
+
     sequence_ids: set[EntityId] = set()
     graph_owners: dict[EntityId, EntityId] = {}
     for sequence in model.sequences:

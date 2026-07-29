@@ -218,17 +218,17 @@ def test_target_model_accepts_exactly_one_sequence_with_existing_graph() -> None
 
 
 @pytest.mark.parametrize("container_type", (list, tuple))
-def test_target_model_preserves_explicit_ordered_sequence_inputs(
+def test_target_model_accepts_explicit_ordered_sequence_inputs(
     container_type: type[list[object]] | type[tuple[object, ...]],
 ) -> None:
     sequence = make_sequence()
     model = SequenceProgramModel(
         sequences=container_type((sequence,)),  # type: ignore[arg-type]
-        timeline_graph_ids=container_type(("timeline-2", "timeline-1")),  # type: ignore[arg-type]
+        timeline_graph_ids=container_type(("timeline-1",)),  # type: ignore[arg-type]
     )
 
     assert model.sequences == (sequence,)
-    assert model.timeline_graph_ids == ("timeline-2", "timeline-1")
+    assert model.timeline_graph_ids == ("timeline-1",)
 
 
 @pytest.mark.parametrize("boundary", ("sequences", "timeline_graph_ids"))
@@ -254,29 +254,51 @@ def test_target_model_rejects_non_sequence_collection_inputs(
     assert raised.value.path == boundary
 
 
-@pytest.mark.parametrize(
-    "sequences",
-    (
-        (),
-        (
-            make_sequence(sequence_id="sequence-1", timeline_id="timeline-1"),
-            make_sequence(sequence_id="sequence-2", timeline_id="timeline-2"),
-        ),
-    ),
-)
-def test_target_model_requires_exactly_one_sequence(
-    sequences: tuple[Sequence, ...],
-) -> None:
+def test_target_model_rejects_zero_sequences() -> None:
     with pytest.raises(CoreError) as raised:
         SequenceProgramModel(
-            sequences=sequences,
-            timeline_graph_ids=("timeline-1", "timeline-2"),
+            sequences=(),
+            timeline_graph_ids=("timeline-1",),
         )
 
     assert_reason(
         raised.value,
         ErrorCode.INVALID_PROJECT,
         "sequence_count_mismatch",
+    )
+
+
+def test_target_model_rejects_multiple_sequences() -> None:
+    with pytest.raises(CoreError) as raised:
+        SequenceProgramModel(
+            sequences=(
+                make_sequence(sequence_id="sequence-1"),
+                make_sequence(sequence_id="sequence-2"),
+            ),
+            timeline_graph_ids=("timeline-1",),
+        )
+
+    assert_reason(
+        raised.value,
+        ErrorCode.INVALID_PROJECT,
+        "graph_owner_conflict",
+    )
+
+
+@pytest.mark.parametrize("graph_ids", ((), ("timeline-1", "timeline-2")))
+def test_target_model_requires_exactly_one_graph(
+    graph_ids: tuple[str, ...],
+) -> None:
+    with pytest.raises(CoreError) as raised:
+        SequenceProgramModel(
+            sequences=(make_sequence(),),
+            timeline_graph_ids=graph_ids,
+        )
+
+    assert_reason(
+        raised.value,
+        ErrorCode.INVALID_PROJECT,
+        "sequence_graph_count_mismatch",
     )
 
 
