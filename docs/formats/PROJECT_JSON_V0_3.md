@@ -5,7 +5,7 @@
 - 契约版本：`movix.project_json.v0.3`。
 - schema：`movix.project.v0.3`。
 - 状态：**Accepted；`REVIEW-PJM-D1-001`至`REVIEW-PJM-D1-004`结论均为Changes Required，完成Product真实来源同步后由`REVIEW-PJM-D1-005`接受。该接受不表示代码、schema或产品能力已经实现。**
-- 实施状态：**`AUTH-PJM-I1-001`已由`REVIEW-PJM-I1-002`接受。** 当前只实现private target Core、reader/writer/migration/snapshot foundation；未修改当前公共Core、v0.2 reader/writer、storage、DocumentSession、Workspace、Qt、公共API或Package API Map。
+- 实施状态：**`AUTH-PJM-I1-001`已由`REVIEW-PJM-I1-002`接受；`AUTH-NPS-I1-001`已实现private v0.3 prepared-publication storage foundation。`REVIEW-NPS-I1-001`因post-replace误报`NOT_PUBLISHED`及precheck/replace竞态裁决Changes Required，两项阻塞返修已由`REVIEW-NPS-I1-002`接受。** 当前新增storage仍产品不可达且未替换公共storage；未修改当前公共Core、v0.2 reader/writer、DocumentSession、Workspace、Qt、公共API或Package API Map。
 - 格式与迁移owner：`movix.core`拥有目标Project装配、Project JSON语义、合法性和legacy到目标Project的纯领域迁移；`movix.app`后继ProjectSession/storage只协调path、source kind、原子publication、baseline和Save/Save As，不重定义字段或迁移结果。
 - 上位决定：[Sequence / Program Architecture](../architecture/MOVIX_V2_SEQUENCE_PROGRAM_ARCHITECTURE.md)、[Sequence / Program Model](../core/SEQUENCE_PROGRAM_MODEL_V0_1.md)、[ADR-0004](../adr/0004-sequence-aggregate-and-shared-program-evaluation-ownership.md)、[Workspace Composition Architecture](../architecture/MOVIX_V2_WORKSPACE_COMPOSITION_ARCHITECTURE.md)与[ADR-0003](../adr/0003-workspace-per-tab-session-and-composition-ownership.md)。
 - 历史格式：[Project JSON v0.2](PROJECT_JSON_V0_2.md)与[Project JSON v0.1](PROJECT_JSON_V0_1.md)继续拥有各自既有字段和历史reader语义；本文不追溯改写它们。
@@ -698,11 +698,13 @@ private目标foundation是为保持每批仓库可运行而隔离的最终模型
 - 当前`PROJECT_JSON_SCHEMA`与writer仍为`movix.project.v0.2`，reader只接受v0.1/v0.2。
 - 当前公开Core `Project`仍拥有plural `timelines`、`main_timeline_id`、旧create/constructor及Timeline增删/main mutation，没有目标单数Sequence/ProgramSettings装配；当前`Timeline.edit_rate`仍是独立字段。
 - M1 `SequenceProgramModel.timeline_graph_ids`和`tests/core/test_sequence_program_foundation.py`原先允许唯一Sequence之外存在额外graph；PJM-I1已将其收紧为exactly one graph并删除过期断言，没有建立兼容行为。
-- 当前editing私有`ProjectSemanticSnapshot`与`movix.app.ProjectSnapshot`分别维护自己的v0.2领域复制/规范化路径，均不覆盖最终Sequence/ProgramSettings；它们必须按§12.3分批消费或让位于Core唯一算法。
-- PJM-I1完成后，private目标foundation仍无产品可达路径；在atomic cutover前当前公开v0.2 Project/writer/Compiler/app调用链仍是唯一运行事实。
+- editing的private Project history/session现已直接消费Core唯一v0.3 `ProjectSemanticSnapshot`；当前公开`movix.app.ProjectSnapshot`仍维护v0.2产品路径并必须在atomic cutover删除。NPS-I1 private storage也直接消费Core snapshot，没有建立第三套算法。
+- PJM-I1与NPS-I1完成实施后，private目标Core/storage foundation仍无产品可达路径；在atomic cutover前当前公开v0.2 Project/writer/Compiler/app storage调用链仍是唯一运行事实。
 - 当前公共API仍为`movix.core` 40项、`movix.editing` 21项、`movix.app` 105项且各自唯一。
 - 当前真实Save/Open、DocumentSession、Router、Qt、example和产品composition均未切到目标模型。
 
 `AUTH-PJM-I1-001`实施证据：private owner module已实现`_TargetProject`、`_TargetTimeline`、`_TargetTimelineEditor`、v0.3 closed reader/writer、显式legacy migration、typed错误与Core唯一目标semantic snapshot。`REVIEW-PJM-I1-001`指出writer在完整校验前打开路径会截断已有文件；返修已改为先取得完整pretty bytes再打开写入，并以领域校验失败时旧文件byte-for-byte不变覆盖。返修后聚焦PJM-I1测试87 passed，`tests/core` 382 passed，`tests/editing` 191 passed，`tests/compiler` 11 passed。返修前全量测试只命中HEAD已有`tests/app/test_command_router.py::test_d2b2d3_documentation_status_is_consistent_and_public`文档一致性失败；该基线结论未因本次返修扩大。Windows Store Python在部分pytest进程退出后另打印无关的临时目录cleanup权限traceback，但成功命令退出码仍为0。
 
-因此本文现在同时是Accepted Contract与已由`REVIEW-PJM-I1-002`接受的private实现真实来源；不能把private实现登记到API Map或表述为当前产品能力。当前公共schema/writer仍为v0.2，公开Project/Timeline/TimelineEditor、Compiler、editing/app、DocumentSession、Router、Qt和example均未切换。
+`AUTH-NPS-I1-001`实施证据：`movix.app.project_storage`新增未导出的target Project/Core snapshot prepare request、single-use plan、三态publication outcome、prepared port与标准库真实I/O实现；prepare在任何可靠target cutover前完成exact snapshot匹配、v0.3 pretty serialization、sibling temp exclusive create、write/flush/fsync/close与完整v0.3验证。`REVIEW-NPS-I1-001 = Changes Required`指出初版把atomic helper已replace后报错错误归为`NOT_PUBLISHED`，且prepublication snapshot与普通replace之间无法发现竞争者覆盖。返修后，atomic调用开始后的异常必须以fresh target identity、exact pretty bytes、prepared temp object及displaced object共同审计：证明确切发布才`PUBLISHED`，证明target和temp均未变才`NOT_PUBLISHED`，其余均`OUTCOME_UNKNOWN`且禁止discard/retry。replace-existing在Windows使用带backup的atomic replace、Linux使用atomic exchange保留被替换对象，从而检测postcheck race；identity seam解析symlink/junction最终目标并查询实际目录大小写规则，不再使用`normcase`或leaf `lstat`，无法证明能力时typed拒绝。fake同步覆盖确定性竞态。它不经过旧`ProjectSnapshot`/v0.2 writer，未进入bootstrap、composition、ProjectSession、Router、Qt或example；上述返修已由`REVIEW-NPS-I1-002`接受，Linux exchange目标平台实测仍是非阻塞残余风险。
+
+因此本文现在同时是Accepted Contract与private实现真实来源；PJM-I1已由`REVIEW-PJM-I1-002`接受，NPS-I1已由`REVIEW-NPS-I1-002`接受。不能把这些private实现登记到API Map或表述为当前产品能力。当前公共schema/writer仍为v0.2，公开Project/Timeline/TimelineEditor、Compiler、editing/app、DocumentSession、Router、Qt和example均未切换。

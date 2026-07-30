@@ -33,7 +33,7 @@ v0.1–v0.11已经完成；v0.12只完成了大量平台无关和私有foundatio
 - `movix.editing`：当前公开的legacy `TimelineEditSession`、线性`EditHistory`及move/trim/delete/split undo/redo；另有未公开的Sequence/Program、Project统一history及NPE-I1原生Project typed editing façade foundation。
 - `movix.media`：optional PyAV probe/import、严格stream binding、audio sample/time纯映射与同步decode边界。
 - `movix.export`：ExportPlan、profile/capability、PyAV backend、source revision与单active job coordinator。
-- `movix.app`：单活动`DocumentSession`、Project storage/snapshot、preview coordination、command-state与28条Command Router route；当前仍是旧单工程运行事实。
+- `movix.app`：单活动`DocumentSession`、公开v0.2 Project storage/snapshot、preview coordination、command-state与28条Command Router route；另有等待审核、产品不可达的private v0.3 prepared-publication真实文件I/O/fake foundation，当前产品仍是旧单工程运行事实。
 - `movix.ui`：纯intent/ViewModel与Qt Timeline、preview、audio、export adapter；Product Shell、theme、Menu/Toolbar、Canvas/Export Panel等仍有私有foundation未接真实composition。
 - `examples/timeline_viewer.py`：当前可运行composition示例，不代表目标Workspace/per-tab产品架构已经完成。
 
@@ -62,6 +62,8 @@ v0.1–v0.11已经完成；v0.12只完成了大量平台无关和私有foundatio
 `AUTH-PJM-D1-001`已形成[Project JSON v0.3与Legacy Migration Contract](formats/PROJECT_JSON_V0_3.md)。`REVIEW-PJM-D1-001`至`REVIEW-PJM-D1-004`均裁决为**Changes Required**；返修把单Sequence/单graph、ProgramSettings和legacy迁移政策同步回Product真实来源后，设计已由`REVIEW-PJM-D1-005`接受。`AUTH-PJM-I1-001`现已由`REVIEW-PJM-I1-002`接受，完成private target Project、无rate Timeline/Editor、v0.3 reader/writer、显式legacy migration与Core semantic snapshot foundation；当前writer、reader、公开Project/Timeline/TimelineEditor和app/editing snapshot产品事实仍完全不变。
 
 `AUTH-PS-D1-001`现已在[Workspace Lifecycle / Command Delegation §12.5](app/WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md#125-projectsession-lifecycle边界auth-ps-d1-001)形成ProjectSession / Workspace lifecycle边界设计，并已由`REVIEW-PS-D1-003`接受。`AUTH-PS-I1-001`已按该设计完成private `movix.app.project_session` owner、target Project/Core snapshot装配、stable editing façade、统一commit gate及纯内存Save/Close seam，并由`REVIEW-PS-I1-002`接受。`AUTH-NPE-P1-001`进一步完成未导出、未注册的test-only private caller composition：exact tab/session bundle、Router、command-state、provider、timeline coordinator、内存publication seam以及产品不可达的Qt-side adapter/harness协作都只委托该唯一ProjectSession及其stable editing façade。`REVIEW-NPE-P1-001`因初版缺少Accepted Qt adapter协作证据裁决为**Changes Required**；补齐该唯一阻塞后，`AUTH-NPE-P1-001`已由`REVIEW-NPE-P1-002`接受。它们仍不是公共API、Workspace实现或产品能力。
+
+`AUTH-NPS-I1-001`现已在`movix.app.project_storage`实现private v0.3 prepared-publication storage foundation。`REVIEW-NPS-I1-001`发现两个数据安全阻塞并裁决**Changes Required**：atomic helper已完成replace后报错会被误报`NOT_PUBLISHED`，以及prepublication检查与普通replace之间的竞态会无审计覆盖竞争者。返修把atomic调用后结果改为fresh identity + exact bytes + displaced-object审计，并以Windows backup replace/Linux exchange保留被替换对象；无法证明未发布、已发布或竞争者关联时统一进入`OUTCOME_UNKNOWN`。identity seam也删除`normcase`/leaf `lstat`猜测，改为解析最终publication目标并查询实际目录大小写规则，无法可靠查询时typed拒绝。两项阻塞现已由`REVIEW-NPS-I1-002`接受；该foundation仍未接ProjectSession、Workspace、Router、bootstrap、composition、Qt或example，也未替换公开v0.2 storage。
 
 ## 4. 已接受目标架构与当前差距
 
@@ -98,9 +100,13 @@ M1–M3与H1–H3私有foundation已经分别通过战略审核，但都不是�
 
 ## 5. 当前下一战略门
 
+`AUTH-NPS-I1-001`已由`REVIEW-NPS-I1-002`接受并可收口。`REVIEW-NPS-I1-001 = Changes Required`指出的两项阻塞已经关闭：发布调用开始后不再凭异常类型声称未发布，replace竞态通过保留并审计displaced object关闭；缺少可靠证据一律保守返回`OUTCOME_UNKNOWN`。白话结果是：现在已有一条产品不可达但会执行真实文件I/O的v0.3 prepare/publish基础路径；它只在证据充分时区分“确定未发布”与“已经发布”，否则隔离为“结果未知”。直接相关Product/PRD为`DOC-003`、`WP-SC-007`、`DOC-002/008`与`WP-SC-006`。本批仍不完成用户可见Save/Save As、Workspace path registry、Open/legacy orchestration或v0.3产品切换；后继战略门仍需独立授权。
+
+审核前公共事实保持不变：`movix.core` 40项、`movix.editing` 21项、`movix.app` 105项；`PROJECT_JSON_SCHEMA`与公开writer仍为`movix.project.v0.2`。NPS-I1没有package导出、API Map、bootstrap/composition/example引用，也没有v0.2/v0.3 selector、feature flag、fallback或双writer产品路线。
+
 `AUTH-NPE-P1-001`已完成`REVIEW-NPE-P1-001`唯一阻塞返修，并由`REVIEW-NPE-P1-002`接受。白话结果是：测试现在能显式装配A/B两个exact tab/session，让private Router、command-state、provider、bundle、timeline coordinator、纯内存Save/Close adapter和test-only Qt-side adapter只通过各自唯一ProjectSession与stable editing façade工作；Qt侧捕获A的explicit tab/session调用后切换模拟current到B仍只操作A，过期A correlation返回typed `SESSION_STALE`且不重定向B，typed edit/lifecycle result及transaction/operation correlation保持。move/trim/delete/split/ProgramSettings、undo/redo、同事务graph+settings、Save admission stale及terminal旧façade隔离也继续有聚焦测试。直接相关PRD仍为`WP-SC-002/006/007/008/009/018`、`TE-REQ-070–075`与`TE-SC-016`。
 
-本批没有实现真实Workspace、磁盘storage或Router/bootstrap/composition/QMainWindow/menu/toolbar/shortcut/example产品接线；test-only Qt-side adapter/harness也未进入`movix.ui.qt`或任何产品入口。没有公开新API、修改schema/writer或删除legacy产品路线。只有返修审核接受后才能讨论NPE-CUT授权；NPE-CUT仍必须一次完成公共切换与旧路线删除，不能把本次private模块注册成提前启用的新路线。
+NPE-P1批没有实现真实Workspace、磁盘storage或Router/bootstrap/composition/QMainWindow/menu/toolbar/shortcut/example产品接线；后继NPS-I1只补齐产品不可达磁盘storage foundation，test-only Qt-side adapter/harness仍未进入`movix.ui.qt`或任何产品入口。两批都没有公开新API、修改schema/writer或删除legacy产品路线。NPE-CUT仍须独立授权并一次完成公共切换与旧路线删除，不能把这些private模块注册成提前启用的新路线。
 
 `AUTH-NPE-I1-001`已由`REVIEW-NPE-I1-004`接受。接受基线为`ace415e`，其中NPE私有实现主体由`2f46772`引入；它只包括owner-module-only DTO/enum/Protocol、无独立状态的bound façade、typed intent到H2 transaction的私有映射，以及纯Python测试。该接受不表示以下事项完成或获得授权：
 
