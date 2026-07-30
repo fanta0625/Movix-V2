@@ -1,0 +1,993 @@
+from __future__ import annotations
+
+import inspect
+from dataclasses import FrozenInstanceError, fields, replace
+from fractions import Fraction
+from pathlib import Path
+
+import pytest
+
+import movix.app as app
+import movix.core as core
+import movix.editing as editing
+import movix.app.project_session as session_module
+from movix.core import FrameRate, Time, TimeRange, TrackKind
+from movix.core._project_semantic_snapshot import create_project_semantic_snapshot
+from movix.core._sequence_program import ProgramCanvas, ProgramSettings
+from movix.core._target_project import _TargetProject
+from movix.editing.project_edits import (
+    MoveClipEdit,
+    ProjectEditRequest,
+    ReplaceProgramSettingsEdit,
+)
+from movix.editing.project_result import ProjectEditingErrorCode, ProjectEditStatus
+from movix.editing._project_history import PreparedProjectCommit
+
+
+def settings(*, width: int = 1_920) -> ProgramSettings:
+    return ProgramSettings(
+        FrameRate(30, 1),
+        ProgramCanvas(width, 1_080, Fraction(1, 1)),
+    )
+
+
+def make_project(*, suffix: str = "a") -> _TargetProject:
+    project = _TargetProject.create(
+        name=f"Project {suffix}",
+        sequence_name=f"Sequence {suffix}",
+        timeline_name=f"Timeline {suffix}",
+        program_settings=settings(),
+        project_id=f"project-{suffix}",
+        sequence_id=f"sequence-{suffix}",
+        timeline_id=f"timeline-{suffix}",
+    )
+    editor = project.edit_timeline(project.timeline.id)
+    track = editor.add_track(
+        track_id=f"track-{suffix}",
+        name="Titles",
+        kind=TrackKind.SUBTITLE,
+    )
+    editor.insert_text_clip(
+        track_id=track.id,
+        text="Title",
+        timeline_range=TimeRange(Time.zero(), Time.seconds(2)),
+        clip_id=f"clip-{suffix}",
+        name="Title",
+    )
+    return project
+
+
+def stage_session(
+    *,
+    suffix: str = "a",
+    source_kind: session_module.DocumentSourceKind = session_module.DocumentSourceKind.CANONICAL,
+):
+    project = make_project(suffix=suffix)
+    snapshot = create_project_semantic_snapshot(project)
+    source_schema = (
+        "movix.project.v0.3"
+        if source_kind is session_module.DocumentSourceKind.CANONICAL
+        else "movix.project.v0.2"
+        if source_kind is session_module.DocumentSourceKind.LEGACY
+        else "movix.recovery.v0.1"
+    )
+    request = session_module._StageProjectSessionRequest(
+        operation_id=f"stage-{suffix}",
+        session_id=f"session-{suffix}",
+        project=project,
+        semantic_snapshot=snapshot,
+        source_kind=source_kind,
+        source_schema=source_schema,
+        path=Path(f"E:/projects/{suffix}.movix"),
+        saved_baseline=(
+            None
+            if source_kind is session_module.DocumentSourceKind.RECOVERED
+            else snapshot
+        ),
+    )
+    staged = session_module._stage_project_session(request)
+    publication = staged._consume_for_workspace_commit(
+        operation_id=f"stage-{suffix}"
+    )
+    return project, publication.session
+
+
+def edit_settings(session, *, width: int = 1_280):
+    expected = session.editing.observe().version
+    return session.editing.execute(
+        ProjectEditRequest(
+            expected=expected,
+            operations=(ReplaceProgramSettingsEdit(settings(width=width)),),
+            name="Resize canvas",
+            transaction_id=f"settings-{width}",
+        )
+    )
+
+
+def test_staged_factory_accepts_only_matching_target_project_and_core_snapshot() -> None:
+    project = make_project()
+    snapshot = create_project_semantic_snapshot(project)
+    request = session_module._StageProjectSessionRequest(
+        "stage-a",
+        "session-a",
+        project,
+        snapshot,
+        session_module.DocumentSourceKind.CANONICAL,
+        "movix.project.v0.3",
+        Path("E:/projects/a.movix"),
+        snapshot,
+    )
+    staged = session_module._stage_project_session(request)
+    assert staged.session.observe().state.project_revision == 0
+    publication = staged._consume_for_workspace_commit(operation_id="stage-a")
+    assert publication.session.session_id == "session-a"
+    with pytest.raises(RuntimeError):
+        staged._consume_for_workspace_commit(operation_id="stage-a")
+
+    with pytest.raises(TypeError):
+        session_module.ProjectSession()  # type: ignore[call-arg]
+    with pytest.raises(TypeError, match="target Project"):
+        session_module._stage_project_session(
+            session_module._StageProjectSessionRequest(
+                "stage-b",
+                "session-b",
+                object(),  # type: ignore[arg-type]
+                snapshot,
+                session_module.DocumentSourceKind.CANONICAL,
+                "movix.project.v0.3",
+                Path("E:/projects/b.movix"),
+                snapshot,
+            )
+        )
+    other = make_project(suffix="other")
+    with pytest.raises(ValueError, match="must match"):
+        session_module._stage_project_session(
+            session_module._StageProjectSessionRequest(
+                "stage-c",
+                "session-c",
+                project,
+                create_project_semantic_snapshot(other),
+                session_module.DocumentSourceKind.CANONICAL,
+                "movix.project.v0.3",
+                Path("E:/projects/c.movix"),
+                snapshot,
+            )
+        )
+    with pytest.raises(ValueError, match="absolute"):
+        session_module._stage_project_session(
+            session_module._StageProjectSessionRequest(
+                "stage-d",
+                "session-d",
+                project,
+                snapshot,
+                session_module.DocumentSourceKind.CANONICAL,
+                "movix.project.v0.3",
+                Path("relative.movix"),
+                snapshot,
+            )
+        )
+
+
+@pytest.mark.parametrize(
+    ("source_kind", "source_schema", "baseline_kind", "expected_dirty"),
+    (
+        (
+            session_module.DocumentSourceKind.CANONICAL,
+            "movix.project.v0.3",
+            "current",
+            False,
+        ),
+        (
+            session_module.DocumentSourceKind.LEGACY,
+            "movix.project.v0.2",
+            "current",
+            False,
+        ),
+        (
+            session_module.DocumentSourceKind.LEGACY,
+            "movix.project.v0.1",
+            "current",
+            False,
+        ),
+        (
+            session_module.DocumentSourceKind.RECOVERED,
+            "movix.recovery.v0.1",
+            "none",
+            True,
+        ),
+    ),
+)
+def test_staged_factory_enforces_every_legal_source_baseline_combination(
+    source_kind,
+    source_schema,
+    baseline_kind,
+    expected_dirty,
+) -> None:
+    project = make_project()
+    snapshot = create_project_semantic_snapshot(project)
+    baseline = snapshot if baseline_kind == "current" else None
+    staged = session_module._stage_project_session(
+        session_module._StageProjectSessionRequest(
+            "stage-source",
+            "session-source",
+            project,
+            snapshot,
+            source_kind,
+            source_schema,
+            Path("E:/projects/source.movix"),
+            baseline,
+        )
+    )
+    observation = staged.session.observe()
+    assert observation.state.is_dirty is expected_dirty
+    assert observation.state.source_kind is source_kind
+    assert observation.state.source_schema == source_schema
+
+
+@pytest.mark.parametrize(
+    ("source_kind", "source_schema", "baseline_kind", "message"),
+    (
+        (
+            session_module.DocumentSourceKind.CANONICAL,
+            "movix.project.v0.3",
+            "none",
+            "canonical saved_baseline",
+        ),
+        (
+            session_module.DocumentSourceKind.CANONICAL,
+            "movix.project.v0.3",
+            "other",
+            "canonical saved_baseline",
+        ),
+        (
+            session_module.DocumentSourceKind.CANONICAL,
+            "movix.project.v0.2",
+            "current",
+            "canonical source_schema",
+        ),
+        (
+            session_module.DocumentSourceKind.LEGACY,
+            "movix.project.v0.3",
+            "current",
+            "legacy source_schema",
+        ),
+        (
+            session_module.DocumentSourceKind.LEGACY,
+            "movix.project.v9.9",
+            "current",
+            "legacy source_schema",
+        ),
+        (
+            session_module.DocumentSourceKind.LEGACY,
+            "movix.project.v0.2",
+            "none",
+            "legacy saved_baseline",
+        ),
+        (
+            session_module.DocumentSourceKind.LEGACY,
+            "movix.project.v0.1",
+            "other",
+            "legacy saved_baseline",
+        ),
+        (
+            session_module.DocumentSourceKind.RECOVERED,
+            "movix.recovery.v0.1",
+            "current",
+            "recovered saved_baseline",
+        ),
+    ),
+)
+def test_staged_factory_rejects_every_illegal_source_baseline_combination(
+    source_kind,
+    source_schema,
+    baseline_kind,
+    message,
+) -> None:
+    project = make_project()
+    snapshot = create_project_semantic_snapshot(project)
+    baseline = (
+        None
+        if baseline_kind == "none"
+        else snapshot
+        if baseline_kind == "current"
+        else create_project_semantic_snapshot(make_project(suffix="other"))
+    )
+    with pytest.raises(ValueError, match=message):
+        session_module._stage_project_session(
+            session_module._StageProjectSessionRequest(
+                "stage-invalid-source",
+                "session-invalid-source",
+                project,
+                snapshot,
+                source_kind,
+                source_schema,
+                Path("E:/projects/invalid-source.movix"),
+                baseline,
+            )
+        )
+
+
+def test_project_session_dto_and_enum_shapes_are_frozen_exact_and_consistent() -> None:
+    assert tuple(value.value for value in session_module.ProjectSessionStatus) == (
+        "ready",
+        "saving",
+        "close_preparing",
+        "closing",
+        "closed",
+    )
+    assert tuple(
+        value.value for value in session_module.ProjectSessionOperationStatus
+    ) == ("committed", "no_op", "cancelled", "rejected")
+    assert tuple(value.value for value in session_module.ProjectSessionErrorCode) == (
+        "project_session_not_ready",
+        "project_session_operation_active",
+        "project_session_operation_stale",
+        "project_session_project_stale",
+        "project_session_save_as_required",
+        "project_session_publication_plan_mismatch",
+    )
+    assert tuple(item.name for item in fields(session_module.ProjectSessionState)) == (
+        "status",
+        "session_id",
+        "operation_id",
+        "project_id",
+        "sequence_id",
+        "graph_id",
+        "display_name",
+        "path",
+        "source_kind",
+        "source_schema",
+        "project_revision",
+        "session_revision",
+        "is_dirty",
+        "last_error",
+    )
+    assert tuple(
+        item.name for item in fields(session_module.ProjectSessionObservation)
+    ) == ("state", "project", "semantic_snapshot", "editing")
+    assert tuple(
+        item.name for item in fields(session_module.ProjectSessionOperationResult)
+    ) == ("status", "operation_id", "session_id", "observation", "error")
+
+    _, session = stage_session()
+    observation = session.observe()
+    with pytest.raises(FrozenInstanceError):
+        observation.state.session_revision = 1  # type: ignore[misc]
+    with pytest.raises(ValueError, match="must match"):
+        replace(
+            observation,
+            semantic_snapshot=create_project_semantic_snapshot(
+                make_project(suffix="other")
+            ),
+        )
+    with pytest.raises(ValueError, match="absolute"):
+        session_module.ProjectSessionError(
+            session_module.ProjectSessionErrorCode.PROJECT_STALE,
+            "stale",
+            "test",
+            path=Path("relative.movix"),
+        )
+    mismatched_error = session_module.ProjectSessionError(
+        session_module.ProjectSessionErrorCode.OPERATION_STALE,
+        "stale",
+        "test",
+        operation_id="operation-a",
+        path=Path("E:/projects/a.movix"),
+    )
+    with pytest.raises(ValueError, match="operation_id"):
+        session_module.ProjectSessionOperationResult(
+            session_module.ProjectSessionOperationStatus.REJECTED,
+            "operation-b",
+            session.session_id,
+            observation,
+            mismatched_error,
+        )
+
+
+def test_staging_and_observation_isolate_all_writable_project_aliases() -> None:
+    source, session = stage_session()
+    source._replace_program_settings(settings(width=640))
+    first = session.observe()
+    assert first.project is not None
+    assert first.project.sequence.program_settings == settings()
+
+    first.project._replace_program_settings(settings(width=800))
+    second = session.observe()
+    assert second.project is not None
+    assert second.project.sequence.program_settings == settings()
+    assert second.semantic_snapshot == create_project_semantic_snapshot(second.project)
+
+
+def test_editing_facade_identity_is_stable_and_contains_only_owner_port() -> None:
+    _, session = stage_session()
+    facade = session.editing
+    assert session.editing is facade
+    assert facade.__slots__ == ("_port",)
+    assert facade._port is session
+    forbidden = {
+        "project",
+        "history",
+        "baseline",
+        "dirty",
+        "revision",
+        "observation",
+        "terminal_observation",
+    }
+    assert forbidden.isdisjoint(facade.__slots__)
+
+
+def test_execute_undo_redo_share_one_commit_gate_and_preserve_branch_rules() -> None:
+    _, session = stage_session()
+    committed = session.editing.execute(
+        ProjectEditRequest(
+            expected=session.editing.observe().version,
+            operations=(
+                MoveClipEdit("clip-a", Time.seconds(1)),
+                ReplaceProgramSettingsEdit(settings(width=1_280)),
+            ),
+            name="Move and resize",
+            transaction_id="composite-a",
+        )
+    )
+    after_execute = session.observe()
+    assert committed.status is ProjectEditStatus.COMMITTED
+    assert after_execute.state.project_revision == 1
+    assert after_execute.state.session_revision == 1
+    assert after_execute.state.is_dirty
+    assert after_execute.editing.history.cursor == 1
+
+    undone = session.editing.undo(expected=after_execute.editing.version)
+    after_undo = session.observe()
+    assert undone.status is ProjectEditStatus.COMMITTED
+    assert after_undo.state.project_revision == 2
+    assert after_undo.editing.history.cursor == 0
+    assert not after_undo.state.is_dirty
+
+    redone = session.editing.redo(expected=after_undo.editing.version)
+    after_redo = session.observe()
+    assert redone.status is ProjectEditStatus.COMMITTED
+    assert after_redo.state.project_revision == 3
+    assert after_redo.editing.history.cursor == 1
+
+    session.editing.undo(expected=after_redo.editing.version)
+    branch = edit_settings(session, width=960)
+    after_branch = session.observe()
+    assert branch.status is ProjectEditStatus.COMMITTED
+    assert after_branch.editing.history.entry_count == 1
+    assert not after_branch.editing.history.can_redo
+
+
+def test_edit_no_op_and_empty_history_rejections_leave_owner_state_unchanged() -> None:
+    _, session = stage_session()
+    before = session.observe()
+    no_op = session.editing.execute(
+        ProjectEditRequest(
+            expected=before.editing.version,
+            operations=(ReplaceProgramSettingsEdit(settings()),),
+            name="Equivalent settings",
+        )
+    )
+    assert no_op.status is ProjectEditStatus.NO_OP
+    undo = session.editing.undo(expected=before.editing.version)
+    redo = session.editing.redo(expected=before.editing.version)
+    assert undo.error is not None
+    assert undo.error.code is ProjectEditingErrorCode.NOTHING_TO_UNDO
+    assert redo.error is not None
+    assert redo.error.code is ProjectEditingErrorCode.NOTHING_TO_REDO
+    after = session.observe()
+    assert after.state == before.state
+    assert after.semantic_snapshot == before.semantic_snapshot
+    assert after.editing == before.editing
+
+
+def test_prepared_edit_is_session_bound_and_isolation_failure_is_retryable(
+    monkeypatch,
+) -> None:
+    _, first = stage_session(suffix="a")
+    _, second = stage_session(suffix="b")
+    request = ProjectEditRequest(
+        expected=first.editing.observe().version,
+        operations=(ReplaceProgramSettingsEdit(settings(width=1_280)),),
+        name="Prepared edit",
+    )
+    prepared = first._prepare_execute(request)
+    assert isinstance(prepared, PreparedProjectCommit)
+    second_before = second.observe()
+    cross = second._commit_edit(prepared)
+    assert cross.status is ProjectEditStatus.REJECTED
+    second_after = second.observe()
+    assert second_after.state == second_before.state
+    assert second_after.semantic_snapshot == second_before.semantic_snapshot
+
+    first_before = first.observe()
+    original_clone = session_module.clone_target_project
+
+    def fail_clone(_project):
+        raise ValueError("injected clone failure")
+
+    monkeypatch.setattr(session_module, "clone_target_project", fail_clone)
+    failed = first._commit_edit(prepared)
+    assert failed.status is ProjectEditStatus.REJECTED
+    assert failed.error is not None
+    assert failed.error.code is ProjectEditingErrorCode.TRANSACTION_FAILED
+    monkeypatch.setattr(session_module, "clone_target_project", original_clone)
+    unchanged = first.observe()
+    assert unchanged.state == first_before.state
+    assert unchanged.semantic_snapshot == first_before.semantic_snapshot
+
+    committed = first._commit_edit(prepared)
+    assert committed.status is ProjectEditStatus.COMMITTED
+
+
+def test_tampered_prepared_settings_candidate_cannot_diverge_from_history() -> None:
+    _, session = stage_session()
+    before = session.observe()
+    prepared = session._prepare_execute(
+        ProjectEditRequest(
+            expected=before.editing.version,
+            operations=(ReplaceProgramSettingsEdit(settings(width=1_280)),),
+            name="Prepared settings",
+            transaction_id="tampered-settings",
+        )
+    )
+    assert isinstance(prepared, PreparedProjectCommit)
+    prepared.next_candidate._replace_program_settings(settings(width=640))
+
+    rejected = session._commit_edit(prepared)
+    after = session.observe()
+    assert rejected.status is ProjectEditStatus.REJECTED
+    assert rejected.error is not None
+    assert rejected.error.code is ProjectEditingErrorCode.TRANSACTION_FAILED
+    assert rejected.error.details["reason"] == "prepared_candidate_snapshot_mismatch"
+    assert after.state == before.state
+    assert after.semantic_snapshot == before.semantic_snapshot
+    assert after.editing == before.editing
+    undo = session.editing.undo(expected=after.editing.version)
+    assert undo.status is ProjectEditStatus.REJECTED
+    assert undo.error is not None
+    assert undo.error.code is ProjectEditingErrorCode.NOTHING_TO_UNDO
+
+
+def test_tampered_prepared_graph_candidate_is_protected_by_same_snapshot() -> None:
+    _, session = stage_session()
+    before = session.observe()
+    prepared = session._prepare_execute(
+        ProjectEditRequest(
+            expected=before.editing.version,
+            operations=(MoveClipEdit("clip-a", Time.seconds(1)),),
+            name="Prepared graph",
+            transaction_id="tampered-graph",
+        )
+    )
+    assert isinstance(prepared, PreparedProjectCommit)
+    prepared.next_candidate.edit_timeline("timeline-a").move(
+        "clip-a",
+        new_start=Time.seconds(3),
+    )
+
+    rejected = session._commit_edit(prepared)
+    after = session.observe()
+    assert rejected.status is ProjectEditStatus.REJECTED
+    assert rejected.error is not None
+    assert rejected.error.code is ProjectEditingErrorCode.TRANSACTION_FAILED
+    assert after.state == before.state
+    assert after.semantic_snapshot == before.semantic_snapshot
+    assert after.editing == before.editing
+
+
+@pytest.mark.parametrize(
+    "source_kind",
+    (
+        session_module.DocumentSourceKind.CANONICAL,
+        session_module.DocumentSourceKind.LEGACY,
+    ),
+)
+def test_clean_save_is_no_op_for_every_legally_clean_source_kind(source_kind) -> None:
+    _, session = stage_session(source_kind=source_kind)
+    before = session.observe()
+    result = session._prepare_save(operation_id="save-a")
+    after = session.observe()
+    assert isinstance(result, session_module.ProjectSessionOperationResult)
+    assert result.status is session_module.ProjectSessionOperationStatus.NO_OP
+    assert result.operation_id is None
+    assert after.state == before.state
+    assert after.semantic_snapshot == before.semantic_snapshot
+    assert after.editing == before.editing
+
+
+def test_save_success_failure_cancel_and_revision_matrix() -> None:
+    _, session = stage_session()
+    edit_settings(session)
+    dirty = session.observe()
+    project_revision = dirty.state.project_revision
+    cursor = dirty.editing.history.cursor
+
+    failed_prepared = session._prepare_save(operation_id="save-failed")
+    saving = session.observe()
+    assert isinstance(failed_prepared, session_module._PreparedSave)
+    assert saving.state.status is session_module.ProjectSessionStatus.SAVING
+    assert saving.state.session_revision == dirty.state.session_revision + 1
+    error = session_module.ProjectSessionError(
+        session_module.ProjectSessionErrorCode.PUBLICATION_PLAN_MISMATCH,
+        "publication failed before external write",
+        "save_publication",
+        "save-failed",
+        saving.state.path,
+    )
+    failed = session._complete_save(failed_prepared, error=error)
+    after_failure = session.observe()
+    assert failed.status is session_module.ProjectSessionOperationStatus.REJECTED
+    assert after_failure.state.is_dirty
+    assert after_failure.state.project_revision == project_revision
+    assert after_failure.editing.history.cursor == cursor
+    assert after_failure.state.session_revision == saving.state.session_revision + 1
+
+    cancelled_prepared = session._prepare_save(operation_id="save-cancelled")
+    assert isinstance(cancelled_prepared, session_module._PreparedSave)
+    cancelled = session._complete_save(cancelled_prepared, cancelled=True)
+    assert cancelled.status is session_module.ProjectSessionOperationStatus.CANCELLED
+    assert session.observe().state.is_dirty
+
+    successful_prepared = session._prepare_save(operation_id="save-success")
+    assert isinstance(successful_prepared, session_module._PreparedSave)
+    committed = session._complete_save(successful_prepared, succeeded=True)
+    clean = session.observe()
+    assert committed.status is session_module.ProjectSessionOperationStatus.COMMITTED
+    assert not clean.state.is_dirty
+    assert clean.state.project_revision == project_revision
+    assert clean.editing.history.cursor == cursor
+
+
+def test_second_save_is_operation_active_without_disrupting_first_save() -> None:
+    _, session = stage_session()
+    edit_settings(session)
+    first = session._prepare_save(operation_id="save-first")
+    assert isinstance(first, session_module._PreparedSave)
+    active_before = session.observe()
+
+    second = session._prepare_save(operation_id="save-second")
+    active_after = session.observe()
+    assert second.status is session_module.ProjectSessionOperationStatus.REJECTED
+    assert second.operation_id == "save-second"
+    assert second.error is not None
+    assert second.error.code is session_module.ProjectSessionErrorCode.OPERATION_ACTIVE
+    assert second.error.operation_id == "save-second"
+    assert second.observation.state == active_before.state
+    assert active_after.state == active_before.state
+    assert active_after.semantic_snapshot == active_before.semantic_snapshot
+    assert active_after.editing == active_before.editing
+    competing_close = session._prepare_close(operation_id="close-during-save")
+    assert competing_close.status is session_module.ProjectSessionOperationStatus.REJECTED
+    assert competing_close.error is not None
+    assert competing_close.error.code is session_module.ProjectSessionErrorCode.OPERATION_ACTIVE
+    assert competing_close.error.operation_id == "close-during-save"
+    assert session.observe().state == active_before.state
+
+    completed = session._complete_save(first, succeeded=True)
+    assert completed.status is session_module.ProjectSessionOperationStatus.COMMITTED
+    assert not session.observe().state.is_dirty
+
+
+def test_mismatched_save_and_close_errors_do_not_change_active_operations() -> None:
+    _, save_session = stage_session(suffix="save-error")
+    edit_settings(save_session)
+    prepared_save = save_session._prepare_save(operation_id="save-error-owner")
+    assert isinstance(prepared_save, session_module._PreparedSave)
+    save_before = save_session.observe()
+    wrong_save_error = session_module.ProjectSessionError(
+        session_module.ProjectSessionErrorCode.OPERATION_STALE,
+        "wrong Save correlation",
+        "save_commit",
+        "other-save",
+        save_before.state.path,
+    )
+    with pytest.raises(ValueError, match="Save error operation_id"):
+        save_session._complete_save(prepared_save, error=wrong_save_error)
+    assert save_session.observe().state == save_before.state
+    save_session._complete_save(prepared_save, cancelled=True)
+
+    _, close_session = stage_session(suffix="close-error")
+    prepared_close = close_session._prepare_close(
+        operation_id="close-error-owner"
+    )
+    assert isinstance(prepared_close, session_module._PreparedClose)
+    close_before = close_session.observe()
+    wrong_close_error = session_module.ProjectSessionError(
+        session_module.ProjectSessionErrorCode.OPERATION_STALE,
+        "wrong Close correlation",
+        "close_commit",
+        "other-close",
+        close_before.state.path,
+    )
+    with pytest.raises(ValueError, match="Close error operation_id"):
+        close_session._cancel_close(prepared_close, error=wrong_close_error)
+    assert close_session.observe().state == close_before.state
+    close_session._cancel_close(prepared_close)
+
+
+def test_save_state_replacement_makes_prepared_edit_stale() -> None:
+    _, session = stage_session()
+    edit_settings(session, width=1_600)
+    request = ProjectEditRequest(
+        expected=session.editing.observe().version,
+        operations=(ReplaceProgramSettingsEdit(settings(width=1_280)),),
+        name="Prepared edit",
+        transaction_id="prepared-edit",
+    )
+    prepared_edit = session._prepare_execute(request)
+    assert isinstance(prepared_edit, PreparedProjectCommit)
+    prepared_save = session._prepare_save(operation_id="save-a")
+    assert isinstance(prepared_save, session_module._PreparedSave)
+    stale = session._commit_edit(prepared_edit)
+    assert stale.status is ProjectEditStatus.REJECTED
+    assert stale.error is not None
+    assert stale.error.code is ProjectEditingErrorCode.PROJECT_STALE
+    session._complete_save(prepared_save, cancelled=True)
+
+
+def test_save_during_edit_prepare_wins_final_exact_state_guard(monkeypatch) -> None:
+    _, session = stage_session()
+    edit_settings(session, width=1_280)
+    original_prepare = session_module.prepare_project_execute
+    holder = {}
+
+    def prepare_while_saving(**kwargs):
+        result = original_prepare(**kwargs)
+        holder["save"] = session._prepare_save(operation_id="save-race")
+        return result
+
+    monkeypatch.setattr(session_module, "prepare_project_execute", prepare_while_saving)
+    result = session.editing.execute(
+        ProjectEditRequest(
+            expected=session.editing.observe().version,
+            operations=(ReplaceProgramSettingsEdit(settings(width=960)),),
+            name="Racing edit",
+        )
+    )
+    assert result.status is ProjectEditStatus.REJECTED
+    assert result.error is not None
+    assert result.error.code is ProjectEditingErrorCode.PROJECT_STALE
+    prepared_save = holder["save"]
+    assert isinstance(prepared_save, session_module._PreparedSave)
+    session._complete_save(prepared_save, cancelled=True)
+
+
+def test_published_save_correlation_mismatch_is_an_invariant_not_ordinary_rejection() -> None:
+    _, session = stage_session()
+    edit_settings(session)
+    prepared = session._prepare_save(operation_id="save-a")
+    assert isinstance(prepared, session_module._PreparedSave)
+    session._complete_save(prepared, cancelled=True)
+    with pytest.raises(RuntimeError, match="published Save"):
+        session._complete_save(prepared, succeeded=True)
+
+
+def test_equivalent_detailed_error_does_not_falsely_advance_session_revision() -> None:
+    _, session = stage_session(
+        source_kind=session_module.DocumentSourceKind.LEGACY,
+    )
+    edit_settings(session)
+    first = session._prepare_save(operation_id="save-a")
+    first_revision = session.observe().state.session_revision
+    second = session._prepare_save(operation_id="save-a")
+    assert first.status is session_module.ProjectSessionOperationStatus.REJECTED
+    assert second.status is session_module.ProjectSessionOperationStatus.REJECTED
+    assert session.observe().state.session_revision == first_revision
+
+
+def test_close_terminal_observation_and_old_facade_are_stable_and_stale() -> None:
+    _, session = stage_session()
+    facade = session.editing
+    before = facade.observe()
+    prepared = session._prepare_close(operation_id="close-a")
+    assert isinstance(prepared, session_module._PreparedClose)
+    session._begin_close(prepared)
+    terminal = session._commit_close(operation_id="close-a")
+    observation = terminal.observation
+    assert observation.state.status is session_module.ProjectSessionStatus.CLOSED
+    assert observation.project is None
+    assert observation.semantic_snapshot is None
+    assert facade.observe() is observation.editing
+    assert facade.observe() == before
+
+    rejected = facade.execute(
+        ProjectEditRequest(
+            expected=before.version,
+            operations=(ReplaceProgramSettingsEdit(settings(width=640)),),
+            name="Late edit",
+        )
+    )
+    assert rejected.status is ProjectEditStatus.REJECTED
+    assert rejected.error is not None
+    assert rejected.error.code is ProjectEditingErrorCode.SESSION_STALE
+    assert rejected.observation is observation.editing
+    for replay in (
+        facade.undo(expected=before.version),
+        facade.redo(expected=before.version),
+    ):
+        assert replay.status is ProjectEditStatus.REJECTED
+        assert replay.error is not None
+        assert replay.error.code is ProjectEditingErrorCode.SESSION_STALE
+        assert replay.observation is observation.editing
+
+
+def test_close_cancel_returns_ready_without_terminalizing_facade() -> None:
+    _, session = stage_session()
+    facade = session.editing
+    before = session.observe()
+    prepared = session._prepare_close(operation_id="close-cancel")
+    assert isinstance(prepared, session_module._PreparedClose)
+    cancelled = session._cancel_close(prepared)
+    after = session.observe()
+    assert cancelled.status is session_module.ProjectSessionOperationStatus.CANCELLED
+    assert after.state.status is session_module.ProjectSessionStatus.READY
+    assert after.state.project_revision == before.state.project_revision
+    assert after.state.session_revision == before.state.session_revision + 2
+    assert session.editing is facade
+    assert facade.observe() == after.editing
+
+
+def test_second_close_is_operation_active_without_disrupting_first_close() -> None:
+    _, session = stage_session()
+    first = session._prepare_close(operation_id="close-first")
+    assert isinstance(first, session_module._PreparedClose)
+    active_before = session.observe()
+
+    second = session._prepare_close(operation_id="close-second")
+    active_after = session.observe()
+    assert second.status is session_module.ProjectSessionOperationStatus.REJECTED
+    assert second.operation_id == "close-second"
+    assert second.error is not None
+    assert second.error.code is session_module.ProjectSessionErrorCode.OPERATION_ACTIVE
+    assert second.error.operation_id == "close-second"
+    assert second.observation.state == active_before.state
+    assert active_after.state == active_before.state
+    assert active_after.semantic_snapshot == active_before.semantic_snapshot
+    assert active_after.editing == active_before.editing
+    competing_save = session._prepare_save(operation_id="save-during-close")
+    assert competing_save.status is session_module.ProjectSessionOperationStatus.REJECTED
+    assert competing_save.error is not None
+    assert competing_save.error.code is session_module.ProjectSessionErrorCode.OPERATION_ACTIVE
+    assert competing_save.error.operation_id == "save-during-close"
+    assert session.observe().state == active_before.state
+
+    begun = session._begin_close(first)
+    assert begun.status is session_module.ProjectSessionOperationStatus.COMMITTED
+    completed = session._commit_close(operation_id="close-first")
+    assert completed.status is session_module.ProjectSessionOperationStatus.COMMITTED
+    assert completed.observation.state.status is session_module.ProjectSessionStatus.CLOSED
+
+
+def test_cross_session_stale_operations_do_not_disrupt_active_save_or_close() -> None:
+    _, save_owner = stage_session(suffix="save-owner")
+    _, other_save = stage_session(suffix="other-save")
+    edit_settings(save_owner, width=1_280)
+    edit_settings(other_save, width=960)
+    foreign_save = other_save._prepare_save(operation_id="foreign-save")
+    active_save = save_owner._prepare_save(operation_id="active-save")
+    assert isinstance(foreign_save, session_module._PreparedSave)
+    assert isinstance(active_save, session_module._PreparedSave)
+    save_before = save_owner.observe()
+
+    stale_save = save_owner._complete_save(foreign_save, cancelled=True)
+    assert stale_save.status is session_module.ProjectSessionOperationStatus.REJECTED
+    assert stale_save.error is not None
+    assert stale_save.error.code is session_module.ProjectSessionErrorCode.OPERATION_STALE
+    assert stale_save.error.operation_id == foreign_save.operation_id
+    assert save_owner.observe().state == save_before.state
+    assert save_owner._complete_save(
+        active_save,
+        succeeded=True,
+    ).status is session_module.ProjectSessionOperationStatus.COMMITTED
+    other_save._complete_save(foreign_save, cancelled=True)
+
+    _, close_owner = stage_session(suffix="close-owner")
+    _, other_close = stage_session(suffix="other-close")
+    foreign_close = other_close._prepare_close(operation_id="foreign-close")
+    active_close = close_owner._prepare_close(operation_id="active-close")
+    assert isinstance(foreign_close, session_module._PreparedClose)
+    assert isinstance(active_close, session_module._PreparedClose)
+    close_before = close_owner.observe()
+
+    stale_close = close_owner._begin_close(foreign_close)
+    assert stale_close.status is session_module.ProjectSessionOperationStatus.REJECTED
+    assert stale_close.error is not None
+    assert stale_close.error.code is session_module.ProjectSessionErrorCode.OPERATION_STALE
+    assert stale_close.error.operation_id == foreign_close.operation_id
+    assert close_owner.observe().state == close_before.state
+    close_owner._begin_close(active_close)
+    assert close_owner._commit_close(
+        operation_id="active-close"
+    ).status is session_module.ProjectSessionOperationStatus.COMMITTED
+    other_close._cancel_close(foreign_close)
+
+
+def test_staged_discard_is_terminal_and_idempotent() -> None:
+    project = make_project()
+    snapshot = create_project_semantic_snapshot(project)
+    staged = session_module._stage_project_session(
+        session_module._StageProjectSessionRequest(
+            "stage-discard",
+            "session-discard",
+            project,
+            snapshot,
+            session_module.DocumentSourceKind.CANONICAL,
+            "movix.project.v0.3",
+            Path("E:/projects/discard.movix"),
+            snapshot,
+        )
+    )
+    facade = staged.session.editing
+    staged.discard(operation_id="stage-discard")
+    staged.discard(operation_id="stage-discard")
+    with pytest.raises(RuntimeError):
+        _ = staged.session
+    assert facade.observe().version.session_id == "session-discard"
+    with pytest.raises(RuntimeError):
+        staged._consume_for_workspace_commit(operation_id="stage-discard")
+
+
+def test_two_sessions_are_fully_isolated_and_never_redirect_correlation() -> None:
+    _, first = stage_session(suffix="a")
+    _, second = stage_session(suffix="b")
+    second_before = second.observe()
+    assert first.editing is not second.editing
+
+    edit_settings(first, width=1_280)
+    prepared_save = first._prepare_save(operation_id="save-a")
+    assert isinstance(prepared_save, session_module._PreparedSave)
+    first._complete_save(prepared_save, succeeded=True)
+    prepared_close = first._prepare_close(operation_id="close-a")
+    assert isinstance(prepared_close, session_module._PreparedClose)
+    first._begin_close(prepared_close)
+    first._commit_close(operation_id="close-a")
+    second_after_first_closed = second.observe()
+    assert second_after_first_closed.state == second_before.state
+    assert second_after_first_closed.semantic_snapshot == second_before.semantic_snapshot
+    assert second_after_first_closed.editing == second_before.editing
+
+    cross = second.editing.execute(
+        ProjectEditRequest(
+            expected=first.editing.observe().version,
+            operations=(ReplaceProgramSettingsEdit(settings(width=800)),),
+            name="Cross-session edit",
+        )
+    )
+    assert cross.status is ProjectEditStatus.REJECTED
+    assert cross.error is not None
+    assert cross.error.code is ProjectEditingErrorCode.SESSION_STALE
+    second_after_cross = second.observe()
+    assert second_after_cross.state == second_before.state
+    assert second_after_cross.semantic_snapshot == second_before.semantic_snapshot
+    assert second_after_cross.editing == second_before.editing
+
+
+def test_private_owner_contains_no_legacy_document_or_timeline_session() -> None:
+    _, session = stage_session()
+    source = inspect.getsource(session_module)
+    assert "LegacyV02SequenceProgramCandidate" not in source
+    assert "DocumentSession(" not in source
+    assert "TimelineEditSession(" not in source
+    assert "workspace_commands" not in source
+    assert not hasattr(session, "__dict__")
+
+
+def test_snapshot_algorithm_and_public_surface_remain_single_and_unchanged() -> None:
+    root = Path(__file__).parents[2]
+    editing_source = (root / "src/movix/editing").glob("*.py")
+    text = "\n".join(path.read_text(encoding="utf-8") for path in editing_source)
+    assert "def project_semantic_snapshot" not in text
+    assert "class ProjectSemanticSnapshot" not in text
+    assert not (root / "src/movix/editing/_project_semantics.py").exists()
+    assert len(core.__all__) == len(set(core.__all__)) == 40
+    assert len(editing.__all__) == len(set(editing.__all__)) == 21
+    assert len(app.__all__) == len(set(app.__all__)) == 105
+    for name in (
+        "ProjectSession",
+        "ProjectSessionState",
+        "ProjectSessionObservation",
+        "ProjectSessionOperationResult",
+    ):
+        assert name not in app.__all__
+        assert not hasattr(app, name)
+    assert core.PROJECT_JSON_SCHEMA == "movix.project.v0.2"

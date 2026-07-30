@@ -61,7 +61,7 @@ v0.1–v0.11已经完成；v0.12只完成了大量平台无关和私有foundatio
 
 `AUTH-PJM-D1-001`已形成[Project JSON v0.3与Legacy Migration Contract](formats/PROJECT_JSON_V0_3.md)。`REVIEW-PJM-D1-001`至`REVIEW-PJM-D1-004`均裁决为**Changes Required**；返修把单Sequence/单graph、ProgramSettings和legacy迁移政策同步回Product真实来源后，设计已由`REVIEW-PJM-D1-005`接受。`AUTH-PJM-I1-001`现已由`REVIEW-PJM-I1-002`接受，完成private target Project、无rate Timeline/Editor、v0.3 reader/writer、显式legacy migration与Core semantic snapshot foundation；当前writer、reader、公开Project/Timeline/TimelineEditor和app/editing snapshot产品事实仍完全不变。
 
-`AUTH-PS-D1-001`现已在[Workspace Lifecycle / Command Delegation §12.5](app/WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md#125-projectsession-lifecycle边界auth-ps-d1-001)形成ProjectSession / Workspace lifecycle边界设计，并已由`REVIEW-PS-D1-003`接受。最终设计包括New显式`sequence_name/timeline_name`、Close `DECISION_REQUIRED/CHILD_TERMINAL`两类PENDING结果、无全局Workspace revision的origin-bound continuation，以及已通过的prepared publication、revision与clean Save NO_OP规则。该接受仍不是当前实现、公共API或PS-I1授权。
+`AUTH-PS-D1-001`现已在[Workspace Lifecycle / Command Delegation §12.5](app/WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md#125-projectsession-lifecycle边界auth-ps-d1-001)形成ProjectSession / Workspace lifecycle边界设计，并已由`REVIEW-PS-D1-003`接受。`AUTH-PS-I1-001`已按该设计完成private `movix.app.project_session` owner、target Project/Core snapshot装配、stable editing façade、统一commit gate及纯内存Save/Close seam；`REVIEW-PS-I1-001`指出的prepared candidate相关性、active operation非扰动和来源矩阵三项阻塞已封闭，并已由`REVIEW-PS-I1-002`接受。它仍不是公共API、Workspace实现或产品能力。
 
 ## 4. 已接受目标架构与当前差距
 
@@ -98,7 +98,7 @@ M1–M3与H1–H3私有foundation已经分别通过战略审核，但都不是�
 
 ## 5. 当前下一战略门
 
-`AUTH-PS-D1-001`已由`REVIEW-PS-D1-003`接受。当前下一门是决定是否另行授权`PS-I1`：白话目标是在内存里真正建立“每个标签一个ProjectSession”，让它统一管理Project、编辑历史、保存基线和dirty状态。直接相关PRD为`WP-SC-002/006/007/008/009/018`、`TE-REQ-070–075`与`TE-SC-016`。设计接受本身不授权任何Python、测试、storage、Workspace、Qt或产品接线。
+`AUTH-PS-I1-001`已完成`REVIEW-PS-I1-001`三项阻塞返修，并由`REVIEW-PS-I1-002`接受。白话结果是：私有测试路径现在能建立“每个标签一个ProjectSession”，由它统一管理target Project、Project-wide history、Core semantic snapshot、保存基线、dirty与revision；prepared candidate篡改、竞争Save/Close及非法source/baseline组合已有拒绝且不破坏owner真相的证据。直接相关PRD为`WP-SC-002/006/007/008/009/018`、`TE-REQ-070–075`与`TE-SC-016`。`NPE-P1`仍须另行授权；本批没有授权storage、Workspace、Router、Qt或产品接线。
 
 `AUTH-NPE-I1-001`已由`REVIEW-NPE-I1-004`接受。接受基线为`ace415e`，其中NPE私有实现主体由`2f46772`引入；它只包括owner-module-only DTO/enum/Protocol、无独立状态的bound façade、typed intent到H2 transaction的私有映射，以及纯Python测试。该接受不表示以下事项完成或获得授权：
 
@@ -112,7 +112,7 @@ M1–M3与H1–H3私有foundation已经分别通过战略审核，但都不是�
 
 `AUTH-PJM-I1-001`已由`REVIEW-PJM-I1-002`接受。此前`REVIEW-PJM-I1-001`指出无效目标Project保存时不得先改变已有目标文件；已接受返修让v0.3 writer在打开路径前完成Project校验和完整payload序列化，并以旧文件bytes不变的回归测试覆盖。其余实现仍只位于`movix.core` private owner module及定向纯Core测试：目标Project恰有一个Sequence和一个排他graph，`_TargetTimeline`没有rate入口，`_TargetTimelineEditor`每次从exact Project的ProgramSettings读取rate；v0.3 reader、零/单/多Timeline legacy矩阵、typed错误和完整semantic snapshot均已有实现证据。M1允许额外graph的过期断言已收紧为exactly one graph。
 
-该完成仍不是公共或产品切换：公开Project仍是plural timelines/main selector与Timeline edit-rate形状，当前schema/writer仍为v0.2，editing/app仍保留各自旧snapshot产品路径。PS-I1的设计前置已经满足，但仍须另行明确授权；获授权后也只允许显式private目标装配及删除editing第二snapshot算法。NPE-P1还须等待PS-I1审核接受。最终必须由NPE-CUT同批替换公共Project/schema/writer/Compiler/app、删除旧产品路线与过期断言，不得建立selector、fallback或长期双路线。PS-I1、NPE-P1、NPE-CUT、Program Semantic Evaluation及consumer/runtime迁移均未授权。
+该完成仍不是公共或产品切换：公开Project仍是plural timelines/main selector与Timeline edit-rate形状，当前schema/writer仍为v0.2，app当前公开`ProjectSnapshot`仍服务legacy产品路径。PS-I1已删除editing第二snapshot算法并让private history/session直接消费Core唯一v0.3 snapshot；新owner只可由测试显式装配，未接任何产品入口。NPE-P1还须等待PS-I1审核接受。最终必须由NPE-CUT同批替换公共Project/schema/writer/Compiler/app、删除旧产品路线与过期断言，不得建立selector、fallback或长期双路线。NPE-P1、NPE-CUT、Program Semantic Evaluation及consumer/runtime迁移均未授权。
 
 ## 6. 依赖与数据结构导航
 

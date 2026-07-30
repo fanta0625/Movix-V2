@@ -7,9 +7,11 @@ from math import isfinite
 from typing import TypeAlias, TypeVar
 
 from movix.core import EntityId
-from movix.core._legacy_v02_materialization import (
-    LegacyV02SequenceProgramCandidate,
+from movix.core._project_semantic_snapshot import (
+    ProjectSemanticSnapshot,
+    create_project_semantic_snapshot,
 )
+from movix.core._target_project import _TargetProject
 from movix.core._sequence_program import ProgramSettings
 from movix.core._validation import validate_entity_id
 
@@ -558,7 +560,8 @@ class PreparedProjectCommit:
     expected_project_revision: int
     prepare_id: EntityId
     transaction_id: EntityId
-    next_candidate: LegacyV02SequenceProgramCandidate
+    next_candidate: _TargetProject
+    next_candidate_snapshot: ProjectSemanticSnapshot
     next_project_revision: int
     next_history: ProjectHistoryState
 
@@ -572,12 +575,18 @@ class PreparedProjectCommit:
         )
         prepare_id = validate_entity_id(self.prepare_id)
         transaction_id = validate_entity_id(self.transaction_id)
-        if not isinstance(
-            self.next_candidate,
-            LegacyV02SequenceProgramCandidate,
-        ):
+        if not isinstance(self.next_candidate, _TargetProject):
+            raise TypeError("next_candidate must be a target Project")
+        if not isinstance(self.next_candidate_snapshot, ProjectSemanticSnapshot):
             raise TypeError(
-                "next_candidate must be a LegacyV02SequenceProgramCandidate"
+                "next_candidate_snapshot must be a Core ProjectSemanticSnapshot"
+            )
+        if (
+            create_project_semantic_snapshot(self.next_candidate)
+            != self.next_candidate_snapshot
+        ):
+            raise ValueError(
+                "next_candidate_snapshot must match the prepared target Project"
             )
         expected_revision = _require_non_negative_int(
             self.expected_project_revision,
@@ -598,14 +607,13 @@ class PreparedProjectCommit:
         ):
             raise ValueError("Prepared history must match exact commit correlation")
         if (
-            self.next_candidate.project_id != project_id
-            or self.next_candidate.project.id != project_id
-            or self.next_candidate.sequence_id != sequence_id
+            self.next_candidate.id != project_id
+            or self.next_candidate.sequence.id != sequence_id
         ):
             raise ValueError("Prepared candidate must match exact commit correlation")
         if (
             graph_id is not None
-            and self.next_candidate.timeline_id != graph_id
+            and self.next_candidate.timeline.id != graph_id
         ):
             raise ValueError("Prepared candidate graph must match commit correlation")
 

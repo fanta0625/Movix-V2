@@ -13,17 +13,14 @@ from movix.core import (
     CoreError,
     ErrorCode,
     FrameRate,
-    Project,
     Time,
     TimeRange,
     TrackKind,
     VideoStream,
 )
-from movix.core._legacy_v02_materialization import (
-    LegacyV02SequenceProgramCandidate,
-    materialize_legacy_v02_sequence_program_candidate,
-)
 from movix.core._sequence_program import ProgramCanvas, ProgramSettings
+from movix.core._project_semantic_snapshot import create_project_semantic_snapshot
+from movix.core._target_project import _TargetProject
 from movix.editing._project_history import (
     PreparedProjectCommit,
     ProgramSettingsChange,
@@ -66,11 +63,16 @@ def make_candidate(
     *,
     text_start: Time = Time.zero(),
     text_duration: Time = Time.seconds(1),
-) -> LegacyV02SequenceProgramCandidate:
+) -> _TargetProject:
     rate = FrameRate(25, 1)
-    project = Project.create(
+    project = _TargetProject.create(
         name="Candidate",
+        sequence_name="Program",
+        timeline_name="Program Graph",
+        program_settings=settings(),
         project_id="project-1",
+        sequence_id="sequence-1",
+        timeline_id="timeline-1",
         metadata={"movix.project": {"labels": ["candidate"]}},
     )
     project.add_asset(
@@ -93,12 +95,7 @@ def make_candidate(
         ),
         metadata={"movix.asset": {"labels": ["camera"]}},
     )
-    timeline = project.create_timeline(
-        timeline_id="timeline-1",
-        name="Program Graph",
-        edit_rate=rate,
-        metadata={"movix.timeline": {"labels": ["program"]}},
-    )
+    timeline = project.timeline
     editor = project.edit_timeline(timeline.id)
     video_track = editor.add_track(
         track_id="track-v1",
@@ -141,14 +138,7 @@ def make_candidate(
         clip_id="clip-text",
         metadata={"movix.clip": {"kind": "text"}},
     )
-    project.set_main_timeline(timeline.id)
-    return materialize_legacy_v02_sequence_program_candidate(
-        legacy_project=project,
-        sequence_id="sequence-1",
-        sequence_name="Program",
-        timeline_id="timeline-1",
-        program_settings=settings(),
-    )
+    return project
 
 
 def make_history(
@@ -168,8 +158,8 @@ def make_history(
     )
 
 
-def placed(candidate: LegacyV02SequenceProgramCandidate, clip_id: str) -> PlacedClipSnapshot:
-    timeline = candidate.project.get_timeline(candidate.timeline_id)
+def placed(candidate: _TargetProject, clip_id: str) -> PlacedClipSnapshot:
+    timeline = candidate.timeline
     for track in timeline.tracks:
         for item in track.items:
             if item.id == clip_id:
@@ -178,10 +168,10 @@ def placed(candidate: LegacyV02SequenceProgramCandidate, clip_id: str) -> Placed
 
 
 def link_snapshot(
-    candidate: LegacyV02SequenceProgramCandidate,
+    candidate: _TargetProject,
     link_id: str = "link-1",
 ) -> AVClipLinkSnapshot:
-    link = candidate.project.get_timeline(candidate.timeline_id).get_av_clip_link(link_id)
+    link = candidate.timeline.get_av_clip_link(link_id)
     return AVClipLinkSnapshot.from_link(link)
 
 
@@ -196,7 +186,7 @@ def moved(placed_clip: PlacedClipSnapshot, start: Time) -> PlacedClipSnapshot:
 
 
 def timeline_change(
-    candidate: LegacyV02SequenceProgramCandidate,
+    candidate: _TargetProject,
     *,
     clip_id: str = "clip-text",
     new_start: Time = Time.seconds(1),
@@ -204,18 +194,18 @@ def timeline_change(
     before = placed(candidate, clip_id)
     return TimelineGraphChange(
         before=TimelineGraphParticipantState(
-            timeline_id=candidate.timeline_id,
+            timeline_id=candidate.timeline.id,
             clips=(before,),
         ),
         after=TimelineGraphParticipantState(
-            timeline_id=candidate.timeline_id,
+            timeline_id=candidate.timeline.id,
             clips=(moved(before, new_start),),
         ),
     )
 
 
 def linked_move_change(
-    candidate: LegacyV02SequenceProgramCandidate,
+    candidate: _TargetProject,
     *,
     new_start: Time,
 ) -> TimelineGraphChange:
@@ -224,12 +214,12 @@ def linked_move_change(
     link = link_snapshot(candidate)
     return TimelineGraphChange(
         before=TimelineGraphParticipantState(
-            timeline_id=candidate.timeline_id,
+            timeline_id=candidate.timeline.id,
             clips=(video, audio),
             links=(link,),
         ),
         after=TimelineGraphParticipantState(
-            timeline_id=candidate.timeline_id,
+            timeline_id=candidate.timeline.id,
             clips=(moved(video, new_start), moved(audio, new_start)),
             links=(link,),
         ),
@@ -269,22 +259,12 @@ def transaction(
     )
 
 
-def candidate_semantics(candidate: LegacyV02SequenceProgramCandidate) -> tuple[object, ...]:
-    project = candidate.project
-    return (
-        project.id,
-        project.name,
-        dict(project.metadata),
-        project.assets,
-        project.timelines,
-        project.main_timeline_id,
-        candidate.model,
-        candidate.program_settings,
-    )
+def candidate_semantics(candidate: _TargetProject) -> bytes:
+    return create_project_semantic_snapshot(candidate).normalized_bytes
 
 
 def execute(
-    candidate: LegacyV02SequenceProgramCandidate,
+    candidate: _TargetProject,
     history: ProjectHistoryState,
     revision: int,
     change_values: tuple[object, ...],
@@ -324,7 +304,7 @@ def test_execute_timeline_prepares_one_entry_revision_and_isolated_candidate() -
     candidate = make_candidate()
     history = make_history()
     before_semantics = candidate_semantics(candidate)
-    before_ownership = (candidate.project.assets, candidate.project.timelines)
+    before_ownership = (candidate.assets, candidate.timeline)
     change = timeline_change(candidate, new_start=Time.seconds(2))
 
     result = execute(candidate, history, 0, (change,))
@@ -338,16 +318,13 @@ def test_execute_timeline_prepares_one_entry_revision_and_isolated_candidate() -
     assert result.next_history.entries[0].committed_to_revision == 1
     assert placed(result.next_candidate, "clip-text").clip.timeline_range.start == Time.seconds(2)
     assert candidate_semantics(candidate) == before_semantics
-    assert candidate.project.assets is before_ownership[0]
-    assert candidate.project.timelines is before_ownership[1]
-    assert result.next_candidate.project is not candidate.project
-    assert result.next_candidate.project.assets is not candidate.project.assets
-    assert result.next_candidate.project.timelines is not candidate.project.timelines
-    assert result.next_candidate.project.get_timeline("timeline-1") is not (
-        candidate.project.get_timeline("timeline-1")
-    )
-    source_asset = candidate.project.get_asset("asset-1")
-    result_asset = result.next_candidate.project.get_asset("asset-1")
+    assert candidate.assets is before_ownership[0]
+    assert candidate.timeline is before_ownership[1]
+    assert result.next_candidate is not candidate
+    assert result.next_candidate.assets is not candidate.assets
+    assert result.next_candidate.timeline is not candidate.timeline
+    source_asset = candidate.get_asset("asset-1")
+    result_asset = result.next_candidate.get_asset("asset-1")
     assert result_asset is not source_asset
     assert result_asset.streams is not source_asset.streams
     assert all(
@@ -358,8 +335,8 @@ def test_execute_timeline_prepares_one_entry_revision_and_isolated_candidate() -
             strict=True,
         )
     )
-    source_timeline = candidate.project.get_timeline("timeline-1")
-    result_timeline = result.next_candidate.project.get_timeline("timeline-1")
+    source_timeline = candidate.timeline
+    result_timeline = result.next_candidate.timeline
     assert result_timeline.tracks is not source_timeline.tracks
     assert result_timeline.av_clip_links is not source_timeline.av_clip_links
     for result_track, source_track in zip(
@@ -393,22 +370,22 @@ def test_execute_canvas_consumes_m3_and_empty_or_duplicate_settings_are_no_op() 
         candidate,
         history,
         0,
-        (ProgramSettingsChange("sequence-1", candidate.program_settings, replacement),),
+        (ProgramSettingsChange("sequence-1", candidate.sequence.program_settings, replacement),),
     )
 
     assert isinstance(prepared, PreparedProjectCommit)
     assert prepared.graph_id is None
-    assert prepared.next_candidate.program_settings == replacement
-    assert prepared.next_candidate.project.get_timeline("timeline-1").edit_rate == FrameRate(25, 1)
-    assert candidate.program_settings == settings()
+    assert prepared.next_candidate.sequence.program_settings == replacement
+    assert not hasattr(prepared.next_candidate.timeline, "edit_rate")
+    assert candidate.sequence.program_settings == settings()
 
     for changes in (
         (),
         (
             ProgramSettingsChange(
                 "sequence-1",
-                candidate.program_settings,
-                candidate.program_settings,
+                candidate.sequence.program_settings,
+                candidate.sequence.program_settings,
             ),
         ),
     ):
@@ -425,7 +402,7 @@ def test_composite_uses_application_order_and_undo_redo_use_strict_inverse_order
     graph_change = timeline_change(candidate, new_start=Time.zero())
     rate_change = ProgramSettingsChange(
         "sequence-1",
-        candidate.program_settings,
+        candidate.sequence.program_settings,
         settings(FrameRate(30, 1)),
     )
     change_set = ProjectChangeSet((graph_change, rate_change))
@@ -436,7 +413,7 @@ def test_composite_uses_application_order_and_undo_redo_use_strict_inverse_order
 
     assert isinstance(prepared, PreparedProjectCommit)
     assert len(prepared.next_history.entries) == 1
-    assert prepared.next_candidate.program_settings.edit_rate == FrameRate(30, 1)
+    assert prepared.next_candidate.sequence.program_settings.edit_rate == FrameRate(30, 1)
     assert placed(prepared.next_candidate, "clip-text").clip.timeline_range.start == Time.zero()
 
     undone = prepare_project_undo(
@@ -451,7 +428,7 @@ def test_composite_uses_application_order_and_undo_redo_use_strict_inverse_order
     assert undone.next_history.entries == prepared.next_history.entries
     assert undone.next_history.cursor == 0
     assert undone.next_project_revision == 2
-    assert undone.next_candidate.program_settings.edit_rate == FrameRate(25, 1)
+    assert undone.next_candidate.sequence.program_settings.edit_rate == FrameRate(25, 1)
     assert placed(undone.next_candidate, "clip-text").clip.timeline_range.start == Time(1, 25)
 
     redone = prepare_project_redo(
@@ -466,7 +443,7 @@ def test_composite_uses_application_order_and_undo_redo_use_strict_inverse_order
     assert redone.next_history.entries == prepared.next_history.entries
     assert redone.next_history.cursor == 1
     assert redone.next_project_revision == 3
-    assert redone.next_candidate.program_settings.edit_rate == FrameRate(30, 1)
+    assert redone.next_candidate.sequence.program_settings.edit_rate == FrameRate(30, 1)
     assert placed(redone.next_candidate, "clip-text").clip.timeline_range.start == Time.zero()
 
 
@@ -515,7 +492,7 @@ def test_interleaved_timeline_canvas_timeline_rate_history_is_one_linear_sequenc
     candidate, history, revision = third.next_candidate, third.next_history, 3
     rate = ProgramSettingsChange(
         "sequence-1",
-        candidate.program_settings,
+        candidate.sequence.program_settings,
         settings(FrameRate(50, 1), width=1_280),
     )
     fourth = execute(
@@ -641,7 +618,7 @@ def test_linked_av_change_succeeds_and_incomplete_companion_or_wrong_state_is_at
 
     prepared = execute(candidate, history, 0, (linked,))
     assert isinstance(prepared, PreparedProjectCommit)
-    timeline = prepared.next_candidate.project.get_timeline("timeline-1")
+    timeline = prepared.next_candidate.timeline
     assert timeline.get_item("clip-video").timeline_range.start == Time.seconds(8)
     assert timeline.get_item("clip-audio").timeline_range.start == Time.seconds(8)
     assert timeline.get_av_clip_link("link-1").video_clip_id == "clip-video"
@@ -746,7 +723,12 @@ def test_execute_rejects_each_exact_correlation_mismatch(
     elif kind == "sequence":
         kwargs["sequence_id"] = "other-sequence"
     elif kind == "graph":
-        candidate = replace(candidate, timeline_id="other-graph")
+        kwargs["graph_id"] = "other-graph"
+        change = replace(
+            change,
+            before=replace(change.before, timeline_id="other-graph"),
+            after=replace(change.after, timeline_id="other-graph"),
+        )
     elif kind == "revision":
         project_revision = 1
     tx = transaction((change,), **kwargs)  # type: ignore[arg-type]
@@ -764,7 +746,7 @@ def test_execute_rejects_each_exact_correlation_mismatch(
 
     assert_rejected(result, expected_code)
     assert history == make_history()
-    assert candidate.project.get_timeline("timeline-1").get_item(
+    assert candidate.timeline.get_item(
         "clip-text"
     ).timeline_range.start == Time.zero()
 
@@ -819,8 +801,8 @@ def test_history_conflict_detects_wrong_after_for_undo_and_wrong_before_for_redo
         (timeline_change(candidate, new_start=Time.seconds(1)),),
     )
     assert isinstance(prepared, PreparedProjectCommit)
-    tampered = engine._clone_candidate(prepared.next_candidate)
-    tampered.project.edit_timeline("timeline-1").move(
+    tampered = engine.clone_target_project(prepared.next_candidate)
+    tampered.edit_timeline("timeline-1").move(
         "clip-text",
         new_start=Time.seconds(2),
     )
@@ -843,8 +825,8 @@ def test_history_conflict_detects_wrong_after_for_undo_and_wrong_before_for_redo
         prepare_id="prepare-undo-ok",
     )
     assert isinstance(undone, PreparedProjectCommit)
-    tampered_before = engine._clone_candidate(undone.next_candidate)
-    tampered_before.project.edit_timeline("timeline-1").move(
+    tampered_before = engine.clone_target_project(undone.next_candidate)
+    tampered_before.edit_timeline("timeline-1").move(
         "clip-text",
         new_start=Time.seconds(3),
     )
@@ -913,20 +895,20 @@ def test_final_core_failure_for_each_operation_returns_structured_error_and_no_i
         candidate, history, revision = undone.next_candidate, undone.next_history, 2
     before_candidate = candidate_semantics(candidate)
     before_candidate_ownership = (
-        candidate.project.assets,
-        candidate.project.timelines,
-        candidate.project.get_timeline("timeline-1").tracks,
-        candidate.project.get_timeline("timeline-1").av_clip_links,
+        candidate.assets,
+        candidate.timeline,
+        candidate.timeline.tracks,
+        candidate.timeline.av_clip_links,
     )
     before_history = history
-    original_validate = engine._validate_complete_candidate
+    original_validate = _TargetProject.validate
     calls = 0
 
-    def fail_final(project: Project, model: object) -> None:
+    def fail_final(project: _TargetProject) -> None:
         nonlocal calls
         calls += 1
         if calls == 1:
-            original_validate(project, model)  # type: ignore[arg-type]
+            original_validate(project)
             return
         raise CoreError(
             ErrorCode.INVALID_PROJECT,
@@ -936,7 +918,7 @@ def test_final_core_failure_for_each_operation_returns_structured_error_and_no_i
             details={"reason": "injected_model_failure", "phase": operation},
         )
 
-    monkeypatch.setattr(engine, "_validate_complete_candidate", fail_final)
+    monkeypatch.setattr(_TargetProject, "validate", fail_final)
     if operation == "execute":
         result = execute(candidate, history, revision, (timeline_change(candidate),))
     elif operation == "undo":
@@ -963,13 +945,14 @@ def test_final_core_failure_for_each_operation_returns_structured_error_and_no_i
     assert details["reason"] == "injected_model_failure"
     assert details["entity_id"] == "project-1"
     assert details["path"] == "project"
+    monkeypatch.setattr(_TargetProject, "validate", original_validate)
     assert candidate_semantics(candidate) == before_candidate
-    assert candidate.project.assets is before_candidate_ownership[0]
-    assert candidate.project.timelines is before_candidate_ownership[1]
-    assert candidate.project.get_timeline("timeline-1").tracks is (
+    assert candidate.assets is before_candidate_ownership[0]
+    assert candidate.timeline is before_candidate_ownership[1]
+    assert candidate.timeline.tracks is (
         before_candidate_ownership[2]
     )
-    assert candidate.project.get_timeline("timeline-1").av_clip_links is (
+    assert candidate.timeline.av_clip_links is (
         before_candidate_ownership[3]
     )
     assert history is before_history
@@ -984,7 +967,7 @@ def test_engine_does_not_use_project_json_and_private_names_stay_private(
         raise AssertionError("Project JSON entry points must not be used")
 
     for name in ("to_dict", "from_dict", "save_json", "load_json"):
-        monkeypatch.setattr(Project, name, forbidden_json)
+        monkeypatch.setattr(_TargetProject, name, forbidden_json)
     result = execute(candidate, make_history(), 0, (timeline_change(candidate),))
     assert isinstance(result, PreparedProjectCommit)
     assert len(editing.__all__) == 21

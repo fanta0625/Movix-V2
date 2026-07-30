@@ -4,7 +4,7 @@
 
 - 契约版本：`movix.workspace_lifecycle_command_delegation.v0.1`。
 - 状态：**已接受；2026-07-27 经战略总对话复审。**
-- ProjectSession扩展状态：**完成New显式Sequence/Timeline名称、Close两类PENDING结果及无全局Workspace revision的continuation等返修后，`AUTH-PS-D1-001`已由`REVIEW-PS-D1-003`接受。该接受不改变既有已接受Workspace边界，也不授权PS-I1。**
+- ProjectSession扩展状态：**完成New显式Sequence/Timeline名称、Close两类PENDING结果及无全局Workspace revision的continuation等返修后，`AUTH-PS-D1-001`已由`REVIEW-PS-D1-003`接受。`AUTH-PS-I1-001`已完成`REVIEW-PS-I1-001`三项阻塞返修，并由`REVIEW-PS-I1-002`接受；它没有公开或接入Workspace/产品路径。**
 - 实施授权：无。本文不授权 Python、Qt、测试、Project JSON、Core、Sequence / Program、Monitoring 或 composition 实现。
 - 前置长期决策：已接受的 [Workspace / Composition Architecture](../architecture/MOVIX_V2_WORKSPACE_COMPOSITION_ARCHITECTURE.md) 与 [ADR-0003](../adr/0003-workspace-per-tab-session-and-composition-ownership.md)。
 - 产品来源：[Desktop Editor Requirements](../product/DESKTOP_EDITOR_REQUIREMENTS_V0_1.md)、[Workspace / Project Requirements](../product/WORKSPACE_PROJECT_REQUIREMENTS_V0_1.md)、[Commands / Keyboard / Accessibility Requirements](../product/COMMANDS_KEYBOARD_ACCESSIBILITY_REQUIREMENTS_V0_1.md)、[Recovery / Diagnostics Requirements](../product/RECOVERY_DIAGNOSTICS_REQUIREMENTS_V0_1.md)、[Export / Delivery Requirements](../product/EXPORT_DELIVERY_REQUIREMENTS_V0_1.md) 与 [Preview / Monitoring Requirements](../product/PREVIEW_MONITORING_REQUIREMENTS_V0_1.md)。
@@ -1398,7 +1398,7 @@ Outcome字段矩阵固定为：`NOT_PUBLISHED`要求`receipt=None`、`actual_tar
 
 | 批次 | 前置 | 必须交付 | 停止线 |
 | --- | --- | --- | --- |
-| `PS-I1` | `REVIEW-PJM-I1-002`与`REVIEW-PS-D1-003`均已接受其设计前置；仍须另行明确授权实施 | private `movix.app.project_session` owner、唯一staged factory、target Project/Core snapshot装配、stable editing façade、terminal observation、纯内存Save/Close prepared commit seam、准确revision与第二editing snapshot删除；定向纯Python测试 | 不做真实I/O，不接Workspace/Router/Qt/composition/example，不公开API，不改40/21/105、API Map或v0.2 writer，不实例化legacy Timeline/Document owner为内部成员 |
+| `PS-I1` | `AUTH-PS-I1-001`已由`REVIEW-PS-I1-002`接受 | prepared candidate绑定Core snapshot且commit重验；active Save/Close拒绝不发布state/error/revision；factory执行canonical/legacy/recovered来源矩阵；其余private owner、stable façade、terminal及Save/Close seam保持；联合聚焦220项通过 | 未做真实I/O，未接Workspace/Router/Qt/composition/example，未公开API，保持40/21/105、API Map与v0.2 writer不变，未实例化legacy Timeline/Document owner为内部成员 |
 | `NPE-P1` | PS-I1实现与审核接受 | test-only private调用方准备：Router/coordinator/storage adapter/provider/bundle以exact tab/session装配单一新owner graph；覆盖Save/Close/stale/typed结果 | 产品registration/bootstrap/example不可达；不加selector/flag/factory registry/fallback，不删除旧公共API，不改schema/writer |
 | `NPE-CUT` | PS-I1、NPE-P1及所有consumer准备均已审核接受；目标public Core/app/editing名单与storage实现就绪 | 同一changeset切v0.3公共Project/schema/writer/Compiler/storage、公开Workspace/ProjectSession/editing、迁移app/Qt/example、删除DocumentSession/TimelineEditSession/旧snapshots与全部旧产品路线、同步API Map/文档/全量测试/人工smoke | 任一调用方、schema、导入、测试或产品入口仍需旧路线即整个cutover停止；不得分标签混用、fallback或双writer；不夹带尚未设计的Program Semantic Evaluation、Preview/Export runtime迁移 |
 
@@ -1563,7 +1563,7 @@ command领域允许按本表明确标注的inner compatibility保留；ProjectSe
 | 目标契约 | 当前实际行为 | 迁移阶段前的解释 |
 | --- | --- | --- |
 | Workspace持有多个tab/current/registry | 一个`DocumentSession`持有一个active Project | 当前API继续有效，但不是目标产品上限 |
-| 每tab唯一`ProjectSession`、Core v0.3 snapshot与stable editing façade | H3/NPE/PJM分别是未装配private foundation，app仍使用DocumentSession与v0.2 `ProjectSnapshot` | `AUTH-PS-D1-001`只冻结目标边界；PS-I1/NPE-P1/NPE-CUT均未授权 |
+| 每tab唯一`ProjectSession`、Core v0.3 snapshot与stable editing façade | PS-I1已完成产品不可达的private装配及`REVIEW-PS-I1-001`三项阻塞返修；app产品路径仍使用DocumentSession与v0.2 `ProjectSnapshot` | `AUTH-PS-I1-001`已由`REVIEW-PS-I1-002`接受；NPE-P1/NPE-CUT均未授权 |
 | New/Open新增tab或聚焦existing | 当前会关闭旧child并替换session | legacy document-switch仅作为测试语义来源 |
 | 每tab稳定runtime | `_CommandContextProvider`在新READY session清除旧bundle | current-only bundle将被替代，不继续投资其application边界 |
 | outer Workspace Router + per-tab boundary | 一个`CommandRouter`和一个`CommandStateCoordinator`代表应用/工程 | 目标API尚未公开，当前105项导入面不变 |
@@ -1589,4 +1589,4 @@ command领域允许按本表明确标注的inner compatibility保留；ProjectSe
 - Project级统一history已由Accepted Unified History Contract定义；PS-I1必须把它与Core v0.3 snapshot装进同一ProjectSession owner，并迁移单工程线性history测试向量，不能再把该后继描述为未定义。
 - Monitoring后继Contract必须消费foreground lease和origin identity，不得重新建立current-preview truth。
 
-本Contract主体已于2026-07-27经战略总对话复审接受，但仍不授权Workspace实现。完成`REVIEW-PS-D1-001/-002`要求的返修及continuation门禁收敛后，`AUTH-PS-D1-001`已由`REVIEW-PS-D1-003`接受。下一门是决定是否另行授权PS-I1；设计接受本身不授权Python、测试或产品接线。Monitoring后继仍须消费foreground lease与origin identity，不得重建current-preview truth。
+本Contract主体已于2026-07-27经战略总对话复审接受，但仍不授权Workspace实现。完成`REVIEW-PS-D1-001/-002`要求的返修及continuation门禁收敛后，`AUTH-PS-D1-001`已由`REVIEW-PS-D1-003`接受。`AUTH-PS-I1-001`完成`REVIEW-PS-I1-001`三项阻塞返修后已由`REVIEW-PS-I1-002`接受；该接受不自动授权NPE-P1、Workspace、storage或产品接线。Monitoring后继仍须消费foreground lease与origin identity，不得重建current-preview truth。

@@ -9,17 +9,11 @@ from movix.core import (
     CoreError,
     EntityId,
     ErrorCode,
-    Timeline,
     Track,
 )
-from movix.core._legacy_v02_materialization import (
-    LegacyV02SequenceProgramCandidate,
-)
-from movix.core._sequence_program import validate_sequence_program_model
-from movix.core._sequence_program_mutation import (
-    _validate_complete_candidate,
-    replace_program_settings,
-)
+from movix.core._project_semantic_snapshot import create_project_semantic_snapshot
+from movix.core._target_project import _TargetProject
+from movix.core._target_timeline import _TargetTimeline
 from movix.core._validation import validate_entity_id
 
 from ._project_history import (
@@ -36,10 +30,7 @@ from ._project_history import (
     TimelineGraphChange,
     TimelineGraphParticipantState,
 )
-from ._project_semantics import (
-    clone_project_candidate,
-    project_semantic_snapshot,
-)
+from ._project_candidate import clone_target_project
 from ._snapshots import AVClipLinkSnapshot, ClipSnapshot, PlacedClipSnapshot
 
 
@@ -55,7 +46,7 @@ class _EngineRejection(Exception):
 
 def prepare_project_execute(
     *,
-    candidate: LegacyV02SequenceProgramCandidate,
+    candidate: _TargetProject,
     history: ProjectHistoryState,
     project_revision: int,
     session_id: EntityId,
@@ -114,7 +105,7 @@ def prepare_project_execute(
         )
 
     try:
-        next_candidate = clone_project_candidate(candidate)
+        next_candidate = clone_target_project(candidate)
         for change in transaction.changes.application_order:
             next_candidate = _apply_change(
                 next_candidate,
@@ -123,7 +114,7 @@ def prepare_project_execute(
                 conflict_code=ProjectEditingErrorCode.MUTATION_CONFLICT,
                 invalid_code=ProjectEditingErrorCode.INVALID_TRANSACTION,
             )
-        _validate_complete_candidate(next_candidate.project, next_candidate.model)
+        next_candidate.validate()
     except _EngineRejection as rejection:
         return _reject(
             rejection.code,
@@ -146,9 +137,9 @@ def prepare_project_execute(
             transaction_id=transaction.transaction_id,
         )
 
-    if project_semantic_snapshot(next_candidate) == project_semantic_snapshot(
-        candidate
-    ):
+    if create_project_semantic_snapshot(
+        next_candidate
+    ) == create_project_semantic_snapshot(candidate):
         return ProjectEditResult(
             status=ProjectEditStatus.NO_OP,
             transaction_id=transaction.transaction_id,
@@ -190,7 +181,7 @@ def prepare_project_execute(
 
 def prepare_project_undo(
     *,
-    candidate: LegacyV02SequenceProgramCandidate,
+    candidate: _TargetProject,
     history: ProjectHistoryState,
     project_revision: int,
     session_id: EntityId,
@@ -233,7 +224,7 @@ def prepare_project_undo(
 
 def prepare_project_redo(
     *,
-    candidate: LegacyV02SequenceProgramCandidate,
+    candidate: _TargetProject,
     history: ProjectHistoryState,
     project_revision: int,
     session_id: EntityId,
@@ -276,7 +267,7 @@ def prepare_project_redo(
 
 def _prepare_replay(
     *,
-    candidate: LegacyV02SequenceProgramCandidate,
+    candidate: _TargetProject,
     history: ProjectHistoryState,
     project_revision: int,
     session_id: EntityId,
@@ -286,7 +277,7 @@ def _prepare_replay(
     undo: bool,
 ) -> ProjectPreparationResult:
     try:
-        next_candidate = clone_project_candidate(candidate)
+        next_candidate = clone_target_project(candidate)
         ordered_changes = entry.changes_in_application_order
         replay_changes = reversed(ordered_changes) if undo else ordered_changes
         for change in replay_changes:
@@ -297,7 +288,7 @@ def _prepare_replay(
                 conflict_code=ProjectEditingErrorCode.HISTORY_CONFLICT,
                 invalid_code=ProjectEditingErrorCode.TRANSACTION_FAILED,
             )
-        _validate_complete_candidate(next_candidate.project, next_candidate.model)
+        next_candidate.validate()
     except _EngineRejection as rejection:
         return _reject(
             rejection.code,
@@ -313,9 +304,9 @@ def _prepare_replay(
             transaction_id=entry.transaction_id,
         )
 
-    if project_semantic_snapshot(next_candidate) == project_semantic_snapshot(
-        candidate
-    ):
+    if create_project_semantic_snapshot(
+        next_candidate
+    ) == create_project_semantic_snapshot(candidate):
         return _reject(
             ProjectEditingErrorCode.HISTORY_CONFLICT,
             "History replay would not change the complete Project candidate",
@@ -336,17 +327,17 @@ def _prepare_replay(
 
 
 def _apply_change(
-    candidate: LegacyV02SequenceProgramCandidate,
+    candidate: _TargetProject,
     change: ProjectChange,
     *,
     forward: bool,
     conflict_code: ProjectEditingErrorCode,
     invalid_code: ProjectEditingErrorCode,
-) -> LegacyV02SequenceProgramCandidate:
+) -> _TargetProject:
     if isinstance(change, ProgramSettingsChange):
         expected = change.before if forward else change.after
         target = change.after if forward else change.before
-        if candidate.program_settings != expected:
+        if candidate.sequence.program_settings != expected:
             raise _EngineRejection(
                 conflict_code,
                 "Current ProgramSettings do not match the declared expected state",
@@ -355,14 +346,14 @@ def _apply_change(
                     "sequence_id": change.sequence_id,
                 },
             )
-        return replace_program_settings(
-            candidate=candidate,
-            project_id=candidate.project_id,
-            sequence_id=change.sequence_id,
-            timeline_id=candidate.timeline_id,
-            before_program_settings=expected,
-            after_program_settings=target,
-        )
+        if change.sequence_id != candidate.sequence.id:
+            raise _EngineRejection(
+                ProjectEditingErrorCode.TARGET_STALE,
+                "ProgramSettings change does not match the candidate Sequence",
+                {"reason": "sequence_identity_mismatch"},
+            )
+        candidate._replace_program_settings(target)
+        return candidate
     if isinstance(change, TimelineGraphChange):
         expected = change.before if forward else change.after
         target = change.after if forward else change.before
@@ -383,24 +374,24 @@ def _apply_change(
 
 
 def _validate_graph_participation(
-    candidate: LegacyV02SequenceProgramCandidate,
+    candidate: _TargetProject,
     change: TimelineGraphChange,
     *,
     expected: TimelineGraphParticipantState,
     conflict_code: ProjectEditingErrorCode,
     invalid_code: ProjectEditingErrorCode,
 ) -> None:
-    if change.timeline_id != candidate.timeline_id:
+    if change.timeline_id != candidate.timeline.id:
         raise _EngineRejection(
             ProjectEditingErrorCode.TARGET_STALE,
             "Timeline graph change does not match the candidate graph",
             {
                 "reason": "timeline_identity_mismatch",
-                "expected_graph_id": candidate.timeline_id,
+                "expected_graph_id": candidate.timeline.id,
                 "change_graph_id": change.timeline_id,
             },
         )
-    timeline = candidate.project.get_timeline(candidate.timeline_id)
+    timeline = candidate.timeline
     before_clip_ids = {value.clip.clip_id for value in change.before.clips}
     after_clip_ids = {value.clip.clip_id for value in change.after.clips}
     participant_clip_ids = before_clip_ids | after_clip_ids
@@ -471,13 +462,13 @@ def _validate_graph_participation(
 
 
 def _apply_timeline_target(
-    candidate: LegacyV02SequenceProgramCandidate,
+    candidate: _TargetProject,
     change: TimelineGraphChange,
     *,
     target: TimelineGraphParticipantState,
 ) -> None:
-    project = candidate.project
-    timeline = project.get_timeline(candidate.timeline_id)
+    project = candidate
+    timeline = project.timeline
     participant_clip_ids = {
         value.clip.clip_id for value in (*change.before.clips, *change.after.clips)
     }
@@ -485,10 +476,9 @@ def _apply_timeline_target(
         value.link_id for value in (*change.before.links, *change.after.links)
     }
 
-    without_links = Timeline(
+    without_links = _TargetTimeline(
         id=timeline.id,
         name=timeline.name,
-        edit_rate=timeline.edit_rate,
         tracks=timeline.tracks,
         metadata=timeline.metadata,
         av_clip_links=tuple(
@@ -497,10 +487,9 @@ def _apply_timeline_target(
     )
     project._replace_timeline(without_links)
 
-    without_clips = Timeline(
+    without_clips = _TargetTimeline(
         id=without_links.id,
         name=without_links.name,
-        edit_rate=without_links.edit_rate,
         tracks=tuple(
             Track(
                 id=track.id,
@@ -518,7 +507,7 @@ def _apply_timeline_target(
     )
     project._replace_timeline(without_clips)
 
-    editor = project.edit_timeline(candidate.timeline_id)
+    editor = project.edit_timeline(candidate.timeline.id)
     for placed in target.clips:
         snapshot = placed.clip
         metadata = snapshot.thaw_metadata()
@@ -601,16 +590,9 @@ def _link_snapshot(link: AVClipLink) -> AVClipLinkSnapshot:
     return AVClipLinkSnapshot.from_link(link)
 
 
-def _clone_candidate(
-    candidate: LegacyV02SequenceProgramCandidate,
-) -> LegacyV02SequenceProgramCandidate:
-    """Compatibility alias for existing private H2 fault-injection tests."""
-    return clone_project_candidate(candidate)
-
-
 def _validate_common_correlation(
     *,
-    candidate: LegacyV02SequenceProgramCandidate,
+    candidate: _TargetProject,
     history: ProjectHistoryState,
     project_revision: int,
     session_id: EntityId,
@@ -641,10 +623,10 @@ def _validate_common_correlation(
             details,
             transaction_id=transaction_id,
         )
-    if not isinstance(candidate, LegacyV02SequenceProgramCandidate):
+    if not isinstance(candidate, _TargetProject):
         return _reject(
             ProjectEditingErrorCode.INVALID_TRANSACTION,
-            "Candidate must be a LegacyV02SequenceProgramCandidate",
+            "Candidate must be a target Project",
             {"value_type": type(candidate).__name__},
             transaction_id=transaction_id,
         )
@@ -665,65 +647,41 @@ def _validate_common_correlation(
             },
             transaction_id=transaction_id,
         )
-    if (
-        candidate.project_id != history.project_id
-        or candidate.project.id != history.project_id
-    ):
+    if candidate.id != history.project_id:
         return _reject(
             ProjectEditingErrorCode.PROJECT_STALE,
             "Candidate Project identity does not match history correlation",
             {
                 "history_project_id": history.project_id,
-                "candidate_project_id": candidate.project_id,
-                "project_id": candidate.project.id,
+                "candidate_project_id": candidate.id,
             },
             transaction_id=transaction_id,
         )
-    try:
-        validate_sequence_program_model(candidate.model)
-    except CoreError as error:
-        return _reject_core(
-            ProjectEditingErrorCode.TRANSACTION_FAILED,
-            "Candidate Sequence Model is invalid",
-            error,
-            transaction_id=transaction_id,
-        )
-    sequence = candidate.model.sequences[0]
-    if candidate.sequence_id != history.sequence_id or sequence.id != history.sequence_id:
+    sequence = candidate.sequence
+    if sequence.id != history.sequence_id:
         return _reject(
             ProjectEditingErrorCode.TARGET_STALE,
             "Candidate Sequence identity does not match history correlation",
             {
                 "history_sequence_id": history.sequence_id,
-                "candidate_sequence_id": candidate.sequence_id,
-                "model_sequence_id": sequence.id,
+                "candidate_sequence_id": sequence.id,
             },
             transaction_id=transaction_id,
         )
     if (
-        candidate.timeline_id != sequence.timeline_id
-        or candidate.model.timeline_graph_ids != (candidate.timeline_id,)
-        or len(candidate.project.timelines) != 1
-        or candidate.project.timelines[0].id != candidate.timeline_id
+        candidate.timeline.id != sequence.timeline_id
     ):
         return _reject(
             ProjectEditingErrorCode.TARGET_STALE,
             "Candidate graph identity is not the exact Sequence-owned graph",
             {
-                "candidate_graph_id": candidate.timeline_id,
+                "candidate_graph_id": candidate.timeline.id,
                 "sequence_graph_id": sequence.timeline_id,
             },
             transaction_id=transaction_id,
         )
-    if candidate.program_settings != sequence.program_settings:
-        return _reject(
-            ProjectEditingErrorCode.TRANSACTION_FAILED,
-            "Candidate settings projection is internally inconsistent",
-            {"reason": "program_settings_projection_mismatch"},
-            transaction_id=transaction_id,
-        )
     try:
-        _validate_complete_candidate(candidate.project, candidate.model)
+        candidate.validate()
     except CoreError as error:
         return _reject_core(
             ProjectEditingErrorCode.TRANSACTION_FAILED,
@@ -736,7 +694,7 @@ def _validate_common_correlation(
 
 def _validate_transaction_correlation(
     *,
-    candidate: LegacyV02SequenceProgramCandidate,
+    candidate: _TargetProject,
     history: ProjectHistoryState,
     project_revision: int,
     session_id: EntityId,
@@ -753,14 +711,14 @@ def _validate_transaction_correlation(
             transaction_id=transaction.transaction_id,
         )
     if (
-        transaction.project_id != candidate.project_id
+        transaction.project_id != candidate.id
         or transaction.project_id != history.project_id
     ):
         return _reject(
             ProjectEditingErrorCode.PROJECT_STALE,
             "Transaction Project identity is stale",
             {
-                "candidate_project_id": candidate.project_id,
+                "candidate_project_id": candidate.id,
                 "transaction_project_id": transaction.project_id,
             },
             transaction_id=transaction.transaction_id,
@@ -775,22 +733,22 @@ def _validate_transaction_correlation(
             },
             transaction_id=transaction.transaction_id,
         )
-    if transaction.sequence_id != candidate.sequence_id:
+    if transaction.sequence_id != candidate.sequence.id:
         return _reject(
             ProjectEditingErrorCode.TARGET_STALE,
             "Transaction Sequence identity is stale",
             {
-                "candidate_sequence_id": candidate.sequence_id,
+                "candidate_sequence_id": candidate.sequence.id,
                 "transaction_sequence_id": transaction.sequence_id,
             },
             transaction_id=transaction.transaction_id,
         )
-    if transaction.graph_id is not None and transaction.graph_id != candidate.timeline_id:
+    if transaction.graph_id is not None and transaction.graph_id != candidate.timeline.id:
         return _reject(
             ProjectEditingErrorCode.TARGET_STALE,
             "Transaction graph identity is stale",
             {
-                "candidate_graph_id": candidate.timeline_id,
+                "candidate_graph_id": candidate.timeline.id,
                 "transaction_graph_id": transaction.graph_id,
             },
             transaction_id=transaction.transaction_id,
@@ -799,25 +757,25 @@ def _validate_transaction_correlation(
 
 
 def _validate_entry_correlation(
-    candidate: LegacyV02SequenceProgramCandidate,
+    candidate: _TargetProject,
     history: ProjectHistoryState,
     entry: ProjectHistoryEntry,
 ) -> ProjectEditResult | None:
-    if entry.project_id != candidate.project_id or entry.project_id != history.project_id:
+    if entry.project_id != candidate.id or entry.project_id != history.project_id:
         return _reject(
             ProjectEditingErrorCode.PROJECT_STALE,
             "History entry Project identity is stale",
             {"entry_id": entry.entry_id, "entry_project_id": entry.project_id},
             transaction_id=entry.transaction_id,
         )
-    if entry.sequence_id != candidate.sequence_id:
+    if entry.sequence_id != candidate.sequence.id:
         return _reject(
             ProjectEditingErrorCode.TARGET_STALE,
             "History entry Sequence identity is stale",
             {"entry_id": entry.entry_id, "entry_sequence_id": entry.sequence_id},
             transaction_id=entry.transaction_id,
         )
-    if entry.graph_id is not None and entry.graph_id != candidate.timeline_id:
+    if entry.graph_id is not None and entry.graph_id != candidate.timeline.id:
         return _reject(
             ProjectEditingErrorCode.TARGET_STALE,
             "History entry graph identity is stale",
@@ -829,7 +787,7 @@ def _validate_entry_correlation(
 
 def _prepared(
     *,
-    candidate: LegacyV02SequenceProgramCandidate,
+    candidate: _TargetProject,
     history: ProjectHistoryState,
     project_revision: int,
     session_id: EntityId,
@@ -841,13 +799,14 @@ def _prepared(
     return PreparedProjectCommit(
         session_id=session_id,
         base_state_id=base_state_id,
-        project_id=candidate.project_id,
-        sequence_id=candidate.sequence_id,
+        project_id=candidate.id,
+        sequence_id=candidate.sequence.id,
         graph_id=graph_id,
         expected_project_revision=project_revision,
         prepare_id=prepare_id,
         transaction_id=transaction_id,
         next_candidate=candidate,
+        next_candidate_snapshot=create_project_semantic_snapshot(candidate),
         next_project_revision=project_revision + 1,
         next_history=history,
     )

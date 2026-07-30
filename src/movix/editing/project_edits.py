@@ -8,13 +8,10 @@ from movix.core import (
     AVClipLink,
     EntityId,
     Time,
-    Timeline,
-)
-from movix.core._legacy_v02_materialization import (
-    LegacyV02SequenceProgramCandidate,
 )
 from movix.core._sequence_program import ProgramSettings
-from movix.core._sequence_program_mutation import replace_program_settings
+from movix.core._target_project import _TargetProject
+from movix.core._target_timeline import _TargetTimeline
 
 from ._project_history import (
     ProgramSettingsChange,
@@ -24,7 +21,7 @@ from ._project_history import (
     TimelineGraphChange,
     TimelineGraphParticipantState,
 )
-from ._project_semantics import clone_project_candidate
+from ._project_candidate import clone_target_project
 from ._snapshots import AVClipLinkSnapshot, ClipSnapshot, PlacedClipSnapshot
 from .project_history import ProjectMutationOrigin
 from .project_session import ProjectEditVersion
@@ -205,27 +202,20 @@ def _new_transaction_id() -> EntityId:
 
 def _build_project_mutation_transaction(
     *,
-    candidate: LegacyV02SequenceProgramCandidate,
+    candidate: _TargetProject,
     session_id: EntityId,
     project_revision: int,
     request: ProjectEditRequest,
     transaction_id: EntityId,
 ) -> ProjectMutationTransaction:
-    working = clone_project_candidate(candidate)
+    working = clone_target_project(candidate)
     family_order: list[str] = []
 
     for operation in request.operations:
         if isinstance(operation, ReplaceProgramSettingsEdit):
             if "settings" not in family_order:
                 family_order.append("settings")
-            working = replace_program_settings(
-                candidate=working,
-                project_id=working.project_id,
-                sequence_id=working.sequence_id,
-                timeline_id=working.timeline_id,
-                before_program_settings=working.program_settings,
-                after_program_settings=operation.program_settings,
-            )
+            working._replace_program_settings(operation.program_settings)
         else:
             if "graph" not in family_order:
                 family_order.append("graph")
@@ -234,11 +224,11 @@ def _build_project_mutation_transaction(
     graph_change = _graph_change(candidate, working)
     settings_change = (
         None
-        if candidate.program_settings == working.program_settings
+        if candidate.sequence.program_settings == working.sequence.program_settings
         else ProgramSettingsChange(
-            sequence_id=candidate.sequence_id,
-            before=candidate.program_settings,
-            after=working.program_settings,
+            sequence_id=candidate.sequence.id,
+            before=candidate.sequence.program_settings,
+            after=working.sequence.program_settings,
         )
     )
     changes_by_family: dict[str, ProjectChange | None] = {
@@ -254,9 +244,9 @@ def _build_project_mutation_transaction(
     )
     return ProjectMutationTransaction(
         session_id=session_id,
-        project_id=candidate.project_id,
-        sequence_id=candidate.sequence_id,
-        graph_id=candidate.timeline_id if graph_change is not None else None,
+        project_id=candidate.id,
+        sequence_id=candidate.sequence.id,
+        graph_id=candidate.timeline.id if graph_change is not None else None,
         expected_project_revision=project_revision,
         transaction_id=transaction_id,
         name=request.name,
@@ -267,12 +257,12 @@ def _build_project_mutation_transaction(
 
 
 def _apply_graph_operation(
-    candidate: LegacyV02SequenceProgramCandidate,
+    candidate: _TargetProject,
     operation: MoveClipEdit | TrimClipStartEdit | TrimClipEndEdit | DeleteClipEdit | SplitClipEdit,
 ) -> None:
-    timeline = candidate.project.get_timeline(candidate.timeline_id)
+    timeline = candidate.timeline
     link = timeline.find_av_clip_link_for_clip(operation.clip_id)
-    editor = candidate.project.edit_timeline(candidate.timeline_id)
+    editor = candidate.edit_timeline(candidate.timeline.id)
 
     if isinstance(operation, MoveClipEdit):
         if link is None:
@@ -327,11 +317,11 @@ def _apply_graph_operation(
 
 
 def _graph_change(
-    before_candidate: LegacyV02SequenceProgramCandidate,
-    after_candidate: LegacyV02SequenceProgramCandidate,
+    before_candidate: _TargetProject,
+    after_candidate: _TargetProject,
 ) -> TimelineGraphChange | None:
-    before_timeline = before_candidate.project.get_timeline(before_candidate.timeline_id)
-    after_timeline = after_candidate.project.get_timeline(after_candidate.timeline_id)
+    before_timeline = before_candidate.timeline
+    after_timeline = after_candidate.timeline
     before_clips = _placed_clips(before_timeline)
     after_clips = _placed_clips(after_timeline)
     before_links = _links(before_timeline)
@@ -359,7 +349,7 @@ def _graph_change(
     if not participant_clip_ids and not participant_link_ids:
         return None
     before = TimelineGraphParticipantState(
-        timeline_id=before_candidate.timeline_id,
+        timeline_id=before_candidate.timeline.id,
         clips=tuple(
             before_clips[clip_id]
             for clip_id in participant_clip_ids
@@ -372,7 +362,7 @@ def _graph_change(
         ),
     )
     after = TimelineGraphParticipantState(
-        timeline_id=after_candidate.timeline_id,
+        timeline_id=after_candidate.timeline.id,
         clips=tuple(
             after_clips[clip_id]
             for clip_id in participant_clip_ids
@@ -387,7 +377,7 @@ def _graph_change(
     return TimelineGraphChange(before=before, after=after)
 
 
-def _placed_clips(timeline: Timeline) -> dict[EntityId, PlacedClipSnapshot]:
+def _placed_clips(timeline: _TargetTimeline) -> dict[EntityId, PlacedClipSnapshot]:
     return {
         item.id: PlacedClipSnapshot(track.id, ClipSnapshot.from_item(item))
         for track in timeline.tracks
@@ -395,7 +385,7 @@ def _placed_clips(timeline: Timeline) -> dict[EntityId, PlacedClipSnapshot]:
     }
 
 
-def _links(timeline: Timeline) -> dict[EntityId, AVClipLinkSnapshot]:
+def _links(timeline: _TargetTimeline) -> dict[EntityId, AVClipLinkSnapshot]:
     return {
         link.id: AVClipLinkSnapshot.from_link(link)
         for link in timeline.av_clip_links

@@ -7,12 +7,10 @@ from threading import Thread
 import pytest
 
 import movix.editing as editing
-from movix.core import FrameRate, Project, Time, TimeRange
-from movix.core._legacy_v02_materialization import (
-    LegacyV02SequenceProgramCandidate,
-    materialize_legacy_v02_sequence_program_candidate,
-)
+from movix.core import FrameRate, Time, TimeRange
+from movix.core._project_semantic_snapshot import create_project_semantic_snapshot
 from movix.core._sequence_program import ProgramCanvas, ProgramSettings
+from movix.core._target_project import _TargetProject
 from movix.editing import ClipSnapshot, PlacedClipSnapshot
 from movix.editing._project_history import (
     PreparedProjectCommit,
@@ -39,19 +37,15 @@ def make_settings(*, width: int = 1_920) -> ProgramSettings:
     )
 
 
-def make_candidate() -> LegacyV02SequenceProgramCandidate:
-    project = Project.create(name="Project", project_id="project-1")
-    project.create_timeline(
-        name="Timeline",
-        timeline_id="timeline-1",
-        edit_rate=FrameRate(30, 1),
-    )
-    return materialize_legacy_v02_sequence_program_candidate(
-        legacy_project=project,
-        sequence_id="sequence-1",
+def make_candidate() -> _TargetProject:
+    return _TargetProject.create(
+        name="Project",
         sequence_name="Program",
-        timeline_id="timeline-1",
+        timeline_name="Timeline",
         program_settings=make_settings(),
+        project_id="project-1",
+        sequence_id="sequence-1",
+        timeline_id="timeline-1",
     )
 
 
@@ -429,6 +423,7 @@ def test_transaction_and_entry_require_exact_change_correlation() -> None:
 
 def test_prepared_commit_binds_exact_base_and_single_use_identity_data() -> None:
     next_history = make_history().append(make_entry(1))
+    candidate = make_candidate()
     prepared = PreparedProjectCommit(
         session_id="session-1",
         base_state_id="state-7",
@@ -438,7 +433,8 @@ def test_prepared_commit_binds_exact_base_and_single_use_identity_data() -> None
         expected_project_revision=7,
         prepare_id="prepare-1",
         transaction_id="transaction-1",
-        next_candidate=make_candidate(),
+        next_candidate=candidate,
+        next_candidate_snapshot=create_project_semantic_snapshot(candidate),
         next_project_revision=8,
         next_history=next_history,
     )
@@ -453,6 +449,7 @@ def test_prepared_commit_binds_exact_base_and_single_use_identity_data() -> None
     assert prepared.next_history is next_history
     assert not hasattr(prepared, "consume")
     assert "consumed" not in {field.name for field in fields(prepared)}
+    other_candidate = make_candidate()
     other_prepare = PreparedProjectCommit(
         session_id="session-1",
         base_state_id="state-7",
@@ -462,7 +459,8 @@ def test_prepared_commit_binds_exact_base_and_single_use_identity_data() -> None
         expected_project_revision=7,
         prepare_id="prepare-2",
         transaction_id="transaction-1",
-        next_candidate=make_candidate(),
+        next_candidate=other_candidate,
+        next_candidate_snapshot=create_project_semantic_snapshot(other_candidate),
         next_project_revision=8,
         next_history=next_history,
     )
@@ -471,6 +469,7 @@ def test_prepared_commit_binds_exact_base_and_single_use_identity_data() -> None
 
 def test_prepared_commit_rejects_revision_and_history_correlation_mismatch() -> None:
     history = make_history()
+    candidate = make_candidate()
     with pytest.raises(ValueError, match="advance"):
         PreparedProjectCommit(
             session_id="session-1",
@@ -481,11 +480,13 @@ def test_prepared_commit_rejects_revision_and_history_correlation_mismatch() -> 
             expected_project_revision=1,
             prepare_id="prepare-1",
             transaction_id="transaction-1",
-            next_candidate=make_candidate(),
+            next_candidate=candidate,
+            next_candidate_snapshot=create_project_semantic_snapshot(candidate),
             next_project_revision=3,
             next_history=history,
         )
     with pytest.raises(ValueError, match="exact commit correlation"):
+        other_candidate = make_candidate()
         PreparedProjectCommit(
             session_id="other-session",
             base_state_id="state-1",
@@ -495,9 +496,31 @@ def test_prepared_commit_rejects_revision_and_history_correlation_mismatch() -> 
             expected_project_revision=1,
             prepare_id="prepare-1",
             transaction_id="transaction-1",
-            next_candidate=make_candidate(),
+            next_candidate=other_candidate,
+            next_candidate_snapshot=create_project_semantic_snapshot(other_candidate),
             next_project_revision=2,
             next_history=history,
+        )
+
+
+def test_prepared_commit_rejects_snapshot_that_does_not_match_candidate() -> None:
+    candidate = make_candidate()
+    other = make_candidate()
+    other._replace_program_settings(make_settings(width=640))
+    with pytest.raises(ValueError, match="must match the prepared target Project"):
+        PreparedProjectCommit(
+            session_id="session-1",
+            base_state_id="state-1",
+            project_id="project-1",
+            sequence_id="sequence-1",
+            graph_id="timeline-1",
+            expected_project_revision=0,
+            prepare_id="prepare-1",
+            transaction_id="transaction-1",
+            next_candidate=candidate,
+            next_candidate_snapshot=create_project_semantic_snapshot(other),
+            next_project_revision=1,
+            next_history=make_history(),
         )
 
 

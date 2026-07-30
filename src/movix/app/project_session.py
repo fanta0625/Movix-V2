@@ -1,0 +1,1288 @@
+from __future__ import annotations
+
+from dataclasses import dataclass, replace
+from enum import Enum
+from pathlib import Path
+from threading import Lock
+from typing import TypeAlias
+from uuid import uuid4
+
+from movix.core import CoreError, EntityId
+from movix.core._project_semantic_snapshot import (
+    ProjectSemanticSnapshot,
+    create_project_semantic_snapshot,
+)
+from movix.core._project_json_v03 import (
+    _TARGET_PROJECT_JSON_LEGACY_SCHEMAS,
+    _TARGET_PROJECT_JSON_SCHEMA,
+)
+from movix.core._target_project import _TargetProject
+from movix.core._validation import validate_entity_id
+from movix.editing._project_candidate import clone_target_project
+from movix.editing._project_history import (
+    PreparedProjectCommit,
+    ProjectEditResult as _InternalProjectEditResult,
+    ProjectHistoryState,
+)
+from movix.editing._project_history_engine import (
+    ProjectPreparationResult,
+    prepare_project_execute,
+    prepare_project_redo,
+    prepare_project_undo,
+)
+from movix.editing.project_edits import (
+    ProjectEditRequest,
+    _build_project_mutation_transaction,
+    _new_transaction_id,
+)
+from movix.editing.project_result import (
+    ProjectEditingError,
+    ProjectEditingErrorCode,
+    ProjectEditResult,
+)
+from movix.editing.project_session import (
+    ProjectEditObservation,
+    ProjectEditSession,
+    ProjectEditVersion,
+    _bind_project_edit_session,
+    _core_rejected,
+    _editing_observation,
+    _public_result,
+    _rejected,
+    _version_mismatch,
+)
+
+from .project_storage import ProjectStorageError
+
+
+class DocumentSourceKind(str, Enum):
+    CANONICAL = "canonical"
+    LEGACY = "legacy"
+    RECOVERED = "recovered"
+
+
+class ProjectSessionStatus(str, Enum):
+    READY = "ready"
+    SAVING = "saving"
+    CLOSE_PREPARING = "close_preparing"
+    CLOSING = "closing"
+    CLOSED = "closed"
+
+
+class ProjectSessionOperationStatus(str, Enum):
+    COMMITTED = "committed"
+    NO_OP = "no_op"
+    CANCELLED = "cancelled"
+    REJECTED = "rejected"
+
+
+class ProjectSessionErrorCode(str, Enum):
+    SESSION_NOT_READY = "project_session_not_ready"
+    OPERATION_ACTIVE = "project_session_operation_active"
+    OPERATION_STALE = "project_session_operation_stale"
+    PROJECT_STALE = "project_session_project_stale"
+    SAVE_AS_REQUIRED = "project_session_save_as_required"
+    PUBLICATION_PLAN_MISMATCH = "project_session_publication_plan_mismatch"
+
+
+@dataclass(frozen=True, slots=True)
+class ProjectSessionError:
+    code: ProjectSessionErrorCode
+    message: str
+    phase: str
+    operation_id: EntityId | None = None
+    path: Path | None = None
+    cause_code: str | None = None
+    cause_path: str | None = None
+    details: tuple[tuple[str, str], ...] = ()
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.code, ProjectSessionErrorCode):
+            raise TypeError("code must be a ProjectSessionErrorCode")
+        if not isinstance(self.message, str) or not self.message.strip():
+            raise ValueError("message must be non-empty")
+        if not isinstance(self.phase, str) or not self.phase.strip():
+            raise ValueError("phase must be non-empty")
+        if self.operation_id is not None:
+            validate_entity_id(self.operation_id)
+        if self.path is not None and not isinstance(self.path, Path):
+            raise TypeError("path must be a Path or None")
+        if self.path is not None and not self.path.is_absolute():
+            raise ValueError("path must be absolute when present")
+        for field_name in ("cause_code", "cause_path"):
+            value = getattr(self, field_name)
+            if value is not None and (
+                not isinstance(value, str) or not value.strip()
+            ):
+                raise ValueError(f"{field_name} must be non-empty when present")
+        if not isinstance(self.details, tuple) or any(
+            not isinstance(item, tuple)
+            or len(item) != 2
+            or not all(isinstance(value, str) for value in item)
+            for item in self.details
+        ):
+            raise TypeError("details must be tuple[tuple[str, str], ...]")
+
+
+@dataclass(frozen=True, slots=True)
+class ProjectSessionState:
+    status: ProjectSessionStatus
+    session_id: EntityId
+    operation_id: EntityId | None
+    project_id: EntityId
+    sequence_id: EntityId
+    graph_id: EntityId
+    display_name: str
+    path: Path
+    source_kind: DocumentSourceKind
+    source_schema: str
+    project_revision: int
+    session_revision: int
+    is_dirty: bool
+    last_error: ProjectSessionError | ProjectStorageError | None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.status, ProjectSessionStatus):
+            raise TypeError("status must be a ProjectSessionStatus")
+        for field_name in ("session_id", "project_id", "sequence_id", "graph_id"):
+            validate_entity_id(getattr(self, field_name))
+        if self.operation_id is not None:
+            validate_entity_id(self.operation_id)
+        if not isinstance(self.display_name, str):
+            raise TypeError("display_name must be a string")
+        if not isinstance(self.path, Path) or not self.path.is_absolute():
+            raise ValueError("path must be an absolute Path")
+        if not isinstance(self.source_kind, DocumentSourceKind):
+            raise TypeError("source_kind must be a DocumentSourceKind")
+        if not isinstance(self.source_schema, str) or not self.source_schema.strip():
+            raise ValueError("source_schema must be non-empty")
+        for field_name in ("project_revision", "session_revision"):
+            value = getattr(self, field_name)
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise ValueError(f"{field_name} must be a non-bool non-negative integer")
+        if not isinstance(self.is_dirty, bool):
+            raise TypeError("is_dirty must be a bool")
+        if self.last_error is not None and not isinstance(
+            self.last_error, (ProjectSessionError, ProjectStorageError)
+        ):
+            raise TypeError("last_error must be a session or storage error")
+
+
+@dataclass(frozen=True, slots=True)
+class ProjectSessionObservation:
+    state: ProjectSessionState
+    project: _TargetProject | None
+    semantic_snapshot: ProjectSemanticSnapshot | None
+    editing: ProjectEditObservation
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.state, ProjectSessionState):
+            raise TypeError("state must be a ProjectSessionState")
+        if not isinstance(self.editing, ProjectEditObservation):
+            raise TypeError("editing must be a ProjectEditObservation")
+        version = self.editing.version
+        if (
+            version.session_id != self.state.session_id
+            or version.project_id != self.state.project_id
+            or version.sequence_id != self.state.sequence_id
+            or version.graph_id != self.state.graph_id
+            or version.project_revision != self.state.project_revision
+        ):
+            raise ValueError("editing correlation must match ProjectSession state")
+        if self.state.status is ProjectSessionStatus.CLOSED:
+            if self.project is not None or self.semantic_snapshot is not None:
+                raise ValueError("CLOSED observation cannot expose Project or snapshot")
+            return
+        if not isinstance(self.project, _TargetProject) or not isinstance(
+            self.semantic_snapshot, ProjectSemanticSnapshot
+        ):
+            raise TypeError("active observation requires target Project and Core snapshot")
+        self.project.validate()
+        if (
+            self.project.id != self.state.project_id
+            or self.project.sequence.id != self.state.sequence_id
+            or self.project.timeline.id != self.state.graph_id
+            or self.project.name != self.state.display_name
+        ):
+            raise ValueError("active Project identity must match ProjectSession state")
+        if create_project_semantic_snapshot(self.project) != self.semantic_snapshot:
+            raise ValueError("semantic_snapshot must match the active target Project")
+
+
+@dataclass(frozen=True, slots=True)
+class ProjectSessionOperationResult:
+    status: ProjectSessionOperationStatus
+    operation_id: EntityId | None
+    session_id: EntityId
+    observation: ProjectSessionObservation
+    error: ProjectSessionError | ProjectStorageError | None = None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.status, ProjectSessionOperationStatus):
+            raise TypeError("status must be a ProjectSessionOperationStatus")
+        validate_entity_id(self.session_id)
+        if not isinstance(self.observation, ProjectSessionObservation):
+            raise TypeError("observation must be a ProjectSessionObservation")
+        if self.observation.state.session_id != self.session_id:
+            raise ValueError("observation must match result session_id")
+        if self.status is ProjectSessionOperationStatus.NO_OP:
+            if self.operation_id is not None or self.error is not None:
+                raise ValueError("NO_OP cannot carry operation_id or error")
+        else:
+            if self.operation_id is None:
+                raise ValueError("terminal operation result requires operation_id")
+            validate_entity_id(self.operation_id)
+        if self.status is ProjectSessionOperationStatus.REJECTED:
+            if not isinstance(self.error, (ProjectSessionError, ProjectStorageError)):
+                raise ValueError("REJECTED requires a typed error")
+            if self.error.operation_id != self.operation_id:
+                raise ValueError(
+                    "REJECTED error operation_id must match result operation_id"
+                )
+        elif self.error is not None:
+            raise ValueError("non-REJECTED result cannot carry error")
+
+
+@dataclass(frozen=True, slots=True)
+class _StageProjectSessionRequest:
+    operation_id: EntityId
+    session_id: EntityId
+    project: _TargetProject
+    semantic_snapshot: ProjectSemanticSnapshot
+    source_kind: DocumentSourceKind
+    source_schema: str
+    path: Path
+    saved_baseline: ProjectSemanticSnapshot | None
+
+    def __post_init__(self) -> None:
+        validate_entity_id(self.operation_id)
+        validate_entity_id(self.session_id)
+        if not isinstance(self.project, _TargetProject):
+            raise TypeError("project must be a target Project")
+        if not isinstance(self.semantic_snapshot, ProjectSemanticSnapshot):
+            raise TypeError("semantic_snapshot must be a Core ProjectSemanticSnapshot")
+        if self.saved_baseline is not None and not isinstance(
+            self.saved_baseline, ProjectSemanticSnapshot
+        ):
+            raise TypeError("saved_baseline must be a Core ProjectSemanticSnapshot or None")
+        if not isinstance(self.source_kind, DocumentSourceKind):
+            raise TypeError("source_kind must be a DocumentSourceKind")
+        if not isinstance(self.source_schema, str) or not self.source_schema.strip():
+            raise ValueError("source_schema must be non-empty")
+        if not isinstance(self.path, Path) or not self.path.is_absolute():
+            raise ValueError("path must be an absolute Path")
+
+
+@dataclass(frozen=True, slots=True)
+class _ProjectSessionPublication:
+    session: ProjectSession
+
+
+@dataclass(frozen=True, slots=True)
+class _EditingStateObservation:
+    state_id: EntityId
+    session_id: EntityId
+    project_id: EntityId
+    sequence_id: EntityId
+    graph_id: EntityId
+    project_revision: int
+    history: ProjectHistoryState
+
+
+@dataclass(frozen=True, slots=True)
+class _PublishedSessionState:
+    state_id: EntityId
+    project: _TargetProject
+    history: ProjectHistoryState
+    semantic_snapshot: ProjectSemanticSnapshot
+    saved_baseline: ProjectSemanticSnapshot | None
+    path: Path
+    source_kind: DocumentSourceKind
+    source_schema: str
+    project_revision: int
+    session_revision: int
+    status: ProjectSessionStatus
+    operation_id: EntityId | None
+    last_error: ProjectSessionError | ProjectStorageError | None
+
+    @property
+    def dirty(self) -> bool:
+        return self.saved_baseline is None or self.semantic_snapshot != self.saved_baseline
+
+
+@dataclass(frozen=True, slots=True)
+class _PreparedSave:
+    operation_id: EntityId
+    session_id: EntityId
+    saving_state_id: EntityId
+    project_revision: int
+    project: _TargetProject
+    semantic_snapshot: ProjectSemanticSnapshot
+    history: ProjectHistoryState
+    saved_baseline: ProjectSemanticSnapshot | None
+    path: Path
+    source_kind: DocumentSourceKind
+    source_schema: str
+
+
+@dataclass(frozen=True, slots=True)
+class _PreparedClose:
+    operation_id: EntityId
+    session_id: EntityId
+    state_id: EntityId
+
+
+_SavePreparation: TypeAlias = _PreparedSave | ProjectSessionOperationResult
+_ClosePreparation: TypeAlias = _PreparedClose | ProjectSessionOperationResult
+_SessionRejectionCapture: TypeAlias = tuple[
+    _PublishedSessionState | None,
+    ProjectSessionObservation | None,
+    ProjectSessionError,
+]
+_CONSTRUCTION_TOKEN = object()
+
+
+class ProjectSession:
+    """Private PS-I1 owner for one exact target Project session."""
+
+    __slots__ = (
+        "_editing",
+        "_graph_id",
+        "_lock",
+        "_project_id",
+        "_prepared_edits",
+        "_published",
+        "_sequence_id",
+        "_session_id",
+        "_terminal_editing",
+        "_terminal_observation",
+    )
+
+    def __init__(
+        self,
+        *,
+        _token: object,
+        session_id: EntityId,
+        project: _TargetProject,
+        semantic_snapshot: ProjectSemanticSnapshot,
+        saved_baseline: ProjectSemanticSnapshot | None,
+        path: Path,
+        source_kind: DocumentSourceKind,
+        source_schema: str,
+    ) -> None:
+        if _token is not _CONSTRUCTION_TOKEN:
+            raise TypeError("ProjectSession has no public constructor")
+        self._lock = Lock()
+        self._session_id = session_id
+        self._project_id = project.id
+        self._sequence_id = project.sequence.id
+        self._graph_id = project.timeline.id
+        history = ProjectHistoryState(
+            session_id=session_id,
+            project_id=project.id,
+            sequence_id=project.sequence.id,
+        )
+        self._published: _PublishedSessionState | None = _PublishedSessionState(
+            state_id=_new_id("state"),
+            project=project,
+            history=history,
+            semantic_snapshot=semantic_snapshot,
+            saved_baseline=saved_baseline,
+            path=path,
+            source_kind=source_kind,
+            source_schema=source_schema,
+            project_revision=0,
+            session_revision=0,
+            status=ProjectSessionStatus.READY,
+            operation_id=None,
+            last_error=None,
+        )
+        self._terminal_editing: ProjectEditObservation | None = None
+        self._terminal_observation: ProjectSessionObservation | None = None
+        self._prepared_edits: dict[EntityId, PreparedProjectCommit] = {}
+        self._editing = _bind_project_edit_session(self)
+
+    @property
+    def session_id(self) -> EntityId:
+        return self._session_id
+
+    @property
+    def project_id(self) -> EntityId:
+        return self._project_id
+
+    @property
+    def sequence_id(self) -> EntityId:
+        return self._sequence_id
+
+    @property
+    def graph_id(self) -> EntityId:
+        return self._graph_id
+
+    @property
+    def editing(self) -> ProjectEditSession:
+        return self._editing
+
+    def observe(self) -> ProjectSessionObservation:
+        with self._lock:
+            state = self._published
+            terminal = self._terminal_observation
+        if state is None:
+            if terminal is None:
+                raise AssertionError("terminal ProjectSession observation is missing")
+            return terminal
+        project = clone_target_project(state.project)
+        return ProjectSessionObservation(
+            state=_state_projection(state, self._session_id),
+            project=project,
+            semantic_snapshot=create_project_semantic_snapshot(project),
+            editing=_editing_observation(_editing_state(state, self._session_id)),
+        )
+
+    def observe_editing(self) -> ProjectEditObservation:
+        with self._lock:
+            state = self._published
+            terminal = self._terminal_editing
+            if state is not None:
+                return _editing_observation(_editing_state(state, self._session_id))
+        if terminal is None:
+            raise AssertionError("terminal editing observation is missing")
+        return terminal
+
+    def execute_editing(self, request: ProjectEditRequest) -> ProjectEditResult:
+        prepared = self._prepare_execute(request)
+        if isinstance(prepared, ProjectEditResult):
+            return prepared
+        return self._commit_edit(prepared)
+
+    def undo_editing(self, *, expected: ProjectEditVersion) -> ProjectEditResult:
+        return self._replay(expected=expected, undo=True)
+
+    def redo_editing(self, *, expected: ProjectEditVersion) -> ProjectEditResult:
+        return self._replay(expected=expected, undo=False)
+
+    def _prepare_execute(
+        self,
+        request: ProjectEditRequest,
+    ) -> PreparedProjectCommit | ProjectEditResult:
+        if not isinstance(request, ProjectEditRequest):
+            raise TypeError("request must be a ProjectEditRequest")
+        captured = self._capture_editable()
+        transaction_id = request.transaction_id or _new_transaction_id()
+        if isinstance(captured, ProjectEditResult):
+            return _with_transaction(captured, transaction_id)
+        state, observation = captured
+        mismatch = _version_mismatch(request.expected, observation.version)
+        if mismatch is not None:
+            return _rejected(
+                mismatch,
+                "Project edit request correlation is stale",
+                observation,
+                transaction_id=transaction_id,
+            )
+        try:
+            project = clone_target_project(state.project)
+            transaction = _build_project_mutation_transaction(
+                candidate=project,
+                session_id=self._session_id,
+                project_revision=state.project_revision,
+                request=request,
+                transaction_id=transaction_id,
+            )
+        except CoreError as error:
+            return _core_rejected(error, observation, transaction_id=transaction_id)
+        except (TypeError, ValueError) as error:
+            return _rejected(
+                ProjectEditingErrorCode.INVALID_REQUEST,
+                "Project edit request could not form one valid transaction",
+                observation,
+                details={"exception_type": type(error).__name__},
+                transaction_id=transaction_id,
+            )
+        prepared = prepare_project_execute(
+            candidate=state.project,
+            history=state.history,
+            project_revision=state.project_revision,
+            session_id=self._session_id,
+            base_state_id=state.state_id,
+            transaction=transaction,
+            entry_id=_new_id("entry"),
+            prepare_id=_new_id("prepare"),
+        )
+        return self._finish_preparation(prepared, state.state_id)
+
+    def _replay(self, *, expected: ProjectEditVersion, undo: bool) -> ProjectEditResult:
+        if not isinstance(expected, ProjectEditVersion):
+            raise TypeError("expected must be a ProjectEditVersion")
+        captured = self._capture_editable()
+        if isinstance(captured, ProjectEditResult):
+            return captured
+        state, observation = captured
+        metadata = observation.history.next_undo if undo else observation.history.next_redo
+        transaction_id = None if metadata is None else metadata.transaction_id
+        mismatch = _version_mismatch(expected, observation.version)
+        if mismatch is not None:
+            return _rejected(
+                mismatch,
+                "Project history request correlation is stale",
+                observation,
+                transaction_id=transaction_id,
+            )
+        prepare = prepare_project_undo if undo else prepare_project_redo
+        prepared = prepare(
+            candidate=state.project,
+            history=state.history,
+            project_revision=state.project_revision,
+            session_id=self._session_id,
+            base_state_id=state.state_id,
+            prepare_id=_new_id("prepare"),
+        )
+        finished = self._finish_preparation(prepared, state.state_id)
+        if isinstance(finished, ProjectEditResult):
+            return _with_transaction(finished, transaction_id)
+        return self._commit_edit(finished, fallback_transaction_id=transaction_id)
+
+    def _capture_editable(
+        self,
+    ) -> tuple[_PublishedSessionState, ProjectEditObservation] | ProjectEditResult:
+        with self._lock:
+            state = self._published
+            terminal = self._terminal_editing
+            if state is None:
+                if terminal is None:
+                    raise AssertionError("terminal editing observation is missing")
+                return _rejected(
+                    ProjectEditingErrorCode.SESSION_STALE,
+                    "Project Session is terminal",
+                    terminal,
+                )
+            observation = _editing_observation(_editing_state(state, self._session_id))
+            if state.status is not ProjectSessionStatus.READY:
+                return _rejected(
+                    ProjectEditingErrorCode.SESSION_NOT_EDITABLE,
+                    "Project Session is not accepting edits",
+                    observation,
+                )
+            return state, observation
+
+    def _finish_preparation(
+        self,
+        result: ProjectPreparationResult,
+        expected_state_id: EntityId,
+    ) -> PreparedProjectCommit | ProjectEditResult:
+        with self._lock:
+            state = self._published
+            if state is None or state.state_id != expected_state_id:
+                observation = (
+                    self._terminal_editing
+                    if state is None
+                    else _editing_observation(_editing_state(state, self._session_id))
+                )
+                if observation is None:
+                    raise AssertionError("editing observation is missing")
+                return _rejected(
+                    ProjectEditingErrorCode.PROJECT_STALE,
+                    "Exact Project editing state was replaced",
+                    observation,
+                    transaction_id=result.transaction_id,
+                )
+            observation = _editing_observation(_editing_state(state, self._session_id))
+            if isinstance(result, _InternalProjectEditResult):
+                return _public_result(result, observation)
+            if result.prepare_id in self._prepared_edits:
+                return _rejected(
+                    ProjectEditingErrorCode.INVALID_REQUEST,
+                    "Project edit prepare identity was already issued",
+                    observation,
+                    transaction_id=result.transaction_id,
+                )
+            self._prepared_edits[result.prepare_id] = result
+        return result
+
+    def _commit_edit(
+        self,
+        prepared: PreparedProjectCommit,
+        *,
+        fallback_transaction_id: EntityId | None = None,
+    ) -> ProjectEditResult:
+        with self._lock:
+            state = self._published
+            if (
+                state is None
+                or state.status is not ProjectSessionStatus.READY
+                or prepared.session_id != self._session_id
+                or prepared.base_state_id != state.state_id
+                or prepared.expected_project_revision != state.project_revision
+                or self._prepared_edits.get(prepared.prepare_id) is not prepared
+            ):
+                observation = (
+                    self._terminal_editing
+                    if state is None
+                    else _editing_observation(_editing_state(state, self._session_id))
+                )
+                if observation is None:
+                    raise AssertionError("editing observation is missing")
+                if self._prepared_edits.get(prepared.prepare_id) is prepared:
+                    del self._prepared_edits[prepared.prepare_id]
+                return _rejected(
+                    ProjectEditingErrorCode.PROJECT_STALE,
+                    "Prepared Project edit is stale",
+                    observation,
+                    transaction_id=prepared.transaction_id or fallback_transaction_id,
+                )
+            captured = state
+        try:
+            project = clone_target_project(prepared.next_candidate)
+            snapshot = create_project_semantic_snapshot(project)
+        except (CoreError, TypeError, ValueError) as error:
+            return _rejected(
+                ProjectEditingErrorCode.TRANSACTION_FAILED,
+                "Prepared Project edit could not be isolated",
+                self.observe_editing(),
+                details={"exception_type": type(error).__name__},
+                transaction_id=prepared.transaction_id,
+            )
+        with self._lock:
+            current = self._published
+            if current is not captured:
+                observation = (
+                    self._terminal_editing
+                    if current is None
+                    else _editing_observation(_editing_state(current, self._session_id))
+                )
+                if observation is None:
+                    raise AssertionError("editing observation is missing")
+                if self._prepared_edits.get(prepared.prepare_id) is prepared:
+                    del self._prepared_edits[prepared.prepare_id]
+                return _rejected(
+                    ProjectEditingErrorCode.PROJECT_STALE,
+                    "Prepared Project edit base state was replaced",
+                    observation,
+                    transaction_id=prepared.transaction_id,
+                )
+            if snapshot != prepared.next_candidate_snapshot:
+                return _rejected(
+                    ProjectEditingErrorCode.TRANSACTION_FAILED,
+                    (
+                        "Prepared Project candidate no longer matches its "
+                        "semantic snapshot"
+                    ),
+                    _editing_observation(_editing_state(current, self._session_id)),
+                    details={"reason": "prepared_candidate_snapshot_mismatch"},
+                    transaction_id=prepared.transaction_id,
+                )
+            next_state = replace(
+                current,
+                state_id=_new_id("state"),
+                project=project,
+                history=prepared.next_history,
+                semantic_snapshot=snapshot,
+                project_revision=prepared.next_project_revision,
+                session_revision=current.session_revision + 1,
+                last_error=None,
+            )
+            self._published = next_state
+            del self._prepared_edits[prepared.prepare_id]
+            observation = _editing_observation(_editing_state(next_state, self._session_id))
+        return _public_result(
+            _InternalProjectEditResult(
+                status=_internal_committed_status(),
+                transaction_id=prepared.transaction_id,
+                entry_id=_committed_entry_id(captured.history, prepared.next_history),
+            ),
+            observation,
+            fallback_transaction_id=fallback_transaction_id,
+        )
+
+    def _prepare_save(self, *, operation_id: EntityId) -> _SavePreparation:
+        operation_id = validate_entity_id(operation_id)
+        rejection: _SessionRejectionCapture | None = None
+        clean_state: _PublishedSessionState | None = None
+        with self._lock:
+            captured = self._published
+            if captured is None:
+                rejection = self._capture_session_rejection_locked(
+                    ProjectSessionErrorCode.SESSION_NOT_READY,
+                    "Project Session is not ready to save",
+                    "save_admission",
+                    operation_id,
+                )
+            elif captured.status is not ProjectSessionStatus.READY:
+                rejection = self._capture_session_rejection_locked(
+                    ProjectSessionErrorCode.OPERATION_ACTIVE,
+                    "Project Session already has an active operation",
+                    "save_admission",
+                    operation_id,
+                )
+            elif not captured.dirty:
+                clean_state = captured
+            elif captured.source_kind is not DocumentSourceKind.CANONICAL:
+                rejection = self._record_session_error_locked(
+                    ProjectSessionErrorCode.SAVE_AS_REQUIRED,
+                    "Dirty legacy or recovered Project requires Save As",
+                    "save_admission",
+                    operation_id,
+                )
+        if rejection is not None:
+            return self._session_rejection_result(rejection, operation_id)
+        if clean_state is not None:
+            return ProjectSessionOperationResult(
+                status=ProjectSessionOperationStatus.NO_OP,
+                operation_id=None,
+                session_id=self._session_id,
+                observation=_observation_from_state(clean_state, self._session_id),
+            )
+        if captured is None:
+            raise AssertionError("active Save state is missing")
+        try:
+            frozen_project = clone_target_project(captured.project)
+            frozen_snapshot = create_project_semantic_snapshot(frozen_project)
+        except (CoreError, TypeError, ValueError):
+            with self._lock:
+                rejection = self._record_session_error_locked(
+                    ProjectSessionErrorCode.PROJECT_STALE,
+                    "Project could not be frozen for Save",
+                    "save_prepare",
+                    operation_id,
+                )
+            return self._session_rejection_result(rejection, operation_id)
+        with self._lock:
+            if self._published is not captured:
+                rejection = self._capture_session_rejection_locked(
+                    ProjectSessionErrorCode.PROJECT_STALE,
+                    "Project changed while Save was being prepared",
+                    "save_prepare",
+                    operation_id,
+                )
+                prepared = None
+            else:
+                saving = replace(
+                    captured,
+                    state_id=_new_id("state"),
+                    status=ProjectSessionStatus.SAVING,
+                    operation_id=operation_id,
+                    session_revision=captured.session_revision + 1,
+                    last_error=None,
+                )
+                self._published = saving
+                prepared = _PreparedSave(
+                    operation_id=operation_id,
+                    session_id=self._session_id,
+                    saving_state_id=saving.state_id,
+                    project_revision=saving.project_revision,
+                    project=frozen_project,
+                    semantic_snapshot=frozen_snapshot,
+                    history=saving.history,
+                    saved_baseline=saving.saved_baseline,
+                    path=saving.path,
+                    source_kind=saving.source_kind,
+                    source_schema=saving.source_schema,
+                )
+        if rejection is not None:
+            return self._session_rejection_result(rejection, operation_id)
+        if prepared is None:
+            raise AssertionError("Save preparation did not produce a result")
+        return prepared
+
+    def _complete_save(
+        self,
+        prepared: _PreparedSave,
+        *,
+        succeeded: bool = False,
+        cancelled: bool = False,
+        error: ProjectSessionError | ProjectStorageError | None = None,
+    ) -> ProjectSessionOperationResult:
+        if not isinstance(prepared, _PreparedSave):
+            raise TypeError("prepared must be a _PreparedSave")
+        if sum((succeeded, cancelled, error is not None)) != 1:
+            raise ValueError("exactly one Save outcome must be selected")
+        if error is not None:
+            if not isinstance(error, (ProjectSessionError, ProjectStorageError)):
+                raise TypeError("error must be a session or storage error")
+            if error.operation_id != prepared.operation_id:
+                raise ValueError(
+                    "Save error operation_id must match prepared operation_id"
+                )
+        rejection: _SessionRejectionCapture | None = None
+        with self._lock:
+            state = self._published
+            if (
+                state is None
+                or state.status is not ProjectSessionStatus.SAVING
+                or state.state_id != prepared.saving_state_id
+                or state.operation_id != prepared.operation_id
+                or prepared.session_id != self._session_id
+                or state.project_revision != prepared.project_revision
+            ):
+                if succeeded:
+                    raise RuntimeError(
+                        "published Save no longer matches its prepared ProjectSession state"
+                    )
+                rejection = self._capture_session_rejection_locked(
+                    ProjectSessionErrorCode.OPERATION_STALE,
+                    "Prepared Save does not match the exact active operation",
+                    "save_commit",
+                    prepared.operation_id,
+                )
+                next_error = None
+            else:
+                next_error = error
+                next_state = replace(
+                    state,
+                    state_id=_new_id("state"),
+                    status=ProjectSessionStatus.READY,
+                    operation_id=None,
+                    saved_baseline=(
+                        state.semantic_snapshot if succeeded else state.saved_baseline
+                    ),
+                    session_revision=state.session_revision + 1,
+                    last_error=next_error,
+                )
+                self._published = next_state
+        if rejection is not None:
+            return self._session_rejection_result(rejection, prepared.operation_id)
+        status = (
+            ProjectSessionOperationStatus.COMMITTED
+            if succeeded
+            else ProjectSessionOperationStatus.CANCELLED
+            if cancelled
+            else ProjectSessionOperationStatus.REJECTED
+        )
+        return ProjectSessionOperationResult(
+            status=status,
+            operation_id=prepared.operation_id,
+            session_id=self._session_id,
+            observation=_observation_from_state(next_state, self._session_id),
+            error=next_error,
+        )
+
+    def _prepare_close(self, *, operation_id: EntityId) -> _ClosePreparation:
+        operation_id = validate_entity_id(operation_id)
+        rejection: _SessionRejectionCapture | None = None
+        with self._lock:
+            state = self._published
+            if state is None:
+                rejection = self._capture_session_rejection_locked(
+                    ProjectSessionErrorCode.SESSION_NOT_READY,
+                    "Project Session is not ready to close",
+                    "close_admission",
+                    operation_id,
+                )
+                prepared = None
+            elif state.status is not ProjectSessionStatus.READY:
+                rejection = self._capture_session_rejection_locked(
+                    ProjectSessionErrorCode.OPERATION_ACTIVE,
+                    "Project Session already has an active operation",
+                    "close_admission",
+                    operation_id,
+                )
+                prepared = None
+            else:
+                next_state = replace(
+                    state,
+                    state_id=_new_id("state"),
+                    status=ProjectSessionStatus.CLOSE_PREPARING,
+                    operation_id=operation_id,
+                    session_revision=state.session_revision + 1,
+                    last_error=None,
+                )
+                self._published = next_state
+                prepared = _PreparedClose(
+                    operation_id,
+                    self._session_id,
+                    next_state.state_id,
+                )
+        if rejection is not None:
+            return self._session_rejection_result(rejection, operation_id)
+        if prepared is None:
+            raise AssertionError("Close preparation did not produce a result")
+        return prepared
+
+    def _cancel_close(
+        self,
+        prepared: _PreparedClose,
+        *,
+        error: ProjectSessionError | ProjectStorageError | None = None,
+    ) -> ProjectSessionOperationResult:
+        return self._transition_close(
+            prepared,
+            expected=ProjectSessionStatus.CLOSE_PREPARING,
+            target=ProjectSessionStatus.READY,
+            result=(
+                ProjectSessionOperationStatus.CANCELLED
+                if error is None
+                else ProjectSessionOperationStatus.REJECTED
+            ),
+            error=error,
+        )
+
+    def _begin_close(self, prepared: _PreparedClose) -> ProjectSessionOperationResult:
+        return self._transition_close(
+            prepared,
+            expected=ProjectSessionStatus.CLOSE_PREPARING,
+            target=ProjectSessionStatus.CLOSING,
+            result=ProjectSessionOperationStatus.COMMITTED,
+            error=None,
+        )
+
+    def _commit_close(self, *, operation_id: EntityId) -> ProjectSessionOperationResult:
+        operation_id = validate_entity_id(operation_id)
+        rejection: _SessionRejectionCapture | None = None
+        with self._lock:
+            state = self._published
+            if (
+                state is None
+                or state.status is not ProjectSessionStatus.CLOSING
+                or state.operation_id != operation_id
+            ):
+                rejection = self._capture_session_rejection_locked(
+                    ProjectSessionErrorCode.OPERATION_STALE,
+                    "Close terminal correlation is stale",
+                    "close_commit",
+                    operation_id,
+                )
+                terminal = None
+            else:
+                terminal_editing = _editing_observation(
+                    _editing_state(state, self._session_id)
+                )
+                terminal_state = replace(
+                    _state_projection(state, self._session_id),
+                    status=ProjectSessionStatus.CLOSED,
+                    session_revision=state.session_revision + 1,
+                    operation_id=operation_id,
+                )
+                terminal = ProjectSessionObservation(
+                    state=terminal_state,
+                    project=None,
+                    semantic_snapshot=None,
+                    editing=terminal_editing,
+                )
+                self._terminal_editing = terminal_editing
+                self._terminal_observation = terminal
+                self._published = None
+                self._prepared_edits.clear()
+        if rejection is not None:
+            return self._session_rejection_result(rejection, operation_id)
+        if terminal is None:
+            raise AssertionError("Close commit did not produce a terminal observation")
+        return ProjectSessionOperationResult(
+            status=ProjectSessionOperationStatus.COMMITTED,
+            operation_id=operation_id,
+            session_id=self._session_id,
+            observation=terminal,
+        )
+
+    def _transition_close(
+        self,
+        prepared: _PreparedClose,
+        *,
+        expected: ProjectSessionStatus,
+        target: ProjectSessionStatus,
+        result: ProjectSessionOperationStatus,
+        error: ProjectSessionError | ProjectStorageError | None,
+    ) -> ProjectSessionOperationResult:
+        if not isinstance(prepared, _PreparedClose):
+            raise TypeError("prepared must be a _PreparedClose")
+        if error is not None:
+            if not isinstance(error, (ProjectSessionError, ProjectStorageError)):
+                raise TypeError("error must be a session or storage error")
+            if error.operation_id != prepared.operation_id:
+                raise ValueError(
+                    "Close error operation_id must match prepared operation_id"
+                )
+        rejection: _SessionRejectionCapture | None = None
+        with self._lock:
+            state = self._published
+            if (
+                state is None
+                or prepared.session_id != self._session_id
+                or state.state_id != prepared.state_id
+                or state.operation_id != prepared.operation_id
+                or state.status is not expected
+            ):
+                rejection = self._capture_session_rejection_locked(
+                    ProjectSessionErrorCode.OPERATION_STALE,
+                    "Prepared Close is stale",
+                    "close_commit",
+                    prepared.operation_id,
+                )
+            else:
+                next_state = replace(
+                    state,
+                    state_id=_new_id("state"),
+                    status=target,
+                    operation_id=(
+                        None
+                        if target is ProjectSessionStatus.READY
+                        else state.operation_id
+                    ),
+                    session_revision=state.session_revision + 1,
+                    last_error=error,
+                )
+                self._published = next_state
+        if rejection is not None:
+            return self._session_rejection_result(rejection, prepared.operation_id)
+        return ProjectSessionOperationResult(
+            status=result,
+            operation_id=prepared.operation_id,
+            session_id=self._session_id,
+            observation=_observation_from_state(next_state, self._session_id),
+            error=error,
+        )
+
+    def _record_session_error_locked(
+        self,
+        code: ProjectSessionErrorCode,
+        message: str,
+        phase: str,
+        operation_id: EntityId,
+    ) -> _SessionRejectionCapture:
+        state = self._published
+        if state is None:
+            observation = self._terminal_observation
+            if observation is None:
+                raise AssertionError("terminal observation is missing")
+            error = ProjectSessionError(code, message, phase, operation_id)
+            return None, observation, error
+        error = ProjectSessionError(
+            code,
+            message,
+            phase,
+            operation_id,
+            state.path,
+        )
+        if error != state.last_error:
+            state = replace(
+                state,
+                state_id=_new_id("state"),
+                session_revision=state.session_revision + 1,
+                last_error=error,
+            )
+            self._published = state
+        return state, None, error
+
+    def _capture_session_rejection_locked(
+        self,
+        code: ProjectSessionErrorCode,
+        message: str,
+        phase: str,
+        operation_id: EntityId,
+    ) -> _SessionRejectionCapture:
+        state = self._published
+        terminal = self._terminal_observation if state is None else None
+        if state is None and terminal is None:
+            raise AssertionError("terminal observation is missing")
+        error = ProjectSessionError(
+            code,
+            message,
+            phase,
+            operation_id,
+            None if state is None else state.path,
+        )
+        return state, terminal, error
+
+    def _session_rejection_result(
+        self,
+        captured: _SessionRejectionCapture,
+        operation_id: EntityId,
+    ) -> ProjectSessionOperationResult:
+        state, terminal, error = captured
+        observation = (
+            terminal
+            if state is None
+            else _observation_from_state(state, self._session_id)
+        )
+        if observation is None:
+            raise AssertionError("rejection observation is missing")
+        if error.operation_id != operation_id:
+            raise AssertionError("rejection error operation correlation is invalid")
+        return ProjectSessionOperationResult(
+            ProjectSessionOperationStatus.REJECTED,
+            operation_id,
+            self._session_id,
+            observation,
+            error,
+        )
+
+
+class _StagedProjectSession:
+    __slots__ = ("_operation_id", "_session", "_terminal")
+
+    def __init__(self, *, operation_id: EntityId, session: ProjectSession) -> None:
+        self._operation_id = operation_id
+        self._session: ProjectSession | None = session
+        self._terminal = False
+
+    @property
+    def session(self) -> ProjectSession:
+        if self._session is None:
+            raise RuntimeError("staged ProjectSession is no longer available")
+        return self._session
+
+    def _consume_for_workspace_commit(
+        self,
+        *,
+        operation_id: EntityId,
+    ) -> _ProjectSessionPublication:
+        validate_entity_id(operation_id)
+        if operation_id != self._operation_id or self._terminal or self._session is None:
+            raise RuntimeError("staged ProjectSession correlation is invalid")
+        session = self._session
+        self._session = None
+        self._terminal = True
+        return _ProjectSessionPublication(session)
+
+    def discard(self, *, operation_id: EntityId) -> None:
+        validate_entity_id(operation_id)
+        if operation_id != self._operation_id:
+            raise RuntimeError("staged ProjectSession correlation is invalid")
+        if self._terminal:
+            return
+        session = self.session
+        prepared = session._prepare_close(operation_id=operation_id)
+        if isinstance(prepared, _PreparedClose):
+            session._begin_close(prepared)
+            session._commit_close(operation_id=operation_id)
+        self._session = None
+        self._terminal = True
+
+
+def _stage_project_session(
+    request: _StageProjectSessionRequest,
+    /,
+) -> _StagedProjectSession:
+    if not isinstance(request, _StageProjectSessionRequest):
+        raise TypeError("request must be a _StageProjectSessionRequest")
+    operation_id = validate_entity_id(request.operation_id)
+    session_id = validate_entity_id(request.session_id)
+    if not isinstance(request.project, _TargetProject):
+        raise TypeError("project must be a target Project")
+    if not isinstance(request.semantic_snapshot, ProjectSemanticSnapshot):
+        raise TypeError("semantic_snapshot must be a Core ProjectSemanticSnapshot")
+    if request.saved_baseline is not None and not isinstance(
+        request.saved_baseline, ProjectSemanticSnapshot
+    ):
+        raise TypeError("saved_baseline must be a Core ProjectSemanticSnapshot or None")
+    if not isinstance(request.source_kind, DocumentSourceKind):
+        raise TypeError("source_kind must be a DocumentSourceKind")
+    if not isinstance(request.source_schema, str) or not request.source_schema.strip():
+        raise ValueError("source_schema must be non-empty")
+    if not isinstance(request.path, Path) or not request.path.is_absolute():
+        raise ValueError("path must be an absolute Path")
+    request.project.validate()
+    actual = create_project_semantic_snapshot(request.project)
+    if actual != request.semantic_snapshot:
+        raise ValueError("semantic_snapshot must match the exact target Project")
+    if request.source_kind is DocumentSourceKind.CANONICAL:
+        if request.source_schema != _TARGET_PROJECT_JSON_SCHEMA:
+            raise ValueError("canonical source_schema must be movix.project.v0.3")
+        if request.saved_baseline != request.semantic_snapshot:
+            raise ValueError(
+                "canonical saved_baseline must equal the current semantic snapshot"
+            )
+    elif request.source_kind is DocumentSourceKind.LEGACY:
+        if request.source_schema not in _TARGET_PROJECT_JSON_LEGACY_SCHEMAS:
+            raise ValueError("legacy source_schema must be a supported legacy schema")
+        if request.saved_baseline != request.semantic_snapshot:
+            raise ValueError(
+                "legacy saved_baseline must equal the migrated semantic snapshot"
+            )
+    elif request.saved_baseline is not None:
+        raise ValueError("recovered saved_baseline must be None")
+    isolated = clone_target_project(request.project)
+    isolated_snapshot = create_project_semantic_snapshot(isolated)
+    session = ProjectSession(
+        _token=_CONSTRUCTION_TOKEN,
+        session_id=session_id,
+        project=isolated,
+        semantic_snapshot=isolated_snapshot,
+        saved_baseline=request.saved_baseline,
+        path=request.path,
+        source_kind=request.source_kind,
+        source_schema=request.source_schema,
+    )
+    return _StagedProjectSession(operation_id=operation_id, session=session)
+
+
+def _editing_state(
+    state: _PublishedSessionState,
+    session_id: EntityId,
+) -> _EditingStateObservation:
+    return _EditingStateObservation(
+        state.state_id,
+        session_id,
+        state.project.id,
+        state.project.sequence.id,
+        state.project.timeline.id,
+        state.project_revision,
+        state.history,
+    )
+
+
+def _state_projection(
+    state: _PublishedSessionState,
+    session_id: EntityId,
+) -> ProjectSessionState:
+    project = state.project
+    return ProjectSessionState(
+        state.status,
+        session_id,
+        state.operation_id,
+        project.id,
+        project.sequence.id,
+        project.timeline.id,
+        project.name,
+        state.path,
+        state.source_kind,
+        state.source_schema,
+        state.project_revision,
+        state.session_revision,
+        state.dirty,
+        state.last_error,
+    )
+
+
+def _observation_from_state(
+    state: _PublishedSessionState,
+    session_id: EntityId,
+) -> ProjectSessionObservation:
+    project = clone_target_project(state.project)
+    return ProjectSessionObservation(
+        _state_projection(state, session_id),
+        project,
+        create_project_semantic_snapshot(project),
+        _editing_observation(_editing_state(state, session_id)),
+    )
+
+
+def _with_transaction(
+    result: ProjectEditResult,
+    transaction_id: EntityId | None,
+) -> ProjectEditResult:
+    if result.transaction_id is not None or transaction_id is None:
+        return result
+    return ProjectEditResult(
+        result.status,
+        result.observation,
+        transaction_id=transaction_id,
+        entry_id=result.entry_id,
+        error=result.error,
+    )
+
+
+def _committed_entry_id(before: ProjectHistoryState, after: ProjectHistoryState) -> EntityId:
+    if after.cursor > before.cursor:
+        return after.entries[after.cursor - 1].entry_id
+    if after.cursor < before.cursor:
+        return after.entries[after.cursor].entry_id
+    raise AssertionError("committed edit must move history cursor")
+
+
+def _internal_committed_status():
+    from movix.editing._project_history import ProjectEditStatus
+
+    return ProjectEditStatus.COMMITTED
+
+
+def _new_id(prefix: str) -> EntityId:
+    return f"{prefix}-{uuid4().hex}"
