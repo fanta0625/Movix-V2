@@ -428,17 +428,33 @@ partial teardown 后不能回到可编辑 `READY`，因为部分 owner 已 termi
 
 `EXIT_PREPARING` 是可回退阶段：
 
-1. 冻结所有 tab 的 fresh dirty、path、task 和错误摘要，按 tab identity 展示，而不是按 current tab 推断。
-2. 收集每个 dirty tab 的 Save/Discard/Cancel 与每个 active task 的 Wait/Cancel/Return 决定；Discard必须关联后续Recovery Contract提供的恢复副本处置结果，本批不定义其enum或存储。任何整体Cancel在执行Save、cancel或teardown前返回`ACTIVE`。
+1. 冻结所有 tab 的 fresh dirty、path、existing lifecycle operation、task 和错误摘要，按 tab identity 展示，而不是按 current tab 推断。
+2. 收集每个stable dirty tab的Save/Discard、每个existing lifecycle dependency的Wait，以及每个active task由领域owner支持的Wait/Cancel/Abandon，并另提供一次整体Cancel/Return；单个tab/dependency/task不能用局部Return伪装整体选择。Discard必须关联后续Recovery Contract提供的恢复副本处置结果，本批不定义其enum或存储。任何整体Cancel在执行新增Exit-owned Save、task action或teardown前返回`ACTIVE`，但不取消进入Exit前已存在的Save/Close。
 3. 完整计划确认后可以逐 tab 执行 Save，但所有 tab 继续存在。一个 Save 失败时保持 `EXIT_PREPARING`：已成功 Save 的 tab 保持 clean，失败 tab 保持 dirty/error，未处理 tab 不变；用户可重试、调整或整体返回 Workspace。
 4. 选择 Wait 的任务可以在 `EXIT_PREPARING` 非阻塞等待；期间整体返回仍可用，任务继续归 origin。
+
+Exit聚合决定的公开边界由`ExitAggregateDecision`唯一表达，准确字段见§12.5.2。它包含当次`workspace_id + operation_id + decision_id`、按Workspace业务顺序排列的全部tab frozen observation、每个tab的exact session/runtime correlation、既有ProjectSession lifecycle dependency，以及各active task的opaque observation。clean tab也必须出现在汇总中，但不产生tab plan item；只有当前没有lifecycle dependency且dirty稳定可判定的tab携带`SAVE/DISCARD`允许集。详细error不复制进Workspace；tab observation中的`has_attention`只冻结“存在需关注摘要”的公开投影。
+
+Exit admission遇到既有Save/Save As时不得拒绝、取消、接管或重新执行该operation，也不得用其尚未提交的baseline预测最终dirty；`ExitLifecycleDependencyObservation`只冻结原`owner_operation_id`、kind/status与安全显示摘要，Exit计划只能选择Wait或整体Return。遇到既有Close时同理：原Close继续拥有decision、ProjectSession close与retirement ledger，特别是已进入`CLOSING`的capability不得迁入Exit。原operation普通terminal或成功commit后，Exit才fresh重读该tab是否仍存在、最终dirty/path/session/runtime与task observation，消费旧Exit token并发布replacement decision，或在已无待决定/待等待项时进入`EXITING`；若原Save/Save As发生`OUTCOME_UNKNOWN`或PUBLISHED后矛盾，则沿原operation进入同一quarantine，Exit不得发布普通replacement/Return/retry。current切换不改变任何existing operation origin。
+
+`ExitWorkspacePlan`是一次resume的完整用户计划，而不是逐标签命令列表：每个当前稳定dirty tab恰有一个`ExitTabPlanItem`，每个existing lifecycle dependency恰有一个`ExitLifecycleDependencyPlanItem(WAIT)`，每个由Exit拥有处置选择的active task恰有一个`ExitTaskPlanItem`。调用方tuple顺序不产生语义，Workspace按decision中的tab顺序及每tab dependency/task顺序规范化执行；missing、duplicate、extra、cross-tab、wrong owner、wrong allowed action或decision/operation/workspace不匹配全部在任何副作用前typed拒绝。整体`cancel=True`与`exit_plan`互斥；task item只使用owner本次声明的`ExitTaskAction`子集，top-level整体Return仍由`cancel=True`表达，不能伪装为单个task决定。
+
+初次计划被完整接受后，Workspace消费原decision continuation并保存owner-internal execution journal；journal只记录exact frozen correlation、规范化选择、已成功Save集合、未处理集合、existing operation引用、task action及single-flight步骤，不公开为DTO或第二operation/task truth。Save按frozen tab顺序逐项执行。已经成功Save的tab立即保持clean且记为completed，此后任何retry、adjust或Return都不得再次Save它，也不得把它回滚成dirty。尚未执行的Discard不改变Project或文件；真正放弃dirty内容只发生在不可回退关闭接受域之后。
+
+任一Exit-owned Save失败时，Workspace仍为`EXIT_PREPARING`并发布replacement `ExitAggregateDecision + EXIT_APPLICATION continuation`：所有尚存tab继续存在，已成功Save的tab在新decision中为clean且没有tab plan item；除这些completed Save外，全部stable dirty tab（包括先前计划为Discard但尚未进入不可回退关闭的tab）、existing lifecycle dependencies与尚active task重新形成完整集合。该`PENDING + DECISION_REQUIRED` result可以同时携带exact失败`error`及可选失败`project_session_result`；这是§12.5.2对旧封闭result矩阵的唯一Exit特例。用户可提交replacement完整plan以retry失败项或调整尚未执行的Save/Discard/task action，也可以`cancel=True`返回Workspace。Return只停止后续Exit动作并提交`ACTIVE`；已经成功的真实Save保持clean，existing operation继续原owner，失败error仍归原ProjectSession，不虚构跨文件回滚。
+
+选择Wait且task或existing lifecycle dependency仍active时，Workspace返回`PENDING + CHILD_TERMINAL`并保持`EXIT_PREPARING`；该Exit特例携带一个只允许`cancel=True`的exact `EXIT_APPLICATION` continuation，使用户仍可Return。existing Save/Save As/Close terminal仍由原operation提交，task terminal仍由原coordinator/runtime owner提交；Workspace只在这些owner事实提交后根据opaque correlation推进Exit journal。若existing operation/task terminal或公开attention在plan claim前合法变化，旧decision被消费并由fresh replacement decision取代，零Exit-owned Save、task action或teardown；若变化后已无dirty、lifecycle dependency或active task，则不构造空replacement decision，直接按fresh guard进入`EXITING`。current switch不触发replacement。普通New/Open/edit、新Save/Save As/Close/Reorder和第二个Exit在`EXIT_PREPARING`均拒绝；read-only观察、current switch、Exit resume、Exit内部已确认Save、既有operation的exact continuation/terminal及exact task terminal仍可推进。
 
 进入 `EXITING` 是不可回退 commit：
 
 - 所有必需 Save 已成功；
-- 所有 Wait 任务已 terminal；
-- 对仍 active 且用户明确选择 Cancel 的任务，用户已确认从此不能整体返回；
+- 所有existing lifecycle dependencies与选择Wait的任务已terminal；
+- 对仍active且用户明确选择Cancel或Abandon的任务，用户已确认从此不能整体返回，并理解Cancel只是协作请求、Abandon只撤销本地接受权；
 - Workspace先为每个仍active且必须结束的child/task冻结exact retired-generation terminal capability，再一次性推进相关runtime generation并关闭所有tab的普通接受域；之后才发送协作cancel和开始child teardown。
+
+完整计划中的task `CANCEL`表示向领域owner发送协作取消请求，`ABANDON`只表示撤销本地结果接受权且远端可能继续；二者都不能在所有Save成功、existing lifecycle dependencies terminal、所有Wait task terminal以及全部precommit correlation通过前发送。Workspace从`EXIT_PREPARING`原子提交`EXITING`时才消费Return能力、冻结retired-generation capability、推进接受域并在锁外发送所选task action；从该提交起不存在普通取消、plan调整或回到`ACTIVE`。若没有dirty tab、existing lifecycle dependency或active task，Exit不产生aggregate decision，直接按同一exact admission进入`EXITING`；零tab且无child时可以在同一operation安全提交`CLOSED`。
+
+`CANCEL`之后仍按领域Contract等待真实cancelled/failed/succeeded terminal，不能把“请求已接受”当完成；`ABANDON`则在原coordinator原子提交本地结果接受权撤销并保证迟到结果不可应用后达到本地安全边界，Exit可继续teardown，但远端任务仍不得标记为cancelled terminal。两种action的completion evidence和revision仍由原coordinator拥有，Exit只记录opaque步骤完成。
 
 `EXITING` 中任一 cancel/close 失败不能复活编辑能力或只关闭部分窗口；Workspace 保留全部 tab identity 和 progress/error projection，重试剩余步骤。只有全部 child terminal、registry/reservation安全释放并且 Workspace 状态提交为 `CLOSED` 后，Router 才产生一次 terminal window-close effect。所有 child terminal 前 QMainWindow 必须拒绝 terminal close。
 
@@ -500,11 +516,11 @@ CommandId registry必须为每个`CommandId`恰好登记一项immutable definiti
 | A active Export | B的New/Open/edit/save/close与普通切换；A/B只读导航；A的Export progress/cancel/open-output | 任一第二个Export Start；A Close必须走Wait/Cancel/Return，不能普通remove |
 | A `CLOSE_PREPARING` | origin-bound decision/continuation；切到B；B正常工作 | A的新持久mutation；任何把A结果委托给current B的调用 |
 | A `CLOSING` | exact lifecycle/terminal continuation、状态/诊断；B正常工作 | A普通command/callback、Return to Editing、重复teardown已完成step |
-| Workspace `EXIT_PREPARING` | Exit decisions、已确认Save、task Wait、read-only状态/切换、整体返回Workspace | New/Open/Reorder、新持久edit、普通Close和第二个Exit transaction |
+| Workspace `EXIT_PREPARING` | Exit decisions、已确认Save、task Wait、read-only状态/切换、整体返回Workspace；进入Exit前已存在的Save/Save As/Close exact continuation与terminal | New/Open/Reorder、新持久edit、新Save/Save As/Close和第二个Exit transaction；不得把既有operation重定向给Exit |
 | Workspace `EXITING` | exact cancel/terminal/teardown retry与状态/诊断 | 整体返回、普通application/tab/focus命令、创建新owner |
 | Workspace `CLOSED` | 只读terminal observation | 所有mutation与新continuation |
 
-若A在进入Exit聚合时已经Saving，Exit将其作为origin-bound active operation等待terminal或允许整体返回；不得取消/接管该Save，也不得用未完成的旧baseline计算最终dirty决定。
+若A在进入Exit聚合时已经Saving/Save As publishing，Exit将其作为origin-bound active operation等待terminal或允许整体返回；不得取消/接管/重复执行，也不得用未完成的旧baseline计算最终dirty决定。若A已有Close operation，原Close继续拥有其decision/continuation；进入`CLOSING`后尤其继续唯一拥有retirement ledger与terminal commit，Exit只等待并在原operation terminal后fresh重算aggregate observation。
 
 ### 8.2 Fresh current-tab delegation
 
@@ -655,6 +671,7 @@ PATH_IDENTITY_CHANGED = "workspace_path_identity_changed"
 PATH_OWNED_BY_OTHER_TAB = "workspace_path_owned_by_other_tab"
 PATH_RESERVED = "workspace_path_reserved"
 CLOSE_BLOCKED = "workspace_close_blocked"
+EXIT_PLAN_INVALID = "workspace_exit_plan_invalid"
 EXPORT_SLOT_OCCUPIED = "workspace_export_slot_occupied"
 ```
 
@@ -767,11 +784,24 @@ WorkspaceLifecycleResultStatus
 WorkspaceLifecyclePendingKind
 WorkspaceLifecycleContinuationKind
 WorkspaceLifecycleContinuation
+WorkspaceLifecycleDecision
 WorkspaceLifecycleResult
 LegacyMigrationDecision
 LegacyTimelineObservation
 CloseDirtyDecision
 CloseTaskDecision
+ExitLifecycleDependencyAction
+ExitTaskKind
+ExitTaskPhase
+ExitTaskAction
+ExitLifecycleDependencyObservation
+ExitTaskObservation
+ExitTabObservation
+ExitAggregateDecision
+ExitTabPlanItem
+ExitLifecycleDependencyPlanItem
+ExitTaskPlanItem
+ExitWorkspacePlan
 ContinueWorkspaceLifecycleRequest
 NewWorkspaceProjectRequest
 OpenWorkspaceProjectRequest
@@ -819,7 +849,7 @@ ProjectSessionError
 
 请求 DTO 必须 immutable/frozen/slotted，显式携带所操作的target identity与expected revision，不接受`current=True`一类推迟到owner mutation时才解析的动态target。仅初始`CURRENT_TAB`/`FOCUS_LOCAL`命令允许省略explicit target，由Router在触发时fresh解析一次并立即固化。§12.5.2已经冻结New的三个显式名称与完整`ProgramSettings` creation input、Open的legacy migration continuation及所有准确字段。`Workspace`提供fresh `observe()`及New/Open/Recent/Save/Save As/Switch/Reorder/Close/Exit窄入口；它不是通用object registry。
 
-`ExitTabDecision`固定区分`SAVE = "save"`与`DISCARD = "discard"`；整体Cancel属于Exit transaction结果，不伪装为某个tab decision。`CloseTaskAction`固定区分`WAIT = "wait"`、`CANCEL = "cancel"`与`RETURN_TO_EDITING = "return_to_editing"`。二者都必须绑定exact tab/task observation，不能应用到调用时的新current。
+`ExitTabDecision`固定区分`SAVE = "save"`与`DISCARD = "discard"`；`ExitLifecycleDependencyAction`只有`WAIT = "wait"`；`ExitTaskAction`区分`WAIT = "wait"`、`CANCEL = "cancel"`与`ABANDON = "abandon"`。整体Cancel/Return属于Exit transaction结果，只由Exit continuation的`cancel=True`表达，不伪装为某个tab、existing lifecycle或task action。既有单标签Close继续使用`CloseTaskAction(WAIT/CANCEL/RETURN_TO_EDITING)`，本返修不改变其矩阵。所有动作都必须绑定exact frozen observation，不能应用到调用时的新current。
 
 `WorkspaceCommandInvocation`至少含invocation id、`CommandId`、optional explicit target、expected Workspace/target command revisions与closed payload，**没有scope或long-task policy字段**。`WorkspaceCommandScope`只作为registry-derived observation/origin字段公开；调用方不能构造它来改变路由。`WorkspaceCommandResult`继续使用当前`CommandResultStatus`的typed状态语义，并至少含command id、immutable origin、fresh Workspace/target correlation，以及互斥的dialog、effect、continuation、operation error、command rejection、continuation rejection或领域owner error；result executor不得再次解析current。`WorkspaceCommandTarget`与`WorkspaceCommandOrigin`字段分别按第8.2节和第9.1节固定。
 
@@ -997,6 +1027,28 @@ class WorkspaceLifecycleContinuationKind(str, Enum):
     LEGACY_MIGRATION = "legacy_migration"
     CLOSE_DIRTY = "close_dirty"
     CLOSE_TASK = "close_task"
+    EXIT_APPLICATION = "exit_application"
+
+class ExitLifecycleDependencyAction(str, Enum):
+    WAIT = "wait"
+
+class ExitTaskKind(str, Enum):
+    EXPORT = "export"
+    AI = "ai"
+    MEDIA = "media"
+
+class ExitTaskPhase(str, Enum):
+    QUEUED = "queued"
+    RUNNING = "running"
+    CANCELLATION_REQUESTED = "cancellation_requested"
+    CANDIDATE_READY = "candidate_ready"
+    APPLYING = "applying"
+    COMMITTING = "committing"
+
+class ExitTaskAction(str, Enum):
+    WAIT = "wait"
+    CANCEL = "cancel"
+    ABANDON = "abandon"
 
 @dataclass(frozen=True, slots=True)
 class LegacyTimelineObservation:
@@ -1045,11 +1097,92 @@ class CloseTaskDecision:
     allowed: tuple[CloseTaskAction, ...]
 
 @dataclass(frozen=True, slots=True)
+class ExitLifecycleDependencyObservation:
+    owner_operation_id: EntityId
+    operation_kind: WorkspaceOperationKind
+    status: ProjectSessionStatus
+    display_label: str
+    wait_summary: str
+    allowed: tuple[ExitLifecycleDependencyAction, ...]
+
+@dataclass(frozen=True, slots=True)
+class ExitTaskObservation:
+    task_observation_id: EntityId
+    kind: ExitTaskKind
+    phase: ExitTaskPhase
+    display_label: str
+    phase_label: str
+    allowed: tuple[ExitTaskAction, ...]
+    action_summaries: tuple[tuple[ExitTaskAction, str], ...]
+
+@dataclass(frozen=True, slots=True)
+class ExitTabObservation:
+    tab_id: EntityId
+    session_id: EntityId
+    expected_tab_revision: int
+    expected_session_revision: int
+    runtime_id: EntityId
+    expected_runtime_revision: int
+    expected_runtime_generation: int
+    display_name: str
+    path: Path
+    is_dirty: bool
+    semantic_sha256: str
+    has_attention: bool
+    allowed: tuple[ExitTabDecision, ...]
+    lifecycle_dependency: ExitLifecycleDependencyObservation | None
+    tasks: tuple[ExitTaskObservation, ...]
+
+@dataclass(frozen=True, slots=True)
+class ExitAggregateDecision:
+    decision_id: EntityId
+    operation_id: EntityId
+    workspace_id: EntityId
+    tabs: tuple[ExitTabObservation, ...]
+
+@dataclass(frozen=True, slots=True)
+class ExitTabPlanItem:
+    tab_id: EntityId
+    session_id: EntityId
+    decision: ExitTabDecision
+
+@dataclass(frozen=True, slots=True)
+class ExitLifecycleDependencyPlanItem:
+    tab_id: EntityId
+    session_id: EntityId
+    owner_operation_id: EntityId
+    action: ExitLifecycleDependencyAction
+
+@dataclass(frozen=True, slots=True)
+class ExitTaskPlanItem:
+    tab_id: EntityId
+    runtime_id: EntityId
+    task_observation_id: EntityId
+    action: ExitTaskAction
+
+@dataclass(frozen=True, slots=True)
+class ExitWorkspacePlan:
+    workspace_id: EntityId
+    operation_id: EntityId
+    decision_id: EntityId
+    tab_items: tuple[ExitTabPlanItem, ...]
+    lifecycle_items: tuple[ExitLifecycleDependencyPlanItem, ...]
+    task_items: tuple[ExitTaskPlanItem, ...]
+
+WorkspaceLifecycleDecision: TypeAlias = (
+    LegacyMigrationDecision
+    | CloseDirtyDecision
+    | CloseTaskDecision
+    | ExitAggregateDecision
+)
+
+@dataclass(frozen=True, slots=True)
 class WorkspaceLifecycleContinuation:
     continuation_id: EntityId
     kind: WorkspaceLifecycleContinuationKind
     operation_id: EntityId
     decision_id: EntityId
+    workspace_id: EntityId | None = None
     tab_id: EntityId | None = None
     session_id: EntityId | None = None
     expected_tab_revision: int | None = None
@@ -1064,6 +1197,7 @@ class ContinueWorkspaceLifecycleRequest:
     migration_intent: ProjectMigrationIntent | None = None
     dirty_decision: ExitTabDecision | None = None
     task_action: CloseTaskAction | None = None
+    exit_plan: ExitWorkspacePlan | None = None
     cancel: bool = False
 
 @dataclass(frozen=True, slots=True)
@@ -1073,9 +1207,7 @@ class WorkspaceLifecycleResult:
     workspace_state: WorkspaceState
     pending_kind: WorkspaceLifecyclePendingKind | None = None
     project_session_result: ProjectSessionOperationResult | None = None
-    decision: (
-        LegacyMigrationDecision | CloseDirtyDecision | CloseTaskDecision | None
-    ) = None
+    decision: WorkspaceLifecycleDecision | None = None
     continuation: WorkspaceLifecycleContinuation | None = None
     error: (
         WorkspaceOperationError
@@ -1087,13 +1219,36 @@ class WorkspaceLifecycleResult:
     ) = None
 ```
 
-结果矩阵固定为：`PENDING + DECISION_REQUIRED`必须同时有非空`operation_id + decision + continuation`、`project_session_result=None`且`error=None`；`PENDING + CHILD_TERMINAL`必须有非空`operation_id`，但`decision=None`、`continuation=None`、`project_session_result=None`且`error=None`，只表示已接受关闭决定并等待该exact operation绑定的child terminal。所有非`PENDING`结果的`pending_kind=None`。`NO_OP`必须`operation_id=None`且decision/continuation/error均None，普通Save NO_OP还必须携带同为`NO_OP + operation_id=None`的fresh `project_session_result`；`COMMITTED/CANCELLED`没有decision/continuation/error；`REJECTED`没有decision/continuation并有exact typed error，operation尚未分配时允许`operation_id=None`。`project_session_result`只在exact ProjectSession已完成一次inner operation result时存在；它不能承载Workspace path/decision/continuation错误。Close PENDING对session状态的观察从`workspace_state`及exact getter取得，不伪造成inner commit result。`WorkspaceLifecyclePendingKind`及`pending_kind`字段只由`movix.app.workspace`拥有：`DECISION_REQUIRED`仅用于legacy migration或Close用户决定，`CHILD_TERMINAL`仅用于已进入CLOSING的Close operation；ProjectSession不定义镜像类型或字段。
+结果矩阵固定为：普通`PENDING + DECISION_REQUIRED`必须同时有非空`operation_id + decision + continuation`、`project_session_result=None`且`error=None`。Exit某次Save失败是唯一特例：仍返回`PENDING + DECISION_REQUIRED`，同时携带replacement `ExitAggregateDecision + EXIT_APPLICATION continuation + exact error`，并且只有失败ProjectSession确实已完成一次inner operation时才可携带对应`project_session_result`；该inner result的error必须与outer error指向同一次失败。普通`PENDING + CHILD_TERMINAL`必须有非空`operation_id`，且decision/project_session_result/error均None；单标签Close的continuation仍为None。Exit在`EXIT_PREPARING`等待Wait task或existing lifecycle dependency时是唯一CHILD_TERMINAL特例：必须携带一个只允许整体Return的`EXIT_APPLICATION` continuation；该result不嵌入原Save/Close result，原operation继续从自身owner观察。进入不可回退`EXITING`后continuation恢复为None。所有非`PENDING`结果的`pending_kind=None`。`NO_OP`必须`operation_id=None`且decision/continuation/error均None，普通Save NO_OP还必须携带同为`NO_OP + operation_id=None`的fresh `project_session_result`；`COMMITTED/CANCELLED`没有decision/continuation/error；`REJECTED`没有decision/continuation并有exact typed error，operation尚未分配时允许`operation_id=None`。payload validation rejection保留原token可修正重试；stale/replay rejection不返回隐式新token。`project_session_result`不能承载Workspace path/decision/continuation错误。`WorkspaceLifecyclePendingKind`及`pending_kind`字段只由`movix.app.workspace`拥有，ProjectSession不定义镜像类型或字段。
 
-三类decision都是exact frozen observation，不是UI文案。Legacy decision的`required_mode`由零/单Timeline结构唯一决定：零Timeline为`CREATE_EMPTY_GRAPH`且Workspace/Core identity seam预分配`timeline_id`，单Timeline为`USE_EXISTING_GRAPH`且`timeline_id/source_timeline.timeline_id`必须等于源graph；多Timeline在产生decision前typed拒绝。`sequence_id`同样由owner-internal Core identity seam预分配。Close dirty decision绑定exact tab/session/runtime revisions、generation与semantic hash；Close task decision绑定同一owner correlation，并用Project Runtime生成的opaque `task_observation_id`绑定本次完整active-task集合，ProjectSession不解析任务。
+四类decision都是exact frozen observation，不是UI文案。Legacy decision的`required_mode`由零/单Timeline结构唯一决定：零Timeline为`CREATE_EMPTY_GRAPH`且Workspace/Core identity seam预分配`timeline_id`，单Timeline为`USE_EXISTING_GRAPH`且`timeline_id/source_timeline.timeline_id`必须等于源graph；多Timeline在产生decision前typed拒绝。`sequence_id`同样由owner-internal Core identity seam预分配。Close dirty decision绑定exact tab/session/runtime revisions、generation与semantic hash；Close task decision绑定同一owner correlation，并用Project Runtime生成的opaque `task_observation_id`绑定本次完整active-task集合，ProjectSession不解析任务。Exit aggregate decision则绑定整个Workspace operation，并按当时Workspace业务顺序包含全部tab，不能拆成多个Close decision。
 
-`WorkspaceLifecycleContinuation`不含也不派生`expected_workspace_revision`。初始New/Open/Close request仍用其`expected_workspace_revision`完成operation admission，但一旦Workspace发布decision/continuation，后续只校验该exact operation与decision及其真实owner依赖，current切换、reorder或其他不触及origin owner的Workspace publication不能仅因全局revision改变使continuation stale。
+Exit DTO的共同字段验证是封闭的：全部identity必须非空；revision/generation必须是非bool非负整数；所有公开label/summary必须是非空、首尾无空白的安全用户文字，不含credential、provider payload、原始错误、未脱敏绝对路径或内部registry key；`path`必须是absolute `Path`；`semantic_sha256`必须是64位小写十六进制；`is_dirty/has_attention`必须是准确bool。`ExitAggregateDecision.tabs`非空、至少有一个稳定dirty tab、existing lifecycle dependency或active task，并与冻结时Workspace全部tab按业务顺序一一相等；`tab_id/session_id/runtime_id`各自在decision中唯一，`task_observation_id`在整个decision中全局唯一。
 
-kind矩阵也是封闭的：`LEGACY_MIGRATION`要求tab/session/runtime及其revision字段全为None，并在continue时fresh校验同一operation仍持有的reservation与source observation；`CLOSE_DIRTY/CLOSE_TASK`要求这些字段全部非None并逐值等于decision，继续时只复核exact tab/session/runtime identity及其所列revision/generation。`ContinueWorkspaceLifecycleRequest`必须满足`cancel=True`且其他三个payload全None，或`cancel=False`且只携带与continuation kind匹配的一个payload。直接owner遇到wrong kind、decision/operation/owner identity、相关owner revision、reservation/source observation、已消费token或旧task observation时返回`WorkspaceLifecycleResult(REJECTED)`及`WorkspaceOperationError(OPERATION_STALE)`，在frozen details中保留准确reason，不调用ProjectSession/Core。outer `workspace_commands`可以把该owner result包装成自己的command/continuation result，但直接Workspace owner不导入也不反向依赖`workspace_commands`；`movix.app.project_session`更不得导入Workspace lifecycle类型。
+`ExitLifecycleDependencyObservation`每tab最多一个。`owner_operation_id/operation_kind/status`分别来自exact Workspace operation record与同一ProjectSession immutable observation：operation ID必须逐值一致且不得等于Exit operation ID；kind/status只允许`SAVE_PROJECT/SAVING`、`SAVE_PROJECT_AS/SAVING`、`CLOSE_TAB/CLOSE_PREPARING`或`CLOSE_TAB/CLOSING`四种组合，`allowed`准确为`(WAIT,)`。存在dependency时该tab的`allowed=()`且不得有`ExitTabPlanItem`，即使原Save尚未terminal时旧observation显示dirty；Exit不能据此决定Save/Discard。`CLOSE_TAB` dependency不把原Close retirement ledger、child job或原Close decision复制成Exit task；Workspace只由上述typed事实形成sanitized `display_label/wait_summary`，让Qt说明“正在由原operation保存/关闭，Exit将等待，或可整体返回”。
+
+`ExitTaskObservation.task_observation_id`是领域owner为本次frozen observation提供的opaque correlation，不得复用或暴露领域job ID、远端request/token。`kind`只允许`EXPORT/AI/MEDIA`，`phase`只允许`QUEUED/RUNNING/CANCELLATION_REQUESTED/CANDIDATE_READY/APPLYING/COMMITTING`；kind/phase合法组合和action来源由下表封闭。`allowed`必须是按`WAIT, CANCEL, ABANDON`枚举顺序过滤得到的非空、无重复受支持子集；`action_summaries`的key与顺序必须逐项等于`allowed`，每个summary准确说明等待、协作取消请求或本地放弃结果的后果。`display_label + phase_label + action_summaries`是immutable显示投影，不能复制job ID、progress、receipt、详细error、slot lease、远端token或terminal truth。
+
+| owner来源与task阶段 | 合法`kind/phase` | 合法`allowed`规则 |
+| --- | --- | --- |
+| ExportCoordinator running | `EXPORT/RUNNING` | 可协作取消时至少`(WAIT, CANCEL)`；backend当前不可取消时`(WAIT,)`，不得虚构Cancel |
+| ExportCoordinator cancellation/final commit | `EXPORT/CANCELLATION_REQUESTED`或`EXPORT/COMMITTING` | 准确`(WAIT,)`；请求已发不等于terminal，原子输出commit不可中断 |
+| AI queue/running | `AI/QUEUED`、`AI/RUNNING`或`AI/CANCELLATION_REQUESTED` | queued可真实撤销时`(WAIT, CANCEL)`；running支持远端协作取消时可含`CANCEL`，只支持撤销本地接受权时使用`(WAIT, ABANDON)`；cancellation requested不得再次提供`CANCEL`，可为`(WAIT,)`或owner确有本地放弃边界时`(WAIT, ABANDON)` |
+| AI candidate ready | `AI/CANDIDATE_READY` | 准确`(ABANDON,)`；保留候选并返回编辑由top-level Return表达，不建立无标签候选 |
+| AI atomic apply | `AI/APPLYING` | 准确`(WAIT,)`，必须等原子成功/失败且Project truth可知 |
+| media/thumbnail owner | `MEDIA/QUEUED`、`MEDIA/RUNNING`或`MEDIA/CANCELLATION_REQUESTED` | cooperative cancel为`(WAIT, CANCEL)`；不可取消但可撤销本地结果接受权为`(WAIT, ABANDON)`；两者均不支持时`(WAIT,)`；已请求取消不得重复提供`CANCEL` |
+
+以上kind/phase/action/label由对应Export、AI或media coordinator的fresh immutable observation提供，Workspace只校验、冻结与关联，不推断任务阶段或把显示摘要写回领域owner。Qt/Router仅凭`ExitAggregateDecision`即可显示所属tab、任务类别、阶段、允许动作及后果，不读取coordinator或内部registry；这不是新的通用AI/Media任务framework。
+
+没有lifecycle dependency时，clean tab的`allowed=()`，dirty tab的`allowed`准确为无重复的`(SAVE, DISCARD)`。若Workspace没有tab，或全部tab均clean且没有existing dependency/active task，Exit不构造无法选择的空decision，而是直接接受进入`EXITING`；无child时可在同一次owner流程到`CLOSED`。
+
+`ExitWorkspacePlan`必须逐值匹配同一`workspace_id + operation_id + decision_id`。`tab_items`的集合必须与decision中没有dependency的全部dirty tab严格相等，每项匹配exact `tab_id + session_id`并提供一个允许的`SAVE/DISCARD`；clean或dependency tab不得出现。`lifecycle_items`必须与全部existing dependency严格相等，每项匹配exact `tab_id + session_id + owner_operation_id`且action只能是`WAIT`。`task_items`必须与decision中全部Exit-owned active task严格相等，每项匹配exact `tab_id + runtime_id + task_observation_id`并提供一个本次`allowed`中的`ExitTaskAction`。missing、duplicate、extra、cross-tab/cross-owner或wrong action返回`WorkspaceOperationError(EXIT_PLAN_INVALID)`；顶层workspace/operation/decision相关性不匹配返回`WorkspaceOperationError(OPERATION_STALE)`。两者都不能启动新的Exit-owned Save I/O、task action或teardown。tuple排序不产生语义，Workspace按decision的tab顺序和每tab dependency/task顺序规范化；调用方不能靠排序或重复改变执行次序。
+
+`WorkspaceLifecycleContinuation`不含也不派生`expected_workspace_revision`。初始New/Open/Close/Exit request仍用其`expected_workspace_revision`完成operation admission，但decision发布后只校验exact operation/decision与真实owner依赖。`EXIT_APPLICATION`用`workspace_id`绑定aggregate owner，且tab/session/runtime及其revision字段全部为None；owner-internal registry保存该operation冻结的全部tab/session/runtime correlation、decision版本与progress journal。`LEGACY_MIGRATION/CLOSE_DIRTY/CLOSE_TASK`的`workspace_id=None`，不改变其既有矩阵：Legacy的tab/session/runtime字段全为None，Close两种kind要求这些字段全部非None并逐值等于decision。current切换允许且不使Exit continuation stale；Exit期间reorder被门禁拒绝，而不是靠全局revision把continuation变stale。resume不得重新解析current。
+
+`ContinueWorkspaceLifecycleRequest`的互斥矩阵固定为：`cancel=True`时`migration_intent/dirty_decision/task_action/exit_plan`全部None；`cancel=False`时四个payload中恰好一个非None且与kind匹配，`EXIT_APPLICATION`只接受完整`exit_plan`。Wait阶段返回的Exit continuation只接受`cancel=True`，任何plan payload均拒绝；Return只结束Exit并回ACTIVE，绝不取消或消费原Save/Save As/Close continuation/ledger。直接Workspace owner将Exit plan shape/coverage错误返回`EXIT_PLAN_INVALID`，将wrong kind、decision/operation/workspace/owner identity、相关owner revision、reservation/source observation、已消费token或旧task/dependency observation返回`OPERATION_STALE`，均不调用ProjectSession/Core；Router在进入owner前识别出的wrong token/purpose/payload仍使用§11.4既有continuation rejection。纯payload shape/coverage错误不消费仍fresh token，允许修正完整plan后重试；cross-operation、stale owner、consumed replay会消费或确认token已经消费，不得复活旧operation。若claim前existing operation或task observation合法变化/terminal，owner消费旧Exit token并fresh重读：仍有dirty/dependency/task则发布replacement decision/continuation，已无三者则直接进入无decision的EXITING路径。若tab/session/runtime identity在Exit门禁之外发生本不可能的替换，或Exit试图重绑原Close ledger，则进入invariant/quarantine，不伪装普通stale。outer `workspace_commands`可以包装owner result，但Workspace不导入`workspace_commands`，ProjectSession更不得导入Workspace lifecycle类型。
+
+每个continuation由Workspace registry执行single-flight `AVAILABLE -> CLAIMED -> CONSUMED`。同一token并发resume只有一个claim；其他调用得到typed in-flight/stale拒绝且零副作用。完整plan首次通过验证并取得claim后，旧decision token即被消费，选择与progress写入owner-internal journal；journal只引用existing `owner_operation_id`，不复制其state、continuation或retirement ledger。Save失败、existing operation terminal或其他合法freshness变化只通过新decision/new continuation继续；已消费token replay永远不能重复Save、task action、existing operation terminal或window effect。
 
 `Workspace`相关准确入口为：
 
@@ -1134,6 +1289,11 @@ class Workspace:
     def close_tab(
         self,
         request: CloseProjectTabRequest,
+    ) -> WorkspaceLifecycleResult: ...
+
+    def exit_workspace(
+        self,
+        request: ExitWorkspaceRequest,
     ) -> WorkspaceLifecycleResult: ...
 ```
 
@@ -1185,17 +1345,21 @@ class CloseProjectTabRequest:
     expected_runtime_id: EntityId
     expected_runtime_revision: int
     expected_runtime_generation: int
+
+@dataclass(frozen=True, slots=True)
+class ExitWorkspaceRequest:
+    expected_workspace_revision: int
 ```
 
 New的`project_name/sequence_name/timeline_name`都必须是非空且已去除首尾空白的字符串（`value == value.strip()`）；Workspace只验证、不改写。三者均由调用方显式提供，不由PS-I1、Workspace或Core从文件名、默认常量或彼此名称推导。`target`必须是规范绝对`.movix` path，`replace_existing`必须显式，`program_settings`必须是完整且已通过Core验证的`ProgramSettings`；不得接收单独edit rate/canvas字段、dict或`object`。Open只接path和调用方观察到的Workspace revision；调用方不得预读文件、提交schema/source kind、main Timeline或可选migration intent。
 
-New/Open/Close初始请求中的`expected_workspace_revision`只用于创建operation前的Workspace topology/admission门禁，不复制进`WorkspaceLifecycleContinuation`。初始请求成功进入operation后，continuation的freshness由前述exact operation/decision与实际依赖owner决定。
+New/Open/Close/Exit初始请求中的`expected_workspace_revision`只用于创建operation前的Workspace topology/admission门禁，不复制进`WorkspaceLifecycleContinuation`。初始请求成功进入operation后，continuation的freshness由前述exact operation/decision与实际依赖owner决定。`ExitWorkspaceRequest`不携带tab、existing operation或task payload；Workspace在一次admission中自行冻结全体tab、ProjectSession lifecycle dependency与active task observation。
 
 所有identity生成责任固定如下：调用方不为New/Open传`operation_id/tab_id/session_id/runtime_id/project_id/sequence_id/graph_id`。Workspace owner-internal identity seam在真正需要operation时生成`operation_id`，在candidate staging前生成app `tab_id/session_id/runtime_id`；New准确调用Accepted Core create边界`Project.create(name=request.project_name, sequence_name=request.sequence_name, timeline_name=request.timeline_name, program_settings=request.program_settings)`，不传三个可选Core ID，由Core Project creation owner生成`project_id/sequence_id/graph_id`。Open v0.3保留文件中的Core IDs；legacy Open由`LegacyMigrationDecision`提供owner预分配或源graph约束的`sequence_id/timeline_id`，continue时提交的`ProjectMigrationIntent`必须逐值匹配decision，不能自行换ID。所有identity在一次Workspace生命周期内不复用；失败candidate的ID永久退休但不进入公开tab。
 
 Open先inspect/reserve/load并读取schema。v0.3直接形成candidate；v0.1/v0.2只完成legacy shape/materialization和零/单/多Timeline分类，不迁移。零/单Timeline返回`PENDING + DECISION_REQUIRED + LegacyMigrationDecision + WorkspaceLifecycleContinuation`；调用方在`ContinueWorkspaceLifecycleRequest.migration_intent`中提供完整`ProjectMigrationIntent`，其中mode和IDs必须匹配decision，sequence name、CREATE_EMPTY_GRAPH的timeline name及完整ProgramSettings由用户/产品明确给出。Workspace fresh验证continuation/reservation/source observation后，把intent原样交给Core `migrate_legacy_project()`并只消费`ProjectMigrationResult`。Cancel释放reservation/raw candidate并消费token；成功migration也消费token。合法相关但被DTO/typed Core migration拒绝的payload返回同operation ID的`REJECTED`且不消费原continuation，调用方只有在source observation/reservation仍fresh时才能用原token修正intent或Cancel；correlation/source stale则消费token并释放operation。多Timeline不提供continuation，直接返回Core typed unsupported error。整个流程不得读取main、数组第一项或Timeline rate来自动构造intent；decision中观察到的source edit rate只供明确选择和Core最终验证。
 
-Save/Save As不检查无关`workspace_revision`，故B标签变化和current切换不使A保存stale；它们检查exact tab/session/project状态与path lease。Save As target无效、被另一tab拥有、已被其他operation reservation或identity改变，均在ProjectSession admission前返回对应`WorkspaceOperationError`，不创建ProjectSession operation/error；进入合法session operation后才在`WorkspaceLifecycleResult.project_session_result`携带inner结果。Close会改变topology/current并协同runtime，故声明其实际依赖的Workspace/tab/session/runtime revisions。初始Close request不携带decision；缺少dirty/task决定时由Workspace返回`PENDING + DECISION_REQUIRED`及exact typed decision/continuation，后续用户决定只走`continue_lifecycle()`，不重新调用`close_tab()`或把current解析为target。决定已接受而child尚未terminal时返回`PENDING + CHILD_TERMINAL`，不再产生decision或continuation；只有该Workspace close operation按§6.7持有的exact retired-generation terminal capability（匹配原`operation_id`、runtime generation、child operation/job及可选lease）可在匹配child terminal到达时继续内部teardown，调用方不得轮询、重放continuation或提交新的用户决定。Exit继续由§6.8的Workspace aggregate transaction拥有：一次冻结全部dirty ProjectSession observation，逐标签复用同一Save入口；任一Save失败只影响该exact tab，已经成功Save的tab保持clean，不虚构跨文件回滚。
+Save/Save As不检查无关`workspace_revision`，故B标签变化和current切换不使A保存stale；它们检查exact tab/session/project状态与path lease。Save As target无效、被另一tab拥有、已被其他operation reservation或identity改变，均在ProjectSession admission前返回对应`WorkspaceOperationError`，不创建ProjectSession operation/error；进入合法session operation后才在`WorkspaceLifecycleResult.project_session_result`携带inner结果。Close会改变topology/current并协同runtime，故声明其实际依赖的Workspace/tab/session/runtime revisions。初始Close request不携带decision；缺少dirty/task决定时由Workspace返回`PENDING + DECISION_REQUIRED`及exact typed decision/continuation，后续用户决定只走`continue_lifecycle()`，不重新调用`close_tab()`或把current解析为target。决定已接受而child尚未terminal时返回`PENDING + CHILD_TERMINAL`，不再产生decision或continuation；只有该Workspace close operation按§6.7持有的exact retired-generation terminal capability（匹配原`operation_id`、runtime generation、child operation/job及可选lease）可在匹配child terminal到达时继续内部teardown，调用方不得轮询、重放continuation或提交新的用户决定。Exit继续由§6.8的Workspace aggregate transaction拥有：一次冻结全部tab及每tabProjectSession lifecycle/runtime/task observation；只对没有existing dependency的stable dirty tab复用同一Save入口，既有Save/Save As/Close只等待原owner terminal。任一Exit-owned Save失败只影响该exact tab，已经成功Save的tab保持clean，不虚构跨文件回滚。
 
 #### 12.5.3 唯一owner-internal staged factory
 
@@ -1269,6 +1433,30 @@ Close terminal publication顺序固定为：从exact active state投影最后edi
 | Close已接受但child未terminal | outer `WorkspaceLifecycleResult(PENDING, pending_kind=CHILD_TERMINAL)` | Project/history仍由旧owner持有但mutation gate关闭 | CLOSING；decision/continuation均None；只由exact operation绑定的匹配child terminal继续剩余teardown |
 | Close全部terminal并commit | `COMMITTED` | tab/path claim移除；可写Project/history释放 | CLOSED terminal observation；Workspace选择相邻current |
 
+Exit aggregate的封闭状态/result矩阵为：
+
+| admission / progress | 合法outer result | Workspace与tab结果 | consumption / 下一步 |
+| --- | --- | --- | --- |
+| expected revision stale、Workspace非ACTIVE或存在冲突中的New/Open topology operation | `REJECTED + exact OPERATION_STALE/OPERATION_ACTIVE/EXIT_IN_PROGRESS` | 不创建Exit operation、不改变任何tab | 已有Save/Save As/Close与active Export/AI/media明确不属于该拒绝条件 |
+| ACTIVE收到fresh Exit，存在dirty、existing lifecycle dependency或active task | `PENDING + DECISION_REQUIRED + ExitAggregateDecision + EXIT_APPLICATION continuation` | 原子进入EXIT_PREPARING；全部tab保留；existing operation继续原owner | operation/decision token为AVAILABLE；完整计划前零**新增Exit-owned**副作用 |
+| ACTIVE收到fresh Exit，不存在dirty、existing dependency或active task | child尚未terminal时`PENDING + CHILD_TERMINAL`；零tab/child时`COMMITTED` | 直接原子进入EXITING；无child时CLOSED | 不构造空decision；不可回退路径无continuation |
+| `cancel=True`且plan payload全None | `CANCELLED` | EXIT_PREPARING→ACTIVE；全部尚存tab保留；partial成功Save保持clean | token CONSUMED；不执行后续Exit-owned Save/task action/teardown；既有Save/Save As/Close继续原owner |
+| plan漏项、重复、额外项、cross-tab或wrong action（含lifecycle item） | `REJECTED + EXIT_PLAN_INVALID` | EXIT_PREPARING及所有owner truth不变；error只在result返回，不写`WorkspaceState.operation_error` | fresh token回AVAILABLE；可提交修正后的完整plan；不触发新增Exit-owned副作用 |
+| wrong workspace/operation/decision、stale owner或consumed replay | `REJECTED + OPERATION_STALE` | 不改变任何Project/tab/task；error只在result返回 | token消费或已消费；不能用该token继续；若只是合法observation变化则改走下一行 |
+| claim前existing operation terminal或active task/attention合法变化 | fresh全集仍有dirty/dependency/task时为`PENDING + DECISION_REQUIRED + fresh ExitAggregateDecision/continuation`；已无待决定/等待项时按无decision路径进入EXITING | Save terminal后用最终baseline判断dirty；Close terminal后tab可能已由原Close移除；current不改变origin | 旧Exit token CONSUMED；replacement新token AVAILABLE；原operation token/ledger不迁移，零重复Save/close |
+| 完整计划首次验证并claim | 不单独暴露中间success result | 仍为EXIT_PREPARING；dependency只记Wait，其他稳定dirty tab可按frozen顺序逐项Save | 原Exit token CONSUMED；journal只引用原operation correlation，不成为其owner |
+| 某tab Save成功 | 若后续步骤尚在本次调用中则不单独返回 | 该ProjectSession按Save矩阵变clean；tab仍存在 | journal标记completed；retry/adjust永不再次Save该tab |
+| 某tab Save失败或`SAVE_AS_REQUIRED` | `PENDING + DECISION_REQUIRED + replacement decision/continuation + exact error`；失败inner operation存在时带匹配`project_session_result` | 仍为EXIT_PREPARING；成功tab clean，失败tab dirty/error，未处理tab不变 | replacement要求当前稳定dirty/dependency/task全集；可retry、adjust或Return。需Save As的工程先Return并走普通Save As，或明确改选Discard |
+| 计划含Wait且对应task或existing lifecycle dependency仍active | `PENDING + CHILD_TERMINAL + Return-only EXIT_APPLICATION continuation` | 仍为EXIT_PREPARING；existing operation/task继续归原owner | exact terminal后fresh replacement或进入EXITING；Return仍可用；不得轮询重放plan或接管原continuation |
+| existing Save/Save As dependency发生`OUTCOME_UNKNOWN`或PUBLISHED后矛盾 | **不得构造replacement或普通失败result** | 沿原operation进入同一Workspace invariant/quarantine；不猜baseline/dirty/path | Exit token与原reservation保守隔离；禁止Return、retry、Discard或接管publication |
+| partial成功或Wait期间整体Return | `CANCELLED` | EXIT_PREPARING→ACTIVE；所有尚存tab保留；已发布Save保持clean | 停止后续Exit动作，不撤销publication，不发送未发送的task action；existing operation继续 |
+| 所有Save成功、existing dependency与Wait task均terminal | child尚未terminal时`PENDING + CHILD_TERMINAL` | 原子进入EXITING并关闭普通接受域 | Return能力被消费；冻结retired capability后才在锁外发送已选`CANCEL/ABANDON`及teardown |
+| EXITING收到exact child terminal | 外部请求不产生新decision；operation observation仍为`PENDING + CHILD_TERMINAL` | 保留全部tab identity并只推进剩余terminal progress | continuation=None；late/cross-generation callback零副作用 |
+| 全部child terminal与claim安全释放 | `COMMITTED` | 一次最终组合提交移除全部tab/current并令Workspace=CLOSED | terminal window-close授权effect最多产生一次；operation不可重放 |
+| `PUBLISHED`后composition矛盾或`OUTCOME_UNKNOWN` | **不得合法构造普通`WorkspaceLifecycleResult`失败** | 进入Workspace invariant/quarantine，保守保留owner/reservation与诊断相关性 | 禁止回ACTIVE、普通retry、Discard或伪报文件未变；由diagnostic/recovery后继处置 |
+
+该矩阵不改变Legacy migration或单标签Close的既有result分支。特别是Close的`PENDING + CHILD_TERMINAL`仍无continuation，只有Exit在可回退`EXIT_PREPARING`等待Wait task/existing lifecycle dependency时携带Return-only continuation。Exit Save直接复用exact ProjectSession Save admission/publication/terminal矩阵；进入Exit前已存在的Save/Save As/Close始终保留原operation与retirement owner，不定义第二Save/Close实现、第二dirty或第二path truth。
+
 Save不是history transaction，不追加entry、不移动cursor、不截断redo、不推进`project_revision`。成功只更新baseline、dirty、必要的path/source/schema和session/tab/workspace projection。Save As的path切换不能由ProjectSession先改path、Workspace再改registry，也不能反向；Workspace作为唯一事务协调者获取锁的顺序固定为`Workspace -> exact ProjectSession`，在两个锁都持有时执行已准备好的两个无失败pointer swap，所有notification在释放两个锁后发送。ProjectSession observer必须取得session gate，Workspace observer必须取得Workspace gate，因此任何观察者都看不到一半提交。
 
 所有序列化、temp写入、fsync/durability、path inspection、identity/reservation、plan/receipt构造与验证都在内存commit锁外完成。下列类型准确位于`movix.app.project_storage` owner module，仅作为owner-internal port值，不进入package根公共面；Workspace消费它们，ProjectSession不直接操作文件。可实现的storage协议明确分三层：
@@ -1331,6 +1519,8 @@ Outcome字段矩阵固定为：`NOT_PUBLISHED`要求`receipt=None`、`actual_tar
 
 `PUBLISHED`之后actual receipt缺失、plan/operation/target/hash/replace/byte count矛盾、fresh identity无法关联，或prepared内存commit出现composition矛盾，都属于`WorkspaceInvariantError`与quarantine：可靠文件可能已经改变，reservation/owner必须保守保持隔离，结果不得使用普通`ProjectSessionErrorCode`、`ProjectStorageError`或`RECEIPT_MISMATCH`声称文件未变。`OUTCOME_UNKNOWN`同样进入quarantine/diagnostics，不能自动重试publication。只有明确发生在external publication调用前的拒绝，或明确`NOT_PUBLISHED` outcome，才享有“可靠target byte-for-byte不变”的普通失败保证。
 
+Exit只能编排上述同一publication协议，不能建立批量writer或把多文件伪装为原子事务。完整`ExitWorkspacePlan`通过validation与single-flight claim前，由Exit新触发的serialization、temp、identity、storage prepare/publication、task action与teardown调用次数都必须为零；进入Exit前已经admit的Save/Save As继续由原ProjectSession operation完成既有I/O，这不算Exit副作用，Exit不得中止、追加或重复其调用。计划接受后，每个Exit-owned tab Save的serialization、temp、identity、storage调用及ProjectSession snapshot clone继续全部在Workspace/ProjectSession commit锁外执行；锁内只做fresh guard与已准备的无失败pointer swap。某tab明确`NOT_PUBLISHED`可作为该tab普通失败进入replacement decision；`PUBLISHED`后必须立即完成该tab内存commit，不能因用户Return、后续tab失败或plan调整普通回退。`OUTCOME_UNKNOWN`或PUBLISHED后矛盾使整个Exit受影响operation进入quarantine，禁止对该tabretry/Discard或继续关闭。partial成功后Return只阻止尚未开始的Exit-owned Save、task action和teardown，绝不撤销已经成功的真实publication，也不取消原existing operation。task cooperative `CANCEL`与本地`ABANDON`只在`EXIT_PREPARING -> EXITING`不可回退commit、retired capability与runtime接受域全部就绪后于锁外发送；ABANDON不得记录为远端cancel terminal。
+
 #### 12.5.6 revision推进矩阵
 
 每个owner的每次已提交语义变化恰好推进自己的revision一次；一个operation可以因`READY -> SAVING -> READY`有两次session/tab publication，不能压成一次，也不能因同一次state替换重复推进。准确矩阵如下；“+1”指该行单次publication：
@@ -1356,10 +1546,46 @@ Outcome字段矩阵固定为：`NOT_PUBLISHED`要求`receipt=None`、`actual_tar
 | Close final：session terminal + tab/claim移除 | 0 | +1 | +1（最终值后移除） | +1 |
 | current switch/reorder但child owner不变 | 0 | 0 | 0 | +1 |
 | B标签普通变化相对于A | A为0 | A为0 | A为0 | 0 |
+| Exit admission准备阶段只读取全体child observation | 0 | 0 | 0 | 0 |
+| Exit aggregate publication：ACTIVE→EXIT_PREPARING并发布operation/decision | 0 | 0 | 0 | +1 |
+| Exit plan validation拒绝且不改变operation/error observation | 0 | 0 | 0 | 0 |
+| Exit完整plan首次claim并发布journal/progress摘要 | 0 | 0 | 0 | +1 |
+| Exit观察existing Save/Save As/Close dependency但原operation尚无新publication | 0 | 0 | 0 | 0；读取或登记引用不推进任何owner revision |
+| existing Save/Save As terminal且Exit同步更新dependency/replacement摘要 | 0 | +1 | +1 | +1；复用原Save terminal同一次Workspace publication，不因Exit再+1 |
+| existing Close prepare/accept progress且Exit仍等待 | 0 | +1 | +1 | +1；复用原Close publication，Exit不迁移operation/ledger |
+| existing Close final移除tab且Exit同步更新dependency/replacement摘要 | 0 | +1 | +1（最终值后移除） | +1；复用原Close final publication，不因Exit再+1 |
+| Exit内部某tab Save admission | 0 | +1 | +1 | +1（同普通Save admission，也是同一次Exit progress publication） |
+| Exit内部某tab Save成功 | 0 | +1 | +1 | +1（completed与clean在同一次publication，不另加） |
+| Exit内部某tab Save失败并发布replacement decision | 0 | +1 | +1 | +1（失败terminal、progress与replacement合并，不重复推进） |
+| Exit合法task terminal/action/attention使plan progress或replacement摘要变化 | 0 | 0 | 按tab-owned投影实际变化为0或+1 | +1；task runtime revision由原领域owner另行推进，ABANDON不伪造terminal |
+| Exit整体Return：EXIT_PREPARING→ACTIVE并结束operation | 0 | 0 | 0 | +1 |
+| Exit acceptance：EXIT_PREPARING→EXITING、冻结retired capability并关闭普通接受域 | 0 | 0 | 0 | +1；每个受影响runtime generation/revision各+1 |
+| EXITING中每个ProjectSession exact Close prepare：READY→CLOSE_PREPARING | 0 | +1 | +1 | +1（Exit terminal progress） |
+| EXITING中每个ProjectSession exact Close acceptance：CLOSE_PREPARING→CLOSING | 0 | +1 | +1 | +1（Exit terminal progress） |
+| EXITING中每个ProjectSession terminal：CLOSING→CLOSED，tab identity暂留 | 0 | +1 | 通常0；仅tab-owned投影实际变化时+1 | +1（Exit child-terminal progress） |
+| 全部child terminal后一次移除全部tab/path claim并提交Workspace CLOSED | 0 | 0 | 每个tab最终+1后移除 | +1（同一次组合publication，不按tab累加） |
+| invariant/quarantine diagnostic首次成为Workspace可观察事实 | 0 | 0 | 仅`has_attention`实际改变时+1，否则0 | +1；不得借诊断回滚既有revision |
 
 `session_revision`由ProjectSession拥有：只要其公开详细error值实际改变就必须+1，即使Project/history完全不变。`tab_revision`由Workspace tab record拥有，只在tab-owned `status/path/source/is_dirty/operation_id/has_attention`等实际投影变化时+1；child `last_error`不在`ProjectTabState`内，不能仅因详细error或`session_revision`相关性字段刷新就无条件推进tab revision。若error同时改变tab attention/status等字段，才按上表第二个error行推进。session只能交付prepared child projection，不能直接写tab revision。
 
 `workspace_revision`不汇总所有child内容；上表Save的+1来自Workspace-owned operation/lease/registry terminal语义，不是因为Project变了。若实现选择不公开普通Save lease/operation中间态，就必须相应删除那一行的Workspace publication，而不是悄悄多推进revision；最终API与测试必须二选一保持一致。本设计选择公开`WorkspaceOperationState`，故表中推进为必需。
+
+Exit admission的state、operation与aggregate decision必须作为一个Workspace publication提交，因此只推进一次，不因“先改status再挂decision”推进两次。后续plan claim、每次Exit-owned Save admission/terminal、replacement decision、Wait terminal progress、Return、EXITING acceptance和child-terminal progress都是不同的Workspace-owned可观察变化，各自恰好推进一次；若同一commit同时完成该行列出的多个字段变化，仍只能+1。existing operation的terminal与Exit dependency/replacement更新必须在同一Workspace gate publication合并，不能把同一事实为原operation和Exit各推进一次。读取child/dependency observation、无变化轮询、重复terminal callback、validation rejection和consumed replay均不得推进revision。
+
+EXITING接受后才逐个复用ProjectSession的exact Close prepare/accept/terminal能力；这三步推进session revision的次数不能压缩。ProjectSession terminal后，Workspace为满足Exit原子窗口关闭仍保留该tab record到所有child terminal，因此tab公开状态保持`CLOSING`且通常不因child变`CLOSED`推进；最终组合移除时才记录每个tab不可再观察的最终revision并一次提交Workspace `CLOSED`。该规则不恢复第二terminal owner，也不允许逐tab移除造成窗口可见的partial close。
+
+##### Exit aggregate反向封闭检查
+
+1. Product要求的全体tab汇总、逐dirty Save/Discard、existing lifecycle Wait、逐task owner-supported action、整体Cancel、partial失败、retry/adjust/Return、不可回退EXITING与最终window-close授权都有typed decision/request/result表达。
+2. Exit admission时已有Save/Save As不会被拒绝、取消、接管或重复执行；terminal前不计算最终baseline/dirty，terminal后只从原ProjectSession fresh truth形成replacement或进入EXITING。
+3. 已有Close继续拥有原decision/continuation/retirement ledger；Exit只持有`owner_operation_id`相关性并等待，原Close terminal后才fresh判断tab是否仍存在，current切换不改变origin。
+4. 每个普通result组合都能由状态矩阵合法构造，constructor拒绝未列组合；existing dependency与task Wait共用可回退CHILD_TERMINAL特例，invariant/quarantine刻意不伪装普通失败result。
+5. replacement decision只排除已经成功Save而变clean或已由原Close移除的tab；其他全部stable dirty、existing dependency和active task重新完整出现，因此partial成功后既可继续，也可Return，且completed/existing Save不会重复或回滚。
+6. `AI/APPLYING`等WAIT-only、可协作取消的WAIT/CANCEL及只支持本地放弃的WAIT/ABANDON都可合法构造；Qt仅凭公共decision即可显示tab、kind、phase、label、allowed与后果，不读取registry/journal/coordinator。
+7. plan claim、publication三态、PUBLISHED后内存commit、task action与terminal effect边界均有单一不可回退点；`OUTCOME_UNKNOWN`没有普通retry/Discard分支，ABANDON不伪装远端cancel。
+8. revision矩阵覆盖每个Workspace-owned operation/progress publication，并明确existing operation terminal与Exit replacement合并为同一次Workspace publication；纯读取、validation rejection、replay与无变化callback为0。
+9. Workspace仍是唯一Exit transaction/plan/progress owner；ProjectSession及原Close transaction仍是Project/dirty/path/Save/Close/retirement owner；各task coordinator仍是terminal真相owner。公开DTO不含job/progress/receipt/error/lease或内部journal，不形成第二owner。
+10. Legacy migration和单标签Close矩阵保持不变；本返修与Product、Workspace Architecture及ADR-0003一致，不改变Project JSON schema、公共长期owner或跨owner原子事务边界，不需要新的Product或ADR裁决。
 
 #### 12.5.7 当前DocumentSession/storage逐项迁移或删除
 
@@ -1373,12 +1599,12 @@ Outcome字段矩阵固定为：`NOT_PUBLISHED`要求`receipt=None`、`actual_tar
 | `DocumentError` / `DocumentErrorDetails` | 分解为ProjectSession、Workspace、command/continuation和invariant typed error；旧类型删除 | NPE-CUT；保留phase/path/cause/details字段证据 |
 | `DocumentSessionError` / `DocumentSessionErrorCode` | storage code一对一进入`ProjectStorageError`分支，session lifecycle code迁`ProjectSessionErrorCode`；兼容期不改旧value，cutover删除 | PS-I1/NPE-P1准备，NPE-CUT删除；不保留`OPERATION_FAILED`兜底 |
 | `CloseProjectRequest` | 由exact `CloseProjectTabRequest`替代 | NPE-CUT；旧`discard_dirty: bool`不足以关联tab/task/revision |
-| `ExitApplicationRequest` / `ExitExportAction` | 由`ExitWorkspaceRequest`、per-tab `ExitTabDecision`和`CloseTaskAction`替代 | Workspace实现/CUT；多dirty计划由Workspace拥有 |
+| `ExitApplicationRequest` / `ExitExportAction` | 由`ExitWorkspaceRequest`触发Workspace aggregate operation；公开汇总使用`ExitAggregateDecision`（含`ExitTabObservation/ExitLifecycleDependencyObservation/ExitTaskObservation`），完整resume使用`ExitWorkspacePlan`（含tab/lifecycle/task item）与`EXIT_APPLICATION` continuation；选择值使用`ExitTabDecision/ExitLifecycleDependencyAction/ExitTaskAction` | Workspace实现/CUT；existing Save/Save As/Close保持原owner；完整计划、single-flight与Exit progress journal由Workspace唯一拥有，journal/job/task truth不公开，不逐tab伪装Close |
 | `NewProjectRequest` / `OpenProjectRequest` / `SaveAsProjectRequest` | 分别由§12.5.2准确Workspace request替代 | New含显式project/Sequence/Timeline名称与完整ProgramSettings；Open只含path/revision并经typed migration continuation；去除`discard_dirty`单工程语义 |
 | `.new_project()` / `.open_project()` / `.continue_document_switch()` | `Workspace.new_project/open_project/continue_lifecycle`替代 | New/Open新增或聚焦tab，不再关闭/替换current document；continuation owner是Workspace而非workspace_commands |
 | `.save_project()` / `.save_project_as()` | `Workspace.save_project(request)` / `.save_project_as(request)`替代 | exact tab/session/revision；直接返回`WorkspaceLifecycleResult`并可嵌inner ProjectSession result |
 | `.close_project()` / `.continue_close_project()` | `Workspace.close_tab(request)`及origin-bound continuation替代 | current变化不重定向；terminal由exact old owner保留 |
-| `.exit_application()` / `.continue_exit_application()` | Workspace aggregate Exit及continuation替代 | 冻结全部tab dirty/task；不委托某个current ProjectSession |
+| `.exit_application()` / `.continue_exit_application()` | `Workspace.exit_workspace()`与`continue_lifecycle(EXIT_APPLICATION)`替代 | 冻结全部tab dirty/existing lifecycle/task；一次resume提交完整`ExitWorkspacePlan`，不委托某个current ProjectSession或逐tab Close |
 | `.attach_child_coordinators()` | child ownership迁入per-tab Project Runtime/composition | ProjectSession不保存Preview/Export coordinator；NPE-CUT删除旧入口 |
 | `.state()` / `.current_project()` / `.timeline_edit_session()` | `Workspace.observe()`、exact `get_project_session()`、`ProjectSession.observe()/editing`替代后删除 | NPE-P1迁移调用方，NPE-CUT删除；无current fallback |
 | `guard_persistent_mutation()` | 语义迁入ProjectSession唯一commit gate，旧方法删除 | PS-I1；门禁必须先于clone/snapshot |
@@ -1401,7 +1627,7 @@ Outcome字段矩阵固定为：`NOT_PUBLISHED`要求`receipt=None`、`actual_tar
 | `PS-I1` | `AUTH-PS-I1-001`已由`REVIEW-PS-I1-002`接受 | prepared candidate绑定Core snapshot且commit重验；active Save/Close拒绝不发布state/error/revision；factory执行canonical/legacy/recovered来源矩阵；其余private owner、stable façade、terminal及Save/Close seam保持；联合聚焦220项通过 | 未做真实I/O，未接Workspace/Router/Qt/composition/example，未公开API，保持40/21/105、API Map与v0.2 writer不变，未实例化legacy Timeline/Document owner为内部成员 |
 | `NPE-P1`（`AUTH-NPE-P1-001`已由`REVIEW-NPE-P1-002`接受） | PS-I1实现与审核接受 | 未导出private Router/coordinator/command-state/provider/bundle/内存publication seam以exact tab/session装配单一新owner graph；覆盖A/B隔离、原生编辑、同轮observation、Save/Close/stale/typed correlation，并以isolated test-only Qt-side adapter/harness证明explicit A origin在模拟current切B后不变、stale A不重定向 | 产品registration/bootstrap/composition/QMainWindow/menu/toolbar/shortcut/example及真实`movix.ui.qt`扫描不可达；未加selector/flag/factory registry/fallback，未删除旧公共API或改schema/writer；`REVIEW-NPE-P1-001`为Changes Required，返修由`REVIEW-NPE-P1-002`接受 |
 | `NPS-I1`（`AUTH-NPS-I1-001`已由`REVIEW-NPS-I1-002`接受） | PJM-I1、PS-I1与NPE-P1已审核接受 | `movix.app.project_storage`内private v0.3 prepare/plan/exact-once publication/outcome/discard真实文件I/O及fake；直接消费target Project与Core唯一snapshot；atomic调用后以fresh identity/exact bytes/displaced object审计三态，replace使用可保留旧对象的atomic primitive；identity解析最终目标并查询实际目录大小写规则；覆盖post-replace error、postcheck race、`NOT_PUBLISHED/PUBLISHED/OUTCOME_UNKNOWN`、cleanup与plan correlation | 不接Workspace/ProjectSession/Router/bootstrap/composition/Qt/example，不替换当前公共storage，不公开API、不改40/21/105或v0.2 schema/writer，不建立selector/fallback/双writer；平台无法可靠identity/audited replace时typed拒绝；Linux exchange仍待目标平台实测 |
-| `NPE-CUT` | PS-I1、NPE-P1及所有consumer准备均已审核接受；目标public Core/app/editing名单与storage实现就绪 | 同一changeset切v0.3公共Project/schema/writer/Compiler/storage、公开Workspace/ProjectSession/editing、迁移app/Qt/example、删除DocumentSession/TimelineEditSession/旧snapshots与全部旧产品路线、同步API Map/文档/全量测试/人工smoke | 任一调用方、schema、导入、测试或产品入口仍需旧路线即整个cutover停止；不得分标签混用、fallback或双writer；不夹带尚未设计的Program Semantic Evaluation、Preview/Export runtime迁移 |
+| `NPE-CUT` | PS-I1、NPE-P1及所有consumer准备均已审核接受；目标public Core/app/editing名单与storage实现就绪；N1–N4已完成canonical dirty Save/Discard、clean Close与唯一terminal helper；Exit aggregate DTO/plan/result/revision矩阵已由本Contract封闭 | 同一changeset继续实现Workspace-owned Exit aggregate operation、本节八个Exit DTO、四个Exit-specific enum及`WorkspaceLifecycleDecision` union，随后完成原cutover范围 | Exit实现必须保留existing Save/Save As/Close owner并满足完整计划前零新增Exit副作用、task owner-supported action、partial成功可retry/Return、PUBLISHED/OUTCOME_UNKNOWN安全线与single-flight；任一旧路线仍被产品入口需要即停止；不得fallback/双writer或夹带Program Semantic Evaluation、Preview/Export runtime语义重构 |
 
 本设计本身不授权以上任何实现；每批都需要独立任务与审核回流。`PS-I1`、`NPE-P1`与`NPS-I1`均已另行授权并审核接受；`AUTH-NPS-I1-001`中由`REVIEW-NPS-I1-001 = Changes Required`指出的两项数据安全阻塞已由`REVIEW-NPS-I1-002`确认关闭。这些批次都不自动授权`NPE-CUT`。
 
@@ -1430,8 +1656,8 @@ Outcome字段矩阵固定为：`NOT_PUBLISHED`要求`receipt=None`、`actual_tar
 | `OpenProjectRequest` | **转移/替代** | 目标为 Workspace Open request；不再替换当前工程，同路径返回existing tab |
 | `SaveAsProjectRequest` | **拆分/替代** | Workspace target reservation + origin Project Session publication；保留explicit replace与publication原子性 |
 | `CloseProjectRequest` | **转移/替代** | 目标为显式`tab_id`的 Close request；不再等同关闭唯一document |
-| `ExitApplicationRequest` | **转移/替代** | 由 Workspace aggregate Exit request取代；不再委托单个Project Session |
-| `ExitExportAction` | **替代** | 进入按origin task的 `CloseTaskAction`/Exit decision；WAIT/CANCEL语义保留但不再假定唯一document |
+| `ExitApplicationRequest` | **转移/替代** | 由`ExitWorkspaceRequest`、`ExitAggregateDecision/ExitWorkspacePlan`与purpose-bound `EXIT_APPLICATION` continuation取代；不再委托单个Project Session，不公开execution journal |
+| `ExitExportAction` | **替代** | 单标签Close继续使用`CloseTaskAction`；aggregate Exit使用按origin observation约束的`ExitTaskAction`，WAIT/CANCEL及不冒充远端取消的ABANDON语义明确分开 |
 | `DocumentExportLifecyclePort` | **降为per-tab，兼容保留** | 保留active/terminal/cancel/close及retry语义；不作为application-global child port |
 | `DocumentPreviewLifecyclePort` | **降为per-tab，兼容保留** | 保留协作close/partial retry；前台lease另由Workspace协调 |
 
@@ -1539,6 +1765,30 @@ command领域允许按本表明确标注的inner compatibility保留；ProjectSe
 51. §12.5.6逐行断言：ProjectSession详细error变化必推进session revision；只有tab-owned projection实际变化才推进tab revision，纯child error变化为0；B变化不推进A或workspace revision。
 52. 实现与调用点扫描证明ProjectSession dirty只消费Core `ProjectSemanticSnapshot`；当前DocumentSession/storage迁移条目各有目标测试或删除断言，NPE-P1不可达，NPE-CUT后无selector/fallback/双owner。
 53. A返回Close `PENDING + DECISION_REQUIRED`后，用户切换current到B并使`workspace_revision`推进；只要A的operation、decision、tab/session/runtime identity及其相关revision/generation仍fresh，A的合法continuation继续被接受且只作用于A。B的ProjectSession/Runtime/tab不变，current仍为B；实现不得要求或比较continuation上的全局Workspace revision。
+54. A/B均dirty时，初始Exit decision按Workspace业务顺序包含A/B全部observation；一次完整plan可令A=Save、B=Discard，调用方颠倒tuple顺序不改变owner执行顺序或结果。
+55. 初始Exit decision后整体`cancel=True`返回ACTIVE，断言Exit新触发的serialization/storage Save、task action、teardown调用全部为零，所有tab/dirty/path/task truth不变；既有Save/Close继续原owner，`cancel=True + exit_plan`构造被拒绝。
+56. 对Exit plan分别注入missing、duplicate、extra、clean/dependency-tab item、missing/duplicate/cross-operation lifecycle item、cross-tab session/runtime/task或wrong action，均返回`EXIT_PLAN_INVALID`、零新增副作用且fresh token可用修正后的完整plan重试；wrong workspace/operation/decision返回`OPERATION_STALE`且不能复活旧operation。
+57. captured Exit decision/plan后current从A切到B，合法resume仍命中同一Workspace aggregate operation且按frozen A/B顺序执行，current保持B；existing Save/Close origin也保持A，不重新解析current。EXIT_PREPARING中的reorder/New/Open/edit、新Save/Save As/Close/第二个Exit均typed拒绝。
+58. plan claim前existing operation terminal、tab/session/runtime revision/generation或active task observation发生合法变化时，原Exit token被消费；fresh全集仍有dirty/dependency/task则返回fresh aggregate decision，已无待决定/等待项则不造空decision并进入EXITING。两者在fresh guard前不启动新增Exit副作用；门禁下本不可能的owner replacement、ledger重绑或丢失进入invariant/quarantine。
+59. A Save成功、B Save明确`NOT_PUBLISHED`失败时返回`PENDING + DECISION_REQUIRED + replacement decision/continuation + B exact error/result`；A保持clean可见，B保持dirty，全部tab仍存在，未处理tab不变。
+60. 使用replacement plan retry B时不再为A创建Save operation、temp或publication；B成功后A/B均保持各自真实baseline，completed journal不能把A回滚成dirty。
+61. A partial Save成功后整体Return令Workspace回ACTIVE并停止后续Save/cancel/teardown；A的真实文件与clean baseline保留，B及未处理tab保持原状，无跨文件补偿或回滚。
+62. 同一Exit continuation并发resume只有一个`AVAILABLE -> CLAIMED`成功；其他调用typed拒绝，所有Exit-owned Save/publication、task action与terminal effect各自至多执行一次，既有operation不因竞争被重复resume。
+63. 已消费decision、replacement decision旧token、Wait阶段旧token及terminal operation replay均无副作用；不能重复completed/existing Save、重复task action、接管Close ledger、重复移除tab或重复窗口关闭授权。
+64. Exit内某tabpublication返回`PUBLISHED`后，receipt/identity/composition矛盾进入quarantine；不得返回普通Save失败、replacement retry或ACTIVE，也不得执行后续Discard/close。
+65. Exit内某tabpublication返回`OUTCOME_UNKNOWN`时进入quarantine并保守保留reservation/owner；不得自动retry、discard prepared、声称文件未变或将tab伪装为原dirty READY。
+66. active task item必须匹配exact `tab_id + runtime_id + task_observation_id`且action属于owner给出的`allowed`；Wait保持EXIT_PREPARING并可整体Return，Cancel/Abandon在EXITING acceptance前调用次数为零，acceptance后只向原coordinator发送一次。late/cross-job/cross-generation terminal零副作用，Abandon不生成远端cancel terminal。
+67. dirty/existing dependency/task均无时不产生空decision；有child则直接`PENDING + CHILD_TERMINAL`且无continuation，无tab/child时可直接COMMITTED/CLOSED。
+68. EXITING中逐个ProjectSession terminal但任一child尚未terminal时，全部tab identity仍在Workspace且Workspace不能CLOSED；最后一个exact child terminal后才一次组合移除全部tab、current置None并提交CLOSED。
+69. terminal window-close授权effect在Workspace CLOSED后最多生成一次；重复child terminal、operation replay、第二次native closeEvent都不能再生成effect。
+70. 构造器/结果矩阵逐分支验证：普通DECISION_REQUIRED不允许error，Exit Save失败特例必须同时有replacement decision/continuation与匹配error，Exit等待task/existing dependency的CHILD_TERMINAL只允许Return-only continuation，EXITING CHILD_TERMINAL禁止continuation，invariant/quarantine不得伪造成普通`WorkspaceLifecycleResult(REJECTED)`。
+71. A在Exit admission前已进入Save/Save As：Exit成功进入EXIT_PREPARING并显示`ExitLifecycleDependencyObservation`，不取消、接管、追加temp/publication或重复Save；整体Return只结束Exit，原Save继续。
+72. existing A Save terminal成功时，原operation先提交真实baseline/clean，Exit同一Workspace publication生成fresh decision或进入EXITING；失败/NOT_PUBLISHED时A最终dirty/error进入replacement，旧未完成baseline从不参与决定；OUTCOME_UNKNOWN或PUBLISHED后矛盾沿原operation进入quarantine且无replacement/Return/retry。current已切B不改变A origin。
+73. A在Exit admission前已有`CLOSE_PREPARING/CLOSING` Close：Exit只提交WAIT item并保留原operation/continuation/retirement ledger；原Close terminal后A由原operation移除，Exit fresh aggregate不再含A，重复/cross-operation terminal不能由Exit claim。
+74. lifecycle dependency plan item分别覆盖missing、duplicate、wrong tab/session/owner operation与非WAIT action；全部在新增Exit副作用前拒绝，合法WAIT进入`PENDING + CHILD_TERMINAL`且可整体Return。
+75. `AI/APPLYING`与`EXPORT/COMMITTING`的`ExitTaskObservation`可以合法构造exact `(WAIT,)`；任何CANCEL/ABANDON plan item被拒绝，原子终态前不关闭标签或Workspace。
+76. 可协作取消的`EXPORT/RUNNING`可构造`(WAIT, CANCEL)`；只支持本地放弃的AI/media task构造`(WAIT, ABANDON)`，ABANDON撤销结果接受权但不会声称远端已停或伪造cancelled terminal；`AI/CANDIDATE_READY`准确使用`(ABANDON,)`。
+77. Qt仅从aggregate decision即可按tab显示task `kind/phase/display_label/phase_label/allowed/action_summaries`及existing lifecycle `operation_kind/status/wait_summary`；扫描证明UI不读取registry/coordinator，DTO不含job ID、progress、receipt、error、lease、token或journal。
 
 应直接复用现有测试向量的行为族包括：publication前完整准备、verified atomic publication、receipt/target/hash相关性、完整snapshot dirty、Save失败不推进baseline、history事务原子性、fresh A/B/C、token purpose/identity/不复用、无效token无副作用、late Export event丢弃、cooperative cancel、partial close只重试剩余步骤。可以重写fixture与owner，不要求保留原测试绑定的类。
 
