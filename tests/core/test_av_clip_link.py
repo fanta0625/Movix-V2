@@ -19,6 +19,7 @@ from movix.core import (
     TrackKind,
     VideoStream,
 )
+from tests.core.support import make_empty_project
 
 
 def _make_link_project(
@@ -26,7 +27,7 @@ def _make_link_project(
     video_bound: bool = False,
     audio_bound: bool = False,
 ) -> tuple[Project, object, str, str]:
-    project = Project.create(name="Linked A/V", project_id="project-linked")
+    project = make_empty_project(name="Linked A/V", project_id="project-linked")
     project.add_asset(
         asset_id="asset-1",
         name="Camera",
@@ -56,11 +57,7 @@ def _make_link_project(
             ),
         ),
     )
-    timeline = project.create_timeline(
-        timeline_id="timeline-1",
-        name="Main",
-        edit_rate=FrameRate(25, 1),
-    )
+    timeline = project.timeline
     editor = project.edit_timeline(timeline.id)
     video_track = editor.add_track(
         track_id="track-v1", name="V1", kind=TrackKind.VIDEO
@@ -364,8 +361,12 @@ def test_single_clip_edit_apis_protect_link_members_atomically() -> None:
 
 
 def test_30000_1001_and_48khz_keep_exact_logical_audio_time() -> None:
-    project = Project.create(name="Exact logical time", project_id="project-exact")
     rate = FrameRate(30_000, 1_001)
+    project = make_empty_project(
+        name="Exact logical time",
+        project_id="project-exact",
+        edit_rate=rate,
+    )
     frame = Time(1_001, 30_000)
     project.add_asset(
         asset_id="asset-1",
@@ -384,11 +385,7 @@ def test_30000_1001_and_48khz_keep_exact_logical_audio_time() -> None:
             ),
         ),
     )
-    timeline = project.create_timeline(
-        timeline_id="timeline-1",
-        name="Main",
-        edit_rate=rate,
-    )
+    timeline = project.timeline
     editor = project.edit_timeline(timeline.id)
     video_track = editor.add_track(name="V1", kind=TrackKind.VIDEO)
     audio_track = editor.add_track(name="A1", kind=TrackKind.AUDIO)

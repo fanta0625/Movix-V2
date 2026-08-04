@@ -9,14 +9,15 @@ from movix.core import (
     CoreError,
     ErrorCode,
     FrameRate,
+    Project,
     Time,
     TimeRange,
     TrackKind,
+    Timeline,
+    TimelineEditor,
     VideoStream,
 )
 from movix.core._sequence_program import ProgramCanvas, ProgramSettings
-from movix.core._target_project import _TargetProject
-from movix.core._target_timeline import _TargetTimeline, _TargetTimelineEditor
 
 
 def make_settings(rate: FrameRate = FrameRate(30, 1)) -> ProgramSettings:
@@ -26,8 +27,8 @@ def make_settings(rate: FrameRate = FrameRate(30, 1)) -> ProgramSettings:
     )
 
 
-def make_project(rate: FrameRate = FrameRate(30, 1)) -> _TargetProject:
-    return _TargetProject.create(
+def make_project(rate: FrameRate = FrameRate(30, 1)) -> Project:
+    return Project.create(
         name="Target",
         sequence_name="Program",
         timeline_name="Main",
@@ -60,23 +61,23 @@ def test_target_project_has_exact_single_sequence_and_graph_shape() -> None:
 def test_target_timeline_has_no_rate_entry_or_projection() -> None:
     timeline = make_project().timeline
 
-    assert tuple(field.name for field in fields(_TargetTimeline)) == (
+    assert tuple(field.name for field in fields(Timeline)) == (
         "id",
         "name",
         "tracks",
         "av_clip_links",
         "_metadata",
     )
-    assert "edit_rate" not in signature(_TargetTimeline).parameters
+    assert "edit_rate" not in signature(Timeline).parameters
     assert not hasattr(timeline, "edit_rate")
-    assert "edit_rate" not in vars(_TargetTimeline)
+    assert "edit_rate" not in vars(Timeline)
 
 
 def test_target_editor_keeps_only_exact_project_and_timeline_identity() -> None:
     project = make_project()
     editor = project.edit_timeline(project.timeline.id)
 
-    assert isinstance(editor, _TargetTimelineEditor)
+    assert isinstance(editor, TimelineEditor)
     assert editor.timeline is project.timeline
     assert vars(editor) == {
         "_project": project,

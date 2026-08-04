@@ -52,7 +52,7 @@ class PreviewCoordinator:
 
     @property
     def edit_rate(self) -> FrameRate:
-        return self._project.get_timeline(self._timeline_id).edit_rate
+        return self._project.sequence.program_settings.edit_rate
 
     def refresh(self) -> PreviewState:
         """Re-resolve the current playhead from the current Project."""

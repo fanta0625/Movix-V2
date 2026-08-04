@@ -2,7 +2,9 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from dataclasses import dataclass
+from fractions import Fraction
 from typing import Iterator
+from typing import Any
 from unittest import TestCase
 
 from movix.core import (
@@ -13,6 +15,10 @@ from movix.core import (
     ErrorCode,
     FrameRate,
     LinkedAVClips,
+    ProgramCanvas,
+    ProgramSettings,
+    ProjectMigrationIntent,
+    ProjectMigrationMode,
     Project,
     StreamKind,
     Time,
@@ -22,6 +28,7 @@ from movix.core import (
     Track,
     TrackKind,
     VideoStream,
+    migrate_legacy_project,
 )
 
 
@@ -47,12 +54,66 @@ class LinkedAVScenario:
     pair: LinkedAVClips
 
 
+def make_empty_project(
+    *,
+    name: str,
+    project_id: str,
+    edit_rate: FrameRate = FrameRate(25, 1),
+) -> Project:
+    return Project.create(
+        name=name,
+        sequence_name="Program",
+        timeline_name="Main",
+        program_settings=ProgramSettings(
+            edit_rate,
+            ProgramCanvas(1_920, 1_080, Fraction(1, 1)),
+        ),
+        project_id=project_id,
+        sequence_id="sequence-1",
+        timeline_id="timeline-1",
+    )
+
+
+def migrate_vector_project(document: dict[str, Any]) -> Project:
+    """Explicitly migrate one historical single-graph test vector to v0.3."""
+    timelines = document["timelines"]
+    if len(timelines) != 1:
+        raise ValueError("vector helper requires exactly one explicit Timeline")
+    timeline = timelines[0]
+    rate = timeline["edit_rate"]
+    return migrate_legacy_project(
+        document,
+        intent=ProjectMigrationIntent(
+            mode=ProjectMigrationMode.USE_EXISTING_GRAPH,
+            sequence_id="sequence-vector",
+            sequence_name="Program",
+            timeline_id=timeline["id"],
+            timeline_name=None,
+            program_settings=ProgramSettings(
+                FrameRate(rate["numerator"], rate["denominator"]),
+                ProgramCanvas(1_920, 1_080, Fraction(1, 1)),
+            ),
+        ),
+    ).project
+
+
 def make_scenario(
     *,
     source_rate: FrameRate | None = FrameRate(25, 1),
     edit_rate: FrameRate = FrameRate(25, 1),
 ) -> Scenario:
-    project = Project.create(name="Contract project", project_id="project-1")
+    project = Project.create(
+        name="Contract project",
+        sequence_name="Program",
+        timeline_name="Main",
+        program_settings=ProgramSettings(
+            edit_rate,
+            ProgramCanvas(1_920, 1_080, Fraction(1, 1)),
+        ),
+        project_id="project-1",
+        sequence_id="sequence-1",
+        timeline_id="timeline-1",
+    )
     asset = project.add_asset(
         asset_id="asset-1",
         name="Camera A",
@@ -70,12 +131,7 @@ def make_scenario(
             ),
         ),
     )
-    timeline = project.create_timeline(
-        timeline_id="timeline-1",
-        name="Main",
-        edit_rate=edit_rate,
-    )
-    project.set_main_timeline(timeline.id)
+    timeline = project.timeline
     editor = project.edit_timeline(timeline.id)
     video_track = editor.add_track(
         track_id="track-v1", name="V1", kind=TrackKind.VIDEO
@@ -110,7 +166,18 @@ def make_linked_av_scenario(
     video_duration: Time = Time.seconds(20),
     audio_duration: Time = Time.seconds(20),
 ) -> LinkedAVScenario:
-    project = Project.create(name="Linked contract", project_id="project-linked")
+    project = Project.create(
+        name="Linked contract",
+        sequence_name="Program",
+        timeline_name="Main",
+        program_settings=ProgramSettings(
+            edit_rate,
+            ProgramCanvas(1_920, 1_080, Fraction(1, 1)),
+        ),
+        project_id="project-linked",
+        sequence_id="sequence-1",
+        timeline_id="timeline-1",
+    )
     asset = project.add_asset(
         asset_id="asset-1",
         name="Linked camera",
@@ -140,12 +207,7 @@ def make_linked_av_scenario(
             ),
         ),
     )
-    timeline = project.create_timeline(
-        timeline_id="timeline-1",
-        name="Main",
-        edit_rate=edit_rate,
-    )
-    project.set_main_timeline(timeline.id)
+    timeline = project.timeline
     editor = project.edit_timeline(timeline.id)
     video_track = editor.add_track(
         track_id="track-v1",

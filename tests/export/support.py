@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from fractions import Fraction
 
 from movix.core import (
     AudioStream,
@@ -8,6 +9,8 @@ from movix.core import (
     ContainerStreamBinding,
     FrameRate,
     Project,
+    ProgramCanvas,
+    ProgramSettings,
     StreamKind,
     Time,
     TimeRange,
@@ -38,7 +41,18 @@ def make_export_scenario(
     bound: bool = True,
     display_transform: VideoDisplayTransform = VideoDisplayTransform(),
 ) -> ExportScenario:
-    project = Project.create(name="Export", project_id="project-export")
+    project = Project.create(
+        name="Export",
+        sequence_name="Program",
+        timeline_name="Main",
+        program_settings=ProgramSettings(
+            edit_rate,
+            ProgramCanvas(1_920, 1_080, Fraction(1, 1)),
+        ),
+        project_id="project-export",
+        sequence_id="sequence-main",
+        timeline_id="timeline-main",
+    )
     streams = [
         VideoStream(
             id="video-0",
@@ -72,12 +86,7 @@ def make_export_scenario(
         uri="media/source.mp4",
         streams=tuple(streams),
     )
-    timeline = project.create_timeline(
-        timeline_id="timeline-main",
-        name="Main",
-        edit_rate=edit_rate,
-    )
-    project.set_main_timeline(timeline.id)
+    timeline = project.timeline
     editor = project.edit_timeline(timeline.id)
     video_track = editor.add_track(
         track_id="v1",

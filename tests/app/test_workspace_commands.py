@@ -1,0 +1,2185 @@
+from __future__ import annotations
+
+from fractions import Fraction
+from pathlib import Path
+from threading import Event, Thread
+
+import pytest
+
+import movix.app as app
+import movix.app.workspace_commands as command_module
+from movix.app import (
+    CommandDialogCancelledPayload,
+    CommandId,
+    CommandOwnerError,
+    CommandReasonCode,
+    CommandResultStatus,
+    CloseProjectTabRequest,
+    CloseTaskAction,
+    CloseTaskDecision,
+    ContinueWorkspaceLifecycleRequest,
+    ExitWorkspaceRequest,
+    ExportCommandObservation,
+    ExportStartCommandPayload,
+    ExitTaskAction,
+    ExitTaskKind,
+    ExitTaskObservation,
+    ExitTaskPhase,
+    ExitTaskPlanItem,
+    ExitTabDecision,
+    ExitWorkspacePlan,
+    FocusScope,
+    NewWorkspaceProjectRequest,
+    OpenWorkspaceProjectRequest,
+    PlaybackError,
+    PlaybackErrorKind,
+    PlaybackStatus,
+    PreviewCommandObservation,
+    SelectionSummary,
+    SaveWorkspaceProjectRequest,
+    SwitchCurrentTabRequest,
+    Workspace,
+    WorkspaceCommandInvocation,
+    WorkspaceCommandOrigin,
+    WorkspaceCommandPending,
+    WorkspaceCommandPendingKind,
+    WorkspaceCommandResult,
+    WorkspaceCommandRouter,
+    WorkspaceCommandScope,
+    WorkspaceCommandTarget,
+    WorkspaceContinuationRejectionCode,
+    WorkspaceLifecyclePendingKind,
+    WorkspaceLifecycleResultStatus,
+)
+from movix.core import FrameRate, ProgramCanvas, ProgramSettings
+from movix.editing import (
+    ProjectEditRequest,
+    ProjectEditResult,
+    ProjectEditStatus,
+    ProjectMutationOrigin,
+    ReplaceProgramSettingsEdit,
+)
+from movix.compiler import compile_simple_plan
+from movix.core import Time
+from movix.ui import MoveClipIntent, TrimClipEndIntent, TrimClipStartIntent
+from movix.app.workspace_timeline_drag import _WorkspaceTimelineDragOwner
+from tests.compiler.test_simple_plan import make_plan
+
+
+COMMAND_PUBLIC_API = (
+    "CommandId",
+    "CommandReasonCode",
+    "FocusScope",
+    "SelectionSummary",
+    "CommandInteractionContext",
+    "PreviewCommandObservation",
+    "ExportCommandObservation",
+    "CommandState",
+    "CommandStateSnapshot",
+    "WorkspaceCommandStateSnapshot",
+    "CommandResultStatus",
+    "CommandDialogKind",
+    "CommandShellEffectKind",
+    "ExportStartCommandPayload",
+    "CommandDialogCancelledPayload",
+    "CommandOwnerError",
+    "CommandDialogRequest",
+    "CommandShellEffect",
+    "WorkspaceCommandPendingKind",
+    "WorkspaceCommandPending",
+    "WorkspaceCommandScope",
+    "WorkspaceCommandTarget",
+    "WorkspaceCommandInvocation",
+    "WorkspaceCommandOrigin",
+    "WorkspaceCommandContinuation",
+    "WorkspaceCommandResult",
+    "WorkspaceCommandRejectionCode",
+    "WorkspaceCommandRejection",
+    "WorkspaceContinuationRejectionCode",
+    "WorkspaceContinuationRejection",
+    "WorkspaceCommandRouter",
+)
+
+
+def _settings(width: int = 1_920) -> ProgramSettings:
+    return ProgramSettings(
+        FrameRate(25, 1),
+        ProgramCanvas(width, 1_080, Fraction(1, 1)),
+    )
+
+
+def _create(router: WorkspaceCommandRouter, target: Path, name: str):
+    before = router.snapshot()
+    initial = router.dispatch(
+        WorkspaceCommandInvocation(
+            f"{name}-dialog",
+            CommandId.DOCUMENT_NEW,
+            before.workspace_revision,
+        )
+    )
+    assert initial.status is CommandResultStatus.DIALOG_REQUIRED
+    return router.continue_pending(
+        continuation=initial.continuation,
+        payload=NewWorkspaceProjectRequest(
+            name,
+            f"{name} Sequence",
+            f"{name} Timeline",
+            target.resolve(),
+            False,
+            _settings(),
+            initial.origin.captured_workspace_revision,
+        ),
+    )
+
+
+def _target(snapshot) -> WorkspaceCommandTarget:
+    return WorkspaceCommandTarget(
+        snapshot.tab_id,
+        snapshot.session_id,
+        snapshot.runtime_id,
+        snapshot.runtime_generation,
+        snapshot.tab_revision,
+        snapshot.session_revision,
+        snapshot.project_revision,
+        snapshot.runtime_revision,
+        snapshot.command_revision,
+        snapshot.focus_scope,
+        snapshot.focus_epoch,
+        snapshot.selection_correlation,
+    )
+
+
+def _open_compiled(router: WorkspaceCommandRouter, target: Path) -> None:
+    project = compile_simple_plan(
+        make_plan(),
+        sequence_id="sequence-main",
+        sequence_name="Program",
+        program_settings=_settings(),
+    )
+    project.save_json(target)
+    before = router.snapshot()
+    initial = router.dispatch(
+        WorkspaceCommandInvocation(
+            f"open-compiled-dialog-{target.stem}",
+            CommandId.DOCUMENT_OPEN,
+            before.workspace_revision,
+        )
+    )
+    result = router.continue_pending(
+        continuation=initial.continuation,
+        payload=OpenWorkspaceProjectRequest(
+            target.resolve(), initial.origin.captured_workspace_revision
+        ),
+    )
+    assert result.status is CommandResultStatus.EXECUTED
+
+
+def _begin_timeline_drag(
+    workspace: Workspace,
+    router: WorkspaceCommandRouter,
+    *,
+    drag_id: str = "drag-test",
+):
+    target = router.snapshot().current_target
+    assert target is not None
+    router.update_interaction(
+        target=target,
+        focus_scope=FocusScope.TIMELINE,
+        selected_clip_ids=("clip-v1-001",),
+        primary_clip_id="clip-v1-001",
+    )
+    target = router.snapshot().current_target
+    router.update_interaction(
+        target=target,
+        timeline_drag_active=True,
+    )
+    target = router.snapshot().current_target
+    owner = _WorkspaceTimelineDragOwner(workspace, router)
+    binding = owner.begin(target=target, drag_id=drag_id)
+    assert binding is not None
+    return owner, binding, target
+
+
+def _history_cursor(workspace: Workspace, target: WorkspaceCommandTarget) -> int:
+    return workspace.get_project_session(
+        tab_id=target.tab_id,
+        session_id=target.session_id,
+    ).observe().editing.history.cursor
+
+
+class _BoundPreviewRuntime:
+    def __init__(self, tab, *, error_on_retry: bool = False) -> None:
+        self.tab = tab
+        self.status = PlaybackStatus.PAUSED
+        self.requested_playing = False
+        self.video_time = Time.seconds(2)
+        self.error_on_retry = error_on_retry
+        self.calls: list[CommandId] = []
+
+    def observe_preview(self) -> PreviewCommandObservation:
+        return PreviewCommandObservation(
+            self.tab.tab_id,
+            self.tab.session_id,
+            self.tab.runtime_id,
+            self.tab.runtime_generation,
+            self.status,
+            self.requested_playing,
+            self.video_time,
+        )
+
+    def invoke_preview(self, command_id: CommandId):
+        self.calls.append(command_id)
+        error = None
+        if command_id is CommandId.PLAYBACK_TOGGLE:
+            self.requested_playing = not self.requested_playing
+            self.status = (
+                PlaybackStatus.PLAYING
+                if self.requested_playing
+                else PlaybackStatus.PAUSED
+            )
+        elif command_id is CommandId.PLAYBACK_BEGIN:
+            self.video_time = Time.zero()
+        elif command_id is CommandId.PLAYBACK_RETRY:
+            if self.error_on_retry:
+                error = PlaybackError(
+                    1,
+                    0,
+                    PlaybackErrorKind.MEDIA,
+                    "media_decode_failed",
+                    "decode failed",
+                )
+                self.status = PlaybackStatus.ERROR
+            else:
+                self.status = PlaybackStatus.PAUSED
+        return self.observe_preview(), error
+
+
+class _BoundExportRuntime:
+    def __init__(self, tab, *, fail_on_start: bool = False) -> None:
+        self.tab = tab
+        self.fail_on_start = fail_on_start
+        self.active_job_id = None
+        self.cancel_available = False
+        self.retry_job_id = None
+        self.output_path = None
+        self.calls: list[object] = []
+        self.lease_id = None
+        self.lease_job_id = None
+        self.cancelled = False
+        self.task_observation_id = None
+        self.task_actions: list[ExitTaskAction] = []
+
+    def observe_export(self) -> ExportCommandObservation:
+        return ExportCommandObservation(
+            self.tab.tab_id,
+            self.tab.session_id,
+            self.tab.runtime_id,
+            self.tab.runtime_generation,
+            self.active_job_id,
+            self.cancel_available,
+            self.retry_job_id,
+            self.output_path,
+        )
+
+    def start_export(self, payload: ExportStartCommandPayload):
+        self.calls.append((CommandId.EXPORT_START, payload))
+        if self.fail_on_start:
+            return (
+                self.observe_export(),
+                None,
+                CommandOwnerError(
+                    "export",
+                    "preflight_failed",
+                    "preflight failed",
+                    phase="start",
+                ),
+            )
+        self.active_job_id = f"job-{self.tab.tab_id}"
+        self.cancel_available = True
+        self.cancelled = False
+        return self.observe_export(), self.active_job_id, None
+
+    def cancel_export(self):
+        self.calls.append(CommandId.EXPORT_CANCEL)
+        job_id = self.active_job_id
+        assert job_id is not None
+        self.cancel_available = False
+        self.cancelled = True
+        return self.observe_export(), job_id, None
+
+    def retry_export(self):
+        self.calls.append(CommandId.EXPORT_RETRY)
+        self.retry_job_id = None
+        self.active_job_id = f"retry-{self.tab.tab_id}"
+        self.cancel_available = True
+        self.cancelled = False
+        return self.observe_export(), self.active_job_id, None
+
+    def commit_export_launch(self, lease_id: str, job_id: str) -> None:
+        assert self.active_job_id == job_id
+        self.lease_id = lease_id
+        self.lease_job_id = job_id
+        self.task_observation_id = f"task-{job_id}"
+
+    def observe_exit_task(self):
+        if self.active_job_id is None:
+            return None
+        cancelling = self.cancelled
+        allowed = (
+            (ExitTaskAction.WAIT,)
+            if cancelling
+            else (ExitTaskAction.WAIT, ExitTaskAction.CANCEL)
+        )
+        return ExitTaskObservation(
+            self.task_observation_id,
+            ExitTaskKind.EXPORT,
+            (
+                ExitTaskPhase.CANCELLATION_REQUESTED
+                if cancelling
+                else ExitTaskPhase.RUNNING
+            ),
+            "Export",
+            "Cancelling" if cancelling else "Running",
+            allowed,
+            tuple((action, action.value) for action in allowed),
+        )
+
+    def request_exit_task_action(self, task_observation_id, action):
+        task = self.observe_exit_task()
+        assert task is not None and task.task_observation_id == task_observation_id
+        assert action in task.allowed
+        self.task_actions.append(action)
+        if action is ExitTaskAction.CANCEL:
+            self.cancelled = True
+            self.cancel_available = False
+
+    def complete(self, router: WorkspaceCommandRouter) -> bool:
+        assert self.lease_id is not None and self.lease_job_id is not None
+        lease_id = self.lease_id
+        job_id = self.lease_job_id
+        self.active_job_id = None
+        self.cancel_available = False
+        if self.cancelled:
+            self.retry_job_id = job_id
+            self.output_path = None
+        else:
+            self.retry_job_id = None
+            self.output_path = str((Path.cwd() / f"{job_id}.mp4").resolve())
+        released = router._accept_export_runtime_observation(
+            self,
+            self.observe_export(),
+            lease_id=lease_id,
+            terminal_job_id=job_id,
+        )
+        router._workspace._accept_active_task_terminal(self)
+        return released
+
+
+def test_export_runtime_start_uses_exact_continuation_and_one_global_slot(
+    tmp_path: Path,
+) -> None:
+    workspace = Workspace()
+    router = WorkspaceCommandRouter(workspace)
+    _open_compiled(router, (tmp_path / "export-a.movix").resolve())
+    tab_a = workspace.observe().tabs[0]
+    runtime_a = _BoundExportRuntime(tab_a)
+    router._bind_export_runtime(runtime_a)
+    target_a = router.snapshot().current_target
+    assert target_a is not None
+
+    initial = router.dispatch(
+        WorkspaceCommandInvocation(
+            "export-start-a",
+            CommandId.EXPORT_START,
+            router.snapshot().workspace_revision,
+            target=target_a,
+        )
+    )
+    assert initial.status is CommandResultStatus.DIALOG_REQUIRED
+    assert initial.dialog_request is not None
+    assert initial.continuation is not None
+    target_path = (tmp_path / "a.mp4").resolve()
+    started = router.continue_pending(
+        continuation=initial.continuation,
+        payload=ExportStartCommandPayload(target_path, False),
+    )
+
+    assert started.status is CommandResultStatus.PENDING
+    assert started.pending == WorkspaceCommandPending(
+        WorkspaceCommandPendingKind.EXPORT_JOB,
+        job_id=f"job-{tab_a.tab_id}",
+    )
+    assert workspace.observe().export_slot.tab_id == tab_a.tab_id
+    assert workspace.observe().export_slot.job_id == f"job-{tab_a.tab_id}"
+    assert runtime_a.calls == [
+        (CommandId.EXPORT_START, ExportStartCommandPayload(target_path, False))
+    ]
+
+    _open_compiled(router, (tmp_path / "export-b.movix").resolve())
+    tab_b = workspace.observe().tabs[1]
+    runtime_b = _BoundExportRuntime(tab_b)
+    router._bind_export_runtime(runtime_b)
+    busy = router.snapshot().state_for(CommandId.EXPORT_START)
+    assert not busy.enabled
+    assert busy.reason_code is CommandReasonCode.EXPORT_SLOT_BUSY
+    assert runtime_b.calls == []
+
+    assert runtime_a.complete(router)
+    assert not runtime_a.complete(router)
+    assert workspace.observe().export_slot.tab_id is None
+    assert router.snapshot().state_for(CommandId.EXPORT_START).enabled
+
+
+def test_export_preflight_owner_error_releases_uncommitted_global_lease(
+    tmp_path: Path,
+) -> None:
+    workspace = Workspace()
+    router = WorkspaceCommandRouter(workspace)
+    _open_compiled(router, (tmp_path / "export-failure.movix").resolve())
+    tab = workspace.observe().tabs[0]
+    runtime = _BoundExportRuntime(tab, fail_on_start=True)
+    router._bind_export_runtime(runtime)
+    initial = router.dispatch(
+        WorkspaceCommandInvocation(
+            "export-start-failure",
+            CommandId.EXPORT_START,
+            router.snapshot().workspace_revision,
+            target=router.snapshot().current_target,
+        )
+    )
+    assert initial.continuation is not None
+
+    failed = router.continue_pending(
+        continuation=initial.continuation,
+        payload=ExportStartCommandPayload((tmp_path / "failure.mp4").resolve(), False),
+    )
+
+    assert failed.status is CommandResultStatus.OWNER_ERROR
+    assert failed.owner_error is not None
+    assert failed.owner_error.owner == "export"
+    assert failed.owner_error.code == "preflight_failed"
+    assert workspace.observe().export_slot.tab_id is None
+    assert router.snapshot().state_for(CommandId.EXPORT_START).enabled
+
+
+def test_export_cancel_terminal_retry_and_open_output_keep_exact_job_correlation(
+    tmp_path: Path,
+) -> None:
+    workspace = Workspace()
+    router = WorkspaceCommandRouter(workspace)
+    _open_compiled(router, (tmp_path / "export-cycle.movix").resolve())
+    tab = workspace.observe().tabs[0]
+    runtime = _BoundExportRuntime(tab)
+    router._bind_export_runtime(runtime)
+    initial = router.dispatch(
+        WorkspaceCommandInvocation(
+            "export-cycle-start",
+            CommandId.EXPORT_START,
+            router.snapshot().workspace_revision,
+            target=router.snapshot().current_target,
+        )
+    )
+    assert initial.continuation is not None
+    started = router.continue_pending(
+        continuation=initial.continuation,
+        payload=ExportStartCommandPayload((tmp_path / "cycle.mp4").resolve(), False),
+    )
+    assert started.status is CommandResultStatus.PENDING
+
+    cancel_target = router.snapshot().current_target
+    assert cancel_target is not None
+    cancelled = router.dispatch(
+        WorkspaceCommandInvocation(
+            "export-cycle-cancel",
+            CommandId.EXPORT_CANCEL,
+            router.snapshot().workspace_revision,
+            target=cancel_target,
+        )
+    )
+    assert cancelled.status is CommandResultStatus.PENDING
+    assert runtime.calls.count(CommandId.EXPORT_CANCEL) == 1
+    assert workspace.observe().export_slot.tab_id == tab.tab_id
+    assert runtime.complete(router)
+    retry_state = router.snapshot().state_for(CommandId.EXPORT_RETRY)
+    assert retry_state.enabled
+
+    retried = router.dispatch(
+        WorkspaceCommandInvocation(
+            "export-cycle-retry",
+            CommandId.EXPORT_RETRY,
+            router.snapshot().workspace_revision,
+            target=router.snapshot().current_target,
+        )
+    )
+    assert retried.status is CommandResultStatus.PENDING
+    assert runtime.calls.count(CommandId.EXPORT_RETRY) == 1
+    assert runtime.complete(router)
+    output_state = router.snapshot().state_for(CommandId.EXPORT_OPEN_OUTPUT)
+    assert output_state.enabled
+    opened = router.dispatch(
+        WorkspaceCommandInvocation(
+            "export-cycle-open-output",
+            CommandId.EXPORT_OPEN_OUTPUT,
+            router.snapshot().workspace_revision,
+            target=router.snapshot().current_target,
+        )
+    )
+    assert opened.status is CommandResultStatus.EFFECT_REQUIRED
+    assert opened.shell_effect is not None
+    assert opened.shell_effect.output_path == Path(runtime.output_path)
+
+
+def _start_bound_export_task(
+    workspace: Workspace,
+    router: WorkspaceCommandRouter,
+    tmp_path: Path,
+    name: str,
+) -> tuple[object, _BoundExportRuntime]:
+    _open_compiled(router, (tmp_path / f"{name}.movix").resolve())
+    tab = workspace.observe().tabs[0]
+    runtime = _BoundExportRuntime(tab)
+    router._bind_export_runtime(runtime)
+    workspace._bind_active_task(
+        tab_id=tab.tab_id,
+        session_id=tab.session_id,
+        runtime_id=tab.runtime_id,
+        runtime_generation=tab.runtime_generation,
+        port=runtime,
+    )
+    initial = router.dispatch(
+        WorkspaceCommandInvocation(
+            f"{name}-start",
+            CommandId.EXPORT_START,
+            router.snapshot().workspace_revision,
+            target=router.snapshot().current_target,
+        )
+    )
+    assert initial.continuation is not None
+    started = router.continue_pending(
+        continuation=initial.continuation,
+        payload=ExportStartCommandPayload(
+            (tmp_path / f"{name}.mp4").resolve(),
+            False,
+        ),
+    )
+    assert started.status is CommandResultStatus.PENDING
+    return tab, runtime
+
+
+def _request_exact_close(workspace: Workspace, tab_id: str):
+    state = workspace.observe()
+    tab = next(item for item in state.tabs if item.tab_id == tab_id)
+    return workspace.close_tab(
+        CloseProjectTabRequest(
+            tab.tab_id,
+            tab.session_id,
+            state.workspace_revision,
+            tab.tab_revision,
+            tab.session_revision,
+            tab.runtime_id,
+            tab.runtime_revision,
+            tab.runtime_generation,
+        )
+    )
+
+
+def test_active_export_close_return_restores_ready_and_keeps_task_running(
+    tmp_path: Path,
+) -> None:
+    workspace = Workspace()
+    router = WorkspaceCommandRouter(workspace)
+    tab, runtime = _start_bound_export_task(workspace, router, tmp_path, "return")
+
+    pending = _request_exact_close(workspace, tab.tab_id)
+    assert pending.status is WorkspaceLifecycleResultStatus.PENDING
+    assert isinstance(pending.decision, CloseTaskDecision)
+    assert pending.continuation is not None
+    returned = workspace.continue_lifecycle(
+        ContinueWorkspaceLifecycleRequest(
+            pending.continuation,
+            task_action=CloseTaskAction.RETURN_TO_EDITING,
+        )
+    )
+
+    assert returned.status is WorkspaceLifecycleResultStatus.CANCELLED
+    assert returned.workspace_state.tabs[0].status.value == "ready"
+    assert returned.workspace_state.export_slot.tab_id == tab.tab_id
+    assert runtime.active_job_id is not None
+    assert runtime.task_actions == []
+    runtime.complete(router)
+
+
+@pytest.mark.parametrize(
+    "action",
+    (CloseTaskAction.WAIT, CloseTaskAction.CANCEL),
+)
+def test_active_export_close_wait_or_cancel_removes_only_after_exact_terminal(
+    tmp_path: Path,
+    action: CloseTaskAction,
+) -> None:
+    workspace = Workspace()
+    router = WorkspaceCommandRouter(workspace)
+    tab, runtime = _start_bound_export_task(
+        workspace,
+        router,
+        tmp_path,
+        action.value,
+    )
+    pending = _request_exact_close(workspace, tab.tab_id)
+    assert isinstance(pending.decision, CloseTaskDecision)
+    assert pending.continuation is not None
+
+    waiting = workspace.continue_lifecycle(
+        ContinueWorkspaceLifecycleRequest(
+            pending.continuation,
+            task_action=action,
+        )
+    )
+
+    assert waiting.status is WorkspaceLifecycleResultStatus.PENDING
+    assert waiting.pending_kind is WorkspaceLifecyclePendingKind.CHILD_TERMINAL
+    assert len(waiting.workspace_state.tabs) == 1
+    assert waiting.workspace_state.tabs[0].status.value == "closing"
+    assert workspace.observe().export_slot.tab_id == tab.tab_id
+    assert runtime.task_actions == (
+        [] if action is CloseTaskAction.WAIT else [ExitTaskAction.CANCEL]
+    )
+    assert runtime.complete(router)
+    assert workspace.observe().tabs == ()
+    assert workspace.observe().export_slot.tab_id is None
+    assert not runtime.complete(router)
+
+
+def test_active_export_terminal_releases_slot_once_then_retries_preview_teardown(
+    tmp_path: Path,
+) -> None:
+    workspace = Workspace()
+    router = WorkspaceCommandRouter(workspace)
+    tab, runtime = _start_bound_export_task(
+        workspace,
+        router,
+        tmp_path,
+        "preview-fail-once",
+    )
+
+    class FailOncePreviewTeardown:
+        calls = 0
+
+        def teardown_preview(self) -> None:
+            self.calls += 1
+            if self.calls == 1:
+                raise RuntimeError("active Export preview teardown failed")
+
+    preview = FailOncePreviewTeardown()
+    workspace._bind_preview_teardown(
+        tab_id=tab.tab_id,
+        session_id=tab.session_id,
+        runtime_id=tab.runtime_id,
+        runtime_generation=tab.runtime_generation,
+        port=preview,
+    )
+    pending = _request_exact_close(workspace, tab.tab_id)
+    waiting = workspace.continue_lifecycle(
+        ContinueWorkspaceLifecycleRequest(
+            pending.continuation,
+            task_action=CloseTaskAction.WAIT,
+        )
+    )
+    assert waiting.status is WorkspaceLifecycleResultStatus.PENDING
+
+    with pytest.raises(
+        RuntimeError,
+        match="active Export preview teardown failed",
+    ):
+        runtime.complete(router)
+
+    stopped = workspace.observe()
+    assert stopped.export_slot.tab_id is None
+    assert stopped.tabs[0].status.value == "closing"
+    operation_id = stopped.tabs[0].operation_id
+    committed = workspace._retry_close_teardown(
+        operation_id=operation_id,
+        tab_id=stopped.tabs[0].tab_id,
+        session_id=stopped.tabs[0].session_id,
+        runtime_id=stopped.tabs[0].runtime_id,
+        runtime_generation=stopped.tabs[0].runtime_generation,
+    )
+
+    assert committed.status is WorkspaceLifecycleResultStatus.COMMITTED
+    assert committed.workspace_state.tabs == ()
+    assert committed.workspace_state.export_slot.tab_id is None
+    assert preview.calls == 2
+    assert not runtime.complete(router)
+    assert workspace.observe().export_slot.tab_id is None
+
+
+def _task_only_exit_plan(decision, action: ExitTaskAction) -> ExitWorkspacePlan:
+    tab = decision.tabs[0]
+    task = tab.tasks[0]
+    return ExitWorkspacePlan(
+        decision.workspace_id,
+        decision.operation_id,
+        decision.decision_id,
+        (),
+        (),
+        (
+            ExitTaskPlanItem(
+                tab.tab_id,
+                tab.runtime_id,
+                task.task_observation_id,
+                action,
+            ),
+        ),
+    )
+
+
+def test_active_export_aggregate_exit_overall_cancel_has_zero_task_side_effect(
+    tmp_path: Path,
+) -> None:
+    workspace = Workspace()
+    router = WorkspaceCommandRouter(workspace)
+    tab, runtime = _start_bound_export_task(workspace, router, tmp_path, "exit-return")
+    initial = workspace.exit_workspace(
+        ExitWorkspaceRequest(workspace.observe().workspace_revision)
+    )
+    assert initial.status is WorkspaceLifecycleResultStatus.PENDING
+    assert initial.decision is not None and initial.continuation is not None
+    assert initial.decision.tabs[0].tasks[0].kind is ExitTaskKind.EXPORT
+
+    returned = workspace.continue_lifecycle(
+        ContinueWorkspaceLifecycleRequest(initial.continuation, cancel=True)
+    )
+
+    assert returned.status is WorkspaceLifecycleResultStatus.CANCELLED
+    assert returned.workspace_state.status.value == "active"
+    assert returned.workspace_state.tabs[0].tab_id == tab.tab_id
+    assert runtime.task_actions == []
+    assert workspace.observe().export_slot.tab_id == tab.tab_id
+    runtime.complete(router)
+
+
+@pytest.mark.parametrize("action", (ExitTaskAction.WAIT, ExitTaskAction.CANCEL))
+def test_active_export_aggregate_exit_waits_for_exact_terminal(
+    tmp_path: Path,
+    action: ExitTaskAction,
+) -> None:
+    workspace = Workspace()
+    router = WorkspaceCommandRouter(workspace)
+    _tab, runtime = _start_bound_export_task(
+        workspace,
+        router,
+        tmp_path,
+        f"exit-{action.value}",
+    )
+    initial = workspace.exit_workspace(
+        ExitWorkspaceRequest(workspace.observe().workspace_revision)
+    )
+    assert initial.decision is not None and initial.continuation is not None
+
+    pending = workspace.continue_lifecycle(
+        ContinueWorkspaceLifecycleRequest(
+            initial.continuation,
+            exit_plan=_task_only_exit_plan(initial.decision, action),
+        )
+    )
+
+    assert pending.status is WorkspaceLifecycleResultStatus.PENDING
+    assert pending.pending_kind is WorkspaceLifecyclePendingKind.CHILD_TERMINAL
+    assert len(workspace.observe().tabs) == 1
+    assert runtime.task_actions == (
+        [] if action is ExitTaskAction.WAIT else [ExitTaskAction.CANCEL]
+    )
+    assert workspace.observe().status.value == (
+        "exit_preparing" if action is ExitTaskAction.WAIT else "exiting"
+    )
+    assert runtime.complete(router)
+    assert workspace.observe().status.value == "closed"
+    assert workspace.observe().tabs == ()
+
+
+@pytest.mark.parametrize(
+    ("dirty_decision", "expected_dirty"),
+    (
+        (ExitTabDecision.DISCARD, True),
+        (ExitTabDecision.SAVE, False),
+    ),
+)
+def test_dirty_active_export_close_resolves_dirty_before_task_and_return(
+    tmp_path: Path,
+    dirty_decision: ExitTabDecision,
+    expected_dirty: bool,
+) -> None:
+    workspace = Workspace()
+    router = WorkspaceCommandRouter(workspace)
+    tab, runtime = _start_bound_export_task(
+        workspace,
+        router,
+        tmp_path,
+        f"dirty-{dirty_decision.value}",
+    )
+    session = workspace.get_project_session(
+        tab_id=tab.tab_id,
+        session_id=tab.session_id,
+    )
+    observation = session.observe()
+    edited = session.execute_editing(
+        ProjectEditRequest(
+            expected=observation.editing.version,
+            operations=(ReplaceProgramSettingsEdit(_settings(1_280)),),
+            name="Dirty during Export",
+        )
+    )
+    assert edited.status is ProjectEditStatus.COMMITTED
+    dirty = _request_exact_close(workspace, tab.tab_id)
+    assert dirty.continuation is not None
+
+    task = workspace.continue_lifecycle(
+        ContinueWorkspaceLifecycleRequest(
+            dirty.continuation,
+            dirty_decision=dirty_decision,
+        )
+    )
+
+    assert task.status is WorkspaceLifecycleResultStatus.PENDING
+    assert isinstance(task.decision, CloseTaskDecision)
+    assert task.continuation is not None
+    returned = workspace.continue_lifecycle(
+        ContinueWorkspaceLifecycleRequest(
+            task.continuation,
+            task_action=CloseTaskAction.RETURN_TO_EDITING,
+        )
+    )
+    assert returned.status is WorkspaceLifecycleResultStatus.CANCELLED
+    assert returned.workspace_state.tabs[0].is_dirty is expected_dirty
+    assert runtime.active_job_id is not None
+    runtime.complete(router)
+
+
+def test_background_active_export_does_not_block_other_tab_close(
+    tmp_path: Path,
+) -> None:
+    workspace = Workspace()
+    router = WorkspaceCommandRouter(workspace)
+    tab_a, runtime = _start_bound_export_task(workspace, router, tmp_path, "owner-a")
+    _open_compiled(router, (tmp_path / "independent-b.movix").resolve())
+    tab_b = workspace.observe().tabs[1]
+
+    closed_b = _request_exact_close(workspace, tab_b.tab_id)
+
+    assert closed_b.status is WorkspaceLifecycleResultStatus.COMMITTED
+    state = workspace.observe()
+    assert tuple(tab.tab_id for tab in state.tabs) == (tab_a.tab_id,)
+    assert state.export_slot.tab_id == tab_a.tab_id
+    assert runtime.active_job_id is not None
+    runtime.complete(router)
+
+
+@pytest.mark.parametrize(
+    "intent",
+    (
+        MoveClipIntent("clip-v1-001", Time.seconds(1)),
+        TrimClipStartIntent("clip-v1-001", Time.seconds(1)),
+        TrimClipEndIntent("clip-v1-001", Time.seconds(3)),
+    ),
+    ids=("move", "trim-start", "trim-end"),
+)
+def test_opaque_timeline_drag_commits_each_typed_intent_exactly_once(
+    tmp_path: Path,
+    intent,
+) -> None:
+    workspace = Workspace()
+    router = WorkspaceCommandRouter(workspace)
+    _open_compiled(router, (tmp_path / f"{type(intent).__name__}.movix").resolve())
+    _owner, binding, target = _begin_timeline_drag(workspace, router)
+
+    first = binding.commit(intent)
+    second = binding.commit(intent)
+
+    assert first is second
+    assert first.committed
+    assert first.view_model is not None
+    assert _history_cursor(workspace, target) == 1
+
+
+def test_opaque_timeline_drag_switch_to_b_rejects_old_release_without_mutation(
+    tmp_path: Path,
+) -> None:
+    workspace = Workspace()
+    router = WorkspaceCommandRouter(workspace)
+    _open_compiled(router, (tmp_path / "drag-a.movix").resolve())
+    _owner, binding, target_a = _begin_timeline_drag(workspace, router)
+    _create(router, (tmp_path / "drag-b.movix").resolve(), "B")
+    target_b = router.snapshot().current_target
+    assert target_b is not None and target_b.tab_id != target_a.tab_id
+
+    result = binding.commit(MoveClipIntent("clip-v1-001", Time.seconds(1)))
+
+    assert not result.committed
+    assert _history_cursor(workspace, target_a) == 0
+    assert _history_cursor(workspace, target_b) == 0
+    assert workspace.observe().current_tab_id == target_b.tab_id
+
+
+@pytest.mark.parametrize(
+    "interaction",
+    (
+        {"modal_active": True},
+        {"focus_scope": FocusScope.TEXT_INPUT, "ime_composing": True},
+        {"focus_scope": FocusScope.GLOBAL},
+        {
+            "selected_clip_ids": (),
+            "primary_clip_id": None,
+        },
+    ),
+    ids=("modal", "ime", "focus-epoch", "selection-correlation"),
+)
+def test_opaque_timeline_drag_interaction_change_rejects_before_edit_owner(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    interaction: dict[str, object],
+) -> None:
+    from movix.app.timeline_editing import TimelineEditCoordinator
+
+    workspace = Workspace()
+    router = WorkspaceCommandRouter(workspace)
+    _open_compiled(router, (tmp_path / "interaction.movix").resolve())
+    _owner, binding, target = _begin_timeline_drag(workspace, router)
+    calls = 0
+    execute = TimelineEditCoordinator._apply_drag_intent_at
+
+    def record(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        return execute(*args, **kwargs)
+
+    monkeypatch.setattr(TimelineEditCoordinator, "_apply_drag_intent_at", record)
+    router.update_interaction(
+        target=router.snapshot().current_target,
+        **interaction,
+    )
+
+    result = binding.commit(MoveClipIntent("clip-v1-001", Time.seconds(1)))
+
+    assert not result.committed
+    assert calls == 0
+    assert _history_cursor(workspace, target) == 0
+
+
+def test_opaque_timeline_drag_project_version_stale_adds_no_second_history_entry(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from movix.app.timeline_editing import TimelineEditCoordinator
+
+    workspace = Workspace()
+    router = WorkspaceCommandRouter(workspace)
+    _open_compiled(router, (tmp_path / "project-stale.movix").resolve())
+    _owner, binding, target = _begin_timeline_drag(workspace, router)
+    session = workspace.get_project_session(
+        tab_id=target.tab_id,
+        session_id=target.session_id,
+    )
+    observation = session.observe()
+    competing = session.editing.execute(
+        ProjectEditRequest(
+            expected=observation.editing.version,
+            operations=(ReplaceProgramSettingsEdit(_settings(1_280)),),
+            name="Competing edit",
+        )
+    )
+    assert competing.status is ProjectEditStatus.COMMITTED
+    calls = 0
+    execute = TimelineEditCoordinator._apply_drag_intent_at
+
+    def record(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        return execute(*args, **kwargs)
+
+    monkeypatch.setattr(TimelineEditCoordinator, "_apply_drag_intent_at", record)
+
+    result = binding.commit(MoveClipIntent("clip-v1-001", Time.seconds(1)))
+
+    assert not result.committed
+    assert calls == 0
+    assert _history_cursor(workspace, target) == 1
+
+
+def test_opaque_timeline_drag_close_acceptance_rejects_before_edit_owner(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from movix.app.timeline_editing import TimelineEditCoordinator
+
+    workspace = Workspace()
+    router = WorkspaceCommandRouter(workspace)
+    _open_compiled(router, (tmp_path / "closing.movix").resolve())
+    _owner, binding, target = _begin_timeline_drag(workspace, router)
+    tab = workspace.observe().tabs[0]
+    closed = workspace.close_tab(
+        CloseProjectTabRequest(
+            tab.tab_id,
+            tab.session_id,
+            workspace.observe().workspace_revision,
+            tab.tab_revision,
+            tab.session_revision,
+            tab.runtime_id,
+            tab.runtime_revision,
+            tab.runtime_generation,
+        )
+    )
+    assert closed.status is WorkspaceLifecycleResultStatus.COMMITTED
+    calls = 0
+    execute = TimelineEditCoordinator._apply_drag_intent_at
+
+    def record(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        return execute(*args, **kwargs)
+
+    monkeypatch.setattr(TimelineEditCoordinator, "_apply_drag_intent_at", record)
+
+    result = binding.commit(MoveClipIntent("clip-v1-001", Time.seconds(1)))
+
+    assert not result.committed
+    assert calls == 0
+    assert workspace.observe().tabs == ()
+
+
+def test_command_public_api_is_exact_and_package_root_is_unique() -> None:
+    assert command_module.__all__ == list(COMMAND_PUBLIC_API)
+    assert len(app.__all__) == len(set(app.__all__)) == 132
+    for name in COMMAND_PUBLIC_API:
+        assert getattr(app, name) is getattr(command_module, name)
+    assert not hasattr(command_module, "CommandStateCoordinator")
+
+
+def test_registry_enum_reason_and_pending_sets_are_exact() -> None:
+    definitions = command_module._COMMAND_DEFINITIONS
+    registry = command_module._COMMAND_REGISTRY
+    assert len(definitions) == len(registry) == len(CommandId) == 29
+    assert tuple(item.command_id for item in definitions) == tuple(CommandId)
+    assert tuple(registry) == tuple(CommandId)
+    assert len({item.command_id for item in definitions}) == 29
+    assert sum(item.availability.value == "product" for item in definitions) == 23
+    assert sum(
+        item.availability.value == "feature_unavailable" for item in definitions
+    ) == 6
+    with pytest.raises(TypeError):
+        registry[CommandId.DOCUMENT_NEW] = definitions[0]
+    assert len(CommandReasonCode) == len({item.value for item in CommandReasonCode}) == 31
+    assert len(WorkspaceCommandPendingKind) == 3
+
+
+def test_preview_runtime_binding_routes_exact_owner_and_publishes_fresh_c(
+    tmp_path: Path,
+) -> None:
+    workspace = Workspace()
+    router = WorkspaceCommandRouter(workspace)
+    _create(router, tmp_path / "preview-a.movix", "A")
+    tab_a = workspace.observe().tabs[0]
+    runtime_a = _BoundPreviewRuntime(tab_a)
+    router._bind_preview_runtime(runtime_a)
+    _create(router, tmp_path / "preview-b.movix", "B")
+    tab_b = workspace.observe().tabs[1]
+    runtime_b = _BoundPreviewRuntime(tab_b)
+    router._bind_preview_runtime(runtime_b)
+    workspace.switch_current_tab(
+        SwitchCurrentTabRequest(
+            tab_a.tab_id,
+            workspace.observe().workspace_revision,
+        )
+    )
+    target = router.snapshot().current_target
+    assert target is not None
+    router.update_interaction(target=target, focus_scope=FocusScope.PREVIEW)
+    target = router.snapshot().current_target
+    assert target is not None
+
+    result = router.dispatch(
+        WorkspaceCommandInvocation(
+            "preview-toggle-a",
+            CommandId.PLAYBACK_TOGGLE,
+            router.snapshot().workspace_revision,
+            target=target,
+        )
+    )
+
+    assert result.status is CommandResultStatus.EXECUTED
+    assert runtime_a.calls == [CommandId.PLAYBACK_TOGGLE]
+    assert runtime_b.calls == []
+    assert result.target_snapshot is not None
+    assert result.target_snapshot.state_for(CommandId.PLAYBACK_TOGGLE).checked
+    assert result.target_snapshot.state_for(CommandId.PLAYBACK_BEGIN).enabled
+    workspace.switch_current_tab(
+        SwitchCurrentTabRequest(
+            tab_b.tab_id,
+            workspace.observe().workspace_revision,
+        )
+    )
+    stale = router.dispatch(
+        WorkspaceCommandInvocation(
+            "preview-stale-a",
+            CommandId.PLAYBACK_TOGGLE,
+            router.snapshot().workspace_revision,
+            target=target,
+        )
+    )
+    assert stale.status is CommandResultStatus.COMMAND_STATE_STALE
+    assert runtime_a.calls == [CommandId.PLAYBACK_TOGGLE]
+    assert runtime_b.calls == []
+
+
+def test_preview_retry_projects_typed_owner_error_without_message_parsing(
+    tmp_path: Path,
+) -> None:
+    workspace = Workspace()
+    router = WorkspaceCommandRouter(workspace)
+    _create(router, tmp_path / "preview-error.movix", "Error")
+    tab = workspace.observe().tabs[0]
+    runtime = _BoundPreviewRuntime(tab, error_on_retry=True)
+    runtime.status = PlaybackStatus.ERROR
+    router._bind_preview_runtime(runtime)
+    target = router.snapshot().current_target
+    assert target is not None
+    router.update_interaction(target=target, focus_scope=FocusScope.PREVIEW)
+    target = router.snapshot().current_target
+    assert target is not None
+
+    result = router.dispatch(
+        WorkspaceCommandInvocation(
+            "preview-retry-error",
+            CommandId.PLAYBACK_RETRY,
+            router.snapshot().workspace_revision,
+            target=target,
+        )
+    )
+
+    assert result.status is CommandResultStatus.OWNER_ERROR
+    assert result.owner_error is not None
+    assert result.owner_error.owner == "preview"
+    assert result.owner_error.code == "media_decode_failed"
+    assert result.owner_error.phase == PlaybackErrorKind.MEDIA.value
+    assert runtime.calls == [CommandId.PLAYBACK_RETRY]
+
+
+def test_program_settings_command_definition_and_order_are_exact() -> None:
+    command_ids = tuple(CommandId)
+    index = command_ids.index(CommandId.EDIT_APPLY_PROGRAM_SETTINGS)
+    assert command_ids[index - 1] is CommandId.EDIT_DELETE
+    assert command_ids[index + 1] is CommandId.VIEW_MEDIA_PANEL
+    definition = command_module._COMMAND_REGISTRY[
+        CommandId.EDIT_APPLY_PROGRAM_SETTINGS
+    ]
+    assert definition.scope is WorkspaceCommandScope.CURRENT_TAB
+    assert definition.focus_requirement is None
+    assert definition.explicit_target_policy.value == "exact_local"
+    assert definition.initial_payload_types == (ProgramSettings,)
+    assert definition.resume_payload_types == ()
+    assert definition.handler_family == "editing.replace_program_settings"
+    assert {gate.value for gate in definition.required_gates} == {
+        "target_command_accepting",
+        "target_persistent_mutation_open",
+    }
+    assert definition.availability.value == "product"
+    assert definition.state_fact_family == "program_settings_apply"
+    assert definition.lifecycle_policy_family == "edit"
+    assert definition.repeat_policy.value == "ignore_autorepeat"
+    assert definition.result_family == "project_edit"
+
+
+def test_program_settings_payload_rejection_is_typed_and_calls_no_owner(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace = Workspace()
+    router = WorkspaceCommandRouter(workspace)
+    _create(router, tmp_path / "payload.movix", "Payload")
+    snapshot = router.snapshot()
+    target = snapshot.current_target
+    assert target is not None
+    editing = workspace.get_project_session(
+        tab_id=target.tab_id,
+        session_id=target.session_id,
+    ).editing
+    calls = []
+    monkeypatch.setattr(
+        type(editing),
+        "execute",
+        lambda self, request: calls.append(request),
+    )
+    result = router.dispatch(
+        WorkspaceCommandInvocation(
+            "invalid-program-settings",
+            CommandId.EDIT_APPLY_PROGRAM_SETTINGS,
+            snapshot.workspace_revision,
+            target=target,
+            payload={"width": 1280},
+        )
+    )
+    assert result.status is CommandResultStatus.REJECTED
+    assert result.command_rejection is not None
+    assert dict(result.command_rejection.details)["reason"] == "payload_invalid"
+    assert calls == []
+
+
+def test_program_settings_apply_state_joins_text_ime_modal_export_and_ab(
+    tmp_path: Path,
+) -> None:
+    workspace = Workspace()
+    router = WorkspaceCommandRouter(workspace)
+    _create(router, tmp_path / "a.movix", "A")
+    a = workspace.observe().tabs[0]
+    _create(router, tmp_path / "b.movix", "B")
+    b = workspace.observe().tabs[1]
+    workspace.switch_current_tab(
+        SwitchCurrentTabRequest(a.tab_id, workspace.observe().workspace_revision)
+    )
+    current = router.snapshot()
+    assert current.current_target is not None
+    router.update_interaction(
+        target=current.current_target,
+        focus_scope=FocusScope.TEXT_INPUT,
+    )
+    text = router.snapshot()
+    assert text.state_for(CommandId.EDIT_APPLY_PROGRAM_SETTINGS).enabled
+    router.publish_export_observation(
+        ExportCommandObservation(
+            a.tab_id,
+            a.session_id,
+            a.runtime_id,
+            a.runtime_generation,
+            "export-a",
+            True,
+            None,
+            None,
+        )
+    )
+    assert router.snapshot().state_for(CommandId.EDIT_APPLY_PROGRAM_SETTINGS).enabled
+    target = router.snapshot().current_target
+    router.update_interaction(target=target, ime_composing=True)
+    assert (
+        router.snapshot().state_for(CommandId.EDIT_APPLY_PROGRAM_SETTINGS).reason_code
+        is CommandReasonCode.IME_COMPOSING
+    )
+    target = router.snapshot().current_target
+    router.update_interaction(target=target, ime_composing=False)
+    router.update_application_interaction(modal_active=True)
+    assert (
+        router.snapshot().state_for(CommandId.EDIT_APPLY_PROGRAM_SETTINGS).reason_code
+        is CommandReasonCode.MODAL_ACTIVE
+    )
+    router.update_application_interaction(modal_active=False)
+    b_snapshot = router.snapshot_for(
+        tab_id=b.tab_id,
+        session_id=b.session_id,
+        runtime_id=b.runtime_id,
+        runtime_generation=b.runtime_generation,
+    )
+    assert b_snapshot is not None
+    assert b_snapshot.state_for(CommandId.EDIT_APPLY_PROGRAM_SETTINGS).enabled
+
+
+def test_program_settings_router_constructs_one_exact_request_and_maps_results(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace = Workspace()
+    router = WorkspaceCommandRouter(workspace)
+    _create(router, tmp_path / "apply.movix", "Apply")
+    target = router.snapshot().current_target
+    assert target is not None
+    session = workspace.get_project_session(
+        tab_id=target.tab_id,
+        session_id=target.session_id,
+    )
+    editing = session.editing
+    execute = type(editing).execute
+    requests = []
+
+    def capture(self, request):
+        requests.append(request)
+        return execute(self, request)
+
+    monkeypatch.setattr(type(editing), "execute", capture)
+
+    def apply(settings: ProgramSettings):
+        snapshot = router.snapshot()
+        return router.dispatch(
+            WorkspaceCommandInvocation(
+                f"apply-{len(requests)}",
+                CommandId.EDIT_APPLY_PROGRAM_SETTINGS,
+                snapshot.workspace_revision,
+                target=snapshot.current_target,
+                payload=settings,
+            )
+        )
+
+    before = session.observe()
+    no_op = apply(before.project.sequence.program_settings)
+    assert no_op.status is CommandResultStatus.EXECUTED
+    assert no_op.project_edit_result.status is ProjectEditStatus.NO_OP
+    before_command = router.snapshot()
+    before_tab = router.snapshot_for(
+        tab_id=target.tab_id,
+        session_id=target.session_id,
+        runtime_id=target.runtime_id,
+        runtime_generation=target.runtime_generation,
+    )
+    committed = apply(_settings(1_280))
+    assert committed.status is CommandResultStatus.EXECUTED
+    assert committed.project_edit_result.status is ProjectEditStatus.COMMITTED
+    assert len(requests) == 2
+    request = requests[-1]
+    assert request.expected == before.editing.version
+    assert request.operations == (
+        ReplaceProgramSettingsEdit(program_settings=_settings(1_280)),
+    )
+    assert request.name == "Change Program Settings"
+    assert request.impact_summary == ("program_settings",)
+    assert request.origin is ProjectMutationOrigin.MANUAL
+    assert request.transaction_id is None
+    after = session.observe()
+    assert after.state.project_revision == before.state.project_revision + 1
+    assert after.editing.history.cursor == before.editing.history.cursor + 1
+    after_command = router.snapshot()
+    after_tab = router.snapshot_for(
+        tab_id=target.tab_id,
+        session_id=target.session_id,
+        runtime_id=target.runtime_id,
+        runtime_generation=target.runtime_generation,
+    )
+    assert before_tab is not None and after_tab is not None
+    assert after_command.workspace_revision == before_command.workspace_revision
+    assert after_tab.tab_revision == before_tab.tab_revision + 1
+    assert after_tab.session_revision == before_tab.session_revision + 1
+    assert after_tab.project_revision == before_tab.project_revision + 1
+    assert after_tab.runtime_revision == before_tab.runtime_revision
+    assert after_tab.focus_epoch == before_tab.focus_epoch
+    assert after_tab.selection_correlation == before_tab.selection_correlation
+    assert after_tab.command_revision == before_tab.command_revision + 1
+    assert after_command.command_revision == before_command.command_revision + 1
+
+
+def test_program_settings_apply_rejected_is_executed_and_preserves_owner(
+    tmp_path: Path,
+) -> None:
+    workspace = Workspace()
+    router = WorkspaceCommandRouter(workspace)
+    _open_compiled(router, tmp_path / "rejected.movix")
+    target = router.snapshot().current_target
+    session = workspace.get_project_session(
+        tab_id=target.tab_id,
+        session_id=target.session_id,
+    )
+    before = session.observe()
+    settings = ProgramSettings(
+        FrameRate(30_000, 1_001),
+        before.project.sequence.program_settings.canvas,
+    )
+    snapshot = router.snapshot()
+    result = router.dispatch(
+        WorkspaceCommandInvocation(
+            "apply-rejected",
+            CommandId.EDIT_APPLY_PROGRAM_SETTINGS,
+            snapshot.workspace_revision,
+            target=snapshot.current_target,
+            payload=settings,
+        )
+    )
+    assert result.status is CommandResultStatus.EXECUTED
+    assert result.project_edit_result.status is ProjectEditStatus.REJECTED
+    after = session.observe()
+    assert after.semantic_snapshot == before.semantic_snapshot
+    assert after.editing.history == before.editing.history
+    assert after.state.is_dirty == before.state.is_dirty
+    assert after.state.project_revision == before.state.project_revision
+
+
+@pytest.mark.parametrize("failure", (RuntimeError("boom"), object()))
+def test_program_settings_owner_protocol_failure_is_fail_fast_and_called_once(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    failure: object,
+) -> None:
+    workspace = Workspace()
+    router = WorkspaceCommandRouter(workspace)
+    _create(router, tmp_path / "protocol.movix", "Protocol")
+    target = router.snapshot().current_target
+    session = workspace.get_project_session(
+        tab_id=target.tab_id,
+        session_id=target.session_id,
+    )
+    calls = []
+
+    def fail(_self, request):
+        calls.append(request)
+        if isinstance(failure, BaseException):
+            raise failure
+        return failure
+
+    monkeypatch.setattr(type(session.editing), "execute", fail)
+    snapshot = router.snapshot()
+    invocation = WorkspaceCommandInvocation(
+        "apply-protocol",
+        CommandId.EDIT_APPLY_PROGRAM_SETTINGS,
+        snapshot.workspace_revision,
+        target=snapshot.current_target,
+        payload=_settings(1_280),
+    )
+    with pytest.raises((RuntimeError, TypeError)):
+        router.dispatch(invocation)
+    assert len(calls) == 1
+
+
+def test_program_settings_forbidden_cancelled_owner_status_is_fail_fast(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace = Workspace()
+    router = WorkspaceCommandRouter(workspace)
+    _create(router, tmp_path / "cancelled-status.movix", "Cancelled")
+    snapshot = router.snapshot()
+    target = snapshot.current_target
+    session = workspace.get_project_session(
+        tab_id=target.tab_id,
+        session_id=target.session_id,
+    )
+    calls = []
+
+    def cancelled(_self, request):
+        calls.append(request)
+        return ProjectEditResult(
+            ProjectEditStatus.CANCELLED,
+            session.editing.observe(),
+        )
+
+    monkeypatch.setattr(type(session.editing), "execute", cancelled)
+    with pytest.raises(RuntimeError, match="forbidden ProjectEditStatus"):
+        router.dispatch(
+            WorkspaceCommandInvocation(
+                "apply-cancelled-status",
+                CommandId.EDIT_APPLY_PROGRAM_SETTINGS,
+                snapshot.workspace_revision,
+                target=target,
+                payload=_settings(1_280),
+            )
+        )
+    assert len(calls) == 1
+
+
+def test_program_settings_commit_survives_post_commit_projection_failure(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace = Workspace()
+    router = WorkspaceCommandRouter(workspace)
+    _create(router, tmp_path / "observer.movix", "Observer")
+    target = router.snapshot().current_target
+    session = workspace.get_project_session(
+        tab_id=target.tab_id,
+        session_id=target.session_id,
+    )
+    snapshot = router.snapshot()
+    projection_snapshot = router._projection.snapshot
+    calls = 0
+
+    def fail_after_b():
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return projection_snapshot()
+        raise RuntimeError("post-commit projection failed")
+
+    monkeypatch.setattr(router._projection, "snapshot", fail_after_b)
+    result = router.dispatch(
+        WorkspaceCommandInvocation(
+            "apply-observer",
+            CommandId.EDIT_APPLY_PROGRAM_SETTINGS,
+            snapshot.workspace_revision,
+            target=target,
+            payload=_settings(1_280),
+        )
+    )
+    assert result.status is CommandResultStatus.EXECUTED
+    assert result.project_edit_result.status is ProjectEditStatus.COMMITTED
+    assert session.observe().project.sequence.program_settings == _settings(1_280)
+
+
+def test_program_settings_noop_preserves_redo_branch(tmp_path: Path) -> None:
+    workspace = Workspace()
+    router = WorkspaceCommandRouter(workspace)
+    _create(router, tmp_path / "redo.movix", "Redo")
+
+    def dispatch(command_id: CommandId, payload=None):
+        snapshot = router.snapshot()
+        return router.dispatch(
+            WorkspaceCommandInvocation(
+                f"{command_id.value}-{snapshot.current_target.expected_project_revision}",
+                command_id,
+                snapshot.workspace_revision,
+                target=snapshot.current_target,
+                payload=payload,
+            )
+        )
+
+    committed = dispatch(CommandId.EDIT_APPLY_PROGRAM_SETTINGS, _settings(1_280))
+    assert committed.project_edit_result.status is ProjectEditStatus.COMMITTED
+    undone = dispatch(CommandId.EDIT_UNDO)
+    assert undone.project_edit_result.status is ProjectEditStatus.COMMITTED
+    target = router.snapshot().current_target
+    session = workspace.get_project_session(
+        tab_id=target.tab_id,
+        session_id=target.session_id,
+    )
+    before_noop = session.observe()
+    assert before_noop.editing.history.can_redo
+    no_op = dispatch(
+        CommandId.EDIT_APPLY_PROGRAM_SETTINGS,
+        before_noop.project.sequence.program_settings,
+    )
+    assert no_op.project_edit_result.status is ProjectEditStatus.NO_OP
+    after_noop = session.observe()
+    assert after_noop.editing.history == before_noop.editing.history
+    assert after_noop.state.project_revision == before_noop.state.project_revision
+    redone = dispatch(CommandId.EDIT_REDO)
+    assert redone.project_edit_result.status is ProjectEditStatus.COMMITTED
+    assert session.observe().project.sequence.program_settings == _settings(1_280)
+
+
+def test_program_settings_delayed_a_apply_does_not_redirect_to_b(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace = Workspace()
+    router = WorkspaceCommandRouter(workspace)
+    _create(router, tmp_path / "a-stale.movix", "A")
+    a = workspace.observe().tabs[0]
+    _create(router, tmp_path / "b-stale.movix", "B")
+    b = workspace.observe().tabs[1]
+    workspace.switch_current_tab(
+        SwitchCurrentTabRequest(a.tab_id, workspace.observe().workspace_revision)
+    )
+    a_target = router.snapshot().current_target
+    a_session = workspace.get_project_session(tab_id=a.tab_id, session_id=a.session_id)
+    b_session = workspace.get_project_session(tab_id=b.tab_id, session_id=b.session_id)
+    a_before = a_session.observe().semantic_snapshot
+    b_before = b_session.observe().semantic_snapshot
+    calls = []
+    execute = type(a_session.editing).execute
+
+    def capture(self, request):
+        calls.append((self.session_id, request))
+        return execute(self, request)
+
+    monkeypatch.setattr(type(a_session.editing), "execute", capture)
+    workspace.switch_current_tab(
+        SwitchCurrentTabRequest(b.tab_id, workspace.observe().workspace_revision)
+    )
+    result = router.dispatch(
+        WorkspaceCommandInvocation(
+            "delayed-a-program-settings",
+            CommandId.EDIT_APPLY_PROGRAM_SETTINGS,
+            router.snapshot().workspace_revision,
+            target=a_target,
+            payload=_settings(1_280),
+        )
+    )
+    assert result.status is CommandResultStatus.COMMAND_STATE_STALE
+    assert calls == []
+    assert a_session.observe().semantic_snapshot == a_before
+    assert b_session.observe().semantic_snapshot == b_before
+
+
+@pytest.mark.parametrize(
+    "settings",
+    (
+        ProgramSettings(
+            FrameRate(25, 1),
+            ProgramCanvas(1_280, 1_080, Fraction(1, 1)),
+        ),
+        ProgramSettings(
+            FrameRate(24, 1),
+            ProgramCanvas(1_920, 1_080, Fraction(1, 1)),
+        ),
+        ProgramSettings(
+            FrameRate(24, 1),
+            ProgramCanvas(1_280, 720, Fraction(4, 3)),
+        ),
+    ),
+)
+def test_canvas_rate_and_combined_apply_each_create_at_most_one_entry(
+    tmp_path: Path,
+    settings: ProgramSettings,
+) -> None:
+    workspace = Workspace()
+    router = WorkspaceCommandRouter(workspace)
+    _create(router, tmp_path / f"single-{settings.canvas.width_pixels}-{settings.edit_rate.numerator}.movix", "Single")
+    snapshot = router.snapshot()
+    target = snapshot.current_target
+    session = workspace.get_project_session(
+        tab_id=target.tab_id,
+        session_id=target.session_id,
+    )
+    before = session.observe()
+    result = router.dispatch(
+        WorkspaceCommandInvocation(
+            "single-program-settings",
+            CommandId.EDIT_APPLY_PROGRAM_SETTINGS,
+            snapshot.workspace_revision,
+            target=target,
+            payload=settings,
+        )
+    )
+    assert result.project_edit_result.status is ProjectEditStatus.COMMITTED
+    after = session.observe()
+    assert after.editing.history.entry_count == before.editing.history.entry_count + 1
+    assert after.editing.history.cursor == before.editing.history.cursor + 1
+    assert after.state.project_revision == before.state.project_revision + 1
+
+
+def test_pending_dto_supports_lifecycle_and_domain_owned_closed_branches(
+    tmp_path: Path,
+) -> None:
+    lifecycle = WorkspaceCommandPending(
+        WorkspaceCommandPendingKind.LIFECYCLE_DECISION,
+        operation_id="operation",
+    )
+    child = WorkspaceCommandPending(
+        WorkspaceCommandPendingKind.LIFECYCLE_CHILD_TERMINAL,
+        operation_id="operation",
+    )
+    domain = WorkspaceCommandPending(
+        WorkspaceCommandPendingKind.EXPORT_JOB,
+        job_id="job",
+    )
+    assert lifecycle.operation_id == child.operation_id == "operation"
+    assert domain.job_id == "job"
+    with pytest.raises(ValueError):
+        WorkspaceCommandPending(
+            WorkspaceCommandPendingKind.EXPORT_JOB,
+            operation_id="operation",
+            job_id="job",
+        )
+
+    router = WorkspaceCommandRouter(Workspace())
+    _create(router, tmp_path / "pending.movix", "Pending")
+    snapshot = router.snapshot()
+    origin = WorkspaceCommandOrigin(
+        "export-job",
+        snapshot.workspace_id,
+        CommandId.EXPORT_START,
+        WorkspaceCommandScope.CURRENT_TAB,
+        snapshot.workspace_revision,
+        snapshot.current_target,
+        "export.start.target",
+    )
+    result = WorkspaceCommandResult(
+        CommandResultStatus.PENDING,
+        CommandId.EXPORT_START,
+        origin,
+        snapshot,
+        target_snapshot=router.snapshot_for(
+            tab_id=origin.target.tab_id,
+            session_id=origin.target.session_id,
+            runtime_id=origin.target.runtime_id,
+            runtime_generation=origin.target.runtime_generation,
+        ),
+        pending=domain,
+    )
+    assert result.lifecycle_result is None
+    assert result.continuation is None
+    with pytest.raises(ValueError):
+        WorkspaceCommandResult(
+            CommandResultStatus.PENDING,
+            CommandId.EXPORT_START,
+            origin,
+            snapshot,
+            pending=lifecycle,
+        )
+
+
+@pytest.mark.parametrize(
+    ("factory", "error"),
+    (
+        (lambda: SelectionSummary("selection", ("a", "a"), "a"), ValueError),
+        (lambda: SelectionSummary("selection", ("a",), None), ValueError),
+        (lambda: SelectionSummary("selection", (), "a"), ValueError),
+    ),
+)
+def test_selection_summary_closed_validation(factory, error) -> None:
+    with pytest.raises(error):
+        factory()
+
+
+def test_workspace_snapshot_has_29_and_per_tab_snapshot_has_22(tmp_path: Path) -> None:
+    workspace = Workspace()
+    router = WorkspaceCommandRouter(workspace)
+    empty = router.snapshot()
+    assert len(empty.states) == 29
+    assert empty.current_target is None
+    assert empty.state_for(CommandId.EDIT_DELETE).reason_code is CommandReasonCode.CURRENT_TAB_REQUIRED
+
+    created = _create(router, tmp_path / "one.movix", "One")
+    assert created.status is CommandResultStatus.EXECUTED
+    current = router.snapshot()
+    target = current.current_target
+    assert target is not None
+    tab = router.snapshot_for(
+        tab_id=target.tab_id,
+        session_id=target.session_id,
+        runtime_id=target.runtime_id,
+        runtime_generation=target.runtime_generation,
+    )
+    assert tab is not None
+    assert len(tab.states) == 22
+    assert current.current_target == _target(tab)
+    with pytest.raises(ValueError):
+        tab.state_for(CommandId.DOCUMENT_NEW)
+
+
+def test_product_dispatch_has_no_owner_not_connected_fallback() -> None:
+    source = Path(command_module.__file__).read_text(encoding="utf-8")
+    assert "owner_not_connected" not in source
+
+
+def test_saving_join_blocks_only_a_persistent_families(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from movix.app.project_storage_fakes import (
+        _FakePreparedProjectPublicationStorage,
+    )
+
+    storage = _FakePreparedProjectPublicationStorage()
+    workspace = Workspace(_storage=storage, _identity_port=storage.identity_port)
+    router = WorkspaceCommandRouter(workspace)
+    _create(router, tmp_path / "a.movix", "A")
+    a = workspace.observe().tabs[0]
+    _create(router, tmp_path / "b.movix", "B")
+    b = workspace.observe().tabs[1]
+    for tab, width in ((a, 1_280), (b, 1_024)):
+        session = workspace.get_project_session(
+            tab_id=tab.tab_id,
+            session_id=tab.session_id,
+        )
+        observed = session.editing.observe()
+        edited = session.editing.execute(
+            ProjectEditRequest(
+                expected=observed.version,
+                operations=(ReplaceProgramSettingsEdit(_settings(width)),),
+                name="Dirty project",
+            )
+        )
+        assert edited.status.value == "committed"
+    switched = workspace.switch_current_tab(
+        SwitchCurrentTabRequest(a.tab_id, workspace.observe().workspace_revision)
+    )
+    assert switched.status.value == "committed"
+    current = router.snapshot()
+    router.update_interaction(
+        target=current.current_target,
+        focus_scope=FocusScope.PREVIEW,
+    )
+    current = router.snapshot()
+    router.publish_export_observation(
+        ExportCommandObservation(
+            a.tab_id,
+            a.session_id,
+            a.runtime_id,
+            a.runtime_generation,
+            "active-export",
+            True,
+            None,
+            None,
+        )
+    )
+    current = router.snapshot()
+    a_target = current.current_target
+    b_before = router.snapshot_for(
+        tab_id=b.tab_id,
+        session_id=b.session_id,
+        runtime_id=b.runtime_id,
+        runtime_generation=b.runtime_generation,
+    )
+    assert a_target is not None and b_before is not None
+    entered = Event()
+    release = Event()
+    publish = storage.publish_prepared
+
+    def blocking_publish(plan):
+        entered.set()
+        assert release.wait(5)
+        return publish(plan)
+
+    monkeypatch.setattr(storage, "publish_prepared", blocking_publish)
+    results = []
+
+    def save_a() -> None:
+        results.append(
+            router.dispatch(
+                WorkspaceCommandInvocation(
+                    "save-a",
+                    CommandId.DOCUMENT_SAVE,
+                    current.workspace_revision,
+                    target=a_target,
+                    payload=SaveWorkspaceProjectRequest(
+                        a_target.tab_id,
+                        a_target.session_id,
+                        a_target.expected_tab_revision,
+                        a_target.expected_session_revision,
+                        a_target.expected_project_revision,
+                    ),
+                )
+            )
+        )
+
+    worker = Thread(target=save_a)
+    worker.start()
+    if not entered.wait(5):
+        worker.join(1)
+        raise AssertionError(f"save did not reach publication: {results!r}")
+    try:
+        saving = router.snapshot()
+        for command_id in (
+            CommandId.DOCUMENT_SAVE,
+            CommandId.DOCUMENT_SAVE_AS,
+            CommandId.DOCUMENT_CLOSE,
+            CommandId.EDIT_UNDO,
+            CommandId.EDIT_REDO,
+            CommandId.EDIT_DELETE,
+            CommandId.EDIT_SPLIT,
+            CommandId.EDIT_APPLY_PROGRAM_SETTINGS,
+            CommandId.EXPORT_START,
+            CommandId.EXPORT_RETRY,
+        ):
+            assert (
+                saving.state_for(command_id).reason_code
+                is CommandReasonCode.TARGET_SAVING
+            )
+        assert saving.state_for(CommandId.VIEW_MEDIA_PANEL).enabled
+        assert (
+            saving.state_for(CommandId.PLAYBACK_TOGGLE).reason_code
+            is CommandReasonCode.PREVIEW_UNAVAILABLE
+        )
+        assert saving.state_for(CommandId.EXPORT_CANCEL).enabled
+        assert saving.state_for(CommandId.DOCUMENT_NEW).enabled
+        assert saving.state_for(CommandId.DOCUMENT_OPEN).enabled
+        b_during = router.snapshot_for(
+            tab_id=b.tab_id,
+            session_id=b.session_id,
+            runtime_id=b.runtime_id,
+            runtime_generation=b.runtime_generation,
+        )
+        assert b_during is not None
+        assert b_during.command_revision == b_before.command_revision
+        assert b_during.state_for(CommandId.DOCUMENT_SAVE).enabled
+    finally:
+        release.set()
+    worker.join(5)
+    assert not worker.is_alive()
+    assert results[0].status is CommandResultStatus.EXECUTED
+
+
+def test_target_dialog_cancel_and_wrong_dialog_are_exact_and_single_use() -> None:
+    router = WorkspaceCommandRouter(Workspace())
+    before = router.snapshot()
+    initial = router.dispatch(
+        WorkspaceCommandInvocation("new-dialog", CommandId.DOCUMENT_NEW, before.workspace_revision)
+    )
+    wrong = router.continue_pending(
+        continuation=initial.continuation,
+        payload=CommandDialogCancelledPayload(
+            "wrong-dialog",
+            initial.dialog_request.dialog_kind,
+        ),
+    )
+    assert wrong.status is CommandResultStatus.REJECTED
+    assert wrong.continuation_rejection.code is WorkspaceContinuationRejectionCode.MISMATCH
+    cancelled = router.continue_pending(
+        continuation=initial.continuation,
+        payload=CommandDialogCancelledPayload(
+            initial.dialog_request.dialog_id,
+            initial.dialog_request.dialog_kind,
+        ),
+    )
+    assert cancelled.status is CommandResultStatus.DIALOG_CANCELLED
+    replay = router.continue_pending(
+        continuation=initial.continuation,
+        payload=CommandDialogCancelledPayload(
+            initial.dialog_request.dialog_id,
+            initial.dialog_request.dialog_kind,
+        ),
+    )
+    assert replay.continuation_rejection.code is WorkspaceContinuationRejectionCode.CONSUMED
+
+
+def test_exit_preparing_and_closed_are_projected_without_second_dispatch(
+    tmp_path: Path,
+) -> None:
+    workspace = Workspace()
+    router = WorkspaceCommandRouter(workspace)
+    _create(router, tmp_path / "dirty-exit.movix", "Dirty Exit")
+    session = workspace.get_project_session(
+        tab_id=workspace.observe().tabs[0].tab_id,
+        session_id=workspace.observe().tabs[0].session_id,
+    )
+    observed = session.editing.observe()
+    session.editing.execute(
+        ProjectEditRequest(
+            expected=observed.version,
+            operations=(ReplaceProgramSettingsEdit(_settings(1_280)),),
+            name="Dirty for Exit",
+        )
+    )
+    before = router.snapshot()
+    pending = router.dispatch(
+        WorkspaceCommandInvocation(
+            "exit-dirty",
+            CommandId.APPLICATION_EXIT,
+            before.workspace_revision,
+            payload=ExitWorkspaceRequest(before.workspace_revision),
+        )
+    )
+    assert pending.status is CommandResultStatus.PENDING
+    assert (
+        pending.pending.kind
+        is WorkspaceCommandPendingKind.LIFECYCLE_DECISION
+    )
+    preparing = router.snapshot()
+    for command_id in (
+        CommandId.DOCUMENT_NEW,
+        CommandId.DOCUMENT_SAVE,
+        CommandId.VIEW_MEDIA_PANEL,
+        CommandId.VIEW_THEME_LIGHT,
+        CommandId.APPLICATION_EXIT,
+    ):
+        assert (
+            preparing.state_for(command_id).reason_code
+            is CommandReasonCode.WORKSPACE_EXIT_PREPARING
+        )
+    returned = router.continue_pending(
+        continuation=pending.continuation,
+        payload=ContinueWorkspaceLifecycleRequest(
+            pending.lifecycle_result.continuation,
+            cancel=True,
+        ),
+    )
+    assert returned.status is CommandResultStatus.DIALOG_CANCELLED
+
+    empty_router = WorkspaceCommandRouter(Workspace())
+    empty = empty_router.snapshot()
+    invocation = WorkspaceCommandInvocation(
+        "exit-empty",
+        CommandId.APPLICATION_EXIT,
+        empty.workspace_revision,
+        payload=ExitWorkspaceRequest(empty.workspace_revision),
+    )
+    first = empty_router.dispatch(invocation)
+    replay = empty_router.dispatch(invocation)
+    assert first.status is replay.status is CommandResultStatus.EFFECT_REQUIRED
+    assert first.shell_effect == replay.shell_effect
+    assert all(
+        state.reason_code is CommandReasonCode.WORKSPACE_CLOSED
+        for state in first.workspace_snapshot.states
+        if state.visible
+    )
+
+
+def test_background_tab_changes_do_not_stale_current_projection(tmp_path: Path) -> None:
+    workspace = Workspace()
+    router = WorkspaceCommandRouter(workspace)
+    _create(router, tmp_path / "a.movix", "A")
+    _create(router, tmp_path / "b.movix", "B")
+    a, b = workspace.observe().tabs
+    switched = workspace.switch_current_tab(
+        SwitchCurrentTabRequest(a.tab_id, workspace.observe().workspace_revision)
+    )
+    assert switched.status.value == "committed"
+    current_before = router.snapshot()
+    b_snapshot = router.snapshot_for(
+        tab_id=b.tab_id,
+        session_id=b.session_id,
+        runtime_id=b.runtime_id,
+        runtime_generation=b.runtime_generation,
+    )
+    router.update_interaction(
+        target=_target(b_snapshot),
+        focus_scope=FocusScope.TIMELINE,
+        selected_clip_ids=("clip-b",),
+        primary_clip_id="clip-b",
+    )
+    current_after = router.snapshot()
+    assert current_after.current_target.tab_id == a.tab_id
+    assert current_after.command_revision == current_before.command_revision
+    assert current_after.current_target == current_before.current_target
+
+
+def test_delayed_exact_undo_stays_on_a_and_stale_origin_is_zero_effect(
+    tmp_path: Path,
+) -> None:
+    workspace = Workspace()
+    router = WorkspaceCommandRouter(workspace)
+    _create(router, tmp_path / "a.movix", "A")
+    _create(router, tmp_path / "b.movix", "B")
+    a, b = workspace.observe().tabs
+    session_a = workspace.get_project_session(tab_id=a.tab_id, session_id=a.session_id)
+    observed = session_a.editing.observe()
+    session_a.editing.execute(
+        ProjectEditRequest(
+            expected=observed.version,
+            operations=(ReplaceProgramSettingsEdit(_settings(1_280)),),
+            name="Canvas",
+        )
+    )
+    a_snapshot = router.snapshot_for(
+        tab_id=a.tab_id,
+        session_id=a.session_id,
+        runtime_id=a.runtime_id,
+        runtime_generation=a.runtime_generation,
+    )
+    captured = WorkspaceCommandInvocation(
+        "undo-a",
+        CommandId.EDIT_UNDO,
+        workspace.observe().workspace_revision,
+        target=_target(a_snapshot),
+    )
+    result = router.dispatch(captured)
+    assert result.status is CommandResultStatus.EXECUTED
+    assert result.origin.target.tab_id == a.tab_id
+    assert workspace.observe().current_tab_id == b.tab_id
+
+    fresh = session_a.editing.observe()
+    session_a.editing.execute(
+        ProjectEditRequest(
+            expected=fresh.version,
+            operations=(ReplaceProgramSettingsEdit(_settings(1_024)),),
+            name="Canvas again",
+        )
+    )
+    stale_target = _target(router.snapshot_for(
+        tab_id=a.tab_id,
+        session_id=a.session_id,
+        runtime_id=a.runtime_id,
+        runtime_generation=a.runtime_generation,
+    ))
+    fresh = session_a.editing.observe()
+    session_a.editing.execute(
+        ProjectEditRequest(
+            expected=fresh.version,
+            operations=(ReplaceProgramSettingsEdit(_settings(960)),),
+            name="Invalidate",
+        )
+    )
+    before = session_a.observe()
+    stale = router.dispatch(
+        WorkspaceCommandInvocation(
+            "stale-undo",
+            CommandId.EDIT_UNDO,
+            workspace.observe().workspace_revision,
+            target=stale_target,
+        )
+    )
+    after = session_a.observe()
+    assert stale.status is CommandResultStatus.COMMAND_STATE_STALE
+    assert before.state.project_revision == after.state.project_revision
+    assert before.editing.history == after.editing.history
+
+
+def test_focus_selection_drag_and_effect_projection_share_one_snapshot(
+    tmp_path: Path,
+) -> None:
+    workspace = Workspace()
+    router = WorkspaceCommandRouter(workspace)
+    _create(router, tmp_path / "focus.movix", "Focus")
+    snapshot = router.snapshot()
+    router.update_interaction(
+        target=snapshot.current_target,
+        focus_scope=FocusScope.TIMELINE,
+        selected_clip_ids=("clip",),
+        primary_clip_id="clip",
+    )
+    timeline = router.snapshot()
+    assert timeline.state_for(CommandId.EDIT_DELETE).enabled
+    first_correlation = timeline.current_target.selection_correlation
+    router.update_interaction(
+        target=timeline.current_target,
+        timeline_drag_active=True,
+    )
+    dragging = router.snapshot()
+    assert dragging.state_for(CommandId.EDIT_DELETE).reason_code is CommandReasonCode.TIMELINE_DRAG_ACTIVE
+    router.update_interaction(
+        target=dragging.current_target,
+        timeline_drag_active=False,
+        focus_scope=FocusScope.TEXT_INPUT,
+    )
+    text = router.snapshot()
+    assert text.state_for(CommandId.EDIT_DELETE).reason_code is CommandReasonCode.TEXT_INPUT_ACTIVE
+    assert text.current_target.selection_correlation == first_correlation
+
+    router.update_interaction(
+        target=text.current_target,
+        focus_scope=FocusScope.GLOBAL,
+    )
+    before_effect = router.snapshot()
+    invocation = WorkspaceCommandInvocation(
+        "media-panel",
+        CommandId.VIEW_MEDIA_PANEL,
+        before_effect.workspace_revision,
+        target=before_effect.current_target,
+    )
+    first = router.dispatch(invocation)
+    second = router.dispatch(invocation)
+    assert first.status is second.status is CommandResultStatus.EFFECT_REQUIRED
+    assert first.shell_effect == second.shell_effect
+    assert not first.target_snapshot.state_for(CommandId.VIEW_MEDIA_PANEL).checked
+
+
+@pytest.mark.parametrize("command_id", (CommandId.EDIT_DELETE, CommandId.EDIT_SPLIT))
+def test_delete_and_split_use_fresh_router_selection_as_one_transaction(
+    tmp_path: Path, command_id: CommandId
+) -> None:
+    workspace = Workspace()
+    router = WorkspaceCommandRouter(workspace)
+    _open_compiled(router, tmp_path / f"{command_id.name}.movix")
+    initial = router.snapshot()
+    router.update_interaction(
+        target=initial.current_target,
+        focus_scope=FocusScope.TIMELINE,
+        selected_clip_ids=("clip-v1-001",),
+        primary_clip_id="clip-v1-001",
+    )
+    selected = router.snapshot()
+    if command_id is CommandId.EDIT_SPLIT:
+        assert (
+            selected.state_for(command_id).reason_code
+            is CommandReasonCode.NO_SELECTION
+        )
+        router.update_interaction(
+            target=selected.current_target,
+            playhead=Time.seconds(1),
+        )
+        ready = router.snapshot()
+    else:
+        ready = selected
+    assert ready.state_for(command_id).enabled
+    before = workspace.get_project_session(
+        tab_id=ready.current_target.tab_id,
+        session_id=ready.current_target.session_id,
+    ).observe()
+    result = router.dispatch(
+        WorkspaceCommandInvocation(
+            f"{command_id.value}-once",
+            command_id,
+            ready.workspace_revision,
+            target=ready.current_target,
+        )
+    )
+    after = workspace.get_project_session(
+        tab_id=ready.current_target.tab_id,
+        session_id=ready.current_target.session_id,
+    ).observe()
+    assert result.status is CommandResultStatus.EXECUTED
+    assert result.project_edit_result.status.value == "committed"
+    assert after.state.project_revision == before.state.project_revision + 1
+    assert after.editing.history.cursor == before.editing.history.cursor + 1

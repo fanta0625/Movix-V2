@@ -24,6 +24,8 @@ from movix.media import (
     select_bound_stream,
 )
 
+from tests.core.support import make_empty_project
+
 
 def physical_table() -> MediaProbe:
     common = {
@@ -121,7 +123,11 @@ def test_selection_reports_specific_binding_failure_without_fallback(
 
 
 def test_unbound_link_remains_valid_when_physical_selection_fails() -> None:
-    project = Project.create(name="Unbound", project_id="project-1")
+    project = make_empty_project(
+        name="Unbound",
+        project_id="project-1",
+        edit_rate=FrameRate(25, 1),
+    )
     asset = project.add_asset(
         asset_id="asset-1",
         name="Legacy",
@@ -139,11 +145,7 @@ def test_unbound_link_remains_valid_when_physical_selection_fails() -> None:
             ),
         ),
     )
-    timeline = project.create_timeline(
-        timeline_id="timeline-1",
-        name="Main",
-        edit_rate=FrameRate(25, 1),
-    )
+    timeline = project.timeline
     editor = project.edit_timeline(timeline.id)
     video_track = editor.add_track(
         track_id="v1", name="V1", kind=TrackKind.VIDEO

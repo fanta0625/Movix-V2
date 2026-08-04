@@ -1,11 +1,11 @@
 from __future__ import annotations
 
 from os import PathLike
-from typing import TYPE_CHECKING, Sequence as SequenceCollection
+from typing import Sequence as SequenceCollection
 from uuid import uuid4
 
 from ._sequence_program import ProgramSettings, Sequence
-from ._target_timeline import _TargetTimeline, _TargetTimelineEditor
+from ._target_timeline import Timeline, TimelineEditor
 from ._types import EntityId, JSONValue, Metadata
 from ._validation import metadata_snapshot, validate_entity_id, validate_metadata
 from .enums import TrackKind
@@ -20,18 +20,14 @@ from .models import (
 )
 from .time import TimeRange
 
-if TYPE_CHECKING:
-    from ._project_migration import ProjectMigrationIntent
-
-
-class _TargetProject:
+class Project:
     def __init__(
         self,
         *,
         id: EntityId,
         name: str,
         sequence: Sequence,
-        timeline: _TargetTimeline,
+        timeline: Timeline,
         metadata: Metadata | None = None,
     ) -> None:
         project_id = validate_entity_id(id)
@@ -71,7 +67,7 @@ class _TargetProject:
         return self._sequence
 
     @property
-    def timeline(self) -> _TargetTimeline:
+    def timeline(self) -> Timeline:
         return self._timeline
 
     @classmethod
@@ -86,7 +82,7 @@ class _TargetProject:
         sequence_id: EntityId | None = None,
         timeline_id: EntityId | None = None,
         metadata: Metadata | None = None,
-    ) -> _TargetProject:
+    ) -> Project:
         resolved_project_id = (
             str(uuid4()) if project_id is None else validate_entity_id(project_id)
         )
@@ -96,7 +92,7 @@ class _TargetProject:
         resolved_timeline_id = (
             str(uuid4()) if timeline_id is None else validate_entity_id(timeline_id)
         )
-        timeline = _TargetTimeline(
+        timeline = Timeline(
             id=resolved_timeline_id,
             name=timeline_name,
         )
@@ -185,7 +181,7 @@ class _TargetProject:
             details={"entity_type": "sequence"},
         )
 
-    def get_timeline(self, timeline_id: EntityId) -> _TargetTimeline:
+    def get_timeline(self, timeline_id: EntityId) -> Timeline:
         requested_id = validate_entity_id(timeline_id)
         if requested_id == self._timeline.id:
             return self._timeline
@@ -199,11 +195,11 @@ class _TargetProject:
 
     def edit_timeline(
         self, timeline_id: EntityId
-    ) -> _TargetTimelineEditor:
+    ) -> TimelineEditor:
         requested_id = validate_entity_id(timeline_id)
         self.get_timeline(requested_id)
         self.validate()
-        return _TargetTimelineEditor(self, requested_id)
+        return TimelineEditor(self, requested_id)
 
     def validate(self) -> None:
         if not isinstance(self._sequence, Sequence):
@@ -212,7 +208,7 @@ class _TargetProject:
                 "Target Project must contain exactly one Sequence",
                 path="sequence",
             )
-        if not isinstance(self._timeline, _TargetTimeline):
+        if not isinstance(self._timeline, Timeline):
             raise CoreError(
                 ErrorCode.INVALID_PROJECT,
                 "Target Project must contain exactly one Timeline graph",
@@ -251,18 +247,10 @@ class _TargetProject:
         return target_project_to_dict(self)
 
     @classmethod
-    def from_dict(
-        cls,
-        data: object,
-        *,
-        legacy_migration: ProjectMigrationIntent | None = None,
-    ) -> _TargetProject:
+    def from_dict(cls, data: object) -> Project:
         from ._project_json_v03 import target_project_from_dict
 
-        return target_project_from_dict(
-            data,
-            legacy_migration=legacy_migration,
-        )
+        return target_project_from_dict(data)
 
     def save_json(self, path: str | PathLike[str]) -> None:
         from ._project_json_v03 import save_target_project_json
@@ -270,18 +258,13 @@ class _TargetProject:
         save_target_project_json(self, path)
 
     @classmethod
-    def load_json(
-        cls,
-        path: str | PathLike[str],
-        *,
-        legacy_migration: ProjectMigrationIntent | None = None,
-    ) -> _TargetProject:
+    def load_json(cls, path: str | PathLike[str]) -> Project:
         from ._project_json_v03 import load_target_project_json
 
-        return load_target_project_json(path, legacy_migration=legacy_migration)
+        return load_target_project_json(path)
 
-    def _replace_timeline(self, timeline: _TargetTimeline) -> None:
-        if not isinstance(timeline, _TargetTimeline):
+    def _replace_timeline(self, timeline: Timeline) -> None:
+        if not isinstance(timeline, Timeline):
             raise CoreError(
                 ErrorCode.INVALID_TIMELINE,
                 "Replacement value must be a target Timeline",
@@ -313,8 +296,8 @@ class _TargetProject:
             self._sequence = previous
             raise
 
-    def _validate_timeline(self, timeline: _TargetTimeline) -> None:
-        editor = _TargetTimelineEditor(self, timeline.id)
+    def _validate_timeline(self, timeline: Timeline) -> None:
+        editor = TimelineEditor(self, timeline.id)
         for track in timeline.tracks:
             for item in track.items:
                 if not isinstance(item, MediaClip):
@@ -347,7 +330,7 @@ class _TargetProject:
             self._validate_av_clip_link(timeline, link)
 
     def _validate_av_clip_link(
-        self, timeline: _TargetTimeline, link: AVClipLink
+        self, timeline: Timeline, link: AVClipLink
     ) -> None:
         video_clip = timeline.get_item(link.video_clip_id)
         audio_clip = timeline.get_item(link.audio_clip_id)
@@ -404,3 +387,8 @@ class _TargetProject:
                     "audio_asset_range": repr(audio_asset_range),
                 },
             )
+
+
+# Internal foundation imports remain source-compatible during this atomic
+# changeset; this is one class identity, not a second Project route.
+_TargetProject = Project

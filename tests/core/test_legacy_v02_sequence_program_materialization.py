@@ -11,12 +11,12 @@ from movix.core import (
     CoreError,
     ErrorCode,
     FrameRate,
-    Project,
     Time,
     TimeRange,
     TrackKind,
     VideoStream,
 )
+from movix.core.models import Project
 from movix.core._legacy_v02_materialization import (
     LegacyV02SequenceProgramCandidate,
     materialize_legacy_v02_sequence_program_candidate,

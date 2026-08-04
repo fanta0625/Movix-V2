@@ -203,7 +203,7 @@
       }
     },
     {
-      "name": "portrait_uses_same_program_and_grids",
+      "name": "delivery_profile_cannot_override_program_canvas",
       "timeline_id": "timeline-main",
       "preset_id": "movix.mp4.h264_aac.portrait_1080p.v0_1",
       "inspect_frames": [],
@@ -211,7 +211,7 @@
         "kind": "plan",
         "plan_version": "movix.export_plan.v0.1",
         "preset_id": "movix.mp4.h264_aac.portrait_1080p.v0_1",
-        "canvas": [1080, 1920],
+        "canvas": [1920, 1080],
         "output_color_contract": {
           "dynamic_range": "sdr",
           "primaries": "bt709",

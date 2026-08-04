@@ -1,0 +1,1748 @@
+from __future__ import annotations
+
+from copy import deepcopy
+import os
+from fractions import Fraction
+from pathlib import Path
+
+import pytest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+pytest.importorskip("PySide6")
+
+from PySide6.QtCore import QEvent, Qt
+from PySide6.QtGui import QInputMethodEvent, QKeyEvent
+from PySide6.QtWidgets import (
+    QApplication,
+    QDialog,
+    QLineEdit,
+    QMenu,
+    QToolBar,
+    QWidget,
+)
+
+from movix.app import (
+    AVPreviewFrame,
+    CommandId,
+    CommandResultStatus,
+    CommandShellEffectKind,
+    FocusScope,
+    PlaybackError,
+    PlaybackErrorKind,
+    PlaybackStatus,
+    PlaybackWorkerFinished,
+    PlaybackWorkerKind,
+    VisualStatus,
+    WorkspaceCommandInvocation,
+)
+from movix.compiler import compile_simple_plan
+from movix.core import FrameRate, ProgramCanvas, ProgramSettings, Time
+from movix.editing import ProjectEditRequest, ProjectEditStatus, ReplaceProgramSettingsEdit
+from movix.ui import MoveClipIntent, TrimClipEndIntent
+from movix.ui.qt import WorkspaceWindow
+from movix.ui.qt._workspace_command_effect_executor import (
+    _WorkspaceCommandEffectExecutor,
+)
+from movix.ui.qt._workspace_command_interaction import (
+    _WorkspaceCommandInteraction,
+)
+from tests.compiler.test_simple_plan import make_plan
+
+
+def _app() -> QApplication:
+    return QApplication.instance() or QApplication([])
+
+
+@pytest.fixture(autouse=True)
+def _confirm_default_program_settings(monkeypatch: pytest.MonkeyPatch):
+    from PySide6.QtWidgets import QDialog
+    from movix.ui.qt import product_shell
+    from movix.ui.qt._workspace_program_settings import _ProgramSettingsDialog
+
+    class _ConfirmedLandscapeDialog(_ProgramSettingsDialog):
+        def exec(self):
+            self.landscape.click()
+            self.confirm()
+            return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(
+        product_shell,
+        "_ProgramSettingsDialog",
+        _ConfirmedLandscapeDialog,
+    )
+
+
+def _compiled_path(path: Path) -> Path:
+    project = compile_simple_plan(
+        make_plan(),
+        sequence_id="sequence-main",
+        sequence_name="Program",
+        program_settings=ProgramSettings(
+            FrameRate(25, 1),
+            ProgramCanvas(1_920, 1_080, Fraction(1, 1)),
+        ),
+    )
+    project.save_json(path)
+    return path
+
+
+def _video_only_compiled_path(
+    path: Path,
+    *,
+    video_duration: str = "4",
+) -> Path:
+    plan = deepcopy(make_plan())
+    plan["timeline"]["items"] = [
+        item
+        for item in plan["timeline"]["items"]
+        if item["id"] != "clip-a1-001"
+    ]
+    next(
+        item
+        for item in plan["timeline"]["items"]
+        if item["id"] == "clip-v1-001"
+    )["duration"] = video_duration
+    project = compile_simple_plan(
+        plan,
+        sequence_id="sequence-main",
+        sequence_name="Program",
+        program_settings=ProgramSettings(
+            FrameRate(25, 1),
+            ProgramCanvas(1_920, 1_080, Fraction(1, 1)),
+        ),
+    )
+    project.save_json(path)
+    return path
+
+
+def _new_settings(
+    *,
+    width: int = 1_920,
+    height: int = 1_080,
+) -> ProgramSettings:
+    return ProgramSettings(
+        FrameRate(30, 1),
+        ProgramCanvas(width, height, Fraction(1, 1)),
+    )
+
+
+def _new_project(window: WorkspaceWindow, path: Path):
+    return window.new_project(path.resolve())
+
+
+def _dispose(window: WorkspaceWindow) -> None:
+    window.hide()
+    window.deleteLater()
+    _app().processEvents()
+
+
+def _history_cursor(window: WorkspaceWindow, runtime) -> int:
+    return window.workspace.get_project_session(
+        tab_id=runtime.tab_id,
+        session_id=runtime.session_id,
+    ).observe().editing.history.cursor
+
+
+def _disable_real_video_requests(monkeypatch: pytest.MonkeyPatch) -> None:
+    from movix.ui.qt._workspace_preview import PyAVVideoDecoderAdapter
+
+    monkeypatch.setattr(
+        PyAVVideoDecoderAdapter,
+        "request",
+        lambda _decoder, _request: None,
+    )
+
+
+def _accept_current_video_frame(runtime, *, label: str) -> None:
+    preview = runtime.preview_runtime
+    assert preview is not None
+    state = preview.coordinator.state
+    request = state.video_request
+    assert request is not None
+    accepted = preview.coordinator.accept_video_frame(
+        AVPreviewFrame(
+            generation=state.generation,
+            clip_id=request.clip_id,
+            presentation_time=state.position,
+            label=label,
+        )
+    )
+    preview._controller.display_state(accepted)
+
+
+def _begin_exact_drag(window: WorkspaceWindow, runtime, clip_id: str) -> None:
+    window._publish_timeline_selection(runtime, clip_id)
+    window._publish_timeline_drag(runtime, True)
+    assert runtime.drag_binding is not None
+
+
+def test_qt_interaction_observer_coalesces_all_related_events_in_one_turn() -> None:
+    app = _app()
+    parent = QWidget()
+    deliveries = []
+    observer = _WorkspaceCommandInteraction(
+        parent,
+        lambda: deliveries.append(observer.observe()),
+    )
+
+    for event_type in (
+        QEvent.Type.Show,
+        QEvent.Type.Hide,
+        QEvent.Type.FocusIn,
+        QEvent.Type.FocusOut,
+        QEvent.Type.WindowActivate,
+        QEvent.Type.WindowDeactivate,
+    ):
+        observer.eventFilter(parent, QEvent(event_type))
+    observer.eventFilter(parent, QInputMethodEvent("draft", []))
+    observer.eventFilter(parent, QInputMethodEvent("", []))
+    observer.eventFilter(parent, QInputMethodEvent("final", []))
+
+    assert deliveries == []
+    app.processEvents()
+    assert len(deliveries) == 1
+    assert deliveries[0][2]
+
+    observer.eventFilter(parent, QEvent(QEvent.Type.MouseMove))
+    app.processEvents()
+    assert len(deliveries) == 1
+
+    app.removeEventFilter(observer)
+    parent.deleteLater()
+    app.processEvents()
+
+
+def test_qt_interaction_observer_reentrant_burst_delivers_one_final_successor() -> None:
+    app = _app()
+    dialog = QDialog()
+    editor = QLineEdit(dialog)
+    dialog.setModal(True)
+    dialog.show()
+    editor.setFocus(Qt.FocusReason.OtherFocusReason)
+    app.processEvents()
+    assert app.activeModalWidget() is dialog
+    assert app.focusWidget() is editor
+
+    deliveries = []
+    observer = None
+
+    def callback() -> None:
+        deliveries.append(observer.observe())
+        if len(deliveries) == 1:
+            for event_type in (
+                QEvent.Type.Show,
+                QEvent.Type.FocusIn,
+                QEvent.Type.WindowActivate,
+            ):
+                observer.eventFilter(editor, QEvent(event_type))
+            observer.eventFilter(editor, QInputMethodEvent("draft", []))
+            observer.eventFilter(editor, QInputMethodEvent("", []))
+            observer.eventFilter(editor, QInputMethodEvent("final", []))
+
+    observer = _WorkspaceCommandInteraction(dialog, callback)
+    observer.eventFilter(editor, QEvent(QEvent.Type.FocusIn))
+    for _ in range(3):
+        app.processEvents()
+
+    assert deliveries == [
+        (FocusScope.TEXT_INPUT, True, False),
+        (FocusScope.TEXT_INPUT, True, True),
+    ]
+
+    observer.eventFilter(editor, QInputMethodEvent("", []))
+    for _ in range(2):
+        app.processEvents()
+    assert deliveries[-1] == (FocusScope.TEXT_INPUT, True, False)
+    assert len(deliveries) == 3
+
+    app.removeEventFilter(observer)
+    dialog.hide()
+    dialog.deleteLater()
+    app.processEvents()
+
+
+def test_qt_interaction_observer_callback_error_does_not_stall_next_burst() -> None:
+    app = _app()
+    parent = QWidget()
+    calls = []
+
+    def fail_once() -> None:
+        calls.append(len(calls) + 1)
+        if len(calls) == 1:
+            raise RuntimeError("interaction projection failed")
+
+    observer = _WorkspaceCommandInteraction(parent, fail_once)
+    observer.eventFilter(parent, QEvent(QEvent.Type.Show))
+    with pytest.raises(RuntimeError, match="interaction projection failed"):
+        observer._deliver()
+    assert not observer._delivery_pending
+    assert not observer._delivery_running
+
+    app.processEvents()
+    observer.eventFilter(parent, QEvent(QEvent.Type.Hide))
+    app.processEvents()
+    assert calls == [1, 2]
+
+    app.removeEventFilter(observer)
+    parent.deleteLater()
+    app.processEvents()
+
+
+def test_qt_product_sources_do_not_retain_editing_facade_or_private_registry() -> None:
+    qt_root = Path(__file__).resolve().parents[2] / "src" / "movix" / "ui" / "qt"
+    product_sources = "\n".join(
+        path.read_text(encoding="utf-8") for path in sorted(qt_root.glob("*.py"))
+    )
+    assert "movix.editing" not in product_sources
+    assert "TimelineEditCoordinator" not in product_sources
+    assert "runtime.coordinator" not in product_sources
+    assert "_COMMAND_REGISTRY" not in product_sources
+    assert "_COMMAND_DEFINITIONS" not in product_sources
+
+
+def test_menu_toolbar_shortcut_actions_project_the_same_public_state(
+    tmp_path: Path,
+) -> None:
+    app = _app()
+    window = WorkspaceWindow()
+    _new_project(window, tmp_path / "actions.movix")
+    app.processEvents()
+    snapshot = window._command_router.snapshot()
+    menus = window.findChildren(QMenu)
+    toolbars = window.findChildren(QToolBar)
+    assert menus and toolbars
+    toolbar_actions = {
+        action for toolbar in toolbars for action in toolbar.actions()
+    }
+    for key, command_id in window._action_commands.items():
+        action = window._actions[key]
+        state = snapshot.state_for(command_id)
+        assert action.property("movixCommandId") == command_id.value
+        assert action.isVisible() is state.visible
+        assert action.isEnabled() is state.enabled
+        assert action.statusTip() == (
+            "" if state.reason_code is None else state.reason_code.value
+        )
+        if key in {"new", "open", "save", "undo", "redo"}:
+            assert action in toolbar_actions
+        assert sum(action in menu.actions() for menu in menus) == 1
+    _dispose(window)
+
+
+def test_export_action_toggles_exact_panel_with_unique_exactly_once_effects(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app = _app()
+    window = WorkspaceWindow()
+    _new_project(window, tmp_path / "export-panel-toggle.movix")
+    window.show()
+    app.processEvents()
+    runtime = window._current_runtime()
+    assert runtime is not None
+    action = window._actions["export"]
+    file_menu = next(menu for menu in window.findChildren(QMenu) if menu.title() == "&File")
+
+    assert sum(item is action for item in file_menu.actions()) == 1
+    assert runtime.export_panel.isHidden()
+    assert action.isVisible()
+    assert action.isEnabled()
+    assert action.isCheckable()
+    assert not action.isChecked()
+
+    results = []
+    dispatch = window._command_router.dispatch
+
+    def capture(invocation):
+        result = dispatch(invocation)
+        if invocation.command_id is CommandId.EXPORT_OPEN_PANEL:
+            results.append(result)
+        return result
+
+    monkeypatch.setattr(window._command_router, "dispatch", capture)
+    expected_visibility = (True, False, True)
+    for expected in expected_visibility:
+        action.trigger()
+        app.processEvents()
+        result = results[-1]
+        effect = result.shell_effect
+        assert result.status is CommandResultStatus.EFFECT_REQUIRED
+        assert effect is not None
+        assert effect.kind is CommandShellEffectKind.SET_EXPORT_PANEL_VISIBLE
+        assert effect.origin.target is not None
+        assert effect.origin.target.tab_id == runtime.tab_id
+        assert effect.target_visible is expected
+        assert runtime.export_panel.isHidden() is not expected
+        assert action.isChecked() is expected
+
+    effect_ids = [result.shell_effect.effect_id for result in results]
+    assert len(effect_ids) == len(set(effect_ids)) == 3
+    ledger_size = len(window._effect_executor._ledger)
+    replay = window._effect_executor.consume(results[0])
+    assert replay.succeeded
+    assert len(window._effect_executor._ledger) == ledger_size
+    assert not runtime.export_panel.isHidden()
+    assert action.isChecked()
+    _dispose(window)
+
+
+def test_timeline_local_delete_ignores_auto_repeat_and_uses_router_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app = _app()
+    window = WorkspaceWindow()
+    window.open_project(_compiled_path(tmp_path / "delete.movix"))
+    runtime = window._current_runtime()
+    runtime.view.timeline_scene.select_clip("clip-v1-001")
+    runtime.view.setFocus()
+    app.processEvents()
+    calls = []
+    dispatch = window._command_router.dispatch
+
+    def record(invocation):
+        calls.append(invocation)
+        return dispatch(invocation)
+
+    monkeypatch.setattr(window._command_router, "dispatch", record)
+    repeated = QKeyEvent(
+        QEvent.Type.KeyPress,
+        Qt.Key.Key_Delete,
+        Qt.KeyboardModifier.NoModifier,
+        "",
+        True,
+        3,
+    )
+    runtime.view.keyPressEvent(repeated)
+    assert calls == []
+    single = QKeyEvent(
+        QEvent.Type.KeyPress,
+        Qt.Key.Key_Delete,
+        Qt.KeyboardModifier.NoModifier,
+    )
+    runtime.view.keyPressEvent(single)
+    assert len(calls) == 1
+    assert calls[0].command_id is CommandId.EDIT_DELETE
+    assert calls[0].target.tab_id == runtime.tab_id
+    _dispose(window)
+
+
+def test_text_focus_modal_drag_and_selection_reproject_delete_reason(
+    tmp_path: Path,
+) -> None:
+    app = _app()
+    window = WorkspaceWindow()
+    window.open_project(_compiled_path(tmp_path / "focus.movix"))
+    runtime = window._current_runtime()
+    runtime.view.timeline_scene.select_clip("clip-v1-001")
+    app.processEvents()
+    timeline = window._command_router.snapshot()
+    window._command_router.update_interaction(
+        target=timeline.current_target,
+        focus_scope=FocusScope.TIMELINE,
+    )
+    timeline = window._command_router.snapshot()
+    assert timeline.state_for(CommandId.EDIT_DELETE).enabled
+    target = timeline.current_target
+    window._command_router.update_interaction(
+        target=target,
+        focus_scope=FocusScope.TEXT_INPUT,
+    )
+    text = window._command_router.snapshot()
+    assert text.state_for(CommandId.EDIT_DELETE).reason_code.value == "text_input_active"
+    window._command_router.update_interaction(
+        target=text.current_target,
+        focus_scope=FocusScope.TIMELINE,
+        timeline_drag_active=True,
+    )
+    drag = window._command_router.snapshot()
+    assert drag.state_for(CommandId.EDIT_DELETE).reason_code.value == "timeline_drag_active"
+    window._project_actions(drag)
+    assert not window._actions["delete"].isEnabled()
+    _dispose(window)
+
+
+def test_effect_executor_consumes_same_effect_id_exactly_once_and_refreshes(
+    tmp_path: Path,
+) -> None:
+    _app()
+    window = WorkspaceWindow()
+    _new_project(window, tmp_path / "effect.movix")
+    snapshot = window._command_router.snapshot()
+    invocation = WorkspaceCommandInvocation(
+        "media-effect",
+        CommandId.VIEW_MEDIA_PANEL,
+        snapshot.workspace_revision,
+        target=snapshot.current_target,
+    )
+    result = window._command_router.dispatch(invocation)
+    assert result.status is CommandResultStatus.EFFECT_REQUIRED
+    first = window._effect_executor.consume(result)
+    second = window._effect_executor.consume(result)
+    assert first is second
+    assert not first.succeeded
+    assert first.detail == "The requested panel has no product sink"
+    assert len(window._effect_executor._ledger) == 1
+    fresh = window._command_router.snapshot()
+    assert not fresh.state_for(CommandId.VIEW_MEDIA_PANEL).checked
+    _dispose(window)
+
+
+def test_effect_real_widget_sink_records_terminal_before_fresh_projection(
+    tmp_path: Path,
+) -> None:
+    _app()
+    window = WorkspaceWindow()
+    _new_project(window, tmp_path / "real-effect.movix")
+    panel = QWidget(window)
+    panel.hide()
+    snapshot = window._command_router.snapshot()
+    result = window._command_router.dispatch(
+        WorkspaceCommandInvocation(
+            "real-media-effect",
+            CommandId.VIEW_MEDIA_PANEL,
+            snapshot.workspace_revision,
+            target=snapshot.current_target,
+        )
+    )
+    calls = 0
+    refreshed = []
+    executor = None
+
+    def apply_panel(effect):
+        nonlocal calls
+        calls += 1
+        panel.setVisible(effect.target_visible)
+        observed = not panel.isHidden()
+        fresh = window._command_router.snapshot().current_target
+        window._command_router.update_interaction(
+            target=fresh,
+            media_panel_visible=observed,
+        )
+        return observed is effect.target_visible
+
+    def refresh(workspace_snapshot, _target_snapshot, _origin):
+        assert executor._ledger[result.shell_effect.effect_id] is not None
+        refreshed.append(workspace_snapshot)
+
+    executor = _WorkspaceCommandEffectExecutor(
+        window,
+        window._command_router,
+        refresh_callback=refresh,
+        panel_callback=apply_panel,
+        theme_callback=lambda _effect: False,
+        close_callback=lambda: None,
+    )
+
+    first = executor.consume(result)
+    second = executor.consume(result)
+
+    assert first is second
+    assert first.succeeded
+    assert calls == 1
+    assert len(refreshed) == 1
+    assert refreshed[0].state_for(CommandId.VIEW_MEDIA_PANEL).checked
+    _dispose(window)
+
+
+def test_effect_refresh_failure_never_replays_terminal_real_sink(
+    tmp_path: Path,
+) -> None:
+    _app()
+    window = WorkspaceWindow()
+    _new_project(window, tmp_path / "refresh-failure.movix")
+    panel = QWidget(window)
+    panel.hide()
+    snapshot = window._command_router.snapshot()
+    result = window._command_router.dispatch(
+        WorkspaceCommandInvocation(
+            "refresh-failure-effect",
+            CommandId.VIEW_MEDIA_PANEL,
+            snapshot.workspace_revision,
+            target=snapshot.current_target,
+        )
+    )
+    calls = 0
+
+    def apply_panel(effect):
+        nonlocal calls
+        calls += 1
+        panel.setVisible(effect.target_visible)
+        observed = not panel.isHidden()
+        window._command_router.update_interaction(
+            target=window._command_router.snapshot().current_target,
+            media_panel_visible=observed,
+        )
+        return observed is effect.target_visible
+
+    executor = _WorkspaceCommandEffectExecutor(
+        window,
+        window._command_router,
+        refresh_callback=lambda *_args: (_ for _ in ()).throw(
+            RuntimeError("refresh failed")
+        ),
+        panel_callback=apply_panel,
+        theme_callback=lambda _effect: False,
+        close_callback=lambda: None,
+    )
+
+    with pytest.raises(RuntimeError, match="refresh failed"):
+        executor.consume(result)
+    replay = executor.consume(result)
+
+    assert replay.succeeded
+    assert calls == 1
+    assert executor._ledger[result.shell_effect.effect_id] is replay
+    _dispose(window)
+
+
+def test_export_panel_effect_refresh_failure_never_replays_visibility_sink(
+    tmp_path: Path,
+) -> None:
+    _app()
+    window = WorkspaceWindow()
+    _new_project(window, tmp_path / "export-refresh-failure.movix")
+    panel = QWidget(window)
+    panel.hide()
+    snapshot = window._command_router.snapshot()
+    result = window._command_router.dispatch(
+        WorkspaceCommandInvocation(
+            "export-refresh-failure-effect",
+            CommandId.EXPORT_OPEN_PANEL,
+            snapshot.workspace_revision,
+            target=snapshot.current_target,
+        )
+    )
+    calls = 0
+
+    def apply_panel(effect):
+        nonlocal calls
+        calls += 1
+        panel.setVisible(effect.target_visible)
+        window._command_router.update_interaction(
+            target=window._command_router.snapshot().current_target,
+            export_panel_visible=not panel.isHidden(),
+        )
+        return (not panel.isHidden()) is effect.target_visible
+
+    executor = _WorkspaceCommandEffectExecutor(
+        window,
+        window._command_router,
+        refresh_callback=lambda *_args: (_ for _ in ()).throw(
+            RuntimeError("refresh failed")
+        ),
+        panel_callback=apply_panel,
+        theme_callback=lambda _effect: False,
+        close_callback=lambda: None,
+    )
+
+    with pytest.raises(RuntimeError, match="refresh failed"):
+        executor.consume(result)
+    replay = executor.consume(result)
+
+    assert replay.succeeded
+    assert calls == 1
+    assert not panel.isHidden()
+    assert executor._ledger[result.shell_effect.effect_id] is replay
+    _dispose(window)
+
+
+def test_effect_partial_sink_failure_does_not_fake_success_or_checked_state(
+    tmp_path: Path,
+) -> None:
+    _app()
+    window = WorkspaceWindow()
+    _new_project(window, tmp_path / "partial-effect.movix")
+    panel = QWidget(window)
+    panel.hide()
+    snapshot = window._command_router.snapshot()
+    result = window._command_router.dispatch(
+        WorkspaceCommandInvocation(
+            "partial-media-effect",
+            CommandId.VIEW_MEDIA_PANEL,
+            snapshot.workspace_revision,
+            target=snapshot.current_target,
+        )
+    )
+    calls = 0
+
+    def partial(effect):
+        nonlocal calls
+        calls += 1
+        panel.setVisible(effect.target_visible)
+        return False
+
+    executor = _WorkspaceCommandEffectExecutor(
+        window,
+        window._command_router,
+        refresh_callback=lambda *_args: None,
+        panel_callback=partial,
+        theme_callback=lambda _effect: False,
+        close_callback=lambda: None,
+    )
+
+    first = executor.consume(result)
+    second = executor.consume(result)
+
+    assert first is second
+    assert not first.succeeded
+    assert calls == 1
+    assert not window._command_router.snapshot().state_for(
+        CommandId.VIEW_MEDIA_PANEL
+    ).checked
+    _dispose(window)
+
+
+def test_split_local_request_uses_frame_aligned_playhead_and_exact_origin(
+    tmp_path: Path,
+) -> None:
+    _app()
+    window = WorkspaceWindow()
+    window.open_project(_compiled_path(tmp_path / "split.movix"))
+    runtime = window._current_runtime()
+    runtime.view.timeline_scene.select_clip("clip-v1-001")
+    result = window._dispatch_timeline_command(
+        runtime,
+        CommandId.EDIT_SPLIT,
+        Time(1001, 1000),
+    )
+    assert result.status is CommandResultStatus.EXECUTED
+    assert result.origin.target.tab_id == runtime.tab_id
+    assert result.project_edit_result.status.value == "committed"
+    _dispose(window)
+
+
+def test_product_preview_slider_seek_uses_latest_release_and_exact_current_tab(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app = _app()
+    _disable_real_video_requests(monkeypatch)
+    window = WorkspaceWindow()
+    window.open_project(
+        _video_only_compiled_path(
+            tmp_path / "seek-a.movix",
+            video_duration="1",
+        )
+    )
+    window.open_project(_video_only_compiled_path(tmp_path / "seek-b.movix"))
+    tab_a, tab_b = window.workspace.observe().tabs
+    runtime_a = window._tabs_by_id[tab_a.tab_id]
+    runtime_b = window._tabs_by_id[tab_b.tab_id]
+    preview_a = runtime_a.preview_runtime
+    preview_b = runtime_b.preview_runtime
+    assert preview_a is not None and preview_b is not None
+    window.tab_widget.setCurrentWidget(runtime_a.page)
+    app.processEvents()
+
+    _accept_current_video_frame(runtime_a, label="a-at-zero")
+    paused_generation = preview_a.coordinator.state.generation
+    slider = runtime_a.preview_panel.playhead_slider
+    slider.sliderPressed.emit()
+    slider.setValue(25)
+    slider.sliderMoved.emit(25)
+    preview_a._controller.display_state(preview_a.coordinator.state)
+    assert slider.value() == 25
+    slider.setValue(50)
+    slider.sliderMoved.emit(50)
+    slider.sliderReleased.emit()
+
+    paused_sought = preview_a.coordinator.state
+    assert paused_sought.generation == paused_generation + 1
+    assert paused_sought.position == Time.seconds(2)
+    assert paused_sought.playback_status is PlaybackStatus.PAUSED
+    assert not paused_sought.requested_playing
+
+    preview_a._seek(Time.zero())
+    _accept_current_video_frame(runtime_a, label="a-playing")
+    observation, error = preview_a.invoke_preview(CommandId.PLAYBACK_TOGGLE)
+    assert error is None
+    assert observation.requested_playing
+    playing_generation = preview_a.coordinator.state.generation
+    old_state = preview_a.coordinator.state
+    b_state = preview_b.coordinator.state
+
+    slider.sliderPressed.emit()
+    slider.setValue(25)
+    slider.sliderMoved.emit(25)
+    preview_a._controller.display_state(preview_a.coordinator.state)
+    assert slider.value() == 25
+    slider.setValue(50)
+    slider.sliderMoved.emit(50)
+    slider.sliderReleased.emit()
+
+    playing_sought = preview_a.coordinator.state
+    assert playing_sought.generation == playing_generation + 1
+    assert playing_sought.position == Time.seconds(2)
+    assert playing_sought.requested_playing
+    assert playing_sought.playback_status is PlaybackStatus.PLAYING
+    assert playing_sought.visual_status is VisualStatus.GAP
+
+    stale_frame = AVPreviewFrame(
+        generation=old_state.generation,
+        clip_id="clip-v1-001",
+        presentation_time=old_state.position,
+        label="stale-frame",
+    )
+    stale_error = PlaybackError(
+        generation=old_state.generation,
+        device_epoch=old_state.device_epoch,
+        kind=PlaybackErrorKind.MEDIA,
+        code="stale",
+        message="stale error",
+    )
+    stale_finished = PlaybackWorkerFinished(
+        generation=old_state.generation,
+        device_epoch=old_state.device_epoch,
+        kind=PlaybackWorkerKind.VIDEO,
+    )
+    assert preview_a.coordinator.accept_video_frame(stale_frame) is playing_sought
+    assert preview_a.coordinator.accept_error(stale_error) is playing_sought
+    assert preview_a.coordinator.accept_worker_finished(stale_finished) is playing_sought
+
+    b_slider = runtime_b.preview_panel.playhead_slider
+    b_slider.sliderPressed.emit()
+    b_slider.setValue(25)
+    b_slider.sliderMoved.emit(25)
+    b_slider.sliderReleased.emit()
+    assert preview_b.coordinator.state is b_state
+
+    fresh_error = PlaybackError(
+        generation=playing_sought.generation,
+        device_epoch=playing_sought.device_epoch,
+        kind=PlaybackErrorKind.MEDIA,
+        code="fresh",
+        message="fresh error",
+    )
+    preview_a._controller.display_state(
+        preview_a.coordinator.accept_error(fresh_error)
+    )
+    assert runtime_a.preview_panel.retry_enabled
+    assert not runtime_a.preview_panel.play_enabled
+    assert runtime_a.preview_panel.seek_enabled
+    assert not runtime_b.preview_panel.retry_enabled
+    _dispose(window)
+
+
+def test_trim_commit_refreshes_exact_preview_once_and_undo_restores_once(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app = _app()
+    _disable_real_video_requests(monkeypatch)
+    window = WorkspaceWindow()
+    window.open_project(_video_only_compiled_path(tmp_path / "trim-a.movix"))
+    window.open_project(_video_only_compiled_path(tmp_path / "trim-b.movix"))
+    tab_a, tab_b = window.workspace.observe().tabs
+    runtime_a = window._tabs_by_id[tab_a.tab_id]
+    runtime_b = window._tabs_by_id[tab_b.tab_id]
+    preview_a = runtime_a.preview_runtime
+    preview_b = runtime_b.preview_runtime
+    assert preview_a is not None and preview_b is not None
+    window.tab_widget.setCurrentWidget(runtime_a.page)
+    app.processEvents()
+
+    preview_a._seek(Time.seconds(2))
+    _accept_current_video_frame(runtime_a, label="trimmed-away")
+    initial_generation = preview_a.coordinator.state.generation
+    b_state = preview_b.coordinator.state
+    refresh_calls = []
+    refresh_project = preview_a.refresh_project
+
+    def record_refresh(project, project_path):
+        refresh_calls.append((project, project_path))
+        return refresh_project(project, project_path)
+
+    monkeypatch.setattr(preview_a, "refresh_project", record_refresh)
+    _begin_exact_drag(window, runtime_a, "clip-v1-001")
+    window._apply_intent(
+        runtime_a,
+        TrimClipEndIntent("clip-v1-001", Time.seconds(1)),
+    )
+
+    trimmed = preview_a.coordinator.state
+    assert len(refresh_calls) == 1
+    assert trimmed.generation == initial_generation + 1
+    assert trimmed.position == Time.seconds(2)
+    assert trimmed.playback_status is PlaybackStatus.PAUSED
+    assert trimmed.visual_status is VisualStatus.GAP
+    assert trimmed.frame is None
+    assert _history_cursor(window, runtime_a) == 1
+    assert _history_cursor(window, runtime_b) == 0
+    assert preview_b.coordinator.state is b_state
+    session = window.workspace.get_project_session(
+        tab_id=tab_a.tab_id,
+        session_id=tab_a.session_id,
+    )
+    project = session.observe().project
+    assert project is not None
+    timeline = project.get_timeline(project.sequence.timeline_id)
+    assert timeline.get_item("clip-v1-001").timeline_range.end == Time.seconds(1)
+
+    undo = window.undo_current()
+    assert undo.status is CommandResultStatus.EXECUTED
+    assert _history_cursor(window, runtime_a) == 0
+    assert len(refresh_calls) == 2
+    restored_project = session.observe().project
+    assert restored_project is not None
+    restored_timeline = restored_project.get_timeline(
+        restored_project.sequence.timeline_id
+    )
+    assert (
+        restored_timeline.get_item("clip-v1-001").timeline_range.end
+        == Time.seconds(4)
+    )
+    assert preview_a.coordinator.state.generation == initial_generation + 2
+    assert preview_b.coordinator.state is b_state
+    _dispose(window)
+
+
+def test_move_commit_refreshes_playing_preview_without_cross_tab_change(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app = _app()
+    _disable_real_video_requests(monkeypatch)
+    window = WorkspaceWindow()
+    window.open_project(_video_only_compiled_path(tmp_path / "move-a.movix"))
+    window.open_project(_video_only_compiled_path(tmp_path / "move-b.movix"))
+    tab_a, tab_b = window.workspace.observe().tabs
+    runtime_a = window._tabs_by_id[tab_a.tab_id]
+    runtime_b = window._tabs_by_id[tab_b.tab_id]
+    preview_a = runtime_a.preview_runtime
+    preview_b = runtime_b.preview_runtime
+    assert preview_a is not None and preview_b is not None
+    window.tab_widget.setCurrentWidget(runtime_a.page)
+    app.processEvents()
+
+    _accept_current_video_frame(runtime_a, label="before-move")
+    observation, error = preview_a.invoke_preview(CommandId.PLAYBACK_TOGGLE)
+    assert error is None
+    assert observation.requested_playing
+    initial_generation = preview_a.coordinator.state.generation
+    b_state = preview_b.coordinator.state
+    refresh_calls = []
+    refresh_project = preview_a.refresh_project
+
+    def record_refresh(project, project_path):
+        refresh_calls.append((project, project_path))
+        return refresh_project(project, project_path)
+
+    monkeypatch.setattr(preview_a, "refresh_project", record_refresh)
+    _begin_exact_drag(window, runtime_a, "clip-v1-001")
+    window._apply_intent(
+        runtime_a,
+        MoveClipIntent("clip-v1-001", Time.seconds(1)),
+    )
+
+    refreshed = preview_a.coordinator.state
+    assert len(refresh_calls) == 1
+    assert refreshed.generation == initial_generation + 1
+    assert refreshed.requested_playing
+    assert refreshed.playback_status is PlaybackStatus.PLAYING
+    assert refreshed.visual_status is VisualStatus.GAP
+    assert refreshed.frame is None
+    assert _history_cursor(window, runtime_a) == 1
+    assert _history_cursor(window, runtime_b) == 0
+    assert preview_b.coordinator.state is b_state
+    _dispose(window)
+
+
+def test_visual_drag_switch_to_b_cancels_old_release_and_refreshes_neither_view(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app = _app()
+    window = WorkspaceWindow()
+    window.open_project(_compiled_path(tmp_path / "drag-a.movix"))
+    window.open_project(_compiled_path(tmp_path / "drag-b.movix"))
+    first, second = window.workspace.observe().tabs
+    runtime_a = window._tabs_by_id[first.tab_id]
+    runtime_b = window._tabs_by_id[second.tab_id]
+    window.tab_widget.setCurrentWidget(runtime_a.page)
+    app.processEvents()
+    scene = runtime_a.view.timeline_scene
+    point = scene._clip_items["clip-v1-001"].sceneBoundingRect().center()
+    refreshed = []
+    set_view_model = type(runtime_a.view).set_view_model
+
+    def record(view, view_model):
+        refreshed.append(view)
+        return set_view_model(view, view_model)
+
+    monkeypatch.setattr(type(runtime_a.view), "set_view_model", record)
+    assert scene.handle_mouse_press(point)
+    assert scene.has_active_drag
+    assert runtime_a.drag_binding is not None
+
+    window.tab_widget.setCurrentWidget(runtime_b.page)
+    app.processEvents()
+
+    assert not scene.has_active_drag
+    assert runtime_a.drag_binding is None
+    assert scene.handle_mouse_release(point) is None
+    assert _history_cursor(window, runtime_a) == 0
+    assert _history_cursor(window, runtime_b) == 0
+    assert refreshed == []
+    assert window.workspace.observe().current_tab_id == second.tab_id
+    _dispose(window)
+
+
+@pytest.mark.parametrize(
+    "observed",
+    (
+        (FocusScope.TIMELINE, True, False),
+        (FocusScope.TEXT_INPUT, False, True),
+    ),
+    ids=("modal", "ime"),
+)
+def test_visual_drag_modal_or_ime_observation_cancels_before_release(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    observed,
+) -> None:
+    app = _app()
+    window = WorkspaceWindow()
+    window.open_project(_compiled_path(tmp_path / f"drag-{observed[1]}-{observed[2]}.movix"))
+    runtime = window._current_runtime()
+    scene = runtime.view.timeline_scene
+    point = scene._clip_items["clip-v1-001"].sceneBoundingRect().center()
+    assert scene.handle_mouse_press(point)
+    assert runtime.drag_binding is not None
+    monkeypatch.setattr(window._interaction_observer, "observe", lambda: observed)
+
+    window._publish_qt_interaction()
+
+    assert not scene.has_active_drag
+    assert runtime.drag_binding is None
+    assert scene.handle_mouse_release(point) is None
+    assert _history_cursor(window, runtime) == 0
+    _dispose(window)
+
+
+def test_visual_drag_selection_change_cancels_without_edit_owner_call(
+    tmp_path: Path,
+) -> None:
+    _app()
+    window = WorkspaceWindow()
+    window.open_project(_compiled_path(tmp_path / "drag-selection.movix"))
+    runtime = window._current_runtime()
+    scene = runtime.view.timeline_scene
+    point = scene._clip_items["clip-v1-001"].sceneBoundingRect().center()
+    assert scene.handle_mouse_press(point)
+    assert runtime.drag_binding is not None
+
+    scene.clear_clip_selection()
+
+    assert not scene.has_active_drag
+    assert runtime.drag_binding is None
+    assert scene.handle_mouse_release(point) is None
+    assert _history_cursor(window, runtime) == 0
+    _dispose(window)
+
+
+def test_visual_drag_project_revision_publication_cancels_before_old_release(
+    tmp_path: Path,
+) -> None:
+    _app()
+    window = WorkspaceWindow()
+    window.open_project(_compiled_path(tmp_path / "drag-project-stale.movix"))
+    runtime = window._current_runtime()
+    scene = runtime.view.timeline_scene
+    point = scene._clip_items["clip-v1-001"].sceneBoundingRect().center()
+    assert scene.handle_mouse_press(point)
+    assert runtime.drag_binding is not None
+    session = window.workspace.get_project_session(
+        tab_id=runtime.tab_id,
+        session_id=runtime.session_id,
+    )
+    observation = session.observe()
+    competing = session.editing.execute(
+        ProjectEditRequest(
+            expected=observation.editing.version,
+            operations=(
+                ReplaceProgramSettingsEdit(
+                    ProgramSettings(
+                        FrameRate(25, 1),
+                        ProgramCanvas(1_280, 720, Fraction(1, 1)),
+                    )
+                ),
+            ),
+            name="Competing edit",
+        )
+    )
+    assert competing.status is ProjectEditStatus.COMMITTED
+
+    window._sync_from_workspace()
+
+    assert not scene.has_active_drag
+    assert runtime.drag_binding is None
+    assert scene.handle_mouse_release(point) is None
+    assert _history_cursor(window, runtime) == 1
+    _dispose(window)
+
+
+def test_program_settings_dialog_requires_active_confirmation_and_exact_custom() -> None:
+    _app()
+    from movix.ui.qt._workspace_program_settings import _ProgramSettingsDialog
+
+    dialog = _ProgramSettingsDialog(fixed_edit_rate=FrameRate(30, 1))
+    assert dialog.landscape.isChecked()
+    assert not dialog.canvas_confirmed
+    assert not dialog.create_button.isEnabled()
+    assert dialog.fields.rate_numerator.text() == "30"
+    assert dialog.fields.rate_denominator.text() == "1"
+    assert dialog.fields.rate_numerator.isReadOnly()
+
+    dialog.landscape.click()
+    assert not dialog.canvas_confirmed
+    assert not dialog.create_button.isEnabled()
+    with pytest.raises(ValueError, match="explicitly confirmed"):
+        dialog.program_settings()
+    dialog.confirm()
+    assert dialog.canvas_confirmed
+    assert dialog.create_button.isEnabled()
+    dialog.landscape.click()
+    assert not dialog.canvas_confirmed
+    assert not dialog.create_button.isEnabled()
+    dialog.confirm()
+
+    dialog.portrait.click()
+    assert not dialog.canvas_confirmed
+    assert not dialog.create_button.isEnabled()
+    dialog.confirm()
+    assert dialog.program_settings() == _new_settings(width=1_080, height=1_920)
+
+    dialog.landscape.click()
+    assert not dialog.canvas_confirmed
+    assert not dialog.create_button.isEnabled()
+
+    dialog.custom.click()
+    dialog.fields.width.setText("2048")
+    dialog.fields.height.setText("858")
+    dialog.fields.par_numerator.setText("4")
+    dialog.fields.par_denominator.setText("3")
+    assert not dialog.canvas_confirmed
+    dialog.confirm()
+    assert dialog.canvas_confirmed
+    assert dialog.program_settings() == ProgramSettings(
+        FrameRate(30, 1),
+        ProgramCanvas(2_048, 858, Fraction(4, 3)),
+    )
+    dialog.fields.width.setText("2049")
+    assert not dialog.canvas_confirmed
+    assert not dialog.create_button.isEnabled()
+    dialog.fields.width.setText("2048")
+    assert not dialog.canvas_confirmed
+    assert not dialog.create_button.isEnabled()
+    dialog.confirm()
+    assert dialog.canvas_confirmed
+    assert dialog.create_button.isEnabled()
+    dialog.deleteLater()
+
+
+def test_program_settings_dialog_confirmation_is_isolated_across_consecutive_new_dialogs() -> None:
+    _app()
+    from movix.ui.qt._workspace_program_settings import _ProgramSettingsDialog
+
+    first = _ProgramSettingsDialog(fixed_edit_rate=FrameRate(30, 1))
+    first.landscape.click()
+    first.confirm()
+    assert first.canvas_confirmed
+    assert first.create_button.isEnabled()
+
+    second = _ProgramSettingsDialog(fixed_edit_rate=FrameRate(30, 1))
+    second.portrait.click()
+    assert not second.canvas_confirmed
+    assert not second.create_button.isEnabled()
+
+    third = _ProgramSettingsDialog(fixed_edit_rate=FrameRate(30, 1))
+    third.custom.click()
+    third.fields.width.setText("2048")
+    third.fields.height.setText("858")
+    third.fields.par_numerator.setText("4")
+    third.fields.par_denominator.setText("3")
+    assert not third.canvas_confirmed
+    assert not third.create_button.isEnabled()
+
+    for dialog in (first, second, third):
+        dialog.deleteLater()
+
+
+@pytest.mark.parametrize(
+    ("field_name", "changed", "restored"),
+    (
+        ("width", "2049", "1920"),
+        ("height", "1081", "1080"),
+        ("par_numerator", "2", "1"),
+        ("par_denominator", "2", "1"),
+    ),
+)
+def test_program_settings_dialog_any_canvas_field_change_requires_reconfirmation(
+    field_name: str,
+    changed: str,
+    restored: str,
+) -> None:
+    _app()
+    from movix.ui.qt._workspace_program_settings import _ProgramSettingsDialog
+
+    dialog = _ProgramSettingsDialog(fixed_edit_rate=FrameRate(30, 1))
+    dialog.confirm()
+    assert dialog.canvas_confirmed
+
+    editor = getattr(dialog.fields, field_name)
+    editor.setText(changed)
+    assert not dialog.canvas_confirmed
+    assert not dialog.create_button.isEnabled()
+    editor.setText(restored)
+    assert not dialog.canvas_confirmed
+    assert not dialog.create_button.isEnabled()
+    dialog.confirm()
+    assert dialog.canvas_confirmed
+    assert dialog.create_button.isEnabled()
+    dialog.deleteLater()
+
+
+def test_legacy_program_settings_dialog_shows_rate_only_as_confirmed_suggestion() -> None:
+    _app()
+    from movix.ui.qt._workspace_program_settings import _ProgramSettingsDialog
+
+    suggested = FrameRate(24_000, 1_001)
+    dialog = _ProgramSettingsDialog(
+        suggested_edit_rate=suggested,
+        require_full_confirmation=True,
+    )
+    assert "suggestion" in dialog.suggestion.text().lower()
+    assert dialog.fields.rate_numerator.text() == "24000"
+    assert not dialog.canvas_confirmed
+    dialog.landscape.click()
+    assert not dialog.canvas_confirmed
+    dialog.confirm()
+    assert dialog.program_settings().edit_rate == suggested
+    dialog.deleteLater()
+
+    empty = _ProgramSettingsDialog(require_full_confirmation=True)
+    assert empty.fields.rate_numerator.text() == ""
+    assert empty.fields.rate_denominator.text() == ""
+    empty.landscape.click()
+    empty.confirm()
+    assert not empty.canvas_confirmed
+    assert not empty.create_button.isEnabled()
+    empty.deleteLater()
+
+
+@pytest.mark.parametrize(
+    ("selection", "expected"),
+    (
+        ("landscape", _new_settings()),
+        ("portrait", _new_settings(width=1_080, height=1_920)),
+        (
+            "custom",
+            ProgramSettings(
+                FrameRate(30, 1),
+                ProgramCanvas(2_048, 858, Fraction(4, 3)),
+            ),
+        ),
+    ),
+)
+def test_new_uses_one_router_continuation_and_exact_confirmed_canvas(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    selection: str,
+    expected: ProgramSettings,
+) -> None:
+    _app()
+    from PySide6.QtWidgets import QDialog
+    from movix.ui.qt._workspace_program_settings import _ProgramSettingsDialog
+
+    class _ScriptedDialog(_ProgramSettingsDialog):
+        def exec(self):
+            if selection == "landscape":
+                self.landscape.click()
+            elif selection == "portrait":
+                self.portrait.click()
+            else:
+                self.custom.click()
+                self.fields.width.setText("2048")
+                self.fields.height.setText("858")
+                self.fields.par_numerator.setText("4")
+                self.fields.par_denominator.setText("3")
+            assert not self.canvas_confirmed
+            assert not self.create_button.isEnabled()
+            self.confirm()
+            assert self.canvas_confirmed
+            assert self.create_button.isEnabled()
+            return QDialog.DialogCode.Accepted
+
+    window = WorkspaceWindow()
+    window._program_settings_dialog_factory = _ScriptedDialog
+    calls = []
+    continue_pending = window._command_router.continue_pending
+
+    def record_continue(*, continuation, payload):
+        calls.append((continuation, payload))
+        return continue_pending(continuation=continuation, payload=payload)
+
+    monkeypatch.setattr(window._command_router, "continue_pending", record_continue)
+    result = window.new_project((tmp_path / f"{selection}.movix").resolve())
+    assert result is not None and result.status.value == "committed"
+    assert len(calls) == 1
+    assert calls[0][1].program_settings == expected
+    assert calls[0][1].project_name == selection
+    assert calls[0][1].sequence_name == "Program"
+    assert calls[0][1].timeline_name == "Timeline"
+    assert calls[0][1].expected_workspace_revision == (
+        calls[0][0].origin.captured_workspace_revision
+    )
+    tab = window.workspace.observe().tabs[0]
+    project = window.workspace.get_project_session(
+        tab_id=tab.tab_id,
+        session_id=tab.session_id,
+    ).observe().project
+    assert project.name == selection
+    assert project.sequence.program_settings == expected
+    assert tab.display_name == selection
+    assert window.tab_widget.tabText(0) == selection
+    _dispose(window)
+
+
+def test_consecutive_new_dialogs_never_inherit_canvas_confirmation(
+    tmp_path: Path,
+) -> None:
+    _app()
+    from PySide6.QtWidgets import QDialog
+    from movix.ui.qt._workspace_program_settings import _ProgramSettingsDialog
+
+    steps = iter(("confirmed-landscape", "portrait", "custom"))
+
+    class _ConsecutiveDialog(_ProgramSettingsDialog):
+        def exec(self):
+            step = next(steps)
+            if step == "confirmed-landscape":
+                self.landscape.click()
+                assert not self.canvas_confirmed
+                self.confirm()
+                assert self.create_button.isEnabled()
+                return QDialog.DialogCode.Accepted
+            if step == "portrait":
+                self.portrait.click()
+            else:
+                self.custom.click()
+                self.fields.width.setText("2048")
+                self.fields.height.setText("858")
+                self.fields.par_numerator.setText("4")
+                self.fields.par_denominator.setText("3")
+            assert not self.canvas_confirmed
+            assert not self.create_button.isEnabled()
+            return QDialog.DialogCode.Rejected
+
+    window = WorkspaceWindow()
+    window._program_settings_dialog_factory = _ConsecutiveDialog
+    targets = tuple(
+        (tmp_path / name).resolve()
+        for name in ("first.movix", "second.movix", "third.movix")
+    )
+
+    first = window.new_project(targets[0])
+    assert first is not None and first.status.value == "committed"
+    assert window.new_project(targets[1]) is None
+    assert window.new_project(targets[2]) is None
+
+    assert targets[0].is_file()
+    assert not targets[1].exists()
+    assert not targets[2].exists()
+    assert len(window.workspace.observe().tabs) == 1
+    _dispose(window)
+
+
+@pytest.mark.parametrize("mode", ("unconfirmed", "invalid"))
+def test_new_rejects_invalid_or_unconfirmed_dialog_without_product_side_effects(
+    tmp_path: Path,
+    mode: str,
+) -> None:
+    _app()
+    from PySide6.QtWidgets import QDialog
+    from movix.app import CommandResultStatus
+    from movix.ui.qt._workspace_program_settings import _ProgramSettingsDialog
+
+    class _UnconfirmedDialog(_ProgramSettingsDialog):
+        def exec(self):
+            if mode == "unconfirmed":
+                self.portrait.click()
+            else:
+                self.custom.click()
+                self.fields.width.setText("not-an-integer")
+                self.confirm()
+            assert not self.canvas_confirmed
+            return QDialog.DialogCode.Accepted
+
+    window = WorkspaceWindow()
+    window._program_settings_dialog_factory = _UnconfirmedDialog
+    target = (tmp_path / f"{mode}.movix").resolve()
+
+    with pytest.raises(ValueError, match="explicitly confirmed"):
+        window.new_project(target)
+
+    assert not target.exists()
+    assert window.workspace.observe().tabs == ()
+    assert window._last_lifecycle_result.status is CommandResultStatus.DIALOG_CANCELLED
+    _dispose(window)
+
+
+def test_new_rejects_untrimmed_target_stem_before_dialog_or_publication(
+    tmp_path: Path,
+) -> None:
+    _app()
+    from movix.app import CommandResultStatus
+
+    window = WorkspaceWindow()
+    target = (tmp_path / " untrimmed.movix").resolve()
+
+    with pytest.raises(ValueError, match="stem must be non-empty and trimmed"):
+        window.new_project(target)
+
+    assert not target.exists()
+    assert window.workspace.observe().tabs == ()
+    assert window._last_lifecycle_result.status is CommandResultStatus.DIALOG_CANCELLED
+    _dispose(window)
+
+
+def test_new_overwrite_rejection_consumes_dialog_without_file_or_tab(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _app()
+    window = WorkspaceWindow()
+    target = (tmp_path / "existing.movix").resolve()
+    original = b"existing project bytes"
+    target.write_bytes(original)
+    observed = []
+    monkeypatch.setattr(
+        window,
+        "_confirm_exact_overwrite",
+        lambda path: observed.append(path) or False,
+    )
+    result = window.new_project(target)
+    assert result is None
+    assert observed == [target]
+    assert target.read_bytes() == original
+    assert window.workspace.observe().tabs == ()
+    assert window._last_lifecycle_result.status is CommandResultStatus.DIALOG_CANCELLED
+    _dispose(window)
+
+
+def test_new_path_and_canvas_cancel_publish_nothing(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _app()
+    from PySide6.QtWidgets import QDialog
+    from movix.ui.qt._workspace_program_settings import _ProgramSettingsDialog
+
+    path_window = WorkspaceWindow()
+    monkeypatch.setattr(path_window, "_choose_new_path", lambda: None)
+    assert path_window.new_project() is None
+    assert path_window.workspace.observe().tabs == ()
+    assert path_window._last_lifecycle_result.status is CommandResultStatus.DIALOG_CANCELLED
+    _dispose(path_window)
+
+    class _CancelledCanvasDialog(_ProgramSettingsDialog):
+        def exec(self):
+            return QDialog.DialogCode.Rejected
+
+    canvas_window = WorkspaceWindow()
+    canvas_window._program_settings_dialog_factory = _CancelledCanvasDialog
+    target = (tmp_path / "canvas-cancel.movix").resolve()
+    assert canvas_window.new_project(target) is None
+    assert not target.exists()
+    assert canvas_window.workspace.observe().tabs == ()
+    assert canvas_window._last_lifecycle_result.status is CommandResultStatus.DIALOG_CANCELLED
+    _dispose(canvas_window)
+
+
+def test_new_exact_overwrite_acceptance_reaches_one_positive_resume(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _app()
+    window = WorkspaceWindow()
+    target = (tmp_path / "replace.movix").resolve()
+    target.write_bytes(b"old bytes")
+    confirmed = []
+    monkeypatch.setattr(
+        window,
+        "_confirm_exact_overwrite",
+        lambda path: confirmed.append(path) or True,
+    )
+    payloads = []
+    resume = window._command_router.continue_pending
+
+    def capture(*, continuation, payload):
+        payloads.append(payload)
+        return resume(continuation=continuation, payload=payload)
+
+    monkeypatch.setattr(window._command_router, "continue_pending", capture)
+    result = window.new_project(target)
+    assert result is not None and result.status.value == "committed"
+    assert confirmed == [target]
+    assert len(payloads) == 1
+    assert payloads[0].replace_existing is True
+    assert payloads[0].program_settings == _new_settings()
+    assert target.read_bytes() != b"old bytes"
+    assert len(window.workspace.observe().tabs) == 1
+    _dispose(window)
+
+
+def test_legacy_canvas_cancel_has_no_migration_publication(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import json
+    from PySide6.QtWidgets import QDialog
+    from movix.ui.qt import product_shell
+    from movix.ui.qt._workspace_program_settings import _ProgramSettingsDialog
+
+    _app()
+    source_bytes = json.dumps(
+        {
+            "schema": "movix.project.v0.2",
+            "id": "legacy-canvas-cancel",
+            "name": "Legacy",
+            "assets": [],
+            "timelines": [],
+            "main_timeline_id": None,
+            "metadata": {},
+        }
+    ).encode("utf-8")
+    source = (tmp_path / "legacy-canvas-cancel.movix").resolve()
+    source.write_bytes(source_bytes)
+
+    class _CancelledLegacyDialog(_ProgramSettingsDialog):
+        def exec(self):
+            assert self.fields.rate_numerator.text() == ""
+            assert self.fields.rate_denominator.text() == ""
+            return QDialog.DialogCode.Rejected
+
+    monkeypatch.setattr(product_shell, "_ProgramSettingsDialog", _CancelledLegacyDialog)
+    monkeypatch.setattr(
+        product_shell.QInputDialog,
+        "getText",
+        lambda *_args, **_kwargs: ("Program", True),
+    )
+    window = WorkspaceWindow()
+    result = window.open_project(source)
+    assert result is None
+    assert window._last_lifecycle_result.status is CommandResultStatus.DIALOG_CANCELLED
+    assert window.workspace.observe().tabs == ()
+    assert source.read_bytes() == source_bytes
+    _dispose(window)
+
+
+def test_program_settings_panel_raw_validation_apply_noop_and_projection(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app = _app()
+    window = WorkspaceWindow()
+    _new_project(window, tmp_path / "panel.movix")
+    runtime = window._current_runtime()
+    panel = runtime.program_settings_panel
+    calls = []
+    dispatch = window._command_router.dispatch
+
+    def record(invocation):
+        calls.append(invocation)
+        return dispatch(invocation)
+
+    monkeypatch.setattr(window._command_router, "dispatch", record)
+    panel.fields.width.setText("12.5")
+    assert window._apply_program_settings(runtime, panel) is None
+    assert calls == []
+    assert "positive decimal integer" in panel.feedback.text()
+
+    panel.fields.width.setText("1280")
+    result = window._apply_program_settings(runtime, panel)
+    assert result.status is CommandResultStatus.EXECUTED
+    assert result.project_edit_result.status is ProjectEditStatus.COMMITTED
+    assert calls[-1].command_id is CommandId.EDIT_APPLY_PROGRAM_SETTINGS
+    assert calls[-1].payload == _new_settings(width=1_280)
+    assert panel.fields.width.text() == "1280"
+    cursor = _history_cursor(window, runtime)
+
+    no_op = window._apply_program_settings(runtime, panel)
+    assert no_op.project_edit_result.status is ProjectEditStatus.NO_OP
+    assert _history_cursor(window, runtime) == cursor
+    assert "unchanged" in panel.feedback.text().lower()
+    app.processEvents()
+    _dispose(window)
+
+
+def test_program_settings_text_focus_is_local_but_ime_and_modal_block_apply(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app = _app()
+    window = WorkspaceWindow()
+    _new_project(window, tmp_path / "program-focus.movix")
+    panel = window._current_runtime().program_settings_panel
+    window.show()
+    panel.fields.width.setFocus(Qt.FocusReason.OtherFocusReason)
+    app.processEvents()
+    window._publish_qt_interaction()
+    assert (
+        window._command_router.snapshot()
+        .state_for(CommandId.EDIT_APPLY_PROGRAM_SETTINGS)
+        .enabled
+    )
+
+    monkeypatch.setattr(
+        window._interaction_observer,
+        "observe",
+        lambda: (FocusScope.TEXT_INPUT, False, True),
+    )
+    window._publish_qt_interaction()
+    assert (
+        window._command_router.snapshot()
+        .state_for(CommandId.EDIT_APPLY_PROGRAM_SETTINGS)
+        .reason_code.value
+        == "ime_composing"
+    )
+    monkeypatch.setattr(
+        window._interaction_observer,
+        "observe",
+        lambda: (FocusScope.TEXT_INPUT, True, False),
+    )
+    window._publish_qt_interaction()
+    assert (
+        window._command_router.snapshot()
+        .state_for(CommandId.EDIT_APPLY_PROGRAM_SETTINGS)
+        .reason_code.value
+        == "modal_active"
+    )
+    _dispose(window)
+
+
+def test_program_settings_panel_ab_drafts_revision_and_close_are_isolated(
+    tmp_path: Path,
+) -> None:
+    app = _app()
+    window = WorkspaceWindow()
+    _new_project(window, tmp_path / "a.movix")
+    a = window._current_runtime()
+    a.program_settings_panel.fields.width.setText("1111")
+    _new_project(window, tmp_path / "b.movix")
+    b = window._current_runtime()
+    b.program_settings_panel.fields.width.setText("2222")
+    assert a.program_settings_panel.fields.width.text() == "1111"
+    assert b.program_settings_panel.fields.width.text() == "2222"
+
+    window.tab_widget.setCurrentWidget(a.page)
+    app.processEvents()
+    assert a.program_settings_panel.fields.width.text() == "1111"
+    session = window.workspace.get_project_session(
+        tab_id=a.tab_id,
+        session_id=a.session_id,
+    )
+    observed = session.observe()
+    changed = session.editing.execute(
+        ProjectEditRequest(
+            expected=observed.editing.version,
+            operations=(ReplaceProgramSettingsEdit(_new_settings(width=1_333)),),
+            name="Competing Program Settings",
+        )
+    )
+    assert changed.status is ProjectEditStatus.COMMITTED
+    window._sync_from_workspace()
+    assert a.program_settings_panel.fields.width.text() == "1333"
+
+    saved = window.save_current()
+    assert saved is not None and saved.status.value == "committed"
+    snapshot = window._command_router.snapshot()
+    late_result = window._command_router.dispatch(
+        WorkspaceCommandInvocation(
+            "late-program-settings-result",
+            CommandId.EDIT_APPLY_PROGRAM_SETTINGS,
+            snapshot.workspace_revision,
+            target=snapshot.current_target,
+            payload=_new_settings(width=1_333),
+        )
+    )
+    assert late_result.project_edit_result.status is ProjectEditStatus.NO_OP
+    assert window.close_current()
+    app.processEvents()
+    assert a.tab_id not in window._tabs_by_id
+    assert window._current_runtime() is b
+    assert b.program_settings_panel.fields.width.text() == "2222"
+    window._accept_program_settings_result(
+        a,
+        a.program_settings_panel,
+        late_result,
+    )
+    _dispose(window)
+
+
+def test_program_settings_rejected_keeps_exact_raw_draft(tmp_path: Path) -> None:
+    _app()
+    window = WorkspaceWindow()
+    window.open_project(_compiled_path(tmp_path / "program-rejected.movix"))
+    runtime = window._current_runtime()
+    panel = runtime.program_settings_panel
+    panel.fields.rate_numerator.setText("30000")
+    panel.fields.rate_denominator.setText("1001")
+    result = window._apply_program_settings(runtime, panel)
+    assert result.status is CommandResultStatus.EXECUTED
+    assert result.project_edit_result.status is ProjectEditStatus.REJECTED
+    assert panel.fields.rate_numerator.text() == "30000"
+    assert panel.fields.rate_denominator.text() == "1001"
+    assert panel.feedback.text()
+    _dispose(window)
+
+
+def test_program_settings_apply_undo_redo_save_close_reopen_round_trip(
+    tmp_path: Path,
+) -> None:
+    app = _app()
+    path = (tmp_path / "program-round-trip.movix").resolve()
+    window = WorkspaceWindow()
+    _new_project(window, path)
+    runtime = window._current_runtime()
+    panel = runtime.program_settings_panel
+    panel.fields.width.setText("2048")
+    panel.fields.height.setText("858")
+    panel.fields.par_numerator.setText("4")
+    panel.fields.par_denominator.setText("3")
+    panel.fields.rate_numerator.setText("24")
+    panel.fields.rate_denominator.setText("1")
+    expected = ProgramSettings(
+        FrameRate(24, 1),
+        ProgramCanvas(2_048, 858, Fraction(4, 3)),
+    )
+    applied = window._apply_program_settings(runtime, panel)
+    assert applied.project_edit_result.status is ProjectEditStatus.COMMITTED
+    undone = window.undo_current()
+    assert undone.project_edit_result.status is ProjectEditStatus.COMMITTED
+    assert panel.parse() == _new_settings()
+    redone = window.redo_current()
+    assert redone.project_edit_result.status is ProjectEditStatus.COMMITTED
+    assert panel.parse() == expected
+    saved = window.save_current()
+    assert saved is not None and saved.status.value == "committed"
+    assert window.close_current()
+    assert window.workspace.observe().tabs == ()
+    _dispose(window)
+
+    reopened = WorkspaceWindow()
+    opened = reopened.open_project(path)
+    assert opened is not None and opened.status.value == "committed"
+    tab = reopened.workspace.observe().tabs[0]
+    observation = reopened.workspace.get_project_session(
+        tab_id=tab.tab_id,
+        session_id=tab.session_id,
+    ).observe()
+    assert observation.project.sequence.program_settings == expected
+    assert observation.state.project_revision == 0
+    assert not observation.state.is_dirty
+    assert observation.editing.history.cursor == 0
+    assert observation.editing.history.entry_count == 0
+    app.processEvents()
+    _dispose(reopened)

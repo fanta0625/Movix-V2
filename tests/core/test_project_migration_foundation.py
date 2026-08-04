@@ -8,7 +8,7 @@ from movix.core import (
     AudioStream,
     ContainerStreamBinding,
     FrameRate,
-    Project,
+    Project as NativeProject,
     StreamKind,
     Time,
     TimeRange,
@@ -16,6 +16,7 @@ from movix.core import (
     VideoDisplayTransform,
     VideoStream,
 )
+from movix.core.models import Project
 from movix.core._project_migration import (
     ProjectMigrationError,
     ProjectMigrationErrorCode,
@@ -25,7 +26,6 @@ from movix.core._project_migration import (
     migrate_legacy_project,
 )
 from movix.core._sequence_program import ProgramCanvas, ProgramSettings
-from movix.core._target_project import _TargetProject
 
 
 def make_settings(rate: FrameRate = FrameRate(25, 1)) -> ProgramSettings:
@@ -295,16 +295,15 @@ def test_migration_intent_has_closed_typed_value_rules() -> None:
         )
 
 
-def test_reader_requires_migration_only_for_legacy_inputs() -> None:
+def test_public_reader_is_strict_and_legacy_uses_explicit_migration() -> None:
     legacy = make_rich_legacy_project().to_dict()
     with pytest.raises(ProjectMigrationError) as required:
-        _TargetProject.from_dict(legacy)
+        NativeProject.from_dict(legacy)
     assert required.value.code == ProjectMigrationErrorCode.PARAMETERS_REQUIRED
 
     target = migrate_legacy_project(legacy, intent=make_intent()).project
-    with pytest.raises(ProjectMigrationError) as invalid:
-        _TargetProject.from_dict(target.to_dict(), legacy_migration=make_intent())
-    assert invalid.value.code == ProjectMigrationErrorCode.PARAMETER_INVALID
+    with pytest.raises(TypeError):
+        NativeProject.from_dict(target.to_dict(), legacy_migration=make_intent())
 
 
 def test_migration_error_details_are_defensive() -> None:
@@ -339,12 +338,17 @@ def test_legacy_load_never_changes_source_bytes(
     path = tmp_path / "legacy.movix.json"
     path.write_bytes(source)
 
+    with pytest.raises(ProjectMigrationError) as required:
+        NativeProject.load_json(path)
+    assert required.value.code is ProjectMigrationErrorCode.PARAMETERS_REQUIRED
     if multiple:
-        with pytest.raises(ProjectMigrationError):
-            _TargetProject.load_json(path, legacy_migration=make_intent())
-    else:
-        assert (
-            _TargetProject.load_json(path, legacy_migration=make_intent()).id
-            == legacy.id
+        with pytest.raises(ProjectMigrationError) as unsupported:
+            migrate_legacy_project(legacy.to_dict(), intent=make_intent())
+        assert unsupported.value.code is (
+            ProjectMigrationErrorCode.TIMELINE_COUNT_UNSUPPORTED
         )
+    else:
+        assert migrate_legacy_project(
+            legacy.to_dict(), intent=make_intent()
+        ).project.id == legacy.id
     assert path.read_bytes() == source

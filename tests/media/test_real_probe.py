@@ -27,6 +27,8 @@ from movix.media import (
     select_bound_stream,
 )
 
+from tests.core.support import make_empty_project
+
 
 PYAV_AVAILABLE = importlib.util.find_spec("av") is not None
 pytestmark = pytest.mark.skipif(
@@ -72,7 +74,9 @@ def test_real_offset_import_preserves_continuous_audio_logic_time() -> None:
         MEDIA_ROOT / "av_cfr_offset.mp4",
         cadence_probe_mode=CadenceProbeMode.FULL_SCAN,
     )
-    project = Project.create(name="Exact A/V", project_id="project-1")
+    project = make_empty_project(
+        name="Exact A/V", project_id="project-1", edit_rate=rate
+    )
     asset = import_probed_asset(
         project,
         probe,
@@ -80,11 +84,7 @@ def test_real_offset_import_preserves_continuous_audio_logic_time() -> None:
         name="Offset A/V",
         uri="media/av_cfr_offset.mp4",
     )
-    timeline = project.create_timeline(
-        timeline_id="timeline-1",
-        name="Main",
-        edit_rate=rate,
-    )
+    timeline = project.timeline
     editor = project.edit_timeline(timeline.id)
     video_track = editor.add_track(
         track_id="v1", name="V1", kind=TrackKind.VIDEO
@@ -117,7 +117,7 @@ def test_real_offset_import_preserves_continuous_audio_logic_time() -> None:
 
 def test_real_multistream_probe_and_import_keep_every_global_index() -> None:
     probe = probe_local_media(MEDIA_ROOT / "av_multistream.mp4")
-    project = Project.create(name="Multi", project_id="project-1")
+    project = make_empty_project(name="Multi", project_id="project-1")
 
     asset = import_probed_asset(
         project,
@@ -147,7 +147,7 @@ def test_real_multistream_probe_and_import_keep_every_global_index() -> None:
 
 def test_real_video_only_is_a_valid_bound_asset() -> None:
     probe = probe_local_media(MEDIA_ROOT / "video_only.mp4")
-    project = Project.create(name="Silent", project_id="project-1")
+    project = make_empty_project(name="Silent", project_id="project-1")
 
     asset = import_probed_asset(
         project,
@@ -216,7 +216,7 @@ def test_probe_reports_stable_local_path_errors(
 def test_invalid_media_open_failure_is_structured(tmp_path: Path) -> None:
     invalid = tmp_path / "invalid.mp4"
     invalid.write_text("not media", encoding="utf-8")
-    project = Project.create(name="Atomic", project_id="project-1")
+    project = make_empty_project(name="Atomic", project_id="project-1")
     before = project.to_dict()
 
     with pytest.raises(MediaError) as raised:

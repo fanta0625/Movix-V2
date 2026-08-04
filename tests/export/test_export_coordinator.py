@@ -33,7 +33,10 @@ from movix.export import (
     SourceRevisionContext,
 )
 from movix.ui import MoveClipIntent
+from movix.editing import ProjectEditStatus
 
+from tests.app.test_project_session_foundation import stage_session
+from tests.core.support import make_empty_project
 from tests.export.backend_support import MEDIA_ROOT, make_backend_project
 from tests.export.support import make_export_scenario
 
@@ -199,10 +202,6 @@ def test_stale_progress_error_and_finished_events_are_discarded() -> None:
 
 def test_structured_backend_error_is_retryable_without_project_mutation() -> None:
     scenario = make_export_scenario()
-    editing = TimelineEditCoordinator(
-        project=scenario.project,
-        timeline_id=scenario.timeline_id,
-    )
     before = scenario.project.to_dict()
     coordinator, backend = _coordinator(
         project=scenario.project,
@@ -232,15 +231,14 @@ def test_structured_backend_error_is_retryable_without_project_mutation() -> Non
     assert failed.error.phase == "preflight"
     assert failed.error.retryable
     assert scenario.project.to_dict() == before
-    assert not editing.is_dirty
     coordinator.close()
 
 
 def test_edit_undo_redo_during_export_do_not_change_started_plan() -> None:
     scenario = make_export_scenario()
+    _, session = stage_session(project=scenario.project, suffix="export")
     editing = TimelineEditCoordinator(
-        project=scenario.project,
-        timeline_id=scenario.timeline_id,
+        project_session=session,
     )
     coordinator, backend = _coordinator(
         project=scenario.project,
@@ -258,17 +256,22 @@ def test_edit_undo_redo_during_export_do_not_change_started_plan() -> None:
     moved = editing.apply_move_intent(
         MoveClipIntent("video-left", Time.seconds(1))
     )
-    undone = editing.undo()
-    redone = editing.redo()
+    undone = session.undo_editing(expected=session.observe().editing.version)
+    redone = session.redo_editing(expected=session.observe().editing.version)
 
-    assert moved.accepted and undone.accepted and redone.accepted
-    assert editing.is_dirty
+    assert all(
+        result.status is ProjectEditStatus.COMMITTED
+        for result in (moved, undone, redone)
+    )
+    assert session.observe().state.is_dirty
     assert started_plan.timeline_duration == started_duration == Time.seconds(2)
     assert backend.requests[0].plan is started_plan
-    assert scenario.project.get_timeline(scenario.timeline_id).duration == Time.seconds(3)
+    observed = session.observe().project
+    assert observed is not None
+    assert observed.timeline.duration == Time.seconds(3)
     backend.complete(job_id)
     assert coordinator.wait_for_terminal(timeout=2).status is ExportStatus.COMPLETED
-    assert editing.is_dirty
+    assert session.observe().state.is_dirty
     coordinator.close()
 
 
@@ -435,7 +438,11 @@ def _coordinator(
 
 
 def _long_project() -> tuple[Project, str]:
-    project = Project.create(name="Long", project_id="long-project")
+    project = make_empty_project(
+        name="Long",
+        project_id="long-project",
+        edit_rate=FrameRate(25),
+    )
     asset = project.add_asset(
         asset_id="asset-long",
         name="Long source",
@@ -449,12 +456,7 @@ def _long_project() -> tuple[Project, str]:
             ),
         ),
     )
-    timeline = project.create_timeline(
-        timeline_id="timeline-long",
-        name="Long",
-        edit_rate=FrameRate(25),
-    )
-    project.set_main_timeline(timeline.id)
+    timeline = project.timeline
     track = project.edit_timeline(timeline.id).add_track(
         track_id="v1",
         name="V1",

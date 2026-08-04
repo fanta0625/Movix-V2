@@ -79,6 +79,7 @@ class TimelineViewModel:
         cls,
         timeline: Timeline,
         *,
+        edit_rate: FrameRate,
         pixels_per_second: int = 100,
         track_height: int = 64,
         track_gap: int = 4,
@@ -87,6 +88,8 @@ class TimelineViewModel:
     ) -> TimelineViewModel:
         if not isinstance(timeline, Timeline):
             raise TypeError("timeline must be a Timeline")
+        if not isinstance(edit_rate, FrameRate):
+            raise TypeError("edit_rate must be a FrameRate")
         resolved_pixels_per_second = _positive_int(
             pixels_per_second, "pixels_per_second"
         )
@@ -153,7 +156,7 @@ class TimelineViewModel:
         return cls(
             timeline_id=timeline.id,
             timeline_name=timeline.name,
-            edit_rate=timeline.edit_rate,
+            edit_rate=edit_rate,
             duration=duration,
             tracks=tuple(tracks),
             clips=tuple(clips),

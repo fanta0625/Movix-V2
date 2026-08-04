@@ -11,6 +11,7 @@ from movix.core import (
     CoreError,
     EntityId,
     ErrorCode,
+    FrameRate,
     MediaClip,
     Project,
     ResolvedVideoContent,
@@ -102,7 +103,9 @@ def resolve_preview_audio_at(
             timeline_duration=timeline.duration,
         )
 
-    video_time = _floor_to_edit_rate(at, timeline)
+    video_time = _floor_to_edit_rate(
+        at, project.sequence.program_settings.edit_rate
+    )
     video_resolution = resolve_video_at(project, timeline.id, video_time)
 
     if isinstance(video_resolution, ResolvedVideoGap):
@@ -237,13 +240,13 @@ def has_future_linked_preview_audio(
     return False
 
 
-def _floor_to_edit_rate(at: Time, timeline: Timeline) -> Time:
+def _floor_to_edit_rate(at: Time, edit_rate: FrameRate) -> Time:
     frame_position = at.to_fraction() * Fraction(
-        timeline.edit_rate.numerator,
-        timeline.edit_rate.denominator,
+        edit_rate.numerator,
+        edit_rate.denominator,
     )
     frame_count = frame_position.numerator // frame_position.denominator
-    return Time.frames(frame_count, timeline.edit_rate)
+    return Time.frames(frame_count, edit_rate)
 
 
 def _next_visual_boundary(

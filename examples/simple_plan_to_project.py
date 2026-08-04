@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+from fractions import Fraction
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -10,9 +11,9 @@ if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
 from movix.compiler import SIMPLE_PLAN_SCHEMA, compile_simple_plan
-from movix.core import Project
+from movix.core import FrameRate, ProgramCanvas, ProgramSettings, Project
 
-DEFAULT_OUTPUT = ROOT / "examples" / "out" / "demo.movix.json"
+DEFAULT_OUTPUT = ROOT / "examples" / "out" / "demo.movix"
 
 
 def build_demo_plan() -> dict[str, object]:
@@ -148,7 +149,15 @@ def main() -> int:
     args = parse_args()
     output_path = args.output.resolve()
 
-    project = compile_simple_plan(build_demo_plan())
+    project = compile_simple_plan(
+        build_demo_plan(),
+        sequence_id="sequence-main",
+        sequence_name="Program",
+        program_settings=ProgramSettings(
+            FrameRate(25, 1),
+            ProgramCanvas(1_920, 1_080, Fraction(1, 1)),
+        ),
+    )
     project.validate()
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -159,7 +168,7 @@ def main() -> int:
     if loaded.to_dict() != project.to_dict():
         raise RuntimeError("Loaded project does not match the compiled project")
 
-    timeline = loaded.get_timeline(loaded.main_timeline_id or "")
+    timeline = loaded.timeline
     item_count = sum(len(track.items) for track in timeline.tracks)
     print(f"compiled project: {loaded.id}")
     print(f"main timeline: {timeline.id}")

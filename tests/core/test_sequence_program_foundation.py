@@ -335,16 +335,16 @@ def test_target_model_reports_explicit_graph_owner_conflict() -> None:
     assert raised.value.details["conflicting_sequence_id"] == "sequence-2"
 
 
-def test_foundation_does_not_change_the_core_package_surface() -> None:
-    assert len(core.__all__) == 40
+def test_cutover_exposes_only_the_accepted_sequence_program_surface() -> None:
+    assert len(core.__all__) == 54
     assert len(core.__all__) == len(set(core.__all__))
     for name in (
         "LegacyV02SequenceProgramCandidate",
-        "ProgramCanvas",
-        "ProgramSettings",
-        "Sequence",
         "SequenceProgramModel",
         "materialize_legacy_v02_sequence_program_candidate",
     ):
         assert name not in core.__all__
         assert not hasattr(core, name)
+    for name in ("ProgramCanvas", "ProgramSettings", "Sequence"):
+        assert name in core.__all__
+        assert hasattr(core, name)

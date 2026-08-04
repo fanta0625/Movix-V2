@@ -64,7 +64,7 @@ Product文档只定义用户目标、优先级、决定和可观察验收，不�
 | 文档 | 用途 |
 | --- | --- |
 | [PYTHON_PACKAGE_API_MAPS.md](PYTHON_PACKAGE_API_MAPS.md) | 所有带`__all__`的Python包当前公共名称、owner module、能力族及Contract/测试入口 |
-| [APP_PYTHON_API_V0_1.md](app/APP_PYTHON_API_V0_1.md) | `movix.app` 105项当前公共API的细分能力地图 |
+| [APP_PYTHON_API_V0_1.md](app/APP_PYTHON_API_V0_1.md) | `movix.app` 132项当前公共API的细分能力地图 |
 
 API地图不是计划API清单、runtime manifest或数据结构大全。计划名称和私有foundation只留在对应Design/Contract；公共导入测试直接验证代码`__all__`，不解析Markdown。
 
@@ -76,17 +76,17 @@ API地图不是计划API清单、runtime manifest或数据结构大全。计划�
 | [TIMELINE_CORE_PYTHON_API_V0_2.md](core/TIMELINE_CORE_PYTHON_API_V0_2.md) | 修改当前Core Python API、编辑器或媒体解析入口 |
 | [TIMELINE_CORE_V0_1.md](core/TIMELINE_CORE_V0_1.md) | 回顾v0.2未替代的基础领域语义 |
 | [TIMELINE_CORE_PYTHON_API_V0_1.md](core/TIMELINE_CORE_PYTHON_API_V0_1.md) | 回顾v0.2未替代的基础Python API |
-| [SEQUENCE_PROGRAM_MODEL_V0_1.md](core/SEQUENCE_PROGRAM_MODEL_V0_1.md) | 审核目标Sequence/ProgramSettings/graph owner与M1–M3私有foundation |
-| [PROJECT_JSON_V0_3.md](formats/PROJECT_JSON_V0_3.md) | 已接受的严格单graph Project、ProgramSettings、v0.3迁移与snapshot Contract；尚未实现或公开 |
-| [PROJECT_JSON_V0_2.md](formats/PROJECT_JSON_V0_2.md) | 修改当前writer、v0.1/v0.2 reader、保存/加载或迁移 |
-| [PROJECT_JSON_V0_1.md](formats/PROJECT_JSON_V0_1.md) | 回顾legacy v0.1输入格式 |
+| [SEQUENCE_PROGRAM_MODEL_V0_1.md](core/SEQUENCE_PROGRAM_MODEL_V0_1.md) | 修改当前单Sequence/单graph、ProgramSettings、无rate Timeline及Core Project模型 |
+| [PROJECT_JSON_V0_3.md](formats/PROJECT_JSON_V0_3.md) | 修改当前`movix.project.v0.3` schema/writer、严格单graph格式、semantic snapshot或显式legacy migration |
+| [PROJECT_JSON_V0_2.md](formats/PROJECT_JSON_V0_2.md) | 回顾legacy v0.2输入与历史格式；不是当前writer Contract |
+| [PROJECT_JSON_V0_1.md](formats/PROJECT_JSON_V0_1.md) | 回顾legacy v0.1输入与历史格式；不是当前writer Contract |
 | [SIMPLE_PLAN_JSON_V0_1.md](formats/SIMPLE_PLAN_JSON_V0_1.md) | 修改Simple Plan或Compiler |
 
 ### 3.3 Editing、Media与Export
 
 | 文档 | 什么时候读 |
 | --- | --- |
-| [PROJECT_UNIFIED_HISTORY_V0_1.md](editing/PROJECT_UNIFIED_HISTORY_V0_1.md) | 审核目标Project统一history、原生Project editing API、cutover与删除边界；当前后继实现未授权 |
+| [PROJECT_UNIFIED_HISTORY_V0_1.md](editing/PROJECT_UNIFIED_HISTORY_V0_1.md) | 修改当前18项公共editing API、Project统一history或`ProjectSession`唯一commit/history边界 |
 | [MEDIA_PROBE_IMPORT_V0_1.md](media/MEDIA_PROBE_IMPORT_V0_1.md) | 修改probe/import、cadence、display、binding或Asset原子导入 |
 | [AUDIO_PLAYBACK_RESOLUTION_V0_1.md](media/AUDIO_PLAYBACK_RESOLUTION_V0_1.md) | 修改preview audio节目解析、sample grid、PTS或resampler phase |
 | [EXPORT_PLAN_V0_1.md](export/EXPORT_PLAN_V0_1.md) | 修改ExportPlan、preset、segment、CFR/audio grid或source revision纯契约 |
@@ -97,10 +97,10 @@ API地图不是计划API清单、runtime manifest或数据结构大全。计划�
 
 | 文档 | 什么时候读 |
 | --- | --- |
-| [DOCUMENT_LIFECYCLE_V0_1.md](app/DOCUMENT_LIFECYCLE_V0_1.md) | 修改当前DocumentSession、Project storage/snapshot、dirty、Save/Open/Close/Exit、command-state或app composition foundation |
-| [COMMAND_ROUTING_V0_1.md](app/COMMAND_ROUTING_V0_1.md) | 修改Command Router、payload/result、fresh gate、dialog、continuation或command owner边界 |
+| [DOCUMENT_LIFECYCLE_V0_1.md](app/DOCUMENT_LIFECYCLE_V0_1.md) | 历史/被替代：回顾旧单`DocumentSession` lifecycle、storage与command foundation；不是当前session/lifecycle authority |
+| [COMMAND_ROUTING_V0_1.md](app/COMMAND_ROUTING_V0_1.md) | 历史/被替代：回顾旧Command Router路线；不是当前Router或command owner authority |
 | [AV_PREVIEW_COORDINATION_V0_1.md](app/AV_PREVIEW_COORDINATION_V0_1.md) | 修改A/V transport、clock/device/decoder ports、buffer/sync、EOS、error或preview close |
-| [WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md](app/WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md) | 审核目标Workspace/tab/session/runtime identity、lifecycle、path registry与command delegation；尚未实现 |
+| [WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md](app/WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md) | 修改当前Workspace、每标签`ProjectSession`、runtime identity、lifecycle、path registry或`WorkspaceCommandRouter` delegation |
 
 ## 4. 数据结构与状态模型导航
 
@@ -109,15 +109,15 @@ API地图不是计划API清单、runtime manifest或数据结构大全。计划�
 | 数据/状态族 | Owner与详细Contract |
 | --- | --- |
 | `Project`, `Timeline`, `Track`, `Clip`, `Stream`, link, `Time` | `movix.core`；Core v0.1/v0.2领域与Python API Contract |
-| `Sequence`, `ProgramSettings`, graph ownership | 目标Core model；Sequence / Program Model与Sequence Architecture |
-| Project JSON schema与migration | 当前实现由`movix.core._project_json`与Project JSON v0.2/v0.1 Contract拥有；目标v0.3与legacy显式迁移见Project JSON v0.3 Contract |
-| 当前Timeline command/history/session | `movix.editing`；v0.6/v0.7/v0.9阶段记录与editing测试 |
-| 目标Project transaction/history/edit façade | `movix.editing` + per-tab `ProjectSession`；Project-level Unified History |
+| `Sequence`, `ProgramSettings`, graph ownership | 当前`movix.core`；Sequence / Program Model与Sequence Architecture |
+| Project JSON schema、writer与migration | 当前`movix.core`及Project JSON v0.3 Contract；v0.2/v0.1只作为legacy输入与历史格式 |
+| Project transaction/history/edit façade | 当前`movix.editing` + 每标签`ProjectSession`；Project-level Unified History |
 | Media probe/import/binding/audio time | `movix.media`；Media Probe / Import与Audio Playback Resolution |
-| Document、storage、snapshot、dirty、command-state | `movix.app`；Document Lifecycle |
-| Command invocation/result/dialog/effect/continuation | `movix.app.command_router`；Command Routing |
+| Project/session、storage、semantic baseline、dirty、revision与commit | 当前`movix.app.ProjectSession`；Workspace Lifecycle、Unified History与Project JSON v0.3 Contract |
+| Command invocation/result/dialog/effect/continuation与状态投影 | 当前`movix.app.workspace_commands`与唯一`WorkspaceCommandRouter`；Workspace Lifecycle / Command Delegation |
+| 旧`DocumentSession`与旧Command Router | 历史/被替代；Document Lifecycle与Command Routing只解释旧路线 |
 | A/V preview runtime state与ports | `movix.app`；A/V Preview Coordination |
-| Workspace/tab/session/runtime lifecycle | 目标`movix.app`；Workspace Lifecycle / Command Delegation |
+| Workspace/tab/session/runtime lifecycle、path registry与global Export lease | 当前`movix.app.Workspace`；Workspace Lifecycle / Command Delegation |
 | Export plan/profile/capability/backend/job | `movix.export`；三份Export Contract |
 | ViewModel、Qt adapter与render state | `movix.ui` / `movix.ui.qt`；对应阶段Plan与测试，不进入Project真相 |
 

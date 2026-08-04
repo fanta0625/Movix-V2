@@ -3,17 +3,21 @@
 ## 1. 状态与范围
 
 - 契约版本：`movix.export_coordination.v0.1`
-- 实现阶段：Movix v2 v0.11.3
-- 状态：已于2026-07-16完成自动、真实导出与Windows交互桌面最终验收；v0.11.3及v0.11全阶段最终完成
+- 历史实现阶段：Movix v2 v0.11.3；v0.12.2 Batch C2a/C2b随后增加旧DocumentSession child lifecycle接线
+- 历史状态：已于2026-07-16完成自动、真实导出与Windows交互桌面最终验收；v0.11.3及v0.11全阶段最终完成
+- 当前状态：2026-08-03按NPE-CUT工作树同步到Project v0.3、per-tab ProjectSession/runtime、唯一Workspace global Export lease与原生`WorkspaceWindow`产品composition；本次不扩展Export能力
 - Python 公共入口：`movix.export`
 - Qt 公共入口：`movix.ui.qt.ExportPanel`、`movix.ui.qt.QtExportController`
-- v0.12.2 Batch C2a/C2b增量：`ExportCoordinator.has_active_job`提供受锁保护的纯只读lifecycle查询，使app可以通过结构化Protocol执行Close Project和Application Exit terminal gate；C2b的app-owned export lifecycle port再消费既有`cancel()`。`movix.export`不依赖`movix.app`，既有job/cancel/close状态机不变。
+- 当前产品composition入口：`movix.ui.qt.WorkspaceWindow`
+- v0.12.2 Batch C2a/C2b历史增量：`ExportCoordinator.has_active_job`提供受锁保护的纯只读lifecycle查询，使当时的app可以通过结构化Protocol执行Close Project和Application Exit terminal gate；C2b的app-owned export lifecycle port再消费既有`cancel()`。该增量及其测试证据保留，但其中`DocumentSession`/旧单工程composition已经被当前Workspace架构替代。`movix.export`始终不依赖`movix.app`，既有job/cancel/close状态机不变。
 
-本契约固定第一代桌面导出的 job identity、状态、确定性进度、协作取消、重试、错误、单 worker 和 close 生命周期。它把 v0.11.1 的 immutable `ExportPlan` 与 v0.11.2 的同步 PyAV backend 接成正式桌面入口，但不建立多任务队列、后台持久化、跨进程恢复或新的编码参数真相。
+本契约固定第一代桌面导出的job identity、状态、确定性进度、协作取消、重试、错误、单worker和close生命周期，并同步当前Workspace的全应用单active-job admission。它把v0.11.1的immutable `ExportPlan`与v0.11.2的同步PyAV backend接入当前产品，但不建立多任务队列、后台持久化、跨进程恢复或新的编码参数真相。Product锚点见[`Export / Delivery Requirements`](../product/EXPORT_DELIVERY_REQUIREMENTS_V0_1.md)与[`Performance / Proxy / Cache Requirements`](../product/PERFORMANCE_PROXY_CACHE_REQUIREMENTS_V0_1.md)；本页只登记代码、测试和既有人工证据证明的子集，不宣称整段需求编号已完成。
 
 > 2026-07-17阶段重划：本文公开job/Qt行为保持不变。正式build、wheel/DLL、installer、SBOM、许可证材料和法律/发布审批已从v0.12延后到用户决定正式发布时的独立阶段；ADR-0002的development/reference与正式分发门槛继续有效。本次同步不批准当前wheel、libx264或h264_mf正式分发，也不改变profile、provider、receipt或编码契约。
 
 ## 2. 模块与依赖边界
+
+v0.11.3历史composition为：
 
 ```text
 movix.export
@@ -28,15 +32,45 @@ examples/timeline_viewer.py composition root
     └── movix.ui.qt ExportPanel + QtExportController
 ```
 
+当前NPE-CUT产品composition已经替代上述最后一段：
+
+```text
+examples/timeline_viewer.py
+    -> movix.ui.qt.WorkspaceWindow
+        -> 每个READY标签唯一 _WorkspaceExportRuntime
+            -> 每标签唯一 ExportCoordinator
+                -> immutable ExportPlan / ExportBackendRequest
+                    -> backend worker
+
+WorkspaceWindow -> 唯一 WorkspaceCommandRouter -> exact-origin runtime
+Workspace       -> 全应用唯一 Export lease -> exact tab/session/runtime/generation/job
+```
+
+当前per-tab session/composition ownership遵守[Accepted ADR-0003](../adr/0003-workspace-per-tab-session-and-composition-ownership.md)，完整Workspace边界见[`MOVIX_V2_WORKSPACE_COMPOSITION_ARCHITECTURE.md`](../architecture/MOVIX_V2_WORKSPACE_COMPOSITION_ARCHITECTURE.md)。
+
 边界固定为：
 
 - `movix.export` 可以依赖 Core 与 media 公开 API，持有 plan、job 状态与 backend port；
-- `movix.app` 不导入 PyAV 或 PySide6，本子版本没有把 export 状态放入 editing session；
-- `movix.ui.qt` 只消费 `ExportCoordinator` 的公开 intent/state API，不导入 Core `Project`，不构造 `ExportPlan`，不解析 source time、sample grid、PTS、codec options 或 revision；
+- `movix.app`不导入PyAV或PySide6；当前`ProjectSession`拥有published Project/history，Workspace拥有标签/lifecycle/global lease，但二者都不复制coordinator job state；
+- `ExportPanel`、timer与独立Qt controller只消费`ExportCoordinator`公开intent/state，不持有Project/job truth；当前private `_WorkspaceExportRuntime`作为Qt composition adapter显式接收exact Project并构造该标签唯一coordinator，但不自行构造`ExportPlan`，不解析source time、sample grid、PTS、codec options或revision；
 - private PyAV container、codec、frame、packet、PCM 和 file handle 不进入 coordinator、Qt 或公开 DTO；
 - Core、Project JSON、Simple Plan、editing 与 history 不依赖 `movix.export`。
 
-## 3. 公开状态与进度
+当前owner分工固定为：
+
+| 真相/职责 | 唯一owner | 不得成为owner的投影层 |
+| --- | --- | --- |
+| published Project、history、dirty与project revision | 每标签`ProjectSession` | ExportCoordinator、Panel、timer、Router |
+| 标签集合/current、Close/aggregate Exit与全应用Export admission | `Workspace` | 每标签runtime、Qt Panel、backend |
+| 单个job的request/state/progress/error/receipt/cancel | 发起标签的`ExportCoordinator` | Workspace、Router、Panel、timer |
+| tab/session/runtime generation与lease/job桥接 | 发起标签的`_WorkspaceExportRuntime`加Workspace exact lease | 当前标签fallback或其他标签runtime |
+| decode/encode/verify/fsync/atomic publication | backend worker | ProjectSession、Workspace、Qt |
+
+每个READY标签可以稳定持有自己的runtime/coordinator，但全应用同时最多一个Workspace Export lease。lease必须绑定exact tab、session、runtime、runtime generation，启动成功后再绑定exact job；只有同一origin的matching terminal能释放一次。同步preflight失败会释放尚未绑定job的lease，重复、stale或跨runtime terminal不能释放当前slot。
+
+`QtExportController`仍是公开、可独立构造的Qt adapter，其v0.11.3测试继续有效；当前产品代码与`examples/timeline_viewer.py`没有它的构造点。它不是产品第二job owner、fallback或兼容composition，当前唯一产品job owner链是`_WorkspaceExportRuntime -> ExportCoordinator`。
+
+## 3. 公开状态与进度（v0.11.3延续至当前）
 
 `ExportStatus` 固定为：
 
@@ -61,15 +95,15 @@ video-only job 的 audio total 为 0。存在 audio stream 时，`rendered_throu
 
 `ExportCoordinator.has_active_job`只读返回当前是否仍持有active job identity：`preflight/running/cancelling`为true，`idle/completed/cancelled/error/closed`为false。该属性不等待、不取消、不推进状态，也不暴露`ExportStatus`给app层；close后的查询稳定为false。
 
-## 4. start、identity 与 snapshot
+## 4. start、identity 与 snapshot（v0.11.3基础及当前补充）
 
 `ExportCoordinator` 构造时必须显式收到 Project/timeline、`ExportBackendPort`、`EncoderProfileFamily`、`ProviderVariant`、`SourceRevisionContext` 与 `ExecutionPolicy`。没有默认 provider，也没有运行中 fallback。正式composition root当前显式使用`STANDARD_H264_SDR_V2 + LIBX264_REFERENCE_V1`；V2只改变已授权的source color policy，不改变provider revision或编码参数，也不批准libx264成为正式分发provider。
 
-`start()` 只接收用户 intent：`preset_id/target_path/replace_existing`。start 在调用线程执行纯 `build_export_plan()` 和纯 `resolve_encoding_spec()`，随后立即把 immutable `ExportBackendRequest` 交给单 worker。GUI 线程不执行 probe、decode、scale、resample、encode、mux、verify、fsync 或 publish。
+公开`start()`只接收用户intent：`preset_id/target_path/replace_existing`。当前产品runtime调用`_start_for_program()`，只按`Project.sequence.program_settings.canvas`的方向选择既有交付族ID；`build_export_plan()`随后从同一`ProgramSettings`冻结edit rate和精确Canvas，交付族ID不能成为第二Canvas owner。start在调用线程执行纯`build_export_plan()`和纯`resolve_encoding_spec()`，随后立即把immutable `ExportBackendRequest`交给单worker。GUI线程不执行probe、decode、scale、resample、encode、mux、verify、fsync或publish。
 
 每次 start/retry 生成唯一 `job_id`。同一 coordinator 有 active job 时再次 start 明确返回 `export_job_active` intent error。worker phase/progress/error/finished 事件只有 identity 与当前 active job 完全相等时才可改变状态；旧 job 或 close 后事件全部丢弃。
 
-每个 job 保存 start 时生成的 immutable `ExportPlan`。之后 edit/undo/redo/save 不改变该 job 的 Timeline 语义。retry 生成新 job identity，但复用上一次失败或取消 job 的同一 immutable plan/spec/target/replace intent；若用户希望导出编辑后的新工程，必须重新 start。plan 仍不冻结源媒体字节，backend 继续执行 source revision observation/revalidation。
+每个job保存start时生成的immutable `ExportPlan`/`ExportBackendRequest`。之后edit/undo/redo、Program Settings Apply、Save/Save As与标签切换不改变active或retry任务的Project语义、Canvas、媒体requirements、source context、target或replace intent。Save As只刷新该标签未来Start使用的project directory/source context；retry生成新job identity，但复用上一次失败或取消job的同一immutable plan/spec/source context/target/replace intent。若用户希望按当前工程新建任务，必须重新Start。plan仍不冻结源媒体字节，backend继续执行source revision observation/revalidation。
 
 ## 5. backend port 与 bounded worker
 
@@ -91,7 +125,7 @@ private backend 在实际完成每个视频 encode/mux 输入和每个音频 blo
 
 cancel 是幂等、协作式 intent：状态先进入 `cancelling`；coordinator 设置 cancellation event，并调用 backend `cancel(job_id)`；PyAV backend 在既有六阶段和 render/decode/mux 边界检查；取消映射为 `export_cancelled`；未 publish 的 sibling temp 被清除，既有目标保持不变。
 
-`cancel()`正常返回只表示协作取消intent已被接受，不表示job已经terminal；调用方仍须以`has_active_job`为terminal gate。v0.12.2 Batch C2b的Application Exit因此不会调用`wait_for_terminal()`阻塞UI线程，而是在active时保持DocumentSession `CLOSING`，由后续controller在export状态变化或定时投影时调用app continuation。`has_active_job`为true期间不得调用`ExportCoordinator.close()`或释放active document；terminal后才允许按export→preview→document顺序close。Close Project保持既有行为：active时只返回`export_active`，既不等待也不取消。
+`cancel()`正常返回只表示协作取消intent已被接受，不表示job已经terminal；调用方仍须以`has_active_job`为terminal gate。v0.12.2 Batch C2b的历史实现不会调用`wait_for_terminal()`阻塞UI线程，而是在active时保持当时的DocumentSession `CLOSING`，由后续controller在export状态变化或定时投影时调用app continuation；当时Close Project的`export_active`行为也只作为历史证据保留。当前authority已经是[`Workspace Lifecycle / Command Delegation`](../app/WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md)：active任务所属标签Close与aggregate Exit都提供Wait、Cancel Task、Return to Editing/整体返回语义，Wait/Cancel在真实terminal前均不移除标签、不释放slot、不teardown runtime。
 
 retry 只允许用于持有完整 immutable request 的 `error/cancelled` job。Project plan error、active job、completed/idle 或 close 后不隐式重建 job。
 
@@ -109,15 +143,41 @@ close 顺序固定为：
 
 close 不强杀可能阻塞的第三方调用，也不启动 subprocess。正常协作路径不得留下 retained Future、`movix-export` thread、backend active job、文件 handle 或 job temp。
 
-## 7. Qt 正式入口
+上述是公开coordinator自身的安全close顺序。当前Workspace产品在runtime层增加更严格的前置门：只要coordinator仍active或lease尚未exact release，runtime就拒绝close；因此正常产品teardown到达`ExportCoordinator.close()`时任务已经terminal。
 
-`ExportPanel` 初始 preset 是未选择占位项，用户必须明确选择横屏 1920×1080 或竖屏 1080×1920。Qt 不按源画面、Timeline、窗口或文件名猜方向。
+## 7. Qt入口：历史独立adapter与当前产品入口
 
-目标必须通过 `.mp4` 路径 intent 提交。若目标在开始时存在，Qt 必须先显示明确覆盖确认；用户拒绝时不创建 job，确认后才提交 `replace_existing=True`。backend 仍执行竞态安全的 atomic replace/no-clobber，Qt 的存在检查不替代文件原子性。
+v0.11.3独立`QtExportController`入口中，`ExportPanel`初始preset是未选择占位项，用户必须明确选择横屏1920×1080或竖屏1080×1920。该行为与测试继续保留，但不描述当前Workspace产品Canvas ownership。
 
-`QtExportController` 只读取 preset/path intent，调用 coordinator start/cancel/retry，以短 QTimer 轮询不可变 `ExportState`，投影 progress/结构化错误，completed 后按用户点击把已验证目标交给系统播放器，并在 close 时同步关闭 coordinator。worker callback 从不直接调用 QObject 或 QWidget。
+当前产品仍复用`ExportPanel`视图，但`_WorkspaceExportRuntime`的product binding隐藏preset与browse控件；Panel不提供第二Canvas selector。产品Start通过exact-origin Router取得绝对`.mp4`目标与覆盖确认payload，runtime只按持久Program Canvas方向选交付族，最终plan尺寸仍是exact Program Canvas。
 
-## 8. 错误与恢复
+目标必须通过`.mp4`路径intent提交。若目标在开始时存在，Qt必须先显示明确覆盖确认；用户拒绝时不创建job，确认后才提交`replace_existing=True`。backend仍执行atomic replace/no-clobber，Qt的存在检查不替代文件原子性；no-clobber可拒绝发布竞态，但replace尚未把确认时的目标observation冻结进授权，因此`EDL-REQ-028`仍是明确差距。
+
+独立`QtExportController`只读取preset/path intent，调用其coordinator start/cancel/retry，以短QTimer轮询不可变`ExportState`，投影progress/结构化错误，completed后按用户点击把已验证目标交给系统播放器，并在close时同步关闭coordinator。当前产品则由per-tab runtime轮询同一coordinator truth并经Router发出Open Output effect；两条adapter路径不在同一产品composition中共存，worker callback从不直接调用QObject或QWidget。
+
+## 8. 当前Workspace状态矩阵
+
+下表是当前产品调用链的实施状态，不追溯改写v0.11.3独立adapter，也不把单项通过扩大为完整Export / Delivery Product完成：
+
+| 场景 | 当前唯一事实与owner | 已知停止线/差距 |
+| --- | --- | --- |
+| New / Open | 成功进入READY的每个标签建立一套稳定runtime/coordinator；其他标签出现不会转移既有job、receipt或lease | 只描述当前Project v0.3/single Sequence入口；legacy只经显式migration |
+| Start、目标与覆盖 | Router冻结exact tab/session/runtime/revisions，目标dialog/overwrite确认完成后才申请Workspace global lease；start同步失败释放未绑定job的lease | overwrite确认未绑定目标observation；确认后的外部目标变化stale保护尚未完整满足`EDL-REQ-028` |
+| Canvas冻结 | `_start_for_program()`按持久Canvas方向选择交付族；plan从`ProgramSettings.edit_rate/canvas`冻结精确帧率、PAR和宽高；产品Panel无第二selector | 当前profile只接受square-pixel、偶数尺寸，其他Canvas结构化`export_preset_unsupported`；Preview尚无Canvas视觉parity |
+| progress | origin coordinator唯一推进phase/counts；runtime/timer/Panel/Router只读投影，同一job identity才能接受事件 | 无完整历史progress/report持久化 |
+| Panel隐藏/重开 | 只改变视图可见性；同一coordinator、job、lease、progress、target和冻结Canvas继续存在，不触发cancel或第二request | 无跨重启Panel/job恢复 |
+| A/B切换与编辑 | A的active job留在A；切到B不转移owner。A或B后续edit/Undo/Redo/Program Settings Apply/Save只影响各自published Project与未来Start；全局slot占用时B不能Start，但B仍可编辑 | 当前只证明单active Export与编辑隔离，不是多任务队列 |
+| Cancel | intent幂等进入`cancelling`并请求backend协作取消；slot与标签保留到真实cancelled/failed/succeeded terminal；cancelled路径不发布temp | 不能强杀卡住的第三方调用 |
+| Retry | error/cancelled且完整request存在时，新job identity复用同一冻结plan/spec/source context/target/overwrite intent，并重新申请global lease | 产品尚未完整并列呈现“重试原任务／按当前工程新建／旧版本新目标”三种动作 |
+| Open Output | 只使用completed receipt的exact绝对`target_path`，由Router产生origin-bound系统打开effect | 平台打开失败是独立shell effect失败，不把Export成功终态改写为失败 |
+| Save As | ProjectSession/Workspace更新exact origin标签的path；同一runtime刷新未来Start的project directory/source context | active与retry request继续使用启动时旧source context；不把Save As解释成任务迁移 |
+| Close active origin | dirty决策后提供Wait、Cancel Task、Return to Editing；Wait/Cancel保持标签`closing`并等待真实terminal，Return恢复READY且任务继续 | terminal前不得移除origin、释放slot或close coordinator |
+| Close其他标签 | background A有active Export时，B可按自身状态独立Close；A的lease/job不变 | B不能接管A任务或Open Output |
+| aggregate Exit | 一次聚合decision列出各tab dirty与active task；整体返回不产生task副作用，Wait/Cancel按exact origin推进，窗口保持响应直到真实terminal | 不把cancel accepted冒充cancelled；卡住的第三方调用仍可能延迟退出 |
+| terminal lease release | runtime只在自身coordinator离开active状态且`state.job_id`匹配launch job时提交`lease_id + job_id`；Workspace再同时核对tab/session/runtime/generation/job并最多释放一次 | stale、重复、跨标签或跨generation terminal均不得释放当前slot |
+| teardown | active job或lease仍在时runtime拒绝close；terminal release后才停止timer、关闭coordinator/backend/executor、解除Panel binding并移除标签 | teardown失败保留原operation继续聚焦重试，不另建owner |
+
+## 9. 错误与恢复
 
 v0.11.2 的 plan/backend code 原样进入 `ExportError`。Qt 至少区分：
 
@@ -131,9 +191,9 @@ v0.11.2 的 plan/backend code 原样进入 `ExportError`。Qt 至少区分：
 
 cancel、error 或 completed 都不调用 editing API，不移动 history cursor/saved cursor，不改变 dirty，不写 Project JSON。
 
-## 9. 自动与人工验收
+## 10. 自动与人工验收
 
-最终自动基线为705 passed、0 skipped；PySide6、PyAV、libx264与h264_mf相关测试均实际执行。覆盖fake lifecycle、active job、unique/stale identity、20,000-frame常量状态、rapid cancel/close、Project/history只读、edit/undo/redo snapshot、replace intent、Qt offscreen路径/preset/overwrite/progress/错误/重试/关闭，以及真实PyAV coordinator导出并重新打开verified MP4。
+v0.11.3历史最终自动基线为705 passed、0 skipped；PySide6、PyAV、libx264与h264_mf相关测试均实际执行。覆盖fake lifecycle、active job、unique/stale identity、20,000-frame常量状态、rapid cancel/close、Project/history只读、edit/undo/redo snapshot、replace intent、Qt offscreen路径/preset/overwrite/progress/错误/重试/关闭，以及真实PyAV coordinator导出并重新打开verified MP4。
 
 2026-07-16用户已在Windows交互桌面执行最终人工验收；所用正式入口包括：
 
@@ -143,9 +203,35 @@ python examples\timeline_viewer.py tests\fixtures\media\av_sync_preview_project.
 
 验收确认正式Qt横屏与竖屏、bound sync、multistream、video-only、unbound/offline/媒体变化、existing target取消覆盖与确认覆盖、取消清理、快速关闭和unbound `media_binding_missing`清单全部正常；系统播放器确认`test1` V2输出无明显灰雾、黑位压缩、偏色或异常肤色，声音、A/V同步、时长与结束行为正常，sync fixture的闪白/提示音、gap与hard cut正确；控制台无影响验收的traceback、线程销毁警告或退出挂起。竖屏输出采用完整fit与black padding，不crop、不stretch。
 
-## 10. 剩余风险
+当前NPE-CUT实现另由`tests/export/`、`tests/app/test_export_composition.py`、`tests/app/test_workspace_commands.py`、`tests/app/test_workspace_native_cutover.py`、`tests/ui/test_qt_export.py`与`tests/ui/test_qt_workspace_window.py`覆盖Project v0.3 Canvas、唯一产品runtime链、global slot、exact terminal、Panel生命周期、A/B隔离及Close/Exit。2026-08-03 `DOC-NPE-CUT-EXPORT-CONTRACT-SYNC-001`聚焦复核依次得到`104 passed`、`560 passed`、`49 passed`，合计`713 passed、0 skipped`，三组退出码均为0；PyAV 17.1.0与PySide6 6.11.1测试均实际执行。每组成功摘要后仍出现既有Windows pytest临时目录atexit清理`PermissionError`，不改变退出码，也不覆盖上述历史基线。
+
+以下是已经回流的当前产品人工证据；本次纯文档任务不重新执行smoke，也不把这些PASS扩大为完整Export / Delivery Product完成：
+
+- Export Panel显示、隐藏、重开期间保持同一任务、lease、progress和target：PASS；
+- active-task Close/Exit等待真实terminal：PASS；
+- aggregate Exit汇总并等待真实terminal：PASS；
+- A/B exact-origin、任务归属与编辑隔离：PASS；
+- cooperative Cancel达到真实`cancelled`后slot只释放一次，未发布输出且无临时输出残留：PASS。
+
+## 11. Product实施子集与剩余差距
+
+| Product锚点/场景 | 当前已由代码、测试或上述既有人工证据证明的子集 | 仍未完成，不得扩写为通过 |
+| --- | --- | --- |
+| `EDL-REQ-001`–`007`、`016`–`024`、`109`–`115`、`146`；`EDL-SC-001`–`018`、`041`相关部分 | 当前Project v0.3只有一个Sequence/Timeline；Start冻结Project语义、edit rate、精确Canvas、当前有限节目partition、媒体binding/revision requests、profile/provider与target；后续编辑/Save/切标签不改active/retry request | `EDL-REQ-109/114`要求的完整mix/effects/titles/captions/color与Program Semantic Evaluation尚未实现；当前Preview也没有Canvas视觉一致性 |
+| `EDL-REQ-009`–`015`、`034`–`047`；`EDL-SC-005`–`018`相关部分 | 结构化job状态/progress、全应用一个active lease、其他标签可编辑、Panel隐藏不停止、Cancel等待terminal、verified+atomic publication、exact receipt Open Output、origin Close/aggregate Exit均有实现 | 完整Product preflight、媒体恢复面、任务中心与所有错误/恢复场景未完成；不能由单任务闭环推断整组场景通过 |
+| `EDL-REQ-025`–`033`；`EDL-SC-006`–`010`相关部分 | exact `.mp4`目标、existing-target确认、no-clobber竞态失败、replace/no-clobber原子publication已实现 | 覆盖确认后的外部目标变化没有使授权stale，`EDL-REQ-028`未完整满足；完整空间/路径/媒体/capability Product preflight UI也未完成 |
+| `EDL-REQ-048`–`060`；`EDL-SC-016`–`018` | error/cancelled可用同一冻结request生成新job identity重试；当前工程可通过新Start形成新冻结任务；Open Output与Retry分离 | 产品尚未完整表达“重试原任务”“按当前工程新建”“旧版本新目标”三动作，旧版本新目标没有完整入口/确认/报告 |
+| `EDL-REQ-116`–`121`；`EDL-SC-032`–`037` | success receipt含exact target、spec/provider、source revisions、validation、size与执行信息；Panel能显示当前终态子集 | failed/cancelled/stale完整report、用户可保存report、近期终态摘要、20项/30天清理、跨重启摘要行为均未实现 |
+| `EDL-REQ-122`–`132`；`EDL-SC-032`–`037`相关部分 | 稳定plan/backend错误、source changed/binding/capability/target/verify/publish/cancel分类，失败保护Project/history/dirty及未发布temp/既有目标 | effect/font/title/caption/full color/mix定位与完整Product恢复动作未实现；三种重建动作及完整报告仍缺失 |
+| P1 preset生命周期、多文件交付、队列及In/Out | 当前只有两个版本化单文件交付族、单active job、完整Sequence `[0, EOS)` | P1 preset CRUD/默认迁移、多文件逐项结果/部分成功、有界队列、In/Out与跨重启政策均未实现 |
+| `PPC-REQ-041`–`042`、`055`–`058`；`PPC-SC-010`、`011`、`018` | Qt事件循环测试证明active Export期间Panel、切标签、Close/Exit仍可推进；A/B投影隔离、编辑/Save/Cancel入口未被global slot冒充为全局冻结 | 未按固定fixture/参考设备报告样本数、失败数、p50/p95与资源竞争结果；`OPEN-012-R`正式性能基线未完成，既有流畅smoke/worker证据不能替代 |
+| ADR-0002正式分发门禁 | 当前产品明确且唯一使用`STANDARD_H264_SDR_V2 + LIBX264_REFERENCE_V1`；无provider fallback；h264_mf只有历史技术spike | libx264仍为development/reference，h264_mf仍为非分发candidate；正式provider/build/installer/SBOM/notices/source/Windows矩阵与法律/发布审批均未完成 |
+
+## 12. 剩余风险与阶段边界
 
 - coordinator 不强杀第三方调用；若 PyAV/FFmpeg 长期不返回，close 也必须等待，subprocess 强取消需后续 ADR；
 - ExportPlan 不冻结媒体 bytes，轻量 revision observation 仍有 v0.11.2 已记录的原地改写漏检风险；
-- 当前composition使用development/reference libx264；h264_mf仍只是当前单机非分发candidate。正式build、wheel/DLL、installer、SBOM、许可证与法律/发布审批延后到用户决定正式发布时的独立阶段；
-- 当前预览不模拟所选导出画布；其产品位置与显式选择行为已在v0.12.1固定，共同preset/fit语义的实现属于v0.12.3，尚未授权。
+- 当前composition使用development/reference libx264；h264_mf仍只是当前单机非分发candidate。正式build、wheel/DLL、installer、SBOM、许可证与法律/发布审批按ADR-0002仍是正式分发硬门禁；
+- 当前Preview尚未按Program Canvas执行视觉构图，不能声称Preview/Export Canvas parity；该真实差距不绑定旧v0.12.3排期；
+- 完整Program Semantic Evaluation、mix/effects/titles/captions/color、Product preflight/媒体恢复、overwrite stale protection、三种重建动作、完整report/近期摘要/跨重启、P1 preset/多文件/队列/In-Out及`OPEN-012-R`正式性能基线均保持未完成；
+- 三份Export Contract及其他详细文档、API Map、全量自动门、最终代码态人工证据和最终战略审核均已关闭；`REVIEW-NPE-CUT-FINAL-001 = Accepted`，NPE-CUT可以进入用户授权提交状态。该状态回写不扩大当前Export Product完成范围，上一项所列后继差距继续有效。

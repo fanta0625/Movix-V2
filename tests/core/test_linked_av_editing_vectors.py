@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 
 from movix.core import CoreError, LinkedAVSplitIds, Project, Time
+from tests.core.support import migrate_vector_project
 
 
 VECTOR_ROOT = Path(__file__).parents[1] / "vectors" / "linked_av_editing" / "v0_1"
@@ -32,7 +33,7 @@ def _vectors() -> list[tuple[Path, dict[str, Any]]]:
 def test_linked_av_editing_vector(path: Path, case: dict[str, Any]) -> None:
     document = json.loads(path.read_text(encoding="utf-8"))
     assert document["vector_schema"] == VECTOR_SCHEMA
-    project = Project.from_dict(deepcopy(case["project"]))
+    project = migrate_vector_project(deepcopy(case["project"]))
     before = project.to_dict()
     editor = project.edit_timeline(case["timeline_id"])
 
@@ -44,7 +45,9 @@ def test_linked_av_editing_vector(path: Path, case: dict[str, Any]) -> None:
         return
 
     _apply(editor, case["operation"])
-    assert project.to_dict() == case["expected"]["project"]
+    assert project.to_dict() == migrate_vector_project(
+        deepcopy(case["expected"]["project"])
+    ).to_dict()
 
 
 def _apply(editor: object, operation: dict[str, Any]) -> None:

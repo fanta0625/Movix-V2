@@ -4,16 +4,17 @@
 
 - 契约版本：`movix.workspace_lifecycle_command_delegation.v0.1`。
 - 状态：**已接受；2026-07-27 经战略总对话复审。**
+- Command-state封闭状态：**`REVIEW-NPE-CUT-CMD-D1-002 = Accepted`；`REVIEW-NPE-CUT-CMD-I1-002 = Accepted`，其R1–R7针对性人工验收均已通过，command纵切不再等待实施复审。`REPAIR-NPE-CUT-CAN-D1-002`已按最新战略裁决把Canvas选择与Confirm Canvas分离，并固定Qt New从exact target显式提供Project/Sequence/Timeline名称；`REPAIR-NPE-CUT-CAN-I1-002`的自动验证已经通过，Canvas/New针对性真实产品复测`CAN-R1 = PASS`，Landscape、Portrait与Custom均要求显式Confirm Canvas。该证据只关闭Canvas/New针对性复测，不代表整个NPE-CUT完成或可以提交。**
 - Exit公共交付返修状态：**`REPAIR-NPE-CUT-EXIT-DELIVERY-D1-001`的唯一公开delivery方案已由`REPAIR-NPE-CUT-EXIT-DELIVERY-D1-002`补齐执行中Save与Return矩阵，并由`REPAIR-NPE-CUT-EXIT-DELIVERY-D1-003`封闭quiescent Return/EXITING acceptance双调用结果及existing dependency与Exit-owned Save并发；三批合并Contract已由`REVIEW-NPE-CUT-EXIT-DELIVERY-D1-003`正式接受，Contract本身仍不授权Python、Router或Qt实施。**
-- ProjectSession扩展状态：**完成New显式Sequence/Timeline名称、Close两类PENDING结果及无全局Workspace revision的continuation等返修后，`AUTH-PS-D1-001`已由`REVIEW-PS-D1-003`接受。`AUTH-PS-I1-001`已完成`REVIEW-PS-I1-001`三项阻塞返修，并由`REVIEW-PS-I1-002`接受。`AUTH-NPE-P1-001`初版因缺少Accepted isolated Qt adapter协作证据由`REVIEW-NPE-P1-001`裁决Changes Required；在test-only private caller harness内补齐唯一阻塞后，已由`REVIEW-NPE-P1-002`接受。`AUTH-NPS-I1-001`现已实现private v0.3 prepared-publication磁盘storage与fake；`REVIEW-NPS-I1-001`因post-replace误报`NOT_PUBLISHED`及precheck/replace竞态裁决Changes Required，两项阻塞返修已由`REVIEW-NPS-I1-002`接受。以上实现均未接入Workspace或产品路径。**
-- 实施授权：本文本身不授权实现；已另行授权的`AUTH-PS-I1-001`、`AUTH-NPE-P1-001`与`AUTH-NPS-I1-001`范围以各自任务和审核为准。本文仍不授权Qt、公共Project JSON cutover、Monitoring或composition实现。
+- ProjectSession扩展状态：**完成New显式Sequence/Timeline名称、Close两类PENDING结果及无全局Workspace revision的continuation等返修后，`AUTH-PS-D1-001`已由`REVIEW-PS-D1-003`接受。`AUTH-PS-I1-001`已完成`REVIEW-PS-I1-001`三项阻塞返修，并由`REVIEW-PS-I1-002`接受。`AUTH-NPE-P1-001`初版因缺少Accepted isolated Qt adapter协作证据由`REVIEW-NPE-P1-001`裁决Changes Required；在test-only private caller harness内补齐唯一阻塞后，已由`REVIEW-NPE-P1-002`接受。`AUTH-NPS-I1-001`现已实现private v0.3 prepared-publication磁盘storage与fake；`REVIEW-NPS-I1-001`因post-replace误报`NOT_PUBLISHED`及precheck/replace竞态裁决Changes Required，两项阻塞返修已由`REVIEW-NPS-I1-002`接受。“未接入Workspace/产品”是上述独立批次接受时的历史边界；当前共享工作树已进入本页下述NPE-CUT未完成状态，不因已有实现片段而视为整体可提交。**
+- 历史授权边界：本Contract当时不单独授权Python、Qt、Project JSON cutover或composition实现；后续实施分批以各自任务和审核为准。当前累计NPE-CUT工作树已完成本页下述Workspace/lifecycle/command/Qt产品切换，本次只同步详细Contract实施状态，不修改公开行为。
 - 前置长期决策：已接受的 [Workspace / Composition Architecture](../architecture/MOVIX_V2_WORKSPACE_COMPOSITION_ARCHITECTURE.md) 与 [ADR-0003](../adr/0003-workspace-per-tab-session-and-composition-ownership.md)。
-- 产品来源：[Desktop Editor Requirements](../product/DESKTOP_EDITOR_REQUIREMENTS_V0_1.md)、[Workspace / Project Requirements](../product/WORKSPACE_PROJECT_REQUIREMENTS_V0_1.md)、[Commands / Keyboard / Accessibility Requirements](../product/COMMANDS_KEYBOARD_ACCESSIBILITY_REQUIREMENTS_V0_1.md)、[Recovery / Diagnostics Requirements](../product/RECOVERY_DIAGNOSTICS_REQUIREMENTS_V0_1.md)、[Export / Delivery Requirements](../product/EXPORT_DELIVERY_REQUIREMENTS_V0_1.md) 与 [Preview / Monitoring Requirements](../product/PREVIEW_MONITORING_REQUIREMENTS_V0_1.md)。
-- 当前行为来源：[Document Lifecycle v0.1](DOCUMENT_LIFECYCLE_V0_1.md)、[Command Routing v0.1](COMMAND_ROUTING_V0_1.md)、[A/V Preview Coordination v0.1](AV_PREVIEW_COORDINATION_V0_1.md)、[Export Coordination v0.1](../export/EXPORT_COORDINATION_V0_1.md) 及对应代码、契约测试。
+- 产品来源：[Desktop Editor Requirements](../product/DESKTOP_EDITOR_REQUIREMENTS_V0_1.md)、[Workspace / Project Requirements](../product/WORKSPACE_PROJECT_REQUIREMENTS_V0_1.md)、[Commands / Keyboard / Accessibility Requirements](../product/COMMANDS_KEYBOARD_ACCESSIBILITY_REQUIREMENTS_V0_1.md)、[Timeline / Editing Requirements](../product/TIMELINE_EDITING_REQUIREMENTS_V0_1.md)、[Recovery / Diagnostics Requirements](../product/RECOVERY_DIAGNOSTICS_REQUIREMENTS_V0_1.md)、[Export / Delivery Requirements](../product/EXPORT_DELIVERY_REQUIREMENTS_V0_1.md) 与 [Preview / Monitoring Requirements](../product/PREVIEW_MONITORING_REQUIREMENTS_V0_1.md)。command-state与editing路径的直接锚点是`CKA-REQ-001–013`、`CKA-REQ-034–039`、`CKA-REQ-056–070`、`CKA-SC-002/003/005/007/008/012`、`TE-REQ-070–075`、`TE-SC-016`、`WP-SC-002`、`NAV-006`与`DOC-003`；Canvas/ProgramSettings纵切的直接锚点是`DOC-001/002/003/008`、`SEQ-003`、`CAN-001`、`SET-003`、`OPEN-039`、`WP-SC-006/007/018`、`TE-REQ-001–004/070–075`及`TE-SC-016/030`。
+- 当前Workspace/lifecycle/command行为以`movix.app.workspace`、`movix.app.project_session`、`movix.app.workspace_commands`、`WorkspaceWindow`与对应契约测试为准。[Document Lifecycle v0.1](DOCUMENT_LIFECYCLE_V0_1.md)、[Command Routing v0.1](COMMAND_ROUTING_V0_1.md)中的单工程foundation仅作迁移语义证据；[A/V Preview Coordination v0.1](AV_PREVIEW_COORDINATION_V0_1.md)与[Export Coordination v0.1](../export/EXPORT_COORDINATION_V0_1.md)继续拥有各自领域详细状态机。
 
-本文锁定路线 B 下 Workspace lifecycle 与 command delegation 的**目标公开行为**。本文出现的计划名称按第12节分别属于未来package-public候选、owner-internal/test seam或仅架构角色，都不是当前实现：不得据此把名称加入 [Movix App Python API v0.1](APP_PYTHON_API_V0_1.md)、`movix.app.__all__`、当前公开数量或代码。
+本文锁定路线 B 下 Workspace lifecycle 与 command delegation 的**已接受公开行为**。第12–13节中标注了原设计批次的“候选”或“迁移义务”文字必须按其历史时点阅读；当前实现与公开性由代码`__all__`及契约测试决定。[Movix App Python API v0.1](APP_PYTHON_API_V0_1.md)与公开数量地图已经由后继文档批按当前实现完成校准，本文不重复其名称清单。
 
-当前代码仍是一个应用级 `DocumentSession`、一个 `CommandRouter`、一个 `CommandStateCoordinator` 和一个 current-only `_CommandContextProvider` runtime bundle。现有 Contract 与测试继续拥有这些当前行为，直到后续经过授权的兼容、迁移和删除批次完成。本文不把未来行为伪装成已经实现。
+当前NPE-CUT工作树已有原生`Workspace`、每tab唯一`ProjectSession`和runtime identity、canonical path registry/reservation、本Contract定义的31项`workspace_commands`公共面、唯一`WorkspaceCommandRouter`/projection owner与真实多标签`WorkspaceWindow`产品入口。New/Open、Save/Save As、dirty与active-task Close、aggregate Exit/partial Save/Return、Preview foreground-loss与global Export lease已经接入exact-origin路径；Menu、Toolbar、Shortcut及Timeline local Delete/Split消费同一projection/result，Move/Trim在drag start获得opaque exact binding。Qt不持有Project/history或第二command truth，也不在continuation时按current tab重定向。Preview/Export详细领域Contract、Package API Map、PROJECT_CONTEXT和DOCUMENTATION_INDEX已经由后继文档批同步；Recent/recovery/AI/media完整owner、完整Accessibility、Program Semantic Evaluation与正式性能基线不因本页状态同步而完成。完整`pytest`与其他自动代码、owner、legacy和依赖门已经通过；整个NPE-CUT仍待本次现时事实重验证、最终代码态人工证据覆盖确认和战略审核，战略审核前不可提交。当前没有legacy/new adapter、schema selector、feature flag、fallback、双Router或双command bus。
 
 ### 1.1 Contract owner 与文档组织决定
 
@@ -25,7 +26,7 @@
 | `movix.app.project_session` | 每标签exact Project、唯一Project-wide history、完整semantic snapshot/baseline/dirty、path/source、project/session revision、stable editing façade与session lifecycle commit gate | 标签集合/current、全局路径registry/reservation、Project Runtime/任务真相、Qt对象 |
 | `movix.app.workspace_commands` | application-global 路由、fresh current-tab delegation、focus-local target、origin-bound dialog/continuation、长任务 allow-list gate | 通用 command bus、service locator、Project mutation、Qt focus 真相、领域任务真相 |
 
-`AUTH-PS-D1-001`已将per-tab Project Session的目标owner固定为`movix.app.project_session`，其准确公开候选、staged factory和Workspace取得链见§12.5；这仍不是当前代码或公共导入事实。Project Command实现仍可包装或替换当前类，建议owner为`movix.app.project_commands`，完整公开面由后续实施计划审核。
+`AUTH-PS-D1-001`已将per-tab Project Session的目标owner固定为`movix.app.project_session`，其准确形状、staged factory和Workspace exact取得链见§12.5；当前代码已实现并从`movix.app`公开该ProjectSession能力族。Project command由唯一`WorkspaceCommandRouter`通过per-tab ProjectSession/editing/runtime窄边界委托，不存在可独立构造的inner Router或第二command bus。
 
 本文继续选择**一份 Contract、三个owner module**，不另建ProjectSession或Command Delegation Contract，理由是：Workspace/tab/session/runtime identity、revision、路径事务、Save/Close/Exit、Export slot和continuation origin共享同一相关性与组合提交模型。拆开会重复定义token、stale、path truth交接和teardown接受域。若未来command surface独立演进到明显超出本文可读范围，再以successor Contract拆分，不追溯复制本契约。
 
@@ -351,11 +352,13 @@ commit 前失败保持 published Workspace、未涉及标签和其 owner 不变�
 
 ### 6.2 New Project
 
-1. `NewWorkspaceProjectRequest`一次提供project、Sequence与Timeline三个显式name、absolute target、explicit replace、完整`ProgramSettings`和expected Workspace revision；Workspace owner不弹UI，该creation input已经闭合，不再由其他Contract补字段。
+Qt的path -> overwrite -> Canvas显式确认全部发生在§13.2.10的单一`DOCUMENT_NEW` dialog continuation内；只有完整positive request才进入下述Workspace流程。command continuation本身不是Workspace operation/path reservation，任何前置步骤Cancel都不得提前创建文件、owner或tab。
+
+1. `NewWorkspaceProjectRequest`一次提供project、Sequence与Timeline三个显式name、absolute target、explicit replace、完整`ProgramSettings`和expected Workspace revision；Qt调用方只在用户已经选定exact target后固定构造`project_name = target.stem`、`sequence_name = "Program"`、`timeline_name = "Timeline"`，Workspace owner不弹UI、不从path推导或改写名称，该creation input已经闭合，不再由其他Contract补字段。
 2. 捕获 Workspace origin，创建 operation，inspect 并 reserve target。
 3. Workspace生成app operation/tab/session/runtime IDs；Core creation owner从exact `project_name/sequence_name/timeline_name/program_settings`生成Core project/sequence/graph IDs和合法Project，再在不可见staged owner中创建Project Session、空history boundary和Project Runtime；任何失败不产生tab。
 4. 冻结 snapshot/session/operation/target，执行 verified atomic publication；复用现有 no-clobber、receipt、hash、stale 与失败原子性测试向量。
-5. 复核 receipt 与 path identity；以一个 Workspace commit 注册路径、追加 tab、设置 current、发布 tab/session/runtime identity 并推进 revision。
+5. 复核 receipt 与 path identity；以一个 Workspace commit 注册路径、追加 tab、设置 current、从已发布Project的持久`name`投影tab display name、发布 tab/session/runtime identity 并推进 revision。
 6. 新 tab 初始 clean。此前 current tab 不关闭、不替换、不重建。
 
 用户取消或 publication 前失败释放 staged owner 和 reservation；旧 Workspace 完全不变。不可中断I/O返回后的结果仍须检查operation接受域，已取消/stale结果只清理candidate且不发布tab。publication 成功就是外部提交点，内部 commit 必须在调用 publication 前准备为不可失败。成功后若用户反悔，只能走正常 Close，不做隐式删除或“撤销创建”。
@@ -368,7 +371,9 @@ commit 前失败保持 published Workspace、未涉及标签和其 owner 不变�
 4. commit 前复检 path/volume/object identity，防止 load 与 publish 之间被替换。
 5. 一个 Workspace commit 注册路径、追加并选中新 tab；失败/取消释放 reservation 和 staged owners。
 
-Open Recent 只是带 recent-entry correlation 的 Open 请求，不拥有另一套路径规则。recent entry stale、目标不存在或 identity 不可用时返回 Open 的结构化错误，并允许上层按 Recovery/Recent 产品政策更新列表；不得生成空 tab。
+v0.3 Open保留文件内部持久化的Project名称，并从该名称投影tab display name；不得按当前打开路径、文件名或recent entry重命名Project。legacy migration继续只使用其既有显式命名输入，本批New命名规则不改变legacy名称政策。
+
+Open Recent 只是带 recent-entry correlation 的 Open 请求，不拥有另一套路径或命名规则。recent entry stale、目标不存在或 identity 不可用时返回 Open 的结构化错误，并允许上层按 Recovery/Recent 产品政策更新列表；不得生成空 tab。
 
 ### 6.4 Save
 
@@ -391,7 +396,7 @@ Save As 是 Workspace reservation 与 per-tab publication 的组合事务：
 3. 命中本 tab 当前 identity 时按普通 Save 处理，不建立第二 registry entry。
 4. Project Session 冻结 snapshot/baseline/session/operation/target，进入 `SAVING` 并执行 verified publication。
 5. receipt 与 target identity 复核成功后，一个准备好的 commit 同时完成：registry 从旧 identity 切换到新 identity、session path/source/schema/baseline 更新、dirty 清除、reservation 转为 published claim。
-6. Save As 不更换 `tab_id/session_id/runtime_id`，也不因仅改变保存位置推进 Core `project_revision`；它推进 session/tab/workspace 相关 revision。
+6. Save As 不更换 `tab_id/session_id/runtime_id`，不按新target或其stem修改持久`Project.name`或tab display name，也不因仅改变保存位置推进 Core `project_revision`；它只按既有规则推进path/baseline及session/tab/workspace相关revision。
 7. cancellation/storage failure/stale 在 publication 前释放 reservation，保留旧 path/baseline/dirty/history。publication 后的内部 invariant failure 按第5.6节隔离，不虚构磁盘回滚。
 
 组合commit的唯一协调者、锁顺序与storage停止线由§12.5.5固定：Workspace同时持有Workspace gate与exact ProjectSession gate后完成两个无失败pointer swap，ProjectSession和Workspace不得分别提交path真相。普通plan mismatch只能在external publication前拒绝；actual publication后receipt/identity/composition矛盾属于quarantine invariant，不得伪装成普通`RECEIPT_MISMATCH`或声称可靠文件未变。
@@ -617,11 +622,14 @@ modal 可以阻止同一 target 的某些命令，但不能借“当前 modal”
 | `tab_revision` | Workspace tab record | path/source/tab status/attention/owner projection变化 | 只刷新 QWidget |
 | `session_revision` | Project Session | baseline/dirty/session lifecycle/error语义变化 | selection、Preview progress |
 | `project_revision` | Project Session/Core mutation boundary | 持久 Project 内容变化 | Save/Save As 仅更新 baseline/path |
-| `command_revision` | 每标签 Project command boundary；另有 Workspace command projection | enabled/reason/checked/target语义变化 | 无关 progress、无关标签变化 |
-| `runtime_revision` | Project Runtime | selection/playhead/restore/task/error语义变化 | 等价 callback |
+| per-tab `command_revision` | 每标签 Project command boundary | 该tab的target-scoped `enabled/reason/checked/visible`、target identity、focus epoch或selection correlation语义变化 | 无关progress、只改message文案、其他tab变化、不改命令投影的等价observation |
+| Workspace `command_revision` | application-lifetime Workspace command projection owner | application-global state变化、current target变化，或current tab的per-tab command snapshot语义变化 | 非current tab的Project/runtime/command变化、等价重投影 |
+| `runtime_revision` | Project Runtime | selection/playhead/restore/task/error语义变化 | focus移动、等价 callback、只有QWidget重建 |
+| `focus_epoch` | 每标签 Command Interaction owner | 规范化content focus scope/owner改变、modal开闭、IME composition开始/结束、drag-active开始/结束，或tab失去/重新获得前台command资格 | menu/toolbar短暂获得focus但保留前一content scope、hover、等价focus event、selection或Project变化 |
+| `selection_correlation` | 每标签 Project Runtime selection owner | accepted selection集合、primary或linked-companion语义变化，以及`runtime_generation`替换；新值是不复用opaque identity | focus/modal/IME/drag变化、playhead变化、View重建、等价selection event |
 | `runtime_generation` | Project Runtime acceptance owner | 接受域替换/关闭、异步子资源重新世代化 | 普通 tab switch、View 重建 |
 
-当前 `DocumentState.state_revision/project_revision` 与 `CommandStateSnapshot.command_revision` 的已验证语义可以作为 per-tab `session_revision/project_revision/command_revision` 迁移证据；不能把单工程 revision 直接提升为全 Workspace revision。
+当前 `DocumentState.state_revision/project_revision` 与已删除`CommandStateSnapshot.command_revision`测试的有效向量可以作为per-tab `session_revision/project_revision/command_revision`迁移证据；不能把单工程revision直接提升为全Workspace revision。`focus_epoch`和`selection_correlation`是独立stale correlation，不是`runtime_revision`的别名；一个事件可以依上表同时改变runtime与command投影，但每个计数器仍只由表中唯一owner推进。
 
 ### 10.2 Stale 判定
 
@@ -786,13 +794,13 @@ RETIREMENT_LEDGER_CONTRADICTION = "workspace_retirement_ledger_contradiction"
 | `CONTINUATION_PAYLOAD_INVALID` | continuation rejection / `WorkspaceContinuationRejectionCode.PAYLOAD_INVALID` |
 | `CONTINUATION_MISMATCH` | continuation rejection / `WorkspaceContinuationRejectionCode.MISMATCH` |
 
-## 12. 目标 API 候选与可见性
+## 12. API实施结果与可见性
 
-本节把计划名称按可见性分为三类。只有12.1节名称才是未来package-public候选；12.2节只允许留在owner module内部或作为定向测试 seam，12.3节只是架构角色。任何名称都仍处于提议状态，本批不把它加入`movix.app.__init__`、`__all__`、Package API Map或当前公开数量。
+本节保留原设计候选清单的分类结果，并记录当前cutover事实。12.1节名称已实现且按各owner module的`__all__`从`movix.app`公开；12.2节仍只允许留在owner module内部或作为定向测试 seam，12.3节仍只是架构角色。Package API Map和阶段数量已经由后继文档批按当前代码`__all__`完成校准；代码`__all__`仍是oracle。
 
-### 12.1 Package-public 候选
+### 12.1 当前 package-public 实施面
 
-`movix.app.workspace` 的未来package-public候选为：
+`movix.app.workspace`当前从package root公开的本Contract能力族为：
 
 ```text
 Workspace
@@ -844,9 +852,29 @@ ExportSlotStatus
 ExportSlotState
 ```
 
-`movix.app.workspace_commands` 的未来package-public候选为：
+`movix.app.workspace_commands`当前从package root公开的能力族为：
 
 ```text
+CommandId
+CommandReasonCode
+FocusScope
+SelectionSummary
+CommandInteractionContext
+PreviewCommandObservation
+ExportCommandObservation
+CommandState
+CommandStateSnapshot
+WorkspaceCommandStateSnapshot
+CommandResultStatus
+CommandDialogKind
+CommandShellEffectKind
+ExportStartCommandPayload
+CommandDialogCancelledPayload
+CommandOwnerError
+CommandDialogRequest
+CommandShellEffect
+WorkspaceCommandPendingKind
+WorkspaceCommandPending
 WorkspaceCommandScope
 WorkspaceCommandTarget
 WorkspaceCommandInvocation
@@ -860,7 +888,11 @@ WorkspaceContinuationRejection
 WorkspaceCommandRouter
 ```
 
-`movix.app.project_session`的未来package-public候选为：
+该目标清单恰好31项；本返修只新增`WorkspaceCommandPendingKind`与`WorkspaceCommandPending`两个原生result-wrapper名称。command-state本身仍是§13.2裁决的10项，不把pending包装伪装成第11/12个state owner。`AUTH-NPE-CUT-CMD-I1-001`已同批完成全部31项实现、package-root显式导出与公共导入测试；当前`movix.app.__all__`实算132项且唯一，API Map最终校准已经由后继文档批完成。
+
+`CommandStateCoordinator`不再是package-public候选；它在原生Workspace目标中是`movix.app.workspace_commands`内部的application projection owner角色，不保留可由调用方自由构造的公共class。精确公共DTO、内部per-tab snapshot、revision和导出结论见§13.2。该裁决避免Qt、Panel或第三方调用方建立第二projection owner/command bus。
+
+`movix.app.project_session`当前从package root公开的能力族为：
 
 ```text
 ProjectSession
@@ -877,7 +909,7 @@ ProjectSessionError
 
 `ExitTabDecision`固定区分`SAVE = "save"`与`DISCARD = "discard"`；`ExitLifecycleDependencyAction`只有`WAIT = "wait"`；`ExitTaskAction`区分`WAIT = "wait"`、`CANCEL = "cancel"`与`ABANDON = "abandon"`。整体Cancel/Return属于Exit transaction结果，只由Exit continuation的`cancel=True`表达，不伪装为某个tab、existing lifecycle或task action。既有单标签Close继续使用`CloseTaskAction(WAIT/CANCEL/RETURN_TO_EDITING)`，本返修不改变其矩阵。所有动作都必须绑定exact frozen observation，不能应用到调用时的新current。
 
-`WorkspaceCommandInvocation`至少含invocation id、`CommandId`、optional explicit target、expected Workspace/target command revisions与closed payload，**没有scope或long-task policy字段**。`WorkspaceCommandScope`只作为registry-derived observation/origin字段公开；调用方不能构造它来改变路由。`WorkspaceCommandResult`继续使用当前`CommandResultStatus`的typed状态语义，并至少含command id、immutable origin、fresh Workspace/target correlation，以及互斥的dialog、effect、continuation、operation error、command rejection、continuation rejection或领域owner error；result executor不得再次解析current。`WorkspaceCommandTarget`与`WorkspaceCommandOrigin`字段分别按第8.2节和第9.1节固定。
+`WorkspaceCommandInvocation`至少含invocation id、`CommandId`、optional explicit target、expected Workspace/target command revisions与closed initial payload，**没有scope或long-task policy字段**。本设计只把既有Core公共`ProgramSettings`加入该closed initial payload union，不新增workspace command DTO；它只允许用于§13.2.4的`EDIT_APPLY_PROGRAM_SETTINGS`，不得用于resume或其他命令。`WorkspaceCommandScope`只作为registry-derived observation/origin字段公开；调用方不能构造它来改变路由。`WorkspaceCommandResult`继续使用当前`CommandResultStatus`的typed状态语义，并按§13.2.1 closed矩阵携带command id、immutable origin、真实A/B/C correlation及允许共存的pending/dialog/continuation或互斥effect/error/domain result；result executor不得再次解析current。`WorkspaceCommandTarget`与`WorkspaceCommandOrigin`字段分别按第8.2节和第9.1节固定。
 
 ### 12.2 Owner-internal / test seam 候选
 
@@ -893,6 +925,7 @@ LongTaskGate
 LongTaskCommandPolicy
 WorkspaceCommandDefinition
 WorkspaceCommandRegistry
+WorkspaceCommandProjectionOwner
 ProjectCommandPort
 RetiredTerminalCapability
 WorkspaceInvariantCode
@@ -912,7 +945,7 @@ WorkspaceInvariantError
 - 可销毁/重建的Editor View及其纯View restore state；
 - application composition root与Qt effect/dialog adapter。
 
-`ProjectRuntime`、`ProjectTab`等在本文仍首先是owner角色；实现可以包装、拆分、替换或使用更明确的私有名称。`ProjectSession`已由§12.1/§12.5提升为明确的未来package-public候选，但`AUTH-PS-D1-001`完成与名称冻结都不等于当前实现、公开或接受，不得提前加入package根或API Map。
+`ProjectRuntime`、`ProjectTab`等在本文仍首先是owner角色；当前实现使用私有tab/runtime record与Qt `_TabRuntime`组合它们，没有为这些角色增加公开类。`ProjectSession`则已按§12.1/§12.5的准确owner边界实现并从package root公开；后继文档批已经据此完成API Map校准。
 
 ### 12.4 最小领域接口边界，不越界后续领域
 
@@ -924,7 +957,7 @@ WorkspaceInvariantError
 - Preview foreground lease 的 pause/stable/release/acquire 结果；
 - Export job active/terminal identity。
 
-现有`CommandResult`的typed status/dialog/effect/owner error语义与`ProjectCommandPort`相关测试向量应尽量复用，但target/origin字段的破坏性变化必须用目标DTO和兼容adapter表达，不能静默重解释旧同名字段。本文不定义后续领域的transport、节目字段、renderer、候选结构或Project JSON；后续Contract应消费本节identity/revision/origin，不另建current-tab truth。
+旧`CommandResult`的typed status/dialog/effect/owner error语义与`ProjectCommandPort`相关测试向量已经迁入唯一原生`WorkspaceCommandResult`路线；target/origin字段的破坏性变化已由NPE-CUT迁移产品调用方并删除旧shape，没有compatibility adapter或新旧closed union。本文不定义后续领域的transport、节目字段、renderer、候选结构或Project JSON；后续Contract应消费本节identity/revision/origin，不另建current-tab truth。
 
 ### 12.5 ProjectSession lifecycle边界（AUTH-PS-D1-001）
 
@@ -1418,11 +1451,11 @@ class ExitWorkspaceRequest:
     expected_workspace_revision: int
 ```
 
-New的`project_name/sequence_name/timeline_name`都必须是非空且已去除首尾空白的字符串（`value == value.strip()`）；Workspace只验证、不改写。三者均由调用方显式提供，不由PS-I1、Workspace或Core从文件名、默认常量或彼此名称推导。`target`必须是规范绝对`.movix` path，`replace_existing`必须显式，`program_settings`必须是完整且已通过Core验证的`ProgramSettings`；不得接收单独edit rate/canvas字段、dict或`object`。Open只接path和调用方观察到的Workspace revision；调用方不得预读文件、提交schema/source kind、main Timeline或可选migration intent。
+New的`project_name/sequence_name/timeline_name`都必须是非空且已去除首尾空白的字符串（`value == value.strip()`）；Workspace只验证、不改写。Qt调用方必须先取得用户确认的规范绝对`.movix` target，再显式构造`project_name = target.stem`、`sequence_name = "Program"`、`timeline_name = "Timeline"`；target stem不满足既有非空、trimmed验证时在request构造和任何文件/tab副作用前拒绝。该规则只固定Qt New调用方的输入产生方式：PS-I1、Workspace与Core仍不得从path、默认值或彼此名称推导、补齐或改写这些字段。`target`必须是规范绝对`.movix` path，`replace_existing`必须显式，`program_settings`必须是完整且已通过Core验证的`ProgramSettings`；不得接收单独edit rate/canvas字段、dict或`object`。Open只接path和调用方观察到的Workspace revision；调用方不得预读文件、提交schema/source kind、main Timeline或可选migration intent，v0.3 Open保留文件内的持久Project名称而不按path重命名。
 
 New/Open/Close/Exit初始请求中的`expected_workspace_revision`只用于创建operation前的Workspace topology/admission门禁，不复制进`WorkspaceLifecycleContinuation`。初始请求成功进入operation后，continuation的freshness由前述exact operation/decision与实际依赖owner决定。`ExitWorkspaceRequest`不携带tab、existing operation或task payload；Workspace在一次admission中自行冻结全体tab、ProjectSession lifecycle dependency与active task observation。
 
-所有identity生成责任固定如下：调用方不为New/Open传`operation_id/tab_id/session_id/runtime_id/project_id/sequence_id/graph_id`。Workspace owner-internal identity seam在真正需要operation时生成`operation_id`，在candidate staging前生成app `tab_id/session_id/runtime_id`；New准确调用Accepted Core create边界`Project.create(name=request.project_name, sequence_name=request.sequence_name, timeline_name=request.timeline_name, program_settings=request.program_settings)`，不传三个可选Core ID，由Core Project creation owner生成`project_id/sequence_id/graph_id`。Open v0.3保留文件中的Core IDs；legacy Open由`LegacyMigrationDecision`提供owner预分配或源graph约束的`sequence_id/timeline_id`，continue时提交的`ProjectMigrationIntent`必须逐值匹配decision，不能自行换ID。所有identity在一次Workspace生命周期内不复用；失败candidate的ID永久退休但不进入公开tab。
+所有identity生成责任固定如下：调用方不为New/Open传`operation_id/tab_id/session_id/runtime_id/project_id/sequence_id/graph_id`。Workspace owner-internal identity seam在真正需要operation时生成`operation_id`，在candidate staging前生成app `tab_id/session_id/runtime_id`；New准确调用Accepted Core create边界`Project.create(name=request.project_name, sequence_name=request.sequence_name, timeline_name=request.timeline_name, program_settings=request.program_settings)`，不传三个可选Core ID，由Core Project creation owner生成`project_id/sequence_id/graph_id`。New成功tab的display name来自该新Project持久`name`；Open v0.3保留文件中的Core IDs与持久名称，Save As只改变publication path/baseline而不重命名Project；legacy Open由`LegacyMigrationDecision`提供owner预分配或源graph约束的`sequence_id/timeline_id`，continue时提交的`ProjectMigrationIntent`必须逐值匹配decision，不能自行换ID或套用Qt New的名称。所有identity在一次Workspace生命周期内不复用；失败candidate的ID永久退休但不进入公开tab。
 
 Open先inspect/reserve/load并读取schema。v0.3直接形成candidate；v0.1/v0.2只完成legacy shape/materialization和零/单/多Timeline分类，不迁移。零/单Timeline返回`PENDING + DECISION_REQUIRED + LegacyMigrationDecision + WorkspaceLifecycleContinuation`；调用方在`ContinueWorkspaceLifecycleRequest.migration_intent`中提供完整`ProjectMigrationIntent`，其中mode和IDs必须匹配decision，sequence name、CREATE_EMPTY_GRAPH的timeline name及完整ProgramSettings由用户/产品明确给出。Workspace fresh验证continuation/reservation/source observation后，把intent原样交给Core `migrate_legacy_project()`并只消费`ProjectMigrationResult`。Cancel释放reservation/raw candidate并消费token；成功migration也消费token。合法相关但被DTO/typed Core migration拒绝的payload返回同operation ID的`REJECTED`且不消费原continuation，调用方只有在source observation/reservation仍fresh时才能用原token修正intent或Cancel；correlation/source stale则消费token并释放operation。多Timeline不提供continuation，直接返回Core typed unsupported error。整个流程不得读取main、数组第一项或Timeline rate来自动构造intent；decision中观察到的source edit rate只供明确选择和Core最终验证。
 
@@ -1878,7 +1911,7 @@ EXITING接受后才逐个复用ProjectSession的exact Close prepare/accept/termi
 17. A existing dependency在B Exit-owned Save已admit后terminal时，A原result/ledger与B Save owner都不改变；A publication只记录fresh事实并保持同一execution Return token的AVAILABLE/CLAIMED状态，B terminal才按quarantine、claimed Return、replacement、复用同identity的Wait、pre-EXITING顺序作唯一resolution。
 18. A terminal与B terminal各自真实publication恰好各+1；A与B之间不发布replacement，B折叠A事实不第三次推进。A或B的`OUTCOME_UNKNOWN`/PUBLISHED后矛盾都优先quarantine，不能被Return、Wait或普通replacement覆盖；current切换不改变任一origin。
 
-#### 12.5.7 当前DocumentSession/storage逐项迁移或删除
+#### 12.5.7 NPE-CUT设计时DocumentSession/storage逐项迁移或删除（历史）
 
 | 当前名称/能力 | 目标迁移或删除 | 批次与保留证据 |
 | --- | --- | --- |
@@ -1909,9 +1942,11 @@ EXITING接受后才逐个复用ProjectSession的exact Close prepare/accept/termi
 | `ProjectStorageErrorCode/Error/Diagnostic/Phase` | 保留owner与准确code/字段，作为ProjectSession result/error的typed storage分支 | 不复制code、不用generic wrapper |
 | `ProjectStoragePort`及standard/fake adapter | 升级为目标Project/v0.3 prepare plan + publication outcome port；fake覆盖NOT_PUBLISHED/PUBLISHED/OUTCOME_UNKNOWN | 实施批；不得同时支持产品v0.2/v0.3 selector，不把unknown伪装普通error |
 
-当前`movix.editing._project_semantics`的tuple snapshot和`movix.app.project_snapshot`的v0.2 bytes snapshot都不是目标baseline算法。PS-I1必须删除前者，或先把所有H3/NPE private调用点改成直接消费Core `create_project_semantic_snapshot()`后删除其名称；NPE-CUT再删除app旧算法。任何字段代理、hash转接或“相同结果”兼容包装仍算第二算法，验收必须扫描实现和调用点。
+上表制定时，`movix.editing._project_semantics`的tuple snapshot和`movix.app.project_snapshot`的v0.2 bytes snapshot都不是目标baseline算法，因而形成了表中的删除义务。当前cutover已删除这些旧owner/算法，ProjectSession直接消费Core `create_project_semantic_snapshot()`；代码中没有字段代理、hash转接或“相同结果”兼容包装形成第二baseline算法。
 
-#### 12.5.8 后继批次、交付物与停止线
+#### 12.5.8 当时后继批次、交付物与停止线（历史）
+
+下表保留PS-I1、NPE-P1、NPS-I1及NPE-CUT在各自发布/审核时的范围与停止线，不表示当前Workspace、ProjectSession、schema/writer、Router或Qt仍停留在该历史阶段。
 
 | 批次 | 前置 | 必须交付 | 停止线 |
 | --- | --- | --- | --- |
@@ -1922,9 +1957,9 @@ EXITING接受后才逐个复用ProjectSession的exact Close prepare/accept/termi
 
 本设计本身不授权以上任何实现；每批都需要独立任务与审核回流。`PS-I1`、`NPE-P1`与`NPS-I1`均已另行授权并审核接受；`AUTH-NPS-I1-001`中由`REVIEW-NPS-I1-001 = Changes Required`指出的两项数据安全阻塞已由`REVIEW-NPS-I1-002`确认关闭。这些批次都不自动授权`NPE-CUT`。
 
-## 13. 当前公共 API 版本化迁移表
+## 13. 公共 API 版本化迁移表（历史计划与当前结果）
 
-本节术语是最终目标结论，不是本批删除授权：
+本节保留cutover前对旧公共名称的版本化结论和迁移义务；表中“当前”均指该设计批当时，不是当前产品现场。当前NPE-CUT工作树已按这些结论完成Workspace/ProjectSession/command公开面和调用方切换，旧DocumentSession、旧CommandRouter/CommandState产品面和旧composition无产品调用方；本批不同步API Map。以下术语是当时的目标结论，不是本文单独给出的删除授权：
 
 - **保留**：同名公共API继续存在，允许增加向后兼容的Workspace/per-tab组合语义。
 - **降为per-tab**：同名公共API只服务explicit target的inner boundary；application-global职责移走，但名称可由adapter或新实现继续提供。
@@ -1952,56 +1987,636 @@ EXITING接受后才逐个复用ProjectSession的exact Close prepare/accept/termi
 | `DocumentExportLifecyclePort` | **降为per-tab，兼容保留** | 保留active/terminal/cancel/close及retry语义；不作为application-global child port |
 | `DocumentPreviewLifecyclePort` | **降为per-tab，兼容保留** | 保留协作close/partial retry；前台lease另由Workspace协调 |
 
-当前legacy single-document入口在NPE-CUT前继续按现有Contract运行；目标Workspace不得通过它装配新ProjectSession。ProjectSession/Document生命周期不设产品可达兼容期：private preparation完成后由NPE-CUT同批切换全部调用方并删除旧入口。
+该表制定时，legacy single-document入口在NPE-CUT前继续按旧Contract运行；这是为原子cutover保留的历史迁移边界。当前ProjectSession/Workspace产品调用方已直接切换，旧单document入口已删除，没有产品可达兼容期或current-only facade。
 
 ### 13.2 Command state 10 项
 
 | 当前公开名称 | 目标结论 | 迁移义务 |
 | --- | --- | --- |
-| `CommandId` | **保留并版本化语义迁移** | 稳定command identity尽量保留；`document.close`解释为当前标签Close，`application.exit`保持全局；不按字符串猜scope |
-| `CommandReasonCode` | **兼容保留，后继扩展** | 现有值不重解释；Workspace/path/slot/target原因进入目标版本 |
-| `FocusScope` | **保留为 per-tab focus observation** | 不能作为Workspace truth，需与tab/focus epoch相关 |
-| `SelectionSummary` | **降为 per-tab runtime projection** | 继续是不可变观察，必须绑定target，不得跨tab复用 |
-| `CommandInteractionContext` | **替代/扩展** | 目标版本增加tab/runtime/focus origin；旧shape不能表达多标签 |
-| `PreviewCommandObservation` | **降为 per-tab** | 继续由origin Preview投影，不复制到Workspace全局状态 |
-| `ExportCommandObservation` | **降为 per-tab并组合全局slot观察** | coordinator state仍per-tab；outer command state额外读取slot，不把slot写回coordinator |
-| `CommandState` | **保留值语义、按scope分层** | enabled/visible/checked/reason继续typed；状态必须说明Workspace或target tab owner |
-| `CommandStateSnapshot` | **降为per-tab，保留名称** | 新增Workspace command snapshot；旧snapshot只表达explicit target，不再代表整个应用 |
-| `CommandStateCoordinator` | **降为per-tab，兼容保留** | per-tab coordinator保留投影语义，新增Workspace-level projection；一个实例统治应用的边界退役 |
+| `CommandId` | **同名原生保留并扩展** | 唯一owner为`movix.app.workspace_commands`；本设计目标恰好29项；新增项的准确名称、值和顺序见§13.2.4；`document.close`是标签Close，`application.exit`是Workspace Exit；不按字符串猜scope |
+| `CommandReasonCode` | **breaking replacement** | 唯一owner同上；只保留§13.2.2值，旧single-document原因不设alias |
+| `FocusScope` | **同名原生保留** | per-tab interaction observation；不是Workspace/Project truth，与exact `focus_epoch`相关 |
+| `SelectionSummary` | **breaking replacement** | per-tab Runtime selection的immutable projection；必须有opaque correlation，不得跨tab复用 |
+| `CommandInteractionContext` | **breaking replacement** | 显式包含workspace/tab/session/runtime/focus/IME/modal/drag/selection correlation；旧shape删除 |
+| `PreviewCommandObservation` | **breaking replacement** | 显式绑定origin tab/session/runtime/generation，不复制Preview truth |
+| `ExportCommandObservation` | **breaking replacement** | 显式绑定origin；global slot仍由Workspace组合，不写回Export owner |
+| `CommandState` | **breaking replacement** | enabled/visible/checked/reason继续typed，新增registry-derived scope |
+| `CommandStateSnapshot` | **breaking replacement并扩展** | 只表达exact per-tab Project command snapshot，本设计目标恰好22项target-scoped state；公开Workspace组合投影由新`WorkspaceCommandStateSnapshot`表达 |
+| `CommandStateCoordinator` | **公开删除** | 不进入package root/API Map；由owner-internal per-tab state boundary + application projection owner取代，Qt不可构造 |
+
+新增且唯一的command-state公开名称为`WorkspaceCommandStateSnapshot`，owner同样是`movix.app.workspace_commands`；它表达application-global + fresh current-tab的29项组合投影，不替代、包装或别名per-tab `CommandStateSnapshot`。因此command-state package-root名单仍恰好是上表除`CommandStateCoordinator`外的9项 + `WorkspaceCommandStateSnapshot`，共10项。
+
+本返修另外新增的公开command-result包装名称恰好为`WorkspaceCommandPendingKind`与`WorkspaceCommandPending`，二者不进入上表10项command-state计数，也不拥有领域pending truth。连同§12.1其余既有Workspace command候选，`movix.app.workspace_commands`目标package-root总数由29变为31；准确31项名单以§12.1代码块为准。
+
+公开读取入口只位于已有`WorkspaceCommandRouter`：`snapshot() -> WorkspaceCommandStateSnapshot`，以及`snapshot_for(*, tab_id: EntityId, session_id: EntityId, runtime_id: EntityId, runtime_generation: int) -> CommandStateSnapshot | None`。后者只在四重identity命中同一live tab时返回exact fresh snapshot；unknown/closed/stale identity返回`None`且零revision/副作用，调用方应移除该local surface，不重定向current。两个方法都只读同一projection owner，不得构建second coordinator或暴露registry。
+
+#### 13.2.1 公开DTO、enum与validation
+
+本节是NPE-CUT的breaking target，不设过渡期和双shape。除`CommandStateCoordinator`按上表删除外，其余9个旧名称与新增`WorkspaceCommandStateSnapshot`均由`movix.app.workspace_commands`唯一实现，实施完成时从`movix.app` package root显式导出。本设计批不修改`__init__.py`、`__all__`或API Map。
+
+`FocusScope` member/value恰好为：
+
+```text
+GLOBAL = "global"
+TIMELINE = "timeline"
+PREVIEW = "preview"
+MEDIA = "media"
+TEXT_INPUT = "text_input"
+```
+
+公开DTO的准确字段为：
+
+```text
+SelectionSummary(
+    selection_correlation: EntityId,
+    selected_clip_ids: tuple[EntityId, ...],
+    primary_clip_id: EntityId | None,
+)
+
+CommandInteractionContext(
+    workspace_id: EntityId,
+    tab_id: EntityId | None,
+    session_id: EntityId | None,
+    runtime_id: EntityId | None,
+    runtime_generation: int | None,
+    runtime_revision: int | None,
+    focus_scope: FocusScope,
+    focus_epoch: int | None,
+    modal_active: bool,
+    ime_composing: bool,
+    timeline_drag_active: bool,
+    selection: SelectionSummary | None,
+    media_panel_visible: bool,
+    export_panel_visible: bool,
+    theme_light_active: bool,
+)
+
+PreviewCommandObservation(
+    tab_id: EntityId,
+    session_id: EntityId,
+    runtime_id: EntityId,
+    runtime_generation: int,
+    playback_status: PlaybackStatus,
+    requested_playing: bool,
+    video_time: Time,
+)
+
+ExportCommandObservation(
+    tab_id: EntityId,
+    session_id: EntityId,
+    runtime_id: EntityId,
+    runtime_generation: int,
+    active_job_id: EntityId | None,
+    cancel_available: bool,
+    retry_job_id: EntityId | None,
+    output_path: str | None,
+)
+
+CommandState(
+    command_id: CommandId,
+    scope: WorkspaceCommandScope,
+    enabled: bool,
+    reason_code: CommandReasonCode | None,
+    user_text: str | None,
+    visible: bool,
+    checked: bool | None,
+    allows_auto_repeat: bool,
+)
+
+CommandStateSnapshot(
+    workspace_id: EntityId,
+    tab_id: EntityId,
+    session_id: EntityId,
+    runtime_id: EntityId,
+    runtime_generation: int,
+    tab_revision: int,
+    session_revision: int,
+    project_revision: int,
+    runtime_revision: int,
+    focus_scope: FocusScope,
+    focus_epoch: int,
+    selection_correlation: EntityId,
+    command_revision: int,
+    states: tuple[CommandState, ...],
+)
+
+WorkspaceCommandStateSnapshot(
+    workspace_id: EntityId,
+    workspace_revision: int,
+    command_revision: int,
+    current_target: WorkspaceCommandTarget | None,
+    states: tuple[CommandState, ...],
+)
+```
+
+`WorkspaceCommandTarget`在本目标中准确含`tab_id/session_id/runtime_id/runtime_generation`、`expected_tab_revision/expected_session_revision/expected_project_revision/expected_runtime_revision/expected_command_revision`，以及可空`focus_scope/focus_epoch/selection_correlation`。focus fields必须同时为`None`或同时有值；selection correlation只能来自同一target interaction snapshot。`FOCUS_LOCAL`调用必须三者完整，非focus-local route只比较registry声明的相关字段，不得因多携带focus correlation使Save/Undo误stale。
+
+为使Qt只消费typed result而不猜测内部registry，§12.1列出的既有command result桥接名称也在同一`movix.app.workspace_commands` owner内原生封闭。`CommandResultStatus` member/value恰好为：
+
+```text
+EXECUTED = "executed"
+REJECTED = "rejected"
+COMMAND_STATE_STALE = "command_state_stale"
+DIALOG_REQUIRED = "dialog_required"
+EFFECT_REQUIRED = "effect_required"
+DIALOG_CANCELLED = "dialog_cancelled"
+PENDING = "pending"
+OWNER_ERROR = "owner_error"
+```
+
+`CommandDialogKind`是breaking native enum，member/value恰好为`NEW_PROJECT_TARGET = "new_project_target"`、`OPEN_PROJECT_PATH = "open_project_path"`、`SAVE_AS_TARGET = "save_as_target"`、`EXPORT_TARGET = "export_target"`与`WORKSPACE_LIFECYCLE = "workspace_lifecycle"`；旧`DOCUMENT_DIRTY/EXIT_EXPORT`值删除，不设alias，Close/Exit的准确阶段继续由已接受`WorkspaceLifecycleResult`表达。`CommandShellEffectKind`恰好为`SET_MEDIA_PANEL_VISIBLE = "set_media_panel_visible"`、`SET_EXPORT_PANEL_VISIBLE = "set_export_panel_visible"`、`ACTIVATE_LIGHT_THEME = "activate_light_theme"`、`ACTIVATE_DARK_THEME = "activate_dark_theme"`、`SHOW_ABOUT = "show_about"`、`OPEN_OUTPUT = "open_output"`与`CLOSE_APPLICATION = "close_application"`。
+
+`WorkspaceCommandPendingKind`是command result层唯一PENDING discriminator，member/value恰好为：
+
+```text
+LIFECYCLE_DECISION = "lifecycle_decision"
+LIFECYCLE_CHILD_TERMINAL = "lifecycle_child_terminal"
+EXPORT_JOB = "export_job"
+```
+
+已接受的`WorkspaceLifecyclePendingKind.EXIT_EXECUTION`不复制成第四个command pending kind：它只存在于`WorkspaceState.exit_delivery`，负责完整Exit plan的`continue_pending()`调用在执行期间保持in-flight，不提前返回中间`WorkspaceCommandResult`。Qt若需要显示这段进度，只观察Workspace owner的fresh delivery。
+
+`WorkspaceCommandContinuation`在目标中准确含`token: EntityId`、`kind: str`、`origin: WorkspaceCommandOrigin`、`payload_family: str`、`dialog_id: EntityId | None`与`dialog_kind: CommandDialogKind | None`。两个dialog字段必须同时为空或同时存在；target dialog及`LIFECYCLE_DECISION`由Router新建的dialog continuation必须逐值匹配同一result的`CommandDialogRequest`。`LIFECYCLE_CHILD_TERMINAL`的Exit Return-only continuation不是新dialog request，两个dialog字段保持为空。token是唯一capability/correlation，不编码path/tab/job；purpose固定来自immutable `origin.purpose`。
+
+这些公开桥接DTO的准确字段为：
+
+```text
+ExportStartCommandPayload(
+    target: Path,
+    replace_existing: bool,
+)
+
+CommandDialogCancelledPayload(
+    dialog_id: EntityId,
+    dialog_kind: CommandDialogKind,
+)
+
+CommandOwnerError(
+    owner: str,
+    code: str,
+    message: str,
+    phase: str | None = None,
+    details: tuple[tuple[str, str], ...] = (),
+)
+
+CommandDialogRequest(
+    dialog_id: EntityId,
+    dialog_kind: CommandDialogKind,
+    origin: WorkspaceCommandOrigin,
+    suggested_path: Path | None = None,
+    lifecycle_result: WorkspaceLifecycleResult | None = None,
+)
+
+CommandShellEffect(
+    effect_id: EntityId,
+    kind: CommandShellEffectKind,
+    origin: WorkspaceCommandOrigin,
+    target_visible: bool | None = None,
+    output_path: Path | None = None,
+)
+
+WorkspaceCommandPending(
+    kind: WorkspaceCommandPendingKind,
+    operation_id: EntityId | None = None,
+    job_id: EntityId | None = None,
+)
+
+WorkspaceCommandResult(
+    status: CommandResultStatus,
+    command_id: CommandId,
+    origin: WorkspaceCommandOrigin,
+    workspace_snapshot: WorkspaceCommandStateSnapshot,
+    target_snapshot: CommandStateSnapshot | None = None,
+    lifecycle_result: WorkspaceLifecycleResult | None = None,
+    project_edit_result: ProjectEditResult | None = None,
+    pending: WorkspaceCommandPending | None = None,
+    dialog_request: CommandDialogRequest | None = None,
+    shell_effect: CommandShellEffect | None = None,
+    continuation: WorkspaceCommandContinuation | None = None,
+    operation_error: WorkspaceOperationError | None = None,
+    command_rejection: WorkspaceCommandRejection | None = None,
+    continuation_rejection: WorkspaceContinuationRejection | None = None,
+    owner_error: CommandOwnerError | None = None,
+)
+```
+
+桥接validation固定为：path必须absolute且规范化；Export target必须`.mp4`，bool拒绝`0/1`；dialog/effect的`origin.command_id`必须属于其kind允许的registry行。四个target dialog不带`lifecycle_result`；`WORKSPACE_LIFECYCLE`必须带同origin、status为PENDING的已接受lifecycle result且不带`suggested_path`。`CommandShellEffect.effect_id`必须是Router为该exact `origin.invocation_id + command_id + purpose`新生成且不复用的identity；panel effect只带`target_visible`并要求exact target origin，Open Output只带exact origin与absolute `output_path`，theme/About/Close Application是global且不带二者，Close Application只可在fresh Workspace `CLOSED`后产生。`CommandOwnerError.owner`闭集为`workspace/project_session/project_storage/editing/preview/export/shell_effect`，`code`非空且是owner typed code的原值，Qt不得解析`message`；details冻结、key唯一且顺序稳定。
+
+`WorkspaceCommandPending`的两个identity槽互斥：`LIFECYCLE_DECISION/LIFECYCLE_CHILD_TERMINAL`必须且只带`operation_id`；`EXPORT_JOB`必须且只带`job_id`。identity必须与同一result的lifecycle result或exact origin Export observation逐值相等。它不拥有进度、terminal或retry truth，只把本次command result关联到已有owner。
+
+`WorkspaceCommandResult`的`command_id/origin`必须相等，target snapshot若存在必须与origin exact identity/generation相等；application-global结果不得携target snapshot。除effect分支外，`workspace_snapshot`是结果形成时实际可得的fresh投影：成功owner mutation后为C，preflight rejection/stale为B（B不可得时为A），不得伪造revision。分支固定为：
+
+- `DIALOG_REQUIRED`恰有target `dialog_request + continuation`，`pending/lifecycle_result`均为空；dialog与continuation的dialog identity逐值相等。初次结果无error，只有下述可修正resume允许再带一种typed error。
+- `EFFECT_REQUIRED`恰有`shell_effect`，只携Router完成A/B preflight后真实读到的执行前B snapshots；effect尚未执行，因此这里绝不声称C、`EXECUTED`或post-effect checked值。
+- `PENDING`恰有非空`pending`，其余组合只允许下表；不能从command id、`None`排列或message猜pending含义。
+- `REJECTED/COMMAND_STATE_STALE`恰有一种rejection；`OWNER_ERROR`恰有operation error或owner error之一。
+- `EXECUTED`可带lifecycle/project edit result之一或仅依fresh C snapshots表达Preview/Export成功；`DIALOG_CANCELLED`不带owner mutation result。
+
+PENDING closed矩阵固定为：
+
+| command pending kind | 必须/禁止字段 | Router continuation | 唯一推进owner | Qt规则 |
+| --- | --- | --- | --- | --- |
+| `LIFECYCLE_DECISION` | `lifecycle_result=PENDING/DECISION_REQUIRED`且operation ID相等；必须有`WORKSPACE_LIFECYCLE` dialog request，且其`lifecycle_result`与顶层逐值相等；禁止domain job | 必须存在并包装exact owner continuation | 用户只能通过`WorkspaceCommandRouter.continue_pending()`提交exact决定；Workspace消费后推进 | 不轮询Router；等待用户positive/cancel resume。owner若先发布replacement，Qt只读fresh Workspace delivery并替换旧dialog/token |
+| `LIFECYCLE_CHILD_TERMINAL`，普通Close | `lifecycle_result=PENDING/CHILD_TERMINAL`；dialog request禁止 | 禁止；与普通Close owner result的None逐值一致 | exact Workspace close operation绑定的retired-generation child terminal capability | Qt不得resume或重放Close；可由已接受lifecycle driver有界观察`Workspace.observe()`，不调用Router推进terminal |
+| `LIFECYCLE_CHILD_TERMINAL`，Exit Wait/执行中Return已claim/`EXITING` teardown | 同上；operation ID必须等于Exit delivery；不复制`EXIT_EXECUTION` | 当且仅当underlying Exit CHILD_TERMINAL公开AVAILABLE Return continuation时必须存在；Return已claim或`EXITING`时禁止 | existing lifecycle/task/Exit-owned Save/teardown的各自exact owner terminal；Workspace只在owner事实提交后推进Exit journal | 有Return token时只允许用户Return resume；否则只由Exit driver观察Workspace owner。可以为窗口响应有界轮询fresh delivery，但不得重放plan/command或制造terminal |
+| `EXPORT_JOB` | `lifecycle_result/dialog_request`禁止；job ID必须命中origin tab/runtime/generation的fresh Export owner observation | 禁止 | exact origin `ExportCoordinator` job callback；Start/Retry创建的新job或Cancel指向的active job | 只订阅/观察Export owner及fresh command snapshot；不得轮询Router、构造continuation或把cancel-request当terminal |
+
+`WorkspaceLifecyclePendingKind.EXIT_EXECUTION`期间，负责plan的`continue_pending()`仍在执行线程in-flight；另一个Qt观察面可按已接受Exit driver读取`WorkspaceState.exit_delivery`并在其公开AVAILABLE Return token时发起一次exact Return resume。该delivery不是第二`WorkspaceCommandResult`、第二continuation registry或可由Qt推进的状态。
+
+unknown/cross-purpose/cross-command/cross-tab/wrong dialog/kind/payload/token/stale全部在continuation registry从`AVAILABLE` claim前拒绝，返回typed continuation rejection且零owner/effect/Project/history/dirty/revision副作用；unknown没有可消费record，其余非法尝试不消费仍合法token。origin已closed/stale时owner将record转为不可恢复`RETIRED`并拒绝，绝不解析current寻找替代target。
+
+##### Shell effect唯一B/execute/post-refresh pipeline
+
+Router对effect command只执行A/B与registry gate，然后在owner-internal issuance ledger以`origin.invocation_id`登记唯一`effect_id`并返回`EFFECT_REQUIRED + B`；同一invocation replay只能得到同一effect record或typed replay rejection，不能生成第二ID。Router不执行Qt副作用，也不返回C。唯一effect pipeline如下：
+
+1. application-lifetime、composition-owned的私有Qt effect executor以`effect_id + origin.invocation_id + command_id/purpose`在其消费ledger中原子claim；ledger不属于Widget且在View/tab重建时不丢失，重复delivery只返回既有私有outcome，不再次执行。
+2. executor只对effect携带的exact origin执行一次。Widget已销毁、target不匹配等expected failure也形成该effect ID的terminal attempted outcome；不得改投current。
+3. effect成功或expected failure后，executor先把attempt/outcome写入私有ledger，再调用公开`WorkspaceCommandRouter.snapshot()`；origin-local surface仍存在时另调用`snapshot_for(exact origin identity/generation)`。这只是fresh read，不是completion dispatch。
+4. Qt先用fresh snapshot统一重投影QAction/menu/toolbar/local surface，再生成仅含`effect_id/outcome/safe details`的私有Qt completion/feedback。该completion不进入`movix.app`公共API、不回调Router、不推进command revision。
+5. post-effect snapshot读取、投影或私有completion失败时保留已消费outcome；恢复后只重新读取/投影，不重放effect。Qt不得伪造C、自增revision或直接把期望值写进QAction checked。
+
+`CLOSE_APPLICATION`仍只能由Router在fresh Workspace `CLOSED`后生成一次terminal effect ID；同一私有ledger保证QMainWindow terminal close exactly-once。不存在同时由Router和Qt各执行一次、或公共effect completion与私有completion并存的第二pipeline。
+
+##### Dialog resume唯一公开入口与token矩阵
+
+公开入口准确为：
+
+```python
+def continue_pending(
+    self,
+    *,
+    continuation: WorkspaceCommandContinuation,
+    payload: (
+        NewWorkspaceProjectRequest
+        | OpenWorkspaceProjectRequest
+        | SaveWorkspaceProjectAsRequest
+        | ExportStartCommandPayload
+        | CommandDialogCancelledPayload
+        | ContinueWorkspaceLifecycleRequest
+    ),
+) -> WorkspaceCommandResult: ...
+```
+
+这一个入口同时服务target dialog和已接受Workspace lifecycle continuation，不提供`resume_dialog()`、重新`dispatch()`或Qt callback bus。四个target dialog的initial `dispatch()` payload必须为`None`：New/Open/Save As/Export Start分别返回`DIALOG_REQUIRED`，Router在同一锁域登记`token + dialog_id + dialog kind + command id + immutable origin/purpose + 唯一positive payload type`。positive completion只把对应request作为`continue_pending(payload=...)`提交；request本身不加`dialog_id`，exact correlation来自公开continuation中的`dialog_id/dialog_kind`及Router token record。cancel completion只提交`CommandDialogCancelledPayload`，其dialog identity必须逐值匹配同一continuation。Close/Exit等lifecycle initial dispatch仍提交各自已有initial request；其`LIFECYCLE_DECISION` resume只接受`ContinueWorkspaceLifecycleRequest`，Cancel/Return继续使用该Accepted DTO的closed cancel字段，不改用target-dialog cancel payload。
+
+固定purpose为`document.new.target`、`document.open.path`、`document.save_as.target`、`export.start.target`或underlying Workspace lifecycle continuation purpose；purpose不由Qt传入。Save As与Export target dialog的continuation携带A捕获的exact tab/session/runtime/generation/revision，New/Open为application-global origin。等待期间current改变不影响record；resume仍只提交origin，origin失效则stale/closed拒绝，不捕获新current。
+
+token状态矩阵固定为：
+
+| resume结果 | token处理 | owner/副作用 |
+| --- | --- | --- |
+| positive成功、target dialog cancel成功，或Accepted lifecycle合法terminal消费 | `AVAILABLE -> CLAIMED -> CONSUMED`；result若产生下一阶段pending，必须登记不同token，只有已接受Exit execution/Wait规则明确要求复用的outer token保持其既有identity | exact owner最多调用一次；cancel-before-operation零owner mutation |
+| payload类型/shape错误、wrong dialog/kind/purpose/command/tab或合法可修正的pre-admission typed error | claim前拒绝，或安全回退`CLAIMED -> AVAILABLE`；result返回原continuation和fresh dialog/request供修正 | 能证明owner未调用/未admit；Project/history/dirty/revision为零 |
+| unknown token | 无record可改变 | typed `UNKNOWN`，零副作用 |
+| consumed replay、origin closed/stale | record保持`CONSUMED`，或`AVAILABLE -> RETIRED` | typed consumed/stale/closed，零owner调用；不重定向current |
+| owner在调用前抛出或明确证明未admit的temporary failure | `CLAIMED -> AVAILABLE` | 可用同token显式重试；不得自动重试 |
+| owner protocol failure、post-call结果不确定或无法证明未提交 | 保持`CLAIMED`并进入既有diagnostic/quarantine；**不得**伪记`CONSUMED`或恢复`AVAILABLE` | 不再次调用owner；后继recovery裁决，Router/Qt不得猜测或重放 |
+
+为表达“可修正且dialog仍打开”，`DIALOG_REQUIRED`初次结果不带error；resume后的可修正pre-admission失败允许携带原`dialog_request + continuation`及恰好一种typed `operation_error/owner_error`，仍禁止lifecycle/project edit/effect/pending payload。其余error分支不携可调用continuation。任何新token必须先原子登记再发布result，任何旧token消费必须与对应owner admission/合法cancel在同一gate决定。
+
+validation固定为：
+
+1. DTO均`@dataclass(frozen=True, slots=True)`；bool字段拒绝`0/1`，revision/epoch/generation拒绝bool、负数和非int，identity拒绝空白字符串。
+2. `SelectionSummary.selected_clip_ids`必须是tuple、顺序稳定且无重复；空集时`primary_clip_id is None`，非空时primary必须且只能是集合成员。correlation即使对空selection也必须存在，且每次accepted semantic selection改变换新值。
+3. `CommandInteractionContext`的tab/session/runtime/generation/runtime revision/focus epoch/selection必须全空或按target完整共存。无tab时focus固定`GLOBAL`、selection为`None`、drag/panel均为false；`TEXT_INPUT`可与`ime_composing=True`共存，其他scope下IME composing属组合违约。该DTO不携Canvas或Export preset选择；Canvas只允许从同轮ProjectSession/Core `Project.sequence.program_settings.canvas`读取。
+4. Preview/Export observation必须与interaction的exact tab/session/runtime/generation相等才可组合；不相等是invariant，不降级为“不可用”。`PreviewCommandObservation.video_time`必须是`Time`，`playback_status`必须是`PlaybackStatus`。
+5. Export的`cancel_available=True`要求active job；active/retry不共存；output不与active/retry共存且必须是已规范化的absolute path字符串。全局Export slot只从`WorkspaceState.export_slot`组合，不写入此DTO。
+6. `CommandState.enabled`当且仅当`reason_code is None`；enabled时`user_text is None`。hidden状态固定为`visible=False/enabled=False/reason_code=FEATURE_UNAVAILABLE/user_text=None/checked=None/allows_auto_repeat=False`。可check命令恰好为`view.media_panel`、两个theme、`playback.toggle`和`export.open_panel`；可见时checked必须是bool，其余命令必须`None`。`allows_auto_repeat=True`只可能用于Previous/Next Frame，且只有对应项的`availability`已在后续Product/Contract版本中成为`PRODUCT`时才可发布；当前两项仍隐藏，故当前所有已发布state均为`False`。能力正式进入产品面后，该位不因普通disabled/checked变化而改变。
+7. `CommandStateSnapshot.states`必须按`CommandId`声明顺序恰好包含22个non-`APPLICATION_GLOBAL`状态且无重复；所有identity/revision/focus/selection必须来自同轮coherent read。`WorkspaceCommandStateSnapshot.states`必须恰好包含全29项；有current tab时`current_target`identity/revision必须与本次组合的per-tab snapshot相等，无tab时必须为`None`。两种snapshot都只提供`state_for(command_id)`作lookup；per-tab snapshot对application-global id拒绝查询。
+
+#### 13.2.2 `CommandReasonCode`与禁用优先级
+
+enum member/value固定为：
+
+```text
+WORKSPACE_EXIT_PREPARING = "workspace_exit_preparing"
+WORKSPACE_EXITING = "workspace_exiting"
+WORKSPACE_CLOSED = "workspace_closed"
+CURRENT_TAB_REQUIRED = "current_tab_required"
+TARGET_NOT_READY = "target_not_ready"
+TARGET_SAVING = "target_saving"
+TARGET_CLOSE_PREPARING = "target_close_preparing"
+TARGET_CLOSING = "target_closing"
+TARGET_CLEAN = "target_clean"
+MODAL_ACTIVE = "modal_active"
+TEXT_INPUT_ACTIVE = "text_input_active"
+IME_COMPOSING = "ime_composing"
+TIMELINE_DRAG_ACTIVE = "timeline_drag_active"
+FOCUS_OUTSIDE_SCOPE = "focus_outside_scope"
+NO_SELECTION = "no_selection"
+NOTHING_TO_UNDO = "nothing_to_undo"
+NOTHING_TO_REDO = "nothing_to_redo"
+PREVIEW_UNAVAILABLE = "preview_unavailable"
+PREVIEW_CLOSED = "preview_closed"
+PREVIEW_ERROR = "preview_error"
+PREVIEW_RETRY_UNAVAILABLE = "preview_retry_unavailable"
+TIMELINE_EMPTY = "timeline_empty"
+EXPORT_SLOT_BUSY = "export_slot_busy"
+EXPORT_JOB_ACTIVE = "export_job_active"
+EXPORT_JOB_INACTIVE = "export_job_inactive"
+EXPORT_CANCEL_UNAVAILABLE = "export_cancel_unavailable"
+EXPORT_RETRY_UNAVAILABLE = "export_retry_unavailable"
+EXPORT_OUTPUT_UNAVAILABLE = "export_output_unavailable"
+RECENT_PROJECT_UNAVAILABLE = "recent_project_unavailable"
+FEATURE_UNAVAILABLE = "feature_unavailable"
+COMMAND_STATE_STALE = "command_state_stale"
+```
+
+本Contract的该enum恰好31项且名称/值均唯一。`CANVAS_UNSELECTED`删除且不得保留alias：合法`movix.project.v0.3` Project必有exactly one Sequence与完整非空`ProgramSettings.canvas`，不存在“工程合法但Canvas尚未选择”的command-state。Export Start的B gate只从同轮ProjectSession/Core Project读取该Canvas；interaction、Qt、session view state和Export preset都不得提供、覆盖或推进第二份Canvas truth。Canvas超出某个Export backend/profile能力时属于既有Export preflight typed result，不重解释为Canvas缺失；Canvas产品UI只按§13.2.10读取/提交完整ProgramSettings，不修改Export状态机。
+
+投影优先级固定为：`FEATURE_UNAVAILABLE`（hidden） -> Workspace `CLOSED/EXITING/EXIT_PREPARING` -> `MODAL_ACTIVE` -> target缺失/非READY/长任务gate -> registry声明适用的`IME_COMPOSING/TEXT_INPUT_ACTIVE` -> `TIMELINE_DRAG_ACTIVE` -> focus/selection -> command-family事实。低优先级原因不覆盖高优先级原因；未声明某项input-conflict的definition不得仅因该事实禁用，例如Program Settings panel的显式Apply不与普通text-field focus竞争，但IME尚未commit时仍必须阻止构造payload。`COMMAND_STATE_STALE`只用于typed dispatch/result反馈，不是一个可稳态投影的disabled state。`user_text`可由Qt/localization对code作展示映射，Router、Qt和测试都不得从英文message反解code或恢复动作。
+
+#### 13.2.3 per-tab snapshot与Workspace组合投影
+
+package-public immutable `CommandStateSnapshot`是exact per-tab Project command snapshot，恰好含：
+
+```text
+workspace_id
+tab_id/session_id/runtime_id/runtime_generation
+tab_revision/session_revision/project_revision/runtime_revision
+focus_scope/focus_epoch/selection_correlation
+command_revision
+states: tuple[CommandState, ...]  # 恰好22个non-APPLICATION_GLOBAL CommandId，声明顺序
+```
+
+每个tab的Project command boundary只从一次coherent read中获取`ProjectSessionObservation + ProjectEditObservation + Project Runtime interaction/Preview/Export observation`。Project与editing observation的session/project/sequence/graph/revision必须逐值相关；runtime/Preview/Export必须命中同tab/session/runtime/generation。组合期间任一相关revision改变就丢弃本次中间值并重读，不得拼接“旧Project + 新history/selection”。组合失败不发布snapshot、不替换semantic key、不推进revision。
+
+application-lifetime owner-internal `WorkspaceCommandProjectionOwner`消费fresh `WorkspaceState`、application interaction事实与current tab的exact per-tab snapshot，组成唯一公开`WorkspaceCommandStateSnapshot`：
+
+- application-global状态由Workspace事实投影；target-scoped状态来自fresh current tab snapshot；零tab时全部target-scoped command用`CURRENT_TAB_REQUIRED`。
+- current从A切到B时立即以B的existing per-tab command snapshot重投影并推进Workspace `command_revision`；不把A状态递延到B，也不重置A/B自身per-tab revision。
+- current=A时，B的Project/runtime/focus/selection/task变化最多推进B自身per-tab revision，不推进A或Workspace projection revision，不使已捕获的A origin stale。
+- `WorkspaceCommandProjectionOwner`只投影、不dispatch；`WorkspaceCommandRouter`只preflight/dispatch/continue；两者共用同一immutable registry，不得互相复制一份分类表。
+
+per-tab与Workspace `command_revision`都在各自owner首次成功发布时为`0`，之后每次semantic key改变恰好`+1`；一次组合commit同时改变多项state也只`+1`，等价重投影为`+0`，数值不在owner换代间复用。`focus_epoch`在每tab interaction owner首次有效observation时为`0`，每次§10.1声明的semantic focus事件恰好`+1`；`selection_correlation`是不复用opaque identity，不允许Qt以数值自增或从selected ID集合派生。
+
+#### 13.2.4 29项immutable `CommandId` registry
+
+owner-internal `WorkspaceCommandDefinition`固定字段为`command_id`、`scope`、`focus_requirement: FocusScope | None`、`explicit_target_policy`、`initial_payload_family`、`resume_payload_family`、`handler_family`、`required_gates: frozenset[LongTaskGate]`、`availability`、`state_fact_family`、`lifecycle_policy_family`、`repeat_policy`、`result_family`。`explicit_target_policy`只有`FORBIDDEN`、`CAPTURE_CURRENT_OR_EXACT`、`EXACT_LOCAL`；`availability`只有`PRODUCT`与`FEATURE_UNAVAILABLE`；`repeat_policy`只有`IGNORE_AUTOREPEAT`和`BOUNDED_LATEST_WINS`。registry是按`CommandId`声明顺序构造的immutable mapping，启动时证明恰好29项、无重复、key与definition id相等且字段合法；失败是composition invariant。initial payload只进入`dispatch()`，resume payload只进入§13.2.1的`continue_pending()`；`FORBIDDEN`不是`None`的别名，两个入口不得互换family。
+
+本Contract版本的`FEATURE_UNAVAILABLE`集合恰好为`DOCUMENT_OPEN_RECENT`、三个`VIEW_TIMELINE_ZOOM_*`与`PLAYBACK_PREVIOUS_FRAME/PLAYBACK_NEXT_FRAME`；它们仍有完整scope/target/payload/owner/gate definition，但投影固定为hidden state且dispatch零owner/effect。将来产品批要启用时必须修订Contract和测试，不使用runtime feature flag或selector。其余23项`availability=PRODUCT`。
+
+新增member的声明位置固定在`EDIT_DELETE`之后、`VIEW_MEDIA_PANEL`之前；表格即完整`CommandId`名称、值和顺序oracle。不得把它追加到末尾、改用`PROGRAM_SETTINGS_*`别名，或同时保留28项旧enum与29项新enum。该扩展不新增Python公开名称：`workspace_commands`公共名单仍31项、command-state名单仍10项；实施时只扩展既有`CommandId`与`WorkspaceCommandInvocation.payload`的closed union。
+
+简写及失败投影固定为：`W`=`WORKSPACE_MUTATION_OPEN`，失败依status为`WORKSPACE_EXIT_PREPARING/WORKSPACE_EXITING/WORKSPACE_CLOSED`；`T`=`TARGET_COMMAND_ACCEPTING`，只证明exact tab/session/runtime/generation仍live且没有进入Close preparing/Closing/closed接受域，无target为`CURRENT_TAB_REQUIRED`，非accepting为`TARGET_NOT_READY/TARGET_CLOSE_PREPARING/TARGET_CLOSING`。**SAVING仍通过T**，因为纯View、允许的Preview、状态观察与active Export cooperative Cancel仍可用；`P`=`TARGET_PERSISTENT_MUTATION_OPEN`，只给Project持久mutation使用，在T通过后遇到SAVING返回`TARGET_SAVING`，不承担Preview/View/Export Cancel gate；`G`=`GLOBAL_EXPORT_SLOT_FREE`，占用为`EXPORT_SLOT_BUSY`。Close与Export Start/Retry的SAVING拒绝由各自唯一`lifecycle_policy_family`与§13.2.5 join得到`TARGET_SAVING`，不复制进T/P。`A/B/C`表示普通fresh gate、owner成功提交后重投影；shell effect只到A/B并按§13.2.1私有executor执行后fresh read，旧的“effect已完成并附带C”缩写删除。`ORIGIN_LIFECYCLE_CAPABILITY`只出现在已存在的Close/Exit continuation definition，不是下表普通initial dispatch的gate。
+
+| `CommandId = value` | scope / focus / explicit target | initial payload / resume payload | 唯一handler边界 | gates、enabled事实与stable reason | mutation前stale / result与refresh |
+| --- | --- | --- | --- | --- | --- |
+| `DOCUMENT_NEW = "document.new"` | global / none / forbidden | initial `None` / resume `{NewWorkspaceProjectRequest, CommandDialogCancelledPayload}` | `Workspace.new_project` lifecycle | `W`；Workspace ACTIVE；否则exit/closed reason | initial返回origin-bound target dialog；resume再A/B；lifecycle PENDING按closed矩阵，否则owner提交后C |
+| `DOCUMENT_OPEN = "document.open"` | global / none / forbidden | initial `None` / resume `{OpenWorkspaceProjectRequest, CommandDialogCancelledPayload, ContinueWorkspaceLifecycleRequest}` | `Workspace.open_project` lifecycle | `W`；Workspace ACTIVE | target dialog后resume；legacy migration decision再只走同一token入口的lifecycle payload；成功后C |
+| `DOCUMENT_OPEN_RECENT = "document.open_recent"` | global / none / forbidden | initial `OpenRecentProjectRequest` / resume `ContinueWorkspaceLifecycleRequest` | future `Workspace.open_recent` lifecycle | `FEATURE_UNAVAILABLE`优先；未启用时不读Recent provider | hidden；零owner；未来启用后无item=`RECENT_PROJECT_UNAVAILABLE`，legacy decision才允许resume |
+| `DOCUMENT_CLOSE = "document.close"` | current / none / capture current or exact | initial `CloseProjectTabRequest` / resume `ContinueWorkspaceLifecycleRequest` | `Workspace.close_tab`，active task走Close decision | `T`；SAVING由Close family唯一映射`TARGET_SAVING`；active Export进专用lifecycle | A/B + exact target；PENDING discriminator准确；owner commit后C只刷origin/global |
+| `DOCUMENT_SAVE = "document.save"` | current / none / capture current or exact | initial `SaveWorkspaceProjectRequest` / resume `FORBIDDEN` | `Workspace.save_project` -> exact `ProjectSession` | `T+P`；clean=`TARGET_CLEAN`；SAVING=`TARGET_SAVING` | A/B + tab/session/project/command；publication/commit gate；C |
+| `DOCUMENT_SAVE_AS = "document.save_as"` | current / none / capture current or exact | initial `None` / resume `{SaveWorkspaceProjectAsRequest, CommandDialogCancelledPayload}` | `Workspace.save_project_as` + path reservation | `T+P`；没有payload前不按path投影disabled；reservation冲突是typed operation result | initial返回exact target dialog；resume再A/B + path decision；publication/commit后C |
+| `APPLICATION_EXIT = "application.exit"` | global / none / forbidden | initial `ExitWorkspaceRequest` / resume `ContinueWorkspaceLifecycleRequest` | `Workspace.exit_workspace` aggregate lifecycle | `W`；ACTIVE可进入；EXIT_PREPARING/EXITING/CLOSED不建第二transaction | A/B；PENDING/Exit delivery按closed矩阵；owner提交后C |
+| `EDIT_UNDO = "edit.undo"` | current / none / capture current or exact | initial `None` / resume `FORBIDDEN` | unique outer Router -> exact `ProjectSession.editing.undo` | `T+P`；`history.can_undo`；否则`NOTHING_TO_UNDO` | A/B same-round edit observation；owner expected version；`ProjectEditResult` + C |
+| `EDIT_REDO = "edit.redo"` | current / none / capture current or exact | initial `None` / resume `FORBIDDEN` | unique outer Router -> exact `ProjectSession.editing.redo` | `T+P`；`history.can_redo`；否则`NOTHING_TO_REDO` | 同Undo |
+| `EDIT_SPLIT = "edit.split"` | focus-local / Timeline / local必须exact，menu/shortcut可捕获current | initial `None` / resume `FORBIDDEN` | unique Router以B selection/playhead构造`ProjectEditRequest(SplitClipEdit)` | `T+P`；modal/IME/text/drag/focus/selection/frame/internal-range事实 | A/B + focus/selection/Project version；`ProjectEditResult` + C |
+| `EDIT_DELETE = "edit.delete"` | focus-local / Timeline / 同Split | initial `None` / resume `FORBIDDEN` | unique Router以B selection构造单一Project transaction | `T+P`；modal/IME/text/drag/focus/selection事实 | 同Split；无playhead依赖 |
+| `EDIT_APPLY_PROGRAM_SETTINGS = "edit.apply_program_settings"` | `CURRENT_TAB` / none / `EXACT_LOCAL` | initial `ProgramSettings` / resume `FORBIDDEN` | unique Router以B Project edit observation构造且只构造一个`ProjectEditRequest(ReplaceProgramSettingsEdit)`并委托exact `ProjectSession.editing.execute` | `T+P`；PRODUCT；modal/IME及Project lifecycle事实；普通text-field focus不构成竞争shortcut，Qt raw draft不参与command state | A/B + exact tab/session/runtime/generation/project/command；owner返回typed `ProjectEditResult`后C；`NO_OP/REJECTED`零Project/history/dirty mutation |
+| `VIEW_MEDIA_PANEL = "view.media_panel"` | current / none / capture current or exact | initial `None` / resume `FORBIDDEN` | `CommandShellEffect(SET_MEDIA_PANEL_VISIBLE, exact tab)` | `T`；SAVING允许；checked来自interaction | `EFFECT_REQUIRED + B`；Qt executor后fresh read，不改Project |
+| `VIEW_TIMELINE_ZOOM_IN = "view.timeline_zoom_in"` | focus-local / Timeline / exact local | initial `None` / resume `FORBIDDEN` | future typed Timeline View effect | `FEATURE_UNAVAILABLE`优先；启用后才检查`T`/focus/modal/IME/text/drag | hidden；零effect |
+| `VIEW_TIMELINE_ZOOM_OUT = "view.timeline_zoom_out"` | focus-local / Timeline / exact local | initial `None` / resume `FORBIDDEN` | future typed Timeline View effect | 同zoom in | 同zoom in |
+| `VIEW_TIMELINE_ZOOM_RESET = "view.timeline_zoom_reset"` | focus-local / Timeline / exact local | initial `None` / resume `FORBIDDEN` | future typed Timeline View effect | 同zoom in | 同zoom in |
+| `VIEW_THEME_LIGHT = "view.theme_light"` | global / none / forbidden | initial `None` / resume `FORBIDDEN` | `CommandShellEffect(ACTIVATE_LIGHT_THEME)` | 无long-task gate；modal/Workspace terminal gate；checked来自application interaction | `EFFECT_REQUIRED + B`；Qt executor后fresh read |
+| `VIEW_THEME_DARK = "view.theme_dark"` | global / none / forbidden | initial `None` / resume `FORBIDDEN` | `CommandShellEffect(ACTIVATE_DARK_THEME)` | 同Light，checked取反向theme truth | 同Light effect pipeline |
+| `PLAYBACK_TOGGLE = "playback.toggle"` | focus-local / Preview / local必须exact，menu/shortcut可捕获current | initial `None` / resume `FORBIDDEN` | exact origin `AVPreviewCoordinator.play/pause` | `T`；SAVING允许；preview absent/closed/error/focus/modal/IME/text/drag reason；checked=`requested_playing` | A/B + runtime/generation/focus；owner提交后typed Preview result + C |
+| `PLAYBACK_BEGIN = "playback.begin"` | focus-local / Preview / 同Toggle | initial `None` / resume `FORBIDDEN` | exact `AVPreviewCoordinator.seek(Time.zero())` | `T`；SAVING允许；Preview/focus gate | 同Toggle |
+| `PLAYBACK_PREVIOUS_FRAME = "playback.previous_frame"` | focus-local / Preview / 同Toggle | initial `None` / resume `FORBIDDEN` | future exact Preview bounded frame-step | `FEATURE_UNAVAILABLE`优先；启用后才检查`T`/Preview/focus | hidden；零owner |
+| `PLAYBACK_NEXT_FRAME = "playback.next_frame"` | focus-local / Preview / 同Toggle | initial `None` / resume `FORBIDDEN` | future exact Preview bounded frame-step | 同Previous | 同Previous |
+| `PLAYBACK_RETRY = "playback.retry"` | focus-local / Preview / 同Toggle | initial `None` / resume `FORBIDDEN` | exact `AVPreviewCoordinator.retry` | `T`；SAVING允许；只有fresh retryable error，否则`PREVIEW_RETRY_UNAVAILABLE` | A/B；owner提交后typed Preview result + C |
+| `EXPORT_OPEN_PANEL = "export.open_panel"` | current / none / capture current or exact | initial `None` / resume `FORBIDDEN` | `CommandShellEffect(SET_EXPORT_PANEL_VISIBLE, exact tab)` | `T`；SAVING允许；checked来自interaction | `EFFECT_REQUIRED + B`；Qt executor后fresh read；不取消job |
+| `EXPORT_START = "export.start"` | current / none / Panel必须exact | initial `None` / resume `{ExportStartCommandPayload, CommandDialogCancelledPayload}` | exact origin Export port；Workspace只acquire slot | `T+G`；SAVING由Export Start/Retry family映射`TARGET_SAVING`；empty/active job/slot为typed reason；Canvas只读exact ProgramSettings | target dialog后resume A/B + exact Project/Export/slot；job admit后`PENDING/EXPORT_JOB + C` |
+| `EXPORT_CANCEL = "export.cancel"` | current / none / task/Panel必须exact | initial `None` / resume `FORBIDDEN` | exact origin Export cooperative cancel | `T`；SAVING允许；active job + cancel available，否则inactive/cancel-unavailable | A/B + job/generation；cancel request提交后`PENDING/EXPORT_JOB + C`，无Router continuation |
+| `EXPORT_RETRY = "export.retry"` | current / none / task/Panel必须exact | initial `None` / resume `FORBIDDEN` | exact origin Export retry；Workspace acquire slot | `T+G`；SAVING由family映射`TARGET_SAVING`；否则active/retry-unavailable/slot busy | A/B + retry identity/slot；新job admit后`PENDING/EXPORT_JOB + C` |
+| `EXPORT_OPEN_OUTPUT = "export.open_output"` | current / none / task/Panel必须exact | initial `None` / resume `FORBIDDEN` | `CommandShellEffect(OPEN_OUTPUT, exact tab/path)` | `T`；SAVING允许；fresh receipt，否则`EXPORT_OUTPUT_UNAVAILABLE` | `EFFECT_REQUIRED + B`；Qt executor后fresh read；Qt不提交path |
+| `HELP_ABOUT = "help.about"` | global / none / forbidden | initial `None` / resume `FORBIDDEN` | `CommandShellEffect(SHOW_ABOUT)` | 无long-task gate；modal/Workspace terminal gate | `EFFECT_REQUIRED + B`；Qt executor后fresh read |
+
+除Previous/Next Frame外，registry的`repeat_policy`默认并固定为`IGNORE_AUTOREPEAT`，并通过`CommandState.allows_auto_repeat`公开投影；Qt不读私有registry。当前Previous/Next仍是hidden `FEATURE_UNAVAILABLE`，所以也投影`False`；只有未来Product/Contract显式启用后才投影bounded repeat。因此Delete、Split、Play/Pause、Export Start/Cancel等一次physical key press最多dispatch一次；Qt必须在建立invocation之前丢弃auto-repeat，Router仍用`invocation_id`防止重放，不得依赖任一层单独保证。未来启用的Previous/Next Frame bounded repeat必须在key release、focus/tab变化、modal或失焦时停止，且latest-wins；该规则不扩展到结构编辑。
+
+#### 13.2.5 长任务/lifecycle状态矩阵
+
+下表中“允许”仍须通过该行registry其他事实；“专用”表示普通command不直接remove/mutate，而是进入已接受lifecycle决策/continuation；“拒绝”必须返回本节typed reason/rejection且零owner side effect。表中A指命令target tab；其他tab仍按§8.1正常工作。
+
+`lifecycle_policy_family`是下表第一列的闭集，准确映射为：New/Open/Recent；Exit；Save/Save As；Close；Undo/Redo/Delete/Split/Program Settings Apply；View/Zoom/Preview/Export Panel/Open Output；Export Start/Retry；Export Cancel；Theme/About。每个`CommandId`恰好属于一族，因此§13.2.4的单项definition与下表join后对Saving、active Export、Close preparing、Exit preparing/exiting都有唯一结果。
+
+| 命令族 | A `SAVING` | A active Export | A `CLOSE_PREPARING/CLOSING` | Workspace `EXIT_PREPARING` | Workspace `EXITING/CLOSED` |
+| --- | --- | --- | --- | --- | --- |
+| New/Open/Recent | 允许 | 允许 | 允许；不接管A Close | 拒绝`WORKSPACE_EXIT_PREPARING` | 拒绝`WORKSPACE_EXITING/CLOSED` |
+| Exit | 允许；把existing Save作dependency | 允许；聚合task decision | 允许；只等待existing Close | 禁止第二Exit transaction；UI只恢复已有dialog/driver | 拒绝新dispatch |
+| A Save/Save As | 拒绝`TARGET_SAVING` | 允许 | 拒绝close reason | 拒绝；只有进入Exit前已存在的exact operation继续 | 拒绝 |
+| A Close | 拒绝`TARGET_SAVING` | 专用Wait/Cancel/Return lifecycle | 拒绝重入；只continuation继续 | 拒绝新Close；existing Close归原operation | 拒绝 |
+| A Undo/Redo/Delete/Split/Program Settings Apply | 拒绝`TARGET_SAVING` | 允许 | 拒绝close reason | 拒绝`WORKSPACE_EXIT_PREPARING` | 拒绝 |
+| A View/zoom/Preview/Export Panel/Open Output | 允许只读/纯View和Preview操作 | 允许 | 拒绝普通command | 拒绝普通command | 拒绝 |
+| A Export Start/Retry | 拒绝`TARGET_SAVING` | 拒绝`EXPORT_SLOT_BUSY/EXPORT_JOB_ACTIVE` | 拒绝close reason | 拒绝 | 拒绝 |
+| A Export Cancel | 有active cancellable job则允许 | 允许 | 拒绝；改走Close lifecycle选择 | 拒绝新command；Exit-owned task action只由Exit continuation | 只retired terminal/cancel journal，不是普通command |
+| Theme/About | 允许（modal仍优先禁用） | 允许 | 允许（modal仍优先） | 拒绝普通action | 拒绝 |
+
+SAVING join的唯一计算顺序为“registry target/identity T -> 本表`lifecycle_policy_family` SAVING格 -> 仅持久mutation再检查P -> 其余command-family事实/G”。因此结果恰好为：
+
+| A SAVING时的family | T | family SAVING格 / P | 唯一结果 |
+| --- | --- | --- | --- |
+| Save/Save As、Undo/Redo/Delete/Split/Program Settings Apply | 通过 | P拒绝 | disabled `TARGET_SAVING`，零Project/history mutation |
+| Close | 通过 | Close family拒绝；不调用P | disabled `TARGET_SAVING`，不进入Close prepare |
+| Export Start/Retry | 通过 | Export Start/Retry family先拒绝；不调用P/G | disabled `TARGET_SAVING`，不acquire slot、不调用Export owner |
+| 纯View/Panel/Open Output及允许的Preview | 通过 | family允许；不调用P | 继续检查自身typed事实并可执行；effect仍只返回B |
+| active Export cooperative Cancel | 通过 | family允许；不调用P | 继续检查exact job/cancel capability，可提交一次cancel request |
+| 只读状态观察 | 不经过dispatch gate | 不调用P | fresh snapshot/owner observation始终可读 |
+
+该顺序只检查命令的exact target A；B标签的T/P/family事实完全独立，A进入SAVING不推进B的per-tab command revision，也不禁用B命令。`TARGET_SAVING`只有P或上述两个非持久family格可以产出，但同一CommandId只命中其中一个来源：持久mutation命中P，Close与Export Start/Retry命中family，故不存在两处竞争原因。
+
+#### 13.2.6 Editing路径和手势correlation
+
+| 用户动作 | 唯一路径 | 必须capture | commit前门禁 | typed result / refresh |
+| --- | --- | --- | --- | --- |
+| Move drag | Timeline typed `MoveClipIntent` -> composition-owned exact `TimelineEditCoordinator` -> stable `ProjectSession.editing` | drag id + tab/session/runtime/generation + project edit version + focus epoch + selection correlation + clip/track/time typed input | target仍current、runtime generation/acceptance未变、Timeline focus/selection仍命中、tab READY、无modal/IME、Project version fresh | `ProjectEditResult`；只刷匹配origin tab，再投影global action |
+| Trim start/end drag | 同Move，typed `TrimClipStartIntent/TrimClipEndIntent` | 同Move | 同Move + 合法source/collision/link/lock由editing owner原子验证 | 同Move |
+| Undo/Redo | `WorkspaceCommandRouter` -> exact `ProjectSession.editing.undo/redo` | invocation origin + A/B exact edit version | registry gates + B same-round history + owner commit gate | `WorkspaceCommandResult.project_edit_result` + C |
+| Delete | `WorkspaceCommandRouter`；Qt只提交`CommandId.EDIT_DELETE`和exact origin，不提交Clip/link/edit request | focus epoch + selection correlation；B中的全部selected IDs/primary | Timeline非文本focus，无IME/modal/drag，selection fresh/non-empty；Router从同轮graph规范化linked closure并构造一个`ProjectEditRequest` | 一次discrete press最多一个transaction/entry；typed edit result + C |
+| Split | `WorkspaceCommandRouter`；Qt只提交`CommandId.EDIT_SPLIT`和exact origin | focus epoch + selection correlation + B fresh `video_time` | 恰有primary selection；linked companion由同轮graph求解；`video_time`必须按fresh `ProgramSettings.edit_rate`帧对齐且严格位于所有参与Clip半开区间内 | 一次discrete press最多一个Project transaction/entry；typed edit result + C |
+| Program Settings Apply | `WorkspaceCommandRouter`；Qt只提交`CommandId.EDIT_APPLY_PROGRAM_SETTINGS`、exact target和完整typed `ProgramSettings` | tab/session/runtime/generation + B project/edit version + command revision；不捕获Qt raw draft作为owner事实 | `T+P`、无modal/IME、origin仍current且READY；Router构造一个`ReplaceProgramSettingsEdit`，Core在同一candidate中验证完整settings与现有graph | 一次Apply最多一个transaction/entry；`ProjectEditResult(COMMITTED/NO_OP/REJECTED)` + exact origin C |
+
+drag start只建立不可变correlation和视觉preview，不创建history entry。tab switch、runtime generation变化、关闭接受域、modal/IME开始、focus epoch或selection correlation变化都必须先取消手势且不调用editing owner；切回原tab也不恢复旧drag。commit开始后只能使用drag start绑定的exact coordinator，不允许重解析current。owner自身的expected Project version/transaction gate是最后一道原子门禁；任一stale/disabled/focus mismatch都保持Project/history/dirty/selection不变。
+
+#### 13.2.7 Router Snapshot A/B/C和stale发布
+
+1. **A**：每次dispatch只读一个fresh公开Workspace projection；对无explicit target的current/focus-local命令立即捕获A current target。A内部的Project/edit/runtime来自同轮coherent read，但A与后续B是两次独立read，不要求共用旧object。
+2. **B**：向exact `ProjectCommandPort`重读同target coherent snapshot，只比较registry声明的identity/revision/focus/selection/job/slot依赖。A/B之间current切换不把A origin重定向B；若命令在A捕获exact A后不再依赖current，它可以继续作用A，但Qt只刷新A。B的无关变化不影响A。
+3. **owner mutation boundary**：B通过后，per-tab command boundary在释放guard前立即调用exact owner；Project editing仍必须由`ProjectSession.editing`以B `ProjectEditVersion`原子重验。任一失配都在owner mutation、Export slot acquire或外部effect登记之前返回typed stale/rejection。
+4. **C**：只在Project/lifecycle/Preview/Export owner已成功提交真实状态后重读exact origin tab的coherent snapshot和fresh Workspace projection。result永久携带A origin与typed owner result；C current可以是B tab，但A的tab-local refresh不得应用到B。revision只由这些真实owner publication推进。
+5. **effect例外**：Router登记effect ID并返回`EFFECT_REQUIRED`时effect尚未执行，result只能携带B。C不属于该Router result；Qt executor按§13.2.1 exactly-once执行后调用公开snapshot取得fresh post-effect observation。expected failure、refresh失败或completion失败都不把B改名为C，也不重放effect。
+6. dialog/pending continuation不复用A/B的revision作新dispatch；resume使用immutable origin和purpose-bound token按§9及§13.2.1重读相关owner。disabled/stale/cancel不伪造C，而是返回实际读到的A或B以及typed code。
+
+#### 13.2.8 Qt投影与result消费
+
+| Qt入口 | 状态输入 | 触发与target | result消费 | 禁止 |
+| --- | --- | --- | --- | --- |
+| Menu / Toolbar | 同一`WorkspaceCommandStateSnapshot.state_for(CommandId)`；同一action identity可被多处mount | 只fresh snapshot的`CommandId`和`current_target`；application-global不附target | 非effect result先投影其真实A/B/C；effect result先exactly-once执行，再公开fresh read并投影；只刷origin tab | 按是否有tab自行启用，或读私有registry |
+| Shortcut | 与action同一enabled/checked/reason/visible | 先应用modal -> IME/text -> drag -> focus优先级；auto-repeat策略由与repeat definition一致的Qt注册表投影 | 一次dispatch；stale不自动retry | hidden/disabled shortcut绕过gate，或第二shortcut bus |
+| Timeline local Delete/Split | current时消费Workspace snapshot中同一state；显式tab/local surface可消费exact `CommandStateSnapshot`，不从QGraphicsItem推导enabled | 只发`CommandId` + snapshot-derived exact target，无Clip/time/edit payload | 只接受matching tab/session/runtime/generation origin result | 直接调coordinator、传partner/link/can_split |
+| Timeline Move/Trim drag | app composition发放的opaque exact drag binding；非command-state bypass | 发typed drag intent给binding；Widget不保存façade/revision owner | 消费`ProjectEditResult`，只刷origin View，随后要求fresh command projection | 第二Router/command bus，或切tab后改投current |
+| per-tab Program Settings panel | exact local `CommandStateSnapshot.state_for(EDIT_APPLY_PROGRAM_SETTINGS)`；显示值只来自exact Project `ProgramSettings` | raw草稿先由Qt typed parser形成完整`ProgramSettings`，再携snapshot-derived exact target dispatch；不设menu/toolbar/global shortcut | 只接受matching origin的typed `ProjectEditResult`；成功/NO_OP后从fresh Project重投影，rejection保留可修正草稿 | 直接调`ProjectSession.editing`/`ReplaceProgramSettingsEdit`，用草稿冒充Project truth，或切tab后改投current |
+| Shell effect executor | `EFFECT_REQUIRED`携带的B + exact `effect_id/origin` | 私有ledger原子claim后执行一次 | outcome落ledger -> 公开snapshot fresh read -> 投影 -> 私有completion/feedback | 把B当C、向Router提交公共completion、失败后重放effect、直接写checked |
+
+Qt可在一次event/dialog/effect/drag生命周期内暂存immutable public snapshot、origin、continuation、effect或opaque drag binding，但不得自增revision、保存Project/history/editing façade、观察私有registry/coordinator，或在result后重新解析current。`enabled/checked/visible/reason_code`必须只从fresh公开snapshot逐值投影到QAction、Toolbar、menu、accessible description和Timeline局部入口；本地化文案是code的view mapping，不是授权事实。执行Widget/theme effect本身不授权Qt直接写期望checked，checked只能在post-effect owner observation触发command projection后改变。
+
+native modal必须在打开前以immutable origin记录发起tab、发起对象和focus fallback chain，并显示发起工程/对象/影响；开启后`MODAL_ACTIVE`对所有非modal命令优先。Cancel恢复仍存在的发起对象，成功聚焦origin结果观察区，失败聚焦typed error指向的字段/摘要；对象失效时按“同事务合法控件 -> 所属Panel入口 -> 当前tab编辑起点 -> 当前tab -> Welcome主动作”fallback。任一恢复都不得把focus送往后台/已关闭tab，也不得为恢复focus重定向command result。
+
+#### 13.2.9 已删除测试行为向量迁移清单
+
+| 分类 | 必须迁移/替代的行为向量 | 不得继续绑定的legacy形状 |
+| --- | --- | --- |
+| **必须迁移：公共值与validation** | 29 `CommandId`值/顺序；reason/focus enum精确值；DTO frozen/slotted/strict bool/revision/identity；state hidden/checkable/repeat不变量；per-tab snapshot恰好22项、Workspace snapshot恰好29项，均无重复、有序与`state_for` | 旧single-document fields、旧reason enum数量、旧constructor positional shape |
+| **必须迁移：state/revision** | modal/drag/focus/selection/history/Preview/Export原因优先级；equivalent projection不推进；semantic target变化单调推进；composition failure不发布；输入DTO/Project/history不变 | `DocumentState.state_revision`代替Workspace/per-tab revision，以live mutable Project另一时刻拼投影 |
+| **必须迁移：Router** | complete immutable classification；A/B两次fresh gate；hidden/disabled/stale/wrong payload的固定前置且零owner call；B reason胜出；owner成功后C；post-projection/protocol violation不伪造result；typed owner error不解析message | current-only provider、`TimelineEditSession` identity、旧document/session revision pair、旧private route class名 |
+| **必须迁移：Editing** | Undo/Redo只从same-round history观察；Delete与Split的fresh selection/link/Core重查；Split strict internal range/frame alignment；typed error/result/C refresh；零副作用stale | `EditingError`、`TimelineEditResult`、Qt提交selected member/partner/can_split，Delete/Split直调coordinator |
+| **必须迁移：Qt action/dispatch** | menu/toolbar复用同一QAction identity；完整snapshot原子投影；typed disabled reason与enabled/visible/checked；一次trigger一次dispatch；fresh snapshot建立invocation；非effect result按真实A/B/C投影；stale不重试 | 只按has-tab启用、Qt读Router registry、额外command callback path |
+| **必须迁移：Qt interaction/result/effect** | text input优先；IME/modal/drag/focus semantic event；menu/toolbar保留前content focus；stale selection失效；typed dialog与token exact correlation；PENDING discriminator/owner推进；effect ID exactly-once、B/execute/fresh-read/private completion；expected failure/refresh失败不重effect | 单current session adapter、通用50ms document token polling假定、旧ProductShell对象图、把effect B当C |
+| **被目标Contract明确替代** | NO_DOCUMENT/OPENING/READY/SAVING/CLOSING/CLOSED的单document矩阵 -> Workspace + per-tab矩阵；New/Open替换active document -> staged新tab；单document Exit -> aggregate Exit；global export block -> per-tab + single slot | 不把旧矩阵作为兼容分支保留 |
+| **可删除的纯legacy实现断言** | 旧owner module/public count；`_CommandContextProvider`、`_SessionRuntimeBundle`、旧private helper/class名；`editing_session is ...`；standalone coordinator constructor；旧adapter具体依赖/源码字符串扫描 | 这些不是用户行为，不迁入新fixture |
+
+#### 13.2.10 Canvas / ProgramSettings产品纵切（AUTH-NPE-CUT-CAN-D1-001；REPAIR-NPE-CUT-CAN-D1-002）
+
+本节只冻结后继实现输入、命令与Qt边界，不建立Canvas session、Preview/Export preset或第二owner。Core `Project.sequence.program_settings`仍是唯一可写事实，准确shape为完整`ProgramSettings(edit_rate: FrameRate, canvas: ProgramCanvas)`；`ProgramCanvas`完整包含positive integer `width_pixels/height_pixels`与positive exact `pixel_aspect_ratio: Fraction`。合法v0.3 Project没有Canvas缺失状态，§13.2.2继续不含`CANVAS_UNSELECTED`。backend/profile不支持某个合法Canvas只在后继Export preflight返回其领域typed result，不改变这里的Project合法性。
+
+##### New：path -> overwrite -> Canvas -> publication
+
+`DOCUMENT_NEW`仍使用§13.2.1已有`NEW_PROJECT_TARGET` dialog和唯一Router continuation，不新增dialog kind或resume DTO。Qt把整个New向导视为该dialog的一次origin-bound completion，步骤固定为：
+
+1. initial `dispatch(payload=None)`只登记command continuation并返回`DIALOG_REQUIRED`；此时不创建Workspace operation、path reservation、temp/file、ProjectSession、runtime或tab。
+2. 先选择规范absolute `.movix` target；取消path picker立即以matching `CommandDialogCancelledPayload`结束同一continuation。path改变会使此前全部overwrite与Canvas确认失效。
+3. 若选择时观察到target已存在，必须对该exact canonical path显示独立overwrite确认；拒绝/取消结束整个New。该UI观察不替代Workspace的fresh path identity/replace validation；确认只令最终request显式携带`replace_existing=True`。
+4. 随后进入独立Canvas步骤。每次New必须创建全新的dialog-local草稿与未确认状态，不复用、缓存或恢复任何先前dialog的preset、raw signature或确认。New的edit rate只读显示为exact `FrameRate(30, 1)`，无可编辑rate控件。初始产品提供Landscape `1920 x 1080, PAR 1/1`、Portrait `1080 x 1920, PAR 1/1`与Custom三种选择；允许可见地预选Landscape作为建议，但预选展示和主动点击任一preset都只选择/投影本次草稿，不构成确认。Landscape、Portrait与Custom统一要求用户在本次dialog显式点击“Confirm Canvas”；只有完整`ProgramSettings`以exact integer/Fraction成功解析后，`canvas_confirmed`才绑定到exact raw signature并启用Create。
+5. 任何preset选择、width/height、PAR numerator/denominator或允许编辑的rate字段变化都立即清除`canvas_confirmed`并禁用Create；即使用户改回此前确认过的值或preset也不得自动恢复，必须再次点击“Confirm Canvas”。New的rate固定只读，因此rate失效分支适用于复用同一完整确认控件的legacy migration。确认、失效和草稿编辑均不创建Project/history，不推进dirty或任何revision。
+6. Qt在exact target已经选定后，以`project_name = target.stem`、`sequence_name = "Program"`、`timeline_name = "Timeline"`及解析通过的Canvas、固定30/1 rate构造完整`ProgramSettings`和`NewWorkspaceProjectRequest`；非法或不满足非空trimmed约束的stem在request构造前拒绝。只有已确认状态下的最终Create才调用一次`continue_pending()`。request的expected Workspace revision必须等于dialog origin捕获值；positive request本身仍不增加dialog ID，correlation只来自continuation。
+7. Workspace resume先重验token/origin/revision、完整request、path identity及overwrite事实，再按§6.2建立operation/reservation/staged owners；publication前再次复核。只有verified atomic publication成功后才以单一Workspace commit注册path并发布以持久Project name为display name的clean tab。外部文件publication是不可回退提交点；调用前必须已把内存commit准备成不可失败。
+
+Canvas确认状态矩阵固定如下：
+
+| 事件 | 本次草稿 | `canvas_confirmed` | Create | Project/history/revision/publication |
+| --- | --- | --- | --- | --- |
+| 打开fresh New dialog | 可见预选Landscape及固定只读30/1 | `False` | disabled | 全部无变化 |
+| 点击Landscape或Portrait | 投影exact preset字段 | 清除为`False` | disabled | 全部无变化 |
+| 点击Custom | 进入exact字段编辑 | 清除为`False` | disabled | 全部无变化 |
+| 编辑任一允许字段，或改回此前值/preset | 保留本次raw草稿 | 清除为`False`且不自动恢复 | disabled | 全部无变化 |
+| 点击Confirm Canvas且完整解析成功 | 草稿不变 | 绑定当前exact raw signature | enabled | 全部无变化 |
+| 点击Confirm Canvas但解析失败 | 保留可修正草稿与typed字段反馈 | `False` | disabled | 全部无变化 |
+| 点击Create | 只允许消费仍匹配当前raw signature的确认 | 在dialog完成前保持匹配 | 仅此时调用一次continuation | 只有后续verified publication成功才创建clean tab |
+
+path/overwrite/Canvas/name raw非法在Qt内保持dialog并且不调用Router；Core typed construction失败同样只形成字段错误。Workspace origin stale消费/retire旧token并要求重新发起New；target observation或overwrite条件在owner admission前改变时释放任何已取得reservation/staged candidate，并以可修正typed dialog结果要求重新确认exact path。用户Cancel、未确认Create、overwrite拒绝、所有publication前typed拒绝/`NOT_PUBLISHED`都保证零新文件、零tab、零published Project、零reservation/staged owner泄漏；不得先创建空白30/1工程再补Canvas，不得从媒体、窗口形状或最后一次选择猜Canvas，也不得建立跨dialog confirmation owner、registry、cache或持久状态。legacy migration仍必须显式确认完整ProgramSettings，不因New固定rate或preset存在而削弱。
+
+##### Existing Project Apply的唯一事务
+
+`EDIT_APPLY_PROGRAM_SETTINGS`的唯一definition为`scope=CURRENT_TAB`、`focus_requirement=None`、`explicit_target_policy=EXACT_LOCAL`、`initial_payload_family=ProgramSettings`、`resume_payload_family=FORBIDDEN`、`handler_family=editing.replace_program_settings`、`required_gates=frozenset({T, P})`、`availability=PRODUCT`、`state_fact_family=program_settings_apply`、`lifecycle_policy_family=edit`、`repeat_policy=IGNORE_AUTOREPEAT`、`result_family=project_edit`。它不使用resume；initial payload必须是既有Core公共`ProgramSettings`实例。dict、拆开的Canvas/rate字段、raw string、`None`及其他payload全部在Router调用owner前以typed payload rejection拒绝。A/B通过后，Router只可构造以下一个request，不接受Qt提供operation、transaction ID、name、impact或expected version：
+
+```text
+ProjectEditRequest(
+    expected = B阶段exact ProjectEditVersion,
+    operations = (ReplaceProgramSettingsEdit(program_settings=payload),),
+    name = "Change Program Settings",
+    impact_summary = ("program_settings",),
+    origin = ProjectMutationOrigin.MANUAL,
+    transaction_id = None,  # editing owner生成
+)
+```
+
+Router立即调用exact origin `ProjectSession.editing.execute()`；`ReplaceProgramSettingsEdit`是唯一持久mutation。Core在未发布candidate内同时验证完整Canvas、edit rate及现有graph在新rate下的时间/帧合法性，不缩放既有时间。Router不得先改Canvas再改rate、拆成两个request/entry，或让Qt直接调用editing/Core mutation。
+
+在`ProjectEditSession`协议成立的正常owner调用中，`execute()`只返回既有typed `ProjectEditResult`：`COMMITTED`、`NO_OP`或`REJECTED`；Program Settings Apply没有通用owner-error结果。
+
+结果closed映射为：
+
+| 阶段/领域结果 | `WorkspaceCommandResult` | Project/history/dirty | refresh |
+| --- | --- | --- | --- |
+| state disabled或payload family错误 | `REJECTED` + typed command rejection | 全部不变；owner调用0 | 实际A/B snapshot；draft可修正 |
+| A/B identity、current、revision或接受域失配 | `COMMAND_STATE_STALE` | 全部不变；owner调用0 | 不重定向current；只处理matching origin |
+| editing `COMMITTED` | `EXECUTED + project_edit_result(COMMITTED)` | 完整ProgramSettings一次提交，最多一个entry，dirty按完整baseline重算 | 先接受owner typed result，再读取exact origin fresh C |
+| editing `NO_OP` | `EXECUTED + project_edit_result(NO_OP)` | entry/cursor/redo/Project/history/dirty全不变 | fresh read与B语义等价；UI反馈“没有变化”而非“已创建撤销项” |
+| editing `REJECTED`，含新rate使现有graph非法 | `EXECUTED + project_edit_result(REJECTED)` | candidate整体丢弃；Project/history/dirty不变 | 保留draft与typed cause供修正；fresh post-owner read不得伪报提交 |
+| editing commit已完成，随后observer/invalidation失败 | 仍为`EXECUTED + project_edit_result(COMMITTED)` | 已提交Project/history/dirty与revision不回滚、不降格 | 只记录诊断；消费者通过fresh Project observation恢复显示 |
+| owner抛出未知异常、返回非法shape或违反`ProjectEditSession`协议 | **不构造普通`WorkspaceCommandResult`**；按§11.5作为invariant/composition violation fail-fast | Router不得猜测提交或未提交，不自动retry，且不得再次调用editing owner | 不用Qt draft伪造成功或失败；恢复显示只能来自fresh Project observation |
+
+已有工程表单的Cancel/Reset是纯Qt草稿动作：不dispatch命令，恢复fresh Project值，没有command cancellation result、history或revision。New向导Cancel则使用既有`DIALOG_CANCELLED`分支；两者不得混成新的payload/status。
+
+##### Qt产品形状、raw validation与草稿隔离
+
+产品形状固定为每个tab页内的非modal **Program Settings panel**；它是该tab View的一部分，不是application-global dialog。Panel的显示/折叠属于瞬时View navigation，不新增CommandId；唯一业务动作是local Apply。字段准确为：
+
+| 字段 | 显示/输入 | Qt parse责任 | Core/owner最终责任 |
+| --- | --- | --- | --- |
+| Canvas width / height | 十进制integer文本框，显示完整pixel值 | 拒绝blank、bool语义、非十进制、非positive或超出Python int可解析范围；不使用float | `ProgramCanvas` typed validation |
+| Pixel aspect ratio | numerator与denominator两个十进制integer文本框，显示exact rational | 两项均positive，构造并规范化`Fraction`；不接收decimal float | `ProgramCanvas`完整合法性 |
+| Edit rate | numerator与denominator两个十进制integer文本框，显示exact rational rate | 两项均positive，构造`FrameRate`；New中固定30/1且read-only，existing project可编辑 | `ProgramSettings`及现有graph在candidate rate下的原子验证 |
+
+Qt parser只负责raw text到既有Core public value的无损转换和字段定位，不复制Core规则、不拥有合法settings。IME composing期间Apply不可形成payload；普通text-field focus本身不禁用该explicit local action，因为没有menu/toolbar/global shortcut竞争。激活Apply时Qt先commit当前editor文本、确认IME已结束、完成raw parse，再从该panel的fresh exact `CommandStateSnapshot`捕获target并dispatch同一CommandId；modal已开启则snapshot给出`MODAL_ACTIVE`且不dispatch。
+
+每个tab View只可持有`raw fields + draft_base_project_revision + local validation/feedback`。这是可销毁的Qt草稿，不写session/runtime/Project，不参与dirty/Save/JSON，也不供Preview/Export读取。A/B各有独立草稿：切A到B保留A未应用草稿但使A local Apply不可触发，B只显示B的Project/草稿；切回A时若A Project revision未变可继续编辑，若已变则丢弃旧draft并从A fresh Project重投影。A关闭即销毁其草稿与迟到result接受权。Apply成功或NO_OP都必须从fresh Project逐字段重投影并清除draft；不得把submitted值直接写回表单冒充成功。typed editing `REJECTED`保留exact origin草稿；stale/closed result不应用到B，origin仍live时按fresh Project revision决定保留或重置。
+
+##### 状态、revision、history、Save与Reopen矩阵
+
+`EDIT_APPLY_PROGRAM_SETTINGS`的state不因当前settings与draft相等而禁用，因为draft不是projection owner事实；相等只能在owner完整规范比较后返回`NO_OP`。完整矩阵如下，“revision +0”不包括使请求变stale的另一个真实owner事件已经按其职责发生的推进：
+
+| 场景 | command/result | Project/history/dirty/revision | Qt草稿 |
+| --- | --- | --- | --- |
+| 无tab | disabled `CURRENT_TAB_REQUIRED` | 全部不变 | 无per-tab panel |
+| A READY clean/dirty | enabled；仍需valid typed payload | 触发前不变 | 显示A truth，可建立A draft |
+| A SAVING | disabled `TARGET_SAVING`（T通过、P唯一拒绝） | Save按既有owner推进；Apply零mutation | 保留draft；Save terminal后fresh snapshot再决定是否可Apply |
+| A active Export、且A仍READY | enabled；继续检查同一T/P及modal/IME | Apply与Export各自按exact origin工作；不修改active job captured input或slot | 可编辑A draft；Export observation不是Canvas truth |
+| A `CLOSE_PREPARING/CLOSING` | disabled `TARGET_CLOSE_PREPARING/TARGET_CLOSING` | Apply零mutation | preparing时不可提交；A移除时销毁 |
+| Workspace `EXIT_PREPARING` | disabled `WORKSPACE_EXIT_PREPARING` | Apply零mutation | 只读显示；不加入Exit plan |
+| Workspace `EXITING/CLOSED` | disabled `WORKSPACE_EXITING/WORKSPACE_CLOSED` | Apply零mutation | 销毁/不可交互 |
+| A panel open后切B | A invocation/local Apply stale或不可触发；B state独立 | A/B Project/history/dirty均不因切换改变；只由Workspace current switch推进其owner revision | A draft隔离保留，B绝不显示/提交A draft |
+| A panel open后A关闭 | matching close reason或closed stale | 无Apply mutation；Close按既有lifecycle | A draft/result接受权销毁 |
+| A draft期间A Project revision被其他edit/Undo/Redo推进 | 旧target stale，零Apply owner call | 只有竞争编辑按其真实结果推进 | 丢弃旧draft，使用fresh完整ProgramSettings重投影 |
+| modal或IME开始 | disabled `MODAL_ACTIVE/IME_COMPOSING` | 全部不变 | 保留raw draft；结束后fresh parse/snapshot，不自动Apply |
+| 相同完整settings | `EXECUTED + NO_OP` | entry/cursor/redo/dirty及全部revision +0 | fresh重投影并清draft |
+| raw非法Canvas/rate | 不构造invocation | 全部+0 | 保留draft并聚焦typed field error |
+| typed settings合法但新rate使graph非法 | `EXECUTED + REJECTED` | Project/history/dirty及project/session/tab/workspace/两级command revision全部+0；typed `ProjectEditResult.error`不写ProjectSession `last_error` | 保留draft与typed Core cause |
+| Apply `COMMITTED` | `EXECUTED + COMMITTED` | 完整settings一次替换；history entry最多1；`project/session/tab_revision +1`，`workspace_revision +0`；per-tab command revision因exact project target correlation改变+1，origin为current故Workspace command revision组合+1；runtime/focus/selection +0 | 只从fresh Project重投影并清draft |
+| disabled/stale/cancel | typed rejection/stale或纯Qt cancel | 请求自身Project/history/dirty/revision +0 | rejection按上表；Cancel重置fresh truth |
+| Undo/Redo该entry | 继续走唯一Router；editing `COMMITTED` | 恢复整个before/after ProgramSettings，各最多一次entry traversal与一次Project commit；revision按普通Undo/Redo | panel收到exact origin fresh observation后逐字段重投影，旧draft失效 |
+
+一次Canvas-only变化或一次合法edit-rate变化都使用同一个完整`ReplaceProgramSettingsEdit`，所以一次Apply最多一个history entry；完整settings同时变化也仍是一个entry。dirty比较继续使用完整规范Project semantic snapshot，覆盖ProgramSettings全部字段，而不是Canvas-only hash。Save不是history：成功external publication后才以v0.3完整ProgramSettings更新saved baseline并clean，Project revision/history保持不变；明确`NOT_PUBLISHED`的Save失败保持Project、history、dirty、baseline和旧可靠文件不变，PUBLISHED后不确定仍走既有quarantine而不伪报普通失败。
+
+成功关闭并重开规范v0.3文件必须得到逐字段规范等价的ProgramSettings、新session identity、empty history、project revision 0与clean baseline。JSON只保存完整Project/Sequence/ProgramSettings/graph语义；selection、playhead、Qt草稿、panel折叠、window geometry、history entries/cursor、dirty/revision及Preview/Export task均不进入JSON。Preview和Export后继只能读取exact Project ProgramSettings observation；preset、backend capability、Panel或runtime不得写回或覆盖Canvas truth。
+
+反向封闭结论：现有公开DTO已能表达New positive/cancel/stale、ProgramSettings `COMMITTED/NO_OP/REJECTED`与command rejection/stale，无需新增公共DTO/status/reason。Program Settings Apply没有普通`OWNER_ERROR` terminal分支：commit后的observer/invalidation失败仍保持`COMMITTED`并只记录诊断；未知异常、非法shape或`ProjectEditSession`协议违例不伪装成普通command result，而按§11.5 fail-fast，且不得自动retry或再次调用editing owner。该边界不新增持久command quarantine状态或owner，也不新增第二错误总线；显示恢复只能来自fresh Project observation。New在完整settings确认前没有文件/owner publication，existing Apply只经唯一Router和`ReplaceProgramSettingsEdit`；外部文件publication与Project memory commit边界分别沿用§6.2/§12.5.5及Unified History。§10.1与本节矩阵对Project/session/tab/workspace/command/runtime/focus/selection revision各保留唯一owner。registry最终29项（23 PRODUCT/6 FEATURE_UNAVAILABLE），per-tab snapshot 22项，Workspace snapshot 29项；公共command-state仍10项，`workspace_commands`公共名单仍31项。不存在Qt/Preview/Export第二Canvas owner、第二Router/bus、compatibility adapter或Canvas缺失分支。
+
+反向封闭结论（完整command纵切）：上述DTO可表达零tab、exact per-tab snapshot、current Workspace projection、per-tab focus/selection、lifecycle decision/child terminal、Export job pending、target dialog、editing result与执行前effect B；每个PENDING分支都有唯一推进owner。§13.2.4和§13.2.5覆盖全29项及Saving/Export/Close/Exit join，合法v0.3 Canvas只来自Core ProgramSettings；§13.2.7把stale gate放在每一次Project/owner mutation或effect登记之前，owner提交后才发布C，effect则由Qt exactly-once执行后公开fresh read。§10.1对每种revision/correlation只设一个owner。该模型只有一个`WorkspaceCommandRouter`、一份registry和一个Workspace projection owner；per-tab port、pending wrapper和Qt effect ledger都不是第二公共Router/bus或业务truth。
 
 ### 13.3 Command Router 23 项
 
 | 当前公开名称 | 目标结论 | 迁移义务 |
 | --- | --- | --- |
-| `CommandResultStatus` | **保留typed status语义** | 目标result可复用状态思想；stale/owner error不丢，字段升级需新版本 |
-| `CommandDialogKind` | **保留/扩展** | dialog kind继续typed，必须由origin-bound request承载 |
-| `CommandShellEffectKind` | **保留/扩展** | effect明确application或tab target；window close只在Workspace CLOSED产生 |
-| `DocumentDirtyAction` | **保留选择语义** | 作为每tab Save/Discard决策，不再暗示唯一document |
+| `CommandResultStatus` | **同名原生保留** | 唯一owner迁入`workspace_commands`；`WorkspaceCommandResult`只使用这一份typed status |
+| `CommandDialogKind` | **同名原生迁移** | member/value按§13.2.1唯一替换；`DOCUMENT_DIRTY/EXIT_EXPORT`删除，lifecycle细节不复制进command enum |
+| `CommandShellEffectKind` | **同名原生迁移** | member/value及target矩阵按§13.2.1；window close只在Workspace CLOSED产生 |
+| `DocumentDirtyAction` | **替代后删除** | 选择语义已由`CloseDirtyDecision`、`ExitTabDecision`及exact Workspace lifecycle DTO拥有 |
 | `CommandContinuationKind` | **替代/版本化** | `DOCUMENT_SWITCH`目标语义删除；`CLOSE_PROJECT`降为显式tab close purpose，`EXIT_APPLICATION`转为Workspace aggregate purpose；旧enum值不重用，New/Open/Close/Exit均使用origin-bound Workspace operation |
 | `NewProjectCommandPayload` | **转移/替代** | 进入application-global Workspace New；移除替换当前document的dirty字段 |
 | `OpenProjectCommandPayload` | **转移/替代** | 进入application-global Workspace Open/Recent；同路径聚焦 |
 | `SaveAsCommandPayload` | **替代** | 增加exact origin target并组合reservation；旧单session revision不足 |
 | `CloseProjectCommandPayload` | **替代** | 显式tab origin/decision；不再依赖调用时current重找 |
-| `ExitApplicationCommandPayload` | **替代** | 聚合多tab decisions/tasks；旧单document shape只兼容历史入口 |
-| `ExportStartCommandPayload` | **保留per-tab语义并外加slot acquire** | request/target仍origin coordinator拥有，outer router先拿global lease |
-| `CommandDialogCancelledPayload` | **保留语义** | cancellation必须携带origin dialog correlation |
-| `CommandPayload` | **替代为新closed union** | 不把legacy与vNext shape混在同一隐式开放union |
-| `CommandInvocation` | **降为per-tab，兼容保留** | outer目标使用Workspace invocation + exact target/origin；inner仍可消费当前session/command revision shape |
-| `CommandOwnerError` | **降为per-tab，兼容保留** | 当前固定owner集合只服务inner；Workspace/tab/runtime/global错误由outer typed error承接，不自由扩张旧集合 |
-| `CommandDialogRequest` | **降为per-tab，兼容保留** | outer wrapper增加immutable origin与dialog identity；current变化不重定向 |
-| `CommandShellEffect` | **降为per-tab，兼容保留** | outer effect携带application/tab target；effect executor不得重新解析current，inner terminal-close effect不进入新composition |
-| `CommandContinuation` | **降为per-tab，兼容保留** | outer continuation增加workspace/tab/session/runtime/generation origin；purpose-bound、不复用测试向量保留 |
-| `CommandExportPort` | **降为 per-tab inner port** | job truth不进入outer router；outer只处理slot admission |
-| `CommandRouteContext` | **降为 per-tab context** | 不再代表整个application；同一tab owner校验思想保留 |
-| `CommandRouterContextProvider` | **降为per-tab，兼容保留** | current-only application provider边界删除；Workspace显式索引稳定runtime，不做service locator |
-| `CommandRouter` | **降为per-tab，兼容保留** | API adapter可继续提供inner router且implementation class可替换；application层由`WorkspaceCommandRouter`承担，fresh/typed/stale证据保留 |
-| `CommandResult` | **降为per-tab，兼容保留** | typed dialog/effect/continuation/error语义保留；outer result额外携带origin与Workspace/target correlation |
+| `ExitApplicationCommandPayload` | **替代后删除** | 聚合多tab decisions/tasks只由`ExitWorkspaceRequest/ExitWorkspacePlan`表达，旧单document shape无产品入口 |
+| `ExportStartCommandPayload` | **同名原生迁移** | 只表达origin Export target/replace dialog纯输入；global slot由outer router取得，不形成第二shape |
+| `CommandDialogCancelledPayload` | **同名原生迁移** | 准确增加`dialog_id`；只允许被同kind、同origin continuation消费，旧单kind constructor删除 |
+| `CommandPayload` | **替代后删除** | 由`WorkspaceCommandInvocation.payload`的单一closed union取代；legacy/vNext不共存 |
+| `CommandInvocation` | **替代后删除** | 唯一公开调用是`WorkspaceCommandInvocation`；per-tab port消费outer已捕获origin，不公开inner invocation |
+| `CommandOwnerError` | **同名原生迁移** | §13.2.1 closed owner/code shape由`WorkspaceCommandResult`唯一承载；owner/code不从message反解 |
+| `CommandDialogRequest` | **同名原生迁移** | §13.2.1唯一shape携immutable `WorkspaceCommandOrigin` + dialog identity；current变化不重定向 |
+| `CommandShellEffect` | **同名原生迁移** | §13.2.1唯一shape携application/exact-tab origin；effect executor不得重新解析current |
+| `CommandContinuation` | **替代后删除** | 只使用`WorkspaceCommandContinuation`的workspace/tab/session/runtime/generation origin与purpose-bound token |
+| `CommandExportPort` | **owner-internal** | job truth不进入outer router；outer只处理slot admission；不从package root导出 |
+| `CommandRouteContext` | **替代后删除** | 不再代表application；同tab correlation迁入owner-internal `ProjectCommandPort` snapshot |
+| `CommandRouterContextProvider` | **替代后删除** | current-only provider边界删除；Workspace显式索引stable runtime，不做service locator |
+| `CommandRouter` | **替代后删除** | 全应用只有一个`WorkspaceCommandRouter`；per-tab `ProjectCommandPort`不公开dispatch bus或adapter |
+| `CommandResult` | **替代后删除** | 唯一公开result为`WorkspaceCommandResult`，携origin、Workspace/target correlation与typed domain result |
 
-command领域允许按本表明确标注的inner compatibility保留；ProjectSession/Document/Timeline editing领域则按`DEC-PROJECT-EDIT-001`与§12.5.8执行private preparation后NPE-CUT原子切换，不建设产品可达兼容adapter。Architecture不能直接作为删除依据；每个旧名称都需要在cutover同步完成调用方、导入面、API Map、文档和契约测试变更。
+command领域不设inner compatibility期。当时NPE-CUT必须在同一changeset将“同名原生迁移”名称替换为唯一Workspace-aware shape，并删除所有“替代后删除”名称的实现、导入与产品调用。当前代码已完成该切换：唯一`WorkspaceCommandRouter`、唯一registry和唯一projection owner服务全应用，per-tab只保留exact state/owner port；没有adapter、alias、selector、fallback、旧/new closed union或per-tab第二Router。API Map校准也已经由后继文档批完成。
 
-## 14. 未来纯 Python 契约测试矩阵
+## 14. 纯 Python 契约测试矩阵
 
-本批不写测试；后续获授权实现至少覆盖：
+`AUTH-NPE-CUT-CMD-I1-001`已将command-state/Router直接向量落实到`tests/app/test_workspace_commands.py`，并把保留的Workspace lifecycle/Exit行为继续由`tests/app/test_workspace_native_cutover.py`回归；`REPAIR-NPE-CUT-CMD-I1-001`进一步覆盖Move/Trim三种typed intent exactly-once、tab/modal/IME/focus/selection/Project version/Close stale零owner调用、Qt视觉drag先取消，以及真实Widget sink、无sink、partial failure、refresh failure和effect ledger不重放。返修聚焦四文件共565项通过，`tests/editing tests/app tests/ui`联合回归836项通过、1项既有skip。当前Workspace层的per-tab Preview/Export runtime、foreground-loss、global lease及active-task Close/Exit也已有产品代码和聚焦测试；以下矩阵继续作为完整NPE-CUT回归面，Preview/Export的详细领域Contract状态另由后续文档批同步：
 
 1. New A、B 后产生不同且稳定的 tab/session/runtime identity，顺序与 current 正确；切换不替换 owner。
 2. Reorder只改变Workspace标签顺序/revision，不改变任一Project、dirty或tab/session/runtime identity。
@@ -2027,34 +2642,34 @@ command领域允许按本表明确标注的inner compatibility保留；ProjectSe
 22. 关闭Export origin A支持Wait、协作Cancel、Return；terminal前A不移除，关闭B不受阻。
 23. A的Export在`runtime_generation=7`启动并绑定generation 7 lease；Close A以exact Close `operation_id`冻结terminal capability再推进到generation 8。generation 7 progress/error、错误operation owner与非匹配terminal均拒绝；exact generation 7 terminal只由原Close operation驱动原coordinator提交terminal并释放该slot一次，重复terminal得到consumed rejection且不发生第二次release；并发Exit只能等待原Close operation terminal，不能接管capability。
 24. stale、unknown、cross-tab、cross-job、cross-lease以及没有retired capability的旧generation terminal不能改变coordinator或释放slot。
-25. current在dialog/continuation期间改变，结果仍回origin；origin关闭后结果无副作用。
-26. unknown、consumed、cross-tab、cross-purpose、cross-command、wrong payload token不调用owner、不消费live合法token。
+25. New/Open/Save As/Export initial None只生成exact dialog/token；positive request不带dialog ID仍由continuation record命中exact dialog/origin，cancel payload逐值匹配dialog；current改变不重定向，origin关闭后零副作用。
+26. `continue_pending()` closed payload union及token矩阵逐行覆盖；unknown、consumed、cross-tab、cross-purpose、cross-command、wrong dialog/kind/payload token不调用owner、不消费仍live合法token；correctable error保持AVAILABLE，post-call不确定冻结CLAIMED且不重放。
 27. A关闭后迟到Preview/AI/media/Export callback不污染B、不复活A。
 28. 调用方不能提交scope；menu/toolbar/Panel对同一`CommandId`均由唯一registry definition得到相同scope，registry缺项、重复项或非法definition触发invariant而不是猜测。
 29. current-tab command在触发瞬间fresh解析一次；application Exit不属于任何单tab，多余tab target不能改变derived scope。
 30. focus-local命令校验tab/focus epoch/selection；文本输入、IME、modal或后台tab不会误收Timeline命令。
-31. 同时要求target persistent mutation与global Export slot等多个gate的命令执行AND门禁；任一gate失败即typed rejection，policy不改变command target或task owner。
+31. T在A SAVING仍允许View/Preview/active Export Cancel，P只拒绝A持久mutation；Close与Export Start/Retry由唯一family格拒绝`TARGET_SAVING`且不acquire slot。B命令不受A Saving影响；合法v0.3 Canvas只从同轮ProgramSettings读取且公开reason中没有`CANVAS_UNSELECTED`。
 32. Exit整体Cancel在任何teardown/cancel前返回ACTIVE；所有tab与owner仍存在。
 33. Exit中一个Save失败时所有tab仍存在，成功Save的tab保持clean，失败tab可重试。
 34. Exit WAIT期间仍可整体返回；选择Cancel并确认进入EXITING后不可回退。
-35. 所有child terminal前Workspace不CLOSED，Router不产生terminal window-close effect。
+35. 所有child terminal前Workspace不CLOSED，Router不产生terminal window-close effect；全部terminal后只生成一个effect ID和执行前B，私有Qt ledger exactly-once执行Close Application，fresh read/completion失败均不重放。
 36. workspace/tab/session/project/command/runtime revisions只由各自语义变化推进；B变化不stale A continuation。
-37. 第11.6节全部原候选code逐项落在operation error、command/continuation rejection或invariant之一；operation error可由对应owner观察，rejection不写owner error，invariant进入diagnostic/quarantine，未知异常不被吞掉。
-38. 本迁移表每个旧公开名称都有导入兼容或明确破坏性删除测试；12.2/12.3节名称不会误入package根公共面或API Map。
+37. 三种`WorkspaceCommandPendingKind`构造及字段矩阵逐行验证：lifecycle decision必须continuation/dialog，Close child禁止continuation，Exit child按owner result允许/禁止Return token，Export job禁止Router continuation；EXIT_EXECUTION只在Workspace delivery观察。第11.6节错误仍准确落在operation error、rejection或invariant。
+38. `workspace_commands`目标公共候选恰好31项且command-state仍10项；每个旧名称都有唯一native shape或明确删除，不存在adapter/alias、legacy/new union、两个Router或公共effect completion；12.2/12.3名称不误入package根/API Map。
 39. `movix.core`、`movix.compiler`不新增Workspace/Qt依赖；`movix.app.workspace*`不导入PySide6。
-40. `NewWorkspaceProjectRequest`准确验证非空`project_name/sequence_name/timeline_name`、absolute target、replace、完整ProgramSettings与expected revision；Accepted Core create逐值收到三个显式名称，调用方不能传任何app/Core ID，Workspace/Core各自生成的ID责任、失败退休与不复用均有断言。
-41. `OpenWorkspaceProjectRequest`只含path/expected revision；legacy零/单Timeline先返回Workspace-owned typed decision/continuation，再只消费匹配decision的显式`ProjectMigrationIntent`与Core `ProjectMigrationResult`。多Timeline、intent mismatch与typed migration error不进入factory，注入main、数组顺序或自动rate推断均不能改变目标选择。
+40. `NewWorkspaceProjectRequest`准确验证非空`project_name/sequence_name/timeline_name`、absolute target、replace、完整ProgramSettings与expected revision；Qt只在exact target确认后逐值提供`target.stem`、`"Program"`、`"Timeline"`，非法stem在任何文件/tab副作用前拒绝。Accepted Core create逐值收到三个显式名称，调用方不能传任何app/Core ID，Workspace/Core不从path猜name且各自生成的ID责任、失败退休与不复用均有断言；成功tab display name等于持久`Project.name`。
+41. `OpenWorkspaceProjectRequest`只含path/expected revision；v0.3 Open保留文件内Project名称并以其投影tab display name，不按打开路径重命名。legacy零/单Timeline先返回Workspace-owned typed decision/continuation，再只消费匹配decision的显式`ProjectMigrationIntent`与Core `ProjectMigrationResult`。多Timeline、intent mismatch与typed migration error不进入factory，注入main、数组顺序、Qt New名称或自动rate推断均不能改变目标选择。
 42. `_stage_project_session()`只接受完整目标Project与匹配的Core v0.3 semantic snapshot；New/canonical/legacy矩阵分别建立空history、revision 0和准确baseline/dirty/source，不存在公开constructor或Legacy candidate输入。
 43. `Workspace.get_project_session(tab_id=..., session_id=...)`必须双identity命中；unknown/stale无副作用，无参数/current/path/schema/project-id取得入口与fallback扫描为零。
 44. 同一ProjectSession的`editing`object identity稳定；façade字段/alias扫描证明不保存Project/history/baseline/dirty/revision/terminal observation，Save replacement不替换façade但使旧prepared edit stale。
 45. ProjectSession active observation的Project、Core snapshot与editing observation来自同一published state且可写alias隔离；CLOSED observation不含Project/snapshot并只返回旧owner terminal editing observation。
 46. clean `CANONICAL/LEGACY/RECOVERED`普通Save都返回NO_OP、不生成operation ID、不做I/O或推进revision；dirty canonical成功不建history、不动cursor、不推进project revision。
-47. Save As到同一identity退化为Save；到新identity成功在一个组合commit切换registry与session path/source/baseline，没有任何observer可见半提交。
+47. Save As到同一identity退化为Save；到新identity成功在一个组合commit切换registry与session path/source/baseline，不修改持久`Project.name`或由其投影的tab display name，没有任何observer可见半提交。
 48. publication plan mismatch/final stale只在external publication前普通拒绝并保持可靠文件；`NOT_PUBLISHED`同样保证文件不变。PUBLISHED后的actual receipt/identity矛盾和OUTCOME_UNKNOWN进入invariant/quarantine，不返回普通RECEIPT_MISMATCH、不自动重试或声称回滚。
 49. Save进入SAVING后，Save前prepared execute/undo/redo全部因exact base state identity stale；Project revision相同不能绕过门禁。
 50. Close dirty/task缺决定时，直接`Workspace.close_tab()`返回同时含exact decision+continuation的`WorkspaceLifecycleResult(PENDING, pending_kind=DECISION_REQUIRED)`；决定已接受但child未terminal时返回`PENDING + CHILD_TERMINAL`且decision/continuation均None，只由同一operation的匹配child terminal继续。ProjectSession result无PENDING且两个owner都不导入`workspace_commands`。Cancel/Save失败回READY，final close保留旧façade terminal observation。
 51. §12.5.6逐行断言：ProjectSession详细error变化必推进session revision；只有tab-owned projection实际变化才推进tab revision，纯child error变化为0；B变化不推进A或workspace revision。
-52. 实现与调用点扫描证明ProjectSession dirty只消费Core `ProjectSemanticSnapshot`；当前DocumentSession/storage迁移条目各有目标测试或删除断言，NPE-P1不可达，NPE-CUT后无selector/fallback/双owner。
+52. 实现与调用点扫描证明ProjectSession dirty只消费Core `ProjectSemanticSnapshot`；旧DocumentSession/storage迁移条目各有目标测试或删除断言，NPE-P1不可达，NPE-CUT后无selector/fallback/双owner。
 53. A返回Close `PENDING + DECISION_REQUIRED`后，用户切换current到B并使`workspace_revision`推进；只要A的operation、decision、tab/session/runtime identity及其相关revision/generation仍fresh，A的合法continuation继续被接受且只作用于A。B的ProjectSession/Runtime/tab不变，current仍为B；实现不得要求或比较continuation上的全局Workspace revision。
 54. A/B均dirty时，初始Exit decision按Workspace业务顺序包含A/B全部observation；一次完整plan可令A=Save、B=Discard，调用方颠倒tuple顺序不改变owner执行顺序或结果。
 55. 初始Exit decision后整体`cancel=True`返回ACTIVE，断言Exit新触发的serialization/storage Save、task action、teardown调用全部为零，所有tab/dirty/path/task truth不变；既有Save/Close继续原owner，`cancel=True + exit_plan`构造被拒绝。
@@ -2092,12 +2707,22 @@ command领域允许按本表明确标注的inner compatibility保留；ProjectSe
 87. A普通terminal在B执行中留下remaining dependency或Wait task；B成功terminal后必须在同一+1 publication转`WAITING_FOR_TASK`，复用plan claim时创建的exact execution Return continuation identity，不创建新token。断言公开registry中恰好一枚AVAILABLE token；若原token已CLAIMED则B terminal优先完成ACTIVE且delivery=None，不得恢复AVAILABLE或进入Wait。
 88. 对A terminal、B terminal及其duplicate/cross-generation callback逐项记录revision：A首次普通terminal+journal +1，B首次terminal+replacement/同token Wait/pre-EXITING +1，折叠A事实与Wait transition均不另加；A/B重复terminal、旧Wait/plan/execution token replay、无变化observe全部+0且不重复Save、replacement、Cancel或terminal effect。
 89. 分别令A existing operation和B Exit-owned Save得到`OUTCOME_UNKNOWN`或PUBLISHED后receipt/identity/composition矛盾，并与AVAILABLE/CLAIMED Return竞争。首次quarantine publication消费/隐藏全部Exit continuation且优先于Return、dependency replacement、Wait和ACTIVE；B已admit时仍只完成其exact terminal而不被A取消或重新admit。后到Return/replay不得构造普通失败result、不得推进revision，A/B owner truth与reservation保守保留。
+90. `CommandId`按表格精确为29项，新增`EDIT_APPLY_PROGRAM_SETTINGS = "edit.apply_program_settings"`严格位于Delete与Media Panel之间；23 PRODUCT/6 FEATURE_UNAVAILABLE、per-tab 22项及Workspace 29项均有序唯一，reason仍31项，公共名称仍31项且无alias。
+91. New initial None只登记一枚`NEW_PROJECT_TARGET` continuation；逐项Cancel path、拒绝overwrite、Cancel Canvas、未确认Create、raw非法、非法target stem、Workspace stale、path observation stale及publication `NOT_PUBLISHED`，断言零新文件/标签/published owner且reservation/staged owner全部释放。
+92. New只能在exact path及overwrite决定后确认Canvas；每个dialog初始独立未确认，visible preset、点击Landscape/Portrait/Custom及字段编辑都不算确认并保持Create disabled。只有本次显式Confirm Canvas且完整解析成功才启用Create；其后任一preset/字段变化或改回旧值均重置确认且不自动恢复。positive resume逐值交付固定30/1、完整ProgramSettings以及Qt在exact target后显式提供的`target.stem`/`"Program"`/`"Timeline"`；Workspace/Core不猜name、rate或Canvas。New成功tab名来自持久Project name，Open保留文件内名称，Save As不重命名。
+93. Program Settings Apply对wrong payload、无tab、Saving、Close/Exit、modal/IME及A/B stale逐项在owner前拒绝；普通text field focus与valid explicit local click可形成一次invocation，且没有menu/toolbar/global shortcut第二入口。
+94. Router只构造一个包含单一`ReplaceProgramSettingsEdit`的准确`ProjectEditRequest`。Canvas-only、rate-only及两者同时改变各返回最多一个COMMITTED entry；相同完整settings返回NO_OP且entry/cursor/redo/dirty/revision全不变。
+95. 参数化非法Canvas与“typed settings合法但新edit rate使现有graph非法”：raw非法零dispatch，后者返回`EXECUTED + ProjectEditResult.REJECTED`；两者Project/history/dirty不变并保留可修正草稿/typed cause。
+96. A/B分别建立不同settings草稿并交错切换、Apply、Undo/Redo与关闭；旧A invocation/result不修改或刷新B，A关闭销毁draft，A Project revision推进使旧draft失效并从fresh Project重投影。
+97. COMMITTED准确推进project/session/tab revision各一次、workspace revision零次、current组合的两级command revision各一次；NO_OP/typed editing rejection/disabled/stale/cancel全部为零，typed edit error只在result中返回且不写ProjectSession `last_error`。在commit后分别注入observer与invalidation失败，command仍返回`EXECUTED + ProjectEditResult.COMMITTED`，只记录诊断并由fresh Project observation恢复显示。
+98. Apply -> Undo -> Redo -> Save -> Close/Reopen逐步验证完整ProgramSettings规范等价、dirty/baseline正确、Save不进history、v0.3不含draft/selection/playhead/history/revision；Preview/Export test doubles只能读取Project observation，不能覆盖Canvas。
+99. 分别令editing owner抛出未知异常、返回非法shape及违反`ProjectEditSession`协议，断言按§11.5 fail-fast且不构造普通`WorkspaceCommandResult(OWNER_ERROR)`；每次invocation对editing owner最多调用一次，protocol violation后不自动retry、不再次调用owner、不用Qt draft伪造成功或失败，后续显示只取fresh Project observation。
 
 应直接复用现有测试向量的行为族包括：publication前完整准备、verified atomic publication、receipt/target/hash相关性、完整snapshot dirty、Save失败不推进baseline、history事务原子性、fresh A/B/C、token purpose/identity/不复用、无效token无副作用、late Export event丢弃、cooperative cancel、partial close只重试剩余步骤。可以重写fixture与owner，不要求保留原测试绑定的类。
 
-## 15. 未来真实 Qt Smoke 矩阵
+## 15. 真实 Qt Smoke 矩阵
 
-本批不运行 UI smoke。首次真实 Workspace composition 接线后至少人工验证：
+`AUTH-NPE-CUT-CMD-I1-001`已使用PySide6 6.11.1 / Qt 6.11.1启动真实`python examples/timeline_viewer.py`原生窗口；Windows UI Automation确认窗口可响应、File/Edit菜单与Main toolbar可访问，同一干净无selection工程下Save/Undo/Redo/Delete/Split均disabled而New/Open均enabled，并从File -> Exit完成终止。桌面解锁后，用户进一步完成人工M01–M08：A/B command-state与Undo隔离、Delete长按单事务、drag-active Delete门禁、文本/IME/modal优先级、menu/toolbar/shortcut一致性、无可见fresh playhead时Split保持disabled、exact target Close及aggregate Exit exactly-once均通过；窗口无traceback、重复关闭或跨标签污染。`REPAIR-NPE-CUT-CMD-I1-001`的Move/Trim、drag中切标签/modal/selection取消与真实/缺失effect sink等R1–R7针对性人工验收也已由用户逐项确认全部通过，`REVIEW-NPE-CUT-CMD-I1-002 = Accepted`。当前代码还已接入Canvas/Program Settings、per-tab Preview/Export runtime与active-task Close/Exit；以下仍是完整产品smoke面，不把既有历史验收扩写为本次文档任务的新人工验收：
 
 1. 同一窗口创建/打开A、B、C，拖动顺序和切换不会重建或清空其他工程。
 2. 再次Open A、通过symlink/junction/hardlink打开A，均聚焦已有标签并给出可理解反馈。
@@ -2111,24 +2736,32 @@ command领域允许按本表明确标注的inner compatibility保留；ProjectSe
 10. 多dirty标签+active task时分别从菜单Exit和窗口关闭进入同一汇总；Cancel不关窗口，Save失败保留全部标签，全部terminal后只关闭一次。
 11. keyboard/toolbar/menu/Panel对同一CommandId得到一致enabled/reason；focus在Timeline、文本框、modal和后台tab时不误路由。
 12. 控制台无cross-tab traceback、线程销毁警告、重复window close或迟到callback污染。
+13. New依次选择path、确认overwrite与显式Canvas；初始可见Landscape、点击Landscape/Portrait/Custom及字段编辑后Create均保持不可用，只有本次点击Confirm Canvas且完整解析成功后才启用；其后任何preset/字段变化或改回旧值都再次禁用。New始终显示只读30/1，任一步Cancel均无新文件或tab。
+14. Landscape、Portrait及Custom各在独立fresh dialog中选择并点击Confirm Canvas后创建一个工程；每个Project及tab display name等于所选target的exact stem，保存重开后名称、width/height/PAR及30/1逐字段一致。Open不按路径改名，Save As到不同stem后Project/tab名称不变，Canvas不随媒体或窗口形状改变。
+15. A/B Program Settings panel显示各自完整settings；A draft切B不出现在B，关闭A不残留draft或迟到反馈。
+16. A Apply Canvas-only、rate-only和完整settings后各最多出现一个Undo entry；Undo/Redo逐字段恢复，dirty、Save与重开一致。
+17. 相同settings显示NO_OP而不增加history/dirty；非法raw input及会使现有graph非法的rate给出可理解typed error，Project和表单成功态不被伪改。
+18. Apply期间切tab、Saving、Close/Exit、modal、IME或竞争Project edit时旧intent不作用A/B错误工程；成功只刷新origin panel并从fresh Project显示。
+19. Preview/Export从exact per-tab Project observation读取与Timeline/Program Settings panel相同的ProgramSettings；无Canvas preset、Panel或runtime第二truth。
 
-## 16. 与当前代码 / Contract 的有意差距
+## 16. 当前实施状态与剩余边界
 
-| 目标契约 | 当前实际行为 | 迁移阶段前的解释 |
+| 契约边界 | 当前实际行为 | 当前剩余边界 |
 | --- | --- | --- |
-| Workspace持有多个tab/current/registry | 一个`DocumentSession`持有一个active Project | 当前API继续有效，但不是目标产品上限 |
-| 每tab唯一`ProjectSession`、Core v0.3 snapshot与stable editing façade | PS-I1已完成产品不可达的private owner；NPE-P1进一步完成test-only exact caller graph及isolated Qt-side adapter/harness协作；app产品路径仍使用DocumentSession与v0.2 `ProjectSnapshot` | `AUTH-PS-I1-001`已由`REVIEW-PS-I1-002`接受；`REVIEW-NPE-P1-001`为Changes Required，`AUTH-NPE-P1-001`返修已由`REVIEW-NPE-P1-002`接受，NPE-CUT未授权 |
-| New/Open新增tab或聚焦existing | 当前会关闭旧child并替换session | legacy document-switch仅作为测试语义来源 |
-| 每tab稳定runtime | `_CommandContextProvider`在新READY session清除旧bundle | current-only bundle将被替代，不继续投资其application边界 |
-| outer Workspace Router + per-tab boundary | 一个`CommandRouter`和一个`CommandStateCoordinator`代表应用/工程 | 目标API尚未公开，当前105项导入面不变 |
-| origin-bound多tabcontinuation | 当前registry只相关一个session和三种document purpose | token不复用/purpose/stale语义保留，target模型升级 |
-| 多origin continuation驱动 | 当前私有Qt driver只允许一个active document token | driver可以替换为按origin驱动的窄调度；timer不是owner，旧single-token对象图不进入目标公共API |
-| Workspace聚合Exit | `DocumentSession.exit_application()`提交唯一`CLOSED` | 当前single-document window close只属legacy入口 |
-| global Export slot + origin coordinator | 每个`ExportCoordinator`只保证自身single job，DocumentSession active export gate阻止切换/close | coordinator job语义保留；外层slot尚不存在 |
-| path双键registry/reservation | 当前只比较normalized active path且看不到其他tab | storage publication语义保留；跨tabidentity尚不存在 |
-| View可重建 | 当前ProductShell注入一组共享Preview/Timeline/Export Widget | QMainWindow壳/close seam可复用，固定editor对象图替代 |
+| Workspace持有多个tab/current/registry | NPE-CUT工作树已有原生`Workspace`与A/B/C tab测试；Workspace唯一拥有tab集合、顺序、current、canonical path registry/reservation和aggregate Exit | 本页所述Workspace切换已接入产品；相关文档/API Map和自动代码、owner、依赖门已经完成，当前仍待本次现时事实重验证、最终代码态人工证据覆盖确认和战略审核，战略审核前不可提交 |
+| 每tab唯一`ProjectSession`、Core v0.3 snapshot与stable editing façade | 已进入原生Workspace工作树，公共writer/schema也已转为v0.3；每标签graph、ProgramSettings、history、baseline、dirty、revision和commit由同一ProjectSession边界管理 | command实施已由`REVIEW-NPE-CUT-CMD-I1-002`接受；本批不重审Model/History/JSON，Package API Map已经由后继文档批按当前`__all__`完成校准 |
+| New/Open新增tab或聚焦existing | 原生Workspace lifecycle与Qt入口已有实现证据 | legacy document-switch只作为测试语义来源，不恢复 |
+| 每tab稳定runtime | app composition按tab/runtime持有exact coordinator并向`WorkspaceWindow`发放单次opaque drag binding；binding在owner mutation前原子重验current/READY/generation/Project edit version/focus/selection/modal/IME，Qt只暂存binding与View record | Qt Widget不持有Project/history/editing façade；tab/focus/selection/Project version/runtime/Close变化先取消旧视觉drag，不重定向current |
+| outer Workspace Router + per-tab boundary | `WorkspaceCommandRouter`现已实现lifecycle、Undo/Redo/Delete/Split、Program Settings Apply及typed dialog/PENDING/effect边界；当前代码per-tab 22项及Workspace 29项command snapshot由唯一私有projection owner生成 | `workspace_commands`公共名称仍31项、`movix.app.__all__`仍132项且唯一；没有inner Router、第二command bus或新增reason/status/DTO |
+| New Canvas与existing Program Settings panel | `REPAIR-NPE-CUT-CAN-I1-002`已使Landscape/Portrait/Custom全部只更新dialog-local草稿并清除确认，只有显式Confirm Canvas才启用Create；Qt在exact target后向既有New request显式提供`target.stem`/`"Program"`/`"Timeline"`，tab继续投影持久`Project.name`。连续New隔离、字段/preset失效、非法或未确认零副作用、Open/Save As/legacy不重命名均有真实PySide6 offscreen与app聚焦回归证据 | 未新增owner、公共API或第二路线，也未改变publication、Program Settings Apply及legacy owner；本次文档同步不代替整个NPE-CUT的最终验证和人工验收，旧Canvas session/default不得恢复 |
+| origin-bound多tabcontinuation | Workspace lifecycle/Exit与New/Open/Save As/Export dialog continuation均绑定workspace/tab/session/runtime/operation或application origin | token按purpose/dialog/command/origin逐值校验；current变化不重定向，unknown/mismatch/stale在owner副作用前拒绝 |
+| 多origin continuation驱动 | Workspace lifecycle/Exit Qt driver及target dialog `continue_pending()`均消费origin-bound token；replacement决策换新token，Exit execution/Wait Return按Contract复用outer identity | current变化不重定向origin；driver只观察owner或提交exact resume，timer不是owner |
+| Workspace聚合Exit | 原生aggregate Exit与QMainWindow closeEvent/terminal driver已有实现和Qt测试 | 已接受lifecycle/Exit语义不在本批重审；command-state只准确投影其status |
+| global Export slot + origin coordinator | Workspace唯一拥有global lease；真实per-tab `_WorkspaceExportRuntime`、origin job/slot、command组合及active-task Close/Exit交接已经接入产品并有聚焦测试 | 本页只记录Workspace归属、lease与lifecycle交接；Export Plan、Backend与Coordination详细Contract已经由后继文档批同步 |
+| path双键registry/reservation | 原生Workspace path identity/reservation与prepared publication已有实现证据 | command-state只消费它们的typed lifecycle投影，不复制path truth |
+| View可重建 | `WorkspaceWindow`已有per-tab Timeline/Preview/Export View与独立`_TabRuntime`，私有focus/modal/IME/drag interaction adapter只投影exact tab；QAction只投影公开snapshot，私有effect executor按ledger exactly-once执行 | Qt不持有Project/history、Preview/Export job truth或第二command truth；未来View回收策略仍须保持同一runtime identity |
 
-这些差距是显式迁移工作，不是当前 Contract 缺陷修复授权。本Contract已经接受，也不能在未提供兼容路径时删除当前公共 API。
+当前Workspace、lifecycle、command delegation与Qt composition已按§13.2和§13.3切换到原生路径并删除旧shape，不提供compatibility路径。Preview/Export详细领域Contract、API Map、`PROJECT_CONTEXT`和`DOCUMENTATION_INDEX`已经同步；完整`pytest`为1465 passed、0 skipped，compileall、diff check、链接、owner、legacy、fallback、双writer、双Router和依赖扫描均已通过。当前剩余门是本次现时事实重验证、最终代码态人工证据覆盖确认和战略审核。Recent/recovery、AI/media完整owner、完整Accessibility、Program Semantic Evaluation及正式性能基线仍未完成。README按项目策略延期至产品阶段完成后集中同步，不属于本次NPE-CUT门禁。
 
 ## 17. 未决实现风险与后继边界
 
@@ -2138,9 +2771,10 @@ command领域允许按本表明确标注的inner compatibility保留；ProjectSe
 - atomic publication后file object identity更新与registry commit必须在平台adapter、storage receipt和Workspace之间形成可证明的handoff；实现前需要覆盖replace、ID复用、remount和失败注入。
 - runtime retirement ledger必须证明“exact operation owner冻结capability、推进generation、原coordinator terminal、slot/lifecycle release、标记consumed”的次序和最多一次语义；跨线程实现尤其需要避免operation owner被重绑、coordinator已terminal但slot永久占用，或重复terminal双重release。
 - `CommandId` registry必须覆盖全部可触发命令且definition唯一；组合gate新增或版本迁移遗漏属于composition invariant，不能退回调用方自选scope/policy。
+- Canvas纵切已保持29项registry、22/29 snapshot数量及Program Settings panel单一命令边界；`REPAIR-NPE-CUT-CAN-I1-002`的自动证据已证明三种Canvas都只由Confirm Canvas建立本次确认、New名称准确来自exact target stem，并且没有临时第30项“open settings”命令、跨dialog确认状态、session default、旧Canvas adapter或Qt直调editing；Canvas/New针对性真实产品复测`CAN-R1 = PASS`，已确认Landscape、Portrait与Custom均要求显式Confirm Canvas。该证据只关闭Canvas/New针对性复测，不代替整个NPE-CUT最终综合人工验收。
 - 多tab Exit的UI交互必须清楚表达“仍可整体返回”的`EXIT_PREPARING`与“已不可回退”的`EXITING`，否则用户可能误解task cancel。
 - partial teardown、slot conservative hold和invariant diagnostic需要Recovery/Diagnostics后继集成，但不能先发明Recovery格式。
-- Project级统一history已由Accepted Unified History Contract定义；PS-I1必须把它与Core v0.3 snapshot装进同一ProjectSession owner，并迁移单工程线性history测试向量，不能再把该后继描述为未定义。
+- Project级统一history及Core v0.3 snapshot已经装进每标签同一ProjectSession owner；后续实现不得恢复TimelineEditSession、DocumentSession、旧ProjectSnapshot或分离的history/commit owner。
 - Monitoring后继Contract必须消费foreground lease和origin identity，不得重新建立current-preview truth。
 
-本Contract主体已于2026-07-27经战略总对话复审接受，但仍不授权Workspace实现。完成`REVIEW-PS-D1-001/-002`要求的返修及continuation门禁收敛后，`AUTH-PS-D1-001`已由`REVIEW-PS-D1-003`接受。`AUTH-PS-I1-001`完成`REVIEW-PS-I1-001`三项阻塞返修后已由`REVIEW-PS-I1-002`接受。`AUTH-NPE-P1-001`只实施产品不可达的test-only caller graph及isolated Qt-side adapter/harness协作；初版由`REVIEW-NPE-P1-001`裁决Changes Required，补齐唯一阻塞后已由`REVIEW-NPE-P1-002`接受。它不授权Workspace、真实storage、真实Qt/产品接线或NPE-CUT。Monitoring后继仍须消费foreground lease与origin identity，不得重建current-preview truth。
+本Contract主体已于2026-07-27经战略总对话复审接受；command设计返修由`REVIEW-NPE-CUT-CMD-D1-002`接受，opaque drag binding与真实effect outcome返修及R1–R7人工验收均已通过并由`REVIEW-NPE-CUT-CMD-I1-002`接受，command纵切不再等待复审。`AUTH-NPE-CUT-CAN-D1-001`最初在§13.2.10封闭Canvas/ProgramSettings设计，`REPAIR-NPE-CUT-CAN-D1-002`按最新战略裁决把它修订为三种Canvas统一显式Confirm，并锁定Qt New的target-stem Project命名及Open/Save As不重命名边界；`REPAIR-NPE-CUT-CAN-I1-002`现已完成该窄范围Qt实现，真实PySide6 offscreen两份Qt文件75项及app New/Open/Save As聚焦13项通过且无skip，Canvas/New针对性真实产品复测`CAN-R1 = PASS`并确认Landscape、Portrait与Custom均要求显式Confirm Canvas。该人工证据只关闭Canvas/New针对性复测，不代表整个NPE-CUT最终综合人工验收完成。当前Workspace层的per-tab Preview/Export runtime、foreground-loss、global Export lease与active-task Close/Exit也已接入真实产品；Preview/Export详细Contract、API Map、`PROJECT_CONTEXT`和`DOCUMENTATION_INDEX`已经同步，完整`pytest`与其他自动代码、owner、legacy和依赖门已经通过。Monitoring后继仍须消费foreground lease与origin identity，不得重建current-preview truth。整个NPE-CUT仍待本次现时事实重验证、最终代码态人工证据覆盖确认和战略审核，战略审核前不可提交；README延期且不是门禁。

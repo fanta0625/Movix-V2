@@ -14,6 +14,7 @@ from movix.export import (
     build_export_plan,
     resolve_export_video_frame,
 )
+from tests.core.support import migrate_vector_project
 
 
 VECTOR_ROOT = Path(__file__).parents[1] / "vectors" / "export_plan" / "v0_1"
@@ -41,7 +42,7 @@ def test_export_plan_vector(
     case: dict[str, Any],
 ) -> None:
     del path
-    project = Project.from_dict(deepcopy(project_document))
+    project = migrate_vector_project(deepcopy(project_document))
     before = project.to_dict()
     expected = case["expected"]
     try:

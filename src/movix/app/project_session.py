@@ -7,16 +7,15 @@ from threading import Lock
 from typing import TypeAlias
 from uuid import uuid4
 
-from movix.core import CoreError, EntityId
+from movix.core import CoreError, EntityId, Project
 from movix.core._project_semantic_snapshot import (
     ProjectSemanticSnapshot,
     create_project_semantic_snapshot,
 )
 from movix.core._project_json_v03 import (
-    _TARGET_PROJECT_JSON_LEGACY_SCHEMAS,
-    _TARGET_PROJECT_JSON_SCHEMA,
+    PROJECT_JSON_LEGACY_SCHEMAS,
+    PROJECT_JSON_SCHEMA,
 )
-from movix.core._target_project import _TargetProject
 from movix.core._validation import validate_entity_id
 from movix.editing._project_candidate import clone_target_project
 from movix.editing._project_history import (
@@ -171,7 +170,7 @@ class ProjectSessionState:
 @dataclass(frozen=True, slots=True)
 class ProjectSessionObservation:
     state: ProjectSessionState
-    project: _TargetProject | None
+    project: Project | None
     semantic_snapshot: ProjectSemanticSnapshot | None
     editing: ProjectEditObservation
 
@@ -193,7 +192,7 @@ class ProjectSessionObservation:
             if self.project is not None or self.semantic_snapshot is not None:
                 raise ValueError("CLOSED observation cannot expose Project or snapshot")
             return
-        if not isinstance(self.project, _TargetProject) or not isinstance(
+        if not isinstance(self.project, Project) or not isinstance(
             self.semantic_snapshot, ProjectSemanticSnapshot
         ):
             raise TypeError("active observation requires target Project and Core snapshot")
@@ -247,7 +246,7 @@ class ProjectSessionOperationResult:
 class _StageProjectSessionRequest:
     operation_id: EntityId
     session_id: EntityId
-    project: _TargetProject
+    project: Project
     semantic_snapshot: ProjectSemanticSnapshot
     source_kind: DocumentSourceKind
     source_schema: str
@@ -257,7 +256,7 @@ class _StageProjectSessionRequest:
     def __post_init__(self) -> None:
         validate_entity_id(self.operation_id)
         validate_entity_id(self.session_id)
-        if not isinstance(self.project, _TargetProject):
+        if not isinstance(self.project, Project):
             raise TypeError("project must be a target Project")
         if not isinstance(self.semantic_snapshot, ProjectSemanticSnapshot):
             raise TypeError("semantic_snapshot must be a Core ProjectSemanticSnapshot")
@@ -292,7 +291,7 @@ class _EditingStateObservation:
 @dataclass(frozen=True, slots=True)
 class _PublishedSessionState:
     state_id: EntityId
-    project: _TargetProject
+    project: Project
     history: ProjectHistoryState
     semantic_snapshot: ProjectSemanticSnapshot
     saved_baseline: ProjectSemanticSnapshot | None
@@ -311,12 +310,51 @@ class _PublishedSessionState:
 
 
 @dataclass(frozen=True, slots=True)
+class _ProjectSessionExitObservation:
+    session_id: EntityId
+    status: ProjectSessionStatus
+    operation_id: EntityId | None
+    display_name: str
+    path: Path
+    source_kind: DocumentSourceKind
+    project_revision: int
+    session_revision: int
+    semantic_sha256: str
+    is_dirty: bool
+    has_attention: bool
+
+
+@dataclass(frozen=True, slots=True)
+class _FrozenSaveCandidate:
+    operation_id: EntityId
+    session_id: EntityId
+    captured: _PublishedSessionState
+    project: Project
+    semantic_snapshot: ProjectSemanticSnapshot
+    path: Path
+
+
+@dataclass(frozen=True, slots=True)
+class _SaveAdmissionRejection:
+    capture: _SessionRejectionCapture
+    operation_id: EntityId
+
+
+@dataclass(frozen=True, slots=True)
+class _CompletedSaveState:
+    operation_id: EntityId
+    state: _PublishedSessionState
+    status: ProjectSessionOperationStatus
+    error: ProjectSessionError | ProjectStorageError | None
+
+
+@dataclass(frozen=True, slots=True)
 class _PreparedSave:
     operation_id: EntityId
     session_id: EntityId
     saving_state_id: EntityId
     project_revision: int
-    project: _TargetProject
+    project: Project
     semantic_snapshot: ProjectSemanticSnapshot
     history: ProjectHistoryState
     saved_baseline: ProjectSemanticSnapshot | None
@@ -332,8 +370,60 @@ class _PreparedClose:
     state_id: EntityId
 
 
+@dataclass(frozen=True, slots=True)
+class _FrozenCloseSaveCandidate:
+    prepared_close: _PreparedClose
+    captured: _PublishedSessionState
+    project: Project
+    semantic_snapshot: ProjectSemanticSnapshot
+
+
+@dataclass(frozen=True, slots=True)
+class _PreparedCloseSave:
+    operation_id: EntityId
+    session_id: EntityId
+    saving_state_id: EntityId
+    project_revision: int
+    project: Project
+    semantic_snapshot: ProjectSemanticSnapshot
+    history: ProjectHistoryState
+    saved_baseline: ProjectSemanticSnapshot | None
+    path: Path
+    source_kind: DocumentSourceKind
+    source_schema: str
+
+
+@dataclass(frozen=True, slots=True)
+class _CloseStateRejection:
+    capture: _SessionRejectionCapture
+    operation_id: EntityId
+
+
+@dataclass(frozen=True, slots=True)
+class _CompletedCloseState:
+    operation_id: EntityId
+    status: ProjectSessionOperationStatus
+    state: _PublishedSessionState | None
+    terminal_observation: ProjectSessionObservation | None
+    error: ProjectSessionError | ProjectStorageError | None
+
+
+_SaveCandidatePreparation: TypeAlias = (
+    _FrozenSaveCandidate | ProjectSessionOperationResult
+)
+_SaveAdmission: TypeAlias = _PreparedSave | _SaveAdmissionRejection
+_SaveStateCompletion: TypeAlias = _CompletedSaveState | _SaveAdmissionRejection
 _SavePreparation: TypeAlias = _PreparedSave | ProjectSessionOperationResult
 _ClosePreparation: TypeAlias = _PreparedClose | ProjectSessionOperationResult
+_CloseStatePreparation: TypeAlias = _PreparedClose | _CloseStateRejection
+_CloseSaveCandidatePreparation: TypeAlias = (
+    _FrozenCloseSaveCandidate | _CloseStateRejection
+)
+_CloseSaveAdmission: TypeAlias = _PreparedCloseSave | _CloseStateRejection
+_CloseStateCompletion: TypeAlias = _CompletedCloseState | _CloseStateRejection
+_CloseSavePreparation: TypeAlias = (
+    _PreparedCloseSave | ProjectSessionOperationResult
+)
 _SessionRejectionCapture: TypeAlias = tuple[
     _PublishedSessionState | None,
     ProjectSessionObservation | None,
@@ -363,7 +453,7 @@ class ProjectSession:
         *,
         _token: object,
         session_id: EntityId,
-        project: _TargetProject,
+        project: Project,
         semantic_snapshot: ProjectSemanticSnapshot,
         saved_baseline: ProjectSemanticSnapshot | None,
         path: Path,
@@ -437,6 +527,26 @@ class ProjectSession:
             semantic_snapshot=create_project_semantic_snapshot(project),
             editing=_editing_observation(_editing_state(state, self._session_id)),
         )
+
+    def _observe_exit(self) -> _ProjectSessionExitObservation:
+        """Project-free immutable projection for Workspace lifecycle admission."""
+        with self._lock:
+            state = self._published
+            if state is None:
+                raise RuntimeError("closed ProjectSession cannot join Exit admission")
+            return _ProjectSessionExitObservation(
+                session_id=self._session_id,
+                status=state.status,
+                operation_id=state.operation_id,
+                display_name=state.project.name,
+                path=state.path,
+                source_kind=state.source_kind,
+                project_revision=state.project_revision,
+                session_revision=state.session_revision,
+                semantic_sha256=state.semantic_snapshot.sha256,
+                is_dirty=state.dirty,
+                has_attention=state.last_error is not None,
+            )
 
     def observe_editing(self) -> ProjectEditObservation:
         with self._lock:
@@ -693,8 +803,17 @@ class ProjectSession:
             fallback_transaction_id=fallback_transaction_id,
         )
 
-    def _prepare_save(self, *, operation_id: EntityId) -> _SavePreparation:
+    def _freeze_save_candidate(
+        self,
+        *,
+        operation_id: EntityId,
+        target: Path | None = None,
+    ) -> _SaveCandidatePreparation:
         operation_id = validate_entity_id(operation_id)
+        if target is not None and (
+            not isinstance(target, Path) or not target.is_absolute()
+        ):
+            raise ValueError("target must be an absolute Path")
         rejection: _SessionRejectionCapture | None = None
         clean_state: _PublishedSessionState | None = None
         with self._lock:
@@ -702,20 +821,27 @@ class ProjectSession:
             if captured is None:
                 rejection = self._capture_session_rejection_locked(
                     ProjectSessionErrorCode.SESSION_NOT_READY,
-                    "Project Session is not ready to save",
-                    "save_admission",
+                    (
+                        "Project Session is not ready to Save As"
+                        if target is not None
+                        else "Project Session is not ready to save"
+                    ),
+                    "save_as_admission" if target is not None else "save_admission",
                     operation_id,
                 )
             elif captured.status is not ProjectSessionStatus.READY:
                 rejection = self._capture_session_rejection_locked(
                     ProjectSessionErrorCode.OPERATION_ACTIVE,
                     "Project Session already has an active operation",
-                    "save_admission",
+                    "save_as_admission" if target is not None else "save_admission",
                     operation_id,
                 )
-            elif not captured.dirty:
+            elif target is None and not captured.dirty:
                 clean_state = captured
-            elif captured.source_kind is not DocumentSourceKind.CANONICAL:
+            elif (
+                target is None
+                and captured.source_kind is not DocumentSourceKind.CANONICAL
+            ):
                 rejection = self._record_session_error_locked(
                     ProjectSessionErrorCode.SAVE_AS_REQUIRED,
                     "Dirty legacy or recovered Project requires Save As",
@@ -740,18 +866,43 @@ class ProjectSession:
             with self._lock:
                 rejection = self._record_session_error_locked(
                     ProjectSessionErrorCode.PROJECT_STALE,
-                    "Project could not be frozen for Save",
-                    "save_prepare",
+                    (
+                        "Project could not be frozen for Save As"
+                        if target is not None
+                        else "Project could not be frozen for Save"
+                    ),
+                    "save_as_prepare" if target is not None else "save_prepare",
                     operation_id,
                 )
             return self._session_rejection_result(rejection, operation_id)
+        return _FrozenSaveCandidate(
+            operation_id=operation_id,
+            session_id=self._session_id,
+            captured=captured,
+            project=frozen_project,
+            semantic_snapshot=frozen_snapshot,
+            path=captured.path if target is None else target,
+        )
+
+    def _admit_frozen_save(
+        self,
+        candidate: _FrozenSaveCandidate,
+    ) -> _SaveAdmission:
+        if not isinstance(candidate, _FrozenSaveCandidate):
+            raise TypeError("candidate must be a _FrozenSaveCandidate")
+        rejection: _SessionRejectionCapture | None = None
         with self._lock:
-            if self._published is not captured:
+            captured = candidate.captured
+            if (
+                candidate.session_id != self._session_id
+                or self._published is not captured
+                or captured.status is not ProjectSessionStatus.READY
+            ):
                 rejection = self._capture_session_rejection_locked(
                     ProjectSessionErrorCode.PROJECT_STALE,
                     "Project changed while Save was being prepared",
                     "save_prepare",
-                    operation_id,
+                    candidate.operation_id,
                 )
                 prepared = None
             else:
@@ -759,38 +910,60 @@ class ProjectSession:
                     captured,
                     state_id=_new_id("state"),
                     status=ProjectSessionStatus.SAVING,
-                    operation_id=operation_id,
+                    operation_id=candidate.operation_id,
                     session_revision=captured.session_revision + 1,
                     last_error=None,
                 )
                 self._published = saving
                 prepared = _PreparedSave(
-                    operation_id=operation_id,
+                    operation_id=candidate.operation_id,
                     session_id=self._session_id,
                     saving_state_id=saving.state_id,
                     project_revision=saving.project_revision,
-                    project=frozen_project,
-                    semantic_snapshot=frozen_snapshot,
+                    project=candidate.project,
+                    semantic_snapshot=candidate.semantic_snapshot,
                     history=saving.history,
                     saved_baseline=saving.saved_baseline,
-                    path=saving.path,
+                    path=candidate.path,
                     source_kind=saving.source_kind,
                     source_schema=saving.source_schema,
                 )
         if rejection is not None:
-            return self._session_rejection_result(rejection, operation_id)
+            return _SaveAdmissionRejection(
+                rejection,
+                candidate.operation_id,
+            )
         if prepared is None:
             raise AssertionError("Save preparation did not produce a result")
         return prepared
 
-    def _complete_save(
+    def _resolve_save_admission(
+        self,
+        admission: _SaveAdmission,
+    ) -> _SavePreparation:
+        if isinstance(admission, _PreparedSave):
+            return admission
+        if not isinstance(admission, _SaveAdmissionRejection):
+            raise TypeError("admission must be a Save admission result")
+        return self._session_rejection_result(
+            admission.capture,
+            admission.operation_id,
+        )
+
+    def _prepare_save(self, *, operation_id: EntityId) -> _SavePreparation:
+        candidate = self._freeze_save_candidate(operation_id=operation_id)
+        if isinstance(candidate, ProjectSessionOperationResult):
+            return candidate
+        return self._resolve_save_admission(self._admit_frozen_save(candidate))
+
+    def _complete_save_state(
         self,
         prepared: _PreparedSave,
         *,
         succeeded: bool = False,
         cancelled: bool = False,
         error: ProjectSessionError | ProjectStorageError | None = None,
-    ) -> ProjectSessionOperationResult:
+    ) -> _SaveStateCompletion:
         if not isinstance(prepared, _PreparedSave):
             raise TypeError("prepared must be a _PreparedSave")
         if sum((succeeded, cancelled, error is not None)) != 1:
@@ -839,7 +1012,7 @@ class ProjectSession:
                 )
                 self._published = next_state
         if rejection is not None:
-            return self._session_rejection_result(rejection, prepared.operation_id)
+            return _SaveAdmissionRejection(rejection, prepared.operation_id)
         status = (
             ProjectSessionOperationStatus.COMMITTED
             if succeeded
@@ -847,15 +1020,114 @@ class ProjectSession:
             if cancelled
             else ProjectSessionOperationStatus.REJECTED
         )
-        return ProjectSessionOperationResult(
-            status=status,
+        return _CompletedSaveState(
             operation_id=prepared.operation_id,
-            session_id=self._session_id,
-            observation=_observation_from_state(next_state, self._session_id),
+            state=next_state,
+            status=status,
             error=next_error,
         )
 
-    def _prepare_close(self, *, operation_id: EntityId) -> _ClosePreparation:
+    def _resolve_save_completion(
+        self,
+        completion: _SaveStateCompletion,
+    ) -> ProjectSessionOperationResult:
+        if isinstance(completion, _SaveAdmissionRejection):
+            return self._session_rejection_result(
+                completion.capture,
+                completion.operation_id,
+            )
+        if not isinstance(completion, _CompletedSaveState):
+            raise TypeError("completion must be a Save state completion")
+        return ProjectSessionOperationResult(
+            status=completion.status,
+            operation_id=completion.operation_id,
+            session_id=self._session_id,
+            observation=_observation_from_state(completion.state, self._session_id),
+            error=completion.error,
+        )
+
+    def _complete_save(
+        self,
+        prepared: _PreparedSave,
+        *,
+        succeeded: bool = False,
+        cancelled: bool = False,
+        error: ProjectSessionError | ProjectStorageError | None = None,
+    ) -> ProjectSessionOperationResult:
+        completion = self._complete_save_state(
+            prepared,
+            succeeded=succeeded,
+            cancelled=cancelled,
+            error=error,
+        )
+        return self._resolve_save_completion(completion)
+
+    def _prepare_save_as(
+        self,
+        *,
+        operation_id: EntityId,
+        target: Path,
+    ) -> _SavePreparation:
+        candidate = self._freeze_save_candidate(
+            operation_id=operation_id,
+            target=target,
+        )
+        if isinstance(candidate, ProjectSessionOperationResult):
+            return candidate
+        return self._resolve_save_admission(self._admit_frozen_save(candidate))
+
+    def _commit_save_as_state(
+        self,
+        prepared: _PreparedSave,
+    ) -> _CompletedSaveState:
+        if not isinstance(prepared, _PreparedSave):
+            raise TypeError("prepared must be a _PreparedSave")
+        with self._lock:
+            state = self._published
+            if (
+                state is None
+                or state.status is not ProjectSessionStatus.SAVING
+                or state.state_id != prepared.saving_state_id
+                or state.operation_id != prepared.operation_id
+                or prepared.session_id != self._session_id
+                or state.project_revision != prepared.project_revision
+            ):
+                raise RuntimeError(
+                    "published Save As no longer matches its prepared ProjectSession state"
+                )
+            next_state = replace(
+                state,
+                state_id=_new_id("state"),
+                status=ProjectSessionStatus.READY,
+                operation_id=None,
+                saved_baseline=state.semantic_snapshot,
+                path=prepared.path,
+                source_kind=DocumentSourceKind.CANONICAL,
+                source_schema=PROJECT_JSON_SCHEMA,
+                session_revision=state.session_revision + 1,
+                last_error=None,
+            )
+            self._published = next_state
+        return _CompletedSaveState(
+            operation_id=prepared.operation_id,
+            state=next_state,
+            status=ProjectSessionOperationStatus.COMMITTED,
+            error=None,
+        )
+
+    def _commit_save_as(
+        self,
+        prepared: _PreparedSave,
+    ) -> ProjectSessionOperationResult:
+        return self._resolve_save_completion(
+            self._commit_save_as_state(prepared)
+        )
+
+    def _prepare_close_state(
+        self,
+        *,
+        operation_id: EntityId,
+    ) -> _CloseStatePreparation:
         operation_id = validate_entity_id(operation_id)
         rejection: _SessionRejectionCapture | None = None
         with self._lock:
@@ -892,18 +1164,288 @@ class ProjectSession:
                     next_state.state_id,
                 )
         if rejection is not None:
-            return self._session_rejection_result(rejection, operation_id)
+            return _CloseStateRejection(rejection, operation_id)
         if prepared is None:
             raise AssertionError("Close preparation did not produce a result")
         return prepared
 
-    def _cancel_close(
+    def _resolve_close_preparation(
+        self,
+        preparation: _CloseStatePreparation,
+    ) -> _ClosePreparation:
+        if isinstance(preparation, _PreparedClose):
+            return preparation
+        if not isinstance(preparation, _CloseStateRejection):
+            raise TypeError("preparation must be a Close state preparation")
+        return self._session_rejection_result(
+            preparation.capture,
+            preparation.operation_id,
+        )
+
+    def _prepare_close(self, *, operation_id: EntityId) -> _ClosePreparation:
+        return self._resolve_close_preparation(
+            self._prepare_close_state(operation_id=operation_id)
+        )
+
+    def _freeze_close_save_candidate(
+        self,
+        prepared_close: _PreparedClose,
+    ) -> _CloseSaveCandidatePreparation:
+        if not isinstance(prepared_close, _PreparedClose):
+            raise TypeError("prepared_close must be a _PreparedClose")
+        rejection: _SessionRejectionCapture | None = None
+        with self._lock:
+            captured = self._published
+            if (
+                captured is None
+                or prepared_close.session_id != self._session_id
+                or captured.status is not ProjectSessionStatus.CLOSE_PREPARING
+                or captured.state_id != prepared_close.state_id
+                or captured.operation_id != prepared_close.operation_id
+            ):
+                rejection = self._capture_session_rejection_locked(
+                    ProjectSessionErrorCode.OPERATION_STALE,
+                    "Prepared Close does not match the exact active operation",
+                    "close_save_prepare",
+                    prepared_close.operation_id,
+                )
+            elif not captured.dirty:
+                rejection = self._capture_session_rejection_locked(
+                    ProjectSessionErrorCode.OPERATION_STALE,
+                    "Close Save requires an exact dirty Project",
+                    "close_save_prepare",
+                    prepared_close.operation_id,
+                )
+            elif captured.source_kind is not DocumentSourceKind.CANONICAL:
+                rejection = self._capture_session_rejection_locked(
+                    ProjectSessionErrorCode.SAVE_AS_REQUIRED,
+                    "Dirty legacy or recovered Project requires Save As",
+                    "close_save_prepare",
+                    prepared_close.operation_id,
+                )
+        if rejection is not None:
+            return _CloseStateRejection(
+                rejection, prepared_close.operation_id
+            )
+        if captured is None:
+            raise AssertionError("active Close Save state is missing")
+        try:
+            frozen_project = clone_target_project(captured.project)
+            frozen_snapshot = create_project_semantic_snapshot(frozen_project)
+        except (CoreError, TypeError, ValueError):
+            with self._lock:
+                rejection = self._capture_session_rejection_locked(
+                    ProjectSessionErrorCode.PROJECT_STALE,
+                    "Project could not be frozen for Close Save",
+                    "close_save_prepare",
+                    prepared_close.operation_id,
+                )
+            return _CloseStateRejection(
+                rejection, prepared_close.operation_id
+            )
+        return _FrozenCloseSaveCandidate(
+            prepared_close=prepared_close,
+            captured=captured,
+            project=frozen_project,
+            semantic_snapshot=frozen_snapshot,
+        )
+
+    def _admit_frozen_close_save_state(
+        self,
+        candidate: _FrozenCloseSaveCandidate,
+    ) -> _CloseSaveAdmission:
+        if not isinstance(candidate, _FrozenCloseSaveCandidate):
+            raise TypeError("candidate must be a _FrozenCloseSaveCandidate")
+        prepared_close = candidate.prepared_close
+        captured = candidate.captured
+        rejection: _SessionRejectionCapture | None = None
+        with self._lock:
+            if self._published is not captured:
+                rejection = self._capture_session_rejection_locked(
+                    ProjectSessionErrorCode.OPERATION_STALE,
+                    "Close changed while Save was being prepared",
+                    "close_save_prepare",
+                    prepared_close.operation_id,
+                )
+                prepared_save = None
+            elif candidate.semantic_snapshot != captured.semantic_snapshot:
+                rejection = self._capture_session_rejection_locked(
+                    ProjectSessionErrorCode.PROJECT_STALE,
+                    "Frozen Close Save Project does not match its semantic snapshot",
+                    "close_save_prepare",
+                    prepared_close.operation_id,
+                )
+                prepared_save = None
+            else:
+                saving = replace(
+                    captured,
+                    state_id=_new_id("state"),
+                    status=ProjectSessionStatus.SAVING,
+                    session_revision=captured.session_revision + 1,
+                    last_error=None,
+                )
+                self._published = saving
+                prepared_save = _PreparedCloseSave(
+                    operation_id=prepared_close.operation_id,
+                    session_id=self._session_id,
+                    saving_state_id=saving.state_id,
+                    project_revision=saving.project_revision,
+                    project=candidate.project,
+                    semantic_snapshot=candidate.semantic_snapshot,
+                    history=saving.history,
+                    saved_baseline=saving.saved_baseline,
+                    path=saving.path,
+                    source_kind=saving.source_kind,
+                    source_schema=saving.source_schema,
+                )
+        if rejection is not None:
+            return _CloseStateRejection(
+                rejection, prepared_close.operation_id
+            )
+        if prepared_save is None:
+            raise AssertionError("Close Save preparation did not produce a result")
+        return prepared_save
+
+    def _resolve_close_save_admission(
+        self,
+        admission: _CloseSaveAdmission,
+    ) -> _CloseSavePreparation:
+        if isinstance(admission, _PreparedCloseSave):
+            return admission
+        if not isinstance(admission, _CloseStateRejection):
+            raise TypeError("admission must be a Close Save admission")
+        return self._session_rejection_result(
+            admission.capture,
+            admission.operation_id,
+        )
+
+    def _prepare_close_save(
+        self,
+        prepared_close: _PreparedClose,
+    ) -> _CloseSavePreparation:
+        candidate = self._freeze_close_save_candidate(prepared_close)
+        if isinstance(candidate, _CloseStateRejection):
+            return self._resolve_close_save_admission(candidate)
+        return self._resolve_close_save_admission(
+            self._admit_frozen_close_save_state(candidate)
+        )
+
+    def _complete_close_save_state(
+        self,
+        prepared: _PreparedCloseSave,
+        *,
+        succeeded: bool = False,
+        continue_preparing: bool = False,
+        cancelled: bool = False,
+        error: ProjectSessionError | ProjectStorageError | None = None,
+    ) -> _CloseStateCompletion:
+        if not isinstance(prepared, _PreparedCloseSave):
+            raise TypeError("prepared must be a _PreparedCloseSave")
+        if sum((succeeded, cancelled, error is not None)) != 1:
+            raise ValueError("exactly one Close Save outcome must be selected")
+        if not isinstance(continue_preparing, bool):
+            raise TypeError("continue_preparing must be bool")
+        if continue_preparing and not succeeded:
+            raise ValueError("continue_preparing requires a successful Close Save")
+        if error is not None:
+            if not isinstance(error, (ProjectSessionError, ProjectStorageError)):
+                raise TypeError("error must be a session or storage error")
+            if error.operation_id != prepared.operation_id:
+                raise ValueError(
+                    "Close Save error operation_id must match prepared operation_id"
+                )
+        rejection: _SessionRejectionCapture | None = None
+        with self._lock:
+            state = self._published
+            if (
+                state is None
+                or state.status is not ProjectSessionStatus.SAVING
+                or state.state_id != prepared.saving_state_id
+                or state.operation_id != prepared.operation_id
+                or prepared.session_id != self._session_id
+                or state.project_revision != prepared.project_revision
+                or state.semantic_snapshot != prepared.semantic_snapshot
+                or state.history != prepared.history
+                or state.saved_baseline != prepared.saved_baseline
+                or state.path != prepared.path
+                or state.source_kind is not prepared.source_kind
+                or state.source_schema != prepared.source_schema
+            ):
+                if succeeded:
+                    raise RuntimeError(
+                        "published Close Save no longer matches its prepared "
+                        "ProjectSession state"
+                    )
+                rejection = self._capture_session_rejection_locked(
+                    ProjectSessionErrorCode.OPERATION_STALE,
+                    "Prepared Close Save does not match the exact active operation",
+                    "close_save_commit",
+                    prepared.operation_id,
+                )
+                next_error = None
+            else:
+                next_error = error
+                next_state = replace(
+                    state,
+                    state_id=_new_id("state"),
+                    status=(
+                        ProjectSessionStatus.CLOSE_PREPARING
+                        if succeeded and continue_preparing
+                        else ProjectSessionStatus.CLOSING
+                        if succeeded
+                        else ProjectSessionStatus.READY
+                    ),
+                    operation_id=(state.operation_id if succeeded else None),
+                    saved_baseline=(
+                        state.semantic_snapshot
+                        if succeeded
+                        else state.saved_baseline
+                    ),
+                    session_revision=state.session_revision + 1,
+                    last_error=next_error,
+                )
+                self._published = next_state
+        if rejection is not None:
+            return _CloseStateRejection(rejection, prepared.operation_id)
+        status = (
+            ProjectSessionOperationStatus.COMMITTED
+            if succeeded
+            else ProjectSessionOperationStatus.CANCELLED
+            if cancelled
+            else ProjectSessionOperationStatus.REJECTED
+        )
+        return _CompletedCloseState(
+            status=status,
+            operation_id=prepared.operation_id,
+            state=next_state,
+            terminal_observation=None,
+            error=next_error,
+        )
+
+    def _complete_close_save(
+        self,
+        prepared: _PreparedCloseSave,
+        *,
+        succeeded: bool = False,
+        cancelled: bool = False,
+        error: ProjectSessionError | ProjectStorageError | None = None,
+    ) -> ProjectSessionOperationResult:
+        return self._resolve_close_completion(
+            self._complete_close_save_state(
+                prepared,
+                succeeded=succeeded,
+                cancelled=cancelled,
+                error=error,
+            )
+        )
+
+    def _cancel_close_state(
         self,
         prepared: _PreparedClose,
         *,
         error: ProjectSessionError | ProjectStorageError | None = None,
-    ) -> ProjectSessionOperationResult:
-        return self._transition_close(
+    ) -> _CloseStateCompletion:
+        return self._transition_close_state(
             prepared,
             expected=ProjectSessionStatus.CLOSE_PREPARING,
             target=ProjectSessionStatus.READY,
@@ -915,8 +1457,39 @@ class ProjectSession:
             error=error,
         )
 
-    def _begin_close(self, prepared: _PreparedClose) -> ProjectSessionOperationResult:
-        return self._transition_close(
+    def _refresh_close_preparation_state(
+        self,
+        *,
+        operation_id: EntityId,
+    ) -> _PreparedClose:
+        operation_id = validate_entity_id(operation_id)
+        with self._lock:
+            state = self._published
+            if (
+                state is None
+                or state.status is not ProjectSessionStatus.CLOSE_PREPARING
+                or state.operation_id != operation_id
+            ):
+                raise RuntimeError(
+                    "Close preparation cannot be refreshed outside its exact operation"
+                )
+            return _PreparedClose(operation_id, self._session_id, state.state_id)
+
+    def _cancel_close(
+        self,
+        prepared: _PreparedClose,
+        *,
+        error: ProjectSessionError | ProjectStorageError | None = None,
+    ) -> ProjectSessionOperationResult:
+        return self._resolve_close_completion(
+            self._cancel_close_state(prepared, error=error)
+        )
+
+    def _begin_close_state(
+        self,
+        prepared: _PreparedClose,
+    ) -> _CloseStateCompletion:
+        return self._transition_close_state(
             prepared,
             expected=ProjectSessionStatus.CLOSE_PREPARING,
             target=ProjectSessionStatus.CLOSING,
@@ -924,7 +1497,16 @@ class ProjectSession:
             error=None,
         )
 
-    def _commit_close(self, *, operation_id: EntityId) -> ProjectSessionOperationResult:
+    def _begin_close(self, prepared: _PreparedClose) -> ProjectSessionOperationResult:
+        return self._resolve_close_completion(
+            self._begin_close_state(prepared)
+        )
+
+    def _commit_close_state(
+        self,
+        *,
+        operation_id: EntityId,
+    ) -> _CloseStateCompletion:
         operation_id = validate_entity_id(operation_id)
         rejection: _SessionRejectionCapture | None = None
         with self._lock:
@@ -962,17 +1544,23 @@ class ProjectSession:
                 self._published = None
                 self._prepared_edits.clear()
         if rejection is not None:
-            return self._session_rejection_result(rejection, operation_id)
+            return _CloseStateRejection(rejection, operation_id)
         if terminal is None:
             raise AssertionError("Close commit did not produce a terminal observation")
-        return ProjectSessionOperationResult(
+        return _CompletedCloseState(
             status=ProjectSessionOperationStatus.COMMITTED,
             operation_id=operation_id,
-            session_id=self._session_id,
-            observation=terminal,
+            state=None,
+            terminal_observation=terminal,
+            error=None,
         )
 
-    def _transition_close(
+    def _commit_close(self, *, operation_id: EntityId) -> ProjectSessionOperationResult:
+        return self._resolve_close_completion(
+            self._commit_close_state(operation_id=operation_id)
+        )
+
+    def _transition_close_state(
         self,
         prepared: _PreparedClose,
         *,
@@ -980,7 +1568,7 @@ class ProjectSession:
         target: ProjectSessionStatus,
         result: ProjectSessionOperationStatus,
         error: ProjectSessionError | ProjectStorageError | None,
-    ) -> ProjectSessionOperationResult:
+    ) -> _CloseStateCompletion:
         if not isinstance(prepared, _PreparedClose):
             raise TypeError("prepared must be a _PreparedClose")
         if error is not None:
@@ -1021,13 +1609,41 @@ class ProjectSession:
                 )
                 self._published = next_state
         if rejection is not None:
-            return self._session_rejection_result(rejection, prepared.operation_id)
-        return ProjectSessionOperationResult(
+            return _CloseStateRejection(rejection, prepared.operation_id)
+        return _CompletedCloseState(
             status=result,
             operation_id=prepared.operation_id,
-            session_id=self._session_id,
-            observation=_observation_from_state(next_state, self._session_id),
+            state=next_state,
+            terminal_observation=None,
             error=error,
+        )
+
+    def _resolve_close_completion(
+        self,
+        completion: _CloseStateCompletion,
+    ) -> ProjectSessionOperationResult:
+        if isinstance(completion, _CloseStateRejection):
+            return self._session_rejection_result(
+                completion.capture,
+                completion.operation_id,
+            )
+        if not isinstance(completion, _CompletedCloseState):
+            raise TypeError("completion must be a Close state completion")
+        if (completion.state is None) == (completion.terminal_observation is None):
+            raise AssertionError("Close completion must contain one observation source")
+        observation = (
+            completion.terminal_observation
+            if completion.state is None
+            else _observation_from_state(completion.state, self._session_id)
+        )
+        if observation is None:
+            raise AssertionError("Close completion observation is missing")
+        return ProjectSessionOperationResult(
+            status=completion.status,
+            operation_id=completion.operation_id,
+            session_id=self._session_id,
+            observation=observation,
+            error=completion.error,
         )
 
     def _record_session_error_locked(
@@ -1155,7 +1771,7 @@ def _stage_project_session(
         raise TypeError("request must be a _StageProjectSessionRequest")
     operation_id = validate_entity_id(request.operation_id)
     session_id = validate_entity_id(request.session_id)
-    if not isinstance(request.project, _TargetProject):
+    if not isinstance(request.project, Project):
         raise TypeError("project must be a target Project")
     if not isinstance(request.semantic_snapshot, ProjectSemanticSnapshot):
         raise TypeError("semantic_snapshot must be a Core ProjectSemanticSnapshot")
@@ -1174,14 +1790,14 @@ def _stage_project_session(
     if actual != request.semantic_snapshot:
         raise ValueError("semantic_snapshot must match the exact target Project")
     if request.source_kind is DocumentSourceKind.CANONICAL:
-        if request.source_schema != _TARGET_PROJECT_JSON_SCHEMA:
+        if request.source_schema != PROJECT_JSON_SCHEMA:
             raise ValueError("canonical source_schema must be movix.project.v0.3")
         if request.saved_baseline != request.semantic_snapshot:
             raise ValueError(
                 "canonical saved_baseline must equal the current semantic snapshot"
             )
     elif request.source_kind is DocumentSourceKind.LEGACY:
-        if request.source_schema not in _TARGET_PROJECT_JSON_LEGACY_SCHEMAS:
+        if request.source_schema not in PROJECT_JSON_LEGACY_SCHEMAS:
             raise ValueError("legacy source_schema must be a supported legacy schema")
         if request.saved_baseline != request.semantic_snapshot:
             raise ValueError(

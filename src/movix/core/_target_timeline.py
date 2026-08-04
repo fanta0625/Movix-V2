@@ -13,11 +13,11 @@ from .models import AVClipLink, MediaClip, TimelineItem, Track
 from .time import FrameRate, Time
 
 if TYPE_CHECKING:
-    from ._target_project import _TargetProject
+    from ._target_project import Project
 
 
 @dataclass(frozen=True, slots=True, init=False)
-class _TargetTimeline:
+class Timeline:
     id: EntityId
     name: str
     tracks: tuple[Track, ...]
@@ -253,13 +253,13 @@ class _TargetTimeline:
         return None
 
 
-class _TargetTimelineEditor(_TimelineEditorAlgorithms):
+class TimelineEditor(_TimelineEditorAlgorithms):
     def __init__(
-        self, project: _TargetProject, timeline_id: EntityId
+        self, project: Project, timeline_id: EntityId
     ) -> None:
-        from ._target_project import _TargetProject
+        from ._target_project import Project
 
-        if not isinstance(project, _TargetProject):
+        if not isinstance(project, Project):
             raise CoreError(
                 ErrorCode.INVALID_PROJECT,
                 "TimelineEditor requires a target Project",
@@ -280,7 +280,7 @@ class _TargetTimelineEditor(_TimelineEditorAlgorithms):
         self._timeline_id = resolved_id
 
     @property
-    def timeline(self) -> _TargetTimeline:
+    def timeline(self) -> Timeline:
         return self._project.get_timeline(self._timeline_id)
 
     def _read_edit_rate(self) -> FrameRate:
@@ -289,14 +289,21 @@ class _TargetTimelineEditor(_TimelineEditorAlgorithms):
     def _build_replacement_timeline(
         self,
         *,
-        current: _TargetTimeline,
+        current: Timeline,
         tracks: tuple[Track, ...],
         av_clip_links: tuple[AVClipLink, ...],
-    ) -> _TargetTimeline:
-        return _TargetTimeline(
+    ) -> Timeline:
+        return Timeline(
             id=current.id,
             name=current.name,
             tracks=tracks,
             metadata=current.metadata,
             av_clip_links=av_clip_links,
         )
+
+
+# Internal foundation imports remain source-compatible during this atomic
+# changeset; both names are the same owner and only the public names are
+# exported from ``movix.core``.
+_TargetTimeline = Timeline
+_TargetTimelineEditor = TimelineEditor

@@ -313,6 +313,52 @@ class ExportCoordinator:
                 return self._state
             return self._submit(request)
 
+    def _start_for_program(
+        self,
+        *,
+        target_path: str,
+        replace_existing: bool,
+    ) -> ExportState:
+        """Start from the exact Program Canvas without a second UI selector."""
+
+        with self._lock:
+            project = self._project
+            if project is None:
+                self._ensure_accepting()
+                raise AssertionError("accepting ExportCoordinator lost its Project")
+            canvas = project.sequence.program_settings.canvas
+            preset_id = (
+                ExportPresetId.PORTRAIT_1080P_V0_1
+                if canvas.height_pixels > canvas.width_pixels
+                else ExportPresetId.LANDSCAPE_1080P_V0_1
+            )
+        return self.start(
+            preset_id=preset_id,
+            target_path=target_path,
+            replace_existing=replace_existing,
+        )
+
+    def _refresh_project(
+        self,
+        project: Project,
+        *,
+        source_context: SourceRevisionContext,
+    ) -> None:
+        """Refresh future Start input while preserving any frozen active/retry request."""
+
+        if not isinstance(project, Project):
+            raise TypeError("project must be a Project")
+        if not isinstance(source_context, SourceRevisionContext):
+            raise TypeError("source_context must be a SourceRevisionContext")
+        with self._lock:
+            self._ensure_accepting()
+            current = self._project
+            if current is None or current.id != project.id:
+                raise ValueError("Export Project identity cannot change")
+            project.get_timeline(self._timeline_id)
+            self._project = project
+            self._source_context = source_context
+
     def retry(self) -> ExportState:
         with self._lock:
             self._ensure_accepting()

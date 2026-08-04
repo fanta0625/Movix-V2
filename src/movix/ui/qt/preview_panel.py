@@ -50,6 +50,7 @@ class ReferencePreviewPanel(QWidget):
         self._qt_frame: QtPreviewFrame | None = None
         self._qt_av_frame: QtAVPreviewFrame | None = None
         self._semantic_theme_tokens: _SemanticThemeTokens | None = None
+        self._seek_drag_active = False
 
         self._preview_label = QLabel("Preview not initialized", self)
         self._preview_label.setObjectName(
@@ -85,10 +86,9 @@ class ReferencePreviewPanel(QWidget):
         self._play_button.clicked.connect(self.play_requested.emit)
         self._pause_button.clicked.connect(self.pause_requested.emit)
         self._retry_button.clicked.connect(self.retry_requested.emit)
-        self._playhead_slider.sliderMoved.connect(self._emit_seek)
-        self._playhead_slider.sliderReleased.connect(
-            lambda: self._emit_seek(self._playhead_slider.value())
-        )
+        self._playhead_slider.sliderPressed.connect(self._begin_seek_drag)
+        self._playhead_slider.sliderMoved.connect(self._project_seek_target)
+        self._playhead_slider.sliderReleased.connect(self._finish_seek_drag)
 
     @property
     def state(self) -> PreviewState | None:
@@ -171,15 +171,7 @@ class ReferencePreviewPanel(QWidget):
         else:
             self._render_preview_image()
         self._diagnostics_label.setText(_diagnostics_text(state))
-        self._playhead_label.setText(
-            _format_transport_time(state.playhead, self._duration)
-        )
-        if self._edit_rate is not None:
-            self._playhead_slider.blockSignals(True)
-            self._playhead_slider.setValue(
-                _time_frame_count(state.playhead, self._edit_rate)
-            )
-            self._playhead_slider.blockSignals(False)
+        self._project_transport_position(state.playhead)
         is_closed = state.status == PreviewStatus.CLOSED
         self._play_button.setEnabled(not state.is_playing and not is_closed)
         self._pause_button.setEnabled(state.is_playing and not is_closed)
@@ -199,15 +191,7 @@ class ReferencePreviewPanel(QWidget):
         else:
             self._render_preview_image()
         self._diagnostics_label.setText(_av_diagnostics_text(state))
-        self._playhead_label.setText(
-            _format_transport_time(state.position, self._duration)
-        )
-        if self._edit_rate is not None:
-            self._playhead_slider.blockSignals(True)
-            self._playhead_slider.setValue(
-                _time_frame_count(state.position, self._edit_rate)
-            )
-            self._playhead_slider.blockSignals(False)
+        self._project_transport_position(state.position)
         is_closed = state.playback_status is PlaybackStatus.CLOSED
         is_error = state.playback_status is PlaybackStatus.ERROR
         self._play_button.setEnabled(
@@ -290,10 +274,42 @@ class ReferencePreviewPanel(QWidget):
         if self._qt_frame is not None or self._qt_av_frame is not None:
             self._render_preview_image()
 
+    def _begin_seek_drag(self) -> None:
+        self._seek_drag_active = True
+
+    def _project_seek_target(self, frame_count: int) -> None:
+        if self._edit_rate is None:
+            return
+        self._playhead_label.setText(
+            _format_transport_time(
+                Time.frames(frame_count, self._edit_rate),
+                self._duration,
+            )
+        )
+
+    def _finish_seek_drag(self) -> None:
+        if not self._seek_drag_active:
+            return
+        self._seek_drag_active = False
+        self._emit_seek(self._playhead_slider.value())
+
     def _emit_seek(self, frame_count: int) -> None:
         if self._edit_rate is None:
             return
         self.seek_requested.emit(Time.frames(frame_count, self._edit_rate))
+
+    def _project_transport_position(self, position: Time) -> None:
+        if self._seek_drag_active:
+            return
+        self._playhead_label.setText(
+            _format_transport_time(position, self._duration)
+        )
+        if self._edit_rate is not None:
+            self._playhead_slider.blockSignals(True)
+            self._playhead_slider.setValue(
+                _time_frame_count(position, self._edit_rate)
+            )
+            self._playhead_slider.blockSignals(False)
 
     def _qt_frame_matches_state(self, state: PreviewState) -> bool:
         frame = self._qt_frame

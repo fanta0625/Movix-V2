@@ -3,16 +3,17 @@
 ## 1. 状态与范围
 
 - 契约版本：`movix.export_backend.v0.1`
-- 实现阶段：Movix v2 v0.11.2；source color profile V2于v0.11.3人工验收bugfix补充
-- 状态：backend与V2 bugfix已于2026-07-16通过自动、真实PyAV编码与Windows交互桌面最终验收；v0.11.3及v0.11全阶段最终完成
+- 历史实现阶段：Movix v2 v0.11.2；source color profile V2于v0.11.3人工验收bugfix补充
+- 历史状态：backend与V2 bugfix已于2026-07-16通过自动、真实PyAV编码与Windows交互桌面最终验收；v0.11.3及v0.11全阶段最终完成
+- 当前状态：2026-08-03按NPE-CUT工作树同步到Project v0.3、Program Canvas与Workspace产品composition；本次只同步实施状态，不改变backend/profile/provider/receipt契约
 - Python 公共入口：`movix.export`
-- 架构决策：Accepted ADR-0002
+- 架构决策：[Accepted ADR-0002](../adr/0002-desktop-export-codec-provider-and-distribution.md)
 
-本契约固定第一代离线 MP4 reference backend 的纯策略、输入时间、颜色、capability、source revision、编码/mux、验证与原子发布行为。v0.11.2 是同步、协作取消的bounded pipeline；Movix自有decoded frame/audio block/descriptor/验证状态不随输出时长线性累计，但不把该证据扩大为第三方FFmpeg muxer内部或整个进程RSS的严格常量上限。v0.11.3已接入公开job/Qt并在人工验收bugfix中增加profile V2；两个provider revision、编码参数、OutputColorContract、preset、ExportPlan与Project JSON均未改变。job行为见`EXPORT_COORDINATION_V0_1.md`。
+本契约固定第一代离线MP4 reference backend的纯策略、输入时间、颜色、capability、source revision、编码/mux、验证与原子发布行为。v0.11.2是同步、协作取消的bounded pipeline；Movix自有decoded frame/audio block/descriptor/验证状态不随输出时长线性累计，但不把该证据扩大为第三方FFmpeg muxer内部或整个进程RSS的严格常量上限。v0.11.3接入公开job/Qt并在人工验收bugfix中增加profile V2；两个provider revision、编码参数和`OutputColorContract`没有改变。该段是历史时点说明：当时实施没有修改旧Project JSON；当前产品Project writer/schema已经是[`movix.project.v0.3`](../formats/PROJECT_JSON_V0_3.md)，且当前`ExportPlan`的精确raster来自Project v0.3 `ProgramSettings.canvas`。job行为见[`EXPORT_COORDINATION_V0_1.md`](EXPORT_COORDINATION_V0_1.md)。
 
 > 2026-07-17阶段重划：本文backend公开行为与证据保持不变。受控build、wheel/DLL、installer、SBOM、notices、对应源码、平台矩阵和法律/发布审批已从v0.12延后到用户决定正式发布时的独立阶段；ADR-0002的门槛继续有效。本次同步不批准当前wheel、libx264或h264_mf正式分发，不改变profile/provider revision、receipt、颜色、时间或原子输出契约。
 
-本实现没有修改 Core、Project JSON、Simple Plan、editing history 或依赖范围。PyAV/FFmpeg 对象、frame、PCM、packet、container 与 file handle 只存在于 private `_pyav_backend.py` 生命周期。
+backend只消费启动时已经冻结的不可变`ExportBackendRequest`：`ExportPlan`、resolved spec、source context、target/overwrite intent与execution policy。它不持有或修改Project、Sequence、ProgramSettings/Canvas、history、ProjectSession、Workspace或Qt；不会从当前标签重读或重建节目真相。PyAV/FFmpeg对象、frame、PCM、packet、container与file handle只存在于private `_pyav_backend.py`生命周期。
 
 ## 2. 四段式编码边界
 
@@ -29,7 +30,7 @@ export_with_pyav() / private PyAV backend
 
 ### 2.1 ExportPlan
 
-`ExportPlan` 继续是成片语义真相，包含两个显式画布、精确 CFR、duration、frame/sample counts、节目 partition 和 `OutputColorContract`。它不包含 provider、CRF、FFmpeg options、runtime capability、设备或文件 handle。
+`ExportPlan`继续是该job的成片语义真相，包含一个从启动时Program Canvas冻结的精确raster、精确CFR、duration、frame/sample counts、节目partition和`OutputColorContract`。历史两个landscape/portrait preset ID仍是交付族标识及v0.11.1基础raster，但当前plan builder会以精确Program Canvas宽高替换基础尺寸；backend不拥有第二Canvas，也不按preset、source、窗口或provider改写尺寸。非方形像素或奇数尺寸在plan层以`export_preset_unsupported`拒绝，不能进入backend fallback。`ExportPlan`不包含provider、CRF、FFmpeg options、runtime capability、设备或文件handle。
 
 ### 2.2 Profile family 与 provider variant
 
@@ -47,6 +48,14 @@ Windows candidate provider_revision = 1
 ```
 
 `source_color_policy`归属`EncoderProfileFamily`：V1为`REQUIRE_DECLARED_SUPPORTED_SDR`，V2为`ASSUME_UNSPECIFIED_HD_BT709_LIMITED`。policy 是类型化不可变值，不公开无约束 FFmpeg options 字典。显式 provider 失败只返回结构化错误；同一 job 不切换 provider、codec、pixel format、硬件或 CLI。
+
+当前Workspace产品构造点唯一显式使用：
+
+```text
+STANDARD_H264_SDR_V2 + LIBX264_REFERENCE_V1
+```
+
+这是development/reference组合，不是正式发布批准。`H264_MF_SOFTWARE_CANDIDATE_V1`仍只保留为技术candidate；产品调用链没有provider fallback或feature flag。
 
 ### 2.3 ResolvedEncodingSpec
 
@@ -185,9 +194,9 @@ v0.11.2 在调用线程执行一个同步 pipeline，不建立公开worker/job�
 5. publish前再次复核全部source revision；
 6. temp `fsync`，读取temp size并构造完整receipt；
 7. 最后一次publish取消检查；replace intent使用原子replace；当前Windows no-clobber使用同文件系统、目标存在即失败的atomic rename，rename会覆盖目标的平台使用hard-link publish后unlink temp；
-8. publication helper返回后不再stat/open目标或清理temp，不执行可能把已发布成功重新报告为失败的文件系统操作，只返回已准备的receipt。
+8. publication helper返回后不再stat/open目标或清理temp，不执行可能把已发布成功重新报告为失败的文件系统操作，只返回已准备的receipt；receipt中的`target_path`就是上层Open Output必须使用的exact completed路径。
 
-Windows no-clobber rename与replace成功后不再执行文件I/O。其他平台的no-clobber hard-link一旦创建目标即视为commit；其后的sibling temp unlink若失败不会逆转调用结果或把完整目标报告成失败。正常路径会清除temp；异常cleanup本身不构成额外durability保证。目标已存在、权限、disk full、validation、source变化、取消或atomic capability失败都不会覆盖已有成功target。Windows不虚报directory fsync；正式分发所需的完整durability/installer矩阵留待未来独立发布阶段。
+Windows no-clobber rename与replace成功后不再执行文件I/O。其他平台的no-clobber hard-link一旦创建目标即视为commit；其后的sibling temp unlink若失败不会逆转调用结果或把完整目标报告成失败。正常路径会清除temp；异常cleanup本身不构成额外durability保证。no-clobber任务在目标竞态出现时结构化失败并保护旧目标；replace任务当前只冻结`replace_existing=True`，没有冻结用户确认时的目标observation。因此，确认后若外部程序替换或新建目标，发布仍可能原子替换该新状态；[`EDL-REQ-028`](../product/EXPORT_DELIVERY_REQUIREMENTS_V0_1.md)要求的overwrite授权stale保护尚未完整实现。权限、disk full、validation、source变化、取消或atomic capability失败仍不得把未验证temp冒充成功target。Windows不虚报directory fsync；正式分发所需的完整durability/installer矩阵留待未来独立发布阶段。
 
 ## 9. OutputValidationReport
 
@@ -247,5 +256,7 @@ v0.11.3颜色bugfix证据：全量`705 passed、0 skipped`。V1继续拒绝无�
 - AAC tail门槛已验证当前FFmpeg组合；跨允许版本仍需CI/发布矩阵。
 - 常量状态回归只约束Movix持有的decoded frame/audio descriptor/验证对象；尚无覆盖任意长真实MP4与不同FFmpeg构建的进程RSS上限证据。
 - 无完整source内容哈希；无directory-fsync portability保证；无subprocess强取消。
-- v0.11.3公开coordinator/worker/progress/Qt入口与Windows人工验收已完成；长期行为见`EXPORT_COORDINATION_V0_1.md`。当前预览不模拟所选导出画布；其产品位置已由v0.12.1固定，共同preset/fit语义的实现属于v0.12.3，尚未授权。
-- 当前libx264仍只用于development/reference；h264_mf仍只是当前单机非分发candidate。受控no-GPL/no-nonfree build、wheel/DLL/installer、SBOM、notices、对应源码、Windows矩阵和正式法律/发布审批统一延后到用户决定正式发布时的独立阶段。
+- v0.11.3公开coordinator/worker/progress/Qt入口与Windows人工验收是历史证据；当前Workspace job/lifecycle行为见[`EXPORT_COORDINATION_V0_1.md`](EXPORT_COORDINATION_V0_1.md)。当前Preview尚未按Program Canvas执行fit/center/black视觉构图，不能声称Preview/Export Canvas parity；该差距不再绑定旧“v0.12.3”排期承诺。
+- backend只执行当前有限top-visible video + linked original audio plan；完整Program Semantic Evaluation、mix/effects/titles/captions/color与完整Product preflight/媒体恢复面仍未完成，不能由真实MP4成功推断完整Export / Delivery Product完成。
+- replace intent尚未绑定overwrite确认时的目标revision/identity；确认后的外部目标变化stale保护仍需满足`EDL-REQ-028`。
+- 当前libx264仍只用于development/reference；h264_mf仍只是当前单机非分发candidate。按ADR-0002，受控build、wheel/DLL/installer、SBOM、notices、对应源码、Windows矩阵和正式法律/发布审批是正式分发硬门禁；两者均未获正式发布批准。

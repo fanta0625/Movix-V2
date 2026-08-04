@@ -1,17 +1,34 @@
-"""Public API for Timeline Core v0.2."""
+"""Public API for the native Movix Project model."""
 
-from ._project_json import (
+from ._project_json_v03 import (
     PROJECT_JSON_LEGACY_SCHEMAS,
     PROJECT_JSON_SCHEMA,
     PROJECT_JSON_SUPPORTED_SCHEMAS,
+    ProjectFormatError,
+    ProjectFormatErrorCode,
 )
+from ._project_migration import (
+    ProjectMigrationError,
+    ProjectMigrationErrorCode,
+    ProjectMigrationIntent,
+    ProjectMigrationKind,
+    ProjectMigrationMode,
+    ProjectMigrationResult,
+    migrate_legacy_project,
+)
+from ._project_semantic_snapshot import (
+    ProjectSemanticSnapshot,
+    create_project_semantic_snapshot,
+)
+from ._sequence_program import ProgramCanvas, ProgramSettings, Sequence
+from ._target_project import Project
+from ._target_timeline import Timeline, TimelineEditor
 from ._types import EntityId, JSONValue, Metadata, SecondsValue
 from .editor import (
     LinkedAVClips,
     LinkedAVSplitIds,
     LinkedAVSplitResult,
     SplitResult,
-    TimelineEditor,
 )
 from .enums import ConformPolicy, StreamKind, TrackKind, VideoFrameRateMode
 from .errors import CoreError, ErrorCode
@@ -30,9 +47,7 @@ from .models import (
     AudioStream,
     ContainerStreamBinding,
     MediaClip,
-    Project,
     TextClip,
-    Timeline,
     TimelineItem,
     Track,
     VideoDisplayTransform,
@@ -57,15 +72,27 @@ __all__ = [
     "LinkedAVSplitResult",
     "MediaClip",
     "Metadata",
+    "ProgramCanvas",
+    "ProgramSettings",
     "Project",
+    "ProjectFormatError",
+    "ProjectFormatErrorCode",
     "PROJECT_JSON_LEGACY_SCHEMAS",
     "PROJECT_JSON_SCHEMA",
     "PROJECT_JSON_SUPPORTED_SCHEMAS",
+    "ProjectMigrationError",
+    "ProjectMigrationErrorCode",
+    "ProjectMigrationIntent",
+    "ProjectMigrationKind",
+    "ProjectMigrationMode",
+    "ProjectMigrationResult",
+    "ProjectSemanticSnapshot",
     "ResolvedVideoContent",
     "ResolvedVideoGap",
     "ResolvedVideoLayer",
     "ResolvedVideoOutsideTimeline",
     "SecondsValue",
+    "Sequence",
     "SplitResult",
     "StreamKind",
     "TextClip",
@@ -80,5 +107,7 @@ __all__ = [
     "VideoFrameRateMode",
     "VideoStream",
     "VideoTimeResolution",
+    "create_project_semantic_snapshot",
+    "migrate_legacy_project",
     "resolve_video_at",
 ]

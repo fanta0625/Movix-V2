@@ -4,20 +4,29 @@ from copy import deepcopy
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
+from fractions import Fraction
 
 from movix.compiler import SIMPLE_PLAN_SCHEMA, compile_simple_plan
-from movix.core import ErrorCode, Project, Time, VideoFrameRateMode
+from movix.core import (
+    ErrorCode,
+    FrameRate,
+    ProgramCanvas,
+    ProgramSettings,
+    Project,
+    Time,
+    VideoFrameRateMode,
+)
 
 from tests.core.support import expect_core_error
 
 
 class SimplePlanCompilerContractTests(TestCase):
     def test_valid_plan_compiles_to_project(self) -> None:
-        project = compile_simple_plan(make_plan())
+        project = _compile(make_plan())
 
         project.validate()
         self.assertEqual(project.id, "project-demo")
-        self.assertEqual(project.main_timeline_id, "timeline-main")
+        self.assertEqual(project.sequence.timeline_id, "timeline-main")
 
         timeline = project.get_timeline("timeline-main")
         self.assertEqual(timeline.duration, Time.seconds(4))
@@ -39,7 +48,7 @@ class SimplePlanCompilerContractTests(TestCase):
         self.assertEqual(timeline.av_clip_links, ())
 
     def test_compiled_project_can_round_trip_through_project_json(self) -> None:
-        project = compile_simple_plan(make_plan())
+        project = _compile(make_plan())
 
         with TemporaryDirectory() as directory:
             path = Path(directory) / "compiled.movix.json"
@@ -53,49 +62,49 @@ class SimplePlanCompilerContractTests(TestCase):
         plan["timeline"]["items"][0]["duration"] = 2.5
 
         with expect_core_error(self, ErrorCode.INVALID_TIME):
-            compile_simple_plan(plan)
+            _compile(plan)
 
     def test_rejects_unknown_schema(self) -> None:
         plan = make_plan()
         plan["schema"] = "movix.plan.v9"
 
         with expect_core_error(self, ErrorCode.UNSUPPORTED_OPERATION):
-            compile_simple_plan(plan)
+            _compile(plan)
 
     def test_rejects_missing_schema(self) -> None:
         plan = make_plan()
         del plan["schema"]
 
         with expect_core_error(self, ErrorCode.INVALID_PROJECT):
-            compile_simple_plan(plan)
+            _compile(plan)
 
     def test_rejects_missing_track_reference(self) -> None:
         plan = make_plan()
         plan["timeline"]["items"][0]["track_id"] = "missing-track"
 
         with expect_core_error(self, ErrorCode.ENTITY_NOT_FOUND):
-            compile_simple_plan(plan)
+            _compile(plan)
 
     def test_rejects_missing_asset_reference(self) -> None:
         plan = make_plan()
         plan["timeline"]["items"][0]["asset_id"] = "missing-asset"
 
         with expect_core_error(self, ErrorCode.ENTITY_NOT_FOUND):
-            compile_simple_plan(plan)
+            _compile(plan)
 
     def test_rejects_missing_stream_reference(self) -> None:
         plan = make_plan()
         plan["timeline"]["items"][0]["stream_id"] = "missing-stream"
 
         with expect_core_error(self, ErrorCode.ENTITY_NOT_FOUND):
-            compile_simple_plan(plan)
+            _compile(plan)
 
     def test_rejects_track_type_mismatch(self) -> None:
         plan = make_plan()
         plan["timeline"]["items"][0]["track_id"] = "track-a1"
 
         with expect_core_error(self, ErrorCode.TRACK_TYPE_MISMATCH):
-            compile_simple_plan(plan)
+            _compile(plan)
 
     def test_rejects_same_track_overlap(self) -> None:
         plan = make_plan()
@@ -113,14 +122,14 @@ class SimplePlanCompilerContractTests(TestCase):
         )
 
         with expect_core_error(self, ErrorCode.CLIP_OVERLAP):
-            compile_simple_plan(plan)
+            _compile(plan)
 
     def test_rejects_unknown_item_type(self) -> None:
         plan = make_plan()
         plan["timeline"]["items"][0]["type"] = "transition"
 
         with expect_core_error(self, ErrorCode.INVALID_CLIP):
-            compile_simple_plan(plan)
+            _compile(plan)
 
 
 def make_plan() -> dict[str, object]:
@@ -225,4 +234,16 @@ def make_plan() -> dict[str, object]:
                 ],
             },
         }
+    )
+
+
+def _compile(plan: object) -> Project:
+    return compile_simple_plan(
+        plan,
+        sequence_id="sequence-main",
+        sequence_name="Program",
+        program_settings=ProgramSettings(
+            FrameRate(25, 1),
+            ProgramCanvas(1_920, 1_080, Fraction(1, 1)),
+        ),
     )

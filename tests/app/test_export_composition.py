@@ -33,15 +33,22 @@ def test_qt_export_boundary_consumes_public_state_without_project_or_time_parsin
     assert "_pyav_backend" not in source
 
 
-def test_formal_composition_uses_explicit_provider_and_export_controller() -> None:
-    source = (ROOT / "examples" / "timeline_viewer.py").read_text(
+def test_native_cutover_composition_uses_one_workspace_export_runtime_route() -> None:
+    example = (ROOT / "examples" / "timeline_viewer.py").read_text(
         encoding="utf-8"
     )
+    shell = (ROOT / "src" / "movix" / "ui" / "qt" / "product_shell.py").read_text(
+        encoding="utf-8"
+    )
+    runtime = (
+        ROOT / "src" / "movix" / "ui" / "qt" / "_workspace_export.py"
+    ).read_text(encoding="utf-8")
 
-    assert "ExportCoordinator(" in source
-    assert "backend=PyAVExportBackend()" in source
-    assert "profile_family=STANDARD_H264_SDR_V2" in source
-    assert "provider_variant=LIBX264_REFERENCE_V1" in source
-    assert "QtExportController(" in source
-    assert "ExportPanel(" in source
-    assert "export_controller.close()" in source
+    assert "WorkspaceWindow" in example
+    assert "ExportCoordinator(" not in example
+    assert "QtExportController(" not in example + shell + runtime
+    assert "_WorkspaceExportRuntime" in shell
+    assert runtime.count("ExportCoordinator(") == 1
+    assert runtime.count("PyAVExportBackend()") == 1
+    assert "_bind_export_runtime" in shell
+    assert "_dispatch_export_command" in shell

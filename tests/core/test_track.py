@@ -8,16 +8,12 @@ from movix.core import (
     TrackKind,
 )
 
-from tests.core.support import expect_core_error
+from tests.core.support import expect_core_error, make_empty_project
 
 
 def make_editor():
-    project = Project.create(name="Track contract")
-    timeline = project.create_timeline(
-        timeline_id="timeline-1",
-        name="Main",
-        edit_rate=FrameRate(25, 1),
-    )
+    project = make_empty_project(name="Track contract", project_id="project-track")
+    timeline = project.timeline
     return project.edit_timeline(timeline.id)
 
 
@@ -144,4 +140,3 @@ class TrackEditingContractTests(TestCase):
                 with expect_core_error(self, ErrorCode.INVALID_TRACK_ORDER):
                     editor.reorder_track(track.id, index)
                 self.assertEqual(editor.timeline.tracks, before)
-

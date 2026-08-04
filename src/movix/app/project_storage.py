@@ -1,3 +1,4 @@
+
 from __future__ import annotations
 
 import errno
@@ -23,9 +24,7 @@ from movix.core._project_semantic_snapshot import (
     ProjectSemanticSnapshot,
     create_project_semantic_snapshot,
 )
-from movix.core._target_project import _TargetProject
 
-from .project_snapshot import ProjectSnapshot, create_project_snapshot
 
 
 class ProjectStoragePhase(str, Enum):
@@ -145,55 +144,6 @@ class ProjectStorageError(Exception):
 
 
 @dataclass(frozen=True, slots=True)
-class ProjectLoadRequest:
-    path: Path
-    operation_id: str
-
-    def __post_init__(self) -> None:
-        object.__setattr__(self, "path", _absolute_path(self.path))
-        _validate_operation_id(self.operation_id)
-
-
-@dataclass(frozen=True, slots=True)
-class ProjectPublishRequest:
-    snapshot: ProjectSnapshot
-    target: Path
-    replace_existing: bool
-    operation_id: str
-
-    def __post_init__(self) -> None:
-        if not isinstance(self.snapshot, ProjectSnapshot):
-            raise TypeError("ProjectPublishRequest snapshot must be a ProjectSnapshot")
-        object.__setattr__(self, "target", _absolute_path(self.target))
-        if not isinstance(self.replace_existing, bool):
-            raise TypeError("ProjectPublishRequest replace_existing must be bool")
-        _validate_operation_id(self.operation_id)
-
-
-@dataclass(frozen=True, slots=True)
-class LoadedProjectCandidate:
-    project: Project
-    observed_schema: str
-    resolved_path: Path
-    main_timeline_id: str | None
-    snapshot: ProjectSnapshot
-    operation_id: str
-
-    def __post_init__(self) -> None:
-        if not isinstance(self.project, Project):
-            raise TypeError("LoadedProjectCandidate project must be a Project")
-        if not isinstance(self.observed_schema, str) or not self.observed_schema:
-            raise ValueError(
-                "LoadedProjectCandidate observed_schema must be non-empty"
-            )
-        if not isinstance(self.resolved_path, Path):
-            object.__setattr__(self, "resolved_path", Path(self.resolved_path))
-        if not isinstance(self.snapshot, ProjectSnapshot):
-            raise TypeError("LoadedProjectCandidate snapshot is invalid")
-        _validate_operation_id(self.operation_id)
-
-
-@dataclass(frozen=True, slots=True)
 class ProjectPublicationReceipt:
     operation_id: str
     target: Path
@@ -239,16 +189,6 @@ class ProjectPublicationReceipt:
                 "ProjectPublicationReceipt diagnostics contain an invalid value"
             )
         object.__setattr__(self, "diagnostics", diagnostics)
-
-
-class ProjectStoragePort(Protocol):
-    def load_candidate(
-        self, request: ProjectLoadRequest
-    ) -> LoadedProjectCandidate: ...
-
-    def publish(
-        self, request: ProjectPublishRequest
-    ) -> ProjectPublicationReceipt: ...
 
 
 class _ProjectPathInspectionPurpose(str, Enum):
@@ -318,6 +258,7 @@ class _StandardLibraryProjectPathIdentityPort:
         self._case_sensitivity_resolver = (
             case_sensitivity_resolver or _directory_is_case_sensitive
         )
+
 
     def inspect(
         self,
@@ -461,14 +402,14 @@ def _linux_directory_is_case_sensitive(path: Path) -> bool:
 @dataclass(frozen=True, slots=True)
 class _PrepareProjectPublicationRequest:
     operation_id: str
-    project: _TargetProject
+    project: Project
     semantic_snapshot: ProjectSemanticSnapshot
     target: Path
     replace_existing: bool
 
     def __post_init__(self) -> None:
         _validate_operation_id(self.operation_id)
-        if not isinstance(self.project, _TargetProject):
+        if not isinstance(self.project, Project):
             raise TypeError("project must be a target Core Project")
         if not isinstance(self.semantic_snapshot, ProjectSemanticSnapshot):
             raise TypeError(
@@ -477,6 +418,7 @@ class _PrepareProjectPublicationRequest:
         object.__setattr__(self, "target", _absolute_path(self.target))
         if not isinstance(self.replace_existing, bool):
             raise TypeError("replace_existing must be bool")
+
 
 
 @dataclass(frozen=True, slots=True)
@@ -638,6 +580,7 @@ class _StandardLibraryPreparedProjectStorage:
             expected_identity,
             replace_existing=request.replace_existing,
             operation_id=request.operation_id,
+
         )
 
         temporary_path: Path | None = None
@@ -798,6 +741,7 @@ class _StandardLibraryPreparedProjectStorage:
             diagnostics = () if publication is None else publication.diagnostics
             if atomic_error is not None:
                 diagnostics = (
+
                     *diagnostics,
                     ProjectStorageDiagnostic(
                         code="document_publication_reported_error",
@@ -958,6 +902,7 @@ class _StandardLibraryPreparedProjectStorage:
         record.state = _PreparedPlanState.OUTCOME_UNKNOWN
         return _ProjectPublicationOutcome(
             plan_id=record.plan.plan_id,
+
             disposition=_ProjectPublicationDisposition.OUTCOME_UNKNOWN,
             receipt=None,
             actual_target_identity=actual_identity,
@@ -1012,7 +957,7 @@ def _snapshots_match(
 
 
 def _prepare_target_project_bytes(
-    project: _TargetProject,
+    project: Project,
     snapshot: ProjectSemanticSnapshot,
     *,
     operation_id: str,
@@ -1118,6 +1063,7 @@ def _verify_target_temporary(
     try:
         payload = _read_temporary_bytes(path)
         restored = target_project_from_dict(json.loads(payload.decode("utf-8")))
+
         actual = create_project_semantic_snapshot(restored)
     except (
         CoreError,
@@ -1278,6 +1224,7 @@ def _atomic_publish_target(
 
 
 def _publication_displaced_path(
+
     temporary_path: Path,
     target: Path,
     *,
@@ -1438,6 +1385,7 @@ def _publication_audit_error(
     audit_error: ProjectStorageError | None = None,
     displaced_path: Path | None = None,
 ) -> ProjectStorageError:
+
     diagnostics: list[ProjectStorageDiagnostic] = []
     details: dict[str, object] = {}
     if atomic_error is not None:
@@ -1470,122 +1418,6 @@ def _publication_audit_error(
     )
 
 
-class StandardLibraryProjectStorage:
-    """Verified sibling-temp Project storage using only the standard library."""
-
-    def load_candidate(
-        self, request: ProjectLoadRequest
-    ) -> LoadedProjectCandidate:
-        if not isinstance(request, ProjectLoadRequest):
-            raise TypeError("request must be a ProjectLoadRequest")
-        path = request.path.resolve(strict=False)
-        if not path.is_file():
-            raise _storage_error(
-                ProjectStorageErrorCode.SOURCE_NOT_FILE,
-                "Project source is not a file",
-                ProjectStoragePhase.LOAD,
-                request.operation_id,
-                path=path,
-            )
-        try:
-            payload = path.read_bytes()
-        except OSError as error:
-            raise _from_os_error(
-                error,
-                default_code=ProjectStorageErrorCode.ACCESS_DENIED,
-                message="Cannot read Project source",
-                phase=ProjectStoragePhase.LOAD,
-                operation_id=request.operation_id,
-                path=path,
-            ) from error
-        return _candidate_from_bytes(
-            payload,
-            path=path,
-            operation_id=request.operation_id,
-        )
-
-    def publish(
-        self, request: ProjectPublishRequest
-    ) -> ProjectPublicationReceipt:
-        if not isinstance(request, ProjectPublishRequest):
-            raise TypeError("request must be a ProjectPublishRequest")
-        target = request.target.parent.resolve(strict=False) / request.target.name
-        _validate_publish_target(request, target)
-        pretty_bytes = _prepare_pretty_project_bytes(
-            request.snapshot,
-            operation_id=request.operation_id,
-            path=target,
-        )
-
-        temporary_path: Path | None = None
-        try:
-            temporary_path, descriptor = _create_sibling_temp(
-                target,
-                operation_id=request.operation_id,
-            )
-            _write_flush_sync_close(
-                descriptor,
-                pretty_bytes,
-                path=temporary_path,
-                operation_id=request.operation_id,
-            )
-            _verify_temporary(
-                temporary_path,
-                request.snapshot,
-                operation_id=request.operation_id,
-            )
-            if target.exists() and not request.replace_existing:
-                raise _storage_error(
-                    ProjectStorageErrorCode.TARGET_EXISTS,
-                    "Project target appeared before atomic publication",
-                    ProjectStoragePhase.PUBLISH,
-                    request.operation_id,
-                    path=target,
-                )
-
-            method, diagnostics = _atomic_publish(
-                temporary_path,
-                target,
-                replace_existing=request.replace_existing,
-                operation_id=request.operation_id,
-            )
-            temporary_path = None
-            return ProjectPublicationReceipt(
-                operation_id=request.operation_id,
-                target=target,
-                published_sha256=request.snapshot.sha256,
-                replace_existing=request.replace_existing,
-                publication_method=method,
-                durability=ProjectDurability.FILE_DATA_SYNCED,
-                byte_count=len(pretty_bytes),
-                diagnostics=diagnostics,
-            )
-        except ProjectStorageError as error:
-            diagnostics = _cleanup_owned_temp(
-                temporary_path,
-                operation_id=request.operation_id,
-            )
-            if diagnostics:
-                error = error.with_diagnostics(*diagnostics)
-            raise error
-        except OSError as error:
-            mapped = _from_os_error(
-                error,
-                default_code=ProjectStorageErrorCode.REPLACE_FAILED,
-                message="Project publication failed",
-                phase=ProjectStoragePhase.PUBLISH,
-                operation_id=request.operation_id,
-                path=target,
-            )
-            diagnostics = _cleanup_owned_temp(
-                temporary_path,
-                operation_id=request.operation_id,
-            )
-            if diagnostics:
-                mapped = mapped.with_diagnostics(*diagnostics)
-            raise mapped from error
-
-
 def _absolute_path(value: str | PathLike[str] | Path) -> Path:
     try:
         path = Path(value)
@@ -1596,6 +1428,7 @@ def _absolute_path(value: str | PathLike[str] | Path) -> Path:
             "Project storage paths must be absolute; relative paths are not resolved from cwd"
         )
     return path
+
 
 
 def _validate_operation_id(operation_id: object) -> None:
@@ -1641,134 +1474,6 @@ def _storage_error(
         details=_freeze_details(merged_details),
         diagnostics=diagnostics,
     )
-
-
-def _candidate_from_bytes(
-    payload: bytes,
-    *,
-    path: Path,
-    operation_id: str,
-) -> LoadedProjectCandidate:
-    try:
-        document = json.loads(payload.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as error:
-        raise _storage_error(
-            ProjectStorageErrorCode.INVALID_JSON,
-            "Project source is not valid UTF-8 JSON",
-            ProjectStoragePhase.LOAD,
-            operation_id,
-            path=path,
-            details={"diagnostic": str(error)},
-        ) from error
-    observed_schema = document.get("schema") if isinstance(document, dict) else None
-    try:
-        project = Project.from_dict(document)
-    except CoreError as error:
-        code = (
-            ProjectStorageErrorCode.SCHEMA_UNSUPPORTED
-            if error.code is ErrorCode.UNSUPPORTED_OPERATION
-            and error.path == "schema"
-            else ProjectStorageErrorCode.PROJECT_INVALID
-        )
-        raise _storage_error(
-            code,
-            "Project source failed Core validation",
-            ProjectStoragePhase.LOAD,
-            operation_id,
-            path=path,
-            cause=error,
-        ) from error
-    if not isinstance(observed_schema, str) or not observed_schema:
-        raise _storage_error(
-            ProjectStorageErrorCode.PROJECT_INVALID,
-            "Project source has no valid schema identity",
-            ProjectStoragePhase.LOAD,
-            operation_id,
-            path=path,
-        )
-    return LoadedProjectCandidate(
-        project=project,
-        observed_schema=observed_schema,
-        resolved_path=path,
-        main_timeline_id=project.main_timeline_id,
-        snapshot=create_project_snapshot(project),
-        operation_id=operation_id,
-    )
-
-
-def _prepare_pretty_project_bytes(
-    snapshot: ProjectSnapshot,
-    *,
-    operation_id: str,
-    path: Path,
-) -> bytes:
-    try:
-        normalized_document = json.loads(snapshot.normalized_bytes.decode("utf-8"))
-        project = Project.from_dict(normalized_document)
-        project.validate()
-        pretty_bytes = json.dumps(
-            project.to_dict(),
-            ensure_ascii=False,
-            allow_nan=False,
-            indent=2,
-        ).encode("utf-8")
-        round_trip = Project.from_dict(json.loads(pretty_bytes.decode("utf-8")))
-        round_trip.validate()
-        verified_snapshot = create_project_snapshot(round_trip)
-    except (CoreError, UnicodeDecodeError, json.JSONDecodeError, ValueError) as error:
-        cause = error if isinstance(error, CoreError) else None
-        raise _storage_error(
-            ProjectStorageErrorCode.VERIFY_FAILED,
-            "Project failed in-memory serialization round-trip",
-            ProjectStoragePhase.ROUND_TRIP,
-            operation_id,
-            path=path,
-            cause=cause,
-            details={"diagnostic": str(error)},
-        ) from error
-    if not snapshot.matches(verified_snapshot):
-        raise _storage_error(
-            ProjectStorageErrorCode.VERIFY_FAILED,
-            "Project in-memory round-trip changed persistent semantics",
-            ProjectStoragePhase.ROUND_TRIP,
-            operation_id,
-            path=path,
-            details={
-                "expected_sha256": snapshot.sha256,
-                "actual_sha256": verified_snapshot.sha256,
-            },
-        )
-    return pretty_bytes
-
-
-def _validate_publish_target(
-    request: ProjectPublishRequest,
-    target: Path,
-) -> None:
-    if not target.parent.is_dir():
-        raise _storage_error(
-            ProjectStorageErrorCode.INVALID_PATH,
-            "Project target parent is not an existing directory",
-            ProjectStoragePhase.TEMP_CREATE,
-            request.operation_id,
-            path=target,
-        )
-    if target.is_symlink() or (target.exists() and not target.is_file()):
-        raise _storage_error(
-            ProjectStorageErrorCode.INVALID_PATH,
-            "Project target must be a regular file path",
-            ProjectStoragePhase.TEMP_CREATE,
-            request.operation_id,
-            path=target,
-        )
-    if target.exists() and not request.replace_existing:
-        raise _storage_error(
-            ProjectStorageErrorCode.TARGET_EXISTS,
-            "Project target already exists and replace was not authorized",
-            ProjectStoragePhase.TEMP_CREATE,
-            request.operation_id,
-            path=target,
-        )
 
 
 def _operation_token(operation_id: str) -> str:
@@ -1884,42 +1589,6 @@ def _close_file(handle: object) -> None:
     handle.close()  # type: ignore[union-attr]
 
 
-def _verify_temporary(
-    path: Path,
-    expected: ProjectSnapshot,
-    *,
-    operation_id: str,
-) -> None:
-    try:
-        payload = _read_temporary_bytes(path)
-        document = json.loads(payload.decode("utf-8"))
-        restored = Project.from_dict(document)
-        restored.validate()
-        actual = create_project_snapshot(restored)
-    except (OSError, CoreError, UnicodeDecodeError, json.JSONDecodeError) as error:
-        raise _storage_error(
-            ProjectStorageErrorCode.VERIFY_FAILED,
-            "Project temporary file could not be read and verified",
-            ProjectStoragePhase.VERIFY,
-            operation_id,
-            path=path,
-            cause=error if isinstance(error, CoreError) else None,
-            details={"diagnostic": str(error)},
-        ) from error
-    if not expected.matches(actual):
-        raise _storage_error(
-            ProjectStorageErrorCode.VERIFY_FAILED,
-            "Project temporary file changed persistent semantics",
-            ProjectStoragePhase.VERIFY,
-            operation_id,
-            path=path,
-            details={
-                "expected_sha256": expected.sha256,
-                "actual_sha256": actual.sha256,
-            },
-        )
-
-
 def _read_temporary_bytes(path: Path) -> bytes:
     return path.read_bytes()
 
@@ -1961,9 +1630,7 @@ def _atomic_publish(
     try:
         temporary_path.unlink()
     except OSError as error:
-        diagnostics = (
-            _cleanup_diagnostic(temporary_path, error),
-        )
+        diagnostics = (_cleanup_diagnostic(temporary_path, error),)
     return ProjectPublicationMethod.ATOMIC_HARD_LINK_NO_CLOBBER, diagnostics
 
 
@@ -2052,17 +1719,12 @@ def _from_os_error(
 
 
 __all__ = [
-    "LoadedProjectCandidate",
     "ProjectDurability",
-    "ProjectLoadRequest",
     "ProjectPublicationMethod",
     "ProjectPublicationReceipt",
-    "ProjectPublishRequest",
     "ProjectStorageDiagnostic",
     "ProjectStorageError",
     "ProjectStorageErrorCode",
     "ProjectStorageErrorDetails",
     "ProjectStoragePhase",
-    "ProjectStoragePort",
-    "StandardLibraryProjectStorage",
 ]

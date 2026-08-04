@@ -17,6 +17,7 @@ from movix.core import (
     Time,
     resolve_video_at,
 )
+from tests.core.support import migrate_vector_project
 
 VECTOR_ROOT = Path(__file__).parents[1] / "vectors" / "media_time" / "v0_1"
 VECTOR_SCHEMA = "movix.media_time.vector.v0.1"
@@ -39,7 +40,7 @@ def _vectors() -> list[tuple[Path, dict[str, Any]]]:
 )
 def test_media_time_vector(path: Path, case: dict[str, Any]) -> None:
     document = json.loads(path.read_text(encoding="utf-8"))
-    project = Project.from_dict(deepcopy(document["project"]))
+    project = migrate_vector_project(deepcopy(document["project"]))
     _apply_corruption(project, case.get("corruption"))
     if case.get("round_trip"):
         project = Project.from_dict(project.to_dict())

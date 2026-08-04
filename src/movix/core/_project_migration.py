@@ -11,16 +11,16 @@ from ._project_json import project_from_dict
 from ._project_json_v03 import (
     ProjectFormatError,
     ProjectFormatErrorCode,
-    _TARGET_PROJECT_JSON_LEGACY_SCHEMAS,
-    _TARGET_PROJECT_JSON_SCHEMA,
+    PROJECT_JSON_LEGACY_SCHEMAS,
+    PROJECT_JSON_SCHEMA,
     _freeze_json_details,
     _format_from_core,
     _target_project_semantic_document,
     target_project_from_dict,
 )
 from ._sequence_program import ProgramSettings
-from ._target_project import _TargetProject
-from ._target_timeline import _TargetTimeline
+from ._target_project import Project as TargetProject
+from ._target_timeline import Timeline
 from ._types import EntityId, JSONValue
 from .errors import CoreError
 from .models import AVClipLink, Project
@@ -67,18 +67,18 @@ class ProjectMigrationKind(str, Enum):
 
 @dataclass(frozen=True, slots=True)
 class ProjectMigrationResult:
-    project: _TargetProject
+    project: TargetProject
     source_schema: str
     target_schema: str
     kind: ProjectMigrationKind
     source_timeline_id: EntityId | None
 
     def __post_init__(self) -> None:
-        if not isinstance(self.project, _TargetProject):
-            raise TypeError("project must be a _TargetProject")
-        if self.source_schema not in _TARGET_PROJECT_JSON_LEGACY_SCHEMAS:
+        if not isinstance(self.project, TargetProject):
+            raise TypeError("project must be a Project")
+        if self.source_schema not in PROJECT_JSON_LEGACY_SCHEMAS:
             raise ValueError("source_schema must be a supported legacy schema")
-        if self.target_schema != _TARGET_PROJECT_JSON_SCHEMA:
+        if self.target_schema != PROJECT_JSON_SCHEMA:
             raise ValueError("target_schema must be movix.project.v0.3")
         if not isinstance(self.kind, ProjectMigrationKind):
             raise TypeError("kind must be a ProjectMigrationKind")
@@ -162,8 +162,8 @@ def migrate_legacy_project(
             path="schema",
             details={"value_type": type(schema).__name__},
         )
-    if schema not in _TARGET_PROJECT_JSON_LEGACY_SCHEMAS:
-        if schema == _TARGET_PROJECT_JSON_SCHEMA:
+    if schema not in PROJECT_JSON_LEGACY_SCHEMAS:
+        if schema == PROJECT_JSON_SCHEMA:
             raise ProjectMigrationError(
                 ProjectMigrationErrorCode.PARAMETER_INVALID,
                 "migrate_legacy_project only accepts legacy schemas",
@@ -246,7 +246,7 @@ def migrate_legacy_project(
     return ProjectMigrationResult(
         project=project,
         source_schema=schema,
-        target_schema=_TARGET_PROJECT_JSON_SCHEMA,
+        target_schema=PROJECT_JSON_SCHEMA,
         kind=kind,
         source_timeline_id=source_timeline_id,
     )
@@ -261,9 +261,9 @@ def _parse_legacy_project(data: object) -> Project:
 
 def _build_empty_target(
     legacy_project: Project, intent: ProjectMigrationIntent
-) -> _TargetProject:
+) -> TargetProject:
     assert isinstance(intent.timeline_name, str)
-    target = _TargetProject.create(
+    target = TargetProject.create(
         name=legacy_project.name,
         sequence_name=intent.sequence_name,
         timeline_name=intent.timeline_name,
@@ -280,9 +280,9 @@ def _build_empty_target(
 
 def _build_existing_target(
     legacy_project: Project, intent: ProjectMigrationIntent
-) -> _TargetProject:
+) -> TargetProject:
     source = legacy_project.timelines[0]
-    target = _TargetProject.create(
+    target = TargetProject.create(
         name=legacy_project.name,
         sequence_name=intent.sequence_name,
         timeline_name=source.name,
@@ -294,7 +294,7 @@ def _build_existing_target(
     )
     _clone_assets_into(legacy_project, target)
     target._replace_timeline(
-        _TargetTimeline(
+        Timeline(
             id=source.id,
             name=source.name,
             tracks=tuple(_clone_track(track) for track in source.tracks),
@@ -313,7 +313,7 @@ def _build_existing_target(
     return target
 
 
-def _clone_assets_into(source: Project, target: _TargetProject) -> None:
+def _clone_assets_into(source: Project, target: TargetProject) -> None:
     for asset in source.assets:
         target.add_asset(
             asset_id=asset.id,
@@ -324,7 +324,7 @@ def _clone_assets_into(source: Project, target: _TargetProject) -> None:
         )
 
 
-def _verify_migration(project: _TargetProject) -> None:
+def _verify_migration(project: TargetProject) -> None:
     try:
         before = _target_project_semantic_document(project)
         reloaded = target_project_from_dict(deepcopy(before))

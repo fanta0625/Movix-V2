@@ -17,6 +17,8 @@ from movix.media import (
     import_probed_asset,
 )
 
+from tests.core.support import make_empty_project
+
 
 VECTOR_PATH = (
     Path(__file__).parents[1]
@@ -32,7 +34,7 @@ def test_normalized_probe_import_vectors() -> None:
     assert document["vector_schema"] == "movix.media_import.vector.v0.1"
 
     for case in document["cases"]:
-        project = Project.create(name="Vector", project_id="project-1")
+        project = make_empty_project(name="Vector", project_id="project-1")
         before = project.to_dict()
         probe = _probe(case["probe"])
         request = dict(case["request"])

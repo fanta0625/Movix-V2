@@ -15,33 +15,38 @@
 
 | Package | 当前唯一名称数 | 详细导航 |
 | --- | ---: | --- |
-| `movix.core` | 40 | §2 |
+| `movix.core` | 54 | §2 |
 | `movix.compiler` | 2 | §3 |
-| `movix.editing` | 21 | §4 |
+| `movix.editing` | 18 | §4 |
 | `movix.media` | 24 | §5 |
 | `movix.export` | 91 | §6 |
-| `movix.app` | 105 | §7与[App Python API Map](app/APP_PYTHON_API_V0_1.md) |
+| `movix.app` | 132 | §7与[App Python API Map](app/APP_PYTHON_API_V0_1.md) |
 | `movix.ui` | 11 | §8.1 |
 | `movix.ui.viewmodel` | 6 | §8.2 |
-| `movix.ui.qt` | 20 | §8.3 |
+| `movix.ui.qt` | 21 | §8.3 |
 
 `movix`根包当前没有`__all__`，不另行登记一组跨包聚合API。
 
-## 2. `movix.core`（40）
+## 2. `movix.core`（54）
 
 公共入口：`from movix.core import ...`。
 
 | 能力族 / owner module | 当前公共名称 | 详细Contract与测试 |
 | --- | --- | --- |
-| Project JSON schema / `movix.core._project_json` | `PROJECT_JSON_LEGACY_SCHEMAS`, `PROJECT_JSON_SCHEMA`, `PROJECT_JSON_SUPPORTED_SCHEMAS` | [Project JSON v0.2](formats/PROJECT_JSON_V0_2.md)，`tests/core/test_project_json*.py` |
+| Project JSON v0.3 / `movix.core._project_json_v03` | `ProjectFormatError`, `ProjectFormatErrorCode`, `PROJECT_JSON_LEGACY_SCHEMAS`, `PROJECT_JSON_SCHEMA`, `PROJECT_JSON_SUPPORTED_SCHEMAS` | [Project JSON v0.3](formats/PROJECT_JSON_V0_3.md)，`tests/core/test_project_json_v0_3_foundation.py` |
+| legacy migration / `movix.core._project_migration` | `ProjectMigrationError`, `ProjectMigrationErrorCode`, `ProjectMigrationIntent`, `ProjectMigrationKind`, `ProjectMigrationMode`, `ProjectMigrationResult`, `migrate_legacy_project` | [Project JSON v0.3](formats/PROJECT_JSON_V0_3.md)，`tests/core/test_project_migration_foundation.py` |
+| semantic snapshot / `movix.core._project_semantic_snapshot` | `ProjectSemanticSnapshot`, `create_project_semantic_snapshot` | [Project JSON v0.3](formats/PROJECT_JSON_V0_3.md)，`tests/core/test_project_semantic_snapshot_foundation.py` |
+| Sequence节目设置 / `movix.core._sequence_program` | `ProgramCanvas`, `ProgramSettings`, `Sequence` | [Sequence / Program Model](core/SEQUENCE_PROGRAM_MODEL_V0_1.md)，`tests/core/test_sequence_program_foundation.py` |
+| Project aggregate / `movix.core._target_project` | `Project` | [Sequence / Program Model](core/SEQUENCE_PROGRAM_MODEL_V0_1.md)，[Project JSON v0.3](formats/PROJECT_JSON_V0_3.md)，`tests/core/test_target_project_foundation.py` |
+| Timeline graph / `movix.core._target_timeline` | `Timeline`, `TimelineEditor` | [Sequence / Program Model](core/SEQUENCE_PROGRAM_MODEL_V0_1.md)，`tests/core/test_sequence_program_foundation.py` |
 | 基础类型 / `movix.core._types` | `EntityId`, `JSONValue`, `Metadata`, `SecondsValue` | [Core Python API v0.1](core/TIMELINE_CORE_PYTHON_API_V0_1.md) |
 | 时间 / `movix.core.time` | `FrameRate`, `Time`, `TimeRange` | [Core v0.1](core/TIMELINE_CORE_V0_1.md)，`tests/core/test_time.py` |
 | 枚举与错误 / `movix.core.enums`, `movix.core.errors` | `ConformPolicy`, `StreamKind`, `TrackKind`, `VideoFrameRateMode`, `CoreError`, `ErrorCode` | [Core v0.1](core/TIMELINE_CORE_V0_1.md)，[Core v0.2](core/TIMELINE_CORE_V0_2.md) |
-| 工程模型 / `movix.core.models` | `AVClipLink`, `Asset`, `AssetStream`, `AudioStream`, `ContainerStreamBinding`, `MediaClip`, `Project`, `TextClip`, `Timeline`, `TimelineItem`, `Track`, `VideoDisplayTransform`, `VideoStream` | [Core Python API v0.1](core/TIMELINE_CORE_PYTHON_API_V0_1.md)，[Core Python API v0.2](core/TIMELINE_CORE_PYTHON_API_V0_2.md)，`tests/core/` |
-| 编辑器 / `movix.core.editor` | `LinkedAVClips`, `LinkedAVSplitIds`, `LinkedAVSplitResult`, `SplitResult`, `TimelineEditor` | [Core Python API v0.2](core/TIMELINE_CORE_PYTHON_API_V0_2.md)，`tests/core/test_editor.py`, `tests/core/test_linked_av_editing.py` |
+| graph模型 / `movix.core.models` | `AVClipLink`, `Asset`, `AssetStream`, `AudioStream`, `ContainerStreamBinding`, `MediaClip`, `TextClip`, `TimelineItem`, `Track`, `VideoDisplayTransform`, `VideoStream` | [Core Python API v0.1](core/TIMELINE_CORE_PYTHON_API_V0_1.md)，[Core Python API v0.2](core/TIMELINE_CORE_PYTHON_API_V0_2.md)，`tests/core/` |
+| graph编辑结果 / `movix.core.editor` | `LinkedAVClips`, `LinkedAVSplitIds`, `LinkedAVSplitResult`, `SplitResult` | [Core Python API v0.2](core/TIMELINE_CORE_PYTHON_API_V0_2.md)，`tests/core/test_editor.py`, `tests/core/test_linked_av_editing.py` |
 | 视频节目解析 / `movix.core.media_time` | `ResolvedVideoContent`, `ResolvedVideoGap`, `ResolvedVideoLayer`, `ResolvedVideoOutsideTimeline`, `VideoTimeResolution`, `resolve_video_at` | [Core v0.2](core/TIMELINE_CORE_V0_2.md)，`tests/core/test_media_time.py` |
 
-M1–M3目标模型的私有foundation当前不在`movix.core.__all__`，不得提前登记其计划名称。
+上述54项已经从`movix.core`根公开；v0.1/v0.2只作为显式legacy迁移输入的历史格式继续存在。owner module中的其他内部装配、校验与测试seam未进入`__all__`，不得由本地图推断为公共API。
 
 ## 3. `movix.compiler`（2）
 
@@ -49,18 +54,18 @@ M1–M3目标模型的私有foundation当前不在`movix.core.__all__`，不得�
 | --- | --- | --- |
 | `movix.compiler.simple_plan` | `SIMPLE_PLAN_SCHEMA`, `compile_simple_plan` | [Simple Plan JSON v0.1](formats/SIMPLE_PLAN_JSON_V0_1.md)，`tests/compiler/test_simple_plan.py` |
 
-## 4. `movix.editing`（21）
+## 4. `movix.editing`（18）
 
-公共入口：`from movix.editing import ...`。这些名称描述当前legacy Timeline editing运行事实，不代表目标原生Project editing公共面。
+公共入口：`from movix.editing import ...`。当前公共面是原生Project统一history与typed editing边界。
 
 | 能力族 / owner module | 当前公共名称 | 详细Contract与测试 |
 | --- | --- | --- |
-| graph snapshots / `movix.editing._snapshots` | `AVClipLinkSnapshot`, `ClipSnapshot`, `LinkedAVSnapshot`, `PlacedClipSnapshot` | [v0.6 Plan](architecture/MOVIX_V2_V0_6_PLAN.md)，[v0.7 Plan](architecture/MOVIX_V2_V0_7_PLAN.md)，`tests/editing/` |
-| commands / `movix.editing.commands` | `ClipEditState`, `DeleteClipCommand`, `DeleteLinkedAVCommand`, `EditCommand`, `HistoryEntry`, `MoveClipCommand`, `MoveLinkedAVCommand`, `SplitClipCommand`, `SplitLinkedAVCommand`, `TrimClipEndCommand`, `TrimClipStartCommand`, `TrimLinkedAVEndCommand`, `TrimLinkedAVStartCommand` | [v0.6 Plan](architecture/MOVIX_V2_V0_6_PLAN.md)，[v0.9 Plan](architecture/MOVIX_V2_V0_9_PLAN.md)，`tests/editing/test_timeline_edit_session.py`, `tests/editing/test_linked_av_timeline_edit_session.py` |
-| history / `movix.editing.history` | `EditHistory` | [v0.6 Plan](architecture/MOVIX_V2_V0_6_PLAN.md)，`tests/editing/` |
-| session / `movix.editing.session` | `EditingError`, `EditSessionResult`, `TimelineEditSession` | [v0.6 Plan](architecture/MOVIX_V2_V0_6_PLAN.md)，`tests/editing/` |
+| Project edit operations / `movix.editing.project_edits` | `DeleteClipEdit`, `MoveClipEdit`, `ProjectEditOperation`, `ProjectEditRequest`, `ReplaceProgramSettingsEdit`, `SplitClipEdit`, `TrimClipEndEdit`, `TrimClipStartEdit` | [Project-level Unified History](editing/PROJECT_UNIFIED_HISTORY_V0_1.md)，`tests/editing/test_native_project_editing_foundation.py` |
+| typed result / `movix.editing.project_result` | `ProjectEditingError`, `ProjectEditingErrorCode`, `ProjectEditResult`, `ProjectEditStatus` | [Project-level Unified History](editing/PROJECT_UNIFIED_HISTORY_V0_1.md)，`tests/editing/test_project_history_foundation.py` |
+| bound editing façade / `movix.editing.project_session` | `ProjectEditObservation`, `ProjectEditSession`, `ProjectEditVersion` | [Project-level Unified History](editing/PROJECT_UNIFIED_HISTORY_V0_1.md)，`tests/editing/test_project_history_foundation.py` |
+| history observation / `movix.editing.project_history` | `ProjectHistoryItemMetadata`, `ProjectHistoryObservation`, `ProjectMutationOrigin` | [Project-level Unified History](editing/PROJECT_UNIFIED_HISTORY_V0_1.md)，`tests/editing/test_project_history_engine.py` |
 
-[Project-level Unified History](editing/PROJECT_UNIFIED_HISTORY_V0_1.md)中的NPE候选属于已接受的未来cutover设计，不是当前API。只有NPE-CUT实际完成后，才能在同一批次用真实`__all__`替换本节当前21项。
+旧`TimelineEditSession`、`EditHistory`及legacy command/snapshot名称已经不在当前`movix.editing.__all__`；本地图不保留兼容清单、fallback或计划API。
 
 ## 5. `movix.media`（24）
 
@@ -88,11 +93,11 @@ M1–M3目标模型的私有foundation当前不在`movix.core.__all__`，不得�
 | source revision / `movix.export.revision` | `SourceRevisionComparison`, `SourceRevisionObserver`, `compare_source_revisions`, `source_revision_signature` | [Export Plan](export/EXPORT_PLAN_V0_1.md)，`tests/export/test_source_revision.py` |
 | validation / `movix.export.validation` | `AudioBlockDescriptor`, `SourceColorAssumption`, `SourceColorDecision`, `SourceColorFieldState`, `SourceColorObservation`, `VideoFrameDescriptor`, `validate_audio_block_partition`, `validate_source_color` | [Export Backend](export/EXPORT_BACKEND_V0_1.md)，`tests/export/test_encoding_contract.py` |
 
-## 7. `movix.app`（105）
+## 7. `movix.app`（132）
 
-[App Python API Map](app/APP_PYTHON_API_V0_1.md)按8个能力族列出全部105个当前名称、owner module、详细Contract和测试入口。代码真相仍是`src/movix/app/__init__.py`。
+[App Python API Map](app/APP_PYTHON_API_V0_1.md)按当前能力族列出全部132个当前名称、owner module、详细Contract和测试入口。代码真相仍是`src/movix/app/__init__.py`。
 
-当前105项属于legacy单活动`DocumentSession`/Timeline editing运行事实及已公开的preview、storage、command-state、Router等能力。NPE与Workspace目标API尚未实现或公开，不得进入当前地图。
+当前132项属于已公开的ProjectSession、Workspace lifecycle、原生Workspace command state/routing、preview/playback与相关协调边界。每标签Project/history由`ProjectSession`拥有，标签/path registry/lifecycle/aggregate Exit/global Export lease由`Workspace`拥有，产品命令只经唯一`WorkspaceCommandRouter`路由。当前per-tab Export runtime已经接入Qt产品composition，但private `_WorkspaceExportRuntime`、Qt dialog/effect completion及Workspace私有registry/projection owner都不属于`movix.app`公共面；Export具体job truth仍由`movix.export.ExportCoordinator`拥有。
 
 ## 8. UI公共入口
 
@@ -110,22 +115,23 @@ M1–M3目标模型的私有foundation当前不在`movix.core.__all__`，不得�
 | `movix.ui.viewmodel.timeline` | `ClipKind`, `ClipView`, `TimeTick`, `TimelineViewModel`, `TrackView` | [Core Python API v0.2](core/TIMELINE_CORE_PYTHON_API_V0_2.md)，`tests/ui/test_timeline_view_model.py` |
 | `movix.ui.viewmodel.time_mapping` | `pixel_x_to_time` | `tests/ui/test_time_mapping.py` |
 
-### 8.3 `movix.ui.qt`（20）
+### 8.3 `movix.ui.qt`（21）
 
 | 能力族 / owner module | 当前公共名称 | 详细Contract与测试 |
 | --- | --- | --- |
 | re-exported intents / `movix.ui.intents` | `MoveClipIntent`, `TrimClipEndIntent`, `TrimClipStartIntent` | [v0.7 Plan](architecture/MOVIX_V2_V0_7_PLAN.md) |
 | audio / `movix.ui.qt.audio_playback` | `PyAVAudioDecoderAdapter`, `QtAudioDeviceAdapter`, `QtAudioFormatAttempt`, `QtAudioFormatSelection`, `select_qt_audio_output_format` | [v0.10 Plan](architecture/MOVIX_V2_V0_10_PLAN.md)，`tests/ui/test_qt_audio_playback.py` |
-| preview controller / `movix.ui.qt.av_preview_controller` | `QtAVPreviewController` | [v0.10 Plan](architecture/MOVIX_V2_V0_10_PLAN.md)，`tests/ui/test_qt_av_preview_controller.py` |
-| preview panel / `movix.ui.qt.preview_panel` | `ReferencePreviewPanel` | [v0.10 Plan](architecture/MOVIX_V2_V0_10_PLAN.md)，`tests/ui/test_qt_av_preview_controller.py` |
-| real media / `movix.ui.qt.real_media` | `PyAVVideoDecoderAdapter`, `QtAVPreviewFrame`, `QtPreviewFrame`, `RealMediaAdapter`, `decode_preview_frame` | [v0.10 Plan](architecture/MOVIX_V2_V0_10_PLAN.md)，`tests/ui/test_qt_real_media.py` |
+| preview controller / `movix.ui.qt.av_preview_controller` | `QtAVPreviewController` | [A/V Preview](app/AV_PREVIEW_COORDINATION_V0_1.md)，`tests/ui/test_qt_workspace_window.py` |
+| preview panel / `movix.ui.qt.preview_panel` | `ReferencePreviewPanel` | [A/V Preview](app/AV_PREVIEW_COORDINATION_V0_1.md)，`tests/ui/test_qt_preview.py`, `tests/ui/test_qt_semantic_theme.py` |
+| real media / `movix.ui.qt.real_media` | `PyAVVideoDecoderAdapter`, `QtAVPreviewFrame`, `QtPreviewFrame`, `RealMediaAdapter`, `decode_preview_frame` | [A/V Preview](app/AV_PREVIEW_COORDINATION_V0_1.md)，`tests/ui/test_qt_workspace_commands.py`, `tests/ui/test_qt_workspace_window.py` |
 | fake media / `movix.ui.qt.fake_media` | `FakeMediaAdapter` | [v0.8 Plan](architecture/MOVIX_V2_V0_8_PLAN.md)，`tests/ui/test_qt_preview.py` |
 | export controller / `movix.ui.qt.export_controller` | `QtExportController` | [v0.11 Plan](architecture/MOVIX_V2_V0_11_PLAN.md)，`tests/ui/test_qt_export.py` |
 | export panel / `movix.ui.qt.export_panel` | `ExportPanel` | [v0.11 Plan](architecture/MOVIX_V2_V0_11_PLAN.md)，`tests/ui/test_qt_export.py` |
-| Timeline scene / `movix.ui.qt.timeline_scene` | `TimelineScene` | [v0.7 Plan](architecture/MOVIX_V2_V0_7_PLAN.md)，`tests/ui/test_qt_timeline_viewer.py` |
-| Timeline view / `movix.ui.qt.timeline_view` | `TimelineView` | [v0.7 Plan](architecture/MOVIX_V2_V0_7_PLAN.md)，`tests/ui/test_qt_timeline_viewer.py` |
+| Timeline scene / `movix.ui.qt.timeline_scene` | `TimelineScene` | [v0.7 Plan](architecture/MOVIX_V2_V0_7_PLAN.md)，`tests/ui/test_qt_semantic_theme.py`, `tests/ui/test_qt_workspace_window.py` |
+| Timeline view / `movix.ui.qt.timeline_view` | `TimelineView` | [v0.7 Plan](architecture/MOVIX_V2_V0_7_PLAN.md)，`tests/ui/test_qt_semantic_theme.py`, `tests/ui/test_qt_workspace_window.py` |
+| Workspace product shell / `movix.ui.qt.product_shell` | `WorkspaceWindow` | [Workspace Lifecycle / Command Delegation](app/WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md)，`tests/ui/test_qt_workspace_window.py` |
 
-private Product Shell、command adapters、Canvas session和NPE test harness即使可从owner module定向导入，也不属于上述公共入口。
+private aggregate Exit dialog、command adapters、Canvas session和NPE test harness即使可从owner module定向导入，也不属于上述公共入口。
 
 ## 9. 维护规则
 

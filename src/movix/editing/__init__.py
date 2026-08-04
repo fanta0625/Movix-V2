@@ -1,47 +1,49 @@
-from ._snapshots import (
-    AVClipLinkSnapshot,
-    ClipSnapshot,
-    LinkedAVSnapshot,
-    PlacedClipSnapshot,
+"""Public native Project editing API."""
+
+from .project_edits import (
+    DeleteClipEdit,
+    MoveClipEdit,
+    ProjectEditOperation,
+    ProjectEditRequest,
+    ReplaceProgramSettingsEdit,
+    SplitClipEdit,
+    TrimClipEndEdit,
+    TrimClipStartEdit,
 )
-from .commands import (
-    ClipEditState,
-    DeleteClipCommand,
-    DeleteLinkedAVCommand,
-    EditCommand,
-    HistoryEntry,
-    MoveClipCommand,
-    MoveLinkedAVCommand,
-    SplitClipCommand,
-    SplitLinkedAVCommand,
-    TrimClipEndCommand,
-    TrimClipStartCommand,
-    TrimLinkedAVEndCommand,
-    TrimLinkedAVStartCommand,
+from .project_history import (
+    ProjectHistoryItemMetadata,
+    ProjectHistoryObservation,
+    ProjectMutationOrigin,
 )
-from .history import EditHistory
-from .session import EditingError, EditSessionResult, TimelineEditSession
+from .project_result import (
+    ProjectEditingError,
+    ProjectEditingErrorCode,
+    ProjectEditResult,
+    ProjectEditStatus,
+)
+from .project_session import (
+    ProjectEditObservation,
+    ProjectEditSession,
+    ProjectEditVersion,
+)
 
 __all__ = [
-    "AVClipLinkSnapshot",
-    "ClipEditState",
-    "ClipSnapshot",
-    "DeleteClipCommand",
-    "DeleteLinkedAVCommand",
-    "EditCommand",
-    "EditHistory",
-    "EditingError",
-    "EditSessionResult",
-    "HistoryEntry",
-    "LinkedAVSnapshot",
-    "MoveClipCommand",
-    "MoveLinkedAVCommand",
-    "PlacedClipSnapshot",
-    "SplitClipCommand",
-    "SplitLinkedAVCommand",
-    "TimelineEditSession",
-    "TrimClipEndCommand",
-    "TrimClipStartCommand",
-    "TrimLinkedAVEndCommand",
-    "TrimLinkedAVStartCommand",
+    "DeleteClipEdit",
+    "MoveClipEdit",
+    "ProjectEditingError",
+    "ProjectEditingErrorCode",
+    "ProjectEditObservation",
+    "ProjectEditOperation",
+    "ProjectEditRequest",
+    "ProjectEditResult",
+    "ProjectEditSession",
+    "ProjectEditStatus",
+    "ProjectEditVersion",
+    "ProjectHistoryItemMetadata",
+    "ProjectHistoryObservation",
+    "ProjectMutationOrigin",
+    "ReplaceProgramSettingsEdit",
+    "SplitClipEdit",
+    "TrimClipEndEdit",
+    "TrimClipStartEdit",
 ]

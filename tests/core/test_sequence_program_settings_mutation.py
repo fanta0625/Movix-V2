@@ -12,12 +12,12 @@ from movix.core import (
     CoreError,
     ErrorCode,
     FrameRate,
-    Project,
     Time,
     TimeRange,
     TrackKind,
     VideoStream,
 )
+from movix.core.models import Project
 from movix.core._legacy_v02_materialization import (
     LegacyV02SequenceProgramCandidate,
     materialize_legacy_v02_sequence_program_candidate,
@@ -483,7 +483,7 @@ def test_mutation_does_not_depend_on_project_json_entry_points(
 
 
 def test_mutation_adapter_remains_private_to_core_package() -> None:
-    assert len(core.__all__) == 40
+    assert len(core.__all__) == 54
     assert len(core.__all__) == len(set(core.__all__))
     for name in ("replace_program_settings",):
         assert name not in core.__all__

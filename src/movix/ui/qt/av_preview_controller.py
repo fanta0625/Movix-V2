@@ -64,6 +64,7 @@ class QtAVPreviewController(QObject):
         self._video_decoder = video_decoder
         self._audio_device = audio_device
         self._closed = False
+        self._panel_transport_connected = True
         self._timer = QTimer(self)
         self._timer.setInterval(pump_interval_ms)
         self._timer.timeout.connect(self.pump)
@@ -161,6 +162,21 @@ class QtAVPreviewController(QObject):
         else:
             self._timer.stop()
 
+    def _disconnect_panel_transport(self) -> None:
+        """Let a product composition route discrete transport through its Router."""
+        if not self._panel_transport_connected:
+            return
+        for signal, slot in (
+            (self._panel.play_requested, self.play),
+            (self._panel.pause_requested, self.pause),
+            (self._panel.retry_requested, self.retry),
+        ):
+            try:
+                signal.disconnect(slot)
+            except (RuntimeError, TypeError):
+                pass
+        self._panel_transport_connected = False
+
     def close(self) -> None:
         if self._closed:
             return
@@ -171,14 +187,17 @@ class QtAVPreviewController(QObject):
 
     def _disconnect_signals(self) -> None:
         connections = [
-            (self._panel.play_requested, self.play),
-            (self._panel.pause_requested, self.pause),
-            (self._panel.retry_requested, self.retry),
             (self._panel.seek_requested, self.seek),
             (self._video_decoder.qt_frame_ready, self.accept_qt_video_frame),
             (self._video_decoder.error_ready, self.accept_error),
             (self._video_decoder.worker_finished, self.accept_worker_finished),
         ]
+        if self._panel_transport_connected:
+            connections[:0] = [
+                (self._panel.play_requested, self.play),
+                (self._panel.pause_requested, self.pause),
+                (self._panel.retry_requested, self.retry),
+            ]
         if self._audio_decoder is not None:
             connections.extend(
                 (

@@ -83,8 +83,8 @@ def test_native_request_rejects_invalid_closed_shape(kwargs) -> None:
         ProjectEditRequest(**values)
 
 
-def test_native_names_remain_private_until_atomic_cutover() -> None:
-    expected_private = {
+def test_native_names_are_public_after_atomic_cutover() -> None:
+    expected_public = {
         "ProjectEditSession",
         "ProjectEditVersion",
         "ProjectEditObservation",
@@ -92,5 +92,5 @@ def test_native_names_remain_private_until_atomic_cutover() -> None:
         "ProjectEditResult",
         "ProjectMutationOrigin",
     }
-    assert expected_private.isdisjoint(editing.__all__)
-    assert len(editing.__all__) == len(set(editing.__all__)) == 21
+    assert expected_public.issubset(editing.__all__)
+    assert len(editing.__all__) == len(set(editing.__all__)) == 18

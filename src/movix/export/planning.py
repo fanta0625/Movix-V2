@@ -161,7 +161,11 @@ def build_export_plan(
     except CoreError as error:
         raise _from_core_error(error) from error
 
-    preset = get_export_preset(preset_id, timeline.edit_rate)
+    edit_rate = project.sequence.program_settings.edit_rate
+    preset = _program_canvas_preset(
+        get_export_preset(preset_id, edit_rate),
+        project,
+    )
     duration = timeline.duration
     if duration <= Time.zero():
         raise _export_plan_error(
@@ -223,8 +227,8 @@ def build_export_plan(
         )
 
     _validate_partition(tuple(segments), duration)
-    video_frame_count = video_frame_index_at_or_after(duration, timeline.edit_rate)
-    encoded_duration = Time.frames(video_frame_count, timeline.edit_rate)
+    video_frame_count = video_frame_index_at_or_after(duration, edit_rate)
+    encoded_duration = Time.frames(video_frame_count, edit_rate)
     timeline_audio_frame_count = audio_sample_index_at_or_after(
         duration,
         EXPORT_AUDIO_SAMPLE_RATE,
@@ -254,6 +258,38 @@ def build_export_plan(
         segments=tuple(segments),
         audio_padding_window=audio_padding_window,
         source_revision_requests=_source_revision_requests(tuple(segments)),
+    )
+
+
+def _program_canvas_preset(preset: ExportPreset, project: Project) -> ExportPreset:
+    """Derive delivery raster from the frozen ProgramSettings owner."""
+
+    canvas = project.sequence.program_settings.canvas
+    if canvas.pixel_aspect_ratio != Fraction(1, 1):
+        raise _export_plan_error(
+            ExportPlanErrorCode.PRESET_UNSUPPORTED,
+            "The current export profile requires a square-pixel Program Canvas",
+            details={
+                "pixel_aspect_ratio_numerator": canvas.pixel_aspect_ratio.numerator,
+                "pixel_aspect_ratio_denominator": canvas.pixel_aspect_ratio.denominator,
+            },
+        )
+    if canvas.width_pixels % 2 != 0 or canvas.height_pixels % 2 != 0:
+        raise _export_plan_error(
+            ExportPlanErrorCode.PRESET_UNSUPPORTED,
+            "The current export profile requires an even-sized Program Canvas",
+            details={
+                "width_pixels": canvas.width_pixels,
+                "height_pixels": canvas.height_pixels,
+            },
+        )
+    return replace(
+        preset,
+        video=replace(
+            preset.video,
+            width=canvas.width_pixels,
+            height=canvas.height_pixels,
+        ),
     )
 
 

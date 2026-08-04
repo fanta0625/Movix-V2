@@ -11,11 +11,14 @@ from movix.core import (
     ErrorCode,
     FrameRate,
     Metadata,
+    ProgramSettings,
     Project,
+    Sequence as ProjectSequence,
     StreamKind,
     Time,
     TimeRange,
     TrackKind,
+    Timeline,
     VideoStream,
 )
 
@@ -24,7 +27,13 @@ SIMPLE_PLAN_SCHEMA = "movix.plan.v0.1"
 _EnumValue = TypeVar("_EnumValue", bound=Enum)
 
 
-def compile_simple_plan(plan: object) -> Project:
+def compile_simple_plan(
+    plan: object,
+    *,
+    sequence_id: str,
+    sequence_name: str,
+    program_settings: ProgramSettings,
+) -> Project:
     root = _mapping(plan, "plan", ErrorCode.INVALID_PROJECT)
     schema = _str(
         _required(root, "schema", "schema", ErrorCode.INVALID_PROJECT),
@@ -39,8 +48,15 @@ def compile_simple_plan(plan: object) -> Project:
             details={"schema": schema, "supported_schema": SIMPLE_PLAN_SCHEMA},
         )
 
+    timeline_data = _required(
+        root, "timeline", "timeline", ErrorCode.INVALID_PROJECT
+    )
     project = _create_project(
-        _required(root, "project", "project", ErrorCode.INVALID_PROJECT)
+        _required(root, "project", "project", ErrorCode.INVALID_PROJECT),
+        timeline_data=timeline_data,
+        sequence_id=sequence_id,
+        sequence_name=sequence_name,
+        program_settings=program_settings,
     )
 
     for asset_index, asset_data in enumerate(
@@ -54,24 +70,73 @@ def compile_simple_plan(plan: object) -> Project:
 
     _compile_timeline(
         project,
-        _required(root, "timeline", "timeline", ErrorCode.INVALID_PROJECT),
+        timeline_data,
     )
     project.validate()
     return project
 
 
-def _create_project(data: object) -> Project:
+def _create_project(
+    data: object,
+    *,
+    timeline_data: object,
+    sequence_id: str,
+    sequence_name: str,
+    program_settings: ProgramSettings,
+) -> Project:
     project = _mapping(data, "project", ErrorCode.INVALID_PROJECT)
-    return Project.create(
-        project_id=_str(
+    timeline = _mapping(timeline_data, "timeline", ErrorCode.INVALID_TIMELINE)
+    timeline_id = _str(
+        _required(timeline, "id", "timeline.id", ErrorCode.INVALID_TIMELINE),
+        "timeline.id",
+        ErrorCode.INVALID_TIMELINE,
+    )
+    plan_edit_rate = _rate(
+        _required(
+            timeline,
+            "edit_rate",
+            "timeline.edit_rate",
+            ErrorCode.INVALID_TIMELINE,
+        ),
+        "timeline.edit_rate",
+    )
+    if not isinstance(program_settings, ProgramSettings):
+        raise TypeError("program_settings must be a ProgramSettings")
+    if plan_edit_rate != program_settings.edit_rate:
+        raise CoreError(
+            ErrorCode.INVALID_TIME,
+            "Simple Plan edit rate must match ProgramSettings edit rate",
+            path="timeline.edit_rate",
+        )
+    project_id = _str(
             _required(project, "id", "project.id", ErrorCode.INVALID_PROJECT),
             "project.id",
             ErrorCode.INVALID_PROJECT,
-        ),
-        name=_str(
+        )
+    project_name = _str(
             _required(project, "name", "project.name", ErrorCode.INVALID_PROJECT),
             "project.name",
             ErrorCode.INVALID_PROJECT,
+        )
+    return Project(
+        id=project_id,
+        name=project_name,
+        sequence=ProjectSequence(
+            id=sequence_id,
+            name=sequence_name,
+            timeline_id=timeline_id,
+            program_settings=program_settings,
+        ),
+        timeline=Timeline(
+            id=timeline_id,
+            name=_str(
+                _required(
+                    timeline, "name", "timeline.name", ErrorCode.INVALID_TIMELINE
+                ),
+                "timeline.name",
+                ErrorCode.INVALID_TIMELINE,
+            ),
+            metadata=_metadata(timeline.get("metadata"), "timeline.metadata"),
         ),
         metadata=_metadata(project.get("metadata"), "project.metadata"),
     )
@@ -149,38 +214,7 @@ def _parse_stream(data: object, path: str) -> VideoStream | AudioStream:
 
 def _compile_timeline(project: Project, data: object) -> None:
     timeline_data = _mapping(data, "timeline", ErrorCode.INVALID_TIMELINE)
-    timeline = project.create_timeline(
-        timeline_id=_str(
-            _required(
-                timeline_data,
-                "id",
-                "timeline.id",
-                ErrorCode.INVALID_TIMELINE,
-            ),
-            "timeline.id",
-            ErrorCode.INVALID_TIMELINE,
-        ),
-        name=_str(
-            _required(
-                timeline_data,
-                "name",
-                "timeline.name",
-                ErrorCode.INVALID_TIMELINE,
-            ),
-            "timeline.name",
-            ErrorCode.INVALID_TIMELINE,
-        ),
-        edit_rate=_rate(
-            _required(
-                timeline_data,
-                "edit_rate",
-                "timeline.edit_rate",
-                ErrorCode.INVALID_TIMELINE,
-            ),
-            "timeline.edit_rate",
-        ),
-        metadata=_metadata(timeline_data.get("metadata"), "timeline.metadata"),
-    )
+    timeline = project.timeline
 
     editor = project.edit_timeline(timeline.id)
     for track_index, track_data in enumerate(
@@ -211,7 +245,6 @@ def _compile_timeline(project: Project, data: object) -> None:
     ):
         _insert_item(editor, item_data, f"timeline.items[{item_index}]")
 
-    project.set_main_timeline(timeline.id)
 
 
 def _add_track(editor: object, data: object, path: str) -> None:

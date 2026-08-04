@@ -134,7 +134,7 @@ class AVPreviewCoordinator:
 
     @property
     def edit_rate(self) -> FrameRate:
-        return self._timeline.edit_rate
+        return self._project.sequence.program_settings.edit_rate
 
     @property
     def _timeline(self) -> Timeline:
@@ -247,6 +247,22 @@ class AVPreviewCoordinator:
         """Invalidate all runtime work and re-plan the exact current position."""
         self._ensure_open()
         self._capture_current_position()
+        return self._new_generation(
+            position=self._state.position,
+            requested_playing=self._state.requested_playing,
+            reset_device=self._device_epoch > 0,
+        )
+
+    def _refresh_project(self, project: Project) -> AVPreviewState:
+        """Rebind one runtime to a freshly committed copy of its exact Project."""
+        self._ensure_open()
+        if not isinstance(project, Project):
+            raise TypeError("project must be a Project")
+        if project.id != self._project.id:
+            raise ValueError("preview Project identity cannot change")
+        project.get_timeline(self._timeline_id)
+        self._capture_current_position()
+        self._project = project
         return self._new_generation(
             position=self._state.position,
             requested_playing=self._state.requested_playing,

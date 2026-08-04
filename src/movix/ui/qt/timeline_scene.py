@@ -472,6 +472,12 @@ class TimelineScene(QGraphicsScene):
         self._request_repaint()
         self._set_selected_clip_id(None)
 
+    def cancel_active_drag(self) -> None:
+        """Cancel the current visual gesture without creating an edit intent."""
+
+        self._cancel_drag_feedback()
+        self._has_handled_left_press = False
+
     def handle_mouse_press(self, scene_pos: QPointF) -> bool:
         self._last_move_intent = None
         self._last_trim_start_intent = None

@@ -9,10 +9,9 @@ from math import gcd, isfinite
 from os import PathLike
 from pathlib import Path
 from types import MappingProxyType
-from typing import TYPE_CHECKING
 
 from ._sequence_program import ProgramCanvas, ProgramSettings
-from ._target_project import _TargetProject
+from ._target_project import Project
 from ._types import EntityId, JSONValue, Metadata
 from ._validation import validate_metadata
 from .enums import (
@@ -35,19 +34,21 @@ from .models import (
 )
 from .time import FrameRate, Time, TimeRange
 
-if TYPE_CHECKING:
-    from ._project_migration import ProjectMigrationIntent
-
-
-_TARGET_PROJECT_JSON_SCHEMA = "movix.project.v0.3"
-_TARGET_PROJECT_JSON_LEGACY_SCHEMAS = (
+PROJECT_JSON_SCHEMA = "movix.project.v0.3"
+PROJECT_JSON_LEGACY_SCHEMAS = (
     "movix.project.v0.2",
     "movix.project.v0.1",
 )
-_TARGET_PROJECT_JSON_SUPPORTED_SCHEMAS = (
-    _TARGET_PROJECT_JSON_SCHEMA,
-    *_TARGET_PROJECT_JSON_LEGACY_SCHEMAS,
+PROJECT_JSON_SUPPORTED_SCHEMAS = (
+    PROJECT_JSON_SCHEMA,
+    *PROJECT_JSON_LEGACY_SCHEMAS,
 )
+
+# Private foundations consume these implementation constants while the public
+# package exposes the unprefixed v0.3 constants below.
+_TARGET_PROJECT_JSON_SCHEMA = PROJECT_JSON_SCHEMA
+_TARGET_PROJECT_JSON_LEGACY_SCHEMAS = PROJECT_JSON_LEGACY_SCHEMAS
+_TARGET_PROJECT_JSON_SUPPORTED_SCHEMAS = PROJECT_JSON_SUPPORTED_SCHEMAS
 
 
 class ProjectFormatErrorCode(str, Enum):
@@ -90,69 +91,47 @@ class ProjectFormatError(Exception):
         return MappingProxyType(deepcopy(self._details))
 
 
-def target_project_to_dict(project: _TargetProject) -> dict[str, JSONValue]:
+def target_project_to_dict(project: Project) -> dict[str, JSONValue]:
     return _target_project_semantic_document(project)
 
 
-def target_project_from_dict(
-    data: object,
-    *,
-    legacy_migration: ProjectMigrationIntent | None = None,
-) -> _TargetProject:
+def target_project_from_dict(data: object) -> Project:
     root = _closed_mapping(data, "", None)
     schema = _string(_required(root, "schema", "schema"), "schema")
-    if schema == _TARGET_PROJECT_JSON_SCHEMA:
-        if legacy_migration is not None:
-            from ._project_migration import (
-                ProjectMigrationError,
-                ProjectMigrationErrorCode,
-            )
-
-            raise ProjectMigrationError(
-                ProjectMigrationErrorCode.PARAMETER_INVALID,
-                "legacy_migration is not accepted for a v0.3 Project",
-                path="legacy_migration",
-            )
+    if schema == PROJECT_JSON_SCHEMA:
         return _parse_target_project(root)
-    if schema in _TARGET_PROJECT_JSON_LEGACY_SCHEMAS:
+    if schema in PROJECT_JSON_LEGACY_SCHEMAS:
         from ._project_migration import (
             ProjectMigrationError,
             ProjectMigrationErrorCode,
-            migrate_legacy_project,
         )
 
-        if legacy_migration is None:
-            raise ProjectMigrationError(
-                ProjectMigrationErrorCode.PARAMETERS_REQUIRED,
-                "Legacy Project JSON requires an explicit migration intent",
-                path="legacy_migration",
-                details={"source_schema": schema},
-            )
-        return migrate_legacy_project(data, intent=legacy_migration).project
+        raise ProjectMigrationError(
+            ProjectMigrationErrorCode.PARAMETERS_REQUIRED,
+            "Legacy Project JSON requires migrate_legacy_project()",
+            path="schema",
+            details={"source_schema": schema},
+        )
     raise ProjectFormatError(
         ProjectFormatErrorCode.UNSUPPORTED_SCHEMA,
         "Unsupported Project JSON schema",
         path="schema",
         details={
             "schema": schema,
-            "supported_schemas": list(_TARGET_PROJECT_JSON_SUPPORTED_SCHEMAS),
+            "supported_schemas": list(PROJECT_JSON_SUPPORTED_SCHEMAS),
         },
     )
 
 
 def save_target_project_json(
-    project: _TargetProject, path: str | PathLike[str]
+    project: Project, path: str | PathLike[str]
 ) -> None:
     payload = _target_project_pretty_bytes(project)
     with Path(path).open("wb") as stream:
         stream.write(payload)
 
 
-def load_target_project_json(
-    path: str | PathLike[str],
-    *,
-    legacy_migration: ProjectMigrationIntent | None = None,
-) -> _TargetProject:
+def load_target_project_json(path: str | PathLike[str]) -> Project:
     raw = Path(path).read_bytes()
     try:
         text = raw.decode("utf-8")
@@ -166,7 +145,7 @@ def load_target_project_json(
             "Project JSON bytes are not valid UTF-8 JSON",
             details={"message": str(error)},
         ) from error
-    return target_project_from_dict(data, legacy_migration=legacy_migration)
+    return target_project_from_dict(data)
 
 
 def _raise_invalid_constant(value: str) -> None:
@@ -177,7 +156,7 @@ def _raise_invalid_constant(value: str) -> None:
     )
 
 
-def _target_project_pretty_bytes(project: _TargetProject) -> bytes:
+def _target_project_pretty_bytes(project: Project) -> bytes:
     document = _target_project_semantic_document(project)
     return (
         json.dumps(
@@ -191,15 +170,15 @@ def _target_project_pretty_bytes(project: _TargetProject) -> bytes:
 
 
 def _target_project_semantic_document(
-    project: _TargetProject,
+    project: Project,
 ) -> dict[str, JSONValue]:
-    if not isinstance(project, _TargetProject):
-        raise TypeError("project must be a _TargetProject")
+    if not isinstance(project, Project):
+        raise TypeError("project must be a Project")
     project.validate()
     settings = project.sequence.program_settings
     canvas = settings.canvas
     return {
-        "schema": _TARGET_PROJECT_JSON_SCHEMA,
+        "schema": PROJECT_JSON_SCHEMA,
         "id": project.id,
         "name": project.name,
         "metadata": _metadata_document(project.metadata),
@@ -353,7 +332,7 @@ def _sorted_json(value: JSONValue) -> JSONValue:
     return deepcopy(value)
 
 
-def _parse_target_project(root: Mapping[str, object]) -> _TargetProject:
+def _parse_target_project(root: Mapping[str, object]) -> Project:
     _require_closed_fields(
         root,
         "",
@@ -399,7 +378,7 @@ def _parse_target_project(root: Mapping[str, object]) -> _TargetProject:
                 entity_id=sequence_timeline_id,
                 details={"timeline_id": timeline_id},
             )
-        project = _TargetProject.create(
+        project = Project.create(
             name=_string(_required(root, "name", "name"), "name"),
             sequence_name=_string(
                 _required(sequence_data, "name", "sequence.name"),
@@ -521,7 +500,7 @@ def _parse_program_settings(value: object, path: str) -> ProgramSettings:
 
 
 def _parse_asset_into(
-    project: _TargetProject, value: object, path: str
+    project: Project, value: object, path: str
 ) -> None:
     data = _closed_mapping(value, path, None)
     _require_closed_fields(data, path, {"id", "name", "uri", "metadata", "streams"})
@@ -623,7 +602,7 @@ def _parse_stream(value: object, path: str) -> VideoStream | AudioStream:
 
 
 def _parse_track_into(
-    project: _TargetProject, editor: object, value: object, path: str
+    project: Project, editor: object, value: object, path: str
 ) -> None:
     data = _closed_mapping(value, path, None)
     _require_closed_fields(data, path, {"id", "name", "kind", "metadata", "items"})
@@ -646,7 +625,7 @@ def _parse_track_into(
 
 
 def _parse_item_into(
-    project: _TargetProject,
+    project: Project,
     editor: object,
     track_id: EntityId,
     value: object,

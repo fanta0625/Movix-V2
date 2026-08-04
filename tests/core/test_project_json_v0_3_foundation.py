@@ -13,6 +13,7 @@ from movix.core import (
     Time,
     TimeRange,
     TrackKind,
+    Timeline,
     VideoDisplayTransform,
     VideoStream,
 )
@@ -23,12 +24,10 @@ from movix.core._project_json_v03 import (
     target_project_from_dict,
 )
 from movix.core._sequence_program import ProgramCanvas, ProgramSettings, Sequence
-from movix.core._target_project import _TargetProject
-from movix.core._target_timeline import _TargetTimeline
 
 
-def make_rich_target_project() -> _TargetProject:
-    project = _TargetProject.create(
+def make_rich_target_project() -> Project:
+    project = Project.create(
         name="Rich target",
         sequence_name="Program",
         timeline_name="Main",
@@ -105,7 +104,7 @@ def make_rich_target_project() -> _TargetProject:
         metadata={"movix.clip": {"language": "en"}},
     )
     project._replace_timeline(
-        _TargetTimeline(
+        Timeline(
             id=project.timeline.id,
             name=project.timeline.name,
             tracks=project.timeline.tracks,
@@ -120,7 +119,7 @@ def test_v03_round_trip_preserves_complete_target_semantics() -> None:
     project = make_rich_target_project()
     document = project.to_dict()
 
-    restored = _TargetProject.from_dict(deepcopy(document))
+    restored = Project.from_dict(deepcopy(document))
 
     assert restored.to_dict() == document
     assert restored.id == project.id
@@ -251,7 +250,7 @@ def test_v03_load_rejects_invalid_json_bytes(tmp_path) -> None:
     path.write_bytes(b"{not-json")
 
     with pytest.raises(ProjectFormatError) as raised:
-        _TargetProject.load_json(path)
+        Project.load_json(path)
 
     assert raised.value.code == ProjectFormatErrorCode.INVALID_JSON
 
@@ -278,12 +277,12 @@ def test_format_error_details_are_finite_defensive_observations() -> None:
         )
 
 
-def test_private_v03_foundation_does_not_change_public_v02_writer() -> None:
-    project = Project.create(name="Public", project_id="public-project")
+def test_public_writer_and_core_surface_are_v03_after_atomic_cutover() -> None:
+    project = make_rich_target_project()
 
-    assert core.PROJECT_JSON_SCHEMA == "movix.project.v0.2"
-    assert project.to_dict()["schema"] == "movix.project.v0.2"
-    assert len(core.__all__) == 40
+    assert core.PROJECT_JSON_SCHEMA == "movix.project.v0.3"
+    assert project.to_dict()["schema"] == "movix.project.v0.3"
+    assert len(core.__all__) == 54
     for name in (
         "ProjectFormatError",
         "ProjectMigrationIntent",
@@ -291,8 +290,7 @@ def test_private_v03_foundation_does_not_change_public_v02_writer() -> None:
         "ProgramSettings",
         "Sequence",
     ):
-        assert name not in core.__all__
-        assert not hasattr(core, name)
+        assert name in core.__all__
+        assert hasattr(core, name)
 
-    with pytest.raises(TypeError):
-        _target_project_pretty_bytes(project)
+    assert _target_project_pretty_bytes(project)

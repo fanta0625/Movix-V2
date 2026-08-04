@@ -11,7 +11,6 @@ from movix.core import FrameRate, Time, TimeRange
 from movix.core._project_semantic_snapshot import create_project_semantic_snapshot
 from movix.core._sequence_program import ProgramCanvas, ProgramSettings
 from movix.core._target_project import _TargetProject
-from movix.editing import ClipSnapshot, PlacedClipSnapshot
 from movix.editing._project_history import (
     PreparedProjectCommit,
     ProgramSettingsChange,
@@ -27,7 +26,13 @@ from movix.editing._project_history import (
     TimelineGraphChange,
     TimelineGraphParticipantState,
 )
-from movix.editing._snapshots import FrozenJSONDict, freeze_json, thaw_json
+from movix.editing._snapshots import (
+    ClipSnapshot,
+    FrozenJSONDict,
+    PlacedClipSnapshot,
+    freeze_json,
+    thaw_json,
+)
 
 
 def make_settings(*, width: int = 1_920) -> ProgramSettings:
@@ -626,7 +631,7 @@ def test_foundation_defines_no_published_project_or_history_owner() -> None:
     assert not hasattr(foundation, "ProjectEditSession")
     assert not hasattr(foundation, "PublishedProjectState")
     assert not hasattr(PreparedProjectCommit, "commit")
-    assert len(editing.__all__) == 21
+    assert len(editing.__all__) == 18
     assert len(editing.__all__) == len(set(editing.__all__))
     for name in (
         "ProjectHistoryEntry",

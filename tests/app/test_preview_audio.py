@@ -24,7 +24,7 @@ from movix.core import (
     VideoStream,
 )
 
-from tests.core.support import make_linked_av_scenario
+from tests.core.support import make_empty_project, make_linked_av_scenario
 
 
 def test_bound_linked_content_trims_from_exact_transport_time_read_only() -> None:
@@ -168,18 +168,18 @@ def test_top_unlinked_video_silences_and_splits_lower_linked_segment() -> None:
 
 
 def test_gap_video_only_and_outside_have_explicit_results() -> None:
-    project = Project.create(name="Silence", project_id="project-silence")
+    project = make_empty_project(
+        name="Silence",
+        project_id="project-silence",
+        edit_rate=FrameRate(25),
+    )
     asset = project.add_asset(
         asset_id="asset-video-only",
         name="Video only",
         uri="video-only.mp4",
         streams=(VideoStream(id="video-0", duration=Time.seconds(5)),),
     )
-    timeline = project.create_timeline(
-        timeline_id="timeline-main",
-        name="Main",
-        edit_rate=FrameRate(25),
-    )
+    timeline = project.timeline
     editor = project.edit_timeline(timeline.id)
     video_track = editor.add_track(
         track_id="track-v1",

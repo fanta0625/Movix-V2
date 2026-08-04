@@ -251,7 +251,7 @@ time_mapping.py
 
 Package API Map 是包公共导入面的**当前导航**，不是计划 API 登记表、运行时 manifest 或全项目数据结构大全。只有已经实现、已经公开，并且能够从该包约定的公共入口导入的名称，才能进入对应 API 地图及当前公开数量。
 
-全包入口见`docs/PYTHON_PACKAGE_API_MAPS.md`；`movix.app`的105项详细能力族另见`docs/app/APP_PYTHON_API_V0_1.md`。代码`__all__`始终是当前名称的最终oracle，地图只做导航。
+全包入口见`docs/PYTHON_PACKAGE_API_MAPS.md`；`movix.app`的132项详细能力族另见`docs/app/APP_PYTHON_API_V0_1.md`。代码`__all__`始终是当前名称的最终oracle，地图只做导航。
 
 计划中但尚未实现或尚未公开的公共候选名称，包括已经存在于 owner module 的私有 foundation，只能保留在对应 Design、Plan 或 Contract 文档中。不得因为设计已经锁定、私有 foundation 已有代码或定向测试已经通过，就提前把名称加入当前 API 地图、当前公开数量或阶段完成声明。
 
@@ -457,7 +457,7 @@ python examples\timeline_viewer.py
 
 ```text
 Core 语义 -> docs/core/
-Project JSON -> docs/formats/PROJECT_JSON_V0_2.md（legacy输入再回看v0.1）
+Project JSON -> docs/formats/PROJECT_JSON_V0_3.md（legacy输入与历史格式再回看v0.2/v0.1）
 Simple Plan -> docs/formats/SIMPLE_PLAN_JSON_V0_1.md
 模块边界 -> docs/architecture/
 当前阶段状态 -> docs/PROJECT_CONTEXT.md

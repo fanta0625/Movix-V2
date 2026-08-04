@@ -12,8 +12,8 @@ except ModuleNotFoundError as error:
     raise
 
 from movix.core import Time
+from movix.app import CommandId
 from movix.ui.viewmodel import TimelineViewModel
-from movix.ui import DeleteClipIntent, SplitClipIntent
 
 from .timeline_scene import TimelineScene
 
@@ -21,8 +21,7 @@ from .timeline_scene import TimelineScene
 class TimelineView(QGraphicsView):
     """QGraphicsView for TimelineViewModel."""
 
-    delete_intent_created = Signal(object)
-    split_intent_created = Signal(object)
+    command_requested = Signal(object, object)
     selected_clip_id_changed = Signal(object)
     drag_active_changed = Signal(bool)
 
@@ -66,7 +65,7 @@ class TimelineView(QGraphicsView):
         selected_clip_id = self._timeline_scene.selected_clip_id
         if selected_clip_id is None or self._timeline_scene.has_active_drag:
             return False
-        self.split_intent_created.emit(SplitClipIntent(selected_clip_id, at))
+        self.command_requested.emit(CommandId.EDIT_SPLIT, at)
         return True
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
@@ -74,10 +73,11 @@ class TimelineView(QGraphicsView):
         if (
             event.key() == Qt.Key.Key_Delete
             and event.modifiers() == Qt.KeyboardModifier.NoModifier
+            and not event.isAutoRepeat()
             and selected_clip_id is not None
             and not self._timeline_scene.has_active_drag
         ):
-            self.delete_intent_created.emit(DeleteClipIntent(selected_clip_id))
+            self.command_requested.emit(CommandId.EDIT_DELETE, None)
             event.accept()
             return
         super().keyPressEvent(event)

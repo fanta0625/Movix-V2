@@ -5,10 +5,10 @@ import json
 from dataclasses import dataclass
 
 from ._project_json_v03 import (
-    _TARGET_PROJECT_JSON_SCHEMA,
+    PROJECT_JSON_SCHEMA,
     _target_project_semantic_document,
 )
-from ._target_project import _TargetProject
+from ._target_project import Project
 
 
 @dataclass(frozen=True, slots=True)
@@ -18,7 +18,7 @@ class ProjectSemanticSnapshot:
     sha256: str
 
     def __post_init__(self) -> None:
-        if self.schema != _TARGET_PROJECT_JSON_SCHEMA:
+        if self.schema != PROJECT_JSON_SCHEMA:
             raise ValueError("schema must be movix.project.v0.3")
         if not isinstance(self.normalized_bytes, bytes):
             raise TypeError("normalized_bytes must be bytes")
@@ -30,7 +30,7 @@ class ProjectSemanticSnapshot:
 
 
 def create_project_semantic_snapshot(
-    project: _TargetProject,
+    project: Project,
 ) -> ProjectSemanticSnapshot:
     document = _target_project_semantic_document(project)
     normalized_bytes = json.dumps(
@@ -41,7 +41,7 @@ def create_project_semantic_snapshot(
         separators=(",", ":"),
     ).encode("utf-8")
     return ProjectSemanticSnapshot(
-        schema=_TARGET_PROJECT_JSON_SCHEMA,
+        schema=PROJECT_JSON_SCHEMA,
         normalized_bytes=normalized_bytes,
         sha256=hashlib.sha256(normalized_bytes).hexdigest(),
     )

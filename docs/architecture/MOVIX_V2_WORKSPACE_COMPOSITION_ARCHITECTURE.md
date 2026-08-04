@@ -5,14 +5,16 @@
 - 架构版本：`movix.workspace-composition.v0.1`。
 - 状态：已接受；2026-07-27 经战略总对话审核。
 - 路线状态：产品负责人已经确认路线 B；本文不再比较“继续完成旧 v0.12 单活动工程 composition”是否可取，而是在路线 B 内选择长期 owner 方案。
-- 实施授权：无。本批不授权 Contract、Project JSON、Core、Python、Qt、测试或产品 composition 实现。
+- 历史实施授权：本文接受时不单独授权 Contract、Project JSON、Core、Python、Qt、测试或产品 composition 实现；后续NPE-CUT分批授权已经把本架构的Workspace/lifecycle/command/Qt composition接入当前工作树。本次只同步实施状态，不修改长期owner或公开行为。
 - 相关 ADR：[`ADR-0003`](../adr/0003-workspace-per-tab-session-and-composition-ownership.md)。
 - 产品来源：[`Desktop Editor Requirements`](../product/DESKTOP_EDITOR_REQUIREMENTS_V0_1.md) 与 [`Workspace / Project Requirements`](../product/WORKSPACE_PROJECT_REQUIREMENTS_V0_1.md)。
-- 当前行为来源：[`Document Lifecycle v0.1`](../app/DOCUMENT_LIFECYCLE_V0_1.md)、[`Command Routing v0.1`](../app/COMMAND_ROUTING_V0_1.md)、[`A/V Preview Coordination v0.1`](../app/AV_PREVIEW_COORDINATION_V0_1.md)、[`Export Coordination v0.1`](../export/EXPORT_COORDINATION_V0_1.md) 及其代码、测试。
+- 当前行为来源：[`Workspace Lifecycle / Command Delegation v0.1`](../app/WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md)及当前`movix.app.workspace`、`movix.app.workspace_commands`、`WorkspaceWindow`代码与契约测试；旧[`Document Lifecycle v0.1`](../app/DOCUMENT_LIFECYCLE_V0_1.md)和[`Command Routing v0.1`](../app/COMMAND_ROUTING_V0_1.md)只保留迁移证据。Preview/Export详细领域行为仍分别由[`A/V Preview Coordination v0.1`](../app/AV_PREVIEW_COORDINATION_V0_1.md)与[`Export Coordination v0.1`](../export/EXPORT_COORDINATION_V0_1.md)拥有。
 
 本文拥有 Workspace、工程标签、per-tab project session、per-tab runtime、应用级任务仲裁、current-tab command delegation 与 Qt composition 的长期 owner 和生命周期边界。本文不拥有公开 API、DTO、enum、错误码、Project JSON 字段、Core 模型或领域内 transport/render/export 规则。
 
-本文中的 `Workspace`、`Project Tab`、`Project Session`、`Project Runtime`、`Workspace Command Router`、`Export Slot`、`Editor Composition` 等名称只表示架构角色，不是已经承诺的 Python 公共名称。具体名称、签名和公开面必须由后续 Contract 批次决定，并按仓库公共 API 规则审核。
+本文中的 `Project Tab`、`Project Runtime`、`Export Slot`、`Editor Composition` 等名称首先表示架构角色，不据此承诺同名Python公共类型。当前代码已经实现并从既有package入口公开`Workspace`、`ProjectSession`、`WorkspaceCommandRouter`等由详细Contract冻结的名称；准确签名与公开面仍以代码`__all__`、详细Contract和契约测试为准，API Map最终校准不由本文提前完成。
+
+当前NPE-CUT工作树已使用单一`Workspace`拥有标签集合/顺序/current、canonical path registry/reservation、aggregate Exit与global Export lease；每标签拥有唯一`ProjectSession`、runtime identity及Qt `_TabRuntime`。New/Open、显式legacy migration、Save/Save As、dirty与active-task Close、partial Save/Return Exit、exact-origin command delegation及真实多标签`WorkspaceWindow`均已进入产品路径。Preview foreground-loss与per-tab Export job/slot交接也已接入Workspace层；详细Preview/Export领域Contract已经同步。旧`DocumentSession`、旧Router/CommandState产品模块和旧单页`ProductShell` composition已不在产品调用链，没有compatibility adapter、schema selector、feature flag、current-tab fallback、双Router、双path registry或双Exit owner。
 
 真实来源优先级固定为：
 
@@ -25,7 +27,7 @@
 旧 v0.12 Plan            -> 只解释历史
 ```
 
-因此，本文明确记录的目标行为不会静默改写现有 app/export Contract；在后续 Contract 和实现完成前，两者之间存在有意差距。
+因此，本文明确记录的长期行为不会静默改写领域Contract。Workspace详细Contract与当前代码已经完成本架构所述cutover；Preview/Export的transport/job/backend细节继续以各自领域Contract为准，不能由本页的Workspace层实施状态反向扩写。
 
 ## 2. 目标与非目标
 
@@ -36,7 +38,7 @@
 1. 同一个产品主窗口可以同时持有多个独立工程标签，并且切换标签不关闭、替换或重建其他工程。
 2. 每个标签拥有独立的 Core Project、路径、dirty、线性历史、selection、playhead、Preview、Export/AI 归属、错误和异步接受权。
 3. Workspace 拥有标签集合、顺序、current tab 和 canonical project path registry；Qt 标签控件只投影这些事实。
-4. 当前 `DocumentSession`、`TimelineEditSession` 与 `CommandRouter` 已验证的原子保存、dirty、线性 history、stale、typed result 和失败回滚语义及测试向量必须保留；现有类可以包装、拆分、改名或替换，不能把类 identity 当长期边界。
+4. cutover前`DocumentSession`、`TimelineEditSession`与`CommandRouter`所验证的原子保存、dirty、线性history、stale、typed result和失败回滚语义及测试向量必须保留；当前这些语义已迁入ProjectSession、统一Project history与WorkspaceCommandRouter，旧类identity不是长期边界。
 5. 每个标签长期保留稳定的 Project Runtime owner、identity 和可恢复状态；切换不替换另一个标签的 runtime。首版约 3 个标签可以常驻 Widget，物理 Editor Widget 树常驻不是长期不变量，未来可以只重建 View 并从正确 owner 恢复视图状态。
 6. 命令明确区分应用/Workspace 全局、当前标签、当前标签内焦点相关和长任务 allow-list 四类作用域。
 7. Export 等应用级受限任务可以由全局仲裁限制并发，但任务真相和所有用户反馈仍绑定原始标签。
@@ -58,9 +60,9 @@
 
 `OPEN-041` 及 Interchange / Extensibility 的 12 项候选继续全部待决，本文不选择、不暗示优先级，也不为其预建接口。
 
-## 3. 当前架构与产品基线的冲突矩阵
+## 3. 历史架构基线与产品目标的冲突矩阵
 
-| 主题 | 路线 B 产品基线 | 当前代码 / Contract / 历史声明 | 本架构处理 |
+| 主题 | 路线 B 产品基线 | 架构接受时的代码 / Contract / 历史声明 | 本架构处理 |
 | --- | --- | --- | --- |
 | 工程数量 | 一个窗口同时保留多个独立标签 | `DocumentSession` 只拥有一个 active Project；New/Open 关闭旧 child 后替换 | Workspace 组合多个 per-tab Project Session；复用单工程语义，不强制包装现有类实例 |
 | New/Open | 成功后新增并选中标签；重复路径聚焦已有标签 | New/Open 是 document switch；旧 session 被关闭并失效 | Workspace 负责候选、路径 reservation 和新 tab commit；不在现有 tab 上执行替换 |
@@ -75,7 +77,7 @@
 | 产品定位 | desktop-first AI-first 专业 NLE | Portability 和 v0.12 历史文字限制 Qt 不扩张为专业 NLE | 专业产品能力可以在 Qt 呈现；可移植性只约束真相和依赖，不再限制产品能力上限 |
 | Program/Canvas | 节目设置持久且 Preview/Export 一致 | 当前 private Canvas 只在 session 内保存横/竖选择 | 当前 foundation 只作历史临时能力；持久模型留给后续 Sequence/Program 批次 |
 
-以上冲突不是 Requirements 之间的歧义。Product 基线已经明确旧 v0.12 和 current-only foundation 不能成为产品上限，因此不需要在本批暂停请求产品意图确认。
+以上是本架构接受时的迁移背景，不是当前产品仍存在的单活动composition。当前代码已按路线B建立Workspace、多标签ProjectSession/runtime、canonical registry、aggregate Exit、唯一WorkspaceCommandRouter与真实WorkspaceWindow；表中`DocumentSession`、`TimelineEditSession`、旧CommandRouter/context provider和ProductShell只保留历史对比含义。Product基线已经明确旧v0.12和current-only foundation不能成为产品上限，因此不需要重新请求产品意图确认。
 
 ## 4. Owner / composition 方案比较与决定
 
@@ -128,7 +130,7 @@
 
 本方案的拒绝不禁止未来只重建 View。只要 Project Session、Project Runtime、history、selection、playhead、任务和 per-tab view restore state 仍由稳定 owner 持有，销毁并重新物化 QWidget 树属于资源策略，不改变本 Architecture。
 
-### 4.4 对当前 `DocumentSession` 的明确决定
+### 4.4 对架构接受时 `DocumentSession` 的明确决定
 
 选择“**保留单工程事务的已验证语义和测试向量，由 Workspace 组合；将单工程职责放入 per-tab project session，并把 runtime 与应用级任务拆出**”。这不是强制保留或重命名现有类：
 
@@ -142,7 +144,7 @@
 | application singleton 身份 | 正式取消；每个打开标签独立拥有一个 Project Session owner，不要求它是现有 `DocumentSession` 实例 |
 | Preview/Export runtime 引用 | 从 session 真相中保持窄 child close authority；完整 runtime bundle 由 per-tab Project Runtime 拥有 |
 
-后续 Contract 可以包装、拆分、重写或改名 `DocumentSession`，也可以让 `TimelineEditSession` 演进为 Project 级统一 history owner；必须保留原子保存、完整 dirty、线性 undo/redo、stale、失败回滚和已公开 API 的明确迁移路径。本 Architecture 不提前登记公共 API，也不授权静默删除现有公开面。
+后续Workspace/Unified History Contract已经完成该迁移：旧`DocumentSession`与`TimelineEditSession`不再是产品owner，每标签`ProjectSession`唯一拥有完整Project、baseline/dirty、revision/commit与统一线性history；原子保存、stale和失败回滚测试向量得到保留。本文仍不替代公共API oracle，也不提前完成API Map校准。
 
 ## 5. 模块与依赖边界
 
@@ -233,11 +235,11 @@ Application Composition Root
 | 状态 | 唯一 owner | 生命周期 / dirty | Qt 角色 |
 | --- | --- | --- | --- |
 | Core Project 持久内容 | 每标签 Project Session 内的 Core Project | 保存/恢复；持久 mutation 影响 dirty | 只投影视图并发送 intent |
-| 未来唯一 Sequence / ProgramSettings / Canvas | Core Project 的持久节目模型，具体结构待后续设计 | 保存/重开一致；持久变化进入统一 history/dirty | 显示和编辑 intent，不持有真相 |
+| 唯一 Sequence / ProgramSettings / Canvas | Core Project 中已实现的持久节目模型；Project恰有一个Sequence，Sequence排他拥有一个Timeline graph，ProgramSettings唯一拥有edit rate与完整Canvas | 保存/重开一致；持久变化进入同一Project history/dirty | 显示和编辑intent，不持有真相 |
 | tab identity、标签顺序、current tab | Workspace | 当前应用会话；不进 Project JSON，不造成 dirty | tab host 按 ID 投影和发送 select/reorder intent |
 | canonical path registry 和 path reservation | Workspace | 打开标签生命周期；Recent 另存应用历史 | 文件对话框只返回用户路径，不 canonicalize |
 | path/source kind、saved baseline、dirty、project revision | 每标签 Project Session | 标签生命周期；Save 成功才推进 | 标题/徽标纯投影 |
-| editing history | 每标签 Project Session 下的 Project-level linear history owner | 标签关闭后释放；不写 Project JSON；当前可由 `TimelineEditSession` 承担，未来可替换 | Undo/Redo 可用态纯投影 |
+| editing history | 每标签 Project Session 下的 Project-level linear history owner | 标签关闭后释放；不写 Project JSON；graph与ProgramSettings共享同一transaction/history | Undo/Redo可用态纯投影 |
 | selection、playhead、当前 source range | 每标签 Project Runtime 的 editor session state | 标签打开期间；默认不造成 dirty | 控件显示并提交当前标签 intent；不得只保存在 QGraphicsItem |
 | Preview transport/frame/error/generation/device epoch | 每标签 Preview runtime | 标签打开期间；不造成 dirty | Panel 只发 transport intent、显示 state |
 | Export request/job/progress/error/receipt | 原始标签的 Export runtime/coordinator | 任务生命周期；不造成 dirty | 当前或后台任务视图按 origin tab 投影 |
@@ -275,7 +277,7 @@ registry 的 key 由 app-owned path identity policy 产生，不由 Qt 字符串
 - 尚不存在的 New/Save As target 以规范 parent identity + leaf identity 建立 reservation；
 - network/removable path 的 identity 失败必须结构化暴露，不能退化成“看起来不同就允许双开”。
 
-精确平台算法、fallback、错误和公开值留给 Workspace Contract；本 Architecture 只固定 owner 和“不允许双开”的结果。
+精确平台算法、typed错误和公开值已经由Workspace Contract与实现固定；本Architecture只拥有Workspace作为唯一registry/reservation owner和“不允许双开”的长期结果，不允许以字符串比较或current-tab fallback降级。
 
 reservation 必须先于不可逆 publication。reservation 成功后，同一事务的 registry commit 应当由结构保证不再失败；若代码在外部文件已经 publication 后仍发生 registry commit 违约，不能谎称文件已回滚，必须作为 composition/storage 违约保留诊断并阻止形成两个 owner。
 
@@ -296,7 +298,7 @@ reservation 必须先于不可逆 publication。reservation 成功后，同一�
     -> 发布 per-tab runtime / Editor projection
 ```
 
-取消、校验失败、publication 失败或 publication 前的 staged 失败释放 reservation，不创建标签，既有 tab collection/current tab/目标文件保持不变。为了满足该原子性，所有可能阻止“稳定打开会话”的 fallible composition 前置必须在 publication 前完成；publication 后的可选 Preview/media 能力必须能以本标签 error state 降级，而不能把已创建文件伪装成未创建。当前 `DocumentSession.new_project()` 的内部候选/publication/activation 形状需要后续 Contract 评估如何被 Workspace transaction 安全消费。
+取消、校验失败、publication失败或publication前的staged失败释放reservation，不创建标签，既有tab collection/current tab/目标文件保持不变。为了满足该原子性，所有可能阻止“稳定打开会话”的fallible composition前置必须在publication前完成；publication后的可选Preview/media能力必须能以本标签error state降级，而不能把已创建文件伪装成未创建。当前Workspace使用v0.3 `ProjectSession` staged factory与prepared publication完成这一边界，不再消费`DocumentSession.new_project()`或旧document-switch activation。
 
 ### 9.2 Open / Recent / 同路径重复打开
 
@@ -379,7 +381,7 @@ Discard 决定在最终 close 前只是授权，不立即销毁 Project。Export
 
 ## 10. Command routing 与 current-tab delegation
 
-### 10.1 两层路由
+### 10.1 单一应用Router与per-tab owner delegation
 
 长期采用两层结构：
 
@@ -388,13 +390,13 @@ Qt QAction / Panel intent
         -> application-lifetime Workspace Command Router
              ├── application/workspace command handler
              └── fresh current_tab_id
-                    -> exact tab command router/context provider
+                     -> exact tab state / owner port
                          -> Project Session / editing / Preview / Export owner
 ```
 
-外层 Router 不缓存某次 current tab 的 Project/runtime。每次 snapshot、dispatch 和 continuation 都重新解析 Workspace truth。内层 Router 只观察一个稳定 Project Session/runtime，因此现有 fresh A/B/C gate、owner identity 复核、typed result 和结构化错误 foundation 可以演进复用。
+`WorkspaceCommandRouter`不缓存Project/runtime snapshot。每次新invocation从fresh Workspace/per-tab facts生成origin并只解析一次current；dialog/result/effect/continuation随后永久绑定该exact origin，不能在resume时重新解析current。per-tab边界只是稳定ProjectSession/runtime的state/owner port，不是第二Router或第二command bus。
 
-当前“一应用一个 `CommandRouter` 和一个 `CommandStateCoordinator`”由“一个应用级 Workspace Router + 每标签独立 project command state/router”正式替代。全局 QAction registry 仍可保留一个，只投影外层对 current tab 和 application-global gate 的组合结果。
+旧“一应用一个document `CommandRouter`和一个`CommandStateCoordinator`”已经由唯一应用级`WorkspaceCommandRouter`与唯一私有projection owner替代。全局QAction registry只有一份，投影current tab与application-global gate的组合结果；每标签不再公开或构造独立Router。
 
 ### 10.2 命令作用域
 
@@ -533,7 +535,7 @@ Composition Root 对每个成功候选显式建立一个 bundle：
 ```text
 stable tab identity
     + Project Session
-    + per-tab command state/router/context provider
+    + per-tab command state / exact owner port / interaction context
     + Project Runtime and domain adapters
     + per-tab Qt-independent View State
     + optional materialized Qt Editor Composition
@@ -565,33 +567,33 @@ QMainWindow 只拥有当前物化的 Widget 树和 closeEvent seam。Workspace t
 
 本节的“复用”不承诺保留任何现有类、私有模块或对象图。实现可以包装、拆分、改名或重写；必须继续通过等价或演进后的测试证明：
 
-- Core Project 是工程真相，ProjectSnapshot 提供完整 dirty baseline，storage publication 原子且失败不污染工程；UI、播放器、缓存和导出进度永不成为 Project 真相；
+- Core Project是工程真相，当前Core semantic snapshot提供完整dirty baseline，storage publication原子且失败不污染工程；旧`ProjectSnapshot`只保留历史迁移含义，UI、播放器、缓存和导出进度永不成为Project真相；
 - 精确 `Time` / `FrameRate` / `TimeRange`、半开区间、Track/Clip、stream binding、presentation offset、display transform、A/V link 与跨 Track 原子编辑原则继续由 Core/Project Contract 拥有；字段、类和 Project JSON 可以版本化演进，不能退回 float 时间或丢失这些语义；
-- 一个工程拥有一条确定、原子的线性 history，undo/redo、saved baseline 和 stale guard 不丢失；当前 `TimelineEditSession` 可以被 Project 级统一 history owner 替代，不是未来能力上限；
-- Timeline 与未来 Sequence 都是可审计节目结构；AI 与手动 move/trim/split/delete 等修改进入同一结构和线性 history，selection/playhead 可以是 session state，但不能只存在于 QGraphicsItem；当前 `main_timeline_id`、单 Timeline 组织和类结构不是永恒边界；
-- 单工程 Save/Save As、session/operation identity、失败回滚和 partial-close retry 语义不回归；当前 `DocumentSession` 类不是长期要求；
-- fresh target/snapshot、typed dialog/result/effect、owner identity、stale 无副作用和 continuation token 不复用；当前 `CommandRouter` 可以拆分或替换；
+- 一个工程拥有一条确定、原子的线性history，undo/redo、saved baseline和stale guard不丢失；当前已由每标签`ProjectSession`统一拥有graph与ProgramSettings事务/history，旧`TimelineEditSession`不再是产品owner；
+- Timeline与当前唯一Sequence都是可审计节目结构；AI与手动move/trim/split/delete等修改进入同一结构和线性history，selection/playhead可以是session state，但不能只存在于QGraphicsItem；多Sequence仍非当前目标，现有类结构也不是永恒边界；
+- 单工程Save/Save As、session/operation identity、失败回滚和partial-close retry语义不回归；当前由ProjectSession/Workspace执行，旧`DocumentSession`类不在产品调用方；
+- fresh target/snapshot、typed dialog/result/effect、owner identity、stale无副作用和continuation token不复用；当前由唯一`WorkspaceCommandRouter`执行，旧`CommandRouter`已从产品路径删除；
 - Preview 精确时间、generation/device epoch、迟到 callback 拒绝和 cooperative close；当前 `AVPreviewCoordinator` 可以作为 per-tab Program playback 基础或进一步拆分；
 - Export unique job、frozen request、progress/cancel、terminal gate、receipt 和原子输出；当前 `ExportCoordinator` 可以在 per-tab owner 下演进；
-- QAction 单一 identity、native dialog、shell effect pipeline、terminal-close capability，以及 Qt 不成为业务真相；ProductShell 对象图可以大幅重写；
+- QAction单一identity、native dialog、shell effect pipeline、terminal-close capability，以及Qt不成为业务真相；当前真实入口已经是多标签`WorkspaceWindow`，旧ProductShell对象图只保留历史含义；
 - Simple Plan Compiler 可以保留、升级或替换为一种 AI 输入渠道，但 AI 结果必须落入合法、可审计、可继续编辑的 Core Project；candidate 必须绑定 origin project、baseline 和 revision，只有 Accept 才能以一个统一 history 事务修改工程，stale candidate 不得静默 rebase，Qt、聊天记录和远端任务状态都不是工程真相。
 
-### 14.2 需要改变 owner
+### 14.2 已完成的owner迁移
 
-- `DocumentSession` 当前职责：application singleton -> per-tab Project Session 语义；类本身可拆分或替换；
-- `TimelineEditSession` 当前职责：单编辑入口 history -> 每工程统一线性 history 语义；现有类结构可演进；
-- `_CommandContextProvider` / runtime bundle 当前职责：current-only singleton -> 每 tab 一个稳定 Runtime/context owner；不要求复用私有类；
-- Command Router/CommandStateCoordinator 当前职责：单 application document router -> per-tab project command boundary + application Workspace Router；
-- New/Open：DocumentSession 内 document switch -> Workspace 新 tab transaction；
-- Exit：DocumentSession terminal -> Workspace aggregate terminal；
+- `DocumentSession`的application singleton职责 -> 当前每tab唯一ProjectSession；旧类产品引用为零；
+- `TimelineEditSession`的单编辑入口history职责 -> 当前每工程统一Project history；graph与ProgramSettings共享transaction/history；
+- `_CommandContextProvider` / current-only runtime bundle -> 当前每tab稳定Runtime与Qt `_TabRuntime`；旧provider产品引用为零；
+- 旧Command Router/CommandStateCoordinator -> 当前唯一application WorkspaceCommandRouter、唯一projection owner与per-tab exact owner port；
+- New/Open：旧DocumentSession document switch -> 当前Workspace新tab transaction或重复canonical path聚焦；
+- Exit：旧DocumentSession terminal -> 当前Workspace aggregate terminal与QMainWindow terminal-close exactly-once；
 - Export：per-session active gate -> per-tab coordinator + application single-slot arbiter；
-- ProductShell Editor：单一 Widget 集 -> Workspace tab host + per-tab View identity/restore state + 可物化 Editor composition；
+- ProductShell Editor：旧单一Widget集 -> 当前WorkspaceWindow tab host + per-tab View/runtime identity与Editor composition；
 - Media/Export Panel transient owner：窗口单例 -> 属于各自 Editor/tab 的视图状态，application theme 仍全局；
 - continuation driver：一个 current document token -> 明确 origin scope/tab 的调度。
 
 ### 14.3 不再投资的旧目标边界
 
-这里的“直接抛弃”表示不再作为目标架构继续投资；已经公开的 API 和仍描述当前行为的 Contract 必须在后续 Contract 中明确迁移，不能在本批静默删除：
+这里的“直接抛弃”表示不再作为目标架构继续投资。架构接受时，已经公开的API和仍描述当时行为的Contract必须在后续Contract中明确迁移、不能静默删除；当前迁移结果由Workspace详细Contract、代码和契约测试记录：
 
 1. **应用只有一个 active Project**：抛弃 `Application = 一个 DocumentSession = 一个 Project`；Workspace 管理多个 per-tab Project Session。
 2. **New/Open 替换当前工程**：作为产品行为抛弃；以后创建新标签或聚焦同路径已有标签，不关闭当前工程。旧 switch 算法最多拆出候选准备、原子 publication 和失败回滚语义。
@@ -611,11 +613,11 @@ QMainWindow 只拥有当前物化的 Widget 树和 closeEvent seam。Workspace t
 
 ### 15.1 Workspace Contract
 
-下一 Contract 可以消费：tab identity/order/current owner、canonical registry/reservation、New/Open/Save As/Close/Exit transaction、两层 command scope、global task lease、continuation origin 与 stale/teardown 规则。它不得把 Markdown API 地图当 manifest，也不得顺手设计 Project JSON/Core 字段。
+当前[`Workspace Lifecycle / Command Delegation Contract`](../app/WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md)已经消费tab identity/order/current owner、canonical registry/reservation、New/Open/Save As/Close/Exit transaction、command scope、global task lease、continuation origin与stale/teardown规则。它不得把Markdown API地图当manifest，也不得顺手设计Project JSON/Core字段。
 
 ### 15.2 Sequence / Program Architecture
 
-后续 Sequence/Program 批次只能把持久节目状态放入每标签 Core Project；Workspace 只选择 tab，不拥有 Program 真相。per-tab Project Runtime 可以持有 evaluator/cache，但不能把当前 Monitor、Canvas selector 或 Export preset 变成节目真相。多 Sequence 继续非目标。
+当前Sequence/Program模型已经把ProgramSettings和唯一Timeline graph放入每标签Core Project；Workspace只选择tab，不拥有Program真相。per-tab Project Runtime可以持有未来evaluator/cache，但不能把Monitor、Canvas selector或Export preset变成节目真相。Program Semantic Evaluation与多Sequence继续非目标。
 
 ### 15.3 Monitoring Contract
 
@@ -627,7 +629,7 @@ Monitoring Contract 消费 per-tab runtime、foreground output lease、switch pa
 
 ## 16. 架构验收场景
 
-后续实现和手动 smoke 至少必须证明：
+下列场景继续作为完整架构验收矩阵；当前Workspace/Qt聚焦测试已覆盖本批要求的多标签、保存/关闭/退出、exact-origin delegation、Preview foreground-loss与active Export隔离。本次状态回写不代替独立验证证据；NPE-CUT全量自动门与最终代码态人工证据已经分别关闭：
 
 1. A、B 同时打开，反复切换不替换、不重建、不重置任一 Project/history/runtime；首版常驻 Editor 时也不得误重建。
 2. 再次 Open A 的同一 canonical path、symlink 或 hardlink alias 时聚焦 A，不创建第二个写会话。
@@ -645,9 +647,10 @@ Monitoring Contract 消费 per-tab runtime、foreground output lease、switch pa
 ## 17. 限制、风险与待后续决定
 
 - canonical path 对网络卷、不可取得 file identity、跨平台大小写、symlink/junction/hardlink 的精确算法必须由 Contract 和平台测试锁定；本批只固定结果和 owner。
-- 现有公开 `DocumentSession` / `CommandRouter` Contract 与本架构存在有意差距；后续可以替换类，但必须先给出版本化迁移和等价语义/测试证据，不能把本 Architecture 当成当前可调用 API。
+- 旧`DocumentSession` / `CommandRouter` Contract只保留历史迁移证据；当前Workspace详细Contract、代码和契约测试已经完成owner切换。本文仍不能代替代码`__all__`、详细Contract或API Map成为当前可调用API清单。
 - 每标签稳定 Runtime 增加 decoder、cache 和任务 owner 数量；首版约 3 tab 常驻 Widget 还会增加 QObject 数量，需要真实性能验收。未来可以回收并重建 View 或在稳定 Runtime owner 内暂停可重建重资源，不能销毁 per-tab owner identity 或业务/session 状态来规避正确性。
 - 当前 ExportCoordinator cooperative close 仍可能被第三方长期阻塞；Workspace 必须诚实保持 waiting，进程隔离需另行 ADR。
-- Preview 全局输出 lease 如何适配现有 QAudioSink/device owner、稳定位置如何覆盖 BUFFERING/SEEKING，留给 Monitoring Contract 和技术验证。
-- Product program settings、Source/Program evaluator、Export program evaluation 均未设计；当前 Canvas foundation 不满足最终持久语义。
+- 当前Workspace/Qt已实现Preview foreground-loss暂停和exact-origin teardown retry；全局输出lease如何适配QAudioSink/device owner、稳定位置如何覆盖BUFFERING/SEEKING等详细transport语义仍留给Monitoring Contract和技术验证。
+- ProgramSettings与完整Canvas已经持久化并进入统一Project history；Source/Program evaluator与Export program evaluation仍未完成，不能把Workspace层接线写成Program Semantic Evaluation完成。
 - 本文不改变 `OPEN-041`，也不授权新的第三方依赖、public API、Contract 或实现。
+- Preview/Export详细领域Contract、API Map、`PROJECT_CONTEXT`、全量自动门、最终代码态人工证据和最终战略审核均已关闭；`REVIEW-NPE-CUT-FINAL-001 = Accepted`，NPE-CUT可以进入用户授权提交状态。该状态回写不改变本文的Workspace长期owner或依赖决定；README按项目策略延期至产品阶段完成后集中同步，不属于NPE-CUT门禁。

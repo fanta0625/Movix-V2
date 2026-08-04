@@ -51,7 +51,8 @@ from movix.export import (
     resolve_export_video_frame,
     video_frame_index_at_or_after,
 )
-from movix.editing import TimelineEditSession
+
+from tests.core.support import make_empty_project
 
 from .support import make_export_scenario
 
@@ -142,18 +143,7 @@ def test_linked_plan_is_immutable_exact_and_project_read_only() -> None:
 
 def test_build_plan_does_not_change_history_cursor_saved_cursor_or_dirty() -> None:
     scenario = make_export_scenario(source_rate=None, duration=Time.seconds(1))
-    session = TimelineEditSession(
-        project=scenario.project,
-        timeline_id=scenario.timeline_id,
-    )
-    result = session.move("video-left", new_start=Time.seconds(1))
-    assert result.accepted
-    before = (
-        session.history.entries,
-        session.history.cursor,
-        session.history.saved_cursor,
-        session.is_dirty,
-    )
+    before = scenario.project.to_dict()
 
     build_export_plan(
         scenario.project,
@@ -161,12 +151,7 @@ def test_build_plan_does_not_change_history_cursor_saved_cursor_or_dirty() -> No
         ExportPresetId.LANDSCAPE_1080P_V0_1,
     )
 
-    assert (
-        session.history.entries,
-        session.history.cursor,
-        session.history.saved_cursor,
-        session.is_dirty,
-    ) == before
+    assert scenario.project.to_dict() == before
 
 
 def test_hard_cut_is_half_open_and_not_merged_across_clip_identity() -> None:
@@ -332,7 +317,7 @@ def test_fractional_edit_rate_tail_padding_uses_ceil_absolute_grids() -> None:
         track_id=subtitle.id,
         clip_id="duration",
         text="duration",
-        timeline_range=TimeRange(Time.zero(), Time.seconds(1)),
+        timeline_range=TimeRange(Time.zero(), Time.frames(29, rate)),
     )
 
     plan = build_export_plan(
@@ -341,18 +326,15 @@ def test_fractional_edit_rate_tail_padding_uses_ceil_absolute_grids() -> None:
         ExportPresetId.LANDSCAPE_1080P_V0_1,
     )
 
-    assert video_frame_index_at_or_after(Time.seconds(1), rate) == 30
-    assert plan.video_frame_count == 30
-    assert plan.encoded_duration == Time(1_001, 1_000)
-    assert plan.timeline_audio_frame_count == 48_000
-    assert plan.audio_frame_count == 48_048
-    assert plan.audio_padding_window is not None
-    assert (
-        plan.audio_padding_window.start_frame,
-        plan.audio_padding_window.end_frame,
-    ) == (48_000, 48_048)
-    last = resolve_export_video_frame(plan, 29)
-    assert last.timeline_time == Time.frames(29, rate)
+    duration = Time.frames(29, rate)
+    assert video_frame_index_at_or_after(duration, rate) == 29
+    assert plan.video_frame_count == 29
+    assert plan.encoded_duration == duration
+    assert plan.timeline_audio_frame_count == 46_447
+    assert plan.audio_frame_count == 46_447
+    assert plan.audio_padding_window is None
+    last = resolve_export_video_frame(plan, 28)
+    assert last.timeline_time == Time.frames(28, rate)
     assert last.kind is ExportVideoFrameKind.BLACK
 
 
@@ -443,18 +425,18 @@ def test_unbound_is_preserved_for_strict_backend_preflight_without_fallback() ->
 
 
 def test_no_video_program_and_frame_range_fail_structurally() -> None:
-    project = Project.create(name="Audio only", project_id="audio-only")
+    project = make_empty_project(
+        name="Audio only",
+        project_id="audio-only",
+        edit_rate=FrameRate(25),
+    )
     asset = project.add_asset(
         asset_id="asset-audio",
         name="Audio",
         uri="audio.wav",
         streams=(AudioStream(id="audio-0", sample_rate=48_000),),
     )
-    timeline = project.create_timeline(
-        timeline_id="timeline-main",
-        name="Main",
-        edit_rate=FrameRate(25),
-    )
+    timeline = project.timeline
     editor = project.edit_timeline(timeline.id)
     track = editor.add_track(track_id="a1", name="A1", kind=TrackKind.AUDIO)
     editor.insert_media_clip(

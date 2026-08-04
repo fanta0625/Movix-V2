@@ -18,7 +18,7 @@ from movix.core import (
     VideoStream,
     resolve_video_at,
 )
-from tests.core.support import make_scenario
+from tests.core.support import make_empty_project, make_scenario
 
 
 def _insert_video(
@@ -247,7 +247,11 @@ def test_nearest_frame_can_sample_outside_source_range_edges() -> None:
 
 
 def test_nearest_frame_stays_inside_known_stream_duration() -> None:
-    project = Project.create(name="edge", project_id="project-edge")
+    project = make_empty_project(
+        name="edge",
+        project_id="project-edge",
+        edit_rate=FrameRate(1000),
+    )
     asset = project.add_asset(
         asset_id="asset-edge",
         name="edge",
@@ -260,9 +264,7 @@ def test_nearest_frame_stays_inside_known_stream_duration() -> None:
             ),
         ),
     )
-    timeline = project.create_timeline(
-        timeline_id="timeline-edge", name="edge", edit_rate=FrameRate(1000)
-    )
+    timeline = project.timeline
     editor = project.edit_timeline(timeline.id)
     track = editor.add_track(track_id="v1", name="V1", kind=TrackKind.VIDEO)
     editor.insert_media_clip(

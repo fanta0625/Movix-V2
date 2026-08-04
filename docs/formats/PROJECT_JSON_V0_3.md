@@ -4,14 +4,14 @@
 
 - 契约版本：`movix.project_json.v0.3`。
 - schema：`movix.project.v0.3`。
-- 状态：**Accepted；`REVIEW-PJM-D1-001`至`REVIEW-PJM-D1-004`结论均为Changes Required，完成Product真实来源同步后由`REVIEW-PJM-D1-005`接受。该接受不表示代码、schema或产品能力已经实现。**
-- 实施状态：**`AUTH-PJM-I1-001`已由`REVIEW-PJM-I1-002`接受；`AUTH-NPS-I1-001`已实现private v0.3 prepared-publication storage foundation。`REVIEW-NPS-I1-001`因post-replace误报`NOT_PUBLISHED`及precheck/replace竞态裁决Changes Required，两项阻塞返修已由`REVIEW-NPS-I1-002`接受。** 当前新增storage仍产品不可达且未替换公共storage；未修改当前公共Core、v0.2 reader/writer、DocumentSession、Workspace、Qt、公共API或Package API Map。
+- 状态：**Accepted；`REVIEW-PJM-D1-001`至`REVIEW-PJM-D1-004`结论均为Changes Required，完成Product真实来源同步后由`REVIEW-PJM-D1-005`接受。**
+- 实施状态：**当前累计NPE-CUT工作树已经把本Contract切入公共Core、storage、ProjectSession与产品调用链；changeset仍处于集成未完成、不可提交状态。** `PROJECT_JSON_SCHEMA`和当前writer均为`movix.project.v0.3`；公共`Project.to_dict/from_dict/save_json/load_json`读写单数Sequence、完整ProgramSettings和无rate Timeline。v0.1/v0.2仅是`PROJECT_JSON_LEGACY_SCHEMAS`中的显式迁移输入，直接交给目标reader会要求调用`migrate_legacy_project()`；当前没有v0.2产品writer、schema selector、fallback、compatibility adapter或双snapshot owner。PJM-I1/NPS-I1的private状态和审核号仍在§17按当时现场保留为历史证据。
 - 格式与迁移owner：`movix.core`拥有目标Project装配、Project JSON语义、合法性和legacy到目标Project的纯领域迁移；`movix.app`后继ProjectSession/storage只协调path、source kind、原子publication、baseline和Save/Save As，不重定义字段或迁移结果。
 - 上位决定：[Sequence / Program Architecture](../architecture/MOVIX_V2_SEQUENCE_PROGRAM_ARCHITECTURE.md)、[Sequence / Program Model](../core/SEQUENCE_PROGRAM_MODEL_V0_1.md)、[ADR-0004](../adr/0004-sequence-aggregate-and-shared-program-evaluation-ownership.md)、[Workspace Composition Architecture](../architecture/MOVIX_V2_WORKSPACE_COMPOSITION_ARCHITECTURE.md)与[ADR-0003](../adr/0003-workspace-per-tab-session-and-composition-ownership.md)。
 - 历史格式：[Project JSON v0.2](PROJECT_JSON_V0_2.md)与[Project JSON v0.1](PROJECT_JSON_V0_1.md)继续拥有各自既有字段和历史reader语义；本文不追溯改写它们。
 - 后继战略裁决：`DEC-PJM-TARGET-001`固定“目标v0.3与新产品需求优先”。冲突的旧Contract、private foundation、旧公共API形状和旧测试断言允许修改或放弃，不建设兼容层；任何实施批仍必须保持仓库可运行，不能提交新旧模型各完成一半的产品状态。
 
-本文冻结第一代目标Core Project、v0.3规范表示、v0.1/v0.2输入分类、显式单向迁移、完整Project snapshot/baseline和typed错误边界。Contract被接受也不表示代码已经实现或公开；`PJM-I1`完成仍只产生private foundation，只有最终atomic cutover同批完成公共替换、调用方迁移、旧路线删除和测试后，当前writer与API事实才可更新。
+本文冻结第一代目标Core Project、v0.3规范表示、v0.1/v0.2输入分类、显式单向迁移、完整Project snapshot/baseline和typed错误边界。上述模型、schema、writer、migration和snapshot已经公开并由产品调用链使用；API Map、PROJECT_CONTEXT、DOCUMENTATION_INDEX及相关详细Contract已经按当前代码事实同步。代码`__all__`仍是公共面的oracle，最终阶段裁决仍由人工证据确认和战略审核完成。
 
 ## 2. 产品锚点、目标与非目标
 
@@ -157,26 +157,26 @@ v0.3 `timeline`继承v0.2 Timeline的`id`、`name`、`metadata`、`tracks`和`av
 - reader不得把未知顶层、Sequence、settings、Canvas或Timeline字段塞入metadata后继续。
 - 未知schema安全拒绝；不得按“最接近的版本”解析。
 
-## 5. 最终目标 Core API
+## 5. 当前 Core API
 
-本节冻结atomic cutover后的公共形状；PJM-I1必须先在private owner module按相同语义实现，不得自行更名、增加optional兼容入口或保留旧Project形状。当前公共API在cutover前仍完全是v0.2事实。
+本节冻结并描述当前公共形状；累计NPE-CUT已经按相同语义完成atomic cutover，没有optional兼容入口或旧Project公共形状。
 
-### 5.1 Owner module与最终公开名称
+### 5.1 Owner module与当前公开名称
 
-| 能力 | PJM-I1 owner module | atomic cutover后的公共入口 |
+| 能力 | owner module | 当前公共入口 |
 | --- | --- | --- |
-| 目标`Project`聚合 | `movix.core._target_project._TargetProject` | `movix.core.Project` |
-| 无独立rate的目标Timeline与唯一编辑器 | `movix.core._target_timeline`中的`_TargetTimeline`、`_TargetTimelineEditor` | `movix.core.Timeline`、`movix.core.TimelineEditor` |
+| 目标`Project`聚合 | `movix.core._target_project.Project` | `movix.core.Project` |
+| 无独立rate的目标Timeline与唯一编辑器 | `movix.core._target_timeline`中的`Timeline`、`TimelineEditor` | `movix.core.Timeline`、`movix.core.TimelineEditor` |
 | `ProgramCanvas`、`ProgramSettings`、`Sequence` | `movix.core._sequence_program` | `movix.core`同名导出 |
 | v0.3 reader/writer、格式错误与schema常量 | `movix.core._project_json_v03` | `movix.core`对应名称及`Project`方法 |
 | legacy migration intent/result/error | `movix.core._project_migration` | `movix.core`同名导出及`migrate_legacy_project` |
 | 唯一规范semantic snapshot | `movix.core._project_semantic_snapshot` | `movix.core.ProjectSemanticSnapshot`与`create_project_semantic_snapshot` |
 
-PJM-I1期间以上目标名称只能从owner module被定向private测试导入，不进入任何package `__init__.py`、`__all__`、API Map、Compiler、app、Qt、example或产品composition。最终公共数量只在atomic cutover按实际`__all__`登记，本Contract不虚报数量。
+以上名称已经进入`movix.core.__init__`/`__all__`，Compiler、app、Qt、example与产品composition使用同一公共目标类型。准确公共数量只按实际`__all__`登记，且Package API Map已经完成当前校准；本Contract不替代API Map的导航职责。
 
 ### 5.2 持久字段与公共观察属性
 
-最终`Project`只拥有以下持久字段和只读观察：
+当前`Project`只拥有以下持久字段和只读观察：
 
 ```python
 class Project:
@@ -196,7 +196,7 @@ class Project:
 
 `metadata`及集合观察继续返回无可写owner alias的值/快照。最终目标没有`sequences`、`timelines`、`main_timeline_id`、current selector、optional Sequence或额外graph容器。Project不得为查找、迁移、编辑或序列化保留第二个Timeline容器。
 
-最终`Timeline`准确value shape和constructor固定为：
+当前`Timeline`准确value shape和constructor固定为：
 
 ```python
 @dataclass(frozen=True, slots=True, init=False)
@@ -225,7 +225,7 @@ class Timeline:
 
 ### 5.3 原子 create 与exact取得
 
-最终创建签名固定为：
+当前创建签名固定为：
 
 ```python
 @classmethod
@@ -246,9 +246,9 @@ def create(
 - 三个可选ID为`None`时各生成一次opaque ID并在candidate验证前固化；它们互不派生。
 - name和完整ProgramSettings均显式；Core不从媒体、main、数组、窗口或preset补值。
 - create一次建立空Assets集合、唯一Sequence及其唯一空Timeline graph；只有完整合法Project可以返回。
-- `Project(...)`直接constructor不是最终公共构造Contract；PJM-I1和cutover调用方必须使用create、v0.3 reader或显式legacy migration。
+- `Project(...)`直接constructor不是公共构造Contract；当前调用方使用create、v0.3 reader或显式legacy migration。
 
-最终Project领域方法面固定为：
+当前Project领域方法面固定为：
 
 ```python
 def add_asset(
@@ -268,11 +268,11 @@ def edit_timeline(self, timeline_id: EntityId) -> TimelineEditor: ...
 def validate(self) -> None: ...
 ```
 
-`get_sequence()`和`get_timeline()`只在ID分别等于唯一Sequence/graph identity时成功，否则返回既有typed Core not-found错误。`edit_timeline()`同样先要求ID命中唯一graph，再返回§5.4的唯一编辑器。最终Project只保留上列Asset、exact lookup、edit和validate方法，以及§5.5的四个JSON方法；没有无参数current/main取得、index取得、fallback或rebind。`create_timeline()`、`remove_timeline()`、`set_main_timeline()`、plural `timelines`和`main_timeline_id`全部删除。
+`get_sequence()`和`get_timeline()`只在ID分别等于唯一Sequence/graph identity时成功，否则返回既有typed Core not-found错误。`edit_timeline()`同样先要求ID命中唯一graph，再返回§5.4的唯一编辑器。当前Project只保留上列Asset、exact lookup、edit和validate方法，以及§5.5的四个JSON方法；没有无参数current/main取得、index取得、fallback或rebind。`create_timeline()`、`remove_timeline()`、`set_main_timeline()`、plural `timelines`和`main_timeline_id`已经删除。
 
 ### 5.4 TimelineEditor唯一rate消费与取得
 
-最终公共构造边界固定为：
+当前公共构造边界固定为：
 
 ```python
 class TimelineEditor:
@@ -286,9 +286,9 @@ class TimelineEditor:
 - 产品及领域调用方的规范取得方式只有`project.edit_timeline(exact_timeline_id)`；没有第二factory、无参数current editor或直接从Timeline创建编辑器。
 - editor只保存所属Project引用和exact timeline identity，不缓存Timeline或rate。每次需要frame alignment、视频stream conform、TextClip边界或其他edit-rate校验时，都从exact当前`project.sequence.program_settings.edit_rate`取得输入。
 - mutation构造replacement Timeline时使用§5.2无rate constructor；不把rate写回Timeline，不接受调用方提供的派生rate，也不通过`Timeline.edit_rate`观察。
-- `_TargetProject.edit_timeline()`在PJM-I1 private阶段准确返回`movix.core._target_timeline._TargetTimelineEditor`；其`timeline`返回`_TargetTimeline`。atomic cutover后`Project.edit_timeline()`返回最终公共`movix.core.TimelineEditor`，其`timeline`返回最终公共`movix.core.Timeline`。
+- 当前`Project.edit_timeline()`返回公共`movix.core.TimelineEditor`，其`timeline`返回公共`movix.core.Timeline`；PJM-I1时期的`_Target*`名称只属于历史private实现证据。
 
-当前公开`Timeline`与`TimelineEditor`在PJM-I1期间保持现有constructor、字段、行为和公共identity不变；private目标Project只能使用`_TargetTimeline`与`_TargetTimelineEditor`，不能混入当前公开类型。atomic cutover必须同批以最终形状替换两者及其所有调用方，删除独立/派生rate字段、旧兼容constructor和旧编辑器；不保留双Timeline或双TimelineEditor产品路线。
+当前公开`Timeline`与`TimelineEditor`已经按目标形状替换并由所有调用方共享同一identity；独立/派生rate字段、旧兼容constructor和旧编辑器已删除，没有双Timeline或双TimelineEditor产品路线。
 
 ### 5.5 JSON方法准确签名
 
@@ -320,7 +320,7 @@ def load_json(
 - `to_dict()`与`save_json()`无schema或legacy选项，只输出v0.3；不存在downgrade、双writer或按Project来源选择writer。
 - `load_json()`只负责读取bytes、parse和领域装配，不拥有path/source kind、Save As或publication。
 
-### 5.6 最终schema常量
+### 5.6 当前schema常量
 
 atomic cutover后的准确值固定为：
 
@@ -337,11 +337,11 @@ PROJECT_JSON_SUPPORTED_SCHEMAS = (
 )
 ```
 
-PJM-I1不得修改当前公共常量；private v0.3 owner使用前缀`_TARGET_`的owner-internal常量或直接受测值，避免调用方误把private foundation当当前writer。atomic cutover同批一次替换公共常量和导入identity，不保留`V02_SCHEMA`产品选择器。
+公共常量和导入identity已经在atomic cutover一次替换为上述值；`V02_SCHEMA`不构成产品选择器，v0.1/v0.2只出现在legacy schema集合与迁移边界。
 
 ### 5.7 Legacy migration准确类型与调用
 
-最终public候选形状固定如下；PJM-I1以同形private实现验证：
+当前public形状固定如下；PJM-I1曾以同形private实现验证：
 
 ```python
 class ProjectMigrationMode(str, Enum):
@@ -510,7 +510,7 @@ exact timeline identity
 4. clean legacy普通Save可以诚实返回“无更改”且不执行I/O；任何需要publication的Save必须返回typed `save_as_required`并引导显式Save As。
 5. Save As必须选择规范`.movix`目标、独立确认覆盖，并只写v0.3；成功后新路径成为canonical目标，旧源文件保持byte-for-byte不变。
 6. Save As取消、失败、receipt不匹配或stale时，原path/source kind/baseline/dirty/history、legacy源文件和既有target按各owner的原子publication契约保持。
-7. 本文只冻结后继lifecycle必须满足的行为，不实现或重命名当前`DocumentSession`、storage port或Workspace registry。
+7. 本文只冻结lifecycle必须满足的行为；当前`ProjectSession`、storage port与Workspace registry的准确状态由其owner Contract和代码拥有，旧`DocumentSession`已在NPE-CUT删除。
 
 ## 12. 完整 Project snapshot / baseline
 
@@ -553,7 +553,7 @@ history不是持久内容；Undo/Redo改变Project后重算完整snapshot。Save
 
 ### 12.3 唯一算法、准确类型与交接
 
-PJM-I1必须在`movix.core._project_semantic_snapshot`建立唯一规范算法，准确private形状与最终公共形状均为：
+当前`movix.core._project_semantic_snapshot`提供唯一规范算法，准确公共形状为：
 
 ```python
 @dataclass(frozen=True, slots=True)
@@ -569,10 +569,10 @@ def create_project_semantic_snapshot(
 
 - `schema`固定为`movix.project.v0.3`，`sha256`是`normalized_bytes`的64字符小写十六进制SHA-256；构造结果不可变且不保留Project或可写document引用。
 - 等价判断由调用方比较`schema`、`sha256`和完整`normalized_bytes`，不得只比较hash，也不另外维护结构化baseline算法。
-- PJM-I1只验证纯Core Project的规范document、snapshot与v0.3 round trip；它不拥有path、source kind、Save As、publication receipt、真实Open/Save I/O或失败原子性。
-- PS-I1必须让当前editing私有`ProjectSemanticSnapshot`改为消费本算法，或删除editing自有类型并直接使用Core类型；不得保留第二套序列化/比较算法。
-- 当前`movix.app.ProjectSnapshot`仍基于v0.2 `Project.to_dict()`，cutover前只服务当前公开产品；atomic cutover必须删除该旧算法与`create_project_snapshot`，让app/session baseline直接消费Core `ProjectSemanticSnapshot`。
-- 最终产品只能有这一套规范semantic document/snapshot算法；editing或app可以持有snapshot值，但不能再次定义字段覆盖、规范化或等价规则。
+- Core只拥有纯Project的规范document、snapshot与v0.3 round trip；path、source kind、Save As、publication receipt、真实Open/Save I/O或失败原子性由app/Workspace/storage协调。
+- editing与ProjectSession直接使用Core `ProjectSemanticSnapshot`，没有editing自有序列化/比较算法。
+- app旧`ProjectSnapshot/create_project_snapshot`已经删除；session baseline直接消费Core `ProjectSemanticSnapshot`。
+- 当前产品只有这一套规范semantic document/snapshot算法；editing或app可以持有snapshot值，但不能再次定义字段覆盖、规范化或等价规则。
 
 ## 13. Typed格式与迁移错误
 
@@ -621,7 +621,9 @@ legacy文档本身若不满足其历史schema，先返回带原始path/cause的�
 
 Program Monitor与Export真正共同解释节目属于后继Program Semantic Evaluation/consumer批次；本批只确保它们未来读取的持久输入完整且唯一，不能据此宣称监看或导出闭环已完成。
 
-## 15. 后继批次、前置关系与停止线
+## 15. 批次前置关系、历史停止线与当前cutover状态
+
+下图与§15.1记录private准备批当时的依赖和停止线；它们不是当前产品仍运行v0.2的声明。累计NPE-CUT已经完成图末端的公共/调用方切换、当前文档与API Map同步及全量自动测试；仍待本次现时事实重验证、最终代码态人工证据覆盖确认和战略审核，战略审核前不可提交。
 
 ```text
 AUTH-PJM-D1-001 design
@@ -640,18 +642,18 @@ NPE-P1 test-only explicit private caller preparation
 NPE-CUT atomic public/caller cutover + legacy removal
 ```
 
-### 15.1 PJM-I1允许范围
+### 15.1 PJM-I1允许范围（历史）
 
 - 只在§5.1冻结的private owner module实现目标Project、v0.3规范reader/writer、显式v0.1/v0.2迁移和唯一完整snapshot；
 - 只增加纯Core领域、格式、迁移、snapshot及round-trip定向测试；不增加app测试，不进入package `__init__.py`、`__all__`、API Map或当前产品入口；
-- 当前公开v0.2 `Project`、schema常量、writer、Compiler/app真实调用方继续作为唯一产品运行事实；private目标foundation不被任何schema、flag、factory、异常或fallback产品选择；
+- PJM-I1当时公开v0.2 `Project`、schema常量、writer、Compiler/app真实调用方继续作为唯一产品运行事实；private目标foundation不被任何schema、flag、factory、异常或fallback产品选择；
 - 保持NPE private，不建立真实ProjectSession/Workspace产品入口，不实现path/source kind/Save As/publication或真实Open/Save失败原子性。
 
 private目标foundation是为保持每批仓库可运行而隔离的最终模型实现，不是legacy `Project` compatibility adapter、fallback、双owner或第二条产品路线。PS-I1/NPE-P1获各自授权后，也只能通过显式测试装配消费它，不能注册产品factory或让真实调用方可达。
 
 ### 15.2 Atomic cutover与破坏性迁移政策
 
-最终cutover必须在同一实施批完成以下全部变化，否则整批不得提交：
+cutover必须在同一实施批完成以下全部变化，否则整批不得提交：
 
 1. 替换公共`movix.core.Project`、`Timeline`和`TimelineEditor`为§5最终形状，并公开`Sequence`、`ProgramSettings`、v0.3 migration/error及唯一snapshot名称；
 2. 同批把`PROJECT_JSON_SCHEMA`、`PROJECT_JSON_LEGACY_SCHEMAS`和`PROJECT_JSON_SUPPORTED_SCHEMAS`替换为§5.6准确值，reader按显式legacy migration读取，writer只输出v0.3；
@@ -660,22 +662,22 @@ private目标foundation是为保持每批仓库可运行而隔离的最终模型
 5. 只保留v0.1/v0.2作为显式reader/migration输入，不保留旧Project runtime owner、downgrade writer、派生rate字段、兼容constructor、双编辑器或公开compatibility adapter；
 6. 同批完成core/editing/app公共导入、各包`__all__`、API Map、breaking release说明和全量测试，使代码、测试和文档同时反映新事实。
 
-任一项未完成，整个cutover必须停止且不得提交。cutover前，产品不得按schema、feature flag、factory、调用方类型或异常结果选择新旧Project/TimelineEditor，也不得让一部分真实调用方写v0.3而另一部分继续修改v0.2。`DEC-PJM-TARGET-001`授权未来实施修改或删除冲突旧Contract、private foundation、公开API形状和测试，但不授权半迁移提交。
+当前代码已经完成1–5项的目标Model/schema/writer/Compiler/app/真实调用方切换与旧产品路线删除；第6项中属于当前NPE-CUT门禁的公共导入、API Map、详细Contract状态说明和全量测试也已经完成，完整`pytest`证据为1465 passed、0 skipped。README按项目策略延期且不属于本门禁。整个changeset仍待本次现时事实重验证、最终代码态人工证据覆盖确认和战略审核，因此继续不可提交。当前产品不按schema、feature flag、factory、调用方类型或异常结果选择新旧Project/TimelineEditor，也不存在一部分调用方写v0.3、另一部分修改v0.2的路线。
 
-### 15.3 必须停止的事项
+### 15.3 历史前置与持续停止线
 
-- PJM-D1未接受前不得开始PJM-I1。
+- PJM-D1未接受前不得开始PJM-I1（历史前置，已满足）。
 - 多Timeline没有无损目标表示时必须停在typed migration error，不得增加selector、隐藏graph或多Sequence。
-- PS-I1不得在PJM-I1前以private legacy candidate伪装完整Project。
-- NPE-CUT必须等待PJM-I1、PS-D1/PS-I1、NPE-P1及其独立审核全部完成；任一不足就整批停止。
-- PJM-I1不得顺手公开NPE、迁移DocumentSession/Router/Qt/example、实现真实产品Save/Open或删除legacy editing。
+- PS-I1不得在PJM-I1前以private legacy candidate伪装完整Project（历史前置，已满足）。
+- NPE-CUT的PJM-I1、PS-D1/PS-I1、NPE-P1前置已经满足；最终文档、API Map和全量自动测试已经完成。当前仍须通过本次现时事实重验证、最终代码态人工证据覆盖确认和战略审核；任一剩余门不足，整批仍须停止且不得提交。
+- PJM-I1当时不得顺手公开NPE、迁移调用方或删除legacy editing；这些后继变化只由当前累计NPE-CUT统一完成。
 - Program Semantic Evaluation、consumer preflight、Monitoring、Export vNext及产品接线仍需各自Contract/授权。
 
 本设计没有引入新的第三方依赖，也不需要新增ADR：目标聚合、owner与单向替换边界已由ADR-0004/0003决定；若后继要求多Sequence、共享graph或改变Workspace/ProjectSession owner，才触发新的Architecture/ADR审核。
 
-## 16. PJM-I1验收矩阵
+## 16. PJM-I1验收矩阵（历史private批次）
 
-后继实现至少证明：
+PJM-I1当时至少证明：
 
 1. 新目标Project与v0.3 round trip保留Project/Sequence/ProgramSettings/graph exact identity和全部内容。
 2. v0.3零/多Sequence、零/多graph、引用冲突、缺Canvas/settings、hybrid v0.2字段typed拒绝且无半状态。
@@ -688,23 +690,25 @@ private目标foundation是为保持每批仓库可运行而隔离的最终模型
 9. 完整snapshot任一Project/Sequence/settings/graph持久变化都改变；纯领域测试证明非持久输入不进入算法，但不为path/UI/task建立app fixture。
 10. hash碰撞模拟仍以normalized bytes区分；pretty writer与snapshot来自同一语义document。
 11. 输入mapping、legacy Project替身与source bytes在成功/失败迁移后不变；不以真实Open/Save、path或publication测试冒充PJM-I1验收。
-12. 当前公开v0.1/v0.2产品测试继续证明旧运行事实未在PJM-I1中改变；private迁移测试独立证明目标行为，冲突的M1额外graph目标断言改写或删除。
-13. `movix.core`不引入editing/app/ui/export/Qt/PyAV反向依赖；PJM-I1公共API、API Map和产品调用方保持不变。
+12. 当时公开v0.1/v0.2产品测试继续证明旧运行事实未在PJM-I1中改变；private迁移测试独立证明目标行为，冲突的M1额外graph目标断言改写或删除。
+13. `movix.core`不引入editing/app/ui/export/Qt/PyAV反向依赖；PJM-I1当时保持公共API、API Map和产品调用方不变。
 
-## 17. 当前实现事实与本设计差距
+## 17. 当前实现事实、历史证据与剩余差距
 
-截至本设计现场核对：
+当前累计NPE-CUT代码、公共导入面与契约测试证明：
 
-- 当前`PROJECT_JSON_SCHEMA`与writer仍为`movix.project.v0.2`，reader只接受v0.1/v0.2。
-- 当前公开Core `Project`仍拥有plural `timelines`、`main_timeline_id`、旧create/constructor及Timeline增删/main mutation，没有目标单数Sequence/ProgramSettings装配；当前`Timeline.edit_rate`仍是独立字段。
-- M1 `SequenceProgramModel.timeline_graph_ids`和`tests/core/test_sequence_program_foundation.py`原先允许唯一Sequence之外存在额外graph；PJM-I1已将其收紧为exactly one graph并删除过期断言，没有建立兼容行为。
-- editing的private Project history/session现已直接消费Core唯一v0.3 `ProjectSemanticSnapshot`；当前公开`movix.app.ProjectSnapshot`仍维护v0.2产品路径并必须在atomic cutover删除。NPS-I1 private storage也直接消费Core snapshot，没有建立第三套算法。
-- PJM-I1与NPS-I1完成实施后，private目标Core/storage foundation仍无产品可达路径；在atomic cutover前当前公开v0.2 Project/writer/Compiler/app storage调用链仍是唯一运行事实。
-- 当前公共API仍为`movix.core` 40项、`movix.editing` 21项、`movix.app` 105项且各自唯一。
-- 当前真实Save/Open、DocumentSession、Router、Qt、example和产品composition均未切到目标模型。
+- `PROJECT_JSON_SCHEMA == "movix.project.v0.3"`，公共writer只输出v0.3；目标reader直接接受v0.3并对v0.1/v0.2明确要求`migrate_legacy_project()`。
+- 公共Core `Project`只有单数`sequence`/`timeline`装配；`Sequence`持有完整ProgramSettings，`Timeline`没有`edit_rate`字段、property、constructor参数或缓存。
+- `SequenceProgramModel`与Project合法性都要求exactly one graph，旧额外graph断言已经退出，没有兼容行为。
+- editing、ProjectSession和storage直接消费Core唯一v0.3 `ProjectSemanticSnapshot`；app旧`ProjectSnapshot`算法已删除，没有第二或第三套baseline算法。
+- Compiler、真实Save/Open、Workspace/ProjectSession、Router、Qt、example和产品composition均已切到目标模型；旧`DocumentSession`和v0.2产品writer调用链已删除。
+- `movix.editing.__all__`当前为准确且唯一的18项；`movix.core`和`movix.app`当前数量分别为54和132，并且已经按各自代码`__all__`登记到Package API Map。本Contract不复制旧40/105现场清单，代码`__all__`仍是oracle。
+- API Map、PROJECT_CONTEXT、DOCUMENTATION_INDEX与Sequence/History/JSON/Workspace/Preview/Export详细Contract已经同步；完整`pytest`为1465 passed、0 skipped，compileall、diff check、链接、owner、legacy、fallback、双writer、双Router和依赖扫描均已通过。当前只剩本次现时事实重验证、最终代码态人工证据覆盖确认和战略审核，因此累计NPE-CUT仍不可提交；这不是schema、writer或owner的双路线。README按项目策略延期至产品阶段完成或用户另行明确授权后集中同步，不属于本次NPE-CUT门禁。
+
+以下两段保留PJM-I1与NPS-I1在2026年7月的private实施现场，不追溯改写当时范围、数量或产品可达性：
 
 `AUTH-PJM-I1-001`实施证据：private owner module已实现`_TargetProject`、`_TargetTimeline`、`_TargetTimelineEditor`、v0.3 closed reader/writer、显式legacy migration、typed错误与Core唯一目标semantic snapshot。`REVIEW-PJM-I1-001`指出writer在完整校验前打开路径会截断已有文件；返修已改为先取得完整pretty bytes再打开写入，并以领域校验失败时旧文件byte-for-byte不变覆盖。返修后聚焦PJM-I1测试87 passed，`tests/core` 382 passed，`tests/editing` 191 passed，`tests/compiler` 11 passed。返修前全量测试只命中HEAD已有`tests/app/test_command_router.py::test_d2b2d3_documentation_status_is_consistent_and_public`文档一致性失败；该基线结论未因本次返修扩大。Windows Store Python在部分pytest进程退出后另打印无关的临时目录cleanup权限traceback，但成功命令退出码仍为0。
 
 `AUTH-NPS-I1-001`实施证据：`movix.app.project_storage`新增未导出的target Project/Core snapshot prepare request、single-use plan、三态publication outcome、prepared port与标准库真实I/O实现；prepare在任何可靠target cutover前完成exact snapshot匹配、v0.3 pretty serialization、sibling temp exclusive create、write/flush/fsync/close与完整v0.3验证。`REVIEW-NPS-I1-001 = Changes Required`指出初版把atomic helper已replace后报错错误归为`NOT_PUBLISHED`，且prepublication snapshot与普通replace之间无法发现竞争者覆盖。返修后，atomic调用开始后的异常必须以fresh target identity、exact pretty bytes、prepared temp object及displaced object共同审计：证明确切发布才`PUBLISHED`，证明target和temp均未变才`NOT_PUBLISHED`，其余均`OUTCOME_UNKNOWN`且禁止discard/retry。replace-existing在Windows使用带backup的atomic replace、Linux使用atomic exchange保留被替换对象，从而检测postcheck race；identity seam解析symlink/junction最终目标并查询实际目录大小写规则，不再使用`normcase`或leaf `lstat`，无法证明能力时typed拒绝。fake同步覆盖确定性竞态。它不经过旧`ProjectSnapshot`/v0.2 writer，未进入bootstrap、composition、ProjectSession、Router、Qt或example；上述返修已由`REVIEW-NPS-I1-002`接受，Linux exchange目标平台实测仍是非阻塞残余风险。
 
-因此本文现在同时是Accepted Contract与private实现真实来源；PJM-I1已由`REVIEW-PJM-I1-002`接受，NPS-I1已由`REVIEW-NPS-I1-002`接受。不能把这些private实现登记到API Map或表述为当前产品能力。当前公共schema/writer仍为v0.2，公开Project/Timeline/TimelineEditor、Compiler、editing/app、DocumentSession、Router、Qt和example均未切换。
+因此，PJM-I1与NPS-I1段落只是private准备批的历史真实来源；当前公共产品事实应以上述NPE-CUT状态为准。当前v0.3/schema/writer/model/history切换及后继API Map、PROJECT_CONTEXT和全量回归均已完成，但不等于最终Accepted；最终代码态人工证据覆盖确认和战略审核仍未完成。

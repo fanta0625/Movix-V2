@@ -34,7 +34,15 @@ def test_qt_preview_boundary_does_not_resolve_or_map_source_time() -> None:
 
     assert "resolve_video_at" not in source
     assert "source_range" not in source
-    assert ".visible" not in source
+    visible_reads = {
+        line.strip()
+        for line in source.splitlines()
+        if ".visible" in line
+    }
+    assert visible_reads == {
+        "action.setVisible(state.visible)",
+        "presentations.append((state.enabled, state.visible, reason))",
+    }
     assert "get_asset(" not in source
     assert "TimelineEditor" not in source
     assert "TimelineEditSession" not in source
@@ -85,20 +93,33 @@ def test_reference_panel_displays_states_and_emits_exact_seek_time() -> None:
 
     panel = ReferencePreviewPanel()
     timeline = coordinator.project.get_timeline(coordinator.timeline_id)
-    panel.configure_timeline(edit_rate=timeline.edit_rate, duration=timeline.duration)
+    panel.configure_timeline(
+        edit_rate=coordinator.edit_rate, duration=timeline.duration
+    )
     panel.set_preview_state(coordinator.state)
     emitted = []
     panel.seek_requested.connect(emitted.append)
 
+    panel.playhead_slider.sliderPressed.emit()
+    panel.playhead_slider.setValue(7)
     panel.playhead_slider.sliderMoved.emit(7)
 
     assert "LOADING" in panel.preview_text
     assert "clip=clip-video" in panel.diagnostics_text
     assert "source_time=" in panel.diagnostics_text
     assert "sample_time=" in panel.diagnostics_text
-    assert emitted == [Time.frames(7, timeline.edit_rate)]
+    assert emitted == []
+    assert panel.playhead_slider.value() == 7
 
-    one_frame = coordinator.seek(Time.frames(1, timeline.edit_rate))
+    panel.set_preview_state(coordinator.state)
+    assert panel.playhead_slider.value() == 7
+
+    panel.playhead_slider.setValue(9)
+    panel.playhead_slider.sliderMoved.emit(9)
+    panel.playhead_slider.sliderReleased.emit()
+    assert emitted == [Time.frames(9, coordinator.edit_rate)]
+
+    one_frame = coordinator.seek(Time.frames(1, coordinator.edit_rate))
     panel.set_preview_state(one_frame)
     assert panel.playhead_text == "00:00.040 / 00:02.000"
     assert "1/25s" not in panel.playhead_text
@@ -117,7 +138,9 @@ def test_reference_panel_keeps_play_enabled_at_end_for_restart() -> None:
 
     panel = ReferencePreviewPanel()
     timeline = coordinator.project.get_timeline(coordinator.timeline_id)
-    panel.configure_timeline(edit_rate=timeline.edit_rate, duration=timeline.duration)
+    panel.configure_timeline(
+        edit_rate=coordinator.edit_rate, duration=timeline.duration
+    )
     panel.set_preview_state(coordinator.seek(timeline.duration))
 
     assert panel.play_enabled
@@ -151,7 +174,7 @@ def test_reference_panel_distinguishes_gap_outside_and_error() -> None:
 
     panel = ReferencePreviewPanel()
     panel.configure_timeline(
-        edit_rate=scenario.timeline.edit_rate,
+        edit_rate=scenario.project.sequence.program_settings.edit_rate,
         duration=scenario.editor.timeline.duration,
     )
 

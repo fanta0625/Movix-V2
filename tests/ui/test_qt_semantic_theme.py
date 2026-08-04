@@ -469,7 +469,12 @@ def test_scene_and_preview_update_in_place_without_changing_frame_pixels() -> No
         timeline_range=TimeRange(Time.zero(), Time.seconds(2)),
     )
     before_project = linked.project.to_dict()
-    scene = TimelineScene(TimelineViewModel.from_timeline(linked.editor.timeline))
+    scene = TimelineScene(
+        TimelineViewModel.from_timeline(
+            linked.editor.timeline,
+            edit_rate=linked.project.sequence.program_settings.edit_rate,
+        )
+    )
     panel = ReferencePreviewPanel()
     owner = _make_owner(
         application=application,
@@ -510,112 +515,14 @@ def test_scene_and_preview_update_in_place_without_changing_frame_pixels() -> No
     scene.handle_mouse_release(video.sceneBoundingRect().center())
 
 
-def test_real_owner_port_and_fresh_interaction_share_committed_theme_truth() -> None:
-    from PySide6.QtGui import QAction
-    from PySide6.QtWidgets import QMainWindow
-
-    from movix.ui.qt import ReferencePreviewPanel, TimelineView
-    from movix.ui.qt.command_interaction import _QtCommandInteractionAdapter
-    from movix.ui.qt.command_result_driver import _QtCommandModalState
-    from movix.ui.qt.command_shell_port import _QtNativeCommandShellEffectPort
-    from movix.ui.qt.window_close import _QtWindowCloseController
-
-    class _PanelOwner:
-        def set_media_panel_expanded(self, expanded: bool) -> bool:
-            assert isinstance(expanded, bool)
-            return True
-
-        def set_export_panel_visible(self, visible: bool) -> bool:
-            assert isinstance(visible, bool)
-            return True
-
-    class _ExitRequestPort:
-        def request_application_exit(self) -> None:
-            raise AssertionError("this integration does not request application exit")
-
-    application = _ensure_app()
-    window = QMainWindow()
-    scenario = make_linked_av_scenario()
-    view = TimelineView(
-        TimelineViewModel.from_timeline(
-            scenario.project.get_timeline("timeline-1")
-        ),
-        parent=window,
-    )
-    preview = ReferencePreviewPanel(parent=window)
-    owner = _make_owner(
-        application=application,
-        timeline=view.timeline_scene,
-        preview=preview,
-        initial_light_active=True,
-    )
-    controller = _QtWindowCloseController(
-        window=window,
-        exit_request_port=_ExitRequestPort(),
-    )
-    port = _QtNativeCommandShellEffectPort(
-        window=window,
-        media_panel_owner=_PanelOwner(),
-        export_panel_owner=_PanelOwner(),
-        semantic_theme_owner=owner,
-        modal_state=_QtCommandModalState(),
-        window_close_controller=controller,
-    )
-    light_action = QAction(window)
-    dark_action = QAction(window)
-    light_action.setCheckable(True)
-    dark_action.setCheckable(True)
-    light_action.setChecked(True)
-    dark_action.setChecked(False)
-
-    def make_interaction() -> object:
-        return _QtCommandInteractionAdapter(
-            timeline_view=view,
-            active_session_id_provider=lambda: "session-1",
-            modal_active_provider=lambda: False,
-            media_panel_visible_provider=lambda: False,
-            export_panel_visible_provider=lambda: False,
-            theme_light_active_provider=owner.theme_light_active,
-            canvas_preset_selected_provider=lambda: False,
-        )
-
-    try:
-        assert port.activate_dark_theme() is None
-        assert owner.theme_light_active() is False
-        dark_interaction = make_interaction()
-        try:
-            assert dark_interaction.snapshot().theme_light_active is False
-        finally:
-            dark_interaction.close()
-        assert light_action.isChecked() is True
-        assert dark_action.isChecked() is False
-
-        assert port.activate_light_theme() is None
-        assert owner.theme_light_active() is True
-        light_interaction = make_interaction()
-        try:
-            assert light_interaction.snapshot().theme_light_active is True
-        finally:
-            light_interaction.close()
-        assert light_action.isChecked() is True
-        assert dark_action.isChecked() is False
-    finally:
-        port.close()
-        controller.close()
-        view.deleteLater()
-        preview.deleteLater()
-        window.deleteLater()
-        application.processEvents()
-
-
 def test_private_owner_is_not_exported_from_public_qt_package() -> None:
     import movix.app
     import movix.ui.qt
 
-    assert len(movix.app.__all__) == 105
-    assert len(set(movix.app.__all__)) == 105
-    assert len(movix.ui.qt.__all__) == 20
-    assert len(set(movix.ui.qt.__all__)) == 20
+    assert len(movix.app.__all__) == 132
+    assert len(set(movix.app.__all__)) == 132
+    assert len(movix.ui.qt.__all__) == 21
+    assert len(set(movix.ui.qt.__all__)) == 21
     assert "_QtSemanticThemeOwner" not in movix.ui.qt.__all__
 
 

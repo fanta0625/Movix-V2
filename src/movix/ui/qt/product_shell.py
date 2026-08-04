@@ -1,14 +1,21 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable
+from uuid import uuid4
+
 try:
-    from PySide6.QtCore import Qt
-    from PySide6.QtGui import QCloseEvent
+    from PySide6.QtCore import QEventLoop, QTimer, Qt
+    from PySide6.QtGui import QAction, QCloseEvent, QKeySequence
     from PySide6.QtWidgets import (
-        QLabel,
+        QApplication,
+        QDialog,
+        QFileDialog,
+        QInputDialog,
         QMainWindow,
-        QMenuBar,
-        QSplitter,
-        QStackedWidget,
+        QMessageBox,
+        QTabWidget,
         QToolBar,
         QVBoxLayout,
         QWidget,
@@ -20,361 +27,2539 @@ except ModuleNotFoundError as error:
         ) from error
     raise
 
+from movix.app import (
+    CommandDialogCancelledPayload,
+    CommandId,
+    CommandResultStatus,
+    CommandShellEffect,
+    CommandShellEffectKind,
+    CloseDirtyDecision,
+    CloseProjectTabRequest,
+    CloseTaskAction,
+    CloseTaskDecision,
+    ContinueWorkspaceLifecycleRequest,
+    ExitAggregateDecision,
+    ExitTabDecision,
+    ExitWorkspaceRequest,
+    ExportStartCommandPayload,
+    FocusScope,
+    NewWorkspaceProjectRequest,
+    OpenWorkspaceProjectRequest,
+    ProjectTabStatus,
+    ProjectTabState,
+    ProjectSessionErrorCode,
+    SaveWorkspaceProjectAsRequest,
+    SaveWorkspaceProjectRequest,
+    SwitchCurrentTabRequest,
+    Workspace,
+    WorkspaceCommandInvocation,
+    WorkspaceCommandContinuation,
+    WorkspaceCommandResult,
+    WorkspaceCommandRouter,
+    WorkspaceCommandStateSnapshot,
+    WorkspaceCommandTarget,
+    WorkspaceLifecycleResult,
+    WorkspaceLifecycleResultStatus,
+    WorkspaceState,
+    WorkspaceStatus,
+    WorkspaceLifecycleContinuation,
+    WorkspaceLifecycleContinuationKind,
+    WorkspaceLifecyclePendingKind,
+    WorkspaceOperationErrorCode,
+    WorkspaceOperationPhase,
+)
+from movix.core import (
+    FrameRate,
+    ProgramSettings,
+    ProjectMigrationIntent,
+    ProjectMigrationMode,
+    Time,
+)
+from .timeline_view import TimelineView
 from .export_panel import ExportPanel
 from .preview_panel import ReferencePreviewPanel
-from .timeline_view import TimelineView
-from .window_close import _QtWindowCloseController
+from ._workspace_export import _WorkspaceExportRuntime
+from ._workspace_preview import _WorkspacePreviewRuntime
+from ._workspace_command_effect_executor import _WorkspaceCommandEffectExecutor
+from ._workspace_command_interaction import _WorkspaceCommandInteraction
+from ._workspace_program_settings import (
+    _ProgramSettingsDialog,
+    _ProgramSettingsPanel,
+)
+from ._workspace_exit_driver import _ExitJobKind, _WorkspaceExitDriver
+from ._workspace_exit_dialog import _WorkspaceExitDialog
+from ._workspace_lifecycle_driver import (
+    _LifecycleJob,
+    _WorkspaceLifecycleDriver,
+)
+from movix.app.workspace_timeline_drag import (
+    _WorkspaceTimelineDragBinding,
+    _WorkspaceTimelineDragOwner,
+)
 
 
-_DEFAULT_WINDOW_WIDTH = 1440
-_DEFAULT_WINDOW_HEIGHT = 900
-_MINIMUM_WINDOW_WIDTH = 1024
-_MINIMUM_WINDOW_HEIGHT = 680
-_UPPER_WORKSPACE_MINIMUM_HEIGHT = 320
-_TIMELINE_MINIMUM_HEIGHT = 220
-_PREVIEW_MINIMUM_WIDTH = 480
-_MEDIA_EXPANDED_MINIMUM_WIDTH = 240
-_MEDIA_INITIAL_EXPANDED_WIDTH = 300
-_MEDIA_COLLAPSED_WIDTH = 48
-_EXPORT_MINIMUM_WIDTH = 280
-_EXPORT_TARGET_WIDTH = 320
-_EXPORT_MAXIMUM_WIDTH = 380
-_UNBOUNDED_WIDGET_WIDTH = 16_777_215
+@dataclass(slots=True)
+class _TabRuntime:
+    tab_id: str
+    session_id: str
+    runtime_id: str
+    runtime_generation: int
+    project_revision: int
+    page: QWidget
+    view: TimelineView
+    preview_panel: ReferencePreviewPanel
+    export_panel: ExportPanel
+    program_settings_panel: _ProgramSettingsPanel
+    preview_runtime: _WorkspacePreviewRuntime | None = None
+    export_runtime: _WorkspaceExportRuntime | None = None
+    drag_binding: _WorkspaceTimelineDragBinding | None = None
 
 
-class _QtProductMediaPanelOwner:
-    """Own the product shell's transient Media expanded observation."""
-
-    def __init__(
-        self,
-        *,
-        panel: QWidget,
-        content: QWidget,
-        collapsed_bar: QWidget,
-        splitter: QSplitter,
-    ) -> None:
-        self._panel = panel
-        self._content = content
-        self._collapsed_bar = collapsed_bar
-        self._splitter = splitter
-        self._expanded = True
-        self._expanded_width = _MEDIA_INITIAL_EXPANDED_WIDTH
-        self._collapsed_export_width: int | None = None
-
-    def is_expanded(self) -> bool:
-        """Return the owner-held Media expanded observation."""
-
-        return self._expanded
-
-    def set_media_panel_expanded(self, expanded: bool) -> bool:
-        """Commit one strict Media expanded observation without replacing content."""
-
-        _require_bool(expanded, "expanded")
-        if expanded is self._expanded:
-            return True
-
-        if expanded:
-            self._panel.setMinimumWidth(_MEDIA_EXPANDED_MINIMUM_WIDTH)
-            self._panel.setMaximumWidth(_UNBOUNDED_WIDGET_WIDTH)
-            self._collapsed_bar.hide()
-            self._content.show()
-            self._set_panel_width(
-                max(_MEDIA_EXPANDED_MINIMUM_WIDTH, self._expanded_width),
-                export_width=self._collapsed_export_width,
-            )
-            self._collapsed_export_width = None
-        else:
-            self._expanded_width = self._current_expanded_width()
-            self._collapsed_export_width = self._current_export_width()
-            self._content.hide()
-            self._collapsed_bar.show()
-            self._panel.setMinimumWidth(_MEDIA_COLLAPSED_WIDTH)
-            self._panel.setMaximumWidth(_MEDIA_COLLAPSED_WIDTH)
-            self._set_panel_width(
-                _MEDIA_COLLAPSED_WIDTH,
-                export_width=self._collapsed_export_width,
-            )
-
-        self._expanded = expanded
-        return True
-
-    def _current_expanded_width(self) -> int:
-        sizes = self._splitter.sizes()
-        current_width = sizes[0] if len(sizes) == 3 else self._panel.width()
-        return max(_MEDIA_EXPANDED_MINIMUM_WIDTH, current_width)
-
-    def _current_export_width(self) -> int:
-        sizes = self._splitter.sizes()
-        return sizes[2] if len(sizes) == 3 else 0
-
-    def _set_panel_width(
-        self,
-        width: int,
-        *,
-        export_width: int | None = None,
-    ) -> None:
-        sizes = self._splitter.sizes()
-        total_width = max(sum(sizes), self._splitter.width(), width + 1)
-        current_export_width = sizes[2] if len(sizes) == 3 else 0
-        target_export_width = (
-            current_export_width if export_width is None else export_width
-        )
-        preview_width = max(total_width - width - target_export_width, 1)
-        self._splitter.setSizes([width, preview_width, target_export_width])
+@dataclass(slots=True)
+class _LifecycleFlow:
+    flow_id: str
+    invocation: WorkspaceCommandInvocation
+    busy_key: tuple[str, str | None]
+    outer: WorkspaceCommandContinuation | None = None
 
 
-class _QtProductExportPanelOwner:
-    """Own the product shell's transient Export-slot visibility observation."""
+class WorkspaceWindow(QMainWindow):
+    """Real Qt product window backed only by Workspace/ProjectSession owners."""
 
-    def __init__(
-        self,
-        *,
-        slot: QWidget,
-        panel: ExportPanel,
-        splitter: QSplitter,
-    ) -> None:
-        self._slot = slot
-        self._panel = panel
-        self._splitter = splitter
-        self._visible = False
-        self._visible_width = _EXPORT_TARGET_WIDTH
-
-    def is_visible(self) -> bool:
-        """Return the owner-held Export-slot visibility observation."""
-
-        return self._visible
-
-    def set_export_panel_visible(self, visible: bool) -> bool:
-        """Commit one strict Export-slot observation without replacing its panel."""
-
-        _require_bool(visible, "visible")
-        if visible is self._visible:
-            return True
-
-        sizes = self._splitter.sizes()
-        total_width = max(sum(sizes), self._splitter.width(), _EXPORT_TARGET_WIDTH + 1)
-        media_width = sizes[0] if len(sizes) == 3 else 0
-        if visible:
-            self._slot.show()
-            export_width = self._visible_width
-            preview_width = max(total_width - media_width - export_width, 1)
-            self._splitter.setSizes(
-                [media_width, preview_width, export_width]
-            )
-        else:
-            self._visible_width = self._current_visible_width()
-            self._slot.hide()
-            preview_width = max(total_width - media_width, 1)
-            self._splitter.setSizes([media_width, preview_width, 0])
-
-        self._visible = visible
-        return True
-
-    def _current_visible_width(self) -> int:
-        sizes = self._splitter.sizes()
-        current_width = sizes[2] if len(sizes) == 3 else self._slot.width()
-        return min(
-            _EXPORT_MAXIMUM_WIDTH,
-            max(_EXPORT_MINIMUM_WIDTH, current_width),
-        )
-
-
-class _QtProductShellWindow(QMainWindow):
-    """Private Widgets shell that owns only product-window structure and seams."""
-
-    def __init__(
-        self,
-        *,
-        reference_preview_panel: ReferencePreviewPanel,
-        timeline_view: TimelineView,
-        export_panel: ExportPanel,
-    ) -> None:
-        if not isinstance(reference_preview_panel, ReferencePreviewPanel):
-            raise TypeError("reference_preview_panel must be a ReferencePreviewPanel")
-        if not isinstance(timeline_view, TimelineView):
-            raise TypeError("timeline_view must be a TimelineView")
-        if not isinstance(export_panel, ExportPanel):
-            raise TypeError("export_panel must be an ExportPanel")
-
+    def __init__(self, workspace: Workspace | None = None) -> None:
         super().__init__()
-        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, False)
-        self.setMinimumSize(_MINIMUM_WINDOW_WIDTH, _MINIMUM_WINDOW_HEIGHT)
-        self.resize(_DEFAULT_WINDOW_WIDTH, _DEFAULT_WINDOW_HEIGHT)
-
-        self._reference_preview_panel = reference_preview_panel
-        self._timeline_view = timeline_view
-        self._export_panel = export_panel
-        self._close_controller: _QtWindowCloseController | None = None
-
-        self._menu_bar_host = self.menuBar()
-        self._global_toolbar_host = QToolBar(self)
-        self._global_toolbar_host.setMovable(False)
-        self._global_toolbar_host.setFloatable(False)
-        self._global_toolbar_host.setAllowedAreas(Qt.ToolBarArea.TopToolBarArea)
-        self.addToolBar(Qt.ToolBarArea.TopToolBarArea, self._global_toolbar_host)
-        self._status_bar_host = self.statusBar()
-
-        self._central_page_host = QStackedWidget(self)
-        self._welcome_page = _create_welcome_page()
-        self._editor_page = QWidget(self._central_page_host)
-        self._editor_page.setObjectName("movix-product-editor-page")
-        self._build_editor_page()
-        self._central_page_host.addWidget(self._welcome_page)
-        self._central_page_host.addWidget(self._editor_page)
-        self.setCentralWidget(self._central_page_host)
-
-        self._media_panel_owner = _QtProductMediaPanelOwner(
-            panel=self._media_panel,
-            content=self._media_content,
-            collapsed_bar=self._media_collapsed_bar,
-            splitter=self._upper_workspace_splitter,
+        self._workspace = workspace or Workspace()
+        self._command_router = WorkspaceCommandRouter(self._workspace)
+        self._timeline_drag_owner = _WorkspaceTimelineDragOwner(
+            self._workspace,
+            self._command_router,
         )
-        self._export_panel_owner = _QtProductExportPanelOwner(
-            slot=self._auxiliary_export_slot,
-            panel=export_panel,
-            splitter=self._upper_workspace_splitter,
+        self._tabs_by_id: dict[str, _TabRuntime] = {}
+        self._syncing_tabs = False
+        self._exit_transaction_active = False
+        self._exit_modal_active = False
+        self._exit_outer: WorkspaceCommandContinuation | None = None
+        self._exit_decision: ExitAggregateDecision | None = None
+        self._exit_focus_widget: QWidget | None = None
+        self._exit_last_result: WorkspaceCommandResult | None = None
+        self._exit_effect_requested = False
+        self._terminal_close_requested = False
+        self._terminal_close_effect_consumed = False
+        self._exit_dialog_factory = _WorkspaceExitDialog
+        self._exit_dialog: QDialog | None = None
+        self._exit_dialog_inner_id: str | None = None
+        self._exit_dialog_invalidated = False
+        self._exit_suppressed_return_id: str | None = None
+        self._exit_observed_revision: int | None = None
+        self._exit_driver = _WorkspaceExitDriver(
+            self,
+            state_callback=self._poll_exit_public_state,
+            result_callback=self._accept_exit_worker_result,
+            error_callback=self._accept_exit_worker_error,
+            idle_callback=self._exit_workers_idle,
         )
-
-        self._auxiliary_export_slot.hide()
-        self._upper_workspace_splitter.setSizes(
-            [_MEDIA_INITIAL_EXPANDED_WIDTH, 1134, 0]
+        self._lifecycle_flows: dict[str, _LifecycleFlow] = {}
+        self._lifecycle_busy: set[tuple[str, str | None]] = set()
+        self._lifecycle_modal_busy: set[tuple[str, str | None]] = set()
+        self._lifecycle_waiters: dict[str, QEventLoop] = {}
+        self._lifecycle_outcomes: dict[
+            str, WorkspaceCommandResult | BaseException
+        ] = {}
+        self._teardown_retry_attempted: set[str] = set()
+        self._last_lifecycle_result: WorkspaceCommandResult | None = None
+        self._lifecycle_driver = _WorkspaceLifecycleDriver(
+            self,
+            result_callback=self._accept_lifecycle_worker_result,
+            error_callback=self._accept_lifecycle_worker_error,
+            idle_callback=self._lifecycle_workers_idle,
         )
-        self._vertical_splitter.setSizes([504, 396])
-        self.show_welcome_page()
+        self._program_settings_dialog_factory = _ProgramSettingsDialog
+        self._export_runtime_factory = _WorkspaceExportRuntime
+        self.setWindowTitle("Movix")
+        self.resize(1_200, 820)
 
-    def show_welcome_page(self) -> None:
-        """Switch only the central host to the static Welcome page."""
+        self._tabs = QTabWidget(self)
+        self._tabs.setTabsClosable(True)
+        self._tabs.setMovable(True)
+        self._tabs.currentChanged.connect(self._current_index_changed)
+        self._tabs.tabCloseRequested.connect(self._close_index)
+        self._tabs.tabBar().tabMoved.connect(self._tabs_reordered)
+        self.setCentralWidget(self._tabs)
 
-        self._central_page_host.setCurrentWidget(self._welcome_page)
+        self._actions: dict[str, QAction] = {}
+        self._action_commands: dict[str, CommandId] = {}
+        self._build_actions()
+        self._build_menu_and_toolbar()
+        self._interaction_observer = _WorkspaceCommandInteraction(
+            self, self._publish_qt_interaction
+        )
+        self._effect_executor = _WorkspaceCommandEffectExecutor(
+            self,
+            self._command_router,
+            refresh_callback=self._accept_effect_refresh,
+            panel_callback=self._execute_panel_effect,
+            theme_callback=self._execute_theme_effect,
+            close_callback=self._consume_terminal_close_effect,
+        )
+        self._sync_from_workspace()
 
-    def show_editor_page(self) -> None:
-        """Switch only the central host to the static Editor page."""
+    @property
+    def workspace(self) -> Workspace:
+        return self._workspace
 
-        self._central_page_host.setCurrentWidget(self._editor_page)
+    @property
+    def tab_widget(self) -> QTabWidget:
+        return self._tabs
 
-    def is_welcome_page_active(self) -> bool:
-        """Return whether the central host currently shows Welcome."""
-
-        return self._central_page_host.currentWidget() is self._welcome_page
-
-    def is_editor_page_active(self) -> bool:
-        """Return whether the central host currently shows Editor."""
-
-        return self._central_page_host.currentWidget() is self._editor_page
-
-    def _command_surface_hosts(self) -> tuple[QMenuBar, QToolBar]:
-        """Return the fixed menu and global-toolbar hosts for private assembly."""
-
-        return self._menu_bar_host, self._global_toolbar_host
-
-    def bind_close_controller(
+    def new_project(
         self,
-        controller: _QtWindowCloseController,
-    ) -> None:
-        """Bind the exact preconstructed close controller once before showing."""
+        path: Path | None = None,
+    ) -> WorkspaceLifecycleResult | None:
+        if self._dialog_flow_busy((CommandId.DOCUMENT_NEW.value, None)):
+            return None
+        initial = self._begin_target_dialog(CommandId.DOCUMENT_NEW, None)
+        if initial is None:
+            return None
+        target = path
+        if target is None:
+            target = self._choose_lifecycle_path(
+                (CommandId.DOCUMENT_NEW.value, None),
+                self._choose_new_path,
+            )
+        if target is None:
+            self._cancel_target_dialog(initial)
+            return None
+        target = target.resolve()
+        project_name = target.stem
+        if not project_name or project_name != project_name.strip():
+            self._cancel_target_dialog(initial)
+            raise ValueError("New Project target stem must be non-empty and trimmed")
+        replace_existing = target.exists()
+        if replace_existing and not self._confirm_exact_overwrite(target):
+            self._cancel_target_dialog(initial)
+            return None
+        dialog = self._program_settings_dialog_factory(
+            self,
+            fixed_edit_rate=FrameRate(30, 1),
+            title="New Project Program Settings",
+        )
+        try:
+            if dialog.exec() != QDialog.DialogCode.Accepted:
+                self._cancel_target_dialog(initial)
+                return None
+            try:
+                program_settings = dialog.program_settings()
+            except (ValueError, TypeError):
+                self._cancel_target_dialog(initial)
+                raise
+        finally:
+            dialog.deleteLater()
+        if (
+            program_settings.edit_rate.numerator != 30
+            or program_settings.edit_rate.denominator != 1
+        ):
+            self._cancel_target_dialog(initial)
+            raise ValueError("New Project edit rate must be exactly 30/1")
+        request = NewWorkspaceProjectRequest(
+            project_name,
+            "Program",
+            "Timeline",
+            target,
+            replace_existing,
+            program_settings,
+            initial.origin.captured_workspace_revision,
+        )
+        result = self._run_target_dialog_resume(initial, request)
+        return None if result is None else result.lifecycle_result
 
-        if not isinstance(controller, _QtWindowCloseController):
-            raise TypeError("controller must be a _QtWindowCloseController")
-        if self._close_controller is not None:
-            raise RuntimeError("close controller is already bound")
-        if controller.is_bound_to(self) is not True:
-            raise ValueError("controller must be bound to this window")
-        self._close_controller = controller
+    def open_project(
+        self, path: Path | None = None
+    ) -> WorkspaceLifecycleResult | None:
+        if self._dialog_flow_busy((CommandId.DOCUMENT_OPEN.value, None)):
+            return None
+        initial = self._begin_target_dialog(CommandId.DOCUMENT_OPEN, None)
+        if initial is None:
+            return None
+        source = path
+        if source is None:
+            source = self._choose_lifecycle_path(
+                (CommandId.DOCUMENT_OPEN.value, None),
+                self._choose_open_path,
+            )
+        if source is None:
+            self._cancel_target_dialog(initial)
+            return None
+        request = OpenWorkspaceProjectRequest(
+            source.resolve(), initial.origin.captured_workspace_revision
+        )
+        result = self._run_target_dialog_resume(initial, request)
+        return None if result is None else result.lifecycle_result
+
+    def save_current(self) -> WorkspaceLifecycleResult | None:
+        tab = self._current_tab()
+        if tab is None:
+            return None
+        target = self._target_for_tab(tab)
+        request = SaveWorkspaceProjectRequest(
+                tab.tab_id,
+                tab.session_id,
+                target.expected_tab_revision,
+                target.expected_session_revision,
+                target.expected_project_revision,
+            )
+        result = self._run_lifecycle_invocation(
+            WorkspaceCommandInvocation(
+                f"save-invocation-{uuid4().hex}",
+                CommandId.DOCUMENT_SAVE,
+                self._workspace.observe().workspace_revision,
+                target=target,
+                payload=request,
+            )
+        )
+        if result is None:
+            return None
+        lifecycle = result.lifecycle_result
+        if (
+            result.status is CommandResultStatus.OWNER_ERROR
+            and lifecycle is not None
+            and lifecycle.project_session_result is not None
+            and lifecycle.project_session_result.error is not None
+            and lifecycle.project_session_result.error.code
+            is ProjectSessionErrorCode.SAVE_AS_REQUIRED
+            and result.origin.target is not None
+        ):
+            origin_tab = _tab_for_target(
+                lifecycle.workspace_state, result.origin.target
+            )
+            if origin_tab is None:
+                return result.lifecycle_result
+            saved_as = self._save_target_as(origin_tab)
+            return None if saved_as is None else saved_as.lifecycle_result
+        return result.lifecycle_result
+
+    def save_current_as(
+        self, path: Path | None = None
+    ) -> WorkspaceLifecycleResult | None:
+        tab = self._current_tab()
+        if tab is None:
+            return None
+        result = self._save_target_as(tab, path)
+        return None if result is None else result.lifecycle_result
+
+    def _save_target_as(
+        self,
+        origin_tab: ProjectTabState,
+        path: Path | None = None,
+    ) -> WorkspaceCommandResult | None:
+        origin = self._target_for_tab(origin_tab)
+        if self._dialog_flow_busy(("save", origin.tab_id)):
+            return None
+        initial = self._begin_target_dialog(CommandId.DOCUMENT_SAVE_AS, origin)
+        if initial is None:
+            return None
+        target = path
+        if target is None:
+            target = self._choose_lifecycle_path(
+                ("save", origin.tab_id),
+                lambda: self._choose_save_path(
+                    f'Save "{origin_tab.display_name}" As'
+                ),
+            )
+        if target is None:
+            self._cancel_target_dialog(initial)
+            return None
+        request = SaveWorkspaceProjectAsRequest(
+                origin.tab_id,
+                origin.session_id,
+                target.resolve(),
+                target.exists(),
+                origin.expected_tab_revision,
+                origin.expected_session_revision,
+                origin.expected_project_revision,
+            )
+        return self._run_target_dialog_resume(initial, request)
+
+    def undo_current(self) -> WorkspaceCommandResult:
+        return self._dispatch_edit_invocation(
+            self._create_current_edit_invocation(CommandId.EDIT_UNDO)
+        )
+
+    def redo_current(self) -> WorkspaceCommandResult:
+        return self._dispatch_edit_invocation(
+            self._create_current_edit_invocation(CommandId.EDIT_REDO)
+        )
+
+    def close_current(self) -> bool:
+        index = self._tabs.currentIndex()
+        if index < 0:
+            return True
+        return self._close_index(index)
 
     def closeEvent(self, event: QCloseEvent) -> None:
-        controller = self._close_controller
-        if controller is None:
-            event.ignore()
-            raise RuntimeError("close controller must be bound before closeEvent")
-        controller.handle_close_event(self, event)
+        if (
+            self._workspace.observe().status is WorkspaceStatus.CLOSED
+            and not self._exit_driver.active
+            and not self._lifecycle_driver.active
+        ):
+            self._exit_driver.end_transaction_if_idle()
+            self._lifecycle_driver.shutdown_if_idle()
+            event.accept()
+            return
+        event.ignore()
+        self.request_exit()
 
-    def _build_editor_page(self) -> None:
-        editor_layout = QVBoxLayout(self._editor_page)
-        editor_layout.setContentsMargins(0, 0, 0, 0)
-        editor_layout.setSpacing(0)
+    def request_exit(self) -> WorkspaceCommandResult | None:
+        state = self._workspace.observe()
+        if state.status is WorkspaceStatus.CLOSED:
+            return self._exit_last_result
+        if self._exit_modal_active:
+            self._focus_exit_dialog()
+            return self._exit_last_result
+        if self._exit_transaction_active:
+            self._drive_exit_state(state, force_prompt=True)
+            return self._exit_last_result
 
-        self._vertical_splitter = QSplitter(Qt.Orientation.Vertical, self._editor_page)
-        self._vertical_splitter.setChildrenCollapsible(False)
-        self._vertical_splitter.setHandleWidth(6)
-
-        self._upper_workspace = QWidget(self._vertical_splitter)
-        self._upper_workspace.setMinimumHeight(_UPPER_WORKSPACE_MINIMUM_HEIGHT)
-        upper_layout = QVBoxLayout(self._upper_workspace)
-        upper_layout.setContentsMargins(0, 0, 0, 0)
-        upper_layout.setSpacing(0)
-
-        self._upper_workspace_splitter = QSplitter(
-            Qt.Orientation.Horizontal,
-            self._upper_workspace,
+        self._exit_transaction_active = True
+        self._exit_effect_requested = False
+        self._exit_observed_revision = state.workspace_revision
+        self._capture_exit_focus()
+        invocation = WorkspaceCommandInvocation(
+            f"exit-invocation-{uuid4().hex}",
+            CommandId.APPLICATION_EXIT,
+            state.workspace_revision,
+            payload=ExitWorkspaceRequest(state.workspace_revision),
         )
-        self._upper_workspace_splitter.setChildrenCollapsible(False)
-        self._upper_workspace_splitter.setHandleWidth(6)
+        try:
+            result = self._command_router.dispatch(invocation)
+        except RuntimeError as error:
+            self._handle_exit_runtime_failure(error)
+            return None
+        self._accept_exit_command_result(result)
+        return result
 
-        self._media_panel = QWidget(self._upper_workspace_splitter)
-        self._media_panel.setObjectName("movix-product-media-panel")
-        self._media_panel.setMinimumWidth(_MEDIA_EXPANDED_MINIMUM_WIDTH)
-        media_layout = QVBoxLayout(self._media_panel)
-        media_layout.setContentsMargins(8, 8, 8, 8)
-        self._media_collapsed_bar = QLabel("Media", self._media_panel)
-        self._media_collapsed_bar.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._media_collapsed_bar.hide()
-        self._media_content = _create_media_content(self._media_panel)
-        media_layout.addWidget(self._media_collapsed_bar)
-        media_layout.addWidget(self._media_content)
+    def _build_actions(self) -> None:
+        definitions = (
+            ("new", CommandId.DOCUMENT_NEW, "&New", QKeySequence.StandardKey.New, self.new_project),
+            ("open", CommandId.DOCUMENT_OPEN, "&Open…", QKeySequence.StandardKey.Open, self.open_project),
+            ("save", CommandId.DOCUMENT_SAVE, "&Save", QKeySequence.StandardKey.Save, self.save_current),
+            ("save_as", CommandId.DOCUMENT_SAVE_AS, "Save &As…", QKeySequence.StandardKey.SaveAs, self.save_current_as),
+            ("close", CommandId.DOCUMENT_CLOSE, "&Close Tab", QKeySequence.StandardKey.Close, self.close_current),
+            ("undo", CommandId.EDIT_UNDO, "&Undo", QKeySequence.StandardKey.Undo, self.undo_current),
+            ("redo", CommandId.EDIT_REDO, "&Redo", QKeySequence.StandardKey.Redo, self.redo_current),
+            ("split", CommandId.EDIT_SPLIT, "&Split", QKeySequence(), self._split_current_at_playhead),
+            ("delete", CommandId.EDIT_DELETE, "&Delete", QKeySequence(), self._delete_current),
+            ("export", CommandId.EXPORT_OPEN_PANEL, "&Export…", QKeySequence(), self._open_export_panel),
+            ("exit", CommandId.APPLICATION_EXIT, "E&xit", QKeySequence.StandardKey.Quit, self.request_exit),
+        )
+        for key, command_id, label, shortcut, callback in definitions:
+            action = QAction(label, self)
+            action.setShortcut(shortcut)
+            if command_id in {CommandId.EDIT_DELETE, CommandId.EDIT_SPLIT}:
+                action.setAutoRepeat(False)
+            action.setProperty("movixCommandId", command_id.value)
+            action.triggered.connect(lambda _checked=False, fn=callback: fn())
+            self._actions[key] = action
+            self._action_commands[key] = command_id
 
-        self._reference_preview_panel.setMinimumWidth(_PREVIEW_MINIMUM_WIDTH)
-        self._auxiliary_export_slot = QWidget(self._upper_workspace_splitter)
-        self._auxiliary_export_slot.setObjectName("movix-product-auxiliary-export-slot")
-        self._auxiliary_export_slot.setMinimumWidth(_EXPORT_MINIMUM_WIDTH)
-        self._auxiliary_export_slot.setMaximumWidth(_EXPORT_MAXIMUM_WIDTH)
-        export_layout = QVBoxLayout(self._auxiliary_export_slot)
-        export_layout.setContentsMargins(0, 0, 0, 0)
-        export_layout.setSpacing(0)
-        self._export_panel.setMinimumSize(0, 0)
-        export_layout.addWidget(self._export_panel)
+    def _build_menu_and_toolbar(self) -> None:
+        file_menu = self.menuBar().addMenu("&File")
+        for key in ("new", "open", "save", "save_as", "close"):
+            file_menu.addAction(self._actions[key])
+        file_menu.addSeparator()
+        file_menu.addAction(self._actions["export"])
+        file_menu.addSeparator()
+        file_menu.addAction(self._actions["exit"])
+        edit_menu = self.menuBar().addMenu("&Edit")
+        edit_menu.addAction(self._actions["undo"])
+        edit_menu.addAction(self._actions["redo"])
+        edit_menu.addSeparator()
+        edit_menu.addAction(self._actions["split"])
+        edit_menu.addAction(self._actions["delete"])
+        toolbar = QToolBar("Main", self)
+        toolbar.setObjectName("movix-main-toolbar")
+        toolbar.setMovable(False)
+        for key in ("new", "open", "save", "undo", "redo"):
+            toolbar.addAction(self._actions[key])
+        self.addToolBar(Qt.ToolBarArea.TopToolBarArea, toolbar)
 
-        self._upper_workspace_splitter.addWidget(self._media_panel)
-        self._upper_workspace_splitter.addWidget(self._reference_preview_panel)
-        self._upper_workspace_splitter.addWidget(self._auxiliary_export_slot)
-        self._upper_workspace_splitter.setCollapsible(1, False)
-        upper_layout.addWidget(self._upper_workspace_splitter)
+    def _sync_from_workspace(self) -> None:
+        state = self._workspace.observe()
+        self._syncing_tabs = True
+        try:
+            live_tabs = {tab.tab_id: tab for tab in state.tabs}
+            for tab_id in tuple(self._tabs_by_id):
+                runtime = self._tabs_by_id[tab_id]
+                tab = live_tabs.get(tab_id)
+                identity_changed = tab is not None and (
+                    tab.session_id != runtime.session_id
+                    or tab.runtime_id != runtime.runtime_id
+                    or tab.runtime_generation != runtime.runtime_generation
+                ) and (
+                    state.status is WorkspaceStatus.ACTIVE
+                    and tab.status is ProjectTabStatus.READY
+                )
+                if tab is None or identity_changed:
+                    self._cancel_runtime_drag(runtime)
+                    runtime = self._tabs_by_id.pop(tab_id)
+                    if runtime.export_runtime is not None:
+                        runtime.export_runtime.close()
+                        self._command_router._unbind_export_runtime(
+                            runtime.export_runtime
+                        )
+                    if runtime.preview_runtime is not None:
+                        runtime.preview_runtime.close()
+                        self._command_router._unbind_preview_runtime(
+                            runtime.preview_runtime
+                        )
+                    self._timeline_drag_owner.retire(
+                        tab_id=runtime.tab_id,
+                        session_id=runtime.session_id,
+                        runtime_id=runtime.runtime_id,
+                        runtime_generation=runtime.runtime_generation,
+                    )
+                    index = self._tabs.indexOf(runtime.page)
+                    if index >= 0:
+                        self._tabs.removeTab(index)
+                    runtime.page.deleteLater()
+            for desired_index, tab in enumerate(state.tabs):
+                runtime = self._tabs_by_id.get(tab.tab_id)
+                if runtime is None:
+                    runtime = self._create_tab_runtime(tab)
+                    self._tabs_by_id[tab.tab_id] = runtime
+                    self._tabs.insertTab(desired_index, runtime.page, "")
+                elif tab.project_revision != runtime.project_revision:
+                    self._cancel_runtime_drag(runtime)
+                    self._project_program_settings(runtime, tab)
+                    project = self._project_for_tab(tab)
+                    if runtime.preview_runtime is not None:
+                        observation = runtime.preview_runtime.refresh_project(
+                            project,
+                            tab.path,
+                        )
+                        self._command_router.publish_preview_observation(observation)
+                    if runtime.export_runtime is not None:
+                        runtime.export_runtime.refresh_project(project, tab.path)
+                    runtime.project_revision = tab.project_revision
+                else:
+                    project = None
+                    if (
+                        runtime.preview_runtime is not None
+                        and runtime.preview_runtime.project_path != tab.path
+                    ):
+                        project = self._project_for_tab(tab)
+                        observation = runtime.preview_runtime.refresh_project(
+                            project,
+                            tab.path,
+                        )
+                        self._command_router.publish_preview_observation(observation)
+                    if (
+                        runtime.export_runtime is not None
+                        and runtime.export_runtime.project_path != tab.path
+                    ):
+                        runtime.export_runtime.refresh_project(
+                            project or self._project_for_tab(tab),
+                            tab.path,
+                        )
+                if tab.status.value != "ready":
+                    self._cancel_runtime_drag(runtime)
+                current_index = self._tabs.indexOf(runtime.page)
+                if current_index != desired_index:
+                    self._tabs.tabBar().moveTab(current_index, desired_index)
+                self._tabs.setTabText(
+                    desired_index,
+                    f"{tab.display_name}{' *' if tab.is_dirty else ''}",
+                )
+            if state.current_tab_id is not None:
+                runtime = self._tabs_by_id[state.current_tab_id]
+                self._tabs.setCurrentWidget(runtime.page)
+        finally:
+            self._syncing_tabs = False
+        self._project_actions(self._command_router.snapshot())
 
-        self._timeline_view.setMinimumHeight(_TIMELINE_MINIMUM_HEIGHT)
-        self._vertical_splitter.addWidget(self._upper_workspace)
-        self._vertical_splitter.addWidget(self._timeline_view)
-        self._vertical_splitter.setCollapsible(0, False)
-        self._vertical_splitter.setCollapsible(1, False)
-        editor_layout.addWidget(self._vertical_splitter)
+    def _create_tab_runtime(self, tab: ProjectTabState) -> _TabRuntime:
+        page = QWidget(self._tabs)
+        view = TimelineView(
+            self._timeline_drag_owner.build_view_model(
+                tab_id=tab.tab_id,
+                session_id=tab.session_id,
+                runtime_id=tab.runtime_id,
+                runtime_generation=tab.runtime_generation,
+            ),
+            page,
+        )
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(0, 0, 0, 0)
+        preview_panel = ReferencePreviewPanel(page)
+        layout.addWidget(preview_panel)
+        layout.addWidget(view)
+        session = self._workspace.get_project_session(
+            tab_id=tab.tab_id,
+            session_id=tab.session_id,
+        ).observe()
+        project = session.project
+        if project is None:
+            raise RuntimeError("A live Project tab must expose its Project")
+        runtime: _TabRuntime
+        panel = _ProgramSettingsPanel(
+            project.sequence.program_settings,
+            tab.project_revision,
+            apply_callback=lambda owned_panel: self._apply_program_settings(
+                runtime, owned_panel
+            ),
+            reset_callback=lambda owned_panel: self._reset_program_settings(
+                runtime, owned_panel
+            ),
+            parent=page,
+        )
+        layout.addWidget(panel)
+        export_panel = ExportPanel(page)
+        export_panel.hide()
+        layout.addWidget(export_panel)
+        runtime = _TabRuntime(
+            tab.tab_id,
+            tab.session_id,
+            tab.runtime_id,
+            tab.runtime_generation,
+            tab.project_revision,
+            page,
+            view,
+            preview_panel,
+            export_panel,
+            panel,
+        )
+        preview_runtime = _WorkspacePreviewRuntime(
+            tab_id=tab.tab_id,
+            session_id=tab.session_id,
+            runtime_id=tab.runtime_id,
+            runtime_generation=tab.runtime_generation,
+            project=project,
+            project_path=tab.path,
+            panel=preview_panel,
+            parent=page,
+            transport_callback=lambda command_id: self._dispatch_preview_command(
+                runtime, command_id
+            ),
+            seek_callback=lambda at: self._dispatch_preview_seek(runtime, at),
+        )
+        runtime.preview_runtime = preview_runtime
+        self._command_router._bind_preview_runtime(preview_runtime)
+        self._workspace._bind_preview_teardown(
+            tab_id=runtime.tab_id,
+            session_id=runtime.session_id,
+            runtime_id=runtime.runtime_id,
+            runtime_generation=runtime.runtime_generation,
+            port=preview_runtime,
+        )
+        export_runtime = self._export_runtime_factory(
+            tab_id=tab.tab_id,
+            session_id=tab.session_id,
+            runtime_id=tab.runtime_id,
+            runtime_generation=tab.runtime_generation,
+            project=project,
+            project_path=tab.path,
+            panel=export_panel,
+            parent=page,
+            command_callback=lambda command_id: self._dispatch_export_command(
+                runtime, command_id
+            ),
+            observation_callback=self._accept_export_runtime_observation,
+        )
+        runtime.export_runtime = export_runtime
+        self._command_router._bind_export_runtime(export_runtime)
+        self._workspace._bind_active_task(
+            tab_id=runtime.tab_id,
+            session_id=runtime.session_id,
+            runtime_id=runtime.runtime_id,
+            runtime_generation=runtime.runtime_generation,
+            port=export_runtime,
+        )
+        view.timeline_scene.move_intent_created.connect(
+            lambda intent, owned=runtime: self._apply_intent(owned, intent)
+        )
+        view.timeline_scene.trim_start_intent_created.connect(
+            lambda intent, owned=runtime: self._apply_intent(owned, intent)
+        )
+        view.timeline_scene.trim_end_intent_created.connect(
+            lambda intent, owned=runtime: self._apply_intent(owned, intent)
+        )
+        view.command_requested.connect(
+            lambda command_id, at, owned=runtime: self._dispatch_timeline_command(
+                owned, command_id, at
+            )
+        )
+        view.selected_clip_id_changed.connect(
+            lambda clip_id, owned=runtime: self._publish_timeline_selection(
+                owned, clip_id
+            )
+        )
+        view.drag_active_changed.connect(
+            lambda active, owned=runtime: self._publish_timeline_drag(owned, active)
+        )
+        return runtime
+
+    def _apply_program_settings(
+        self,
+        runtime: _TabRuntime,
+        panel: _ProgramSettingsPanel,
+    ) -> WorkspaceCommandResult | None:
+        if self._tabs_by_id.get(runtime.tab_id) is not runtime:
+            return None
+        input_method = QApplication.inputMethod()
+        if input_method is not None:
+            input_method.commit()
+        QApplication.processEvents()
+        self._publish_qt_interaction()
+        _focus, modal_active, ime_composing = self._interaction_observer.observe()
+        if modal_active:
+            panel.show_feedback(CommandId.EDIT_APPLY_PROGRAM_SETTINGS.value + ": modal_active")
+            return None
+        if ime_composing:
+            panel.show_feedback(CommandId.EDIT_APPLY_PROGRAM_SETTINGS.value + ": ime_composing")
+            return None
+        try:
+            settings = panel.parse()
+        except (TypeError, ValueError) as error:
+            panel.show_validation_error(error)
+            return None
+        state = self._workspace.observe()
+        tab = next(
+            (
+                item
+                for item in state.tabs
+                if item.tab_id == runtime.tab_id
+                and item.session_id == runtime.session_id
+                and item.runtime_id == runtime.runtime_id
+                and item.runtime_generation == runtime.runtime_generation
+            ),
+            None,
+        )
+        if tab is None or state.current_tab_id != runtime.tab_id:
+            panel.show_feedback("Program Settings origin is no longer current")
+            return None
+        if tab.project_revision != panel.base_project_revision:
+            self._project_program_settings(runtime, tab)
+            panel.show_feedback("Project changed; the draft was reset from the current Project")
+            return None
+        target = self._target_for_tab(tab)
+        snapshot = self._command_router.snapshot_for(
+            tab_id=target.tab_id,
+            session_id=target.session_id,
+            runtime_id=target.runtime_id,
+            runtime_generation=target.runtime_generation,
+        )
+        if snapshot is None:
+            panel.show_feedback("Program Settings origin is stale")
+            return None
+        command_state = snapshot.state_for(CommandId.EDIT_APPLY_PROGRAM_SETTINGS)
+        panel.update_command_state(command_state)
+        if not command_state.enabled:
+            panel.show_feedback(
+                "Program Settings Apply is disabled: "
+                + ("unknown" if command_state.reason_code is None else command_state.reason_code.value)
+            )
+            return None
+        result = self._command_router.dispatch(
+            WorkspaceCommandInvocation(
+                f"program-settings-invocation-{uuid4().hex}",
+                CommandId.EDIT_APPLY_PROGRAM_SETTINGS,
+                state.workspace_revision,
+                target=target,
+                payload=settings,
+            )
+        )
+        self._accept_program_settings_result(runtime, panel, result)
+        return result
+
+    def _accept_program_settings_result(
+        self,
+        runtime: _TabRuntime,
+        panel: _ProgramSettingsPanel,
+        result: WorkspaceCommandResult,
+    ) -> None:
+        if self._tabs_by_id.get(runtime.tab_id) is not runtime:
+            return
+        target = result.origin.target
+        if target is None or not self._runtime_matches_target(runtime, target):
+            return
+        edit_result = result.project_edit_result
+        if result.status is CommandResultStatus.EXECUTED and edit_result is not None:
+            if edit_result.status.value in {"committed", "no_op"}:
+                self._sync_from_workspace()
+                tab = next(
+                    (
+                        item
+                        for item in self._workspace.observe().tabs
+                        if item.tab_id == runtime.tab_id
+                        and item.session_id == runtime.session_id
+                    ),
+                    None,
+                )
+                if tab is not None:
+                    self._project_program_settings(runtime, tab)
+                    panel.show_feedback(
+                        "Program Settings applied"
+                        if edit_result.status.value == "committed"
+                        else "Program Settings are unchanged"
+                    )
+                return
+            if edit_result.error is not None:
+                panel.show_feedback(edit_result.error.message)
+            else:
+                panel.show_feedback("Program Settings were rejected")
+            self._project_actions(self._command_router.snapshot())
+            return
+        self._sync_from_workspace()
+        tab = next(
+            (
+                item
+                for item in self._workspace.observe().tabs
+                if item.tab_id == runtime.tab_id
+                and item.session_id == runtime.session_id
+            ),
+            None,
+        )
+        if tab is not None and tab.project_revision != panel.base_project_revision:
+            self._project_program_settings(runtime, tab)
+        else:
+            panel.show_feedback(result.status.value)
+
+    def _reset_program_settings(
+        self,
+        runtime: _TabRuntime,
+        panel: _ProgramSettingsPanel,
+    ) -> None:
+        if self._tabs_by_id.get(runtime.tab_id) is not runtime:
+            return
+        tab = next(
+            (
+                item
+                for item in self._workspace.observe().tabs
+                if item.tab_id == runtime.tab_id
+                and item.session_id == runtime.session_id
+            ),
+            None,
+        )
+        if tab is not None:
+            self._project_program_settings(runtime, tab)
+
+    def _project_program_settings(
+        self,
+        runtime: _TabRuntime,
+        tab: ProjectTabState,
+    ) -> None:
+        observation = self._workspace.get_project_session(
+            tab_id=tab.tab_id,
+            session_id=tab.session_id,
+        ).observe()
+        project = observation.project
+        if project is None:
+            return
+        runtime.program_settings_panel.project(
+            project.sequence.program_settings,
+            tab.project_revision,
+        )
+
+    def _project_for_tab(self, tab: ProjectTabState):
+        observation = self._workspace.get_project_session(
+            tab_id=tab.tab_id,
+            session_id=tab.session_id,
+        ).observe()
+        project = observation.project
+        if project is None:
+            raise RuntimeError("A live Project tab must expose its Project")
+        return project
+
+    def _dispatch_preview_command(
+        self,
+        runtime: _TabRuntime,
+        command_id: CommandId,
+    ) -> WorkspaceCommandResult | None:
+        if command_id not in {
+            CommandId.PLAYBACK_TOGGLE,
+            CommandId.PLAYBACK_BEGIN,
+            CommandId.PLAYBACK_RETRY,
+        }:
+            raise ValueError("command_id is not a Preview command")
+        if self._tabs_by_id.get(runtime.tab_id) is not runtime:
+            return None
+        QApplication.processEvents()
+        self._publish_qt_interaction()
+        state = self._workspace.observe()
+        tab = next(
+            (
+                item
+                for item in state.tabs
+                if item.tab_id == runtime.tab_id
+                and item.session_id == runtime.session_id
+                and item.runtime_id == runtime.runtime_id
+                and item.runtime_generation == runtime.runtime_generation
+            ),
+            None,
+        )
+        if tab is None or state.current_tab_id != runtime.tab_id:
+            return None
+        target = self._target_for_tab(tab)
+        result = self._command_router.dispatch(
+            WorkspaceCommandInvocation(
+                f"preview-invocation-{uuid4().hex}",
+                command_id,
+                state.workspace_revision,
+                target=target,
+            )
+        )
+        self._accept_command_result(result)
+        return result
+
+    def _dispatch_preview_seek(self, runtime: _TabRuntime, at: Time) -> None:
+        if self._tabs_by_id.get(runtime.tab_id) is not runtime:
+            return
+        state = self._workspace.observe()
+        tab = next(
+            (
+                item
+                for item in state.tabs
+                if item.tab_id == runtime.tab_id
+                and item.session_id == runtime.session_id
+                and item.runtime_id == runtime.runtime_id
+                and item.runtime_generation == runtime.runtime_generation
+            ),
+            None,
+        )
+        if (
+            tab is None
+            or state.current_tab_id != runtime.tab_id
+            or runtime.preview_runtime is None
+        ):
+            return
+        observation = runtime.preview_runtime._seek(at)
+        self._command_router.publish_preview_observation(observation)
+        self._project_actions(self._command_router.snapshot())
+
+    def _dispatch_export_command(
+        self,
+        runtime: _TabRuntime,
+        command_id: CommandId,
+    ) -> WorkspaceCommandResult | None:
+        if command_id not in {
+            CommandId.EXPORT_START,
+            CommandId.EXPORT_CANCEL,
+            CommandId.EXPORT_RETRY,
+            CommandId.EXPORT_OPEN_OUTPUT,
+        }:
+            raise ValueError("command_id is not an Export command")
+        if self._tabs_by_id.get(runtime.tab_id) is not runtime:
+            return None
+        state = self._workspace.observe()
+        tab = next(
+            (
+                item
+                for item in state.tabs
+                if item.tab_id == runtime.tab_id
+                and item.session_id == runtime.session_id
+                and item.runtime_id == runtime.runtime_id
+                and item.runtime_generation == runtime.runtime_generation
+            ),
+            None,
+        )
+        if tab is None or state.current_tab_id != runtime.tab_id:
+            return None
+        target = self._target_for_tab(tab)
+        result = self._command_router.dispatch(
+            WorkspaceCommandInvocation(
+                f"export-invocation-{uuid4().hex}",
+                command_id,
+                state.workspace_revision,
+                target=target,
+            )
+        )
+        if (
+            command_id is CommandId.EXPORT_START
+            and result.status is CommandResultStatus.DIALOG_REQUIRED
+        ):
+            request = result.dialog_request
+            continuation = result.continuation
+            if request is None or continuation is None:
+                raise RuntimeError("Export target dialog lost its exact correlation")
+            path = self._choose_export_path()
+            if path is None:
+                result = self._command_router.continue_pending(
+                    continuation=continuation,
+                    payload=CommandDialogCancelledPayload(
+                        request.dialog_id,
+                        request.dialog_kind,
+                    ),
+                )
+            else:
+                replace_existing = path.exists()
+                if replace_existing and not self._confirm_exact_export_overwrite(path):
+                    result = self._command_router.continue_pending(
+                        continuation=continuation,
+                        payload=CommandDialogCancelledPayload(
+                            request.dialog_id,
+                            request.dialog_kind,
+                        ),
+                    )
+                else:
+                    result = self._command_router.continue_pending(
+                        continuation=continuation,
+                        payload=ExportStartCommandPayload(path, replace_existing),
+                    )
+        self._accept_command_result(result)
+        return result
+
+    def _accept_export_runtime_observation(
+        self,
+        runtime: _WorkspaceExportRuntime,
+        observation,
+        lease_id,
+        terminal_job_id,
+    ) -> bool:
+        owned = self._tabs_by_id.get(observation.tab_id)
+        if owned is None or owned.export_runtime is not runtime:
+            return False
+        released = self._command_router._accept_export_runtime_observation(
+            runtime,
+            observation,
+            lease_id=lease_id,
+            terminal_job_id=terminal_job_id,
+        )
+        if lease_id is not None and terminal_job_id is not None:
+            try:
+                self._workspace._accept_active_task_terminal(runtime)
+            except BaseException as error:
+                self.statusBar().showMessage(str(error), 8_000)
+                self._schedule_teardown_retry()
+        self._sync_from_workspace()
+        return released
+
+    def _apply_intent(self, runtime: _TabRuntime, intent: object) -> None:
+        binding = runtime.drag_binding
+        if binding is None:
+            self.statusBar().showMessage("Timeline drag origin is stale", 5_000)
+            return
+        runtime.drag_binding = None
+        result = binding.commit(intent)
+        self._publish_drag_inactive(runtime)
+        if result.view_model is not None:
+            runtime.view.set_view_model(result.view_model)
+            if result.committed:
+                self._sync_from_workspace()
+            else:
+                self._refresh_tab_labels()
+        self._project_actions(self._command_router.snapshot())
+        if result.message is not None:
+            self.statusBar().showMessage(result.message, 5_000)
+
+    def _create_current_edit_invocation(
+        self, command_id: CommandId
+    ) -> WorkspaceCommandInvocation:
+        if command_id not in (CommandId.EDIT_UNDO, CommandId.EDIT_REDO):
+            raise ValueError("command_id must be EDIT_UNDO or EDIT_REDO")
+        snapshot = self._command_router.snapshot()
+        return WorkspaceCommandInvocation(
+            f"command-invocation-{uuid4().hex}",
+            command_id,
+            snapshot.workspace_revision,
+            target=snapshot.current_target,
+        )
+
+    def _dispatch_edit_invocation(
+        self, invocation: WorkspaceCommandInvocation
+    ) -> WorkspaceCommandResult:
+        if invocation.command_id not in (CommandId.EDIT_UNDO, CommandId.EDIT_REDO):
+            raise ValueError("invocation must be EDIT_UNDO or EDIT_REDO")
+        result = self._command_router.dispatch(invocation)
+        self._accept_command_result(result)
+        return result
+
+    def _accept_command_result(self, result: WorkspaceCommandResult) -> None:
+        target = result.origin.target
+        if (
+            result.status is CommandResultStatus.EXECUTED
+            and target is not None
+            and result.command_id
+            not in {
+                CommandId.PLAYBACK_TOGGLE,
+                CommandId.PLAYBACK_BEGIN,
+                CommandId.PLAYBACK_RETRY,
+                CommandId.EXPORT_OPEN_PANEL,
+                CommandId.EXPORT_START,
+                CommandId.EXPORT_CANCEL,
+                CommandId.EXPORT_RETRY,
+                CommandId.EXPORT_OPEN_OUTPUT,
+            }
+        ):
+            runtime = self._tabs_by_id.get(target.tab_id)
+            if self._runtime_matches_target(runtime, target):
+                runtime.view.set_view_model(
+                    self._timeline_drag_owner.build_view_model(
+                        tab_id=target.tab_id,
+                        session_id=target.session_id,
+                        runtime_id=target.runtime_id,
+                        runtime_generation=target.runtime_generation,
+                    )
+                )
+        if result.status is CommandResultStatus.EFFECT_REQUIRED:
+            outcome = self._effect_executor.consume(result)
+            if not outcome.succeeded and outcome.detail is not None:
+                self.statusBar().showMessage(outcome.detail, 5_000)
+            return
+        self._sync_from_workspace()
+        if result.status is CommandResultStatus.EXECUTED:
+            return
+        message = result.status.value
+        if result.command_rejection is not None:
+            message = result.command_rejection.code.value
+        elif (
+            result.project_edit_result is not None
+            and result.project_edit_result.error is not None
+        ):
+            message = result.project_edit_result.error.message
+        elif result.owner_error is not None:
+            message = result.owner_error.message
+        self.statusBar().showMessage(message, 5_000)
+
+    def _project_actions(self, snapshot: WorkspaceCommandStateSnapshot) -> None:
+        for key, command_id in self._action_commands.items():
+            state = snapshot.state_for(command_id)
+            action = self._actions[key]
+            action.setVisible(state.visible)
+            action.setEnabled(state.enabled)
+            if state.checked is not None:
+                action.setCheckable(True)
+                action.setChecked(state.checked)
+            reason = "" if state.reason_code is None else state.reason_code.value
+            action.setStatusTip(reason)
+            action.setToolTip(reason)
+        for runtime in self._tabs_by_id.values():
+            local = self._command_router.snapshot_for(
+                tab_id=runtime.tab_id,
+                session_id=runtime.session_id,
+                runtime_id=runtime.runtime_id,
+                runtime_generation=runtime.runtime_generation,
+            )
+            if local is not None:
+                runtime.program_settings_panel.update_command_state(
+                    local.state_for(CommandId.EDIT_APPLY_PROGRAM_SETTINGS)
+                )
+                if runtime.export_runtime is not None:
+                    runtime.export_runtime.project_command_snapshot(local)
+
+    def _target_for_tab(self, tab: ProjectTabState) -> WorkspaceCommandTarget:
+        snapshot = self._command_router.snapshot_for(
+            tab_id=tab.tab_id,
+            session_id=tab.session_id,
+            runtime_id=tab.runtime_id,
+            runtime_generation=tab.runtime_generation,
+        )
+        if snapshot is None:
+            raise RuntimeError("Project command target is no longer live")
+        return WorkspaceCommandTarget(
+            snapshot.tab_id,
+            snapshot.session_id,
+            snapshot.runtime_id,
+            snapshot.runtime_generation,
+            snapshot.tab_revision,
+            snapshot.session_revision,
+            snapshot.project_revision,
+            snapshot.runtime_revision,
+            snapshot.command_revision,
+            snapshot.focus_scope,
+            snapshot.focus_epoch,
+            snapshot.selection_correlation,
+        )
+
+    def _publish_qt_interaction(self) -> None:
+        if not hasattr(self, "_interaction_observer"):
+            return
+        try:
+            if not self._actions or not self.menuBar():
+                return
+        except RuntimeError:
+            return
+        focus_scope, modal_active, ime_composing = self._interaction_observer.observe()
+        if modal_active or ime_composing or focus_scope is not FocusScope.TIMELINE:
+            self._cancel_all_runtime_drags()
+        self._command_router.update_application_interaction(
+            modal_active=modal_active
+        )
+        snapshot = self._command_router.snapshot()
+        target = snapshot.current_target
+        if target is not None:
+            try:
+                self._command_router.update_interaction(
+                    target=target,
+                    focus_scope=focus_scope,
+                    modal_active=modal_active,
+                    ime_composing=ime_composing,
+                )
+            except ValueError:
+                pass
+        self._project_actions(self._command_router.snapshot())
+
+    def _publish_timeline_selection(
+        self, runtime: _TabRuntime, clip_id: object
+    ) -> None:
+        if runtime.drag_binding is not None:
+            self._cancel_runtime_drag(runtime)
+        tab = next(
+            (item for item in self._workspace.observe().tabs if item.tab_id == runtime.tab_id),
+            None,
+        )
+        if tab is None or runtime.session_id != tab.session_id:
+            return
+        target = self._target_for_tab(tab)
+        selected = () if clip_id is None else (str(clip_id),)
+        self._command_router.update_interaction(
+            target=target,
+            focus_scope=FocusScope.TIMELINE,
+            selected_clip_ids=selected,
+            primary_clip_id=None if not selected else selected[0],
+        )
+        self._project_actions(self._command_router.snapshot())
+
+    def _publish_timeline_drag(self, runtime: _TabRuntime, active: bool) -> None:
+        tab = next(
+            (item for item in self._workspace.observe().tabs if item.tab_id == runtime.tab_id),
+            None,
+        )
+        if tab is None:
+            return
+        if not active:
+            binding = runtime.drag_binding
+            if binding is not None:
+                QTimer.singleShot(
+                    0,
+                    lambda owned=runtime, captured=binding: self._finish_drag_release(
+                        owned,
+                        captured,
+                    ),
+                )
+            return
+        target = self._target_for_tab(tab)
+        self._command_router.update_interaction(
+            target=target,
+            focus_scope=FocusScope.TIMELINE,
+            timeline_drag_active=active,
+        )
+        target = self._target_for_tab(tab)
+        runtime.drag_binding = self._timeline_drag_owner.begin(
+            target=target,
+            drag_id=f"timeline-drag-{uuid4().hex}",
+        )
+        if runtime.drag_binding is None:
+            runtime.view.timeline_scene.cancel_active_drag()
+            self._publish_drag_inactive(runtime)
+        self._project_actions(self._command_router.snapshot())
+
+    def _finish_drag_release(
+        self,
+        runtime: _TabRuntime,
+        binding: _WorkspaceTimelineDragBinding,
+    ) -> None:
+        if runtime.drag_binding is not binding:
+            return
+        self._cancel_runtime_drag(runtime)
+
+    def _cancel_runtime_drag(self, runtime: _TabRuntime) -> None:
+        binding = runtime.drag_binding
+        runtime.drag_binding = None
+        if binding is not None:
+            binding.cancel()
+        runtime.view.timeline_scene.cancel_active_drag()
+        self._publish_drag_inactive(runtime)
+
+    def _cancel_all_runtime_drags(self) -> None:
+        for runtime in tuple(self._tabs_by_id.values()):
+            if runtime.drag_binding is not None or runtime.view.timeline_scene.has_active_drag:
+                self._cancel_runtime_drag(runtime)
+
+    def _publish_drag_inactive(self, runtime: _TabRuntime) -> None:
+        tab = next(
+            (item for item in self._workspace.observe().tabs if item.tab_id == runtime.tab_id),
+            None,
+        )
+        if (
+            tab is None
+            or tab.session_id != runtime.session_id
+            or tab.runtime_id != runtime.runtime_id
+            or tab.runtime_generation != runtime.runtime_generation
+        ):
+            return
+        try:
+            target = self._target_for_tab(tab)
+            self._command_router.update_interaction(
+                target=target,
+                timeline_drag_active=False,
+            )
+        except (RuntimeError, ValueError):
+            return
+
+    def _refresh_tab_labels(self) -> None:
+        state = self._workspace.observe()
+        for tab in state.tabs:
+            runtime = self._tabs_by_id.get(tab.tab_id)
+            if runtime is None:
+                continue
+            index = self._tabs.indexOf(runtime.page)
+            if index >= 0:
+                self._tabs.setTabText(
+                    index,
+                    f"{tab.display_name}{' *' if tab.is_dirty else ''}",
+                )
+
+    @staticmethod
+    def _runtime_matches_target(
+        runtime: _TabRuntime | None,
+        target: WorkspaceCommandTarget,
+    ) -> bool:
+        return (
+            runtime is not None
+            and runtime.session_id == target.session_id
+            and runtime.runtime_id == target.runtime_id
+            and runtime.runtime_generation == target.runtime_generation
+        )
+
+    def _dispatch_timeline_command(
+        self,
+        runtime: _TabRuntime,
+        command_id: CommandId,
+        at: object,
+    ) -> WorkspaceCommandResult | None:
+        if command_id not in {CommandId.EDIT_DELETE, CommandId.EDIT_SPLIT}:
+            raise ValueError("Timeline local command is not Delete or Split")
+        tab = next(
+            (item for item in self._workspace.observe().tabs if item.tab_id == runtime.tab_id),
+            None,
+        )
+        if tab is None or runtime.session_id != tab.session_id:
+            return None
+        target = self._target_for_tab(tab)
+        kwargs = {"target": target, "focus_scope": FocusScope.TIMELINE}
+        if command_id is CommandId.EDIT_SPLIT:
+            if not isinstance(at, Time):
+                raise TypeError("Split command requires a Core Time")
+            kwargs["playhead"] = at
+        self._command_router.update_interaction(**kwargs)
+        snapshot = self._command_router.snapshot()
+        target = self._target_for_tab(tab)
+        result = self._command_router.dispatch(
+            WorkspaceCommandInvocation(
+                f"timeline-command-{uuid4().hex}",
+                command_id,
+                snapshot.workspace_revision,
+                target=target,
+            )
+        )
+        self._accept_command_result(result)
+        return result
+
+    def _delete_current(self) -> WorkspaceCommandResult | None:
+        runtime = self._current_runtime()
+        return None if runtime is None else self._dispatch_timeline_command(
+            runtime, CommandId.EDIT_DELETE, None
+        )
+
+    def _split_current_at_playhead(self) -> WorkspaceCommandResult | None:
+        runtime = self._current_runtime()
+        return None if runtime is None else self._dispatch_timeline_command(
+            runtime, CommandId.EDIT_SPLIT, Time.zero()
+        )
+
+    def _execute_panel_effect(self, effect: CommandShellEffect) -> bool:
+        if effect.kind is not CommandShellEffectKind.SET_EXPORT_PANEL_VISIBLE:
+            return False
+        target = effect.origin.target
+        runtime = None if target is None else self._tabs_by_id.get(target.tab_id)
+        if not self._runtime_matches_target(runtime, target):
+            return False
+        if effect.target_visible is None:
+            raise RuntimeError("Export panel effect lost its visibility target")
+        runtime.export_panel.setVisible(effect.target_visible)
+        tab = next(
+            (
+                item
+                for item in self._workspace.observe().tabs
+                if item.tab_id == runtime.tab_id
+                and item.session_id == runtime.session_id
+            ),
+            None,
+        )
+        if tab is None:
+            return False
+        self._command_router.update_interaction(
+            target=self._target_for_tab(tab),
+            export_panel_visible=effect.target_visible,
+        )
+        return True
+
+    def _open_export_panel(self) -> WorkspaceCommandResult | None:
+        runtime = self._current_runtime()
+        if runtime is None:
+            return None
+        state = self._workspace.observe()
+        tab = next(
+            (item for item in state.tabs if item.tab_id == runtime.tab_id),
+            None,
+        )
+        if tab is None:
+            return None
+        result = self._command_router.dispatch(
+            WorkspaceCommandInvocation(
+                f"export-panel-invocation-{uuid4().hex}",
+                CommandId.EXPORT_OPEN_PANEL,
+                state.workspace_revision,
+                target=self._target_for_tab(tab),
+            )
+        )
+        self._accept_command_result(result)
+        return result
+
+    def _execute_theme_effect(self, effect: CommandShellEffect) -> bool:
+        del effect
+        return False
+
+    def _accept_effect_refresh(
+        self, workspace_snapshot, _target_snapshot, _origin
+    ) -> None:
+        self._project_actions(workspace_snapshot)
+
+    def _submit_lifecycle_invocation(
+        self,
+        invocation: WorkspaceCommandInvocation,
+    ) -> str | None:
+        target_id = None if invocation.target is None else invocation.target.tab_id
+        family = (
+            "save"
+            if invocation.command_id
+            in (CommandId.DOCUMENT_SAVE, CommandId.DOCUMENT_SAVE_AS)
+            else invocation.command_id.value
+        )
+        busy_key = (family, target_id)
+        if busy_key in self._lifecycle_busy or busy_key in self._lifecycle_modal_busy:
+            self.statusBar().showMessage(
+                "That document operation is already in progress",
+                5_000,
+            )
+            return None
+        flow_id = invocation.invocation_id
+        flow = _LifecycleFlow(flow_id, invocation, busy_key)
+        self._lifecycle_flows[flow_id] = flow
+        self._lifecycle_busy.add(busy_key)
+        try:
+            self._lifecycle_driver.submit_dispatch(
+                flow_id,
+                self._command_router,
+                invocation,
+            )
+        except BaseException:
+            self._finish_lifecycle_flow(flow_id)
+            raise
+        return flow_id
+
+    def _begin_target_dialog(
+        self,
+        command_id: CommandId,
+        target: WorkspaceCommandTarget | None,
+    ) -> WorkspaceCommandResult | None:
+        snapshot = self._command_router.snapshot()
+        result = self._command_router.dispatch(
+            WorkspaceCommandInvocation(
+                f"dialog-invocation-{uuid4().hex}",
+                command_id,
+                snapshot.workspace_revision,
+                target=target,
+            )
+        )
+        if result.status is not CommandResultStatus.DIALOG_REQUIRED:
+            self._accept_command_result(result)
+            return None
+        return result
+
+    def _cancel_target_dialog(self, initial: WorkspaceCommandResult) -> None:
+        request = initial.dialog_request
+        continuation = initial.continuation
+        if request is None or continuation is None:
+            raise RuntimeError("target dialog result lost correlation")
+        result = self._command_router.continue_pending(
+            continuation=continuation,
+            payload=CommandDialogCancelledPayload(
+                request.dialog_id,
+                request.dialog_kind,
+            ),
+        )
+        self._last_lifecycle_result = result
+        self._accept_command_result(result)
+
+    def _run_target_dialog_resume(
+        self,
+        initial: WorkspaceCommandResult,
+        payload: object,
+    ) -> WorkspaceCommandResult | None:
+        continuation = initial.continuation
+        if continuation is None:
+            raise RuntimeError("target dialog result lost continuation")
+        target_id = (
+            None if initial.origin.target is None else initial.origin.target.tab_id
+        )
+        family = (
+            "save"
+            if initial.command_id is CommandId.DOCUMENT_SAVE_AS
+            else initial.command_id.value
+        )
+        busy_key = (family, target_id)
+        if busy_key in self._lifecycle_busy:
+            self.statusBar().showMessage(
+                "That document operation is already in progress", 5_000
+            )
+            return None
+        invocation = WorkspaceCommandInvocation(
+            initial.origin.invocation_id,
+            initial.command_id,
+            initial.origin.captured_workspace_revision,
+            target=initial.origin.target,
+        )
+        flow = _LifecycleFlow(invocation.invocation_id, invocation, busy_key, continuation)
+        self._lifecycle_flows[flow.flow_id] = flow
+        self._lifecycle_busy.add(busy_key)
+        try:
+            self._lifecycle_driver.submit_continue(
+                flow.flow_id,
+                self._command_router,
+                continuation,
+                payload,
+            )
+        except BaseException:
+            self._finish_lifecycle_flow(flow.flow_id)
+            raise
+        return self._wait_lifecycle_flow(flow.flow_id)
+
+    def _choose_lifecycle_path(
+        self,
+        busy_key: tuple[str, str | None],
+        chooser: Callable[[], Path | None],
+    ) -> Path | None:
+        if busy_key in self._lifecycle_busy or busy_key in self._lifecycle_modal_busy:
+            self.statusBar().showMessage(
+                "That document operation is already awaiting input",
+                5_000,
+            )
+            return None
+        self._lifecycle_modal_busy.add(busy_key)
+        try:
+            return chooser()
+        finally:
+            self._lifecycle_modal_busy.discard(busy_key)
+
+    def _dialog_flow_busy(self, busy_key: tuple[str, str | None]) -> bool:
+        if busy_key not in self._lifecycle_busy and busy_key not in self._lifecycle_modal_busy:
+            return False
+        self.statusBar().showMessage(
+            "That document operation is already awaiting input",
+            5_000,
+        )
+        return True
+
+    def _run_lifecycle_invocation(
+        self,
+        invocation: WorkspaceCommandInvocation,
+    ) -> WorkspaceCommandResult | None:
+        flow_id = self._submit_lifecycle_invocation(invocation)
+        if flow_id is None:
+            return None
+        return self._wait_lifecycle_flow(flow_id)
+
+    def _wait_lifecycle_flow(
+        self, flow_id: str
+    ) -> WorkspaceCommandResult:
+        if flow_id in self._lifecycle_flows:
+            waiter = QEventLoop(self)
+            self._lifecycle_waiters[flow_id] = waiter
+            waiter.exec()
+            self._lifecycle_waiters.pop(flow_id, None)
+        outcome = self._lifecycle_outcomes.pop(flow_id)
+        if isinstance(outcome, BaseException):
+            raise outcome
+        return outcome
+
+    def _continue_lifecycle_flow(
+        self,
+        flow: _LifecycleFlow,
+        request: ContinueWorkspaceLifecycleRequest,
+    ) -> None:
+        outer = flow.outer
+        if outer is None:
+            raise RuntimeError("Lifecycle continuation has no Router correlation")
+        self._lifecycle_driver.submit_continue(
+            flow.flow_id,
+            self._command_router,
+            outer,
+            request,
+        )
+
+    def _accept_lifecycle_worker_result(
+        self,
+        job: _LifecycleJob,
+        result: WorkspaceCommandResult,
+    ) -> None:
+        flow = self._lifecycle_flows.get(job.flow_id)
+        if flow is None:
+            return
+        self._last_lifecycle_result = result
+        if result.continuation is not None:
+            flow.outer = result.continuation
+        self._accept_lifecycle_command_projection(result, flow.invocation)
+        if result.status is CommandResultStatus.PENDING:
+            if result.continuation is None or result.lifecycle_result is None:
+                self._finish_lifecycle_flow(flow.flow_id, result)
+                return
+            if flow.invocation.command_id in (
+                CommandId.DOCUMENT_OPEN,
+                CommandId.DOCUMENT_OPEN_RECENT,
+            ):
+                self._prompt_legacy_migration(flow, result)
+                return
+            if flow.invocation.command_id is CommandId.DOCUMENT_CLOSE:
+                self._prompt_close_decision(flow, result)
+                return
+            self._finish_lifecycle_flow(flow.flow_id, result)
+            return
+        self._finish_lifecycle_flow(flow.flow_id, result)
+
+    def _accept_lifecycle_worker_error(
+        self,
+        job: _LifecycleJob,
+        error: BaseException,
+    ) -> None:
+        self.statusBar().showMessage(str(error), 8_000)
+        self._sync_from_workspace()
+        self._schedule_teardown_retry()
+        self._finish_lifecycle_flow(job.flow_id, error)
+
+    def _accept_lifecycle_command_projection(
+        self,
+        result: WorkspaceCommandResult,
+        invocation: WorkspaceCommandInvocation | None = None,
+    ) -> None:
+        target = result.origin.target
+        workspace_state = (
+            self._workspace.observe()
+            if result.lifecycle_result is None
+            else result.lifecycle_result.workspace_state
+        )
+        live_workspace_state = self._workspace.observe()
+        target_is_live = target is not None and any(
+            tab.tab_id == target.tab_id
+            and tab.session_id == target.session_id
+            and tab.runtime_id == target.runtime_id
+            and tab.runtime_generation == target.runtime_generation
+            and tab.status is ProjectTabStatus.READY
+            for tab in live_workspace_state.tabs
+        )
+        if target_is_live:
+            runtime = self._tabs_by_id.get(target.tab_id)
+            if self._runtime_matches_target(runtime, target):
+                runtime.view.set_view_model(
+                    self._timeline_drag_owner.build_view_model(
+                        tab_id=target.tab_id,
+                        session_id=target.session_id,
+                        runtime_id=target.runtime_id,
+                        runtime_generation=target.runtime_generation,
+                    )
+                )
+        self._sync_from_workspace()
+        message = self._command_result_error_message(result, invocation)
+        if message is not None:
+            self.statusBar().showMessage(message, 8_000)
+        if (
+            self._exit_transaction_active
+            or live_workspace_state.exit_delivery is not None
+            or live_workspace_state.status is WorkspaceStatus.CLOSED
+        ):
+            self._exit_observed_revision = live_workspace_state.workspace_revision
+            self._drive_exit_state(live_workspace_state, automatic=True)
+
+    def _prompt_legacy_migration(
+        self,
+        flow: _LifecycleFlow,
+        result: WorkspaceCommandResult,
+    ) -> None:
+        lifecycle = result.lifecycle_result
+        decision = lifecycle.decision
+        inner = lifecycle.continuation
+        if (
+            inner is None
+            or inner.kind is not WorkspaceLifecycleContinuationKind.LEGACY_MIGRATION
+            or decision is None
+        ):
+            self._finish_lifecycle_flow(flow.flow_id, result)
+            return
+        migration_context = (
+            f"Source: {decision.path}\n"
+            f"Legacy schema: {decision.source_schema}\n"
+            "The source file will not be modified. Migration opens a converted "
+            "project in memory; use Save As to publish a v0.3 project."
+        )
+        sequence_name, accepted = QInputDialog.getText(
+            self,
+            f"Migrate Legacy Project - {decision.path.name}",
+            f"{migration_context}\n\nSequence name:",
+            text="Program",
+        )
+        if not accepted:
+            self._continue_lifecycle_flow(
+                flow,
+                ContinueWorkspaceLifecycleRequest(inner, cancel=True),
+            )
+            return
+        timeline_name = None
+        if decision.required_mode is ProjectMigrationMode.CREATE_EMPTY_GRAPH:
+            timeline_name, accepted = QInputDialog.getText(
+                self,
+                f"Migrate Legacy Project - {decision.path.name}",
+                f"{migration_context}\n\nTimeline name:",
+                text="Timeline",
+            )
+            if not accepted:
+                self._continue_lifecycle_flow(
+                    flow,
+                    ContinueWorkspaceLifecycleRequest(inner, cancel=True),
+                )
+                return
+        try:
+            program_settings = self._prompt_legacy_program_settings(decision)
+        except _LegacyProgramSettingsCancelled:
+            self._continue_lifecycle_flow(
+                flow,
+                ContinueWorkspaceLifecycleRequest(inner, cancel=True),
+            )
+            return
+        request = ContinueWorkspaceLifecycleRequest(
+            inner,
+            migration_intent=ProjectMigrationIntent(
+                decision.required_mode,
+                decision.sequence_id,
+                sequence_name,
+                decision.timeline_id,
+                timeline_name,
+                program_settings,
+            ),
+        )
+        self._continue_lifecycle_flow(flow, request)
+
+    def _prompt_legacy_program_settings(self, decision) -> ProgramSettings:
+        source = decision.source_timeline
+        dialog = self._program_settings_dialog_factory(
+            self,
+            suggested_edit_rate=None if source is None else source.edit_rate,
+            title=f"Migrate Legacy Project - {decision.path.name}",
+            require_full_confirmation=True,
+        )
+        try:
+            if dialog.exec() != QDialog.DialogCode.Accepted:
+                raise _LegacyProgramSettingsCancelled
+            return dialog.program_settings()
+        finally:
+            dialog.deleteLater()
+
+    def _prompt_close_decision(
+        self,
+        flow: _LifecycleFlow,
+        result: WorkspaceCommandResult,
+    ) -> None:
+        lifecycle = result.lifecycle_result
+        decision = lifecycle.decision
+        inner = lifecycle.continuation
+        if inner is None:
+            self._finish_lifecycle_flow(flow.flow_id, result)
+            return
+        if isinstance(decision, CloseDirtyDecision):
+            origin_tab = _tab_for_close_decision(lifecycle.workspace_state, decision)
+            if origin_tab is None:
+                self._continue_lifecycle_flow(
+                    flow,
+                    ContinueWorkspaceLifecycleRequest(inner, cancel=True),
+                )
+                return
+            choice = QMessageBox.question(
+                self,
+                f'Close "{origin_tab.display_name}"',
+                (
+                    f"Project: {origin_tab.display_name}\n"
+                    f"Path: {decision.path}\n\n"
+                    "Save - save this project, then close it.\n"
+                    "Discard - discard its unsaved changes, then close it.\n"
+                    "Cancel - keep this project open."
+                ),
+                QMessageBox.StandardButton.Save
+                | QMessageBox.StandardButton.Discard
+                | QMessageBox.StandardButton.Cancel,
+                QMessageBox.StandardButton.Save,
+            )
+            if choice == QMessageBox.StandardButton.Cancel:
+                request = ContinueWorkspaceLifecycleRequest(inner, cancel=True)
+            else:
+                request = ContinueWorkspaceLifecycleRequest(
+                    inner,
+                    dirty_decision=(
+                        ExitTabDecision.SAVE
+                        if choice == QMessageBox.StandardButton.Save
+                        else ExitTabDecision.DISCARD
+                    ),
+                )
+            self._continue_lifecycle_flow(flow, request)
+            return
+        if isinstance(decision, CloseTaskDecision):
+            origin_tab = _tab_for_close_decision(lifecycle.workspace_state, decision)
+            if origin_tab is None:
+                action = CloseTaskAction.RETURN_TO_EDITING
+            else:
+                action = self._choose_close_task_action(decision, origin_tab)
+            request = ContinueWorkspaceLifecycleRequest(inner, task_action=action)
+            self._continue_lifecycle_flow(flow, request)
+            return
+        self._finish_lifecycle_flow(flow.flow_id, result)
+
+    def _choose_close_task_action(
+        self,
+        decision: CloseTaskDecision,
+        origin_tab: ProjectTabState,
+    ) -> CloseTaskAction:
+        box = QMessageBox(self)
+        box.setWindowTitle(f'Task Active - "{origin_tab.display_name}"')
+        labels = {
+            CloseTaskAction.WAIT: "Wait",
+            CloseTaskAction.CANCEL: "Cancel Task",
+            CloseTaskAction.RETURN_TO_EDITING: "Return to Editing",
+        }
+        effects = {
+            CloseTaskAction.WAIT: (
+                "Wait - wait for the active task to finish; close this project "
+                "only after the task reaches a terminal state."
+            ),
+            CloseTaskAction.CANCEL: (
+                "Cancel Task - request task cancellation; close this project "
+                "only after the task reaches a terminal state."
+            ),
+            CloseTaskAction.RETURN_TO_EDITING: (
+                "Return to Editing - keep this project open and leave the task "
+                "under its current owner."
+            ),
+        }
+        box.setText(
+            f"Project: {origin_tab.display_name}\n"
+            f"Path: {origin_tab.path}\n"
+            "This project has an active task. Closing it has these available "
+            "effects:\n\n"
+            + "\n".join(effects[action] for action in decision.allowed)
+        )
+        buttons = {}
+        for action in decision.allowed:
+            role = (
+                QMessageBox.ButtonRole.RejectRole
+                if action is CloseTaskAction.RETURN_TO_EDITING
+                else QMessageBox.ButtonRole.ActionRole
+            )
+            button = box.addButton(labels[action], role)
+            buttons[button] = action
+            if action is CloseTaskAction.RETURN_TO_EDITING:
+                box.setEscapeButton(button)
+        safe_default = next(
+            (
+                action
+                for action in (
+                    CloseTaskAction.WAIT,
+                    CloseTaskAction.RETURN_TO_EDITING,
+                )
+                if action in decision.allowed
+            ),
+            None,
+        )
+        if safe_default is not None:
+            box.setDefaultButton(next(
+                button for button, action in buttons.items() if action is safe_default
+            ))
+        box.exec()
+        return buttons.get(box.clickedButton(), CloseTaskAction.RETURN_TO_EDITING)
+
+    def _finish_lifecycle_flow(
+        self,
+        flow_id: str,
+        outcome: WorkspaceCommandResult | BaseException | None = None,
+    ) -> None:
+        flow = self._lifecycle_flows.pop(flow_id, None)
+        if flow is not None:
+            self._lifecycle_busy.discard(flow.busy_key)
+        if outcome is not None:
+            self._lifecycle_outcomes[flow_id] = outcome
+        waiter = self._lifecycle_waiters.get(flow_id)
+        if waiter is not None:
+            waiter.quit()
+
+    def _lifecycle_workers_idle(self) -> None:
+        self._lifecycle_driver.release_if_idle()
+
+    def _accept_exit_command_result(
+        self,
+        result: WorkspaceCommandResult,
+        *,
+        automatic: bool = False,
+    ) -> None:
+        self._exit_last_result = result
+        if result.status is CommandResultStatus.EFFECT_REQUIRED:
+            self._effect_executor.consume(result)
+            return
+        if result.continuation is not None:
+            if self._exit_outer is None:
+                self._exit_outer = result.continuation
+            elif self._exit_outer.origin != result.continuation.origin:
+                self.statusBar().showMessage(
+                    "Exit continuation correlation changed unexpectedly",
+                    8_000,
+                )
+                return
+            else:
+                self._exit_outer = result.continuation
+        message = self._command_result_error_message(result)
+        if message is not None:
+            self.statusBar().showMessage(message, 8_000)
+        if result.continuation_rejection is not None:
+            self._drive_exit_state(
+                self._workspace.observe(),
+                error_message=message,
+                automatic=True,
+            )
+            return
+        state = self._workspace.observe()
+        delivery = state.exit_delivery
+        if (
+            automatic
+            and delivery is not None
+            and delivery.pending_kind
+            is WorkspaceLifecyclePendingKind.CHILD_TERMINAL
+            and delivery.continuation is not None
+            and delivery.decision is None
+        ):
+            self._exit_suppressed_return_id = (
+                delivery.continuation.continuation_id
+            )
+        self._drive_exit_state(
+            state,
+            error_message=message,
+            automatic=automatic,
+        )
+
+    def _drive_exit_state(
+        self,
+        state: WorkspaceState,
+        *,
+        error_message: str | None = None,
+        automatic: bool = False,
+        force_prompt: bool = False,
+    ) -> None:
+        self._invalidate_exit_dialog_if_stale(state)
+        self._sync_from_workspace()
+        if state.status is WorkspaceStatus.CLOSED:
+            self._exit_transaction_active = False
+            self._exit_outer = None
+            self._exit_decision = None
+            self._exit_suppressed_return_id = None
+            self._finalize_exit_effect()
+            return
+        delivery = state.exit_delivery
+        if state.status is WorkspaceStatus.ACTIVE and delivery is None:
+            self._exit_transaction_active = False
+            self._exit_outer = None
+            self._exit_decision = None
+            self._exit_suppressed_return_id = None
+            self._exit_driver.end_transaction_if_idle()
+            self._restore_exit_focus()
+            return
+        self._exit_transaction_active = True
+        self._exit_driver.begin_monitoring()
+        if delivery is None:
+            self.statusBar().showMessage(
+                error_message or "Exit is unavailable; the window remains open",
+                8_000,
+            )
+            self._restore_exit_focus()
+            return
+        if delivery.decision is not None:
+            self._exit_decision = delivery.decision
+        if (
+            state.status is WorkspaceStatus.EXITING
+            or delivery.continuation_claimed
+            or delivery.continuation is None
+        ):
+            self.statusBar().showMessage(
+                "Exit is finishing; the window will remain open until Workspace closes",
+                8_000,
+            )
+            self._restore_exit_focus()
+            return
+        if self._exit_outer is None:
+            self.statusBar().showMessage(
+                "An Exit is already in progress without this window's Router correlation",
+                8_000,
+            )
+            self._restore_exit_focus()
+            return
+        if delivery.decision is not None:
+            if self._exit_driver.primary_active:
+                return
+            self._run_exit_dialog(
+                delivery.decision,
+                delivery.continuation,
+                error_message=error_message,
+                return_only=False,
+            )
+            return
+        if self._exit_decision is not None:
+            continuation_id = delivery.continuation.continuation_id
+            if self._exit_driver.return_active:
+                return
+            if (
+                automatic
+                and not force_prompt
+                and continuation_id == self._exit_suppressed_return_id
+            ):
+                return
+            if force_prompt:
+                self._exit_suppressed_return_id = None
+            self._run_exit_dialog(
+                self._exit_decision,
+                delivery.continuation,
+                error_message=error_message,
+                return_only=True,
+            )
+            return
+        self.statusBar().showMessage(
+            "Exit is waiting for its original operation; Return remains available",
+            8_000,
+        )
+        self._restore_exit_focus()
+
+    def _run_exit_dialog(
+        self,
+        decision: ExitAggregateDecision,
+        inner_continuation: WorkspaceLifecycleContinuation,
+        *,
+        error_message: str | None,
+        return_only: bool,
+    ) -> None:
+        if self._exit_modal_active or self._exit_outer is None:
+            return
+        outer = self._exit_outer
+        self._exit_modal_active = True
+        self._exit_dialog_invalidated = False
+        dialog = self._exit_dialog_factory(
+            decision,
+            self,
+            error_message=error_message,
+            return_only=return_only,
+        )
+        self._exit_dialog = dialog
+        self._exit_dialog_inner_id = inner_continuation.continuation_id
+        request: ContinueWorkspaceLifecycleRequest | None = None
+        try:
+            accepted = dialog.exec() == QDialog.DialogCode.Accepted
+            if self._exit_dialog_invalidated:
+                return
+            if accepted and return_only:
+                self._exit_suppressed_return_id = inner_continuation.continuation_id
+                self.statusBar().showMessage(
+                    "Exit is still waiting; use Exit again to return to editing",
+                    8_000,
+                )
+                return
+            if accepted:
+                try:
+                    plan = dialog.build_plan()
+                except ValueError as error:
+                    self.statusBar().showMessage(str(error), 8_000)
+                    return
+                request = ContinueWorkspaceLifecycleRequest(
+                    inner_continuation,
+                    exit_plan=plan,
+                )
+            else:
+                request = ContinueWorkspaceLifecycleRequest(
+                    inner_continuation,
+                    cancel=True,
+                )
+        finally:
+            self._exit_modal_active = False
+            self._exit_dialog = None
+            self._exit_dialog_inner_id = None
+            self._exit_dialog_invalidated = False
+            dialog.deleteLater()
+            self._restore_exit_focus()
+        if request is None:
+            return
+        kind = _ExitJobKind.RETURN if return_only else _ExitJobKind.PRIMARY
+        try:
+            self._exit_driver.submit(
+                kind,
+                self._command_router,
+                outer,
+                request,
+            )
+        except RuntimeError as error:
+            self._handle_exit_runtime_failure(error)
+
+    def _poll_exit_public_state(self) -> None:
+        if not self._exit_transaction_active:
+            return
+        state = self._workspace.observe()
+        if state.workspace_revision == self._exit_observed_revision:
+            return
+        self._exit_observed_revision = state.workspace_revision
+        self._drive_exit_state(state, automatic=True)
+
+    def _accept_exit_worker_result(
+        self,
+        _kind: _ExitJobKind,
+        result: WorkspaceCommandResult,
+    ) -> None:
+        self._accept_exit_command_result(result, automatic=True)
+
+    def _accept_exit_worker_error(
+        self,
+        _kind: _ExitJobKind,
+        error: BaseException,
+    ) -> None:
+        self._handle_exit_runtime_failure(error)
+
+    def _exit_workers_idle(self) -> None:
+        state = self._workspace.observe()
+        if state.status is WorkspaceStatus.CLOSED:
+            self._exit_driver.end_transaction_if_idle()
+            self._drive_exit_state(state, automatic=True)
+        elif state.status is WorkspaceStatus.ACTIVE and state.exit_delivery is None:
+            self._exit_driver.end_transaction_if_idle()
+            self._drive_exit_state(state, automatic=True)
+
+    def _invalidate_exit_dialog_if_stale(self, state: WorkspaceState) -> None:
+        dialog = self._exit_dialog
+        inner_id = self._exit_dialog_inner_id
+        if dialog is None or inner_id is None:
+            return
+        delivery = state.exit_delivery
+        remains_exact = (
+            state.status is not WorkspaceStatus.CLOSED
+            and delivery is not None
+            and not delivery.continuation_claimed
+            and delivery.continuation is not None
+            and delivery.continuation.continuation_id == inner_id
+        )
+        if remains_exact:
+            return
+        self._exit_dialog_invalidated = True
+        dialog.reject()
+
+    def _focus_exit_dialog(self) -> None:
+        dialog = self._exit_dialog
+        if dialog is None:
+            return
+        try:
+            dialog.raise_()
+            dialog.activateWindow()
+        except RuntimeError:
+            pass
+
+    def _command_result_error_message(
+        self,
+        result: WorkspaceCommandResult,
+        invocation: WorkspaceCommandInvocation | None = None,
+    ) -> str | None:
+        message: str | None = None
+        if result.operation_error is not None:
+            message = result.operation_error.message
+        elif result.owner_error is not None:
+            message = result.owner_error.message
+        elif (
+            result.lifecycle_result is not None
+            and result.lifecycle_result.error is not None
+        ):
+            message = getattr(
+                result.lifecycle_result.error,
+                "message",
+                str(result.lifecycle_result.error),
+            )
+        elif result.continuation_rejection is not None:
+            message = result.continuation_rejection.code.value
+        elif result.command_rejection is not None:
+            message = result.command_rejection.code.value
+        if message is None:
+            return None
+
+        if result.command_id in (
+            CommandId.DOCUMENT_SAVE,
+            CommandId.DOCUMENT_SAVE_AS,
+            CommandId.DOCUMENT_CLOSE,
+        ):
+            state = (
+                self._workspace.observe()
+                if result.lifecycle_result is None
+                else result.lifecycle_result.workspace_state
+            )
+            origin_tab = _tab_for_target(state, result.origin.target)
+            if origin_tab is None:
+                return message
+            dirty_state = "still dirty" if origin_tab.is_dirty else "clean"
+            return (
+                f'"{origin_tab.display_name}" ({origin_tab.path}): {message} '
+                f"The project remains open and is {dirty_state}."
+            )
+
+        payload = None if invocation is None else invocation.payload
+        affected_path = getattr(payload, "path", None)
+        if affected_path is None:
+            affected_path = getattr(payload, "target", None)
+        if isinstance(affected_path, Path):
+            return f"{affected_path}: {message}"
+        return message
+
+    def _handle_exit_runtime_failure(self, error: BaseException) -> None:
+        self.statusBar().showMessage(str(error), 8_000)
+        state = self._workspace.observe()
+        if state.status is WorkspaceStatus.CLOSED:
+            self._drive_exit_state(state, error_message=str(error))
+            return
+        self._exit_transaction_active = state.exit_delivery is not None
+        if not self._exit_transaction_active:
+            self._exit_outer = None
+            self._exit_decision = None
+        self._sync_from_workspace()
+        self._schedule_teardown_retry()
+        self._restore_exit_focus()
+
+    def _schedule_teardown_retry(self) -> None:
+        state = self._workspace.observe()
+        error = state.operation_error
+        if (
+            error is None
+            or error.code is not WorkspaceOperationErrorCode.CLOSE_BLOCKED
+            or error.phase is not WorkspaceOperationPhase.TEARING_DOWN
+            or error.operation_id is None
+            or error.operation_id in self._teardown_retry_attempted
+        ):
+            return
+        operation_id = error.operation_id
+        if (
+            state.status is WorkspaceStatus.EXITING
+            and state.exit_delivery is not None
+            and state.exit_delivery.operation_id == operation_id
+        ):
+            retry = lambda: self._retry_exit_teardown(operation_id)
+        else:
+            tab = next(
+                (
+                    item
+                    for item in state.tabs
+                    if item.tab_id == error.tab_id
+                    and item.status is ProjectTabStatus.CLOSING
+                    and item.operation_id == operation_id
+                ),
+                None,
+            )
+            if tab is None:
+                return
+            retry = lambda: self._retry_close_teardown(operation_id, tab)
+        self._teardown_retry_attempted.add(operation_id)
+        QTimer.singleShot(0, retry)
+
+    def _retry_close_teardown(self, operation_id: str, tab: ProjectTabState) -> None:
+        try:
+            self._workspace._retry_close_teardown(
+                operation_id=operation_id,
+                tab_id=tab.tab_id,
+                session_id=tab.session_id,
+                runtime_id=tab.runtime_id,
+                runtime_generation=tab.runtime_generation,
+            )
+        except BaseException as error:
+            self.statusBar().showMessage(str(error), 8_000)
+        self._sync_from_workspace()
+
+    def _retry_exit_teardown(self, operation_id: str) -> None:
+        try:
+            self._workspace._retry_exit_teardown(operation_id=operation_id)
+        except BaseException as error:
+            self.statusBar().showMessage(str(error), 8_000)
+        state = self._workspace.observe()
+        self._sync_from_workspace()
+        self._drive_exit_state(state, automatic=True)
+
+    def _capture_exit_focus(self) -> None:
+        focus = QApplication.focusWidget()
+        try:
+            self._exit_focus_widget = (
+                focus if focus is not None and focus.window() is self else None
+            )
+        except RuntimeError:
+            self._exit_focus_widget = None
+
+    def _restore_exit_focus(self) -> None:
+        candidates = (
+            self._exit_focus_widget,
+            self._tabs.currentWidget(),
+            self._tabs,
+        )
+        for widget in candidates:
+            if widget is None:
+                continue
+            try:
+                if widget.window() is self and widget.isVisible():
+                    widget.setFocus(Qt.FocusReason.OtherFocusReason)
+                    return
+            except RuntimeError:
+                continue
+
+    def _request_terminal_close_once(self) -> None:
+        if self._terminal_close_requested:
+            return
+        if self._exit_driver.active or self._lifecycle_driver.active:
+            return
+        self._exit_driver.end_transaction_if_idle()
+        self._lifecycle_driver.shutdown_if_idle()
+        self._terminal_close_requested = True
+        self.close()
+
+    def _consume_terminal_close_effect(self) -> None:
+        if self._terminal_close_effect_consumed:
+            return
+        self._terminal_close_effect_consumed = True
+        self._complete_terminal_close_effect()
+
+    def _complete_terminal_close_effect(self) -> None:
+        if self._terminal_close_requested:
+            return
+        if self._exit_driver.active or self._lifecycle_driver.active:
+            QTimer.singleShot(0, self._complete_terminal_close_effect)
+            return
+        self._request_terminal_close_once()
+
+    def _finalize_exit_effect(self) -> None:
+        last = self._exit_last_result
+        if (
+            self._terminal_close_requested
+            or self._exit_effect_requested
+            or last is None
+            or last.origin.command_id is not CommandId.APPLICATION_EXIT
+            or last.status is CommandResultStatus.EFFECT_REQUIRED
+        ):
+            return
+        self._exit_effect_requested = True
+        origin = last.origin
+        result = self._command_router.dispatch(
+            WorkspaceCommandInvocation(
+                origin.invocation_id,
+                CommandId.APPLICATION_EXIT,
+                origin.captured_workspace_revision,
+                payload=ExitWorkspaceRequest(origin.captured_workspace_revision),
+            )
+        )
+        self._accept_exit_command_result(result)
+
+    def _current_index_changed(self, index: int) -> None:
+        if self._syncing_tabs or index < 0:
+            return
+        page = self._tabs.widget(index)
+        runtime = next(
+            (item for item in self._tabs_by_id.values() if item.page is page), None
+        )
+        if runtime is None:
+            return
+        self._cancel_all_runtime_drags()
+        state = self._workspace.observe()
+        if state.current_tab_id == runtime.tab_id:
+            return
+        current = self._tabs_by_id.get(state.current_tab_id)
+        if current is not None and current.preview_runtime is not None:
+            observation = current.preview_runtime.pause_for_foreground_loss()
+            self._command_router.publish_preview_observation(observation)
+        result = self._workspace.switch_current_tab(
+            SwitchCurrentTabRequest(runtime.tab_id, state.workspace_revision)
+        )
+        self._accept_lifecycle(result)
+
+    def _tabs_reordered(self, _from: int, _to: int) -> None:
+        if self._syncing_tabs:
+            return
+        from movix.app import ReorderProjectTabsRequest
+
+        tab_ids = tuple(
+            next(
+                runtime.tab_id
+                for runtime in self._tabs_by_id.values()
+                if runtime.page is self._tabs.widget(index)
+            )
+            for index in range(self._tabs.count())
+        )
+        state = self._workspace.observe()
+        self._accept_lifecycle(
+            self._workspace.reorder_tabs(
+                ReorderProjectTabsRequest(tab_ids, state.workspace_revision)
+            )
+        )
+
+    def _close_index(self, index: int) -> bool:
+        page = self._tabs.widget(index)
+        runtime = next(
+            (item for item in self._tabs_by_id.values() if item.page is page), None
+        )
+        if runtime is None:
+            return True
+        self._cancel_runtime_drag(runtime)
+        state = self._workspace.observe()
+        tab = next((item for item in state.tabs if item.tab_id == runtime.tab_id), None)
+        if tab is None:
+            return True
+        target = self._target_for_tab(tab)
+        request = CloseProjectTabRequest(
+                tab.tab_id,
+                tab.session_id,
+                state.workspace_revision,
+                target.expected_tab_revision,
+                target.expected_session_revision,
+                target.runtime_id,
+                target.expected_runtime_revision,
+                target.runtime_generation,
+            )
+        result = self._run_lifecycle_invocation(
+            WorkspaceCommandInvocation(
+                f"close-invocation-{uuid4().hex}",
+                CommandId.DOCUMENT_CLOSE,
+                state.workspace_revision,
+                target=target,
+                payload=request,
+            )
+        )
+        return (
+            result is not None
+            and result.status is CommandResultStatus.EXECUTED
+        )
+
+    def _current_tab(self) -> ProjectTabState | None:
+        state = self._workspace.observe()
+        return next((tab for tab in state.tabs if tab.is_current), None)
+
+    def _current_runtime(self) -> _TabRuntime | None:
+        tab = self._current_tab()
+        return None if tab is None else self._tabs_by_id.get(tab.tab_id)
+
+    def _accept_lifecycle(self, result: WorkspaceLifecycleResult) -> None:
+        self._sync_from_workspace()
+        if result.status is WorkspaceLifecycleResultStatus.REJECTED:
+            self._show_lifecycle_error(result)
+
+    def _show_lifecycle_error(self, result: WorkspaceLifecycleResult) -> None:
+        message = "Workspace operation was rejected"
+        if result.error is not None:
+            message = getattr(result.error, "message", str(result.error))
+        self.statusBar().showMessage(message, 8_000)
+
+    def _choose_open_path(self) -> Path | None:
+        value, _ = QFileDialog.getOpenFileName(
+            self, "Open Movix Project", "", "Movix Project (*.movix)"
+        )
+        return Path(value) if value else None
+
+    def _choose_save_path(self, title: str) -> Path | None:
+        value, _ = QFileDialog.getSaveFileName(
+            self, title, "", "Movix Project (*.movix)"
+        )
+        if not value:
+            return None
+        path = Path(value)
+        return path if path.suffix == ".movix" else path.with_suffix(".movix")
+
+    def _choose_new_path(self) -> Path | None:
+        value, _ = QFileDialog.getSaveFileName(
+            self,
+            "New Movix Project",
+            "",
+            "Movix Project (*.movix)",
+            options=QFileDialog.Option.DontConfirmOverwrite,
+        )
+        if not value:
+            return None
+        path = Path(value)
+        return path if path.suffix == ".movix" else path.with_suffix(".movix")
+
+    def _confirm_exact_overwrite(self, path: Path) -> bool:
+        answer = QMessageBox.question(
+            self,
+            "Replace Existing Project",
+            f"Replace this exact file?\n{path}",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        return answer == QMessageBox.StandardButton.Yes
+
+    def _choose_export_path(self) -> Path | None:
+        value, _ = QFileDialog.getSaveFileName(
+            self,
+            "Export Program",
+            "",
+            "MPEG-4 Video (*.mp4)",
+            options=QFileDialog.Option.DontConfirmOverwrite,
+        )
+        if not value:
+            return None
+        path = Path(value)
+        if path.suffix.lower() != ".mp4":
+            path = path.with_suffix(".mp4")
+        return path.resolve()
+
+    def _confirm_exact_export_overwrite(self, path: Path) -> bool:
+        answer = QMessageBox.question(
+            self,
+            "Replace Existing Export",
+            f"Replace this exact file?\n{path}",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        return answer == QMessageBox.StandardButton.Yes
 
 
-def _create_welcome_page() -> QWidget:
-    page = QWidget()
-    page.setObjectName("movix-product-welcome-page")
-    layout = QVBoxLayout(page)
-    layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
-    title = QLabel("Movix", page)
-    title.setAlignment(Qt.AlignmentFlag.AlignCenter)
-    description = QLabel("新建或打开工程后进入编辑器。", page)
-    description.setAlignment(Qt.AlignmentFlag.AlignCenter)
-    layout.addWidget(title)
-    layout.addWidget(description)
-    return page
+class _LegacyProgramSettingsCancelled(Exception):
+    pass
 
 
-def _create_media_content(parent: QWidget) -> QWidget:
-    content = QWidget(parent)
-    content.setObjectName("movix-product-media-content")
-    layout = QVBoxLayout(content)
-    title = QLabel("Media", content)
-    description = QLabel("素材区将在后续批次接入。", content)
-    description.setWordWrap(True)
-    layout.addWidget(title)
-    layout.addWidget(description)
-    layout.addStretch(1)
-    return content
+def _tab_for_target(
+    state: WorkspaceState,
+    target: WorkspaceCommandTarget | None,
+) -> ProjectTabState | None:
+    if target is None:
+        return None
+    return next(
+        (
+            tab
+            for tab in state.tabs
+            if tab.tab_id == target.tab_id
+            and tab.session_id == target.session_id
+            and tab.runtime_id == target.runtime_id
+        ),
+        None,
+    )
 
 
-def _require_bool(value: object, field: str) -> bool:
-    if not isinstance(value, bool):
-        raise TypeError(f"{field} must be a bool")
-    return value
+def _tab_for_close_decision(
+    state: WorkspaceState,
+    decision: CloseDirtyDecision | CloseTaskDecision,
+) -> ProjectTabState | None:
+    return next(
+        (
+            tab
+            for tab in state.tabs
+            if tab.tab_id == decision.tab_id
+            and tab.session_id == decision.session_id
+            and tab.runtime_id == decision.runtime_id
+        ),
+        None,
+    )
+
+
+__all__ = ["WorkspaceWindow"]

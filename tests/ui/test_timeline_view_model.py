@@ -6,22 +6,22 @@ from unittest import TestCase
 from movix.core import FrameRate, Project, Time, TimeRange, TrackKind
 from movix.ui.viewmodel import ClipKind, TimelineViewModel
 
-from tests.core.support import make_scenario
+from tests.core.support import make_empty_project, make_scenario
 
 
 class TimelineViewModelContractTests(TestCase):
     def test_empty_timeline_generates_empty_tracks_and_clips(self) -> None:
-        project = Project.create(name="Empty project", project_id="project-empty")
-        timeline = project.create_timeline(
-            timeline_id="timeline-empty",
-            name="Empty",
-            edit_rate=FrameRate(25, 1),
+        project = make_empty_project(
+            name="Empty project", project_id="project-empty"
+        )
+        timeline = project.timeline
+
+        view_model = TimelineViewModel.from_timeline(
+            timeline, edit_rate=project.sequence.program_settings.edit_rate
         )
 
-        view_model = TimelineViewModel.from_timeline(timeline)
-
-        self.assertEqual(view_model.timeline_id, "timeline-empty")
-        self.assertEqual(view_model.timeline_name, "Empty")
+        self.assertEqual(view_model.timeline_id, "timeline-1")
+        self.assertEqual(view_model.timeline_name, "Main")
         self.assertEqual(view_model.duration, Time.zero())
         self.assertEqual(view_model.tracks, ())
         self.assertEqual(view_model.clips, ())
@@ -33,6 +33,7 @@ class TimelineViewModelContractTests(TestCase):
 
         view_model = TimelineViewModel.from_timeline(
             timeline,
+            edit_rate=scenario.project.sequence.program_settings.edit_rate,
             track_height=40,
             track_gap=8,
             ruler_height=24,
@@ -71,6 +72,7 @@ class TimelineViewModelContractTests(TestCase):
 
         view_model = TimelineViewModel.from_timeline(
             scenario.editor.timeline,
+            edit_rate=scenario.project.sequence.program_settings.edit_rate,
             pixels_per_second=50,
             track_height=32,
             track_gap=4,
@@ -114,7 +116,10 @@ class TimelineViewModelContractTests(TestCase):
             name="Greeting",
         )
 
-        view_model = TimelineViewModel.from_timeline(scenario.editor.timeline)
+        view_model = TimelineViewModel.from_timeline(
+            scenario.editor.timeline,
+            edit_rate=scenario.project.sequence.program_settings.edit_rate,
+        )
         clips_by_id = {clip.id: clip for clip in view_model.clips}
 
         self.assertEqual(clips_by_id["clip-video"].kind, ClipKind.MEDIA)
@@ -149,7 +154,10 @@ class TimelineViewModelContractTests(TestCase):
             timeline_range=TimeRange(Time.zero(), Time.seconds(2)),
         )
 
-        view_model = TimelineViewModel.from_timeline(scenario.editor.timeline)
+        view_model = TimelineViewModel.from_timeline(
+            scenario.editor.timeline,
+            edit_rate=scenario.project.sequence.program_settings.edit_rate,
+        )
         clips_by_id = {clip.id: clip for clip in view_model.clips}
         video_item = scenario.editor.timeline.get_track("track-v1").items[0]
         audio_item = scenario.editor.timeline.get_track("track-a1").items[0]
@@ -173,6 +181,7 @@ class TimelineViewModelContractTests(TestCase):
 
         view_model = TimelineViewModel.from_timeline(
             scenario.editor.timeline,
+            edit_rate=scenario.project.sequence.program_settings.edit_rate,
             pixels_per_second=25,
             tick_interval=Time.seconds(2),
         )

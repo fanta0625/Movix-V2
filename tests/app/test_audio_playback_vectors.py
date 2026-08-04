@@ -23,6 +23,7 @@ from movix.media import (
     map_audio_physical_time_to_timeline,
     resolve_audio_sample_window,
 )
+from tests.core.support import migrate_vector_project
 
 
 VECTOR_ROOT = Path(__file__).parents[1] / "vectors" / "audio_playback" / "v0_1"
@@ -53,7 +54,7 @@ def test_audio_playback_vector(
     project = (
         None
         if "project" not in document
-        else Project.from_dict(deepcopy(document["project"]))
+        else migrate_vector_project(deepcopy(document["project"]))
     )
     before = (
         project.to_dict()

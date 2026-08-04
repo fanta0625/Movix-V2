@@ -13,11 +13,13 @@ from movix.core import (
 )
 from movix.media import MediaError, import_probed_asset
 
+from tests.core.support import make_empty_project
+
 from .support import make_probe
 
 
 def make_project() -> Project:
-    return Project.create(name="Media import", project_id="project-1")
+    return make_empty_project(name="Media import", project_id="project-1")
 
 
 def test_import_preserves_global_order_and_binds_every_real_stream() -> None:
@@ -158,5 +160,5 @@ def test_success_calls_project_add_asset_once_and_does_not_create_links(
 
     assert calls == 1
     assert len(asset.streams) == 2
-    assert project.timelines == ()
+    assert project.timeline.tracks == ()
     assert isinstance(asset.streams[0], VideoStream)

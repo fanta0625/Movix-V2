@@ -7,7 +7,8 @@ from typing import TypeAlias
 from ._types import EntityId
 from .enums import ConformPolicy, TrackKind
 from .errors import CoreError, ErrorCode
-from .models import MediaClip, Project, VideoStream
+from ._target_project import Project
+from .models import MediaClip, VideoStream
 from .time import FrameRate, Time
 
 
@@ -83,13 +84,14 @@ def resolve_video_at(
             timeline_duration=duration,
         )
 
-    if not timeline.edit_rate.is_aligned(at):
+    edit_rate = project.sequence.program_settings.edit_rate
+    if not edit_rate.is_aligned(at):
         raise CoreError(
             ErrorCode.FRAME_MISALIGNED,
-            "Resolver time must align to the Timeline edit_rate",
+            "Resolver time must align to ProgramSettings edit_rate",
             entity_id=timeline.id,
             path="at",
-            details={"edit_rate": repr(timeline.edit_rate)},
+            details={"edit_rate": repr(edit_rate)},
         )
 
     layers: list[ResolvedVideoLayer] = []

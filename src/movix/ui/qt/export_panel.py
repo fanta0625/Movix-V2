@@ -202,18 +202,39 @@ class ExportPanel(QWidget):
         self._product_assert_bindable()
         self._product_binding_token = token
         self._suspend_legacy_relays()
-        self._preset.setEnabled(True)
+        self._preset.hide()
         self._browse.hide()
         self._job_canvas_title.show()
         self._job_canvas.show()
         self._receipt_title.show()
         self._receipt.show()
 
+    def _product_project_commands(
+        self,
+        token: object,
+        presentations: tuple[tuple[bool, bool, str], ...],
+    ) -> None:
+        self._require_product_binding(token)
+        buttons = self._product_command_buttons()
+        if len(presentations) != len(buttons):
+            raise ValueError("Export command presentations must match all buttons")
+        for button, presentation in zip(buttons, presentations):
+            enabled, visible, reason = presentation
+            if not isinstance(enabled, bool) or not isinstance(visible, bool):
+                raise TypeError("Export command presentation flags must be bool")
+            if not isinstance(reason, str):
+                raise TypeError("Export command reason must be a string")
+            button.setEnabled(enabled)
+            button.setVisible(visible)
+            button.setToolTip(reason)
+            button.setStatusTip(reason)
+
     def _product_release(self, token: object) -> None:
         if self._product_binding_token is not token:
             raise RuntimeError("ExportPanel product binding token does not match")
         self._product_binding_token = None
         self._resume_legacy_relays()
+        self._preset.show()
         self._browse.show()
         self._job_canvas_title.hide()
         self._job_canvas.hide()

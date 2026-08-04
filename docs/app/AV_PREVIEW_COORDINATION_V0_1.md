@@ -2,13 +2,17 @@
 
 ## 1. 文档状态与范围
 
-- 状态：已实现（Movix v0.10.2）。
+- 状态：v0.10.2 A/V transport契约已实现；当前累计NPE-CUT工作树已把该transport接入真实多标签Workspace产品路径，但完整Preview / Monitoring Product仍未完成。
+- 当前实施状态：每个READY标签拥有稳定且独立的私有`_WorkspacePreviewRuntime`，其中exact `AVPreviewCoordinator`是该标签唯一transport真相；`WorkspaceWindow`、`WorkspaceCommandRouter`、`QtAVPreviewController`和`ReferencePreviewPanel`只负责生命周期接线、exact-origin委托、调度或投影，不拥有第二份transport state。标签切换、Project revision刷新、Save As媒体目录刷新及Close/Exit teardown均已进入产品调用链。整个NPE-CUT仍处于集成未完成、不可提交状态。
 - 公共导入路径：`movix.app`。
 - 前置契约：`docs/media/AUDIO_PLAYBACK_RESOLUTION_V0_1.md`。
 - 阶段来源：`MOVIX_V2_V0_10_PLAN.md` 第 6–8、11–12、17 节。
-- 真实来源：本文与 `tests/app/test_av_preview_*.py`、`tests/app/test_playback_fakes.py` 共同固定公开行为。
+- 直接Product来源：[Preview / Monitoring Requirements](../product/PREVIEW_MONITORING_REQUIREMENTS_V0_1.md)，重点追踪`PM-REQ-005`–`PM-REQ-006`、`PM-REQ-011`–`PM-REQ-022`、`PM-REQ-059`–`PM-REQ-098`及对应场景；本文只将已有代码和测试证明的子集标为当前实现。
+- 当前真实来源：本文与`src/movix/app/av_preview.py`、`src/movix/app/preview.py`、`src/movix/ui/qt/_workspace_preview.py`、`src/movix/ui/qt/product_shell.py`及对应app/Qt测试共同固定当前行为；[Workspace Lifecycle / Command Delegation](WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md)、[Workspace Composition Architecture](../architecture/MOVIX_V2_WORKSPACE_COMPOSITION_ARCHITECTURE.md)与[ADR-0003](../adr/0003-workspace-per-tab-session-and-composition-ownership.md)固定Workspace交接边界。
 
 本文定义平台无关的 A/V transport 状态、master clock observation、buffer/sync 调度、纯端口、fake 实现、错误和生命周期。v0.10.3 的 `PyAVAudioDecoderAdapter` 与 `QtAudioDeviceAdapter` 已实现这些端口，但 PyAV decode/resample、QAudioSink、输出格式协商及设备调优仍是 adapter 实现细节，不改变本文公开状态机契约。
+
+第3、12–15节保留v0.10.2、v0.10.3、v0.10.4及v0.12.2 E1a/E1b在各自时点的实施证据；其中旧`DocumentSession`、legacy provider和双状态投影文字不得解释为当前composition。当前NPE-CUT owner、产品路线和状态矩阵以第16–18节为准。
 
 ## 2. 模块与依赖边界
 
@@ -30,11 +34,11 @@ movix.app.AVPreviewCoordinator
 - `movix.app` 不导入 PyAV、PySide6、QAudioSink、QObject、thread 或真实设备类型。
 - 端口对象只由 coordinator 在当前 runtime session 持有，不进入 `AVPreviewState`、Project、history 或 JSON。
 - fakes 可以内部使用整数 frame 做确定推进；向 coordinator 只公开 `processed_duration: Time` 和纯 sink state。
-- `movix.core`、Project JSON v0.2、Simple Plan JSON v0.1 均未修改。
+- v0.10.2批当时未修改`movix.core`、Project JSON v0.2或Simple Plan JSON v0.1；当前Project schema与writer已经是[Project JSON v0.3](../formats/PROJECT_JSON_V0_3.md)的`movix.project.v0.3`，不再以v0.2作为产品格式。
 
-## 3. 既有 `PreviewCoordinator` 兼容与迁移
+## 3. 既有 `PreviewCoordinator` 兼容与迁移（v0.10.2历史实施证据）
 
-v0.10.2 不修改 Qt，因此必须保留 v0.9 静音单帧路径，同时避免两套 A/V transport 真相：
+以下记录v0.10.2批当时未修改Qt的迁移边界，因此保留v0.9静音单帧路径，同时避免两套A/V transport真相；其中“当前example”只表示该历史时点，不描述当前Workspace产品入口：
 
 1. `AVPreviewCoordinator` 是 v0.10 起唯一的 A/V transport 真相，负责 continuous position、requested intent、audio master、buffer、sync、epoch 和 EOS。
 2. 既有 `PreviewCoordinator` 暂时保留为 v0.9 Qt 静音单帧兼容入口；当前 `examples/timeline_viewer.py` 继续只驱动该入口，因而 v0.9 行为不回归。
@@ -247,7 +251,9 @@ hard condition hold = 100 ms master progress
 - close 幂等；关闭后 transport intent 明确拒绝。
 - fakes 的 `retained_tasks` 在 close 后必须为零；不使用线程强杀。
 
-## 12. Editing integration 与工程不变量
+## 12. Editing integration 与工程不变量（v0.10.2历史实施证据）
+
+本节记录v0.10.2当时`TimelineEditCoordinator`与legacy投影的集成形状；当前NPE-CUT已改为每标签`ProjectSession`统一Project history及Qt按exact Project revision刷新，见第16–17节。
 
 `TimelineEditCoordinator(..., av_preview=...)` 只接受同一 Project 对象和 Timeline ID。
 
@@ -284,7 +290,7 @@ rejected edit 也执行同一刷新。无论 refresh、media/device/playback err
 
 v0.10.3 已补齐 PyAV resampler phase、真实 QAudioSink observation、设备 format support 与真实 worker/thread 技术证据。v0.10.4 已完成正式 Qt controller/composition 自动接入；用户已于 2026-07-16 确认真实窗口和 audible A/V sync 人工验收通过，v0.10 阶段关闭。
 
-## 14. v0.10.4 正式 Qt 消费边界
+## 14. v0.10.4 正式 Qt 消费边界（历史实施证据）
 
 - `MonotonicPlaybackClock` 是标准库纳秒 observation 的纯 `PlaybackClockPort` 实现，仅供 silent-only run 使用。
 - `has_future_linked_preview_audio()` 复用节目解析跨 gap 查询未来 linked audio；composition root 据此决定是否创建音频设备，不根据 `AVClipLink` 数量猜测。
@@ -295,7 +301,7 @@ v0.10.3 已补齐 PyAV resampler phase、真实 QAudioSink observation、设备 
 - formal editing result 直接显示 `TimelineEditResult.av_preview_state`；legacy projection 不驱动 timer 或 decoder。
 - 自动实现与用户真实窗口/扬声器验收均已完成，本契约对应的 v0.10 产品路径已最终验收；多设备或 sample-exact 声学保证仍不在范围内。
 
-## 15. v0.12.2 composition 增量：Session Runtime Owner Handoff（E1a/E1b）
+## 15. v0.12.2 composition 增量：Session Runtime Owner Handoff（E1a/E1b历史实施证据）
 
 本节是明确标记的 **v0.12.2 E1a/E1b composition 增量**：E1a 锁定 session runtime owner handoff 边界，E1b 已完成受限的 private provider/runtime bundle 与一次性 preview binding seam 纯 Python 实现；它不追改第3节和第12节已经完成的 v0.10 兼容/编辑结论，也不表示 E 整体 runtime、Qt 产品壳、真实 factory/adapter 或 composition root 已经实现。
 
@@ -304,3 +310,74 @@ v0.10.3 已补齐 PyAV resampler phase、真实 QAudioSink observation、设备 
 - 唯一允许的私有 binding seam 只允许该 coordinator 的 `av_preview` 从 None 绑定到同一 Project/Timeline 的 A/V coordinator；同一对象重复绑定幂等，替换、解绑和 identity 错配禁止。bundle 的 preview 引用与 `TimelineEditCoordinator.av_preview` 必须在同一串行 composition 提交中为同一对象或均为 None；该 seam 不加入任何 package `__all__`。
 - DocumentSession 仍是已 attach preview 的 close authority。OPENING/SAVING/CLOSING/partial-close 保留既有 session bundle；同一 session SAVING 时 coordinator、preview 及 bundle 中已有的 export 引用完全稳定，Save/Save As 不得创建、替换、绑定/解绑或丢弃它们，回 READY 后继续复用。既有“document save 不重建 preview/export”不变量不变；NO_DOCUMENT/CLOSED 后 provider 才只丢引用，不重复 close。staged/attach/binding 失败的精确清理边界见 [Document Lifecycle v0.1](DOCUMENT_LIFECYCLE_V0_1.md) 第9.1节与 [Command Routing v0.1](COMMAND_ROUTING_V0_1.md) 第4.1节。
 - `attach_child_coordinators()` 产生的 `DocumentState.state_revision` 只由下一次正常 Router projection 吸收；不得为绑定或 preview 组装伪造 Snapshot、替代 Project truth 或改变 v0.10 transport state machine。
+
+## 16. 当前NPE-CUT owner与产品composition
+
+当前产品owner链固定如下：
+
+```text
+ProjectSession
+  └── exact published Project + unified history / baseline / dirty / revision
+          ↓ fresh Project observation
+Workspace
+  └── tab lifecycle + exact runtime acceptance + Close/Exit teardown
+          ↓ one stable private composition per READY tab
+_WorkspacePreviewRuntime
+  ├── AVPreviewCoordinator         唯一transport state owner
+  ├── decoder/device/clock ports   runtime-only资源
+  ├── QtAVPreviewController        timer与port result接线
+  └── ReferencePreviewPanel        intent与只读状态投影
+          ↑ exact-origin command delegation
+WorkspaceCommandRouter             只保存command observation，不拥有transport
+```
+
+- `ProjectSession`是每标签published Project和统一history的唯一owner；Preview只读取fresh Project，不把position、frame、error、generation、device epoch或transport intent写入Project、history、dirty、semantic baseline或Project JSON。
+- `Workspace`拥有标签生命周期、exact `tab_id/session_id/runtime_id/runtime_generation`接受域及Preview teardown交接，但不复制A/V状态。每个READY标签恰有一个稳定`_WorkspacePreviewRuntime`；切换标签和Save/Save As不替换该runtime或其`AVPreviewCoordinator`。
+- `AVPreviewCoordinator`拥有本标签continuous position、requested intent、playback/visual状态、buffer、generation、device epoch、frame/error接受与close进度。edit rate只从`Project.sequence.program_settings.edit_rate`取得，Qt不提供默认rate，Timeline也不保存rate缓存。
+- `_WorkspacePreviewRuntime`是私有Qt composition，不进入任何package `__all__`。它组装ports/controller/panel、把transport intent交给唯一`WorkspaceCommandRouter`、把seek绑定exact当前runtime，并在Project/path变化时刷新同一coordinator和decoder媒体目录。
+- `WorkspaceCommandRouter`只从fresh Workspace/per-tab事实投影command state，并把Play/Pause、从头开始和Retry委托给captured exact runtime；其`PreviewCommandObservation`不是第二transport state。`WorkspaceWindow`、controller和panel可以暂存显示投影或引用，但不得独立推进position、generation、requested-playing或错误终态。
+- 公共`PreviewCoordinator`继续是独立、无媒体I/O的单帧解析协调能力，其公开行为由`tests/app/test_preview_coordinator.py`等既有测试保留。当前Workspace产品代码不构造、不驱动它，也不把它作为`AVPreviewCoordinator`的compatibility adapter、fallback或第二transport owner。
+- 当前产品入口是`examples/timeline_viewer.py -> WorkspaceWindow -> _WorkspacePreviewRuntime -> AVPreviewCoordinator`。源码调用方扫描中，产品`PreviewCoordinator(...)`构造为0，产品`AVPreviewCoordinator(...)`构造点仅在`_workspace_preview.py`；两条公开能力不存在双产品transport路线。
+
+## 17. 当前实施矩阵
+
+| 场景 | 当前NPE-CUT实现事实 | owner与隔离边界 |
+| --- | --- | --- |
+| New / Open | 每个新READY标签创建自己的稳定`_WorkspacePreviewRuntime`和exact `AVPreviewCoordinator`；Open消费目标v0.3 Project，legacy只经Workspace显式migration后进入目标Project | 不复用其他标签runtime，不从current tab推断Project |
+| Play / Pause / seek / Retry | Play/Pause、从头开始和Retry经唯一Router绑定exact origin；panel seek只接受当前exact runtime。ERROR中Play/Pause禁用，Retry启用；`AVPreviewCoordinator.retry()`在非ERROR时不建立新generation | Retry不是从头开始或普通Play；Qt timer只调用`pump()`，不推进第二状态 |
+| 编辑后的fresh refresh | exact标签Project revision实际变化时，同一Preview runtime读取该标签fresh Project并建立一个新generation；Trim、Move、Undo等成功提交路径已覆盖。当前rejected/no-op编辑不建立新generation，因此只完成`PM-SC-034`的成功提交refresh子集 | ProjectSession/history先提交；Preview只消费commit后观察，不参与事务。Product要求的rejected-edit重新观察边界仍未实现 |
+| ProgramSettings / edit rate | coordinator、seek对齐和panel timeline配置均读取`Project.sequence.program_settings.edit_rate`及Timeline duration。Canvas的持久owner和Project JSON round trip已实现，含Canvas的fresh Project也会随refresh进入同一coordinator | 当前`_configure_project()`不向panel提供Canvas，Qt渲染只按Widget矩形缩放图片；Program Preview尚未消费Canvas宽高、方向或fit/center/black构图 |
+| Save | 普通Save不替换Preview runtime；成功且Project revision未变时不伪造refresh，失败保持runtime、path、generation和Project观察 | baseline/dirty由ProjectSession拥有，Preview state不进入Save |
+| Save As | publication成功后只刷新exact origin标签的`project_path`、video/audio decoder媒体目录与同一coordinator generation；即使期间切到B，也不刷新B或替换A/B runtime | path与publication由Workspace/ProjectSession拥有；Preview只消费committed path |
+| 标签切换 / foreground loss | Workspace commit current tab之前，旧前台exact Preview先捕获稳定position并暂停；切回不自动播放，也不关闭或重建两个标签runtime | 旧声音工作不跨标签继续；新标签不继承requested-playing |
+| Close / aggregate Exit | Preview teardown参加exact标签Close与每个Exit child的terminal顺序；失败保留原operation并只重试未完成步骤，retry按operation与runtime identity校验，不能被后来current tab重定向 | Preview真实CLOSED后才完成对应child交接；close幂等且stale result失效 |
+| active Export隔离 | Preview失败、foreground pause或teardown不伪造Export terminal，也不取消或替换另一个标签/原标签的Export job与global slot；active Export仍按其真实terminal推进Close/Exit | Preview与Export各自拥有领域状态；Workspace只协调lease和生命周期顺序 |
+| stale generation / result | frame/error/worker finished至少校验generation；PCM和device observation还校验device epoch，PCM另校验request与buffer identity；Router再校验exact tab/session/runtime generation | late result既不能覆盖新Project/path/position，也不能投影到其他标签 |
+
+与Product需求的当前关系如下；“已实现”仅指表中列出的Program Preview与Workspace子集，不代表整组编号全部完成：
+
+| Product锚点 | 当前已实现子集 | 仍未完成 |
+| --- | --- | --- |
+| `PM-REQ-005`–`PM-REQ-006`、`PM-REQ-091`–`PM-REQ-098` | Program Preview绑定exact Project/Sequence，读取持久ProgramSettings的edit rate并消费Timeline duration；Canvas作为同一ProgramSettings的持久字段及round trip已实现。画面内容仍只来自当前有限top-visible/linked-audio resolver | Program Preview对Canvas的视觉消费、横竖方向、fit、center、black一致性、`PM-SC-040`–`PM-SC-042`及完整Program Semantic Evaluation均未实现 |
+| `PM-REQ-011`–`PM-REQ-022`、`PM-SC-001`–`PM-SC-006` | Program Play/Pause、seek、ENDED重启、position与错误状态已有transport和Qt投影 | 完整逐帧、scrub、专业timecode以及完整Source transport |
+| `PM-REQ-059`–`PM-REQ-083`、`PM-SC-017`–`PM-SC-026` | linked A/V、gap/EOS、structured error、ERROR-only Retry、成功提交编辑后的fresh refresh和stale隔离已有代码/测试 | rejected/no-op编辑后的重新观察、完整媒体状态与恢复产品面、更多设备/监看能力及全部专业质量门 |
+| `PM-REQ-084`–`PM-REQ-090`、`PM-SC-034`–`PM-SC-044` | 当前准确完成`PM-SC-038`、`PM-SC-039`、`PM-SC-044`，以及`PM-SC-034`中成功提交编辑后的fresh refresh子集；对应per-tab runtime、foreground-loss pause、Save As目录刷新、exact Close/Exit teardown及active Export隔离已接入WorkspaceWindow | `PM-SC-034`的rejected-edit分支、`PM-SC-035`–`PM-SC-037`及`PM-SC-040`–`PM-SC-043`未因本批完成；完整Source Monitor、Source range/transport和后续P1/P2 monitoring能力仍是差距 |
+
+## 18. 验收证据、剩余差距与NPE-CUT停止线
+
+- 第13–15节的v0.10.2/.3/.4及v0.12.2 E1a/E1b日期、测试数据、人工验收和当时授权边界原样作为历史证据保留；它们不说明当前仍使用`DocumentSession`、旧provider bundle或legacy Preview transport。
+- 既有针对性人工证据：`PRE-R1 = PASS`，确认播放中seek；`PRE-R2 = PASS`，确认Timeline Trim后Preview读取fresh Project并刷新。它们只关闭各自Preview针对性复测，不代表完整Preview / Monitoring Product或整个NPE-CUT最终综合人工验收完成。
+- 当前Qt聚焦回归还覆盖每标签独立runtime、切换前exact foreground-loss pause、切回不自动播放、Save As exact目录刷新、stale generation隔离，以及Preview teardown失败后绑定同一Close/Exit operation的重试。上述自动证据不能扩大解释为完整人工产品验收。
+
+当前仍明确未完成：
+
+- 完整Source Monitor、Source range与Source transport；
+- 完整逐帧、scrub和专业timecode交互；
+- 完整媒体状态、诊断与恢复产品面；
+- Product定义的P1/P2 monitoring能力；
+- Program Preview对持久Canvas的实际视觉投影，以及与Export的fit/center/black一致性；
+- rejected/no-op编辑后的Product要求重新观察边界；
+- 多轨Program Semantic Evaluation、效果、混音与色彩语义；
+- `OPEN-012`正式性能基线。
+
+Export三份详细Contract、Package API Map、`docs/PROJECT_CONTEXT.md`和`docs/DOCUMENTATION_INDEX.md`已经由后继文档批完成同步；完整`pytest`为1465 passed、0 skipped，其他自动代码、owner与依赖门也已通过。上述同步不改变本节列出的Preview Product差距。README按项目策略延期至产品阶段完成或用户另行授权后集中同步，不属于NPE-CUT门禁。整个NPE-CUT仍待本次现时事实重验证、最终代码态人工证据覆盖确认和战略审核，战略审核前不可提交。

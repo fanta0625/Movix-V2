@@ -17,6 +17,7 @@ from movix.core import (
     ConformPolicy,
     FrameRate,
     LinkedAVSplitIds,
+    ProgramCanvas,
     Time,
     TimeRange,
     TrackKind,
@@ -154,6 +155,7 @@ def test_portrait_transform_hard_cut_gap_and_44100_audio_are_verified(
             rotation_degrees_cw=90,
             mirrored_horizontally=True,
         ),
+        canvas=ProgramCanvas(1_080, 1_920, Fraction(1, 1)),
     )
     editor = project.edit_timeline(timeline_id)
     editor.move_linked_av("link-left", new_start=Time.zero())

@@ -11,6 +11,11 @@ import movix.app as app
 import movix.core as core
 import movix.editing as editing
 import movix.app.project_session as session_module
+from movix.app.project_storage import (
+    ProjectStorageError,
+    ProjectStorageErrorCode,
+    ProjectStoragePhase,
+)
 from movix.core import FrameRate, Time, TimeRange, TrackKind
 from movix.core._project_semantic_snapshot import create_project_semantic_snapshot
 from movix.core._sequence_program import ProgramCanvas, ProgramSettings
@@ -60,9 +65,10 @@ def make_project(*, suffix: str = "a") -> _TargetProject:
 def stage_session(
     *,
     suffix: str = "a",
+    project: _TargetProject | None = None,
     source_kind: session_module.DocumentSourceKind = session_module.DocumentSourceKind.CANONICAL,
 ):
-    project = make_project(suffix=suffix)
+    project = project if project is not None else make_project(suffix=suffix)
     snapshot = create_project_semantic_snapshot(project)
     source_schema = (
         "movix.project.v0.3"
@@ -827,6 +833,473 @@ def test_close_cancel_returns_ready_without_terminalizing_facade() -> None:
     assert facade.observe() == after.editing
 
 
+@pytest.mark.parametrize(
+    ("transition_name", "expected_status", "expected_result"),
+    (
+        (
+            "_cancel_close_state",
+            session_module.ProjectSessionStatus.READY,
+            session_module.ProjectSessionOperationStatus.CANCELLED,
+        ),
+        (
+            "_begin_close_state",
+            session_module.ProjectSessionStatus.CLOSING,
+            session_module.ProjectSessionOperationStatus.COMMITTED,
+        ),
+    ),
+)
+def test_close_state_completion_does_not_clone_or_snapshot_under_owner_lock(
+    monkeypatch: pytest.MonkeyPatch,
+    transition_name: str,
+    expected_status: session_module.ProjectSessionStatus,
+    expected_result: session_module.ProjectSessionOperationStatus,
+) -> None:
+    _, session = stage_session(suffix=transition_name)
+    before = session.observe()
+    prepared = session._prepare_close(operation_id=f"close-{transition_name}")
+    assert isinstance(prepared, session_module._PreparedClose)
+    preparing = session._published
+    clone = session_module.clone_target_project
+    snapshot = session_module.create_project_semantic_snapshot
+
+    def unexpected_materialization(*args, **kwargs):
+        raise AssertionError("Close state completion must not materialize a result")
+
+    monkeypatch.setattr(session_module, "clone_target_project", unexpected_materialization)
+    monkeypatch.setattr(
+        session_module,
+        "create_project_semantic_snapshot",
+        unexpected_materialization,
+    )
+    completion = getattr(session, transition_name)(prepared)
+
+    assert isinstance(completion, session_module._CompletedCloseState)
+    assert completion.status is expected_result
+    assert completion.state is session._published
+    assert completion.state is not preparing
+    assert completion.state.status is expected_status
+    assert completion.state.project_revision == before.state.project_revision
+    assert completion.state.session_revision == before.state.session_revision + 2
+
+    monkeypatch.setattr(session_module, "clone_target_project", clone)
+    monkeypatch.setattr(session_module, "create_project_semantic_snapshot", snapshot)
+    resolved = session._resolve_close_completion(completion)
+    assert resolved.status is expected_result
+    assert resolved.operation_id == prepared.operation_id
+    assert resolved.session_id == session.session_id
+    assert resolved.observation.state.status is expected_status
+    assert resolved.observation.project is not before.project
+    assert resolved.observation.project.id == before.project.id
+    assert resolved.observation.semantic_snapshot == before.semantic_snapshot
+    assert resolved.observation.editing == before.editing
+
+
+def test_close_terminal_state_completion_defers_public_result_construction(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, session = stage_session(suffix="terminal-state")
+    prepared = session._prepare_close(operation_id="close-terminal-state")
+    assert isinstance(prepared, session_module._PreparedClose)
+    accepted = session._begin_close_state(prepared)
+    assert isinstance(accepted, session_module._CompletedCloseState)
+    result_type = session_module.ProjectSessionOperationResult
+
+    def unexpected_result(*args, **kwargs):
+        raise AssertionError("terminal state completion must not construct public result")
+
+    monkeypatch.setattr(session_module, "ProjectSessionOperationResult", unexpected_result)
+    completion = session._commit_close_state(operation_id=prepared.operation_id)
+
+    assert isinstance(completion, session_module._CompletedCloseState)
+    assert completion.state is None
+    assert completion.terminal_observation is session.observe()
+    assert completion.terminal_observation.state.status is (
+        session_module.ProjectSessionStatus.CLOSED
+    )
+    assert completion.terminal_observation.state.session_revision == (
+        accepted.state.session_revision + 1
+    )
+
+    monkeypatch.setattr(session_module, "ProjectSessionOperationResult", result_type)
+    resolved = session._resolve_close_completion(completion)
+    assert isinstance(resolved, result_type)
+    assert resolved.status is session_module.ProjectSessionOperationStatus.COMMITTED
+    assert resolved.observation is completion.terminal_observation
+
+
+def test_close_state_rejection_is_typed_and_preserves_exact_owner(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, owner = stage_session(suffix="state-owner")
+    _, foreign = stage_session(suffix="state-foreign")
+    active = owner._prepare_close(operation_id="close-state-owner")
+    other = foreign._prepare_close(operation_id="close-state-foreign")
+    assert isinstance(active, session_module._PreparedClose)
+    assert isinstance(other, session_module._PreparedClose)
+    exact_owner = owner._published
+    clone = session_module.clone_target_project
+    snapshot = session_module.create_project_semantic_snapshot
+
+    def unexpected_materialization(*args, **kwargs):
+        raise AssertionError("typed Close rejection must not materialize under lock")
+
+    monkeypatch.setattr(session_module, "clone_target_project", unexpected_materialization)
+    monkeypatch.setattr(
+        session_module,
+        "create_project_semantic_snapshot",
+        unexpected_materialization,
+    )
+    foreign_completion = owner._begin_close_state(other)
+    replay_preparation = owner._prepare_close_state(operation_id="close-replay")
+
+    assert isinstance(foreign_completion, session_module._CloseStateRejection)
+    assert isinstance(replay_preparation, session_module._CloseStateRejection)
+    assert owner._published is exact_owner
+
+    monkeypatch.setattr(session_module, "clone_target_project", clone)
+    monkeypatch.setattr(session_module, "create_project_semantic_snapshot", snapshot)
+    foreign_result = owner._resolve_close_completion(foreign_completion)
+    replay_result = owner._resolve_close_preparation(replay_preparation)
+    assert foreign_result.error.code is session_module.ProjectSessionErrorCode.OPERATION_STALE
+    assert replay_result.error.code is session_module.ProjectSessionErrorCode.OPERATION_ACTIVE
+    assert owner._published is exact_owner
+
+    accepted = owner._begin_close_state(active)
+    assert isinstance(accepted, session_module._CompletedCloseState)
+    stale_replay = owner._cancel_close_state(active)
+    assert isinstance(stale_replay, session_module._CloseStateRejection)
+    assert owner._published is accepted.state
+    foreign._cancel_close(other)
+
+
+def test_close_save_prepare_and_success_never_publish_ready(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, session = stage_session(suffix="close-save-success")
+    edit_settings(session, width=1_280)
+    dirty = session.observe()
+    close = session._prepare_close(operation_id="close-save-success")
+    assert isinstance(close, session_module._PreparedClose)
+    close_preparing = session.observe()
+
+    prepared = session._prepare_close_save(close)
+    saving = session.observe()
+
+    assert isinstance(prepared, session_module._PreparedCloseSave)
+    assert saving.state.status is session_module.ProjectSessionStatus.SAVING
+    assert saving.state.operation_id == close.operation_id
+    assert saving.state.session_revision == close_preparing.state.session_revision + 1
+    assert saving.state.project_revision == dirty.state.project_revision
+    assert saving.state.is_dirty
+    assert saving.state.path == dirty.state.path
+    assert saving.state.source_kind is dirty.state.source_kind
+    assert saving.editing.history == dirty.editing.history
+    assert prepared.operation_id == close.operation_id
+    assert prepared.session_id == session.session_id
+    assert prepared.project_revision == saving.state.project_revision
+    assert prepared.semantic_snapshot == saving.semantic_snapshot
+    assert prepared.history is session._published.history
+    assert prepared.history.cursor == saving.editing.history.cursor
+    assert prepared.saved_baseline is session._published.saved_baseline
+    assert prepared.saved_baseline != prepared.semantic_snapshot
+    assert prepared.path == saving.state.path
+    assert prepared.source_kind is session_module.DocumentSourceKind.CANONICAL
+
+    version = saving.editing.version
+    blocked = (
+        session.editing.execute(
+            ProjectEditRequest(
+                expected=version,
+                operations=(ReplaceProgramSettingsEdit(settings(width=960)),),
+                name="Blocked Close Save edit",
+            )
+        ),
+        session.editing.undo(expected=version),
+        session.editing.redo(expected=version),
+    )
+    for result in blocked:
+        assert result.status is ProjectEditStatus.REJECTED
+        assert result.error is not None
+        assert result.error.code is ProjectEditingErrorCode.SESSION_NOT_EDITABLE
+
+    def unexpected_complete_save(*args, **kwargs):
+        raise AssertionError("Close Save must not use ordinary _complete_save")
+
+    monkeypatch.setattr(type(session), "_complete_save", unexpected_complete_save)
+    committed = session._complete_close_save(prepared, succeeded=True)
+    closing = session.observe()
+
+    assert committed.status is session_module.ProjectSessionOperationStatus.COMMITTED
+    assert closing.state.status is session_module.ProjectSessionStatus.CLOSING
+    assert closing.state.operation_id == close.operation_id
+    assert closing.state.session_revision == saving.state.session_revision + 1
+    assert closing.state.project_revision == dirty.state.project_revision
+    assert not closing.state.is_dirty
+    assert closing.state.path == dirty.state.path
+    assert closing.state.source_kind is dirty.state.source_kind
+    assert closing.semantic_snapshot == saving.semantic_snapshot
+    assert closing.editing.history == dirty.editing.history
+
+
+def test_close_save_acceptance_state_defers_project_materialization(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, session = stage_session(suffix="close-save-state")
+    edit_settings(session, width=1_279)
+    close = session._prepare_close(operation_id="close-save-state")
+    assert isinstance(close, session_module._PreparedClose)
+    prepared = session._prepare_close_save(close)
+    assert isinstance(prepared, session_module._PreparedCloseSave)
+    clone = session_module.clone_target_project
+    snapshot = session_module.create_project_semantic_snapshot
+
+    def unexpected_materialization(*args, **kwargs):
+        raise AssertionError("Close Save state completion must remain project-free")
+
+    monkeypatch.setattr(session_module, "clone_target_project", unexpected_materialization)
+    monkeypatch.setattr(
+        session_module,
+        "create_project_semantic_snapshot",
+        unexpected_materialization,
+    )
+    completion = session._complete_close_save_state(prepared, succeeded=True)
+
+    assert isinstance(completion, session_module._CompletedCloseState)
+    assert completion.state is session._published
+    assert completion.state.status is session_module.ProjectSessionStatus.CLOSING
+    assert not completion.state.dirty
+
+    monkeypatch.setattr(session_module, "clone_target_project", clone)
+    monkeypatch.setattr(session_module, "create_project_semantic_snapshot", snapshot)
+    resolved = session._resolve_close_completion(completion)
+    assert resolved.status is session_module.ProjectSessionOperationStatus.COMMITTED
+    assert resolved.observation.state.status is session_module.ProjectSessionStatus.CLOSING
+    assert resolved.observation.semantic_snapshot == prepared.semantic_snapshot
+
+
+@pytest.mark.parametrize("error_kind", ("session", "storage"))
+def test_close_save_typed_error_restores_dirty_ready_and_editing(
+    error_kind: str,
+) -> None:
+    _, session = stage_session(suffix=f"close-save-{error_kind}")
+    edit_settings(session, width=1_280)
+    dirty = session.observe()
+    close = session._prepare_close(operation_id=f"close-save-{error_kind}")
+    assert isinstance(close, session_module._PreparedClose)
+    prepared = session._prepare_close_save(close)
+    assert isinstance(prepared, session_module._PreparedCloseSave)
+    saving = session.observe()
+    if error_kind == "session":
+        error = session_module.ProjectSessionError(
+            session_module.ProjectSessionErrorCode.PUBLICATION_PLAN_MISMATCH,
+            "Close Save failed before publication",
+            "close_save_publication",
+            close.operation_id,
+            saving.state.path,
+        )
+    else:
+        error = ProjectStorageError(
+            ProjectStorageErrorCode.WRITE_FAILED,
+            "Close Save storage write failed",
+            ProjectStoragePhase.WRITE,
+            close.operation_id,
+            saving.state.path,
+        )
+
+    rejected = session._complete_close_save(prepared, error=error)
+    ready = session.observe()
+
+    assert rejected.status is session_module.ProjectSessionOperationStatus.REJECTED
+    assert rejected.error is error
+    assert ready.state.status is session_module.ProjectSessionStatus.READY
+    assert ready.state.operation_id is None
+    assert ready.state.last_error is error
+    assert ready.state.is_dirty
+    assert ready.state.session_revision == saving.state.session_revision + 1
+    assert ready.state.project_revision == dirty.state.project_revision
+    assert ready.state.path == dirty.state.path
+    assert ready.state.source_kind is dirty.state.source_kind
+    assert ready.semantic_snapshot == dirty.semantic_snapshot
+    assert ready.editing.history == dirty.editing.history
+
+    edited = session.editing.execute(
+        ProjectEditRequest(
+            expected=ready.editing.version,
+            operations=(ReplaceProgramSettingsEdit(settings(width=960)),),
+            name="Edit after failed Close Save",
+        )
+    )
+    assert edited.status is ProjectEditStatus.COMMITTED
+
+
+def test_close_save_cancel_restores_dirty_ready_without_baseline_change() -> None:
+    _, session = stage_session(suffix="close-save-cancel")
+    edit_settings(session, width=1_280)
+    dirty = session.observe()
+    close = session._prepare_close(operation_id="close-save-cancel")
+    assert isinstance(close, session_module._PreparedClose)
+    prepared = session._prepare_close_save(close)
+    assert isinstance(prepared, session_module._PreparedCloseSave)
+    saving = session.observe()
+
+    cancelled = session._complete_close_save(prepared, cancelled=True)
+    ready = session.observe()
+
+    assert cancelled.status is session_module.ProjectSessionOperationStatus.CANCELLED
+    assert ready.state.status is session_module.ProjectSessionStatus.READY
+    assert ready.state.operation_id is None
+    assert ready.state.last_error is None
+    assert ready.state.is_dirty
+    assert ready.state.session_revision == saving.state.session_revision + 1
+    assert ready.state.project_revision == dirty.state.project_revision
+    assert ready.semantic_snapshot == dirty.semantic_snapshot
+    assert ready.editing.history == dirty.editing.history
+    edited = session.editing.execute(
+        ProjectEditRequest(
+            expected=ready.editing.version,
+            operations=(ReplaceProgramSettingsEdit(settings(width=960)),),
+            name="Edit after cancelled Close Save",
+        )
+    )
+    assert edited.status is ProjectEditStatus.COMMITTED
+
+
+@pytest.mark.parametrize(
+    "source_kind",
+    (
+        session_module.DocumentSourceKind.LEGACY,
+        session_module.DocumentSourceKind.RECOVERED,
+    ),
+)
+def test_close_save_noncanonical_requires_save_as_and_preserves_close(
+    source_kind: session_module.DocumentSourceKind,
+) -> None:
+    _, session = stage_session(
+        suffix=f"close-save-{source_kind.value}",
+        source_kind=source_kind,
+    )
+    edit_settings(session, width=1_280)
+    close = session._prepare_close(
+        operation_id=f"close-save-{source_kind.value}"
+    )
+    assert isinstance(close, session_module._PreparedClose)
+    close_preparing = session.observe()
+
+    rejected = session._prepare_close_save(close)
+    after_rejection = session.observe()
+
+    assert rejected.status is session_module.ProjectSessionOperationStatus.REJECTED
+    assert rejected.error is not None
+    assert (
+        rejected.error.code
+        is session_module.ProjectSessionErrorCode.SAVE_AS_REQUIRED
+    )
+    assert after_rejection.state == close_preparing.state
+    assert after_rejection.semantic_snapshot == close_preparing.semantic_snapshot
+    assert after_rejection.editing == close_preparing.editing
+    cancelled = session._cancel_close(close)
+    assert cancelled.status is session_module.ProjectSessionOperationStatus.CANCELLED
+    assert session.observe().state.status is session_module.ProjectSessionStatus.READY
+
+
+def test_close_save_foreign_stale_and_replay_do_not_change_owner() -> None:
+    _, owner = stage_session(suffix="close-save-owner")
+    _, other = stage_session(suffix="close-save-other")
+    edit_settings(owner, width=1_280)
+    edit_settings(other, width=960)
+    owner_close = owner._prepare_close(operation_id="close-save-owner")
+    other_close = other._prepare_close(operation_id="close-save-other")
+    assert isinstance(owner_close, session_module._PreparedClose)
+    assert isinstance(other_close, session_module._PreparedClose)
+    owner_before_foreign = owner.observe()
+
+    foreign_prepare = owner._prepare_close_save(other_close)
+    assert foreign_prepare.status is session_module.ProjectSessionOperationStatus.REJECTED
+    assert foreign_prepare.error is not None
+    assert (
+        foreign_prepare.error.code
+        is session_module.ProjectSessionErrorCode.OPERATION_STALE
+    )
+    assert owner.observe().state == owner_before_foreign.state
+
+    owner_save = owner._prepare_close_save(owner_close)
+    other_save = other._prepare_close_save(other_close)
+    assert isinstance(owner_save, session_module._PreparedCloseSave)
+    assert isinstance(other_save, session_module._PreparedCloseSave)
+    owner_before_completion = owner.observe()
+    foreign_complete = owner._complete_close_save(other_save, cancelled=True)
+    assert foreign_complete.status is session_module.ProjectSessionOperationStatus.REJECTED
+    assert foreign_complete.error is not None
+    assert (
+        foreign_complete.error.code
+        is session_module.ProjectSessionErrorCode.OPERATION_STALE
+    )
+    assert owner.observe().state == owner_before_completion.state
+
+    owner._complete_close_save(owner_save, succeeded=True)
+    after_success = owner.observe()
+    with pytest.raises(RuntimeError, match="published Close Save"):
+        owner._complete_close_save(owner_save, succeeded=True)
+    stale_replay = owner._complete_close_save(owner_save, cancelled=True)
+    assert stale_replay.status is session_module.ProjectSessionOperationStatus.REJECTED
+    assert stale_replay.error is not None
+    assert stale_replay.error.code is session_module.ProjectSessionErrorCode.OPERATION_STALE
+    assert owner.observe().state == after_success.state
+    other._complete_close_save(other_save, cancelled=True)
+
+    _, stale_owner = stage_session(suffix="close-save-stale")
+    edit_settings(stale_owner, width=1_280)
+    stale_close = stale_owner._prepare_close(operation_id="close-save-stale")
+    assert isinstance(stale_close, session_module._PreparedClose)
+    stale_owner._cancel_close(stale_close)
+    ready = stale_owner.observe()
+    stale_prepare = stale_owner._prepare_close_save(stale_close)
+    assert stale_prepare.status is session_module.ProjectSessionOperationStatus.REJECTED
+    assert stale_prepare.error is not None
+    assert stale_prepare.error.code is session_module.ProjectSessionErrorCode.OPERATION_STALE
+    assert stale_owner.observe().state == ready.state
+
+
+def test_close_save_prepare_final_guard_rejects_state_change(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, session = stage_session(suffix="close-save-race")
+    edit_settings(session, width=1_280)
+    close = session._prepare_close(operation_id="close-save-race")
+    assert isinstance(close, session_module._PreparedClose)
+    close_preparing = session.observe()
+    original_clone = session_module.clone_target_project
+    triggered = False
+
+    def clone_while_close_changes(project):
+        nonlocal triggered
+        cloned = original_clone(project)
+        if not triggered:
+            triggered = True
+            cancelled = session._cancel_close(close)
+            assert (
+                cancelled.status
+                is session_module.ProjectSessionOperationStatus.CANCELLED
+            )
+        return cloned
+
+    monkeypatch.setattr(session_module, "clone_target_project", clone_while_close_changes)
+    rejected = session._prepare_close_save(close)
+    ready = session.observe()
+
+    assert triggered
+    assert rejected.status is session_module.ProjectSessionOperationStatus.REJECTED
+    assert rejected.error is not None
+    assert rejected.error.code is session_module.ProjectSessionErrorCode.OPERATION_STALE
+    assert ready.state.status is session_module.ProjectSessionStatus.READY
+    assert ready.state.operation_id is None
+    assert ready.state.is_dirty
+    assert ready.state.session_revision == close_preparing.state.session_revision + 1
+    assert ready.state.project_revision == close_preparing.state.project_revision
+    assert ready.semantic_snapshot == close_preparing.semantic_snapshot
+    assert ready.editing.history == close_preparing.editing.history
+
+
 def test_second_close_is_operation_active_without_disrupting_first_close() -> None:
     _, session = stage_session()
     first = session._prepare_close(operation_id="close-first")
@@ -972,22 +1445,22 @@ def test_private_owner_contains_no_legacy_document_or_timeline_session() -> None
     assert not hasattr(session, "__dict__")
 
 
-def test_snapshot_algorithm_and_public_surface_remain_single_and_unchanged() -> None:
+def test_snapshot_algorithm_and_public_surface_are_single_after_cutover() -> None:
     root = Path(__file__).parents[2]
     editing_source = (root / "src/movix/editing").glob("*.py")
     text = "\n".join(path.read_text(encoding="utf-8") for path in editing_source)
     assert "def project_semantic_snapshot" not in text
     assert "class ProjectSemanticSnapshot" not in text
     assert not (root / "src/movix/editing/_project_semantics.py").exists()
-    assert len(core.__all__) == len(set(core.__all__)) == 40
-    assert len(editing.__all__) == len(set(editing.__all__)) == 21
-    assert len(app.__all__) == len(set(app.__all__)) == 105
+    assert len(core.__all__) == len(set(core.__all__)) == 54
+    assert len(editing.__all__) == len(set(editing.__all__)) == 18
+    assert len(app.__all__) == len(set(app.__all__)) == 132
     for name in (
         "ProjectSession",
         "ProjectSessionState",
         "ProjectSessionObservation",
         "ProjectSessionOperationResult",
     ):
-        assert name not in app.__all__
-        assert not hasattr(app, name)
-    assert core.PROJECT_JSON_SCHEMA == "movix.project.v0.2"
+        assert name in app.__all__
+        assert hasattr(app, name)
+    assert core.PROJECT_JSON_SCHEMA == "movix.project.v0.3"

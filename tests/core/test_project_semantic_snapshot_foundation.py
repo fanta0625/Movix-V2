@@ -12,11 +12,11 @@ from movix.core._project_semantic_snapshot import (
     create_project_semantic_snapshot,
 )
 from movix.core._sequence_program import ProgramCanvas, ProgramSettings
-from movix.core._target_project import _TargetProject
+from movix.core import Project
 
 
-def make_project() -> _TargetProject:
-    project = _TargetProject.create(
+def make_project() -> Project:
+    project = Project.create(
         name="Snapshot",
         sequence_name="Program",
         timeline_name="Main",
@@ -84,7 +84,7 @@ def test_snapshot_changes_for_every_persistent_domain(mutate: object) -> None:
     document = project.to_dict()
     mutate(document)
 
-    changed = _TargetProject.from_dict(document)
+    changed = Project.from_dict(document)
     snapshot = create_project_semantic_snapshot(changed)
 
     assert snapshot.schema == baseline.schema == "movix.project.v0.3"
@@ -136,7 +136,7 @@ def test_hash_collision_still_leaves_full_normalized_bytes_unequal(
     left = make_project()
     right_document = deepcopy(left.to_dict())
     right_document["name"] = "Different"
-    right = _TargetProject.from_dict(right_document)
+    right = Project.from_dict(right_document)
 
     left_snapshot = create_project_semantic_snapshot(left)
     right_snapshot = create_project_semantic_snapshot(right)

@@ -25,6 +25,7 @@ from movix.core import (
     VideoFrameRateMode,
     VideoStream,
 )
+from tests.core.support import make_empty_project
 
 
 @dataclass(frozen=True, slots=True)
@@ -51,7 +52,11 @@ def _make_scenario(
     video_metadata: dict[str, object] | None = None,
     audio_metadata: dict[str, object] | None = None,
 ) -> LinkedScenario:
-    project = Project.create(name="Linked edit", project_id="project-linked-edit")
+    project = make_empty_project(
+        name="Linked edit",
+        project_id="project-linked-edit",
+        edit_rate=edit_rate,
+    )
     video_kwargs: dict[str, object] = {}
     if frame_rate_mode is not None:
         video_kwargs["frame_rate_mode"] = frame_rate_mode
@@ -84,12 +89,7 @@ def _make_scenario(
             ),
         ),
     )
-    timeline = project.create_timeline(
-        timeline_id="timeline-1",
-        name="Main",
-        edit_rate=edit_rate,
-    )
-    project.set_main_timeline(timeline.id)
+    timeline = project.timeline
     editor = project.edit_timeline(timeline.id)
     video_track = editor.add_track(
         track_id="track-v1",

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from fractions import Fraction
 
 from movix.core import (
     AudioStream,
@@ -8,6 +9,8 @@ from movix.core import (
     ContainerStreamBinding,
     FrameRate,
     Project,
+    ProgramCanvas,
+    ProgramSettings,
     StreamKind,
     Time,
     TimeRange,
@@ -45,9 +48,21 @@ def make_backend_project(
     duration: Time = Time.seconds(1),
     source_start: Time = Time.zero(),
     transform: VideoDisplayTransform = VideoDisplayTransform(),
+    canvas: ProgramCanvas = ProgramCanvas(1_920, 1_080, Fraction(1, 1)),
     bound: bool = True,
 ) -> tuple[Project, str]:
-    project = Project.create(name="Backend", project_id="backend-project")
+    project = Project.create(
+        name="Backend",
+        sequence_name="Program",
+        timeline_name="Main",
+        program_settings=ProgramSettings(
+            edit_rate,
+            canvas,
+        ),
+        project_id="backend-project",
+        sequence_id="sequence-main",
+        timeline_id="timeline-main",
+    )
     streams = [
         VideoStream(
             id="video-selected",
@@ -85,12 +100,7 @@ def make_backend_project(
         uri=media_name,
         streams=tuple(streams),
     )
-    timeline = project.create_timeline(
-        timeline_id="timeline-main",
-        name="Main",
-        edit_rate=edit_rate,
-    )
-    project.set_main_timeline(timeline.id)
+    timeline = project.timeline
     editor = project.edit_timeline(timeline.id)
     video_track = editor.add_track(track_id="v1", name="V1", kind=TrackKind.VIDEO)
     audio_track = editor.add_track(track_id="a1", name="A1", kind=TrackKind.AUDIO)

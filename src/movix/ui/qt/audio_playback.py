@@ -212,6 +212,20 @@ class PyAVAudioDecoderAdapter(QObject):
     def latest_identity(self) -> tuple[int, int, int] | None:
         return self._latest_identity
 
+    def _refresh_project_directory(
+        self,
+        project_directory: str | PathLike[str] | None,
+    ) -> None:
+        """Invalidate old-path work before rebinding the exact runtime."""
+        if self._closed:
+            raise RuntimeError("PyAV audio decoder adapter is closed")
+        fresh = None if project_directory is None else Path(project_directory)
+        if fresh == self._project_directory:
+            return
+        self._cancel_all_tasks()
+        self._latest_identity = None
+        self._project_directory = fresh
+
     def request(self, request: AudioDecodeRequest) -> None:
         if not isinstance(request, AudioDecodeRequest):
             raise TypeError("request must be an AudioDecodeRequest")

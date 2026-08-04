@@ -4,15 +4,15 @@
 
 - 架构版本：`movix.sequence-program.v0.1`。
 - 状态：**Accepted；2026-07-27经战略总对话审核接受，2026-07-28由`DEC-PROJECT-EDIT-001`修订编辑迁移路线，2026-07-29的AUTH-NPE-D1-001增量由`REVIEW-NPE-D1-002`接受。**
-- 实施授权：无。接受本文只锁定长期Architecture边界，不授权Contract、代码、测试或产品接线。
+- 实施状态：本文的Architecture接受本身不提供blanket实施授权；当前累计NPE-CUT已经按后继Accepted Contract与独立授权实现Project/Sequence/ProgramSettings、v0.3 JSON、统一Project history、Compiler、ProjectSession及真实调用方切换。`REVIEW-NPE-CUT-FINAL-001 = Accepted`，changeset可以进入用户授权提交状态；Program Semantic Evaluation与Consumer Preflight等后继架构能力尚未实现。
 - 相关 ADR：[`ADR-0004`](../adr/0004-sequence-aggregate-and-shared-program-evaluation-ownership.md)，已于2026-07-27经战略总对话审核接受，实施授权同为无。
 - 已接受前置：[`Workspace 与 Composition 长期架构`](MOVIX_V2_WORKSPACE_COMPOSITION_ARCHITECTURE.md)、[`ADR-0003`](../adr/0003-workspace-per-tab-session-and-composition-ownership.md) 与 [`Workspace Lifecycle / Command Delegation`](../app/WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md)。
 - 直接产品来源：[`Workspace / Project`](../product/WORKSPACE_PROJECT_REQUIREMENTS_V0_1.md)、[`Timeline / Editing`](../product/TIMELINE_EDITING_REQUIREMENTS_V0_1.md)、[`Preview / Monitoring`](../product/PREVIEW_MONITORING_REQUIREMENTS_V0_1.md)、[`Export / Delivery`](../product/EXPORT_DELIVERY_REQUIREMENTS_V0_1.md)、[`Audio / Mixing`](../product/AUDIO_MIXING_REQUIREMENTS_V0_1.md) 与 [`Color Management`](../product/COLOR_MANAGEMENT_REQUIREMENTS_V0_1.md)。
-- 当前行为来源：[`Timeline Core v0.2`](../core/TIMELINE_CORE_V0_2.md)、[`Project JSON v0.2`](../formats/PROJECT_JSON_V0_2.md)、[`A/V Preview Coordination v0.1`](../app/AV_PREVIEW_COORDINATION_V0_1.md)、[`ExportPlan v0.1`](../export/EXPORT_PLAN_V0_1.md) 及对应代码和测试。
+- 当前模型、格式与history行为来源：[`Sequence / Program Model`](../core/SEQUENCE_PROGRAM_MODEL_V0_1.md)、[`Project JSON v0.3`](../formats/PROJECT_JSON_V0_3.md)、[`Project-level Unified History`](../editing/PROJECT_UNIFIED_HISTORY_V0_1.md)及对应代码和测试。v0.1/v0.2 Project JSON只作为显式legacy迁移输入；Preview/Export仍以[`A/V Preview Coordination v0.1`](../app/AV_PREVIEW_COORDINATION_V0_1.md)、[`ExportPlan v0.1`](../export/EXPORT_PLAN_V0_1.md)及其代码测试描述当前有限语义。
 
 本文拥有以下长期架构决定：产品Sequence与Core Timeline graph的聚合关系、ProgramSettings的持久owner、Project级mutation/history/revision交接、平台无关Program Semantic Evaluation的owner，以及Preview/Export consumer preflight边界。
 
-本文不拥有公开API、DTO、Protocol、enum、错误码、Project JSON字段、schema版本或迁移算法。文中的`Sequence`、`ProgramSettings`、`Program Semantic Evaluation`、`Consumer Preflight`、`movix.program`、`Project mutation boundary`等名称是架构角色或候选模块名，不是已实现或已登记的公共Python名称。
+本文不拥有公开API、DTO、Protocol、enum、错误码、Project JSON字段、schema版本或迁移算法。`Sequence`、`ProgramSettings`及Project mutation/history已由各自详细Contract实现并公开；`Program Semantic Evaluation`、`Consumer Preflight`和`movix.program`仍只是架构角色或候选模块名，不能写成当前公共能力。
 
 真实来源优先级固定为：
 
@@ -25,7 +25,7 @@ Sequence / Program owner 与依赖边界 -> 本 Architecture + ADR-0004
 v0.12 Canvas / composition      -> 只解释历史 foundation
 ```
 
-因此，本文只建立目标边界。当前 Core、Project JSON、Preview 与 Export Contract 在后继 Contract 和实现完成前继续描述当前行为，不因本文自动演进。
+因此，本文只建立长期边界。Core Model、Project JSON与Unified History的当前状态由已实现详细Contract和代码测试描述；Preview与Export详细Contract已经由后继文档批同步，但不因Model/history切换自动演进为完整Program Semantic Evaluation。
 
 ## 2. 目标、非目标与关键不变量
 
@@ -78,29 +78,29 @@ v0.12 Canvas / composition      -> 只解释历史 foundation
 
 当前代码和 Contract 明确证明：
 
-- `Project` 持有 `timelines: tuple[Timeline, ...]` 和可空 `main_timeline_id`。
-- `Timeline` 自身持有稳定 ID、name、`edit_rate`、`Track` 集合与 `AVClipLink` 集合；`Track` 持有唯一的 `MediaClip | TextClip` items。
-- `Project.create_timeline()` 可以创建多个 Timeline；`set_main_timeline()` 只保存一个技术指针，main Timeline 不能直接删除，非 main Timeline 可以删除。
-- `Project.validate()` 只要求非空 `main_timeline_id` 指向已有 Timeline；它不要求 Project 恰好一个 Timeline，也不要求必须存在 main Timeline。
-- Project JSON v0.2 顶层原样保存 `main_timeline_id` 与完整 `timelines` 数组；每个 Timeline 保存 `edit_rate`、Track/Clip、精确 Time、display transform、binding 与 A/V link。
-- Simple Plan v0.1 只编译一个 `timeline`，完成后把它设为 main Timeline；这是当前 Compiler 输入形状，不是长期产品 Sequence 模型。
+- 公共`Project`恰有一个稳定`Sequence`和一个Timeline graph；`Sequence.timeline_id`必须命中该exact graph，零、多或额外未归属graph非法。
+- `Sequence`持有稳定identity、名称与完整`ProgramSettings`；ProgramSettings是edit rate和持久`ProgramCanvas`的唯一owner。
+- `Timeline`持有稳定ID、name、`Track`集合、`AVClipLink`集合及graph内容，但没有`edit_rate`字段、constructor参数、property、缓存或派生投影。
+- Project JSON v0.3保存单数`sequence`和单数`timeline`；v0.1/v0.2的`main_timeline_id`、plural `timelines`和Timeline rate只由legacy reader/迁移边界解释。
+- Simple Plan Compiler接收显式ProgramSettings并直接生成当前目标Project/Sequence/graph，不再生成v0.2 main Timeline产品形状。
 
-这些事实只说明 Core 可以承载多个 Timeline graph，并有一个技术主指针。它们**不能**直接推出：
+legacy v0.1/v0.2可以描述plural Timeline和技术main指针，但这些历史输入事实**不能**直接推出：
 
 - 用户已经拥有多个 Product Sequence；
 - `main_timeline_id` 就是长期 current Sequence identity；
 - 非 main Timeline 已经具有可编辑、可监看、可交付的产品生命周期；
-- Timeline 当前 `edit_rate` 足以表达完整 ProgramSettings；
+- legacy Timeline的`edit_rate`足以表达完整 ProgramSettings；
 - Workspace 或 session 应拥有 current Sequence 真相。
 
 ### 3.2 当前 editing / dirty / revision 事实
 
-- `TimelineEditSession` 构造时绑定一个 `timeline_id`；所有 command snapshot 与 history entry 都带该 Timeline identity。
-- 它只覆盖当前有限 Clip/linked A/V 编辑族，history cursor 与 local saved cursor 只解释局部 editing dirty。
-- `DocumentSession` 当前拥有一个 active Project、一个 TimelineEditSession、完整规范 Project snapshot/saved baseline 与 `project_revision`；Timeline edit/undo/redo 通过回调刷新完整 snapshot。
-- 非 history Project mutation 可以使 DocumentSession dirty 和 revision 变化，但不会形成 history entry。该事实证明完整 dirty 与有限 Timeline history 已经分离，也证明统一 Project history 尚未实现。
+- 每标签`ProjectSession`拥有唯一原子published Project、Project history/cursor、完整Core semantic snapshot、saved baseline、dirty、Project revision和commit边界。
+- 公共`ProjectEditSession`只是同一owner的能力façade；Timeline graph与ProgramSettings mutation可以在同一request、同一candidate、同一entry和一次commit中提交。
+- execute/undo/redo成功且有语义变化时Project revision恰好推进一次；no-op、失败、取消、stale或conflict不改变Project/history。
+- Save不进入history、不改变Project revision；成功只更新同一published state中的baseline/path/session projection。dirty由完整Project semantic snapshot与baseline比较，不由cursor决定。
+- 旧`TimelineEditSession`、`EditHistory`、`DocumentSession`和app旧`ProjectSnapshot`已从产品代码及公共面删除，没有第二history或baseline owner。
 
-因此，现有 snapshot/dirty/revision、线性 cursor、redo branch、失败原子性与 stale **领域语义和测试向量**可以在直接符合新模型时复用；`TimelineEditSession`、`EditHistory`及其timeline-scoped owner本身不得升级、包装或适配为长期Project history，也不得与原生Project级入口形成双路线。
+因此，旧snapshot/dirty/revision、线性cursor、redo branch、失败原子性与stale的可用领域语义和测试向量已经迁入原生Project级入口；旧类和timeline-scoped owner没有被包装或适配为兼容路线。
 
 ### 3.3 当前 Preview / Export / Canvas 事实
 
@@ -109,9 +109,9 @@ v0.12 Canvas / composition      -> 只解释历史 foundation
 - `AVPreviewCoordinator` 构造时绑定显式 Project/Timeline，负责 transport、buffer、sync、generation、epoch 与 stale；节目解释仍直接依赖当前有限 resolver。
 - `build_export_plan()` 构造不可变 `ExportPlan`，同样按 top-visible video + linked original audio 建 segment，并固定当前两个输出 preset、Canvas、48 kHz stereo 和有限 color contract。
 - Preview与Export的当前契约测试直接比较同一segment边界的有限选择结果；这是一组有价值的共享语义测试向量，但不是完整专业Program Semantic Evaluation，也没有独立consumer preflight。
-- private `_CanvasSessionState` 只按 document `session_id` 保存横/竖选择，不进入 Project/history/dirty，New/Open 后重新为空。它符合 v0.12 的历史授权，却与当前“第一代节目设置持久化”的产品目标存在明确、有意差距。
+- `ProgramCanvas`当前由唯一Sequence的ProgramSettings持久拥有，进入v0.3 JSON、完整snapshot、统一history和dirty；历史session-only `_CanvasSessionState`不再是Program设置owner。
 
-本架构不追改上述历史。目标实现完成前，当前程序仍只有有限 top-visible + linked original audio 路径，Canvas 仍是 session-only，ExportPlan 仍直接读取 Timeline。
+当前程序仍只有有限top-visible + linked original audio节目解释，尚未建立共享Program Semantic Evaluation或分离consumer preflight；但Canvas已是持久ProgramSettings真相。ExportPlan的详细消费边界不在本批同步。
 
 ## 4. Sequence / Timeline 聚合方案比较
 
@@ -164,7 +164,7 @@ Project global Canvas 与 Sequence Canvas
 Export preset Canvas 与 Program Canvas
 ```
 
-当前 `Timeline.edit_rate` 是 v0.2 真实字段和所有既有时间契约的输入，在PJM-I1期间继续只服务当前公开产品。目标模型中edit rate的唯一owner是ProgramSettings：private目标Timeline没有rate字段或constructor参数，private目标TimelineEditor只从exact所属Project的ProgramSettings取得alignment/conform输入。atomic cutover同批替换公共Timeline/TimelineEditor及调用方，不保留受约束投影、兼容constructor或双编辑器。
+legacy v0.1/v0.2 `Timeline.edit_rate`只在历史reader与显式迁移输入中存在。当前模型中edit rate的唯一owner是ProgramSettings：公共Timeline没有rate字段或constructor参数，唯一TimelineEditor只从exact所属Project的ProgramSettings取得alignment/conform输入；没有受约束投影、兼容constructor或双编辑器。
 
 ### 4.3 产品负责人确认的标准Timeline结构
 
@@ -213,9 +213,9 @@ Project contains exactly one product Sequence
 
 第一代不需要 session-only `current_sequence_id`，也不需要 Sequence selector。per-tab Runtime 可以缓存/携带 exact identity 以拒绝 stale callback，但无权选择另一个 Sequence。只有未来多 Sequence 产品需求和 Contract 获批后，才评审 per-tab current Sequence selection；不得提前实现隐藏选择器。
 
-### 5.3 `Project.timelines` 与 `main_timeline_id` 的后继解释
+### 5.3 legacy `Project.timelines` 与 `main_timeline_id` 的解释
 
-- 当前 `Project.timelines` 是 Core v0.2 的 Timeline graph 容器；不能把数组长度解释成 Product Sequence 数量。
+- legacy Core v0.2 `Project.timelines`是历史Timeline graph容器；不能把数组长度解释成Product Sequence数量，也不是当前公共Project形状。
 - v0.2历史reader仍按[Project JSON v0.2 Contract](../formats/PROJECT_JSON_V0_2.md)解析并校验`main_timeline_id`；这是确认历史文档自身合法性的义务，不是目标迁移选择器。
 - `main_timeline_id`绝不作为目标Sequence identity、owned graph选择或迁移证据，也不从它派生任何目标ID/name。
 - 新建第一代目标Project由唯一Sequence排他拥有唯一graph，不依赖session current，也不为查找、迁移或序列化保留额外graph容器。
@@ -484,34 +484,34 @@ Source与Program可以共享：
 | 当前成果 | 长期处理 | 说明 |
 | --- | --- | --- |
 | `Time` / `FrameRate` / `TimeRange` | 直接复用 | 继续是Sequence/Program精确时间基础，不引入float工程时间 |
-| Project/Timeline/Track/Clip/AVClipLink | graph语义直接复用并纳入Sequence排他1:1所有权 | Track/Clip仍只有一份；同一可变graph不得归属多个Sequence；Project/Timeline公开演进需后继Contract |
+| Project/Timeline/Track/Clip/AVClipLink | graph语义已复用并纳入Sequence排他1:1所有权 | Track/Clip仍只有一份；同一可变graph不得归属多个Sequence；当前Project/Timeline公共形状由详细Contract拥有 |
 | Clip trim/placement、Track顺序、audio/text/cut及未来对象effect | 统一归入Timeline graph或graph-owned领域对象 | 当前已有精确时间/Track/TextClip/A/V link直接复用；transition、title/caption、mask/keyframe等按未来领域Contract扩展同一graph，不进入ProgramSettings杂项 |
 | binding、presentation offset、display transform、exact source mapping | 直接复用 | v0.2迁移必须无损保留；供evaluation依赖和backend执行 |
 | `resolve_video_at()` | 降为Core低层time/layer primitive与首个闭环hard-cut测试向量 | 可被初始evaluator内部复用；`visible`不再代表完整Program上限 |
 | `resolve_preview_audio_at()` / audio sample mapping | 选择政策降为首个闭环受支持program policy；exact grid/phase primitive继续复用 | linked original audio不是专业mix上限；sample/PTS仍由media/backend执行 |
-| `TimelineEditSession` / `EditHistory` | 只复用能直接落入原生Project mutation/history的领域语义与测试向量；类和owner由原生Project级编辑入口直接替代 | 不建设compatibility adapter、双构造路线、影子Project/history/cursor或兼容history projection；真实调用方迁移完成后删除旧实现 |
-| `DocumentSession` snapshot/dirty/project_revision/save | 复用完整baseline、revision、stale与publication向量；长期放入per-tab Project Session | 当前单active类可替换，Workspace不拥有Program truth |
-| Simple Plan Compiler | 复用单graph生成基础；演进为生成一个合法Sequence | Compiler只产生Core Project，不成为AI/Program真相 |
+| `TimelineEditSession` / `EditHistory` | 可复用语义和测试向量已落入原生Project mutation/history；旧类和owner已由原生Project级入口替代 | 没有compatibility adapter、双构造路线、影子Project/history/cursor或兼容history projection；旧实现已删除 |
+| `DocumentSession` snapshot/dirty/project_revision/save | 完整baseline、revision、stale与publication向量已迁入per-tab ProjectSession | 旧单active类已删除；Workspace不拥有Program truth |
+| Simple Plan Compiler | 已复用单graph生成基础并生成一个合法Sequence | Compiler只产生Core Project，不成为AI/Program真相 |
 | `AVPreviewCoordinator` | 复用transport、generation/epoch、buffer/sync、stale/close向量；Program解析改由semantic evaluator，媒体/backend检查改由realtime preflight/adapter | coordinator/class可替换；不再直接定义节目选择或共享支持性上限 |
 | `ExportPlan` / ExportCoordinator | 复用immutable freeze、grid、partition、revision、job/cancel/retry/publication向量；计划构造改为消费semantic evaluation并执行offline preflight | ExportPlan v0.1继续是当前Contract，vNext另建Contract；不能因provider差异改写节目 |
 | PyAV Preview/Export backend | 保留为decode/resample/render/encode/I/O primitive和capability observation来源 | consumer adapter转换其能力供preflight；不进入Core/program，不决定Program语义；第三方库选择仍服从独立评审 |
-| private session-only Canvas foundation | 目标上正式替代；只复用strict semantic intent、session stale和UI测试思想 | 不能迁入Project truth、不能继续作为ProgramSettings owner，不修改其历史Contract |
+| 历史session-only Canvas foundation | 已由持久ProgramSettings正式替代；只复用strict semantic intent、session stale和UI测试思想 | 不再是Project truth或ProgramSettings owner；其历史Contract不追溯改写 |
 | 现有Preview/Export一致性测试 | 拆为共同hard-cut semantic向量与consumer preflight/adapter向量 | 保留top-visible、linked audio、gap、半开边界、freeze和失败原子性；新增“相同语义/需求、不同能力可得不同显式preflight结果”证据 |
 
-## 12. Project JSON vNext 概念边界与 v0.2 迁移输入
+## 12. Project JSON v0.3 概念边界与 v0.2 迁移输入
 
-### 12.1 vNext 需要承载的概念边界
+### 12.1 v0.3已承载与未来版本需扩展的概念边界
 
-后继Project JSON版本至少需要能无损表达：
+当前v0.3已经无损表达Project/Sequence/ProgramSettings/唯一graph及既有内容；未来schema版本在相应领域Contract接受后还需扩展专业节目语义。边界包括：
 
 - Project拥有的稳定Sequence identity及第一代唯一Sequence不变量；
 - Sequence与exactly one Timeline/Track/Clip graph的排他所有权关联，以及同一可变graph在Project内最多一个Sequence owner的不变量；
-- Sequence-owned ProgramSettings各概念族；
+- Sequence-owned ProgramSettings当前edit rate与Canvas，以及未来经Contract接受的概念族；
 - 未来已经通过Contract的节目级effects/text/audio/color声明及其owner关系，能区分Sequence-global根设置与graph-owned时间/对象语义；
 - 所有现有Asset/Stream/binding/display transform/A/V link/精确Time与Track/Clip内容；
 - 对未知或不支持持久内容的保留/阻塞政策。
 
-本文不定义字段、schema字符串、版本号、规范顺序、默认值、ID生成或迁移算法。
+本文不定义字段、schema字符串、版本号、规范顺序、默认值、ID生成或迁移算法；当前准确值由[Project JSON v0.3 Contract](../formats/PROJECT_JSON_V0_3.md)拥有。
 
 Project JSON仍不得保存：
 
@@ -553,18 +553,18 @@ Project JSON仍不得保存：
 | cache | 对应派生数据/cache manager | 否 | 否 | cache generation/key；不拥有Project revision | 只提供fresh可重建加速 | 否 |
 | Qt View | `movix.ui.qt` composition leaf | 只保存应用/UI设置，不保存Program | 否 | 无业务revision | 显示state并发送intent | **不能** |
 
-## 14. 首个 Sequence / Program 产品闭环（建议，不授权）
+## 14. 首个 Sequence / Program 产品闭环与当前进度
 
 第一阶段目标不再表述为一个可无限扩张的“第一批实现”，而是一个用户可验证的首个Sequence/Program产品闭环。闭环完成时，用户在真实产品路径创建/打开一个工程、编辑同一标准Timeline、修改持久节目设置、保存重开、Program Monitor查看并从同一节目语义启动Export；任何未支持或consumer能力不足均明确报告。
 
-该闭环必须拆成以下五个有顺序依赖、但各自拥有Contract/实现范围、自动测试和完成证据的子批次。任何子批次均需战略总对话单独授权和验收；本文不授权开始其中任一项。
+该闭环拆成以下五个有顺序依赖、但各自拥有Contract/实现范围、自动测试和完成证据的子批次。当前子批次1的Model/History和子批次2的Model JSON/migration/Save/Reopen产品路径已在累计NPE-CUT实现，相关详细文档与NPE-CUT最终战略审核也已关闭；这不表示子批次3–5的Program Semantic Evaluation、consumer preflight或完整产品闭环已完成。本文本身不替代各批独立授权和验收。
 
 ### 14.1 五个独立可验收子批次
 
 | 子批次 | 受控目标 | 独立验收证据 | 不得偷带 |
 | --- | --- | --- | --- |
-| 1. Model / History | 建立每Project唯一Sequence、排他1:1 graph ownership、Sequence-global ProgramSettings最小语义；Canvas/edit rate及现有Timeline mutation进入同一Project history/dirty/revision | Core合法性、graph owner排他、AI/手动同边界、settings与Timeline edit交错Undo/Redo、失败/no-op/stale原子测试 | JSON字段、evaluator、backend、Qt产品接线、多Sequence |
-| 2. JSON Migration | 定义并实现目标持久边界、Save/Reopen及v0.2受控迁移；单一可证明graph无损迁移，歧义/多Timeline安全阻塞 | identity/graph/settings round trip、全部精确Time/binding/display transform/A/V link保留、源文件不被失败迁移覆盖 | 猜测多Timeline归属、静默删除、顺带定义Program DTO |
+| 1. Model / History（当前已实现） | 每Project唯一Sequence、排他1:1 graph ownership、Sequence-global ProgramSettings；Canvas/edit rate及Timeline mutation进入同一Project history/dirty/revision | Core合法性、graph owner排他、settings与Timeline edit交错Undo/Redo、失败/no-op/stale原子测试 | 不包含evaluator、backend、多Sequence |
+| 2. JSON Migration（当前实现已接产品，最终批次审核未完成） | v0.3持久边界、Save/Reopen及v0.2受控迁移；单graph无损迁移，歧义/多Timeline安全阻塞 | identity/graph/settings round trip、全部精确Time/binding/display transform/A/V link保留、源文件不被失败迁移覆盖 | 不猜测多Timeline归属、不静默删除、不顺带定义Program DTO |
 | 3. Program Semantic Evaluation | 建立纯`movix.program`求值，只支持当前hard-cut video、linked original audio、gap、精确时间、display transform与首个闭环Canvas，并声明共同能力需求 | 平台无关fixture证明Preview/Export输入得到相同semantics/requirements；非法或unknown graph语义明确拒绝；无Qt/PyAV/media backend依赖 | media readiness、provider选择、decode/render、consumer preflight |
 | 4. Consumer Preflight / Adapters | Program Monitor和Export分别把media/backend观察适配到realtime/offline preflight，并把当前resolver/PyAV/Export primitives接到共同semantics | 相同节目语义与能力需求下，能力相同结论一致；能力不同时允许不同显式preflight结果但语义不变；freeze/stale/failure证据 | QWidget产品布局、完整renderer、静默降级或consumer私有节目解释 |
 | 5. 产品接线 / 验收 | 在真实产品入口把Project Session、Timeline intent、Program Monitor和Export接成最小可见闭环，执行自动回归与针对性人工验收 | 新建/打开、Timeline编辑、Canvas/edit rate修改、Undo/Redo、Save/Reopen、Program显示、Export冻结及错误gate的产品路径证据；Qt smoke检查无traceback | 借机实现完整Workspace、多Sequence、P1/P2专业能力、release或AI产品入口 |
@@ -614,15 +614,15 @@ Project JSON仍不得保存：
 17. v0.2迁移不会丢失任何Track/Clip、精确Time、binding、display transform或A/V link；不能无损处理时阻止写回。
 18. QWidget、Preview panel、ExportPanel或QGraphicsItem销毁重建不改变Sequence/Program真相；Core、Compiler、editing与Program语义层没有Qt/PyAV/GPU反向依赖，renderer失败不修改Project/history/dirty。
 
-## 16. 后继 Contract、ADR 与实施顺序
+## 16. Contract、ADR 与实施顺序
 
-### 16.1 必需后继 Contract
+### 16.1 详细Contract状态
 
-建议按依赖顺序独立审核：
+依赖顺序与当前状态如下：
 
-1. **Sequence / Program Model Contract**：固定Sequence/ProgramSettings公开行为、唯一Sequence不变量、排他1:1 graph ownership、标准Timeline graph内容归属、合法性和mutation目标；不混入JSON字段。
-2. **Project-level Unified History Contract**：固定跨Timeline/settings/media/AI事务、cursor/branch/no-op/failure、dirty/revision与stale交接；与Model Contract共同构成子批次1，但仍各自拥有详细领域责任。
-3. **Project JSON Migration Contract**：`AUTH-PJM-D1-001`已按四轮Changes Required返修[Project JSON v0.3与Legacy Migration Contract](../formats/PROJECT_JSON_V0_3.md)，固定严格单graph内部表示、无任何rate projection的Timeline、唯一rate消费TimelineEditor、legacy迁移、Core唯一snapshot及破坏性cutover，并已同步Product真实来源；设计已由`REVIEW-PJM-D1-005`接受，但该裁决不授权实现。
+1. **Sequence / Program Model Contract（当前已实现）**：固定并描述当前Sequence/ProgramSettings公开行为、唯一Sequence不变量、排他1:1 graph ownership、标准Timeline graph内容归属、合法性和mutation目标；不混入JSON字段。
+2. **Project-level Unified History Contract（当前已实现）**：固定并描述当前跨Timeline/settings事务、cursor/branch/no-op/failure、dirty/revision与stale交接；Media/AI新增change family仍需各自Contract。
+3. **Project JSON Migration Contract（当前已实现）**：[Project JSON v0.3与Legacy Migration Contract](../formats/PROJECT_JSON_V0_3.md)固定严格单graph表示、无rate Timeline、唯一rate消费TimelineEditor、legacy迁移、Core唯一snapshot及破坏性cutover；当前schema/writer和产品调用链已经切换。
 4. **Program Semantic Evaluation Contract**：固定纯Project/Sequence输入、节目语义、能力需求、时间/range、revision correlation和平台无关测试向量；明确排除media/backend preflight。
 5. **Consumer Preflight / Adapters Contract**：固定共同能力需求和media/backend观察如何进入realtime/offline preflight、允许的结果差异及不得改写节目规则；不定义具体PyAV/Qt对象。
 6. **Monitoring Contract**：在semantic evaluation与preflight边界稳定后固定Source/Program transport、monitor-only状态、realtime调度、错误与多标签runtime。
@@ -642,14 +642,14 @@ Project JSON仍不得保存：
 
 ### 16.3 原生Project编辑入口与直接迁移修订
 
-`DEC-PROJECT-EDIT-001`的白话含义是：新`Project` / `Sequence` / per-tab `ProjectSession` / unified history是唯一目标真相，不再花工程成本把旧`TimelineEditSession`改造成兼容层。后继设计和实施必须遵守：
+`DEC-PROJECT-EDIT-001`的白话含义是：新`Project` / `Sequence` / per-tab `ProjectSession` / unified history是唯一真相，不再花工程成本把旧`TimelineEditSession`改造成兼容层。当前实现与后继修改都必须遵守：
 
 - 原生Project级编辑入口直接绑定唯一per-tab Project Session published state与commit边界，不另存Project、history、cursor、baseline、dirty或revision；
 - Timeline intent只是构造显式graph change的调用语义，不再对应独立Timeline session或history owner；
 - 现有类、方法和测试只有能直接消费原生入口且不引入兼容状态时才复用，不能直接复用的实现允许放弃；
-- `DocumentSession`、Router、composition及其他真实调用方必须按明确批次直接迁移到原生Project入口，同一标签不得同时保留新旧editing owner；
-- 旧`TimelineEditSession`、`EditHistory`及仅服务其独立command stack的实现，在调用方迁移和引用扫描完成后删除；删除不是另建兼容期的理由；
-- Project JSON vNext尚未覆盖Sequence/ProgramSettings前，不得把当前v0.2 snapshot冒充新Project Session的完整持久baseline；原生API发布、JSON迁移、调用方切换与旧代码删除必须在设计中声明前置和原子切换点。
+- `DocumentSession`、Router、composition及其他真实调用方已经按明确批次迁到原生Project入口；同一标签不得重新引入新旧editing双owner；
+- 旧`TimelineEditSession`、`EditHistory`及仅服务其独立command stack的实现已在调用方迁移和引用扫描完成后删除；删除不是另建兼容期的理由；
+- Project JSON v0.3已覆盖Sequence/ProgramSettings，ProjectSession baseline直接使用Core完整snapshot；不得恢复v0.2 snapshot或第二算法。
 
 #### 16.3.1 AUTH-NPE-D1-001 owner与依赖裁决
 
@@ -666,7 +666,7 @@ Workspace / per-tab lifecycle owner
 
 façade只能由`ProjectSession.editing`取得，不能直接构造，也不能保存独立Project/history/revision或terminal observation。公开operation是move/trim/delete/split/完整ProgramSettings replace等typed intent；exact before/after、linked closure、raw transaction/change和完整history entry保持editing owner-internal。公开history只观察cursor、can undo/redo及相邻entry metadata。关闭/替换后的旧ProjectSession owner保留不可推进的terminal editing observation，使旧façade的typed stale result仍携带非空旧session observation；façade只经owner port读取，不形成第二state container。准确签名、状态矩阵、迁移删除清单与后继未决项由[Project-level Unified History §5.3、§13.2–§13.9](../editing/PROJECT_UNIFIED_HISTORY_V0_1.md)拥有，本文不重复字段。
 
-依赖和公开停止线固定为：
+以下依赖和公开停止线记录准备批的历史顺序：
 
 ```text
 private M/H foundation（已接受）
@@ -679,32 +679,32 @@ private M/H foundation（已接受）
     -> one atomic public/caller cutover and legacy removal
 ```
 
-Project JSON Migration前可以实现并审核private native foundation，但不能形成package-public API：公共调用方尚无不暴露`LegacyV02SequenceProgramCandidate`、不猜`main_timeline_id`/`Timeline.edit_rate`且能完成真实Save/Open的取得路径。`DEC-PJM-TARGET-001`进一步要求PJM-I1的目标Project、无rate Timeline、唯一rate消费TimelineEditor、v0.3 reader/writer/migration和snapshot也只能作为private foundation；当前公开v0.2 Project/Timeline/TimelineEditor/writer/Compiler/app调用链在此期间仍是唯一产品事实。后续private ProjectSession与caller preparation也只能由测试显式装配，不得注册产品factory、bootstrap、composition、example或Qt产品入口，不得设置runtime selector/feature flag，也不得形成产品可达的新旧路线。私有准备批保持当前API数量与API Map不变；**唯一公共及产品可达切换只在最终atomic cutover发生**，该批必须同批替换公共Project/Timeline/TimelineEditor、schema常量/writer/snapshot，迁移Compiler、Document/session、Router、CommandStateCoordinator、TimelineEditCoordinator、runtime bundle/provider、bootstrap、composition、Qt和example，并删除旧Project构造/plural/main、Timeline独立rate与兼容constructor、v0.2 writer产品路线、旧编辑owner/public入口及过期测试断言。不存在schema分流、exception fallback、双Project owner、双writer、双TimelineEditor、双constructor、per-tab新旧混用或deprecation双栈期。
+在PJM-I1、PS-I1与NPE-P1期间，目标Project/JSON/ProjectSession只能作为private测试foundation，旧v0.2路线当时仍是产品事实；这段限制不追溯改写。当前累计NPE-CUT已完成唯一公共及产品可达切换：公共Project/Timeline/TimelineEditor、schema/writer/snapshot、Compiler、ProjectSession、Router、CommandStateCoordinator、TimelineEditCoordinator、runtime bundle/provider、bootstrap、composition、Qt和example均使用同一路线；旧Project plural/main、Timeline rate、v0.2产品writer与旧editing owner已删除。当前不存在schema分流、exception fallback、双Project owner、双writer、双TimelineEditor、双constructor、per-tab新旧混用或deprecation双栈期；API Map、其余详细文档、全量回归、最终代码态人工证据和最终战略审核均已完成，不再构成不可提交停止线。
 
 Save不是editing transaction。它在ProjectSession/Workspace已接受publication transaction内更新完整baseline、path/source和必要registry observation；history与Project revision不变，但published state identity及真实变化要求的session/tab/workspace revision刷新。Save前prepared edit因此stale，不能在Save后提交旧base。
 
 该修订不改变ProgramSettings owner、unified history语义、Program Semantic Evaluation或consumer preflight决定。Sequence排他1:1关系由`DEC-PJM-TARGET-001`进一步收紧为第一代目标Project恰有一个graph；M1–M3/H1–H3的历史接受仍成立，但冲突private shape和测试不再约束PJM-I1，可直接更新或删除而不提供兼容行为。
 
-## 17. 当前有意差距、风险与战略审核门
+## 17. 当前有意差距、风险与NPE-CUT关闭状态
 
-### 17.1 当前代码与目标架构的有意差距
+### 17.1 当前代码状态、NPE-CUT关闭与目标架构的有意差距
 
-- Core没有Sequence或ProgramSettings，也没有“同一可变graph最多一个Sequence owner”的合法性；Timeline自身持有edit rate，Project JSON v0.2没有持久Program设置。
-- `Project.timelines/main_timeline_id`仍是当前技术模型；DocumentSession仍只激活main Timeline并拥有一个TimelineEditSession。
-- 当前history只覆盖有限Timeline edit；非history Project mutation虽能dirty/revision，但没有统一历史事务。
+- Core、Project JSON与Compiler已经实现唯一Sequence、排他graph和持久ProgramSettings；Timeline没有rate，v0.3是当前schema/writer。
+- per-tab ProjectSession和原生Project editing已经实现统一graph/settings history、完整snapshot/baseline/dirty、revision与Save交接；旧DocumentSession/TimelineEditSession/EditHistory已退出。
 - Preview/Export仍分别直接读取当前有限resolver，并把节目选择、媒体条件和backend能力混在各自路径；没有`movix.program`、共享Program Semantic Evaluation或分离的consumer preflight边界。
-- Canvas仍是private session-only foundation；Program Monitor没有持久Canvas/Color/Mix/Effects/Text语义。
+- Canvas已经持久进入ProgramSettings；Program Monitor仍没有完整Color/Mix/Effects/Text语义或共享evaluator。
 - AVPreviewCoordinator、ExportPlan与PyAV backend继续按现有Contract运行；本文未修改它们。
+- API Map、`PROJECT_CONTEXT`、其余详细Contract、全量测试、最终代码态人工证据与最终战略审核均已随累计NPE-CUT完成；`REVIEW-NPE-CUT-FINAL-001 = Accepted`，changeset可以进入用户授权提交状态。README按项目策略延期至产品阶段完成或用户另行明确授权后集中同步，不属于本次NPE-CUT门禁。
 
 这些差距是后继设计和实现工作，不是当前Contract错误，也不能通过静默改文档状态掩盖。
 
 ### 17.2 未决风险
 
-- 合法v0.2 Project可以含多个Timeline，而第一代只允许一个Product Sequence；无损迁移表示、排他owner建立和用户恢复路径必须由迁移Contract明确，JSON Migration子批次不能猜。
+- 合法v0.2 Project可以含多个Timeline，而第一代只允许一个Product Sequence；当前显式迁移对多Timeline typed阻塞并保护源文件，未来若改变政策必须版本化设计，不能猜。
 - 排他1:1 graph ownership必须同时约束Core合法性、history mutation和JSON加载；只在某一层检查会留下alias或双写入口。未来nested/multicam需求可能触发新owner模型评审，但不能提前弱化当前约束。
 - ProgramSettings与graph-owned对象的分界会随effects/audio/text领域增长；若把有时间或对象归属的数据提升成global设置，会形成新的双重真相。
-- edit rate从Timeline技术字段迁到ProgramSettings唯一owner时，过渡表示可能产生双写风险；必须以单一mutation与严格一致性gate处理。
-- 统一Project history会覆盖Media、Timeline、ProgramSettings及未来专业对象，事务快照粒度、冲突检测和内存成本需要Contract与性能证据。
+- edit rate已经迁到ProgramSettings唯一owner；后继代码必须持续扫描并测试，防止Timeline字段、缓存或迁移后双写回流。
+- 统一Project history当前覆盖Timeline与ProgramSettings；Media、AI及未来专业对象加入时，事务快照粒度、冲突检测和内存成本仍需要各领域Contract与性能证据。
 - Program Semantic Evaluation跨video/audio/color/effects/text增长后可能需要增量求值；性能优化不得让Preview/Export语义分叉。
 - realtime/offline preflight各有owner，存在能力词汇、媒体观察和错误政策漂移风险；共同capability requirements和跨consumer向量必须防止“同名能力、不同含义”。
 - 当前top-visible + linked original audio测试只覆盖首个闭环硬切，不证明未来compositing/mix正确。
@@ -713,12 +713,18 @@ Save不是editing transaction。它在ProjectSession/Workspace已接受publicati
 
 ### 17.3 已接受状态与下一战略门
 
-本文与ADR-0004已于2026-07-27经战略总对话审核接受，并于2026-07-28通过`DEC-PROJECT-EDIT-001`把旧Timeline compatibility路线修订为原生Project编辑入口直接迁移。2026-07-29的`DEC-PJM-TARGET-001`进一步作为后继裁决，把第一代目标Project收紧为exactly one Sequence + exactly one排他graph；冲突旧Contract/private foundation/API/test可在获授权实施中修改或删除，但不得提交半迁移产品状态。该Architecture修订本身不自动授权代码或产品接线：
+本文与ADR-0004已于2026-07-27接受；`DEC-PROJECT-EDIT-001`和`DEC-PJM-TARGET-001`随后固定原生Project入口直接迁移、exactly one Sequence + exactly one排他graph及不得提交半迁移状态。M1–M3/H1–H3、NPE-I1、PJM-I1、PS-I1与NPE-P1的private范围、审核号和当时不可公开结论继续作为历史证据，不因后继cutover追溯改写。
 
-- 不得仅据此开始新的Core、Compiler、editing、app、export、Qt、测试或API Map修改；
-- 不得仅据此开始Project JSON Migration实现、Program Semantic Evaluation、Consumer Preflight/Adapters、Monitoring或产品接线；Project JSON设计须经独立授权和审核；
+以下保留Architecture修订与private准备批在当时现场的授权/停止线证据；其中“不得开始”“未接产品”“仍只建立private”等措辞只描述当时范围，不是今日运行事实：
+
+- 该Architecture修订本身不自动授权代码或产品接线；当时不得仅据此开始新的Core、Compiler、editing、app、export、Qt、测试或API Map修改。
+- 当时不得仅据此开始Project JSON Migration实现、Program Semantic Evaluation、Consumer Preflight/Adapters、Monitoring或产品接线；Project JSON设计须经独立授权和审核。
 - 不得恢复旧E/E2b2d2c3f1或旧v0.12.3接线。
 
-M1–M3/H1–H3已分别通过战略审核；`AUTH-H4-001`已在产生任何提交前撤回，compatibility adapter不再是候选路线。`AUTH-NPE-D1-001`已于2026-07-29形成§16.3.1及Unified History对应章节的设计，`REVIEW-NPE-D1-001`要求的契约返修已由`REVIEW-NPE-D1-002`接受。`AUTH-NPE-I1-001`已由`REVIEW-NPE-I1-004`接受；接受基线为`ace415e`，NPE私有实现主体由`2f46772`引入。该范围仍只含未公开typed intent/observation/result/Protocol、无独立状态façade、到H2 transaction的映射和纯Python测试，保持当前公共API与Project JSON不变，未接app、真实调用方、Qt或产品路径，也未恢复compatibility adapter。
+M1–M3/H1–H3已分别通过战略审核；`AUTH-H4-001`已在产生任何提交前撤回，compatibility adapter不再是候选路线。`AUTH-NPE-D1-001`已于2026-07-29形成§16.3.1及Unified History对应章节的设计，`REVIEW-NPE-D1-001`要求的契约返修已由`REVIEW-NPE-D1-002`接受。`AUTH-NPE-I1-001`已由`REVIEW-NPE-I1-004`接受；接受基线为`ace415e`，NPE私有实现主体由`2f46772`引入。该范围当时仍只含未公开typed intent/observation/result/Protocol、无独立状态façade、到H2 transaction的映射和纯Python测试，保持当时公共API与Project JSON不变，未接app、真实调用方、Qt或产品路径，也未恢复compatibility adapter。
 
-`REVIEW-PJM-D1-001`至`REVIEW-PJM-D1-004`均已裁决Changes Required；`AUTH-PJM-D1-001`同步Product与设计状态后已由`REVIEW-PJM-D1-005`接受。`AUTH-PJM-I1-001`已由`REVIEW-PJM-I1-002`接受。该批仍只建立private目标Project、无rate Timeline/Editor、v0.3 reader/writer/migration与Core snapshot，不公开、不接产品。ProjectSession/Workspace lifecycle、test-only private caller preparation和atomic cutover仍须分别设计、授权与审核。
+`REVIEW-PJM-D1-001`至`REVIEW-PJM-D1-004`均已裁决Changes Required；`AUTH-PJM-D1-001`同步Product与设计状态后已由`REVIEW-PJM-D1-005`接受。`AUTH-PJM-I1-001`已由`REVIEW-PJM-I1-002`接受。该批当时仍只建立private目标Project、无rate Timeline/Editor、v0.3 reader/writer/migration与Core snapshot，不公开、不接产品；ProjectSession/Workspace lifecycle、test-only private caller preparation和atomic cutover在该时间点仍须分别设计、授权与审核。
+
+当前累计NPE-CUT已经实现目标Model、v0.3 JSON、Compiler、ProjectSession/unified history、真实调用方和旧路线删除；公开editing为准确18项，legacy只显式迁移。该结果仍不授权或宣称Program Semantic Evaluation、Consumer Preflight/Adapters、Monitoring、ExportPlan vNext或完整专业NLE能力已经完成，也不得恢复旧E/E2b2d2c3f1、旧v0.12.3接线或任何compatibility/fallback路线。
+
+NPE-CUT所需详细Contract、API Map/`PROJECT_CONTEXT`校准、全量测试、最终代码态人工证据和最终战略审核均已完成；`REVIEW-NPE-CUT-FINAL-001 = Accepted`，当前changeset可以进入用户授权提交状态。README继续按项目策略延期，不阻塞本次NPE-CUT完成或提交建议；Program Semantic Evaluation、Consumer Preflight/Adapters及完整专业NLE能力仍是后继工作，不得由本次状态关闭扩写为已完成。

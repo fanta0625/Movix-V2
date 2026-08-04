@@ -859,7 +859,7 @@ def test_outcome_value_rejects_invalid_field_matrices(
         )
 
 
-def test_private_v03_storage_is_not_referenced_by_product_or_examples() -> None:
+def test_prepared_v03_storage_is_referenced_only_by_workspace_product_owner() -> None:
     repository = Path(__file__).resolve().parents[2]
     private_names = (
         "_StandardLibraryPreparedProjectStorage",
@@ -870,6 +870,7 @@ def test_private_v03_storage_is_not_referenced_by_product_or_examples() -> None:
     allowed = {
         repository / "src/movix/app/project_storage.py",
         repository / "src/movix/app/project_storage_fakes.py",
+        repository / "src/movix/app/workspace.py",
     }
     candidates = (
         *repository.glob("src/movix/**/*.py"),
@@ -883,7 +884,7 @@ def test_private_v03_storage_is_not_referenced_by_product_or_examples() -> None:
         assert all(name not in content for name in private_names), candidate
 
 
-def test_public_api_and_schema_remain_on_the_legacy_product_route() -> None:
+def test_public_api_and_schema_are_on_the_native_product_route() -> None:
     private_names = {
         "_PrepareProjectPublicationRequest",
         "_PreparedProjectPublicationPlan",
@@ -894,11 +895,18 @@ def test_public_api_and_schema_remain_on_the_legacy_product_route() -> None:
         "_FakePreparedProjectPublicationStorage",
     }
 
-    assert len(core.__all__) == len(set(core.__all__)) == 40
-    assert len(editing.__all__) == len(set(editing.__all__)) == 21
-    assert len(app.__all__) == len(set(app.__all__)) == 105
+    assert len(core.__all__) == len(set(core.__all__)) == 54
+    assert len(editing.__all__) == len(set(editing.__all__)) == 18
+    assert len(app.__all__) == len(set(app.__all__)) == 132
     assert private_names.isdisjoint(app.__all__)
-    assert core.PROJECT_JSON_SCHEMA == "movix.project.v0.2"
-    assert core.Project.create(name="Public").to_dict()["schema"] == (
-        "movix.project.v0.2"
+    assert core.PROJECT_JSON_SCHEMA == "movix.project.v0.3"
+    project = core.Project.create(
+        name="Public",
+        sequence_name="Program",
+        timeline_name="Main",
+        program_settings=core.ProgramSettings(
+            core.FrameRate(25),
+            core.ProgramCanvas(1_920, 1_080, Fraction(1, 1)),
+        ),
     )
+    assert project.to_dict()["schema"] == "movix.project.v0.3"
