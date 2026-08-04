@@ -50,17 +50,21 @@ from .models import (
     ProgramEvaluationUnknown,
     ProgramEvaluationUnsupported,
     ProgramFitMode,
+    ProgramFullSemantics as _ProgramFullSemantics,
     ProgramHeader,
     ProgramInputCorrelation,
     ProgramInstantAudio,
     ProgramInstantSilence,
     ProgramInvalidCode,
     ProgramRangeRequest,
+    ProgramRangeSemantics as _ProgramRangeSemantics,
+    ProgramSegment as _ProgramSegment,
     ProgramSilenceReason,
     ProgramSourceKey,
     ProgramTimeQuery,
     ProgramUnknownCode,
     ProgramUnsupportedCode,
+    ProgramVideoSpan as _ProgramVideoSpan,
     _frame_time_at,
 )
 
@@ -586,6 +590,233 @@ def _program_source_key(
         asset_id=asset.id,
         stream_id=stream.id,
         kind=stream.kind,
+    )
+
+
+def _build_program_segment(
+    *,
+    video_interval: _ProgramVideoIntervalSelection,
+    audio: ProgramAudioSpan | ProgramAudioSilence,
+) -> _ProgramSegment:
+    timeline_range = video_interval.timeline_range
+    if audio.timeline_range != timeline_range:
+        raise RuntimeError(
+            "Program audio leaf must match its video interval Timeline range"
+        )
+
+    video_selection = video_interval.video
+    video_span = None
+    if video_selection is not None:
+        if video_interval.source_range is None:
+            raise RuntimeError(
+                "selected Program video interval must contain a source range"
+            )
+        video_span = _ProgramVideoSpan(
+            track_id=video_selection.track.id,
+            clip_id=video_selection.clip.id,
+            source=_program_source_key(
+                video_selection.asset,
+                video_selection.stream,
+            ),
+            timeline_range=timeline_range,
+            source_range=video_interval.source_range,
+            conform=video_selection.conform,
+        )
+
+    if video_span is None:
+        content_kind = ProgramContentKind.GAP
+    elif isinstance(audio, ProgramAudioSpan):
+        content_kind = ProgramContentKind.VIDEO_AUDIO
+    else:
+        content_kind = ProgramContentKind.VIDEO_ONLY
+
+    return _ProgramSegment(
+        timeline_range=timeline_range,
+        content_kind=content_kind,
+        video=video_span,
+        audio=audio,
+    )
+
+
+def _program_segments_can_merge(
+    left: _ProgramSegment,
+    right: _ProgramSegment,
+) -> bool:
+    return (
+        left.timeline_range.end == right.timeline_range.start
+        and left.content_kind is right.content_kind
+        and _program_video_spans_can_merge(left.video, right.video)
+        and _program_audio_leaves_can_merge(left.audio, right.audio)
+    )
+
+
+def _program_video_spans_can_merge(
+    left: _ProgramVideoSpan | None,
+    right: _ProgramVideoSpan | None,
+) -> bool:
+    if left is None or right is None:
+        return left is right
+    return (
+        left.track_id == right.track_id
+        and left.clip_id == right.clip_id
+        and left.source == right.source
+        and left.conform is right.conform
+        and left.source_range.end == right.source_range.start
+    )
+
+
+def _program_audio_leaves_can_merge(
+    left: ProgramAudioSpan | ProgramAudioSilence,
+    right: ProgramAudioSpan | ProgramAudioSilence,
+) -> bool:
+    if isinstance(left, ProgramAudioSilence) or isinstance(
+        right,
+        ProgramAudioSilence,
+    ):
+        return (
+            isinstance(left, ProgramAudioSilence)
+            and isinstance(right, ProgramAudioSilence)
+            and left.reason is right.reason
+        )
+    return (
+        left.link_id == right.link_id
+        and left.track_id == right.track_id
+        and left.clip_id == right.clip_id
+        and left.source == right.source
+        and left.linked_video_source == right.linked_video_source
+        and left.source_range.end == right.source_range.start
+    )
+
+
+def _merge_program_segments(
+    left: _ProgramSegment,
+    right: _ProgramSegment,
+) -> _ProgramSegment:
+    if not _program_segments_can_merge(left, right):
+        raise ValueError("Program segments do not share one continuous mapping")
+
+    timeline_range = TimeRange.from_start_end(
+        left.timeline_range.start,
+        right.timeline_range.end,
+    )
+    video = None
+    if left.video is not None and right.video is not None:
+        video = _ProgramVideoSpan(
+            track_id=left.video.track_id,
+            clip_id=left.video.clip_id,
+            source=left.video.source,
+            timeline_range=timeline_range,
+            source_range=TimeRange.from_start_end(
+                left.video.source_range.start,
+                right.video.source_range.end,
+            ),
+            conform=left.video.conform,
+        )
+
+    if isinstance(left.audio, ProgramAudioSilence) and isinstance(
+        right.audio,
+        ProgramAudioSilence,
+    ):
+        audio: ProgramAudioSpan | ProgramAudioSilence = ProgramAudioSilence(
+            timeline_range=timeline_range,
+            reason=left.audio.reason,
+        )
+    elif isinstance(left.audio, ProgramAudioSpan) and isinstance(
+        right.audio,
+        ProgramAudioSpan,
+    ):
+        audio = ProgramAudioSpan(
+            link_id=left.audio.link_id,
+            track_id=left.audio.track_id,
+            clip_id=left.audio.clip_id,
+            source=left.audio.source,
+            linked_video_source=left.audio.linked_video_source,
+            timeline_range=timeline_range,
+            source_range=TimeRange.from_start_end(
+                left.audio.source_range.start,
+                right.audio.source_range.end,
+            ),
+        )
+    else:
+        raise RuntimeError("mergeable Program audio leaves changed representation")
+
+    return _ProgramSegment(
+        timeline_range=timeline_range,
+        content_kind=left.content_kind,
+        video=video,
+        audio=audio,
+    )
+
+
+def _build_program_segments(
+    *,
+    video_intervals: tuple[_ProgramVideoIntervalSelection, ...],
+    audio_leaves: tuple[ProgramAudioSpan | ProgramAudioSilence, ...],
+) -> tuple[_ProgramSegment, ...]:
+    if len(video_intervals) != len(audio_leaves):
+        raise RuntimeError(
+            "Program video intervals and audio leaves must correspond exactly"
+        )
+
+    segments: list[_ProgramSegment] = []
+    for video_interval, audio in zip(video_intervals, audio_leaves):
+        segment = _build_program_segment(
+            video_interval=video_interval,
+            audio=audio,
+        )
+        if segments and _program_segments_can_merge(segments[-1], segment):
+            segments[-1] = _merge_program_segments(segments[-1], segment)
+        else:
+            segments.append(segment)
+    return tuple(segments)
+
+
+def _build_scoped_program_segments(
+    admission: _ProgramEvaluationAdmission,
+    *,
+    scope: _ProgramEvaluationScope,
+) -> tuple[_ProgramSegment, ...]:
+    if scope.mode is ProgramEvaluationMode.TIME:
+        raise RuntimeError("TIME scope does not produce Program segments")
+    video_intervals = _select_video_intervals(admission, scope=scope)
+    audio_leaves = _select_audio_intervals(
+        admission,
+        video_intervals=video_intervals,
+    )
+    return _build_program_segments(
+        video_intervals=video_intervals,
+        audio_leaves=audio_leaves,
+    )
+
+
+def _build_full_program_semantics(
+    admission: _ProgramEvaluationAdmission,
+) -> _ProgramFullSemantics:
+    scope = _build_program_evaluation_scope(admission)
+    if scope.mode is not ProgramEvaluationMode.FULL:
+        raise RuntimeError("full semantics require an admitted FULL query")
+    segments = _build_scoped_program_segments(admission, scope=scope)
+    return _ProgramFullSemantics(
+        header=_build_program_header(admission),
+        is_empty=admission.content_end == Time.zero(),
+        segments=segments,
+    )
+
+
+def _build_range_program_semantics(
+    admission: _ProgramEvaluationAdmission,
+) -> _ProgramRangeSemantics:
+    scope = _build_program_evaluation_scope(admission)
+    if (
+        scope.mode is not ProgramEvaluationMode.RANGE
+        or admission.requested_range is None
+    ):
+        raise RuntimeError("range semantics require an admitted RANGE query")
+    segments = _build_scoped_program_segments(admission, scope=scope)
+    return _ProgramRangeSemantics(
+        header=_build_program_header(admission),
+        requested_range=admission.requested_range,
+        segments=segments,
     )
 
 
