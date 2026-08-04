@@ -38,6 +38,8 @@ from .models import (
     PROGRAM_SEMANTICS_VERSION,
     FullProgramQuery,
     ProgramAlignment,
+    ProgramAudioSilence,
+    ProgramAudioSpan,
     ProgramBackground,
     ProgramCanvasIntent,
     ProgramContentKind,
@@ -50,8 +52,12 @@ from .models import (
     ProgramFitMode,
     ProgramHeader,
     ProgramInputCorrelation,
+    ProgramInstantAudio,
+    ProgramInstantSilence,
     ProgramInvalidCode,
     ProgramRangeRequest,
+    ProgramSilenceReason,
+    ProgramSourceKey,
     ProgramTimeQuery,
     ProgramUnknownCode,
     ProgramUnsupportedCode,
@@ -122,6 +128,15 @@ class _ProgramVideoIntervalSelection:
             raise ValueError(
                 "video and source_range must either both exist or both be None"
             )
+
+
+@dataclass(frozen=True, slots=True)
+class _ProgramLinkedAudioSelection:
+    link: AVClipLink
+    track: Track
+    clip: MediaClip
+    asset: Asset
+    stream: AudioStream
 
 
 _ProgramEvaluationAdmissionResult: TypeAlias = (
@@ -402,6 +417,176 @@ def _select_video_intervals(
             )
         )
     return tuple(intervals)
+
+
+def _select_exact_linked_audio(
+    admission: _ProgramEvaluationAdmission,
+    *,
+    video: _ProgramVideoSelection,
+) -> _ProgramLinkedAudioSelection | None:
+    timeline = admission.project.timeline
+    link = timeline.find_av_clip_link_for_clip(video.clip.id)
+    if link is None:
+        return None
+    if link.video_clip_id != video.clip.id:
+        raise RuntimeError(
+            "admitted top-visible video was not the video member of its AVClipLink"
+        )
+
+    audio_clip = timeline.get_item(link.audio_clip_id)
+    audio_track = next(
+        (
+            track
+            for track in timeline.tracks
+            if any(item is audio_clip for item in track.items)
+        ),
+        None,
+    )
+    if audio_track is None:
+        raise RuntimeError("admitted linked audio Clip had no containing Track")
+
+    audio_asset = admission.project.get_asset(audio_clip.asset_id)
+    audio_stream = audio_asset.get_stream(audio_clip.stream_id)
+    if (
+        audio_track.kind is not TrackKind.AUDIO
+        or not isinstance(audio_clip, MediaClip)
+        or not isinstance(audio_stream, AudioStream)
+        or audio_clip.conform is not ConformPolicy.NONE
+        or audio_clip.timeline_range != video.clip.timeline_range
+        or audio_asset.id != video.asset.id
+    ):
+        raise RuntimeError(
+            "admitted Core AVClipLink violated linked audio selection invariants"
+        )
+
+    return _ProgramLinkedAudioSelection(
+        link=link,
+        track=audio_track,
+        clip=audio_clip,
+        asset=audio_asset,
+        stream=audio_stream,
+    )
+
+
+def _select_audio_for_interval(
+    admission: _ProgramEvaluationAdmission,
+    *,
+    interval: _ProgramVideoIntervalSelection,
+) -> ProgramAudioSpan | ProgramAudioSilence:
+    timeline_range = interval.timeline_range
+    if (
+        timeline_range.start < Time.zero()
+        or timeline_range.end > admission.content_end
+    ):
+        raise RuntimeError("Program audio interval must stay within Program EOS")
+
+    video = interval.video
+    if video is None:
+        return ProgramAudioSilence(
+            timeline_range=timeline_range,
+            reason=ProgramSilenceReason.PROGRAM_GAP,
+        )
+    if (
+        timeline_range.start < video.clip.timeline_range.start
+        or timeline_range.end > video.clip.timeline_range.end
+    ):
+        raise RuntimeError(
+            "Program video interval must stay within its selected video Clip"
+        )
+
+    audio = _select_exact_linked_audio(admission, video=video)
+    if audio is None:
+        return ProgramAudioSilence(
+            timeline_range=timeline_range,
+            reason=_canonical_silence_reason(video),
+        )
+
+    return ProgramAudioSpan(
+        link_id=audio.link.id,
+        track_id=audio.track.id,
+        clip_id=audio.clip.id,
+        source=_program_source_key(audio.asset, audio.stream),
+        linked_video_source=_program_source_key(video.asset, video.stream),
+        timeline_range=timeline_range,
+        source_range=TimeRange(
+            start=(
+                audio.clip.source_range.start
+                + (timeline_range.start - audio.clip.timeline_range.start)
+            ),
+            duration=timeline_range.duration,
+        ),
+    )
+
+
+def _select_audio_intervals(
+    admission: _ProgramEvaluationAdmission,
+    *,
+    video_intervals: tuple[_ProgramVideoIntervalSelection, ...],
+) -> tuple[ProgramAudioSpan | ProgramAudioSilence, ...]:
+    return tuple(
+        _select_audio_for_interval(admission, interval=interval)
+        for interval in video_intervals
+    )
+
+
+def _select_instant_audio(
+    admission: _ProgramEvaluationAdmission,
+    *,
+    at: Time,
+    video: _ProgramVideoSelection | None,
+) -> ProgramInstantAudio | ProgramInstantSilence | None:
+    if at < Time.zero():
+        raise RuntimeError("admitted Program instant must not be negative")
+    if at >= admission.content_end:
+        return None
+    if video is None:
+        return ProgramInstantSilence(
+            reason=ProgramSilenceReason.PROGRAM_GAP,
+            program_time=at,
+        )
+    if not video.clip.timeline_range.contains(at):
+        raise RuntimeError(
+            "Program instant must be contained by its selected video Clip"
+        )
+
+    audio = _select_exact_linked_audio(admission, video=video)
+    if audio is None:
+        return ProgramInstantSilence(
+            reason=_canonical_silence_reason(video),
+            program_time=at,
+        )
+
+    return ProgramInstantAudio(
+        link_id=audio.link.id,
+        track_id=audio.track.id,
+        clip_id=audio.clip.id,
+        source=_program_source_key(audio.asset, audio.stream),
+        linked_video_source=_program_source_key(video.asset, video.stream),
+        program_time=at,
+        source_time=(
+            audio.clip.source_range.start
+            + (at - audio.clip.timeline_range.start)
+        ),
+    )
+
+
+def _canonical_silence_reason(
+    video: _ProgramVideoSelection,
+) -> ProgramSilenceReason:
+    if any(isinstance(stream, AudioStream) for stream in video.asset.streams):
+        return ProgramSilenceReason.VISIBLE_VIDEO_UNLINKED
+    return ProgramSilenceReason.VIDEO_ONLY_ASSET
+
+
+def _program_source_key(
+    asset: Asset,
+    stream: VideoStream | AudioStream,
+) -> ProgramSourceKey:
+    return ProgramSourceKey(
+        asset_id=asset.id,
+        stream_id=stream.id,
+        kind=stream.kind,
+    )
 
 
 def _core_graph_issue(error: CoreError) -> ProgramEvaluationIssue:
