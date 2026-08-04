@@ -90,9 +90,14 @@ Preview和Export的详细状态分别见[A/V Preview Coordination](app/AV_PREVIE
 - NPE-CUT功能性接线、详细Contract、API Map和当前上下文同步均已完成。
 - 最终完整自动门已得到`1465 passed、0 skipped`；AGENTS.md单行v0.3导航修正后复核为`1464 passed、1 skipped`且pytest退出码为0，唯一skip是当前Windows账户无法创建symlink的已知`WinError 1314`环境分类，本轮没有代码或测试变化。
 - `compileall`、`git diff --check`、API/schema/owner/依赖/Markdown链接及旧路线删除扫描均已通过；最终代码态人工证据也已确认覆盖。
-- `REVIEW-NPE-CUT-FINAL-001 = Accepted`；自动验证、人工证据和最终战略审核门均已关闭。
-- NPE-CUT仍是一个不可拆分提交的大型dirty changeset，但当前集成已经完整，可以进入用户授权提交状态。提交必须包含全部累计范围，不能漏掉15个新增文件或60个删除项。
-- 未经用户明确要求不得commit，绝不push。
+- `AUTH-NPE-CUT-001 = Complete`、`REVIEW-NPE-CUT-FINAL-001 = Accepted`、`DOC-NPE-CUT-FINAL-STATUS-CLOSEOUT-001 = Accepted`；授权、最终战略审核和文档收口门均已关闭。
+- NPE-CUT完整changeset已在本地commit `89fe8adfbe07ae825056a62a4e8efea321277319`（`project: complete native workspace cutover`）中提交完成。该提交完成后、本次文档状态同步开始前，工作树为clean。
+- 该基线相对`origin/v2`为ahead 12、behind 0，尚未push。
+- 下一实质战略门是`DESIGN-PROGRAM-SEMANTIC-EVALUATION-001`，即Program Semantic Evaluation Contract。Contract完成后仍需独立进行：
+  - `movix.program`实现；
+  - Preview/Export consumer preflight；
+  - 产品接线；
+  - 真实产品人工验收。
 
 历史实施批次、测试数量和审核流水留在详细Contract、Architecture、阶段Plan及Git，不在本短上下文重复。
 
