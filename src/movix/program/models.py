@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import Enum
+from fractions import Fraction
 from typing import Final, TypeAlias
 
 from movix.core import (
@@ -142,6 +143,43 @@ def _require_time(value: object, *, field_name: str) -> Time:
 def _require_optional_time(value: object, *, field_name: str) -> Time | None:
     if value is not None and not isinstance(value, Time):
         raise TypeError(f"{field_name} must be a Time or None")
+    return value
+
+
+def _require_non_negative_time(value: object, *, field_name: str) -> Time:
+    resolved = _require_time(value, field_name=field_name)
+    if resolved < Time.zero():
+        raise ValueError(f"{field_name} must not be negative")
+    return resolved
+
+
+def _require_time_range(value: object, *, field_name: str) -> TimeRange:
+    if not isinstance(value, TimeRange):
+        raise TypeError(f"{field_name} must be a TimeRange")
+    if value.start < Time.zero():
+        raise ValueError(f"{field_name} start must not be negative")
+    return value
+
+
+def _require_source_key(
+    value: object,
+    *,
+    field_name: str,
+    kind: StreamKind,
+) -> ProgramSourceKey:
+    if not isinstance(value, ProgramSourceKey):
+        raise TypeError(f"{field_name} must be a ProgramSourceKey")
+    if value.kind is not kind:
+        raise ValueError(f"{field_name} must identify a {kind.name} source")
+    return value
+
+
+def _require_conform(value: object, *, field_name: str) -> ConformPolicy:
+    if not isinstance(value, ConformPolicy) or value not in (
+        ConformPolicy.NONE,
+        ConformPolicy.NEAREST_FRAME,
+    ):
+        raise TypeError(f"{field_name} must be a supported ConformPolicy")
     return value
 
 
@@ -309,6 +347,490 @@ class ProgramSourceKey:
             StreamKind.AUDIO,
         ):
             raise TypeError("kind must be StreamKind.VIDEO or StreamKind.AUDIO")
+
+
+@dataclass(frozen=True, slots=True)
+class ProgramVideoSpan:
+    track_id: EntityId
+    clip_id: EntityId
+    source: ProgramSourceKey
+    timeline_range: TimeRange
+    source_range: TimeRange
+    conform: ConformPolicy
+
+    def __post_init__(self) -> None:
+        _require_entity_id(self.track_id, field_name="track_id")
+        _require_entity_id(self.clip_id, field_name="clip_id")
+        _require_source_key(
+            self.source,
+            field_name="source",
+            kind=StreamKind.VIDEO,
+        )
+        timeline_range = _require_time_range(
+            self.timeline_range,
+            field_name="timeline_range",
+        )
+        source_range = _require_time_range(
+            self.source_range,
+            field_name="source_range",
+        )
+        if timeline_range.duration != source_range.duration:
+            raise ValueError(
+                "video timeline_range and source_range durations must match"
+            )
+        _require_conform(self.conform, field_name="conform")
+
+
+@dataclass(frozen=True, slots=True)
+class ProgramAudioSpan:
+    link_id: EntityId
+    track_id: EntityId
+    clip_id: EntityId
+    source: ProgramSourceKey
+    linked_video_source: ProgramSourceKey
+    timeline_range: TimeRange
+    source_range: TimeRange
+
+    def __post_init__(self) -> None:
+        _require_entity_id(self.link_id, field_name="link_id")
+        _require_entity_id(self.track_id, field_name="track_id")
+        _require_entity_id(self.clip_id, field_name="clip_id")
+        source = _require_source_key(
+            self.source,
+            field_name="source",
+            kind=StreamKind.AUDIO,
+        )
+        linked_video_source = _require_source_key(
+            self.linked_video_source,
+            field_name="linked_video_source",
+            kind=StreamKind.VIDEO,
+        )
+        if source.asset_id != linked_video_source.asset_id:
+            raise ValueError(
+                "linked audio and video sources must belong to the same Asset"
+            )
+        timeline_range = _require_time_range(
+            self.timeline_range,
+            field_name="timeline_range",
+        )
+        source_range = _require_time_range(
+            self.source_range,
+            field_name="source_range",
+        )
+        if timeline_range.duration != source_range.duration:
+            raise ValueError(
+                "audio timeline_range and source_range durations must match"
+            )
+
+
+@dataclass(frozen=True, slots=True)
+class ProgramAudioSilence:
+    timeline_range: TimeRange
+    reason: ProgramSilenceReason
+
+    def __post_init__(self) -> None:
+        _require_time_range(self.timeline_range, field_name="timeline_range")
+        if not isinstance(self.reason, ProgramSilenceReason):
+            raise TypeError("reason must be a ProgramSilenceReason")
+
+
+ProgramSegmentAudio: TypeAlias = ProgramAudioSpan | ProgramAudioSilence
+
+
+@dataclass(frozen=True, slots=True)
+class ProgramSegment:
+    timeline_range: TimeRange
+    content_kind: ProgramContentKind
+    video: ProgramVideoSpan | None
+    audio: ProgramSegmentAudio
+
+    def __post_init__(self) -> None:
+        timeline_range = _require_time_range(
+            self.timeline_range,
+            field_name="timeline_range",
+        )
+        if not isinstance(self.content_kind, ProgramContentKind):
+            raise TypeError("content_kind must be a ProgramContentKind")
+        if self.video is not None and not isinstance(self.video, ProgramVideoSpan):
+            raise TypeError("video must be a ProgramVideoSpan or None")
+        if not isinstance(self.audio, (ProgramAudioSpan, ProgramAudioSilence)):
+            raise TypeError(
+                "audio must be a ProgramAudioSpan or ProgramAudioSilence"
+            )
+
+        if self.video is not None and self.video.timeline_range != timeline_range:
+            raise ValueError("video timeline_range must equal segment timeline_range")
+        if self.audio.timeline_range != timeline_range:
+            raise ValueError("audio timeline_range must equal segment timeline_range")
+
+        if self.content_kind is ProgramContentKind.GAP:
+            if self.video is not None:
+                raise ValueError("GAP segment must not contain video")
+            if not isinstance(self.audio, ProgramAudioSilence) or (
+                self.audio.reason is not ProgramSilenceReason.PROGRAM_GAP
+            ):
+                raise ValueError(
+                    "GAP segment requires PROGRAM_GAP canonical silence"
+                )
+            return
+
+        if self.content_kind is ProgramContentKind.VIDEO_ONLY:
+            if self.video is None:
+                raise ValueError("VIDEO_ONLY segment requires video")
+            if not isinstance(
+                self.audio,
+                ProgramAudioSilence,
+            ) or self.audio.reason not in (
+                ProgramSilenceReason.VISIBLE_VIDEO_UNLINKED,
+                ProgramSilenceReason.VIDEO_ONLY_ASSET,
+            ):
+                raise ValueError(
+                    "VIDEO_ONLY segment requires non-gap canonical silence"
+                )
+            return
+
+        if self.content_kind is ProgramContentKind.VIDEO_AUDIO:
+            if self.video is None or not isinstance(self.audio, ProgramAudioSpan):
+                raise ValueError(
+                    "VIDEO_AUDIO segment requires video and linked audio"
+                )
+            if self.audio.linked_video_source != self.video.source:
+                raise ValueError(
+                    "linked audio source must identify the segment video source"
+                )
+            if self.audio.track_id == self.video.track_id:
+                raise ValueError("linked audio and video must use distinct Tracks")
+            if self.audio.clip_id == self.video.clip_id:
+                raise ValueError("linked audio and video must use distinct Clips")
+            return
+
+        raise ValueError("AUDIO_ONLY success segments are not supported in v0.1")
+
+
+@dataclass(frozen=True, slots=True)
+class ProgramInstantVideo:
+    track_id: EntityId
+    clip_id: EntityId
+    source: ProgramSourceKey
+    frame_time: Time
+    source_time: Time
+    sample_time: Time
+    source_frame: int | None
+    conform: ConformPolicy
+
+    def __post_init__(self) -> None:
+        _require_entity_id(self.track_id, field_name="track_id")
+        _require_entity_id(self.clip_id, field_name="clip_id")
+        _require_source_key(
+            self.source,
+            field_name="source",
+            kind=StreamKind.VIDEO,
+        )
+        _require_non_negative_time(self.frame_time, field_name="frame_time")
+        source_time = _require_non_negative_time(
+            self.source_time,
+            field_name="source_time",
+        )
+        sample_time = _require_non_negative_time(
+            self.sample_time,
+            field_name="sample_time",
+        )
+        if self.source_frame is not None and (
+            isinstance(self.source_frame, bool)
+            or not isinstance(self.source_frame, int)
+            or self.source_frame < 0
+        ):
+            raise ValueError(
+                "source_frame must be a non-bool non-negative integer or None"
+            )
+        conform = _require_conform(self.conform, field_name="conform")
+        if conform is ConformPolicy.NONE and sample_time != source_time:
+            raise ValueError("conform NONE requires sample_time == source_time")
+        if (
+            conform is ConformPolicy.NEAREST_FRAME
+            and self.source_frame is None
+        ):
+            raise ValueError("NEAREST_FRAME requires a resolved source_frame")
+
+
+@dataclass(frozen=True, slots=True)
+class ProgramInstantAudio:
+    link_id: EntityId
+    track_id: EntityId
+    clip_id: EntityId
+    source: ProgramSourceKey
+    linked_video_source: ProgramSourceKey
+    program_time: Time
+    source_time: Time
+    kind: ProgramAudioKind = field(
+        init=False,
+        default=ProgramAudioKind.LINKED_ORIGINAL,
+    )
+
+    def __post_init__(self) -> None:
+        _require_entity_id(self.link_id, field_name="link_id")
+        _require_entity_id(self.track_id, field_name="track_id")
+        _require_entity_id(self.clip_id, field_name="clip_id")
+        source = _require_source_key(
+            self.source,
+            field_name="source",
+            kind=StreamKind.AUDIO,
+        )
+        linked_video_source = _require_source_key(
+            self.linked_video_source,
+            field_name="linked_video_source",
+            kind=StreamKind.VIDEO,
+        )
+        if source.asset_id != linked_video_source.asset_id:
+            raise ValueError(
+                "linked audio and video sources must belong to the same Asset"
+            )
+        _require_non_negative_time(self.program_time, field_name="program_time")
+        _require_non_negative_time(self.source_time, field_name="source_time")
+
+
+@dataclass(frozen=True, slots=True)
+class ProgramInstantSilence:
+    reason: ProgramSilenceReason
+    program_time: Time
+    kind: ProgramAudioKind = field(
+        init=False,
+        default=ProgramAudioKind.CANONICAL_SILENCE,
+    )
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.reason, ProgramSilenceReason):
+            raise TypeError("reason must be a ProgramSilenceReason")
+        _require_non_negative_time(self.program_time, field_name="program_time")
+
+
+def _frame_time_at(at: Time, edit_rate: FrameRate) -> Time:
+    frame_position = at.to_fraction() * Fraction(
+        edit_rate.numerator,
+        edit_rate.denominator,
+    )
+    frame_index = frame_position.numerator // frame_position.denominator
+    return Time.frames(frame_index, edit_rate)
+
+
+@dataclass(frozen=True, slots=True)
+class ProgramInstantSemantics:
+    header: ProgramHeader
+    at: Time
+    state: ProgramTimeState
+    content_kind: ProgramContentKind | None
+    video: ProgramInstantVideo | None
+    audio: ProgramInstantAudio | ProgramInstantSilence | None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.header, ProgramHeader):
+            raise TypeError("header must be a ProgramHeader")
+        at = _require_non_negative_time(self.at, field_name="at")
+        if not isinstance(self.state, ProgramTimeState):
+            raise TypeError("state must be a ProgramTimeState")
+        if self.content_kind is not None and not isinstance(
+            self.content_kind,
+            ProgramContentKind,
+        ):
+            raise TypeError(
+                "content_kind must be a ProgramContentKind or None"
+            )
+        if self.video is not None and not isinstance(
+            self.video,
+            ProgramInstantVideo,
+        ):
+            raise TypeError("video must be a ProgramInstantVideo or None")
+        if self.audio is not None and not isinstance(
+            self.audio,
+            (ProgramInstantAudio, ProgramInstantSilence),
+        ):
+            raise TypeError(
+                "audio must be a ProgramInstantAudio, ProgramInstantSilence, "
+                "or None"
+            )
+
+        self._validate_time_state(at)
+        self._validate_content_combination(at)
+
+    def _validate_time_state(self, at: Time) -> None:
+        eos = self.header.eos
+        if eos == Time.zero():
+            expected = (
+                ProgramTimeState.EMPTY
+                if at == Time.zero()
+                else ProgramTimeState.AFTER_EOS
+            )
+            if self.state is not expected:
+                raise ValueError("empty Program time state does not match at/EOS")
+            return
+
+        if at < eos:
+            if self.state not in (ProgramTimeState.GAP, ProgramTimeState.CONTENT):
+                raise ValueError("in-Program time requires GAP or CONTENT state")
+        elif at == eos:
+            if self.state is not ProgramTimeState.EOS:
+                raise ValueError("at == EOS requires EOS state")
+        elif self.state is not ProgramTimeState.AFTER_EOS:
+            raise ValueError("at > EOS requires AFTER_EOS state")
+
+    def _validate_content_combination(self, at: Time) -> None:
+        if self.state in (
+            ProgramTimeState.EMPTY,
+            ProgramTimeState.EOS,
+            ProgramTimeState.AFTER_EOS,
+        ):
+            if any(
+                value is not None
+                for value in (self.content_kind, self.video, self.audio)
+            ):
+                raise ValueError(
+                    "EMPTY/EOS/AFTER_EOS must not retain Program content"
+                )
+            return
+
+        if self.state is ProgramTimeState.GAP:
+            if self.content_kind is not ProgramContentKind.GAP:
+                raise ValueError("GAP state requires GAP content_kind")
+            if self.video is not None:
+                raise ValueError("GAP state must not contain video")
+            if not isinstance(self.audio, ProgramInstantSilence) or (
+                self.audio.reason is not ProgramSilenceReason.PROGRAM_GAP
+            ):
+                raise ValueError("GAP state requires PROGRAM_GAP silence")
+            if self.audio.program_time != at:
+                raise ValueError("instant silence program_time must equal at")
+            return
+
+        if self.content_kind is ProgramContentKind.VIDEO_ONLY:
+            if self.video is None:
+                raise ValueError("VIDEO_ONLY content requires instant video")
+            if not isinstance(
+                self.audio,
+                ProgramInstantSilence,
+            ) or self.audio.reason not in (
+                ProgramSilenceReason.VISIBLE_VIDEO_UNLINKED,
+                ProgramSilenceReason.VIDEO_ONLY_ASSET,
+            ):
+                raise ValueError(
+                    "VIDEO_ONLY content requires non-gap canonical silence"
+                )
+            if self.audio.program_time != at:
+                raise ValueError("instant silence program_time must equal at")
+        elif self.content_kind is ProgramContentKind.VIDEO_AUDIO:
+            if self.video is None or not isinstance(
+                self.audio,
+                ProgramInstantAudio,
+            ):
+                raise ValueError(
+                    "VIDEO_AUDIO content requires instant video and linked audio"
+                )
+            if self.audio.program_time != at:
+                raise ValueError("instant audio program_time must equal at")
+            if self.audio.linked_video_source != self.video.source:
+                raise ValueError(
+                    "instant linked audio must identify the selected video source"
+                )
+            if self.audio.track_id == self.video.track_id:
+                raise ValueError("linked audio and video must use distinct Tracks")
+            if self.audio.clip_id == self.video.clip_id:
+                raise ValueError("linked audio and video must use distinct Clips")
+        else:
+            raise ValueError(
+                "CONTENT state requires VIDEO_ONLY or VIDEO_AUDIO content"
+            )
+
+        expected_frame_time = _frame_time_at(at, self.header.edit_rate)
+        if self.video.frame_time != expected_frame_time:
+            raise ValueError(
+                "instant video frame_time must be floor(at * edit_rate) / "
+                "edit_rate"
+            )
+
+
+def _require_segments(value: object) -> tuple[ProgramSegment, ...]:
+    if not isinstance(value, tuple):
+        raise TypeError("segments must be a tuple")
+    if any(not isinstance(segment, ProgramSegment) for segment in value):
+        raise TypeError("segments must contain ProgramSegment values")
+    return value
+
+
+def _validate_segment_partition(
+    segments: tuple[ProgramSegment, ...],
+    *,
+    start: Time,
+    end: Time,
+) -> None:
+    if not segments:
+        raise ValueError("a non-empty Program interval requires segments")
+    expected_start = start
+    for segment in segments:
+        if segment.timeline_range.start != expected_start:
+            raise ValueError(
+                "segments must be ordered and partition the requested interval"
+            )
+        expected_start = segment.timeline_range.end
+    if expected_start != end:
+        raise ValueError("segments must end at the requested interval boundary")
+
+
+@dataclass(frozen=True, slots=True)
+class ProgramFullSemantics:
+    header: ProgramHeader
+    is_empty: bool
+    segments: tuple[ProgramSegment, ...]
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.header, ProgramHeader):
+            raise TypeError("header must be a ProgramHeader")
+        if not isinstance(self.is_empty, bool):
+            raise TypeError("is_empty must be a bool")
+        segments = _require_segments(self.segments)
+
+        if self.header.eos == Time.zero():
+            if not self.is_empty or segments:
+                raise ValueError(
+                    "empty full semantics require is_empty=True and no segments"
+                )
+            return
+
+        if self.is_empty:
+            raise ValueError("non-empty full semantics require is_empty=False")
+        _validate_segment_partition(
+            segments,
+            start=Time.zero(),
+            end=self.header.eos,
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class ProgramRangeSemantics:
+    header: ProgramHeader
+    requested_range: TimeRange
+    segments: tuple[ProgramSegment, ...]
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.header, ProgramHeader):
+            raise TypeError("header must be a ProgramHeader")
+        requested_range = _require_time_range(
+            self.requested_range,
+            field_name="requested_range",
+        )
+        if requested_range.start >= self.header.eos:
+            raise ValueError("requested_range must start before EOS")
+        if requested_range.end > self.header.eos:
+            raise ValueError("requested_range must not cross EOS")
+        segments = _require_segments(self.segments)
+        _validate_segment_partition(
+            segments,
+            start=requested_range.start,
+            end=requested_range.end,
+        )
+
+
+ProgramSemantics: TypeAlias = (
+    ProgramFullSemantics | ProgramInstantSemantics | ProgramRangeSemantics
+)
 
 
 _VIDEO_REQUIRED_FACTS = (
@@ -625,3 +1147,317 @@ class ProgramEvaluationIssue:
         if isinstance(self.code, ProgramUnknownCode):
             return frozenset(("entity_id", "related_entity_ids"))
         return frozenset()
+
+
+_CAPABILITY_SORT_RANK = {
+    ProgramCapabilityKind.VIDEO_DECODE_EXACT_STREAM: 1,
+    ProgramCapabilityKind.VIDEO_SAMPLE_CONFORM: 2,
+    ProgramCapabilityKind.VIDEO_DISPLAY_TRANSFORM: 3,
+    ProgramCapabilityKind.VIDEO_CANVAS_FIT: 4,
+    ProgramCapabilityKind.BLACK_CANVAS_BACKGROUND: 5,
+    ProgramCapabilityKind.VIDEO_HARD_CUT: 6,
+    ProgramCapabilityKind.AUDIO_DECODE_EXACT_STREAM: 7,
+    ProgramCapabilityKind.LINKED_AUDIO_TIME_MAPPING: 8,
+    ProgramCapabilityKind.CANONICAL_SILENCE: 9,
+}
+
+
+def _canonical_source_dependencies(
+    value: object,
+) -> tuple[ProgramSourceDependency, ...]:
+    if not isinstance(value, tuple):
+        raise TypeError("source_dependencies must be a tuple")
+    unique: list[ProgramSourceDependency] = []
+    for dependency in value:
+        if not isinstance(dependency, ProgramSourceDependency):
+            raise TypeError(
+                "source_dependencies must contain ProgramSourceDependency values"
+            )
+        if dependency not in unique:
+            unique.append(dependency)
+
+    ordered = tuple(
+        sorted(
+            unique,
+            key=lambda dependency: (
+                dependency.source.kind.value,
+                dependency.source.asset_id,
+                dependency.source.stream_id,
+            ),
+        )
+    )
+    keys: set[tuple[str, EntityId, EntityId]] = set()
+    for dependency in ordered:
+        key = (
+            dependency.source.kind.value,
+            dependency.source.asset_id,
+            dependency.source.stream_id,
+        )
+        if key in keys:
+            raise ValueError(
+                "one source cannot have conflicting ProgramSourceDependency values"
+            )
+        keys.add(key)
+    return ordered
+
+
+def _capability_sort_key(
+    requirement: ProgramCapabilityRequirement,
+) -> tuple[int, str, str, str, str, int, int]:
+    source = requirement.source
+    transform = requirement.display_transform
+    rotation, mirror = (
+        (-1, -1)
+        if transform is None
+        else (
+            transform.rotation_degrees_cw,
+            int(transform.mirrored_horizontally),
+        )
+    )
+    return (
+        _CAPABILITY_SORT_RANK[requirement.kind],
+        "" if source is None else source.asset_id,
+        "" if source is None else source.stream_id,
+        "" if requirement.link_id is None else requirement.link_id,
+        "" if requirement.conform is None else requirement.conform.value,
+        rotation,
+        mirror,
+    )
+
+
+def _canonical_capability_requirements(
+    value: object,
+) -> tuple[ProgramCapabilityRequirement, ...]:
+    if not isinstance(value, tuple):
+        raise TypeError("capability_requirements must be a tuple")
+    unique: list[ProgramCapabilityRequirement] = []
+    for requirement in value:
+        if not isinstance(requirement, ProgramCapabilityRequirement):
+            raise TypeError(
+                "capability_requirements must contain "
+                "ProgramCapabilityRequirement values"
+            )
+        if requirement not in unique:
+            unique.append(requirement)
+
+    ordered = tuple(sorted(unique, key=_capability_sort_key))
+    keys: set[tuple[int, str, str, str, str, int, int]] = set()
+    for requirement in ordered:
+        key = _capability_sort_key(requirement)
+        if key in keys:
+            raise ValueError(
+                "capability requirements with one canonical key must be exact"
+            )
+        keys.add(key)
+    return ordered
+
+
+def _issue_sort_key(
+    issue: ProgramEvaluationIssue,
+) -> tuple[str, str, str, tuple[EntityId, ...]]:
+    return (
+        issue.path,
+        issue.code.value,
+        "" if issue.entity_id is None else issue.entity_id,
+        issue.related_entity_ids,
+    )
+
+
+def _canonical_issues(value: object) -> tuple[ProgramEvaluationIssue, ...]:
+    if not isinstance(value, tuple):
+        raise TypeError("issues must be a tuple")
+    unique: list[ProgramEvaluationIssue] = []
+    for issue in value:
+        if not isinstance(issue, ProgramEvaluationIssue):
+            raise TypeError("issues must contain ProgramEvaluationIssue values")
+        if issue not in unique:
+            unique.append(issue)
+
+    ordered = tuple(sorted(unique, key=_issue_sort_key))
+    keys: set[tuple[str, str, str, tuple[EntityId, ...]]] = set()
+    for issue in ordered:
+        key = _issue_sort_key(issue)
+        if key in keys:
+            raise ValueError("issues with one canonical key must be exact")
+        keys.add(key)
+    return ordered
+
+
+def _require_result_inputs(
+    correlation: object,
+    query: object,
+) -> ProgramEvaluationQuery:
+    if not isinstance(correlation, ProgramInputCorrelation):
+        raise TypeError("correlation must be a ProgramInputCorrelation")
+    if not isinstance(query, (FullProgramQuery, ProgramTimeQuery, ProgramRangeRequest)):
+        raise TypeError("query must be a ProgramEvaluationQuery")
+    return query
+
+
+def _validate_success_semantics(
+    query: ProgramEvaluationQuery,
+    semantics: object,
+) -> ProgramSemantics:
+    if isinstance(query, FullProgramQuery):
+        if not isinstance(semantics, ProgramFullSemantics):
+            raise ValueError("FULL query requires ProgramFullSemantics")
+        return semantics
+    if isinstance(query, ProgramTimeQuery):
+        if not isinstance(semantics, ProgramInstantSemantics):
+            raise ValueError("TIME query requires ProgramInstantSemantics")
+        if semantics.at != query.at:
+            raise ValueError("instant semantics at must equal query at")
+        return semantics
+    if not isinstance(semantics, ProgramRangeSemantics):
+        raise ValueError("RANGE query requires ProgramRangeSemantics")
+    if (
+        semantics.requested_range.start != query.start
+        or semantics.requested_range.duration != query.duration
+    ):
+        raise ValueError("range semantics must equal the exact range query")
+    return semantics
+
+
+@dataclass(frozen=True, slots=True)
+class ProgramEvaluationSuccess:
+    correlation: ProgramInputCorrelation
+    query: ProgramEvaluationQuery
+    semantics: ProgramSemantics
+    source_dependencies: tuple[ProgramSourceDependency, ...]
+    capability_requirements: tuple[ProgramCapabilityRequirement, ...]
+    issues: tuple[ProgramEvaluationIssue, ...] = ()
+    status: ProgramEvaluationStatus = field(
+        init=False,
+        default=ProgramEvaluationStatus.SUCCESS,
+    )
+
+    def __post_init__(self) -> None:
+        query = _require_result_inputs(self.correlation, self.query)
+        _validate_success_semantics(query, self.semantics)
+        source_dependencies = _canonical_source_dependencies(
+            self.source_dependencies
+        )
+        capability_requirements = _canonical_capability_requirements(
+            self.capability_requirements
+        )
+        if not isinstance(self.issues, tuple):
+            raise TypeError("issues must be a tuple")
+        if self.issues:
+            raise ValueError("successful Program evaluation cannot contain issues")
+        object.__setattr__(
+            self,
+            "source_dependencies",
+            source_dependencies,
+        )
+        object.__setattr__(
+            self,
+            "capability_requirements",
+            capability_requirements,
+        )
+
+
+def _validate_failure_issues(
+    value: object,
+    *,
+    code_type: type[ProgramInvalidCode]
+    | type[ProgramUnsupportedCode]
+    | type[ProgramUnknownCode],
+) -> tuple[ProgramEvaluationIssue, ...]:
+    issues = _canonical_issues(value)
+    if not issues:
+        raise ValueError("failed Program evaluation requires at least one issue")
+    if any(not isinstance(issue.code, code_type) for issue in issues):
+        raise ValueError("failure issues must belong to the result code family")
+    return issues
+
+
+@dataclass(frozen=True, slots=True)
+class ProgramEvaluationInvalid:
+    correlation: ProgramInputCorrelation
+    query: ProgramEvaluationQuery
+    issues: tuple[ProgramEvaluationIssue, ...]
+    semantics: None = field(init=False, default=None)
+    source_dependencies: tuple[ProgramSourceDependency, ...] = field(
+        init=False,
+        default=(),
+    )
+    capability_requirements: tuple[ProgramCapabilityRequirement, ...] = field(
+        init=False,
+        default=(),
+    )
+    status: ProgramEvaluationStatus = field(
+        init=False,
+        default=ProgramEvaluationStatus.INVALID,
+    )
+
+    def __post_init__(self) -> None:
+        _require_result_inputs(self.correlation, self.query)
+        issues = _validate_failure_issues(
+            self.issues,
+            code_type=ProgramInvalidCode,
+        )
+        object.__setattr__(self, "issues", issues)
+
+
+@dataclass(frozen=True, slots=True)
+class ProgramEvaluationUnsupported:
+    correlation: ProgramInputCorrelation
+    query: ProgramEvaluationQuery
+    issues: tuple[ProgramEvaluationIssue, ...]
+    semantics: None = field(init=False, default=None)
+    source_dependencies: tuple[ProgramSourceDependency, ...] = field(
+        init=False,
+        default=(),
+    )
+    capability_requirements: tuple[ProgramCapabilityRequirement, ...] = field(
+        init=False,
+        default=(),
+    )
+    status: ProgramEvaluationStatus = field(
+        init=False,
+        default=ProgramEvaluationStatus.UNSUPPORTED,
+    )
+
+    def __post_init__(self) -> None:
+        _require_result_inputs(self.correlation, self.query)
+        issues = _validate_failure_issues(
+            self.issues,
+            code_type=ProgramUnsupportedCode,
+        )
+        object.__setattr__(self, "issues", issues)
+
+
+@dataclass(frozen=True, slots=True)
+class ProgramEvaluationUnknown:
+    correlation: ProgramInputCorrelation
+    query: ProgramEvaluationQuery
+    issues: tuple[ProgramEvaluationIssue, ...]
+    semantics: None = field(init=False, default=None)
+    source_dependencies: tuple[ProgramSourceDependency, ...] = field(
+        init=False,
+        default=(),
+    )
+    capability_requirements: tuple[ProgramCapabilityRequirement, ...] = field(
+        init=False,
+        default=(),
+    )
+    status: ProgramEvaluationStatus = field(
+        init=False,
+        default=ProgramEvaluationStatus.UNKNOWN,
+    )
+
+    def __post_init__(self) -> None:
+        _require_result_inputs(self.correlation, self.query)
+        issues = _validate_failure_issues(
+            self.issues,
+            code_type=ProgramUnknownCode,
+        )
+        object.__setattr__(self, "issues", issues)
+
+
+ProgramEvaluationResult: TypeAlias = (
+    ProgramEvaluationSuccess
+    | ProgramEvaluationInvalid
+    | ProgramEvaluationUnsupported
+    | ProgramEvaluationUnknown
+)
