@@ -1,0 +1,627 @@
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from enum import Enum
+from typing import Final, TypeAlias
+
+from movix.core import (
+    ConformPolicy,
+    ContainerStreamBinding,
+    EntityId,
+    FrameRate,
+    ProgramCanvas,
+    ProjectSemanticSnapshot,
+    StreamKind,
+    Time,
+    TimeRange,
+    VideoDisplayTransform,
+    VideoFrameRateMode,
+)
+
+
+PROGRAM_SEMANTICS_VERSION: Final = "movix.program_semantic_evaluation.v0.1"
+
+
+class ProgramEvaluationMode(str, Enum):
+    FULL = "full"
+    TIME = "time"
+    RANGE = "range"
+
+
+class ProgramEvaluationStatus(str, Enum):
+    SUCCESS = "success"
+    INVALID = "invalid"
+    UNSUPPORTED = "unsupported"
+    UNKNOWN = "unknown"
+
+
+class ProgramTimeState(str, Enum):
+    EMPTY = "empty"
+    GAP = "gap"
+    CONTENT = "content"
+    EOS = "eos"
+    AFTER_EOS = "after_eos"
+
+
+class ProgramContentKind(str, Enum):
+    GAP = "gap"
+    VIDEO_ONLY = "video_only"
+    AUDIO_ONLY = "audio_only"
+    VIDEO_AUDIO = "video_audio"
+
+
+class ProgramAudioKind(str, Enum):
+    LINKED_ORIGINAL = "linked_original"
+    CANONICAL_SILENCE = "canonical_silence"
+
+
+class ProgramSilenceReason(str, Enum):
+    PROGRAM_GAP = "program_gap"
+    VISIBLE_VIDEO_UNLINKED = "visible_video_unlinked"
+    VIDEO_ONLY_ASSET = "video_only_asset"
+
+
+class ProgramFitMode(str, Enum):
+    FIT = "fit"
+
+
+class ProgramAlignment(str, Enum):
+    CENTER = "center"
+
+
+class ProgramBackground(str, Enum):
+    BLACK = "black"
+
+
+class ProgramResourceFact(str, Enum):
+    MEDIA_BYTES = "media_bytes"
+    EXACT_STREAM_BINDING = "exact_stream_binding"
+    STABLE_MEDIA_REVISION = "stable_media_revision"
+    VIDEO_PRESENTATION_TIMING = "video_presentation_timing"
+    VIDEO_CODED_RASTER = "video_coded_raster"
+    VIDEO_PIXEL_ASPECT_RATIO = "video_pixel_aspect_ratio"
+    AUDIO_PRESENTATION_TIMING = "audio_presentation_timing"
+
+
+class ProgramMediaRevisionConstraint(str, Enum):
+    MATCH_ACCEPTED_BASELINE = "match_accepted_baseline"
+
+
+class ProgramCapabilityKind(str, Enum):
+    VIDEO_DECODE_EXACT_STREAM = "video_decode_exact_stream"
+    VIDEO_SAMPLE_CONFORM = "video_sample_conform"
+    VIDEO_DISPLAY_TRANSFORM = "video_display_transform"
+    VIDEO_CANVAS_FIT = "video_canvas_fit"
+    BLACK_CANVAS_BACKGROUND = "black_canvas_background"
+    VIDEO_HARD_CUT = "video_hard_cut"
+    AUDIO_DECODE_EXACT_STREAM = "audio_decode_exact_stream"
+    LINKED_AUDIO_TIME_MAPPING = "linked_audio_time_mapping"
+    CANONICAL_SILENCE = "canonical_silence"
+
+
+class ProgramInvalidCode(str, Enum):
+    INVALID_PROJECT_TYPE = "invalid_project_type"
+    CORE_GRAPH_INVALID = "core_graph_invalid"
+    PROJECT_SNAPSHOT_MISMATCH = "project_snapshot_mismatch"
+    PROJECT_ID_MISMATCH = "project_id_mismatch"
+    SEQUENCE_ID_MISMATCH = "sequence_id_mismatch"
+    GRAPH_ID_MISMATCH = "graph_id_mismatch"
+    NEGATIVE_TIME = "negative_time"
+    RANGE_EMPTY = "range_empty"
+    RANGE_REVERSED = "range_reversed"
+    RANGE_STARTS_AT_OR_AFTER_EOS = "range_starts_at_or_after_eos"
+    RANGE_CROSSES_EOS = "range_crosses_eos"
+
+
+class ProgramUnsupportedCode(str, Enum):
+    AUDIO_ONLY_PROGRAM = "audio_only_program"
+    INDEPENDENT_AUDIO_CLIP = "independent_audio_clip"
+    TEXT_CLIP = "text_clip"
+
+
+class ProgramUnknownCode(str, Enum):
+    UNRECOGNIZED_CORE_OBJECT = "unrecognized_core_object"
+    UNRECOGNIZED_CORE_ENUM = "unrecognized_core_enum"
+    REQUIRED_SEMANTIC_FACT_MISSING = "required_semantic_fact_missing"
+
+
+def _require_entity_id(value: object, *, field_name: str) -> EntityId:
+    if not isinstance(value, str):
+        raise TypeError(f"{field_name} must be an EntityId")
+    if not value.strip():
+        raise ValueError(f"{field_name} must be a non-empty EntityId")
+    return value
+
+
+def _require_time(value: object, *, field_name: str) -> Time:
+    if not isinstance(value, Time):
+        raise TypeError(f"{field_name} must be a Time")
+    return value
+
+
+def _require_optional_time(value: object, *, field_name: str) -> Time | None:
+    if value is not None and not isinstance(value, Time):
+        raise TypeError(f"{field_name} must be a Time or None")
+    return value
+
+
+def _canonical_resource_facts(value: object) -> tuple[ProgramResourceFact, ...]:
+    if not isinstance(value, tuple):
+        raise TypeError("required_facts must be a tuple")
+    if any(not isinstance(fact, ProgramResourceFact) for fact in value):
+        raise TypeError("required_facts must contain ProgramResourceFact values")
+    present = set(value)
+    return tuple(fact for fact in ProgramResourceFact if fact in present)
+
+
+def _canonical_entity_ids(value: object) -> tuple[EntityId, ...]:
+    if not isinstance(value, tuple):
+        raise TypeError("related_entity_ids must be a tuple")
+    validated = (
+        _require_entity_id(entity_id, field_name="related_entity_ids item")
+        for entity_id in value
+    )
+    return tuple(sorted(set(validated)))
+
+
+@dataclass(frozen=True, slots=True)
+class ProgramInputCorrelation:
+    session_id: EntityId
+    project_id: EntityId
+    sequence_id: EntityId
+    graph_id: EntityId
+    project_revision: int
+    project_snapshot: ProjectSemanticSnapshot
+
+    def __post_init__(self) -> None:
+        _require_entity_id(self.session_id, field_name="session_id")
+        _require_entity_id(self.project_id, field_name="project_id")
+        _require_entity_id(self.sequence_id, field_name="sequence_id")
+        _require_entity_id(self.graph_id, field_name="graph_id")
+        if (
+            isinstance(self.project_revision, bool)
+            or not isinstance(self.project_revision, int)
+            or self.project_revision < 0
+        ):
+            raise ValueError(
+                "project_revision must be a non-bool non-negative integer"
+            )
+        if not isinstance(self.project_snapshot, ProjectSemanticSnapshot):
+            raise TypeError("project_snapshot must be a ProjectSemanticSnapshot")
+
+
+@dataclass(frozen=True, slots=True)
+class FullProgramQuery:
+    mode: ProgramEvaluationMode = field(
+        init=False,
+        default=ProgramEvaluationMode.FULL,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class ProgramTimeQuery:
+    at: Time
+    mode: ProgramEvaluationMode = field(
+        init=False,
+        default=ProgramEvaluationMode.TIME,
+    )
+
+    def __post_init__(self) -> None:
+        _require_time(self.at, field_name="at")
+
+
+@dataclass(frozen=True, slots=True)
+class ProgramRangeRequest:
+    start: Time
+    duration: Time
+    mode: ProgramEvaluationMode = field(
+        init=False,
+        default=ProgramEvaluationMode.RANGE,
+    )
+
+    def __post_init__(self) -> None:
+        _require_time(self.start, field_name="start")
+        _require_time(self.duration, field_name="duration")
+
+
+ProgramEvaluationQuery: TypeAlias = (
+    FullProgramQuery | ProgramTimeQuery | ProgramRangeRequest
+)
+
+
+@dataclass(frozen=True, slots=True)
+class ProgramCanvasIntent:
+    canvas: ProgramCanvas
+    fit_mode: ProgramFitMode
+    alignment: ProgramAlignment
+    background: ProgramBackground
+    crop: bool
+    stretch: bool
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.canvas, ProgramCanvas):
+            raise TypeError("canvas must be a ProgramCanvas")
+        if not isinstance(self.fit_mode, ProgramFitMode):
+            raise TypeError("fit_mode must be a ProgramFitMode")
+        if self.fit_mode is not ProgramFitMode.FIT:
+            raise ValueError("fit_mode must be ProgramFitMode.FIT")
+        if not isinstance(self.alignment, ProgramAlignment):
+            raise TypeError("alignment must be a ProgramAlignment")
+        if self.alignment is not ProgramAlignment.CENTER:
+            raise ValueError("alignment must be ProgramAlignment.CENTER")
+        if not isinstance(self.background, ProgramBackground):
+            raise TypeError("background must be a ProgramBackground")
+        if self.background is not ProgramBackground.BLACK:
+            raise ValueError("background must be ProgramBackground.BLACK")
+        if not isinstance(self.crop, bool):
+            raise TypeError("crop must be a bool")
+        if not isinstance(self.stretch, bool):
+            raise TypeError("stretch must be a bool")
+        if self.crop or self.stretch:
+            raise ValueError("v0.1 canvas intent forbids crop and stretch")
+
+
+@dataclass(frozen=True, slots=True)
+class ProgramHeader:
+    semantics_version: str
+    program_start: Time
+    content_end: Time
+    eos: Time
+    edit_rate: FrameRate
+    canvas_intent: ProgramCanvasIntent
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.semantics_version, str):
+            raise TypeError("semantics_version must be a string")
+        if self.semantics_version != PROGRAM_SEMANTICS_VERSION:
+            raise ValueError(
+                f"semantics_version must be {PROGRAM_SEMANTICS_VERSION!r}"
+            )
+        program_start = _require_time(
+            self.program_start,
+            field_name="program_start",
+        )
+        content_end = _require_time(self.content_end, field_name="content_end")
+        eos = _require_time(self.eos, field_name="eos")
+        if program_start != Time.zero():
+            raise ValueError("program_start must equal Time.zero()")
+        if content_end < Time.zero():
+            raise ValueError("content_end must not be negative")
+        if content_end != eos:
+            raise ValueError("content_end and eos must be equal")
+        if not isinstance(self.edit_rate, FrameRate):
+            raise TypeError("edit_rate must be a FrameRate")
+        if not isinstance(self.canvas_intent, ProgramCanvasIntent):
+            raise TypeError("canvas_intent must be a ProgramCanvasIntent")
+
+
+@dataclass(frozen=True, slots=True)
+class ProgramSourceKey:
+    asset_id: EntityId
+    stream_id: EntityId
+    kind: StreamKind
+
+    def __post_init__(self) -> None:
+        _require_entity_id(self.asset_id, field_name="asset_id")
+        _require_entity_id(self.stream_id, field_name="stream_id")
+        if not isinstance(self.kind, StreamKind) or self.kind not in (
+            StreamKind.VIDEO,
+            StreamKind.AUDIO,
+        ):
+            raise TypeError("kind must be StreamKind.VIDEO or StreamKind.AUDIO")
+
+
+_VIDEO_REQUIRED_FACTS = (
+    ProgramResourceFact.MEDIA_BYTES,
+    ProgramResourceFact.EXACT_STREAM_BINDING,
+    ProgramResourceFact.STABLE_MEDIA_REVISION,
+    ProgramResourceFact.VIDEO_PRESENTATION_TIMING,
+    ProgramResourceFact.VIDEO_CODED_RASTER,
+    ProgramResourceFact.VIDEO_PIXEL_ASPECT_RATIO,
+)
+
+_AUDIO_REQUIRED_FACTS = (
+    ProgramResourceFact.MEDIA_BYTES,
+    ProgramResourceFact.EXACT_STREAM_BINDING,
+    ProgramResourceFact.STABLE_MEDIA_REVISION,
+    ProgramResourceFact.AUDIO_PRESENTATION_TIMING,
+)
+
+
+@dataclass(frozen=True, slots=True)
+class ProgramSourceDependency:
+    source: ProgramSourceKey
+    uri: str
+    binding: ContainerStreamBinding | None
+    presentation_offset: Time
+    declared_duration: Time | None
+    frame_rate_mode: VideoFrameRateMode | None
+    frame_rate: FrameRate | None
+    declared_sample_rate: int | None
+    display_transform: VideoDisplayTransform | None
+    media_revision_constraint: ProgramMediaRevisionConstraint
+    required_facts: tuple[ProgramResourceFact, ...]
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.source, ProgramSourceKey):
+            raise TypeError("source must be a ProgramSourceKey")
+        if not isinstance(self.uri, str):
+            raise TypeError("uri must be a string")
+        if not self.uri.strip():
+            raise ValueError("uri must be non-empty")
+        if self.binding is not None:
+            if not isinstance(self.binding, ContainerStreamBinding):
+                raise TypeError("binding must be a ContainerStreamBinding or None")
+            if self.binding.kind is not self.source.kind:
+                raise ValueError("binding kind must match source kind")
+
+        presentation_offset = _require_time(
+            self.presentation_offset,
+            field_name="presentation_offset",
+        )
+        if presentation_offset < Time.zero():
+            raise ValueError("presentation_offset must not be negative")
+        declared_duration = _require_optional_time(
+            self.declared_duration,
+            field_name="declared_duration",
+        )
+        if declared_duration is not None and declared_duration <= Time.zero():
+            raise ValueError("declared_duration must be greater than zero")
+
+        if self.frame_rate_mode is not None and not isinstance(
+            self.frame_rate_mode,
+            VideoFrameRateMode,
+        ):
+            raise TypeError("frame_rate_mode must be a VideoFrameRateMode or None")
+        if self.frame_rate is not None and not isinstance(self.frame_rate, FrameRate):
+            raise TypeError("frame_rate must be a FrameRate or None")
+        if self.declared_sample_rate is not None and (
+            isinstance(self.declared_sample_rate, bool)
+            or not isinstance(self.declared_sample_rate, int)
+            or self.declared_sample_rate <= 0
+        ):
+            raise ValueError(
+                "declared_sample_rate must be a non-bool positive integer or None"
+            )
+        if self.display_transform is not None and not isinstance(
+            self.display_transform,
+            VideoDisplayTransform,
+        ):
+            raise TypeError(
+                "display_transform must be a VideoDisplayTransform or None"
+            )
+        if not isinstance(
+            self.media_revision_constraint,
+            ProgramMediaRevisionConstraint,
+        ):
+            raise TypeError(
+                "media_revision_constraint must be a "
+                "ProgramMediaRevisionConstraint"
+            )
+        if (
+            self.media_revision_constraint
+            is not ProgramMediaRevisionConstraint.MATCH_ACCEPTED_BASELINE
+        ):
+            raise ValueError(
+                "media_revision_constraint must be MATCH_ACCEPTED_BASELINE"
+            )
+
+        required_facts = _canonical_resource_facts(self.required_facts)
+        if self.source.kind is StreamKind.VIDEO:
+            self._validate_video_fields(required_facts)
+        else:
+            self._validate_audio_fields(required_facts)
+        object.__setattr__(self, "required_facts", required_facts)
+
+    def _validate_video_fields(
+        self,
+        required_facts: tuple[ProgramResourceFact, ...],
+    ) -> None:
+        if self.frame_rate_mode is None:
+            raise ValueError("video dependency requires frame_rate_mode")
+        if self.display_transform is None:
+            raise ValueError("video dependency requires display_transform")
+        if self.declared_sample_rate is not None:
+            raise ValueError("video dependency forbids declared_sample_rate")
+        if self.frame_rate_mode is VideoFrameRateMode.CONSTANT:
+            if self.frame_rate is None:
+                raise ValueError("constant video dependency requires frame_rate")
+        elif self.frame_rate is not None:
+            raise ValueError(
+                "non-constant video dependency must not declare frame_rate"
+            )
+        if required_facts != _VIDEO_REQUIRED_FACTS:
+            raise ValueError("video dependency required_facts do not match v0.1")
+
+    def _validate_audio_fields(
+        self,
+        required_facts: tuple[ProgramResourceFact, ...],
+    ) -> None:
+        if self.frame_rate_mode is not None:
+            raise ValueError("audio dependency forbids frame_rate_mode")
+        if self.frame_rate is not None:
+            raise ValueError("audio dependency forbids frame_rate")
+        if self.display_transform is not None:
+            raise ValueError("audio dependency forbids display_transform")
+        if required_facts != _AUDIO_REQUIRED_FACTS:
+            raise ValueError("audio dependency required_facts do not match v0.1")
+
+
+@dataclass(frozen=True, slots=True)
+class ProgramCapabilityRequirement:
+    kind: ProgramCapabilityKind
+    source: ProgramSourceKey | None = None
+    link_id: EntityId | None = None
+    conform: ConformPolicy | None = None
+    display_transform: VideoDisplayTransform | None = None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.kind, ProgramCapabilityKind):
+            raise TypeError("kind must be a ProgramCapabilityKind")
+        if self.source is not None and not isinstance(self.source, ProgramSourceKey):
+            raise TypeError("source must be a ProgramSourceKey or None")
+        if self.link_id is not None:
+            _require_entity_id(self.link_id, field_name="link_id")
+        if self.conform is not None:
+            if not isinstance(self.conform, ConformPolicy) or self.conform not in (
+                ConformPolicy.NONE,
+                ConformPolicy.NEAREST_FRAME,
+            ):
+                raise TypeError("conform must be a supported ConformPolicy or None")
+        if self.display_transform is not None and not isinstance(
+            self.display_transform,
+            VideoDisplayTransform,
+        ):
+            raise TypeError(
+                "display_transform must be a VideoDisplayTransform or None"
+            )
+
+        if self.kind is ProgramCapabilityKind.VIDEO_DECODE_EXACT_STREAM:
+            self._require_video_source()
+            self._require_absent("link_id", "conform", "display_transform")
+        elif self.kind is ProgramCapabilityKind.VIDEO_SAMPLE_CONFORM:
+            self._require_video_source()
+            if self.conform is None:
+                raise ValueError("video sample conform requires conform")
+            self._require_absent("link_id", "display_transform")
+        elif self.kind is ProgramCapabilityKind.VIDEO_DISPLAY_TRANSFORM:
+            self._require_video_source()
+            if self.display_transform is None:
+                raise ValueError("video display transform requires transform")
+            self._require_absent("link_id", "conform")
+        elif self.kind is ProgramCapabilityKind.VIDEO_CANVAS_FIT:
+            self._require_video_source()
+            self._require_absent("link_id", "conform", "display_transform")
+        elif self.kind in (
+            ProgramCapabilityKind.BLACK_CANVAS_BACKGROUND,
+            ProgramCapabilityKind.VIDEO_HARD_CUT,
+            ProgramCapabilityKind.CANONICAL_SILENCE,
+        ):
+            self._require_absent(
+                "source",
+                "link_id",
+                "conform",
+                "display_transform",
+            )
+        elif self.kind is ProgramCapabilityKind.AUDIO_DECODE_EXACT_STREAM:
+            self._require_audio_source()
+            self._require_absent("link_id", "conform", "display_transform")
+        elif self.kind is ProgramCapabilityKind.LINKED_AUDIO_TIME_MAPPING:
+            self._require_audio_source()
+            if self.link_id is None:
+                raise ValueError("linked audio mapping requires link_id")
+            self._require_absent("conform", "display_transform")
+
+    def _require_video_source(self) -> None:
+        if self.source is None or self.source.kind is not StreamKind.VIDEO:
+            raise ValueError("capability requires an exact VIDEO source")
+
+    def _require_audio_source(self) -> None:
+        if self.source is None or self.source.kind is not StreamKind.AUDIO:
+            raise ValueError("capability requires an exact AUDIO source")
+
+    def _require_absent(self, *field_names: str) -> None:
+        if any(getattr(self, field_name) is not None for field_name in field_names):
+            joined = ", ".join(field_names)
+            raise ValueError(f"capability forbids populated fields: {joined}")
+
+
+_IDENTITY_MISMATCH_CODES = frozenset(
+    (
+        ProgramInvalidCode.PROJECT_ID_MISMATCH,
+        ProgramInvalidCode.SEQUENCE_ID_MISMATCH,
+        ProgramInvalidCode.GRAPH_ID_MISMATCH,
+    )
+)
+
+_TIME_RANGE_INVALID_CODES = frozenset(
+    (
+        ProgramInvalidCode.NEGATIVE_TIME,
+        ProgramInvalidCode.RANGE_EMPTY,
+        ProgramInvalidCode.RANGE_REVERSED,
+        ProgramInvalidCode.RANGE_STARTS_AT_OR_AFTER_EOS,
+        ProgramInvalidCode.RANGE_CROSSES_EOS,
+    )
+)
+
+
+@dataclass(frozen=True, slots=True)
+class ProgramEvaluationIssue:
+    code: ProgramInvalidCode | ProgramUnsupportedCode | ProgramUnknownCode
+    path: str
+    entity_id: EntityId | None = None
+    at: Time | None = None
+    time_range: TimeRange | None = None
+    expected_id: EntityId | None = None
+    actual_id: EntityId | None = None
+    detected_content_kind: ProgramContentKind | None = None
+    related_entity_ids: tuple[EntityId, ...] = ()
+
+    def __post_init__(self) -> None:
+        if not isinstance(
+            self.code,
+            (ProgramInvalidCode, ProgramUnsupportedCode, ProgramUnknownCode),
+        ):
+            raise TypeError("code must be a closed Program evaluation issue code")
+        if not isinstance(self.path, str):
+            raise TypeError("path must be a string")
+        if not self.path.strip():
+            raise ValueError("path must be non-empty")
+
+        for field_name, value in (
+            ("entity_id", self.entity_id),
+            ("expected_id", self.expected_id),
+            ("actual_id", self.actual_id),
+        ):
+            if value is not None:
+                _require_entity_id(value, field_name=field_name)
+        if self.at is not None and not isinstance(self.at, Time):
+            raise TypeError("at must be a Time or None")
+        if self.time_range is not None and not isinstance(self.time_range, TimeRange):
+            raise TypeError("time_range must be a TimeRange or None")
+        if self.detected_content_kind is not None and not isinstance(
+            self.detected_content_kind,
+            ProgramContentKind,
+        ):
+            raise TypeError(
+                "detected_content_kind must be a ProgramContentKind or None"
+            )
+
+        related_entity_ids = _canonical_entity_ids(self.related_entity_ids)
+        allowed_fields = self._allowed_optional_fields()
+        populated_fields = {
+            field_name
+            for field_name, populated in (
+                ("entity_id", self.entity_id is not None),
+                ("at", self.at is not None),
+                ("time_range", self.time_range is not None),
+                ("expected_id", self.expected_id is not None),
+                ("actual_id", self.actual_id is not None),
+                (
+                    "detected_content_kind",
+                    self.detected_content_kind is not None,
+                ),
+                ("related_entity_ids", bool(related_entity_ids)),
+            )
+            if populated
+        }
+        disallowed_fields = populated_fields - allowed_fields
+        if disallowed_fields:
+            disallowed = ", ".join(sorted(disallowed_fields))
+            raise ValueError(f"issue code forbids populated fields: {disallowed}")
+        object.__setattr__(self, "related_entity_ids", related_entity_ids)
+
+    def _allowed_optional_fields(self) -> frozenset[str]:
+        if self.code in _IDENTITY_MISMATCH_CODES:
+            return frozenset(("expected_id", "actual_id"))
+        if self.code is ProgramInvalidCode.CORE_GRAPH_INVALID:
+            return frozenset(("entity_id", "related_entity_ids"))
+        if self.code in _TIME_RANGE_INVALID_CODES:
+            return frozenset(("at", "time_range"))
+        if isinstance(self.code, ProgramUnsupportedCode):
+            return frozenset(
+                ("entity_id", "detected_content_kind", "related_entity_ids")
+            )
+        if isinstance(self.code, ProgramUnknownCode):
+            return frozenset(("entity_id", "related_entity_ids"))
+        return frozenset()
