@@ -93,8 +93,8 @@ Preview和Export的详细状态分别见[A/V Preview Coordination](app/AV_PREVIE
 - `AUTH-NPE-CUT-001 = Complete`、`REVIEW-NPE-CUT-FINAL-001 = Accepted`、`DOC-NPE-CUT-FINAL-STATUS-CLOSEOUT-001 = Accepted`；授权、最终战略审核和文档收口门均已关闭。
 - NPE-CUT完整changeset已在本地commit `89fe8adfbe07ae825056a62a4e8efea321277319`（`project: complete native workspace cutover`）中提交完成。该提交完成后、本次文档状态同步开始前，工作树为clean。
 - 该基线相对`origin/v2`为ahead 12、behind 0，尚未push。
-- 下一实质战略门是`DESIGN-PROGRAM-SEMANTIC-EVALUATION-001`，即Program Semantic Evaluation Contract。Contract完成后仍需独立进行：
-  - `movix.program`实现；
+- Program Semantic Evaluation Contract已经Accepted；`REVIEW-PROGRAM-SEMANTIC-EVALUATION-001 = Accepted`。
+- `movix.program`仍未实现；下一实质战略门是`movix.program`独立实施任务。实现完成后仍需独立进行：
   - Preview/Export consumer preflight；
   - 产品接线；
   - 真实产品人工验收。
@@ -105,7 +105,9 @@ Preview和Export的详细状态分别见[A/V Preview Coordination](app/AV_PREVIE
 
 以下是后继产品工作，不应误写成NPE-CUT失败：
 
-- 完整Program Semantic Evaluation和consumer preflight尚未实现。
+- 完整Program Semantic Evaluation实现尚未完成；Contract Accepted不等于`movix.program`已经实现。
+- Preview/Export consumer preflight尚未完成。
+- audio-only、`TextClip`和contentless trailing gap等Program Contract明确差距没有因设计接受而完成。
 - Preview尚未按`ProgramCanvas`执行fit/center/black构图。
 - Preview Contract中的完成/未完成边界必须保持：`PM-SC-038`、`PM-SC-039`和`PM-SC-044`已完成；`PM-SC-034`只完成成功提交后的fresh refresh分支，rejected/no-op分支仍不完整；`PM-SC-035–037`、`PM-SC-040–043`仍未完成。
 - 完整逐帧、scrub、timecode、Source transport及媒体恢复面尚未实现。

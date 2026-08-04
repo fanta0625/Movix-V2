@@ -1,0 +1,1343 @@
+# Movix Program Semantic Evaluation v0.1 Contract
+
+## 1. 文档状态、真实来源与授权边界
+
+- 契约标识：`movix.program_semantic_evaluation.v0.1`。
+- 设计任务：`DESIGN-PROGRAM-SEMANTIC-EVALUATION-001`。
+- 状态：**Accepted。** 2026-08-04经战略总对话审核接受；`REVIEW-PROGRAM-SEMANTIC-EVALUATION-001 = Accepted`。
+- 长期 owner：`movix.program`。
+- 实施状态：**未实现。** 当前仓库没有`movix.program`包、本文候选类型或本文候选函数。
+- 本文接受本身不授权代码实现、consumer cutover、Monitoring、ExportPlan vNext、Qt接线、媒体探测、renderer或产品验收；`movix.program`实现必须等待独立实施任务。
+
+直接Product需求与验收锚点是：
+
+| 领域 | Product文档 | 直接ID |
+| --- | --- | --- |
+| Preview / Monitoring | [Preview / Monitoring Requirements](../product/PREVIEW_MONITORING_REQUIREMENTS_V0_1.md) | `PM-REQ-005`–`PM-REQ-006`、`PM-REQ-059`–`PM-REQ-072`、`PM-REQ-091`–`PM-REQ-098`；`PM-SC-017`–`PM-SC-025`、`PM-SC-040`–`PM-SC-043` |
+| Export / Delivery | [Export / Delivery Requirements](../product/EXPORT_DELIVERY_REQUIREMENTS_V0_1.md) | `EDL-REQ-016`–`EDL-REQ-025`；`EDL-SC-001`–`EDL-SC-003` |
+
+用于划清后继consumer preflight、但不由本批实现的锚点是`PM-REQ-073`–`PM-REQ-083`、`EDL-REQ-029`–`EDL-REQ-033`和`EDL-SC-006`。
+
+`DESIGN-PROGRAM-SEMANTIC-EVALUATION-001`只是工程设计任务ID，不是PRD编号。本文通过审核也不表示上述Product需求或场景已经实现、通过自动验收或完成人工验收。
+
+上位长期决定是[Sequence / Program Architecture §8–§10、§14–§17](../architecture/MOVIX_V2_SEQUENCE_PROGRAM_ARCHITECTURE.md)和[ADR-0004](../adr/0004-sequence-aggregate-and-shared-program-evaluation-ownership.md)。当前输入模型、revision和消费者事实分别见[Sequence / Program Model](../core/SEQUENCE_PROGRAM_MODEL_V0_1.md)、[Project-level Unified History](../editing/PROJECT_UNIFIED_HISTORY_V0_1.md)、[Project JSON v0.3](../formats/PROJECT_JSON_V0_3.md)、[A/V Preview Coordination](../app/AV_PREVIEW_COORDINATION_V0_1.md)、[ExportPlan v0.1](../export/EXPORT_PLAN_V0_1.md)和[Export Coordination](../export/EXPORT_COORDINATION_V0_1.md)。
+
+真实来源分工保持不变：Product定义用户结果，Architecture/ADR定义owner与依赖，本文定义Program求值公开行为与不变量；当前代码和测试仍只说明现有有限resolver的运行事实。
+
+## 2. 白话目标、非目标与首版范围
+
+### 2.1 目标
+
+本文建立唯一一套平台无关规则，回答：
+
+> 对同一份exact Core Project、同一ProjectSession版本、同一Sequence和同一节目时间或范围，当前节目是什么，以及忠实执行它需要哪些资源事实和平台无关能力？
+
+首版必须使Preview与Export逐值消费相同的：
+
+- Program起点、内容结束时间和EOS；
+- hard-cut top-visible视频选择与精确source time mapping；
+- linked original audio或有因果理由的规范静音；
+- empty、gap、content、EOS和after-EOS状态；
+- 持久Program Canvas、source display transform及fit/center/black构图意图；
+- source/resource dependencies；
+- platform-independent capability requirements；
+- exact输入与ProjectSession revision correlation。
+
+### 2.2 首版成功支持
+
+`v0.1`只成功求值以下节目语义：
+
+1. 当前第一代exactly one Sequence + exactly one排他Timeline graph；
+2. `ProgramSettings.edit_rate`与完整`ProgramCanvas`；
+3. Video Track上的`MediaClip`；
+4. 多Video Track重叠时的opaque hard-cut top-visible选择；
+5. visible video对应exact `AVClipLink`的linked original audio；
+6. video-only、visible video unlinked、节目gap及其规范静音；
+7. `ConformPolicy.NONE`和`ConformPolicy.NEAREST_FRAME`；
+8. Core持久`VideoDisplayTransform`；
+9. full、指定Time、指定range三类求值；
+10. 资源缺失、binding、media revision、显示几何和backend能力尚未观察时，仍完整输出节目语义、依赖和能力需求。
+
+### 2.3 首版明确不支持
+
+以下是合法但`v0.1`不能忠实解释的节目语义，必须返回typed `unsupported`，不能伪装为gap、黑场、静音或成功的部分节目：
+
+- audio-only Program；
+- 未属于任何`AVClipLink`的独立Audio Track `MediaClip`；
+- `TextClip`及当前Subtitle/Text节目内容。
+
+后继Core若未经本文同步就接受新的节目对象或enum，v0.1按§10返回typed `unknown`；只有本文closed词汇已经明确认识且列入`ProgramUnsupportedCode`的合法语义才是`unsupported`。正常演进必须在Core新对象进入产品Project前同步Program Contract，不能长期依赖forward-unknown。
+
+首版允许top-visible unlinked video成功并输出规范静音；“unlinked”与“独立audio贡献”不是同一情况。
+
+### 2.4 非目标
+
+本文不定义或实现：
+
+- media readiness、文件存在、binding物理匹配、media revision freshness或relink/replace；
+- decoder、provider、GPU、audio device、codec/container、目标路径、磁盘或publication readiness；
+- transport、playhead owner、buffer、clock、worker、job、retry、close或Qt状态；
+- decode、render、play、encode、mux、I/O、媒体probe、字体塑形或DSP；
+- Project JSON字段/schema、Core模型、history、dirty、baseline或revision推进；
+- audio mix、color、effects、titles/captions的假实现或万能扩展payload；
+- cache实现或性能承诺；
+- 当前Package API Map或任何package `__all__`修改。
+
+## 3. 唯一owner、owner module候选与依赖
+
+### 3.1 唯一owner
+
+`movix.program`是Program Semantic Evaluation及共同capability requirement词汇的唯一owner。Core继续拥有Project、Sequence、ProgramSettings和Timeline graph；每个标签的`ProjectSession`继续拥有Project revision。`movix.program`不拥有Project、session、revision、cache、preflight或renderer。
+
+目标依赖固定为：
+
+```text
+movix.program -> movix.core + Python标准库
+
+movix.core    -X-> movix.program
+movix.program -X-> movix.editing / movix.media / movix.export /
+                  movix.app / movix.ui / PyAV / PySide6 / platform backend
+```
+
+Preview和Export可以依赖`movix.program`。`movix.program`不得反向依赖任一consumer，也不得通过Protocol参数、回调或`object` payload把consumer/backend重新注入求值层。
+
+### 3.2 owner module候选
+
+实施时只允许以下明确职责候选；名称在实现前都不是当前公共API：
+
+```text
+movix.program.models       immutable DTO、closed enum与构造不变量
+movix.program.evaluation   full / Time / range纯求值入口
+```
+
+不得创建`utils.py`、`helpers.py`、`common.py`、plugin payload或renderer graph杂物层。若实现证明一个模块足够，可以合并为更少文件，但不能改变owner和依赖方向。
+
+### 3.3 纯函数与副作用边界
+
+一次求值只允许：读取传入的exact Core Project、创建不可变纯值、调用Core纯校验/规范snapshot能力并返回结果。它不得：
+
+- 修改Project、Sequence、Timeline、Asset、Stream、Clip或link；
+- 创建或提交editing transaction，移动history cursor，改变dirty/baseline或推进任何revision；
+- 执行回调、通知observer、读取clock、生成随机ID、启动线程或访问环境变量；
+- 访问文件系统、网络、媒体文件、decoder、GPU、audio device或Qt对象；
+- probe、decode、render、play、encode、mux或publish；
+- 把异常后的补偿写回输入。
+
+## 4. 四类输出事实必须分离
+
+| 类别 | 回答的问题 | 本文中的承载 | 不能混入 |
+| --- | --- | --- | --- |
+| Program semantics | 这个Sequence在时间/range内是什么节目 | header、instant、ordered segments、video/audio选择、Canvas intent | 当前机器、provider或文件状态 |
+| Source/resource dependency | 忠实执行引用哪些source以及还需证明哪些资源事实 | `ProgramSourceDependency` | “当前已online/可decode”等observation |
+| Capability requirement | 任何实现忠实执行该语义必须具备什么平台无关能力 | `ProgramCapabilityRequirement` | PyAV、GPU型号、codec provider、device名称 |
+| Consumer readiness/preflight observation | 某次realtime/offline请求在当前环境是否可执行 | 后继Preview/Export preflight Contract | 不得反写或改变前三类事实 |
+
+资源依赖未满足不等于Program语义unknown；capability暂不可用也不等于Program unsupported。只有§10定义的semantic result分类可以决定`success / invalid / unsupported / unknown`。
+
+## 5. 完整输入根与revision correlation
+
+### 5.1 输入根
+
+每次调用必须显式携带：
+
+1. 一个调用开始前已由owner捕获、调用期间不会被并发修改的exact Core `Project`；
+2. exact Project、Sequence和graph identity；
+3. 该Project中的完整`ProgramSettings`，只从`Project.sequence.program_settings`读取，不作为第二个可分叉参数传入；
+4. full、Time或range求值请求；
+5. 调用方提供的ProjectSession revision correlation；
+6. 对该exact Project计算的Core `ProjectSemanticSnapshot`。
+
+求值结果不保留Project引用。Project对象是被读取的graph snapshot，`ProjectSemanticSnapshot`是其完整持久语义的精确相关性证明；二者必须匹配。
+
+### 5.2 `ProgramInputCorrelation`候选
+
+```python
+@dataclass(frozen=True, slots=True)
+class ProgramInputCorrelation:
+    session_id: EntityId
+    project_id: EntityId
+    sequence_id: EntityId
+    graph_id: EntityId
+    project_revision: int
+    project_snapshot: ProjectSemanticSnapshot
+```
+
+构造约束：
+
+- 四个ID均为非空`EntityId`；`graph_id`就是当前`Sequence.timeline_id`所指Timeline ID，不建立第二个graph identity。
+- `project_revision`是非`bool`、非负整数。
+- `project_snapshot`使用Core现有`ProjectSemanticSnapshot`；比较必须逐值比较`schema`、`sha256`和完整`normalized_bytes`，不能只比hash。
+- evaluator使用Core现有`create_project_semantic_snapshot()`重新计算传入Project的snapshot，再验证snapshot和三层identity；任一不匹配返回typed `invalid`。
+- `session_id`和`project_revision`只能由ProjectSession调用方提供；Project本身不保存它们，evaluator不猜测、不推进，也不声称能验证它们是否仍fresh。
+
+### 5.3 freshness接受规则
+
+evaluator原样回传整个correlation。Preview、Export、cache或后继preflight只有在结果correlation与它当前明确接受的correlation逐字段相等时才能消费：
+
+```text
+session_id
++ project_id / sequence_id / graph_id
++ project_revision
++ complete ProjectSemanticSnapshot equality
+```
+
+裸`project_revision`不能跨session比较。旧结果即使revision数字相同，也不能投影到新session。evaluator不返回`is_fresh`，因为freshness属于consumer当前接受域，不属于纯Program语义。
+
+Save/Save As不改变持久Project内容和`project_revision`时，Program correlation仍可表示同一节目语义；path/source context、media observation和session/tab投影变化由consumer preflight相关性另行拥有，不能塞进Program revision。
+
+## 6. 三类求值入口与输入模式矩阵
+
+### 6.1 候选签名
+
+```python
+@dataclass(frozen=True, slots=True)
+class FullProgramQuery:
+    mode: ProgramEvaluationMode = field(
+        init=False, default=ProgramEvaluationMode.FULL
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class ProgramTimeQuery:
+    at: Time
+    mode: ProgramEvaluationMode = field(
+        init=False, default=ProgramEvaluationMode.TIME
+    )
+
+
+def evaluate_full_program(
+    project: Project,
+    *,
+    correlation: ProgramInputCorrelation,
+) -> ProgramEvaluationResult: ...
+
+
+def evaluate_program_at(
+    project: Project,
+    *,
+    correlation: ProgramInputCorrelation,
+    at: Time,
+) -> ProgramEvaluationResult: ...
+
+
+@dataclass(frozen=True, slots=True)
+class ProgramRangeRequest:
+    start: Time
+    duration: Time
+    mode: ProgramEvaluationMode = field(
+        init=False, default=ProgramEvaluationMode.RANGE
+    )
+
+
+def evaluate_program_range(
+    project: Project,
+    *,
+    correlation: ProgramInputCorrelation,
+    request: ProgramRangeRequest,
+) -> ProgramEvaluationResult: ...
+
+
+ProgramEvaluationQuery: TypeAlias = (
+    FullProgramQuery | ProgramTimeQuery | ProgramRangeRequest
+)
+```
+
+`ProgramRangeRequest`只是typed admission request，不是另一套工程时间值。它只允许Core `Time`字段，并故意允许零/负duration进入evaluator，以便返回typed `invalid`；成功后必须立即规范为Core `TimeRange`，所有成功语义只保存`TimeRange`。已有合法`TimeRange`的调用方使用其`start`和`duration`构造request。这样不使用float，也不要求调用方先构造一个Core明确禁止的空`TimeRange`。
+
+### 6.2 输入模式矩阵
+
+| 模式 | 输入 | 成功输出 | 典型consumer用途 | 是否足以做完整节目preflight |
+| --- | --- | --- | --- | --- |
+| full | exact Project + correlation | `ProgramFullSemantics` | Export冻结、Preview run预检、完整节目partition | 是 |
+| Time | 上述输入 + exact `Time` | `ProgramInstantSemantics` | seek、frame/sample请求、状态投影 | 否，只覆盖该时刻 |
+| range | 上述输入 + `ProgramRangeRequest` | `ProgramRangeSemantics` | bounded realtime window、显式范围 | 只覆盖该range |
+
+任何consumer若需要保证整个未来播放/导出区间可执行，必须求值对应full/range；不得用一个成功instant冒充完整节目支持。
+
+### 6.3 时间类型
+
+- Program时间、source时间、起止点和duration只用Core `Time`/`TimeRange`。
+- edit rate只用Core `FrameRate`，唯一来源是`ProgramSettings.edit_rate`。
+- Canvas和source pixel aspect只用正整数及精确`Fraction`。
+- API、DTO、fixture和排序键不得把时间转成float秒。
+
+## 7. Program起点、内容结束时间、EOS与半开区间
+
+### 7.1 唯一边界
+
+```text
+program_start = Time.zero()
+content_end   = validated Timeline.duration
+EOS           = content_end
+program domain = [program_start, EOS)
+```
+
+Timeline marker、playhead、viewport、Fit Sequence导航范围、cache、窗口大小和Export preset都不改变`content_end`或EOS。空Sequence的三者均为`0`。
+
+首版成功Project中，Timeline duration只能由首版已支持graph内容形成。若`TextClip`、独立audio或其他未支持对象参与duration，整个相应Project求值返回`unsupported`，不能忽略该对象后仍使用它延长EOS。
+
+### 7.2 半开规则
+
+- Clip和segment均使用`[start, end)`。
+- `at == clip.start`命中右侧Clip；`at == clip.end`不再命中左侧Clip。
+- 相邻hard cut的exact切点选择右侧Clip及其exact link。
+- `at == EOS`不是最后一帧，也不是gap；它是`EOS`状态。
+- `at > EOS`是`AFTER_EOS`。
+- full/range segments无重叠、无遗漏、无零长度并按开始时间严格递增。
+
+### 7.3 任意精确Time与视频frame ownership
+
+`evaluate_program_at()`接受任意非负精确Time，不要求调用方先对齐edit frame。对于`0 <= at < EOS`：
+
+```text
+video_frame_time = floor(at * edit_rate) / edit_rate
+audio_program_time = at
+```
+
+Core graph边界本身按Program edit rate对齐，因此`video_frame_time`和`at`不会在同一合法edit frame内选择不同Clip。视频sample按`video_frame_time`和Core conform规则解析；linked audio source time按exact `at`连续映射。Preview和Export不得各自选择不同floor/round政策。
+
+### 7.4 时间状态矩阵
+
+下表的success状态行以Project已经通过§10.4的全graph admission为前提；query非法先按固定分类顺序返回`invalid`，通过query校验但含已知unsupported/unknown对象的Project仍返回对应失败，而不是以EOS或gap状态绕过全graph检查。
+
+| Project/query | 条件 | typed结果 | 成功`ProgramTimeState` | content/audio |
+| --- | --- | --- | --- | --- |
+| empty + full | `EOS == 0` | success | full的`is_empty=True` | 无segment |
+| empty + Time | `at == 0` | success | `EMPTY` | 无video/audio |
+| empty + Time | `at > 0` | success | `AFTER_EOS` | 无video/audio |
+| non-empty + Time | `0 <= at < EOS`且有visible video | success | `CONTENT` | video-only或video+audio |
+| non-empty + Time | `0 <= at < EOS`且无visible video | success | `GAP` | 无video，规范静音 |
+| non-empty + Time | `at == EOS` | success | `EOS` | 无video/audio，不保留最后帧 |
+| non-empty + Time | `at > EOS` | success | `AFTER_EOS` | 无video/audio |
+| 任意 + Time | `at < 0` | invalid | 无 | `negative_time` |
+| non-empty + range | `start >= 0`、`duration > 0`、`start < EOS`、`end <= EOS` | success | range segments | ending at EOS合法 |
+| 任意 + range | `duration == 0` | invalid | 无 | `range_empty` |
+| 任意 + range | `duration < 0` | invalid | 无 | `range_reversed` |
+| 任意 + range | `start < 0` | invalid | 无 | `negative_time` |
+| empty + range | 任意正duration | invalid | 无 | `range_starts_at_or_after_eos` |
+| non-empty + range | `start >= EOS` | invalid | 无 | `range_starts_at_or_after_eos` |
+| non-empty + range | `start < EOS < end` | invalid | 无部分结果 | `range_crosses_eos` |
+
+range不钳制、不裁剪、不自动交换。跨cut或gap但仍完全位于`[0, EOS]`内是合法成功range；跨EOS是invalid且没有`[start, EOS)`部分成功。
+
+## 8. hard-cut top-visible视频语义
+
+### 8.1 Track层级与确定性
+
+Core `Timeline.tracks`的规范tuple顺序就是bottom-to-top节目层级。求值规则固定为：
+
+1. 按tuple从前到后扫描，仅考虑`TrackKind.VIDEO`；
+2. 每个Video Track在`at`最多有一个命中item；同Track重叠由Core合法性拒绝，evaluator不建立tie-break；
+3. 命中item必须是引用`VideoStream`的`MediaClip`；否则按§10分类；
+4. 所有命中video从bottom到top形成内部选择序列；首版opaque hard-cut最终video是最后一项；
+5. Track名称、Clip名称、ID字典序、容器迭代顺序、对象地址、创建线程、cache或consumer都不参与选择。
+
+调整`Timeline.tracks`的规范顺序是持久graph编辑，会改变节目；只改变metadata/object key顺序不会改变节目。
+
+### 8.2 Clip边界、重叠与source mapping
+
+- `MediaClip.timeline_range.contains(at)`使用半开规则。
+- 对Clip内任一exact Program time `t`，未量化source mapping为：
+
+```text
+raw_source_time(t) = clip.source_range.start + (t - clip.timeline_range.start)
+```
+
+- instant先按§7.3取得`frame_time`，再令`ProgramInstantVideo.source_time = raw_source_time(frame_time)`；它不是`raw_source_time(at)`。`ConformPolicy.NONE`令`sample_time = source_time`；已知source frame rate时source time必须满足Core合法性，未知cadence保留`source_frame=None`和presentation-timing dependency。
+- `ConformPolicy.NEAREST_FRAME`从上述`source_time`使用Core已固定的nearest、half tie取earlier和known duration末帧clamp规则产生`sample_time / source_frame`。
+- full/range `ProgramVideoSpan.source_range`保存其`timeline_range`按`raw_source_time(t)`得到的连续、未量化range；其duration与span timeline duration相同。若range起点不对齐edit frame，首个实际video sample可以早于该连续range起点：准确raw sample仍由`span.source_range.start + (frame_time - span.timeline_range.start)`得到，不能把range起点当成新的frame phase。
+- 送往物理source presentation domain的video sample time固定为`ProgramSourceDependency.presentation_offset + sample_time`。presentation offset来自同一exact Core Stream dependency；consumer不得把raw source time直接冒充container PTS，也不得回读graph重算。
+
+### 8.3 多轨重叠
+
+多Video Track重叠在首版是合法成功，不要求compositor：上层opaque Clip完全决定当前video。下层video及其link在被遮挡区间不是资源依赖，也不能让其audio穿透；当上层结束、下层重新成为top-visible时，新的segment重新选择下层及其exact link。
+
+未来若Core加入opacity、blend、mask、transition或其他使lower layer参与最终像素的已知语义，必须扩展同一个program owner和Contract；在扩展前不得继续用top-visible规则假装已合成。
+
+## 9. linked original audio与规范静音
+
+### 9.1 exact link规则
+
+对每个top-visible video：
+
+1. 只查找以该exact video Clip为video member的`AVClipLink`；
+2. link存在时，选择其exact audio Clip、Track、Asset和AudioStream；
+3. audio Clip必须在Audio Track、与video Clip引用同一Asset、`conform == NONE`，并与video Clip具有相同Timeline range和相同未量化Asset presentation range；否则是`invalid`；
+4. audio source mapping按exact Program time连续计算：`audio_source_time(t) = audio_clip.source_range.start + (t - audio_clip.timeline_range.start)`；`ProgramAudioSpan.source_range`是其exact裁剪range，`ProgramInstantAudio.source_time`就是该函数在原始`at`的值，不使用video `frame_time`；
+5. audio Asset presentation time固定为`audio_stream.presentation_offset + audio_source_time(t)`；Core link不变量保证它在同一exact `t`等于video的未量化Asset presentation time，video sample conform不改变共同Program clock；
+6. sample grid、物理PTS和resampler phase属于media/backend执行；evaluator不量化audio source range，也不从文件观察反写它；
+7. link/binding/source identity逐值进入semantics/dependency，binding为`None`也不改变Program选择。
+
+### 9.2 无link规则
+
+| visible video情况 | Program audio | silence reason |
+| --- | --- | --- |
+| exact link存在 | linked original audio | 无 |
+| exact link不存在，Asset声明至少一个AudioStream | canonical silence | `visible_video_unlinked` |
+| exact link不存在，Asset不含AudioStream | canonical silence | `video_only_asset` |
+| Program gap | canonical silence | `program_gap` |
+
+top-visible unlinked video绝不回退到lower visible/hidden video的linked audio，也不扫描“唯一audio stream”或按container index猜测。gap、video-only、unlinked和节目内尾部静音都是成功节目语义；静音原因必须保留，不能合并成无因果的`None`。
+
+“节目内尾部静音”没有第四种模糊原因：若最后一个visible video以video-only或unlinked状态持续到EOS，继续使用对应`video_only_asset`或`visible_video_unlinked`；若合法gap区间延伸到EOS，使用`program_gap`。实际媒体提前耗尽、decode失败或sample不足不是规范尾部静音，而是resource/runtime失败，不能用silence掩盖。evaluator也不得用marker、缓存或输出preset人为延长EOS来制造尾部gap。
+
+到EOS后不再产生节目静音：EOS终止Program。CFR尾部padding、audio device drain或container尾部sample属于consumer execution，不是Program segment。
+
+### 9.3 audio-only与独立audio
+
+- Project有Program内容但完全没有video、只有独立audio时，返回`unsupported / audio_only_program`。
+- 同时有video和未属于任何link的独立audio Clip时，返回`unsupported / independent_audio_clip`。
+- 两类都不能当成video gap或成功静音，因为那会删除合法音频节目意图。
+- `ProgramContentKind.AUDIO_ONLY`保留为typed检测值，只出现在unsupported issue；`v0.1` success segment不得构造audio-only组合。
+
+这不缩小Product目标：`PM-SC-019`仍要求未来audio-only Program工作；本文只如实记录首版尚未支持，Contract完成不等于该场景通过。
+
+## 10. typed结果：success、invalid、unsupported与unknown
+
+### 10.1 closed状态
+
+```python
+class ProgramEvaluationStatus(str, Enum):
+    SUCCESS = "success"
+    INVALID = "invalid"
+    UNSUPPORTED = "unsupported"
+    UNKNOWN = "unknown"
+```
+
+`invalid`、`unsupported`和`unknown`含义不可互换：
+
+| 状态 | 含义 | 首版例子 | consumer是否可继续执行 |
+| --- | --- | --- | --- |
+| `invalid` | 输入、identity、snapshot、query或Core graph违反现有合法性 | Project/Sequence/graph不匹配、missing引用、错误Stream kind、同Track overlap、负Time、非法range | 否 |
+| `unsupported` | Project合法且语义已知，但本文首版明确不支持 | audio-only、独立audio、TextClip | 否 |
+| `unknown` | Core已接受一个当前Program Contract无法识别的对象/enum，或缺少且不能建模为资源依赖的语义决定事实 | forward Core对象、未知closed enum、真正缺失的Program决定事实 | 否 |
+| `success` | Program语义完整；资源/能力是否ready尚未判断 | hard-cut A/V、video-only、gap、empty、EOS | 是，但仍须consumer preflight |
+
+缺文件、binding为`None`、media revision stale、source geometry尚未观察、decoder/GPU/device/provider不可用都不是semantic `invalid/unsupported/unknown`；它们按§14作为成功结果的依赖/需求，并在后继preflight阻塞。
+
+### 10.2 closed issue code候选
+
+```python
+class ProgramInvalidCode(str, Enum):
+    INVALID_PROJECT_TYPE = "invalid_project_type"
+    CORE_GRAPH_INVALID = "core_graph_invalid"
+    PROJECT_SNAPSHOT_MISMATCH = "project_snapshot_mismatch"
+    PROJECT_ID_MISMATCH = "project_id_mismatch"
+    SEQUENCE_ID_MISMATCH = "sequence_id_mismatch"
+    GRAPH_ID_MISMATCH = "graph_id_mismatch"
+    NEGATIVE_TIME = "negative_time"
+    RANGE_EMPTY = "range_empty"
+    RANGE_REVERSED = "range_reversed"
+    RANGE_STARTS_AT_OR_AFTER_EOS = "range_starts_at_or_after_eos"
+    RANGE_CROSSES_EOS = "range_crosses_eos"
+
+
+class ProgramUnsupportedCode(str, Enum):
+    AUDIO_ONLY_PROGRAM = "audio_only_program"
+    INDEPENDENT_AUDIO_CLIP = "independent_audio_clip"
+    TEXT_CLIP = "text_clip"
+
+
+class ProgramUnknownCode(str, Enum):
+    UNRECOGNIZED_CORE_OBJECT = "unrecognized_core_object"
+    UNRECOGNIZED_CORE_ENUM = "unrecognized_core_enum"
+    REQUIRED_SEMANTIC_FACT_MISSING = "required_semantic_fact_missing"
+```
+
+新Core节目对象进入仓库时，必须先裁决为新增supported语义或新增明确unsupported code；不能长期依赖`unrecognized_*`代替设计。当前v0.3合法模型没有必须产生`unknown`的正常路径；保留typed unknown是forward-safety，不是当前能力假实现。
+
+### 10.3 issue DTO候选
+
+```python
+@dataclass(frozen=True, slots=True)
+class ProgramEvaluationIssue:
+    code: ProgramInvalidCode | ProgramUnsupportedCode | ProgramUnknownCode
+    path: str
+    entity_id: EntityId | None = None
+    at: Time | None = None
+    time_range: TimeRange | None = None
+    expected_id: EntityId | None = None
+    actual_id: EntityId | None = None
+    detected_content_kind: ProgramContentKind | None = None
+    related_entity_ids: tuple[EntityId, ...] = ()
+```
+
+`path`是稳定领域路径，不是英文message。issue不提供开放`details: dict`。各code允许字段见§13.4；`related_entity_ids`去重后按ID排序。
+
+### 10.4 完整结果union与部分结果政策
+
+```python
+ProgramEvaluationResult: TypeAlias = (
+    ProgramEvaluationSuccess
+    | ProgramEvaluationInvalid
+    | ProgramEvaluationUnsupported
+    | ProgramEvaluationUnknown
+)
+```
+
+四类都是独立不可变DTO并原样回传correlation和query：
+
+```python
+@dataclass(frozen=True, slots=True)
+class ProgramEvaluationSuccess:
+    correlation: ProgramInputCorrelation
+    query: ProgramEvaluationQuery
+    semantics: ProgramSemantics
+    source_dependencies: tuple[ProgramSourceDependency, ...]
+    capability_requirements: tuple[ProgramCapabilityRequirement, ...]
+    issues: tuple[ProgramEvaluationIssue, ...] = ()
+    status: ProgramEvaluationStatus = field(
+        init=False, default=ProgramEvaluationStatus.SUCCESS
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class ProgramEvaluationInvalid:
+    correlation: ProgramInputCorrelation
+    query: ProgramEvaluationQuery
+    issues: tuple[ProgramEvaluationIssue, ...]
+    semantics: None = field(init=False, default=None)
+    source_dependencies: tuple[ProgramSourceDependency, ...] = field(
+        init=False, default=()
+    )
+    capability_requirements: tuple[ProgramCapabilityRequirement, ...] = field(
+        init=False, default=()
+    )
+    status: ProgramEvaluationStatus = field(
+        init=False, default=ProgramEvaluationStatus.INVALID
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class ProgramEvaluationUnsupported:
+    correlation: ProgramInputCorrelation
+    query: ProgramEvaluationQuery
+    issues: tuple[ProgramEvaluationIssue, ...]
+    semantics: None = field(init=False, default=None)
+    source_dependencies: tuple[ProgramSourceDependency, ...] = field(
+        init=False, default=()
+    )
+    capability_requirements: tuple[ProgramCapabilityRequirement, ...] = field(
+        init=False, default=()
+    )
+    status: ProgramEvaluationStatus = field(
+        init=False, default=ProgramEvaluationStatus.UNSUPPORTED
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class ProgramEvaluationUnknown:
+    correlation: ProgramInputCorrelation
+    query: ProgramEvaluationQuery
+    issues: tuple[ProgramEvaluationIssue, ...]
+    semantics: None = field(init=False, default=None)
+    source_dependencies: tuple[ProgramSourceDependency, ...] = field(
+        init=False, default=()
+    )
+    capability_requirements: tuple[ProgramCapabilityRequirement, ...] = field(
+        init=False, default=()
+    )
+    status: ProgramEvaluationStatus = field(
+        init=False, default=ProgramEvaluationStatus.UNKNOWN
+    )
+```
+
+`status`、失败的`semantics/dependencies/requirements`均由具体DTO固定，调用方不能传入其他值。失败DTO的`issues`构造后必须非空；success的`issues`必须保持空tuple。
+
+| DTO | 固定status | semantics | dependencies/requirements | issues |
+| --- | --- | --- | --- | --- |
+| `ProgramEvaluationSuccess` | `success` | 必有且与query mode匹配 | 完整、有序 | 空tuple |
+| `ProgramEvaluationInvalid` | `invalid` | `None` | 空tuple | 非空且code只来自`ProgramInvalidCode` |
+| `ProgramEvaluationUnsupported` | `unsupported` | `None` | 空tuple | 非空且code只来自`ProgramUnsupportedCode` |
+| `ProgramEvaluationUnknown` | `unknown` | `None` | 空tuple | 非空且code只来自`ProgramUnknownCode` |
+
+失败结果不允许部分semantics、部分segment、部分dependency或“已知部分”。成功结果中的unresolved resource dependency不是部分成功，而是本文有意分离的完整Program语义 + 尚待preflight证明的资源事实。
+
+分类顺序固定为：
+
+```text
+输入/Project/correlation合法性
+    -> query合法性
+    -> 全graph unknown扫描
+    -> 全graph已知unsupported扫描
+    -> success求值
+```
+
+同一阶段多个issue全部按§15排序返回；前一阶段失败后不进入后一阶段。这样非法graph不会被包装成unsupported，unknown也不会因同时发现TextClip而降为已知unsupported。
+
+unsupported issue的形成也固定：graph含至少一个Audio `MediaClip`且完全没有Video `MediaClip`时，整个Timeline只产生一项`AUDIO_ONLY_PROGRAM`，不再为其中每个Clip重复产生`INDEPENDENT_AUDIO_CLIP`；只要graph存在Video `MediaClip`，每个未属于link的Audio `MediaClip`各产生一项`INDEPENDENT_AUDIO_CLIP`。每个`TextClip`各产生一项`TEXT_CLIP`。它们与同阶段其他unsupported issue共同规范排序。
+
+## 11. Canvas与构图意图
+
+### 11.1 `ProgramCanvasIntent`候选
+
+```python
+class ProgramFitMode(str, Enum):
+    FIT = "fit"
+
+
+class ProgramAlignment(str, Enum):
+    CENTER = "center"
+
+
+class ProgramBackground(str, Enum):
+    BLACK = "black"
+
+
+@dataclass(frozen=True, slots=True)
+class ProgramCanvasIntent:
+    canvas: ProgramCanvas
+    fit_mode: ProgramFitMode
+    alignment: ProgramAlignment
+    background: ProgramBackground
+    crop: bool
+    stretch: bool
+```
+
+首版唯一合法组合是`FIT + CENTER + BLACK + crop=False + stretch=False`。`canvas`逐值来自`ProgramSettings.canvas`；窗口、DPI、Monitor zoom、Export preset、素材方向或backend默认都不能覆盖它。
+
+### 11.2 source display语义
+
+- `VideoDisplayTransform`逐值来自Core `VideoStream`，顺序固定为先horizontal mirror、再clockwise rotation。
+- 当前Core `VideoStream`不持久化coded width/height或source pixel aspect；evaluator不得probe媒体、读文件或从Canvas/preset猜测。
+- 每个被选择video source因此输出`video_coded_raster`和`video_pixel_aspect_ratio`资源事实依赖，并输出`video_canvas_fit`能力需求。
+- display aspect由consumer在preflight取得exact资源事实后按本文公式计算，不成为新的节目owner。
+
+若source coded raster为`W × H`、source pixel aspect为`P`、Canvas为`CW × CH`且Canvas pixel aspect为`CP`：
+
+```text
+source display extent before rotation = (W * P, H)
+rotation 0/180  -> (SW, SH) = (W * P, H)
+rotation 90/270 -> (SW, SH) = (H, W * P)
+canvas display extent = (CW * CP, CH)
+uniform scale = min((CW * CP) / SW, CH / SH)
+```
+
+结果在Canvas display coordinates中居中；未覆盖区域使用black background。计算保持精确有理数到renderer取样边界，不crop、不分别缩放X/Y。具体pixel filter属于renderer能力，不改变上述构图。
+
+### 11.3 black语义不得混淆
+
+| 可见黑色来源 | Program语义 | video source | 状态/依赖 |
+| --- | --- | --- | --- |
+| gap/empty | `GAP`或`EMPTY` | 无 | 整幅Canvas背景；没有假frame |
+| exact EOS / after-EOS | `EOS`或`AFTER_EOS` | 无 | 已清除Program内容；consumer可显示Canvas背景和独立状态，但不存在EOS frame |
+| 真实黑色视频帧 | `CONTENT` | 有exact source | evaluator不decode，不能把像素内容判成gap |
+| aspect-fit黑边 | `CONTENT` | 有exact source | Canvas未覆盖背景，content仍存在 |
+| media/backend错误占位 | 不属于Program语义 | 原semantics不变 | consumer readiness/runtime错误 |
+
+Preview可以叠加状态文字，Export不能把monitor overlay烧入；overlay不进入本文DTO。
+
+## 12. 候选语义DTO
+
+以下名称全部是Contract/API候选，尚未实现、尚未公开。
+
+### 12.1 closed enum
+
+```python
+class ProgramEvaluationMode(str, Enum):
+    FULL = "full"
+    TIME = "time"
+    RANGE = "range"
+
+
+class ProgramTimeState(str, Enum):
+    EMPTY = "empty"
+    GAP = "gap"
+    CONTENT = "content"
+    EOS = "eos"
+    AFTER_EOS = "after_eos"
+
+
+class ProgramContentKind(str, Enum):
+    GAP = "gap"
+    VIDEO_ONLY = "video_only"
+    AUDIO_ONLY = "audio_only"
+    VIDEO_AUDIO = "video_audio"
+
+
+class ProgramAudioKind(str, Enum):
+    LINKED_ORIGINAL = "linked_original"
+    CANONICAL_SILENCE = "canonical_silence"
+
+
+class ProgramSilenceReason(str, Enum):
+    PROGRAM_GAP = "program_gap"
+    VISIBLE_VIDEO_UNLINKED = "visible_video_unlinked"
+    VIDEO_ONLY_ASSET = "video_only_asset"
+```
+
+### 12.2 common header与source key
+
+```python
+PROGRAM_SEMANTICS_VERSION = "movix.program_semantic_evaluation.v0.1"
+
+
+@dataclass(frozen=True, slots=True)
+class ProgramHeader:
+    semantics_version: str
+    program_start: Time
+    content_end: Time
+    eos: Time
+    edit_rate: FrameRate
+    canvas_intent: ProgramCanvasIntent
+
+
+@dataclass(frozen=True, slots=True)
+class ProgramSourceKey:
+    asset_id: EntityId
+    stream_id: EntityId
+    kind: StreamKind
+```
+
+`semantics_version`必须等于`PROGRAM_SEMANTICS_VERSION`，`program_start == 0`且`content_end == eos`。source key以Core identity和kind确定，不使用URI、binding或container index作为identity。
+
+`ProgramSourceKey.asset_id/stream_id`必须是非空Core `EntityId`，`kind`只允许当前`StreamKind.VIDEO/AUDIO`，并必须逐值匹配该Asset中的exact Stream；同一key不得指向两种kind。URI、binding和媒体观察变化不会另造source identity。
+
+### 12.3 span DTO
+
+```python
+@dataclass(frozen=True, slots=True)
+class ProgramVideoSpan:
+    track_id: EntityId
+    clip_id: EntityId
+    source: ProgramSourceKey
+    timeline_range: TimeRange
+    source_range: TimeRange
+    conform: ConformPolicy
+
+
+@dataclass(frozen=True, slots=True)
+class ProgramAudioSpan:
+    link_id: EntityId
+    track_id: EntityId
+    clip_id: EntityId
+    source: ProgramSourceKey
+    linked_video_source: ProgramSourceKey
+    timeline_range: TimeRange
+    source_range: TimeRange
+
+
+@dataclass(frozen=True, slots=True)
+class ProgramAudioSilence:
+    timeline_range: TimeRange
+    reason: ProgramSilenceReason
+
+
+ProgramSegmentAudio: TypeAlias = ProgramAudioSpan | ProgramAudioSilence
+
+
+@dataclass(frozen=True, slots=True)
+class ProgramSegment:
+    timeline_range: TimeRange
+    content_kind: ProgramContentKind
+    video: ProgramVideoSpan | None
+    audio: ProgramSegmentAudio
+```
+
+相邻segment只有在content kind、全部非range字段、video/audio Clip/source/link identity和silence reason逐值相同，且各source range在同一affine mapping下首尾连续时才能合并；合并后只扩展timeline/source ranges。不同Clip或link identity的hard cut不能合并，即使URI和source时间表面连续。
+
+### 12.4 instant DTO
+
+```python
+@dataclass(frozen=True, slots=True)
+class ProgramInstantVideo:
+    track_id: EntityId
+    clip_id: EntityId
+    source: ProgramSourceKey
+    frame_time: Time
+    source_time: Time
+    sample_time: Time
+    source_frame: int | None
+    conform: ConformPolicy
+
+
+@dataclass(frozen=True, slots=True)
+class ProgramInstantAudio:
+    link_id: EntityId
+    track_id: EntityId
+    clip_id: EntityId
+    source: ProgramSourceKey
+    linked_video_source: ProgramSourceKey
+    program_time: Time
+    source_time: Time
+    kind: ProgramAudioKind = field(
+        init=False, default=ProgramAudioKind.LINKED_ORIGINAL
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class ProgramInstantSilence:
+    reason: ProgramSilenceReason
+    program_time: Time
+    kind: ProgramAudioKind = field(
+        init=False, default=ProgramAudioKind.CANONICAL_SILENCE
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class ProgramInstantSemantics:
+    header: ProgramHeader
+    at: Time
+    state: ProgramTimeState
+    content_kind: ProgramContentKind | None
+    video: ProgramInstantVideo | None
+    audio: ProgramInstantAudio | ProgramInstantSilence | None
+```
+
+`ProgramInstantAudio.kind`必须为`LINKED_ORIGINAL`；`ProgramInstantSilence.kind`必须为`CANONICAL_SILENCE`。gap instant使用`ProgramInstantSilence(reason=PROGRAM_GAP)`；video-only/unlinked使用相应silence reason。`EMPTY/EOS/AFTER_EOS`的content kind、video和audio全部为`None`。
+
+### 12.5 full与range DTO
+
+```python
+@dataclass(frozen=True, slots=True)
+class ProgramFullSemantics:
+    header: ProgramHeader
+    is_empty: bool
+    segments: tuple[ProgramSegment, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class ProgramRangeSemantics:
+    header: ProgramHeader
+    requested_range: TimeRange
+    segments: tuple[ProgramSegment, ...]
+
+
+ProgramSemantics: TypeAlias = (
+    ProgramFullSemantics
+    | ProgramInstantSemantics
+    | ProgramRangeSemantics
+)
+```
+
+`ProgramFullSemantics.is_empty`当且仅当`header.eos == 0 and segments == ()`；非空full的`is_empty=False`且segments严格partition `[0, EOS)`。`ProgramRangeSemantics.requested_range`必须是§7.4已经验证的正duration Core `TimeRange`，其segments严格partition该range且永不为空。三类semantics的header都描述完整Project Program边界，不把range终点或instant `at`冒充EOS。
+
+### 12.6 候选公共面汇总
+
+以下是实现后供Preview与Export共同消费的package-root候选，不是当前公开面：
+
+```text
+constant
+  PROGRAM_SEMANTICS_VERSION
+
+evaluation
+  evaluate_full_program
+  evaluate_program_at
+  evaluate_program_range
+
+query / correlation
+  ProgramInputCorrelation
+  FullProgramQuery
+  ProgramTimeQuery
+  ProgramRangeRequest
+  ProgramEvaluationQuery
+
+semantic enum
+  ProgramEvaluationMode
+  ProgramEvaluationStatus
+  ProgramTimeState
+  ProgramContentKind
+  ProgramAudioKind
+  ProgramSilenceReason
+  ProgramFitMode
+  ProgramAlignment
+  ProgramBackground
+
+semantic DTO / aliases
+  ProgramCanvasIntent
+  ProgramHeader
+  ProgramSourceKey
+  ProgramVideoSpan
+  ProgramAudioSpan
+  ProgramAudioSilence
+  ProgramSegmentAudio
+  ProgramSegment
+  ProgramInstantVideo
+  ProgramInstantAudio
+  ProgramInstantSilence
+  ProgramInstantSemantics
+  ProgramFullSemantics
+  ProgramRangeSemantics
+  ProgramSemantics
+
+dependency / capability
+  ProgramResourceFact
+  ProgramMediaRevisionConstraint
+  ProgramSourceDependency
+  ProgramCapabilityKind
+  ProgramCapabilityRequirement
+
+typed result
+  ProgramInvalidCode
+  ProgramUnsupportedCode
+  ProgramUnknownCode
+  ProgramEvaluationIssue
+  ProgramEvaluationSuccess
+  ProgramEvaluationInvalid
+  ProgramEvaluationUnsupported
+  ProgramEvaluationUnknown
+  ProgramEvaluationResult
+```
+
+实现可以把纯构造/扫描helper保持owner-internal，但不得隐藏consumer必须逐值检查的字段后再让adapter重建语义。上述任何名称只有在完整实现、package根显式导出和公共导入测试通过后才可进入API Map。
+
+## 13. DTO不变量与允许组合矩阵
+
+### 13.1 `ProgramSegment`组合
+
+| `content_kind` | video | audio | v0.1 success允许 | 语义 |
+| --- | --- | --- | --- | --- |
+| `GAP` | `None` | `ProgramAudioSilence(PROGRAM_GAP)` | 是 | 节目gap |
+| `VIDEO_ONLY` | `ProgramVideoSpan` | `ProgramAudioSilence(VIDEO_ONLY_ASSET或VISIBLE_VIDEO_UNLINKED)` | 是 | 视频+规范静音 |
+| `VIDEO_AUDIO` | `ProgramVideoSpan` | `ProgramAudioSpan` | 是 | top-visible video + exact linked original audio |
+| `AUDIO_ONLY` | `None` | audio content | 否 | 返回typed unsupported，不构造success segment |
+| 任意其他组合 | 任意 | 任意 | 否 | DTO构造拒绝 |
+
+所有非`None`video/audio/silence span的`timeline_range`必须与segment完全相等，且每个source range的duration必须等于segment duration；source range起点必须满足§8.2/§9.1的exact mapping。video source kind必须为`VIDEO`，audio source kind必须为`AUDIO`；`ProgramAudioSpan.linked_video_source`必须等于同segment的video source。silence不得携带source/link。
+
+### 13.2 instant组合
+
+| state | content kind | video | audio | 允许 |
+| --- | --- | --- | --- | --- |
+| `EMPTY` | `None` | `None` | `None` | 仅`EOS==0 and at==0` |
+| `GAP` | `GAP` | `None` | `ProgramInstantSilence(PROGRAM_GAP)` | `0 <= at < EOS` |
+| `CONTENT` | `VIDEO_ONLY` | 必有 | `ProgramInstantSilence`及两种非gap reason | 是 |
+| `CONTENT` | `VIDEO_AUDIO` | 必有 | `ProgramInstantAudio` | 是 |
+| `CONTENT` | `AUDIO_ONLY` | 不适用 | 不适用 | v0.1返回unsupported |
+| `EOS` | `None` | `None` | `None` | 仅非空且`at==EOS` |
+| `AFTER_EOS` | `None` | `None` | `None` | `at>EOS`；empty亦适用 |
+
+所有instant中，`at`必须等于query的exact `Time`。`ProgramInstantVideo.frame_time/source_time/sample_time/source_frame`必须满足§7.3和§8.2；`ProgramInstantAudio.program_time`及`ProgramInstantSilence.program_time`必须等于`at`，linked audio source time必须满足§9.1。`EMPTY/EOS/AFTER_EOS`不得保留旧content引用，且该instant没有source dependency。
+
+### 13.3 success/failure组合
+
+| status | correlation/query | semantics | dependencies | requirements | issues |
+| --- | --- | --- | --- | --- | --- |
+| success | 必有 | 必有且mode准确 | 完整有序tuple | 完整有序tuple | 空 |
+| invalid | 能形成typed调用时必回传 | `None` | 空 | 空 | 非空invalid issues |
+| unsupported | 必回传 | `None` | 空 | 空 | 非空unsupported issues |
+| unknown | 必回传 | `None` | 空 | 空 | 非空unknown issues |
+
+不得构造`success + issues`、`failure + partial semantics`或`unknown + guessed dependency`。
+
+### 13.4 issue字段组合
+
+| code族 | 必填定位 | 允许的附加字段 |
+| --- | --- | --- |
+| snapshot/identity mismatch | `path` | `expected_id/actual_id`；snapshot mismatch不复制bytes到issue |
+| Core graph invalid | Core稳定`path` | `entity_id`、`related_entity_ids` |
+| Time/range invalid | `path` | `at`；合法可构造部分才可带`time_range` |
+| audio-only/independent/TextClip | graph `path` | `entity_id`、`detected_content_kind`、有序related IDs |
+| unknown object/enum/fact | graph `path` | `entity_id`、有序related IDs |
+
+任何code都不允许provider message、exception repr、对象地址或开放mapping参与相等性。
+
+## 14. source/resource dependency
+
+### 14.1 closed资源事实词汇
+
+```python
+class ProgramResourceFact(str, Enum):
+    MEDIA_BYTES = "media_bytes"
+    EXACT_STREAM_BINDING = "exact_stream_binding"
+    STABLE_MEDIA_REVISION = "stable_media_revision"
+    VIDEO_PRESENTATION_TIMING = "video_presentation_timing"
+    VIDEO_CODED_RASTER = "video_coded_raster"
+    VIDEO_PIXEL_ASPECT_RATIO = "video_pixel_aspect_ratio"
+    AUDIO_PRESENTATION_TIMING = "audio_presentation_timing"
+
+
+class ProgramMediaRevisionConstraint(str, Enum):
+    MATCH_ACCEPTED_BASELINE = "match_accepted_baseline"
+```
+
+这些值说明consumer必须证明什么，不说明当前是否已证明。
+
+### 14.2 dependency DTO候选
+
+```python
+@dataclass(frozen=True, slots=True)
+class ProgramSourceDependency:
+    source: ProgramSourceKey
+    uri: str
+    binding: ContainerStreamBinding | None
+    presentation_offset: Time
+    declared_duration: Time | None
+    frame_rate_mode: VideoFrameRateMode | None
+    frame_rate: FrameRate | None
+    declared_sample_rate: int | None
+    display_transform: VideoDisplayTransform | None
+    media_revision_constraint: ProgramMediaRevisionConstraint
+    required_facts: tuple[ProgramResourceFact, ...]
+```
+
+允许组合：
+
+| source kind | video字段 | audio字段 | required facts |
+| --- | --- | --- | --- |
+| VIDEO | frame rate/mode与display transform按Core逐值；sample rate为`None` | 不适用 | bytes、binding、revision、video timing、coded raster、source PAR |
+| AUDIO | video字段与transform均为`None` | declared sample rate按Core逐值 | bytes、binding、revision、audio timing |
+
+`uri`保留Project exact字符串，不做path resolve、case folding或filesystem normalization。`binding=None`原样保留；preflight必须阻塞或要求正确恢复，不能猜流。`declared_* = None`是Core声明事实，必要物理信息由required facts交给preflight，不产生semantic unknown。
+
+首版唯一revision constraint是`MATCH_ACCEPTED_BASELINE`：执行时的exact source必须匹配该consumer请求已经冻结或接受的baseline。当前Core没有typed media revision baseline字段，evaluator不得从metadata或文件猜一个值；actual baseline、observation及比较结果由后继media/consumer preflight拥有。该constraint仍保证两端要求的是“同一个已接受baseline”，而不是Preview/Export各自发明revision政策。
+
+dependency只包含求值scope内真正被Program选择的source；hidden lower layer不产生依赖。相同source逐值去重。
+
+## 15. platform-independent capability requirements
+
+### 15.1 closed词汇
+
+```python
+class ProgramCapabilityKind(str, Enum):
+    VIDEO_DECODE_EXACT_STREAM = "video_decode_exact_stream"
+    VIDEO_SAMPLE_CONFORM = "video_sample_conform"
+    VIDEO_DISPLAY_TRANSFORM = "video_display_transform"
+    VIDEO_CANVAS_FIT = "video_canvas_fit"
+    BLACK_CANVAS_BACKGROUND = "black_canvas_background"
+    VIDEO_HARD_CUT = "video_hard_cut"
+    AUDIO_DECODE_EXACT_STREAM = "audio_decode_exact_stream"
+    LINKED_AUDIO_TIME_MAPPING = "linked_audio_time_mapping"
+    CANONICAL_SILENCE = "canonical_silence"
+```
+
+### 15.2 requirement DTO与参数矩阵
+
+```python
+@dataclass(frozen=True, slots=True)
+class ProgramCapabilityRequirement:
+    kind: ProgramCapabilityKind
+    source: ProgramSourceKey | None = None
+    link_id: EntityId | None = None
+    conform: ConformPolicy | None = None
+    display_transform: VideoDisplayTransform | None = None
+```
+
+| kind | source | link_id | conform | transform |
+| --- | --- | --- | --- | --- |
+| video decode | exact VIDEO | `None` | `None` | `None` |
+| video sample conform | exact VIDEO | `None` | exact Core conform | `None` |
+| display transform | exact VIDEO | `None` | `None` | exact Core transform |
+| video Canvas fit | exact VIDEO | `None` | `None` | `None` |
+| black background | `None` | `None` | `None` | `None` |
+| hard cut | `None` | `None` | `None` | `None` |
+| audio decode | exact AUDIO | `None` | `None` | `None` |
+| linked audio mapping | exact AUDIO | exact link | `None` | `None` |
+| canonical silence | `None` | `None` | `None` | `None` |
+
+其他参数组合构造即拒绝。Canvas、source ranges和silence reason已经在semantics中，不复制为自由参数。
+
+requirement描述忠实执行需要的能力，不描述当前机器、实时deadline或交付设置。它不得包含PyAV、FFmpeg、codec provider、GPU型号、CPU feature、audio device ID、window handle、file handle或“available”布尔值。
+
+### 15.3 requirement产生规则
+
+| scope内语义 | 必须产生的requirement |
+| --- | --- |
+| 任一success，包括EMPTY/EOS/AFTER_EOS | 一项`black_canvas_background`，固定Canvas背景意图 |
+| 每个实际选择的unique video source | decode、sample conform、display transform、Canvas fit各一项 |
+| full/range存在相邻segment且video Clip/source identity、gap/content或link在边界改变 | 一项`video_hard_cut` |
+| 每个实际选择的unique linked audio source/link | audio decode与linked audio mapping各一项 |
+| scope内任一gap、video-only或unlinked silence | 一项`canonical_silence` |
+
+Time求值只声明该instant所需能力，不因query之外未来cut增加hard-cut requirement；完整run preflight必须使用full或对应range。相同source、link或无参数能力按exact DTO去重。
+
+### 15.4 规范排序
+
+所有输出tuple都有唯一顺序：
+
+1. segment按`timeline_range.start`；相同start非法，不设tie-break；
+2. dependency按`(source.kind.value, asset_id, stream_id)`；
+3. requirement先按以下固定rank，再按`asset_id, stream_id, link_id, conform.value, rotation, mirror`：
+
+```text
+1 video_decode_exact_stream
+2 video_sample_conform
+3 video_display_transform
+4 video_canvas_fit
+5 black_canvas_background
+6 video_hard_cut
+7 audio_decode_exact_stream
+8 linked_audio_time_mapping
+9 canonical_silence
+```
+
+4. issue按`(path, code.value, entity_id or "", related_entity_ids)`；
+5. exact重复dependency/requirement/issue去重后保留一次。
+
+每个dependency内部`required_facts`按§14.1的`ProgramResourceFact`声明顺序排序并去重；不得按调用方发现顺序输出。
+
+上述所有字符串键按Unicode scalar value序列逐项升序比较，不使用locale、case folding或平台collation。optional requirement参数先规范为总序键：缺失ID/enum为`""`，缺失transform为`(-1, -1)`，存在transform为`(rotation_degrees_cw, 0或1的mirror)`；`Time`按精确有理数值比较。由于每个capability rank的允许字段组合已经closed，这些sentinel只固定跨语言表示，不能形成新的合法DTO组合。
+
+实现可以内部用dict/set加速，但不得把其迭代顺序泄漏到DTO。
+
+## 16. 求值算法与确定性
+
+### 16.1 固定阶段
+
+三类入口共享以下阶段：
+
+```text
+1. 验证Project类型和Core完整合法性
+2. 重算ProjectSemanticSnapshot并验证完整correlation/identity
+3. 验证Time/range request
+4. 按Timeline规范顺序扫描全graph的unknown语义
+5. 按Timeline规范顺序扫描全graph的已知unsupported语义
+6. 取得ProgramHeader和求值scope
+7. 建立全部video边界 + scope边界 + EOS候选
+8. 每个半开区间左端按§8选择top-visible video
+9. 按§9选择exact linked audio或规范静音
+10. 生成最大连续segments或instant sample
+11. 收集实际选择的dependency和requirement
+12. 规范排序、去重、验证DTO组合并返回
+```
+
+步骤4–5扫描全graph，而不只扫描query命中的对象；这防止Time/range求值通过忽略其他合法节目对象而返回虚假成功。输出dependency仍只覆盖实际scope选择，因为unsupported/unknown Project不会产生success。
+
+### 16.2 full、range、Time一致性
+
+- full segment在任一`at`的选择必须与独立`evaluate_program_at(at)`逐值一致。
+- range是full semantics与requested range的精确交集；首尾可裁剪span和source range，但不能改变content kind、source/link或能力含义。
+- TimeRange跨hard cut/gap会输出相同顺序的多个segment；跨EOSinvalid。
+- Preview和Export若对同一输入采用不同求值mode，其重叠部分仍必须逐值一致。
+
+### 16.3 确定性定义
+
+相同exact Project值、相同完整correlation和相同query必须逐值产生相同结果。结果不得依赖：
+
+- dict/set迭代、JSON object key顺序或metadata插入顺序；
+- Python对象地址、hash随机化、线程调度或调用次数；
+- wall clock、随机数、process current directory、filesystem或网络；
+- cache命中、consumer类型、realtime/offline政策、backend/provider或设备；
+- error message文本。
+
+Program metadata当前没有被Accepted Contract赋予节目语义；evaluator不得从任意metadata key发明effect、opacity、mix或geometry。未来赋予语义时必须通过同一program owner和closed DTO版本化扩展。
+
+## 17. semantic evaluation与consumer preflight分界
+
+| 情况 | semantic evaluation | resource dependency / requirement | Preview preflight | Export preflight |
+| --- | --- | --- | --- | --- |
+| Project/Sequence/graph identity错 | `invalid` | 无 | 不运行 | 不运行 |
+| graph引用、Track kind、link、overlap非法 | `invalid` | 无 | 不运行 | 不运行 |
+| audio-only、独立audio、TextClip | `unsupported` | 无部分结果 | 不运行 | 不运行 |
+| 当前Contract不能认识的Core节目事实 | `unknown` | 无猜测 | 不运行 | 不运行 |
+| empty Sequence | success，EMPTY且`EOS=0` | Canvas intent，无source | 可显示empty/EOS | 按`EDL-REQ-019`在Export preflight阻塞空交付 |
+| source文件缺失/offline | success且语义不变 | exact source dependency | blocked/恢复面 | blocked/恢复面 |
+| binding为`None`或物理binding mismatch | success并保留exact声明 | `exact_stream_binding` | blocked，不猜流 | blocked，不猜流 |
+| media revision changed/stale/unverified | success且不改source选择 | `stable_media_revision` | 按Preview Product阻塞/确认政策 | 可靠Export阻塞 |
+| Core缺coded size/source PAR | success且Canvas意图完整 | geometry facts + Canvas fit capability | 观察后通过或阻塞 | 观察后通过或阻塞 |
+| decoder/provider不可用 | success且requirements不变 | decode capability | realtime可blocked | offline可blocked或由另一明确能力通过 |
+| GPU不满足 | success且requirements不变 | transform/fit/cut能力 | 可blocked | 可由CPU/offline实现通过；语义不变 |
+| audio device不可用 | success且audio语义不变 | audio/silence requirements | blocked或仅按独立已授权monitor政策处理 | 与设备无关，仍检查offline audio执行 |
+| delivery codec/size/color/caption能力不足 | success且Program不变 | 共同Program requirements不变；Delivery request专属要求不进入Program | 通常不适用 | Delivery preflight blocked，不改节目/设置 |
+| target/磁盘/权限/覆盖变化 | success且Program不变 | 不属于Program dependency | 不适用 | Delivery preflight/runtime处理 |
+
+realtime与offline结果可以不同，只因为它们观察的能力和policy不同。两端不得改变semantics/dependencies/requirements，也不得以“Preview近似”或“Export fallback”生成第二份节目。
+
+## 18. revision correlation与cache矩阵
+
+### 18.1 correlation矩阵
+
+| 场景 | 结果correlation | consumer接受规则 | 结论 |
+| --- | --- | --- | --- |
+| 同session、同revision、同snapshot | 与expected逐值相等 | 可进入preflight | fresh语义输入 |
+| 同session已有新revision | 旧result仍回传旧revision/snapshot | 与current expected不等，拒绝 | 旧结果不能覆盖新Project |
+| 新session、裸revision数字相同 | `session_id`不同 | 拒绝 | 不跨session比较裸revision |
+| Save后Project语义未变 | Program correlation可相同 | Program可复用；path/media context另行preflight | 不伪增Project revision |
+| Export冻结旧输入，当前session后来推进 | job保存旧Project + 旧完整correlation | 只与job frozen expected比较，可接受 | 旧job合法但不是current Project fresh结果 |
+| Retry旧Export request | 继续使用原frozen correlation | 与原request比较 | 不读取当前Project |
+| cache保存旧结果 | key含旧完整correlation/query | current key不匹配即miss/拒绝 | 不能冒充fresh |
+
+### 18.2 cache不是owner
+
+本Contract不要求实现cache。未来cache必须：
+
+- 可完全删除并由exact输入重建；
+- key至少包含Contract版本、完整`ProgramInputCorrelation`、evaluation mode及exact Time/range request；
+- snapshot比较遵守完整bytes规则，不能只用sha256；
+- 命中与否不改变结果值、排序、错误分类或副作用；
+- 不保存可变Project、file handle、decoder、GPU、device或consumer readiness作为Program真相；
+- Export frozen input与current Project使用不同接受域，不共享可冒充fresh的key。
+
+## 19. Preview与Export消费义务及现有primitive处置
+
+### 19.1 共同消费义务
+
+Preview和Export必须消费同一`ProgramEvaluationSuccess.semantics`、`source_dependencies`和`capability_requirements`。adapter只可以：
+
+- 把media/backend观察转换为后继preflight证据；
+- 把已经通过preflight的Program DTO交给调度/renderer；
+- 应用明确的monitor-only观察偏好或Delivery request；
+- 映射错误呈现，但不得解析英文message决定节目。
+
+adapter不得重新遍历Track/Clip/link来选择visible video、audio、gap、EOS、Canvas或source mapping。
+
+### 19.2 当前有限primitive
+
+| 当前能力 | 当前价值 | Program实现后的唯一允许定位 | 禁止定位 |
+| --- | --- | --- | --- |
+| Core `resolve_video_at()` | 已验证frame mapping、conform与bottom-to-top layers | 可由`movix.program.evaluation`内部复用；必须先服从本文全graph admission和统一结果DTO | Preview/Export直接组合它形成最终节目真相 |
+| app `resolve_preview_audio_at()` | 已验证top-visible exact link、unlinked silence、半开边界 | 迁移其领域向量到program；app后续只消费Program结果，旧函数可降为执行helper或删除 | 继续作为app私有Program owner/fallback |
+| Export `build_export_plan()` partition | 已验证grid、最大segment、source revision request与冻结 | ExportPlan vNext复用grid/preset/revision/execution primitive，但节目partition和source选择改消费Program语义 | Export继续直接遍历graph建立最终节目真相 |
+| 当前`ExportPlan`/Preview coordinator | 当前产品运行事实 | 在后继原子consumer cutover前继续按现有Contract运行 | 与新program路线长期双跑、异常fallback或按consumer选择owner |
+
+迁移必须是明确cutover：不得在新evaluator失败时调用旧resolver“尽量返回”，不得按Project schema、feature flag、consumer或异常类型保留双Program owner。当前旧路线在后继cutover前仍是运行事实；本文不提前修改其Contract或公共API。
+
+## 20. 语言无关fixture格式
+
+### 20.1 schema
+
+未来向量目录候选：
+
+```text
+tests/vectors/program_semantics/v0_1/
+```
+
+固定schema：
+
+```text
+movix.program_semantic_evaluation.vector.v0.1
+```
+
+每个fixture自包含。下列JSON只展示固定外层shape和test-control位置，为避免复制完整Project/DTO而有意缩略，**不是可执行fixture**；真实文件不得保留缩略`project`或部分`expected`：
+
+```json
+{
+  "vector_schema": "movix.program_semantic_evaluation.vector.v0.1",
+  "name": "linked_av_hard_cut",
+  "project": { "schema": "movix.project.v0.3" },
+  "correlation": {
+    "session_id": "session-a",
+    "project_revision": 7,
+    "project_id": "project-a",
+    "sequence_id": "sequence-main",
+    "graph_id": "timeline-main",
+    "snapshot_mode": "computed_exact"
+  },
+  "cases": [
+    {
+      "name": "cut_selects_right",
+      "operation": "time",
+      "query": { "at": { "value": 2, "timescale": 1 } },
+      "expected": { "status": "success", "state": "content" },
+      "consumer_assertion": "preview_export_same_program"
+    }
+  ]
+}
+```
+
+`snapshot_mode`、`input_variant`和`consumer_assertion`只属于测试adapter控制，不是Program API或Project JSON字段：
+
+- `computed_exact`要求adapter用Core规范算法计算并传入完整snapshot；
+- `snapshot_mismatch`构造合法但不匹配的correlation；
+- `core_corruption`只用于验证invalid，沿用现有media-time vector的测试内存破坏约定；
+- `forward_unknown`注入一个“Core验证可接受、Program v0.1不认识”的测试double，只验证unknown拒绝，不伪装当前Project JSON支持该对象；
+- `preview_export_same_program`要求两个consumer projection adapter消费同一个success DTO并逐值保持semantics/requirements。
+
+### 20.2 基础表示规则
+
+- Time固定为最简`{"value": int, "timescale": positive-int}`。
+- TimeRange固定为`{"start": Time, "duration": positive-Time}`；invalid range query仍使用独立`start/duration`请求字段。
+- FrameRate和Fraction固定为`numerator/denominator`，不使用float。
+- enum比较wire value；ID、URI、path逐字符串比较，不做本地平台规范化。
+- 每个case重新加载Project，禁止case间共享mutation。
+- `assert_read_only: true`比较求值前后完整Core semantic snapshot逐值相等。
+- expected必须比较完整result kind、correlation echo、header、segments/instant、dependencies、requirements及issue code/path；不比较英文message。
+- `expected`按本文DTO字段名直接投影：concrete result DTO不增加隐藏wrapper，`None`写`null`、tuple写有序JSON array、enum写wire value、固定default字段也不得省略；`correlation: "echo_input_exact"`可以作为test adapter断言指令，但不能替代逐字段比较实际echo。
+- tuple顺序必须逐项比较，不能转set后比较。
+
+## 21. 平台无关测试矩阵
+
+| 向量ID | 输入重点 | mode | 期望 |
+| --- | --- | --- | --- |
+| `PSE-001` | 空Sequence | full/Time | full empty；`at=0`为EMPTY；`at>0`为AFTER_EOS |
+| `PSE-002` | 首个video前gap、两个video间gap | full/Time | gap segment/instant，black Canvas intent + program_gap silence |
+| `PSE-003` | 非空节目exact EOS与EOS之后 | Time | EOS与AFTER_EOS分离，无最后帧残留 |
+| `PSE-004` | video-only Asset持续到EOS | full/Time | VIDEO_ONLY + video_only_asset silence覆盖节目尾部，到EOS即停止 |
+| `PSE-005` | Asset有audio stream但visible video未link且持续到EOS | full/Time | VIDEO_ONLY + visible_video_unlinked silence覆盖节目尾部，不猜stream |
+| `PSE-006` | 一个或多个audio Clip且无video Clip的audio-only Project | full/Time | 恰一项unsupported/audio_only_program，不重复独立audio issue，不伪装gap |
+| `PSE-007` | video + 独立audio Clip | full | unsupported/independent_audio_clip，无部分video结果 |
+| `PSE-008` | 含非零video/audio presentation offset的linked A/V | full/Time | VIDEO_AUDIO，exact link/source/Asset presentation mapping |
+| `PSE-009` | 相邻linked A/V hard cut | full/Time | 左闭右开，切点选右link，不合并identity |
+| `PSE-010` | 两个Video Track重叠 | full/Time | Timeline tuple后项top-visible；输出顺序稳定 |
+| `PSE-011` | top-visible unlinked遮住lower linked | full/Time | 上层video + silence；lower audio不穿透 |
+| `PSE-012` | top layer结束后lower恢复 | full/Time | 新segment恢复lower video/exact link |
+| `PSE-013` | `ConformPolicy.NONE` known/unknown cadence | Time | exact sample；unknown cadence保留dependency/source_frame None |
+| `PSE-014` | nearest down/up/half earlier/end clamp | Time | 与Core既有规则逐值一致 |
+| `PSE-015` | range跨hard cut | range | 成功，多segment连续partition |
+| `PSE-016` | range跨gap | range | 成功，content/gap/content顺序准确 |
+| `PSE-017` | range ending at EOS | range | 成功且不产生EOS segment |
+| `PSE-018` | range跨EOS、start==EOS、after EOS | range | 分别typed invalid，无裁剪/部分结果 |
+| `PSE-019` | zero/negative duration、negative start/time | Time/range | `range_empty/range_reversed/negative_time` |
+| `PSE-020` | horizontal/vertical Canvas | full | exact ProgramCanvas，方向不由preset/window改写 |
+| `PSE-021` | rotation/mirror source | full/Time | transform逐值保留；mirror后rotate语义 |
+| `PSE-022` | Core无coded size/source PAR | full | success + geometry dependencies + video_canvas_fit requirement |
+| `PSE-023` | fit/center/black公式 | pure DTO/formula | 横竖、旋转与非方形PAR；不crop/stretch |
+| `PSE-024` | gap、真实黑frame标记、fit黑边 | projection | 三类状态依据semantic kind/source存在性区分 |
+| `PSE-025` | wrong Project/Sequence/graph identity | all | typed invalid，对应expected/actual identity |
+| `PSE-026` | snapshot mismatch、非法graph/link/reference | all | typed invalid，无部分结果，输入只读 |
+| `PSE-027` | TextClip | all | typed unsupported/text_clip，不被忽略 |
+| `PSE-028` | forward Core object/enum | all | typed unknown，不fallback |
+| `PSE-029` | unbound、missing media、stale observation | full | semantic success逐值不变；差异只在后继preflight向量 |
+| `PSE-030` | 同session同revision/new revision | all | exact correlation接受/拒绝矩阵 |
+| `PSE-031` | 新session裸revision相同 | all | session mismatch使旧结果stale |
+| `PSE-032` | Export冻结旧输入/current Project推进 | full | frozen job仍匹配旧correlation，不能冒充current |
+| `PSE-033` | cache旧结果 | all | key mismatch；命中/未命中结果等值 |
+| `PSE-034` | Unicode ID、metadata key顺序、内部dict/set discovery顺序及optional排序字段变化 | full | 按固定scalar/sentinel规则得到逐值相同DTO及tuple顺序 |
+| `PSE-035` | 同一success供Preview/Export projection | full/range/Time | semantics/dependencies/requirements完全相同 |
+| `PSE-036` | range起点不对齐edit frame | range/Time | 首个video sample保持Sequence绝对frame phase；range裁剪不重置source/sample mapping |
+
+consumer preflight后继矩阵还必须在同一`PSE-035`Program结果上覆盖：能力相同则结论含义一致；realtime不足/offline满足及其反向场景只改变各自preflight结果。
+
+## 22. 未来扩展点与版本纪律
+
+- audio mix、color、effects、titles/captions必须扩展同一个`movix.program` owner、相同correlation和共同consumer路径。
+- 新能力必须新增明确领域类型、closed enum、组合不变量、capability词汇和语言向量；不得向现有DTO塞万能dict、plugin payload、opaque callable或假字段。
+- 首版没有audio mix bus、color pipeline、effect stack、title/caption render instruction；本文不得被引用为这些能力已支持。
+- 新语义如果改变ProgramSettings/graph owner、持久schema或依赖方向，先回到对应Contract/Architecture/ADR；不能埋入consumer adapter。
+- 扩展后Preview和Export仍必须消费同一program结果；不得以专业能力复杂为由拆成两套最终节目解释。
+
+## 23. Product追踪、当前差距与实施停止线
+
+| Product锚点 | 本Contract固定什么 | 本Contract仍不完成什么 |
+| --- | --- | --- |
+| `PM-REQ-005`–`006` | exact current Sequence、ProgramSettings/Canvas与Program truth owner | Program Monitor接线与可见体验 |
+| `PM-REQ-059`–`072` | 同一节目时间、hard cut、video-only/audio-only分类、gap/EOS/empty | transport、clock、buffer、device、完整audio-only执行 |
+| `PM-REQ-091`–`098` | Canvas、transform、fit/center/black与Preview/Export共同语义 | 实际pixel render、color/effects/text |
+| `PM-SC-017`–`025` | 可转为语言向量的hard cut、A/V、gap/EOS状态 | 产品播放验收；当前Core未提供独立节目duration，因此不宣称已能author `PM-SC-025`的contentless trailing gap |
+| `PM-SC-040`–`043` | Canvas构图意图、geometry dependency和状态区分 | Qt视觉接线与人工smoke |
+| `EDL-REQ-016`–`025` | exact Sequence、`[0,EOS)`、冻结correlation、Canvas/program semantics | Delivery request、目标确认、preflight、publication |
+| `EDL-SC-001`–`003` | full semantics、empty/unsupported typed输入 | 实际Export阻塞UI和文件结果 |
+
+本文已经Accepted；仍须依次完成并独立审核：
+
+1. `movix.program`实现与语言向量；
+2. Preview/Export Consumer Preflight / Adapters Contract及实现；
+3. Monitoring与ExportPlan vNext原子cutover；
+4. 真实产品接线、自动回归和针对性人工验收。
+
+本文已经Accepted，但接受本身不授权实现；`movix.program`必须等待独立实施任务。实现时不得提前把候选名称加入[Python Package API Maps](../PYTHON_PACKAGE_API_MAPS.md)；只有完整实现、公开导出和公共导入测试通过后，才能同步package `__init__.py`、`__all__`及API Map。代码`__all__`始终是当前公开面的oracle。
+
+## 24. 反向检查
+
+| 检查问题 | 结论 | Contract依据 |
+| --- | --- | --- |
+| 状态/结果矩阵是否穷尽合法组合 | 是；Time、range、segment、instant和四类结果均有closed矩阵 | §7.4、§10、§13 |
+| DTO能否表达video-only、audio-only、gap、empty、EOS及非法/未知 | 是；audio-only以typed unsupported检测值表达，不能伪成功 | §9.3、§10、§12–§13 |
+| 外部副作用边界是否明确 | 是；只读、无回调/I/O/revision推进 | §3.3 |
+| revision correlation能否防止旧结果冒充fresh | 是；session + identities + revision +完整snapshot逐值接受 | §5、§18 |
+| Canvas意图是否与媒体/backend观察分离 | 是；Core transform/Canvas留在语义，coded raster/PAR为依赖 | §11、§14、§17 |
+| Preview/Export是否仍可能借adapter建立私有节目解释 | Contract禁止；旧primitive有明确降级/cutover定位 | §19 |
+| 是否存在fallback、双owner或静默删减 | 否；失败无部分结果，旧路线不得作为fallback | §10.4、§19.2 |
+| Contract是否能直接转化为平台无关测试向量 | 是；schema、表示和36项矩阵已固定 | §20–§21 |
+| 是否有关键决定以TBD/implementation-defined逃避 | 否；首版范围、排序、range、audio-only、geometry和结果优先级均已关闭 | §2、§7–§16 |
+
+## 25. 已知风险与审核结论
+
+- Core当前不拥有source coded raster/PAR，因此首版所有selected video都会携带geometry dependency；consumer preflight未完成前不能宣称Canvas已可执行。
+- 当前Core以`Timeline.duration`的最大item end为EOS，且没有独立节目duration。本文关闭的政策是绝不由marker、preset或cache合成尾部；当前supported graph可表达内部gap及持续到EOS的video-only/unlinked静音，但不据此宣称已能author `PM-SC-025`的contentless trailing gap。该Product模型缺口不影响首批共享求值Contract，但会继续阻塞对应Product完成状态；若未来补充duration owner，必须先更新Core/Product Contract，再由同一program owner消费。
+- 当前合法v0.3 Project没有正常`unknown`路径；unknown DTO与forward fixture只防止未来Core扩展被静默忽略，不代表当前存在未知成功语义。
+- 全graph admission会把当前旧resolver曾忽略的TextClip/独立audio明确升级为unsupported；这是防止静默删减的有意Contract差异，后继consumer cutover必须以新向量证明，不得双跑fallback。
+- 纯求值初版可能需要扫描全graph；没有性能证据前不得以增量cache换取语义分叉。cache不是实现前置。
+- Consumer preflight、renderer和真实产品接线仍是独立设计/实施门；它们未完成不阻塞本文作为Program领域Contract接受，但阻塞Product完成声明。
+
+本文不存在需要保留的TBD、第二owner、兼容双路线或数据损坏风险。战略审核已经接受本文，当前达到“可据此拆分`movix.program`实现任务”的设计状态；接受本Contract本身仍不授权代码实施，`movix.program`必须等待独立实施任务。

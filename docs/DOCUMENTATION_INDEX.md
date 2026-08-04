@@ -82,10 +82,11 @@ API地图不是计划API清单、runtime manifest或数据结构大全。计划�
 | [PROJECT_JSON_V0_1.md](formats/PROJECT_JSON_V0_1.md) | 回顾legacy v0.1输入与历史格式；不是当前writer Contract |
 | [SIMPLE_PLAN_JSON_V0_1.md](formats/SIMPLE_PLAN_JSON_V0_1.md) | 修改Simple Plan或Compiler |
 
-### 3.3 Editing、Media与Export
+### 3.3 Program、Editing、Media与Export
 
 | 文档 | 什么时候读 |
 | --- | --- |
+| [PROGRAM_SEMANTIC_EVALUATION_V0_1.md](program/PROGRAM_SEMANTIC_EVALUATION_V0_1.md) | 设计或审核跨Preview/Export共享的只读Program节目求值、时间/EOS、video/audio选择、Canvas意图、资源依赖、能力需求与revision correlation；当前为Accepted、尚未实现 |
 | [PROJECT_UNIFIED_HISTORY_V0_1.md](editing/PROJECT_UNIFIED_HISTORY_V0_1.md) | 修改当前18项公共editing API、Project统一history或`ProjectSession`唯一commit/history边界 |
 | [MEDIA_PROBE_IMPORT_V0_1.md](media/MEDIA_PROBE_IMPORT_V0_1.md) | 修改probe/import、cadence、display、binding或Asset原子导入 |
 | [AUDIO_PLAYBACK_RESOLUTION_V0_1.md](media/AUDIO_PLAYBACK_RESOLUTION_V0_1.md) | 修改preview audio节目解析、sample grid、PTS或resampler phase |
@@ -112,6 +113,7 @@ API地图不是计划API清单、runtime manifest或数据结构大全。计划�
 | `Sequence`, `ProgramSettings`, graph ownership | 当前`movix.core`；Sequence / Program Model与Sequence Architecture |
 | Project JSON schema、writer与migration | 当前`movix.core`及Project JSON v0.3 Contract；v0.2/v0.1只作为legacy输入与历史格式 |
 | Project transaction/history/edit façade | 当前`movix.editing` + 每标签`ProjectSession`；Project-level Unified History |
+| Program Semantic Evaluation、source dependency与共同capability requirement | 目标`movix.program`；[Program Semantic Evaluation](program/PROGRAM_SEMANTIC_EVALUATION_V0_1.md)（当前Accepted、未实现） |
 | Media probe/import/binding/audio time | `movix.media`；Media Probe / Import与Audio Playback Resolution |
 | Project/session、storage、semantic baseline、dirty、revision与commit | 当前`movix.app.ProjectSession`；Workspace Lifecycle、Unified History与Project JSON v0.3 Contract |
 | Command invocation/result/dialog/effect/continuation与状态投影 | 当前`movix.app.workspace_commands`与唯一`WorkspaceCommandRouter`；Workspace Lifecycle / Command Delegation |
@@ -167,6 +169,7 @@ docs/
 ├── architecture/
 ├── adr/
 ├── core/
+├── program/
 ├── editing/
 ├── formats/
 ├── media/
