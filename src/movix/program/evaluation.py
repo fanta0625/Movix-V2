@@ -16,6 +16,9 @@ from movix.core import (
     ProgramSettings,
     Project,
     ProjectSemanticSnapshot,
+    ResolvedVideoContent,
+    ResolvedVideoGap,
+    ResolvedVideoOutsideTimeline,
     Sequence,
     StreamKind,
     TextClip,
@@ -28,22 +31,31 @@ from movix.core import (
     VideoFrameRateMode,
     VideoStream,
     create_project_semantic_snapshot,
+    resolve_video_at,
 )
 
 from .models import (
+    PROGRAM_SEMANTICS_VERSION,
     FullProgramQuery,
+    ProgramAlignment,
+    ProgramBackground,
+    ProgramCanvasIntent,
     ProgramContentKind,
     ProgramEvaluationInvalid,
     ProgramEvaluationIssue,
+    ProgramEvaluationMode,
     ProgramEvaluationQuery,
     ProgramEvaluationUnknown,
     ProgramEvaluationUnsupported,
+    ProgramFitMode,
+    ProgramHeader,
     ProgramInputCorrelation,
     ProgramInvalidCode,
     ProgramRangeRequest,
     ProgramTimeQuery,
     ProgramUnknownCode,
     ProgramUnsupportedCode,
+    _frame_time_at,
 )
 
 
@@ -58,6 +70,58 @@ class _ProgramEvaluationAdmission:
     project_snapshot: ProjectSemanticSnapshot
     content_end: Time
     requested_range: TimeRange | None
+
+
+@dataclass(frozen=True, slots=True)
+class _ProgramEvaluationScope:
+    mode: ProgramEvaluationMode
+    time_range: TimeRange | None
+    at: Time | None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.mode, ProgramEvaluationMode):
+            raise TypeError("mode must be a ProgramEvaluationMode")
+        if self.mode is ProgramEvaluationMode.TIME:
+            if not isinstance(self.at, Time) or self.time_range is not None:
+                raise ValueError("TIME scope requires only an exact at value")
+            return
+        if self.at is not None:
+            raise ValueError("FULL and RANGE scopes must not contain at")
+        if self.mode is ProgramEvaluationMode.RANGE:
+            if not isinstance(self.time_range, TimeRange):
+                raise ValueError("RANGE scope requires an exact TimeRange")
+            return
+        if self.time_range is not None and not isinstance(
+            self.time_range,
+            TimeRange,
+        ):
+            raise TypeError("FULL scope time_range must be a TimeRange or None")
+
+
+@dataclass(frozen=True, slots=True)
+class _ProgramVideoSelection:
+    track: Track
+    clip: MediaClip
+    asset: Asset
+    stream: VideoStream
+    frame_time: Time
+    source_time: Time
+    sample_time: Time
+    source_frame: int | None
+    conform: ConformPolicy
+
+
+@dataclass(frozen=True, slots=True)
+class _ProgramVideoIntervalSelection:
+    timeline_range: TimeRange
+    video: _ProgramVideoSelection | None
+    source_range: TimeRange | None
+
+    def __post_init__(self) -> None:
+        if (self.video is None) != (self.source_range is None):
+            raise ValueError(
+                "video and source_range must either both exist or both be None"
+            )
 
 
 _ProgramEvaluationAdmissionResult: TypeAlias = (
@@ -173,6 +237,171 @@ def _admit_program_evaluation(
         content_end=project.timeline.duration,
         requested_range=requested_range,
     )
+
+
+def _build_program_header(
+    admission: _ProgramEvaluationAdmission,
+) -> ProgramHeader:
+    settings = admission.project.sequence.program_settings
+    return ProgramHeader(
+        semantics_version=PROGRAM_SEMANTICS_VERSION,
+        program_start=Time.zero(),
+        content_end=admission.content_end,
+        eos=admission.content_end,
+        edit_rate=settings.edit_rate,
+        canvas_intent=ProgramCanvasIntent(
+            canvas=settings.canvas,
+            fit_mode=ProgramFitMode.FIT,
+            alignment=ProgramAlignment.CENTER,
+            background=ProgramBackground.BLACK,
+            crop=False,
+            stretch=False,
+        ),
+    )
+
+
+def _build_program_evaluation_scope(
+    admission: _ProgramEvaluationAdmission,
+) -> _ProgramEvaluationScope:
+    query = admission.query
+    if isinstance(query, ProgramTimeQuery):
+        return _ProgramEvaluationScope(
+            mode=ProgramEvaluationMode.TIME,
+            time_range=None,
+            at=query.at,
+        )
+    if isinstance(query, ProgramRangeRequest):
+        if admission.requested_range is None:
+            raise RuntimeError("admitted RANGE query must contain requested_range")
+        return _ProgramEvaluationScope(
+            mode=ProgramEvaluationMode.RANGE,
+            time_range=admission.requested_range,
+            at=None,
+        )
+
+    return _ProgramEvaluationScope(
+        mode=ProgramEvaluationMode.FULL,
+        time_range=(
+            None
+            if admission.content_end == Time.zero()
+            else TimeRange(Time.zero(), admission.content_end)
+        ),
+        at=None,
+    )
+
+
+def _collect_video_candidate_boundaries(
+    admission: _ProgramEvaluationAdmission,
+    *,
+    scope: _ProgramEvaluationScope,
+) -> tuple[Time, ...]:
+    if scope.time_range is None:
+        return ()
+
+    scope_start = scope.time_range.start
+    scope_end = scope.time_range.end
+    candidates = [scope_start, scope_end, admission.content_end]
+    for track in admission.project.timeline.tracks:
+        if track.kind is not TrackKind.VIDEO:
+            continue
+        for item in track.items:
+            candidates.extend(
+                (item.timeline_range.start, item.timeline_range.end)
+            )
+
+    return tuple(
+        sorted(
+            {
+                boundary
+                for boundary in candidates
+                if scope_start <= boundary <= scope_end
+            }
+        )
+    )
+
+
+def _select_top_visible_video(
+    admission: _ProgramEvaluationAdmission,
+    *,
+    at: Time,
+) -> _ProgramVideoSelection | None:
+    if at >= admission.content_end:
+        return None
+
+    edit_rate = admission.project.sequence.program_settings.edit_rate
+    frame_time = _frame_time_at(at, edit_rate)
+    resolution = resolve_video_at(
+        admission.project,
+        admission.project.timeline.id,
+        frame_time,
+    )
+    if isinstance(resolution, ResolvedVideoGap):
+        return None
+    if isinstance(resolution, ResolvedVideoOutsideTimeline):
+        raise RuntimeError(
+            "in-range admitted Program time resolved outside its Timeline"
+        )
+    if not isinstance(resolution, ResolvedVideoContent):
+        raise RuntimeError("Core returned an unrecognized video resolution")
+
+    layer = resolution.visible
+    timeline = admission.project.timeline
+    track = timeline.get_track(layer.track_id)
+    clip = timeline.get_item(layer.clip_id)
+    asset = admission.project.get_asset(layer.asset_id)
+    stream = asset.get_stream(layer.stream_id)
+    if (
+        track.kind is not TrackKind.VIDEO
+        or not isinstance(clip, MediaClip)
+        or not isinstance(stream, VideoStream)
+    ):
+        raise RuntimeError(
+            "admitted Core video resolution violated selection invariants"
+        )
+
+    return _ProgramVideoSelection(
+        track=track,
+        clip=clip,
+        asset=asset,
+        stream=stream,
+        frame_time=frame_time,
+        source_time=layer.source_time,
+        sample_time=layer.sample_time,
+        source_frame=layer.source_frame,
+        conform=layer.conform,
+    )
+
+
+def _select_video_intervals(
+    admission: _ProgramEvaluationAdmission,
+    *,
+    scope: _ProgramEvaluationScope,
+) -> tuple[_ProgramVideoIntervalSelection, ...]:
+    boundaries = _collect_video_candidate_boundaries(
+        admission,
+        scope=scope,
+    )
+    intervals: list[_ProgramVideoIntervalSelection] = []
+    for start, end in zip(boundaries, boundaries[1:]):
+        timeline_range = TimeRange.from_start_end(start, end)
+        video = _select_top_visible_video(admission, at=start)
+        source_range = None
+        if video is not None:
+            source_range = TimeRange(
+                start=(
+                    video.clip.source_range.start
+                    + (start - video.clip.timeline_range.start)
+                ),
+                duration=timeline_range.duration,
+            )
+        intervals.append(
+            _ProgramVideoIntervalSelection(
+                timeline_range=timeline_range,
+                video=video,
+                source_range=source_range,
+            )
+        )
+    return tuple(intervals)
 
 
 def _core_graph_issue(error: CoreError) -> ProgramEvaluationIssue:
