@@ -6,8 +6,8 @@
 - 设计任务：`DESIGN-PROGRAM-SEMANTIC-EVALUATION-001`。
 - 状态：**Accepted。** 2026-08-04经战略总对话审核接受；`REVIEW-PROGRAM-SEMANTIC-EVALUATION-001 = Accepted`。
 - 长期 owner：`movix.program`。
-- 实施状态：**未实现。** 当前仓库没有`movix.program`包、本文候选类型或本文候选函数。
-- 本文接受本身不授权代码实现、consumer cutover、Monitoring、ExportPlan vNext、Qt接线、媒体探测、renderer或产品验收；`movix.program`实现必须等待独立实施任务。
+- 实施状态：**Program实现完成并已通过最终战略审核。** `IMPL-PROGRAM-SEMANTIC-EVALUATION-001G`已实现纯`movix.program`、三个公共evaluator、47项package-root API及`PSE-001`–`PSE-036`静态语言无关向量；2026-08-05复核结论为`REVIEW-IMPL-PROGRAM-SEMANTIC-EVALUATION-001G = Accepted`。本状态不等同于后继consumer、cutover或Product验收完成。
+- 本文接受本身不授权代码实现；本次`movix.program`实现来自用户对`IMPL-PROGRAM-SEMANTIC-EVALUATION-001G`的独立明确授权。该授权不包含consumer cutover、Monitoring、ExportPlan vNext、Qt接线、媒体探测、renderer或产品验收。
 
 直接Product需求与验收锚点是：
 
@@ -18,11 +18,11 @@
 
 用于划清后继consumer preflight、但不由本批实现的锚点是`PM-REQ-073`–`PM-REQ-083`、`EDL-REQ-029`–`EDL-REQ-033`和`EDL-SC-006`。
 
-`DESIGN-PROGRAM-SEMANTIC-EVALUATION-001`只是工程设计任务ID，不是PRD编号。本文通过审核也不表示上述Product需求或场景已经实现、通过自动验收或完成人工验收。
+`DESIGN-PROGRAM-SEMANTIC-EVALUATION-001`和`IMPL-PROGRAM-SEMANTIC-EVALUATION-001G`只是工程任务ID，不是PRD编号。Contract与Program实现完成也不表示上述Product需求或场景已经通过产品自动验收或人工验收。
 
 上位长期决定是[Sequence / Program Architecture §8–§10、§14–§17](../architecture/MOVIX_V2_SEQUENCE_PROGRAM_ARCHITECTURE.md)和[ADR-0004](../adr/0004-sequence-aggregate-and-shared-program-evaluation-ownership.md)。当前输入模型、revision和消费者事实分别见[Sequence / Program Model](../core/SEQUENCE_PROGRAM_MODEL_V0_1.md)、[Project-level Unified History](../editing/PROJECT_UNIFIED_HISTORY_V0_1.md)、[Project JSON v0.3](../formats/PROJECT_JSON_V0_3.md)、[A/V Preview Coordination](../app/AV_PREVIEW_COORDINATION_V0_1.md)、[ExportPlan v0.1](../export/EXPORT_PLAN_V0_1.md)和[Export Coordination](../export/EXPORT_COORDINATION_V0_1.md)。
 
-真实来源分工保持不变：Product定义用户结果，Architecture/ADR定义owner与依赖，本文定义Program求值公开行为与不变量；当前代码和测试仍只说明现有有限resolver的运行事实。
+真实来源分工保持不变：Product定义用户结果，Architecture/ADR定义owner与依赖，本文定义Program求值公开行为与不变量；`src/movix/program/`与`tests/program/`说明当前Program实现事实，既有Preview/Export代码测试仍只说明consumer旧resolver的运行事实。
 
 ## 2. 白话目标、非目标与首版范围
 
@@ -81,9 +81,9 @@
 - Project JSON字段/schema、Core模型、history、dirty、baseline或revision推进；
 - audio mix、color、effects、titles/captions的假实现或万能扩展payload；
 - cache实现或性能承诺；
-- 当前Package API Map或任何package `__all__`修改。
+- `movix.program`以外package的公共API或任何consumer package `__all__`修改。
 
-## 3. 唯一owner、owner module候选与依赖
+## 3. 唯一owner、owner module与依赖
 
 ### 3.1 唯一owner
 
@@ -101,9 +101,9 @@ movix.program -X-> movix.editing / movix.media / movix.export /
 
 Preview和Export可以依赖`movix.program`。`movix.program`不得反向依赖任一consumer，也不得通过Protocol参数、回调或`object` payload把consumer/backend重新注入求值层。
 
-### 3.2 owner module候选
+### 3.2 owner module
 
-实施时只允许以下明确职责候选；名称在实现前都不是当前公共API：
+当前实现按以下明确职责分层；稳定公共入口仍是package root：
 
 ```text
 movix.program.models       immutable DTO、closed enum与构造不变量
@@ -149,7 +149,7 @@ movix.program.evaluation   full / Time / range纯求值入口
 
 求值结果不保留Project引用。Project对象是被读取的graph snapshot，`ProjectSemanticSnapshot`是其完整持久语义的精确相关性证明；二者必须匹配。
 
-### 5.2 `ProgramInputCorrelation`候选
+### 5.2 `ProgramInputCorrelation`
 
 ```python
 @dataclass(frozen=True, slots=True)
@@ -187,7 +187,7 @@ Save/Save As不改变持久Project内容和`project_revision`时，Program corre
 
 ## 6. 三类求值入口与输入模式矩阵
 
-### 6.1 候选签名
+### 6.1 公共签名
 
 ```python
 @dataclass(frozen=True, slots=True)
@@ -415,7 +415,7 @@ class ProgramEvaluationStatus(str, Enum):
 
 缺文件、binding为`None`、media revision stale、source geometry尚未观察、decoder/GPU/device/provider不可用都不是semantic `invalid/unsupported/unknown`；它们按§14作为成功结果的依赖/需求，并在后继preflight阻塞。
 
-### 10.2 closed issue code候选
+### 10.2 closed issue code
 
 ```python
 class ProgramInvalidCode(str, Enum):
@@ -446,7 +446,7 @@ class ProgramUnknownCode(str, Enum):
 
 新Core节目对象进入仓库时，必须先裁决为新增supported语义或新增明确unsupported code；不能长期依赖`unrecognized_*`代替设计。当前v0.3合法模型没有必须产生`unknown`的正常路径；保留typed unknown是forward-safety，不是当前能力假实现。
 
-### 10.3 issue DTO候选
+### 10.3 issue DTO
 
 ```python
 @dataclass(frozen=True, slots=True)
@@ -569,7 +569,7 @@ unsupported issue的形成也固定：graph含至少一个Audio `MediaClip`且�
 
 ## 11. Canvas与构图意图
 
-### 11.1 `ProgramCanvasIntent`候选
+### 11.1 `ProgramCanvasIntent`
 
 ```python
 class ProgramFitMode(str, Enum):
@@ -627,9 +627,9 @@ uniform scale = min((CW * CP) / SW, CH / SH)
 
 Preview可以叠加状态文字，Export不能把monitor overlay烧入；overlay不进入本文DTO。
 
-## 12. 候选语义DTO
+## 12. 语义DTO
 
-以下名称全部是Contract/API候选，尚未实现、尚未公开。
+以下名称已经由`movix.program.models`实现，并从`movix.program`package root公开。
 
 ### 12.1 closed enum
 
@@ -812,9 +812,9 @@ ProgramSemantics: TypeAlias = (
 
 `ProgramFullSemantics.is_empty`当且仅当`header.eos == 0 and segments == ()`；非空full的`is_empty=False`且segments严格partition `[0, EOS)`。`ProgramRangeSemantics.requested_range`必须是§7.4已经验证的正duration Core `TimeRange`，其segments严格partition该range且永不为空。三类semantics的header都描述完整Project Program边界，不把range终点或instant `at`冒充EOS。
 
-### 12.6 候选公共面汇总
+### 12.6 当前公共面汇总
 
-以下是实现后供Preview与Export共同消费的package-root候选，不是当前公开面：
+以下47项是当前供Preview与Export共同消费的package-root公共面：
 
 ```text
 constant
@@ -879,7 +879,7 @@ typed result
   ProgramEvaluationResult
 ```
 
-实现可以把纯构造/扫描helper保持owner-internal，但不得隐藏consumer必须逐值检查的字段后再让adapter重建语义。上述任何名称只有在完整实现、package根显式导出和公共导入测试通过后才可进入API Map。
+纯构造/扫描helper保持owner-internal；consumer必须逐值检查的字段均由上述公共DTO承载，不由adapter重建语义。package根显式导出、精确`__all__`与公共导入测试是当前公开面oracle，API Map只做导航。
 
 ## 13. DTO不变量与允许组合矩阵
 
@@ -953,7 +953,7 @@ class ProgramMediaRevisionConstraint(str, Enum):
 
 这些值说明consumer必须证明什么，不说明当前是否已证明。
 
-### 14.2 dependency DTO候选
+### 14.2 dependency DTO
 
 ```python
 @dataclass(frozen=True, slots=True)
@@ -1186,7 +1186,7 @@ adapter不得重新遍历Track/Clip/link来选择visible video、audio、gap、E
 
 ### 20.1 schema
 
-未来向量目录候选：
+当前向量目录：
 
 ```text
 tests/vectors/program_semantics/v0_1/
@@ -1216,8 +1216,10 @@ movix.program_semantic_evaluation.vector.v0.1
   "cases": [
     {
       "name": "cut_selects_right",
+      "pse_ids": ["PSE-009"],
       "operation": "time",
       "query": { "at": { "value": 2, "timescale": 1 } },
+      "assert_read_only": true,
       "expected": { "status": "success", "state": "content" },
       "consumer_assertion": "preview_export_same_program"
     }
@@ -1225,13 +1227,17 @@ movix.program_semantic_evaluation.vector.v0.1
 }
 ```
 
-`snapshot_mode`、`input_variant`和`consumer_assertion`只属于测试adapter控制，不是Program API或Project JSON字段：
+fixture外层恰有`vector_schema`、`name`、`project`、`correlation`和`cases`；不再保存document级`pse_ids`。每个case必须包含`name`、非空`pse_ids`、`operation`、`query`、`assert_read_only`和完整`expected`。`pse_ids`中的每项必须是`PSE-001`–`PSE-036`之一，同一case内不得重复；它只建立Contract矩阵行与实际case/operation的精确关联，不进入`project`、`expected`、Program API或consumer字段。
+
+`snapshot_mode`、`input_variant`、`consumer_assertion`、`correlation_overrides`、`geometry_cases`、`additional_evaluations`和`resource_observation_variants`只属于测试adapter控制，不是Program API或Project JSON字段：
 
 - `computed_exact`要求adapter用Core规范算法计算并传入完整snapshot；
 - `snapshot_mismatch`构造合法但不匹配的correlation；
 - `core_corruption`只用于验证invalid，沿用现有media-time vector的测试内存破坏约定；
 - `forward_unknown`注入一个“Core验证可接受、Program v0.1不认识”的测试double，只验证unknown拒绝，不伪装当前Project JSON支持该对象；
-- `preview_export_same_program`要求两个consumer projection adapter消费同一个success DTO并逐值保持semantics/requirements。
+- `preview_export_same_program`要求两个consumer projection adapter消费同一个success DTO并逐值保持semantics/requirements；
+- `geometry_cases`显式执行`PSE-023`的纯公式矩阵，`consumer_assertion`显式执行`PSE-024`的projection证明；二者不得仅借普通evaluator operation冒充已执行；
+- `additional_evaluations`在同一case内保存额外完整Project与完整expected并实际求值；`resource_observation_variants`显式执行资源观察矩阵。它们都不建立第二种fixture schema。
 
 ### 20.2 基础表示规则
 
@@ -1240,7 +1246,7 @@ movix.program_semantic_evaluation.vector.v0.1
 - FrameRate和Fraction固定为`numerator/denominator`，不使用float。
 - enum比较wire value；ID、URI、path逐字符串比较，不做本地平台规范化。
 - 每个case重新加载Project，禁止case间共享mutation。
-- `assert_read_only: true`比较求值前后完整Core semantic snapshot逐值相等。
+- `assert_read_only: true`比较求值前后重新创建的完整Core semantic snapshot，逐值验证`schema`、`sha256`和`normalized_bytes`，不得比较同一snapshot引用。对Core snapshot按设计拒绝的corruption测试seam，必须在应用变体后以完整规范Project document bytes作为等价oracle，并在测试中说明原因。
 - expected必须比较完整result kind、correlation echo、header、segments/instant、dependencies、requirements及issue code/path；不比较英文message。
 - `expected`按本文DTO字段名直接投影：concrete result DTO不增加隐藏wrapper，`None`写`null`、tuple写有序JSON array、enum写wire value、固定default字段也不得省略；`correlation: "echo_input_exact"`可以作为test adapter断言指令，但不能替代逐字段比较实际echo。
 - tuple顺序必须逐项比较，不能转set后比较。
@@ -1286,6 +1292,8 @@ movix.program_semantic_evaluation.vector.v0.1
 | `PSE-035` | 同一success供Preview/Export projection | full/range/Time | semantics/dependencies/requirements完全相同 |
 | `PSE-036` | range起点不对齐edit frame | range/Time | 首个video sample保持Sequence绝对frame phase；range裁剪不重置source/sample mapping |
 
+本表中的`all`固定表示`full`、`Time`和`range`三种operation全部实际执行。向量测试必须维护显式expected coverage matrix，并验证无缺号、无未知ID、case名称全局唯一、case内`pse_ids`唯一，以及不存在重复的`PSE ID + operation + canonical query`；仅比较PSE ID集合不构成覆盖证明。
+
 consumer preflight后继矩阵还必须在同一`PSE-035`Program结果上覆盖：能力相同则结论含义一致；realtime不足/offline满足及其反向场景只改变各自preflight结果。
 
 ## 22. 未来扩展点与版本纪律
@@ -1308,14 +1316,14 @@ consumer preflight后继矩阵还必须在同一`PSE-035`Program结果上覆盖�
 | `EDL-REQ-016`–`025` | exact Sequence、`[0,EOS)`、冻结correlation、Canvas/program semantics | Delivery request、目标确认、preflight、publication |
 | `EDL-SC-001`–`003` | full semantics、empty/unsupported typed输入 | 实际Export阻塞UI和文件结果 |
 
-本文已经Accepted；仍须依次完成并独立审核：
+本文已经Accepted；当前实施顺序与状态是：
 
-1. `movix.program`实现与语言向量；
-2. Preview/Export Consumer Preflight / Adapters Contract及实现；
-3. Monitoring与ExportPlan vNext原子cutover；
-4. 真实产品接线、自动回归和针对性人工验收。
+1. `movix.program`实现与语言向量：`IMPL-PROGRAM-SEMANTIC-EVALUATION-001G`实现完成，`REVIEW-IMPL-PROGRAM-SEMANTIC-EVALUATION-001G = Accepted`；
+2. Preview/Export Consumer Preflight / Adapters Contract设计及实现：下一战略门从设计开始，当前均未完成；
+3. Monitoring与ExportPlan vNext原子cutover：未完成；
+4. 真实产品接线、自动回归和针对性人工验收：未完成。
 
-本文已经Accepted，但接受本身不授权实现；`movix.program`必须等待独立实施任务。实现时不得提前把候选名称加入[Python Package API Maps](../PYTHON_PACKAGE_API_MAPS.md)；只有完整实现、公开导出和公共导入测试通过后，才能同步package `__init__.py`、`__all__`及API Map。代码`__all__`始终是当前公开面的oracle。
+本文已经Accepted，但接受本身不授权实现；本次独立实施授权已经完成`movix.program`完整实现、公开导出和公共导入测试，因此已同步package `__init__.py`、精确47项`__all__`及[Python Package API Maps](../PYTHON_PACKAGE_API_MAPS.md)。代码`__all__`始终是当前公开面的oracle。
 
 ## 24. 反向检查
 
@@ -1340,4 +1348,4 @@ consumer preflight后继矩阵还必须在同一`PSE-035`Program结果上覆盖�
 - 纯求值初版可能需要扫描全graph；没有性能证据前不得以增量cache换取语义分叉。cache不是实现前置。
 - Consumer preflight、renderer和真实产品接线仍是独立设计/实施门；它们未完成不阻塞本文作为Program领域Contract接受，但阻塞Product完成声明。
 
-本文不存在需要保留的TBD、第二owner、兼容双路线或数据损坏风险。战略审核已经接受本文，当前达到“可据此拆分`movix.program`实现任务”的设计状态；接受本Contract本身仍不授权代码实施，`movix.program`必须等待独立实施任务。
+本文不存在需要保留的TBD、第二owner、兼容双路线或数据损坏风险。战略审核已经接受本文；`IMPL-PROGRAM-SEMANTIC-EVALUATION-001G`也已完成Program实现、公开面、语言向量与自动验证，并于2026-08-05通过最终战略审核：`REVIEW-IMPL-PROGRAM-SEMANTIC-EVALUATION-001G = Accepted`。当前下一战略门是Preview/Export Consumer Preflight / Adapters设计；该状态不授权consumer preflight实现、旧resolver cutover或产品接线。

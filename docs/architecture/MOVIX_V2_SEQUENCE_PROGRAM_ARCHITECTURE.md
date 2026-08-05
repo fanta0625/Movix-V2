@@ -4,15 +4,15 @@
 
 - 架构版本：`movix.sequence-program.v0.1`。
 - 状态：**Accepted；2026-07-27经战略总对话审核接受，2026-07-28由`DEC-PROJECT-EDIT-001`修订编辑迁移路线，2026-07-29的AUTH-NPE-D1-001增量由`REVIEW-NPE-D1-002`接受。**
-- 实施状态：本文的Architecture接受本身不提供blanket实施授权；当前累计NPE-CUT已经按后继Accepted Contract与独立授权实现Project/Sequence/ProgramSettings、v0.3 JSON、统一Project history、Compiler、ProjectSession及真实调用方切换。`REVIEW-NPE-CUT-FINAL-001 = Accepted`，changeset可以进入用户授权提交状态；Program Semantic Evaluation与Consumer Preflight等后继架构能力尚未实现。
-- 相关 ADR：[`ADR-0004`](../adr/0004-sequence-aggregate-and-shared-program-evaluation-ownership.md)，已于2026-07-27经战略总对话审核接受，实施授权同为无。
+- 实施状态：本文的Architecture接受本身不提供blanket实施授权；当前累计NPE-CUT已经按后继Accepted Contract与独立授权实现Project/Sequence/ProgramSettings、v0.3 JSON、统一Project history、Compiler、ProjectSession及真实调用方切换。`IMPL-PROGRAM-SEMANTIC-EVALUATION-001G`又已完成并公开纯`movix.program`实现，2026-08-05由`REVIEW-IMPL-PROGRAM-SEMANTIC-EVALUATION-001G`最终审核接受；Consumer Preflight、cutover与产品接线仍未实现。
+- 相关 ADR：[`ADR-0004`](../adr/0004-sequence-aggregate-and-shared-program-evaluation-ownership.md)，已于2026-07-27经战略总对话审核接受；Architecture/ADR自身不授权实现，001G来自2026-08-04用户独立明确授权。
 - 已接受前置：[`Workspace 与 Composition 长期架构`](MOVIX_V2_WORKSPACE_COMPOSITION_ARCHITECTURE.md)、[`ADR-0003`](../adr/0003-workspace-per-tab-session-and-composition-ownership.md) 与 [`Workspace Lifecycle / Command Delegation`](../app/WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md)。
 - 直接产品来源：[`Workspace / Project`](../product/WORKSPACE_PROJECT_REQUIREMENTS_V0_1.md)、[`Timeline / Editing`](../product/TIMELINE_EDITING_REQUIREMENTS_V0_1.md)、[`Preview / Monitoring`](../product/PREVIEW_MONITORING_REQUIREMENTS_V0_1.md)、[`Export / Delivery`](../product/EXPORT_DELIVERY_REQUIREMENTS_V0_1.md)、[`Audio / Mixing`](../product/AUDIO_MIXING_REQUIREMENTS_V0_1.md) 与 [`Color Management`](../product/COLOR_MANAGEMENT_REQUIREMENTS_V0_1.md)。
 - 当前模型、格式与history行为来源：[`Sequence / Program Model`](../core/SEQUENCE_PROGRAM_MODEL_V0_1.md)、[`Project JSON v0.3`](../formats/PROJECT_JSON_V0_3.md)、[`Project-level Unified History`](../editing/PROJECT_UNIFIED_HISTORY_V0_1.md)及对应代码和测试。v0.1/v0.2 Project JSON只作为显式legacy迁移输入；Preview/Export仍以[`A/V Preview Coordination v0.1`](../app/AV_PREVIEW_COORDINATION_V0_1.md)、[`ExportPlan v0.1`](../export/EXPORT_PLAN_V0_1.md)及其代码测试描述当前有限语义。
 
 本文拥有以下长期架构决定：产品Sequence与Core Timeline graph的聚合关系、ProgramSettings的持久owner、Project级mutation/history/revision交接、平台无关Program Semantic Evaluation的owner，以及Preview/Export consumer preflight边界。
 
-本文不拥有公开API、DTO、Protocol、enum、错误码、Project JSON字段、schema版本或迁移算法。`Sequence`、`ProgramSettings`及Project mutation/history已由各自详细Contract实现并公开；`Program Semantic Evaluation`、`Consumer Preflight`和`movix.program`仍只是架构角色或候选模块名，不能写成当前公共能力。
+本文不拥有公开API、DTO、Protocol、enum、错误码、Project JSON字段、schema版本或迁移算法。`Sequence`、`ProgramSettings`、Project mutation/history及`movix.program`已经由各自详细Contract实现并公开；`Consumer Preflight`仍只是后继架构角色，不能写成当前公共能力。
 
 真实来源优先级固定为：
 
@@ -111,7 +111,7 @@ legacy v0.1/v0.2可以描述plural Timeline和技术main指针，但这些历史
 - Preview与Export的当前契约测试直接比较同一segment边界的有限选择结果；这是一组有价值的共享语义测试向量，但不是完整专业Program Semantic Evaluation，也没有独立consumer preflight。
 - `ProgramCanvas`当前由唯一Sequence的ProgramSettings持久拥有，进入v0.3 JSON、完整snapshot、统一history和dirty；历史session-only `_CanvasSessionState`不再是Program设置owner。
 
-当前程序仍只有有限top-visible + linked original audio节目解释，尚未建立共享Program Semantic Evaluation或分离consumer preflight；但Canvas已是持久ProgramSettings真相。ExportPlan的详细消费边界不在本批同步。
+共享`movix.program` Program Semantic Evaluation已经建立并公开，当前支持有限top-visible + linked original audio节目解释及共同capability requirements；Preview与Export尚未cutover，仍各自消费既有限resolver，分离consumer preflight也尚未建立。Canvas已是持久ProgramSettings真相。ExportPlan的详细消费边界不在本批同步。
 
 ## 4. Sequence / Timeline 聚合方案比较
 
@@ -557,15 +557,15 @@ Project JSON仍不得保存：
 
 第一阶段目标不再表述为一个可无限扩张的“第一批实现”，而是一个用户可验证的首个Sequence/Program产品闭环。闭环完成时，用户在真实产品路径创建/打开一个工程、编辑同一标准Timeline、修改持久节目设置、保存重开、Program Monitor查看并从同一节目语义启动Export；任何未支持或consumer能力不足均明确报告。
 
-该闭环拆成以下五个有顺序依赖、但各自拥有Contract/实现范围、自动测试和完成证据的子批次。当前子批次1的Model/History和子批次2的Model JSON/migration/Save/Reopen产品路径已在累计NPE-CUT实现，相关详细文档与NPE-CUT最终战略审核也已关闭；这不表示子批次3–5的Program Semantic Evaluation、consumer preflight或完整产品闭环已完成。本文本身不替代各批独立授权和验收。
+该闭环拆成以下五个有顺序依赖、但各自拥有Contract/实现范围、自动测试和完成证据的子批次。当前子批次1–2已在累计NPE-CUT实现并通过战略审核；子批次3的`movix.program`实现、公开面和语言向量已由001G完成并通过最终战略审核。子批次4–5的consumer preflight、cutover、产品接线及完整产品闭环仍未完成。本文本身不替代各批独立授权和验收。
 
 ### 14.1 五个独立可验收子批次
 
 | 子批次 | 受控目标 | 独立验收证据 | 不得偷带 |
 | --- | --- | --- | --- |
 | 1. Model / History（当前已实现） | 每Project唯一Sequence、排他1:1 graph ownership、Sequence-global ProgramSettings；Canvas/edit rate及Timeline mutation进入同一Project history/dirty/revision | Core合法性、graph owner排他、settings与Timeline edit交错Undo/Redo、失败/no-op/stale原子测试 | 不包含evaluator、backend、多Sequence |
-| 2. JSON Migration（当前实现已接产品，最终批次审核未完成） | v0.3持久边界、Save/Reopen及v0.2受控迁移；单graph无损迁移，歧义/多Timeline安全阻塞 | identity/graph/settings round trip、全部精确Time/binding/display transform/A/V link保留、源文件不被失败迁移覆盖 | 不猜测多Timeline归属、不静默删除、不顺带定义Program DTO |
-| 3. Program Semantic Evaluation | 建立纯`movix.program`求值，只支持当前hard-cut video、linked original audio、gap、精确时间、display transform与首个闭环Canvas，并声明共同能力需求 | 平台无关fixture证明Preview/Export输入得到相同semantics/requirements；非法或unknown graph语义明确拒绝；无Qt/PyAV/media backend依赖 | media readiness、provider选择、decode/render、consumer preflight |
+| 2. JSON Migration（当前已实现并通过NPE-CUT最终审核） | v0.3持久边界、Save/Reopen及v0.2受控迁移；单graph无损迁移，歧义/多Timeline安全阻塞 | identity/graph/settings round trip、全部精确Time/binding/display transform/A/V link保留、源文件不被失败迁移覆盖 | 不猜测多Timeline归属、不静默删除、不顺带定义Program DTO |
+| 3. Program Semantic Evaluation（001G实现与最终战略审核已完成） | 建立纯`movix.program`求值，只支持当前hard-cut video、linked original audio、gap、精确时间、display transform与首个闭环Canvas，并声明共同能力需求 | `PSE-001`–`PSE-036`平台无关fixture证明三类入口与Preview/Export投影共享相同semantics/requirements；非法或unknown graph语义明确拒绝；无Qt/PyAV/media backend依赖 | media readiness、provider选择、decode/render、consumer preflight |
 | 4. Consumer Preflight / Adapters | Program Monitor和Export分别把media/backend观察适配到realtime/offline preflight，并把当前resolver/PyAV/Export primitives接到共同semantics | 相同节目语义与能力需求下，能力相同结论一致；能力不同时允许不同显式preflight结果但语义不变；freeze/stale/failure证据 | QWidget产品布局、完整renderer、静默降级或consumer私有节目解释 |
 | 5. 产品接线 / 验收 | 在真实产品入口把Project Session、Timeline intent、Program Monitor和Export接成最小可见闭环，执行自动回归与针对性人工验收 | 新建/打开、Timeline编辑、Canvas/edit rate修改、Undo/Redo、Save/Reopen、Program显示、Export冻结及错误gate的产品路径证据；Qt smoke检查无traceback | 借机实现完整Workspace、多Sequence、P1/P2专业能力、release或AI产品入口 |
 
@@ -623,14 +623,14 @@ Project JSON仍不得保存：
 1. **Sequence / Program Model Contract（当前已实现）**：固定并描述当前Sequence/ProgramSettings公开行为、唯一Sequence不变量、排他1:1 graph ownership、标准Timeline graph内容归属、合法性和mutation目标；不混入JSON字段。
 2. **Project-level Unified History Contract（当前已实现）**：固定并描述当前跨Timeline/settings事务、cursor/branch/no-op/failure、dirty/revision与stale交接；Media/AI新增change family仍需各自Contract。
 3. **Project JSON Migration Contract（当前已实现）**：[Project JSON v0.3与Legacy Migration Contract](../formats/PROJECT_JSON_V0_3.md)固定严格单graph表示、无rate Timeline、唯一rate消费TimelineEditor、legacy迁移、Core唯一snapshot及破坏性cutover；当前schema/writer和产品调用链已经切换。
-4. **Program Semantic Evaluation Contract**：固定纯Project/Sequence输入、节目语义、能力需求、时间/range、revision correlation和平台无关测试向量；明确排除media/backend preflight。
+4. **Program Semantic Evaluation Contract（当前实现与最终战略审核已完成）**：固定纯Project/Sequence输入、节目语义、能力需求、时间/range、revision correlation和平台无关测试向量；明确排除media/backend preflight。
 5. **Consumer Preflight / Adapters Contract**：固定共同能力需求和media/backend观察如何进入realtime/offline preflight、允许的结果差异及不得改写节目规则；不定义具体PyAV/Qt对象。
 6. **Monitoring Contract**：在semantic evaluation与preflight边界稳定后固定Source/Program transport、monitor-only状态、realtime调度、错误与多标签runtime。
 7. **ExportPlan vNext Contract**：改为冻结Sequence/program semantics、capability requirements与Delivery request，并执行offline preflight，继承当前grid/revision/job/publication证据。
 
 子批次5“产品接线/验收”通常不需要新的长期领域Contract；它应依据上述已接受Contract、Workspace/composition前置及一份范围明确的实施计划完成真实产品接线和人工验收。若接线中发现新的长期owner问题，必须返回Architecture/ADR审核，不能埋入Qt adapter。
 
-这些Contract不得把Markdown API Map当运行时manifest，也不得在实现完成前把计划名称加入当前公共导入面。
+这些Contract不得把Markdown API Map当运行时manifest。Program完整实现和精确公共导入测试已经通过后，47项名称才进入当前公共导入面；后继计划名称仍不得提前登记。
 
 ### 16.2 ADR 与Architecture分工
 
@@ -679,7 +679,7 @@ private M/H foundation（已接受）
     -> one atomic public/caller cutover and legacy removal
 ```
 
-在PJM-I1、PS-I1与NPE-P1期间，目标Project/JSON/ProjectSession只能作为private测试foundation，旧v0.2路线当时仍是产品事实；这段限制不追溯改写。当前累计NPE-CUT已完成唯一公共及产品可达切换：公共Project/Timeline/TimelineEditor、schema/writer/snapshot、Compiler、ProjectSession、Router、CommandStateCoordinator、TimelineEditCoordinator、runtime bundle/provider、bootstrap、composition、Qt和example均使用同一路线；旧Project plural/main、Timeline rate、v0.2产品writer与旧editing owner已删除。当前不存在schema分流、exception fallback、双Project owner、双writer、双TimelineEditor、双constructor、per-tab新旧混用或deprecation双栈期；API Map、其余详细文档、全量回归、最终代码态人工证据和最终战略审核均已完成，不再构成不可提交停止线。
+在PJM-I1、PS-I1与NPE-P1期间，目标Project/JSON/ProjectSession只能作为private测试foundation，旧v0.2路线当时仍是产品事实；这段限制不追溯改写。当前累计NPE-CUT已完成唯一公共及产品可达切换：公共Project/Timeline/TimelineEditor、schema/writer/snapshot、Compiler、ProjectSession、Router、CommandStateCoordinator、TimelineEditCoordinator、runtime bundle/provider、bootstrap、composition、Qt和example均使用同一路线；旧Project plural/main、Timeline rate、v0.2产品writer与旧editing owner已删除。当前不存在schema分流、exception fallback、双Project owner、双writer、双TimelineEditor、双constructor、per-tab新旧混用或deprecation双栈期；API Map、其余详细文档、全量回归、最终代码态人工证据和最终战略审核均已完成，对应NPE-CUT门已经关闭。
 
 Save不是editing transaction。它在ProjectSession/Workspace已接受publication transaction内更新完整baseline、path/source和必要registry observation；history与Project revision不变，但published state identity及真实变化要求的session/tab/workspace revision刷新。Save前prepared edit因此stale，不能在Save后提交旧base。
 
@@ -691,8 +691,9 @@ Save不是editing transaction。它在ProjectSession/Workspace已接受publicati
 
 - Core、Project JSON与Compiler已经实现唯一Sequence、排他graph和持久ProgramSettings；Timeline没有rate，v0.3是当前schema/writer。
 - per-tab ProjectSession和原生Project editing已经实现统一graph/settings history、完整snapshot/baseline/dirty、revision与Save交接；旧DocumentSession/TimelineEditSession/EditHistory已退出。
-- Preview/Export仍分别直接读取当前有限resolver，并把节目选择、媒体条件和backend能力混在各自路径；没有`movix.program`、共享Program Semantic Evaluation或分离的consumer preflight边界。
-- Canvas已经持久进入ProgramSettings；Program Monitor仍没有完整Color/Mix/Effects/Text语义或共享evaluator。
+- `movix.program`已经实现并公开共享Program Semantic Evaluation v0.1；它只依赖Core与标准库，三个入口共享全graph admission、选择、聚合、dependency和capability算法。
+- Preview/Export仍分别直接读取当前有限resolver，并把节目选择、媒体条件和backend能力混在各自路径；分离的consumer preflight与对`movix.program`的原子cutover尚未完成。
+- Canvas已经持久进入ProgramSettings并进入Program evaluator intent；Program Monitor仍没有对该结果的产品接线，也没有完整Color/Mix/Effects/Text语义。
 - AVPreviewCoordinator、ExportPlan与PyAV backend继续按现有Contract运行；本文未修改它们。
 - API Map、`PROJECT_CONTEXT`、其余详细Contract、全量测试、最终代码态人工证据与最终战略审核均已随累计NPE-CUT完成；`REVIEW-NPE-CUT-FINAL-001 = Accepted`，changeset可以进入用户授权提交状态。README按项目策略延期至产品阶段完成或用户另行明确授权后集中同步，不属于本次NPE-CUT门禁。
 
@@ -725,6 +726,6 @@ M1–M3/H1–H3已分别通过战略审核；`AUTH-H4-001`已在产生任何提�
 
 `REVIEW-PJM-D1-001`至`REVIEW-PJM-D1-004`均已裁决Changes Required；`AUTH-PJM-D1-001`同步Product与设计状态后已由`REVIEW-PJM-D1-005`接受。`AUTH-PJM-I1-001`已由`REVIEW-PJM-I1-002`接受。该批当时仍只建立private目标Project、无rate Timeline/Editor、v0.3 reader/writer/migration与Core snapshot，不公开、不接产品；ProjectSession/Workspace lifecycle、test-only private caller preparation和atomic cutover在该时间点仍须分别设计、授权与审核。
 
-当前累计NPE-CUT已经实现目标Model、v0.3 JSON、Compiler、ProjectSession/unified history、真实调用方和旧路线删除；公开editing为准确18项，legacy只显式迁移。该结果仍不授权或宣称Program Semantic Evaluation、Consumer Preflight/Adapters、Monitoring、ExportPlan vNext或完整专业NLE能力已经完成，也不得恢复旧E/E2b2d2c3f1、旧v0.12.3接线或任何compatibility/fallback路线。
+当前累计NPE-CUT已经实现目标Model、v0.3 JSON、Compiler、ProjectSession/unified history、真实调用方和旧路线删除；公开editing为准确18项，legacy只显式迁移。其后`IMPL-PROGRAM-SEMANTIC-EVALUATION-001G`已经实现并公开47项`movix.program` API与`PSE-001`–`PSE-036`向量，并由`REVIEW-IMPL-PROGRAM-SEMANTIC-EVALUATION-001G = Accepted`完成最终战略审核。该结果不授权或宣称Consumer Preflight/Adapters、Monitoring cutover、ExportPlan vNext或完整专业NLE能力已经完成，也不得恢复旧E/E2b2d2c3f1、旧v0.12.3接线或任何compatibility/fallback路线。
 
-NPE-CUT所需详细Contract、API Map/`PROJECT_CONTEXT`校准、全量测试、最终代码态人工证据和最终战略审核均已完成；`REVIEW-NPE-CUT-FINAL-001 = Accepted`，当前changeset可以进入用户授权提交状态。README继续按项目策略延期，不阻塞本次NPE-CUT完成或提交建议；Program Semantic Evaluation、Consumer Preflight/Adapters及完整专业NLE能力仍是后继工作，不得由本次状态关闭扩写为已完成。
+NPE-CUT所需详细Contract、API Map/`PROJECT_CONTEXT`校准、全量测试、最终代码态人工证据和最终战略审核均已完成；`REVIEW-NPE-CUT-FINAL-001 = Accepted`。README继续按项目策略延期。001G最终战略审核也已由`REVIEW-IMPL-PROGRAM-SEMANTIC-EVALUATION-001G = Accepted`关闭；当前下一战略门是Preview/Export Consumer Preflight / Adapters设计。consumer preflight实现、旧resolver原子cutover、Preview/Export产品接线、Application Entry / Welcome、真实产品人工验收及完整专业NLE能力仍是后继工作。

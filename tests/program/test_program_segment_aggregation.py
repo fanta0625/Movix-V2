@@ -691,20 +691,11 @@ def test_aggregation_is_frozen_read_only_private_and_has_no_instant_success(
     with pytest.raises(FrozenInstanceError):
         semantics.segments[0].audio = None  # type: ignore[misc]
 
-    assert program.__all__ == ()
-    assert evaluation.__all__ == ()
-    for name in (
-        "ProgramVideoSpan",
-        "ProgramSegment",
-        "ProgramFullSemantics",
-        "ProgramRangeSemantics",
-        "ProgramInstantSemantics",
-        "ProgramEvaluationSuccess",
+    assert evaluation.__all__ == (
         "evaluate_full_program",
         "evaluate_program_at",
         "evaluate_program_range",
-    ):
-        assert name not in vars(evaluation)
+    )
     for name in (
         "_build_program_segment",
         "_build_program_segments",

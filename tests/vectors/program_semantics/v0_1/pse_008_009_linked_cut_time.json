@@ -1,0 +1,838 @@
+{
+  "vector_schema": "movix.program_semantic_evaluation.vector.v0.1",
+  "name": "linked_offsets_and_hard_cut_time",
+  "project": {
+    "schema": "movix.project.v0.3",
+    "id": "project-1",
+    "name": "Program evaluation",
+    "metadata": {},
+    "assets": [
+      {
+        "id": "left",
+        "name": "left",
+        "uri": "media/left exact.mov",
+        "metadata": {},
+        "streams": [
+          {
+            "kind": "video",
+            "id": "left-video",
+            "duration": {
+              "value": 30,
+              "timescale": 1
+            },
+            "presentation_offset": {
+              "value": 1,
+              "timescale": 2
+            },
+            "frame_rate_mode": "constant",
+            "frame_rate": {
+              "numerator": 25,
+              "denominator": 1
+            },
+            "display_transform": {
+              "rotation_degrees_cw": 0,
+              "mirrored_horizontally": false
+            },
+            "binding": {
+              "type": "container_stream",
+              "container_stream_index": 0,
+              "kind": "video",
+              "format_stream_id": 10
+            },
+            "metadata": {}
+          },
+          {
+            "kind": "audio",
+            "id": "left-audio",
+            "duration": {
+              "value": 30,
+              "timescale": 1
+            },
+            "presentation_offset": {
+              "value": 1,
+              "timescale": 4
+            },
+            "sample_rate": 48000,
+            "binding": {
+              "type": "container_stream",
+              "container_stream_index": 1,
+              "kind": "audio",
+              "format_stream_id": 11
+            },
+            "metadata": {}
+          }
+        ]
+      },
+      {
+        "id": "right",
+        "name": "right",
+        "uri": "media/right exact.mov",
+        "metadata": {},
+        "streams": [
+          {
+            "kind": "video",
+            "id": "right-video",
+            "duration": {
+              "value": 30,
+              "timescale": 1
+            },
+            "presentation_offset": {
+              "value": 1,
+              "timescale": 3
+            },
+            "frame_rate_mode": "constant",
+            "frame_rate": {
+              "numerator": 25,
+              "denominator": 1
+            },
+            "display_transform": {
+              "rotation_degrees_cw": 0,
+              "mirrored_horizontally": false
+            },
+            "binding": {
+              "type": "container_stream",
+              "container_stream_index": 2,
+              "kind": "video",
+              "format_stream_id": 20
+            },
+            "metadata": {}
+          },
+          {
+            "kind": "audio",
+            "id": "right-audio",
+            "duration": {
+              "value": 30,
+              "timescale": 1
+            },
+            "presentation_offset": {
+              "value": 1,
+              "timescale": 6
+            },
+            "sample_rate": 48000,
+            "binding": {
+              "type": "container_stream",
+              "container_stream_index": 3,
+              "kind": "audio",
+              "format_stream_id": 21
+            },
+            "metadata": {}
+          }
+        ]
+      }
+    ],
+    "sequence": {
+      "id": "sequence-1",
+      "name": "Program",
+      "timeline_id": "timeline-1",
+      "program_settings": {
+        "edit_rate": {
+          "numerator": 25,
+          "denominator": 1
+        },
+        "canvas": {
+          "width_pixels": 1920,
+          "height_pixels": 1080,
+          "pixel_aspect_ratio": {
+            "numerator": 1,
+            "denominator": 1
+          }
+        }
+      }
+    },
+    "timeline": {
+      "id": "timeline-1",
+      "name": "Main",
+      "metadata": {},
+      "tracks": [
+        {
+          "id": "v1",
+          "name": "v1",
+          "kind": "video",
+          "metadata": {},
+          "items": [
+            {
+              "type": "media",
+              "id": "left-video-clip",
+              "name": "",
+              "asset_id": "left",
+              "stream_id": "left-video",
+              "source_range": {
+                "start": {
+                  "value": 1,
+                  "timescale": 1
+                },
+                "duration": {
+                  "value": 1,
+                  "timescale": 1
+                }
+              },
+              "timeline_range": {
+                "start": {
+                  "value": 0,
+                  "timescale": 1
+                },
+                "duration": {
+                  "value": 1,
+                  "timescale": 1
+                }
+              },
+              "conform": "none",
+              "metadata": {}
+            },
+            {
+              "type": "media",
+              "id": "right-video-clip",
+              "name": "",
+              "asset_id": "right",
+              "stream_id": "right-video",
+              "source_range": {
+                "start": {
+                  "value": 2,
+                  "timescale": 1
+                },
+                "duration": {
+                  "value": 1,
+                  "timescale": 1
+                }
+              },
+              "timeline_range": {
+                "start": {
+                  "value": 1,
+                  "timescale": 1
+                },
+                "duration": {
+                  "value": 1,
+                  "timescale": 1
+                }
+              },
+              "conform": "none",
+              "metadata": {}
+            }
+          ]
+        },
+        {
+          "id": "a1",
+          "name": "a1",
+          "kind": "audio",
+          "metadata": {},
+          "items": [
+            {
+              "type": "media",
+              "id": "left-audio-clip",
+              "name": "",
+              "asset_id": "left",
+              "stream_id": "left-audio",
+              "source_range": {
+                "start": {
+                  "value": 5,
+                  "timescale": 4
+                },
+                "duration": {
+                  "value": 1,
+                  "timescale": 1
+                }
+              },
+              "timeline_range": {
+                "start": {
+                  "value": 0,
+                  "timescale": 1
+                },
+                "duration": {
+                  "value": 1,
+                  "timescale": 1
+                }
+              },
+              "conform": "none",
+              "metadata": {}
+            },
+            {
+              "type": "media",
+              "id": "right-audio-clip",
+              "name": "",
+              "asset_id": "right",
+              "stream_id": "right-audio",
+              "source_range": {
+                "start": {
+                  "value": 13,
+                  "timescale": 6
+                },
+                "duration": {
+                  "value": 1,
+                  "timescale": 1
+                }
+              },
+              "timeline_range": {
+                "start": {
+                  "value": 1,
+                  "timescale": 1
+                },
+                "duration": {
+                  "value": 1,
+                  "timescale": 1
+                }
+              },
+              "conform": "none",
+              "metadata": {}
+            }
+          ]
+        }
+      ],
+      "av_clip_links": [
+        {
+          "id": "left-link",
+          "video_clip_id": "left-video-clip",
+          "audio_clip_id": "left-audio-clip"
+        },
+        {
+          "id": "right-link",
+          "video_clip_id": "right-video-clip",
+          "audio_clip_id": "right-audio-clip"
+        }
+      ]
+    }
+  },
+  "correlation": {
+    "session_id": "session-vector",
+    "project_revision": 7,
+    "project_id": "project-1",
+    "sequence_id": "sequence-1",
+    "graph_id": "timeline-1",
+    "snapshot_mode": "computed_exact"
+  },
+  "cases": [
+    {
+      "name": "left_exact_mapping",
+      "pse_ids": [
+        "PSE-008"
+      ],
+      "operation": "time",
+      "query": {
+        "at": {
+          "value": 1,
+          "timescale": 2
+        }
+      },
+      "assert_read_only": true,
+      "expected": {
+        "correlation": "echo_input_exact",
+        "query": {
+          "at": {
+            "value": 1,
+            "timescale": 2
+          },
+          "mode": "time"
+        },
+        "semantics": {
+          "header": {
+            "semantics_version": "movix.program_semantic_evaluation.v0.1",
+            "program_start": {
+              "value": 0,
+              "timescale": 1
+            },
+            "content_end": {
+              "value": 2,
+              "timescale": 1
+            },
+            "eos": {
+              "value": 2,
+              "timescale": 1
+            },
+            "edit_rate": {
+              "numerator": 25,
+              "denominator": 1
+            },
+            "canvas_intent": {
+              "canvas": {
+                "width_pixels": 1920,
+                "height_pixels": 1080,
+                "pixel_aspect_ratio": {
+                  "numerator": 1,
+                  "denominator": 1
+                }
+              },
+              "fit_mode": "fit",
+              "alignment": "center",
+              "background": "black",
+              "crop": false,
+              "stretch": false
+            }
+          },
+          "at": {
+            "value": 1,
+            "timescale": 2
+          },
+          "state": "content",
+          "content_kind": "video_audio",
+          "video": {
+            "track_id": "v1",
+            "clip_id": "left-video-clip",
+            "source": {
+              "asset_id": "left",
+              "stream_id": "left-video",
+              "kind": "video"
+            },
+            "frame_time": {
+              "value": 12,
+              "timescale": 25
+            },
+            "source_time": {
+              "value": 37,
+              "timescale": 25
+            },
+            "sample_time": {
+              "value": 37,
+              "timescale": 25
+            },
+            "source_frame": 37,
+            "conform": "none"
+          },
+          "audio": {
+            "link_id": "left-link",
+            "track_id": "a1",
+            "clip_id": "left-audio-clip",
+            "source": {
+              "asset_id": "left",
+              "stream_id": "left-audio",
+              "kind": "audio"
+            },
+            "linked_video_source": {
+              "asset_id": "left",
+              "stream_id": "left-video",
+              "kind": "video"
+            },
+            "program_time": {
+              "value": 1,
+              "timescale": 2
+            },
+            "source_time": {
+              "value": 7,
+              "timescale": 4
+            },
+            "kind": "linked_original"
+          }
+        },
+        "source_dependencies": [
+          {
+            "source": {
+              "asset_id": "left",
+              "stream_id": "left-audio",
+              "kind": "audio"
+            },
+            "uri": "media/left exact.mov",
+            "binding": {
+              "container_stream_index": 1,
+              "kind": "audio",
+              "format_stream_id": 11
+            },
+            "presentation_offset": {
+              "value": 1,
+              "timescale": 4
+            },
+            "declared_duration": {
+              "value": 30,
+              "timescale": 1
+            },
+            "frame_rate_mode": null,
+            "frame_rate": null,
+            "declared_sample_rate": 48000,
+            "display_transform": null,
+            "media_revision_constraint": "match_accepted_baseline",
+            "required_facts": [
+              "media_bytes",
+              "exact_stream_binding",
+              "stable_media_revision",
+              "audio_presentation_timing"
+            ]
+          },
+          {
+            "source": {
+              "asset_id": "left",
+              "stream_id": "left-video",
+              "kind": "video"
+            },
+            "uri": "media/left exact.mov",
+            "binding": {
+              "container_stream_index": 0,
+              "kind": "video",
+              "format_stream_id": 10
+            },
+            "presentation_offset": {
+              "value": 1,
+              "timescale": 2
+            },
+            "declared_duration": {
+              "value": 30,
+              "timescale": 1
+            },
+            "frame_rate_mode": "constant",
+            "frame_rate": {
+              "numerator": 25,
+              "denominator": 1
+            },
+            "declared_sample_rate": null,
+            "display_transform": {
+              "rotation_degrees_cw": 0,
+              "mirrored_horizontally": false
+            },
+            "media_revision_constraint": "match_accepted_baseline",
+            "required_facts": [
+              "media_bytes",
+              "exact_stream_binding",
+              "stable_media_revision",
+              "video_presentation_timing",
+              "video_coded_raster",
+              "video_pixel_aspect_ratio"
+            ]
+          }
+        ],
+        "capability_requirements": [
+          {
+            "kind": "video_decode_exact_stream",
+            "source": {
+              "asset_id": "left",
+              "stream_id": "left-video",
+              "kind": "video"
+            },
+            "link_id": null,
+            "conform": null,
+            "display_transform": null
+          },
+          {
+            "kind": "video_sample_conform",
+            "source": {
+              "asset_id": "left",
+              "stream_id": "left-video",
+              "kind": "video"
+            },
+            "link_id": null,
+            "conform": "none",
+            "display_transform": null
+          },
+          {
+            "kind": "video_display_transform",
+            "source": {
+              "asset_id": "left",
+              "stream_id": "left-video",
+              "kind": "video"
+            },
+            "link_id": null,
+            "conform": null,
+            "display_transform": {
+              "rotation_degrees_cw": 0,
+              "mirrored_horizontally": false
+            }
+          },
+          {
+            "kind": "video_canvas_fit",
+            "source": {
+              "asset_id": "left",
+              "stream_id": "left-video",
+              "kind": "video"
+            },
+            "link_id": null,
+            "conform": null,
+            "display_transform": null
+          },
+          {
+            "kind": "black_canvas_background",
+            "source": null,
+            "link_id": null,
+            "conform": null,
+            "display_transform": null
+          },
+          {
+            "kind": "audio_decode_exact_stream",
+            "source": {
+              "asset_id": "left",
+              "stream_id": "left-audio",
+              "kind": "audio"
+            },
+            "link_id": null,
+            "conform": null,
+            "display_transform": null
+          },
+          {
+            "kind": "linked_audio_time_mapping",
+            "source": {
+              "asset_id": "left",
+              "stream_id": "left-audio",
+              "kind": "audio"
+            },
+            "link_id": "left-link",
+            "conform": null,
+            "display_transform": null
+          }
+        ],
+        "issues": [],
+        "status": "success"
+      }
+    },
+    {
+      "name": "cut_selects_right",
+      "pse_ids": [
+        "PSE-009"
+      ],
+      "operation": "time",
+      "query": {
+        "at": {
+          "value": 1,
+          "timescale": 1
+        }
+      },
+      "assert_read_only": true,
+      "expected": {
+        "correlation": "echo_input_exact",
+        "query": {
+          "at": {
+            "value": 1,
+            "timescale": 1
+          },
+          "mode": "time"
+        },
+        "semantics": {
+          "header": {
+            "semantics_version": "movix.program_semantic_evaluation.v0.1",
+            "program_start": {
+              "value": 0,
+              "timescale": 1
+            },
+            "content_end": {
+              "value": 2,
+              "timescale": 1
+            },
+            "eos": {
+              "value": 2,
+              "timescale": 1
+            },
+            "edit_rate": {
+              "numerator": 25,
+              "denominator": 1
+            },
+            "canvas_intent": {
+              "canvas": {
+                "width_pixels": 1920,
+                "height_pixels": 1080,
+                "pixel_aspect_ratio": {
+                  "numerator": 1,
+                  "denominator": 1
+                }
+              },
+              "fit_mode": "fit",
+              "alignment": "center",
+              "background": "black",
+              "crop": false,
+              "stretch": false
+            }
+          },
+          "at": {
+            "value": 1,
+            "timescale": 1
+          },
+          "state": "content",
+          "content_kind": "video_audio",
+          "video": {
+            "track_id": "v1",
+            "clip_id": "right-video-clip",
+            "source": {
+              "asset_id": "right",
+              "stream_id": "right-video",
+              "kind": "video"
+            },
+            "frame_time": {
+              "value": 1,
+              "timescale": 1
+            },
+            "source_time": {
+              "value": 2,
+              "timescale": 1
+            },
+            "sample_time": {
+              "value": 2,
+              "timescale": 1
+            },
+            "source_frame": 50,
+            "conform": "none"
+          },
+          "audio": {
+            "link_id": "right-link",
+            "track_id": "a1",
+            "clip_id": "right-audio-clip",
+            "source": {
+              "asset_id": "right",
+              "stream_id": "right-audio",
+              "kind": "audio"
+            },
+            "linked_video_source": {
+              "asset_id": "right",
+              "stream_id": "right-video",
+              "kind": "video"
+            },
+            "program_time": {
+              "value": 1,
+              "timescale": 1
+            },
+            "source_time": {
+              "value": 13,
+              "timescale": 6
+            },
+            "kind": "linked_original"
+          }
+        },
+        "source_dependencies": [
+          {
+            "source": {
+              "asset_id": "right",
+              "stream_id": "right-audio",
+              "kind": "audio"
+            },
+            "uri": "media/right exact.mov",
+            "binding": {
+              "container_stream_index": 3,
+              "kind": "audio",
+              "format_stream_id": 21
+            },
+            "presentation_offset": {
+              "value": 1,
+              "timescale": 6
+            },
+            "declared_duration": {
+              "value": 30,
+              "timescale": 1
+            },
+            "frame_rate_mode": null,
+            "frame_rate": null,
+            "declared_sample_rate": 48000,
+            "display_transform": null,
+            "media_revision_constraint": "match_accepted_baseline",
+            "required_facts": [
+              "media_bytes",
+              "exact_stream_binding",
+              "stable_media_revision",
+              "audio_presentation_timing"
+            ]
+          },
+          {
+            "source": {
+              "asset_id": "right",
+              "stream_id": "right-video",
+              "kind": "video"
+            },
+            "uri": "media/right exact.mov",
+            "binding": {
+              "container_stream_index": 2,
+              "kind": "video",
+              "format_stream_id": 20
+            },
+            "presentation_offset": {
+              "value": 1,
+              "timescale": 3
+            },
+            "declared_duration": {
+              "value": 30,
+              "timescale": 1
+            },
+            "frame_rate_mode": "constant",
+            "frame_rate": {
+              "numerator": 25,
+              "denominator": 1
+            },
+            "declared_sample_rate": null,
+            "display_transform": {
+              "rotation_degrees_cw": 0,
+              "mirrored_horizontally": false
+            },
+            "media_revision_constraint": "match_accepted_baseline",
+            "required_facts": [
+              "media_bytes",
+              "exact_stream_binding",
+              "stable_media_revision",
+              "video_presentation_timing",
+              "video_coded_raster",
+              "video_pixel_aspect_ratio"
+            ]
+          }
+        ],
+        "capability_requirements": [
+          {
+            "kind": "video_decode_exact_stream",
+            "source": {
+              "asset_id": "right",
+              "stream_id": "right-video",
+              "kind": "video"
+            },
+            "link_id": null,
+            "conform": null,
+            "display_transform": null
+          },
+          {
+            "kind": "video_sample_conform",
+            "source": {
+              "asset_id": "right",
+              "stream_id": "right-video",
+              "kind": "video"
+            },
+            "link_id": null,
+            "conform": "none",
+            "display_transform": null
+          },
+          {
+            "kind": "video_display_transform",
+            "source": {
+              "asset_id": "right",
+              "stream_id": "right-video",
+              "kind": "video"
+            },
+            "link_id": null,
+            "conform": null,
+            "display_transform": {
+              "rotation_degrees_cw": 0,
+              "mirrored_horizontally": false
+            }
+          },
+          {
+            "kind": "video_canvas_fit",
+            "source": {
+              "asset_id": "right",
+              "stream_id": "right-video",
+              "kind": "video"
+            },
+            "link_id": null,
+            "conform": null,
+            "display_transform": null
+          },
+          {
+            "kind": "black_canvas_background",
+            "source": null,
+            "link_id": null,
+            "conform": null,
+            "display_transform": null
+          },
+          {
+            "kind": "audio_decode_exact_stream",
+            "source": {
+              "asset_id": "right",
+              "stream_id": "right-audio",
+              "kind": "audio"
+            },
+            "link_id": null,
+            "conform": null,
+            "display_transform": null
+          },
+          {
+            "kind": "linked_audio_time_mapping",
+            "source": {
+              "asset_id": "right",
+              "stream_id": "right-audio",
+              "kind": "audio"
+            },
+            "link_id": "right-link",
+            "conform": null,
+            "display_transform": null
+          }
+        ],
+        "issues": [],
+        "status": "success"
+      }
+    }
+  ]
+}

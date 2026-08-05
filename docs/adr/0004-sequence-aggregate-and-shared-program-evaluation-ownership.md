@@ -3,7 +3,7 @@
 - 状态：**Accepted；2026-07-27经战略总对话审核接受，2026-07-28由`DEC-PROJECT-EDIT-001`修订编辑迁移路线**
 - 接受范围：方案B及本ADR所列owner、依赖与直接替换边界
 - 日期：2026-07-27
-- 实施授权：无
+- 实施授权：ADR自身不提供blanket授权；Model/History、JSON/NPE-CUT已按各自独立授权完成，`IMPL-PROGRAM-SEMANTIC-EVALUATION-001G`由用户于2026-08-04独立授权，并于2026-08-05由`REVIEW-IMPL-PROGRAM-SEMANTIC-EVALUATION-001G = Accepted`完成最终战略审核；Consumer Preflight/Adapters与产品接线仍未授权
 - 适用范围：Movix v2 第一代 Sequence、ProgramSettings、统一 Program Semantic Evaluation 及 Preview/Export consumer preflight边界
 - 相关文档：`docs/architecture/MOVIX_V2_SEQUENCE_PROGRAM_ARCHITECTURE.md`、`docs/architecture/MOVIX_V2_WORKSPACE_COMPOSITION_ARCHITECTURE.md`、`docs/product/TIMELINE_EDITING_REQUIREMENTS_V0_1.md`、`docs/product/PREVIEW_MONITORING_REQUIREMENTS_V0_1.md`、`docs/product/EXPORT_DELIVERY_REQUIREMENTS_V0_1.md`
 
@@ -134,4 +134,6 @@
 
 本ADR与Sequence / Program Architecture已于2026-07-27经战略总对话审核接受；2026-07-28的`DEC-PROJECT-EDIT-001`只修订编辑迁移策略，白话含义是“直接建设并切换到原生Project编辑入口，不再维护旧Timeline兼容路线”。ADR本身不自动授权代码、迁移或产品接线，也不得据此恢复旧接线路径。
 
-M1–M3/H1–H3已通过各自独立实施审核；`AUTH-H4-001`已撤回且未产生提交。`AUTH-NPE-D1-001`仅授权原生Project编辑API与真实调用链直接迁移设计，必须先明确目标API、Project JSON前置、DocumentSession/Router/composition cutover和旧实现删除条件；设计接受前不授权相应实现。Project JSON Migration、Program Semantic Evaluation、Consumer Preflight/Adapters及产品接线继续等待各自独立战略门。
+M1–M3/H1–H3及累计NPE-CUT已经通过各自独立实施与最终战略审核；`AUTH-H4-001`已撤回且未产生提交，旧兼容路线不得恢复。`IMPL-PROGRAM-SEMANTIC-EVALUATION-001G`已经按独立用户授权实现纯`movix.program`、47项package-root API和`PSE-001`–`PSE-036`语言向量；它没有修改本ADR的owner、依赖或替换边界，并已由`REVIEW-IMPL-PROGRAM-SEMANTIC-EVALUATION-001G = Accepted`完成最终战略审核。
+
+当前下一战略门是Preview/Export Consumer Preflight / Adapters设计；设计接受与后继独立实现授权完成后，才可开始consumer preflight实现，随后才是旧resolver原子cutover与Preview/Export真实产品接线。Program实现完成不授权consumer读取媒体/backend事实后改写语义，也不表示任何PM/EDL场景已经完成人工验收；Application Entry / Welcome与真实产品人工验收也仍未完成。

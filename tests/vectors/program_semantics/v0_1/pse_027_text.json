@@ -1,0 +1,195 @@
+{
+  "vector_schema": "movix.program_semantic_evaluation.vector.v0.1",
+  "name": "text_clip_unsupported",
+  "project": {
+    "schema": "movix.project.v0.3",
+    "id": "project-1",
+    "name": "Program evaluation",
+    "metadata": {},
+    "assets": [],
+    "sequence": {
+      "id": "sequence-1",
+      "name": "Program",
+      "timeline_id": "timeline-1",
+      "program_settings": {
+        "edit_rate": {
+          "numerator": 25,
+          "denominator": 1
+        },
+        "canvas": {
+          "width_pixels": 1920,
+          "height_pixels": 1080,
+          "pixel_aspect_ratio": {
+            "numerator": 1,
+            "denominator": 1
+          }
+        }
+      }
+    },
+    "timeline": {
+      "id": "timeline-1",
+      "name": "Main",
+      "metadata": {},
+      "tracks": [
+        {
+          "id": "subtitle",
+          "name": "subtitle",
+          "kind": "subtitle",
+          "metadata": {},
+          "items": [
+            {
+              "type": "text",
+              "id": "text-clip",
+              "name": "",
+              "text": "Caption",
+              "timeline_range": {
+                "start": {
+                  "value": 0,
+                  "timescale": 1
+                },
+                "duration": {
+                  "value": 1,
+                  "timescale": 1
+                }
+              },
+              "metadata": {}
+            }
+          ]
+        }
+      ],
+      "av_clip_links": []
+    }
+  },
+  "correlation": {
+    "session_id": "session-vector",
+    "project_revision": 7,
+    "project_id": "project-1",
+    "sequence_id": "sequence-1",
+    "graph_id": "timeline-1",
+    "snapshot_mode": "computed_exact"
+  },
+  "cases": [
+    {
+      "name": "text_full",
+      "pse_ids": [
+        "PSE-027"
+      ],
+      "operation": "full",
+      "query": {},
+      "assert_read_only": true,
+      "expected": {
+        "correlation": "echo_input_exact",
+        "query": {
+          "mode": "full"
+        },
+        "issues": [
+          {
+            "code": "text_clip",
+            "path": "timelines.timeline-1.tracks.subtitle.items.text-clip",
+            "entity_id": "text-clip",
+            "at": null,
+            "time_range": null,
+            "expected_id": null,
+            "actual_id": null,
+            "detected_content_kind": null,
+            "related_entity_ids": []
+          }
+        ],
+        "semantics": null,
+        "source_dependencies": [],
+        "capability_requirements": [],
+        "status": "unsupported"
+      }
+    },
+    {
+      "name": "text_time",
+      "pse_ids": [
+        "PSE-027"
+      ],
+      "operation": "time",
+      "query": {
+        "at": {
+          "value": 0,
+          "timescale": 1
+        }
+      },
+      "assert_read_only": true,
+      "expected": {
+        "correlation": "echo_input_exact",
+        "query": {
+          "at": {
+            "value": 0,
+            "timescale": 1
+          },
+          "mode": "time"
+        },
+        "issues": [
+          {
+            "code": "text_clip",
+            "path": "timelines.timeline-1.tracks.subtitle.items.text-clip",
+            "entity_id": "text-clip",
+            "at": null,
+            "time_range": null,
+            "expected_id": null,
+            "actual_id": null,
+            "detected_content_kind": null,
+            "related_entity_ids": []
+          }
+        ],
+        "semantics": null,
+        "source_dependencies": [],
+        "capability_requirements": [],
+        "status": "unsupported"
+      }
+    },
+    {
+      "name": "text_range",
+      "pse_ids": [
+        "PSE-027"
+      ],
+      "operation": "range",
+      "query": {
+        "start": {
+          "value": 0,
+          "timescale": 1
+        },
+        "duration": {
+          "value": 1,
+          "timescale": 1
+        }
+      },
+      "assert_read_only": true,
+      "expected": {
+        "correlation": "echo_input_exact",
+        "query": {
+          "start": {
+            "value": 0,
+            "timescale": 1
+          },
+          "duration": {
+            "value": 1,
+            "timescale": 1
+          },
+          "mode": "range"
+        },
+        "issues": [
+          {
+            "code": "text_clip",
+            "path": "timelines.timeline-1.tracks.subtitle.items.text-clip",
+            "entity_id": "text-clip",
+            "at": null,
+            "time_range": null,
+            "expected_id": null,
+            "actual_id": null,
+            "detected_content_kind": null,
+            "related_entity_ids": []
+          }
+        ],
+        "semantics": null,
+        "source_dependencies": [],
+        "capability_requirements": [],
+        "status": "unsupported"
+      }
+    }
+  ]
+}

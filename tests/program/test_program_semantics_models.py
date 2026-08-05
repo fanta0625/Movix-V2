@@ -279,8 +279,7 @@ def test_semantic_dataclass_fields_and_aliases_match_contract() -> None:
     )
 
 
-def test_program_package_root_remains_empty_and_private() -> None:
-    assert program.__all__ == ()
+def test_program_package_root_publishes_semantic_models() -> None:
     for name in (
         "ProgramVideoSpan",
         "ProgramSegment",
@@ -289,7 +288,8 @@ def test_program_package_root_remains_empty_and_private() -> None:
         "ProgramEvaluationSuccess",
         "ProgramEvaluationResult",
     ):
-        assert not hasattr(program, name)
+        assert name in program.__all__
+        assert getattr(program, name) is globals()[name]
 
 
 @pytest.mark.parametrize(

@@ -41,12 +41,16 @@ from .models import (
     ProgramAudioSilence,
     ProgramAudioSpan,
     ProgramBackground,
+    ProgramCapabilityKind,
+    ProgramCapabilityRequirement,
     ProgramCanvasIntent,
     ProgramContentKind,
     ProgramEvaluationInvalid,
     ProgramEvaluationIssue,
     ProgramEvaluationMode,
     ProgramEvaluationQuery,
+    ProgramEvaluationResult,
+    ProgramEvaluationSuccess,
     ProgramEvaluationUnknown,
     ProgramEvaluationUnsupported,
     ProgramFitMode,
@@ -54,22 +58,33 @@ from .models import (
     ProgramHeader,
     ProgramInputCorrelation,
     ProgramInstantAudio,
+    ProgramInstantSemantics,
     ProgramInstantSilence,
+    ProgramInstantVideo,
     ProgramInvalidCode,
+    ProgramMediaRevisionConstraint,
     ProgramRangeRequest,
     ProgramRangeSemantics as _ProgramRangeSemantics,
     ProgramSegment as _ProgramSegment,
     ProgramSilenceReason,
+    ProgramSourceDependency,
     ProgramSourceKey,
     ProgramTimeQuery,
+    ProgramTimeState,
     ProgramUnknownCode,
     ProgramUnsupportedCode,
     ProgramVideoSpan as _ProgramVideoSpan,
+    _AUDIO_REQUIRED_FACTS,
+    _VIDEO_REQUIRED_FACTS,
     _frame_time_at,
 )
 
 
-__all__: tuple[str, ...] = ()
+__all__ = (
+    "evaluate_full_program",
+    "evaluate_program_at",
+    "evaluate_program_range",
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -178,6 +193,29 @@ _CORE_RELATED_ENTITY_DETAIL_KEYS: Final = (
     "video_asset_id",
     "video_clip_id",
     "video_stream_id",
+)
+
+
+# Program Semantic Evaluation v0.1 treats Core enums as closed inputs.  Keep
+# these member lists explicit: iterating an Enum class here would silently
+# teach an older evaluator about a member added by a future Core release.
+_V0_1_STREAM_KINDS: Final = (
+    StreamKind.VIDEO,
+    StreamKind.AUDIO,
+)
+_V0_1_VIDEO_FRAME_RATE_MODES: Final = (
+    VideoFrameRateMode.CONSTANT,
+    VideoFrameRateMode.VARIABLE,
+    VideoFrameRateMode.UNKNOWN,
+)
+_V0_1_TRACK_KINDS: Final = (
+    TrackKind.VIDEO,
+    TrackKind.AUDIO,
+    TrackKind.SUBTITLE,
+)
+_V0_1_CONFORM_POLICIES: Final = (
+    ConformPolicy.NONE,
+    ConformPolicy.NEAREST_FRAME,
 )
 
 
@@ -820,6 +858,378 @@ def _build_range_program_semantics(
     )
 
 
+def _build_instant_program_semantics(
+    admission: _ProgramEvaluationAdmission,
+) -> ProgramInstantSemantics:
+    scope = _build_program_evaluation_scope(admission)
+    if scope.mode is not ProgramEvaluationMode.TIME or scope.at is None:
+        raise RuntimeError("instant semantics require an admitted TIME query")
+
+    at = scope.at
+    header = _build_program_header(admission)
+    if admission.content_end == Time.zero():
+        state = (
+            ProgramTimeState.EMPTY
+            if at == Time.zero()
+            else ProgramTimeState.AFTER_EOS
+        )
+        return ProgramInstantSemantics(
+            header=header,
+            at=at,
+            state=state,
+            content_kind=None,
+            video=None,
+            audio=None,
+        )
+    if at == admission.content_end:
+        return ProgramInstantSemantics(
+            header=header,
+            at=at,
+            state=ProgramTimeState.EOS,
+            content_kind=None,
+            video=None,
+            audio=None,
+        )
+    if at > admission.content_end:
+        return ProgramInstantSemantics(
+            header=header,
+            at=at,
+            state=ProgramTimeState.AFTER_EOS,
+            content_kind=None,
+            video=None,
+            audio=None,
+        )
+
+    video_selection = _select_top_visible_video(admission, at=at)
+    audio = _select_instant_audio(
+        admission,
+        at=at,
+        video=video_selection,
+    )
+    if video_selection is None:
+        if not isinstance(audio, ProgramInstantSilence):
+            raise RuntimeError("an in-Program video gap must produce silence")
+        return ProgramInstantSemantics(
+            header=header,
+            at=at,
+            state=ProgramTimeState.GAP,
+            content_kind=ProgramContentKind.GAP,
+            video=None,
+            audio=audio,
+        )
+
+    video = ProgramInstantVideo(
+        track_id=video_selection.track.id,
+        clip_id=video_selection.clip.id,
+        source=_program_source_key(
+            video_selection.asset,
+            video_selection.stream,
+        ),
+        frame_time=video_selection.frame_time,
+        source_time=video_selection.source_time,
+        sample_time=video_selection.sample_time,
+        source_frame=video_selection.source_frame,
+        conform=video_selection.conform,
+    )
+    if isinstance(audio, ProgramInstantAudio):
+        content_kind = ProgramContentKind.VIDEO_AUDIO
+    elif isinstance(audio, ProgramInstantSilence):
+        content_kind = ProgramContentKind.VIDEO_ONLY
+    else:
+        raise RuntimeError("in-Program video content must produce audio or silence")
+    return ProgramInstantSemantics(
+        header=header,
+        at=at,
+        state=ProgramTimeState.CONTENT,
+        content_kind=content_kind,
+        video=video,
+        audio=audio,
+    )
+
+
+def _selected_video_requirements(
+    semantics: _ProgramFullSemantics
+    | ProgramInstantSemantics
+    | _ProgramRangeSemantics,
+) -> tuple[tuple[ProgramSourceKey, ConformPolicy], ...]:
+    if isinstance(semantics, ProgramInstantSemantics):
+        if semantics.video is None:
+            return ()
+        return ((semantics.video.source, semantics.video.conform),)
+    return tuple(
+        (segment.video.source, segment.video.conform)
+        for segment in semantics.segments
+        if segment.video is not None
+    )
+
+
+def _selected_linked_audio_requirements(
+    semantics: _ProgramFullSemantics
+    | ProgramInstantSemantics
+    | _ProgramRangeSemantics,
+) -> tuple[tuple[ProgramSourceKey, str], ...]:
+    if isinstance(semantics, ProgramInstantSemantics):
+        if not isinstance(semantics.audio, ProgramInstantAudio):
+            return ()
+        return ((semantics.audio.source, semantics.audio.link_id),)
+    return tuple(
+        (segment.audio.source, segment.audio.link_id)
+        for segment in semantics.segments
+        if isinstance(segment.audio, ProgramAudioSpan)
+    )
+
+
+def _semantics_contains_canonical_silence(
+    semantics: _ProgramFullSemantics
+    | ProgramInstantSemantics
+    | _ProgramRangeSemantics,
+) -> bool:
+    if isinstance(semantics, ProgramInstantSemantics):
+        return isinstance(semantics.audio, ProgramInstantSilence)
+    return any(
+        isinstance(segment.audio, ProgramAudioSilence)
+        for segment in semantics.segments
+    )
+
+
+def _segments_have_hard_cut(
+    segments: tuple[_ProgramSegment, ...],
+) -> bool:
+    for left, right in zip(segments, segments[1:]):
+        left_video = (
+            None
+            if left.video is None
+            else (left.video.clip_id, left.video.source)
+        )
+        right_video = (
+            None
+            if right.video is None
+            else (right.video.clip_id, right.video.source)
+        )
+        left_link = (
+            left.audio.link_id
+            if isinstance(left.audio, ProgramAudioSpan)
+            else None
+        )
+        right_link = (
+            right.audio.link_id
+            if isinstance(right.audio, ProgramAudioSpan)
+            else None
+        )
+        if left_video != right_video or left_link != right_link:
+            return True
+    return False
+
+
+def _resolve_source(
+    project: Project,
+    source: ProgramSourceKey,
+) -> tuple[Asset, VideoStream | AudioStream]:
+    asset = project.get_asset(source.asset_id)
+    stream = asset.get_stream(source.stream_id)
+    expected_type = VideoStream if source.kind is StreamKind.VIDEO else AudioStream
+    if not isinstance(stream, expected_type) or stream.kind is not source.kind:
+        raise RuntimeError("admitted Program source key did not match Core source")
+    return asset, stream
+
+
+def _build_source_dependency(
+    project: Project,
+    source: ProgramSourceKey,
+) -> ProgramSourceDependency:
+    asset, stream = _resolve_source(project, source)
+    if isinstance(stream, VideoStream):
+        return ProgramSourceDependency(
+            source=source,
+            uri=asset.uri,
+            binding=stream.binding,
+            presentation_offset=stream.presentation_offset,
+            declared_duration=stream.duration,
+            frame_rate_mode=stream.frame_rate_mode,
+            frame_rate=stream.frame_rate,
+            declared_sample_rate=None,
+            display_transform=stream.display_transform,
+            media_revision_constraint=(
+                ProgramMediaRevisionConstraint.MATCH_ACCEPTED_BASELINE
+            ),
+            required_facts=_VIDEO_REQUIRED_FACTS,
+        )
+    return ProgramSourceDependency(
+        source=source,
+        uri=asset.uri,
+        binding=stream.binding,
+        presentation_offset=stream.presentation_offset,
+        declared_duration=stream.duration,
+        frame_rate_mode=None,
+        frame_rate=None,
+        declared_sample_rate=stream.sample_rate,
+        display_transform=None,
+        media_revision_constraint=(
+            ProgramMediaRevisionConstraint.MATCH_ACCEPTED_BASELINE
+        ),
+        required_facts=_AUDIO_REQUIRED_FACTS,
+    )
+
+
+def _collect_source_dependencies(
+    project: Project,
+    semantics: _ProgramFullSemantics
+    | ProgramInstantSemantics
+    | _ProgramRangeSemantics,
+) -> tuple[ProgramSourceDependency, ...]:
+    sources = tuple(
+        source for source, _ in _selected_video_requirements(semantics)
+    ) + tuple(
+        source for source, _ in _selected_linked_audio_requirements(semantics)
+    )
+    return tuple(_build_source_dependency(project, source) for source in sources)
+
+
+def _collect_capability_requirements(
+    project: Project,
+    semantics: _ProgramFullSemantics
+    | ProgramInstantSemantics
+    | _ProgramRangeSemantics,
+) -> tuple[ProgramCapabilityRequirement, ...]:
+    requirements: list[ProgramCapabilityRequirement] = [
+        ProgramCapabilityRequirement(
+            kind=ProgramCapabilityKind.BLACK_CANVAS_BACKGROUND,
+        )
+    ]
+    for source, conform in _selected_video_requirements(semantics):
+        _, stream = _resolve_source(project, source)
+        if not isinstance(stream, VideoStream):
+            raise RuntimeError("selected Program video source was not a VideoStream")
+        requirements.extend(
+            (
+                ProgramCapabilityRequirement(
+                    kind=ProgramCapabilityKind.VIDEO_DECODE_EXACT_STREAM,
+                    source=source,
+                ),
+                ProgramCapabilityRequirement(
+                    kind=ProgramCapabilityKind.VIDEO_SAMPLE_CONFORM,
+                    source=source,
+                    conform=conform,
+                ),
+                ProgramCapabilityRequirement(
+                    kind=ProgramCapabilityKind.VIDEO_DISPLAY_TRANSFORM,
+                    source=source,
+                    display_transform=stream.display_transform,
+                ),
+                ProgramCapabilityRequirement(
+                    kind=ProgramCapabilityKind.VIDEO_CANVAS_FIT,
+                    source=source,
+                ),
+            )
+        )
+
+    if isinstance(semantics, (_ProgramFullSemantics, _ProgramRangeSemantics)):
+        if _segments_have_hard_cut(semantics.segments):
+            requirements.append(
+                ProgramCapabilityRequirement(
+                    kind=ProgramCapabilityKind.VIDEO_HARD_CUT,
+                )
+            )
+
+    for source, link_id in _selected_linked_audio_requirements(semantics):
+        requirements.extend(
+            (
+                ProgramCapabilityRequirement(
+                    kind=ProgramCapabilityKind.AUDIO_DECODE_EXACT_STREAM,
+                    source=source,
+                ),
+                ProgramCapabilityRequirement(
+                    kind=ProgramCapabilityKind.LINKED_AUDIO_TIME_MAPPING,
+                    source=source,
+                    link_id=link_id,
+                ),
+            )
+        )
+    if _semantics_contains_canonical_silence(semantics):
+        requirements.append(
+            ProgramCapabilityRequirement(
+                kind=ProgramCapabilityKind.CANONICAL_SILENCE,
+            )
+        )
+    return tuple(requirements)
+
+
+def _evaluate_program(
+    project: object,
+    *,
+    correlation: ProgramInputCorrelation,
+    query: ProgramEvaluationQuery,
+) -> ProgramEvaluationResult:
+    admission = _admit_program_evaluation(
+        project,
+        correlation=correlation,
+        query=query,
+    )
+    if not isinstance(admission, _ProgramEvaluationAdmission):
+        return admission
+
+    if isinstance(query, FullProgramQuery):
+        semantics = _build_full_program_semantics(admission)
+    elif isinstance(query, ProgramTimeQuery):
+        semantics = _build_instant_program_semantics(admission)
+    else:
+        semantics = _build_range_program_semantics(admission)
+
+    return ProgramEvaluationSuccess(
+        correlation=correlation,
+        query=query,
+        semantics=semantics,
+        source_dependencies=_collect_source_dependencies(
+            admission.project,
+            semantics,
+        ),
+        capability_requirements=_collect_capability_requirements(
+            admission.project,
+            semantics,
+        ),
+    )
+
+
+def evaluate_full_program(
+    project: Project,
+    *,
+    correlation: ProgramInputCorrelation,
+) -> ProgramEvaluationResult:
+    return _evaluate_program(
+        project,
+        correlation=correlation,
+        query=FullProgramQuery(),
+    )
+
+
+def evaluate_program_at(
+    project: Project,
+    *,
+    correlation: ProgramInputCorrelation,
+    at: Time,
+) -> ProgramEvaluationResult:
+    return _evaluate_program(
+        project,
+        correlation=correlation,
+        query=ProgramTimeQuery(at=at),
+    )
+
+
+def evaluate_program_range(
+    project: Project,
+    *,
+    correlation: ProgramInputCorrelation,
+    request: ProgramRangeRequest,
+) -> ProgramEvaluationResult:
+    if not isinstance(request, ProgramRangeRequest):
+        raise TypeError("request must be a ProgramRangeRequest")
+    return _evaluate_program(
+        project,
+        correlation=correlation,
+        query=request,
+    )
+
+
 def _core_graph_issue(error: CoreError) -> ProgramEvaluationIssue:
     path = (
         error.path
@@ -1045,6 +1455,7 @@ def _scan_program_unknowns(
                 issues,
                 value=stream.kind,
                 expected_type=StreamKind,
+                known_members=_V0_1_STREAM_KINDS,
                 path=f"{stream_path}.kind",
                 entity_id=stream.id,
                 related_entity_ids=(asset.id,),
@@ -1080,6 +1491,7 @@ def _scan_program_unknowns(
                     issues,
                     value=stream.binding.kind,
                     expected_type=StreamKind,
+                    known_members=_V0_1_STREAM_KINDS,
                     path=f"{binding_path}.kind",
                     entity_id=stream.id,
                     related_entity_ids=(asset.id,),
@@ -1089,6 +1501,7 @@ def _scan_program_unknowns(
                     issues,
                     value=stream.frame_rate_mode,
                     expected_type=VideoFrameRateMode,
+                    known_members=_V0_1_VIDEO_FRAME_RATE_MODES,
                     path=f"{stream_path}.frame_rate_mode",
                     entity_id=stream.id,
                     related_entity_ids=(asset.id,),
@@ -1135,6 +1548,7 @@ def _scan_program_unknowns(
             issues,
             value=track.kind,
             expected_type=TrackKind,
+            known_members=_V0_1_TRACK_KINDS,
             path=f"{track_path}.kind",
             entity_id=track.id,
             related_entity_ids=(timeline.id,),
@@ -1194,6 +1608,7 @@ def _scan_item_value_objects(
             issues,
             value=item.conform,
             expected_type=ConformPolicy,
+            known_members=_V0_1_CONFORM_POLICIES,
             path=f"{path}.conform",
             entity_id=item.id,
             related_entity_ids=(track_id,),
@@ -1260,11 +1675,14 @@ def _append_unknown_enum(
     *,
     value: object,
     expected_type: type[object],
+    known_members: tuple[object, ...],
     path: str,
     entity_id: str,
     related_entity_ids: tuple[str, ...] = (),
 ) -> None:
-    if type(value) is expected_type:
+    if type(value) is expected_type and any(
+        value is member for member in known_members
+    ):
         return
     issues.append(
         ProgramEvaluationIssue(

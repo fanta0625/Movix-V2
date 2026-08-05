@@ -1,0 +1,272 @@
+{
+  "vector_schema": "movix.program_semantic_evaluation.vector.v0.1",
+  "name": "empty_sequence",
+  "project": {
+    "schema": "movix.project.v0.3",
+    "id": "project-1",
+    "name": "Program evaluation",
+    "metadata": {},
+    "assets": [],
+    "sequence": {
+      "id": "sequence-1",
+      "name": "Program",
+      "timeline_id": "timeline-1",
+      "program_settings": {
+        "edit_rate": {
+          "numerator": 25,
+          "denominator": 1
+        },
+        "canvas": {
+          "width_pixels": 1920,
+          "height_pixels": 1080,
+          "pixel_aspect_ratio": {
+            "numerator": 1,
+            "denominator": 1
+          }
+        }
+      }
+    },
+    "timeline": {
+      "id": "timeline-1",
+      "name": "Main",
+      "metadata": {},
+      "tracks": [],
+      "av_clip_links": []
+    }
+  },
+  "correlation": {
+    "session_id": "session-vector",
+    "project_revision": 7,
+    "project_id": "project-1",
+    "sequence_id": "sequence-1",
+    "graph_id": "timeline-1",
+    "snapshot_mode": "computed_exact"
+  },
+  "cases": [
+    {
+      "name": "empty_full",
+      "pse_ids": [
+        "PSE-001"
+      ],
+      "operation": "full",
+      "query": {},
+      "assert_read_only": true,
+      "expected": {
+        "correlation": "echo_input_exact",
+        "query": {
+          "mode": "full"
+        },
+        "semantics": {
+          "header": {
+            "semantics_version": "movix.program_semantic_evaluation.v0.1",
+            "program_start": {
+              "value": 0,
+              "timescale": 1
+            },
+            "content_end": {
+              "value": 0,
+              "timescale": 1
+            },
+            "eos": {
+              "value": 0,
+              "timescale": 1
+            },
+            "edit_rate": {
+              "numerator": 25,
+              "denominator": 1
+            },
+            "canvas_intent": {
+              "canvas": {
+                "width_pixels": 1920,
+                "height_pixels": 1080,
+                "pixel_aspect_ratio": {
+                  "numerator": 1,
+                  "denominator": 1
+                }
+              },
+              "fit_mode": "fit",
+              "alignment": "center",
+              "background": "black",
+              "crop": false,
+              "stretch": false
+            }
+          },
+          "is_empty": true,
+          "segments": []
+        },
+        "source_dependencies": [],
+        "capability_requirements": [
+          {
+            "kind": "black_canvas_background",
+            "source": null,
+            "link_id": null,
+            "conform": null,
+            "display_transform": null
+          }
+        ],
+        "issues": [],
+        "status": "success"
+      }
+    },
+    {
+      "name": "empty_at_zero",
+      "pse_ids": [
+        "PSE-001"
+      ],
+      "operation": "time",
+      "query": {
+        "at": {
+          "value": 0,
+          "timescale": 1
+        }
+      },
+      "assert_read_only": true,
+      "expected": {
+        "correlation": "echo_input_exact",
+        "query": {
+          "at": {
+            "value": 0,
+            "timescale": 1
+          },
+          "mode": "time"
+        },
+        "semantics": {
+          "header": {
+            "semantics_version": "movix.program_semantic_evaluation.v0.1",
+            "program_start": {
+              "value": 0,
+              "timescale": 1
+            },
+            "content_end": {
+              "value": 0,
+              "timescale": 1
+            },
+            "eos": {
+              "value": 0,
+              "timescale": 1
+            },
+            "edit_rate": {
+              "numerator": 25,
+              "denominator": 1
+            },
+            "canvas_intent": {
+              "canvas": {
+                "width_pixels": 1920,
+                "height_pixels": 1080,
+                "pixel_aspect_ratio": {
+                  "numerator": 1,
+                  "denominator": 1
+                }
+              },
+              "fit_mode": "fit",
+              "alignment": "center",
+              "background": "black",
+              "crop": false,
+              "stretch": false
+            }
+          },
+          "at": {
+            "value": 0,
+            "timescale": 1
+          },
+          "state": "empty",
+          "content_kind": null,
+          "video": null,
+          "audio": null
+        },
+        "source_dependencies": [],
+        "capability_requirements": [
+          {
+            "kind": "black_canvas_background",
+            "source": null,
+            "link_id": null,
+            "conform": null,
+            "display_transform": null
+          }
+        ],
+        "issues": [],
+        "status": "success"
+      }
+    },
+    {
+      "name": "empty_after_eos",
+      "pse_ids": [
+        "PSE-001"
+      ],
+      "operation": "time",
+      "query": {
+        "at": {
+          "value": 1,
+          "timescale": 1
+        }
+      },
+      "assert_read_only": true,
+      "expected": {
+        "correlation": "echo_input_exact",
+        "query": {
+          "at": {
+            "value": 1,
+            "timescale": 1
+          },
+          "mode": "time"
+        },
+        "semantics": {
+          "header": {
+            "semantics_version": "movix.program_semantic_evaluation.v0.1",
+            "program_start": {
+              "value": 0,
+              "timescale": 1
+            },
+            "content_end": {
+              "value": 0,
+              "timescale": 1
+            },
+            "eos": {
+              "value": 0,
+              "timescale": 1
+            },
+            "edit_rate": {
+              "numerator": 25,
+              "denominator": 1
+            },
+            "canvas_intent": {
+              "canvas": {
+                "width_pixels": 1920,
+                "height_pixels": 1080,
+                "pixel_aspect_ratio": {
+                  "numerator": 1,
+                  "denominator": 1
+                }
+              },
+              "fit_mode": "fit",
+              "alignment": "center",
+              "background": "black",
+              "crop": false,
+              "stretch": false
+            }
+          },
+          "at": {
+            "value": 1,
+            "timescale": 1
+          },
+          "state": "after_eos",
+          "content_kind": null,
+          "video": null,
+          "audio": null
+        },
+        "source_dependencies": [],
+        "capability_requirements": [
+          {
+            "kind": "black_canvas_background",
+            "source": null,
+            "link_id": null,
+            "conform": null,
+            "display_transform": null
+          }
+        ],
+        "issues": [],
+        "status": "success"
+      }
+    }
+  ]
+}

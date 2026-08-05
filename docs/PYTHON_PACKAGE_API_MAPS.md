@@ -18,12 +18,13 @@
 | `movix.core` | 54 | §2 |
 | `movix.compiler` | 2 | §3 |
 | `movix.editing` | 18 | §4 |
-| `movix.media` | 24 | §5 |
-| `movix.export` | 91 | §6 |
-| `movix.app` | 132 | §7与[App Python API Map](app/APP_PYTHON_API_V0_1.md) |
-| `movix.ui` | 11 | §8.1 |
-| `movix.ui.viewmodel` | 6 | §8.2 |
-| `movix.ui.qt` | 21 | §8.3 |
+| `movix.program` | 47 | §5 |
+| `movix.media` | 24 | §6 |
+| `movix.export` | 91 | §7 |
+| `movix.app` | 132 | §8与[App Python API Map](app/APP_PYTHON_API_V0_1.md) |
+| `movix.ui` | 11 | §9.1 |
+| `movix.ui.viewmodel` | 6 | §9.2 |
+| `movix.ui.qt` | 21 | §9.3 |
 
 `movix`根包当前没有`__all__`，不另行登记一组跨包聚合API。
 
@@ -67,7 +68,22 @@
 
 旧`TimelineEditSession`、`EditHistory`及legacy command/snapshot名称已经不在当前`movix.editing.__all__`；本地图不保留兼容清单、fallback或计划API。
 
-## 5. `movix.media`（24）
+## 5. `movix.program`（47）
+
+公共入口：`from movix.program import ...`。当前公共面是只读、确定性、平台无关的Program Semantic Evaluation；它只依赖`movix.core`与标准库，不执行consumer preflight或媒体/backend I/O。
+
+| 能力族 / owner module | 当前公共名称 | 详细Contract与测试 |
+| --- | --- | --- |
+| evaluator / `movix.program.evaluation` | `evaluate_full_program`, `evaluate_program_at`, `evaluate_program_range` | [Program Semantic Evaluation](program/PROGRAM_SEMANTIC_EVALUATION_V0_1.md)，`tests/program/test_program_public_evaluators.py`、`tests/program/test_program_semantic_vectors.py` |
+| version、query与correlation / `movix.program.models` | `PROGRAM_SEMANTICS_VERSION`, `ProgramInputCorrelation`, `FullProgramQuery`, `ProgramTimeQuery`, `ProgramRangeRequest`, `ProgramEvaluationQuery` | [Program Semantic Evaluation §5–§6](program/PROGRAM_SEMANTIC_EVALUATION_V0_1.md)，`tests/program/test_program_models_foundation.py` |
+| closed semantic enum / `movix.program.models` | `ProgramEvaluationMode`, `ProgramEvaluationStatus`, `ProgramTimeState`, `ProgramContentKind`, `ProgramAudioKind`, `ProgramSilenceReason`, `ProgramFitMode`, `ProgramAlignment`, `ProgramBackground` | [Program Semantic Evaluation §10–§12](program/PROGRAM_SEMANTIC_EVALUATION_V0_1.md)，`tests/program/test_program_models_foundation.py` |
+| semantic DTO与alias / `movix.program.models` | `ProgramCanvasIntent`, `ProgramHeader`, `ProgramSourceKey`, `ProgramVideoSpan`, `ProgramAudioSpan`, `ProgramAudioSilence`, `ProgramSegmentAudio`, `ProgramSegment`, `ProgramInstantVideo`, `ProgramInstantAudio`, `ProgramInstantSilence`, `ProgramInstantSemantics`, `ProgramFullSemantics`, `ProgramRangeSemantics`, `ProgramSemantics` | [Program Semantic Evaluation §11–§13](program/PROGRAM_SEMANTIC_EVALUATION_V0_1.md)，`tests/program/test_program_semantics_models.py`、`tests/program/test_program_segment_aggregation.py` |
+| dependency与capability / `movix.program.models` | `ProgramResourceFact`, `ProgramMediaRevisionConstraint`, `ProgramSourceDependency`, `ProgramCapabilityKind`, `ProgramCapabilityRequirement` | [Program Semantic Evaluation §14–§15](program/PROGRAM_SEMANTIC_EVALUATION_V0_1.md)，`tests/program/test_program_evaluation_dependencies.py` |
+| typed result / `movix.program.models` | `ProgramInvalidCode`, `ProgramUnsupportedCode`, `ProgramUnknownCode`, `ProgramEvaluationIssue`, `ProgramEvaluationSuccess`, `ProgramEvaluationInvalid`, `ProgramEvaluationUnsupported`, `ProgramEvaluationUnknown`, `ProgramEvaluationResult` | [Program Semantic Evaluation §10](program/PROGRAM_SEMANTIC_EVALUATION_V0_1.md)，`tests/program/test_program_evaluation_admission.py`、`tests/program/test_program_public_api.py` |
+
+上述47项均已从`movix.program`根公开；构造、扫描、admission、选择、聚合及forward/corruption/consumer projection测试seam未进入`__all__`。
+
+## 6. `movix.media`（24）
 
 | 能力族 / owner module | 当前公共名称 | 详细Contract与测试 |
 | --- | --- | --- |
@@ -78,7 +94,7 @@
 | playback audio / `movix.media.playback_audio` | `AudioDecodeCancelled`, `DecodedAudioSegment`, `DecodedPCMBlock`, `PyAVAudioDecodeRequest`, `decode_audio_with_pyav`, `select_bound_pyav_stream` | [Audio Playback Resolution](media/AUDIO_PLAYBACK_RESOLUTION_V0_1.md)，`tests/media/test_playback_audio.py` |
 | probe / `movix.media.probe` | `CadenceProbeMode`, `IgnoredStream`, `MediaDiagnostic`, `MediaProbe`, `ProbedAudioStream`, `ProbedStream`, `ProbedVideoStream`, `probe_local_media` | [Media Probe / Import](media/MEDIA_PROBE_IMPORT_V0_1.md)，`tests/media/test_probe_models.py` |
 
-## 6. `movix.export`（91）
+## 7. `movix.export`（91）
 
 | 能力族 / owner module | 当前公共名称 | 详细Contract与测试 |
 | --- | --- | --- |
@@ -93,29 +109,29 @@
 | source revision / `movix.export.revision` | `SourceRevisionComparison`, `SourceRevisionObserver`, `compare_source_revisions`, `source_revision_signature` | [Export Plan](export/EXPORT_PLAN_V0_1.md)，`tests/export/test_source_revision.py` |
 | validation / `movix.export.validation` | `AudioBlockDescriptor`, `SourceColorAssumption`, `SourceColorDecision`, `SourceColorFieldState`, `SourceColorObservation`, `VideoFrameDescriptor`, `validate_audio_block_partition`, `validate_source_color` | [Export Backend](export/EXPORT_BACKEND_V0_1.md)，`tests/export/test_encoding_contract.py` |
 
-## 7. `movix.app`（132）
+## 8. `movix.app`（132）
 
 [App Python API Map](app/APP_PYTHON_API_V0_1.md)按当前能力族列出全部132个当前名称、owner module、详细Contract和测试入口。代码真相仍是`src/movix/app/__init__.py`。
 
 当前132项属于已公开的ProjectSession、Workspace lifecycle、原生Workspace command state/routing、preview/playback与相关协调边界。每标签Project/history由`ProjectSession`拥有，标签/path registry/lifecycle/aggregate Exit/global Export lease由`Workspace`拥有，产品命令只经唯一`WorkspaceCommandRouter`路由。当前per-tab Export runtime已经接入Qt产品composition，但private `_WorkspaceExportRuntime`、Qt dialog/effect completion及Workspace私有registry/projection owner都不属于`movix.app`公共面；Export具体job truth仍由`movix.export.ExportCoordinator`拥有。
 
-## 8. UI公共入口
+## 9. UI公共入口
 
-### 8.1 `movix.ui`（11）
+### 9.1 `movix.ui`（11）
 
 | Owner module | 当前公共名称 | 详细Contract与测试 |
 | --- | --- | --- |
 | `movix.ui.intents` | `DeleteClipIntent`, `MoveClipIntent`, `SplitClipIntent`, `TrimClipEndIntent`, `TrimClipStartIntent` | [v0.7 Plan](architecture/MOVIX_V2_V0_7_PLAN.md)，`tests/ui/` |
 | `movix.ui.preview` | `PreviewError`, `PreviewErrorKind`, `PreviewFrame`, `PreviewRequest`, `PreviewState`, `PreviewStatus` | [v0.8 Plan](architecture/MOVIX_V2_V0_8_PLAN.md)，`tests/ui/test_qt_preview.py` |
 
-### 8.2 `movix.ui.viewmodel`（6）
+### 9.2 `movix.ui.viewmodel`（6）
 
 | Owner module | 当前公共名称 | 详细Contract与测试 |
 | --- | --- | --- |
 | `movix.ui.viewmodel.timeline` | `ClipKind`, `ClipView`, `TimeTick`, `TimelineViewModel`, `TrackView` | [Core Python API v0.2](core/TIMELINE_CORE_PYTHON_API_V0_2.md)，`tests/ui/test_timeline_view_model.py` |
 | `movix.ui.viewmodel.time_mapping` | `pixel_x_to_time` | `tests/ui/test_time_mapping.py` |
 
-### 8.3 `movix.ui.qt`（21）
+### 9.3 `movix.ui.qt`（21）
 
 | 能力族 / owner module | 当前公共名称 | 详细Contract与测试 |
 | --- | --- | --- |
@@ -133,7 +149,7 @@
 
 private aggregate Exit dialog、command adapters、Canvas session和NPE test harness即使可从owner module定向导入，也不属于上述公共入口。
 
-## 9. 维护规则
+## 10. 维护规则
 
 新增、删除、重命名或改变任一公共API时，必须同步检查：
 

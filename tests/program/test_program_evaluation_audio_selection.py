@@ -650,17 +650,11 @@ def test_audio_selection_is_frozen_read_only_private_and_leaf_only() -> None:
     with pytest.raises(FrozenInstanceError):
         audio[0].clip_id = "replacement"  # type: ignore[misc]
 
-    assert program.__all__ == ()
-    assert evaluation.__all__ == ()
-    for name in (
-        "ProgramSegment",
-        "ProgramInstantSemantics",
-        "ProgramEvaluationSuccess",
+    assert evaluation.__all__ == (
         "evaluate_full_program",
         "evaluate_program_at",
         "evaluate_program_range",
-    ):
-        assert name not in vars(evaluation)
+    )
     for name in (
         "_ProgramLinkedAudioSelection",
         "_select_exact_linked_audio",

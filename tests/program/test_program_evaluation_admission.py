@@ -9,24 +9,32 @@ import movix.program as program
 from movix.core import (
     AudioStream,
     ConformPolicy,
+    ContainerStreamBinding,
     CoreError,
     FrameRate,
     ProgramCanvas,
     ProgramSettings,
     Project,
     ProjectSemanticSnapshot,
+    StreamKind,
     TextClip,
     Time,
     Timeline,
     TimeRange,
     Track,
     TrackKind,
+    VideoFrameRateMode,
     VideoStream,
     create_project_semantic_snapshot,
 )
 from movix.program.evaluation import (
     _ProgramEvaluationAdmission,
+    _V0_1_CONFORM_POLICIES,
+    _V0_1_STREAM_KINDS,
+    _V0_1_TRACK_KINDS,
+    _V0_1_VIDEO_FRAME_RATE_MODES,
     _admit_program_evaluation,
+    _append_unknown_enum,
 )
 from movix.program.models import (
     FullProgramQuery,
@@ -202,8 +210,7 @@ def test_evaluation_foundation_stays_private_and_rejects_non_project() -> None:
         ProgramInvalidCode.INVALID_PROJECT_TYPE,
     )
     assert result.issues[0].path == "project"
-    assert program.__all__ == ()
-    assert not hasattr(program, "evaluate_full_program")
+    assert callable(program.evaluate_full_program)
     assert not hasattr(program, "_admit_program_evaluation")
 
 
@@ -638,10 +645,19 @@ class _FutureTextClip(TextClip):
     __slots__ = ()
 
 
-class _FutureTrackKind(str):
-    @property
-    def value(self) -> str:
-        return str(self)
+def _future_str_enum_member(
+    enum_type: type[object],
+    *,
+    name: str,
+    value: str,
+) -> object:
+    """Create an unregistered, exact-type member as a forward-Core seam."""
+
+    member = str.__new__(enum_type, value)
+    member._name_ = name  # type: ignore[attr-defined]
+    member._value_ = value  # type: ignore[attr-defined]
+    assert type(member) is enum_type
+    return member
 
 
 def _make_future_object_with_text_project() -> Project:
@@ -712,7 +728,18 @@ def test_future_closed_enum_test_seam_is_typed_unknown() -> None:
         name="Future",
         kind=TrackKind.SUBTITLE,
     )
-    object.__setattr__(track, "kind", _FutureTrackKind("future_kind"))
+    future_kind = _future_str_enum_member(
+        TrackKind,
+        name="FUTURE_KIND",
+        value="future_kind",
+    )
+    object.__setattr__(track, "kind", future_kind)
+    assert type(track.kind) is TrackKind
+    assert all(track.kind is not member for member in (
+        TrackKind.VIDEO,
+        TrackKind.AUDIO,
+        TrackKind.SUBTITLE,
+    ))
     project.validate()
     correlation = _make_correlation(project)
 
@@ -728,6 +755,164 @@ def test_future_closed_enum_test_seam_is_typed_unknown() -> None:
     assert issue.code is ProgramUnknownCode.UNRECOGNIZED_CORE_ENUM
     assert issue.path == "timelines.timeline-1.tracks.future-track.kind"
     assert issue.entity_id == "future-track"
+
+
+@pytest.mark.parametrize(
+    ("enum_type", "known_members"),
+    (
+        (TrackKind, _V0_1_TRACK_KINDS),
+        (StreamKind, _V0_1_STREAM_KINDS),
+        (VideoFrameRateMode, _V0_1_VIDEO_FRAME_RATE_MODES),
+        (ConformPolicy, _V0_1_CONFORM_POLICIES),
+    ),
+)
+def test_all_v0_1_core_enum_whitelists_reject_exact_type_future_members(
+    enum_type: type[object],
+    known_members: tuple[object, ...],
+) -> None:
+    issues = []
+    future_member = _future_str_enum_member(
+        enum_type,
+        name="FUTURE_MEMBER",
+        value=f"future_{enum_type.__name__.lower()}",
+    )
+
+    _append_unknown_enum(
+        issues,
+        value=future_member,
+        expected_type=enum_type,
+        known_members=known_members,
+        path="test.enum",
+        entity_id="future-enum",
+    )
+
+    assert len(issues) == 1
+    assert issues[0].code is ProgramUnknownCode.UNRECOGNIZED_CORE_ENUM
+
+
+def test_all_exact_type_future_core_enums_stop_before_evaluation() -> None:
+    track_project = _make_project()
+    track = track_project.edit_timeline(
+        track_project.timeline.id
+    ).add_track(
+        track_id="future-track",
+        name="Future",
+        kind=TrackKind.SUBTITLE,
+    )
+    object.__setattr__(
+        track,
+        "kind",
+        _future_str_enum_member(
+            TrackKind,
+            name="FUTURE_SUBTITLE",
+            value=TrackKind.SUBTITLE.value,
+        ),
+    )
+
+    stream_kind_project = _make_project()
+    stream_kind_video = stream_kind_project.get_asset(
+        "asset-1"
+    ).get_stream("video-1")
+    assert isinstance(stream_kind_video, VideoStream)
+    binding = ContainerStreamBinding(0, StreamKind.VIDEO)
+    object.__setattr__(
+        binding,
+        "kind",
+        _future_str_enum_member(
+            StreamKind,
+            name="FUTURE_VIDEO",
+            value=StreamKind.VIDEO.value,
+        ),
+    )
+    object.__setattr__(stream_kind_video, "binding", binding)
+
+    frame_rate_project = _make_project()
+    frame_rate_video = frame_rate_project.get_asset(
+        "asset-1"
+    ).get_stream("video-1")
+    assert isinstance(frame_rate_video, VideoStream)
+    object.__setattr__(
+        frame_rate_video,
+        "frame_rate_mode",
+        _future_str_enum_member(
+            VideoFrameRateMode,
+            name="FUTURE_CONSTANT",
+            value=VideoFrameRateMode.CONSTANT.value,
+        ),
+    )
+
+    conform_project = _make_project()
+    _add_video_clip(conform_project)
+    conform_clip = conform_project.timeline.get_item("video-clip")
+    object.__setattr__(
+        conform_clip,
+        "conform",
+        _future_str_enum_member(
+            ConformPolicy,
+            name="FUTURE_NONE",
+            value=ConformPolicy.NONE.value,
+        ),
+    )
+
+    cases = (
+        (track_project, "timelines.timeline-1.tracks.future-track.kind"),
+        (
+            stream_kind_project,
+            "assets.asset-1.streams.video-1.binding.kind",
+        ),
+        (
+            frame_rate_project,
+            "assets.asset-1.streams.video-1.frame_rate_mode",
+        ),
+        (
+            conform_project,
+            (
+                "timelines.timeline-1.tracks.video-track.items."
+                "video-clip.conform"
+            ),
+        ),
+    )
+    for project, expected_path in cases:
+        project.validate()
+        correlation = _make_correlation(project)
+
+        result = _admit_program_evaluation(
+            project,
+            correlation=correlation,
+            query=FullProgramQuery(),
+        )
+
+        assert isinstance(result, ProgramEvaluationUnknown)
+        assert tuple(issue.code for issue in result.issues) == (
+            ProgramUnknownCode.UNRECOGNIZED_CORE_ENUM,
+        )
+        assert result.issues[0].path == expected_path
+
+
+@pytest.mark.parametrize(
+    ("enum_type", "known_members"),
+    (
+        (TrackKind, _V0_1_TRACK_KINDS),
+        (StreamKind, _V0_1_STREAM_KINDS),
+        (VideoFrameRateMode, _V0_1_VIDEO_FRAME_RATE_MODES),
+        (ConformPolicy, _V0_1_CONFORM_POLICIES),
+    ),
+)
+def test_all_v0_1_core_enum_whitelists_accept_only_explicit_members(
+    enum_type: type[object],
+    known_members: tuple[object, ...],
+) -> None:
+    for member in known_members:
+        issues = []
+        _append_unknown_enum(
+            issues,
+            value=member,
+            expected_type=enum_type,
+            known_members=known_members,
+            path="test.enum",
+            entity_id="known-enum",
+        )
+        assert issues == []
 
 
 def test_query_invalid_wins_over_unknown_and_unsupported() -> None:

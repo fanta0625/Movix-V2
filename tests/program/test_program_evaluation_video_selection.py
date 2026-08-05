@@ -639,17 +639,16 @@ def test_foundation_is_frozen_read_only_private_and_has_no_success_aggregate(
     with pytest.raises(FrozenInstanceError):
         intervals[0].video = None  # type: ignore[misc]
 
-    assert program.__all__ == ()
-    assert evaluation.__all__ == ()
-    assert "ProgramEvaluationSuccess" not in vars(evaluation)
+    assert evaluation.__all__ == (
+        "evaluate_full_program",
+        "evaluate_program_at",
+        "evaluate_program_range",
+    )
     for name in (
         "_ProgramEvaluationScope",
         "_ProgramVideoSelection",
         "_ProgramVideoIntervalSelection",
         "_build_program_header",
         "_select_top_visible_video",
-        "evaluate_full_program",
-        "evaluate_program_at",
-        "evaluate_program_range",
     ):
         assert not hasattr(program, name)

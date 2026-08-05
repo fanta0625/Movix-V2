@@ -49,6 +49,7 @@ Movix是**desktop-first、not desktop-only的AI-first专业非线性视频编辑
 ### 2.3 Workspace与Qt产品接线
 
 - 当前产品入口是真实多标签`WorkspaceWindow` composition。New、Open、显式legacy migration、Save和Save As均已接入。
+- 当前可运行启动器仍只有`examples/timeline_viewer.py`；package尚未拥有Application Launcher / Entry。`WorkspaceWindow`在零标签时仅显示空`QTabWidget`，尚未实现真实Welcome及其New/Open入口，因此`NAV-001`、`NAV-002`与`WP-SC-001`仍是明确产品缺口。
 - dirty Close与aggregate Exit已经接入Cancel、Discard、Save、Wait、Cancel Task和Return to Editing；terminal close与global Export lease release保持exactly-once。
 - `WorkspaceCommandRouter`是唯一产品命令Router。Move/Trim在手势开始时绑定exact coordinator和runtime generation，之后不按current tab重定向。
 - `ProgramSettings`和Canvas的Apply、Undo、Redo、Save、Reopen已经接入同一Project/history路径。
@@ -56,6 +57,16 @@ Movix是**desktop-first、not desktop-only的AI-first专业非线性视频编辑
 - Export Panel隐藏和重开保持同一任务。Save As只刷新未来Preview/Export的source context，不改写活动任务已经冻结的输入。
 
 Preview和Export的详细状态分别见[A/V Preview Coordination](app/AV_PREVIEW_COORDINATION_V0_1.md)、[Export Plan](export/EXPORT_PLAN_V0_1.md)、[Export Backend](export/EXPORT_BACKEND_V0_1.md)和[Export Coordination](export/EXPORT_COORDINATION_V0_1.md)。
+
+### 2.4 Program Semantic Evaluation
+
+- `movix.program`已经实现并公开Program Semantic Evaluation v0.1；它只依赖标准库和`movix.core`，不依赖consumer、media backend、Qt或PyAV。
+- `evaluate_full_program()`、`evaluate_program_at()`与`evaluate_program_range()`共享同一admission、全graph unknown/unsupported扫描、top-visible video、exact linked audio、segment/instant、dependency及capability requirement算法。
+- 当前成功范围是hard-cut video、linked original audio、规范静音、gap/empty/EOS/after-EOS、Core conform/display transform与Program Canvas intent；audio-only、独立audio与`TextClip`仍返回typed unsupported，forward新Core语义返回typed unknown。
+- `tests/vectors/program_semantics/v0_1/`以固定schema保存30份JSON、74个全局唯一case并覆盖`PSE-001`–`PSE-036`的完整mode矩阵；每个case携带非空test-only `pse_ids`，fixture只包含完整Project、完整expected和明确测试控制，不是consumer实现。
+- Preview/Export尚未cutover到该公共结果，consumer preflight与真实产品人工验收仍是后继门；当前不得把Program领域实现完成写成PM/EDL场景完成。
+
+详细行为见[Program Semantic Evaluation v0.1](program/PROGRAM_SEMANTIC_EVALUATION_V0_1.md)。
 
 ## 3. 当前公共API、schema与命令快照
 
@@ -66,6 +77,7 @@ Preview和Export的详细状态分别见[A/V Preview Coordination](app/AV_PREVIE
 | `movix.core` | 54 |
 | `movix.compiler` | 2 |
 | `movix.editing` | 18 |
+| `movix.program` | 47 |
 | `movix.media` | 24 |
 | `movix.export` | 91 |
 | `movix.app` | 132 |
@@ -92,12 +104,11 @@ Preview和Export的详细状态分别见[A/V Preview Coordination](app/AV_PREVIE
 - `compileall`、`git diff --check`、API/schema/owner/依赖/Markdown链接及旧路线删除扫描均已通过；最终代码态人工证据也已确认覆盖。
 - `AUTH-NPE-CUT-001 = Complete`、`REVIEW-NPE-CUT-FINAL-001 = Accepted`、`DOC-NPE-CUT-FINAL-STATUS-CLOSEOUT-001 = Accepted`；授权、最终战略审核和文档收口门均已关闭。
 - NPE-CUT完整changeset已在本地commit `89fe8adfbe07ae825056a62a4e8efea321277319`（`project: complete native workspace cutover`）中提交完成。该提交完成后、本次文档状态同步开始前，工作树为clean。
-- 该基线相对`origin/v2`为ahead 12、behind 0，尚未push。
 - Program Semantic Evaluation Contract已经Accepted；`REVIEW-PROGRAM-SEMANTIC-EVALUATION-001 = Accepted`。
-- `movix.program`仍未实现；下一实质战略门是`movix.program`独立实施任务。实现完成后仍需独立进行：
-  - Preview/Export consumer preflight；
-  - 产品接线；
-  - 真实产品人工验收。
+- `eff141f`至`54926ce`已经完成001A–001F private foundation；用户明确授权的`IMPL-PROGRAM-SEMANTIC-EVALUATION-001G`已经完成instant、dependency、capability、三个公共evaluator、精确47项包根API、`PSE-001`–`PSE-036`向量和状态文档同步。2026-08-05最终战略审核已接受该实现：`REVIEW-IMPL-PROGRAM-SEMANTIC-EVALUATION-001G = Accepted`。
+- 001G当前自动证据包括：`tests/program`为`437 passed`；两个不同`PYTHONHASHSEED`各为`437 passed`；unknown/future enum专项10项、instant/dependency/public evaluator/API专项13项、向量76项、Core media-time/link/snapshot/Project JSON定向170项均通过；完整snapshot/规范document bytes只读、47项owner identity、compileall、AST/import、JSON/schema及diff扫描均通过。
+- 原始全仓Qt native crash已确认是独立测试生命周期缺陷：六个Qt测试文件过去可能临时创建并丢弃`QApplication` Python wrapper。当前`tests/ui/conftest.py`唯一session owner与per-test Qt清理边界已经修复该问题，未修改生产Qt或新增依赖；修复后的原始单进程全仓整合结果为`1901 passed, 1 skipped`、退出码0且无`0xC0000005`。唯一skip仍是当前Windows账户无法创建symlink的`WinError 1314`；PySide6测试没有因缺失跳过。2026-08-05复核结论为`REVIEW-FIX-QT-TEST-APPLICATION-LIFECYCLE-001 = Accepted`。
+- Program实现不修改Core/schema或consumer；当前下一战略门是Preview/Export Consumer Preflight / Adapters设计。consumer preflight实现、旧resolver原子cutover、Preview/Export产品接线、Application Entry / Welcome和真实产品人工验收仍未完成。
 
 历史实施批次、测试数量和审核流水留在详细Contract、Architecture、阶段Plan及Git，不在本短上下文重复。
 
@@ -105,8 +116,8 @@ Preview和Export的详细状态分别见[A/V Preview Coordination](app/AV_PREVIE
 
 以下是后继产品工作，不应误写成NPE-CUT失败：
 
-- 完整Program Semantic Evaluation实现尚未完成；Contract Accepted不等于`movix.program`已经实现。
-- Preview/Export consumer preflight尚未完成。
+- Preview/Export consumer preflight与旧resolver原子cutover尚未完成；consumer当前尚未消费已公开的`movix.program`结果。
+- package-owned Application Launcher / Entry与零标签真实Welcome尚未实现；当前example启动器和空`QTabWidget`不能算`NAV-001`、`NAV-002`或`WP-SC-001`完成。
 - audio-only、`TextClip`和contentless trailing gap等Program Contract明确差距没有因设计接受而完成。
 - Preview尚未按`ProgramCanvas`执行fit/center/black构图。
 - Preview Contract中的完成/未完成边界必须保持：`PM-SC-038`、`PM-SC-039`和`PM-SC-044`已完成；`PM-SC-034`只完成成功提交后的fresh refresh分支，rejected/no-op分支仍不完整；`PM-SC-035–037`、`PM-SC-040–043`仍未完成。

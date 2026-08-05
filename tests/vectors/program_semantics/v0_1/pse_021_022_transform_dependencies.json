@@ -1,0 +1,531 @@
+{
+  "vector_schema": "movix.program_semantic_evaluation.vector.v0.1",
+  "name": "display_transform_and_geometry_dependencies",
+  "project": {
+    "schema": "movix.project.v0.3",
+    "id": "project-1",
+    "name": "Program evaluation",
+    "metadata": {},
+    "assets": [
+      {
+        "id": "rotated",
+        "name": "rotated",
+        "uri": "relative/Rotated.MOV",
+        "metadata": {},
+        "streams": [
+          {
+            "kind": "video",
+            "id": "video",
+            "duration": {
+              "value": 30,
+              "timescale": 1
+            },
+            "presentation_offset": {
+              "value": 0,
+              "timescale": 1
+            },
+            "frame_rate_mode": "constant",
+            "frame_rate": {
+              "numerator": 25,
+              "denominator": 1
+            },
+            "display_transform": {
+              "rotation_degrees_cw": 90,
+              "mirrored_horizontally": true
+            },
+            "binding": null,
+            "metadata": {}
+          }
+        ]
+      }
+    ],
+    "sequence": {
+      "id": "sequence-1",
+      "name": "Program",
+      "timeline_id": "timeline-1",
+      "program_settings": {
+        "edit_rate": {
+          "numerator": 25,
+          "denominator": 1
+        },
+        "canvas": {
+          "width_pixels": 1920,
+          "height_pixels": 1080,
+          "pixel_aspect_ratio": {
+            "numerator": 1,
+            "denominator": 1
+          }
+        }
+      }
+    },
+    "timeline": {
+      "id": "timeline-1",
+      "name": "Main",
+      "metadata": {},
+      "tracks": [
+        {
+          "id": "v1",
+          "name": "v1",
+          "kind": "video",
+          "metadata": {},
+          "items": [
+            {
+              "type": "media",
+              "id": "rotated-clip",
+              "name": "",
+              "asset_id": "rotated",
+              "stream_id": "video",
+              "source_range": {
+                "start": {
+                  "value": 0,
+                  "timescale": 1
+                },
+                "duration": {
+                  "value": 1,
+                  "timescale": 1
+                }
+              },
+              "timeline_range": {
+                "start": {
+                  "value": 0,
+                  "timescale": 1
+                },
+                "duration": {
+                  "value": 1,
+                  "timescale": 1
+                }
+              },
+              "conform": "none",
+              "metadata": {}
+            }
+          ]
+        }
+      ],
+      "av_clip_links": []
+    }
+  },
+  "correlation": {
+    "session_id": "session-vector",
+    "project_revision": 7,
+    "project_id": "project-1",
+    "sequence_id": "sequence-1",
+    "graph_id": "timeline-1",
+    "snapshot_mode": "computed_exact"
+  },
+  "cases": [
+    {
+      "name": "transform_full",
+      "pse_ids": [
+        "PSE-021",
+        "PSE-022"
+      ],
+      "operation": "full",
+      "query": {},
+      "assert_read_only": true,
+      "expected": {
+        "correlation": "echo_input_exact",
+        "query": {
+          "mode": "full"
+        },
+        "semantics": {
+          "header": {
+            "semantics_version": "movix.program_semantic_evaluation.v0.1",
+            "program_start": {
+              "value": 0,
+              "timescale": 1
+            },
+            "content_end": {
+              "value": 1,
+              "timescale": 1
+            },
+            "eos": {
+              "value": 1,
+              "timescale": 1
+            },
+            "edit_rate": {
+              "numerator": 25,
+              "denominator": 1
+            },
+            "canvas_intent": {
+              "canvas": {
+                "width_pixels": 1920,
+                "height_pixels": 1080,
+                "pixel_aspect_ratio": {
+                  "numerator": 1,
+                  "denominator": 1
+                }
+              },
+              "fit_mode": "fit",
+              "alignment": "center",
+              "background": "black",
+              "crop": false,
+              "stretch": false
+            }
+          },
+          "is_empty": false,
+          "segments": [
+            {
+              "timeline_range": {
+                "start": {
+                  "value": 0,
+                  "timescale": 1
+                },
+                "duration": {
+                  "value": 1,
+                  "timescale": 1
+                }
+              },
+              "content_kind": "video_only",
+              "video": {
+                "track_id": "v1",
+                "clip_id": "rotated-clip",
+                "source": {
+                  "asset_id": "rotated",
+                  "stream_id": "video",
+                  "kind": "video"
+                },
+                "timeline_range": {
+                  "start": {
+                    "value": 0,
+                    "timescale": 1
+                  },
+                  "duration": {
+                    "value": 1,
+                    "timescale": 1
+                  }
+                },
+                "source_range": {
+                  "start": {
+                    "value": 0,
+                    "timescale": 1
+                  },
+                  "duration": {
+                    "value": 1,
+                    "timescale": 1
+                  }
+                },
+                "conform": "none"
+              },
+              "audio": {
+                "timeline_range": {
+                  "start": {
+                    "value": 0,
+                    "timescale": 1
+                  },
+                  "duration": {
+                    "value": 1,
+                    "timescale": 1
+                  }
+                },
+                "reason": "video_only_asset"
+              }
+            }
+          ]
+        },
+        "source_dependencies": [
+          {
+            "source": {
+              "asset_id": "rotated",
+              "stream_id": "video",
+              "kind": "video"
+            },
+            "uri": "relative/Rotated.MOV",
+            "binding": null,
+            "presentation_offset": {
+              "value": 0,
+              "timescale": 1
+            },
+            "declared_duration": {
+              "value": 30,
+              "timescale": 1
+            },
+            "frame_rate_mode": "constant",
+            "frame_rate": {
+              "numerator": 25,
+              "denominator": 1
+            },
+            "declared_sample_rate": null,
+            "display_transform": {
+              "rotation_degrees_cw": 90,
+              "mirrored_horizontally": true
+            },
+            "media_revision_constraint": "match_accepted_baseline",
+            "required_facts": [
+              "media_bytes",
+              "exact_stream_binding",
+              "stable_media_revision",
+              "video_presentation_timing",
+              "video_coded_raster",
+              "video_pixel_aspect_ratio"
+            ]
+          }
+        ],
+        "capability_requirements": [
+          {
+            "kind": "video_decode_exact_stream",
+            "source": {
+              "asset_id": "rotated",
+              "stream_id": "video",
+              "kind": "video"
+            },
+            "link_id": null,
+            "conform": null,
+            "display_transform": null
+          },
+          {
+            "kind": "video_sample_conform",
+            "source": {
+              "asset_id": "rotated",
+              "stream_id": "video",
+              "kind": "video"
+            },
+            "link_id": null,
+            "conform": "none",
+            "display_transform": null
+          },
+          {
+            "kind": "video_display_transform",
+            "source": {
+              "asset_id": "rotated",
+              "stream_id": "video",
+              "kind": "video"
+            },
+            "link_id": null,
+            "conform": null,
+            "display_transform": {
+              "rotation_degrees_cw": 90,
+              "mirrored_horizontally": true
+            }
+          },
+          {
+            "kind": "video_canvas_fit",
+            "source": {
+              "asset_id": "rotated",
+              "stream_id": "video",
+              "kind": "video"
+            },
+            "link_id": null,
+            "conform": null,
+            "display_transform": null
+          },
+          {
+            "kind": "black_canvas_background",
+            "source": null,
+            "link_id": null,
+            "conform": null,
+            "display_transform": null
+          },
+          {
+            "kind": "canonical_silence",
+            "source": null,
+            "link_id": null,
+            "conform": null,
+            "display_transform": null
+          }
+        ],
+        "issues": [],
+        "status": "success"
+      }
+    },
+    {
+      "name": "transform_time",
+      "pse_ids": [
+        "PSE-021"
+      ],
+      "operation": "time",
+      "query": {
+        "at": {
+          "value": 1,
+          "timescale": 2
+        }
+      },
+      "assert_read_only": true,
+      "expected": {
+        "correlation": "echo_input_exact",
+        "query": {
+          "at": {
+            "value": 1,
+            "timescale": 2
+          },
+          "mode": "time"
+        },
+        "semantics": {
+          "header": {
+            "semantics_version": "movix.program_semantic_evaluation.v0.1",
+            "program_start": {
+              "value": 0,
+              "timescale": 1
+            },
+            "content_end": {
+              "value": 1,
+              "timescale": 1
+            },
+            "eos": {
+              "value": 1,
+              "timescale": 1
+            },
+            "edit_rate": {
+              "numerator": 25,
+              "denominator": 1
+            },
+            "canvas_intent": {
+              "canvas": {
+                "width_pixels": 1920,
+                "height_pixels": 1080,
+                "pixel_aspect_ratio": {
+                  "numerator": 1,
+                  "denominator": 1
+                }
+              },
+              "fit_mode": "fit",
+              "alignment": "center",
+              "background": "black",
+              "crop": false,
+              "stretch": false
+            }
+          },
+          "at": {
+            "value": 1,
+            "timescale": 2
+          },
+          "state": "content",
+          "content_kind": "video_only",
+          "video": {
+            "track_id": "v1",
+            "clip_id": "rotated-clip",
+            "source": {
+              "asset_id": "rotated",
+              "stream_id": "video",
+              "kind": "video"
+            },
+            "frame_time": {
+              "value": 12,
+              "timescale": 25
+            },
+            "source_time": {
+              "value": 12,
+              "timescale": 25
+            },
+            "sample_time": {
+              "value": 12,
+              "timescale": 25
+            },
+            "source_frame": 12,
+            "conform": "none"
+          },
+          "audio": {
+            "reason": "video_only_asset",
+            "program_time": {
+              "value": 1,
+              "timescale": 2
+            },
+            "kind": "canonical_silence"
+          }
+        },
+        "source_dependencies": [
+          {
+            "source": {
+              "asset_id": "rotated",
+              "stream_id": "video",
+              "kind": "video"
+            },
+            "uri": "relative/Rotated.MOV",
+            "binding": null,
+            "presentation_offset": {
+              "value": 0,
+              "timescale": 1
+            },
+            "declared_duration": {
+              "value": 30,
+              "timescale": 1
+            },
+            "frame_rate_mode": "constant",
+            "frame_rate": {
+              "numerator": 25,
+              "denominator": 1
+            },
+            "declared_sample_rate": null,
+            "display_transform": {
+              "rotation_degrees_cw": 90,
+              "mirrored_horizontally": true
+            },
+            "media_revision_constraint": "match_accepted_baseline",
+            "required_facts": [
+              "media_bytes",
+              "exact_stream_binding",
+              "stable_media_revision",
+              "video_presentation_timing",
+              "video_coded_raster",
+              "video_pixel_aspect_ratio"
+            ]
+          }
+        ],
+        "capability_requirements": [
+          {
+            "kind": "video_decode_exact_stream",
+            "source": {
+              "asset_id": "rotated",
+              "stream_id": "video",
+              "kind": "video"
+            },
+            "link_id": null,
+            "conform": null,
+            "display_transform": null
+          },
+          {
+            "kind": "video_sample_conform",
+            "source": {
+              "asset_id": "rotated",
+              "stream_id": "video",
+              "kind": "video"
+            },
+            "link_id": null,
+            "conform": "none",
+            "display_transform": null
+          },
+          {
+            "kind": "video_display_transform",
+            "source": {
+              "asset_id": "rotated",
+              "stream_id": "video",
+              "kind": "video"
+            },
+            "link_id": null,
+            "conform": null,
+            "display_transform": {
+              "rotation_degrees_cw": 90,
+              "mirrored_horizontally": true
+            }
+          },
+          {
+            "kind": "video_canvas_fit",
+            "source": {
+              "asset_id": "rotated",
+              "stream_id": "video",
+              "kind": "video"
+            },
+            "link_id": null,
+            "conform": null,
+            "display_transform": null
+          },
+          {
+            "kind": "black_canvas_background",
+            "source": null,
+            "link_id": null,
+            "conform": null,
+            "display_transform": null
+          },
+          {
+            "kind": "canonical_silence",
+            "source": null,
+            "link_id": null,
+            "conform": null,
+            "display_transform": null
+          }
+        ],
+        "issues": [],
+        "status": "success"
+      }
+    }
+  ]
+}

@@ -250,15 +250,15 @@ def test_semantics_version_is_fixed() -> None:
     assert PROGRAM_SEMANTICS_VERSION == "movix.program_semantic_evaluation.v0.1"
 
 
-def test_package_root_keeps_foundation_private() -> None:
-    assert program.__all__ == ()
+def test_package_root_publishes_foundation_models() -> None:
     for name in (
         "PROGRAM_SEMANTICS_VERSION",
         "ProgramInputCorrelation",
         "ProgramHeader",
         "ProgramEvaluationIssue",
     ):
-        assert not hasattr(program, name)
+        assert name in program.__all__
+        assert getattr(program, name) is globals()[name]
 
 
 def test_foundation_dataclass_fields_match_contract() -> None:
