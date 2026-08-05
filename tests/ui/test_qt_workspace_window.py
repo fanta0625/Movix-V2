@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import importlib.util
 import inspect
-import os
 import threading
 import time
 from dataclasses import replace
@@ -18,10 +17,12 @@ pytestmark = pytest.mark.skipif(
 
 
 def _app():
-    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     from PySide6.QtWidgets import QApplication
 
-    return QApplication.instance() or QApplication([])
+    application = QApplication.instance()
+    if application is None:
+        raise AssertionError("tests/ui/conftest.py must own QApplication")
+    return application
 
 
 @pytest.fixture(autouse=True)

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import importlib.util
-import os
 from pathlib import Path
 
 import pytest
@@ -226,10 +225,12 @@ def test_rebuild_and_close_clear_qt_fake_adapter_transient_requests() -> None:
 
 
 def _ensure_app():
-    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     from PySide6.QtWidgets import QApplication
 
-    return QApplication.instance() or QApplication([])
+    application = QApplication.instance()
+    if application is None:
+        raise AssertionError("tests/ui/conftest.py must own QApplication")
+    return application
 
 
 def _make_preview_coordinator() -> PreviewCoordinator:

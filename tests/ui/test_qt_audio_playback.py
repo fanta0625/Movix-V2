@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from dataclasses import replace
 import importlib.util
-import os
 from pathlib import Path
 import threading
 
@@ -347,10 +346,12 @@ def _bytes_per_frame(spec: AudioOutputSpec) -> int:
 
 
 def _ensure_app():
-    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     from PySide6.QtWidgets import QApplication
 
-    return QApplication.instance() or QApplication([])
+    application = QApplication.instance()
+    if application is None:
+        raise AssertionError("tests/ui/conftest.py must own QApplication")
+    return application
 
 
 def _wait_until(predicate, *, timeout_ms: int = 5_000) -> None:

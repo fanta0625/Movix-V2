@@ -1,13 +1,10 @@
 from __future__ import annotations
 
 from copy import deepcopy
-import os
 from fractions import Fraction
 from pathlib import Path
 
 import pytest
-
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 pytest.importorskip("PySide6")
 
@@ -51,7 +48,10 @@ from tests.compiler.test_simple_plan import make_plan
 
 
 def _app() -> QApplication:
-    return QApplication.instance() or QApplication([])
+    application = QApplication.instance()
+    if application is None:
+        raise AssertionError("tests/ui/conftest.py must own QApplication")
+    return application
 
 
 @pytest.fixture(autouse=True)

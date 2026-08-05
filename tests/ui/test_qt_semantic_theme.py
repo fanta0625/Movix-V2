@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import importlib.util
 import inspect
-import os
 import re
 import threading
 from dataclasses import fields
@@ -538,10 +537,12 @@ def _make_owner(*, application, timeline, preview, initial_light_active: bool):
 
 
 def _ensure_app():
-    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     from PySide6.QtWidgets import QApplication
 
-    return QApplication.instance() or QApplication([])
+    application = QApplication.instance()
+    if application is None:
+        raise AssertionError("tests/ui/conftest.py must own QApplication")
+    return application
 
 
 def _clip_items_by_id(scene: object) -> dict[str, object]:
