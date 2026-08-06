@@ -50,6 +50,7 @@ Movix是**desktop-first、not desktop-only的AI-first专业非线性视频编辑
 
 - 当前产品入口是真实多标签`WorkspaceWindow` composition。New、Open、显式legacy migration、Save和Save As均已接入。
 - 当前可运行启动器仍只有`examples/timeline_viewer.py`；package尚未拥有Application Launcher / Entry。`WorkspaceWindow`在零标签时仅显示空`QTabWidget`，尚未实现真实Welcome及其New/Open入口，因此`NAV-001`、`NAV-002`与`WP-SC-001`仍是明确产品缺口。
+- `DESKTOP_APPLICATION_ENTRY_WELCOME_V0_1.md` 已由 `REVIEW-DESIGN-DESKTOP-APPLICATION-ENTRY-WELCOME-001B = Accepted` 接受；设计固定 `movix.ui.qt.application:main(argv)` 的唯一 GUI script 边界、argv/返回码、已有 QApplication 返回3、CLOSED-before-event-loop-exit 顺序、零标签 Welcome Exit、PPC visible/operable 观察点及 Windows/Linux 共同语义。Application Entry、GUI script、Welcome、Product状态仍未实现或改变。
 - dirty Close与aggregate Exit已经接入Cancel、Discard、Save、Wait、Cancel Task和Return to Editing；terminal close与global Export lease release保持exactly-once。
 - `WorkspaceCommandRouter`是唯一产品命令Router。Move/Trim在手势开始时绑定exact coordinator和runtime generation，之后不按current tab重定向。
 - `ProgramSettings`和Canvas的Apply、Undo、Redo、Save、Reopen已经接入同一Project/history路径。
@@ -110,7 +111,8 @@ Preview和Export的详细状态分别见[A/V Preview Coordination](app/AV_PREVIE
 - `eff141f`至`54926ce`已经完成001A–001F private foundation；用户明确授权的`IMPL-PROGRAM-SEMANTIC-EVALUATION-001G`已经完成instant、dependency、capability、三个公共evaluator、精确47项包根API、`PSE-001`–`PSE-036`向量和状态文档同步。2026-08-05最终战略审核已接受该实现：`REVIEW-IMPL-PROGRAM-SEMANTIC-EVALUATION-001G = Accepted`。
 - 001G当前自动证据包括：`tests/program`为`437 passed`；两个不同`PYTHONHASHSEED`各为`437 passed`；unknown/future enum专项10项、instant/dependency/public evaluator/API专项13项、向量76项、Core media-time/link/snapshot/Project JSON定向170项均通过；完整snapshot/规范document bytes只读、47项owner identity、compileall、AST/import、JSON/schema及diff扫描均通过。
 - 原始全仓Qt native crash已确认是独立测试生命周期缺陷：六个Qt测试文件过去可能临时创建并丢弃`QApplication` Python wrapper。当前`tests/ui/conftest.py`唯一session owner与per-test Qt清理边界已经修复该问题，未修改生产Qt或新增依赖；修复后的原始单进程全仓整合结果为`1901 passed, 1 skipped`、退出码0且无`0xC0000005`。唯一skip仍是当前Windows账户无法创建symlink的`WinError 1314`；PySide6测试没有因缺失跳过。2026-08-05复核结论为`REVIEW-FIX-QT-TEST-APPLICATION-LIFECYCLE-001 = Accepted`。
-- Program实现不修改Core/schema或consumer；Preview/Export Consumer Preflight / Adapters设计已经Accepted，但preflight实施继续暂停。下一全局战略门唯一为`DESIGN-DESKTOP-APPLICATION-ENTRY-WELCOME-001`；未来恢复preflight仍必须服从其Accepted Contract §15顺序。baseline/schema、consumer preflight实现、旧resolver原子cutover、Preview/Export产品接线、Application Entry / Welcome和真实产品人工验收仍未完成。
+- Program实现不修改Core/schema或consumer；Preview/Export Consumer Preflight / Adapters设计已经Accepted，但preflight实施继续暂停。当前下一全局战略门唯一为`IMPL-DESKTOP-APPLICATION-ENTRY-WELCOME-001A`；未来恢复preflight仍必须服从其Accepted Contract §15顺序。baseline/schema、consumer preflight实现、旧resolver原子cutover、Preview/Export产品接线、Application Entry / Welcome和真实产品人工验收仍未完成。
+- Application Entry / Welcome设计状态已Accepted，后继实施门为`IMPL-DESKTOP-APPLICATION-ENTRY-WELCOME-001A`；实现尚未开始，Product完成状态和既有测试基线不变，Linux真实窗口验证仍是最终D批延期项，preflight实施仍暂停。
 
 历史实施批次、测试数量和审核流水留在详细Contract、Architecture、阶段Plan及Git，不在本短上下文重复。
 

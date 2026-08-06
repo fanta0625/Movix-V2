@@ -103,6 +103,7 @@ API地图不是计划API清单、runtime manifest或数据结构大全。计划�
 | [COMMAND_ROUTING_V0_1.md](app/COMMAND_ROUTING_V0_1.md) | 历史/被替代：回顾旧Command Router路线；不是当前Router或command owner authority |
 | [AV_PREVIEW_COORDINATION_V0_1.md](app/AV_PREVIEW_COORDINATION_V0_1.md) | 修改A/V transport、clock/device/decoder ports、buffer/sync、EOS、error或preview close |
 | [WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md](app/WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md) | 修改当前Workspace、每标签`ProjectSession`、runtime identity、lifecycle、path registry或`WorkspaceCommandRouter` delegation |
+| [DESKTOP_APPLICATION_ENTRY_WELCOME_V0_1.md](app/DESKTOP_APPLICATION_ENTRY_WELCOME_V0_1.md) | **Accepted设计；`REVIEW-DESIGN-DESKTOP-APPLICATION-ENTRY-WELCOME-001B = Accepted`；实现尚未开始**；设计package-owned GUI entry、QApplication/WorkspaceWindow生命周期及零标签Welcome，不授权公共API或Product完成声明 |
 
 ## 4. 数据结构与状态模型导航
 
