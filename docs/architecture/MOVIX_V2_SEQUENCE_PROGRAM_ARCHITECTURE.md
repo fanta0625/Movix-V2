@@ -4,7 +4,7 @@
 
 - 架构版本：`movix.sequence-program.v0.1`。
 - 状态：**Accepted；2026-07-27经战略总对话审核接受，2026-07-28由`DEC-PROJECT-EDIT-001`修订编辑迁移路线，2026-07-29的AUTH-NPE-D1-001增量由`REVIEW-NPE-D1-002`接受。**
-- 实施状态：本文的Architecture接受本身不提供blanket实施授权；当前累计NPE-CUT已经按后继Accepted Contract与独立授权实现Project/Sequence/ProgramSettings、v0.3 JSON、统一Project history、Compiler、ProjectSession及真实调用方切换。`IMPL-PROGRAM-SEMANTIC-EVALUATION-001G`又已完成并公开纯`movix.program`实现，2026-08-05由`REVIEW-IMPL-PROGRAM-SEMANTIC-EVALUATION-001G`最终审核接受；Consumer Preflight、cutover与产品接线仍未实现。
+- 实施状态：本文的Architecture接受本身不提供blanket实施授权；当前累计NPE-CUT已经按后继Accepted Contract与独立授权实现Project/Sequence/ProgramSettings、v0.3 JSON、统一Project history、Compiler、ProjectSession及真实调用方切换。`IMPL-PROGRAM-SEMANTIC-EVALUATION-001G`又已完成并公开纯`movix.program`实现，2026-08-05由`REVIEW-IMPL-PROGRAM-SEMANTIC-EVALUATION-001G`最终审核接受。Program Consumer Preflight / Adapters设计也已由`REVIEW-DESIGN-PROGRAM-CONSUMER-PREFLIGHT-ADAPTERS-001C = Accepted`接受；`movix.preflight` package、baseline/schema、consumer preflight实现、cutover与产品接线仍未开始。
 - 相关 ADR：[`ADR-0004`](../adr/0004-sequence-aggregate-and-shared-program-evaluation-ownership.md)，已于2026-07-27经战略总对话审核接受；Architecture/ADR自身不授权实现，001G来自2026-08-04用户独立明确授权。
 - 已接受前置：[`Workspace 与 Composition 长期架构`](MOVIX_V2_WORKSPACE_COMPOSITION_ARCHITECTURE.md)、[`ADR-0003`](../adr/0003-workspace-per-tab-session-and-composition-ownership.md) 与 [`Workspace Lifecycle / Command Delegation`](../app/WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md)。
 - 直接产品来源：[`Workspace / Project`](../product/WORKSPACE_PROJECT_REQUIREMENTS_V0_1.md)、[`Timeline / Editing`](../product/TIMELINE_EDITING_REQUIREMENTS_V0_1.md)、[`Preview / Monitoring`](../product/PREVIEW_MONITORING_REQUIREMENTS_V0_1.md)、[`Export / Delivery`](../product/EXPORT_DELIVERY_REQUIREMENTS_V0_1.md)、[`Audio / Mixing`](../product/AUDIO_MIXING_REQUIREMENTS_V0_1.md) 与 [`Color Management`](../product/COLOR_MANAGEMENT_REQUIREMENTS_V0_1.md)。
@@ -12,7 +12,7 @@
 
 本文拥有以下长期架构决定：产品Sequence与Core Timeline graph的聚合关系、ProgramSettings的持久owner、Project级mutation/history/revision交接、平台无关Program Semantic Evaluation的owner，以及Preview/Export consumer preflight边界。
 
-本文不拥有公开API、DTO、Protocol、enum、错误码、Project JSON字段、schema版本或迁移算法。`Sequence`、`ProgramSettings`、Project mutation/history及`movix.program`已经由各自详细Contract实现并公开；`Consumer Preflight`仍只是后继架构角色，不能写成当前公共能力。
+本文不拥有公开API、DTO、Protocol、enum、错误码、Project JSON字段、schema版本或迁移算法。`Sequence`、`ProgramSettings`、Project mutation/history及`movix.program`已经由各自详细Contract实现并公开；`movix.preflight`是已接受但尚未实现的后继架构owner，不能写成当前package、公共能力或cutover事实。
 
 真实来源优先级固定为：
 
@@ -354,22 +354,28 @@ Program Monitor与Export各自在consumer边界执行preflight：
 ```text
 the same immutable program semantics + capability requirements
                          +
-consumer request/policy（realtime monitor or frozen offline export）
-                         +
 adapted media readiness / revision observations
                          +
-adapted renderer/backend/device capabilities
+adapted common renderer/backend capability evidence
                          ↓
-Program Monitor preflight          Export preflight
+   movix.preflight shared evidence vocabulary
+     + common pure subdecision + comparator
+                         ↓
+Program Monitor final preflight    Export final preflight
+    + realtime policy                 + offline/delivery policy
                          ↓
 explicit executable / blocked / confirmation-required result
                          ↓
 consumer scheduler + renderer/backend adapter
 ```
 
-- Program Monitor preflight由Program Monitor coordination拥有，验证实时deadline、前台设备和realtime renderer能否忠实执行同一节目语义。
-- Export preflight由Export coordination拥有，针对冻结request验证离线renderer、codec/container、目标和媒体条件。
-- `movix.media`与backend只提供物理观察和能力事实；consumer adapter把具体PyAV/device/GPU状态转换成未来Preflight Contract定义的平台无关证据。
+- 已接受但尚未实现的纯`movix.preflight`拥有两端共享的Program source/capability evidence词汇、规范化、共同纯子判定和唯一common correlation comparator；它不拥有任何consumer最终ready、policy、result或lifecycle。
+- Program Monitor preflight由`movix.app`的Program Monitor coordination拥有最终realtime policy、result与lifecycle，验证实时deadline、前台设备和realtime renderer能否忠实执行同一节目语义。
+- Export preflight由`movix.export` coordination拥有最终offline/delivery policy、result与lifecycle，针对冻结request验证离线renderer、codec/container、目标和媒体条件。
+- `movix.media`与backend只提供物理观察和能力事实；consumer adapter把具体PyAV/device/GPU状态转换成已接受Preflight Contract定义的平台无关证据。
+- expected media baseline的持久真相属于`movix.core.Project`；当前物理media observation与纯比较属于`movix.media`；`movix.editing`只准备closed baseline change，唯一ProjectSession原子提交Project/history/revision/published state。上述baseline字段/schema和mutation均尚未实现，不能由preflight观察或结果反向写入。
+- immutable path/source context projection及`source_context_id/revision`只由每标签唯一ProjectSession从其published state发行和推进；Workspace只拥有canonical path registry/reservation并协调Save As，Preview与Export只能冻结、比较，不得发行第二份source context。
+- baseline持久化与unverified媒体的显式恢复入口是Preview/Export cutover硬前置；二者完成前不得切换到新preflight路线，也不得让一次当前observation自我接受成Project baseline。
 - 实时与离线能力可以不同。例如离线backend可以满足某能力而实时backend不能；此时Export可以通过、Program Monitor必须明确blocked或按已授权monitor-only政策提示，不能生成另一份简化节目冒充同一Program。
 - 相反，实时可执行而所选Export provider不支持时，Program Monitor可以通过而Export明确阻塞；Export不得删除effect、caption、audio贡献或改变Canvas后继续。
 - capability差异、missing media、stale revision和I/O条件只改变各consumer的preflight结果，不改变semantic evaluation、节目内容或共同能力需求。
@@ -401,23 +407,24 @@ renderer不得重新决定visible Clip、Track层级、audio inclusion/mix、Can
 movix.compiler ───────────────→ movix.core
 movix.editing  ───────────────→ movix.core
 movix.program  ───────────────→ movix.core
-                                  Project / Sequence / ProgramSettings /
-                                  Timeline graph / exact time
-                                           │
-                                           ↓
-                         immutable program semantics
-                         + shared capability requirements
-                              ┌────────────┴────────────┐
-                              ↓                         ↓
-              Program Monitor coordination     Export coordination
-                    + realtime preflight         + offline preflight
-                              ↑                         ↑
-                              └────────────┬────────────┘
-                    adapted media readiness / backend capabilities
-                                           │
-                                           ↓
-                         renderer / platform adapters
-                  PyAV / Qt / audio device / GPU / font / file I/O
+movix.media    ───────────────→ movix.core
+movix.preflight（Accepted、未实现）
+    ──→ movix.core + movix.program + movix.media公共纯值
+movix.app ──→ core + program + media + preflight公共纯API
+    └── Program Monitor final realtime policy / result / lifecycle
+movix.export ──→ core + program + media + preflight公共纯API
+    └── Export final offline/delivery policy / result / lifecycle
+renderer / platform leaf adapters
+    └──→ app / export + Qt / PyAV / device / GPU / font / file I/O
+```
+
+精确依赖固定为：
+
+```text
+movix.preflight -> movix.core + movix.program + movix.media公共纯值 + Python标准库
+movix.app / movix.export -> movix.preflight（仅在package实现并公开后）
+movix.core / movix.program / movix.media -X-> movix.preflight
+movix.preflight -X-> movix.app / movix.export / Qt / PyAV / 具体backend
 ```
 
 ### 9.2 owner 与依赖决定
@@ -425,10 +432,12 @@ movix.program  ───────────────→ movix.core
 - `movix.core`：拥有Project、Sequence、ProgramSettings、Timeline graph及领域合法性；不依赖program、editing、compiler、app、ui、export、PyAV、Qt或GPU。
 - `movix.compiler`：只依赖core和标准库；生成合法的第一代唯一Sequence及graph/settings，不持有节目真相，不自行发明unsupported专业语义。
 - `movix.editing`：只依赖core和标准库；拥有统一Project transaction/history语义，不依赖Program evaluator、Qt或backend。
-- 建议新增明确领域包 `movix.program`：只依赖core和标准库；拥有跨Preview/Export的只读Program Semantic Evaluation及平台无关能力需求，不拥有consumer preflight。
-- `movix.app`的Program Monitor coordination可以依赖core、program和media纯端口；拥有realtime transport/scheduling、realtime preflight与前台投影，不拥有节目解释。
-- `movix.export`可以依赖core、program和media公开纯能力；拥有freeze、offline preflight/scheduling、job、发布与report，不重解释graph/settings。
-- `movix.media`继续拥有physical observation、binding选择、decode/resample等纯值或后端；它不拥有Program，也不反向依赖program。具体媒体/backend事实由consumer adapter转换后进入preflight，不进入semantic evaluator。
+- 当前明确领域包`movix.program`只依赖core和标准库；拥有跨Preview/Export的只读Program Semantic Evaluation及平台无关能力需求，不拥有consumer preflight。
+- 已接受但尚未实现的明确领域包`movix.preflight`只依赖core、program、media公共纯值与标准库；拥有共享evidence词汇、共同纯子判定和common comparator，不依赖app、export、Qt、PyAV或具体backend。
+- `movix.app`的Program Monitor coordination可以依赖core、program和media纯端口，并在`movix.preflight`实现后依赖其公共纯API；拥有realtime transport/scheduling、最终realtime preflight policy/result/lifecycle与前台投影，不拥有节目解释。
+- `movix.export`可以依赖core、program和media公开纯能力，并在`movix.preflight`实现后依赖其公共纯API；拥有freeze、最终offline/delivery preflight policy/result/lifecycle、scheduling、job、发布与report，不重解释graph/settings。
+- `movix.media`继续拥有physical observation、binding选择、decode/resample等纯值或后端；它不拥有Program，也不反向依赖program或preflight。具体媒体/backend事实由consumer adapter转换后进入preflight，不进入semantic evaluator。
+- `movix.core`和`movix.program`也不得反向依赖preflight；共享层不能靠Protocol、回调或开放payload把app/export/backend注入进来。
 - renderer/backend是叶子消费者，可以依赖program语义与media/platform库；program不反向依赖任何renderer。
 - UI/ViewModel只消费Core/Program/runtime的不可变投影并发送intent；Qt不得持有Sequence、ProgramSettings、history、evaluation或renderer truth。
 
@@ -548,7 +557,7 @@ Project JSON仍不得保存：
 | Program Monitor | per-tab Program Monitor runtime及coordination | 否 | monitor-only状态否 | monitor generation；引用Project revision | realtime消费同一semantics/requirements并拥有realtime preflight | 否 |
 | Export request/job | origin tab的Export coordination；并发由Workspace全局仲裁 | job/report按Delivery政策，非Project JSON | 否，不反写Project | job identity/frozen request revision | 离线消费同一semantics/requirements并拥有offline preflight | 否 |
 | Program semantic evaluator | `movix.program`领域服务 | 否 | 否、只读 | 无可写revision；结果绑定输入revision | 生产共享平台无关节目语义与能力需求，不执行preflight | 否 |
-| Consumer preflight / adapters | Program Monitor或Export各自coordination；共同证据语义由后继Contract约束 | 否 | 否 | consumer request/generation或frozen job revision | 结合media/backend事实产生各自显式执行结果，不改节目 | 否 |
+| Consumer preflight / adapters | 已接受但尚未实现的`movix.preflight`拥有共享evidence/共同纯子判定/common comparator；app/export各自拥有最终policy/result/lifecycle | 否 | 否 | consumer request/generation或frozen job revision；source context只由ProjectSession发行 | 结合media/backend事实产生各自显式执行结果，不改节目 | 否 |
 | renderer/backend | Preview或Export叶子执行owner | 否 | 否 | request/job generation | preflight通过后执行semantics，不重解释 | 否 |
 | cache | 对应派生数据/cache manager | 否 | 否 | cache generation/key；不拥有Project revision | 只提供fresh可重建加速 | 否 |
 | Qt View | `movix.ui.qt` composition leaf | 只保存应用/UI设置，不保存Program | 否 | 无业务revision | 显示state并发送intent | **不能** |
@@ -557,7 +566,7 @@ Project JSON仍不得保存：
 
 第一阶段目标不再表述为一个可无限扩张的“第一批实现”，而是一个用户可验证的首个Sequence/Program产品闭环。闭环完成时，用户在真实产品路径创建/打开一个工程、编辑同一标准Timeline、修改持久节目设置、保存重开、Program Monitor查看并从同一节目语义启动Export；任何未支持或consumer能力不足均明确报告。
 
-该闭环拆成以下五个有顺序依赖、但各自拥有Contract/实现范围、自动测试和完成证据的子批次。当前子批次1–2已在累计NPE-CUT实现并通过战略审核；子批次3的`movix.program`实现、公开面和语言向量已由001G完成并通过最终战略审核。子批次4–5的consumer preflight、cutover、产品接线及完整产品闭环仍未完成。本文本身不替代各批独立授权和验收。
+该闭环拆成以下五个有顺序依赖、但各自拥有Contract/实现范围、自动测试和完成证据的子批次。当前子批次1–2已在累计NPE-CUT实现并通过战略审核；子批次3的`movix.program`实现、公开面和语言向量已由001G完成并通过最终战略审核。子批次4的Consumer Preflight / Adapters设计已经Accepted，但baseline/schema、package实现与cutover均未开始；子批次5的产品接线及完整产品闭环仍未完成。本文本身不替代各批独立授权和验收。
 
 ### 14.1 五个独立可验收子批次
 
@@ -566,7 +575,7 @@ Project JSON仍不得保存：
 | 1. Model / History（当前已实现） | 每Project唯一Sequence、排他1:1 graph ownership、Sequence-global ProgramSettings；Canvas/edit rate及Timeline mutation进入同一Project history/dirty/revision | Core合法性、graph owner排他、settings与Timeline edit交错Undo/Redo、失败/no-op/stale原子测试 | 不包含evaluator、backend、多Sequence |
 | 2. JSON Migration（当前已实现并通过NPE-CUT最终审核） | v0.3持久边界、Save/Reopen及v0.2受控迁移；单graph无损迁移，歧义/多Timeline安全阻塞 | identity/graph/settings round trip、全部精确Time/binding/display transform/A/V link保留、源文件不被失败迁移覆盖 | 不猜测多Timeline归属、不静默删除、不顺带定义Program DTO |
 | 3. Program Semantic Evaluation（001G实现与最终战略审核已完成） | 建立纯`movix.program`求值，只支持当前hard-cut video、linked original audio、gap、精确时间、display transform与首个闭环Canvas，并声明共同能力需求 | `PSE-001`–`PSE-036`平台无关fixture证明三类入口与Preview/Export投影共享相同semantics/requirements；非法或unknown graph语义明确拒绝；无Qt/PyAV/media backend依赖 | media readiness、provider选择、decode/render、consumer preflight |
-| 4. Consumer Preflight / Adapters | Program Monitor和Export分别把media/backend观察适配到realtime/offline preflight，并把当前resolver/PyAV/Export primitives接到共同semantics | 相同节目语义与能力需求下，能力相同结论一致；能力不同时允许不同显式preflight结果但语义不变；freeze/stale/failure证据 | QWidget产品布局、完整renderer、静默降级或consumer私有节目解释 |
+| 4. Consumer Preflight / Adapters（设计Accepted，实现未开始） | `movix.preflight`提供共同纯子判定；Program Monitor和Export分别把media/backend观察适配到最终realtime/offline preflight，并把当前resolver/PyAV/Export primitives接到共同semantics | 相同节目语义与能力需求下，能力相同结论一致；能力不同时允许不同显式preflight结果但语义不变；freeze/stale/failure证据 | QWidget产品布局、完整renderer、静默降级或consumer私有节目解释 |
 | 5. 产品接线 / 验收 | 在真实产品入口把Project Session、Timeline intent、Program Monitor和Export接成最小可见闭环，执行自动回归与针对性人工验收 | 新建/打开、Timeline编辑、Canvas/edit rate修改、Undo/Redo、Save/Reopen、Program显示、Export冻结及错误gate的产品路径证据；Qt smoke检查无traceback | 借机实现完整Workspace、多Sequence、P1/P2专业能力、release或AI产品入口 |
 
 子批次5可以依赖另行接受并实现的Workspace/composition前置，但不得以“产品接线”为名补做完整Workspace架构。若前置尚未就绪，应明确等待，不能以临时窗口冒充真实产品验收。
@@ -624,7 +633,7 @@ Project JSON仍不得保存：
 2. **Project-level Unified History Contract（当前已实现）**：固定并描述当前跨Timeline/settings事务、cursor/branch/no-op/failure、dirty/revision与stale交接；Media/AI新增change family仍需各自Contract。
 3. **Project JSON Migration Contract（当前已实现）**：[Project JSON v0.3与Legacy Migration Contract](../formats/PROJECT_JSON_V0_3.md)固定严格单graph表示、无rate Timeline、唯一rate消费TimelineEditor、legacy迁移、Core唯一snapshot及破坏性cutover；当前schema/writer和产品调用链已经切换。
 4. **Program Semantic Evaluation Contract（当前实现与最终战略审核已完成）**：固定纯Project/Sequence输入、节目语义、能力需求、时间/range、revision correlation和平台无关测试向量；明确排除media/backend preflight。
-5. **Consumer Preflight / Adapters Contract**：固定共同能力需求和media/backend观察如何进入realtime/offline preflight、允许的结果差异及不得改写节目规则；不定义具体PyAV/Qt对象。
+5. **Consumer Preflight / Adapters Contract（Accepted设计，实现未开始）**：[Program Consumer Preflight / Adapters v0.1](../program/PROGRAM_CONSUMER_PREFLIGHT_ADAPTERS_V0_1.md)固定`movix.preflight`共同纯子判定、app/export最终policy、分层baseline/media/editing/ProjectSession owner、允许的结果差异及不得改写节目规则；`REVIEW-DESIGN-PROGRAM-CONSUMER-PREFLIGHT-ADAPTERS-001C = Accepted`。它不定义具体PyAV/Qt对象，也不授权package、API或cutover。
 6. **Monitoring Contract**：在semantic evaluation与preflight边界稳定后固定Source/Program transport、monitor-only状态、realtime调度、错误与多标签runtime。
 7. **ExportPlan vNext Contract**：改为冻结Sequence/program semantics、capability requirements与Delivery request，并执行offline preflight，继承当前grid/revision/job/publication证据。
 
@@ -634,7 +643,7 @@ Project JSON仍不得保存：
 
 ### 16.2 ADR 与Architecture分工
 
-- ADR-0004记录不可逆的聚合与owner选择：方案B、排他1:1 graph ownership、ProgramSettings只拥有Sequence-global根、共享semantic evaluator由独立平台无关`movix.program`拥有、consumer preflight不得改写节目。
+- ADR-0004记录不可逆的聚合与owner选择：方案B、排他1:1 graph ownership、ProgramSettings只拥有Sequence-global根、共享semantic evaluator由独立平台无关`movix.program`拥有；已接受但尚未实现的`movix.preflight`拥有共同纯子判定/common comparator，app/export各自拥有最终policy/result/lifecycle，consumer preflight不得改写节目。
 - 本Architecture记录当前事实、标准Timeline结构、设置分类、semantic/preflight数据流、模块边界、迁移约束、首个产品闭环拆批和验收场景。
 - 未来Contract拥有具体类型、字段、状态、错误、revision、continuation与行为矩阵。
 - Project JSON字段/schema/迁移算法只属于格式与迁移Contract。
@@ -692,7 +701,7 @@ Save不是editing transaction。它在ProjectSession/Workspace已接受publicati
 - Core、Project JSON与Compiler已经实现唯一Sequence、排他graph和持久ProgramSettings；Timeline没有rate，v0.3是当前schema/writer。
 - per-tab ProjectSession和原生Project editing已经实现统一graph/settings history、完整snapshot/baseline/dirty、revision与Save交接；旧DocumentSession/TimelineEditSession/EditHistory已退出。
 - `movix.program`已经实现并公开共享Program Semantic Evaluation v0.1；它只依赖Core与标准库，三个入口共享全graph admission、选择、聚合、dependency和capability算法。
-- Preview/Export仍分别直接读取当前有限resolver，并把节目选择、媒体条件和backend能力混在各自路径；分离的consumer preflight与对`movix.program`的原子cutover尚未完成。
+- Consumer Preflight / Adapters设计已经Accepted；`movix.preflight` package、baseline/schema、分离的consumer preflight与对`movix.program`的原子cutover尚未实现，Preview/Export仍分别直接读取当前有限resolver并把节目选择、媒体条件和backend能力混在各自路径。
 - Canvas已经持久进入ProgramSettings并进入Program evaluator intent；Program Monitor仍没有对该结果的产品接线，也没有完整Color/Mix/Effects/Text语义。
 - AVPreviewCoordinator、ExportPlan与PyAV backend继续按现有Contract运行；本文未修改它们。
 - API Map、`PROJECT_CONTEXT`、其余详细Contract、全量测试、最终代码态人工证据与最终战略审核均已随累计NPE-CUT完成；`REVIEW-NPE-CUT-FINAL-001 = Accepted`，changeset可以进入用户授权提交状态。README按项目策略延期至产品阶段完成或用户另行明确授权后集中同步，不属于本次NPE-CUT门禁。
@@ -707,7 +716,7 @@ Save不是editing transaction。它在ProjectSession/Workspace已接受publicati
 - edit rate已经迁到ProgramSettings唯一owner；后继代码必须持续扫描并测试，防止Timeline字段、缓存或迁移后双写回流。
 - 统一Project history当前覆盖Timeline与ProgramSettings；Media、AI及未来专业对象加入时，事务快照粒度、冲突检测和内存成本仍需要各领域Contract与性能证据。
 - Program Semantic Evaluation跨video/audio/color/effects/text增长后可能需要增量求值；性能优化不得让Preview/Export语义分叉。
-- realtime/offline preflight各有owner，存在能力词汇、媒体观察和错误政策漂移风险；共同capability requirements和跨consumer向量必须防止“同名能力、不同含义”。
+- `movix.preflight`共同纯子判定owner已接受但尚未实现；能力词汇、媒体观察和错误政策仍有在实施/cutover时漂移的风险，共同capability requirements和跨consumer向量必须防止“同名能力、不同含义”。
 - 当前top-visible + linked original audio测试只覆盖首个闭环硬切，不证明未来compositing/mix正确。
 - 字体、DSP、GPU和color执行能力仍未选择；缺少可靠backend时相应consumer preflight必须阻塞，可能暂时缩小可监看或可交付fixture，但不能静默降级语义。
 - 五个子批次跨Core、JSON、program、consumer和真实产品接线；任何一批未独立验收都不能用后续集成结果倒推其完成，Workspace/composition前置延迟也可能阻塞最终产品闭环。
@@ -728,4 +737,4 @@ M1–M3/H1–H3已分别通过战略审核；`AUTH-H4-001`已在产生任何提�
 
 当前累计NPE-CUT已经实现目标Model、v0.3 JSON、Compiler、ProjectSession/unified history、真实调用方和旧路线删除；公开editing为准确18项，legacy只显式迁移。其后`IMPL-PROGRAM-SEMANTIC-EVALUATION-001G`已经实现并公开47项`movix.program` API与`PSE-001`–`PSE-036`向量，并由`REVIEW-IMPL-PROGRAM-SEMANTIC-EVALUATION-001G = Accepted`完成最终战略审核。该结果不授权或宣称Consumer Preflight/Adapters、Monitoring cutover、ExportPlan vNext或完整专业NLE能力已经完成，也不得恢复旧E/E2b2d2c3f1、旧v0.12.3接线或任何compatibility/fallback路线。
 
-NPE-CUT所需详细Contract、API Map/`PROJECT_CONTEXT`校准、全量测试、最终代码态人工证据和最终战略审核均已完成；`REVIEW-NPE-CUT-FINAL-001 = Accepted`。README继续按项目策略延期。001G最终战略审核也已由`REVIEW-IMPL-PROGRAM-SEMANTIC-EVALUATION-001G = Accepted`关闭；当前下一战略门是Preview/Export Consumer Preflight / Adapters设计。consumer preflight实现、旧resolver原子cutover、Preview/Export产品接线、Application Entry / Welcome、真实产品人工验收及完整专业NLE能力仍是后继工作。
+NPE-CUT所需详细Contract、API Map/`PROJECT_CONTEXT`校准、全量测试、最终代码态人工证据和最终战略审核均已完成；`REVIEW-NPE-CUT-FINAL-001 = Accepted`。README继续按项目策略延期。001G最终战略审核也已由`REVIEW-IMPL-PROGRAM-SEMANTIC-EVALUATION-001G = Accepted`关闭；Consumer Preflight / Adapters设计已由`REVIEW-DESIGN-PROGRAM-CONSUMER-PREFLIGHT-ADAPTERS-001C = Accepted`关闭，但实施与cutover继续暂停。下一全局战略门为`DESIGN-DESKTOP-APPLICATION-ENTRY-WELCOME-001`。baseline/schema、consumer preflight实现、旧resolver原子cutover、Preview/Export产品接线、Application Entry / Welcome、真实产品人工验收及完整专业NLE能力仍是后继工作；未来恢复preflight必须服从其Accepted Contract §15顺序。

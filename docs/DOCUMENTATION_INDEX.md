@@ -86,7 +86,8 @@ API地图不是计划API清单、runtime manifest或数据结构大全。计划�
 
 | 文档 | 什么时候读 |
 | --- | --- |
-| [PROGRAM_SEMANTIC_EVALUATION_V0_1.md](program/PROGRAM_SEMANTIC_EVALUATION_V0_1.md) | 实现、消费或审核跨Preview/Export共享的只读Program节目求值、时间/EOS、video/audio选择、Canvas意图、资源依赖、能力需求与revision correlation；Contract已Accepted，`REVIEW-IMPL-PROGRAM-SEMANTIC-EVALUATION-001G = Accepted`，下一战略门是Preview/Export Consumer Preflight / Adapters设计，consumer cutover尚未完成 |
+| [PROGRAM_SEMANTIC_EVALUATION_V0_1.md](program/PROGRAM_SEMANTIC_EVALUATION_V0_1.md) | 实现、消费或审核跨Preview/Export共享的只读Program节目求值、时间/EOS、video/audio选择、Canvas意图、资源依赖、能力需求与revision correlation；Contract已Accepted，`REVIEW-IMPL-PROGRAM-SEMANTIC-EVALUATION-001G = Accepted`；后继Consumer Preflight / Adapters设计也已Accepted，但baseline/preflight/cutover尚未实现 |
+| [PROGRAM_CONSUMER_PREFLIGHT_ADAPTERS_V0_1.md](program/PROGRAM_CONSUMER_PREFLIGHT_ADAPTERS_V0_1.md) | **Accepted设计、尚未实现**；`REVIEW-DESIGN-PROGRAM-CONSUMER-PREFLIGHT-ADAPTERS-001C = Accepted`；固定`movix.preflight`共同Program资源/能力子判定与common comparator、app/export各自最终policy、分层baseline/media/editing/ProjectSession边界、closed result/recovery、完整状态矩阵与未来cutover硬前置；未公开、未cutover，实施继续暂停 |
 | [PROJECT_UNIFIED_HISTORY_V0_1.md](editing/PROJECT_UNIFIED_HISTORY_V0_1.md) | 修改当前18项公共editing API、Project统一history或`ProjectSession`唯一commit/history边界 |
 | [MEDIA_PROBE_IMPORT_V0_1.md](media/MEDIA_PROBE_IMPORT_V0_1.md) | 修改probe/import、cadence、display、binding或Asset原子导入 |
 | [AUDIO_PLAYBACK_RESOLUTION_V0_1.md](media/AUDIO_PLAYBACK_RESOLUTION_V0_1.md) | 修改preview audio节目解析、sample grid、PTS或resampler phase |
@@ -114,6 +115,7 @@ API地图不是计划API清单、runtime manifest或数据结构大全。计划�
 | Project JSON schema、writer与migration | 当前`movix.core`及Project JSON v0.3 Contract；v0.2/v0.1只作为legacy输入与历史格式 |
 | Project transaction/history/edit façade | 当前`movix.editing` + 每标签`ProjectSession`；Project-level Unified History |
 | Program Semantic Evaluation、source dependency与共同capability requirement | `movix.program`；[Program Semantic Evaluation](program/PROGRAM_SEMANTIC_EVALUATION_V0_1.md)（Contract与001G实现均已Accepted） |
+| Program Consumer Preflight共同词汇/判定与Preview/Export专属policy | 已接受但尚未实现的未来`movix.preflight`拥有共同纯子判定/common comparator，app/export各自拥有最终policy/result/lifecycle；见[Program Consumer Preflight / Adapters](program/PROGRAM_CONSUMER_PREFLIGHT_ADAPTERS_V0_1.md)。package与代码公共面尚不存在 |
 | Media probe/import/binding/audio time | `movix.media`；Media Probe / Import与Audio Playback Resolution |
 | Project/session、storage、semantic baseline、dirty、revision与commit | 当前`movix.app.ProjectSession`；Workspace Lifecycle、Unified History与Project JSON v0.3 Contract |
 | Command invocation/result/dialog/effect/continuation与状态投影 | 当前`movix.app.workspace_commands`与唯一`WorkspaceCommandRouter`；Workspace Lifecycle / Command Delegation |

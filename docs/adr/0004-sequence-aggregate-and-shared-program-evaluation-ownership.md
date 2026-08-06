@@ -1,11 +1,11 @@
 # ADR-0004：Sequence 聚合与共享 Program Semantic Evaluation owner
 
-- 状态：**Accepted；2026-07-27经战略总对话审核接受，2026-07-28由`DEC-PROJECT-EDIT-001`修订编辑迁移路线**
+- 状态：**Accepted；2026-07-27经战略总对话审核接受，2026-07-28由`DEC-PROJECT-EDIT-001`修订编辑迁移路线，2026-08-06由`REVIEW-DESIGN-PROGRAM-CONSUMER-PREFLIGHT-ADAPTERS-001C = Accepted`接受consumer preflight owner增量**
 - 接受范围：方案B及本ADR所列owner、依赖与直接替换边界
 - 日期：2026-07-27
-- 实施授权：ADR自身不提供blanket授权；Model/History、JSON/NPE-CUT已按各自独立授权完成，`IMPL-PROGRAM-SEMANTIC-EVALUATION-001G`由用户于2026-08-04独立授权，并于2026-08-05由`REVIEW-IMPL-PROGRAM-SEMANTIC-EVALUATION-001G = Accepted`完成最终战略审核；Consumer Preflight/Adapters与产品接线仍未授权
+- 实施授权：ADR自身不提供blanket授权；Model/History、JSON/NPE-CUT已按各自独立授权完成，`IMPL-PROGRAM-SEMANTIC-EVALUATION-001G`由用户于2026-08-04独立授权，并于2026-08-05由`REVIEW-IMPL-PROGRAM-SEMANTIC-EVALUATION-001G = Accepted`完成最终战略审核；Consumer Preflight/Adapters Contract虽已Accepted，但`movix.preflight` package、baseline/schema、preflight实现、cutover与产品接线仍未授权或实现
 - 适用范围：Movix v2 第一代 Sequence、ProgramSettings、统一 Program Semantic Evaluation 及 Preview/Export consumer preflight边界
-- 相关文档：`docs/architecture/MOVIX_V2_SEQUENCE_PROGRAM_ARCHITECTURE.md`、`docs/architecture/MOVIX_V2_WORKSPACE_COMPOSITION_ARCHITECTURE.md`、`docs/product/TIMELINE_EDITING_REQUIREMENTS_V0_1.md`、`docs/product/PREVIEW_MONITORING_REQUIREMENTS_V0_1.md`、`docs/product/EXPORT_DELIVERY_REQUIREMENTS_V0_1.md`
+- 相关文档：`docs/architecture/MOVIX_V2_SEQUENCE_PROGRAM_ARCHITECTURE.md`、`docs/program/PROGRAM_CONSUMER_PREFLIGHT_ADAPTERS_V0_1.md`、`docs/architecture/MOVIX_V2_WORKSPACE_COMPOSITION_ARCHITECTURE.md`、`docs/product/TIMELINE_EDITING_REQUIREMENTS_V0_1.md`、`docs/product/PREVIEW_MONITORING_REQUIREMENTS_V0_1.md`、`docs/product/EXPORT_DELIVERY_REQUIREMENTS_V0_1.md`
 
 ## Context
 
@@ -49,10 +49,16 @@
 14. cache只保存与exact输入revision及相应能力/媒体证据绑定的可重建派生结果；cache状态不进入Project/history/dirty。
 15. 首个Sequence/Program产品闭环拆为Model/History、JSON Migration、Program Semantic Evaluation、Consumer Preflight/Adapters、产品接线/验收五个独立授权和验收子批次；前一批完成不能由后一批集成结果代替。
 16. 原生Project级编辑入口与per-tab Project Session/unified history是唯一目标编辑边界。旧`TimelineEditSession`、`EditHistory`及其独立command stack不演进为compatibility adapter，不保留H3-backed双构造路线，也不与新owner长期并存；只复用能够直接符合新模型且不引入影子Project/history/cursor的领域语义和测试向量。真实调用方直接迁移后删除旧实现。
+17. 已接受但尚未实现的纯Python顶级领域包`movix.preflight`拥有共享Program source/capability evidence词汇、规范化、共同纯子判定和唯一common correlation comparator。其固定依赖是`movix.core + movix.program + movix.media`公共纯值与标准库；它不得依赖app、export、Qt、PyAV或具体backend，core、program和media也不得反向依赖preflight。
+18. `movix.app`继续拥有Program Monitor最终realtime policy、result与lifecycle；`movix.export`继续拥有最终offline/delivery policy、result与lifecycle。两者只可在`movix.preflight`实现并公开后依赖其公共纯API；共享子判定不成为第三个consumer，也不接管最终ready。
+19. expected media baseline的持久真相属于Core Project；当前物理media observation与纯比较属于`movix.media`；`movix.editing`只拥有closed baseline change与pure prepare；每标签唯一ProjectSession原子提交Project/history/revision/published state，并独家发行和推进immutable path/source context projection及`source_context_id/revision`。Workspace只拥有canonical path registry/reservation与Save As外层协调，不成为第二个source-context issuer或commit owner。
+20. consumer preflight只能读取exact Program结果并结合冻结证据判定，不得重新遍历graph、改写Program semantics/dependencies/requirements、修改Project/baseline/history，或在失败时回退旧resolver。baseline持久化和unverified媒体显式恢复入口完成前，Preview与Export均不得cutover。
 
 未来nested、multicam、compound或复用能力不得默认让多个Sequence共享同一可变graph。若未来产品确需其他ownership模型，必须作为本ADR的显式替换评审，而不是在实现中放松1:1约束。
 
-以上名称是架构角色，不是公共API登记。具体类型、字段、状态、错误、revision correlation和迁移规则必须由后继Contract决定。
+以上名称是架构角色，不是公共API登记。Consumer preflight的候选类型、状态、错误与correlation由已接受的Program Consumer Preflight / Adapters Contract约束；baseline字段/schema、迁移规则及最终公开API仍须由对应后继Contract与独立实施审核决定。
+
+上述17–20项只接受长期owner与依赖边；`movix.preflight` package当前不存在，本ADR不据此提供blanket implementation授权，也不允许提前登记候选API或改变当前公共数量。
 
 ## Alternatives considered
 
@@ -81,6 +87,8 @@
 - 第一代无需current Sequence session state，也不会提前暴露多Sequence；
 - 当前Core graph、精确Time、binding/display transform/A/V link、editing原子性及Preview/Export hard-cut向量可以迁移复用；
 - Program Monitor与Export有单一平台无关节目解释owner和共同能力需求；各自preflight可以反映realtime/offline能力差异而不分叉节目；
+- 共享preflight证据、共同纯子判定和freshness比较有唯一未来owner，同时app/export保留最终consumer policy/result/lifecycle；
+- Core baseline、media observation、editing prepare、ProjectSession commit/source-context发行边界保持分层，不形成第二truth或第二commit owner；
 - Core/program保持无Qt/PyAV/GPU依赖，renderer和第三方库可以在叶子边界替换；
 - Workspace/per-tab Runtime继续只拥有生命周期与瞬时状态，不拥有Program真相。
 
@@ -100,6 +108,7 @@
 - 不修改当前Core/Project JSON/Preview/Export Contract；当前运行行为仍是多个技术Timeline可能存在、session-only Canvas和有限top-visible + linked original audio；
 - 不决定`OPEN-041`或Interchange / Extensibility候选；
 - ProgramSettings不是万能字典，未来领域对象owner仍需各自Contract固定；consumer preflight结果也不是ProgramSettings或Project内容。
+- `movix.preflight` package、其候选API、baseline/schema、Preview/Export preflight与cutover均尚未实现；本ADR及Accepted Contract都不自动授权这些工作。
 
 ## Replacement triggers
 
@@ -136,4 +145,4 @@
 
 M1–M3/H1–H3及累计NPE-CUT已经通过各自独立实施与最终战略审核；`AUTH-H4-001`已撤回且未产生提交，旧兼容路线不得恢复。`IMPL-PROGRAM-SEMANTIC-EVALUATION-001G`已经按独立用户授权实现纯`movix.program`、47项package-root API和`PSE-001`–`PSE-036`语言向量；它没有修改本ADR的owner、依赖或替换边界，并已由`REVIEW-IMPL-PROGRAM-SEMANTIC-EVALUATION-001G = Accepted`完成最终战略审核。
 
-当前下一战略门是Preview/Export Consumer Preflight / Adapters设计；设计接受与后继独立实现授权完成后，才可开始consumer preflight实现，随后才是旧resolver原子cutover与Preview/Export真实产品接线。Program实现完成不授权consumer读取媒体/backend事实后改写语义，也不表示任何PM/EDL场景已经完成人工验收；Application Entry / Welcome与真实产品人工验收也仍未完成。
+Program Consumer Preflight / Adapters设计已经由`REVIEW-DESIGN-PROGRAM-CONSUMER-PREFLIGHT-ADAPTERS-001C = Accepted`接受，但preflight实施继续暂停；未来恢复仍须先完成baseline Contract/schema、持久baseline、editing/ProjectSession事务、unverified显式恢复入口及media observation等Contract §15前置，之后才可实现preflight并执行旧resolver原子cutover。下一全局战略门为`DESIGN-DESKTOP-APPLICATION-ENTRY-WELCOME-001`。该状态不授权consumer读取媒体/backend事实后改写语义，也不表示任何PM/EDL/Media场景已经完成；真实产品人工验收仍未完成。

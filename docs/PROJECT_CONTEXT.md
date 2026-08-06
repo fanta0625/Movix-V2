@@ -65,6 +65,8 @@ Preview和Export的详细状态分别见[A/V Preview Coordination](app/AV_PREVIE
 - 当前成功范围是hard-cut video、linked original audio、规范静音、gap/empty/EOS/after-EOS、Core conform/display transform与Program Canvas intent；audio-only、独立audio与`TextClip`仍返回typed unsupported，forward新Core语义返回typed unknown。
 - `tests/vectors/program_semantics/v0_1/`以固定schema保存30份JSON、74个全局唯一case并覆盖`PSE-001`–`PSE-036`的完整mode矩阵；每个case携带非空test-only `pse_ids`，fixture只包含完整Project、完整expected和明确测试控制，不是consumer实现。
 - Preview/Export尚未cutover到该公共结果，consumer preflight与真实产品人工验收仍是后继门；当前不得把Program领域实现完成写成PM/EDL场景完成。
+- [Program Consumer Preflight / Adapters v0.1](program/PROGRAM_CONSUMER_PREFLIGHT_ADAPTERS_V0_1.md)已经完成001A–001C设计与返修，并由`REVIEW-DESIGN-PROGRAM-CONSUMER-PREFLIGHT-ADAPTERS-001C = Accepted`接受。未来纯`movix.preflight`拥有共享evidence词汇、共同纯子判定和common comparator；app/export各自保留最终consumer policy/result/lifecycle。该package、baseline/schema、preflight、公共API、旧resolver cutover和产品接线均尚未实现。
+- Accepted分层边界是Core Project持久expected baseline、media当前物理observation/纯比较、editing closed change/pure prepare与每标签唯一ProjectSession原子commit；immutable source-context projection及其identity/revision也只由ProjectSession发行。`movix.preflight`未来只依赖core、program、media公共纯值与标准库，不依赖app/export/Qt/PyAV/backend；core/program/media不反向依赖它。
 
 详细行为见[Program Semantic Evaluation v0.1](program/PROGRAM_SEMANTIC_EVALUATION_V0_1.md)。
 
@@ -108,7 +110,7 @@ Preview和Export的详细状态分别见[A/V Preview Coordination](app/AV_PREVIE
 - `eff141f`至`54926ce`已经完成001A–001F private foundation；用户明确授权的`IMPL-PROGRAM-SEMANTIC-EVALUATION-001G`已经完成instant、dependency、capability、三个公共evaluator、精确47项包根API、`PSE-001`–`PSE-036`向量和状态文档同步。2026-08-05最终战略审核已接受该实现：`REVIEW-IMPL-PROGRAM-SEMANTIC-EVALUATION-001G = Accepted`。
 - 001G当前自动证据包括：`tests/program`为`437 passed`；两个不同`PYTHONHASHSEED`各为`437 passed`；unknown/future enum专项10项、instant/dependency/public evaluator/API专项13项、向量76项、Core media-time/link/snapshot/Project JSON定向170项均通过；完整snapshot/规范document bytes只读、47项owner identity、compileall、AST/import、JSON/schema及diff扫描均通过。
 - 原始全仓Qt native crash已确认是独立测试生命周期缺陷：六个Qt测试文件过去可能临时创建并丢弃`QApplication` Python wrapper。当前`tests/ui/conftest.py`唯一session owner与per-test Qt清理边界已经修复该问题，未修改生产Qt或新增依赖；修复后的原始单进程全仓整合结果为`1901 passed, 1 skipped`、退出码0且无`0xC0000005`。唯一skip仍是当前Windows账户无法创建symlink的`WinError 1314`；PySide6测试没有因缺失跳过。2026-08-05复核结论为`REVIEW-FIX-QT-TEST-APPLICATION-LIFECYCLE-001 = Accepted`。
-- Program实现不修改Core/schema或consumer；当前下一战略门是Preview/Export Consumer Preflight / Adapters设计。consumer preflight实现、旧resolver原子cutover、Preview/Export产品接线、Application Entry / Welcome和真实产品人工验收仍未完成。
+- Program实现不修改Core/schema或consumer；Preview/Export Consumer Preflight / Adapters设计已经Accepted，但preflight实施继续暂停。下一全局战略门唯一为`DESIGN-DESKTOP-APPLICATION-ENTRY-WELCOME-001`；未来恢复preflight仍必须服从其Accepted Contract §15顺序。baseline/schema、consumer preflight实现、旧resolver原子cutover、Preview/Export产品接线、Application Entry / Welcome和真实产品人工验收仍未完成。
 
 历史实施批次、测试数量和审核流水留在详细Contract、Architecture、阶段Plan及Git，不在本短上下文重复。
 
@@ -116,7 +118,7 @@ Preview和Export的详细状态分别见[A/V Preview Coordination](app/AV_PREVIE
 
 以下是后继产品工作，不应误写成NPE-CUT失败：
 
-- Preview/Export consumer preflight与旧resolver原子cutover尚未完成；consumer当前尚未消费已公开的`movix.program`结果。
+- media expected baseline/schema、Preview/Export consumer preflight与旧resolver原子cutover尚未完成；consumer当前尚未消费已公开的`movix.program`结果。
 - package-owned Application Launcher / Entry与零标签真实Welcome尚未实现；当前example启动器和空`QTabWidget`不能算`NAV-001`、`NAV-002`或`WP-SC-001`完成。
 - audio-only、`TextClip`和contentless trailing gap等Program Contract明确差距没有因设计接受而完成。
 - Preview尚未按`ProgramCanvas`执行fit/center/black构图。
@@ -134,14 +136,15 @@ Preview和Export的详细状态分别见[A/V Preview Coordination](app/AV_PREVIE
 ```text
 core <- compiler
 core <- editing
+core <- program
 core <- media <- export
 core <- ui(pure)
-core/editing/media/ui(pure) <- app
+core/editing/program/media/ui(pure) <- app
 core/ui/app/media/export <- ui.qt
 core/compiler/app/export/ui.qt <- examples composition root
 ```
 
-`movix.editing`只依赖core和标准库；`movix.app`不得直接依赖PyAV/PySide6；Qt/PyAV对象不得进入Core、Project JSON或editing history。
+`movix.editing`和当前`movix.program`都只依赖core和标准库；`movix.app`不得直接依赖PyAV/PySide6；Qt/PyAV对象不得进入Core、Project JSON或editing history。已接受但尚未实现的未来边固定为`preflight -> core + program + media公共纯值 + 标准库`、`app/export -> preflight公共纯API`；core/program/media不得反向依赖preflight，preflight不得依赖app/export/Qt/PyAV/backend。
 
 | 任务 | 优先读取 |
 | --- | --- |
@@ -151,6 +154,7 @@ core/compiler/app/export/ui.qt <- examples composition root
 | Workspace / ProjectSession / command / Qt composition | Workspace Lifecycle、Workspace Architecture与ADR-0003 |
 | Preview | A/V Preview Coordination |
 | Export | Export Plan、Backend与Coordination |
+| Preview/Export Consumer Preflight / Adapters设计、审核或未来实施 | Program Consumer Preflight / Adapters、Program Semantic Evaluation、Sequence / Program Architecture与ADR-0004 |
 | 公共API盘点或变更 | Python Package API Maps、owner `__init__.py`、详细Contract与公共导入测试 |
 
 旧[Document Lifecycle](app/DOCUMENT_LIFECYCLE_V0_1.md)与旧[Command Routing](app/COMMAND_ROUTING_V0_1.md)只解释被替代的单document/旧Router历史路线，不是当前`ProjectSession`、Workspace lifecycle或`WorkspaceCommandRouter` authority。完整文档地图见[DOCUMENTATION_INDEX.md](DOCUMENTATION_INDEX.md)。

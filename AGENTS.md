@@ -103,6 +103,7 @@ Movix v2 是 Python 3.11+ 项目，使用 `src/` layout。
 src/movix/core/       Project、Timeline graph、时间、Project JSON与Core编辑语义
 src/movix/compiler/   Simple Plan JSON -> Core Project
 src/movix/editing/    平台无关编辑事务、history与session能力
+src/movix/program/    平台无关Program Semantic Evaluation与共同capability requirements
 src/movix/media/      媒体probe/import、binding、audio time与可选PyAV边界
 src/movix/export/     Export plan、profile/capability、backend与job coordination
 src/movix/app/        Document/command/preview/storage等应用协调与composition边界
@@ -134,15 +135,25 @@ docs/app/                       app lifecycle、routing与API地图
 必须保持依赖方向清晰：
 
 ```text
-movix.core          不依赖compiler、editing、media、export、app或ui
+movix.core          不依赖compiler、editing、program、preflight、media、export、app或ui
 movix.compiler      可以依赖core
 movix.editing       只依赖core和标准库
-movix.media         可以依赖core与optional PyAV；不依赖Qt、app或editing
-movix.export        可以依赖core、movix.media公共API，并只在backend边界使用optional PyAV；纯plan/profile/capability层不依赖PyAV，整个包不依赖app、editing或Qt
+movix.program       只依赖core和标准库；不依赖preflight、media、app、export、Qt、PyAV或backend
+movix.media         可以依赖core与optional PyAV；不依赖program、preflight、Qt、app或editing
+movix.export        可以依赖core、program、movix.media公共API，并在preflight实现后依赖其公共纯API；只在backend边界使用optional PyAV；纯plan/profile/capability层不依赖PyAV，整个包不依赖app、editing或Qt
 movix.ui / viewmodel 可以依赖core；保持纯Python且不依赖PySide6
-movix.app           可以依赖core、editing、ui的纯Python边界及media公共API；不得直接依赖PyAV/PySide6
+movix.app           可以依赖core、editing、program、ui的纯Python边界及media公共API，并在preflight实现后依赖其公共纯API；不得直接依赖PyAV/PySide6
 movix.ui.qt         可以依赖core、ui/viewmodel、app/media/export公共API与PySide6；只在既有adapter边界使用optional PyAV
 examples            是composition root，可以组装core、compiler、app、export与ui.qt
+```
+
+`REVIEW-DESIGN-PROGRAM-CONSUMER-PREFLIGHT-ADAPTERS-001C = Accepted`只接受以下未来依赖边；`src/movix/preflight/`当前尚不存在，不得据此把它写成已实现模块、登记公共API或开始cutover：
+
+```text
+movix.preflight -> core + program + media公共纯值 + 标准库
+app / export -> preflight公共纯API（仅在package实现并公开后）
+core / program / media -X-> preflight
+preflight -X-> app / export / Qt / PyAV / 具体backend
 ```
 
 当前核心原则：

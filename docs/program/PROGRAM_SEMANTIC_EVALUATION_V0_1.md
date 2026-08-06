@@ -8,6 +8,7 @@
 - 长期 owner：`movix.program`。
 - 实施状态：**Program实现完成并已通过最终战略审核。** `IMPL-PROGRAM-SEMANTIC-EVALUATION-001G`已实现纯`movix.program`、三个公共evaluator、47项package-root API及`PSE-001`–`PSE-036`静态语言无关向量；2026-08-05复核结论为`REVIEW-IMPL-PROGRAM-SEMANTIC-EVALUATION-001G = Accepted`。本状态不等同于后继consumer、cutover或Product验收完成。
 - 本文接受本身不授权代码实现；本次`movix.program`实现来自用户对`IMPL-PROGRAM-SEMANTIC-EVALUATION-001G`的独立明确授权。该授权不包含consumer cutover、Monitoring、ExportPlan vNext、Qt接线、媒体探测、renderer或产品验收。
+- 后继设计状态：[Program Consumer Preflight / Adapters v0.1](PROGRAM_CONSUMER_PREFLIGHT_ADAPTERS_V0_1.md)已经由`REVIEW-DESIGN-PROGRAM-CONSUMER-PREFLIGHT-ADAPTERS-001C = Accepted`接受；`movix.preflight` package、baseline/schema、Preview/Export preflight实现和cutover仍未开始，该Accepted状态不授权实现或公共API。
 
 直接Product需求与验收锚点是：
 
@@ -1319,9 +1320,10 @@ consumer preflight后继矩阵还必须在同一`PSE-035`Program结果上覆盖�
 本文已经Accepted；当前实施顺序与状态是：
 
 1. `movix.program`实现与语言向量：`IMPL-PROGRAM-SEMANTIC-EVALUATION-001G`实现完成，`REVIEW-IMPL-PROGRAM-SEMANTIC-EVALUATION-001G = Accepted`；
-2. Preview/Export Consumer Preflight / Adapters Contract设计及实现：下一战略门从设计开始，当前均未完成；
-3. Monitoring与ExportPlan vNext原子cutover：未完成；
-4. 真实产品接线、自动回归和针对性人工验收：未完成。
+2. Preview/Export Consumer Preflight / Adapters Contract设计：已经Accepted；baseline、`movix.preflight`实现、consumer preflight与cutover仍未完成；
+3. 当前preflight实施暂停，下一全局战略门为`DESIGN-DESKTOP-APPLICATION-ENTRY-WELCOME-001`；
+4. 未来恢复preflight时必须服从其Accepted Contract §15顺序，先完成baseline/schema、事务与unverified显式恢复入口等硬前置；
+5. Monitoring与ExportPlan vNext原子cutover、真实产品接线、自动回归和针对性人工验收：未完成。
 
 本文已经Accepted，但接受本身不授权实现；本次独立实施授权已经完成`movix.program`完整实现、公开导出和公共导入测试，因此已同步package `__init__.py`、精确47项`__all__`及[Python Package API Maps](../PYTHON_PACKAGE_API_MAPS.md)。代码`__all__`始终是当前公开面的oracle。
 
@@ -1348,4 +1350,4 @@ consumer preflight后继矩阵还必须在同一`PSE-035`Program结果上覆盖�
 - 纯求值初版可能需要扫描全graph；没有性能证据前不得以增量cache换取语义分叉。cache不是实现前置。
 - Consumer preflight、renderer和真实产品接线仍是独立设计/实施门；它们未完成不阻塞本文作为Program领域Contract接受，但阻塞Product完成声明。
 
-本文不存在需要保留的TBD、第二owner、兼容双路线或数据损坏风险。战略审核已经接受本文；`IMPL-PROGRAM-SEMANTIC-EVALUATION-001G`也已完成Program实现、公开面、语言向量与自动验证，并于2026-08-05通过最终战略审核：`REVIEW-IMPL-PROGRAM-SEMANTIC-EVALUATION-001G = Accepted`。当前下一战略门是Preview/Export Consumer Preflight / Adapters设计；该状态不授权consumer preflight实现、旧resolver cutover或产品接线。
+本文不存在需要保留的TBD、第二owner、兼容双路线或数据损坏风险。战略审核已经接受本文；`IMPL-PROGRAM-SEMANTIC-EVALUATION-001G`也已完成Program实现、公开面、语言向量与自动验证，并于2026-08-05通过最终战略审核：`REVIEW-IMPL-PROGRAM-SEMANTIC-EVALUATION-001G = Accepted`。后继Consumer Preflight / Adapters设计也已由`REVIEW-DESIGN-PROGRAM-CONSUMER-PREFLIGHT-ADAPTERS-001C = Accepted`接受，但baseline/preflight/cutover仍未实现且实施暂停；下一全局战略门为`DESIGN-DESKTOP-APPLICATION-ENTRY-WELCOME-001`，未来恢复仍服从后继Contract §15。
