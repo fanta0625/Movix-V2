@@ -2,11 +2,12 @@
 
 ## 1. 文档状态与真实来源
 
-- 状态：**Accepted；`REVIEW-DESIGN-DESKTOP-APPLICATION-ENTRY-WELCOME-001B = Accepted`**。
+- 状态：**Accepted；`REVIEW-DESIGN-DESKTOP-APPLICATION-ENTRY-WELCOME-001B = Accepted`；Windows-only 实现收口 `CLOSEOUT-DESKTOP-APPLICATION-ENTRY-WELCOME-WIN-001G = Accepted`**。
 - 初始设计任务为 `DESIGN-DESKTOP-APPLICATION-ENTRY-WELCOME-001`；`REPAIR-DESIGN-DESKTOP-APPLICATION-ENTRY-WELCOME-001A` 完成入口、argv、QApplication、event-loop、PPC 与跨平台边界返修；`REPAIR-DESIGN-DESKTOP-APPLICATION-ENTRY-WELCOME-001B` 完成零标签 Exit 与矩阵收口。
-- Accepted 设计只授权后继独立实施任务 `IMPL-DESKTOP-APPLICATION-ENTRY-WELCOME-001A` 按本文边界实施，不授权当前批次修改 Python、Qt、打包脚本、测试或人工产品验收。
+- Accepted 设计已由独立实施任务按本文边界接入；本次只收口文档状态，不修改 Python、Qt、打包脚本、测试或依赖。
+- 当前实现状态：A-D 在当前 Windows 实现范围内均已完成并 Accepted；changeset 仍未实际提交 Git。Application Entry 不再阻塞聚焦 Desktop staging/commit 审核，但提交前仍须独立完成 staging 审计。
 - 直接 Product 锚点：`DESKTOP_EDITOR_REQUIREMENTS_V0_1.md` 的 `NAV-001`、`NAV-002`；`WORKSPACE_PROJECT_REQUIREMENTS_V0_1.md` 的 `WP-SC-001`、`WP-SC-002`。
-- 相关约束：`CKA-REQ-015`、`PPC-REQ-007`、`PPC-REQ-033`、`PM-REQ-089`。本文只规定启动阶段和开发平台验证的可观察边界，不宣称任何性能基线、Preview 场景或 Product 场景已完成。
+- 相关约束：`CKA-REQ-015`、`CKA-SC-002`、`PPC-REQ-007`、`PPC-REQ-033`、`PM-REQ-089`。本文只记录 Windows 当前实现范围的启动阶段和可观察边界，不宣称完整 `CKA-SC-001`、完整无障碍、任何性能基线、Preview 场景或完整 Product 场景已完成。
 - 当前运行事实以 `movix.ui.qt.product_shell.WorkspaceWindow`、`Workspace`、`WorkspaceCommandRouter` 与现有 Qt 契约测试为准；本文不覆盖当前 Workspace Contract。
 
 ## 2. 目标与非目标
@@ -137,7 +138,7 @@ New/Open 按钮必须调用 `WorkspaceWindow.new_project()` / `WorkspaceWindow.o
 | Open | `Open Project` | New 后按 Tab 可达 | 3 |
 | feedback（若可聚焦） | `Welcome feedback` | 仅发生错误时按语义需要，不抢回主要焦点 | 4 |
 
-实现应使用可访问的按钮文本和 `accessibleName`，支持 Enter/Space 触发，且 Tab/Shift+Tab 循环顺序稳定。菜单、工具栏和快捷键中的 New/Open 与 Welcome 按钮必须使用同一 `CommandId`、同一 enabled/reason 投影和同一 WorkspaceWindow 方法；键盘触发与按钮触发不得有不同事务语义。`CKA-REQ-015` 的完整鼠标断开路径属于后继实现测试与真实验收，本文不宣称通过。
+实现应使用可访问的按钮文本和 `accessibleName`，支持 Enter/Space 触发，且 Tab/Shift+Tab 循环顺序稳定。产品实际存在的 Product Menu、既有快捷键和 Welcome 按钮中的 New/Open 必须使用同一 `CommandId`、同一 enabled/reason 投影和同一 WorkspaceWindow 方法；不要求或恢复 Main global toolbar，不为不存在的入口表面补造第二 QAction。键盘触发与按钮触发不得有不同事务语义。当前 Windows 实现的人工矩阵已通过 `CKA-REQ-015` 入口证据；本文不宣称完整 `CKA-SC-001` 或完整无障碍产品完成。
 
 主题颜色、字体和 spacing 只复用现有 semantic theme owner；本批不建立平行 theme、icon 或视觉 token owner。
 
@@ -187,7 +188,7 @@ Qt 只能把纯值 payload、decision 和 continuation 原样提交给 Router；
 | 26 | Editor Exit success | Workspace -> terminal effect -> Window | 所有 resources terminal，effect exactly-once | 不闪回 Welcome | 不要求恢复 | window close使 loop退出 | Exit exactly-once |
 | 27 | menu/shortcut/titlebar Exit 一致 | QAction/closeEvent -> same Workspace Exit | 与对应 Exit 行完全相同 | 与对应 Welcome/Editor Exit结果相同 | 同一恢复规则 | 同上 | 无第二 Exit owner |
 | 28 | stale/late/duplicate terminal | origin acceptance domain + Workspace lifecycle | rejection 或 exact retired terminal 单次消费 | 不复活 tab、不改 page/current | 不抢焦点 | 继续，除非已合法 terminal | identity/generation/correlation 严格匹配 |
-| 29 | New/Open keyboard、button、menu | QAction/Welcome projection -> same Window method | 同一 CommandId、payload、Router continuation | 对应 New/Open 行完全相同 | 统一初始/恢复焦点 | 同上 | CKA-REQ-015；无第二命令语义 |
+| 29 | New/Open keyboard、Welcome button、Product Menu（若实际提供） | QAction/Welcome projection -> same Window method | 同一 CommandId、payload、Router continuation | 对应 New/Open 行完全相同 | 统一初始/恢复焦点 | 同上 | CKA-REQ-015；不要求 Main global toolbar；无第二命令语义 |
 | 30 | QApplication.instance() 为 None | `application.main` | 创建唯一 wrapper、唯一 window、show一次 | 初始 Welcome或initial PROJECT结果 | New或initial dialog | 进入一次 exec | wrapper/window 强引用至 exec返回 |
 | 31 | QApplication.instance() 已存在 | `application.main` boundary | 返回3；不创建、不接管、不quit、不释放 | 无页面副作用 | 调用方负责 | 不exec、不嵌套 loop | 既有 wrapper 归调用方 |
 | 32 | event loop 正常退出 | application + WorkspaceWindow | 只读取已完成 terminal outcome | 不补投影、不新建 owner | 不恢复 | 返回 `application.exec()` 整数 | CLOSED/effect/window close 已先完成 |
@@ -196,7 +197,7 @@ Qt 只能把纯值 payload、decision 和 continuation 原样提交给 Router；
 | 35 | Welcome operable observation point | command projection + Welcome | fresh command state投影、New/Open可触发 | Welcome保持 | 初始焦点稳定，无阻塞 modal/pending | event loop继续 | 可操作与可见分开记录 |
 | 36 | Windows/Linux共同启动语义 | same application module and Workspace owners | 仅传 absolute Path；平台差异交给既有 path owner | 同一页面矩阵 | 同一焦点/键盘语义 | 同一 loop/return语义 | 无 Win32、注册表、第二入口或第二领域语义 |
 
-覆盖反查必须直接对应表格：initial PROJECT 四行（2–5）、Welcome New（6–9）、Welcome Open（10–13）、Editor New/Open（14–15）、重复 path（16）、普通 Close（17）、最后 Close 三行（18–20）、Welcome 零标签 Exit 两结果域及三入口发起（21–23）、Editor Exit 三分支（24–26）、Exit 三入口一致（27）、stale/late/duplicate（28）、keyboard/button/menu New/Open（29）、QApplication 两分支（30–31）、event loop 正常/提前（32–33）、PPC visible/operable（34–35）、Windows/Linux（36）均有独立行。`NAV-001`、`NAV-002`、`WP-SC-001`、`WP-SC-002`、`CKA-REQ-015`、`PPC-REQ-007`、`PPC-REQ-033`、`PM-REQ-089` 只作为追踪锚点，不因矩阵存在而宣称完成。Router replay 仍由通用 stale/late/duplicate 行覆盖：可以观察同一 terminal effect 结果，但 native effect consumer 只消费一次，不重复关闭窗口或释放资源，不复活 Welcome 或 Editor。
+覆盖反查必须直接对应表格：initial PROJECT 四行（2–5）、Welcome New（6–9）、Welcome Open（10–13）、Editor New/Open（14–15）、重复 path（16）、普通 Close（17）、最后 Close 三行（18–20）、Welcome 零标签 Exit 两结果域及三入口发起（21–23）、Editor Exit 三分支（24–26）、Exit 三入口一致（27）、stale/late/duplicate（28）、keyboard/button/Product Menu New/Open（29）、QApplication 两分支（30–31）、event loop 正常/提前（32–33）、PPC visible/operable（34–35）、Windows/Linux（36）均有独立行。Product Menu、既有快捷键和 Welcome 按钮是本批实际入口表面；Main global toolbar 不属于存在前提。`NAV-001`、`NAV-002`、`WP-SC-001`、`WP-SC-002`、`CKA-REQ-015`、`PPC-REQ-007`、`PPC-REQ-033`、`PM-REQ-089` 只作为追踪锚点，不因矩阵存在而宣称完成。Router replay 仍由通用 stale/late/duplicate 行覆盖：可以观察同一 terminal effect 结果，但 native effect consumer 只消费一次，不重复关闭窗口或释放资源，不复活 Welcome 或 Editor。
 
 ## 9. `main` API 与公开面纪律
 
@@ -204,8 +205,8 @@ Qt 只能把纯值 payload、decision 和 continuation 原样提交给 Router；
 
 | 候选名称 | owner module | 角色 | 当前状态 |
 | --- | --- | --- | --- |
-| `main(argv: Sequence[str] | None = None) -> int` | `movix.ui.qt.application` | GUI script target，解析正式 `movix [PROJECT]`、创建 QApplication/window、执行 loop、返回码 | 未实现；只作为 GUI script target，不从 package root 导出 |
-| `_run_application`（名称可在实施时保持 owner-internal） | `movix.ui.qt.application` | 可选私有 orchestration seam；不得成为第二入口或测试替代业务真相 | 未实现、不得进入 API Map |
+| `main(argv: Sequence[str] | None = None) -> int` | `movix.ui.qt.application` | GUI script target，解析正式 `movix [PROJECT]`、创建 QApplication/window、执行 loop、返回码 | A-D 当前 Windows 实现门已关闭；仍只作为 GUI script target，不从 package root 导出 |
+| `_run_application`（名称可在实施时保持 owner-internal） | `movix.ui.qt.application` | 可选私有 orchestration seam；不得成为第二入口或测试替代业务真相 | A-D 当前 Windows 实现门已关闭；保持 owner-internal，不进入 API Map |
 | `_WelcomePage` | `movix.ui.qt._welcome_page` 或 `product_shell` 私有区域 | Welcome 的 Qt 投影组件 | 私有候选，不进入 API Map |
 
 本文不修改任何 `__init__.py`、`__all__`、Package API Map 或公开数量。后继实现必须保持 `main` 只由 GUI script 字符串调用；不得把它加入 `movix.ui.qt` package root 或 API Map。当前项目声明的正式开发环境是安装 `desktop-preview` optional dependency；PySide6 缺失不由 `main` 返回稳定业务码。
@@ -229,27 +230,27 @@ Windows 和 Linux 共享同一个 `movix.ui.qt.application`、GUI script 名称 
 
 入口层禁止注册表、Win32 API、Windows 专属 quit/close 路径、盘符推断、大小写/symlink/inode 处理和第二平台入口；Qt 只传递 absolute `Path`，canonical identity 继续由 Workspace owner 处理。Linux 的大小写、symlink 和文件 identity 差异进入既有 path owner 的后继测试，不在入口重写。
 
-后继验证计划：Windows Qt offscreen 与 Linux Qt offscreen 均报告 PySide6/Qt 版本和全部 skip；最终收口还需 Windows 真实窗口 smoke，以及至少一个 Linux 开发环境真实窗口 smoke，并记录发行版、X11/Wayland、PySide6/Qt 版本。若当前没有 Linux 环境，可拆为独立验证子任务，不阻塞 A/B 私有实现，但阻塞最终 D 收口和整个 Application Entry / Welcome 战略门关闭。本文不设计 Linux 最低发行版、`.desktop`、AppImage/Flatpak/deb/rpm、installer、签名、SBOM 或正式 Linux 支持声明。
+后继验证计划：Windows Qt offscreen、Windows 自动测试和 Windows 真实产品窗口 smoke 构成当前 Application Entry D 门，并报告 PySide6/Qt 版本和全部 skip。Linux offscreen、WSLg、X11/Wayland 与发行版兼容合并为未来统一平台兼容门；它们不阻塞当前 D、Desktop 集成提交或 Windows 阶段收口。本文不设计 Linux 最低发行版、`.desktop`、AppImage/Flatpak/deb/rpm、installer、签名、SBOM 或正式 Linux 支持声明。
 
 ## 11. 测试与人工验收计划
 
-### 11.1 自动测试（后继实施批次）
+### 11.1 自动测试（Windows D 已完成证据）
 
 - 纯入口：argv 错误返回 `2` 且不创建 Qt；已有 QApplication 返回 `3`；正常 loop 返回 `application.exec()` code；window/application 强引用生命周期和 CLOSED-before-loop-exit 可观察。PySide6 缺失作为环境安装错误验证，不作为稳定 `main` 返回码。
-- Qt offscreen：Welcome/Editor 投影只由 Workspace observation 驱动；零标签不显示空 editor；New/Open 按钮与 menu/toolbar/shortcut 共用同一 action/route；focus、Tab 顺序、accessible name 和 keyboard activation。
+- Qt offscreen：Welcome/Editor 投影只由 Workspace observation 驱动；零标签不显示空 editor；New/Open 按钮与实际存在的 Product Menu/shortcut 共用同一 action/route；focus、Tab 顺序、accessible name 和 keyboard activation，不要求 Main global toolbar。
 - lifecycle：initial existing Open、initial missing New、initial cancel/reject/fail/stale、Welcome New/Open 全分支、重复 path focus、普通 close、最后 close pending/cancel/fail/success、Welcome 零标签 Exit 的 admission rejection/success 两结果域、Editor Exit 全分支、stale/late/duplicate terminal；核验 tab 集合、current、page、焦点和无副作用，且空 Workspace 不出现中间 lifecycle state、decision 或 continuation。
-- Windows/Linux：两端 offscreen 自动验证共同语义；Linux 缺失环境时准确记录延期，不伪造通过。
+- Windows：offscreen 自动验证、正式 GUI script 和真实窗口矩阵均已完成并纳入 `CLOSEOUT-DESKTOP-APPLICATION-ENTRY-WELCOME-WIN-001G = Accepted`。Linux 共同语义和兼容性证据归入未来统一平台门；当前不产生 Linux 支持声明，也不重新打开 Windows D。
 - 回归：现有 `tests/ui/test_qt_workspace_window.py` 与 `tests/ui/test_qt_workspace_commands.py` 全部保持通过；新增契约测试不得把 Markdown 当运行时 oracle。
 
-### 11.2 真实产品人工验收（最终实施批次）
+### 11.2 真实产品人工验收（Windows D 已完成证据）
 
-纯设计批次不运行 pytest、不做 UI smoke。最终接入真实产品入口后，Windows 真实窗口至少手动验证：
+Windows D 已通过正式 `movix` 完成以下真实窗口人工矩阵；这些证据只覆盖当前 Windows 实现范围：
 
 1. `movix` 启动显示 Welcome，不创建 demo，New/Open 均能点击和纯键盘触发。
 2. New/Open 取消、失败、pending 时无空标签、无错误切页；成功后进入 Editor。
 3. A/B/C 多标签、重复路径聚焦、普通 close、最后标签真实 close 回 Welcome。
 4. Exit cancel/fail 不误关闭；Exit 成功不闪回 Welcome，窗口只终止一次。
-5. 菜单、toolbar、shortcut、Welcome button 结果一致；焦点恢复、accessible name、Tab 顺序和鼠标断开路径可用。
+5. Product Menu、既有 shortcut、Welcome button 结果一致；确认没有 Main global toolbar；焦点恢复、accessible name、Tab 顺序和鼠标断开路径可用。
 6. 控制台无 traceback，PySide6 application wrapper 不被析构/重建，窗口在退出时无卡死。
 
 ## 12. 后继实施拆分与停止线
@@ -258,12 +259,12 @@ Windows 和 Linux 共享同一个 `movix.ui.qt.application`、GUI script 名称 
 
 | 批次 | 单一目标 | 允许范围 | 测试/验收 | 中间状态与停止线 |
 | --- | --- | --- | --- | --- |
-| A | package-owned entry 与 GUI script | `movix.ui.qt.application`、`pyproject.toml`、入口定向测试、示例薄委托 | argv/return code/QApplication/loop 强引用、CLOSED-before-loop-exit；不实现 Welcome | 不可提交为产品完成；若入口 owner、已有 QApplication 边界或 terminal 顺序不唯一，停止回流 |
-| B | Welcome 私有组件与页面投影 | `product_shell.py`、私有 Welcome 文件、Qt 定向测试 | 零标签/有标签投影、按钮、焦点、accessible、无空 QTabWidget | 集成未完成，不可宣称 NAV/WP；若须第二 QMainWindow/Workspace，停止 |
-| C | New/Open/Close/Exit 接线与 lifecycle 回归 | 现有 WorkspaceWindow 接线、Qt 契约测试 | 完整矩阵、stale/late、Exit 无闪烁、event-loop responsiveness | 测试未全通过不可提交；不得复制 Router/command/dialog owner |
-| D | 文档/API 收口、全量验证与产品人工验收 | Contract/Context/Index；若后继另有授权才检查 API Map/`__init__`，本设计不登记 `main` | 全量测试、链接/越界扫描、Windows 及至少一个 Linux 开发环境真实窗口 smoke | 只有 D 完成、所有契约与测试通过、人工验收完成后，才可宣称 `NAV-001`、`NAV-002`、`WP-SC-001`；`WP-SC-002` 仅在多标签 New/Open 回归也通过时宣称 |
+| A | package-owned entry 与 GUI script | `movix.ui.qt.application`、`pyproject.toml`、入口定向测试、示例薄委托 | argv/return code/QApplication/loop 强引用、CLOSED-before-loop-exit；不实现 Welcome | **已完成并纳入 Windows A-D 收口；`Accepted`。** |
+| B | Welcome 私有组件与页面投影 | `product_shell.py`、私有 Welcome 文件、Qt 定向测试 | 零标签/有标签投影、按钮、焦点、accessible、无空 QTabWidget | **已完成并纳入 Windows A-D 收口；`Accepted`。** |
+| C | New/Open/Close/Exit 接线与 lifecycle 回归 | 现有 WorkspaceWindow 接线、Qt 契约测试 | 完整矩阵、stale/late、Exit 无闪烁、event-loop responsiveness | **已完成并纳入 Windows A-D 收口；`Accepted`。** |
+| D | Windows-only 文档/API 收口、全量验证与产品人工验收 | Contract/Context/Index；本设计不登记 `main` 为公共 API | `138 passed` 定向 UI、`2164 passed, 1 skipped` 全仓、compileall、diff/owner/入口扫描和正式 `movix` 人工矩阵均通过；Linux兼容证据转入未来统一平台门 | **已完成；`CLOSEOUT-DESKTOP-APPLICATION-ENTRY-WELCOME-WIN-001G = Accepted`。** |
 
-A–C 的中间 changeset 是“集成未完成、不可提交/发布”的状态；不得通过保留 fallback、双入口、跳过测试或删减矩阵赶工。任何实现发现需要修改 Accepted Architecture、ADR、Product 或其他 Contract 才能自洽，立即停止并回流战略审核。
+A-D 的当前 Windows 实现门均已关闭；当前 changeset 仍未实际提交 Git。不得通过保留 fallback、双入口、跳过测试或删减矩阵扩大证据范围。任何后续实现发现需要修改 Accepted Architecture、ADR、Product 或其他 Contract 才能自洽，立即停止并回流战略审核。
 
 ## 13. Accepted 结论与后继实施门
 
@@ -271,4 +272,16 @@ Accepted 方案固定唯一入口 owner 为 `movix.ui.qt.application`，唯一�
 
 本返修已关闭原审核指出的入口矛盾：PySide6 缺失是环境错误而非 `main` 业务返回码；已有 QApplication 唯一返回 `3`；terminal close 先于 window close、window close 先于 event-loop return；正式 argv、example 薄委托、`main` 非 package-root 公共 API、PPC visible/operable、Windows/Linux 共同语义和 Linux 延期边界均已固定。
 
-下一全局战略门唯一为 `IMPL-DESKTOP-APPLICATION-ENTRY-WELCOME-001A`。Application Entry、Welcome、GUI script、Product 场景和真实产品人工验收仍未完成；Product 锚点不因 Accepted 设计而变为完成，preflight 实施仍暂停。后继实施必须按本文 A→B→C→D 顺序拆分并重新验证。
+A/B/C实现、Windows D 自动验证和正式 `movix` 人工矩阵均已完成；`CLOSEOUT-DESKTOP-APPLICATION-ENTRY-WELCOME-WIN-001G = Accepted`，A-D 当前 Windows 实现门关闭。当前实现仍位于未提交集成 changeset，Application Entry 不再阻塞聚焦 Desktop staging/commit 审核，但提交前仍需独立 staging 审计。该 Accepted 只覆盖当前 Windows 实现范围，不扩大为 Linux、跨平台、完整 Desktop UI、完整 Product 或完整无障碍完成。
+
+当前 Linux 证据仅登记为未来统一平台兼容门：Debian 13.1、WSL2、PySide6/Qt 6.11.1；指定 offscreen 矩阵为 `136 passed、2 failed、0 skipped`，两个失败均属于 Program Settings 跨字体布局（label 文本 77px、控件 76px）；Application Entry自身没有已证实的 Linux 语义失败，WSLg 真实窗口因停止线未运行。PyAV 下载超时不是本入口或该布局失败的根因。该记录不授权 Linux 实施，不产生 Linux 支持或跨平台完成声明。
+
+### 13.1 当前 Windows 验证与 Product 证据记录
+
+- 四个指定 UI 文件：`138 passed`；无测试 skip。
+- Windows 全仓：`2164 passed、1 skipped`，退出码为 0；PySide6/Qt `6.11.1`，Python `3.13.14`。
+- 唯一 skip：`tests/app/test_prepared_project_storage_foundation.py:589`，创建 symlink 时 `WinError 1314`，属于既有 Windows 权限环境项；未发现新增 skip 或 failure。
+- `compileall` 与 `git diff --check` 通过；生产入口仍是 `movix -> movix.ui.qt.application:main`，生产代码只有一个 QApplication 创建点和 WorkspaceWindow 内一个 WorkspaceCommandRouter owner；QMenuBar 与 Main global toolbar 的断言已由现有 UI 契约覆盖。
+- 用户已通过正式 `movix` 完成 Windows 人工矩阵：Welcome 冷启动、New/Open 鼠标与纯键盘、取消/成功、A/B/C 多标签、重复路径、普通/最后标签 Close、dirty Exit Cancel/成功、Product Menu/既有快捷键、焦点与 Tab 顺序、无 Main global toolbar、NVDA 名称/角色/焦点恢复，以及无 traceback、卡死或重复窗口。
+- Product 证据范围：当前 Windows 实现可记录 `NAV-001`、`NAV-002`、`WP-SC-001`、`WP-SC-002` 和 `CKA-REQ-015`。`CKA-SC-002` 只覆盖实际存在的 Product Menu、既有快捷键和 Welcome 按钮；Main global toolbar 不作为存在前提，不恢复或补造该入口。`PPC-REQ-007` 只记录当前 Windows 开发平台证据；`PPC-REQ-033` 只记录 Welcome visible/operable 观察，不宣称 `PPC-SC-006` 或正式性能基线。
+- 仍保留的限制：Linux `136 passed、2 failed、0 skipped` 继续作为未来统一平台兼容门输入，两个失败属于 Program Settings 跨字体布局；不重新打开当前 Windows D。Linux、跨平台、完整 `CKA-SC-001`、完整无障碍、完整 Desktop UI、完整 Product 和正式 OS 矩阵仍未完成。

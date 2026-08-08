@@ -110,7 +110,15 @@ Core 始终是工程真相。Qt 窗口、ViewModel、QGraphicsItem、播放器�
 | v0.9 | 真实素材导入、稳定 binding、`AVClipLink` 与关联编辑/history、Qt 最小桌面接入 | 建立 Core v0.2 / Project JSON v0.2；Qt 不实现 link、source-time 或原子规则 |
 | v0.10 | 桌面带声音的 A/V 同步预览 | 先定义平台无关 audio resolution/sample mapping 与 A/V sync 输入，再由 Qt/PyAV 桌面适配 |
 | v0.11 | 最小硬切 MP4 导出与首个产品闭环 | exporter 消费 Project/binding/timing；codec/muxer 保持后端私有，失败不改写 Project |
-| v0.12 | 桌面产品 UI、工程生命周期与错误恢复 | 改善 Qt 产品路径、`.movix`、素材/Timeline/预览、诊断和恢复；Windows/Linux做开发兼容验证，不承担正式分发 |
+| v0.12 | 桌面产品 UI、工程生命周期与错误恢复 | Windows 是当前桌面产品与正式人工验收主门；Linux 兼容集中到未来统一平台/发布门，不承担当前 Windows 阶段或正式分发声明 |
+
+### 6.1 当前平台顺序：Windows 主门、Linux 未来统一兼容门
+
+Application Entry、Welcome 与 Desktop UI 当前按 Windows 优先推进。Windows 自动测试、正式 `movix` GUI script 和真实 Windows 产品窗口构成当前阶段的主验收路径；Windows Application Entry D 已关闭，不再把 Linux 真实窗口作为额外前置。
+
+Linux offscreen、WSLg、X11/Wayland、发行版和后续分发兼容合并为一个未来统一平台兼容门。该门在任何 Linux 支持、Linux 分发或跨平台完成声明前必须独立执行并形成证据；当前不宣称 Linux 支持，也不把 Debian/WSL2 证据提升为正式发行版矩阵。
+
+该顺序直接遵循 `PPC-REQ-007` 的正式 OS 范围与兼容证据边界，以及 `OPEN-011` 的 Windows 真实产品窗口主验收定位。Core、editing、program、media 与 `movix.app` 的纯边界继续平台无关；Windows/Qt 专属行为只能留在 `movix.ui.qt` adapter 和产品壳，不得进入领域语义或业务 owner。
 
 每一阶段都服务第一代桌面产品，但不得为了快速完成 UI 复制领域规则。v0.9 不提前播放音频或导出；v0.10 不扩张专业混音；v0.11 不扩张特效/通用编码工作站；v0.12 不引入专业 NLE 功能面，也不提前建设正式发布工程。
 

@@ -8,7 +8,7 @@
 - 当前状态：2026-08-03按NPE-CUT工作树同步到Project v0.3、per-tab ProjectSession/runtime、唯一Workspace global Export lease与原生`WorkspaceWindow`产品composition；本次不扩展Export能力
 - Python 公共入口：`movix.export`
 - Qt 公共入口：`movix.ui.qt.ExportPanel`、`movix.ui.qt.QtExportController`
-- 当前产品composition入口：`movix.ui.qt.WorkspaceWindow`
+- 当前产品composition入口：`movix -> application.main -> WorkspaceWindow -> _WorkspaceExportRuntime`
 - v0.12.2 Batch C2a/C2b历史增量：`ExportCoordinator.has_active_job`提供受锁保护的纯只读lifecycle查询，使当时的app可以通过结构化Protocol执行Close Project和Application Exit terminal gate；C2b的app-owned export lifecycle port再消费既有`cancel()`。该增量及其测试证据保留，但其中`DocumentSession`/旧单工程composition已经被当前Workspace架构替代。`movix.export`始终不依赖`movix.app`，既有job/cancel/close状态机不变。
 
 本契约固定第一代桌面导出的job identity、状态、确定性进度、协作取消、重试、错误、单worker和close生命周期，并同步当前Workspace的全应用单active-job admission。它把v0.11.1的immutable `ExportPlan`与v0.11.2的同步PyAV backend接入当前产品，但不建立多任务队列、后台持久化、跨进程恢复或新的编码参数真相。Product锚点见[`Export / Delivery Requirements`](../product/EXPORT_DELIVERY_REQUIREMENTS_V0_1.md)与[`Performance / Proxy / Cache Requirements`](../product/PERFORMANCE_PROXY_CACHE_REQUIREMENTS_V0_1.md)；本页只登记代码、测试和既有人工证据证明的子集，不宣称整段需求编号已完成。
@@ -35,12 +35,13 @@ examples/timeline_viewer.py composition root
 当前NPE-CUT产品composition已经替代上述最后一段：
 
 ```text
-examples/timeline_viewer.py
-    -> movix.ui.qt.WorkspaceWindow
-        -> 每个READY标签唯一 _WorkspaceExportRuntime
-            -> 每标签唯一 ExportCoordinator
-                -> immutable ExportPlan / ExportBackendRequest
-                    -> backend worker
+movix
+    -> application.main
+        -> WorkspaceWindow
+            -> 每个READY标签唯一 _WorkspaceExportRuntime
+                -> 每标签唯一 ExportCoordinator
+                    -> immutable ExportPlan / ExportBackendRequest
+                        -> backend worker
 
 WorkspaceWindow -> 唯一 WorkspaceCommandRouter -> exact-origin runtime
 Workspace       -> 全应用唯一 Export lease -> exact tab/session/runtime/generation/job
@@ -68,7 +69,7 @@ Workspace       -> 全应用唯一 Export lease -> exact tab/session/runtime/gen
 
 每个READY标签可以稳定持有自己的runtime/coordinator，但全应用同时最多一个Workspace Export lease。lease必须绑定exact tab、session、runtime、runtime generation，启动成功后再绑定exact job；只有同一origin的matching terminal能释放一次。同步preflight失败会释放尚未绑定job的lease，重复、stale或跨runtime terminal不能释放当前slot。
 
-`QtExportController`仍是公开、可独立构造的Qt adapter，其v0.11.3测试继续有效；当前产品代码与`examples/timeline_viewer.py`没有它的构造点。它不是产品第二job owner、fallback或兼容composition，当前唯一产品job owner链是`_WorkspaceExportRuntime -> ExportCoordinator`。
+`QtExportController`仍是公开、可独立构造的Qt adapter，其v0.11.3测试继续有效；当前正式 `movix` 产品composition没有它的构造点。`examples/timeline_viewer.py`只保留开发/兼容薄委托。它不是产品第二job owner、fallback或兼容composition，当前唯一产品job owner链是`_WorkspaceExportRuntime -> ExportCoordinator`。
 
 ## 3. 公开状态与进度（v0.11.3延续至当前）
 
@@ -195,7 +196,7 @@ cancel、error 或 completed 都不调用 editing API，不移动 history cursor
 
 v0.11.3历史最终自动基线为705 passed、0 skipped；PySide6、PyAV、libx264与h264_mf相关测试均实际执行。覆盖fake lifecycle、active job、unique/stale identity、20,000-frame常量状态、rapid cancel/close、Project/history只读、edit/undo/redo snapshot、replace intent、Qt offscreen路径/preset/overwrite/progress/错误/重试/关闭，以及真实PyAV coordinator导出并重新打开verified MP4。
 
-2026-07-16用户已在Windows交互桌面执行最终人工验收；所用正式入口包括：
+2026-07-16用户已在Windows交互桌面执行最终人工验收；以下是该历史验收记录中的实际入口，不是当前正式入口：
 
 ```powershell
 python examples\timeline_viewer.py tests\fixtures\media\av_sync_preview_project.movix.json

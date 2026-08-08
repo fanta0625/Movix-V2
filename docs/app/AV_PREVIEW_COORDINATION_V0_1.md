@@ -41,7 +41,7 @@ movix.app.AVPreviewCoordinator
 以下记录v0.10.2批当时未修改Qt的迁移边界，因此保留v0.9静音单帧路径，同时避免两套A/V transport真相；其中“当前example”只表示该历史时点，不描述当前Workspace产品入口：
 
 1. `AVPreviewCoordinator` 是 v0.10 起唯一的 A/V transport 真相，负责 continuous position、requested intent、audio master、buffer、sync、epoch 和 EOS。
-2. 既有 `PreviewCoordinator` 暂时保留为 v0.9 Qt 静音单帧兼容入口；当前 `examples/timeline_viewer.py` 继续只驱动该入口，因而 v0.9 行为不回归。
+2. v0.10 历史时点的兼容记录：既有 `PreviewCoordinator` 暂时保留为 v0.9 Qt 静音单帧兼容入口；当时的 `examples/timeline_viewer.py` 继续只驱动该入口，因而 v0.9 行为不回归。该历史调用方不是当前正式产品入口。
 3. 一个 composition root 不得同时向两个 coordinator 发送 transport intent。
 4. `TimelineEditCoordinator` 默认仍为 legacy-only，不隐式创建第二个 transport；调用方可显式传入同 Project/Timeline 的 `av_preview`。
 5. 显式 A/V 模式下，edit result 的 `av_preview_state` 是 transport 真相；原 `preview_state` 只投影同一 `video_time`，供旧消费者兼容显示。
@@ -337,7 +337,7 @@ WorkspaceCommandRouter             只保存command observation，不拥有trans
 - `_WorkspacePreviewRuntime`是私有Qt composition，不进入任何package `__all__`。它组装ports/controller/panel、把transport intent交给唯一`WorkspaceCommandRouter`、把seek绑定exact当前runtime，并在Project/path变化时刷新同一coordinator和decoder媒体目录。
 - `WorkspaceCommandRouter`只从fresh Workspace/per-tab事实投影command state，并把Play/Pause、从头开始和Retry委托给captured exact runtime；其`PreviewCommandObservation`不是第二transport state。`WorkspaceWindow`、controller和panel可以暂存显示投影或引用，但不得独立推进position、generation、requested-playing或错误终态。
 - 公共`PreviewCoordinator`继续是独立、无媒体I/O的单帧解析协调能力，其公开行为由`tests/app/test_preview_coordinator.py`等既有测试保留。当前Workspace产品代码不构造、不驱动它，也不把它作为`AVPreviewCoordinator`的compatibility adapter、fallback或第二transport owner。
-- 当前产品入口是`examples/timeline_viewer.py -> WorkspaceWindow -> _WorkspacePreviewRuntime -> AVPreviewCoordinator`。源码调用方扫描中，产品`PreviewCoordinator(...)`构造为0，产品`AVPreviewCoordinator(...)`构造点仅在`_workspace_preview.py`；两条公开能力不存在双产品transport路线。
+- 当前产品入口是`movix -> application.main -> WorkspaceWindow -> _WorkspacePreviewRuntime -> AVPreviewCoordinator`。`examples/timeline_viewer.py`只保留开发/兼容薄委托，不是当前正式产品入口。源码调用方扫描中，产品`PreviewCoordinator(...)`构造为0，产品`AVPreviewCoordinator(...)`构造点仅在`_workspace_preview.py`；两条公开能力不存在双产品transport路线。
 
 ## 17. 当前实施矩阵
 

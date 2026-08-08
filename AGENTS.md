@@ -108,7 +108,7 @@ src/movix/media/      媒体probe/import、binding、audio time与可选PyAV边�
 src/movix/export/     Export plan、profile/capability、backend与job coordination
 src/movix/app/        Document/command/preview/storage等应用协调与composition边界
 src/movix/ui/         纯UI intent、ViewModel及Qt adapter/rendering
-examples/             可运行演示与当前composition入口
+examples/             可运行演示与开发/兼容薄委托；正式composition入口为movix
 tests/                按core/compiler/editing/media/export/app/ui分域的契约与回归测试
 docs/                 Product、Architecture、ADR、Contract、API地图与当前上下文
 ```
@@ -144,7 +144,7 @@ movix.export        可以依赖core、program、movix.media公共API，并在pr
 movix.ui / viewmodel 可以依赖core；保持纯Python且不依赖PySide6
 movix.app           可以依赖core、editing、program、ui的纯Python边界及media公共API，并在preflight实现后依赖其公共纯API；不得直接依赖PyAV/PySide6
 movix.ui.qt         可以依赖core、ui/viewmodel、app/media/export公共API与PySide6；只在既有adapter边界使用optional PyAV
-examples            是composition root，可以组装core、compiler、app、export与ui.qt
+examples            是开发/兼容调用方；正式composition root为`movix.ui.qt.application:main`，由GUI script `movix`启动
 ```
 
 `REVIEW-DESIGN-PROGRAM-CONSUMER-PREFLIGHT-ADAPTERS-001C = Accepted`只接受以下未来依赖边；`src/movix/preflight/`当前尚不存在，不得据此把它写成已实现模块、登记公共API或开始cutover：
@@ -443,11 +443,14 @@ UI 任务完成时，最终回复必须包含：
 
 如果手动测试发现视觉或交互问题，不应进入下一阶段，应先作为当前阶段 bugfix 处理。
 
-推荐手动命令：
+推荐正式产品 UI 手动命令：
 
 ```powershell
-python examples\timeline_viewer.py
+movix
+movix PATH_TO_PROJECT
 ```
+
+产品窗口、菜单、toolbar、shortcut、native dialog、主题、Window Chrome、lifecycle 及 composition 的验收必须使用正式 GUI script `movix`。`examples` 只在任务本身验证 example 兼容性时使用，不作为当前产品 UI 或正式人工验收入口。
 
 示例检查项：
 

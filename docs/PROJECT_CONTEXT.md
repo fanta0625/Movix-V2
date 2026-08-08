@@ -48,9 +48,13 @@ Movix是**desktop-first、not desktop-only的AI-first专业非线性视频编辑
 
 ### 2.3 Workspace与Qt产品接线
 
-- 当前产品入口是真实多标签`WorkspaceWindow` composition。New、Open、显式legacy migration、Save和Save As均已接入。
-- 当前可运行启动器仍只有`examples/timeline_viewer.py`；package尚未拥有Application Launcher / Entry。`WorkspaceWindow`在零标签时仅显示空`QTabWidget`，尚未实现真实Welcome及其New/Open入口，因此`NAV-001`、`NAV-002`与`WP-SC-001`仍是明确产品缺口。
-- `DESKTOP_APPLICATION_ENTRY_WELCOME_V0_1.md` 已由 `REVIEW-DESIGN-DESKTOP-APPLICATION-ENTRY-WELCOME-001B = Accepted` 接受；设计固定 `movix.ui.qt.application:main(argv)` 的唯一 GUI script 边界、argv/返回码、已有 QApplication 返回3、CLOSED-before-event-loop-exit 顺序、零标签 Welcome Exit、PPC visible/operable 观察点及 Windows/Linux 共同语义。Application Entry、GUI script、Welcome、Product状态仍未实现或改变。
+- 当前正式产品入口为`movix -> movix.ui.qt.application:main -> WorkspaceWindow`真实多标签composition。New、Open、显式legacy migration、Save和Save As均已接入。
+- Application Entry / Welcome A/B/C实现已存在于当前未提交的集成changeset：package-owned `movix.ui.qt.application:main(argv)`、GUI script委托、零标签Welcome及既有Workspace生命周期接线均已进入当前代码与测试。
+- A/B/C已完成实现和自动测试复审；`1941 passed`是该阶段完成复审时的历史自动基线，不是当前dirty集成态结果；Windows-only最终D已由`CLOSEOUT-DESKTOP-APPLICATION-ENTRY-WELCOME-WIN-001G = Accepted`收口，仍不等同于完整Desktop UI或Product完成。
+- `DESKTOP_APPLICATION_ENTRY_WELCOME_V0_1.md` 已由 `REVIEW-DESIGN-DESKTOP-APPLICATION-ENTRY-WELCOME-001B = Accepted` 接受；`CLOSEOUT-DESKTOP-APPLICATION-ENTRY-WELCOME-WIN-001G = Accepted` 已关闭当前 Windows A-D 实现门。设计固定 `movix.ui.qt.application:main(argv)` 的唯一 GUI script 边界、argv/返回码、已有 QApplication 返回3、CLOSED-before-event-loop-exit 顺序、零标签 Welcome Exit、PPC visible/operable 观察点及共享入口语义。Application Entry 不再阻塞聚焦 Desktop staging/commit 审核，但当前 changeset 尚未实际提交 Git；Linux兼容归入未来统一平台门。
+- `MOVIX_V2_DESKTOP_UI_FOUNDATION_V0_1.md` 已由 `REVIEW-DESIGN-DESKTOP-UI-FOUNDATION-001B = Accepted` 接受，固定 Qt Widgets、唯一 Theme owner、全局先应用/延迟 sink、Inspector/Export右侧Secondary Tool Dock和响应式Workspace边界；Spectrum 2 可见 UI 与 Fluent/Windows Window Chrome 行为边界又由 `REVIEW-DESIGN-DESKTOP-SPECTRUM2-FLUENT-ADAPTATION-001A = Accepted` 正式收口。仅授权后续分批实施，不代表Product场景完成。
+- `MOVIX_V2_DESKTOP_WELCOME_RECENT_COMPACT_MENU_V0_1.md` 已由 `REVIEW-DESIGN-DESKTOP-WELCOME-RECENT-COMPACT-MENU-001A = Accepted` 接受；其 Welcome 蓝紫粉渐变是 Movix welcome-action component exception，普通可见 UI 服从 Spectrum 2。Compact Menu cutover 已由 `IMPL-DESKTOP-CHROME-COMPACT-MENU-CUTOVER-002A = Accepted` 完成；Application Entry/Welcome Windows D 已由`CLOSEOUT-DESKTOP-APPLICATION-ENTRY-WELCOME-WIN-001G = Accepted`收口，Recent、完整桌面 UI仍未完成；Linux兼容进入未来统一平台门。
+- 当前 `DOCUMENT_OPEN_RECENT` 仍是静态 23 `PRODUCT` / 6 `FEATURE_UNAVAILABLE`，禁止 provider-ready 动态 availability；Contract gate 和 cutover 前 Welcome 完全隐藏 Recent。普通 Save 不更新 Recent，QSettings identity 固定为 `Movix` / `Movix`。
 - dirty Close与aggregate Exit已经接入Cancel、Discard、Save、Wait、Cancel Task和Return to Editing；terminal close与global Export lease release保持exactly-once。
 - `WorkspaceCommandRouter`是唯一产品命令Router。Move/Trim在手势开始时绑定exact coordinator和runtime generation，之后不按current tab重定向。
 - `ProgramSettings`和Canvas的Apply、Undo、Redo、Save、Reopen已经接入同一Project/history路径。
@@ -111,8 +115,16 @@ Preview和Export的详细状态分别见[A/V Preview Coordination](app/AV_PREVIE
 - `eff141f`至`54926ce`已经完成001A–001F private foundation；用户明确授权的`IMPL-PROGRAM-SEMANTIC-EVALUATION-001G`已经完成instant、dependency、capability、三个公共evaluator、精确47项包根API、`PSE-001`–`PSE-036`向量和状态文档同步。2026-08-05最终战略审核已接受该实现：`REVIEW-IMPL-PROGRAM-SEMANTIC-EVALUATION-001G = Accepted`。
 - 001G当前自动证据包括：`tests/program`为`437 passed`；两个不同`PYTHONHASHSEED`各为`437 passed`；unknown/future enum专项10项、instant/dependency/public evaluator/API专项13项、向量76项、Core media-time/link/snapshot/Project JSON定向170项均通过；完整snapshot/规范document bytes只读、47项owner identity、compileall、AST/import、JSON/schema及diff扫描均通过。
 - 原始全仓Qt native crash已确认是独立测试生命周期缺陷：六个Qt测试文件过去可能临时创建并丢弃`QApplication` Python wrapper。当前`tests/ui/conftest.py`唯一session owner与per-test Qt清理边界已经修复该问题，未修改生产Qt或新增依赖；修复后的原始单进程全仓整合结果为`1901 passed, 1 skipped`、退出码0且无`0xC0000005`。唯一skip仍是当前Windows账户无法创建symlink的`WinError 1314`；PySide6测试没有因缺失跳过。2026-08-05复核结论为`REVIEW-FIX-QT-TEST-APPLICATION-LIFECYCLE-001 = Accepted`。
-- Program实现不修改Core/schema或consumer；Preview/Export Consumer Preflight / Adapters设计已经Accepted，但preflight实施继续暂停。当前下一全局战略门唯一为`IMPL-DESKTOP-APPLICATION-ENTRY-WELCOME-001A`；未来恢复preflight仍必须服从其Accepted Contract §15顺序。baseline/schema、consumer preflight实现、旧resolver原子cutover、Preview/Export产品接线、Application Entry / Welcome和真实产品人工验收仍未完成。
-- Application Entry / Welcome设计状态已Accepted，后继实施门为`IMPL-DESKTOP-APPLICATION-ENTRY-WELCOME-001A`；实现尚未开始，Product完成状态和既有测试基线不变，Linux真实窗口验证仍是最终D批延期项，preflight实施仍暂停。
+- Theme Foundation实现及返修已由`REVIEW-REPAIR-IMPL-DESKTOP-QT-THEME-FOUNDATION-001A = Accepted`接受；其自动证据为`1956 collected`、`1955 passed、1 skipped`，唯一skip是Windows symlink权限环境项，PySide6测试未跳过，`compileall`与`git diff --check`均通过。Windows `movix`人工验收已通过，本轮不保存截图；Linux兼容、200% DPI、High Contrast、正式辅助技术及Product场景仍未完成，Linux不阻塞当前Windows主门。
+- Desktop UI Foundation设计状态为Accepted：`REVIEW-DESIGN-DESKTOP-UI-FOUNDATION-001B = Accepted`。Desktop Window Chrome设计也已由`REVIEW-DESIGN-DESKTOP-CUSTOM-WINDOW-CHROME-001A = Accepted`接受，并正式替代Foundation中“window chrome由Qt/OS提供”的旧决定；`REVIEW-DESIGN-DESKTOP-SPECTRUM2-FLUENT-ADAPTATION-001A = Accepted`进一步固定 Spectrum 2 是唯一可见 UI 方向、Fluent/Windows 只拥有 Window Chrome 行为、Qt 是实际 adapter、Product/Contract 拥有业务语义、Movix 拥有品牌差异。当前运行时仍只允许 published/approved token；direction-only/reference-only、Light、High Contrast、typed token schema 和组件迁移均未实现；该状态只授权分批实施，不代表代码、Product场景、Linux支持或跨平台完成。
+- Windows Chrome D 当前已实现行为门已关闭：`REPAIR-DESKTOP-WINDOW-CHROME-NATIVE-STATE-SNAP-004D2 = Accepted`，作为004D3最终集成的一部分接受；`REPAIR-DESKTOP-WINDOW-CHROME-NATIVE-ZOOM-SNAP-004D3 = Accepted`。本门直接Product锚点只取 Commands/Keyboard/Accessibility 的`CKA-REQ-008`、`CKA-REQ-045`；native zoom、DWM和Windows Snap没有独立PRD编号，属于Accepted Window Chrome Architecture决定。
+- 当前Windows HWND在`WinIdChange`后只补`WS_THICKFRAME`并保留`WS_POPUP`、`WS_SYSMENU`与min/max box，不加入`WS_CAPTION`；失败回滚且没有geometry fallback。caption、drag surface双击、System Window Menu和fullscreen恢复统一经私有`_windows_window_state`发送`ShowWindow(hwnd, 3/9)`，非Windows/offscreen保留Qt路径；adapter不拥有第二份状态或restore geometry，Qt `WindowStateChange`继续投影可见状态。DWM为normal/restored `ROUND(2)`、maximized/fullscreen `DONOTROUND(1)`；Win+Arrow由Windows拥有，minimum size保持`1024×680`。不存在`WM_NCHITTEST`、`nativeEvent`、`WS_CAPTION`、`SetWindowPlacement`、手写geometry或第三方依赖。
+- 004D3最终证据为定向`63 passed`、相关UI`201 passed`、全仓`2164 passed, 1 skipped`；唯一skip为既有`WinError 1314` symlink权限，PySide6/Qt未跳过，compileall/diff/空白/禁止项扫描通过。capability probe确认maximize后`IsZoomed=True`、`GetWindowPlacement.showCmd=3`、DWM=`1`、caption=`Restore`，restore后`IsZoomed=False`、`GetWindowPlacement.showCmd=1`、DWM=`2`、caption=`Maximize`，HWND不变且restore rect保持。用户已通过正式`movix`完成caption、双击、System Menu、Win+Arrow/Edge Snap、四边四角resize、modal、菜单与Close物理smoke。
+- 本门不代表Desktop UI、Product、完整Windows平台、Linux或`CKA-SC-011`完成。系统阴影仍为Unproven；当前单显示器硬件未覆盖多显示器/混合DPI；Snap Layout maximize-hover不因Win+Arrow通过而完成；fullscreen没有正式产品入口；High Contrast、完整 NVDA/Narrator 产品场景、Chrome视觉集成和主题矩阵仍未完成。Application Entry 的 NVDA 证据仅限本批 Welcome 局部名称/角色/焦点恢复。Linux兼容由未来统一平台门负责，不阻塞当前Windows主门。Theme的唯一运行时输入仍为`tokens.json`，唯一`_QtSemanticThemeOwner`边界不变。
+- 关闭重入修复已接受：`REPAIR-DESKTOP-WINDOW-CLOSE-REENTRANCY-001E = Accepted`；定向 `109 passed`、全仓 `2119 passed, 1 skipped`、PySide6/Qt `6.11.1`，唯一 skip 为 Windows `WinError 1314` symlink 权限；用户已通过 Windows 正式产品入口人工测试。
+- Application Entry / Welcome A-D已完成当前 Windows 实现收口，存在于当前未提交的集成changeset；Windows 定向 UI 为`138 passed`，全仓为`2164 passed、1 skipped`，Python `3.13.14`、PySide6/Qt `6.11.1`，唯一 skip 为既有 Windows `WinError 1314` symlink 权限。用户已通过正式 `movix` 完成 Welcome、New/Open、A/B/C 多标签、Close/Exit、Product Menu/快捷键、焦点/Tab、无 Main global toolbar、NVDA 局部名称/角色/焦点恢复及无 traceback/卡死/重复窗口人工矩阵。`CLOSEOUT-DESKTOP-APPLICATION-ENTRY-WELCOME-WIN-001G = Accepted`。
+- 当前 Windows 实现范围可记录`NAV-001`、`NAV-002`、`WP-SC-001`、`WP-SC-002`和`CKA-REQ-015`证据；`CKA-SC-002`只覆盖实际存在的 Product Menu、既有快捷键和 Welcome 按钮，不恢复 Main global toolbar；`PPC-REQ-033`只记录 Welcome visible/operable 观察，不宣称`PPC-SC-006`或正式性能基线。Linux `136 passed、2 failed、0 skipped`继续作为未来统一兼容门输入，不重新打开当前 Windows D。
+- 当前仍不得宣称`NAV-003`、`DOC-007`、`OPEN-023`、完整`CKA-SC-001`、完整无障碍、完整Desktop UI、完整Product或正式OS矩阵完成；Linux、跨平台及其余`CKA`/`PPC`场景仍未完成。
 
 历史实施批次、测试数量和审核流水留在详细Contract、Architecture、阶段Plan及Git，不在本短上下文重复。
 
@@ -120,8 +132,9 @@ Preview和Export的详细状态分别见[A/V Preview Coordination](app/AV_PREVIE
 
 以下是后继产品工作，不应误写成NPE-CUT失败：
 
-- media expected baseline/schema、Preview/Export consumer preflight与旧resolver原子cutover尚未完成；consumer当前尚未消费已公开的`movix.program`结果。
-- package-owned Application Launcher / Entry与零标签真实Welcome尚未实现；当前example启动器和空`QTabWidget`不能算`NAV-001`、`NAV-002`或`WP-SC-001`完成。
+- package-owned Application Entry、GUI script和零标签Welcome A-D已存在于当前未提交的集成changeset，并已完成当前 Windows 自动与正式 `movix` 人工复审；`CLOSEOUT-DESKTOP-APPLICATION-ENTRY-WELCOME-WIN-001G = Accepted`，Application Entry 不再阻塞聚焦 Desktop staging/commit 审核，但提交前仍需独立 staging 审计。Linux兼容属于未来统一平台门，不是当前D前置。
+- 当前平台顺序已收口为 Windows 主门、Linux 未来统一兼容门：当前 Windows D 已关闭；Linux offscreen/WSLg/X11/Wayland/发行版证据在未来统一门执行前，不得宣称 Linux 支持或跨平台完成，也不重新打开当前 Windows D。该顺序不改变 Core、editing、program、media 与 `movix.app` 的平台无关边界。
+- 未来 Linux 统一兼容门已登记当前输入：Debian 13.1/WSL2、PySide6/Qt 6.11.1；指定 offscreen 矩阵 `136 passed、2 failed、0 skipped`，两项均为 Program Settings 跨字体布局（label文本77px、控件76px），Application Entry自身无已证实Linux语义失败，WSLg真实窗口因停止线未运行，PyAV下载超时不是该失败根因。该记录不授权Linux实施或支持声明。
 - audio-only、`TextClip`和contentless trailing gap等Program Contract明确差距没有因设计接受而完成。
 - Preview尚未按`ProgramCanvas`执行fit/center/black构图。
 - Preview Contract中的完成/未完成边界必须保持：`PM-SC-038`、`PM-SC-039`和`PM-SC-044`已完成；`PM-SC-034`只完成成功提交后的fresh refresh分支，rejected/no-op分支仍不完整；`PM-SC-035–037`、`PM-SC-040–043`仍未完成。
@@ -143,7 +156,7 @@ core <- media <- export
 core <- ui(pure)
 core/editing/program/media/ui(pure) <- app
 core/ui/app/media/export <- ui.qt
-core/compiler/app/export/ui.qt <- examples composition root
+core/compiler/app/export/ui.qt <- movix.ui.qt.application:main composition root
 ```
 
 `movix.editing`和当前`movix.program`都只依赖core和标准库；`movix.app`不得直接依赖PyAV/PySide6；Qt/PyAV对象不得进入Core、Project JSON或editing history。已接受但尚未实现的未来边固定为`preflight -> core + program + media公共纯值 + 标准库`、`app/export -> preflight公共纯API`；core/program/media不得反向依赖preflight，preflight不得依赖app/export/Qt/PyAV/backend。

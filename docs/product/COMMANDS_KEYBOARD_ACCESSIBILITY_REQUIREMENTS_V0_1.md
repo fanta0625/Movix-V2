@@ -168,7 +168,7 @@
 
 ### 4.1 同一动作只有一份产品语义
 
-对同一产品动作，所有可见入口必须共同投影：
+对同一产品动作，产品实际提供的所有入口必须共同投影：
 
 - 同一用户可理解名称和必要的对象/标签消歧；
 - 同一 enabled、checked、visible 状态和 disabled reason；
@@ -176,6 +176,8 @@
 - 同一 dirty、覆盖、stale、lock、媒体可信度、权限和任务 gate；
 - 同一成功、失败、取消、Details、Retry 或返回路径；
 - 同一输入接受与 fresh 状态反馈时限。
+
+该一致性约束只覆盖产品实际存在的入口；不要求每个动作同时拥有菜单、Toolbar、Panel按钮、上下文菜单和快捷键。某类入口被隐藏或移除不赋予快捷键额外权限，仍存在的入口也不得因此获得独立的命令语义。
 
 入口可以因空间不同使用短标签或图标，但完整名称、目标和状态必须可发现；图标、tooltip 或 hover 不能成为唯一说明。上下文菜单只能缩短定位路径，不能扩大命令权限。快捷键尝试 disabled 命令时，保持 Project 不变，并按 `CMD-003` 给出当前标签的简短非模态原因。
 
@@ -514,7 +516,7 @@ Media、Timeline、Source、Program、AI、Titles/Captions文本编辑、Export 
 | 场景 | 操作 | 通过条件 | 追踪详细要求 |
 | --- | --- | --- | --- |
 | `CKA-SC-001` 键盘P0总链 | 鼠标断开，按第5节从Welcome完成New、Import、Stream确认、Media/Source/Timeline编辑、Monitor、Save、AI审阅、Export、错误返回和Exit | 所有步骤可到达、执行、取消；无鼠标补救；状态与目标清楚；后台标签零副作用 | `CKA-REQ-015`–`CKA-REQ-027`、`CKA-REQ-093` |
-| `CKA-SC-002` 入口一致 | 对Save、Undo、Split、Play、Export分别从菜单/Toolbar/局部按钮/快捷键进入 | enabled/checked/reason、确认、结果和当前标签一致；隐藏控件不赋权快捷键 | `CKA-REQ-001`–`CKA-REQ-007`、`CKA-REQ-012` |
+| `CKA-SC-002` 入口一致 | 对 Save、Undo、Split、Play、Export，分别通过产品实际提供的菜单、Toolbar、Panel/局部按钮或快捷键进入；未提供的入口表面不补造 | 对每个实际存在的入口，identity、enabled/checked/visible、reason、确认、结果和当前标签一致；Main global toolbar 不作为存在前提；隐藏或移除入口不赋予快捷键额外权限 | `CKA-REQ-001`–`CKA-REQ-007`、`CKA-REQ-012` |
 | `CKA-SC-003` A/B前台切换 | A/B有不同selection、playhead、dirty、Monitor和任务；持续按键时切换 | 新标签状态fresh；旧repeat/结果停止；Save/Undo/Delete/Play只作用B | `CKA-REQ-007`、`CKA-REQ-010`–`CKA-REQ-013`、`CKA-REQ-028`–`CKA-REQ-029`、`CKA-REQ-057` |
 | `CKA-SC-004` 文本与IME | AI、Title、Caption、搜索、路径、timecode中输入中英文，使用Space/Delete/方向/Ctrl+Z并切换IME | 文本优先，无Clip删除/播放/Split；composition不泄漏；提交后历史边界清楚 | `CKA-REQ-048`–`CKA-REQ-055` |
 | `CKA-SC-005` Timeline selection | 键盘建立primary、多选和linked companion，导航轨道/对象，执行Split/Delete/Undo | primary、companion、目标、时间和lock可读；失败原子；焦点不改Undo顺序 | `CKA-REQ-034`–`CKA-REQ-036`、`CKA-REQ-058`–`CKA-REQ-062` |

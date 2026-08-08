@@ -103,7 +103,7 @@ API地图不是计划API清单、runtime manifest或数据结构大全。计划�
 | [COMMAND_ROUTING_V0_1.md](app/COMMAND_ROUTING_V0_1.md) | 历史/被替代：回顾旧Command Router路线；不是当前Router或command owner authority |
 | [AV_PREVIEW_COORDINATION_V0_1.md](app/AV_PREVIEW_COORDINATION_V0_1.md) | 修改A/V transport、clock/device/decoder ports、buffer/sync、EOS、error或preview close |
 | [WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md](app/WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md) | 修改当前Workspace、每标签`ProjectSession`、runtime identity、lifecycle、path registry或`WorkspaceCommandRouter` delegation |
-| [DESKTOP_APPLICATION_ENTRY_WELCOME_V0_1.md](app/DESKTOP_APPLICATION_ENTRY_WELCOME_V0_1.md) | **Accepted设计；`REVIEW-DESIGN-DESKTOP-APPLICATION-ENTRY-WELCOME-001B = Accepted`；实现尚未开始**；设计package-owned GUI entry、QApplication/WorkspaceWindow生命周期及零标签Welcome，不授权公共API或Product完成声明 |
+| [DESKTOP_APPLICATION_ENTRY_WELCOME_V0_1.md](app/DESKTOP_APPLICATION_ENTRY_WELCOME_V0_1.md) | **Windows实现收口Accepted；`CLOSEOUT-DESKTOP-APPLICATION-ENTRY-WELCOME-WIN-001G = Accepted`；A-D当前Windows实现门已关闭**；`138 passed`定向UI、`2164 passed, 1 skipped`全仓及正式`movix`人工矩阵已记录；changeset尚未实际提交，Linux/跨平台/完整Product仍未完成 |
 
 ## 4. 数据结构与状态模型导航
 
@@ -133,8 +133,11 @@ API地图不是计划API清单、runtime manifest或数据结构大全。计划�
 | 文档 | 状态与用途 |
 | --- | --- |
 | [MOVIX_V2_WORKSPACE_COMPOSITION_ARCHITECTURE.md](architecture/MOVIX_V2_WORKSPACE_COMPOSITION_ARCHITECTURE.md) | Accepted路线B长期Workspace/per-tab composition架构 |
+| [MOVIX_V2_DESKTOP_UI_FOUNDATION_V0_1.md](architecture/MOVIX_V2_DESKTOP_UI_FOUNDATION_V0_1.md) | **Accepted；Windows Chrome D与Application Entry/Welcome Windows D当前实现门均已关闭**；004D2/004D3及`CLOSEOUT-DESKTOP-APPLICATION-ENTRY-WELCOME-WIN-001G`状态已同步。Windows是当前Desktop主门；Linux兼容、系统阴影、完整主题/平台矩阵、Desktop UI与Product仍未完成 |
+| [MOVIX_V2_DESKTOP_WINDOW_CHROME_V0_1.md](architecture/MOVIX_V2_DESKTOP_WINDOW_CHROME_V0_1.md) | **Accepted；004D2作为004D3最终集成的一部分接受，004D3 Accepted**；当前Windows style仅补`WS_THICKFRAME`，maximize/restore统一`ShowWindow(hwnd, 3/9)`，Qt拥有可见状态投影，DWM按状态投影，Win+Arrow/Edge Snap正式`movix`证据已通过。系统阴影、Snap Layout、fullscreen正式入口、完整平台/Product状态仍未完成 |
+| [MOVIX_V2_DESKTOP_WELCOME_RECENT_COMPACT_MENU_V0_1.md](architecture/MOVIX_V2_DESKTOP_WELCOME_RECENT_COMPACT_MENU_V0_1.md) | **Accepted设计；Compact Menu、Window Chrome 004D2/004D3与Application Entry/Welcome Windows D状态已同步**；`CLOSEOUT-DESKTOP-APPLICATION-ENTRY-WELCOME-WIN-001G = Accepted`；Recent Projects、完整视觉/平台/Product状态仍未完成，Linux兼容属于未来统一平台门 |
 | [MOVIX_V2_SEQUENCE_PROGRAM_ARCHITECTURE.md](architecture/MOVIX_V2_SEQUENCE_PROGRAM_ARCHITECTURE.md) | Accepted Sequence/Program、统一history、semantic evaluation与迁移架构 |
-| [MOVIX_V2_PORTABILITY_STRATEGY.md](architecture/MOVIX_V2_PORTABILITY_STRATEGY.md) | desktop-first下的平台与未来移动边界 |
+| [MOVIX_V2_PORTABILITY_STRATEGY.md](architecture/MOVIX_V2_PORTABILITY_STRATEGY.md) | desktop-first下的平台与未来移动边界；Windows当前主门，Linux未来统一兼容门 |
 | [MOVIX_V2_ARCHITECTURE_V0_2.md](architecture/MOVIX_V2_ARCHITECTURE_V0_2.md) | v0.2历史模块架构记录 |
 | [v0.3](architecture/MOVIX_V2_V0_3_PLAN.md)、[v0.4](architecture/MOVIX_V2_V0_4_PLAN.md)、[v0.5](architecture/MOVIX_V2_V0_5_PLAN.md)、[v0.6](architecture/MOVIX_V2_V0_6_PLAN.md)、[v0.7](architecture/MOVIX_V2_V0_7_PLAN.md)、[v0.8](architecture/MOVIX_V2_V0_8_PLAN.md)、[v0.9](architecture/MOVIX_V2_V0_9_PLAN.md)、[v0.10](architecture/MOVIX_V2_V0_10_PLAN.md)、[v0.11](architecture/MOVIX_V2_V0_11_PLAN.md) | 已完成阶段的设计、拆分、验收与历史证据 |
 | [MOVIX_V2_V0_12_PLAN.md](architecture/MOVIX_V2_V0_12_PLAN.md) | v0.12历史阶段包络；既有foundation状态保留，旧单活动composition已被路线B替代 |
@@ -149,6 +152,7 @@ API地图不是计划API清单、runtime manifest或数据结构大全。计划�
 | [ADR-0002](adr/0002-desktop-export-codec-provider-and-distribution.md) | 桌面Export codec provider与分发责任 |
 | [ADR-0003](adr/0003-workspace-per-tab-session-and-composition-ownership.md) | Workspace、per-tab session/runtime与composition owner |
 | [ADR-0004](adr/0004-sequence-aggregate-and-shared-program-evaluation-ownership.md) | Sequence graph owner与共享Program Semantic Evaluation |
+| [ADR-0005](adr/0005-spectrum-visual-and-fluent-window-behavior-authority.md) | Spectrum 2 可见 UI、Fluent/Windows Window Chrome 行为、Qt adapter 与 Product/Movix owner 边界 |
 
 ADR记录长期选择、被拒绝方案、后果和替换条件，不自动授权实现。
 

@@ -129,5 +129,5 @@ ff877d22dbadc11262dae5afffc4ec10228767a63cb9e23c961af006879042b2  video_rotated.
 - 两个 JSON 都使用相对 URI；它们不是媒体二进制，不进入 `SHA256SUMS`。正式 bound smoke 命令为：
 
 ```powershell
-python examples\timeline_viewer.py tests\fixtures\media\linked_av_project.movix.json
+movix tests\fixtures\media\linked_av_project.movix.json
 ```
