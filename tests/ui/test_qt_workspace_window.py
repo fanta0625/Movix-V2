@@ -482,6 +482,7 @@ def test_product_active_export_close_wait_keeps_qt_responsive_until_terminal(
     assert not closed_immediately
     assert len(window.workspace.observe().tabs) == 1
     assert window.workspace.observe().tabs[0].status.value == "closing"
+    assert window._page_host.currentWidget() is window.tab_widget
     heartbeat = []
     from PySide6.QtCore import QTimer
 
@@ -491,6 +492,7 @@ def test_product_active_export_close_wait_keeps_qt_responsive_until_terminal(
     _wait_until(lambda: window.workspace.observe().tabs == ())
     assert window.workspace.observe().export_slot.tab_id is None
     assert runtime.export_runtime.is_closed
+    assert window._page_host.currentWidget() is window._welcome_page
     _dispose_window(window, app)
 
 
@@ -528,6 +530,8 @@ def test_preview_teardown_fail_once_retries_same_close_without_blocking_qt(
 
     with pytest.raises(RuntimeError, match="Qt preview teardown failed once"):
         window.close_current()
+    assert window.workspace.observe().tabs
+    assert window._page_host.currentWidget() is window.tab_widget
     _wait_until(lambda: window.workspace.observe().tabs == ())
 
     timer.stop()
@@ -536,6 +540,63 @@ def test_preview_teardown_fail_once_retries_same_close_without_blocking_qt(
     assert heartbeats
     assert preview.is_closed
     assert not window._lifecycle_driver.active
+    assert window._page_host.currentWidget() is window._welcome_page
+    _dispose_window(window, app)
+
+
+def test_last_tab_close_cancel_keeps_editor_projection(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app = _app()
+    from PySide6.QtWidgets import QMessageBox
+    from movix.ui.qt import WorkspaceWindow
+
+    window = WorkspaceWindow()
+    window.new_project((tmp_path / "close-cancel.movix").resolve())
+    tab = window.workspace.observe().tabs[0]
+    _dirty_tab(window, tab.tab_id, width=1_280)
+    monkeypatch.setattr(
+        QMessageBox,
+        "question",
+        lambda *_args, **_kwargs: QMessageBox.StandardButton.Cancel,
+    )
+
+    assert not window.close_current()
+    state = window.workspace.observe()
+    assert tuple(item.tab_id for item in state.tabs) == (tab.tab_id,)
+    assert state.tabs[0].status.value == "ready"
+    assert window._page_host.currentWidget() is window.tab_widget
+    assert window.tab_widget.count() == 1
+    _dispose_window(window, app)
+
+
+def test_last_tab_close_failure_keeps_editor_until_terminal_remove(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app = _app()
+    from movix.ui.qt import WorkspaceWindow
+
+    window = WorkspaceWindow()
+    window.new_project((tmp_path / "close-fail.movix").resolve())
+    tab = window.workspace.observe().tabs[0]
+    preview = window._tabs_by_id[tab.tab_id].preview_runtime
+    monkeypatch.setattr(window, "_schedule_teardown_retry", lambda: None)
+    monkeypatch.setattr(
+        preview,
+        "teardown_preview",
+        lambda: (_ for _ in ()).throw(RuntimeError("terminal close failed")),
+    )
+
+    with pytest.raises(RuntimeError, match="terminal close failed"):
+        window.close_current()
+
+    state = window.workspace.observe()
+    assert tuple(item.tab_id for item in state.tabs) == (tab.tab_id,)
+    assert state.tabs[0].status.value == "closing"
+    assert window._page_host.currentWidget() is window.tab_widget
+    assert window.tab_widget.count() == 1
     _dispose_window(window, app)
 
 
@@ -589,6 +650,7 @@ def test_product_active_export_aggregate_exit_waits_then_closes_once(
     assert len(records) == 1
     assert records[0]["decision"].tabs[0].tasks
     assert len(window.workspace.observe().tabs) == 1
+    assert window._page_host.currentWidget() is window.tab_widget
     backend.complete(job_id)
     _wait_until(
         lambda: window.workspace.observe().status is WorkspaceStatus.CLOSED
@@ -597,6 +659,7 @@ def test_product_active_export_aggregate_exit_waits_then_closes_once(
     assert window.workspace.observe().tabs == ()
     assert runtime.export_runtime.is_closed
     assert window._terminal_close_effect_consumed
+    assert window._page_host.currentWidget() is window.tab_widget
     _dispose_window(window, app)
 
 
@@ -658,7 +721,11 @@ def test_workspace_window_is_real_qmainwindow_with_native_multitab_actions(
     assert window._actions["save"].shortcut() == QKeySequence(
         QKeySequence.StandardKey.Save
     )
-    assert window.menuBar().actions()
+    from PySide6.QtWidgets import QMenuBar, QToolBar
+
+    assert window.findChildren(QMenuBar) == []
+    assert window.findChildren(QToolBar, "movix-main-toolbar") == []
+    assert window._window_chrome.product_menu.actions()
     _dispose_window(window, app)
 
 
@@ -934,18 +1001,10 @@ def test_undo_redo_qactions_dispatch_once_without_coordinator_mutation(
     monkeypatch.setattr(window._command_router, "dispatch", dispatch_once)
     undo_action = window._actions["undo"]
     redo_action = window._actions["redo"]
-    edit_menu = next(
-        menu
-        for menu in window.menuBar().findChildren(QMenu)
-        if menu.title() == "&Edit"
-    )
-    toolbar = next(
-        item
-        for item in window.findChildren(QToolBar)
-        if item.objectName() == "movix-main-toolbar"
-    )
-    assert undo_action in edit_menu.actions() and undo_action in toolbar.actions()
-    assert redo_action in edit_menu.actions() and redo_action in toolbar.actions()
+    edit_menu = window._window_chrome.edit_menu
+    assert undo_action in edit_menu.actions()
+    assert redo_action in edit_menu.actions()
+    assert not window.findChildren(QToolBar, "movix-main-toolbar")
     assert undo_action.shortcut() == QKeySequence(QKeySequence.StandardKey.Undo)
     assert redo_action.shortcut() == QKeySequence(QKeySequence.StandardKey.Redo)
 
@@ -1095,11 +1154,7 @@ def test_exit_qaction_uses_standard_quit_and_file_menu_reuses_instance() -> None
 
     window = WorkspaceWindow()
     action = window._actions["exit"]
-    file_menu = next(
-        menu
-        for menu in window.menuBar().findChildren(QMenu)
-        if menu.title() == "&File"
-    )
+    file_menu = window._window_chrome.file_menu
 
     assert action.shortcut() == QKeySequence(QKeySequence.StandardKey.Quit)
     assert sum(item is action for item in file_menu.actions()) == 1
@@ -1109,8 +1164,8 @@ def test_exit_qaction_uses_standard_quit_and_file_menu_reuses_instance() -> None
     _dispose_window(window, app)
 
 
-@pytest.mark.parametrize("entry", ("action", "close_event"))
-def test_exit_action_and_close_event_share_one_application_router_dispatch(
+@pytest.mark.parametrize("entry", ("action", "close_event", "caption"))
+def test_exit_entrypoints_share_one_application_router_dispatch(
     entry: str,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1127,16 +1182,45 @@ def test_exit_action_and_close_event_share_one_application_router_dispatch(
         return dispatch(invocation)
 
     monkeypatch.setattr(window._command_router, "dispatch", record_dispatch)
+    terminal_close_requests = []
+    request_terminal_close = window._request_terminal_close_once
+
+    def record_terminal_close_request():
+        terminal_close_requests.append(True)
+        return request_terminal_close()
+
+    monkeypatch.setattr(
+        window,
+        "_request_terminal_close_once",
+        record_terminal_close_request,
+    )
+    terminal_effects = []
+    close_effect = window._effect_executor._close_callback
+
+    def record_terminal_effect():
+        terminal_effects.append(True)
+        return close_effect()
+
+    window._effect_executor._close_callback = record_terminal_effect
+    window.show()
+    app.processEvents()
+    assert window.isVisible()
     if entry == "action":
         window._actions["exit"].trigger()
-    else:
+    elif entry == "close_event":
         window.close()
-    app.processEvents()
+    else:
+        window._window_chrome.titlebar.close_button.click()
+    _wait_until(lambda: not window.isVisible())
 
     assert len(dispatched) == 1
     assert dispatched[0].command_id is CommandId.APPLICATION_EXIT
     assert dispatched[0].target is None
     assert window.workspace.observe().status.value == "closed"
+    assert window.workspace.observe().tabs == ()
+    assert window._page_host.currentWidget() is window._welcome_page
+    assert terminal_effects == [True]
+    assert terminal_close_requests == [True]
     assert not window.isVisible()
     _dispose_window(window, app)
 
@@ -1358,6 +1442,7 @@ def test_aggregate_exit_return_keeps_all_tabs_dirty_and_restores_focus(
     assert [tab.is_dirty for tab in state.tabs] == [True, True, False]
     assert window.tab_widget.count() == 3
     assert window.isVisible()
+    assert window._page_host.currentWidget() is window.tab_widget
     assert app.focusWidget() is not None
     assert app.focusWidget().window() is window
     _dispose_window(window, app)
@@ -1412,6 +1497,7 @@ def test_mixed_save_discard_uses_frozen_tabs_after_current_switch_and_closes_onc
     _wait_until(
         lambda: window.workspace.observe().status is WorkspaceStatus.CLOSED
         and not window._exit_driver.active
+        and not window.isVisible()
     )
 
     assert len(dispatch_calls) == 2
@@ -1426,6 +1512,7 @@ def test_mixed_save_discard_uses_frozen_tabs_after_current_switch_and_closes_onc
     assert b.path.read_bytes() == b_before
     assert window.workspace.observe().status is WorkspaceStatus.CLOSED
     assert terminal_close_calls == [True]
+    assert window._page_host.currentWidget() is window.tab_widget
     assert not window.isVisible()
     _dispose_window(window, app)
 
@@ -1477,6 +1564,7 @@ def test_exit_modal_reentrancy_does_not_dispatch_or_close_tabs_twice(
     assert window.workspace.observe().status is WorkspaceStatus.ACTIVE
     assert window.workspace.observe().tabs[0].is_dirty
     assert window.isVisible()
+    assert window._page_host.currentWidget() is window.tab_widget
     _dispose_window(window, app)
 
 
@@ -1525,14 +1613,13 @@ def test_lifecycle_qactions_dispatch_each_exact_command_once(
     _dispose_window(window, app)
 
 
-def test_save_menu_toolbar_and_shortcut_each_dispatch_once(
+def test_save_product_menu_and_shortcut_each_dispatch_once(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     app = _app()
     from PySide6.QtCore import Qt
     from PySide6.QtTest import QTest
-    from PySide6.QtWidgets import QToolBar
     from movix.app import CommandId
     from movix.ui.qt import WorkspaceWindow
 
@@ -1546,20 +1633,9 @@ def test_save_menu_toolbar_and_shortcut_each_dispatch_once(
         return dispatch(invocation)
 
     monkeypatch.setattr(window._command_router, "dispatch", record)
-    file_menu_action = next(
-        action
-        for action in window.menuBar().actions()
-        if action.menu() is not None and action.text() == "&File"
-    )
-    file_menu = file_menu_action.menu()
-    menu_save = next(action for action in file_menu.actions() if action is window._actions["save"])
-    toolbar = next(
-        item
-        for item in window.findChildren(QToolBar)
-        if item.objectName() == "movix-main-toolbar"
-    )
-    toolbar_save = next(
-        action for action in toolbar.actions() if action is window._actions["save"]
+    file_menu = window._window_chrome.file_menu
+    menu_save = next(
+        action for action in file_menu.actions() if action is window._actions["save"]
     )
 
     tab = window.workspace.observe().tabs[0]
@@ -1567,7 +1643,7 @@ def test_save_menu_toolbar_and_shortcut_each_dispatch_once(
     menu_save.trigger()
     assert len(dispatched) == 1
     _dirty_tab(window, tab.tab_id, width=1_024)
-    toolbar_save.trigger()
+    menu_save.trigger()
     assert len(dispatched) == 2
     _dirty_tab(window, tab.tab_id, width=960)
     window.show()
@@ -2413,6 +2489,7 @@ def test_wrong_exit_correlation_and_replay_have_no_owner_side_effect(
     assert replay.continuation_rejection is not None
     assert window.workspace.observe().workspace_revision == revision
     assert window.workspace.observe().tabs[0].is_dirty
+    assert window._page_host.currentWidget() is window.tab_widget
     _dispose_window(window, app)
 
 

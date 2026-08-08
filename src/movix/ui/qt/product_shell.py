@@ -4,9 +4,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 from uuid import uuid4
+from weakref import ref
+
+from shiboken6 import isValid
 
 try:
-    from PySide6.QtCore import QEventLoop, QTimer, Qt
+    from PySide6.QtCore import QEvent, QEventLoop, QTimer, Qt
     from PySide6.QtGui import QAction, QCloseEvent, QKeySequence
     from PySide6.QtWidgets import (
         QApplication,
@@ -15,8 +18,8 @@ try:
         QInputDialog,
         QMainWindow,
         QMessageBox,
+        QStackedWidget,
         QTabWidget,
-        QToolBar,
         QVBoxLayout,
         QWidget,
     )
@@ -88,10 +91,13 @@ from ._workspace_program_settings import (
 )
 from ._workspace_exit_driver import _ExitJobKind, _WorkspaceExitDriver
 from ._workspace_exit_dialog import _WorkspaceExitDialog
+from ._welcome_page import _WelcomePage
+from ._window_chrome import _WindowChrome
 from ._workspace_lifecycle_driver import (
     _LifecycleJob,
     _WorkspaceLifecycleDriver,
 )
+from .semantic_theme import _QtSemanticThemeOwner
 from movix.app.workspace_timeline_drag import (
     _WorkspaceTimelineDragBinding,
     _WorkspaceTimelineDragOwner,
@@ -121,6 +127,7 @@ class _LifecycleFlow:
     invocation: WorkspaceCommandInvocation
     busy_key: tuple[str, str | None]
     outer: WorkspaceCommandContinuation | None = None
+    payload: object | None = None
 
 
 class WorkspaceWindow(QMainWindow):
@@ -128,6 +135,7 @@ class WorkspaceWindow(QMainWindow):
 
     def __init__(self, workspace: Workspace | None = None) -> None:
         super().__init__()
+        self.setWindowFlag(Qt.WindowType.FramelessWindowHint, True)
         self._workspace = workspace or Workspace()
         self._command_router = WorkspaceCommandRouter(self._workspace)
         self._timeline_drag_owner = _WorkspaceTimelineDragOwner(
@@ -135,6 +143,7 @@ class WorkspaceWindow(QMainWindow):
             self._command_router,
         )
         self._tabs_by_id: dict[str, _TabRuntime] = {}
+        self._semantic_theme_owner: _QtSemanticThemeOwner | None = None
         self._syncing_tabs = False
         self._exit_transaction_active = False
         self._exit_modal_active = False
@@ -176,6 +185,7 @@ class WorkspaceWindow(QMainWindow):
         self._program_settings_dialog_factory = _ProgramSettingsDialog
         self._export_runtime_factory = _WorkspaceExportRuntime
         self.setWindowTitle("Movix")
+        self.setMinimumSize(1_024, 680)
         self.resize(1_200, 820)
 
         self._tabs = QTabWidget(self)
@@ -184,14 +194,31 @@ class WorkspaceWindow(QMainWindow):
         self._tabs.currentChanged.connect(self._current_index_changed)
         self._tabs.tabCloseRequested.connect(self._close_index)
         self._tabs.tabBar().tabMoved.connect(self._tabs_reordered)
-        self.setCentralWidget(self._tabs)
 
         self._actions: dict[str, QAction] = {}
         self._action_commands: dict[str, CommandId] = {}
         self._build_actions()
-        self._build_menu_and_toolbar()
+        self._welcome_page = _WelcomePage(
+            self._actions["new"],
+            self._actions["open"],
+            self,
+        )
+        self._page_host = QStackedWidget(self)
+        self._page_host.addWidget(self._welcome_page)
+        self._page_host.addWidget(self._tabs)
+        self.setCentralWidget(self._page_host)
+        self._window_chrome = _WindowChrome(self, self._actions, self)
+        self.setMenuWidget(self._window_chrome)
+        window_ref = ref(self)
+
+        def publish_interaction() -> None:
+            window = window_ref()
+            if window is None or not isValid(window):
+                return
+            window._publish_qt_interaction()
+
         self._interaction_observer = _WorkspaceCommandInteraction(
-            self, self._publish_qt_interaction
+            self, publish_interaction
         )
         self._effect_executor = _WorkspaceCommandEffectExecutor(
             self,
@@ -203,9 +230,27 @@ class WorkspaceWindow(QMainWindow):
         )
         self._sync_from_workspace()
 
+    def changeEvent(self, event: QEvent) -> None:
+        super().changeEvent(event)
+        if event.type() in {
+            QEvent.Type.WindowStateChange,
+            QEvent.Type.ActivationChange,
+        }:
+            self._window_chrome.sync_window_state()
+
     @property
     def workspace(self) -> Workspace:
         return self._workspace
+
+    def _install_semantic_theme_owner(
+        self,
+        owner: _QtSemanticThemeOwner,
+    ) -> None:
+        if not isinstance(owner, _QtSemanticThemeOwner):
+            raise TypeError("owner must be _QtSemanticThemeOwner")
+        if self._semantic_theme_owner is not None:
+            raise RuntimeError("WorkspaceWindow already has a theme owner")
+        self._semantic_theme_owner = owner
 
     @property
     def tab_widget(self) -> QTabWidget:
@@ -215,6 +260,7 @@ class WorkspaceWindow(QMainWindow):
         self,
         path: Path | None = None,
     ) -> WorkspaceLifecycleResult | None:
+        self._welcome_page.clear_feedback()
         if self._dialog_flow_busy((CommandId.DOCUMENT_NEW.value, None)):
             return None
         initial = self._begin_target_dialog(CommandId.DOCUMENT_NEW, None)
@@ -275,6 +321,7 @@ class WorkspaceWindow(QMainWindow):
     def open_project(
         self, path: Path | None = None
     ) -> WorkspaceLifecycleResult | None:
+        self._welcome_page.clear_feedback()
         if self._dialog_flow_busy((CommandId.DOCUMENT_OPEN.value, None)):
             return None
         initial = self._begin_target_dialog(CommandId.DOCUMENT_OPEN, None)
@@ -461,27 +508,6 @@ class WorkspaceWindow(QMainWindow):
             self._actions[key] = action
             self._action_commands[key] = command_id
 
-    def _build_menu_and_toolbar(self) -> None:
-        file_menu = self.menuBar().addMenu("&File")
-        for key in ("new", "open", "save", "save_as", "close"):
-            file_menu.addAction(self._actions[key])
-        file_menu.addSeparator()
-        file_menu.addAction(self._actions["export"])
-        file_menu.addSeparator()
-        file_menu.addAction(self._actions["exit"])
-        edit_menu = self.menuBar().addMenu("&Edit")
-        edit_menu.addAction(self._actions["undo"])
-        edit_menu.addAction(self._actions["redo"])
-        edit_menu.addSeparator()
-        edit_menu.addAction(self._actions["split"])
-        edit_menu.addAction(self._actions["delete"])
-        toolbar = QToolBar("Main", self)
-        toolbar.setObjectName("movix-main-toolbar")
-        toolbar.setMovable(False)
-        for key in ("new", "open", "save", "undo", "redo"):
-            toolbar.addAction(self._actions[key])
-        self.addToolBar(Qt.ToolBarArea.TopToolBarArea, toolbar)
-
     def _sync_from_workspace(self) -> None:
         state = self._workspace.observe()
         self._syncing_tabs = True
@@ -501,6 +527,13 @@ class WorkspaceWindow(QMainWindow):
                 if tab is None or identity_changed:
                     self._cancel_runtime_drag(runtime)
                     runtime = self._tabs_by_id.pop(tab_id)
+                    if self._semantic_theme_owner is not None:
+                        self._semantic_theme_owner.unregister_sink(
+                            runtime.view.timeline_scene
+                        )
+                        self._semantic_theme_owner.unregister_sink(
+                            runtime.preview_panel
+                        )
                     if runtime.export_runtime is not None:
                         runtime.export_runtime.close()
                         self._command_router._unbind_export_runtime(
@@ -575,6 +608,32 @@ class WorkspaceWindow(QMainWindow):
         finally:
             self._syncing_tabs = False
         self._project_actions(self._command_router.snapshot())
+        current_tab = next(
+            (
+                tab
+                for tab in state.tabs
+                if tab.tab_id == state.current_tab_id
+            ),
+            None,
+        )
+        title = "Movix"
+        dirty = False
+        if current_tab is not None:
+            dirty = current_tab.is_dirty
+            title = f"Movix - {current_tab.display_name}"
+            if dirty:
+                title += " *"
+        self.setWindowTitle(title)
+        self._window_chrome.set_project_projection(title, dirty=dirty)
+        self._window_chrome.sync_window_state()
+        if state.status is WorkspaceStatus.ACTIVE:
+            if not state.tabs:
+                self._welcome_page.clear_feedback()
+            page = self._welcome_page if not state.tabs else self._tabs
+            if self._page_host.currentWidget() is not page:
+                self._page_host.setCurrentWidget(page)
+                if page is self._welcome_page:
+                    self._welcome_page.focus_primary_action()
 
     def _create_tab_runtime(self, tab: ProjectTabState) -> _TabRuntime:
         page = QWidget(self._tabs)
@@ -627,6 +686,9 @@ class WorkspaceWindow(QMainWindow):
             export_panel,
             panel,
         )
+        if self._semantic_theme_owner is not None:
+            self._semantic_theme_owner.register_sink(view.timeline_scene)
+            self._semantic_theme_owner.register_sink(preview_panel)
         preview_runtime = _WorkspacePreviewRuntime(
             tab_id=tab.tab_id,
             session_id=tab.session_id,
@@ -1105,6 +1167,7 @@ class WorkspaceWindow(QMainWindow):
                 self.statusBar().showMessage(outcome.detail, 5_000)
             return
         self._sync_from_workspace()
+        self._project_welcome_feedback(result)
         if result.status is CommandResultStatus.EXECUTED:
             return
         message = result.status.value
@@ -1173,7 +1236,7 @@ class WorkspaceWindow(QMainWindow):
         if not hasattr(self, "_interaction_observer"):
             return
         try:
-            if not self._actions or not self.menuBar():
+            if not self._actions or not hasattr(self, "_window_chrome"):
                 return
         except RuntimeError:
             return
@@ -1519,7 +1582,13 @@ class WorkspaceWindow(QMainWindow):
             initial.origin.captured_workspace_revision,
             target=initial.origin.target,
         )
-        flow = _LifecycleFlow(invocation.invocation_id, invocation, busy_key, continuation)
+        flow = _LifecycleFlow(
+            invocation.invocation_id,
+            invocation,
+            busy_key,
+            continuation,
+            payload,
+        )
         self._lifecycle_flows[flow.flow_id] = flow
         self._lifecycle_busy.add(busy_key)
         try:
@@ -1608,7 +1677,11 @@ class WorkspaceWindow(QMainWindow):
         self._last_lifecycle_result = result
         if result.continuation is not None:
             flow.outer = result.continuation
-        self._accept_lifecycle_command_projection(result, flow.invocation)
+        self._accept_lifecycle_command_projection(
+            result,
+            flow.invocation,
+            payload=flow.payload,
+        )
         if result.status is CommandResultStatus.PENDING:
             if result.continuation is None or result.lifecycle_result is None:
                 self._finish_lifecycle_flow(flow.flow_id, result)
@@ -1631,8 +1704,16 @@ class WorkspaceWindow(QMainWindow):
         job: _LifecycleJob,
         error: BaseException,
     ) -> None:
+        flow = self._lifecycle_flows.get(job.flow_id)
         self.statusBar().showMessage(str(error), 8_000)
         self._sync_from_workspace()
+        if flow is not None:
+            self._project_welcome_feedback(
+                None,
+                flow.invocation,
+                operation_payload=flow.payload,
+                error_message=str(error),
+            )
         self._schedule_teardown_retry()
         self._finish_lifecycle_flow(job.flow_id, error)
 
@@ -1640,6 +1721,8 @@ class WorkspaceWindow(QMainWindow):
         self,
         result: WorkspaceCommandResult,
         invocation: WorkspaceCommandInvocation | None = None,
+        *,
+        payload: object | None = None,
     ) -> None:
         target = result.origin.target
         workspace_state = (
@@ -1668,9 +1751,18 @@ class WorkspaceWindow(QMainWindow):
                     )
                 )
         self._sync_from_workspace()
-        message = self._command_result_error_message(result, invocation)
+        message = self._command_result_error_message(
+            result,
+            invocation,
+            payload=payload,
+        )
         if message is not None:
             self.statusBar().showMessage(message, 8_000)
+        self._project_welcome_feedback(
+            result,
+            invocation,
+            operation_payload=payload,
+        )
         if (
             self._exit_transaction_active
             or live_workspace_state.exit_delivery is not None
@@ -2171,6 +2263,8 @@ class WorkspaceWindow(QMainWindow):
         self,
         result: WorkspaceCommandResult,
         invocation: WorkspaceCommandInvocation | None = None,
+        *,
+        payload: object | None = None,
     ) -> str | None:
         message: str | None = None
         if result.operation_error is not None:
@@ -2212,13 +2306,65 @@ class WorkspaceWindow(QMainWindow):
                 f"The project remains open and is {dirty_state}."
             )
 
-        payload = None if invocation is None else invocation.payload
+        if payload is None:
+            payload = None if invocation is None else invocation.payload
         affected_path = getattr(payload, "path", None)
+        if affected_path is None:
+            affected_path = getattr(payload, "source", None)
         if affected_path is None:
             affected_path = getattr(payload, "target", None)
         if isinstance(affected_path, Path):
             return f"{affected_path}: {message}"
         return message
+
+    def _project_welcome_feedback(
+        self,
+        result: WorkspaceCommandResult | None,
+        invocation: WorkspaceCommandInvocation | None = None,
+        *,
+        operation_payload: object | None = None,
+        error_message: str | None = None,
+    ) -> None:
+        """Project New/Open outcomes without making Welcome a lifecycle owner."""
+
+        state = self._workspace.observe()
+        if state.status is not WorkspaceStatus.ACTIVE or state.tabs:
+            return
+        origin = result.origin if result is not None else None
+        if origin is not None:
+            command_id = origin.command_id
+        elif invocation is not None:
+            command_id = invocation.command_id
+        else:
+            return
+        if command_id not in {CommandId.DOCUMENT_NEW, CommandId.DOCUMENT_OPEN}:
+            return
+        label = (
+            "New Project"
+            if command_id is CommandId.DOCUMENT_NEW
+            else "Open Project"
+        )
+        message = error_message
+        if message is None and result is not None:
+            message = self._command_result_error_message(
+                result,
+                invocation,
+                payload=operation_payload,
+            )
+            if message is None:
+                if result.status is CommandResultStatus.DIALOG_CANCELLED:
+                    message = f"{label} cancelled"
+                elif result.status is CommandResultStatus.PENDING:
+                    message = f"{label} is pending"
+                elif result.status is not CommandResultStatus.EXECUTED:
+                    message = result.status.value
+        if message:
+            self._welcome_page.set_feedback(message)
+            if result is None or result.status is not CommandResultStatus.PENDING:
+                if command_id is CommandId.DOCUMENT_OPEN:
+                    self._welcome_page.focus_open_action()
+                else:
+                    self._welcome_page.focus_primary_action()
 
     def _handle_exit_runtime_failure(self, error: BaseException) -> None:
         self.statusBar().showMessage(str(error), 8_000)
@@ -2324,7 +2470,9 @@ class WorkspaceWindow(QMainWindow):
         self._exit_driver.end_transaction_if_idle()
         self._lifecycle_driver.shutdown_if_idle()
         self._terminal_close_requested = True
-        self.close()
+        # The close effect can be consumed from closeEvent; let that stack unwind
+        # before requesting the accepting closeEvent.
+        QTimer.singleShot(0, self.close)
 
     def _consume_terminal_close_effect(self) -> None:
         if self._terminal_close_effect_consumed:

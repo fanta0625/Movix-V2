@@ -15,7 +15,6 @@ from PySide6.QtWidgets import (
     QDialog,
     QLineEdit,
     QMenu,
-    QToolBar,
     QWidget,
 )
 
@@ -301,7 +300,7 @@ def test_qt_product_sources_do_not_retain_editing_facade_or_private_registry() -
     assert "_COMMAND_DEFINITIONS" not in product_sources
 
 
-def test_menu_toolbar_shortcut_actions_project_the_same_public_state(
+def test_product_menu_and_shortcut_actions_project_the_same_public_state(
     tmp_path: Path,
 ) -> None:
     app = _app()
@@ -310,11 +309,11 @@ def test_menu_toolbar_shortcut_actions_project_the_same_public_state(
     app.processEvents()
     snapshot = window._command_router.snapshot()
     menus = window.findChildren(QMenu)
-    toolbars = window.findChildren(QToolBar)
-    assert menus and toolbars
-    toolbar_actions = {
-        action for toolbar in toolbars for action in toolbar.actions()
-    }
+    assert menus
+    assert not any(
+        child.objectName() == "movix-main-toolbar"
+        for child in window.findChildren(QWidget)
+    )
     for key, command_id in window._action_commands.items():
         action = window._actions[key]
         state = snapshot.state_for(command_id)
@@ -324,8 +323,6 @@ def test_menu_toolbar_shortcut_actions_project_the_same_public_state(
         assert action.statusTip() == (
             "" if state.reason_code is None else state.reason_code.value
         )
-        if key in {"new", "open", "save", "undo", "redo"}:
-            assert action in toolbar_actions
         assert sum(action in menu.actions() for menu in menus) == 1
     _dispose(window)
 
@@ -345,6 +342,9 @@ def test_export_action_toggles_exact_panel_with_unique_exactly_once_effects(
     file_menu = next(menu for menu in window.findChildren(QMenu) if menu.title() == "&File")
 
     assert sum(item is action for item in file_menu.actions()) == 1
+    menu_export = next(item for item in file_menu.actions() if item is action)
+
+    assert menu_export is action
     assert runtime.export_panel.isHidden()
     assert action.isVisible()
     assert action.isEnabled()
@@ -363,7 +363,7 @@ def test_export_action_toggles_exact_panel_with_unique_exactly_once_effects(
     monkeypatch.setattr(window._command_router, "dispatch", capture)
     expected_visibility = (True, False, True)
     for expected in expected_visibility:
-        action.trigger()
+        menu_export.trigger()
         app.processEvents()
         result = results[-1]
         effect = result.shell_effect

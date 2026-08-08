@@ -9,6 +9,9 @@ description = "AI-programmable timeline core and visual video editor"
 requires-python = ">=3.11"
 dependencies = []
 
+[project.gui-scripts]
+movix = "movix.ui.qt.application:main"
+
 [project.optional-dependencies]
 media = [
     "av>=16.0,<18.0",

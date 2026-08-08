@@ -44,7 +44,9 @@ def test_native_cutover_composition_uses_one_workspace_export_runtime_route() ->
         ROOT / "src" / "movix" / "ui" / "qt" / "_workspace_export.py"
     ).read_text(encoding="utf-8")
 
-    assert "WorkspaceWindow" in example
+    assert "movix.ui.qt.application" in example
+    assert "WorkspaceWindow" not in example
+    assert "application_main" in example
     assert "ExportCoordinator(" not in example
     assert "QtExportController(" not in example + shell + runtime
     assert "_WorkspaceExportRuntime" in shell
