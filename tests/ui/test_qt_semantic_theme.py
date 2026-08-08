@@ -1,53 +1,42 @@
-from __future__ import annotations
-
-import importlib.util
+import gc
+import importlib.resources
 import inspect
+import json
+import logging
+import os
 import re
-import threading
 from dataclasses import fields
 
 import pytest
 
-from movix.core import Time, TimeRange, TrackKind
-from movix.ui.viewmodel import TimelineViewModel
 
-from tests.core.support import make_linked_av_scenario, make_scenario
-
-
-PYSIDE6_AVAILABLE = importlib.util.find_spec("PySide6") is not None
 pytestmark = pytest.mark.skipif(
-    not PYSIDE6_AVAILABLE,
+    importlib.util.find_spec("PySide6") is None,
     reason="PySide6 is not installed",
 )
 
 
 class _RecordingSink:
-    def __init__(self, name: str, events: list[str]) -> None:
-        self.name = name
-        self.events = events
-        self.available = True
-        self.value: object = f"{name}-before"
+    def __init__(self, *, available: bool = True) -> None:
+        self.available = available
+        self.value: object = "before"
         self.apply_error: BaseException | None = None
         self.apply_calls = 0
         self.restore_calls = 0
 
     def _semantic_theme_sink_available(self) -> bool:
-        self.events.append(f"{self.name}.available")
         return self.available
 
     def _capture_semantic_theme_snapshot(self) -> object:
-        self.events.append(f"{self.name}.snapshot")
         return self.value
 
     def _apply_semantic_theme_tokens(self, tokens: object) -> None:
-        self.events.append(f"{self.name}.apply")
         self.apply_calls += 1
         self.value = tokens
         if self.apply_error is not None:
             raise self.apply_error
 
     def _restore_semantic_theme_snapshot(self, snapshot: object) -> None:
-        self.events.append(f"{self.name}.restore")
         self.restore_calls += 1
         self.value = snapshot
 
@@ -62,495 +51,242 @@ def _restore_application_visuals():
     application.setStyleSheet(style_sheet)
 
 
-def test_private_token_tables_are_closed_and_canonical_hex() -> None:
-    from movix.ui.qt.semantic_theme import _DARK_TOKENS, _LIGHT_TOKENS
-
-    expected = {
-        "window",
-        "surface",
-        "elevated_surface",
-        "border",
-        "text_primary",
-        "text_secondary",
-        "text_disabled",
-        "text_on_accent",
-        "accent",
-        "selection",
-        "error",
-        "warning",
-        "success",
-        "timeline_background",
-        "timeline_ruler",
-        "timeline_grid",
-        "video_clip",
-        "audio_clip",
-        "linked_selection",
-        "playhead",
-        "thumbnail_placeholder",
-    }
-
-    assert {field.name for field in fields(_LIGHT_TOKENS)} == expected
-    assert {field.name for field in fields(_DARK_TOKENS)} == expected
-    for tokens in (_LIGHT_TOKENS, _DARK_TOKENS):
-        assert all(
-            re.fullmatch(r"#[0-9a-fA-F]{6}", color)
-            for color in (getattr(tokens, field) for field in expected)
-        )
-        assert tokens.text_primary != tokens.window
-        assert tokens.text_primary != tokens.surface
-        assert tokens.border != tokens.surface
-
-
-@pytest.mark.parametrize("mode", ["light", "dark"])
-def test_actual_small_text_color_pairs_keep_internal_contrast_guard(
-    mode: str,
-) -> None:
-    """Guard current small-text pairings; this is not an accessibility claim."""
-    from movix.ui.qt.semantic_theme import _DARK_TOKENS, _LIGHT_TOKENS
-
-    tokens = _LIGHT_TOKENS if mode == "light" else _DARK_TOKENS
-    pairs = (
-        ("text_on_accent", "video_clip"),
-        ("text_on_accent", "audio_clip"),
-        ("text_on_accent", "accent"),
-        ("text_on_accent", "selection"),
-        ("text_primary", "window"),
-        ("text_primary", "surface"),
-        ("text_primary", "elevated_surface"),
-        ("text_primary", "thumbnail_placeholder"),
+def _resource_text(name: str) -> str:
+    return (
+        importlib.resources.files("movix.ui.qt")
+        .joinpath("resources", "theme", name)
+        .read_text(encoding="utf-8")
     )
 
-    for foreground, background in pairs:
-        assert _contrast_ratio(
-            getattr(tokens, foreground),
-            getattr(tokens, background),
-        ) >= 4.5, f"{mode} {foreground}/{background}"
 
-    for emphasis in ("selection", "linked_selection"):
-        for clip_fill in ("video_clip", "audio_clip", "accent"):
-            assert getattr(tokens, emphasis) != getattr(tokens, clip_fill)
-    assert tokens.selection != tokens.linked_selection
+def _parse(manifest_text: str | None = None, qss_text: str | None = None):
+    from movix.ui.qt.semantic_theme import _parse_theme_resources
 
-
-@pytest.mark.parametrize("initial_light_active", [True, False])
-def test_owner_applies_explicit_initial_mode(initial_light_active: bool) -> None:
-    application = _ensure_app()
-    timeline = _RecordingSink("timeline", [])
-    preview = _RecordingSink("preview", [])
-
-    owner = _make_owner(
-        application=application,
-        timeline=timeline,
-        preview=preview,
-        initial_light_active=initial_light_active,
+    return _parse_theme_resources(
+        _resource_text("tokens.json") if manifest_text is None else manifest_text,
+        _resource_text("movix.qss") if qss_text is None else qss_text,
     )
 
-    assert owner.theme_light_active() is initial_light_active
-    assert timeline.apply_calls == 1
-    assert preview.apply_calls == 1
 
+def test_manifest_is_closed_canonical_and_the_only_hex_truth() -> None:
+    from movix.ui.qt.semantic_theme import _SemanticThemeTokens
 
-def test_initial_application_failure_is_atomic_and_does_not_construct_owner() -> None:
-    application = _ensure_app()
-    palette = application.palette()
-    style_sheet = application.styleSheet()
-    timeline = _RecordingSink("timeline", [])
-    preview = _RecordingSink("preview", [])
-    timeline.apply_error = RuntimeError("timeline failed")
-
-    with pytest.raises(RuntimeError, match="timeline failed"):
-        _make_owner(
-            application=application,
-            timeline=timeline,
-            preview=preview,
-            initial_light_active=True,
-        )
-
-    assert application.palette() == palette
-    assert application.styleSheet() == style_sheet
-    assert timeline.value == "timeline-before"
-    assert preview.value == "preview-before"
-
-
-def test_light_dark_light_commits_only_after_the_fixed_sinks_succeed() -> None:
-    application = _ensure_app()
-    events: list[str] = []
-    timeline = _RecordingSink("timeline", events)
-    preview = _RecordingSink("preview", events)
-    owner = _make_owner(
-        application=application,
-        timeline=timeline,
-        preview=preview,
-        initial_light_active=True,
-    )
-    events.clear()
-
-    assert owner.activate_dark() is True
-    assert owner.theme_light_active() is False
-    assert owner.activate_light() is True
-    assert owner.theme_light_active() is True
-    assert events == [
-        "timeline.available",
-        "preview.available",
-        "timeline.snapshot",
-        "preview.snapshot",
-        "timeline.apply",
-        "preview.apply",
-        "timeline.available",
-        "preview.available",
-        "timeline.snapshot",
-        "preview.snapshot",
-        "timeline.apply",
-        "preview.apply",
-    ]
-
-
-def test_repeated_activation_has_no_palette_qss_or_sink_writes(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    application = _ensure_app()
-    timeline = _RecordingSink("timeline", [])
-    preview = _RecordingSink("preview", [])
-    owner = _make_owner(
-        application=application,
-        timeline=timeline,
-        preview=preview,
-        initial_light_active=True,
-    )
-    writes: list[str] = []
-    original_palette = owner._set_application_palette
-    original_style_sheet = owner._set_application_style_sheet
-
-    def set_palette(value: object) -> None:
-        writes.append("palette")
-        original_palette(value)  # type: ignore[arg-type]
-
-    def set_style_sheet(value: object) -> None:
-        writes.append("qss")
-        original_style_sheet(value)  # type: ignore[arg-type]
-
-    monkeypatch.setattr(owner, "_set_application_palette", set_palette)
-    monkeypatch.setattr(owner, "_set_application_style_sheet", set_style_sheet)
-    timeline.apply_calls = 0
-    preview.apply_calls = 0
-
-    assert owner.activate_light() is True
-    assert writes == []
-    assert timeline.apply_calls == 0
-    assert preview.apply_calls == 0
-
-
-def test_unavailable_fixed_sink_returns_false_before_any_write(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    application = _ensure_app()
-    timeline = _RecordingSink("timeline", [])
-    preview = _RecordingSink("preview", [])
-    owner = _make_owner(
-        application=application,
-        timeline=timeline,
-        preview=preview,
-        initial_light_active=True,
-    )
-    writes: list[str] = []
-    monkeypatch.setattr(
-        owner,
-        "_set_application_palette",
-        lambda _palette: writes.append("palette"),
-    )
-    monkeypatch.setattr(
-        owner,
-        "_set_application_style_sheet",
-        lambda _style_sheet: writes.append("qss"),
-    )
-    timeline.apply_calls = 0
-    preview.apply_calls = 0
-    preview.available = False
-
-    assert owner.activate_dark() is False
-    assert owner.theme_light_active() is True
-    assert writes == []
-    assert timeline.apply_calls == 0
-    assert preview.apply_calls == 0
-
-
-@pytest.mark.parametrize("failed_step", ["palette", "qss", "timeline", "preview"])
-def test_each_application_step_rolls_back_in_reverse_order(
-    monkeypatch: pytest.MonkeyPatch,
-    failed_step: str,
-) -> None:
-    application = _ensure_app()
-    events: list[str] = []
-    timeline = _RecordingSink("timeline", events)
-    preview = _RecordingSink("preview", events)
-    owner = _make_owner(
-        application=application,
-        timeline=timeline,
-        preview=preview,
-        initial_light_active=True,
-    )
-    palette = application.palette()
-    style_sheet = application.styleSheet()
-    events.clear()
-    original_palette = owner._set_application_palette
-    original_style_sheet = owner._set_application_style_sheet
-
-    if failed_step == "palette":
-        calls = 0
-
-        def set_palette(value: object) -> None:
-            nonlocal calls
-            calls += 1
-            original_palette(value)  # type: ignore[arg-type]
-            if calls == 1:
-                raise LookupError("palette failed")
-
-        monkeypatch.setattr(owner, "_set_application_palette", set_palette)
-    elif failed_step == "qss":
-        calls = 0
-
-        def set_style_sheet(value: object) -> None:
-            nonlocal calls
-            calls += 1
-            original_style_sheet(value)  # type: ignore[arg-type]
-            if calls == 1:
-                raise LookupError("qss failed")
-
-        monkeypatch.setattr(owner, "_set_application_style_sheet", set_style_sheet)
-    elif failed_step == "timeline":
-        timeline.apply_error = LookupError("timeline failed")
-    else:
-        preview.apply_error = LookupError("preview failed")
-
-    with pytest.raises(LookupError, match=f"{failed_step} failed"):
-        owner.activate_dark()
-
-    assert owner.theme_light_active() is True
-    assert application.palette() == palette
-    assert application.styleSheet() == style_sheet
-    assert timeline.value != "timeline-before"
-    assert preview.value != "preview-before"
-    assert timeline.restore_calls == (failed_step in {"timeline", "preview"})
-    assert preview.restore_calls == (failed_step == "preview")
-
-
-def test_invalid_bool_cross_thread_and_unknown_error_propagate() -> None:
-    application = _ensure_app()
-    timeline = _RecordingSink("timeline", [])
-    preview = _RecordingSink("preview", [])
-    with pytest.raises(TypeError, match="initial_light_active"):
-        _make_owner(
-            application=application,
-            timeline=timeline,
-            preview=preview,
-            initial_light_active=1,  # type: ignore[arg-type]
-        )
-
-    owner = _make_owner(
-        application=application,
-        timeline=timeline,
-        preview=preview,
-        initial_light_active=True,
-    )
-    thread_errors: list[BaseException] = []
-
-    def activate_from_worker() -> None:
-        try:
-            owner.activate_dark()
-        except BaseException as error:  # asserted below
-            thread_errors.append(error)
-
-    worker = threading.Thread(target=activate_from_worker)
-    worker.start()
-    worker.join()
-    assert len(thread_errors) == 1
-    assert isinstance(thread_errors[0], RuntimeError)
-
-    preview.apply_error = KeyError("unknown")
-    with pytest.raises(KeyError, match="unknown"):
-        owner.activate_dark()
-
-
-def test_palette_mapping_and_qss_are_complete_and_bounded() -> None:
-    from PySide6.QtGui import QColor, QPalette
-
-    from movix.ui.qt.semantic_theme import _LIGHT_TOKENS
-
-    application = _ensure_app()
-    timeline = _RecordingSink("timeline", [])
-    preview = _RecordingSink("preview", [])
-    owner = _make_owner(
-        application=application,
-        timeline=timeline,
-        preview=preview,
-        initial_light_active=True,
+    manifest = json.loads(_resource_text("tokens.json"))
+    expected = {field.name for field in fields(_SemanticThemeTokens)}
+    assert set(manifest) == expected
+    assert all(
+        re.fullmatch(r"#[0-9A-Fa-f]{6}(?:[0-9A-Fa-f]{2})?", value)
+        for value in manifest.values()
     )
 
-    palette = application.palette()
-    assert palette.color(QPalette.ColorRole.Window) == QColor(_LIGHT_TOKENS.window)
-    assert palette.color(QPalette.ColorRole.Base) == QColor(_LIGHT_TOKENS.surface)
-    assert palette.color(QPalette.ColorRole.AlternateBase) == QColor(
-        _LIGHT_TOKENS.elevated_surface
-    )
-    assert palette.color(QPalette.ColorRole.Button) == QColor(_LIGHT_TOKENS.surface)
-    assert palette.color(QPalette.ColorRole.WindowText) == QColor(
-        _LIGHT_TOKENS.text_primary
-    )
-    assert palette.color(QPalette.ColorGroup.Disabled, QPalette.ColorRole.Text) == QColor(
-        _LIGHT_TOKENS.text_disabled
-    )
-    assert palette.color(QPalette.ColorRole.Highlight) == QColor(_LIGHT_TOKENS.selection)
-    assert palette.color(QPalette.ColorRole.Link) == QColor(_LIGHT_TOKENS.accent)
-    style_sheet = application.styleSheet()
-    assert style_sheet.count("_movix_reference_preview_placeholder") == 1
-    assert "QLabel#" in style_sheet
-    assert "ReferencePreviewPanel" not in style_sheet
-    assert _LIGHT_TOKENS.thumbnail_placeholder in style_sheet
-    assert _LIGHT_TOKENS.text_primary in style_sheet
-    assert _LIGHT_TOKENS.border in style_sheet
-    assert owner.activate_dark() is True
-    assert application.styleSheet() != style_sheet
-    assert owner.activate_light() is True
-    assert application.styleSheet() == style_sheet
+    source = inspect.getsource(__import__("movix.ui.qt.semantic_theme", fromlist=["*"]))
+    assert not re.search(r"#[0-9A-Fa-f]{6}", source)
+    assert not re.search(r"#[0-9A-Fa-f]{6}", _resource_text("movix.qss"))
 
 
-def test_theme_module_has_no_disallowed_runtime_dependency_or_lifecycle() -> None:
-    from movix.ui.qt import semantic_theme
-
-    source = inspect.getsource(semantic_theme)
-    for forbidden in (
-        "movix.core",
-        "DocumentSession",
-        "QAction",
-        "PyAV",
-        "QSettings",
-        "QTimer",
-        "QThread",
-        "threading",
-        "open(",
+def test_button_state_selectors_are_manifest_backed_without_border_motion() -> None:
+    qss = _resource_text("movix.qss")
+    for selector in (
+        "QPushButton {",
+        "QPushButton:hover",
+        "QPushButton:pressed",
+        "QPushButton:focus",
+        "QPushButton:checked",
+        "QPushButton:disabled:hover",
+        "QToolButton {",
+        "QToolButton:hover",
+        "QToolButton:pressed",
+        "QToolButton:checked",
+        "QToolButton:focus",
+        "QToolButton:disabled:hover",
+        "QMenu::item:selected",
+        "QMenu::item:pressed",
+        "QMenu::item:focus",
+        "QMenu::item:checked",
+        "QMenu::item:disabled:hover",
+        "QTabBar::tab:hover",
+        "QTabBar::tab:pressed",
+        "QTabBar::tab:focus",
+        "QTabBar::tab:selected",
+        "QTabBar::tab:selected:focus",
+        "QTabBar::tab:!enabled:hover",
     ):
-        assert forbidden not in source
-    assert "def close(" not in source
-
-
-def test_existing_public_qt_constructor_signatures_are_unchanged() -> None:
-    from movix.ui.qt import ReferencePreviewPanel, TimelineScene, TimelineView
-
-    assert list(inspect.signature(TimelineScene).parameters) == [
-        "view_model",
-        "parent",
-    ]
-    assert list(inspect.signature(TimelineView).parameters) == [
-        "view_model",
-        "parent",
-    ]
-    assert list(inspect.signature(ReferencePreviewPanel).parameters) == ["parent"]
-
-
-def test_scene_and_preview_update_in_place_without_changing_frame_pixels() -> None:
-    from PySide6.QtCore import QSize
-    from PySide6.QtGui import QImage, QPixmap
-
-    from movix.ui.qt import ReferencePreviewPanel, TimelineScene
-    from movix.ui.qt.semantic_theme import _DARK_TOKENS
-
-    application = _ensure_app()
-    linked = make_linked_av_scenario()
-    subtitle_track = linked.editor.add_track(
-        track_id="track-s1",
-        name="T1",
-        kind=TrackKind.SUBTITLE,
+        assert selector in qss
+    assert "border: none;" in qss
+    gradient = re.search(
+        r"QWidget#movix-welcome-action-visual\s*\{(?P<body>.*?)\n\}",
+        qss,
+        re.DOTALL,
     )
-    linked.editor.insert_text_clip(
-        clip_id="clip-subtitle",
-        track_id=subtitle_track.id,
-        text="Theme text",
-        timeline_range=TimeRange(Time.zero(), Time.seconds(2)),
+    assert gradient is not None
+    gradient_body = gradient.group("body")
+    assert "qlineargradient" in gradient_body
+    assert "x1: 0, y1: 0, x2: 1, y2: 1" in gradient_body
+    assert tuple(re.findall(r"stop:\s*[0-9.]+\s+\{\{([a-z_]+)\}\}", gradient_body)) == (
+        "brand_blue",
+        "brand_blue_violet",
+        "brand_violet",
+        "brand_action_end",
+        "brand_magenta",
     )
-    before_project = linked.project.to_dict()
-    scene = TimelineScene(
-        TimelineViewModel.from_timeline(
-            linked.editor.timeline,
-            edit_rate=linked.project.sequence.program_settings.edit_rate,
+    hover_overlay = re.search(
+        r"QWidget#movix-welcome-hover-overlay\s*\{(?P<body>.*?)\n\}",
+        qss,
+        re.DOTALL,
+    )
+    assert hover_overlay is not None
+    assert "background: {{brand_blue}};" in hover_overlay.group("body")
+    assert "qlineargradient" not in hover_overlay.group("body")
+    assert "movix-welcome-hover-feather" not in qss
+    pressed_overlay = re.search(
+        r"QWidget#movix-welcome-pressed-overlay\s*\{(?P<body>.*?)\n\}",
+        qss,
+        re.DOTALL,
+    )
+    assert pressed_overlay is not None
+    assert "background: {{brand_blue_pressed}};" in pressed_overlay.group("body")
+    old_pressed_placeholder = "background: {{" + "pressed" + "}};"
+    assert old_pressed_placeholder not in qss
+    assert "QPushButton#movix-welcome-new:hover" in qss
+    assert "QPushButton#movix-welcome-open:hover" in qss
+    assert "QPushButton#movix-welcome-new:focus" in qss
+    assert "QPushButton#movix-welcome-open:focus" in qss
+    assert "border-radius: 6px;" in qss
+    for selector, token in (
+        ("QPushButton:hover", "hover_overlay"),
+        ("QPushButton:pressed", "pressed_overlay"),
+        ("QPushButton:checked", "checked_overlay"),
+        ("QToolButton:hover", "hover_overlay"),
+        ("QToolButton:pressed", "pressed_overlay"),
+        ("QToolButton:checked", "checked_overlay"),
+    ):
+        block = re.search(
+            rf"{re.escape(selector)}\s*\{{(?P<body>.*?)\n\}}",
+            qss,
+            re.DOTALL,
         )
+        assert block is not None
+        assert f"background: {{{{{token}}}}};" in block.group("body")
+    for selector in (
+        "QPushButton:hover",
+        "QPushButton:pressed",
+        "QPushButton:focus",
+        "QPushButton:checked",
+        "QToolButton:hover",
+        "QToolButton:pressed",
+        "QToolButton:checked",
+        "QToolButton:focus",
+        "QMenu::item:hover",
+        "QTabBar::tab:hover",
+        "QTabBar::tab:pressed",
+        "QTabBar::tab:selected",
+    ):
+        block = re.search(
+            rf"{re.escape(selector)}[^{{]*\{{(?P<body>.*?)\}}",
+            qss,
+            re.DOTALL,
+        )
+        assert block is not None
+        assert "border" not in block.group("body")
+
+
+def test_alpha_tokens_are_validated_by_qcolor_and_qss() -> None:
+    from PySide6.QtGui import QColor
+    from PySide6.QtWidgets import QWidget
+
+    manifest = json.loads(_resource_text("tokens.json"))
+    assert manifest["hover_overlay"] == "#18FFFFFF"
+    assert manifest["pressed_overlay"] == "#30000000"
+    assert manifest["checked_overlay"] == "#C028427F"
+    for name in (
+        "hover_overlay",
+        "pressed_overlay",
+        "checked_overlay",
+    ):
+        color = QColor(manifest[name])
+        assert color.isValid()
+        assert color.name(QColor.NameFormat.HexArgb).upper() == manifest[name]
+        assert color.alpha() > 0
+    assert "brand_blue_feather" not in manifest
+    assert "brand_blue_transparent" not in manifest
+    assert "pressed" not in manifest
+
+    hover = QColor(manifest["hover_overlay"])
+    pressed = QColor(manifest["pressed_overlay"])
+    checked = QColor(manifest["checked_overlay"])
+    assert (hover.red(), hover.green(), hover.blue()) == (255, 255, 255)
+    assert (pressed.red(), pressed.green(), pressed.blue()) == (0, 0, 0)
+    assert hover.alpha() < checked.alpha()
+    assert pressed.alpha() < checked.alpha()
+    assert checked not in (hover, pressed)
+
+    _, style_sheet = _parse()
+    application = _ensure_app()
+    probe = QWidget()
+    probe.setStyleSheet(style_sheet)
+    probe.ensurePolished()
+    qss_color = probe.palette().color(probe.backgroundRole())
+    assert qss_color.isValid()
+
+    overlay_probe = QWidget()
+    overlay_probe.setStyleSheet(
+        f"QWidget {{ background: {manifest['hover_overlay']}; }}"
     )
-    panel = ReferencePreviewPanel()
-    owner = _make_owner(
-        application=application,
-        timeline=scene,
-        preview=panel,
-        initial_light_active=True,
+    overlay_probe.ensurePolished()
+    assert (
+        overlay_probe.palette()
+        .color(overlay_probe.backgroundRole())
+        .name(QColor.NameFormat.HexArgb)
+        .upper()
+        == manifest["hover_overlay"]
     )
-    items = _clip_items_by_id(scene)
-    video = items["clip-video-left"]
-    audio = items["clip-audio-left"]
-    text = items["clip-subtitle"]
-    rects = {clip_id: item.rect() for clip_id, item in items.items()}
-    scene.select_clip("clip-video-left")
-    scene.handle_mouse_press(video.sceneBoundingRect().center())
-
-    image = QImage(QSize(2, 2), QImage.Format.Format_RGB32)
-    image.fill(0xFF336699)
-    panel._preview_label.setPixmap(QPixmap.fromImage(image))
-    before_image = panel._preview_label.pixmap().toImage()
-    before_pixels = bytes(before_image.constBits())
-
-    assert owner.activate_dark() is True
-    assert owner.theme_light_active() is False
-    assert _clip_items_by_id(scene)["clip-video-left"] is video
-    assert _clip_items_by_id(scene)["clip-audio-left"] is audio
-    assert {clip_id: item.rect() for clip_id, item in items.items()} == rects
-    assert scene.selected_clip_id == "clip-video-left"
-    assert scene.has_active_drag is True
-    assert video._brush.color().name() == _DARK_TOKENS.video_clip
-    assert audio._brush.color().name() == _DARK_TOKENS.audio_clip
-    assert text._brush.color().name() == _DARK_TOKENS.accent
-    assert video.pen().color().name() == _DARK_TOKENS.linked_selection
-    after_image = panel._preview_label.pixmap().toImage()
-    assert bytes(after_image.constBits()) == before_pixels
-    assert panel._preview_label.objectName() == "_movix_reference_preview_placeholder"
-    assert panel._preview_label.styleSheet() == ""
-    assert linked.project.to_dict() == before_project
-    scene.handle_mouse_release(video.sceneBoundingRect().center())
-
-
-def test_private_owner_is_not_exported_from_public_qt_package() -> None:
-    import movix.app
-    import movix.ui.qt
-
-    assert len(movix.app.__all__) == 132
-    assert len(set(movix.app.__all__)) == 132
-    assert len(movix.ui.qt.__all__) == 21
-    assert len(set(movix.ui.qt.__all__)) == 21
-    assert "_QtSemanticThemeOwner" not in movix.ui.qt.__all__
-
-
-def _make_owner(*, application, timeline, preview, initial_light_active: bool):
-    from movix.ui.qt.semantic_theme import _QtSemanticThemeOwner
-
-    return _QtSemanticThemeOwner(
-        application=application,
-        timeline_scene=timeline,
-        reference_preview_panel=preview,
-        initial_light_active=initial_light_active,
+    pressed_probe = QWidget()
+    pressed_probe.setStyleSheet(
+        f"QWidget {{ background: {manifest['pressed_overlay']}; }}"
     )
+    pressed_probe.ensurePolished()
+    assert (
+        pressed_probe.palette()
+        .color(pressed_probe.backgroundRole())
+        .name(QColor.NameFormat.HexArgb)
+        .upper()
+        == manifest["pressed_overlay"]
+    )
+    assert application is _ensure_app()
 
 
-def _ensure_app():
-    from PySide6.QtWidgets import QApplication
+def test_welcome_pressed_brand_token_is_deeper_saturated_and_readable() -> None:
+    from PySide6.QtGui import QColor
 
-    application = QApplication.instance()
-    if application is None:
-        raise AssertionError("tests/ui/conftest.py must own QApplication")
-    return application
+    manifest = json.loads(_resource_text("tokens.json"))
+    assert manifest["brand_blue"] == "#275DFF"
+    assert manifest["brand_blue_pressed"] == "#1746E0"
+    assert "pressed" not in manifest
+
+    hover = QColor(manifest["brand_blue"])
+    pressed = QColor(manifest["brand_blue_pressed"])
+    assert pressed.lightnessF() < hover.lightnessF()
+    assert pressed.saturationF() >= hover.saturationF()
+
+    def relative_luminance(color: QColor) -> float:
+        channels = (color.redF(), color.greenF(), color.blueF())
+        linear = tuple(
+            channel / 12.92
+            if channel <= 0.04045
+            else ((channel + 0.055) / 1.055) ** 2.4
+            for channel in channels
+        )
+        return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+
+    white_luminance = relative_luminance(QColor("#FFFFFF"))
+    pressed_luminance = relative_luminance(pressed)
+    assert (white_luminance + 0.05) / (pressed_luminance + 0.05) >= 4.5
 
 
-def _clip_items_by_id(scene: object) -> dict[str, object]:
-    return {
-        item.clip_id: item
-        for item in scene.items()  # type: ignore[union-attr]
-        if isinstance(getattr(item, "clip_id", None), str)
-    }
+def test_white_text_contrast_is_at_least_4_5_for_action_gradient_stops() -> None:
+    manifest = json.loads(_resource_text("tokens.json"))
+    for name in ("brand_blue", "brand_violet", "brand_action_end"):
+        assert _contrast_ratio("#FFFFFF", manifest[name]) >= 4.5
 
 
 def _contrast_ratio(first: str, second: str) -> float:
@@ -561,11 +297,248 @@ def _contrast_ratio(first: str, second: str) -> float:
 
 
 def _relative_luminance(color: str) -> float:
-    channels = tuple(int(color[index : index + 2], 16) / 255 for index in (1, 3, 5))
-    linear = tuple(
+    channels = [int(color[index:index + 2], 16) / 255 for index in (1, 3, 5)]
+    linear = [
         channel / 12.92
         if channel <= 0.04045
         else ((channel + 0.055) / 1.055) ** 2.4
         for channel in channels
-    )
+    ]
     return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        (lambda data: data.pop("window"), "missing tokens"),
+        (lambda data: data.__setitem__("unknown", "#FFFFFF"), "unknown tokens"),
+        (lambda data: data.__setitem__("window", "#12345"), "hex color"),
+        (lambda data: data.__setitem__("window", "blue"), "hex color"),
+    ],
+)
+def test_manifest_validation_rejects_missing_extra_and_invalid_hex(change, message) -> None:
+    data = json.loads(_resource_text("tokens.json"))
+    change(data)
+    with pytest.raises(ValueError, match=message):
+        _parse(json.dumps(data))
+
+
+def test_qss_validation_rejects_unknown_missing_and_unresolved_placeholders() -> None:
+    manifest = _resource_text("tokens.json")
+    qss = _resource_text("movix.qss")
+    with pytest.raises(ValueError, match="missing placeholders"):
+        _parse(manifest, qss.replace("{{window}}", "window"))
+    with pytest.raises(ValueError, match="unknown placeholders"):
+        _parse(manifest, qss.replace("{{window}}", "{{unknown}}"))
+
+    import movix.ui.qt.semantic_theme as theme
+
+    class _Pattern:
+        def findall(self, _value):
+            return tuple(theme._TOKEN_FIELDS)
+
+        def sub(self, _repl, _value):
+            return "{{window}}"
+
+        def search(self, _value):
+            return object()
+
+    original = theme._QSS_PLACEHOLDER_PATTERN
+    theme._QSS_PLACEHOLDER_PATTERN = _Pattern()
+    try:
+        with pytest.raises(ValueError, match="unresolved"):
+            _parse(manifest, qss)
+    finally:
+        theme._QSS_PLACEHOLDER_PATTERN = original
+
+
+def test_theme_resource_failures_are_private_and_classified(monkeypatch) -> None:
+    import movix.ui.qt.semantic_theme as theme
+
+    with pytest.raises(theme._ThemeStartupFailure) as invalid:
+        _parse('{"window": "#FFFFFF"}')
+    assert invalid.value.kind == "resource_invalid"
+
+    monkeypatch.setattr(
+        theme.resources,
+        "files",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            FileNotFoundError("missing theme")
+        ),
+    )
+    with pytest.raises(theme._ThemeStartupFailure) as unavailable:
+        theme._load_theme_resources()
+    assert unavailable.value.kind == "resource_unavailable"
+
+
+def test_application_visual_failure_restores_palette_and_qss(monkeypatch) -> None:
+    import movix.ui.qt.semantic_theme as theme
+
+    application = _ensure_app()
+    palette = application.palette()
+    style_sheet = application.styleSheet()
+    monkeypatch.setattr(
+        theme,
+        "_build_palette",
+        lambda _tokens: (_ for _ in ()).throw(RuntimeError("palette failure")),
+    )
+    with pytest.raises(theme._ThemeStartupFailure) as failure:
+        theme._QtSemanticThemeOwner(application=application)
+    assert failure.value.kind == "application_apply"
+    assert application.palette() == palette
+    assert application.styleSheet() == style_sheet
+
+
+def test_package_resources_load_outside_repository_cwd(tmp_path) -> None:
+    from movix.ui.qt.semantic_theme import _load_theme_resources
+
+    current = os.getcwd()
+    try:
+        os.chdir(tmp_path)
+        tokens, style_sheet = _load_theme_resources()
+    finally:
+        os.chdir(current)
+    assert tokens.window == "#0B0D12"
+    assert "{{" not in style_sheet
+    assert "QPushButton:focus" in style_sheet
+
+
+def test_owner_applies_palette_and_qss_before_any_sink_exists() -> None:
+    from PySide6.QtGui import QColor, QPalette
+    from movix.ui.qt.semantic_theme import _QtSemanticThemeOwner
+
+    application = _ensure_app()
+    owner = _QtSemanticThemeOwner(application=application)
+    assert application.palette().color(QPalette.ColorRole.Window) == QColor("#0B0D12")
+    assert application.palette().color(QPalette.ColorRole.Highlight) == QColor(
+        owner.tokens.selection
+    )
+    assert application.styleSheet() == owner._style_sheet
+    assert owner.theme_light_active() is False
+    assert owner._sinks == {}
+
+
+def test_delayed_sink_is_applied_immediately_and_removed_by_weakref() -> None:
+    from movix.ui.qt.semantic_theme import _QtSemanticThemeOwner
+
+    application = _ensure_app()
+    owner = _QtSemanticThemeOwner(application=application)
+    sink = _RecordingSink()
+    assert owner.register_sink(sink) is True
+    assert sink.value == owner.tokens
+    assert sink.apply_calls == 1
+    assert len(owner._sinks) == 1
+    del sink
+    gc.collect()
+    assert owner._sinks == {}
+
+
+def test_sink_failure_restores_only_sink_and_keeps_global_theme(caplog) -> None:
+    from movix.ui.qt.semantic_theme import _QtSemanticThemeOwner
+
+    application = _ensure_app()
+    owner = _QtSemanticThemeOwner(application=application)
+    palette = application.palette()
+    style_sheet = application.styleSheet()
+    sink = _RecordingSink()
+    sink.apply_error = RuntimeError("sink failed")
+    with caplog.at_level(logging.WARNING):
+        assert owner.register_sink(sink) is False
+    assert sink.value == "before"
+    assert sink.restore_calls == 1
+    assert application.palette() == palette
+    assert application.styleSheet() == style_sheet
+    assert owner._sinks == {}
+    assert "sink failed" in caplog.text
+
+
+def test_registered_sink_failure_restores_and_keeps_registration(caplog) -> None:
+    from movix.ui.qt.semantic_theme import _QtSemanticThemeOwner
+
+    application = _ensure_app()
+    owner = _QtSemanticThemeOwner(application=application)
+    sink = _RecordingSink()
+    assert owner.register_sink(sink) is True
+    sink.value = "registered-before"
+    sink.apply_error = RuntimeError("reapply failed")
+
+    with caplog.at_level(logging.WARNING):
+        assert owner.apply_sink(sink) is False
+    assert sink.value == "registered-before"
+    assert sink.restore_calls == 1
+    assert id(sink) in owner._sinks
+    assert "reapply failed" in caplog.text
+
+
+def test_one_sink_failure_does_not_affect_another_sink_or_global_theme() -> None:
+    from movix.ui.qt.semantic_theme import _QtSemanticThemeOwner
+
+    application = _ensure_app()
+    owner = _QtSemanticThemeOwner(application=application)
+    good = _RecordingSink()
+    bad = _RecordingSink()
+    bad.apply_error = RuntimeError("bad sink")
+    assert owner.register_sink(good) is True
+    assert owner.register_sink(bad) is False
+    assert good.value is owner.tokens
+    assert bad.value == "before"
+    assert len(owner._sinks) == 1
+
+
+def test_sink_unavailable_returns_failure_without_registration() -> None:
+    from movix.ui.qt.semantic_theme import _QtSemanticThemeOwner
+
+    application = _ensure_app()
+    owner = _QtSemanticThemeOwner(application=application)
+    sink = _RecordingSink(available=False)
+    assert owner.register_sink(sink) is False
+    assert owner._sinks == {}
+
+
+def test_theme_does_not_change_workspace_observation() -> None:
+    from movix.app import Workspace
+    from movix.ui.qt.semantic_theme import _QtSemanticThemeOwner
+
+    application = _ensure_app()
+    workspace = Workspace()
+    before = workspace.observe()
+    _QtSemanticThemeOwner(application=application)
+    assert workspace.observe() == before
+
+
+def test_real_timeline_and_preview_sinks_receive_tokens_without_project_change() -> None:
+    from movix.ui.qt import ReferencePreviewPanel, TimelineScene
+    from movix.ui.qt.semantic_theme import _QtSemanticThemeOwner
+
+    application = _ensure_app()
+    scene = TimelineScene()
+    panel = ReferencePreviewPanel()
+    owner = _QtSemanticThemeOwner(application=application)
+    assert owner.register_sink(scene) is True
+    assert owner.register_sink(panel) is True
+    assert scene._semantic_theme_tokens is owner.tokens
+    assert panel._semantic_theme_tokens is owner.tokens
+
+
+def test_theme_module_has_no_product_or_lifecycle_dependency() -> None:
+    from movix.ui.qt import semantic_theme
+
+    source = inspect.getsource(semantic_theme)
+    for forbidden in ("movix.core", "DocumentSession", "QAction", "PyAV", "QSettings", "QTimer"):
+        assert forbidden not in source
+    assert "def close(" not in source
+
+
+def test_private_owner_is_not_exported_from_public_qt_package() -> None:
+    import movix.ui.qt
+
+    assert "_QtSemanticThemeOwner" not in movix.ui.qt.__all__
+
+
+def _ensure_app():
+    from PySide6.QtWidgets import QApplication
+
+    application = QApplication.instance()
+    if application is None:
+        raise AssertionError("tests/ui/conftest.py must own QApplication")
+    return application

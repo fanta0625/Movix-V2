@@ -32,7 +32,7 @@ from movix.ui.viewmodel import (
     pixel_x_to_time,
 )
 
-from .semantic_theme import _LIGHT_TOKENS, _SemanticThemeTokens
+from .semantic_theme import _SemanticThemeTokens, _default_theme_tokens
 
 
 GUTTER_WIDTH: Final[int] = 128
@@ -382,10 +382,9 @@ class TimelineScene(QGraphicsScene):
         self._last_trim_start_intent: TrimClipStartIntent | None = None
         self._last_trim_end_intent: TrimClipEndIntent | None = None
         self._has_handled_left_press: bool = False
-        # Direct TimelineScene construction retains its existing visual family
-        # without introducing a product theme mode. The private owner replaces
-        # this value atomically whenever the product path provides one.
-        self._semantic_theme_tokens = _LIGHT_TOKENS
+        # Direct construction still consumes the same package resource as the
+        # application owner; it does not create an application or theme owner.
+        self._semantic_theme_tokens = _default_theme_tokens()
         self.setBackgroundBrush(
             QBrush(QColor(self._semantic_theme_tokens.timeline_background))
         )

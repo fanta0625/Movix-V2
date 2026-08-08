@@ -1,6 +1,11 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+import json
+import logging
+import re
+import weakref
+from dataclasses import dataclass, fields
+from importlib import resources
 from typing import Protocol
 
 try:
@@ -16,18 +21,32 @@ except ModuleNotFoundError as error:
 
 @dataclass(frozen=True, slots=True)
 class _SemanticThemeTokens:
-    """Closed, private semantic colors for the two built-in Qt modes."""
+    """Immutable runtime projection of the private token manifest."""
 
     window: str
     surface: str
+    panel: str
     elevated_surface: str
     border: str
+    divider: str
+    focus_ring: str
     text_primary: str
     text_secondary: str
     text_disabled: str
     text_on_accent: str
     accent: str
+    accent_hover: str
+    accent_violet: str
+    brand_blue: str
+    brand_blue_violet: str
+    brand_violet: str
+    brand_action_end: str
+    brand_magenta: str
+    brand_blue_pressed: str
     selection: str
+    hover_overlay: str
+    pressed_overlay: str
+    checked_overlay: str
     error: str
     warning: str
     success: str
@@ -41,61 +60,23 @@ class _SemanticThemeTokens:
     thumbnail_placeholder: str
 
 
-# These are intentionally the only built-in semantic color tables. The values
-# are private implementation details; fields, not concrete colors, are stable.
-_LIGHT_TOKENS = _SemanticThemeTokens(
-    window="#f8fafc",
-    surface="#ffffff",
-    elevated_surface="#f1f5f9",
-    border="#cbd5e1",
-    text_primary="#0f172a",
-    text_secondary="#64748b",
-    text_disabled="#94a3b8",
-    text_on_accent="#ffffff",
-    accent="#1e40af",
-    selection="#172554",
-    error="#b91c1c",
-    warning="#b45309",
-    success="#047857",
-    timeline_background="#f8fafc",
-    timeline_ruler="#e2e8f0",
-    timeline_grid="#e2e8f0",
-    video_clip="#1d4ed8",
-    audio_clip="#047857",
-    linked_selection="#6d28d9",
-    playhead="#dc2626",
-    thumbnail_placeholder="#e2e8f0",
-)
-
-_DARK_TOKENS = _SemanticThemeTokens(
-    window="#111827",
-    surface="#1f2937",
-    elevated_surface="#334155",
-    border="#64748b",
-    text_primary="#f8fafc",
-    text_secondary="#cbd5e1",
-    text_disabled="#94a3b8",
-    text_on_accent="#ffffff",
-    accent="#1e40af",
-    selection="#172554",
-    error="#f87171",
-    warning="#fbbf24",
-    success="#34d399",
-    timeline_background="#0f172a",
-    timeline_ruler="#1e293b",
-    timeline_grid="#334155",
-    video_clip="#1d4ed8",
-    audio_clip="#047857",
-    linked_selection="#6d28d9",
-    playhead="#fb7185",
-    thumbnail_placeholder="#020617",
-)
-
+_TOKEN_FIELDS = frozenset(field.name for field in fields(_SemanticThemeTokens))
+_HEX_PATTERN = re.compile(r"#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?\Z")
+_QSS_PLACEHOLDER_PATTERN = re.compile(r"\{\{([a-z][a-z0-9_]*)\}\}")
 _REFERENCE_PREVIEW_PLACEHOLDER_OBJECT_NAME = "_movix_reference_preview_placeholder"
+_LOGGER = logging.getLogger(__name__)
+
+
+class _ThemeStartupFailure(ValueError):
+    """Private, classified failure boundary for application theme startup."""
+
+    def __init__(self, kind: str, message: str) -> None:
+        self.kind = kind
+        super().__init__(message)
 
 
 class _SemanticThemeSink(Protocol):
-    """Private reversible sink used by the application theme transaction."""
+    """Private reversible sink used by the application theme composition."""
 
     def _semantic_theme_sink_available(self) -> bool: ...
 
@@ -107,121 +88,233 @@ class _SemanticThemeSink(Protocol):
 
 
 class _QtSemanticThemeOwner:
-    """Own the one private Light/Dark truth and atomically apply its tokens."""
+    """Own and project the one application-level Qt theme foundation."""
 
     def __init__(
         self,
         *,
         application: QApplication,
-        timeline_scene: _SemanticThemeSink,
-        reference_preview_panel: _SemanticThemeSink,
-        initial_light_active: bool,
+        timeline_scene: _SemanticThemeSink | None = None,
+        reference_preview_panel: _SemanticThemeSink | None = None,
+        initial_light_active: bool | None = None,
     ) -> None:
         if not isinstance(application, QApplication):
             raise TypeError("application must be a QApplication")
-        _require_bool(initial_light_active, "initial_light_active")
+        if (timeline_scene is None) != (reference_preview_panel is None):
+            raise TypeError("timeline_scene and reference_preview_panel must be paired")
+        if initial_light_active is not None:
+            _require_bool(initial_light_active, "initial_light_active")
+            if initial_light_active:
+                raise ValueError("Light Theme is not implemented")
+
         self._application = application
-        self._timeline_scene = timeline_scene
-        self._reference_preview_panel = reference_preview_panel
-        # This transient None exists only while __init__ executes; successful
-        # construction always exposes exactly one strict bool truth.
-        self._theme_light_active: bool | None = None
-        if self._activate(initial_light_active) is not True:
-            raise RuntimeError("Qt semantic theme resources are unavailable")
+        self._tokens, self._style_sheet = _load_theme_resources()
+        self._original_palette = application.palette()
+        self._original_style_sheet = application.styleSheet()
+        self._sinks: dict[int, weakref.ReferenceType[_SemanticThemeSink]] = {}
+        self._apply_application_visuals()
+        if timeline_scene is not None and reference_preview_panel is not None:
+            self.register_sink(timeline_scene)
+            self.register_sink(reference_preview_panel)
+
+    @property
+    def tokens(self) -> _SemanticThemeTokens:
+        return self._tokens
 
     def theme_light_active(self) -> bool:
-        """Return the one provider-ready Light/Dark truth as a strict bool."""
+        """Return the fixed v0.1 product mode (dark/black obsidian)."""
 
-        active = self._theme_light_active
-        if not isinstance(active, bool):
-            raise RuntimeError("Qt semantic theme owner is not initialized")
-        return active
+        return False
 
-    def activate_light(self) -> bool:
-        return self._activate(True)
+    def register_sink(self, sink: _SemanticThemeSink) -> bool:
+        """Apply current tokens immediately and retain only a weak sink ref."""
 
-    def activate_dark(self) -> bool:
-        return self._activate(False)
-
-    def _activate(self, target_light_active: bool) -> bool:
-        _require_bool(target_light_active, "target_light_active")
-        if not self._resources_available():
-            return False
-        if self._theme_light_active is target_light_active:
-            return True
-
-        tokens = _tokens_for(target_light_active)
-        palette = _build_palette(tokens)
-        style_sheet = _build_application_style_sheet(tokens)
-        palette_snapshot = self._application_palette_snapshot()
-        style_sheet_snapshot = self._application_style_sheet_snapshot()
-        timeline_snapshot = self._timeline_scene._capture_semantic_theme_snapshot()
-        preview_snapshot = (
-            self._reference_preview_panel._capture_semantic_theme_snapshot()
-        )
-
-        palette_touched = False
-        style_sheet_touched = False
-        timeline_touched = False
-        preview_touched = False
         try:
-            palette_touched = True
-            self._set_application_palette(palette)
-            style_sheet_touched = True
-            self._set_application_style_sheet(style_sheet)
-            timeline_touched = True
-            self._timeline_scene._apply_semantic_theme_tokens(tokens)
-            preview_touched = True
-            self._reference_preview_panel._apply_semantic_theme_tokens(tokens)
-        except Exception:
-            if preview_touched:
-                self._reference_preview_panel._restore_semantic_theme_snapshot(
-                    preview_snapshot
-                )
-            if timeline_touched:
-                self._timeline_scene._restore_semantic_theme_snapshot(
-                    timeline_snapshot
-                )
-            if style_sheet_touched:
-                self._set_application_style_sheet(style_sheet_snapshot)
-            if palette_touched:
-                self._set_application_palette(palette_snapshot)
-            raise
-
-        self._theme_light_active = target_light_active
+            if not _sink_available(sink, "sink"):
+                return False
+            sink_ref = weakref.ref(sink, self._sink_collected)
+        except Exception as error:
+            self._log_sink_failure(sink, "prepare", error)
+            return False
+        if not self._apply_sink_tokens(sink):
+            return False
+        self._sinks[id(sink)] = sink_ref
         return True
 
-    def _resources_available(self) -> bool:
-        if QApplication.instance() is not self._application:
+    def unregister_sink(self, sink: _SemanticThemeSink) -> None:
+        self._sinks.pop(id(sink), None)
+
+    def apply_sink(self, sink: _SemanticThemeSink) -> bool:
+        """Re-project a registered sink without changing global theme state."""
+
+        sink_ref = self._sinks.get(id(sink))
+        if sink_ref is None or sink_ref() is not sink:
             return False
+        return self._apply_sink_tokens(sink)
+
+    def _apply_sink_tokens(self, sink: _SemanticThemeSink) -> bool:
+        try:
+            snapshot = sink._capture_semantic_theme_snapshot()
+        except Exception as error:
+            self._log_sink_failure(sink, "capture", error)
+            return False
+        try:
+            sink._apply_semantic_theme_tokens(self._tokens)
+        except Exception as error:
+            try:
+                sink._restore_semantic_theme_snapshot(snapshot)
+            except Exception:
+                _LOGGER.exception(
+                    "Qt semantic theme sink snapshot restore failed for %s",
+                    type(sink).__name__,
+                )
+            self._log_sink_failure(sink, "apply", error)
+            return False
+        return True
+
+    @staticmethod
+    def _log_sink_failure(
+        sink: object,
+        stage: str,
+        error: Exception,
+    ) -> None:
+        _LOGGER.warning(
+            "Qt semantic theme sink %s failed during %s: %s",
+            type(sink).__name__,
+            stage,
+            error,
+        )
+
+    def _apply_application_visuals(self) -> None:
+        if QApplication.instance() is not self._application:
+            raise RuntimeError("QApplication instance changed before theme application")
         if not self._application.thread().isCurrentThread():
             raise RuntimeError(
                 "_QtSemanticThemeOwner must run on the QApplication GUI thread"
             )
-        return (
-            _sink_available(self._timeline_scene, "timeline_scene")
-            and _sink_available(
-                self._reference_preview_panel,
-                "reference_preview_panel",
-            )
+        palette_snapshot = self._original_palette
+        style_sheet_snapshot = self._original_style_sheet
+        palette_touched = False
+        style_sheet_touched = False
+        try:
+            palette_touched = True
+            self._application.setPalette(_build_palette(self._tokens))
+            style_sheet_touched = True
+            self._application.setStyleSheet(self._style_sheet)
+        except Exception as error:
+            if style_sheet_touched:
+                try:
+                    self._application.setStyleSheet(style_sheet_snapshot)
+                except Exception:
+                    _LOGGER.exception("Qt application stylesheet restore failed")
+            if palette_touched:
+                try:
+                    self._application.setPalette(palette_snapshot)
+                except Exception:
+                    _LOGGER.exception("Qt application palette restore failed")
+            raise _ThemeStartupFailure(
+                "application_apply",
+                "Qt theme palette or stylesheet application failed",
+            ) from error
+
+    def _restore_application_visuals(self) -> None:
+        self._application.setPalette(self._original_palette)
+        self._application.setStyleSheet(self._original_style_sheet)
+
+    def _sink_collected(self, sink_ref: weakref.ReferenceType) -> None:
+        for sink_id, current_ref in tuple(self._sinks.items()):
+            if current_ref is sink_ref:
+                self._sinks.pop(sink_id, None)
+
+
+def _load_theme_resources() -> tuple[_SemanticThemeTokens, str]:
+    try:
+        package = resources.files("movix.ui.qt")
+        manifest_text = package.joinpath("resources", "theme", "tokens.json").read_text(
+            encoding="utf-8"
         )
-
-    def _application_palette_snapshot(self) -> QPalette:
-        return self._application.palette()
-
-    def _application_style_sheet_snapshot(self) -> str:
-        return self._application.styleSheet()
-
-    def _set_application_palette(self, palette: QPalette) -> None:
-        self._application.setPalette(palette)
-
-    def _set_application_style_sheet(self, style_sheet: str) -> None:
-        self._application.setStyleSheet(style_sheet)
+        qss_text = package.joinpath("resources", "theme", "movix.qss").read_text(
+            encoding="utf-8"
+        )
+    except (FileNotFoundError, OSError, UnicodeError) as error:
+        raise _ThemeStartupFailure(
+            "resource_unavailable",
+            "Qt theme resources are unavailable",
+        ) from error
+    return _parse_theme_resources(manifest_text, qss_text)
 
 
-def _tokens_for(light_active: bool) -> _SemanticThemeTokens:
-    _require_bool(light_active, "light_active")
-    return _LIGHT_TOKENS if light_active else _DARK_TOKENS
+def _parse_theme_resources(
+    manifest_text: str,
+    qss_template: str,
+) -> tuple[_SemanticThemeTokens, str]:
+    if not isinstance(manifest_text, str) or not isinstance(qss_template, str):
+        raise _ThemeStartupFailure(
+            "resource_invalid",
+            "Qt theme resources must be text",
+        )
+    try:
+        manifest = json.loads(manifest_text)
+    except (TypeError, json.JSONDecodeError) as error:
+        raise _ThemeStartupFailure(
+            "resource_invalid",
+            "theme manifest must be valid JSON",
+        ) from error
+    if not isinstance(manifest, dict):
+        raise _ThemeStartupFailure(
+            "resource_invalid",
+            "theme manifest must be an object",
+        )
+    manifest_keys = frozenset(manifest)
+    missing = _TOKEN_FIELDS - manifest_keys
+    extra = manifest_keys - _TOKEN_FIELDS
+    if missing:
+        raise _ThemeStartupFailure(
+            "resource_invalid",
+            f"theme manifest is missing tokens: {sorted(missing)}",
+        )
+    if extra:
+        raise _ThemeStartupFailure(
+            "resource_invalid",
+            f"theme manifest has unknown tokens: {sorted(extra)}",
+        )
+    values: dict[str, str] = {}
+    for name in _TOKEN_FIELDS:
+        value = manifest[name]
+        if not isinstance(value, str) or _HEX_PATTERN.fullmatch(value) is None:
+            raise _ThemeStartupFailure(
+                "resource_invalid",
+                f"theme token {name!r} must be a six- or eight-digit hex color",
+            )
+        values[name] = value.upper()
+
+    placeholders = frozenset(_QSS_PLACEHOLDER_PATTERN.findall(qss_template))
+    unknown_placeholders = placeholders - _TOKEN_FIELDS
+    if unknown_placeholders:
+        raise _ThemeStartupFailure(
+            "resource_invalid",
+            f"QSS template has unknown placeholders: {sorted(unknown_placeholders)}",
+        )
+    missing_placeholders = _TOKEN_FIELDS - placeholders
+    if missing_placeholders:
+        raise _ThemeStartupFailure(
+            "resource_invalid",
+            f"QSS template is missing placeholders: {sorted(missing_placeholders)}",
+        )
+    style_sheet = _QSS_PLACEHOLDER_PATTERN.sub(
+        lambda match: values[match.group(1)],
+        qss_template,
+    )
+    if _QSS_PLACEHOLDER_PATTERN.search(style_sheet) is not None:
+        raise _ThemeStartupFailure(
+            "resource_invalid",
+            "QSS template has unresolved placeholders",
+        )
+    return _SemanticThemeTokens(**values), style_sheet
+
+
+def _default_theme_tokens() -> _SemanticThemeTokens:
+    return _load_theme_resources()[0]
 
 
 def _build_palette(tokens: _SemanticThemeTokens) -> QPalette:
@@ -269,19 +362,6 @@ def _set_palette_group_colors(
     )
     for role, color in role_colors:
         palette.setColor(group, role, QColor(color))
-
-
-def _build_application_style_sheet(tokens: _SemanticThemeTokens) -> str:
-    return (
-        f"QLabel#{_REFERENCE_PREVIEW_PLACEHOLDER_OBJECT_NAME} {{\n"
-        f"    background: {tokens.thumbnail_placeholder};\n"
-        f"    color: {tokens.text_primary};\n"
-        f"    border: 1px solid {tokens.border};\n"
-        "    font-size: 16px;\n"
-        "    font-weight: 600;\n"
-        "    padding: 12px;\n"
-        "}\n"
-    )
 
 
 def _sink_available(sink: object, field: str) -> bool:
