@@ -80,7 +80,7 @@ API地图不是计划API清单、runtime manifest或数据结构大全。计划�
 | [PROJECT_JSON_V0_3.md](formats/PROJECT_JSON_V0_3.md) | 修改当前`movix.project.v0.3` schema/writer、严格单graph格式、semantic snapshot或显式legacy migration |
 | [PROJECT_JSON_V0_2.md](formats/PROJECT_JSON_V0_2.md) | 回顾legacy v0.2输入与历史格式；不是当前writer Contract |
 | [PROJECT_JSON_V0_1.md](formats/PROJECT_JSON_V0_1.md) | 回顾legacy v0.1输入与历史格式；不是当前writer Contract |
-| [SIMPLE_PLAN_JSON_V0_1.md](formats/SIMPLE_PLAN_JSON_V0_1.md) | 修改Simple Plan或Compiler |
+| [SIMPLE_PLAN_JSON_V0_1.md](formats/SIMPLE_PLAN_JSON_V0_1.md) | **Accepted格式；`REPAIR-DESIGN-SIMPLE-PLAN-MEDIA-CONTEXT-002F1`与`REPAIR-AND-CLOSEOUT-SIMPLE-PLAN-MEDIA-CONTEXT-002F2 = Accepted`**；固定`assets[].uri`到未来Core semantic target的显式Project document context、唯一decoder返回类型与closed rejection；`002G`及compiler实现尚未开始 |
 
 ### 3.3 Program、Editing、Media与Export
 
@@ -89,7 +89,7 @@ API地图不是计划API清单、runtime manifest或数据结构大全。计划�
 | [PROGRAM_SEMANTIC_EVALUATION_V0_1.md](program/PROGRAM_SEMANTIC_EVALUATION_V0_1.md) | 实现、消费或审核跨Preview/Export共享的只读Program节目求值、时间/EOS、video/audio选择、Canvas意图、资源依赖、能力需求与revision correlation；Contract已Accepted，`REVIEW-IMPL-PROGRAM-SEMANTIC-EVALUATION-001G = Accepted`；后继Consumer Preflight / Adapters设计也已Accepted，但baseline/preflight/cutover尚未实现 |
 | [PROGRAM_CONSUMER_PREFLIGHT_ADAPTERS_V0_1.md](program/PROGRAM_CONSUMER_PREFLIGHT_ADAPTERS_V0_1.md) | **Accepted设计、尚未实现**；`REVIEW-DESIGN-PROGRAM-CONSUMER-PREFLIGHT-ADAPTERS-001C = Accepted`；固定`movix.preflight`共同Program资源/能力子判定与common comparator、app/export各自最终policy、分层baseline/media/editing/ProjectSession边界、closed result/recovery、完整状态矩阵与未来cutover硬前置；preflight主线暂停已解除，Expected Media顺序2已启动并完成私有 locator foundation 复审但整体未完成，顺序3及后续仍须独立授权；未公开、未cutover |
 | [PROJECT_UNIFIED_HISTORY_V0_1.md](editing/PROJECT_UNIFIED_HISTORY_V0_1.md) | 修改当前18项公共editing API、Project统一history或`ProjectSession`唯一commit/history边界 |
-| [EXPECTED_MEDIA_BASELINE_V0_1.md](media/EXPECTED_MEDIA_BASELINE_V0_1.md) | **Accepted设计；locator foundation已实现并通过复审**；`REVIEW-DESIGN-PROGRAM-EXPECTED-MEDIA-BASELINE-CONTRACT-001C = Accepted`；固定未来Core local/opaque semantic target、独立legacy/v0.4 grammar、target-context URI codec、expected baseline及consumer resolver原子cutover；Asset baseline/schema、v0.4 Project reader/writer、preflight与consumer cutover仍未实现，不登记公共API或完成Media场景 |
+| [EXPECTED_MEDIA_BASELINE_V0_1.md](media/EXPECTED_MEDIA_BASELINE_V0_1.md) | **Accepted设计；`REVIEW-DESIGN-PROGRAM-EXPECTED-MEDIA-BASELINE-CONTRACT-001C`、`REPAIR-DESIGN-SIMPLE-PLAN-MEDIA-CONTEXT-002F1`与`REPAIR-AND-CLOSEOUT-SIMPLE-PLAN-MEDIA-CONTEXT-002F2 = Accepted`**；locator foundation已实现并通过复审，固定未来Core local/opaque semantic target、唯一legacy decoder、target-context URI codec、expected baseline及consumer resolver原子cutover；Asset baseline/schema、v0.4 Project reader/writer、preflight与consumer cutover仍未实现，不登记候选公共API或完成Media场景 |
 | [MEDIA_PROBE_IMPORT_V0_1.md](media/MEDIA_PROBE_IMPORT_V0_1.md) | 修改probe/import、cadence、display、binding或Asset原子导入 |
 | [AUDIO_PLAYBACK_RESOLUTION_V0_1.md](media/AUDIO_PLAYBACK_RESOLUTION_V0_1.md) | 修改preview audio节目解析、sample grid、PTS或resampler phase |
 | [EXPORT_PLAN_V0_1.md](export/EXPORT_PLAN_V0_1.md) | 修改ExportPlan、preset、segment、CFR/audio grid或source revision纯契约 |

@@ -3,10 +3,11 @@
 ## 1. 状态与授权边界
 
 - 契约版本：`movix.expected_media_baseline.v0.1`。
-- 状态：**Accepted设计；`REVIEW-DESIGN-PROGRAM-EXPECTED-MEDIA-BASELINE-CONTRACT-001C = Accepted`。**
+- 上游设计状态：**`REVIEW-DESIGN-PROGRAM-EXPECTED-MEDIA-BASELINE-CONTRACT-001C = Accepted`**；该状态不包含本次 compiler context 增补。
+- `REPAIR-DESIGN-SIMPLE-PLAN-MEDIA-CONTEXT-002F1` 与 `REPAIR-AND-CLOSEOUT-SIMPLE-PLAN-MEDIA-CONTEXT-002F2` 状态：**Accepted**；本增补只锁定 Simple Plan v0.1 locator 到 Core semantic target 的编译边界，未授权 `002G` 或任何生产代码、公共导出、API Map、Context 状态更新。
 - 实施状态：**002A–002C/002C1私有 locator foundation 已实现并通过复审。** 两个Core私有模块和三份Core契约测试覆盖semantic target、legacy reader及v0.4 context-aware URI codec；当前`movix.core.Project`、`movix.project.v0.3` reader/writer、semantic snapshot、`movix.editing`、`ProjectSession`和产品入口仍没有本文候选字段或mutation API。
 - 授权边界：本批只实现并验证私有 locator foundation；不授权Asset nullable baseline、semantic snapshot、v0.4 Project reader/writer、Open/Save As接线、editing mutation、media comparison、`movix.preflight` package、consumer preflight、Preview/Export cutover或产品接线，也不登记公共API。
-- 决策状态：原`U-001`已由`DEC-EXPECTED-MEDIA-SAVE-AS-001 = Confirmed`关闭；001C进一步关闭legacy URI grammar、跨宿主path flavor与resolver owner切换，规范模型见§4.2、§5、§7、§12与§14。顺序1设计门已关闭；顺序2已启动但整体未完成，顺序3–7仍须分别授权。
+- 决策状态：原`U-001`已由`DEC-EXPECTED-MEDIA-SAVE-AS-001 = Confirmed`关闭；001C进一步关闭legacy URI grammar、跨宿主path flavor与resolver owner切换，规范模型见§4.2、§5、§7、§12与§14。002F1/002F2已关闭Simple Plan context补充；下一批为`002G`，顺序2–7仍须分别授权。
 
 上位真实来源：
 
@@ -48,6 +49,7 @@
 | --- | --- | --- | --- |
 | semantic media target及expected baseline持久值 | `movix.core.Project` | 校验、复制、target-independent semantic snapshot | probe磁盘、依赖media/preflight/app、保存document base |
 | Project JSON URI decode/encode与migration | `movix.core`格式边界 | 消费调用方提供的source/target document context，构造/编码Core semantic target | 依赖app/Workspace、持久拥有context、修改Project |
+| Simple Plan v0.1 locator编译 | `movix.compiler`，只依赖Core最终公开纯API | 接收显式`ProjectDocumentContext`，调用唯一legacy locator codec，将可解释输入编译为local semantic target；新Project生成入口拒绝opaque | 读取filesystem、probe媒体、建立baseline、导入Core私有模块、把Simple Plan URI写成Asset位置字段 |
 | 当前物理observation、signature采集、纯比较 | `movix.media` | I/O后冻结值；按本文字段逐值比较 | 写Project、history、dirty或revision |
 | closed baseline change与pure prepare | `movix.editing` | 产生exact before/after候选 | I/O、发布Project、单独提交 |
 | Project/history/dirty/revision原子提交 | exact per-tab `ProjectSession` | final stale gate及一次published swap | Workspace、media或preflight代为提交 |
@@ -189,6 +191,34 @@ URI scheme按ASCII大小写不敏感比较；`file:` local解析要求合法perc
 
 `unsupported_path_flavor`只用于context或tag包含既非`windows`也非`posix`的未知值。已知Windows flavor运行在POSIX宿主、已知POSIX flavor运行在Windows宿主、不同Windows drive或UNC都不是unsupported。
 
+### 5.2.1 Core public candidate naming
+
+为关闭 Simple Plan compiler 的依赖边界，最终切换所需的最小 Core public candidate names 固定如下：
+
+```text
+MediaPathFlavor
+ProjectDocumentContext
+LocalSemanticMediaTarget
+OpaqueLegacyMediaTarget
+SemanticMediaTarget
+ExpectedMediaBaseline
+PhysicalStreamSignature
+MediaLocatorCodecError
+decode_legacy_media_locator
+```
+
+其中：
+
+- `MediaPathFlavor` 是 `windows` / `posix` 的 closed enum；它不是宿主运行平台的推断结果。
+- `ProjectDocumentContext` 表达预期生成或保存的 Project document 规范 absolute path 及 flavor；其 directory 从 absolute `document_path` 机械派生。
+- `LocalSemanticMediaTarget`、`OpaqueLegacyMediaTarget` 和 `SemanticMediaTarget` 是 Core 唯一的媒体位置 union；成功的 Simple Plan 编译不得保留第二份 raw URI。
+- `ExpectedMediaBaseline` 和 `PhysicalStreamSignature` 是 Core baseline 值对象；Simple Plan 新建 Asset 固定传入 `None`，不从 Plan 字段构造它们。
+- `decode_legacy_media_locator(locator, source_context)` 是唯一 legacy locator 词法入口，且只返回 `LocalSemanticMediaTarget | OpaqueLegacyMediaTarget`。对于 Project reader，它可以返回 local 或 exact opaque target；对于 Simple Plan compiler，compiler 必须把 opaque 结果转换为 `INVALID_ASSET` 的 `unsupported_locator` structured rejection，不得把 opaque target 写入新Project。
+- `OpaqueLegacyMediaTarget` 只保存 exact `locator`。它不保存 scheme、解析失败原因、legacy schema provenance 或任何“最佳猜测”local path。
+- `MediaLocatorCodecError` 是 context/locator 结构化失败的最小公共候选，至少提供稳定 `field` 和 closed `reason`。`ProjectDocumentContext` 构造和 `decode_legacy_media_locator` 的结构化失败均使用该错误；最终切换时将现有 `_MediaLocatorCodecError` 重命名为该唯一名称，不保留私有/公共双异常别名。compiler 只能捕获该公开候选，不能导入或检查私有异常。
+
+上述名称在本批 Accepted 后仍只是最终切换候选，不得在实现前进入 `movix.core.__all__`、package root export 或 API Map。`MediaUriKind`、`EncodedMediaLocator`、`_PathFlavor` 及任何 v0.4 writer helper 保持 Core 内部名称。不得增加 `_PathFlavor` 或 `decode_legacy_locator` 公共别名；最终 compiler 直接依赖唯一名称 `MediaPathFlavor`、`ProjectDocumentContext`、`MediaLocatorCodecError` 和 `decode_legacy_media_locator`。
+
 ### 5.3 Legacy v0.1–v0.3 reader grammar
 
 历史Project JSON只要求`assets[].uri`为非空字符串。legacy reader必须先按历史schema确认该条件，再按以下有序规则构造唯一Core target：
@@ -234,6 +264,40 @@ local-path.v0.1|<path-flavor>|<normalized-absolute-path>
 key由Core local target直接机械形成，不读取文件系统、不使用cwd。不同flavor的key永不相等。opaque target没有`resolved_location_key`，只能投影typed `unsupported_locator`/unresolved evidence；不得哈希locator冒充local key。
 
 Save As后local target-specific URI可以改变，新的source context和location projection会使旧consumer result stale，但不会造成Project mutation或媒体changed。opaque locator逐值保持，source context变化仍使旧consumer correlation stale。
+
+### 5.6 Simple Plan v0.1 locator编译边界
+
+Simple Plan v0.1 的 `assets[].uri` 保持必填、非空字符串，但它是新Project生成入口的 legacy locator 输入，不是未来 Core `Asset` 字段。Simple Plan 不增加 `uri_kind` 或 `expected_media_baseline`；编译成功后，Core Asset 只保存 `SemanticMediaTarget`，新建 Asset 的 baseline 固定为 `None`。
+
+未来 `compile_simple_plan` 的唯一新增参数为 required keyword-only `project_document_context: ProjectDocumentContext`：
+
+```python
+def compile_simple_plan(
+    plan: object,
+    *,
+    sequence_id: str,
+    sequence_name: str,
+    program_settings: ProgramSettings,
+    project_document_context: ProjectDocumentContext,
+) -> Project:
+    ...
+```
+
+该 context 表达预期生成或保存的 Project document 规范 absolute path 和 `MediaPathFlavor`。relative locator 只相对该 document 的 directory 解析；不相对 Simple Plan 文件、进程 cwd、example 目录、当前 Workspace 或任何隐式目录。legacy `../` 可以形成 document directory 外的 local target；后续 v0.4 writer 对这种 target 必须写 canonical `absolute_local`，不得保留越界 `project_relative` 或原始 `..`。
+
+raw Windows/POSIX absolute path及合法 `file:` URI按 `decode_legacy_media_locator` 得到 local target。unknown scheme、不能安全解释的 `file:`、drive-relative path、NUL 或其他不能形成 local target 的 locator由该 decoder返回 exact `OpaqueLegacyMediaTarget`；Simple Plan compiler 对所有该类型统一以 `INVALID_ASSET`、path `assets[i].uri`、`details["locator_reason"] == "unsupported_locator"` 拒绝。只有 v0.1–v0.3 Project reader/migration 可以保留该 opaque target；Simple Plan 不得创建 opaque target。
+
+compiler 不访问 filesystem、不probe媒体、不读取 Project JSON bytes、不建立 expected baseline，并且只能依赖 Core 最终公开纯 API，不能导入 Core 私有模块、私有异常或私有 codec helper。context 缺失或 Python 类型错误是 public API 调用错误；`MediaLocatorCodecError` 的结构化失败统一映射为 `CoreError(INVALID_ASSET)`，path 为 `assets[i].uri`，并携带 `context_invalid` 或 `locator_invalid`。调用方只读取 code、path 和结构化 details，不解析英文 message，也不解析私有异常。
+
+Simple Plan 编译的 closed locator reason 至少包括：
+
+```text
+context_invalid
+locator_invalid
+unsupported_locator
+```
+
+`context_invalid`只表示已传入 context 的值不满足 closed path/context contract；未传入 context 或传入错误 Python 类型仍是 `TypeError`。Core 返回 `OpaqueLegacyMediaTarget` 的所有情况，包括 unknown scheme、坏 `file:`、drive-relative、NUL 及其他 opaque locator，统一使用 `unsupported_locator`。缺失、非字符串或空 `uri` 以及 Core codec/context 结构化异常分别使用 `locator_invalid` 或 `context_invalid`。`target_not_representable` 仍只属于 Project document/v0.4 encode rejection，不属于 compiler-facing reason。这些 reason 不泄漏 opaque provenance、私有异常或英文 message。
 
 ## 6. 未来Project JSON候选
 
@@ -633,13 +697,14 @@ writer/codec及所有final stale guard必须在external publication前完成。�
 | --- | --- | --- | --- |
 | Core Project/semantic snapshot | `Asset.uri: str`原样属于Project与snapshot | Core-owned local/opaque semantic target；target-specific URI不进snapshot | Core model、snapshot、migration与全部构造调用方同批切换，不保留shadow `uri` semantic owner |
 | Project JSON | v0.3唯一writer；v0.1/v0.2显式迁移；uri历史grammar为非空字符串 | v0.4唯一writer、tagged canonical grammar；v0.1–v0.3使用独立legacy reader grammar | v0.4 writer切入后不再写v0.3；v0.3只保留legacy read/migrate，不设writer selector或closest-schema fallback |
+| Simple Plan Compiler | 当前`assets[].uri`是必填字符串并直接传入当前Core Asset API | 保持`assets[].uri`必填且不增加`uri_kind`/baseline；用显式`ProjectDocumentContext`调用唯一Core legacy locator API；新Project拒绝opaque | `002F1/002F2 = Accepted`；`002G`前置context、closed rejection和测试向量已锁定；compiler不得导入Core私有模块或建立第二parser |
 | Program Semantic Evaluation | 当前`ProgramSourceDependency.uri`携带Project字符串 | dependency/location projection消费Core target identity或closed local/opaque view | 后继必须同步Program Contract/DTO/向量；不能让Program复制legacy parser或把opaque当local URI |
 | Program Consumer Preflight | Accepted候选`MediaUriKind`只有relative/absolute，source-context投影由ProjectSession发行 | local evidence沿用两种可消费kind；opaque形成独立typed unsupported locator evidence | 实施前先同步Accepted Contract；common comparator仍唯一，opaque不得被归入missing/changed或通过message识别 |
 | Export revision/plan | 当前`SourceRevisionRequest.uri`、`SourceRevisionContext`及backend `_resolve_media_path`解析字符串；job-private execution baseline保留 | plan/observer接收Core-issued local target/location evidence；opaque在backend前typed blocked | 同批删除/停止调用Export URI resolver与host `Path/urlsplit`猜测；job execution baseline仍只证明任务期间变化，不成为Project baseline |
 | Preview/Qt旧resolver | 当前decoder adapter按project directory解析URI | 消费同一Core-issued local target；opaque在decoder前typed blocked | 与产品consumer cutover同批删除/停止调用Preview独立URI resolver，不保留Qt fallback |
 | media observation/comparison | 尚无共同expected baseline observer/comparator | `movix.media`只对local target I/O；opaque机械返回unsupported；比较仍纯值 | media不解析Project JSON、不写target/baseline；Preview/Export只能消费同一结果 |
 
-过渡批不得出现以下任一状态：Core target与`Asset.uri`双写、v0.3/v0.4双writer、Program/Preview/Export各自保留可达resolver、opaque由consumer临时转path，或失败后回退旧URI路线。实现批必须保持仓库每个可提交检查点只有一条产品路径；无法原子完成时保持不可提交集成changeset并继续拆分验证。
+过渡批不得出现以下任一状态：Core target与`Asset.uri`双写、v0.3/v0.4双writer、Program/Preview/Export各自保留可达resolver、opaque由consumer临时转path，compiler对Simple Plan使用opaque fallback或隐式cwd/context fallback，或失败后回退旧URI路线。实现批必须保持仓库每个可提交检查点只有一条产品路径；无法原子完成时保持不可提交集成changeset并继续拆分验证。
 
 ## 14. Save As与001C关闭记录
 
@@ -712,15 +777,31 @@ Core semantic media target -> Core codec(target context) -> JSON URI/document by
 14. Save As包含local与opaque混合Asset时，local resolved target逐项相等、opaque locator逐值相等，semantic snapshot/history/`project_revision`不变。
 15. cutover扫描证明v0.4产品路径不再调用Program/Preview/Export旧URI resolver，不存在host `Path`猜测、双writer或fallback；v0.3 reader只作为legacy migration入口保留。
 
+### 15.5 Simple Plan locator/context
+
+以下向量属于 `002F1` 的 compiler Contract；实现时必须覆盖 Windows/POSIX flavor，不访问filesystem：
+
+1. `assets[0].uri = "media/camera-a.mp4"`，Windows context `C:/work/demo.movix`：成功，得到 `LocalSemanticMediaTarget(windows, "C:/work/media/camera-a.mp4")`，baseline 为 `None`。
+2. `assets[0].uri = "../media/camera-a.mp4"`，POSIX context `/work/project/demo.movix`：成功，得到 `/work/media/camera-a.mp4`；后续 v0.4 writer 必须输出 `absolute_local`，不能输出含 `..` 的 `project_relative`。
+3. raw `C:/media/camera-a.mp4`、raw `\\server\share\camera-a.mp4`、raw `/media/camera-a.mp4`：分别按 Windows drive、Windows UNC、POSIX absolute grammar成功得到 local target，与宿主平台无关。
+4. `file:///C:/media/camera-a.mp4`、`file://server/share/camera-a.mp4`、`file:///media/camera-a.mp4`：按合法 `file:` grammar成功得到 local target。
+5. `s3://bucket/camera-a.mp4`、`http://host/camera-a.mp4` 或其他 unknown scheme：Core 返回 opaque，Simple Plan compiler 以 `CoreError(INVALID_ASSET)`、path `assets[0].uri`、`details["locator_reason"] == "unsupported_locator"` 拒绝。
+6. 不能安全解释的 `file:`、drive-relative `C:camera-a.mp4`、含NUL或其他 opaque locator：同样使用 `unsupported_locator`；不得访问filesystem或fallback到opaque。
+7. 缺失、非字符串或空 `uri`：以 `INVALID_ASSET`、准确 field path 和 `locator_invalid` structured reason 拒绝。
+8. 缺少 `project_document_context` 或传入错误 Python 类型：public API `TypeError`；不伪装为 `INVALID_ASSET`。
+9. context 的 flavor/path不一致、非规范absolute document path或其他context值错误：以 `INVALID_ASSET`、path `assets[0].uri`、`context_invalid` structured reason 拒绝整个Plan。
+10. Simple Plan 输入不含 `uri_kind`、`expected_media_baseline`；编译结果 baseline固定为 `None`，不得从metadata或其他字段影射baseline。
+11. Save As使用另一个 document context 后，Core semantic target逐值不变，仅target-specific document bytes可能改变；compiler不重新执行、不改变snapshot/history/dirty或Project revision。
+
 ## 16. 后继拆分建议（不构成授权）
 
 严格按已接受Program Consumer Preflight顺序继续拆分，每批仍需独立授权：
 
-1. 本文设计已经Accepted；顺序2已启动并完成私有 locator foundation 复审，但Core/schema整体仍未完成，后续实现仍须独立授权。
+1. `REPAIR-DESIGN-SIMPLE-PLAN-MEDIA-CONTEXT-002F1`与`REPAIR-AND-CLOSEOUT-SIMPLE-PLAN-MEDIA-CONTEXT-002F2`已Accepted；下一批为`IMPL-EXPECTED-MEDIA-CORE-ASSET-TARGET-002G`。002G尚未开始，不得把其实现或Asset/schema切换写成当前状态。
 2. Core local/opaque semantic target、baseline槽位、target-independent semantic snapshot与v0.4 context-aware reader/writer原子cutover。
 3. editing closed change与exact ProjectSession commit/history/dirty/revision。
 4. Import、Replace、Accept Current Media、Relink产品operation接线。
-5. media observation、signature adapter、resolved key与pure comparison。
+5. media observation、signature adapter、resolved key、Recheck与pure comparison；Recheck只属于media observation/comparison任务，不属于editing任务。
 6. `movix.preflight` package及Preview/Export adapters。
 7. 明确恢复入口、旧resolver删除扫描、consumer原子cutover与产品验收。
 
@@ -736,4 +817,4 @@ Core semantic media target -> Core codec(target context) -> JSON URI/document by
 - semantic snapshot、target-specific document bytes、saved baseline和publication receipt边界不混淆；
 - §13.1的Program Consumer、Export、Project JSON和旧resolver supersession范围可原子实施且没有双owner窗口；
 - Product、Accepted Architecture/ADR、Project JSON与Unified History反向检查通过；
-- 审核接受设计；002A–002C/002C1只完成私有 locator foundation，不连带授权公共API、Asset/schema、package或cutover；后续每个顺序仍按§16独立授权。
+- 以上接受结论属于001C设计；002A–002C/002C1只完成私有 locator foundation，不连带授权公共API、Asset/schema、package或cutover。002F1/002F2只关闭 Simple Plan context 设计门，不表示002G、Asset槽位、v0.4、公共API或Media场景已实现；后续每个顺序仍按§16独立授权。
