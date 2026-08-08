@@ -1321,7 +1321,7 @@ consumer preflight后继矩阵还必须在同一`PSE-035`Program结果上覆盖�
 
 1. `movix.program`实现与语言向量：`IMPL-PROGRAM-SEMANTIC-EVALUATION-001G`实现完成，`REVIEW-IMPL-PROGRAM-SEMANTIC-EVALUATION-001G = Accepted`；
 2. Preview/Export Consumer Preflight / Adapters Contract设计：已经Accepted；baseline、`movix.preflight`实现、consumer preflight与cutover仍未完成；
-3. 当前preflight实施暂停，下一全局战略门为`DESIGN-DESKTOP-APPLICATION-ENTRY-WELCOME-001`；
+3. preflight主线暂停已经解除；Expected Media Baseline顺序1设计已Accepted、未实现；顺序2私有locator foundation已实现并通过复审但整体未完成；顺序3及后续仍未授权；
 4. 未来恢复preflight时必须服从其Accepted Contract §15顺序，先完成baseline/schema、事务与unverified显式恢复入口等硬前置；
 5. Monitoring与ExportPlan vNext原子cutover、真实产品接线、自动回归和针对性人工验收：未完成。
 
@@ -1350,4 +1350,4 @@ consumer preflight后继矩阵还必须在同一`PSE-035`Program结果上覆盖�
 - 纯求值初版可能需要扫描全graph；没有性能证据前不得以增量cache换取语义分叉。cache不是实现前置。
 - Consumer preflight、renderer和真实产品接线仍是独立设计/实施门；它们未完成不阻塞本文作为Program领域Contract接受，但阻塞Product完成声明。
 
-本文不存在需要保留的TBD、第二owner、兼容双路线或数据损坏风险。战略审核已经接受本文；`IMPL-PROGRAM-SEMANTIC-EVALUATION-001G`也已完成Program实现、公开面、语言向量与自动验证，并于2026-08-05通过最终战略审核：`REVIEW-IMPL-PROGRAM-SEMANTIC-EVALUATION-001G = Accepted`。后继Consumer Preflight / Adapters设计也已由`REVIEW-DESIGN-PROGRAM-CONSUMER-PREFLIGHT-ADAPTERS-001C = Accepted`接受，但baseline/preflight/cutover仍未实现且实施暂停；下一全局战略门为`DESIGN-DESKTOP-APPLICATION-ENTRY-WELCOME-001`，未来恢复仍服从后继Contract §15。
+本文不存在需要保留的TBD、第二owner、兼容双路线或数据损坏风险。战略审核已经接受本文；`IMPL-PROGRAM-SEMANTIC-EVALUATION-001G`也已完成Program实现、公开面、语言向量与自动验证，并于2026-08-05通过最终战略审核：`REVIEW-IMPL-PROGRAM-SEMANTIC-EVALUATION-001G = Accepted`。后继Consumer Preflight / Adapters设计也已由`REVIEW-DESIGN-PROGRAM-CONSUMER-PREFLIGHT-ADAPTERS-001C = Accepted`接受；baseline/preflight/cutover仍未实现，但preflight主线暂停已经解除。Expected Media Baseline顺序1设计已Accepted、未实现，顺序2私有locator foundation已实现并通过复审但整体未完成，顺序3及后续仍未授权；后续仍服从后继Contract §15。

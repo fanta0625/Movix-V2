@@ -4,7 +4,7 @@
 
 - 架构版本：`movix.sequence-program.v0.1`。
 - 状态：**Accepted；2026-07-27经战略总对话审核接受，2026-07-28由`DEC-PROJECT-EDIT-001`修订编辑迁移路线，2026-07-29的AUTH-NPE-D1-001增量由`REVIEW-NPE-D1-002`接受。**
-- 实施状态：本文的Architecture接受本身不提供blanket实施授权；当前累计NPE-CUT已经按后继Accepted Contract与独立授权实现Project/Sequence/ProgramSettings、v0.3 JSON、统一Project history、Compiler、ProjectSession及真实调用方切换。`IMPL-PROGRAM-SEMANTIC-EVALUATION-001G`又已完成并公开纯`movix.program`实现，2026-08-05由`REVIEW-IMPL-PROGRAM-SEMANTIC-EVALUATION-001G`最终审核接受。Program Consumer Preflight / Adapters设计也已由`REVIEW-DESIGN-PROGRAM-CONSUMER-PREFLIGHT-ADAPTERS-001C = Accepted`接受；`movix.preflight` package、baseline/schema、consumer preflight实现、cutover与产品接线仍未开始。
+- 实施状态：本文的Architecture接受本身不提供blanket实施授权；当前累计NPE-CUT已经按后继Accepted Contract与独立授权实现Project/Sequence/ProgramSettings、v0.3 JSON、统一Project history、Compiler、ProjectSession及真实调用方切换。`IMPL-PROGRAM-SEMANTIC-EVALUATION-001G`又已完成并公开纯`movix.program`实现，2026-08-05由`REVIEW-IMPL-PROGRAM-SEMANTIC-EVALUATION-001G`最终审核接受。Program Consumer Preflight / Adapters设计也已由`REVIEW-DESIGN-PROGRAM-CONSUMER-PREFLIGHT-ADAPTERS-001C = Accepted`接受；Expected Media顺序2的002A–002C/002C1私有 locator foundation 已实现并通过复审，但Asset baseline/schema、`movix.preflight` package、consumer preflight实现、cutover与产品接线仍未完成。
 - 相关 ADR：[`ADR-0004`](../adr/0004-sequence-aggregate-and-shared-program-evaluation-ownership.md)，已于2026-07-27经战略总对话审核接受；Architecture/ADR自身不授权实现，001G来自2026-08-04用户独立明确授权。
 - 已接受前置：[`Workspace 与 Composition 长期架构`](MOVIX_V2_WORKSPACE_COMPOSITION_ARCHITECTURE.md)、[`ADR-0003`](../adr/0003-workspace-per-tab-session-and-composition-ownership.md) 与 [`Workspace Lifecycle / Command Delegation`](../app/WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md)。
 - 直接产品来源：[`Workspace / Project`](../product/WORKSPACE_PROJECT_REQUIREMENTS_V0_1.md)、[`Timeline / Editing`](../product/TIMELINE_EDITING_REQUIREMENTS_V0_1.md)、[`Preview / Monitoring`](../product/PREVIEW_MONITORING_REQUIREMENTS_V0_1.md)、[`Export / Delivery`](../product/EXPORT_DELIVERY_REQUIREMENTS_V0_1.md)、[`Audio / Mixing`](../product/AUDIO_MIXING_REQUIREMENTS_V0_1.md) 与 [`Color Management`](../product/COLOR_MANAGEMENT_REQUIREMENTS_V0_1.md)。
@@ -373,7 +373,7 @@ consumer scheduler + renderer/backend adapter
 - Program Monitor preflight由`movix.app`的Program Monitor coordination拥有最终realtime policy、result与lifecycle，验证实时deadline、前台设备和realtime renderer能否忠实执行同一节目语义。
 - Export preflight由`movix.export` coordination拥有最终offline/delivery policy、result与lifecycle，针对冻结request验证离线renderer、codec/container、目标和媒体条件。
 - `movix.media`与backend只提供物理观察和能力事实；consumer adapter把具体PyAV/device/GPU状态转换成已接受Preflight Contract定义的平台无关证据。
-- expected media baseline的持久真相属于`movix.core.Project`；当前物理media observation与纯比较属于`movix.media`；`movix.editing`只准备closed baseline change，唯一ProjectSession原子提交Project/history/revision/published state。上述baseline字段/schema和mutation均尚未实现，不能由preflight观察或结果反向写入。
+- expected media baseline的持久真相属于`movix.core.Project`；当前物理media observation与纯比较属于`movix.media`；`movix.editing`只准备closed baseline change，唯一ProjectSession原子提交Project/history/revision/published state。002A–002C/002C1只实现Core私有 locator foundation；上述baseline字段/schema、semantic snapshot、mutation与consumer接线均尚未实现，不能由preflight观察或结果反向写入。
 - immutable path/source context projection及`source_context_id/revision`只由每标签唯一ProjectSession从其published state发行和推进；Workspace只拥有canonical path registry/reservation并协调Save As，Preview与Export只能冻结、比较，不得发行第二份source context。
 - baseline持久化与unverified媒体的显式恢复入口是Preview/Export cutover硬前置；二者完成前不得切换到新preflight路线，也不得让一次当前observation自我接受成Project baseline。
 - 实时与离线能力可以不同。例如离线backend可以满足某能力而实时backend不能；此时Export可以通过、Program Monitor必须明确blocked或按已授权monitor-only政策提示，不能生成另一份简化节目冒充同一Program。
@@ -566,7 +566,7 @@ Project JSON仍不得保存：
 
 第一阶段目标不再表述为一个可无限扩张的“第一批实现”，而是一个用户可验证的首个Sequence/Program产品闭环。闭环完成时，用户在真实产品路径创建/打开一个工程、编辑同一标准Timeline、修改持久节目设置、保存重开、Program Monitor查看并从同一节目语义启动Export；任何未支持或consumer能力不足均明确报告。
 
-该闭环拆成以下五个有顺序依赖、但各自拥有Contract/实现范围、自动测试和完成证据的子批次。当前子批次1–2已在累计NPE-CUT实现并通过战略审核；子批次3的`movix.program`实现、公开面和语言向量已由001G完成并通过最终战略审核。子批次4的Consumer Preflight / Adapters设计已经Accepted，但baseline/schema、package实现与cutover均未开始；子批次5的产品接线及完整产品闭环仍未完成。本文本身不替代各批独立授权和验收。
+该闭环拆成以下五个有顺序依赖、但各自拥有Contract/实现范围、自动测试和完成证据的子批次。当前子批次1–2已在累计NPE-CUT实现并通过战略审核；子批次3的`movix.program`实现、公开面和语言向量已由001G完成并通过最终战略审核。Expected Media Baseline顺序2的私有locator foundation已实现并通过复审，但Asset baseline/schema、package实现与cutover仍未开始；子批次4的Consumer Preflight / Adapters设计已经Accepted；子批次5的产品接线及完整产品闭环仍未完成。本文本身不替代各批独立授权和验收。
 
 ### 14.1 五个独立可验收子批次
 
@@ -701,7 +701,7 @@ Save不是editing transaction。它在ProjectSession/Workspace已接受publicati
 - Core、Project JSON与Compiler已经实现唯一Sequence、排他graph和持久ProgramSettings；Timeline没有rate，v0.3是当前schema/writer。
 - per-tab ProjectSession和原生Project editing已经实现统一graph/settings history、完整snapshot/baseline/dirty、revision与Save交接；旧DocumentSession/TimelineEditSession/EditHistory已退出。
 - `movix.program`已经实现并公开共享Program Semantic Evaluation v0.1；它只依赖Core与标准库，三个入口共享全graph admission、选择、聚合、dependency和capability算法。
-- Consumer Preflight / Adapters设计已经Accepted；`movix.preflight` package、baseline/schema、分离的consumer preflight与对`movix.program`的原子cutover尚未实现，Preview/Export仍分别直接读取当前有限resolver并把节目选择、媒体条件和backend能力混在各自路径。
+- Consumer Preflight / Adapters设计已经Accepted；Expected Media顺序2已启动并完成002A–002C/002C1私有 locator foundation 复审，但`movix.preflight` package、Asset baseline/schema、分离的consumer preflight与对`movix.program`的原子cutover尚未实现，Preview/Export仍分别直接读取当前有限resolver并把节目选择、媒体条件和backend能力混在各自路径。
 - Canvas已经持久进入ProgramSettings并进入Program evaluator intent；Program Monitor仍没有对该结果的产品接线，也没有完整Color/Mix/Effects/Text语义。
 - AVPreviewCoordinator、ExportPlan与PyAV backend继续按现有Contract运行；本文未修改它们。
 - API Map、`PROJECT_CONTEXT`、其余详细Contract、全量测试、最终代码态人工证据与最终战略审核均已随累计NPE-CUT完成；`REVIEW-NPE-CUT-FINAL-001 = Accepted`，changeset可以进入用户授权提交状态。README按项目策略延期至产品阶段完成或用户另行明确授权后集中同步，不属于本次NPE-CUT门禁。
@@ -737,4 +737,4 @@ M1–M3/H1–H3已分别通过战略审核；`AUTH-H4-001`已在产生任何提�
 
 当前累计NPE-CUT已经实现目标Model、v0.3 JSON、Compiler、ProjectSession/unified history、真实调用方和旧路线删除；公开editing为准确18项，legacy只显式迁移。其后`IMPL-PROGRAM-SEMANTIC-EVALUATION-001G`已经实现并公开47项`movix.program` API与`PSE-001`–`PSE-036`向量，并由`REVIEW-IMPL-PROGRAM-SEMANTIC-EVALUATION-001G = Accepted`完成最终战略审核。该结果不授权或宣称Consumer Preflight/Adapters、Monitoring cutover、ExportPlan vNext或完整专业NLE能力已经完成，也不得恢复旧E/E2b2d2c3f1、旧v0.12.3接线或任何compatibility/fallback路线。
 
-NPE-CUT所需详细Contract、API Map/`PROJECT_CONTEXT`校准、全量测试、最终代码态人工证据和最终战略审核均已完成；`REVIEW-NPE-CUT-FINAL-001 = Accepted`。README继续按项目策略延期。001G最终战略审核也已由`REVIEW-IMPL-PROGRAM-SEMANTIC-EVALUATION-001G = Accepted`关闭；Consumer Preflight / Adapters设计已由`REVIEW-DESIGN-PROGRAM-CONSUMER-PREFLIGHT-ADAPTERS-001C = Accepted`关闭，但实施与cutover继续暂停。下一全局战略门为`DESIGN-DESKTOP-APPLICATION-ENTRY-WELCOME-001`。baseline/schema、consumer preflight实现、旧resolver原子cutover、Preview/Export产品接线、Application Entry / Welcome、真实产品人工验收及完整专业NLE能力仍是后继工作；未来恢复preflight必须服从其Accepted Contract §15顺序。
+NPE-CUT所需详细Contract、API Map/`PROJECT_CONTEXT`校准、全量测试、最终代码态人工证据和最终战略审核均已完成；`REVIEW-NPE-CUT-FINAL-001 = Accepted`。README继续按项目策略延期。001G最终战略审核也已由`REVIEW-IMPL-PROGRAM-SEMANTIC-EVALUATION-001G = Accepted`关闭；Consumer Preflight / Adapters设计已由`REVIEW-DESIGN-PROGRAM-CONSUMER-PREFLIGHT-ADAPTERS-001C = Accepted`关闭，preflight主线暂停已经解除。Expected Media Baseline顺序1设计已Accepted、未实现；顺序2私有locator foundation已实现并通过复审，但整体baseline、Asset/schema及后续顺序仍未完成或授权。Application Entry / Welcome A/B/C实现与自动复审已完成，最终D批、完整平台/产品验收仍是后继工作；baseline/schema、consumer preflight实现、旧resolver原子cutover、Preview/Export产品接线及完整专业NLE能力仍未完成，并继续服从其Accepted Contract §15顺序。

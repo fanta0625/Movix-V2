@@ -145,4 +145,4 @@
 
 M1–M3/H1–H3及累计NPE-CUT已经通过各自独立实施与最终战略审核；`AUTH-H4-001`已撤回且未产生提交，旧兼容路线不得恢复。`IMPL-PROGRAM-SEMANTIC-EVALUATION-001G`已经按独立用户授权实现纯`movix.program`、47项package-root API和`PSE-001`–`PSE-036`语言向量；它没有修改本ADR的owner、依赖或替换边界，并已由`REVIEW-IMPL-PROGRAM-SEMANTIC-EVALUATION-001G = Accepted`完成最终战略审核。
 
-Program Consumer Preflight / Adapters设计已经由`REVIEW-DESIGN-PROGRAM-CONSUMER-PREFLIGHT-ADAPTERS-001C = Accepted`接受，但preflight实施继续暂停；未来恢复仍须先完成baseline Contract/schema、持久baseline、editing/ProjectSession事务、unverified显式恢复入口及media observation等Contract §15前置，之后才可实现preflight并执行旧resolver原子cutover。下一全局战略门为`DESIGN-DESKTOP-APPLICATION-ENTRY-WELCOME-001`。该状态不授权consumer读取媒体/backend事实后改写语义，也不表示任何PM/EDL/Media场景已经完成；真实产品人工验收仍未完成。
+Program Consumer Preflight / Adapters设计已经由`REVIEW-DESIGN-PROGRAM-CONSUMER-PREFLIGHT-ADAPTERS-001C = Accepted`接受，preflight主线暂停已经解除；Expected Media Baseline顺序1 Contract已Accepted，顺序2已启动并完成002A–002C/002C1私有 locator foundation 复审但整体未完成。顺序3及后续仍须独立授权，并继续服从持久baseline、editing/ProjectSession事务、unverified显式恢复入口及media observation等Contract §15前置，之后才可实现preflight并执行旧resolver原子cutover。该状态不授权consumer读取媒体/backend事实后改写语义，也不表示任何PM/EDL/Media场景已经完成；真实产品人工验收仍未完成。

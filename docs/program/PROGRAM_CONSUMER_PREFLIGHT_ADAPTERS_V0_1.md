@@ -1650,7 +1650,7 @@ fixture只保存纯DTO值和明确expected，不保存PyAV/Qt对象、英文mess
 
 ## 15. 实施拆分建议
 
-本节只规定**未来恢复preflight主线时的内部顺序**，不是本文Accepted后的立即执行授权。每个后继子任务默认不超过120分钟；当前preflight实施继续暂停，下一全局战略门是`DESIGN-DESKTOP-APPLICATION-ENTRY-WELCOME-001`。何时恢复下表须由之后的战略总对话另行授权，并从顺序1开始服从全部硬前置。
+本节只规定**preflight主线的内部顺序**，不是本文Accepted后的立即执行授权。每个后继子任务默认不超过120分钟；preflight主线暂停已经解除，Expected Media Baseline顺序1 Contract已Accepted、未实现，顺序2私有locator foundation已实现并通过复审，但整体baseline、schema和后续接线仍未完成。顺序3及后续仍须由之后的战略总对话逐项独立授权，并继续服从下表全部硬前置；本次状态更新不授权任何实现。
 
 | 顺序 | 单一主要目标 | 允许范围与交付 | 安全停止线 | 中间结果可提交/发布 |
 | --- | --- | --- | --- | --- |
@@ -1701,7 +1701,7 @@ baseline持久化与unverified显式恢复入口完成前，Preview和Export均�
 | I-1 | preflight主线缺前置顺序 | baseline Contract → Core/JSON → editing/session →恢复入口→media→两端preflight→cutover | §15 |
 | I-2 | 无baseline恢复前可cutover | baseline持久化与unverified显式恢复入口是硬前置 | §7.1、§15 |
 | I-3 | §15被误作立即授权 | §15明确仅为未来恢复preflight主线的内部顺序 | §15 |
-| I-4 | 下一全局战略门不清 | Contract Accepted/收口后先暂停preflight，转`DESIGN-DESKTOP-APPLICATION-ENTRY-WELCOME-001` | §15、§18、PROJECT_CONTEXT |
+| I-4 | 历史下一全局战略门不清 | 当时（001C）Contract Accepted/收口后曾暂停preflight并转`DESIGN-DESKTOP-APPLICATION-ENTRY-WELCOME-001`；该暂停后来已解除。当前Expected Media Baseline顺序1已Accepted、未实现，顺序2私有locator foundation已实现并通过复审但整体未完成，顺序3及后续仍未授权 | §15、§18、PROJECT_CONTEXT |
 | I-5 | 阶段状态可能提前Accepted | 本文、索引与Context只把设计标为Accepted并记录001C审核结论，不宣称package、baseline、preflight、cutover或PM/EDL/Media完成 | §1、§18、导航文档 |
 
 ### 16.3 `001C`微型返修关闭表
@@ -1747,7 +1747,7 @@ baseline持久化与unverified显式恢复入口完成前，Preview和Export均�
 | 多标签是否可能跨origin投影 | 否；tab/session/runtime/request完整接受域 | §6、§10 |
 | 是否返回部分可执行指令 | 否 | §8.2、§9、§12.2 |
 | 是否提前修改API Map/Product完成状态 | 否；候选API仍只在Accepted设计中，所有PM/EDL/Media场景仍未宣称完成 | §1–§3、§13 |
-| cutover前置与全局下一门是否唯一 | 是；baseline/恢复入口是硬前置；Contract收口后先转Application Entry / Welcome | §15、§18 |
+| cutover前置与全局下一门是否唯一 | 是；baseline/恢复入口是硬前置；当时Contract收口后曾转Application Entry / Welcome，该历史暂停后来已解除；当前顺序1已Accepted、未实现，顺序2私有locator foundation已实现并通过复审但整体未完成，顺序3及后续仍须独立授权 | §15、§18 |
 
 ## 18. Accepted停止线与下一步
 
@@ -1761,4 +1761,4 @@ baseline持久化与unverified显式恢复入口完成前，Preview和Export均�
 - 切换或删除旧resolver；
 - 接入Qt/PyAV/backend或宣称PM/EDL/Media场景完成。
 
-本批完成后仍不会产生baseline、consumer preflight、旧resolver cutover、Preview/Export产品接线、Application Entry / Welcome或真实产品人工验收。设计Accepted后，**preflight实施继续暂停，下一全局战略门为`DESIGN-DESKTOP-APPLICATION-ENTRY-WELCOME-001`**；§15只在未来收到独立授权时恢复。
+本批完成后仍不会产生Asset baseline、semantic snapshot、v0.4 Project reader/writer、Open/Save As接线、editing mutation、media comparison、consumer preflight、旧resolver cutover、Preview/Export产品接线或Application Entry / Welcome。当前preflight主线暂停已经解除，Expected Media Baseline顺序1 Contract已Accepted、未实现；顺序2私有locator foundation已实现并通过复审但整体未完成；§15顺序3及后续仍须逐项获得独立授权，本次状态更新不授权实现或cutover。
