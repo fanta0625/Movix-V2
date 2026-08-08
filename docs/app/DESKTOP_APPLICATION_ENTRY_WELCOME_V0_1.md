@@ -5,7 +5,7 @@
 - 状态：**Accepted；`REVIEW-DESIGN-DESKTOP-APPLICATION-ENTRY-WELCOME-001B = Accepted`；Windows-only 实现收口 `CLOSEOUT-DESKTOP-APPLICATION-ENTRY-WELCOME-WIN-001G = Accepted`**。
 - 初始设计任务为 `DESIGN-DESKTOP-APPLICATION-ENTRY-WELCOME-001`；`REPAIR-DESIGN-DESKTOP-APPLICATION-ENTRY-WELCOME-001A` 完成入口、argv、QApplication、event-loop、PPC 与跨平台边界返修；`REPAIR-DESIGN-DESKTOP-APPLICATION-ENTRY-WELCOME-001B` 完成零标签 Exit 与矩阵收口。
 - Accepted 设计已由独立实施任务按本文边界接入；本次只收口文档状态，不修改 Python、Qt、打包脚本、测试或依赖。
-- 当前实现状态：A-D 在当前 Windows 实现范围内均已完成并 Accepted；changeset 仍未实际提交 Git。Application Entry 不再阻塞聚焦 Desktop staging/commit 审核，但提交前仍须独立完成 staging 审计。
+- 当前实现状态：A-D 在当前 Windows 实现范围内均已完成并 Accepted；Application Entry 不再阻塞后续聚焦 Desktop 审核。该状态只覆盖当前 Windows 实现范围，不扩大为 Linux、跨平台、完整 Desktop UI、完整 Product 或完整无障碍完成。
 - 直接 Product 锚点：`DESKTOP_EDITOR_REQUIREMENTS_V0_1.md` 的 `NAV-001`、`NAV-002`；`WORKSPACE_PROJECT_REQUIREMENTS_V0_1.md` 的 `WP-SC-001`、`WP-SC-002`。
 - 相关约束：`CKA-REQ-015`、`CKA-SC-002`、`PPC-REQ-007`、`PPC-REQ-033`、`PM-REQ-089`。本文只记录 Windows 当前实现范围的启动阶段和可观察边界，不宣称完整 `CKA-SC-001`、完整无障碍、任何性能基线、Preview 场景或完整 Product 场景已完成。
 - 当前运行事实以 `movix.ui.qt.product_shell.WorkspaceWindow`、`Workspace`、`WorkspaceCommandRouter` 与现有 Qt 契约测试为准；本文不覆盖当前 Workspace Contract。
@@ -264,7 +264,7 @@ Windows D 已通过正式 `movix` 完成以下真实窗口人工矩阵；这些�
 | C | New/Open/Close/Exit 接线与 lifecycle 回归 | 现有 WorkspaceWindow 接线、Qt 契约测试 | 完整矩阵、stale/late、Exit 无闪烁、event-loop responsiveness | **已完成并纳入 Windows A-D 收口；`Accepted`。** |
 | D | Windows-only 文档/API 收口、全量验证与产品人工验收 | Contract/Context/Index；本设计不登记 `main` 为公共 API | `138 passed` 定向 UI、`2164 passed, 1 skipped` 全仓、compileall、diff/owner/入口扫描和正式 `movix` 人工矩阵均通过；Linux兼容证据转入未来统一平台门 | **已完成；`CLOSEOUT-DESKTOP-APPLICATION-ENTRY-WELCOME-WIN-001G = Accepted`。** |
 
-A-D 的当前 Windows 实现门均已关闭；当前 changeset 仍未实际提交 Git。不得通过保留 fallback、双入口、跳过测试或删减矩阵扩大证据范围。任何后续实现发现需要修改 Accepted Architecture、ADR、Product 或其他 Contract 才能自洽，立即停止并回流战略审核。
+A-D 的当前 Windows 实现门均已关闭。不得通过保留 fallback、双入口、跳过测试或删减矩阵扩大证据范围。任何后续实现发现需要修改 Accepted Architecture、ADR、Product 或其他 Contract 才能自洽，立即停止并回流战略审核。
 
 ## 13. Accepted 结论与后继实施门
 
@@ -272,7 +272,7 @@ Accepted 方案固定唯一入口 owner 为 `movix.ui.qt.application`，唯一�
 
 本返修已关闭原审核指出的入口矛盾：PySide6 缺失是环境错误而非 `main` 业务返回码；已有 QApplication 唯一返回 `3`；terminal close 先于 window close、window close 先于 event-loop return；正式 argv、example 薄委托、`main` 非 package-root 公共 API、PPC visible/operable、Windows/Linux 共同语义和 Linux 延期边界均已固定。
 
-A/B/C实现、Windows D 自动验证和正式 `movix` 人工矩阵均已完成；`CLOSEOUT-DESKTOP-APPLICATION-ENTRY-WELCOME-WIN-001G = Accepted`，A-D 当前 Windows 实现门关闭。当前实现仍位于未提交集成 changeset，Application Entry 不再阻塞聚焦 Desktop staging/commit 审核，但提交前仍需独立 staging 审计。该 Accepted 只覆盖当前 Windows 实现范围，不扩大为 Linux、跨平台、完整 Desktop UI、完整 Product 或完整无障碍完成。
+A/B/C实现、Windows D 自动验证和正式 `movix` 人工矩阵均已完成；`CLOSEOUT-DESKTOP-APPLICATION-ENTRY-WELCOME-WIN-001G = Accepted`，A-D 当前 Windows 实现门关闭。Application Entry 不再阻塞后续聚焦 Desktop 审核。该 Accepted 只覆盖当前 Windows 实现范围，不扩大为 Linux、跨平台、完整 Desktop UI、完整 Product 或完整无障碍完成。
 
 当前 Linux 证据仅登记为未来统一平台兼容门：Debian 13.1、WSL2、PySide6/Qt 6.11.1；指定 offscreen 矩阵为 `136 passed、2 failed、0 skipped`，两个失败均属于 Program Settings 跨字体布局（label 文本 77px、控件 76px）；Application Entry自身没有已证实的 Linux 语义失败，WSLg 真实窗口因停止线未运行。PyAV 下载超时不是本入口或该布局失败的根因。该记录不授权 Linux 实施，不产生 Linux 支持或跨平台完成声明。
 

@@ -103,7 +103,7 @@ API地图不是计划API清单、runtime manifest或数据结构大全。计划�
 | [COMMAND_ROUTING_V0_1.md](app/COMMAND_ROUTING_V0_1.md) | 历史/被替代：回顾旧Command Router路线；不是当前Router或command owner authority |
 | [AV_PREVIEW_COORDINATION_V0_1.md](app/AV_PREVIEW_COORDINATION_V0_1.md) | 修改A/V transport、clock/device/decoder ports、buffer/sync、EOS、error或preview close |
 | [WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md](app/WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md) | 修改当前Workspace、每标签`ProjectSession`、runtime identity、lifecycle、path registry或`WorkspaceCommandRouter` delegation |
-| [DESKTOP_APPLICATION_ENTRY_WELCOME_V0_1.md](app/DESKTOP_APPLICATION_ENTRY_WELCOME_V0_1.md) | **Windows实现收口Accepted；`CLOSEOUT-DESKTOP-APPLICATION-ENTRY-WELCOME-WIN-001G = Accepted`；A-D当前Windows实现门已关闭**；`138 passed`定向UI、`2164 passed, 1 skipped`全仓及正式`movix`人工矩阵已记录；changeset尚未实际提交，Linux/跨平台/完整Product仍未完成 |
+| [DESKTOP_APPLICATION_ENTRY_WELCOME_V0_1.md](app/DESKTOP_APPLICATION_ENTRY_WELCOME_V0_1.md) | **Windows实现收口Accepted；`CLOSEOUT-DESKTOP-APPLICATION-ENTRY-WELCOME-WIN-001G = Accepted`；A-D当前Windows实现门已关闭**；`138 passed`定向UI、`2164 passed, 1 skipped`全仓及正式`movix`人工矩阵已记录；Windows Desktop实现已提交，Linux/跨平台/完整无障碍/完整Desktop UI/完整Product/正式OS矩阵仍未完成 |
 
 ## 4. 数据结构与状态模型导航
 

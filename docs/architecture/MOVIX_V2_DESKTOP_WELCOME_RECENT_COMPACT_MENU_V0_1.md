@@ -8,7 +8,7 @@
 - 视觉架构审核：`REVIEW-DESIGN-DESKTOP-SPECTRUM2-FLUENT-ADAPTATION-001A = Accepted`。
 - 本文保留设计边界并记录 002A 实现收口；本批不修改代码、不提交 Git，也不宣称 Product 场景完成。
 - 关闭重入修复状态：**Accepted**；`REPAIR-DESKTOP-WINDOW-CLOSE-REENTRANCY-001E = Accepted`。最新证据为定向 `109 passed`、全仓 `2119 passed, 1 skipped`、PySide6/Qt `6.11.1`；唯一 skip 是 Windows `WinError 1314` symlink 权限，用户已通过 Windows 正式产品入口人工测试。
-- 001A 的战略审核锚点为 `NAV-001`、`NAV-002`、`DOC-007`、`OPEN-023`、`WP-SC-001`、`WP-SC-002`、`WP-SC-014`、`CKA-SC-001`、`CKA-SC-008`；本次 001B 只复审标题栏布局与入口一致性。`CLOSEOUT-DESKTOP-APPLICATION-ENTRY-WELCOME-WIN-001G = Accepted` 已收口 Application Entry/Welcome 的 Windows A-D 实现门；当前 changeset 尚未实际提交 Git，Linux/跨平台和完整 Product 仍是后续限制。
+- 001A 的战略审核锚点为 `NAV-001`、`NAV-002`、`DOC-007`、`OPEN-023`、`WP-SC-001`、`WP-SC-002`、`WP-SC-014`、`CKA-SC-001`、`CKA-SC-008`；本次 001B 只复审标题栏布局与入口一致性。`CLOSEOUT-DESKTOP-APPLICATION-ENTRY-WELCOME-WIN-001G = Accepted` 已收口 Application Entry/Welcome 的 Windows A-D 实现门；Windows Desktop 实现已提交，Linux/跨平台和完整 Product 仍是后续限制。
 - 004D 当前状态收口的直接 Product 锚点只取 [`COMMANDS_KEYBOARD_ACCESSIBILITY_REQUIREMENTS_V0_1.md`](../product/COMMANDS_KEYBOARD_ACCESSIBILITY_REQUIREMENTS_V0_1.md) 的 `CKA-REQ-008` 与 `CKA-REQ-045`。native zoom、DWM、Windows Snap、Logo 精确位置、圆角和主工具栏取舍没有独立 PRD 编号，属于 Accepted Window Chrome Architecture 决定，不伪装成 PRD 或 Product 完成。
 - 001B/002A、B/C及`003B1`/`003C1`均已Accepted；`REPAIR-DESKTOP-WINDOW-CHROME-NATIVE-STATE-SNAP-004D2 = Accepted`作为004D3最终集成的一部分接受，`REPAIR-DESKTOP-WINDOW-CHROME-NATIVE-ZOOM-SNAP-004D3 = Accepted`。Windows Chrome D 与 `CLOSEOUT-DESKTOP-APPLICATION-ENTRY-WELCOME-WIN-001G` 当前 Windows 实现门均已关闭；Windows 是当前 Desktop 主验收平台，完整 Product场景、Desktop UI或完整Windows OS矩阵仍未完成；Linux兼容属于未来统一平台门。
 
