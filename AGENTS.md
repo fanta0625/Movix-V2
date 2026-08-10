@@ -92,6 +92,34 @@ AI 编程时，文档与代码各自承担不同职责，不能相互替代：
 
 checkpoint commit只提供恢复、审查和协作锚点，不代表功能、Product场景或战略门完成。只有最终集成、删除扫描、全量测试、必要人工验收和战略审核全部通过后，才允许整理或squash集成分支并建议合入稳定分支。Agent仍只有在用户明确授权提交时才能创建checkpoint或最终提交。
 
+### 稳定地基、消费者就绪与原子接线
+
+后续功能默认采用以下顺序，不能把“先做地基”解释为长期堆积只被测试消费、尚无真实产品路径的验证性代码：
+
+```text
+1. 稳定地基：添加长期owner明确的生产类型、codec、纯算法和port
+2. 消费者就绪：真实consumer准备好消费最终边界，但暂不切产品owner或持久schema
+3. 原子接线：同批切owner/schema/writer及全部consumer，并删除旧路线
+4. 产品闭环：接入真实入口、失败状态、恢复、保存重开和人工验收
+```
+
+稳定地基和消费者就绪阶段必须保持additive、生产可用且与当前全仓行为兼容；不得提前删除当前owner、切换持久schema或让稳定分支进入已知全仓失败。每项foundation必须说明它的最终生产consumer、下一接线门和不再需要时的删除条件；没有明确consumer的候选DTO、adapter、API、vector或test seam不得进入`src/`。测试可以从owner module验证尚未公开的生产foundation，但测试本身不能成为该foundation存在的唯一理由。
+
+持久owner、schema或公共行为的破坏性切换只能在地基和全部consumer准备完成后开始。若最终cutover仍过大，应继续前置准备consumer，而不是先切Core owner再让其余包长期追赶。cutover开始后可以使用专用集成分支checkpoint防丢失和便于审查，但该例外不能成为常规功能开发方式；任务必须持续推进到删除旧路线、全仓绿色和产品闭环，不得以“foundation完成、后续继续迁移”作为终点，也不得在未完成cutover期间叠加无关功能开发。
+
+当前公开API清单、API Map和阶段完成状态只登记已实现且对真实生产consumer有稳定价值的能力；独立且完整的可复用公共边界不强制等待UI入口，但不得只被测试消费。Contract可以提前锁定未来公开行为和候选名称，但必须明确标记为计划中或尚未实现，不得计入当前API或阶段完成声明。不得为了测试方便公开类型、增加test-only生产入口、保留shadow owner，或使用假adapter、双跑、fallback和兼容字段制造“已接线”外观。
+
+验证按风险分层，避免每个小批次机械重复全仓验证：
+
+```text
+稳定地基/局部实现：受影响domain测试、Contract测试、dependency和diff扫描
+consumer接线：相关跨domain集成测试与旧路线删除扫描
+owner/schema/公共API cutover：完整pytest、migration/round-trip和公共导入面验证
+真实产品入口：自动测试后使用正式movix入口人工smoke
+```
+
+长期行为、不变量和回归必须保留在`tests/`。纯性能探索、容量测量或优化对比应优先使用独立`benchmarks/`或`tools/perf/` harness、固定fixture和独立命令，不进入默认`pytest`，也不得为测量方便污染公共API或Project真相；只有性能结果本身属于已锁定Product验收条件时，才按对应PRD的设备、负载、cold/warm和可重复性要求形成正式证据。临时实验不得进入`src/`，结论确认后必须转为正式实现/长期回归或删除。
+
 依赖安装、全量测试、平台测试和人工smoke可以单独拆为验证子任务；机器等待时间不应迫使实施任务牺牲正确性。共享工作树中的并行子任务仍必须遵守文件范围不重叠的要求。
 
 所有Agent共享同一工作区。开始任务前必须检查`git status`和相关diff，区分基准、已有子任务产物与本任务允许范围；不能仅因为改动不是当前Agent产生就把它当作无关用户改动。并行任务必须使用不重叠的文件范围；无法避开时先等待相关子任务回流。不得恢复、覆盖、格式化、提交或夹带其他任务的改动，也不得把共享dirty worktree中的全部diff都声称为本任务产物。
