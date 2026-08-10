@@ -8,23 +8,23 @@ from movix.core._media_target import (
     LocalSemanticMediaTarget,
     OpaqueLegacyMediaTarget,
     _MediaTargetValidationError,
-    _PathFlavor,
+    MediaPathFlavor,
 )
 
 
 @pytest.mark.parametrize(
     ("flavor", "path"),
     (
-        (_PathFlavor.WINDOWS, "C:/"),
-        (_PathFlavor.WINDOWS, "C:/Media/Camera.mov"),
-        (_PathFlavor.WINDOWS, "//server/share"),
-        (_PathFlavor.WINDOWS, "//server/share/Media/Camera.mov"),
-        (_PathFlavor.POSIX, "/"),
-        (_PathFlavor.POSIX, "/media/camera.mov"),
+        (MediaPathFlavor.WINDOWS, "C:/"),
+        (MediaPathFlavor.WINDOWS, "C:/Media/Camera.mov"),
+        (MediaPathFlavor.WINDOWS, "//server/share"),
+        (MediaPathFlavor.WINDOWS, "//server/share/Media/Camera.mov"),
+        (MediaPathFlavor.POSIX, "/"),
+        (MediaPathFlavor.POSIX, "/media/camera.mov"),
     ),
 )
 def test_local_target_accepts_canonical_known_flavors(
-    flavor: _PathFlavor, path: str
+    flavor: MediaPathFlavor, path: str
 ) -> None:
     target = LocalSemanticMediaTarget(flavor, path)
 
@@ -34,42 +34,42 @@ def test_local_target_accepts_canonical_known_flavors(
 
 def test_foreign_host_flavors_are_lexically_constructible() -> None:
     windows_target = LocalSemanticMediaTarget(
-        _PathFlavor.WINDOWS, "C:/foreign-host/path"
+        MediaPathFlavor.WINDOWS, "C:/foreign-host/path"
     )
     posix_target = LocalSemanticMediaTarget(
-        _PathFlavor.POSIX, "/foreign-host/path"
+        MediaPathFlavor.POSIX, "/foreign-host/path"
     )
 
-    assert windows_target.path_flavor is _PathFlavor.WINDOWS
-    assert posix_target.path_flavor is _PathFlavor.POSIX
+    assert windows_target.path_flavor is MediaPathFlavor.WINDOWS
+    assert posix_target.path_flavor is MediaPathFlavor.POSIX
 
 
 @pytest.mark.parametrize(
     ("flavor", "path"),
     (
-        (_PathFlavor.WINDOWS, "c:/media"),
-        (_PathFlavor.WINDOWS, "C:"),
-        (_PathFlavor.WINDOWS, "C://media"),
-        (_PathFlavor.WINDOWS, "C:/media/"),
-        (_PathFlavor.WINDOWS, "C:/media/./camera.mov"),
-        (_PathFlavor.WINDOWS, "C:/media/../camera.mov"),
-        (_PathFlavor.WINDOWS, "//server"),
-        (_PathFlavor.WINDOWS, "//server/share/"),
-        (_PathFlavor.WINDOWS, "//server/share//camera.mov"),
-        (_PathFlavor.POSIX, "media/camera.mov"),
-        (_PathFlavor.POSIX, "./media/camera.mov"),
-        (_PathFlavor.POSIX, "/media/./camera.mov"),
-        (_PathFlavor.POSIX, "/media/../camera.mov"),
-        (_PathFlavor.POSIX, "/media//camera.mov"),
-        (_PathFlavor.POSIX, "/media/"),
-        (_PathFlavor.POSIX, "//media/camera.mov"),
-        (_PathFlavor.POSIX, "C:/media/camera.mov"),
-        (_PathFlavor.POSIX, "/media\x00/camera.mov"),
-        (_PathFlavor.WINDOWS, "C:\\media\\camera.mov"),
+        (MediaPathFlavor.WINDOWS, "c:/media"),
+        (MediaPathFlavor.WINDOWS, "C:"),
+        (MediaPathFlavor.WINDOWS, "C://media"),
+        (MediaPathFlavor.WINDOWS, "C:/media/"),
+        (MediaPathFlavor.WINDOWS, "C:/media/./camera.mov"),
+        (MediaPathFlavor.WINDOWS, "C:/media/../camera.mov"),
+        (MediaPathFlavor.WINDOWS, "//server"),
+        (MediaPathFlavor.WINDOWS, "//server/share/"),
+        (MediaPathFlavor.WINDOWS, "//server/share//camera.mov"),
+        (MediaPathFlavor.POSIX, "media/camera.mov"),
+        (MediaPathFlavor.POSIX, "./media/camera.mov"),
+        (MediaPathFlavor.POSIX, "/media/./camera.mov"),
+        (MediaPathFlavor.POSIX, "/media/../camera.mov"),
+        (MediaPathFlavor.POSIX, "/media//camera.mov"),
+        (MediaPathFlavor.POSIX, "/media/"),
+        (MediaPathFlavor.POSIX, "//media/camera.mov"),
+        (MediaPathFlavor.POSIX, "C:/media/camera.mov"),
+        (MediaPathFlavor.POSIX, "/media\x00/camera.mov"),
+        (MediaPathFlavor.WINDOWS, "C:\\media\\camera.mov"),
     ),
 )
 def test_local_target_rejects_non_canonical_paths(
-    flavor: _PathFlavor, path: str
+    flavor: MediaPathFlavor, path: str
 ) -> None:
     with pytest.raises(_MediaTargetValidationError) as raised:
         LocalSemanticMediaTarget(flavor, path)
@@ -101,9 +101,9 @@ def test_opaque_target_rejects_empty_or_whitespace_locator(locator: str) -> None
 
 
 def test_targets_are_frozen_slotted_and_hashable() -> None:
-    local = LocalSemanticMediaTarget(_PathFlavor.WINDOWS, "C:/media/camera.mov")
+    local = LocalSemanticMediaTarget(MediaPathFlavor.WINDOWS, "C:/media/camera.mov")
     same_local = LocalSemanticMediaTarget(
-        _PathFlavor.WINDOWS, "C:/media/camera.mov"
+        MediaPathFlavor.WINDOWS, "C:/media/camera.mov"
     )
     opaque = OpaqueLegacyMediaTarget("legacy://asset")
 
@@ -121,8 +121,8 @@ def test_targets_are_frozen_slotted_and_hashable() -> None:
 
 
 def test_resolved_location_key_is_canonical_and_flavor_sensitive() -> None:
-    windows = LocalSemanticMediaTarget(_PathFlavor.WINDOWS, "C:/media/camera.mov")
-    posix = LocalSemanticMediaTarget(_PathFlavor.POSIX, "/media/camera.mov")
+    windows = LocalSemanticMediaTarget(MediaPathFlavor.WINDOWS, "C:/media/camera.mov")
+    posix = LocalSemanticMediaTarget(MediaPathFlavor.POSIX, "/media/camera.mov")
 
     assert windows.resolved_location_key == (
         "local-path.v0.1|windows|C:/media/camera.mov"
@@ -144,6 +144,6 @@ def test_target_validation_does_not_use_cwd_or_filesystem(
     monkeypatch.setattr("pathlib.Path.cwd", fail)
 
     assert LocalSemanticMediaTarget(
-        _PathFlavor.WINDOWS, "C:/media/camera.mov"
+        MediaPathFlavor.WINDOWS, "C:/media/camera.mov"
     ).resolved_location_key.endswith("|C:/media/camera.mov")
     assert OpaqueLegacyMediaTarget("legacy://asset").locator == "legacy://asset"

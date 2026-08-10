@@ -24,6 +24,7 @@ from movix.core._legacy_v02_materialization import (
 )
 from movix.core._sequence_program import ProgramCanvas, ProgramSettings
 from movix.core._sequence_program_mutation import replace_program_settings
+from movix.core._media_target import LocalSemanticMediaTarget, MediaPathFlavor
 
 
 def _settings(
@@ -53,7 +54,10 @@ def _candidate(
     project.add_asset(
         asset_id="asset-1",
         name="Camera",
-        uri="media/camera.mp4",
+        semantic_media_target=LocalSemanticMediaTarget(
+            MediaPathFlavor.POSIX,
+            "/project/media/camera.mp4",
+        ),
         streams=(
             VideoStream(
                 id="video-0",
@@ -475,7 +479,8 @@ def test_mutation_does_not_depend_on_project_json_entry_points(
         raise AssertionError("Project JSON entry point must not be used")
 
     for name in ("to_dict", "from_dict", "save_json", "load_json"):
-        monkeypatch.setattr(Project, name, forbidden_json)
+        if hasattr(Project, name):
+            monkeypatch.setattr(Project, name, forbidden_json)
 
     result = _replace(candidate, _settings(width=1_080, height=1_920))
 
@@ -483,7 +488,7 @@ def test_mutation_does_not_depend_on_project_json_entry_points(
 
 
 def test_mutation_adapter_remains_private_to_core_package() -> None:
-    assert len(core.__all__) == 54
+    assert len(core.__all__) == 63
     assert len(core.__all__) == len(set(core.__all__))
     for name in ("replace_program_settings",):
         assert name not in core.__all__

@@ -1,8 +1,6 @@
 from __future__ import annotations
 
 from copy import deepcopy
-from pathlib import Path
-from tempfile import TemporaryDirectory
 from unittest import TestCase
 from fractions import Fraction
 
@@ -10,9 +8,11 @@ from movix.compiler import SIMPLE_PLAN_SCHEMA, compile_simple_plan
 from movix.core import (
     ErrorCode,
     FrameRate,
+    MediaPathFlavor,
     ProgramCanvas,
     ProgramSettings,
     Project,
+    ProjectDocumentContext,
     Time,
     VideoFrameRateMode,
 )
@@ -38,6 +38,13 @@ class SimplePlanCompilerContractTests(TestCase):
         self.assertEqual(timeline.get_item("clip-v1-001").id, "clip-v1-001")
         self.assertEqual(timeline.get_item("clip-a1-001").id, "clip-a1-001")
         self.assertEqual(timeline.get_item("subtitle-001").id, "subtitle-001")
+        asset = project.get_asset("asset-camera-a")
+        self.assertEqual(
+            asset.semantic_media_target.normalized_absolute_path,
+            "/project/media/camera-a.mp4",
+        )
+        self.assertIsNone(asset.expected_media_baseline)
+        self.assertFalse(hasattr(asset, "uri"))
         video_stream = project.get_asset("asset-camera-a").get_stream("video-0")
         self.assertIsNone(video_stream.binding)  # type: ignore[union-attr]
         self.assertEqual(video_stream.presentation_offset, Time.zero())  # type: ignore[union-attr]
@@ -46,16 +53,6 @@ class SimplePlanCompilerContractTests(TestCase):
             VideoFrameRateMode.CONSTANT,
         )
         self.assertEqual(timeline.av_clip_links, ())
-
-    def test_compiled_project_can_round_trip_through_project_json(self) -> None:
-        project = _compile(make_plan())
-
-        with TemporaryDirectory() as directory:
-            path = Path(directory) / "compiled.movix.json"
-            project.save_json(path)
-            restored = Project.load_json(path)
-
-        self.assertEqual(restored.to_dict(), project.to_dict())
 
     def test_rejects_json_float_time_values(self) -> None:
         plan = make_plan()
@@ -245,5 +242,8 @@ def _compile(plan: object) -> Project:
         program_settings=ProgramSettings(
             FrameRate(25, 1),
             ProgramCanvas(1_920, 1_080, Fraction(1, 1)),
+        ),
+        project_document_context=ProjectDocumentContext(
+            MediaPathFlavor.POSIX, "/project/Edit.mov"
         ),
     )

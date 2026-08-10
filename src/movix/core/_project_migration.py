@@ -13,11 +13,20 @@ from ._project_json_v03 import (
     ProjectFormatErrorCode,
     PROJECT_JSON_LEGACY_SCHEMAS,
     PROJECT_JSON_SCHEMA,
-    _freeze_json_details,
-    _format_from_core,
-    _target_project_semantic_document,
-    target_project_from_dict,
 )
+from ._project_json_v03 import _legacy_target_project_from_dict
+from ._project_document_fields import _format_from_core, _freeze_json_details
+from ._project_json_v04 import (
+    PROJECT_JSON_V04_SCHEMA,
+    target_project_from_v04_bytes,
+    target_project_to_v04_bytes,
+)
+from ._media_locator_codec import (
+    ProjectDocumentContext,
+    MediaLocatorCodecError,
+    _require_source_context,
+)
+from ._project_semantic_snapshot import create_project_semantic_snapshot
 from ._sequence_program import ProgramSettings
 from ._target_project import Project as TargetProject
 from ._target_timeline import Timeline
@@ -76,10 +85,10 @@ class ProjectMigrationResult:
     def __post_init__(self) -> None:
         if not isinstance(self.project, TargetProject):
             raise TypeError("project must be a Project")
-        if self.source_schema not in PROJECT_JSON_LEGACY_SCHEMAS:
+        if self.source_schema not in (*PROJECT_JSON_LEGACY_SCHEMAS, PROJECT_JSON_SCHEMA):
             raise ValueError("source_schema must be a supported legacy schema")
-        if self.target_schema != PROJECT_JSON_SCHEMA:
-            raise ValueError("target_schema must be movix.project.v0.3")
+        if self.target_schema != PROJECT_JSON_V04_SCHEMA:
+            raise ValueError("target_schema must be movix.project.v0.4")
         if not isinstance(self.kind, ProjectMigrationKind):
             raise TypeError("kind must be a ProjectMigrationKind")
         if self.source_timeline_id is not None:
@@ -131,15 +140,28 @@ class ProjectMigrationError(Exception):
 def migrate_legacy_project(
     data: object,
     *,
-    intent: ProjectMigrationIntent,
+    source_context: ProjectDocumentContext,
+    intent: ProjectMigrationIntent | None = None,
 ) -> ProjectMigrationResult:
-    if not isinstance(intent, ProjectMigrationIntent):
+    try:
+        context = _require_source_context(source_context)
+    except MediaLocatorCodecError as error:
         raise ProjectMigrationError(
             ProjectMigrationErrorCode.PARAMETER_INVALID,
-            "intent must be a ProjectMigrationIntent",
-            path="intent",
-            details={"value_type": type(intent).__name__},
-        )
+            "Legacy Project migration requires a valid source context",
+            path=error.field,
+            details={"reason": error.reason},
+            cause_code=error.reason,
+            cause_path=error.field,
+        ) from error
+    if not isinstance(intent, ProjectMigrationIntent):
+        if intent is not None:
+            raise ProjectMigrationError(
+                ProjectMigrationErrorCode.PARAMETER_INVALID,
+                "intent must be a ProjectMigrationIntent or None",
+                path="intent",
+                details={"value_type": type(intent).__name__},
+            )
     if not isinstance(data, Mapping):
         raise ProjectFormatError(
             ProjectFormatErrorCode.INVALID_FIELD,
@@ -164,11 +186,23 @@ def migrate_legacy_project(
         )
     if schema not in PROJECT_JSON_LEGACY_SCHEMAS:
         if schema == PROJECT_JSON_SCHEMA:
-            raise ProjectMigrationError(
-                ProjectMigrationErrorCode.PARAMETER_INVALID,
-                "migrate_legacy_project only accepts legacy schemas",
-                path="schema",
-                details={"schema": schema},
+            if intent is not None:
+                raise ProjectMigrationError(
+                    ProjectMigrationErrorCode.PARAMETER_INVALID,
+                    "v0.3 migration does not accept a legacy migration intent",
+                    path="intent",
+                )
+            project = _legacy_target_project_from_dict(
+                data,
+                source_context=context,
+            )
+            _verify_migration(project, source_context=context)
+            return ProjectMigrationResult(
+                project=project,
+                source_schema=schema,
+                target_schema=PROJECT_JSON_V04_SCHEMA,
+                kind=ProjectMigrationKind.LOSSLESS_EXISTING_GRAPH,
+                source_timeline_id=project.timeline.id,
             )
         raise ProjectFormatError(
             ProjectFormatErrorCode.UNSUPPORTED_SCHEMA,
@@ -177,7 +211,15 @@ def migrate_legacy_project(
             details={"schema": schema},
         )
 
-    legacy_project = _parse_legacy_project(data)
+    if intent is None:
+        raise ProjectMigrationError(
+            ProjectMigrationErrorCode.PARAMETERS_REQUIRED,
+            "Legacy v0.1/v0.2 Project migration requires an explicit intent",
+            path="intent",
+            details={"source_schema": schema},
+        )
+
+    legacy_project = _parse_legacy_project(data, source_context=context)
     timeline_count = len(legacy_project.timelines)
     if timeline_count > 1:
         raise ProjectMigrationError(
@@ -242,19 +284,23 @@ def migrate_legacy_project(
             cause_path=error.path,
         ) from error
 
-    _verify_migration(project)
+    _verify_migration(project, source_context=context)
     return ProjectMigrationResult(
         project=project,
         source_schema=schema,
-        target_schema=PROJECT_JSON_SCHEMA,
+        target_schema=PROJECT_JSON_V04_SCHEMA,
         kind=kind,
         source_timeline_id=source_timeline_id,
     )
 
 
-def _parse_legacy_project(data: object) -> Project:
+def _parse_legacy_project(
+    data: object,
+    *,
+    source_context: ProjectDocumentContext,
+) -> Project:
     try:
-        return project_from_dict(data)
+        return project_from_dict(data, source_context=source_context)
     except CoreError as error:
         raise _format_from_core(error) from error
 
@@ -318,17 +364,25 @@ def _clone_assets_into(source: Project, target: TargetProject) -> None:
         target.add_asset(
             asset_id=asset.id,
             name=asset.name,
-            uri=asset.uri,
+            semantic_media_target=asset.semantic_media_target,
+            expected_media_baseline=None,
             streams=tuple(_clone_stream(stream) for stream in asset.streams),
             metadata=asset.metadata,
         )
 
 
-def _verify_migration(project: TargetProject) -> None:
+def _verify_migration(
+    project: TargetProject,
+    *,
+    source_context: ProjectDocumentContext,
+) -> None:
     try:
-        before = _target_project_semantic_document(project)
-        reloaded = target_project_from_dict(deepcopy(before))
-        after = _target_project_semantic_document(reloaded)
+        before = create_project_semantic_snapshot(project)
+        reloaded = target_project_from_v04_bytes(
+            target_project_to_v04_bytes(project, target_context=source_context),
+            source_context=source_context,
+        )
+        after = create_project_semantic_snapshot(reloaded)
     except (CoreError, ProjectFormatError) as error:
         raise ProjectMigrationError(
             ProjectMigrationErrorCode.VERIFICATION_FAILED,

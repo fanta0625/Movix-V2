@@ -516,7 +516,10 @@
               "stream_id": "left-audio",
               "kind": "audio"
             },
-            "uri": "media/left exact.mov",
+            "semantic_media_target": {
+              "path_flavor": "posix",
+              "normalized_absolute_path": "/movix/program-vectors/media/left exact.mov"
+            },
             "binding": {
               "container_stream_index": 1,
               "kind": "audio",
@@ -548,7 +551,10 @@
               "stream_id": "right-audio",
               "kind": "audio"
             },
-            "uri": "media/right exact.mov",
+            "semantic_media_target": {
+              "path_flavor": "posix",
+              "normalized_absolute_path": "/movix/program-vectors/media/right exact.mov"
+            },
             "binding": {
               "container_stream_index": 3,
               "kind": "audio",
@@ -580,7 +586,10 @@
               "stream_id": "left-video",
               "kind": "video"
             },
-            "uri": "media/left exact.mov",
+            "semantic_media_target": {
+              "path_flavor": "posix",
+              "normalized_absolute_path": "/movix/program-vectors/media/left exact.mov"
+            },
             "binding": {
               "container_stream_index": 0,
               "kind": "video",
@@ -620,7 +629,10 @@
               "stream_id": "right-video",
               "kind": "video"
             },
-            "uri": "media/right exact.mov",
+            "semantic_media_target": {
+              "path_flavor": "posix",
+              "normalized_absolute_path": "/movix/program-vectors/media/right exact.mov"
+            },
             "binding": {
               "container_stream_index": 2,
               "kind": "video",

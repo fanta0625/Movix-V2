@@ -704,7 +704,7 @@ writer/codec及所有final stale guard必须在external publication前完成。�
 | Preview/Qt旧resolver | 当前decoder adapter按project directory解析URI | 消费同一Core-issued local target；opaque在decoder前typed blocked | 与产品consumer cutover同批删除/停止调用Preview独立URI resolver，不保留Qt fallback |
 | media observation/comparison | 尚无共同expected baseline observer/comparator | `movix.media`只对local target I/O；opaque机械返回unsupported；比较仍纯值 | media不解析Project JSON、不写target/baseline；Preview/Export只能消费同一结果 |
 
-过渡批不得出现以下任一状态：Core target与`Asset.uri`双写、v0.3/v0.4双writer、Program/Preview/Export各自保留可达resolver、opaque由consumer临时转path，compiler对Simple Plan使用opaque fallback或隐式cwd/context fallback，或失败后回退旧URI路线。实现批必须保持仓库每个可提交检查点只有一条产品路径；无法原子完成时保持不可提交集成changeset并继续拆分验证。
+过渡批不得出现以下任一状态：Core target与`Asset.uri`双写、v0.3/v0.4双writer、Program/Preview/Export各自保留可达resolver、opaque由consumer临时转path，compiler对Simple Plan使用opaque fallback或隐式cwd/context fallback，或失败后回退旧URI路线。稳定分支的每个可合并、可发布检查点必须只有一条完整产品路径；无法原子完成时必须在专用`integration/*`分支继续拆分验证。该分支可以在聚焦测试和归属审计通过后保存集成中checkpoint commit，但必须明确标记不得合并或发布、登记预期失败和剩余调用方，并继续禁止双owner、双writer、兼容字段、fallback或第二产品路径。只有本节全部cutover条件及最终集成门通过后，才能整理或squash并合入稳定分支。
 
 ## 14. Save As与001C关闭记录
 

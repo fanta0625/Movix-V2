@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from fractions import Fraction
 from enum import Enum
 from os import PathLike
 from pathlib import Path
@@ -82,6 +83,10 @@ class ProbedVideoStream:
     frame_rate_mode: VideoFrameRateMode
     frame_rate: FrameRate | None
     display_transform: VideoDisplayTransform
+    time_base: Fraction | None = None
+    coded_width_pixels: int | None = None
+    coded_height_pixels: int | None = None
+    pixel_aspect_ratio: Fraction | None = None
 
     def __post_init__(self) -> None:
         _validate_common_stream(
@@ -117,6 +122,26 @@ class ProbedVideoStream:
                 self.container_stream_index,
                 "Video display transform must be a VideoDisplayTransform",
             )
+        _validate_optional_positive_fraction(
+            self.time_base,
+            "time_base",
+            self.container_stream_index,
+        )
+        _validate_optional_positive_dimensions(
+            self.coded_width_pixels,
+            "coded_width_pixels",
+            self.container_stream_index,
+        )
+        _validate_optional_positive_dimensions(
+            self.coded_height_pixels,
+            "coded_height_pixels",
+            self.container_stream_index,
+        )
+        _validate_optional_positive_fraction(
+            self.pixel_aspect_ratio,
+            "pixel_aspect_ratio",
+            self.container_stream_index,
+        )
 
     @property
     def kind(self) -> StreamKind:
@@ -131,6 +156,7 @@ class ProbedAudioStream:
     first_presentation_time: Time
     presentation_offset: Time
     sample_rate: int | None
+    time_base: Fraction | None = None
 
     def __post_init__(self) -> None:
         _validate_common_stream(
@@ -149,6 +175,11 @@ class ProbedAudioStream:
                 self.container_stream_index,
                 "Audio sample rate must be a positive integer or None",
             )
+        _validate_optional_positive_fraction(
+            self.time_base,
+            "time_base",
+            self.container_stream_index,
+        )
 
     @property
     def kind(self) -> StreamKind:
@@ -357,6 +388,34 @@ def _validate_format_stream_id(value: object) -> None:
         raise _media_error(
             "media_probe_failed",
             "Format stream ID must be an integer or None",
+        )
+
+
+def _validate_optional_positive_fraction(
+    value: object,
+    field_name: str,
+    stream_index: int,
+) -> None:
+    if value is not None and (
+        not isinstance(value, Fraction) or value <= 0
+    ):
+        raise _stream_model_error(
+            stream_index,
+            f"{field_name} must be a positive Fraction or None",
+        )
+
+
+def _validate_optional_positive_dimensions(
+    value: object,
+    field_name: str,
+    stream_index: int,
+) -> None:
+    if value is not None and (
+        isinstance(value, bool) or not isinstance(value, int) or value <= 0
+    ):
+        raise _stream_model_error(
+            stream_index,
+            f"{field_name} must be a positive integer or None",
         )
 
 

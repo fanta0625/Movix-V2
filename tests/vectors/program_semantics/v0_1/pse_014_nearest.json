@@ -244,7 +244,10 @@
               "stream_id": "nearest-video",
               "kind": "video"
             },
-            "uri": "media/nearest.mov",
+            "semantic_media_target": {
+              "path_flavor": "posix",
+              "normalized_absolute_path": "/movix/program-vectors/media/nearest.mov"
+            },
             "binding": null,
             "presentation_offset": {
               "value": 0,
@@ -444,7 +447,10 @@
               "stream_id": "nearest-video",
               "kind": "video"
             },
-            "uri": "media/nearest.mov",
+            "semantic_media_target": {
+              "path_flavor": "posix",
+              "normalized_absolute_path": "/movix/program-vectors/media/nearest.mov"
+            },
             "binding": null,
             "presentation_offset": {
               "value": 0,
@@ -644,7 +650,10 @@
               "stream_id": "nearest-video",
               "kind": "video"
             },
-            "uri": "media/nearest.mov",
+            "semantic_media_target": {
+              "path_flavor": "posix",
+              "normalized_absolute_path": "/movix/program-vectors/media/nearest.mov"
+            },
             "binding": null,
             "presentation_offset": {
               "value": 0,
@@ -844,7 +853,10 @@
               "stream_id": "nearest-video",
               "kind": "video"
             },
-            "uri": "media/nearest.mov",
+            "semantic_media_target": {
+              "path_flavor": "posix",
+              "normalized_absolute_path": "/movix/program-vectors/media/nearest.mov"
+            },
             "binding": null,
             "presentation_offset": {
               "value": 0,

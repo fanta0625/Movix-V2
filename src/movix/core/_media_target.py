@@ -1,4 +1,4 @@
-"""Private immutable semantic media target values.
+"""Immutable semantic media target values.
 
 This module deliberately contains only host-independent lexical validation.
 Document URI decoding and media I/O belong to later Core and media boundaries.
@@ -11,7 +11,7 @@ from enum import Enum
 from typing import TypeAlias
 
 
-class _PathFlavor(str, Enum):
+class MediaPathFlavor(str, Enum):
     WINDOWS = "windows"
     POSIX = "posix"
 
@@ -27,7 +27,7 @@ class _MediaTargetValidationError(ValueError):
 
 @dataclass(frozen=True, slots=True)
 class LocalSemanticMediaTarget:
-    path_flavor: _PathFlavor
+    path_flavor: MediaPathFlavor
     normalized_absolute_path: str
 
     def __post_init__(self) -> None:
@@ -64,12 +64,12 @@ SemanticMediaTarget: TypeAlias = (
 )
 
 
-def _coerce_path_flavor(value: object) -> _PathFlavor:
-    if isinstance(value, _PathFlavor):
+def _coerce_path_flavor(value: object) -> MediaPathFlavor:
+    if isinstance(value, MediaPathFlavor):
         return value
     if isinstance(value, str):
         try:
-            return _PathFlavor(value)
+            return MediaPathFlavor(value)
         except ValueError:
             pass
     raise _MediaTargetValidationError(
@@ -79,7 +79,7 @@ def _coerce_path_flavor(value: object) -> _PathFlavor:
     )
 
 
-def _validate_local_path(flavor: _PathFlavor, path: object) -> None:
+def _validate_local_path(flavor: MediaPathFlavor, path: object) -> None:
     if not isinstance(path, str):
         raise _MediaTargetValidationError(
             "Normalized absolute path must be a string",
@@ -92,7 +92,7 @@ def _validate_local_path(flavor: _PathFlavor, path: object) -> None:
             field="normalized_absolute_path",
             reason="invalid_local_path",
         )
-    if flavor is _PathFlavor.WINDOWS:
+    if flavor is MediaPathFlavor.WINDOWS:
         _validate_windows_path(path)
     else:
         _validate_posix_path(path)

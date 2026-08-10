@@ -7,9 +7,12 @@ from movix.core import (
     ConformPolicy,
     ContainerStreamBinding,
     FrameRate,
+    LocalSemanticMediaTarget,
+    MediaPathFlavor,
     ProgramCanvas,
     ProgramSettings,
     Project,
+    SemanticMediaTarget,
     StreamKind,
     Time,
     TimeRange,
@@ -20,6 +23,10 @@ from movix.core import (
     create_project_semantic_snapshot,
 )
 from movix.program import ProgramInputCorrelation
+
+
+def local_target(path: str) -> LocalSemanticMediaTarget:
+    return LocalSemanticMediaTarget(MediaPathFlavor.POSIX, path)
 
 
 def make_project(
@@ -51,7 +58,7 @@ def add_asset(
     project: Project,
     *,
     asset_id: str,
-    uri: str | None = None,
+    semantic_media_target: SemanticMediaTarget | None = None,
     video_id: str | None = None,
     audio_id: str | None = None,
     duration: Time | None = Time.seconds(30),
@@ -90,7 +97,10 @@ def add_asset(
     project.add_asset(
         asset_id=asset_id,
         name=asset_id,
-        uri=uri or f"media/{asset_id}.mov",
+        semantic_media_target=(
+            semantic_media_target
+            or local_target(f"/program/media/{asset_id}.mov")
+        ),
         streams=tuple(streams),
     )
 

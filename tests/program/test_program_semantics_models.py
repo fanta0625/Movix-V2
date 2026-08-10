@@ -8,6 +8,8 @@ import movix.program as program
 from movix.core import (
     ConformPolicy,
     FrameRate,
+    LocalSemanticMediaTarget,
+    MediaPathFlavor,
     StreamKind,
     Time,
     TimeRange,
@@ -1351,7 +1353,12 @@ def test_result_tuple_normalization_rejects_wrong_elements_or_conflicts() -> Non
             ("black",),  # type: ignore[arg-type]
         )
 
-    conflicting = make_video_dependency(uri="media/other.mov")
+    conflicting = make_video_dependency(
+        semantic_media_target=LocalSemanticMediaTarget(
+            MediaPathFlavor.POSIX,
+            "/program/media/other.mov",
+        )
+    )
     with pytest.raises(ValueError):
         ProgramEvaluationSuccess(
             make_correlation(),

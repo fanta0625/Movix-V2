@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from enum import Enum
-from typing import TypeVar
+from typing import NoReturn, TypeVar
 
 from movix.core import (
     AudioStream,
@@ -10,9 +10,13 @@ from movix.core import (
     CoreError,
     ErrorCode,
     FrameRate,
+    LocalSemanticMediaTarget,
+    MediaLocatorCodecError,
     Metadata,
+    OpaqueLegacyMediaTarget,
     ProgramSettings,
     Project,
+    ProjectDocumentContext,
     Sequence as ProjectSequence,
     StreamKind,
     Time,
@@ -20,6 +24,7 @@ from movix.core import (
     TrackKind,
     Timeline,
     VideoStream,
+    decode_legacy_media_locator,
 )
 
 SIMPLE_PLAN_SCHEMA = "movix.plan.v0.1"
@@ -33,7 +38,12 @@ def compile_simple_plan(
     sequence_id: str,
     sequence_name: str,
     program_settings: ProgramSettings,
+    project_document_context: ProjectDocumentContext,
 ) -> Project:
+    if not isinstance(project_document_context, ProjectDocumentContext):
+        raise TypeError(
+            "project_document_context must be a ProjectDocumentContext"
+        )
     root = _mapping(plan, "plan", ErrorCode.INVALID_PROJECT)
     schema = _str(
         _required(root, "schema", "schema", ErrorCode.INVALID_PROJECT),
@@ -66,7 +76,12 @@ def compile_simple_plan(
             ErrorCode.INVALID_PROJECT,
         )
     ):
-        _add_asset(project, asset_data, f"assets[{asset_index}]")
+        _add_asset(
+            project,
+            asset_data,
+            f"assets[{asset_index}]",
+            project_document_context=project_document_context,
+        )
 
     _compile_timeline(
         project,
@@ -142,8 +157,46 @@ def _create_project(
     )
 
 
-def _add_asset(project: Project, data: object, path: str) -> None:
+def _add_asset(
+    project: Project,
+    data: object,
+    path: str,
+    *,
+    project_document_context: ProjectDocumentContext,
+) -> None:
     asset = _mapping(data, path, ErrorCode.INVALID_ASSET)
+    locator_path = f"{path}.uri"
+    locator = _legacy_locator(asset, locator_path)
+    try:
+        ProjectDocumentContext(
+            project_document_context.path_flavor,
+            project_document_context.document_path,
+        )
+    except MediaLocatorCodecError as error:
+        raise CoreError(
+            ErrorCode.INVALID_ASSET,
+            "Simple Plan project document context is invalid",
+            path=locator_path,
+            details={"locator_reason": "context_invalid"},
+        ) from error
+    try:
+        target = decode_legacy_media_locator(locator, project_document_context)
+    except MediaLocatorCodecError as error:
+        raise CoreError(
+            ErrorCode.INVALID_ASSET,
+            "Simple Plan media locator could not be decoded",
+            path=locator_path,
+            details={"locator_reason": _locator_error_reason(error)},
+        ) from error
+    if isinstance(target, OpaqueLegacyMediaTarget):
+        raise CoreError(
+            ErrorCode.INVALID_ASSET,
+            "Simple Plan media locator is unsupported",
+            path=locator_path,
+            details={"locator_reason": "unsupported_locator"},
+        )
+    if not isinstance(target, LocalSemanticMediaTarget):
+        raise TypeError("Core decoder returned an invalid semantic media target")
     streams = [
         _parse_stream(stream_data, f"{path}.streams[{stream_index}]")
         for stream_index, stream_data in enumerate(
@@ -170,14 +223,45 @@ def _add_asset(project: Project, data: object, path: str) -> None:
             f"{path}.name",
             ErrorCode.INVALID_ASSET,
         ),
-        uri=_str(
-            _required(asset, "uri", f"{path}.uri", ErrorCode.INVALID_ASSET),
-            f"{path}.uri",
-            ErrorCode.INVALID_ASSET,
-        ),
+        semantic_media_target=target,
+        expected_media_baseline=None,
         streams=streams,
         metadata=_metadata(asset.get("metadata"), f"{path}.metadata"),
     )
+
+
+def _legacy_locator(asset: Mapping[str, object], path: str) -> str:
+    if "uri" not in asset:
+        _raise_invalid_locator(path, "Simple Plan Asset URI is required")
+    locator = asset["uri"]
+    if not isinstance(locator, str) or not locator.strip():
+        _raise_invalid_locator(path, "Simple Plan Asset URI must be non-empty")
+    return locator
+
+
+def _raise_invalid_locator(path: str, message: str) -> NoReturn:
+    raise CoreError(
+        ErrorCode.INVALID_ASSET,
+        message,
+        path=path,
+        details={"locator_reason": "locator_invalid"},
+    )
+
+
+def _locator_error_reason(error: MediaLocatorCodecError) -> str:
+    if error.field in {
+        "document_path",
+        "path_flavor",
+        "source_context",
+        "target_context",
+    } or error.reason in {
+        "document_context_missing",
+        "unsupported_path_flavor",
+        "context_path_flavor_mismatch",
+        "invalid_document_uri",
+    }:
+        return "context_invalid"
+    return "locator_invalid"
 
 
 def _parse_stream(data: object, path: str) -> VideoStream | AudioStream:

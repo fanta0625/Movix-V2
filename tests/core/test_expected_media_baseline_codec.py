@@ -175,4 +175,5 @@ def test_stream_codec_is_structured_and_model_errors_are_typed() -> None:
 def test_codec_does_not_parse_json_or_change_public_core_surface() -> None:
     document = OrderedDict(encode_expected_media_baseline(_baseline()))
     assert decode_expected_media_baseline(document) == _baseline()
-    assert "ExpectedMediaBaseline" not in core.__all__
+    assert "ExpectedMediaBaseline" in core.__all__
+    assert "PhysicalStreamSignature" in core.__all__

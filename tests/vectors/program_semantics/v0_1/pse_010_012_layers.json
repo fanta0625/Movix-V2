@@ -527,7 +527,10 @@
               "stream_id": "lower-audio",
               "kind": "audio"
             },
-            "uri": "media/lower.mov",
+            "semantic_media_target": {
+              "path_flavor": "posix",
+              "normalized_absolute_path": "/movix/program-vectors/media/lower.mov"
+            },
             "binding": null,
             "presentation_offset": {
               "value": 0,
@@ -555,7 +558,10 @@
               "stream_id": "lower-video",
               "kind": "video"
             },
-            "uri": "media/lower.mov",
+            "semantic_media_target": {
+              "path_flavor": "posix",
+              "normalized_absolute_path": "/movix/program-vectors/media/lower.mov"
+            },
             "binding": null,
             "presentation_offset": {
               "value": 0,
@@ -591,7 +597,10 @@
               "stream_id": "upper-video",
               "kind": "video"
             },
-            "uri": "media/upper.mov",
+            "semantic_media_target": {
+              "path_flavor": "posix",
+              "normalized_absolute_path": "/movix/program-vectors/media/upper.mov"
+            },
             "binding": null,
             "presentation_offset": {
               "value": 0,
@@ -868,7 +877,10 @@
               "stream_id": "upper-video",
               "kind": "video"
             },
-            "uri": "media/upper.mov",
+            "semantic_media_target": {
+              "path_flavor": "posix",
+              "normalized_absolute_path": "/movix/program-vectors/media/upper.mov"
+            },
             "binding": null,
             "presentation_offset": {
               "value": 0,
@@ -1084,7 +1096,10 @@
               "stream_id": "lower-audio",
               "kind": "audio"
             },
-            "uri": "media/lower.mov",
+            "semantic_media_target": {
+              "path_flavor": "posix",
+              "normalized_absolute_path": "/movix/program-vectors/media/lower.mov"
+            },
             "binding": null,
             "presentation_offset": {
               "value": 0,
@@ -1112,7 +1127,10 @@
               "stream_id": "lower-video",
               "kind": "video"
             },
-            "uri": "media/lower.mov",
+            "semantic_media_target": {
+              "path_flavor": "posix",
+              "normalized_absolute_path": "/movix/program-vectors/media/lower.mov"
+            },
             "binding": null,
             "presentation_offset": {
               "value": 0,

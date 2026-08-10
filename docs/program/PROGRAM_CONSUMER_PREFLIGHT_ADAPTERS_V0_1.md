@@ -1660,7 +1660,7 @@ fixture只保存纯DTO值和明确expected，不保存PyAV/Qt对象、英文mess
 | 4 | Import/Replace/Accept/Relink恢复闭环 | 至少打通一条ready路径，并覆盖Import/Replace/Accept/Relink所需恢复入口与Product限制；Relink不得建立/重置内容revision预期 | 无baseline项目仍无显式恢复入口或任一事务非原子即停止 | 可分批提交，仍不可cutover |
 | 5 | media observation/comparison | `movix.media`实现Asset observation、expected/current comparison、binding/geometry DTO与Contract测试；无consumer判定 | same-Asset唯一性、location/Relink比较或现有Export revision迁移不闭合即停止 | 可提交foundation，不宣称preflight完成 |
 | 6 | shared及两端preflight | 实现`movix.preflight`共同DTO/evaluator/comparator和语言向量，再实现Preview realtime与Export offline/delivery专属判定；不接产品执行路径 | 四态、correlation、`PSE-029/035`或无I/O边界失败即停止 | 可提交受控foundation，不可宣称cutover |
-| 7 | 产品恢复动作与原子cutover | 接入各owner恢复动作，以一个最终集成门切Preview/Export到Program+preflight，删除旧节目owner/fallback并完成自动/人工验收 | baseline持久化或unverified恢复入口未完成、双跑/删除扫描/全量测试/人工验收失败即停在不可提交检查点 | 全门通过后才可建议产品集成提交 |
+| 7 | 产品恢复动作与原子cutover | 接入各owner恢复动作，以一个最终集成门切Preview/Export到Program+preflight，删除旧节目owner/fallback并完成自动/人工验收 | baseline持久化或unverified恢复入口未完成、双跑/删除扫描/全量测试/人工验收失败即停在专用集成分支checkpoint，明确不得合并或发布 | 全门通过后才可整理或squash并建议合入稳定分支 |
 
 baseline持久化与unverified显式恢复入口完成前，Preview和Export均不得cutover。依赖安装、全量测试、真实媒体/backend与人工smoke可以另拆验证批；不得靠缩减矩阵或保留fallback赶工。
 
@@ -1675,7 +1675,7 @@ baseline持久化与unverified显式恢复入口完成前，Preview和Export均�
 5. **现有capability issue含message/string code。** adapter必须映射到closed typed evidence；不能直接把message/details公开到共同判定。
 6. **运行期外部变化不可消除。** ready只是启动条件，仍需稳定runtime error与Export原子发布保护。
 7. **visual-only易被误作降级。** 必须由显式policy revision驱动、持续notice，不能由audio error自动进入。
-8. **原子cutover范围较大。** Preview与Export当前各自拥有成熟primitive；必须顺序准备、最终一个changeset删除旧Program owner和fallback。
+8. **原子cutover范围较大。** Preview与Export当前各自拥有成熟primitive；必须顺序准备、最终一个changeset删除旧Program owner和fallback。中间成果只允许保存为明确不得合并或发布的专用集成分支checkpoint，不得用兼容路线换取全仓绿色。
 
 ### 16.2 `001B`阻塞项逐项关闭表
 

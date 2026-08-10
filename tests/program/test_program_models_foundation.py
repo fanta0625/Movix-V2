@@ -10,6 +10,8 @@ from movix.core import (
     ConformPolicy,
     ContainerStreamBinding,
     FrameRate,
+    LocalSemanticMediaTarget,
+    MediaPathFlavor,
     ProgramCanvas,
     ProjectSemanticSnapshot,
     StreamKind,
@@ -51,6 +53,10 @@ from movix.program.models import (
 
 VIDEO_SOURCE = ProgramSourceKey("asset-video", "video-1", StreamKind.VIDEO)
 AUDIO_SOURCE = ProgramSourceKey("asset-video", "audio-1", StreamKind.AUDIO)
+VIDEO_TARGET = LocalSemanticMediaTarget(
+    MediaPathFlavor.POSIX,
+    "/program/media/camera.mov",
+)
 VIDEO_FACTS = (
     ProgramResourceFact.MEDIA_BYTES,
     ProgramResourceFact.EXACT_STREAM_BINDING,
@@ -117,7 +123,7 @@ def make_header(**overrides: object) -> ProgramHeader:
 def make_video_dependency(**overrides: object) -> ProgramSourceDependency:
     values: dict[str, object] = {
         "source": VIDEO_SOURCE,
-        "uri": "media/camera.mov",
+        "semantic_media_target": VIDEO_TARGET,
         "binding": ContainerStreamBinding(2, StreamKind.VIDEO, 10),
         "presentation_offset": Time.seconds(1),
         "declared_duration": Time.seconds(20),
@@ -137,7 +143,7 @@ def make_video_dependency(**overrides: object) -> ProgramSourceDependency:
 def make_audio_dependency(**overrides: object) -> ProgramSourceDependency:
     values: dict[str, object] = {
         "source": AUDIO_SOURCE,
-        "uri": "media/camera.mov",
+        "semantic_media_target": VIDEO_TARGET,
         "binding": ContainerStreamBinding(3, StreamKind.AUDIO, 11),
         "presentation_offset": Time.zero(),
         "declared_duration": None,
@@ -293,7 +299,7 @@ def test_foundation_dataclass_fields_match_contract() -> None:
         ProgramSourceKey: ("asset_id", "stream_id", "kind"),
         ProgramSourceDependency: (
             "source",
-            "uri",
+            "semantic_media_target",
             "binding",
             "presentation_offset",
             "declared_duration",
@@ -353,6 +359,10 @@ def test_foundation_dataclasses_are_frozen_and_slotted() -> None:
         first_field = fields(instance)[0].name
         with pytest.raises(FrozenInstanceError):
             setattr(instance, first_field, getattr(instance, first_field))
+
+    dependency = make_video_dependency()
+    assert hash(dependency) == hash(make_video_dependency())
+    assert not hasattr(dependency, "uri")
 
 
 @pytest.mark.parametrize(
@@ -513,7 +523,7 @@ def test_video_dependency_preserves_core_values_and_canonicalizes_facts() -> Non
     )
 
     assert dependency.source is VIDEO_SOURCE
-    assert dependency.uri == "media/camera.mov"
+    assert dependency.semantic_media_target is VIDEO_TARGET
     assert dependency.binding == ContainerStreamBinding(2, StreamKind.VIDEO, 10)
     assert dependency.presentation_offset == Time.seconds(1)
     assert dependency.declared_duration == Time.seconds(20)
@@ -553,8 +563,9 @@ def test_audio_dependency_preserves_core_values_and_canonicalizes_facts() -> Non
     "overrides",
     (
         {"source": None},
-        {"uri": ""},
-        {"uri": 1},
+        {"semantic_media_target": "media/camera.mov"},
+        {"semantic_media_target": 1},
+        {"uri": "media/camera.mov"},
         {"binding": ContainerStreamBinding(0, StreamKind.AUDIO)},
         {"presentation_offset": Time.seconds(-1)},
         {"presentation_offset": 0},

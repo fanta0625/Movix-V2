@@ -272,7 +272,10 @@
               "stream_id": "known-video",
               "kind": "video"
             },
-            "uri": "media/known.mov",
+            "semantic_media_target": {
+              "path_flavor": "posix",
+              "normalized_absolute_path": "/movix/program-vectors/media/known.mov"
+            },
             "binding": null,
             "presentation_offset": {
               "value": 0,
@@ -472,7 +475,10 @@
               "stream_id": "unknown-video",
               "kind": "video"
             },
-            "uri": "media/unknown.mov",
+            "semantic_media_target": {
+              "path_flavor": "posix",
+              "normalized_absolute_path": "/movix/program-vectors/media/unknown.mov"
+            },
             "binding": null,
             "presentation_offset": {
               "value": 0,

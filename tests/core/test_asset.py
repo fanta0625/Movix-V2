@@ -8,6 +8,7 @@ from movix.core import (
     Time,
     VideoStream,
 )
+from movix.core._media_target import LocalSemanticMediaTarget, MediaPathFlavor
 
 from tests.core.support import expect_core_error
 
@@ -27,18 +28,23 @@ def make_streams():
     ]
 
 
+def make_target() -> LocalSemanticMediaTarget:
+    return LocalSemanticMediaTarget(MediaPathFlavor.POSIX, "/media/camera-a.mp4")
+
+
 class AssetConstructionContractTests(TestCase):
     def test_asset_preserves_fields_and_stream_order(self) -> None:
         streams = make_streams()
         asset = Asset(
             id="asset-1",
             name="Camera A",
-            uri="media/camera-a.mp4",
+            semantic_media_target=make_target(),
             streams=streams,
         )
         self.assertEqual(asset.id, "asset-1")
         self.assertEqual(asset.name, "Camera A")
-        self.assertEqual(asset.uri, "media/camera-a.mp4")
+        self.assertEqual(asset.semantic_media_target, make_target())
+        self.assertIsNone(asset.expected_media_baseline)
         self.assertEqual(asset.streams, tuple(streams))
 
     def test_asset_copies_stream_sequence(self) -> None:
@@ -46,7 +52,7 @@ class AssetConstructionContractTests(TestCase):
         asset = Asset(
             id="asset-1",
             name="Camera A",
-            uri="media/camera-a.mp4",
+            semantic_media_target=make_target(),
             streams=streams,
         )
         streams.clear()
@@ -54,7 +60,12 @@ class AssetConstructionContractTests(TestCase):
 
     def test_asset_requires_at_least_one_stream(self) -> None:
         with expect_core_error(self, ErrorCode.INVALID_ASSET):
-            Asset(id="asset-1", name="Empty", uri="media/empty.mp4", streams=())
+            Asset(
+                id="asset-1",
+                name="Empty",
+                semantic_media_target=make_target(),
+                streams=(),
+            )
 
     def test_asset_rejects_duplicate_stream_ids(self) -> None:
         duplicate_id_streams = (
@@ -65,7 +76,7 @@ class AssetConstructionContractTests(TestCase):
             Asset(
                 id="asset-1",
                 name="Duplicate",
-                uri="media/duplicate.mp4",
+                semantic_media_target=make_target(),
                 streams=duplicate_id_streams,
             )
 
@@ -74,16 +85,25 @@ class AssetConstructionContractTests(TestCase):
             Asset(
                 id="asset-1",
                 name="Invalid",
-                uri="media/invalid.mp4",
+                semantic_media_target=make_target(),
                 streams=(object(),),  # type: ignore[arg-type]
             )
 
-    def test_asset_validates_id_name_and_uri(self) -> None:
+    def test_asset_validates_id_name_and_target(self) -> None:
         valid_stream = VideoStream(id="video-0")
         invalid_cases = (
-            ({"id": "", "name": "Camera", "uri": "media/a.mp4"}, ErrorCode.INVALID_ID),
-            ({"id": "asset-1", "name": 1, "uri": "media/a.mp4"}, ErrorCode.INVALID_ASSET),
-            ({"id": "asset-1", "name": "Camera", "uri": ""}, ErrorCode.INVALID_ASSET),
+            (
+                {"id": "", "name": "Camera", "semantic_media_target": make_target()},
+                ErrorCode.INVALID_ID,
+            ),
+            (
+                {"id": "asset-1", "name": 1, "semantic_media_target": make_target()},
+                ErrorCode.INVALID_ASSET,
+            ),
+            (
+                {"id": "asset-1", "name": "Camera", "semantic_media_target": object()},
+                ErrorCode.INVALID_ASSET,
+            ),
         )
         for fields, error_code in invalid_cases:
             with self.subTest(fields=fields):
@@ -97,7 +117,7 @@ class AssetQueryContractTests(TestCase):
         asset = Asset(
             id="asset-1",
             name="Camera A",
-            uri="media/camera-a.mp4",
+            semantic_media_target=make_target(),
             streams=streams,
         )
         self.assertIs(asset.get_stream("video-0"), asset.streams[0])
@@ -107,7 +127,7 @@ class AssetQueryContractTests(TestCase):
         asset = Asset(
             id="asset-1",
             name="Camera A",
-            uri="media/camera-a.mp4",
+            semantic_media_target=make_target(),
             streams=make_streams(),
         )
         with expect_core_error(self, ErrorCode.ENTITY_NOT_FOUND):
@@ -120,7 +140,7 @@ class AssetMetadataContractTests(TestCase):
         asset = Asset(
             id="asset-1",
             name="Camera A",
-            uri="media/camera-a.mp4",
+            semantic_media_target=make_target(),
             streams=make_streams(),
             metadata=source,
         )
@@ -136,8 +156,7 @@ class AssetMetadataContractTests(TestCase):
             Asset(
                 id="asset-1",
                 name="Camera A",
-                uri="media/camera-a.mp4",
+                semantic_media_target=make_target(),
                 streams=make_streams(),
                 metadata={"unscoped": {}},
             )
-

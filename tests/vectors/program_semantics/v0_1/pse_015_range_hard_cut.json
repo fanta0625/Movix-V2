@@ -430,7 +430,10 @@
               "stream_id": "left-video",
               "kind": "video"
             },
-            "uri": "media/left.mov",
+            "semantic_media_target": {
+              "path_flavor": "posix",
+              "normalized_absolute_path": "/movix/program-vectors/media/left.mov"
+            },
             "binding": null,
             "presentation_offset": {
               "value": 0,
@@ -466,7 +469,10 @@
               "stream_id": "right-video",
               "kind": "video"
             },
-            "uri": "media/right.mov",
+            "semantic_media_target": {
+              "path_flavor": "posix",
+              "normalized_absolute_path": "/movix/program-vectors/media/right.mov"
+            },
             "binding": null,
             "presentation_offset": {
               "value": 0,

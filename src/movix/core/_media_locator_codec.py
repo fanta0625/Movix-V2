@@ -16,7 +16,7 @@ from ._media_target import (
     OpaqueLegacyMediaTarget,
     SemanticMediaTarget,
     _MediaTargetValidationError,
-    _PathFlavor,
+    MediaPathFlavor,
     _coerce_path_flavor,
 )
 
@@ -36,12 +36,12 @@ _CODEC_REASONS = frozenset(
 )
 
 
-class _MediaLocatorCodecError(ValueError):
-    """Private typed rejection for codec input or document context."""
+class MediaLocatorCodecError(ValueError):
+    """Structured rejection for codec input or document context."""
 
     def __init__(self, message: str, *, reason: str, field: str) -> None:
         if reason not in _CODEC_REASONS:
-            raise ValueError(f"Unknown private codec rejection reason: {reason}")
+            raise ValueError(f"Unknown codec rejection reason: {reason}")
         if not isinstance(field, str) or not field:
             raise ValueError("Codec rejection field must be a non-empty string")
         super().__init__(message)
@@ -63,7 +63,7 @@ class EncodedMediaLocator:
     def __post_init__(self) -> None:
         kind = _coerce_uri_kind(self.uri_kind)
         if not isinstance(self.uri, str) or not self.uri.strip():
-            raise _MediaLocatorCodecError(
+            raise MediaLocatorCodecError(
                 "Encoded media locator URI must be a non-empty string",
                 reason="document_invalid",
                 field="uri",
@@ -75,21 +75,21 @@ class EncodedMediaLocator:
 class ProjectDocumentContext:
     """Canonical source document facts needed by a legacy locator decode."""
 
-    path_flavor: _PathFlavor
+    path_flavor: MediaPathFlavor
     document_path: str
 
     def __post_init__(self) -> None:
         try:
             flavor = _coerce_path_flavor(self.path_flavor)
         except _MediaTargetValidationError as error:
-            raise _MediaLocatorCodecError(
+            raise MediaLocatorCodecError(
                 "Project document context has an unknown path flavor",
                 reason="unsupported_path_flavor",
                 field="path_flavor",
             ) from error
 
         if not isinstance(self.document_path, str):
-            raise _MediaLocatorCodecError(
+            raise MediaLocatorCodecError(
                 "Project document path must be a canonical absolute path",
                 reason="invalid_document_uri",
                 field="document_path",
@@ -98,12 +98,12 @@ class ProjectDocumentContext:
         actual_flavor = _absolute_path_flavor(self.document_path)
         if actual_flavor is not flavor:
             if actual_flavor is not None:
-                raise _MediaLocatorCodecError(
+                raise MediaLocatorCodecError(
                     "Project document path does not match its path flavor",
                     reason="context_path_flavor_mismatch",
                     field="document_path",
                 )
-            raise _MediaLocatorCodecError(
+            raise MediaLocatorCodecError(
                 "Project document path must be a canonical absolute path",
                 reason="invalid_document_uri",
                 field="document_path",
@@ -112,7 +112,7 @@ class ProjectDocumentContext:
         try:
             LocalSemanticMediaTarget(flavor, self.document_path)
         except _MediaTargetValidationError as error:
-            raise _MediaLocatorCodecError(
+            raise MediaLocatorCodecError(
                 "Project document path must be a canonical absolute path",
                 reason="invalid_document_uri",
                 field="document_path",
@@ -125,7 +125,7 @@ class ProjectDocumentContext:
         return _document_directory(self.path_flavor, self.document_path)
 
 
-def decode_legacy_locator(
+def decode_legacy_media_locator(
     locator: object,
     source_context: ProjectDocumentContext | None = None,
 ) -> SemanticMediaTarget:
@@ -140,7 +140,7 @@ def decode_legacy_locator(
     source_context = _require_source_context(source_context)
 
     if not isinstance(locator, str) or not locator.strip():
-        raise _MediaLocatorCodecError(
+        raise MediaLocatorCodecError(
             "Legacy media locator must be a non-empty string",
             reason="document_invalid",
             field="locator",
@@ -178,7 +178,7 @@ def encode_v04_locator(
     if isinstance(target, OpaqueLegacyMediaTarget):
         return EncodedMediaLocator(MediaUriKind.OPAQUE_LEGACY, target.locator)
     if not isinstance(target, LocalSemanticMediaTarget):
-        raise _MediaLocatorCodecError(
+        raise MediaLocatorCodecError(
             "v0.4 locator encoding requires a semantic media target",
             reason="semantic_target_invalid",
             field="target",
@@ -189,7 +189,7 @@ def encode_v04_locator(
         try:
             relative_uri = _encode_uri_segments(relative_segments)
         except UnicodeEncodeError as error:
-            raise _MediaLocatorCodecError(
+            raise MediaLocatorCodecError(
                 "Local target cannot be represented as a UTF-8 URI",
                 reason="target_not_representable",
                 field="target",
@@ -199,7 +199,7 @@ def encode_v04_locator(
     try:
         absolute_uri = _encode_absolute_local(target)
     except UnicodeEncodeError as error:
-        raise _MediaLocatorCodecError(
+        raise MediaLocatorCodecError(
             "Local target cannot be represented as a UTF-8 URI",
             reason="target_not_representable",
             field="target",
@@ -217,7 +217,7 @@ def decode_v04_locator(
     source_context = _require_source_context(source_context)
     kind = _coerce_uri_kind(uri_kind)
     if not isinstance(uri, str) or not uri.strip():
-        raise _MediaLocatorCodecError(
+        raise MediaLocatorCodecError(
             "v0.4 locator URI must be a non-empty string",
             reason="document_invalid",
             field="uri",
@@ -226,7 +226,7 @@ def decode_v04_locator(
         try:
             return OpaqueLegacyMediaTarget(uri)
         except _MediaTargetValidationError as error:
-            raise _MediaLocatorCodecError(
+            raise MediaLocatorCodecError(
                 "opaque_legacy URI must be a non-empty exact locator",
                 reason="document_invalid",
                 field="uri",
@@ -238,7 +238,7 @@ def decode_v04_locator(
 
     encoded = encode_v04_locator(target, source_context)
     if encoded.uri_kind is not kind or encoded.uri != uri:
-        raise _MediaLocatorCodecError(
+        raise MediaLocatorCodecError(
             "v0.4 locator is not the canonical pair for its source context",
             reason="document_invalid",
             field="uri",
@@ -252,13 +252,13 @@ def _require_source_context(
     field: str = "source_context",
 ) -> ProjectDocumentContext:
     if source_context is None:
-        raise _MediaLocatorCodecError(
+        raise MediaLocatorCodecError(
             "Legacy locator decode requires a source document context",
             reason="document_context_missing",
             field=field,
         )
     if not isinstance(source_context, ProjectDocumentContext):
-        raise _MediaLocatorCodecError(
+        raise MediaLocatorCodecError(
             "Source context must be a ProjectDocumentContext",
             reason="document_invalid",
             field=field,
@@ -274,7 +274,7 @@ def _coerce_uri_kind(value: object) -> MediaUriKind:
             return MediaUriKind(value)
         except ValueError:
             pass
-    raise _MediaLocatorCodecError(
+    raise MediaLocatorCodecError(
         "v0.4 locator has an unknown uri_kind",
         reason="invalid_uri_kind",
         field="uri_kind",
@@ -303,9 +303,9 @@ def _relative_segments(
 
 
 def _path_root_and_segments(
-    flavor: _PathFlavor, path: str
+    flavor: MediaPathFlavor, path: str
 ) -> tuple[tuple[str, ...], tuple[str, ...]]:
-    if flavor is _PathFlavor.POSIX:
+    if flavor is MediaPathFlavor.POSIX:
         return (
             ("posix",),
             () if path == "/" else tuple(path[1:].split("/")),
@@ -336,7 +336,7 @@ def _encode_absolute_local(target: LocalSemanticMediaTarget) -> str:
         return "file:///" + root[1] + "/" + _encode_uri_segments(segments)
     server = root[1]
     if _ascii_lower(server) == "localhost":
-        raise _MediaLocatorCodecError(
+        raise MediaLocatorCodecError(
             "UNC server localhost is ambiguous in the canonical file URI",
             reason="target_not_representable",
             field="target",
@@ -367,13 +367,13 @@ def _decode_v04_relative(
     uri: str, context: ProjectDocumentContext
 ) -> LocalSemanticMediaTarget:
     if not uri or uri.startswith("/") or "\\" in uri:
-        raise _MediaLocatorCodecError(
+        raise MediaLocatorCodecError(
             "v0.4 project_relative URI must be a relative slash path",
             reason="document_invalid",
             field="uri",
         )
     if "?" in uri or "#" in uri:
-        raise _MediaLocatorCodecError(
+        raise MediaLocatorCodecError(
             "v0.4 project_relative URI cannot contain query or fragment text",
             reason="document_invalid",
             field="uri",
@@ -382,20 +382,20 @@ def _decode_v04_relative(
     decoded_segments: list[str] = []
     for raw_segment in uri.split("/"):
         if not raw_segment:
-            raise _MediaLocatorCodecError(
+            raise MediaLocatorCodecError(
                 "v0.4 project_relative URI cannot contain empty segments",
                 reason="document_invalid",
                 field="uri",
             )
         segment = _decode_canonical_component(raw_segment)
         if segment == "..":
-            raise _MediaLocatorCodecError(
+            raise MediaLocatorCodecError(
                 "v0.4 project_relative URI escapes the document directory",
                 reason="relative_uri_escapes_document_directory",
                 field="uri",
             )
         if segment == ".":
-            raise _MediaLocatorCodecError(
+            raise MediaLocatorCodecError(
                 "v0.4 project_relative URI cannot contain dot segments",
                 reason="document_invalid",
                 field="uri",
@@ -406,21 +406,21 @@ def _decode_v04_relative(
     combined = _join_directory(context.document_directory, relative)
     target = (
         _normalize_windows_drive(combined)
-        if context.path_flavor is _PathFlavor.WINDOWS
+        if context.path_flavor is MediaPathFlavor.WINDOWS
         and _is_drive_absolute(combined)
         else (
             _normalize_windows_unc(combined)
-            if context.path_flavor is _PathFlavor.WINDOWS
+            if context.path_flavor is MediaPathFlavor.WINDOWS
             and _is_unc(combined)
             else (
                 _normalize_posix(combined)
-                if context.path_flavor is _PathFlavor.POSIX
+                if context.path_flavor is MediaPathFlavor.POSIX
                 else None
             )
         )
     )
     if target is None:
-        raise _MediaLocatorCodecError(
+        raise MediaLocatorCodecError(
             "v0.4 project_relative URI cannot form a local target",
             reason="document_invalid",
             field="uri",
@@ -430,20 +430,20 @@ def _decode_v04_relative(
 
 def _decode_v04_absolute_local(uri: str) -> LocalSemanticMediaTarget:
     if "?" in uri or "#" in uri:
-        raise _MediaLocatorCodecError(
+        raise MediaLocatorCodecError(
             "v0.4 absolute_local URI cannot contain query or fragment text",
             reason="document_invalid",
             field="uri",
         )
     if not uri.startswith("file://"):
-        raise _MediaLocatorCodecError(
+        raise MediaLocatorCodecError(
             "v0.4 absolute_local URI must use the canonical file scheme",
             reason="document_invalid",
             field="uri",
         )
     body = uri[len("file://") :]
     if not body:
-        raise _MediaLocatorCodecError(
+        raise MediaLocatorCodecError(
             "v0.4 absolute_local URI is missing its path",
             reason="document_invalid",
             field="uri",
@@ -454,7 +454,7 @@ def _decode_v04_absolute_local(uri: str) -> LocalSemanticMediaTarget:
     else:
         separator = body.find("/")
         if separator <= 0:
-            raise _MediaLocatorCodecError(
+            raise MediaLocatorCodecError(
                 "v0.4 UNC URI must contain an authority and path",
                 reason="document_invalid",
                 field="uri",
@@ -468,13 +468,13 @@ def _decode_v04_absolute_local(uri: str) -> LocalSemanticMediaTarget:
     try:
         canonical_uri = _encode_absolute_local(target)
     except UnicodeEncodeError as error:
-        raise _MediaLocatorCodecError(
+        raise MediaLocatorCodecError(
             "v0.4 absolute_local URI cannot represent its target as UTF-8",
             reason="target_not_representable",
             field="uri",
         ) from error
     if canonical_uri != uri:
-        raise _MediaLocatorCodecError(
+        raise MediaLocatorCodecError(
             "v0.4 absolute_local URI is not canonical",
             reason="document_invalid",
             field="uri",
@@ -484,24 +484,24 @@ def _decode_v04_absolute_local(uri: str) -> LocalSemanticMediaTarget:
 
 def _decode_v04_local_path(raw_path: str) -> LocalSemanticMediaTarget:
     if not raw_path.startswith("/") or raw_path.startswith("//"):
-        raise _MediaLocatorCodecError(
+        raise MediaLocatorCodecError(
             "v0.4 local file URI has an invalid root",
             reason="document_invalid",
             field="uri",
         )
     if raw_path == "/":
-        return _local_target_or_document_error(_PathFlavor.POSIX, "/")
+        return _local_target_or_document_error(MediaPathFlavor.POSIX, "/")
 
     raw_segments = raw_path[1:].split("/")
     if raw_segments[-1] == "":
         if len(raw_segments) != 2 or not _is_drive_literal(raw_segments[0]):
-            raise _MediaLocatorCodecError(
+            raise MediaLocatorCodecError(
                 "v0.4 local file URI has a non-canonical trailing separator",
                 reason="document_invalid",
                 field="uri",
             )
         drive = _decode_drive_literal(raw_segments[0])
-        return _local_target_or_document_error(_PathFlavor.WINDOWS, drive + "/")
+        return _local_target_or_document_error(MediaPathFlavor.WINDOWS, drive + "/")
 
     if _is_drive_literal(raw_segments[0]):
         drive = _decode_drive_literal(raw_segments[0])
@@ -510,7 +510,7 @@ def _decode_v04_local_path(raw_path: str) -> LocalSemanticMediaTarget:
         )
         _reject_dot_or_empty_segments(tail)
         return _local_target_or_document_error(
-            _PathFlavor.WINDOWS,
+            MediaPathFlavor.WINDOWS,
             drive + "/" + _encode_decoded_segments_for_path(tail),
         )
 
@@ -519,7 +519,7 @@ def _decode_v04_local_path(raw_path: str) -> LocalSemanticMediaTarget:
     )
     _reject_dot_or_empty_segments(segments)
     return _local_target_or_document_error(
-        _PathFlavor.POSIX,
+        MediaPathFlavor.POSIX,
         "/" + _encode_decoded_segments_for_path(segments),
     )
 
@@ -528,26 +528,26 @@ def _decode_v04_unc_uri(
     raw_authority: str, raw_path: str
 ) -> LocalSemanticMediaTarget:
     if not raw_path.startswith("/") or raw_path.startswith("//"):
-        raise _MediaLocatorCodecError(
+        raise MediaLocatorCodecError(
             "v0.4 UNC URI has an invalid path root",
             reason="document_invalid",
             field="uri",
         )
     if not raw_path[1:] or raw_path.endswith("/"):
-        raise _MediaLocatorCodecError(
+        raise MediaLocatorCodecError(
             "v0.4 UNC URI must contain a canonical share path",
             reason="document_invalid",
             field="uri",
         )
     server = _decode_canonical_component(raw_authority)
     if server in (".", ".."):
-        raise _MediaLocatorCodecError(
+        raise MediaLocatorCodecError(
             "v0.4 UNC URI has an invalid server",
             reason="document_invalid",
             field="uri",
         )
     if _ascii_lower(server) == "localhost":
-        raise _MediaLocatorCodecError(
+        raise MediaLocatorCodecError(
             "UNC server localhost is ambiguous in the canonical file URI",
             reason="target_not_representable",
             field="uri",
@@ -559,7 +559,7 @@ def _decode_v04_unc_uri(
     _reject_dot_or_empty_segments(segments)
     share, *tail = segments
     return _local_target_or_document_error(
-        _PathFlavor.WINDOWS,
+        MediaPathFlavor.WINDOWS,
         "//" + server + "/" + _encode_decoded_segments_for_path(
             (share, *tail)
         ),
@@ -569,13 +569,13 @@ def _decode_v04_unc_uri(
 def _decode_canonical_component(raw: str) -> str:
     decoded = _decode_uri_component(raw)
     if decoded is None or "\x00" in decoded:
-        raise _MediaLocatorCodecError(
+        raise MediaLocatorCodecError(
             "v0.4 URI component is not valid UTF-8",
             reason="document_invalid",
             field="uri",
         )
     if "/" in decoded or "\\" in decoded:
-        raise _MediaLocatorCodecError(
+        raise MediaLocatorCodecError(
             "v0.4 URI component contains an encoded separator",
             reason="document_invalid",
             field="uri",
@@ -583,13 +583,13 @@ def _decode_canonical_component(raw: str) -> str:
     try:
         canonical = _percent_encode(decoded)
     except UnicodeEncodeError as error:
-        raise _MediaLocatorCodecError(
+        raise MediaLocatorCodecError(
             "v0.4 URI component cannot be represented as UTF-8",
             reason="document_invalid",
             field="uri",
         ) from error
     if canonical != raw:
-        raise _MediaLocatorCodecError(
+        raise MediaLocatorCodecError(
             "v0.4 URI component is not canonical",
             reason="document_invalid",
             field="uri",
@@ -607,7 +607,7 @@ def _is_drive_literal(value: str) -> bool:
 
 def _decode_drive_literal(value: str) -> str:
     if not _is_drive_literal(value):
-        raise _MediaLocatorCodecError(
+        raise MediaLocatorCodecError(
             "v0.4 drive root must use an uppercase literal drive and colon",
             reason="document_invalid",
             field="uri",
@@ -617,13 +617,13 @@ def _decode_drive_literal(value: str) -> str:
 
 def _reject_dot_or_empty_segments(segments: tuple[str, ...]) -> None:
     if any(not segment for segment in segments):
-        raise _MediaLocatorCodecError(
+        raise MediaLocatorCodecError(
             "v0.4 URI cannot contain empty path segments",
             reason="document_invalid",
             field="uri",
         )
     if any(segment in (".", "..") for segment in segments):
-        raise _MediaLocatorCodecError(
+        raise MediaLocatorCodecError(
             "v0.4 URI cannot contain dot segments",
             reason="document_invalid",
             field="uri",
@@ -635,12 +635,12 @@ def _encode_decoded_segments_for_path(segments: tuple[str, ...]) -> str:
 
 
 def _local_target_or_document_error(
-    flavor: _PathFlavor, path: str
+    flavor: MediaPathFlavor, path: str
 ) -> LocalSemanticMediaTarget:
     try:
         return LocalSemanticMediaTarget(flavor, path)
     except _MediaTargetValidationError as error:
-        raise _MediaLocatorCodecError(
+        raise MediaLocatorCodecError(
             "v0.4 URI does not form a canonical local target",
             reason="document_invalid",
             field="uri",
@@ -668,7 +668,7 @@ def _decode_raw_absolute(locator: str, kind: str) -> LocalSemanticMediaTarget | 
 def _decode_relative(
     locator: str, context: ProjectDocumentContext
 ) -> LocalSemanticMediaTarget | None:
-    if context.path_flavor is _PathFlavor.WINDOWS:
+    if context.path_flavor is MediaPathFlavor.WINDOWS:
         if locator.startswith("/") or "\x00" in locator:
             return None
         normalized_locator = locator.replace("\\", "/")
@@ -678,7 +678,7 @@ def _decode_relative(
         normalized_locator = locator
 
     combined = _join_directory(context.document_directory, normalized_locator)
-    if context.path_flavor is _PathFlavor.WINDOWS:
+    if context.path_flavor is MediaPathFlavor.WINDOWS:
         if _is_drive_absolute(combined):
             return _normalize_windows_drive(combined)
         return _normalize_windows_unc(combined) if _is_unc(combined) else None
@@ -797,7 +797,7 @@ def _normalize_windows_drive(value: str) -> LocalSemanticMediaTarget | None:
     if segments is None:
         return None
     path = drive + "/".join(segments)
-    return _local_target(_PathFlavor.WINDOWS, path)
+    return _local_target(MediaPathFlavor.WINDOWS, path)
 
 
 def _normalize_windows_unc(value: str) -> LocalSemanticMediaTarget | None:
@@ -817,7 +817,7 @@ def _normalize_windows_unc(value: str) -> LocalSemanticMediaTarget | None:
         return None
     path_segments = [server, share, *tail]
     path = "//" + "/".join(path_segments)
-    return _local_target(_PathFlavor.WINDOWS, path)
+    return _local_target(MediaPathFlavor.WINDOWS, path)
 
 
 def _normalize_posix(value: str) -> LocalSemanticMediaTarget | None:
@@ -827,7 +827,7 @@ def _normalize_posix(value: str) -> LocalSemanticMediaTarget | None:
     if segments is None:
         return None
     path = "/" if not segments else "/" + "/".join(segments)
-    return _local_target(_PathFlavor.POSIX, path)
+    return _local_target(MediaPathFlavor.POSIX, path)
 
 
 def _resolve_segments(segments: list[str], *, root_depth: int) -> list[str] | None:
@@ -847,7 +847,7 @@ def _resolve_segments(segments: list[str], *, root_depth: int) -> list[str] | No
 
 
 def _local_target(
-    flavor: _PathFlavor, path: str
+    flavor: MediaPathFlavor, path: str
 ) -> LocalSemanticMediaTarget | None:
     try:
         return LocalSemanticMediaTarget(flavor, path)
@@ -855,17 +855,17 @@ def _local_target(
         return None
 
 
-def _absolute_path_flavor(path: str) -> _PathFlavor | None:
+def _absolute_path_flavor(path: str) -> MediaPathFlavor | None:
     if _is_drive_absolute(path) or _is_unc(path):
-        return _PathFlavor.WINDOWS
+        return MediaPathFlavor.WINDOWS
     if path.startswith("/"):
-        return _PathFlavor.POSIX
+        return MediaPathFlavor.POSIX
     return None
 
 
-def _document_directory(flavor: _PathFlavor, path: str) -> str:
+def _document_directory(flavor: MediaPathFlavor, path: str) -> str:
     separator = path.rfind("/")
-    if flavor is _PathFlavor.POSIX:
+    if flavor is MediaPathFlavor.POSIX:
         return "/" if separator <= 0 else path[:separator]
 
     if path[1] == ":":

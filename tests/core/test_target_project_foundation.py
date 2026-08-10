@@ -18,6 +18,7 @@ from movix.core import (
     VideoStream,
 )
 from movix.core._sequence_program import ProgramCanvas, ProgramSettings
+from movix.core._media_target import LocalSemanticMediaTarget, MediaPathFlavor
 
 
 def make_settings(rate: FrameRate = FrameRate(30, 1)) -> ProgramSettings:
@@ -119,7 +120,10 @@ def test_target_editor_uses_program_rate_for_video_conform(
     project.add_asset(
         asset_id="asset-1",
         name="Camera",
-        uri="media/camera.mov",
+        semantic_media_target=LocalSemanticMediaTarget(
+            MediaPathFlavor.POSIX,
+            "/media/camera.mov",
+        ),
         streams=(
             VideoStream(
                 id="video-1",

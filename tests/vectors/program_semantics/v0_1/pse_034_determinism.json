@@ -350,7 +350,10 @@
               "stream_id": "video-A",
               "kind": "video"
             },
-            "uri": "media/A.mov",
+            "semantic_media_target": {
+              "path_flavor": "posix",
+              "normalized_absolute_path": "/movix/program-vectors/media/A.mov"
+            },
             "binding": null,
             "presentation_offset": {
               "value": 0,
@@ -386,7 +389,10 @@
               "stream_id": "video-𐀀",
               "kind": "video"
             },
-            "uri": "media/𐀀.mov",
+            "semantic_media_target": {
+              "path_flavor": "posix",
+              "normalized_absolute_path": "/movix/program-vectors/media/𐀀.mov"
+            },
             "binding": null,
             "presentation_offset": {
               "value": 0,

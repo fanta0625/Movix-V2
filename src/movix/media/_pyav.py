@@ -30,6 +30,9 @@ class _StreamHeader:
     start_time: int | None
     duration: int | None
     sample_rate: int | None
+    coded_width_pixels: int | None
+    coded_height_pixels: int | None
+    pixel_aspect_ratio: Fraction | None
     average_rate: Fraction | None
     base_rate: Fraction | None
     guessed_rate: Fraction | None
@@ -124,6 +127,10 @@ def probe_with_pyav(path: Path, mode: CadenceProbeMode) -> MediaProbe:
                     frame_rate_mode=raw.frame_rate_mode,
                     frame_rate=raw.frame_rate,
                     display_transform=raw.display_transform,
+                    time_base=raw.header.time_base,
+                    coded_width_pixels=raw.header.coded_width_pixels,
+                    coded_height_pixels=raw.header.coded_height_pixels,
+                    pixel_aspect_ratio=raw.header.pixel_aspect_ratio,
                 )
             )
         else:
@@ -135,6 +142,7 @@ def probe_with_pyav(path: Path, mode: CadenceProbeMode) -> MediaProbe:
                     first_presentation_time=raw.first_presentation_time,
                     presentation_offset=offset,
                     sample_rate=raw.header.sample_rate,
+                    time_base=raw.header.time_base,
                 )
             )
 
@@ -203,6 +211,19 @@ def _stream_header(stream: Any) -> _StreamHeader:
     sample_rate = _optional_positive_int(
         getattr(codec_context, "sample_rate", None)
     )
+    coded_width_pixels = _optional_positive_int(
+        getattr(codec_context, "width", None)
+    )
+    coded_height_pixels = _optional_positive_int(
+        getattr(codec_context, "height", None)
+    )
+    pixel_aspect_ratio = _optional_positive_fraction(
+        getattr(stream, "sample_aspect_ratio", None)
+    )
+    if pixel_aspect_ratio is None:
+        pixel_aspect_ratio = _optional_positive_fraction(
+            getattr(codec_context, "sample_aspect_ratio", None)
+        )
     metadata_value = getattr(stream, "metadata", {})
     try:
         metadata = tuple(
@@ -218,6 +239,9 @@ def _stream_header(stream: Any) -> _StreamHeader:
         start_time=start_time,
         duration=duration,
         sample_rate=sample_rate,
+        coded_width_pixels=coded_width_pixels,
+        coded_height_pixels=coded_height_pixels,
+        pixel_aspect_ratio=pixel_aspect_ratio,
         average_rate=_optional_positive_fraction(
             getattr(stream, "average_rate", None)
         ),

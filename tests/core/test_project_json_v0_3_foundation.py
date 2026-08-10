@@ -1,9 +1,10 @@
+from __future__ import annotations
+
 from copy import deepcopy
 from fractions import Fraction
 
 import pytest
 
-import movix.core as core
 from movix.core import (
     AudioStream,
     ContainerStreamBinding,
@@ -17,13 +18,29 @@ from movix.core import (
     VideoDisplayTransform,
     VideoStream,
 )
+from movix.core._media_locator_codec import ProjectDocumentContext
+from movix.core._media_target import (
+    LocalSemanticMediaTarget,
+    OpaqueLegacyMediaTarget,
+    MediaPathFlavor,
+)
 from movix.core._project_json_v03 import (
     ProjectFormatError,
     ProjectFormatErrorCode,
-    _target_project_pretty_bytes,
     target_project_from_dict,
 )
-from movix.core._sequence_program import ProgramCanvas, ProgramSettings, Sequence
+from movix.core._project_migration import (
+    ProjectMigrationError,
+    ProjectMigrationErrorCode,
+    migrate_legacy_project,
+)
+from movix.core._project_semantic_snapshot import create_project_semantic_snapshot
+from movix.core._sequence_program import ProgramCanvas, ProgramSettings
+from tests.core.support import legacy_v03_project_to_dict
+
+
+def _context() -> ProjectDocumentContext:
+    return ProjectDocumentContext(MediaPathFlavor.POSIX, "/project/Edit.mov")
 
 
 def make_rich_target_project() -> Project:
@@ -43,7 +60,9 @@ def make_rich_target_project() -> Project:
     project.add_asset(
         asset_id="asset-1",
         name="Camera",
-        uri="media/camera.mov",
+        semantic_media_target=LocalSemanticMediaTarget(
+            MediaPathFlavor.POSIX, "/project/media/camera.mov"
+        ),
         streams=(
             VideoStream(
                 id="video-1",
@@ -66,12 +85,12 @@ def make_rich_target_project() -> Project:
     )
     editor = project.edit_timeline("timeline-main")
     editor.add_track(
-        track_id="video-track", name="V1", kind=TrackKind.VIDEO,
+        track_id="video-track",
+        name="V1",
+        kind=TrackKind.VIDEO,
         metadata={"movix.track": {"role": "picture"}},
     )
-    editor.add_track(
-        track_id="audio-track", name="A1", kind=TrackKind.AUDIO
-    )
+    editor.add_track(track_id="audio-track", name="A1", kind=TrackKind.AUDIO)
     editor.add_track(
         track_id="subtitle-track", name="S1", kind=TrackKind.SUBTITLE
     )
@@ -115,72 +134,82 @@ def make_rich_target_project() -> Project:
     return project
 
 
-def test_v03_round_trip_preserves_complete_target_semantics() -> None:
-    project = make_rich_target_project()
-    document = project.to_dict()
-
-    restored = Project.from_dict(deepcopy(document))
-
-    assert restored.to_dict() == document
-    assert restored.id == project.id
-    assert restored.sequence == project.sequence
-    assert restored.timeline.id == project.timeline.id
-    assert restored.timeline.tracks == project.timeline.tracks
-    assert restored.timeline.av_clip_links == project.timeline.av_clip_links
-    assert not hasattr(restored.timeline, "edit_rate")
-
-
-def test_v03_writer_has_canonical_field_metadata_and_byte_order(tmp_path) -> None:
-    project = make_rich_target_project()
-    document = project.to_dict()
-
-    assert list(document) == [
-        "schema", "id", "name", "metadata", "assets", "sequence", "timeline"
-    ]
-    assert list(document["sequence"]) == [
-        "id", "name", "timeline_id", "program_settings"
-    ]
-    assert list(document["timeline"]) == [
-        "id", "name", "metadata", "tracks", "av_clip_links"
-    ]
-    assert list(document["metadata"]["movix.project"]) == ["a", "z"]
-    assert list(document["timeline"]["metadata"]["movix.timeline"]) == ["a", "b"]
-    assert "edit_rate" not in document["timeline"]
-
-    first = _target_project_pretty_bytes(project)
-    second = _target_project_pretty_bytes(project)
-    target = tmp_path / "project.movix"
-    project.save_json(target)
-    assert first == second == target.read_bytes()
-    assert first.endswith(b"\n")
-    assert b"movix.project.v0.3" in first
-
-
-def test_v03_save_validation_failure_preserves_existing_file(tmp_path) -> None:
-    target = tmp_path / "existing.movix"
-    original = b"existing project bytes\x00must remain unchanged"
-    target.write_bytes(original)
-    project = make_rich_target_project()
-    project._sequence = Sequence(
-        id=project.sequence.id,
-        name=project.sequence.name,
-        timeline_id="missing-timeline",
-        program_settings=project.sequence.program_settings,
+def _rich_document() -> dict[str, object]:
+    return legacy_v03_project_to_dict(
+        make_rich_target_project(),
+        asset_locators={"asset-1": "media/camera.mov"},
     )
 
-    with pytest.raises(core.CoreError) as raised:
-        project.save_json(target)
 
-    assert raised.value.code == core.ErrorCode.ENTITY_NOT_FOUND
-    assert target.read_bytes() == original
+def _minimal_document() -> dict[str, object]:
+    return {
+        "schema": "movix.project.v0.3",
+        "id": "legacy-v03",
+        "name": "Legacy v0.3",
+        "metadata": {},
+        "assets": [],
+        "sequence": {
+            "id": "sequence-main",
+            "name": "Program",
+            "timeline_id": "timeline-main",
+            "program_settings": {
+                "edit_rate": {"numerator": 25, "denominator": 1},
+                "canvas": {
+                    "width_pixels": 1_920,
+                    "height_pixels": 1_080,
+                    "pixel_aspect_ratio": {"numerator": 1, "denominator": 1},
+                },
+            },
+        },
+        "timeline": {
+            "id": "timeline-main",
+            "name": "Main",
+            "metadata": {},
+            "tracks": [],
+            "av_clip_links": [],
+        },
+    }
+
+
+def test_v03_rich_document_migrates_without_losing_project_semantics() -> None:
+    source_project = make_rich_target_project()
+    source = legacy_v03_project_to_dict(
+        source_project,
+        asset_locators={"asset-1": "media/camera.mov"},
+    )
+    before = deepcopy(source)
+
+    result = migrate_legacy_project(source, source_context=_context())
+
+    assert source == before
+    assert result.source_schema == "movix.project.v0.3"
+    assert result.target_schema == "movix.project.v0.4"
+    assert result.project.id == source_project.id
+    assert result.project.sequence == source_project.sequence
+    assert result.project.timeline == source_project.timeline
+    assert result.project.metadata == source_project.metadata
+    assert result.project.assets[0].semantic_media_target == LocalSemanticMediaTarget(
+        MediaPathFlavor.POSIX, "/project/media/camera.mov"
+    )
+    assert result.project.assets[0].expected_media_baseline is None
+    assert create_project_semantic_snapshot(result.project) == create_project_semantic_snapshot(
+        source_project
+    )
+
+
+def test_v03_direct_reader_requires_explicit_migration_context() -> None:
+    with pytest.raises(ProjectMigrationError) as raised:
+        target_project_from_dict(_minimal_document())
+    assert raised.value.code == ProjectMigrationErrorCode.PARAMETERS_REQUIRED
+
+    result = migrate_legacy_project(_minimal_document(), source_context=_context())
+    assert result.project.id == "legacy-v03"
 
 
 @pytest.mark.parametrize(
     ("mutate", "expected_path"),
     (
-        (lambda data: data.__setitem__("main_timeline_id", "timeline-main"), "main_timeline_id"),
-        (lambda data: data.__setitem__("sequences", []), "sequences"),
-        (lambda data: data.__setitem__("timelines", []), "timelines"),
+        (lambda data: data.__setitem__("future", True), "future"),
         (
             lambda data: data["timeline"].__setitem__(
                 "edit_rate", {"numerator": 30, "denominator": 1}
@@ -195,80 +224,101 @@ def test_v03_save_validation_failure_preserves_existing_file(tmp_path) -> None:
         ),
     ),
 )
-def test_v03_reader_rejects_hybrid_and_unknown_fields(
+def test_v03_migration_rejects_unknown_and_hybrid_fields(
     mutate: object,
     expected_path: str,
 ) -> None:
-    data = make_rich_target_project().to_dict()
-    mutate(data)
+    data = _rich_document()
+    mutate(data)  # type: ignore[operator]
 
     with pytest.raises(ProjectFormatError) as raised:
-        target_project_from_dict(data)
+        migrate_legacy_project(data, source_context=_context())
 
     assert raised.value.code == ProjectFormatErrorCode.UNKNOWN_FIELD
     assert raised.value.path == expected_path
 
 
 @pytest.mark.parametrize("missing", ("sequence", "timeline"))
-def test_v03_reader_rejects_zero_sequence_or_graph(missing: str) -> None:
-    data = make_rich_target_project().to_dict()
+def test_v03_migration_rejects_missing_sequence_or_timeline(missing: str) -> None:
+    data = _rich_document()
     del data[missing]
 
     with pytest.raises(ProjectFormatError) as raised:
-        target_project_from_dict(data)
+        migrate_legacy_project(data, source_context=_context())
 
     assert raised.value.code == ProjectFormatErrorCode.MISSING_FIELD
     assert raised.value.path == missing
 
 
-def test_v03_reader_rejects_sequence_graph_reference_conflict() -> None:
-    data = make_rich_target_project().to_dict()
-    data["sequence"]["timeline_id"] = "other"
+def test_v03_migration_rejects_sequence_timeline_reference_conflict() -> None:
+    data = _rich_document()
+    data["sequence"]["timeline_id"] = "other"  # type: ignore[index]
 
     with pytest.raises(ProjectFormatError) as raised:
-        target_project_from_dict(data)
+        migrate_legacy_project(data, source_context=_context())
 
     assert raised.value.code == ProjectFormatErrorCode.REFERENCE_ERROR
     assert raised.value.path == "sequence.timeline_id"
 
 
-def test_v03_reader_rejects_noncanonical_pixel_aspect_ratio() -> None:
-    data = make_rich_target_project().to_dict()
-    data["sequence"]["program_settings"]["canvas"][
-        "pixel_aspect_ratio"
-    ] = {"numerator": 2, "denominator": 2}
+@pytest.mark.parametrize(
+    ("path", "mutate"),
+    (
+        (
+            "sequence.program_settings.canvas",
+            lambda data: data["sequence"]["program_settings"]["canvas"].__setitem__(
+                "future", True
+            ),
+        ),
+        (
+            "sequence.program_settings.canvas.pixel_aspect_ratio",
+            lambda data: data["sequence"]["program_settings"]["canvas"][
+                "pixel_aspect_ratio"
+            ].__setitem__("future", True),
+        ),
+    ),
+)
+def test_v03_program_settings_and_canvas_are_closed(
+    path: str,
+    mutate: object,
+) -> None:
+    data = _rich_document()
+    mutate(data)  # type: ignore[operator]
 
     with pytest.raises(ProjectFormatError) as raised:
-        target_project_from_dict(data)
+        migrate_legacy_project(data, source_context=_context())
+
+    assert raised.value.code == ProjectFormatErrorCode.UNKNOWN_FIELD
+    assert raised.value.path == f"{path}.future"
+
+
+def test_v03_migration_rejects_noncanonical_pixel_aspect_ratio() -> None:
+    data = _rich_document()
+    data["sequence"]["program_settings"]["canvas"][
+        "pixel_aspect_ratio"
+    ] = {"numerator": 2, "denominator": 2}  # type: ignore[index]
+
+    with pytest.raises(ProjectFormatError) as raised:
+        migrate_legacy_project(data, source_context=_context())
 
     assert raised.value.code == ProjectFormatErrorCode.INVALID_FIELD
     assert raised.value.path.endswith("pixel_aspect_ratio")
 
 
-def test_v03_load_rejects_invalid_json_bytes(tmp_path) -> None:
-    path = tmp_path / "broken.movix"
-    path.write_bytes(b"{not-json")
-
-    with pytest.raises(ProjectFormatError) as raised:
-        Project.load_json(path)
-
-    assert raised.value.code == ProjectFormatErrorCode.INVALID_JSON
-
-
-def test_format_error_details_are_finite_defensive_observations() -> None:
+def test_v03_format_error_details_are_finite_defensive_observations() -> None:
     source = {"nested": {"items": [1]}}
     error = ProjectFormatError(
         ProjectFormatErrorCode.INVALID_FIELD,
         "invalid",
         details=source,
     )
-    source["nested"]["items"].append(2)
+    source["nested"]["items"].append(2)  # type: ignore[index]
     observed = error.details
-    observed["nested"]["items"].append(3)
+    observed["nested"]["items"].append(3)  # type: ignore[index]
 
     assert error.details == {"nested": {"items": [1]}}
     with pytest.raises(TypeError):
-        error.details["new"] = True
+        error.details["new"] = True  # type: ignore[index]
     with pytest.raises(ValueError):
         ProjectFormatError(
             ProjectFormatErrorCode.INVALID_FIELD,
@@ -277,20 +327,43 @@ def test_format_error_details_are_finite_defensive_observations() -> None:
         )
 
 
-def test_public_writer_and_core_surface_are_v03_after_atomic_cutover() -> None:
-    project = make_rich_target_project()
+def test_v03_source_mapping_is_unchanged_on_success_and_failure() -> None:
+    success = _rich_document()
+    success_before = deepcopy(success)
+    migrate_legacy_project(success, source_context=_context())
+    assert success == success_before
 
-    assert core.PROJECT_JSON_SCHEMA == "movix.project.v0.3"
-    assert project.to_dict()["schema"] == "movix.project.v0.3"
-    assert len(core.__all__) == 54
-    for name in (
-        "ProjectFormatError",
-        "ProjectMigrationIntent",
-        "ProjectSemanticSnapshot",
-        "ProgramSettings",
-        "Sequence",
+    failure = _rich_document()
+    failure["unknown"] = True
+    failure_before = deepcopy(failure)
+    with pytest.raises(ProjectFormatError):
+        migrate_legacy_project(failure, source_context=_context())
+    assert failure == failure_before
+
+
+def test_v03_asset_locators_migrate_relative_local_and_opaque_without_io() -> None:
+    data = _rich_document()
+    template = deepcopy(data["assets"][0])  # type: ignore[index]
+    assets = []
+    for asset_id, locator in (
+        ("asset-absolute", "/project/media/absolute.mov"),
+        ("asset-relative", "media/relative.mov"),
+        ("asset-opaque", "s3://bucket/object.mov"),
     ):
-        assert name in core.__all__
-        assert hasattr(core, name)
+        asset = deepcopy(template)
+        asset["id"] = asset_id
+        asset["uri"] = locator
+        assets.append(asset)
+    data["assets"] = assets
+    data["timeline"]["tracks"] = []  # type: ignore[index]
+    data["timeline"]["av_clip_links"] = []  # type: ignore[index]
 
-    assert _target_project_pretty_bytes(project)
+    result = migrate_legacy_project(data, source_context=_context())
+
+    targets = [asset.semantic_media_target for asset in result.project.assets]
+    assert targets == [
+        LocalSemanticMediaTarget(MediaPathFlavor.POSIX, "/project/media/absolute.mov"),
+        LocalSemanticMediaTarget(MediaPathFlavor.POSIX, "/project/media/relative.mov"),
+        OpaqueLegacyMediaTarget("s3://bucket/object.mov"),
+    ]
+    assert all(asset.expected_media_baseline is None for asset in result.project.assets)

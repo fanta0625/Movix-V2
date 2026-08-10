@@ -19,6 +19,7 @@ from movix.core import (
     VideoStream,
 )
 from movix.core._sequence_program import ProgramCanvas, ProgramSettings
+from movix.core._media_target import LocalSemanticMediaTarget, MediaPathFlavor
 from movix.core._project_semantic_snapshot import create_project_semantic_snapshot
 from movix.core._target_project import _TargetProject
 from movix.editing._project_history import (
@@ -78,7 +79,10 @@ def make_candidate(
     project.add_asset(
         asset_id="asset-1",
         name="Camera",
-        uri="media/camera.mp4",
+        semantic_media_target=LocalSemanticMediaTarget(
+            MediaPathFlavor.POSIX,
+            "/project/media/camera.mp4",
+        ),
         streams=(
             VideoStream(
                 id="video-0",

@@ -1,11 +1,15 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from os import PathLike
 from typing import TYPE_CHECKING, Sequence, TypeAlias
 from uuid import uuid4
 
 from ._types import EntityId, JSONValue, Metadata
+from ._media_target import (
+    LocalSemanticMediaTarget,
+    OpaqueLegacyMediaTarget,
+    SemanticMediaTarget,
+)
 from ._validation import (
     metadata_snapshot,
     validate_entity_id,
@@ -19,6 +23,7 @@ from .time import FrameRate, Time, TimeRange
 
 if TYPE_CHECKING:
     from .editor import TimelineEditor
+    from ._expected_media_baseline import ExpectedMediaBaseline
 
 
 @dataclass(frozen=True, slots=True)
@@ -287,7 +292,8 @@ def _validate_stream_binding(
 class Asset:
     id: EntityId
     name: str
-    uri: str
+    semantic_media_target: SemanticMediaTarget
+    expected_media_baseline: ExpectedMediaBaseline | None
     streams: tuple[AssetStream, ...]
     _metadata: dict[str, JSONValue] = field(repr=False)
 
@@ -295,8 +301,9 @@ class Asset:
         self,
         id: EntityId,
         name: str,
-        uri: str,
+        semantic_media_target: SemanticMediaTarget,
         streams: Sequence[AssetStream],
+        expected_media_baseline: ExpectedMediaBaseline | None = None,
         metadata: Metadata | None = None,
     ) -> None:
         asset_id = validate_entity_id(id)
@@ -307,12 +314,44 @@ class Asset:
                 entity_id=asset_id,
                 details={"name": repr(name)},
             )
-        if not isinstance(uri, str) or not uri.strip():
+        if not isinstance(
+            semantic_media_target,
+            (LocalSemanticMediaTarget, OpaqueLegacyMediaTarget),
+        ):
             raise CoreError(
                 ErrorCode.INVALID_ASSET,
-                "Asset uri must be a non-empty string",
+                "Asset semantic media target must be a valid Core target",
                 entity_id=asset_id,
-                details={"uri": repr(uri)},
+                path="semantic_media_target",
+                details={
+                    "value_type": type(semantic_media_target).__name__,
+                },
+            )
+
+        from ._expected_media_baseline import ExpectedMediaBaseline
+
+        if expected_media_baseline is not None and not isinstance(
+            expected_media_baseline,
+            ExpectedMediaBaseline,
+        ):
+            raise CoreError(
+                ErrorCode.INVALID_ASSET,
+                "Asset expected media baseline must be an ExpectedMediaBaseline or None",
+                entity_id=asset_id,
+                path="expected_media_baseline",
+                details={
+                    "value_type": type(expected_media_baseline).__name__,
+                },
+            )
+        if isinstance(semantic_media_target, OpaqueLegacyMediaTarget) and (
+            expected_media_baseline is not None
+        ):
+            raise CoreError(
+                ErrorCode.INVALID_ASSET,
+                "Opaque legacy media targets cannot have an expected media baseline",
+                entity_id=asset_id,
+                path="expected_media_baseline",
+                details={"reason": "opaque_target_baseline_conflict"},
             )
 
         try:
@@ -351,7 +390,8 @@ class Asset:
 
         object.__setattr__(self, "id", asset_id)
         object.__setattr__(self, "name", name)
-        object.__setattr__(self, "uri", uri)
+        object.__setattr__(self, "semantic_media_target", semantic_media_target)
+        object.__setattr__(self, "expected_media_baseline", expected_media_baseline)
         object.__setattr__(self, "streams", stream_values)
         object.__setattr__(self, "_metadata", validate_metadata(metadata))
 
@@ -929,8 +969,9 @@ class Project:
         self,
         *,
         name: str,
-        uri: str,
+        semantic_media_target: SemanticMediaTarget,
         streams: Sequence[AssetStream],
+        expected_media_baseline: ExpectedMediaBaseline | None = None,
         asset_id: EntityId | None = None,
         metadata: Metadata | None = None,
     ) -> Asset:
@@ -945,8 +986,9 @@ class Project:
         asset = Asset(
             id=resolved_id,
             name=name,
-            uri=uri,
+            semantic_media_target=semantic_media_target,
             streams=streams,
+            expected_media_baseline=expected_media_baseline,
             metadata=metadata,
         )
         self._assets = (*self._assets, asset)
@@ -1046,28 +1088,6 @@ class Project:
         from .editor import TimelineEditor
 
         return TimelineEditor(self, timeline_id)
-
-    def to_dict(self) -> dict[str, JSONValue]:
-        from ._project_json import project_to_dict
-
-        return project_to_dict(self)
-
-    @classmethod
-    def from_dict(cls, data: object) -> Project:
-        from ._project_json import project_from_dict
-
-        return project_from_dict(data)
-
-    def save_json(self, path: str | PathLike[str]) -> None:
-        from ._project_json import save_project_json
-
-        save_project_json(self, path)
-
-    @classmethod
-    def load_json(cls, path: str | PathLike[str]) -> Project:
-        from ._project_json import load_project_json
-
-        return load_project_json(path)
 
     def validate(self) -> None:
         asset_ids: set[EntityId] = set()

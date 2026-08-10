@@ -22,6 +22,7 @@ from movix.core._legacy_v02_materialization import (
     materialize_legacy_v02_sequence_program_candidate,
 )
 from movix.core._sequence_program import ProgramCanvas, ProgramSettings
+from movix.core._media_target import LocalSemanticMediaTarget, MediaPathFlavor
 
 
 _DEFAULT_SETTINGS = object()
@@ -44,7 +45,9 @@ def _make_legacy_project(*, set_main: bool) -> Project:
     project.add_asset(
         asset_id="asset-1",
         name="Camera",
-        uri="media/camera.mp4",
+        semantic_media_target=LocalSemanticMediaTarget(
+            MediaPathFlavor.POSIX, "/project/media/camera.mp4"
+        ),
         streams=(
             VideoStream(
                 id="video-0",
@@ -356,7 +359,9 @@ def test_legacy_and_candidate_have_no_writable_aliases_in_either_direction() -> 
     legacy.add_asset(
         asset_id="asset-legacy-only",
         name="Legacy only",
-        uri="media/legacy-only.mp4",
+        semantic_media_target=LocalSemanticMediaTarget(
+            MediaPathFlavor.POSIX, "/project/media/legacy-only.mp4"
+        ),
         streams=(VideoStream(id="video-legacy"),),
     )
     legacy_metadata_view = legacy.metadata
@@ -382,7 +387,9 @@ def test_legacy_and_candidate_have_no_writable_aliases_in_either_direction() -> 
     candidate_project.add_asset(
         asset_id="asset-candidate-only",
         name="Candidate only",
-        uri="media/candidate-only.mp4",
+        semantic_media_target=LocalSemanticMediaTarget(
+            MediaPathFlavor.POSIX, "/project/media/candidate-only.mp4"
+        ),
         streams=(VideoStream(id="video-candidate"),),
     )
 
@@ -396,16 +403,13 @@ def test_legacy_and_candidate_have_no_writable_aliases_in_either_direction() -> 
     assert legacy.metadata["movix.project"] == {"tags": ["root"]}
 
 
-def test_materialization_does_not_depend_on_project_json_entry_points(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_materialization_does_not_depend_on_project_json_entry_points() -> None:
     legacy = _make_legacy_project(set_main=False)
 
-    def forbidden_json(*_args: object, **_kwargs: object) -> object:
-        raise AssertionError("Project JSON entry point must not be used")
-
-    for name in ("to_dict", "from_dict", "save_json", "load_json"):
-        monkeypatch.setattr(Project, name, forbidden_json)
+    assert not any(
+        hasattr(Project, name)
+        for name in ("to_dict", "from_dict", "save_json", "load_json")
+    )
 
     candidate = _materialize(legacy)
 

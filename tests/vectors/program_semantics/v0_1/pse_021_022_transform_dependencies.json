@@ -229,7 +229,10 @@
               "stream_id": "video",
               "kind": "video"
             },
-            "uri": "relative/Rotated.MOV",
+            "semantic_media_target": {
+              "path_flavor": "posix",
+              "normalized_absolute_path": "/movix/program-vectors/relative/Rotated.MOV"
+            },
             "binding": null,
             "presentation_offset": {
               "value": 0,
@@ -429,7 +432,10 @@
               "stream_id": "video",
               "kind": "video"
             },
-            "uri": "relative/Rotated.MOV",
+            "semantic_media_target": {
+              "path_flavor": "posix",
+              "normalized_absolute_path": "/movix/program-vectors/relative/Rotated.MOV"
+            },
             "binding": null,
             "presentation_offset": {
               "value": 0,

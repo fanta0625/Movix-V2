@@ -10,8 +10,11 @@ from movix.core import (
     ContainerStreamBinding,
     EntityId,
     FrameRate,
+    LocalSemanticMediaTarget,
+    OpaqueLegacyMediaTarget,
     ProgramCanvas,
     ProjectSemanticSnapshot,
+    SemanticMediaTarget,
     StreamKind,
     Time,
     TimeRange,
@@ -853,7 +856,7 @@ _AUDIO_REQUIRED_FACTS = (
 @dataclass(frozen=True, slots=True)
 class ProgramSourceDependency:
     source: ProgramSourceKey
-    uri: str
+    semantic_media_target: SemanticMediaTarget
     binding: ContainerStreamBinding | None
     presentation_offset: Time
     declared_duration: Time | None
@@ -867,10 +870,13 @@ class ProgramSourceDependency:
     def __post_init__(self) -> None:
         if not isinstance(self.source, ProgramSourceKey):
             raise TypeError("source must be a ProgramSourceKey")
-        if not isinstance(self.uri, str):
-            raise TypeError("uri must be a string")
-        if not self.uri.strip():
-            raise ValueError("uri must be non-empty")
+        if not isinstance(
+            self.semantic_media_target,
+            (LocalSemanticMediaTarget, OpaqueLegacyMediaTarget),
+        ):
+            raise TypeError(
+                "semantic_media_target must be a SemanticMediaTarget"
+            )
         if self.binding is not None:
             if not isinstance(self.binding, ContainerStreamBinding):
                 raise TypeError("binding must be a ContainerStreamBinding or None")

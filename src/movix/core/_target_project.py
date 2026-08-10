@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 from os import PathLike
-from typing import Sequence as SequenceCollection
+from typing import TYPE_CHECKING, Sequence as SequenceCollection
 from uuid import uuid4
 
 from ._sequence_program import ProgramSettings, Sequence
+from ._media_target import SemanticMediaTarget
 from ._target_timeline import Timeline, TimelineEditor
 from ._types import EntityId, JSONValue, Metadata
 from ._validation import metadata_snapshot, validate_entity_id, validate_metadata
@@ -19,6 +20,9 @@ from .models import (
     VideoStream,
 )
 from .time import TimeRange
+
+if TYPE_CHECKING:
+    from ._expected_media_baseline import ExpectedMediaBaseline
 
 class Project:
     def __init__(
@@ -114,8 +118,9 @@ class Project:
         self,
         *,
         name: str,
-        uri: str,
+        semantic_media_target: SemanticMediaTarget,
         streams: SequenceCollection[AssetStream],
+        expected_media_baseline: ExpectedMediaBaseline | None = None,
         asset_id: EntityId | None = None,
         metadata: Metadata | None = None,
     ) -> Asset:
@@ -132,8 +137,9 @@ class Project:
         asset = Asset(
             id=resolved_id,
             name=name,
-            uri=uri,
+            semantic_media_target=semantic_media_target,
             streams=streams,
+            expected_media_baseline=expected_media_baseline,
             metadata=metadata,
         )
         self._assets = (*self._assets, asset)
@@ -155,6 +161,65 @@ class Project:
             value for value in self._assets if value.id != asset.id
         )
         return asset
+
+    def _replace_asset(
+        self,
+        *,
+        asset_id: EntityId,
+        replacement: Asset | None,
+    ) -> None:
+        """Replace one exact Asset slot while preserving tuple order.
+
+        The editing candidate validates the complete Project after all changes
+        in a transaction have been applied, so this seam intentionally permits
+        a temporarily incomplete cross-domain candidate.
+        """
+        requested_id = validate_entity_id(asset_id)
+        if replacement is not None:
+            if type(replacement) is not Asset:
+                raise CoreError(
+                    ErrorCode.INVALID_ASSET,
+                    "Replacement value must be an exact Asset",
+                    entity_id=requested_id,
+                    path=f"assets.{requested_id}",
+                )
+            if replacement.id != requested_id:
+                raise CoreError(
+                    ErrorCode.INVALID_ASSET,
+                    "Replacement Asset identity does not match the requested slot",
+                    entity_id=requested_id,
+                    path=f"assets.{requested_id}",
+                    details={"replacement_asset_id": replacement.id},
+                )
+
+        index = next(
+            (
+                index
+                for index, current in enumerate(self._assets)
+                if current.id == requested_id
+            ),
+            None,
+        )
+        if index is None:
+            if replacement is None:
+                raise CoreError(
+                    ErrorCode.ENTITY_NOT_FOUND,
+                    "Project asset was not found",
+                    entity_id=requested_id,
+                    path=f"assets.{requested_id}",
+                    details={"entity_type": "asset"},
+                )
+            self._assets = (*self._assets, replacement)
+            return
+
+        if replacement is None:
+            self._assets = self._assets[:index] + self._assets[index + 1 :]
+        else:
+            self._assets = (
+                *self._assets[:index],
+                replacement,
+                *self._assets[index + 1 :],
+            )
 
     def get_asset(self, asset_id: EntityId) -> Asset:
         requested_id = validate_entity_id(asset_id)

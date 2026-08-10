@@ -12,23 +12,23 @@ from movix.core._media_locator_codec import (
     EncodedMediaLocator,
     MediaUriKind,
     ProjectDocumentContext,
-    _MediaLocatorCodecError,
+    MediaLocatorCodecError,
     decode_v04_locator,
     encode_v04_locator,
 )
 from movix.core._media_target import (
     LocalSemanticMediaTarget,
     OpaqueLegacyMediaTarget,
-    _PathFlavor,
+    MediaPathFlavor,
 )
 
 
-def _context(flavor: _PathFlavor, path: str) -> ProjectDocumentContext:
+def _context(flavor: MediaPathFlavor, path: str) -> ProjectDocumentContext:
     return ProjectDocumentContext(flavor, path)
 
 
 def _local(
-    value: object, flavor: _PathFlavor, path: str
+    value: object, flavor: MediaPathFlavor, path: str
 ) -> LocalSemanticMediaTarget:
     assert isinstance(value, LocalSemanticMediaTarget)
     assert value.path_flavor is flavor
@@ -40,86 +40,86 @@ def _local(
     ("context", "target", "uri_kind", "uri"),
     (
         (
-            _context(_PathFlavor.POSIX, "/project/Edit.mov"),
-            LocalSemanticMediaTarget(_PathFlavor.POSIX, "/project/media/clip.mov"),
+            _context(MediaPathFlavor.POSIX, "/project/Edit.mov"),
+            LocalSemanticMediaTarget(MediaPathFlavor.POSIX, "/project/media/clip.mov"),
             MediaUriKind.PROJECT_RELATIVE,
             "media/clip.mov",
         ),
         (
-            _context(_PathFlavor.WINDOWS, "C:/project/Edit.mov"),
+            _context(MediaPathFlavor.WINDOWS, "C:/project/Edit.mov"),
             LocalSemanticMediaTarget(
-                _PathFlavor.WINDOWS, "C:/project/media/clip.mov"
+                MediaPathFlavor.WINDOWS, "C:/project/media/clip.mov"
             ),
             MediaUriKind.PROJECT_RELATIVE,
             "media/clip.mov",
         ),
         (
-            _context(_PathFlavor.WINDOWS, "//server/share/project/Edit.mov"),
+            _context(MediaPathFlavor.WINDOWS, "//server/share/project/Edit.mov"),
             LocalSemanticMediaTarget(
-                _PathFlavor.WINDOWS, "//server/share/project/media/clip.mov"
+                MediaPathFlavor.WINDOWS, "//server/share/project/media/clip.mov"
             ),
             MediaUriKind.PROJECT_RELATIVE,
             "media/clip.mov",
         ),
         (
-            _context(_PathFlavor.POSIX, "/Edit.mov"),
-            LocalSemanticMediaTarget(_PathFlavor.POSIX, "/media/clip.mov"),
+            _context(MediaPathFlavor.POSIX, "/Edit.mov"),
+            LocalSemanticMediaTarget(MediaPathFlavor.POSIX, "/media/clip.mov"),
             MediaUriKind.PROJECT_RELATIVE,
             "media/clip.mov",
         ),
         (
-            _context(_PathFlavor.WINDOWS, "C:/Edit.mov"),
-            LocalSemanticMediaTarget(_PathFlavor.WINDOWS, "C:/media/clip.mov"),
+            _context(MediaPathFlavor.WINDOWS, "C:/Edit.mov"),
+            LocalSemanticMediaTarget(MediaPathFlavor.WINDOWS, "C:/media/clip.mov"),
             MediaUriKind.PROJECT_RELATIVE,
             "media/clip.mov",
         ),
         (
-            _context(_PathFlavor.WINDOWS, "//server/share/Edit.mov"),
+            _context(MediaPathFlavor.WINDOWS, "//server/share/Edit.mov"),
             LocalSemanticMediaTarget(
-                _PathFlavor.WINDOWS, "//server/share/media/clip.mov"
+                MediaPathFlavor.WINDOWS, "//server/share/media/clip.mov"
             ),
             MediaUriKind.PROJECT_RELATIVE,
             "media/clip.mov",
         ),
         (
-            _context(_PathFlavor.POSIX, "/project/Edit.mov"),
-            LocalSemanticMediaTarget(_PathFlavor.POSIX, "/outside/clip.mov"),
+            _context(MediaPathFlavor.POSIX, "/project/Edit.mov"),
+            LocalSemanticMediaTarget(MediaPathFlavor.POSIX, "/outside/clip.mov"),
             MediaUriKind.ABSOLUTE_LOCAL,
             "file:///outside/clip.mov",
         ),
         (
-            _context(_PathFlavor.WINDOWS, "C:/project/Edit.mov"),
-            LocalSemanticMediaTarget(_PathFlavor.WINDOWS, "D:/outside/clip.mov"),
+            _context(MediaPathFlavor.WINDOWS, "C:/project/Edit.mov"),
+            LocalSemanticMediaTarget(MediaPathFlavor.WINDOWS, "D:/outside/clip.mov"),
             MediaUriKind.ABSOLUTE_LOCAL,
             "file:///D:/outside/clip.mov",
         ),
         (
-            _context(_PathFlavor.WINDOWS, "//server/share/project/Edit.mov"),
-            LocalSemanticMediaTarget(_PathFlavor.WINDOWS, "//server/other/clip.mov"),
+            _context(MediaPathFlavor.WINDOWS, "//server/share/project/Edit.mov"),
+            LocalSemanticMediaTarget(MediaPathFlavor.WINDOWS, "//server/other/clip.mov"),
             MediaUriKind.ABSOLUTE_LOCAL,
             "file://server/other/clip.mov",
         ),
         (
-            _context(_PathFlavor.WINDOWS, "//server/share/project/Edit.mov"),
-            LocalSemanticMediaTarget(_PathFlavor.WINDOWS, "//other/share/clip.mov"),
+            _context(MediaPathFlavor.WINDOWS, "//server/share/project/Edit.mov"),
+            LocalSemanticMediaTarget(MediaPathFlavor.WINDOWS, "//other/share/clip.mov"),
             MediaUriKind.ABSOLUTE_LOCAL,
             "file://other/share/clip.mov",
         ),
         (
-            _context(_PathFlavor.WINDOWS, "C:/project/Edit.mov"),
-            LocalSemanticMediaTarget(_PathFlavor.POSIX, "/outside/clip.mov"),
+            _context(MediaPathFlavor.WINDOWS, "C:/project/Edit.mov"),
+            LocalSemanticMediaTarget(MediaPathFlavor.POSIX, "/outside/clip.mov"),
             MediaUriKind.ABSOLUTE_LOCAL,
             "file:///outside/clip.mov",
         ),
         (
-            _context(_PathFlavor.POSIX, "/project/Edit.mov"),
-            LocalSemanticMediaTarget(_PathFlavor.WINDOWS, "C:/outside/clip.mov"),
+            _context(MediaPathFlavor.POSIX, "/project/Edit.mov"),
+            LocalSemanticMediaTarget(MediaPathFlavor.WINDOWS, "C:/outside/clip.mov"),
             MediaUriKind.ABSOLUTE_LOCAL,
             "file:///C:/outside/clip.mov",
         ),
         (
-            _context(_PathFlavor.WINDOWS, "D:/project/Edit.mov"),
-            LocalSemanticMediaTarget(_PathFlavor.WINDOWS, "C:/"),
+            _context(MediaPathFlavor.WINDOWS, "D:/project/Edit.mov"),
+            LocalSemanticMediaTarget(MediaPathFlavor.WINDOWS, "C:/"),
             MediaUriKind.ABSOLUTE_LOCAL,
             "file:///C:/",
         ),
@@ -142,32 +142,32 @@ def test_encode_v04_locator_uses_relative_or_absolute_kind(
     ("context", "target", "uri_kind", "uri"),
     (
         (
-            _context(_PathFlavor.POSIX, "/project/Edit.mov"),
+            _context(MediaPathFlavor.POSIX, "/project/Edit.mov"),
             LocalSemanticMediaTarget(
-                _PathFlavor.POSIX, "/project/caf\u00e9/%#?.mov"
+                MediaPathFlavor.POSIX, "/project/caf\u00e9/%#?.mov"
             ),
             MediaUriKind.PROJECT_RELATIVE,
             "caf%C3%A9/%25%23%3F.mov",
         ),
         (
-            _context(_PathFlavor.WINDOWS, "C:/project/Edit.mov"),
+            _context(MediaPathFlavor.WINDOWS, "C:/project/Edit.mov"),
             LocalSemanticMediaTarget(
-                _PathFlavor.WINDOWS, "C:/project/caf\u00e9/%#?.mov"
+                MediaPathFlavor.WINDOWS, "C:/project/caf\u00e9/%#?.mov"
             ),
             MediaUriKind.PROJECT_RELATIVE,
             "caf%C3%A9/%25%23%3F.mov",
         ),
         (
-            _context(_PathFlavor.WINDOWS, "//srv name/share/project/Edit.mov"),
+            _context(MediaPathFlavor.WINDOWS, "//srv name/share/project/Edit.mov"),
             LocalSemanticMediaTarget(
-                _PathFlavor.WINDOWS, "//srv name/share/other/caf\u00e9.mov"
+                MediaPathFlavor.WINDOWS, "//srv name/share/other/caf\u00e9.mov"
             ),
             MediaUriKind.ABSOLUTE_LOCAL,
             "file://srv%20name/share/other/caf%C3%A9.mov",
         ),
         (
-            _context(_PathFlavor.WINDOWS, "C:/project/Edit.mov"),
-            LocalSemanticMediaTarget(_PathFlavor.WINDOWS, "C:/project/a:b~.mov"),
+            _context(MediaPathFlavor.WINDOWS, "C:/project/Edit.mov"),
+            LocalSemanticMediaTarget(MediaPathFlavor.WINDOWS, "C:/project/a:b~.mov"),
             MediaUriKind.PROJECT_RELATIVE,
             "a%3Ab~.mov",
         ),
@@ -190,14 +190,14 @@ def test_encode_v04_locator_preserves_opaque_exactly() -> None:
 
     encoded = encode_v04_locator(
         target,
-        _context(_PathFlavor.POSIX, "/project/Edit.mov"),
+        _context(MediaPathFlavor.POSIX, "/project/Edit.mov"),
     )
 
     assert encoded == EncodedMediaLocator(MediaUriKind.OPAQUE_LEGACY, target.locator)
     assert decode_v04_locator(
         encoded.uri_kind,
         encoded.uri,
-        _context(_PathFlavor.WINDOWS, "C:/other/Edit.mov"),
+        _context(MediaPathFlavor.WINDOWS, "C:/other/Edit.mov"),
     ) == target
 
 
@@ -217,43 +217,43 @@ def test_encoded_media_locator_is_frozen_slotted_and_closed() -> None:
         (
             MediaUriKind.PROJECT_RELATIVE,
             "media/caf%C3%A9%25%23%3F.mov",
-            _context(_PathFlavor.POSIX, "/project/Edit.mov"),
-            _PathFlavor.POSIX,
+            _context(MediaPathFlavor.POSIX, "/project/Edit.mov"),
+            MediaPathFlavor.POSIX,
             "/project/media/caf\u00e9%#?.mov",
         ),
         (
             MediaUriKind.ABSOLUTE_LOCAL,
             "file:///C:/media/caf%C3%A9%25%23%3F.mov",
-            _context(_PathFlavor.POSIX, "/project/Edit.mov"),
-            _PathFlavor.WINDOWS,
+            _context(MediaPathFlavor.POSIX, "/project/Edit.mov"),
+            MediaPathFlavor.WINDOWS,
             "C:/media/caf\u00e9%#?.mov",
         ),
         (
             MediaUriKind.ABSOLUTE_LOCAL,
             "file:///var/media/caf%C3%A9%25%23%3F.mov",
-            _context(_PathFlavor.WINDOWS, "C:/project/Edit.mov"),
-            _PathFlavor.POSIX,
+            _context(MediaPathFlavor.WINDOWS, "C:/project/Edit.mov"),
+            MediaPathFlavor.POSIX,
             "/var/media/caf\u00e9%#?.mov",
         ),
         (
             MediaUriKind.ABSOLUTE_LOCAL,
             "file://server/share/media/caf%C3%A9%25%23%3F.mov",
-            _context(_PathFlavor.POSIX, "/project/Edit.mov"),
-            _PathFlavor.WINDOWS,
+            _context(MediaPathFlavor.POSIX, "/project/Edit.mov"),
+            MediaPathFlavor.WINDOWS,
             "//server/share/media/caf\u00e9%#?.mov",
         ),
         (
             MediaUriKind.ABSOLUTE_LOCAL,
             "file:///C:/",
-            _context(_PathFlavor.POSIX, "/project/Edit.mov"),
-            _PathFlavor.WINDOWS,
+            _context(MediaPathFlavor.POSIX, "/project/Edit.mov"),
+            MediaPathFlavor.WINDOWS,
             "C:/",
         ),
         (
             MediaUriKind.ABSOLUTE_LOCAL,
             "file:///C%3A/clip.mov",
-            _context(_PathFlavor.WINDOWS, "C:/project/Edit.mov"),
-            _PathFlavor.POSIX,
+            _context(MediaPathFlavor.WINDOWS, "C:/project/Edit.mov"),
+            MediaPathFlavor.POSIX,
             "/C:/clip.mov",
         ),
     ),
@@ -262,7 +262,7 @@ def test_decode_v04_locator_accepts_only_canonical_writer_values(
     uri_kind: MediaUriKind,
     uri: str,
     context: ProjectDocumentContext,
-    flavor: _PathFlavor,
+    flavor: MediaPathFlavor,
     path: str,
 ) -> None:
     target = _local(decode_v04_locator(uri_kind, uri, context), flavor, path)
@@ -274,15 +274,15 @@ def test_decode_v04_locator_accepts_only_canonical_writer_values(
     ("context", "uri"),
     (
         (
-            _context(_PathFlavor.POSIX, "/project/Edit.mov"),
+            _context(MediaPathFlavor.POSIX, "/project/Edit.mov"),
             "file:///project/media/clip.mov",
         ),
         (
-            _context(_PathFlavor.WINDOWS, "C:/project/Edit.mov"),
+            _context(MediaPathFlavor.WINDOWS, "C:/project/Edit.mov"),
             "file:///C:/project/media/clip.mov",
         ),
         (
-            _context(_PathFlavor.WINDOWS, "//server/share/project/Edit.mov"),
+            _context(MediaPathFlavor.WINDOWS, "//server/share/project/Edit.mov"),
             "file://server/share/project/media/clip.mov",
         ),
     ),
@@ -290,7 +290,7 @@ def test_decode_v04_locator_accepts_only_canonical_writer_values(
 def test_decode_v04_locator_rejects_in_context_absolute_local_pairs(
     context: ProjectDocumentContext, uri: str
 ) -> None:
-    with pytest.raises(_MediaLocatorCodecError) as raised:
+    with pytest.raises(MediaLocatorCodecError) as raised:
         decode_v04_locator(MediaUriKind.ABSOLUTE_LOCAL, uri, context)
 
     assert raised.value.reason == "document_invalid"
@@ -301,39 +301,39 @@ def test_decode_v04_locator_rejects_in_context_absolute_local_pairs(
     ("context", "uri"),
     (
         (
-            _context(_PathFlavor.POSIX, "/project/dir/Edit.mov"),
+            _context(MediaPathFlavor.POSIX, "/project/dir/Edit.mov"),
             "file:///project/dir",
         ),
         (
-            _context(_PathFlavor.POSIX, "/project/dir/Edit.mov"),
+            _context(MediaPathFlavor.POSIX, "/project/dir/Edit.mov"),
             "file:///project",
         ),
         (
-            _context(_PathFlavor.POSIX, "/project/dir/Edit.mov"),
+            _context(MediaPathFlavor.POSIX, "/project/dir/Edit.mov"),
             "file:///",
         ),
         (
-            _context(_PathFlavor.WINDOWS, "C:/project/dir/Edit.mov"),
+            _context(MediaPathFlavor.WINDOWS, "C:/project/dir/Edit.mov"),
             "file:///C:/project/dir",
         ),
         (
-            _context(_PathFlavor.WINDOWS, "C:/project/dir/Edit.mov"),
+            _context(MediaPathFlavor.WINDOWS, "C:/project/dir/Edit.mov"),
             "file:///C:/project",
         ),
         (
-            _context(_PathFlavor.WINDOWS, "C:/project/dir/Edit.mov"),
+            _context(MediaPathFlavor.WINDOWS, "C:/project/dir/Edit.mov"),
             "file:///C:/",
         ),
         (
-            _context(_PathFlavor.WINDOWS, "//server/share/project/dir/Edit.mov"),
+            _context(MediaPathFlavor.WINDOWS, "//server/share/project/dir/Edit.mov"),
             "file://server/share/project/dir",
         ),
         (
-            _context(_PathFlavor.WINDOWS, "//server/share/project/dir/Edit.mov"),
+            _context(MediaPathFlavor.WINDOWS, "//server/share/project/dir/Edit.mov"),
             "file://server/share/project",
         ),
         (
-            _context(_PathFlavor.WINDOWS, "//server/share/project/dir/Edit.mov"),
+            _context(MediaPathFlavor.WINDOWS, "//server/share/project/dir/Edit.mov"),
             "file://server/share",
         ),
     ),
@@ -390,11 +390,11 @@ def test_decode_v04_locator_accepts_absolute_targets_without_nonempty_relative(
 def test_decode_v04_locator_rejects_noncanonical_or_unknown_values(
     uri_kind: object, uri: str, reason: str
 ) -> None:
-    with pytest.raises(_MediaLocatorCodecError) as raised:
+    with pytest.raises(MediaLocatorCodecError) as raised:
         decode_v04_locator(
             uri_kind,
             uri,
-            _context(_PathFlavor.POSIX, "/project/Edit.mov"),
+            _context(MediaPathFlavor.POSIX, "/project/Edit.mov"),
         )
 
     assert raised.value.reason == reason
@@ -402,28 +402,28 @@ def test_decode_v04_locator_rejects_noncanonical_or_unknown_values(
 
 
 def test_v04_context_and_target_rejections_use_closed_reasons() -> None:
-    with pytest.raises(_MediaLocatorCodecError) as missing_encode:
+    with pytest.raises(MediaLocatorCodecError) as missing_encode:
         encode_v04_locator(
-            LocalSemanticMediaTarget(_PathFlavor.POSIX, "/project/clip.mov")
+            LocalSemanticMediaTarget(MediaPathFlavor.POSIX, "/project/clip.mov")
         )
     assert missing_encode.value.reason == "document_context_missing"
     assert missing_encode.value.field == "target_context"
 
-    with pytest.raises(_MediaLocatorCodecError) as missing_decode:
+    with pytest.raises(MediaLocatorCodecError) as missing_decode:
         decode_v04_locator(MediaUriKind.ABSOLUTE_LOCAL, "file:///clip.mov")
     assert missing_decode.value.reason == "document_context_missing"
     assert missing_decode.value.field == "source_context"
 
-    with pytest.raises(_MediaLocatorCodecError) as invalid_target:
+    with pytest.raises(MediaLocatorCodecError) as invalid_target:
         encode_v04_locator(
             object(),
-            _context(_PathFlavor.POSIX, "/project/Edit.mov"),
+            _context(MediaPathFlavor.POSIX, "/project/Edit.mov"),
         )
     assert invalid_target.value.reason == "semantic_target_invalid"
     assert invalid_target.value.field == "target"
 
-    with pytest.raises(_MediaLocatorCodecError) as invalid_context:
-        ProjectDocumentContext(_PathFlavor.POSIX, "C:/Edit.mov")
+    with pytest.raises(MediaLocatorCodecError) as invalid_context:
+        ProjectDocumentContext(MediaPathFlavor.POSIX, "C:/Edit.mov")
     assert invalid_context.value.reason == "context_path_flavor_mismatch"
     assert invalid_context.value.field == "document_path"
 
@@ -440,8 +440,8 @@ def test_v04_codec_does_not_use_cwd_or_filesystem_apis(
     monkeypatch.setattr(Path, "resolve", fail)
     monkeypatch.setattr(Path, "is_absolute", fail)
 
-    context = _context(_PathFlavor.POSIX, "/project/Edit.mov")
-    target = LocalSemanticMediaTarget(_PathFlavor.POSIX, "/project/media/clip.mov")
+    context = _context(MediaPathFlavor.POSIX, "/project/Edit.mov")
+    target = LocalSemanticMediaTarget(MediaPathFlavor.POSIX, "/project/media/clip.mov")
     encoded = encode_v04_locator(target, context)
 
     assert decode_v04_locator(encoded.uri_kind, encoded.uri, context) == target
@@ -452,6 +452,7 @@ def test_v04_foundation_stays_private_and_has_no_legacy_aliases() -> None:
     assert "EncodedMediaLocator" not in core_public_names
     assert "encode_v04_locator" not in core_public_names
     assert "decode_v04_locator" not in core_public_names
-    assert not hasattr(codec, "decode_legacy_media_locator")
-    assert not hasattr(codec, "_decode_legacy_locator")
-    assert not hasattr(codec, "_LegacyLocatorCodecError")
+    assert hasattr(codec, "decode_legacy_media_locator")
+    assert not hasattr(codec, "decode" + "_legacy_locator")
+    assert not hasattr(codec, "_" + "MediaLocatorCodecError")
+    assert not hasattr(codec, "_" + "PathFlavor")

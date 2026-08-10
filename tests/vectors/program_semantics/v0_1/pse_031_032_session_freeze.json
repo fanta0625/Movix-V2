@@ -234,7 +234,10 @@
               "stream_id": "video",
               "kind": "video"
             },
-            "uri": "media/video-asset.mov",
+            "semantic_media_target": {
+              "path_flavor": "posix",
+              "normalized_absolute_path": "/movix/program-vectors/media/video-asset.mov"
+            },
             "binding": {
               "container_stream_index": 0,
               "kind": "video",
@@ -439,7 +442,10 @@
               "stream_id": "video",
               "kind": "video"
             },
-            "uri": "media/video-asset.mov",
+            "semantic_media_target": {
+              "path_flavor": "posix",
+              "normalized_absolute_path": "/movix/program-vectors/media/video-asset.mov"
+            },
             "binding": {
               "container_stream_index": 0,
               "kind": "video",
@@ -683,7 +689,10 @@
               "stream_id": "video",
               "kind": "video"
             },
-            "uri": "media/video-asset.mov",
+            "semantic_media_target": {
+              "path_flavor": "posix",
+              "normalized_absolute_path": "/movix/program-vectors/media/video-asset.mov"
+            },
             "binding": {
               "container_stream_index": 0,
               "kind": "video",
@@ -901,7 +910,10 @@
               "stream_id": "video",
               "kind": "video"
             },
-            "uri": "media/video-asset.mov",
+            "semantic_media_target": {
+              "path_flavor": "posix",
+              "normalized_absolute_path": "/movix/program-vectors/media/video-asset.mov"
+            },
             "binding": {
               "container_stream_index": 0,
               "kind": "video",

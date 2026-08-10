@@ -960,7 +960,7 @@ class ProgramMediaRevisionConstraint(str, Enum):
 @dataclass(frozen=True, slots=True)
 class ProgramSourceDependency:
     source: ProgramSourceKey
-    uri: str
+    semantic_media_target: SemanticMediaTarget
     binding: ContainerStreamBinding | None
     presentation_offset: Time
     declared_duration: Time | None
@@ -979,7 +979,7 @@ class ProgramSourceDependency:
 | VIDEO | frame rate/mode与display transform按Core逐值；sample rate为`None` | 不适用 | bytes、binding、revision、video timing、coded raster、source PAR |
 | AUDIO | video字段与transform均为`None` | declared sample rate按Core逐值 | bytes、binding、revision、audio timing |
 
-`uri`保留Project exact字符串，不做path resolve、case folding或filesystem normalization。`binding=None`原样保留；preflight必须阻塞或要求正确恢复，不能猜流。`declared_* = None`是Core声明事实，必要物理信息由required facts交给preflight，不产生semantic unknown。
+`semantic_media_target`直接逐值投影Core `Asset.semantic_media_target`，不创建Program target DTO、字符串shadow field或兼容别名。local与opaque target都属于合法语义依赖；Program不解析locator、不判断opaque是否可用、不访问filesystem或执行probe。`binding=None`原样保留；preflight必须阻塞或要求正确恢复，不能猜流。`declared_* = None`是Core声明事实，必要物理信息由required facts交给preflight，不产生semantic unknown。`semantic_media_target`不包含expected media baseline。
 
 首版唯一revision constraint是`MATCH_ACCEPTED_BASELINE`：执行时的exact source必须匹配该consumer请求已经冻结或接受的baseline。当前Core没有typed media revision baseline字段，evaluator不得从metadata或文件猜一个值；actual baseline、observation及比较结果由后继media/consumer preflight拥有。该constraint仍保证两端要求的是“同一个已接受baseline”，而不是Preview/Export各自发明revision政策。
 

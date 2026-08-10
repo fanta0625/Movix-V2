@@ -10,6 +10,8 @@ import movix.program.evaluation as evaluation
 from movix.core import (
     AudioStream,
     FrameRate,
+    LocalSemanticMediaTarget,
+    MediaPathFlavor,
     MediaClip,
     ProgramCanvas,
     ProgramSettings,
@@ -102,7 +104,10 @@ def _add_asset(
     project.add_asset(
         asset_id=asset_id,
         name=asset_id,
-        uri=f"media/{asset_id}.mov",
+        semantic_media_target=LocalSemanticMediaTarget(
+            MediaPathFlavor.POSIX,
+            f"/program/media/{asset_id}.mov",
+        ),
         streams=tuple(streams),
     )
 

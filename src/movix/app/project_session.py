@@ -7,7 +7,13 @@ from threading import Lock
 from typing import TypeAlias
 from uuid import uuid4
 
-from movix.core import CoreError, EntityId, Project
+from movix.core import (
+    CoreError,
+    EntityId,
+    MediaPathFlavor,
+    Project,
+    ProjectDocumentContext,
+)
 from movix.core._project_semantic_snapshot import (
     ProjectSemanticSnapshot,
     create_project_semantic_snapshot,
@@ -22,6 +28,7 @@ from movix.editing._project_history import (
     PreparedProjectCommit,
     ProjectEditResult as _InternalProjectEditResult,
     ProjectHistoryState,
+    ProjectMutationTransaction,
 )
 from movix.editing._project_history_engine import (
     ProjectPreparationResult,
@@ -298,6 +305,8 @@ class _PublishedSessionState:
     path: Path
     source_kind: DocumentSourceKind
     source_schema: str
+    source_context_id: EntityId
+    source_context_revision: int
     project_revision: int
     session_revision: int
     status: ProjectSessionStatus
@@ -307,6 +316,39 @@ class _PublishedSessionState:
     @property
     def dirty(self) -> bool:
         return self.saved_baseline is None or self.semantic_snapshot != self.saved_baseline
+
+
+@dataclass(frozen=True, slots=True)
+class _ProjectSessionSourceContext:
+    session_id: EntityId
+    source_context_id: EntityId
+    source_context_revision: int
+    path: Path
+    source_kind: DocumentSourceKind
+    source_schema: str
+    document_context: ProjectDocumentContext
+
+    def __post_init__(self) -> None:
+        validate_entity_id(self.session_id)
+        validate_entity_id(self.source_context_id)
+        if (
+            isinstance(self.source_context_revision, bool)
+            or not isinstance(self.source_context_revision, int)
+            or self.source_context_revision < 0
+        ):
+            raise ValueError(
+                "source_context_revision must be a non-bool non-negative integer"
+            )
+        if not isinstance(self.path, Path) or not self.path.is_absolute():
+            raise ValueError("path must be an absolute Path")
+        if not isinstance(self.source_kind, DocumentSourceKind):
+            raise TypeError("source_kind must be a DocumentSourceKind")
+        if not isinstance(self.source_schema, str) or not self.source_schema.strip():
+            raise ValueError("source_schema must be non-empty")
+        if not isinstance(self.document_context, ProjectDocumentContext):
+            raise TypeError("document_context must be a ProjectDocumentContext")
+        if self.document_context != _document_context_from_path(self.path):
+            raise ValueError("document_context must match the exact ProjectSession path")
 
 
 @dataclass(frozen=True, slots=True)
@@ -446,6 +488,7 @@ class ProjectSession:
         "_session_id",
         "_terminal_editing",
         "_terminal_observation",
+        "_terminal_source_context",
     )
 
     def __init__(
@@ -481,6 +524,8 @@ class ProjectSession:
             path=path,
             source_kind=source_kind,
             source_schema=source_schema,
+            source_context_id=_new_id("source-context"),
+            source_context_revision=0,
             project_revision=0,
             session_revision=0,
             status=ProjectSessionStatus.READY,
@@ -489,6 +534,7 @@ class ProjectSession:
         )
         self._terminal_editing: ProjectEditObservation | None = None
         self._terminal_observation: ProjectSessionObservation | None = None
+        self._terminal_source_context: _ProjectSessionSourceContext | None = None
         self._prepared_edits: dict[EntityId, PreparedProjectCommit] = {}
         self._editing = _bind_project_edit_session(self)
 
@@ -511,6 +557,16 @@ class ProjectSession:
     @property
     def editing(self) -> ProjectEditSession:
         return self._editing
+
+    def _observe_source_context(self) -> _ProjectSessionSourceContext:
+        """Return the session-owned immutable source-context projection."""
+        with self._lock:
+            state = self._published
+            if state is not None:
+                return _source_context_from_state(state, self._session_id)
+            if self._terminal_source_context is None:
+                raise AssertionError("terminal ProjectSession source context is missing")
+            return self._terminal_source_context
 
     def observe(self) -> ProjectSessionObservation:
         with self._lock:
@@ -563,6 +619,78 @@ class ProjectSession:
         if isinstance(prepared, ProjectEditResult):
             return prepared
         return self._commit_edit(prepared)
+
+    def _execute_asset_transaction(
+        self,
+        transaction: ProjectMutationTransaction,
+        *,
+        expected_source_context_id: EntityId | None = None,
+        expected_source_context_revision: int | None = None,
+    ) -> ProjectEditResult:
+        prepared = self._prepare_asset_transaction(
+            transaction,
+            expected_source_context_id=expected_source_context_id,
+            expected_source_context_revision=expected_source_context_revision,
+        )
+        if isinstance(prepared, ProjectEditResult):
+            return prepared
+        return self._commit_edit(
+            prepared,
+            expected_source_context_id=expected_source_context_id,
+            expected_source_context_revision=expected_source_context_revision,
+        )
+
+    def _prepare_asset_transaction(
+        self,
+        transaction: ProjectMutationTransaction,
+        *,
+        expected_source_context_id: EntityId | None = None,
+        expected_source_context_revision: int | None = None,
+    ) -> PreparedProjectCommit | ProjectEditResult:
+        """Prepare one owner-internal Asset transaction without publishing it."""
+        if not isinstance(transaction, ProjectMutationTransaction):
+            raise TypeError("transaction must be a ProjectMutationTransaction")
+        _validate_source_context_expectation(
+            expected_source_context_id,
+            expected_source_context_revision,
+        )
+        captured = self._capture_editable()
+        if isinstance(captured, ProjectEditResult):
+            return _with_transaction(captured, transaction.transaction_id)
+        state, observation = captured
+        if expected_source_context_id is not None:
+            if (
+                state.source_context_id != expected_source_context_id
+                or state.source_context_revision != expected_source_context_revision
+            ):
+                return _rejected(
+                    ProjectEditingErrorCode.PROJECT_STALE,
+                    "Expected media source context is stale",
+                    observation,
+                    details={
+                        "reason": "source_context_changed",
+                        "expected_source_context_id": expected_source_context_id,
+                        "expected_source_context_revision": (
+                            expected_source_context_revision
+                        ),
+                        "actual_source_context_id": state.source_context_id,
+                        "actual_source_context_revision": (
+                            state.source_context_revision
+                        ),
+                    },
+                    transaction_id=transaction.transaction_id,
+                )
+        prepared = prepare_project_execute(
+            candidate=state.project,
+            history=state.history,
+            project_revision=state.project_revision,
+            session_id=self._session_id,
+            base_state_id=state.state_id,
+            transaction=transaction,
+            entry_id=_new_id("entry"),
+            prepare_id=_new_id("prepare"),
+        )
+        return self._finish_preparation(prepared, state.state_id)
 
     def undo_editing(self, *, expected: ProjectEditVersion) -> ProjectEditResult:
         return self._replay(expected=expected, undo=True)
@@ -713,17 +841,47 @@ class ProjectSession:
         prepared: PreparedProjectCommit,
         *,
         fallback_transaction_id: EntityId | None = None,
+        expected_source_context_id: EntityId | None = None,
+        expected_source_context_revision: int | None = None,
     ) -> ProjectEditResult:
+        _validate_source_context_expectation(
+            expected_source_context_id,
+            expected_source_context_revision,
+        )
         with self._lock:
             state = self._published
-            if (
+            actual_source_context = (
+                self._terminal_source_context
+                if state is None
+                else _source_context_from_state(state, self._session_id)
+            )
+            source_context_changed = (
+                actual_source_context is not None
+                and _source_context_expectation_differs(
+                    actual_source_context,
+                    expected_source_context_id,
+                    expected_source_context_revision,
+                )
+            )
+            prepared_is_owned = self._prepared_edits.get(prepared.prepare_id) is prepared
+            invalid = (
                 state is None
                 or state.status is not ProjectSessionStatus.READY
                 or prepared.session_id != self._session_id
-                or prepared.base_state_id != state.state_id
-                or prepared.expected_project_revision != state.project_revision
-                or self._prepared_edits.get(prepared.prepare_id) is not prepared
-            ):
+                or source_context_changed
+                or (
+                    state is not None
+                    and prepared.base_state_id != state.state_id
+                    and not source_context_changed
+                )
+                or (
+                    state is not None
+                    and prepared.expected_project_revision != state.project_revision
+                    and not source_context_changed
+                )
+                or not prepared_is_owned
+            )
+            if invalid:
                 observation = (
                     self._terminal_editing
                     if state is None
@@ -731,12 +889,41 @@ class ProjectSession:
                 )
                 if observation is None:
                     raise AssertionError("editing observation is missing")
-                if self._prepared_edits.get(prepared.prepare_id) is prepared:
+                if prepared_is_owned:
                     del self._prepared_edits[prepared.prepare_id]
+                if source_context_changed:
+                    error_code = ProjectEditingErrorCode.PROJECT_STALE
+                    error_message = "Expected media source context is stale"
+                    error_details = _source_context_mismatch_details(
+                        expected_source_context_id,
+                        expected_source_context_revision,
+                        actual_source_context,
+                    )
+                elif state is None:
+                    error_code = ProjectEditingErrorCode.SESSION_STALE
+                    error_message = "Project Session is terminal"
+                    error_details = {"reason": "session_closed"}
+                elif state.status is not ProjectSessionStatus.READY:
+                    if expected_source_context_id is not None:
+                        error_code = ProjectEditingErrorCode.SESSION_NOT_EDITABLE
+                        error_message = "Project Session is not accepting edits"
+                        error_details = {
+                            "reason": "session_not_editable",
+                            "status": state.status.value,
+                        }
+                    else:
+                        error_code = ProjectEditingErrorCode.PROJECT_STALE
+                        error_message = "Prepared Project edit is stale"
+                        error_details = {}
+                else:
+                    error_code = ProjectEditingErrorCode.PROJECT_STALE
+                    error_message = "Prepared Project edit is stale"
+                    error_details = {}
                 return _rejected(
-                    ProjectEditingErrorCode.PROJECT_STALE,
-                    "Prepared Project edit is stale",
+                    error_code,
+                    error_message,
                     observation,
+                    details=error_details,
                     transaction_id=prepared.transaction_id or fallback_transaction_id,
                 )
             captured = state
@@ -753,6 +940,19 @@ class ProjectSession:
             )
         with self._lock:
             current = self._published
+            current_source_context = (
+                self._terminal_source_context
+                if current is None
+                else _source_context_from_state(current, self._session_id)
+            )
+            source_context_changed = (
+                current_source_context is not None
+                and _source_context_expectation_differs(
+                    current_source_context,
+                    expected_source_context_id,
+                    expected_source_context_revision,
+                )
+            )
             if current is not captured:
                 observation = (
                     self._terminal_editing
@@ -763,10 +963,39 @@ class ProjectSession:
                     raise AssertionError("editing observation is missing")
                 if self._prepared_edits.get(prepared.prepare_id) is prepared:
                     del self._prepared_edits[prepared.prepare_id]
+                if source_context_changed:
+                    error_code = ProjectEditingErrorCode.PROJECT_STALE
+                    error_message = "Expected media source context is stale"
+                    error_details = _source_context_mismatch_details(
+                        expected_source_context_id,
+                        expected_source_context_revision,
+                        current_source_context,
+                    )
+                elif current is None:
+                    error_code = ProjectEditingErrorCode.SESSION_STALE
+                    error_message = "Project Session is terminal"
+                    error_details = {"reason": "session_closed"}
+                elif current.status is not ProjectSessionStatus.READY:
+                    if expected_source_context_id is not None:
+                        error_code = ProjectEditingErrorCode.SESSION_NOT_EDITABLE
+                        error_message = "Project Session is not accepting edits"
+                        error_details = {
+                            "reason": "session_not_editable",
+                            "status": current.status.value,
+                        }
+                    else:
+                        error_code = ProjectEditingErrorCode.PROJECT_STALE
+                        error_message = "Prepared Project edit base state was replaced"
+                        error_details = {}
+                else:
+                    error_code = ProjectEditingErrorCode.PROJECT_STALE
+                    error_message = "Prepared Project edit base state was replaced"
+                    error_details = {}
                 return _rejected(
-                    ProjectEditingErrorCode.PROJECT_STALE,
-                    "Prepared Project edit base state was replaced",
+                    error_code,
+                    error_message,
                     observation,
+                    details=error_details,
                     transaction_id=prepared.transaction_id,
                 )
             if snapshot != prepared.next_candidate_snapshot:
@@ -1104,6 +1333,19 @@ class ProjectSession:
                 path=prepared.path,
                 source_kind=DocumentSourceKind.CANONICAL,
                 source_schema=PROJECT_JSON_SCHEMA,
+                source_context_revision=(
+                    state.source_context_revision
+                    + (
+                        1
+                        if _source_context_facts_changed(
+                            state,
+                            path=prepared.path,
+                            source_kind=DocumentSourceKind.CANONICAL,
+                            source_schema=PROJECT_JSON_SCHEMA,
+                        )
+                        else 0
+                    )
+                ),
                 session_revision=state.session_revision + 1,
                 last_error=None,
             )
@@ -1541,6 +1783,10 @@ class ProjectSession:
                 )
                 self._terminal_editing = terminal_editing
                 self._terminal_observation = terminal
+                self._terminal_source_context = _source_context_from_state(
+                    state,
+                    self._session_id,
+                )
                 self._published = None
                 self._prepared_edits.clear()
         if rejection is not None:
@@ -1869,6 +2115,110 @@ def _observation_from_state(
         create_project_semantic_snapshot(project),
         _editing_observation(_editing_state(state, session_id)),
     )
+
+
+def _source_context_from_state(
+    state: _PublishedSessionState,
+    session_id: EntityId,
+) -> _ProjectSessionSourceContext:
+    return _ProjectSessionSourceContext(
+        session_id=session_id,
+        source_context_id=state.source_context_id,
+        source_context_revision=state.source_context_revision,
+        path=state.path,
+        source_kind=state.source_kind,
+        source_schema=state.source_schema,
+        document_context=_document_context_from_path(state.path),
+    )
+
+
+def _document_context_from_path(path: Path) -> ProjectDocumentContext:
+    """Build Core's document context from the already-canonical Path facts."""
+    if not isinstance(path, Path) or not path.is_absolute():
+        raise ValueError("Project document path must be an absolute Path")
+    document_path = path.as_posix()
+    if (
+        len(document_path) >= 3
+        and document_path[1] == ":"
+        and document_path[2] == "/"
+        and _is_ascii_alpha(document_path[0])
+    ):
+        document_path = document_path[0].upper() + document_path[1:]
+        flavor = MediaPathFlavor.WINDOWS
+    elif document_path.startswith("//"):
+        flavor = MediaPathFlavor.WINDOWS
+    elif document_path.startswith("/"):
+        flavor = MediaPathFlavor.POSIX
+    else:
+        raise ValueError("Project document path has no known absolute path flavor")
+    return ProjectDocumentContext(flavor, document_path)
+
+
+def _source_context_facts_changed(
+    state: _PublishedSessionState,
+    *,
+    path: Path,
+    source_kind: DocumentSourceKind,
+    source_schema: str,
+) -> bool:
+    return (
+        state.path != path
+        or state.source_kind is not source_kind
+        or state.source_schema != source_schema
+    )
+
+
+def _validate_source_context_expectation(
+    source_context_id: EntityId | None,
+    source_context_revision: int | None,
+) -> None:
+    if (source_context_id is None) != (source_context_revision is None):
+        raise ValueError(
+            "source context expectation requires both identity and revision"
+        )
+    if source_context_id is not None:
+        validate_entity_id(source_context_id)
+        if (
+            isinstance(source_context_revision, bool)
+            or not isinstance(source_context_revision, int)
+            or source_context_revision < 0
+        ):
+            raise ValueError(
+                "source_context_revision must be a non-bool non-negative integer"
+            )
+
+
+def _source_context_expectation_differs(
+    actual: _ProjectSessionSourceContext,
+    expected_source_context_id: EntityId | None,
+    expected_source_context_revision: int | None,
+) -> bool:
+    if expected_source_context_id is None:
+        return False
+    return (
+        actual.source_context_id != expected_source_context_id
+        or actual.source_context_revision != expected_source_context_revision
+    )
+
+
+def _source_context_mismatch_details(
+    expected_source_context_id: EntityId | None,
+    expected_source_context_revision: int | None,
+    actual: _ProjectSessionSourceContext | None,
+) -> dict[str, object]:
+    if actual is None or expected_source_context_id is None:
+        raise AssertionError("source context mismatch requires complete correlation")
+    return {
+        "reason": "source_context_changed",
+        "expected_source_context_id": expected_source_context_id,
+        "expected_source_context_revision": expected_source_context_revision,
+        "actual_source_context_id": actual.source_context_id,
+        "actual_source_context_revision": actual.source_context_revision,
+    }
+
+
+def _is_ascii_alpha(value: str) -> bool:
+    return ("A" <= value <= "Z") or ("a" <= value <= "z")
 
 
 def _with_transaction(

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from fractions import Fraction
+
 from movix.core import FrameRate, Time, VideoDisplayTransform, VideoFrameRateMode
 from movix.media import (
     CadenceProbeMode,
@@ -35,6 +37,10 @@ def make_probe(
                     else None
                 ),
                 display_transform=VideoDisplayTransform(90, True),
+                time_base=Fraction(1, 90_000),
+                coded_width_pixels=1_920,
+                coded_height_pixels=1_080,
+                pixel_aspect_ratio=Fraction(1, 1),
             ),
             ProbedAudioStream(
                 container_stream_index=2,
@@ -43,6 +49,7 @@ def make_probe(
                 first_presentation_time=Time(-28_999, 30_000),
                 presentation_offset=Time(1_001, 30_000),
                 sample_rate=48_000,
+                time_base=Fraction(1, 48_000),
             ),
         ),
         ignored_streams=(

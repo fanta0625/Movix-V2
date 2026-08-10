@@ -40,6 +40,21 @@ from .media_time import (
     VideoTimeResolution,
     resolve_video_at,
 )
+from ._expected_media_baseline import (
+    ExpectedMediaBaseline,
+    PhysicalStreamSignature,
+)
+from ._media_locator_codec import (
+    MediaLocatorCodecError,
+    ProjectDocumentContext,
+    decode_legacy_media_locator,
+)
+from ._media_target import (
+    LocalSemanticMediaTarget,
+    MediaPathFlavor,
+    OpaqueLegacyMediaTarget,
+    SemanticMediaTarget,
+)
 from .models import (
     AVClipLink,
     Asset,
@@ -70,11 +85,17 @@ __all__ = [
     "LinkedAVClips",
     "LinkedAVSplitIds",
     "LinkedAVSplitResult",
+    "LocalSemanticMediaTarget",
+    "MediaLocatorCodecError",
+    "MediaPathFlavor",
     "MediaClip",
     "Metadata",
+    "OpaqueLegacyMediaTarget",
+    "PhysicalStreamSignature",
     "ProgramCanvas",
     "ProgramSettings",
     "Project",
+    "ProjectDocumentContext",
     "ProjectFormatError",
     "ProjectFormatErrorCode",
     "PROJECT_JSON_LEGACY_SCHEMAS",
@@ -92,6 +113,7 @@ __all__ = [
     "ResolvedVideoLayer",
     "ResolvedVideoOutsideTimeline",
     "SecondsValue",
+    "SemanticMediaTarget",
     "Sequence",
     "SplitResult",
     "StreamKind",
@@ -108,6 +130,8 @@ __all__ = [
     "VideoStream",
     "VideoTimeResolution",
     "create_project_semantic_snapshot",
+    "decode_legacy_media_locator",
+    "ExpectedMediaBaseline",
     "migrate_legacy_project",
     "resolve_video_at",
 ]

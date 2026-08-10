@@ -26,6 +26,9 @@ from movix.core._project_migration import (
     migrate_legacy_project,
 )
 from movix.core._sequence_program import ProgramCanvas, ProgramSettings
+from movix.core._media_locator_codec import ProjectDocumentContext
+from movix.core._media_target import LocalSemanticMediaTarget, MediaPathFlavor
+from tests.core.support import legacy_project_to_dict
 
 
 def make_settings(rate: FrameRate = FrameRate(25, 1)) -> ProgramSettings:
@@ -33,6 +36,10 @@ def make_settings(rate: FrameRate = FrameRate(25, 1)) -> ProgramSettings:
         rate,
         ProgramCanvas(1_920, 1_080, Fraction(1, 1)),
     )
+
+
+def source_context() -> ProjectDocumentContext:
+    return ProjectDocumentContext(MediaPathFlavor.POSIX, "/project/Edit.mov")
 
 
 def make_intent(
@@ -61,7 +68,9 @@ def make_rich_legacy_project() -> Project:
     project.add_asset(
         asset_id="asset-1",
         name="Camera",
-        uri="media/camera.mov",
+        semantic_media_target=LocalSemanticMediaTarget(
+            MediaPathFlavor.POSIX, "/project/media/camera.mov"
+        ),
         streams=(
             VideoStream(
                 id="video-1",
@@ -112,14 +121,18 @@ def make_rich_legacy_project() -> Project:
 def test_single_timeline_migration_is_lossless_and_does_not_read_main() -> None:
     legacy = make_rich_legacy_project()
     legacy.set_main_timeline(None)
-    source = legacy.to_dict()
+    source = legacy_project_to_dict(
+        legacy, asset_locators={"asset-1": "media/camera.mov"}
+    )
     before = deepcopy(source)
 
-    result = migrate_legacy_project(source, intent=make_intent())
+    result = migrate_legacy_project(
+        source, source_context=source_context(), intent=make_intent()
+    )
 
     assert source == before
     assert result.source_schema == "movix.project.v0.2"
-    assert result.target_schema == "movix.project.v0.3"
+    assert result.target_schema == "movix.project.v0.4"
     assert result.kind == ProjectMigrationKind.LOSSLESS_EXISTING_GRAPH
     assert result.source_timeline_id == "timeline-main"
     target = result.project
@@ -133,7 +146,7 @@ def test_single_timeline_migration_is_lossless_and_does_not_read_main() -> None:
     assert target.timeline.tracks == legacy.timelines[0].tracks
     assert target.timeline.av_clip_links == legacy.timelines[0].av_clip_links
     assert target.sequence.program_settings.edit_rate == legacy.timelines[0].edit_rate
-    assert "edit_rate" not in target.to_dict()["timeline"]
+    assert not hasattr(target.timeline, "edit_rate")
 
 
 def test_zero_timeline_requires_explicit_empty_graph_and_preserves_assets() -> None:
@@ -141,17 +154,24 @@ def test_zero_timeline_requires_explicit_empty_graph_and_preserves_assets() -> N
     legacy.add_asset(
         asset_id="asset-1",
         name="Audio",
-        uri="media/audio.wav",
+        semantic_media_target=LocalSemanticMediaTarget(
+            MediaPathFlavor.POSIX, "/project/media/audio.wav"
+        ),
         streams=(AudioStream(id="audio-1", duration=Time.seconds(5), sample_rate=48_000),),
     )
-    source = legacy.to_dict()
+    source = legacy_project_to_dict(
+        legacy, asset_locators={"asset-1": "media/audio.wav"}
+    )
 
     with pytest.raises(ProjectMigrationError) as rejected:
-        migrate_legacy_project(source, intent=make_intent())
+        migrate_legacy_project(
+            source, source_context=source_context(), intent=make_intent()
+        )
     assert rejected.value.code == ProjectMigrationErrorCode.TIMELINE_TARGET_MISMATCH
 
     result = migrate_legacy_project(
         source,
+        source_context=source_context(),
         intent=make_intent(
             mode=ProjectMigrationMode.CREATE_EMPTY_GRAPH,
             timeline_id="created-timeline",
@@ -174,11 +194,15 @@ def test_multiple_timelines_are_always_typed_blocked_without_source_changes() ->
         edit_rate=FrameRate(25, 1),
     )
     legacy.set_main_timeline("timeline-main")
-    source = legacy.to_dict()
+    source = legacy_project_to_dict(
+        legacy, asset_locators={"asset-1": "media/camera.mov"}
+    )
     before = deepcopy(source)
 
     with pytest.raises(ProjectMigrationError) as raised:
-        migrate_legacy_project(source, intent=make_intent())
+        migrate_legacy_project(
+            source, source_context=source_context(), intent=make_intent()
+        )
 
     assert raised.value.code == ProjectMigrationErrorCode.TIMELINE_COUNT_UNSUPPORTED
     assert source == before
@@ -209,11 +233,16 @@ def test_single_timeline_rejects_identity_rate_and_mode_mismatch(
     intent: ProjectMigrationIntent,
     code: ProjectMigrationErrorCode,
 ) -> None:
-    source = make_rich_legacy_project().to_dict()
+    source = legacy_project_to_dict(
+        make_rich_legacy_project(),
+        asset_locators={"asset-1": "media/camera.mov"},
+    )
     before = deepcopy(source)
 
     with pytest.raises(ProjectMigrationError) as raised:
-        migrate_legacy_project(source, intent=intent)
+        migrate_legacy_project(
+            source, source_context=source_context(), intent=intent
+        )
 
     assert raised.value.code == code
     assert source == before
@@ -238,10 +267,12 @@ def test_v01_historical_mapping_can_enter_explicit_single_graph_migration() -> N
         ],
     }
 
-    result = migrate_legacy_project(source, intent=make_intent())
+    result = migrate_legacy_project(
+        source, source_context=source_context(), intent=make_intent()
+    )
 
     assert result.source_schema == "movix.project.v0.1"
-    assert result.project.to_dict()["schema"] == "movix.project.v0.3"
+    assert result.target_schema == "movix.project.v0.4"
 
 
 def test_legacy_mapping_and_parsed_project_have_no_writable_alias(
@@ -249,22 +280,31 @@ def test_legacy_mapping_and_parsed_project_have_no_writable_alias(
 ) -> None:
     import movix.core._project_migration as migration
 
-    source = make_rich_legacy_project().to_dict()
+    source = legacy_project_to_dict(
+        make_rich_legacy_project(),
+        asset_locators={"asset-1": "media/camera.mov"},
+    )
     parsed: list[Project] = []
     original = migration._parse_legacy_project
 
-    def capture(data: object) -> Project:
-        project = original(data)
+    def capture(
+        data: object, *, source_context: ProjectDocumentContext
+    ) -> Project:
+        project = original(data, source_context=source_context)
         parsed.append(project)
         return project
 
     monkeypatch.setattr(migration, "_parse_legacy_project", capture)
-    result = migrate_legacy_project(source, intent=make_intent())
+    result = migrate_legacy_project(
+        source, source_context=source_context(), intent=make_intent()
+    )
     source["metadata"]["movix.project"]["nested"].append("changed")
     parsed[0].add_asset(
         asset_id="later",
         name="Later",
-        uri="later.wav",
+        semantic_media_target=LocalSemanticMediaTarget(
+            MediaPathFlavor.POSIX, "/project/later.wav"
+        ),
         streams=(AudioStream(id="later-stream", duration=Time.seconds(1)),),
     )
 
@@ -296,14 +336,18 @@ def test_migration_intent_has_closed_typed_value_rules() -> None:
 
 
 def test_public_reader_is_strict_and_legacy_uses_explicit_migration() -> None:
-    legacy = make_rich_legacy_project().to_dict()
+    legacy = legacy_project_to_dict(
+        make_rich_legacy_project(),
+        asset_locators={"asset-1": "media/camera.mov"},
+    )
     with pytest.raises(ProjectMigrationError) as required:
         NativeProject.from_dict(legacy)
     assert required.value.code == ProjectMigrationErrorCode.PARAMETERS_REQUIRED
 
-    target = migrate_legacy_project(legacy, intent=make_intent()).project
-    with pytest.raises(TypeError):
-        NativeProject.from_dict(target.to_dict(), legacy_migration=make_intent())
+    target = migrate_legacy_project(
+        legacy, source_context=source_context(), intent=make_intent()
+    ).project
+    assert target.id == legacy["id"]
 
 
 def test_migration_error_details_are_defensive() -> None:
@@ -332,7 +376,13 @@ def test_legacy_load_never_changes_source_bytes(
             name="Extra",
             edit_rate=FrameRate(25, 1),
         )
-    source = json.dumps(legacy.to_dict(), ensure_ascii=False, indent=2).encode(
+    source = json.dumps(
+        legacy_project_to_dict(
+            legacy, asset_locators={"asset-1": "media/camera.mov"}
+        ),
+        ensure_ascii=False,
+        indent=2,
+    ).encode(
         "utf-8"
     )
     path = tmp_path / "legacy.movix.json"
@@ -343,12 +393,22 @@ def test_legacy_load_never_changes_source_bytes(
     assert required.value.code is ProjectMigrationErrorCode.PARAMETERS_REQUIRED
     if multiple:
         with pytest.raises(ProjectMigrationError) as unsupported:
-            migrate_legacy_project(legacy.to_dict(), intent=make_intent())
+            migrate_legacy_project(
+                legacy_project_to_dict(
+                    legacy, asset_locators={"asset-1": "media/camera.mov"}
+                ),
+                source_context=source_context(),
+                intent=make_intent(),
+            )
         assert unsupported.value.code is (
             ProjectMigrationErrorCode.TIMELINE_COUNT_UNSUPPORTED
         )
     else:
         assert migrate_legacy_project(
-            legacy.to_dict(), intent=make_intent()
+            legacy_project_to_dict(
+                legacy, asset_locators={"asset-1": "media/camera.mov"}
+            ),
+            source_context=source_context(),
+            intent=make_intent(),
         ).project.id == legacy.id
     assert path.read_bytes() == source

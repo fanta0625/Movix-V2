@@ -13,8 +13,10 @@ import pytest
 from movix.core import (
     AVClipLink,
     CoreError,
+    MediaPathFlavor,
     MediaClip,
     Project,
+    ProjectDocumentContext,
     ProjectSemanticSnapshot,
     TextClip,
     Time,
@@ -22,6 +24,7 @@ from movix.core import (
     Track,
     TrackKind,
     create_project_semantic_snapshot,
+    migrate_legacy_project,
 )
 from movix.program import (
     ProgramCapabilityKind,
@@ -39,15 +42,6 @@ from movix.program import (
     evaluate_program_at,
     evaluate_program_range,
 )
-from movix.core._project_json_v03 import (
-    PROJECT_JSON_SCHEMA,
-    _asset_document,
-    _link_document,
-    _metadata_document,
-    _rate_document,
-    _track_document,
-)
-
 from ._program_vector_support import (
     fraction_from_json,
     result_to_vector_value,
@@ -56,6 +50,10 @@ from ._program_vector_support import (
 
 
 VECTOR_SCHEMA = "movix.program_semantic_evaluation.vector.v0.1"
+VECTOR_SOURCE_CONTEXT = ProjectDocumentContext(
+    MediaPathFlavor.POSIX,
+    "/movix/program-vectors/project.movix",
+)
 VECTOR_ROOT = (
     Path(__file__).parents[1]
     / "vectors"
@@ -195,7 +193,10 @@ def _project_from_case(
     project_value = deepcopy(document["project"])
     if case.get("input_variant") == "reverse_metadata_keys":
         project_value = _reverse_metadata_keys(project_value)
-    return Project.from_dict(project_value)
+    return migrate_legacy_project(
+        project_value,
+        source_context=VECTOR_SOURCE_CONTEXT,
+    ).project
 
 
 def _make_correlation(
@@ -315,61 +316,55 @@ def _assert_semantic_snapshot_unchanged(
     assert after.normalized_bytes == before.normalized_bytes
 
 
-def _canonical_project_document_bytes_without_validation(
-    project: Project,
-) -> bytes:
-    """Serialize a complete corrupt test seam without calling validate().
+def _project_state(project: Project) -> tuple[object, ...]:
+    """Capture mutable Project state without routing through a JSON writer."""
 
-    Core semantic snapshots intentionally reject invalid references before
-    serialization.  PSE-026 must still prove evaluation is read-only after
-    applying its in-memory corruption, so this test-only adapter builds the
-    same complete canonical v0.3 document from Core's field serializers while
-    deliberately omitting only the validation call.
-    """
+    return (
+        project.id,
+        project.name,
+        project.metadata,
+        project.assets,
+        project.sequence,
+        project.timeline,
+    )
 
-    settings = project.sequence.program_settings
-    canvas = settings.canvas
-    document = {
-        "schema": PROJECT_JSON_SCHEMA,
-        "id": project.id,
-        "name": project.name,
-        "metadata": _metadata_document(project.metadata),
-        "assets": [_asset_document(asset) for asset in project.assets],
-        "sequence": {
-            "id": project.sequence.id,
-            "name": project.sequence.name,
-            "timeline_id": project.sequence.timeline_id,
-            "program_settings": {
-                "edit_rate": _rate_document(settings.edit_rate),
-                "canvas": {
-                    "width_pixels": canvas.width_pixels,
-                    "height_pixels": canvas.height_pixels,
-                    "pixel_aspect_ratio": {
-                        "numerator": canvas.pixel_aspect_ratio.numerator,
-                        "denominator": canvas.pixel_aspect_ratio.denominator,
-                    },
-                },
-            },
-        },
-        "timeline": {
-            "id": project.timeline.id,
-            "name": project.timeline.name,
-            "metadata": _metadata_document(project.timeline.metadata),
-            "tracks": [
-                _track_document(track) for track in project.timeline.tracks
-            ],
-            "av_clip_links": [
-                _link_document(link) for link in project.timeline.av_clip_links
-            ],
-        },
-    }
-    return json.dumps(
-        document,
-        ensure_ascii=False,
-        allow_nan=False,
-        sort_keys=True,
-        separators=(",", ":"),
-    ).encode("utf-8")
+
+@pytest.mark.parametrize(
+    ("variant", "attribute", "value"),
+    (
+        (
+            "core_corruption_missing_stream",
+            "stream_id",
+            "oracle-mutated-stream",
+        ),
+        (
+            "core_corruption_broken_link",
+            "audio_clip_id",
+            "oracle-mutated-audio-clip",
+        ),
+    ),
+)
+def test_project_state_oracle_detects_nested_in_place_mutation(
+    variant: str,
+    attribute: str,
+    value: str,
+) -> None:
+    _, document, case = next(
+        vector_case
+        for vector_case in VECTOR_CASES
+        if vector_case[2].get("input_variant") == variant
+    )
+    project = _project_from_case(document, case)
+    before = _project_state(deepcopy(project))
+    target = (
+        _first_media_clip(project)
+        if variant == "core_corruption_missing_stream"
+        else project.timeline.av_clip_links[0]
+    )
+
+    object.__setattr__(target, attribute, value)
+
+    assert _project_state(project) != before
 
 
 def _evaluate_case(
@@ -453,7 +448,10 @@ def _assert_case_controls(
     executed_pse_modes: set[str] = set()
 
     for additional in case.get("additional_evaluations", ()):
-        additional_project = Project.from_dict(deepcopy(additional["project"]))
+        additional_project = migrate_legacy_project(
+            deepcopy(additional["project"]),
+            source_context=VECTOR_SOURCE_CONTEXT,
+        ).project
         additional_correlation = replace(
             correlation,
             project_snapshot=create_project_semantic_snapshot(
@@ -479,7 +477,7 @@ def _assert_case_controls(
             "media_unobserved",
         ]
         for variant in observation_variants:
-            observed_project = Project.from_dict(project.to_dict())
+            observed_project = deepcopy(project)
             observed_correlation = replace(
                 correlation,
                 project_snapshot=create_project_semantic_snapshot(
@@ -533,7 +531,7 @@ def _assert_case_controls(
         )
         return frozenset(executed_pse_modes)
     if assertion == "frozen_export_correlation":
-        current = Project.from_dict(project.to_dict())
+        current = deepcopy(project)
         editor = current.edit_timeline(current.timeline.id)
         video_track = next(
             track for track in current.timeline.tracks if track.kind is TrackKind.VIDEO
@@ -651,16 +649,14 @@ def test_program_semantic_vector(vector_case: tuple[Path, dict[str, Any], dict[s
         correlation = _make_correlation(project, document, case)
         _apply_post_correlation_variant(project, variant)
         before_snapshot = None
-        before_document_bytes = (
-            _canonical_project_document_bytes_without_validation(project)
-        )
+        before_project_state = _project_state(deepcopy(project))
         with pytest.raises(CoreError):
             create_project_semantic_snapshot(project)
     else:
         _apply_post_correlation_variant(project, variant)
         correlation = _make_correlation(project, document, case)
         before_snapshot = create_project_semantic_snapshot(project)
-        before_document_bytes = None
+        before_project_state = None
 
     result = _evaluate_case(project, correlation, case)
 
@@ -668,11 +664,8 @@ def test_program_semantic_vector(vector_case: tuple[Path, dict[str, Any], dict[s
         if before_snapshot is not None:
             _assert_semantic_snapshot_unchanged(project, before_snapshot)
         else:
-            assert before_document_bytes is not None
-            assert (
-                _canonical_project_document_bytes_without_validation(project)
-                == before_document_bytes
-            )
+            assert before_project_state is not None
+            assert _project_state(project) == before_project_state
     assert result.correlation is correlation
     expected = case["expected"]
     assert expected["correlation"] == "echo_input_exact"

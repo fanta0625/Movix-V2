@@ -3,6 +3,7 @@ from __future__ import annotations
 from movix.core import (
     ConformPolicy,
     FrameRate,
+    OpaqueLegacyMediaTarget,
     StreamKind,
     Time,
     TrackKind,
@@ -10,6 +11,7 @@ from movix.core import (
 )
 from movix.program import (
     ProgramCapabilityKind,
+    ProgramEvaluationStatus,
     ProgramEvaluationSuccess,
     ProgramResourceFact,
     ProgramSilenceReason,
@@ -25,6 +27,7 @@ from ._evaluation_support import (
     insert_video,
     make_correlation,
     make_project,
+    local_target,
     video_binding,
 )
 
@@ -34,7 +37,7 @@ def test_dependencies_only_include_scope_selected_sources_and_exact_facts() -> N
     add_asset(
         project,
         asset_id="lower",
-        uri="RAW/../exact/lower.mov",
+        semantic_media_target=local_target("/program/exact/lower.mov"),
         video_id="lower-video",
         audio_id="lower-audio",
         video_binding=video_binding(2, 20),
@@ -47,7 +50,7 @@ def test_dependencies_only_include_scope_selected_sources_and_exact_facts() -> N
     add_asset(
         project,
         asset_id="upper",
-        uri="CaseSensitive/UPPER.mov",
+        semantic_media_target=local_target("/program/CaseSensitive/UPPER.mov"),
         video_id="upper-video",
         audio_id="upper-unlinked-audio",
         video_rate=FrameRate(30_000, 1_001),
@@ -92,7 +95,9 @@ def test_dependencies_only_include_scope_selected_sources_and_exact_facts() -> N
     assert dependency.source.asset_id == "upper"
     assert dependency.source.stream_id == "upper-video"
     assert dependency.source.kind is StreamKind.VIDEO
-    assert dependency.uri == "CaseSensitive/UPPER.mov"
+    assert dependency.semantic_media_target is project.get_asset(
+        "upper"
+    ).semantic_media_target
     assert dependency.binding is None
     assert dependency.presentation_offset == Time.seconds(2)
     assert dependency.frame_rate == FrameRate(30_000, 1_001)
@@ -109,6 +114,36 @@ def test_dependencies_only_include_scope_selected_sources_and_exact_facts() -> N
         dependency.source.asset_id != "lower"
         for dependency in result.source_dependencies
     )
+
+
+def test_opaque_target_is_a_successful_exact_program_dependency() -> None:
+    project = make_project()
+    target = OpaqueLegacyMediaTarget("legacy://camera/clip.mov")
+    add_asset(
+        project,
+        asset_id="opaque",
+        semantic_media_target=target,
+        video_id="opaque-video",
+    )
+    add_track(project, "v1", TrackKind.VIDEO)
+    insert_video(
+        project,
+        track_id="v1",
+        asset_id="opaque",
+        stream_id="opaque-video",
+        clip_id="opaque-clip",
+        at=Time.zero(),
+        duration=Time.seconds(1),
+    )
+
+    result = evaluate_full_program(
+        project,
+        correlation=make_correlation(project),
+    )
+
+    assert isinstance(result, ProgramEvaluationSuccess)
+    assert result.status is ProgramEvaluationStatus.SUCCESS
+    assert result.source_dependencies[0].semantic_media_target is target
 
 
 def test_full_program_emits_all_nine_requirement_kinds_in_contract_order() -> None:

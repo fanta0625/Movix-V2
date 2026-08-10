@@ -10,22 +10,22 @@ import pytest
 from movix.core import __all__ as core_public_names
 from movix.core._media_locator_codec import (
     ProjectDocumentContext,
-    _MediaLocatorCodecError,
-    decode_legacy_locator,
+    MediaLocatorCodecError,
+    decode_legacy_media_locator,
 )
 from movix.core._media_target import (
     LocalSemanticMediaTarget,
     OpaqueLegacyMediaTarget,
-    _PathFlavor,
+    MediaPathFlavor,
 )
 
 
-def _context(flavor: _PathFlavor, path: str) -> ProjectDocumentContext:
+def _context(flavor: MediaPathFlavor, path: str) -> ProjectDocumentContext:
     return ProjectDocumentContext(flavor, path)
 
 
 def _local(
-    value: object, flavor: _PathFlavor, path: str
+    value: object, flavor: MediaPathFlavor, path: str
 ) -> None:
     assert isinstance(value, LocalSemanticMediaTarget)
     assert value.path_flavor is flavor
@@ -33,9 +33,9 @@ def _local(
 
 
 def test_context_is_frozen_slotted_and_derives_directory_lexically() -> None:
-    windows = _context(_PathFlavor.WINDOWS, "C:/Projects/Edit.mov")
-    posix = _context(_PathFlavor.POSIX, "/home/projects/Edit.mov")
-    unc = _context(_PathFlavor.WINDOWS, "//server/share/Projects/Edit.mov")
+    windows = _context(MediaPathFlavor.WINDOWS, "C:/Projects/Edit.mov")
+    posix = _context(MediaPathFlavor.POSIX, "/home/projects/Edit.mov")
+    unc = _context(MediaPathFlavor.WINDOWS, "//server/share/Projects/Edit.mov")
 
     assert windows.document_directory == "C:/Projects"
     assert posix.document_directory == "/home/projects"
@@ -50,12 +50,12 @@ def test_context_is_frozen_slotted_and_derives_directory_lexically() -> None:
 @pytest.mark.parametrize(
     ("flavor", "document_path", "directory"),
     (
-        (_PathFlavor.WINDOWS, "C:/project.mov", "C:/"),
-        (_PathFlavor.WINDOWS, "//server/share/project.mov", "//server/share"),
+        (MediaPathFlavor.WINDOWS, "C:/project.mov", "C:/"),
+        (MediaPathFlavor.WINDOWS, "//server/share/project.mov", "//server/share"),
     ),
 )
 def test_document_directory_handles_windows_root_boundaries(
-    flavor: _PathFlavor, document_path: str, directory: str
+    flavor: MediaPathFlavor, document_path: str, directory: str
 ) -> None:
     context = _context(flavor, document_path)
 
@@ -66,12 +66,12 @@ def test_document_directory_handles_windows_root_boundaries(
     ("context", "locator", "path"),
     (
         (
-            _context(_PathFlavor.WINDOWS, "C:/project.mov"),
+            _context(MediaPathFlavor.WINDOWS, "C:/project.mov"),
             "media/clip.mov",
             "C:/media/clip.mov",
         ),
         (
-            _context(_PathFlavor.WINDOWS, "//server/share/project.mov"),
+            _context(MediaPathFlavor.WINDOWS, "//server/share/project.mov"),
             "media/clip.mov",
             "//server/share/media/clip.mov",
         ),
@@ -81,8 +81,8 @@ def test_relative_locator_resolves_from_windows_root_boundaries(
     context: ProjectDocumentContext, locator: str, path: str
 ) -> None:
     _local(
-        decode_legacy_locator(locator, context),
-        _PathFlavor.WINDOWS,
+        decode_legacy_media_locator(locator, context),
+        MediaPathFlavor.WINDOWS,
         path,
     )
 
@@ -90,17 +90,17 @@ def test_relative_locator_resolves_from_windows_root_boundaries(
 @pytest.mark.parametrize(
     ("locator", "flavor", "path"),
     (
-        ("file:///C:/Media/clip.mov", _PathFlavor.WINDOWS, "C:/Media/clip.mov"),
-        ("FiLe:///c:/Media/clip.mov", _PathFlavor.WINDOWS, "C:/Media/clip.mov"),
-        ("file://server/share/Media/clip.mov", _PathFlavor.WINDOWS, "//server/share/Media/clip.mov"),
-        ("file:///var/media/clip.mov", _PathFlavor.POSIX, "/var/media/clip.mov"),
-        ("file://LOCALHOST/var/media/clip.mov", _PathFlavor.POSIX, "/var/media/clip.mov"),
+        ("file:///C:/Media/clip.mov", MediaPathFlavor.WINDOWS, "C:/Media/clip.mov"),
+        ("FiLe:///c:/Media/clip.mov", MediaPathFlavor.WINDOWS, "C:/Media/clip.mov"),
+        ("file://server/share/Media/clip.mov", MediaPathFlavor.WINDOWS, "//server/share/Media/clip.mov"),
+        ("file:///var/media/clip.mov", MediaPathFlavor.POSIX, "/var/media/clip.mov"),
+        ("file://LOCALHOST/var/media/clip.mov", MediaPathFlavor.POSIX, "/var/media/clip.mov"),
     ),
 )
 def test_file_uri_forms_decode_to_canonical_local_targets(
-    locator: str, flavor: _PathFlavor, path: str
+    locator: str, flavor: MediaPathFlavor, path: str
 ) -> None:
-    value = decode_legacy_locator(locator, _context(_PathFlavor.POSIX, "/doc.mov"))
+    value = decode_legacy_media_locator(locator, _context(MediaPathFlavor.POSIX, "/doc.mov"))
 
     _local(value, flavor, path)
 
@@ -108,42 +108,42 @@ def test_file_uri_forms_decode_to_canonical_local_targets(
 @pytest.mark.parametrize(
     ("locator", "flavor", "path"),
     (
-        ("C:/Media/./clip.mov", _PathFlavor.WINDOWS, "C:/Media/clip.mov"),
-        ("c:\\Media\\..\\clip.mov", _PathFlavor.WINDOWS, "C:/clip.mov"),
-        ("\\\\server\\share\\Media\\clip.mov", _PathFlavor.WINDOWS, "//server/share/Media/clip.mov"),
-        ("//server/share/Media/clip.mov", _PathFlavor.WINDOWS, "//server/share/Media/clip.mov"),
-        ("/var/media/../clip.mov", _PathFlavor.POSIX, "/var/clip.mov"),
+        ("C:/Media/./clip.mov", MediaPathFlavor.WINDOWS, "C:/Media/clip.mov"),
+        ("c:\\Media\\..\\clip.mov", MediaPathFlavor.WINDOWS, "C:/clip.mov"),
+        ("\\\\server\\share\\Media\\clip.mov", MediaPathFlavor.WINDOWS, "//server/share/Media/clip.mov"),
+        ("//server/share/Media/clip.mov", MediaPathFlavor.WINDOWS, "//server/share/Media/clip.mov"),
+        ("/var/media/../clip.mov", MediaPathFlavor.POSIX, "/var/clip.mov"),
     ),
 )
 def test_raw_absolute_paths_are_host_independent(
-    locator: str, flavor: _PathFlavor, path: str
+    locator: str, flavor: MediaPathFlavor, path: str
 ) -> None:
-    value = decode_legacy_locator(locator, _context(_PathFlavor.WINDOWS, "C:/doc.mov"))
+    value = decode_legacy_media_locator(locator, _context(MediaPathFlavor.WINDOWS, "C:/doc.mov"))
 
     _local(value, flavor, path)
 
 
 def test_relative_windows_path_accepts_backslashes_and_dot_segments() -> None:
-    context = _context(_PathFlavor.WINDOWS, "C:/Projects/Sequence/Edit.mov")
+    context = _context(MediaPathFlavor.WINDOWS, "C:/Projects/Sequence/Edit.mov")
 
     _local(
-        decode_legacy_locator(".\\media\\clip.mov", context),
-        _PathFlavor.WINDOWS,
+        decode_legacy_media_locator(".\\media\\clip.mov", context),
+        MediaPathFlavor.WINDOWS,
         "C:/Projects/Sequence/media/clip.mov",
     )
     _local(
-        decode_legacy_locator("..\\media\\clip.mov", context),
-        _PathFlavor.WINDOWS,
+        decode_legacy_media_locator("..\\media\\clip.mov", context),
+        MediaPathFlavor.WINDOWS,
         "C:/Projects/media/clip.mov",
     )
 
 
 def test_relative_posix_path_can_resolve_outside_document_directory() -> None:
-    context = _context(_PathFlavor.POSIX, "/home/project/Sequence/Edit.mov")
+    context = _context(MediaPathFlavor.POSIX, "/home/project/Sequence/Edit.mov")
 
     _local(
-        decode_legacy_locator("../../shared/clip.mov", context),
-        _PathFlavor.POSIX,
+        decode_legacy_media_locator("../../shared/clip.mov", context),
+        MediaPathFlavor.POSIX,
         "/home/shared/clip.mov",
     )
 
@@ -165,9 +165,9 @@ def test_relative_posix_path_can_resolve_outside_document_directory() -> None:
 def test_unsafe_legacy_values_are_preserved_as_exact_opaque_targets(
     locator: str,
 ) -> None:
-    value = decode_legacy_locator(
+    value = decode_legacy_media_locator(
         locator,
-        _context(_PathFlavor.WINDOWS, "C:/Projects/Edit.mov"),
+        _context(MediaPathFlavor.WINDOWS, "C:/Projects/Edit.mov"),
     )
 
     assert isinstance(value, OpaqueLegacyMediaTarget)
@@ -176,30 +176,30 @@ def test_unsafe_legacy_values_are_preserved_as_exact_opaque_targets(
 
 
 def test_drive_absolute_is_checked_before_uri_scheme() -> None:
-    value = decode_legacy_locator(
+    value = decode_legacy_media_locator(
         "C:/Media/clip.mov",
-        _context(_PathFlavor.POSIX, "/project/Edit.mov"),
+        _context(MediaPathFlavor.POSIX, "/project/Edit.mov"),
     )
 
-    _local(value, _PathFlavor.WINDOWS, "C:/Media/clip.mov")
+    _local(value, MediaPathFlavor.WINDOWS, "C:/Media/clip.mov")
 
 
 def test_missing_context_is_a_typed_refusal_even_for_absolute_locator() -> None:
-    with pytest.raises(_MediaLocatorCodecError) as raised:
-        decode_legacy_locator("/media/clip.mov")
+    with pytest.raises(MediaLocatorCodecError) as raised:
+        decode_legacy_media_locator("/media/clip.mov")
 
     assert raised.value.reason == "document_context_missing"
     assert raised.value.field == "source_context"
 
 
 def test_unknown_context_flavor_and_path_mismatch_are_typed_refusals() -> None:
-    with pytest.raises(_MediaLocatorCodecError) as unknown:
+    with pytest.raises(MediaLocatorCodecError) as unknown:
         ProjectDocumentContext("windows-native", "C:/Edit.mov")  # type: ignore[arg-type]
     assert unknown.value.reason == "unsupported_path_flavor"
     assert unknown.value.field == "path_flavor"
 
-    with pytest.raises(_MediaLocatorCodecError) as mismatch:
-        ProjectDocumentContext(_PathFlavor.POSIX, "C:/Edit.mov")
+    with pytest.raises(MediaLocatorCodecError) as mismatch:
+        ProjectDocumentContext(MediaPathFlavor.POSIX, "C:/Edit.mov")
     assert mismatch.value.reason == "context_path_flavor_mismatch"
     assert mismatch.value.field == "document_path"
 
@@ -207,34 +207,34 @@ def test_unknown_context_flavor_and_path_mismatch_are_typed_refusals() -> None:
 @pytest.mark.parametrize(
     ("context", "locator"),
     (
-        (_context(_PathFlavor.WINDOWS, "C:/Project/Edit.mov"), "../../outside.mov"),
-        (_context(_PathFlavor.POSIX, "/project/Edit.mov"), "../../outside.mov"),
-        (_context(_PathFlavor.WINDOWS, "//server/share/dir/Edit.mov"), "../../outside.mov"),
+        (_context(MediaPathFlavor.WINDOWS, "C:/Project/Edit.mov"), "../../outside.mov"),
+        (_context(MediaPathFlavor.POSIX, "/project/Edit.mov"), "../../outside.mov"),
+        (_context(MediaPathFlavor.WINDOWS, "//server/share/dir/Edit.mov"), "../../outside.mov"),
     ),
 )
 def test_relative_root_escape_stays_open_as_exact_opaque(
     context: ProjectDocumentContext, locator: str
 ) -> None:
-    value = decode_legacy_locator(locator, context)
+    value = decode_legacy_media_locator(locator, context)
 
     assert isinstance(value, OpaqueLegacyMediaTarget)
     assert value.locator == locator
 
 
 def test_foreign_host_absolute_targets_remain_local_targets() -> None:
-    windows_on_posix = decode_legacy_locator(
+    windows_on_posix = decode_legacy_media_locator(
         "C:/foreign/clip.mov",
-        _context(_PathFlavor.POSIX, "/project/Edit.mov"),
+        _context(MediaPathFlavor.POSIX, "/project/Edit.mov"),
     )
-    posix_on_windows = decode_legacy_locator(
+    posix_on_windows = decode_legacy_media_locator(
         "/foreign/clip.mov",
-        _context(_PathFlavor.WINDOWS, "C:/project/Edit.mov"),
+        _context(MediaPathFlavor.WINDOWS, "C:/project/Edit.mov"),
     )
 
     assert isinstance(windows_on_posix, LocalSemanticMediaTarget)
     assert isinstance(posix_on_windows, LocalSemanticMediaTarget)
-    assert windows_on_posix.path_flavor is _PathFlavor.WINDOWS
-    assert posix_on_windows.path_flavor is _PathFlavor.POSIX
+    assert windows_on_posix.path_flavor is MediaPathFlavor.WINDOWS
+    assert posix_on_windows.path_flavor is MediaPathFlavor.POSIX
 
 
 def test_decode_does_not_use_cwd_or_filesystem_apis(
@@ -249,23 +249,33 @@ def test_decode_does_not_use_cwd_or_filesystem_apis(
     monkeypatch.setattr(Path, "resolve", fail)
     monkeypatch.setattr(Path, "is_absolute", fail)
 
-    value = decode_legacy_locator(
+    value = decode_legacy_media_locator(
         "../media/clip.mov",
-        _context(_PathFlavor.POSIX, "/project/Edit.mov"),
+        _context(MediaPathFlavor.POSIX, "/project/Edit.mov"),
     )
 
-    _local(value, _PathFlavor.POSIX, "/media/clip.mov")
+    _local(value, MediaPathFlavor.POSIX, "/media/clip.mov")
 
 
 def test_codec_does_not_change_public_core_surface_or_002a_union_invariants() -> None:
-    assert "ProjectDocumentContext" not in core_public_names
-    local = decode_legacy_locator(
+    assert {
+        "MediaPathFlavor",
+        "ProjectDocumentContext",
+        "LocalSemanticMediaTarget",
+        "OpaqueLegacyMediaTarget",
+        "SemanticMediaTarget",
+        "ExpectedMediaBaseline",
+        "PhysicalStreamSignature",
+        "MediaLocatorCodecError",
+        "decode_legacy_media_locator",
+    } <= set(core_public_names)
+    local = decode_legacy_media_locator(
         "file:///C:/media/clip.mov",
-        _context(_PathFlavor.POSIX, "/project/Edit.mov"),
+        _context(MediaPathFlavor.POSIX, "/project/Edit.mov"),
     )
-    opaque = decode_legacy_locator(
+    opaque = decode_legacy_media_locator(
         "future://opaque/clip.mov",
-        _context(_PathFlavor.POSIX, "/project/Edit.mov"),
+        _context(MediaPathFlavor.POSIX, "/project/Edit.mov"),
     )
 
     assert isinstance(local, LocalSemanticMediaTarget)

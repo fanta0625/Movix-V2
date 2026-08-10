@@ -1041,7 +1041,7 @@ def _build_source_dependency(
     if isinstance(stream, VideoStream):
         return ProgramSourceDependency(
             source=source,
-            uri=asset.uri,
+            semantic_media_target=asset.semantic_media_target,
             binding=stream.binding,
             presentation_offset=stream.presentation_offset,
             declared_duration=stream.duration,
@@ -1056,7 +1056,7 @@ def _build_source_dependency(
         )
     return ProgramSourceDependency(
         source=source,
-        uri=asset.uri,
+        semantic_media_target=asset.semantic_media_target,
         binding=stream.binding,
         presentation_offset=stream.presentation_offset,
         declared_duration=stream.duration,

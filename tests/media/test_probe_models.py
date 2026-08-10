@@ -41,9 +41,29 @@ def test_media_public_api_exports_probe_import_binding_and_audio_time() -> None:
         "resolve_audio_sample_window",
         "select_bound_stream",
         "select_bound_pyav_stream",
+        "MediaUriKind",
+        "ExpectedMediaLocation",
+        "MediaLocationObservation",
+        "ExpectedAssetMediaBaselineView",
+        "MediaObservationOutcome",
+        "MediaObservationReason",
+        "AssetObservedMedia",
+        "AssetUnavailableMedia",
+        "AssetUnresolvedMedia",
+        "AssetMediaObservation",
+        "MediaComparisonPurpose",
+        "MediaBaselineMismatchCode",
+        "MediaBaselineUnverified",
+        "MediaBaselineMatch",
+        "MediaBaselineChanged",
+        "MediaBaselineComparison",
+        "observe_media_target",
+        "compare_media_revision_signatures",
     }
 
     assert set(media.__all__) == expected
+    assert len(media.__all__) == 42
+    assert len(set(media.__all__)) == 42
     for name in expected:
         assert getattr(media, name) is not None
 

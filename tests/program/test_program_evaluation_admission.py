@@ -12,6 +12,8 @@ from movix.core import (
     ContainerStreamBinding,
     CoreError,
     FrameRate,
+    LocalSemanticMediaTarget,
+    MediaPathFlavor,
     ProgramCanvas,
     ProgramSettings,
     Project,
@@ -68,7 +70,10 @@ def _make_project(*, project_id: str = "project-1") -> Project:
     project.add_asset(
         asset_id="asset-1",
         name="Camera",
-        uri="media/camera.mov",
+        semantic_media_target=LocalSemanticMediaTarget(
+            MediaPathFlavor.POSIX,
+            "/program/media/camera.mov",
+        ),
         streams=(
             VideoStream(
                 id="video-1",

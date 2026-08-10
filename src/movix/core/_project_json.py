@@ -1,13 +1,15 @@
 from __future__ import annotations
 
-import json
 from collections.abc import Mapping, Sequence
-from copy import deepcopy
-from os import PathLike
-from pathlib import Path
 from typing import Any
 
-from ._types import JSONValue, Metadata
+from ._types import Metadata
+from ._media_locator_codec import (
+    ProjectDocumentContext,
+    MediaLocatorCodecError,
+    _require_source_context,
+    decode_legacy_media_locator,
+)
 from .enums import (
     ConformPolicy,
     StreamKind,
@@ -17,14 +19,12 @@ from .enums import (
 from .errors import CoreError, ErrorCode
 from .models import (
     AVClipLink,
-    Asset,
     AudioStream,
     ContainerStreamBinding,
     MediaClip,
     Project,
     TextClip,
     Timeline,
-    TimelineItem,
     Track,
     VideoDisplayTransform,
     VideoStream,
@@ -39,21 +39,20 @@ PROJECT_JSON_SUPPORTED_SCHEMAS = (
 )
 
 
-def project_to_dict(project: Project) -> dict[str, JSONValue]:
-    return {
-        "schema": PROJECT_JSON_SCHEMA,
-        "id": project.id,
-        "name": project.name,
-        "main_timeline_id": project.main_timeline_id,
-        "metadata": _metadata_to_dict(project.metadata),
-        "assets": [_asset_to_dict(asset) for asset in project.assets],
-        "timelines": [
-            _timeline_to_dict(timeline) for timeline in project.timelines
-        ],
-    }
-
-
-def project_from_dict(data: object) -> Project:
+def project_from_dict(
+    data: object,
+    *,
+    source_context: ProjectDocumentContext,
+) -> Project:
+    try:
+        _require_source_context(source_context)
+    except MediaLocatorCodecError as error:
+        raise CoreError(
+            ErrorCode.INVALID_PROJECT,
+            "Legacy Project parser requires a valid source context",
+            path=error.field,
+            details={"reason": error.reason},
+        ) from error
     root = _mapping(data, "project", ErrorCode.INVALID_PROJECT)
     schema = _str(_required(root, "schema", "schema"), "schema")
     if schema not in PROJECT_JSON_SUPPORTED_SCHEMAS:
@@ -81,6 +80,7 @@ def project_from_dict(data: object) -> Project:
             asset_data,
             f"assets[{asset_index}]",
             schema=schema,
+            source_context=source_context,
         )
 
     for timeline_index, timeline_data in enumerate(
@@ -101,172 +101,13 @@ def project_from_dict(data: object) -> Project:
     return project
 
 
-def save_project_json(
-    project: Project, path: str | PathLike[str]
-) -> None:
-    Path(path).write_text(
-        json.dumps(project_to_dict(project), ensure_ascii=False, indent=2),
-        encoding="utf-8",
-    )
-
-
-def load_project_json(path: str | PathLike[str]) -> Project:
-    try:
-        data = json.loads(Path(path).read_text(encoding="utf-8"))
-    except json.JSONDecodeError as error:
-        raise CoreError(
-            ErrorCode.INVALID_PROJECT,
-            "Project JSON is not valid JSON",
-            details={"message": error.msg},
-        ) from error
-    return project_from_dict(data)
-
-
-def _asset_to_dict(asset: Asset) -> dict[str, JSONValue]:
-    return {
-        "id": asset.id,
-        "name": asset.name,
-        "uri": asset.uri,
-        "metadata": _metadata_to_dict(asset.metadata),
-        "streams": [_stream_to_dict(stream) for stream in asset.streams],
-    }
-
-
-def _stream_to_dict(stream: VideoStream | AudioStream) -> dict[str, JSONValue]:
-    data: dict[str, JSONValue] = {
-        "kind": stream.kind.value,
-        "id": stream.id,
-        "duration": _optional_time_to_dict(stream.duration),
-        "presentation_offset": _time_to_dict(stream.presentation_offset),
-    }
-    if isinstance(stream, VideoStream):
-        data["frame_rate_mode"] = stream.frame_rate_mode.value
-        data["frame_rate"] = _optional_rate_to_dict(stream.frame_rate)
-        data["display_transform"] = _display_transform_to_dict(
-            stream.display_transform
-        )
-    else:
-        data["sample_rate"] = stream.sample_rate
-    data["binding"] = _binding_to_dict(stream.binding)
-    data["metadata"] = _metadata_to_dict(stream.metadata)
-    return data
-
-
-def _timeline_to_dict(timeline: Timeline) -> dict[str, JSONValue]:
-    return {
-        "id": timeline.id,
-        "name": timeline.name,
-        "edit_rate": _rate_to_dict(timeline.edit_rate),
-        "metadata": _metadata_to_dict(timeline.metadata),
-        "tracks": [_track_to_dict(track) for track in timeline.tracks],
-        "av_clip_links": [
-            _av_clip_link_to_dict(link) for link in timeline.av_clip_links
-        ],
-    }
-
-
-def _av_clip_link_to_dict(link: AVClipLink) -> dict[str, JSONValue]:
-    return {
-        "id": link.id,
-        "video_clip_id": link.video_clip_id,
-        "audio_clip_id": link.audio_clip_id,
-    }
-
-
-def _binding_to_dict(
-    binding: ContainerStreamBinding | None,
-) -> dict[str, JSONValue] | None:
-    if binding is None:
-        return None
-    return {
-        "type": "container_stream",
-        "container_stream_index": binding.container_stream_index,
-        "kind": binding.kind.value,
-        "format_stream_id": binding.format_stream_id,
-    }
-
-
-def _display_transform_to_dict(
-    transform: VideoDisplayTransform,
-) -> dict[str, JSONValue]:
-    return {
-        "rotation_degrees_cw": transform.rotation_degrees_cw,
-        "mirrored_horizontally": transform.mirrored_horizontally,
-    }
-
-
-def _track_to_dict(track: Track) -> dict[str, JSONValue]:
-    return {
-        "id": track.id,
-        "name": track.name,
-        "kind": track.kind.value,
-        "metadata": _metadata_to_dict(track.metadata),
-        "items": [_item_to_dict(item) for item in track.items],
-    }
-
-
-def _item_to_dict(item: TimelineItem) -> dict[str, JSONValue]:
-    if isinstance(item, MediaClip):
-        return {
-            "type": "media",
-            "id": item.id,
-            "name": item.name,
-            "asset_id": item.asset_id,
-            "stream_id": item.stream_id,
-            "source_range": _range_to_dict(item.source_range),
-            "timeline_range": _range_to_dict(item.timeline_range),
-            "conform": item.conform.value,
-            "metadata": _metadata_to_dict(item.metadata),
-        }
-    return {
-        "type": "text",
-        "id": item.id,
-        "name": item.name,
-        "text": item.text,
-        "timeline_range": _range_to_dict(item.timeline_range),
-        "metadata": _metadata_to_dict(item.metadata),
-    }
-
-
-def _time_to_dict(value: Time) -> dict[str, JSONValue]:
-    return {"value": value.value, "timescale": value.timescale}
-
-
-def _optional_time_to_dict(value: Time | None) -> dict[str, JSONValue] | None:
-    if value is None:
-        return None
-    return _time_to_dict(value)
-
-
-def _rate_to_dict(value: FrameRate) -> dict[str, JSONValue]:
-    return {"numerator": value.numerator, "denominator": value.denominator}
-
-
-def _optional_rate_to_dict(
-    value: FrameRate | None,
-) -> dict[str, JSONValue] | None:
-    if value is None:
-        return None
-    return _rate_to_dict(value)
-
-
-def _range_to_dict(value: TimeRange) -> dict[str, JSONValue]:
-    return {
-        "start": _time_to_dict(value.start),
-        "duration": _time_to_dict(value.duration),
-    }
-
-
-def _metadata_to_dict(value: Metadata) -> dict[str, JSONValue]:
-    return deepcopy(dict(value))
-
-
 def _add_asset(
     project: Project,
     data: object,
     path: str,
     *,
     schema: str,
+    source_context: ProjectDocumentContext,
 ) -> None:
     asset = _mapping(data, path, ErrorCode.INVALID_ASSET)
     streams = [
@@ -282,10 +123,24 @@ def _add_asset(
             )
         )
     ]
+    locator = _str(
+        _required(asset, "uri", f"{path}.uri"),
+        f"{path}.uri",
+    )
+    try:
+        target = decode_legacy_media_locator(locator, source_context)
+    except MediaLocatorCodecError as error:
+        raise CoreError(
+            ErrorCode.INVALID_ASSET,
+            "Legacy Asset URI could not be decoded",
+            path=f"{path}.uri",
+            details={"reason": error.reason},
+        ) from error
     project.add_asset(
         asset_id=_str(_required(asset, "id", f"{path}.id"), f"{path}.id"),
         name=_str(_required(asset, "name", f"{path}.name"), f"{path}.name"),
-        uri=_str(_required(asset, "uri", f"{path}.uri"), f"{path}.uri"),
+        semantic_media_target=target,
+        expected_media_baseline=None,
         streams=streams,
         metadata=_metadata(asset.get("metadata")),
     )

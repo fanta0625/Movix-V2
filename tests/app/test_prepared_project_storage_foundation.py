@@ -895,7 +895,7 @@ def test_public_api_and_schema_are_on_the_native_product_route() -> None:
         "_FakePreparedProjectPublicationStorage",
     }
 
-    assert len(core.__all__) == len(set(core.__all__)) == 54
+    assert len(core.__all__) == len(set(core.__all__)) == 63
     assert len(editing.__all__) == len(set(editing.__all__)) == 18
     assert len(app.__all__) == len(set(app.__all__)) == 132
     assert private_names.isdisjoint(app.__all__)

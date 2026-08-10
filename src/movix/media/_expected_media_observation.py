@@ -1,0 +1,709 @@
+"""Private owner implementation for expected-media observation and comparison.
+
+The package root explicitly exports the selected observation and comparison
+values.  Core owns the persisted baseline and physical stream signature; this
+module only freezes media observations, adapts existing probe values, and
+compares them.
+"""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+from enum import Enum
+from pathlib import Path
+from stat import S_ISREG
+from typing import TypeAlias
+
+from movix.core import (
+    ExpectedMediaBaseline,
+    LocalSemanticMediaTarget,
+    MediaPathFlavor,
+    OpaqueLegacyMediaTarget,
+    PhysicalStreamSignature,
+    SemanticMediaTarget,
+    StreamKind,
+)
+
+from .errors import MediaError, _media_error
+from .probe import (
+    CadenceProbeMode,
+    MediaProbe,
+    ProbedAudioStream,
+    ProbedVideoStream,
+    probe_local_media,
+)
+
+
+class MediaUriKind(str, Enum):
+    PROJECT_RELATIVE = "project_relative"
+    ABSOLUTE_LOCAL = "absolute_local"
+
+
+@dataclass(frozen=True, slots=True)
+class ExpectedMediaLocation:
+    uri: str
+    uri_kind: MediaUriKind
+    resolved_location_key: str
+
+    def __post_init__(self) -> None:
+        _require_non_empty_string(self.uri, "uri")
+        _require_uri_kind(self.uri_kind)
+        _require_non_empty_string(
+            self.resolved_location_key,
+            "resolved_location_key",
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class MediaLocationObservation:
+    requested_uri: str
+    uri_kind: MediaUriKind
+    resolved_location_key: str
+
+    def __post_init__(self) -> None:
+        _require_non_empty_string(self.requested_uri, "requested_uri")
+        _require_uri_kind(self.uri_kind)
+        _require_non_empty_string(
+            self.resolved_location_key,
+            "resolved_location_key",
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class ExpectedAssetMediaBaselineView:
+    asset_id: str
+    expected_location: ExpectedMediaLocation
+    revision_signature: ExpectedMediaBaseline
+
+    def __post_init__(self) -> None:
+        _require_asset_id(self.asset_id)
+        if not isinstance(self.expected_location, ExpectedMediaLocation):
+            raise TypeError("expected_location must be an ExpectedMediaLocation")
+        if not isinstance(self.revision_signature, ExpectedMediaBaseline):
+            raise TypeError(
+                "revision_signature must be an ExpectedMediaBaseline"
+            )
+
+
+class MediaObservationOutcome(str, Enum):
+    OBSERVED = "observed"
+    MISSING = "missing"
+    OFFLINE = "offline"
+    UNKNOWN = "unknown"
+    FAILED = "failed"
+
+
+class MediaObservationReason(str, Enum):
+    UNSUPPORTED_LOCATOR = "unsupported_locator"
+    TARGET_NOT_ADDRESSABLE_ON_HOST = "target_not_addressable_on_host"
+    INVALID_LOCATION = "invalid_location"
+    MEDIA_FILE_MISSING = "media_file_missing"
+    MEDIA_ACCESS_DENIED = "media_access_denied"
+    MEDIA_NOT_FILE = "media_not_file"
+    MEDIA_OPEN_FAILED = "media_open_failed"
+    MEDIA_PROBE_FAILED = "media_probe_failed"
+    MEDIA_DEPENDENCY_MISSING = "media_dependency_missing"
+    OBSERVATION_CHANGED = "observation_changed"
+
+
+_OBSERVATION_REASONS_BY_OUTCOME = {
+    MediaObservationOutcome.MISSING: frozenset(
+        {MediaObservationReason.MEDIA_FILE_MISSING}
+    ),
+    MediaObservationOutcome.OFFLINE: frozenset(
+        {
+            MediaObservationReason.TARGET_NOT_ADDRESSABLE_ON_HOST,
+            MediaObservationReason.MEDIA_ACCESS_DENIED,
+            MediaObservationReason.MEDIA_NOT_FILE,
+        }
+    ),
+    MediaObservationOutcome.UNKNOWN: frozenset(
+        {
+            MediaObservationReason.UNSUPPORTED_LOCATOR,
+            MediaObservationReason.INVALID_LOCATION,
+            MediaObservationReason.MEDIA_DEPENDENCY_MISSING,
+        }
+    ),
+    MediaObservationOutcome.FAILED: frozenset(
+        {
+            MediaObservationReason.MEDIA_OPEN_FAILED,
+            MediaObservationReason.MEDIA_PROBE_FAILED,
+            MediaObservationReason.OBSERVATION_CHANGED,
+        }
+    ),
+}
+
+
+@dataclass(frozen=True, slots=True)
+class AssetObservedMedia:
+    asset_id: str
+    location: MediaLocationObservation
+    revision_signature: ExpectedMediaBaseline
+    outcome: MediaObservationOutcome = field(
+        init=False,
+        default=MediaObservationOutcome.OBSERVED,
+    )
+
+    def __post_init__(self) -> None:
+        _require_asset_id(self.asset_id)
+        if not isinstance(self.location, MediaLocationObservation):
+            raise TypeError("location must be a MediaLocationObservation")
+        if not isinstance(self.revision_signature, ExpectedMediaBaseline):
+            raise TypeError(
+                "revision_signature must be an ExpectedMediaBaseline"
+            )
+
+
+@dataclass(frozen=True, slots=True)
+class AssetUnavailableMedia:
+    asset_id: str
+    location: MediaLocationObservation | None
+    outcome: MediaObservationOutcome
+    reason: MediaObservationReason
+
+    def __post_init__(self) -> None:
+        _require_asset_id(self.asset_id)
+        if self.location is not None and not isinstance(
+            self.location,
+            MediaLocationObservation,
+        ):
+            raise TypeError("location must be a MediaLocationObservation or None")
+        if not isinstance(self.outcome, MediaObservationOutcome):
+            raise TypeError("outcome must be a MediaObservationOutcome")
+        if self.outcome not in (
+            MediaObservationOutcome.MISSING,
+            MediaObservationOutcome.OFFLINE,
+        ):
+            raise ValueError("unavailable media must be missing or offline")
+        _require_reason_for_outcome(self.outcome, self.reason)
+
+
+@dataclass(frozen=True, slots=True)
+class AssetUnresolvedMedia:
+    asset_id: str
+    location: MediaLocationObservation | None
+    outcome: MediaObservationOutcome
+    reason: MediaObservationReason
+
+    def __post_init__(self) -> None:
+        _require_asset_id(self.asset_id)
+        if self.location is not None and not isinstance(
+            self.location,
+            MediaLocationObservation,
+        ):
+            raise TypeError("location must be a MediaLocationObservation or None")
+        if not isinstance(self.outcome, MediaObservationOutcome):
+            raise TypeError("outcome must be a MediaObservationOutcome")
+        if self.outcome not in (
+            MediaObservationOutcome.UNKNOWN,
+            MediaObservationOutcome.FAILED,
+        ):
+            raise ValueError("unresolved media must be unknown or failed")
+        _require_reason_for_outcome(self.outcome, self.reason)
+
+
+AssetMediaObservation: TypeAlias = (
+    AssetObservedMedia | AssetUnavailableMedia | AssetUnresolvedMedia
+)
+
+
+class MediaComparisonPurpose(str, Enum):
+    CONSUMPTION = "consumption"
+    RELINK_CANDIDATE = "relink_candidate"
+
+
+class MediaBaselineMismatchCode(str, Enum):
+    CONTENT_IDENTITY_CHANGED = "content_identity_changed"
+    FILE_REVISION_CHANGED = "file_revision_changed"
+    STREAM_SET_CHANGED = "stream_set_changed"
+    STREAM_FACT_CHANGED = "stream_fact_changed"
+    LOCATION_EXPECTATION_CHANGED = "location_expectation_changed"
+
+
+_MISMATCH_ORDER = tuple(MediaBaselineMismatchCode)
+
+
+@dataclass(frozen=True, slots=True)
+class MediaBaselineUnverified:
+    asset_id: str
+    purpose: MediaComparisonPurpose
+    mismatches: tuple[()] = ()
+
+    def __post_init__(self) -> None:
+        _require_asset_id(self.asset_id)
+        _require_purpose(self.purpose)
+        if self.mismatches != ():
+            raise ValueError("unverified comparison cannot contain mismatches")
+
+
+@dataclass(frozen=True, slots=True)
+class MediaBaselineMatch:
+    asset_id: str
+    purpose: MediaComparisonPurpose
+    mismatches: tuple[()] = ()
+
+    def __post_init__(self) -> None:
+        _require_asset_id(self.asset_id)
+        _require_purpose(self.purpose)
+        if self.mismatches != ():
+            raise ValueError("matching comparison cannot contain mismatches")
+
+
+@dataclass(frozen=True, slots=True)
+class MediaBaselineChanged:
+    asset_id: str
+    purpose: MediaComparisonPurpose
+    mismatches: tuple[MediaBaselineMismatchCode, ...]
+
+    def __post_init__(self) -> None:
+        _require_asset_id(self.asset_id)
+        _require_purpose(self.purpose)
+        mismatches = tuple(self.mismatches)
+        if not mismatches or any(
+            not isinstance(value, MediaBaselineMismatchCode)
+            for value in mismatches
+        ):
+            raise ValueError(
+                "changed comparison must contain unique mismatch codes"
+            )
+        if len(mismatches) != len(set(mismatches)):
+            raise ValueError("changed comparison mismatch codes must be unique")
+        if mismatches != tuple(
+            value for value in _MISMATCH_ORDER if value in mismatches
+        ):
+            raise ValueError("changed comparison mismatch codes are not canonical")
+        object.__setattr__(self, "mismatches", mismatches)
+
+
+MediaBaselineComparison: TypeAlias = (
+    MediaBaselineUnverified | MediaBaselineMatch | MediaBaselineChanged
+)
+
+
+def adapt_probe_to_expected_media_baseline(
+    probe: MediaProbe,
+    *,
+    file_identity: str | None,
+    size_bytes: int,
+    modified_time_ns: int,
+) -> ExpectedMediaBaseline:
+    """Adapt the existing normalized probe to the Core baseline value."""
+    if not isinstance(probe, MediaProbe):
+        raise TypeError("probe must be a MediaProbe")
+    if file_identity is not None and (
+        not isinstance(file_identity, str) or not file_identity
+    ):
+        raise TypeError("file_identity must be None or a non-empty string")
+    if isinstance(size_bytes, bool) or not isinstance(size_bytes, int):
+        raise TypeError("size_bytes must be an integer")
+    if size_bytes < 0:
+        raise _baseline_probe_error("size_bytes must be non-negative")
+    if isinstance(modified_time_ns, bool) or not isinstance(modified_time_ns, int):
+        raise TypeError("modified_time_ns must be an integer")
+
+    streams = tuple(probe.streams)
+    indexes = tuple(stream.container_stream_index for stream in streams)
+    if indexes != tuple(sorted(indexes)) or len(indexes) != len(set(indexes)):
+        raise _baseline_probe_error(
+            "physical stream indexes must be unique and strictly ascending"
+        )
+
+    physical_streams = tuple(_adapt_stream(stream) for stream in streams)
+    return ExpectedMediaBaseline(
+        signature_kind="lightweight_file_stream.v0.1",
+        file_identity=file_identity,
+        size_bytes=size_bytes,
+        modified_time_ns=modified_time_ns,
+        physical_streams=physical_streams,
+    )
+
+
+def observe_media_target(
+    asset_id: str,
+    target: SemanticMediaTarget,
+    *,
+    location: MediaLocationObservation | None,
+    cadence_probe_mode: CadenceProbeMode = CadenceProbeMode.NONE,
+) -> AssetMediaObservation:
+    """Observe one exact semantic target without mutating Core state."""
+    _require_asset_id(asset_id)
+    if not isinstance(
+        target,
+        (LocalSemanticMediaTarget, OpaqueLegacyMediaTarget),
+    ):
+        raise TypeError("target must be a SemanticMediaTarget")
+    if location is not None and not isinstance(
+        location,
+        MediaLocationObservation,
+    ):
+        raise TypeError("location must be a MediaLocationObservation or None")
+
+    if isinstance(target, OpaqueLegacyMediaTarget):
+        return AssetUnresolvedMedia(
+            asset_id,
+            None,
+            MediaObservationOutcome.UNKNOWN,
+            MediaObservationReason.UNSUPPORTED_LOCATOR,
+        )
+    if (
+        location is None
+        or location.resolved_location_key != target.resolved_location_key
+    ):
+        return AssetUnresolvedMedia(
+            asset_id,
+            location,
+            MediaObservationOutcome.UNKNOWN,
+            MediaObservationReason.INVALID_LOCATION,
+        )
+    if target.path_flavor is not _current_host_path_flavor():
+        return AssetUnavailableMedia(
+            asset_id,
+            location,
+            MediaObservationOutcome.OFFLINE,
+            MediaObservationReason.TARGET_NOT_ADDRESSABLE_ON_HOST,
+        )
+    path = Path(target.normalized_absolute_path)
+    try:
+        before = path.stat()
+    except OSError as error:
+        return _observation_error_result(asset_id, location, error)
+    if not S_ISREG(before.st_mode):
+        return AssetUnavailableMedia(
+            asset_id,
+            location,
+            MediaObservationOutcome.OFFLINE,
+            MediaObservationReason.MEDIA_NOT_FILE,
+        )
+
+    try:
+        probe = probe_local_media(
+            path,
+            cadence_probe_mode=cadence_probe_mode,
+        )
+    except MediaError as error:
+        after = _try_stat(path)
+        if after is not None and _stat_changed(before, after):
+            return _observation_changed_result(asset_id, location)
+        return _media_error_result(asset_id, location, error)
+
+    try:
+        after = path.stat()
+    except OSError:
+        return _observation_changed_result(asset_id, location)
+    if _stat_changed(before, after):
+        return _observation_changed_result(asset_id, location)
+
+    try:
+        baseline = adapt_probe_to_expected_media_baseline(
+            probe,
+            file_identity=_file_identity(after),
+            size_bytes=after.st_size,
+            modified_time_ns=after.st_mtime_ns,
+        )
+    except MediaError as error:
+        return _media_error_result(asset_id, location, error)
+    except (TypeError, ValueError) as error:
+        raise _baseline_probe_error(str(error)) from error
+    return AssetObservedMedia(asset_id, location, baseline)
+
+
+def compare_media_revision_signatures(
+    expected: ExpectedAssetMediaBaselineView | None,
+    observation: AssetMediaObservation,
+    *,
+    purpose: MediaComparisonPurpose,
+) -> MediaBaselineComparison | None:
+    """Compare frozen location and Core baseline values without performing I/O."""
+    _require_purpose(purpose)
+    if not isinstance(
+        observation,
+        (AssetObservedMedia, AssetUnavailableMedia, AssetUnresolvedMedia),
+    ):
+        raise TypeError("observation must be a closed AssetMediaObservation")
+    if expected is not None and not isinstance(
+        expected,
+        ExpectedAssetMediaBaselineView,
+    ):
+        raise TypeError(
+            "expected must be an ExpectedAssetMediaBaselineView or None"
+        )
+    if expected is not None and expected.asset_id != observation.asset_id:
+        raise ValueError("expected and observation asset_id must match")
+    if not isinstance(observation, AssetObservedMedia):
+        return None
+    if expected is None:
+        return MediaBaselineUnverified(observation.asset_id, purpose)
+
+    expected_signature = expected.revision_signature
+    observed_signature = observation.revision_signature
+    mismatches: list[MediaBaselineMismatchCode] = []
+    if expected_signature.file_identity != observed_signature.file_identity:
+        mismatches.append(MediaBaselineMismatchCode.CONTENT_IDENTITY_CHANGED)
+    if (
+        expected_signature.size_bytes != observed_signature.size_bytes
+        or expected_signature.modified_time_ns
+        != observed_signature.modified_time_ns
+    ):
+        mismatches.append(MediaBaselineMismatchCode.FILE_REVISION_CHANGED)
+
+    expected_by_index = {
+        stream.container_stream_index: stream
+        for stream in expected_signature.physical_streams
+    }
+    observed_by_index = {
+        stream.container_stream_index: stream
+        for stream in observed_signature.physical_streams
+    }
+    if set(expected_by_index) != set(observed_by_index):
+        mismatches.append(MediaBaselineMismatchCode.STREAM_SET_CHANGED)
+    common_indexes = set(expected_by_index).intersection(observed_by_index)
+    if any(
+        expected_by_index[index] != observed_by_index[index]
+        for index in common_indexes
+    ):
+        mismatches.append(MediaBaselineMismatchCode.STREAM_FACT_CHANGED)
+    if not _locations_equal(expected.expected_location, observation.location):
+        mismatches.append(
+            MediaBaselineMismatchCode.LOCATION_EXPECTATION_CHANGED
+        )
+
+    if not mismatches:
+        return MediaBaselineMatch(observation.asset_id, purpose)
+    return MediaBaselineChanged(
+        observation.asset_id,
+        purpose,
+        tuple(value for value in _MISMATCH_ORDER if value in mismatches),
+    )
+
+
+def _adapt_stream(stream: object) -> PhysicalStreamSignature:
+    if isinstance(stream, ProbedVideoStream):
+        if stream.time_base is None:
+            raise _baseline_probe_error(
+                "video stream time_base is unavailable",
+                stream.container_stream_index,
+            )
+        for field_name, value in (
+            ("coded_width_pixels", stream.coded_width_pixels),
+            ("coded_height_pixels", stream.coded_height_pixels),
+            ("pixel_aspect_ratio", stream.pixel_aspect_ratio),
+        ):
+            if value is None:
+                raise _baseline_probe_error(
+                    f"video stream {field_name} is unavailable",
+                    stream.container_stream_index,
+                )
+        return PhysicalStreamSignature(
+            container_stream_index=stream.container_stream_index,
+            format_stream_id=stream.format_stream_id,
+            kind=StreamKind.VIDEO,
+            time_base=stream.time_base,
+            first_presentation_time=stream.first_presentation_time,
+            presentation_offset=stream.presentation_offset,
+            duration=stream.duration,
+            frame_rate_mode=stream.frame_rate_mode,
+            frame_rate=stream.frame_rate,
+            display_transform=stream.display_transform,
+            coded_width_pixels=stream.coded_width_pixels,
+            coded_height_pixels=stream.coded_height_pixels,
+            pixel_aspect_ratio=stream.pixel_aspect_ratio,
+            sample_rate=None,
+        )
+    if isinstance(stream, ProbedAudioStream):
+        if stream.time_base is None:
+            raise _baseline_probe_error(
+                "audio stream time_base is unavailable",
+                stream.container_stream_index,
+            )
+        if stream.sample_rate is None:
+            raise _baseline_probe_error(
+                "audio stream sample_rate is unavailable",
+                stream.container_stream_index,
+            )
+        return PhysicalStreamSignature(
+            container_stream_index=stream.container_stream_index,
+            format_stream_id=stream.format_stream_id,
+            kind=StreamKind.AUDIO,
+            time_base=stream.time_base,
+            first_presentation_time=stream.first_presentation_time,
+            presentation_offset=stream.presentation_offset,
+            duration=stream.duration,
+            frame_rate_mode=None,
+            frame_rate=None,
+            display_transform=None,
+            coded_width_pixels=None,
+            coded_height_pixels=None,
+            pixel_aspect_ratio=None,
+            sample_rate=stream.sample_rate,
+        )
+    raise _baseline_probe_error("probe contains an unsupported stream value")
+
+
+def _locations_equal(
+    expected: ExpectedMediaLocation,
+    observed: MediaLocationObservation,
+) -> bool:
+    return (
+        expected.uri == observed.requested_uri
+        and expected.uri_kind is observed.uri_kind
+        and expected.resolved_location_key == observed.resolved_location_key
+    )
+
+
+def _observation_error_result(
+    asset_id: str,
+    location: MediaLocationObservation,
+    error: OSError,
+) -> AssetMediaObservation:
+    if isinstance(error, FileNotFoundError):
+        return AssetUnavailableMedia(
+            asset_id,
+            location,
+            MediaObservationOutcome.MISSING,
+            MediaObservationReason.MEDIA_FILE_MISSING,
+        )
+    if isinstance(error, PermissionError):
+        return AssetUnavailableMedia(
+            asset_id,
+            location,
+            MediaObservationOutcome.OFFLINE,
+            MediaObservationReason.MEDIA_ACCESS_DENIED,
+        )
+    return AssetUnresolvedMedia(
+        asset_id,
+        location,
+        MediaObservationOutcome.FAILED,
+        MediaObservationReason.MEDIA_OPEN_FAILED,
+    )
+
+
+def _media_error_result(
+    asset_id: str,
+    location: MediaLocationObservation,
+    error: MediaError,
+) -> AssetMediaObservation:
+    if error.code == "media_file_missing":
+        return AssetUnavailableMedia(
+            asset_id,
+            location,
+            MediaObservationOutcome.MISSING,
+            MediaObservationReason.MEDIA_FILE_MISSING,
+        )
+    if error.code in ("media_access_denied", "media_not_file"):
+        reason = (
+            MediaObservationReason.MEDIA_ACCESS_DENIED
+            if error.code == "media_access_denied"
+            else MediaObservationReason.MEDIA_NOT_FILE
+        )
+        return AssetUnavailableMedia(
+            asset_id,
+            location,
+            MediaObservationOutcome.OFFLINE,
+            reason,
+        )
+    if error.code == "media_dependency_missing":
+        return AssetUnresolvedMedia(
+            asset_id,
+            location,
+            MediaObservationOutcome.UNKNOWN,
+            MediaObservationReason.MEDIA_DEPENDENCY_MISSING,
+        )
+    reason = (
+        MediaObservationReason.MEDIA_OPEN_FAILED
+        if error.code == "media_open_failed"
+        else MediaObservationReason.MEDIA_PROBE_FAILED
+    )
+    return AssetUnresolvedMedia(
+        asset_id,
+        location,
+        MediaObservationOutcome.FAILED,
+        reason,
+    )
+
+
+def _observation_changed_result(
+    asset_id: str,
+    location: MediaLocationObservation,
+) -> AssetUnresolvedMedia:
+    return AssetUnresolvedMedia(
+        asset_id,
+        location,
+        MediaObservationOutcome.FAILED,
+        MediaObservationReason.OBSERVATION_CHANGED,
+    )
+
+
+def _try_stat(path: Path):
+    try:
+        return path.stat()
+    except OSError:
+        return None
+
+
+def _stat_changed(before: os.stat_result, after: os.stat_result) -> bool:
+    return (
+        not S_ISREG(after.st_mode)
+        or before.st_size != after.st_size
+        or before.st_mtime_ns != after.st_mtime_ns
+        or _file_identity(before) != _file_identity(after)
+    )
+
+
+def _file_identity(stat_result: os.stat_result) -> str | None:
+    device = getattr(stat_result, "st_dev", None)
+    inode = getattr(stat_result, "st_ino", None)
+    if (
+        isinstance(device, bool)
+        or not isinstance(device, int)
+        or isinstance(inode, bool)
+        or not isinstance(inode, int)
+    ):
+        return None
+    return f"{device}:{inode}"
+
+
+def _current_host_path_flavor():
+    return MediaPathFlavor.WINDOWS if os.name == "nt" else MediaPathFlavor.POSIX
+
+
+def _baseline_probe_error(
+    message: str,
+    stream_index: int | None = None,
+) -> MediaError:
+    return _media_error(
+        "media_probe_failed",
+        message,
+        container_stream_index=stream_index,
+    )
+
+
+def _require_asset_id(value: object) -> None:
+    _require_non_empty_string(value, "asset_id")
+
+
+def _require_non_empty_string(value: object, field_name: str) -> None:
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{field_name} must be a non-empty string")
+
+
+def _require_uri_kind(value: object) -> None:
+    if not isinstance(value, MediaUriKind):
+        raise TypeError("uri kind must be a MediaUriKind")
+
+
+def _require_purpose(value: object) -> None:
+    if not isinstance(value, MediaComparisonPurpose):
+        raise TypeError("purpose must be a MediaComparisonPurpose")
+
+
+def _require_reason_for_outcome(
+    outcome: MediaObservationOutcome,
+    reason: object,
+) -> None:
+    if not isinstance(reason, MediaObservationReason):
+        raise TypeError("reason must be a MediaObservationReason")
+    if reason not in _OBSERVATION_REASONS_BY_OUTCOME[outcome]:
+        raise ValueError(
+            f"reason {reason.value!r} is invalid for outcome {outcome.value!r}"
+        )

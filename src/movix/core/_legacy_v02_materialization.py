@@ -134,7 +134,8 @@ def _clone_supported_legacy_project(
         candidate.add_asset(
             asset_id=asset.id,
             name=asset.name,
-            uri=asset.uri,
+            semantic_media_target=asset.semantic_media_target,
+            expected_media_baseline=None,
             streams=tuple(_clone_stream(stream) for stream in asset.streams),
             metadata=asset.metadata,
         )

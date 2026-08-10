@@ -374,7 +374,10 @@
               "stream_id": "tail-video",
               "kind": "video"
             },
-            "uri": "media/tail.mov",
+            "semantic_media_target": {
+              "path_flavor": "posix",
+              "normalized_absolute_path": "/movix/program-vectors/media/tail.mov"
+            },
             "binding": null,
             "presentation_offset": {
               "value": 0,
