@@ -4,7 +4,7 @@
 
 - 状态：v0.1 已实现格式契约
 - `REPAIR-DESIGN-SIMPLE-PLAN-MEDIA-CONTEXT-002F1` 与 `REPAIR-AND-CLOSEOUT-SIMPLE-PLAN-MEDIA-CONTEXT-002F2`：**Accepted**；其媒体locator编译边界继续有效。
-- v0.4-only Media Admission reset：**`REVIEW-DESIGN-V04-ONLY-MEDIA-ADMISSION-RESET-001 = Accepted`。** `IMPL-V04-ONLY-MEDIA-CUTOVER-001A-CORE-FORMAT`已把compiler切到唯一strict local locator codec并删除opaque成功结果；输入字段保持不变。001D2完整自动门及001D4正式`movix`入口人工复验均已通过，v0.4-only Media cutover = `Accepted`，当前原子changeset允许进入最终提交。
+- v0.4-only Media Admission reset：**`REVIEW-DESIGN-V04-ONLY-MEDIA-ADMISSION-RESET-001 = Accepted`。** `IMPL-V04-ONLY-MEDIA-CUTOVER-001A-CORE-FORMAT`已把compiler切到唯一strict local locator codec并删除opaque成功结果；输入字段保持不变。001D2完整自动门及001D4正式`movix`入口人工复验均已通过，v0.4-only Media cutover = `Accepted`，已提交为`21c54e4`。
 - 目标模块：Timeline Compiler v0.1
 - 输入格式：Simple Plan JSON
 - 输出结果：Timeline Core `Project`

@@ -2,7 +2,7 @@
 
 ## 1. 文档状态与范围
 
-- 状态：v0.10.2 A/V transport契约已实现；当前累计NPE-CUT工作树已把该transport接入真实多标签Workspace产品路径，但完整Preview / Monitoring Product仍未完成。v0.4-only Media Admission reset已经**Accepted**，001C3已完成正式Qt Preview/Export的唯一owner batch-only consumer接线并删除Qt旧调用方；001D4正式`movix`入口人工复验已通过，v0.4-only Media cutover = `Accepted`，当前原子changeset允许进入最终提交；完整Product场景仍未完成。
+- 状态：v0.10.2 A/V transport契约已实现；当前累计NPE-CUT工作树已把该transport接入真实多标签Workspace产品路径，但完整Preview / Monitoring Product仍未完成。v0.4-only Media Admission reset已经**Accepted**，001C3已完成正式Qt Preview/Export的唯一owner batch-only consumer接线并删除Qt旧调用方；001D4正式`movix`入口人工复验已通过，v0.4-only Media cutover = `Accepted`，已提交为`21c54e4`；完整Product场景仍未完成。
 - 当前实施状态：每个READY标签拥有稳定且独立的私有`_WorkspacePreviewRuntime`。它先取得exact `ProgramEvaluationSuccess`并执行realtime shared preflight；只有最终`ProgramPreflightReady`才创建`AVPreviewCoordinator`及decoder/controller。fresh完整unverified与match可以在final READY后按policy通过；changed、missing/offline、unsupported、incomplete或capability问题保持typed blocked，终止态及无closed result的worker failure不进入preflight。`WorkspaceWindow`、`WorkspaceCommandRouter`、`QtAVPreviewController`和`ReferencePreviewPanel`只负责生命周期接线、exact-origin委托、调度或投影，不拥有第二份transport state。
 - 公共导入路径：`movix.app`。
 - 前置契约：`docs/media/AUDIO_PLAYBACK_RESOLUTION_V0_1.md`。
@@ -382,7 +382,7 @@ WorkspaceCommandRouter             只保存command observation，不拥有trans
 - 多轨Program Semantic Evaluation、效果、混音与色彩语义；
 - `OPEN-012`正式性能基线。
 
-Export三份详细Contract、Package API Map、`docs/PROJECT_CONTEXT.md`和`docs/DOCUMENTATION_INDEX.md`已经由后继文档批完成同步；完整`pytest`为1465 passed、0 skipped，其他自动代码、owner与依赖门也已通过。2026-08-12用户通过正式`movix`完成B工程Preview的实际画面/声音、Play/Pause/Seek、多标签隔离及Close/Exit人工smoke并报告无问题；上述证据只覆盖直接Preview子集，不改变本节列出的Preview Product差距。README按项目策略延期至产品阶段完成或用户另行授权后集中同步，不属于NPE-CUT门禁。001D4正式`movix`入口复验已确认菜单无Media，Open、Preview、Export、多标签、Close、Exit均正常且无异常。v0.4-only Media cutover = `Accepted`，当前原子changeset允许进入最终提交。
+Export三份详细Contract、Package API Map、`docs/PROJECT_CONTEXT.md`和`docs/DOCUMENTATION_INDEX.md`已经由后继文档批完成同步；完整`pytest`为1465 passed、0 skipped，其他自动代码、owner与依赖门也已通过。2026-08-12用户通过正式`movix`完成B工程Preview的实际画面/声音、Play/Pause/Seek、多标签隔离及Close/Exit人工smoke并报告无问题；上述证据只覆盖直接Preview子集，不改变本节列出的Preview Product差距。README按项目策略延期至产品阶段完成或用户另行授权后集中同步，不属于NPE-CUT门禁。001D4正式`movix`入口复验已确认菜单无Media，Open、Preview、Export、多标签、Close、Exit均正常且无异常。v0.4-only Media cutover = `Accepted`，已提交为`21c54e4`。
 
 ## 19. v0.4-only Media Admission reset（Accepted；001C3已完成Qt consumer cutover）
 
@@ -392,6 +392,6 @@ Export三份详细Contract、Package API Map、`docs/PROJECT_CONTEXT.md`和`docs
 - `match`可进入READY；`changed`、`missing`、`unsupported`必须返回各自typed blocked。不存在旧URI、opaque target、其他stream、其他路径或旧resolver fallback。
 - filesystem/probe I/O可以用于取得fresh observation；decoder创建、decode、render、audio device和播放I/O只能发生在最终Preview admission为READY之后。
 - observation、preflight和Preview runtime均不得建立或修改expected baseline，也不得推进Project、history、dirty或Project revision。正式Import首次建立baseline，显式Replace替换baseline，Relink只改semantic target且不重置expected baseline。
-- Preview不提供Accept Current Media动作。Media Panel只能展示状态并触发重新观察；正式Import、Replace、Relink由各自后继产品命令拥有。
+- Preview不提供Accept Current Media动作。当前产品不提供轻量Media Panel或独立Recheck；正式Import、Replace、Relink和完整Media Panel由后续独立Media产品阶段按各自Accepted Product与Contract实现。
 
-001C3已满足本节的Qt consumer边界：Preview与Export只消费Workspace唯一owner的final batch DTO，Qt旧Accept/legacy/opaque及单work调用方已删除；公共planning由`movix.app.media_observation_planning`拥有并从`movix.app`根入口提供。001D1已完成fixture/example/smoke重建，001D2完整pytest自动门已通过，001D4正式`movix`入口人工复验已通过并允许当前原子changeset进入最终提交；正式Import、Replace、Relink由后续独立Media产品阶段完成，本状态不构成完整Preview Product场景完成。
+001C3已满足本节的Qt consumer边界：Preview与Export只消费Workspace唯一owner的final batch DTO，Qt旧Accept/legacy/opaque及单work调用方已删除；公共planning由`movix.app.media_observation_planning`拥有并从`movix.app`根入口提供。001D1已完成fixture/example/smoke重建，001D2完整pytest自动门已通过，001D4正式`movix`入口人工复验已通过；v0.4-only Media cutover = `Accepted`，已提交为`21c54e4`。正式Import、Replace、Relink由后续独立Media产品阶段完成，本状态不构成完整Preview Product场景完成。

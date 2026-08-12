@@ -6,7 +6,7 @@
 - 历史实现阶段：Movix v2 v0.11.1；完整颜色纯契约于 v0.11.2 补齐
 - 历史状态：已实现并通过自动测试，2026-07-16；当时的preset、测试数据和Project/Timeline输入语义见下文历史说明
 - 当前状态：002T已将plan输入原子切换为exact `ProgramEvaluationSuccess`；`build_export_plan(program, preset_id)`不再读取Project/Timeline或解析URI，不改变`movix.export_plan.v0.1` wire/DTO版本
-- Media Admission reset状态：**Accepted；001C3已完成Export batch-only admission cutover，001D2完整自动门已通过（`2371 passed、1 skipped`，退出码`0`，唯一skip为`WinError 1314` symlink权限环境项），001D4正式`movix`入口人工复验已通过；v0.4-only Media cutover = Accepted，当前原子changeset允许进入最终提交**。plan的纯输入与owner不变；只有最终Export admission READY后才能建立plan，fresh完整`unverified` observation可以READY，`changed/missing/unsupported`不得建立plan。完整Media Product仍未完成。
+- Media Admission reset状态：**Accepted；001C3已完成Export batch-only admission cutover，001D2完整自动门已通过（`2371 passed、1 skipped`，退出码`0`，唯一skip为`WinError 1314` symlink权限环境项），001D4正式`movix`入口人工复验已通过；v0.4-only Media cutover = Accepted，已提交为`21c54e4`**。plan的纯输入与owner不变；只有最终Export admission READY后才能建立plan，fresh完整`unverified` observation可以READY，`changed/missing/unsupported`不得建立plan。完整Media Product仍未完成。
 - Python 公共入口：`movix.export`
 
 本契约定义从exact Program Semantic Evaluation成功结果到不可变离线导出节目计划的纯 Python 边界。当前Project writer/schema为[`movix.project.v0.4`](../formats/PROJECT_JSON_V0_4.md)；Program已经冻结节目帧率、Canvas、segment、source dependency与capability requirement。Export plan不回读Project，也不拥有第二份节目解析或媒体locator。
@@ -359,4 +359,4 @@ v0.1 固定以下可观察行为：
 - `SourceRevisionObservation`及job execution baseline仍只属于单个Export job，用于开始到发布前的变化复核；它们不建立或更新Project expected baseline，不推进Project/history/dirty/revision。
 - observation/probe I/O可以在admission中发生；plan构建、backend prepare、decode、encode、mux、临时输出、验证与publish只能在最终Export READY后发生。
 
-本节supersede本文中任何把Project baseline存在当作Export首次消费前提、把legacy输入当作当前产品路线或把002T描述为已完成最终Media Admission的结论。001D2完整自动门及001D4正式`movix`入口人工复验已验证当前代码允许fresh完整`unverified` admission并删除旧输入路线；v0.4-only Media cutover = `Accepted`，当前原子changeset允许进入最终提交，但不得据此宣称完整Media Product。
+本节supersede本文中任何把Project baseline存在当作Export首次消费前提、把legacy输入当作当前产品路线或把002T描述为已完成最终Media Admission的结论。001D2完整自动门及001D4正式`movix`入口人工复验已验证当前代码允许fresh完整`unverified` admission并删除旧输入路线；v0.4-only Media cutover = `Accepted`，已提交为`21c54e4`，但不得据此宣称完整Media Product。

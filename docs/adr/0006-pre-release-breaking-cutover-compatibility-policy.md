@@ -72,7 +72,7 @@ Movix当前仍处于首次正式发布前的开发阶段。v0.1–v0.3 Project s
 
 `REVIEW-DESIGN-V04-ONLY-MEDIA-ADMISSION-RESET-001 = Accepted`。该设计固定：`movix.project.v0.4`成为唯一产品Project格式；删除v0.1-v0.3 runtime reader/migration、Accept Current Media与opaque/legacy路线；fresh完整unverified observation允许首次消费；expected baseline只用于检测后续变化，并只由正式Import首次建立、显式Replace替换，Relink不重置。
 
-该设计已显式supersede旧Product的`OPEN-051`/`OPEN-053`结论、旧Expected Media acceptance事务、旧Preflight `MEDIA_UNVERIFIED`/`ACCEPT_MEDIA`恢复政策、Project v0.1-v0.3 runtime migration政策，以及app/Preview/Export中依赖这些路线的当前Contract结论。ADR-0006本身不被supersede，继续是唯一兼容政策来源；当前大型集成changeset已完成全部consumer迁移和最终人工门，v0.4-only Media cutover = Accepted，当前原子changeset允许进入最终提交，但仍保持未合并、未发布状态。
+该设计已显式supersede旧Product的`OPEN-051`/`OPEN-053`结论、旧Expected Media acceptance事务、旧Preflight `MEDIA_UNVERIFIED`/`ACCEPT_MEDIA`恢复政策、Project v0.1-v0.3 runtime migration政策，以及app/Preview/Export中依赖这些路线的当前Contract结论。ADR-0006本身不被supersede，继续是唯一兼容政策来源；当前大型集成changeset已完成全部consumer迁移和最终人工门，v0.4-only Media cutover = Accepted，已提交为`21c54e4`。
 
 ## Consequences
 

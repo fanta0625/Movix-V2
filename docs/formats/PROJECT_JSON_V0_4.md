@@ -6,7 +6,7 @@
 - schema：`movix.project.v0.4`。
 - 设计状态：**`REVIEW-DESIGN-V04-ONLY-MEDIA-ADMISSION-RESET-001 = Accepted`。**
 - 目标owner：`movix.core`拥有字段、规范编码和唯一v0.4 reader/writer；`movix.app`只提供source/target document context并协调原子发布。
-- 当前实现状态：001A已完成Core/Project JSON/Simple Plan格式片段并删除v0.1-v0.3 runtime reader/migration/schema集合与opaque兼容入口；001B–001C4已完成media/preflight/app/Qt consumer切换及未消费foundation删除；001D1已将当前Project fixture、export vector、Simple Plan example和本地技术smoke工程重建为v0.4，并删除无consumer旧migration vector；001D2完整自动门已通过（`2371 passed、1 skipped`，退出码`0`，唯一skip为`WinError 1314` symlink权限环境项）。001D4正式`movix`入口人工复验已通过，v0.4-only Media cutover = `Accepted`，当前原子changeset允许进入最终提交；完整Media Product仍未完成。
+- 当前实现状态：001A已完成Core/Project JSON/Simple Plan格式片段并删除v0.1-v0.3 runtime reader/migration/schema集合与opaque兼容入口；001B–001C4已完成media/preflight/app/Qt consumer切换及未消费foundation删除；001D1已将当前Project fixture、export vector、Simple Plan example和本地技术smoke工程重建为v0.4，并删除无consumer旧migration vector；001D2完整自动门已通过（`2371 passed、1 skipped`，退出码`0`，唯一skip为`WinError 1314` symlink权限环境项）。001D4正式`movix`入口人工复验已通过，v0.4-only Media cutover = `Accepted`，已提交为`21c54e4`；完整Media Product仍未完成。
 
 直接Product锚点：Workspace `DOC-002`–`DOC-004`、`DOC-008`、`SET-003`，Media `OPEN-050`、`OPEN-051-R`、`OPEN-053-R`及`MA-SC-042`–`MA-SC-050`。v0.4继承当前单Sequence、完整ProgramSettings与Timeline graph领域不变量，但不依赖v0.3 runtime reader、migration或测试oracle。首次发布前破坏性cutover政策唯一来源是[ADR-0006](../adr/0006-pre-release-breaking-cutover-compatibility-policy.md)。
 

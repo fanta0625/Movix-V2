@@ -4,7 +4,7 @@
 
 - 架构版本：`movix.sequence-program.v0.1`。
 - 状态：**Accepted；2026-07-27经战略总对话审核接受，2026-07-28由`DEC-PROJECT-EDIT-001`修订编辑迁移路线，2026-07-29的AUTH-NPE-D1-001增量由`REVIEW-NPE-D1-002`接受。**
-- Media Admission reset状态：**Accepted，原子cutover已完成并通过最终人工门**。Sequence/Program owner与依赖方向继续Accepted；v0.4-only reader、baseline目的和consumer admission修订见第18节。当前原子changeset允许进入最终提交，完整Media Product仍未完成。
+- Media Admission reset状态：**Accepted，原子cutover已完成并通过最终人工门**。Sequence/Program owner与依赖方向继续Accepted；v0.4-only reader、baseline目的和consumer admission修订见第18节。v0.4-only Media cutover已提交为`21c54e4`；完整Media Product仍未完成。
 - 实施状态：本文的Architecture接受本身不提供blanket实施授权；当前代码已经有Project/Sequence/ProgramSettings、v0.4 writer、统一Project history、Compiler、ProjectSession、`movix.program`、`movix.preflight`及Preview/Export consumer接线。Expected Media/observation代码已切到唯一最终observation owner，Accept/legacy路线已删除；v0.4-only reset的本批原子实现和正式`movix`入口人工复验均已完成，完整Media产品闭环仍未完成。
 - 相关 ADR：[`ADR-0004`](../adr/0004-sequence-aggregate-and-shared-program-evaluation-ownership.md)，已于2026-07-27经战略总对话审核接受；Architecture/ADR自身不授权实现，001G来自2026-08-04用户独立明确授权。
 - 已接受前置：[`Workspace 与 Composition 长期架构`](MOVIX_V2_WORKSPACE_COMPOSITION_ARCHITECTURE.md)、[`ADR-0003`](../adr/0003-workspace-per-tab-session-and-composition-ownership.md) 与 [`Workspace Lifecycle / Command Delegation`](../app/WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md)。
@@ -705,7 +705,7 @@ Save不是editing transaction。它在ProjectSession/Workspace已接受publicati
 - Consumer Preflight / Adapters设计已经Accepted；`movix.preflight`、Expected Media baseline/schema、分离的consumer preflight与对`movix.program`的原子cutover已经实现并接线；001D2自动门和001D4正式`movix`入口人工复验均通过，Preview/Export继续注入Workspace唯一observation owner。完整Media Product仍未完成。
 - Canvas已经持久进入ProgramSettings并进入Program evaluator intent；Program Monitor已通过当前产品路径消费该结果，但完整Color/Mix/Effects/Text语义仍未完成。
 - AVPreviewCoordinator、ExportPlan与PyAV backend继续按现有Contract运行；本文未修改它们。
-- API Map、`PROJECT_CONTEXT`、其余详细Contract、全量测试、最终代码态人工证据与最终战略审核均已随累计NPE-CUT完成；`REVIEW-NPE-CUT-FINAL-001 = Accepted`，v0.4-only Media cutover已通过001D2自动门和001D4正式`movix`入口人工复验，当前原子changeset可以进入用户授权提交状态。README按项目策略延期至产品阶段完成或用户另行明确授权后集中同步，不属于本次NPE-CUT门禁。
+- API Map、`PROJECT_CONTEXT`、其余详细Contract、全量测试、最终代码态人工证据与最终战略审核均已随累计NPE-CUT完成；`REVIEW-NPE-CUT-FINAL-001 = Accepted`，v0.4-only Media cutover已通过001D2自动门和001D4正式`movix`入口人工复验，已提交为`21c54e4`。README按项目策略延期至产品阶段完成或用户另行明确授权后集中同步，不属于本次NPE-CUT门禁。
 
 这些差距是后继设计和实现工作，不是当前Contract错误，也不能通过静默改文档状态掩盖。
 

@@ -5,7 +5,7 @@
 - 契约版本：`movix.export_coordination.v0.1`
 - 历史实现阶段：Movix v2 v0.11.3；v0.12.2 Batch C2a/C2b随后增加旧DocumentSession child lifecycle接线
 - 历史状态：已于2026-07-16完成自动、真实导出与Windows交互桌面最终验收；v0.11.3及v0.11全阶段最终完成
-- 当前状态：per-tab runtime、唯一Workspace global Export lease与原生`WorkspaceWindow`产品composition已经存在；Export Start先取得exact Program并通过offline/delivery shared preflight，READY后才建立plan和提交backend。v0.4-only Media Admission reset已经**Accepted**，001C3已完成Export batch-only admission cutover，001D2完整自动门已通过（`2371 passed、1 skipped`，退出码`0`，唯一skip为Windows symlink权限环境项`WinError 1314`）。001D4正式`movix`入口人工复验已通过；v0.4-only Media cutover = `Accepted`，当前原子changeset允许进入最终提交。完整Export / Delivery Product场景仍未完成。
+- 当前状态：per-tab runtime、唯一Workspace global Export lease与原生`WorkspaceWindow`产品composition已经存在；Export Start先取得exact Program并通过offline/delivery shared preflight，READY后才建立plan和提交backend。v0.4-only Media Admission reset已经**Accepted**，001C3已完成Export batch-only admission cutover，001D2完整自动门已通过（`2371 passed、1 skipped`，退出码`0`，唯一skip为Windows symlink权限环境项`WinError 1314`）。001D4正式`movix`入口人工复验已通过；v0.4-only Media cutover = `Accepted`，已提交为`21c54e4`。完整Export / Delivery Product场景仍未完成。
 - Python 公共入口：`movix.export`
 - Qt 公共入口：`movix.ui.qt.ExportPanel`
 - 当前产品composition入口：`movix -> application.main -> WorkspaceWindow -> _WorkspaceExportRuntime`
@@ -216,7 +216,7 @@ python examples\timeline_viewer.py tests\fixtures\media\av_sync_preview_project.
 - A/B exact-origin、任务归属与编辑隔离：PASS；
 - cooperative Cancel达到真实`cancelled`后slot只释放一次，未发布输出且无临时输出残留：PASS。
 
-001D3正式产品人工证据（2026-08-12）：用户使用正式`movix`入口，在B标签以新目标`E:\Movix-NPE-Smoke-001\projects\B\export-manual-001d3.mp4`完成Export；完成状态、进度和Open Output均正常，文件存在且大小为438389 bytes。该目标未覆盖既有文件；人工检查未发现Project、history、dirty或expected baseline被修改，也未报告未处理traceback。该证据只覆盖直接Export smoke子集，不扩写为完整Export / Delivery Product完成。001D4随后完成正式入口综合复验，v0.4-only Media cutover = `Accepted`，当前原子changeset允许进入最终提交。
+001D3正式产品人工证据（2026-08-12）：用户使用正式`movix`入口，在B标签以新目标`E:\Movix-NPE-Smoke-001\projects\B\export-manual-001d3.mp4`完成Export；完成状态、进度和Open Output均正常，文件存在且大小为438389 bytes。该目标未覆盖既有文件；人工检查未发现Project、history、dirty或expected baseline被修改，也未报告未处理traceback。该证据只覆盖直接Export smoke子集，不扩写为完整Export / Delivery Product完成。001D4随后完成正式入口综合复验，v0.4-only Media cutover = `Accepted`，已提交为`21c54e4`。
 
 ## 11. Product实施子集与剩余差距
 
@@ -239,7 +239,7 @@ python examples\timeline_viewer.py tests\fixtures\media\av_sync_preview_project.
 - 当前composition使用development/reference libx264；h264_mf仍只是当前单机非分发candidate。正式build、wheel/DLL、installer、SBOM、许可证与法律/发布审批按ADR-0002仍是正式分发硬门禁；
 - 当前Preview尚未按Program Canvas执行视觉构图，不能声称Preview/Export Canvas parity；该真实差距不绑定旧v0.12.3排期；
 - 完整Program Semantic Evaluation、mix/effects/titles/captions/color、Product preflight/媒体恢复、overwrite stale protection、三种重建动作、完整report/近期摘要/跨重启、P1 preset/多文件/队列/In-Out及`OPEN-012-R`正式性能基线均保持未完成；
-- 既有Export job/backend证据仍有效，v0.4-only Media Admission reset已由当前代码实现并通过001D2完整自动门；2026-08-12用户通过正式`movix`使用新目标完成Export并通过Open Output人工验证，目标为`E:\Movix-NPE-Smoke-001\projects\B\export-manual-001d3.mp4`，文件大小438389 bytes；不得把该直接smoke子集扩写为完整Export / Delivery Product完成。001D4正式入口综合复验已通过，当前原子changeset允许进入最终提交。
+- 既有Export job/backend证据仍有效，v0.4-only Media Admission reset已由当前代码实现并通过001D2完整自动门；2026-08-12用户通过正式`movix`使用新目标完成Export并通过Open Output人工验证，目标为`E:\Movix-NPE-Smoke-001\projects\B\export-manual-001d3.mp4`，文件大小438389 bytes；不得把该直接smoke子集扩写为完整Export / Delivery Product完成。001D4正式入口综合复验已通过，v0.4-only Media cutover已提交为`21c54e4`。
 
 ## 13. v0.4-only Media Admission reset（Accepted；001D2完整自动门已通过）
 
@@ -248,4 +248,4 @@ python examples\timeline_viewer.py tests\fixtures\media\av_sync_preview_project.
 - job execution baseline只冻结本次任务的物理observation并在发布前复核，不写回Project，也不能把unverified变成match。
 - 不存在Accept Current Media恢复动作、legacy/opaque resolver、其他stream或路径fallback。用户恢复路径只能是正式Import、Replace、Relink或修复环境后重新观察；Relink不重置expected baseline。
 
-本节只替换媒体admission边界，不改变job identity、cancel/retry、receipt、atomic publish、global lease或Close/Exit owner。001D2已验证v0.4-only reader、Preview、Export与Workspace旧路线删除及全量自动行为；001D4正式`movix`入口人工复验已通过，v0.4-only Media cutover = `Accepted`，当前原子changeset允许进入最终提交；本证据不构成完整Export / Delivery Product完成。
+本节只替换媒体admission边界，不改变job identity、cancel/retry、receipt、atomic publish、global lease或Close/Exit owner。001D2已验证v0.4-only reader、Preview、Export与Workspace旧路线删除及全量自动行为；001D4正式`movix`入口人工复验已通过，v0.4-only Media cutover = `Accepted`，已提交为`21c54e4`；本证据不构成完整Export / Delivery Product完成。

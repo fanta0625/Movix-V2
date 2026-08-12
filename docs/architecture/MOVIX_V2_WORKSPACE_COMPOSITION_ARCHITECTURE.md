@@ -4,7 +4,7 @@
 
 - 架构版本：`movix.workspace-composition.v0.1`。
 - 状态：已接受；2026-07-27 经战略总对话审核。
-- Media Admission reset：既有设计为`Accepted`；001D4正式`movix`入口人工复验已通过，v0.4-only Media cutover = `Accepted`，当前原子changeset允许进入最终提交。当前产品路线为Open、Preview、Export，Workspace/per-tab owner不变；此前只提供Asset列表、粗略baseline标签和独立Recheck的轻量Media Panel已删除，完整Media管理仍由未来产品阶段负责。
+- Media Admission reset：既有设计为`Accepted`；001D4正式`movix`入口人工复验已通过，v0.4-only Media cutover = `Accepted`，已提交为`21c54e4`。当前产品路线为Open、Preview、Export，Workspace/per-tab owner不变；此前只提供Asset列表、粗略baseline标签和独立Recheck的轻量Media Panel已删除，完整Media管理仍由未来产品阶段负责。
 - 路线状态：产品负责人已经确认路线 B；本文不再比较“继续完成旧 v0.12 单活动工程 composition”是否可取，而是在路线 B 内选择长期 owner 方案。
 - 历史实施授权：本文接受时不单独授权 Contract、Project JSON、Core、Python、Qt、测试或产品 composition 实现；后续NPE-CUT分批授权已经把本架构的Workspace/lifecycle/command/Qt composition接入当前工作树。本次只同步实施状态，不修改长期owner或公开行为。
 - 相关 ADR：[`ADR-0003`](../adr/0003-workspace-per-tab-session-and-composition-ownership.md)。
@@ -630,7 +630,7 @@ Monitoring Contract 消费 per-tab runtime、foreground output lease、switch pa
 
 ## 16. 架构验收场景
 
-下列场景继续作为完整架构验收矩阵；当前Workspace/Qt聚焦测试已覆盖本批要求的多标签、保存/关闭/退出、exact-origin delegation、Preview foreground-loss与active Export隔离。本次状态回写不代替独立验证证据；本批完整自动门及正式`movix`入口人工复验均已通过，v0.4-only Media cutover = `Accepted`，当前原子changeset允许进入最终提交：
+下列场景继续作为完整架构验收矩阵；当前Workspace/Qt聚焦测试已覆盖本批要求的多标签、保存/关闭/退出、exact-origin delegation、Preview foreground-loss与active Export隔离。本次状态回写不代替独立验证证据；本批完整自动门及正式`movix`入口人工复验均已通过，v0.4-only Media cutover = `Accepted`，已提交为`21c54e4`：
 
 1. A、B 同时打开，反复切换不替换、不重建、不重置任一 Project/history/runtime；首版常驻 Editor 时也不得误重建。
 2. 再次 Open A 的同一 canonical path、symlink 或 hardlink alias 时聚焦 A，不创建第二个写会话。
@@ -654,7 +654,7 @@ Monitoring Contract 消费 per-tab runtime、foreground output lease、switch pa
 - 当前Workspace/Qt已实现Preview foreground-loss暂停和exact-origin teardown retry；全局输出lease如何适配QAudioSink/device owner、稳定位置如何覆盖BUFFERING/SEEKING等详细transport语义仍留给Monitoring Contract和技术验证。
 - ProgramSettings与完整Canvas已经持久化并进入统一Project history；Source/Program evaluator与Export program evaluation仍未完成，不能把Workspace层接线写成Program Semantic Evaluation完成。
 - 本文不改变 `OPEN-041`，也不授权新的第三方依赖、public API、Contract 或实现。
-- Preview/Export既有Workspace接线证据不改变长期owner；v0.4-only Media Admission reset已经Accepted并已完成本批原子实现及最终人工门，当前原子changeset允许进入最终提交。完整Media管理仍未完成。
+- Preview/Export既有Workspace接线证据不改变长期owner；v0.4-only Media Admission reset已经Accepted并已完成本批原子实现及最终人工门，已提交为`21c54e4`。完整Media管理仍未完成。
 
 ## 18. v0.4-only Media Admission的Workspace边界（Accepted）
 
