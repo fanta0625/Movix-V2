@@ -64,7 +64,7 @@ Product文档只定义用户目标、优先级、决定和可观察验收，不�
 | 文档 | 用途 |
 | --- | --- |
 | [PYTHON_PACKAGE_API_MAPS.md](PYTHON_PACKAGE_API_MAPS.md) | 所有带`__all__`的Python包当前公共名称、owner module、能力族及Contract/测试入口 |
-| [APP_PYTHON_API_V0_1.md](app/APP_PYTHON_API_V0_1.md) | `movix.app` 137项当前公共API的细分能力地图；reset目标删除项在实现前不提前改数 |
+| [APP_PYTHON_API_V0_1.md](app/APP_PYTHON_API_V0_1.md) | `movix.app` 134项当前公共API的细分能力地图；代码`__all__`是最终oracle |
 
 API地图不是计划API清单、runtime manifest或数据结构大全。计划名称和私有foundation只留在对应Design/Contract；公共导入测试直接验证代码`__all__`，不解析Markdown。
 
@@ -88,9 +88,9 @@ API地图不是计划API清单、runtime manifest或数据结构大全。计划�
 | 文档 | 什么时候读 |
 | --- | --- |
 | [PROGRAM_SEMANTIC_EVALUATION_V0_1.md](program/PROGRAM_SEMANTIC_EVALUATION_V0_1.md) | 实现、消费或审核跨Preview/Export共享的只读Program节目求值、时间/EOS、video/audio选择、Canvas意图、资源依赖、能力需求与revision correlation；Preview/Export当前只消费其exact success结果 |
-| [PROGRAM_CONSUMER_PREFLIGHT_ADAPTERS_V0_1.md](program/PROGRAM_CONSUMER_PREFLIGHT_ADAPTERS_V0_1.md) | 既有设计/实现与v0.4-only reset及本批cutover均已Accepted；fresh unverified可READY并删除`MEDIA_UNVERIFIED`/`ACCEPT_MEDIA`路线；当前公共API仍以代码为准 |
+| [PROGRAM_CONSUMER_PREFLIGHT_ADAPTERS_V0_1.md](program/PROGRAM_CONSUMER_PREFLIGHT_ADAPTERS_V0_1.md) | 既有设计/实现与v0.4-only reset及本批cutover均已Accepted；fresh unverified在证据完整时可READY，历史阻塞/Accept路线已退出；当前公共API仍以代码为准 |
 | [PROJECT_UNIFIED_HISTORY_V0_1.md](editing/PROJECT_UNIFIED_HISTORY_V0_1.md) | 修改当前18项公共editing API、Project统一history或`ProjectSession`唯一commit/history边界 |
-| [EXPECTED_MEDIA_BASELINE_V0_1.md](media/EXPECTED_MEDIA_BASELINE_V0_1.md) | 既有设计有部分实现；**v0.4-only Media Admission reset已Accepted**，固定五态矩阵、删除Accept/legacy/opaque路线、正式Import/Replace baseline owner与原子实施边界；不得宣称002T或Product完成 |
+| [EXPECTED_MEDIA_BASELINE_V0_1.md](media/EXPECTED_MEDIA_BASELINE_V0_1.md) | **v0.4-only Media Admission reset已Accepted**，固定五态矩阵与删除Accept/legacy/opaque路线；当前产品路线为Open、Preview与Export，正式Import/Replace/Relink和完整Media Panel仍是后续Product缺口 |
 | [MEDIA_PROBE_IMPORT_V0_1.md](media/MEDIA_PROBE_IMPORT_V0_1.md) | 修改probe/import、cadence、display、binding或Asset原子导入 |
 | [AUDIO_PLAYBACK_RESOLUTION_V0_1.md](media/AUDIO_PLAYBACK_RESOLUTION_V0_1.md) | 修改preview audio节目解析、sample grid、PTS或resampler phase |
 | [EXPORT_PLAN_V0_1.md](export/EXPORT_PLAN_V0_1.md) | 修改ExportPlan、preset、segment、CFR/audio grid或source revision纯契约 |
@@ -118,7 +118,7 @@ API地图不是计划API清单、runtime manifest或数据结构大全。计划�
 | Project JSON schema、reader与writer | 当前代码reader/writer为v0.4唯一产品路径；v0.1-v0.3 runtime reader/migration已删除；首次发布前破坏性切换政策见[ADR-0006](adr/0006-pre-release-breaking-cutover-compatibility-policy.md) |
 | Project transaction/history/edit façade | 当前`movix.editing` + 每标签`ProjectSession`；Project-level Unified History |
 | Program Semantic Evaluation、source dependency与共同capability requirement | `movix.program`；[Program Semantic Evaluation](program/PROGRAM_SEMANTIC_EVALUATION_V0_1.md)（Contract与001G实现均已Accepted） |
-| Program Consumer Preflight共同词汇/判定与Preview/Export专属policy | `movix.preflight`拥有46项共同纯API；app/export各自拥有最终adapter、policy/result/lifecycle；见[Program Consumer Preflight / Adapters](program/PROGRAM_CONSUMER_PREFLIGHT_ADAPTERS_V0_1.md)与[Python Package API Maps](PYTHON_PACKAGE_API_MAPS.md) |
+| Program Consumer Preflight共同词汇/判定与Preview/Export专属policy | `movix.preflight`拥有47项共同纯API；app/export各自拥有最终adapter、policy/result/lifecycle；见[Program Consumer Preflight / Adapters](program/PROGRAM_CONSUMER_PREFLIGHT_ADAPTERS_V0_1.md)与[Python Package API Maps](PYTHON_PACKAGE_API_MAPS.md) |
 | Media probe/import/binding/audio time与expected-media observation/comparison | `movix.media`；Media Probe / Import、Audio Playback Resolution与[Expected Media Baseline](media/EXPECTED_MEDIA_BASELINE_V0_1.md) |
 | Project/session、storage、semantic baseline、dirty、revision与commit | 当前`movix.app.ProjectSession`；Workspace Lifecycle、Unified History与Project JSON v0.4 Contract |
 | Command invocation/result/dialog/effect/continuation与状态投影 | 当前`movix.app.workspace_commands`与唯一`WorkspaceCommandRouter`；Workspace Lifecycle / Command Delegation |

@@ -5,14 +5,14 @@
 - 契约版本：`movix.project_unified_history.v0.1`。
 - 状态：**Accepted；2026-07-27经战略总对话审核接受。**
 - 日期：2026-07-27。
-- 实施状态：**当前累计NPE-CUT工作树已经完成原生Project editing公共面与真实调用方切换；changeset仍处于集成未完成、不可提交状态。** `movix.editing.__all__`当前准确且唯一地包含§5.3的18个名称；每标签`movix.app.project_session.ProjectSession`是published Project、history、current semantic snapshot、saved baseline、dirty、Project revision与commit的唯一owner，`ProjectEditSession`只是同一owner的无独立状态façade。Timeline graph与ProgramSettings mutation共享一次transaction、一个entry和同一线性history；Save不进入history，dirty比较完整Core `ProjectSemanticSnapshot`与最近成功baseline。旧`TimelineEditSession`、`EditHistory`、`DocumentSession`及app旧`ProjectSnapshot`实现和产品调用均已删除。H1–H3、NPE-I1、PJM/PS/NPE-P1的有日期段落继续保留为当时private实施证据，不代表当前可见性。
-- ProjectSession当前状态：公共ProjectSession lifecycle与Workspace取得路径已经实现，Compiler/storage/Router/coordinator/runtime/Qt/example等真实调用方均使用同一目标ProjectSession/editing owner；没有compatibility adapter、旧owner fallback或按标签混用。相关详细Contract、API Map/最终数量、PROJECT_CONTEXT和DOCUMENTATION_INDEX已经同步，完整`pytest`为1465 passed、0 skipped，其他自动代码、owner与依赖门也已通过。NPE-CUT仍待本次现时事实重验证、最终代码态人工证据覆盖确认和战略审核，战略审核前不可提交。
+- 实施状态：**当前累计NPE-CUT工作树已经完成原生Project editing公共面与真实调用方切换，结果已提交为`21c54e4`；`integration/expected-media-v04`尚未合并或发布。** `movix.editing.__all__`当前准确且唯一地包含§5.3的18个名称；每标签`movix.app.project_session.ProjectSession`是published Project、history、current semantic snapshot、saved baseline、dirty、Project revision与commit的唯一owner，`ProjectEditSession`只是同一owner的无独立状态façade。Timeline graph与ProgramSettings mutation共享一次transaction、一个entry和同一线性history；Save不进入history，dirty比较完整Core `ProjectSemanticSnapshot`与最近成功baseline。旧`TimelineEditSession`、`EditHistory`、`DocumentSession`及app旧`ProjectSnapshot`实现和产品调用均已删除。H1–H3、NPE-I1、PJM/PS/NPE-P1的有日期段落继续保留为当时private实施证据，不代表当前可见性。
+- ProjectSession当前状态：公共ProjectSession lifecycle与Workspace取得路径已经实现，Compiler/storage/Router/coordinator/runtime/Qt/example等真实调用方均使用同一目标ProjectSession/editing owner；没有compatibility adapter、旧owner fallback或按标签混用。相关详细Contract、API Map/最终数量、PROJECT_CONTEXT和DOCUMENTATION_INDEX已经同步；本批只同步当前提交事实，不重新运行全量测试或人工验收。
 - 领域owner：`movix.editing`拥有平台无关Project mutation transaction、回放与单一线性history语义，只依赖`movix.core`和标准库。
 - 实例生命周期owner：每标签Project Session拥有history实例、完整saved baseline、dirty、Project revision、Save/Reopen与session stale接受域。
 - Model交接：[Sequence / Program Model v0.1](../core/SEQUENCE_PROGRAM_MODEL_V0_1.md)拥有Project/Sequence/ProgramSettings/graph领域值、合法性与候选替换；本文不重复定义模型字段或graph ownership。
 - 已接受上位决定：[Timeline / Editing §10](../product/TIMELINE_EDITING_REQUIREMENTS_V0_1.md)、[Media §6.5](../product/MEDIA_ASSET_MANAGEMENT_REQUIREMENTS_V0_1.md)、[Sequence / Program Architecture §7](../architecture/MOVIX_V2_SEQUENCE_PROGRAM_ARCHITECTURE.md)、[ADR-0004](../adr/0004-sequence-aggregate-and-shared-program-evaluation-ownership.md)与[Workspace Lifecycle / Command Delegation](../app/WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md)。
 
-本文固定子批次1的Project级事务、execute/undo/redo、composite、branch、no-op、失败、取消、stale、冲突、dirty、revision、Save/Reopen与迁移边界。Media mutation和未来AI Accept必须能消费该边界，但本批不虚构其模型、入口或实现已经完成。
+本文固定子批次1的Project级事务、execute/undo/redo、composite、branch、no-op、失败、取消、stale、冲突、dirty、revision、Save/Reopen与迁移边界。未来Media/AI closed mutation必须能消费该边界，但本批不虚构其模型、入口或实现已经完成。
 
 本文§5.3列出的18个`movix.editing`名称已经实现并公开；owner-internal transaction/change/entry与prepared seam仍保持私有。Package API Map和阶段数量已经按当前代码`__all__`完成校准，代码`__all__`仍是当前公开面的oracle。
 
@@ -28,7 +28,7 @@
 6. dirty始终由完整规范Project与最近成功saved baseline决定，不退化为cursor比较。
 7. Save不截断history；Reopen建立空history和新的clean baseline。
 8. history entry只含平台无关领域数据，不持有Qt、PyAV、Widget、worker、文件句柄或媒体帧。
-9. “接受当前媒体”的Undo/Redo只恢复history记录的exact expected baseline，不重新观察或接受磁盘内容。
+9. 未来领域baseline change的Undo/Redo只恢复history记录的exact before/after，不重新执行外部观察或写入。
 10. 每个per-tab Project Session只有一个原子替换的published editing state；`movix.editing`不得提前修改其中的Project或history。
 
 ### 2.2 非目标
@@ -393,9 +393,11 @@ is_dirty = current_complete_project_semantics != saved_baseline
 - canonical/legacy目标Project的初始saved baseline由后继JSON Migration与Project Session Contract确定；正常成功打开的规范Project为clean。
 - history不从Project JSON、recovery或日志恢复。Recovery产品路径仍按其Contract以空history和明确dirty状态进入。
 
-## 11. “接受当前媒体”的精确事务语义
+## 11. 历史Media baseline change事务语义（非当前规范）
 
-后继Media Contract接入统一边界时必须满足：
+本节只保留旧Media Accept设计的history边界，作为历史审计记录；当前产品路线不提供Accept Current Media入口，当前Media admission唯一规则见[Expected Media Baseline §18](../media/EXPECTED_MEDIA_BASELINE_V0_1.md)与[Program Consumer Preflight §19](../program/PROGRAM_CONSUMER_PREFLIGHT_ADAPTERS_V0_1.md)。本节不得作为当前Media命令、DTO或Project mutation入口。
+
+历史设计中，后继Media Contract接入统一边界时必须满足：
 
 1. transaction只包含目标Asset expected baseline的exact before/after领域数据及必要identity；不包含fresh observation对象、文件句柄、媒体帧或“再次probe”动作。
 2. 成功形成一个独立、用户可识别的Project history entry并造成dirty。
@@ -434,8 +436,8 @@ is_dirty = current_complete_project_semantics != saved_baseline
 - 真实composition、`DocumentSession`、Router、command-state/coordinator等调用方按已审核设计一次迁到原生入口；同一标签的有效产品路径不得同时实例化或选择新旧editing owner。
 - 旧领域helper、snapshot或测试向量只有在不包装旧session、不保留旧command stack且直接验证新Project transaction/result/history时才复用；不能满足这些条件的旧实现和断言已经删除。
 - `TimelineEditSession`、`EditHistory`及仅服务旧独立history的command/result/error实现已经在调用方迁移和引用扫描完成后删除，没有兼容层。
-- 当前Project JSON v0.3持久化Sequence/ProgramSettings；真实Save/Open与composition直接消费显式目标Project或显式legacy迁移结果，不从main、Timeline rate、Canvas session或UI状态猜出完整模型。
-- 原生Project编辑API与直接调用链已按已接受设计完成切换；NPE-CUT文档、API Map与全量自动验证已经完成，剩余门是本次现时事实重验证、最终代码态人工证据覆盖确认和战略审核，不是建立第二条editing路线。
+- 当前Project JSON v0.4持久化Sequence/ProgramSettings；真实Save/Open与composition直接消费目标Project，不从main、Timeline rate、Canvas session或UI状态猜出完整模型，也不保留runtime legacy migration。
+- 原生Project编辑API与直接调用链已按已接受设计完成切换；结果已提交为`21c54e4`，但`integration/expected-media-v04`尚未合并或发布，不建立第二条editing路线。
 
 ### 13.2 准确签名与构造边界
 
@@ -701,14 +703,16 @@ Save/Save As仍不是editing execute。ProjectSession在mutation gate关闭后�
 
 Preview/Export当前通过同一ProjectSession发布的read snapshot/runtime binding取得Core Project；Preview与Export详细Contract已经由各自后继文档批同步，但这不表示Program Semantic Evaluation已经完成。目标Core Project仍是可变class，因此公开observation给调用方隔离副本，不能泄漏owner live alias。
 
-### 13.7 每标签原子cutover与旧实现删除
+### 13.7 每标签原子cutover与旧实现删除（历史实施记录）
+
+本节登记已经完成的breaking cutover审计；其中schema、旧owner删除和停止线文字不构成当前第二路线或当前合并/发布状态。当前提交事实以PROJECT_CONTEXT为准。
 
 “原子”既指repository公共面，也指运行时owner graph：cutover版本启动后，任一标签只能由目标factory创建`ProjectSession`；不存在按文件schema、feature flag、异常catch、环境变量或调用方类型回退旧owner。一个运行中的进程不热迁移旧session；版本升级后通过正常Open建立fresh ProjectSession与空history。
 
 NPE-CUT必须在同一审核批、同一可测试changeset完成以下全部事项：
 
-1. 替换公共`movix.core.Project`、目标`Timeline`和`TimelineEditor`，公开`Sequence`、`ProgramSettings`、v0.3 migration/error及Core唯一snapshot名称；不保留旧/新Core owner并存。
-2. 同批把`PROJECT_JSON_SCHEMA`、`PROJECT_JSON_LEGACY_SCHEMAS`和`PROJECT_JSON_SUPPORTED_SCHEMAS`替换为v0.3 Contract准确值；reader仅通过显式legacy intent迁移，writer只输出v0.3。
+1. 替换公共`movix.core.Project`、目标`Timeline`和`TimelineEditor`，公开`Sequence`、`ProgramSettings`、v0.4 error及Core唯一snapshot名称；不保留旧/新Core owner并存。
+2. 同批把Project JSON schema替换为v0.4 Contract准确值；reader/writer只走v0.4，不保留runtime legacy migration或双writer。
 3. 迁移Compiler、app storage、`ProjectSession`、Document/session、Router、command-state、timeline coordinator、provider/bundle、bootstrap、composition、Qt入口、examples及全部真实调用方和测试fixture到唯一目标Project/TimelineEditor。
 4. `movix.editing.__init__`加入第5.3节18个新名称并移除全部21个当时旧名称；app public面加入ProjectSession/lifecycle observation并移除或替换`DocumentSession`编辑owner相关公共面。
 5. 删除旧Project constructor/create、plural `timelines`、`main_timeline_id`/main selector、`create_timeline()`、`remove_timeline()`和`set_main_timeline()`；删除Timeline独立/派生rate字段、旧兼容constructor和旧TimelineEditor。
@@ -720,7 +724,7 @@ NPE-CUT必须在同一审核批、同一可测试changeset完成以下全部事�
 
 删除门禁是：目标Project/Timeline/TimelineEditor、v0.3 JSON和完整snapshot均已通过；ProgramSettings rate是所有Timeline编辑校验的唯一输入；New/Open/Save/Save As全部创建/保持同一ProjectSession；Compiler、storage及所有真实调用方与example已经迁移；Project graph/settings交错execute/undo/redo通过；`src/tests/examples` legacy可执行引用/导入为零，docs命中均已逐项归类为明确历史/退役说明；core/editing/app public import测试证明旧名称不可导入、新名称identity正确；API Map、breaking release和全量回归均通过。上述任一项未完成，整个cutover必须停止且不得提交；不得先删后补fallback，也不得先公开新入口形成双路线。
 
-当前累计工作树的代码事实已满足上述Model/JSON/history/Compiler/app/真实调用方/旧owner删除部分：`movix.editing.__all__`为准确18项，旧21项及其owner module已退出，v0.3是唯一产品writer，graph/settings共享同一transaction/history，产品源代码没有旧owner调用。API Map与最终公共数量、其余详细Contract、PROJECT_CONTEXT和DOCUMENTATION_INDEX已经同步；完整`pytest`为1465 passed、0 skipped，legacy owner、双writer、双Router、fallback及依赖扫描也已通过。当前仍待本次现时事实重验证、最终代码态人工证据覆盖确认和战略审核，因此NPE-CUT依旧不可提交，也不能标记Accepted。README按项目策略延期至产品阶段完成或用户另行明确授权后集中同步，不属于本次NPE-CUT门禁。
+当前代码事实已满足上述Model/JSON/history/Compiler/app/真实调用方/旧owner删除部分：`movix.editing.__all__`为准确18项，旧21项及其owner module已退出，v0.4是唯一产品writer，graph/settings共享同一transaction/history，产品源代码没有旧owner调用。API Map与最终公共数量、其余详细Contract、PROJECT_CONTEXT和DOCUMENTATION_INDEX已经同步；结果已提交为`21c54e4`，但`integration/expected-media-v04`尚未合并或发布。本节不重新声明本批未运行的全量测试或人工验收。
 
 建议扫描清单：
 
@@ -743,7 +747,7 @@ rg -n "\bcompat(ibility)?\b|\bfallback\b" src tests examples docs
 
 ### 13.8 breaking API与测试迁移政策
 
-这是已经执行的有意breaking migration，没有deprecation双栈期。NPE-CUT在一个边界发布新API、删除旧API并迁移调用方；`movix.editing`当前公共数量为18，18个名称均已实现、可从公共入口导入且旧21项均退出。Package API Map已经按实际`__all__`完成校准，其中`movix.core`为54项、`movix.app`为132项；本文不复制名称清单，代码`__all__`仍是oracle。
+这是已经执行的有意breaking migration，没有deprecation双栈期。NPE-CUT在一个边界发布新API、删除旧API并迁移调用方；`movix.editing`当前公共数量为18，18个名称均已实现、可从公共入口导入且旧21项均退出。Package API Map已经按实际`__all__`完成校准，其中`movix.core`为57项、`movix.app`为134项；本文不复制名称清单，代码`__all__`仍是oracle。
 
 | 旧测试族 | 处理 | 必须保留的语义证据 | 必须删除/改写的形状断言 |
 | --- | --- | --- | --- |
@@ -764,14 +768,14 @@ rg -n "\bcompat(ibility)?\b|\bfallback\b" src tests examples docs
 
 | 事项 | 当前owner / 状态 | 仍阻塞什么 | 结论 |
 | --- | --- | --- | --- |
-| 目标Core Project/Timeline/Editor、Sequence装配、legacy多Timeline政策、v0.3与唯一snapshot | [Project JSON v0.3与Legacy Migration Contract](../formats/PROJECT_JSON_V0_3.md)；当前已实现并用于产品 | 无Model/history实现阻塞；仍待最终文档/全量审核 | 当前公共模型/schema/writer已切换；legacy只显式迁移 |
+| 目标Core Project/Timeline/Editor、Sequence装配、legacy多Timeline政策、v0.4与唯一snapshot | [Project JSON v0.4 Contract](../formats/PROJECT_JSON_V0_4.md)；当前已实现并用于产品 | 无Model/history实现阻塞 | 当前公共模型/schema/writer已切换；v0.1–v0.3只作历史回看 |
 | Workspace按`tab_id/session_id`取得exact ProjectSession、owner-internal factory及完整lifecycle state | [Workspace Lifecycle §12.5](../app/WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md#125-projectsession-lifecycle边界auth-ps-d1-001)；当前已实现 | Workspace详细Contract状态已经同步 | `ProjectSession`无公开constructor，exact getter与真实调用方使用同一owner |
-| `movix.core`与`movix.app`最终公共名称和准确数量 | 当前代码`__all__`为oracle；API Map已经校准为54/132 | API Map与公共导入验证已经完成 | 本Contract只确认editing为18，不复制其他包名称清单 |
+| `movix.core`与`movix.app`最终公共名称和准确数量 | 当前代码`__all__`为oracle；API Map已经校准为57/134 | API Map与公共导入验证已经完成 | 本Contract只确认editing为18，不复制其他包名称清单 |
 | Media、Import、Add/Insert/Overwrite与AI Accept的后继typed intent/change family | 各领域Contract | 对应领域进入统一history | 增加窄typed intent/builder；不开放raw transaction万能入口 |
 
 上述AUTH/REVIEW编号继续说明各准备批当时的授权链；当前公共切换来自累计NPE-CUT，而不是任一private批次自动越权。现有公共取得路径不暴露Legacy candidate，也没有提前启用或并存的旧路线。
 
-## 14. API、类与测试向量迁移结果
+## 14. API、类与测试向量迁移结果（当前公共面；历史批次注明日期）
 
 ### 14.1 `movix.editing`已退役的21项公共名称
 
@@ -799,7 +803,7 @@ rg -n "\bcompat(ibility)?\b|\bfallback\b" src tests examples docs
 | `guard_persistent_mutation()` | 旧helper名称已删除，前置门禁语义由ProjectSession直接拥有 | 门禁必须先于Project/history读取或改变执行 |
 | `refresh_project_state()` | 旧helper名称已删除；统一commit直接发布snapshot/dirty | 正常事务不靠外部事后观察猜测是否变化 |
 | `ProjectSnapshot/create_project_snapshot()` | 已删除旧算法并直接消费Core唯一`ProjectSemanticSnapshot` | baseline覆盖Sequence/ProgramSettings与graph；没有app第二算法 |
-| `movix.editing._project_semantics.ProjectSemanticSnapshot/project_semantic_snapshot()` | PS-I1已把H1–H3/NPE private候选迁到target Project，全部调用点直接消费Core唯一v0.3 `ProjectSemanticSnapshot`并删除该模块/名称 | 不保留第二套字段选择、排序、序列化或hash算法；旧H3测试向量已迁到新app owner/Core snapshot fixture |
+| `movix.editing._project_semantics.ProjectSemanticSnapshot/project_semantic_snapshot()` | PS-I1已把H1–H3/NPE private候选迁到target Project，全部调用点直接消费Core唯一v0.4 `ProjectSemanticSnapshot`并删除该模块/名称 | 不保留第二套字段选择、排序、序列化或hash算法；旧H3测试向量已迁到新app owner/Core snapshot fixture |
 | `TimelineEditCoordinator` | 已重写为原生Project intent提交者 | 不包装`TimelineEditSession`；undo/redo直接进入Project-wide owner |
 | `TimelineEditResult` | 已删除；调用方使用typed Project结果 | no-op、stale、conflict信息没有丢失，也没有旧结果兼容映射 |
 
@@ -816,7 +820,9 @@ rg -n "\bcompat(ibility)?\b|\bfallback\b" src tests examples docs
 
 必须删除或改写的旧断言：`TimelineEditSession.is_dirty == document dirty`、`saved_cursor`是clean真相、一个Timeline history代表完整Project、Open自动main Timeline是目标mutation scope，以及旧公开类/方法/result形状必须保持。
 
-## 15. 未来纯Python契约测试矩阵
+## 15. 未来纯Python契约测试矩阵（Media旧向量已历史化）
+
+本节第17–19项的Media baseline/Accept向量只保留为历史设计审计，不是当前Product路径或测试oracle；当前Media admission唯一规则见[Expected Media Baseline §18](../media/EXPECTED_MEDIA_BASELINE_V0_1.md)与[Program Consumer Preflight §19](../program/PROGRAM_CONSUMER_PREFLIGHT_ADAPTERS_V0_1.md)。
 
 1. 每个Project Session只有一个原子published editing state；Project、entries/cursor、Project revision、current snapshot、baseline与dirty来自同一次观察，A/B标签完全隔离。
 2. Sequence唯一、排他graph owner和ProgramSettings合法性由Model fixture先证明。
@@ -834,9 +840,9 @@ rg -n "\bcompat(ibility)?\b|\bfallback\b" src tests examples docs
 14. Save后Undo到另一内容dirty、回baseline clean、继续Undo再次dirty、Redo回baseline再次clean。
 15. Reopen是fresh session、空history、cursor 0、revision 0、正常规范Project clean；history不进JSON。
 16. 非history迁移期mutation使完整snapshot dirty；目标composition扫描证明没有legacy cursor、旧session或其他合法旁路。
-17. “接受当前媒体”成功一个entry且只改expected baseline；Undo回接受前，Redo回exact recorded baseline且probe/read调用数为0。
-18. 外部媒体变化后Redo旧accepted baseline，正常比较为changed，不把当前磁盘重新接受。
-19. 接受媒体失败/取消/stale保持published editing state、Project/baseline/history/dirty、Project revision、Clip与Media任务领域状态不变；外层command error/result observation仍按其owner Contract处理。
+17. 历史Media向量（非当前规范）：旧“接受当前媒体”成功一个entry且只改expected baseline；Undo回接受前，Redo回exact recorded baseline且probe/read调用数为0。
+18. 历史Media向量（非当前规范）：外部媒体变化后Redo旧accepted baseline，正常比较为changed，不把当前磁盘重新接受。
+19. 历史Media向量（非当前规范）：接受媒体失败/取消/stale保持published editing state、Project/baseline/history/dirty、Project revision、Clip与Media任务领域状态不变；外层command error/result observation仍按其owner Contract处理。
 20. manual -> AI Accept -> manual交错共享顺序；AI entry Undo/Redo不调用model/provider/network。
 21. AI stale/Reject/候选Preview不建立entry；每次Accept All/Partial Accept成功各一entry。
 22. transaction/entry递归检查不含QWidget/QObject/PyAV container/frame、worker/future/thread、文件句柄或可执行closure。
@@ -851,7 +857,7 @@ rg -n "\bcompat(ibility)?\b|\bfallback\b" src tests examples docs
 31. Close、Reopen替换和tab移除分别证明：旧owner在terminal publication前固化最后observation；旧façade的`observe/execute/undo/redo`都通过owner port取得同一个terminal observation，mutation结果为`REJECTED + SESSION_STALE`且`observation`非None；new/current ProjectSession observation绝不泄漏给旧façade。
 32. 结构/alias检查证明façade没有Project、history、cursor、revision、baseline、dirty或terminal observation字段/cache；terminal projection只由旧ProjectSession owner保留且不可推进，释放全部旧façade/continuation后可随owner回收，不形成第二state container。
 
-## 16. 建议首批代码拆分与停止线
+## 16. 建议首批代码拆分与停止线（历史实施记录）
 
 下表记录已接受的H1–H3以及`DEC-PROJECT-EDIT-001`修订后的后继门。截至2026-07-28，H1–H3私有实现均已通过战略审核，H3最终由REVIEW-H3-002接受；原H4 compatibility adapter已撤回且不再是候选：
 
@@ -867,7 +873,7 @@ rg -n "\bcompat(ibility)?\b|\bfallback\b" src tests examples docs
 | PS-D1 ProjectSession / Workspace lifecycle设计（AUTH-PS-D1-001已由REVIEW-PS-D1-003接受） | 冻结owner-internal factory、New/Open/legacy continuation、exact session getter、Workspace lifecycle result、ProjectSession state/observation/error、prepared publication、Save/Close及revision handoff | 与Accepted Workspace Contract及PJM结果一致；New显式提供Sequence/Timeline名称；Close两类PENDING互斥；continuation不依赖全局Workspace revision；无Legacy constructor、current重定向、双snapshot、双path commit或workspace_commands反向依赖 | 设计已接受但未实施、未公开；不改Python、测试、schema、API Map、README或产品入口；不自动授权PS-I1 |
 | PS-I1 private ProjectSession lifecycle owner test seam | `AUTH-PS-I1-001`已由`REVIEW-PS-I1-002`接受 | PreparedProjectCommit携带Core snapshot并在commit重验；active operation拒绝不替换state；factory严格执行来源矩阵；PJM/NPE/H1–H3/PS联合聚焦220项通过 | 不做真实I/O、Workspace/Router/Qt/composition接线，不公开API，保持40/21/105与v0.2 writer不变；后继NPE-P1已独立授权实施并待审核 |
 | NPE-P1 test-only internal caller preparation（`AUTH-NPE-P1-001`已由`REVIEW-NPE-P1-002`接受） | 未导出`movix.app._project_session_caller`由测试显式装配exact ProjectSession/ProjectEditSession；private Router、command-state、coordinator、provider、bundle、内存publication seam及isolated test-only Qt-side adapter/harness协作不依赖legacy Timeline mutation | A/B隔离、move/trim/delete/split/settings/undo/redo、graph+settings单entry、同轮observation、Save/Close/stale/typed correlation、terminal旧façade，以及Qt侧捕获A后模拟current切B仍作用A、过期A correlation typed拒绝且不重定向B、结果与correlation不丢失均有聚焦证据 | 未改产品registration/bootstrap/composition/QMainWindow/menu/toolbar/shortcut/example或真实`movix.ui.qt`；真实产品Qt接线留到NPE-CUT；无runtime selector、feature flag、产品可达新路线、双factory或失败回退旧owner；`REVIEW-NPE-P1-001`为Changes Required，返修由`REVIEW-NPE-P1-002`接受 |
-| NPE-CUT atomic public cutover + legacy removal（累计工作树，未完成/不可提交） | Core Project/Timeline/Editor、v0.3常量/writer/snapshot、Sequence/settings/migration/ProjectSession、Compiler/app/全部真实调用方与editing 18进/21退均已切换 | 代码、公共导入、legacy owner删除、API Map/详细Contract/PROJECT_CONTEXT同步和全量回归均已有证据；完整`pytest`为1465 passed、0 skipped，owner/legacy/fallback/双writer/双Router/依赖扫描通过 | 当前仍待本次现时事实重验证、最终代码态人工证据覆盖确认和战略审核；任一剩余门禁未完成即整个changeset不得提交；README按项目策略延期，不属于本次门禁；当前无alias、fallback、双writer、双Project/Editor、兼容constructor或分标签混用；未夹带Program Semantic Evaluation |
+| NPE-CUT atomic public cutover + legacy removal（已完成；已提交，尚未合并/发布） | Core Project/Timeline/Editor、v0.4常量/writer/snapshot、Sequence/settings/ProjectSession、Compiler/app/全部真实调用方与editing 18进/21退均已切换 | 代码、公共导入、legacy owner删除、API Map/详细Contract/PROJECT_CONTEXT同步和既有全量回归均有历史证据；当前代码`__all__`与本文允许范围内的状态已校准 | 结果已提交为`21c54e4`；`integration/expected-media-v04`尚未合并或发布；当前无alias、fallback、双writer、双Project/Editor、兼容constructor或分标签混用；未夹带Program Semantic Evaluation |
 | NPE-POST documentation/release audit | 只校准实际API数量、Package API Map、release note和历史文档状态 | 代码`__all__`为oracle，文档索引/上下文与已完成证据一致 | 不补行为、不恢复legacy；若发现漏迁移回到CUT bugfix而非文档掩盖 |
 
 M1–M3、H1–H3及后继private批次按各自时间点审核接受；它们不曾自动授权公共切换。累计NPE-CUT现已按独立授权完成Project JSON、真实Save/Open、Workspace/per-tab composition、Router、Qt、Compiler、原生API调用方迁移和旧代码删除；这不追溯改变下列历史证据。Media/AI新change family、Program Semantic Evaluation及其Runtime/consumer演进仍须独立Contract与授权。
@@ -896,4 +902,4 @@ M1–M3、H1–H3及后继private批次按各自时间点审核接受；它们�
 - 把“Project/history失败无副作用”误写成“所有外层revision不变”会压制真实错误观察；反向让History直接推进Workspace revision又会越权。H3必须分别断言内层不变和外层owner条件推进。
 - Project revision从每个新per-tab session的0开始；当前调用方始终携带session identity，后继也不能比较裸revision或改投current tab。
 
-2026-07-27至2026-07-30的Accepted设计与private实施审核链继续作为历史真实来源；`DEC-PROJECT-EDIT-001`撤回compatibility adapter并选择直接迁移的决定已经在当前代码实现。累计NPE-CUT已完成原生Project editing公共面、真实调用方切换与旧owner删除，最终文档/API Map同步和完整`pytest`自动门也已经完成；当前仍待本次现时事实重验证、最终代码态人工证据覆盖确认和战略审核，所以整个changeset仍不可提交。Program Semantic Evaluation仍是独立后继门，不因本次状态同步而完成。
+2026-07-27至2026-07-30的Accepted设计与private实施审核链继续作为历史真实来源；`DEC-PROJECT-EDIT-001`撤回compatibility adapter并选择直接迁移的决定已经在当前代码实现。累计NPE-CUT已完成原生Project editing公共面、真实调用方切换与旧owner删除，结果已提交为`21c54e4`；`integration/expected-media-v04`尚未合并或发布。Program Semantic Evaluation仍是独立后继门，不因本次状态同步而完成。

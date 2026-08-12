@@ -9,7 +9,7 @@
 - 授权：`AUTH-DESIGN-PROGRAM-CONSUMER-PREFLIGHT-ADAPTERS-001A = Granted`。
 - 审核结论：`REVIEW-DESIGN-PROGRAM-CONSUMER-PREFLIGHT-ADAPTERS-001C = Accepted`。
 - 历史状态：001A–001C设计与返修已Accepted；当前代码实现了共享package与Preview/Export adapters。
-- reset状态：**`REVIEW-DESIGN-V04-ONLY-MEDIA-ADMISSION-RESET-001 = Accepted`。** §19已supersede旧unverified-blocking、Accept恢复与legacy/opaque前置；001A完成Core/格式/compiler片段，001B完成五态shared preflight，001C1完成batch/provenance，001C2完成app storage/Open及旧链删除，001C3完成Qt Preview与Export真实consumer接线并删除轻量Media Panel/独立Recheck路线，001D1完成v0.4 artifact重建，001D2完整自动门通过，001D4正式`movix`入口人工复验通过。v0.4-only Media cutover = `Accepted`，当前原子changeset允许进入最终提交；完整Media Panel及完整Media Product仍未完成。
+- reset状态：**`REVIEW-DESIGN-V04-ONLY-MEDIA-ADMISSION-RESET-001 = Accepted`。** §19已supersede旧unverified-blocking、Accept恢复与legacy/opaque前置；001A完成Core/格式/compiler片段，001B完成五态shared preflight，001C1完成batch/provenance，001C2完成app storage/Open及旧链删除，001C3完成Qt Preview与Export真实consumer接线并删除轻量Media Panel/独立Recheck路线，001D1完成v0.4 artifact重建，001D2完整自动门通过，001D4正式`movix`入口人工复验通过。v0.4-only Media cutover = `Accepted`，已提交为`21c54e4`；`integration/expected-media-v04`尚未合并或发布。完整Media Panel及完整Media Product仍未完成。
 - 设计日期：2026-08-05。
 - 当前代码事实：[`Program Semantic Evaluation v0.1`](PROGRAM_SEMANTIC_EVALUATION_V0_1.md)已经实现并公开；`movix.preflight`当前公开47项共同纯API，`movix.app`与`movix.export`各自拥有batch-only adapter，Qt Preview与Export runtime已由001C3接入唯一Workspace `MediaObservationOwner` batch路线。轻量Media Panel与独立Recheck已删除，完整Media Panel尚未实现。`MediaObservationBatchPlan`与`build_media_observation_batch_plan`由`movix.app.media_observation_planning`拥有并从`movix.app`根入口公开；它们只做纯planning，不执行媒体I/O或Project mutation。工作树不得恢复legacy/opaque/Accept路线、fallback或兼容alias。
 
@@ -59,9 +59,9 @@ Preview与Export可以因为realtime/offline能力、设备、Delivery设置或�
 8. revision推进、stale接受、Retry/Recheck和多标签隔离规则；
 9. 实施前候选公共API与分批实施顺序，以及实施后当前公共面的收口。
 
-### 2.3 初始设计非目标
+### 2.3 初始设计非目标（历史）
 
-以下约束描述001A–001C设计批当时不获授权的实施范围。后续002T曾实现既有preflight路线，但v0.4-only reset确认该路线仍含unverified阻塞、Accept与legacy/opaque前置；当前不能称为最终cutover完成，仍须遵守这些架构边界：
+以下约束描述001A–001C设计批当时不获授权的实施范围。后续002T曾实现既有preflight路线，但v0.4-only reset已supersede其中的unverified阻塞、Accept与legacy/opaque前置。以下条目只用于历史审计，当前唯一规则见§19–§20；当前cutover已提交为`21c54e4`，尚未合并或发布：
 
 - 修改Core、Project JSON、editing、`movix.program`、Preview、Export、media或Qt代码；
 - 新增、公开或登记任何Python API、`__all__`或Package API Map名称；
@@ -80,7 +80,7 @@ Preview与Export可以因为realtime/offline能力、设备、Delivery设置或�
 | --- | --- | --- | --- | --- |
 | Preview / Monitoring | `PM-REQ-073`–`PM-REQ-083` | `PM-SC-027`–`PM-SC-034` | 只落实fresh/stale、media分类、Retry/Recheck、device/visual-only的preflight/admission部分 | transport、恢复动作产品入口、媒体恢复UI、产品自动/人工验收 |
 | Export / Delivery | `EDL-REQ-019`、`EDL-REQ-024`–`EDL-REQ-033` | `EDL-SC-003`–`EDL-SC-006` | 只落实empty/Canvas admission、media/binding/组合/provider/target/disk/permission preflight及禁止fallback | renderer、任务接线、目标publication和产品验收 |
-| Media / Asset Management | `OPEN-051`、`OPEN-053` | `MA-SC-043`、`MA-SC-044`、`MA-SC-048`–`MA-SC-050` | expected baseline、legacy no-baseline、Relink比较与明确接受的上游边界 | baseline schema、Media产品入口、mutation实现和产品验收 |
+| Media / Asset Management | `OPEN-050`、`OPEN-051-R`、`OPEN-053-R` | `MA-SC-042`–`MA-SC-050` | expected baseline、fresh observation admission与当前Open/Preview/Export边界 | 正式Import/Replace/Relink、完整Media Panel、baseline mutation实现和产品验收 |
 
 上述Product锚点只界定本Contract的preflight/admission子集；它们还包含transport、恢复入口、publication、UI及人工验收等本文不实现的结果，不能因Contract Accepted而整体宣称完成。
 
@@ -238,8 +238,8 @@ class ConsumerPreflightCorrelation:
     program_query: ProgramEvaluationQuery
     source_context_id: EntityId
     source_context_revision: int
-    accepted_baseline_set_id: EntityId
-    accepted_baseline_revision: int
+    expected_media_set_id: EntityId
+    expected_media_revision: int
     media_observation_set_id: EntityId
     media_observation_revision: int
     capability_observation_set_id: EntityId
@@ -255,7 +255,7 @@ class ConsumerPreflightCorrelation:
 - `session_id == program.correlation.session_id`；
 - `program_correlation == program.correlation`，包括完整`ProjectSemanticSnapshot.normalized_bytes`；
 - `program_query == program.query`；
-- `accepted_baseline_set_id == program.correlation.project_id`且`accepted_baseline_revision == program.correlation.project_revision`；baseline view没有独立于ProjectSession的可写revision owner；
+- `expected_media_set_id == program.correlation.project_id`且`expected_media_revision == program.correlation.project_revision`；baseline view没有独立于ProjectSession的可写revision owner；
 - media/capability evidence内嵌的set identity/revision与correlation逐值相等；
 - capability evidence声明其消费的media observation identity/revision，并与request相等；
 - Preview/Export专属correlation的common部分必须等于本DTO。
@@ -380,7 +380,7 @@ accept_program_preflight_result(
 | Program dependency stream evidence | `movix.preflight` exact-key adapter view | 每个Program dependency恰好一份 | 可重建；不dirty | 只选择该dependency声明的global stream index并附加decode状态 |
 | Export execution baseline | Export冻结request/job私有matched observation | 每冻结任务一份 | 非Project内容 | 运行中重检同一任务媒体是否变化 |
 
-无Project expected baseline时，Program Preview与Export必须`BLOCKED + MEDIA_UNVERIFIED`；Export不得把同一次observation自封为accepted baseline。本文不设计Core字段或JSON schema；baseline持久化、legacy no-baseline读取与至少一个明确接受恢复入口是§15的cutover硬前置。
+无Project expected baseline时，只要同一Asset拥有fresh、完整的observation、strict binding、required stream facts与consumer capability evidence，Program Preview与Export可以`READY`；该结果不推进Project、history、dirty、revision或baseline。缺失、未知、失败和不完整观察仍按各自typed blocked结果处理。当前唯一产品路线是Open、Preview与Export；正式Import/Replace/Relink和完整Media Panel仍是后续Product缺口。
 
 Core不得反向依赖`movix.media`。后继Core/格式Contract定义可持久baseline；adapter将其无损投影为下列`ExpectedAssetMediaBaselineView`。该view、current observation和comparison都不是第二份持久owner。
 
@@ -557,8 +557,8 @@ class ProgramMediaEvidenceSet:
     program_correlation: ProgramInputCorrelation
     source_context_id: EntityId
     source_context_revision: int
-    accepted_baseline_set_id: EntityId
-    accepted_baseline_revision: int
+    expected_media_set_id: EntityId
+    expected_media_revision: int
     assets: tuple[ProgramAssetEvidence, ...]
 ```
 
@@ -833,8 +833,8 @@ class ConsumerPreflightCorrelationField(str, Enum):
     PROGRAM_QUERY = "program_query"
     SOURCE_CONTEXT_ID = "source_context_id"
     SOURCE_CONTEXT_REVISION = "source_context_revision"
-    ACCEPTED_BASELINE_SET_ID = "accepted_baseline_set_id"
-    ACCEPTED_BASELINE_REVISION = "accepted_baseline_revision"
+    EXPECTED_MEDIA_SET_ID = "expected_media_set_id"
+    EXPECTED_MEDIA_REVISION = "expected_media_revision"
     MEDIA_OBSERVATION_SET_ID = "media_observation_set_id"
     MEDIA_OBSERVATION_REVISION = "media_observation_revision"
     CAPABILITY_OBSERVATION_SET_ID = "capability_observation_set_id"
@@ -846,7 +846,7 @@ class ConsumerPreflightCorrelationField(str, Enum):
 class CorrelationComponentOwnerKind(str, Enum):
     PROGRAM = "program"
     SOURCE_CONTEXT = "source_context"
-    ACCEPTED_BASELINE = "accepted_baseline"
+    EXPECTED_MEDIA = "expected_media"
     MEDIA_OBSERVATION = "media_observation"
     CAPABILITY_OBSERVATION = "capability_observation"
     POLICY = "policy"
@@ -864,7 +864,7 @@ class ProgramPreflightStaleCode(str, Enum):
     CONSUMER_GENERATION_CHANGED = "consumer_generation_changed"
     PROGRAM_CORRELATION_CHANGED = "program_correlation_changed"
     SOURCE_CONTEXT_CHANGED = "source_context_changed"
-    ACCEPTED_BASELINE_CHANGED = "accepted_baseline_changed"
+    EXPECTED_MEDIA_CHANGED = "expected_media_changed"
     MEDIA_OBSERVATION_CHANGED = "media_observation_changed"
     CAPABILITY_OBSERVATION_CHANGED = "capability_observation_changed"
     POLICY_CHANGED = "policy_changed"
@@ -899,7 +899,6 @@ ProgramPreflightInvalidIssue: TypeAlias = (
 class ProgramPreflightBlockedCode(str, Enum):
     MEDIA_MISSING = "media_missing"
     MEDIA_OFFLINE = "media_offline"
-    MEDIA_UNVERIFIED = "media_unverified"
     MEDIA_CHANGED = "media_changed"
     MEDIA_OBSERVATION_UNKNOWN = "media_observation_unknown"
     MEDIA_OBSERVATION_FAILED = "media_observation_failed"
@@ -920,7 +919,7 @@ class ProgramPreflightBlockedCode(str, Enum):
 
 | code | 唯一issue DTO | 必有字段/组合 |
 | --- | --- | --- |
-| `MEDIA_MISSING/OFFLINE/UNVERIFIED/OBSERVATION_UNKNOWN/OBSERVATION_FAILED` | `ProgramPreflightAssetStateIssue` | code、asset ID |
+| `MEDIA_MISSING/OFFLINE/OBSERVATION_UNKNOWN/OBSERVATION_FAILED` | `ProgramPreflightAssetStateIssue` | code、asset ID |
 | `MEDIA_CHANGED` | `ProgramPreflightAssetChangedIssue` | code、asset ID、exact `MediaBaselineChanged` |
 | `MEDIA_DECODE_FAILED/UNKNOWN` | `ProgramPreflightDecodeIssue` | code、exact source、observed global index、decode status |
 | `BINDING_MISSING` | `ProgramPreflightBindingMissingIssue` | code、source、exact dependency（binding为None） |
@@ -1081,7 +1080,6 @@ class ProgramMediaRecoveryAction(str, Enum):
     RELINK = "relink"
     REPLACE = "replace"
     RESELECT_STREAM = "reselect_stream"
-    ACCEPT_MEDIA = "accept_media"
     SHOW_MEDIA_DETAILS = "show_media_details"
 
 # movix.app
@@ -1111,7 +1109,7 @@ class ExportRecoveryAction(str, Enum):
     SHOW_EXPORT_DETAILS = "show_export_details"
 ```
 
-这些enum只拥有typed恢复**建议词汇与规范映射**，不拥有动作执行或Project commit。`RELINK/REPLACE/RESELECT_STREAM/ACCEPT_MEDIA`仍须由既有app command路由进入editing closed prepare与唯一ProjectSession commit；device动作由app执行，Delivery/provider/target动作由export coordination执行。preflight result本身不得调用任何动作。
+这些enum只拥有typed恢复**建议词汇与规范映射**，不拥有动作执行或Project commit。`RELINK/REPLACE/RESELECT_STREAM`等后续动作若未来获得Product授权，仍须由既有app command路由进入editing closed prepare与唯一ProjectSession commit；当前preflight不提供Accept动作，device动作由app执行，Delivery/provider/target动作由export coordination执行。preflight result本身不得调用任何动作。
 
 共同media code的唯一映射：
 
@@ -1119,7 +1117,6 @@ class ExportRecoveryAction(str, Enum):
 | --- | --- |
 | `MEDIA_MISSING` | `RECHECK_MEDIA, RELINK, REPLACE, SHOW_MEDIA_DETAILS` |
 | `MEDIA_OFFLINE` | `RETRY_MEDIA, RECHECK_MEDIA, RELINK, SHOW_MEDIA_DETAILS` |
-| `MEDIA_UNVERIFIED` | `RECHECK_MEDIA, REPLACE, ACCEPT_MEDIA, SHOW_MEDIA_DETAILS` |
 | `MEDIA_CHANGED` | `RECHECK_MEDIA, RELINK, REPLACE, SHOW_MEDIA_DETAILS` |
 | `MEDIA_OBSERVATION_UNKNOWN`、`MEDIA_OBSERVATION_FAILED` | `RECHECK_MEDIA, SHOW_MEDIA_DETAILS` |
 | `MEDIA_DECODE_FAILED` | `RETRY_MEDIA, RECHECK_MEDIA, SHOW_MEDIA_DETAILS` |
@@ -1236,9 +1233,9 @@ Export专属code的唯一映射：
 | observation执行失败 | Program不变 | `BLOCKED` | `BLOCKED` | `MEDIA_OBSERVATION_FAILED` | Retry/Recheck/Details | 无 | 否 |
 | binding已通过但required媒体数据无法可靠decode | Program不变 | `BLOCKED` | `BLOCKED` | `MEDIA_DECODE_FAILED` | Retry/Recheck/Details；不得当作offline或换stream | 无 | 否 |
 | binding已通过但required decode尚未检查/结论未知 | Program不变 | `BLOCKED` | `BLOCKED` | `MEDIA_DECODE_UNKNOWN` | Recheck/Details；不得假设ready | 无 | 否 |
-| 无Project expected baseline | Program不变 | `BLOCKED`；Source受限查看政策不扩展到Program | `BLOCKED` | `MEDIA_UNVERIFIED` | 独立“接受当前媒体”或Replace；Recheck不能接受 | preflight无；接受成功是独立Project history事务 | 否 |
+| 无Project expected baseline，但fresh observation、strict binding、required facts与consumer capability完整 | Program不变 | `READY` | `READY` | 无 | 可直接消费；不建立baseline、不推进Project | 无 | 否 |
 | current signature与expected baseline不同 | Program不变 | `BLOCKED` | `BLOCKED` | `MEDIA_CHANGED` | 恢复原媒体、Recheck、Replace；Relink候选须先证明相符，不能以重置内容/revision预期通过 | preflight无；Replace成功是独立事务 | 否 |
-| 已形成result与投影/启动时外部current或frozen expected common correlation不等 | Program不变 | `STALE` | `STALE` | 按不等字段使用`REQUEST_SUPERSEDED`、`ORIGIN_SUPERSEDED`、`RUNTIME_GENERATION_CHANGED`、`CONSUMER_GENERATION_CHANGED`、`PROGRAM_CORRELATION_CHANGED`、`SOURCE_CONTEXT_CHANGED`、`ACCEPTED_BASELINE_CHANGED`、`MEDIA_OBSERVATION_CHANGED`、`CAPABILITY_OBSERVATION_CHANGED`或`POLICY_CHANGED` | 委托common comparator拒绝旧result，再建fresh request | 无 | 否 |
+| 已形成result与投影/启动时外部current或frozen expected common correlation不等 | Program不变 | `STALE` | `STALE` | 按不等字段使用`REQUEST_SUPERSEDED`、`ORIGIN_SUPERSEDED`、`RUNTIME_GENERATION_CHANGED`、`CONSUMER_GENERATION_CHANGED`、`PROGRAM_CORRELATION_CHANGED`、`SOURCE_CONTEXT_CHANGED`、`EXPECTED_MEDIA_CHANGED`、`MEDIA_OBSERVATION_CHANGED`、`CAPABILITY_OBSERVATION_CHANGED`或`POLICY_CHANGED` | 委托common comparator拒绝旧result，再建fresh request | 无 | 否 |
 | dependency `binding=None` | Program不变 | `BLOCKED` | `BLOCKED` | `BINDING_MISSING` | 严格Stream重选；不选唯一流 | preflight无；重选成功是独立事务 | 否 |
 | physical global index不存在/不等 | Program不变 | `BLOCKED` | `BLOCKED` | `BINDING_INDEX_MISMATCH` | Recheck、Relink或严格重选 | 无 | 否 |
 | physical kind不等 | Program不变 | `BLOCKED` | `BLOCKED` | `BINDING_KIND_MISMATCH` | Relink/严格重选 | 无 | 否 |
@@ -1382,7 +1379,7 @@ blocked、invalid、stale、Retry、Recheck和取消的Project/history/dirty副�
 | runtime generation | Workspace/runtime owner | runtime替换、关闭/重新创建等既有lifecycle边界 | 单次observation或普通结果投影 |
 | consumer generation | Preview/Export consumer | 新seek/refresh/Retry/request/execution identity | 重复读取同一state |
 | source context revision | 唯一ProjectSession path/source published projection | ProjectSession成功发布改变path/source解析事实的state，包括Save As组合commit中的session侧交换 | Workspace registry读取/claim变更本身、consumer读取、同路径Save、preflight比较、Export仅冻结context |
-| accepted baseline revision | ProjectSession；候选值直接使用同一Project revision，不另建counter | 任一成功Project mutation随Project revision推进；内容/revision值只由Import/Replace/明确接受改变，Relink只可改变URI/必要位置预期 | observation、Recheck、preflight |
+| accepted baseline revision | ProjectSession；候选值直接使用同一Project revision，不另建counter | 任一成功Project mutation随Project revision推进；内容/revision预期只由未来正式Import/Replace改变，Relink只可改变URI/必要位置预期 | observation、Recheck、preflight |
 | media observation revision | media observation owner | 每个完成的fresh观察attempt，即使signature等值；或结果状态变化 | 只读同一frozen DTO |
 | capability observation revision | 对应backend/device observer | 每个完成的fresh capability attempt或executor变化 | 只读同一report |
 | Preview policy revision | app Preview policy owner | 显式policy/visual-only intent实际变化 | device失败本身 |
@@ -1652,7 +1649,7 @@ fixture只保存纯DTO值和明确expected，不保存PyAV/Qt对象、英文mess
 
 ## 15. 已执行的实施顺序
 
-本节记录001C接受的历史实施顺序。002T曾获得既有路线的实施授权并产生代码，但该结果未完成本次v0.4-only reset；以下内容只作为恢复、审计和停止线记录，不能证明最终Media Admission完成。
+本节记录001C接受的历史实施顺序。002T曾获得既有路线的实施授权并产生代码，但该结果未完成本次v0.4-only reset；以下内容只作为历史恢复、审计和停止线记录，不能证明最终Media Admission完成，也不是当前实施规则。当前唯一规则见§19–§20。
 
 | 顺序 | 单一主要目标 | 允许范围与交付 | 安全停止线 | 中间结果可提交/发布 |
 | --- | --- | --- | --- | --- |
@@ -1664,14 +1661,14 @@ fixture只保存纯DTO值和明确expected，不保存PyAV/Qt对象、英文mess
 | 6 | shared及两端preflight | 实现`movix.preflight`共同DTO/evaluator/comparator和语言向量，再实现Preview realtime与Export offline/delivery专属判定；不接产品执行路径 | 四态、correlation、`PSE-029/035`或无I/O边界失败即停止 | 可提交受控foundation，不可宣称cutover |
 | 7 | 产品恢复动作与原子cutover | 接入各owner恢复动作，以一个最终集成门切Preview/Export到Program+preflight，删除旧节目owner/fallback并完成自动/人工验收 | baseline持久化或unverified恢复入口未完成、双跑/删除扫描/全量测试/人工验收失败即停在专用集成分支checkpoint，明确不得合并或发布 | 全门通过后才可整理或squash并建议合入稳定分支 |
 
-baseline持久化与unverified显式Accept Current Media恢复入口已先于Preview/Export cutover完成。最终集成仍必须通过全量测试、删除扫描和正式产品人工smoke；不得靠缩减矩阵或恢复fallback换取绿色。
+历史记录：旧路线曾把baseline持久化与unverified显式Accept Current Media恢复入口列为Preview/Export cutover前置；该路线已由§19 supersede。当前代码以fresh完整observation admission为唯一规则，当前提交状态见§18。
 
 ## 16. 已知风险与战略复审结论
 
 ### 16.1 已知风险
 
-1. **共同preflight已实现。** `movix.preflight`的owner、依赖边、46项公共API与导入面均已落地；剩余风险是后续变更不得让Qt、Core、Program或Media形成反向依赖。
-2. **Project expected baseline已实现。** Core与Project JSON v0.4持久保存baseline；无baseline时Preview/Export真实blocked，只能通过明确Accept Current Media事务建立，Export job observation不能自我接受。
+1. **共同preflight已实现。** `movix.preflight`的owner、依赖边、47项公共API与导入面均已落地；剩余风险是后续变更不得让Qt、Core、Program或Media形成反向依赖。
+2. **Project expected baseline已实现。** Core与Project JSON v0.4持久保存baseline；无baseline时，fresh完整observation在Preview/Export共同证据满足时可以READY，不建立baseline，Export job observation也不能写回Project expected baseline。
 3. **媒体revision真相已迁出Export私有路线。** shared preflight只消费media公共纯观察；Export job baseline仍只服务单job外部变化检测，不能成为Project expected baseline。
 4. **轻量signature漏检原地改写。** 本文继承已知风险，不虚构内容哈希；未来强化必须由Media Contract版本化。
 5. **现有capability issue含message/string code。** adapter必须映射到closed typed evidence；不能直接把message/details公开到共同判定。
@@ -1749,11 +1746,11 @@ baseline持久化与unverified显式Accept Current Media恢复入口已先于Pre
 | 多标签是否可能跨origin投影 | 否；tab/session/runtime/request完整接受域 | §6、§10 |
 | 是否返回部分可执行指令 | 否 | §8.2、§9、§12.2 |
 | 是否提前修改API Map/Product完成状态 | 否；只有已经实现并公开的名称进入API Map；代码cutover不等于全部PM/EDL/Media场景或Product完成 | §1–§3、§13 |
-| cutover前置与全局下一门是否唯一 | 是；§19已supersede历史baseline/Accept前置，随后原子切换Open、Preview与Export全部真实consumer并删除轻量Media Panel/Recheck及旧路线；artifact、完整自动验证和正式`movix`人工smoke均已通过，当前只剩用户授权的精确暂存与提交 | §15、§18–§20 |
+| cutover前置与全局下一门是否唯一 | 是；§19已supersede历史baseline/Accept前置，Open、Preview与Export全部真实consumer已按v0.4-only路线接线并删除轻量Media Panel/Recheck及旧路线；artifact、完整自动验证和正式`movix`人工smoke均已通过，结果已提交为`21c54e4`，但`integration/expected-media-v04`尚未合并或发布 | §15、§18–§20 |
 
 ## 18. Accepted停止线与下一步
 
-本文既有owner、依赖与preflight实现证据保留；但其unverified/Accept/legacy媒体边界已由Accepted §19 supersede。当前状态是**v0.4-only reset已接受、cutover已完成并通过最终人工门**；当前原子changeset允许进入最终提交，完整Media Product仍未完成。
+本文既有owner、依赖与preflight实现证据保留；其旧unverified/Accept/legacy媒体规则只作历史索引，已由§19 supersede。当前状态是**v0.4-only reset已接受、cutover已完成并通过最终人工门**，已提交为`21c54e4`；`integration/expected-media-v04`尚未合并或发布，完整Media Product仍未完成。
 
 当前实现结果（截至`IMPL-V04-ONLY-MEDIA-CUTOVER-001B-MEDIA-PREFLIGHT`）：
 
@@ -1762,32 +1759,32 @@ baseline持久化与unverified显式Accept Current Media恢复入口已先于Pre
 - fresh完整unverified与match在binding、required facts和consumer capability满足时返回READY；changed、missing、offline及unsupported/incomplete返回typed blocked；stale/invalid不执行外部副作用。
 - `movix.media`、`movix.program`与`movix.preflight`只接受strict local target；共享adapter只消费唯一observation owner提供的冻结DTO，不执行probe或写回baseline。
 - Export job execution baseline继续只证明单次job期间source未变化，不写回Project expected baseline。
-- app package、Workspace、Qt与Accept链的原子删除/接线已由001C及后续001D批次完成；完整自动门与正式`movix`人工smoke均已通过。当前v0.4-only Media cutover = `Accepted`，当前原子changeset允许进入最终提交；正式Import/Replace/Relink和完整Media Panel仍属于后续独立Media产品阶段。
+- app package、Workspace、Qt与旧Accept链的原子删除/接线已由001C及后续001D批次完成；完整自动门与正式`movix`人工smoke均已通过。当前v0.4-only Media cutover = `Accepted`，已提交为`21c54e4`但尚未合并或发布；正式Import/Replace/Relink和完整Media Panel仍属于后续独立Media产品阶段。
 
 ## 19. v0.4-only Media Admission reset（Accepted）
 
-本节与[Expected Media Baseline §18](../media/EXPECTED_MEDIA_BASELINE_V0_1.md)共同组成唯一Accepted reset设计，并显式supersede§3.1中旧`OPEN-051/053`解释、§4.5最后一段、§7.1无baseline硬阻塞、§7.2明确Accept、§8.4/§8.6的`MEDIA_UNVERIFIED`与`ACCEPT_MEDIA`、§10无baseline矩阵行、§12.3 accepted baseline推进条件、§14–§18相应测试/实施/完成声明。
+本节与[Expected Media Baseline §18](../media/EXPECTED_MEDIA_BASELINE_V0_1.md)共同组成唯一Accepted reset设计。前文旧的baseline阻塞、Accept恢复、legacy/opaque前置和相关标识符仅作为历史索引，均由本节supersede；本节以下内容是当前唯一规范。直接Product锚点为`OPEN-050`、`OPEN-051-R`、`OPEN-053-R`、`MA-SC-042`–`MA-SC-050`、`PM-REQ-073`–`PM-REQ-083`与`EDL-REQ-024`–`EDL-REQ-033`。
 
 ### 19.1 共同evidence与结果变化
 
 - `MediaBaselineUnverified`继续是合法、完整、可比较的typed结果；它不再产生blocking issue。只有同一Asset的fresh `AssetObservedMedia`、完整FULL_SCAN、strict binding、required stream facts与capability evidence全部满足时，unverified才可进入READY。
 - `MediaBaselineMatch`继续允许；`MediaBaselineChanged`继续唯一产生`MEDIA_CHANGED`并阻塞。
 - `AssetUnavailableMedia`继续产生`MEDIA_MISSING`或`MEDIA_OFFLINE`；`AssetUnresolvedMedia`及decode/capability不完整继续产生各自typed blocked。不得把unknown/failed解释成unverified success。
-- 删除`ProgramPreflightBlockedCode.MEDIA_UNVERIFIED`及其issue/recovery映射，删除`ProgramPreflightRecoveryAction.ACCEPT_MEDIA`（或等义当前枚举成员）；不保留deprecated alias、隐藏fallback或message兼容。
-- 所有`accepted_baseline_set_id/revision`字段及对应correlation enum成员原子重命名为`expected_media_set_id/revision`；它们关联Project中“每Asset可空baseline集合”的exact Project revision，不暗示每个Asset已经accepted。所有request/evidence/result/comparator与两端adapter同批修改，不保留双字段。
+- 当前代码不再提供`ProgramPreflightBlockedCode.MEDIA_UNVERIFIED`或`ProgramMediaRecoveryAction.ACCEPT_MEDIA`；这两个旧标识符仅保留为删除审计文字，不是可用状态、恢复动作或公共API，不保留deprecated alias、隐藏fallback或message兼容。
+- 当前request/evidence/result/comparator与两端adapter统一使用`expected_media_set_id/revision`；它们关联Project中“每Asset可空baseline集合”的exact Project revision，不暗示每个Asset已经accepted，不保留旧字段双写。
 - `ProgramAssetEvidence.expected_baseline`继续允许`None`；`comparison`对fresh observed Asset必须非`None`，并机械为unverified/match/changed之一。missing/unsupported observation不伪造comparison。
 - shared assembly及Preview/Export纯adapter只接受`MediaObservationOwner`冻结的`MediaObservationDelivery`，不接受裸`AssetMediaObservation`。每个Program dependency Asset逐值校验delivery request asset、Project exact local target、完整tab/session/runtime/project/source-context scope、`FULL_SCAN`及request/result/target resolved location；expected location只从Project target与ProjectSession-issued source-context location projection建立，不从result location反向推导。
 - `ProgramMediaEvidenceSet.set_id/revision`以及correlation和capability对它的引用必须逐值使用同一`MediaObservationOwner`发行的batch `evidence_set_id/revision`；每个Asset evidence另保留其physical work delivery的`evidence_id/evidence_set_id/revision`。不同physical work的work-level set/revision可以不同；consumer request ID/revision不得伪造media provenance；混合batch set/revision、foreign scope/target/location或其他矛盾组合在runtime前终止。
 
 顶级`READY/BLOCKED/INVALID/STALE`四态不变。五类最终媒体状态由现有closed observation/comparison组合表达，不新增第二枚举owner：
 
-| 状态 | DTO组合 | shared结果 |
-| --- | --- | --- |
-| unverified | `AssetObservedMedia + expected_baseline=None + MediaBaselineUnverified` | 其他共同证据满足时无media issue |
-| match | `AssetObservedMedia + expected_baseline!=None + MediaBaselineMatch` | 其他共同证据满足时无media issue |
-| changed | `AssetObservedMedia + MediaBaselineChanged` | `BLOCKED + MEDIA_CHANGED` |
-| missing | `AssetUnavailableMedia` | `BLOCKED + MEDIA_MISSING/OFFLINE`，保留exact reason |
-| unsupported | `AssetUnresolvedMedia`或stream/decode/capability typed unsupported/incomplete | 对应typed `BLOCKED`，不fallback |
+| 状态 | DTO组合 | shared结果 | 当前Preview/Export与Accepted未来恢复方向 |
+| --- | --- | --- | --- |
+| unverified | `AssetObservedMedia + expected_baseline=None + MediaBaselineUnverified` | 其他共同证据满足时无media issue | 当前可按现有规则READY；不建立baseline |
+| match | `AssetObservedMedia + expected_baseline!=None + MediaBaselineMatch` | 其他共同证据满足时无media issue | 当前可按现有规则READY；不改写baseline |
+| changed | `AssetObservedMedia + MediaBaselineChanged` | `BLOCKED + MEDIA_CHANGED` | 当前Preview/Export仍typed blocked，当前无Media mutation恢复入口；Accepted未来恢复原媒体或明确Replace |
+| missing | `AssetUnavailableMedia` | `BLOCKED + MEDIA_MISSING/OFFLINE`，保留exact reason | 当前Preview/Export仍typed blocked，当前无Media mutation恢复入口；Accepted未来恢复位置或严格Relink |
+| unsupported | `AssetUnresolvedMedia`或stream/decode/capability typed unsupported/incomplete | 对应typed `BLOCKED`，不fallback | 当前Preview/Export仍typed blocked，当前无Media mutation恢复入口；Accepted未来修正输入、媒体或明确consumer设置 |
 
 Observation lifecycle本身不等于上述五个final media state。`FAILED`若携带closed `AssetUnavailableMedia/AssetUnresolvedMedia`，其result仍投影为对应missing/unsupported typed blocked；worker failure无result、pending/cancelled/stale/closed及request invalid/stale全部在runtime启动前结束。这一分层保证DTO能表达全部结果而不把生命周期、环境阻塞和Project媒体状态塞进一个万能enum。
 
@@ -1797,23 +1794,25 @@ media/capability/Export target observation可以在admission前I/O，完成后�
 
 `unverified` READY不推进Project、history、dirty、Project revision或expected-media correlation revision；只有media observation owner推进自身attempt revision，consumer创建新请求时推进自身generation。正式Import/Replace/Relink仍只能由ProjectSession在独立Project事务中推进Project；preflight永不调用这些事务。observation、Recheck、Preview/Export成功均不能建立baseline。
 
+上述正式Import/Replace/Relink语义是已Accepted的未来产品行为，不是当前交付能力。确认Import集合原子提交时建立baseline；Replace使用候选媒体的fresh完整证据原子替换baseline；Relink不建立、清空或重置baseline。所有mutation服从唯一`ProjectSession`与`movix.editing` history边界，成功恰有一个history entry并按既有Contract推进Project revision；failure/cancel/stale保持Project、history、dirty和revision不变，Undo/Redo不执行media I/O。当前正式Import/Replace/Relink入口及Media mutation恢复入口尚未实现。
+
 ### 19.3 原子实施与停止线
 
-preflight变更必须与v0.4-only reader、strict local target、Accept路线删除、Preview/Export全部consumer、fixture/vector/example/smoke重建同属一个最终changeset。实现中可以保存不可合入checkpoint，但稳定分支不得出现以下任何状态：
+preflight变更已与v0.4-only reader、strict local target、旧Accept路线删除、Preview/Export全部consumer、fixture/vector/example/smoke重建收口在同一提交。以下仅是删除审计，不是稳定分支的活跃双路线规则：
 
 - 一端允许unverified、另一端仍阻塞；
-- 同时存在`accepted_baseline_*`与`expected_media_*`字段；
-- `MEDIA_UNVERIFIED`删除但Qt/Media Panel仍提供Accept；
+- 同时存在旧baseline字段与`expected_media_*`字段；
+- 旧unverified标识已删除但Qt/Media Panel仍提供Accept；
 - 新evaluator失败后调用旧resolver、旧provider、旧stream或旧schema；
 - 只有测试消费的新DTO/adapter，或通过compatibility alias保持旧oracle。
 
-001C1已按§20实现batch/provenance并将当前公共面同步为47项；001C3已完成Qt Preview/Export真实consumer接线、删除轻量Media Panel/Recheck并将app planning边界公开。代码`__all__`、API地图、artifact、完整自动门与正式产品人工门均已完成校准和验证。
+001C1已按§20实现batch/provenance并将当前公共面同步为47项；001C3已完成Qt Preview/Export真实consumer接线、删除轻量Media Panel/Recheck并将app planning边界公开。代码`__all__`、API地图、artifact、完整自动门与正式产品人工门均已完成校准和验证；本批结果已提交为`21c54e4`，但`integration/expected-media-v04`尚未合并或发布。
 
-实施状态：001B已完成media/program/shared preflight及Export直接adapter的五态切换，字段与enum按本节唯一命名收口，Program测试向量已重建为v0.4-only。001C1已实现同一owner发行的多Asset batch、physical work复用、逐Asset provenance及Preview/Export直接batch adapter；shared assembly验证exact target/scope/location并保留work-level evidence set/revision。001C2已删除Workspace/Accept旧链，001C3已将Preview与Export真实Qt consumer接入唯一Workspace owner batch路线并删除轻量Media Panel/Recheck；`MediaObservationBatchPlan`及纯builder由`movix.app.media_observation_planning`拥有并从`movix.app`根入口公开。001D1完成当前v0.4 artifact重建，001D2完整自动门通过，001D4正式`movix`入口人工复验通过。v0.4-only Media cutover = `Accepted`，当前原子changeset允许进入最终提交；完整Media Panel及完整Media Product仍未完成。
+实施状态：001B已完成media/program/shared preflight及Export直接adapter的五态切换，字段与enum按本节唯一命名收口，Program测试向量已重建为v0.4-only。001C1已实现同一owner发行的多Asset batch、physical work复用、逐Asset provenance及Preview/Export直接batch adapter；shared assembly验证exact target/scope/location并保留work-level evidence set/revision。001C2已删除Workspace旧Accept链，001C3已将Preview与Export真实Qt consumer接入唯一Workspace owner batch路线并删除轻量Media Panel/Recheck；`MediaObservationBatchPlan`及纯builder由`movix.app.media_observation_planning`拥有并从`movix.app`根入口公开。001D1完成当前v0.4 artifact重建，001D2完整自动门通过，001D4正式`movix`入口人工复验通过。v0.4-only Media cutover = `Accepted`，已提交为`21c54e4`但尚未合并或发布；完整Media Panel及完整Media Product仍未完成。
 
 ## 20. Observation batch provenance design（001，Accepted；001C1已实现，001C3已完成Qt consumer接线）
 
-本节与[Expected Media Baseline §19](../media/EXPECTED_MEDIA_BASELINE_V0_1.md)共同解决`OPEN-051-R`、`OPEN-053-R`、`MA-SC-044/049/050`、`PM-REQ-079`–`PM-REQ-083`与`EDL-REQ-029`–`EDL-REQ-033`所要求的多Asset observation provenance。它只修正“一个Program必须有一个物理work set/revision”的不可实现前提；不改变Program语义、Project baseline owner、consumer专属policy或preflight纯判定边界。设计已Accepted，001C1已实现media/preflight及直接Preview/Export adapter边界，001C3已完成Workspace/Qt真实batch-only接线。
+本节与[Expected Media Baseline §19](../media/EXPECTED_MEDIA_BASELINE_V0_1.md)共同解决`OPEN-050`、`OPEN-051-R`、`OPEN-053-R`、`MA-SC-042`–`MA-SC-050`、`PM-REQ-079`–`PM-REQ-083`与`EDL-REQ-029`–`EDL-REQ-033`所要求的多Asset observation provenance。它只修正“一个Program必须有一个物理work set/revision”的不可实现前提；不改变Program语义、Project baseline owner、consumer专属policy或preflight纯判定边界。设计已Accepted，001C1已实现media/preflight及直接Preview/Export adapter边界，001C3已完成Workspace/Qt真实batch-only接线。
 
 ### 20.1 唯一输入与DTO
 
@@ -1882,6 +1881,6 @@ owner只保留尚未终止的pending batch。final DTO在owner锁内封存并从
 
 1. media/preflight：001B/001C1已完成batch request/subscription/delivery、work复用、batch revision、scope/generation失效、provenance和终态矩阵；单work订阅只保留为owner内部primitive。
 2. app/Qt：001C2/001C3已完成Open、Preview与Export全部真实consumer的唯一Workspace owner batch-only接线，并删除轻量Media Panel与独立Recheck；planning DTO/builder已从`movix.app`根入口公开，零/单/多Asset与公共导入测试已覆盖。完整Media Panel尚未实现。
-3. 删除扫描与聚焦验证：已删除Qt旧Accept/legacy/opaque及single-work调用；完整pytest、artifact/example/smoke重建和正式`movix`入口人工Preview/Export/Close/Exit复验均已通过。当前原子changeset允许进入最终提交；正式Import/Replace/Relink和完整Media Product仍由后续阶段负责。
+3. 删除扫描与聚焦验证：已删除Qt旧Accept/legacy/opaque及single-work调用；完整pytest、artifact/example/smoke重建和正式`movix`入口人工Preview/Export/Close/Exit复验均已通过。结果已提交为`21c54e4`，但`integration/expected-media-v04`尚未合并或发布；正式Import/Replace/Relink和完整Media Product仍由后续阶段负责。
 
-001C1已修改media/preflight及直接Preview/Export adapter的公共API和测试；001C2/001C3已完成Workspace/Qt旧链删除与唯一owner batch接线，001D4已完成正式入口人工复验。完整多Asset Media产品闭环仍不得据此宣称完成；当前原子changeset允许进入最终提交。本批不执行暂存或提交。
+001C1已修改media/preflight及直接Preview/Export adapter的公共API和测试；001C2/001C3已完成Workspace/Qt旧链删除与唯一owner batch接线，001D4已完成正式入口人工复验。完整多Asset Media产品闭环仍不得据此宣称完成；本批结果已提交为`21c54e4`，但`integration/expected-media-v04`尚未合并或发布。本批不执行暂存或提交。

@@ -5,13 +5,13 @@
 - 契约版本：`movix.sequence_program_model.v0.1`。
 - 状态：**Accepted，并由2026-07-29的`DEC-PJM-TARGET-001`作后继修订。** 原Accepted Model中“一个Sequence之外仍可存在其他可寻址graph”的宽松形状不再是目标。
 - 日期：2026-07-27。
-- 实施状态：**当前累计NPE-CUT工作树已经把本Contract的目标模型切入公共Core与产品调用链；changeset仍处于集成未完成、不可提交状态。** `movix.core.Project`恰有一个公开`sequence`和一个公开`timeline`，`Sequence.timeline_id`必须命中该exact graph；`ProgramCanvas`、`ProgramSettings`、`Sequence`、无rate `Timeline`与唯一`TimelineEditor`均已从`movix.core`公开。ProgramSettings是edit rate与完整Canvas的唯一持久owner，Compiler、v0.3 JSON、ProjectSession及真实调用方均消费同一目标Project。M1–M3与PJM-I1的private foundation状态仍作为下文有日期的历史实施证据保留，不代表当前可见性。
+- 实施状态：**当前累计NPE-CUT工作树已经把本Contract的目标模型切入公共Core与产品调用链；结果已提交为`21c54e4`，但`integration/expected-media-v04`尚未合并或发布。** `movix.core.Project`恰有一个公开`sequence`和一个公开`timeline`，`Sequence.timeline_id`必须命中该exact graph；`ProgramCanvas`、`ProgramSettings`、`Sequence`、无rate `Timeline`与唯一`TimelineEditor`均已从`movix.core`公开。ProgramSettings是edit rate与完整Canvas的唯一持久owner，Compiler、v0.4 JSON、ProjectSession及真实调用方均消费同一目标Project。M1–M3与PJM-I1的private foundation状态仍作为下文有日期的历史实施证据保留，不代表当前可见性。
 - 长期 owner：`movix.core` 拥有 Project、Sequence、ProgramSettings、Timeline graph 与领域合法性。
-- legacy v0.1/v0.2输入仍由调用方拥有；当前公共路径只通过显式`migrate_legacy_project()`构造隔离目标Project，不接管、不原地升级也不回写输入Project。
+- v0.1–v0.3输入只作为历史文档回看；当前公共路径只读取和写入`movix.project.v0.4`，不保留runtime legacy reader、migration或公共迁移入口。
 - 配套Accepted Contract：[Project-level Unified History v0.1](../editing/PROJECT_UNIFIED_HISTORY_V0_1.md)。History 契约拥有事务顺序、cursor、branch、revision 交接与回放；本文不重复定义这些语义。
 - 已接受上位决定：[Sequence / Program Architecture](../architecture/MOVIX_V2_SEQUENCE_PROGRAM_ARCHITECTURE.md) 与 [ADR-0004](../adr/0004-sequence-aggregate-and-shared-program-evaluation-ownership.md)。
 
-本文固定子批次1的目标领域模型、合法性、构造、替换、mutation target、错误分类，以及 Project JSON Migration 开始前的受控实施 seam。本文不定义 Project JSON 字段、schema、版本号、默认值或迁移算法。
+本文固定子批次1的目标领域模型、合法性、构造、替换、mutation target、错误分类，以及当前`movix.project.v0.4` Project JSON 路径的Core模型边界。本文不重复定义Project JSON字段、schema、版本号、默认值或历史迁移算法。
 
 真实来源优先级为：
 
@@ -19,7 +19,7 @@
 用户结果与产品下限      -> Accepted Product / Requirements
 聚合、owner与依赖边界  -> Accepted Architecture + ADR-0004
 目标Model公开行为       -> 本Accepted Contract
-当前已公开模型行为      -> 本Contract + Project JSON v0.3 Contract + 契约测试
+当前已公开模型行为      -> 本Contract + Project JSON v0.4 Contract + 契约测试
 当前实际行为            -> 当前代码 + 测试
 阶段状态                -> docs/PROJECT_CONTEXT.md
 ```
@@ -36,14 +36,14 @@
 4. ProgramSettings 只拥有真正 Sequence-global 的根设置；首批最小值固定为 edit rate 与持久 Canvas。
 5. ProgramSettings是edit rate的唯一owner；当前Timeline没有rate字段或constructor参数，TimelineEditor只从所属Project的ProgramSettings消费该值。
 6. 固定构造、全量验证、替换、mutation target、错误分类与失败原子性。
-7. 明确legacy v0.1/v0.2只作为显式迁移输入，不形成兼容Project owner、writer或产品路线。
+7. 明确v0.1–v0.3只作为历史文档，不形成当前兼容Project owner、reader、migration、writer或产品路线。
 8. 明确当前公共API、owner-internal seam 与仅架构角色。
 
 ### 2.2 非目标
 
 - 多 Sequence、Sequence selector、nested、compound、multicam 或 graph 共享。
 - 完整 effects、mask、keyframe、专业 mix、color、titles、graphics 或 captions 模型。
-- Project JSON表示、迁移分类、字段、版本、写入或恢复算法；这些由配套v0.3格式Contract拥有。
+- Project JSON字段、版本、写入或恢复算法；这些由配套v0.4格式Contract拥有。历史v0.1–v0.3迁移分类只在历史文档中回看。
 - `movix.program`、Program Semantic Evaluation、Consumer Preflight、Monitoring 或 ExportPlan vNext。
 - Workspace、per-tab composition、Qt、AI 入口、Media 产品入口或 UI。
 - API Map、PROJECT_CONTEXT、README或其他后继文档状态校准。
@@ -68,9 +68,9 @@
 - `Sequence`持有稳定identity、名称、exact `timeline_id`与完整`ProgramSettings`；该graph是Project中唯一Timeline并由唯一Sequence排他拥有。
 - `Timeline`只持有稳定ID、name、Track/Clip graph、`AVClipLink`与metadata；其constructor、property及缓存均没有`edit_rate`。
 - `TimelineEditor`继续以“构造完整候选Timeline，验证后一次replacement”保证graph primitive失败原子性，并从所属Project的`sequence.program_settings.edit_rate`取得校验输入。
-- Project JSON当前schema与writer是`movix.project.v0.4`，持久化单数Sequence、ProgramSettings、Canvas、无rate Timeline、Asset semantic locator与nullable expected media baseline；v0.1–v0.3只作为legacy输入。
+- Project JSON当前schema与writer是`movix.project.v0.4`，持久化单数Sequence、ProgramSettings、Canvas、无rate Timeline、Asset semantic locator与nullable expected media baseline；v0.1–v0.3不再作为runtime输入。
 - Compiler直接生成上述目标Project；每标签`ProjectSession`把graph与ProgramSettings mutation提交到同一Project history。
-- v0.1/v0.2只由legacy reader验证历史文档，并经显式`migrate_legacy_project()`迁移；旧plural/main/rate形状不是当前产品Project或writer。
+- 旧plural/main/rate形状只在带日期的历史foundation和旧格式文档中回看；它们不是当前产品Project、reader、migration或writer。
 
 因此，下列推断全部禁止：
 
@@ -187,7 +187,7 @@ Project
 
 ### 6.1 构造
 
-目标新Project构造必须一次接收并验证完整creation input：Project identity/name、explicit Sequence identity/name、explicit graph identity/name、ProgramSettings及初始唯一graph。构造过程中可以生成opaque ID，但生成结果必须先固化为明确值，再进入候选验证；Core不得根据main、数组顺序、媒体或UI状态补齐缺项。准确最终签名、公共观察面及JSON入口由[Project JSON v0.3 Contract](../formats/PROJECT_JSON_V0_3.md)冻结，PJM-I1不得自行选择。
+目标新Project构造必须一次接收并验证完整creation input：Project identity/name、explicit Sequence identity/name、explicit graph identity/name、ProgramSettings及初始唯一graph。构造过程中可以生成opaque ID，但生成结果必须先固化为明确值，再进入候选验证；Core不得根据main、数组顺序、媒体或UI状态补齐缺项。准确最终签名、公共观察面及JSON入口由[Project JSON v0.4 Contract](../formats/PROJECT_JSON_V0_4.md)冻结，PJM-I1不得自行选择。
 
 构造只有两个结果：
 
@@ -212,7 +212,7 @@ edit rate只能作为一次ProgramSettings替换的一部分提交：
 
 - 所有既有`Time`值保持原精确值，不自动缩放、不按帧号重解释、不移动Clip。
 - 候选graph使用新rate重新校验所有frame-aligned边界、视频conform与已有Core不变量。
-- M3历史private candidate仍同步当前Timeline rate投影；该形状不进入PJM-I1目标。PJM-I1使用v0.3 Contract冻结的无rate private Timeline与唯一TimelineEditor，atomic cutover删除旧字段和旧constructor。
+- M3历史private candidate仍同步当前Timeline rate投影；该形状不进入PJM-I1目标。PJM-I1当时使用v0.3 Contract冻结的无rate private Timeline与唯一TimelineEditor；该历史形状已由v0.4-only cutover替代，旧字段和旧constructor已删除。
 - 任一边界或conform不合法时整个settings mutation失败；旧settings、graph、history、dirty和revision不变。
 - 第一代产品UI是否暴露运行中rate修改不由本文授权；Model只固定一旦发生该领域mutation时的唯一owner与原子语义。
 
@@ -265,7 +265,7 @@ Core Model只验证Project/Sequence/graph/对象identity和领域合法性；Ses
 | `graph_owner_conflict` | 同一可变graph有多个Sequence owner |
 | `mutation_target_mismatch` | exact Project/Sequence/graph/参与对象不匹配 |
 
-目标Core不定义`edit_rate_mismatch`：目标模型只有ProgramSettings一个rate owner，不存在两份目标值可比较。新rate与graph内容不合法时直接使用现有`invalid_time`、`frame_misaligned`、`conform_required`或`unsupported_conform`；`entity_not_found`、`duplicate_id`、`clip_overlap`等继续用于其既有领域失败。legacy源Timeline rate与显式迁移ProgramSettings冲突属于Project JSON legacy migration error，不是目标Core或`_TargetTimeline`投影错误。调用方判断稳定code和结构化identity/path/details，不解析英文message。
+目标Core不定义`edit_rate_mismatch`：目标模型只有ProgramSettings一个rate owner，不存在两份目标值可比较。新rate与graph内容不合法时直接使用现有`invalid_time`、`frame_misaligned`、`conform_required`或`unsupported_conform`；`entity_not_found`、`duplicate_id`、`clip_overlap`等继续用于其既有领域失败。历史源Timeline rate与历史迁移ProgramSettings冲突只属于旧格式审计，不是当前目标Core或`_TargetTimeline`投影错误。调用方判断稳定code和结构化identity/path/details，不解析英文message。
 
 ## 8. 当前 API 可见性
 
@@ -279,7 +279,7 @@ ProgramSettings
 Sequence
 ```
 
-`Project`的单数`sequence`/`timeline`观察、create、exact lookup及JSON/migration签名由[Project JSON v0.3 Contract §5](../formats/PROJECT_JSON_V0_3.md)冻结并已按该形状实现；当前没有`sequences`/`timelines`集合、optional字段或兼容constructor。
+`Project`的单数`sequence`/`timeline`观察、create、exact lookup及JSON签名由[Project JSON v0.4 Contract](../formats/PROJECT_JSON_V0_4.md)冻结并已按该形状实现；当前没有`sequences`/`timelines`集合、optional字段、runtime migration或兼容constructor。
 
 ### 8.2 owner-internal / 历史test seam
 
@@ -330,7 +330,7 @@ JSON Migration开始前，首批代码当时只能建立显式foundation，并�
 7. 本契约只锁定隔离结果，不强制`deepcopy`、逐字段重建、结构共享等具体机制；尤其不得要求或依赖Project JSON序列化/反序列化来获得副本。JSON API不可用时，foundation仍必须能够从显式领域输入构造candidate。
 8. foundation对象不能调用当时`Project.save_json()`发布目标Sequence/ProgramSettings，也不能注入当时DocumentSession、bootstrap、Compiler、Preview或Export。
 9. 当时v0.2 Project继续按旧Contract工作；目标foundation只在定向纯Python测试和后继授权代码内出现。
-10. [Project JSON v0.3 Contract](../formats/PROJECT_JSON_V0_3.md)现已冻结正式目标Project、zero/single/multi Timeline分类和显式迁移。现有M2只接受single-Timeline的seam仍是历史private foundation，不是完整目标迁移器；PJM-I1可替换它，不建立adapter。
+10. 历史[Project JSON v0.3 Contract](../formats/PROJECT_JSON_V0_3.md)曾冻结正式目标Project、zero/single/multi Timeline分类和显式迁移。现有M2只接受single-Timeline的seam仍是历史private foundation，不是当前目标迁移器；当前目标由[Project JSON v0.4 Contract](../formats/PROJECT_JSON_V0_4.md)拥有，不建立adapter。
 
 该seam不是长期adapter：它没有optional Sequence、没有第二个产品owner、没有静默默认，也不会把未持久ProgramSettings伪装成可保存能力。
 
@@ -361,17 +361,17 @@ Model不得直接追加history、推进revision或设置dirty；History不得绕
 
 | 原API/类 | 当前结论 | 保留证据与迁移结果 |
 | --- | --- | --- |
-| `Project`、`Project.create()` | 已以v0.3目标签名破坏性替换 | 保留identity、Asset、graph合法性和失败原子语义；旧空Project constructor/shape没有兼容入口 |
+| `Project`、`Project.create()` | 已以v0.4目标签名破坏性替换 | 保留identity、Asset、graph合法性和失败原子语义；旧空Project constructor/shape没有兼容入口 |
 | `Project.timelines` | 已删除 | 当前公共观察只有单数`sequence`与`timeline`；旧集合断言已退出产品测试 |
 | `get_timeline()` | 保留exact ID取得语义 | 只接受唯一graph的exact ID；错误ID typed拒绝，不提供main/current/index形式 |
-| `main_timeline_id`、`set_main_timeline()` | 已从目标Project删除 | 仅作为v0.1/v0.2历史输入字段；不映射Sequence、不进入v0.3 |
+| `main_timeline_id`、`set_main_timeline()` | 已从目标Project删除 | 仅作为v0.1/v0.2历史输入字段；不映射Sequence、不进入v0.4 |
 | `create_timeline()`、`remove_timeline()` | 已从目标Project删除 | graph只随目标Project create或显式legacy迁移原子装配；第一代无增删graph入口 |
 | `Project.edit_timeline()`、`TimelineEditor` | 保留Core graph primitive，产品入口降级 | 保留完整candidate Timeline一次replacement、原子失败和现有编辑向量；统一事务内部使用，app不得旁路 |
 | `Timeline` | 保留为唯一graph值；不改名为Sequence | `id/tracks/av_clip_links/duration/query`继续；当前公共/持久观察不含独立`edit_rate` owner，frame校验显式消费Project ProgramSettings |
 | `Track`、`MediaClip`、`TextClip`、`AVClipLink` | 原样保留为唯一graph内容 | identity、排序、overlap、source bounds、linked A/V测试向量继续有效 |
 | `Time`、`FrameRate`、`TimeRange`、`ConformPolicy` | 原样保留 | exact time、frame alignment与conform校验继续作为rate替换证据 |
 | `CoreError`、`ErrorCode` | 保留并按实现所需扩展 | 既有值未重解释；当前错误行为以代码与契约测试为准 |
-| `Project.to_dict/from_dict/save_json/load_json`与Project JSON常量 | 已按v0.3 Contract一次替换 | 当前公共writer只输出v0.3；没有双writer或schema selector |
+| `Project.to_dict/from_dict/save_json/load_json`与Project JSON常量 | 已按v0.4 Contract一次替换 | 当前公共writer只输出v0.4；没有双writer、runtime migration或schema selector |
 | `resolve_video_at()`及media time结果 | 保留为当前resolver primitive | 本批不改为Program evaluator，也不让它拥有Canvas/Sequence |
 
 ### 11.2 实现与测试向量
@@ -384,7 +384,7 @@ Model不得直接追加history、推进revision或设置dirty；History不得绕
 | `tests/core/test_timeline.py` | 保留Track/Clip唯一性、排序、overlap、role、bounds、frame alignment与duration向量 |
 | `tests/core/test_editor.py` | 保留move/trim/split/merge/delete/reorder及失败时Project不变向量 |
 | linked A/V tests与语言无关vectors | 原样保留exact IDs、Time、pair原子、single-Clip保护与一次Timeline replacement证据 |
-| Project JSON v0.1/v0.2 tests | 继续证明legacy reader与迁移输入合法性；不构成当前writer证据 |
+| Project JSON v0.1/v0.2 tests | 只作为历史格式回看；不构成当前reader、migration或writer证据 |
 | Compiler tests | 已证明Compiler生成含唯一Sequence/graph和显式ProgramSettings的当前目标Project |
 
 ## 12. 未来纯Python契约测试矩阵
@@ -400,8 +400,8 @@ Model不得直接追加history、推进revision或设置dirty；History不得绕
 9. `_TargetTimeline`及最终公共/持久Timeline完全没有rate字段、参数、property、缓存或只读派生投影；结构与序列化扫描均证明零rate入口。
 10. ProgramSettings rate替换保持所有`Time`不变；TimelineEditor从exact Project读取新rate并直接验证graph，合法graph原子成功，不对齐/conform失败时Project byte/领域等价不变。
 11. settings替换保留exact Project/Sequence/graph identity；错误target无副作用。
-12. foundation只接受explicit、恰一Timeline的v0.2输入；不读取main、不取第一项；多Timeline安全阻塞。
-13. legacy migration的Canvas缺失，或显式ProgramSettings rate与唯一legacy源Timeline rate冲突时安全阻塞；这是source/intent验证，不在目标Timeline建立rate投影。成功和失败均不修改输入Project及其Timeline/Track/Clip/link容器。
+12. 历史foundation曾只接受explicit、恰一Timeline的v0.2输入；不读取main、不取第一项；多Timeline安全阻塞。该向量只作历史记录。
+13. 历史migration的Canvas缺失，或显式ProgramSettings rate与唯一legacy源Timeline rate冲突时安全阻塞；这是历史source/intent验证，不在当前目标Timeline建立rate投影。该向量只作历史记录。
 14. 构造成功后分别mutation legacy输入与foundation candidate，证明双向互不影响且不存在可写Project/Timeline容器别名。
 15. 禁用或故障注入Project JSON序列化入口时foundation仍能构造隔离candidate；测试不把JSON round trip当复制oracle。
 16. `movix.core`继续不依赖editing/app/ui/export/PySide6/PyAV；foundation不引入平台对象。
@@ -438,4 +438,4 @@ Model不得直接追加history、推进revision或设置dirty；History不得绕
 - 当前公开`Timeline`及其constructor没有`edit_rate`，TimelineEditor只消费ProgramSettings；继续以源码与测试扫描防止派生字段、缓存或双编辑器回流。
 - `SequenceProgramModel`与目标Project均只接受exactly one graph；旧额外graph断言只保留在有日期的历史说明中。
 
-2026-07-27战略总对话接受原Model基础；2026-07-29的`DEC-PJM-TARGET-001`进一步把第一代Project收紧为exactly one Sequence + exactly one exclusively owned graph。当前代码已完成目标Model、v0.3 JSON、Compiler、ProjectSession及产品调用方切换；Package API Map、PROJECT_CONTEXT、DOCUMENTATION_INDEX与相关详细Contract已经同步，完整`pytest`已取得1465 passed、0 skipped，其他自动代码、owner与依赖门也已通过。本轮只同步当前实施状态，不改变任何公开行为。Program Semantic Evaluation、完整专业NLE语义与正式性能基线仍未由本批完成；累计NPE-CUT仍待本次现时事实重验证、最终代码态人工证据覆盖确认和战略审核，战略审核前不可提交。
+2026-07-27战略总对话接受原Model基础；2026-07-29的`DEC-PJM-TARGET-001`进一步把第一代Project收紧为exactly one Sequence + exactly one exclusively owned graph。当前代码已完成目标Model、v0.4 JSON、Compiler、ProjectSession及产品调用方切换；Package API Map、PROJECT_CONTEXT、DOCUMENTATION_INDEX与相关详细Contract已经同步，结果已提交为`21c54e4`，但`integration/expected-media-v04`尚未合并或发布。本轮只同步当前实施状态，不改变任何公开行为。Program Semantic Evaluation、完整专业NLE语义与正式性能基线仍未由本批完成。
