@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from tests.core.support import local_media_target
+
 from dataclasses import FrozenInstanceError
 
 import pytest
@@ -169,7 +171,7 @@ def _audio_request() -> AudioDecodeRequest:
         asset_id="asset-1",
         stream_id="audio-0",
         linked_video_stream_id="video-0",
-        uri="media/camera.mp4",
+        media_target=local_media_target("media/camera.mp4"),
         source_range=TimeRange(Time.seconds(2), Time(1, 4)),
         presentation_offset=Time.zero(),
         linked_video_presentation_offset=Time.zero(),
@@ -189,7 +191,7 @@ def _video_request(*, generation: int, timeline_time: Time) -> PreviewRequest:
         clip_id="clip-video",
         asset_id="asset-1",
         stream_id="video-0",
-        uri="media/camera.mp4",
+        media_target=local_media_target("media/camera.mp4"),
         source_time=timeline_time,
         sample_time=timeline_time,
         source_frame=None,

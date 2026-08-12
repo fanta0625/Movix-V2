@@ -17,10 +17,6 @@ from movix.core._target_timeline import _TargetTimeline
 from movix.core._validation import validate_entity_id
 
 from ._project_history import (
-    AssetAbsentState,
-    AssetChange,
-    AssetChangeState,
-    AssetPresentState,
     PreparedProjectCommit,
     ProgramSettingsChange,
     ProjectChange,
@@ -358,26 +354,6 @@ def _apply_change(
             )
         candidate._replace_program_settings(target)
         return candidate
-    if isinstance(change, AssetChange):
-        expected = change.before if forward else change.after
-        target = change.after if forward else change.before
-        current = _asset_state(candidate, change.asset_id)
-        if current != expected:
-            raise _EngineRejection(
-                conflict_code,
-                "Current Asset state does not match the declared expected state",
-                {
-                    "reason": "asset_state_mismatch",
-                    "asset_id": change.asset_id,
-                },
-            )
-        candidate._replace_asset(
-            asset_id=change.asset_id,
-            replacement=(
-                None if isinstance(target, AssetAbsentState) else target.asset
-            ),
-        )
-        return candidate
     if isinstance(change, TimelineGraphChange):
         expected = change.before if forward else change.after
         target = change.after if forward else change.before
@@ -395,17 +371,6 @@ def _apply_change(
         "Project change family is not supported by the editing engine",
         {"reason": "unsupported_project_change", "value_type": type(change).__name__},
     )
-
-
-def _asset_state(
-    candidate: _TargetProject,
-    asset_id: EntityId,
-) -> AssetChangeState:
-    for asset in candidate.assets:
-        if asset.id == asset_id:
-            return AssetPresentState(asset)
-    return AssetAbsentState(asset_id)
-
 
 def _validate_graph_participation(
     candidate: _TargetProject,

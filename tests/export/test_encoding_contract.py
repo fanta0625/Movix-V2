@@ -26,13 +26,12 @@ from movix.export import (
     SourceColorFieldState,
     SourceColorPolicy,
     VideoFrameDescriptor,
-    build_export_plan,
     resolve_encoding_spec,
     validate_audio_block_partition,
     validate_source_color,
 )
 
-from .support import make_export_scenario
+from .support import build_test_export_plan, make_export_scenario
 
 
 def _plan() -> object:
@@ -41,7 +40,7 @@ def _plan() -> object:
         edit_rate=rate,
         duration=Time.frames(60, rate),
     )
-    return build_export_plan(
+    return build_test_export_plan(
         scenario.project,
         scenario.timeline_id,
         ExportPresetId.PORTRAIT_1080P_V0_1,

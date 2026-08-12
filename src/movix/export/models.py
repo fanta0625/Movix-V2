@@ -10,6 +10,7 @@ from movix.core import (
     ContainerStreamBinding,
     EntityId,
     FrameRate,
+    LocalSemanticMediaTarget,
     StreamKind,
     Time,
     TimeRange,
@@ -172,7 +173,7 @@ class VideoRenderSource:
     clip_id: EntityId
     asset_id: EntityId
     stream_id: EntityId
-    uri: str
+    media_target: LocalSemanticMediaTarget
     binding: ContainerStreamBinding | None
     presentation_offset: Time
     source_range: TimeRange
@@ -191,7 +192,7 @@ class AudioRenderSource:
     asset_id: EntityId
     stream_id: EntityId
     linked_video_stream_id: EntityId
-    uri: str
+    media_target: LocalSemanticMediaTarget
     binding: ContainerStreamBinding | None
     linked_video_binding: ContainerStreamBinding | None
     presentation_offset: Time
@@ -306,12 +307,14 @@ class SourceStreamRequirement:
 
 @dataclass(frozen=True, slots=True)
 class SourceRevisionRequest:
-    uri: str
+    media_target: LocalSemanticMediaTarget
     streams: tuple[SourceStreamRequirement, ...]
 
     def __post_init__(self) -> None:
-        if not isinstance(self.uri, str) or not self.uri.strip():
-            raise ValueError("SourceRevisionRequest uri must be non-empty")
+        if not isinstance(self.media_target, LocalSemanticMediaTarget):
+            raise TypeError(
+                "SourceRevisionRequest media_target must be local"
+            )
         streams = tuple(self.streams)
         if not streams or any(
             not isinstance(stream, SourceStreamRequirement) for stream in streams
@@ -374,7 +377,7 @@ class ObservedSourceStream:
 @dataclass(frozen=True, slots=True)
 class SourceMediaRevision:
     job_id: str
-    uri: str
+    media_target: LocalSemanticMediaTarget
     canonical_path: str
     file_identity: str | None
     size_bytes: int
@@ -385,11 +388,12 @@ class SourceMediaRevision:
     def __post_init__(self) -> None:
         for field, value in (
             ("job_id", self.job_id),
-            ("uri", self.uri),
             ("canonical_path", self.canonical_path),
         ):
             if not isinstance(value, str) or not value:
                 raise ValueError(f"SourceMediaRevision {field} must be non-empty")
+        if not isinstance(self.media_target, LocalSemanticMediaTarget):
+            raise TypeError("SourceMediaRevision media_target must be local")
         if self.file_identity is not None and not isinstance(
             self.file_identity,
             str,
@@ -417,25 +421,9 @@ class SourceMediaRevision:
 
 
 @dataclass(frozen=True, slots=True)
-class SourceRevisionContext:
-    """Job-level path context supplied by the composition root, not the plan."""
-
-    project_directory: str | None
-
-    def __post_init__(self) -> None:
-        if self.project_directory is not None and (
-            not isinstance(self.project_directory, str)
-            or not self.project_directory.strip()
-        ):
-            raise ValueError(
-                "SourceRevisionContext project_directory must be non-empty or None"
-            )
-
-
-@dataclass(frozen=True, slots=True)
 class SourceRevisionSignature:
     job_id: str
-    uri: str
+    media_target: LocalSemanticMediaTarget
     canonical_path: str
     file_identity: str | None
     size_bytes: int
@@ -511,7 +499,6 @@ __all__ = [
     "RenderSegment",
     "RenderSource",
     "SourceMediaRevision",
-    "SourceRevisionContext",
     "SourceRevisionRequest",
     "SourceRevisionSignature",
     "SourceStreamRequirement",

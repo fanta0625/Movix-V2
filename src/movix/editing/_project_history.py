@@ -6,7 +6,7 @@ from enum import Enum
 from math import isfinite
 from typing import TypeAlias, TypeVar
 
-from movix.core import Asset, EntityId
+from movix.core import EntityId
 from movix.core._project_semantic_snapshot import (
     ProjectSemanticSnapshot,
     create_project_semantic_snapshot,
@@ -165,62 +165,8 @@ class ProgramSettingsChange:
         return ("program_settings", self.sequence_id)
 
 
-@dataclass(frozen=True, slots=True)
-class AssetAbsentState:
-    asset_id: EntityId
-
-    def __post_init__(self) -> None:
-        object.__setattr__(self, "asset_id", validate_entity_id(self.asset_id))
-
-
-@dataclass(frozen=True, slots=True)
-class AssetPresentState:
-    asset: Asset
-
-    def __post_init__(self) -> None:
-        if type(self.asset) is not Asset:
-            raise TypeError("AssetPresentState.asset must be an exact Asset")
-
-    @property
-    def asset_id(self) -> EntityId:
-        return self.asset.id
-
-
-AssetChangeState: TypeAlias = AssetAbsentState | AssetPresentState
-
-
-@dataclass(frozen=True, slots=True)
-class AssetChange:
-    before: AssetChangeState
-    after: AssetChangeState
-
-    def __post_init__(self) -> None:
-        if not isinstance(self.before, (AssetAbsentState, AssetPresentState)):
-            raise TypeError("AssetChange.before must be an Asset state")
-        if not isinstance(self.after, (AssetAbsentState, AssetPresentState)):
-            raise TypeError("AssetChange.after must be an Asset state")
-        if self.before.asset_id != self.after.asset_id:
-            raise ValueError("AssetChange must keep the same Asset identity")
-        if isinstance(self.before, AssetAbsentState) and isinstance(
-            self.after, AssetAbsentState
-        ):
-            raise ValueError("AssetChange cannot have both states absent")
-
-    @property
-    def asset_id(self) -> EntityId:
-        return self.before.asset_id
-
-    @property
-    def is_no_op(self) -> bool:
-        return self.before == self.after
-
-    @property
-    def canonical_target(self) -> tuple[str, EntityId]:
-        return ("asset", self.asset_id)
-
-
 ProjectChange: TypeAlias = (
-    TimelineGraphChange | ProgramSettingsChange | AssetChange
+    TimelineGraphChange | ProgramSettingsChange
 )
 
 
@@ -244,12 +190,6 @@ def _merge_changes(
             before=previous.before,
             after=current.after,
         )
-    if isinstance(previous, AssetChange) and isinstance(current, AssetChange):
-        if previous.after != current.before:
-            raise ValueError("Consecutive Asset changes must have a continuous state")
-        if previous.before == current.after:
-            return None
-        return AssetChange(before=previous.before, after=current.after)
     raise ValueError("Only changes from the same closed family can be merged")
 
 
@@ -269,7 +209,7 @@ class ProjectChangeSet:
         for change in values:
             if not isinstance(
                 change,
-                (TimelineGraphChange, ProgramSettingsChange, AssetChange),
+                (TimelineGraphChange, ProgramSettingsChange),
             ):
                 raise TypeError("ProjectChangeSet accepts only closed Project changes")
             if change.is_no_op:

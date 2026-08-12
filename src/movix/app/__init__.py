@@ -35,6 +35,14 @@ from .playback_fakes import (
     FakeVideoDecoder,
 )
 from .preview import PreviewCoordinator
+from .media_observation_planning import (
+    MediaObservationBatchPlan,
+    build_media_observation_batch_plan,
+)
+from .preview_preflight import (
+    PreviewProgramPreflightResult,
+    evaluate_preview_program_preflight,
+)
 from .preview_audio import (
     PreviewAudioResolution,
     PreviewAudioSilenceReason,
@@ -89,8 +97,6 @@ from .workspace import (
     ExitWorkspaceRequest,
     ExportSlotState,
     ExportSlotStatus,
-    LegacyMigrationDecision,
-    LegacyTimelineObservation,
     NewWorkspaceProjectRequest,
     OpenRecentProjectRequest,
     OpenWorkspaceProjectRequest,
@@ -203,9 +209,8 @@ __all__ = [
     "FakePlaybackClock",
     "FakeVideoDecoder",
     "FocusScope",
-    "LegacyMigrationDecision",
-    "LegacyTimelineObservation",
     "MonotonicPlaybackClock",
+    "MediaObservationBatchPlan",
     "NewWorkspaceProjectRequest",
     "OpenRecentProjectRequest",
     "OpenWorkspaceProjectRequest",
@@ -223,6 +228,7 @@ __all__ = [
     "PreviewAudioSilenceReason",
     "PreviewCoordinator",
     "PreviewCommandObservation",
+    "PreviewProgramPreflightResult",
     "ProjectDurability",
     "ProjectPublicationMethod",
     "ProjectPublicationReceipt",
@@ -281,5 +287,7 @@ __all__ = [
     "WorkspaceState",
     "WorkspaceStatus",
     "has_future_linked_preview_audio",
+    "build_media_observation_batch_plan",
     "resolve_preview_audio_at",
+    "evaluate_preview_program_preflight",
 ]

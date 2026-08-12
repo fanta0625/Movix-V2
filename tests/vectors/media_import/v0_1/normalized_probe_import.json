@@ -54,12 +54,12 @@
       "request": {
         "asset_id": "asset-default",
         "name": "Camera",
-        "uri": "media/camera.mp4"
+        "semantic_media_path": "media/camera.mp4"
       },
       "expected_asset": {
         "id": "asset-default",
         "name": "Camera",
-        "uri": "media/camera.mp4",
+        "semantic_media_path": "media/camera.mp4",
         "streams": [
           {
             "kind": "video",
@@ -131,13 +131,13 @@
       "request": {
         "asset_id": "asset-cfr",
         "name": "CFR",
-        "uri": "media/cfr.mp4",
+        "semantic_media_path": "media/cfr.mp4",
         "stream_ids": {"3": "camera-video"}
       },
       "expected_asset": {
         "id": "asset-cfr",
         "name": "CFR",
-        "uri": "media/cfr.mp4",
+        "semantic_media_path": "media/cfr.mp4",
         "streams": [
           {
             "kind": "video",
@@ -199,12 +199,12 @@
       "request": {
         "asset_id": "asset-vfr",
         "name": "VFR",
-        "uri": "media/vfr.mp4"
+        "semantic_media_path": "media/vfr.mp4"
       },
       "expected_asset": {
         "id": "asset-vfr",
         "name": "VFR",
-        "uri": "media/vfr.mp4",
+        "semantic_media_path": "media/vfr.mp4",
         "streams": [
           {
             "kind": "video",
@@ -250,7 +250,7 @@
       "request": {
         "asset_id": "asset-invalid",
         "name": "Invalid",
-        "uri": "media/invalid.mp4",
+        "semantic_media_path": "media/invalid.mp4",
         "stream_ids": {"9": "wrong-index"}
       },
       "expected_error": {"code": "media_stream_selection_required"}

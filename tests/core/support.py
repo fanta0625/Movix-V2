@@ -1,12 +1,11 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
-from collections.abc import Mapping
 from dataclasses import dataclass
 from fractions import Fraction
-from copy import deepcopy
+from os import name as os_name
+from pathlib import Path
 from typing import Iterator
-from typing import Any
 from unittest import TestCase
 
 from movix.core import (
@@ -19,9 +18,8 @@ from movix.core import (
     LinkedAVClips,
     ProgramCanvas,
     ProgramSettings,
-    ProjectMigrationIntent,
-    ProjectMigrationMode,
     Project,
+    ProjectDocumentContext,
     StreamKind,
     Time,
     TimeRange,
@@ -30,22 +28,59 @@ from movix.core import (
     Track,
     TrackKind,
     VideoStream,
-    migrate_legacy_project,
+    target_project_from_v04_bytes,
+    target_project_to_v04_bytes,
 )
-from movix.core._media_locator_codec import ProjectDocumentContext
 from movix.core._media_target import LocalSemanticMediaTarget, MediaPathFlavor
-from movix.core._project_document_fields import (
-    _link_document,
-    _metadata_document,
-    _rate_document,
-    _stream_document,
-    _track_document,
-)
-from movix.core.models import (
-    MediaClip as LegacyMediaClip,
-    Project as LegacyProject,
-    TextClip as LegacyTextClip,
-)
+
+
+def local_media_target(path: str) -> LocalSemanticMediaTarget:
+    normalized = path.replace("\\", "/")
+    if len(normalized) >= 3 and normalized[1:3] == ":/":
+        return LocalSemanticMediaTarget(MediaPathFlavor.WINDOWS, normalized)
+    if not normalized.startswith("/"):
+        normalized = (
+            f"/project/{normalized}"
+            if normalized.startswith("media/")
+            else f"/project/media/{normalized}"
+        )
+    return LocalSemanticMediaTarget(MediaPathFlavor.POSIX, normalized)
+
+
+def project_document_context(path: Path) -> ProjectDocumentContext:
+    normalized = str(path.resolve()).replace("\\", "/")
+    flavor = MediaPathFlavor.WINDOWS if os_name == "nt" else MediaPathFlavor.POSIX
+    return ProjectDocumentContext(flavor, normalized)
+
+
+def save_project_v04(project: Project, path: Path) -> None:
+    context = project_document_context(path)
+    path.write_bytes(target_project_to_v04_bytes(project, target_context=context))
+
+
+def load_project_v04(path: Path) -> Project:
+    return target_project_from_v04_bytes(
+        path.read_bytes(),
+        source_context=project_document_context(path),
+    )
+
+
+def round_trip_project_v04(project: Project) -> Project:
+    context = ProjectDocumentContext(MediaPathFlavor.POSIX, "/project/Edit.movix")
+    return target_project_from_v04_bytes(
+        target_project_to_v04_bytes(project, target_context=context),
+        source_context=context,
+    )
+
+
+def load_vector_project_v04(document: dict[str, object]) -> Project:
+    return Project.from_dict(
+        document,
+        source_context=ProjectDocumentContext(
+            MediaPathFlavor.POSIX,
+            "/project/Edit.mov",
+        ),
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -88,235 +123,6 @@ def make_empty_project(
         sequence_id="sequence-1",
         timeline_id="timeline-1",
     )
-
-
-def migrate_vector_project(document: dict[str, Any]) -> Project:
-    """Explicitly migrate one historical single-graph test vector to v0.3."""
-    timelines = document["timelines"]
-    if len(timelines) != 1:
-        raise ValueError("vector helper requires exactly one explicit Timeline")
-    timeline = timelines[0]
-    rate = timeline["edit_rate"]
-    return migrate_legacy_project(
-        document,
-        source_context=ProjectDocumentContext(
-            MediaPathFlavor.POSIX, "/project/Edit.mov"
-        ),
-        intent=ProjectMigrationIntent(
-            mode=ProjectMigrationMode.USE_EXISTING_GRAPH,
-            sequence_id="sequence-vector",
-            sequence_name="Program",
-            timeline_id=timeline["id"],
-            timeline_name=None,
-            program_settings=ProgramSettings(
-                FrameRate(rate["numerator"], rate["denominator"]),
-                ProgramCanvas(1_920, 1_080, Fraction(1, 1)),
-            ),
-        ),
-    ).project
-
-
-def legacy_project_to_dict(
-    project: LegacyProject,
-    *,
-    asset_locators: Mapping[str, str],
-) -> dict[str, Any]:
-    """Serialize a legacy fixture using caller-supplied historical locators.
-
-    This helper intentionally does not inspect semantic media targets.  Legacy
-    fixture documents must state the exact URI grammar they are exercising.
-    """
-
-    if not isinstance(project, LegacyProject):
-        raise TypeError("project must be a legacy Project")
-    expected_ids = {asset.id for asset in project.assets}
-    if set(asset_locators) != expected_ids:
-        raise AssertionError("asset_locators must cover exactly the Project assets")
-    if any(not isinstance(locator, str) or not locator for locator in asset_locators.values()):
-        raise AssertionError("legacy asset locators must be non-empty strings")
-    return {
-        "schema": "movix.project.v0.2",
-        "id": project.id,
-        "name": project.name,
-        "main_timeline_id": project.main_timeline_id,
-        "metadata": deepcopy(dict(project.metadata)),
-        "assets": [
-            _legacy_asset_to_dict(asset, asset_locators[asset.id])
-            for asset in project.assets
-        ],
-        "timelines": [_legacy_timeline_to_dict(timeline) for timeline in project.timelines],
-    }
-
-
-def legacy_v03_project_to_dict(
-    project: Project,
-    *,
-    asset_locators: Mapping[str, str],
-) -> dict[str, Any]:
-    """Serialize a v0.3 fixture using caller-supplied historical locators."""
-
-    if not isinstance(project, Project):
-        raise TypeError("project must be a target Project")
-    expected_ids = {asset.id for asset in project.assets}
-    if set(asset_locators) != expected_ids:
-        raise AssertionError("asset_locators must cover exactly the Project assets")
-    if any(not isinstance(locator, str) or not locator for locator in asset_locators.values()):
-        raise AssertionError("v0.3 asset locators must be non-empty strings")
-    settings = project.sequence.program_settings
-    canvas = settings.canvas
-    return {
-        "schema": "movix.project.v0.3",
-        "id": project.id,
-        "name": project.name,
-        "metadata": _metadata_document(project.metadata),
-        "assets": [
-            {
-                "id": asset.id,
-                "name": asset.name,
-                "uri": asset_locators[asset.id],
-                "metadata": _metadata_document(asset.metadata),
-                "streams": [_stream_document(stream) for stream in asset.streams],
-            }
-            for asset in project.assets
-        ],
-        "sequence": {
-            "id": project.sequence.id,
-            "name": project.sequence.name,
-            "timeline_id": project.sequence.timeline_id,
-            "program_settings": {
-                "edit_rate": _rate_document(settings.edit_rate),
-                "canvas": {
-                    "width_pixels": canvas.width_pixels,
-                    "height_pixels": canvas.height_pixels,
-                    "pixel_aspect_ratio": {
-                        "numerator": canvas.pixel_aspect_ratio.numerator,
-                        "denominator": canvas.pixel_aspect_ratio.denominator,
-                    },
-                },
-            },
-        },
-        "timeline": {
-            "id": project.timeline.id,
-            "name": project.timeline.name,
-            "metadata": _metadata_document(project.timeline.metadata),
-            "tracks": [_track_document(track) for track in project.timeline.tracks],
-            "av_clip_links": [
-                _link_document(link) for link in project.timeline.av_clip_links
-            ],
-        },
-    }
-
-
-def _legacy_asset_to_dict(asset: object, locator: str) -> dict[str, Any]:
-    return {
-        "id": asset.id,
-        "name": asset.name,
-        "uri": locator,
-        "metadata": deepcopy(dict(asset.metadata)),
-        "streams": [_legacy_stream_to_dict(stream) for stream in asset.streams],
-    }
-
-
-def _legacy_stream_to_dict(stream: object) -> dict[str, Any]:
-    result: dict[str, Any] = {
-        "kind": stream.kind.value,
-        "id": stream.id,
-        "duration": _legacy_optional_time(stream.duration),
-        "presentation_offset": _legacy_time(stream.presentation_offset),
-    }
-    if isinstance(stream, VideoStream):
-        result["frame_rate_mode"] = stream.frame_rate_mode.value
-        result["frame_rate"] = (
-            None if stream.frame_rate is None else _legacy_rate(stream.frame_rate)
-        )
-        result["display_transform"] = {
-            "rotation_degrees_cw": stream.display_transform.rotation_degrees_cw,
-            "mirrored_horizontally": stream.display_transform.mirrored_horizontally,
-        }
-    else:
-        result["sample_rate"] = stream.sample_rate
-    binding = stream.binding
-    result["binding"] = (
-        None
-        if binding is None
-        else {
-            "type": "container_stream",
-            "container_stream_index": binding.container_stream_index,
-            "kind": binding.kind.value,
-            "format_stream_id": binding.format_stream_id,
-        }
-    )
-    result["metadata"] = deepcopy(dict(stream.metadata))
-    return result
-
-
-def _legacy_timeline_to_dict(timeline: object) -> dict[str, Any]:
-    return {
-        "id": timeline.id,
-        "name": timeline.name,
-        "edit_rate": _legacy_rate(timeline.edit_rate),
-        "metadata": deepcopy(dict(timeline.metadata)),
-        "tracks": [_legacy_track_to_dict(track) for track in timeline.tracks],
-        "av_clip_links": [
-            {
-                "id": link.id,
-                "video_clip_id": link.video_clip_id,
-                "audio_clip_id": link.audio_clip_id,
-            }
-            for link in timeline.av_clip_links
-        ],
-    }
-
-
-def _legacy_track_to_dict(track: object) -> dict[str, Any]:
-    return {
-        "id": track.id,
-        "name": track.name,
-        "kind": track.kind.value,
-        "metadata": deepcopy(dict(track.metadata)),
-        "items": [_legacy_item_to_dict(item) for item in track.items],
-    }
-
-
-def _legacy_item_to_dict(item: object) -> dict[str, Any]:
-    if isinstance(item, LegacyMediaClip):
-        return {
-            "type": "media",
-            "id": item.id,
-            "name": item.name,
-            "asset_id": item.asset_id,
-            "stream_id": item.stream_id,
-            "source_range": _legacy_range(item.source_range),
-            "timeline_range": _legacy_range(item.timeline_range),
-            "conform": item.conform.value,
-            "metadata": deepcopy(dict(item.metadata)),
-        }
-    if isinstance(item, LegacyTextClip):
-        return {
-            "type": "text",
-            "id": item.id,
-            "name": item.name,
-            "text": item.text,
-            "timeline_range": _legacy_range(item.timeline_range),
-            "metadata": deepcopy(dict(item.metadata)),
-        }
-    raise TypeError(f"unsupported legacy TimelineItem: {type(item).__name__}")
-
-
-def _legacy_time(value: Time) -> dict[str, int]:
-    return {"value": value.value, "timescale": value.timescale}
-
-
-def _legacy_optional_time(value: Time | None) -> dict[str, int] | None:
-    return None if value is None else _legacy_time(value)
-
-
-def _legacy_rate(value: FrameRate) -> dict[str, int]:
-    return {"numerator": value.numerator, "denominator": value.denominator}
-
-
-def _legacy_range(value: TimeRange) -> dict[str, Any]:
-    return {"start": _legacy_time(value.start), "duration": _legacy_time(value.duration)}
 
 
 def make_scenario(

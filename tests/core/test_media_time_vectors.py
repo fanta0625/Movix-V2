@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from movix.core import create_project_semantic_snapshot
+
 import json
 from copy import deepcopy
 from pathlib import Path
@@ -17,7 +19,7 @@ from movix.core import (
     Time,
     resolve_video_at,
 )
-from tests.core.support import migrate_vector_project
+from tests.core.support import load_vector_project_v04, round_trip_project_v04
 
 VECTOR_ROOT = Path(__file__).parents[1] / "vectors" / "media_time" / "v0_1"
 VECTOR_SCHEMA = "movix.media_time.vector.v0.1"
@@ -40,12 +42,12 @@ def _vectors() -> list[tuple[Path, dict[str, Any]]]:
 )
 def test_media_time_vector(path: Path, case: dict[str, Any]) -> None:
     document = json.loads(path.read_text(encoding="utf-8"))
-    project = migrate_vector_project(deepcopy(document["project"]))
+    project = load_vector_project_v04(deepcopy(document["project"]))
     _apply_corruption(project, case.get("corruption"))
     if case.get("round_trip"):
-        project = Project.from_dict(project.to_dict())
+        project = round_trip_project_v04(project)
 
-    before = project.to_dict() if case.get("assert_read_only") else None
+    before = create_project_semantic_snapshot(project) if case.get("assert_read_only") else None
     expected = case["expected"]
     query = case["query"]
     try:
@@ -66,7 +68,7 @@ def test_media_time_vector(path: Path, case: dict[str, Any]) -> None:
 
     assert actual == expected
     if before is not None:
-        assert project.to_dict() == before
+        assert create_project_semantic_snapshot(project) == before
 
 
 def _apply_corruption(project: Project, corruption: dict[str, Any] | None) -> None:

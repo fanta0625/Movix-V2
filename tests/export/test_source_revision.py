@@ -8,29 +8,30 @@ import pytest
 from movix.core import (
     ContainerStreamBinding,
     FrameRate,
+    LocalSemanticMediaTarget,
+    MediaPathFlavor,
     StreamKind,
     Time,
     VideoFrameRateMode,
+    create_project_semantic_snapshot,
 )
 from movix.export import (
     ExportPresetId,
     ObservedSourceStream,
     SourceMediaRevision,
     SourceRevisionComparison,
-    SourceRevisionContext,
     SourceRevisionRequest,
     SourceStreamRequirement,
-    build_export_plan,
     compare_source_revisions,
     source_revision_signature,
 )
 
-from .support import make_export_scenario
+from .support import build_test_export_plan, make_export_scenario
 
 
 def _request() -> SourceRevisionRequest:
     return SourceRevisionRequest(
-        uri="media/source.mp4",
+        media_target=_target(),
         streams=(
             SourceStreamRequirement(
                 asset_id="asset-0",
@@ -82,7 +83,7 @@ def _revision(
 ) -> SourceMediaRevision:
     return SourceMediaRevision(
         job_id="job-1",
-        uri="media/source.mp4",
+        media_target=_target(),
         canonical_path="C:/projects/movix/media/source.mp4",
         file_identity="volume:file",
         size_bytes=123_456,
@@ -112,7 +113,10 @@ def test_observation_time_is_not_part_of_revision_signature() -> None:
     ("field", "value"),
     [
         ("job_id", "job-2"),
-        ("uri", "media/replaced.mp4"),
+        (
+            "media_target",
+            LocalSemanticMediaTarget(MediaPathFlavor.WINDOWS, "D:/media/replaced.mp4"),
+        ),
         ("canonical_path", "D:/media/source.mp4"),
         ("file_identity", "volume:other-file"),
         ("size_bytes", 123_457),
@@ -225,31 +229,29 @@ def test_missing_or_duplicate_selected_observation_is_rejected(
         source_revision_signature(_revision(streams=streams), request=_request())
 
 
-def test_source_revision_context_is_immutable_and_not_a_plan_field() -> None:
-    relative_context = SourceRevisionContext(
-        project_directory="C:/projects/movix",
-    )
-    absolute_uri_context = SourceRevisionContext(project_directory=None)
-
-    assert relative_context.project_directory == "C:/projects/movix"
-    assert absolute_uri_context.project_directory is None
-    with pytest.raises(FrozenInstanceError):
-        relative_context.project_directory = "D:/other"  # type: ignore[misc]
-
+def test_semantic_media_target_is_a_frozen_plan_field() -> None:
     scenario = make_export_scenario(source_rate=None)
-    before = scenario.project.to_dict()
-    first = build_export_plan(
+    before = create_project_semantic_snapshot(scenario.project)
+    first = build_test_export_plan(
         scenario.project,
         scenario.timeline_id,
         ExportPresetId.LANDSCAPE_1080P_V0_1,
     )
-    second = build_export_plan(
+    second = build_test_export_plan(
         scenario.project,
         scenario.timeline_id,
         ExportPresetId.LANDSCAPE_1080P_V0_1,
     )
 
     assert first == second
+    assert first.source_revision_requests[0].media_target == _target()
+
+
+def _target() -> LocalSemanticMediaTarget:
+    return LocalSemanticMediaTarget(
+        MediaPathFlavor.WINDOWS,
+        "C:/projects/movix/media/source.mp4",
+    )
     assert not hasattr(first, "source_revision_context")
     assert not hasattr(first, "project_directory")
-    assert scenario.project.to_dict() == before
+    assert create_project_semantic_snapshot(scenario.project) == before

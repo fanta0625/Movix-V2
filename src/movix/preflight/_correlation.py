@@ -39,8 +39,8 @@ class ConsumerPreflightCorrelationField(str, Enum):
     PROGRAM_QUERY = "program_query"
     SOURCE_CONTEXT_ID = "source_context_id"
     SOURCE_CONTEXT_REVISION = "source_context_revision"
-    ACCEPTED_BASELINE_SET_ID = "accepted_baseline_set_id"
-    ACCEPTED_BASELINE_REVISION = "accepted_baseline_revision"
+    EXPECTED_MEDIA_SET_ID = "expected_media_set_id"
+    EXPECTED_MEDIA_REVISION = "expected_media_revision"
     MEDIA_OBSERVATION_SET_ID = "media_observation_set_id"
     MEDIA_OBSERVATION_REVISION = "media_observation_revision"
     CAPABILITY_OBSERVATION_SET_ID = "capability_observation_set_id"
@@ -52,7 +52,7 @@ class ConsumerPreflightCorrelationField(str, Enum):
 class CorrelationComponentOwnerKind(str, Enum):
     PROGRAM = "program"
     SOURCE_CONTEXT = "source_context"
-    ACCEPTED_BASELINE = "accepted_baseline"
+    EXPECTED_MEDIA = "expected_media"
     MEDIA_OBSERVATION = "media_observation"
     CAPABILITY_OBSERVATION = "capability_observation"
     POLICY = "policy"
@@ -97,8 +97,8 @@ class ConsumerPreflightCorrelation:
     program_query: ProgramEvaluationQuery
     source_context_id: str
     source_context_revision: int
-    accepted_baseline_set_id: str
-    accepted_baseline_revision: int
+    expected_media_set_id: str
+    expected_media_revision: int
     media_observation_set_id: str
     media_observation_revision: int
     capability_observation_set_id: str
@@ -115,7 +115,7 @@ class ConsumerPreflightCorrelation:
             "session_id",
             "runtime_id",
             "source_context_id",
-            "accepted_baseline_set_id",
+            "expected_media_set_id",
             "media_observation_set_id",
             "capability_observation_set_id",
             "policy_id",
@@ -126,7 +126,7 @@ class ConsumerPreflightCorrelation:
             "runtime_generation",
             "consumer_generation",
             "source_context_revision",
-            "accepted_baseline_revision",
+            "expected_media_revision",
             "media_observation_revision",
             "capability_observation_revision",
             "policy_revision",
@@ -188,10 +188,10 @@ def stale_code_for_field(
     ):
         return "source_context_changed"
     if field in (
-        ConsumerPreflightCorrelationField.ACCEPTED_BASELINE_SET_ID,
-        ConsumerPreflightCorrelationField.ACCEPTED_BASELINE_REVISION,
+        ConsumerPreflightCorrelationField.EXPECTED_MEDIA_SET_ID,
+        ConsumerPreflightCorrelationField.EXPECTED_MEDIA_REVISION,
     ):
-        return "accepted_baseline_changed"
+        return "expected_media_changed"
     if field in (
         ConsumerPreflightCorrelationField.MEDIA_OBSERVATION_SET_ID,
         ConsumerPreflightCorrelationField.MEDIA_OBSERVATION_REVISION,

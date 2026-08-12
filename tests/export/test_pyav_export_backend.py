@@ -20,9 +20,9 @@ from movix.core import (
     ProgramCanvas,
     Time,
     TimeRange,
-    TrackKind,
     VideoDisplayTransform,
     VideoFrameRateMode,
+    create_project_semantic_snapshot,
 )
 from movix.export import (
     ExportBackendError,
@@ -39,7 +39,6 @@ from movix.export import (
     SourceColorFieldState,
     SourceColorObservation,
     SourceRevisionComparison,
-    SourceRevisionContext,
     compare_source_revisions,
     export_with_pyav,
     inspect_pyav_capability,
@@ -125,7 +124,7 @@ def test_real_pts_cadence_conversion_matches_absolute_cfr_grid(
         audio_index=None if source_rate is None else 2,
         duration=duration,
     )
-    before = project.to_dict()
+    before = create_project_semantic_snapshot(project)
     request = make_backend_request(project, timeline_id, tmp_path / "cadence.mp4")
 
     receipt = export_with_pyav(request)
@@ -135,7 +134,7 @@ def test_real_pts_cadence_conversion_matches_absolute_cfr_grid(
     assert receipt.validation.video_pts_strictly_increasing
     assert receipt.validation.faststart
     assert not receipt.validation.fragmented
-    assert project.to_dict() == before
+    assert create_project_semantic_snapshot(project) == before
     if source_rate is None:
         with av.open(receipt.target_path) as container:
             output_frames = list(container.decode(container.streams.video[0]))
@@ -170,13 +169,6 @@ def test_portrait_transform_hard_cut_gap_and_44100_audio_are_verified(
         video_clip_id="video-right",
         audio_clip_id="audio-right",
         link_id="link-right",
-    )
-    subtitle = editor.add_track(track_id="s1", name="Duration", kind=TrackKind.SUBTITLE)
-    editor.insert_text_clip(
-        track_id=subtitle.id,
-        clip_id="duration",
-        text="duration",
-        timeline_range=TimeRange(Time.zero(), Time.seconds(1)),
     )
     request = make_backend_request(
         project,
@@ -216,10 +208,7 @@ def test_multistream_binding_selects_requested_video_and_audio(tmp_path: Path) -
     request = make_backend_request(project, timeline_id, tmp_path / "selected.mp4")
     observer = PyAVSourceRevisionObserver(request.job_id)
 
-    revision = observer.observe(
-        request.plan.source_revision_requests[0],
-        context=request.source_context,
-    )
+    revision = observer.observe(request.plan.source_revision_requests[0])
     receipt = export_with_pyav(request)
 
     assert [stream.binding.container_stream_index for stream in revision.streams] == [
@@ -233,10 +222,7 @@ def test_multistream_binding_selects_requested_video_and_audio(tmp_path: Path) -
     )
     assert video_observation.frame_rate_mode is VideoFrameRateMode.UNKNOWN
     assert video_observation.frame_rate is None
-    repeated = observer.observe(
-        request.plan.source_revision_requests[0],
-        context=request.source_context,
-    )
+    repeated = observer.observe(request.plan.source_revision_requests[0])
     assert source_revision_signature(
         revision,
         request=request.plan.source_revision_requests[0],
@@ -295,7 +281,7 @@ def test_capability_report_accepts_complete_spec_without_mutating_it(
     assert any(issue.field == "video" for issue in rejected.issues)
 
 
-def test_unbound_relative_without_context_and_unknown_color_fail_structurally(
+def test_unbound_and_unknown_color_fail_structurally(
     tmp_path: Path,
 ) -> None:
     unbound, timeline_id = make_backend_project(bound=False, duration=Time(1, 5))
@@ -303,22 +289,6 @@ def test_unbound_relative_without_context_and_unknown_color_fail_structurally(
     with pytest.raises(ExportBackendError) as missing:
         export_with_pyav(request)
     assert missing.value.code is ExportBackendErrorCode.MEDIA_BINDING_MISSING
-
-    relative, timeline_id = make_backend_project(duration=Time(1, 5))
-    request = make_backend_request(relative, timeline_id, tmp_path / "relative.mp4")
-    request = request.__class__(
-        job_id=request.job_id,
-        plan=request.plan,
-        spec=request.spec,
-        source_context=SourceRevisionContext(None),
-        target_path=request.target_path,
-        replace_existing=False,
-    )
-    with pytest.raises(ExportBackendError) as no_context:
-        export_with_pyav(request)
-    assert no_context.value.code is (
-        ExportBackendErrorCode.RELATIVE_MEDIA_URI_WITHOUT_PROJECT
-    )
 
     unknown, timeline_id = make_backend_project(
         media_name="preview_25fps.mp4",
@@ -536,7 +506,7 @@ def test_existing_target_cancel_and_media_change_never_publish_partial_output(
     copied = tmp_path / "changing.mp4"
     copy2(MEDIA_ROOT / "export_bt709_multistream.mp4", copied)
     changing, timeline_id = make_backend_project(
-        media_name=copied.name,
+        media_name=str(copied),
         duration=Time(1, 5),
     )
     output = tmp_path / "changed-output.mp4"
@@ -544,7 +514,6 @@ def test_existing_target_cancel_and_media_change_never_publish_partial_output(
         changing,
         timeline_id,
         output,
-        project_directory=tmp_path,
     )
     calls = 0
 
@@ -983,7 +952,6 @@ def test_h264_mf_software_candidate_runs_shared_output_contract(
         job_id="h264-mf-software",
         plan=base.plan,
         spec=spec,
-        source_context=base.source_context,
         target_path=str(target),
         replace_existing=False,
     )

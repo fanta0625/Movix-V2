@@ -13,7 +13,6 @@ from movix.core import (
     LocalSemanticMediaTarget,
     MediaLocatorCodecError,
     Metadata,
-    OpaqueLegacyMediaTarget,
     ProgramSettings,
     Project,
     ProjectDocumentContext,
@@ -24,7 +23,7 @@ from movix.core import (
     TrackKind,
     Timeline,
     VideoStream,
-    decode_legacy_media_locator,
+    decode_local_media_locator,
 )
 
 SIMPLE_PLAN_SCHEMA = "movix.plan.v0.1"
@@ -61,6 +60,22 @@ def compile_simple_plan(
     timeline_data = _required(
         root, "timeline", "timeline", ErrorCode.INVALID_PROJECT
     )
+    asset_values = tuple(
+        _sequence(
+            _required(root, "assets", "assets", ErrorCode.INVALID_PROJECT),
+            "assets",
+            ErrorCode.INVALID_PROJECT,
+        )
+    )
+    asset_targets = tuple(
+        _decode_asset_target(
+            asset_data,
+            f"assets[{asset_index}]",
+            project_document_context=project_document_context,
+        )
+        for asset_index, asset_data in enumerate(asset_values)
+    )
+
     project = _create_project(
         _required(root, "project", "project", ErrorCode.INVALID_PROJECT),
         timeline_data=timeline_data,
@@ -69,18 +84,14 @@ def compile_simple_plan(
         program_settings=program_settings,
     )
 
-    for asset_index, asset_data in enumerate(
-        _sequence(
-            _required(root, "assets", "assets", ErrorCode.INVALID_PROJECT),
-            "assets",
-            ErrorCode.INVALID_PROJECT,
-        )
+    for asset_index, (asset_data, target) in enumerate(
+        zip(asset_values, asset_targets, strict=True)
     ):
         _add_asset(
             project,
             asset_data,
             f"assets[{asset_index}]",
-            project_document_context=project_document_context,
+            semantic_media_target=target,
         )
 
     _compile_timeline(
@@ -124,10 +135,10 @@ def _create_project(
             path="timeline.edit_rate",
         )
     project_id = _str(
-            _required(project, "id", "project.id", ErrorCode.INVALID_PROJECT),
-            "project.id",
-            ErrorCode.INVALID_PROJECT,
-        )
+        _required(project, "id", "project.id", ErrorCode.INVALID_PROJECT),
+        "project.id",
+        ErrorCode.INVALID_PROJECT,
+    )
     project_name = _str(
             _required(project, "name", "project.name", ErrorCode.INVALID_PROJECT),
             "project.name",
@@ -162,41 +173,9 @@ def _add_asset(
     data: object,
     path: str,
     *,
-    project_document_context: ProjectDocumentContext,
+    semantic_media_target: LocalSemanticMediaTarget,
 ) -> None:
     asset = _mapping(data, path, ErrorCode.INVALID_ASSET)
-    locator_path = f"{path}.uri"
-    locator = _legacy_locator(asset, locator_path)
-    try:
-        ProjectDocumentContext(
-            project_document_context.path_flavor,
-            project_document_context.document_path,
-        )
-    except MediaLocatorCodecError as error:
-        raise CoreError(
-            ErrorCode.INVALID_ASSET,
-            "Simple Plan project document context is invalid",
-            path=locator_path,
-            details={"locator_reason": "context_invalid"},
-        ) from error
-    try:
-        target = decode_legacy_media_locator(locator, project_document_context)
-    except MediaLocatorCodecError as error:
-        raise CoreError(
-            ErrorCode.INVALID_ASSET,
-            "Simple Plan media locator could not be decoded",
-            path=locator_path,
-            details={"locator_reason": _locator_error_reason(error)},
-        ) from error
-    if isinstance(target, OpaqueLegacyMediaTarget):
-        raise CoreError(
-            ErrorCode.INVALID_ASSET,
-            "Simple Plan media locator is unsupported",
-            path=locator_path,
-            details={"locator_reason": "unsupported_locator"},
-        )
-    if not isinstance(target, LocalSemanticMediaTarget):
-        raise TypeError("Core decoder returned an invalid semantic media target")
     streams = [
         _parse_stream(stream_data, f"{path}.streams[{stream_index}]")
         for stream_index, stream_data in enumerate(
@@ -223,14 +202,49 @@ def _add_asset(
             f"{path}.name",
             ErrorCode.INVALID_ASSET,
         ),
-        semantic_media_target=target,
+        semantic_media_target=semantic_media_target,
         expected_media_baseline=None,
         streams=streams,
         metadata=_metadata(asset.get("metadata"), f"{path}.metadata"),
     )
 
 
-def _legacy_locator(asset: Mapping[str, object], path: str) -> str:
+def _decode_asset_target(
+    data: object,
+    path: str,
+    *,
+    project_document_context: ProjectDocumentContext,
+) -> LocalSemanticMediaTarget:
+    asset = _mapping(data, path, ErrorCode.INVALID_ASSET)
+    locator_path = f"{path}.uri"
+    locator = _asset_locator(asset, locator_path)
+    try:
+        ProjectDocumentContext(
+            project_document_context.path_flavor,
+            project_document_context.document_path,
+        )
+    except MediaLocatorCodecError as error:
+        raise CoreError(
+            ErrorCode.INVALID_ASSET,
+            "Simple Plan project document context is invalid",
+            path=locator_path,
+            details={"locator_reason": "context_invalid"},
+        ) from error
+    try:
+        target = decode_local_media_locator(locator, project_document_context)
+    except MediaLocatorCodecError as error:
+        raise CoreError(
+            ErrorCode.INVALID_ASSET,
+            "Simple Plan media locator could not be decoded",
+            path=locator_path,
+            details={"locator_reason": _locator_error_reason(error)},
+        ) from error
+    if not isinstance(target, LocalSemanticMediaTarget):
+        raise TypeError("Core decoder returned an invalid semantic media target")
+    return target
+
+
+def _asset_locator(asset: Mapping[str, object], path: str) -> str:
     if "uri" not in asset:
         _raise_invalid_locator(path, "Simple Plan Asset URI is required")
     locator = asset["uri"]
@@ -249,6 +263,8 @@ def _raise_invalid_locator(path: str, message: str) -> NoReturn:
 
 
 def _locator_error_reason(error: MediaLocatorCodecError) -> str:
+    if error.reason == "unsupported_locator":
+        return "unsupported_locator"
     if error.field in {
         "document_path",
         "path_flavor",
@@ -328,8 +344,6 @@ def _compile_timeline(project: Project, data: object) -> None:
         )
     ):
         _insert_item(editor, item_data, f"timeline.items[{item_index}]")
-
-
 
 def _add_track(editor: object, data: object, path: str) -> None:
     track = _mapping(data, path, ErrorCode.INVALID_TRACK)

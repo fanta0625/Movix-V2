@@ -2,8 +2,8 @@
 
 ## 1. 文档状态与范围
 
-- 状态：v0.10.2 A/V transport契约已实现；当前累计NPE-CUT工作树已把该transport接入真实多标签Workspace产品路径，但完整Preview / Monitoring Product仍未完成。
-- 当前实施状态：每个READY标签拥有稳定且独立的私有`_WorkspacePreviewRuntime`，其中exact `AVPreviewCoordinator`是该标签唯一transport真相；`WorkspaceWindow`、`WorkspaceCommandRouter`、`QtAVPreviewController`和`ReferencePreviewPanel`只负责生命周期接线、exact-origin委托、调度或投影，不拥有第二份transport state。标签切换、Project revision刷新、Save As媒体目录刷新及Close/Exit teardown均已进入产品调用链。整个NPE-CUT仍处于集成未完成、不可提交状态。
+- 状态：v0.10.2 A/V transport契约已实现；当前累计NPE-CUT工作树已把该transport接入真实多标签Workspace产品路径，但完整Preview / Monitoring Product仍未完成。v0.4-only Media Admission reset已经**Accepted**，001C3已完成正式Qt Preview/Export的唯一owner batch-only consumer接线并删除Qt旧调用方；001D4正式`movix`入口人工复验已通过，v0.4-only Media cutover = `Accepted`，当前原子changeset允许进入最终提交；完整Product场景仍未完成。
+- 当前实施状态：每个READY标签拥有稳定且独立的私有`_WorkspacePreviewRuntime`。它先取得exact `ProgramEvaluationSuccess`并执行realtime shared preflight；只有最终`ProgramPreflightReady`才创建`AVPreviewCoordinator`及decoder/controller。fresh完整unverified与match可以在final READY后按policy通过；changed、missing/offline、unsupported、incomplete或capability问题保持typed blocked，终止态及无closed result的worker failure不进入preflight。`WorkspaceWindow`、`WorkspaceCommandRouter`、`QtAVPreviewController`和`ReferencePreviewPanel`只负责生命周期接线、exact-origin委托、调度或投影，不拥有第二份transport state。
 - 公共导入路径：`movix.app`。
 - 前置契约：`docs/media/AUDIO_PLAYBACK_RESOLUTION_V0_1.md`。
 - 阶段来源：`MOVIX_V2_V0_10_PLAN.md` 第 6–8、11–12、17 节。
@@ -17,7 +17,9 @@
 ## 2. 模块与依赖边界
 
 ```text
-Core Project + exact Time
+ProgramEvaluationSuccess + exact Time
+        ↓
+movix.app realtime preflight READY
         ↓
 movix.app.resolve_preview_audio_at()
         ↓
@@ -34,7 +36,7 @@ movix.app.AVPreviewCoordinator
 - `movix.app` 不导入 PyAV、PySide6、QAudioSink、QObject、thread 或真实设备类型。
 - 端口对象只由 coordinator 在当前 runtime session 持有，不进入 `AVPreviewState`、Project、history 或 JSON。
 - fakes 可以内部使用整数 frame 做确定推进；向 coordinator 只公开 `processed_duration: Time` 和纯 sink state。
-- v0.10.2批当时未修改`movix.core`、Project JSON v0.2或Simple Plan JSON v0.1；当前Project schema与writer已经是[Project JSON v0.3](../formats/PROJECT_JSON_V0_3.md)的`movix.project.v0.3`，不再以v0.2作为产品格式。
+- v0.10.2批当时未修改`movix.core`、Project JSON v0.2或Simple Plan JSON v0.1；当前Project schema与writer是[Project JSON v0.4](../formats/PROJECT_JSON_V0_4.md)的`movix.project.v0.4`，001A/001C2已删除v0.1–v0.3 runtime reader/migration，不保留第二读取路线。
 
 ## 3. 既有 `PreviewCoordinator` 兼容与迁移（v0.10.2历史实施证据）
 
@@ -343,7 +345,7 @@ WorkspaceCommandRouter             只保存command observation，不拥有trans
 
 | 场景 | 当前NPE-CUT实现事实 | owner与隔离边界 |
 | --- | --- | --- |
-| New / Open | 每个新READY标签创建自己的稳定`_WorkspacePreviewRuntime`和exact `AVPreviewCoordinator`；Open消费目标v0.3 Project，legacy只经Workspace显式migration后进入目标Project | 不复用其他标签runtime，不从current tab推断Project |
+| New / Open | 每个新READY标签创建自己的稳定`_WorkspacePreviewRuntime`和exact `AVPreviewCoordinator`；当前代码Open只接受`movix.project.v0.4` | 不复用其他标签runtime，不从current tab推断Project |
 | Play / Pause / seek / Retry | Play/Pause、从头开始和Retry经唯一Router绑定exact origin；panel seek只接受当前exact runtime。ERROR中Play/Pause禁用，Retry启用；`AVPreviewCoordinator.retry()`在非ERROR时不建立新generation | Retry不是从头开始或普通Play；Qt timer只调用`pump()`，不推进第二状态 |
 | 编辑后的fresh refresh | exact标签Project revision实际变化时，同一Preview runtime读取该标签fresh Project并建立一个新generation；Trim、Move、Undo等成功提交路径已覆盖。当前rejected/no-op编辑不建立新generation，因此只完成`PM-SC-034`的成功提交refresh子集 | ProjectSession/history先提交；Preview只消费commit后观察，不参与事务。Product要求的rejected-edit重新观察边界仍未实现 |
 | ProgramSettings / edit rate | coordinator、seek对齐和panel timeline配置均读取`Project.sequence.program_settings.edit_rate`及Timeline duration。Canvas的持久owner和Project JSON round trip已实现，含Canvas的fresh Project也会随refresh进入同一coordinator | 当前`_configure_project()`不向panel提供Canvas，Qt渲染只按Widget矩形缩放图片；Program Preview尚未消费Canvas宽高、方向或fit/center/black构图 |
@@ -380,4 +382,16 @@ WorkspaceCommandRouter             只保存command observation，不拥有trans
 - 多轨Program Semantic Evaluation、效果、混音与色彩语义；
 - `OPEN-012`正式性能基线。
 
-Export三份详细Contract、Package API Map、`docs/PROJECT_CONTEXT.md`和`docs/DOCUMENTATION_INDEX.md`已经由后继文档批完成同步；完整`pytest`为1465 passed、0 skipped，其他自动代码、owner与依赖门也已通过。上述同步不改变本节列出的Preview Product差距。README按项目策略延期至产品阶段完成或用户另行授权后集中同步，不属于NPE-CUT门禁。整个NPE-CUT仍待本次现时事实重验证、最终代码态人工证据覆盖确认和战略审核，战略审核前不可提交。
+Export三份详细Contract、Package API Map、`docs/PROJECT_CONTEXT.md`和`docs/DOCUMENTATION_INDEX.md`已经由后继文档批完成同步；完整`pytest`为1465 passed、0 skipped，其他自动代码、owner与依赖门也已通过。2026-08-12用户通过正式`movix`完成B工程Preview的实际画面/声音、Play/Pause/Seek、多标签隔离及Close/Exit人工smoke并报告无问题；上述证据只覆盖直接Preview子集，不改变本节列出的Preview Product差距。README按项目策略延期至产品阶段完成或用户另行授权后集中同步，不属于NPE-CUT门禁。001D4正式`movix`入口复验已确认菜单无Media，Open、Preview、Export、多标签、Close、Exit均正常且无异常。v0.4-only Media cutover = `Accepted`，当前原子changeset允许进入最终提交。
+
+## 19. v0.4-only Media Admission reset（Accepted；001C3已完成Qt consumer cutover）
+
+本节显式supersede本文中把`unverified`一律阻塞、把legacy/opaque输入视为当前产品路线，或把Expected Media cutover描述为已关闭的当前行为结论；历史transport、测试和人工证据不被抹除。
+
+- Preview admission只接受v0.4 Project、exact Program、严格local semantic target和fresh完整observation。`unverified`表示Project尚无expected baseline；只要fresh observation、binding、stream事实、decode/capability与Preview policy全部通过，结果就是READY，仍以unverified标签投影，不伪装成`match`。
+- `match`可进入READY；`changed`、`missing`、`unsupported`必须返回各自typed blocked。不存在旧URI、opaque target、其他stream、其他路径或旧resolver fallback。
+- filesystem/probe I/O可以用于取得fresh observation；decoder创建、decode、render、audio device和播放I/O只能发生在最终Preview admission为READY之后。
+- observation、preflight和Preview runtime均不得建立或修改expected baseline，也不得推进Project、history、dirty或Project revision。正式Import首次建立baseline，显式Replace替换baseline，Relink只改semantic target且不重置expected baseline。
+- Preview不提供Accept Current Media动作。Media Panel只能展示状态并触发重新观察；正式Import、Replace、Relink由各自后继产品命令拥有。
+
+001C3已满足本节的Qt consumer边界：Preview与Export只消费Workspace唯一owner的final batch DTO，Qt旧Accept/legacy/opaque及单work调用方已删除；公共planning由`movix.app.media_observation_planning`拥有并从`movix.app`根入口提供。001D1已完成fixture/example/smoke重建，001D2完整pytest自动门已通过，001D4正式`movix`入口人工复验已通过并允许当前原子changeset进入最终提交；正式Import、Replace、Relink由后续独立Media产品阶段完成，本状态不构成完整Preview Product场景完成。

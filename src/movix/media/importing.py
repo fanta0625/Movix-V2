@@ -9,6 +9,7 @@ from movix.core import (
     EntityId,
     Metadata,
     Project,
+    SemanticMediaTarget,
     VideoStream,
 )
 
@@ -22,7 +23,7 @@ def import_probed_asset(
     *,
     asset_id: EntityId,
     name: str,
-    uri: str,
+    semantic_media_target: SemanticMediaTarget,
     stream_ids: Mapping[int, EntityId] | None = None,
     metadata: Metadata | None = None,
 ) -> Asset:
@@ -71,7 +72,7 @@ def import_probed_asset(
     return project.add_asset(
         asset_id=asset_id,
         name=name,
-        uri=uri,
+        semantic_media_target=semantic_media_target,
         streams=tuple(streams),
         metadata=metadata,
     )

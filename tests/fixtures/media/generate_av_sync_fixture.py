@@ -1,4 +1,4 @@
-"""Generate the v0.10 flash/tone fixture and its bound linked A/V Project."""
+"""Generate the v0.10 flash/tone fixture and its current v0.4 Project."""
 
 from __future__ import annotations
 
@@ -9,8 +9,10 @@ from math import sin, tau
 from pathlib import Path
 from struct import pack
 
-from movix.core import AudioStream, FrameRate, Project, Time, TimeRange, TrackKind, VideoStream
-from movix.media import CadenceProbeMode, import_probed_asset, probe_local_media
+if __package__:
+    from .generate_project_fixtures import build_av_sync_project
+else:
+    from generate_project_fixtures import build_av_sync_project
 
 
 WIDTH = 160
@@ -132,48 +134,7 @@ def _audio_frame(av: object, start_sample: int) -> object:
 
 
 def _write_project(media_path: Path, project_path: Path) -> None:
-    probe = probe_local_media(
-        media_path,
-        cadence_probe_mode=CadenceProbeMode.FULL_SCAN,
-    )
-    project = Project.create(name="v0.10 A/V sync preview", project_id="sync-project")
-    asset = import_probed_asset(
-        project,
-        probe,
-        asset_id="sync-asset",
-        name="Flash and tone markers",
-        uri=media_path.name,
-    )
-    video = next(stream for stream in asset.streams if isinstance(stream, VideoStream))
-    audio = next(stream for stream in asset.streams if isinstance(stream, AudioStream))
-    timeline = project.create_timeline(
-        timeline_id="sync-timeline",
-        name="Hard cut and gap",
-        edit_rate=FrameRate(VIDEO_RATE),
-    )
-    project.set_main_timeline(timeline.id)
-    editor = project.edit_timeline(timeline.id)
-    video_track = editor.add_track(track_id="v1", name="V1", kind=TrackKind.VIDEO)
-    audio_track = editor.add_track(track_id="a1", name="A1", kind=TrackKind.AUDIO)
-    segments = (
-        ("a", Time.zero(), Time.zero(), Time.seconds(10)),
-        ("b", Time(262, 25), Time.seconds(10), Time.seconds(10)),
-        ("c", Time(512, 25), Time.seconds(22), Time(238, 25)),
-    )
-    for suffix, at, source_start, duration in segments:
-        editor.insert_linked_av_clips(
-            video_track_id=video_track.id,
-            audio_track_id=audio_track.id,
-            asset_id=asset.id,
-            video_stream_id=video.id,
-            audio_stream_id=audio.id,
-            at=at,
-            asset_source_range=TimeRange(source_start, duration),
-            video_clip_id=f"video-{suffix}",
-            audio_clip_id=f"audio-{suffix}",
-            link_id=f"link-{suffix}",
-        )
-    project.save_json(project_path)
+    build_av_sync_project(media_path).save_json(project_path)
 
 
 def _digest(path: Path) -> str:
@@ -187,9 +148,20 @@ def main() -> int:
         type=Path,
         default=DEFAULT_OUTPUT_DIRECTORY,
     )
+    parser.add_argument(
+        "--project-only",
+        action="store_true",
+        help="rebuild only the v0.4 Project JSON without encoding media",
+    )
     args = parser.parse_args()
-    media_path, project_path = generate_fixture(args.output_directory)
-    print(f"{_digest(media_path)}  {media_path.name}")
+    if args.project_only:
+        args.output_directory.mkdir(parents=True, exist_ok=True)
+        media_path = args.output_directory / "av_sync_preview.mp4"
+        project_path = args.output_directory / "av_sync_preview_project.movix.json"
+        _write_project(media_path, project_path)
+    else:
+        media_path, project_path = generate_fixture(args.output_directory)
+        print(f"{_digest(media_path)}  {media_path.name}")
     print(f"{_digest(project_path)}  {project_path.name}")
     return 0
 

@@ -6,7 +6,6 @@ import pytest
 
 from movix.core._media_target import (
     LocalSemanticMediaTarget,
-    OpaqueLegacyMediaTarget,
     _MediaTargetValidationError,
     MediaPathFlavor,
 )
@@ -84,38 +83,18 @@ def test_unknown_path_flavor_is_rejected() -> None:
     assert raised.value.reason == "unsupported_path_flavor"
 
 
-@pytest.mark.parametrize("locator", ("legacy://asset?id=1", "  legacy value  "))
-def test_opaque_target_preserves_exact_locator(locator: str) -> None:
-    target = OpaqueLegacyMediaTarget(locator)
-
-    assert target.locator == locator
-    assert not hasattr(target, "resolved_location_key")
-
-
-@pytest.mark.parametrize("locator", ("", " ", "\t\n"))
-def test_opaque_target_rejects_empty_or_whitespace_locator(locator: str) -> None:
-    with pytest.raises(_MediaTargetValidationError) as raised:
-        OpaqueLegacyMediaTarget(locator)
-
-    assert raised.value.reason == "invalid_opaque_locator"
-
-
 def test_targets_are_frozen_slotted_and_hashable() -> None:
     local = LocalSemanticMediaTarget(MediaPathFlavor.WINDOWS, "C:/media/camera.mov")
     same_local = LocalSemanticMediaTarget(
         MediaPathFlavor.WINDOWS, "C:/media/camera.mov"
     )
-    opaque = OpaqueLegacyMediaTarget("legacy://asset")
-
     assert not hasattr(local, "__dict__")
-    assert not hasattr(opaque, "__dict__")
     assert tuple(field.name for field in fields(local)) == (
         "path_flavor",
         "normalized_absolute_path",
     )
     assert local == same_local
     assert hash(local) == hash(same_local)
-    assert local != opaque
     with pytest.raises((AttributeError, TypeError)):
         local.normalized_absolute_path = "C:/other"  # type: ignore[misc]
 
@@ -146,4 +125,3 @@ def test_target_validation_does_not_use_cwd_or_filesystem(
     assert LocalSemanticMediaTarget(
         MediaPathFlavor.WINDOWS, "C:/media/camera.mov"
     ).resolved_location_key.endswith("|C:/media/camera.mov")
-    assert OpaqueLegacyMediaTarget("legacy://asset").locator == "legacy://asset"

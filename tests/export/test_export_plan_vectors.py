@@ -7,14 +7,14 @@ from typing import Any
 
 import pytest
 
-from movix.core import Project, Time
+from movix.core import Time, create_project_semantic_snapshot
 from movix.export import (
     ExportPlanError,
     ExportPresetId,
-    build_export_plan,
     resolve_export_video_frame,
 )
-from tests.core.support import migrate_vector_project
+from tests.core.support import load_vector_project_v04
+from tests.export.support import build_test_export_plan
 
 
 VECTOR_ROOT = Path(__file__).parents[1] / "vectors" / "export_plan" / "v0_1"
@@ -42,11 +42,11 @@ def test_export_plan_vector(
     case: dict[str, Any],
 ) -> None:
     del path
-    project = migrate_vector_project(deepcopy(project_document))
-    before = project.to_dict()
+    project = load_vector_project_v04(deepcopy(project_document))
+    before = create_project_semantic_snapshot(project)
     expected = case["expected"]
     try:
-        plan = build_export_plan(
+        plan = build_test_export_plan(
             project,
             case["timeline_id"],
             ExportPresetId(case["preset_id"]),
@@ -56,7 +56,7 @@ def test_export_plan_vector(
         actual = {"kind": "error", "code": error.code.value}
 
     assert actual == expected
-    assert project.to_dict() == before
+    assert create_project_semantic_snapshot(project) == before
 
 
 def _plan_to_json(plan: object, inspect_frames: list[int]) -> dict[str, Any]:

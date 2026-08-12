@@ -40,28 +40,7 @@ class LocalSemanticMediaTarget:
         return _resolved_location_key(self)
 
 
-@dataclass(frozen=True, slots=True)
-class OpaqueLegacyMediaTarget:
-    locator: str
-
-    def __post_init__(self) -> None:
-        if not isinstance(self.locator, str):
-            raise _MediaTargetValidationError(
-                "Opaque legacy locator must be a string",
-                field="locator",
-                reason="invalid_opaque_locator",
-            )
-        if not self.locator or not self.locator.strip():
-            raise _MediaTargetValidationError(
-                "Opaque legacy locator must be non-empty",
-                field="locator",
-                reason="invalid_opaque_locator",
-            )
-
-
-SemanticMediaTarget: TypeAlias = (
-    LocalSemanticMediaTarget | OpaqueLegacyMediaTarget
-)
+SemanticMediaTarget: TypeAlias = LocalSemanticMediaTarget
 
 
 def _coerce_path_flavor(value: object) -> MediaPathFlavor:

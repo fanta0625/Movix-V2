@@ -32,8 +32,13 @@ from movix.app.project_storage import (
 from movix.app.project_storage_fakes import (
     _FakePreparedProjectPublicationStorage,
 )
-from movix.core import FrameRate
-from movix.core._project_json_v03 import target_project_from_dict
+from movix.core import (
+    FrameRate,
+    MediaPathFlavor,
+    ProjectDocumentContext,
+    target_project_from_v04_bytes,
+    target_project_to_v04_dict,
+)
 from movix.core._project_semantic_snapshot import (
     create_project_semantic_snapshot,
 )
@@ -130,7 +135,7 @@ def test_invalid_project_fails_before_temp_and_preserves_target_bytes(
     assert _temps(target) == []
 
 
-def test_v03_serialization_failure_happens_before_temp_or_target_change(
+def test_v04_serialization_failure_happens_before_temp_or_target_change(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -142,8 +147,10 @@ def test_v03_serialization_failure_happens_before_temp_or_target_change(
 
     monkeypatch.setattr(
         implementation,
-        "_target_project_pretty_bytes",
-        lambda candidate: (_ for _ in ()).throw(ValueError("serialization failed")),
+        "target_project_to_v04_bytes",
+        lambda candidate, *, target_context: (_ for _ in ()).throw(
+            ValueError("serialization failed")
+        ),
     )
     with pytest.raises(ProjectStorageError) as raised:
         _StandardLibraryPreparedProjectStorage().prepare_publication(
@@ -160,7 +167,7 @@ def test_v03_serialization_failure_happens_before_temp_or_target_change(
     assert _temps(target) == []
 
 
-def test_prepare_keeps_target_and_leaves_verified_v03_sibling_temp(
+def test_prepare_keeps_target_and_leaves_verified_v04_sibling_temp(
     tmp_path: Path,
 ) -> None:
     target = tmp_path / "project.movix"
@@ -183,8 +190,12 @@ def test_prepare_keeps_target_and_leaves_verified_v03_sibling_temp(
     temporary = _temps(target)
     assert target.read_bytes() == old_bytes
     assert len(temporary) == 1
-    restored = target_project_from_dict(
-        json.loads(temporary[0].read_text(encoding="utf-8"))
+    restored = target_project_from_v04_bytes(
+        temporary[0].read_bytes(),
+        source_context=ProjectDocumentContext(
+            MediaPathFlavor.WINDOWS,
+            str(target.resolve()).replace("\\", "/"),
+        ),
     )
     assert create_project_semantic_snapshot(restored) == snapshot
     assert plan.operation_id == "prepare-only"
@@ -237,7 +248,7 @@ def test_prepare_io_failures_preserve_target_and_clean_owned_temp(
         monkeypatch.setattr(
             implementation,
             "_read_temporary_bytes",
-            lambda path: b"corrupt-v03-temp",
+            lambda path: b"corrupt-v04-temp",
         )
 
     with pytest.raises(ProjectStorageError) as raised:
@@ -351,7 +362,7 @@ def test_successful_publication_returns_correlated_actual_receipt(
     assert receipt.durability is ProjectDurability.FILE_DATA_SYNCED
     assert receipt.byte_count == len(target.read_bytes()) == plan.byte_count
     assert json.loads(target.read_text(encoding="utf-8"))["schema"] == (
-        "movix.project.v0.3"
+        "movix.project.v0.4"
     )
     assert _temps(target) == []
 
@@ -432,7 +443,7 @@ def test_replace_then_reported_error_is_never_not_published(
     assert outcome.receipt is None
     assert outcome.error is not None
     assert json.loads(target.read_text(encoding="utf-8"))["schema"] == (
-        "movix.project.v0.3"
+        "movix.project.v0.4"
     )
     with pytest.raises(ValueError, match="consumed"):
         storage.publish_prepared(plan)
@@ -483,7 +494,7 @@ def test_audited_replace_then_reported_error_can_be_proved_published(
         "document_publication_reported_error"
     ]
     assert json.loads(target.read_text(encoding="utf-8"))["schema"] == (
-        "movix.project.v0.3"
+        "movix.project.v0.4"
     )
 
 
@@ -526,7 +537,7 @@ def test_competitor_after_precheck_is_audited_as_unknown_and_quarantined(
     quarantined = Path(details["quarantined_artifact"])
     assert quarantined.read_bytes() == competitor_bytes
     assert json.loads(target.read_text(encoding="utf-8"))["schema"] == (
-        "movix.project.v0.3"
+        "movix.project.v0.4"
     )
     with pytest.raises(ValueError, match="consumed"):
         storage.publish_prepared(plan)
@@ -569,7 +580,7 @@ def test_postpublication_identity_fault_is_outcome_unknown_not_failure(
     assert outcome.error is not None
     assert outcome.error.operation_id == plan.operation_id
     assert json.loads(target.read_text(encoding="utf-8"))["schema"] == (
-        "movix.project.v0.3"
+        "movix.project.v0.4"
     )
     with pytest.raises(ValueError, match="consumed"):
         storage.publish_prepared(plan)
@@ -859,7 +870,7 @@ def test_outcome_value_rejects_invalid_field_matrices(
         )
 
 
-def test_prepared_v03_storage_is_referenced_only_by_workspace_product_owner() -> None:
+def test_prepared_v04_storage_is_referenced_only_by_workspace_product_owner() -> None:
     repository = Path(__file__).resolve().parents[2]
     private_names = (
         "_StandardLibraryPreparedProjectStorage",
@@ -895,11 +906,11 @@ def test_public_api_and_schema_are_on_the_native_product_route() -> None:
         "_FakePreparedProjectPublicationStorage",
     }
 
-    assert len(core.__all__) == len(set(core.__all__)) == 63
+    assert len(core.__all__) == len(set(core.__all__)) == 57
     assert len(editing.__all__) == len(set(editing.__all__)) == 18
-    assert len(app.__all__) == len(set(app.__all__)) == 132
+    assert len(app.__all__) == len(set(app.__all__)) == 134
     assert private_names.isdisjoint(app.__all__)
-    assert core.PROJECT_JSON_SCHEMA == "movix.project.v0.3"
+    assert core.PROJECT_JSON_SCHEMA == "movix.project.v0.4"
     project = core.Project.create(
         name="Public",
         sequence_name="Program",
@@ -909,4 +920,10 @@ def test_public_api_and_schema_are_on_the_native_product_route() -> None:
             core.ProgramCanvas(1_920, 1_080, Fraction(1, 1)),
         ),
     )
-    assert project.to_dict()["schema"] == "movix.project.v0.3"
+    assert target_project_to_v04_dict(
+        project,
+        target_context=ProjectDocumentContext(
+            MediaPathFlavor.WINDOWS,
+            "C:/projects/Public.movix",
+        ),
+    )["schema"] == "movix.project.v0.4"

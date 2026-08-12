@@ -1,11 +1,13 @@
 from __future__ import annotations
 
-from os import PathLike
+from os import name as os_name
+from pathlib import Path
 from typing import TYPE_CHECKING, Sequence as SequenceCollection
 from uuid import uuid4
 
+from ._media_locator_codec import ProjectDocumentContext
 from ._sequence_program import ProgramSettings, Sequence
-from ._media_target import SemanticMediaTarget
+from ._media_target import MediaPathFlavor, SemanticMediaTarget
 from ._target_timeline import Timeline, TimelineEditor
 from ._types import EntityId, JSONValue, Metadata
 from ._validation import metadata_snapshot, validate_entity_id, validate_metadata
@@ -65,6 +67,54 @@ class Project:
     @property
     def assets(self) -> tuple[Asset, ...]:
         return self._assets
+
+    def to_dict(
+        self,
+        *,
+        target_context: ProjectDocumentContext,
+    ) -> dict[str, JSONValue]:
+        """Encode the Project using the sole v0.4 document format."""
+        from ._project_json_v04 import target_project_to_v04_dict
+
+        return target_project_to_v04_dict(self, target_context=target_context)
+
+    @classmethod
+    def from_dict(
+        cls,
+        data: object,
+        *,
+        source_context: ProjectDocumentContext,
+    ) -> Project:
+        """Decode only the sole v0.4 document format."""
+        from ._project_json_v04 import target_project_from_v04_dict
+
+        return target_project_from_v04_dict(data, source_context=source_context)
+
+    def save_json(self, path: str | Path) -> None:
+        """Write the sole current Project JSON format using the target path context."""
+        from ._project_json_v04 import target_project_to_v04_bytes
+
+        target = Path(path).resolve()
+        flavor = (
+            MediaPathFlavor.WINDOWS if os_name == "nt" else MediaPathFlavor.POSIX
+        )
+        context = ProjectDocumentContext(flavor, str(target).replace("\\", "/"))
+        target.write_bytes(target_project_to_v04_bytes(self, target_context=context))
+
+    @classmethod
+    def load_json(cls, path: str | Path) -> Project:
+        """Read only current v0.4 Project JSON using the source path context."""
+        from ._project_json_v04 import target_project_from_v04_bytes
+
+        source = Path(path).resolve()
+        flavor = (
+            MediaPathFlavor.WINDOWS if os_name == "nt" else MediaPathFlavor.POSIX
+        )
+        context = ProjectDocumentContext(flavor, str(source).replace("\\", "/"))
+        return target_project_from_v04_bytes(
+            source.read_bytes(),
+            source_context=context,
+        )
 
     @property
     def sequence(self) -> Sequence:
@@ -305,28 +355,6 @@ class Project:
                 )
             asset_ids.add(asset.id)
         self._validate_timeline(self._timeline)
-
-    def to_dict(self) -> dict[str, JSONValue]:
-        from ._project_json_v03 import target_project_to_dict
-
-        return target_project_to_dict(self)
-
-    @classmethod
-    def from_dict(cls, data: object) -> Project:
-        from ._project_json_v03 import target_project_from_dict
-
-        return target_project_from_dict(data)
-
-    def save_json(self, path: str | PathLike[str]) -> None:
-        from ._project_json_v03 import save_target_project_json
-
-        save_target_project_json(self, path)
-
-    @classmethod
-    def load_json(cls, path: str | PathLike[str]) -> Project:
-        from ._project_json_v03 import load_target_project_json
-
-        return load_target_project_json(path)
 
     def _replace_timeline(self, timeline: Timeline) -> None:
         if not isinstance(timeline, Timeline):

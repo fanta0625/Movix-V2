@@ -1,20 +1,18 @@
-"""Private host-independent decoding for legacy media locators.
+"""Host-independent codecs for strict local and v0.4 media locators.
 
-This module is intentionally limited to source-context validation and lexical
-legacy decoding.  It does not read the filesystem or participate in Project
-serialization yet.
+This module is limited to document-context validation and lexical target
+encoding/decoding. It never reads the filesystem.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import Enum
+from typing import NoReturn
 from urllib.parse import unquote_to_bytes, urlsplit
 
 from ._media_target import (
     LocalSemanticMediaTarget,
-    OpaqueLegacyMediaTarget,
-    SemanticMediaTarget,
     _MediaTargetValidationError,
     MediaPathFlavor,
     _coerce_path_flavor,
@@ -27,6 +25,8 @@ _CODEC_REASONS = frozenset(
         "unsupported_path_flavor",
         "context_path_flavor_mismatch",
         "invalid_document_uri",
+        "locator_invalid",
+        "unsupported_locator",
         "invalid_uri_kind",
         "relative_uri_escapes_document_directory",
         "semantic_target_invalid",
@@ -52,7 +52,6 @@ class MediaLocatorCodecError(ValueError):
 class MediaUriKind(str, Enum):
     PROJECT_RELATIVE = "project_relative"
     ABSOLUTE_LOCAL = "absolute_local"
-    OPAQUE_LEGACY = "opaque_legacy"
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,7 +72,7 @@ class EncodedMediaLocator:
 
 @dataclass(frozen=True, slots=True)
 class ProjectDocumentContext:
-    """Canonical source document facts needed by a legacy locator decode."""
+    """Canonical document facts needed by local locator codecs."""
 
     path_flavor: MediaPathFlavor
     document_path: str
@@ -125,47 +124,51 @@ class ProjectDocumentContext:
         return _document_directory(self.path_flavor, self.document_path)
 
 
-def decode_legacy_media_locator(
+def decode_local_media_locator(
     locator: object,
     source_context: ProjectDocumentContext | None = None,
-) -> SemanticMediaTarget:
-    """Decode one non-empty v0.1-v0.3 Asset URI without performing I/O.
-
-    The source context is required even when the locator is already absolute;
-    this keeps every Project-open call on the same explicit context contract.
-    Unsafe but historically legal locator strings are retained exactly as an
-    :class:`OpaqueLegacyMediaTarget`.
-    """
+) -> LocalSemanticMediaTarget:
+    """Decode one strict local locator without performing I/O."""
 
     source_context = _require_source_context(source_context)
 
     if not isinstance(locator, str) or not locator.strip():
         raise MediaLocatorCodecError(
-            "Legacy media locator must be a non-empty string",
-            reason="document_invalid",
+            "Local media locator must be a non-empty string",
+            reason="locator_invalid",
             field="locator",
         )
 
     if "\x00" in locator:
-        return OpaqueLegacyMediaTarget(locator)
+        _raise_unsupported_locator()
 
     raw_kind = _raw_absolute_kind(locator)
     if raw_kind is not None:
         target = _decode_raw_absolute(locator, raw_kind)
-        return target if target is not None else OpaqueLegacyMediaTarget(locator)
+        if target is None:
+            _raise_unsupported_locator()
+        return target
 
     if _is_drive_relative(locator) or locator.startswith("\\"):
-        return OpaqueLegacyMediaTarget(locator)
+        _raise_unsupported_locator()
 
     scheme = _uri_scheme(locator)
     if scheme is not None:
         if _ascii_lower(scheme) != "file":
-            return OpaqueLegacyMediaTarget(locator)
+            _raise_unsupported_locator()
         target = _decode_file_uri(locator, scheme)
-        return target if target is not None else OpaqueLegacyMediaTarget(locator)
+        if target is None:
+            _raise_unsupported_locator()
+        return target
 
     target = _decode_relative(locator, source_context)
-    return target if target is not None else OpaqueLegacyMediaTarget(locator)
+    if target is None:
+        raise MediaLocatorCodecError(
+            "Relative media locator cannot form a local target",
+            reason="locator_invalid",
+            field="locator",
+        )
+    return target
 
 
 def encode_v04_locator(
@@ -175,8 +178,6 @@ def encode_v04_locator(
     """Encode one semantic target using the strict v0.4 locator grammar."""
 
     context = _require_source_context(target_context, field="target_context")
-    if isinstance(target, OpaqueLegacyMediaTarget):
-        return EncodedMediaLocator(MediaUriKind.OPAQUE_LEGACY, target.locator)
     if not isinstance(target, LocalSemanticMediaTarget):
         raise MediaLocatorCodecError(
             "v0.4 locator encoding requires a semantic media target",
@@ -211,8 +212,8 @@ def decode_v04_locator(
     uri_kind: object,
     uri: object,
     source_context: ProjectDocumentContext | None = None,
-) -> SemanticMediaTarget:
-    """Decode one strict v0.4 locator without falling back to legacy grammar."""
+) -> LocalSemanticMediaTarget:
+    """Decode one strict v0.4 locator without a compatibility fallback."""
 
     source_context = _require_source_context(source_context)
     kind = _coerce_uri_kind(uri_kind)
@@ -222,15 +223,6 @@ def decode_v04_locator(
             reason="document_invalid",
             field="uri",
         )
-    if kind is MediaUriKind.OPAQUE_LEGACY:
-        try:
-            return OpaqueLegacyMediaTarget(uri)
-        except _MediaTargetValidationError as error:
-            raise MediaLocatorCodecError(
-                "opaque_legacy URI must be a non-empty exact locator",
-                reason="document_invalid",
-                field="uri",
-            ) from error
     if kind is MediaUriKind.PROJECT_RELATIVE:
         target = _decode_v04_relative(uri, source_context)
     else:
@@ -253,7 +245,7 @@ def _require_source_context(
 ) -> ProjectDocumentContext:
     if source_context is None:
         raise MediaLocatorCodecError(
-            "Legacy locator decode requires a source document context",
+            "Media locator decode requires a source document context",
             reason="document_context_missing",
             field=field,
         )
@@ -264,6 +256,14 @@ def _require_source_context(
             field=field,
         )
     return source_context
+
+
+def _raise_unsupported_locator() -> NoReturn:
+    raise MediaLocatorCodecError(
+        "Media locator does not identify a supported local target",
+        reason="unsupported_locator",
+        field="locator",
+    )
 
 
 def _coerce_uri_kind(value: object) -> MediaUriKind:

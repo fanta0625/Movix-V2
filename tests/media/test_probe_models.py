@@ -59,11 +59,22 @@ def test_media_public_api_exports_probe_import_binding_and_audio_time() -> None:
         "MediaBaselineComparison",
         "observe_media_target",
         "compare_media_revision_signatures",
+        "MediaObservationBatchDelivery",
+        "MediaObservationBatchRequest",
+        "MediaObservationBatchSubscription",
+        "MediaObservationDelivery",
+        "MediaObservationFailure",
+        "MediaObservationFailureReason",
+        "MediaObservationLifecycle",
+        "MediaObservationOwner",
+        "MediaObservationRequest",
+        "MediaObservationScope",
+        "MediaObservationWorkKey",
     }
 
     assert set(media.__all__) == expected
-    assert len(media.__all__) == 42
-    assert len(set(media.__all__)) == 42
+    assert len(media.__all__) == 53
+    assert len(set(media.__all__)) == 53
     for name in expected:
         assert getattr(media, name) is not None
 

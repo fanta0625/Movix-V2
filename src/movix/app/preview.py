@@ -7,40 +7,38 @@ from movix.core import (
     CoreError,
     EntityId,
     FrameRate,
-    Project,
-    ResolvedVideoContent,
-    ResolvedVideoGap,
-    ResolvedVideoOutsideTimeline,
     Time,
-    VideoStream,
-    resolve_video_at,
 )
+from movix.program import ProgramEvaluationSuccess
 from movix.ui import (
     PreviewError,
     PreviewErrorKind,
     PreviewFrame,
-    PreviewRequest,
     PreviewState,
     PreviewStatus,
 )
+
+from ._program_preview import _ProgramPreviewProjection
 
 
 class PreviewCoordinator:
     """Coordinate exact Timeline preview state without performing media I/O."""
 
-    def __init__(self, *, project: Project, timeline_id: EntityId) -> None:
-        if not isinstance(project, Project):
-            raise TypeError("project must be a Project")
-        timeline = project.get_timeline(timeline_id)
-        self._project = project
-        self._timeline_id = timeline.id
+    def __init__(self, *, program: ProgramEvaluationSuccess) -> None:
+        self._program_projection = _ProgramPreviewProjection(program)
+        self._project_id = self._program_projection.project_id
+        self._timeline_id = self._program_projection.timeline_id
         self._generation = 0
         self._closed = False
         self._state = self._resolve(Time.zero(), is_playing=False)
 
     @property
-    def project(self) -> Project:
-        return self._project
+    def project_id(self) -> EntityId:
+        return self._project_id
+
+    @property
+    def program(self) -> ProgramEvaluationSuccess:
+        return self._program_projection.program
 
     @property
     def timeline_id(self) -> EntityId:
@@ -52,7 +50,11 @@ class PreviewCoordinator:
 
     @property
     def edit_rate(self) -> FrameRate:
-        return self._project.sequence.program_settings.edit_rate
+        return self._program_projection.edit_rate
+
+    @property
+    def duration(self) -> Time:
+        return self._program_projection.duration
 
     def refresh(self) -> PreviewState:
         """Re-resolve the current playhead from the current Project."""
@@ -150,7 +152,14 @@ class PreviewCoordinator:
         self._generation += 1
         generation = self._generation
         try:
-            resolution = resolve_video_at(self._project, self._timeline_id, at)
+            request = (
+                None
+                if at >= self.duration
+                else self._program_projection.resolve_video_request(
+                    at,
+                    generation=generation,
+                )
+            )
         except CoreError as error:
             return PreviewState(
                 generation=generation,
@@ -168,43 +177,36 @@ class PreviewCoordinator:
                 ),
             )
 
-        if isinstance(resolution, ResolvedVideoContent):
-            request = _build_preview_request(
-                self._project,
-                resolution,
-                generation=generation,
-            )
+        if request is not None:
             return PreviewState(
                 generation=generation,
                 playhead=at,
                 is_playing=is_playing,
                 status=PreviewStatus.LOADING,
-                resolution=resolution,
+                resolution=None,
                 request=request,
                 frame=None,
                 error=None,
             )
 
-        if isinstance(resolution, ResolvedVideoGap):
+        if at < self.duration:
             return PreviewState(
                 generation=generation,
                 playhead=at,
                 is_playing=is_playing,
                 status=PreviewStatus.GAP,
-                resolution=resolution,
+                resolution=None,
                 request=None,
                 frame=None,
                 error=None,
             )
 
-        if not isinstance(resolution, ResolvedVideoOutsideTimeline):
-            raise TypeError("unsupported video time resolution")
         return PreviewState(
             generation=generation,
             playhead=at,
             is_playing=False,
             status=PreviewStatus.OUTSIDE,
-            resolution=resolution,
+            resolution=None,
             request=None,
             frame=None,
             error=None,
@@ -235,34 +237,6 @@ def _align_to_edit_rate(at: Time, edit_rate: FrameRate) -> Time:
 def _nearest_frame_count(frame_position: Fraction) -> int:
     rounded = frame_position + Fraction(1, 2)
     return rounded.numerator // rounded.denominator
-
-
-def _build_preview_request(
-    project: Project,
-    resolution: ResolvedVideoContent,
-    *,
-    generation: int,
-) -> PreviewRequest:
-    visible = resolution.visible
-    asset = project.get_asset(visible.asset_id)
-    stream = asset.get_stream(visible.stream_id)
-    if not isinstance(stream, VideoStream):
-        raise AssertionError("Resolved video content must reference a VideoStream")
-    return PreviewRequest(
-        generation=generation,
-        timeline_id=resolution.timeline_id,
-        timeline_time=resolution.timeline_time,
-        track_id=visible.track_id,
-        clip_id=visible.clip_id,
-        asset_id=visible.asset_id,
-        stream_id=visible.stream_id,
-        uri=asset.uri,
-        source_time=visible.source_time,
-        sample_time=visible.sample_time,
-        source_frame=visible.source_frame,
-        binding=stream.binding,
-        display_transform=stream.display_transform,
-    )
 
 
 __all__ = ["PreviewCoordinator"]

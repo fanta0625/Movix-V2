@@ -3,11 +3,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from fractions import Fraction
 from importlib.util import find_spec
-from os import PathLike
 from pathlib import Path
 from threading import Event
-from urllib.parse import unquote, urlsplit
-from urllib.request import url2pathname
+import os
 
 try:
     from PySide6.QtCore import QObject, QRunnable, QThreadPool, Qt, Signal, Slot
@@ -20,7 +18,14 @@ except ModuleNotFoundError as error:
         ) from error
     raise
 
-from movix.core import EntityId, StreamKind, Time, VideoDisplayTransform
+from movix.core import (
+    EntityId,
+    LocalSemanticMediaTarget,
+    MediaPathFlavor,
+    StreamKind,
+    Time,
+    VideoDisplayTransform,
+)
 from movix.app import (
     AVPreviewFrame,
     PlaybackError,
@@ -84,23 +89,19 @@ class _DecodeSignals(QObject):
 
 
 class _DecodeTask(QRunnable):
-    def __init__(self, request: PreviewRequest, project_directory: Path | None) -> None:
+    def __init__(self, request: PreviewRequest) -> None:
         super().__init__()
         # RealMediaAdapter owns every task until it is either taken from the
         # queue or reports completion. Non-auto-delete is required for safe
         # QThreadPool.tryTake() use and avoids the documented ABA hazard.
         self.setAutoDelete(False)
         self.request = request
-        self.project_directory = project_directory
         self.signals = _DecodeSignals()
 
     @Slot()
     def run(self) -> None:
         try:
-            frame = decode_preview_frame(
-                self.request,
-                project_directory=self.project_directory,
-            )
+            frame = decode_preview_frame(self.request)
         except _MediaDecodeError as error:
             self.signals.error_ready.emit(
                 _DecodeFailure(
@@ -132,16 +133,8 @@ class RealMediaAdapter(QObject):
     frame_ready = Signal(object)
     error_ready = Signal(object)
 
-    def __init__(
-        self,
-        parent: QObject | None = None,
-        *,
-        project_directory: str | PathLike[str] | None,
-    ) -> None:
+    def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)
-        self._project_directory = (
-            None if project_directory is None else Path(project_directory)
-        )
         self._latest_request: PreviewRequest | None = None
         self._tasks: set[_DecodeTask] = set()
         self._closed = False
@@ -152,10 +145,6 @@ class RealMediaAdapter(QObject):
     def latest_request(self) -> PreviewRequest | None:
         return self._latest_request
 
-    @property
-    def project_directory(self) -> Path | None:
-        return self._project_directory
-
     def request(self, request: PreviewRequest) -> None:
         if not isinstance(request, PreviewRequest):
             raise TypeError("request must be a PreviewRequest")
@@ -165,7 +154,7 @@ class RealMediaAdapter(QObject):
             return
         self._latest_request = request
         self.request_started.emit(request)
-        task = _DecodeTask(request, self._project_directory)
+        task = _DecodeTask(request)
         task.signals.frame_ready.connect(self._forward_frame)
         task.signals.error_ready.connect(self._forward_error)
         task.signals.finished.connect(self._task_finished)
@@ -244,21 +233,17 @@ class _PlaybackVideoFailure:
 
 
 class _PlaybackVideoDecodeTask(QRunnable):
-    def __init__(self, request: PreviewRequest, project_directory: Path | None) -> None:
+    def __init__(self, request: PreviewRequest) -> None:
         super().__init__()
         self.setAutoDelete(False)
         self.request = request
-        self.project_directory = project_directory
         self.cancelled = Event()
         self.signals = _DecodeSignals()
 
     @Slot()
     def run(self) -> None:
         try:
-            decoded = decode_preview_frame(
-                self.request,
-                project_directory=self.project_directory,
-            )
+            decoded = decode_preview_frame(self.request)
             if self.cancelled.is_set():
                 return
             frame = AVPreviewFrame(
@@ -317,16 +302,8 @@ class PyAVVideoDecoderAdapter(QObject):
     error_ready = Signal(object)
     worker_finished = Signal(object)
 
-    def __init__(
-        self,
-        parent: QObject | None = None,
-        *,
-        project_directory: str | PathLike[str] | None,
-    ) -> None:
+    def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)
-        self._project_directory = (
-            None if project_directory is None else Path(project_directory)
-        )
         self._latest_request: PreviewRequest | None = None
         self._tasks: set[_PlaybackVideoDecodeTask] = set()
         self._closed = False
@@ -337,20 +314,6 @@ class PyAVVideoDecoderAdapter(QObject):
     def retained_tasks(self) -> int:
         return len(self._tasks)
 
-    def _refresh_project_directory(
-        self,
-        project_directory: str | PathLike[str] | None,
-    ) -> None:
-        """Invalidate old-path work before rebinding the exact runtime."""
-        if self._closed:
-            raise RuntimeError("PyAV video decoder adapter is closed")
-        fresh = None if project_directory is None else Path(project_directory)
-        if fresh == self._project_directory:
-            return
-        self._cancel_all_tasks()
-        self._latest_request = None
-        self._project_directory = fresh
-
     def request(self, request: PreviewRequest) -> None:
         if not isinstance(request, PreviewRequest):
             raise TypeError("request must be a PreviewRequest")
@@ -360,7 +323,7 @@ class PyAVVideoDecoderAdapter(QObject):
             return
         self._cancel_all_tasks()
         self._latest_request = request
-        task = _PlaybackVideoDecodeTask(request, self._project_directory)
+        task = _PlaybackVideoDecodeTask(request)
         task.signals.frame_ready.connect(self._forward_frame)
         task.signals.error_ready.connect(self._forward_error)
         task.signals.finished.connect(self._task_finished)
@@ -441,51 +404,24 @@ def media_dependency_available() -> bool:
     return find_spec("av") is not None
 
 
-def resolve_local_media_path(
-    uri: str,
-    *,
-    project_directory: str | PathLike[str] | None,
-) -> Path:
-    if not isinstance(uri, str) or not uri:
-        raise _MediaDecodeError("invalid_media_uri", "Media URI must be non-empty")
-
-    direct_path = Path(uri)
-    if direct_path.is_absolute():
-        return direct_path
-
-    parsed = urlsplit(uri)
-    if parsed.scheme:
-        if parsed.scheme.lower() != "file":
-            raise _MediaDecodeError(
-                "unsupported_media_scheme",
-                f"Unsupported media URI scheme: {parsed.scheme}",
-            )
-        if parsed.netloc not in ("", "localhost"):
-            raise _MediaDecodeError(
-                "unsupported_media_scheme",
-                "Remote file URI authorities are not supported",
-            )
-        local_path = Path(url2pathname(unquote(parsed.path)))
-        if not local_path.is_absolute():
-            raise _MediaDecodeError(
-                "invalid_media_uri",
-                f"File URI is not an absolute local path: {uri}",
-            )
-        return local_path
-
-    if project_directory is None:
+def local_media_path_from_target(target: LocalSemanticMediaTarget) -> Path:
+    if not isinstance(target, LocalSemanticMediaTarget):
         raise _MediaDecodeError(
-            "relative_media_uri_without_project",
-            "Relative media URI requires the Project JSON directory",
+            "unsupported_media_target",
+            "Media decoding requires a Core-issued local target",
         )
-    return Path(project_directory) / direct_path
+    host_flavor = (
+        MediaPathFlavor.WINDOWS if os.name == "nt" else MediaPathFlavor.POSIX
+    )
+    if target.path_flavor is not host_flavor:
+        raise _MediaDecodeError(
+            "media_target_not_addressable",
+            "The local media target belongs to another host path flavor",
+        )
+    return Path(target.normalized_absolute_path)
 
 
-def decode_preview_frame(
-    request: PreviewRequest,
-    *,
-    project_directory: str | PathLike[str] | None,
-) -> QtPreviewFrame:
+def decode_preview_frame(request: PreviewRequest) -> QtPreviewFrame:
     """Synchronously decode one frame; callers normally use RealMediaAdapter."""
     if not isinstance(request, PreviewRequest):
         raise TypeError("request must be a PreviewRequest")
@@ -506,10 +442,7 @@ def decode_preview_frame(
             "python -m pip install -e \".[desktop-preview]\".",
         )
 
-    media_path = resolve_local_media_path(
-        request.uri,
-        project_directory=project_directory,
-    )
+    media_path = local_media_path_from_target(request.media_target)
     if not media_path.exists():
         raise _MediaDecodeError(
             "media_file_missing",
@@ -718,5 +651,5 @@ __all__ = [
     "RealMediaAdapter",
     "decode_preview_frame",
     "media_dependency_available",
-    "resolve_local_media_path",
+    "local_media_path_from_target",
 ]

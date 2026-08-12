@@ -41,6 +41,7 @@ Project 依赖扩展时，用户能看到扩展身份、所需兼容范围、当
 ## 2. 文档状态、目标与授权边界
 
 - 状态：**Interchange / Extensibility详细产品需求可评审稿，等待战略审核**。
+- Media Admission同步状态：删除Accept兼容动作的行级修订已由`REVIEW-DESIGN-V04-ONLY-MEDIA-ADMISSION-RESET-001 = Accepted`锁定；Interchange本身仍不成为当前产品能力。
 - 目标：细化 [`REL-007`](DESKTOP_EDITOR_REQUIREMENTS_V0_1.md) 与 [`REL-008`](DESKTOP_EDITOR_REQUIREMENTS_V0_1.md)，为正式 P2 规划时重新评审唯一待决稳定决定 `OPEN-041` 提供独立候选、未来建议组合和候选验收示例。
 - 编号：本文使用连续唯一的 `IEX-REQ-###`、`IEX-SC-###` 和临时 `IEX-DEC-CAND-###`。它们不是新的 R0 Requirement 或稳定 OPEN ID。
 - 决策状态：本文所有 A/B/C 及推荐组合均为可评审候选，不构成锁定；`OPEN-041` 保留至正式进入 P2 规划时，由产品负责人结合届时产品完成度、格式生态和真实用户需求重新评审。
@@ -180,7 +181,7 @@ Project 依赖扩展时，用户能看到扩展身份、所需兼容范围、当
 | `IEX-REQ-030` | 若用户选择的目标 `.movix` 已在另一标签打开，拒绝 publication 并提供聚焦该标签，不合并历史或覆盖打开工程。 | `IEX-DEC-CAND-003-A`或`B` |
 | `IEX-REQ-031` | offline 媒体不必阻止结构候选形成，但其引用、影响 Clip、可重链接信息和后续 Program/Export 阻塞必须清楚显示。 | 任一未来Interchange import方案且包含媒体引用 |
 | `IEX-REQ-032` | 外部 Stream 不明确、时间基准不可靠、source range 不可证明或 media revision 冲突时阻塞相应内容，不选择第一流、唯一流或相似路径。 | 共同底线 |
-| `IEX-REQ-033` | 导入成功后的 Asset/Stream/URI/revision 状态继续服从 Media 基线；Interchange 不代替 Relink、Replace、Stream 重选或“接受当前媒体”。 | 任一未来Interchange import方案且包含媒体引用 |
+| `IEX-REQ-033` | 导入成功后的Asset/Stream/URI/revision状态继续服从Media baseline；Interchange不代替正式Import、Relink、Replace或Stream重选，也不存在Accept Current Media兼容动作。 | 任一未来Interchange import方案且包含媒体引用 |
 | `IEX-REQ-034` | 标签切换不把 review、确认或结果提交给新标签；原标签关闭后迟到结果不得创建标签或修改其他工程。 | 任一未来Interchange import方案 |
 
 ### 6.3 交换工程导出

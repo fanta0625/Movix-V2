@@ -7,7 +7,6 @@ from uuid import uuid4
 from ._types import EntityId, JSONValue, Metadata
 from ._media_target import (
     LocalSemanticMediaTarget,
-    OpaqueLegacyMediaTarget,
     SemanticMediaTarget,
 )
 from ._validation import (
@@ -314,10 +313,7 @@ class Asset:
                 entity_id=asset_id,
                 details={"name": repr(name)},
             )
-        if not isinstance(
-            semantic_media_target,
-            (LocalSemanticMediaTarget, OpaqueLegacyMediaTarget),
-        ):
+        if not isinstance(semantic_media_target, LocalSemanticMediaTarget):
             raise CoreError(
                 ErrorCode.INVALID_ASSET,
                 "Asset semantic media target must be a valid Core target",
@@ -343,17 +339,6 @@ class Asset:
                     "value_type": type(expected_media_baseline).__name__,
                 },
             )
-        if isinstance(semantic_media_target, OpaqueLegacyMediaTarget) and (
-            expected_media_baseline is not None
-        ):
-            raise CoreError(
-                ErrorCode.INVALID_ASSET,
-                "Opaque legacy media targets cannot have an expected media baseline",
-                entity_id=asset_id,
-                path="expected_media_baseline",
-                details={"reason": "opaque_target_baseline_conflict"},
-            )
-
         try:
             stream_values = tuple(streams)
         except TypeError as error:

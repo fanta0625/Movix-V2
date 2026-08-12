@@ -13,6 +13,7 @@ from ._evidence import (
     CapabilityUnknownReason,
     MediaDecodeStatus,
     ProgramAssetEvidence,
+    ProgramAssetObservationProvenance,
     ProgramCapabilityEvidence,
     ProgramCapabilityEvidenceSet,
     ProgramMediaEvidenceSet,
@@ -28,6 +29,7 @@ from ._evaluation import (
     accept_program_preflight_result,
     evaluate_program_consumer_preflight,
 )
+from ._assembly import build_program_consumer_preflight_request
 from ._issues import (
     ProgramMediaRecoveryAction,
     ProgramPreflightAssetChangedIssue,
@@ -67,6 +69,7 @@ __all__ = (
     "MediaDecodeStatus",
     "ProgramStreamEvidence",
     "ProgramAssetEvidence",
+    "ProgramAssetObservationProvenance",
     "ProgramMediaEvidenceSet",
     "ProgramSourceFactField",
     "ProgramPreflightInvalidCode",
@@ -99,4 +102,5 @@ __all__ = (
     "ProgramConsumerPreflightResult",
     "evaluate_program_consumer_preflight",
     "accept_program_preflight_result",
+    "build_program_consumer_preflight_request",
 )

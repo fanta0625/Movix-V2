@@ -13,12 +13,12 @@ from movix.core._media_locator_codec import (
     MediaUriKind,
     ProjectDocumentContext,
     MediaLocatorCodecError,
+    decode_local_media_locator,
     decode_v04_locator,
     encode_v04_locator,
 )
 from movix.core._media_target import (
     LocalSemanticMediaTarget,
-    OpaqueLegacyMediaTarget,
     MediaPathFlavor,
 )
 
@@ -183,22 +183,6 @@ def test_encode_v04_locator_uses_utf8_uppercase_percent_encoding(
 
     assert encoded.uri_kind is uri_kind
     assert encoded.uri == uri
-
-
-def test_encode_v04_locator_preserves_opaque_exactly() -> None:
-    target = OpaqueLegacyMediaTarget("FILE:///C:/Media/%ZZ?# \u00e9")
-
-    encoded = encode_v04_locator(
-        target,
-        _context(MediaPathFlavor.POSIX, "/project/Edit.mov"),
-    )
-
-    assert encoded == EncodedMediaLocator(MediaUriKind.OPAQUE_LEGACY, target.locator)
-    assert decode_v04_locator(
-        encoded.uri_kind,
-        encoded.uri,
-        _context(MediaPathFlavor.WINDOWS, "C:/other/Edit.mov"),
-    ) == target
 
 
 def test_encoded_media_locator_is_frozen_slotted_and_closed() -> None:
@@ -447,12 +431,68 @@ def test_v04_codec_does_not_use_cwd_or_filesystem_apis(
     assert decode_v04_locator(encoded.uri_kind, encoded.uri, context) == target
 
 
-def test_v04_foundation_stays_private_and_has_no_legacy_aliases() -> None:
+@pytest.mark.parametrize(
+    ("context", "locator", "flavor", "path"),
+    (
+        (
+            _context(MediaPathFlavor.POSIX, "/project/Edit.mov"),
+            "media/clip.mov",
+            MediaPathFlavor.POSIX,
+            "/project/media/clip.mov",
+        ),
+        (
+            _context(MediaPathFlavor.WINDOWS, "C:/project/Edit.mov"),
+            "../clip.mov",
+            MediaPathFlavor.WINDOWS,
+            "C:/clip.mov",
+        ),
+        (
+            _context(MediaPathFlavor.POSIX, "/project/Edit.mov"),
+            "file:///C:/media/clip.mov",
+            MediaPathFlavor.WINDOWS,
+            "C:/media/clip.mov",
+        ),
+    ),
+)
+def test_strict_local_decoder_returns_only_local_targets(
+    context: ProjectDocumentContext,
+    locator: str,
+    flavor: MediaPathFlavor,
+    path: str,
+) -> None:
+    assert decode_local_media_locator(locator, context) == LocalSemanticMediaTarget(
+        flavor,
+        path,
+    )
+
+
+@pytest.mark.parametrize(
+    "locator",
+    (
+        "s3://bucket/clip.mov",
+        "file:///C:/bad%ZZ.mov",
+        "C:relative/clip.mov",
+        "media/clip\x00.mov",
+    ),
+)
+def test_strict_local_decoder_rejects_unsupported_locators(locator: str) -> None:
+    with pytest.raises(MediaLocatorCodecError) as raised:
+        decode_local_media_locator(
+            locator,
+            _context(MediaPathFlavor.POSIX, "/project/Edit.mov"),
+        )
+
+    assert raised.value.reason == "unsupported_locator"
+    assert raised.value.field == "locator"
+
+
+def test_v04_codec_keeps_document_helpers_private_and_one_public_local_decoder() -> None:
     assert "MediaUriKind" not in core_public_names
     assert "EncodedMediaLocator" not in core_public_names
     assert "encode_v04_locator" not in core_public_names
     assert "decode_v04_locator" not in core_public_names
-    assert hasattr(codec, "decode_legacy_media_locator")
-    assert not hasattr(codec, "decode" + "_legacy_locator")
+    assert "decode_local_media_locator" in core_public_names
+    assert hasattr(codec, "decode_local_media_locator")
+    assert not hasattr(codec, "decode" + "_legacy_media_locator")
     assert not hasattr(codec, "_" + "MediaLocatorCodecError")
     assert not hasattr(codec, "_" + "PathFlavor")

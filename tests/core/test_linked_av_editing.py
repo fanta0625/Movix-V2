@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+from tests.core.support import local_media_target, round_trip_project_v04
+
+from movix.core import create_project_semantic_snapshot
+
 from dataclasses import dataclass
 from typing import Callable
 
@@ -63,7 +67,7 @@ def _make_scenario(
     project.add_asset(
         asset_id="asset-1",
         name="Camera",
-        uri="media/camera.mp4",
+        semantic_media_target=local_media_target("media/camera.mp4"),
         streams=(
             VideoStream(
                 id="video-0",
@@ -131,11 +135,11 @@ def _assert_atomic_error(
     code: ErrorCode,
     operation: Callable[[], object],
 ) -> CoreError:
-    before = scenario.project.to_dict()
+    before = create_project_semantic_snapshot(scenario.project)
     with pytest.raises(CoreError) as raised:
         operation()
     assert raised.value.code is code
-    assert scenario.project.to_dict() == before
+    assert create_project_semantic_snapshot(scenario.project) == before
     return raised.value
 
 
@@ -194,7 +198,7 @@ def test_linked_edit_lifecycle_is_independent_of_binding(
         Time.seconds(3), Time.seconds(2)
     )
 
-    before_split = scenario.project.to_dict()
+    before_split = create_project_semantic_snapshot(scenario.project)
     parts = scenario.editor.split_linked_av(
         "link-left",
         Time.seconds(7),
@@ -213,7 +217,7 @@ def test_linked_edit_lifecycle_is_independent_of_binding(
 
     merged = scenario.editor.merge_linked_av_split("link-left", "link-right")
     assert merged == end_trimmed
-    assert scenario.project.to_dict() == before_split
+    assert create_project_semantic_snapshot(scenario.project) == before_split
 
     deleted = scenario.editor.delete_linked_av("link-left")
     assert deleted == merged
@@ -472,7 +476,7 @@ def test_split_and_merge_reuse_all_six_stable_ids_across_replays() -> None:
         video_metadata={"movix.test": {"take": 1}},
         audio_metadata={"movix.test": {"channel": "original"}},
     )
-    before = scenario.project.to_dict()
+    before = create_project_semantic_snapshot(scenario.project)
     ids = LinkedAVSplitIds(
         "clip-video-right",
         "clip-audio-right",
@@ -500,7 +504,7 @@ def test_split_and_merge_reuse_all_six_stable_ids_across_replays() -> None:
             "link-right",
         )
         scenario.editor.merge_linked_av_split("link-left", "link-right")
-        assert scenario.project.to_dict() == before
+        assert create_project_semantic_snapshot(scenario.project) == before
 
 
 def _insert_adjacent_pair(
@@ -573,7 +577,7 @@ def test_strict_merge_rejects_incompatible_linked_pairs_atomically(
         scenario.project.add_asset(
             asset_id="asset-2",
             name="Other camera",
-            uri="media/other.mp4",
+            semantic_media_target=local_media_target("media/other.mp4"),
             streams=(
                 VideoStream(
                     id="video-0",
@@ -677,7 +681,7 @@ def test_30000_1001_and_48khz_linked_edits_preserve_exact_logical_time() -> None
     )
 
     merged = scenario.editor.merge_linked_av_split("link-left", "link-right")
-    restored = Project.from_dict(scenario.project.to_dict())
+    restored = round_trip_project_v04(scenario.project)
     restored_audio = restored.get_timeline("timeline-1").get_item(merged.audio.id)
     assert restored_audio.source_range == merged.audio.source_range  # type: ignore[union-attr]
 

@@ -1,3 +1,4 @@
+from movix.core import create_project_semantic_snapshot
 from unittest import TestCase
 
 from movix.core import ErrorCode, Time, TimeRange, TrackKind
@@ -221,7 +222,7 @@ class TimelineEditingContractTests(TestCase):
                     at=Time.seconds(4),
                     source_range=TimeRange(Time.seconds(10), Time.seconds(2)),
                 )
-                before = scenario.project.to_dict()
+                before = create_project_semantic_snapshot(scenario.project)
 
                 with expect_core_error(self, error_code):
                     scenario.editor.split(
@@ -230,7 +231,7 @@ class TimelineEditingContractTests(TestCase):
                         right_clip_id=right_clip_id,
                     )
 
-                self.assertEqual(scenario.project.to_dict(), before)
+                self.assertEqual(create_project_semantic_snapshot(scenario.project), before)
 
     def test_merge_split_restores_a_media_clip(self) -> None:
         scenario = make_scenario()
@@ -244,7 +245,7 @@ class TimelineEditingContractTests(TestCase):
             name="Opening shot",
             metadata={"movix.test": {"take": 1}},
         )
-        before = scenario.project.to_dict()
+        before = create_project_semantic_snapshot(scenario.project)
         parts = scenario.editor.split(
             clip.id,
             Time.seconds(2),
@@ -254,7 +255,7 @@ class TimelineEditingContractTests(TestCase):
         merged = scenario.editor.merge_split(parts.left.id, parts.right.id)
 
         self.assertEqual(merged, clip)
-        self.assertEqual(scenario.project.to_dict(), before)
+        self.assertEqual(create_project_semantic_snapshot(scenario.project), before)
 
     def test_merge_split_restores_a_text_clip(self) -> None:
         scenario = make_scenario()
@@ -266,7 +267,7 @@ class TimelineEditingContractTests(TestCase):
             name="Opening title",
             metadata={"movix.test": {"language": "zh"}},
         )
-        before = scenario.project.to_dict()
+        before = create_project_semantic_snapshot(scenario.project)
         parts = scenario.editor.split(
             clip.id,
             Time.seconds(2),
@@ -276,7 +277,7 @@ class TimelineEditingContractTests(TestCase):
         merged = scenario.editor.merge_split(parts.left.id, parts.right.id)
 
         self.assertEqual(merged, clip)
-        self.assertEqual(scenario.project.to_dict(), before)
+        self.assertEqual(create_project_semantic_snapshot(scenario.project), before)
 
     def test_merge_split_rejects_clips_on_different_tracks_atomically(self) -> None:
         scenario = make_scenario()
@@ -360,12 +361,12 @@ class TimelineEditingContractTests(TestCase):
 
     def test_merge_split_rejects_a_missing_clip_atomically(self) -> None:
         scenario, clip = self._insert_video()
-        before = scenario.project.to_dict()
+        before = create_project_semantic_snapshot(scenario.project)
 
         with expect_core_error(self, ErrorCode.ENTITY_NOT_FOUND):
             scenario.editor.merge_split(clip.id, "missing")
 
-        self.assertEqual(scenario.project.to_dict(), before)
+        self.assertEqual(create_project_semantic_snapshot(scenario.project), before)
 
     def test_merge_split_rejects_incompatible_text_or_metadata_atomically(
         self,
@@ -518,7 +519,7 @@ class TimelineEditingContractTests(TestCase):
         left_clip_id: str,
         right_clip_id: str,
     ) -> None:
-        before = scenario.project.to_dict()
+        before = create_project_semantic_snapshot(scenario.project)
         with expect_core_error(self, ErrorCode.INVALID_CLIP):
             scenario.editor.merge_split(left_clip_id, right_clip_id)
-        self.assertEqual(scenario.project.to_dict(), before)
+        self.assertEqual(create_project_semantic_snapshot(scenario.project), before)

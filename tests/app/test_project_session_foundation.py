@@ -71,10 +71,8 @@ def stage_session(
     project = project if project is not None else make_project(suffix=suffix)
     snapshot = create_project_semantic_snapshot(project)
     source_schema = (
-        "movix.project.v0.3"
+        "movix.project.v0.4"
         if source_kind is session_module.DocumentSourceKind.CANONICAL
-        else "movix.project.v0.2"
-        if source_kind is session_module.DocumentSourceKind.LEGACY
         else "movix.recovery.v0.1"
     )
     request = session_module._StageProjectSessionRequest(
@@ -119,7 +117,7 @@ def test_staged_factory_accepts_only_matching_target_project_and_core_snapshot()
         project,
         snapshot,
         session_module.DocumentSourceKind.CANONICAL,
-        "movix.project.v0.3",
+        "movix.project.v0.4",
         Path("E:/projects/a.movix"),
         snapshot,
     )
@@ -140,7 +138,7 @@ def test_staged_factory_accepts_only_matching_target_project_and_core_snapshot()
                 object(),  # type: ignore[arg-type]
                 snapshot,
                 session_module.DocumentSourceKind.CANONICAL,
-                "movix.project.v0.3",
+                "movix.project.v0.4",
                 Path("E:/projects/b.movix"),
                 snapshot,
             )
@@ -154,7 +152,7 @@ def test_staged_factory_accepts_only_matching_target_project_and_core_snapshot()
                 project,
                 create_project_semantic_snapshot(other),
                 session_module.DocumentSourceKind.CANONICAL,
-                "movix.project.v0.3",
+                "movix.project.v0.4",
                 Path("E:/projects/c.movix"),
                 snapshot,
             )
@@ -167,7 +165,7 @@ def test_staged_factory_accepts_only_matching_target_project_and_core_snapshot()
                 project,
                 snapshot,
                 session_module.DocumentSourceKind.CANONICAL,
-                "movix.project.v0.3",
+                "movix.project.v0.4",
                 Path("relative.movix"),
                 snapshot,
             )
@@ -179,19 +177,7 @@ def test_staged_factory_accepts_only_matching_target_project_and_core_snapshot()
     (
         (
             session_module.DocumentSourceKind.CANONICAL,
-            "movix.project.v0.3",
-            "current",
-            False,
-        ),
-        (
-            session_module.DocumentSourceKind.LEGACY,
-            "movix.project.v0.2",
-            "current",
-            False,
-        ),
-        (
-            session_module.DocumentSourceKind.LEGACY,
-            "movix.project.v0.1",
+            "movix.project.v0.4",
             "current",
             False,
         ),
@@ -235,13 +221,13 @@ def test_staged_factory_enforces_every_legal_source_baseline_combination(
     (
         (
             session_module.DocumentSourceKind.CANONICAL,
-            "movix.project.v0.3",
+            "movix.project.v0.4",
             "none",
             "canonical saved_baseline",
         ),
         (
             session_module.DocumentSourceKind.CANONICAL,
-            "movix.project.v0.3",
+            "movix.project.v0.4",
             "other",
             "canonical saved_baseline",
         ),
@@ -250,30 +236,6 @@ def test_staged_factory_enforces_every_legal_source_baseline_combination(
             "movix.project.v0.2",
             "current",
             "canonical source_schema",
-        ),
-        (
-            session_module.DocumentSourceKind.LEGACY,
-            "movix.project.v0.3",
-            "current",
-            "legacy source_schema",
-        ),
-        (
-            session_module.DocumentSourceKind.LEGACY,
-            "movix.project.v9.9",
-            "current",
-            "legacy source_schema",
-        ),
-        (
-            session_module.DocumentSourceKind.LEGACY,
-            "movix.project.v0.2",
-            "none",
-            "legacy saved_baseline",
-        ),
-        (
-            session_module.DocumentSourceKind.LEGACY,
-            "movix.project.v0.1",
-            "other",
-            "legacy saved_baseline",
         ),
         (
             session_module.DocumentSourceKind.RECOVERED,
@@ -581,15 +543,8 @@ def test_tampered_prepared_graph_candidate_is_protected_by_same_snapshot() -> No
     assert after.editing == before.editing
 
 
-@pytest.mark.parametrize(
-    "source_kind",
-    (
-        session_module.DocumentSourceKind.CANONICAL,
-        session_module.DocumentSourceKind.LEGACY,
-    ),
-)
-def test_clean_save_is_no_op_for_every_legally_clean_source_kind(source_kind) -> None:
-    _, session = stage_session(source_kind=source_kind)
+def test_clean_save_is_no_op_for_canonical_source() -> None:
+    _, session = stage_session()
     before = session.observe()
     result = session._prepare_save(operation_id="save-a")
     after = session.observe()
@@ -770,7 +725,7 @@ def test_published_save_correlation_mismatch_is_an_invariant_not_ordinary_reject
 
 def test_equivalent_detailed_error_does_not_falsely_advance_session_revision() -> None:
     _, session = stage_session(
-        source_kind=session_module.DocumentSourceKind.LEGACY,
+        source_kind=session_module.DocumentSourceKind.RECOVERED,
     )
     edit_settings(session)
     first = session._prepare_save(operation_id="save-a")
@@ -1167,7 +1122,6 @@ def test_close_save_cancel_restores_dirty_ready_without_baseline_change() -> Non
 @pytest.mark.parametrize(
     "source_kind",
     (
-        session_module.DocumentSourceKind.LEGACY,
         session_module.DocumentSourceKind.RECOVERED,
     ),
 )
@@ -1385,7 +1339,7 @@ def test_staged_discard_is_terminal_and_idempotent() -> None:
             project,
             snapshot,
             session_module.DocumentSourceKind.CANONICAL,
-            "movix.project.v0.3",
+            "movix.project.v0.4",
             Path("E:/projects/discard.movix"),
             snapshot,
         )
@@ -1452,9 +1406,9 @@ def test_snapshot_algorithm_and_public_surface_are_single_after_cutover() -> Non
     assert "def project_semantic_snapshot" not in text
     assert "class ProjectSemanticSnapshot" not in text
     assert not (root / "src/movix/editing/_project_semantics.py").exists()
-    assert len(core.__all__) == len(set(core.__all__)) == 63
+    assert len(core.__all__) == len(set(core.__all__)) == 57
     assert len(editing.__all__) == len(set(editing.__all__)) == 18
-    assert len(app.__all__) == len(set(app.__all__)) == 132
+    assert len(app.__all__) == len(set(app.__all__)) == 134
     for name in (
         "ProjectSession",
         "ProjectSessionState",
@@ -1463,4 +1417,4 @@ def test_snapshot_algorithm_and_public_surface_are_single_after_cutover() -> Non
     ):
         assert name in app.__all__
         assert hasattr(app, name)
-    assert core.PROJECT_JSON_SCHEMA == "movix.project.v0.3"
+    assert core.PROJECT_JSON_SCHEMA == "movix.project.v0.4"

@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+from movix.core import create_project_semantic_snapshot
+
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
 from dataclasses import replace
 import json
 from fractions import Fraction
+import os
 from pathlib import Path
 from threading import Barrier, Event, Lock, get_ident
 
@@ -15,8 +18,6 @@ from movix.app import (
     CloseDirtyDecision,
     CloseProjectTabRequest,
     CloseTaskDecision,
-    LegacyMigrationDecision,
-    LegacyTimelineObservation,
     CloseTaskAction,
     CommandId,
     CommandResultStatus,
@@ -80,15 +81,19 @@ from movix.app.workspace import (
     WorkspaceInvariantError,
 )
 from movix.core import (
+    ExpectedMediaBaseline,
     FrameRate,
-    PROJECT_JSON_LEGACY_SCHEMAS,
+    LocalSemanticMediaTarget,
+    MediaPathFlavor,
+    PhysicalStreamSignature,
     ProgramCanvas,
     ProgramSettings,
     Project,
-    ProjectMigrationError,
-    ProjectMigrationErrorCode,
-    ProjectMigrationIntent,
-    ProjectMigrationMode,
+    ProjectFormatError,
+    ProjectFormatErrorCode,
+    StreamKind,
+    Time,
+    VideoStream,
 )
 from movix.editing import (
     ProjectEditRequest,
@@ -119,8 +124,8 @@ EXIT_PUBLIC_API_FAMILY = (
 def test_exit_public_api_family_is_exact_at_package_root() -> None:
     import movix.app as app_module
 
-    assert len(app_module.__all__) == 132
-    assert len(set(app_module.__all__)) == 132
+    assert len(app_module.__all__) == 134
+    assert len(set(app_module.__all__)) == 134
     for name in EXIT_PUBLIC_API_FAMILY:
         assert name in app_module.__all__
         assert getattr(app_module, name) is getattr(workspace_module, name)
@@ -130,31 +135,6 @@ def settings(*, width: int = 1_920) -> ProgramSettings:
     return ProgramSettings(
         FrameRate(25, 1),
         ProgramCanvas(width, 1_080, Fraction(1, 1)),
-    )
-
-
-def legacy_project_bytes(*, name: str = "Legacy") -> bytes:
-    return json.dumps(
-        {
-            "schema": "movix.project.v0.2",
-            "id": "legacy-project",
-            "name": name,
-            "assets": [],
-            "timelines": [],
-            "main_timeline_id": None,
-            "metadata": {},
-        }
-    ).encode("utf-8")
-
-
-def exact_empty_legacy_intent(decision: LegacyMigrationDecision) -> ProjectMigrationIntent:
-    return ProjectMigrationIntent(
-        ProjectMigrationMode.CREATE_EMPTY_GRAPH,
-        decision.sequence_id,
-        "Migrated Sequence",
-        decision.timeline_id,
-        "Migrated Timeline",
-        settings(),
     )
 
 
@@ -797,7 +777,7 @@ def test_clean_close_noncurrent_tab_preserves_current_tab(tmp_path: Path) -> Non
     assert committed.workspace_state.current_tab_id == b_tab.tab_id
     assert committed.workspace_state.tabs == (b_tab,)
     assert b_session.observe().state == b_before.state
-    assert b_session.observe().project.to_dict() == b_before.project.to_dict()
+    assert create_project_semantic_snapshot(b_session.observe().project) == create_project_semantic_snapshot(b_before.project)
 
 
 @pytest.fixture
@@ -811,21 +791,32 @@ def workspace_lifecycle_result_parts(tmp_path: Path):
         session_id=tab.session_id,
     )
     operation_id = "workspace-operation"
-    decision = LegacyMigrationDecision(
-        "legacy-decision",
+    decision = CloseDirtyDecision(
+        "close-dirty-decision-id",
         operation_id,
-        (tmp_path / "legacy.movix").resolve(),
-        "movix.project.v0.2",
-        ProjectMigrationMode.CREATE_EMPTY_GRAPH,
-        "sequence-id",
-        "timeline-id",
-        None,
+        tab.tab_id,
+        tab.session_id,
+        tab.tab_revision,
+        tab.session_revision,
+        tab.runtime_id,
+        tab.runtime_revision,
+        tab.runtime_generation,
+        "a" * 64,
+        (tmp_path / "close.movix").resolve(),
+        (ExitTabDecision.SAVE, ExitTabDecision.DISCARD),
     )
     continuation = WorkspaceLifecycleContinuation(
-        "legacy-continuation",
-        WorkspaceLifecycleContinuationKind.LEGACY_MIGRATION,
+        "close-dirty-continuation",
+        WorkspaceLifecycleContinuationKind.CLOSE_DIRTY,
         operation_id,
         decision.decision_id,
+        tab_id=tab.tab_id,
+        session_id=tab.session_id,
+        expected_tab_revision=tab.tab_revision,
+        expected_session_revision=tab.session_revision,
+        runtime_id=tab.runtime_id,
+        expected_runtime_revision=tab.runtime_revision,
+        expected_runtime_generation=tab.runtime_generation,
     )
     observation = session.observe()
     inner_no_op = ProjectSessionOperationResult(
@@ -895,44 +886,6 @@ def lifecycle_continuation(
         values["workspace_id"] = "workspace-id"
     values.update(overrides)
     return WorkspaceLifecycleContinuation(**values)
-
-
-def migration_intent() -> ProjectMigrationIntent:
-    return ProjectMigrationIntent(
-        ProjectMigrationMode.CREATE_EMPTY_GRAPH,
-        "sequence-id",
-        "Sequence",
-        "timeline-id",
-        "Timeline",
-        settings(),
-    )
-
-
-def legacy_timeline_observation(**overrides) -> LegacyTimelineObservation:
-    values = {
-        "timeline_id": "legacy-timeline-id",
-        "name": "Legacy Timeline",
-        "edit_rate": FrameRate(25, 1),
-    }
-    values.update(overrides)
-    return LegacyTimelineObservation(**values)
-
-
-def legacy_migration_decision(
-    tmp_path: Path, **overrides
-) -> LegacyMigrationDecision:
-    values = {
-        "decision_id": "legacy-decision-id",
-        "operation_id": "legacy-operation-id",
-        "path": (tmp_path / "legacy.movix").resolve(),
-        "source_schema": PROJECT_JSON_LEGACY_SCHEMAS[0],
-        "required_mode": ProjectMigrationMode.CREATE_EMPTY_GRAPH,
-        "sequence_id": "sequence-id",
-        "timeline_id": "target-timeline-id",
-        "source_timeline": None,
-    }
-    values.update(overrides)
-    return LegacyMigrationDecision(**values)
 
 
 def close_dirty_decision(tmp_path: Path, **overrides) -> CloseDirtyDecision:
@@ -3005,15 +2958,19 @@ def test_workspace_lifecycle_result_rejects_illegal_branches(
         "pending_decision_with_error": {**pending, "error": parts["error"]},
         "decision_operation_mismatch": {
             **pending,
-            "decision": LegacyMigrationDecision(
+            "decision": CloseDirtyDecision(
                 decision.decision_id,
                 "other-operation",
+                decision.tab_id,
+                decision.session_id,
+                decision.expected_tab_revision,
+                decision.expected_session_revision,
+                decision.runtime_id,
+                decision.expected_runtime_revision,
+                decision.expected_runtime_generation,
+                decision.semantic_sha256,
                 decision.path,
-                decision.source_schema,
-                decision.required_mode,
-                decision.sequence_id,
-                decision.timeline_id,
-                decision.source_timeline,
+                decision.allowed,
             ),
         },
         "continuation_operation_mismatch": {
@@ -3023,6 +2980,13 @@ def test_workspace_lifecycle_result_rejects_illegal_branches(
                 continuation.kind,
                 "other-operation",
                 continuation.decision_id,
+                tab_id=continuation.tab_id,
+                session_id=continuation.session_id,
+                expected_tab_revision=continuation.expected_tab_revision,
+                expected_session_revision=continuation.expected_session_revision,
+                runtime_id=continuation.runtime_id,
+                expected_runtime_revision=continuation.expected_runtime_revision,
+                expected_runtime_generation=continuation.expected_runtime_generation,
             ),
         },
         "continuation_decision_mismatch": {
@@ -3032,13 +2996,20 @@ def test_workspace_lifecycle_result_rejects_illegal_branches(
                 continuation.kind,
                 continuation.operation_id,
                 "other-decision",
+                tab_id=continuation.tab_id,
+                session_id=continuation.session_id,
+                expected_tab_revision=continuation.expected_tab_revision,
+                expected_session_revision=continuation.expected_session_revision,
+                runtime_id=continuation.runtime_id,
+                expected_runtime_revision=continuation.expected_runtime_revision,
+                expected_runtime_generation=continuation.expected_runtime_generation,
             ),
         },
         "continuation_kind_mismatch": {
             **pending,
             "continuation": WorkspaceLifecycleContinuation(
                 continuation.continuation_id,
-                WorkspaceLifecycleContinuationKind.CLOSE_DIRTY,
+                WorkspaceLifecycleContinuationKind.CLOSE_TASK,
                 continuation.operation_id,
                 continuation.decision_id,
                 None,
@@ -3319,7 +3290,6 @@ def test_workspace_lifecycle_result_rejects_stale_exit_child_continuation(
 @pytest.mark.parametrize(
     "kind",
     (
-        WorkspaceLifecycleContinuationKind.LEGACY_MIGRATION,
         WorkspaceLifecycleContinuationKind.CLOSE_DIRTY,
         WorkspaceLifecycleContinuationKind.CLOSE_TASK,
         WorkspaceLifecycleContinuationKind.EXIT_APPLICATION,
@@ -3340,10 +3310,7 @@ def test_workspace_lifecycle_continuation_accepts_closed_kind_correlation(
         continuation.expected_runtime_revision,
         continuation.expected_runtime_generation,
     )
-    if kind in (
-        WorkspaceLifecycleContinuationKind.LEGACY_MIGRATION,
-        WorkspaceLifecycleContinuationKind.EXIT_APPLICATION,
-    ):
+    if kind is WorkspaceLifecycleContinuationKind.EXIT_APPLICATION:
         assert correlation == (None,) * 7
     else:
         assert all(value is not None for value in correlation)
@@ -3367,14 +3334,14 @@ def test_workspace_lifecycle_continuation_rejects_invalid_base_identity(
 ) -> None:
     with pytest.raises(expected_exception):
         lifecycle_continuation(
-            WorkspaceLifecycleContinuationKind.LEGACY_MIGRATION,
+            WorkspaceLifecycleContinuationKind.CLOSE_DIRTY,
             **{field_name: value},
         )
 
 
 def test_workspace_lifecycle_continuation_rejects_invalid_kind() -> None:
     with pytest.raises(TypeError):
-        lifecycle_continuation("legacy_migration")
+        lifecycle_continuation("close_dirty")
 
 
 @pytest.mark.parametrize("workspace_id", (None, "", "   ", 7))
@@ -3422,7 +3389,6 @@ def test_exit_continuation_rejects_tab_or_runtime_correlation(
 @pytest.mark.parametrize(
     "kind",
     (
-        WorkspaceLifecycleContinuationKind.LEGACY_MIGRATION,
         WorkspaceLifecycleContinuationKind.CLOSE_DIRTY,
         WorkspaceLifecycleContinuationKind.CLOSE_TASK,
     ),
@@ -3432,28 +3398,6 @@ def test_non_exit_continuation_rejects_workspace_identity(
 ) -> None:
     with pytest.raises(ValueError):
         lifecycle_continuation(kind, workspace_id="workspace-id")
-
-
-@pytest.mark.parametrize(
-    ("field_name", "value"),
-    (
-        ("tab_id", "tab-id"),
-        ("session_id", "session-id"),
-        ("expected_tab_revision", 0),
-        ("expected_session_revision", 0),
-        ("runtime_id", "runtime-id"),
-        ("expected_runtime_revision", 0),
-        ("expected_runtime_generation", 0),
-    ),
-)
-def test_legacy_continuation_rejects_tab_or_runtime_correlation(
-    field_name: str, value: object
-) -> None:
-    with pytest.raises(ValueError):
-        lifecycle_continuation(
-            WorkspaceLifecycleContinuationKind.LEGACY_MIGRATION,
-            **{field_name: value},
-        )
 
 
 @pytest.mark.parametrize(
@@ -3524,7 +3468,7 @@ def test_close_continuation_rejects_invalid_revision(
 
 @pytest.mark.parametrize(
     "case",
-    ("cancel", "legacy", "close_dirty", "close_task", "exit"),
+    ("cancel", "close_dirty", "close_task", "exit"),
 )
 def test_continue_workspace_lifecycle_request_accepts_closed_payload_matrix(
     case: str,
@@ -3532,15 +3476,9 @@ def test_continue_workspace_lifecycle_request_accepts_closed_payload_matrix(
     cases = {
         "cancel": {
             "continuation": lifecycle_continuation(
-                WorkspaceLifecycleContinuationKind.LEGACY_MIGRATION
+                WorkspaceLifecycleContinuationKind.CLOSE_DIRTY
             ),
             "cancel": True,
-        },
-        "legacy": {
-            "continuation": lifecycle_continuation(
-                WorkspaceLifecycleContinuationKind.LEGACY_MIGRATION
-            ),
-            "migration_intent": migration_intent(),
         },
         "close_dirty": {
             "continuation": lifecycle_continuation(
@@ -3574,24 +3512,19 @@ def test_continue_workspace_lifecycle_request_accepts_closed_payload_matrix(
         ("invalid_cancel", TypeError),
         ("cancel_with_payload", ValueError),
         ("resume_without_payload", ValueError),
-        ("legacy_with_dirty", ValueError),
-        ("close_dirty_with_migration", ValueError),
-        ("close_task_with_dirty", ValueError),
         ("multiple_payloads", ValueError),
-        ("invalid_migration_type", TypeError),
         ("invalid_dirty_type", TypeError),
         ("invalid_task_type", TypeError),
         ("invalid_exit_plan_type", TypeError),
-        ("exit_with_dirty", ValueError),
-        ("legacy_with_exit_plan", ValueError),
+        ("dirty_payload_with_task_kind", ValueError),
+        ("task_payload_with_dirty_kind", ValueError),
+        ("exit_payload_with_close_kind", ValueError),
+        ("close_payload_with_exit_kind", ValueError),
     ),
 )
 def test_continue_workspace_lifecycle_request_rejects_illegal_payload_matrix(
     case: str, expected_exception: type[Exception]
 ) -> None:
-    legacy = lifecycle_continuation(
-        WorkspaceLifecycleContinuationKind.LEGACY_MIGRATION
-    )
     close_dirty = lifecycle_continuation(
         WorkspaceLifecycleContinuationKind.CLOSE_DIRTY
     )
@@ -3601,36 +3534,19 @@ def test_continue_workspace_lifecycle_request_rejects_illegal_payload_matrix(
     exit_application = lifecycle_continuation(
         WorkspaceLifecycleContinuationKind.EXIT_APPLICATION
     )
-    intent = migration_intent()
     cases = {
         "invalid_continuation": {"continuation": object(), "cancel": True},
-        "invalid_cancel": {"continuation": legacy, "cancel": 1},
+        "invalid_cancel": {"continuation": close_dirty, "cancel": 1},
         "cancel_with_payload": {
-            "continuation": legacy,
-            "migration_intent": intent,
+            "continuation": close_dirty,
+            "dirty_decision": ExitTabDecision.SAVE,
             "cancel": True,
         },
-        "resume_without_payload": {"continuation": legacy},
-        "legacy_with_dirty": {
-            "continuation": legacy,
-            "dirty_decision": ExitTabDecision.DISCARD,
-        },
-        "close_dirty_with_migration": {
-            "continuation": close_dirty,
-            "migration_intent": intent,
-        },
-        "close_task_with_dirty": {
-            "continuation": close_task,
-            "dirty_decision": ExitTabDecision.SAVE,
-        },
+        "resume_without_payload": {"continuation": close_dirty},
         "multiple_payloads": {
-            "continuation": legacy,
-            "migration_intent": intent,
+            "continuation": close_dirty,
             "dirty_decision": ExitTabDecision.SAVE,
-        },
-        "invalid_migration_type": {
-            "continuation": legacy,
-            "migration_intent": object(),
+            "task_action": CloseTaskAction.WAIT,
         },
         "invalid_dirty_type": {
             "continuation": close_dirty,
@@ -3644,164 +3560,26 @@ def test_continue_workspace_lifecycle_request_rejects_illegal_payload_matrix(
             "continuation": exit_application,
             "exit_plan": object(),
         },
-        "exit_with_dirty": {
-            "continuation": exit_application,
+        "dirty_payload_with_task_kind": {
+            "continuation": close_task,
             "dirty_decision": ExitTabDecision.SAVE,
         },
-        "legacy_with_exit_plan": {
-            "continuation": legacy,
+        "task_payload_with_dirty_kind": {
+            "continuation": close_dirty,
+            "task_action": CloseTaskAction.WAIT,
+        },
+        "exit_payload_with_close_kind": {
+            "continuation": close_dirty,
             "exit_plan": exit_workspace_plan(),
+        },
+        "close_payload_with_exit_kind": {
+            "continuation": exit_application,
+            "dirty_decision": ExitTabDecision.SAVE,
         },
     }
 
     with pytest.raises(expected_exception):
         ContinueWorkspaceLifecycleRequest(**cases[case])
-
-
-@pytest.mark.parametrize("source_schema", PROJECT_JSON_LEGACY_SCHEMAS)
-@pytest.mark.parametrize(
-    "required_mode",
-    (
-        ProjectMigrationMode.CREATE_EMPTY_GRAPH,
-        ProjectMigrationMode.USE_EXISTING_GRAPH,
-    ),
-)
-def test_legacy_migration_decision_accepts_closed_timeline_matrix(
-    tmp_path: Path,
-    source_schema: str,
-    required_mode: ProjectMigrationMode,
-) -> None:
-    source_timeline = None
-    timeline_id = "target-timeline-id"
-    if required_mode is ProjectMigrationMode.USE_EXISTING_GRAPH:
-        source_timeline = legacy_timeline_observation()
-        timeline_id = source_timeline.timeline_id
-
-    decision = legacy_migration_decision(
-        tmp_path,
-        source_schema=source_schema,
-        required_mode=required_mode,
-        timeline_id=timeline_id,
-        source_timeline=source_timeline,
-    )
-
-    assert decision.source_schema == source_schema
-    assert decision.required_mode is required_mode
-    assert decision.source_timeline is source_timeline
-
-
-@pytest.mark.parametrize(
-    ("value", "expected_exception"),
-    ((7, TypeError), ("", ValueError), ("   ", ValueError)),
-)
-def test_legacy_timeline_observation_rejects_invalid_identity(
-    value: object, expected_exception: type[Exception]
-) -> None:
-    with pytest.raises(expected_exception):
-        legacy_timeline_observation(timeline_id=value)
-
-
-@pytest.mark.parametrize(
-    ("value", "expected_exception"),
-    (
-        (7, TypeError),
-        ("", ValueError),
-        ("   ", ValueError),
-        (" Legacy Timeline", ValueError),
-        ("Legacy Timeline ", ValueError),
-    ),
-)
-def test_legacy_timeline_observation_rejects_invalid_name(
-    value: object, expected_exception: type[Exception]
-) -> None:
-    with pytest.raises(expected_exception):
-        legacy_timeline_observation(name=value)
-
-
-@pytest.mark.parametrize("value", ("25/1", object()))
-def test_legacy_timeline_observation_rejects_invalid_edit_rate(value: object) -> None:
-    with pytest.raises(TypeError):
-        legacy_timeline_observation(edit_rate=value)
-
-
-@pytest.mark.parametrize(
-    "field_name",
-    ("decision_id", "operation_id", "sequence_id", "timeline_id"),
-)
-@pytest.mark.parametrize(
-    ("value", "expected_exception"),
-    ((7, TypeError), ("", ValueError), ("   ", ValueError)),
-)
-def test_legacy_migration_decision_rejects_invalid_identity(
-    tmp_path: Path,
-    field_name: str,
-    value: object,
-    expected_exception: type[Exception],
-) -> None:
-    with pytest.raises(expected_exception):
-        legacy_migration_decision(tmp_path, **{field_name: value})
-
-
-@pytest.mark.parametrize(
-    ("value", "expected_exception"),
-    (("C:/legacy.movix", TypeError), (Path("legacy.movix"), ValueError)),
-)
-def test_legacy_migration_decision_requires_absolute_path(
-    tmp_path: Path, value: object, expected_exception: type[Exception]
-) -> None:
-    with pytest.raises(expected_exception):
-        legacy_migration_decision(tmp_path, path=value)
-
-
-@pytest.mark.parametrize(
-    ("value", "expected_exception"),
-    ((7, TypeError), ("movix.project.v0.3", ValueError), ("unknown", ValueError)),
-)
-def test_legacy_migration_decision_rejects_invalid_source_schema(
-    tmp_path: Path, value: object, expected_exception: type[Exception]
-) -> None:
-    with pytest.raises(expected_exception):
-        legacy_migration_decision(tmp_path, source_schema=value)
-
-
-def test_legacy_migration_decision_rejects_invalid_mode(tmp_path: Path) -> None:
-    with pytest.raises(TypeError):
-        legacy_migration_decision(tmp_path, required_mode="create_empty_graph")
-
-
-def test_legacy_migration_decision_rejects_invalid_source_type(
-    tmp_path: Path,
-) -> None:
-    with pytest.raises(TypeError):
-        legacy_migration_decision(tmp_path, source_timeline=object())
-
-
-def test_create_empty_graph_rejects_source_timeline(tmp_path: Path) -> None:
-    with pytest.raises(ValueError):
-        legacy_migration_decision(
-            tmp_path,
-            source_timeline=legacy_timeline_observation(),
-        )
-
-
-def test_use_existing_graph_requires_source_timeline(tmp_path: Path) -> None:
-    with pytest.raises(ValueError):
-        legacy_migration_decision(
-            tmp_path,
-            required_mode=ProjectMigrationMode.USE_EXISTING_GRAPH,
-        )
-
-
-def test_use_existing_graph_requires_exact_source_timeline_id(
-    tmp_path: Path,
-) -> None:
-    with pytest.raises(ValueError):
-        legacy_migration_decision(
-            tmp_path,
-            required_mode=ProjectMigrationMode.USE_EXISTING_GRAPH,
-            timeline_id="other-timeline-id",
-            source_timeline=legacy_timeline_observation(),
-        )
 
 
 @pytest.mark.parametrize(
@@ -3865,7 +3643,7 @@ def test_workspace_close_dirty_owner_constructs_valid_decision(
     assert result.continuation.expected_session_revision == prepared_tab.session_revision
     assert result.continuation.expected_runtime_revision == tab.runtime_revision
     assert result.continuation.expected_runtime_generation == tab.runtime_generation
-    assert prepared_observation.project.to_dict() == before.project.to_dict()
+    assert create_project_semantic_snapshot(prepared_observation.project) == create_project_semantic_snapshot(before.project)
     assert prepared_observation.editing.history == before.editing.history
 
     version = session.editing.observe().version
@@ -3927,7 +3705,7 @@ def test_dirty_close_cancel_restores_exact_ready_session(tmp_path: Path) -> None
         == pending.workspace_state.workspace_revision + 1
     )
     assert cancelled.workspace_state.current_tab_id == after_tab.tab_id
-    assert after.project.to_dict() == before.project.to_dict()
+    assert create_project_semantic_snapshot(after.project) == create_project_semantic_snapshot(before.project)
     assert after.semantic_snapshot == before.semantic_snapshot
     assert after.editing.history == before.editing.history
     assert after.state.path == before.state.path
@@ -3995,14 +3773,14 @@ def test_dirty_close_cancel_keeps_new_current_tab_unchanged(tmp_path: Path) -> N
     assert a_after_tab.status is ProjectTabStatus.READY
     assert a_after.state.status is ProjectSessionStatus.READY
     assert a_after.state.is_dirty
-    assert a_after.project.to_dict() == a_before.project.to_dict()
+    assert create_project_semantic_snapshot(a_after.project) == create_project_semantic_snapshot(a_before.project)
     assert a_after.editing.history == a_before.editing.history
     assert b_after == b_before
     b_session_after = b_session.observe()
     assert b_session_after.state == b_session_before.state
     assert b_session_after.semantic_snapshot == b_session_before.semantic_snapshot
     assert b_session_after.editing == b_session_before.editing
-    assert b_session_after.project.to_dict() == b_session_before.project.to_dict()
+    assert create_project_semantic_snapshot(b_session_after.project) == create_project_semantic_snapshot(b_session_before.project)
     assert (
         cancelled.workspace_state.workspace_revision
         == switched_to_b.workspace_state.workspace_revision + 1
@@ -4299,7 +4077,7 @@ def test_dirty_close_discard_keeps_new_current_tab_unchanged(
     assert b_session_after.state == b_session_before.state
     assert b_session_after.semantic_snapshot == b_session_before.semantic_snapshot
     assert b_session_after.editing == b_session_before.editing
-    assert b_session_after.project.to_dict() == b_session_before.project.to_dict()
+    assert create_project_semantic_snapshot(b_session_after.project) == create_project_semantic_snapshot(b_session_before.project)
     assert a_target.read_bytes() == source_bytes_before
 
 
@@ -4700,7 +4478,7 @@ def test_dirty_close_save_keeps_new_current_tab_unchanged(tmp_path: Path) -> Non
     assert committed.workspace_state.current_tab_id == b_tab.tab_id
     assert committed.workspace_state.tabs == (b_before,)
     assert b_session.observe().state == b_session_before.state
-    assert b_session.observe().project.to_dict() == b_session_before.project.to_dict()
+    assert create_project_semantic_snapshot(b_session.observe().project) == create_project_semantic_snapshot(b_session_before.project)
 
 
 def test_close_continuation_mismatch_does_not_touch_exact_pending(
@@ -4758,7 +4536,7 @@ def test_close_continuation_mismatch_does_not_touch_exact_pending(
     assert session_after.state == session_before.state
     assert session_after.semantic_snapshot == session_before.semantic_snapshot
     assert session_after.editing == session_before.editing
-    assert session_after.project.to_dict() == session_before.project.to_dict()
+    assert create_project_semantic_snapshot(session_after.project) == create_project_semantic_snapshot(session_before.project)
 
 
 @pytest.mark.parametrize(
@@ -4902,7 +4680,7 @@ def test_close_task_decision_rejects_invalid_allowed(
         close_task_decision(allowed=value)
 
 
-def test_new_edit_undo_redo_save_open_is_one_v03_project_chain(tmp_path: Path) -> None:
+def test_new_edit_undo_redo_save_open_is_one_v04_project_chain(tmp_path: Path) -> None:
     target = (tmp_path / "project.movix").resolve()
     workspace = Workspace()
 
@@ -4938,9 +4716,11 @@ def test_new_edit_undo_redo_save_open_is_one_v03_project_chain(tmp_path: Path) -
         before_save.editing.history
     )
     document = json.loads(target.read_text(encoding="utf-8"))
-    assert document["schema"] == "movix.project.v0.3"
+    assert document["schema"] == "movix.project.v0.4"
     assert document["sequence"]["program_settings"]["canvas"]["width_pixels"] == 1_280
-    assert Project.load_json(target).to_dict() == session.observe().project.to_dict()
+    assert create_project_semantic_snapshot(
+        Project.load_json(target)
+    ) == create_project_semantic_snapshot(session.observe().project)
 
     reopened = Workspace()
     result = reopened.open_project(
@@ -4982,723 +4762,9 @@ def test_two_tabs_are_unique_and_save_as_cannot_take_an_owned_path(tmp_path: Pat
     assert workspace.observe().tabs[0].is_dirty
 
 
-def test_legacy_open_requires_exact_explicit_migration_intent(tmp_path: Path) -> None:
-    source = (tmp_path / "legacy.movix").resolve()
-    source.write_bytes(legacy_project_bytes())
-    original_source_bytes = source.read_bytes()
-    workspace = Workspace()
-    pending = workspace.open_project(
-        OpenWorkspaceProjectRequest(source, workspace.observe().workspace_revision)
-    )
-    assert pending.status is WorkspaceLifecycleResultStatus.PENDING
-    assert pending.pending_kind is WorkspaceLifecyclePendingKind.DECISION_REQUIRED
-    assert pending.decision is not None and pending.continuation is not None
 
-    decision = pending.decision
-    completed = workspace.continue_lifecycle(
-        ContinueWorkspaceLifecycleRequest(
-            pending.continuation,
-            migration_intent=exact_empty_legacy_intent(decision),
-        )
-    )
-    assert completed.status is WorkspaceLifecycleResultStatus.COMMITTED
-    tab = workspace.observe().tabs[0]
-    assert (
-        completed.workspace_state.workspace_revision
-        == pending.workspace_state.workspace_revision + 1
-    )
-    assert completed.workspace_state.current_tab_id == tab.tab_id
-    assert len(completed.workspace_state.tabs) == 1
-    assert tab.source_kind is DocumentSourceKind.LEGACY
-    assert tab.path == source
-    assert not tab.is_dirty
-    assert workspace._reservations == {}
-    assert pending.continuation.continuation_id not in workspace._pending_legacy
-    session = workspace.get_project_session(tab_id=tab.tab_id, session_id=tab.session_id)
-    assert session.observe().project.sequence.name == "Migrated Sequence"
-    assert source.read_bytes() == original_source_bytes
 
-
-def test_legacy_success_commit_blocks_observer_until_complete_tab(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    source = (tmp_path / "legacy.movix").resolve()
-    source.write_bytes(legacy_project_bytes())
-    workspace = Workspace()
-    pending = workspace.open_project(
-        OpenWorkspaceProjectRequest(source, workspace.observe().workspace_revision)
-    )
-    assert pending.decision is not None and pending.continuation is not None
-    continuation = pending.continuation
-    request = ContinueWorkspaceLifecycleRequest(
-        continuation,
-        migration_intent=exact_empty_legacy_intent(pending.decision),
-    )
-    commit_entered = Event()
-    release_commit = Event()
-    observer_returned = Event()
-    real_consume = workspace_module._StagedProjectSession._consume_for_workspace_commit
-
-    class TrackingLock:
-        def __init__(self, lock) -> None:
-            self._lock = lock
-            self.observer_thread_id = None
-            self.observer_attempted = Event()
-
-        def __enter__(self):
-            if get_ident() == self.observer_thread_id:
-                self.observer_attempted.set()
-            self._lock.acquire()
-            return self
-
-        def __exit__(self, exc_type, exc_value, traceback) -> bool:
-            self._lock.release()
-            return False
-
-    tracking_lock = TrackingLock(workspace._lock)
-    workspace._lock = tracking_lock
-
-    def blocking_consume(staged, *, operation_id):
-        commit_entered.set()
-        if not release_commit.wait(timeout=5):
-            raise AssertionError("legacy commit test gate was not released")
-        return real_consume(staged, operation_id=operation_id)
-
-    def observe_during_commit():
-        tracking_lock.observer_thread_id = get_ident()
-        try:
-            return workspace.observe()
-        finally:
-            observer_returned.set()
-
-    monkeypatch.setattr(
-        workspace_module._StagedProjectSession,
-        "_consume_for_workspace_commit",
-        blocking_consume,
-    )
-    with ThreadPoolExecutor(max_workers=2) as executor:
-        commit_future = executor.submit(workspace.continue_lifecycle, request)
-        try:
-            assert commit_entered.wait(timeout=5)
-            assert continuation.continuation_id in workspace._pending_legacy
-            assert workspace._tabs == []
-            assert pending.operation_id in workspace._reservations
-
-            observe_future = executor.submit(observe_during_commit)
-            assert tracking_lock.observer_attempted.wait(timeout=5)
-            assert not observer_returned.is_set()
-        finally:
-            release_commit.set()
-        committed = commit_future.result(timeout=5)
-        observed = observe_future.result(timeout=5)
-
-    assert committed.status is WorkspaceLifecycleResultStatus.COMMITTED
-    assert observer_returned.is_set()
-    assert observed == committed.workspace_state
-    assert observed.workspace_revision == pending.workspace_state.workspace_revision + 1
-    assert len(observed.tabs) == 1
-    assert observed.current_tab_id == observed.tabs[0].tab_id
-    assert observed.operations == ()
-    assert continuation.continuation_id not in workspace._pending_legacy
-    assert workspace._reservations == {}
-
-
-def test_legacy_final_guard_consumes_source_bytes_change_after_stage(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    source = (tmp_path / "legacy.movix").resolve()
-    source.write_bytes(legacy_project_bytes())
-    changed_source_bytes = legacy_project_bytes(name="Changed after staging")
-    workspace = Workspace()
-    pending = workspace.open_project(
-        OpenWorkspaceProjectRequest(source, workspace.observe().workspace_revision)
-    )
-    assert pending.decision is not None and pending.continuation is not None
-    request = ContinueWorkspaceLifecycleRequest(
-        pending.continuation,
-        migration_intent=exact_empty_legacy_intent(pending.decision),
-    )
-    real_migrate = workspace_module.migrate_legacy_project
-    real_stage = workspace_module._stage_project_session
-    real_discard = workspace_module._StagedProjectSession.discard
-    migration_calls = 0
-    stage_calls = 0
-    discarded = []
-    staged_sessions = []
-
-    def count_migration(*args, **kwargs):
-        nonlocal migration_calls
-        migration_calls += 1
-        return real_migrate(*args, **kwargs)
-
-    def stage_then_change_source(*args, **kwargs):
-        nonlocal stage_calls
-        stage_calls += 1
-        staged = real_stage(*args, **kwargs)
-        staged_sessions.append(staged)
-        source.write_bytes(changed_source_bytes)
-        return staged
-
-    def count_discard(staged, *, operation_id):
-        discarded.append(staged)
-        return real_discard(staged, operation_id=operation_id)
-
-    monkeypatch.setattr(workspace_module, "migrate_legacy_project", count_migration)
-    monkeypatch.setattr(workspace_module, "_stage_project_session", stage_then_change_source)
-    monkeypatch.setattr(
-        workspace_module._StagedProjectSession,
-        "discard",
-        count_discard,
-    )
-    rejected = workspace.continue_lifecycle(request)
-
-    assert rejected.status is WorkspaceLifecycleResultStatus.REJECTED
-    assert isinstance(rejected.error, WorkspaceOperationError)
-    assert rejected.error.code is WorkspaceOperationErrorCode.OPERATION_STALE
-    assert dict(rejected.error.details) == {"reason": "source_bytes_changed"}
-    assert (
-        rejected.workspace_state.workspace_revision
-        == pending.workspace_state.workspace_revision + 1
-    )
-    assert rejected.workspace_state.tabs == ()
-    assert migration_calls == 1
-    assert stage_calls == 1
-    assert discarded == staged_sessions
-    assert len(discarded) == 1
-    with pytest.raises(RuntimeError, match="no longer available"):
-        discarded[0].session
-    assert workspace._reservations == {}
-    assert pending.continuation.continuation_id not in workspace._pending_legacy
-    assert source.read_bytes() == changed_source_bytes
-
-    before_replay = workspace.observe()
-    replay = workspace.continue_lifecycle(request)
-    assert replay.status is WorkspaceLifecycleResultStatus.REJECTED
-    assert isinstance(replay.error, WorkspaceOperationError)
-    assert replay.error.code is WorkspaceOperationErrorCode.OPERATION_STALE
-    assert dict(replay.error.details) == {"reason": "unknown"}
-    assert replay.workspace_state == before_replay
-    assert migration_calls == 1
-    assert stage_calls == 1
-    assert len(discarded) == 1
-
-
-def test_legacy_final_guard_consumes_same_bytes_identity_replacement_after_stage(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    source = (tmp_path / "legacy.movix").resolve()
-    replacement = (tmp_path / "replacement.movix").resolve()
-    original_source_bytes = legacy_project_bytes()
-    source.write_bytes(original_source_bytes)
-    workspace = Workspace()
-    pending = workspace.open_project(
-        OpenWorkspaceProjectRequest(source, workspace.observe().workspace_revision)
-    )
-    assert pending.decision is not None and pending.continuation is not None
-    request = ContinueWorkspaceLifecycleRequest(
-        pending.continuation,
-        migration_intent=exact_empty_legacy_intent(pending.decision),
-    )
-    baseline_identity = workspace._pending_legacy[
-        pending.continuation.continuation_id
-    ].identity
-    real_migrate = workspace_module.migrate_legacy_project
-    real_stage = workspace_module._stage_project_session
-    real_discard = workspace_module._StagedProjectSession.discard
-    migration_calls = 0
-    stage_calls = 0
-    discarded = []
-    staged_sessions = []
-
-    def count_migration(*args, **kwargs):
-        nonlocal migration_calls
-        migration_calls += 1
-        return real_migrate(*args, **kwargs)
-
-    def stage_then_replace_source(*args, **kwargs):
-        nonlocal stage_calls
-        stage_calls += 1
-        staged = real_stage(*args, **kwargs)
-        staged_sessions.append(staged)
-        replacement.write_bytes(original_source_bytes)
-        replacement.replace(source)
-        return staged
-
-    def count_discard(staged, *, operation_id):
-        discarded.append(staged)
-        return real_discard(staged, operation_id=operation_id)
-
-    monkeypatch.setattr(workspace_module, "migrate_legacy_project", count_migration)
-    monkeypatch.setattr(workspace_module, "_stage_project_session", stage_then_replace_source)
-    monkeypatch.setattr(
-        workspace_module._StagedProjectSession,
-        "discard",
-        count_discard,
-    )
-    rejected = workspace.continue_lifecycle(request)
-
-    assert rejected.status is WorkspaceLifecycleResultStatus.REJECTED
-    assert isinstance(rejected.error, WorkspaceOperationError)
-    assert rejected.error.code is WorkspaceOperationErrorCode.PATH_IDENTITY_CHANGED
-    assert dict(rejected.error.details) == {
-        "observation": "before_read",
-        "reason": "source_identity_changed",
-    }
-    assert (
-        rejected.workspace_state.workspace_revision
-        == pending.workspace_state.workspace_revision + 1
-    )
-    assert rejected.workspace_state.tabs == ()
-    assert migration_calls == 1
-    assert stage_calls == 1
-    assert discarded == staged_sessions
-    assert len(discarded) == 1
-    with pytest.raises(RuntimeError, match="no longer available"):
-        discarded[0].session
-    assert workspace._reservations == {}
-    assert pending.continuation.continuation_id not in workspace._pending_legacy
-    assert source.read_bytes() == original_source_bytes
-    fresh_identity = workspace._identity_port.inspect(
-        source, _ProjectPathInspectionPurpose.PREPUBLICATION
-    )
-    assert fresh_identity.object_key != baseline_identity.object_key
-
-    before_replay = workspace.observe()
-    replay = workspace.continue_lifecycle(request)
-    assert replay.status is WorkspaceLifecycleResultStatus.REJECTED
-    assert isinstance(replay.error, WorkspaceOperationError)
-    assert replay.error.code is WorkspaceOperationErrorCode.OPERATION_STALE
-    assert dict(replay.error.details) == {"reason": "unknown"}
-    assert replay.workspace_state == before_replay
-    assert migration_calls == 1
-    assert stage_calls == 1
-    assert len(discarded) == 1
-
-
-@pytest.mark.parametrize("mismatch_field", ("mode", "sequence_id", "timeline_id"))
-def test_claimed_legacy_decision_mismatch_consumes_operation(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    mismatch_field: str,
-) -> None:
-    source = (tmp_path / "legacy.movix").resolve()
-    source.write_bytes(legacy_project_bytes())
-    workspace = Workspace()
-    pending = workspace.open_project(
-        OpenWorkspaceProjectRequest(source, workspace.observe().workspace_revision)
-    )
-    assert pending.decision is not None and pending.continuation is not None
-    decision = pending.decision
-    exact_intent = exact_empty_legacy_intent(decision)
-    if mismatch_field == "mode":
-        mismatched_intent = ProjectMigrationIntent(
-            ProjectMigrationMode.USE_EXISTING_GRAPH,
-            exact_intent.sequence_id,
-            exact_intent.sequence_name,
-            exact_intent.timeline_id,
-            None,
-            exact_intent.program_settings,
-        )
-    else:
-        mismatched_intent = ProjectMigrationIntent(
-            exact_intent.mode,
-            "different-sequence"
-            if mismatch_field == "sequence_id"
-            else exact_intent.sequence_id,
-            exact_intent.sequence_name,
-            "different-timeline"
-            if mismatch_field == "timeline_id"
-            else exact_intent.timeline_id,
-            exact_intent.timeline_name,
-            exact_intent.program_settings,
-        )
-    request = ContinueWorkspaceLifecycleRequest(
-        pending.continuation,
-        migration_intent=mismatched_intent,
-    )
-    migration_calls = 0
-    stage_calls = 0
-
-    def reject_migration(*args, **kwargs):
-        nonlocal migration_calls
-        migration_calls += 1
-        raise AssertionError("decision mismatch must not enter Core migration")
-
-    def reject_stage(*args, **kwargs):
-        nonlocal stage_calls
-        stage_calls += 1
-        raise AssertionError("decision mismatch must not stage a session")
-
-    monkeypatch.setattr(workspace_module, "migrate_legacy_project", reject_migration)
-    monkeypatch.setattr(workspace_module, "_stage_project_session", reject_stage)
-    rejected = workspace.continue_lifecycle(request)
-
-    assert rejected.status is WorkspaceLifecycleResultStatus.REJECTED
-    assert isinstance(rejected.error, WorkspaceOperationError)
-    assert rejected.error.code is WorkspaceOperationErrorCode.OPERATION_STALE
-    assert dict(rejected.error.details) == {"reason": "decision_mismatch"}
-    assert (
-        rejected.workspace_state.workspace_revision
-        == pending.workspace_state.workspace_revision + 1
-    )
-    assert rejected.workspace_state.tabs == ()
-    assert workspace._reservations == {}
-    assert pending.continuation.continuation_id not in workspace._pending_legacy
-    assert migration_calls == 0
-    assert stage_calls == 0
-
-    before_replay = workspace.observe()
-    replay = workspace.continue_lifecycle(request)
-    assert replay.status is WorkspaceLifecycleResultStatus.REJECTED
-    assert isinstance(replay.error, WorkspaceOperationError)
-    assert replay.error.code is WorkspaceOperationErrorCode.OPERATION_STALE
-    assert dict(replay.error.details) == {"reason": "unknown"}
-    assert replay.workspace_state == before_replay
-    assert migration_calls == 0
-    assert stage_calls == 0
-
-
-def test_legacy_migration_resume_is_single_flight(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    source = (tmp_path / "legacy.movix").resolve()
-    source.write_bytes(legacy_project_bytes())
-    workspace = Workspace()
-    pending = workspace.open_project(
-        OpenWorkspaceProjectRequest(source, workspace.observe().workspace_revision)
-    )
-    assert pending.decision is not None and pending.continuation is not None
-    continuation = pending.continuation
-    request = ContinueWorkspaceLifecycleRequest(
-        continuation,
-        migration_intent=exact_empty_legacy_intent(pending.decision),
-    )
-    migration_entered = Event()
-    release_migration = Event()
-    migration_calls = 0
-    real_migrate = workspace_module.migrate_legacy_project
-
-    def blocking_migrate(*args, **kwargs):
-        nonlocal migration_calls
-        migration_calls += 1
-        migration_entered.set()
-        if not release_migration.wait(timeout=5):
-            raise AssertionError("migration test gate was not released")
-        return real_migrate(*args, **kwargs)
-
-    monkeypatch.setattr(workspace_module, "migrate_legacy_project", blocking_migrate)
-    with ThreadPoolExecutor(max_workers=1) as executor:
-        first_future = executor.submit(workspace.continue_lifecycle, request)
-        try:
-            assert migration_entered.wait(timeout=5)
-            in_flight_state = workspace.observe()
-            in_flight_pending = workspace._pending_legacy[continuation.continuation_id]
-            in_flight_reservations = dict(workspace._reservations)
-
-            second = workspace.continue_lifecycle(request)
-
-            assert second.status is WorkspaceLifecycleResultStatus.REJECTED
-            assert isinstance(second.error, WorkspaceOperationError)
-            assert second.error.code is WorkspaceOperationErrorCode.OPERATION_STALE
-            assert dict(second.error.details) == {"reason": "in_flight"}
-            assert second.workspace_state == in_flight_state
-            assert workspace._pending_legacy[continuation.continuation_id] is in_flight_pending
-            assert workspace._reservations == in_flight_reservations
-            assert migration_calls == 1
-        finally:
-            release_migration.set()
-        first = first_future.result(timeout=5)
-
-    assert first.status is WorkspaceLifecycleResultStatus.COMMITTED
-    assert migration_calls == 1
-    assert len(workspace.observe().tabs) == 1
-    assert workspace._reservations == {}
-    assert continuation.continuation_id not in workspace._pending_legacy
-
-    before_replay = workspace.observe()
-    replay = workspace.continue_lifecycle(request)
-    assert replay.status is WorkspaceLifecycleResultStatus.REJECTED
-    assert isinstance(replay.error, WorkspaceOperationError)
-    assert replay.error.code is WorkspaceOperationErrorCode.OPERATION_STALE
-    assert dict(replay.error.details) == {"reason": "unknown"}
-    assert replay.workspace_state == before_replay
-    assert migration_calls == 1
-
-
-def test_legacy_continuation_mismatch_does_not_touch_exact_pending(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    source = (tmp_path / "legacy.movix").resolve()
-    source.write_bytes(legacy_project_bytes())
-    workspace = Workspace()
-    pending = workspace.open_project(
-        OpenWorkspaceProjectRequest(source, workspace.observe().workspace_revision)
-    )
-    assert pending.decision is not None and pending.continuation is not None
-    exact = pending.continuation
-    mismatched = WorkspaceLifecycleContinuation(
-        exact.continuation_id,
-        exact.kind,
-        exact.operation_id,
-        "different-decision",
-    )
-    pending_before = workspace._pending_legacy[exact.continuation_id]
-    reservations_before = dict(workspace._reservations)
-    migration_calls = 0
-
-    def reject_migration(*args, **kwargs):
-        nonlocal migration_calls
-        migration_calls += 1
-        raise AssertionError("mismatched continuation must not enter Core migration")
-
-    monkeypatch.setattr(workspace_module, "migrate_legacy_project", reject_migration)
-    rejected = workspace.continue_lifecycle(
-        ContinueWorkspaceLifecycleRequest(
-            mismatched,
-            migration_intent=exact_empty_legacy_intent(pending.decision),
-        )
-    )
-
-    assert rejected.status is WorkspaceLifecycleResultStatus.REJECTED
-    assert isinstance(rejected.error, WorkspaceOperationError)
-    assert rejected.error.code is WorkspaceOperationErrorCode.OPERATION_STALE
-    assert dict(rejected.error.details) == {"reason": "mismatch"}
-    assert rejected.workspace_state == pending.workspace_state
-    assert workspace._pending_legacy[exact.continuation_id] is pending_before
-    assert workspace._reservations == reservations_before
-    assert migration_calls == 0
-
-    cancelled = workspace.continue_lifecycle(
-        ContinueWorkspaceLifecycleRequest(exact, cancel=True)
-    )
-    assert cancelled.status is WorkspaceLifecycleResultStatus.CANCELLED
-
-
-def test_legacy_cancel_is_single_flight(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    source = (tmp_path / "legacy.movix").resolve()
-    source.write_bytes(legacy_project_bytes())
-    workspace = Workspace()
-    pending = workspace.open_project(
-        OpenWorkspaceProjectRequest(source, workspace.observe().workspace_revision)
-    )
-    assert pending.continuation is not None
-    continuation = pending.continuation
-    request = ContinueWorkspaceLifecycleRequest(continuation, cancel=True)
-    start = Barrier(3)
-    consume_lock = Lock()
-    consume_calls = 0
-    real_consume = workspace._consume_pending_legacy
-
-    def counted_consume(*args, **kwargs):
-        nonlocal consume_calls
-        with consume_lock:
-            consume_calls += 1
-        return real_consume(*args, **kwargs)
-
-    def cancel_after_barrier():
-        start.wait(timeout=5)
-        return workspace.continue_lifecycle(request)
-
-    monkeypatch.setattr(workspace, "_consume_pending_legacy", counted_consume)
-    with ThreadPoolExecutor(max_workers=2) as executor:
-        futures = [executor.submit(cancel_after_barrier) for _ in range(2)]
-        start.wait(timeout=5)
-        results = [future.result(timeout=5) for future in futures]
-
-    cancelled = [
-        result
-        for result in results
-        if result.status is WorkspaceLifecycleResultStatus.CANCELLED
-    ]
-    rejected = [
-        result
-        for result in results
-        if result.status is WorkspaceLifecycleResultStatus.REJECTED
-    ]
-    assert len(cancelled) == 1
-    assert len(rejected) == 1
-    assert isinstance(rejected[0].error, WorkspaceOperationError)
-    assert rejected[0].error.code is WorkspaceOperationErrorCode.OPERATION_STALE
-    assert dict(rejected[0].error.details)["reason"] in {"in_flight", "unknown"}
-    assert consume_calls == 1
-    assert workspace.observe().workspace_revision == pending.workspace_state.workspace_revision + 1
-    assert workspace.observe().tabs == ()
-    assert workspace._reservations == {}
-    assert continuation.continuation_id not in workspace._pending_legacy
-
-    before_replay = workspace.observe()
-    replay = workspace.continue_lifecycle(request)
-    assert replay.status is WorkspaceLifecycleResultStatus.REJECTED
-    assert isinstance(replay.error, WorkspaceOperationError)
-    assert replay.error.code is WorkspaceOperationErrorCode.OPERATION_STALE
-    assert dict(replay.error.details) == {"reason": "unknown"}
-    assert replay.workspace_state == before_replay
-    assert consume_calls == 1
-
-
-def test_retryable_legacy_core_error_restores_available_claim(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    source = (tmp_path / "legacy.movix").resolve()
-    source.write_bytes(legacy_project_bytes())
-    workspace = Workspace()
-    pending = workspace.open_project(
-        OpenWorkspaceProjectRequest(source, workspace.observe().workspace_revision)
-    )
-    assert pending.decision is not None and pending.continuation is not None
-    continuation = pending.continuation
-    request = ContinueWorkspaceLifecycleRequest(
-        continuation,
-        migration_intent=exact_empty_legacy_intent(pending.decision),
-    )
-    reservation_before = dict(workspace._reservations)
-    real_migrate = workspace_module.migrate_legacy_project
-    migration_calls = 0
-
-    def fail_once(*args, **kwargs):
-        nonlocal migration_calls
-        migration_calls += 1
-        if migration_calls == 1:
-            raise ProjectMigrationError(
-                ProjectMigrationErrorCode.PARAMETER_INVALID,
-                "Correctable migration intent",
-                path="intent",
-            )
-        return real_migrate(*args, **kwargs)
-
-    monkeypatch.setattr(workspace_module, "migrate_legacy_project", fail_once)
-    first = workspace.continue_lifecycle(request)
-
-    assert first.status is WorkspaceLifecycleResultStatus.REJECTED
-    assert isinstance(first.error, ProjectMigrationError)
-    assert first.error.code is ProjectMigrationErrorCode.PARAMETER_INVALID
-    assert first.workspace_state.workspace_revision == pending.workspace_state.workspace_revision
-    restored = workspace._pending_legacy[continuation.continuation_id]
-    assert restored.claim_state is workspace_module._PendingLegacyOpenClaimState.AVAILABLE
-    assert workspace._reservations == reservation_before
-    assert workspace.observe().tabs == ()
-
-    second = workspace.continue_lifecycle(request)
-
-    assert second.status is WorkspaceLifecycleResultStatus.COMMITTED
-    assert migration_calls == 2
-    assert len(workspace.observe().tabs) == 1
-    assert workspace._reservations == {}
-    assert continuation.continuation_id not in workspace._pending_legacy
-
-
-def test_legacy_continuation_consumes_in_place_source_bytes_change(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    source = (tmp_path / "legacy.movix").resolve()
-    source.write_bytes(legacy_project_bytes())
-    workspace = Workspace()
-    pending = workspace.open_project(
-        OpenWorkspaceProjectRequest(source, workspace.observe().workspace_revision)
-    )
-    assert pending.decision is not None and pending.continuation is not None
-    identity_before = source.stat()
-    pending_revision = pending.workspace_state.workspace_revision
-    migration_calls = 0
-    real_migrate = workspace_module.migrate_legacy_project
-
-    def count_migration(*args, **kwargs):
-        nonlocal migration_calls
-        migration_calls += 1
-        return real_migrate(*args, **kwargs)
-
-    monkeypatch.setattr(workspace_module, "migrate_legacy_project", count_migration)
-    source.write_bytes(legacy_project_bytes(name="Changed"))
-    identity_after = source.stat()
-    assert (identity_after.st_dev, identity_after.st_ino) == (
-        identity_before.st_dev,
-        identity_before.st_ino,
-    )
-
-    rejected = workspace.continue_lifecycle(
-        ContinueWorkspaceLifecycleRequest(
-            pending.continuation,
-            migration_intent=exact_empty_legacy_intent(pending.decision),
-        )
-    )
-
-    assert rejected.status is WorkspaceLifecycleResultStatus.REJECTED
-    assert isinstance(rejected.error, WorkspaceOperationError)
-    assert rejected.error.code is WorkspaceOperationErrorCode.OPERATION_STALE
-    assert dict(rejected.error.details) == {"reason": "source_bytes_changed"}
-    assert rejected.workspace_state.tabs == ()
-    assert rejected.workspace_state.workspace_revision == pending_revision + 1
-    assert migration_calls == 0
-    assert workspace._reservations == {}
-    assert pending.continuation.continuation_id not in workspace._pending_legacy
-
-    before_replay = workspace.observe()
-    replayed = workspace.continue_lifecycle(
-        ContinueWorkspaceLifecycleRequest(
-            pending.continuation,
-            migration_intent=exact_empty_legacy_intent(pending.decision),
-        )
-    )
-    assert replayed.status is WorkspaceLifecycleResultStatus.REJECTED
-    assert isinstance(replayed.error, WorkspaceOperationError)
-    assert replayed.error.code is WorkspaceOperationErrorCode.OPERATION_STALE
-    assert replayed.workspace_state == before_replay
-    assert migration_calls == 0
-
-
-def test_legacy_continuation_consumes_source_identity_replacement(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    source = (tmp_path / "legacy.movix").resolve()
-    replacement = (tmp_path / "replacement.movix").resolve()
-    source.write_bytes(legacy_project_bytes())
-    workspace = Workspace()
-    pending = workspace.open_project(
-        OpenWorkspaceProjectRequest(source, workspace.observe().workspace_revision)
-    )
-    assert pending.decision is not None and pending.continuation is not None
-    pending_revision = pending.workspace_state.workspace_revision
-    baseline_identity = workspace._pending_legacy[
-        pending.continuation.continuation_id
-    ].identity
-    replacement.write_bytes(source.read_bytes())
-    replacement.replace(source)
-    fresh_identity = workspace._identity_port.inspect(
-        source, _ProjectPathInspectionPurpose.PREPUBLICATION
-    )
-    assert fresh_identity.object_key != baseline_identity.object_key
-    migration_calls = 0
-
-    def count_migration(*args, **kwargs):
-        nonlocal migration_calls
-        migration_calls += 1
-        raise AssertionError("stale legacy source must not enter Core migration")
-
-    monkeypatch.setattr(workspace_module, "migrate_legacy_project", count_migration)
-    rejected = workspace.continue_lifecycle(
-        ContinueWorkspaceLifecycleRequest(
-            pending.continuation,
-            migration_intent=exact_empty_legacy_intent(pending.decision),
-        )
-    )
-
-    assert rejected.status is WorkspaceLifecycleResultStatus.REJECTED
-    assert isinstance(rejected.error, WorkspaceOperationError)
-    assert rejected.error.code is WorkspaceOperationErrorCode.PATH_IDENTITY_CHANGED
-    assert dict(rejected.error.details) == {
-        "observation": "before_read",
-        "reason": "source_identity_changed",
-    }
-    assert rejected.workspace_state.tabs == ()
-    assert rejected.workspace_state.workspace_revision == pending_revision + 1
-    assert migration_calls == 0
-    assert workspace._reservations == {}
-    assert pending.continuation.continuation_id not in workspace._pending_legacy
-
-
-def test_v03_open_reads_and_parses_one_exact_source(
+def test_v04_open_reads_and_parses_one_exact_source(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     target = (tmp_path / "canonical.movix").resolve()
@@ -6251,50 +5317,6 @@ def test_exit_owner_freshness_change_consumes_old_token_and_replaces_decision(
         replacement.workspace_state.exit_delivery
     )
     assert workspace.observe().workspace_revision == revision
-
-
-def test_exit_legacy_save_publishes_save_as_required_replacement(
-    tmp_path: Path,
-) -> None:
-    target = (tmp_path / "exit-legacy.movix").resolve()
-    target.write_bytes(legacy_project_bytes(name="Legacy Exit"))
-    workspace = Workspace()
-    opened = workspace.open_project(
-        OpenWorkspaceProjectRequest(target, workspace.observe().workspace_revision)
-    )
-    migrated = workspace.continue_lifecycle(
-        ContinueWorkspaceLifecycleRequest(
-            opened.continuation,
-            migration_intent=exact_empty_legacy_intent(opened.decision),
-        )
-    )
-    assert migrated.status is WorkspaceLifecycleResultStatus.COMMITTED
-    tab = workspace.observe().tabs[0]
-    assert edit_settings(workspace, tab, width=1_777).status is ProjectEditStatus.COMMITTED
-    admitted = workspace.exit_workspace(
-        ExitWorkspaceRequest(workspace.observe().workspace_revision)
-    )
-    dirty = next(tab for tab in admitted.decision.tabs if tab.is_dirty)
-
-    failed = workspace.continue_lifecycle(
-        ContinueWorkspaceLifecycleRequest(
-            admitted.continuation,
-            exit_plan=_exit_plan(
-                admitted.decision,
-                {dirty.tab_id: ExitTabDecision.SAVE},
-            ),
-        )
-    )
-
-    assert failed.status is WorkspaceLifecycleResultStatus.PENDING
-    assert failed.error.code is ProjectSessionErrorCode.SAVE_AS_REQUIRED
-    assert failed.project_session_result.error == failed.error
-    replacement_tab = failed.decision.tabs[0]
-    assert replacement_tab.is_dirty
-    assert replacement_tab.allowed == (
-        ExitTabDecision.SAVE,
-        ExitTabDecision.DISCARD,
-    )
 
 
 def test_exit_save_prepare_failure_returns_typed_replacement(
@@ -8350,4 +7372,199 @@ def test_exit_child_prepare_accept_and_terminal_boundaries_are_observable(
     assert closed.workspace_revision == before.workspace_revision + 8
     assert tuple(tab.tab_revision for tab in internal_tabs) == tuple(
         revision + 3 for revision in initial_tab_revisions
+    )
+
+
+_UNSUPPORTED_OPEN_SCHEMAS = (
+    "movix.project.v0.1",
+    "movix.project.v0.2",
+    "movix.project.v0.3",
+    "movix.project.v0.5",
+)
+
+
+@pytest.mark.parametrize("schema", _UNSUPPORTED_OPEN_SCHEMAS)
+def test_open_rejects_legacy_and_future_schema_as_unsupported(
+    tmp_path: Path, schema: str
+) -> None:
+    target = (tmp_path / "unsupported.movix").resolve()
+    target.write_text(json.dumps({"schema": schema}), encoding="utf-8")
+    workspace = Workspace()
+    rejected = workspace.open_project(
+        OpenWorkspaceProjectRequest(target, workspace.observe().workspace_revision)
+    )
+
+    assert rejected.status is WorkspaceLifecycleResultStatus.REJECTED
+    assert isinstance(rejected.error, ProjectFormatError)
+    assert rejected.error.code is ProjectFormatErrorCode.UNSUPPORTED_SCHEMA
+    assert rejected.error.path == "schema"
+    assert dict(rejected.error.details) == {"schema": schema}
+
+
+_MALFORMED_OPEN_DOCUMENTS = (
+    ("invalid_json", "not-json {", ProjectFormatErrorCode.INVALID_JSON),
+    ("missing_schema", json.dumps({"id": "x"}), ProjectFormatErrorCode.MISSING_FIELD),
+    (
+        "schema_type",
+        json.dumps({"schema": 42}),
+        ProjectFormatErrorCode.INVALID_FIELD,
+    ),
+)
+
+
+@pytest.mark.parametrize(
+    ("case_name", "content", "expected_code"),
+    _MALFORMED_OPEN_DOCUMENTS,
+)
+def test_open_rejects_malformed_project_document_with_typed_error(
+    tmp_path: Path, case_name: str, content: str, expected_code
+) -> None:
+    target = (tmp_path / f"{case_name}.movix").resolve()
+    target.write_text(content, encoding="utf-8")
+    workspace = Workspace()
+    rejected = workspace.open_project(
+        OpenWorkspaceProjectRequest(target, workspace.observe().workspace_revision)
+    )
+
+    assert rejected.status is WorkspaceLifecycleResultStatus.REJECTED
+    assert isinstance(rejected.error, ProjectFormatError)
+    assert rejected.error.code is expected_code
+
+
+@pytest.mark.parametrize(
+    ("case_name", "content"),
+    (
+        ("v0.1", json.dumps({"schema": "movix.project.v0.1"})),
+        ("future", json.dumps({"schema": "movix.project.v0.5"})),
+        ("invalid_json", "not-json {"),
+        ("missing_schema", json.dumps({"id": "x"})),
+        ("schema_type", json.dumps({"schema": 42})),
+    ),
+)
+def test_open_rejection_preserves_existing_tabs_and_releases_reservations(
+    tmp_path: Path, case_name: str, content: str
+) -> None:
+    workspace = Workspace()
+    valid_path = (tmp_path / f"valid-{case_name}.movix").resolve()
+    assert new_project(workspace, valid_path).status is (
+        WorkspaceLifecycleResultStatus.COMMITTED
+    )
+    before = workspace.observe()
+    original_tabs = before.tabs
+    original_current = before.current_tab_id
+    original_revision = before.workspace_revision
+    assert workspace._reservations == {}
+
+    bad_path = (tmp_path / f"bad-{case_name}.movix").resolve()
+    bad_path.write_text(content, encoding="utf-8")
+    rejected = workspace.open_project(
+        OpenWorkspaceProjectRequest(bad_path, original_revision)
+    )
+
+    assert rejected.status is WorkspaceLifecycleResultStatus.REJECTED
+    assert isinstance(rejected.error, ProjectFormatError)
+
+    after = workspace.observe()
+    assert after.tabs == original_tabs
+    assert after.current_tab_id == original_current
+    assert after.workspace_revision == original_revision
+    assert workspace._reservations == {}
+    assert workspace._pending_close == {}
+    assert workspace._pending_task_close == {}
+    assert workspace._pending_exit == {}
+    assert workspace._exit_journal is None
+    assert workspace._operation_error is None
+    assert workspace._lifecycle_operations == {}
+    session = workspace.get_project_session(
+        tab_id=original_tabs[0].tab_id, session_id=original_tabs[0].session_id
+    )
+    assert session.observe().project.name == "Project"
+
+
+def _expected_media_baseline() -> ExpectedMediaBaseline:
+    return ExpectedMediaBaseline(
+        signature_kind="lightweight_file_stream.v0.1",
+        file_identity="file-identity",
+        size_bytes=100,
+        modified_time_ns=200,
+        physical_streams=(
+            PhysicalStreamSignature(
+                container_stream_index=0,
+                format_stream_id=1,
+                kind=StreamKind.AUDIO,
+                time_base=Fraction(1, 48_000),
+                first_presentation_time=Time(0, 48_000),
+                presentation_offset=Time(0, 48_000),
+                duration=Time(480_000, 48_000),
+                frame_rate_mode=None,
+                frame_rate=None,
+                display_transform=None,
+                coded_width_pixels=None,
+                coded_height_pixels=None,
+                pixel_aspect_ratio=None,
+                sample_rate=48_000,
+            ),
+        ),
+    )
+
+
+def test_open_v04_with_missing_local_media_does_not_run_media_observation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = (tmp_path / "media-project.movix").resolve()
+    missing_media = (tmp_path / "missing-camera.mov").resolve()
+    flavor = MediaPathFlavor.WINDOWS if os.name == "nt" else MediaPathFlavor.POSIX
+    project = Project.create(
+        name="Media Project",
+        sequence_name="Program",
+        timeline_name="Main",
+        program_settings=settings(),
+    )
+    project.add_asset(
+        asset_id="asset-1",
+        name="Camera",
+        semantic_media_target=LocalSemanticMediaTarget(
+            flavor, str(missing_media).replace("\\", "/")
+        ),
+        expected_media_baseline=_expected_media_baseline(),
+        streams=(VideoStream(id="video-0"),),
+    )
+    project.save_json(target)
+    assert not missing_media.exists()
+
+    calls: list[str] = []
+
+    class RecordingObservationOwner:
+        def __init__(self) -> None:
+            self._calls = calls
+
+        def __getattr__(self, name: str):
+            def _record(*args, **kwargs) -> None:
+                calls.append(name)
+
+            return _record
+
+    monkeypatch.setattr(
+        workspace_module, "MediaObservationOwner", RecordingObservationOwner
+    )
+    workspace = Workspace()
+    opened = workspace.open_project(
+        OpenWorkspaceProjectRequest(target, workspace.observe().workspace_revision)
+    )
+
+    assert opened.status is WorkspaceLifecycleResultStatus.COMMITTED
+    opened_tab = workspace.observe().tabs[0]
+    assert opened_tab.source_kind is DocumentSourceKind.CANONICAL
+    assert not opened_tab.is_dirty
+    assert calls == []
+
+    session = workspace.get_project_session(
+        tab_id=opened_tab.tab_id, session_id=opened_tab.session_id
+    )
+    opened_project = session.observe().project
+    assert len(opened_project.assets) == 1
+    asset = opened_project.assets[0]
+    assert asset.expected_media_baseline == _expected_media_baseline()
+    assert asset.semantic_media_target.normalized_absolute_path == (
+        str(missing_media).replace("\\", "/")
     )

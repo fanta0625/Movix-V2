@@ -2,7 +2,7 @@
   "vector_schema": "movix.program_semantic_evaluation.vector.v0.1",
   "name": "top_visible_layer_and_restore",
   "project": {
-    "schema": "movix.project.v0.3",
+    "schema": "movix.project.v0.4",
     "id": "project-1",
     "name": "Program evaluation",
     "metadata": {},
@@ -10,7 +10,9 @@
       {
         "id": "lower",
         "name": "lower",
+        "uri_kind": "project_relative",
         "uri": "media/lower.mov",
+        "expected_media_baseline": null,
         "metadata": {},
         "streams": [
           {
@@ -56,7 +58,9 @@
       {
         "id": "upper",
         "name": "upper",
+        "uri_kind": "project_relative",
         "uri": "media/upper.mov",
+        "expected_media_baseline": null,
         "metadata": {},
         "streams": [
           {
@@ -544,7 +548,7 @@
             "frame_rate": null,
             "declared_sample_rate": 48000,
             "display_transform": null,
-            "media_revision_constraint": "match_accepted_baseline",
+            "media_revision_constraint": "match_expected_media_baseline",
             "required_facts": [
               "media_bytes",
               "exact_stream_binding",
@@ -581,7 +585,7 @@
               "rotation_degrees_cw": 0,
               "mirrored_horizontally": false
             },
-            "media_revision_constraint": "match_accepted_baseline",
+            "media_revision_constraint": "match_expected_media_baseline",
             "required_facts": [
               "media_bytes",
               "exact_stream_binding",
@@ -620,7 +624,7 @@
               "rotation_degrees_cw": 0,
               "mirrored_horizontally": false
             },
-            "media_revision_constraint": "match_accepted_baseline",
+            "media_revision_constraint": "match_expected_media_baseline",
             "required_facts": [
               "media_bytes",
               "exact_stream_binding",
@@ -900,7 +904,7 @@
               "rotation_degrees_cw": 0,
               "mirrored_horizontally": false
             },
-            "media_revision_constraint": "match_accepted_baseline",
+            "media_revision_constraint": "match_expected_media_baseline",
             "required_facts": [
               "media_bytes",
               "exact_stream_binding",
@@ -1113,7 +1117,7 @@
             "frame_rate": null,
             "declared_sample_rate": 48000,
             "display_transform": null,
-            "media_revision_constraint": "match_accepted_baseline",
+            "media_revision_constraint": "match_expected_media_baseline",
             "required_facts": [
               "media_bytes",
               "exact_stream_binding",
@@ -1150,7 +1154,7 @@
               "rotation_degrees_cw": 0,
               "mirrored_horizontally": false
             },
-            "media_revision_constraint": "match_accepted_baseline",
+            "media_revision_constraint": "match_expected_media_baseline",
             "required_facts": [
               "media_bytes",
               "exact_stream_binding",

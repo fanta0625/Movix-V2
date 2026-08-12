@@ -16,6 +16,8 @@ from movix.core import (
     ContainerStreamBinding,
     FrameRate,
     LinkedAVSplitIds,
+    LocalSemanticMediaTarget,
+    MediaPathFlavor,
     Project,
     ResolvedVideoContent,
     StreamKind,
@@ -25,6 +27,7 @@ from movix.core import (
     VideoDisplayTransform,
     VideoFrameRateMode,
     VideoStream,
+    create_project_semantic_snapshot,
     resolve_video_at,
 )
 from movix.export import (
@@ -44,17 +47,20 @@ from movix.export import (
     ExportVideoFrameKind,
     ObservedSourceStream,
     SourceMediaRevision,
-    SourceRevisionContext,
     SourceRevisionObserver,
-    build_export_plan,
     get_export_preset,
     resolve_export_video_frame,
     video_frame_index_at_or_after,
 )
+from movix.program import ProgramEvaluationUnsupported, ProgramUnsupportedCode
 
 from tests.core.support import make_empty_project
 
-from .support import make_export_scenario
+from .support import (
+    build_test_export_plan,
+    make_export_program,
+    make_export_scenario,
+)
 
 
 @pytest.mark.parametrize(
@@ -115,9 +121,9 @@ def test_linked_plan_is_immutable_exact_and_project_read_only() -> None:
         source_start=Time(1, 3),
         duration=Time.seconds(2),
     )
-    before = scenario.project.to_dict()
+    before = create_project_semantic_snapshot(scenario.project)
 
-    plan = build_export_plan(
+    plan = build_test_export_plan(
         scenario.project,
         scenario.timeline_id,
         ExportPresetId.LANDSCAPE_1080P_V0_1,
@@ -136,22 +142,22 @@ def test_linked_plan_is_immutable_exact_and_project_read_only() -> None:
     assert segment.audio.source_sample_window.source_start_sample == 14_700
     assert segment.audio.source_sample_window.output_end_frame == 96_000
     assert segment.source_time_for_output_frame(1) == Time(16001, 48000)
-    assert scenario.project.to_dict() == before
+    assert create_project_semantic_snapshot(scenario.project) == before
     with pytest.raises(FrozenInstanceError):
         plan.video_frame_count = 1  # type: ignore[misc]
 
 
 def test_build_plan_does_not_change_history_cursor_saved_cursor_or_dirty() -> None:
     scenario = make_export_scenario(source_rate=None, duration=Time.seconds(1))
-    before = scenario.project.to_dict()
+    before = create_project_semantic_snapshot(scenario.project)
 
-    build_export_plan(
+    build_test_export_plan(
         scenario.project,
         scenario.timeline_id,
         ExportPresetId.LANDSCAPE_1080P_V0_1,
     )
 
-    assert scenario.project.to_dict() == before
+    assert create_project_semantic_snapshot(scenario.project) == before
 
 
 def test_hard_cut_is_half_open_and_not_merged_across_clip_identity() -> None:
@@ -167,7 +173,7 @@ def test_hard_cut_is_half_open_and_not_merged_across_clip_identity() -> None:
         ),
     )
 
-    plan = build_export_plan(
+    plan = build_test_export_plan(
         scenario.project,
         scenario.timeline_id,
         ExportPresetId.LANDSCAPE_1080P_V0_1,
@@ -203,7 +209,7 @@ def test_irrelevant_lower_layer_boundaries_merge_to_maximal_visible_segment() ->
         clip_id="lower-video",
     )
 
-    plan = build_export_plan(
+    plan = build_test_export_plan(
         scenario.project,
         scenario.timeline_id,
         ExportPresetId.LANDSCAPE_1080P_V0_1,
@@ -227,17 +233,17 @@ def test_top_visible_unlinked_overlay_matches_preview_program_policy() -> None:
         clip_id="top-unlinked",
     )
 
-    plan = build_export_plan(
+    plan = build_test_export_plan(
         scenario.project,
         scenario.timeline_id,
         ExportPresetId.LANDSCAPE_1080P_V0_1,
     )
 
     assert len(plan.segments) == 3
+    program = make_export_program(scenario.project, scenario.timeline_id)
     for segment in plan.segments:
         preview = resolve_preview_audio_at(
-            scenario.project,
-            scenario.timeline_id,
+            program,
             segment.timeline_range.start,
         )
         if segment.audio is not None:
@@ -255,19 +261,8 @@ def test_gap_emits_black_and_silence_while_later_linked_audio_creates_stream() -
     scenario = make_export_scenario(source_rate=None, duration=Time.seconds(1))
     editor = scenario.project.edit_timeline(scenario.timeline_id)
     editor.move_linked_av("link-left", new_start=Time.seconds(1))
-    subtitle = editor.add_track(
-        track_id="s1",
-        name="Duration",
-        kind=TrackKind.SUBTITLE,
-    )
-    editor.insert_text_clip(
-        track_id=subtitle.id,
-        clip_id="duration",
-        text="duration",
-        timeline_range=TimeRange(Time.zero(), Time.seconds(2)),
-    )
 
-    plan = build_export_plan(
+    plan = build_test_export_plan(
         scenario.project,
         scenario.timeline_id,
         ExportPresetId.LANDSCAPE_1080P_V0_1,
@@ -286,7 +281,7 @@ def test_gap_emits_black_and_silence_while_later_linked_audio_creates_stream() -
 def test_video_only_plan_has_no_audio_stream_but_keeps_canonical_audio_grid() -> None:
     scenario = make_export_scenario(linked=False, duration=Time.seconds(1))
 
-    plan = build_export_plan(
+    plan = build_test_export_plan(
         scenario.project,
         scenario.timeline_id,
         ExportPresetId.PORTRAIT_1080P_V0_1,
@@ -305,22 +300,10 @@ def test_fractional_edit_rate_tail_padding_uses_ceil_absolute_grids() -> None:
     scenario = make_export_scenario(
         edit_rate=rate,
         source_rate=rate,
-        duration=Time.frames(1, rate),
-    )
-    editor = scenario.project.edit_timeline(scenario.timeline_id)
-    subtitle = editor.add_track(
-        track_id="s1",
-        name="Duration",
-        kind=TrackKind.SUBTITLE,
-    )
-    editor.insert_text_clip(
-        track_id=subtitle.id,
-        clip_id="duration",
-        text="duration",
-        timeline_range=TimeRange(Time.zero(), Time.frames(29, rate)),
+        duration=Time.frames(29, rate),
     )
 
-    plan = build_export_plan(
+    plan = build_test_export_plan(
         scenario.project,
         scenario.timeline_id,
         ExportPresetId.LANDSCAPE_1080P_V0_1,
@@ -335,7 +318,7 @@ def test_fractional_edit_rate_tail_padding_uses_ceil_absolute_grids() -> None:
     assert plan.audio_padding_window is None
     last = resolve_export_video_frame(plan, 28)
     assert last.timeline_time == Time.frames(28, rate)
-    assert last.kind is ExportVideoFrameKind.BLACK
+    assert last.kind is ExportVideoFrameKind.CONTENT
 
 
 def test_vfr_target_preserves_exact_source_time_and_display_transform() -> None:
@@ -349,7 +332,7 @@ def test_vfr_target_preserves_exact_source_time_and_display_transform() -> None:
         source_start=Time(7, 10),
         display_transform=transform,
     )
-    plan = build_export_plan(
+    plan = build_test_export_plan(
         scenario.project,
         scenario.timeline_id,
         ExportPresetId.PORTRAIT_1080P_V0_1,
@@ -370,7 +353,7 @@ def test_nearest_frame_target_matches_core_conform_resolution() -> None:
         source_start=Time(1, 100),
         duration=Time.seconds(1),
     )
-    plan = build_export_plan(
+    plan = build_test_export_plan(
         scenario.project,
         scenario.timeline_id,
         ExportPresetId.LANDSCAPE_1080P_V0_1,
@@ -391,7 +374,7 @@ def test_nearest_frame_target_matches_core_conform_resolution() -> None:
 
 def test_unknown_audio_sample_rate_preserves_phase_without_inventing_ownership() -> None:
     scenario = make_export_scenario(source_rate=None, sample_rate=None)
-    plan = build_export_plan(
+    plan = build_test_export_plan(
         scenario.project,
         scenario.timeline_id,
         ExportPresetId.LANDSCAPE_1080P_V0_1,
@@ -406,7 +389,7 @@ def test_unknown_audio_sample_rate_preserves_phase_without_inventing_ownership()
 
 def test_unbound_is_preserved_for_strict_backend_preflight_without_fallback() -> None:
     scenario = make_export_scenario(source_rate=None, bound=False)
-    plan = build_export_plan(
+    plan = build_test_export_plan(
         scenario.project,
         scenario.timeline_id,
         ExportPresetId.LANDSCAPE_1080P_V0_1,
@@ -433,7 +416,9 @@ def test_no_video_program_and_frame_range_fail_structurally() -> None:
     asset = project.add_asset(
         asset_id="asset-audio",
         name="Audio",
-        uri="audio.wav",
+        semantic_media_target=LocalSemanticMediaTarget(
+            MediaPathFlavor.POSIX, "/media/audio.wav"
+        ),
         streams=(AudioStream(id="audio-0", sample_rate=48_000),),
     )
     timeline = project.timeline
@@ -447,16 +432,24 @@ def test_no_video_program_and_frame_range_fail_structurally() -> None:
         source_range=TimeRange(Time.zero(), Time.seconds(1)),
     )
 
-    with pytest.raises(ExportPlanError) as no_video:
-        build_export_plan(
-            project,
+    from movix.program import ProgramInputCorrelation, evaluate_full_program
+
+    unsupported = evaluate_full_program(
+        project,
+        correlation=ProgramInputCorrelation(
+            "session-audio-only",
+            project.id,
+            project.sequence.id,
             timeline.id,
-            ExportPresetId.LANDSCAPE_1080P_V0_1,
-        )
-    assert no_video.value.code is ExportPlanErrorCode.NO_VIDEO_PROGRAM
+            0,
+            create_project_semantic_snapshot(project),
+        ),
+    )
+    assert isinstance(unsupported, ProgramEvaluationUnsupported)
+    assert unsupported.issues[0].code is ProgramUnsupportedCode.AUDIO_ONLY_PROGRAM
 
     scenario = make_export_scenario()
-    plan = build_export_plan(
+    plan = build_test_export_plan(
         scenario.project,
         scenario.timeline_id,
         ExportPresetId.LANDSCAPE_1080P_V0_1,
@@ -481,7 +474,9 @@ def test_source_revision_values_and_port_are_pure_and_do_not_claim_byte_snapshot
     )
     revision = SourceMediaRevision(
         job_id="job-1",
-        uri="media/source.mp4",
+        media_target=LocalSemanticMediaTarget(
+            MediaPathFlavor.WINDOWS, "C:/projects/movix/media/source.mp4"
+        ),
         canonical_path="C:/media/source.mp4",
         file_identity="volume:file",
         size_bytes=123,
@@ -494,17 +489,11 @@ def test_source_revision_values_and_port_are_pure_and_do_not_claim_byte_snapshot
         def observe(
             self,
             request: object,
-            *,
-            context: SourceRevisionContext,
         ) -> SourceMediaRevision:
-            assert context.project_directory == "C:/projects/movix"
             return revision
 
     observer: SourceRevisionObserver = FakeObserver()
-    assert observer.observe(  # type: ignore[arg-type]
-        object(),
-        context=SourceRevisionContext("C:/projects/movix"),
-    ) == revision
+    assert observer.observe(object()) == revision  # type: ignore[arg-type]
     assert not hasattr(revision, "content_hash")
     with pytest.raises(FrozenInstanceError):
         revision.size_bytes = 124  # type: ignore[misc]

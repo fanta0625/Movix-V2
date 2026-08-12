@@ -11,6 +11,7 @@ Movix 不会只说“在高性能电脑上很流畅”。用户会看到最低�
 ## 2. 文档状态、目标与边界
 
 - 状态：**R1k Performance / Proxy / Cache 详细产品需求基线已于 2026-07-26 通过战略审核。**
+- Media Admission同步状态：fresh unverified不单独阻塞Export的行级修订已由`REVIEW-DESIGN-V04-ONLY-MEDIA-ADMISSION-RESET-001 = Accepted`锁定；001C3已完成Export唯一owner batch-only admission接线，proxy不得冒充原媒体的政策不变；proxy/cache自身Product范围仍未完成。
 - 上位产品基线：[`DESKTOP_EDITOR_REQUIREMENTS_V0_1.md`](DESKTOP_EDITOR_REQUIREMENTS_V0_1.md)。
 - 已审核交接来源：[`WORKSPACE_PROJECT_REQUIREMENTS_V0_1.md`](WORKSPACE_PROJECT_REQUIREMENTS_V0_1.md)、[`MEDIA_ASSET_MANAGEMENT_REQUIREMENTS_V0_1.md`](MEDIA_ASSET_MANAGEMENT_REQUIREMENTS_V0_1.md)、[`TIMELINE_EDITING_REQUIREMENTS_V0_1.md`](TIMELINE_EDITING_REQUIREMENTS_V0_1.md)、[`PREVIEW_MONITORING_REQUIREMENTS_V0_1.md`](PREVIEW_MONITORING_REQUIREMENTS_V0_1.md)、[`AI_EDITING_REQUIREMENTS_V0_1.md`](AI_EDITING_REQUIREMENTS_V0_1.md) 与 [`EXPORT_DELIVERY_REQUIREMENTS_V0_1.md`](EXPORT_DELIVERY_REQUIREMENTS_V0_1.md)。
 - 目标：细化 `PERF-001`–`PERF-004`，固定 `OPEN-012` 的设备、建议工程规模和量化响应目标，并定义 `OPEN-075`–`OPEN-079` 对首次 P1 proxy、cache、后台资源政策、有限 background analysis 和近期终态摘要的产品行为。
@@ -213,7 +214,7 @@ Movix 不会只说“在高性能电脑上很流畅”。用户会看到最低�
 | `PPC-REQ-081` | Preview/编辑只可使用fresh、完整、与当前Asset/Stream/revision/解释匹配的proxy；用户能看到当前Source/Program观察是否使用proxy。 |
 | `PPC-REQ-082` | proxy启用/停用或自动切换只改变媒体读取路径，不改变Clip source time、节目时间、构图、Canvas、mix、Color、Effects、Titles/Captions或dirty。 |
 | `PPC-REQ-083` | 同一位置在原媒体与proxy之间切换后，Program playhead、Source position、A/V同步、frame边界和gap/EOS语义保持一致；不一致时proxy标为failed/stale。 |
-| `PPC-REQ-084` | Export默认要求原媒体；原媒体offline、changed、unverified或无法证明所需revision时，fresh proxy也不能冒充可靠Export来源。 |
+| `PPC-REQ-084` | Export默认要求原媒体；原媒体offline、changed、缺少fresh完整observation或无法证明本次请求所需事实时，fresh proxy也不能冒充可靠Export来源。baseline为空的unverified本身不是阻塞项。 |
 | `PPC-REQ-085` | 原媒体offline但proxy仍fresh可证明时，Source/Program可以在持续“proxy-only preview”警告下受限查看；Relink/恢复原媒体和Export阻塞保持清楚。 |
 | `PPC-REQ-086` | 原媒体内容/revision变化、Replace、Stream重选或binding变化必须使相关proxy stale；旧proxy立即停止被新请求消费。 |
 | `PPC-REQ-087` | Relink成功后相关proxy先进入需fresh复核的不可用状态；只有重新证明仍对应同一expected revision与生成条件后才可恢复ready，不按路径猜测。 |

@@ -15,7 +15,6 @@ try:
         QApplication,
         QDialog,
         QFileDialog,
-        QInputDialog,
         QMainWindow,
         QMessageBox,
         QStackedWidget,
@@ -66,16 +65,12 @@ from movix.app import (
     WorkspaceState,
     WorkspaceStatus,
     WorkspaceLifecycleContinuation,
-    WorkspaceLifecycleContinuationKind,
     WorkspaceLifecyclePendingKind,
     WorkspaceOperationErrorCode,
     WorkspaceOperationPhase,
 )
 from movix.core import (
     FrameRate,
-    ProgramSettings,
-    ProjectMigrationIntent,
-    ProjectMigrationMode,
     Time,
 )
 from .timeline_view import TimelineView
@@ -568,21 +563,31 @@ class WorkspaceWindow(QMainWindow):
                         observation = runtime.preview_runtime.refresh_project(
                             project,
                             tab.path,
+                            tab.project_revision,
                         )
                         self._command_router.publish_preview_observation(observation)
                     if runtime.export_runtime is not None:
-                        runtime.export_runtime.refresh_project(project, tab.path)
+                        runtime.export_runtime.refresh_project(
+                            project,
+                            tab.path,
+                            tab.project_revision,
+                        )
                     runtime.project_revision = tab.project_revision
                 else:
                     project = None
-                    if (
+                    path_changed = (
                         runtime.preview_runtime is not None
                         and runtime.preview_runtime.project_path != tab.path
-                    ):
+                    )
+                    if path_changed:
                         project = self._project_for_tab(tab)
+                    if (
+                        path_changed
+                    ):
                         observation = runtime.preview_runtime.refresh_project(
                             project,
                             tab.path,
+                            tab.project_revision,
                         )
                         self._command_router.publish_preview_observation(observation)
                     if (
@@ -592,6 +597,7 @@ class WorkspaceWindow(QMainWindow):
                         runtime.export_runtime.refresh_project(
                             project or self._project_for_tab(tab),
                             tab.path,
+                            tab.project_revision,
                         )
                 if tab.status.value != "ready":
                     self._cancel_runtime_drag(runtime)
@@ -651,10 +657,11 @@ class WorkspaceWindow(QMainWindow):
         preview_panel = ReferencePreviewPanel(page)
         layout.addWidget(preview_panel)
         layout.addWidget(view)
-        session = self._workspace.get_project_session(
+        session_owner = self._workspace.get_project_session(
             tab_id=tab.tab_id,
             session_id=tab.session_id,
-        ).observe()
+        )
+        session = session_owner.observe()
         project = session.project
         if project is None:
             raise RuntimeError("A live Project tab must expose its Project")
@@ -695,6 +702,8 @@ class WorkspaceWindow(QMainWindow):
             runtime_id=tab.runtime_id,
             runtime_generation=tab.runtime_generation,
             project=project,
+            project_revision=tab.project_revision,
+            session=session_owner,
             project_path=tab.path,
             panel=preview_panel,
             parent=page,
@@ -702,6 +711,8 @@ class WorkspaceWindow(QMainWindow):
                 runtime, command_id
             ),
             seek_callback=lambda at: self._dispatch_preview_seek(runtime, at),
+            observation_callback=self._accept_preview_runtime_observation,
+            observation_owner=self._workspace.media_observation_owner,
         )
         runtime.preview_runtime = preview_runtime
         self._command_router._bind_preview_runtime(preview_runtime)
@@ -718,6 +729,8 @@ class WorkspaceWindow(QMainWindow):
             runtime_id=tab.runtime_id,
             runtime_generation=tab.runtime_generation,
             project=project,
+            project_revision=tab.project_revision,
+            session=session_owner,
             project_path=tab.path,
             panel=export_panel,
             parent=page,
@@ -725,6 +738,7 @@ class WorkspaceWindow(QMainWindow):
                 runtime, command_id
             ),
             observation_callback=self._accept_export_runtime_observation,
+            observation_owner=self._workspace.media_observation_owner,
         )
         runtime.export_runtime = export_runtime
         self._command_router._bind_export_runtime(export_runtime)
@@ -1094,6 +1108,10 @@ class WorkspaceWindow(QMainWindow):
         self._sync_from_workspace()
         return released
 
+    def _accept_preview_runtime_observation(self, observation) -> None:
+        self._command_router.publish_preview_observation(observation)
+        self._project_actions(self._command_router.snapshot())
+
     def _apply_intent(self, runtime: _TabRuntime, intent: object) -> None:
         binding = runtime.drag_binding
         if binding is None:
@@ -1437,8 +1455,9 @@ class WorkspaceWindow(QMainWindow):
         if not self._runtime_matches_target(runtime, target):
             return False
         if effect.target_visible is None:
-            raise RuntimeError("Export panel effect lost its visibility target")
-        runtime.export_panel.setVisible(effect.target_visible)
+            raise RuntimeError("Panel effect lost its visibility target")
+        panel = runtime.export_panel
+        panel.setVisible(effect.target_visible)
         tab = next(
             (
                 item
@@ -1450,10 +1469,9 @@ class WorkspaceWindow(QMainWindow):
         )
         if tab is None:
             return False
-        self._command_router.update_interaction(
-            target=self._target_for_tab(tab),
-            export_panel_visible=effect.target_visible,
-        )
+        values = {"target": self._target_for_tab(tab)}
+        values["export_panel_visible"] = effect.target_visible
+        self._command_router.update_interaction(**values)
         return True
 
     def _open_export_panel(self) -> WorkspaceCommandResult | None:
@@ -1686,12 +1704,6 @@ class WorkspaceWindow(QMainWindow):
             if result.continuation is None or result.lifecycle_result is None:
                 self._finish_lifecycle_flow(flow.flow_id, result)
                 return
-            if flow.invocation.command_id in (
-                CommandId.DOCUMENT_OPEN,
-                CommandId.DOCUMENT_OPEN_RECENT,
-            ):
-                self._prompt_legacy_migration(flow, result)
-                return
             if flow.invocation.command_id is CommandId.DOCUMENT_CLOSE:
                 self._prompt_close_decision(flow, result)
                 return
@@ -1770,89 +1782,6 @@ class WorkspaceWindow(QMainWindow):
         ):
             self._exit_observed_revision = live_workspace_state.workspace_revision
             self._drive_exit_state(live_workspace_state, automatic=True)
-
-    def _prompt_legacy_migration(
-        self,
-        flow: _LifecycleFlow,
-        result: WorkspaceCommandResult,
-    ) -> None:
-        lifecycle = result.lifecycle_result
-        decision = lifecycle.decision
-        inner = lifecycle.continuation
-        if (
-            inner is None
-            or inner.kind is not WorkspaceLifecycleContinuationKind.LEGACY_MIGRATION
-            or decision is None
-        ):
-            self._finish_lifecycle_flow(flow.flow_id, result)
-            return
-        migration_context = (
-            f"Source: {decision.path}\n"
-            f"Legacy schema: {decision.source_schema}\n"
-            "The source file will not be modified. Migration opens a converted "
-            "project in memory; use Save As to publish a v0.3 project."
-        )
-        sequence_name, accepted = QInputDialog.getText(
-            self,
-            f"Migrate Legacy Project - {decision.path.name}",
-            f"{migration_context}\n\nSequence name:",
-            text="Program",
-        )
-        if not accepted:
-            self._continue_lifecycle_flow(
-                flow,
-                ContinueWorkspaceLifecycleRequest(inner, cancel=True),
-            )
-            return
-        timeline_name = None
-        if decision.required_mode is ProjectMigrationMode.CREATE_EMPTY_GRAPH:
-            timeline_name, accepted = QInputDialog.getText(
-                self,
-                f"Migrate Legacy Project - {decision.path.name}",
-                f"{migration_context}\n\nTimeline name:",
-                text="Timeline",
-            )
-            if not accepted:
-                self._continue_lifecycle_flow(
-                    flow,
-                    ContinueWorkspaceLifecycleRequest(inner, cancel=True),
-                )
-                return
-        try:
-            program_settings = self._prompt_legacy_program_settings(decision)
-        except _LegacyProgramSettingsCancelled:
-            self._continue_lifecycle_flow(
-                flow,
-                ContinueWorkspaceLifecycleRequest(inner, cancel=True),
-            )
-            return
-        request = ContinueWorkspaceLifecycleRequest(
-            inner,
-            migration_intent=ProjectMigrationIntent(
-                decision.required_mode,
-                decision.sequence_id,
-                sequence_name,
-                decision.timeline_id,
-                timeline_name,
-                program_settings,
-            ),
-        )
-        self._continue_lifecycle_flow(flow, request)
-
-    def _prompt_legacy_program_settings(self, decision) -> ProgramSettings:
-        source = decision.source_timeline
-        dialog = self._program_settings_dialog_factory(
-            self,
-            suggested_edit_rate=None if source is None else source.edit_rate,
-            title=f"Migrate Legacy Project - {decision.path.name}",
-            require_full_confirmation=True,
-        )
-        try:
-            if dialog.exec() != QDialog.DialogCode.Accepted:
-                raise _LegacyProgramSettingsCancelled
-            return dialog.program_settings()
-        finally:
-            dialog.deleteLater()
 
     def _prompt_close_decision(
         self,
@@ -2670,10 +2599,6 @@ class WorkspaceWindow(QMainWindow):
             QMessageBox.StandardButton.No,
         )
         return answer == QMessageBox.StandardButton.Yes
-
-
-class _LegacyProgramSettingsCancelled(Exception):
-    pass
 
 
 def _tab_for_target(

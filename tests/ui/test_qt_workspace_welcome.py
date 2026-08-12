@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import importlib.util
 from dataclasses import replace
 
@@ -31,23 +30,6 @@ def _app():
     application = QApplication.instance()
     assert application is not None
     return application
-
-
-def _write_legacy_project(path):
-    path.write_text(
-        json.dumps(
-            {
-                "schema": "movix.project.v0.2",
-                "id": "welcome-legacy-project",
-                "name": "Legacy Welcome",
-                "assets": [],
-                "timelines": [],
-                "main_timeline_id": None,
-                "metadata": {},
-            }
-        ),
-        encoding="utf-8",
-    )
 
 
 def _assert_welcome_empty(window):
@@ -635,40 +617,6 @@ def test_welcome_open_failure_is_structured_feedback_without_phantom_tab(tmp_pat
     assert str(missing) in window._welcome_page.feedback.text()
 
 
-def test_welcome_open_pending_cancel_keeps_welcome_and_restores_open_focus(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path,
-):
-    from PySide6.QtCore import Qt
-    from movix.app import CommandResultStatus
-
-    source = (tmp_path / "legacy.movix").resolve()
-    _write_legacy_project(source)
-    window = _window()
-    window.show()
-    _app().processEvents()
-    pending = []
-    prompt = window._prompt_legacy_migration
-
-    def record_pending(flow, result):
-        pending.append(result)
-        prompt(flow, result)
-
-    monkeypatch.setattr(window, "_prompt_legacy_migration", record_pending)
-    monkeypatch.setattr(
-        "movix.ui.qt.product_shell.QInputDialog.getText",
-        lambda *_args, **_kwargs: ("", False),
-    )
-
-    assert window.open_project(source) is None
-
-    _assert_welcome_empty(window)
-    assert pending and pending[0].status is CommandResultStatus.PENDING
-    assert window._welcome_page.feedback.text() == "Open Project cancelled"
-    assert window._welcome_page.open_button.hasFocus()
-    assert window._welcome_page.new_button.isEnabled()
-
-
 def test_welcome_new_pending_does_not_publish_phantom_tab(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path,
@@ -852,40 +800,6 @@ def test_editor_new_and_open_cancel_preserve_tabs_and_current(
     monkeypatch.setattr(window, "_choose_open_path", lambda: None)
     assert window.open_project() is None
     _assert_editor_tabs(window, tab_ids, current_tab_id)
-
-
-def test_editor_open_pending_cancel_preserves_editor_projection(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path,
-):
-    from movix.app import CommandResultStatus
-
-    window = _window()
-    assert window.new_project((tmp_path / "editor-open-origin.movix").resolve()) is not None
-    before = window.workspace.observe()
-    source = (tmp_path / "editor-legacy.movix").resolve()
-    _write_legacy_project(source)
-    pending = []
-    prompt = window._prompt_legacy_migration
-
-    def record_pending(flow, result):
-        pending.append(result)
-        prompt(flow, result)
-
-    monkeypatch.setattr(window, "_prompt_legacy_migration", record_pending)
-    monkeypatch.setattr(
-        "movix.ui.qt.product_shell.QInputDialog.getText",
-        lambda *_args, **_kwargs: ("", False),
-    )
-
-    assert window.open_project(source) is None
-
-    _assert_editor_tabs(
-        window,
-        (tab.tab_id for tab in before.tabs),
-        before.current_tab_id,
-    )
-    assert pending and pending[0].status is CommandResultStatus.PENDING
 
 
 @pytest.mark.parametrize("mode", ("failure", "stale"))

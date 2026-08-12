@@ -41,15 +41,15 @@ Product文档只定义用户目标、优先级、决定和可观察验收，不�
 | [MOVIX_V2_PRODUCT.md](product/MOVIX_V2_PRODUCT.md) | 当前desktop-first、not desktop-only、AI-first专业NLE定位 |
 | [DESKTOP_EDITOR_REQUIREMENTS_V0_1.md](product/DESKTOP_EDITOR_REQUIREMENTS_V0_1.md) | 第一代桌面编辑器总需求矩阵与P0/P1/P2边界 |
 | [WORKSPACE_PROJECT_REQUIREMENTS_V0_1.md](product/WORKSPACE_PROJECT_REQUIREMENTS_V0_1.md) | Workspace、多工程标签、Project lifecycle与隔离需求基线 |
-| [MEDIA_ASSET_MANAGEMENT_REQUIREMENTS_V0_1.md](product/MEDIA_ASSET_MANAGEMENT_REQUIREMENTS_V0_1.md) | Import、Asset、binding、offline/relink/replace与媒体revision需求基线 |
+| [MEDIA_ASSET_MANAGEMENT_REQUIREMENTS_V0_1.md](product/MEDIA_ASSET_MANAGEMENT_REQUIREMENTS_V0_1.md) | Import、Asset、binding、offline/relink/replace与媒体revision需求基线；v0.4-only admission reset及本批cutover已Accepted，完整Media Product仍未完成 |
 | [TIMELINE_EDITING_REQUIREMENTS_V0_1.md](product/TIMELINE_EDITING_REQUIREMENTS_V0_1.md) | Timeline、Sequence、编辑、selection、history与P1/P2剪辑需求基线 |
-| [PREVIEW_MONITORING_REQUIREMENTS_V0_1.md](product/PREVIEW_MONITORING_REQUIREMENTS_V0_1.md) | Source/Program Monitoring、transport与多标签预览需求基线 |
+| [PREVIEW_MONITORING_REQUIREMENTS_V0_1.md](product/PREVIEW_MONITORING_REQUIREMENTS_V0_1.md) | Source/Program Monitoring、transport、多标签预览与Accepted v0.4-only admission需求 |
 | [AI_EDITING_REQUIREMENTS_V0_1.md](product/AI_EDITING_REQUIREMENTS_V0_1.md) | AI intent、candidate、accept、stale与history需求基线 |
 | [AUDIO_MIXING_REQUIREMENTS_V0_1.md](product/AUDIO_MIXING_REQUIREMENTS_V0_1.md) | Audio/Mixing P0、首次P1与长期专业边界 |
 | [COLOR_MANAGEMENT_REQUIREMENTS_V0_1.md](product/COLOR_MANAGEMENT_REQUIREMENTS_V0_1.md) | SDR/BT.709、确认、grading与scopes需求基线 |
 | [EFFECTS_COMPOSITING_KEYFRAMES_REQUIREMENTS_V0_1.md](product/EFFECTS_COMPOSITING_KEYFRAMES_REQUIREMENTS_V0_1.md) | transition、effect、mask、transform与keyframe需求基线 |
 | [TITLES_GRAPHICS_CAPTIONS_REQUIREMENTS_V0_1.md](product/TITLES_GRAPHICS_CAPTIONS_REQUIREMENTS_V0_1.md) | Title、Graphic、Caption、SRT与字体需求基线 |
-| [EXPORT_DELIVERY_REQUIREMENTS_V0_1.md](product/EXPORT_DELIVERY_REQUIREMENTS_V0_1.md) | Delivery范围、队列、retry、report与多文件发布需求基线 |
+| [EXPORT_DELIVERY_REQUIREMENTS_V0_1.md](product/EXPORT_DELIVERY_REQUIREMENTS_V0_1.md) | Delivery范围、队列、retry、report、多文件发布与Accepted v0.4-only admission需求 |
 | [PERFORMANCE_PROXY_CACHE_REQUIREMENTS_V0_1.md](product/PERFORMANCE_PROXY_CACHE_REQUIREMENTS_V0_1.md) | 性能档、规模、proxy、cache与有限analysis需求基线 |
 | [COMMANDS_KEYBOARD_ACCESSIBILITY_REQUIREMENTS_V0_1.md](product/COMMANDS_KEYBOARD_ACCESSIBILITY_REQUIREMENTS_V0_1.md) | 命令、快捷键、焦点、键盘和Windows辅助技术需求基线 |
 | [RECOVERY_DIAGNOSTICS_REQUIREMENTS_V0_1.md](product/RECOVERY_DIAGNOSTICS_REQUIREMENTS_V0_1.md) | Recovery、日志、Diagnostics与隐私需求基线 |
@@ -64,7 +64,7 @@ Product文档只定义用户目标、优先级、决定和可观察验收，不�
 | 文档 | 用途 |
 | --- | --- |
 | [PYTHON_PACKAGE_API_MAPS.md](PYTHON_PACKAGE_API_MAPS.md) | 所有带`__all__`的Python包当前公共名称、owner module、能力族及Contract/测试入口 |
-| [APP_PYTHON_API_V0_1.md](app/APP_PYTHON_API_V0_1.md) | `movix.app` 132项当前公共API的细分能力地图 |
+| [APP_PYTHON_API_V0_1.md](app/APP_PYTHON_API_V0_1.md) | `movix.app` 137项当前公共API的细分能力地图；reset目标删除项在实现前不提前改数 |
 
 API地图不是计划API清单、runtime manifest或数据结构大全。计划名称和私有foundation只留在对应Design/Contract；公共导入测试直接验证代码`__all__`，不解析Markdown。
 
@@ -77,19 +77,20 @@ API地图不是计划API清单、runtime manifest或数据结构大全。计划�
 | [TIMELINE_CORE_V0_1.md](core/TIMELINE_CORE_V0_1.md) | 回顾v0.2未替代的基础领域语义 |
 | [TIMELINE_CORE_PYTHON_API_V0_1.md](core/TIMELINE_CORE_PYTHON_API_V0_1.md) | 回顾v0.2未替代的基础Python API |
 | [SEQUENCE_PROGRAM_MODEL_V0_1.md](core/SEQUENCE_PROGRAM_MODEL_V0_1.md) | 修改当前单Sequence/单graph、ProgramSettings、无rate Timeline及Core Project模型 |
-| [PROJECT_JSON_V0_3.md](formats/PROJECT_JSON_V0_3.md) | 修改当前`movix.project.v0.3` schema/writer、严格单graph格式、semantic snapshot或显式legacy migration |
+| [PROJECT_JSON_V0_4.md](formats/PROJECT_JSON_V0_4.md) | Accepted唯一`movix.project.v0.4` Core reader/writer、Asset semantic locator/expected baseline、document context与Save As编码不变量；001A已实现格式片段 |
+| [PROJECT_JSON_V0_3.md](formats/PROJECT_JSON_V0_3.md) | **Historical / Superseded**：只回顾v0.3格式与单graph来源；不再拥有runtime reader/migration |
 | [PROJECT_JSON_V0_2.md](formats/PROJECT_JSON_V0_2.md) | 回顾legacy v0.2输入与历史格式；不是当前writer Contract |
 | [PROJECT_JSON_V0_1.md](formats/PROJECT_JSON_V0_1.md) | 回顾legacy v0.1输入与历史格式；不是当前writer Contract |
-| [SIMPLE_PLAN_JSON_V0_1.md](formats/SIMPLE_PLAN_JSON_V0_1.md) | **Accepted格式；`REPAIR-DESIGN-SIMPLE-PLAN-MEDIA-CONTEXT-002F1`与`REPAIR-AND-CLOSEOUT-SIMPLE-PLAN-MEDIA-CONTEXT-002F2 = Accepted`**；Simple Plan v0.1的`assets[].uri`仍是必填、非空的legacy locator输入，compiler使用显式`ProjectDocumentContext`将其解码为Core semantic target；唯一decoder返回类型与closed rejection保持不变，002G–002O实现已由专用`integration/expected-media-v04`分支checkpoint保存且不得合并或发布，恢复入口、consumer adapters与cutover仍未完成 |
+| [SIMPLE_PLAN_JSON_V0_1.md](formats/SIMPLE_PLAN_JSON_V0_1.md) | Accepted输入格式与v0.4-only locator边界：`assets[].uri`经唯一strict local codec生成semantic target，固定baseline=None且不增加fallback；001A已实现compiler片段 |
 
 ### 3.3 Program、Editing、Media与Export
 
 | 文档 | 什么时候读 |
 | --- | --- |
-| [PROGRAM_SEMANTIC_EVALUATION_V0_1.md](program/PROGRAM_SEMANTIC_EVALUATION_V0_1.md) | 实现、消费或审核跨Preview/Export共享的只读Program节目求值、时间/EOS、video/audio选择、Canvas意图、资源依赖、能力需求与revision correlation；Contract已Accepted，`REVIEW-IMPL-PROGRAM-SEMANTIC-EVALUATION-001G = Accepted`；`ProgramSourceDependency.semantic_media_target`已交付Core semantic media target，local与opaque target均为合法Program语义依赖；30份vector、74个case继续使用显式document context，Program vector内Project v0.3的`assets[].uri`仅作为legacy migration输入；Expected Media 002G–002O已由专用`integration/expected-media-v04`分支checkpoint保存且不得合并或发布，002O及002O-R1已战略复审Accepted，`movix.preflight`共享foundation已实现，但Preview/Export consumer adapters与cutover尚未实现 |
-| [PROGRAM_CONSUMER_PREFLIGHT_ADAPTERS_V0_1.md](program/PROGRAM_CONSUMER_PREFLIGHT_ADAPTERS_V0_1.md) | **Accepted设计；共享package foundation已实现，consumer adapters尚未实现**；`REVIEW-DESIGN-PROGRAM-CONSUMER-PREFLIGHT-ADAPTERS-001C = Accepted`；`movix.preflight`已公开45项共同Program资源/能力子判定与common comparator API，app/export仍各自拥有最终policy/result/lifecycle；preflight主线暂停已解除，002N及002N-R1/R2、002O及002O-R1已战略复审Accepted，002G–002O由专用`integration/expected-media-v04`分支checkpoint保存且不得合并或发布；002M2私有恢复事务foundation已实现但尚无公共产品入口。按§15当前状态，顺序1 Contract已Accepted，顺序2 locator foundation、顺序3 editing/ProjectSession foundation、顺序5 media observation/comparison foundation和顺序6共享preflight foundation已完成；顺序4 Import/Replace/Accept/Relink产品恢复入口、顺序6 Preview/Export adapters与顺序7产品恢复动作/原子cutover仍未完成，该状态不表示整条Contract完成 |
+| [PROGRAM_SEMANTIC_EVALUATION_V0_1.md](program/PROGRAM_SEMANTIC_EVALUATION_V0_1.md) | 实现、消费或审核跨Preview/Export共享的只读Program节目求值、时间/EOS、video/audio选择、Canvas意图、资源依赖、能力需求与revision correlation；Preview/Export当前只消费其exact success结果 |
+| [PROGRAM_CONSUMER_PREFLIGHT_ADAPTERS_V0_1.md](program/PROGRAM_CONSUMER_PREFLIGHT_ADAPTERS_V0_1.md) | 既有设计/实现与v0.4-only reset及本批cutover均已Accepted；fresh unverified可READY并删除`MEDIA_UNVERIFIED`/`ACCEPT_MEDIA`路线；当前公共API仍以代码为准 |
 | [PROJECT_UNIFIED_HISTORY_V0_1.md](editing/PROJECT_UNIFIED_HISTORY_V0_1.md) | 修改当前18项公共editing API、Project统一history或`ProjectSession`唯一commit/history边界 |
-| [EXPECTED_MEDIA_BASELINE_V0_1.md](media/EXPECTED_MEDIA_BASELINE_V0_1.md) | **Accepted设计；`REVIEW-DESIGN-PROGRAM-EXPECTED-MEDIA-BASELINE-CONTRACT-001C`、`REPAIR-DESIGN-SIMPLE-PLAN-MEDIA-CONTEXT-002F1`与`REPAIR-AND-CLOSEOUT-SIMPLE-PLAN-MEDIA-CONTEXT-002F2 = Accepted`**；002G–002O已由专用`integration/expected-media-v04`分支checkpoint保存Core local/opaque semantic target、baseline、media observation/comparison公共证据、ProjectSession source-context seam、002M2私有恢复事务foundation与共享preflight 45项公共API，该checkpoint不得合并或发布，002N及002N-R1/R2、002O及002O-R1已Accepted；`ProgramSourceDependency.semantic_media_target`已交付Core semantic media target，local与opaque target均为合法Program语义依赖，30份vector、74个case继续使用显式document context，Program vector内Project v0.3的`assets[].uri`仅作为legacy migration输入；产品恢复入口、schema/storage/workspace唯一v0.4 writer、Preview/Export adapters与cutover、Qt接线、全量验证、人工smoke与002T最终稳定分支集成门仍未完成，Product Media场景未完成 |
+| [EXPECTED_MEDIA_BASELINE_V0_1.md](media/EXPECTED_MEDIA_BASELINE_V0_1.md) | 既有设计有部分实现；**v0.4-only Media Admission reset已Accepted**，固定五态矩阵、删除Accept/legacy/opaque路线、正式Import/Replace baseline owner与原子实施边界；不得宣称002T或Product完成 |
 | [MEDIA_PROBE_IMPORT_V0_1.md](media/MEDIA_PROBE_IMPORT_V0_1.md) | 修改probe/import、cadence、display、binding或Asset原子导入 |
 | [AUDIO_PLAYBACK_RESOLUTION_V0_1.md](media/AUDIO_PLAYBACK_RESOLUTION_V0_1.md) | 修改preview audio节目解析、sample grid、PTS或resampler phase |
 | [EXPORT_PLAN_V0_1.md](export/EXPORT_PLAN_V0_1.md) | 修改ExportPlan、preset、segment、CFR/audio grid或source revision纯契约 |
@@ -114,12 +115,12 @@ API地图不是计划API清单、runtime manifest或数据结构大全。计划�
 | --- | --- |
 | `Project`, `Timeline`, `Track`, `Clip`, `Stream`, link, `Time` | `movix.core`；Core v0.1/v0.2领域与Python API Contract |
 | `Sequence`, `ProgramSettings`, graph ownership | 当前`movix.core`；Sequence / Program Model与Sequence Architecture |
-| Project JSON schema、writer与migration | 当前`movix.core`及Project JSON v0.3 Contract；v0.2/v0.1只作为legacy输入与历史格式 |
+| Project JSON schema、reader与writer | 当前代码reader/writer为v0.4唯一产品路径；v0.1-v0.3 runtime reader/migration已删除；首次发布前破坏性切换政策见[ADR-0006](adr/0006-pre-release-breaking-cutover-compatibility-policy.md) |
 | Project transaction/history/edit façade | 当前`movix.editing` + 每标签`ProjectSession`；Project-level Unified History |
 | Program Semantic Evaluation、source dependency与共同capability requirement | `movix.program`；[Program Semantic Evaluation](program/PROGRAM_SEMANTIC_EVALUATION_V0_1.md)（Contract与001G实现均已Accepted） |
-| Program Consumer Preflight共同词汇/判定与Preview/Export专属policy | 当前共享`movix.preflight` package foundation已实现并Accepted，拥有共同纯子判定/common comparator及45项公共API；app/export各自拥有最终policy/result/lifecycle，consumer adapters、产品恢复入口与cutover仍未完成；见[Program Consumer Preflight / Adapters](program/PROGRAM_CONSUMER_PREFLIGHT_ADAPTERS_V0_1.md)与[Python Package API Maps](PYTHON_PACKAGE_API_MAPS.md) |
+| Program Consumer Preflight共同词汇/判定与Preview/Export专属policy | `movix.preflight`拥有46项共同纯API；app/export各自拥有最终adapter、policy/result/lifecycle；见[Program Consumer Preflight / Adapters](program/PROGRAM_CONSUMER_PREFLIGHT_ADAPTERS_V0_1.md)与[Python Package API Maps](PYTHON_PACKAGE_API_MAPS.md) |
 | Media probe/import/binding/audio time与expected-media observation/comparison | `movix.media`；Media Probe / Import、Audio Playback Resolution与[Expected Media Baseline](media/EXPECTED_MEDIA_BASELINE_V0_1.md) |
-| Project/session、storage、semantic baseline、dirty、revision与commit | 当前`movix.app.ProjectSession`；Workspace Lifecycle、Unified History与Project JSON v0.3 Contract |
+| Project/session、storage、semantic baseline、dirty、revision与commit | 当前`movix.app.ProjectSession`；Workspace Lifecycle、Unified History与Project JSON v0.4 Contract |
 | Command invocation/result/dialog/effect/continuation与状态投影 | 当前`movix.app.workspace_commands`与唯一`WorkspaceCommandRouter`；Workspace Lifecycle / Command Delegation |
 | 旧`DocumentSession`与旧Command Router | 历史/被替代；Document Lifecycle与Command Routing只解释旧路线 |
 | A/V preview runtime state与ports | `movix.app`；A/V Preview Coordination |
@@ -154,8 +155,9 @@ API地图不是计划API清单、runtime manifest或数据结构大全。计划�
 | [ADR-0003](adr/0003-workspace-per-tab-session-and-composition-ownership.md) | Workspace、per-tab session/runtime与composition owner |
 | [ADR-0004](adr/0004-sequence-aggregate-and-shared-program-evaluation-ownership.md) | Sequence graph owner与共享Program Semantic Evaluation |
 | [ADR-0005](adr/0005-spectrum-visual-and-fluent-window-behavior-authority.md) | Spectrum 2 可见 UI、Fluent/Windows Window Chrome 行为、Qt adapter 与 Product/Movix owner 边界 |
+| [ADR-0006](adr/0006-pre-release-breaking-cutover-compatibility-policy.md) | **Accepted且仍是唯一兼容政策来源**；v0.4-only Media Admission reset及本批原子cutover已Accepted |
 
-ADR记录长期选择、被拒绝方案、后果和替换条件，不自动授权实现。
+ADR记录长期选择、被拒绝方案、后果和替换条件，不自动授权实现。首次正式发布前的schema、fixture、example、smoke与v0.1–v0.3 Project兼容政策统一以[ADR-0006](adr/0006-pre-release-breaking-cutover-compatibility-policy.md)为唯一真实来源；旧Contract中的兼容文字只可作为历史或待supersede开发过渡，不能形成并列政策。
 
 ## 7. 文档维护与目录
 

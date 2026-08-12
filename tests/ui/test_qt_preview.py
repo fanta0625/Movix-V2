@@ -6,7 +6,12 @@ from pathlib import Path
 import pytest
 
 from movix.app import PreviewCoordinator
-from movix.core import Time, TimeRange
+from movix.core import Time, TimeRange, create_project_semantic_snapshot
+from movix.program import (
+    ProgramEvaluationSuccess,
+    ProgramInputCorrelation,
+    evaluate_full_program,
+)
 from movix.ui import PreviewError, PreviewErrorKind, PreviewStatus
 
 from tests.core.support import make_scenario
@@ -28,7 +33,11 @@ def test_qt_preview_boundary_does_not_resolve_or_map_source_time() -> None:
     source = "\n".join(
         path.read_text(encoding="utf-8")
         for path in qt_root.glob("*.py")
-        if path.name not in {"audio_playback.py", "command_actions.py"}
+        if path.name
+        not in {
+            "audio_playback.py",
+            "command_actions.py",
+        }
     )
 
     assert "resolve_video_at" not in source
@@ -91,9 +100,8 @@ def test_reference_panel_displays_states_and_emits_exact_seek_time() -> None:
     from movix.ui.qt import ReferencePreviewPanel
 
     panel = ReferencePreviewPanel()
-    timeline = coordinator.project.get_timeline(coordinator.timeline_id)
     panel.configure_timeline(
-        edit_rate=coordinator.edit_rate, duration=timeline.duration
+        edit_rate=coordinator.edit_rate, duration=coordinator.duration
     )
     panel.set_preview_state(coordinator.state)
     emitted = []
@@ -123,7 +131,7 @@ def test_reference_panel_displays_states_and_emits_exact_seek_time() -> None:
     assert panel.playhead_text == "00:00.040 / 00:02.000"
     assert "1/25s" not in panel.playhead_text
 
-    outside = coordinator.seek(timeline.duration)
+    outside = coordinator.seek(coordinator.duration)
     panel.set_preview_state(outside)
     assert panel.preview_text == "OUTSIDE TIMELINE"
     panel.close()
@@ -136,11 +144,10 @@ def test_reference_panel_keeps_play_enabled_at_end_for_restart() -> None:
     from movix.ui.qt import ReferencePreviewPanel
 
     panel = ReferencePreviewPanel()
-    timeline = coordinator.project.get_timeline(coordinator.timeline_id)
     panel.configure_timeline(
-        edit_rate=coordinator.edit_rate, duration=timeline.duration
+        edit_rate=coordinator.edit_rate, duration=coordinator.duration
     )
-    panel.set_preview_state(coordinator.seek(timeline.duration))
+    panel.set_preview_state(coordinator.seek(coordinator.duration))
 
     assert panel.play_enabled
     assert panel.playhead_text == "00:02.000 / 00:02.000"
@@ -158,16 +165,15 @@ def test_reference_panel_distinguishes_gap_outside_and_error() -> None:
         at=Time.zero(),
         source_range=TimeRange(Time.zero(), Time.seconds(2)),
     )
-    scenario.editor.insert_text_clip(
-        clip_id="duration-marker",
-        track_id=scenario.subtitle_track.id,
-        text="extends duration",
-        timeline_range=TimeRange(Time.seconds(3), Time.seconds(1)),
+    scenario.editor.insert_media_clip(
+        clip_id="clip-video-tail",
+        track_id=scenario.video_track.id,
+        asset_id=scenario.asset.id,
+        stream_id="video-0",
+        at=Time.seconds(3),
+        source_range=TimeRange(Time.seconds(2), Time.seconds(1)),
     )
-    coordinator = PreviewCoordinator(
-        project=scenario.project,
-        timeline_id=scenario.timeline.id,
-    )
+    coordinator = PreviewCoordinator(program=_program(scenario))
 
     from movix.ui.qt import ReferencePreviewPanel
 
@@ -243,7 +249,20 @@ def _make_preview_coordinator() -> PreviewCoordinator:
         at=Time.zero(),
         source_range=TimeRange(Time.seconds(5), Time.seconds(2)),
     )
-    return PreviewCoordinator(
-        project=scenario.project,
-        timeline_id=scenario.timeline.id,
+    return PreviewCoordinator(program=_program(scenario))
+
+
+def _program(scenario):
+    result = evaluate_full_program(
+        scenario.project,
+        correlation=ProgramInputCorrelation(
+            "qt-preview-test",
+            scenario.project.id,
+            scenario.project.sequence.id,
+            scenario.timeline.id,
+            0,
+            create_project_semantic_snapshot(scenario.project),
+        ),
     )
+    assert isinstance(result, ProgramEvaluationSuccess)
+    return result

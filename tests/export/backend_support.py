@@ -8,6 +8,8 @@ from movix.core import (
     ConformPolicy,
     ContainerStreamBinding,
     FrameRate,
+    LocalSemanticMediaTarget,
+    MediaPathFlavor,
     Project,
     ProgramCanvas,
     ProgramSettings,
@@ -25,10 +27,9 @@ from movix.export import (
     ExportPresetId,
     LIBX264_REFERENCE_V1,
     STANDARD_H264_SDR_V1,
-    SourceRevisionContext,
-    build_export_plan,
     resolve_encoding_spec,
 )
+from tests.export.support import build_test_export_plan
 
 
 MEDIA_ROOT = Path(__file__).parents[1] / "fixtures" / "media"
@@ -97,7 +98,10 @@ def make_backend_project(
     asset = project.add_asset(
         asset_id="asset-selected",
         name="Fixture",
-        uri=media_name,
+        semantic_media_target=LocalSemanticMediaTarget(
+            MediaPathFlavor.WINDOWS,
+            str((MEDIA_ROOT / media_name).resolve()).replace("\\", "/"),
+        ),
         streams=tuple(streams),
     )
     timeline = project.timeline
@@ -143,11 +147,10 @@ def make_backend_request(
     *,
     preset_id: ExportPresetId = ExportPresetId.LANDSCAPE_1080P_V0_1,
     replace_existing: bool = False,
-    project_directory: Path = MEDIA_ROOT,
     job_id: str = "job-test",
     profile_family: EncoderProfileFamily = STANDARD_H264_SDR_V1,
 ) -> ExportBackendRequest:
-    plan = build_export_plan(project, timeline_id, preset_id)
+    plan = build_test_export_plan(project, timeline_id, preset_id)
     spec = resolve_encoding_spec(
         plan,
         profile_family,
@@ -157,7 +160,6 @@ def make_backend_request(
         job_id=job_id,
         plan=plan,
         spec=spec,
-        source_context=SourceRevisionContext(str(project_directory)),
         target_path=str(target),
         replace_existing=replace_existing,
     )

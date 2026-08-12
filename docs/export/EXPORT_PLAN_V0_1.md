@@ -5,12 +5,13 @@
 - 契约版本：`movix.export_plan.v0.1`
 - 历史实现阶段：Movix v2 v0.11.1；完整颜色纯契约于 v0.11.2 补齐
 - 历史状态：已实现并通过自动测试，2026-07-16；当时的preset、测试数据和Project/Timeline输入语义见下文历史说明
-- 当前状态：2026-08-03按NPE-CUT工作树同步到Project v0.3、single `Sequence`/`Timeline`与`ProgramSettings`唯一节目设置owner；本次只同步实施状态，不改变`movix.export_plan.v0.1` wire/DTO版本
+- 当前状态：002T已将plan输入原子切换为exact `ProgramEvaluationSuccess`；`build_export_plan(program, preset_id)`不再读取Project/Timeline或解析URI，不改变`movix.export_plan.v0.1` wire/DTO版本
+- Media Admission reset状态：**Accepted；001C3已完成Export batch-only admission cutover，001D2完整自动门已通过（`2371 passed、1 skipped`，退出码`0`，唯一skip为`WinError 1314` symlink权限环境项），001D4正式`movix`入口人工复验已通过；v0.4-only Media cutover = Accepted，当前原子changeset允许进入最终提交**。plan的纯输入与owner不变；只有最终Export admission READY后才能建立plan，fresh完整`unverified` observation可以READY，`changed/missing/unsupported`不得建立plan。完整Media Product仍未完成。
 - Python 公共入口：`movix.export`
 
-本契约定义从合法 Core `Project`的唯一`Sequence`/`Timeline`到不可变离线导出节目计划的纯 Python 边界。当前Project writer/schema为[`movix.project.v0.3`](../formats/PROJECT_JSON_V0_3.md)；`Sequence.program_settings`唯一拥有节目`edit_rate`与完整`ProgramCanvas`，`Timeline`不再拥有`edit_rate`。它固定节目选择、交付族preset identity、精确输出Canvas、segment partition、CFR视频grid、48 kHz音频grid、结构化plan error，以及后端建立源媒体revision observation所需的纯端口和值类型。
+本契约定义从exact Program Semantic Evaluation成功结果到不可变离线导出节目计划的纯 Python 边界。当前Project writer/schema为[`movix.project.v0.4`](../formats/PROJECT_JSON_V0_4.md)；Program已经冻结节目帧率、Canvas、segment、source dependency与capability requirement。Export plan不回读Project，也不拥有第二份节目解析或媒体locator。
 
-本阶段不执行媒体 I/O、decode、resample、scale、encode、mux、文件发布或 Qt 交互。`ExportPlan` 只冻结调用 `build_export_plan()` 时的 Project 语义，不复制、不锁定，也不声称冻结 URI 指向的媒体字节。
+本阶段不执行媒体 I/O、decode、resample、scale、encode、mux、文件发布或 Qt 交互。`ExportPlan`只冻结调用`build_export_plan()`时的Program语义与Core-issued local target；不复制、不锁定，也不声称冻结目标指向的媒体字节。
 
 当前状态只证明[`Export / Delivery`](../product/EXPORT_DELIVERY_REQUIREMENTS_V0_1.md)中与单Sequence、启动时冻结和当前有限节目解析相符的实施子集；不得由EDL需求编号范围反推完整产品已经交付。
 
@@ -18,8 +19,10 @@
 
 ```text
 movix.export
-    ├──→ movix.core：Project、Time、FrameRate、TimeRange、resolver、binding
-    └──→ movix.media：公开的 exact audio sample-grid 纯 API
+    ├──→ movix.core：Time、FrameRate、TimeRange与semantic media target
+    ├──→ movix.program：exact Program Evaluation结果
+    ├──→ movix.preflight：共享纯admission
+    └──→ movix.media：公开观察与exact audio sample-grid纯API
 
 movix.core   不依赖 movix.export
 movix.media  不依赖 movix.export
@@ -27,7 +30,7 @@ movix.media  不依赖 movix.export
 
 `models.py`、`planning.py` 与 `revision.py` 纯契约不导入 PyAV、PySide6 或平台文件 API。`SourceRevisionObserver` 是 I/O port；plan builder 不调用它。v0.11.2 private backend 与本纯 plan 层的边界见 `EXPORT_BACKEND_V0_1.md`。
 
-`ExportPlan`、`RenderSegment`、source DTO、preset、revision request/observation 都不进入 Project JSON、Simple Plan、editing history 或 dirty 计算。
+`ExportPlan`、`RenderSegment`、source DTO、preset、revision request/observation都不进入Project JSON、Simple Plan、editing history或dirty计算。`SourceRevisionRequest`不含URI；job execution baseline只用于单次任务内变化检测，绝不成为Project expected baseline。
 
 ## 3. 公开 preset 与当前 Program Canvas
 
@@ -66,7 +69,7 @@ v0.1 只接受以下节目 edit rate：
 4. 要求`width_pixels`与`height_pixels`均为偶数，否则结构化返回`export_preset_unsupported`并报告精确尺寸；
 5. 用精确Program Canvas宽高替换基础preset的video raster，再把结果冻结进`ExportPlan`。
 
-因此，即使调用方传入portrait交付族，1920×1080 Program Canvas仍生成1920×1080 plan；ID不能覆盖、缩放、交换或重写持久Canvas。当前产品入口`_start_for_program()`只按持久Canvas方向选择上述既有交付族（正方形与横向选择landscape，纵向选择portrait），产品`ExportPanel`不显示第二个Canvas/preset selector；最终尺寸仍只来自Program Canvas。公开`QtExportController`的独立adapter仍可显式消费preset ID，但不是当前Workspace产品的Canvas owner。
+因此，即使调用方传入portrait交付族，1920×1080 Program Canvas仍生成1920×1080 plan；ID不能覆盖、缩放、交换或重写持久Canvas。当前产品入口`_start_for_program()`只按持久Canvas方向选择上述既有交付族（正方形与横向选择landscape，纵向选择portrait），产品`ExportPanel`不显示第二个Canvas/preset selector；最终尺寸仍只来自Program Canvas。当前唯一产品Qt Export链是`_WorkspaceExportRuntime -> ExportCoordinator`；`ExportPanel`只承担投影与intent，不拥有第二writer、relay、timer或coordinator。历史`QtExportController`独立adapter及其standalone测试oracle已由001D2删除，不属于当前公共API或Canvas owner。
 
 ### 3.1 完整输出颜色契约
 
@@ -337,7 +340,7 @@ Python adapter：`tests/export/test_export_plan_vectors.py`。
 v0.1 固定以下可观察行为：
 
 - 两个显式 preset 与相同节目/grid；
-- 交付族preset ID不能覆盖Project v0.3的精确Program Canvas；
+- 交付族preset ID不能覆盖Project v0.4的精确Program Canvas；
 - top-visible linked content、gap black/silence 与半开边界；
 - 25 和 30000/1001 CFR ceil counts及尾部 padding；
 - 48 kHz absolute windows、44.1 kHz source ownership与 `source_time(k)`；
@@ -348,3 +351,12 @@ v0.1 固定以下可观察行为：
 - `build_export_plan()` 完整只读和 DTO immutability。
 
 本契约及v0.11.2颜色补充通过不单独代表Qt导出入口、完整Program Semantic Evaluation、Preview/Export Canvas视觉一致性或Export / Delivery Product完成。PyAV backend、MP4与原子发布的当前公开行为见[`EXPORT_BACKEND_V0_1.md`](EXPORT_BACKEND_V0_1.md)；v0.11.3历史job/Qt证据与当前Workspace lifecycle见[`EXPORT_COORDINATION_V0_1.md`](EXPORT_COORDINATION_V0_1.md)。
+
+## 12. v0.4-only Media Admission reset（Accepted；001D2完整自动门已通过）
+
+- Project expected baseline为`None`不阻止首次Export。fresh完整observation加严格binding、stream事实、decode/capability与delivery policy足以通过；结果仍标记`unverified`，不能伪装为`match`。
+- `match`可以通过；`changed`、`missing`、`unsupported`必须在`build_export_plan()`前typed blocked，不能以旧URI、opaque target、其他stream或其他文件fallback。
+- `SourceRevisionObservation`及job execution baseline仍只属于单个Export job，用于开始到发布前的变化复核；它们不建立或更新Project expected baseline，不推进Project/history/dirty/revision。
+- observation/probe I/O可以在admission中发生；plan构建、backend prepare、decode、encode、mux、临时输出、验证与publish只能在最终Export READY后发生。
+
+本节supersede本文中任何把Project baseline存在当作Export首次消费前提、把legacy输入当作当前产品路线或把002T描述为已完成最终Media Admission的结论。001D2完整自动门及001D4正式`movix`入口人工复验已验证当前代码允许fresh完整`unverified` admission并删除旧输入路线；v0.4-only Media cutover = `Accepted`，当前原子changeset允许进入最终提交，但不得据此宣称完整Media Product。

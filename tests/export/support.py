@@ -8,6 +8,8 @@ from movix.core import (
     ConformPolicy,
     ContainerStreamBinding,
     FrameRate,
+    LocalSemanticMediaTarget,
+    MediaPathFlavor,
     Project,
     ProgramCanvas,
     ProgramSettings,
@@ -18,7 +20,15 @@ from movix.core import (
     VideoDisplayTransform,
     VideoFrameRateMode,
     VideoStream,
+    create_project_semantic_snapshot,
 )
+from movix.program import (
+    ProgramEvaluationSuccess,
+    ProgramInputCorrelation,
+    evaluate_full_program,
+)
+from movix.export.models import ExportPlan, ExportPresetId
+from movix.export.planning import build_export_plan
 
 
 @dataclass(frozen=True, slots=True)
@@ -27,6 +37,35 @@ class ExportScenario:
     timeline_id: str
     video_track_id: str
     audio_track_id: str
+
+
+def make_export_program(
+    project: Project,
+    timeline_id: str,
+    *,
+    project_revision: int = 0,
+) -> ProgramEvaluationSuccess:
+    program = evaluate_full_program(
+        project,
+        correlation=ProgramInputCorrelation(
+            "session-export-test",
+            project.id,
+            project.sequence.id,
+            timeline_id,
+            project_revision,
+            create_project_semantic_snapshot(project),
+        ),
+    )
+    assert isinstance(program, ProgramEvaluationSuccess)
+    return program
+
+
+def build_test_export_plan(
+    project: Project,
+    timeline_id: str,
+    preset_id: ExportPresetId,
+) -> ExportPlan:
+    return build_export_plan(make_export_program(project, timeline_id), preset_id)
 
 
 def make_export_scenario(
@@ -83,7 +122,10 @@ def make_export_scenario(
     asset = project.add_asset(
         asset_id="asset-0",
         name="Source",
-        uri="media/source.mp4",
+        semantic_media_target=LocalSemanticMediaTarget(
+            MediaPathFlavor.WINDOWS,
+            "C:/projects/movix/media/source.mp4",
+        ),
         streams=tuple(streams),
     )
     timeline = project.timeline

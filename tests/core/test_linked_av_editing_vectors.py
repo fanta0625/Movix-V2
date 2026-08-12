@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from movix.core import create_project_semantic_snapshot
+
 import json
 from copy import deepcopy
 from pathlib import Path
@@ -8,7 +10,7 @@ from typing import Any
 import pytest
 
 from movix.core import CoreError, LinkedAVSplitIds, Project, Time
-from tests.core.support import migrate_vector_project
+from tests.core.support import load_vector_project_v04
 
 
 VECTOR_ROOT = Path(__file__).parents[1] / "vectors" / "linked_av_editing" / "v0_1"
@@ -33,21 +35,21 @@ def _vectors() -> list[tuple[Path, dict[str, Any]]]:
 def test_linked_av_editing_vector(path: Path, case: dict[str, Any]) -> None:
     document = json.loads(path.read_text(encoding="utf-8"))
     assert document["vector_schema"] == VECTOR_SCHEMA
-    project = migrate_vector_project(deepcopy(case["project"]))
-    before = project.to_dict()
+    project = load_vector_project_v04(deepcopy(case["project"]))
+    before = create_project_semantic_snapshot(project)
     editor = project.edit_timeline(case["timeline_id"])
 
     if "expected_error" in case:
         with pytest.raises(CoreError) as raised:
             _apply(editor, case["operation"])
         assert raised.value.code.value == case["expected_error"]["code"]
-        assert project.to_dict() == before
+        assert create_project_semantic_snapshot(project) == before
         return
 
     _apply(editor, case["operation"])
-    assert project.to_dict() == migrate_vector_project(
-        deepcopy(case["expected"]["project"])
-    ).to_dict()
+    assert create_project_semantic_snapshot(project) == create_project_semantic_snapshot(
+        load_vector_project_v04(deepcopy(case["expected"]["project"]))
+    )
 
 
 def _apply(editor: object, operation: dict[str, Any]) -> None:

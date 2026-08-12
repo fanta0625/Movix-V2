@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+from tests.core.support import local_media_target
+
+from movix.core import create_project_semantic_snapshot
+
 import importlib.util
 from pathlib import Path
 
@@ -82,7 +86,7 @@ def test_real_offset_import_preserves_continuous_audio_logic_time() -> None:
         probe,
         asset_id="asset-1",
         name="Offset A/V",
-        uri="media/av_cfr_offset.mp4",
+        semantic_media_target=local_media_target("media/av_cfr_offset.mp4"),
     )
     timeline = project.timeline
     editor = project.edit_timeline(timeline.id)
@@ -124,7 +128,7 @@ def test_real_multistream_probe_and_import_keep_every_global_index() -> None:
         probe,
         asset_id="asset-1",
         name="Multi",
-        uri="media/av_multistream.mp4",
+        semantic_media_target=local_media_target("media/av_multistream.mp4"),
     )
 
     assert [stream.container_stream_index for stream in probe.streams] == [0, 1, 2, 3]
@@ -154,7 +158,7 @@ def test_real_video_only_is_a_valid_bound_asset() -> None:
         probe,
         asset_id="asset-1",
         name="Silent",
-        uri="media/video_only.mp4",
+        semantic_media_target=local_media_target("media/video_only.mp4"),
     )
 
     assert len(asset.streams) == 1
@@ -217,13 +221,13 @@ def test_invalid_media_open_failure_is_structured(tmp_path: Path) -> None:
     invalid = tmp_path / "invalid.mp4"
     invalid.write_text("not media", encoding="utf-8")
     project = make_empty_project(name="Atomic", project_id="project-1")
-    before = project.to_dict()
+    before = create_project_semantic_snapshot(project)
 
     with pytest.raises(MediaError) as raised:
         probe_local_media(invalid)
 
     assert raised.value.code == "media_open_failed"
-    assert project.to_dict() == before
+    assert create_project_semantic_snapshot(project) == before
 
 
 def test_missing_optional_dependency_is_structured(

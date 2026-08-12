@@ -1,17 +1,17 @@
-# Project JSON v0.3 与 Legacy Migration Contract
+# Project JSON v0.3 Legacy Input 与 Migration Contract
 
 ## 1. 状态、owner 与授权边界
 
 - 契约版本：`movix.project_json.v0.3`。
 - schema：`movix.project.v0.3`。
 - 状态：**Accepted；`REVIEW-PJM-D1-001`至`REVIEW-PJM-D1-004`结论均为Changes Required，完成Product真实来源同步后由`REVIEW-PJM-D1-005`接受。**
-- 实施状态：**当前累计NPE-CUT工作树已经把本Contract切入公共Core、storage、ProjectSession与产品调用链；changeset仍处于集成未完成、不可提交状态。** `PROJECT_JSON_SCHEMA`和当前writer均为`movix.project.v0.3`；公共`Project.to_dict/from_dict/save_json/load_json`读写单数Sequence、完整ProgramSettings和无rate Timeline。v0.1/v0.2仅是`PROJECT_JSON_LEGACY_SCHEMAS`中的显式迁移输入，直接交给目标reader会要求调用`migrate_legacy_project()`；当前没有v0.2产品writer、schema selector、fallback、compatibility adapter或双snapshot owner。PJM-I1/NPS-I1的private状态和审核号仍在§17按当时现场保留为历史证据。
-- 格式与迁移owner：`movix.core`拥有目标Project装配、Project JSON语义、合法性和legacy到目标Project的纯领域迁移；`movix.app`后继ProjectSession/storage只协调path、source kind、原子publication、baseline和Save/Save As，不重定义字段或迁移结果。
+- 当前状态：**Historical / Superseded。** Accepted v0.4-only reset已删除Core中的v0.1-v0.3 runtime reader、migration、公共入口和测试oracle；本页只解释历史格式与当时迁移设计，不再定义当前或未来产品读取行为。完整原子cutover仍未完成。
+- 当前格式owner与唯一产品Contract见[Project JSON v0.4](PROJECT_JSON_V0_4.md)。下文所有“当前Core API”“当前reader/writer”“持续停止线”均是历史记录；不得据此保留`ProjectMigration*`、schema集合、Workspace legacy continuation、fallback或第二产品路径。
 - 上位决定：[Sequence / Program Architecture](../architecture/MOVIX_V2_SEQUENCE_PROGRAM_ARCHITECTURE.md)、[Sequence / Program Model](../core/SEQUENCE_PROGRAM_MODEL_V0_1.md)、[ADR-0004](../adr/0004-sequence-aggregate-and-shared-program-evaluation-ownership.md)、[Workspace Composition Architecture](../architecture/MOVIX_V2_WORKSPACE_COMPOSITION_ARCHITECTURE.md)与[ADR-0003](../adr/0003-workspace-per-tab-session-and-composition-ownership.md)。
-- 历史格式：[Project JSON v0.2](PROJECT_JSON_V0_2.md)与[Project JSON v0.1](PROJECT_JSON_V0_1.md)继续拥有各自既有字段和历史reader语义；本文不追溯改写它们。
+- 历史格式：[Project JSON v0.2](PROJECT_JSON_V0_2.md)与[Project JSON v0.1](PROJECT_JSON_V0_1.md)只保留字段与设计历史，不拥有runtime reader语义或兼容承诺。
 - 后继战略裁决：`DEC-PJM-TARGET-001`固定“目标v0.3与新产品需求优先”。冲突的旧Contract、private foundation、旧公共API形状和旧测试断言允许修改或放弃，不建设兼容层；任何实施批仍必须保持仓库可运行，不能提交新旧模型各完成一半的产品状态。
 
-本文冻结第一代目标Core Project、v0.3规范表示、v0.1/v0.2输入分类、显式单向迁移、完整Project snapshot/baseline和typed错误边界。上述模型、schema、writer、migration和snapshot已经公开并由产品调用链使用；API Map、PROJECT_CONTEXT、DOCUMENTATION_INDEX及相关详细Contract已经按当前代码事实同步。代码`__all__`仍是公共面的oracle，最终阶段裁决仍由人工证据确认和战略审核完成。
+本文保留第一代单Sequence/ProgramSettings/Timeline结构的历史来源；v0.3输入分类、迁移和公共API不再是目标Contract。当前写入、读取、semantic media target与expected baseline只以v0.4 Contract为准；代码`__all__`仍是当前实现公共面的oracle，直到后继原子cutover同步删除旧名称。
 
 ## 2. 产品锚点、目标与非目标
 
@@ -157,7 +157,7 @@ v0.3 `timeline`继承v0.2 Timeline的`id`、`name`、`metadata`、`tracks`和`av
 - reader不得把未知顶层、Sequence、settings、Canvas或Timeline字段塞入metadata后继续。
 - 未知schema安全拒绝；不得按“最接近的版本”解析。
 
-## 5. 当前 Core API
+## 5. 历史 Core API（不再是目标公共面）
 
 本节冻结并描述当前公共形状；累计NPE-CUT已经按相同语义完成atomic cutover，没有optional兼容入口或旧Project公共形状。
 

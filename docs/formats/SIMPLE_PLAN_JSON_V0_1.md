@@ -3,7 +3,8 @@
 ## 1. 文档状态
 
 - 状态：v0.1 已实现格式契约
-- `REPAIR-DESIGN-SIMPLE-PLAN-MEDIA-CONTEXT-002F1` 与 `REPAIR-AND-CLOSEOUT-SIMPLE-PLAN-MEDIA-CONTEXT-002F2`：**Accepted**；本增补只锁定未来媒体 locator 编译边界，不改变当前 compiler 实现或当前 v0.1 输出事实。
+- `REPAIR-DESIGN-SIMPLE-PLAN-MEDIA-CONTEXT-002F1` 与 `REPAIR-AND-CLOSEOUT-SIMPLE-PLAN-MEDIA-CONTEXT-002F2`：**Accepted**；其媒体locator编译边界继续有效。
+- v0.4-only Media Admission reset：**`REVIEW-DESIGN-V04-ONLY-MEDIA-ADMISSION-RESET-001 = Accepted`。** `IMPL-V04-ONLY-MEDIA-CUTOVER-001A-CORE-FORMAT`已把compiler切到唯一strict local locator codec并删除opaque成功结果；输入字段保持不变。001D2完整自动门及001D4正式`movix`入口人工复验均已通过，v0.4-only Media cutover = `Accepted`，当前原子changeset允许进入最终提交。
 - 目标模块：Timeline Compiler v0.1
 - 输入格式：Simple Plan JSON
 - 输出结果：Timeline Core `Project`
@@ -209,25 +210,25 @@ metadata  可选，写入 Project metadata
 ```text
 id        必填，Asset ID
 name      必填，Asset 名称
-uri       必填、非空字符串；legacy media locator 输入
+uri       必填、非空字符串；strict local media locator输入
 streams   必填，AssetStream 列表
 metadata  可选，写入 Asset metadata
 ```
 
 规则：
 
-- `uri` 是 Simple Plan 的输入 locator，不直接成为未来 Core `Asset` 字段；未来 compiler 将其解码为 Core `SemanticMediaTarget`。
+- `uri` 是 Simple Plan 的输入 locator，不直接成为 Core `Asset` 字段；compiler将其解码为 Core `SemanticMediaTarget`。
 - v0.1 Simple Plan 不增加 `uri_kind` 或 `expected_media_baseline` 字段；Plan 不负责表达 Project JSON v0.4 的传输编码或媒体接受证据。
 - `uri` 必须是非空字符串。缺失、非字符串或空字符串仍按 `assets[i].uri` 的 `invalid_asset` 规则拒绝。
 - Compiler 和 Core 不读取媒体文件、不解析媒体内容、不建立 expected baseline。
 - v0.1 不做媒体探测。
-- 新建 Asset 的 `expected_media_baseline` 固定为 `None`；Plan 不能绕过后续 Import、Accept Current Media 或 Relink 的事务边界写入 baseline。
+- 新建Asset的`expected_media_baseline`固定为`None`；Plan不执行media I/O或伪造Import/Replace证据。生成的Asset由Preview/Export取得fresh完整observation后立即消费，observation不回写baseline。
 - 每个 Asset 至少包含一个 Stream。
 - Asset ID 在 Project 内唯一。
 
-### 8.1 媒体 locator 的未来编译边界
+### 8.1 媒体 locator 编译边界
 
-本节是 `OPEN-050`、`MA-SC-042` 及 Expected Media Save As 设计的 Accepted 增补；它不改变 Simple Plan v0.1 的输入字段。未来实现 `compile_simple_plan` 时，签名必须增加一个 required keyword-only 参数：
+本节是 `OPEN-050`、`MA-SC-042` 及 Expected Media Save As 设计的 Accepted 增补；它不改变 Simple Plan v0.1 的输入字段。当前 `compile_simple_plan` 签名包含required keyword-only参数：
 
 ```python
 def compile_simple_plan(
@@ -252,13 +253,13 @@ document_path  与 flavor 一致的规范 absolute Project document path
 
 编译规则固定为：
 
-1. `uri` 属于 legacy locator 输入；成功编译后，Project Asset 只保存 Core `SemanticMediaTarget`，不保存 Simple Plan 原始 URI 作为第二份位置真相。
+1. `uri`属于strict local locator输入；成功编译后，Project Asset只保存Core local semantic target，不保存Simple Plan原始URI作为第二份位置真相。
 2. 无scheme relative locator 只相对 `project_document_context.document_path` 的 document directory 解析。
 3. 不相对 Simple Plan 文件位置、进程 cwd、example 目录、当前 Workspace 或任何隐式调用方目录猜测。
-4. legacy `../` 可以解析到 Project document directory 外的 local target。后续 v0.4 writer 必须将该 target 写成 canonical `absolute_local`，不得继续写越界 `project_relative` 或原始 `..`。
-5. raw Windows/POSIX absolute path及合法 `file:` URI由 Core legacy locator codec 得到 local target；compiler 不自己实现第二套 path/URI parser，也不重新检查 scheme、file URI、drive 或 path。
-6. unknown scheme、不能安全解释的 `file:`、drive-relative path、NUL 或其他不能形成 local target 的 locator由 Core codec 返回 `OpaqueLegacyMediaTarget`；Simple Plan 这个新 Project 生成入口统一以 `unsupported_locator` typed 拒绝，不得构造或保存 opaque target。
-7. context 只用于纯词法解码和 future Project document 编码边界；compiler 不访问 filesystem、不 probe、不解析 document bytes，也不建立 baseline。
+4. 输入中的`../`可以解析到Project document directory外的local target。后续v0.4 writer必须将该target写成canonical `absolute_local`，不得继续写越界`project_relative`或原始`..`。
+5. raw Windows/POSIX absolute path及合法`file:` URI由Core strict local locator codec得到local target；compiler不自己实现第二套path/URI parser，也不重新检查scheme、file URI、drive或path。
+6. unknown scheme、不能安全解释的`file:`、drive-relative path、NUL或其他不能形成local target的locator由Core codec直接以typed `unsupported_locator`拒绝；不存在`OpaqueLegacyMediaTarget`中间成功值。
+7. context 只用于纯词法解码和Project document编码边界；compiler不访问filesystem、不probe、不解析document bytes，也不建立baseline。
 8. Save As 只对同一 semantic target 按新的 document context 重编码 Project document bytes，不改变 compiler 已形成的 semantic target。
 
 ### 8.2 locator/context 错误矩阵
@@ -275,12 +276,12 @@ document_path  与 flavor 一致的规范 absolute Project document path
 | 合法 `../` 解析到 document directory 外 | 成功 | 无 | 无 | 无；结果为 local target，未来 writer 使用 `absolute_local` |
 | raw Windows/POSIX absolute path | 成功 | 无 | 无 | 无；结果为 local target |
 | 合法 `file:` URI | 成功 | 无 | 无 | 无；结果为 local target |
-| Core 返回 `OpaqueLegacyMediaTarget`（unknown scheme、坏 `file:`、drive-relative、NUL 或其他 opaque 结果） | 拒绝整个 Plan | `CoreError(INVALID_ASSET)` | `assets[i].uri` | `unsupported_locator` |
+| unknown scheme、坏`file:`、drive-relative、NUL或其他unsupported locator | 拒绝整个Plan | `CoreError(INVALID_ASSET)` | `assets[i].uri` | `unsupported_locator` |
 | Core codec/context 返回结构化错误 | 拒绝整个 Plan | `CoreError(INVALID_ASSET)` | `assets[i].uri` | `context_invalid` 或 `locator_invalid` |
 
 `INVALID_ASSET` 的 `details` 至少包含 closed `locator_reason`；可以包含 Core `MediaLocatorCodecError` 提供的稳定 field/code details，但不得把私有异常对象、英文 message 或 opaque provenance 暴露给 compiler 调用方。context 缺失和 Python 参数类型错误是 public API misuse，不伪装成 Plan field rejection。
 
-compiler 只按 Core decoder 的返回值类型分流：`LocalSemanticMediaTarget` 接受；`OpaqueLegacyMediaTarget` 统一拒绝为 `unsupported_locator`；只捕获公开候选 `MediaLocatorCodecError`，并按其结构化 field/reason 映射为 `context_invalid` 或 `locator_invalid`。compiler 不使用字符串检查、`urlsplit` 或第二个 parser 细分 opaque 结果。
+compiler只消费Core codec的local成功值或typed拒绝；只捕获公开`MediaLocatorCodecError`，并按其结构化field/reason映射为`context_invalid`、`locator_invalid`或`unsupported_locator`。compiler不使用字符串检查、`urlsplit`或第二个parser。
 
 ## 9. Stream 声明
 
@@ -706,9 +707,9 @@ Timeline Compiler v0.1 完成前，至少需要固定以下测试：
 16. `assets[0].uri = "media/camera-a.mp4"` 在 Windows/POSIX `ProjectDocumentContext` 下只相对 document directory 解析，不能相对 Plan 文件或 cwd。
 17. `assets[0].uri = "../media/camera-a.mp4"` 可以得到 document directory 外的 local target；后续 v0.4 writer 必须写 `absolute_local`，不写越界 `project_relative`。
 18. raw Windows/POSIX absolute path 和合法 `file:` URI 均得到 local target；解析结果不依赖 compiler 宿主平台。
-19. unknown scheme、不能安全解释的 `file:`、drive-relative path、NUL 或其他 opaque decoder 结果均以 `INVALID_ASSET`、`assets[0].uri`、`details["locator_reason"] == "unsupported_locator"` 拒绝，不创建 opaque target。
+19. unknown scheme、不能安全解释的`file:`、drive-relative path、NUL或其他unsupported locator均以`INVALID_ASSET`、`assets[0].uri`、`details["locator_reason"] == "unsupported_locator"`拒绝，不创建compatibility target。
 20. 缺少或错误类型的 `project_document_context` 是 `TypeError`；context 值不合法则是 `INVALID_ASSET`、`assets[0].uri`、`context_invalid`。
-21. Plan 不含 `uri_kind` 或 `expected_media_baseline`；新建 Asset baseline 固定为 `None`，compiler 不访问filesystem、不probe、不建立baseline。
+21. Plan不含`uri_kind`或`expected_media_baseline`；新建Asset baseline固定为`None`，compiler不访问filesystem、不probe、不建立baseline；后继Preview/Export以fresh完整observation完成首次admission。
 22. Save As改变target document bytes时，compiler形成的 semantic target、semantic snapshot、history、dirty和Project revision不变。
 
 ## 19. 未来扩展边界

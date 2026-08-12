@@ -6,6 +6,7 @@ from enum import Enum
 from movix.core import (
     ContainerStreamBinding,
     EntityId,
+    LocalSemanticMediaTarget,
     Time,
     VideoDisplayTransform,
     VideoTimeResolution,
@@ -35,7 +36,7 @@ class PreviewRequest:
     clip_id: EntityId
     asset_id: EntityId
     stream_id: EntityId
-    uri: str
+    media_target: LocalSemanticMediaTarget
     source_time: Time
     sample_time: Time
     source_frame: int | None

@@ -132,6 +132,14 @@ docs/PROJECT_CONTEXT.md
 
 然后只读取和当前任务相关的详细文档，不要每次通读全部 docs。
 
+### 首次正式发布前兼容政策
+
+首次正式发布前，所有开发期artifact默认没有向后兼容义务。schema编号、测试fixture、example和smoke文件只是当前开发工具、回归证据或本地验收材料，不构成发布承诺、外部格式保证或长期支持窗口。具体政策与唯一真实来源见[ADR-0006](docs/adr/0006-pre-release-breaking-cutover-compatibility-policy.md)。
+
+技术路线变化时，允许在受影响能力内执行原子破坏性替换。切换必须同批接线全部真实consumer，并删除旧owner、reader、writer、migration、fallback、兼容字段和旧测试oracle；不得为了保持稳定分支暂时可运行而增加双owner、双writer、兼容adapter、shadow字段或第二产品路线。旧Contract、Plan或历史文档中的兼容文字，除非有明确登记的外部数据/用户/集成、支持期限和退出条件，只能解释当前开发事实或待supersede决定，不能自行形成发布义务。
+
+任何新兼容决定都必须显式supersede旧Contract的对应决定，并在所有相关真实来源中收口；不得让两个兼容政策并列。当前v0.1-v0.3 Project兼容决定已进入待supersede状态，相关Media admission工作按ADR-0006登记的暂停边界处理。
+
 ## 项目结构
 
 Movix v2 是 Python 3.11+ 项目，使用 `src/` layout。
@@ -186,7 +194,7 @@ movix.ui.qt         可以依赖core、ui/viewmodel、app/media/export公共API�
 examples            是开发/兼容调用方；正式composition root为`movix.ui.qt.application:main`，由GUI script `movix`启动
 ```
 
-`REVIEW-DESIGN-PROGRAM-CONSUMER-PREFLIGHT-ADAPTERS-001C = Accepted`只接受以下未来依赖边；`src/movix/preflight/`当前尚不存在，不得据此把它写成已实现模块、登记公共API或开始cutover：
+`REVIEW-DESIGN-PROGRAM-CONSUMER-PREFLIGHT-ADAPTERS-001C = Accepted`固定以下依赖边；`src/movix/preflight/`已实现并公开当前纯API。该Accepted边界不把未实现候选名称登记为公共API，也不授权越过其纯边界开始其他未完成cutover：
 
 ```text
 movix.preflight -> core + program + media公共纯值 + 标准库
@@ -301,7 +309,7 @@ time_mapping.py
 
 Package API Map 是包公共导入面的**当前导航**，不是计划 API 登记表、运行时 manifest 或全项目数据结构大全。只有已经实现、已经公开，并且能够从该包约定的公共入口导入的名称，才能进入对应 API 地图及当前公开数量。
 
-全包入口见`docs/PYTHON_PACKAGE_API_MAPS.md`；`movix.app`的132项详细能力族另见`docs/app/APP_PYTHON_API_V0_1.md`。代码`__all__`始终是当前名称的最终oracle，地图只做导航。
+全包入口见`docs/PYTHON_PACKAGE_API_MAPS.md`；`movix.app`的134项详细能力族另见`docs/app/APP_PYTHON_API_V0_1.md`。代码`__all__`始终是当前名称的最终oracle，地图只做导航。
 
 计划中但尚未实现或尚未公开的公共候选名称，包括已经存在于 owner module 的私有 foundation，只能保留在对应 Design、Plan 或 Contract 文档中。不得因为设计已经锁定、私有 foundation 已有代码或定向测试已经通过，就提前把名称加入当前 API 地图、当前公开数量或阶段完成声明。
 
@@ -440,6 +448,19 @@ Simple Plan Compiler 输出
 
 ## UI 手动验证规则
 
+产品与工程决策顺序：
+
+```text
+用户场景与验收结果
+→ owner和模块边界
+→ Contract/API
+→ 实现
+
+决策顺序：先产品，后技术。
+```
+
+已存在正式产品入口时，人工产品验收只能以正式入口作为完成证据。tests/、examples/、tools/和benchmarks/中的脚本只用于自动回归、artifact生成、性能测量或失败诊断；除非Product/Contract明确要求，不得提升为额外人工验收门槛，也不得替代正式入口。
+
 涉及 UI、Qt、QGraphicsView、鼠标交互、视觉反馈、布局、选中态、拖拽或窗口行为的改动，完成自动测试后必须提醒用户进行手动 smoke test。
 
 Agent 不应把 offscreen 测试通过等同于 UI 已完成。
@@ -510,7 +531,7 @@ movix PATH_TO_PROJECT
 
 ```text
 Core 语义 -> docs/core/
-Project JSON -> docs/formats/PROJECT_JSON_V0_3.md（legacy输入与历史格式再回看v0.2/v0.1）
+Project JSON -> docs/formats/PROJECT_JSON_V0_4.md（当前唯一格式；v0.1-v0.3仅作为历史文档回看，不指导实现）
 Simple Plan -> docs/formats/SIMPLE_PLAN_JSON_V0_1.md
 模块边界 -> docs/architecture/
 当前阶段状态 -> docs/PROJECT_CONTEXT.md

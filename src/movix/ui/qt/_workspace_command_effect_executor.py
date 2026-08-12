@@ -88,10 +88,7 @@ class _WorkspaceCommandEffectExecutor:
 
     def _execute(self, effect: CommandShellEffect) -> None:
         kind = effect.kind
-        if kind in {
-            CommandShellEffectKind.SET_MEDIA_PANEL_VISIBLE,
-            CommandShellEffectKind.SET_EXPORT_PANEL_VISIBLE,
-        }:
+        if kind is CommandShellEffectKind.SET_EXPORT_PANEL_VISIBLE:
             if self._panel_callback(effect) is not True:
                 raise RuntimeError("The requested panel has no product sink")
         elif kind in {

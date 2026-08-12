@@ -9,12 +9,12 @@ from types import SimpleNamespace
 import pytest
 
 import movix.media as public_media
+import movix.media.observation_owner as observation_owner
 from movix.core import (
     ExpectedMediaBaseline,
     FrameRate,
     LocalSemanticMediaTarget,
     MediaPathFlavor,
-    OpaqueLegacyMediaTarget,
     PhysicalStreamSignature,
     StreamKind,
     Time,
@@ -157,6 +157,7 @@ _LEGAL_REASONS_BY_OUTCOME = {
             observation.MediaObservationReason.MEDIA_OPEN_FAILED,
             observation.MediaObservationReason.MEDIA_PROBE_FAILED,
             observation.MediaObservationReason.OBSERVATION_CHANGED,
+            observation.MediaObservationReason.CADENCE_EVIDENCE_INCOMPLETE,
         }
     ),
 }
@@ -194,12 +195,25 @@ def test_expected_media_public_api_is_exact_and_owner_backed() -> None:
         "MediaBaselineComparison",
         "observe_media_target",
         "compare_media_revision_signatures",
+        "MediaObservationBatchDelivery",
+        "MediaObservationBatchRequest",
+        "MediaObservationBatchSubscription",
+        "MediaObservationDelivery",
+        "MediaObservationFailure",
+        "MediaObservationFailureReason",
+        "MediaObservationLifecycle",
+        "MediaObservationOwner",
+        "MediaObservationRequest",
+        "MediaObservationScope",
+        "MediaObservationWorkKey",
     }
-    assert len(public_media.__all__) == 42
-    assert len(set(public_media.__all__)) == 42
+    assert len(public_media.__all__) == 53
+    assert len(set(public_media.__all__)) == 53
     assert expected_names <= set(public_media.__all__)
     for name in expected_names:
-        assert getattr(public_media, name) is getattr(observation, name)
+        owner_value = getattr(observation_owner, name, None)
+        source = observation_owner if owner_value is not None else observation
+        assert getattr(public_media, name) is getattr(source, name)
     assert not hasattr(public_media, "ExpectedMediaBaseline")
     assert not hasattr(public_media, "PhysicalStreamSignature")
     assert not hasattr(observation, "MediaRevisionSignature")
@@ -668,7 +682,7 @@ def test_unavailable_and_unresolved_observations_never_compare(
     assert result is None
 
 
-def test_opaque_and_foreign_targets_do_not_call_backend(
+def test_foreign_target_does_not_call_backend(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -687,20 +701,12 @@ def test_opaque_and_foreign_targets_do_not_call_backend(
 
     monkeypatch.setattr(observation, "probe_local_media", backend)
     monkeypatch.setattr(observation.Path, "stat", forbidden_stat)
-    location = _location()
     foreign_target = _foreign_target(tmp_path / "ignored.mp4")
-    opaque = observation.observe_media_target(
-        "asset-1",
-        OpaqueLegacyMediaTarget("legacy://opaque"),
-        location=location,
-    )
     foreign = observation.observe_media_target(
         "asset-1",
         foreign_target,
         location=_target_location(foreign_target),
     )
-    assert isinstance(opaque, observation.AssetUnresolvedMedia)
-    assert opaque.reason is observation.MediaObservationReason.UNSUPPORTED_LOCATOR
     assert isinstance(foreign, observation.AssetUnavailableMedia)
     assert foreign.reason is observation.MediaObservationReason.TARGET_NOT_ADDRESSABLE_ON_HOST
     assert calls == 0

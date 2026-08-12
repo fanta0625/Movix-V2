@@ -14,6 +14,7 @@ from movix.app import (
     CommandOwnerError,
     CommandReasonCode,
     CommandResultStatus,
+    CommandShellEffectKind,
     CloseProjectTabRequest,
     CloseTaskAction,
     CloseTaskDecision,
@@ -51,7 +52,14 @@ from movix.app import (
     WorkspaceLifecyclePendingKind,
     WorkspaceLifecycleResultStatus,
 )
-from movix.core import FrameRate, ProgramCanvas, ProgramSettings
+from movix.core import (
+    FrameRate,
+    MediaPathFlavor,
+    ProgramCanvas,
+    ProgramSettings,
+    ProjectDocumentContext,
+    target_project_to_v04_bytes,
+)
 from movix.editing import (
     ProjectEditRequest,
     ProjectEditResult,
@@ -150,13 +158,18 @@ def _target(snapshot) -> WorkspaceCommandTarget:
 
 
 def _open_compiled(router: WorkspaceCommandRouter, target: Path) -> None:
+    context = ProjectDocumentContext(
+        MediaPathFlavor.WINDOWS,
+        str(target.resolve()).replace("\\", "/"),
+    )
     project = compile_simple_plan(
         make_plan(),
         sequence_id="sequence-main",
         sequence_name="Program",
         program_settings=_settings(),
+        project_document_context=context,
     )
-    project.save_json(target)
+    target.write_bytes(target_project_to_v04_bytes(project, target_context=context))
     before = router.snapshot()
     initial = router.dispatch(
         WorkspaceCommandInvocation(
@@ -1048,7 +1061,7 @@ def test_opaque_timeline_drag_close_acceptance_rejects_before_edit_owner(
 
 def test_command_public_api_is_exact_and_package_root_is_unique() -> None:
     assert command_module.__all__ == list(COMMAND_PUBLIC_API)
-    assert len(app.__all__) == len(set(app.__all__)) == 132
+    assert len(app.__all__) == len(set(app.__all__)) == 134
     for name in COMMAND_PUBLIC_API:
         assert getattr(app, name) is getattr(command_module, name)
     assert not hasattr(command_module, "CommandStateCoordinator")
@@ -1057,14 +1070,22 @@ def test_command_public_api_is_exact_and_package_root_is_unique() -> None:
 def test_registry_enum_reason_and_pending_sets_are_exact() -> None:
     definitions = command_module._COMMAND_DEFINITIONS
     registry = command_module._COMMAND_REGISTRY
-    assert len(definitions) == len(registry) == len(CommandId) == 29
+    assert len(definitions) == len(registry) == len(CommandId) == 28
     assert tuple(item.command_id for item in definitions) == tuple(CommandId)
     assert tuple(registry) == tuple(CommandId)
-    assert len({item.command_id for item in definitions}) == 29
-    assert sum(item.availability.value == "product" for item in definitions) == 23
+    assert len({item.command_id for item in definitions}) == 28
+    assert sum(item.availability.value == "product" for item in definitions) == 22
     assert sum(
         item.availability.value == "feature_unavailable" for item in definitions
     ) == 6
+    assert not hasattr(CommandId, "VIEW_" + "MEDIA_PANEL")
+    assert tuple(FocusScope) == (
+        FocusScope.GLOBAL,
+        FocusScope.TIMELINE,
+        FocusScope.PREVIEW,
+        FocusScope.TEXT_INPUT,
+    )
+    assert len(CommandShellEffectKind) == 6
     with pytest.raises(TypeError):
         registry[CommandId.DOCUMENT_NEW] = definitions[0]
     assert len(CommandReasonCode) == len({item.value for item in CommandReasonCode}) == 31
@@ -1167,7 +1188,7 @@ def test_program_settings_command_definition_and_order_are_exact() -> None:
     command_ids = tuple(CommandId)
     index = command_ids.index(CommandId.EDIT_APPLY_PROGRAM_SETTINGS)
     assert command_ids[index - 1] is CommandId.EDIT_DELETE
-    assert command_ids[index + 1] is CommandId.VIEW_MEDIA_PANEL
+    assert command_ids[index + 1] is CommandId.VIEW_TIMELINE_ZOOM_IN
     definition = command_module._COMMAND_REGISTRY[
         CommandId.EDIT_APPLY_PROGRAM_SETTINGS
     ]
@@ -1712,11 +1733,11 @@ def test_selection_summary_closed_validation(factory, error) -> None:
         factory()
 
 
-def test_workspace_snapshot_has_29_and_per_tab_snapshot_has_22(tmp_path: Path) -> None:
+def test_workspace_snapshot_has_28_and_per_tab_snapshot_has_21(tmp_path: Path) -> None:
     workspace = Workspace()
     router = WorkspaceCommandRouter(workspace)
     empty = router.snapshot()
-    assert len(empty.states) == 29
+    assert len(empty.states) == 28
     assert empty.current_target is None
     assert empty.state_for(CommandId.EDIT_DELETE).reason_code is CommandReasonCode.CURRENT_TAB_REQUIRED
 
@@ -1732,7 +1753,7 @@ def test_workspace_snapshot_has_29_and_per_tab_snapshot_has_22(tmp_path: Path) -
         runtime_generation=target.runtime_generation,
     )
     assert tab is not None
-    assert len(tab.states) == 22
+    assert len(tab.states) == 21
     assert current.current_target == _target(tab)
     with pytest.raises(ValueError):
         tab.state_for(CommandId.DOCUMENT_NEW)
@@ -1857,7 +1878,6 @@ def test_saving_join_blocks_only_a_persistent_families(
                 saving.state_for(command_id).reason_code
                 is CommandReasonCode.TARGET_SAVING
             )
-        assert saving.state_for(CommandId.VIEW_MEDIA_PANEL).enabled
         assert (
             saving.state_for(CommandId.PLAYBACK_TOGGLE).reason_code
             is CommandReasonCode.PREVIEW_UNAVAILABLE
@@ -1950,7 +1970,6 @@ def test_exit_preparing_and_closed_are_projected_without_second_dispatch(
     for command_id in (
         CommandId.DOCUMENT_NEW,
         CommandId.DOCUMENT_SAVE,
-        CommandId.VIEW_MEDIA_PANEL,
         CommandId.VIEW_THEME_LIGHT,
         CommandId.APPLICATION_EXIT,
     ):
@@ -2116,24 +2135,6 @@ def test_focus_selection_drag_and_effect_projection_share_one_snapshot(
     text = router.snapshot()
     assert text.state_for(CommandId.EDIT_DELETE).reason_code is CommandReasonCode.TEXT_INPUT_ACTIVE
     assert text.current_target.selection_correlation == first_correlation
-
-    router.update_interaction(
-        target=text.current_target,
-        focus_scope=FocusScope.GLOBAL,
-    )
-    before_effect = router.snapshot()
-    invocation = WorkspaceCommandInvocation(
-        "media-panel",
-        CommandId.VIEW_MEDIA_PANEL,
-        before_effect.workspace_revision,
-        target=before_effect.current_target,
-    )
-    first = router.dispatch(invocation)
-    second = router.dispatch(invocation)
-    assert first.status is second.status is CommandResultStatus.EFFECT_REQUIRED
-    assert first.shell_effect == second.shell_effect
-    assert not first.target_snapshot.state_for(CommandId.VIEW_MEDIA_PANEL).checked
-
 
 @pytest.mark.parametrize("command_id", (CommandId.EDIT_DELETE, CommandId.EDIT_SPLIT))
 def test_delete_and_split_use_fresh_router_selection_as_one_transaction(

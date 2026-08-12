@@ -1,9 +1,4 @@
-"""Shared pure Project document field codecs.
-
-Schema ownership stays in the v0.3 legacy and v0.4 document modules.  This
-module only owns closed field validation and schema-independent Core value
-projection used by both readers/codecs.
-"""
+"""Shared pure field codecs for the sole Project JSON v0.4 format."""
 
 from __future__ import annotations
 

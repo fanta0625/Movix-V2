@@ -14,15 +14,17 @@ from tempfile import mkstemp
 from typing import Callable, Mapping, Protocol
 from uuid import uuid4
 
-from movix.core import CoreError, ErrorCode, Project
-from movix.core._project_json_v03 import (
+from movix.core import (
+    CoreError,
+    ErrorCode,
+    MediaPathFlavor,
+    Project,
+    ProjectDocumentContext,
     ProjectFormatError,
-    _target_project_pretty_bytes,
-    target_project_from_dict,
-)
-from movix.core._project_semantic_snapshot import (
     ProjectSemanticSnapshot,
     create_project_semantic_snapshot,
+    target_project_from_v04_bytes,
+    target_project_to_v04_bytes,
 )
 
 
@@ -988,8 +990,12 @@ def _prepare_target_project_bytes(
         )
 
     try:
-        payload = _target_project_pretty_bytes(project)
-        restored = target_project_from_dict(json.loads(payload.decode("utf-8")))
+        context = _document_context_from_path(path)
+        payload = target_project_to_v04_bytes(project, target_context=context)
+        restored = target_project_from_v04_bytes(
+            payload,
+            source_context=context,
+        )
         round_trip_snapshot = create_project_semantic_snapshot(restored)
     except (
         CoreError,
@@ -1008,7 +1014,7 @@ def _prepare_target_project_bytes(
                 details["format_error_path"] = error.path
         raise _storage_error(
             ProjectStorageErrorCode.VERIFY_FAILED,
-            "Target Project failed v0.3 in-memory serialization round-trip",
+            "Target Project failed v0.4 in-memory serialization round-trip",
             ProjectStoragePhase.ROUND_TRIP,
             operation_id,
             path=path,
@@ -1018,7 +1024,7 @@ def _prepare_target_project_bytes(
     if not _snapshots_match(snapshot, round_trip_snapshot):
         raise _storage_error(
             ProjectStorageErrorCode.VERIFY_FAILED,
-            "Target Project v0.3 serialization changed persistent semantics",
+            "Target Project v0.4 serialization changed persistent semantics",
             ProjectStoragePhase.ROUND_TRIP,
             operation_id,
             path=path,
@@ -1062,7 +1068,10 @@ def _verify_target_temporary(
 ) -> None:
     try:
         payload = _read_temporary_bytes(path)
-        restored = target_project_from_dict(json.loads(payload.decode("utf-8")))
+        restored = target_project_from_v04_bytes(
+            payload,
+            source_context=_document_context_from_path(path),
+        )
 
         actual = create_project_semantic_snapshot(restored)
     except (
@@ -1083,7 +1092,7 @@ def _verify_target_temporary(
                 details["format_error_path"] = error.path
         raise _storage_error(
             ProjectStorageErrorCode.VERIFY_FAILED,
-            "Prepared v0.3 Project temporary file could not be verified",
+            "Prepared v0.4 Project temporary file could not be verified",
             ProjectStoragePhase.VERIFY,
             operation_id,
             path=path,
@@ -1093,7 +1102,7 @@ def _verify_target_temporary(
     if not _snapshots_match(expected, actual):
         raise _storage_error(
             ProjectStorageErrorCode.VERIFY_FAILED,
-            "Prepared v0.3 Project temporary changed persistent semantics",
+            "Prepared v0.4 Project temporary changed persistent semantics",
             ProjectStoragePhase.VERIFY,
             operation_id,
             path=path,
@@ -1102,6 +1111,28 @@ def _verify_target_temporary(
                 "actual_sha256": actual.sha256,
             },
         )
+
+
+def _document_context_from_path(path: Path) -> ProjectDocumentContext:
+    if not isinstance(path, Path) or not path.is_absolute():
+        raise ValueError("Project document path must be absolute")
+    document_path = path.as_posix()
+    if (
+        len(document_path) >= 3
+        and document_path[1] == ":"
+        and document_path[2] == "/"
+        and document_path[0].isascii()
+        and document_path[0].isalpha()
+    ):
+        document_path = document_path[0].upper() + document_path[1:]
+        flavor = MediaPathFlavor.WINDOWS
+    elif document_path.startswith("//"):
+        flavor = MediaPathFlavor.WINDOWS
+    elif document_path.startswith("/"):
+        flavor = MediaPathFlavor.POSIX
+    else:
+        raise ValueError("Project document path has no known absolute flavor")
+    return ProjectDocumentContext(flavor, document_path)
 
 
 def _validate_prepublication_identity(

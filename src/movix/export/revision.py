@@ -6,7 +6,6 @@ from typing import Protocol
 from .models import (
     ObservedSourceStream,
     SourceMediaRevision,
-    SourceRevisionContext,
     SourceRevisionRequest,
     SourceRevisionSignature,
 )
@@ -23,8 +22,6 @@ class SourceRevisionObserver(Protocol):
     def observe(
         self,
         request: SourceRevisionRequest,
-        *,
-        context: SourceRevisionContext,
     ) -> SourceMediaRevision:
         ...
 
@@ -63,7 +60,7 @@ def source_revision_signature(
 
     return SourceRevisionSignature(
         job_id=revision.job_id,
-        uri=revision.uri,
+        media_target=revision.media_target,
         canonical_path=revision.canonical_path,
         file_identity=revision.file_identity,
         size_bytes=revision.size_bytes,

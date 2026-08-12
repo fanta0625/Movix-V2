@@ -1,3 +1,5 @@
+from tests.core.support import local_media_target, round_trip_project_v04
+from movix.core import create_project_semantic_snapshot
 from dataclasses import FrozenInstanceError
 
 import pytest
@@ -255,7 +257,7 @@ def test_nearest_frame_stays_inside_known_stream_duration() -> None:
     asset = project.add_asset(
         asset_id="asset-edge",
         name="edge",
-        uri="edge.mp4",
+        semantic_media_target=local_media_target("edge.mp4"),
         streams=(
             VideoStream(
                 id="video-edge",
@@ -347,14 +349,14 @@ def test_structured_failure_for_corrupted_hit_references(
 
 def test_round_trip_result_equivalence_and_resolver_read_only() -> None:
     scenario, _ = _insert_video()
-    before = scenario.project.to_dict()
+    before = create_project_semantic_snapshot(scenario.project)
     direct = resolve_video_at(scenario.project, scenario.timeline.id, Time.zero())
-    assert scenario.project.to_dict() == before
+    assert create_project_semantic_snapshot(scenario.project) == before
 
-    restored = Project.from_dict(before)
+    restored = round_trip_project_v04(scenario.project)
     loaded = resolve_video_at(restored, scenario.timeline.id, Time.zero())
     assert loaded == direct
-    assert restored.to_dict() == before
+    assert create_project_semantic_snapshot(restored) == before
 
     assert isinstance(direct, ResolvedVideoContent)
     with pytest.raises(FrozenInstanceError):

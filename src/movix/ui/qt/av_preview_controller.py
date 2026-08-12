@@ -33,7 +33,7 @@ class QtAVPreviewController(QObject):
         coordinator: AVPreviewCoordinator,
         panel: ReferencePreviewPanel,
         audio_decoder: PyAVAudioDecoderAdapter | None,
-        video_decoder: PyAVVideoDecoderAdapter,
+        video_decoder: PyAVVideoDecoderAdapter | None,
         audio_device: QtAudioDeviceAdapter | None,
         parent: QObject | None = None,
         pump_interval_ms: int = 5,
@@ -47,8 +47,10 @@ class QtAVPreviewController(QObject):
             audio_decoder, PyAVAudioDecoderAdapter
         ):
             raise TypeError("audio_decoder must be PyAVAudioDecoderAdapter or None")
-        if not isinstance(video_decoder, PyAVVideoDecoderAdapter):
-            raise TypeError("video_decoder must be a PyAVVideoDecoderAdapter")
+        if video_decoder is not None and not isinstance(
+            video_decoder, PyAVVideoDecoderAdapter
+        ):
+            raise TypeError("video_decoder must be PyAVVideoDecoderAdapter or None")
         if audio_device is not None and not isinstance(
             audio_device, QtAudioDeviceAdapter
         ):
@@ -77,14 +79,15 @@ class QtAVPreviewController(QObject):
             audio_decoder.pcm_buffered.connect(self.accept_pcm_buffered)
             audio_decoder.error_ready.connect(self.accept_error)
             audio_decoder.worker_finished.connect(self.accept_worker_finished)
-        video_decoder.qt_frame_ready.connect(self.accept_qt_video_frame)
-        video_decoder.error_ready.connect(self.accept_error)
-        video_decoder.worker_finished.connect(self.accept_worker_finished)
+        if video_decoder is not None:
+            video_decoder.qt_frame_ready.connect(self.accept_qt_video_frame)
+            video_decoder.error_ready.connect(self.accept_error)
+            video_decoder.worker_finished.connect(self.accept_worker_finished)
         self.display_state(coordinator.state)
         # AVPreviewCoordinator resolves its initial visual request during
         # construction. Re-issuing is idempotent while a task is live and
         # recovers a result that finished before Qt signal wiring existed.
-        if coordinator.state.video_request is not None:
+        if video_decoder is not None and coordinator.state.video_request is not None:
             video_decoder.request(coordinator.state.video_request)
 
     @property
@@ -186,12 +189,21 @@ class QtAVPreviewController(QObject):
         self._panel.set_av_preview_state(self._coordinator.close())
 
     def _disconnect_signals(self) -> None:
-        connections = [
-            (self._panel.seek_requested, self.seek),
-            (self._video_decoder.qt_frame_ready, self.accept_qt_video_frame),
-            (self._video_decoder.error_ready, self.accept_error),
-            (self._video_decoder.worker_finished, self.accept_worker_finished),
-        ]
+        connections = [(self._panel.seek_requested, self.seek)]
+        if self._video_decoder is not None:
+            connections.extend(
+                (
+                    (
+                        self._video_decoder.qt_frame_ready,
+                        self.accept_qt_video_frame,
+                    ),
+                    (self._video_decoder.error_ready, self.accept_error),
+                    (
+                        self._video_decoder.worker_finished,
+                        self.accept_worker_finished,
+                    ),
+                )
+            )
         if self._panel_transport_connected:
             connections[:0] = [
                 (self._panel.play_requested, self.play),

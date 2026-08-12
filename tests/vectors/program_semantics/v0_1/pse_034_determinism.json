@@ -2,7 +2,7 @@
   "vector_schema": "movix.program_semantic_evaluation.vector.v0.1",
   "name": "unicode_and_discovery_order_determinism",
   "project": {
-    "schema": "movix.project.v0.3",
+    "schema": "movix.project.v0.4",
     "id": "project-1",
     "name": "Program evaluation",
     "metadata": {
@@ -15,7 +15,9 @@
       {
         "id": "𐀀",
         "name": "𐀀",
-        "uri": "media/𐀀.mov",
+        "uri_kind": "project_relative",
+        "uri": "media/%F0%90%80%80.mov",
+        "expected_media_baseline": null,
         "metadata": {},
         "streams": [
           {
@@ -46,7 +48,9 @@
       {
         "id": "A",
         "name": "A",
+        "uri_kind": "project_relative",
         "uri": "media/A.mov",
+        "expected_media_baseline": null,
         "metadata": {},
         "streams": [
           {
@@ -373,7 +377,7 @@
               "rotation_degrees_cw": 0,
               "mirrored_horizontally": false
             },
-            "media_revision_constraint": "match_accepted_baseline",
+            "media_revision_constraint": "match_expected_media_baseline",
             "required_facts": [
               "media_bytes",
               "exact_stream_binding",
@@ -412,7 +416,7 @@
               "rotation_degrees_cw": 0,
               "mirrored_horizontally": false
             },
-            "media_revision_constraint": "match_accepted_baseline",
+            "media_revision_constraint": "match_expected_media_baseline",
             "required_facts": [
               "media_bytes",
               "exact_stream_binding",

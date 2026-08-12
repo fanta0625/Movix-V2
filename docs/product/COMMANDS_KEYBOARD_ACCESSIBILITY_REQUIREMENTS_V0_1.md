@@ -9,6 +9,7 @@
 ## 2. 文档状态、目标与非目标
 
 - 状态：**Commands / Keyboard / Accessibility 详细产品需求基线，已于 2026-07-26 通过战略审核。**
+- Media Admission同步状态：unverified不再产生全局disabled reason的行级修订已由`REVIEW-DESIGN-V04-ONLY-MEDIA-ADMISSION-RESET-001 = Accepted`锁定；命令删除尚未实施，可访问状态标签要求不变。
 - 战略结果：`OPEN-011`复合锁定 B/A，`OPEN-080`–`OPEN-083`均锁定方案B；`CMD-004`与`VIS-004`收敛为P0 / LOCKED。
 - 编号说明：本文使用连续唯一的`CKA-REQ-###`标识详细产品要求，使用`CKA-SC-###`标识产品验收场景；它们不是新的R0 Requirement。`OPEN-011-A`与`OPEN-011-P`只表示`OPEN-011`内部子轴，不是稳定ID。
 - 目标：固定`OPEN-011`、`CMD-004`与`VIS-004`已确认范围，并为第一代命令、键盘、焦点、非颜色表达、辅助技术和真实窗口验收提供用户可观察基线。
@@ -522,7 +523,7 @@ Media、Timeline、Source、Program、AI、Titles/Captions文本编辑、Export 
 | `CKA-SC-005` Timeline selection | 键盘建立primary、多选和linked companion，导航轨道/对象，执行Split/Delete/Undo | primary、companion、目标、时间和lock可读；失败原子；焦点不改Undo顺序 | `CKA-REQ-034`–`CKA-REQ-036`、`CKA-REQ-058`–`CKA-REQ-062` |
 | `CKA-SC-006` Monitor目标 | Source/Program保留不同位置，分别聚焦后Play/逐帧/timecode；目标不明时尝试 | 明确焦点只控制对应Monitor；文本输入不播放；目标不明拒绝且有指引 | `CKA-REQ-011`、`CKA-REQ-032`–`CKA-REQ-033`、`CKA-REQ-065`–`CKA-REQ-067` |
 | `CKA-SC-007` modal恢复 | 从A的Save As/Import/Exit打开modal；取消、成功、失败；期间尝试切B并删除发起对象 | 结果仍绑定A；焦点按恢复/fallback层级落到仍存在对象；不落后台/销毁控件 | `CKA-REQ-008`、`CKA-REQ-037`–`CKA-REQ-039`、`CKA-REQ-068`–`CKA-REQ-069` |
-| `CKA-SC-008` disabled reason | 无selection、未设画布、SAVING、active任务、unverified、locked等状态用按钮和快捷键尝试 | 同一稳定原因可见/可读，Project不变，不解析英文message | `CKA-REQ-002`–`CKA-REQ-005`、`CKA-REQ-075` |
+| `CKA-SC-008` disabled reason | 无selection、未设画布、SAVING、active任务、changed/unsupported、locked等状态用按钮和快捷键尝试 | 同一稳定原因可见/可读，Project不变，不解析英文message；unverified标签本身不制造全局disabled reason | `CKA-REQ-002`–`CKA-REQ-005`、`CKA-REQ-075` |
 | `CKA-SC-009` 非颜色状态 | Light/Dark/High Contrast中检查selection/primary/link/focus/offline/warning/error/dirty/playing/cancelling | 每项至少有一种非颜色线索且彼此不混淆 | `CKA-REQ-074`–`CKA-REQ-080` |
 | `CKA-SC-010` DPI/字体/最小窗口 | 在100/150/200%DPI、字体放大、1024×680下走主路径 | 焦点不裁切；关键文字/按钮可达可读；次要区可滚动；语义和状态不变 | `CKA-REQ-040`–`CKA-REQ-041`、`CKA-REQ-078`–`CKA-REQ-081`、`CKA-REQ-092` |
 | `CKA-SC-011` 真实读屏P0 | 用NVDA走Welcome、标签、Import、Timeline基础、Monitor、Save、AI、Export、meter摘要和错误；Narrator smoke | 名称/角色/状态/值正确，读屏能完成动作；meter关键结果可按需读取；无“按钮/未知”阻塞；通知不抢焦点 | `CKA-REQ-082`–`CKA-REQ-096` |

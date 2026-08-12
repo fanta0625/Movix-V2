@@ -1,7 +1,7 @@
 """Private structured-document codec for expected media baselines.
 
-This module consumes and produces already structured mapping/list values.  It
-does not parse JSON bytes, access media, or participate in Project persistence.
+This module consumes and produces already structured mapping/list values for
+the Project v0.4 codec. It does not parse JSON bytes or access media.
 """
 
 from __future__ import annotations

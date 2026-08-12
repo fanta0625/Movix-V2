@@ -5,7 +5,13 @@ from enum import Enum
 from time import monotonic_ns
 from typing import Protocol
 
-from movix.core import ContainerStreamBinding, EntityId, Time, TimeRange
+from movix.core import (
+    ContainerStreamBinding,
+    EntityId,
+    LocalSemanticMediaTarget,
+    Time,
+    TimeRange,
+)
 from movix.media import AudioOutputSpec
 from movix.ui import PreviewRequest
 
@@ -154,7 +160,7 @@ class AudioDecodeRequest:
     asset_id: EntityId
     stream_id: EntityId
     linked_video_stream_id: EntityId
-    uri: str
+    media_target: LocalSemanticMediaTarget
     source_range: TimeRange
     presentation_offset: Time
     linked_video_presentation_offset: Time
@@ -169,6 +175,8 @@ class AudioDecodeRequest:
         _validate_counter(self.request_id, field="request_id")
         if self.timeline_range.duration != self.source_range.duration:
             raise ValueError("Audio decode Timeline/source durations must match")
+        if not isinstance(self.media_target, LocalSemanticMediaTarget):
+            raise TypeError("media_target must be a LocalSemanticMediaTarget")
         if not isinstance(self.output_spec, AudioOutputSpec):
             raise TypeError("output_spec must be an AudioOutputSpec")
 

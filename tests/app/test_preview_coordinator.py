@@ -1,5 +1,10 @@
 from movix.app import PreviewCoordinator
-from movix.core import Time, TimeRange
+from movix.core import Time, TimeRange, create_project_semantic_snapshot
+from movix.program import (
+    ProgramEvaluationSuccess,
+    ProgramInputCorrelation,
+    evaluate_full_program,
+)
 from movix.ui import PreviewStatus
 
 from tests.core.support import make_scenario
@@ -18,12 +23,25 @@ def _scenario_with_video(*, duration: Time = Time.seconds(2)):
     return scenario
 
 
+def _program(scenario):
+    result = evaluate_full_program(
+        scenario.project,
+        correlation=ProgramInputCorrelation(
+            "preview-coordinator-test",
+            scenario.project.id,
+            scenario.project.sequence.id,
+            scenario.timeline.id,
+            0,
+            create_project_semantic_snapshot(scenario.project),
+        ),
+    )
+    assert isinstance(result, ProgramEvaluationSuccess)
+    return result
+
+
 def test_content_and_outside_use_native_project_rate() -> None:
     scenario = _scenario_with_video()
-    coordinator = PreviewCoordinator(
-        project=scenario.project,
-        timeline_id=scenario.timeline.id,
-    )
+    coordinator = PreviewCoordinator(program=_program(scenario))
 
     content = coordinator.state
     outside = coordinator.seek(Time.seconds(3))
@@ -36,10 +54,7 @@ def test_content_and_outside_use_native_project_rate() -> None:
 
 def test_play_pause_seek_and_advance_use_exact_program_edit_rate() -> None:
     scenario = _scenario_with_video()
-    coordinator = PreviewCoordinator(
-        project=scenario.project,
-        timeline_id=scenario.timeline.id,
-    )
+    coordinator = PreviewCoordinator(program=_program(scenario))
     rate = scenario.project.sequence.program_settings.edit_rate
 
     sought = coordinator.seek(Time(3, 100))
@@ -54,15 +69,12 @@ def test_play_pause_seek_and_advance_use_exact_program_edit_rate() -> None:
 
 def test_close_invalidates_preview_without_mutating_project() -> None:
     scenario = _scenario_with_video()
-    coordinator = PreviewCoordinator(
-        project=scenario.project,
-        timeline_id=scenario.timeline.id,
-    )
-    before = scenario.project.to_dict()
+    coordinator = PreviewCoordinator(program=_program(scenario))
+    before = create_project_semantic_snapshot(scenario.project)
     generation = coordinator.state.generation
 
     closed = coordinator.close()
 
     assert closed.generation > generation
     assert not closed.is_playing
-    assert scenario.project.to_dict() == before
+    assert create_project_semantic_snapshot(scenario.project) == before

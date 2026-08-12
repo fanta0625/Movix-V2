@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from os import PathLike
 from pathlib import Path
 from threading import Event
 from typing import Callable
@@ -45,7 +44,7 @@ from movix.media import (
     decode_audio_with_pyav,
 )
 
-from .real_media import resolve_local_media_path
+from .real_media import local_media_path_from_target
 
 
 @dataclass(frozen=True, slots=True)
@@ -188,15 +187,11 @@ class PyAVAudioDecoderAdapter(QObject):
         self,
         parent: QObject | None = None,
         *,
-        project_directory: str | PathLike[str] | None,
         block_target: Time = Time(1, 50),
     ) -> None:
         super().__init__(parent)
         if not isinstance(block_target, Time) or block_target <= Time.zero():
             raise ValueError("block_target must be a positive Time")
-        self._project_directory = (
-            None if project_directory is None else Path(project_directory)
-        )
         self._block_target = block_target
         self._latest_identity: tuple[int, int, int] | None = None
         self._tasks: set[_AudioDecodeTask] = set()
@@ -212,20 +207,6 @@ class PyAVAudioDecoderAdapter(QObject):
     def latest_identity(self) -> tuple[int, int, int] | None:
         return self._latest_identity
 
-    def _refresh_project_directory(
-        self,
-        project_directory: str | PathLike[str] | None,
-    ) -> None:
-        """Invalidate old-path work before rebinding the exact runtime."""
-        if self._closed:
-            raise RuntimeError("PyAV audio decoder adapter is closed")
-        fresh = None if project_directory is None else Path(project_directory)
-        if fresh == self._project_directory:
-            return
-        self._cancel_all_tasks()
-        self._latest_identity = None
-        self._project_directory = fresh
-
     def request(self, request: AudioDecodeRequest) -> None:
         if not isinstance(request, AudioDecodeRequest):
             raise TypeError("request must be an AudioDecodeRequest")
@@ -236,10 +217,7 @@ class PyAVAudioDecoderAdapter(QObject):
         self._cancel_all_tasks()
         self._latest_identity = identity
         try:
-            media_path = resolve_local_media_path(
-                request.uri,
-                project_directory=self._project_directory,
-            )
+            media_path = local_media_path_from_target(request.media_target)
         except Exception as error:
             code = getattr(error, "code", "invalid_media_uri")
             message = getattr(error, "message", str(error))

@@ -331,20 +331,20 @@ def _correlation_issues(
             ),
             issues,
         )
-    if correlation.accepted_baseline_set_id != program.correlation.project_id:
+    if correlation.expected_media_set_id != program.correlation.project_id:
         _append(
             ProgramPreflightOriginIssue(
                 ProgramPreflightInvalidCode.FOREIGN_ORIGIN_COMPONENT,
-                ConsumerPreflightCorrelationField.ACCEPTED_BASELINE_SET_ID,
-                correlation.accepted_baseline_set_id,
+                ConsumerPreflightCorrelationField.EXPECTED_MEDIA_SET_ID,
+                correlation.expected_media_set_id,
                 program.correlation.project_id,
             ),
             issues,
         )
     revision_issue = _revision_issue(
-        owner_kind=CorrelationComponentOwnerKind.ACCEPTED_BASELINE,
-        owner_id=correlation.accepted_baseline_set_id,
-        expected=correlation.accepted_baseline_revision,
+        owner_kind=CorrelationComponentOwnerKind.EXPECTED_MEDIA,
+        owner_id=correlation.expected_media_set_id,
+        expected=correlation.expected_media_revision,
         actual=program.correlation.project_revision,
     )
     if revision_issue is not None:
@@ -394,20 +394,20 @@ def _correlation_issues(
         )
         if revision_issue is not None:
             _append(revision_issue, issues)
-    if media.accepted_baseline_set_id != correlation.accepted_baseline_set_id:
+    if media.expected_media_set_id != correlation.expected_media_set_id:
         _append(
             ProgramPreflightCombinationIssue(
                 ProgramPreflightInvalidCode.CORRELATION_COMPONENT_MISMATCH,
-                ConsumerPreflightCorrelationField.ACCEPTED_BASELINE_SET_ID,
+                ConsumerPreflightCorrelationField.EXPECTED_MEDIA_SET_ID,
             ),
             issues,
         )
     else:
         revision_issue = _revision_issue(
-            owner_kind=CorrelationComponentOwnerKind.ACCEPTED_BASELINE,
-            owner_id=media.accepted_baseline_set_id,
-            expected=correlation.accepted_baseline_revision,
-            actual=media.accepted_baseline_revision,
+            owner_kind=CorrelationComponentOwnerKind.EXPECTED_MEDIA,
+            owner_id=media.expected_media_set_id,
+            expected=correlation.expected_media_revision,
+            actual=media.expected_media_revision,
         )
         if revision_issue is not None:
             _append(revision_issue, issues)
@@ -720,15 +720,7 @@ def _validate_observed_asset(
         )
         return
     comparison = computed_comparison
-    if isinstance(comparison, MediaBaselineUnverified):
-        _append(
-            ProgramPreflightAssetStateIssue(
-                ProgramPreflightBlockedCode.MEDIA_UNVERIFIED,
-                asset.asset_id,
-            ),
-            blocked,
-        )
-    elif isinstance(comparison, MediaBaselineChanged):
+    if isinstance(comparison, MediaBaselineChanged):
         _append(
             ProgramPreflightAssetChangedIssue(
                 ProgramPreflightBlockedCode.MEDIA_CHANGED,
@@ -737,7 +729,10 @@ def _validate_observed_asset(
             ),
             blocked,
         )
-    elif not isinstance(comparison, MediaBaselineMatch):
+    elif not isinstance(
+        comparison,
+        (MediaBaselineMatch, MediaBaselineUnverified),
+    ):
         _append(
             ProgramPreflightAssetStateIssue(
                 ProgramPreflightBlockedCode.MEDIA_OBSERVATION_UNKNOWN,

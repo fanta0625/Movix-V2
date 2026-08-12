@@ -132,7 +132,7 @@ def make_video_dependency(**overrides: object) -> ProgramSourceDependency:
         "declared_sample_rate": None,
         "display_transform": VideoDisplayTransform(90, True),
         "media_revision_constraint": (
-            ProgramMediaRevisionConstraint.MATCH_ACCEPTED_BASELINE
+            ProgramMediaRevisionConstraint.MATCH_EXPECTED_MEDIA_BASELINE
         ),
         "required_facts": VIDEO_FACTS,
     }
@@ -152,7 +152,7 @@ def make_audio_dependency(**overrides: object) -> ProgramSourceDependency:
         "declared_sample_rate": 48_000,
         "display_transform": None,
         "media_revision_constraint": (
-            ProgramMediaRevisionConstraint.MATCH_ACCEPTED_BASELINE
+            ProgramMediaRevisionConstraint.MATCH_EXPECTED_MEDIA_BASELINE
         ),
         "required_facts": AUDIO_FACTS,
     }
@@ -201,7 +201,7 @@ def make_audio_dependency(**overrides: object) -> ProgramSourceDependency:
         ),
         (
             ProgramMediaRevisionConstraint,
-            ("match_accepted_baseline",),
+            ("match_expected_media_baseline",),
         ),
         (
             ProgramCapabilityKind,
@@ -582,7 +582,7 @@ def test_audio_dependency_preserves_core_values_and_canonicalizes_facts() -> Non
         {"declared_sample_rate": 48_000},
         {"display_transform": None},
         {"display_transform": "identity"},
-        {"media_revision_constraint": "match_accepted_baseline"},
+        {"media_revision_constraint": "future_revision_constraint"},
         {"required_facts": VIDEO_FACTS[:-1]},
         {"required_facts": list(VIDEO_FACTS)},
     ),

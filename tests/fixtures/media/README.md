@@ -60,17 +60,23 @@ range；它是低分辨率自有技术 fixture，不依赖 V2 的 HD 未声明�
 - `20.48s` 相邻 hard cut，第三段跳到 source `22s`；
 - Timeline 在 `30s` 结束。
 
-重新生成媒体与 Project：
+重新生成媒体与当前v0.4 Project：
 
 ```powershell
 python -m pip install -e ".[media]"
 python tests\fixtures\media\generate_av_sync_fixture.py
 ```
 
+只重建Project JSON而不重新编码媒体：
+
+```powershell
+python tests\fixtures\media\generate_av_sync_fixture.py --project-only
+```
+
 当前规范媒体 hash 为
 `74e55038b3a0dcc61857d6183b25aa5b79918aaf1f9d7ed5300590e2ac8c962b`；
 Project JSON 的规范 hash 为
-`689324be4123a64f810a34fd4ab5c6ddee723f6ec62131e4115e6a4601f8bc26`。
+`1a6140be108e67e3c5517e66ea05749d012d002c8c2c26aa094eaa82e0bbaccd`。
 Project JSON 不进入媒体二进制 SHA 清单，但生成脚本会同时输出这两个 hash 供核对。
 
 ## v0.11.2 offline export
@@ -120,12 +126,21 @@ ff877d22dbadc11262dae5afffc4ec10228767a63cb9e23c961af006879042b2  video_rotated.
 706f16ae50856d31167e162cf7248d98aaf97c0cc019bef4d003cfee19bcd5a4  video_vfr.mp4
 ```
 
-`preview_project.movix.json` 使用相对 URI，并覆盖三个裁剪 Clip、`0.6s..1.0s` gap、`1.4s` 相邻 Clip 切点，以及 `0.2s..0.52s` 上层视频覆盖。相对 URI 只在桌面参考工具中按 Project JSON 所在目录解析，不构成 Core 或 Project JSON 的通用 URI 语义。
+四个当前Project JSON都由v0.4 writer生成，使用`project_relative` locator，
+`expected_media_baseline`保持`null`，并由唯一v0.4 reader直接读取。只重建这些Project而
+不重新编码媒体：
+
+```powershell
+python tests\fixtures\media\generate_project_fixtures.py
+```
+
+`preview_project.movix.json`覆盖三个裁剪 Clip、`0.6s..1.0s` gap、`1.4s`
+相邻 Clip 切点，以及`0.2s..0.52s`上层视频覆盖。
 
 ## v0.9.4 桌面 sample Projects
 
-- `linked_av_project.movix.json` 是 bound v0.2 sample：保留 `av_multistream.mp4` 的四条物理流，Timeline pair 明确选择全局 video index 2 / audio index 3，证明 Core Stream ID 与物理 index 分离。
-- `linked_av_unbound_project.movix.json` 是领域合法的 unbound v0.2 sample：link/edit/history 可正常工作，真实预览必须返回 `media_binding_missing`，不能因容器中存在视频流而回退。
+- `linked_av_project.movix.json`是bound v0.4 sample：保留`av_multistream.mp4`的四条物理流，Timeline pair明确选择全局video index 2 / audio index 3，证明Core Stream ID与物理index分离。
+- `linked_av_unbound_project.movix.json`是领域合法的unbound v0.4 sample：link/edit/history可正常工作，真实预览必须返回`media_binding_missing`，不能因容器中存在视频流而回退。
 - 两个 JSON 都使用相对 URI；它们不是媒体二进制，不进入 `SHA256SUMS`。正式 bound smoke 命令为：
 
 ```powershell

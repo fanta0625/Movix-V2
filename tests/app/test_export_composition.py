@@ -22,7 +22,7 @@ def test_qt_export_boundary_consumes_public_state_without_project_or_time_parsin
     qt_root = ROOT / "src" / "movix" / "ui" / "qt"
     source = "\n".join(
         (qt_root / name).read_text(encoding="utf-8")
-        for name in ("export_panel.py", "export_controller.py")
+        for name in ("export_panel.py",)
     )
 
     assert "from movix.core" not in source
@@ -51,6 +51,6 @@ def test_native_cutover_composition_uses_one_workspace_export_runtime_route() ->
     assert "QtExportController(" not in example + shell + runtime
     assert "_WorkspaceExportRuntime" in shell
     assert runtime.count("ExportCoordinator(") == 1
-    assert runtime.count("PyAVExportBackend()") == 1
+    assert runtime.count("_DeferredExportBackend(PyAVExportBackend)") == 1
     assert "_bind_export_runtime" in shell
     assert "_dispatch_export_command" in shell

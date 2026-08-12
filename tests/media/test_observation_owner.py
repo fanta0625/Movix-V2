@@ -1,0 +1,844 @@
+from __future__ import annotations
+
+from concurrent.futures import Future
+from dataclasses import fields, replace
+from threading import Event
+import importlib.util
+import logging
+import os
+from pathlib import Path
+import threading
+
+import pytest
+
+import movix.media.observation_owner as owner_module
+from movix.core import (
+    LocalSemanticMediaTarget,
+    MediaPathFlavor,
+)
+from movix.media import (
+    AssetUnresolvedMedia,
+    MediaObservationBatchDelivery,
+    MediaObservationDelivery,
+    MediaObservationBatchRequest,
+    MediaObservationBatchSubscription,
+    MediaObservationFailure,
+    MediaLocationObservation,
+    MediaObservationFailureReason,
+    MediaObservationLifecycle,
+    MediaObservationOwner,
+    MediaObservationOutcome,
+    MediaObservationRequest,
+    MediaObservationReason,
+    MediaObservationScope,
+    MediaUriKind,
+)
+
+from tests.media.test_expected_media_observation import _baseline, _observed
+
+
+def _scope(value: str) -> MediaObservationScope:
+    return MediaObservationScope(
+        tab_id=f"tab-{value}",
+        session_id=f"session-{value}",
+        runtime_id=f"runtime-{value}",
+        runtime_generation=0,
+        project_id=f"project-{value}",
+        project_revision=0,
+        source_context_id=f"source-{value}",
+        source_context_revision=0,
+    )
+
+
+def _request(
+    value: str,
+    *,
+    target: LocalSemanticMediaTarget | None = None,
+    scope: MediaObservationScope | None = None,
+) -> MediaObservationRequest:
+    target = target or LocalSemanticMediaTarget(
+        MediaPathFlavor.WINDOWS if os.name == "nt" else MediaPathFlavor.POSIX,
+        "C:/project/media/source.mp4"
+        if os.name == "nt"
+        else "/project/media/source.mp4",
+    )
+    location = MediaLocationObservation(
+        "media/source.mp4",
+        MediaUriKind.PROJECT_RELATIVE,
+        target.resolved_location_key,
+    )
+    return MediaObservationRequest(
+        asset_id=f"asset-{value}",
+        target=target,
+        location=location,
+        scope=scope or _scope(value),
+    )
+
+
+def _batch(*requests: MediaObservationRequest) -> MediaObservationBatchRequest:
+    return MediaObservationBatchRequest(tuple(sorted(requests, key=lambda value: value.asset_id)))
+
+
+def _assert_terminal_released(
+    owner: MediaObservationOwner,
+    subscription,
+    *,
+    expected_pending_batches: int = 0,
+    expected_pending_subscriptions: int | None = None,
+) -> None:
+    with pytest.raises(ValueError, match="not owned"):
+        owner.observe_batch(subscription)
+    assert owner.cancel_batch(subscription) is False
+    assert owner.mark_batch_stale(subscription) is False
+    assert subscription.subscription_id not in owner._batches
+    assert owner.active_batch_count == expected_pending_batches
+    if expected_pending_subscriptions is not None:
+        assert owner.active_subscription_count == expected_pending_subscriptions
+
+
+def _assert_owner_lock_acquirable(owner: MediaObservationOwner) -> None:
+    """Prove a public owner query can take the lock while a continuation runs.
+
+    This cannot be satisfied by the private RLock being re-entrant on the same
+    thread: the query runs on a separate thread, so it only returns after the
+    owner lock was actually free.
+    """
+
+    acquired: list[int] = []
+
+    def probe() -> None:
+        acquired.append(owner.revision)
+
+    probe_thread = threading.Thread(target=probe, daemon=True)
+    probe_thread.start()
+    probe_thread.join(timeout=2.0)
+    assert not probe_thread.is_alive(), (
+        "consumer continuation ran while the owner lock was still held"
+    )
+    assert acquired, "public owner query could not acquire the lock"
+
+
+class _ImmediatelyCompletedExecutor:
+    """Executor that returns an already-completed Future while still running each
+    submitted callable on its own daemon thread.
+
+    This deterministically reproduces the fast-completion path where the
+    physical work finishes before the owner attaches its done callback: the
+    Future handed back is already terminal, so a done callback registered on it
+    would fire synchronously on the caller's thread.
+    """
+
+    def __init__(self, observation: object) -> None:
+        self._observation = observation
+
+    def submit(self, fn, *args):
+        future = Future()
+        future.set_result(self._observation)
+        threading.Thread(target=fn, args=args, daemon=True).start()
+        return future
+
+    def shutdown(self, wait: bool = True, *, cancel_futures: bool = False) -> None:
+        pass
+
+
+def test_exact_physical_request_dedupes_and_cancel_is_per_subscriber(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    started = Event()
+    release = Event()
+    calls = 0
+
+    def observe_later(*_args, **_kwargs):
+        nonlocal calls
+        calls += 1
+        started.set()
+        assert release.wait(2.0)
+        return _observed(_baseline())
+
+    monkeypatch.setattr(owner_module, "observe_media_target", observe_later)
+    owner = MediaObservationOwner(max_workers=1)
+    first_results = []
+    second_results = []
+    first = owner.subscribe_batch(
+        _batch(_request("first")),
+        first_results.append,
+    )
+    second = owner.subscribe_batch(
+        _batch(_request("second", scope=_scope("second"))),
+        second_results.append,
+    )
+
+    assert first.subscription_id != second.subscription_id
+    assert owner.active_work_count == 1
+    assert owner.observe_batch(second).lifecycle is MediaObservationLifecycle.PENDING
+    assert started.wait(1.0)
+    assert owner.cancel_batch(first)
+    assert first_results[0].lifecycle is MediaObservationLifecycle.CANCELLED
+    _assert_terminal_released(
+        owner,
+        first,
+        expected_pending_batches=1,
+        expected_pending_subscriptions=1,
+    )
+    assert owner.active_work_count == 1
+    release.set()
+    assert second_results == [] or second_results[0].lifecycle is MediaObservationLifecycle.READY
+    deadline = Event()
+    while not second_results:
+        deadline.wait(0.01)
+    assert calls == 1
+    assert second_results[0].lifecycle is MediaObservationLifecycle.READY
+    assert second_results[0].members[0].result is not None
+    assert second_results[0].members[0].result.asset_id == "asset-second"
+    _assert_terminal_released(owner, second)
+    assert owner.active_batch_count == 0
+    assert owner.revision == 1
+    owner.close()
+
+
+def test_last_subscriber_cancels_worker_and_ignores_late_result(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    started = Event()
+    release = Event()
+
+    def observe_later(*_args, **_kwargs):
+        started.set()
+        assert release.wait(2.0)
+        return _observed(_baseline())
+
+    monkeypatch.setattr(owner_module, "observe_media_target", observe_later)
+    owner = MediaObservationOwner(max_workers=1)
+    results = []
+    subscription = owner.subscribe_batch(_batch(_request("only")), results.append)
+    assert started.wait(1.0)
+    assert owner.cancel_batch(subscription)
+    assert owner.active_work_count == 0
+    assert results[0].lifecycle is MediaObservationLifecycle.CANCELLED
+    _assert_terminal_released(owner, subscription)
+    assert owner.batch_revision == 0
+    release.set()
+    assert len(results) == 1
+    owner.close()
+
+
+def test_stale_and_scope_close_do_not_cross_consumer_boundaries(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    started = Event()
+    release = Event()
+
+    def observe_later(*_args, **_kwargs):
+        started.set()
+        assert release.wait(2.0)
+        return _observed(_baseline())
+
+    monkeypatch.setattr(owner_module, "observe_media_target", observe_later)
+    owner = MediaObservationOwner(max_workers=1)
+    stale_results = []
+    closed_results = []
+    stale = owner.subscribe_batch(_batch(_request("stale")), stale_results.append)
+    closed = owner.subscribe_batch(
+        _batch(_request("closed", scope=_scope("closed"))),
+        closed_results.append,
+    )
+    assert started.wait(1.0)
+    assert owner.mark_batch_stale(stale)
+    assert stale_results[0].lifecycle is MediaObservationLifecycle.STALE
+    _assert_terminal_released(owner, stale, expected_pending_batches=1)
+    assert owner.close_scope(closed.request.scope) == 1
+    assert closed_results[0].lifecycle is MediaObservationLifecycle.CLOSED
+    _assert_terminal_released(owner, closed)
+    release.set()
+    owner.close()
+
+
+def test_incomplete_full_scan_is_typed_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    target = _request("incomplete")
+
+    def incomplete(*_args, **_kwargs):
+        return AssetUnresolvedMedia(
+            target.asset_id,
+            target.location,
+            MediaObservationOutcome.FAILED,
+            MediaObservationReason.CADENCE_EVIDENCE_INCOMPLETE,
+        )
+
+    monkeypatch.setattr(owner_module, "observe_media_target", incomplete)
+    owner = MediaObservationOwner()
+    results = []
+    subscription = owner.subscribe_batch(_batch(target), results.append)
+    deadline = Event()
+    while not results:
+        deadline.wait(0.01)
+    assert results[0].lifecycle is MediaObservationLifecycle.FAILED
+    member = results[0].members[0]
+    assert member.failure is not None
+    assert (
+        member.failure.reason
+        is MediaObservationFailureReason.CADENCE_EVIDENCE_INCOMPLETE
+    )
+    _assert_terminal_released(owner, subscription)
+    owner.close()
+
+
+@pytest.mark.skipif(
+    importlib.util.find_spec("av") is None,
+    reason="PyAV is not installed; run python -m pip install -e \".[media]\"",
+)
+@pytest.mark.parametrize(
+    ("fixture_name", "expected_mode"),
+    [("av_cfr_offset.mp4", "constant"), ("video_vfr.mp4", "variable")],
+)
+def test_real_owner_full_scan_publishes_cfr_and_vfr(
+    fixture_name: str,
+    expected_mode: str,
+) -> None:
+    path = Path(__file__).parents[1] / "fixtures" / "media" / fixture_name
+    flavor = MediaPathFlavor.WINDOWS if os.name == "nt" else MediaPathFlavor.POSIX
+    target = LocalSemanticMediaTarget(flavor, path.resolve().as_posix())
+    request = _request("real", target=target)
+    results = []
+    owner = MediaObservationOwner(max_workers=1)
+    subscription = owner.subscribe_batch(_batch(request), results.append)
+    deadline = Event()
+    while not results:
+        deadline.wait(0.01)
+    delivery = results[0].members[0]
+    assert delivery.lifecycle is MediaObservationLifecycle.READY
+    assert delivery.result is not None
+    video = next(
+        stream
+        for stream in delivery.result.revision_signature.physical_streams
+        if stream.kind.value == "video"
+    )
+    assert (
+        video.frame_rate_mode.value == expected_mode
+    )
+    _assert_terminal_released(owner, subscription)
+    owner.close()
+
+
+def test_scope_closes_all_public_correlation_and_request_has_no_duplicate_revision() -> None:
+    scope = _scope("correlation")
+    assert scope.runtime_generation == 0
+    assert scope.project_id == "project-correlation"
+    assert scope.project_revision == 0
+    assert scope.source_context_revision == 0
+
+    request = _request("correlation", scope=scope)
+    assert "source_context_revision" not in {
+        field.name for field in fields(MediaObservationRequest)
+    }
+    with pytest.raises(TypeError):
+        MediaObservationRequest(
+            asset_id=request.asset_id,
+            target=request.target,
+            location=request.location,
+            scope=scope,
+            source_context_revision=1,
+        )
+    with pytest.raises(ValueError):
+        replace(scope, runtime_generation=-1)
+
+
+def test_delivery_closed_union_rejects_cross_state_combinations() -> None:
+    request = _request("matrix")
+    subscription_id = "subscription-matrix"
+    observed = replace(_observed(_baseline()), asset_id=request.asset_id)
+    unresolved = AssetUnresolvedMedia(
+        request.asset_id,
+        request.location,
+        MediaObservationOutcome.FAILED,
+        MediaObservationReason.MEDIA_PROBE_FAILED,
+    )
+    cases = (
+        (MediaObservationLifecycle.PENDING, "evidence", observed, None),
+        (MediaObservationLifecycle.READY, "evidence", unresolved, None),
+        (
+            MediaObservationLifecycle.FAILED,
+            "evidence",
+            observed,
+            MediaObservationFailure(
+                MediaObservationFailureReason.WORKER_FAILED,
+                "worker failed",
+            ),
+        ),
+        (
+            MediaObservationLifecycle.FAILED,
+            "evidence",
+            unresolved,
+            MediaObservationFailure(
+                MediaObservationFailureReason.WORKER_FAILED,
+                "worker failed",
+            ),
+        ),
+        (
+            MediaObservationLifecycle.FAILED,
+            "evidence",
+            None,
+            MediaObservationFailure(
+                MediaObservationFailureReason.MEDIA_PROBE_FAILED,
+                "probe failed",
+            ),
+        ),
+        (
+            MediaObservationLifecycle.CANCELLED,
+            None,
+            unresolved,
+            MediaObservationFailure(
+                MediaObservationFailureReason.CANCELLED,
+                "cancelled",
+            ),
+        ),
+        (
+            MediaObservationLifecycle.STALE,
+            "evidence",
+            None,
+            MediaObservationFailure(
+                MediaObservationFailureReason.STALE,
+                "stale",
+            ),
+        ),
+        (
+            MediaObservationLifecycle.CLOSED,
+            None,
+            observed,
+            MediaObservationFailure(
+                MediaObservationFailureReason.CLOSED,
+                "closed",
+            ),
+        ),
+    )
+    for lifecycle, evidence_id, result, failure in cases:
+        with pytest.raises((TypeError, ValueError)):
+            MediaObservationDelivery(
+                subscription_id=subscription_id,
+                request=request,
+                work_key=request.work_key,
+                lifecycle=lifecycle,
+                evidence_id=evidence_id,
+                evidence_set_id="evidence-set-matrix",
+                revision=1,
+                result=result,
+                failure=failure,
+            )
+
+
+def test_terminal_delivery_releases_continuation_and_logs_worker_and_callback_errors(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    def fail(*_args, **_kwargs):
+        raise RuntimeError("worker secret")
+
+    callback_called = Event()
+
+    def broken_callback(_delivery) -> None:
+        callback_called.set()
+        raise RuntimeError("continuation secret")
+
+    monkeypatch.setattr(owner_module, "observe_media_target", fail)
+    owner = MediaObservationOwner(max_workers=1)
+    with caplog.at_level(logging.ERROR, logger=owner_module._LOGGER.name):
+        subscription = owner.subscribe_batch(_batch(_request("diagnostics")), broken_callback)
+        assert callback_called.wait(1.0)
+        # The continuation runs on the executor worker thread after the owner
+        # lock is released, so its failure is logged asynchronously.
+        deadline = Event()
+        while "Media observation batch continuation failed" not in {
+            record.getMessage() for record in caplog.records
+        }:
+            assert deadline.wait(0.01) is False
+
+    _assert_terminal_released(owner, subscription)
+    messages = [record.getMessage() for record in caplog.records]
+    assert "Media observation worker failed" in messages
+    assert "Media observation batch continuation failed" in messages
+    assert all(record.exc_info is not None for record in caplog.records)
+    owner.close()
+
+
+def test_old_runtime_generation_cannot_receive_new_runtime_result(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    started = Event()
+    release = Event()
+
+    def observe_until_release(*_args, **kwargs):
+        cancel_event = kwargs["cancel_event"]
+        started.set()
+        while not release.wait(0.005):
+            if cancel_event.is_set():
+                raise owner_module._MediaProbeCancelled()
+        if cancel_event.is_set():
+            raise owner_module._MediaProbeCancelled()
+        return _observed(_baseline())
+
+    monkeypatch.setattr(owner_module, "observe_media_target", observe_until_release)
+    owner = MediaObservationOwner(max_workers=1)
+    old_scope = replace(_scope("shared"), runtime_generation=1)
+    new_scope = replace(old_scope, runtime_generation=2)
+    old_results = []
+    new_results = []
+    old = owner.subscribe_batch(_batch(_request("old", scope=old_scope)), old_results.append)
+    new = owner.subscribe_batch(_batch(_request("new", scope=new_scope)), new_results.append)
+    assert started.wait(1.0)
+    assert owner.close_scope(old_scope) == 1
+    assert old_results[0].lifecycle is MediaObservationLifecycle.CLOSED
+    _assert_terminal_released(owner, old, expected_pending_batches=1)
+    release.set()
+    deadline = Event()
+    while not new_results:
+        assert deadline.wait(0.01) is False
+    assert new_results[0].lifecycle is MediaObservationLifecycle.READY
+    _assert_terminal_released(owner, new)
+    owner.close()
+
+
+def test_cancellation_token_reaches_running_observation_loop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    started = Event()
+    cancel_seen = Event()
+
+    def observe_until_cancel(*_args, **kwargs):
+        cancel_event = kwargs["cancel_event"]
+        started.set()
+        while not cancel_event.is_set():
+            Event().wait(0.005)
+        cancel_seen.set()
+        raise owner_module._MediaProbeCancelled()
+
+    monkeypatch.setattr(owner_module, "observe_media_target", observe_until_cancel)
+    owner = MediaObservationOwner(max_workers=1)
+    results = []
+    subscription = owner.subscribe_batch(_batch(_request("cancel-loop")), results.append)
+    assert started.wait(1.0)
+    assert owner.cancel_batch(subscription)
+    assert cancel_seen.wait(1.0)
+    assert results[0].lifecycle is MediaObservationLifecycle.CANCELLED
+    _assert_terminal_released(owner, subscription)
+    owner.close()
+
+
+def test_empty_batch_is_ready_and_issues_batch_revision() -> None:
+    results = []
+    owner = MediaObservationOwner(max_workers=1)
+    subscription = owner.subscribe_batch(_batch(), results.append)
+
+    assert results[0].subscription_id == subscription.subscription_id
+    assert results[0].lifecycle is MediaObservationLifecycle.READY
+    assert results[0].members == ()
+    assert results[0].revision == 1
+    assert owner.batch_revision == 1
+    _assert_terminal_released(owner, subscription)
+    owner.close()
+
+
+def test_batch_dedupes_same_work_but_keeps_asset_members(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls = 0
+
+    def observe_once(*_args, **_kwargs):
+        nonlocal calls
+        calls += 1
+        return _observed(_baseline())
+
+    monkeypatch.setattr(owner_module, "observe_media_target", observe_once)
+    scope = _scope("same-work-batch")
+    first = _request("first", scope=scope)
+    second = _request("second", target=first.target, scope=scope)
+    results = []
+    owner = MediaObservationOwner(max_workers=1)
+    subscription = owner.subscribe_batch(_batch(first, second), results.append)
+
+    deadline = Event()
+    while not results:
+        assert deadline.wait(0.01) is False
+    batch = results[0]
+    assert batch.lifecycle is MediaObservationLifecycle.READY
+    assert calls == 1
+    assert len(batch.members) == 2
+    assert batch.members[0].request.asset_id == "asset-first"
+    assert batch.members[1].request.asset_id == "asset-second"
+    assert batch.members[0].evidence_set_id == batch.members[1].evidence_set_id
+    assert batch.members[0].evidence_id == batch.members[1].evidence_id
+    assert batch.revision == 1
+    _assert_terminal_released(owner, subscription)
+    owner.close()
+
+
+def test_batch_allows_independent_work_provenance(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def observe_by_target(_job_id, target, **_kwargs):
+        return _observed(_baseline())
+
+    monkeypatch.setattr(owner_module, "observe_media_target", observe_by_target)
+    scope = _scope("different-work-batch")
+    first = _request("first", scope=scope)
+    second = _request(
+        "second",
+        target=LocalSemanticMediaTarget(
+            MediaPathFlavor.POSIX,
+            "/project/media/second.mp4",
+        ),
+        scope=scope,
+    )
+    results = []
+    owner = MediaObservationOwner(max_workers=2)
+    subscription = owner.subscribe_batch(_batch(first, second), results.append)
+
+    deadline = Event()
+    while not results:
+        assert deadline.wait(0.01) is False
+    batch = results[0]
+    assert batch.lifecycle is MediaObservationLifecycle.READY
+    assert len({member.evidence_set_id for member in batch.members}) == 2
+    assert len({member.revision for member in batch.members}) == 2
+    assert batch.revision == 1
+    _assert_terminal_released(owner, subscription)
+    owner.close()
+
+
+def test_batch_mixes_ready_and_closed_result_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    scope = _scope("mixed-failure-batch")
+    first = _request("first", scope=scope)
+    second = _request(
+        "second",
+        target=LocalSemanticMediaTarget(
+            MediaPathFlavor.POSIX,
+            "/project/media/missing.mp4",
+        ),
+        scope=scope,
+    )
+
+    def observe_with_missing(_job_id, target, **_kwargs):
+        if target == second.target:
+            return AssetUnresolvedMedia(
+                "ignored",
+                None,
+                MediaObservationOutcome.UNKNOWN,
+                MediaObservationReason.MEDIA_DEPENDENCY_MISSING,
+            )
+        return _observed(_baseline())
+
+    monkeypatch.setattr(owner_module, "observe_media_target", observe_with_missing)
+    results = []
+    owner = MediaObservationOwner(max_workers=2)
+    subscription = owner.subscribe_batch(_batch(first, second), results.append)
+
+    deadline = Event()
+    while not results:
+        assert deadline.wait(0.01) is False
+    batch = results[0]
+    assert batch.lifecycle is MediaObservationLifecycle.FAILED
+    assert batch.revision == 1
+    assert [member.lifecycle for member in batch.members] == [
+        MediaObservationLifecycle.READY,
+        MediaObservationLifecycle.FAILED,
+    ]
+    assert batch.members[1].result is not None
+    _assert_terminal_released(owner, subscription)
+    owner.close()
+
+
+def test_worker_failure_batch_is_diagnostic_and_not_ready(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        owner_module,
+        "observe_media_target",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(RuntimeError("worker")),
+    )
+    results = []
+    owner = MediaObservationOwner(max_workers=1)
+    subscription = owner.subscribe_batch(
+        _batch(_request("worker-failure")),
+        results.append,
+    )
+
+    deadline = Event()
+    while not results:
+        assert deadline.wait(0.01) is False
+    batch = results[0]
+    assert batch.lifecycle is MediaObservationLifecycle.FAILED
+    assert batch.members[0].result is None
+    assert batch.members[0].failure is not None
+    assert batch.members[0].failure.reason is MediaObservationFailureReason.WORKER_FAILED
+    _assert_terminal_released(owner, subscription)
+    owner.close()
+
+
+def test_one_hundred_empty_terminal_batches_are_released() -> None:
+    owner = MediaObservationOwner(max_workers=1)
+    results = []
+
+    for _ in range(100):
+        subscription = owner.subscribe_batch(_batch(), results.append)
+        assert results[-1].subscription_id == subscription.subscription_id
+        assert results[-1].lifecycle is MediaObservationLifecycle.READY
+        assert len(owner._batches) == 0
+        assert owner.active_batch_count == 0
+        with pytest.raises(ValueError, match="not owned"):
+            owner.observe_batch(subscription)
+        assert owner.cancel_batch(subscription) is False
+        assert owner.mark_batch_stale(subscription) is False
+
+    assert len(results) == 100
+    assert owner.batch_revision == 100
+    assert owner._batches == {}
+    owner.close()
+
+
+def test_terminal_callback_receives_full_delivery_after_owner_release() -> None:
+    request = _request("callback-release")
+    callback_results = []
+
+    owner = MediaObservationOwner(max_workers=1)
+
+    def callback(delivery) -> None:
+        callback_results.append(delivery)
+        callback_subscription = MediaObservationBatchSubscription(
+            delivery.subscription_id,
+            _batch(request),
+        )
+        assert owner.active_batch_count == 0
+        assert owner.cancel_batch(callback_subscription) is False
+        assert owner.mark_batch_stale(callback_subscription) is False
+        with pytest.raises(ValueError, match="not owned"):
+            owner.observe_batch(callback_subscription)
+
+    subscription = owner.subscribe_batch(_batch(), callback)
+    assert callback_results[0].subscription_id == subscription.subscription_id
+    assert callback_results[0].members == ()
+    assert callback_results[0].lifecycle is MediaObservationLifecycle.READY
+    owner.close()
+
+
+def test_late_member_callback_is_dropped_without_second_revision(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        owner_module,
+        "observe_media_target",
+        lambda *_args, **_kwargs: _observed(_baseline()),
+    )
+    scope = _scope("late-member")
+    first = _request("first", scope=scope)
+    second = _request(
+        "second",
+        target=LocalSemanticMediaTarget(
+            MediaPathFlavor.POSIX,
+            "/project/media/second-late.mp4",
+        ),
+        scope=scope,
+    )
+    results = []
+    owner = MediaObservationOwner(max_workers=2)
+    subscription = owner.subscribe_batch(_batch(first, second), results.append)
+
+    deadline = Event()
+    while not results:
+        assert deadline.wait(0.01) is False
+    final = results[0]
+    assert final.lifecycle is MediaObservationLifecycle.READY
+    assert final.revision == 1
+    assert owner.batch_revision == 1
+    assert owner._batches == {}
+
+    owner._on_batch_member(subscription.subscription_id, final.members[0])
+
+    assert results == [final]
+    assert owner.batch_revision == 1
+    assert owner._batches == {}
+    owner.close()
+
+
+def test_close_releases_batches_work_subscribers_and_continuations(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    started = Event()
+    release = Event()
+    finished = Event()
+    results = []
+
+    def observe_until_release(*_args, **_kwargs):
+        started.set()
+        release.wait(2.0)
+        finished.set()
+        return _observed(_baseline())
+
+    monkeypatch.setattr(owner_module, "observe_media_target", observe_until_release)
+    owner = MediaObservationOwner(max_workers=1)
+    owner.subscribe_batch(_batch(_request("close-release")), results.append)
+    assert started.wait(1.0)
+
+    owner.close()
+    assert results[0].lifecycle is MediaObservationLifecycle.CLOSED
+    assert owner._batches == {}
+    assert owner._subscribers == {}
+    assert owner._works == {}
+    assert owner.active_batch_count == 0
+    assert owner.active_subscription_count == 0
+
+    release.set()
+    assert finished.wait(1.0)
+
+
+@pytest.mark.parametrize(
+    ("observation", "expected_lifecycle"),
+    [
+        (_observed(_baseline()), MediaObservationLifecycle.READY),
+        (
+            AssetUnresolvedMedia(
+                _request("immediate").asset_id,
+                _request("immediate").location,
+                MediaObservationOutcome.FAILED,
+                MediaObservationReason.MEDIA_PROBE_FAILED,
+            ),
+            MediaObservationLifecycle.FAILED,
+        ),
+    ],
+)
+def test_immediate_completion_runs_batch_continuation_outside_owner_lock(
+    monkeypatch: pytest.MonkeyPatch,
+    observation: object,
+    expected_lifecycle: MediaObservationLifecycle,
+) -> None:
+    monkeypatch.setattr(
+        owner_module,
+        "observe_media_target",
+        lambda *_args, **_kwargs: observation,
+    )
+    executor = _ImmediatelyCompletedExecutor(observation)
+    monkeypatch.setattr(
+        owner_module,
+        "ThreadPoolExecutor",
+        lambda **_kwargs: executor,
+    )
+    owner = MediaObservationOwner(max_workers=1)
+    results: list[MediaObservationBatchDelivery] = []
+    entered = Event()
+
+    def callback(delivery: MediaObservationBatchDelivery) -> None:
+        _assert_owner_lock_acquirable(owner)
+        results.append(delivery)
+        entered.set()
+
+    subscription = owner.subscribe_batch(_batch(_request("immediate")), callback)
+    assert entered.wait(2.0)
+
+    assert len(results) == 1
+    delivery = results[0]
+    assert delivery.lifecycle is expected_lifecycle
+    assert delivery.revision == 1
+    assert owner.batch_revision == 1
+    _assert_terminal_released(owner, subscription, expected_pending_subscriptions=0)
+    owner.close()

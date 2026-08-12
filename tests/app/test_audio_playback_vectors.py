@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from movix.core import create_project_semantic_snapshot
+
 import json
 from copy import deepcopy
 from pathlib import Path
@@ -23,7 +25,12 @@ from movix.media import (
     map_audio_physical_time_to_timeline,
     resolve_audio_sample_window,
 )
-from tests.core.support import migrate_vector_project
+from movix.program import (
+    ProgramEvaluationSuccess,
+    ProgramInputCorrelation,
+    evaluate_full_program,
+)
+from tests.core.support import load_vector_project_v04
 
 
 VECTOR_ROOT = Path(__file__).parents[1] / "vectors" / "audio_playback" / "v0_1"
@@ -54,10 +61,10 @@ def test_audio_playback_vector(
     project = (
         None
         if "project" not in document
-        else migrate_vector_project(deepcopy(document["project"]))
+        else load_vector_project_v04(deepcopy(document["project"]))
     )
     before = (
-        project.to_dict()
+        create_project_semantic_snapshot(project)
         if project is not None and case.get("assert_read_only")
         else None
     )
@@ -72,7 +79,7 @@ def test_audio_playback_vector(
     assert actual == case["expected"], case["name"]
     if before is not None:
         assert project is not None
-        assert project.to_dict() == before
+        assert create_project_semantic_snapshot(project) == before
 
 
 def _execute(
@@ -84,10 +91,21 @@ def _execute(
     if operation == "resolve_preview_audio":
         assert project is not None
         query = case["query"]
+        program = evaluate_full_program(
+            project,
+            correlation=ProgramInputCorrelation(
+                "audio-vector",
+                project.id,
+                project.sequence.id,
+                query["timeline_id"],
+                0,
+                create_project_semantic_snapshot(project),
+            ),
+        )
+        assert isinstance(program, ProgramEvaluationSuccess)
         return _resolution_to_json(
             resolve_preview_audio_at(
-                project,
-                query["timeline_id"],
+                program,
                 _time(query["at"]),
             )
         )
@@ -277,7 +295,7 @@ def _resolution_to_json(result: object) -> dict[str, Any]:
             "asset_id": result.asset_id,
             "stream_id": result.stream_id,
             "linked_video_stream_id": result.linked_video_stream_id,
-            "uri": result.uri,
+            "media_target": result.media_target.normalized_absolute_path,
             "source_range": _range_to_json(result.source_range),
             "asset_presentation_range": _range_to_json(
                 result.asset_presentation_range

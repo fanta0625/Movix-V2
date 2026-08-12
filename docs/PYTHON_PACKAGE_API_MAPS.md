@@ -15,34 +15,34 @@
 
 | Package | 当前唯一名称数 | 详细导航 |
 | --- | ---: | --- |
-| `movix.core` | 63 | §2 |
+| `movix.core` | 57 | §2 |
 | `movix.compiler` | 2 | §3 |
 | `movix.editing` | 18 | §4 |
 | `movix.program` | 47 | §5 |
-| `movix.preflight` | 45 | §6 |
-| `movix.media` | 42 | §7 |
-| `movix.export` | 91 | §8 |
-| `movix.app` | 132 | §9与[App Python API Map](app/APP_PYTHON_API_V0_1.md) |
+| `movix.preflight` | 47 | §6 |
+| `movix.media` | 53 | §7 |
+| `movix.export` | 92 | §8 |
+| `movix.app` | 134 | §9与[App Python API Map](app/APP_PYTHON_API_V0_1.md) |
 | `movix.ui` | 11 | §10.1 |
 | `movix.ui.viewmodel` | 6 | §10.2 |
-| `movix.ui.qt` | 21 | §10.3 |
+| `movix.ui.qt` | 20 | §10.3 |
 
 `movix`根包当前没有`__all__`，不另行登记一组跨包聚合API。
 
-## 2. `movix.core`（63）
+## 2. `movix.core`（57）
 
 公共入口：`from movix.core import ...`。
 
 | 能力族 / owner module | 当前公共名称 | 详细Contract与测试 |
 | --- | --- | --- |
-| Project JSON v0.3 / `movix.core._project_json_v03` | `ProjectFormatError`, `ProjectFormatErrorCode`, `PROJECT_JSON_LEGACY_SCHEMAS`, `PROJECT_JSON_SCHEMA`, `PROJECT_JSON_SUPPORTED_SCHEMAS` | [Project JSON v0.3](formats/PROJECT_JSON_V0_3.md)，`tests/core/test_project_json_v0_3_foundation.py` |
-| legacy migration / `movix.core._project_migration` | `ProjectMigrationError`, `ProjectMigrationErrorCode`, `ProjectMigrationIntent`, `ProjectMigrationKind`, `ProjectMigrationMode`, `ProjectMigrationResult`, `migrate_legacy_project` | [Project JSON v0.3](formats/PROJECT_JSON_V0_3.md)，`tests/core/test_project_migration_foundation.py` |
-| semantic snapshot / `movix.core._project_semantic_snapshot` | `ProjectSemanticSnapshot`, `create_project_semantic_snapshot` | [Project JSON v0.3](formats/PROJECT_JSON_V0_3.md)，`tests/core/test_project_semantic_snapshot_foundation.py` |
+| Project JSON error/版本 / `movix.core._project_document_fields`, `movix.core` | `ProjectFormatError`, `ProjectFormatErrorCode`, `PROJECT_JSON_SCHEMA` | [Project JSON v0.4](formats/PROJECT_JSON_V0_4.md)，`tests/core/test_project_json_v04_foundation.py` |
+| Project JSON v0.4 codec / `movix.core._project_json_v04` | `target_project_from_v04_bytes`, `target_project_from_v04_dict`, `target_project_to_v04_bytes`, `target_project_to_v04_dict` | [Project JSON v0.4](formats/PROJECT_JSON_V0_4.md)，`tests/core/test_project_json_v04_foundation.py` |
+| semantic snapshot / `movix.core._project_semantic_snapshot` | `ProjectSemanticSnapshot`, `create_project_semantic_snapshot` | [Project JSON v0.4](formats/PROJECT_JSON_V0_4.md)，`tests/core/test_project_semantic_snapshot_foundation.py` |
 | Sequence节目设置 / `movix.core._sequence_program` | `ProgramCanvas`, `ProgramSettings`, `Sequence` | [Sequence / Program Model](core/SEQUENCE_PROGRAM_MODEL_V0_1.md)，`tests/core/test_sequence_program_foundation.py` |
-| Project aggregate / `movix.core._target_project` | `Project` | [Sequence / Program Model](core/SEQUENCE_PROGRAM_MODEL_V0_1.md)，[Project JSON v0.3](formats/PROJECT_JSON_V0_3.md)，`tests/core/test_target_project_foundation.py` |
+| Project aggregate / `movix.core._target_project` | `Project` | [Sequence / Program Model](core/SEQUENCE_PROGRAM_MODEL_V0_1.md)，[Project JSON v0.4](formats/PROJECT_JSON_V0_4.md)，`tests/core/test_target_project_foundation.py` |
 | Timeline graph / `movix.core._target_timeline` | `Timeline`, `TimelineEditor` | [Sequence / Program Model](core/SEQUENCE_PROGRAM_MODEL_V0_1.md)，`tests/core/test_sequence_program_foundation.py` |
-| semantic media target / `movix.core._media_target` | `MediaPathFlavor`, `LocalSemanticMediaTarget`, `OpaqueLegacyMediaTarget`, `SemanticMediaTarget` | [Expected Media Baseline](media/EXPECTED_MEDIA_BASELINE_V0_1.md)，`tests/core/test_media_target_foundation.py`、`tests/core/test_asset_semantic_media_target_foundation.py` |
-| media locator codec / `movix.core._media_locator_codec` | `ProjectDocumentContext`, `MediaLocatorCodecError`, `decode_legacy_media_locator` | [Expected Media Baseline](media/EXPECTED_MEDIA_BASELINE_V0_1.md)，`tests/core/test_media_locator_legacy_codec.py`、`tests/core/test_media_locator_v04_codec.py` |
+| semantic media target / `movix.core._media_target` | `MediaPathFlavor`, `LocalSemanticMediaTarget`, `SemanticMediaTarget` | [Expected Media Baseline](media/EXPECTED_MEDIA_BASELINE_V0_1.md)，`tests/core/test_media_target_foundation.py`、`tests/core/test_asset_semantic_media_target_foundation.py` |
+| media locator codec / `movix.core._media_locator_codec` | `ProjectDocumentContext`, `MediaLocatorCodecError`, `decode_local_media_locator` | [Expected Media Baseline](media/EXPECTED_MEDIA_BASELINE_V0_1.md)，`tests/core/test_media_locator_v04_codec.py` |
 | expected media baseline / `movix.core._expected_media_baseline` | `ExpectedMediaBaseline`, `PhysicalStreamSignature` | [Expected Media Baseline](media/EXPECTED_MEDIA_BASELINE_V0_1.md)，`tests/core/test_expected_media_baseline_foundation.py`、`tests/core/test_expected_media_baseline_codec.py` |
 | 基础类型 / `movix.core._types` | `EntityId`, `JSONValue`, `Metadata`, `SecondsValue` | [Core Python API v0.1](core/TIMELINE_CORE_PYTHON_API_V0_1.md) |
 | 时间 / `movix.core.time` | `FrameRate`, `Time`, `TimeRange` | [Core v0.1](core/TIMELINE_CORE_V0_1.md)，`tests/core/test_time.py` |
@@ -51,7 +51,7 @@
 | graph编辑结果 / `movix.core.editor` | `LinkedAVClips`, `LinkedAVSplitIds`, `LinkedAVSplitResult`, `SplitResult` | [Core Python API v0.2](core/TIMELINE_CORE_PYTHON_API_V0_2.md)，`tests/core/test_editor.py`, `tests/core/test_linked_av_editing.py` |
 | 视频节目解析 / `movix.core.media_time` | `ResolvedVideoContent`, `ResolvedVideoGap`, `ResolvedVideoLayer`, `ResolvedVideoOutsideTimeline`, `VideoTimeResolution`, `resolve_video_at` | [Core v0.2](core/TIMELINE_CORE_V0_2.md)，`tests/core/test_media_time.py` |
 
-上述63项已经从`movix.core`根公开；其中新增媒体位置、locator codec与expected baseline名称均来自现有Core owner module。v0.1/v0.2只作为显式legacy迁移输入的历史格式继续存在；owner module中的其他内部装配、校验与测试seam未进入`__all__`，不得由本地图推断为公共API。
+上述57项已经从`movix.core`根公开；媒体位置、strict local locator codec、expected baseline与唯一v0.4 codec名称均来自现有Core owner module。v0.1–v0.3 runtime reader、migration、schema集合与opaque兼容入口已经删除；owner module中的其他内部装配、校验与测试seam未进入`__all__`。
 
 ## 3. `movix.compiler`（2）
 
@@ -87,7 +87,7 @@
 
 上述47项均已从`movix.program`根公开；构造、扫描、admission、选择、聚合及forward/corruption/consumer projection测试seam未进入`__all__`。
 
-## 6. `movix.preflight`（45）
+## 6. `movix.preflight`（47）
 
 公共入口：`from movix.preflight import ...`。当前公共面是backend-independent的共享Program consumer preflight foundation；它只依赖`movix.core`、`movix.program`、`movix.media`公共纯值与标准库，不拥有Preview/Export最终policy、产品lifecycle或Qt/PyAV/backend接线。
 
@@ -96,13 +96,14 @@
 | 能力族 / owner module | 当前公共名称 | 详细Contract与测试 |
 | --- | --- | --- |
 | correlation / `movix.preflight._correlation` | `ConsumerKind`, `ConsumerPreflightStatus`, `ConsumerPreflightCorrelation`, `ConsumerPreflightCorrelationField`, `CorrelationComponentOwnerKind`, `RevisionRelation` | [Program Consumer Preflight / Adapters](program/PROGRAM_CONSUMER_PREFLIGHT_ADAPTERS_V0_1.md)，`tests/preflight/test_public_and_evaluation.py` |
-| evidence / `movix.preflight._evidence` | `CapabilityEvidenceScope`, `CapabilitySupport`, `CapabilityUnknownReason`, `ProgramCapabilityEvidence`, `ProgramCapabilityEvidenceSet`, `MediaDecodeStatus`, `ProgramStreamEvidence`, `ProgramAssetEvidence`, `ProgramMediaEvidenceSet` | [Program Consumer Preflight / Adapters](program/PROGRAM_CONSUMER_PREFLIGHT_ADAPTERS_V0_1.md)，`tests/preflight/test_evidence_matrix.py`、`tests/preflight/test_public_and_evaluation.py` |
+| evidence / `movix.preflight._evidence` | `CapabilityEvidenceScope`, `CapabilitySupport`, `CapabilityUnknownReason`, `ProgramCapabilityEvidence`, `ProgramCapabilityEvidenceSet`, `MediaDecodeStatus`, `ProgramStreamEvidence`, `ProgramAssetEvidence`, `ProgramAssetObservationProvenance`, `ProgramMediaEvidenceSet` | [Program Consumer Preflight / Adapters](program/PROGRAM_CONSUMER_PREFLIGHT_ADAPTERS_V0_1.md)，`tests/preflight/test_evidence_matrix.py`、`tests/preflight/test_public_and_evaluation.py` |
 | issues / `movix.preflight._issues` | `ProgramSourceFactField`, `ProgramPreflightInvalidCode`, `ProgramPreflightStaleCode`, `ProgramPreflightBlockedCode`, `ProgramPreflightCombinationIssue`, `ProgramPreflightOriginIssue`, `ProgramPreflightRevisionIssue`, `ProgramPreflightAssetSetIssue`, `ProgramPreflightStreamSetIssue`, `ProgramPreflightCapabilitySetIssue`, `ProgramPreflightInvalidIssue`, `ProgramPreflightAssetStateIssue`, `ProgramPreflightAssetChangedIssue`, `ProgramPreflightDecodeIssue`, `ProgramPreflightBindingMissingIssue`, `ProgramPreflightBindingMismatchIssue`, `ProgramPreflightSourceFactIssue`, `ProgramPreflightCapabilityUnsupportedIssue`, `ProgramPreflightCapabilityUnknownIssue`, `ProgramPreflightBlockedIssue`, `ProgramPreflightStaleIssue`, `ProgramMediaRecoveryAction` | [Program Consumer Preflight / Adapters](program/PROGRAM_CONSUMER_PREFLIGHT_ADAPTERS_V0_1.md)，`tests/preflight/test_public_and_evaluation.py`、`tests/preflight/test_evidence_matrix.py` |
 | evaluation / `movix.preflight._evaluation` | `ProgramConsumerPreflightRequest`, `ProgramPreflightReady`, `ProgramPreflightBlocked`, `ProgramPreflightStale`, `ProgramPreflightInvalid`, `ProgramConsumerPreflightResult`, `evaluate_program_consumer_preflight`, `accept_program_preflight_result` | [Program Consumer Preflight / Adapters](program/PROGRAM_CONSUMER_PREFLIGHT_ADAPTERS_V0_1.md)，`tests/preflight/test_public_and_evaluation.py` |
+| request assembly / `movix.preflight._assembly` | `build_program_consumer_preflight_request` | [Program Consumer Preflight / Adapters](program/PROGRAM_CONSUMER_PREFLIGHT_ADAPTERS_V0_1.md)，`tests/app/test_preview_program_preflight_adapter.py`、`tests/export/test_program_preflight_adapter.py` |
 
-上述45项已经从`movix.preflight`根公开；名称、数量和可导入性以`src/movix/preflight/__init__.py`的`__all__`为代码真相。本节只登记共享foundation的当前公共导航，不宣称Preview/Export consumer adapters、产品恢复入口、Qt接线、旧resolver cutover或Product场景完成。
+上述47项已经从`movix.preflight`根公开；名称、数量和可导入性以`src/movix/preflight/__init__.py`的`__all__`为代码真相。Preview/Export adapter分别由app/export拥有，共享package不拥有产品lifecycle或backend。
 
-## 7. `movix.media`（42）
+## 7. `movix.media`（53）
 
 | 能力族 / owner module | 当前公共名称 | 详细Contract与测试 |
 | --- | --- | --- |
@@ -113,10 +114,11 @@
 | playback audio / `movix.media.playback_audio` | `AudioDecodeCancelled`, `DecodedAudioSegment`, `DecodedPCMBlock`, `PyAVAudioDecodeRequest`, `decode_audio_with_pyav`, `select_bound_pyav_stream` | [Audio Playback Resolution](media/AUDIO_PLAYBACK_RESOLUTION_V0_1.md)，`tests/media/test_playback_audio.py` |
 | probe / `movix.media.probe` | `CadenceProbeMode`, `IgnoredStream`, `MediaDiagnostic`, `MediaProbe`, `ProbedAudioStream`, `ProbedStream`, `ProbedVideoStream`, `probe_local_media` | [Media Probe / Import](media/MEDIA_PROBE_IMPORT_V0_1.md)，`tests/media/test_probe_models.py` |
 | expected-media observation/comparison / `movix.media._expected_media_observation` | `MediaUriKind`, `ExpectedMediaLocation`, `MediaLocationObservation`, `ExpectedAssetMediaBaselineView`, `MediaObservationOutcome`, `MediaObservationReason`, `AssetObservedMedia`, `AssetUnavailableMedia`, `AssetUnresolvedMedia`, `AssetMediaObservation`, `MediaComparisonPurpose`, `MediaBaselineMismatchCode`, `MediaBaselineUnverified`, `MediaBaselineMatch`, `MediaBaselineChanged`, `MediaBaselineComparison`, `observe_media_target`, `compare_media_revision_signatures` | [Expected Media Baseline](media/EXPECTED_MEDIA_BASELINE_V0_1.md)，`tests/media/test_expected_media_observation.py`、`tests/media/test_probe_models.py` |
+| async observation owner / `movix.media.observation_owner` | `MediaObservationBatchDelivery`, `MediaObservationBatchRequest`, `MediaObservationBatchSubscription`, `MediaObservationDelivery`, `MediaObservationFailure`, `MediaObservationFailureReason`, `MediaObservationLifecycle`, `MediaObservationOwner`, `MediaObservationRequest`, `MediaObservationScope`, `MediaObservationWorkKey` | [Expected Media Baseline](media/EXPECTED_MEDIA_BASELINE_V0_1.md)，[Media Probe / Import](media/MEDIA_PROBE_IMPORT_V0_1.md)，`tests/media/test_observation_owner.py` |
 
-上述42项已经从`movix.media`根公开；expected-media observation/comparison的实现owner仍是私有模块，调用方只使用package root。Core的`ExpectedMediaBaseline`与`PhysicalStreamSignature`不从`movix.media`重新导出；其他probe/import/binding/audio public API保持不变。
+上述53项已经从`movix.media`根公开；expected-media observation/comparison与异步owner的实现分别由对应owner module持有，真实consumer只使用batch入口和final batch DTO。Core的`ExpectedMediaBaseline`与`PhysicalStreamSignature`不从`movix.media`重新导出；其他probe/import/binding/audio public API保持不变。
 
-## 8. `movix.export`（91）
+## 8. `movix.export`（92）
 
 | 能力族 / owner module | 当前公共名称 | 详细Contract与测试 |
 | --- | --- | --- |
@@ -126,16 +128,17 @@
 | fake / `movix.export.fakes` | `FakeExportBackend` | [Export Coordination](export/EXPORT_COORDINATION_V0_1.md) |
 | plan/model / `movix.export.models` | `AudioOutputWindow`, `AudioRenderSource`, `EXPORT_AUDIO_SAMPLE_RATE`, `EXPORT_PLAN_VERSION`, `ExportAudioSilenceReason`, `ExportAudioSpec`, `ExportChromaSubsampling`, `ExportColorMatrix`, `ExportColorPrimaries`, `ExportColorRange`, `ExportColorTransfer`, `ExportDynamicRange`, `ExportFitMode`, `ExportPlan`, `ExportPreset`, `ExportPresetId`, `ExportVideoFrameKind`, `ExportVideoFrameTarget`, `ExportVideoSpec`, `ObservedSourceStream`, `OutputColorContract`, `RenderSegment`, `RenderSource`, `SourceMediaRevision`, `SourceRevisionContext`, `SourceRevisionRequest`, `SourceRevisionSignature`, `SourceStreamRequirement`, `VideoRenderSource` | [Export Plan](export/EXPORT_PLAN_V0_1.md)，`tests/export/test_export_plan.py` |
 | planning / `movix.export.planning` | `build_export_plan`, `get_export_preset`, `resolve_export_video_frame`, `video_frame_index_at_or_after` | [Export Plan](export/EXPORT_PLAN_V0_1.md) |
+| Program preflight adapter / `movix.export.preflight` | `ExportProgramPreflightResult`, `evaluate_export_program_preflight` | [Program Consumer Preflight / Adapters](program/PROGRAM_CONSUMER_PREFLIGHT_ADAPTERS_V0_1.md)，`tests/export/test_program_preflight_adapter.py` |
 | profiles / `movix.export.profiles` | `EncoderProfileFamily`, `EncoderProfileFamilyId`, `H264LevelPolicy`, `H264_MF_SOFTWARE_CANDIDATE_V1`, `LIBX264_REFERENCE_V1`, `MetadataPolicy`, `NegativeTimestampPolicy`, `ProviderId`, `ProviderVariant`, `RateControlMode`, `STANDARD_H264_SDR_V1`, `STANDARD_H264_SDR_V2`, `SceneCutPolicy`, `SourceColorPolicy`, `StreamTimeBasePolicy`, `TimestampOriginPolicy` | [Export Backend](export/EXPORT_BACKEND_V0_1.md)，[ADR-0002](adr/0002-desktop-export-codec-provider-and-distribution.md) |
 | capability resolution / `movix.export.resolving` | `CapabilityIssue`, `CapabilityReport`, `ColorConversionPolicy`, `ExecutionPolicy`, `ResolvedEncodingSpec`, `resolve_encoding_spec` | [Export Backend](export/EXPORT_BACKEND_V0_1.md) |
 | source revision / `movix.export.revision` | `SourceRevisionComparison`, `SourceRevisionObserver`, `compare_source_revisions`, `source_revision_signature` | [Export Plan](export/EXPORT_PLAN_V0_1.md)，`tests/export/test_source_revision.py` |
 | validation / `movix.export.validation` | `AudioBlockDescriptor`, `SourceColorAssumption`, `SourceColorDecision`, `SourceColorFieldState`, `SourceColorObservation`, `VideoFrameDescriptor`, `validate_audio_block_partition`, `validate_source_color` | [Export Backend](export/EXPORT_BACKEND_V0_1.md)，`tests/export/test_encoding_contract.py` |
 
-## 9. `movix.app`（132）
+## 9. `movix.app`（134）
 
-[App Python API Map](app/APP_PYTHON_API_V0_1.md)按当前能力族列出全部132个当前名称、owner module、详细Contract和测试入口。代码真相仍是`src/movix/app/__init__.py`。
+[App Python API Map](app/APP_PYTHON_API_V0_1.md)按当前能力族列出全部134个当前名称、owner module、详细Contract和测试入口。代码真相仍是`src/movix/app/__init__.py`。
 
-当前132项属于已公开的ProjectSession、Workspace lifecycle、原生Workspace command state/routing、preview/playback与相关协调边界。每标签Project/history由`ProjectSession`拥有，标签/path registry/lifecycle/aggregate Exit/global Export lease由`Workspace`拥有，产品命令只经唯一`WorkspaceCommandRouter`路由。当前per-tab Export runtime已经接入Qt产品composition，但private `_WorkspaceExportRuntime`、Qt dialog/effect completion及Workspace私有registry/projection owner都不属于`movix.app`公共面；Export具体job truth仍由`movix.export.ExportCoordinator`拥有。
+当前134项属于已公开的ProjectSession、Workspace lifecycle、原生Workspace command state/routing、preview/playback、media observation planning、Expected Media baseline projection与Preview preflight adapter。每标签Project/history由`ProjectSession`拥有，标签/path registry/lifecycle/aggregate Exit/global Export lease由`Workspace`拥有，产品命令只经唯一`WorkspaceCommandRouter`路由。私有per-tab runtime、Qt panel/dialog/effect completion及Workspace registry/projection owner都不属于`movix.app`公共面；planning DTO与builder只在`movix.app`根入口公开并保持纯计算职责。
 
 ## 10. UI公共入口
 
@@ -153,7 +156,7 @@
 | `movix.ui.viewmodel.timeline` | `ClipKind`, `ClipView`, `TimeTick`, `TimelineViewModel`, `TrackView` | [Core Python API v0.2](core/TIMELINE_CORE_PYTHON_API_V0_2.md)，`tests/ui/test_timeline_view_model.py` |
 | `movix.ui.viewmodel.time_mapping` | `pixel_x_to_time` | `tests/ui/test_time_mapping.py` |
 
-### 10.3 `movix.ui.qt`（21）
+### 10.3 `movix.ui.qt`（20）
 
 | 能力族 / owner module | 当前公共名称 | 详细Contract与测试 |
 | --- | --- | --- |
@@ -163,8 +166,7 @@
 | preview panel / `movix.ui.qt.preview_panel` | `ReferencePreviewPanel` | [A/V Preview](app/AV_PREVIEW_COORDINATION_V0_1.md)，`tests/ui/test_qt_preview.py`, `tests/ui/test_qt_semantic_theme.py` |
 | real media / `movix.ui.qt.real_media` | `PyAVVideoDecoderAdapter`, `QtAVPreviewFrame`, `QtPreviewFrame`, `RealMediaAdapter`, `decode_preview_frame` | [A/V Preview](app/AV_PREVIEW_COORDINATION_V0_1.md)，`tests/ui/test_qt_workspace_commands.py`, `tests/ui/test_qt_workspace_window.py` |
 | fake media / `movix.ui.qt.fake_media` | `FakeMediaAdapter` | [v0.8 Plan](architecture/MOVIX_V2_V0_8_PLAN.md)，`tests/ui/test_qt_preview.py` |
-| export controller / `movix.ui.qt.export_controller` | `QtExportController` | [v0.11 Plan](architecture/MOVIX_V2_V0_11_PLAN.md)，`tests/ui/test_qt_export.py` |
-| export panel / `movix.ui.qt.export_panel` | `ExportPanel` | [v0.11 Plan](architecture/MOVIX_V2_V0_11_PLAN.md)，`tests/ui/test_qt_export.py` |
+| export panel / `movix.ui.qt.export_panel` | `ExportPanel` | [Export Coordination](export/EXPORT_COORDINATION_V0_1.md)，`tests/ui/test_qt_workspace_export_runtime.py`, `tests/ui/test_qt_workspace_window.py` |
 | Timeline scene / `movix.ui.qt.timeline_scene` | `TimelineScene` | [v0.7 Plan](architecture/MOVIX_V2_V0_7_PLAN.md)，`tests/ui/test_qt_semantic_theme.py`, `tests/ui/test_qt_workspace_window.py` |
 | Timeline view / `movix.ui.qt.timeline_view` | `TimelineView` | [v0.7 Plan](architecture/MOVIX_V2_V0_7_PLAN.md)，`tests/ui/test_qt_semantic_theme.py`, `tests/ui/test_qt_workspace_window.py` |
 | Workspace product shell / `movix.ui.qt.product_shell` | `WorkspaceWindow` | [Workspace Lifecycle / Command Delegation](app/WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md)，`tests/ui/test_qt_workspace_window.py` |

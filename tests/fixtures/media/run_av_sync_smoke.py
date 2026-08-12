@@ -6,13 +6,19 @@ import argparse
 import json
 import os
 import platform
+from pathlib import Path
 from time import monotonic
 
 from movix.app import (
     AVPreviewCoordinator,
     PlaybackStatus,
 )
-from movix.core import Project, Time
+from movix.core import Project, Time, create_project_semantic_snapshot
+from movix.program import (
+    ProgramEvaluationSuccess,
+    ProgramInputCorrelation,
+    evaluate_full_program,
+)
 
 
 class _MonotonicClock:
@@ -24,7 +30,68 @@ class _MonotonicClock:
         return Time.seconds(str(monotonic() - self._origin))
 
 
-def run_smoke(*, start: Time, pause_at: Time | None, timeout_seconds: int) -> dict:
+DEFAULT_PROJECT_PATH = Path(__file__).with_name("av_sync_preview_project.movix.json")
+
+
+def _load_program(project_path: Path) -> tuple[Project, ProgramEvaluationSuccess]:
+    project = Project.load_json(project_path)
+    program = evaluate_full_program(
+        project,
+        correlation=ProgramInputCorrelation(
+            "av-sync-smoke",
+            project.id,
+            project.sequence.id,
+            project.timeline.id,
+            0,
+            create_project_semantic_snapshot(project),
+        ),
+    )
+    if not isinstance(program, ProgramEvaluationSuccess):
+        raise RuntimeError(f"A/V smoke Program is not supported: {program!r}")
+    return project, program
+
+
+def validate_decoder_construction(*, project_path: Path) -> dict[str, object]:
+    """Validate the current decoder boundary without opening an audio device."""
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication
+    from movix.ui.qt import PyAVAudioDecoderAdapter, PyAVVideoDecoderAdapter
+
+    app = QApplication.instance() or QApplication([])
+    project, program = _load_program(project_path)
+    audio_decoder = PyAVAudioDecoderAdapter()
+    video_decoder: PyAVVideoDecoderAdapter | None = None
+    decoders_constructed = False
+    try:
+        video_decoder = PyAVVideoDecoderAdapter()
+        decoders_constructed = True
+    finally:
+        try:
+            if video_decoder is not None:
+                video_decoder.close()
+        finally:
+            audio_decoder.close()
+            app.processEvents()
+    video_retained_tasks = (
+        video_decoder.retained_tasks if video_decoder is not None else None
+    )
+    return {
+        "mode": "validate",
+        "project_id": str(project.id),
+        "program_evaluated": isinstance(program, ProgramEvaluationSuccess),
+        "decoders_constructed": decoders_constructed,
+        "audio_decoder_retained_tasks_after_close": audio_decoder.retained_tasks,
+        "video_decoder_retained_tasks_after_close": video_retained_tasks,
+    }
+
+
+def run_smoke(
+    *,
+    project_path: Path,
+    start: Time,
+    pause_at: Time | None,
+    timeout_seconds: int,
+) -> dict:
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     import av
     from PySide6 import __version__ as pyside_version
@@ -38,18 +105,12 @@ def run_smoke(*, start: Time, pause_at: Time | None, timeout_seconds: int) -> di
     )
 
     app = QApplication.instance() or QApplication([])
-    project_path = os.path.join(
-        os.path.dirname(__file__),
-        "av_sync_preview_project.movix.json",
-    )
-    project = Project.load_json(project_path)
-    timeline = project.get_timeline(project.main_timeline_id)
+    project, program = _load_program(project_path)
     device = QtAudioDeviceAdapter()
-    decoder = PyAVAudioDecoderAdapter(project_directory=os.path.dirname(project_path))
-    video = PyAVVideoDecoderAdapter(project_directory=os.path.dirname(project_path))
+    decoder = PyAVAudioDecoderAdapter()
+    video = PyAVVideoDecoderAdapter()
     coordinator = AVPreviewCoordinator(
-        project=project,
-        timeline_id=timeline.id,
+        program=program,
         clock=_MonotonicClock(),
         audio_device=device,
         audio_decoder=decoder,
@@ -220,8 +281,24 @@ def main() -> int:
     parser.add_argument("--start", default="0", help="exact seconds; default 0")
     parser.add_argument("--pause-at", default="5", help="exact seconds; empty disables")
     parser.add_argument("--timeout", type=int, default=45)
+    parser.add_argument(
+        "--project",
+        type=Path,
+        default=DEFAULT_PROJECT_PATH,
+        help="current v0.4 Project JSON",
+    )
+    parser.add_argument(
+        "--validate",
+        action="store_true",
+        help="load/evaluate the Project and construct/close decoders without audio I/O",
+    )
     args = parser.parse_args()
+    if args.validate:
+        report = validate_decoder_construction(project_path=args.project.resolve())
+        print(json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True))
+        return 0
     report = run_smoke(
+        project_path=args.project.resolve(),
         start=Time.seconds(args.start),
         pause_at=None if args.pause_at == "" else Time.seconds(args.pause_at),
         timeout_seconds=args.timeout,

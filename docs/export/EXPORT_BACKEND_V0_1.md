@@ -5,15 +5,17 @@
 - 契约版本：`movix.export_backend.v0.1`
 - 历史实现阶段：Movix v2 v0.11.2；source color profile V2于v0.11.3人工验收bugfix补充
 - 历史状态：backend与V2 bugfix已于2026-07-16通过自动、真实PyAV编码与Windows交互桌面最终验收；v0.11.3及v0.11全阶段最终完成
-- 当前状态：2026-08-03按NPE-CUT工作树同步到Project v0.3、Program Canvas与Workspace产品composition；本次只同步实施状态，不改变backend/profile/provider/receipt契约
+- 当前状态：backend、Program Canvas与Workspace产品composition已经存在；当前产品writer/schema为Project v0.4。v0.4-only Media Admission reset已经**Accepted**，001C3已完成Export的唯一owner batch-only admission接线，001D2完整自动门及001D4正式`movix`入口人工复验均已通过；它不改变backend/profile/provider/receipt契约，完整artifact与正式发布门仍属于后续产品发布范围。
 - Python 公共入口：`movix.export`
 - 架构决策：[Accepted ADR-0002](../adr/0002-desktop-export-codec-provider-and-distribution.md)
 
-本契约固定第一代离线MP4 reference backend的纯策略、输入时间、颜色、capability、source revision、编码/mux、验证与原子发布行为。v0.11.2是同步、协作取消的bounded pipeline；Movix自有decoded frame/audio block/descriptor/验证状态不随输出时长线性累计，但不把该证据扩大为第三方FFmpeg muxer内部或整个进程RSS的严格常量上限。v0.11.3接入公开job/Qt并在人工验收bugfix中增加profile V2；两个provider revision、编码参数和`OutputColorContract`没有改变。该段是历史时点说明：当时实施没有修改旧Project JSON；当前产品Project writer/schema已经是[`movix.project.v0.3`](../formats/PROJECT_JSON_V0_3.md)，且当前`ExportPlan`的精确raster来自Project v0.3 `ProgramSettings.canvas`。job行为见[`EXPORT_COORDINATION_V0_1.md`](EXPORT_COORDINATION_V0_1.md)。
+本契约固定第一代离线MP4 reference backend的纯策略、输入时间、颜色、capability、source revision、编码/mux、验证与原子发布行为。v0.11.2是同步、协作取消的bounded pipeline；Movix自有decoded frame/audio block/descriptor/验证状态不随输出时长线性累计，但不把该证据扩大为第三方FFmpeg muxer内部或整个进程RSS的严格常量上限。v0.11.3接入公开job/Qt并在人工验收bugfix中增加profile V2；两个provider revision、编码参数和`OutputColorContract`没有改变。该段是历史时点说明：当时实施没有修改旧Project JSON；当前产品Project writer/schema已经是[`movix.project.v0.4`](../formats/PROJECT_JSON_V0_4.md)，且当前`ExportPlan`的精确raster来自`ProgramSettings.canvas`。job行为见[`EXPORT_COORDINATION_V0_1.md`](EXPORT_COORDINATION_V0_1.md)。
 
 > 2026-07-17阶段重划：本文backend公开行为与证据保持不变。受控build、wheel/DLL、installer、SBOM、notices、对应源码、平台矩阵和法律/发布审批已从v0.12延后到用户决定正式发布时的独立阶段；ADR-0002的门槛继续有效。本次同步不批准当前wheel、libx264或h264_mf正式分发，不改变profile/provider revision、receipt、颜色、时间或原子输出契约。
 
 backend只消费启动时已经冻结的不可变`ExportBackendRequest`：`ExportPlan`、resolved spec、source context、target/overwrite intent与execution policy。它不持有或修改Project、Sequence、ProgramSettings/Canvas、history、ProjectSession、Workspace或Qt；不会从当前标签重读或重建节目真相。PyAV/FFmpeg对象、frame、PCM、packet、container与file handle只存在于private `_pyav_backend.py`生命周期。
+
+v0.4-only Media Admission不向backend增加兼容或baseline职责：只有最终Export READY后才允许构造并提交`ExportBackendRequest`。backend的source revision复核只保护单次job，不能建立Project expected baseline；`unverified`首次消费是否READY由上游admission根据fresh完整证据决定，backend不得回读Project、尝试legacy/opaque输入或fallback。
 
 ## 2. 四段式编码边界
 

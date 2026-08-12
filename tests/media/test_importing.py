@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+from tests.core.support import local_media_target
+
+from movix.core import create_project_semantic_snapshot
+
 import pytest
 
 from movix.core import (
@@ -30,7 +34,7 @@ def test_import_preserves_global_order_and_binds_every_real_stream() -> None:
         make_probe(),
         asset_id="asset-1",
         name="Camera",
-        uri="media/camera.mp4",
+        semantic_media_target=local_media_target("media/camera.mp4"),
     )
 
     assert project.assets == (asset,)
@@ -61,7 +65,7 @@ def test_import_accepts_partial_explicit_ids_without_parsing_them_as_bindings() 
         make_probe(),
         asset_id="asset-1",
         name="Camera",
-        uri="media/camera.mp4",
+        semantic_media_target=local_media_target("media/camera.mp4"),
         stream_ids={2: "original-audio"},
     )
 
@@ -80,7 +84,7 @@ def test_import_keeps_exact_audio_time_without_sample_grid_quantization() -> Non
         make_probe(),
         asset_id="asset-1",
         name="Camera",
-        uri="media/camera.mp4",
+        semantic_media_target=local_media_target("media/camera.mp4"),
     )
     audio = asset.streams[1]
 
@@ -102,7 +106,7 @@ def test_invalid_stream_mapping_is_media_error_and_project_is_atomic(
     stream_ids: object,
 ) -> None:
     project = make_project()
-    before = project.to_dict()
+    before = create_project_semantic_snapshot(project)
 
     with pytest.raises(MediaError) as raised:
         import_probed_asset(
@@ -110,17 +114,17 @@ def test_invalid_stream_mapping_is_media_error_and_project_is_atomic(
             make_probe(),
             asset_id="asset-1",
             name="Camera",
-            uri="media/camera.mp4",
+            semantic_media_target=local_media_target("media/camera.mp4"),
             stream_ids=stream_ids,  # type: ignore[arg-type]
         )
 
     assert raised.value.code == "media_stream_selection_required"
-    assert project.to_dict() == before
+    assert create_project_semantic_snapshot(project) == before
 
 
 def test_core_validation_failure_during_add_asset_is_atomic() -> None:
     project = make_project()
-    before = project.to_dict()
+    before = create_project_semantic_snapshot(project)
 
     with pytest.raises(CoreError) as raised:
         import_probed_asset(
@@ -128,12 +132,12 @@ def test_core_validation_failure_during_add_asset_is_atomic() -> None:
             make_probe(),
             asset_id="asset-1",
             name="Camera",
-            uri="media/camera.mp4",
+            semantic_media_target=local_media_target("media/camera.mp4"),
             stream_ids={0: "same", 2: "same"},
         )
 
     assert raised.value.code is ErrorCode.DUPLICATE_ID
-    assert project.to_dict() == before
+    assert create_project_semantic_snapshot(project) == before
 
 
 def test_success_calls_project_add_asset_once_and_does_not_create_links(
@@ -155,7 +159,7 @@ def test_success_calls_project_add_asset_once_and_does_not_create_links(
         make_probe(),
         asset_id="asset-1",
         name="Camera",
-        uri="media/camera.mp4",
+        semantic_media_target=local_media_target("media/camera.mp4"),
     )
 
     assert calls == 1

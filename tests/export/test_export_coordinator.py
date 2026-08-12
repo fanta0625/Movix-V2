@@ -9,12 +9,15 @@ from movix.app import TimelineEditCoordinator
 from movix.core import (
     ContainerStreamBinding,
     FrameRate,
+    LocalSemanticMediaTarget,
+    MediaPathFlavor,
     Project,
     StreamKind,
     Time,
     TimeRange,
     TrackKind,
     VideoStream,
+    create_project_semantic_snapshot,
 )
 from movix.export import (
     ExportBackendError,
@@ -30,21 +33,21 @@ from movix.export import (
     LIBX264_REFERENCE_V1,
     PyAVExportBackend,
     STANDARD_H264_SDR_V1,
-    SourceRevisionContext,
 )
 from movix.ui import MoveClipIntent
 from movix.editing import ProjectEditStatus
+from movix.program import ProgramEvaluationSuccess
 
 from tests.app.test_project_session_foundation import stage_session
 from tests.core.support import make_empty_project
 from tests.export.backend_support import MEDIA_ROOT, make_backend_project
-from tests.export.support import make_export_scenario
+from tests.export.support import make_export_program, make_export_scenario
 
 
 def test_fake_backend_start_progress_completed_and_close() -> None:
-    coordinator, backend = _coordinator()
+    coordinator, backend, program = _coordinator()
     started = coordinator.start(
-        preset_id=ExportPresetId.LANDSCAPE_1080P_V0_1,
+        program=program,
         target_path="complete.mp4",
         replace_existing=False,
     )
@@ -78,9 +81,9 @@ def test_fake_backend_start_progress_completed_and_close() -> None:
 
 
 def test_only_one_active_job_is_allowed() -> None:
-    coordinator, backend = _coordinator()
+    coordinator, backend, program = _coordinator()
     coordinator.start(
-        preset_id=ExportPresetId.LANDSCAPE_1080P_V0_1,
+        program=program,
         target_path="first.mp4",
         replace_existing=False,
     )
@@ -88,7 +91,7 @@ def test_only_one_active_job_is_allowed() -> None:
 
     with pytest.raises(ExportCoordinatorError) as captured:
         coordinator.start(
-            preset_id=ExportPresetId.PORTRAIT_1080P_V0_1,
+            program=program,
             target_path="second.mp4",
             replace_existing=False,
         )
@@ -101,12 +104,12 @@ def test_only_one_active_job_is_allowed() -> None:
 def test_has_active_job_tracks_preflight_running_cancelling_and_terminal_states(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    coordinator, backend = _coordinator()
+    coordinator, backend, program = _coordinator()
     assert coordinator.state.status is ExportStatus.IDLE
     assert not coordinator.has_active_job
 
     started = coordinator.start(
-        preset_id=ExportPresetId.LANDSCAPE_1080P_V0_1,
+        program=program,
         target_path="active-lifecycle.mp4",
         replace_existing=False,
     )
@@ -138,9 +141,9 @@ def test_has_active_job_tracks_preflight_running_cancelling_and_terminal_states(
 
 
 def test_cancel_retry_uses_new_identity_and_same_immutable_request_semantics() -> None:
-    coordinator, backend = _coordinator()
+    coordinator, backend, program = _coordinator()
     first = coordinator.start(
-        preset_id=ExportPresetId.PORTRAIT_1080P_V0_1,
+        program=program,
         target_path="retry.mp4",
         replace_existing=True,
     )
@@ -166,9 +169,9 @@ def test_cancel_retry_uses_new_identity_and_same_immutable_request_semantics() -
 
 
 def test_stale_progress_error_and_finished_events_are_discarded() -> None:
-    coordinator, backend = _coordinator()
+    coordinator, backend, program = _coordinator()
     first = coordinator.start(
-        preset_id=ExportPresetId.LANDSCAPE_1080P_V0_1,
+        program=program,
         target_path="first.mp4",
         replace_existing=False,
     )
@@ -179,7 +182,7 @@ def test_stale_progress_error_and_finished_events_are_discarded() -> None:
     assert old_receipt is not None
 
     second = coordinator.start(
-        preset_id=ExportPresetId.PORTRAIT_1080P_V0_1,
+        program=program,
         target_path="second.mp4",
         replace_existing=False,
     )
@@ -202,13 +205,13 @@ def test_stale_progress_error_and_finished_events_are_discarded() -> None:
 
 def test_structured_backend_error_is_retryable_without_project_mutation() -> None:
     scenario = make_export_scenario()
-    before = scenario.project.to_dict()
-    coordinator, backend = _coordinator(
+    before = create_project_semantic_snapshot(scenario.project)
+    coordinator, backend, program = _coordinator(
         project=scenario.project,
         timeline_id=scenario.timeline_id,
     )
     state = coordinator.start(
-        preset_id=ExportPresetId.LANDSCAPE_1080P_V0_1,
+        program=program,
         target_path="offline.mp4",
         replace_existing=False,
     )
@@ -230,7 +233,7 @@ def test_structured_backend_error_is_retryable_without_project_mutation() -> Non
     assert failed.error.code == "media_offline"
     assert failed.error.phase == "preflight"
     assert failed.error.retryable
-    assert scenario.project.to_dict() == before
+    assert create_project_semantic_snapshot(scenario.project) == before
     coordinator.close()
 
 
@@ -240,12 +243,12 @@ def test_edit_undo_redo_during_export_do_not_change_started_plan() -> None:
     editing = TimelineEditCoordinator(
         project_session=session,
     )
-    coordinator, backend = _coordinator(
+    coordinator, backend, program = _coordinator(
         project=scenario.project,
         timeline_id=scenario.timeline_id,
     )
     coordinator.start(
-        preset_id=ExportPresetId.LANDSCAPE_1080P_V0_1,
+        program=program,
         target_path="snapshot.mp4",
         replace_existing=False,
     )
@@ -277,9 +280,12 @@ def test_edit_undo_redo_during_export_do_not_change_started_plan() -> None:
 
 def test_long_timeline_keeps_one_segment_one_progress_and_one_worker() -> None:
     project, timeline_id = _long_project()
-    coordinator, backend = _coordinator(project=project, timeline_id=timeline_id)
+    coordinator, backend, program = _coordinator(
+        project=project,
+        timeline_id=timeline_id,
+    )
     coordinator.start(
-        preset_id=ExportPresetId.LANDSCAPE_1080P_V0_1,
+        program=program,
         target_path="long.mp4",
         replace_existing=False,
     )
@@ -298,9 +304,9 @@ def test_long_timeline_keeps_one_segment_one_progress_and_one_worker() -> None:
 
 
 def test_explicit_replace_intent_is_preserved_in_backend_request() -> None:
-    coordinator, backend = _coordinator()
+    coordinator, backend, program = _coordinator()
     coordinator.start(
-        preset_id=ExportPresetId.LANDSCAPE_1080P_V0_1,
+        program=program,
         target_path="existing.mp4",
         replace_existing=False,
     )
@@ -310,7 +316,7 @@ def test_explicit_replace_intent_is_preserved_in_backend_request() -> None:
     coordinator.wait_for_terminal(timeout=2)
 
     coordinator.start(
-        preset_id=ExportPresetId.LANDSCAPE_1080P_V0_1,
+        program=program,
         target_path="existing.mp4",
         replace_existing=True,
     )
@@ -327,9 +333,9 @@ def test_rapid_start_cancel_close_releases_worker_thread_and_job_refs() -> None:
         if thread.name.startswith("movix-export")
     }
     for index in range(12):
-        coordinator, backend = _coordinator()
+        coordinator, backend, program = _coordinator()
         coordinator.start(
-            preset_id=ExportPresetId.LANDSCAPE_1080P_V0_1,
+            program=program,
             target_path=f"rapid-{index}.mp4",
             replace_existing=False,
         )
@@ -350,18 +356,16 @@ def test_rapid_start_cancel_close_releases_worker_thread_and_job_refs() -> None:
 def test_real_backend_coordinator_exports_and_reopens_verified_mp4(tmp_path) -> None:
     av = pytest.importorskip("av", reason="PyAV is required by the export extra")
     project, timeline_id = make_backend_project(duration=Time(1, 25))
+    program = make_export_program(project, timeline_id)
     backend = _RecordingPyAVBackend()
     coordinator = ExportCoordinator(
-        project=project,
-        timeline_id=timeline_id,
         backend=backend,
         profile_family=STANDARD_H264_SDR_V1,
         provider_variant=LIBX264_REFERENCE_V1,
-        source_context=SourceRevisionContext(str(MEDIA_ROOT)),
     )
     target = tmp_path / "coordinator.mp4"
     coordinator.start(
-        preset_id=ExportPresetId.LANDSCAPE_1080P_V0_1,
+        program=program,
         target_path=str(target),
         replace_existing=False,
     )
@@ -419,7 +423,7 @@ def _coordinator(
     *,
     project: Project | None = None,
     timeline_id: str | None = None,
-) -> tuple[ExportCoordinator, FakeExportBackend]:
+) -> tuple[ExportCoordinator, FakeExportBackend, ProgramEvaluationSuccess]:
     if project is None:
         scenario = make_export_scenario()
         project = scenario.project
@@ -427,14 +431,11 @@ def _coordinator(
     assert timeline_id is not None
     backend = FakeExportBackend(auto_complete=False)
     coordinator = ExportCoordinator(
-        project=project,
-        timeline_id=timeline_id,
         backend=backend,
         profile_family=STANDARD_H264_SDR_V1,
         provider_variant=LIBX264_REFERENCE_V1,
-        source_context=SourceRevisionContext(None),
     )
-    return coordinator, backend
+    return coordinator, backend, make_export_program(project, timeline_id)
 
 
 def _long_project() -> tuple[Project, str]:
@@ -446,7 +447,9 @@ def _long_project() -> tuple[Project, str]:
     asset = project.add_asset(
         asset_id="asset-long",
         name="Long source",
-        uri="long.mp4",
+        semantic_media_target=LocalSemanticMediaTarget(
+            MediaPathFlavor.POSIX, "/media/long.mp4"
+        ),
         streams=(
             VideoStream(
                 id="video-long",

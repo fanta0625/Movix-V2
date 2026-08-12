@@ -2,9 +2,14 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 
-from .errors import ExportPhase
-from .models import ExportPlan, SourceMediaRevision, SourceRevisionContext
+from .errors import (
+    ExportBackendErrorCode,
+    ExportPhase,
+    _export_backend_error,
+)
+from .models import ExportPlan, SourceMediaRevision
 from .models import SourceRevisionRequest
 from .profiles import SourceColorPolicy
 from .resolving import (
@@ -20,7 +25,6 @@ class ExportBackendRequest:
     job_id: str
     plan: ExportPlan
     spec: ResolvedEncodingSpec
-    source_context: SourceRevisionContext
     target_path: str
     replace_existing: bool
     execution_policy: ExecutionPolicy = ExecutionPolicy()
@@ -32,10 +36,6 @@ class ExportBackendRequest:
             raise TypeError("ExportBackendRequest plan must be an ExportPlan")
         if not isinstance(self.spec, ResolvedEncodingSpec):
             raise TypeError("ExportBackendRequest spec must be a ResolvedEncodingSpec")
-        if not isinstance(self.source_context, SourceRevisionContext):
-            raise TypeError(
-                "ExportBackendRequest source_context must be a SourceRevisionContext"
-            )
         if not isinstance(self.target_path, str) or not self.target_path:
             raise ValueError("ExportBackendRequest target_path must be non-empty")
         if not isinstance(self.replace_existing, bool):
@@ -44,6 +44,37 @@ class ExportBackendRequest:
             raise TypeError(
                 "ExportBackendRequest execution_policy must be an ExecutionPolicy"
             )
+
+
+def _validate_export_target(
+    target_path: str,
+    *,
+    replace_existing: bool,
+) -> Path:
+    """Validate one frozen target without creating or replacing filesystem data."""
+    target = Path(target_path).resolve()
+    if target.suffix.lower() != ".mp4" or not target.parent.is_dir():
+        raise _export_backend_error(
+            ExportBackendErrorCode.TARGET_INVALID,
+            "Export target must be an MP4 in an existing directory",
+            ExportPhase.PREFLIGHT,
+            path=str(target),
+        )
+    if target.exists() and not target.is_file():
+        raise _export_backend_error(
+            ExportBackendErrorCode.TARGET_INVALID,
+            "Export target exists but is not a regular file",
+            ExportPhase.PREFLIGHT,
+            path=str(target),
+        )
+    if target.exists() and not replace_existing:
+        raise _export_backend_error(
+            ExportBackendErrorCode.TARGET_EXISTS,
+            "Export target already exists and replace was not authorized",
+            ExportPhase.PREFLIGHT,
+            path=str(target),
+        )
+    return target
 
 
 @dataclass(frozen=True, slots=True)
@@ -112,10 +143,8 @@ class PyAVSourceRevisionObserver:
     def observe(
         self,
         request: SourceRevisionRequest,
-        *,
-        context: SourceRevisionContext,
     ) -> SourceMediaRevision:
-        return self._implementation.observe(request, context=context)
+        return self._implementation.observe(request)
 
 
 def inspect_pyav_capability(spec: ResolvedEncodingSpec) -> CapabilityReport:

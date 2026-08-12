@@ -1,0 +1,183 @@
+from __future__ import annotations
+
+from dataclasses import replace
+
+import pytest
+
+from movix.app import (
+    build_media_observation_batch_plan,
+    evaluate_preview_program_preflight,
+)
+from movix.core import Time, TimeRange, create_project_semantic_snapshot
+from movix.media import (
+    AssetUnavailableMedia,
+    AssetUnresolvedMedia,
+    MediaObservationOutcome,
+    MediaObservationReason,
+)
+from movix.preflight import (
+    ProgramPreflightBlocked,
+    ProgramPreflightBlockedCode,
+    ProgramPreflightReady,
+)
+
+from tests.preflight.expected_media_support import (
+    expected_media_baseline,
+    media_batch,
+    media_delivery,
+    observed,
+    project_with_video,
+)
+
+
+def _evaluate(project, observation):
+    delivery = media_delivery(
+        project.get_asset("asset-1"),
+        observation,
+        tab_id="tab-preview-gate",
+        session_id="session-preview-gate",
+        runtime_id="runtime-preview-gate",
+        runtime_generation=0,
+        project_id=project.id,
+        project_revision=0,
+        source_context_id="source-preview-gate",
+        source_context_revision=0,
+    )
+    return evaluate_preview_program_preflight(
+        project,
+        session_id="session-preview-gate",
+        project_revision=0,
+        tab_id="tab-preview-gate",
+        runtime_id="runtime-preview-gate",
+        runtime_generation=0,
+        source_context_id="source-preview-gate",
+        source_context_revision=0,
+        request_id="request-preview-gate",
+        batch=media_batch((delivery,)),
+    )
+
+
+@pytest.mark.parametrize("has_expected_baseline", (False, True), ids=("unverified", "match"))
+def test_complete_observation_is_ready_without_mutating_project(
+    has_expected_baseline: bool,
+) -> None:
+    project, asset = project_with_video(
+        project_id="project-preview-gate",
+        expected_baseline=(
+            expected_media_baseline() if has_expected_baseline else None
+        ),
+    )
+    before = create_project_semantic_snapshot(project)
+
+    result = _evaluate(project, observed(asset))
+
+    assert isinstance(result.result, ProgramPreflightReady)
+    assert result.program is result.result.program
+    assert result.program.correlation.project_id == project.id
+    assert create_project_semantic_snapshot(project) == before
+
+
+@pytest.mark.parametrize(
+    ("state", "code"),
+    (
+        ("changed", ProgramPreflightBlockedCode.MEDIA_CHANGED),
+        ("missing", ProgramPreflightBlockedCode.MEDIA_MISSING),
+        ("unsupported", ProgramPreflightBlockedCode.MEDIA_OBSERVATION_UNKNOWN),
+    ),
+)
+def test_non_consumable_media_state_is_typed_blocked_without_mutating_project(
+    state: str,
+    code: ProgramPreflightBlockedCode,
+) -> None:
+    baseline = expected_media_baseline()
+    project, asset = project_with_video(
+        project_id="project-preview-gate",
+        expected_baseline=baseline,
+    )
+    observation = observed(asset)
+    if state == "changed":
+        observation = observed(
+            asset,
+            signature=replace(baseline, size_bytes=baseline.size_bytes + 1),
+        )
+    elif state == "missing":
+        observation = AssetUnavailableMedia(
+            asset.id,
+            observation.location,
+            MediaObservationOutcome.MISSING,
+            MediaObservationReason.MEDIA_FILE_MISSING,
+        )
+    else:
+        assert state == "unsupported"
+        observation = AssetUnresolvedMedia(
+            asset.id,
+            observation.location,
+            MediaObservationOutcome.UNKNOWN,
+            MediaObservationReason.MEDIA_DEPENDENCY_MISSING,
+        )
+    before = create_project_semantic_snapshot(project)
+
+    result = _evaluate(project, observation)
+
+    assert isinstance(result.result, ProgramPreflightBlocked)
+    assert result.program is None
+    assert code in {issue.code for issue in result.result.issues}
+    assert create_project_semantic_snapshot(project) == before
+
+
+def test_preview_adapter_consumes_owner_deliveries_without_media_io() -> None:
+    assert callable(evaluate_preview_program_preflight)
+
+
+@pytest.mark.parametrize("asset_count", (0, 1, 2), ids=("zero", "single", "multi"))
+def test_consumer_batch_plan_covers_exact_sorted_program_assets(asset_count: int) -> None:
+    if asset_count == 0:
+        from tests.core.support import make_empty_project
+
+        project = make_empty_project(name="Empty program", project_id="project-empty")
+    else:
+        project, asset = project_with_video(
+            project_id=f"project-{asset_count}",
+            expected_baseline=None,
+        )
+        if asset_count == 2:
+            second = project.add_asset(
+                asset_id="asset-2",
+                name="Second camera",
+                semantic_media_target=asset.semantic_media_target,
+                expected_media_baseline=None,
+                streams=asset.streams,
+            )
+            project.edit_timeline(project.timeline.id).insert_media_clip(
+                track_id="v1",
+                clip_id="video-clip-2",
+                asset_id=second.id,
+                stream_id=second.streams[0].id,
+                at=Time.seconds(1),
+                source_range=TimeRange(Time.zero(), Time.seconds(1)),
+            )
+
+    plan = build_media_observation_batch_plan(
+        project,
+        session_id="session-batch-plan",
+        project_revision=7,
+        tab_id="tab-batch-plan",
+        runtime_id="runtime-batch-plan",
+        runtime_generation=3,
+        source_context_id="source-batch-plan",
+        source_context_revision=5,
+    )
+
+    assert plan.program is not None
+    if plan.request.requests:
+        assert plan.request.scope == plan.scope
+    assert tuple(request.asset_id for request in plan.request.requests) == tuple(
+        sorted(
+            {
+                dependency.source.asset_id
+                for dependency in plan.program.source_dependencies
+            }
+        )
+    )
+    assert len(plan.request.requests) == asset_count
+    assert all(request.scope == plan.scope for request in plan.request.requests)

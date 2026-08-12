@@ -11,7 +11,15 @@ if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
 from movix.compiler import SIMPLE_PLAN_SCHEMA, compile_simple_plan
-from movix.core import FrameRate, ProgramCanvas, ProgramSettings, Project
+from movix.core import (
+    FrameRate,
+    MediaPathFlavor,
+    ProgramCanvas,
+    ProgramSettings,
+    Project,
+    ProjectDocumentContext,
+    create_project_semantic_snapshot,
+)
 
 DEFAULT_OUTPUT = ROOT / "examples" / "out" / "demo.movix"
 
@@ -157,6 +165,10 @@ def main() -> int:
             FrameRate(25, 1),
             ProgramCanvas(1_920, 1_080, Fraction(1, 1)),
         ),
+        project_document_context=ProjectDocumentContext(
+            MediaPathFlavor.WINDOWS if output_path.drive else MediaPathFlavor.POSIX,
+            output_path.as_posix(),
+        ),
     )
     project.validate()
 
@@ -165,7 +177,9 @@ def main() -> int:
 
     loaded = Project.load_json(output_path)
     loaded.validate()
-    if loaded.to_dict() != project.to_dict():
+    if create_project_semantic_snapshot(loaded) != create_project_semantic_snapshot(
+        project
+    ):
         raise RuntimeError("Loaded project does not match the compiled project")
 
     timeline = loaded.timeline

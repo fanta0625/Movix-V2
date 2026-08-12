@@ -2,82 +2,140 @@
   "vector_schema": "movix.media_time.vector.v0.1",
   "name": "conform_none_unknown_frame_rate",
   "project": {
-    "schema": "movix.project.v0.1",
+    "schema": "movix.project.v0.4",
     "id": "project-unknown-rate",
     "name": "Unknown rate",
-    "main_timeline_id": "timeline-main",
     "metadata": {},
     "assets": [
       {
         "id": "asset-main",
         "name": "Main",
+        "uri_kind": "project_relative",
         "uri": "main.mp4",
+        "expected_media_baseline": null,
         "metadata": {},
         "streams": [
           {
             "kind": "video",
             "id": "video-0",
-            "duration": { "value": 20, "timescale": 1 },
+            "duration": {
+              "value": 20,
+              "timescale": 1
+            },
+            "presentation_offset": {
+              "value": 0,
+              "timescale": 1
+            },
+            "frame_rate_mode": "unknown",
             "frame_rate": null,
+            "display_transform": {
+              "rotation_degrees_cw": 0,
+              "mirrored_horizontally": false
+            },
+            "binding": null,
             "metadata": {}
           }
         ]
       }
     ],
-    "timelines": [
-      {
-        "id": "timeline-main",
-        "name": "Main",
-        "edit_rate": { "numerator": 25, "denominator": 1 },
-        "metadata": {},
-        "tracks": [
-          {
-            "id": "track-v1",
-            "name": "V1",
-            "kind": "video",
-            "metadata": {},
-            "items": [
-              {
-                "type": "media",
-                "id": "clip-unknown",
-                "name": "Unknown",
-                "asset_id": "asset-main",
-                "stream_id": "video-0",
-                "source_range": {
-                  "start": { "value": 1, "timescale": 7 },
-                  "duration": { "value": 1, "timescale": 1 }
-                },
-                "timeline_range": {
-                  "start": { "value": 0, "timescale": 1 },
-                  "duration": { "value": 1, "timescale": 1 }
-                },
-                "conform": "none",
-                "metadata": {}
-              }
-            ]
+    "sequence": {
+      "id": "sequence-vector",
+      "name": "Program",
+      "timeline_id": "timeline-main",
+      "program_settings": {
+        "edit_rate": {
+          "numerator": 25,
+          "denominator": 1
+        },
+        "canvas": {
+          "width_pixels": 1920,
+          "height_pixels": 1080,
+          "pixel_aspect_ratio": {
+            "numerator": 1,
+            "denominator": 1
           }
-        ]
+        }
       }
-    ]
+    },
+    "timeline": {
+      "id": "timeline-main",
+      "name": "Main",
+      "metadata": {},
+      "tracks": [
+        {
+          "id": "track-v1",
+          "name": "V1",
+          "kind": "video",
+          "metadata": {},
+          "items": [
+            {
+              "type": "media",
+              "id": "clip-unknown",
+              "name": "Unknown",
+              "asset_id": "asset-main",
+              "stream_id": "video-0",
+              "source_range": {
+                "start": {
+                  "value": 1,
+                  "timescale": 7
+                },
+                "duration": {
+                  "value": 1,
+                  "timescale": 1
+                }
+              },
+              "timeline_range": {
+                "start": {
+                  "value": 0,
+                  "timescale": 1
+                },
+                "duration": {
+                  "value": 1,
+                  "timescale": 1
+                }
+              },
+              "conform": "none",
+              "metadata": {}
+            }
+          ]
+        }
+      ],
+      "av_clip_links": []
+    }
   },
   "cases": [
     {
       "name": "unknown_rate_none_keeps_exact_sample_time",
       "round_trip": true,
       "assert_read_only": true,
-      "query": { "timeline_id": "timeline-main", "at": { "value": 1, "timescale": 25 } },
+      "query": {
+        "timeline_id": "timeline-main",
+        "at": {
+          "value": 1,
+          "timescale": 25
+        }
+      },
       "expected": {
         "kind": "content",
         "timeline_id": "timeline-main",
-        "timeline_time": { "value": 1, "timescale": 25 },
+        "timeline_time": {
+          "value": 1,
+          "timescale": 25
+        },
         "layers": [
           {
             "track_id": "track-v1",
             "clip_id": "clip-unknown",
             "asset_id": "asset-main",
             "stream_id": "video-0",
-            "source_time": { "value": 32, "timescale": 175 },
-            "sample_time": { "value": 32, "timescale": 175 },
+            "source_time": {
+              "value": 32,
+              "timescale": 175
+            },
+            "sample_time": {
+              "value": 32,
+              "timescale": 175
+            },
             "source_frame": null,
             "conform": "none"
           }

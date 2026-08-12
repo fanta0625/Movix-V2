@@ -205,7 +205,7 @@ class _ProgramSettingsPanel(QGroupBox):
 
 
 class _ProgramSettingsDialog(QDialog):
-    """Exact ProgramSettings confirmation shared by New and legacy migration."""
+    """Exact ProgramSettings confirmation used by New project creation."""
 
     LANDSCAPE = (1_920, 1_080, Fraction(1, 1))
     PORTRAIT = (1_080, 1_920, Fraction(1, 1))
@@ -215,9 +215,7 @@ class _ProgramSettingsDialog(QDialog):
         parent: QWidget | None = None,
         *,
         fixed_edit_rate: FrameRate | None = None,
-        suggested_edit_rate: FrameRate | None = None,
         title: str = "Program Settings",
-        require_full_confirmation: bool = False,
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle(title)
@@ -241,7 +239,7 @@ class _ProgramSettingsDialog(QDialog):
         self.suggestion.setWordWrap(True)
         layout.addWidget(self.suggestion)
         self.confirm_button = QPushButton(
-            "Confirm Settings" if require_full_confirmation else "Confirm Canvas",
+            "Confirm Canvas",
             self,
         )
         self.confirm_button.setObjectName("program-settings-confirm")
@@ -280,14 +278,6 @@ class _ProgramSettingsDialog(QDialog):
             self.fields.rate_denominator.setReadOnly(True)
             self.suggestion.setText(
                 f"Edit rate is fixed at {fixed_edit_rate.numerator}/{fixed_edit_rate.denominator}."
-            )
-        elif suggested_edit_rate is not None:
-            self.fields.rate_numerator.setText(str(suggested_edit_rate.numerator))
-            self.fields.rate_denominator.setText(str(suggested_edit_rate.denominator))
-            self.suggestion.setText(
-                "Source Timeline edit-rate suggestion: "
-                f"{suggested_edit_rate.numerator}/{suggested_edit_rate.denominator}. "
-                "Confirm the complete settings to use it."
             )
         else:
             self.fields.rate_numerator.clear()

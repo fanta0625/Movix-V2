@@ -124,8 +124,11 @@ def probe_local_media(
     path: str | PathLike[str],
     *,
     cadence_probe_mode: CadenceProbeMode = CadenceProbeMode.NONE,
+    cancel_event: Event | None = None,
 ) -> MediaProbe: ...
 ```
+
+`cancel_event`是异步 observation owner 使用的 cooperative cancellation port；为`None`时保持同步 probe 行为。设置后，函数在文件 I/O、视频 frame scan 和音频 frame scan 的可中断检查点抛出内部取消控制流，调用方不得把它映射为媒体失败或用户可见错误。
 
 ### 4.1 文件与 Stream 规则
 
@@ -161,6 +164,8 @@ presentation_offset = physical_start - asset_origin
 - 所有 frame 均有可比较 PTS、扫描完整、至少两个严格正 delta 且全部相等时为 `constant`；精确 `frame_rate` 是共同 delta 的倒数。
 - 完整扫描实际观察到至少两个不同的严格正 delta 时为 `variable` / `None`。
 - 解码未完整、任一 PTS 缺失、重复/非单调 PTS 或 delta 不足时均为 `unknown` / `None`，不得猜测。
+- `cancel_event`在视频和音频 decode loop 的每个 frame 检查；取消时关闭当前 container 并停止后续 stream，不生成部分 probe。
+- v0.4-only admission的异步media observation owner只把`FULL_SCAN`视为完整消费证据；任一视频stream仍为`unknown`时以typed `cadence_evidence_incomplete`失败，不能用`header_frame_rate_candidates`或其他header rate fallback取得READY。observation本身永不建立baseline。
 
 ### 4.4 display transform
 
@@ -171,6 +176,8 @@ presentation_offset = physical_start - asset_origin
 - 非 0/90/180/270 tag、shear、任意角度、perspective、translation 或其他不能精确表示的 matrix 返回 `unsupported_display_transform`，不能降级 identity。
 
 ## 5. `import_probed_asset()`
+
+v0.4-only reset已经Accepted：底层`import_probed_asset()`不单独拥有baseline或Project history。正式产品Import必须在用户确认有效集合后，把fresh FULL_SCAN、strict binding、local target与生成baseline作为一个ProjectSession原子事务提交；失败、取消或stale不留下部分Asset/baseline/history。该产品事务尚未由本Contract声明为已实现。
 
 ```python
 def import_probed_asset(

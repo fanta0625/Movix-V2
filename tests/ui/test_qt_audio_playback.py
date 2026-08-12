@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from tests.core.support import local_media_target
+
 from dataclasses import replace
 import importlib.util
 from pathlib import Path
@@ -195,7 +197,7 @@ def test_pyav_audio_worker_emits_real_bounded_pcm_and_finished() -> None:
     _ensure_app()
     from movix.ui.qt import PyAVAudioDecoderAdapter
 
-    adapter = PyAVAudioDecoderAdapter(project_directory=MEDIA_ROOT)
+    adapter = PyAVAudioDecoderAdapter()
     buffered = []
     errors = []
     finished = []
@@ -234,7 +236,7 @@ def test_pyav_audio_worker_rapid_replace_never_emits_stale_pcm(
         return original(request, cancelled=cancelled)
 
     monkeypatch.setattr(playback, "decode_audio_with_pyav", blocking_decode)
-    adapter = PyAVAudioDecoderAdapter(project_directory=MEDIA_ROOT)
+    adapter = PyAVAudioDecoderAdapter()
     buffered = []
     errors = []
     adapter.pcm_buffered.connect(buffered.append)
@@ -260,10 +262,15 @@ def test_pyav_audio_worker_maps_offline_error_and_close_is_idempotent() -> None:
     _ensure_app()
     from movix.ui.qt import PyAVAudioDecoderAdapter
 
-    adapter = PyAVAudioDecoderAdapter(project_directory=MEDIA_ROOT)
+    adapter = PyAVAudioDecoderAdapter()
     errors = []
     adapter.error_ready.connect(errors.append)
-    adapter.request(replace(_decode_request(), uri="offline-audio.mp4"))
+    adapter.request(
+        replace(
+            _decode_request(),
+            media_target=local_media_target(str(MEDIA_ROOT / "offline-audio.mp4")),
+        )
+    )
 
     _wait_until(lambda: bool(errors))
 
@@ -324,7 +331,7 @@ def _decode_request() -> AudioDecodeRequest:
         asset_id="asset",
         stream_id="audio-stream",
         linked_video_stream_id="video-stream",
-        uri="av_multistream.mp4",
+        media_target=local_media_target(str(MEDIA_ROOT / "av_multistream.mp4")),
         source_range=TimeRange(Time.zero(), Time(1, 10)),
         presentation_offset=Time.zero(),
         linked_video_presentation_offset=Time.zero(),

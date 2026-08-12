@@ -10,22 +10,16 @@ from uuid import uuid4
 
 from movix.core import (
     EntityId,
-    FrameRate,
     ProgramSettings,
     Project,
     ProjectFormatError,
     ProjectFormatErrorCode,
-    ProjectMigrationError,
-    ProjectMigrationErrorCode,
-    ProjectMigrationIntent,
-    ProjectMigrationMode,
     ProjectSemanticSnapshot,
     create_project_semantic_snapshot,
-    migrate_legacy_project,
-    PROJECT_JSON_LEGACY_SCHEMAS,
+    target_project_from_v04_dict,
     PROJECT_JSON_SCHEMA,
 )
-from movix.core._project_json import project_from_dict as _legacy_project_from_dict
+from movix.media import MediaObservationOwner
 
 from .project_session import (
     DocumentSourceKind,
@@ -46,6 +40,7 @@ from .project_session import (
     _ProjectSessionExitObservation,
     _StageProjectSessionRequest,
     _StagedProjectSession,
+    _document_context_from_path,
     _stage_project_session,
 )
 from .project_storage import (
@@ -148,7 +143,6 @@ class WorkspaceLifecyclePendingKind(str, Enum):
 
 
 class WorkspaceLifecycleContinuationKind(str, Enum):
-    LEGACY_MIGRATION = "legacy_migration"
     CLOSE_DIRTY = "close_dirty"
     CLOSE_TASK = "close_task"
     EXIT_APPLICATION = "exit_application"
@@ -318,67 +312,6 @@ class WorkspaceState:
                 or operation.phase is not WorkspaceOperationPhase.WAITING_FOR_TASK
             ):
                 raise ValueError("Exit Wait delivery requires waiting phase")
-
-
-@dataclass(frozen=True, slots=True)
-class LegacyTimelineObservation:
-    timeline_id: EntityId
-    name: str
-    edit_rate: FrameRate
-
-    def __post_init__(self) -> None:
-        _workspace_lifecycle_identity(self.timeline_id, "timeline_id")
-        if not isinstance(self.name, str):
-            raise TypeError("name must be a string")
-        if not self.name or self.name != self.name.strip():
-            raise ValueError("name must be a non-empty trimmed string")
-        if not isinstance(self.edit_rate, FrameRate):
-            raise TypeError("edit_rate must be a FrameRate")
-
-
-@dataclass(frozen=True, slots=True)
-class LegacyMigrationDecision:
-    decision_id: EntityId
-    operation_id: EntityId
-    path: Path
-    source_schema: str
-    required_mode: ProjectMigrationMode
-    sequence_id: EntityId
-    timeline_id: EntityId
-    source_timeline: LegacyTimelineObservation | None
-
-    def __post_init__(self) -> None:
-        _workspace_lifecycle_identity(self.decision_id, "decision_id")
-        _workspace_lifecycle_identity(self.operation_id, "operation_id")
-        _workspace_lifecycle_identity(self.sequence_id, "sequence_id")
-        _workspace_lifecycle_identity(self.timeline_id, "timeline_id")
-        if not isinstance(self.path, Path):
-            raise TypeError("path must be a Path")
-        if not self.path.is_absolute():
-            raise ValueError("path must be absolute")
-        if not isinstance(self.source_schema, str):
-            raise TypeError("source_schema must be a string")
-        if self.source_schema not in PROJECT_JSON_LEGACY_SCHEMAS:
-            raise ValueError("source_schema must be a supported legacy schema")
-        if not isinstance(self.required_mode, ProjectMigrationMode):
-            raise TypeError("required_mode must be a ProjectMigrationMode")
-        if self.source_timeline is not None and not isinstance(
-            self.source_timeline, LegacyTimelineObservation
-        ):
-            raise TypeError(
-                "source_timeline must be a LegacyTimelineObservation or None"
-            )
-        if self.required_mode is ProjectMigrationMode.CREATE_EMPTY_GRAPH:
-            if self.source_timeline is not None:
-                raise ValueError(
-                    "CREATE_EMPTY_GRAPH must not include a source timeline"
-                )
-        elif self.source_timeline is None:
-            raise ValueError("USE_EXISTING_GRAPH requires a source timeline")
-        elif self.timeline_id != self.source_timeline.timeline_id:
-            raise ValueError(
-                "USE_EXISTING_GRAPH timeline_id must match the source timeline"
-            )
 
 
 @dataclass(frozen=True, slots=True)
@@ -756,12 +689,6 @@ class WorkspaceLifecycleContinuation:
             return
         if self.workspace_id is not None:
             raise ValueError("non-Exit continuation cannot carry workspace_id")
-        if self.kind is WorkspaceLifecycleContinuationKind.LEGACY_MIGRATION:
-            if any(value is not None for value in tab_correlation):
-                raise ValueError(
-                    "LEGACY_MIGRATION cannot carry tab or runtime correlation"
-                )
-            return
         for field_name in ("tab_id", "session_id", "runtime_id"):
             value = getattr(self, field_name)
             if value is None:
@@ -863,7 +790,6 @@ class ExitLifecycleDelivery:
 @dataclass(frozen=True, slots=True)
 class ContinueWorkspaceLifecycleRequest:
     continuation: WorkspaceLifecycleContinuation
-    migration_intent: ProjectMigrationIntent | None = None
     dirty_decision: ExitTabDecision | None = None
     task_action: CloseTaskAction | None = None
     exit_plan: ExitWorkspacePlan | None = None
@@ -872,10 +798,6 @@ class ContinueWorkspaceLifecycleRequest:
     def __post_init__(self) -> None:
         if not isinstance(self.continuation, WorkspaceLifecycleContinuation):
             raise TypeError("continuation must be a WorkspaceLifecycleContinuation")
-        if self.migration_intent is not None and not isinstance(
-            self.migration_intent, ProjectMigrationIntent
-        ):
-            raise TypeError("migration_intent must be a ProjectMigrationIntent or None")
         if self.dirty_decision is not None and not isinstance(
             self.dirty_decision, ExitTabDecision
         ):
@@ -891,7 +813,6 @@ class ContinueWorkspaceLifecycleRequest:
         if not isinstance(self.cancel, bool):
             raise TypeError("cancel must be bool")
         payloads = (
-            self.migration_intent,
             self.dirty_decision,
             self.task_action,
             self.exit_plan,
@@ -905,9 +826,6 @@ class ContinueWorkspaceLifecycleRequest:
             raise ValueError("resume request must carry exactly one payload")
         kind = self.continuation.kind
         if (
-            kind is WorkspaceLifecycleContinuationKind.LEGACY_MIGRATION
-            and self.migration_intent is None
-        ) or (
             kind is WorkspaceLifecycleContinuationKind.CLOSE_DIRTY
             and self.dirty_decision is None
         ) or (
@@ -1005,8 +923,7 @@ class ExitWorkspaceRequest:
 
 
 WorkspaceLifecycleDecision = (
-    LegacyMigrationDecision
-    | CloseDirtyDecision
+    CloseDirtyDecision
     | CloseTaskDecision
     | ExitAggregateDecision
 )
@@ -1026,7 +943,6 @@ class WorkspaceLifecycleResult:
         | ProjectSessionError
         | ProjectStorageError
         | ProjectFormatError
-        | ProjectMigrationError
         | None
     ) = None
 
@@ -1157,9 +1073,7 @@ class WorkspaceLifecycleResult:
             )
         if self.continuation.decision_id != self.decision.decision_id:
             raise ValueError("continuation decision_id must match decision")
-        if isinstance(self.decision, LegacyMigrationDecision):
-            expected_kind = WorkspaceLifecycleContinuationKind.LEGACY_MIGRATION
-        elif isinstance(self.decision, CloseDirtyDecision):
+        if isinstance(self.decision, CloseDirtyDecision):
             expected_kind = WorkspaceLifecycleContinuationKind.CLOSE_DIRTY
         elif isinstance(self.decision, CloseTaskDecision):
             expected_kind = WorkspaceLifecycleContinuationKind.CLOSE_TASK
@@ -1210,7 +1124,6 @@ class WorkspaceLifecycleResult:
 
 
 _WORKSPACE_LIFECYCLE_DECISION_TYPES = (
-    LegacyMigrationDecision,
     CloseDirtyDecision,
     CloseTaskDecision,
     ExitAggregateDecision,
@@ -1220,7 +1133,6 @@ _WORKSPACE_LIFECYCLE_ERROR_TYPES = (
     ProjectSessionError,
     ProjectStorageError,
     ProjectFormatError,
-    ProjectMigrationError,
 )
 
 
@@ -1265,28 +1177,6 @@ class _ExportSlotLease:
     runtime_id: EntityId
     runtime_generation: int
     job_id: EntityId | None = None
-
-
-class _PendingLegacyOpenClaimState(Enum):
-    AVAILABLE = "available"
-    IN_FLIGHT = "in_flight"
-
-
-@dataclass(slots=True)
-class _PendingLegacyOpen:
-    operation_id: EntityId
-    reservation_id: EntityId
-    identity: _ProjectPathIdentity
-    source_bytes: bytes
-    document: object
-    decision: LegacyMigrationDecision
-    continuation: WorkspaceLifecycleContinuation
-    tab_id: EntityId
-    session_id: EntityId
-    runtime_id: EntityId
-    claim_state: _PendingLegacyOpenClaimState = (
-        _PendingLegacyOpenClaimState.AVAILABLE
-    )
 
 
 class _PendingCloseClaimState(Enum):
@@ -1465,7 +1355,6 @@ class Workspace:
         self._tabs: list[_Tab] = []
         self._current_tab_id: EntityId | None = None
         self._reservations: dict[EntityId, _ProjectPathIdentity] = {}
-        self._pending_legacy: dict[EntityId, _PendingLegacyOpen] = {}
         self._pending_close: dict[EntityId, _PendingClose] = {}
         self._pending_task_close: dict[EntityId, _PendingTaskClose] = {}
         self._close_teardown: dict[EntityId, _CloseTeardownProgress] = {}
@@ -1482,10 +1371,16 @@ class Workspace:
             identity_port=self._identity_port
         )
         self._identity_factory = _identity_factory or _new_id
+        self._media_observation_owner = MediaObservationOwner()
 
     def observe(self) -> WorkspaceState:
         with self._lock:
             return self._observe_locked()
+
+    @property
+    def media_observation_owner(self) -> MediaObservationOwner:
+        """Return the Workspace's unique media observation owner."""
+        return self._media_observation_owner
 
     def get_project_session(
         self, *, tab_id: EntityId, session_id: EntityId
@@ -2454,7 +2349,12 @@ class Workspace:
             session_id = self._identity_factory("session")
             runtime_id = self._identity_factory("runtime")
             if schema == PROJECT_JSON_SCHEMA:
-                project = Project.from_dict(document)
+                project = target_project_from_v04_dict(
+                    document,
+                    source_context=_document_context_from_path(
+                        identity.publication_path
+                    ),
+                )
                 snapshot = create_project_semantic_snapshot(project)
                 staged = _stage_project_session(
                     _StageProjectSessionRequest(
@@ -2489,72 +2389,13 @@ class Workspace:
                     runtime_id=runtime_id,
                     identity=fresh,
                 )
-            if schema not in PROJECT_JSON_LEGACY_SCHEMAS:
-                raise ProjectFormatError(
-                    ProjectFormatErrorCode.UNSUPPORTED_SCHEMA,
-                    "Unsupported Project JSON schema",
-                    path="schema",
-                    details={"schema": schema},
-                )
-            legacy = _legacy_project_from_dict(document)
-            if len(legacy.timelines) > 1:
-                raise ProjectMigrationError(
-                    ProjectMigrationErrorCode.TIMELINE_COUNT_UNSUPPORTED,
-                    "Multiple legacy Timelines cannot be represented by v0.3",
-                    path="timelines",
-                    details={"timeline_count": len(legacy.timelines)},
-                )
-            sequence_id = self._identity_factory("sequence")
-            if legacy.timelines:
-                source = legacy.timelines[0]
-                timeline_id = source.id
-                required_mode = ProjectMigrationMode.USE_EXISTING_GRAPH
-                source_observation = LegacyTimelineObservation(
-                    source.id, source.name, source.edit_rate
-                )
-            else:
-                timeline_id = self._identity_factory("timeline")
-                required_mode = ProjectMigrationMode.CREATE_EMPTY_GRAPH
-                source_observation = None
-            decision = LegacyMigrationDecision(
-                decision_id=self._identity_factory("decision"),
-                operation_id=operation_id,
-                path=identity.publication_path,
-                source_schema=schema,
-                required_mode=required_mode,
-                sequence_id=sequence_id,
-                timeline_id=timeline_id,
-                source_timeline=source_observation,
+            raise ProjectFormatError(
+                ProjectFormatErrorCode.UNSUPPORTED_SCHEMA,
+                "Unsupported Project JSON schema",
+                path="schema",
+                details={"schema": schema},
             )
-            continuation = WorkspaceLifecycleContinuation(
-                continuation_id=self._identity_factory("continuation"),
-                kind=WorkspaceLifecycleContinuationKind.LEGACY_MIGRATION,
-                operation_id=operation_id,
-                decision_id=decision.decision_id,
-            )
-            with self._lock:
-                self._pending_legacy[continuation.continuation_id] = _PendingLegacyOpen(
-                    operation_id,
-                    reservation_id,
-                    identity,
-                    source.source_bytes,
-                    document,
-                    decision,
-                    continuation,
-                    tab_id,
-                    session_id,
-                    runtime_id,
-                )
-                self._revision += 1
-            return WorkspaceLifecycleResult(
-                status=WorkspaceLifecycleResultStatus.PENDING,
-                operation_id=operation_id,
-                workspace_state=self.observe(),
-                pending_kind=WorkspaceLifecyclePendingKind.DECISION_REQUIRED,
-                decision=decision,
-                continuation=continuation,
-            )
-        except (WorkspaceOperationError, ProjectStorageError, ProjectFormatError, ProjectMigrationError) as error:
+        except (WorkspaceOperationError, ProjectStorageError, ProjectFormatError) as error:
             with self._lock:
                 self._release_operation_reservations(operation_id)
             return self._rejected(operation_id, error)
@@ -2565,8 +2406,6 @@ class Workspace:
         if not isinstance(request, ContinueWorkspaceLifecycleRequest):
             raise TypeError("request must be a ContinueWorkspaceLifecycleRequest")
         continuation = request.continuation
-        if continuation.kind is WorkspaceLifecycleContinuationKind.LEGACY_MIGRATION:
-            return self._continue_legacy(request)
         if continuation.kind is WorkspaceLifecycleContinuationKind.CLOSE_DIRTY:
             return self._continue_close(request)
         if continuation.kind is WorkspaceLifecycleContinuationKind.CLOSE_TASK:
@@ -2582,250 +2421,6 @@ class Workspace:
                 operation_id=continuation.operation_id,
             ),
         )
-
-    def _continue_legacy(
-        self, request: ContinueWorkspaceLifecycleRequest
-    ) -> WorkspaceLifecycleResult:
-        continuation = request.continuation
-        pending, claim_error = self._claim_pending_legacy(continuation)
-        if claim_error is not None:
-            return self._rejected(continuation.operation_id, claim_error)
-        if pending is None:
-            raise WorkspaceInvariantError("Legacy continuation claim returned no pending")
-        if request.cancel:
-            self._consume_pending_legacy(continuation.continuation_id, pending)
-            return self._result(
-                WorkspaceLifecycleResultStatus.CANCELLED, pending.operation_id
-            )
-        intent = request.migration_intent
-        if (
-            intent is None
-            or request.dirty_decision is not None
-            or request.task_action is not None
-            or intent.mode is not pending.decision.required_mode
-            or intent.sequence_id != pending.decision.sequence_id
-            or intent.timeline_id != pending.decision.timeline_id
-        ):
-            self._consume_pending_legacy(continuation.continuation_id, pending)
-            return self._legacy_stale(
-                pending.operation_id,
-                subject="legacy migration decision",
-                reason="decision_mismatch",
-            )
-        try:
-            self._revalidate_legacy_source(pending)
-        except WorkspaceOperationError as error:
-            self._consume_pending_legacy(continuation.continuation_id, pending)
-            return self._rejected(pending.operation_id, error)
-        try:
-            migration = migrate_legacy_project(pending.document, intent=intent)
-            snapshot = create_project_semantic_snapshot(migration.project)
-            staged = _stage_project_session(
-                _StageProjectSessionRequest(
-                    operation_id=pending.operation_id,
-                    session_id=pending.session_id,
-                    project=migration.project,
-                    semantic_snapshot=snapshot,
-                    source_kind=DocumentSourceKind.LEGACY,
-                    source_schema=migration.source_schema,
-                    path=pending.identity.publication_path,
-                    saved_baseline=snapshot,
-                )
-            )
-        except (ProjectMigrationError, ProjectFormatError) as error:
-            self._restore_pending_legacy(continuation.continuation_id, pending)
-            return self._rejected(pending.operation_id, error)
-
-        try:
-            fresh = self._revalidate_legacy_source(pending)
-        except WorkspaceOperationError as error:
-            staged.discard(operation_id=pending.operation_id)
-            self._consume_pending_legacy(continuation.continuation_id, pending)
-            return self._rejected(pending.operation_id, error)
-
-        return self._commit_pending_legacy(
-            continuation_id=continuation.continuation_id,
-            pending=pending,
-            staged=staged,
-            identity=fresh,
-        )
-
-    def _claim_pending_legacy(
-        self, continuation: WorkspaceLifecycleContinuation
-    ) -> tuple[_PendingLegacyOpen | None, WorkspaceOperationError | None]:
-        with self._lock:
-            pending = self._pending_legacy.get(continuation.continuation_id)
-            if pending is None:
-                reason = "unknown"
-            elif pending.continuation != continuation:
-                reason = "mismatch"
-            elif pending.claim_state is _PendingLegacyOpenClaimState.IN_FLIGHT:
-                reason = "in_flight"
-            else:
-                pending.claim_state = _PendingLegacyOpenClaimState.IN_FLIGHT
-                return pending, None
-        return None, self._legacy_stale_error(
-            continuation.operation_id,
-            subject="legacy continuation",
-            reason=reason,
-        )
-
-    def _restore_pending_legacy(
-        self, continuation_id: EntityId, pending: _PendingLegacyOpen
-    ) -> None:
-        with self._lock:
-            current = self._pending_legacy.get(continuation_id)
-            if (
-                current is pending
-                and current.claim_state is _PendingLegacyOpenClaimState.IN_FLIGHT
-            ):
-                current.claim_state = _PendingLegacyOpenClaimState.AVAILABLE
-
-    def _commit_pending_legacy(
-        self,
-        *,
-        continuation_id: EntityId,
-        pending: _PendingLegacyOpen,
-        staged: _StagedProjectSession,
-        identity: _ProjectPathIdentity,
-    ) -> WorkspaceLifecycleResult:
-        with self._lock:
-            current = self._pending_legacy.get(continuation_id)
-            if (
-                current is not pending
-                or current.claim_state is not _PendingLegacyOpenClaimState.IN_FLIGHT
-            ):
-                raise WorkspaceInvariantError("Legacy continuation claim was lost")
-            if pending.reservation_id != pending.operation_id:
-                raise WorkspaceInvariantError(
-                    "Legacy continuation reservation correlation is invalid"
-                )
-            reservation = self._reservations.get(pending.reservation_id)
-            if reservation is not pending.identity:
-                raise WorkspaceInvariantError(
-                    "Legacy continuation reservation was lost"
-                )
-            try:
-                published = staged._consume_for_workspace_commit(
-                    operation_id=pending.operation_id
-                )
-            except (RuntimeError, TypeError, ValueError) as error:
-                raise WorkspaceInvariantError(
-                    "Legacy staged ProjectSession correlation is invalid"
-                ) from error
-            del self._pending_legacy[continuation_id]
-            tab = _Tab(
-                pending.tab_id,
-                published.session,
-                pending.runtime_id,
-                0,
-                0,
-                0,
-                identity,
-            )
-            self._tabs.append(tab)
-            self._current_tab_id = tab.tab_id
-            del self._reservations[pending.reservation_id]
-            self._revision += 1
-        return self._result(
-            WorkspaceLifecycleResultStatus.COMMITTED,
-            pending.operation_id,
-        )
-
-    def _revalidate_legacy_source(
-        self, pending: _PendingLegacyOpen
-    ) -> _ProjectPathIdentity:
-        try:
-            before = self._inspect(
-                pending.identity.publication_path,
-                _ProjectPathInspectionPurpose.PREPUBLICATION,
-            )
-        except WorkspaceOperationError as error:
-            raise self._legacy_source_stale_error(
-                pending,
-                reason="source_identity_unavailable_before_read",
-                cause_code=error.code.value,
-            ) from error
-        if not _same_observed_object(pending.identity, before):
-            raise self._legacy_source_identity_changed(pending, "before_read")
-
-        try:
-            fresh_bytes = pending.identity.publication_path.read_bytes()
-        except OSError as error:
-            raise self._legacy_source_stale_error(
-                pending,
-                reason="source_bytes_unavailable",
-                cause_code=type(error).__name__,
-            ) from error
-
-        try:
-            after = self._inspect(
-                pending.identity.publication_path,
-                _ProjectPathInspectionPurpose.PREPUBLICATION,
-            )
-        except WorkspaceOperationError as error:
-            raise self._legacy_source_stale_error(
-                pending,
-                reason="source_identity_unavailable_after_read",
-                cause_code=error.code.value,
-            ) from error
-        if (
-            not _same_observed_object(before, after)
-            or not _same_observed_object(pending.identity, after)
-        ):
-            raise self._legacy_source_identity_changed(pending, "after_read")
-        if fresh_bytes != pending.source_bytes:
-            raise self._legacy_source_stale_error(
-                pending,
-                reason="source_bytes_changed",
-            )
-        return after
-
-    def _legacy_source_identity_changed(
-        self, pending: _PendingLegacyOpen, observation: str
-    ) -> WorkspaceOperationError:
-        return self._operation_error_value(
-            WorkspaceOperationErrorCode.PATH_IDENTITY_CHANGED,
-            "Legacy source identity changed before migration commit",
-            WorkspaceOperationPhase.COMMITTING,
-            operation_id=pending.operation_id,
-            path=pending.identity.publication_path,
-            details={
-                "reason": "source_identity_changed",
-                "observation": observation,
-            },
-        )
-
-    def _legacy_source_stale_error(
-        self,
-        pending: _PendingLegacyOpen,
-        *,
-        reason: str,
-        cause_code: str | None = None,
-    ) -> WorkspaceOperationError:
-        return self._operation_error_value(
-            WorkspaceOperationErrorCode.OPERATION_STALE,
-            "Legacy source bytes could not be proven unchanged",
-            WorkspaceOperationPhase.COMMITTING,
-            operation_id=pending.operation_id,
-            path=pending.identity.publication_path,
-            cause_code=cause_code,
-            details={"reason": reason},
-        )
-
-    def _consume_pending_legacy(
-        self, continuation_id: EntityId, pending: _PendingLegacyOpen
-    ) -> None:
-        with self._lock:
-            current = self._pending_legacy.get(continuation_id)
-            if (
-                current is not pending
-                or current.claim_state is not _PendingLegacyOpenClaimState.IN_FLIGHT
-            ):
-                raise WorkspaceInvariantError("Legacy continuation claim was lost")
-            del self._pending_legacy[continuation_id]
-            self._reservations.pop(pending.reservation_id, None)
-            self._revision += 1
 
     def save_project(
         self, request: SaveWorkspaceProjectRequest
@@ -4638,6 +4233,7 @@ class Workspace:
                         continuation=None,
                     )
                     self._status = WorkspaceStatus.CLOSED
+                    self._media_observation_owner.close()
                     self._revision += 1
                     return WorkspaceLifecycleResult(
                         WorkspaceLifecycleResultStatus.COMMITTED,
@@ -5793,6 +5389,7 @@ class Workspace:
             self._lifecycle_operations.clear()
             self._pending_exit.clear()
             self._status = WorkspaceStatus.CLOSED
+            self._media_observation_owner.close()
             journal.result_status = WorkspaceLifecycleResultStatus.COMMITTED
             journal.pending_kind = None
             journal.operation_phase = None
@@ -6322,14 +5919,6 @@ class Workspace:
             )
         operations = tuple(
             WorkspaceOperationState(
-                pending.operation_id,
-                WorkspaceOperationKind.OPEN_PROJECT,
-                WorkspaceOperationPhase.WAITING_FOR_DECISION,
-                cancellable=True,
-            )
-            for pending in self._pending_legacy.values()
-        ) + tuple(
-            WorkspaceOperationState(
                 pending.decision.operation_id,
                 WorkspaceOperationKind.CLOSE_TAB,
                 WorkspaceOperationPhase.WAITING_FOR_DECISION,
@@ -6463,25 +6052,6 @@ class Workspace:
                 WorkspaceOperationPhase.PREPARING,
                 operation_id=operation_id,
             ),
-        )
-
-    def _legacy_stale(self, operation_id, *, subject, reason):
-        return self._rejected(
-            operation_id,
-            self._legacy_stale_error(
-                operation_id,
-                subject=subject,
-                reason=reason,
-            ),
-        )
-
-    def _legacy_stale_error(self, operation_id, *, subject, reason):
-        return self._operation_error_value(
-            WorkspaceOperationErrorCode.OPERATION_STALE,
-            f"{subject} is stale",
-            WorkspaceOperationPhase.PREPARING,
-            operation_id=operation_id,
-            details={"reason": reason},
         )
 
     def _operation_error_value(
@@ -6861,8 +6431,6 @@ __all__ = [
     "ExitWorkspaceRequest",
     "ExportSlotState",
     "ExportSlotStatus",
-    "LegacyMigrationDecision",
-    "LegacyTimelineObservation",
     "NewWorkspaceProjectRequest",
     "OpenRecentProjectRequest",
     "OpenWorkspaceProjectRequest",

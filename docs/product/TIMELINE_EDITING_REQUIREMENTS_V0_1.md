@@ -3,6 +3,7 @@
 ## 1. 文档状态与职责
 
 - 状态：**R1c Timeline / Editing 与第一代 Sequence 详细产品需求基线已于 2026-07-24 通过战略审核，九项 Timeline 产品决定保持锁定；2026-07-29的`DEC-PJM-TARGET-001`作为`TE-REQ-004`后继修订，已同步第一代单Sequence/单graph产品映射。**
+- Media Admission同步状态：fresh unverified Add与删除Accept history事务的行级修订已由`REVIEW-DESIGN-V04-ONLY-MEDIA-ADMISSION-RESET-001 = Accepted`锁定；001C3已完成Preview/Export运行时consumer的唯一owner batch-only接线，正式Import/Replace/Relink与Timeline transaction入口仍待001D，Timeline transaction owner不变。
 - 上位产品基线：[`MOVIX_V2_PRODUCT.md`](MOVIX_V2_PRODUCT.md)、[`DESKTOP_EDITOR_REQUIREMENTS_V0_1.md`](DESKTOP_EDITOR_REQUIREMENTS_V0_1.md)、已审核的 [`WORKSPACE_PROJECT_REQUIREMENTS_V0_1.md`](WORKSPACE_PROJECT_REQUIREMENTS_V0_1.md) 与 [`MEDIA_ASSET_MANAGEMENT_REQUIREMENTS_V0_1.md`](MEDIA_ASSET_MANAGEMENT_REQUIREMENTS_V0_1.md)。
 - 目标：定义第一代单 Sequence 专业 Timeline、多轨编辑、选择与导航、基础编辑工具、历史、媒体异常、filmstrip，以及 P1/P2 专业能力的用户可观察行为。
 - 非目标：不设计 Core 类型、Project JSON 字段、owner、Protocol、DTO、runtime provider、composition root、Qt Widget/QGraphicsItem、signal、timer、线程、decoder 或缓存算法；不修改 Architecture、ADR、Contract、Plan、代码或测试；不授权实现。
@@ -42,7 +43,7 @@
 - UI、ViewModel、QGraphicsItem、selection model、filmstrip cache 和播放器都不是 Project/Sequence 真相。
 - 第一代禁止跨标签复制、粘贴或拖放 Asset、Clip、Timeline/Sequence；`OPEN-055` 仅在 P1 支持当前工程、当前 Sequence 内的 Clip copy/paste/duplicate，不放宽 `OPEN-025` 的跨标签禁令。
 - Media selection、Source range、Timeline selection、Program playhead、track target 与 source patch 是不同概念，任何一个都不能暗中改写另一个。
-- unverified Media 在明确接受前只允许持续标识的受限 Source Monitor 验证，禁止 Add、Program Preview 和 Export；source range 选择不等于接受。
+- unverified Media必须持续标识；fresh完整observation、严格binding及consumer能力满足时允许Add、Program Preview和Export，source range与任何消费成功都不建立baseline。
 - 任一用户编辑完整成功后才改变 Project、history 和 dirty；失败、取消、stale 或部分资源失败不得留下半 Clip、半 link、半轨道变化或半个 history entry。
 - 每次异步结果必须能证明仍属于同一标签、Sequence、Project/媒体版本和请求语义；不能证明时丢弃，不得“尽量显示”。
 
@@ -232,7 +233,7 @@
 - `TE-REQ-071`：保存不是可撤销编辑，不截断 history。保存只推进完整 Project 的 clean baseline；保存后继续 Undo/Redo 时，dirty 由当前持久内容与该 baseline 是否规范等价决定。
 - `TE-REQ-072`：Undo 回到保存快照时 clean；继续撤销到保存前的另一内容时重新 dirty；Redo 再回保存快照时再次 clean。不能只用 Timeline history cursor代表完整 document dirty。
 - `TE-REQ-073`：Undo 后提交新编辑会丢弃 redo branch；如果保存基线位于被丢弃分支，只有当前 Project 规范内容仍等于最近成功保存快照时才可 clean。
-- `TE-REQ-074`：Timeline 编辑、Import、Relink、Replace、Stream 重选、接受当前媒体、marker/track 持久变化及未来已接受的 AI mutation，按成功提交顺序进入同一用户 Undo/Redo 序列，并以用户能区分的事务名称和影响摘要呈现。P1 增加可视历史面板，但过滤、定位或摘要展示不改变单一线性 Undo/Redo 顺序。
+- `TE-REQ-074`：Timeline编辑、正式Import、Relink、Replace、Stream重选、marker/track持久变化及未来已接受的AI mutation，按成功提交顺序进入同一用户Undo/Redo序列，并以用户能区分的事务名称和影响摘要呈现。不存在Accept Current Media事务。P1增加可视历史面板，但过滤、定位或摘要展示不改变单一线性Undo/Redo顺序。
 - `TE-REQ-075`：事务 apply、undo、redo 任一步失败或发现参与对象/Project revision 已变化时，Project、history cursor、redo branch、dirty 和 selection 都保持操作前状态；不得部分回放。
 
 内部 history owner、command、transaction、revision 和 API 留给后续 Architecture/Contract；`OPEN-054` 只锁定用户可观察顺序、原子性与 dirty 一致性。
@@ -255,7 +256,7 @@
 | --- | --- | --- | --- |
 | offline | 已存在 Clip 仍显示占位、可选择；凡仅依赖已持久结构即可证明的 move、向内trim、split、delete、marker与轨道操作允许。需要读取源媒体或证明新增source范围的操作明确阻塞 | Program Preview/Export 对受影响内容明确阻塞或错误，不用旧缓存冒充；Source恢复走严格Relink | 成功Relink后使旧frame/filmstrip失效，按新位置和同一预期revision重建 |
 | changed | 已存在 Clip 不被静默改写；结构编辑可基于未改变的Project语义继续，但受影响内容持续标记，不能把新字节当作既有节目 | 未明确Replace/恢复原文件前，Program Preview/Export阻塞；旧图不冒充当前 | Replace成功后所有受影响映射、frame与filmstrip按新media revision失效并重建 |
-| unverified | 已存在合法Project结构可显示和选择；Add继续禁止。结构编辑不得被解释为接受当前媒体 | 只允许持续标识的受限Source验证；Program Preview/Export禁止 | 独立接受事务成功并建立baseline后，Timeline只观察持久媒体状态更新，不创建/移动Clip |
+| unverified | 已存在合法Project结构可显示和选择；fresh完整observation与严格binding通过时允许Add。结构编辑不得被解释为建立baseline | 持续标识；consumer能力满足时Source/Program Preview/Export允许 | fresh observation只更新可重建投影，不创建/移动Clip、不修改Project/history/dirty/revision |
 | decode failure | 结构编辑不依赖解码时可继续，Clip显示区别于offline/unverified的占位 | Source/Program/filmstrip按失败范围显示Retry/Details；Export preflight明确失败 | fresh decode成功只更新可重建投影，不dirty |
 
 - `TE-REQ-076`：offline/changed/unverified Clip 仍保留 identity、轨道位置、source mapping 摘要与可选择性；不能因画面不可用让结构消失或变成不可编辑黑盒。
@@ -371,7 +372,7 @@
 | `OPEN-005` Preview seek | 交叉依赖，待决 | R1c只固定seek intent与stale拒绝 | 播放中seek/scrub/失败恢复不由本文锁定 |
 | `OPEN-030` Monitoring | 交叉依赖，待决 | R1c只固定Timeline消费source range与节目位置 | Source/Program控件、逐帧、timecode与transport不由本文锁定 |
 
-R1c 共锁定九项 Timeline 产品决定：六项既有决定 `OPEN-007`、`OPEN-029`、`OPEN-031`、`OPEN-043`、`OPEN-044`、`OPEN-045`，以及新增 `OPEN-054`、`OPEN-055`、`OPEN-056`。同时继承且不重开：`OPEN-008` filmstrip/代表图分离、`OPEN-025` 禁止跨标签复制拖放、`OPEN-039` 第一代唯一Sequence设置、`OPEN-048` Import进入Project Undo/Redo、`OPEN-052` 严格原子Stream重选、`OPEN-053` unverified消费限制。全局稳定决策统计同步为 56 项、已锁定 33 项、待决 23 项。
+R1c共锁定九项Timeline产品决定：六项既有决定`OPEN-007`、`OPEN-029`、`OPEN-031`、`OPEN-043`、`OPEN-044`、`OPEN-045`，以及新增`OPEN-054`、`OPEN-055`、`OPEN-056`。继续继承`OPEN-008` filmstrip/代表图分离、`OPEN-025`禁止跨标签复制拖放、`OPEN-039`第一代唯一Sequence设置、`OPEN-048` Import进入Project Undo/Redo、`OPEN-052`严格原子Stream重选。旧`OPEN-053` unverified消费限制已由Accepted reset以`OPEN-053-R` supersede；旧全局统计只解释此前基线，本次不追溯重新计数。
 
 ## 17. R0 Requirement 追踪
 
@@ -425,7 +426,7 @@ R1c 共锁定九项 Timeline 产品决定：六项既有决定 `OPEN-007`、`OPE
 | `TE-SC-018` Import后统一历史 | Import有效集合 -> Add/Insert -> move -> Undo/Redo -> 焦点在Media/Timeline间切换 | 依据`OPEN-054`依次撤销move、Add、Import，焦点不改变顺序；Redo按同一线性序列恢复；每步失败原子 | `MED-001`、`TL-002`、`OPEN-048`、`OPEN-054`、`TE-REQ-070`、`TE-REQ-074`–`TE-REQ-075` |
 | `TE-SC-019` offline结构编辑 | 已入Sequence媒体offline -> 选择占位Clip -> move/inward trim/split/delete -> 尝试需要新source读取的编辑 | 可由持久结构证明的操作继续；占位可选；需要读取/证明新增source的操作阻塞；Program/Export不冒充可用 | `MED-007`、`TL-001`、`TE-REQ-076`–`TE-REQ-078` |
 | `TE-SC-020` changed媒体 | 已入Sequence文件changed -> 查看旧Clip/filmstrip -> 结构编辑 -> Replace失败/成功 | 新字节不静默替换节目；失败保持全部旧语义；成功后受影响派生结果失效并按新revision重建 | `MED-007`、`PRO-001`、`OPEN-009`、`TE-REQ-076`–`TE-REQ-078` |
-| `TE-SC-021` unverified媒体 | 打开含既有unverified Clip工程 -> Source验证 -> 尝试Add/Program/Export -> 接受媒体 | Source持续标识；Add/Program/Export接受前阻塞；结构可见可选；接受只更新媒体预期，不移动Clip | `MED-006`、`MED-007`、`PRE-010`、`OPEN-053`、`TE-REQ-076`–`TE-REQ-078` |
+| `TE-SC-021` unverified媒体 | 打开含既有unverified Clip的v0.4工程 -> fresh完整观察 -> 尝试Add/Program/Export | Source持续标识；strict binding与能力满足时Add/Program/Export允许；结构可见可选；无Project/history/dirty/revision变化 | `MED-006`、`MED-007`、`PRE-010`、`OPEN-053-R`、`TE-REQ-076`–`TE-REQ-078` |
 | `TE-SC-022` 编辑失败原子性 | linked A/V编辑同时遇到collision、locked track、非法source range或stale Project revision | Project规范内容、history cursor/branch、dirty、selection与playhead均保持提交前状态；错误说明失败对象 | `FB-003`、`PRO-001`、`TE-REQ-047`–`TE-REQ-051`、`TE-REQ-075` |
 | `TE-SC-023` filmstrip映射 | 同一Asset不同source range的多个Clip -> zoom/scroll/trim/move -> VFR/source offset/display transform | 每个可见样本对应自身Clip mapping；trim/zoom重采样，move可合法复用但准确对齐；代表图不冒充filmstrip | `TL-007`、`OPEN-008`、`TE-REQ-079`–`TE-REQ-082` |
 | `TE-SC-024` filmstrip stale | 请求filmstrip -> trim/split/delete/Replace/Stream重选 -> 切标签 -> 旧结果到达 | 旧结果不写入新mapping、split另一侧、删除Clip或新标签；占位诚实；cache丢弃不dirty | `TL-007`、`FB-004`、`PRO-001`、`TE-REQ-083`–`TE-REQ-086` |

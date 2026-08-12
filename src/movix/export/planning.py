@@ -4,27 +4,28 @@ from dataclasses import replace
 from fractions import Fraction
 
 from movix.core import (
-    AudioStream,
     ConformPolicy,
-    CoreError,
     FrameRate,
-    MediaClip,
-    Project,
-    ResolvedVideoContent,
-    ResolvedVideoGap,
+    LocalSemanticMediaTarget,
+    ProgramCanvas,
     StreamKind,
     Time,
     TimeRange,
-    Track,
-    TrackKind,
-    VideoStream,
-    resolve_video_at,
 )
 from movix.media import (
     AudioOutputSpec,
     AudioSampleFormat,
     audio_sample_index_at_or_after,
     resolve_audio_sample_window,
+)
+from movix.program import (
+    ProgramAudioSilence,
+    ProgramAudioSpan,
+    ProgramEvaluationSuccess,
+    ProgramFullSemantics,
+    ProgramSilenceReason,
+    ProgramSegment,
+    ProgramSourceDependency,
 )
 
 from .errors import ExportPlanError, ExportPlanErrorCode, _export_plan_error
@@ -145,90 +146,44 @@ def video_frame_index_at_or_after(at: Time, frame_rate: FrameRate) -> int:
 
 
 def build_export_plan(
-    project: Project,
-    timeline_id: str,
+    program: ProgramEvaluationSuccess,
     preset_id: ExportPresetId,
 ) -> ExportPlan:
-    if not isinstance(project, Project):
+    """Build the backend plan from one exact admitted FULL Program result."""
+    if type(program) is not ProgramEvaluationSuccess:
+        raise TypeError("program must be an exact ProgramEvaluationSuccess")
+    semantics = program.semantics
+    if not isinstance(semantics, ProgramFullSemantics):
         raise _export_plan_error(
             ExportPlanErrorCode.INVALID_PROJECT,
-            "project must be a Project",
-            details={"project_type": type(project).__name__},
+            "Export requires FULL Program semantics",
         )
-    try:
-        project.validate()
-        timeline = project.get_timeline(timeline_id)
-    except CoreError as error:
-        raise _from_core_error(error) from error
-
-    edit_rate = project.sequence.program_settings.edit_rate
-    preset = _program_canvas_preset(
-        get_export_preset(preset_id, edit_rate),
-        project,
+    header = semantics.header
+    if semantics.is_empty or header.eos <= Time.zero():
+        raise _export_plan_error(
+            ExportPlanErrorCode.NO_VIDEO_PROGRAM,
+            "Program has no visible video content",
+            entity_id=program.correlation.graph_id,
+        )
+    preset = _canvas_preset(
+        get_export_preset(preset_id, header.edit_rate),
+        header.canvas_intent.canvas,
     )
-    duration = timeline.duration
-    if duration <= Time.zero():
+    dependencies = {value.source: value for value in program.source_dependencies}
+    segments = tuple(
+        _program_render_segment(value, dependencies)
+        for value in semantics.segments
+    )
+    if not any(segment.video is not None for segment in segments):
         raise _export_plan_error(
             ExportPlanErrorCode.NO_VIDEO_PROGRAM,
-            "Timeline has no visible video program",
-            entity_id=timeline.id,
+            "Program has no visible video content",
+            entity_id=program.correlation.graph_id,
         )
-
-    boundaries = {Time.zero(), duration}
-    for track in timeline.tracks:
-        if track.kind is not TrackKind.VIDEO:
-            continue
-        for item in track.items:
-            if not isinstance(item, MediaClip):
-                raise _export_plan_error(
-                    ExportPlanErrorCode.UNSUPPORTED_ITEM,
-                    "v0.11 only supports MediaClip items on video Tracks",
-                    entity_id=item.id,
-                )
-            boundaries.add(item.timeline_range.start)
-            boundaries.add(item.timeline_range.end)
-
-    ordered = sorted(boundaries)
-    segments: list[RenderSegment] = []
-    has_video_content = False
-    for start, end in zip(ordered, ordered[1:]):
-        if start >= end:
-            continue
-        timeline_range = TimeRange.from_start_end(start, end)
-        try:
-            video_resolution = resolve_video_at(project, timeline.id, start)
-            if isinstance(video_resolution, ResolvedVideoContent):
-                has_video_content = True
-                segment = _content_segment(
-                    project,
-                    timeline,
-                    timeline_range,
-                    video_resolution,
-                )
-            elif isinstance(video_resolution, ResolvedVideoGap):
-                segment = _silence_segment(
-                    timeline_range,
-                    ExportAudioSilenceReason.VIDEO_GAP,
-                )
-            else:
-                raise AssertionError("Plan boundary unexpectedly resolved outside")
-        except CoreError as error:
-            raise _from_core_error(error) from error
-        if segments and _can_merge(segments[-1], segment):
-            segments[-1] = _merge_segments(segments[-1], segment)
-        else:
-            segments.append(segment)
-
-    if not has_video_content:
-        raise _export_plan_error(
-            ExportPlanErrorCode.NO_VIDEO_PROGRAM,
-            "Timeline has no visible video program",
-            entity_id=timeline.id,
-        )
-
-    _validate_partition(tuple(segments), duration)
-    video_frame_count = video_frame_index_at_or_after(duration, edit_rate)
-    encoded_duration = Time.frames(video_frame_count, edit_rate)
+    duration = header.eos
+    _validate_partition(segments, duration)
+    video_frame_count = video_frame_index_at_or_after(duration, header.edit_rate)
+    encoded_duration = Time.frames(video_frame_count, header.edit_rate)
     timeline_audio_frame_count = audio_sample_index_at_or_after(
         duration,
         EXPORT_AUDIO_SAMPLE_RATE,
@@ -237,34 +192,126 @@ def build_export_plan(
         encoded_duration,
         EXPORT_AUDIO_SAMPLE_RATE,
     )
-    audio_padding_window = (
-        _audio_output_window(TimeRange.from_start_end(duration, encoded_duration))
-        if duration < encoded_duration
-        else None
-    )
-    has_audio_stream = any(segment.audio is not None for segment in segments)
-
     return ExportPlan(
         plan_version=EXPORT_PLAN_VERSION,
-        project_id=project.id,
-        timeline_id=timeline.id,
+        project_id=program.correlation.project_id,
+        timeline_id=program.correlation.graph_id,
         timeline_duration=duration,
         encoded_duration=encoded_duration,
         video_frame_count=video_frame_count,
         timeline_audio_frame_count=timeline_audio_frame_count,
         audio_frame_count=audio_frame_count,
-        has_audio_stream=has_audio_stream,
+        has_audio_stream=any(segment.audio is not None for segment in segments),
         preset=preset,
-        segments=tuple(segments),
-        audio_padding_window=audio_padding_window,
-        source_revision_requests=_source_revision_requests(tuple(segments)),
+        segments=segments,
+        audio_padding_window=(
+            _audio_output_window(TimeRange.from_start_end(duration, encoded_duration))
+            if duration < encoded_duration
+            else None
+        ),
+        source_revision_requests=_source_revision_requests(segments),
     )
 
 
-def _program_canvas_preset(preset: ExportPreset, project: Project) -> ExportPreset:
-    """Derive delivery raster from the frozen ProgramSettings owner."""
+def _program_render_segment(
+    segment: ProgramSegment,
+    dependencies: dict[object, ProgramSourceDependency],
+) -> RenderSegment:
+    timeline_range = segment.timeline_range
+    if segment.video is None:
+        return _silence_segment(
+            timeline_range,
+            ExportAudioSilenceReason.VIDEO_GAP,
+        )
+    video_span = segment.video
+    video_dependency = dependencies[video_span.source]
+    video_target = video_dependency.semantic_media_target
+    if not isinstance(video_target, LocalSemanticMediaTarget):
+        raise _export_plan_error(
+            ExportPlanErrorCode.INVALID_PROJECT,
+            "Export Program contains a non-local media target",
+            entity_id=video_span.source.asset_id,
+        )
+    video = VideoRenderSource(
+        track_id=video_span.track_id,
+        clip_id=video_span.clip_id,
+        asset_id=video_span.source.asset_id,
+        stream_id=video_span.source.stream_id,
+        media_target=video_target,
+        binding=video_dependency.binding,
+        presentation_offset=video_dependency.presentation_offset,
+        source_range=video_span.source_range,
+        conform=video_span.conform,
+        frame_rate=video_dependency.frame_rate,
+        frame_rate_mode=video_dependency.frame_rate_mode,
+        stream_duration=video_dependency.declared_duration,
+        display_transform=video_dependency.display_transform,
+    )
+    audio_span = segment.audio
+    if isinstance(audio_span, ProgramAudioSilence):
+        reason = {
+            ProgramSilenceReason.VISIBLE_VIDEO_UNLINKED: (
+                ExportAudioSilenceReason.VISIBLE_VIDEO_UNLINKED
+            ),
+            ProgramSilenceReason.VIDEO_ONLY_ASSET: (
+                ExportAudioSilenceReason.VIDEO_ONLY_ASSET
+            ),
+            ProgramSilenceReason.PROGRAM_GAP: ExportAudioSilenceReason.VIDEO_GAP,
+        }[audio_span.reason]
+        return RenderSegment(
+            timeline_range,
+            video,
+            None,
+            _audio_output_window(timeline_range),
+            reason,
+        )
+    if not isinstance(audio_span, ProgramAudioSpan):
+        raise TypeError("Program segment audio has an unsupported value")
+    audio_dependency = dependencies[audio_span.source]
+    linked_video_dependency = dependencies[audio_span.linked_video_source]
+    audio_target = audio_dependency.semantic_media_target
+    if not isinstance(audio_target, LocalSemanticMediaTarget):
+        raise _export_plan_error(
+            ExportPlanErrorCode.INVALID_PROJECT,
+            "Export Program contains a non-local media target",
+            entity_id=audio_span.source.asset_id,
+        )
+    sample_window = (
+        resolve_audio_sample_window(
+            timeline_range=timeline_range,
+            source_range=audio_span.source_range,
+            source_sample_rate=audio_dependency.declared_sample_rate,
+            output_spec=_AUDIO_OUTPUT_SPEC,
+        )
+        if audio_dependency.declared_sample_rate is not None
+        else None
+    )
+    audio = AudioRenderSource(
+        link_id=audio_span.link_id,
+        track_id=audio_span.track_id,
+        clip_id=audio_span.clip_id,
+        asset_id=audio_span.source.asset_id,
+        stream_id=audio_span.source.stream_id,
+        linked_video_stream_id=audio_span.linked_video_source.stream_id,
+        media_target=audio_target,
+        binding=audio_dependency.binding,
+        linked_video_binding=linked_video_dependency.binding,
+        presentation_offset=audio_dependency.presentation_offset,
+        linked_video_presentation_offset=linked_video_dependency.presentation_offset,
+        source_range=audio_span.source_range,
+        declared_sample_rate=audio_dependency.declared_sample_rate,
+        source_sample_window=sample_window,
+    )
+    return RenderSegment(
+        timeline_range,
+        video,
+        audio,
+        _audio_output_window(timeline_range),
+        None,
+    )
 
-    canvas = project.sequence.program_settings.canvas
+
+def _canvas_preset(preset: ExportPreset, canvas: ProgramCanvas) -> ExportPreset:
     if canvas.pixel_aspect_ratio != Fraction(1, 1):
         raise _export_plan_error(
             ExportPlanErrorCode.PRESET_UNSUPPORTED,
@@ -359,95 +406,6 @@ def resolve_export_video_frame(
     )
 
 
-def _content_segment(
-    project: Project,
-    timeline: object,
-    timeline_range: TimeRange,
-    resolution: ResolvedVideoContent,
-) -> RenderSegment:
-    visible = resolution.visible
-    visible_clip = timeline.get_item(visible.clip_id)
-    if not isinstance(visible_clip, MediaClip):
-        raise AssertionError("Core video resolver returned a non-MediaClip")
-    video_asset = project.get_asset(visible.asset_id)
-    video_stream = video_asset.get_stream(visible.stream_id)
-    if not isinstance(video_stream, VideoStream):
-        raise AssertionError("Core video resolver returned a non-video stream")
-    video_source = VideoRenderSource(
-        track_id=visible.track_id,
-        clip_id=visible.clip_id,
-        asset_id=visible.asset_id,
-        stream_id=visible.stream_id,
-        uri=video_asset.uri,
-        binding=video_stream.binding,
-        presentation_offset=video_stream.presentation_offset,
-        source_range=TimeRange(visible.source_time, timeline_range.duration),
-        conform=visible.conform,
-        frame_rate=video_stream.frame_rate,
-        frame_rate_mode=video_stream.frame_rate_mode,
-        stream_duration=video_stream.duration,
-        display_transform=video_stream.display_transform,
-    )
-
-    link = timeline.find_av_clip_link_for_clip(visible.clip_id)
-    if link is None:
-        reason = (
-            ExportAudioSilenceReason.VISIBLE_VIDEO_UNLINKED
-            if any(isinstance(stream, AudioStream) for stream in video_asset.streams)
-            else ExportAudioSilenceReason.VIDEO_ONLY_ASSET
-        )
-        return RenderSegment(
-            timeline_range=timeline_range,
-            video=video_source,
-            audio=None,
-            audio_output_window=_audio_output_window(timeline_range),
-            audio_silence_reason=reason,
-        )
-
-    audio_track, audio_clip = _find_media_clip(timeline, link.audio_clip_id)
-    audio_asset = project.get_asset(audio_clip.asset_id)
-    audio_stream = audio_asset.get_stream(audio_clip.stream_id)
-    if not isinstance(audio_stream, AudioStream):
-        raise AssertionError("Validated AVClipLink audio member is not audio")
-    source_start = audio_clip.source_range.start + (
-        timeline_range.start - audio_clip.timeline_range.start
-    )
-    source_range = TimeRange(source_start, timeline_range.duration)
-    sample_window = (
-        resolve_audio_sample_window(
-            timeline_range=timeline_range,
-            source_range=source_range,
-            source_sample_rate=audio_stream.sample_rate,
-            output_spec=_AUDIO_OUTPUT_SPEC,
-        )
-        if audio_stream.sample_rate is not None
-        else None
-    )
-    audio_source = AudioRenderSource(
-        link_id=link.id,
-        track_id=audio_track.id,
-        clip_id=audio_clip.id,
-        asset_id=audio_clip.asset_id,
-        stream_id=audio_clip.stream_id,
-        linked_video_stream_id=visible.stream_id,
-        uri=audio_asset.uri,
-        binding=audio_stream.binding,
-        linked_video_binding=video_stream.binding,
-        presentation_offset=audio_stream.presentation_offset,
-        linked_video_presentation_offset=video_stream.presentation_offset,
-        source_range=source_range,
-        declared_sample_rate=audio_stream.sample_rate,
-        source_sample_window=sample_window,
-    )
-    return RenderSegment(
-        timeline_range=timeline_range,
-        video=video_source,
-        audio=audio_source,
-        audio_output_window=_audio_output_window(timeline_range),
-        audio_silence_reason=None,
-    )
-
-
 def _silence_segment(
     timeline_range: TimeRange,
     reason: ExportAudioSilenceReason,
@@ -473,103 +431,6 @@ def _audio_output_window(timeline_range: TimeRange) -> AudioOutputWindow:
             timeline_range.end,
             EXPORT_AUDIO_SAMPLE_RATE,
         ),
-    )
-
-
-def _find_media_clip(timeline: object, clip_id: str) -> tuple[Track, MediaClip]:
-    for track in timeline.tracks:
-        for item in track.items:
-            if item.id == clip_id:
-                if not isinstance(item, MediaClip):
-                    raise AssertionError("Validated AVClipLink member is not MediaClip")
-                return track, item
-    raise AssertionError("Validated AVClipLink member was not found")
-
-
-def _can_merge(left: RenderSegment, right: RenderSegment) -> bool:
-    if left.timeline_range.end != right.timeline_range.start:
-        return False
-    if left.audio_silence_reason is not right.audio_silence_reason:
-        return False
-    if not _same_video_source(left.video, right.video):
-        return False
-    if not _same_audio_source(left.audio, right.audio):
-        return False
-    return True
-
-
-def _same_video_source(
-    left: VideoRenderSource | None,
-    right: VideoRenderSource | None,
-) -> bool:
-    if left is None or right is None:
-        return left is right
-    return (
-        replace(left, source_range=right.source_range) == right
-        and left.source_range.end == right.source_range.start
-    )
-
-
-def _same_audio_source(
-    left: AudioRenderSource | None,
-    right: AudioRenderSource | None,
-) -> bool:
-    if left is None or right is None:
-        return left is right
-    return (
-        replace(
-            left,
-            source_range=right.source_range,
-            source_sample_window=right.source_sample_window,
-        )
-        == right
-        and left.source_range.end == right.source_range.start
-    )
-
-
-def _merge_segments(left: RenderSegment, right: RenderSegment) -> RenderSegment:
-    timeline_range = TimeRange.from_start_end(
-        left.timeline_range.start,
-        right.timeline_range.end,
-    )
-    video = (
-        replace(
-            left.video,
-            source_range=TimeRange.from_start_end(
-                left.video.source_range.start,
-                right.video.source_range.end,
-            ),
-        )
-        if left.video is not None and right.video is not None
-        else None
-    )
-    audio: AudioRenderSource | None = None
-    if left.audio is not None and right.audio is not None:
-        source_range = TimeRange.from_start_end(
-            left.audio.source_range.start,
-            right.audio.source_range.end,
-        )
-        sample_window = (
-            resolve_audio_sample_window(
-                timeline_range=timeline_range,
-                source_range=source_range,
-                source_sample_rate=left.audio.declared_sample_rate,
-                output_spec=_AUDIO_OUTPUT_SPEC,
-            )
-            if left.audio.declared_sample_rate is not None
-            else None
-        )
-        audio = replace(
-            left.audio,
-            source_range=source_range,
-            source_sample_window=sample_window,
-        )
-    return RenderSegment(
-        timeline_range=timeline_range,
-        video=video,
-        audio=audio,
-        audio_output_window=_audio_output_window(timeline_range),
-        audio_silence_reason=left.audio_silence_reason,
     )
 
 
@@ -603,7 +464,7 @@ def _source_revision_requests(
     segments: tuple[RenderSegment, ...],
 ) -> tuple[SourceRevisionRequest, ...]:
     requirements: dict[
-        str,
+        LocalSemanticMediaTarget,
         dict[tuple[str, str, StreamKind], SourceStreamRequirement],
     ] = {}
     for segment in segments:
@@ -618,12 +479,12 @@ def _source_revision_requests(
                 kind=kind,
                 binding=source.binding,
             )
-            requirements.setdefault(source.uri, {})[
+            requirements.setdefault(source.media_target, {})[
                 (source.asset_id, source.stream_id, kind)
             ] = requirement
     return tuple(
         SourceRevisionRequest(
-            uri=uri,
+            media_target=media_target,
             streams=tuple(
                 by_identity[key]
                 for key in sorted(
@@ -632,7 +493,13 @@ def _source_revision_requests(
                 )
             ),
         )
-        for uri, by_identity in sorted(requirements.items())
+        for media_target, by_identity in sorted(
+            requirements.items(),
+            key=lambda item: (
+                item[0].path_flavor.value,
+                item[0].normalized_absolute_path,
+            ),
+        )
     )
 
 
@@ -687,16 +554,6 @@ def _nearest_source_frame(
         frame_rate.denominator,
     )
     return min(nearest, _ceil_fraction(end_position) - 1)
-
-
-def _from_core_error(error: CoreError) -> ExportPlanError:
-    return _export_plan_error(
-        ExportPlanErrorCode.INVALID_PROJECT,
-        "Project cannot be converted into an ExportPlan",
-        entity_id=error.entity_id,
-        path=error.path,
-        details={"core_error_code": error.code.value},
-    )
 
 
 def _ceil_fraction(value: Fraction) -> int:

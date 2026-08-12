@@ -15,7 +15,6 @@ from ._media_locator_codec import (
     decode_v04_locator,
     encode_v04_locator,
 )
-from ._media_target import OpaqueLegacyMediaTarget
 from ._project_document_fields import (
     ProjectFormatError,
     ProjectFormatErrorCode,
@@ -289,17 +288,6 @@ def _asset_document(
         raise _project_codec_error(
             error, f"{asset_path}.expected_media_baseline"
         ) from error
-    if (
-        encoded.uri_kind is MediaUriKind.OPAQUE_LEGACY
-        and baseline is not None
-    ):
-        raise ProjectFormatError(
-            ProjectFormatErrorCode.INVALID_FIELD,
-            "Opaque legacy targets cannot have an expected media baseline",
-            path=f"{asset_path}.expected_media_baseline",
-            entity_id=asset.id,
-            details={"reason": "opaque_target_baseline_conflict"},
-        )
     return {
         "id": asset.id,
         "name": asset.name,
@@ -357,14 +345,6 @@ def _parse_asset_into(
             raise _project_codec_error(
                 error, f"{path}.expected_media_baseline.{error.field}"
             ) from error
-    if isinstance(target, OpaqueLegacyMediaTarget) and baseline is not None:
-        raise ProjectFormatError(
-            ProjectFormatErrorCode.INVALID_FIELD,
-            "Opaque legacy targets cannot have an expected media baseline",
-            path=f"{path}.expected_media_baseline",
-            details={"reason": "opaque_target_baseline_conflict"},
-        )
-
     streams = tuple(
         _parse_stream(item, f"{path}.streams[{index}]")
         for index, item in enumerate(

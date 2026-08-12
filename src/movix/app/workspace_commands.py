@@ -70,7 +70,6 @@ class CommandId(str, Enum):
     EDIT_SPLIT = "edit.split"
     EDIT_DELETE = "edit.delete"
     EDIT_APPLY_PROGRAM_SETTINGS = "edit.apply_program_settings"
-    VIEW_MEDIA_PANEL = "view.media_panel"
     VIEW_TIMELINE_ZOOM_IN = "view.timeline_zoom_in"
     VIEW_TIMELINE_ZOOM_OUT = "view.timeline_zoom_out"
     VIEW_TIMELINE_ZOOM_RESET = "view.timeline_zoom_reset"
@@ -127,7 +126,6 @@ class FocusScope(str, Enum):
     GLOBAL = "global"
     TIMELINE = "timeline"
     PREVIEW = "preview"
-    MEDIA = "media"
     TEXT_INPUT = "text_input"
 
 
@@ -151,7 +149,6 @@ class CommandDialogKind(str, Enum):
 
 
 class CommandShellEffectKind(str, Enum):
-    SET_MEDIA_PANEL_VISIBLE = "set_media_panel_visible"
     SET_EXPORT_PANEL_VISIBLE = "set_export_panel_visible"
     ACTIVATE_LIGHT_THEME = "activate_light_theme"
     ACTIVATE_DARK_THEME = "activate_dark_theme"
@@ -207,7 +204,6 @@ class CommandInteractionContext:
     ime_composing: bool
     timeline_drag_active: bool
     selection: SelectionSummary | None
-    media_panel_visible: bool
     export_panel_visible: bool
     theme_light_active: bool
 
@@ -220,7 +216,6 @@ class CommandInteractionContext:
             "modal_active",
             "ime_composing",
             "timeline_drag_active",
-            "media_panel_visible",
             "export_panel_visible",
             "theme_light_active",
         )
@@ -236,7 +231,7 @@ class CommandInteractionContext:
         if all(value is None for value in target_values):
             if self.focus_scope is not FocusScope.GLOBAL:
                 raise ValueError("no-tab interaction must use GLOBAL focus")
-            if self.timeline_drag_active or self.media_panel_visible or self.export_panel_visible:
+            if self.timeline_drag_active or self.export_panel_visible:
                 raise ValueError("no-tab interaction cannot expose tab-local state")
         elif any(value is None for value in target_values):
             raise ValueError("tab interaction correlation fields must coexist")
@@ -395,7 +390,6 @@ class CommandState:
         if self.user_text is not None and not isinstance(self.user_text, str):
             raise TypeError("user_text must be a string or None")
         checkable = {
-            CommandId.VIEW_MEDIA_PANEL,
             CommandId.VIEW_THEME_LIGHT,
             CommandId.VIEW_THEME_DARK,
             CommandId.PLAYBACK_TOGGLE,
@@ -661,10 +655,7 @@ class CommandShellEffect:
             raise TypeError("kind must be a CommandShellEffectKind")
         if not isinstance(self.origin, WorkspaceCommandOrigin):
             raise TypeError("origin must be a WorkspaceCommandOrigin")
-        panel = self.kind in {
-            CommandShellEffectKind.SET_MEDIA_PANEL_VISIBLE,
-            CommandShellEffectKind.SET_EXPORT_PANEL_VISIBLE,
-        }
+        panel = self.kind is CommandShellEffectKind.SET_EXPORT_PANEL_VISIBLE
         if panel:
             _strict_bool(self.target_visible, "target_visible")
             if self.origin.target is None or self.output_path is not None:
@@ -901,7 +892,6 @@ _COMMAND_DEFINITIONS = (
     _definition(CommandId.EDIT_SPLIT, _F, FocusScope.TIMELINE, _LOCAL, _NONE, _NO_RESUME, "editing.split", (_T, _P), _PRODUCT, "timeline_split", "edit", "project_edit"),
     _definition(CommandId.EDIT_DELETE, _F, FocusScope.TIMELINE, _LOCAL, _NONE, _NO_RESUME, "editing.delete", (_T, _P), _PRODUCT, "timeline_delete", "edit", "project_edit"),
     _definition(CommandId.EDIT_APPLY_PROGRAM_SETTINGS, _C, None, _LOCAL, (ProgramSettings,), _NO_RESUME, "editing.replace_program_settings", (_T, _P), _PRODUCT, "program_settings_apply", "edit", "project_edit"),
-    _definition(CommandId.VIEW_MEDIA_PANEL, _C, None, _CAPTURE, _NONE, _NO_RESUME, "shell.media_panel", (_T,), _PRODUCT, "media_panel", "view", "effect"),
     _definition(CommandId.VIEW_TIMELINE_ZOOM_IN, _F, FocusScope.TIMELINE, _LOCAL, _NONE, _NO_RESUME, "shell.timeline_zoom", (_T,), _HIDDEN, "zoom", "view", "effect"),
     _definition(CommandId.VIEW_TIMELINE_ZOOM_OUT, _F, FocusScope.TIMELINE, _LOCAL, _NONE, _NO_RESUME, "shell.timeline_zoom", (_T,), _HIDDEN, "zoom", "view", "effect"),
     _definition(CommandId.VIEW_TIMELINE_ZOOM_RESET, _F, FocusScope.TIMELINE, _LOCAL, _NONE, _NO_RESUME, "shell.timeline_zoom", (_T,), _HIDDEN, "zoom", "view", "effect"),
@@ -925,7 +915,7 @@ _COMMAND_REGISTRY = MappingProxyType(
 )
 if (
     tuple(_COMMAND_REGISTRY) != tuple(CommandId)
-    or len(_COMMAND_REGISTRY) != 29
+    or len(_COMMAND_REGISTRY) != 28
     or any(key is not value.command_id for key, value in _COMMAND_REGISTRY.items())
 ):
     raise RuntimeError("Workspace command registry is incomplete or unordered")
@@ -1189,7 +1179,6 @@ class _WorkspaceCommandProjectionOwner:
         selected_clip_ids: tuple[EntityId, ...] | None = None,
         primary_clip_id: EntityId | None = None,
         playhead: Time | None = None,
-        media_panel_visible: bool | None = None,
         export_panel_visible: bool | None = None,
     ) -> CommandInteractionContext:
         if not isinstance(target, WorkspaceCommandTarget):
@@ -1249,22 +1238,15 @@ class _WorkspaceCommandProjectionOwner:
             next_playhead = record.playhead if playhead is None else playhead
             if not isinstance(next_playhead, Time):
                 raise TypeError("playhead must be a Time")
-            next_media = (
-                old.media_panel_visible
-                if media_panel_visible is None
-                else media_panel_visible
-            )
             next_export = (
                 old.export_panel_visible
                 if export_panel_visible is None
                 else export_panel_visible
             )
-            _strict_bool(next_media, "media_panel_visible")
             _strict_bool(next_export, "export_panel_visible")
             runtime_changed = (
                 selection_changed
                 or next_playhead != record.playhead
-                or next_media != old.media_panel_visible
                 or next_export != old.export_panel_visible
             )
             runtime_revision = old.runtime_revision
@@ -1289,7 +1271,6 @@ class _WorkspaceCommandProjectionOwner:
                 next_ime,
                 next_drag,
                 selection,
-                next_media,
                 next_export,
                 self._theme_light_active,
             )
@@ -1445,7 +1426,6 @@ class _WorkspaceCommandProjectionOwner:
             False,
             False,
             selection,
-            False,
             False,
             self._theme_light_active,
         )
@@ -1725,7 +1705,6 @@ class WorkspaceCommandRouter:
         selected_clip_ids: tuple[EntityId, ...] | None = None,
         primary_clip_id: EntityId | None = None,
         playhead: Time | None = None,
-        media_panel_visible: bool | None = None,
         export_panel_visible: bool | None = None,
     ) -> CommandInteractionContext:
         return self._projection.update_interaction(
@@ -1737,7 +1716,6 @@ class WorkspaceCommandRouter:
             selected_clip_ids=selected_clip_ids,
             primary_clip_id=primary_clip_id,
             playhead=playhead,
-            media_panel_visible=media_panel_visible,
             export_panel_visible=export_panel_visible,
         )
 
@@ -2228,11 +2206,7 @@ class WorkspaceCommandRouter:
             kind = _EFFECT_KINDS[origin.command_id]
             target_visible: bool | None = None
             output_path: Path | None = None
-            if kind is CommandShellEffectKind.SET_MEDIA_PANEL_VISIBLE:
-                if projection is None:
-                    raise AssertionError("media panel effect requires target projection")
-                target_visible = not projection.interaction.media_panel_visible
-            elif kind is CommandShellEffectKind.SET_EXPORT_PANEL_VISIBLE:
+            if kind is CommandShellEffectKind.SET_EXPORT_PANEL_VISIBLE:
                 if projection is None:
                     raise AssertionError("export panel effect requires target projection")
                 target_visible = not projection.interaction.export_panel_visible
@@ -2765,7 +2739,6 @@ _DIRECT_LIFECYCLE = {
     CommandId.APPLICATION_EXIT,
 }
 _EFFECT_COMMANDS = {
-    CommandId.VIEW_MEDIA_PANEL,
     CommandId.VIEW_THEME_LIGHT,
     CommandId.VIEW_THEME_DARK,
     CommandId.EXPORT_OPEN_PANEL,
@@ -2773,7 +2746,6 @@ _EFFECT_COMMANDS = {
     CommandId.HELP_ABOUT,
 }
 _EFFECT_KINDS = {
-    CommandId.VIEW_MEDIA_PANEL: CommandShellEffectKind.SET_MEDIA_PANEL_VISIBLE,
     CommandId.VIEW_THEME_LIGHT: CommandShellEffectKind.ACTIVATE_LIGHT_THEME,
     CommandId.VIEW_THEME_DARK: CommandShellEffectKind.ACTIVATE_DARK_THEME,
     CommandId.EXPORT_OPEN_PANEL: CommandShellEffectKind.SET_EXPORT_PANEL_VISIBLE,
@@ -3276,8 +3248,6 @@ def _checked_value(
     interaction: CommandInteractionContext,
     preview: PreviewCommandObservation | None,
 ) -> bool | None:
-    if command_id is CommandId.VIEW_MEDIA_PANEL:
-        return interaction.media_panel_visible
     if command_id is CommandId.EXPORT_OPEN_PANEL:
         return interaction.export_panel_visible
     if command_id is CommandId.PLAYBACK_TOGGLE:
@@ -3287,7 +3257,6 @@ def _checked_value(
 
 def _default_checked(command_id: CommandId) -> bool | None:
     return False if command_id in {
-        CommandId.VIEW_MEDIA_PANEL,
         CommandId.EXPORT_OPEN_PANEL,
         CommandId.PLAYBACK_TOGGLE,
     } else None

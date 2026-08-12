@@ -5,6 +5,7 @@ from fractions import Fraction
 from importlib import import_module
 from pathlib import Path
 from struct import unpack
+from threading import Event
 from types import ModuleType
 from typing import Any, TypeAlias
 
@@ -18,6 +19,8 @@ from .probe import (
     MediaProbe,
     ProbedAudioStream,
     ProbedVideoStream,
+    _MediaProbeCancelled,
+    _check_cancelled,
 )
 
 
@@ -60,9 +63,15 @@ class _RawAudioProbe:
 _RawStreamProbe: TypeAlias = _RawVideoProbe | _RawAudioProbe
 
 
-def probe_with_pyav(path: Path, mode: CadenceProbeMode) -> MediaProbe:
+def probe_with_pyav(
+    path: Path,
+    mode: CadenceProbeMode,
+    *,
+    cancel_event: Event | None = None,
+) -> MediaProbe:
+    _check_cancelled(cancel_event)
     av = _load_pyav()
-    headers = _read_headers(av, path)
+    headers = _read_headers(av, path, cancel_event=cancel_event)
 
     ignored_streams: list[IgnoredStream] = []
     supported_headers: list[_StreamHeader] = []
@@ -97,13 +106,25 @@ def probe_with_pyav(path: Path, mode: CadenceProbeMode) -> MediaProbe:
     raw_streams: list[_RawStreamProbe] = []
     diagnostics: list[MediaDiagnostic] = []
     for header in supported_headers:
+        _check_cancelled(cancel_event)
         rate_diagnostic = _header_rate_diagnostic(header)
         if rate_diagnostic is not None:
             diagnostics.append(rate_diagnostic)
         if header.stream_type == "video":
-            raw, stream_diagnostics = _probe_video(av, path, header, mode)
+            raw, stream_diagnostics = _probe_video(
+                av,
+                path,
+                header,
+                mode,
+                cancel_event=cancel_event,
+            )
         else:
-            raw, stream_diagnostics = _probe_audio(av, path, header)
+            raw, stream_diagnostics = _probe_audio(
+                av,
+                path,
+                header,
+                cancel_event=cancel_event,
+            )
         raw_streams.append(raw)
         diagnostics.extend(stream_diagnostics)
 
@@ -170,9 +191,16 @@ def _load_pyav() -> ModuleType:
         ) from error
 
 
-def _read_headers(av: ModuleType, path: Path) -> tuple[_StreamHeader, ...]:
+def _read_headers(
+    av: ModuleType,
+    path: Path,
+    *,
+    cancel_event: Event | None = None,
+) -> tuple[_StreamHeader, ...]:
+    _check_cancelled(cancel_event)
     container = _open_input(av, path, error_code="media_open_failed")
     try:
+        _check_cancelled(cancel_event)
         headers = tuple(_stream_header(stream) for stream in container.streams)
     except MediaError:
         raise
@@ -259,7 +287,10 @@ def _probe_video(
     path: Path,
     header: _StreamHeader,
     mode: CadenceProbeMode,
+    *,
+    cancel_event: Event | None = None,
 ) -> tuple[_RawVideoProbe, tuple[MediaDiagnostic, ...]]:
+    _check_cancelled(cancel_event)
     container = _open_input(av, path, error_code="media_probe_failed")
     try:
         stream = _select_container_stream(container, header)
@@ -277,6 +308,7 @@ def _probe_video(
     try:
         try:
             for frame in container.decode(stream):
+                _check_cancelled(cancel_event)
                 decoded_frame_count += 1
                 frame_matrix = _frame_display_matrix(frame, header.container_stream_index)
                 if frame_matrix is not None:
@@ -298,6 +330,8 @@ def _probe_video(
                         presentation_times.append(presentation_time)
                 elif header_start is not None or first_frame_time is not None:
                     break
+        except _MediaProbeCancelled:
+            raise
         except MediaError:
             raise
         except (OSError, av.error.FFmpegError) as error:
@@ -387,7 +421,10 @@ def _probe_audio(
     av: ModuleType,
     path: Path,
     header: _StreamHeader,
+    *,
+    cancel_event: Event | None = None,
 ) -> tuple[_RawAudioProbe, tuple[MediaDiagnostic, ...]]:
+    _check_cancelled(cancel_event)
     container = _open_input(av, path, error_code="media_probe_failed")
     try:
         stream = _select_container_stream(container, header)
@@ -401,10 +438,13 @@ def _probe_audio(
     try:
         try:
             for frame in container.decode(stream):
+                _check_cancelled(cancel_event)
                 decoded_frame_count += 1
                 first_frame_time = _frame_presentation_time(frame)
                 if header_start is not None or first_frame_time is not None:
                     break
+        except _MediaProbeCancelled:
+            raise
         except (OSError, av.error.FFmpegError) as error:
             decode_error = error
         except Exception as error:

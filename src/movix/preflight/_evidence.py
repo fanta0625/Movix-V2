@@ -13,6 +13,7 @@ from movix.media import (
     ExpectedAssetMediaBaselineView,
     MediaBaselineChanged,
     MediaBaselineComparison,
+    MediaObservationWorkKey,
 )
 from movix.program import (
     ProgramCapabilityRequirement,
@@ -126,12 +127,28 @@ class ProgramStreamEvidence:
 
 
 @dataclass(frozen=True, slots=True)
+class ProgramAssetObservationProvenance:
+    work_key: MediaObservationWorkKey
+    evidence_id: str
+    evidence_set_id: str
+    revision: int
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.work_key, MediaObservationWorkKey):
+            raise TypeError("work_key must be a MediaObservationWorkKey")
+        _require_id(self.evidence_id, "evidence_id")
+        _require_id(self.evidence_set_id, "evidence_set_id")
+        _require_revision(self.revision, "revision")
+
+
+@dataclass(frozen=True, slots=True)
 class ProgramAssetEvidence:
     asset_id: str
     expected_baseline: ExpectedAssetMediaBaselineView | None
     observation: AssetMediaObservation
     comparison: MediaBaselineComparison | None
     streams: tuple[ProgramStreamEvidence, ...]
+    observation_provenance: ProgramAssetObservationProvenance
 
     def __post_init__(self) -> None:
         _require_id(self.asset_id, "asset_id")
@@ -153,6 +170,13 @@ class ProgramAssetEvidence:
             + _MEDIA_COMPARISON_TYPES,
         ):
             raise TypeError("comparison must be a public MediaBaselineComparison or None")
+        if not isinstance(
+            self.observation_provenance,
+            ProgramAssetObservationProvenance,
+        ):
+            raise TypeError(
+                "observation_provenance must be a ProgramAssetObservationProvenance"
+            )
         if not isinstance(self.streams, tuple):
             raise TypeError("streams must be a tuple")
         if any(not isinstance(value, ProgramStreamEvidence) for value in self.streams):
@@ -172,8 +196,8 @@ class ProgramMediaEvidenceSet:
     program_correlation: ProgramInputCorrelation
     source_context_id: str
     source_context_revision: int
-    accepted_baseline_set_id: str
-    accepted_baseline_revision: int
+    expected_media_set_id: str
+    expected_media_revision: int
     assets: tuple[ProgramAssetEvidence, ...]
 
     def __post_init__(self) -> None:
@@ -183,10 +207,10 @@ class ProgramMediaEvidenceSet:
             raise TypeError("program_correlation must be a ProgramInputCorrelation")
         _require_id(self.source_context_id, "source_context_id")
         _require_revision(self.source_context_revision, "source_context_revision")
-        _require_id(self.accepted_baseline_set_id, "accepted_baseline_set_id")
+        _require_id(self.expected_media_set_id, "expected_media_set_id")
         _require_revision(
-            self.accepted_baseline_revision,
-            "accepted_baseline_revision",
+            self.expected_media_revision,
+            "expected_media_revision",
         )
         if not isinstance(self.assets, tuple):
             raise TypeError("assets must be a tuple")

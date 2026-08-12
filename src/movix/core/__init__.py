@@ -1,20 +1,12 @@
 """Public API for the native Movix Project model."""
 
-from ._project_json_v03 import (
-    PROJECT_JSON_LEGACY_SCHEMAS,
-    PROJECT_JSON_SCHEMA,
-    PROJECT_JSON_SUPPORTED_SCHEMAS,
-    ProjectFormatError,
-    ProjectFormatErrorCode,
-)
-from ._project_migration import (
-    ProjectMigrationError,
-    ProjectMigrationErrorCode,
-    ProjectMigrationIntent,
-    ProjectMigrationKind,
-    ProjectMigrationMode,
-    ProjectMigrationResult,
-    migrate_legacy_project,
+from ._project_document_fields import ProjectFormatError, ProjectFormatErrorCode
+from ._project_json_v04 import (
+    PROJECT_JSON_V04_SCHEMA as PROJECT_JSON_SCHEMA,
+    target_project_from_v04_bytes,
+    target_project_from_v04_dict,
+    target_project_to_v04_bytes,
+    target_project_to_v04_dict,
 )
 from ._project_semantic_snapshot import (
     ProjectSemanticSnapshot,
@@ -47,12 +39,11 @@ from ._expected_media_baseline import (
 from ._media_locator_codec import (
     MediaLocatorCodecError,
     ProjectDocumentContext,
-    decode_legacy_media_locator,
+    decode_local_media_locator,
 )
 from ._media_target import (
     LocalSemanticMediaTarget,
     MediaPathFlavor,
-    OpaqueLegacyMediaTarget,
     SemanticMediaTarget,
 )
 from .models import (
@@ -90,7 +81,6 @@ __all__ = [
     "MediaPathFlavor",
     "MediaClip",
     "Metadata",
-    "OpaqueLegacyMediaTarget",
     "PhysicalStreamSignature",
     "ProgramCanvas",
     "ProgramSettings",
@@ -98,15 +88,7 @@ __all__ = [
     "ProjectDocumentContext",
     "ProjectFormatError",
     "ProjectFormatErrorCode",
-    "PROJECT_JSON_LEGACY_SCHEMAS",
     "PROJECT_JSON_SCHEMA",
-    "PROJECT_JSON_SUPPORTED_SCHEMAS",
-    "ProjectMigrationError",
-    "ProjectMigrationErrorCode",
-    "ProjectMigrationIntent",
-    "ProjectMigrationKind",
-    "ProjectMigrationMode",
-    "ProjectMigrationResult",
     "ProjectSemanticSnapshot",
     "ResolvedVideoContent",
     "ResolvedVideoGap",
@@ -130,8 +112,11 @@ __all__ = [
     "VideoStream",
     "VideoTimeResolution",
     "create_project_semantic_snapshot",
-    "decode_legacy_media_locator",
+    "decode_local_media_locator",
     "ExpectedMediaBaseline",
-    "migrate_legacy_project",
     "resolve_video_at",
+    "target_project_from_v04_bytes",
+    "target_project_from_v04_dict",
+    "target_project_to_v04_bytes",
+    "target_project_to_v04_dict",
 ]

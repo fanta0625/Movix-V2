@@ -13,6 +13,7 @@
 ## 2. 文档状态、目标与边界
 
 - 状态：**R1j Export / Delivery详细产品需求基线已于2026-07-25通过战略审核，OPEN-010、OPEN-040与OPEN-070～OPEN-074保持锁定。**
+- Media Admission reset状态：`EDL-REQ-024`–`EDL-REQ-033`及相关媒体状态修订已由`REVIEW-DESIGN-V04-ONLY-MEDIA-ADMISSION-RESET-001 = Accepted`锁定；001C3已完成Export唯一owner batch-only admission接线并删除Qt旧调用方，但完整Export / Delivery Product场景仍未完成。
 - 上位产品基线：[`MOVIX_V2_PRODUCT.md`](MOVIX_V2_PRODUCT.md) 与 [`DESKTOP_EDITOR_REQUIREMENTS_V0_1.md`](DESKTOP_EDITOR_REQUIREMENTS_V0_1.md)。
 - 已审核交接来源：[`WORKSPACE_PROJECT_REQUIREMENTS_V0_1.md`](WORKSPACE_PROJECT_REQUIREMENTS_V0_1.md)、[`TIMELINE_EDITING_REQUIREMENTS_V0_1.md`](TIMELINE_EDITING_REQUIREMENTS_V0_1.md)、[`AUDIO_MIXING_REQUIREMENTS_V0_1.md`](AUDIO_MIXING_REQUIREMENTS_V0_1.md)、[`COLOR_MANAGEMENT_REQUIREMENTS_V0_1.md`](COLOR_MANAGEMENT_REQUIREMENTS_V0_1.md)、[`EFFECTS_COMPOSITING_KEYFRAMES_REQUIREMENTS_V0_1.md`](EFFECTS_COMPOSITING_KEYFRAMES_REQUIREMENTS_V0_1.md) 与 [`TITLES_GRAPHICS_CAPTIONS_REQUIREMENTS_V0_1.md`](TITLES_GRAPHICS_CAPTIONS_REQUIREMENTS_V0_1.md)。
 - 当前技术事实入口：[`EXPORT_PLAN_V0_1.md`](../export/EXPORT_PLAN_V0_1.md)、[`EXPORT_COORDINATION_V0_1.md`](../export/EXPORT_COORDINATION_V0_1.md)、[`EXPORT_BACKEND_V0_1.md`](../export/EXPORT_BACKEND_V0_1.md) 与 [`ADR-0002`](../adr/0002-desktop-export-codec-provider-and-distribution.md)。
@@ -184,13 +185,13 @@ R1j Export / Delivery详细产品需求基线已于2026-07-25通过战略审核�
 | `EDL-REQ-051` | 按当前工程重新开始必须重新冻结当前标签的 fresh Project/Sequence/媒体和用户确认的交付设置，建立新任务并完整 preflight。 |
 | `EDL-REQ-052` | 重新开始可以把旧设置作为明确标识的草稿建议，但用户必须看到当前值与旧值差异；不得把预填等同于已确认。 |
 | `EDL-REQ-053` | error/cancelled 只有在完整冻结请求仍可取得时才提供原请求重试；completed、active、draft 或缺失必要冻结事实时不显示可执行的旧请求 Retry。 |
-| `EDL-REQ-054` | 原媒体恢复到旧请求所需的同一可证明 revision 后可以重试；媒体已 changed、Replace、Relink 到不同 revision、Stream 重选或被明确接受为新媒体时，旧请求不得跟随变化。 |
-| `EDL-REQ-055` | changed/unverified/offline/binding/decode 问题通过 Project 中 Relink、Replace、接受媒体或重选 Stream 解决后，只影响当前 Project与新的重新开始任务，不回写旧冻结请求。 |
+| `EDL-REQ-054` | 原媒体恢复到旧请求所需的同一可证明revision后可以重试；媒体已changed、Replace、Relink到不同revision或Stream重选时，旧请求不得跟随变化。 |
+| `EDL-REQ-055` | changed/offline/binding/decode问题通过Project中的Relink、Replace或重选Stream解决后，只影响当前Project与新的重新开始任务，不回写旧冻结请求；unverified在fresh完整observation、严格binding与全部Export能力满足时可建立新请求。 |
 | `EDL-REQ-056` | 目标路径不变但目标在外部发生变化时，旧覆盖确认失效；原请求重试必须重新显示该准确路径的冲突并获得新确认，或保持阻止。 |
 | `EDL-REQ-057` | 原请求Retry只使用原目标；失败任务的旧冻结请求仍完整有效时，提供“以此版本导出到新目标”，完整preflight并确认准确新目标及覆盖状态后建立新请求和新任务，不读取当前工程新编辑或设置。旧冻结事实不完整、媒体revision无法证明或能力不再支持时阻止该入口。 |
 | `EDL-REQ-058` | provider/capability 在重试时不再支持原设置，任务应以 capability 错误阻止；不得换 provider 后仍称为同一原请求重试。 |
 | `EDL-REQ-059` | 旧请求因应用重启、保留期限、缺失输入或政策升级而 invalid 时，用户能看见原因、仍可查看的旧摘要，以及按当前工程新建导出的入口。 |
-| `EDL-REQ-060` | Retry、Relink、Replace、接受媒体、替换字体、修改交付设置和按当前工程重新开始必须是不同动作；恢复建议不得解析英文 message。 |
+| `EDL-REQ-060` | Retry、Recheck、Relink、Replace、替换字体、修改交付设置和按当前工程重新开始必须是不同动作；它们均不得隐式建立baseline，恢复建议不得解析英文message。 |
 
 ## 8. P1 专业交付用途、Preset 与控制
 
@@ -291,7 +292,7 @@ R1j Export / Delivery详细产品需求基线已于2026-07-25通过战略审核�
 
 | 错误族 | 用户必须看见的区别 | 典型恢复 |
 | --- | --- | --- |
-| media offline / changed / unverified | 找不到、与预期变化、尚无可信 baseline 是不同事实 | 恢复文件、Relink、Replace、接受媒体后新建导出 |
+| media offline / changed / unverified | 找不到、与预期变化、没有持久变化比较基准是不同事实 | offline/changed走恢复、Relink或Replace；unverified取得fresh完整证据后新建导出 |
 | binding / stream | 不能证明所选物理 Stream | 严格重选或修复，不猜其他流 |
 | decode | 已有引用但无法可靠读取内容 | 修复媒体/runtime后重试或新建 |
 | effect | missing、unsupported、runtime failure 与参数非法 | 修复/移除/修改设置后新建，不静默 bypass |
@@ -312,7 +313,7 @@ R1j Export / Delivery详细产品需求基线已于2026-07-25通过战略审核�
 | `EDL-REQ-126` | capability错误必须列出不支持的冻结组合；不得建议会改变结果但未让用户确认的静默fallback。 |
 | `EDL-REQ-127` | target、覆盖、磁盘、权限和publication错误必须说明旧目标是否保持、临时文件是否清理以及哪些输出未发布。 |
 | `EDL-REQ-128` | 未知错误仍须保留任务、阶段、影响范围和诊断入口；不得清除冻结摘要或建议无差别接受媒体。 |
-| `EDL-REQ-129` | Retry、Relink、Replace、接受媒体、重选Stream、替换字体、修改Project、修改交付设置和按当前工程重新开始均保持独立名称与结果。 |
+| `EDL-REQ-129` | Retry、Recheck、Relink、Replace、重选Stream、替换字体、修改Project、修改交付设置和按当前工程重新开始均保持独立名称与结果；不存在Accept Current Media动作。 |
 | `EDL-REQ-130` | 单文件失败/取消/stale时Project、history、dirty、原媒体和既有目标保持不变；多文件逐项原子结果只改变各自准确目标，不回滚其他成功项，也不反写Project。 |
 | `EDL-REQ-131` | 发布前失败不得留下可被普通 Open Output 当作成功的最终文件；发布后的外部文件被用户修改不反向改变任务当时的成功事实。 |
 | `EDL-REQ-132` | 恢复操作若会修改 Project，必须由所属领域形成自己的显式、原子、可撤销事务；Delivery 不代为提交。 |
@@ -326,7 +327,7 @@ R1j Export / Delivery详细产品需求基线已于2026-07-25通过战略审核�
 | `EDL-REQ-135` | Audio能力不能执行冻结mix、channel layout、effect或时间政策时在启动前阻止；不得输出旧mix、错误声道、静音或部分Track冒充成功。 |
 | `EDL-REQ-136` | 响度分析/normalization与最终Delivery标准保持不同概念；首次P1受控用途不自动承诺具体响度标准，后续增加标准须独立评审且不得越权改写R1f。 |
 | `EDL-REQ-137` | Color 使用冻结的input interpretation、program color intent与已交付校色；monitor、显示器、scope、safe area、overlay、zoom和bypass不进入输出。 |
-| `EDL-REQ-138` | 颜色missing metadata必须按R1g/`OPEN-037`绑定准确标签、Asset/Stream、media revision与fresh observation后由用户明确确认；未确认以及conflict、unknown、unsupported、unverified、changed或stale均阻止可靠Export，当前backend默认或技术假设不能替代该确认。 |
+| `EDL-REQ-138` | 颜色missing metadata必须按R1g/`OPEN-037`绑定准确标签、Asset/Stream、media revision与fresh observation后由用户明确确认；未确认以及conflict、unknown、unsupported、changed或stale均阻止可靠Export。仅baseline为空的unverified不替代颜色确认，也不在其他证据满足时单独阻止；当前backend默认或技术假设不能替代该确认。 |
 | `EDL-REQ-139` | 交付色彩目标与program color intent、preset用途和执行能力不一致时明确阻止或要求用户修改设置；不让provider默认决定。 |
 | `EDL-REQ-140` | Effects 使用冻结的stack、Transform、Opacity、compositing、transition、mask和keyframe节目意图；missing/unsupported/failure不得静默bypass。 |
 | `EDL-REQ-141` | Titles/Graphics 使用冻结文字、形状、布局、字体、颜色、Fade和Timeline合成语义；字体fallback受限预览不成为可靠输出输入。 |
@@ -372,7 +373,7 @@ R1j Export / Delivery详细产品需求基线已于2026-07-25通过战略审核�
 | --- | --- | --- | --- |
 | Core Project | 每标签持久工程真相与合法节目承载 | 冻结可消费的Project版本 | 反写Project、创建第二份节目模型 |
 | Timeline | Sequence、轨道、Clip、节目内容结束、精确时间和显式范围 | 冻结Sequence与范围、拥有任务目标/结果 | 用navigation/playhead/像素重算时间 |
-| Media | Asset/Stream identity、binding、expected revision、offline/changed/unverified、Relink/Replace | 冻结媒体依赖、检查并报告可用性 | 接受媒体、猜Stream、改变revision |
+| Media | Asset/Stream identity、binding、可空expected revision、offline/changed/unverified、Relink/Replace | 冻结媒体依赖、检查并报告可用性 | 建立baseline、猜Stream、改变revision |
 | Audio | Project/program mix与节目音频意图 | 交付冻结mix及其结果 | 读取监听音量、meter或选择DSP架构 |
 | Color | input interpretation、program color intent与校色 | 交付冻结色彩意图并报告确认/假设 | 用monitor/backend默认替代产品确认 |
 | Effects | transition/effect/compositing/mask/keyframe语义 | 消费冻结效果结果 | 静默bypass或设计render graph |
@@ -405,7 +406,7 @@ R1j Export / Delivery详细产品需求基线已于2026-07-25通过战略审核�
 | `EDL-SC-014` | 10:00任务失败 -> 10:05修改字幕和mix -> 查看恢复动作 | 并列显示“重试原任务”和“按当前工程新建导出”，且执行前能分辨旧冻结版与当前版；任何动作都不暗中混合版本 | `EDL-REQ-048`–`EDL-REQ-052`、`OPEN-010` |
 | `EDL-SC-015` | 对失败任务执行原请求Retry | 新执行从头开始，仍使用原Project/媒体/目标/设置；不续写temp、不读取新编辑 | `EDL-REQ-049`–`EDL-REQ-050` |
 | `EDL-SC-016` | 对失败任务按当前工程重新开始 | 新任务重新冻结并preflight；旧设置若预填清楚标为草稿，当前差异可见 | `EDL-REQ-051`–`EDL-REQ-052` |
-| `EDL-SC-017` | 失败后替换媒体、Relink不同revision、重选Stream或接受新媒体，再点原Retry | 旧请求不跟随Project变化；显示invalid/blocked并引导按当前工程新建 | `EDL-REQ-053`–`EDL-REQ-055` |
+| `EDL-SC-017` | 失败后正式Import新Asset、Replace、Relink不同revision或重选Stream，再点原Retry | 旧请求不跟随Project变化；显示invalid/blocked并引导按当前工程新建 | `EDL-REQ-053`–`EDL-REQ-055` |
 | `EDL-SC-018` | provider/capability变化后Retry原任务 | 明确报告原组合不再支持，不换provider；当前工程新建仍需用户选择受支持设置 | `EDL-REQ-058`–`EDL-REQ-060` |
 | `EDL-SC-019` | 浏览首次P1交付入口，不查看codec详情先选择用途 | 用户从本地审阅/分享、高质量本地母版或字幕交付的用途、文件结果和限制选择；可复制preset并展开受控技术值，无通用命名版本工作台或跨工程批次入口 | `EDL-REQ-061`–`EDL-REQ-082`、`OPEN-040` |
 | `EDL-SC-020` | 复制内置preset -> 改名/修改/保存 -> 删除 -> 恢复默认 | 内置不被改写；用户preset生命周期清楚；恢复默认不删除用户内容 | `EDL-REQ-066`–`EDL-REQ-072` |

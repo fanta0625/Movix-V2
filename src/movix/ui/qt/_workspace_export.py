@@ -5,7 +5,7 @@ from typing import Callable
 from uuid import uuid4
 
 try:
-    from PySide6.QtCore import QObject, QTimer
+    from PySide6.QtCore import QEventLoop, QObject, Qt, QTimer, Signal, Slot
 except ModuleNotFoundError as error:
     if error.name == "PySide6":
         raise ModuleNotFoundError(
@@ -23,20 +23,34 @@ from movix.app import (
     ExitTaskKind,
     ExitTaskObservation,
     ExitTaskPhase,
+    ProjectSession,
 )
-from movix.core import EntityId, ProgramCanvas, Project
+from movix.app import build_media_observation_batch_plan
+from movix.core import (
+    EntityId,
+    ProgramCanvas,
+    Project,
+)
 from movix.export import (
     ExportBackendPort,
     ExportCoordinator,
     ExportCoordinatorError,
     ExportError,
+    ExportProgramPreflightResult,
     ExportReceipt,
     ExportState,
     ExportStatus,
     LIBX264_REFERENCE_V1,
     PyAVExportBackend,
-    SourceRevisionContext,
     STANDARD_H264_SDR_V2,
+    evaluate_export_program_preflight,
+)
+from movix.media import (
+    MediaObservationBatchDelivery,
+    MediaObservationBatchSubscription,
+    MediaObservationFailureReason,
+    MediaObservationLifecycle,
+    MediaObservationOwner,
 )
 
 from .export_panel import ExportPanel
@@ -45,6 +59,31 @@ from .export_panel import ExportPanel
 _ACTIVE_EXPORT_STATUSES = frozenset(
     {ExportStatus.PREFLIGHT, ExportStatus.RUNNING, ExportStatus.CANCELLING}
 )
+
+
+class _DeferredExportBackend:
+    """Instantiate the real backend only after final media admission."""
+
+    def __init__(self, factory: Callable[[], ExportBackendPort]) -> None:
+        self._factory = factory
+        self._backend: ExportBackendPort | None = None
+
+    def run(self, request, callbacks):
+        if self._backend is None:
+            self._backend = self._factory()
+        return self._backend.run(request, callbacks)
+
+    def cancel(self, job_id: str) -> None:
+        if self._backend is not None:
+            self._backend.cancel(job_id)
+
+    def close(self) -> None:
+        if self._backend is not None:
+            self._backend.close()
+
+
+class _ObservationSignals(QObject):
+    completed = Signal(object)
 
 
 class _WorkspaceExportRuntime(QObject):
@@ -58,6 +97,8 @@ class _WorkspaceExportRuntime(QObject):
         runtime_id: EntityId,
         runtime_generation: int,
         project: Project,
+        project_revision: int,
+        session: ProjectSession,
         project_path: Path,
         panel: ExportPanel,
         parent: QObject,
@@ -66,6 +107,7 @@ class _WorkspaceExportRuntime(QObject):
             ["_WorkspaceExportRuntime", ExportCommandObservation, EntityId | None, EntityId | None],
             bool,
         ],
+        observation_owner: MediaObservationOwner,
         backend: ExportBackendPort | None = None,
         poll_interval_ms: int = 50,
     ) -> None:
@@ -76,18 +118,27 @@ class _WorkspaceExportRuntime(QObject):
         self._runtime_generation = runtime_generation
         self._project_id = project.id
         self._timeline_id = project.sequence.timeline_id
+        self._project = project
+        self._project_revision = project_revision
+        self._session = session
+        self._job_project: Project | None = None
+        self._job_project_revision: int | None = None
+        self._job_source_context: tuple[str, int] | None = None
+        self._job_program: object | None = None
         self._project_path = project_path
         self._program_canvas = project.sequence.program_settings.canvas
         self._panel = panel
         self._command_callback = command_callback
         self._observation_callback = observation_callback
+        self._observation_owner = observation_owner
         self._coordinator = ExportCoordinator(
-            project=project,
-            timeline_id=self._timeline_id,
-            backend=backend if backend is not None else PyAVExportBackend(),
+            backend=(
+                backend
+                if backend is not None
+                else _DeferredExportBackend(PyAVExportBackend)
+            ),
             profile_family=STANDARD_H264_SDR_V2,
             provider_variant=LIBX264_REFERENCE_V1,
-            source_context=_source_context(project_path),
         )
         self._binding_token = object()
         self._closed = False
@@ -96,6 +147,16 @@ class _WorkspaceExportRuntime(QObject):
         self._last_observation: ExportCommandObservation | None = None
         self._task_observation_id: EntityId | None = None
         self._task_cancel_requested = False
+        self._batch_subscription: MediaObservationBatchSubscription | None = None
+        self._batch_wait_loop: QEventLoop | None = None
+        self._batch_delivery: MediaObservationBatchDelivery | None = None
+        self._batch_wait_error: CommandOwnerError | None = None
+        self._request_revision = 0
+        self._signals = _ObservationSignals(self)
+        self._signals.completed.connect(
+            self._receive_batch,
+            Qt.ConnectionType.QueuedConnection,
+        )
         self._timer = QTimer(self)
         self._timer.setInterval(poll_interval_ms)
         self._timer.timeout.connect(self.pump)
@@ -188,8 +249,22 @@ class _WorkspaceExportRuntime(QObject):
         self, payload: ExportStartCommandPayload
     ) -> tuple[ExportCommandObservation, EntityId | None, CommandOwnerError | None]:
         self._ensure_open()
+        admission = self._preflight(
+            self._project,
+            self._project_revision,
+            f"export-{self._runtime_id}-{self._project_revision}",
+            None,
+        )
+        preflight_error = (
+            admission if isinstance(admission, CommandOwnerError) else None
+        )
+        program = None if preflight_error is not None else admission
+        if preflight_error is not None or program is None:
+            assert preflight_error is not None
+            return self.observe_export(), None, preflight_error
         try:
-            state = self._coordinator._start_for_program(
+            state = self._coordinator.start(
+                program=program,
                 target_path=str(payload.target),
                 replace_existing=payload.replace_existing,
             )
@@ -198,6 +273,14 @@ class _WorkspaceExportRuntime(QObject):
         self._project_panel(state)
         if state.status is ExportStatus.ERROR and self._coordinator.last_request is None:
             return self.observe_export(), None, _state_error(state, "start")
+        context = self._session._observe_source_context()
+        self._job_project = self._project
+        self._job_project_revision = self._project_revision
+        self._job_source_context = (
+            context.source_context_id,
+            context.source_context_revision,
+        )
+        self._job_program = program
         return self.observe_export(), _require_job_id(state), None
 
     def cancel_export(
@@ -214,6 +297,45 @@ class _WorkspaceExportRuntime(QObject):
         self,
     ) -> tuple[ExportCommandObservation, EntityId | None, CommandOwnerError | None]:
         self._ensure_open()
+        if (
+            self._job_project is None
+            or self._job_project_revision is None
+            or self._job_source_context is None
+            or self._job_program is None
+        ):
+            return (
+                self.observe_export(),
+                None,
+                CommandOwnerError(
+                    "export",
+                    "retry_unavailable",
+                    "There is no frozen Export Program to retry",
+                    phase="retry",
+                ),
+            )
+        admission = self._preflight(
+            self._job_project,
+            self._job_project_revision,
+            f"export-retry-{self._runtime_id}-{self._job_project_revision}",
+            self._job_source_context,
+        )
+        preflight_error = (
+            admission if isinstance(admission, CommandOwnerError) else None
+        )
+        program = None if preflight_error is not None else admission
+        if preflight_error is not None:
+            return self.observe_export(), None, preflight_error
+        if program != self._job_program:
+            return (
+                self.observe_export(),
+                None,
+                CommandOwnerError(
+                    "export",
+                    "delivery_program_changed",
+                    "Frozen Export Program no longer matches fresh preflight",
+                    phase="preflight",
+                ),
+            )
         try:
             state = self._coordinator.retry()
         except ExportCoordinatorError as error:
@@ -287,17 +409,189 @@ class _WorkspaceExportRuntime(QObject):
             self._task_cancel_requested = True
             self._coordinator.cancel()
 
-    def refresh_project(self, project: Project, project_path: Path) -> None:
+    def refresh_project(
+        self,
+        project: Project,
+        project_path: Path,
+        project_revision: int,
+    ) -> None:
         self._ensure_open()
         if project.id != self._project_id or project.sequence.timeline_id != self._timeline_id:
             raise ValueError("Export runtime Project identity cannot change")
-        self._coordinator._refresh_project(
-            project,
-            source_context=_source_context(project_path),
-        )
+        self._invalidate_batch(stale=True)
+        self._project = project
+        self._project_revision = project_revision
         self._project_path = project_path
         self._program_canvas = project.sequence.program_settings.canvas
         self.pump()
+
+    def _preflight(
+        self,
+        project: Project,
+        project_revision: int,
+        request_id: str,
+        source_context: tuple[str, int] | None = None,
+    ) -> object | CommandOwnerError:
+        context = self._session._observe_source_context()
+        context_id, context_revision = source_context or (
+            context.source_context_id,
+            context.source_context_revision,
+        )
+        self._request_revision += 1
+        try:
+            plan = build_media_observation_batch_plan(
+                project,
+                session_id=self._session_id,
+                project_revision=project_revision,
+                tab_id=self._tab_id,
+                runtime_id=self._runtime_id,
+                runtime_generation=self._runtime_generation,
+                source_context_id=context_id,
+                source_context_revision=context_revision,
+            )
+        except Exception as error:
+            return CommandOwnerError(
+                "export",
+                "media_observation_unavailable",
+                str(error),
+                phase="preflight",
+            )
+        loop = QEventLoop(self)
+        self._batch_wait_loop = loop
+        self._batch_delivery = None
+        self._batch_wait_error = None
+        try:
+            self._batch_subscription = self._observation_owner.subscribe_batch(
+                plan.request,
+                self._signals.completed.emit,
+            )
+            QTimer.singleShot(30_000, loop.quit)
+            loop.exec()
+        except Exception as error:
+            return CommandOwnerError(
+                "export",
+                "media_observation_unavailable",
+                str(error),
+                phase="preflight",
+            )
+        finally:
+            self._batch_wait_loop = None
+            subscription = self._batch_subscription
+            if subscription is not None:
+                self._observation_owner.cancel_batch(subscription)
+            self._batch_subscription = None
+        if self._batch_wait_error is not None:
+            return self._batch_wait_error
+        batch = self._batch_delivery
+        self._batch_delivery = None
+        if batch is None:
+            return CommandOwnerError(
+                "export",
+                "media_observation_timeout",
+                "Media observation did not produce a final batch result",
+                phase="preflight",
+            )
+        if batch.lifecycle not in (
+            MediaObservationLifecycle.READY,
+            MediaObservationLifecycle.FAILED,
+        ):
+            return CommandOwnerError(
+                "export",
+                batch.lifecycle.value,
+                "Media observation did not reach a final result",
+                phase="preflight",
+            )
+        worker_failure = next(
+            (
+                member
+                for member in batch.members
+                if (
+                    member.lifecycle is MediaObservationLifecycle.FAILED
+                    and member.result is None
+                    and member.failure is not None
+                    and member.failure.reason
+                    is MediaObservationFailureReason.WORKER_FAILED
+                )
+            ),
+            None,
+        )
+        if worker_failure is not None:
+            return CommandOwnerError(
+                "export",
+                MediaObservationFailureReason.WORKER_FAILED.value,
+                worker_failure.failure.message,
+                phase="preflight",
+            )
+        try:
+            result = evaluate_export_program_preflight(
+                project,
+                session_id=self._session_id,
+                project_revision=project_revision,
+                tab_id=self._tab_id,
+                runtime_id=self._runtime_id,
+                runtime_generation=self._runtime_generation,
+                source_context_id=plan.scope.source_context_id,
+                source_context_revision=plan.scope.source_context_revision,
+                request_id=request_id,
+                batch=batch,
+                request_revision=self._request_revision,
+            )
+        except Exception as error:
+            return CommandOwnerError(
+                "export",
+                "media_preflight_invalid",
+                str(error),
+                phase="preflight",
+            )
+        if not isinstance(result, ExportProgramPreflightResult):
+            raise TypeError("Export adapter returned an unsupported result")
+        if result.program is not None:
+            return result.program
+        code, message = _preflight_error(result.result)
+        return CommandOwnerError("export", code, message, phase="preflight")
+
+    @Slot(object)
+    def _receive_batch(self, delivery: object) -> None:
+        if not isinstance(delivery, MediaObservationBatchDelivery):
+            self._batch_wait_error = CommandOwnerError(
+                "export",
+                "media_observation_invalid_delivery",
+                "Media observation owner returned an invalid batch delivery",
+                phase="preflight",
+            )
+            if self._batch_wait_loop is not None:
+                self._batch_wait_loop.quit()
+            return
+        subscription = self._batch_subscription
+        if subscription is None or delivery.subscription_id != subscription.subscription_id:
+            return
+        self._batch_delivery = delivery
+        if self._batch_wait_loop is not None:
+            self._batch_wait_loop.quit()
+
+    def _invalidate_batch(self, *, stale: bool) -> None:
+        subscription = self._batch_subscription
+        if subscription is None:
+            return
+        error = CommandOwnerError(
+            "export",
+            "media_observation_stale" if stale else "media_observation_cancelled",
+            "Media observation batch is no longer current",
+            phase="preflight",
+        )
+        if self._batch_wait_loop is not None:
+            self._batch_wait_error = error
+            if stale:
+                self._observation_owner.mark_batch_stale(subscription)
+            else:
+                self._observation_owner.cancel_batch(subscription)
+            self._batch_wait_loop.quit()
+            return
+        self._batch_subscription = None
+        if stale:
+            self._observation_owner.mark_batch_stale(subscription)
+        else:
+            self._observation_owner.cancel_batch(subscription)
 
     def project_command_snapshot(self, snapshot: CommandStateSnapshot) -> None:
         commands = (
@@ -350,6 +644,7 @@ class _WorkspaceExportRuntime(QObject):
     def close(self) -> None:
         if self._closed:
             return
+        self._invalidate_batch(stale=False)
         if self._coordinator.has_active_job or self._lease_id is not None:
             raise RuntimeError("Active Export must reach terminal before runtime teardown")
         self._timer.stop()
@@ -403,10 +698,6 @@ class _WorkspaceExportRuntime(QObject):
             raise RuntimeError("Export runtime is closed")
 
 
-def _source_context(project_path: Path) -> SourceRevisionContext:
-    return SourceRevisionContext(str(project_path.parent.resolve()))
-
-
 def _require_job_id(state: ExportState) -> EntityId:
     if not isinstance(state.job_id, str) or not state.job_id.strip():
         raise RuntimeError("ExportState has no exact job identity")
@@ -435,6 +726,18 @@ def _canvas_text(canvas: ProgramCanvas) -> str:
     return (
         f"{canvas.width_pixels}×{canvas.height_pixels} "
         f"PAR {ratio.numerator}/{ratio.denominator}"
+    )
+
+
+def _preflight_error(result: object) -> tuple[str, str]:
+    issues = getattr(result, "issues", ())
+    if issues:
+        code = getattr(issues[0], "code", None)
+        return str(getattr(code, "value", "export_preflight_blocked")), str(issues[0])
+    status = getattr(result, "status", None)
+    return (
+        str(getattr(status, "value", "export_preflight_blocked")),
+        "Export preflight blocked",
     )
 
 

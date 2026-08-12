@@ -3,13 +3,14 @@
 ## 1. 文档状态与职责
 
 - 状态：**R1d Preview / Source & Program Monitoring 详细产品需求基线已于2026-07-24通过战略审核，八项产品决定保持锁定。**
+- Media Admission reset状态：`OPEN-051-R`/`OPEN-053-R`及`PM-REQ-073`–`PM-REQ-083`相关修订已由`REVIEW-DESIGN-V04-ONLY-MEDIA-ADMISSION-RESET-001 = Accepted`锁定；001C3已完成Preview与Export的唯一Workspace `MediaObservationOwner` batch-only consumer接线，此后轻量Media Panel与独立Recheck已删除，完整Media Panel尚未实现。001D1 artifact重建、001D2完整自动门与001D4正式`movix`入口人工复验均已通过；完整Preview / Monitoring Product场景仍未完成。
 - 上位产品基线：[`MOVIX_V2_PRODUCT.md`](MOVIX_V2_PRODUCT.md)、[`DESKTOP_EDITOR_REQUIREMENTS_V0_1.md`](DESKTOP_EDITOR_REQUIREMENTS_V0_1.md)、已审核的 [`WORKSPACE_PROJECT_REQUIREMENTS_V0_1.md`](WORKSPACE_PROJECT_REQUIREMENTS_V0_1.md)、[`MEDIA_ASSET_MANAGEMENT_REQUIREMENTS_V0_1.md`](MEDIA_ASSET_MANAGEMENT_REQUIREMENTS_V0_1.md) 与 [`TIMELINE_EDITING_REQUIREMENTS_V0_1.md`](TIMELINE_EDITING_REQUIREMENTS_V0_1.md)。
 - 目标：完整定义第一代 Source Monitor、Program Monitor、transport、seek/scrub、逐帧、source range、timecode、A/V、gap/EOS、编辑刷新、错误恢复、多标签生命周期、Program Canvas/Export 一致性及 P1/P2 专业监看边界。
 - 长期职责：本文经战略审核后成为 Preview / Monitoring 的完整总产品需求；后续只建立 Architecture、ADR、Contract、实施 Plan 或对本文作必要增量修订，不再另建重复的完整 Preview 总需求。
 - 非目标：不设计类、DTO、Protocol、CommandId、QAction、controller、timer、pump、worker、decoder、线程、缓存、音频设备、调度算法、composition root、公共 API 或 Project JSON 字段；不修改 Core/Sequence 映射、Architecture、ADR、Contract、Plan、代码或测试；不授权实现。
 - 编号说明：本文使用 `PM-REQ-###` 标识详细要求，使用 `PM-SC-###` 标识详细验收场景。它们不是新的 R0 Requirement，不改变 R0 的 122 条 Requirement、优先级或行级状态。
 
-本文锁定 `OPEN-005`、`OPEN-006`、`OPEN-017`、`OPEN-030`，并将四项 R1d 决定稳定登记为 `OPEN-057`–`OPEN-060`；同时继承且不重开 `OPEN-020`、`OPEN-029`、`OPEN-031`、`OPEN-039`、`OPEN-053`、`OPEN-056`。第18节记录八项权威结果及未选方案取舍。当前共60项稳定决策，其中41项已锁定、19项待决。战略审核通过只建立Product / Requirements基线，不授权Architecture、ADR、Contract、Project JSON schema、Workspace composition、E2b2d2c3f1或实现。
+本文锁定`OPEN-005`、`OPEN-006`、`OPEN-017`、`OPEN-030`，并将四项R1d决定稳定登记为`OPEN-057`–`OPEN-060`；同时继承`OPEN-020`、`OPEN-029`、`OPEN-031`、`OPEN-039`、`OPEN-056`。旧`OPEN-053`消费限制已由Accepted reset以`OPEN-053-R` supersede；旧全局稳定/锁定数量只解释此前基线，本次不追溯重新计数。战略审核通过只建立Product / Requirements基线，不自动完成Architecture、ADR、Contract、Project JSON schema、Workspace composition或实现。
 
 ## 2. 目标、非目标与关键不变量
 
@@ -43,7 +44,7 @@
 - 节目内容结束时间与 Timeline 可导航范围分离。尾部 marker/playhead 不延长节目或 Export；节目 EOS、gap 和节目结束后位置不得保留上一帧冒充当前内容。
 - Source Monitor 观察 Asset/Stream 的 source presentation time；Program Monitor 观察当前 Sequence 的节目时间。二者的位置、range、状态与错误互不覆盖。
 - Source range 是会话级监看选择，不修改 Project、Timeline、history 或 dirty；向 Timeline 提交时严格服从 R1c 已锁定的 `OPEN-031`。
-- unverified Media 只允许持续明确标识的受限 Source Monitor 验证；禁止 Add、Program Preview 和 Export。设置 Source range 不等于接受媒体。
+- unverified Media必须持续明确标识；fresh完整observation、严格binding及当前consumer能力满足时允许Source、Add、Program Preview和Export。设置Source range、Recheck或Preview成功都不建立baseline。
 - Preview、selection、focus、transport、volume、overlay、zoom、缓存、frame、error 和 task 都不是工程真相。
 - 每个工程标签的 Source/Program position、稳定画面、transport intent、错误和异步结果严格隔离。切换标签时旧 Preview 立即停声、暂停并保留最近稳定位置。
 - Preview 与 Export 使用相同持久 Sequence Canvas 的方向、fit、center 与 black 行为，不 crop、不 stretch，也不按窗口或素材猜 Canvas。
@@ -129,8 +130,8 @@ Monitor 的用户可观察状态由正交维度组成，不以一个模糊的“
 - `PM-REQ-045`：In/Out 必须在当前已确认参与分量的可解释 source presentation 边界内；Set In/Out 越界时拒绝该端点修改、保留原 range 并明确反馈，不能静默裁剪成另一段素材。
 - `PM-REQ-046`：Source position 与 range 独立。seek/step 可以位于 range 内外；设置/清除 range 不自动 seek，除非用户执行明确“转到 In/Out”导航动作。
 - `PM-REQ-047`：Source range 不修改 Project、Timeline、history 或 dirty。向 Timeline 发起 Add/Append/Insert/Overwrite 时，明确 range 按 `OPEN-031` 严格消费；无 range 时只允许 R1c 已锁定的唯一共同完整范围政策。
-- `PM-REQ-048`：unverified Source 可以在持续标识下设置 range，但该范围不等于接受媒体，且 Add、Program Preview、Export 继续阻塞。
-- `PM-REQ-049`：Source range是每标签、按精确Asset + Stream组合保存的会话状态；切回相同组合时恢复，不同组合拥有独立range。兼容且expected media baseline不变的Relink保留range；Replace、Stream重选、changed或无法证明兼容时清除并明确提示。range不进入Project/history/dirty，关闭标签或应用后可以丢失，unverified range不等于接受媒体。
+- `PM-REQ-048`：unverified Source可以在持续标识下设置range；该范围不建立baseline。fresh完整observation、严格binding及当前consumer能力满足时，Add、Program Preview与Export不得仅因baseline为空而阻塞。
+- `PM-REQ-049`：Source range是每标签、按精确Asset + Stream组合保存的会话状态；切回相同组合时恢复，不同组合拥有独立range。兼容且expected media baseline不变的Relink保留range；Replace、Stream重选、changed或无法证明兼容时清除并明确提示。range不进入Project/history/dirty，关闭标签或应用后可以丢失，unverified range不建立baseline。
 - `PM-REQ-050`：受控 Add/Insert/Overwrite 交接必须显示所用 Asset、Stream、range、当前 Program record time 与 target/patch 摘要；Monitor 不计算 placement、track collision、A/V link 或历史事务。
 
 ## 8. Timecode 与位置输入
@@ -179,16 +180,16 @@ Monitor 的用户可观察状态由正交维度组成，不以一个模糊的“
 | --- | --- | --- | --- |
 | offline | 显示引用位置不可用，阻塞对应消费 | 受影响节目区间阻塞/占位，不使用旧缓存 | Relink、Details、返回编辑 |
 | changed | 不用新字节冒充旧Source；可查看影响 | 阻止受影响Program消费 | 恢复原文件、独立Replace、Details |
-| unverified | 允许持续标识的受限Source验证 | 禁止Program Preview | 独立“接受当前媒体”、返回 |
+| unverified | fresh完整observation下允许持续标识的Source验证 | strict binding与能力满足时允许Program Preview | Recheck、Details；不提供Accept动作 |
 | binding mismatch | 文件可访问但严格Stream身份不匹配 | 受影响区间阻塞 | Relink或严格原子Stream重选，按原因区分 |
 | decode failure | binding可用但当前数据无法解码 | 对应区间/流失败 | Retry、Recheck、Details |
 | device failure | Source/Program监听输出不可用 | 先停止有声播放并持续显示错误；用户明确操作后可进入持续标识的visual-only | Retry设备、选择/修复设备、明确进入visual-only |
 | unknown | 显示未知稳定类别与影响 | 不猜恢复建议 | Details、Retry或返回 |
 
 - `PM-REQ-079`：offline、changed、unverified、binding mismatch、decode failure与device failure必须区分，不能用“Media Error”或解析英文message决定恢复动作。device failure先停止有声播放并持续显示错误；只有用户执行明确操作后才进入visual-only，且Retry audio device与进入visual-only是不同动作。
-- `PM-REQ-080`：Retry 只重试同一 Monitor、同一对象、同一位置/播放意图下可重试的失败；它不等于 Replay、Recheck、Relink、Replace、Stream 重选或接受媒体。
+- `PM-REQ-080`：Retry只重试同一Monitor、同一对象、同一位置/播放意图下可重试的失败；它不等于Replay、Recheck、Relink、Replace或Stream重选，也不建立baseline。
 - `PM-REQ-081`：Retry 成功后显示 fresh 位置/状态；失败保留稳定位置与新错误；用户取消/离开等待时不伪造成功或修改工程。
-- `PM-REQ-082`：Relink成功、Replace、Stream重选或接受当前媒体后，相关Source/Program结果全部失效并按fresh媒体状态重新观察。只有兼容且expected media baseline不变的Relink保留既有range；Replace、Stream重选、changed或无法证明兼容时清除range并提示。
+- `PM-REQ-082`：Relink成功、Replace或Stream重选后，相关Source/Program结果全部失效并按fresh媒体状态重新观察。只有兼容且expected media baseline不变的Relink保留既有range；Replace、Stream重选、changed或无法证明兼容时清除range并提示。
 - `PM-REQ-083`：Preview 错误、Retry、Details、等待和取消均不修改 Project、history 或 dirty；只有独立 Media/Timeline事务可以造成持久变化。
 
 ## 13. 多标签、New/Open、关闭与生命周期
@@ -237,7 +238,7 @@ Monitor 的用户可观察状态由正交维度组成，不以一个模糊的“
 | 领域 | 直接拥有 | 向 Preview / Monitoring 提供 | Preview / Monitoring 不得越权 |
 | --- | --- | --- | --- |
 | Workspace | 标签、前台上下文、布局、应用偏好与切换 | 当前标签、焦点、Panel可见性、标签生命周期结果 | 决定多标签对象图或把布局写入Project |
-| Media | Asset/Stream、binding、revision、offline/changed/unverified、Relink/Replace/重选 | 当前可消费Source、display transform、物理状态 | 接受媒体、fallback Stream、修改URI/baseline |
+| Media | Asset/Stream、binding、revision、offline/changed/unverified、Relink/Replace/重选 | 当前可消费Source、display transform、物理状态 | 建立baseline、fallback Stream、修改locator |
 | Timeline | 当前Sequence、Program playhead、节目结束时间、导航范围、edit rate、编辑事务 | Program节目位置、编辑刷新、record time与source range消费结果 | 创建Clip、计算placement、改变EOS/marker |
 | Source Monitor | Asset/Stream源观察、source position、Source In/Out与源transport | 明确source selection与range交接 | 修改Program playhead、Timeline或Project |
 | Program Monitor | 当前Sequence最终节目观察、Program transport、节目timecode与Canvas投影 | seek/step intent和可观察状态 | 读取Source range作为节目真相或修改Sequence |
@@ -301,7 +302,7 @@ P0锁定响应式双Monitor：宽窗口Source与Program并列，窄窗口使用�
 
 ### 18.6 `OPEN-058`：Source range会话保留
 
-锁定方案B：Source range是每标签、按精确Asset + Stream组合保存的会话状态；切回相同组合时恢复，不同组合拥有独立range。兼容且expected media baseline不变的Relink保留range；Replace、Stream重选、changed或无法证明兼容时清除并明确提示。range不进入Project、history或dirty，关闭标签或应用后可以丢失；unverified range不等于接受媒体。
+锁定方案B：Source range是每标签、按精确Asset + Stream组合保存的会话状态；切回相同组合时恢复，不同组合拥有独立range。兼容且expected media baseline不变的Relink保留range；Replace、Stream重选、changed或无法证明兼容时清除并明确提示。range不进入Project、history或dirty，关闭标签或应用后可以丢失；unverified range不建立baseline。
 
 未选取单一当前range，因为反复比较素材会频繁丢失范围；未选取仅按Asset缓存，因为不同Stream时间边界可能不兼容。
 
@@ -363,7 +364,7 @@ P0锁定响应式双Monitor：宽窗口Source与Program并列，窄窗口使用�
 | `PM-SC-010` 无视频逐帧 | audio-only Source和audio-only Program分别Previous/Next | Source帧按钮明确不可用；Program playhead仍按节目帧移动并显示audio-only状态 | `PM-REQ-038`、`PM-REQ-040` |
 | `PM-SC-011` Source In/Out/Clear | 在Source不同position设置In、Out -> 清除 | range精确可见、非空；position独立；Clear回无范围且不seek、不dirty | `PM-REQ-042`–`PM-REQ-047` |
 | `PM-SC-012` Source越界seek与非法range | Source timecode seek到start前/end后；再对合法range设置相等、反序或越界端点 | seek规范到最近start/end并反馈；非法端点修改拒绝且保留原range，不自动交换或静默裁剪 | `PM-REQ-044`–`PM-REQ-045`、`PM-REQ-056` |
-| `PM-SC-013` unverified range | unverified Source受限查看 -> 设置range -> 尝试Add/Program/Export | Source持续标识；range可见但不等于接受；三类消费继续阻塞 | `PM-REQ-048`、`OPEN-053` |
+| `PM-SC-013` unverified range | unverified Source查看 -> 设置range -> 尝试Add/Program/Export | Source持续标识；range可见但不建立baseline；fresh完整observation、严格binding和能力满足时三类消费继续 | `PM-REQ-048`、`OPEN-053-R` |
 | `PM-SC-014` Asset/Stream/range切换 | 在A/stream1设range -> 切A/stream2、B、标签 -> 切回 | 每标签按精确Asset + Stream组合独立保存；切回相同组合恢复，不同组合不继承旧range | `PM-REQ-049`、`OPEN-058` |
 | `PM-SC-015` Relink/Replace/重选后的range | 已设range -> 分别成功兼容Relink、Replace、Stream重选、changed | 仅兼容且baseline不变的Relink保留；其余清除并提示，旧range不套新媒体，旧frame全部stale | `PM-REQ-049`、`PM-REQ-082`、`OPEN-058` |
 | `PM-SC-016` Source到Timeline交接 | 明确Asset/Stream/range -> 查看record time/patch/target -> Add/Insert/Overwrite | 摘要准确；Timeline按`OPEN-031`提交；Monitor不计算placement/link；失败无Project/history副作用 | `PM-REQ-047`、`PM-REQ-050` |
@@ -381,7 +382,7 @@ P0锁定响应式双Monitor：宽窗口Source与Program并列，窄窗口使用�
 | `PM-SC-028` Binding mismatch | online文件的global index/kind/ID不匹配 | 与offline/decode区分；不fallback；提供Relink或严格重选的正确路径 | `PM-REQ-079` |
 | `PM-SC-029` Decode failure | binding可用但frame/audio解码失败 -> Retry成功/失败 | 错误类别准确；成功fresh，失败保留稳定位置与新错误，不dirty | `PM-REQ-079`–`PM-REQ-083` |
 | `PM-SC-030` Changed | 文件revision变化 -> Source/Program消费 | 新字节不冒充旧内容；Source说明changed，Program阻塞；引导恢复/Replace | `PM-REQ-079`、`PM-REQ-082` |
-| `PM-SC-031` Unverified | 打开无baseline工程 -> Source验证 -> Program/Export | Source持续标识且可受限检查；Program/Export禁止；未知状态不显示match | `PM-REQ-079`、`OPEN-053` |
+| `PM-SC-031` Unverified | 打开无baseline v0.4工程 -> fresh完整观察 -> Program/Export | Source持续标识unverified；strict binding和能力满足时Program/Export允许；Project/history/dirty/revision不变，未知状态不显示match | `PM-REQ-079`、`OPEN-053-R` |
 | `PM-SC-032` Device failure | 播放时监听设备失败 -> 查看状态 -> 分别执行Retry audio device或明确进入visual-only | 立即停声并持续显示device failure；两个动作清楚分离；visual-only持续标明无声降级，不自动静音或伪装完整成功 | `PM-REQ-079`–`PM-REQ-081`、`OPEN-060` |
 | `PM-SC-033` Retry取消与stale | error后Retry -> seek/切Asset/切标签/取消等待 -> 旧成功或失败返回 | 旧结果全部拒绝；当前稳定位置、对象和标签不被覆盖；Retry不变成Replay | `PM-REQ-080`–`PM-REQ-083` |
 | `PM-SC-034` Timeline编辑刷新 | 播放/暂停在Clip内 -> delete、trim越过playhead、缩短EOS、编辑拒绝 | playing在fresh结果准备后继续，必要时先buffering；paused保持暂停；按新节目解析gap/EOS/结束后，旧结果不覆盖，拒绝不改变transport | `PM-REQ-073`–`PM-REQ-078`、`OPEN-059` |

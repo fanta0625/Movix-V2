@@ -16,15 +16,43 @@ from movix.core import (
     CoreError,
     ErrorCode,
     FrameRate,
+    LocalSemanticMediaTarget,
+    MediaPathFlavor,
     LinkedAVSplitIds,
     Project,
     Time,
     TimeRange,
     TrackKind,
     VideoStream,
+    create_project_semantic_snapshot,
+)
+from movix.program import (
+    ProgramEvaluationSuccess,
+    ProgramInputCorrelation,
+    evaluate_full_program,
 )
 
-from tests.core.support import make_empty_project, make_linked_av_scenario
+from tests.core.support import (
+    local_media_target,
+    make_empty_project,
+    make_linked_av_scenario,
+)
+
+
+def _program(project: Project, timeline_id: str) -> ProgramEvaluationSuccess:
+    result = evaluate_full_program(
+        project,
+        correlation=ProgramInputCorrelation(
+            "preview-audio-test",
+            project.id,
+            project.sequence.id,
+            timeline_id,
+            0,
+            create_project_semantic_snapshot(project),
+        ),
+    )
+    assert isinstance(result, ProgramEvaluationSuccess)
+    return result
 
 
 def test_bound_linked_content_trims_from_exact_transport_time_read_only() -> None:
@@ -37,11 +65,10 @@ def test_bound_linked_content_trims_from_exact_transport_time_read_only() -> Non
         asset_start=Time.seconds(2),
         duration=Time.seconds(4),
     )
-    before = scenario.project.to_dict()
+    before = create_project_semantic_snapshot(scenario.project)
 
     result = resolve_preview_audio_at(
-        scenario.project,
-        scenario.timeline.id,
+        _program(scenario.project, scenario.timeline.id),
         Time(1, 100),
     )
 
@@ -53,7 +80,9 @@ def test_bound_linked_content_trims_from_exact_transport_time_read_only() -> Non
     assert result.asset_id == "asset-1"
     assert result.stream_id == "audio-0"
     assert result.linked_video_stream_id == "video-0"
-    assert result.uri == "media/camera-av.mp4"
+    assert result.media_target == LocalSemanticMediaTarget(
+        MediaPathFlavor.POSIX, "/project/media/camera-av.mp4"
+    )
     assert result.source_range == TimeRange(Time(151, 100), Time(399, 100))
     assert result.asset_presentation_range == TimeRange(
         Time(201, 100),
@@ -64,10 +93,10 @@ def test_bound_linked_content_trims_from_exact_transport_time_read_only() -> Non
     assert result.binding.container_stream_index == 5
     assert result.linked_video_binding is not None
     assert result.linked_video_binding.container_stream_index == 2
-    assert scenario.project.to_dict() == before
+    assert create_project_semantic_snapshot(scenario.project) == before
 
     with pytest.raises(FrozenInstanceError):
-        result.uri = "changed"  # type: ignore[misc]
+        result.media_target = local_media_target("changed.mp4")  # type: ignore[misc]
 
 
 def test_bound_and_unbound_links_have_same_domain_resolution() -> None:
@@ -79,13 +108,11 @@ def test_bound_and_unbound_links_have_same_domain_resolution() -> None:
     unbound_scenario = make_linked_av_scenario(source_rate=None)
 
     bound = resolve_preview_audio_at(
-        bound_scenario.project,
-        bound_scenario.timeline.id,
+        _program(bound_scenario.project, bound_scenario.timeline.id),
         Time.zero(),
     )
     unbound = resolve_preview_audio_at(
-        unbound_scenario.project,
-        unbound_scenario.timeline.id,
+        _program(unbound_scenario.project, unbound_scenario.timeline.id),
         Time.zero(),
     )
 
@@ -104,8 +131,7 @@ def test_mixed_binding_remains_content_without_inferring_audio_stream() -> None:
     )
 
     result = resolve_preview_audio_at(
-        scenario.project,
-        scenario.timeline.id,
+        _program(scenario.project, scenario.timeline.id),
         Time.zero(),
     )
 
@@ -136,18 +162,15 @@ def test_top_unlinked_video_silences_and_splits_lower_linked_segment() -> None:
     )
 
     before_overlay = resolve_preview_audio_at(
-        scenario.project,
-        scenario.timeline.id,
+        _program(scenario.project, scenario.timeline.id),
         Time.zero(),
     )
     overlay = resolve_preview_audio_at(
-        scenario.project,
-        scenario.timeline.id,
+        _program(scenario.project, scenario.timeline.id),
         Time(3, 2),
     )
     after_overlay = resolve_preview_audio_at(
-        scenario.project,
-        scenario.timeline.id,
+        _program(scenario.project, scenario.timeline.id),
         Time.seconds(2),
     )
 
@@ -176,7 +199,9 @@ def test_gap_video_only_and_outside_have_explicit_results() -> None:
     asset = project.add_asset(
         asset_id="asset-video-only",
         name="Video only",
-        uri="video-only.mp4",
+        semantic_media_target=LocalSemanticMediaTarget(
+            MediaPathFlavor.POSIX, "/media/video-only.mp4"
+        ),
         streams=(VideoStream(id="video-0", duration=Time.seconds(5)),),
     )
     timeline = project.timeline
@@ -186,11 +211,6 @@ def test_gap_video_only_and_outside_have_explicit_results() -> None:
         name="V1",
         kind=TrackKind.VIDEO,
     )
-    subtitle_track = editor.add_track(
-        track_id="track-s1",
-        name="S1",
-        kind=TrackKind.SUBTITLE,
-    )
     editor.insert_media_clip(
         track_id=video_track.id,
         clip_id="clip-video-only",
@@ -199,17 +219,20 @@ def test_gap_video_only_and_outside_have_explicit_results() -> None:
         at=Time.seconds(1),
         source_range=TimeRange(Time.zero(), Time.seconds(1)),
     )
-    editor.insert_text_clip(
-        track_id=subtitle_track.id,
-        clip_id="duration-marker",
-        text="extends",
-        timeline_range=TimeRange(Time.zero(), Time.seconds(3)),
+    editor.insert_media_clip(
+        track_id=video_track.id,
+        clip_id="clip-video-tail",
+        asset_id=asset.id,
+        stream_id="video-0",
+        at=Time.seconds(3),
+        source_range=TimeRange(Time.seconds(2), Time.seconds(1)),
     )
 
-    first_gap = resolve_preview_audio_at(project, timeline.id, Time(1, 100))
-    video_only = resolve_preview_audio_at(project, timeline.id, Time.seconds(1))
-    second_gap = resolve_preview_audio_at(project, timeline.id, Time.seconds(2))
-    outside = resolve_preview_audio_at(project, timeline.id, Time.seconds(3))
+    program = _program(project, timeline.id)
+    first_gap = resolve_preview_audio_at(program, Time(1, 100))
+    video_only = resolve_preview_audio_at(program, Time.seconds(1))
+    second_gap = resolve_preview_audio_at(program, Time.seconds(2))
+    outside = resolve_preview_audio_at(program, Time.seconds(4))
 
     assert isinstance(first_gap, ResolvedPreviewAudioSilence)
     assert first_gap.reason is PreviewAudioSilenceReason.VIDEO_GAP
@@ -227,7 +250,7 @@ def test_gap_video_only_and_outside_have_explicit_results() -> None:
         Time.seconds(1),
     )
     assert isinstance(outside, ResolvedPreviewOutsideTimeline)
-    assert outside.timeline_time == outside.timeline_duration == Time.seconds(3)
+    assert outside.timeline_time == outside.timeline_duration == Time.seconds(4)
 
 
 def test_adjacent_linked_cut_selects_right_link_at_half_open_boundary() -> None:
@@ -243,13 +266,11 @@ def test_adjacent_linked_cut_selects_right_link_at_half_open_boundary() -> None:
     )
 
     left = resolve_preview_audio_at(
-        scenario.project,
-        scenario.timeline.id,
+        _program(scenario.project, scenario.timeline.id),
         Time(49, 25),
     )
     right = resolve_preview_audio_at(
-        scenario.project,
-        scenario.timeline.id,
+        _program(scenario.project, scenario.timeline.id),
         Time.seconds(2),
     )
 
@@ -270,27 +291,24 @@ def test_future_linked_audio_scan_crosses_gap_without_inferring_from_link_count(
     )
 
     assert has_future_linked_preview_audio(
-        scenario.project,
-        scenario.timeline.id,
+        _program(scenario.project, scenario.timeline.id),
         Time.zero(),
     )
     assert not has_future_linked_preview_audio(
-        scenario.project,
-        scenario.timeline.id,
+        _program(scenario.project, scenario.timeline.id),
         scenario.project.get_timeline(scenario.timeline.id).duration,
     )
 
 
 def test_invalid_time_is_core_error_and_project_remains_unchanged() -> None:
     scenario = make_linked_av_scenario(source_rate=None)
-    before = scenario.project.to_dict()
+    before = create_project_semantic_snapshot(scenario.project)
 
     with pytest.raises(CoreError) as raised:
         resolve_preview_audio_at(
-            scenario.project,
-            scenario.timeline.id,
+            _program(scenario.project, scenario.timeline.id),
             Time(-1, 25),
         )
 
     assert raised.value.code is ErrorCode.INVALID_TIME
-    assert scenario.project.to_dict() == before
+    assert create_project_semantic_snapshot(scenario.project) == before

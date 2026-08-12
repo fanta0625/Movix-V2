@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+from tests.core.support import local_media_target
+
+from movix.core import create_project_semantic_snapshot
+
 import pytest
 
 from movix.core import (
@@ -131,7 +135,7 @@ def test_unbound_link_remains_valid_when_physical_selection_fails() -> None:
     asset = project.add_asset(
         asset_id="asset-1",
         name="Legacy",
-        uri="legacy.mp4",
+        semantic_media_target=local_media_target("legacy.mp4"),
         streams=(
             VideoStream(
                 id="video",
@@ -165,11 +169,11 @@ def test_unbound_link_remains_valid_when_physical_selection_fails() -> None:
         audio_clip_id="audio-clip",
         link_id="link-1",
     )
-    before = project.to_dict()
+    before = create_project_semantic_snapshot(project)
 
     with pytest.raises(MediaError) as raised:
         select_bound_stream(physical_table(), asset.get_stream("video"))
 
     assert raised.value.code == "media_binding_missing"
-    assert project.to_dict() == before
+    assert create_project_semantic_snapshot(project) == before
     assert editor.timeline.get_av_clip_link(pair.link.id) == pair.link

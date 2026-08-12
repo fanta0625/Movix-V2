@@ -8,6 +8,10 @@ from .backend import (
     export_with_pyav,
     inspect_pyav_capability,
 )
+from .preflight import (
+    ExportProgramPreflightResult,
+    evaluate_export_program_preflight,
+)
 from .errors import (
     ExportBackendError,
     ExportBackendErrorCode,
@@ -55,7 +59,6 @@ from .models import (
     RenderSegment,
     RenderSource,
     SourceMediaRevision,
-    SourceRevisionContext,
     SourceRevisionRequest,
     SourceRevisionSignature,
     SourceStreamRequirement,
@@ -144,6 +147,7 @@ __all__ = [
     "ExportProgress",
     "ExportPreset",
     "ExportPresetId",
+    "ExportProgramPreflightResult",
     "ExportState",
     "ExportStatus",
     "ExportVideoFrameKind",
@@ -185,7 +189,6 @@ __all__ = [
     "RenderSource",
     "SourceMediaRevision",
     "SourceRevisionComparison",
-    "SourceRevisionContext",
     "SourceRevisionObserver",
     "SourceRevisionRequest",
     "SourceRevisionSignature",
@@ -196,6 +199,7 @@ __all__ = [
     "get_export_preset",
     "export_with_pyav",
     "inspect_pyav_capability",
+    "evaluate_export_program_preflight",
     "resolve_export_video_frame",
     "resolve_encoding_spec",
     "source_revision_signature",

@@ -436,7 +436,7 @@ def _av_diagnostics_text(state: AVPreviewState) -> str:
                     if request.source_frame is None
                     else str(request.source_frame)
                 ),
-                f"uri={request.uri}",
+                f"target={request.media_target.normalized_absolute_path}",
             )
         )
     if state.diagnostics:
@@ -462,7 +462,7 @@ def _diagnostics_text(state: PreviewState) -> str:
                 f"sample_time={_format_time(request.sample_time)}",
                 "source_frame="
                 + ("unknown" if request.source_frame is None else str(request.source_frame)),
-                f"uri={request.uri}",
+                f"target={request.media_target.normalized_absolute_path}",
             )
         )
     return "  |  ".join(lines)

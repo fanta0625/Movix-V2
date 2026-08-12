@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import replace
+from dataclasses import fields, replace
 
 import pytest
 
@@ -25,6 +25,7 @@ EXPECTED_PUBLIC = (
     "MediaDecodeStatus",
     "ProgramStreamEvidence",
     "ProgramAssetEvidence",
+    "ProgramAssetObservationProvenance",
     "ProgramMediaEvidenceSet",
     "ProgramSourceFactField",
     "ProgramPreflightInvalidCode",
@@ -57,6 +58,7 @@ EXPECTED_PUBLIC = (
     "ProgramConsumerPreflightResult",
     "evaluate_program_consumer_preflight",
     "accept_program_preflight_result",
+    "build_program_consumer_preflight_request",
 )
 
 
@@ -131,9 +133,41 @@ def _request(*, request_id: str = "request-1"):
 
 def test_root_public_surface_is_exact_and_owner_bound() -> None:
     assert preflight.__all__ == EXPECTED_PUBLIC
-    assert len(preflight.__all__) == 45
-    assert len(set(preflight.__all__)) == 45
+    assert len(preflight.__all__) == 47
+    assert len(set(preflight.__all__)) == 47
     assert all(getattr(preflight, name) is not None for name in preflight.__all__)
+
+
+def test_expected_media_dto_and_enum_names_are_the_only_public_model() -> None:
+    correlation_fields = tuple(
+        field.name for field in fields(preflight.ConsumerPreflightCorrelation)
+    )
+    evidence_fields = tuple(
+        field.name for field in fields(preflight.ProgramMediaEvidenceSet)
+    )
+
+    assert "expected_media_set_id" in correlation_fields
+    assert "expected_media_revision" in correlation_fields
+    assert "expected_media_set_id" in evidence_fields
+    assert "expected_media_revision" in evidence_fields
+    assert not any("accepted" in name for name in correlation_fields)
+    assert not any("accepted" in name for name in evidence_fields)
+    assert tuple(preflight.CorrelationComponentOwnerKind) == (
+        preflight.CorrelationComponentOwnerKind.PROGRAM,
+        preflight.CorrelationComponentOwnerKind.SOURCE_CONTEXT,
+        preflight.CorrelationComponentOwnerKind.EXPECTED_MEDIA,
+        preflight.CorrelationComponentOwnerKind.MEDIA_OBSERVATION,
+        preflight.CorrelationComponentOwnerKind.CAPABILITY_OBSERVATION,
+        preflight.CorrelationComponentOwnerKind.POLICY,
+    )
+    assert not any(
+        "UNVERIFIED" in member.name
+        for member in preflight.ProgramPreflightBlockedCode
+    )
+    assert not any(
+        member.name.startswith("ACCEPT_")
+        for member in preflight.ProgramMediaRecoveryAction
+    )
 
 
 def test_empty_success_is_ready_and_program_is_returned_exactly() -> None:
@@ -195,6 +229,27 @@ def test_accept_compares_every_correlation_field_without_rerunning_program() -> 
         ),
     )
     assert accepted.program is request.program
+
+
+def test_expected_media_revision_change_is_typed_stale() -> None:
+    request, correlation = _request()
+    result = preflight.evaluate_program_consumer_preflight(request)
+    changed = replace(
+        correlation,
+        expected_media_revision=correlation.expected_media_revision + 1,
+    )
+
+    stale = preflight.accept_program_preflight_result(
+        result,
+        expected_correlation=changed,
+    )
+
+    assert isinstance(stale, preflight.ProgramPreflightStale)
+    assert stale.issues == (
+        preflight.ProgramPreflightStaleIssue(
+            preflight.ProgramPreflightStaleCode.EXPECTED_MEDIA_CHANGED,
+        ),
+    )
 
 
 def test_capability_unknown_is_typed_and_reason_is_required() -> None:

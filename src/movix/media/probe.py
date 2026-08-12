@@ -6,6 +6,7 @@ from enum import Enum
 from os import PathLike
 from pathlib import Path
 from stat import S_ISREG
+from threading import Event
 from typing import TypeAlias
 
 from movix.core import (
@@ -17,6 +18,10 @@ from movix.core import (
 )
 
 from .errors import MediaError, MediaErrorDetails, _media_error
+
+
+class _MediaProbeCancelled(Exception):
+    """Internal control flow for cooperative observation cancellation."""
 
 
 class CadenceProbeMode(str, Enum):
@@ -293,6 +298,7 @@ def probe_local_media(
     path: str | PathLike[str],
     *,
     cadence_probe_mode: CadenceProbeMode = CadenceProbeMode.NONE,
+    cancel_event: Event | None = None,
 ) -> MediaProbe:
     """Read one local media file and return a backend-free immutable probe."""
     if not isinstance(cadence_probe_mode, CadenceProbeMode):
@@ -300,6 +306,9 @@ def probe_local_media(
             "media_probe_failed",
             "cadence_probe_mode must be a CadenceProbeMode",
         )
+    if cancel_event is not None and not isinstance(cancel_event, Event):
+        raise TypeError("cancel_event must be an Event or None")
+    _check_cancelled(cancel_event)
     try:
         media_path = Path(path)
     except (TypeError, ValueError) as error:
@@ -333,7 +342,16 @@ def probe_local_media(
 
     from ._pyav import probe_with_pyav
 
-    return probe_with_pyav(media_path, cadence_probe_mode)
+    return probe_with_pyav(
+        media_path,
+        cadence_probe_mode,
+        cancel_event=cancel_event,
+    )
+
+
+def _check_cancelled(cancel_event: Event | None) -> None:
+    if cancel_event is not None and cancel_event.is_set():
+        raise _MediaProbeCancelled()
 
 
 def _validate_common_stream(

@@ -20,7 +20,19 @@ from movix.app import (
     PlaybackWorkerKind,
     VisualStatus,
 )
-from movix.core import FrameRate, Time, TimeRange, TrackKind
+from movix.core import (
+    FrameRate,
+    Project,
+    Time,
+    TimeRange,
+    TrackKind,
+    create_project_semantic_snapshot,
+)
+from movix.program import (
+    ProgramEvaluationSuccess,
+    ProgramInputCorrelation,
+    evaluate_full_program,
+)
 
 from tests.core.support import make_linked_av_scenario, make_scenario
 
@@ -28,6 +40,7 @@ from tests.core.support import make_linked_av_scenario, make_scenario
 @dataclass(frozen=True, slots=True)
 class _Harness:
     coordinator: AVPreviewCoordinator
+    project: Project
     clock: FakePlaybackClock
     device: FakeAudioDevice
     audio_decoder: FakeAudioDecoder
@@ -118,16 +131,13 @@ def test_seek_into_tail_after_last_link_reselects_monotonic_for_remaining_run() 
         audio_bound=True,
         duration=Time.seconds(1),
     )
-    subtitle_track = scenario.editor.add_track(
-        track_id="track-s1",
-        name="S1",
-        kind=TrackKind.SUBTITLE,
-    )
-    scenario.editor.insert_text_clip(
-        track_id=subtitle_track.id,
-        clip_id="duration-marker",
-        text="tail",
-        timeline_range=TimeRange(Time.zero(), Time.seconds(2)),
+    scenario.editor.insert_media_clip(
+        track_id=scenario.video_track.id,
+        clip_id="video-only-tail",
+        asset_id=scenario.asset.id,
+        stream_id="video-0",
+        at=Time.seconds(1),
+        source_range=TimeRange(Time.seconds(3), Time.seconds(1)),
     )
     harness = _harness(scenario.project, scenario.timeline.id)
 
@@ -135,7 +145,8 @@ def test_seek_into_tail_after_last_link_reselects_monotonic_for_remaining_run() 
 
     assert tail.position == Time(38, 25)
     assert tail.clock_kind is PlaybackClockKind.MONOTONIC
-    assert tail.visual_status is VisualStatus.GAP
+    assert tail.visual_status is VisualStatus.LOADING
+    assert tail.video_request is not None
 
 
 def test_gap_with_future_linked_audio_keeps_audio_master_and_submits_silence() -> None:
@@ -524,7 +535,7 @@ def test_low_high_watermarks_refill_without_exceeding_queue_cap() -> None:
 
 def test_device_write_failure_enters_error_and_retry_builds_new_generation() -> None:
     harness = _linked_harness()
-    project_before = harness.coordinator.project.to_dict()
+    project_before = create_project_semantic_snapshot(harness.project)
     harness.coordinator.play()
     harness.coordinator.accept_video_frame(harness.video_decoder.complete_next())
     harness.device.fail_next(
@@ -547,7 +558,7 @@ def test_device_write_failure_enters_error_and_retry_builds_new_generation() -> 
     assert retried.device_epoch == old_epoch + 1
     assert retried.requested_playing
     assert retried.playback_status is PlaybackStatus.BUFFERING
-    assert harness.coordinator.project.to_dict() == project_before
+    assert create_project_semantic_snapshot(harness.project) == project_before
 
 
 def test_malformed_inner_pcm_identity_fails_before_any_block_is_accepted() -> None:
@@ -596,7 +607,7 @@ def test_reset_failure_stops_old_epoch_and_enters_structured_error() -> None:
 
 def test_current_decoder_error_is_terminal_but_project_remains_read_only() -> None:
     harness = _linked_harness()
-    before = harness.coordinator.project.to_dict()
+    before = create_project_semantic_snapshot(harness.project)
     harness.coordinator.play()
     current = harness.coordinator.state
 
@@ -613,7 +624,7 @@ def test_current_decoder_error_is_terminal_but_project_remains_read_only() -> No
     assert failed.playback_status is PlaybackStatus.ERROR
     assert failed.error is not None
     assert failed.error.code == "media_decode_failed"
-    assert harness.coordinator.project.to_dict() == before
+    assert create_project_semantic_snapshot(harness.project) == before
 
 
 def test_fatal_device_state_is_structured_error_without_silent_fallback() -> None:
@@ -866,9 +877,20 @@ def _harness(project, timeline_id: str) -> _Harness:
     device = FakeAudioDevice()
     audio_decoder = FakeAudioDecoder()
     video_decoder = FakeVideoDecoder()
+    program = evaluate_full_program(
+        project,
+        correlation=ProgramInputCorrelation(
+            "session-preview-test",
+            project.id,
+            project.sequence.id,
+            timeline_id,
+            0,
+            create_project_semantic_snapshot(project),
+        ),
+    )
+    assert isinstance(program, ProgramEvaluationSuccess)
     coordinator = AVPreviewCoordinator(
-        project=project,
-        timeline_id=timeline_id,
+        program=program,
         clock=clock,
         audio_device=device,
         audio_decoder=audio_decoder,
@@ -876,6 +898,7 @@ def _harness(project, timeline_id: str) -> _Harness:
     )
     return _Harness(
         coordinator=coordinator,
+        project=project,
         clock=clock,
         device=device,
         audio_decoder=audio_decoder,

@@ -11,7 +11,6 @@ from movix.core._expected_media_baseline import (
 )
 from movix.core._media_target import (
     LocalSemanticMediaTarget,
-    OpaqueLegacyMediaTarget,
     MediaPathFlavor,
 )
 from movix.core.enums import StreamKind
@@ -27,10 +26,6 @@ def local_target(
     flavor: MediaPathFlavor = MediaPathFlavor.POSIX,
 ) -> LocalSemanticMediaTarget:
     return LocalSemanticMediaTarget(flavor, path)
-
-
-def opaque_target(locator: str = "legacy://audio") -> OpaqueLegacyMediaTarget:
-    return OpaqueLegacyMediaTarget(locator)
 
 
 def baseline(
@@ -69,7 +64,7 @@ def make_project(
     asset_name: str = "Audio",
     asset_metadata: dict[str, object] | None = None,
     stream_metadata: dict[str, object] | None = None,
-    target: LocalSemanticMediaTarget | OpaqueLegacyMediaTarget | None = None,
+    target: LocalSemanticMediaTarget | None = None,
     expected_media_baseline: ExpectedMediaBaseline | None = None,
     sequence_name: str = "Program",
     edit_rate: FrameRate = FrameRate(30, 1),
@@ -149,12 +144,10 @@ def test_snapshot_changes_for_every_persistent_domain(
     (
         local_target("/media/other.wav"),
         local_target("C:/media/audio.wav", MediaPathFlavor.WINDOWS),
-        opaque_target(),
-        opaque_target("legacy://other-audio"),
     ),
 )
 def test_snapshot_changes_for_each_target_value(
-    target: LocalSemanticMediaTarget | OpaqueLegacyMediaTarget,
+    target: LocalSemanticMediaTarget,
 ) -> None:
     baseline_snapshot = create_project_semantic_snapshot(make_project())
     changed_snapshot = create_project_semantic_snapshot(
@@ -225,17 +218,6 @@ def test_snapshot_has_closed_target_and_baseline_shape_without_document_state() 
         "current_observation",
         "runtime",
     }
-
-    opaque_document = json.loads(
-        create_project_semantic_snapshot(
-            make_project(target=opaque_target("legacy://exact"))
-        ).normalized_bytes
-    )
-    assert opaque_document["assets"][0]["semantic_media_target"] == {
-        "kind": "opaque_legacy",
-        "locator": "legacy://exact",
-    }
-
 
 def test_snapshot_excludes_runtime_history_path_and_ui_like_state() -> None:
     project = make_project()

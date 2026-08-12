@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 try:
-    from PySide6.QtCore import QSignalBlocker, Signal
+    from PySide6.QtCore import QSignalBlocker
     from PySide6.QtWidgets import (
         QComboBox,
         QGridLayout,
@@ -27,17 +27,10 @@ from movix.export import (
 
 
 class ExportPanel(QWidget):
-    browse_requested = Signal()
-    start_requested = Signal()
-    cancel_requested = Signal()
-    retry_requested = Signal()
-    open_output_requested = Signal()
-
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._state: ExportState | None = None
         self._product_binding_token: object | None = None
-        self._legacy_relays_suspended = False
 
         self._preset = QComboBox(self)
         self._preset.addItem("请选择导出方向…", None)
@@ -57,7 +50,7 @@ class ExportPanel(QWidget):
         self._cancel = QPushButton("取消", self)
         self._retry = QPushButton("重试", self)
         self._open_output = QPushButton("用系统播放器打开", self)
-        self._legacy_button_presentations = tuple(
+        self._default_button_presentations = tuple(
             _button_presentation(button)
             for button in (
                 self._start,
@@ -102,15 +95,6 @@ class ExportPanel(QWidget):
         layout.addWidget(self._receipt_title, 8, 0)
         layout.addWidget(self._receipt, 8, 1, 1, 2)
 
-        self._legacy_relay_connections = (
-            (self._browse.clicked, self.browse_requested.emit),
-            (self._start.clicked, self.start_requested.emit),
-            (self._cancel.clicked, self.cancel_requested.emit),
-            (self._retry.clicked, self.retry_requested.emit),
-            (self._open_output.clicked, self.open_output_requested.emit),
-        )
-        for signal, slot in self._legacy_relay_connections:
-            signal.connect(slot)
         self._cancel.setEnabled(False)
         self._retry.setEnabled(False)
         self._open_output.setEnabled(False)
@@ -118,11 +102,6 @@ class ExportPanel(QWidget):
     @property
     def export_state(self) -> ExportState | None:
         return self._state
-
-    @property
-    def selected_preset_id(self) -> ExportPresetId | None:
-        value = self._preset.currentData()
-        return None if value is None else ExportPresetId(value)
 
     @property
     def target_path(self) -> str:
@@ -144,49 +123,6 @@ class ExportPanel(QWidget):
     def progress_value(self) -> int:
         return self._progress.value()
 
-    @property
-    def start_enabled(self) -> bool:
-        return self._start.isEnabled()
-
-    @property
-    def cancel_enabled(self) -> bool:
-        return self._cancel.isEnabled()
-
-    @property
-    def retry_enabled(self) -> bool:
-        return self._retry.isEnabled()
-
-    @property
-    def open_output_enabled(self) -> bool:
-        return self._open_output.isEnabled()
-
-    def set_selected_preset(self, preset_id: ExportPresetId | None) -> None:
-        self._ensure_legacy_writer_available()
-        value = None if preset_id is None else preset_id.value
-        index = self._preset.findData(value)
-        if index < 0:
-            raise ValueError(f"Unsupported export preset: {preset_id!r}")
-        self._preset.setCurrentIndex(index)
-
-    def set_target_path(self, path: str) -> None:
-        self._ensure_legacy_writer_available()
-        self._target.setText(path)
-        self._error.clear()
-        self._recovery.clear()
-
-    def set_input_error(self, message: str) -> None:
-        self._ensure_legacy_writer_available()
-        self._error.setText(message)
-        self._recovery.setText("请选择明确的导出方向和有效的 .mp4 目标路径。")
-
-    def set_export_state(self, state: ExportState) -> None:
-        self._ensure_legacy_writer_available()
-        if not isinstance(state, ExportState):
-            raise TypeError("state must be an ExportState")
-        self._state = state
-        self._apply_legacy_control_policy(state)
-        self._project_export_task(state)
-
     def _product_assert_bindable(self) -> None:
         if self._product_binding_token is not None:
             raise RuntimeError("ExportPanel already has a product adapter binding")
@@ -201,7 +137,6 @@ class ExportPanel(QWidget):
     def _product_bind(self, token: object) -> None:
         self._product_assert_bindable()
         self._product_binding_token = token
-        self._suspend_legacy_relays()
         self._preset.hide()
         self._browse.hide()
         self._job_canvas_title.show()
@@ -233,7 +168,6 @@ class ExportPanel(QWidget):
         if self._product_binding_token is not token:
             raise RuntimeError("ExportPanel product binding token does not match")
         self._product_binding_token = None
-        self._resume_legacy_relays()
         self._preset.show()
         self._browse.show()
         self._job_canvas_title.hide()
@@ -242,10 +176,10 @@ class ExportPanel(QWidget):
         self._receipt.hide()
         for button, presentation in zip(
             self._product_command_buttons(),
-            self._legacy_button_presentations,
+            self._default_button_presentations,
         ):
             _apply_button_presentation(button, presentation)
-        self._apply_legacy_control_policy(self._state)
+        self._apply_control_policy(self._state)
 
     def _product_connect_canvas_activated(self, token: object, slot: object) -> None:
         self._require_product_binding(token)
@@ -284,6 +218,7 @@ class ExportPanel(QWidget):
                 raise TypeError("receipt_output_size_bytes must be an integer or None")
             if receipt_output_size_bytes < 0:
                 raise ValueError("receipt_output_size_bytes must be non-negative")
+        self._state = state
         target = state.target_path
         if target is not None and not isinstance(target, str):
             raise TypeError("ExportState.target_path must be a string or None")
@@ -304,7 +239,7 @@ class ExportPanel(QWidget):
         self._job_canvas.setText(job_canvas_text)
         self._receipt.setText(receipt_text)
 
-    def _apply_legacy_control_policy(self, state: ExportState | None) -> None:
+    def _apply_control_policy(self, state: ExportState | None) -> None:
         if state is None:
             self._preset.setEnabled(True)
             self._browse.setEnabled(True)
@@ -335,35 +270,9 @@ class ExportPanel(QWidget):
             state.status is ExportStatus.COMPLETED and state.target_path is not None
         )
 
-    def _project_export_task(self, state: ExportState) -> None:
-        status_text, progress_value, error_text, recovery_text = _task_values(state)
-        self._status.setText(status_text)
-        self._progress.setValue(progress_value)
-        self._progress.setFormat(f"{progress_value / 10:.1f}%")
-        self._error.setText(error_text)
-        self._recovery.setText(recovery_text)
-
-    def _ensure_legacy_writer_available(self) -> None:
-        if self._product_binding_token is not None:
-            raise RuntimeError("legacy ExportPanel writer is unavailable in product mode")
-
     def _require_product_binding(self, token: object) -> None:
         if self._product_binding_token is not token:
             raise RuntimeError("ExportPanel product binding token does not match")
-
-    def _suspend_legacy_relays(self) -> None:
-        if self._legacy_relays_suspended:
-            return
-        for signal, slot in self._legacy_relay_connections:
-            _disconnect_signal(signal, slot)
-        self._legacy_relays_suspended = True
-
-    def _resume_legacy_relays(self) -> None:
-        if not self._legacy_relays_suspended:
-            return
-        for signal, slot in self._legacy_relay_connections:
-            signal.connect(slot)
-        self._legacy_relays_suspended = False
 
 
 def _status_text(state: ExportState) -> str:

@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+from tests.core.support import local_media_target, round_trip_project_v04
+
+from movix.core import create_project_semantic_snapshot
+
 from collections.abc import Callable
 
 import pytest
@@ -31,7 +35,7 @@ def _make_link_project(
     project.add_asset(
         asset_id="asset-1",
         name="Camera",
-        uri="media/camera.mp4",
+        semantic_media_target=local_media_target("media/camera.mp4"),
         streams=(
             VideoStream(
                 id="video-0",
@@ -200,7 +204,7 @@ def test_link_rejects_different_asset_presentation_ranges_atomically() -> None:
         source_range=TimeRange(Time.seconds(3), Time.seconds(2)),
         clip_id="clip-audio",
     )
-    before = project.to_dict()
+    before = create_project_semantic_snapshot(project)
 
     with pytest.raises(CoreError) as raised:
         editor.link_av_clips(
@@ -210,7 +214,7 @@ def test_link_rejects_different_asset_presentation_ranges_atomically() -> None:
         )
 
     assert raised.value.code is ErrorCode.INVALID_AV_LINK
-    assert project.to_dict() == before
+    assert create_project_semantic_snapshot(project) == before
 
 
 def test_link_rejects_members_from_different_assets_atomically() -> None:
@@ -218,7 +222,7 @@ def test_link_rejects_members_from_different_assets_atomically() -> None:
     project.add_asset(
         asset_id="asset-2",
         name="Other audio",
-        uri="media/other.wav",
+        semantic_media_target=local_media_target("media/other.wav"),
         streams=(
             AudioStream(
                 id="audio-0",
@@ -243,7 +247,7 @@ def test_link_rejects_members_from_different_assets_atomically() -> None:
         source_range=TimeRange(Time.seconds(2), Time.seconds(1)),
         clip_id="clip-audio",
     )
-    before = project.to_dict()
+    before = create_project_semantic_snapshot(project)
 
     with pytest.raises(CoreError) as raised:
         editor.link_av_clips(
@@ -253,7 +257,7 @@ def test_link_rejects_members_from_different_assets_atomically() -> None:
         )
 
     assert raised.value.code is ErrorCode.INVALID_AV_LINK
-    assert project.to_dict() == before
+    assert create_project_semantic_snapshot(project) == before
 
 
 def test_link_rejects_different_timeline_ranges_atomically() -> None:
@@ -274,7 +278,7 @@ def test_link_rejects_different_timeline_ranges_atomically() -> None:
         source_range=TimeRange(Time.seconds(2), Time.seconds(1)),
         clip_id="clip-audio",
     )
-    before = project.to_dict()
+    before = create_project_semantic_snapshot(project)
 
     with pytest.raises(CoreError) as raised:
         editor.link_av_clips(
@@ -284,13 +288,13 @@ def test_link_rejects_different_timeline_ranges_atomically() -> None:
         )
 
     assert raised.value.code is ErrorCode.INVALID_AV_LINK
-    assert project.to_dict() == before
+    assert create_project_semantic_snapshot(project) == before
 
 
 def test_link_rejects_swapped_video_and_audio_roles_atomically() -> None:
     project, editor, video_track_id, audio_track_id = _make_link_project()
     pair = _insert_pair(editor, video_track_id, audio_track_id)
-    before = project.to_dict()
+    before = create_project_semantic_snapshot(project)
 
     with pytest.raises(CoreError) as raised:
         editor.link_av_clips(
@@ -300,13 +304,13 @@ def test_link_rejects_swapped_video_and_audio_roles_atomically() -> None:
         )
 
     assert raised.value.code is ErrorCode.TRACK_TYPE_MISMATCH
-    assert project.to_dict() == before
+    assert create_project_semantic_snapshot(project) == before
 
 
 def test_link_rejects_a_member_that_is_already_linked_atomically() -> None:
     project, editor, video_track_id, audio_track_id = _make_link_project()
     pair = _insert_pair(editor, video_track_id, audio_track_id)
-    before = project.to_dict()
+    before = create_project_semantic_snapshot(project)
 
     with pytest.raises(CoreError) as raised:
         editor.link_av_clips(
@@ -316,13 +320,13 @@ def test_link_rejects_a_member_that_is_already_linked_atomically() -> None:
         )
 
     assert raised.value.code is ErrorCode.INVALID_AV_LINK
-    assert project.to_dict() == before
+    assert create_project_semantic_snapshot(project) == before
 
 
 def test_linked_insertion_overlap_failure_is_atomic() -> None:
     project, editor, video_track_id, audio_track_id = _make_link_project()
     _insert_pair(editor, video_track_id, audio_track_id)
-    before = project.to_dict()
+    before = create_project_semantic_snapshot(project)
 
     with pytest.raises(CoreError) as raised:
         _insert_pair(
@@ -335,7 +339,7 @@ def test_linked_insertion_overlap_failure_is_atomic() -> None:
         )
 
     assert raised.value.code is ErrorCode.CLIP_OVERLAP
-    assert project.to_dict() == before
+    assert create_project_semantic_snapshot(project) == before
 
 
 def test_single_clip_edit_apis_protect_link_members_atomically() -> None:
@@ -353,11 +357,11 @@ def test_single_clip_edit_apis_protect_link_members_atomically() -> None:
     )
 
     for operation in operations:
-        before = project.to_dict()
+        before = create_project_semantic_snapshot(project)
         with pytest.raises(CoreError) as raised:
             operation()
         assert raised.value.code is ErrorCode.LINKED_EDIT_REQUIRED
-        assert project.to_dict() == before
+        assert create_project_semantic_snapshot(project) == before
 
 
 def test_30000_1001_and_48khz_keep_exact_logical_audio_time() -> None:
@@ -371,7 +375,7 @@ def test_30000_1001_and_48khz_keep_exact_logical_audio_time() -> None:
     project.add_asset(
         asset_id="asset-1",
         name="Camera",
-        uri="media/camera.mp4",
+        semantic_media_target=local_media_target("media/camera.mp4"),
         streams=(
             VideoStream(
                 id="video-0",
@@ -405,6 +409,6 @@ def test_30000_1001_and_48khz_keep_exact_logical_audio_time() -> None:
 
     assert (pair.audio.source_range.start.to_fraction() * 48_000).denominator != 1
     assert pair.audio.source_range == TimeRange(frame, frame)
-    restored = Project.from_dict(project.to_dict())
+    restored = round_trip_project_v04(project)
     restored_audio = restored.get_timeline("timeline-1").get_item("clip-audio")
     assert restored_audio.source_range == TimeRange(frame, frame)  # type: ignore[union-attr]

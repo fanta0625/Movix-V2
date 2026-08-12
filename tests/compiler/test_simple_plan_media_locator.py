@@ -134,7 +134,7 @@ def _assert_invalid_asset(
         ),
     ),
 )
-def test_compiler_resolves_legacy_locator_from_document_context(
+def test_compiler_resolves_strict_local_locator_from_document_context(
     context: ProjectDocumentContext,
     locator: str,
     flavor: MediaPathFlavor,
@@ -160,7 +160,7 @@ def test_compiler_resolves_legacy_locator_from_document_context(
         "media/clip\x00.mov",
     ),
 )
-def test_compiler_rejects_all_opaque_decoder_results(
+def test_compiler_rejects_all_unsupported_local_locators(
     locator: str,
 ) -> None:
     _assert_invalid_asset(
@@ -223,7 +223,7 @@ def test_compiler_maps_structured_codec_errors_without_message_parsing(
 
     monkeypatch.setattr(
         simple_plan_module,
-        "decode_legacy_media_locator",
+        "decode_local_media_locator",
         fail,
     )
     _assert_invalid_asset(
@@ -285,3 +285,20 @@ def test_compiler_does_not_modify_plan_or_context() -> None:
 
     assert plan == original_plan
     assert (context.path_flavor, context.document_path) == original_context
+
+
+def test_unsupported_locator_is_rejected_before_project_construction(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    simple_plan_module = import_module("movix.compiler.simple_plan")
+
+    def fail_project(*_args: object, **_kwargs: object) -> object:
+        raise AssertionError("Project construction must not begin")
+
+    monkeypatch.setattr(simple_plan_module, "Project", fail_project)
+
+    _assert_invalid_asset(
+        _plan_with_uri("s3://bucket/clip.mov"),
+        ProjectDocumentContext(MediaPathFlavor.POSIX, "/workspace/Edit.mov"),
+        "unsupported_locator",
+    )

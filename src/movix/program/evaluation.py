@@ -1050,7 +1050,7 @@ def _build_source_dependency(
             declared_sample_rate=None,
             display_transform=stream.display_transform,
             media_revision_constraint=(
-                ProgramMediaRevisionConstraint.MATCH_ACCEPTED_BASELINE
+                ProgramMediaRevisionConstraint.MATCH_EXPECTED_MEDIA_BASELINE
             ),
             required_facts=_VIDEO_REQUIRED_FACTS,
         )
@@ -1065,7 +1065,7 @@ def _build_source_dependency(
         declared_sample_rate=stream.sample_rate,
         display_transform=None,
         media_revision_constraint=(
-            ProgramMediaRevisionConstraint.MATCH_ACCEPTED_BASELINE
+            ProgramMediaRevisionConstraint.MATCH_EXPECTED_MEDIA_BASELINE
         ),
         required_facts=_AUDIO_REQUIRED_FACTS,
     )

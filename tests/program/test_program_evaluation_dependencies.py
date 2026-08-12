@@ -3,7 +3,6 @@ from __future__ import annotations
 from movix.core import (
     ConformPolicy,
     FrameRate,
-    OpaqueLegacyMediaTarget,
     StreamKind,
     Time,
     TrackKind,
@@ -11,7 +10,6 @@ from movix.core import (
 )
 from movix.program import (
     ProgramCapabilityKind,
-    ProgramEvaluationStatus,
     ProgramEvaluationSuccess,
     ProgramResourceFact,
     ProgramSilenceReason,
@@ -114,36 +112,6 @@ def test_dependencies_only_include_scope_selected_sources_and_exact_facts() -> N
         dependency.source.asset_id != "lower"
         for dependency in result.source_dependencies
     )
-
-
-def test_opaque_target_is_a_successful_exact_program_dependency() -> None:
-    project = make_project()
-    target = OpaqueLegacyMediaTarget("legacy://camera/clip.mov")
-    add_asset(
-        project,
-        asset_id="opaque",
-        semantic_media_target=target,
-        video_id="opaque-video",
-    )
-    add_track(project, "v1", TrackKind.VIDEO)
-    insert_video(
-        project,
-        track_id="v1",
-        asset_id="opaque",
-        stream_id="opaque-video",
-        clip_id="opaque-clip",
-        at=Time.zero(),
-        duration=Time.seconds(1),
-    )
-
-    result = evaluate_full_program(
-        project,
-        correlation=make_correlation(project),
-    )
-
-    assert isinstance(result, ProgramEvaluationSuccess)
-    assert result.status is ProgramEvaluationStatus.SUCCESS
-    assert result.source_dependencies[0].semantic_media_target is target
 
 
 def test_full_program_emits_all_nine_requirement_kinds_in_contract_order() -> None:

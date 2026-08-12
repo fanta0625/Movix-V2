@@ -68,7 +68,7 @@ class ProgramPreflightStaleCode(str, Enum):
     CONSUMER_GENERATION_CHANGED = "consumer_generation_changed"
     PROGRAM_CORRELATION_CHANGED = "program_correlation_changed"
     SOURCE_CONTEXT_CHANGED = "source_context_changed"
-    ACCEPTED_BASELINE_CHANGED = "accepted_baseline_changed"
+    EXPECTED_MEDIA_CHANGED = "expected_media_changed"
     MEDIA_OBSERVATION_CHANGED = "media_observation_changed"
     CAPABILITY_OBSERVATION_CHANGED = "capability_observation_changed"
     POLICY_CHANGED = "policy_changed"
@@ -77,7 +77,6 @@ class ProgramPreflightStaleCode(str, Enum):
 class ProgramPreflightBlockedCode(str, Enum):
     MEDIA_MISSING = "media_missing"
     MEDIA_OFFLINE = "media_offline"
-    MEDIA_UNVERIFIED = "media_unverified"
     MEDIA_CHANGED = "media_changed"
     MEDIA_OBSERVATION_UNKNOWN = "media_observation_unknown"
     MEDIA_OBSERVATION_FAILED = "media_observation_failed"
@@ -102,7 +101,6 @@ class ProgramMediaRecoveryAction(str, Enum):
     RELINK = "relink"
     REPLACE = "replace"
     RESELECT_STREAM = "reselect_stream"
-    ACCEPT_MEDIA = "accept_media"
     SHOW_MEDIA_DETAILS = "show_media_details"
 
 
@@ -233,7 +231,6 @@ ProgramPreflightInvalidIssue: TypeAlias = (
 _MEDIA_STATE_CODES = (
     ProgramPreflightBlockedCode.MEDIA_MISSING,
     ProgramPreflightBlockedCode.MEDIA_OFFLINE,
-    ProgramPreflightBlockedCode.MEDIA_UNVERIFIED,
     ProgramPreflightBlockedCode.MEDIA_OBSERVATION_UNKNOWN,
     ProgramPreflightBlockedCode.MEDIA_OBSERVATION_FAILED,
 )
@@ -509,13 +506,6 @@ def _recovery_actions_for_code(
             ProgramMediaRecoveryAction.RETRY_MEDIA,
             ProgramMediaRecoveryAction.RECHECK_MEDIA,
             ProgramMediaRecoveryAction.RELINK,
-            ProgramMediaRecoveryAction.SHOW_MEDIA_DETAILS,
-        )
-    if code is ProgramPreflightBlockedCode.MEDIA_UNVERIFIED:
-        return (
-            ProgramMediaRecoveryAction.RECHECK_MEDIA,
-            ProgramMediaRecoveryAction.REPLACE,
-            ProgramMediaRecoveryAction.ACCEPT_MEDIA,
             ProgramMediaRecoveryAction.SHOW_MEDIA_DETAILS,
         )
     if code is ProgramPreflightBlockedCode.MEDIA_CHANGED:

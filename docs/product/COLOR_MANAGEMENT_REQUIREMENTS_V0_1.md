@@ -13,6 +13,7 @@
 ## 2. 文档状态、目标与边界
 
 - 状态：**R1g Color Management / Grading 详细产品需求基线已于 2026-07-25 通过战略审核，OPEN-037 保持锁定。**
+- Media Admission同步状态：fresh unverified消费与删除Accept路线的行级修订已由`REVIEW-DESIGN-V04-ONLY-MEDIA-ADMISSION-RESET-001 = Accepted`锁定；它不放宽Color confirmation/unsupported政策，001A不改变Color实现状态。
 - 上位产品基线：[`MOVIX_V2_PRODUCT.md`](MOVIX_V2_PRODUCT.md)、[`DESKTOP_EDITOR_REQUIREMENTS_V0_1.md`](DESKTOP_EDITOR_REQUIREMENTS_V0_1.md)，以及已审核的 [`MEDIA_ASSET_MANAGEMENT_REQUIREMENTS_V0_1.md`](MEDIA_ASSET_MANAGEMENT_REQUIREMENTS_V0_1.md)、[`TIMELINE_EDITING_REQUIREMENTS_V0_1.md`](TIMELINE_EDITING_REQUIREMENTS_V0_1.md)、[`PREVIEW_MONITORING_REQUIREMENTS_V0_1.md`](PREVIEW_MONITORING_REQUIREMENTS_V0_1.md)、[`AI_EDITING_REQUIREMENTS_V0_1.md`](AI_EDITING_REQUIREMENTS_V0_1.md) 与 [`AUDIO_MIXING_REQUIREMENTS_V0_1.md`](AUDIO_MIXING_REQUIREMENTS_V0_1.md)。
 - 当前技术事实入口：[`EXPORT_PLAN_V0_1.md`](../export/EXPORT_PLAN_V0_1.md)、[`EXPORT_BACKEND_V0_1.md`](../export/EXPORT_BACKEND_V0_1.md)、[`MEDIA_PROBE_IMPORT_V0_1.md`](../media/MEDIA_PROBE_IMPORT_V0_1.md) 与 [`PROJECT_JSON_V0_2.md`](../formats/PROJECT_JSON_V0_2.md)。
 - 目标：定义 `COL-001` 第一代基础色彩管理、`COL-002` 首次 P1 基础校色与 scopes，以及 `COL-003` P2 高级调色方向的用户可观察行为，并完整收敛 `OPEN-037`。
@@ -47,7 +48,7 @@
 
 1. 看见当前视频 Stream 的原始色彩 metadata 是完整、缺失、冲突、未知还是超出支持范围；
 2. 对缺失信息做明确、可追踪、可撤销且绑定准确媒体 revision 的解释确认；
-3. 在冲突、未知、unverified、changed、offline 或不支持状态下获得准确阻塞与恢复入口；
+3. 在冲突、未知、changed、offline或不支持状态下获得准确阻塞与恢复入口，并让fresh unverified在不单独阻塞时仍持续可见；
 4. 让不同受支持素材进入同一受控 SDR / BT.709 节目目标；
 5. 相信 Program Preview 与 Export 使用同一节目色彩意图，并能识别哪些显示只是监看辅助；
 6. 保存、重开并重复使用已经确认的输入解释和节目色彩意图；
@@ -176,7 +177,7 @@
 | `COLR-REQ-042` | Export 启动后修改解释、校色、Undo/Redo、Save 或切换标签，只影响当前 Project 与后续任务，不改变正在运行的冻结 job。 |
 | `COLR-REQ-043` | 同一冻结 Project、媒体 revision 与色彩设置重复 Export 时，节目色彩意图和处理来源可追踪；文件编码差异不能掩盖输入解释或节目设置变化。 |
 | `COLR-REQ-044` | Export preflight 必须区分媒体不可用、input interpretation 未就绪、metadata conflict、program intent 不可执行与交付 profile不支持，不能统一写成“编码失败”。 |
-| `COLR-REQ-045` | 任一受影响素材仍为 confirmation required、conflict blocked、unknown、unsupported、unverified、changed、offline 或 binding/decode failure 时，普通 Export 不得开始并冒充可靠结果。 |
+| `COLR-REQ-045` | 任一受影响素材仍为confirmation required、conflict blocked、unknown、unsupported、changed、offline或binding/decode failure时，普通Export不得开始并冒充可靠结果。仅baseline为空的fresh unverified不单独阻塞，且不得替代Color确认。 |
 | `COLR-REQ-046` | Program Preview 与 Export 对同一冻结色彩意图必须语义一致；设备亮度、窗口环境、实时性能或编码压缩可以不同，但必须可解释且不能来自两套节目规则。 |
 | `COLR-REQ-047` | Preview 能显示而 Export 不能执行，或反之，必须作为不支持/失败明确阻塞；不得任一端静默 bypass 色彩解释或校色。 |
 | `COLR-REQ-048` | Export 成功/失败报告应能追踪所用 program color intent、受支持的 input interpretation 与任何明确用户确认，但本文件不决定 receipt 字段或格式。 |
@@ -210,7 +211,7 @@
 | 详细要求 | 产品行为 |
 | --- | --- |
 | `COLR-REQ-066` | 首次 P1 基础校色目标是当前标签、当前 Sequence 中明确选中的一个视频 Clip；audio-only、gap、Source Stream、Track或Sequence master不显示可提交的基础校色控件。 |
-| `COLR-REQ-067` | Clip 必须已具备 fresh、受支持的 input interpretation；confirmation required、conflict、unknown、unsupported、unverified、changed、offline、binding mismatch或decode failure时明确阻塞需要画面证据的提交。 |
+| `COLR-REQ-067` | Clip必须已具备fresh、受支持的input interpretation；confirmation required、conflict、unknown、unsupported、changed、offline、binding mismatch或decode failure时明确阻塞需要画面证据的提交。fresh unverified继续显示但不单独阻塞。 |
 | `COLR-REQ-068` | 四类参数默认均为可识别的中性状态；用户能看见当前值、是否调整及回到中性的动作，不以滑杆位置猜测。 |
 | `COLR-REQ-069` | 曝光用于整体亮暗修正；产品必须给出可重复、可撤销的明确值和中性点，但不在本需求中锁定单位、数值范围或算法。 |
 | `COLR-REQ-070` | 对比度用于调整明暗差异；中性值不改变节目结果，极端值的合法范围和图像算法留给后续 Contract/实现验证。 |
@@ -266,7 +267,7 @@
 | --- | --- | --- | --- |
 | offline | 保留持久解释与校色摘要，但无fresh画面/scope | 受影响内容阻塞，不用旧cache冒充 | 严格Relink后按原baseline与新observation复核 |
 | changed | 旧确认和派生结果stale，持久参数不静默删除 | 未Replace/恢复原媒体前阻塞 | 成功处理后重新验证解释，旧frame/scope丢弃 |
-| unverified | 不能把当前字节自证为既有媒体；Color确认不等于Media接受 | 只允许R1b受限Source验证，Program/Export阻塞 | 独立接受事务建立baseline后再评估色彩 |
+| unverified | 没有expected baseline，不能声称当前字节与历史预期match；Color确认不建立Media baseline | fresh完整observation及Color/consumer政策满足时允许Program/Export并持续标识 | 正式Import建立baseline；显式Replace替换baseline；不存在独立Accept事务 |
 | binding mismatch | 无法证明目标物理Stream | 阻塞且不选其他Stream | 严格重选全部原子成功后重新解释 |
 | decode failure | 媒体/解释可存在，但当前画面无法取得 | 受影响Preview/scope/Export失败，不以黑场替代 | fresh decode成功只重建观察，不dirty |
 | metadata missing | fresh observation可确认缺失字段 | 确认前阻塞 | 明确确认成功后使用绑定解释 |
@@ -279,7 +280,7 @@
 | --- | --- |
 | `COLR-REQ-099` | Color 错误必须至少区分 Media可用性、revision/binding、metadata missing/conflict/unknown/unsupported、input interpretation、program intent、grading apply、scope、Preview runtime与Export preflight。 |
 | `COLR-REQ-100` | 每个错误说明所属标签、Asset/Stream/Clip/Sequence或job、Project是否变化、哪些动作被阻塞以及实际恢复入口。 |
-| `COLR-REQ-101` | Retry observation、确认缺失信息、解决冲突、接受当前媒体、Relink、Replace、Stream重选、Undo Color、Retry Preview和重新Export是不同动作，不用一个Retry混淆。 |
+| `COLR-REQ-101` | Retry observation、确认缺失信息、解决冲突、Import、Relink、Replace、Stream重选、Undo Color、Retry Preview和重新Export是不同动作，不用一个Retry混淆；不存在Accept Current Media动作。 |
 | `COLR-REQ-102` | offline/changed/unverified/binding/decode状态由Media提供；Color不得通过确认BT.709、bypass、reset、scope或导出设置清除这些状态。 |
 | `COLR-REQ-103` | 媒体revision或observation改变后，旧input confirmation不能仅凭相同Asset/Stream ID继续有效；必须证明绑定语义和观察仍等价。 |
 | `COLR-REQ-104` | 严格Relink后若媒体revision与相关色彩observation等价，既有持久解释可以保留；不能证明时进入stale/重新确认，而不是静默沿用。 |

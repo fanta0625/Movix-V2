@@ -8,22 +8,24 @@ from pathlib import Path
 
 import pytest
 
-from movix.core import AudioStream, FrameRate, Project, Time, VideoDisplayTransform, VideoStream
+from movix.core import (
+    AudioStream,
+    FrameRate,
+    Project,
+    ProjectFormatError,
+    ProjectFormatErrorCode,
+    Time,
+    VideoDisplayTransform,
+    VideoStream,
+)
 from movix.core._expected_media_baseline import ExpectedMediaBaseline, PhysicalStreamSignature
 from movix.core._media_locator_codec import ProjectDocumentContext, MediaUriKind
-from movix.core._media_target import LocalSemanticMediaTarget, OpaqueLegacyMediaTarget, MediaPathFlavor
-from movix.core._project_json_v03 import ProjectFormatError, ProjectFormatErrorCode
+from movix.core._media_target import LocalSemanticMediaTarget, MediaPathFlavor
 from movix.core._project_json_v04 import (
     target_project_from_v04_bytes,
     target_project_from_v04_dict,
     target_project_to_v04_bytes,
     target_project_to_v04_dict,
-)
-from movix.core._project_migration import (
-    ProjectMigrationIntent,
-    ProjectMigrationMode,
-    ProjectMigrationError,
-    migrate_legacy_project,
 )
 from movix.core._project_semantic_snapshot import create_project_semantic_snapshot
 from movix.core._sequence_program import ProgramCanvas, ProgramSettings
@@ -83,7 +85,7 @@ def _baseline() -> ExpectedMediaBaseline:
 
 
 def _project(
-    target: LocalSemanticMediaTarget | OpaqueLegacyMediaTarget,
+    target: LocalSemanticMediaTarget,
     *,
     baseline: ExpectedMediaBaseline | None = None,
 ) -> Project:
@@ -147,7 +149,7 @@ def test_v04_shape_and_canonical_bytes_are_stable() -> None:
     }
 
 
-def test_v04_baseline_and_opaque_round_trip_without_uri_in_snapshot() -> None:
+def test_v04_baseline_round_trip_without_uri_in_snapshot() -> None:
     context = _context(MediaPathFlavor.POSIX, "/project/Edit.mov")
     project = _project(
         LocalSemanticMediaTarget(MediaPathFlavor.POSIX, "/project/media/a.mov"),
@@ -159,15 +161,6 @@ def test_v04_baseline_and_opaque_round_trip_without_uri_in_snapshot() -> None:
     )
     assert restored.assets[0].expected_media_baseline == _baseline()
     assert create_project_semantic_snapshot(restored) == create_project_semantic_snapshot(project)
-
-    opaque = _project(OpaqueLegacyMediaTarget("FILE:///C:/Media/%ZZ?# e"))
-    opaque_restored = target_project_from_v04_dict(
-        target_project_to_v04_dict(opaque, target_context=context),
-        source_context=_context(MediaPathFlavor.WINDOWS, "C:/other/Edit.mov"),
-    )
-    assert opaque_restored.assets[0].semantic_media_target == opaque.assets[0].semantic_media_target
-    assert opaque_restored.assets[0].expected_media_baseline is None
-
 
 @pytest.mark.parametrize(
     "physical_streams",
@@ -228,7 +221,7 @@ def test_v04_local_target_context_matrix(
         lambda value: value["assets"][0].update(uri_kind="future"),
     ),
 )
-def test_v04_reader_rejects_noncanonical_or_legacy_locator_without_fallback(mutate) -> None:
+def test_v04_reader_rejects_noncanonical_or_pre_v04_locator_without_fallback(mutate) -> None:
     context = _context(MediaPathFlavor.POSIX, "/project/Edit.mov")
     value = target_project_to_v04_dict(
         _project(LocalSemanticMediaTarget(MediaPathFlavor.POSIX, "/project/media/a.mov")),
@@ -241,15 +234,19 @@ def test_v04_reader_rejects_noncanonical_or_legacy_locator_without_fallback(muta
     assert raised.value.path.startswith("assets[0].")
 
 
-def test_v04_reader_rejects_opaque_baseline_conflict_and_bad_baseline() -> None:
+def test_v04_reader_rejects_opaque_kind_and_bad_baseline() -> None:
     context = _context(MediaPathFlavor.POSIX, "/project/Edit.mov")
     value = target_project_to_v04_dict(
-        _project(OpaqueLegacyMediaTarget("legacy://opaque")), target_context=context
+        _project(LocalSemanticMediaTarget(MediaPathFlavor.POSIX, "/project/a.mov")),
+        target_context=context,
     )
-    value["assets"][0]["expected_media_baseline"] = {"size_bytes": 1}
+    value["assets"][0].update(
+        uri_kind="opaque" + "_legacy",
+        uri="unsupported://opaque",
+    )
     with pytest.raises(ProjectFormatError) as raised:
         target_project_from_v04_dict(value, source_context=context)
-    assert raised.value.path.startswith("assets[0].expected_media_baseline")
+    assert raised.value.path == "assets[0].uri_kind"
 
     value = target_project_to_v04_dict(
         _project(LocalSemanticMediaTarget(MediaPathFlavor.POSIX, "/project/a.mov")),
@@ -287,7 +284,7 @@ def test_v04_rejection_keeps_input_mapping_unchanged() -> None:
     assert before != value
 
 
-def test_v04_and_legacy_migration_do_not_access_filesystem(
+def test_v04_codecs_do_not_access_filesystem(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     def fail(*args: object, **kwargs: object) -> None:
@@ -307,16 +304,6 @@ def test_v04_and_legacy_migration_do_not_access_filesystem(
     restored = target_project_from_v04_bytes(encoded, source_context=context)
     assert restored.assets[0].semantic_media_target == project.assets[0].semantic_media_target
 
-    legacy = deepcopy(json.loads(encoded))
-    legacy["schema"] = "movix.project.v0.3"
-    legacy_asset = legacy["assets"][0]
-    legacy_asset.pop("uri_kind")
-    legacy_asset.pop("expected_media_baseline")
-    legacy_asset["uri"] = "media/a.mov"
-    result = migrate_legacy_project(legacy, source_context=context)
-    assert result.project.assets[0].expected_media_baseline is None
-
-
 def test_context_failures_are_structured_and_distinguishable() -> None:
     project = _project(
         LocalSemanticMediaTarget(MediaPathFlavor.POSIX, "/project/media/a.mov")
@@ -335,23 +322,6 @@ def test_context_failures_are_structured_and_distinguishable() -> None:
     assert reader_error.value.path == "source_context"
     assert reader_error.value.details["reason"] == "document_context_invalid"
 
-    with pytest.raises(ProjectMigrationError) as migration_error:
-        migrate_legacy_project(
-            {
-                "schema": "movix.project.v0.2",
-                "id": "legacy",
-                "name": "Legacy",
-                "main_timeline_id": None,
-                "metadata": {},
-                "assets": [],
-                "timelines": [],
-            },
-            source_context=None,  # type: ignore[arg-type]
-        )
-    assert migration_error.value.code.value == "project_migration_parameter_invalid"
-    assert migration_error.value.details["reason"] == "document_context_missing"
-
-
 def test_save_as_changes_only_target_document_bytes_and_not_project_snapshot() -> None:
     project = _project(LocalSemanticMediaTarget(MediaPathFlavor.POSIX, "/project/media/a.mov"))
     before = create_project_semantic_snapshot(project)
@@ -365,97 +335,40 @@ def test_save_as_changes_only_target_document_bytes_and_not_project_snapshot() -
     assert create_project_semantic_snapshot(project) == before
 
 
-def test_v03_legacy_migration_requires_context_and_sets_baseline_none() -> None:
-    source_context = _context(MediaPathFlavor.POSIX, "/project/Edit.mov")
-    current = target_project_to_v04_dict(
-        _project(LocalSemanticMediaTarget(MediaPathFlavor.POSIX, "/project/media/a.mov")),
-        target_context=source_context,
+def test_project_public_v04_entrypoints_round_trip_none_baseline(
+    tmp_path: Path,
+) -> None:
+    context = _context(MediaPathFlavor.POSIX, "/project/Edit.mov")
+    project = _project(
+        LocalSemanticMediaTarget(MediaPathFlavor.POSIX, "/project/media/a.mov")
     )
-    legacy = deepcopy(current)
-    legacy["schema"] = "movix.project.v0.3"
-    asset = legacy["assets"][0]
-    asset.pop("uri_kind")
-    asset.pop("expected_media_baseline")
-    asset["uri"] = "media/a.mov"
-    result = migrate_legacy_project(legacy, source_context=source_context)
-    assert result.source_schema == "movix.project.v0.3"
-    assert result.target_schema == "movix.project.v0.4"
-    assert result.project.assets[0].expected_media_baseline is None
-    with pytest.raises(TypeError):
-        migrate_legacy_project(legacy)  # type: ignore[call-arg]
+
+    document = project.to_dict(target_context=context)
+    restored_from_dict = Project.from_dict(document, source_context=context)
+    assert document["schema"] == "movix.project.v0.4"
+    assert restored_from_dict.assets[0].expected_media_baseline is None
+
+    path = tmp_path / "round-trip.movix"
+    project.save_json(path)
+    restored_from_file = Project.load_json(path)
+    assert json.loads(path.read_bytes())["schema"] == "movix.project.v0.4"
+    assert restored_from_file.assets[0].expected_media_baseline is None
 
 
-def test_v02_legacy_migration_decodes_relative_and_opaque_without_io() -> None:
-    source = {
-        "schema": "movix.project.v0.2",
-        "id": "legacy",
-        "name": "Legacy",
-        "main_timeline_id": "timeline",
-        "metadata": {},
-        "assets": [
-            {
-                "id": "asset-local",
-                "name": "Local",
-                "uri": "../media/local.wav",
-                "metadata": {},
-                "streams": [
-                    {
-                        "kind": "audio",
-                        "id": "audio-local",
-                        "duration": None,
-                        "presentation_offset": {"value": 0, "timescale": 1},
-                        "sample_rate": 48_000,
-                        "binding": None,
-                        "metadata": {},
-                    }
-                ],
-            },
-            {
-                "id": "asset-opaque",
-                "name": "Opaque",
-                "uri": "s3://bucket/media.wav",
-                "metadata": {},
-                "streams": [
-                    {
-                        "kind": "audio",
-                        "id": "audio-opaque",
-                        "duration": None,
-                        "presentation_offset": {"value": 0, "timescale": 1},
-                        "sample_rate": 48_000,
-                        "binding": None,
-                        "metadata": {},
-                    }
-                ],
-            },
-        ],
-        "timelines": [
-            {
-                "id": "timeline",
-                "name": "Main",
-                "edit_rate": {"numerator": 25, "denominator": 1},
-                "metadata": {},
-                "tracks": [],
-                "av_clip_links": [],
-            }
-        ],
-    }
-    intent = ProjectMigrationIntent(
-        ProjectMigrationMode.USE_EXISTING_GRAPH,
-        "sequence",
-        "Program",
-        "timeline",
-        None,
-        ProgramSettings(FrameRate(25, 1), ProgramCanvas(1, 1, Fraction(1, 1))),
+@pytest.mark.parametrize(
+    "schema",
+    ("movix.project.v0.1", "movix.project.v0.2", "movix.project.v0.3"),
+)
+def test_v04_reader_rejects_all_pre_v04_schemas(schema: str) -> None:
+    context = _context(MediaPathFlavor.POSIX, "/project/Edit.mov")
+    document = target_project_to_v04_dict(
+        _project(LocalSemanticMediaTarget(MediaPathFlavor.POSIX, "/project/a.mov")),
+        target_context=context,
     )
-    result = migrate_legacy_project(
-        source,
-        source_context=_context(MediaPathFlavor.POSIX, "/project/dir/Edit.mov"),
-        intent=intent,
-    )
-    assert result.project.assets[0].semantic_media_target == LocalSemanticMediaTarget(
-        MediaPathFlavor.POSIX, "/project/media/local.wav"
-    )
-    assert result.project.assets[1].semantic_media_target == OpaqueLegacyMediaTarget(
-        "s3://bucket/media.wav"
-    )
-    assert all(asset.expected_media_baseline is None for asset in result.project.assets)
+    document["schema"] = schema
+
+    with pytest.raises(ProjectFormatError) as raised:
+        Project.from_dict(document, source_context=context)
+
+    assert raised.value.code is ProjectFormatErrorCode.UNSUPPORTED_SCHEMA
+    assert raised.value.path == "schema"

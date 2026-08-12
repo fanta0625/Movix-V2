@@ -336,12 +336,23 @@ def test_target_model_reports_explicit_graph_owner_conflict() -> None:
 
 
 def test_cutover_exposes_only_the_accepted_sequence_program_surface() -> None:
-    assert len(core.__all__) == 63
+    assert len(core.__all__) == 57
     assert len(core.__all__) == len(set(core.__all__))
     for name in (
         "LegacyV02SequenceProgramCandidate",
+        "OpaqueLegacyMediaTarget",
+        "PROJECT_JSON_LEGACY_SCHEMAS",
+        "PROJECT_JSON_SUPPORTED_SCHEMAS",
+        "ProjectMigrationError",
+        "ProjectMigrationErrorCode",
+        "ProjectMigrationIntent",
+        "ProjectMigrationKind",
+        "ProjectMigrationMode",
+        "ProjectMigrationResult",
         "SequenceProgramModel",
+        "decode_legacy_media_locator",
         "materialize_legacy_v02_sequence_program_candidate",
+        "migrate_legacy_project",
     ):
         assert name not in core.__all__
         assert not hasattr(core, name)

@@ -4,6 +4,8 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import Enum
 
+from movix.core import LocalSemanticMediaTarget
+
 from .errors import ExportBackendErrorCode, ExportPhase, _export_backend_error
 from .models import ExportChromaSubsampling
 from .profiles import SourceColorPolicy
@@ -98,7 +100,7 @@ class SourceColorAssumption:
     code: str
     asset_id: str
     core_stream_id: str
-    uri: str
+    media_target: LocalSemanticMediaTarget
     assumed_fields: tuple[str, ...]
     width: int
     height: int
@@ -109,10 +111,11 @@ class SourceColorAssumption:
         for field, value in (
             ("asset_id", self.asset_id),
             ("core_stream_id", self.core_stream_id),
-            ("uri", self.uri),
         ):
             if not isinstance(value, str) or not value:
                 raise ValueError(f"{field} must be non-empty")
+        if not isinstance(self.media_target, LocalSemanticMediaTarget):
+            raise TypeError("media_target must be a LocalSemanticMediaTarget")
         decision = SourceColorDecision(self.assumed_fields)
         if not decision.assumed_bt709_limited:
             raise ValueError("SourceColorAssumption requires assumed fields")

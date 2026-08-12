@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 from copy import deepcopy
+from dataclasses import replace
 from fractions import Fraction
 from pathlib import Path
+import time
 
 import pytest
 
@@ -44,6 +46,8 @@ from movix.ui.qt._workspace_command_interaction import (
     _WorkspaceCommandInteraction,
 )
 from tests.compiler.test_simple_plan import make_plan
+from tests.core.support import project_document_context
+from tests.preflight.expected_media_support import expected_media_baseline
 
 
 def _app() -> QApplication:
@@ -51,6 +55,28 @@ def _app() -> QApplication:
     if application is None:
         raise AssertionError("tests/ui/conftest.py must own QApplication")
     return application
+
+
+def _ten_second_expected_media_baseline():
+    baseline = expected_media_baseline()
+    physical = replace(
+        baseline.physical_streams[0],
+        duration=Time.seconds(10),
+    )
+    return replace(baseline, physical_streams=(physical,))
+
+
+def _wait_for_preview_admission(runtime) -> None:
+    preview = runtime.preview_runtime
+    assert preview is not None
+    deadline = time.monotonic() + 5
+    app = _app()
+    while preview.coordinator is None:
+        if time.monotonic() >= deadline:
+            raise AssertionError("timed out waiting for Preview admission")
+        app.processEvents()
+        time.sleep(0.005)
+    app.processEvents()
 
 
 @pytest.fixture(autouse=True)
@@ -81,6 +107,7 @@ def _compiled_path(path: Path) -> Path:
             FrameRate(25, 1),
             ProgramCanvas(1_920, 1_080, Fraction(1, 1)),
         ),
+        project_document_context=project_document_context(path),
     )
     project.save_json(path)
     return path
@@ -91,17 +118,40 @@ def _video_only_compiled_path(
     *,
     video_duration: str = "4",
 ) -> Path:
+    from movix.core import Asset, ContainerStreamBinding, VideoStream
+
     plan = deepcopy(make_plan())
     plan["timeline"]["items"] = [
         item
         for item in plan["timeline"]["items"]
-        if item["id"] != "clip-a1-001"
+        if item["id"] not in {"clip-a1-001", "subtitle-001"}
     ]
+    plan["timeline"]["tracks"] = [
+        track for track in plan["timeline"]["tracks"] if track["kind"] == "video"
+    ]
+    plan["timeline"]["tracks"].append(
+        {"id": "track-v2", "name": "V2", "kind": "video"}
+    )
     next(
         item
         for item in plan["timeline"]["items"]
         if item["id"] == "clip-v1-001"
     )["duration"] = video_duration
+    filler_start = max(Fraction(3), Fraction(video_duration))
+    plan["timeline"]["items"].append(
+        {
+            "id": "clip-v2-tail",
+            "type": "media",
+            "name": "Supported video tail",
+            "track_id": "track-v2",
+            "asset_id": "asset-camera-a",
+            "stream_id": "video-0",
+            "source_start": "9",
+            "timeline_start": str(filler_start),
+            "duration": "1",
+            "conform": "none",
+        }
+    )
     project = compile_simple_plan(
         plan,
         sequence_id="sequence-main",
@@ -109,6 +159,35 @@ def _video_only_compiled_path(
         program_settings=ProgramSettings(
             FrameRate(25, 1),
             ProgramCanvas(1_920, 1_080, Fraction(1, 1)),
+        ),
+        project_document_context=project_document_context(path),
+    )
+    current = project.get_asset("asset-camera-a")
+    accepted = _ten_second_expected_media_baseline()
+    physical = accepted.physical_streams[0]
+    project._replace_asset(
+        asset_id=current.id,
+        replacement=Asset(
+            id=current.id,
+            name=current.name,
+            semantic_media_target=current.semantic_media_target,
+            expected_media_baseline=accepted,
+            streams=(
+                VideoStream(
+                    id="video-0",
+                    duration=physical.duration,
+                    frame_rate=physical.frame_rate,
+                    presentation_offset=physical.presentation_offset,
+                    frame_rate_mode=physical.frame_rate_mode,
+                    display_transform=physical.display_transform,
+                    binding=ContainerStreamBinding(
+                        physical.container_stream_index,
+                        physical.kind,
+                        physical.format_stream_id,
+                    ),
+                ),
+            ),
+            metadata=current.metadata,
         ),
     )
     project.save_json(path)
@@ -144,12 +223,27 @@ def _history_cursor(window: WorkspaceWindow, runtime) -> int:
 
 
 def _disable_real_video_requests(monkeypatch: pytest.MonkeyPatch) -> None:
+    import movix.media.observation_owner as observation_owner
+    from movix.media import AssetObservedMedia
     from movix.ui.qt._workspace_preview import PyAVVideoDecoderAdapter
+
+    def observe_accepted_media(asset_id, _target, *, location, **_kwargs):
+        assert location is not None
+        return AssetObservedMedia(
+            asset_id,
+            location,
+            _ten_second_expected_media_baseline(),
+        )
 
     monkeypatch.setattr(
         PyAVVideoDecoderAdapter,
         "request",
         lambda _decoder, _request: None,
+    )
+    monkeypatch.setattr(
+        observation_owner,
+        "observe_media_target",
+        observe_accepted_media,
     )
 
 
@@ -314,6 +408,7 @@ def test_product_menu_and_shortcut_actions_project_the_same_public_state(
         child.objectName() == "movix-main-toolbar"
         for child in window.findChildren(QWidget)
     )
+    assert not any(menu.title() == "&View" for menu in menus)
     for key, command_id in window._action_commands.items():
         action = window._actions[key]
         state = snapshot.state_for(command_id)
@@ -462,140 +557,6 @@ def test_text_focus_modal_drag_and_selection_reproject_delete_reason(
     _dispose(window)
 
 
-def test_effect_executor_consumes_same_effect_id_exactly_once_and_refreshes(
-    tmp_path: Path,
-) -> None:
-    _app()
-    window = WorkspaceWindow()
-    _new_project(window, tmp_path / "effect.movix")
-    snapshot = window._command_router.snapshot()
-    invocation = WorkspaceCommandInvocation(
-        "media-effect",
-        CommandId.VIEW_MEDIA_PANEL,
-        snapshot.workspace_revision,
-        target=snapshot.current_target,
-    )
-    result = window._command_router.dispatch(invocation)
-    assert result.status is CommandResultStatus.EFFECT_REQUIRED
-    first = window._effect_executor.consume(result)
-    second = window._effect_executor.consume(result)
-    assert first is second
-    assert not first.succeeded
-    assert first.detail == "The requested panel has no product sink"
-    assert len(window._effect_executor._ledger) == 1
-    fresh = window._command_router.snapshot()
-    assert not fresh.state_for(CommandId.VIEW_MEDIA_PANEL).checked
-    _dispose(window)
-
-
-def test_effect_real_widget_sink_records_terminal_before_fresh_projection(
-    tmp_path: Path,
-) -> None:
-    _app()
-    window = WorkspaceWindow()
-    _new_project(window, tmp_path / "real-effect.movix")
-    panel = QWidget(window)
-    panel.hide()
-    snapshot = window._command_router.snapshot()
-    result = window._command_router.dispatch(
-        WorkspaceCommandInvocation(
-            "real-media-effect",
-            CommandId.VIEW_MEDIA_PANEL,
-            snapshot.workspace_revision,
-            target=snapshot.current_target,
-        )
-    )
-    calls = 0
-    refreshed = []
-    executor = None
-
-    def apply_panel(effect):
-        nonlocal calls
-        calls += 1
-        panel.setVisible(effect.target_visible)
-        observed = not panel.isHidden()
-        fresh = window._command_router.snapshot().current_target
-        window._command_router.update_interaction(
-            target=fresh,
-            media_panel_visible=observed,
-        )
-        return observed is effect.target_visible
-
-    def refresh(workspace_snapshot, _target_snapshot, _origin):
-        assert executor._ledger[result.shell_effect.effect_id] is not None
-        refreshed.append(workspace_snapshot)
-
-    executor = _WorkspaceCommandEffectExecutor(
-        window,
-        window._command_router,
-        refresh_callback=refresh,
-        panel_callback=apply_panel,
-        theme_callback=lambda _effect: False,
-        close_callback=lambda: None,
-    )
-
-    first = executor.consume(result)
-    second = executor.consume(result)
-
-    assert first is second
-    assert first.succeeded
-    assert calls == 1
-    assert len(refreshed) == 1
-    assert refreshed[0].state_for(CommandId.VIEW_MEDIA_PANEL).checked
-    _dispose(window)
-
-
-def test_effect_refresh_failure_never_replays_terminal_real_sink(
-    tmp_path: Path,
-) -> None:
-    _app()
-    window = WorkspaceWindow()
-    _new_project(window, tmp_path / "refresh-failure.movix")
-    panel = QWidget(window)
-    panel.hide()
-    snapshot = window._command_router.snapshot()
-    result = window._command_router.dispatch(
-        WorkspaceCommandInvocation(
-            "refresh-failure-effect",
-            CommandId.VIEW_MEDIA_PANEL,
-            snapshot.workspace_revision,
-            target=snapshot.current_target,
-        )
-    )
-    calls = 0
-
-    def apply_panel(effect):
-        nonlocal calls
-        calls += 1
-        panel.setVisible(effect.target_visible)
-        observed = not panel.isHidden()
-        window._command_router.update_interaction(
-            target=window._command_router.snapshot().current_target,
-            media_panel_visible=observed,
-        )
-        return observed is effect.target_visible
-
-    executor = _WorkspaceCommandEffectExecutor(
-        window,
-        window._command_router,
-        refresh_callback=lambda *_args: (_ for _ in ()).throw(
-            RuntimeError("refresh failed")
-        ),
-        panel_callback=apply_panel,
-        theme_callback=lambda _effect: False,
-        close_callback=lambda: None,
-    )
-
-    with pytest.raises(RuntimeError, match="refresh failed"):
-        executor.consume(result)
-    replay = executor.consume(result)
-
-    assert replay.succeeded
-    assert calls == 1
-    assert executor._ledger[result.shell_effect.effect_id] is replay
-    _dispose(window)
-
-
 def test_export_panel_effect_refresh_failure_never_replays_visibility_sink(
     tmp_path: Path,
 ) -> None:
@@ -644,52 +605,6 @@ def test_export_panel_effect_refresh_failure_never_replays_visibility_sink(
     assert calls == 1
     assert not panel.isHidden()
     assert executor._ledger[result.shell_effect.effect_id] is replay
-    _dispose(window)
-
-
-def test_effect_partial_sink_failure_does_not_fake_success_or_checked_state(
-    tmp_path: Path,
-) -> None:
-    _app()
-    window = WorkspaceWindow()
-    _new_project(window, tmp_path / "partial-effect.movix")
-    panel = QWidget(window)
-    panel.hide()
-    snapshot = window._command_router.snapshot()
-    result = window._command_router.dispatch(
-        WorkspaceCommandInvocation(
-            "partial-media-effect",
-            CommandId.VIEW_MEDIA_PANEL,
-            snapshot.workspace_revision,
-            target=snapshot.current_target,
-        )
-    )
-    calls = 0
-
-    def partial(effect):
-        nonlocal calls
-        calls += 1
-        panel.setVisible(effect.target_visible)
-        return False
-
-    executor = _WorkspaceCommandEffectExecutor(
-        window,
-        window._command_router,
-        refresh_callback=lambda *_args: None,
-        panel_callback=partial,
-        theme_callback=lambda _effect: False,
-        close_callback=lambda: None,
-    )
-
-    first = executor.consume(result)
-    second = executor.consume(result)
-
-    assert first is second
-    assert not first.succeeded
-    assert calls == 1
-    assert not window._command_router.snapshot().state_for(
-        CommandId.VIEW_MEDIA_PANEL
-    ).checked
     _dispose(window)
 
 
@@ -844,14 +759,14 @@ def test_trim_commit_refreshes_exact_preview_once_and_undo_restores_once(
 
     preview_a._seek(Time.seconds(2))
     _accept_current_video_frame(runtime_a, label="trimmed-away")
-    initial_generation = preview_a.coordinator.state.generation
+    initial_coordinator = preview_a.coordinator
     b_state = preview_b.coordinator.state
     refresh_calls = []
     refresh_project = preview_a.refresh_project
 
-    def record_refresh(project, project_path):
+    def record_refresh(project, project_path, project_revision=None):
         refresh_calls.append((project, project_path))
-        return refresh_project(project, project_path)
+        return refresh_project(project, project_path, project_revision)
 
     monkeypatch.setattr(preview_a, "refresh_project", record_refresh)
     _begin_exact_drag(window, runtime_a, "clip-v1-001")
@@ -859,13 +774,16 @@ def test_trim_commit_refreshes_exact_preview_once_and_undo_restores_once(
         runtime_a,
         TrimClipEndIntent("clip-v1-001", Time.seconds(1)),
     )
+    _wait_for_preview_admission(runtime_a)
 
     trimmed = preview_a.coordinator.state
     assert len(refresh_calls) == 1
-    assert trimmed.generation == initial_generation + 1
-    assert trimmed.position == Time.seconds(2)
+    assert preview_a.coordinator is not initial_coordinator
+    assert trimmed.generation == 1
+    assert trimmed.position == Time.zero()
     assert trimmed.playback_status is PlaybackStatus.PAUSED
-    assert trimmed.visual_status is VisualStatus.GAP
+    assert trimmed.visual_status is VisualStatus.LOADING
+    assert not trimmed.requested_playing
     assert trimmed.frame is None
     assert _history_cursor(window, runtime_a) == 1
     assert _history_cursor(window, runtime_b) == 0
@@ -879,8 +797,10 @@ def test_trim_commit_refreshes_exact_preview_once_and_undo_restores_once(
     timeline = project.get_timeline(project.sequence.timeline_id)
     assert timeline.get_item("clip-v1-001").timeline_range.end == Time.seconds(1)
 
+    coordinator_before_undo = preview_a.coordinator
     undo = window.undo_current()
     assert undo.status is CommandResultStatus.EXECUTED
+    _wait_for_preview_admission(runtime_a)
     assert _history_cursor(window, runtime_a) == 0
     assert len(refresh_calls) == 2
     restored_project = session.observe().project
@@ -892,7 +812,8 @@ def test_trim_commit_refreshes_exact_preview_once_and_undo_restores_once(
         restored_timeline.get_item("clip-v1-001").timeline_range.end
         == Time.seconds(4)
     )
-    assert preview_a.coordinator.state.generation == initial_generation + 2
+    assert preview_a.coordinator is not coordinator_before_undo
+    assert preview_a.coordinator.state.generation == 1
     assert preview_b.coordinator.state is b_state
     _dispose(window)
 
@@ -919,14 +840,14 @@ def test_move_commit_refreshes_playing_preview_without_cross_tab_change(
     observation, error = preview_a.invoke_preview(CommandId.PLAYBACK_TOGGLE)
     assert error is None
     assert observation.requested_playing
-    initial_generation = preview_a.coordinator.state.generation
+    initial_coordinator = preview_a.coordinator
     b_state = preview_b.coordinator.state
     refresh_calls = []
     refresh_project = preview_a.refresh_project
 
-    def record_refresh(project, project_path):
+    def record_refresh(project, project_path, project_revision=None):
         refresh_calls.append((project, project_path))
-        return refresh_project(project, project_path)
+        return refresh_project(project, project_path, project_revision)
 
     monkeypatch.setattr(preview_a, "refresh_project", record_refresh)
     _begin_exact_drag(window, runtime_a, "clip-v1-001")
@@ -934,12 +855,14 @@ def test_move_commit_refreshes_playing_preview_without_cross_tab_change(
         runtime_a,
         MoveClipIntent("clip-v1-001", Time.seconds(1)),
     )
+    _wait_for_preview_admission(runtime_a)
 
     refreshed = preview_a.coordinator.state
     assert len(refresh_calls) == 1
-    assert refreshed.generation == initial_generation + 1
-    assert refreshed.requested_playing
-    assert refreshed.playback_status is PlaybackStatus.PLAYING
+    assert preview_a.coordinator is not initial_coordinator
+    assert refreshed.generation == 1
+    assert not refreshed.requested_playing
+    assert refreshed.playback_status is PlaybackStatus.PAUSED
     assert refreshed.visual_status is VisualStatus.GAP
     assert refreshed.frame is None
     assert _history_cursor(window, runtime_a) == 1
@@ -1203,34 +1126,6 @@ def test_program_settings_dialog_any_canvas_field_change_requires_reconfirmation
     dialog.deleteLater()
 
 
-def test_legacy_program_settings_dialog_shows_rate_only_as_confirmed_suggestion() -> None:
-    _app()
-    from movix.ui.qt._workspace_program_settings import _ProgramSettingsDialog
-
-    suggested = FrameRate(24_000, 1_001)
-    dialog = _ProgramSettingsDialog(
-        suggested_edit_rate=suggested,
-        require_full_confirmation=True,
-    )
-    assert "suggestion" in dialog.suggestion.text().lower()
-    assert dialog.fields.rate_numerator.text() == "24000"
-    assert not dialog.canvas_confirmed
-    dialog.landscape.click()
-    assert not dialog.canvas_confirmed
-    dialog.confirm()
-    assert dialog.program_settings().edit_rate == suggested
-    dialog.deleteLater()
-
-    empty = _ProgramSettingsDialog(require_full_confirmation=True)
-    assert empty.fields.rate_numerator.text() == ""
-    assert empty.fields.rate_denominator.text() == ""
-    empty.landscape.click()
-    empty.confirm()
-    assert not empty.canvas_confirmed
-    assert not empty.create_button.isEnabled()
-    empty.deleteLater()
-
-
 @pytest.mark.parametrize(
     ("selection", "expected"),
     (
@@ -1490,51 +1385,6 @@ def test_new_exact_overwrite_acceptance_reaches_one_positive_resume(
     assert payloads[0].program_settings == _new_settings()
     assert target.read_bytes() != b"old bytes"
     assert len(window.workspace.observe().tabs) == 1
-    _dispose(window)
-
-
-def test_legacy_canvas_cancel_has_no_migration_publication(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    import json
-    from PySide6.QtWidgets import QDialog
-    from movix.ui.qt import product_shell
-    from movix.ui.qt._workspace_program_settings import _ProgramSettingsDialog
-
-    _app()
-    source_bytes = json.dumps(
-        {
-            "schema": "movix.project.v0.2",
-            "id": "legacy-canvas-cancel",
-            "name": "Legacy",
-            "assets": [],
-            "timelines": [],
-            "main_timeline_id": None,
-            "metadata": {},
-        }
-    ).encode("utf-8")
-    source = (tmp_path / "legacy-canvas-cancel.movix").resolve()
-    source.write_bytes(source_bytes)
-
-    class _CancelledLegacyDialog(_ProgramSettingsDialog):
-        def exec(self):
-            assert self.fields.rate_numerator.text() == ""
-            assert self.fields.rate_denominator.text() == ""
-            return QDialog.DialogCode.Rejected
-
-    monkeypatch.setattr(product_shell, "_ProgramSettingsDialog", _CancelledLegacyDialog)
-    monkeypatch.setattr(
-        product_shell.QInputDialog,
-        "getText",
-        lambda *_args, **_kwargs: ("Program", True),
-    )
-    window = WorkspaceWindow()
-    result = window.open_project(source)
-    assert result is None
-    assert window._last_lifecycle_result.status is CommandResultStatus.DIALOG_CANCELLED
-    assert window.workspace.observe().tabs == ()
-    assert source.read_bytes() == source_bytes
     _dispose(window)
 
 

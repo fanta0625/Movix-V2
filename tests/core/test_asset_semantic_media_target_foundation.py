@@ -21,17 +21,12 @@ from movix.core._expected_media_baseline import (
 )
 from movix.core._media_target import (
     LocalSemanticMediaTarget,
-    OpaqueLegacyMediaTarget,
     MediaPathFlavor,
 )
 
 
 def target() -> LocalSemanticMediaTarget:
     return LocalSemanticMediaTarget(MediaPathFlavor.POSIX, "/media/camera.mov")
-
-
-def opaque_target() -> OpaqueLegacyMediaTarget:
-    return OpaqueLegacyMediaTarget("legacy://camera")
 
 
 def baseline() -> ExpectedMediaBaseline:
@@ -89,25 +84,6 @@ def test_asset_accepts_local_target_with_or_without_baseline() -> None:
     assert without_baseline.semantic_media_target == target()
     assert without_baseline.expected_media_baseline is None
     assert with_baseline.expected_media_baseline == baseline()
-
-
-def test_asset_accepts_opaque_target_only_without_baseline() -> None:
-    asset = make_asset(semantic_media_target=opaque_target())
-
-    assert asset.semantic_media_target == opaque_target()
-    assert asset.expected_media_baseline is None
-
-
-def test_asset_rejects_baseline_on_opaque_target() -> None:
-    with pytest.raises(CoreError) as raised:
-        make_asset(
-            semantic_media_target=opaque_target(),
-            expected_media_baseline=baseline(),
-        )
-
-    assert raised.value.code == ErrorCode.INVALID_ASSET
-    assert raised.value.path == "expected_media_baseline"
-    assert raised.value.details["reason"] == "opaque_target_baseline_conflict"
 
 
 @pytest.mark.parametrize(

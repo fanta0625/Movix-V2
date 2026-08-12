@@ -24,7 +24,7 @@ from movix.core import (
     Track,
     TrackKind,
     create_project_semantic_snapshot,
-    migrate_legacy_project,
+    target_project_from_v04_dict,
 )
 from movix.program import (
     ProgramCapabilityKind,
@@ -125,7 +125,7 @@ def _load_vector_documents() -> tuple[tuple[Path, dict[str, Any]], ...]:
     for path in sorted(VECTOR_ROOT.glob("*.json")):
         document = json.loads(path.read_text(encoding="utf-8"))
         assert document["vector_schema"] == VECTOR_SCHEMA
-        assert document["project"]["schema"] == "movix.project.v0.3"
+        assert document["project"]["schema"] == "movix.project.v0.4"
         assert isinstance(document["cases"], list) and document["cases"]
         for case in document["cases"]:
             assert isinstance(case.get("pse_ids"), list) and case["pse_ids"]
@@ -193,10 +193,10 @@ def _project_from_case(
     project_value = deepcopy(document["project"])
     if case.get("input_variant") == "reverse_metadata_keys":
         project_value = _reverse_metadata_keys(project_value)
-    return migrate_legacy_project(
+    return target_project_from_v04_dict(
         project_value,
         source_context=VECTOR_SOURCE_CONTEXT,
-    ).project
+    )
 
 
 def _make_correlation(
@@ -448,10 +448,10 @@ def _assert_case_controls(
     executed_pse_modes: set[str] = set()
 
     for additional in case.get("additional_evaluations", ()):
-        additional_project = migrate_legacy_project(
+        additional_project = target_project_from_v04_dict(
             deepcopy(additional["project"]),
             source_context=VECTOR_SOURCE_CONTEXT,
-        ).project
+        )
         additional_correlation = replace(
             correlation,
             project_snapshot=create_project_semantic_snapshot(
@@ -716,7 +716,7 @@ def test_vector_expected_values_are_complete_ordered_and_float_free() -> None:
             assert "pse_ids" not in case["expected"]
             for additional in case.get("additional_evaluations", ()):
                 assert set(additional) == {"name", "project", "expected"}
-                assert additional["project"]["schema"] == "movix.project.v0.3"
+                assert additional["project"]["schema"] == "movix.project.v0.4"
                 assert "pse_ids" not in additional["project"]
                 assert "pse_ids" not in additional["expected"]
         project_text = json.dumps(document["project"], ensure_ascii=False)

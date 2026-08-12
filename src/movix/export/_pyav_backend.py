@@ -19,12 +19,12 @@ from sys import byteorder
 from time import monotonic, time_ns
 from tempfile import TemporaryDirectory
 from typing import Any
-from urllib.parse import unquote, urlsplit
-from urllib.request import url2pathname
 from uuid import uuid4
 
 from movix.core import (
     ContainerStreamBinding,
+    LocalSemanticMediaTarget,
+    MediaPathFlavor,
     StreamKind,
     Time,
     TimeRange,
@@ -44,6 +44,7 @@ from .backend import (
     ExportBackendRequest,
     ExportReceipt,
     OutputValidationReport,
+    _validate_export_target,
 )
 from .errors import (
     ExportBackendError,
@@ -59,7 +60,6 @@ from .models import (
     ObservedSourceStream,
     RenderSegment,
     SourceMediaRevision,
-    SourceRevisionContext,
     SourceRevisionRequest,
     VideoRenderSource,
 )
@@ -128,10 +128,8 @@ class PyAVSourceRevisionObserver:
     def observe(
         self,
         request: SourceRevisionRequest,
-        *,
-        context: SourceRevisionContext,
     ) -> SourceMediaRevision:
-        path = _resolve_media_path(request.uri, context)
+        path = _local_media_path(request.media_target)
         try:
             canonical = path.resolve(strict=True)
             before = canonical.stat()
@@ -206,7 +204,7 @@ class PyAVSourceRevisionObserver:
             )
         return SourceMediaRevision(
             job_id=self._job_id,
-            uri=request.uri,
+            media_target=request.media_target,
             canonical_path=str(canonical),
             file_identity=_file_identity(after),
             size_bytes=after.st_size,
@@ -318,11 +316,10 @@ def export_with_pyav(
             )
 
         observer = PyAVSourceRevisionObserver(request.job_id)
-        baselines: dict[str, SourceMediaRevision] = {}
+        baselines: dict[LocalSemanticMediaTarget, SourceMediaRevision] = {}
         for source_request in request.plan.source_revision_requests:
-            baselines[source_request.uri] = observer.observe(
+            baselines[source_request.media_target] = observer.observe(
                 source_request,
-                context=request.source_context,
             )
         _check_cancelled(is_cancelled, ExportPhase.PREFLIGHT)
         target = _validate_target(request)
@@ -360,7 +357,8 @@ def export_with_pyav(
             target_path=str(target),
             spec=request.spec,
             source_revisions=tuple(
-                baselines[item.uri] for item in request.plan.source_revision_requests
+                baselines[item.media_target]
+                for item in request.plan.source_revision_requests
             ),
             validation=validation,
             output_size_bytes=output_size_bytes,
@@ -410,7 +408,7 @@ def _write_output(
         phase_changed(ExportPhase.RENDER)
         progress(0, 0)
         color_assumptions: dict[
-            tuple[str, str, str], SourceColorAssumption
+            tuple[str, str, LocalSemanticMediaTarget], SourceColorAssumption
         ] = {}
         video_iter = _iter_video_frames(
             request,
@@ -421,7 +419,7 @@ def _write_output(
                 (
                     assumption.asset_id,
                     assumption.core_stream_id,
-                    assumption.uri,
+                    assumption.media_target,
                 ),
                 assumption,
             ),
@@ -518,7 +516,7 @@ def _close_after_failure(container: Any) -> None:
 def _iter_video_frames(
     request: ExportBackendRequest,
     observer: PyAVSourceRevisionObserver,
-    baselines: dict[str, SourceMediaRevision],
+    baselines: dict[LocalSemanticMediaTarget, SourceMediaRevision],
     cancelled: Callable[[], bool],
     color_assumption: Callable[[SourceColorAssumption], None],
 ) -> Iterator[_BufferedFrame]:
@@ -537,8 +535,8 @@ def _iter_video_frames(
                 if active_segment != target.segment_index:
                     if session is not None:
                         session.close()
-                    _revalidate_uri(
-                        segment.video.uri,
+                    _revalidate_target(
+                        segment.video.media_target,
                         request,
                         observer,
                         baselines,
@@ -546,7 +544,6 @@ def _iter_video_frames(
                     )
                     session = _VideoSegmentSession(
                         segment.video,
-                        request.source_context,
                         request.spec,
                         color_assumption,
                     )
@@ -562,7 +559,7 @@ def _iter_video_frames(
 def _iter_audio_blocks(
     request: ExportBackendRequest,
     observer: PyAVSourceRevisionObserver,
-    baselines: dict[str, SourceMediaRevision],
+    baselines: dict[LocalSemanticMediaTarget, SourceMediaRevision],
     cancelled: Callable[[], bool],
 ) -> Iterator[_BufferedAudio]:
     partition = _AudioBlockPartitionValidator(request.plan.audio_frame_count)
@@ -578,8 +575,8 @@ def _iter_audio_blocks(
             if segment.audio is None:
                 payload = bytes(descriptor.sample_count * 4)
             else:
-                _revalidate_uri(
-                    segment.audio.uri,
+                _revalidate_target(
+                    segment.audio.media_target,
                     request,
                     observer,
                     baselines,
@@ -588,7 +585,6 @@ def _iter_audio_blocks(
                 payload = _decode_audio_chunk(
                     segment,
                     segment.audio,
-                    request.source_context,
                     descriptor,
                     cancelled,
                 )
@@ -611,12 +607,11 @@ class _VideoSegmentSession:
     def __init__(
         self,
         source: VideoRenderSource,
-        context: SourceRevisionContext,
         spec: ResolvedEncodingSpec,
         color_assumption: Callable[[SourceColorAssumption], None],
     ) -> None:
         binding = _require_binding(source.binding, StreamKind.VIDEO)
-        path = _resolve_media_path(source.uri, context)
+        path = _local_media_path(source.media_target)
         av = _load_pyav()
         try:
             self._container = av.open(str(path), mode="r")
@@ -794,7 +789,6 @@ class _FrameTransformer:
 def _decode_audio_chunk(
     segment: RenderSegment,
     source: AudioRenderSource,
-    context: SourceRevisionContext,
     descriptor: AudioBlockDescriptor,
     cancelled: Callable[[], bool],
 ) -> bytes:
@@ -803,7 +797,7 @@ def _decode_audio_chunk(
     timeline_range = TimeRange.from_start_end(start, end)
     source_start = source.source_range.start + (start - segment.timeline_range.start)
     request = PyAVAudioDecodeRequest(
-        media_path=_resolve_media_path(source.uri, context),
+        media_path=_local_media_path(source.media_target),
         timeline_range=timeline_range,
         source_range=TimeRange(source_start, timeline_range.duration),
         presentation_offset=source.presentation_offset,
@@ -1264,7 +1258,7 @@ def _source_color_assumption(
         code="assumed_bt709_limited",
         asset_id=source.asset_id,
         core_stream_id=source.stream_id,
-        uri=source.uri,
+        media_target=source.media_target,
         assumed_fields=decision.assumed_fields,
         width=observation.width,
         height=observation.height,
@@ -1333,36 +1327,20 @@ def _first_presentation_time(
     )
 
 
-def _resolve_media_path(uri: str, context: SourceRevisionContext) -> Path:
-    direct = Path(uri)
-    if direct.is_absolute():
-        return direct
-    parsed = urlsplit(uri)
-    if parsed.scheme:
-        if parsed.scheme.lower() != "file" or parsed.netloc not in ("", "localhost"):
-            raise _export_backend_error(
-                ExportBackendErrorCode.MEDIA_OFFLINE,
-                "Only local file media URIs are supported",
-                ExportPhase.PREFLIGHT,
-                path=uri,
-            )
-        result = Path(url2pathname(unquote(parsed.path)))
-        if not result.is_absolute():
-            raise _export_backend_error(
-                ExportBackendErrorCode.MEDIA_OFFLINE,
-                "File URI is not an absolute local path",
-                ExportPhase.PREFLIGHT,
-                path=uri,
-            )
-        return result
-    if context.project_directory is None:
+def _local_media_path(target: LocalSemanticMediaTarget) -> Path:
+    if not isinstance(target, LocalSemanticMediaTarget):
+        raise TypeError("target must be a LocalSemanticMediaTarget")
+    host_flavor = (
+        MediaPathFlavor.WINDOWS if os_name == "nt" else MediaPathFlavor.POSIX
+    )
+    if target.path_flavor is not host_flavor:
         raise _export_backend_error(
-            ExportBackendErrorCode.RELATIVE_MEDIA_URI_WITHOUT_PROJECT,
-            "Relative media URI requires the Project JSON directory",
+            ExportBackendErrorCode.MEDIA_OFFLINE,
+            "Source media target is not addressable on this host",
             ExportPhase.PREFLIGHT,
-            path=uri,
+            path=target.normalized_absolute_path,
         )
-    return Path(context.project_directory) / direct
+    return Path(target.normalized_absolute_path)
 
 
 def _revalidate_all(
@@ -1373,24 +1351,32 @@ def _revalidate_all(
     phase: ExportPhase,
 ) -> None:
     for item in request.plan.source_revision_requests:
-        _revalidate_uri(item.uri, request, observer, baselines, phase=phase)
+        _revalidate_target(
+            item.media_target,
+            request,
+            observer,
+            baselines,
+            phase=phase,
+        )
 
 
-def _revalidate_uri(
-    uri: str,
+def _revalidate_target(
+    media_target: LocalSemanticMediaTarget,
     request: ExportBackendRequest,
     observer: PyAVSourceRevisionObserver,
-    baselines: dict[str, SourceMediaRevision],
+    baselines: dict[LocalSemanticMediaTarget, SourceMediaRevision],
     *,
     phase: ExportPhase,
 ) -> None:
     revision_request = next(
-        item for item in request.plan.source_revision_requests if item.uri == uri
+        item
+        for item in request.plan.source_revision_requests
+        if item.media_target == media_target
     )
-    current = observer.observe(revision_request, context=request.source_context)
+    current = observer.observe(revision_request)
     if (
         compare_source_revisions(
-            baselines[uri],
+            baselines[media_target],
             current,
             request=revision_request,
         )
@@ -1441,22 +1427,10 @@ def _validate_request_spec(request: ExportBackendRequest) -> None:
 
 
 def _validate_target(request: ExportBackendRequest) -> Path:
-    target = Path(request.target_path).resolve()
-    if target.suffix.lower() != ".mp4" or not target.parent.is_dir():
-        raise _export_backend_error(
-            ExportBackendErrorCode.TARGET_INVALID,
-            "Export target must be an MP4 in an existing directory",
-            ExportPhase.PREFLIGHT,
-            path=str(target),
-        )
-    if target.exists() and not request.replace_existing:
-        raise _export_backend_error(
-            ExportBackendErrorCode.TARGET_EXISTS,
-            "Export target already exists and replace was not authorized",
-            ExportPhase.PREFLIGHT,
-            path=str(target),
-        )
-    return target
+    return _validate_export_target(
+        request.target_path,
+        replace_existing=request.replace_existing,
+    )
 
 
 def _exclusive_reserve(path: Path) -> None:

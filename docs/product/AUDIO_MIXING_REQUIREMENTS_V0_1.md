@@ -3,6 +3,7 @@
 ## 1. 文档状态与职责
 
 - 状态：**R1f Audio / Mixing 详细产品需求基线已于 2026-07-25 通过战略审核，`OPEN-036`、`OPEN-068` 与 `OPEN-069` 三项 Audio 产品决定保持锁定。**
+- Media Admission同步状态：fresh unverified消费与删除Accept路线的行级修订已由`REVIEW-DESIGN-V04-ONLY-MEDIA-ADMISSION-RESET-001 = Accepted`锁定；001A不改变Audio既有实现状态。
 - 上位产品基线：[`MOVIX_V2_PRODUCT.md`](MOVIX_V2_PRODUCT.md)、[`DESKTOP_EDITOR_REQUIREMENTS_V0_1.md`](DESKTOP_EDITOR_REQUIREMENTS_V0_1.md)，以及已审核的 [`MEDIA_ASSET_MANAGEMENT_REQUIREMENTS_V0_1.md`](MEDIA_ASSET_MANAGEMENT_REQUIREMENTS_V0_1.md)、[`TIMELINE_EDITING_REQUIREMENTS_V0_1.md`](TIMELINE_EDITING_REQUIREMENTS_V0_1.md)、[`PREVIEW_MONITORING_REQUIREMENTS_V0_1.md`](PREVIEW_MONITORING_REQUIREMENTS_V0_1.md) 与 [`AI_EDITING_REQUIREMENTS_V0_1.md`](AI_EDITING_REQUIREMENTS_V0_1.md)。
 - 当前技术事实入口：[`TIMELINE_CORE_V0_2.md`](../core/TIMELINE_CORE_V0_2.md)、[`PROJECT_JSON_V0_2.md`](../formats/PROJECT_JSON_V0_2.md)、[`AV_PREVIEW_COORDINATION_V0_1.md`](../app/AV_PREVIEW_COORDINATION_V0_1.md)、[`EXPORT_PLAN_V0_1.md`](../export/EXPORT_PLAN_V0_1.md) 与 [`EXPORT_BACKEND_V0_1.md`](../export/EXPORT_BACKEND_V0_1.md)。
 - 目标：定义 `AUD-001` 第一代专业音频平衡与 `AUD-002` P1 mixing、pan、bus/routing、automation、音频效果的用户可观察行为，并将 `OPEN-036`、`OPEN-068` 与 `OPEN-069` 已锁定方案保持为已审核产品基线。
@@ -190,7 +191,7 @@
 | `AUD-REQ-071` | trim 只改变使用的 source range，不重新解释 channel intent；move/delete/Undo/Redo 按 Clip identity保留、移除或恢复。 |
 | `AUD-REQ-072` | Stream 重选由 Media 完成；其严格原子提交前必须包含所有受影响 Clip channel intent 的 Audio 合法性检查。任一 intent 不再合法则整个重选拒绝，旧 Stream/Project/history/dirty 全不变；Audio 不在成功后追加修补或 fallback。 |
 | `AUD-REQ-073` | Replace 后旧 channel observation、meter、waveform、loudness 与 mapping validation 全部 stale；新媒体只有在现有 intent 可证明兼容或用户明确重新配置后才可 Program/Export。 |
-| `AUD-REQ-074` | offline、changed、unverified、binding mismatch 与 decode failure 分别沿用 R1b/R1d 消费限制；Audio 不用 channel control 接受媒体或把错误静音。 |
+| `AUD-REQ-074` | offline、changed、unsupported、binding mismatch与decode failure分别沿用Media admission消费限制；fresh完整unverified不单独阻塞但保持标签。Audio不用channel control建立baseline或把错误静音。 |
 | `AUD-REQ-075` | P0 不提供自动通用 downmix、任意多声道 downmix、surround/immersive output 或通用 channel matrix；不自动取前两个声道，也不按第一声道、唯一声道、显示顺序或设备 layout fallback，未交付能力无入口。 |
 | `AUD-REQ-076` | sample rate observation 不决定节目 channel mapping，channel layout 也不决定 Project 时间；任何物理重采样或矩阵算法不得写回精确 Clip 时间或媒体真相。 |
 
@@ -414,7 +415,7 @@ Track-owned 意图不因 Clip 跨 Track 移动而复制；Clip-owned 意图随 C
 | `AUD-SC-024` 多声道/unknown/conflict | 分别使用known多声道、unknown、conflicting、unsupported layout | 只允许当前受支持且用户明确的mapping；其余Program/Export阻塞并说明，不取前两声道 | `AUD-REQ-062`–`AUD-REQ-065`、`AUD-REQ-075`、`OPEN-068` |
 | `AUD-SC-025` Stream重选 | 已引用Asset严格重选音频Stream，新旧layout兼容/不兼容各一次 | 兼容时intent经原子验证保留；不兼容时Media重选全不变，无Audio事后修补或fallback | `AUD-REQ-072`、`OPEN-052` |
 | `AUD-SC-026` Replace与派生结果stale | 有meter/mapping/analysis结果时Replace -> 等待旧结果 | 旧结果全部stale；新layout须重新验证；Project不被旧结果覆盖 | `AUD-REQ-073`、`AUD-REQ-092` |
-| `AUD-SC-027` offline/changed/unverified/binding/decode | 分别制造五类Media状态并尝试Audio控制、Program/Export | 状态与恢复入口分离；Audio不接受媒体、不换流、不用静音隐藏；结构mix仍可审计 | `AUD-REQ-074`、`AUD-REQ-086` |
+| `AUD-SC-027` offline/changed/unverified/binding/decode | 分别制造五类Media状态并尝试Audio控制、Program/Export | offline/changed/binding/decode准确阻塞；fresh unverified不单独阻塞且标签持续；Audio不建立baseline、不换流、不用静音隐藏 | `AUD-REQ-074`、`AUD-REQ-086` |
 | `AUD-SC-028` Preview与Export一致 | 同一Project设置不同level/mute/solo/channel -> Program检查 -> Export | 已支持mix的可听选择与channel结果一致；不支持项在开始前阻塞，不各自fallback | `AUD-REQ-095`、§12 |
 | `AUD-SC-029` 应用监听volume/mute | 调整R1d volume/mute -> 切Source/Program/标签 -> Export | 所有Monitor/标签共享监听偏好；Project mix/history/dirty与Export完全不变 | `AUD-REQ-003`–`AUD-REQ-004`、§11 |
 | `AUD-SC-030` Undo/Redo后fresh mix | 播放时修改level/solo -> Undo/Redo | Program按R1d保持原transport意图并使用fresh恢复mix；旧meter/solo filter不回流 | `AUD-REQ-043`、`AUD-REQ-087`、`AUD-REQ-093` |

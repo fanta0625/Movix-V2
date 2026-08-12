@@ -4,6 +4,7 @@
 
 - 架构版本：`movix.workspace-composition.v0.1`。
 - 状态：已接受；2026-07-27 经战略总对话审核。
+- Media Admission reset：既有设计为`Accepted`；001D4正式`movix`入口人工复验已通过，v0.4-only Media cutover = `Accepted`，当前原子changeset允许进入最终提交。当前产品路线为Open、Preview、Export，Workspace/per-tab owner不变；此前只提供Asset列表、粗略baseline标签和独立Recheck的轻量Media Panel已删除，完整Media管理仍由未来产品阶段负责。
 - 路线状态：产品负责人已经确认路线 B；本文不再比较“继续完成旧 v0.12 单活动工程 composition”是否可取，而是在路线 B 内选择长期 owner 方案。
 - 历史实施授权：本文接受时不单独授权 Contract、Project JSON、Core、Python、Qt、测试或产品 composition 实现；后续NPE-CUT分批授权已经把本架构的Workspace/lifecycle/command/Qt composition接入当前工作树。本次只同步实施状态，不修改长期owner或公开行为。
 - 相关 ADR：[`ADR-0003`](../adr/0003-workspace-per-tab-session-and-composition-ownership.md)。
@@ -14,7 +15,7 @@
 
 本文中的 `Project Tab`、`Project Runtime`、`Export Slot`、`Editor Composition` 等名称首先表示架构角色，不据此承诺同名Python公共类型。当前代码已经实现并从既有package入口公开`Workspace`、`ProjectSession`、`WorkspaceCommandRouter`等由详细Contract冻结的名称；准确签名与公开面仍以代码`__all__`、详细Contract和契约测试为准，API Map最终校准不由本文提前完成。
 
-当前NPE-CUT工作树已使用单一`Workspace`拥有标签集合/顺序/current、canonical path registry/reservation、aggregate Exit与global Export lease；每标签拥有唯一`ProjectSession`、runtime identity及Qt `_TabRuntime`。New/Open、显式legacy migration、Save/Save As、dirty与active-task Close、partial Save/Return Exit、exact-origin command delegation及真实多标签`WorkspaceWindow`均已进入产品路径。Preview foreground-loss与per-tab Export job/slot交接也已接入Workspace层；详细Preview/Export领域Contract已经同步。旧`DocumentSession`、旧Router/CommandState产品模块和旧单页`ProductShell` composition已不在产品调用链，没有compatibility adapter、schema selector、feature flag、current-tab fallback、双Router、双path registry或双Exit owner。
+当前NPE-CUT工作树已使用单一`Workspace`拥有标签集合/顺序/current、canonical path registry/reservation、aggregate Exit与global Export lease；每标签拥有唯一`ProjectSession`、runtime identity及Qt `_TabRuntime`。New/Open、Save/Save As、dirty与active-task Close、partial Save/Return Exit、exact-origin command delegation及真实多标签`WorkspaceWindow`均已进入产品路径。Preview foreground-loss与per-tab Export job/slot交接也已接入Workspace层；详细Preview/Export领域Contract已经同步。旧`DocumentSession`、旧Router/CommandState产品模块和旧单页`ProductShell` composition已不在产品调用链；当前产品路线不提供轻量Media Panel或独立Recheck，完整Media管理仍未完成。
 
 真实来源优先级固定为：
 
@@ -629,7 +630,7 @@ Monitoring Contract 消费 per-tab runtime、foreground output lease、switch pa
 
 ## 16. 架构验收场景
 
-下列场景继续作为完整架构验收矩阵；当前Workspace/Qt聚焦测试已覆盖本批要求的多标签、保存/关闭/退出、exact-origin delegation、Preview foreground-loss与active Export隔离。本次状态回写不代替独立验证证据；NPE-CUT全量自动门与最终代码态人工证据已经分别关闭：
+下列场景继续作为完整架构验收矩阵；当前Workspace/Qt聚焦测试已覆盖本批要求的多标签、保存/关闭/退出、exact-origin delegation、Preview foreground-loss与active Export隔离。本次状态回写不代替独立验证证据；本批完整自动门及正式`movix`入口人工复验均已通过，v0.4-only Media cutover = `Accepted`，当前原子changeset允许进入最终提交：
 
 1. A、B 同时打开，反复切换不替换、不重建、不重置任一 Project/history/runtime；首版常驻 Editor 时也不得误重建。
 2. 再次 Open A 的同一 canonical path、symlink 或 hardlink alias 时聚焦 A，不创建第二个写会话。
@@ -653,4 +654,13 @@ Monitoring Contract 消费 per-tab runtime、foreground output lease、switch pa
 - 当前Workspace/Qt已实现Preview foreground-loss暂停和exact-origin teardown retry；全局输出lease如何适配QAudioSink/device owner、稳定位置如何覆盖BUFFERING/SEEKING等详细transport语义仍留给Monitoring Contract和技术验证。
 - ProgramSettings与完整Canvas已经持久化并进入统一Project history；Source/Program evaluator与Export program evaluation仍未完成，不能把Workspace层接线写成Program Semantic Evaluation完成。
 - 本文不改变 `OPEN-041`，也不授权新的第三方依赖、public API、Contract 或实现。
-- Preview/Export详细领域Contract、API Map、`PROJECT_CONTEXT`、全量自动门、最终代码态人工证据和最终战略审核均已关闭；`REVIEW-NPE-CUT-FINAL-001 = Accepted`，NPE-CUT可以进入用户授权提交状态。该状态回写不改变本文的Workspace长期owner或依赖决定；README按项目策略延期至产品阶段完成后集中同步，不属于NPE-CUT门禁。
+- Preview/Export既有Workspace接线证据不改变长期owner；v0.4-only Media Admission reset已经Accepted并已完成本批原子实现及最终人工门，当前原子changeset允许进入最终提交。完整Media管理仍未完成。
+
+## 18. v0.4-only Media Admission的Workspace边界（Accepted）
+
+- Workspace Open只接受`movix.project.v0.4`；删除legacy decision/continuation/migration和schema fallback，不建立第二Open owner。
+- 删除`ACCEPT_CURRENT_MEDIA`及其command、continuation、coordinator、轻量Media Panel/Recheck入口、Panel动作与Project事务。正式Import、Replace、Relink和完整Media Panel是后续不同产品流程。
+- 每标签仍只有一个`ProjectSession`、一个media observation owner投影和一套Preview/Export runtime；current tab、Qt Widget或Panel不拥有第二份baseline、observation或admission truth。
+- observation/preflight不改变Project/history/dirty/revision；只有正式Import/Replace等editing Project transaction经`ProjectSession`提交时推进。Relink不重置expected baseline。
+
+这些变化必须与v0.4-only reader/writer、全部consumer和旧路线删除同一原子changeset完成。本文不授权实施，也不改变Workspace、path registry、Close/Exit、global Export lease或exact-origin command delegation的Accepted架构。

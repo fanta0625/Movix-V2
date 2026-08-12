@@ -3,6 +3,7 @@
 ## 1. 文档状态与职责
 
 - 状态：**R1a Workspace / Project 详细产品需求基线，已于 2026-07-24 通过战略审核；`DEC-PJM-TARGET-001`及已由`REVIEW-PJM-D1-005`接受的v0.3 Contract已同步第一代单Sequence/单graph、ProgramSettings与legacy迁移目标，相关能力尚未实现。**
+- **Legacy Open / Save As wording superseded（001C2）**：本文件中与「普通 Open 支持受支持 legacy 内容」「legacy 输入不得静默迁移、后续保存按 Save As 路径处理」「canonical、legacy、recovered 标签都可 Save As」相关的旧文字（`DOC-002`、`DOC-008`、`WP-SC-006`），已由[ADR-0006](../adr/0006-pre-release-breaking-cutover-compatibility-policy.md)的 v0.4-only cutover 取代：当前 Open 只接受 `movix.project.v0.4`；v0.1–v0.3 与 future schema 经 typed `ProjectFormatError(UNSUPPORTED_SCHEMA)` 失败，invalid JSON、缺失 schema 与 schema 类型错误分别经 `INVALID_JSON`、`MISSING_FIELD`、`INVALID_FIELD` 失败，均不创建 tab/session/path reservation；Save/Save As 只写 v0.4，app layer 已无 legacy reader/migration/source/continuation。本文其余非 legacy 产品要求仍是已审核基线。
 - 上位产品基线：[`MOVIX_V2_PRODUCT.md`](MOVIX_V2_PRODUCT.md) 与 [`DESKTOP_EDITOR_REQUIREMENTS_V0_1.md`](DESKTOP_EDITOR_REQUIREMENTS_V0_1.md)。
 - Recovery交接：[`RECOVERY_DIAGNOSTICS_REQUIREMENTS_V0_1.md`](RECOVERY_DIAGNOSTICS_REQUIREMENTS_V0_1.md) 已于2026-07-26通过战略审核，正式拥有Recovery触发、保留、Save/Close/Discard生命周期和Diagnostics/日志边界；本文只同步直接受影响的Workspace用户行为。
 - 目标：细化第一代产品主窗口中的 Workspace、工程标签、前台命令作用域、保存/关闭/退出、任务隔离、恢复边界，以及第一代单一当前节目/Sequence 的用户行为。
@@ -76,7 +77,7 @@ Media、Timeline、Preview、AI 与 Export 的领域内细节仍由各自后续�
 | 状态维度 | 用户可见投影 | 用户可以相信的含义 |
 | --- | --- | --- |
 | identity | 工程名、必要时的路径消歧、稳定标签位置 | 该标签仍指向同一个打开会话，而不是仅凭同名或路径猜测 |
-| path/source | 路径提示、canonical/legacy/recovered 标识 | Save 的目标和 Save As 的必要性可预测 |
+| path/source | 路径提示、canonical/recovered 标识 | Save 的目标和 Save As 的必要性可预测 |
 | dirty | `*` 或等价非颜色标记 | 仅表示可持久工程内容尚未成功保存 |
 | lifecycle | ready、saving、closing/waiting 等短状态 | pending 标签仍存在，尚未被当作关闭成功 |
 | tasks | Preview、Export、AI、media/thumbnail 等徽标或摘要 | 状态精确归属该标签，隐藏 Panel 不改变任务真相 |
@@ -120,11 +121,10 @@ Media、Timeline、Preview、AI 与 Export 的领域内细节仍由各自后续�
 
 ### 4.2 Open
 
-- Open 支持规范 `.movix` 与受支持 legacy 内容，最终以内容/schema 校验，不仅凭扩展名。
+- **[SUPERSEDED（001C2）]** 旧文字「Open 支持规范 `.movix` 与受支持 legacy 内容，最终以内容/schema 校验，不仅凭扩展名」已由 v0.4-only cutover 取代：Open 只接受 `movix.project.v0.4`；v0.1–v0.3 与 future schema 经 typed `ProjectFormatError(UNSUPPORTED_SCHEMA)` 失败，invalid JSON、缺失 schema 与 schema 类型错误分别经 `INVALID_JSON`、`MISSING_FIELD`、`INVALID_FIELD` 失败，均不创建 tab/session/path reservation。
 - 完整加载成功后才创建或聚焦标签；损坏、不支持、取消或验证失败不创建标签。
 - 媒体 offline 不阻止合法 Project 打开；受影响素材、Clip、Preview 和 Export 在所属标签内显示明确状态，不静默换用其他文件或流。
-- legacy 输入不得被普通 Open 静默迁移或覆盖；后续保存按 Save As 路径处理。
-- 第一代目标映射和legacy政策已冻结：v0.3合法输入恰有一个Sequence和一个排他graph；legacy单Timeline只通过显式exact intent迁移；legacy多Timeline不得猜`main_timeline_id`、取第一项、丢弃内容或自动建立多个Sequence，必须typed阻塞并保持源文件不变。该设计尚未接入当前Open。
+- **[SUPERSEDED（001C2）]** 旧文字「legacy 输入不得被普通 Open 静默迁移或覆盖；后续保存按 Save As 路径处理」与「第一代目标映射和legacy政策已冻结：v0.3合法输入…legacy单Timeline只通过显式exact intent迁移…」已由 v0.4-only cutover 取代：当前不存在 legacy Open，app layer 已无 legacy reader/migration/source/continuation。
 - 系统双击、文件关联、单实例转发和安装注册属于 `DOC-010` 的 P2 / DEFERRED 边界，第一代开发闭环不得显示虚假的“已关联”。未来若从系统路径进入 Open，也必须复用本文校验、重复路径和失败规则。
 
 ### 4.3 Recent 与重复路径
@@ -149,7 +149,7 @@ Media、Timeline、Preview、AI 与 Export 的领域内细节仍由各自后续�
 - Save As 只处理当前标签，独立选择目标并独立确认覆盖。
 - 成功后同一标签切换到新 path，保持该标签的打开身份、当前 Project、history、selection、playhead 和任务归属；Save As 不是克隆或新建第二标签。
 - 取消或失败不切 path、不清 dirty、不改变源文件或其他标签。
-- canonical、legacy 和 recovered 标签都可以 Save As；成功后新 `.movix` 成为该标签后续 Save 目标。
+- **[SUPERSEDED（001C2）]** 旧文字「canonical、legacy 和 recovered 标签都可以 Save As」已由 v0.4-only cutover 取代：legacy 标签不再存在；canonical 与 recovered 标签仍可 Save As，成功后新 `.movix` 成为该标签后续 Save 目标。
 - Save As 目标若命中另一个已打开标签的规范路径，必须拒绝写入并提供聚焦该标签的动作；不得合并两个历史、替换另一标签或让两个标签写同一文件。
 
 ## 5. 每标签隔离矩阵
@@ -364,6 +364,8 @@ Exit 使用一个汇总列表列出全部 dirty 标签，并允许逐标签选�
 
 `REL-003`–`REL-005` 的共同边界是：第一代 Workspace 是本地、单用户、桌面优先的产品闭环，不以账号、云工程、协作或移动端作为多标签、恢复或任务生命周期的隐含前提。
 
+`DOC-002`与`DOC-008`的 legacy Open/Save As 验收面（`WP-SC-006`）已由 v0.4-only cutover 取代（见 §1 superseded 注）；两 ID 的非 legacy 边界（`WP-SC-002` 重复路径聚焦、`WP-SC-014` Recent/recovery、`WP-SC-021` offline/Relink）仍有效。
+
 ## 14. 端到端验收矩阵
 
 所有场景只描述产品可观察结果，不规定类、线程、timer、manager、Router 或 composition 实现。
@@ -375,7 +377,7 @@ Exit 使用一个汇总列表列出全部 dirty 标签，并允许逐标签选�
 | `WP-SC-003` 标签排序与可见性 | 打开多标签 -> 拖动排序 -> 使用键盘/溢出列表定位 | 排序不改变工程/dirty；所有标签可重新定位；前台标签始终唯一 | `NAV-004`、`NAV-005` | `OPEN-024` |
 | `WP-SC-004` 前台状态隔离 | A dirty且有旧 frame/error，B clean且不同 playhead -> 反复切换 | 标题、Timeline、Program Monitor、Canvas、Export、状态和命令始终属于当前标签；旧结果不回闪 | `NAV-004`、`NAV-005`、`FB-004`、`PRE-007` | `OPEN-020`、`OPEN-021` |
 | `WP-SC-005` 命令与焦点 | A/B 间切换 -> Timeline、Preview、Media、文本框分别使用 Save/Undo/Delete/Space | 全局命令只改变选中标签；文本输入优先；禁用原因与当前标签一致，后台标签零副作用 | `NAV-006`、`CMD-001`、`CMD-002`、`CMD-003`、`CMD-004` | 无 |
-| `WP-SC-006` 重复路径与 legacy | A 已打开 -> 再 Open A 规范路径 -> Open legacy -> Save | 重复 Open 聚焦 A 且不创建第二个可写会话；legacy 不被原地覆盖，dirty Save 引导 Save As | `DOC-002`、`DOC-008` | `OPEN-018` |
+| `WP-SC-006` 重复路径与 legacy | A 已打开 -> 再 Open A 规范路径 -> Open legacy -> Save | 重复 Open 聚焦 A 且不创建第二个可写会话；legacy 不被原地覆盖，dirty Save 引导 Save As **[SUPERSEDED（001C2）]：legacy Open/Save As 子句已由 v0.4-only cutover 取代，见 §1 注；重复路径聚焦子句仍有效** | `DOC-002`、`DOC-008` | `OPEN-018` |
 | `WP-SC-007` Save/Save As 原子失败 | A、B 均打开 -> 修改 A -> Save 权限失败 -> Save As 命中 B 路径 -> Save As 取消/失败/成功 | A 失败后仍 dirty且旧文件/path不变；命中B时拒绝并可聚焦B；成功后仅A切新path并clean | `DOC-003`、`DOC-004`、`FB-003`、`PRO-001` | `OPEN-018` |
 | `WP-SC-008` 关闭单个 dirty 标签 | A dirty、B clean -> 关闭 A -> Save/Discard/Cancel 与 Save失败 | 只处理A；Cancel或失败保持A原状态；成功关闭后B成为前台且状态不变 | `DOC-005`、`FB-003` | 无 |
 | `WP-SC-009` 多 dirty Exit | A/B dirty、C clean -> 关闭产品主窗口 -> 在汇总列表逐标签选择 Save/Discard -> 注入Save失败/整体Cancel | 汇总列表完整标识A/B；整体Cancel阻止退出；失败标签保持打开和dirty，未经处置标签不关闭，已保存标签仍可见且clean | `DOC-012`、`FB-003` | `OPEN-019` |

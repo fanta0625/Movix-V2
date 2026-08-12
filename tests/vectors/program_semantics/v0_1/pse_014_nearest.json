@@ -2,7 +2,7 @@
   "vector_schema": "movix.program_semantic_evaluation.vector.v0.1",
   "name": "nearest_rounding_and_end_clamp",
   "project": {
-    "schema": "movix.project.v0.3",
+    "schema": "movix.project.v0.4",
     "id": "project-1",
     "name": "Program evaluation",
     "metadata": {},
@@ -10,7 +10,9 @@
       {
         "id": "nearest",
         "name": "nearest",
+        "uri_kind": "project_relative",
         "uri": "media/nearest.mov",
+        "expected_media_baseline": null,
         "metadata": {},
         "streams": [
           {
@@ -267,7 +269,7 @@
               "rotation_degrees_cw": 0,
               "mirrored_horizontally": false
             },
-            "media_revision_constraint": "match_accepted_baseline",
+            "media_revision_constraint": "match_expected_media_baseline",
             "required_facts": [
               "media_bytes",
               "exact_stream_binding",
@@ -470,7 +472,7 @@
               "rotation_degrees_cw": 0,
               "mirrored_horizontally": false
             },
-            "media_revision_constraint": "match_accepted_baseline",
+            "media_revision_constraint": "match_expected_media_baseline",
             "required_facts": [
               "media_bytes",
               "exact_stream_binding",
@@ -673,7 +675,7 @@
               "rotation_degrees_cw": 0,
               "mirrored_horizontally": false
             },
-            "media_revision_constraint": "match_accepted_baseline",
+            "media_revision_constraint": "match_expected_media_baseline",
             "required_facts": [
               "media_bytes",
               "exact_stream_binding",
@@ -876,7 +878,7 @@
               "rotation_degrees_cw": 0,
               "mirrored_horizontally": false
             },
-            "media_revision_constraint": "match_accepted_baseline",
+            "media_revision_constraint": "match_expected_media_baseline",
             "required_facts": [
               "media_bytes",
               "exact_stream_binding",

@@ -9,16 +9,11 @@ from movix.core import (
     EntityId,
     ErrorCode,
     FrameRate,
-    Project,
-    ResolvedVideoContent,
-    ResolvedVideoGap,
-    ResolvedVideoOutsideTimeline,
     Time,
     TimeRange,
-    Timeline,
-    resolve_video_at,
 )
 from movix.media import AudioSampleFormat, audio_sample_index_at_or_after
+from movix.program import ProgramEvaluationSuccess
 
 from .playback import (
     AVPlaybackTuning,
@@ -42,13 +37,12 @@ from .playback import (
     VideoDecoderPort,
     VisualStatus,
 )
-from .preview import _align_to_edit_rate, _build_preview_request
+from ._program_preview import _ProgramPreviewProjection
+from .preview import _align_to_edit_rate
 from .preview_audio import (
     ResolvedPreviewAudioContent,
     ResolvedPreviewAudioSilence,
     ResolvedPreviewOutsideTimeline,
-    has_future_linked_preview_audio,
-    resolve_preview_audio_at,
 )
 
 
@@ -68,23 +62,20 @@ class AVPreviewCoordinator:
     def __init__(
         self,
         *,
-        project: Project,
-        timeline_id: EntityId,
+        program: ProgramEvaluationSuccess,
         clock: PlaybackClockPort,
         audio_device: AudioDevicePort | None = None,
         audio_decoder: AudioDecoderPort | None = None,
         video_decoder: VideoDecoderPort | None = None,
         tuning: AVPlaybackTuning = AVPlaybackTuning(),
     ) -> None:
-        if not isinstance(project, Project):
-            raise TypeError("project must be a Project")
-        timeline = project.get_timeline(timeline_id)
         if not isinstance(clock.now, Time):
             raise TypeError("clock.now must be a Time")
         if not isinstance(tuning, AVPlaybackTuning):
             raise TypeError("tuning must be an AVPlaybackTuning")
-        self._project = project
-        self._timeline_id = timeline.id
+        self._program_projection = _ProgramPreviewProjection(program)
+        self._project_id = self._program_projection.project_id
+        self._timeline_id = self._program_projection.timeline_id
         self._clock = clock
         self._audio_device = audio_device
         self._audio_decoder = audio_decoder
@@ -117,8 +108,12 @@ class AVPreviewCoordinator:
         )
 
     @property
-    def project(self) -> Project:
-        return self._project
+    def project_id(self) -> EntityId:
+        return self._project_id
+
+    @property
+    def program(self) -> ProgramEvaluationSuccess:
+        return self._program_projection.program
 
     @property
     def timeline_id(self) -> EntityId:
@@ -134,11 +129,22 @@ class AVPreviewCoordinator:
 
     @property
     def edit_rate(self) -> FrameRate:
-        return self._project.sequence.program_settings.edit_rate
+        return self._program_projection.edit_rate
 
     @property
-    def _timeline(self) -> Timeline:
-        return self._project.get_timeline(self._timeline_id)
+    def duration(self) -> Time:
+        return self._program_projection.duration
+
+    @staticmethod
+    def describe_program(
+        program: ProgramEvaluationSuccess,
+    ) -> tuple[FrameRate, Time, bool]:
+        projection = _ProgramPreviewProjection(program)
+        return (
+            projection.edit_rate,
+            projection.duration,
+            projection.has_future_linked_audio(),
+        )
 
     def play(self) -> AVPreviewState:
         self._ensure_open()
@@ -235,8 +241,8 @@ class AVPreviewCoordinator:
         self._capture_current_position()
         requested = self._state.requested_playing
         aligned = _align_to_edit_rate(at, self.edit_rate)
-        if aligned >= self._timeline.duration:
-            aligned = self._timeline.duration
+        if aligned >= self.duration:
+            aligned = self.duration
         return self._new_generation(
             position=aligned,
             requested_playing=requested,
@@ -253,16 +259,20 @@ class AVPreviewCoordinator:
             reset_device=self._device_epoch > 0,
         )
 
-    def _refresh_project(self, project: Project) -> AVPreviewState:
-        """Rebind one runtime to a freshly committed copy of its exact Project."""
+    def _refresh_program(
+        self,
+        program: ProgramEvaluationSuccess,
+    ) -> AVPreviewState:
+        """Rebind this runtime to one freshly admitted Program value."""
         self._ensure_open()
-        if not isinstance(project, Project):
-            raise TypeError("project must be a Project")
-        if project.id != self._project.id:
-            raise ValueError("preview Project identity cannot change")
-        project.get_timeline(self._timeline_id)
+        projection = _ProgramPreviewProjection(program)
+        if (
+            projection.project_id != self._project_id
+            or projection.timeline_id != self._timeline_id
+        ):
+            raise ValueError("Preview Program identity cannot change")
         self._capture_current_position()
-        self._project = project
+        self._program_projection = projection
         return self._new_generation(
             position=self._state.position,
             requested_playing=self._state.requested_playing,
@@ -428,8 +438,8 @@ class AVPreviewCoordinator:
         if self._state.playback_status is PlaybackStatus.ERROR:
             return self._state
         position = self._epoch_timeline_anchor + processed
-        if position > self._timeline.duration:
-            position = self._timeline.duration
+        if position > self.duration:
+            position = self.duration
         self._last_processed_duration = processed
         self._state = replace(
             self._state,
@@ -648,7 +658,7 @@ class AVPreviewCoordinator:
         self._monotonic_anchor = self._clock.now
         self._monotonic_position_anchor = position
 
-        duration = self._timeline.duration
+        duration = self.duration
         if position >= duration:
             self._state = AVPreviewState(
                 generation=self._generation,
@@ -678,11 +688,7 @@ class AVPreviewCoordinator:
                 if self._has_future_linked_audio(position)
                 else PlaybackClockKind.MONOTONIC
             )
-            segment = resolve_preview_audio_at(
-                self._project,
-                self._timeline_id,
-                position,
-            )
+            segment = self._resolve_audio_at(position)
             video_time, visual_status, video_request = self._resolve_visual(position)
         except CoreError as error:
             self._state = self._base_error_state(
@@ -796,7 +802,7 @@ class AVPreviewCoordinator:
             or self._audio_device is None
         ):
             return
-        duration = self._timeline.duration
+        duration = self.duration
         if (
             self._state.playback_status is PlaybackStatus.PLAYING
             and self._buffer_cursor - self._state.position
@@ -809,11 +815,7 @@ class AVPreviewCoordinator:
             return
 
         while self._buffer_cursor < target and self._pending_audio_request is None:
-            resolution = resolve_preview_audio_at(
-                self._project,
-                self._timeline_id,
-                self._buffer_cursor,
-            )
+            resolution = self._resolve_audio_at(self._buffer_cursor)
             if isinstance(resolution, ResolvedPreviewOutsideTimeline):
                 self._buffer_cursor = duration
                 break
@@ -898,7 +900,7 @@ class AVPreviewCoordinator:
                 asset_id=resolution.asset_id,
                 stream_id=resolution.stream_id,
                 linked_video_stream_id=resolution.linked_video_stream_id,
-                uri=resolution.uri,
+                media_target=resolution.media_target,
                 source_range=source_range,
                 presentation_offset=resolution.presentation_offset,
                 linked_video_presentation_offset=(
@@ -932,7 +934,7 @@ class AVPreviewCoordinator:
 
     def _mark_all_output_if_complete(self) -> None:
         complete = (
-            self._buffer_cursor >= self._timeline.duration
+            self._buffer_cursor >= self.duration
             and self._pending_audio_request is None
         )
         self._state = replace(
@@ -1028,7 +1030,7 @@ class AVPreviewCoordinator:
         processed = self._clamp_processed_duration(observation.processed_duration)
         position = min(
             self._epoch_timeline_anchor + processed,
-            self._timeline.duration,
+            self.duration,
         )
         self._last_processed_duration = processed
         self._state = replace(
@@ -1049,7 +1051,7 @@ class AVPreviewCoordinator:
             )
             return
         position = self._monotonic_position_anchor + (now - self._monotonic_anchor)
-        if position >= self._timeline.duration:
+        if position >= self.duration:
             self._finish_eos()
             return
         self._state = replace(self._state, position=position)
@@ -1094,7 +1096,7 @@ class AVPreviewCoordinator:
             except PlaybackPortFailure as error:
                 return self._set_port_error(error)
         self._cancel_workers(self._generation)
-        duration = self._timeline.duration
+        duration = self.duration
         self._pending_audio_request = None
         self._video_frames.clear()
         self._state = replace(
@@ -1174,15 +1176,11 @@ class AVPreviewCoordinator:
         return self._state
 
     def _sync_segment(self) -> None:
-        if self._state.position >= self._timeline.duration:
+        if self._state.position >= self.duration:
             self._state = replace(self._state, segment=None)
             return
         try:
-            segment = resolve_preview_audio_at(
-                self._project,
-                self._timeline_id,
-                self._state.position,
-            )
+            segment = self._resolve_audio_at(self._state.position)
         except CoreError as error:
             self._set_error(
                 PlaybackErrorKind.CORE,
@@ -1193,25 +1191,18 @@ class AVPreviewCoordinator:
         self._state = replace(self._state, segment=segment)
 
     def _resolve_visual(self, position: Time):
-        if position >= self._timeline.duration:
+        if position >= self.duration:
             return position, VisualStatus.OUTSIDE, None
         video_time = _floor_to_edit_rate(position, self.edit_rate)
-        resolution = resolve_video_at(self._project, self._timeline_id, video_time)
-        if isinstance(resolution, ResolvedVideoContent):
-            return (
-                video_time,
-                VisualStatus.LOADING,
-                _build_preview_request(
-                    self._project,
-                    resolution,
-                    generation=self._generation,
-                ),
-            )
-        if isinstance(resolution, ResolvedVideoGap):
-            return video_time, VisualStatus.GAP, None
-        if isinstance(resolution, ResolvedVideoOutsideTimeline):
-            return video_time, VisualStatus.OUTSIDE, None
-        raise TypeError("unsupported video time resolution")
+        request = self._program_projection.resolve_video_request(
+            video_time,
+            generation=self._generation,
+        )
+        return (
+            video_time,
+            VisualStatus.GAP if request is None else VisualStatus.LOADING,
+            request,
+        )
 
     def _sync_visual(self) -> None:
         if self._state.playback_status in (
@@ -1344,12 +1335,11 @@ class AVPreviewCoordinator:
     def _visual_ready(self) -> bool:
         return self._state.visual_status in (VisualStatus.FRAME, VisualStatus.GAP)
 
+    def _resolve_audio_at(self, position: Time):
+        return self._program_projection.resolve_audio_at(position)
+
     def _has_future_linked_audio(self, position: Time) -> bool:
-        return has_future_linked_preview_audio(
-            self._project,
-            self._timeline_id,
-            position,
-        )
+        return self._program_projection.has_future_linked_audio(position)
 
     def _make_silence_blocks(
         self,
@@ -1392,7 +1382,7 @@ class AVPreviewCoordinator:
         cap_end = audio_sample_index_at_or_after(
             min(
                 self._state.position + self._tuning.hard_queue_cap,
-                self._timeline.duration,
+                self.duration,
             ),
             self._audio_device.output_spec.sample_rate,
         )

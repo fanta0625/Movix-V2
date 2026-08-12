@@ -9,16 +9,22 @@ from threading import Event, RLock
 from typing import Protocol
 from uuid import uuid4
 
-from movix.core import EntityId, Project, Time
+from movix.core import Time
+from movix.program import ProgramEvaluationSuccess, ProgramFullSemantics
 
-from .backend import ExportBackendRequest, ExportReceipt, export_with_pyav
+from .backend import (
+    ExportBackendRequest,
+    ExportReceipt,
+    _validate_export_target,
+    export_with_pyav,
+)
 from .errors import (
     ExportBackendError,
     ExportBackendErrorCode,
     ExportPhase,
     ExportPlanError,
 )
-from .models import ExportPlan, ExportPresetId, SourceRevisionContext
+from .models import ExportPlan, ExportPresetId
 from .planning import build_export_plan
 from .profiles import EncoderProfileFamily, ProviderVariant
 from .resolving import ExecutionPolicy, resolve_encoding_spec
@@ -182,35 +188,24 @@ class ExportCoordinator:
     def __init__(
         self,
         *,
-        project: Project,
-        timeline_id: EntityId,
         backend: ExportBackendPort,
         profile_family: EncoderProfileFamily,
         provider_variant: ProviderVariant,
-        source_context: SourceRevisionContext,
         execution_policy: ExecutionPolicy = ExecutionPolicy(),
         job_id_factory: Callable[[], str] | None = None,
     ) -> None:
-        if not isinstance(project, Project):
-            raise TypeError("project must be a Project")
-        timeline = project.get_timeline(timeline_id)
         if not isinstance(profile_family, EncoderProfileFamily):
             raise TypeError("profile_family must be an EncoderProfileFamily")
         if not isinstance(provider_variant, ProviderVariant):
             raise TypeError("provider_variant must be a ProviderVariant")
-        if not isinstance(source_context, SourceRevisionContext):
-            raise TypeError("source_context must be a SourceRevisionContext")
         if not isinstance(execution_policy, ExecutionPolicy):
             raise TypeError("execution_policy must be an ExecutionPolicy")
         for method in ("run", "cancel", "close"):
             if not callable(getattr(backend, method, None)):
                 raise TypeError(f"backend must provide {method}()")
-        self._project: Project | None = project
-        self._timeline_id = timeline.id
         self._backend: ExportBackendPort | None = backend
         self._profile_family = profile_family
         self._provider_variant = provider_variant
-        self._source_context = source_context
         self._execution_policy = execution_policy
         self._job_id_factory = job_id_factory or _new_job_id
         self._executor: ThreadPoolExecutor | None = ThreadPoolExecutor(
@@ -261,20 +256,29 @@ class ExportCoordinator:
     def start(
         self,
         *,
-        preset_id: ExportPresetId,
+        program: ProgramEvaluationSuccess,
         target_path: str,
         replace_existing: bool,
     ) -> ExportState:
+        """Submit only an exact admitted Program and frozen delivery target."""
+        if type(program) is not ProgramEvaluationSuccess:
+            raise TypeError("program must be an exact ProgramEvaluationSuccess")
+        if not isinstance(program.semantics, ProgramFullSemantics):
+            raise ValueError("Export requires FULL Program semantics")
         with self._lock:
             self._ensure_accepting()
             self._ensure_no_active_job()
             job_id = self._job_id_factory()
             if not isinstance(job_id, str) or not job_id:
                 raise ValueError("job_id_factory must return a non-empty string")
-            project = self._project
-            assert project is not None
+            canvas = program.semantics.header.canvas_intent.canvas
+            preset_id = (
+                ExportPresetId.PORTRAIT_1080P_V0_1
+                if canvas.height_pixels > canvas.width_pixels
+                else ExportPresetId.LANDSCAPE_1080P_V0_1
+            )
             try:
-                plan = build_export_plan(project, self._timeline_id, preset_id)
+                plan = build_export_plan(program, preset_id)
                 spec = resolve_encoding_spec(
                     plan,
                     self._profile_family,
@@ -284,10 +288,13 @@ class ExportCoordinator:
                     job_id=job_id,
                     plan=plan,
                     spec=spec,
-                    source_context=self._source_context,
                     target_path=target_path,
                     replace_existing=replace_existing,
                     execution_policy=self._execution_policy,
+                )
+                _validate_export_target(
+                    request.target_path,
+                    replace_existing=request.replace_existing,
                 )
             except ExportPlanError as error:
                 self._last_request = None
@@ -312,52 +319,6 @@ class ExportCoordinator:
                 )
                 return self._state
             return self._submit(request)
-
-    def _start_for_program(
-        self,
-        *,
-        target_path: str,
-        replace_existing: bool,
-    ) -> ExportState:
-        """Start from the exact Program Canvas without a second UI selector."""
-
-        with self._lock:
-            project = self._project
-            if project is None:
-                self._ensure_accepting()
-                raise AssertionError("accepting ExportCoordinator lost its Project")
-            canvas = project.sequence.program_settings.canvas
-            preset_id = (
-                ExportPresetId.PORTRAIT_1080P_V0_1
-                if canvas.height_pixels > canvas.width_pixels
-                else ExportPresetId.LANDSCAPE_1080P_V0_1
-            )
-        return self.start(
-            preset_id=preset_id,
-            target_path=target_path,
-            replace_existing=replace_existing,
-        )
-
-    def _refresh_project(
-        self,
-        project: Project,
-        *,
-        source_context: SourceRevisionContext,
-    ) -> None:
-        """Refresh future Start input while preserving any frozen active/retry request."""
-
-        if not isinstance(project, Project):
-            raise TypeError("project must be a Project")
-        if not isinstance(source_context, SourceRevisionContext):
-            raise TypeError("source_context must be a SourceRevisionContext")
-        with self._lock:
-            self._ensure_accepting()
-            current = self._project
-            if current is None or current.id != project.id:
-                raise ValueError("Export Project identity cannot change")
-            project.get_timeline(self._timeline_id)
-            self._project = project
-            self._source_context = source_context
 
     def retry(self) -> ExportState:
         with self._lock:
@@ -534,7 +495,6 @@ class ExportCoordinator:
             self._cancel_event = None
             self._future = None
             self._receipt = None
-            self._project = None
             self._backend = None
             self._executor = None
             self._state = ExportState(None, ExportStatus.CLOSED, None, None, None)

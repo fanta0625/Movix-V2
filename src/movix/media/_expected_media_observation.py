@@ -13,16 +13,16 @@ from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
 from stat import S_ISREG
+from threading import Event
 from typing import TypeAlias
 
 from movix.core import (
     ExpectedMediaBaseline,
     LocalSemanticMediaTarget,
     MediaPathFlavor,
-    OpaqueLegacyMediaTarget,
     PhysicalStreamSignature,
-    SemanticMediaTarget,
     StreamKind,
+    VideoFrameRateMode,
 )
 
 from .errors import MediaError, _media_error
@@ -31,6 +31,7 @@ from .probe import (
     MediaProbe,
     ProbedAudioStream,
     ProbedVideoStream,
+    _MediaProbeCancelled,
     probe_local_media,
 )
 
@@ -105,6 +106,7 @@ class MediaObservationReason(str, Enum):
     MEDIA_PROBE_FAILED = "media_probe_failed"
     MEDIA_DEPENDENCY_MISSING = "media_dependency_missing"
     OBSERVATION_CHANGED = "observation_changed"
+    CADENCE_EVIDENCE_INCOMPLETE = "cadence_evidence_incomplete"
 
 
 _OBSERVATION_REASONS_BY_OUTCOME = {
@@ -130,6 +132,7 @@ _OBSERVATION_REASONS_BY_OUTCOME = {
             MediaObservationReason.MEDIA_OPEN_FAILED,
             MediaObservationReason.MEDIA_PROBE_FAILED,
             MediaObservationReason.OBSERVATION_CHANGED,
+            MediaObservationReason.CADENCE_EVIDENCE_INCOMPLETE,
         }
     ),
 }
@@ -321,31 +324,26 @@ def adapt_probe_to_expected_media_baseline(
 
 def observe_media_target(
     asset_id: str,
-    target: SemanticMediaTarget,
+    target: LocalSemanticMediaTarget,
     *,
     location: MediaLocationObservation | None,
     cadence_probe_mode: CadenceProbeMode = CadenceProbeMode.NONE,
+    cancel_event: Event | None = None,
 ) -> AssetMediaObservation:
     """Observe one exact semantic target without mutating Core state."""
     _require_asset_id(asset_id)
-    if not isinstance(
-        target,
-        (LocalSemanticMediaTarget, OpaqueLegacyMediaTarget),
-    ):
-        raise TypeError("target must be a SemanticMediaTarget")
+    if not isinstance(target, LocalSemanticMediaTarget):
+        raise TypeError("target must be a LocalSemanticMediaTarget")
     if location is not None and not isinstance(
         location,
         MediaLocationObservation,
     ):
         raise TypeError("location must be a MediaLocationObservation or None")
+    if cancel_event is not None and not isinstance(cancel_event, Event):
+        raise TypeError("cancel_event must be an Event or None")
+    if cancel_event is not None and cancel_event.is_set():
+        raise _MediaProbeCancelled()
 
-    if isinstance(target, OpaqueLegacyMediaTarget):
-        return AssetUnresolvedMedia(
-            asset_id,
-            None,
-            MediaObservationOutcome.UNKNOWN,
-            MediaObservationReason.UNSUPPORTED_LOCATOR,
-        )
     if (
         location is None
         or location.resolved_location_key != target.resolved_location_key
@@ -364,6 +362,8 @@ def observe_media_target(
             MediaObservationReason.TARGET_NOT_ADDRESSABLE_ON_HOST,
         )
     path = Path(target.normalized_absolute_path)
+    if cancel_event is not None and cancel_event.is_set():
+        raise _MediaProbeCancelled()
     try:
         before = path.stat()
     except OSError as error:
@@ -380,12 +380,31 @@ def observe_media_target(
         probe = probe_local_media(
             path,
             cadence_probe_mode=cadence_probe_mode,
+            cancel_event=cancel_event,
         )
     except MediaError as error:
         after = _try_stat(path)
         if after is not None and _stat_changed(before, after):
             return _observation_changed_result(asset_id, location)
         return _media_error_result(asset_id, location, error)
+
+    if cancel_event is not None and cancel_event.is_set():
+        raise _MediaProbeCancelled()
+
+    if cadence_probe_mode is CadenceProbeMode.FULL_SCAN and any(
+        isinstance(stream, ProbedVideoStream)
+        and stream.frame_rate_mode is VideoFrameRateMode.UNKNOWN
+        for stream in probe.streams
+    ):
+        return AssetUnresolvedMedia(
+            asset_id,
+            location,
+            MediaObservationOutcome.FAILED,
+            MediaObservationReason.CADENCE_EVIDENCE_INCOMPLETE,
+        )
+
+    if cancel_event is not None and cancel_event.is_set():
+        raise _MediaProbeCancelled()
 
     try:
         after = path.stat()
@@ -608,6 +627,13 @@ def _media_error_result(
             location,
             MediaObservationOutcome.UNKNOWN,
             MediaObservationReason.MEDIA_DEPENDENCY_MISSING,
+        )
+    if error.code == "cadence_evidence_incomplete":
+        return AssetUnresolvedMedia(
+            asset_id,
+            location,
+            MediaObservationOutcome.FAILED,
+            MediaObservationReason.CADENCE_EVIDENCE_INCOMPLETE,
         )
     reason = (
         MediaObservationReason.MEDIA_OPEN_FAILED

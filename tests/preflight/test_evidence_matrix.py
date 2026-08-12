@@ -31,6 +31,8 @@ from movix.media import (
     MediaBaselineUnverified,
     MediaComparisonPurpose,
     MediaLocationObservation,
+    MediaObservationWorkKey,
+    CadenceProbeMode,
     MediaObservationOutcome,
     MediaObservationReason,
     MediaUriKind,
@@ -69,7 +71,7 @@ def _program(*, binding: ContainerStreamBinding | None = None):
         FrameRate(25),
         None,
         VideoDisplayTransform(),
-        ProgramMediaRevisionConstraint.MATCH_ACCEPTED_BASELINE,
+        ProgramMediaRevisionConstraint.MATCH_EXPECTED_MEDIA_BASELINE,
         (
             ProgramResourceFact.MEDIA_BYTES,
             ProgramResourceFact.EXACT_STREAM_BINDING,
@@ -193,6 +195,19 @@ def _asset(
                     else preflight.MediaDecodeStatus.UNKNOWN
                 ),
             ),
+        ),
+        preflight.ProgramAssetObservationProvenance(
+            MediaObservationWorkKey(
+                LocalSemanticMediaTarget(
+                    MediaPathFlavor.POSIX,
+                    f"/project/{asset_id}.mov",
+                ),
+                location_key,
+                CadenceProbeMode.FULL_SCAN,
+            ),
+            f"evidence-{asset_id}",
+            f"work-set-{asset_id}",
+            1,
         ),
     )
 
@@ -330,19 +345,6 @@ def _changed_observation(asset_id: str = "asset-1") -> AssetObservedMedia:
                     MediaUriKind.PROJECT_RELATIVE,
                     "location-1",
                 ),
-                _baseline(),
-            ),
-            MediaBaselineUnverified("asset-1", MediaComparisonPurpose.CONSUMPTION),
-            preflight.ProgramPreflightBlockedCode.MEDIA_UNVERIFIED,
-        ),
-        (
-            AssetObservedMedia(
-                "asset-1",
-                MediaLocationObservation(
-                    "media/asset-1.mov",
-                    MediaUriKind.PROJECT_RELATIVE,
-                    "location-1",
-                ),
                 replace(_baseline(), size_bytes=11),
             ),
             MediaBaselineChanged(
@@ -368,6 +370,65 @@ def test_media_observation_states_are_typed_blocked_results(
     )
     assert isinstance(result, preflight.ProgramPreflightBlocked)
     assert result.program is program
+    assert result.issues[0].code is expected_code
+
+
+@pytest.mark.parametrize(
+    "comparison",
+    (
+        MediaBaselineUnverified(
+            "asset-1",
+            MediaComparisonPurpose.CONSUMPTION,
+        ),
+        MediaBaselineMatch(
+            "asset-1",
+            MediaComparisonPurpose.CONSUMPTION,
+        ),
+    ),
+    ids=("unverified", "match"),
+)
+def test_complete_observed_unverified_and_match_are_ready(
+    comparison: MediaBaselineUnverified | MediaBaselineMatch,
+) -> None:
+    program = _program(binding=ContainerStreamBinding(0, StreamKind.VIDEO, 11))
+    result = preflight.evaluate_program_consumer_preflight(
+        _request(program, asset=_asset(program, comparison=comparison))
+    )
+
+    assert isinstance(result, preflight.ProgramPreflightReady)
+    assert result.program is program
+
+
+@pytest.mark.parametrize(
+    ("outcome", "reason", "expected_code"),
+    (
+        (
+            MediaObservationOutcome.UNKNOWN,
+            MediaObservationReason.MEDIA_DEPENDENCY_MISSING,
+            preflight.ProgramPreflightBlockedCode.MEDIA_OBSERVATION_UNKNOWN,
+        ),
+        (
+            MediaObservationOutcome.FAILED,
+            MediaObservationReason.CADENCE_EVIDENCE_INCOMPLETE,
+            preflight.ProgramPreflightBlockedCode.MEDIA_OBSERVATION_FAILED,
+        ),
+    ),
+)
+def test_unsupported_or_incomplete_observation_is_typed_blocked(
+    outcome: MediaObservationOutcome,
+    reason: MediaObservationReason,
+    expected_code: preflight.ProgramPreflightBlockedCode,
+) -> None:
+    program = _program(binding=ContainerStreamBinding(0, StreamKind.VIDEO, 11))
+    observation = AssetUnresolvedMedia("asset-1", None, outcome, reason)
+    result = preflight.evaluate_program_consumer_preflight(
+        _request(
+            program,
+            asset=_asset(program, observation=observation, comparison=None),
+        )
+    )
+
+    assert isinstance(result, preflight.ProgramPreflightBlocked)
     assert result.issues[0].code is expected_code
 
 

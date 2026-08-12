@@ -11,10 +11,8 @@ from movix.core import (
     EntityId,
     FrameRate,
     LocalSemanticMediaTarget,
-    OpaqueLegacyMediaTarget,
     ProgramCanvas,
     ProjectSemanticSnapshot,
-    SemanticMediaTarget,
     StreamKind,
     Time,
     TimeRange,
@@ -88,7 +86,7 @@ class ProgramResourceFact(str, Enum):
 
 
 class ProgramMediaRevisionConstraint(str, Enum):
-    MATCH_ACCEPTED_BASELINE = "match_accepted_baseline"
+    MATCH_EXPECTED_MEDIA_BASELINE = "match_expected_media_baseline"
 
 
 class ProgramCapabilityKind(str, Enum):
@@ -856,7 +854,7 @@ _AUDIO_REQUIRED_FACTS = (
 @dataclass(frozen=True, slots=True)
 class ProgramSourceDependency:
     source: ProgramSourceKey
-    semantic_media_target: SemanticMediaTarget
+    semantic_media_target: LocalSemanticMediaTarget
     binding: ContainerStreamBinding | None
     presentation_offset: Time
     declared_duration: Time | None
@@ -870,12 +868,9 @@ class ProgramSourceDependency:
     def __post_init__(self) -> None:
         if not isinstance(self.source, ProgramSourceKey):
             raise TypeError("source must be a ProgramSourceKey")
-        if not isinstance(
-            self.semantic_media_target,
-            (LocalSemanticMediaTarget, OpaqueLegacyMediaTarget),
-        ):
+        if not isinstance(self.semantic_media_target, LocalSemanticMediaTarget):
             raise TypeError(
-                "semantic_media_target must be a SemanticMediaTarget"
+                "semantic_media_target must be a LocalSemanticMediaTarget"
             )
         if self.binding is not None:
             if not isinstance(self.binding, ContainerStreamBinding):
@@ -928,10 +923,10 @@ class ProgramSourceDependency:
             )
         if (
             self.media_revision_constraint
-            is not ProgramMediaRevisionConstraint.MATCH_ACCEPTED_BASELINE
+            is not ProgramMediaRevisionConstraint.MATCH_EXPECTED_MEDIA_BASELINE
         ):
             raise ValueError(
-                "media_revision_constraint must be MATCH_ACCEPTED_BASELINE"
+                "media_revision_constraint must be MATCH_EXPECTED_MEDIA_BASELINE"
             )
 
         required_facts = _canonical_resource_facts(self.required_facts)

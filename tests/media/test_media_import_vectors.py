@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+from movix.core import create_project_semantic_snapshot
+
 import json
+from copy import deepcopy
 from pathlib import Path
 
 import pytest
@@ -17,7 +20,7 @@ from movix.media import (
     import_probed_asset,
 )
 
-from tests.core.support import make_empty_project
+from tests.core.support import local_media_target, make_empty_project
 
 
 VECTOR_PATH = (
@@ -35,9 +38,12 @@ def test_normalized_probe_import_vectors() -> None:
 
     for case in document["cases"]:
         project = make_empty_project(name="Vector", project_id="project-1")
-        before = project.to_dict()
+        before = create_project_semantic_snapshot(project)
         probe = _probe(case["probe"])
         request = dict(case["request"])
+        request["semantic_media_target"] = local_media_target(
+            request.pop("semantic_media_path")
+        )
         if "stream_ids" in request:
             request["stream_ids"] = {
                 int(index): stream_id
@@ -48,12 +54,23 @@ def test_normalized_probe_import_vectors() -> None:
             with pytest.raises(MediaError) as raised:
                 import_probed_asset(project, probe, **request)
             assert raised.value.code == case["expected_error"]["code"], case["name"]
-            assert project.to_dict() == before, case["name"]
+            assert create_project_semantic_snapshot(project) == before, case["name"]
             continue
 
         import_probed_asset(project, probe, **request)
-        actual_asset = project.to_dict()["assets"][0]
-        assert actual_asset == case["expected_asset"], case["name"]
+        snapshot = create_project_semantic_snapshot(project)
+        actual_asset = json.loads(snapshot.normalized_bytes)["assets"][0]
+        expected_asset = deepcopy(case["expected_asset"])
+        expected_target = local_media_target(
+            expected_asset.pop("semantic_media_path")
+        )
+        expected_asset["semantic_media_target"] = {
+            "kind": "local",
+            "path_flavor": expected_target.path_flavor.value,
+            "normalized_absolute_path": expected_target.normalized_absolute_path,
+        }
+        expected_asset["expected_media_baseline"] = None
+        assert actual_asset == expected_asset, case["name"]
 
 
 def _probe(value: dict[str, object]) -> MediaProbe:

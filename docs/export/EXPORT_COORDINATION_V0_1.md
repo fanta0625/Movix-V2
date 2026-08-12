@@ -5,13 +5,13 @@
 - 契约版本：`movix.export_coordination.v0.1`
 - 历史实现阶段：Movix v2 v0.11.3；v0.12.2 Batch C2a/C2b随后增加旧DocumentSession child lifecycle接线
 - 历史状态：已于2026-07-16完成自动、真实导出与Windows交互桌面最终验收；v0.11.3及v0.11全阶段最终完成
-- 当前状态：2026-08-03按NPE-CUT工作树同步到Project v0.3、per-tab ProjectSession/runtime、唯一Workspace global Export lease与原生`WorkspaceWindow`产品composition；本次不扩展Export能力
+- 当前状态：per-tab runtime、唯一Workspace global Export lease与原生`WorkspaceWindow`产品composition已经存在；Export Start先取得exact Program并通过offline/delivery shared preflight，READY后才建立plan和提交backend。v0.4-only Media Admission reset已经**Accepted**，001C3已完成Export batch-only admission cutover，001D2完整自动门已通过（`2371 passed、1 skipped`，退出码`0`，唯一skip为Windows symlink权限环境项`WinError 1314`）。001D4正式`movix`入口人工复验已通过；v0.4-only Media cutover = `Accepted`，当前原子changeset允许进入最终提交。完整Export / Delivery Product场景仍未完成。
 - Python 公共入口：`movix.export`
-- Qt 公共入口：`movix.ui.qt.ExportPanel`、`movix.ui.qt.QtExportController`
+- Qt 公共入口：`movix.ui.qt.ExportPanel`
 - 当前产品composition入口：`movix -> application.main -> WorkspaceWindow -> _WorkspaceExportRuntime`
 - v0.12.2 Batch C2a/C2b历史增量：`ExportCoordinator.has_active_job`提供受锁保护的纯只读lifecycle查询，使当时的app可以通过结构化Protocol执行Close Project和Application Exit terminal gate；C2b的app-owned export lifecycle port再消费既有`cancel()`。该增量及其测试证据保留，但其中`DocumentSession`/旧单工程composition已经被当前Workspace架构替代。`movix.export`始终不依赖`movix.app`，既有job/cancel/close状态机不变。
 
-本契约固定第一代桌面导出的job identity、状态、确定性进度、协作取消、重试、错误、单worker和close生命周期，并同步当前Workspace的全应用单active-job admission。它把v0.11.1的immutable `ExportPlan`与v0.11.2的同步PyAV backend接入当前产品，但不建立多任务队列、后台持久化、跨进程恢复或新的编码参数真相。Product锚点见[`Export / Delivery Requirements`](../product/EXPORT_DELIVERY_REQUIREMENTS_V0_1.md)与[`Performance / Proxy / Cache Requirements`](../product/PERFORMANCE_PROXY_CACHE_REQUIREMENTS_V0_1.md)；本页只登记代码、测试和既有人工证据证明的子集，不宣称整段需求编号已完成。
+本契约固定第一代桌面导出的job identity、状态、确定性进度、协作取消、重试、错误、单worker和close生命周期，并同步当前Workspace的全应用单active-job admission。当前Qt runtime先消费唯一owner的final READY/FAILED batch DTO，在backend I/O前将fresh完整unverified/match按policy放行，将changed/missing/offline/unsupported/incomplete或capability问题typed blocked；target overwrite校验仍在backend submit前完成。它不建立多任务队列、后台持久化、跨进程恢复或新的编码参数真相。
 
 > 2026-07-17阶段重划：本文公开job/Qt行为保持不变。正式build、wheel/DLL、installer、SBOM、许可证材料和法律/发布审批已从v0.12延后到用户决定正式发布时的独立阶段；ADR-0002的development/reference与正式分发门槛继续有效。本次同步不批准当前wheel、libx264或h264_mf正式分发，也不改变profile、provider、receipt或编码契约。
 
@@ -29,7 +29,7 @@ movix.export
 examples/timeline_viewer.py composition root
     ├── explicit profile/provider/source context
     ├── ExportCoordinator
-    └── movix.ui.qt ExportPanel + QtExportController
+    └── movix.ui.qt ExportPanel + QtExportController（历史adapter，已由001D2删除）
 ```
 
 当前NPE-CUT产品composition已经替代上述最后一段：
@@ -53,7 +53,7 @@ Workspace       -> 全应用唯一 Export lease -> exact tab/session/runtime/gen
 
 - `movix.export` 可以依赖 Core 与 media 公开 API，持有 plan、job 状态与 backend port；
 - `movix.app`不导入PyAV或PySide6；当前`ProjectSession`拥有published Project/history，Workspace拥有标签/lifecycle/global lease，但二者都不复制coordinator job state；
-- `ExportPanel`、timer与独立Qt controller只消费`ExportCoordinator`公开intent/state，不持有Project/job truth；当前private `_WorkspaceExportRuntime`作为Qt composition adapter显式接收exact Project并构造该标签唯一coordinator，但不自行构造`ExportPlan`，不解析source time、sample grid、PTS、codec options或revision；
+- 当前`ExportPanel`只承担产品投影与intent，不拥有第二writer、relay、timer或coordinator；private `_WorkspaceExportRuntime`作为唯一Qt composition adapter显式接收exact Project并构造该标签唯一`ExportCoordinator`，但不自行构造`ExportPlan`，不解析source time、sample grid、PTS、codec options或revision；
 - private PyAV container、codec、frame、packet、PCM 和 file handle 不进入 coordinator、Qt 或公开 DTO；
 - Core、Project JSON、Simple Plan、editing 与 history 不依赖 `movix.export`。
 
@@ -69,7 +69,7 @@ Workspace       -> 全应用唯一 Export lease -> exact tab/session/runtime/gen
 
 每个READY标签可以稳定持有自己的runtime/coordinator，但全应用同时最多一个Workspace Export lease。lease必须绑定exact tab、session、runtime、runtime generation，启动成功后再绑定exact job；只有同一origin的matching terminal能释放一次。同步preflight失败会释放尚未绑定job的lease，重复、stale或跨runtime terminal不能释放当前slot。
 
-`QtExportController`仍是公开、可独立构造的Qt adapter，其v0.11.3测试继续有效；当前正式 `movix` 产品composition没有它的构造点。`examples/timeline_viewer.py`只保留开发/兼容薄委托。它不是产品第二job owner、fallback或兼容composition，当前唯一产品job owner链是`_WorkspaceExportRuntime -> ExportCoordinator`。
+历史`QtExportController`曾是v0.11.3公开、可独立构造的Qt adapter，但已由001D2从代码、公共导出和standalone测试oracle中删除；`tests/ui/test_qt_export.py`不再存在。它不是当前公共入口、产品owner、fallback或兼容路线。当前唯一产品Qt Export链是`_WorkspaceExportRuntime -> ExportCoordinator`，`ExportPanel`只作为该链的投影与intent表面。`examples/timeline_viewer.py`只保留开发/兼容薄委托。
 
 ## 3. 公开状态与进度（v0.11.3延续至当前）
 
@@ -146,15 +146,15 @@ close 不强杀可能阻塞的第三方调用，也不启动 subprocess。正常
 
 上述是公开coordinator自身的安全close顺序。当前Workspace产品在runtime层增加更严格的前置门：只要coordinator仍active或lease尚未exact release，runtime就拒绝close；因此正常产品teardown到达`ExportCoordinator.close()`时任务已经terminal。
 
-## 7. Qt入口：历史独立adapter与当前产品入口
+## 7. Qt入口：当前产品入口与已删除历史adapter
 
-v0.11.3独立`QtExportController`入口中，`ExportPanel`初始preset是未选择占位项，用户必须明确选择横屏1920×1080或竖屏1080×1920。该行为与测试继续保留，但不描述当前Workspace产品Canvas ownership。
+v0.11.3独立`QtExportController`入口及其preset选择、路径处理、轮询和standalone测试oracle已由001D2删除；本段仅保留历史背景，不构成当前公开API或可独立构造路线。
 
 当前产品仍复用`ExportPanel`视图，但`_WorkspaceExportRuntime`的product binding隐藏preset与browse控件；Panel不提供第二Canvas selector。产品Start通过exact-origin Router取得绝对`.mp4`目标与覆盖确认payload，runtime只按持久Program Canvas方向选交付族，最终plan尺寸仍是exact Program Canvas。
 
 目标必须通过`.mp4`路径intent提交。若目标在开始时存在，Qt必须先显示明确覆盖确认；用户拒绝时不创建job，确认后才提交`replace_existing=True`。backend仍执行atomic replace/no-clobber，Qt的存在检查不替代文件原子性；no-clobber可拒绝发布竞态，但replace尚未把确认时的目标observation冻结进授权，因此`EDL-REQ-028`仍是明确差距。
 
-独立`QtExportController`只读取preset/path intent，调用其coordinator start/cancel/retry，以短QTimer轮询不可变`ExportState`，投影progress/结构化错误，completed后按用户点击把已验证目标交给系统播放器，并在close时同步关闭coordinator。当前产品则由per-tab runtime轮询同一coordinator truth并经Router发出Open Output effect；两条adapter路径不在同一产品composition中共存，worker callback从不直接调用QObject或QWidget。
+当前唯一产品Qt Export链是`_WorkspaceExportRuntime -> ExportCoordinator`：runtime是唯一产品adapter，负责exact-origin、Workspace lease、coordinator生命周期和状态投影；`ExportPanel`只接收当前状态投影并发出产品intent，不拥有第二writer、relay、timer或coordinator。runtime经Router发出Open Output effect，worker callback从不直接调用QObject或QWidget。历史独立adapter路径与其standalone oracle不再与当前产品composition共存。
 
 ## 8. 当前Workspace状态矩阵
 
@@ -162,7 +162,7 @@ v0.11.3独立`QtExportController`入口中，`ExportPanel`初始preset是未选�
 
 | 场景 | 当前唯一事实与owner | 已知停止线/差距 |
 | --- | --- | --- |
-| New / Open | 成功进入READY的每个标签建立一套稳定runtime/coordinator；其他标签出现不会转移既有job、receipt或lease | 只描述当前Project v0.3/single Sequence入口；legacy只经显式migration |
+| New / Open | 成功进入READY的每个标签建立一套稳定runtime/coordinator；其他标签出现不会转移既有job、receipt或lease | 当前代码Open只接受Project v0.4/single Sequence，不保留legacy migration |
 | Start、目标与覆盖 | Router冻结exact tab/session/runtime/revisions，目标dialog/overwrite确认完成后才申请Workspace global lease；start同步失败释放未绑定job的lease | overwrite确认未绑定目标observation；确认后的外部目标变化stale保护尚未完整满足`EDL-REQ-028` |
 | Canvas冻结 | `_start_for_program()`按持久Canvas方向选择交付族；plan从`ProgramSettings.edit_rate/canvas`冻结精确帧率、PAR和宽高；产品Panel无第二selector | 当前profile只接受square-pixel、偶数尺寸，其他Canvas结构化`export_preset_unsupported`；Preview尚无Canvas视觉parity |
 | progress | origin coordinator唯一推进phase/counts；runtime/timer/Panel/Router只读投影，同一job identity才能接受事件 | 无完整历史progress/report持久化 |
@@ -204,7 +204,9 @@ python examples\timeline_viewer.py tests\fixtures\media\av_sync_preview_project.
 
 验收确认正式Qt横屏与竖屏、bound sync、multistream、video-only、unbound/offline/媒体变化、existing target取消覆盖与确认覆盖、取消清理、快速关闭和unbound `media_binding_missing`清单全部正常；系统播放器确认`test1` V2输出无明显灰雾、黑位压缩、偏色或异常肤色，声音、A/V同步、时长与结束行为正常，sync fixture的闪白/提示音、gap与hard cut正确；控制台无影响验收的traceback、线程销毁警告或退出挂起。竖屏输出采用完整fit与black padding，不crop、不stretch。
 
-当前NPE-CUT实现另由`tests/export/`、`tests/app/test_export_composition.py`、`tests/app/test_workspace_commands.py`、`tests/app/test_workspace_native_cutover.py`、`tests/ui/test_qt_export.py`与`tests/ui/test_qt_workspace_window.py`覆盖Project v0.3 Canvas、唯一产品runtime链、global slot、exact terminal、Panel生命周期、A/B隔离及Close/Exit。2026-08-03 `DOC-NPE-CUT-EXPORT-CONTRACT-SYNC-001`聚焦复核依次得到`104 passed`、`560 passed`、`49 passed`，合计`713 passed、0 skipped`，三组退出码均为0；PyAV 17.1.0与PySide6 6.11.1测试均实际执行。每组成功摘要后仍出现既有Windows pytest临时目录atexit清理`PermissionError`，不改变退出码，也不覆盖上述历史基线。
+此前NPE-CUT聚焦复核由`tests/export/`、`tests/app/test_export_composition.py`、`tests/app/test_workspace_commands.py`、`tests/app/test_workspace_native_cutover.py`、`tests/ui/test_qt_workspace_export_runtime.py`与`tests/ui/test_qt_workspace_window.py`覆盖Project v0.4 Canvas、唯一产品runtime链、global slot、exact terminal、Panel生命周期、A/B隔离及Close/Exit；旧`tests/ui/test_qt_export.py`standalone oracle已由001D2删除。该历史聚焦复核依次得到`104 passed`、`560 passed`、`49 passed`，合计`713 passed、0 skipped`，三组退出码均为0；PyAV 17.1.0与PySide6 6.11.1测试均实际执行。
+
+001D2完整自动门已通过：`python -m pytest -q --tb=line`得到`2371 passed、1 skipped、0 failed`，退出码为`0`；Python为`3.13.14`，PySide6为`6.11.1`，Qt为`6.11.1`，PySide6/Qt测试实际执行。唯一skip是`WinError 1314` symlink权限环境项；pytest退出时出现的`WinError 5`临时目录清理提示不是测试失败。`python -m compileall -q src tests examples`、v0.4 artifact/canonical round-trip/migration-free守卫、公共导入与`__all__`/API Map检查、旧路线/owner/依赖扫描、`git diff --check`均通过；cached diff为空。
 
 以下是已经回流的当前产品人工证据；本次纯文档任务不重新执行smoke，也不把这些PASS扩大为完整Export / Delivery Product完成：
 
@@ -214,11 +216,13 @@ python examples\timeline_viewer.py tests\fixtures\media\av_sync_preview_project.
 - A/B exact-origin、任务归属与编辑隔离：PASS；
 - cooperative Cancel达到真实`cancelled`后slot只释放一次，未发布输出且无临时输出残留：PASS。
 
+001D3正式产品人工证据（2026-08-12）：用户使用正式`movix`入口，在B标签以新目标`E:\Movix-NPE-Smoke-001\projects\B\export-manual-001d3.mp4`完成Export；完成状态、进度和Open Output均正常，文件存在且大小为438389 bytes。该目标未覆盖既有文件；人工检查未发现Project、history、dirty或expected baseline被修改，也未报告未处理traceback。该证据只覆盖直接Export smoke子集，不扩写为完整Export / Delivery Product完成。001D4随后完成正式入口综合复验，v0.4-only Media cutover = `Accepted`，当前原子changeset允许进入最终提交。
+
 ## 11. Product实施子集与剩余差距
 
 | Product锚点/场景 | 当前已由代码、测试或上述既有人工证据证明的子集 | 仍未完成，不得扩写为通过 |
 | --- | --- | --- |
-| `EDL-REQ-001`–`007`、`016`–`024`、`109`–`115`、`146`；`EDL-SC-001`–`018`、`041`相关部分 | 当前Project v0.3只有一个Sequence/Timeline；Start冻结Project语义、edit rate、精确Canvas、当前有限节目partition、媒体binding/revision requests、profile/provider与target；后续编辑/Save/切标签不改active/retry request | `EDL-REQ-109/114`要求的完整mix/effects/titles/captions/color与Program Semantic Evaluation尚未实现；当前Preview也没有Canvas视觉一致性 |
+| `EDL-REQ-001`–`007`、`016`–`024`、`109`–`115`、`146`；`EDL-SC-001`–`018`、`041`相关部分 | 当前Project v0.4只有一个Sequence/Timeline；Start冻结Project语义、edit rate、精确Canvas、当前有限节目partition、媒体binding/revision requests、profile/provider与target；后续编辑/Save/切标签不改active/retry request | `EDL-REQ-109/114`要求的完整mix/effects/titles/captions/color与Program Semantic Evaluation尚未实现；当前Preview也没有Canvas视觉一致性 |
 | `EDL-REQ-009`–`015`、`034`–`047`；`EDL-SC-005`–`018`相关部分 | 结构化job状态/progress、全应用一个active lease、其他标签可编辑、Panel隐藏不停止、Cancel等待terminal、verified+atomic publication、exact receipt Open Output、origin Close/aggregate Exit均有实现 | 完整Product preflight、媒体恢复面、任务中心与所有错误/恢复场景未完成；不能由单任务闭环推断整组场景通过 |
 | `EDL-REQ-025`–`033`；`EDL-SC-006`–`010`相关部分 | exact `.mp4`目标、existing-target确认、no-clobber竞态失败、replace/no-clobber原子publication已实现 | 覆盖确认后的外部目标变化没有使授权stale，`EDL-REQ-028`未完整满足；完整空间/路径/媒体/capability Product preflight UI也未完成 |
 | `EDL-REQ-048`–`060`；`EDL-SC-016`–`018` | error/cancelled可用同一冻结request生成新job identity重试；当前工程可通过新Start形成新冻结任务；Open Output与Retry分离 | 产品尚未完整表达“重试原任务”“按当前工程新建”“旧版本新目标”三动作，旧版本新目标没有完整入口/确认/报告 |
@@ -235,4 +239,13 @@ python examples\timeline_viewer.py tests\fixtures\media\av_sync_preview_project.
 - 当前composition使用development/reference libx264；h264_mf仍只是当前单机非分发candidate。正式build、wheel/DLL、installer、SBOM、许可证与法律/发布审批按ADR-0002仍是正式分发硬门禁；
 - 当前Preview尚未按Program Canvas执行视觉构图，不能声称Preview/Export Canvas parity；该真实差距不绑定旧v0.12.3排期；
 - 完整Program Semantic Evaluation、mix/effects/titles/captions/color、Product preflight/媒体恢复、overwrite stale protection、三种重建动作、完整report/近期摘要/跨重启、P1 preset/多文件/队列/In-Out及`OPEN-012-R`正式性能基线均保持未完成；
-- 三份Export Contract及其他详细文档、API Map、全量自动门、最终代码态人工证据和最终战略审核均已关闭；`REVIEW-NPE-CUT-FINAL-001 = Accepted`，NPE-CUT可以进入用户授权提交状态。该状态回写不扩大当前Export Product完成范围，上一项所列后继差距继续有效。
+- 既有Export job/backend证据仍有效，v0.4-only Media Admission reset已由当前代码实现并通过001D2完整自动门；2026-08-12用户通过正式`movix`使用新目标完成Export并通过Open Output人工验证，目标为`E:\Movix-NPE-Smoke-001\projects\B\export-manual-001d3.mp4`，文件大小438389 bytes；不得把该直接smoke子集扩写为完整Export / Delivery Product完成。001D4正式入口综合复验已通过，当前原子changeset允许进入最终提交。
+
+## 13. v0.4-only Media Admission reset（Accepted；001D2完整自动门已通过）
+
+- Export Start必须先取得fresh完整observation和最终typed admission。`unverified`与`match`均可在其他条件通过时READY；`changed`、`missing`、`unsupported`及capability/policy失败必须blocked。
+- observation/probe I/O允许发生在admission阶段；plan构建、backend submit、临时文件、decode/encode/mux、验证和publish只能发生在READY之后。blocked不得启动job或占用global Export lease。
+- job execution baseline只冻结本次任务的物理observation并在发布前复核，不写回Project，也不能把unverified变成match。
+- 不存在Accept Current Media恢复动作、legacy/opaque resolver、其他stream或路径fallback。用户恢复路径只能是正式Import、Replace、Relink或修复环境后重新观察；Relink不重置expected baseline。
+
+本节只替换媒体admission边界，不改变job identity、cancel/retry、receipt、atomic publish、global lease或Close/Exit owner。001D2已验证v0.4-only reader、Preview、Export与Workspace旧路线删除及全量自动行为；001D4正式`movix`入口人工复验已通过，v0.4-only Media cutover = `Accepted`，当前原子changeset允许进入最终提交；本证据不构成完整Export / Delivery Product完成。

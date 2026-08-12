@@ -970,7 +970,7 @@ def test_engine_does_not_use_project_json_and_private_names_stay_private(
     def forbidden_json(*_args: object, **_kwargs: object) -> object:
         raise AssertionError("Project JSON entry points must not be used")
 
-    for name in ("to_dict", "from_dict", "save_json", "load_json"):
+    for name in ("save_json", "load_json"):
         monkeypatch.setattr(_TargetProject, name, forbidden_json)
     result = execute(candidate, make_history(), 0, (timeline_change(candidate),))
     assert isinstance(result, PreparedProjectCommit)

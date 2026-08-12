@@ -68,7 +68,7 @@
 - `Sequence`持有稳定identity、名称、exact `timeline_id`与完整`ProgramSettings`；该graph是Project中唯一Timeline并由唯一Sequence排他拥有。
 - `Timeline`只持有稳定ID、name、Track/Clip graph、`AVClipLink`与metadata；其constructor、property及缓存均没有`edit_rate`。
 - `TimelineEditor`继续以“构造完整候选Timeline，验证后一次replacement”保证graph primitive失败原子性，并从所属Project的`sequence.program_settings.edit_rate`取得校验输入。
-- Project JSON当前schema与writer是`movix.project.v0.3`，持久化单数Sequence、ProgramSettings、Canvas及无rate Timeline。
+- Project JSON当前schema与writer是`movix.project.v0.4`，持久化单数Sequence、ProgramSettings、Canvas、无rate Timeline、Asset semantic locator与nullable expected media baseline；v0.1–v0.3只作为legacy输入。
 - Compiler直接生成上述目标Project；每标签`ProjectSession`把graph与ProgramSettings mutation提交到同一Project history。
 - v0.1/v0.2只由legacy reader验证历史文档，并经显式`migrate_legacy_project()`迁移；旧plural/main/rate形状不是当前产品Project或writer。
 

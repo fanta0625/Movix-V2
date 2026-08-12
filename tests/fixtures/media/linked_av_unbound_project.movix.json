@@ -1,21 +1,28 @@
 {
-  "schema": "movix.project.v0.2",
+  "schema": "movix.project.v0.4",
   "id": "project-unbound",
   "name": "Movix Linked A/V Unbound Sample",
-  "main_timeline_id": "timeline-main",
   "metadata": {},
   "assets": [
     {
       "id": "asset-main",
       "name": "Unbound A/V",
+      "uri_kind": "project_relative",
       "uri": "av_multistream.mp4",
+      "expected_media_baseline": null,
       "metadata": {},
       "streams": [
         {
           "kind": "video",
           "id": "video-unbound",
-          "duration": {"value": 12, "timescale": 25},
-          "presentation_offset": {"value": 0, "timescale": 1},
+          "duration": {
+            "value": 12,
+            "timescale": 25
+          },
+          "presentation_offset": {
+            "value": 0,
+            "timescale": 1
+          },
           "frame_rate_mode": "unknown",
           "frame_rate": null,
           "display_transform": {
@@ -28,8 +35,14 @@
         {
           "kind": "audio",
           "id": "audio-unbound",
-          "duration": {"value": 10231, "timescale": 22050},
-          "presentation_offset": {"value": 0, "timescale": 1},
+          "duration": {
+            "value": 10231,
+            "timescale": 22050
+          },
+          "presentation_offset": {
+            "value": 0,
+            "timescale": 1
+          },
           "sample_rate": 44100,
           "binding": null,
           "metadata": {}
@@ -37,71 +50,111 @@
       ]
     }
   ],
-  "timelines": [
-    {
-      "id": "timeline-main",
-      "name": "Main",
-      "edit_rate": {"numerator": 25, "denominator": 1},
-      "metadata": {},
-      "tracks": [
-        {
-          "id": "track-v1",
-          "name": "V1",
-          "kind": "video",
-          "metadata": {},
-          "items": [
-            {
-              "type": "media",
-              "id": "clip-video-1",
-              "name": "Unbound A/V",
-              "asset_id": "asset-main",
-              "stream_id": "video-unbound",
-              "source_range": {
-                "start": {"value": 0, "timescale": 1},
-                "duration": {"value": 10, "timescale": 25}
-              },
-              "timeline_range": {
-                "start": {"value": 0, "timescale": 1},
-                "duration": {"value": 10, "timescale": 25}
-              },
-              "conform": "none",
-              "metadata": {}
-            }
-          ]
-        },
-        {
-          "id": "track-a1",
-          "name": "A1",
-          "kind": "audio",
-          "metadata": {},
-          "items": [
-            {
-              "type": "media",
-              "id": "clip-audio-1",
-              "name": "Unbound A/V audio",
-              "asset_id": "asset-main",
-              "stream_id": "audio-unbound",
-              "source_range": {
-                "start": {"value": 0, "timescale": 1},
-                "duration": {"value": 10, "timescale": 25}
-              },
-              "timeline_range": {
-                "start": {"value": 0, "timescale": 1},
-                "duration": {"value": 10, "timescale": 25}
-              },
-              "conform": "none",
-              "metadata": {}
-            }
-          ]
+  "sequence": {
+    "id": "sequence-main",
+    "name": "Program",
+    "timeline_id": "timeline-main",
+    "program_settings": {
+      "edit_rate": {
+        "numerator": 25,
+        "denominator": 1
+      },
+      "canvas": {
+        "width_pixels": 1920,
+        "height_pixels": 1080,
+        "pixel_aspect_ratio": {
+          "numerator": 1,
+          "denominator": 1
         }
-      ],
-      "av_clip_links": [
-        {
-          "id": "link-av-1",
-          "video_clip_id": "clip-video-1",
-          "audio_clip_id": "clip-audio-1"
-        }
-      ]
+      }
     }
-  ]
+  },
+  "timeline": {
+    "id": "timeline-main",
+    "name": "Main",
+    "metadata": {},
+    "tracks": [
+      {
+        "id": "track-v1",
+        "name": "V1",
+        "kind": "video",
+        "metadata": {},
+        "items": [
+          {
+            "type": "media",
+            "id": "clip-video-1",
+            "name": "Unbound A/V",
+            "asset_id": "asset-main",
+            "stream_id": "video-unbound",
+            "source_range": {
+              "start": {
+                "value": 0,
+                "timescale": 1
+              },
+              "duration": {
+                "value": 10,
+                "timescale": 25
+              }
+            },
+            "timeline_range": {
+              "start": {
+                "value": 0,
+                "timescale": 1
+              },
+              "duration": {
+                "value": 10,
+                "timescale": 25
+              }
+            },
+            "conform": "none",
+            "metadata": {}
+          }
+        ]
+      },
+      {
+        "id": "track-a1",
+        "name": "A1",
+        "kind": "audio",
+        "metadata": {},
+        "items": [
+          {
+            "type": "media",
+            "id": "clip-audio-1",
+            "name": "Unbound A/V audio",
+            "asset_id": "asset-main",
+            "stream_id": "audio-unbound",
+            "source_range": {
+              "start": {
+                "value": 0,
+                "timescale": 1
+              },
+              "duration": {
+                "value": 10,
+                "timescale": 25
+              }
+            },
+            "timeline_range": {
+              "start": {
+                "value": 0,
+                "timescale": 1
+              },
+              "duration": {
+                "value": 10,
+                "timescale": 25
+              }
+            },
+            "conform": "none",
+            "metadata": {}
+          }
+        ]
+      }
+    ],
+    "av_clip_links": [
+      {
+        "id": "link-av-1",
+        "video_clip_id": "clip-video-1",
+        "audio_clip_id": "clip-audio-1"
+      }
+    ]
+  }
 }

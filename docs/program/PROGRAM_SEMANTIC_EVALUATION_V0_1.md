@@ -8,7 +8,7 @@
 - 长期 owner：`movix.program`。
 - 实施状态：**Program实现完成并已通过最终战略审核。** `IMPL-PROGRAM-SEMANTIC-EVALUATION-001G`已实现纯`movix.program`、三个公共evaluator、47项package-root API及`PSE-001`–`PSE-036`静态语言无关向量；2026-08-05复核结论为`REVIEW-IMPL-PROGRAM-SEMANTIC-EVALUATION-001G = Accepted`。本状态不等同于后继consumer、cutover或Product验收完成。
 - 本文接受本身不授权代码实现；本次`movix.program`实现来自用户对`IMPL-PROGRAM-SEMANTIC-EVALUATION-001G`的独立明确授权。该授权不包含consumer cutover、Monitoring、ExportPlan vNext、Qt接线、媒体探测、renderer或产品验收。
-- 后继设计状态：[Program Consumer Preflight / Adapters v0.1](PROGRAM_CONSUMER_PREFLIGHT_ADAPTERS_V0_1.md)已经由`REVIEW-DESIGN-PROGRAM-CONSUMER-PREFLIGHT-ADAPTERS-001C = Accepted`接受；`movix.preflight` package、baseline/schema、Preview/Export preflight实现和cutover仍未开始，该Accepted状态不授权实现或公共API。
+- 后继设计状态：[Program Consumer Preflight / Adapters v0.1](PROGRAM_CONSUMER_PREFLIGHT_ADAPTERS_V0_1.md)的001C历史设计与v0.4-only admission reset均已Accepted；Preview与Export已接入Workspace唯一`MediaObservationOwner`，轻量Media Panel/Recheck已删除，完整Media Product仍未完成。
 
 直接Product需求与验收锚点是：
 
@@ -949,7 +949,7 @@ class ProgramResourceFact(str, Enum):
 
 
 class ProgramMediaRevisionConstraint(str, Enum):
-    MATCH_ACCEPTED_BASELINE = "match_accepted_baseline"
+    MATCH_EXPECTED_MEDIA_BASELINE = "match_expected_media_baseline"
 ```
 
 这些值说明consumer必须证明什么，不说明当前是否已证明。
@@ -960,7 +960,7 @@ class ProgramMediaRevisionConstraint(str, Enum):
 @dataclass(frozen=True, slots=True)
 class ProgramSourceDependency:
     source: ProgramSourceKey
-    semantic_media_target: SemanticMediaTarget
+    semantic_media_target: LocalSemanticMediaTarget
     binding: ContainerStreamBinding | None
     presentation_offset: Time
     declared_duration: Time | None
@@ -979,9 +979,9 @@ class ProgramSourceDependency:
 | VIDEO | frame rate/mode与display transform按Core逐值；sample rate为`None` | 不适用 | bytes、binding、revision、video timing、coded raster、source PAR |
 | AUDIO | video字段与transform均为`None` | declared sample rate按Core逐值 | bytes、binding、revision、audio timing |
 
-`semantic_media_target`直接逐值投影Core `Asset.semantic_media_target`，不创建Program target DTO、字符串shadow field或兼容别名。local与opaque target都属于合法语义依赖；Program不解析locator、不判断opaque是否可用、不访问filesystem或执行probe。`binding=None`原样保留；preflight必须阻塞或要求正确恢复，不能猜流。`declared_* = None`是Core声明事实，必要物理信息由required facts交给preflight，不产生semantic unknown。`semantic_media_target`不包含expected media baseline。
+`semantic_media_target`直接逐值投影Core `Asset.semantic_media_target`，且唯一合法值为`LocalSemanticMediaTarget`；不创建Program target DTO、字符串shadow field或兼容别名。Program不解析locator、不访问filesystem或执行probe。`binding=None`原样保留；preflight必须阻塞或要求正确恢复，不能猜流。`declared_* = None`是Core声明事实，必要物理信息由required facts交给preflight，不产生semantic unknown。`semantic_media_target`不包含expected media baseline。
 
-首版唯一revision constraint是`MATCH_ACCEPTED_BASELINE`：执行时的exact source必须匹配该consumer请求已经冻结或接受的baseline。当前Core没有typed media revision baseline字段，evaluator不得从metadata或文件猜一个值；actual baseline、observation及比较结果由后继media/consumer preflight拥有。该constraint仍保证两端要求的是“同一个已接受baseline”，而不是Preview/Export各自发明revision政策。
+首版唯一revision constraint是`MATCH_EXPECTED_MEDIA_BASELINE`：执行时的exact source必须按该consumer请求冻结的Project expected media baseline进行比较；baseline为`None`时由fresh完整observation形成unverified，不能自动阻塞。evaluator不得从metadata或文件猜baseline；expected baseline、observation及比较结果由Core、media和consumer preflight的既定owner分层拥有。该constraint保证两端使用同一个expected-media政策，而不是Preview/Export各自发明revision政策。
 
 dependency只包含求值scope内真正被Program选择的source；hidden lower layer不产生依赖。相同source逐值去重。
 
@@ -1124,7 +1124,7 @@ Program metadata当前没有被Accepted Contract赋予节目语义；evaluator�
 | empty Sequence | success，EMPTY且`EOS=0` | Canvas intent，无source | 可显示empty/EOS | 按`EDL-REQ-019`在Export preflight阻塞空交付 |
 | source文件缺失/offline | success且语义不变 | exact source dependency | blocked/恢复面 | blocked/恢复面 |
 | binding为`None`或物理binding mismatch | success并保留exact声明 | `exact_stream_binding` | blocked，不猜流 | blocked，不猜流 |
-| media revision changed/stale/unverified | success且不改source选择 | `stable_media_revision` | 按Preview Product阻塞/确认政策 | 可靠Export阻塞 |
+| media revision changed/stale/unverified | success且不改source选择 | `stable_media_revision` | changed/stale阻塞；unverified在fresh完整evidence下可admit | Export同样只阻塞changed/stale/不完整证据，不因baseline为空单独阻塞 |
 | Core缺coded size/source PAR | success且Canvas意图完整 | geometry facts + Canvas fit capability | 观察后通过或阻塞 | 观察后通过或阻塞 |
 | decoder/provider不可用 | success且requirements不变 | decode capability | realtime可blocked | offline可blocked或由另一明确能力通过 |
 | GPU不满足 | success且requirements不变 | transform/fit/cut能力 | 可blocked | 可由CPU/offline实现通过；语义不变 |
@@ -1205,7 +1205,7 @@ movix.program_semantic_evaluation.vector.v0.1
 {
   "vector_schema": "movix.program_semantic_evaluation.vector.v0.1",
   "name": "linked_av_hard_cut",
-  "project": { "schema": "movix.project.v0.3" },
+  "project": { "schema": "movix.project.v0.4" },
   "correlation": {
     "session_id": "session-a",
     "project_revision": 7,
@@ -1320,10 +1320,10 @@ consumer preflight后继矩阵还必须在同一`PSE-035`Program结果上覆盖�
 本文已经Accepted；当前实施顺序与状态是：
 
 1. `movix.program`实现与语言向量：`IMPL-PROGRAM-SEMANTIC-EVALUATION-001G`实现完成，`REVIEW-IMPL-PROGRAM-SEMANTIC-EVALUATION-001G = Accepted`；
-2. Preview/Export Consumer Preflight / Adapters Contract设计：已经Accepted；baseline、`movix.preflight`实现、consumer preflight与cutover仍未完成；
-3. preflight主线暂停已经解除；Expected Media Baseline顺序1设计已Accepted、未实现；顺序2私有locator foundation已实现并通过复审但整体未完成；顺序3及后续仍未授权；
-4. 未来恢复preflight时必须服从其Accepted Contract §15顺序，先完成baseline/schema、事务与unverified显式恢复入口等硬前置；
-5. Monitoring与ExportPlan vNext原子cutover、真实产品接线、自动回归和针对性人工验收：未完成。
+2. Preview/Export Consumer Preflight / Adapters Contract设计：已经Accepted；baseline、`movix.preflight`实现、consumer preflight与v0.4-only cutover已完成，001D2自动门与001D4正式`movix`入口人工复验均通过；
+3. 当前preflight与Expected Media代码已存在，v0.4-only reset已经Accepted，唯一observation owner及全部consumer原子cutover已完成并通过001D4正式`movix`入口人工复验；完整Media Product仍未完成；
+4. 后继preflight已服从其§19 reset：v0.4-only reader、unverified fresh admission、Accept路线删除与全部consumer已在同一原子changeset收口；完整Media Product仍是后续独立产品能力；
+5. Monitoring与ExportPlan vNext的完整Product范围仍未完成；本批v0.4-only consumer接线、自动回归和正式`movix`入口人工复验已通过。
 
 本文已经Accepted，但接受本身不授权实现；本次独立实施授权已经完成`movix.program`完整实现、公开导出和公共导入测试，因此已同步package `__init__.py`、精确47项`__all__`及[Python Package API Maps](../PYTHON_PACKAGE_API_MAPS.md)。代码`__all__`始终是当前公开面的oracle。
 
@@ -1345,9 +1345,9 @@ consumer preflight后继矩阵还必须在同一`PSE-035`Program结果上覆盖�
 
 - Core当前不拥有source coded raster/PAR，因此首版所有selected video都会携带geometry dependency；consumer preflight未完成前不能宣称Canvas已可执行。
 - 当前Core以`Timeline.duration`的最大item end为EOS，且没有独立节目duration。本文关闭的政策是绝不由marker、preset或cache合成尾部；当前supported graph可表达内部gap及持续到EOS的video-only/unlinked静音，但不据此宣称已能author `PM-SC-025`的contentless trailing gap。该Product模型缺口不影响首批共享求值Contract，但会继续阻塞对应Product完成状态；若未来补充duration owner，必须先更新Core/Product Contract，再由同一program owner消费。
-- 当前合法v0.3 Project没有正常`unknown`路径；unknown DTO与forward fixture只防止未来Core扩展被静默忽略，不代表当前存在未知成功语义。
+- 当前合法v0.4 Project没有正常`unknown`路径；unknown DTO与forward fixture只防止未来Core扩展被静默忽略，不代表当前存在未知成功语义。
 - 全graph admission会把当前旧resolver曾忽略的TextClip/独立audio明确升级为unsupported；这是防止静默删减的有意Contract差异，后继consumer cutover必须以新向量证明，不得双跑fallback。
 - 纯求值初版可能需要扫描全graph；没有性能证据前不得以增量cache换取语义分叉。cache不是实现前置。
-- Consumer preflight、renderer和真实产品接线仍是独立设计/实施门；它们未完成不阻塞本文作为Program领域Contract接受，但阻塞Product完成声明。
+- 本批Preview/Export consumer preflight及真实产品接线已完成；renderer和完整Preview/Export/Media Product仍未完成。这些后继状态不影响本文作为Program领域Contract的既有Accepted状态，也不得被扩写为完整Product完成。
 
-本文不存在需要保留的TBD、第二owner、兼容双路线或数据损坏风险。战略审核已经接受本文；`IMPL-PROGRAM-SEMANTIC-EVALUATION-001G`也已完成Program实现、公开面、语言向量与自动验证，并于2026-08-05通过最终战略审核：`REVIEW-IMPL-PROGRAM-SEMANTIC-EVALUATION-001G = Accepted`。后继Consumer Preflight / Adapters设计也已由`REVIEW-DESIGN-PROGRAM-CONSUMER-PREFLIGHT-ADAPTERS-001C = Accepted`接受；baseline/preflight/cutover仍未实现，但preflight主线暂停已经解除。Expected Media Baseline顺序1设计已Accepted、未实现，顺序2私有locator foundation已实现并通过复审但整体未完成，顺序3及后续仍未授权；后续仍服从后继Contract §15。
+Program Semantic Evaluation本身不存在需要保留的TBD、第二owner、兼容双路线或数据损坏风险；`IMPL-PROGRAM-SEMANTIC-EVALUATION-001G`的Program实现、公开面、语言向量与战略接受保持有效。后继preflight/Expected Media代码已经完成v0.4-only reset、唯一observation owner接线、Accept/legacy删除及最终consumer cutover，并通过001D4正式`movix`入口人工复验；不能由Program或本批cutover完成倒推完整Media Product完成。

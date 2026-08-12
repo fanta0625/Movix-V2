@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+from movix.core import ProgramSettings, Time, create_project_semantic_snapshot
+from tests.core.support import project_document_context
+from tests.preflight.expected_media_support import expected_media_baseline
+
 import importlib.util
 import inspect
 import threading
@@ -25,6 +29,15 @@ def _app():
     return application
 
 
+def _ten_second_expected_media_baseline():
+    baseline = expected_media_baseline()
+    physical = replace(
+        baseline.physical_streams[0],
+        duration=Time.seconds(10),
+    )
+    return replace(baseline, physical_streams=(physical,))
+
+
 @pytest.fixture(autouse=True)
 def _confirm_default_program_settings(monkeypatch: pytest.MonkeyPatch):
     """Existing window tests explicitly confirm Landscape without blocking."""
@@ -47,6 +60,22 @@ def _confirm_default_program_settings(monkeypatch: pytest.MonkeyPatch):
         product_shell,
         "_ProgramSettingsDialog",
         _ConfirmedLandscapeDialog,
+    )
+    import movix.media.observation_owner as observation_owner
+    from movix.media import AssetObservedMedia
+
+    def observe_accepted_media(asset_id, _target, *, location, **_kwargs):
+        assert location is not None
+        return AssetObservedMedia(
+            asset_id,
+            location,
+            _ten_second_expected_media_baseline(),
+        )
+
+    monkeypatch.setattr(
+        observation_owner,
+        "observe_media_target",
+        observe_accepted_media,
     )
 
 
@@ -144,17 +173,73 @@ def _new_named_project(window, path: Path, display_name: str) -> None:
     window._accept_lifecycle(result)
 
 
+def _media_ready_video_compiled_path(
+    path: Path,
+    *,
+    project_id: str,
+    sequence_id: str,
+    program_settings: ProgramSettings,
+) -> Path:
+    from movix.compiler import compile_simple_plan
+    from movix.core import Asset, ContainerStreamBinding, VideoStream
+    from tests.compiler.test_simple_plan import make_plan
+
+    plan = make_plan()
+    plan["project"]["id"] = project_id
+    plan["timeline"]["items"] = [
+        item for item in plan["timeline"]["items"] if item["id"] == "clip-v1-001"
+    ]
+    plan["timeline"]["tracks"] = [
+        track for track in plan["timeline"]["tracks"] if track["kind"] == "video"
+    ]
+    project = compile_simple_plan(
+        plan,
+        sequence_id=sequence_id,
+        sequence_name="Program",
+        program_settings=program_settings,
+        project_document_context=project_document_context(path.resolve()),
+    )
+    current = project.get_asset("asset-camera-a")
+    accepted = _ten_second_expected_media_baseline()
+    physical = accepted.physical_streams[0]
+    project._replace_asset(
+        asset_id=current.id,
+        replacement=Asset(
+            id=current.id,
+            name=current.name,
+            semantic_media_target=current.semantic_media_target,
+            expected_media_baseline=accepted,
+            streams=(
+                VideoStream(
+                    id="video-0",
+                    duration=physical.duration,
+                    frame_rate=physical.frame_rate,
+                    presentation_offset=physical.presentation_offset,
+                    frame_rate_mode=physical.frame_rate_mode,
+                    display_transform=physical.display_transform,
+                    binding=ContainerStreamBinding(
+                        physical.container_stream_index,
+                        physical.kind,
+                        physical.format_stream_id,
+                    ),
+                ),
+            ),
+            metadata=current.metadata,
+        ),
+    )
+    project.save_json(path.resolve())
+    return path.resolve()
+
+
 def test_product_export_runtime_uses_router_program_canvas_and_global_slot(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     app = _app()
-    from movix.compiler import compile_simple_plan
     from movix.core import FrameRate, ProgramCanvas, ProgramSettings
     from movix.export import FakeExportBackend
     from movix.ui.qt import WorkspaceWindow
     from movix.ui.qt._workspace_export import _WorkspaceExportRuntime
-    from tests.compiler.test_simple_plan import make_plan
 
     window = WorkspaceWindow()
     backends: dict[str, FakeExportBackend] = {}
@@ -175,16 +260,12 @@ def test_product_export_runtime_uses_router_program_canvas_and_global_slot(
     )
     paths = []
     for name in ("A", "B"):
-        plan = make_plan()
-        plan["project"]["id"] = f"project-{name.lower()}"
-        project = compile_simple_plan(
-            plan,
+        path = _media_ready_video_compiled_path(
+            tmp_path / f"{name}.movix",
+            project_id=f"project-{name.lower()}",
             sequence_id=f"sequence-{name.lower()}",
-            sequence_name="Program",
             program_settings=settings,
         )
-        path = (tmp_path / f"{name}.movix").resolve()
-        project.save_json(path)
         paths.append(path)
         opened = window.open_project(path)
         assert opened is not None and opened.status.value == "committed"
@@ -232,12 +313,10 @@ def test_export_action_hide_reopen_preserves_exact_active_job_slot_and_tab_state
         CommandShellEffectKind,
         WorkspaceCommandInvocation,
     )
-    from movix.compiler import compile_simple_plan
     from movix.core import FrameRate, ProgramCanvas, ProgramSettings
     from movix.export import ExportStatus, FakeExportBackend
     from movix.ui.qt import WorkspaceWindow
     from movix.ui.qt._workspace_export import _WorkspaceExportRuntime
-    from tests.compiler.test_simple_plan import make_plan
 
     class _RecordingExportBackend(FakeExportBackend):
         def __init__(self) -> None:
@@ -266,16 +345,12 @@ def test_export_action_hide_reopen_preserves_exact_active_job_slot_and_tab_state
         ProgramCanvas(1_920, 1_080, Fraction(1, 1)),
     )
     for name in ("A", "B"):
-        plan = make_plan()
-        plan["project"]["id"] = f"panel-project-{name.lower()}"
-        project = compile_simple_plan(
-            plan,
+        path = _media_ready_video_compiled_path(
+            tmp_path / f"panel-{name}.movix",
+            project_id=f"panel-project-{name.lower()}",
             sequence_id=f"panel-sequence-{name.lower()}",
-            sequence_name="Program",
             program_settings=settings,
         )
-        path = (tmp_path / f"panel-{name}.movix").resolve()
-        project.save_json(path)
         opened = window.open_project(path)
         assert opened is not None and opened.status.value == "committed"
 
@@ -434,12 +509,10 @@ def test_product_active_export_close_wait_keeps_qt_responsive_until_terminal(
 ) -> None:
     app = _app()
     from movix.app import CloseTaskAction
-    from movix.compiler import compile_simple_plan
     from movix.core import FrameRate, ProgramCanvas, ProgramSettings
     from movix.export import FakeExportBackend
     from movix.ui.qt import WorkspaceWindow
     from movix.ui.qt._workspace_export import _WorkspaceExportRuntime
-    from tests.compiler.test_simple_plan import make_plan
 
     window = WorkspaceWindow()
     backend = FakeExportBackend(auto_complete=False)
@@ -448,17 +521,15 @@ def test_product_active_export_close_wait_keeps_qt_responsive_until_terminal(
         backend=backend,
         poll_interval_ms=5,
     )
-    project = compile_simple_plan(
-        make_plan(),
+    path = _media_ready_video_compiled_path(
+        tmp_path / "close-export.movix",
+        project_id="project-close-export",
         sequence_id="sequence-close-export",
-        sequence_name="Program",
         program_settings=ProgramSettings(
             FrameRate(25),
             ProgramCanvas(1_920, 1_080, Fraction(1, 1)),
         ),
     )
-    path = (tmp_path / "close-export.movix").resolve()
-    project.save_json(path)
     opened = window.open_project(path)
     assert opened is not None and opened.status.value == "committed"
     tab = window.workspace.observe().tabs[0]
@@ -605,12 +676,10 @@ def test_product_active_export_aggregate_exit_waits_then_closes_once(
 ) -> None:
     app = _app()
     from movix.app import WorkspaceStatus
-    from movix.compiler import compile_simple_plan
     from movix.core import FrameRate, ProgramCanvas, ProgramSettings
     from movix.export import FakeExportBackend
     from movix.ui.qt import WorkspaceWindow
     from movix.ui.qt._workspace_export import _WorkspaceExportRuntime
-    from tests.compiler.test_simple_plan import make_plan
 
     window = WorkspaceWindow()
     backend = FakeExportBackend(auto_complete=False)
@@ -619,17 +688,15 @@ def test_product_active_export_aggregate_exit_waits_then_closes_once(
         backend=backend,
         poll_interval_ms=5,
     )
-    project = compile_simple_plan(
-        make_plan(),
+    path = _media_ready_video_compiled_path(
+        tmp_path / "exit-export.movix",
+        project_id="project-exit-export",
         sequence_id="sequence-exit-export",
-        sequence_name="Program",
         program_settings=ProgramSettings(
             FrameRate(25),
             ProgramCanvas(1_920, 1_080, Fraction(1, 1)),
         ),
     )
-    path = (tmp_path / "exit-export.movix").resolve()
-    project.save_json(path)
     opened = window.open_project(path)
     assert opened is not None and opened.status.value == "committed"
     tab = window.workspace.observe().tabs[0]
@@ -807,11 +874,13 @@ def test_workspace_window_composes_one_exact_preview_runtime_per_tab(
     preview_b = runtime_b.preview_runtime
 
     assert preview_a is not None and preview_b is not None
+    _wait_until(lambda: preview_a.coordinator is not None)
+    _wait_until(lambda: preview_b.coordinator is not None)
     assert preview_a is not preview_b
     assert isinstance(preview_a.coordinator, AVPreviewCoordinator)
     assert isinstance(preview_b.coordinator, AVPreviewCoordinator)
     assert preview_a.coordinator is not preview_b.coordinator
-    assert preview_a.coordinator.project.id != preview_b.coordinator.project.id
+    assert preview_a.coordinator.project_id != preview_b.coordinator.project_id
     assert window._command_router._preview_runtimes == {
         tab_a.tab_id: preview_a,
         tab_b.tab_id: preview_b,
@@ -842,11 +911,9 @@ def test_workspace_window_composes_one_exact_preview_runtime_per_tab(
 
     generation = preview_b.coordinator.state.generation
     _dirty_tab(window, tab_b.tab_id, width=1_280)
-    assert preview_b.coordinator.state.generation == generation + 1
-    assert (
-        preview_b.coordinator.project.sequence.program_settings.canvas.width_pixels
-        == 1_280
-    )
+    _wait_until(lambda: preview_b.coordinator is not None)
+    assert preview_b.coordinator.state.generation == 1
+    assert preview_b.coordinator.program.semantics.header.canvas_intent.canvas.width_pixels == 1_280
 
     saved = window.save_current()
     assert saved is not None and saved.status.value == "committed"
@@ -890,8 +957,8 @@ def test_preview_current_switch_pauses_exact_origin_before_workspace_commit(
 
     assert calls == [tab_a.tab_id]
     assert window.workspace.observe().current_tab_id == tab_b.tab_id
-    assert not runtime_a.preview_runtime.coordinator.state.requested_playing
-    assert not runtime_b.preview_runtime.coordinator.state.requested_playing
+    assert not runtime_a.preview_runtime.observe_preview().requested_playing
+    assert not runtime_b.preview_runtime.observe_preview().requested_playing
     _dispose_window(window, app)
 
 
@@ -1132,10 +1199,10 @@ def test_stale_exact_undo_is_typed_and_has_no_side_effect(
     after_second = second_session.observe()
     assert after_first.state == before_first.state
     assert after_first.editing == before_first.editing
-    assert after_first.project.to_dict() == before_first.project.to_dict()
+    assert create_project_semantic_snapshot(after_first.project) == create_project_semantic_snapshot(before_first.project)
     assert after_second.state == before_second.state
     assert after_second.editing == before_second.editing
-    assert after_second.project.to_dict() == before_second.project.to_dict()
+    assert create_project_semantic_snapshot(after_second.project) == create_project_semantic_snapshot(before_second.project)
     assert window.workspace.observe().current_tab_id == second.tab_id
     assert refreshed == []
     window.save_current()
@@ -1158,7 +1225,7 @@ def test_exit_qaction_uses_standard_quit_and_file_menu_reuses_instance() -> None
 
     assert action.shortcut() == QKeySequence(QKeySequence.StandardKey.Quit)
     assert sum(item is action for item in file_menu.actions()) == 1
-    assert len(qt_module.__all__) == len(set(qt_module.__all__)) == 21
+    assert len(qt_module.__all__) == len(set(qt_module.__all__)) == 20
     assert "_WorkspaceExitDialog" not in qt_module.__all__
     assert not hasattr(qt_module, "_WorkspaceExitDialog")
     _dispose_window(window, app)
@@ -1675,8 +1742,10 @@ def test_save_as_chooser_and_result_remain_bound_to_origin_a_after_switch_to_b(
     a, b = window.workspace.observe().tabs
     preview_a = window._tabs_by_id[a.tab_id].preview_runtime
     preview_b = window._tabs_by_id[b.tab_id].preview_runtime
-    preview_a_generation = preview_a.coordinator.state.generation
-    preview_b_generation = preview_b.coordinator.state.generation
+    _wait_until(lambda: preview_a.coordinator is not None)
+    _wait_until(lambda: preview_b.coordinator is not None)
+    preview_a_before = preview_a.observe_preview()
+    preview_b_before = preview_b.observe_preview()
     window.tab_widget.setCurrentWidget(window._tabs_by_id[a.tab_id].page)
     app.processEvents()
     titles = []
@@ -1690,6 +1759,7 @@ def test_save_as_chooser_and_result_remain_bound_to_origin_a_after_switch_to_b(
 
     monkeypatch.setattr(window, "_choose_save_path", choose)
     result = window.save_current_as()
+    _wait_until(lambda: preview_a.coordinator is not None)
 
     assert result is not None and result.status.value == "committed"
     assert titles == ['Save "Origin A" As']
@@ -1710,48 +1780,50 @@ def test_save_as_chooser_and_result_remain_bound_to_origin_a_after_switch_to_b(
     assert window._tabs_by_id[b.tab_id].preview_runtime is preview_b
     assert preview_a.project_path == save_as_path
     assert preview_b.project_path == b.path
-    assert preview_a.coordinator.state.generation == preview_a_generation + 1
-    assert preview_b.coordinator.state.generation == preview_b_generation
+    assert preview_a.observe_preview() == preview_a_before
+    assert preview_b.observe_preview() == preview_b_before
     assert state.current_tab_id == b.tab_id
     assert window._last_lifecycle_result.origin.target.tab_id == a.tab_id
     _dispose_window(window, app)
 
 
-def test_save_as_refreshes_exact_preview_media_directory_without_replacing_runtime(
+def test_save_as_preserves_core_issued_media_target_without_replacing_runtime(
     tmp_path: Path,
 ) -> None:
     app = _app()
-    from movix.app import PlaybackError, PlaybackErrorKind, PlaybackStatus
-    from movix.core._project_json_v03 import _target_project_pretty_bytes
+    from movix.core import LocalSemanticMediaTarget, MediaPathFlavor, Time, VideoStream
     from movix.ui.qt import WorkspaceWindow
-    from movix.ui.qt.real_media import resolve_local_media_path
-    from tests.core.support import make_linked_av_scenario
+    from tests.core.support import make_empty_project
 
     directory_a = tmp_path / "project-a"
     directory_b = tmp_path / "project-b"
-    for directory, payload in ((directory_a, b"A"), (directory_b, b"B")):
-        (directory / "media").mkdir(parents=True)
-        (directory / "media" / "camera-av.mp4").write_bytes(payload)
+    directory_a.mkdir()
+    directory_b.mkdir()
+    media_path = (directory_a / "camera.mp4").resolve()
+    media_path.write_bytes(b"source")
     source = (directory_a / "relative.movix").resolve()
     target = (directory_b / "relative.movix").resolve()
-    project = make_linked_av_scenario(
-        video_bound=True,
-        audio_bound=True,
-    ).project
-    source.write_bytes(_target_project_pretty_bytes(project))
+    project = make_empty_project(name="Save As", project_id="save-as-project")
+    project.add_asset(
+        asset_id="asset-1",
+        name="Camera",
+        semantic_media_target=LocalSemanticMediaTarget(
+            MediaPathFlavor.WINDOWS,
+            str(media_path).replace("\\", "/"),
+        ),
+        streams=(VideoStream(id="video-1", duration=Time.seconds(1)),),
+    )
+    project.save_json(source)
 
     window = WorkspaceWindow()
     opened = window.open_project(source)
     assert opened is not None and opened.status.value == "committed"
     tab = window.workspace.observe().tabs[0]
     runtime = window._tabs_by_id[tab.tab_id].preview_runtime
-    coordinator = runtime.coordinator
-    video_decoder = runtime._video_decoder
-    audio_decoder = runtime._audio_decoder
-    assert audio_decoder is not None
-    old_generation = coordinator.state.generation
-    assert coordinator.state.playback_status is PlaybackStatus.PAUSED
-    assert not coordinator.state.requested_playing
+    before = window.workspace.get_project_session(
+        tab_id=tab.tab_id, session_id=tab.session_id
+    ).observe()
+    before_target = before.project.get_asset("asset-1").semantic_media_target
 
     saved = window.save_current_as(target)
 
@@ -1760,34 +1832,15 @@ def test_save_as_refreshes_exact_preview_media_directory_without_replacing_runti
     same_runtime = window._tabs_by_id[tab.tab_id].preview_runtime
     assert refreshed.path == target
     assert same_runtime is runtime
-    assert same_runtime.coordinator is coordinator
     assert runtime.project_path == target
-    assert video_decoder._project_directory == directory_b.resolve()
-    assert audio_decoder._project_directory == directory_b.resolve()
-    assert resolve_local_media_path(
-        "media/camera-av.mp4",
-        project_directory=video_decoder._project_directory,
-    ).read_bytes() == b"B"
-    assert resolve_local_media_path(
-        "media/camera-av.mp4",
-        project_directory=audio_decoder._project_directory,
-    ).read_bytes() == b"B"
-    assert coordinator.state.generation == old_generation + 1
-    assert coordinator.state.playback_status is PlaybackStatus.PAUSED
-    assert not coordinator.state.requested_playing
-
-    before_stale = coordinator.state
-    stale = coordinator.accept_error(
-        PlaybackError(
-            generation=old_generation,
-            device_epoch=before_stale.device_epoch,
-            kind=PlaybackErrorKind.MEDIA,
-            code="old_project_directory",
-            message="late A decoder error",
-        )
-    )
-    assert stale is before_stale
-    assert stale.error is None
+    after = window.workspace.get_project_session(
+        tab_id=tab.tab_id, session_id=tab.session_id
+    ).observe()
+    assert after.project.get_asset("asset-1").semantic_media_target == before_target
+    assert after.state.project_revision == before.state.project_revision
+    assert after.editing.history == before.editing.history
+    assert after.state.is_dirty == before.state.is_dirty
+    assert not hasattr(runtime._video_decoder, "_project_directory")
     runtime.teardown_preview()
     _dispose_window(window, app)
 
@@ -1860,81 +1913,6 @@ def test_save_worker_keeps_qt_heartbeat_and_exact_a_origin_after_switch_to_b(
         )
     )
     _dispose_window(window, app)
-
-
-def test_legacy_open_router_continuation_success_and_cancel_preserve_source(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    app = _app()
-    import json
-    from movix.app import CommandId, CommandResultStatus
-    from movix.ui.qt import WorkspaceWindow
-
-    payload = json.dumps(
-        {
-            "schema": "movix.project.v0.2",
-            "id": "legacy-project",
-            "name": "Legacy",
-            "assets": [],
-            "timelines": [],
-            "main_timeline_id": None,
-            "metadata": {},
-        }
-    ).encode("utf-8")
-    source = (tmp_path / "legacy.movix").resolve()
-    source.write_bytes(payload)
-    window = WorkspaceWindow()
-    answers = iter((("Program", True), ("Timeline", True)))
-    prompts = []
-
-    def answer_legacy(_parent, title, label, **_kwargs):
-        prompts.append((title, label))
-        return next(answers)
-
-    monkeypatch.setattr(
-        "movix.ui.qt.product_shell.QInputDialog.getText",
-        answer_legacy,
-    )
-    dispatches = []
-    dispatch = window._command_router.dispatch
-
-    def record(invocation):
-        dispatches.append(invocation)
-        return dispatch(invocation)
-
-    monkeypatch.setattr(window._command_router, "dispatch", record)
-    opened = window.open_project(source)
-    assert opened is not None and opened.status.value == "committed"
-    assert dispatches[0].command_id is CommandId.DOCUMENT_OPEN
-    assert source.read_bytes() == payload
-    migrated_tab = window.workspace.observe().tabs[0]
-    assert migrated_tab.display_name == "Legacy"
-    migrated_project = window.workspace.get_project_session(
-        tab_id=migrated_tab.tab_id,
-        session_id=migrated_tab.session_id,
-    ).observe().project
-    assert migrated_project.name == "Legacy"
-    assert len(prompts) == 2
-    assert all(str(source) in label for _title, label in prompts)
-    assert all("movix.project.v0.2" in label for _title, label in prompts)
-    assert all("source file will not be modified" in label for _title, label in prompts)
-    assert all("Save As" in label for _title, label in prompts)
-    _dispose_window(window, app)
-
-    cancelled_window = WorkspaceWindow()
-    monkeypatch.setattr(
-        "movix.ui.qt.product_shell.QInputDialog.getText",
-        lambda *_args, **_kwargs: ("", False),
-    )
-    cancelled = cancelled_window.open_project(source)
-    assert cancelled is None
-    assert cancelled_window._last_lifecycle_result.status is (
-        CommandResultStatus.DIALOG_CANCELLED
-    )
-    assert cancelled_window.workspace.observe().tabs == ()
-    assert source.read_bytes() == payload
-    _dispose_window(cancelled_window, app)
 
 
 def test_noncurrent_tab_close_button_keeps_clicked_origin_after_current_b(
@@ -2185,9 +2163,11 @@ def test_save_failure_and_save_as_conflict_preserve_exact_origin_state(
     preview_a = window._tabs_by_id[a.tab_id].preview_runtime
     preview_b = window._tabs_by_id[b.tab_id].preview_runtime
     _dirty_tab(window, a.tab_id, width=1_431)
-    preview_generations = (
-        preview_a.coordinator.state.generation,
-        preview_b.coordinator.state.generation,
+    _wait_until(lambda: preview_a.coordinator is not None)
+    _wait_until(lambda: preview_b.coordinator is not None)
+    preview_observations = (
+        preview_a.observe_preview(),
+        preview_b.observe_preview(),
     )
     window.tab_widget.setCurrentWidget(window._tabs_by_id[a.tab_id].page)
     app.processEvents()
@@ -2201,10 +2181,7 @@ def test_save_failure_and_save_as_conflict_preserve_exact_origin_state(
     assert after_failure.path == a.path
     assert preview_a.project_path == a.path
     assert preview_b.project_path == b.path
-    assert (
-        preview_a.coordinator.state.generation,
-        preview_b.coordinator.state.generation,
-    ) == preview_generations
+    assert (preview_a.observe_preview(), preview_b.observe_preview()) == preview_observations
     failure_message = window.statusBar().currentMessage()
     assert a.display_name in failure_message
     assert str(a.path) in failure_message
@@ -2223,10 +2200,7 @@ def test_save_failure_and_save_as_conflict_preserve_exact_origin_state(
     assert next(tab for tab in workspace.observe().tabs if tab.tab_id == b.tab_id).path == b.path
     assert preview_a.project_path == a.path
     assert preview_b.project_path == b.path
-    assert (
-        preview_a.coordinator.state.generation,
-        preview_b.coordinator.state.generation,
-    ) == preview_generations
+    assert (preview_a.observe_preview(), preview_b.observe_preview()) == preview_observations
     conflict_message = window.statusBar().currentMessage()
     assert a.display_name in conflict_message
     assert str(a.path) in conflict_message
@@ -2247,7 +2221,7 @@ def test_save_as_cancel_does_not_dispatch_or_change_path(
     window.new_project((tmp_path / "cancel-as.movix").resolve())
     tab = window.workspace.observe().tabs[0]
     preview = window._tabs_by_id[tab.tab_id].preview_runtime
-    preview_generation = preview.coordinator.state.generation
+    preview_observation = preview.observe_preview()
     dispatches = []
     continuations = []
     dispatch = window._command_router.dispatch
@@ -2274,7 +2248,7 @@ def test_save_as_cancel_does_not_dispatch_or_change_path(
     )
     assert window.workspace.observe().tabs[0].path == tab.path
     assert preview.project_path == tab.path
-    assert preview.coordinator.state.generation == preview_generation
+    assert preview.observe_preview() == preview_observation
     _dispose_window(window, app)
 
 

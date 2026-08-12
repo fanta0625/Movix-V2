@@ -49,6 +49,19 @@ from ._expected_media_observation import (
     compare_media_revision_signatures,
     observe_media_target,
 )
+from .observation_owner import (
+    MediaObservationBatchDelivery,
+    MediaObservationBatchRequest,
+    MediaObservationBatchSubscription,
+    MediaObservationDelivery,
+    MediaObservationFailure,
+    MediaObservationFailureReason,
+    MediaObservationLifecycle,
+    MediaObservationOwner,
+    MediaObservationRequest,
+    MediaObservationScope,
+    MediaObservationWorkKey,
+)
 
 __all__ = [
     "AudioOutputSpec",
@@ -93,4 +106,15 @@ __all__ = [
     "MediaBaselineComparison",
     "observe_media_target",
     "compare_media_revision_signatures",
+    "MediaObservationBatchDelivery",
+    "MediaObservationBatchRequest",
+    "MediaObservationBatchSubscription",
+    "MediaObservationDelivery",
+    "MediaObservationFailure",
+    "MediaObservationFailureReason",
+    "MediaObservationLifecycle",
+    "MediaObservationOwner",
+    "MediaObservationRequest",
+    "MediaObservationScope",
+    "MediaObservationWorkKey",
 ]

@@ -15,6 +15,7 @@ interpolation（两个关键帧之间如何变化）支持Hold、Linear、Ease I
 ## 2. 文档状态、目标与边界
 
 - 状态：**R1h Effects / Compositing / Keyframes 详细产品需求基线已于 2026-07-25 通过战略审核，OPEN-032、OPEN-033、OPEN-034 保持锁定。**
+- Media Admission同步状态：fresh unverified消费的行级修订已由`REVIEW-DESIGN-V04-ONLY-MEDIA-ADMISSION-RESET-001 = Accepted`锁定；001C3已完成Preview/Export运行时consumer的唯一owner batch-only接线；它不放宽effects source/capability政策，Effects自身Product范围仍未完成。
 - 上位产品基线：[`MOVIX_V2_PRODUCT.md`](MOVIX_V2_PRODUCT.md) 与 [`DESKTOP_EDITOR_REQUIREMENTS_V0_1.md`](DESKTOP_EDITOR_REQUIREMENTS_V0_1.md)。
 - 已审核交接来源：[`WORKSPACE_PROJECT_REQUIREMENTS_V0_1.md`](WORKSPACE_PROJECT_REQUIREMENTS_V0_1.md)、[`TIMELINE_EDITING_REQUIREMENTS_V0_1.md`](TIMELINE_EDITING_REQUIREMENTS_V0_1.md)、[`PREVIEW_MONITORING_REQUIREMENTS_V0_1.md`](PREVIEW_MONITORING_REQUIREMENTS_V0_1.md)、[`AI_EDITING_REQUIREMENTS_V0_1.md`](AI_EDITING_REQUIREMENTS_V0_1.md)、[`AUDIO_MIXING_REQUIREMENTS_V0_1.md`](AUDIO_MIXING_REQUIREMENTS_V0_1.md) 与 [`COLOR_MANAGEMENT_REQUIREMENTS_V0_1.md`](COLOR_MANAGEMENT_REQUIREMENTS_V0_1.md)。
 - 目标：定义首次 P1 内置视频转场、效果栈、基础图层合成、静态 mask、关键帧、插值、编辑、持久性、错误与跨领域交接的用户可观察行为。
@@ -156,7 +157,7 @@ interpolation（两个关键帧之间如何变化）支持Hold、Linear、Ease I
 | `FXK-REQ-023` | 居中对齐分别从前一Clip出点之后和后一Clip入点之前取得所需handle；奇偶帧如何精确分配留给Contract，但UI反馈与最终结果必须一致。 |
 | `FXK-REQ-024` | 切点前或切点后对齐仍必须显示两侧所需量；某侧不需要额外handle时明确显示为零，不得隐藏实际媒体依赖。 |
 | `FXK-REQ-025` | handle只能来自相同已确认Stream、当前有效source mapping和fresh媒体revision中Clip可见范围外的真实有效画面。 |
-| `FXK-REQ-026` | offline、changed、unverified、binding mismatch、decode failure或无法证明source范围时，不得把缓存帧、另一Stream或旧revision当作有效handle。 |
+| `FXK-REQ-026` | offline、changed、unsupported、binding mismatch、decode failure或无法证明source范围时，不得把缓存帧、另一Stream或旧revision当作有效handle。fresh完整unverified可以消费但保持标签，不得把缓存当作fresh evidence。 |
 | `FXK-REQ-027` | 任一侧handle不足时，添加或调整整体阻止，Project/history/dirty不变，并提示缩短transition或先重新trim。 |
 | `FXK-REQ-028` | handles不足时不得自动缩短transition、重复画面、冻结边缘帧、移动Clip、改变切点或改变节目内容结束时间。 |
 | `FXK-REQ-029` | 添加、调整或删除transition各按一次明确提交形成一个可理解、可定位的统一历史事务；拖动预览不形成history。 |
