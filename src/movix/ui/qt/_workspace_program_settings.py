@@ -6,7 +6,7 @@ import re
 from typing import Callable
 
 try:
-    from PySide6.QtCore import Qt
+    from PySide6.QtCore import QEvent, Qt
     from PySide6.QtWidgets import (
         QDialog,
         QDialogButtonBox,
@@ -17,6 +17,8 @@ try:
         QLineEdit,
         QPushButton,
         QRadioButton,
+        QScrollArea,
+        QSizePolicy,
         QVBoxLayout,
         QWidget,
     )
@@ -43,7 +45,15 @@ class _ProgramSettingsParseError(ValueError):
 class _ProgramSettingsFields(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
+        self.setSizePolicy(
+            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Fixed,
+        )
         form = QFormLayout(self)
+        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapAllRows)
+        form.setFieldGrowthPolicy(
+            QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow
+        )
         self.width = _field("program-settings-width", form, "Width (pixels)")
         self.height = _field("program-settings-height", form, "Height (pixels)")
         self.par_numerator = _field(
@@ -58,6 +68,11 @@ class _ProgramSettingsFields(QWidget):
         self.rate_denominator = _field(
             "program-settings-rate-denominator", form, "Edit-rate denominator"
         )
+        self._set_tab_order()
+
+    def _set_tab_order(self) -> None:
+        for previous, current in zip(self.editors, self.editors[1:]):
+            QWidget.setTabOrder(previous, current)
 
     @property
     def editors(self) -> tuple[QLineEdit, ...]:
@@ -125,6 +140,19 @@ class _ProgramSettingsFields(QWidget):
         )
 
 
+class _ProgramSettingsScrollArea(QScrollArea):
+    """Keep focused controls visible without owning settings state."""
+
+    def watch_focus(self, *widgets: QWidget) -> None:
+        for widget in widgets:
+            widget.installEventFilter(self)
+
+    def eventFilter(self, watched: QWidget, event: QEvent) -> bool:
+        if event.type() == QEvent.Type.FocusIn:
+            self.ensureWidgetVisible(watched)
+        return super().eventFilter(watched, event)
+
+
 class _ProgramSettingsPanel(QGroupBox):
     """Per-tab raw draft; it never owns or mutates a Project."""
 
@@ -143,21 +171,42 @@ class _ProgramSettingsPanel(QGroupBox):
         self._reset_callback = reset_callback
         self._base_project_revision = project_revision
         layout = QVBoxLayout(self)
-        self.fields = _ProgramSettingsFields(self)
-        layout.addWidget(self.fields)
+        self._scroll_area = _ProgramSettingsScrollArea(self)
+        self._scroll_area.setObjectName("program-settings-scroll-area")
+        self._scroll_area.setWidgetResizable(True)
+        self._scroll_area.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._scroll_area.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
+        self._scroll_content = QWidget(self._scroll_area)
+        self._scroll_content.setObjectName("program-settings-scroll-content")
+        content_layout = QVBoxLayout(self._scroll_content)
+        content_layout.setContentsMargins(0, 0, 0, 0)
+        self.fields = _ProgramSettingsFields(self._scroll_content)
+        content_layout.addWidget(self.fields)
         buttons = QHBoxLayout()
-        self.apply_button = QPushButton("Apply", self)
+        self.apply_button = QPushButton("Apply", self._scroll_content)
         self.apply_button.setObjectName("program-settings-apply")
-        self.reset_button = QPushButton("Reset", self)
+        self.reset_button = QPushButton("Reset", self._scroll_content)
         self.reset_button.setObjectName("program-settings-reset")
         buttons.addWidget(self.apply_button)
         buttons.addWidget(self.reset_button)
         buttons.addStretch(1)
-        layout.addLayout(buttons)
-        self.feedback = QLabel(self)
+        content_layout.addLayout(buttons)
+        self.feedback = QLabel(self._scroll_content)
         self.feedback.setObjectName("program-settings-feedback")
         self.feedback.setWordWrap(True)
-        layout.addWidget(self.feedback)
+        content_layout.addWidget(self.feedback)
+        content_layout.addStretch(1)
+        self._scroll_area.setWidget(self._scroll_content)
+        layout.addWidget(self._scroll_area)
+        self._scroll_area.watch_focus(
+            *self.fields.editors,
+            self.apply_button,
+            self.reset_button,
+        )
+        QWidget.setTabOrder(self.fields.rate_denominator, self.apply_button)
+        QWidget.setTabOrder(self.apply_button, self.reset_button)
         self.apply_button.clicked.connect(lambda: self._apply_callback(self))
         self.reset_button.clicked.connect(lambda: self._reset_callback(self))
         for editor in self.fields.editors:
@@ -196,9 +245,13 @@ class _ProgramSettingsPanel(QGroupBox):
             if editor is not None:
                 editor.setFocus(Qt.FocusReason.OtherFocusReason)
                 editor.selectAll()
+                self._scroll_area.ensureWidgetVisible(editor)
+                return
+        self._scroll_area.ensureWidgetVisible(self.feedback)
 
     def show_feedback(self, message: str) -> None:
         self.feedback.setText(message)
+        self._scroll_area.ensureWidgetVisible(self.feedback)
 
     def _draft_changed(self, _text: str) -> None:
         self.feedback.clear()
@@ -222,41 +275,71 @@ class _ProgramSettingsDialog(QDialog):
         self.setModal(True)
         self._confirmed_signature: tuple[str, ...] | None = None
         layout = QVBoxLayout(self)
-        preset_row = QHBoxLayout()
-        self.landscape = QRadioButton("Landscape (1920 × 1080)", self)
-        self.portrait = QRadioButton("Portrait (1080 × 1920)", self)
-        self.custom = QRadioButton("Custom", self)
+        self._scroll_area = _ProgramSettingsScrollArea(self)
+        self._scroll_area.setObjectName("program-settings-dialog-scroll-area")
+        self._scroll_area.setWidgetResizable(True)
+        self._scroll_area.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._scroll_area.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
+        content = QWidget(self._scroll_area)
+        content.setObjectName("program-settings-dialog-scroll-content")
+        content_layout = QVBoxLayout(content)
+        content_layout.setContentsMargins(0, 0, 0, 0)
+        preset_layout = QVBoxLayout()
+        self.landscape = QRadioButton("Landscape (1920 × 1080)", content)
+        self.portrait = QRadioButton("Portrait (1080 × 1920)", content)
+        self.custom = QRadioButton("Custom", content)
         self.landscape.setObjectName("program-settings-landscape")
         self.portrait.setObjectName("program-settings-portrait")
         self.custom.setObjectName("program-settings-custom")
         for button in (self.landscape, self.portrait, self.custom):
-            preset_row.addWidget(button)
-        layout.addLayout(preset_row)
-        self.fields = _ProgramSettingsFields(self)
-        layout.addWidget(self.fields)
-        self.suggestion = QLabel(self)
+            preset_layout.addWidget(button)
+        content_layout.addLayout(preset_layout)
+        self.fields = _ProgramSettingsFields(content)
+        content_layout.addWidget(self.fields)
+        self.suggestion = QLabel(content)
         self.suggestion.setObjectName("program-settings-rate-suggestion")
         self.suggestion.setWordWrap(True)
-        layout.addWidget(self.suggestion)
+        content_layout.addWidget(self.suggestion)
         self.confirm_button = QPushButton(
             "Confirm Canvas",
-            self,
+            content,
         )
         self.confirm_button.setObjectName("program-settings-confirm")
-        layout.addWidget(self.confirm_button)
-        self.feedback = QLabel(self)
+        content_layout.addWidget(self.confirm_button)
+        self.feedback = QLabel(content)
         self.feedback.setObjectName("program-settings-dialog-feedback")
         self.feedback.setWordWrap(True)
-        layout.addWidget(self.feedback)
+        content_layout.addWidget(self.feedback)
         self.buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok
             | QDialogButtonBox.StandardButton.Cancel,
-            parent=self,
+            parent=content,
         )
         self.create_button = self.buttons.button(QDialogButtonBox.StandardButton.Ok)
         self.create_button.setText("Create" if fixed_edit_rate is not None else "Continue")
         self.create_button.setEnabled(False)
-        layout.addWidget(self.buttons)
+        content_layout.addWidget(self.buttons)
+        content_layout.addStretch(1)
+        self._scroll_area.setWidget(content)
+        layout.addWidget(self._scroll_area)
+        cancel_button = self.buttons.button(QDialogButtonBox.StandardButton.Cancel)
+        self._scroll_area.watch_focus(
+            self.landscape,
+            self.portrait,
+            self.custom,
+            *self.fields.editors,
+            self.confirm_button,
+            self.create_button,
+            cancel_button,
+        )
+        QWidget.setTabOrder(self.landscape, self.portrait)
+        QWidget.setTabOrder(self.portrait, self.custom)
+        QWidget.setTabOrder(self.custom, self.fields.width)
+        QWidget.setTabOrder(self.fields.rate_denominator, self.confirm_button)
+        QWidget.setTabOrder(self.confirm_button, self.create_button)
+        QWidget.setTabOrder(self.create_button, cancel_button)
 
         self.landscape.clicked.connect(
             lambda: self._select_preset(self.LANDSCAPE)
@@ -305,6 +388,7 @@ class _ProgramSettingsDialog(QDialog):
         except (ValueError, TypeError) as error:
             self._invalidate_confirmation()
             self.feedback.setText(str(error))
+            self._scroll_area.ensureWidgetVisible(self.feedback)
             return
         self._confirmed_signature = self.fields.raw_signature()
         self.feedback.clear()
@@ -336,6 +420,7 @@ class _ProgramSettingsDialog(QDialog):
         except (ValueError, TypeError) as error:
             self._invalidate_confirmation()
             self.feedback.setText(str(error))
+            self._scroll_area.ensureWidgetVisible(self.feedback)
             return
         self.accept()
 

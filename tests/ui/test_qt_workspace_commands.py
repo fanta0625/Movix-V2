@@ -10,13 +10,15 @@ import pytest
 
 pytest.importorskip("PySide6")
 
-from PySide6.QtCore import QEvent, Qt
+from PySide6.QtCore import QEvent, QPoint, Qt
 from PySide6.QtGui import QInputMethodEvent, QKeyEvent
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
     QLineEdit,
     QMenu,
+    QScrollArea,
     QWidget,
 )
 
@@ -222,6 +224,83 @@ def _history_cursor(window: WorkspaceWindow, runtime) -> int:
     ).observe().editing.history.cursor
 
 
+def _assert_program_settings_fields_layout(fields) -> None:
+    form = fields.layout()
+    assert form is not None
+    rows = []
+    for editor in fields.editors:
+        label = form.labelForField(editor)
+        assert label is not None
+        assert label.fontMetrics().boundingRect(label.text()).height() <= label.height()
+        assert label.fontMetrics().boundingRect(label.text()).width() <= label.width()
+        assert editor.fontMetrics().boundingRect(editor.text()).height() <= editor.height()
+        assert editor.fontMetrics().boundingRect(editor.text()).width() <= editor.width()
+        rows.append(label.geometry().united(editor.geometry()))
+    assert all(not previous.intersects(current) for previous, current in zip(rows, rows[1:]))
+
+
+def _assert_program_settings_panel_layout(panel) -> None:
+    _assert_program_settings_fields_layout(panel.fields)
+    fields = panel.fields
+    content_rows = [row.translated(fields.pos()) for row in _field_rows(fields)]
+    assert all(
+        not row.intersects(control.geometry())
+        for row in content_rows
+        for control in (panel.apply_button, panel.reset_button, panel.feedback)
+    )
+
+
+def _assert_program_settings_dialog_layout(dialog) -> None:
+    _assert_program_settings_fields_layout(dialog.fields)
+    fields = dialog.fields
+    content_rows = [row.translated(fields.pos()) for row in _field_rows(fields)]
+    assert all(
+        not row.intersects(control.geometry())
+        for row in content_rows
+        for control in (
+            dialog.suggestion,
+            dialog.confirm_button,
+            dialog.feedback,
+            dialog.buttons,
+        )
+    )
+
+
+def _assert_program_settings_scroll_reaches(scroll_area, widgets) -> None:
+    app = _app()
+    viewport = scroll_area.viewport()
+    for widget in widgets:
+        scroll_area.ensureWidgetVisible(widget)
+        app.processEvents()
+        widget_rect = widget.rect().translated(widget.mapTo(viewport, QPoint(0, 0)))
+        assert viewport.rect().intersects(widget_rect)
+
+
+def _assert_tab_sequence(widgets, *, backward: bool = False) -> None:
+    app = _app()
+    expected = tuple(reversed(widgets)) if backward else tuple(widgets)
+    expected[0].setFocus(Qt.FocusReason.OtherFocusReason)
+    app.processEvents()
+    modifier = (
+        Qt.KeyboardModifier.ShiftModifier
+        if backward
+        else Qt.KeyboardModifier.NoModifier
+    )
+    for widget in expected:
+        assert app.focusWidget() is widget
+        QTest.keyClick(widget, Qt.Key.Key_Tab, modifier)
+        app.processEvents()
+
+
+def _field_rows(fields):
+    form = fields.layout()
+    assert form is not None
+    return [
+        form.labelForField(editor).geometry().united(editor.geometry())
+        for editor in fields.editors
+    ]
+
+
 def _disable_real_video_requests(monkeypatch: pytest.MonkeyPatch) -> None:
     import movix.media.observation_owner as observation_owner
     from movix.media import AssetObservedMedia
@@ -262,6 +341,93 @@ def _accept_current_video_frame(runtime, *, label: str) -> None:
         )
     )
     preview._controller.display_state(accepted)
+
+
+def test_program_settings_panel_layout_survives_editor_size_and_font_growth(
+    tmp_path: Path,
+) -> None:
+    app = _app()
+    window = WorkspaceWindow()
+    _new_project(window, tmp_path / "program-layout.movix")
+    window.resize(1_024, 680)
+    window.show()
+    app.processEvents()
+    panel = window._current_runtime().program_settings_panel
+    _assert_program_settings_panel_layout(panel)
+
+    enlarged = panel.font()
+    enlarged.setPointSize(enlarged.pointSize() + 8)
+    panel.setFont(enlarged)
+    app.processEvents()
+    _assert_program_settings_panel_layout(panel)
+    scroll_area = panel.findChild(QScrollArea, "program-settings-scroll-area")
+    assert scroll_area is not None
+    assert scroll_area.widgetResizable()
+    _assert_program_settings_scroll_reaches(
+        scroll_area,
+        (*panel.fields.editors, panel.apply_button, panel.reset_button, panel.feedback),
+    )
+    panel_widgets = (*panel.fields.editors, panel.apply_button, panel.reset_button)
+    _assert_tab_sequence(panel_widgets)
+    _assert_tab_sequence(panel_widgets, backward=True)
+    panel.show_feedback("Program Settings feedback " * 20)
+    _assert_program_settings_scroll_reaches(scroll_area, (panel.feedback,))
+    _dispose(window)
+
+
+def test_program_settings_dialog_layout_survives_font_growth() -> None:
+    app = _app()
+    from movix.ui.qt._workspace_program_settings import _ProgramSettingsDialog
+
+    dialog = _ProgramSettingsDialog(fixed_edit_rate=FrameRate(30, 1))
+    dialog.resize(480, 240)
+    dialog.show()
+    app.processEvents()
+    _assert_program_settings_dialog_layout(dialog)
+
+    enlarged = dialog.font()
+    enlarged.setPointSize(enlarged.pointSize() + 8)
+    dialog.setFont(enlarged)
+    app.processEvents()
+    _assert_program_settings_dialog_layout(dialog)
+    scroll_area = dialog.findChild(
+        QScrollArea,
+        "program-settings-dialog-scroll-area",
+    )
+    assert scroll_area is not None
+    dialog_widgets = (
+        dialog.landscape,
+        dialog.fields.width,
+        dialog.fields.height,
+        dialog.fields.par_numerator,
+        dialog.fields.par_denominator,
+        dialog.fields.rate_numerator,
+        dialog.fields.rate_denominator,
+        dialog.confirm_button,
+        dialog.create_button,
+        dialog.buttons.button(dialog.buttons.StandardButton.Cancel),
+    )
+    _assert_program_settings_scroll_reaches(
+        scroll_area,
+        (
+            dialog.landscape,
+            dialog.portrait,
+            dialog.custom,
+            *dialog.fields.editors,
+            dialog.confirm_button,
+            dialog.feedback,
+            dialog.create_button,
+            dialog.buttons.button(dialog.buttons.StandardButton.Cancel),
+        ),
+    )
+    dialog.landscape.click()
+    dialog.confirm()
+    _assert_tab_sequence(dialog_widgets)
+    _assert_tab_sequence(dialog_widgets, backward=True)
+    dialog.feedback.setText("Program Settings dialog feedback " * 20)
+    _assert_program_settings_scroll_reaches(scroll_area, (dialog.feedback,))
+    dialog.deleteLater()
+    app.processEvents()
 
 
 def _begin_exact_drag(window: WorkspaceWindow, runtime, clip_id: str) -> None:
