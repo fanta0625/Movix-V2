@@ -99,7 +99,24 @@ python -m pytest
 
 如果未安装 PySide6，Qt smoke test 跳过是预期行为。
 
-## 运行示例
+## 运行桌面编辑器
+
+安装桌面预览运行时依赖：
+
+```powershell
+python -m pip install -e ".[desktop-preview]"
+```
+
+启动当前产品编辑器：
+
+```powershell
+movix
+movix PROJECT
+```
+
+无参数启动显示 Welcome；传入 `PROJECT` 时打开指定工程。产品窗口、菜单、toolbar、shortcut、native dialog、主题、Window Chrome、lifecycle 和 composition 的人工验收使用 `movix`。
+
+## 运行开发/兼容示例
 
 将 demo Simple Plan 编译成 Project JSON：
 
@@ -107,17 +124,13 @@ python -m pytest
 python examples\simple_plan_to_project.py
 ```
 
-运行只读 timeline viewer：
+运行开发/兼容用的只读 timeline viewer：
 
 ```powershell
 python examples\timeline_viewer.py
 ```
 
-timeline viewer 需要 PySide6。如果本机未安装 PySide6，先安装：
-
-```powershell
-python -m pip install PySide6
-```
+`examples\timeline_viewer.py` 只保留开发/兼容薄委托，不是当前产品 UI 或正式人工验收入口。该 example 需要 `desktop-preview`；它包含 PySide6 和媒体运行时依赖。
 
 `core`、`compiler` 和 `ui.viewmodel` 不依赖 PySide6。
 
@@ -154,7 +167,7 @@ ui.qt 可以 import core、ui.viewmodel 和 PySide6
 
 可能的下一步：
 
-- 在已安装 PySide6 的环境中实际验证只读 Qt viewer。
+- 在已安装 `desktop-preview` 的环境中通过 `movix` 实际验证桌面编辑器入口。
 - 增加更多 Project JSON demo fixtures。
 - 准备第一条可编辑 UI command 路径。
 - 持续更新 `docs/PROJECT_CONTEXT.md`，保持项目上下文不过期。
