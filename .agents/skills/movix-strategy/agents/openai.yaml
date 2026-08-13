@@ -1,0 +1,7 @@
+interface:
+  display_name: "Movix Strategic Decision"
+  short_description: "收敛 Movix 产品、架构、owner 与跨边界战略决定"
+  default_prompt: "使用 $movix-strategy 调查当前事实，并只就当前 Frontier 收敛 Movix 战略决定。"
+
+policy:
+  allow_implicit_invocation: true
