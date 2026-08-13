@@ -13,6 +13,14 @@ description: Investigate, structure, decide, and hand off Movix product or archi
 
 完全依赖仓库、Git和用户输入。不得依赖MCP、联网服务、第三方skill、subagent或仓库外临时台账。长期事实必须回写其既有owner；聊天和skill输出不是新authority。
 
+## 模型阶段提醒
+
+开始战略调查、决策、决策包或战略复审时，先提醒用户：这是设计/策略阶段，建议在客户端使用`sol xhigh`。
+
+发布允许实施的子任务时，在可复制提示词开头标注：这是实际执行阶段，建议在客户端使用`luna max`以控制token消耗。
+
+模型由用户在客户端选择；不得尝试自动切换模型，也不得把模型选择当作写入、Git、验收或质量授权。用户未切换时仍按当前授权继续。
+
 ## 使用固定状态词
 
 对每条重要信息标注以下一种状态，不自造近义状态：
