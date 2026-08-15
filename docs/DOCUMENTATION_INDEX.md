@@ -52,7 +52,7 @@ Product文档只定义用户目标、优先级、决定和可观察验收，不�
 | [EXPORT_DELIVERY_REQUIREMENTS_V0_1.md](product/EXPORT_DELIVERY_REQUIREMENTS_V0_1.md) | Delivery范围、队列、retry、report、多文件发布与Accepted v0.4-only admission需求 |
 | [PERFORMANCE_PROXY_CACHE_REQUIREMENTS_V0_1.md](product/PERFORMANCE_PROXY_CACHE_REQUIREMENTS_V0_1.md) | 性能档、规模、proxy、cache与有限analysis需求基线 |
 | [COMMANDS_KEYBOARD_ACCESSIBILITY_REQUIREMENTS_V0_1.md](product/COMMANDS_KEYBOARD_ACCESSIBILITY_REQUIREMENTS_V0_1.md) | 命令、快捷键、焦点、键盘和Windows辅助技术需求基线 |
-| [RECOVERY_DIAGNOSTICS_REQUIREMENTS_V0_1.md](product/RECOVERY_DIAGNOSTICS_REQUIREMENTS_V0_1.md) | Recovery、日志、Diagnostics与隐私需求基线 |
+| [RECOVERY_DIAGNOSTICS_REQUIREMENTS_V0_1.md](product/RECOVERY_DIAGNOSTICS_REQUIREMENTS_V0_1.md) | Recovery、日志、Diagnostics与隐私需求基线；001D7R 已接受 Windows 固定两跳正式入口，001E2 已锁定固定最小收录与 Debug-only terminal projection，`REVIEW-IMPL-LOCAL-DIAGNOSTICS-FOUNDATION-001E1 = Accepted` 已接受 lifecycle/fatal-only runtime、Windows file policy 和唯一 Qt fatal composition；`REVIEW-DESIGN-LOCAL-DIAGNOSTICS-COMMAND-SURFACE-001E5 = Accepted` 已接受001E4/001E4R形成的唯一 Diagnostics command/effect/menu target、23/6可用性、隐私、handoff与异步dialog设计，001E4/001E4R/001E4R2保留历史DECIDED；完整 RDI 场景、Diagnostics view/Copy/Open Folder/手动清理、typed/stdlib adapters、Linux 与 Product 仍未完成 |
 | [INTERCHANGE_EXTENSIBILITY_REQUIREMENTS_V0_1.md](product/INTERCHANGE_EXTENSIBILITY_REQUIREMENTS_V0_1.md) | 未来P2可评审稿，尚不是正式基线 |
 
 第一代P0/P1详细需求已经收口，但不自动授权Architecture、Contract、schema、composition或实现。稳定决定与待决集合的当前摘要只在`PROJECT_CONTEXT.md`维护。
@@ -104,8 +104,9 @@ API地图不是计划API清单、runtime manifest或数据结构大全。计划�
 | [DOCUMENT_LIFECYCLE_V0_1.md](app/DOCUMENT_LIFECYCLE_V0_1.md) | 历史/被替代：回顾旧单`DocumentSession` lifecycle、storage与command foundation；不是当前session/lifecycle authority |
 | [COMMAND_ROUTING_V0_1.md](app/COMMAND_ROUTING_V0_1.md) | 历史/被替代：回顾旧Command Router路线；不是当前Router或command owner authority |
 | [AV_PREVIEW_COORDINATION_V0_1.md](app/AV_PREVIEW_COORDINATION_V0_1.md) | 修改A/V transport、clock/device/decoder ports、buffer/sync、EOS、error或preview close |
-| [WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md](app/WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md) | 修改当前Workspace、每标签`ProjectSession`、runtime identity、lifecycle、path registry或`WorkspaceCommandRouter` delegation |
-| [DESKTOP_APPLICATION_ENTRY_WELCOME_V0_1.md](app/DESKTOP_APPLICATION_ENTRY_WELCOME_V0_1.md) | **Windows实现收口Accepted；`CLOSEOUT-DESKTOP-APPLICATION-ENTRY-WELCOME-WIN-001G = Accepted`；A-D当前Windows实现门已关闭**；`138 passed`定向UI、`2164 passed, 1 skipped`全仓及正式`movix`人工矩阵已记录；Windows Desktop实现已提交，Linux/跨平台/完整无障碍/完整Desktop UI/完整Product/正式OS矩阵仍未完成 |
+| [WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md](app/WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md) | 修改当前Workspace、每标签`ProjectSession`、runtime identity、lifecycle、path registry或`WorkspaceCommandRouter` delegation；`REVIEW-DESIGN-LOCAL-DIAGNOSTICS-COMMAND-SURFACE-001E5 = Accepted` 已接受001E4/001E4R的完整 Diagnostics definition、当前28/6/11与future 29/7/12、23/6、Theme/About/Diagnostics policy及异步dialog；001E4/001E4R/001E4R2保留历史DECIDED |
+| [LOCAL_DIAGNOSTICS_RUNTIME_V0_1.md](app/LOCAL_DIAGNOSTICS_RUNTIME_V0_1.md) | **B2/001C3/001E2 设计均 Accepted；`REVIEW-IMPL-LOCAL-DIAGNOSTICS-FOUNDATION-001E1 = Accepted` 已接受 lifecycle/fatal-only production implementation；`REVIEW-DESIGN-LOCAL-DIAGNOSTICS-COMMAND-SURFACE-001E5 = Accepted` 已接受001E4/001E4R形成的完整 command/menu/privacy/handoff/Dialog设计，001E4/001E4R/001E4R2保留历史DECIDED。** 当前唯一 `movix.app` runtime/redaction/file writer、Windows local-data/retention/degraded、Debug terminal-only projection 与唯一 Qt fatal bridge 已验证并随本次 changeset 纳入本地 `v2`；view、Copy/Open Folder、手动清理、typed/stdlib adapters、完整 PySide6 矩阵、Linux 与 Product 闭环仍未完成，尚未发布 |
+| [DESKTOP_APPLICATION_ENTRY_WELCOME_V0_1.md](app/DESKTOP_APPLICATION_ENTRY_WELCOME_V0_1.md) | **Windows实现收口Accepted；`CLOSEOUT-DESKTOP-APPLICATION-ENTRY-WELCOME-WIN-001G = Accepted`；A-D当前Windows实现门已关闭**；001D7R 已接受固定两跳入口与两项 smoke，001E2 已固定 Debug-only terminal projection，001E1 已接受 lifecycle/fatal-only runtime 与入口的单一 handoff/composition 交接；Linux/跨平台/完整无障碍/完整Desktop UI/完整Debug/Diagnostics/Product/正式OS矩阵仍未完成 |
 
 ## 4. 数据结构与状态模型导航
 
@@ -125,6 +126,7 @@ API地图不是计划API清单、runtime manifest或数据结构大全。计划�
 | 旧`DocumentSession`与旧Command Router | 历史/被替代；Document Lifecycle与Command Routing只解释旧路线 |
 | A/V preview runtime state与ports | `movix.app`；A/V Preview Coordination |
 | Workspace/tab/session/runtime lifecycle、path registry与global Export lease | 当前`movix.app.Workspace`；Workspace Lifecycle / Command Delegation |
+| application run、Diagnostics event correlation、redaction 与 local sinks | `movix.app` application-global Diagnostics runtime；[Local Diagnostics Runtime v0.1](app/LOCAL_DIAGNOSTICS_RUNTIME_V0_1.md)；B2/001C3/001E2 为 Accepted 设计，001E1 已接受 lifecycle/fatal-only 私有实现与唯一 production composition，001D7R 已接受固定两跳 Windows entry；001E5 已接受001E4/001E4R的唯一 command/effect/menu future target、23/6可用性、异步dialog、隐私与私有composition handoff设计，001E4/001E4R/001E4R2保留历史DECIDED；无新增公共 API，剩余 Diagnostics 产品闭环未完成 |
 | Export plan/profile/capability/backend/job | `movix.export`；三份Export Contract |
 | ViewModel、Qt adapter与render state | `movix.ui` / `movix.ui.qt`；对应阶段Plan与测试，不进入Project真相 |
 
@@ -137,7 +139,7 @@ API地图不是计划API清单、runtime manifest或数据结构大全。计划�
 | [MOVIX_V2_WORKSPACE_COMPOSITION_ARCHITECTURE.md](architecture/MOVIX_V2_WORKSPACE_COMPOSITION_ARCHITECTURE.md) | Accepted路线B长期Workspace/per-tab composition架构 |
 | [MOVIX_V2_DESKTOP_UI_FOUNDATION_V0_1.md](architecture/MOVIX_V2_DESKTOP_UI_FOUNDATION_V0_1.md) | **Accepted；Windows Chrome D与Application Entry/Welcome Windows D当前实现门均已关闭**；004D2/004D3及`CLOSEOUT-DESKTOP-APPLICATION-ENTRY-WELCOME-WIN-001G`状态已同步。Windows是当前Desktop主门；Linux兼容、系统阴影、完整主题/平台矩阵、Desktop UI与Product仍未完成 |
 | [MOVIX_V2_DESKTOP_WINDOW_CHROME_V0_1.md](architecture/MOVIX_V2_DESKTOP_WINDOW_CHROME_V0_1.md) | **Accepted；004D2作为004D3最终集成的一部分接受，004D3 Accepted**；当前Windows style仅补`WS_THICKFRAME`，maximize/restore统一`ShowWindow(hwnd, 3/9)`，Qt拥有可见状态投影，DWM按状态投影，Win+Arrow/Edge Snap正式`movix`证据已通过。系统阴影、Snap Layout、fullscreen正式入口、完整平台/Product状态仍未完成 |
-| [MOVIX_V2_DESKTOP_WELCOME_RECENT_COMPACT_MENU_V0_1.md](architecture/MOVIX_V2_DESKTOP_WELCOME_RECENT_COMPACT_MENU_V0_1.md) | **Accepted设计；Compact Menu、Window Chrome 004D2/004D3与Application Entry/Welcome Windows D状态已同步**；`CLOSEOUT-DESKTOP-APPLICATION-ENTRY-WELCOME-WIN-001G = Accepted`；Recent Projects、完整视觉/平台/Product状态仍未完成，Linux兼容属于未来统一平台门 |
+| [MOVIX_V2_DESKTOP_WELCOME_RECENT_COMPACT_MENU_V0_1.md](architecture/MOVIX_V2_DESKTOP_WELCOME_RECENT_COMPACT_MENU_V0_1.md) | **Accepted设计；Compact Menu、Window Chrome 004D2/004D3与Application Entry/Welcome Windows D状态已同步**；`CLOSEOUT-DESKTOP-APPLICATION-ENTRY-WELCOME-WIN-001G = Accepted`；`REVIEW-DESIGN-LOCAL-DIAGNOSTICS-COMMAND-SURFACE-001E5 = Accepted` 已接受001E4/001E4R的Diagnostics root command surface、异步parented dialog、隐私与私有handoff设计，001E4/001E4R/001E4R2保留历史DECIDED；Recent Projects、完整视觉/平台/Product状态仍未完成，Linux兼容属于未来统一平台门 |
 | [MOVIX_V2_SEQUENCE_PROGRAM_ARCHITECTURE.md](architecture/MOVIX_V2_SEQUENCE_PROGRAM_ARCHITECTURE.md) | Accepted Sequence/Program、统一history、semantic evaluation与迁移架构 |
 | [MOVIX_V2_PORTABILITY_STRATEGY.md](architecture/MOVIX_V2_PORTABILITY_STRATEGY.md) | desktop-first下的平台与未来移动边界；Windows当前主门，Linux未来统一兼容门 |
 | [MOVIX_V2_ARCHITECTURE_V0_2.md](architecture/MOVIX_V2_ARCHITECTURE_V0_2.md) | v0.2历史模块架构记录 |

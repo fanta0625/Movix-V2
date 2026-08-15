@@ -10,7 +10,7 @@ requires-python = ">=3.11"
 dependencies = []
 
 [project.gui-scripts]
-movix = "movix.ui.qt.application:main"
+movix = "movix.application_entry:main"
 
 [project.optional-dependencies]
 media = [

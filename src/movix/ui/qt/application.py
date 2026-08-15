@@ -7,8 +7,12 @@ import sys
 from pathlib import Path
 from typing import Sequence
 
-from PySide6.QtWidgets import QApplication
+from movix.app._local_diagnostics import create_local_diagnostics_runtime
 
+from ._fatal_diagnostics import (
+    _FatalDiagnosticsApplication as QApplication,
+    _install_fatal_diagnostics_bridge,
+)
 from .product_shell import WorkspaceWindow
 from .semantic_theme import _QtSemanticThemeOwner, _ThemeStartupFailure
 
@@ -35,52 +39,83 @@ def _parse_args(argv: Sequence[str]) -> argparse.Namespace:
         raise _ArgumentParseExit(int(error.code)) from None
 
 
-def _run_application(args: argparse.Namespace, argv: Sequence[str]) -> int:
+def _consume_bootstrap_handoff(bootstrap_handoff: object | None) -> object | None:
+    if bootstrap_handoff is None:
+        return None
+    return bootstrap_handoff._consume()
+
+
+def _run_application(
+    args: argparse.Namespace,
+    argv: Sequence[str],
+    terminal_capability: object | None,
+) -> int:
     existing = QApplication.instance()
     if existing is not None:
         return 3
 
     application = QApplication([sys.argv[0], *argv])
+    diagnostics_runtime = create_local_diagnostics_runtime(
+        _terminal_capability=terminal_capability,
+    )
     try:
-        theme_owner = _QtSemanticThemeOwner(application=application)
-    except _ThemeStartupFailure:
+        fatal_bridge = _install_fatal_diagnostics_bridge(application, diagnostics_runtime)
+    except BaseException:
+        try:
+            diagnostics_runtime.close()
+        except BaseException:
+            pass
         return 1
     try:
-        window = WorkspaceWindow()
-        window._install_semantic_theme_owner(theme_owner)
-    except Exception:
-        theme_owner._restore_application_visuals()
-        raise
+        try:
+            theme_owner = _QtSemanticThemeOwner(application=application)
+        except _ThemeStartupFailure:
+            fatal_bridge.remove()
+            diagnostics_runtime.close()
+            return 1
+        try:
+            window = WorkspaceWindow()
+            window._install_semantic_theme_owner(theme_owner)
+        except Exception:
+            theme_owner._restore_application_visuals()
+            raise
 
-    project = args.project
-    if project is not None:
-        path = project.resolve()
-        if path.exists():
-            window.open_project(path)
-        else:
-            window.new_project(path)
+        project = args.project
+        if project is not None:
+            path = project.resolve()
+            if path.exists():
+                window.open_project(path)
+            else:
+                window.new_project(path)
 
-    window.show()
-    exit_code = int(application.exec())
-    if window.workspace.observe().status.value != "closed":
+        window.show()
+        exit_code = int(application.exec())
+    except BaseException as error:
+        fatal_bridge._handle_exception(type(error), error.__traceback__)
         return 1
-    return exit_code
+    else:
+        fatal_bridge.remove()
+        diagnostics_runtime.close()
+        if window.workspace.observe().status.value != "closed":
+            return 1
+        return exit_code
 
 
-def main(argv: Sequence[str] | None = None) -> int:
+def main(
+    argv: Sequence[str] | None = None,
+    *,
+    _bootstrap_handoff: object | None = None,
+) -> int:
     """Run the package-owned Movix GUI application.
 
     ``argv`` contains user arguments and excludes the executable name. When
     omitted, the current process arguments are used.
     """
 
+    terminal_capability = _consume_bootstrap_handoff(_bootstrap_handoff)
     arguments = sys.argv[1:] if argv is None else argv
     try:
         parsed = _parse_args(arguments)
     except _ArgumentParseExit as error:
         return error.code
-    return _run_application(parsed, arguments)
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())
+    return _run_application(parsed, arguments, terminal_capability)

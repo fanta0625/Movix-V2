@@ -18,6 +18,10 @@ Recover 打开的是一个新的 dirty 标签。标签明确标为 Recovered，h
 - 决策结果：`OPEN-013` 复合锁定 `C-B / R-B / L-B`，`OPEN-014` 复合锁定 `S-B / P-B`，`OPEN-084` 锁定方案 A。第 7 节保留 A/B/C 作为历史取舍，未选方案不构成并行政策。
 - 上位状态：稳定决定为 84 项、已锁定 83 项、待决 1 项；待决仅 `OPEN-041`。R0 Requirement 仍为 122 项，`P0 / P1 / P2 = 77 / 32 / 13`，行级 `LOCKED / OPEN / DEFERRED = 116 / 0 / 6`，无行级 OPEN。
 - 本轮授权：只建立 Product / Requirements 正式基线并同步授权的产品状态文档；不修改 Architecture、ADR、Contract、Project JSON/Core、composition、源码或测试，不授权实现、诊断包、网络发送、遥测或自动崩溃上传。
+- 受限 Debug 设计状态：`REVIEW-DESIGN-RDI-DEBUG-CROSS-PLATFORM-001A6 = Accepted`，接受 `RDI-REQ-067`–`079`、`RDI-SC-031`–`042`、`DESIGN-RDI-DEBUG-EXISTING-TERMINAL-ONLY-REOPEN-001A3` 与 `REPAIR-DESIGN-RDI-DEBUG-CROSS-PLATFORM-TARGET-001A5`；`REVIEW-DESIGN-RDI-DEBUG-TERMINAL-FAIL-FAST-001A8 = Accepted` 正式接受 A7 的运行中终端失效强退策略，A6 其余 Accepted 决定保持不变。后续 `REVIEW-IMPL-WINDOWS-DEBUG-GUI-LAUNCHER-001D7R = Accepted` 只接受 Windows 固定两跳正式入口的已验证实现范围；不把该局部实现扩大为完整 Debug、Diagnostics Contract、公共 API、轮转、Recovery、Linux 或 Product 完成。未来 Windows 与 Linux 共用同一 `movix --debug [PROJECT]` 开发调试入口，终端启动时调试信息留在启动命令的终端；当前只具体实现并验证 Windows 的“已打开 PowerShell/Windows Terminal 内运行”终端处理。
+- Windows Debug launcher discovery 修订：历史 `DESIGN-WINDOWS-DEBUG-GUI-LAUNCHER-001D6 = DECIDED` 保留为形成决定记录；`REVIEW-DESIGN-WINDOWS-DEBUG-GUI-LAUNCHER-001D6R = Accepted` 正式接受其固定两跳终端发现路线。该 REVIEW 只 `REOPEN` A6 的 Windows terminal discovery 与 Win32 permission 子集，A8 的运行中终端失效立即强退策略保持不变；它 `SUPERSEDE` `AttachConsole(ATTACH_PARENT_PROCESS)` 直接父进程路线。`REVIEW-IMPL-WINDOWS-DEBUG-GUI-LAUNCHER-001D7R = Accepted` 已验证 `IMPL-WINDOWS-DEBUG-GUI-LAUNCHER-PARENT-CHAIN-001D7` 的固定两跳正式入口范围和普通 `movix` 回归；该实现随本次 changeset 纳入本地 `v2`，尚未发布，本登记不代表完整 Debug、Diagnostics 或 Product 完成。native launcher 与 Linux Debug 继续 `DEFERRED`，不建立 ADR。
+- Diagnostics 详细度政策：`REVIEW-DESIGN-LOCAL-DIAGNOSTICS-VERBOSITY-POLICY-001E2 = Accepted` 锁定首版生产收录为固定最小、结构化且经脱敏的集合；不提供用户日志级别配置，`--debug` 只增强已接纳事件的终端投影，不增加普通文件日志。该决定直接收口 `DIA-003`、`DIA-004`、`PRI-001` 与 `RDI-REQ-040`–`056`、`067`–`079` 的详细度边界，不代表 Local Diagnostics 产品闭环完成。
+- Local Diagnostics 实现复审：`REVIEW-IMPL-LOCAL-DIAGNOSTICS-FOUNDATION-001E1 = Accepted` 只接受随本次 changeset 纳入本地 `v2` 的 lifecycle/fatal-only foundation、Windows local file policy 与唯一 Qt fatal composition；不把底层文件日志存在扩大为 Diagnostics view、Copy Summary、Open Log Folder、手动清理、完整 RDI 场景或 Product 完成。
 
 ### 2.1 目标
 
@@ -174,6 +178,14 @@ proxy/cache ─────────────────→ 继续由 Per
 | `RDI-REQ-048` | 日志目录不可写、磁盘不足或轮转失败时，优先停止新增低价值详细记录并显示本地诊断降级；Project 编辑、Save、Recovery、Preview 和 Export 正确性不得依赖日志成功。 |
 | `RDI-REQ-049` | Recovery、Delivery 近期摘要、显式完整 report、proxy/cache 和日志不得共用模糊“保留30天”政策；每类管理页和清理确认说明准确影响范围。 |
 
+#### 6.2.1 固定最小诊断收录与详细度政策
+
+`REVIEW-DESIGN-LOCAL-DIAGNOSTICS-VERBOSITY-POLICY-001E2 = Accepted` 固定首版生产文件日志的最低收录边界：每次成功建立 Diagnostics runtime 时保留一条结构化 `runtime_started` 标记，正常结束时保留一条结构化 `runtime_stopped` 标记；唯一 Qt 未捕获异常边界发生时，允许记录一次有界、脱敏的 fatal projection。除此以外，只有本节已经锁定的版本/能力、稳定类别、任务/磁盘状态和既有 owner 的受限 typed observation 可以按相同 redaction 规则进入生产 projection；这不是新增事件 schema 或泛化采集授权。所有记录继续服从本节的大小、轮转、清理和降级政策，以及 §6.3 的路径、秘密和内容限制。
+
+这不是通用日志、任意 `logging` 文本或“调高等级即可记录更多”的入口。启动接线、终端发现、sink 内部状态、adapter/wiring trace、自由文本、原始 provider/OS 文本和未经过单一 redaction 的数据均不进入生产文件日志；现有领域 owner 的正常业务成功、内部调试或未明确接受的诊断源也不能因“支持排障”而静默扩张收录。
+
+首版没有日志级别配置文件、设置页、环境变量、第二命令或持久化的 Debug 偏好。未来按需 support capture、诊断包、额外事件类别、较高基数 trace 或任何用户可调详细度，必须另行评审其 Product 锚点、数据类别、redaction、保留、显式用户动作和退出条件；本登记不授权这些能力。
+
 ### 6.3 隐私、路径与显式分享
 
 | ID | 产品要求 |
@@ -205,6 +217,34 @@ proxy/cache ─────────────────→ 继续由 Per
 | `RDI-REQ-064` | `DIA-001`、`DIA-002`、`DIA-004` 继续是 P1 / LOCKED；首版 Diagnostics 深度不得被当前底层 diagnostics 字段倒推。 |
 | `RDI-REQ-065` | `DIA-003` 与 `PRI-001` 继续是 P0 / LOCKED 底线，从第一条真实日志、诊断或 recovery 产品路径开始即须满足，不得延期到 P1 UI 完成后。 |
 | `RDI-REQ-066` | 只有选定政策、真实产品入口、故障/隐私/键盘/辅助技术场景和人工验收全部通过后，才能声称对应 Recovery / Diagnostics 范围完成；纯 DTO、日志文件存在或 offscreen 测试不构成完成。 |
+
+### 6.6 受限 `movix --debug` 已有终端重开决定（设计已 Accepted；001D7 固定两跳实现已 Accepted）
+
+本节登记 `REVIEW-DESIGN-RDI-DEBUG-CROSS-PLATFORM-001A6 = Accepted`，接受 `RDI-REQ-067`–`079`、`RDI-SC-031`–`042`、`DESIGN-RDI-DEBUG-EXISTING-TERMINAL-ONLY-REOPEN-001A3` 与 `REPAIR-DESIGN-RDI-DEBUG-CROSS-PLATFORM-TARGET-001A5`；并登记 `REVIEW-DESIGN-RDI-DEBUG-TERMINAL-FAIL-FAST-001A8 = Accepted`，正式接受 A7 的运行中终端失效强退策略，A6 其余 Accepted 决定保持不变。设计接受本身不授权实现；后续 `REVIEW-IMPL-WINDOWS-DEBUG-GUI-LAUNCHER-001D7R = Accepted` 只接受 001D7 已验证的 Windows 固定两跳正式入口实现。未来 Windows 与 Linux 共用同一 `movix --debug [PROJECT]` 开发调试入口，终端启动时调试信息留在启动命令的终端；本节当前只具体定义并已局部验证 Windows：开发者从已打开的 PowerShell 或 Windows Terminal 执行该命令，bootstrap 先复用已有可写 stdout/stderr，否则按 001D6R 固定顺序解析并显式附着 terminal PID，再重新验证和重绑两条流，仍不能建立时在 Qt 前非零退出。快捷方式、资源管理器和其他无终端 Debug 启动在当前 Windows 具体范围内不受支持。Linux Debug 的具体成功、失败、平台调用和测试验收 `DEFERRED` 到未来 Linux 平台门。本节显式 `REOPEN` 001A2 的 `FreeConsole`、`AllocConsole`、新建 Debug 控制台和三阶段流程，并 `SUPERSEDE` 为上述当前 Windows 处理；A7 的强退策略现由 A8 Accepted 正式登记：Debug 运行期间确认启动终端不能继续输出时立即强制结束整个 Debug 进程。该强退不是正常 Close/Exit：不弹确认、不等待 Workspace/任务/Export、不伪造 `Workspace CLOSED`，不补写 Project、history、dirty 或 Recovery；未保存内容可能丢失，只保留此前已存在的 Recovery 快照。失效后不得继续运行、重附着、创建终端或窗口、文件 fallback 或静默降级。普通日志降级仍不影响 Project、Save、Recovery、Preview 或 Export；强退只适用于显式 `--debug` 的终端生命线。Linux 复用同一命令和强退结果，但检测机制与验收仍 `DEFERRED` 到未来 Linux 平台门。本节只锁定用户结果和进程入口边界，不建立通用 Diagnostics 事件、日志 API、轮转实现、Recovery 或公共 API。本节的历史 Product 基线仍由前述 `OPEN-014` / `OPEN-084` 结果拥有。
+
+| ID | 产品要求 |
+| --- | --- |
+| `RDI-REQ-067` | 未来 Windows 与 Linux 共用的正式产品命令候选为唯一的 `movix [--debug] [PROJECT]`；`--debug` 是现有 `movix [PROJECT]` 的单次开发环境 profile，不是第二命令、第二产品入口、环境变量开关或 fallback。未提供 `--debug` 时，普通 `movix` 的无控制台语义和全部既有用户行为保持不变。 |
+| `RDI-REQ-068` | `--debug` 不持久化为设置，不写入 Project、history、dirty、最近工程或其他业务状态；一次进程结束后 profile 消失，Debug 不能被解释为产品用户偏好。 |
+| `RDI-REQ-069` | Debug 启动必须先由唯一 Qt-free bootstrap 解析 argv、确认或建立 stdout/stderr 的 Debug terminal effect，再延迟加载并委托既有唯一 Qt composition root；Qt 导入前不得创建 QApplication、Workspace、Window、Router 或 event loop，且不得形成第二启动路线。 |
+| `RDI-REQ-070` | Windows Debug 只允许 Python 标准库和受限 `ctypes` 完成终端 effect。既有流/OS console handle 检测、标准句柄设置、错误查询、标准流重绑与可写性确认沿用 A6；`AttachConsole` 只能接收解析出的显式 terminal PID。001D6R 新增的 Win32 调用仅限 `CreateToolhelp32Snapshot`、`Process32FirstW`、`Process32NextW`、`OpenProcess`、`GetProcessTimes`、`CloseHandle`；`OpenProcess` 只允许 `PROCESS_QUERY_LIMITED_INFORMATION`。明确禁止 `FreeConsole`、`AllocConsole`、第三方 Windows 包、任何 HWND/DWM/Workspace/窗口逻辑、注册表、文件或日志 fallback、环境变量开关、任意祖先遍历、完整路径/命令行/任意进程内容读取和其他通用 Win32 权限。 |
+| `RDI-REQ-071` | Windows Debug 的失败优先级固定为：可写 Python 流 -> 有效 OS console handles -> 固定两跳解析 -> `AttachConsole`（explicit terminal PID）-> 重新验证和重绑两条流；没有可写流、有效 handles、符合条件的两跳、显式 PID 附着或附着后两条流仍不能建立时，立即在 Qt 导入前以非零 program failure fail-closed。固定两跳仅为当前 Python -> 直接父 `movix.exe` -> launcher 直接父进程；不使用 `ATTACH_PARENT_PROCESS` 直接父进程假设，不任意遍历祖先，不分离当前控制台、创建新控制台或窗口、静默继续成“假 Debug”，也不得进入 Qt、Workspace 或 event loop。 |
+| `RDI-REQ-072` | Debug 的未来产品目标是 Windows 与 Linux 共用同一 `movix --debug [PROJECT]` 开发入口，且终端启动时调试信息留在启动命令的终端。当前具体终端处理只定义 Windows：开发者在已打开的 PowerShell 或 Windows Terminal 内执行该命令；快捷方式、资源管理器和其他无终端启动在当前 Windows 具体范围内不属于受支持的 Debug 入口，产品不得为这些来源创建控制台、窗口、文件 fallback 或第二入口。Linux Debug 的具体成功、失败、平台调用和测试验收明确 `DEFERRED` 到未来 Linux 平台门，本批不定义其具体实现行为。 |
+| `RDI-REQ-073` | Debug terminal effect 成功后，产品必须进入与普通 `movix` 相同的 QApplication、WorkspaceWindow、Workspace、Router、New/Open、Close、Exit 和 event-loop 生命周期；PROJECT 的既有存在/缺失路径语义不变，且全程只有一个 composition root、一个 QApplication、一个 Window、一个 Workspace、一个 Router 和一个 event loop。 |
+| `RDI-REQ-074` | Debug 下 UI 的 typed failed、rejected、degraded 结果必须在已建立且仍可写的终端中让用户看到经产品隐私规则过滤的结果；结果仍由原领域保持错误和身份，终端不是业务状态、Project 或 UI 文本真相。具体诊断事件/错误 Contract 延后另行评审。 |
+| `RDI-REQ-075` | Debug 下后续诊断事件若被产品路径产生，用户必须能在终端仍可写时看到相应的过滤后结果；Debug 运行期间必须持续确认该终端生命线，确认启动终端不能继续输出后立即强制结束整个 Debug 进程。该强退不等待或调用 Workspace/任务/Export 的正常关闭，不伪造 `Workspace CLOSED`，不补写 Project、history、dirty 或 Recovery；本要求只锁定可观察结果和进程终止边界，不定义事件 schema、等级、sink、公共 API、关联字段或通用 Diagnostics owner，后者留给后续 Diagnostics Contract。 |
+| `RDI-REQ-076` | 未知 Qt callback 或其他未知程序异常必须保持未知分类；在终端仍可写时输出过滤后的 traceback 后终止进程。终端生命线确认失败时同样立即强制结束整个 Debug 进程，不继续 event loop，不等待正常 Close/Exit，不把该终止映射为业务 rejection 或 `Workspace CLOSED`，也不得由 bootstrap 另建万能异常层。 |
+| `RDI-REQ-077` | Debug terminal effect 拥有已有标准流检测、父终端附着、标准流重绑定和运行中终端生命线失效后的进程强退这一进程边界 effect；不拥有日志、错误、Project、路径、Window、Workspace、Router、history、dirty、任务或生命周期真相。强退不得调用正常 Workspace close 或改变任何领域 owner；失效后不得继续运行、重附着、创建终端或窗口、文件 fallback 或静默降级。 |
+| `RDI-REQ-078` | Debug 终端可以在用户显式选择的开发环境 profile 中显示本机完整路径和过滤后的栈；不得显示 frame locals、secret、token、媒体内容、完整 Project/JSON 或 AI 原文。Debug 不自动持久化或上传任何终端、错误、诊断或工程内容。 |
+| `RDI-REQ-079` | 产品日志仍服从既有 `10 MiB` 活动文件、`200 MiB` 活动加历史、`30天`、`20个历史` 和脱敏政策；Debug 终端不复制、放宽或重定义 `OPEN-014` 的日志来源。普通 logging degraded 继续不改变 Project、Save、Recovery、Preview 或 Export 的业务正确性；只有显式 `--debug` 的终端生命线确认失败才适用 RDI-REQ-075–077 的立即进程强退。 |
+
+001E2 不重开 A6/A8：显式 `--debug` 只将同一已接纳且已 redaction 的事件投影到已建立的终端，并仅按既有 Debug 隐私许可增加该终端的本机路径/过滤栈详细度。它不增加文件日志事件、大小、保留、轮转、写入者或目录，也不把 terminal projection 回灌为生产日志。普通模式与普通 logging degraded 的业务语义保持不变。
+
+`REVIEW-DESIGN-RDI-DEBUG-TERMINAL-FAIL-FAST-001A8 = Accepted` 正式收口 A7：Debug 启动成功后的 stdout/stderr 写入失效策略为运行期间持续确认启动终端可继续输出；一旦确认不能继续输出，立即强制结束整个 Debug 进程。该路径不是正常关闭：不弹 Save/Close/Exit 确认，不等待 Workspace、任务或 Export，不伪造 `Workspace CLOSED`，不补写 Project、history、dirty 或 Recovery，未保存内容可能丢失，只保留此前已存在的 Recovery 快照。终端失效后不得继续运行、重附着、创建终端或窗口、文件 fallback 或静默降级。普通日志降级仍按 `RDI-REQ-079` 工作，不影响 Project、Save、Recovery、Preview 或 Export；强退只属于显式 `--debug` 的终端生命线。未来 Linux 使用同一命令和同一强退结果，但检测机制与验收继续 `DEFERRED` 到 Linux 平台门。该 Accepted 仍不定义 Diagnostics Contract 的事件 schema、过滤、sink API 或实现，不把 terminal effect 变成 Workspace/lifecycle owner。
+
+`REVIEW-DESIGN-WINDOWS-DEBUG-GUI-LAUNCHER-001D6R = Accepted` 正式登记 Windows launcher discovery 修订：保留 `DESIGN-WINDOWS-DEBUG-GUI-LAUNCHER-001D6 = DECIDED` 历史；只 `REOPEN` A6 的 Windows terminal discovery 与 Win32 permission 子集，A8 保持不变；`SUPERSEDE AttachConsole(ATTACH_PARENT_PROCESS) 直接父进程路线 WITH 固定两跳解析和 explicit terminal PID attach`。固定顺序为“可写 Python 流 -> 有效 OS console handles -> 固定两跳解析 -> `AttachConsole(explicit terminal PID)` -> 重新验证和重绑两条流”。固定两跳仅为当前 Python -> 直接父 `movix.exe` -> launcher 直接父进程；只验证 launcher basename、两条父子关系及 `terminal <= launcher <= Python` 创建时间，不读完整路径、命令行或任意进程内容。`CreateToolhelp32Snapshot`、`Process32FirstW`、`Process32NextW`、`OpenProcess`、`GetProcessTimes`、`CloseHandle` 是新增许可的完整集合，`OpenProcess` 只允许 `PROCESS_QUERY_LIMITED_INFORMATION`；snapshot 和三进程元数据只在内存中瞬时使用，不写日志、Diagnostics、Project、文件或终端。目标进程 handle 保持到显式 `AttachConsole` 调用完成后再关闭，但不宣称完全消除竞态。native launcher 与 Linux 继续 `DEFERRED`，不建立 ADR。该路线的 001D7 实现与正式 `movix --debug` / 普通 `movix` 人工 smoke 已由 `REVIEW-IMPL-WINDOWS-DEBUG-GUI-LAUNCHER-001D7R = Accepted` 定向接受，但不代表其余 RDI 场景或 Product 完成。
+
+这组受限决定的正常、启动失败、降级和隐私闭环只由本节要求与第 8 节新增场景共同验收。它不改变 122 项 R0 Requirement、DIA 行、OPEN ID、全局稳定决定数量或当前待决集合。
 
 ## 7. 已锁定决定与 A/B/C 历史取舍
 
@@ -451,6 +491,18 @@ proxy/cache ─────────────────→ 继续由 Per
 | `RDI-SC-028` 数据清理互不越权 | 同时存在recovery、日志、cache、proxy、近期摘要、完整report和active Delivery temp -> 分别清理 | 每次只删准确拥有范围；其他六类、Project、媒体和输出保持 | `RDI-REQ-016`–`020`、`049` | `DIA-004`、`OPEN-076`、`OPEN-079`、`PRO-002` |
 | `RDI-SC-029` New工程Recovery | New成功前取消/失败 -> 再成功创建规范`.movix` clean标签 -> 持久编辑变dirty -> 到2分钟触发点 -> 异常退出 -> Recover | New成功前无标签和候选；成功后按普通已保存来源工程保护；Recover为dirty空history新标签且原文件不变，不出现Untitled/未命名入口 | `RDI-REQ-002`、`010`、`030`、`033`–`034` | `DOC-001`、`DOC-009`、`SET-002` |
 | `RDI-SC-030` 首版无诊断包 | 检查Diagnostics、Copy Summary与Open Log Folder，再检查Save/Send Package、自动崩溃报告、自动上传和遥测入口 | 前三项本地路径存在且行为准确；后五项均无入口、无后台动作、无网络发送，不改变Project | `RDI-REQ-042`、`050`–`056` | `DIA-001`–`DIA-003`、`PRI-001`、`OPEN-084` |
+| `RDI-SC-031` Windows Debug正常启动 | 在已打开的 PowerShell 或 Windows Terminal 运行 `movix --debug`，分别不带 PROJECT、带已存在 PROJECT 和带新 PROJECT | GUI 正常启动，输出留在执行命令的终端；仍是同一 Welcome/New/Open/Editor/Workspace 生命周期，普通 `movix` 语义未被改变 | `RDI-REQ-067`–`069`、`072`–`073` | [Application Entry Contract](../app/DESKTOP_APPLICATION_ENTRY_WELCOME_V0_1.md) |
+| `RDI-SC-032` Windows既有标准流复用 | 从已有 stdout/stderr 都可写的 PowerShell 或 Windows Terminal 运行 `movix --debug [PROJECT]` | 直接复用两条流，不调用父终端附着，不创建控制台或窗口；Qt 导入后 Debug 结果仍写入执行命令的终端 | `RDI-REQ-069`–`073` | [Application Entry Contract](../app/DESKTOP_APPLICATION_ENTRY_WELCOME_V0_1.md) |
+| `RDI-SC-033` Windows父终端附着成功 | 从已打开的 PowerShell 或 Windows Terminal 运行唯一 `movix --debug [PROJECT]`，可写 Python 流和有效 OS console handles 均不能建立，但当前 Python -> 直接父 `movix.exe` -> launcher 直接父进程满足固定两跳、basename、两条父子关系及 `terminal <= launcher <= Python` 创建时间约束 | 按固定两跳解析取得 terminal PID，仅以显式 `AttachConsole(terminal_pid)` 附着，重新验证并重绑两条流后才导入 Qt；输出留在启动终端；不任意遍历祖先、不读完整路径/命令行/任意进程内容，不分离或创建控制台/窗口/文件 | `RDI-REQ-069`–`073` | [Application Entry Contract](../app/DESKTOP_APPLICATION_ENTRY_WELCOME_V0_1.md) |
+| `RDI-SC-034` Windows父终端建立失败 | 从已打开的 PowerShell 或 Windows Terminal 运行 `movix --debug [PROJECT]`，既有流不可写，且固定两跳关系/创建时间验证、显式 terminal PID 附着或附着后重新验证/重绑失败 | Qt 导入前非零退出，不伪造 Debug 已启动；不调用 `FreeConsole`/`AllocConsole`，不创建新控制台、窗口或文件 fallback，不持久化 snapshot 或三进程 metadata | `RDI-REQ-069`–`072` | [Application Entry Contract](../app/DESKTOP_APPLICATION_ENTRY_WELCOME_V0_1.md) |
+| `RDI-SC-035` 无终端 Debug 不受支持 | 从快捷方式、资源管理器或其他无终端来源启动 `movix --debug [PROJECT]`，且不能建立可写流或满足固定两跳并显式附着 terminal PID | Qt 前非零退出；不为 Debug 创建控制台、窗口、文件 fallback 或第二入口，不任意遍历祖先、不读完整路径/命令行/任意进程内容，也不写入 snapshot/metadata | `RDI-REQ-069`–`072` | [Application Entry Contract](../app/DESKTOP_APPLICATION_ENTRY_WELCOME_V0_1.md) |
+| `RDI-SC-036` Windows许可边界 | 扫描 Debug bootstrap 的平台调用、固定两跳失败分支、显式 PID attach 和进程 metadata 生命周期 | 完整 allowlist 仅为既有 `GetStdHandle`、`GetConsoleMode`、`SetStdHandle`、`GetLastError`、`AttachConsole` 加新增 `CreateToolhelp32Snapshot`、`Process32FirstW`、`Process32NextW`、`OpenProcess`、`GetProcessTimes`、`CloseHandle`；`OpenProcess` 只允许 `PROCESS_QUERY_LIMITED_INFORMATION`；仅验证 launcher basename、两条父子关系和 `terminal <= launcher <= Python` 创建时间；禁止 `FreeConsole`、`AllocConsole`、HWND/DWM、第三方 Windows 包、任意祖先遍历、完整路径/命令行/任意进程内容读取、其他 Win32 权限及文件/日志 fallback；snapshot 和三进程 metadata 只在内存瞬时使用、不持久化 | `RDI-REQ-069`–`072`、`077` | [Application Entry Contract](../app/DESKTOP_APPLICATION_ENTRY_WELCOME_V0_1.md) |
+| `RDI-SC-037` typed结果可见 | 在 Debug 运行中产生 UI 的 failed、rejected 或 degraded typed 结果，或在其输出前后确认启动终端失效 | 终端仍可写时看到过滤后的结果；确认终端不能继续输出后立即强制结束整个 Debug 进程，不等待正常 Close/Exit、不伪造 `Workspace CLOSED`，原领域错误/身份和 Project 状态不被 terminal effect 接管，不抓取 Widget 文本作为错误真相 | `RDI-REQ-074`–`077` | 后续 Diagnostics Contract（本批不建立） |
+| `RDI-SC-038` 诊断事件可见 | 在 Debug 运行中产生后续诊断事件，或持续确认终端输出能力 | 终端仍可写时显示过滤后的用户可观察结果；确认启动终端不能继续输出后立即强制结束整个 Debug 进程；失效后不继续运行、重附着、创建终端/窗口、文件 fallback 或静默降级。本场景不要求或暗示事件 schema、公共 API、轮转或通用 Diagnostics 实现 | `RDI-REQ-075`、`077` | 后续 Diagnostics Contract（本批不建立） |
+| `RDI-SC-039` 未知异常终止 | 触发未知 Qt callback 或其他未知程序异常，或在 Debug 运行中确认终端生命线失效 | 终端仍可写时看到过滤后的 traceback；未知分类保持不变，进程终止且 event loop 不继续。终端生命线失效时立即强制结束整个 Debug 进程，不映射为业务 rejection，不等待正常关闭，不伪造 `Workspace CLOSED` | `RDI-REQ-076`–`077` | 后续 Diagnostics Contract（本批不建立） |
+| `RDI-SC-040` Debug建立失败、运行中终端失效与日志边界 | 使已有 stdout/stderr 不可写且固定两跳关系/创建时间验证、完整 permission allowlist/`PROCESS_QUERY_LIMITED_INFORMATION` 边界、显式 terminal PID attach 或附着后重绑失败；或在 Debug 运行中确认启动终端不能继续输出；或观察既有日志 logging degraded | 固定两跳/显式 PID/permission 建立失败仍在 Qt 导入前非零退出，不创建控制台、窗口、文件 fallback 或重附着，不扩大 RDI-SC-036 的完整 API allowlist；snapshot、三进程 metadata 和目标 handle 不写入日志、Diagnostics、Project、文件或终端；运行中终端失效立即强制结束整个 Debug 进程，不继续、不伪造 `Workspace CLOSED`，不补写 Project、history、dirty 或 Recovery；普通日志降级仍不改变既有日志大小、期限、数量和脱敏政策，且 Project/Save/Recovery/Preview/Export 不被日志降级破坏 | `RDI-REQ-070`–`079` | `OPEN-014`、后续 Diagnostics Contract |
+| `RDI-SC-041` Debug隐私 | 以含本机路径、栈、媒体、Project、JSON、AI原文、secret 和 token 的故障材料运行 Debug | 允许显示完整本机路径和过滤后的栈；禁止 locals、secret、token、媒体内容、完整 Project/JSON、AI 原文，且无自动持久化或上传 | `RDI-REQ-078`–`079` | `DIA-003`、`PRI-001`、`OPEN-014` |
+| `RDI-SC-042` 普通模式与唯一入口回归 | 对比 `movix [PROJECT]` 与 `movix --debug [PROJECT]`，并检查安装 GUI script 与 Qt composition | 普通模式无控制台语义和普通日志降级行为不变；只有显式 `--debug` 的终端生命线失效才立即强退，普通 `movix` 不受该策略影响。未来 Windows/Linux 共用同一 `movix --debug [PROJECT]` 目标；当前具体 terminal effect 仅定义 Windows，Linux 具体实现与验收 `DEFERRED`；安装入口只有一个 Qt-free bootstrap 候选委托到一个 `movix.ui.qt.application` composition root，没有第二命令、第二 Window、第二 Workspace、第二 Router 或第二 event loop | `RDI-REQ-067`–`069`、`073`、`077`、`079` | [Application Entry Contract](../app/DESKTOP_APPLICATION_ENTRY_WELCOME_V0_1.md) |
 
 ## 9. R0 与稳定决定追踪
 
@@ -470,6 +522,7 @@ proxy/cache ─────────────────→ 继续由 Per
 | `OPEN-023` | §4、§5.5、`RDI-SC-009`，Recent/标签恢复/recovery分离 |
 | `OPEN-079` | §4、§6.1–§6.2、`RDI-SC-016`、`028`，不扩张20项/30天摘要 |
 | `OPEN-011`、`OPEN-080`–`083` | §6.4、`RDI-SC-025`–`026`，继承键盘/辅助技术基线 |
+| 受限 Debug 入口 `REVIEW-DESIGN-RDI-DEBUG-CROSS-PLATFORM-001A6` / `REVIEW-DESIGN-RDI-DEBUG-TERMINAL-FAIL-FAST-001A8` / `REVIEW-DESIGN-WINDOWS-DEBUG-GUI-LAUNCHER-001D6R` / `REVIEW-IMPL-WINDOWS-DEBUG-GUI-LAUNCHER-001D7R` | §6.6、`RDI-REQ-067`–`079`、`RDI-SC-031`–`042`；A6 与 A8 保持 Accepted，001D6R 接受 Windows 固定两跳 discovery 与显式 terminal PID attach，并保留 001D6 的 `DECIDED` 历史；001D7R 只接受该固定两跳正式入口实现和两项人工 smoke，A8 运行中终端失效立即强退不变，未来 Windows/Linux 共用同一命令目标，Linux/native launcher 延期；不代表完整 RDI 场景、Diagnostics 或 Product 完成 |
 
 ## 10. 当前实现差距与来源关系
 
@@ -478,6 +531,7 @@ proxy/cache ─────────────────→ 继续由 Per
 - 当前代码已有 `DocumentSourceKind.RECOVERED` 和 recovered 标签 Save/Save As 保护基础，能够证明“恢复结果应走新目标保护”的局部技术事实；尚无 recovery 快照触发、候选存储/索引、启动发现、保留预算、清理或真实产品入口。
 - 当前 `MediaDiagnostic`、Project storage diagnostics、Preview/Export diagnostics 等是分散的底层诊断事实，不等于 `DIA-001/002` 的统一本地只读 Diagnostics、Copy Summary、Open Log Folder 或脱敏政策。
 - 当前没有已交付的日志保留、轮转、总预算、手动清理和路径 redaction 产品闭环；底层字符串 diagnostics 不能倒推出 `OPEN-014`。
+- 当前 `pyproject.toml` 已指向 `movix.application_entry:main`；bootstrap、Diagnostics runtime、redaction、file/terminal sink 和 Qt fatal bridge 已随本次 changeset 纳入本地 `v2`。`IMPL-WINDOWS-DEBUG-GUI-LAUNCHER-PARENT-CHAIN-001D7` 的固定两跳正式入口与 `movix --debug` / 普通 `movix` 两项人工 smoke 已由 `REVIEW-IMPL-WINDOWS-DEBUG-GUI-LAUNCHER-001D7R = Accepted` 定向接受；lifecycle/fatal-only runtime、Windows file policy 和唯一 Qt fatal composition 已由 `REVIEW-IMPL-LOCAL-DIAGNOSTICS-FOUNDATION-001E1 = Accepted` 接受。Local Diagnostics view、Copy Summary、Open Log Folder、手动清理、typed domain adapters、stdlib logging adapter、完整 PySide6 矩阵和完整 Product 闭环仍未接受或未完成，当前尚未发布。
 - v0.12 文档把 recovery/diagnostics 放在后续 v0.12.4 包络，当前 Product Menu/Toolbar 明确没有 Recovery、Diagnostics 或 Open Log Folder 入口；这与本稿“只建需求、不宣称实现”一致。
 - 当前产品仍缺完整多标签 composition；因此“多个 dirty 标签独立保护”和错误归属是产品/架构缺口，不能由单 active `DocumentSession` 假装满足。
 
@@ -509,14 +563,21 @@ proxy/cache ─────────────────→ 继续由 Per
 - 固定候选 identity、状态、原子publication、partial/corrupt检测、freshness、清理和多标签stale语义；
 - 固定日志事件/错误的最小稳定语义、redaction出口、轮转、占用、外部删除和降级；
 - 固定 Diagnostics 只读观察、Copy Summary 与 Open Log Folder 的公开行为及键盘/辅助技术验收；首版不得引入诊断包或发送能力；
+- 将本节 `movix --debug` 的 Product 结果交由 Application Entry Contract 评审其受限 bootstrap/composition 边界；001D6R 已 Accepted 固定两跳 Windows discovery 与 permission 子集，001D7R 已定向接受该路线的 Windows 正式入口实现，但通用 Diagnostics 事件、错误、日志和终端 sink schema 仍需另行授权；A8 已 Accepted A7 的运行中终端生命线失效立即进程强退用户结果，且不把该 effect 扩展为 Workspace/lifecycle owner；
 - 建立真实故障注入、磁盘/权限/占用/异常退出、隐私扫描和Windows真实窗口验收。
 
 这些交接不由本产品需求基线授权，也不改变当前项目阶段状态。
 
 ## 12. 评审状态与阶段影响
 
-- `RDI-REQ-001`–`066` 为连续唯一的详细要求，共 66 项；不是新的 R0 Requirement。
-- `RDI-SC-001`–`030` 为连续唯一的产品验收场景，共 30 项。
+- `RDI-REQ-001`–`066` 为已审核基线的连续唯一详细要求，共 66 项；`RDI-REQ-067`–`079` 为 A6 接受、并由 A8 正式接受 A7 对运行中终端失效语义的定向修订的连续唯一详细要求；当前稿共 79 项，均不是新的 R0 Requirement，Accepted 不代表实现完成。
+- `RDI-SC-001`–`030` 为已审核基线的连续唯一产品验收场景，共 30 项；`RDI-SC-031`–`042` 为 A6 接受、并由 A8 正式接受 A7 对运行中终端失效分支的定向修订的连续唯一新增场景；当前稿共 42 项，场景是设计验收目标而非当前 Debug 运行证据。
+- `REVIEW-DESIGN-WINDOWS-DEBUG-GUI-LAUNCHER-001D6R = Accepted` 只登记 A6 Windows terminal discovery/Win32 permission 子集的固定两跳修订；`DESIGN-WINDOWS-DEBUG-GUI-LAUNCHER-001D6 = DECIDED` 作为历史保留，A8 和 Product 场景结果不变。
+- `REVIEW-IMPL-WINDOWS-DEBUG-GUI-LAUNCHER-001D7R = Accepted`：`IMPL-WINDOWS-DEBUG-GUI-LAUNCHER-PARENT-CHAIN-001D7` 的 Windows 固定两跳正式入口范围已验证。实现保持显式 terminal PID、创建时间验证、11 项完整 Win32 allowlist、`PROCESS_QUERY_LIMITED_INFORMATION`、metadata 不持久化和 Qt 前 fail-closed；普通 `movix` 不执行 Debug terminal effect；A8 运行中终端失效强退、private handoff、唯一 Qt composition 和 Diagnostics owner 均不变。
+- 001D7 自动证据为入口组 `59 passed`、相关跨模块 `105 passed`、完整 `tests/ui` `341 passed`，并通过 `py_compile`、`git diff --check`、editable 安装与唯一 `gui_scripts` 入口检查。正式 PowerShell `movix --debug` 同一 run 只显示一次 `runtime_started`，GUI 正常打开并在关闭后只显示一次 `runtime_stopped`；正式普通 `movix` 回归通过。PySide disconnect `RuntimeWarning` 是既有非阻塞清理噪声，不是 Debug 终端失败、raw traceback 或 fatal 路径。PowerShell 在 GUI 异步输出后不重绘提示符不表示进程未退出；lifecycle projection 继续保持单行 LF，不为 shell 提示符重绘改变协议。
+- 本实现登记不宣称 `RDI-SC-031` 的所有 PROJECT 变体、完整 `RDI-SC-031`–`042`、Diagnostics view、Copy Summary、Open Log Folder、完整 `PySide6>=6.8,<7.0` 矩阵、Linux、完整 Debug 或 Product 完成。复审当时集成仍未提交、未发布，本登记本身不授权任何 Git 操作。
+- `REVIEW-DESIGN-LOCAL-DIAGNOSTICS-VERBOSITY-POLICY-001E2 = Accepted`：生产收录固定为结构化 lifecycle 起止标记、唯一 fatal 边界的有界脱敏 projection，以及既有 Product 已接受的稳定结构化 observation；内部 wiring、自由文本和未接受的支持数据不写生产日志。`--debug` 只增强同一事件的终端投影，不增量写入文件日志；没有日志级别配置、设置页、环境变量或第二命令。未来 support capture、诊断包、额外事件类别或可调详细度仍须独立评审，不新增 RDI ID、公共 API、Product 完成或发布声明。
+- `REVIEW-IMPL-LOCAL-DIAGNOSTICS-FOUNDATION-001E1 = Accepted`：当前实现只有一个 `movix.app` runtime/redaction/file writer 和一个由正式 Qt composition 消费的 fatal bridge；Windows 目录固定为 `FOLDERID_LocalAppData -> Movix\Logs`，边界为 `10 MiB / 200 MiB / 30 天 / 20 个历史`，失败进入 `logging degraded`。lifecycle/fatal admission、Debug terminal-only 增量、A8 强退、hook 正常恢复、一次投递/终止和无 Project/history/dirty/Recovery/Workspace 副作用均已验证。该登记不接受 Diagnostics view、Copy/Open Folder、手动清理、typed domain/stdlib logging adapters、完整 PySide6 矩阵、Linux 或 Product 完成；复审当时集成仍未提交、未发布且无 Git 或发布授权。
 - `OPEN-013` 已复合锁定 `C-B / R-B / L-B`，`OPEN-014` 已复合锁定 `S-B / P-B`，`OPEN-084` 已锁定方案 A；内部子轴不计稳定 ID，历史 A/B/C 不构成并行政策。
 - 全局状态为84项稳定决定、83项锁定、1项待决；待决仅`OPEN-041`。R0仍为122项，`P0/P1/P2 = 77/32/13`，`LOCKED/OPEN/DEFERRED = 116/0/6`，无行级OPEN。
 - 本基线不授权 Architecture、ADR、Contract、Project JSON/Core、Recovery格式、日志框架/schema/目录、Workspace composition、E2b2d2c3f1、Qt/UI、源码、测试、benchmark、网络发送、诊断包、遥测或自动崩溃上传；Interchange / Extensibility继续暂停。

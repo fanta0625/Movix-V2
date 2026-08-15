@@ -10,6 +10,10 @@
 - ProjectSession扩展状态：**完成New显式Sequence/Timeline名称、Close两类PENDING结果及无全局Workspace revision的continuation等返修后，`AUTH-PS-D1-001`已由`REVIEW-PS-D1-003`接受。`AUTH-PS-I1-001`已完成`REVIEW-PS-I1-001`三项阻塞返修，并由`REVIEW-PS-I1-002`接受。`AUTH-NPE-P1-001`初版因缺少Accepted isolated Qt adapter协作证据由`REVIEW-NPE-P1-001`裁决Changes Required；在test-only private caller harness内补齐唯一阻塞后，已由`REVIEW-NPE-P1-002`接受。`AUTH-NPS-I1-001`现已实现private v0.3 prepared-publication磁盘storage与fake；`REVIEW-NPS-I1-001`因post-replace误报`NOT_PUBLISHED`及precheck/replace竞态裁决Changes Required，两项阻塞返修已由`REVIEW-NPS-I1-002`接受。“未接入Workspace/产品”只解释上述独立批次接受时的历史边界；后续NPE-CUT及v0.4-only Media cutover已经完成并通过最终门，已提交为`21c54e4`。**
 - 历史授权边界：本Contract当时不单独授权Python、Qt、Project JSON cutover或composition实现；后续实施分批以各自任务和审核为准。当前累计NPE-CUT工作树已完成本页下述Workspace/lifecycle/command/Qt产品切换，本次只同步详细Contract实施状态，不修改公开行为。
 - 前置长期决策：已接受的 [Workspace / Composition Architecture](../architecture/MOVIX_V2_WORKSPACE_COMPOSITION_ARCHITECTURE.md) 与 [ADR-0003](../adr/0003-workspace-per-tab-session-and-composition-ownership.md)。
+- Diagnostics command surface 返修：`REOPEN` 001E3 把当前实现的 28 项 `CommandId`、6 项 shell effect、File/Edit-only 菜单和 11 项 QAction 误当作永久上限。`REPAIR-DESIGN-LOCAL-DIAGNOSTICS-COMMAND-SURFACE-001E4 = DECIDED`（历史记录）；当前代码事实保持不变，未来目标为一个 application-global Diagnostics command、一个 `SHOW_DIAGNOSTICS` effect、精确 29/7 计数和第 12 项唯一 registry QAction；完整设计已由001E5接受，不改写本历史状态。
+- `REPAIR-DESIGN-LOCAL-DIAGNOSTICS-COMMAND-SURFACE-001E4R = DECIDED`（历史记录）；只补齐Diagnostics完整definition、Theme/About/Diagnostics lifecycle闭集、View/Details/Copy隐私层级、一次性私有runtime handoff和parented asynchronous dialog cleanup，不重做既有菜单/路由方案；完整设计已由001E5接受，不改写本历史状态。
+- `REPAIR-DESIGN-LOCAL-DIAGNOSTICS-COMMAND-SURFACE-001E4R2 = DECIDED`（历史 Contract 单点一致性修正记录）；只将`CommandStateSnapshot.states`的non-global计数更正为21，不改变001E4/001E4R设计范围。
+- `REVIEW-DESIGN-LOCAL-DIAGNOSTICS-COMMAND-SURFACE-001E5 = Accepted`；正式接受001E4与001E4R形成的完整Diagnostics命令、菜单、隐私、handoff和Dialog生命周期设计；001E4、001E4R及001E4R2继续保留为历史DECIDED记录。该接受仅限设计，不改变当前代码、公共导出、Project/history/dirty/revision/Recovery或实现授权。
 - 产品来源：[Desktop Editor Requirements](../product/DESKTOP_EDITOR_REQUIREMENTS_V0_1.md)、[Workspace / Project Requirements](../product/WORKSPACE_PROJECT_REQUIREMENTS_V0_1.md)、[Commands / Keyboard / Accessibility Requirements](../product/COMMANDS_KEYBOARD_ACCESSIBILITY_REQUIREMENTS_V0_1.md)、[Timeline / Editing Requirements](../product/TIMELINE_EDITING_REQUIREMENTS_V0_1.md)、[Recovery / Diagnostics Requirements](../product/RECOVERY_DIAGNOSTICS_REQUIREMENTS_V0_1.md)、[Export / Delivery Requirements](../product/EXPORT_DELIVERY_REQUIREMENTS_V0_1.md) 与 [Preview / Monitoring Requirements](../product/PREVIEW_MONITORING_REQUIREMENTS_V0_1.md)。command-state与editing路径的直接锚点是`CKA-REQ-001–013`、`CKA-REQ-034–039`、`CKA-REQ-056–070`、`CKA-SC-002/003/005/007/008/012`、`TE-REQ-070–075`、`TE-SC-016`、`WP-SC-002`、`NAV-006`与`DOC-003`；Canvas/ProgramSettings纵切的直接锚点是`DOC-001/002/003/008`、`SEQ-003`、`CAN-001`、`SET-003`、`OPEN-039`、`WP-SC-006/007/018`、`TE-REQ-001–004/070–075`及`TE-SC-016/030`。
 - 当前Workspace/lifecycle/command行为以`movix.app.workspace`、`movix.app.project_session`、`movix.app.workspace_commands`、`WorkspaceWindow`与对应契约测试为准。[Document Lifecycle v0.1](DOCUMENT_LIFECYCLE_V0_1.md)、[Command Routing v0.1](COMMAND_ROUTING_V0_1.md)中的单工程foundation仅作迁移语义证据；[A/V Preview Coordination v0.1](AV_PREVIEW_COORDINATION_V0_1.md)与[Export Coordination v0.1](../export/EXPORT_COORDINATION_V0_1.md)继续拥有各自领域详细状态机。
 
@@ -2335,7 +2339,7 @@ tab_id/session_id/runtime_id/runtime_generation
 tab_revision/session_revision/project_revision/runtime_revision
 focus_scope/focus_epoch/selection_correlation
 command_revision
-states: tuple[CommandState, ...]  # 恰好22个non-APPLICATION_GLOBAL CommandId，声明顺序
+states: tuple[CommandState, ...]  # 恰好21个non-APPLICATION_GLOBAL CommandId，声明顺序
 ```
 
 每个tab的Project command boundary只从一次coherent read中获取`ProjectSessionObservation + ProjectEditObservation + Project Runtime interaction/Preview/Export observation`。Project与editing observation的session/project/sequence/graph/revision必须逐值相关；runtime/Preview/Export必须命中同tab/session/runtime/generation。组合期间任一相关revision改变就丢弃本次中间值并重读，不得拼接“旧Project + 新history/selection”。组合失败不发布snapshot、不替换semantic key、不推进revision。
@@ -2390,13 +2394,55 @@ owner-internal `WorkspaceCommandDefinition`固定字段为`command_id`、`scope`
 | `EXPORT_OPEN_OUTPUT = "export.open_output"` | current / none / task/Panel必须exact | initial `None` / resume `FORBIDDEN` | `CommandShellEffect(OPEN_OUTPUT, exact tab/path)` | `T`；SAVING允许；fresh receipt，否则`EXPORT_OUTPUT_UNAVAILABLE` | `EFFECT_REQUIRED + B`；Qt executor后fresh read；Qt不提交path |
 | `HELP_ABOUT = "help.about"` | global / none / forbidden | initial `None` / resume `FORBIDDEN` | `CommandShellEffect(SHOW_ABOUT)` | 无long-task gate；modal/Workspace terminal gate | `EFFECT_REQUIRED + B`；Qt executor后fresh read |
 
+#### 13.2.4a `REPAIR-DESIGN-LOCAL-DIAGNOSTICS-COMMAND-SURFACE-001E4` future target（历史 DECIDED 记录）
+
+前一表和代码共同描述 `VERIFIED current` 的 28 项 ordered registry；28 不是永久上限。`REOPEN` 001E3 的 Diagnostics surface 结论后，以下保留当时等待战略复审的 future target；其完整设计已由001E5接受，不改变当前实现计数：
+
+| future `CommandId = value` | scope / focus / explicit target | initial / resume | 唯一 handler / effect | gates、状态与结果 |
+| --- | --- | --- | --- | --- |
+| `APPLICATION_SHOW_DIAGNOSTICS = "application.show_diagnostics"` | `APPLICATION_GLOBAL` / none / `FORBIDDEN` | initial `None` / resume `FORBIDDEN` | 唯一 `WorkspaceCommandRouter` 发行无附加payload的 `CommandShellEffect(SHOW_DIAGNOSTICS)`；不得复用 `HELP_ABOUT` | `required_gates = frozenset()`；`availability = PRODUCT`；无 tab requirement、无独立 global shortcut；modal/Workspace terminal gate由既有`theme_about` lifecycle policy执行；`EFFECT_REQUIRED + B`，由唯一 Qt effect executor执行后 fresh read |
+
+该 future definition 追加在现有 28 项 order prefix 之后，字段完整固定为：
+
+```text
+scope = APPLICATION_GLOBAL
+focus_requirement = None
+explicit_target_policy = FORBIDDEN
+initial_payload_family = None
+resume_payload_family = FORBIDDEN
+handler_family = shell.diagnostics
+required_gates = frozenset()
+availability = PRODUCT
+state_fact_family = workspace
+lifecycle_policy_family = theme_about  # closed set: Theme/About/Diagnostics
+repeat_policy = IGNORE_AUTOREPEAT
+result_family = effect
+effect = CommandShellEffect(SHOW_DIAGNOSTICS)  # target_visible/output_path are None
+```
+
+因此未来可用性精确为 **23 `PRODUCT` / 6 `FEATURE_UNAVAILABLE`**；registry精确为 **29 项 `CommandId`**。`CommandShellEffectKind` 精确为现有 6 项加 `SHOW_DIAGNOSTICS = "show_diagnostics"`，共 **7 项 shell effect**；应用级 `WorkspaceCommandStateSnapshot` future 精确为 29 项，per-tab snapshot 仍精确为原有 21 项 non-global state。`SHOW_ABOUT` 保持独立 About 语义，不能成为 Diagnostics alias。现有 package `__all__` 的名称数量保持不变：不新增 Diagnostics DTO、Protocol、公共 helper、公共 continuation、API Map 名称或第二公共入口。
+
+唯一 Qt action registry future 精确为 **12 项**：当前 11 项 `new/open/save/save_as/close/undo/redo/split/delete/export/exit` 保持原 identity，再增加一个 `diagnostics` action，直接挂在 Product Menu root，label 为 `Diagnostics…`，不属于 File/Edit 子菜单。Welcome 零标签和 Editor 只消费同一个 action、同一个 `WorkspaceCommandRouter` 和同一个 application-lifetime effect executor；不按页面复制 QAction 或 Router。`Alt+M`、popup 方向键、Enter/Space、Esc 与焦点恢复沿用 Compact Menu 既有规则；不为 Diagnostics 注册独立 shortcut。
+
+`SHOW_DIAGNOSTICS` 只打开一个由 `WorkspaceWindow` parent 的 `WindowModal QDialog`：WorkspaceWindow持有唯一 live dialog 引用直到 `finished`，创建时连接一次 cleanup、记录发起焦点、先建立并发布 modal projection，再调用异步 `open()`。Diagnostics路线禁止 `QDialog.exec()`，不新增 `QEventLoop`；dialog可交互前不能绕过modal projection。live dialog期间再次Diagnostics和其他Product Menu action均被现有modal isolation阻断。`finished`以及创建/open失败都进入同一个exactly-once cleanup，清除live引用、清除modal projection、fresh refresh并恢复发起焦点；不重放effect、不关闭Workspace。它不创建第二 `QMainWindow`、dock、page、event loop、application entry、Workspace、Router、registry 或 command bus。
+
+`Copy Summary`、`Open Log Folder` 和上下文 `Retry` 都是该 dialog 内部的 private operations，不进入全局 `CommandId`/QAction surface。默认View只消费`movix.app`的product-redacted projection；Details可按既有Accepted边界显示过滤后的完整本地路径和受限错误。每次Copy重新请求独立product-redacted payload，预览与最终剪贴板文本必须相同，Details或Debug terminal权限绝不流入Copy；Qt不读日志文件、Project或控件文字作为真相，也不从它们生成Copy内容。`movix.app`负责纯值snapshot、redaction、实际file-sink directory和Copy payload；Core/Media/Storage/Preview/Export/Workspace等继续拥有各自typed facts。当前application composition已在创建WorkspaceWindow前持有唯一runtime；未来通过一次性私有constructor/install handoff注入真实capability，不转移app owner，不新增公共Diagnostics DTO。若实现实际要求公共边界才停止并回流`CONFLICT`。
+
+弹窗操作必须满足以下闭合矩阵：正常打开/查看、Router 或弹窗失败、用户取消/关闭、logging degraded 或目录能力降级、隐私禁止项均不改变 Project、history、dirty、任何 Project/Workspace revision 或 Recovery。每次Copy先独立请求并展示该次product-redacted projection，预览与最终写入完全相同，取消不写剪贴板；Open Folder只使用file sink实际目录，缺失、权限、系统打开失败分别显示并可Retry，绝不切换fallback路径。modal、fullscreen、minimized/restore与Workspace Exit继续服从现有Chrome/Router guards；这些局部操作不增加global command、effect或revision。
+
+该小节是 `DECIDED` 历史设计记录；完整设计已由001E5接受。实现前仍须验证真实 private consumer、旧路线删除、公共导出数量和针对性 Contract/Qt smoke，不能以本小节宣称 Product 或实现完成。
+
 除Previous/Next Frame外，registry的`repeat_policy`默认并固定为`IGNORE_AUTOREPEAT`，并通过`CommandState.allows_auto_repeat`公开投影；Qt不读私有registry。当前Previous/Next仍是hidden `FEATURE_UNAVAILABLE`，所以也投影`False`；只有未来Product/Contract显式启用后才投影bounded repeat。因此Delete、Split、Play/Pause、Export Start/Cancel等一次physical key press最多dispatch一次；Qt必须在建立invocation之前丢弃auto-repeat，Router仍用`invocation_id`防止重放，不得依赖任一层单独保证。未来启用的Previous/Next Frame bounded repeat必须在key release、focus/tab变化、modal或失焦时停止，且latest-wins；该规则不扩展到结构编辑。
+
+#### 13.2.4b `REVIEW-DESIGN-LOCAL-DIAGNOSTICS-COMMAND-SURFACE-001E5` Accepted 设计登记
+
+`REVIEW-DESIGN-LOCAL-DIAGNOSTICS-COMMAND-SURFACE-001E5 = Accepted`。本次正式复审接受§13.2.4a及001E4R补齐的完整 future Contract：唯一Product Menu根层 `Diagnostics…`、Welcome/Editor共享QAction/Router/effect executor、`APPLICATION_SHOW_DIAGNOSTICS`与无附加payload的`SHOW_DIAGNOSTICS`、29/7/12及23/6计数、Workspace 29/per-tab 21、完整definition、Theme/About/Diagnostics lifecycle、View/Details/Copy隐私隔离、一次性私有runtime handoff和parented asynchronous WindowModal `QDialog.open()`生命周期。001E4、001E4R和001E4R2仍是历史 `DECIDED` 记录，不改写为Accepted；本登记不改变当前28/6/11、22/6实现事实，不新增公共Diagnostics DTO、公共导出、API Map条目或实现授权。
 
 #### 13.2.5 长任务/lifecycle状态矩阵
 
 下表中“允许”仍须通过该行registry其他事实；“专用”表示普通command不直接remove/mutate，而是进入已接受lifecycle决策/continuation；“拒绝”必须返回本节typed reason/rejection且零owner side effect。表中A指命令target tab；其他tab仍按§8.1正常工作。
 
-`lifecycle_policy_family`是下表第一列的闭集，准确映射为：New/Open/Recent；Exit；Save/Save As；Close；Undo/Redo/Delete/Split/Program Settings Apply；View/Zoom/Preview/Export Panel/Open Output；Export Start/Retry；Export Cancel；Theme/About。每个`CommandId`恰好属于一族，因此§13.2.4的单项definition与下表join后对Saving、active Export、Close preparing、Exit preparing/exiting都有唯一结果。
+`lifecycle_policy_family`是下表第一列的闭集，准确映射为：New/Open/Recent；Exit；Save/Save As；Close；Undo/Redo/Delete/Split/Program Settings Apply；View/Zoom/Preview/Export Panel/Open Output；Export Start/Retry；Export Cancel；Theme/About/Diagnostics。Diagnostics复用既有`theme_about` policy family，不建立第二policy family或动态feature flag。每个`CommandId`恰好属于一族，因此§13.2.4的单项definition与下表join后对Saving、active Export、Close preparing、Exit preparing/exiting都有唯一结果。
 
 | 命令族 | A `SAVING` | A active Export | A `CLOSE_PREPARING/CLOSING` | Workspace `EXIT_PREPARING` | Workspace `EXITING/CLOSED` |
 | --- | --- | --- | --- | --- | --- |
@@ -2408,7 +2454,7 @@ owner-internal `WorkspaceCommandDefinition`固定字段为`command_id`、`scope`
 | A View/zoom/Preview/Export Panel/Open Output | 允许只读/纯View和Preview操作 | 允许 | 拒绝普通command | 拒绝普通command | 拒绝 |
 | A Export Start/Retry | 拒绝`TARGET_SAVING` | 拒绝`EXPORT_SLOT_BUSY/EXPORT_JOB_ACTIVE` | 拒绝close reason | 拒绝 | 拒绝 |
 | A Export Cancel | 有active cancellable job则允许 | 允许 | 拒绝；改走Close lifecycle选择 | 拒绝新command；Exit-owned task action只由Exit continuation | 只retired terminal/cancel journal，不是普通command |
-| Theme/About | 允许（modal仍优先禁用） | 允许 | 允许（modal仍优先） | 拒绝普通action | 拒绝 |
+| Theme/About/Diagnostics | 允许（modal仍优先禁用） | 允许 | 允许（modal仍优先） | 拒绝普通action | 拒绝 |
 
 SAVING join的唯一计算顺序为“registry target/identity T -> 本表`lifecycle_policy_family` SAVING格 -> 仅持久mutation再检查P -> 其余command-family事实/G”。因此结果恰好为：
 

@@ -12,6 +12,7 @@
 - Theme Foundation 实现及返修审核：`REVIEW-REPAIR-IMPL-DESKTOP-QT-THEME-FOUNDATION-001A = Accepted`
 - 关闭重入修复状态：**Accepted**；`REPAIR-DESKTOP-WINDOW-CLOSE-REENTRANCY-001E = Accepted`。最新证据为定向 `109 passed`、全仓 `2119 passed, 1 skipped`、PySide6/Qt `6.11.1`；唯一 skip 是 Windows `WinError 1314` symlink 权限，用户已通过 Windows 正式产品入口人工测试。
 - 本文是已接受的 Desktop UI Foundation设计基础；002A、B/C、两次resize修复及 004D2/004D3 已 Accepted，Windows Chrome D 当前已实现行为门已关闭。`CLOSEOUT-DESKTOP-APPLICATION-ENTRY-WELCOME-WIN-001G = Accepted` 已同步关闭 Application Entry/Welcome 的 Windows A-D 实现门；这不代表任何Product场景、完整 Desktop UI 或完整平台完成，也不替代Product、Contract、代码或测试真实来源。
+- Local Diagnostics 实现边界复审：`REVIEW-DESIGN-LOCAL-DIAGNOSTICS-IMPLEMENTATION-BOUNDARIES-001C3 = Accepted`；接受 C1 Frontier 1/2 与 C2 Frontier 3，C1/C2 的 `DECIDED` 文字保留为历史记录。`REVIEW-IMPL-WINDOWS-DEBUG-GUI-LAUNCHER-001D7R = Accepted` 已接受固定两跳 Debug launcher，`REVIEW-IMPL-LOCAL-DIAGNOSTICS-FOUNDATION-001E1 = Accepted` 已接受 lifecycle/fatal-only Diagnostics runtime、file/terminal sink 和唯一 Qt fatal bridge；Diagnostics view、Copy Summary、Open Log Folder 和完整 Product 仍未实现，PySide6 版本矩阵仍未完成。
 - 本文只固定第一代 Desktop UI 的长期设计边界、owner、资源边界、布局规则、状态词汇、视觉评审方式和后续批次停止线。
 - 本文不修改Product、Contract、schema、公共API、README或ADR；Theme Foundation、002A与Window Chrome A-D当前状态及证据记录在本文，Application Entry/Welcome Windows D 已按其 app Contract 收口；Recent、视觉/主题和完整平台验证仍按各自门推进。完整无障碍、完整 `CKA-SC-001`、Linux和正式OS矩阵不因本次 Windows 证据完成而关闭。
 
@@ -76,6 +77,11 @@ Spectrum 2 的 direction-only/reference-only 内容只作为文档方向，不�
 
 ```text
 movix.ui.qt.application:main(argv)
+├── application-global `movix.app` Local Diagnostics lifecycle/fatal runtime（B2 与 C1/C2 设计、001E1 实现均已 `Accepted`；view/Copy/Open Log Folder 未实现）
+│   ├── single redaction boundary
+│   ├── file/terminal sink registration（001E1 已实现）
+│   ├── Qt fatal bridge input boundary（001E1 已实现；不拥有 Qt exception truth）
+│   └── view projection handoff（产品 view 尚未实现）
 └── QApplication
     ├── 唯一 _QtSemanticThemeOwner
     └── 唯一 WorkspaceWindow(QMainWindow)
@@ -110,6 +116,12 @@ composition     在 application / Qt leaf 组装，不反向污染 core 或 Proj
 ```
 
 Theme 只存在于 `movix.ui.qt` application boundary。`movix.app` 不依赖 PySide6，Theme 不进入 Project JSON、editing history、Workspace revision 或任务 identity。
+
+### 3.3 Local Diagnostics boundary
+
+`movix.app` 的 application-global Local Diagnostics runtime、redaction 和 sink lifecycle 由 [`Local Diagnostics Runtime v0.1`](../app/LOCAL_DIAGNOSTICS_RUNTIME_V0_1.md) 拥有，前序设计状态为 `REVIEW-DESIGN-LOCAL-DIAGNOSTICS-FOUNDATION-001B2 = Accepted`；实现前边界收口 `DESIGN-LOCAL-DIAGNOSTICS-IMPLEMENTATION-BOUNDARIES-001C1 = DECIDED` 与 Frontier 3 返修 `REPAIR-DESIGN-LOCAL-DIAGNOSTICS-UNCAUGHT-BOUNDARY-001C2 = DECIDED` 保留形成决定时的历史状态，并由 `REVIEW-DESIGN-LOCAL-DIAGNOSTICS-IMPLEMENTATION-BOUNDARIES-001C3 = Accepted` 正式接受。直接 Product 锚点为 `RDI-REQ-036`–`056`、`067`–`079` 与 `RDI-SC-016`–`024`、`037`–`042`。它只消费既有 Core/Media/Project Storage/Preview/Export/Workspace owner 的 typed result、稳定 category 和 exact origin；不改变错误 owner，不保存 Project/history/dirty/Recovery，也不依赖 PySide6/PyAV。
+
+Diagnostics runtime 建立后，唯一 Qt composition 在首个窗口 `show()` 前安装一次 composition-owned fatal uncaught-exception bridge，并将纯值 projection 交给 Local Diagnostics view。`001C1` 已决定 bootstrap 通过一次性 private handoff 显式传递 Debug profile 和 opaque TerminalCapability；Windows `movix.app` provider 只从 `FOLDERID_LocalAppData` 推导固定 `Movix\\Logs`，file sink 与 Open Log Folder 共享同一实际 `Path`，解析/创建/写 probe 失败进入 logging degraded 且不 fallback。`Copy Diagnostic Summary` 由 Qt view 在写入 `QClipboard` 前展示数据类别、工程/任务归属和路径深度，确认后才写入；写入前取消不写剪贴板或产生其他 runtime、文件、终端、网络或 Project side effect。`sys.excepthook` 是同一 bridge 的 Python/PySide 未捕获输入适配器，不属于 bootstrap、不创建 `AppError`；`threading.excepthook`（如使用）和 `QApplication.notify` 只能进入同一 bridge，后者只作补充入口。bridge 只接收未知未捕获异常，统一 redaction 后一次有界投递并唯一强退；递归、redaction 或 sink 失败立即安全强退，不输出 raw、不 fallback、不继续 event loop，不调用 Workspace Close/Exit。正常 event loop 结束时 exactly-once 移除 bridge 并恢复先前 hooks。Qt 不能用 Widget 文本、QGraphicsItem、dialog 或日志文件反推错误真相，也不能为每个 callback 建立 `except Exception` 包装。当前 `6.11.1` probe 已确认 QTimer 默认 callback、direct signal、queued signal 均到达同一 `sys.excepthook` 输入；`notify` 只覆盖部分 event/timer-event 路径。完整 `PySide6>=6.8,<7.0` minor 矩阵是独立 `DEFERRED` 产品完成/发布前验证门，不阻塞当前 foundation/consumer-ready 设计；未验证版本不得宣称支持。`movix.application_entry` 的 terminal connection 和运行中 fail-fast 仍属于 A6/A8 的 process effect，Local Diagnostics runtime 只注册 terminal sink，不附着、重附着或创建终端。
 
 ## 4. Workspace 信息架构与布局
 

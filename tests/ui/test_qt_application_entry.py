@@ -115,6 +115,30 @@ class _FakeWindow:
         return type(self).result
 
 
+class _FakeDiagnosticsRuntime:
+    instances = []
+    events = []
+    terminal_capabilities = []
+
+    def __init__(self, *, _terminal_capability=None):
+        type(self).instances.append(self)
+        type(self).events.append("created")
+        type(self).terminal_capabilities.append(_terminal_capability)
+
+    def close(self):
+        type(self).events.append("closed")
+
+
+class _FakeFatalBridge:
+    events = []
+
+    def remove(self) -> None:
+        type(self).events.append("bridge_removed")
+
+    def _handle_exception(self, exception_type, traceback) -> None:
+        type(self).events.append(("fatal", exception_type, traceback))
+
+
 @pytest.fixture
 def fake_application(monkeypatch):
     module = _application_module()
@@ -132,9 +156,19 @@ def fake_application(monkeypatch):
     _FakeWindow.show_calls = 0
     _FakeWindow.closed = True
     _FakeWindow.result = None
+    _FakeDiagnosticsRuntime.instances = []
+    _FakeDiagnosticsRuntime.events = []
+    _FakeDiagnosticsRuntime.terminal_capabilities = []
+    _FakeFatalBridge.events = []
     monkeypatch.setattr(module, "QApplication", _FakeApplication)
     monkeypatch.setattr(module, "_QtSemanticThemeOwner", _FakeThemeOwner)
     monkeypatch.setattr(module, "WorkspaceWindow", _FakeWindow)
+    monkeypatch.setattr(module, "create_local_diagnostics_runtime", _FakeDiagnosticsRuntime)
+    monkeypatch.setattr(
+        module,
+        "_install_fatal_diagnostics_bridge",
+        lambda application, runtime: _FakeFatalBridge(),
+    )
     return module
 
 
@@ -145,6 +179,68 @@ def test_theme_is_applied_before_window_and_only_one_of_each_is_created(fake_app
     assert len(_FakeWindow.instances) == 1
     assert _FakeWindow.show_calls == 1
     assert _FakeApplication.exec_calls == 1
+
+
+def test_diagnostics_runtime_is_created_once_before_show_and_closed_after_event_loop(
+    fake_application,
+    monkeypatch,
+) -> None:
+    events = _FakeDiagnosticsRuntime.events
+    original_show = _FakeWindow.show
+
+    def show(window):
+        events.append("show")
+        original_show(window)
+
+    monkeypatch.setattr(_FakeWindow, "show", show)
+    _FakeApplication.on_exec = lambda: events.append("event_loop_returned")
+
+    assert fake_application.main([]) == 0
+    assert len(_FakeDiagnosticsRuntime.instances) == 1
+    assert events == ["created", "show", "event_loop_returned", "closed"]
+    assert _FakeDiagnosticsRuntime.terminal_capabilities == [None]
+
+
+def test_debug_handoff_is_consumed_before_application_and_passed_once_to_runtime(
+    fake_application,
+    monkeypatch,
+) -> None:
+    events = []
+    terminal_capability = object()
+
+    class _Handoff:
+        consumed = False
+
+        def _consume(self):
+            assert not self.consumed
+            self.consumed = True
+            events.append("handoff")
+            return terminal_capability
+
+    class _Runtime:
+        def __init__(self, *, _terminal_capability=None):
+            events.append("runtime")
+            assert _terminal_capability is terminal_capability
+
+        def close(self):
+            events.append("closed")
+
+    original_init = _FakeApplication.__init__
+
+    def init(application, argv):
+        events.append("application")
+        original_init(application, argv)
+
+    monkeypatch.setattr(_FakeApplication, "__init__", init)
+    monkeypatch.setattr(fake_application, "create_local_diagnostics_runtime", _Runtime)
+
+    handoff = _Handoff()
+    assert fake_application.main([], _bootstrap_handoff=handoff) == 0
+    assert events[:3] == ["handoff", "application", "runtime"]
+    assert events[-1] == "closed"
+
+    with pytest.raises(AssertionError):
+        fake_application.main([], _bootstrap_handoff=handoff)
 
 
 def test_pre_show_theme_failure_has_no_window(fake_application) -> None:
@@ -158,14 +254,127 @@ def test_pre_show_theme_failure_has_no_window(fake_application) -> None:
     assert _FakeWindow.instances == []
 
 
-def test_unclassified_theme_exception_propagates_without_creating_window(
+def test_fatal_bridge_is_installed_before_theme_and_removed_before_runtime_close(
+    fake_application,
+    monkeypatch,
+) -> None:
+    events = []
+
+    class _Runtime:
+        def __init__(self, *, _terminal_capability=None):
+            events.append("runtime")
+
+        def close(self):
+            events.append("runtime_close")
+
+    class _Bridge:
+        def remove(self):
+            events.append("bridge_remove")
+
+        def _handle_exception(self, exception_type, traceback):
+            events.append("fatal")
+
+    class _Theme:
+        def __init__(self, *, application):
+            events.append("theme")
+
+    original_show = _FakeWindow.show
+
+    def show(window):
+        events.append("show")
+        original_show(window)
+
+    monkeypatch.setattr(fake_application, "create_local_diagnostics_runtime", _Runtime)
+    monkeypatch.setattr(
+        fake_application,
+        "_install_fatal_diagnostics_bridge",
+        lambda application, runtime: events.append("bridge_install") or _Bridge(),
+    )
+    monkeypatch.setattr(fake_application, "_QtSemanticThemeOwner", _Theme)
+    monkeypatch.setattr(_FakeWindow, "show", show)
+
+    assert fake_application.main([]) == 0
+    assert events == [
+        "runtime",
+        "bridge_install",
+        "theme",
+        "show",
+        "bridge_remove",
+        "runtime_close",
+    ]
+
+
+def test_fatal_bridge_install_failure_closes_runtime_and_stops_startup(
+    fake_application,
+    monkeypatch,
+) -> None:
+    old_hook_calls = []
+
+    def old_hook(*args) -> None:
+        old_hook_calls.append(args)
+
+    def fail_install(application, runtime):
+        raise RuntimeError("INSTALL_FAILURE_TOKEN_LEAK")
+
+    monkeypatch.setattr(fake_application.sys, "excepthook", old_hook)
+    monkeypatch.setattr(
+        fake_application,
+        "_install_fatal_diagnostics_bridge",
+        fail_install,
+    )
+
+    assert fake_application.main([]) == 1
+    assert _FakeDiagnosticsRuntime.events == ["created", "closed"]
+    assert _FakeThemeOwner.events == []
+    assert _FakeWindow.instances == []
+    assert _FakeWindow.show_calls == 0
+    assert _FakeApplication.exec_calls == 0
+    assert old_hook_calls == []
+
+
+def test_unknown_pre_show_failure_enters_fatal_bridge_without_runtime_close(
+    fake_application,
+    monkeypatch,
+) -> None:
+    fatal_inputs = []
+
+    class _FatalExit(BaseException):
+        pass
+
+    class _Bridge:
+        def remove(self):
+            raise AssertionError("fatal bridge was removed")
+
+        def _handle_exception(self, exception_type, traceback):
+            fatal_inputs.append((exception_type, traceback))
+            raise _FatalExit()
+
+    monkeypatch.setattr(
+        fake_application,
+        "_install_fatal_diagnostics_bridge",
+        lambda application, runtime: _Bridge(),
+    )
+    monkeypatch.setattr(
+        fake_application,
+        "WorkspaceWindow",
+        lambda: (_ for _ in ()).throw(RuntimeError("TOKEN_LEAK")),
+    )
+
+    with pytest.raises(_FatalExit):
+        fake_application.main([])
+    assert [exception_type for exception_type, _ in fatal_inputs] == [RuntimeError]
+    assert _FakeDiagnosticsRuntime.events == ["created"]
+
+
+def test_unclassified_theme_exception_enters_fatal_bridge_without_creating_window(
     fake_application,
 ) -> None:
     _FakeThemeOwner.fail = True
     _FakeThemeOwner.fail_error = RuntimeError("unexpected theme failure")
-    with pytest.raises(RuntimeError, match="unexpected theme failure"):
-        fake_application.main([])
+    assert fake_application.main([]) == 1
     assert _FakeWindow.instances == []
+    assert _FakeFatalBridge.events[0][0] == "fatal"
+    assert _FakeFatalBridge.events[0][1] is RuntimeError
 
 
 def test_existing_application_returns_three_without_taking_ownership(monkeypatch) -> None:

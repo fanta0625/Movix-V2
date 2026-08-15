@@ -9,6 +9,10 @@
 - 本文保留设计边界并记录 002A 实现收口；本批不修改代码、不提交 Git，也不宣称 Product 场景完成。
 - 关闭重入修复状态：**Accepted**；`REPAIR-DESKTOP-WINDOW-CLOSE-REENTRANCY-001E = Accepted`。最新证据为定向 `109 passed`、全仓 `2119 passed, 1 skipped`、PySide6/Qt `6.11.1`；唯一 skip 是 Windows `WinError 1314` symlink 权限，用户已通过 Windows 正式产品入口人工测试。
 - 001A 的战略审核锚点为 `NAV-001`、`NAV-002`、`DOC-007`、`OPEN-023`、`WP-SC-001`、`WP-SC-002`、`WP-SC-014`、`CKA-SC-001`、`CKA-SC-008`；本次 001B 只复审标题栏布局与入口一致性。`CLOSEOUT-DESKTOP-APPLICATION-ENTRY-WELCOME-WIN-001G = Accepted` 已收口 Application Entry/Welcome 的 Windows A-D 实现门；Windows Desktop 实现已提交，Linux/跨平台和完整 Product 仍是后续限制。
+- `REPAIR-DESIGN-LOCAL-DIAGNOSTICS-COMMAND-SURFACE-001E4 = DECIDED`（历史记录）：`REOPEN` 001E3 对当前 28 项 `CommandId`、6 项 shell effect、File/Edit-only 菜单和 11 项 QAction 的永久上限判断；未来 root Diagnostics target 为 29/7/12，完整设计已由001E5接受，不改写本历史状态。
+- `REPAIR-DESIGN-LOCAL-DIAGNOSTICS-COMMAND-SURFACE-001E4R = DECIDED`（历史记录）：只补齐Diagnostics完整definition、Theme/About/Diagnostics lifecycle、View/Details/Copy隐私层级、私有runtime handoff与parented `QDialog.open()` cleanup；不重做根层唯一入口或共享QAction/Router/effect executor方案，完整设计已由001E5接受。
+- `REPAIR-DESIGN-LOCAL-DIAGNOSTICS-COMMAND-SURFACE-001E4R2 = DECIDED`（历史 Contract 单点一致性修正记录）：per-tab `CommandStateSnapshot.states`固定为21项，不改写为Accepted。
+- `REVIEW-DESIGN-LOCAL-DIAGNOSTICS-COMMAND-SURFACE-001E5 = Accepted`：正式接受001E4与001E4R形成的完整Diagnostics命令、菜单、隐私、handoff和Dialog生命周期设计；001E4、001E4R及001E4R2继续为历史DECIDED记录。该接受仅限设计，不代表源码实现或Product完成。
 - 004D 当前状态收口的直接 Product 锚点只取 [`COMMANDS_KEYBOARD_ACCESSIBILITY_REQUIREMENTS_V0_1.md`](../product/COMMANDS_KEYBOARD_ACCESSIBILITY_REQUIREMENTS_V0_1.md) 的 `CKA-REQ-008` 与 `CKA-REQ-045`。native zoom、DWM、Windows Snap、Logo 精确位置、圆角和主工具栏取舍没有独立 PRD 编号，属于 Accepted Window Chrome Architecture 决定，不伪装成 PRD 或 Product 完成。
 - 001B/002A、B/C及`003B1`/`003C1`均已Accepted；`REPAIR-DESKTOP-WINDOW-CHROME-NATIVE-STATE-SNAP-004D2 = Accepted`作为004D3最终集成的一部分接受，`REPAIR-DESKTOP-WINDOW-CHROME-NATIVE-ZOOM-SNAP-004D3 = Accepted`。Windows Chrome D 与 `CLOSEOUT-DESKTOP-APPLICATION-ENTRY-WELCOME-WIN-001G` 当前 Windows 实现门均已关闭；Windows 是当前 Desktop 主验收平台，完整 Product场景、Desktop UI或完整Windows OS矩阵仍未完成；Linux兼容属于未来统一平台门。
 
@@ -57,14 +61,14 @@ Welcome 的蓝紫粉连续渐变是 Movix welcome-action component exception，�
 当前 Accepted Workspace Command Contract 固定：
 
 - `DOCUMENT_OPEN_RECENT` 是静态 `FEATURE_UNAVAILABLE`，不是 provider 状态的运行时投影。
-- 当前 registry 计数为 **23 `PRODUCT` / 6 `FEATURE_UNAVAILABLE`**；该计数不能因 Qt provider ready、条目数量或 settings 读取结果改变。
+- `VERIFIED current` 代码 registry 总计 28 项，即 **22 `PRODUCT` / 6 `FEATURE_UNAVAILABLE`**；该计数不能因 Qt provider ready、条目数量或 settings 读取结果改变。文档后续出现的 **23/6 -> 24/5** 是 001A Open Recent 历史计划快照，不是当前代码 oracle，也不是 001E4 Diagnostics target。
 - Qt Recent provider 不得向 Router 注入 runtime feature flag，不得改变 command registry availability，不得以“有条目/无条目”重写 command state。
 - provider 没有条目不等于 command unavailable：在未来 Contract 接受并完成 cutover 后，没有可见 row 只意味着用户无法从 Welcome 形成 Recent intent；合法 typed `DOCUMENT_OPEN_RECENT` request 仍按新的 `PRODUCT` Contract 进入既有 Open lifecycle。
 
 Recent 代码 cutover 的硬前置门为 `CONTRACT-DESKTOP-OPEN-RECENT-ENABLEMENT-001A`。该门必须先完成并经战略审核 Accepted：
 
 1. 修订 [`WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md`](../app/WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md)。
-2. 将 `DOCUMENT_OPEN_RECENT` 从静态 `FEATURE_UNAVAILABLE` 改为静态 `PRODUCT`，并把 registry 计数从 23/6 更新为 24/5。
+2. 001A 历史计划曾要求将 `DOCUMENT_OPEN_RECENT` 从静态 `FEATURE_UNAVAILABLE` 改为静态 `PRODUCT`，并把当时记录的 registry 计数从 23/6 更新为 24/5；该计划与 001E4 Diagnostics command surface 是两个独立 future target。
 3. 在 Contract 中固定无条目、provider 故障和正常 Open Recent 的 reason/result 语义。
 4. 更新 registry、command-state 和公共行为测试。
 5. 只有该 Contract 门 Accepted 后，才允许代码修改 availability/dispatch 或进行 Qt composition cutover。
@@ -212,7 +216,18 @@ applicationName = "Movix"
     └── 分割
 ```
 
-这是固定产品菜单树。Recent 不作为 File 子菜单假入口；Recent 由 Welcome 列表投影。Export 是当前既有 File action，保留在 Product Menu；`文件 / 导出` 只打开当前前台工程的既有 Export Panel，并经当前 Router dispatch，不直接启动 Export、不建立新 owner 或第二 `QAction`。About、Theme 和未实现 View 命令不因此自动加入。Product Menu 不包含 Minimize/Maximize/Restore 或 caption Close；`文件/关闭当前工程` 与 `文件/退出` 是既有产品命令，不等于窗口 caption Close。Min/Max/Restore/Close 只属于独立 System Window Menu。
+以上是 `VERIFIED current` 的 002A 产品菜单树。Recent 不作为 File 子菜单假入口；Recent 由 Welcome 列表投影。Export 是当前既有 File action，保留在 Product Menu；`文件 / 导出` 只打开当前前台工程的既有 Export Panel，并经当前 Router dispatch，不直接启动 Export、不建立新 owner 或第二 `QAction`。About、Theme 和未实现 View 命令不因此自动加入。Product Menu 不包含 Minimize/Maximize/Restore 或 caption Close；`文件/关闭当前工程` 与 `文件/退出` 是既有产品命令，不等于窗口 caption Close。Min/Max/Restore/Close 只属于独立 System Window Menu。
+
+`REPAIR-DESIGN-LOCAL-DIAGNOSTICS-COMMAND-SURFACE-001E4` 的 future target 在不重排上述 11 项 identity 的前提下，于 Product Menu 根层追加一项：
+
+```text
+[菜单]
+├── 文件 >
+├── 编辑 >
+└── Diagnostics…
+```
+
+该 `Diagnostics…` 是唯一 registry 的第 12 项 `QAction`，不是 File/Edit 子菜单项；不复用 `HELP_ABOUT`，不创建第二 Router、第二 registry、第二 callback/state 或独立全局 shortcut。该目标保留为历史 `DECIDED` future target，完整设计已由001E5接受，仍不是当前实现或 Product 完成声明。
 
 产品菜单按钮不是左上角 Window Menu 按钮。System Window Menu 没有可见左上角按钮，只由 `Alt+Space` 或标题栏非交互区域右键打开；它与 Product Menu 使用不同 owner、popup、focus restore 和 modal blocking。
 
@@ -231,6 +246,7 @@ applicationName = "Movix"
 | 编辑 / 重做 | `EDIT_REDO` | 当前前台 tab 的 Project history redo |
 | 编辑 / 删除 | `EDIT_DELETE` | 当前 focus/selection 合法时的 delete |
 | 编辑 / 分割 | `EDIT_SPLIT` | 当前 focus/playhead/selection 合法时的 split |
+| Product Menu 根层 / Diagnostics…（future target） | `APPLICATION_SHOW_DIAGNOSTICS` | 由唯一 `WorkspaceCommandRouter` 发行 `SHOW_DIAGNOSTICS`，打开 `WorkspaceWindow` 拥有的 WindowModal Diagnostics QDialog |
 
 实现只能把既有真实 `QAction` 放入 nested `QMenu`；不得为菜单再创建同义 `QAction`、再写 callback、再读取自己的 enabled 状态或再生成 shortcut。`visible`、`enabled`、`checked`、shortcut、tooltip/status tip 和 disabled reason 都从唯一 Command projection 回写到同一个 action，再由 Menu 展示。当前动作若未实现或不可用，必须保持真实 projection 的隐藏/disabled 结果，不得显示假入口或假可用原因。
 
@@ -258,6 +274,20 @@ New/Open/Save 必须继续存在于文件菜单和既有快捷键；Undo/Redo �
 Product Menu 与 System Window Menu 的 modal 规则独立但结果均为阻断：Qt modal/Exit dialog 打开时，两者都不可打开；`Alt+M`、`Alt+Space` 和标题栏非交互区域右键均不得打开任一菜单。caption controls 与 move/resize 服从既有 modal isolation；不得借 Minimize/Maximize/Restore/Close 绕过 modal 或 Exit continuation。未来 native System Window Menu adapter 也必须先满足同一 guards，不能以原生行为放行。modal 结束后分别按各自既有触发点恢复焦点。打开或关闭任一菜单都不推进 Project/Workspace/history/revision。
 
 打开 menu 可能改变 `focus_epoch` 或 application interaction projection，但不能推进 Project revision、session dirty、history、selection、playhead 或 Workspace topology revision。焦点离开当前 tab 的短暂 UI 状态不成为业务真相。
+
+### 5.4 001E4 Diagnostics surface、弹窗与局部操作
+
+future target 的唯一路径固定为：`Product Menu root Diagnostics… QAction -> WorkspaceCommandRouter -> EFFECT_REQUIRED + B -> application-lifetime effect executor -> WorkspaceWindow-owned parented WindowModal QDialog.open()`。Welcome 零标签和 Editor 共用同一个 QAction、Router、effect executor 和 effect ledger；不按页面创建入口副本。该 effect 不创建第二 `QMainWindow`、dock、page、event loop、application entry、Workspace、Router 或 command bus；Diagnostics路线禁止`QDialog.exec()`，不新增`QEventLoop`。
+
+Diagnostics 不注册独立全局 shortcut。`Alt+M` 仍只打开 Product Menu；方向键在 popup 可见项间移动，`Enter`/`Space` 触发 enabled 的 `Diagnostics…`，`Esc` 按已有 nested/root 规则关闭并恢复打开前焦点。normal/restored、minimized/restore、fullscreen、Qt modal/Exit dialog 和 Workspace `EXIT_PREPARING/EXITING/CLOSED` 均沿用现有 Chrome/Router guards：fullscreen 不执行 Product Menu，modal 保持焦点在 modal，Exit 不因 Diagnostics 绕过 continuation。Diagnostics复用既有Theme/About lifecycle policy：Saving、active Export、Close preparing允许但modal优先阻断；`EXIT_PREPARING`、`EXITING`、`CLOSED`拒绝；不建立第二policy family或动态feature flag。
+
+`WorkspaceWindow`持有唯一live dialog引用直到`finished`；创建时连接一次cleanup、记录发起焦点、先建立modal projection，再调用异步`open()`，dialog可交互前不接受绕过modal的输入。live dialog期间Diagnostics和其他Product Menu action均被阻断；`finished`或创建/open失败exactly-once清除引用与modal projection、fresh refresh并恢复发起焦点，不重放effect。
+
+`Copy Summary`、`Open Log Folder`、上下文 `Retry` 只属于 Diagnostics 弹窗内部，不新增 global `CommandId` 或独立 `QAction`。默认View使用product-redacted projection；Details可按既有Accepted边界显示过滤后的完整本地路径和受限错误。每次Copy重新请求独立product-redacted payload，预览与最终QClipboard文本相同，Details或Debug terminal权限不流入Copy；Qt不读日志文件、Project或Widget text生成Copy内容。`Open Log Folder` 只使用 `movix.app` file sink 的实际目录；缺失、权限、系统打开失败分别显示并可 Retry，不使用 cwd、Project、temp、network 或其他 fallback。`movix.app` 拥有纯值 snapshot、redaction、实际目录和Copy payload；当前application composition在创建WorkspaceWindow前已持有唯一runtime，未来通过一次性私有constructor/install handoff注入真实capability，不新增公共Diagnostics DTO、`__all__`名称或API Map条目。实现若实际要求公共边界才停止并回流`CONFLICT`。
+
+Diagnostics 的正常、失败、取消、降级和隐私结果都只影响 application/Qt local projection 或用户明确触发的 QClipboard/系统打开目录副作用；Project、history、dirty、revision、Recovery、Workspace tab/current 和领域错误 owner 始终不变。具体 product-redacted projection、目录失败分类和隐私禁止项由 Local Diagnostics Runtime Contract 的 001E4 小节拥有。
+
+`REVIEW-DESIGN-LOCAL-DIAGNOSTICS-COMMAND-SURFACE-001E5 = Accepted`。本次接受001E4与001E4R形成的完整 future command/menu/privacy/handoff/Dialog设计；001E4、001E4R及001E4R2保持历史 `DECIDED`。当前代码仍为28 `CommandId`、6 shell effect、11 QAction、22 `PRODUCT`/6 `FEATURE_UNAVAILABLE`；接受登记不改变实现、Product完成状态或公共API。
 
 ## 6. Recent Projects 设计
 
@@ -364,7 +394,7 @@ RecentProjection: loading state / entries / per-entry availability / provider fe
 创建项目 -> 打开项目 -> 最近项目列表（复合区域）
 ```
 
-列表进入后由方向键在行之间导航；`Tab` 离开列表到下一个真实可见控件，`Shift+Tab` 返回上一个控件；不把每个文本列拆成独立 Tab stop。行内移除按钮按列表内部可到达顺序暴露，移除按钮获得焦点时 Enter/Space 只执行移除，不打开工程。Product Menu popup 的 Esc 返回 popup 打开前焦点，New/Open 或 Recent dialog 的取消/失败返回其发起行/按钮。`Alt+M` 只打开 Product Menu；`Alt+Space` 和标题栏非交互区域右键只打开独立 System Window Menu，关闭后恢复各自触发点的合法焦点。Qt modal/Exit dialog 打开时，Product Menu 与 private/equivalent System Window Menu 均被阻断；`Alt+M`、`Alt+Space` 和标题栏非交互区域右键均无菜单动作，caption controls 与 move/resize 服从既有 modal isolation，不得用 Minimize/Maximize/Restore/Close 绕过 modal 或 Exit continuation。
+列表进入后由方向键在行之间导航；`Tab` 离开列表到下一个真实可见控件，`Shift+Tab` 返回上一个控件；不把每个文本列拆成独立 Tab stop。行内移除按钮按列表内部可到达顺序暴露，移除按钮获得焦点时 Enter/Space 只执行移除，不打开工程。Product Menu popup 的 Esc 返回 popup 打开前焦点，New/Open 或 Recent dialog 的取消/失败返回其发起行/按钮；未来 Diagnostics 弹窗的关闭/局部取消也回到 Product Menu 发起焦点。`Alt+M` 只打开 Product Menu；`Alt+Space` 和标题栏非交互区域右键只打开独立 System Window Menu，关闭后恢复各自触发点的合法焦点。Qt modal/Exit dialog 打开时，Product Menu 与 private/equivalent System Window Menu 均被阻断；`Alt+M`、`Alt+Space` 和标题栏非交互区域右键均无菜单动作，caption controls 与 move/resize 服从既有 modal isolation，不得用 Minimize/Maximize/Restore/Close 绕过 modal 或 Exit continuation。Welcome 不创建 Diagnostics 专属 action，继续与 Editor 共用 titlebar command surface。
 
 ### 7.3 状态矩阵
 
@@ -372,9 +402,9 @@ RecentProjection: loading state / entries / per-entry availability / provider fe
 | --- | --- | --- | --- | --- |
 | normal/restored | Welcome/Editor 共用 `[Movix Logo][菜单] [工程标题/明确拖动区域] [最小化][最大化/还原][关闭]`；Windows 11 DWM `ROUND(2)`已实现，系统阴影仍为Unproven | Product Menu、caption controls、明确 drag surface | Logo/title/drag surface 不聚焦；菜单与 caption focus 顺序稳定 | 不显示 Qt 默认图标、左上角 Window Menu、传统 File/Edit menu bar 或 Main global toolbar |
 | maximized/fullscreen | maximized 显示还原并保持直角；fullscreen 隐藏全部自绘 Chrome 并保持直角，Product Menu/System Window Menu 均不可打开；`Alt+M`、`Alt+Space` 和标题栏非交互区域右键不执行菜单动作 | 只按 Window Chrome state contract 操作；fullscreen 不执行菜单动作 | fullscreen Esc 只按既有规则恢复此前 normal/maximized；modal 存在时 Esc 仍被阻断；不进入 Product Menu | 不用 `QWidget` mask/QSS clipping 伪造圆角；Project/Workspace 不变 |
-| Product Menu open | root/nested `文件` / `编辑` popup | 既有 New/Open/Save/Undo/Redo 等 projected actions | `Alt+M`/菜单按钮进入，Esc/外部点击返回原焦点 | 不含 Min/Max/Restore/caption Close；不与 System Window Menu 共享 popup |
+| Product Menu open | root/nested `文件` / `编辑` popup，根层 future target 还显示 `Diagnostics…` | 既有 New/Open/Save/Undo/Redo 等 projected actions；Diagnostics 由同一 Router/effect executor打开 WindowModal QDialog | `Alt+M`/菜单按钮进入，方向键/Enter/Space触发，Esc/外部点击返回原焦点 | 不含 Min/Max/Restore/caption Close；不与 System Window Menu 共享 popup；Diagnostics 不注册独立 shortcut |
 | System Window Menu open | 独立 Windows 行为菜单 | Minimize/Maximize/Restore/Close | `Alt+Space`/标题栏非交互右键进入，关闭后回系统触发点 | 不含 File/Edit 产品 actions，不改变 Project/Workspace |
-| Qt modal/Exit dialog open | 主窗口内容、Product Menu、private/equivalent System Window Menu、`Alt+M`、`Alt+Space`、标题栏非交互区域右键、caption controls 和 move/resize 均被 modal isolation 阻断 | 只允许 modal/Exit continuation 的既有合法动作；不得执行 Minimize/Maximize/Restore/Close 绕过 | focus 留在 modal；结束后按各自 owner 恢复 | 不绕过 dirty/task/Exit continuation，不把焦点交给后台 tab |
+| Qt modal/Exit dialog open | 主窗口内容、Product Menu、Diagnostics action、private/equivalent System Window Menu、`Alt+M`、`Alt+Space`、标题栏非交互区域右键、caption controls 和 move/resize 均被 modal isolation 阻断 | 只允许 modal/Exit continuation 的既有合法动作；不得执行 Diagnostics、Minimize/Maximize/Restore/Close 绕过 | focus 留在 modal；结束后按各自 owner 恢复 | 不绕过 dirty/task/Exit continuation，不把焦点交给后台 tab |
 | Contract gate Accepted、正式 provider 已 cutover、零条目 | 上方创建/打开；Recent 标题下显示“暂无最近项目”诚实空状态 | New、Open | 默认 Create；Open 可直接进入 | 不显示假工程、假历史或 Recovery 占位 |
 | Contract gate Accepted、正式 provider 已 cutover、有有效条目 | 紧凑 Recent rows | New、Open、每行 Open、每行 Remove | 默认 Create；列表是复合焦点区 | rows 只来自 projection，不创建 tab |
 | Contract gate 或 provider 未完成 cutover | 完全不显示 Recent 区域、disabled Recent、Coming Soon 或“暂不可用”占位 | New、Open | 默认 Create | `DOCUMENT_OPEN_RECENT` 静态保持 `FEATURE_UNAVAILABLE`；New/Open 不受影响 |
@@ -408,9 +438,9 @@ RecentProjection: loading state / entries / per-entry availability / provider fe
 | 验收域 | 证据要求 |
 | --- | --- |
 | Titlebar layout | Welcome/Editor 共用 `[Movix Logo][菜单] [工程标题/明确拖动区域] [最小化][最大化/还原][关闭]`；Logo 非交互、Menu icon 紧邻 Logo；没有可见左上角 Window Menu、传统 File/Edit menu bar 或 Main global toolbar |
-| Menu | Product Menu 只有两级 `文件` / `编辑` 树；没有 caption Min/Max/Restore/Close；11 项既有 `QAction` identity 全部来自唯一 registry，包括 `EXPORT_OPEN_PANEL`；未实现项不显示 |
+| Menu | `VERIFIED current` Product Menu 只有两级 `文件` / `编辑` 树且有 11 项 QAction；001E4 future target 在根层直接增加 `Diagnostics…`，形成 12 项唯一 registry QAction；没有 caption Min/Max/Restore/Close，未实现项不显示 |
 | System Window Menu | 只由 `Alt+Space`/标题栏非交互区域右键进入；可包含 Min/Max/Restore/Close；与 Product Menu owner、popup、focus restore、modal blocking 分离 |
-| Command consistency | 产品实际提供的 Product Menu/既有快捷键/Welcome action/未来 Timeline local tool area 入口，其 enabled、visible、checked、shortcut、reason 和 terminal result 一致；不要求每个动作拥有所有表面；打开任一菜单不变更 Project/Workspace truth；不创建第二 QAction/history |
+| Command consistency | 产品实际提供的 Product Menu/既有快捷键/Welcome action/未来 Timeline local tool area 入口，其 enabled、visible、checked、shortcut、reason 和 terminal result 一致；Diagnostics future target 只通过唯一 `APPLICATION_SHOW_DIAGNOSTICS`/`SHOW_DIAGNOSTICS` 路由，不复用 About、不新增局部 global command；打开任一菜单不变更 Project/Workspace truth；不创建第二 QAction/history |
 | Recent owner | 只能定位一个 `movix.ui.qt._recent_projects` provider；QSettings 不穿过 Qt leaf；无第二 Router/Workspace/registry |
 | Recent commit | 仅成功 Open/Open Recent/New/Save As 的 post-commit 写入点可测试；普通 Save、cancel/pending/failure/rejected/stale 无写入；写入失败不 rollback |
 | Recent data | canonical 去重、10 项上限、UTC 时间、稳定排序、名称与父目录消歧、单项 Remove、损坏安全回空均有定向测试 |
@@ -464,8 +494,8 @@ RecentProjection: loading state / entries / per-entry availability / provider fe
 - 主要目标：修订 Workspace Command Contract 与测试期望，为 Open Recent 代码 cutover 建立 Accepted 前置门。
 - 非目标：不修改代码、QSettings、Qt provider、WorkspaceWindow lifecycle、Project JSON 或 Welcome。
 - 允许文件：只允许修改 `docs/app/WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md` 并定义未来测试期望；不得修改生产代码或测试文件，本设计批不修改这些文件。
-- 不变量：当前继续保持静态 23 `PRODUCT` / 6 `FEATURE_UNAVAILABLE`；门 Accepted 前不得切换 availability；Contract 必须固定无条目、provider 故障、正常 Open Recent 的 reason/result。
-- 验收：Contract 固定未来将 `DOCUMENT_OPEN_RECENT` 静态改为 `PRODUCT`、计数为 24/5，并定义 registry/command-state/公共行为测试的未来期望；本批不修改 registry 或测试断言，且不引入 runtime provider flag。
+- 不变量：001A 历史批次当时要求保持静态 23 `PRODUCT` / 6 `FEATURE_UNAVAILABLE`；门 Accepted 前不得切换 availability；Contract 必须固定无条目、provider 故障、正常 Open Recent 的 reason/result。当前代码 oracle 仍是 28 项、22/6。
+- 验收：Contract 固定未来将 `DOCUMENT_OPEN_RECENT` 静态改为 `PRODUCT`、计数为 24/5，并定义 registry/command-state/公共行为测试的未来期望；本批不修改 registry 或测试断言，且不引入 runtime provider flag。该历史 future target 不覆盖 001E4 的 29/7/12 Diagnostics target。
 - 停止线：无法表达无条目与 provider 故障、需要 Qt 对象进入 `movix.app`、或出现第二 Router/registry 时停止并回流。
 - 是否可提交：不可提交。只有战略审核 Accepted 后，后续 cutover 才能开始。
 
@@ -536,7 +566,7 @@ RecentProjection: loading state / entries / per-entry availability / provider fe
 - 主要目标：覆盖 Contract gate、store、cutover 和 post-commit 的完整 Recent 回归矩阵。
 - 非目标：不修改契约来迁就实现，不做 Welcome 视觉和 Windows 人工验收。
 - 允许文件：`tests/app/`、`tests/ui/` Recent/command/lifecycle 定向测试及最小 fixture/fake。
-- 不变量：测试直接验证代码与 typed result；验证静态 23/6 -> 24/5 gate、无条目/provider故障 reason、所有允许/禁止 upsert 分支、Project/history/dirty/revision 分离。
+- 不变量：测试直接验证代码与 typed result；验证 001A 历史静态 23/6 -> 24/5 gate、无条目/provider故障 reason、所有允许/禁止 upsert 分支、Project/history/dirty/revision 分离；当前代码 oracle 仍为 28 项、22/6。
 - 验收：settings corruption、单项失效、排序/上限/Remove、identity mismatch stop、Open/OpenRecent duplicate focus、New、Save As、普通 Save dirty/no-op 不写、所有 pending/failure/rejected/stale 和无 phantom tab。
 - 停止线：发现动态 availability、错误写入点、第二 owner、错误 typed result 或需要跳过场景时停止回流。
 - 是否可提交：不可提交，测试通过也只能证明集成未完成。
