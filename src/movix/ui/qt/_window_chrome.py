@@ -158,6 +158,8 @@ class _WindowTitleBar(QFrame):
         self._edit_menu = self._product_menu.addMenu("&Edit")
         for key in ("undo", "redo", "delete", "split"):
             self._edit_menu.addAction(actions[key])
+        self._product_menu.addSeparator()
+        self._product_menu.addAction(actions["diagnostics"])
 
         self._system_window_menu = QMenu(self)
         self._system_window_menu.setObjectName("movix-system-window-menu")
@@ -328,6 +330,11 @@ class _WindowTitleBar(QFrame):
     def _capture_product_menu_focus(self) -> None:
         if self._product_menu_focus is None:
             self._product_menu_focus = self._capture_focus()
+
+    def diagnostics_focus_target(self) -> QWidget | None:
+        """Return the content focus captured before the Product Menu opened."""
+
+        return self._product_menu_focus or self._capture_focus()
 
     def _on_product_menu_about_to_show(self) -> None:
         if not self._menu_open_allowed():

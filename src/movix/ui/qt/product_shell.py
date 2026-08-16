@@ -86,6 +86,7 @@ from ._workspace_program_settings import (
 )
 from ._workspace_exit_driver import _ExitJobKind, _WorkspaceExitDriver
 from ._workspace_exit_dialog import _WorkspaceExitDialog
+from ._diagnostics_dialog import _DiagnosticsDialog
 from ._welcome_page import _WelcomePage
 from ._window_chrome import _WindowChrome
 from ._workspace_lifecycle_driver import (
@@ -128,10 +129,16 @@ class _LifecycleFlow:
 class WorkspaceWindow(QMainWindow):
     """Real Qt product window backed only by Workspace/ProjectSession owners."""
 
-    def __init__(self, workspace: Workspace | None = None) -> None:
+    def __init__(
+        self,
+        workspace: Workspace | None = None,
+        *,
+        _diagnostics_runtime: object | None = None,
+    ) -> None:
         super().__init__()
         self.setWindowFlag(Qt.WindowType.FramelessWindowHint, True)
         self._workspace = workspace or Workspace()
+        self._diagnostics_runtime = _diagnostics_runtime
         self._command_router = WorkspaceCommandRouter(self._workspace)
         self._timeline_drag_owner = _WorkspaceTimelineDragOwner(
             self._workspace,
@@ -155,6 +162,10 @@ class WorkspaceWindow(QMainWindow):
         self._exit_dialog_invalidated = False
         self._exit_suppressed_return_id: str | None = None
         self._exit_observed_revision: int | None = None
+        self._diagnostics_dialog_factory = _DiagnosticsDialog
+        self._diagnostics_dialog: QDialog | None = None
+        self._diagnostics_focus_widget: QWidget | None = None
+        self._diagnostics_modal_active = False
         self._exit_driver = _WorkspaceExitDriver(
             self,
             state_callback=self._poll_exit_public_state,
@@ -492,6 +503,7 @@ class WorkspaceWindow(QMainWindow):
             ("delete", CommandId.EDIT_DELETE, "&Delete", QKeySequence(), self._delete_current),
             ("export", CommandId.EXPORT_OPEN_PANEL, "&Export…", QKeySequence(), self._open_export_panel),
             ("exit", CommandId.APPLICATION_EXIT, "E&xit", QKeySequence.StandardKey.Quit, self.request_exit),
+            ("diagnostics", CommandId.APPLICATION_SHOW_DIAGNOSTICS, "Diagnostics…", QKeySequence(), self._show_diagnostics_command),
         )
         for key, command_id, label, shortcut, callback in definitions:
             action = QAction(label, self)
@@ -1473,6 +1485,96 @@ class WorkspaceWindow(QMainWindow):
         values["export_panel_visible"] = effect.target_visible
         self._command_router.update_interaction(**values)
         return True
+
+    def _show_diagnostics_command(self) -> WorkspaceCommandResult:
+        snapshot = self._command_router.snapshot()
+        self._diagnostics_focus_widget = (
+            self._window_chrome.titlebar.diagnostics_focus_target()
+        )
+        result = self._command_router.dispatch(
+            WorkspaceCommandInvocation(
+                f"diagnostics-invocation-{uuid4().hex}",
+                CommandId.APPLICATION_SHOW_DIAGNOSTICS,
+                snapshot.workspace_revision,
+            )
+        )
+        self._accept_command_result(result)
+        return result
+
+    def _show_diagnostics_dialog(self) -> bool:
+        if self._diagnostics_dialog is not None:
+            raise RuntimeError("Diagnostics dialog is already open")
+        if self._diagnostics_runtime is None:
+            raise RuntimeError("Diagnostics runtime is not installed")
+
+        dialog: QDialog | None = None
+        self._diagnostics_modal_active = True
+        self._command_router.update_application_interaction(modal_active=True)
+        self._project_actions(self._command_router.snapshot())
+        try:
+            dialog = self._diagnostics_dialog_factory(
+                self._diagnostics_runtime,
+                self,
+            )
+            self._diagnostics_dialog = dialog
+            dialog.finished.connect(
+                lambda _result, owned=dialog: self._finish_diagnostics_dialog(owned)
+            )
+            dialog.open()
+        except Exception:
+            self._abort_diagnostics_dialog(dialog)
+            raise RuntimeError("Diagnostics dialog unavailable") from None
+        except BaseException:
+            self._abort_diagnostics_dialog(dialog)
+            raise
+        return True
+
+    def _abort_diagnostics_dialog(self, dialog: QDialog | None) -> None:
+        if dialog is not None:
+            try:
+                dialog.close()
+            except RuntimeError:
+                pass
+        self._finish_diagnostics_dialog(dialog)
+
+    def _finish_diagnostics_dialog(self, dialog: QDialog | None) -> None:
+        if dialog is not None and self._diagnostics_dialog is not dialog:
+            return
+        if dialog is None and self._diagnostics_dialog is not None:
+            return
+        if dialog is not None:
+            self._diagnostics_dialog = None
+        if not self._diagnostics_modal_active:
+            return
+        self._diagnostics_modal_active = False
+        self._command_router.update_application_interaction(modal_active=False)
+        self._project_actions(self._command_router.snapshot())
+        self._publish_qt_interaction()
+        self._restore_diagnostics_focus()
+        if dialog is not None:
+            try:
+                dialog.deleteLater()
+            except RuntimeError:
+                pass
+
+    def _restore_diagnostics_focus(self) -> None:
+        focus = self._diagnostics_focus_widget
+        self._diagnostics_focus_widget = None
+        candidates = (
+            focus,
+            getattr(self._welcome_page, "new_button", None),
+            self._tabs.currentWidget(),
+            self._tabs,
+        )
+        for widget in candidates:
+            if widget is None:
+                continue
+            try:
+                if widget.window() is self and widget.isVisible() and widget.isEnabled():
+                    widget.setFocus(Qt.FocusReason.OtherFocusReason)
+                    return
+            except RuntimeError:
+                continue
 
     def _open_export_panel(self) -> WorkspaceCommandResult | None:
         runtime = self._current_runtime()

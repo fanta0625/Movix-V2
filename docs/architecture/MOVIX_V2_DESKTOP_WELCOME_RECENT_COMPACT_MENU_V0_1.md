@@ -61,7 +61,7 @@ Welcome 的蓝紫粉连续渐变是 Movix welcome-action component exception，�
 当前 Accepted Workspace Command Contract 固定：
 
 - `DOCUMENT_OPEN_RECENT` 是静态 `FEATURE_UNAVAILABLE`，不是 provider 状态的运行时投影。
-- `VERIFIED current` 代码 registry 总计 28 项，即 **22 `PRODUCT` / 6 `FEATURE_UNAVAILABLE`**；该计数不能因 Qt provider ready、条目数量或 settings 读取结果改变。文档后续出现的 **23/6 -> 24/5** 是 001A Open Recent 历史计划快照，不是当前代码 oracle，也不是 001E4 Diagnostics target。
+- `VERIFIED current` 代码 registry 总计 29 项，即 **23 `PRODUCT` / 6 `FEATURE_UNAVAILABLE`**；对应 7 个 shell effect、12 个 QAction，Workspace snapshot 29、per-tab snapshot 21。该计数不能因 Qt provider ready、条目数量或 settings 读取结果改变。文档后续出现的 **23/6 -> 24/5** 是 001A Open Recent 历史计划快照，不是当前代码 oracle。
 - Qt Recent provider 不得向 Router 注入 runtime feature flag，不得改变 command registry availability，不得以“有条目/无条目”重写 command state。
 - provider 没有条目不等于 command unavailable：在未来 Contract 接受并完成 cutover 后，没有可见 row 只意味着用户无法从 Welcome 形成 Recent intent；合法 typed `DOCUMENT_OPEN_RECENT` request 仍按新的 `PRODUCT` Contract 进入既有 Open lifecycle。
 
@@ -438,7 +438,7 @@ RecentProjection: loading state / entries / per-entry availability / provider fe
 | 验收域 | 证据要求 |
 | --- | --- |
 | Titlebar layout | Welcome/Editor 共用 `[Movix Logo][菜单] [工程标题/明确拖动区域] [最小化][最大化/还原][关闭]`；Logo 非交互、Menu icon 紧邻 Logo；没有可见左上角 Window Menu、传统 File/Edit menu bar 或 Main global toolbar |
-| Menu | `VERIFIED current` Product Menu 只有两级 `文件` / `编辑` 树且有 11 项 QAction；001E4 future target 在根层直接增加 `Diagnostics…`，形成 12 项唯一 registry QAction；没有 caption Min/Max/Restore/Close，未实现项不显示 |
+| Menu | `VERIFIED current` Product Menu 只有两级 `文件` / `编辑` 树，并在根层拥有唯一 Diagnostics… action，共 12 项 QAction；没有 caption Min/Max/Restore/Close，未实现项不显示 |
 | System Window Menu | 只由 `Alt+Space`/标题栏非交互区域右键进入；可包含 Min/Max/Restore/Close；与 Product Menu owner、popup、focus restore、modal blocking 分离 |
 | Command consistency | 产品实际提供的 Product Menu/既有快捷键/Welcome action/未来 Timeline local tool area 入口，其 enabled、visible、checked、shortcut、reason 和 terminal result 一致；Diagnostics future target 只通过唯一 `APPLICATION_SHOW_DIAGNOSTICS`/`SHOW_DIAGNOSTICS` 路由，不复用 About、不新增局部 global command；打开任一菜单不变更 Project/Workspace truth；不创建第二 QAction/history |
 | Recent owner | 只能定位一个 `movix.ui.qt._recent_projects` provider；QSettings 不穿过 Qt leaf；无第二 Router/Workspace/registry |
@@ -630,3 +630,11 @@ New/Open 始终可用且不被 Recent 故障阻塞；顶部 Create/Open、底部
 - 本文继续拥有 Welcome 视觉方向与 owner 边界：Spectrum 2 负责可见组件外观，Movix 负责品牌渐变例外，Fluent/Windows 只负责 Window Chrome 行为，Product/Contract 负责业务语义；Recent 的 provider、command availability 和 Open lifecycle 仍按本文既有前置门执行。
 - 既定相关顺序中的 A-D 当前已实现行为门已经关闭；004D2/004D3已Accepted，`CLOSEOUT-DESKTOP-APPLICATION-ENTRY-WELCOME-WIN-001G = Accepted` 已关闭 Application Entry/Welcome Windows A-D 实现门。系统阴影仍为Unproven；Chrome视觉集成、主题矩阵、Desktop UI、Product及完整Windows OS矩阵仍未完成。Linux兼容集中到未来统一平台门，不阻塞当前Windows提交审核。
 001A仍为Accepted设计基线；001B、002A、B/C、`003B1`/`003C1`记录此前Window Chrome事实，004D2/004D3记录当前Windows style/state/Snap最终集成，`CLOSEOUT-DESKTOP-APPLICATION-ENTRY-WELCOME-WIN-001G = Accepted`记录当前 Application Entry/Welcome Windows A-D 收口。Win+Arrow/Edge Snap及正式`movix`入口人工smoke已通过；fullscreen正式入口、混合DPI、多显示器、High Contrast、完整 NVDA/Narrator、`CKA-SC-011`、Snap Layout maximize-hover与Linux compositor保持未覆盖或未完成，不宣称Product或平台完成。
+
+## 12. REVIEW-IMPL-LOCAL-DIAGNOSTICS-PRODUCT-SURFACE-001F7 Accepted
+
+001F7 接受当前 Compact Menu 的 Diagnostics 产品面实现：Product Menu 根层拥有唯一 Diagnostics… action，位于 File/Edit 两个既有子菜单之后，不创建第二入口、不复用 About、不增加全局快捷键。该 action 与唯一 WorkspaceCommandRouter、effect executor 和 WorkspaceWindow 共享，Welcome 与 Editor 不分叉。
+
+当前代码精确为 12 QAction、29 CommandId、7 shell effect、23 PRODUCT / 6 FEATURE_UNAVAILABLE；菜单打开、Diagnostics modal、Details、Copy preview、Open Folder 和 Retry 都只改变 Qt/application projection 或用户明确触发的剪贴板/系统打开副作用，不改变 Project、history、dirty、revision、Recovery、tab/current 或 Recent。用户 VALIDATE-LOCAL-DIAGNOSTICS-PRODUCT-SURFACE-WINDOWS-001F6 已通过正式 Windows 清单。
+
+本登记只覆盖 RDI-REQ-036–042、050–056 及 RDI-SC-016–018、022–023 的当前子集；完整 Diagnostics Product、手动日志清理、诊断包、上传、Linux、完整 PySide6/Windows 矩阵仍未完成。001E4/001E4R/001E4R2 的 DECIDED 历史与 001E5 的设计 Accepted 保持不变。

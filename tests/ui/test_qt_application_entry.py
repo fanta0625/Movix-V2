@@ -91,9 +91,10 @@ class _FakeWindow:
     closed = True
     result = None
 
-    def __init__(self):
+    def __init__(self, *, _diagnostics_runtime=None):
         _FakeThemeOwner.events.append("window")
         type(self).instances.append(self)
+        self.diagnostics_runtime = _diagnostics_runtime
         self.workspace = SimpleNamespace(
             observe=lambda: SimpleNamespace(
                 status=SimpleNamespace(value="closed" if type(self).closed else "active")
@@ -357,7 +358,7 @@ def test_unknown_pre_show_failure_enters_fatal_bridge_without_runtime_close(
     monkeypatch.setattr(
         fake_application,
         "WorkspaceWindow",
-        lambda: (_ for _ in ()).throw(RuntimeError("TOKEN_LEAK")),
+        lambda **_: (_ for _ in ()).throw(RuntimeError("TOKEN_LEAK")),
     )
 
     with pytest.raises(_FatalExit):

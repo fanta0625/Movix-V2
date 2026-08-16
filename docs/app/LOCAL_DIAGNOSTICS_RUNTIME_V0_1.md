@@ -10,9 +10,9 @@
 - 返修完成历史记录：`REPAIR-DESIGN-LOCAL-DIAGNOSTICS-UNCAUGHT-BOUNDARY-001C2 = DECIDED`；该 `DECIDED` 记录保留，并由本轮正式 REVIEW 接受，不代表实现完成。
 - 正式实现边界复审：`REVIEW-DESIGN-LOCAL-DIAGNOSTICS-IMPLEMENTATION-BOUNDARIES-001C3 = Accepted`；接受 001C1 Frontier 1/2 与 001C2 Frontier 3，不把设计接受写成源码、Debug、Diagnostics 产品入口、PySide6 版本支持、提交或发布完成。
 - 本文首先承载应用级 Local Diagnostics foundation 的 Accepted 设计决定；B2/001C3 的设计接受本身不代表实现完成，也不授权源码、测试、打包配置、公共 API、提交或发布。当前受限实现状态另由 §21 的 001E1 REVIEW 拥有。
-- 当前日期：2026-08-15。
+- 当前日期：2026-08-16。
 - 唯一长期 owner：`movix.app` 的 application-global Diagnostics runtime；本文中的类型名、边界名和事件字段是设计词汇，不是当前 Python API。
-- 本批最初只写设计文档；`movix.application_entry` bootstrap、Diagnostics runtime、统一 redaction、file/terminal sink 和 Qt uncaught-exception bridge 已随本次 changeset 纳入本地 `v2`。001D7R 已接受固定两跳正式入口，001E1 已接受 lifecycle/fatal-only runtime/file/Qt composition；Local Diagnostics view、Copy Summary、Open Log Folder 和完整 Product 闭环仍未实现，尚未发布。
+- 本批最初只写设计文档；`movix.application_entry` bootstrap、Diagnostics runtime、统一 redaction、file/terminal sink 和 Qt uncaught-exception bridge 已随本次 changeset 纳入本地 `v2`。001D7R 已接受固定两跳正式入口，001E1 已接受 lifecycle/fatal-only runtime/file/Qt composition；当前 changeset 已包含受限的 Local Diagnostics view、Copy Summary、Open Log Folder 私有接线，但完整 Product 闭环仍未接受，尚未发布。
 - Windows Debug launcher discovery 修订：历史 `DESIGN-WINDOWS-DEBUG-GUI-LAUNCHER-001D6 = DECIDED` 保留；`REVIEW-DESIGN-WINDOWS-DEBUG-GUI-LAUNCHER-001D6R = Accepted` 只接受 A6 Windows terminal discovery 与 Win32 permission 子集的固定两跳路线，A8 保持不变。`REVIEW-IMPL-WINDOWS-DEBUG-GUI-LAUNCHER-001D7R = Accepted` 已验证该范围的实现及两项人工 smoke；native launcher 与 Linux Debug 继续 `DEFERRED`，不建立 ADR，也不代表完整 Diagnostics 或 Product 完成。
 - Diagnostics 详细度复审：`REVIEW-DESIGN-LOCAL-DIAGNOSTICS-VERBOSITY-POLICY-001E2 = Accepted`。它不改变 `movix.app` 的唯一 runtime/redaction/sink owner、现有 file 保留政策或 A6/A8 的 terminal effect；只锁定固定最小生产收录、无用户日志级别配置以及 `--debug` 仅增强终端 projection 的边界。
 - lifecycle/fatal-only 实现复审：`REVIEW-IMPL-LOCAL-DIAGNOSTICS-FOUNDATION-001E1 = Accepted`。本登记只接受本次 changeset 中的唯一 runtime/redaction/file writer、Windows local-data/retention/degraded 边界和唯一 Qt fatal composition；不接受后续 Diagnostics 产品面或完整 Product。
@@ -21,6 +21,8 @@
 - `REPAIR-DESIGN-LOCAL-DIAGNOSTICS-COMMAND-SURFACE-001E4R = DECIDED`（历史记录）。本轮只修复001E4复审指出的完整definition、Theme/About/Diagnostics lifecycle policy、View/Details/Copy隐私层级、私有composition handoff与异步dialog生命周期；其完整设计由001E5接受，但本历史记录不改写为Accepted。
 - `REPAIR-DESIGN-LOCAL-DIAGNOSTICS-COMMAND-SURFACE-001E4R2 = DECIDED`（历史 Contract 单点一致性修正记录）。本轮只将`CommandStateSnapshot.states`的non-`APPLICATION_GLOBAL`计数从22更正为21；本历史记录保持DECIDED，不改写为Accepted。
 - `REVIEW-DESIGN-LOCAL-DIAGNOSTICS-COMMAND-SURFACE-001E5 = Accepted`。正式接受001E4与001E4R形成的完整Diagnostics命令、菜单、隐私、handoff和Dialog生命周期设计；001E4、001E4R及001E4R2继续作为历史DECIDED记录。该接受仅针对设计，不代表源码实现、Diagnostics Product完成、公共API、提交或发布。
+- Windows packaged diagnostics path 调查与修订登记：`INVESTIGATE-DESIGN-WINDOWS-PACKAGED-DIAGNOSTICS-PATH-001F4 = DECIDED` 保留为历史形成记录；`REVIEW-DESIGN-WINDOWS-PACKAGED-DIAGNOSTICS-PATH-001F4R = Accepted` 只接受 Windows provider 的 package-aware path resolution 修正，不改变本节之前的 Product、Qt、Copy、保留、Debug、Linux 或公共面边界。
+- Windows packaged diagnostics path 实施复审：`REVIEW-IMPL-WINDOWS-PACKAGED-DIAGNOSTICS-PATH-001F5 = Accepted` 已登记 §23.5 的精确 provider 子集；`001F4` 继续保留 `DECIDED`，`001F4R` 继续保留 `Accepted` 设计状态，不扩大为完整 Diagnostics Product 或 Windows 支持矩阵。
 
 直接 Product 锚点：
 
@@ -61,12 +63,12 @@ Qt 未捕获异常会经过同一 Diagnostics redaction 出口，输出过滤后
 | 状态 | 事实 | 证据与影响 |
 | --- | --- | --- |
 | `VERIFIED` | Accepted baseline 的 GUI script 历史上为 `movix.ui.qt.application:main`；当前 `pyproject.toml` 与源码已指向并包含 `movix.application_entry` bootstrap/集成，001D7R 已定向接受其固定两跳 Windows 正式入口范围。 | Application Entry 文档、当前 `pyproject.toml` 与源码；两项人工 smoke 已通过，但不宣称完整 Debug、Linux 或 Product 完成。 |
-| `VERIFIED` | 当前实现已包含 `movix.app` application-level Diagnostics runtime、redaction、file/terminal sink 和 Qt fatal bridge；001D7R 已接受固定两跳入口，001E1 已接受 lifecycle/fatal-only runtime/file/Qt composition。Local Diagnostics view、Copy Summary、Open Log Folder 和完整 Product 闭环仍未实现。 | 当前 app modules、测试与本次 changeset；不能把局部实现接受或分散 diagnostics 字段宣称为 Accepted 产品完成。 |
+| `VERIFIED` | 当前实现已包含 `movix.app` application-level Diagnostics runtime、redaction、file/terminal sink、Qt fatal bridge，以及 001F7 接受的受限 View/Details/Copy/Open Log Folder 产品面；完整 Product 闭环仍未实现。 | 当前 app modules、测试与本次 changeset；不能把受限实现扩大为完整 Product、Linux 或完整 Windows/PySide6 支持。 |
 | `VERIFIED` | `ProjectStorageDiagnostic`、`MediaDiagnostic`、Core/Export/Preview 错误分别由对应领域/协调模块拥有。 | 当前 owner module、详细 Contract 和 API Map；app runtime 只能观察/投影，不能替换。 |
 | `VERIFIED` | Workspace 架构已经把 application-global diagnostics 列为 global owner，并要求 per-tab error/attention/async summary 留在产生错误的 session/runtime owner。 | `MOVIX_V2_WORKSPACE_COMPOSITION_ARCHITECTURE.md` §6–§7。 |
 | `VERIFIED` | Qt 是唯一 composition 和视图投影边界；QWidget/QGraphicsItem 不是 Project、Workspace 或错误真相。 | ADR-0003、ADR-0005、Desktop UI Foundation。 |
 | `VERIFIED` | A6/A8 只接受入口 argv/terminal effect 和运行中终端 fail-fast 的用户结果，不接受 Diagnostics event schema、sink API 或实现。 | Application Entry 文档 §14、Product RDI §6.6。 |
-| `VERIFIED` | 当前实现已包含 Diagnostics runtime、redaction、file/terminal sink 和 Qt fatal bridge；001D7R 已接受固定两跳入口，001E1 已验证本 slice 的轮转/保留/degraded 与 fatal composition。Local Diagnostics view、Copy Summary、Open Log Folder、手动清理和本地 Product 闭环仍未完成。 | 当前代码、四份聚焦测试及 Product §10；不能把 lifecycle/fatal-only 实现接受宣称为完整 Product 完成。 |
+| `VERIFIED` | 当前实现已包含 Diagnostics runtime、redaction、file/terminal sink、Qt fatal bridge 与 001F7 受限 View/Details/Copy/Open Log Folder；001E1 的轮转/保留/degraded/fatal composition 和 001F5 package-aware provider 保持 Accepted。手动清理和完整 Product 闭环仍未完成。 | 当前代码、聚焦测试、Product §10 与 §24；不能把局部实现接受宣称为完整 Product 完成。 |
 
 因此，B2/001C3 设计只收口既有 application-global owner 空位，不把底层诊断值提升为公共 app error；当前 lifecycle/fatal-only 已接线事实与验证范围由 §21 的 001E1 REVIEW 单独登记。
 
@@ -621,3 +623,78 @@ Product Menu root Diagnostics… QAction
 `REVIEW-DESIGN-LOCAL-DIAGNOSTICS-COMMAND-SURFACE-001E5 = Accepted`。本次正式复审接受001E4与001E4R形成的完整设计，并明确保留001E4、001E4R、001E4R2的历史 `DECIDED` 状态。接受范围是：Product Menu根层唯一 `Diagnostics…`；Welcome/Editor共享一个QAction、`WorkspaceCommandRouter`和effect executor；`APPLICATION_SHOW_DIAGNOSTICS`及无附加payload的`SHOW_DIAGNOSTICS`；future精确29 `CommandId`、7 shell effect、12 QAction、23 `PRODUCT`/6 `FEATURE_UNAVAILABLE`、Workspace snapshot 29/per-tab 21；完整definition与Theme/About/Diagnostics lifecycle policy；默认View、Details、Copy隔离的隐私权限；唯一runtime的一次性私有constructor/install handoff；以及parented WindowModal `QDialog.open()`、唯一live引用和exactly-once cleanup。
 
 本次不接受源码实现、Diagnostics Product完成、公共Diagnostics DTO、新公共导出、第二Router/effect/writer、日志级别、手动清理、Recovery、诊断包、上传、Linux或完整PySide6矩阵。当前代码事实仍为28 `CommandId`、6 shell effect、11 QAction、22 `PRODUCT`/6 `FEATURE_UNAVAILABLE`；该设计接受不改变Project、history、dirty、revision、Recovery或当前实现，也不授权提交、合并、推送或发布。
+
+## 23. Windows packaged diagnostics path 调查与 Accepted 修订登记
+
+### 23.1 `INVESTIGATE-DESIGN-WINDOWS-PACKAGED-DIAGNOSTICS-PATH-001F4` 历史决定
+
+`INVESTIGATE-DESIGN-WINDOWS-PACKAGED-DIAGNOSTICS-PATH-001F4 = DECIDED` 保留为 Windows packaged diagnostics path 的调查/形成记录，不改写为 Accepted。调查触发证据是：普通进程和 packaged 进程必须由同一个 `movix.app` Diagnostics provider 产生 file sink 与 Open Log Folder 共同消费的真实目录，而当前 Windows provider 的历史路径选择不足以区分 package identity 与 packaged Known Folder redirection target。当前源码/测试只反映既有 provider 与基础目录规则；本登记不把当前实现或测试通过写成新验收。
+
+### 23.2 `REVIEW-DESIGN-WINDOWS-PACKAGED-DIAGNOSTICS-PATH-001F4R` Accepted
+
+`REVIEW-DESIGN-WINDOWS-PACKAGED-DIAGNOSTICS-PATH-001F4R = Accepted`。本次正式登记只接受下列 Windows provider 修正，并保持 `001F4` 的 `DECIDED` 历史状态：
+
+1. **REOPEN 范围**：只重开 `DESIGN-LOCAL-DIAGNOSTICS-IMPLEMENTATION-BOUNDARIES-001C1 Frontier 2`、`REVIEW-DESIGN-LOCAL-DIAGNOSTICS-IMPLEMENTATION-BOUNDARIES-001C3 Frontier 2` 的 Windows provider 子集，以及 `REVIEW-IMPL-LOCAL-DIAGNOSTICS-FOUNDATION-001E1` 的 Windows provider 证据。001C1 Frontier 2 的唯一 runtime owner、唯一真实 `Path`、file sink/Open Log Folder 共享路径和无 fallback 结果只在下述 provider 细节上重开；001C1 Frontier 1、Frontier 3、001C3 的其余边界和 001E1 的 lifecycle/fatal-only、redaction、writer、retention、degraded 与 Qt 证据不重开。
+2. **SUPERSEDE**：`SUPERSEDE Windows all-process unconditional flags=0 WITH package-aware Windows local-data provider`。packaged 分支必须按 package identity probe 的结果选择下述 flags。
+3. **package identity probe**：provider 只调用 `GetCurrentPackageFamilyName` 区分以下结果，不读取、保存、记录、拼接或向任何 sink 传递 package family：
+   - 返回 `APPMODEL_ERROR_NO_PACKAGE`：视为普通 Windows 进程，调用 `SHGetKnownFolderPath(FOLDERID_LocalAppData, flags=0, ...)`。
+   - 返回 `ERROR_INSUFFICIENT_BUFFER`：视为 packaged Windows 进程，调用 `SHGetKnownFolderPath(FOLDERID_LocalAppData, KF_FLAG_RETURN_FILTER_REDIRECTION_TARGET, ...)`。
+   - 其他结果：返回/记录稳定的 `package_identity_unavailable` typed failure，禁止猜测 package 状态、回退到另一组 flags 或建立逻辑路径。
+4. **唯一真实路径**：使用上述 `SHGetKnownFolderPath` 返回的唯一真实根，固定追加 `Movix\\Logs`。解析、绝对路径确认、目录建立、既有有界 write/flush/delete probe 和后续重新观察都属于同一个 `movix.app` provider；provider 不读取环境变量，也不使用 Project、当前目录、`TEMP`、`Path.home()`、Roaming、Program Files、网络或其他逻辑路径。
+5. **同一路径 consumer**：provider 将同一个已解析 `Path` 实例/值交给唯一 file sink 和 Open Log Folder；Qt dialog 只消费 runtime handoff，不自行重算或推断目录。不存在第二 provider、第二 path、第二 file writer、Widget path truth 或 fallback。
+6. **packaged target 失败**：packaged 目标不可用、Known Folder 解析失败、目录不可建立/验证、ACL/磁盘/替换/重建失败时，继续使用既有 `logging degraded` 与 Open Log Folder typed failure/Retry 边界；不退回逻辑路径，不伪造日志可用或“已打开准确目录”的成功。
+7. **能力下限**：`KF_FLAG_RETURN_FILTER_REDIRECTION_TARGET` 的能力下限为 Windows 10 version 1703；更早系统只报告 provider 不可用并进入既有 degraded/typed failure，不建立旧 flags、逻辑目录或跨平台 fallback。整体 Windows 支持矩阵仍属于未来平台门，不由本登记声明。
+8. **不变项**：Product 用户结果、Qt dialog、Copy Diagnostic Summary、10 MiB/200 MiB/30 天/20 历史保留政策、`REVIEW-DESIGN-LOCAL-DIAGNOSTICS-COMMAND-SURFACE-001E5`、A6/A8、`REVIEW-DESIGN-WINDOWS-DEBUG-GUI-LAUNCHER-001D6R`、`REVIEW-IMPL-WINDOWS-DEBUG-GUI-LAUNCHER-001D7R`、001C1 Frontier 1/3 和 Linux `DEFERRED` 均不变。没有公共 API、Project/schema、日志格式、Qt composition、Debug 入口或 ADR 变化。
+
+### 23.3 Provider 状态矩阵与唯一 owner
+
+| 状态 | provider 与用户可见结果 | 外部副作用与不变量 |
+| --- | --- | --- |
+| 正常 | 普通进程按 `flags=0`、packaged 进程按 `KF_FLAG_RETURN_FILTER_REDIRECTION_TARGET` 解析同一固定 `Movix\\Logs` 规则；file sink 与 Open Log Folder 使用同一真实 `Path` | 只发生既有目录/probe/file/Open Folder side effect；不改变 Project、history、dirty、revision、Recovery 或 Workspace |
+| 失败 | package identity 返回其他结果、目标根不可用或 provider/目录验证失败时，显示/记录 `package_identity_unavailable` 或既有 typed directory failure | 进入既有 `logging degraded`/Retry；不调用逻辑路径、不建立第二 writer、不冒充成功 |
+| 取消 | provider 解析本身没有可取消的业务提交窗口；用户在 Open Log Folder shell 调用前取消时不执行 shell，也不触发替代路径 | 不产生 Project、文件、网络或第二 provider 副作用；已完成的目录 probe 不回滚 |
+| 降级 | packaged target 不可用或系统早于 Windows 10 version 1703 时，只报告 provider 不可用/既有 degraded 状态 | 普通编辑、Save、Recovery、Preview、Export 继续按既有语义；不以普通 flags、逻辑目录、环境变量或 terminal fallback 降级 |
+| 隐私 | 只使用 package identity 的探测结果选择 API flags；package family 本身不读取、不保存、不拼接、不写日志；环境变量不读取 | 真实目录仍只经既有 redaction/Details/Copy 边界暴露，无网络、上传、遥测或新的数据流 |
+
+唯一长期 owner 仍是 `movix.app` application-global Diagnostics runtime；唯一真实生产 consumer 仍是 file sink、未来同一 runtime handoff 的 Open Log Folder 和唯一 Qt composition。该登记不新增公共 DTO、Protocol、enum、配置、API Map 名称或测试专用入口。
+
+### 23.4 下一步、验证与停止线
+
+本 Accepted 登记只完成设计收口，不修改源码或测试，不运行 pytest。下一步仅允许实现 Windows provider 修正及其聚焦契约验证：在既有 `movix.app` provider 中加入上述 package identity probe、flag 选择和既有 degraded/typed failure 接线，并证明 file sink/Open Log Folder 继续消费同一个真实 `Path`。不得借此实现 Diagnostics view、Copy、手动清理、日志格式/保留变化、第二 provider/path/writer、fallback、环境变量、PFN 数据流、Qt 改动、公共 API、Linux 或其他 Product 路径。
+
+如实现需要改变唯一 owner、A6/A8、001D6R/001D7R、001C1 Frontier 1/3、001E5、Product 用户结果或 Windows 支持矩阵，必须停止并重新进入战略门。本批不建立 ADR；正式实现、自动测试、真实 Windows/packaged smoke 与下一次实现复审另行授权。
+
+### 23.5 `REVIEW-IMPL-WINDOWS-PACKAGED-DIAGNOSTICS-PATH-001F5` Accepted
+
+`REVIEW-IMPL-WINDOWS-PACKAGED-DIAGNOSTICS-PATH-001F5 = Accepted`。本次实施复审只接受 `REVIEW-DESIGN-WINDOWS-PACKAGED-DIAGNOSTICS-PATH-001F4R` 已锁定的 Windows packaged provider 子集。直接用户路径锚点为 `RDI-REQ-041` / `RDI-SC-018`；`RDI-REQ-036`–`056` 的其余 Diagnostics 产品面、完整 `RDI-SC-016`–`024`、Linux、完整 PySide6 矩阵和完整 Windows 支持矩阵不因本登记接受。
+
+接受范围精确限定为：
+
+1. `GetCurrentPackageFamilyName` 返回 `15700` 时调用 `SHGetKnownFolderPath`，`flags=0`；返回 `122` 时 `flags=0x00040000`（`KF_FLAG_RETURN_FILTER_REDIRECTION_TARGET`）；其他结果 fail-closed 为稳定的 `package_identity_unavailable`，不调用另一组 flags。
+2. provider 不读取、保存、记录、拼接或向 sink 传递 package family，不读取环境变量，不使用 Project、cwd、TEMP、`Path.home()`、Roaming、Program Files、网络或任何第二逻辑路径；不建立 path fallback。
+3. `SHGetKnownFolderPath` 返回的同一真实根固定追加 `Movix\\Logs`，同一已解析 `Path` 同时供 file sink 与 Open Log Folder 消费；Qt 只消费 runtime handoff，不重算路径。
+4. 预期 `OSError` 以及 `ctypes.wstring_at` 的 `ValueError` 稳定降级为既有 typed/degraded 结果；未知异常原样传播。非空 PWSTR 在成功、系统失败、非零返回、读取失败和释放失败分支均 exactly-once 调用 `CoTaskMemFree`；空 PWSTR 不释放。
+5. 既有 `logging degraded`、Open Log Folder 独立 typed failure/Retry、Project/history/dirty/revision/Recovery/Workspace 不变；本登记不改变 Product、Qt、Copy、保留、A6/A8、001D6R/001D7R、001E5、公共 API、配置或 ADR。
+
+当前复审证据：
+
+- `src/movix/app/_local_diagnostics.py` SHA-256：`200447ADFCC3D92B6B2736BD5EB79CDC1D29B47FA4DEB9A09D3C82BD5C7360A2`。
+- `tests/app/test_local_diagnostics_runtime.py` SHA-256：`9682A4DAF15B6503CF942138AAA4A844DA41E2AD0ACB9F2498A4D30BB9312347`。
+- `python -m pytest -q tests/app/test_local_diagnostics_runtime.py`：`58 passed`。
+- 既有七文件门：`tests/app/test_local_diagnostics_runtime.py`、`tests/app/test_workspace_commands.py`、`tests/ui/test_qt_application_entry.py`、`tests/ui/test_qt_diagnostics_dialog.py`、`tests/ui/test_qt_window_chrome.py`、`tests/ui/test_qt_workspace_commands.py`、`tests/ui/test_qt_workspace_window.py`，结果为 `252 passed`。
+- 相关文件 `py_compile`、`git diff --check`、cached diff、范围审计和本地 Markdown 链接扫描通过；链接扫描检查 `713` 条本地链接。七文件门的既有 PySide disconnect `RuntimeWarning` 与 Windows pytest 临时目录清理 `WinError 5` 退出提示未导致失败。
+- 用户已从 Store Python 正式 `movix` 入口执行 `Product Menu -> Diagnostics -> Details -> Open Log Folder`；Explorer 成功打开 Store Python 实际日志目录且可见日志。这是本登记的正式人工 Open Log Folder 证据，不以 offscreen 或测试入口替代。
+
+本登记不接受整个 Diagnostics 产品面，不接受手动日志清理、诊断包、上传、遥测、完整 RDI 场景、Linux、完整 PySide6 矩阵或完整 Windows 支持矩阵；不改写 `001F4 = DECIDED` 或 `001F4R = Accepted`。本次复审未修改源码、测试、四份既有 Product 差异、Qt、公共 API 或配置；未暂存、提交、合并或推送。
+
+## 24. REVIEW-IMPL-LOCAL-DIAGNOSTICS-PRODUCT-SURFACE-001F7 Accepted
+
+REVIEW-IMPL-LOCAL-DIAGNOSTICS-PRODUCT-SURFACE-001F7 = Accepted（2026-08-16）。本次实施复审接受的运行时/Qt 产品面只覆盖 RDI-REQ-036–042、050–056 及 RDI-SC-016–018、022–023 的已实现子集。唯一 Product Menu 根层 Diagnostics… QAction 经唯一 WorkspaceCommandRouter、唯一 effect executor 和一次性 application-owned runtime handoff 进入同一 WorkspaceWindow；Welcome 与 Editor 不拥有第二入口、Router、runtime、writer、provider 或路径。
+
+当前实现精确保持 29 CommandId、7 shell effect、12 QAction、23 PRODUCT / 6 FEATURE_UNAVAILABLE，Workspace snapshot 29、per-tab snapshot 21。默认 View 使用 product-redacted projection；Details 只暴露单独授权的过滤本机路径；每次 Copy 重新请求 redacted payload，预览和最终剪贴板文本逐字相同，取消、关闭和隐式复制均不写入剪贴板。Open Log Folder 只观察 runtime 拥有的同一真实 Path，缺失、权限、替换、磁盘和系统打开失败分别给出稳定反馈，并由同一 action 重试。
+
+Dialog 使用 parented WindowModal QDialog.open()，禁止 QDialog.exec() 和新增 QEventLoop；live reference、modal projection、finished/失败清理和 focus restore 均 exactly-once。Qt 不读取日志文件或 Project，不从 Widget 文本生成 Copy；未知异常不转换为普通 command rejection，而由唯一 fatal bridge 接收。所有 Diagnostics 操作不改变 Project、history、dirty、revision、Recovery 或 Workspace 状态。未改变 package API、__all__、API Map、001F5 provider 规则或其 SHA/测试证据。
+
+验证证据：七文件聚焦门 252 passed；python -m pytest -q 为 2504 passed、1 skipped；相关生产文件 py_compile、git diff --check、cached diff 为空、公共 API/旧路线/隐私旁路扫描通过；本地 Markdown 链接检查 714 条且无坏链。唯一 skip 是既有 Windows symlink 创建的 WinError 1314 权限环境项，退出码为 0；既有 PySide disconnect warning 和 pytest 临时目录清理噪声均未造成失败。用户正式人工证据 VALIDATE-LOCAL-DIAGNOSTICS-PRODUCT-SURFACE-WINDOWS-001F6 已通过全部清单。
+
+本接受不等于完整 Diagnostics Product；不接受 typed/Delivery/Recovery adapters、手动日志清理、诊断包、上传、Linux、完整 PySide6 矩阵或完整 Windows 支持矩阵，也不允许保留第二产品路径、兼容字段、fallback、双 owner 或双 writer。

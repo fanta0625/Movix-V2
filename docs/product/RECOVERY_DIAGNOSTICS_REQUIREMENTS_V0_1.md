@@ -531,7 +531,7 @@ proxy/cache ─────────────────→ 继续由 Per
 - 当前代码已有 `DocumentSourceKind.RECOVERED` 和 recovered 标签 Save/Save As 保护基础，能够证明“恢复结果应走新目标保护”的局部技术事实；尚无 recovery 快照触发、候选存储/索引、启动发现、保留预算、清理或真实产品入口。
 - 当前 `MediaDiagnostic`、Project storage diagnostics、Preview/Export diagnostics 等是分散的底层诊断事实，不等于 `DIA-001/002` 的统一本地只读 Diagnostics、Copy Summary、Open Log Folder 或脱敏政策。
 - 当前没有已交付的日志保留、轮转、总预算、手动清理和路径 redaction 产品闭环；底层字符串 diagnostics 不能倒推出 `OPEN-014`。
-- 当前 `pyproject.toml` 已指向 `movix.application_entry:main`；bootstrap、Diagnostics runtime、redaction、file/terminal sink 和 Qt fatal bridge 已随本次 changeset 纳入本地 `v2`。`IMPL-WINDOWS-DEBUG-GUI-LAUNCHER-PARENT-CHAIN-001D7` 的固定两跳正式入口与 `movix --debug` / 普通 `movix` 两项人工 smoke 已由 `REVIEW-IMPL-WINDOWS-DEBUG-GUI-LAUNCHER-001D7R = Accepted` 定向接受；lifecycle/fatal-only runtime、Windows file policy 和唯一 Qt fatal composition 已由 `REVIEW-IMPL-LOCAL-DIAGNOSTICS-FOUNDATION-001E1 = Accepted` 接受。Local Diagnostics view、Copy Summary、Open Log Folder、手动清理、typed domain adapters、stdlib logging adapter、完整 PySide6 矩阵和完整 Product 闭环仍未接受或未完成，当前尚未发布。
+- 当前 `pyproject.toml` 已指向 `movix.application_entry:main`；bootstrap、Diagnostics runtime、redaction、file/terminal sink 和 Qt fatal bridge 已随本次 changeset 纳入本地 `v2`。`IMPL-WINDOWS-DEBUG-GUI-LAUNCHER-PARENT-CHAIN-001D7` 的固定两跳正式入口与 `movix --debug` / 普通 `movix` 两项人工 smoke 已由 `REVIEW-IMPL-WINDOWS-DEBUG-GUI-LAUNCHER-001D7R = Accepted` 定向接受；lifecycle/fatal-only runtime、Windows file policy 和唯一 Qt fatal composition 已由 `REVIEW-IMPL-LOCAL-DIAGNOSTICS-FOUNDATION-001E1 = Accepted` 接受。当前受限 Local Diagnostics view、Copy Summary、Open Log Folder 已由 001F7 接受；手动清理、typed domain adapters、stdlib logging adapter、完整 PySide6 矩阵和完整 Product 闭环仍未接受或未完成，当前尚未发布。
 - v0.12 文档把 recovery/diagnostics 放在后续 v0.12.4 包络，当前 Product Menu/Toolbar 明确没有 Recovery、Diagnostics 或 Open Log Folder 入口；这与本稿“只建需求、不宣称实现”一致。
 - 当前产品仍缺完整多标签 composition；因此“多个 dirty 标签独立保护”和错误归属是产品/架构缺口，不能由单 active `DocumentSession` 假装满足。
 
@@ -581,3 +581,13 @@ proxy/cache ─────────────────→ 继续由 Per
 - `OPEN-013` 已复合锁定 `C-B / R-B / L-B`，`OPEN-014` 已复合锁定 `S-B / P-B`，`OPEN-084` 已锁定方案 A；内部子轴不计稳定 ID，历史 A/B/C 不构成并行政策。
 - 全局状态为84项稳定决定、83项锁定、1项待决；待决仅`OPEN-041`。R0仍为122项，`P0/P1/P2 = 77/32/13`，`LOCKED/OPEN/DEFERRED = 116/0/6`，无行级OPEN。
 - 本基线不授权 Architecture、ADR、Contract、Project JSON/Core、Recovery格式、日志框架/schema/目录、Workspace composition、E2b2d2c3f1、Qt/UI、源码、测试、benchmark、网络发送、诊断包、遥测或自动崩溃上传；Interchange / Extensibility继续暂停。
+
+### 12.1 REVIEW-IMPL-LOCAL-DIAGNOSTICS-PRODUCT-SURFACE-001F7 当前实施接受登记
+
+REVIEW-IMPL-LOCAL-DIAGNOSTICS-PRODUCT-SURFACE-001F7 = Accepted（2026-08-16）。本次只接受 RDI-REQ-036–042、050–056 及 RDI-SC-016–018、022–023 的当前已实现子集：Product Menu 根层唯一 Diagnostics… 入口，Welcome/Editor 共享唯一 Router、effect executor 与 parented WindowModal dialog，默认 View、Details、Copy 的权限隔离，Copy 预览确认与取消零写入，Open Log Folder 的稳定失败/同路径 Retry，以及 dialog/modal/focus exactly-once 清理。
+
+实现保持 Project、history、dirty、revision、Recovery、Workspace tab/current 和领域错误 owner 不变；Details 的完整本机路径不进入 Copy，Qt 不读日志内容或用 Widget 文本生成 Copy，未知异常进入唯一 fatal bridge。当前代码精确为 29 CommandId、7 shell effect、12 QAction、23 PRODUCT / 6 FEATURE_UNAVAILABLE，Workspace snapshot 29、per-tab snapshot 21；不新增公共 DTO、公共导出、API Map 名称、第二路线或路径 fallback。
+
+用户提供的正式人工证据 VALIDATE-LOCAL-DIAGNOSTICS-PRODUCT-SURFACE-WINDOWS-001F6 已通过 Welcome/Editor、modal、Copy 隐私、Open Log Folder、焦点和 Project 状态不变清单。自动证据为七文件门 252 passed、全仓 2504 passed / 1 skipped；唯一 skip 是既有 Windows symlink 权限 WinError 1314。001F5 package-aware Windows provider 的 Accepted 状态与证据不因本登记扩大。
+
+本登记不接受完整 Diagnostics Product、真实 typed/Delivery/Recovery adapters、手动日志清理、诊断包、上传、Linux、完整 PySide6 矩阵或完整 Windows 支持矩阵；也不授权 Git 暂存、提交、合并、推送或发布。

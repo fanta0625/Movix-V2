@@ -9,6 +9,7 @@ from __future__ import annotations
 import ctypes
 import errno
 import os
+import platform
 import re
 import sys
 from dataclasses import dataclass
@@ -18,6 +19,8 @@ from pathlib import Path
 from traceback import extract_tb
 from types import TracebackType
 from uuid import uuid4
+
+from movix import __version__
 
 
 _ACTIVE_LOG_NAME = "movix.log"
@@ -58,6 +61,17 @@ _FOLDERID_LOCAL_APP_DATA = _Guid(
     (ctypes.c_ubyte * 8)(0x9D, 0x55, 0x7B, 0x8E, 0x7F, 0x15, 0x70, 0x91),
 )
 
+_PWSTR = ctypes.POINTER(ctypes.c_wchar)
+_APPMODEL_ERROR_NO_PACKAGE = 15700
+_ERROR_INSUFFICIENT_BUFFER = 122
+_KF_FLAG_RETURN_FILTER_REDIRECTION_TARGET = 0x00040000
+
+
+class _LocalDataProviderError(OSError):
+    def __init__(self, category: str) -> None:
+        super().__init__(category)
+        self.category = category
+
 
 class _LifecycleEvent(Enum):
     RUNTIME_STARTED = "runtime_started"
@@ -70,6 +84,50 @@ class _FatalExceptionInput:
 
     exception_type: type[BaseException]
     traceback: TracebackType | None
+
+
+@dataclass(frozen=True, slots=True)
+class _DiagnosticsProductSnapshot:
+    """Product-safe values consumed by the private Qt Diagnostics view."""
+
+    observed_at: str
+    application_version: str
+    build: str
+    platform: str
+    capabilities: tuple[tuple[str, str], ...]
+    errors: tuple[str, ...]
+    tasks: tuple[str, ...]
+    recovery_status: str
+    log_status: str
+    disk_status: str
+    path_status: str
+
+
+@dataclass(frozen=True, slots=True)
+class _DiagnosticsCopyPayload:
+    """One independently generated, already-redacted Copy Summary payload."""
+
+    text: str
+    categories: tuple[str, ...]
+    owner: str
+    path_depth: str
+
+
+@dataclass(frozen=True, slots=True)
+class _DiagnosticsDetailsProjection:
+    """Details-only values; these never participate in Copy Summary generation."""
+
+    items: tuple[tuple[str, str], ...]
+
+
+@dataclass(frozen=True, slots=True)
+class _DiagnosticsDirectoryObservation:
+    """Private directory fact used by the view without exposing raw errors."""
+
+    path: Path | None
+    exists: bool
+    has_logs: bool
+    failure_category: str | None
 
 
 class LocalDiagnosticsRuntime:
@@ -112,6 +170,201 @@ class LocalDiagnosticsRuntime:
     @property
     def logging_degraded(self) -> bool:
         return self._degraded_reason is not None
+
+    def _product_snapshot(self) -> _DiagnosticsProductSnapshot:
+        """Return the current default-view projection without reading log files."""
+
+        try:
+            directory = self._log_directory_observation()
+        except OSError as error:
+            directory = _DiagnosticsDirectoryObservation(
+                self._log_directory,
+                False,
+                False,
+                _directory_failure_category(error),
+            )
+        log_status = _directory_status_text(directory)
+        path_status = "Available" if directory.exists and directory.failure_category is None else "Unavailable"
+        return _DiagnosticsProductSnapshot(
+            observed_at=_utc_now().isoformat(timespec="seconds"),
+            application_version=_safe_product_value(__version__),
+            build=_safe_product_value(__version__),
+            platform=_platform_description(),
+            capabilities=(
+                ("Local diagnostics runtime", "Available"),
+                ("Redaction", "Available"),
+                ("Local log file", log_status),
+                ("Network upload", "Not provided"),
+            ),
+            errors=("No current error recorded.",),
+            tasks=("No active or recent task summary.",),
+            recovery_status="No recovery status available.",
+            log_status=log_status,
+            disk_status="Not collected.",
+            path_status=path_status,
+        )
+
+    def _copy_summary_payload(self) -> _DiagnosticsCopyPayload:
+        """Build a fresh product-redacted text payload for one explicit Copy."""
+
+        snapshot = self._product_snapshot()
+        lines = [
+            "Movix Diagnostics Summary",
+            f"Application version: {_safe_product_value(snapshot.application_version)}",
+            f"Build: {_safe_product_value(snapshot.build)}",
+            f"Platform: {_safe_product_value(snapshot.platform)}",
+            f"Observed: {_safe_product_value(snapshot.observed_at)}",
+            "Capabilities:",
+        ]
+        lines.extend(
+            f"- {_safe_product_value(name)}: {_safe_product_value(value)}"
+            for name, value in snapshot.capabilities
+        )
+        lines.extend(
+            (
+                "Errors:",
+                *(
+                    f"- {_safe_product_value(value)}"
+                    for value in snapshot.errors
+                ),
+                "Tasks:",
+                *(
+                    f"- {_safe_product_value(value)}"
+                    for value in snapshot.tasks
+                ),
+                f"Recovery: {_safe_product_value(snapshot.recovery_status)}",
+                f"Log: {_safe_product_value(snapshot.log_status)}",
+                f"Disk: {_safe_product_value(snapshot.disk_status)}",
+                f"Path: {_safe_product_value(snapshot.path_status)}",
+                "Data categories: version/platform, capabilities, stable errors, task/disk state, time.",
+                "Owner: application-global.",
+                "Path depth: none; file names, AI intent, service errors and Project fragments: none.",
+            )
+        )
+        text = "\n".join(_safe_product_value(line) for line in lines)
+        return _DiagnosticsCopyPayload(
+            text=text,
+            categories=(
+                "version/platform",
+                "capabilities",
+                "stable errors",
+                "task/disk state",
+                "time",
+            ),
+            owner="application-global",
+            path_depth="none",
+        )
+
+    def _details_projection(self) -> _DiagnosticsDetailsProjection:
+        """Return the separately authorized, current-session Details projection."""
+
+        directory = self._log_directory
+        if directory is None:
+            path = "Unavailable"
+        else:
+            path = _redact_event(str(directory), redact_paths=False)
+        try:
+            observation = self._log_directory_observation()
+        except OSError as error:
+            observation = _DiagnosticsDirectoryObservation(
+                directory,
+                False,
+                False,
+                _directory_failure_category(error),
+            )
+        logging_state = _directory_status_text(observation)
+        degraded_reason = (
+            "None"
+            if observation.failure_category is None
+            and self._degraded_reason is None
+            else _safe_category(
+                observation.failure_category
+                or self._degraded_reason
+                or "directory_unavailable"
+            )
+        )
+        return _DiagnosticsDetailsProjection(
+            items=(
+                ("Log directory", path),
+                ("Logging state", logging_state),
+                ("Degraded reason", degraded_reason),
+            )
+        )
+
+    def _log_directory_for_open(self) -> Path:
+        """Return the verified path owned by this runtime, without fallback."""
+
+        observation = self._log_directory_observation(
+            repair_missing=True,
+            verify_writable=True,
+        )
+        if observation.failure_category is not None or observation.path is None:
+            raise _directory_failure_error(
+                observation.failure_category or "directory_unavailable"
+            )
+        return observation.path
+
+    def _log_directory_observation_for_open(self) -> _DiagnosticsDirectoryObservation:
+        """Return the verified path and log presence for one Open action."""
+
+        return self._log_directory_observation(
+            repair_missing=True,
+            verify_writable=True,
+        )
+
+    def _log_directory_observation(
+        self,
+        *,
+        repair_missing: bool = False,
+        verify_writable: bool = False,
+    ) -> _DiagnosticsDirectoryObservation:
+        directory = self._log_directory
+        if directory is None:
+            return _DiagnosticsDirectoryObservation(
+                None,
+                False,
+                False,
+                _stable_directory_failure(self._degraded_reason),
+            )
+
+        exists = False
+        try:
+            if not directory.is_absolute():
+                raise OSError(errno.EINVAL, "directory is not absolute")
+            if directory.is_symlink():
+                raise OSError(errno.ELOOP, "directory was replaced")
+            exists = directory.exists()
+            recreated = False
+            if not exists:
+                if not repair_missing:
+                    return _DiagnosticsDirectoryObservation(
+                        directory,
+                        False,
+                        False,
+                        "directory_missing",
+                    )
+                directory.mkdir(parents=True, exist_ok=True)
+                recreated = True
+                exists = True
+            if directory.is_symlink():
+                raise OSError(errno.ELOOP, "directory was replaced")
+            if not directory.is_dir():
+                raise OSError(errno.ENOTDIR, "directory is unavailable")
+            if verify_writable or recreated:
+                _probe_log_directory(directory)
+            return _DiagnosticsDirectoryObservation(
+                directory,
+                True,
+                _contains_movix_logs(directory),
+                None,
+            )
+        except OSError as error:
+            return _DiagnosticsDirectoryObservation(
+                directory,
+                exists,
+                False,
+                _directory_failure_category(error),
+            )
 
     def close(self) -> None:
         if self._closed:
@@ -333,20 +586,91 @@ def _resolve_local_app_data_root() -> Path:
     if sys.platform != "win32":
         raise OSError(errno.ENOSYS, "FOLDERID_LocalAppData is only available on Windows")
 
-    path_pointer = ctypes.c_void_p()
-    shell32 = ctypes.windll.shell32
-    result = shell32.SHGetKnownFolderPath(
-        ctypes.byref(_FOLDERID_LOCAL_APP_DATA),
-        0,
+    windll = getattr(ctypes, "windll", None)
+    kernel32 = getattr(windll, "kernel32", None)
+    get_current_package_family_name = getattr(
+        kernel32,
+        "GetCurrentPackageFamilyName",
         None,
-        ctypes.byref(path_pointer),
     )
-    if result != 0 or not path_pointer.value:
-        raise OSError(errno.ENOENT, "FOLDERID_LocalAppData is unavailable")
+    if get_current_package_family_name is None:
+        raise _LocalDataProviderError("package_identity_unavailable")
     try:
-        return Path(ctypes.wstring_at(path_pointer.value))
+        get_current_package_family_name.argtypes = [
+            ctypes.POINTER(ctypes.c_uint32),
+            _PWSTR,
+        ]
+        get_current_package_family_name.restype = ctypes.c_long
+    except (AttributeError, TypeError) as error:
+        raise _LocalDataProviderError("package_identity_unavailable") from error
+
+    package_name_length = ctypes.c_uint32(0)
+    try:
+        identity_result = int(
+            get_current_package_family_name(
+                ctypes.byref(package_name_length),
+                None,
+            )
+        )
+    except OSError as error:
+        raise _LocalDataProviderError("package_identity_unavailable") from error
+
+    if identity_result == _APPMODEL_ERROR_NO_PACKAGE:
+        known_folder_flags = 0
+        known_folder_failure = "known_folder_unavailable"
+    elif identity_result == _ERROR_INSUFFICIENT_BUFFER:
+        known_folder_flags = _KF_FLAG_RETURN_FILTER_REDIRECTION_TARGET
+        known_folder_failure = "package_redirection_target_unavailable"
+    else:
+        raise _LocalDataProviderError("package_identity_unavailable")
+
+    shell32 = getattr(windll, "shell32", None)
+    ole32 = getattr(windll, "ole32", None)
+    get_known_folder_path = getattr(shell32, "SHGetKnownFolderPath", None)
+    co_task_mem_free = getattr(ole32, "CoTaskMemFree", None)
+    if get_known_folder_path is None or co_task_mem_free is None:
+        raise _LocalDataProviderError(known_folder_failure)
+    try:
+        get_known_folder_path.argtypes = [
+            ctypes.POINTER(_Guid),
+            ctypes.c_uint32,
+            ctypes.c_void_p,
+            ctypes.POINTER(_PWSTR),
+        ]
+        get_known_folder_path.restype = ctypes.c_long
+        co_task_mem_free.argtypes = [ctypes.c_void_p]
+        co_task_mem_free.restype = None
+    except (AttributeError, TypeError) as error:
+        raise _LocalDataProviderError(known_folder_failure) from error
+
+    path_pointer = _PWSTR()
+    try:
+        try:
+            result = int(
+                get_known_folder_path(
+                    ctypes.byref(_FOLDERID_LOCAL_APP_DATA),
+                    known_folder_flags,
+                    None,
+                    ctypes.byref(path_pointer),
+                )
+            )
+        except OSError as error:
+            raise _LocalDataProviderError(known_folder_failure) from error
+        if result != 0 or not bool(path_pointer):
+            raise _LocalDataProviderError(known_folder_failure)
+        try:
+            root = ctypes.wstring_at(path_pointer)
+        except (OSError, ValueError) as error:
+            raise _LocalDataProviderError(known_folder_failure) from error
+        if not root:
+            raise _LocalDataProviderError(known_folder_failure)
+        return Path(root)
     finally:
-        ctypes.windll.ole32.CoTaskMemFree(path_pointer)
+        if bool(path_pointer):
+            try:
+                co_task_mem_free(ctypes.cast(path_pointer, ctypes.c_void_p))
+            except OSError as error:
+                raise _LocalDataProviderError(known_folder_failure) from error
 
 
 def _probe_log_directory(directory: Path) -> None:
@@ -432,15 +756,112 @@ def _bounded_fatal_value(value: str, *, redact_paths: bool = True) -> str:
 
 
 def _reason_from_error(error: BaseException) -> str:
+    if isinstance(error, _LocalDataProviderError):
+        return error.category
     if isinstance(error, PermissionError):
         return "permission_denied"
+    if isinstance(error, OSError) and error.errno in (errno.EACCES, errno.EPERM):
+        return "permission_denied"
+    if isinstance(error, FileNotFoundError):
+        return "directory_missing"
     if isinstance(error, OSError) and error.errno == errno.ENOSPC:
         return "disk_full"
+    if isinstance(error, OSError) and error.errno == errno.ELOOP:
+        return "directory_replaced"
     if isinstance(error, OSError) and error.errno == errno.ENOTDIR:
         return "directory_unavailable"
     if isinstance(error, OSError) and error.errno == errno.EISDIR:
         return "active_log_unavailable"
     return "directory_unavailable"
+
+
+def _directory_failure_category(error: OSError) -> str:
+    category = _reason_from_error(error)
+    if category in {
+        "directory_missing",
+        "permission_denied",
+        "disk_full",
+        "directory_replaced",
+        "directory_unavailable",
+        "package_identity_unavailable",
+        "known_folder_unavailable",
+        "package_redirection_target_unavailable",
+    }:
+        return category
+    return "directory_unavailable"
+
+
+def _stable_directory_failure(value: object | None) -> str:
+    if value in {
+        "directory_missing",
+        "permission_denied",
+        "disk_full",
+        "directory_replaced",
+        "directory_unavailable",
+        "package_identity_unavailable",
+        "known_folder_unavailable",
+        "package_redirection_target_unavailable",
+    }:
+        return str(value)
+    return "directory_unavailable"
+
+
+def _directory_failure_error(category: str) -> OSError:
+    error_numbers = {
+        "directory_missing": errno.ENOENT,
+        "permission_denied": errno.EACCES,
+        "disk_full": errno.ENOSPC,
+        "directory_replaced": errno.ELOOP,
+        "directory_unavailable": errno.ENOTDIR,
+        "package_identity_unavailable": errno.ENOSYS,
+        "known_folder_unavailable": errno.ENOENT,
+        "package_redirection_target_unavailable": errno.ENOENT,
+    }
+    stable_category = _stable_directory_failure(category)
+    return OSError(error_numbers[stable_category], stable_category)
+
+
+def _directory_status_text(observation: _DiagnosticsDirectoryObservation) -> str:
+    if observation.failure_category is not None:
+        if observation.failure_category == "directory_missing":
+            return "No log directory yet."
+        return f"Unavailable: {_safe_category(observation.failure_category)}"
+    if not observation.exists:
+        return "No log directory yet."
+    if observation.has_logs:
+        return "Available; logs present."
+    return "Available; no logs yet."
+
+
+def _contains_movix_logs(directory: Path) -> bool:
+    return any(
+        path.is_file()
+        and (
+            path.name == _ACTIVE_LOG_NAME
+            or (
+                path.name.startswith(_HISTORY_LOG_PREFIX)
+                and path.suffix == ".log"
+            )
+        )
+        for path in directory.iterdir()
+    )
+
+
+def _safe_category(value: object) -> str:
+    return _safe_product_value(str(value).replace(" ", "_"))
+
+
+def _safe_product_value(value: object) -> str:
+    redacted = _redact_event(str(value))
+    return "".join(
+        "_" if ord(character) < 32 or 127 <= ord(character) <= 159 else character
+        for character in redacted
+    )
+
+
+def _platform_description() -> str:
+    values = [platform.system(), platform.release(), platform.machine()]
+    return _safe_product_value(" ".join(value for value in values if value) or sys.platform)
 
 
 def _utc_now() -> datetime:

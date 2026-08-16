@@ -86,6 +86,7 @@ class CommandId(str, Enum):
     EXPORT_RETRY = "export.retry"
     EXPORT_OPEN_OUTPUT = "export.open_output"
     HELP_ABOUT = "help.about"
+    APPLICATION_SHOW_DIAGNOSTICS = "application.show_diagnostics"
 
 
 class CommandReasonCode(str, Enum):
@@ -155,6 +156,7 @@ class CommandShellEffectKind(str, Enum):
     SHOW_ABOUT = "show_about"
     OPEN_OUTPUT = "open_output"
     CLOSE_APPLICATION = "close_application"
+    SHOW_DIAGNOSTICS = "show_diagnostics"
 
 
 class WorkspaceCommandPendingKind(str, Enum):
@@ -908,6 +910,7 @@ _COMMAND_DEFINITIONS = (
     _definition(CommandId.EXPORT_RETRY, _C, None, _LOCAL, _NONE, _NO_RESUME, "export.retry", (_T, _SLOT), _PRODUCT, "export_retry", "export_start_retry", "export"),
     _definition(CommandId.EXPORT_OPEN_OUTPUT, _C, None, _LOCAL, _NONE, _NO_RESUME, "shell.open_output", (_T,), _PRODUCT, "export_output", "view", "effect"),
     _definition(CommandId.HELP_ABOUT, _G, None, _FORBIDDEN, _NONE, _NO_RESUME, "shell.about", (), _PRODUCT, "workspace", "theme_about", "effect"),
+    _definition(CommandId.APPLICATION_SHOW_DIAGNOSTICS, _G, None, _FORBIDDEN, _NONE, _NO_RESUME, "shell.diagnostics", (), _PRODUCT, "workspace", "theme_about", "effect"),
 )
 
 _COMMAND_REGISTRY = MappingProxyType(
@@ -915,7 +918,7 @@ _COMMAND_REGISTRY = MappingProxyType(
 )
 if (
     tuple(_COMMAND_REGISTRY) != tuple(CommandId)
-    or len(_COMMAND_REGISTRY) != 28
+    or len(_COMMAND_REGISTRY) != 29
     or any(key is not value.command_id for key, value in _COMMAND_REGISTRY.items())
 ):
     raise RuntimeError("Workspace command registry is incomplete or unordered")
@@ -2744,6 +2747,7 @@ _EFFECT_COMMANDS = {
     CommandId.EXPORT_OPEN_PANEL,
     CommandId.EXPORT_OPEN_OUTPUT,
     CommandId.HELP_ABOUT,
+    CommandId.APPLICATION_SHOW_DIAGNOSTICS,
 }
 _EFFECT_KINDS = {
     CommandId.VIEW_THEME_LIGHT: CommandShellEffectKind.ACTIVATE_LIGHT_THEME,
@@ -2752,6 +2756,7 @@ _EFFECT_KINDS = {
     CommandId.EXPORT_OPEN_OUTPUT: CommandShellEffectKind.OPEN_OUTPUT,
     CommandId.HELP_ABOUT: CommandShellEffectKind.SHOW_ABOUT,
     CommandId.APPLICATION_EXIT: CommandShellEffectKind.CLOSE_APPLICATION,
+    CommandId.APPLICATION_SHOW_DIAGNOSTICS: CommandShellEffectKind.SHOW_DIAGNOSTICS,
 }
 _ORIGIN_PURPOSES = {
     CommandId.DOCUMENT_NEW: "document.new.target",

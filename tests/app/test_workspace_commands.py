@@ -1070,11 +1070,11 @@ def test_command_public_api_is_exact_and_package_root_is_unique() -> None:
 def test_registry_enum_reason_and_pending_sets_are_exact() -> None:
     definitions = command_module._COMMAND_DEFINITIONS
     registry = command_module._COMMAND_REGISTRY
-    assert len(definitions) == len(registry) == len(CommandId) == 28
+    assert len(definitions) == len(registry) == len(CommandId) == 29
     assert tuple(item.command_id for item in definitions) == tuple(CommandId)
     assert tuple(registry) == tuple(CommandId)
-    assert len({item.command_id for item in definitions}) == 28
-    assert sum(item.availability.value == "product" for item in definitions) == 22
+    assert len({item.command_id for item in definitions}) == 29
+    assert sum(item.availability.value == "product" for item in definitions) == 23
     assert sum(
         item.availability.value == "feature_unavailable" for item in definitions
     ) == 6
@@ -1085,7 +1085,7 @@ def test_registry_enum_reason_and_pending_sets_are_exact() -> None:
         FocusScope.PREVIEW,
         FocusScope.TEXT_INPUT,
     )
-    assert len(CommandShellEffectKind) == 6
+    assert len(CommandShellEffectKind) == 7
     with pytest.raises(TypeError):
         registry[CommandId.DOCUMENT_NEW] = definitions[0]
     assert len(CommandReasonCode) == len({item.value for item in CommandReasonCode}) == 31
@@ -1733,11 +1733,11 @@ def test_selection_summary_closed_validation(factory, error) -> None:
         factory()
 
 
-def test_workspace_snapshot_has_28_and_per_tab_snapshot_has_21(tmp_path: Path) -> None:
+def test_workspace_snapshot_has_29_and_per_tab_snapshot_has_21(tmp_path: Path) -> None:
     workspace = Workspace()
     router = WorkspaceCommandRouter(workspace)
     empty = router.snapshot()
-    assert len(empty.states) == 28
+    assert len(empty.states) == 29
     assert empty.current_target is None
     assert empty.state_for(CommandId.EDIT_DELETE).reason_code is CommandReasonCode.CURRENT_TAB_REQUIRED
 

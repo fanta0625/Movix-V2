@@ -10,7 +10,7 @@
 - 相关约束：`CKA-REQ-015`、`CKA-SC-002`、`PPC-REQ-007`、`PPC-REQ-033`、`PM-REQ-089`。本文只记录 Windows 当前实现范围的启动阶段和可观察边界，不宣称完整 `CKA-SC-001`、完整无障碍、任何性能基线、Preview 场景或完整 Product 场景已完成。
 - 当前运行事实以 `movix.ui.qt.product_shell.WorkspaceWindow`、`Workspace`、`WorkspaceCommandRouter` 与现有 Qt 契约测试为准；本文不覆盖当前 Workspace Contract。
 - 受限 Debug 设计状态：`REVIEW-DESIGN-RDI-DEBUG-CROSS-PLATFORM-001A6 = Accepted`，接受 `RDI-REQ-067`–`079`、`RDI-SC-031`–`042`、`DESIGN-RDI-DEBUG-EXISTING-TERMINAL-ONLY-REOPEN-001A3` 与 `REPAIR-DESIGN-RDI-DEBUG-CROSS-PLATFORM-TARGET-001A5`；`REVIEW-DESIGN-RDI-DEBUG-TERMINAL-FAIL-FAST-001A8 = Accepted` 正式接受 A7 的运行中终端失效强退策略，A6 其余 Accepted 决定保持不变。该设计只登记设计；固定两跳 Debug launcher 实现已由 `REVIEW-IMPL-WINDOWS-DEBUG-GUI-LAUNCHER-001D7R = Accepted` 接受，lifecycle/fatal-only Diagnostics foundation 已由 `REVIEW-IMPL-LOCAL-DIAGNOSTICS-FOUNDATION-001E1 = Accepted` 接受；本段不宣称完整 Debug、Diagnostics、Product 或发布完成。它保留对 001A2 的 `FreeConsole`、`AllocConsole`、新建 Debug 控制台、三阶段流程和运行中失效处理的 REOPEN，并只覆盖 launcher argv、Qt-free bootstrap 和 Debug terminal effect 边界，不重开 Workspace、Window、Router 或 event loop。
-- Local Diagnostics 实现边界复审状态：`REVIEW-DESIGN-LOCAL-DIAGNOSTICS-IMPLEMENTATION-BOUNDARIES-001C3 = Accepted`；正式接受 C1 Frontier 1/2 与 C2 Frontier 3，C1/C2 的 `DECIDED` 文字继续作为历史记录。`REVIEW-IMPL-WINDOWS-DEBUG-GUI-LAUNCHER-001D7R = Accepted` 已接受固定两跳正式入口，`REVIEW-IMPL-LOCAL-DIAGNOSTICS-FOUNDATION-001E1 = Accepted` 已接受 lifecycle/fatal-only runtime、redaction、file/terminal sink 和唯一 Qt fatal bridge；这些实现随本次 changeset 纳入本地 `v2`。Local Diagnostics view、Copy Summary、Open Log Folder、完整 Product 闭环和版本支持仍未完成，尚未发布。
+- Local Diagnostics 实现边界复审状态：`REVIEW-DESIGN-LOCAL-DIAGNOSTICS-IMPLEMENTATION-BOUNDARIES-001C3 = Accepted`；正式接受 C1 Frontier 1/2 与 C2 Frontier 3，C1/C2 的 `DECIDED` 文字继续作为历史记录。`REVIEW-IMPL-WINDOWS-DEBUG-GUI-LAUNCHER-001D7R = Accepted` 已接受固定两跳正式入口，`REVIEW-IMPL-LOCAL-DIAGNOSTICS-FOUNDATION-001E1 = Accepted` 已接受 lifecycle/fatal-only runtime、redaction、file/terminal sink 和唯一 Qt fatal bridge；当前受限 Local Diagnostics view、Copy Summary、Open Log Folder 已由 001F7 接受，完整 Product 闭环和版本支持仍未完成，尚未发布。
 - Windows Debug launcher discovery 修订：历史 `DESIGN-WINDOWS-DEBUG-GUI-LAUNCHER-001D6 = DECIDED` 保留；`REVIEW-DESIGN-WINDOWS-DEBUG-GUI-LAUNCHER-001D6R = Accepted` 正式接受固定两跳 Windows terminal discovery。该 REVIEW 只 `REOPEN` A6 的 Windows terminal discovery 与 Win32 permission 子集，A8 保持不变，并 `SUPERSEDE` `AttachConsole(ATTACH_PARENT_PROCESS)` 直接父进程路线；`REVIEW-IMPL-WINDOWS-DEBUG-GUI-LAUNCHER-001D7R = Accepted` 已验证 `IMPL-WINDOWS-DEBUG-GUI-LAUNCHER-PARENT-CHAIN-001D7` 的固定两跳正式入口和两项人工 smoke。该实现接受不代表完整 Debug、Diagnostics 或 Product 完成；native launcher 与 Linux Debug 继续 `DEFERRED`，本批不建立 ADR。
 
 ## 2. 目标与非目标
@@ -38,7 +38,7 @@ Welcome 不创建 Project、不写 Project JSON、不拥有 publication/path res
 | 能力 | 唯一 owner | 允许依赖 | 禁止事项 |
 | --- | --- | --- | --- |
 | argv、Debug profile 和 Debug terminal effect（A6/001D6R Accepted 设计） | `movix.application_entry:main`（Accepted 设计 owner；001D7 固定两跳正式入口实现已由 001D7R 定向接受） | Python 标准库；未来 Windows/Linux 共用同一 Debug 命令目标；当前只实现 Windows 固定两跳 discovery、显式 terminal PID attach 与标准流重绑；延迟委托 `movix.ui.qt.application` | 导入 Qt、创建 QApplication/Window/Workspace/Router/event loop；拥有 Project、错误、日志或生命周期真相 |
-| application-level Local Diagnostics runtime、redaction 与 sink lifecycle（B2 `Accepted` 设计；001E1 `Accepted` 实现） | `movix.app` application-global Diagnostics runtime | 标准库、已有 app/domain 纯值；001E1 已接受 runtime/redaction/file/terminal sink 与唯一 Qt fatal bridge，由唯一 Qt composition 注入既有 capability；由 bootstrap 提供一次性 Debug terminal capability | 拥有 Core/Media/Storage/Export 错误、Project/history/dirty/Recovery、Qt Widget 文本或 Win32 terminal effect；Local Diagnostics view、Copy Summary、Open Log Folder 和完整 Product 闭环仍未实现；不进入 API Map |
+| application-level Local Diagnostics runtime、redaction 与 sink lifecycle（B2 `Accepted` 设计；001E1 `Accepted` 实现；001F7 当前产品面 `Accepted`） | `movix.app` application-global Diagnostics runtime | 标准库、已有 app/domain 纯值；001E1 已接受 runtime/redaction/file/terminal sink 与唯一 Qt fatal bridge，由唯一 Qt composition 注入既有 capability；由 bootstrap 提供一次性 Debug terminal capability | 拥有 Core/Media/Storage/Export 错误、Project/history/dirty/Recovery、Qt Widget 文本或 Win32 terminal effect；当前受限 View/Details/Copy/Open Folder 已接入，完整 Product 闭环仍未实现；不进入 API Map |
 | QApplication、Window、Workspace、Router 和 event loop | `movix.ui.qt.application:main`（Accepted composition root） | PySide6、`WorkspaceWindow` | `movix.app` 依赖 PySide6；第二 composition root、第二 Window、第二 Workspace、第二 Router 或第二 event loop |
 | Workspace/tab/page 真相 | `movix.app.Workspace` | Core、ProjectSession、标准库 | Qt widget 反向成为真相；第二 Workspace |
 | New/Open/Close/Exit 语义 | `movix.app.WorkspaceCommandRouter` 与 Workspace lifecycle owner | `movix.app` 公共 API | Welcome 自己实现事务、dialog、publication 或第二 Router |
@@ -49,7 +49,7 @@ Welcome 不创建 Project、不写 Project JSON、不拥有 publication/path res
 
 ### 3.2 唯一正式产品启动方式
 
-第一代 Accepted 基线的 GUI script target 历史上为 `movix.ui.qt.application:main`，它仍是普通模式的 Qt composition owner。当前 `pyproject.toml` 已指向 `movix.application_entry:main`，bootstrap、Diagnostics runtime/redaction/file/terminal sink 和 Qt fatal bridge 随本次 changeset 纳入本地 `v2`；001D7R 已接受固定两跳正式入口，001E1 已接受 lifecycle/fatal-only runtime/file/Qt composition，但 Diagnostics view、Copy Summary、Open Log Folder、手动清理和完整 Product 闭环仍未实现，尚未发布。当前配置形状为：
+第一代 Accepted 基线的 GUI script target 历史上为 `movix.ui.qt.application:main`，它仍是普通模式的 Qt composition owner。当前 `pyproject.toml` 已指向 `movix.application_entry:main`，bootstrap、Diagnostics runtime/redaction/file/terminal sink 和 Qt fatal bridge 随本次 changeset 纳入本地 `v2`；001D7R 已接受固定两跳正式入口，001E1 已接受 lifecycle/fatal-only runtime/file/Qt composition，001F7 已接受当前受限 Diagnostics 产品面；完整 Product 闭环仍未实现，尚未发布。当前配置形状为：
 
 ```toml
 [project.gui-scripts]
@@ -478,3 +478,11 @@ handoff 只携带本次 `DebugProfile` 和不透明 `TerminalCapability`。它�
 入口 bootstrap 不拥有 file writer、redaction、event admission、日志级别或配置，也不把 terminal projection 回灌文件；Debug 不增量写 file log，terminal loss 仍按 A8 在正常 Workspace lifecycle 和 file fallback 前强退。该实现不新增第二入口、第二 Qt composition、公共 API、Project/history/dirty/Recovery/Workspace side effect 或通用异常 owner。
 
 本登记不覆盖或实现 Diagnostics view、Copy Summary、Open Log Folder、手动日志清理、typed domain adapters、stdlib logging adapter、完整 PySide6 minor 矩阵、Linux、完整 Debug/Diagnostics 或 Product。四文件聚焦验证为 `105 passed` 且 PySide6 未跳过；复审当时集成仍未提交、未发布，本登记本身不授权 Git 或发布操作。
+
+## 14.13 REVIEW-IMPL-LOCAL-DIAGNOSTICS-PRODUCT-SURFACE-001F7 Accepted
+
+001F7 接受当前 Windows 产品入口中的 Diagnostics 子集：application composition 只创建一次 Local Diagnostics runtime、一次 fatal bridge 和一个 WorkspaceWindow handoff；Welcome 与 Editor 共享同一 Window Chrome、Product Menu、Diagnostics QAction、WorkspaceCommandRouter、effect executor 和 parented WindowModal dialog。不存在第二入口、第二 QMainWindow、第二 event loop、第二 runtime 或 Debug 路线。
+
+Diagnostics dialog 由 QDialog.open() 异步显示，modal projection 在可交互前发布，finished/异常/关闭与焦点恢复 exactly-once。Copy 需要先展示 redacted preview，取消不写剪贴板，Details 的完整本机路径不会进入 Copy；Open Log Folder 只使用 application-owned runtime 的实际目录及同路径 Retry。所有结果保持 Project、history、dirty、revision、Recovery 和 Workspace lifecycle 不变，未知异常进入唯一 fatal bridge。
+
+用户正式证据 VALIDATE-LOCAL-DIAGNOSTICS-PRODUCT-SURFACE-WINDOWS-001F6 已覆盖 Welcome/Editor、modal、Copy 隐私、Open Folder、焦点与 Project 状态。001F7 不接受完整 Diagnostics/Debug Product、typed adapters、手动清理、诊断包、上传、Linux、完整 PySide6 矩阵或完整 Windows 支持矩阵；也不改变 001E1、001E5、001F5 的既有 Accepted 边界。

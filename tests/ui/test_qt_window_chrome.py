@@ -282,8 +282,11 @@ def test_product_menu_tree_reuses_the_existing_action_objects() -> None:
         )
         assert all(
             action not in chrome.product_menu.actions()
-            for action in window._actions.values()
+            for key, action in window._actions.items()
+            if key != "diagnostics"
         )
+        assert window._actions["diagnostics"] in chrome.product_menu.actions()
+        assert window._actions["diagnostics"].text() == "Diagnostics…"
         assert not any(
             action.text() in {"Minimize window", "Maximize window", "Restore window", "Close window"}
             for action in chrome.product_menu.actions()

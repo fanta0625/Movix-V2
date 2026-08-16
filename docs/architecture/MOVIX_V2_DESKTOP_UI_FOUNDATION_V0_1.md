@@ -12,7 +12,7 @@
 - Theme Foundation 实现及返修审核：`REVIEW-REPAIR-IMPL-DESKTOP-QT-THEME-FOUNDATION-001A = Accepted`
 - 关闭重入修复状态：**Accepted**；`REPAIR-DESKTOP-WINDOW-CLOSE-REENTRANCY-001E = Accepted`。最新证据为定向 `109 passed`、全仓 `2119 passed, 1 skipped`、PySide6/Qt `6.11.1`；唯一 skip 是 Windows `WinError 1314` symlink 权限，用户已通过 Windows 正式产品入口人工测试。
 - 本文是已接受的 Desktop UI Foundation设计基础；002A、B/C、两次resize修复及 004D2/004D3 已 Accepted，Windows Chrome D 当前已实现行为门已关闭。`CLOSEOUT-DESKTOP-APPLICATION-ENTRY-WELCOME-WIN-001G = Accepted` 已同步关闭 Application Entry/Welcome 的 Windows A-D 实现门；这不代表任何Product场景、完整 Desktop UI 或完整平台完成，也不替代Product、Contract、代码或测试真实来源。
-- Local Diagnostics 实现边界复审：`REVIEW-DESIGN-LOCAL-DIAGNOSTICS-IMPLEMENTATION-BOUNDARIES-001C3 = Accepted`；接受 C1 Frontier 1/2 与 C2 Frontier 3，C1/C2 的 `DECIDED` 文字保留为历史记录。`REVIEW-IMPL-WINDOWS-DEBUG-GUI-LAUNCHER-001D7R = Accepted` 已接受固定两跳 Debug launcher，`REVIEW-IMPL-LOCAL-DIAGNOSTICS-FOUNDATION-001E1 = Accepted` 已接受 lifecycle/fatal-only Diagnostics runtime、file/terminal sink 和唯一 Qt fatal bridge；Diagnostics view、Copy Summary、Open Log Folder 和完整 Product 仍未实现，PySide6 版本矩阵仍未完成。
+- Local Diagnostics 实现边界复审：`REVIEW-DESIGN-LOCAL-DIAGNOSTICS-IMPLEMENTATION-BOUNDARIES-001C3 = Accepted`；接受 C1 Frontier 1/2 与 C2 Frontier 3，C1/C2 的 `DECIDED` 文字保留为历史记录。`REVIEW-IMPL-WINDOWS-DEBUG-GUI-LAUNCHER-001D7R = Accepted` 已接受固定两跳 Debug launcher，`REVIEW-IMPL-LOCAL-DIAGNOSTICS-FOUNDATION-001E1 = Accepted` 已接受 lifecycle/fatal-only Diagnostics runtime、file/terminal sink 和唯一 Qt fatal bridge；当前受限 Diagnostics view、Copy Summary、Open Log Folder 已由 `REVIEW-IMPL-LOCAL-DIAGNOSTICS-PRODUCT-SURFACE-001F7 = Accepted` 收口，完整 Product 与 PySide6 版本矩阵仍未完成。
 - 本文只固定第一代 Desktop UI 的长期设计边界、owner、资源边界、布局规则、状态词汇、视觉评审方式和后续批次停止线。
 - 本文不修改Product、Contract、schema、公共API、README或ADR；Theme Foundation、002A与Window Chrome A-D当前状态及证据记录在本文，Application Entry/Welcome Windows D 已按其 app Contract 收口；Recent、视觉/主题和完整平台验证仍按各自门推进。完整无障碍、完整 `CKA-SC-001`、Linux和正式OS矩阵不因本次 Windows 证据完成而关闭。
 
@@ -77,11 +77,11 @@ Spectrum 2 的 direction-only/reference-only 内容只作为文档方向，不�
 
 ```text
 movix.ui.qt.application:main(argv)
-├── application-global `movix.app` Local Diagnostics lifecycle/fatal runtime（B2 与 C1/C2 设计、001E1 实现均已 `Accepted`；view/Copy/Open Log Folder 未实现）
+├── application-global `movix.app` Local Diagnostics lifecycle/fatal runtime（B2 与 C1/C2 设计、001E1 foundation、001F7 当前受限产品面均已 `Accepted`；完整 Product 未完成）
 │   ├── single redaction boundary
 │   ├── file/terminal sink registration（001E1 已实现）
 │   ├── Qt fatal bridge input boundary（001E1 已实现；不拥有 Qt exception truth）
-│   └── view projection handoff（产品 view 尚未实现）
+│   └── view projection handoff（001F7 当前受限 View/Details/Copy/Open Folder 已接入；完整 Product view 未完成）
 └── QApplication
     ├── 唯一 _QtSemanticThemeOwner
     └── 唯一 WorkspaceWindow(QMainWindow)
@@ -494,3 +494,10 @@ Theme Foundation 自动证据为 `1956 collected`、`1955 passed`、`1 skipped`�
 Application Entry/Welcome Windows 收口证据为定向 UI `138 passed`、全仓 `2164 passed、1 skipped`，Python `3.13.14`、PySide6/Qt `6.11.1`，唯一 skip 为既有 `WinError 1314` symlink 权限；用户已通过正式 `movix` 完成完整 Windows 人工矩阵及 Welcome 局部 NVDA 名称/角色/焦点恢复。该证据由 `CLOSEOUT-DESKTOP-APPLICATION-ENTRY-WELCOME-WIN-001G = Accepted` 收口，只记录 `NAV-001`、`NAV-002`、`WP-SC-001`、`WP-SC-002`、`CKA-REQ-015` 和 `PPC-REQ-033` 的限定范围，不宣称完整 Product、`PPC-SC-006`、完整 `CKA-SC-001` 或正式性能基线。
 
 Theme 启动失败中，分类资源/应用失败必须在 show 前阻止半主题窗口启动；未知异常继续传播。单个 sink 失败只恢复该 sink 并记录，不回滚 Workspace、Project、history、revision 或全局 Theme。Timeline/Preview sink 只在物化时延迟注册，使用弱引用失效或明确注销。preflight/Expected Media代码已存在，v0.4-only Media Admission reset已经Accepted，本批原子cutover与正式`movix`入口人工复验已完成；完整Media Product仍未完成。Windows Desktop 实现与当前证据已完成提交。004D3最终证据为定向`63 passed`、相关UI`201 passed`、全仓`2164 passed, 1 skipped`；唯一skip为既有`WinError 1314` symlink权限，PySide6/Qt未跳过，compileall/diff/空白/禁止项扫描通过。正式`movix`已通过caption、双击、System Menu、Win+Arrow/Edge Snap、四边四角resize、modal、菜单与Close人工smoke。系统阴影、fullscreen正式入口、混合DPI、多显示器、High Contrast、NVDA/Narrator、Snap Layout flyout、`CKA-SC-011`及Linux仍未完成或未覆盖；这些限制不否定当前行为门，也不宣称Chrome视觉集成、主题矩阵、Desktop UI或Product完成。
+Theme 启动失败中，分类资源/应用失败必须在 show 前阻止半主题窗口启动；未知异常继续传播。单个 sink 失败只恢复该 sink 并记录，不回滚 Workspace、Project、history、revision 或全局 Theme。Timeline/Preview sink 只在物化时延迟注册，使用弱引用失效或明确注销。preflight/Expected Media代码已存在，v0.4-only Media Admission reset已经Accepted，本批原子cutover与正式`movix`入口人工复验已完成；完整Media Product仍未完成。Windows Desktop 实现与当前证据已完成提交。004D3最终证据为定向`63 passed`、相关UI`201 passed`、全仓`2164 passed, 1 skipped`；唯一skip为既有`WinError 1314` symlink权限，PySide6/Qt未跳过，compileall/diff/空白/禁止项扫描通过。正式`movix`已通过caption、双击、System Menu、Win+Arrow/Edge Snap、四边四角resize、modal、菜单与Close人工smoke。系统阴影、fullscreen正式入口、混合DPI、多显示器、High Contrast、NVDA/Narrator、Snap Layout flyout、`CKA-SC-011`及Linux仍未完成或未覆盖；这些限制不否定当前行为门，也不宣称Chrome视觉集成、主题矩阵、Desktop UI或Product完成。
+
+## 14. REVIEW-IMPL-LOCAL-DIAGNOSTICS-PRODUCT-SURFACE-001F7 Accepted
+
+UI Foundation 当前实现状态同步为：001F7 已接受唯一 Product Menu Diagnostics… action、shared Window Chrome/WorkspaceWindow、唯一 Router/effect executor、application-owned runtime handoff 和 parented WindowModal dialog。modal projection、live reference、失败/finished cleanup 与 focus restore exactly-once；Copy preview/confirm/cancel、Details 权限、Open Folder 同路径 Retry 和 Project/history/dirty/revision/Recovery 不变量均由当前实现与测试覆盖。
+
+该登记不改变 Qt Widgets、唯一 Theme owner、application composition、Workspace/Project owner 或公共 API。用户 VALIDATE-LOCAL-DIAGNOSTICS-PRODUCT-SURFACE-WINDOWS-001F6 已完成 Welcome/Editor 与真实 Windows 交互清单；完整 Diagnostics Product、手动日志清理、诊断包、上传、Linux、完整 PySide6/Windows 矩阵仍属后续门。

@@ -74,7 +74,7 @@ def _run_application(
             diagnostics_runtime.close()
             return 1
         try:
-            window = WorkspaceWindow()
+            window = WorkspaceWindow(_diagnostics_runtime=diagnostics_runtime)
             window._install_semantic_theme_owner(theme_owner)
         except Exception:
             theme_owner._restore_application_visuals()
