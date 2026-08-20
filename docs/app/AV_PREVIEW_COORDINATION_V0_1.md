@@ -395,3 +395,138 @@ Export三份详细Contract、Package API Map、`docs/PROJECT_CONTEXT.md`和`docs
 - Preview不提供Accept Current Media动作。当前产品不提供轻量Media Panel或独立Recheck；正式Import、Replace、Relink和完整Media Panel由后续独立Media产品阶段按各自Accepted Product与Contract实现。
 
 001C3已满足本节的Qt consumer边界：Preview与Export只消费Workspace唯一owner的final batch DTO，Qt旧Accept/legacy/opaque及单work调用方已删除；公共planning由`movix.app.media_observation_planning`拥有并从`movix.app`根入口提供。001D1已完成fixture/example/smoke重建，001D2完整pytest自动门已通过，001D4正式`movix`入口人工复验已通过；v0.4-only Media cutover = `Accepted`，已提交为`21c54e4`。正式Import、Replace、Relink由后续独立Media产品阶段完成，本状态不构成完整Preview Product场景完成。
+
+## 20. REVIEW-DESIGN-LOCAL-DIAGNOSTICS-WORKSPACE-PREVIEW-EXPORT-001G1（FDL-06）Accepted
+
+`REVIEW-DESIGN-LOCAL-DIAGNOSTICS-WORKSPACE-PREVIEW-EXPORT-001G1 = Accepted`。Preview 范围只增加 `preview_admission_failure` 与 `preview_playback_failure` 两类 private typed observation；Preview owner 继续拥有 typed code、generation、device epoch、request identity、Project/source revision、blocked/ERROR、Retry、cancel/stale/closed 与恢复动作。唯一 runtime observer 只旁观，不创建第二 coordinator、decoder、adapter、state 或 callback。
+
+| 路径 | observation / correlation | 不变量 |
+| --- | --- | --- |
+| batch plan、subscribe、delivery、preflight typed blocked 或 caught exception | `preview_admission_failure`；tab/session/runtime generation、Project/source/request revision、batch/subscription、phase/lifecycle | 最终 READY 前不创建 decoder/controller；blocked 文案来自闭集 typed code；不改 Project/history/dirty/revision |
+| `PlaybackError`、worker/port caught exception | `preview_playback_failure`；Preview generation、device epoch、request identity、kind/code/phase | 只有 ERROR 启用 Retry；Retry 建立新 generation；stale/closed result 不覆盖当前 state |
+| terminal 后 worker/port late exception | Debug-only `late_discarded` | 不复活 frame/error/delivery/callback，不推进 generation/device epoch/request |
+| success、用户取消、policy disabled、stale、closed、正常 late result | 不建立泛化 observation | 继续由现有 Preview 状态机丢弃或投影，不伪装为错误 |
+
+Preview panel 正常展示的媒体 target/path 属于 Preview 功能界面和本 Contract 的节目/媒体投影权限，不是 Local Diagnostics sink，FDL-06 不删除或降阶该正常信息。只清理错误消息、Diagnostics projection 与 raw bypass；普通 UI 不显示 exception message、Media stack 或 raw diagnostics，用户文案只从 typed code 映射。File/View/Copy 只取得稳定 code/phase/lifecycle/alias，Debug 才可取得已验证完整 identity 与过滤 exception metadata。
+
+顺序批 `001G2C` 覆盖正式 Workspace Preview admission，`001G2D` 覆盖正式 Preview worker/playback；每批少于两小时，并分别验证 final admission、generation/device epoch/request、ERROR-only Retry、stale/closed/late 隔离与 raw 路线删除。当前未接正式 Workspace composition 的旧 Preview adapter继续 `DEFERRED`，不在这两批顺便清理，也不得成为第二 observer 或 fallback。FDL-06 尚未实施。
+
+## 21. REPAIR-DESIGN-LOCAL-DIAGNOSTICS-PREVIEW-G2C-SCOPE-001G2CR Accepted
+
+`REPAIR-DESIGN-LOCAL-DIAGNOSTICS-PREVIEW-G2C-SCOPE-001G2CR = Accepted`（2026-08-18）。本节正式 `REOPEN` §20 对 Preview admission 的未锁定字段/入口 grammar，以及 Local Diagnostics Runtime §28.3 的 original `001G2C` file table；纠正后的完整六源五测范围、闭集和 Entry grammar 由 [Local Diagnostics Runtime v0.1](LOCAL_DIAGNOSTICS_RUNTIME_V0_1.md) §34 拥有。本节不表示 Preview admission 已实施，也不改变 §20 对 `preview_playback_failure` 延后至 `001G2D` 的决定。
+
+直接 Product 锚点只取 `RDI-REQ-074`–`RDI-REQ-079`、`RDI-SC-037`–`RDI-SC-041`，以及 Preview admission 适用子集 `PM-REQ-079`–`PM-REQ-083`、`PM-SC-027`、`PM-SC-028`、`PM-SC-030`、`PM-SC-031`、`PM-SC-033`。本登记不宣称完整 Preview Monitoring Product、播放 worker、Source Monitor、`PM-SC-034`–`PM-SC-044`、Export、Theme 或 FDL-07 完成。
+
+### 21.1 纠正后的 admission owner 与范围
+
+Preview 每标签 runtime 仍拥有 admission state、request revision、runtime generation、source context、cancel/stale/closed、恢复动作和 Project 不变量。唯一 application-private Diagnostics observer 只从 Preview runtime 接收已经由 owner 签发的 typed observation 或同 phase 的瞬时 caught exception；它不创建 Preview coordinator、decoder、controller、subscription、callback 或新的 state。`product_shell.py` 只把同一 observer 对每标签 Preview runtime 传递一次；不得创建第二 observer/runtime/writer/redactor，也不得读取 current tab 或 Widget 文本来补 correlation。
+
+纠正后的 G2C 由原三份 Preview admission 源码/测试加上真实接线的 `src/movix/app/_local_diagnostics.py`、`src/movix/application_entry.py`、`src/movix/ui/qt/product_shell.py` 和 `tests/app/test_local_diagnostics_runtime.py`、`tests/test_application_entry.py` 组成。播放 worker、Preview panel、`src/movix/ui/qt/application.py`、Export、Theme 和新文件均不在范围内。
+
+### 21.2 phase、typed blocked 与 caught exception
+
+`preview_admission_failure` 的 `source` 固定为 `preview`，`origin` 固定为 `workspace_preview_runtime`，phase 只允许 `plan`、`subscribe`、`delivery`、`preflight`。严格 code/lifecycle 闭集如下；每个 code 只能使用同行组合：
+
+| phase | typed blocked | typed lifecycle | caught exception code | caught lifecycle |
+| --- | --- | --- | --- | --- |
+| `plan` | 现有 `ProgramInvalidCode`、`ProgramUnsupportedCode`、`ProgramUnknownCode` 的全部 `.value` | `blocked` | `preview_plan_exception` | `failed` |
+| `subscribe` | 空集 | 不适用 | `preview_subscribe_exception` | `failed` |
+| `delivery` | `MediaObservationFailureReason` 中除 `cancelled`/`stale`/`closed` 外的全部 failure `.value` | `failed` | `preview_delivery_exception` | `failed` |
+| `preflight` | 现有 `ProgramPreflightBlockedCode` 与 `ProgramPreflightInvalidCode` 的全部 `.value` | `blocked` | `preview_preflight_exception` | `failed` |
+
+完整 literal code list、`batch`/`batch_revision`/`subscription` sentinel、异常 body、四 profile 和 Application Entry grammar 以 Local Diagnostics Runtime §34 为唯一 authority。`ProgramPreflightStaleCode`、Media 的 `cancelled`/`stale`/`closed`、`pending`/`ready`/成功、用户取消、policy disabled 与正常 late delivery 均不建立 observation。任何 caught exception 在原业务已 terminal 后只能成为 Debug-only `lifecycle=terminal`、`late_discarded=true`，不复活 subscription/callback/decoder/controller 或业务终态。
+
+### 21.3 exact correlation、READY gate 与 UI
+
+每条 observation 必须来自同一 immutable origin，并携带 exact `tab_id`、`session_id`、`runtime_id`、`runtime_generation`、`project_id`/`project_revision`、`source_context_id`/`source_context_revision`、`request_id`/`request_revision`。delivery/preflight 还必须携带 owner-issued batch/evidence-set identity、batch revision 和 subscription identity；plan/subscribe 只能按 §34 规定使用尚未建立 owner identity 的 `-` sentinel。不得读取 current tab、Widget、panel 文本、Project path 或异常文本补值。
+
+只有 `ProgramPreflightReady` 才允许创建 decoder/controller 和后续 playback stack；plan、subscribe、delivery、preflight blocked/exception、cancel、stale、closed 不修改 Project/history/dirty/revision。Preview UI 只能按闭集 typed code 使用稳定文案，删除 `str(error)`、`failure.message`、`str(issue)` 和任何 raw provider/OS 文本透传。Preview 正常媒体 target/path 仍属于 Preview 功能界面，继续保留，不进入 Diagnostics sink。
+
+本节是设计登记，不发布源码提示词；实施门仍是 Local Diagnostics Runtime §34.8 的六源五测聚焦验证。当前实现状态继续为 `001G2C` 尚未开始、`001G2D` 尚未开始，FDL-07 尚未开始。
+
+## 22. REVIEW-IMPL-LOCAL-DIAGNOSTICS-PREVIEW-ADMISSION-001G2C Accepted
+
+`REVIEW-IMPL-LOCAL-DIAGNOSTICS-PREVIEW-ADMISSION-001G2C = Accepted`（2026-08-18）。本次只接受 Preview admission 的四 phase 实施：plan、subscribe、delivery、preflight 的既定 typed/caught 闭集、冻结 admission correlation、blocked/failed/terminal late 生命周期与 READY gate。有效 admission 的 caught exception 为 `failed`；stale/closed/terminal late 只进入 Debug `late_discarded=true`，不进入 File/View/Details/Copy，也不改变 Preview、Project/history/dirty/revision 或其他业务终态。
+
+实现保持每标签 Preview owner、同一 application-private observer/runtime/writer/redactor 与既有 composition；刷新和双 tab 使用独立冻结 correlation。Preview UI 与 Diagnostics 只使用稳定 typed code 文案和过滤后的安全 projection；Entry 只接受已登记 Preview family，并拒绝 `=`、控制字符、非 ASCII、额外字段和结构注入，同时允许 frame 文件名内部 ASCII 空格。未接入 `preview_playback_failure`、playback worker、Export、Theme、公共 API 或第二路线。
+
+既有回流证据（本轮不重跑）为六份源码 `py_compile` 通过及五份聚焦测试合计 `247 passed`。retired admission/correlation 未显式回收，仍是 FDL-07 非阻塞资源审计风险。完整 Preview、playback、Export、Theme、FDL-07、正式入口 smoke、Linux 和完整 PySide6 矩阵仍未接受；唯一下一门为尚未开始的 `001G2D`。
+## 23. REPAIR-DESIGN-LOCAL-DIAGNOSTICS-PREVIEW-PLAYBACK-G2D-SCOPE-001G2DR Accepted
+
+`REPAIR-DESIGN-LOCAL-DIAGNOSTICS-PREVIEW-PLAYBACK-G2D-SCOPE-001G2DR = Accepted`（2026-08-18）。本节显式 `REOPEN` §20 中尚未可实施的 `preview_playback_failure` 行为，并 `SUPERSEDE` 其未封闭的 playback Diagnostics 边界。Local Diagnostics Runtime §36 拥有 observer、四 profile 和文件表；本节拥有 Preview coordinator、audio/video worker、playback port 的 typed error、caught exception、state admission 与 terminal-late 不变量；Application Entry §14.25 拥有独立 playback Debug grammar。三处必须保持同一 closed set，本节不表示源码、测试或完整 Preview Product 已实施。
+
+直接 Product 锚点只取已经 Accepted 的 `RDI-REQ-074`–`079`、`RDI-SC-037`–`041`、`PM-REQ-079`–`083`、`PM-SC-029`、`PM-SC-032`、`PM-SC-033`。本节不新增 Preview/Export/Theme/Project 选择，不改变 `movix.app` 依赖方向、公共 API、`PlaybackError` foundation owner、Project/history/dirty 或已有 Qt composition。
+
+### 23.1 owner、边界与唯一 failure handoff
+
+`AVPreviewCoordinator` 是每标签连续 position、requested intent、`PlaybackStatus`/`VisualStatus`、frame/error、generation、device epoch、request 和 close progress 的唯一 owner。`AudioDecoderPort`、`VideoDecoderPort`、`AudioDevicePort` 与 `PlaybackClockPort` 只拥有各自 transient runtime I/O；audio/video worker 只拥有一项 exact request 的执行，不拥有 Preview state、Project、history、Diagnostics 或 UI callback。`av_preview_controller.py` 只连接既有 typed signal 并把结果交回 coordinator；`preview_panel.py` 只投影 state。
+
+唯一 playback failure handoff 为：
+
+```text
+coordinator / worker / port
+    -> typed PlaybackError or one transient caught exception
+    -> same application-private Diagnostics observer
+    -> one LocalDiagnosticsRuntime writer/redactor and its profiles
+```
+
+worker/port 不得直接写日志、调用 observer、读取 current tab、读取 panel 文本或生成第二 callback。`PlaybackError.message`、`PlaybackError.details`、`PlaybackPortFailure.message` 和 caught exception instance 只在 owner boundary 内瞬时存在；它们不能进入 `AVPreviewState.diagnostics`、Preview UI、File/View/Details/Copy 或未经 redaction 的 Debug。`PlaybackWorkerFinished`、audio underrun、clock epoch discontinuity 和 hard rebuffer 是正常 state-machine signals，不是 failure observation。
+
+### 23.2 `PlaybackError` kind/code/phase 完整闭集
+
+`PlaybackErrorKind` 固定为 `core`、`media`、`audio_device`、`playback`。`phase` 固定为 `coordinator`、`audio_worker`、`video_worker`、`port`；phase 是实际捕获 owner boundary，不是收到 error 的下游函数名。以下表是唯一 recognized typed `PlaybackError` 闭集：
+
+| phase | kind | exact code closed set |
+| --- | --- | --- |
+| `coordinator` | `core` | `invalid_project`、`invalid_time`、`frame_misaligned`、`unsupported_conform`、`unsupported_operation` |
+| `coordinator` | `media` | `media_binding_missing` |
+| `coordinator` | `audio_device` | `audio_output_device_missing`、`audio_output_fatal` |
+| `coordinator` | `playback` | `playback_audio_decoder_missing`、`playback_audio_result_mismatch`、`playback_buffer_discontinuity`、`playback_buffer_identity_mismatch`、`playback_buffer_payload_invalid`、`playback_clock_invalid`、`playback_plan_invalid`、`playback_plan_no_progress` |
+| `audio_worker` | `media` | `media_access_denied`、`media_audio_layout_unsupported`、`media_audio_pts_discontinuity`、`media_audio_sample_mapping_invalid`、`media_audio_sample_rate_mismatch`、`media_audio_sample_unavailable`、`media_audio_timing_unavailable`、`media_binding_id_mismatch`、`media_binding_index_missing`、`media_binding_kind_mismatch`、`media_binding_missing`、`media_decode_failed`、`media_dependency_missing`、`media_file_missing`、`media_not_file`、`media_open_failed`、`media_presentation_offset_mismatch`、`media_resample_failed`、`media_resample_output_short`、`media_resample_phase_unrepresentable`、`media_seek_failed` |
+| `video_worker` | `media` | `media_access_denied`、`media_binding_id_mismatch`、`media_binding_index_missing`、`media_binding_kind_mismatch`、`media_binding_missing`、`media_decode_failed`、`media_dependency_missing`、`media_file_missing`、`media_frame_unavailable`、`media_image_conversion_failed`、`media_not_file`、`media_open_failed`、`media_seek_failed`、`media_target_not_addressable`、`media_time_out_of_range`、`media_timing_unavailable`、`unsupported_media_target` |
+| `port` | `audio_device` | `audio_output_device_missing`、`audio_output_fatal`、`audio_output_format_unsupported`、`audio_output_io_failed`、`audio_output_open_failed` |
+| `port` | `media` | `media_target_not_addressable`、`unsupported_media_target` |
+| `port` | `playback` | `playback_buffer_discontinuity`、`playback_buffer_payload_invalid`、`playback_clock_invalid`、`playback_device_epoch_mismatch` |
+
+`audio_worker` 的 media 集合必须覆盖当前 `media.playback_audio`、PyAV dependency、binding、sample mapping、resampling、seek、open/path failure；`video_worker` 的集合必须覆盖当前 `real_media.py` decode path。`port` 覆盖四个 port Protocol 的同步边界；未识别的 `PlaybackPortFailure.kind/code` 必须 fail closed，不能沿用任意 `code` 或当前 `invalid_media_uri` fallback。未知未来 code、异常 message、provider/OS 文本和内部 details 均不属于本闭集。
+
+### 23.3 caught exception 闭集与准入
+
+若 owner 在 typed normalization 之外捕获未知 exception，只能使用下表 code；没有第五个 generic code，也不能用异常类名、`str(error)` 或 `error.code` 替代 stable code：
+
+| phase | caught code | active lifecycle | terminal-late lifecycle |
+| --- | --- | --- | --- |
+| `coordinator` | `preview_playback_coordinator_exception` | `failed` | `terminal`，仅 Debug，`late_discarded=true` |
+| `audio_worker` | `preview_playback_audio_worker_exception` | `failed` | `terminal`，仅 Debug，`late_discarded=true` |
+| `video_worker` | `preview_playback_video_worker_exception` | `failed` | `terminal`，仅 Debug，`late_discarded=true` |
+| `port` | `preview_playback_port_exception` | `failed` | `terminal`，仅 Debug，`late_discarded=true` |
+
+当前 audio/video generic decode catch 已能归一为 typed `media_decode_failed`；它不能同时发出 caught row。`AudioDecodeCancelled`、用户 cancel、port close 和正常 worker finish 都不是 caught failure。`PlaybackPortFailure` 只有在 §23.2 的 exact pair 内才是 typed；未知 pair 进入 `preview_playback_port_exception`，但不得保留未知 raw code。
+
+有效 active typed/caught input 必须满足：
+
+1. `tab/session/runtime/runtime_generation`、`project/project_revision`、`source_context/source_context_revision`、`request/request_revision` 来自同一 immutable Preview runtime origin；这些 alias 不得从 current tab、Widget、panel、Project path 或异常文本补齐。
+2. `generation` 等于 coordinator 当前 generation。seek、refresh、retry、edit/refresh 和 close 建立新 generation；worker、port、controller 和 observer 都不能推进 generation。
+3. `device_epoch` 等于 coordinator 当前 epoch。audio reset、seek/edit 设备重建、underrun/discontinuity recovery 和 close 的 epoch 变化只由 coordinator 拥有。video worker 的输入 `0` 只允许作为 owner 已知 sentinel，进入 Diagnostics 前必须归一化到当前 coordinator epoch。
+4. `request_identity` 必须是 owner-issued safe alias。audio 必须匹配 exact `(generation, device_epoch, request_id)`；video 必须匹配 exact generation、timeline sample/clip request；port failure 必须绑定当前 coordinator operation。alias 不能包含 raw path、PCM/frame bytes、provider/OS 文本或 exception message。
+5. runtime 未 `closing`/`closed`，当前 request 仍 active，state 不在 `ended`、`error`、`closed` terminal 集合内；`PlaybackError` 的 kind/code/phase 和 caught row 必须与本节闭集相符。
+
+任一 generation、epoch、request、tab/session/runtime origin 或 phase 不匹配时，coordinator 只能返回当前 state，不得调用 observer 或 UI callback。`PlaybackError.device_epoch=0` 不是 canonical identity；`PlaybackPortFailure` 没有自己的 generation/epoch，必须由当前 owner 在同步边界补入并再次校验。
+
+### 23.4 state、Retry 与 terminal-late 不变量
+
+普通成功 frame、PCM、audio-device observation、worker finished、Pause/Stop、用户 cancel、policy disabled、admission failure、stale result、closed result 和正常 late result均不创建 `preview_playback_failure`。`PlaybackWorkerFinished` 不能因为带有 generation/device epoch 就写成 Diagnostics event；它只参与既有 worker lifecycle cleanup。
+
+当前 exact typed failure 或 active caught exception才能让 coordinator 进入 `PlaybackStatus.ERROR`/`VisualStatus.ERROR`，清除当前 frame/request、取消当前 worker、使当前 device epoch失效并保留稳定位置；不得修改 Project/history/dirty。Retry 只有在当前 `ERROR` 且用户明确触发时可用，且必须先建立新 generation/new request；非 ERROR 的 Retry 是 no-op，不记录 observation。
+
+已进入 `ended`、`error` 或 `closed` 后才捕获的 exception 只允许 Debug `lifecycle=terminal`、`late_discarded=true`。它不进入 File/View/Details/Copy，不复活 state、frame、error、callback、Retry、request、generation 或 device epoch。已终态后到达 typed `PlaybackError`/recognized port failure 直接丢弃，也不得被改写为 caught exception。stale、closed 或取消后但尚未 terminal 的 late exception是正常 late，全部丢弃。
+
+### 23.5 UI、observer 与 G2D 实施边界
+
+Preview UI 只从本节完整 typed code map取stable label；不得显示或读取 `PlaybackError.message`、`PlaybackError.details`、`PlaybackPortFailure.message`、exception object、raw `AVPreviewState.diagnostics`、provider/OS text或未过滤 Media stack。正常 media target/path继续是Preview功能界面的用户事实，不属于Diagnostics profile。
+
+File/View/Details/Copy只允许 `source/category/code/phase/lifecycle`、run 和受限 alias correlation；Debug才允许同一redactor过滤后的 kind、完整 owner correlation、generation/device epoch/request alias、exception type/chain/frame和安全技术metadata。任何 raw message、`repr`、`args`、`notes`、locals、source line、secret/token/credential、Project JSON、媒体内容和未过滤 provider/OS 原文都禁止。唯一 observer/runtime/writer/redactor以及既有 Workspace/Preview composition保持不变。
+
+corrected `001G2D` 的实现文件表、直接测试 owner、Entry playback grammar和停止线以 [Local Diagnostics Runtime v0.1](LOCAL_DIAGNOSTICS_RUNTIME_V0_1.md) §36 与 [Desktop Application Entry & Welcome v0.1](DESKTOP_APPLICATION_ENTRY_WELCOME_V0_1.md) §14.25 为准。只允许 8 份源码、7 份测试；不得接入旧 Preview adapter、Export、Theme、Project mutation、`src/movix/ui/qt/application.py`、新文件、公共 API、第二 observer、fallback 或 FDL-07。
+
+本节登记的是设计 Contract，不运行 pytest、py_compile、GUI、`movix` 或 `movix --debug`，不表示 playback 已实施。G2C 已接受的 admission grammar、batch/subscription correlation 和 READY gate继续有效；playback grammar必须独立且拒绝 admission字段，不能通过扩大现有 parser 偷渡未来 category。

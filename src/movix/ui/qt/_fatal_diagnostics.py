@@ -35,7 +35,7 @@ class _FatalDiagnosticsApplication(_QtApplication):
         except BaseException as error:
             bridge = self._fatal_diagnostics_bridge
             if bridge is not None:
-                bridge._handle_exception(type(error), error.__traceback__)
+                bridge._handle_exception(type(error), error.__traceback__, error)
             raise
 
 
@@ -85,15 +85,16 @@ class _FatalDiagnosticsBridge:
     def _handle_sys_excepthook(
         self,
         exception_type: type[BaseException],
-        _exception_value: BaseException,
+        exception_value: BaseException,
         traceback: TracebackType | None,
     ) -> None:
-        self._handle_exception(exception_type, traceback)
+        self._handle_exception(exception_type, traceback, exception_value)
 
     def _handle_exception(
         self,
         exception_type: type[BaseException],
         traceback: TracebackType | None,
+        exception: BaseException | None = None,
     ) -> None:
         if self._fatal_latched:
             return
@@ -102,6 +103,7 @@ class _FatalDiagnosticsBridge:
             fatal_input = _FatalExceptionInput(
                 exception_type=exception_type,
                 traceback=traceback,
+                exception=exception,
             )
             self._diagnostics_runtime._record_fatal_exception(fatal_input)
         except BaseException:

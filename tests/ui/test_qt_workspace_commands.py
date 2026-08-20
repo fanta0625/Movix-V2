@@ -47,6 +47,7 @@ from movix.ui.qt._workspace_command_effect_executor import (
 from movix.ui.qt._workspace_command_interaction import (
     _WorkspaceCommandInteraction,
 )
+from movix.app.workspace_commands import _workspace_caught_error_text
 from tests.compiler.test_simple_plan import make_plan
 from tests.core.support import project_document_context
 from tests.preflight.expected_media_support import expected_media_baseline
@@ -771,6 +772,65 @@ def test_export_panel_effect_refresh_failure_never_replays_visibility_sink(
     assert calls == 1
     assert not panel.isHidden()
     assert executor._ledger[result.shell_effect.effect_id] is replay
+    _dispose(window)
+
+
+def test_shell_effect_failure_uses_stable_workspace_caught_diagnostic(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _app()
+    window = WorkspaceWindow()
+    _new_project(window, tmp_path / "shell-effect-failure.movix")
+    router = window._command_router
+    observations = []
+
+    def capture_caught_exception(**kwargs) -> bool:
+        observations.append(kwargs)
+        return True
+
+    monkeypatch.setattr(
+        router,
+        "_observe_workspace_caught_exception",
+        capture_caught_exception,
+    )
+    snapshot = router.snapshot()
+    result = router.dispatch(
+        WorkspaceCommandInvocation(
+            "shell-effect-failure",
+            CommandId.EXPORT_OPEN_PANEL,
+            snapshot.workspace_revision,
+            target=snapshot.current_target,
+        )
+    )
+
+    executor = _WorkspaceCommandEffectExecutor(
+        window,
+        router,
+        refresh_callback=lambda *_args: None,
+        panel_callback=lambda _effect: (_ for _ in ()).throw(
+            RuntimeError("RAW_SHELL_EFFECT_MESSAGE")
+        ),
+        theme_callback=lambda _effect: False,
+        close_callback=lambda: None,
+    )
+    outcome = executor.consume(result)
+
+    assert not outcome.succeeded
+    assert outcome.detail == _workspace_caught_error_text(
+        "workspace_shell_effect_failed"
+    )
+    assert (
+        outcome.detail
+        == "A workspace shell effect failed. Investigate this issue in Diagnostics."
+    )
+    assert len(observations) == 1
+    observation = observations[0]
+    assert observation["code"] == "workspace_shell_effect_failed"
+    assert observation["phase"] == "shell_effect"
+    assert observation["effect_kind"] == "set_export_panel_visible"
+    assert isinstance(observation["exception"], RuntimeError)
+    assert "RAW_SHELL_EFFECT_MESSAGE" not in outcome.detail
     _dispose(window)
 
 

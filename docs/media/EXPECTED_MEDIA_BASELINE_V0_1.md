@@ -1028,3 +1028,28 @@ Preview与Export都只消费同一个final `ReadyBatch | FailedBatch` DTO，并�
 - 未报告异常。
 
 本节只登记本批实际覆盖的人工证据。v0.4-only Media cutover = `Accepted`，结果已提交为`21c54e4`但`integration/expected-media-v04`尚未合并或发布；该证据不得扩写为完整Media Product完成。正式Import、Replace、Relink和完整Media Panel仍属于后续独立Media产品阶段。
+
+### 20.1 REVIEW-DESIGN-DEBUG-TECHNICAL-PROJECTION-TYPED-OBSERVATION-001F8（FDL-03）Accepted
+
+`REVIEW-DESIGN-DEBUG-TECHNICAL-PROJECTION-TYPED-OBSERVATION-001F8 = Accepted` 只为本 Contract 的异步 observation owner 收口 Diagnostics source 边界。它 `REOPEN` 既有 worker/continuation 异常只作为 raw logging side effect、以及 Debug 只能得到已接纳产品事件的解释；它 `SUPERSEDE WITH runtime-owned private structured observation source through the Local Diagnostics Runtime §25 canonical pipeline`。本节的 `MediaObservationOwner`、work/batch provenance、delivery、revision、取消、stale、closed、subscriber release 与“不重投、不复活终态”规则不重开。
+
+`movix.media` 不导入 `movix.app`。FDL-05 中 Media 只能向 stdlib source logger 发出固定登记 message、已验证结构字段和瞬时 `exc_info`；它不得发送自由文本、`args`、`stack_info`、未登记属性、路径/Project/AI/媒体原文或自行格式化的 stack。runtime-owned private `LogRecord` input adapter 在格式化前拒绝这些非法材料，并且是唯一 consuming handler、redactor、terminal/file writer owner。source logger 为 no-runtime 场景可有 `NullHandler` 阻止 root/`lastResort` raw 输出，但它不是 sink、writer、redactor、adapter 或第二异常出口；runtime handler 禁止 root/raw propagation，关闭时 exactly-once 移除且不改写应用 root logging 配置。
+
+| 异常阶段 | Media owner 与业务结果 | 结构化 observation | 产品 sink | Debug sink | 取消、stale、closed 与迟到异常 |
+| --- | --- | --- | --- | --- | --- |
+| worker execution | `MediaObservationOwner` 保持既有 worker-failed delivery 规则 | `media_worker_execution_failure` | file/View/Copy 仅稳定受限摘要；普通 Media/Preview UI 无 traceback | 允许经过唯一过滤的 chain、frame metadata、完整本机路径、origin/revision/phase/code | cancel 不交付；stale/closed 不改终态；late-discarded 仅受限观察 |
+| delivery construction | owner 保持既有 typed fallback failed delivery | `media_delivery_construction_failure` | 同上 | 同上 | 不重投、不复活；release/revision 保持既有规则 |
+| continuation dispatch | owner 已发布 delivery；consumer callback 不能破坏 owner state | `media_continuation_dispatch_failure` | 只受限摘要，不改已发布的 UI/业务 delivery | 同上 | 不重试；exactly-once release 与终态不变 |
+| batch continuation dispatch | owner 已发布 batch；callback 不能破坏 batch state | `media_batch_continuation_dispatch_failure` | 只受限摘要，不改已发布 batch | 同上 | 不重试、不复活；late callback 不改终态 |
+
+四类异常不得因删除 raw logging 而静默消失，且不得把 traceback 放入普通 Media、Preview 或 Workspace UI。Debug 仍禁止 frame locals、source line、原始 `repr`/`args`/`notes`、secret/token/credential/certificate、媒体字节、完整 Project/JSON、AI 原文和未经处理 provider/OS 原文；资源超限必须有显式截断标记。file/View/Copy 绝不接收 Debug 原文，也没有自动 file、Copy、上传或遥测副作用。
+
+本节的设计时状态曾保留四处 raw Media logger bypass，故 §20.1 本身不是实现完成声明。其 FDL-05 原子删除条件现已由 §20.2 的 001G0 接受；FDL-06 才能让 Workspace/Preview/Export 消费稳定 observation，FDL-07 才能运行全量、四 sink 和正式 GUI/Debug smoke。
+
+### 20.2 REVIEW-IMPL-LOCAL-DIAGNOSTICS-MEDIA-ADAPTER-001G0（FDL-05）Accepted
+
+`REVIEW-IMPL-LOCAL-DIAGNOSTICS-MEDIA-ADAPTER-001G0 = Accepted`（2026-08-17）。`MediaObservationOwner` 已在同一 changeset 将 worker execution、delivery construction、continuation dispatch 与 batch continuation dispatch 四处 raw `_LOGGER.exception` bypass 原子替换为固定 message、封闭结构字段及瞬时 `exc_info`；当前 raw bypass 为零。`movix.media` 不导入 `movix.app`，无 runtime 时 source `NullHandler` 与禁止 propagation 阻止 root、`lastResort` 或 stderr raw 泄露，但不构成 sink、writer、redactor、adapter 或第二异常出口。
+
+四类异常只增加受限 observation，不改变本 Contract 的业务 owner 与结果。worker failure 继续按既有规则构造 delivery；delivery construction failure 继续产生原有 typed failed fallback；continuation 与 batch continuation failure 不重试、不重投、不破坏已发布 delivery。cancel 不交付，stale/closed、late callback、revision、batch provenance、subscriber release 与终态规则保持；worker 的 stale/closed late exception 只记录 `late_discarded`，不会复活 delivery、batch、revision 或 callback。
+
+唯一 runtime private adapter 与四 profile 的准入、过滤和输出细节归 Local Diagnostics Runtime §27；file/View/Copy 只获得稳定受限摘要，Debug 才可获得过滤后的 exception chain、frame metadata 与完整安全本机路径，既定敏感禁止项和显式截断保持。本接受不包含 Workspace/Preview/Export adapter、完整 typed domain、完整 Product、正式 smoke，或仓库中非 Media stdlib logging 的清理。FDL-05R 的既有回流证据为聚焦 pytest `160 passed`、相关生产文件 `py_compile` 与 diff 检查通过；本次文档复审未重新运行 pytest、GUI、`movix` 或 `movix --debug`。唯一下一门是尚未开始的 FDL-06。

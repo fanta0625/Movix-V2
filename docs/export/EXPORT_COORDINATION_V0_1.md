@@ -249,3 +249,18 @@ python examples\timeline_viewer.py tests\fixtures\media\av_sync_preview_project.
 - 不存在Accept Current Media恢复动作、legacy/opaque resolver、其他stream或路径fallback。用户恢复路径只能是正式Import、Replace、Relink或修复环境后重新观察；Relink不重置expected baseline。
 
 本节只替换媒体admission边界，不改变job identity、cancel/retry、receipt、atomic publish、global lease或Close/Exit owner。001D2已验证v0.4-only reader、Preview、Export与Workspace旧路线删除及全量自动行为；001D4正式`movix`入口人工复验已通过，v0.4-only Media cutover = `Accepted`，已提交为`21c54e4`；本证据不构成完整Export / Delivery Product完成。
+
+## 14. REVIEW-DESIGN-LOCAL-DIAGNOSTICS-WORKSPACE-PREVIEW-EXPORT-001G1（FDL-06）Accepted
+
+`REVIEW-DESIGN-LOCAL-DIAGNOSTICS-WORKSPACE-PREVIEW-EXPORT-001G1 = Accepted`。Export 范围只增加 `export_preflight_or_plan_failure` 与 `export_backend_failure` 两类 private typed observation；Export owner 继续拥有 immutable request、typed error/code、phase、job、lease、cancel、Retry、stale、terminal、receipt 与恢复动作。唯一 runtime observer 只旁观，不创建第二 coordinator/backend/job/lease owner、writer 或 failure route。
+
+| 路径 | observation / correlation | 不变量 |
+| --- | --- | --- |
+| batch plan/subscribe/wait、preflight 或 plan typed blocked/caught exception | `export_preflight_or_plan_failure`；tab/session/runtime generation、Project/source/request revision、batch/subscription、request/job（如已建立）、phase/lifecycle | READY/valid plan 前不 submit backend；未绑定 job 的 lease按原规则释放；不写 Project/history/dirty |
+| coordinator/backend/job typed failure 或 caught exception | `export_backend_failure`；immutable request、job、lease、backend phase/lifecycle | cancel intent 非 terminal；error/cancelled Retry 建立新 job identity；stale event 不改当前 job |
+| terminal 后 late exception | Debug-only `late_discarded` | 不复活 job/receipt/callback，不重复释放 lease，不重启 backend |
+| success、用户拒绝覆盖/取消、policy disabled、stale、closed、正常 late result | 不建立泛化 observation | 保持原 Export UI 与任务状态，不伪装为错误 |
+
+用户明确选择的 Export target path、Panel 中冻结任务目标和 completed receipt 路径继续属于 Export 原功能 Contract 权限，不是 Local Diagnostics sink，FDL-06 不删除。只清理错误消息、Diagnostics projection 与 raw provider/OS 文本旁路；普通 UI 文案只从闭集 typed code 映射。File/View/Copy 只取得稳定 code/phase/lifecycle/alias，Debug 才可取得已验证完整 job/lease/request identity 与过滤 exception metadata。
+
+顺序批 `001G2E` 覆盖正式 Export admission/preflight/plan，`001G2F` 覆盖 coordinator/backend/job 与 terminal lease handoff；每批少于两小时，分别验证 immutable request、blocked-before-job、cancel非终态、新job Retry、stale/closed/late隔离、lease exactly-once release、teardown 与 raw 路线删除。不得为过滤 Diagnostics 改写领域 typed diagnostics、publication、target permission 或 Open Output。FDL-06 尚未实施。

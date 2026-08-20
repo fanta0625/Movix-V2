@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Callable
 from uuid import uuid4
@@ -25,18 +26,24 @@ from movix.app import (
     ExitTaskPhase,
     ProjectSession,
 )
-from movix.app import build_media_observation_batch_plan
+from movix.app.media_observation_planning import (
+    _build_media_observation_batch_plan_with_result,
+)
 from movix.core import (
     EntityId,
     ProgramCanvas,
     Project,
 )
 from movix.export import (
+    ExportBackendError,
+    ExportBackendErrorCode,
     ExportBackendPort,
     ExportCoordinator,
     ExportCoordinatorError,
     ExportError,
+    ExportPlanErrorCode,
     ExportProgramPreflightResult,
+    ExportPhase,
     ExportReceipt,
     ExportState,
     ExportStatus,
@@ -45,6 +52,7 @@ from movix.export import (
     STANDARD_H264_SDR_V2,
     evaluate_export_program_preflight,
 )
+from movix.export.preflight import _export_result_issue_code
 from movix.media import (
     MediaObservationBatchDelivery,
     MediaObservationBatchSubscription,
@@ -52,6 +60,7 @@ from movix.media import (
     MediaObservationLifecycle,
     MediaObservationOwner,
 )
+from movix.program import ProgramEvaluationSuccess
 
 from .export_panel import ExportPanel
 
@@ -59,6 +68,164 @@ from .export_panel import ExportPanel
 _ACTIVE_EXPORT_STATUSES = frozenset(
     {ExportStatus.PREFLIGHT, ExportStatus.RUNNING, ExportStatus.CANCELLING}
 )
+_EXPORT_ADMISSION_CATEGORY = "export_preflight_or_plan_failure"
+_EXPORT_ADMISSION_ORIGIN = "workspace_export_runtime"
+_EXPORT_ADMISSION_FALLBACK = "export_admission_unavailable"
+_EXPORT_ADMISSION_FALLBACK_MESSAGE = "Export admission is unavailable."
+_EXPORT_PLAN_CODES = frozenset(
+    {
+        "invalid_project_type",
+        "core_graph_invalid",
+        "project_snapshot_mismatch",
+        "project_id_mismatch",
+        "sequence_id_mismatch",
+        "graph_id_mismatch",
+        "negative_time",
+        "range_empty",
+        "range_reversed",
+        "range_starts_at_or_after_eos",
+        "range_crosses_eos",
+        "audio_only_program",
+        "independent_audio_clip",
+        "text_clip",
+        "unrecognized_core_object",
+        "unrecognized_core_enum",
+        "required_semantic_fact_missing",
+        *(code.value for code in ExportPlanErrorCode),
+    }
+)
+_EXPORT_DELIVERY_CODES = frozenset(
+    {
+        "unsupported_locator",
+        "target_not_addressable_on_host",
+        "invalid_location",
+        "media_file_missing",
+        "media_access_denied",
+        "media_not_file",
+        "media_open_failed",
+        "media_probe_failed",
+        "media_dependency_missing",
+        "observation_changed",
+        "cadence_evidence_incomplete",
+        "worker_failed",
+    }
+)
+_EXPORT_PREFLIGHT_CODES = frozenset(
+    {
+        "media_missing",
+        "media_offline",
+        "media_changed",
+        "media_observation_unknown",
+        "media_observation_failed",
+        "media_decode_failed",
+        "media_decode_unknown",
+        "binding_missing",
+        "binding_index_mismatch",
+        "binding_kind_mismatch",
+        "binding_format_id_mismatch",
+        "source_presentation_timing_missing",
+        "source_declaration_fact_missing",
+        "source_declaration_mismatch",
+        "video_coded_raster_missing",
+        "video_pixel_aspect_ratio_missing",
+        "capability_unsupported",
+        "capability_unknown",
+        "consumer_kind_mismatch",
+        "correlation_component_mismatch",
+        "foreign_origin_component",
+        "component_revision_mismatch",
+        "missing_asset_evidence",
+        "duplicate_asset_evidence",
+        "unexpected_asset_evidence",
+        "contradictory_asset_evidence",
+        "missing_stream_evidence",
+        "duplicate_stream_evidence",
+        "unexpected_stream_evidence",
+        "contradictory_stream_evidence",
+        "missing_capability_evidence",
+        "duplicate_capability_evidence",
+        "unexpected_capability_evidence",
+        "contradictory_capability_evidence",
+    }
+)
+_EXPORT_PHASE_CODES = {
+    "plan": _EXPORT_PLAN_CODES,
+    "delivery": _EXPORT_DELIVERY_CODES,
+    "preflight": _EXPORT_PREFLIGHT_CODES,
+}
+_EXPORT_STABLE_MESSAGES = {
+    **{code: "Export program or plan is not valid." for code in _EXPORT_PLAN_CODES},
+    **{code: "Export media admission failed." for code in _EXPORT_DELIVERY_CODES},
+    **{code: "Export preflight is blocked." for code in _EXPORT_PREFLIGHT_CODES},
+}
+_EXPORT_BACKEND_CATEGORY = "export_backend_failure"
+_EXPORT_BACKEND_ORIGIN = "workspace_export_runtime"
+_EXPORT_BACKEND_CAUGHT_CODE = "export_backend_exception"
+_EXPORT_BACKEND_STABLE_MESSAGES = {
+    ExportBackendErrorCode.PROFILE_NOT_FOUND.value: "Export provider configuration is unavailable.",
+    ExportBackendErrorCode.PROVIDER_UNAVAILABLE.value: "Export provider is unavailable.",
+    ExportBackendErrorCode.PROVIDER_UNSUPPORTED_PLAN.value: "The selected Export provider cannot handle this plan.",
+    ExportBackendErrorCode.INVALID_COLOR_CONTRACT.value: "Export color configuration is invalid.",
+    ExportBackendErrorCode.SOURCE_COLOR_UNSUPPORTED.value: "Export source color configuration is unsupported.",
+    ExportBackendErrorCode.MEDIA_BINDING_MISSING.value: "Export media binding is missing.",
+    ExportBackendErrorCode.MEDIA_BINDING_INDEX_MISSING.value: "Export media binding is invalid.",
+    ExportBackendErrorCode.MEDIA_BINDING_KIND_MISMATCH.value: "Export media binding is invalid.",
+    ExportBackendErrorCode.MEDIA_BINDING_ID_MISMATCH.value: "Export media binding is invalid.",
+    ExportBackendErrorCode.MEDIA_OFFLINE.value: "Export source media is unavailable.",
+    ExportBackendErrorCode.RELATIVE_MEDIA_URI_WITHOUT_PROJECT.value: "Export source media cannot be resolved.",
+    ExportBackendErrorCode.MEDIA_REVISION_UNVERIFIABLE.value: "Export source media could not be verified.",
+    ExportBackendErrorCode.MEDIA_CHANGED.value: "Export source media changed during the run.",
+    ExportBackendErrorCode.DECODER_FAILED.value: "Export media decoding failed.",
+    ExportBackendErrorCode.RESAMPLE_FAILED.value: "Export audio processing failed.",
+    ExportBackendErrorCode.ENCODER_UNAVAILABLE.value: "Export encoder is unavailable.",
+    ExportBackendErrorCode.MUXER_UNAVAILABLE.value: "Export container writer is unavailable.",
+    ExportBackendErrorCode.FILTER_UNAVAILABLE.value: "Export video filter is unavailable.",
+    ExportBackendErrorCode.ENCODER_OPEN_FAILED.value: "Export encoder could not be opened.",
+    ExportBackendErrorCode.OPTION_REJECTED.value: "Export encoder rejected its configuration.",
+    ExportBackendErrorCode.TIMESTAMP_VIOLATION.value: "Export timing validation failed.",
+    ExportBackendErrorCode.FRAME_COUNT_MISMATCH.value: "Export frame validation failed.",
+    ExportBackendErrorCode.ENCODE_FAILED.value: "Export encoding failed.",
+    ExportBackendErrorCode.MUXER_WRITE_FAILED.value: "Export output writing failed.",
+    ExportBackendErrorCode.OUTPUT_VALIDATION_FAILED.value: "Export output validation failed.",
+    ExportBackendErrorCode.TARGET_EXISTS.value: "Export target already exists.",
+    ExportBackendErrorCode.TARGET_INVALID.value: "Export target is not available.",
+    ExportBackendErrorCode.DISK_FULL.value: "Export cannot write because the disk is full.",
+    ExportBackendErrorCode.PERMISSION_DENIED.value: "Export cannot write to the target.",
+    ExportBackendErrorCode.ATOMIC_PUBLISH_UNSUPPORTED.value: "Export cannot publish the target safely.",
+    ExportBackendErrorCode.CANCELLED.value: "Export was cancelled.",
+    ExportBackendErrorCode.BACKEND_UNEXPECTED.value: "Export backend failed unexpectedly.",
+}
+_EXPORT_COORDINATOR_STABLE_MESSAGES = {
+    "export_job_active": "Another Export is already running.",
+    "export_coordinator_closed": "Export is no longer available.",
+    "export_retry_unavailable": "There is no failed Export job to retry.",
+}
+
+
+@dataclass(frozen=True, slots=True)
+class _ExportAdmissionCorrelation:
+    tab_id: str
+    session_id: str
+    runtime_id: str
+    runtime_generation: int
+    project_id: str
+    project_revision: int
+    source_context_id: str
+    source_context_revision: int
+    request_id: str
+    request_revision: int
+    batch: str = "-"
+    batch_revision: int | None = None
+    subscription: str = "-"
+    job: str = "-"
+
+
+@dataclass(frozen=True, slots=True)
+class _PendingExportBackendDiagnostic:
+    code: str
+    phase: ExportPhase
+    late_discarded: bool
+    exception: BaseException | None = None
 
 
 class _DeferredExportBackend:
@@ -108,6 +275,7 @@ class _WorkspaceExportRuntime(QObject):
             bool,
         ],
         observation_owner: MediaObservationOwner,
+        diagnostics_observer: object | None = None,
         backend: ExportBackendPort | None = None,
         poll_interval_ms: int = 50,
     ) -> None:
@@ -131,6 +299,7 @@ class _WorkspaceExportRuntime(QObject):
         self._command_callback = command_callback
         self._observation_callback = observation_callback
         self._observation_owner = observation_owner
+        self._diagnostics_observer = diagnostics_observer
         self._coordinator = ExportCoordinator(
             backend=(
                 backend
@@ -139,6 +308,9 @@ class _WorkspaceExportRuntime(QObject):
             ),
             profile_family=STANDARD_H264_SDR_V2,
             provider_variant=LIBX264_REFERENCE_V1,
+        )
+        self._coordinator._bind_backend_diagnostics_observer(
+            self._receive_backend_diagnostics
         )
         self._binding_token = object()
         self._closed = False
@@ -152,6 +324,16 @@ class _WorkspaceExportRuntime(QObject):
         self._batch_delivery: MediaObservationBatchDelivery | None = None
         self._batch_wait_error: CommandOwnerError | None = None
         self._request_revision = 0
+        self._last_admission_correlation: _ExportAdmissionCorrelation | None = None
+        self._backend_correlations: dict[
+            str,
+            tuple[_ExportAdmissionCorrelation, EntityId | None],
+        ] = {}
+        self._pending_backend_diagnostics: dict[
+            str,
+            _PendingExportBackendDiagnostic,
+        ] = {}
+        self._backend_launch_handoff_job_id: str | None = None
         self._signals = _ObservationSignals(self)
         self._signals.completed.connect(
             self._receive_batch,
@@ -249,6 +431,8 @@ class _WorkspaceExportRuntime(QObject):
         self, payload: ExportStartCommandPayload
     ) -> tuple[ExportCommandObservation, EntityId | None, CommandOwnerError | None]:
         self._ensure_open()
+        if not self._coordinator.has_active_job:
+            self._retire_backend_diagnostic_window()
         admission = self._preflight(
             self._project,
             self._project_revision,
@@ -269,9 +453,24 @@ class _WorkspaceExportRuntime(QObject):
                 replace_existing=payload.replace_existing,
             )
         except ExportCoordinatorError as error:
+            self._last_admission_correlation = None
             return self.observe_export(), None, _coordinator_error(error, "start")
         self._project_panel(state)
         if state.status is ExportStatus.ERROR and self._coordinator.last_request is None:
+            if (
+                isinstance(state.error, ExportError)
+                and state.error.phase == "plan"
+                and state.error.code in _EXPORT_PLAN_CODES
+            ):
+                correlation = self._last_admission_correlation
+                if correlation is not None:
+                    self._observe_export_failure(
+                        code=state.error.code,
+                        phase="plan",
+                        correlation=correlation,
+                        job=state.job_id,
+                    )
+            self._last_admission_correlation = None
             return self.observe_export(), None, _state_error(state, "start")
         context = self._session._observe_source_context()
         self._job_project = self._project
@@ -281,6 +480,13 @@ class _WorkspaceExportRuntime(QObject):
             context.source_context_revision,
         )
         self._job_program = program
+        correlation = self._last_admission_correlation
+        if correlation is not None:
+            self._remember_backend_correlation(
+                state.job_id,
+                replace(correlation, job=state.job_id),
+            )
+        self._last_admission_correlation = None
         return self.observe_export(), _require_job_id(state), None
 
     def cancel_export(
@@ -297,6 +503,8 @@ class _WorkspaceExportRuntime(QObject):
         self,
     ) -> tuple[ExportCommandObservation, EntityId | None, CommandOwnerError | None]:
         self._ensure_open()
+        if not self._coordinator.has_active_job:
+            self._retire_backend_diagnostic_window()
         if (
             self._job_project is None
             or self._job_project_revision is None
@@ -326,6 +534,7 @@ class _WorkspaceExportRuntime(QObject):
         if preflight_error is not None:
             return self.observe_export(), None, preflight_error
         if program != self._job_program:
+            self._last_admission_correlation = None
             return (
                 self.observe_export(),
                 None,
@@ -339,8 +548,16 @@ class _WorkspaceExportRuntime(QObject):
         try:
             state = self._coordinator.retry()
         except ExportCoordinatorError as error:
+            self._last_admission_correlation = None
             return self.observe_export(), None, _coordinator_error(error, "retry")
         self._project_panel(state)
+        correlation = self._last_admission_correlation
+        if correlation is not None:
+            self._remember_backend_correlation(
+                state.job_id,
+                replace(correlation, job=state.job_id),
+            )
+        self._last_admission_correlation = None
         return self.observe_export(), _require_job_id(state), None
 
     def commit_export_launch(self, lease_id: EntityId, job_id: EntityId) -> None:
@@ -352,6 +569,11 @@ class _WorkspaceExportRuntime(QObject):
             raise RuntimeError("Export launch job identity changed before lease binding")
         self._lease_id = lease_id
         self._lease_job_id = job_id
+        correlation = self._backend_correlations.get(job_id)
+        if correlation is not None:
+            self._backend_correlations[job_id] = (correlation[0], lease_id)
+        self._flush_pending_backend_diagnostics(job_id)
+        self._backend_launch_handoff_job_id = None
         self._task_observation_id = f"export-task-{uuid4().hex}"
         self._task_cancel_requested = False
         self.pump()
@@ -418,6 +640,8 @@ class _WorkspaceExportRuntime(QObject):
         self._ensure_open()
         if project.id != self._project_id or project.sequence.timeline_id != self._timeline_id:
             raise ValueError("Export runtime Project identity cannot change")
+        if not self._coordinator.has_active_job:
+            self._retire_backend_diagnostic_window()
         self._invalidate_batch(stale=True)
         self._project = project
         self._project_revision = project_revision
@@ -432,14 +656,27 @@ class _WorkspaceExportRuntime(QObject):
         request_id: str,
         source_context: tuple[str, int] | None = None,
     ) -> object | CommandOwnerError:
+        self._last_admission_correlation = None
         context = self._session._observe_source_context()
         context_id, context_revision = source_context or (
             context.source_context_id,
             context.source_context_revision,
         )
         self._request_revision += 1
+        correlation = _ExportAdmissionCorrelation(
+            tab_id=self._tab_id,
+            session_id=self._session_id,
+            runtime_id=self._runtime_id,
+            runtime_generation=self._runtime_generation,
+            project_id=project.id,
+            project_revision=project_revision,
+            source_context_id=context_id,
+            source_context_revision=context_revision,
+            request_id=request_id,
+            request_revision=self._request_revision,
+        )
         try:
-            plan = build_media_observation_batch_plan(
+            planning = _build_media_observation_batch_plan_with_result(
                 project,
                 session_id=self._session_id,
                 project_revision=project_revision,
@@ -449,12 +686,34 @@ class _WorkspaceExportRuntime(QObject):
                 source_context_id=context_id,
                 source_context_revision=context_revision,
             )
+            plan = planning.plan
+            program_result = planning.program_result
         except Exception as error:
+            self._observe_export_failure(
+                code="export_plan_exception",
+                phase="plan",
+                correlation=correlation,
+                exception=error,
+            )
             return CommandOwnerError(
                 "export",
                 "media_observation_unavailable",
-                str(error),
-                phase="preflight",
+                "Export admission is unavailable.",
+                phase="plan",
+            )
+        if not isinstance(program_result, ProgramEvaluationSuccess):
+            code = _export_result_issue_code(program_result)
+            safe_code = code if code in _EXPORT_PLAN_CODES else "export_invalid_project"
+            self._observe_export_failure(
+                code=safe_code,
+                phase="plan",
+                correlation=correlation,
+            )
+            return CommandOwnerError(
+                "export",
+                safe_code,
+                _stable_export_message(safe_code, "plan"),
+                phase="plan",
             )
         loop = QEventLoop(self)
         self._batch_wait_loop = loop
@@ -468,11 +727,17 @@ class _WorkspaceExportRuntime(QObject):
             QTimer.singleShot(30_000, loop.quit)
             loop.exec()
         except Exception as error:
+            self._observe_export_failure(
+                code="export_subscribe_exception",
+                phase="subscribe",
+                correlation=correlation,
+                exception=error,
+            )
             return CommandOwnerError(
                 "export",
                 "media_observation_unavailable",
-                str(error),
-                phase="preflight",
+                "Export media admission is unavailable.",
+                phase="subscribe",
             )
         finally:
             self._batch_wait_loop = None
@@ -501,25 +766,69 @@ class _WorkspaceExportRuntime(QObject):
                 "Media observation did not reach a final result",
                 phase="preflight",
             )
-        worker_failure = next(
-            (
-                member
-                for member in batch.members
-                if (
-                    member.lifecycle is MediaObservationLifecycle.FAILED
-                    and member.result is None
-                    and member.failure is not None
-                    and member.failure.reason
-                    is MediaObservationFailureReason.WORKER_FAILED
-                )
-            ),
-            None,
-        )
-        if worker_failure is not None:
+        try:
+            delivery_correlation = _ExportAdmissionCorrelation(
+                tab_id=correlation.tab_id,
+                session_id=correlation.session_id,
+                runtime_id=correlation.runtime_id,
+                runtime_generation=correlation.runtime_generation,
+                project_id=correlation.project_id,
+                project_revision=correlation.project_revision,
+                source_context_id=correlation.source_context_id,
+                source_context_revision=correlation.source_context_revision,
+                request_id=correlation.request_id,
+                request_revision=correlation.request_revision,
+                batch=batch.evidence_set_id,
+                batch_revision=batch.revision,
+                subscription=batch.subscription_id,
+            )
+            failed_member = next(
+                (
+                    member
+                    for member in batch.members
+                    if (
+                        member.lifecycle is MediaObservationLifecycle.FAILED
+                        and member.failure is not None
+                    )
+                ),
+                None,
+            )
+            failure_code = (
+                None
+                if failed_member is None
+                else failed_member.failure.reason.value
+            )
+            failed_result = None if failed_member is None else failed_member.result
+        except Exception as error:
+            self._observe_export_failure(
+                code="export_delivery_exception",
+                phase="delivery",
+                correlation=correlation,
+                exception=error,
+            )
+            return CommandOwnerError(
+                "export",
+                "media_observation_unavailable",
+                "Export media admission is unavailable.",
+                phase="delivery",
+            )
+        if failure_code in _EXPORT_DELIVERY_CODES:
+            self._observe_export_failure(
+                code=failure_code,
+                phase="delivery",
+                correlation=delivery_correlation,
+            )
+        if (
+            failure_code == MediaObservationFailureReason.WORKER_FAILED.value
+            and failed_result is None
+        ):
             return CommandOwnerError(
                 "export",
                 MediaObservationFailureReason.WORKER_FAILED.value,
-                worker_failure.failure.message,
+                _stable_export_message(
+                    MediaObservationFailureReason.WORKER_FAILED.value,
+                    "delivery",
+                ),
                 phase="preflight",
             )
         try:
@@ -536,19 +845,309 @@ class _WorkspaceExportRuntime(QObject):
                 batch=batch,
                 request_revision=self._request_revision,
             )
+            if not isinstance(result, ExportProgramPreflightResult):
+                raise TypeError("Export adapter returned an unsupported result")
         except Exception as error:
+            self._observe_export_failure(
+                code="export_preflight_exception",
+                phase="preflight",
+                correlation=delivery_correlation,
+                exception=error,
+            )
             return CommandOwnerError(
                 "export",
                 "media_preflight_invalid",
-                str(error),
+                "Export preflight is unavailable.",
                 phase="preflight",
             )
-        if not isinstance(result, ExportProgramPreflightResult):
-            raise TypeError("Export adapter returned an unsupported result")
         if result.program is not None:
+            self._last_admission_correlation = delivery_correlation
             return result.program
-        code, message = _preflight_error(result.result)
-        return CommandOwnerError("export", code, message, phase="preflight")
+        status = getattr(getattr(result.result, "status", None), "value", None)
+        if status == "stale":
+            code, message = _preflight_error(result.result)
+            return CommandOwnerError("export", code, message, phase="preflight")
+        code = _export_result_issue_code(result.result)
+        if code in _EXPORT_PLAN_CODES:
+            phase = "plan"
+        elif code in _EXPORT_PREFLIGHT_CODES:
+            phase = "preflight"
+        else:
+            phase = "preflight"
+            code = _EXPORT_ADMISSION_FALLBACK
+        if code in _EXPORT_PHASE_CODES[phase]:
+            self._observe_export_failure(
+                code=code,
+                phase=phase,
+                correlation=delivery_correlation,
+            )
+        return CommandOwnerError(
+            "export",
+            code,
+            _stable_export_message(code, phase),
+            phase=phase,
+        )
+
+    def _observe_export_failure(
+        self,
+        *,
+        code: str,
+        phase: str,
+        correlation: _ExportAdmissionCorrelation,
+        exception: BaseException | None = None,
+        late_discarded: bool = False,
+        job: str | None = None,
+    ) -> None:
+        if self._closed and not late_discarded:
+            return
+        if exception is None and late_discarded:
+            return
+        observer = self._diagnostics_observer
+        if exception is None:
+            observe = getattr(
+                observer,
+                "_observe_export_preflight_or_plan_failure",
+                None,
+            )
+            lifecycle = "failed" if phase == "delivery" else "blocked"
+        else:
+            observe = getattr(observer, "_observe_export_caught_exception", None)
+            lifecycle = "terminal" if late_discarded else "failed"
+        if not callable(observe):
+            return
+        observed_job = (
+            job
+            if job is not None
+            else None
+            if correlation.job == "-"
+            else correlation.job
+        )
+        fields = {
+            "source": "export",
+            "category": _EXPORT_ADMISSION_CATEGORY,
+            "code": code,
+            "phase": phase,
+            "lifecycle": lifecycle,
+            "late_discarded": late_discarded,
+            "origin": _EXPORT_ADMISSION_ORIGIN,
+            "tab_id": correlation.tab_id,
+            "session_id": correlation.session_id,
+            "runtime_id": correlation.runtime_id,
+            "runtime_generation": correlation.runtime_generation,
+            "project_id": correlation.project_id,
+            "project_revision": correlation.project_revision,
+            "source_context_id": correlation.source_context_id,
+            "source_context_revision": correlation.source_context_revision,
+            "request_id": correlation.request_id,
+            "request_revision": correlation.request_revision,
+            "batch": None if correlation.batch == "-" else correlation.batch,
+            "batch_revision": correlation.batch_revision,
+            "subscription": (
+                None
+                if correlation.subscription == "-"
+                else correlation.subscription
+            ),
+            "job": observed_job,
+        }
+        if exception is None:
+            observe(**fields)
+        else:
+            fields["exception"] = exception
+            observe(**fields)
+
+    def _retire_backend_diagnostic_window(self) -> None:
+        self._pending_backend_diagnostics.clear()
+        self._backend_correlations.clear()
+        self._backend_launch_handoff_job_id = None
+
+    def _remember_backend_correlation(
+        self,
+        job_id: str,
+        correlation: _ExportAdmissionCorrelation,
+    ) -> None:
+        self._backend_correlations.clear()
+        self._backend_correlations[job_id] = (correlation, None)
+        self._backend_launch_handoff_job_id = job_id
+        self._pending_backend_diagnostics = {
+            pending_job_id: pending
+            for pending_job_id, pending in self._pending_backend_diagnostics.items()
+            if pending_job_id == job_id
+        }
+
+    def _retire_backend_correlation(self, job_id: str) -> None:
+        self._backend_correlations.pop(job_id, None)
+        self._pending_backend_diagnostics.pop(job_id, None)
+        if self._backend_launch_handoff_job_id == job_id:
+            self._backend_launch_handoff_job_id = None
+
+    def _is_backend_launch_handoff(self, job_id: str) -> bool:
+        if self._closed:
+            return False
+        if self._backend_launch_handoff_job_id == job_id:
+            return True
+        request = self._coordinator.last_request
+        return (
+            self._last_admission_correlation is not None
+            and request is not None
+            and request.job_id == job_id
+        )
+
+    def _remember_pending_backend_diagnostic(
+        self,
+        job_id: str,
+        pending: _PendingExportBackendDiagnostic,
+    ) -> None:
+        if job_id in self._pending_backend_diagnostics:
+            return
+        self._pending_backend_diagnostics.clear()
+        self._pending_backend_diagnostics[job_id] = pending
+
+    def _receive_backend_diagnostics(
+        self,
+        *,
+        request: object,
+        job_id: str,
+        error: ExportBackendError | None,
+        exception: BaseException | None,
+        phase: ExportPhase,
+        late_discarded: bool,
+    ) -> None:
+        if self._closed:
+            return
+        if (
+            not isinstance(job_id, str)
+            or not job_id
+            or getattr(request, "job_id", None) != job_id
+            or not isinstance(phase, ExportPhase)
+            or type(late_discarded) is not bool
+            or (error is None) == (exception is None)
+        ):
+            return
+        if error is not None:
+            if error.code is ExportBackendErrorCode.CANCELLED:
+                self._retire_backend_correlation(job_id)
+                return
+            code = error.code.value
+        else:
+            code = _EXPORT_BACKEND_CAUGHT_CODE
+        if late_discarded and error is not None:
+            self._retire_backend_correlation(job_id)
+            return
+        entry = self._backend_correlations.get(job_id)
+        lease_id = None if entry is None else entry[1]
+        if entry is None:
+            if late_discarded or not self._is_backend_launch_handoff(job_id):
+                return
+            self._remember_pending_backend_diagnostic(
+                job_id,
+                _PendingExportBackendDiagnostic(
+                    code=code,
+                    phase=phase,
+                    late_discarded=late_discarded,
+                    exception=exception,
+                ),
+            )
+            return
+        if lease_id is None:
+            if late_discarded or not self._is_backend_launch_handoff(job_id):
+                self._retire_backend_correlation(job_id)
+                return
+            self._remember_pending_backend_diagnostic(
+                job_id,
+                _PendingExportBackendDiagnostic(
+                    code=code,
+                    phase=phase,
+                    late_discarded=late_discarded,
+                    exception=exception,
+                ),
+            )
+            return
+        self._deliver_backend_diagnostic(
+            correlation=entry[0],
+            lease_id=lease_id,
+            code=code,
+            phase=phase,
+            late_discarded=late_discarded,
+            exception=exception,
+        )
+        if late_discarded or exception is not None:
+            self._retire_backend_correlation(job_id)
+
+    def _flush_pending_backend_diagnostics(self, job_id: str) -> None:
+        pending = self._pending_backend_diagnostics.pop(job_id, None)
+        if pending is None:
+            return
+        entry = self._backend_correlations.get(job_id)
+        if entry is None or entry[1] is None:
+            return
+        if pending.late_discarded:
+            self._retire_backend_correlation(job_id)
+            return
+        self._deliver_backend_diagnostic(
+            correlation=entry[0],
+            lease_id=entry[1],
+            code=pending.code,
+            phase=pending.phase,
+            late_discarded=pending.late_discarded,
+            exception=pending.exception,
+        )
+        if pending.exception is not None:
+            self._retire_backend_correlation(job_id)
+
+    def _deliver_backend_diagnostic(
+        self,
+        *,
+        correlation: _ExportAdmissionCorrelation,
+        lease_id: EntityId,
+        code: str,
+        phase: ExportPhase,
+        late_discarded: bool,
+        exception: BaseException | None,
+    ) -> None:
+        observer = self._diagnostics_observer
+        if exception is None:
+            observe = getattr(
+                observer,
+                "_observe_export_backend_failure",
+                None,
+            )
+            lifecycle = "terminal" if late_discarded else "failed"
+        else:
+            observe = getattr(
+                observer,
+                "_observe_export_backend_caught_exception",
+                None,
+            )
+            lifecycle = "terminal" if late_discarded else "failed"
+        if not callable(observe):
+            return
+        fields = {
+            "source": "export",
+            "category": _EXPORT_BACKEND_CATEGORY,
+            "code": code,
+            "phase": phase.value,
+            "lifecycle": lifecycle,
+            "late_discarded": late_discarded,
+            "origin": _EXPORT_BACKEND_ORIGIN,
+            "tab_id": correlation.tab_id,
+            "session_id": correlation.session_id,
+            "runtime_id": correlation.runtime_id,
+            "runtime_generation": correlation.runtime_generation,
+            "project_id": correlation.project_id,
+            "project_revision": correlation.project_revision,
+            "source_context_id": correlation.source_context_id,
+            "source_context_revision": correlation.source_context_revision,
+            "request_id": correlation.request_id,
+            "request_revision": correlation.request_revision,
+            "job": correlation.job,
+            "lease": lease_id,
+        }
+        if exception is not None:
+            fields["exception"] = exception
+        try:
+            observe(**fields)
+        except Exception:
+            return
 
     @Slot(object)
     def _receive_batch(self, delivery: object) -> None:
@@ -628,6 +1227,15 @@ class _WorkspaceExportRuntime(QObject):
             terminal_job = self._lease_job_id
             self._lease_id = None
             self._lease_job_id = None
+        if state.status in (ExportStatus.COMPLETED, ExportStatus.CANCELLED):
+            self._retire_backend_diagnostic_window()
+        elif (
+            state.status is ExportStatus.ERROR
+            and self._lease_id is None
+            and state.job_id is not None
+            and self._is_backend_launch_handoff(state.job_id)
+        ):
+            self._retire_backend_diagnostic_window()
         if observation != self._last_observation or terminal_lease is not None:
             self._last_observation = observation
             self._observation_callback(
@@ -656,6 +1264,7 @@ class _WorkspaceExportRuntime(QObject):
         state = self._coordinator.close()
         self._project_panel(state)
         self._panel._product_release(self._binding_token)
+        self._retire_backend_diagnostic_window()
         self._closed = True
 
     def _emit_command(self, command_id: CommandId) -> None:
@@ -673,7 +1282,7 @@ class _WorkspaceExportRuntime(QObject):
             job = f"冻结任务：{video.width}×{video.height} @ {video.frame_rate.numerator}/{video.frame_rate.denominator}"
         self._panel._product_project_task(
             self._binding_token,
-            state=state,
+            state=_panel_export_state(state),
             current_canvas_row=0,
             job_canvas_text=(f"当前工程：{current}" if request is None else job),
             receipt_output_size_bytes=(
@@ -705,7 +1314,15 @@ def _require_job_id(state: ExportState) -> EntityId:
 
 
 def _coordinator_error(error: ExportCoordinatorError, phase: str) -> CommandOwnerError:
-    return CommandOwnerError("export", error.code.value, error.message, phase=phase)
+    return CommandOwnerError(
+        "export",
+        error.code.value,
+        _EXPORT_COORDINATOR_STABLE_MESSAGES.get(
+            error.code.value,
+            "Export command could not be completed.",
+        ),
+        phase=phase,
+    )
 
 
 def _state_error(state: ExportState, phase: str) -> CommandOwnerError:
@@ -715,9 +1332,26 @@ def _state_error(state: ExportState, phase: str) -> CommandOwnerError:
     return CommandOwnerError(
         "export",
         error.code,
-        error.message,
+        _stable_export_message(error.code, error.phase),
         phase=phase,
-        details=error.details,
+        details=(),
+    )
+
+
+def _panel_export_state(state: ExportState) -> ExportState:
+    error = state.error
+    if not isinstance(error, ExportError):
+        return state
+    return replace(
+        state,
+        error=ExportError(
+            code=error.code,
+            message=_stable_export_message(error.code, error.phase),
+            phase=error.phase,
+            path=error.path,
+            entity_id=error.entity_id,
+            retryable=error.retryable,
+        ),
     )
 
 
@@ -733,12 +1367,30 @@ def _preflight_error(result: object) -> tuple[str, str]:
     issues = getattr(result, "issues", ())
     if issues:
         code = getattr(issues[0], "code", None)
-        return str(getattr(code, "value", "export_preflight_blocked")), str(issues[0])
+        code_value = str(getattr(code, "value", "export_preflight_blocked"))
+        return code_value, _stable_export_message(code_value, "preflight")
     status = getattr(result, "status", None)
+    code_value = str(getattr(status, "value", "export_preflight_blocked"))
     return (
-        str(getattr(status, "value", "export_preflight_blocked")),
-        "Export preflight blocked",
+        code_value,
+        _stable_export_message(code_value, "preflight"),
     )
+
+
+def _stable_export_message(code: str, phase: str) -> str:
+    backend_message = _EXPORT_BACKEND_STABLE_MESSAGES.get(code)
+    if backend_message is not None:
+        return backend_message
+    message = _EXPORT_STABLE_MESSAGES.get(code)
+    if message is not None:
+        return message
+    if phase == "plan":
+        return "Export program or plan is not valid."
+    if phase == "delivery":
+        return "Export media admission failed."
+    if phase == "preflight":
+        return "Export preflight is blocked."
+    return _EXPORT_ADMISSION_FALLBACK_MESSAGE
 
 
 __all__: list[str] = []

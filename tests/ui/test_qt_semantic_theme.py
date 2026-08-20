@@ -2,7 +2,6 @@ import gc
 import importlib.resources
 import inspect
 import json
-import logging
 import os
 import re
 from dataclasses import fields
@@ -20,7 +19,9 @@ class _RecordingSink:
     def __init__(self, *, available: bool = True) -> None:
         self.available = available
         self.value: object = "before"
+        self.capture_error: BaseException | None = None
         self.apply_error: BaseException | None = None
+        self.restore_error: BaseException | None = None
         self.apply_calls = 0
         self.restore_calls = 0
 
@@ -28,6 +29,8 @@ class _RecordingSink:
         return self.available
 
     def _capture_semantic_theme_snapshot(self) -> object:
+        if self.capture_error is not None:
+            raise self.capture_error
         return self.value
 
     def _apply_semantic_theme_tokens(self, tokens: object) -> None:
@@ -38,7 +41,18 @@ class _RecordingSink:
 
     def _restore_semantic_theme_snapshot(self, snapshot: object) -> None:
         self.restore_calls += 1
+        if self.restore_error is not None:
+            raise self.restore_error
         self.value = snapshot
+
+
+class _DiagnosticsObserver:
+    def __init__(self) -> None:
+        self.failures: list[dict[str, object]] = []
+
+    def _observe_qt_theme_projection_failure(self, **fields: object) -> bool:
+        self.failures.append(fields)
+        return True
 
 
 @pytest.fixture(autouse=True)
@@ -377,16 +391,72 @@ def test_application_visual_failure_restores_palette_and_qss(monkeypatch) -> Non
     application = _ensure_app()
     palette = application.palette()
     style_sheet = application.styleSheet()
+    observer = _DiagnosticsObserver()
     monkeypatch.setattr(
         theme,
         "_build_palette",
         lambda _tokens: (_ for _ in ()).throw(RuntimeError("palette failure")),
     )
     with pytest.raises(theme._ThemeStartupFailure) as failure:
-        theme._QtSemanticThemeOwner(application=application)
+        theme._QtSemanticThemeOwner(
+            application=application,
+            _diagnostics_observer=observer,
+        )
     assert failure.value.kind == "application_apply"
     assert application.palette() == palette
     assert application.styleSheet() == style_sheet
+    assert [failure["code"] for failure in observer.failures] == [
+        "qt_theme_application_apply_failed",
+    ]
+    assert observer.failures[0]["phase"] == "apply"
+
+
+@pytest.mark.parametrize("capture_method", ("palette", "styleSheet"))
+def test_application_capture_failure_is_observed_and_classified(
+    monkeypatch,
+    capture_method: str,
+) -> None:
+    import movix.ui.qt.semantic_theme as theme
+
+    capture_error = RuntimeError(f"{capture_method} capture raw")
+
+    class _CaptureApplication:
+        current = None
+
+        def __init__(self) -> None:
+            type(self).current = self
+
+        @classmethod
+        def instance(cls):
+            return cls.current
+
+        def palette(self):
+            if capture_method == "palette":
+                raise capture_error
+            return object()
+
+        def styleSheet(self):
+            if capture_method == "styleSheet":
+                raise capture_error
+            return ""
+
+    application = _CaptureApplication()
+    monkeypatch.setattr(theme, "QApplication", _CaptureApplication)
+    observer = _DiagnosticsObserver()
+
+    with pytest.raises(theme._ThemeStartupFailure) as failure:
+        theme._QtSemanticThemeOwner(
+            application=application,
+            _diagnostics_observer=observer,
+        )
+
+    assert failure.value.kind == "application_capture"
+    assert failure.value.__cause__ is capture_error
+    assert str(capture_error) not in str(failure.value)
+    assert [item["code"] for item in observer.failures] == [
+        "qt_theme_application_capture_failed",
+    ]
+    assert observer.failures[0]["exception"] is capture_error
 
 
 def test_package_resources_load_outside_repository_cwd(tmp_path) -> None:
@@ -433,41 +503,79 @@ def test_delayed_sink_is_applied_immediately_and_removed_by_weakref() -> None:
     assert owner._sinks == {}
 
 
-def test_sink_failure_restores_only_sink_and_keeps_global_theme(caplog) -> None:
+def test_sink_failure_restores_only_sink_and_keeps_global_theme() -> None:
     from movix.ui.qt.semantic_theme import _QtSemanticThemeOwner
 
     application = _ensure_app()
-    owner = _QtSemanticThemeOwner(application=application)
+    observer = _DiagnosticsObserver()
+    owner = _QtSemanticThemeOwner(
+        application=application,
+        _diagnostics_observer=observer,
+    )
     palette = application.palette()
     style_sheet = application.styleSheet()
     sink = _RecordingSink()
     sink.apply_error = RuntimeError("sink failed")
-    with caplog.at_level(logging.WARNING):
-        assert owner.register_sink(sink) is False
+    assert owner.register_sink(sink) is False
     assert sink.value == "before"
     assert sink.restore_calls == 1
     assert application.palette() == palette
     assert application.styleSheet() == style_sheet
     assert owner._sinks == {}
-    assert "sink failed" in caplog.text
+    assert [failure["code"] for failure in observer.failures] == [
+        "qt_theme_sink_apply_failed",
+    ]
+    assert observer.failures[0]["category"] == "qt_theme_projection_failure"
+    assert observer.failures[0]["phase"] == "apply"
+    assert observer.failures[0]["sink"] == "private_sink"
 
 
-def test_registered_sink_failure_restores_and_keeps_registration(caplog) -> None:
+def test_registered_sink_failure_restores_and_keeps_registration() -> None:
     from movix.ui.qt.semantic_theme import _QtSemanticThemeOwner
 
     application = _ensure_app()
-    owner = _QtSemanticThemeOwner(application=application)
+    observer = _DiagnosticsObserver()
+    owner = _QtSemanticThemeOwner(
+        application=application,
+        _diagnostics_observer=observer,
+    )
     sink = _RecordingSink()
     assert owner.register_sink(sink) is True
     sink.value = "registered-before"
     sink.apply_error = RuntimeError("reapply failed")
 
-    with caplog.at_level(logging.WARNING):
-        assert owner.apply_sink(sink) is False
+    assert owner.apply_sink(sink) is False
     assert sink.value == "registered-before"
     assert sink.restore_calls == 1
     assert id(sink) in owner._sinks
-    assert "reapply failed" in caplog.text
+    assert [failure["code"] for failure in observer.failures] == [
+        "qt_theme_sink_apply_failed",
+    ]
+
+
+def test_sink_capture_and_restore_failures_use_the_same_observer() -> None:
+    from movix.ui.qt.semantic_theme import _QtSemanticThemeOwner
+
+    application = _ensure_app()
+    observer = _DiagnosticsObserver()
+    owner = _QtSemanticThemeOwner(
+        application=application,
+        _diagnostics_observer=observer,
+    )
+    capture_failure = _RecordingSink()
+    capture_failure.capture_error = RuntimeError("capture raw")
+    assert owner.register_sink(capture_failure) is False
+
+    restore_failure = _RecordingSink()
+    restore_failure.apply_error = RuntimeError("apply raw")
+    restore_failure.restore_error = RuntimeError("restore raw")
+    assert owner.register_sink(restore_failure) is False
+    assert [failure["code"] for failure in observer.failures] == [
+        "qt_theme_sink_capture_failed",
+        "qt_theme_sink_restore_failed",
+        "qt_theme_sink_apply_failed",
+    ]
+    assert all(failure["category"] == "qt_theme_projection_failure" for failure in observer.failures)
 
 
 def test_one_sink_failure_does_not_affect_another_sink_or_global_theme() -> None:
@@ -489,10 +597,15 @@ def test_sink_unavailable_returns_failure_without_registration() -> None:
     from movix.ui.qt.semantic_theme import _QtSemanticThemeOwner
 
     application = _ensure_app()
-    owner = _QtSemanticThemeOwner(application=application)
+    observer = _DiagnosticsObserver()
+    owner = _QtSemanticThemeOwner(
+        application=application,
+        _diagnostics_observer=observer,
+    )
     sink = _RecordingSink(available=False)
     assert owner.register_sink(sink) is False
     assert owner._sinks == {}
+    assert observer.failures == []
 
 
 def test_theme_does_not_change_workspace_observation() -> None:
@@ -526,6 +639,8 @@ def test_theme_module_has_no_product_or_lifecycle_dependency() -> None:
     source = inspect.getsource(semantic_theme)
     for forbidden in ("movix.core", "DocumentSession", "QAction", "PyAV", "QSettings", "QTimer"):
         assert forbidden not in source
+    assert "logging" not in source
+    assert "_LOGGER" not in source
     assert "def close(" not in source
 
 

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import logging
 from dataclasses import dataclass, replace
 from enum import Enum
 from fractions import Fraction
@@ -10,7 +9,7 @@ from types import MappingProxyType
 from typing import Callable, Protocol, TypeAlias
 from uuid import uuid4
 
-from movix.core import CoreError, EntityId, ProgramSettings, Time
+from movix.core import CoreError, EntityId, ProgramSettings, ProjectFormatError, Time
 from movix.editing import (
     DeleteClipEdit,
     ProjectEditRequest,
@@ -54,8 +53,91 @@ from .workspace import (
 )
 
 
-_LOGGER = logging.getLogger(__name__)
+_WORKSPACE_UNKNOWN_ERROR_TEXT = (
+    "Workspace operation failed. Investigate this issue in Diagnostics."
+)
+_WORKSPACE_USER_ERROR_TEXT = MappingProxyType(
+    {
+        ("workspace", "workspace_path_invalid"): "The project path is invalid.",
+        ("workspace", "workspace_path_identity_unavailable"): "The project path could not be verified.",
+        ("workspace", "workspace_path_identity_changed"): "The project path changed before the operation completed.",
+        ("workspace", "workspace_path_owned_by_other_tab"): "That project path is already open in another tab.",
+        ("workspace", "workspace_path_reserved"): "That project path is reserved by another operation.",
+        ("workspace", "workspace_close_blocked"): "The project cannot close until its active work reaches a terminal state.",
+        ("workspace", "workspace_exit_plan_invalid"): "The Exit plan is no longer valid.",
+        ("project_storage", "document_invalid_path"): "The project path is invalid.",
+        ("project_storage", "document_target_exists"): "The target project already exists.",
+        ("project_storage", "document_source_not_file"): "The project source is not a file.",
+        ("project_storage", "document_access_denied"): "The project cannot be accessed.",
+        ("project_storage", "document_invalid_json"): "The project file is invalid.",
+        ("project_storage", "document_schema_unsupported"): "The project file uses an unsupported schema.",
+        ("project_storage", "document_project_invalid"): "The project file is invalid.",
+        ("project_storage", "document_temp_create_failed"): "A temporary project file could not be created.",
+        ("project_storage", "document_write_failed"): "The project could not be saved.",
+        ("project_storage", "document_verify_failed"): "The saved project could not be verified.",
+        ("project_storage", "document_disk_full"): "The project could not be saved.",
+        ("project_storage", "document_permission_denied"): "The project could not be saved.",
+        ("project_storage", "document_sharing_violation"): "The project could not be saved.",
+        ("project_storage", "document_replace_failed"): "The project could not be saved.",
+        ("project_storage", "document_atomic_publish_unsupported"): "The project could not be saved.",
+        ("project_format", "project_format_invalid_json"): "The project file is invalid.",
+        ("project_format", "project_format_unsupported_schema"): "The project file uses an unsupported schema.",
+        ("project_format", "project_format_missing_field"): "The project file format is invalid.",
+        ("project_format", "project_format_unknown_field"): "The project file format is invalid.",
+        ("project_format", "project_format_invalid_field"): "The project file format is invalid.",
+        ("project_format", "project_format_reference_error"): "The project file references unavailable data.",
+        ("project_format", "project_format_model_invalid"): "The project file contains invalid project data.",
+        ("project_session", "project_session_publication_plan_mismatch"): "The project publication plan is no longer valid.",
+        ("project_session", "project_session_save_as_required"): "The project must be saved to a new path.",
+        ("project_session", "project_session_not_ready"): "The project is not ready for this operation.",
+        ("project_session", "project_session_operation_active"): "The project already has an operation in progress.",
+        ("project_session", "project_session_operation_stale"): "The project operation is no longer current.",
+        ("project_session", "project_session_project_stale"): "The project changed before the operation completed.",
+    }
+)
+_WORKSPACE_CAUGHT_ERROR_TEXT = MappingProxyType(
+    {
+        "workspace_continuation_dispatch_failed": "The workspace continuation failed. Investigate this issue in Diagnostics.",
+        "workspace_lifecycle_dispatch_failed": "The workspace lifecycle dispatch failed. Investigate this issue in Diagnostics.",
+        "workspace_lifecycle_continue_failed": "The workspace lifecycle continuation failed. Investigate this issue in Diagnostics.",
+        "workspace_exit_primary_continue_failed": "The primary Exit continuation failed. Investigate this issue in Diagnostics.",
+        "workspace_exit_return_continue_failed": "The Exit return continuation failed. Investigate this issue in Diagnostics.",
+        "workspace_active_task_terminal_failed": "The active task could not reach its terminal state. Investigate this issue in Diagnostics.",
+        "workspace_close_teardown_retry_failed": "The project close retry failed. Investigate this issue in Diagnostics.",
+        "workspace_exit_teardown_retry_failed": "The Exit teardown retry failed. Investigate this issue in Diagnostics.",
+        "workspace_shell_effect_failed": "A workspace shell effect failed. Investigate this issue in Diagnostics.",
+    }
+)
 
+
+def _workspace_user_error_text(owner: str | None, code: str | None) -> str:
+    return _WORKSPACE_USER_ERROR_TEXT.get((owner, code), _WORKSPACE_UNKNOWN_ERROR_TEXT)
+
+
+def _workspace_caught_error_text(code: str | None) -> str:
+    return _WORKSPACE_CAUGHT_ERROR_TEXT.get(code, _WORKSPACE_UNKNOWN_ERROR_TEXT)
+
+
+def _workspace_owner_error_text(error: object) -> str:
+    key = _workspace_error_key(error)
+    if key is not None:
+        return _workspace_user_error_text(*key)
+    owner = getattr(error, "owner", None)
+    code = getattr(error, "code", None)
+    code_value = code if isinstance(code, str) else getattr(code, "value", None)
+    return _workspace_user_error_text(owner, code_value)
+
+
+def _workspace_error_key(error: object) -> tuple[str, str] | None:
+    if isinstance(error, WorkspaceOperationError):
+        return "workspace", error.code.value
+    if isinstance(error, ProjectStorageError):
+        return "project_storage", error.code.value
+    if isinstance(error, ProjectFormatError):
+        return "project_format", error.code.value
+    if isinstance(error, ProjectSessionError):
+        return "project_session", error.code.value
+    return None
 
 class CommandId(str, Enum):
     DOCUMENT_NEW = "document.new"
@@ -560,6 +642,104 @@ class WorkspaceCommandOrigin:
         # A target-scoped invocation that is rejected because no current tab exists
         # still needs an immutable, typed origin.  Successful target dispatches are
         # required to carry a target by the Router's preflight gate.
+
+
+@dataclass(frozen=True, slots=True)
+class _WorkspaceDiagnosticCorrelation:
+    origin: WorkspaceCommandOrigin
+    workspace_revision: int
+    command_revision: int
+    target: WorkspaceCommandTarget | None
+    project_id: str | None
+    operation_id: str | None = None
+    continuation_id: str | None = None
+    effect_id: str | None = None
+    effect_kind: str | None = None
+
+
+class _WorkspaceDiagnosticsObserver(Protocol):
+    def _observe_workspace_projection_degraded(
+        self,
+        *,
+        source: str,
+        category: str,
+        code: str,
+        phase: str,
+        lifecycle: str,
+        origin: str,
+        operation_id: str,
+        workspace_id: str,
+        workspace_revision: int,
+        command: str,
+        tab_id: str,
+        session_id: str,
+        runtime_id: str,
+        runtime_generation: int,
+        project_id: str,
+        project_revision: int,
+        command_revision: int,
+        exception: BaseException,
+    ) -> bool: ...
+
+    def _observe_workspace_operation_failure(
+        self,
+        *,
+        source: str,
+        category: str,
+        owner: str,
+        code: str,
+        phase: str,
+        lifecycle: str,
+        late_discarded: bool,
+        origin: str,
+        invocation_id: str,
+        operation_id: str | None,
+        workspace_id: str,
+        workspace_revision: int,
+        command: str,
+        continuation_id: str | None,
+        tab_id: str | None,
+        tab_revision: int | None,
+        session_id: str | None,
+        session_revision: int | None,
+        runtime_id: str | None,
+        runtime_revision: int | None,
+        runtime_generation: int | None,
+        project_id: str | None,
+        project_revision: int | None,
+        command_revision: int,
+    ) -> bool: ...
+
+    def _observe_workspace_caught_exception(
+        self,
+        *,
+        source: str,
+        category: str,
+        code: str,
+        phase: str,
+        lifecycle: str,
+        late_discarded: bool,
+        origin: str,
+        invocation_id: str,
+        operation_id: str | None,
+        workspace_id: str,
+        workspace_revision: int,
+        command: str,
+        continuation_id: str | None,
+        effect_id: str | None,
+        effect_kind: str | None,
+        tab_id: str | None,
+        tab_revision: int | None,
+        session_id: str | None,
+        session_revision: int | None,
+        runtime_id: str | None,
+        runtime_revision: int | None,
+        runtime_generation: int | None,
+        project_id: str | None,
+        project_revision: int | None,
+        command_revision: int,
+        exception: BaseException,
+    ) -> bool: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -1646,6 +1826,371 @@ class WorkspaceCommandRouter:
         self._continuations: dict[EntityId, _PendingContinuation] = {}
         self._effects: dict[EntityId, _EffectIssuance] = {}
         self._exit_origins: dict[EntityId, WorkspaceCommandOrigin] = {}
+        self._diagnostic_project_ids: dict[tuple[object, ...], str] = {}
+        self._local_diagnostics_observer: _WorkspaceDiagnosticsObserver | None = None
+        self._local_diagnostics_observer_bound = False
+
+    def _bind_local_diagnostics_observer(
+        self,
+        observer: _WorkspaceDiagnosticsObserver,
+    ) -> None:
+        if self._local_diagnostics_observer_bound:
+            raise RuntimeError("Workspace diagnostics observer is already bound")
+        if any(
+            not callable(getattr(observer, name, None))
+            for name in (
+                "_observe_workspace_projection_degraded",
+                "_observe_workspace_operation_failure",
+                "_observe_workspace_caught_exception",
+            )
+        ):
+            raise TypeError("observer must provide the private Workspace intake")
+        self._local_diagnostics_observer = observer
+        self._local_diagnostics_observer_bound = True
+
+    def _capture_workspace_origin(
+        self,
+        invocation: WorkspaceCommandInvocation,
+    ) -> WorkspaceCommandOrigin:
+        definition = _COMMAND_REGISTRY[invocation.command_id]
+        snapshot = self.snapshot()
+        target = invocation.target
+        if target is None and definition.scope is not WorkspaceCommandScope.APPLICATION_GLOBAL:
+            target = snapshot.current_target
+        origin = _origin(
+            invocation,
+            snapshot,
+            definition.scope,
+            target,
+            allow_missing=True,
+        )
+        self._remember_diagnostic_target(target)
+        return origin
+
+    def _remember_diagnostic_target(
+        self,
+        target: WorkspaceCommandTarget | None,
+    ) -> None:
+        if target is None:
+            return
+        try:
+            project_id = self._workspace.get_project_session(
+                tab_id=target.tab_id,
+                session_id=target.session_id,
+            ).observe().state.project_id
+        except BaseException:
+            return
+        self._diagnostic_project_ids[_diagnostic_target_key(target)] = project_id
+
+    def _workspace_diagnostic_correlation(
+        self,
+        origin: WorkspaceCommandOrigin,
+        *,
+        operation_id: str | None = None,
+        continuation_id: str | None = None,
+        target: WorkspaceCommandTarget | None = None,
+        effect_id: str | None = None,
+        effect_kind: str | None = None,
+    ) -> _WorkspaceDiagnosticCorrelation:
+        selected_target = origin.target if target is None else target
+        self._remember_diagnostic_target(selected_target)
+        project_id = (
+            None
+            if selected_target is None
+            else self._diagnostic_project_ids.get(
+                _diagnostic_target_key(selected_target)
+            )
+        )
+        command_revision = (
+            self.snapshot().command_revision
+            if selected_target is None
+            else selected_target.expected_command_revision
+        )
+        return _WorkspaceDiagnosticCorrelation(
+            origin=origin,
+            workspace_revision=origin.captured_workspace_revision,
+            command_revision=command_revision,
+            target=selected_target,
+            project_id=project_id,
+            operation_id=operation_id,
+            continuation_id=continuation_id,
+            effect_id=effect_id,
+            effect_kind=effect_kind,
+        )
+
+    def _workspace_diagnostic_target_for_result(
+        self,
+        origin: WorkspaceCommandOrigin,
+        result: WorkspaceCommandResult,
+    ) -> WorkspaceCommandTarget | None:
+        target = origin.target
+        if target is not None:
+            return target
+        lifecycle = result.lifecycle_result
+        if lifecycle is None:
+            return None
+        if lifecycle.error is not None:
+            return _workspace_diagnostic_target(
+                self,
+                origin,
+                lifecycle,
+                lifecycle.error,
+            )
+        operation_id = lifecycle.operation_id
+        if operation_id is None:
+            return None
+        operation = next(
+            (
+                item
+                for item in lifecycle.workspace_state.operations
+                if item.operation_id == operation_id
+            ),
+            None,
+        )
+        if operation is None or operation.target_tab_id is None:
+            return None
+        tab = next(
+            (
+                item
+                for item in lifecycle.workspace_state.tabs
+                if item.tab_id == operation.target_tab_id
+            ),
+            None,
+        )
+        if tab is None:
+            return None
+        target = WorkspaceCommandTarget(
+            tab.tab_id,
+            tab.session_id,
+            tab.runtime_id,
+            tab.runtime_generation,
+            tab.tab_revision,
+            tab.session_revision,
+            tab.project_revision,
+            tab.runtime_revision,
+            self.snapshot().command_revision,
+        )
+        self._remember_diagnostic_target(target)
+        return target
+
+    def _observe_workspace_operation_failure(
+        self,
+        origin: WorkspaceCommandOrigin,
+        lifecycle: WorkspaceLifecycleResult,
+        *,
+        continuation_id: str | None = None,
+    ) -> None:
+        observer = self._local_diagnostics_observer
+        error = lifecycle.error
+        if observer is None or error is None or lifecycle.status not in {
+            WorkspaceLifecycleResultStatus.PENDING,
+            WorkspaceLifecycleResultStatus.REJECTED,
+        }:
+            return
+        error_key = _workspace_error_key(error)
+        if error_key is None:
+            return
+        owner, code = error_key
+        if isinstance(error, WorkspaceOperationError):
+            phase = error.phase.value
+            operation_id = error.operation_id or lifecycle.operation_id
+        elif isinstance(error, ProjectStorageError):
+            phase = error.phase.value
+            operation_id = error.operation_id or lifecycle.operation_id
+        elif isinstance(error, ProjectFormatError):
+            phase = "loading"
+            operation_id = lifecycle.operation_id
+        else:
+            phase = error.phase
+            operation_id = error.operation_id or lifecycle.operation_id
+        if origin.command_id.value not in {
+            "document.new",
+            "document.open",
+            "document.save",
+            "document.save_as",
+            "document.close",
+            "application.exit",
+        }:
+            return
+        target = _workspace_diagnostic_target(self, origin, lifecycle, error)
+        correlation = self._workspace_diagnostic_correlation(
+            origin,
+            operation_id=operation_id,
+            continuation_id=continuation_id,
+            target=target,
+        )
+        self._emit_workspace_diagnostic(
+            observer,
+            category="workspace_operation_failure",
+            owner=owner,
+            code=code,
+            phase=phase,
+            lifecycle=lifecycle.status.value,
+            late_discarded=False,
+            origin="workspace_command_router",
+            invocation_id=origin.invocation_id,
+            operation_id=operation_id,
+            command=origin.command_id.value,
+            continuation_id=continuation_id,
+            target=target,
+            effect_id=None,
+            effect_kind=None,
+            exception=None,
+            correlation=correlation,
+        )
+
+    def _observe_workspace_caught_exception(
+        self,
+        *,
+        origin: WorkspaceCommandOrigin,
+        code: str,
+        phase: str,
+        lifecycle: str,
+        exception: BaseException,
+        late_discarded: bool = False,
+        continuation_id: str | None = None,
+        operation_id: str | None = None,
+        target: WorkspaceCommandTarget | None = None,
+        effect_id: str | None = None,
+        effect_kind: str | None = None,
+        correlation: _WorkspaceDiagnosticCorrelation | None = None,
+    ) -> None:
+        observer = self._local_diagnostics_observer
+        if observer is None:
+            return
+        if correlation is None:
+            correlation = self._workspace_diagnostic_correlation(
+                origin,
+                operation_id=operation_id,
+                continuation_id=continuation_id,
+                target=target,
+                effect_id=effect_id,
+                effect_kind=effect_kind,
+            )
+        self._emit_workspace_diagnostic(
+            observer,
+            category="workspace_caught_exception",
+            owner=None,
+            code=code,
+            phase=phase,
+            lifecycle=lifecycle,
+            late_discarded=late_discarded,
+            origin={
+                "workspace_continuation_dispatch_failed": "workspace_command_router",
+                "workspace_lifecycle_dispatch_failed": "workspace_lifecycle_driver",
+                "workspace_lifecycle_continue_failed": "workspace_lifecycle_driver",
+                "workspace_exit_primary_continue_failed": "workspace_exit_driver",
+                "workspace_exit_return_continue_failed": "workspace_exit_driver",
+                "workspace_active_task_terminal_failed": "workspace_window",
+                "workspace_close_teardown_retry_failed": "workspace_window",
+                "workspace_exit_teardown_retry_failed": "workspace_window",
+                "workspace_shell_effect_failed": "workspace_shell_effect_executor",
+            }.get(code, "workspace_command_router"),
+            invocation_id=origin.invocation_id,
+            operation_id=operation_id,
+            command=origin.command_id.value,
+            continuation_id=continuation_id,
+            target=target or origin.target,
+            effect_id=effect_id,
+            effect_kind=effect_kind,
+            exception=exception,
+            correlation=correlation,
+        )
+
+    def _emit_workspace_diagnostic(
+        self,
+        observer: _WorkspaceDiagnosticsObserver,
+        *,
+        category: str,
+        owner: str | None,
+        code: str,
+        phase: str,
+        lifecycle: str,
+        late_discarded: bool,
+        origin: str,
+        invocation_id: str,
+        operation_id: str | None,
+        command: str,
+        continuation_id: str | None,
+        target: WorkspaceCommandTarget | None,
+        effect_id: str | None,
+        effect_kind: str | None,
+        exception: BaseException | None,
+        correlation: _WorkspaceDiagnosticCorrelation | None = None,
+    ) -> None:
+        if correlation is not None:
+            target = correlation.target
+            invocation_id = correlation.origin.invocation_id
+            operation_id = correlation.operation_id
+            continuation_id = correlation.continuation_id
+            effect_id = correlation.effect_id
+            effect_kind = correlation.effect_kind
+            workspace_id = correlation.origin.workspace_id
+            workspace_revision = correlation.workspace_revision
+            command_revision = correlation.command_revision
+            project_id = correlation.project_id
+        else:
+            workspace_snapshot = self.snapshot()
+            workspace_id = workspace_snapshot.workspace_id
+            workspace_revision = workspace_snapshot.workspace_revision
+            command_revision = (
+                workspace_snapshot.command_revision
+                if target is None
+                else target.expected_command_revision
+            )
+            project_id = None
+        if project_id is None and target is not None:
+            project_id = self._diagnostic_project_ids.get(_diagnostic_target_key(target))
+        if project_id is None and correlation is None and target is not None:
+            try:
+                project_id = self._workspace.get_project_session(
+                    tab_id=target.tab_id,
+                    session_id=target.session_id,
+                ).observe().state.project_id
+            except BaseException:
+                project_id = None
+        kwargs = dict(
+            source="workspace",
+            category=category,
+            code=code,
+            phase=phase,
+            lifecycle=lifecycle,
+            late_discarded=late_discarded,
+            origin=origin,
+            invocation_id=invocation_id,
+            operation_id=operation_id,
+            workspace_id=workspace_id,
+            workspace_revision=workspace_revision,
+            command=command,
+            continuation_id=continuation_id,
+            tab_id=None if target is None else target.tab_id,
+            tab_revision=None if target is None else target.expected_tab_revision,
+            session_id=None if target is None else target.session_id,
+            session_revision=None if target is None else target.expected_session_revision,
+            runtime_id=None if target is None else target.runtime_id,
+            runtime_revision=None if target is None else target.expected_runtime_revision,
+            runtime_generation=None if target is None else target.runtime_generation,
+            project_id=project_id,
+            project_revision=None if target is None else target.expected_project_revision,
+            command_revision=command_revision,
+        )
+        try:
+            if category == "workspace_operation_failure":
+                if owner is None:
+                    return
+                observer._observe_workspace_operation_failure(
+                    owner=owner,
+                    **kwargs,
+                )
+            else:
+                observer._observe_workspace_caught_exception(
+                    effect_id=effect_id,
+                    effect_kind=effect_kind,
+                    exception=exception,
+                    **kwargs,
+                )
+        except BaseException:
+            return
 
     def snapshot(self) -> WorkspaceCommandStateSnapshot:
         return self._projection.snapshot()
@@ -1848,6 +2393,7 @@ class WorkspaceCommandRouter:
                     workspace_snapshot=a,
                 )
         origin = _origin(invocation, a, definition.scope, target)
+        self._remember_diagnostic_target(origin.target)
         if invocation.command_id is CommandId.APPLICATION_EXIT:
             known_exit = self._exit_origins.get(invocation.invocation_id)
             if known_exit is not None and known_exit != origin:
@@ -2099,13 +2645,24 @@ class WorkspaceCommandRouter:
                     pending.side_return_in_flight = False
                 else:
                     pending.state = _ContinuationState.QUARANTINED
+            origin = pending.wrapper.origin
+            if not isinstance(payload, ExportStartCommandPayload):
+                self._observe_workspace_caught_exception(
+                    origin=origin,
+                    code="workspace_continuation_dispatch_failed",
+                    phase="continuation_dispatch",
+                    lifecycle="available" if side_return else "quarantined",
+                    exception=error,
+                    continuation_id=continuation.token,
+                    operation_id=pending.operation_id,
+                )
             return self._owner_error(
-                pending.wrapper.origin,
+                origin,
                 CommandOwnerError(
                     "workspace",
-                    type(error).__name__,
-                    str(error) or "Workspace owner protocol failure",
-                    phase="continue_pending",
+                    "workspace_continuation_dispatch_failed",
+                    "Workspace continuation dispatch failed",
+                    phase="continuation_dispatch",
                 ),
             )
         with self._lock:
@@ -2118,12 +2675,18 @@ class WorkspaceCommandRouter:
                 and pending.wrapper.dialog_id is not None
             ):
                 pending.state = _ContinuationState.AVAILABLE
+                self._observe_workspace_operation_failure(
+                    pending.wrapper.origin,
+                    lifecycle,
+                    continuation_id=continuation.token,
+                )
                 return self._dialog_retry_result(pending, lifecycle)
             continuation_out = self._finish_continuation(pending, lifecycle, side_return)
         return self._lifecycle_result(
             pending.wrapper.origin,
             lifecycle,
             continuation=continuation_out,
+            diagnostic_continuation_id=continuation.token,
             register_continuation=False,
         )
 
@@ -2246,10 +2809,16 @@ class WorkspaceCommandRouter:
         lifecycle: WorkspaceLifecycleResult,
         *,
         continuation: WorkspaceCommandContinuation | None = None,
+        diagnostic_continuation_id: str | None = None,
         register_continuation: bool = True,
     ) -> WorkspaceCommandResult:
         workspace_snapshot = self.snapshot()
         target_snapshot = _snapshot_for_origin(self, origin)
+        self._observe_workspace_operation_failure(
+            origin,
+            lifecycle,
+            continuation_id=diagnostic_continuation_id,
+        )
         if (
             origin.command_id is CommandId.APPLICATION_EXIT
             and lifecycle.workspace_state.status is WorkspaceStatus.CLOSED
@@ -2366,14 +2935,39 @@ class WorkspaceCommandRouter:
         try:
             workspace_snapshot = self.snapshot()
             target_snapshot = _snapshot_for_origin(self, origin)
-        except Exception:
+        except Exception as error:
             if result.status is not ProjectEditStatus.COMMITTED:
                 raise
-            _LOGGER.exception(
-                "Program Settings committed but command projection refresh failed"
-            )
             workspace_snapshot = fallback_workspace_snapshot
             target_snapshot = fallback_target_snapshot
+            observer = self._local_diagnostics_observer
+            if observer is not None:
+                version = result.observation.version
+                target = origin.target
+                if target is None:
+                    raise AssertionError(
+                        "Program Settings diagnostics requires an exact command origin"
+                    )
+                observer._observe_workspace_projection_degraded(
+                    source="workspace",
+                    category="workspace_projection_degraded",
+                    code="program_settings_projection_refresh_failed",
+                    phase="program_settings_projection_refresh",
+                    lifecycle="committed",
+                    origin="workspace_command_router",
+                    operation_id=origin.invocation_id,
+                    workspace_id=origin.workspace_id,
+                    workspace_revision=fallback_workspace_snapshot.workspace_revision,
+                    command=origin.command_id.value,
+                    tab_id=target.tab_id,
+                    session_id=target.session_id,
+                    runtime_id=target.runtime_id,
+                    runtime_generation=target.runtime_generation,
+                    project_id=version.project_id,
+                    project_revision=version.project_revision,
+                    command_revision=fallback_target_snapshot.command_revision,
+                    exception=error,
+                )
         return WorkspaceCommandResult(
             CommandResultStatus.EXECUTED,
             origin.command_id,
@@ -3188,6 +3782,83 @@ def _snapshot_for_origin(
     )
 
 
+def _workspace_diagnostic_target(
+    router: WorkspaceCommandRouter,
+    origin: WorkspaceCommandOrigin,
+    lifecycle: WorkspaceLifecycleResult,
+    error: object,
+) -> WorkspaceCommandTarget | None:
+    if origin.target is not None:
+        return origin.target
+    if origin.command_id is not CommandId.APPLICATION_EXIT:
+        return None
+    tab_id = getattr(error, "tab_id", None)
+    session_id = getattr(error, "session_id", None)
+    runtime_id = getattr(error, "runtime_id", None)
+    state = lifecycle.workspace_state
+    tab = None
+    if tab_id is not None and session_id is not None and runtime_id is not None:
+        tab = next(
+            (
+                item
+                for item in state.tabs
+                if item.tab_id == tab_id
+                and item.session_id == session_id
+                and item.runtime_id == runtime_id
+            ),
+            None,
+        )
+    if tab is None:
+        operation_id = getattr(error, "operation_id", None) or lifecycle.operation_id
+        operation = next(
+            (
+                item
+                for item in state.operations
+                if item.operation_id == operation_id
+                and item.target_tab_id is not None
+            ),
+            None,
+        )
+        if operation is not None:
+            tab = next(
+                (
+                    item
+                    for item in state.tabs
+                    if item.tab_id == operation.target_tab_id
+                ),
+                None,
+            )
+    if tab is None:
+        return None
+    target = WorkspaceCommandTarget(
+        tab.tab_id,
+        tab.session_id,
+        tab.runtime_id,
+        tab.runtime_generation,
+        tab.tab_revision,
+        tab.session_revision,
+        tab.project_revision,
+        tab.runtime_revision,
+        router.snapshot().command_revision,
+    )
+    router._remember_diagnostic_target(target)
+    return target
+
+
+def _diagnostic_target_key(target: WorkspaceCommandTarget) -> tuple[object, ...]:
+    return (
+        target.tab_id,
+        target.session_id,
+        target.runtime_id,
+        target.runtime_generation,
+        target.expected_tab_revision,
+        target.expected_session_revision,
+        target.expected_project_revision,
+        target.expected_runtime_revision,
+        target.expected_command_revision,
+    )
+
+
 def _origin(
     invocation: WorkspaceCommandInvocation,
     snapshot: WorkspaceCommandStateSnapshot,
@@ -3437,11 +4108,16 @@ def _workspace_operation_error(error: object) -> WorkspaceOperationError | None:
 def _owner_error_from_lifecycle(error: object) -> CommandOwnerError | None:
     if error is None or isinstance(error, WorkspaceOperationError):
         return None
-    owner = "project_storage" if isinstance(error, ProjectStorageError) else "project_session"
+    if isinstance(error, ProjectStorageError):
+        owner = "project_storage"
+    elif isinstance(error, ProjectFormatError):
+        owner = "project_format"
+    else:
+        owner = "project_session"
     return CommandOwnerError(
         owner,
         getattr(getattr(error, "code", None), "value", type(error).__name__),
-        getattr(error, "message", str(error)) or type(error).__name__,
+        getattr(error, "message", None) or "Workspace lifecycle owner rejected the operation",
         phase="lifecycle",
     )
 

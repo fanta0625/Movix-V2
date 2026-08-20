@@ -592,7 +592,7 @@ Media、Timeline、Source、Program、AI、Titles/Captions文本编辑、Export 
 
 产品负责人已经确认`B / A / B / B / B / B`：`OPEN-011`复合锁定关键P0读屏与Windows单一主平台，`OPEN-080`–`OPEN-083`分别锁定首次P1受控快捷键定制、固定Panel聚焦、专业基础Timeline键盘等价和分层视觉摘要。总需求矩阵同步后，`CMD-004`与`VIS-004`均为P0 / LOCKED。
 
-当前全局状态为：连续稳定决定`OPEN-001`–`OPEN-083`共83项，其中已锁定80项、待决3项；待决仅`OPEN-013`、`OPEN-014`、`OPEN-041`。R0 Requirement仍为122项，`P0 / P1 / P2 = 77 / 32 / 13`，行级`LOCKED / OPEN / DEFERRED = 116 / 0 / 6`，不再有行级OPEN。
+本次战略审核（2026-07-26）保留的全局状态历史快照为：连续稳定决定`OPEN-001`–`OPEN-083`共83项，其中已锁定80项、待决3项；待决仅`OPEN-013`、`OPEN-014`、`OPEN-041`。R0 Requirement仍为122项，`P0 / P1 / P2 = 77 / 32 / 13`，行级`LOCKED / OPEN / DEFERRED = 116 / 0 / 6`，不再有行级OPEN。该历史快照只反映审核时状态，不代表当前全局状态，不指导当前决策、实现或验收。当前全局决定状态以[Desktop Editor Requirements](DESKTOP_EDITOR_REQUIREMENTS_V0_1.md)为准；涉及`OPEN-014`和`OPEN-084`的详细锁定结果以[Recovery / Diagnostics Requirements](RECOVERY_DIAGNOSTICS_REQUIREMENTS_V0_1.md)为准。
 
 本次审核只建立Product / Requirements基线，不授权Architecture、ADR、Contract、Project JSON/Core、Workspace composition、E2b2d2c3f1、Qt/UI、代码、测试、公共API、benchmark、正式OS支持矩阵、正式无障碍认证、Recovery / Diagnostics或Interchange / Extensibility。当前技术foundation与自动测试不得据此标记为产品已完成；后续任何设计或实施必须另行授权。
 

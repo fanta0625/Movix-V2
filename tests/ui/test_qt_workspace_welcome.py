@@ -706,14 +706,20 @@ def test_welcome_worker_exception_keeps_empty_welcome_with_feedback(
     monkeypatch.setattr(window._command_router, "continue_pending", fail_resume)
     target = (tmp_path / f"worker-{operation}.movix").resolve()
 
-    with pytest.raises(RuntimeError, match="simulated lifecycle worker failure"):
+    with pytest.raises(RuntimeError):
         if operation == "new":
             window.new_project(target)
         else:
             window.open_project(target)
 
     _assert_welcome_empty(window)
-    assert "simulated lifecycle worker failure" in window._welcome_page.feedback.text()
+    assert (
+        window._welcome_page.feedback.text()
+        == "The workspace lifecycle continuation failed. Investigate this issue in Diagnostics."
+    )
+    assert "simulated lifecycle worker failure" not in window._welcome_page.feedback.text()
+    assert window._welcome_page.new_button.isEnabled()
+    assert window._welcome_page.open_button.isEnabled()
 
 
 def test_welcome_new_publication_rejection_keeps_empty_welcome(tmp_path):

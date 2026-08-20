@@ -11,6 +11,7 @@ import time
 from dataclasses import replace
 from fractions import Fraction
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -765,6 +766,360 @@ def _install_scripted_exit_dialog(window, scripts, records):
             return plan
 
     window._exit_dialog_factory = _ScriptedWorkspaceExitDialog
+
+
+def test_workspace_window_binds_runtime_workspace_observer_once(tmp_path: Path) -> None:
+    app = _app()
+    from movix.ui.qt import WorkspaceWindow
+
+    class _Observer:
+        def _observe_workspace_projection_degraded(self, **_kwargs) -> bool:
+            return True
+
+        def _observe_workspace_operation_failure(self, **_kwargs) -> bool:
+            return True
+
+        def _observe_workspace_caught_exception(self, **_kwargs) -> bool:
+            return True
+
+    class _Runtime:
+        def __init__(self) -> None:
+            self.observer = _Observer()
+            self.calls = 0
+
+        def _workspace_observer(self):
+            self.calls += 1
+            return self.observer
+
+    runtime = _Runtime()
+    window = WorkspaceWindow(_diagnostics_runtime=runtime)
+
+    assert runtime.calls == 1
+    assert window._diagnostics_runtime is runtime
+    assert window._command_router._local_diagnostics_observer is runtime.observer
+    window.new_project((tmp_path / "observer-preview.movix").resolve())
+    tab = window.workspace.observe().tabs[0]
+    assert window._tabs_by_id[tab.tab_id].preview_runtime is not None
+    assert (
+        window._tabs_by_id[tab.tab_id].preview_runtime._diagnostics_observer
+        is runtime.observer
+    )
+    _dispose_window(window, app)
+
+
+@pytest.mark.parametrize(
+    ("owner", "code", "expected"),
+    (
+        ("workspace", "workspace_path_invalid", "The project path is invalid."),
+        ("project_storage", "document_write_failed", "The project could not be saved."),
+        ("project_format", "project_format_invalid_json", "The project file is invalid."),
+        (
+            "project_session",
+            "project_session_publication_plan_mismatch",
+            "The project publication plan is no longer valid.",
+        ),
+        (
+            "project_storage",
+            "unregistered_owner_code",
+            "Workspace operation failed. Investigate this issue in Diagnostics.",
+        ),
+    ),
+)
+def test_workspace_command_ui_maps_owner_code_without_raw_message(
+    owner: str,
+    code: str,
+    expected: str,
+    tmp_path: Path,
+) -> None:
+    app = _app()
+    from movix.app import CommandId
+    from movix.app.project_session import (
+        ProjectSessionError,
+        ProjectSessionErrorCode,
+    )
+    from movix.app.project_storage import (
+        ProjectStorageError,
+        ProjectStorageErrorCode,
+        ProjectStoragePhase,
+    )
+    from movix.app.workspace import (
+        WorkspaceOperationError,
+        WorkspaceOperationErrorCode,
+        WorkspaceOperationPhase,
+    )
+    from movix.core import ProjectFormatError, ProjectFormatErrorCode
+    from movix.ui.qt import WorkspaceWindow
+
+    path = (tmp_path / "owner-error-project.movix").resolve()
+    raw = f"RAW_OWNER_MESSAGE full_path={path} token=OWNER_TOKEN os=WIN32_PROVIDER"
+    if owner == "workspace":
+        error = WorkspaceOperationError(
+            WorkspaceOperationErrorCode.PATH_INVALID,
+            raw,
+            WorkspaceOperationPhase.LOADING,
+            "workspace-ui",
+            operation_id="ui-workspace-op",
+            path=path,
+        )
+        lifecycle_result = None
+        operation_error = error
+        owner_error = None
+    elif owner == "project_storage":
+        if code == "unregistered_owner_code":
+            error = None
+            lifecycle_result = None
+            operation_error = None
+            owner_error = SimpleNamespace(
+                owner=owner,
+                code=SimpleNamespace(value=code),
+                message=raw,
+            )
+        else:
+            error = ProjectStorageError(
+                ProjectStorageErrorCode.WRITE_FAILED,
+                raw,
+                ProjectStoragePhase.WRITE,
+                "ui-storage-op",
+                path=path,
+            )
+            lifecycle_result = SimpleNamespace(error=error)
+            operation_error = None
+            owner_error = None
+    elif owner == "project_format":
+        error = ProjectFormatError(ProjectFormatErrorCode.INVALID_JSON, raw, path=str(path))
+        lifecycle_result = SimpleNamespace(error=error)
+        operation_error = None
+        owner_error = None
+    else:
+        error = ProjectSessionError(
+            ProjectSessionErrorCode.PUBLICATION_PLAN_MISMATCH,
+            raw,
+            "prepublication",
+            operation_id="ui-session-op",
+            path=path,
+        )
+        lifecycle_result = SimpleNamespace(error=error)
+        operation_error = None
+        owner_error = None
+    result = SimpleNamespace(
+        operation_error=operation_error,
+        owner_error=owner_error,
+        lifecycle_result=lifecycle_result,
+        continuation_rejection=None,
+        command_rejection=None,
+        command_id=CommandId.DOCUMENT_OPEN,
+        origin=SimpleNamespace(target=None),
+    )
+    window = WorkspaceWindow()
+    message = window._command_result_error_message(
+        result,
+        payload=SimpleNamespace(path=path),
+    )
+
+    assert message == f"{path}: {expected}"
+    assert "RAW_OWNER_MESSAGE" not in message
+    assert "OWNER_TOKEN" not in message
+    assert "WIN32_PROVIDER" not in message
+    assert str(path) in message
+    _dispose_window(window, app)
+
+
+class _CaughtObservationRecorder:
+    def __init__(self) -> None:
+        self.observations = []
+
+    def _observe_workspace_projection_degraded(self, **_kwargs) -> bool:
+        return True
+
+    def _observe_workspace_operation_failure(self, **_kwargs) -> bool:
+        return True
+
+    def _observe_workspace_caught_exception(self, **kwargs) -> bool:
+        self.observations.append(kwargs)
+        return True
+
+
+class _DiagnosticsRecorderRuntime:
+    def __init__(self) -> None:
+        self.observer = _CaughtObservationRecorder()
+
+    def _workspace_observer(self):
+        return self.observer
+
+
+def test_lifecycle_late_error_keeps_exact_correlation_after_tab_removal(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app = _app()
+    from movix.app import (
+        CloseProjectTabRequest,
+        CommandId,
+        WorkspaceCommandInvocation,
+    )
+    from movix.ui.qt._workspace_lifecycle_driver import (
+        _LifecycleJob,
+        _LifecycleJobKind,
+    )
+    from movix.ui.qt import WorkspaceWindow
+
+    runtime = _DiagnosticsRecorderRuntime()
+    window = WorkspaceWindow(_diagnostics_runtime=runtime)
+    window.new_project((tmp_path / "late-lifecycle.movix").resolve())
+    tab = window.workspace.observe().tabs[0]
+    target = window._target_for_tab(tab)
+    project_id = window.workspace.get_project_session(
+        tab_id=tab.tab_id,
+        session_id=tab.session_id,
+    ).observe().state.project_id
+    snapshot = window._command_router.snapshot()
+    invocation = WorkspaceCommandInvocation(
+        "late-lifecycle-invocation",
+        CommandId.DOCUMENT_CLOSE,
+        snapshot.workspace_revision,
+        target=target,
+        payload=CloseProjectTabRequest(
+            target.tab_id,
+            target.session_id,
+            snapshot.workspace_revision,
+            target.expected_tab_revision,
+            target.expected_session_revision,
+            target.runtime_id,
+            target.expected_runtime_revision,
+            target.runtime_generation,
+        ),
+    )
+    origin = window._command_router._capture_workspace_origin(invocation)
+    correlation = window._command_router._workspace_diagnostic_correlation(
+        origin,
+        operation_id="late-lifecycle-operation",
+        continuation_id="late-lifecycle-continuation",
+        target=target,
+    )
+    assert window.close_current()
+    assert window.workspace.observe().tabs == ()
+    side_effects = []
+    monkeypatch.setattr(
+        window,
+        "_schedule_teardown_retry",
+        lambda: side_effects.append("retry"),
+    )
+    monkeypatch.setattr(
+        window,
+        "_sync_from_workspace",
+        lambda: side_effects.append("sync"),
+    )
+
+    job = _LifecycleJob("late-lifecycle-flow", _LifecycleJobKind.CONTINUE, correlation)
+    window._accept_lifecycle_worker_result(job, object())
+    assert runtime.observer.observations == []
+    window._accept_lifecycle_worker_error(
+        job,
+        RuntimeError("RAW_LATE_LIFECYCLE_MESSAGE full_path=C:\\late token=TOKEN"),
+    )
+
+    assert len(runtime.observer.observations) == 1
+    observation = runtime.observer.observations[0]
+    assert observation["code"] == "workspace_lifecycle_continue_failed"
+    assert observation["lifecycle"] == "terminal"
+    assert observation["late_discarded"] is True
+    assert observation["origin"] == "workspace_lifecycle_driver"
+    assert observation["invocation_id"] == origin.invocation_id
+    assert observation["operation_id"] == correlation.operation_id
+    assert observation["continuation_id"] == correlation.continuation_id
+    assert observation["workspace_id"] == origin.workspace_id
+    assert observation["workspace_revision"] == correlation.workspace_revision
+    assert observation["tab_id"] == target.tab_id
+    assert observation["session_id"] == target.session_id
+    assert observation["runtime_id"] == target.runtime_id
+    assert observation["runtime_generation"] == target.runtime_generation
+    assert observation["project_id"] == project_id
+    assert observation["project_revision"] == target.expected_project_revision
+    assert observation["command_revision"] == target.expected_command_revision
+    assert window._lifecycle_flows == {}
+    assert side_effects == []
+    _dispose_window(window, app)
+
+
+def test_exit_late_error_is_debug_only_and_does_not_replay_after_outer_terminal(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app = _app()
+    from movix.app import (
+        CommandId,
+        ExitWorkspaceRequest,
+        WorkspaceCommandInvocation,
+    )
+    from movix.ui.qt._workspace_exit_driver import _ExitJob, _ExitJobKind
+    from movix.ui.qt import WorkspaceWindow
+
+    runtime = _DiagnosticsRecorderRuntime()
+    window = WorkspaceWindow(_diagnostics_runtime=runtime)
+    window.new_project((tmp_path / "late-exit.movix").resolve())
+    tab = window.workspace.observe().tabs[0]
+    target = window._target_for_tab(tab)
+    project_id = window.workspace.get_project_session(
+        tab_id=tab.tab_id,
+        session_id=tab.session_id,
+    ).observe().state.project_id
+    snapshot = window._command_router.snapshot()
+    invocation = WorkspaceCommandInvocation(
+        "late-exit-invocation",
+        CommandId.APPLICATION_EXIT,
+        snapshot.workspace_revision,
+        payload=ExitWorkspaceRequest(snapshot.workspace_revision),
+    )
+    origin = window._command_router._capture_workspace_origin(invocation)
+    correlation = window._command_router._workspace_diagnostic_correlation(
+        origin,
+        operation_id="late-exit-operation",
+        continuation_id="late-exit-continuation",
+        target=target,
+    )
+    assert window.close_current()
+    assert window.workspace.observe().tabs == ()
+    handled = []
+    monkeypatch.setattr(
+        window,
+        "_handle_exit_runtime_failure",
+        lambda *_args, **_kwargs: handled.append(True),
+    )
+    side_effects = []
+    monkeypatch.setattr(
+        window,
+        "_drive_exit_state",
+        lambda *_args, **_kwargs: side_effects.append("drive"),
+    )
+
+    job = _ExitJob(_ExitJobKind.PRIMARY, correlation)
+    window._accept_exit_worker_result(job, object())
+    assert runtime.observer.observations == []
+    window._accept_exit_worker_error(
+        job,
+        RuntimeError("RAW_LATE_EXIT_MESSAGE full_path=C:\\late token=EXIT_TOKEN"),
+    )
+
+    assert len(runtime.observer.observations) == 1
+    observation = runtime.observer.observations[0]
+    assert observation["code"] == "workspace_exit_primary_continue_failed"
+    assert observation["phase"] == "exit_primary_continue"
+    assert observation["lifecycle"] == "terminal"
+    assert observation["late_discarded"] is True
+    assert observation["origin"] == "workspace_exit_driver"
+    assert observation["invocation_id"] == origin.invocation_id
+    assert observation["operation_id"] == correlation.operation_id
+    assert observation["continuation_id"] == correlation.continuation_id
+    assert observation["tab_id"] == target.tab_id
+    assert observation["session_id"] == target.session_id
+    assert observation["runtime_id"] == target.runtime_id
+    assert observation["runtime_generation"] == target.runtime_generation
+    assert observation["project_id"] == project_id
+    assert observation["project_revision"] == target.expected_project_revision
+    assert observation["command_revision"] == target.expected_command_revision
+    assert handled == []
+    assert side_effects == []
+    _dispose_window(window, app)
 
 
 def test_workspace_window_is_real_qmainwindow_with_native_multitab_actions(
@@ -2323,7 +2678,7 @@ def test_partial_save_failure_reopens_replacement_and_never_resaves_success(
     assert continue_calls[0][0].origin == continue_calls[1][0].origin
     assert continue_calls[0][0].token != continue_calls[1][0].token
     assert len(records) == 2
-    assert records[1]["error_message"] == "simulated publication rejection"
+    assert records[1]["error_message"] == "The project could not be saved."
     assert [tab.is_dirty for tab in records[1]["decision"].tabs] == [False, True]
     assert prepared == [a.path, b.path]
     assert state.status is WorkspaceStatus.ACTIVE

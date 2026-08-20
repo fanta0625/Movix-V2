@@ -70,8 +70,9 @@ class _FakeThemeOwner:
     fail = False
     fail_error = None
 
-    def __init__(self, *, application):
+    def __init__(self, *, application, _diagnostics_observer=None):
         type(self).events.append("theme")
+        self.diagnostics_observer = _diagnostics_observer
         if type(self).fail:
             error = type(self).fail_error
             if error is None:
@@ -120,11 +121,17 @@ class _FakeDiagnosticsRuntime:
     instances = []
     events = []
     terminal_capabilities = []
+    observer_calls = 0
 
     def __init__(self, *, _terminal_capability=None):
         type(self).instances.append(self)
         type(self).events.append("created")
         type(self).terminal_capabilities.append(_terminal_capability)
+        self.observer = object()
+
+    def _workspace_observer(self):
+        type(self).observer_calls += 1
+        return self.observer
 
     def close(self):
         type(self).events.append("closed")
@@ -160,6 +167,7 @@ def fake_application(monkeypatch):
     _FakeDiagnosticsRuntime.instances = []
     _FakeDiagnosticsRuntime.events = []
     _FakeDiagnosticsRuntime.terminal_capabilities = []
+    _FakeDiagnosticsRuntime.observer_calls = 0
     _FakeFatalBridge.events = []
     monkeypatch.setattr(module, "QApplication", _FakeApplication)
     monkeypatch.setattr(module, "_QtSemanticThemeOwner", _FakeThemeOwner)
@@ -180,6 +188,11 @@ def test_theme_is_applied_before_window_and_only_one_of_each_is_created(fake_app
     assert len(_FakeWindow.instances) == 1
     assert _FakeWindow.show_calls == 1
     assert _FakeApplication.exec_calls == 1
+    assert (
+        _FakeThemeOwner.instances[0].diagnostics_observer
+        is _FakeDiagnosticsRuntime.instances[0].observer
+    )
+    assert _FakeDiagnosticsRuntime.observer_calls == 1
 
 
 def test_diagnostics_runtime_is_created_once_before_show_and_closed_after_event_loop(
@@ -200,6 +213,10 @@ def test_diagnostics_runtime_is_created_once_before_show_and_closed_after_event_
     assert len(_FakeDiagnosticsRuntime.instances) == 1
     assert events == ["created", "show", "event_loop_returned", "closed"]
     assert _FakeDiagnosticsRuntime.terminal_capabilities == [None]
+    assert (
+        _FakeWindow.instances[0].diagnostics_runtime
+        is _FakeDiagnosticsRuntime.instances[0]
+    )
 
 
 def test_debug_handoff_is_consumed_before_application_and_passed_once_to_runtime(
@@ -222,6 +239,10 @@ def test_debug_handoff_is_consumed_before_application_and_passed_once_to_runtime
         def __init__(self, *, _terminal_capability=None):
             events.append("runtime")
             assert _terminal_capability is terminal_capability
+            self.observer = object()
+
+        def _workspace_observer(self):
+            return self.observer
 
         def close(self):
             events.append("closed")
@@ -255,6 +276,22 @@ def test_pre_show_theme_failure_has_no_window(fake_application) -> None:
     assert _FakeWindow.instances == []
 
 
+def test_pre_show_application_capture_failure_does_not_enter_fatal_bridge(
+    fake_application,
+) -> None:
+    theme_failure = fake_application._ThemeStartupFailure(
+        "application_capture",
+        "Qt theme palette or stylesheet capture failed",
+    )
+    _FakeThemeOwner.fail = True
+    _FakeThemeOwner.fail_error = theme_failure
+
+    assert fake_application.main([]) == 1
+    assert _FakeWindow.instances == []
+    assert _FakeFatalBridge.events == ["bridge_removed"]
+    assert _FakeDiagnosticsRuntime.events == ["created", "closed"]
+
+
 def test_fatal_bridge_is_installed_before_theme_and_removed_before_runtime_close(
     fake_application,
     monkeypatch,
@@ -264,9 +301,13 @@ def test_fatal_bridge_is_installed_before_theme_and_removed_before_runtime_close
     class _Runtime:
         def __init__(self, *, _terminal_capability=None):
             events.append("runtime")
+            self.observer = object()
 
         def close(self):
             events.append("runtime_close")
+
+        def _workspace_observer(self):
+            return self.observer
 
     class _Bridge:
         def remove(self):
@@ -276,8 +317,9 @@ def test_fatal_bridge_is_installed_before_theme_and_removed_before_runtime_close
             events.append("fatal")
 
     class _Theme:
-        def __init__(self, *, application):
+        def __init__(self, *, application, _diagnostics_observer=None):
             events.append("theme")
+            assert _diagnostics_observer is not None
 
     original_show = _FakeWindow.show
 

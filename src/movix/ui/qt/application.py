@@ -68,7 +68,10 @@ def _run_application(
         return 1
     try:
         try:
-            theme_owner = _QtSemanticThemeOwner(application=application)
+            theme_owner = _QtSemanticThemeOwner(
+                application=application,
+                _diagnostics_observer=diagnostics_runtime._workspace_observer(),
+            )
         except _ThemeStartupFailure:
             fatal_bridge.remove()
             diagnostics_runtime.close()

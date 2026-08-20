@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import logging
 import re
 import weakref
 from dataclasses import dataclass, fields
@@ -64,7 +63,13 @@ _TOKEN_FIELDS = frozenset(field.name for field in fields(_SemanticThemeTokens))
 _HEX_PATTERN = re.compile(r"#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?\Z")
 _QSS_PLACEHOLDER_PATTERN = re.compile(r"\{\{([a-z][a-z0-9_]*)\}\}")
 _REFERENCE_PREVIEW_PLACEHOLDER_OBJECT_NAME = "_movix_reference_preview_placeholder"
-_LOGGER = logging.getLogger(__name__)
+_THEME_DIAGNOSTICS_CATEGORY = "qt_theme_projection_failure"
+_THEME_DIAGNOSTICS_ORIGIN = "semantic_theme"
+_THEME_APPLICATION_SINK = "application"
+_THEME_SINK_ALIASES = {
+    "TimelineScene": "timeline_scene",
+    "ReferencePreviewPanel": "reference_preview_panel",
+}
 
 
 class _ThemeStartupFailure(ValueError):
@@ -97,6 +102,7 @@ class _QtSemanticThemeOwner:
         timeline_scene: _SemanticThemeSink | None = None,
         reference_preview_panel: _SemanticThemeSink | None = None,
         initial_light_active: bool | None = None,
+        _diagnostics_observer: object | None = None,
     ) -> None:
         if not isinstance(application, QApplication):
             raise TypeError("application must be a QApplication")
@@ -108,9 +114,22 @@ class _QtSemanticThemeOwner:
                 raise ValueError("Light Theme is not implemented")
 
         self._application = application
+        self._diagnostics_observer = _diagnostics_observer
         self._tokens, self._style_sheet = _load_theme_resources()
-        self._original_palette = application.palette()
-        self._original_style_sheet = application.styleSheet()
+        try:
+            self._original_palette = application.palette()
+            self._original_style_sheet = application.styleSheet()
+        except Exception as error:
+            self._observe_theme_failure(
+                sink=_THEME_APPLICATION_SINK,
+                code="qt_theme_application_capture_failed",
+                phase="capture",
+                error=error,
+            )
+            raise _ThemeStartupFailure(
+                "application_capture",
+                "Qt theme palette or stylesheet capture failed",
+            ) from error
         self._sinks: dict[int, weakref.ReferenceType[_SemanticThemeSink]] = {}
         self._apply_application_visuals()
         if timeline_scene is not None and reference_preview_panel is not None:
@@ -133,8 +152,7 @@ class _QtSemanticThemeOwner:
             if not _sink_available(sink, "sink"):
                 return False
             sink_ref = weakref.ref(sink, self._sink_collected)
-        except Exception as error:
-            self._log_sink_failure(sink, "prepare", error)
+        except Exception:
             return False
         if not self._apply_sink_tokens(sink):
             return False
@@ -156,34 +174,62 @@ class _QtSemanticThemeOwner:
         try:
             snapshot = sink._capture_semantic_theme_snapshot()
         except Exception as error:
-            self._log_sink_failure(sink, "capture", error)
+            self._observe_theme_failure(
+                sink=_theme_sink_alias(sink),
+                code="qt_theme_sink_capture_failed",
+                phase="capture",
+                error=error,
+            )
             return False
         try:
             sink._apply_semantic_theme_tokens(self._tokens)
         except Exception as error:
             try:
                 sink._restore_semantic_theme_snapshot(snapshot)
-            except Exception:
-                _LOGGER.exception(
-                    "Qt semantic theme sink snapshot restore failed for %s",
-                    type(sink).__name__,
+            except Exception as restore_error:
+                self._observe_theme_failure(
+                    sink=_theme_sink_alias(sink),
+                    code="qt_theme_sink_restore_failed",
+                    phase="restore",
+                    error=restore_error,
                 )
-            self._log_sink_failure(sink, "apply", error)
+            self._observe_theme_failure(
+                sink=_theme_sink_alias(sink),
+                code="qt_theme_sink_apply_failed",
+                phase="apply",
+                error=error,
+            )
             return False
         return True
 
-    @staticmethod
-    def _log_sink_failure(
+    def _observe_theme_failure(
+        self,
         sink: object,
-        stage: str,
+        *,
+        code: str,
+        phase: str,
         error: Exception,
     ) -> None:
-        _LOGGER.warning(
-            "Qt semantic theme sink %s failed during %s: %s",
-            type(sink).__name__,
-            stage,
-            error,
-        )
+        observer = self._diagnostics_observer
+        if observer is None:
+            return
+        try:
+            observe = getattr(observer, "_observe_qt_theme_projection_failure", None)
+            if not callable(observe):
+                return
+            observe(
+                source="qt",
+                category=_THEME_DIAGNOSTICS_CATEGORY,
+                origin=_THEME_DIAGNOSTICS_ORIGIN,
+                sink=sink,
+                code=code,
+                phase=phase,
+                lifecycle="failed",
+                late_discarded=False,
+                exception=error,
+            )
+        except BaseException:
+            return
 
     def _apply_application_visuals(self) -> None:
         if QApplication.instance() is not self._application:
@@ -205,21 +251,46 @@ class _QtSemanticThemeOwner:
             if style_sheet_touched:
                 try:
                     self._application.setStyleSheet(style_sheet_snapshot)
-                except Exception:
-                    _LOGGER.exception("Qt application stylesheet restore failed")
+                except Exception as restore_error:
+                    self._observe_theme_failure(
+                        sink=_THEME_APPLICATION_SINK,
+                        code="qt_theme_application_restore_failed",
+                        phase="restore",
+                        error=restore_error,
+                    )
             if palette_touched:
                 try:
                     self._application.setPalette(palette_snapshot)
-                except Exception:
-                    _LOGGER.exception("Qt application palette restore failed")
+                except Exception as restore_error:
+                    self._observe_theme_failure(
+                        sink=_THEME_APPLICATION_SINK,
+                        code="qt_theme_application_restore_failed",
+                        phase="restore",
+                        error=restore_error,
+                    )
+            self._observe_theme_failure(
+                sink=_THEME_APPLICATION_SINK,
+                code="qt_theme_application_apply_failed",
+                phase="apply",
+                error=error,
+            )
             raise _ThemeStartupFailure(
                 "application_apply",
                 "Qt theme palette or stylesheet application failed",
             ) from error
 
     def _restore_application_visuals(self) -> None:
-        self._application.setPalette(self._original_palette)
-        self._application.setStyleSheet(self._original_style_sheet)
+        try:
+            self._application.setPalette(self._original_palette)
+            self._application.setStyleSheet(self._original_style_sheet)
+        except Exception as error:
+            self._observe_theme_failure(
+                sink=_THEME_APPLICATION_SINK,
+                code="qt_theme_application_restore_failed",
+                phase="restore",
+                error=error,
+            )
+            raise
 
     def _sink_collected(self, sink_ref: weakref.ReferenceType) -> None:
         for sink_id, current_ref in tuple(self._sinks.items()):
@@ -370,6 +441,10 @@ def _sink_available(sink: object, field: str) -> bool:
     if not isinstance(value, bool):
         raise TypeError(f"{field} availability must return a bool")
     return value
+
+
+def _theme_sink_alias(sink: object) -> str:
+    return _THEME_SINK_ALIASES.get(type(sink).__name__, "private_sink")
 
 
 def _require_bool(value: object, field: str) -> bool:

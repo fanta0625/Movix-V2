@@ -110,15 +110,17 @@ def test_sys_hook_dispatches_once_never_calls_old_hook_or_normal_cleanup(
     runtime = _Runtime()
     bridge = module._FatalDiagnosticsBridge(application, runtime, terminator=terminate)
     bridge.install()
-    traceback = _traceback_for(RuntimeError("TOKEN_LEAK"))
+    error = RuntimeError("TOKEN_LEAK")
+    traceback = _traceback_for(error)
 
     with pytest.raises(_Terminated):
-        sys.excepthook(RuntimeError, RuntimeError("TOKEN_LEAK"), traceback)
+        sys.excepthook(RuntimeError, error, traceback)
 
     bridge._handle_exception(RuntimeError, traceback)
     assert len(runtime.inputs) == 1
     assert type(runtime.inputs[0]).__name__ == "_FatalExceptionInput"
     assert runtime.inputs[0].exception_type is RuntimeError
+    assert runtime.inputs[0].exception is error
     assert old_hook_calls == []
     assert termination_codes == [1]
 

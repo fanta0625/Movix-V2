@@ -356,6 +356,82 @@ class ReferencePreviewPanel(QWidget):
         self._preview_label.setPixmap(pixmap)
 
 
+_PLAYBACK_ERROR_LABELS = {
+    "invalid_project": "The preview project is invalid.",
+    "invalid_time": "The preview time is invalid.",
+    "frame_misaligned": "The preview frame is misaligned.",
+    "unsupported_conform": "The preview conform is unsupported.",
+    "unsupported_operation": "The preview operation is unsupported.",
+    "media_binding_missing": "Preview media binding is missing.",
+    "audio_output_device_missing": "The audio output device is unavailable.",
+    "audio_output_fatal": "The audio output device stopped unexpectedly.",
+    "playback_audio_decoder_missing": "The preview audio decoder is unavailable.",
+    "playback_audio_result_mismatch": "The preview audio result is out of date.",
+    "playback_buffer_discontinuity": "Preview audio buffering was interrupted.",
+    "playback_buffer_identity_mismatch": "Preview audio buffering is out of date.",
+    "playback_buffer_payload_invalid": "Preview audio buffering returned invalid data.",
+    "playback_clock_invalid": "The preview playback clock is invalid.",
+    "playback_plan_invalid": "The preview playback plan is invalid.",
+    "playback_plan_no_progress": "The preview playback plan made no progress.",
+    "media_access_denied": "Preview media access was denied.",
+    "media_audio_layout_unsupported": "The preview audio layout is unsupported.",
+    "media_audio_pts_discontinuity": "Preview audio timing was interrupted.",
+    "media_audio_sample_mapping_invalid": "Preview audio sample mapping is invalid.",
+    "media_audio_sample_rate_mismatch": "Preview audio sample rate does not match.",
+    "media_audio_sample_unavailable": "Preview audio samples are unavailable.",
+    "media_audio_timing_unavailable": "Preview audio timing is unavailable.",
+    "media_binding_id_mismatch": "Preview media binding identity does not match.",
+    "media_binding_index_missing": "Preview media binding index is missing.",
+    "media_binding_kind_mismatch": "Preview media binding kind does not match.",
+    "media_decode_failed": "Preview media decoding failed.",
+    "media_dependency_missing": "A preview media dependency is unavailable.",
+    "media_file_missing": "The preview media file is unavailable.",
+    "media_not_file": "The preview media target is not a file.",
+    "media_open_failed": "The preview media could not be opened.",
+    "media_presentation_offset_mismatch": "Preview media timing does not match.",
+    "media_resample_failed": "Preview audio resampling failed.",
+    "media_resample_output_short": "Preview audio resampling returned short data.",
+    "media_resample_phase_unrepresentable": "Preview audio resampling timing is invalid.",
+    "media_seek_failed": "Preview media seeking failed.",
+    "media_frame_unavailable": "The preview video frame is unavailable.",
+    "media_image_conversion_failed": "The preview video image could not be converted.",
+    "media_target_not_addressable": "The preview media target is unavailable.",
+    "media_time_out_of_range": "The preview media time is out of range.",
+    "media_timing_unavailable": "Preview media timing is unavailable.",
+    "unsupported_media_target": "The preview media target is unsupported.",
+    "audio_output_format_unsupported": "The audio output format is unsupported.",
+    "audio_output_io_failed": "Audio output I/O failed.",
+    "audio_output_open_failed": "The audio output device could not be opened.",
+    "playback_device_epoch_mismatch": "The preview audio device state is out of date.",
+}
+
+
+def _stable_playback_error_text(kind: object, code: object) -> str:
+    kind_value = getattr(kind, "value", None)
+    if not isinstance(kind_value, str) or not isinstance(code, str):
+        return "PLAYBACK FAILURE\nThe preview playback failure is unavailable."
+    label = _PLAYBACK_ERROR_LABELS.get(code)
+    if label is None or not _playback_kind_matches_code(kind_value, code):
+        return "PLAYBACK FAILURE\nThe preview playback failure is unavailable."
+    return f"ERROR [{kind_value}/{code}]\n{label}"
+
+
+def _playback_kind_matches_code(kind: str, code: str) -> bool:
+    if code in {
+        "invalid_project",
+        "invalid_time",
+        "frame_misaligned",
+        "unsupported_conform",
+        "unsupported_operation",
+    }:
+        return kind == "core"
+    if code.startswith("audio_output_"):
+        return kind == "audio_device"
+    if code.startswith("playback_"):
+        return kind == "playback"
+    return kind == "media"
+
+
 def _preview_text(state: PreviewState) -> str:
     if state.status == PreviewStatus.LOADING:
         return "LOADING\nMedia request in flight"
@@ -366,7 +442,7 @@ def _preview_text(state: PreviewState) -> str:
     if state.status == PreviewStatus.OUTSIDE:
         return "OUTSIDE TIMELINE"
     if state.status == PreviewStatus.ERROR and state.error is not None:
-        return f"ERROR [{state.error.kind.value}/{state.error.code}]\n{state.error.message}"
+        return _stable_playback_error_text(state.error.kind, state.error.code)
     if state.status == PreviewStatus.CLOSED:
         return "PREVIEW CLOSED"
     return state.status.value.upper()
@@ -388,10 +464,7 @@ def _qt_av_frame_matches_state(
 
 def _av_preview_text(state: AVPreviewState) -> str:
     if state.playback_status is PlaybackStatus.ERROR and state.error is not None:
-        return (
-            f"ERROR [{state.error.kind.value}/{state.error.code}]\n"
-            f"{state.error.message}"
-        )
+        return _stable_playback_error_text(state.error.kind, state.error.code)
     if state.playback_status is PlaybackStatus.CLOSED:
         return "PREVIEW CLOSED"
     if state.visual_status is VisualStatus.LOADING:
@@ -421,6 +494,12 @@ def _av_diagnostics_text(state: AVPreviewState) -> str:
         f"clock={state.clock_kind.value}",
         f"device={state.device_state.value}",
     ]
+    if state.error is not None:
+        error_text = _stable_playback_error_text(
+            state.error.kind,
+            state.error.code,
+        )
+        lines.append("failure=" + error_text.split("\n", 1)[0])
     request = state.video_request
     if request is not None:
         lines.extend(
@@ -439,8 +518,6 @@ def _av_diagnostics_text(state: AVPreviewState) -> str:
                 f"target={request.media_target.normalized_absolute_path}",
             )
         )
-    if state.diagnostics:
-        lines.append("events=" + ",".join(state.diagnostics))
     return "  |  ".join(lines)
 
 

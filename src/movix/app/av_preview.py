@@ -56,6 +56,21 @@ class _AVPreviewCloseStep(str, Enum):
     COMPLETE = "complete"
 
 
+_PORT_PLAYBACK_TYPED_CODES = {
+    (PlaybackErrorKind.AUDIO_DEVICE, "audio_output_device_missing"),
+    (PlaybackErrorKind.AUDIO_DEVICE, "audio_output_fatal"),
+    (PlaybackErrorKind.AUDIO_DEVICE, "audio_output_format_unsupported"),
+    (PlaybackErrorKind.AUDIO_DEVICE, "audio_output_io_failed"),
+    (PlaybackErrorKind.AUDIO_DEVICE, "audio_output_open_failed"),
+    (PlaybackErrorKind.MEDIA, "media_target_not_addressable"),
+    (PlaybackErrorKind.MEDIA, "unsupported_media_target"),
+    (PlaybackErrorKind.PLAYBACK, "playback_buffer_discontinuity"),
+    (PlaybackErrorKind.PLAYBACK, "playback_buffer_payload_invalid"),
+    (PlaybackErrorKind.PLAYBACK, "playback_clock_invalid"),
+    (PlaybackErrorKind.PLAYBACK, "playback_device_epoch_mismatch"),
+}
+
+
 class AVPreviewCoordinator:
     """Coordinate platform-independent A/V playback state through pure ports."""
 
@@ -97,6 +112,8 @@ class AVPreviewCoordinator:
         self._pending_audio_request: AudioDecodeRequest | None = None
         self._video_frames: list[AVPreviewFrame] = []
         self._video_request_pending = None
+        self._playback_failure_observer = None
+        self._pending_playback_failure = None
         self._monotonic_anchor = clock.now
         self._monotonic_position_anchor = Time.zero()
         self._visual_lag_anchor: Time | None = None
@@ -122,6 +139,17 @@ class AVPreviewCoordinator:
     @property
     def state(self) -> AVPreviewState:
         return self._state
+
+    def _set_playback_failure_observer(self, observer: object | None) -> None:
+        """Bind the runtime-owned private failure handoff without changing state ownership."""
+
+        if observer is not None and not callable(observer):
+            raise TypeError("playback failure observer must be callable or None")
+        self._playback_failure_observer = observer
+        if observer is not None and self._pending_playback_failure is not None:
+            pending = self._pending_playback_failure
+            self._pending_playback_failure = None
+            self._deliver_playback_failure(*pending)
 
     @property
     def tuning(self) -> AVPlaybackTuning:
@@ -207,6 +235,8 @@ class AVPreviewCoordinator:
                         device_state = self._state.device_state
                 except PlaybackPortFailure as error:
                     return self._set_port_error(error)
+                except Exception as error:
+                    return self._set_caught_error(error, "port")
             else:
                 device_state = self._state.device_state
             if self._pending_audio_request is not None and self._audio_decoder is not None:
@@ -306,6 +336,8 @@ class AVPreviewCoordinator:
                     )
                 except PlaybackPortFailure as error:
                     return self._set_port_error(error)
+                except Exception as error:
+                    return self._set_caught_error(error, "port")
                 return self.accept_audio_device_observation(observation)
             self._capture_monotonic_position()
             if self._state.playback_status is PlaybackStatus.PLAYING:
@@ -468,16 +500,99 @@ class AVPreviewCoordinator:
         return self._state
 
     def accept_error(self, error: PlaybackError) -> AVPreviewState:
+        return self._accept_error_from_source(error, "coordinator")
+
+    def _accept_error_from_source(
+        self,
+        error: PlaybackError,
+        phase: str,
+        *,
+        _caught_exception: BaseException | None = None,
+    ) -> AVPreviewState:
         if not isinstance(error, PlaybackError):
             raise TypeError("error must be a PlaybackError")
+        if phase not in {"coordinator", "audio_worker", "video_worker", "port"}:
+            raise ValueError("playback failure phase is invalid")
         if (
             self._closing
             or self._closed
             or error.generation != self._generation
             or error.device_epoch not in (0, self._device_epoch)
+            or self._state.playback_status
+            in (PlaybackStatus.ENDED, PlaybackStatus.ERROR, PlaybackStatus.CLOSED)
         ):
             return self._state
-        return self._enter_error(error)
+        request_identity = self._playback_request_identity(phase)
+        if _caught_exception is not None:
+            return self._enter_error(
+                PlaybackError(
+                    generation=self._generation,
+                    device_epoch=self._device_epoch,
+                    kind=PlaybackErrorKind.PLAYBACK,
+                    code=f"preview_playback_{phase}_exception",
+                    message="Preview playback failure",
+                ),
+                _phase=phase,
+                _caught_exception=_caught_exception,
+                _request_identity=request_identity,
+            )
+        return self._enter_error(
+            error,
+            _phase=phase,
+            _caught_exception=_caught_exception,
+            _request_identity=request_identity,
+        )
+
+    def _accept_caught_exception_from_source(
+        self,
+        exception: BaseException,
+        phase: str,
+        *,
+        terminal_late: bool = False,
+        request_identity: str | None = None,
+    ) -> AVPreviewState:
+        """Forward one owner-boundary caught exception to the existing runtime handoff."""
+
+        if not isinstance(exception, BaseException):
+            raise TypeError("exception must be a BaseException")
+        if phase not in {"coordinator", "audio_worker", "video_worker", "port"}:
+            raise ValueError("playback failure phase is invalid")
+        if not terminal_late and (
+            self._closing
+            or self._closed
+            or self._state.playback_status
+            in (PlaybackStatus.ENDED, PlaybackStatus.ERROR, PlaybackStatus.CLOSED)
+        ):
+            return self._state
+        if terminal_late and self._state.playback_status not in (
+            PlaybackStatus.ENDED,
+            PlaybackStatus.ERROR,
+            PlaybackStatus.CLOSED,
+        ):
+            return self._state
+        if request_identity is None:
+            request_identity = self._playback_request_identity(phase)
+        if not terminal_late:
+            return self._enter_error(
+                PlaybackError(
+                    generation=self._generation,
+                    device_epoch=self._device_epoch,
+                    kind=PlaybackErrorKind.PLAYBACK,
+                    code=f"preview_playback_{phase}_exception",
+                    message="Preview playback failure",
+                ),
+                _phase=phase,
+                _caught_exception=exception,
+                _request_identity=request_identity,
+            )
+        self._notify_playback_failure(
+            phase=phase,
+            error=None,
+            exception=exception,
+            request_identity=request_identity,
+            terminal_late=terminal_late,
+        )
+        return self._state
 
     def accept_worker_finished(
         self,
@@ -500,6 +615,7 @@ class AVPreviewCoordinator:
         if self._closed:
             return self._state
 
+        self._pending_playback_failure = None
         if not self._closing:
             self._closing = True
             self._close_generation = self._generation
@@ -571,7 +687,12 @@ class AVPreviewCoordinator:
             except PlaybackPortFailure:
                 try:
                     self._audio_device.stop(device_epoch=previous_epoch)
-                except PlaybackPortFailure:
+                except Exception:
+                    pass
+            except Exception:
+                try:
+                    self._audio_device.stop(device_epoch=previous_epoch)
+                except Exception:
                     pass
 
     def _complete_close(self) -> AVPreviewState:
@@ -618,6 +739,7 @@ class AVPreviewCoordinator:
         if old_generation > 0:
             self._cancel_workers(old_generation)
         reset_failure: PlaybackPortFailure | None = None
+        reset_exception: BaseException | None = None
         self._epoch_prepared = False
         if reset_device and self._audio_device is not None:
             previous_epoch = self._device_epoch
@@ -637,6 +759,12 @@ class AVPreviewCoordinator:
                 try:
                     self._audio_device.stop(device_epoch=previous_epoch)
                 except PlaybackPortFailure:
+                    pass
+            except Exception as error:
+                reset_exception = error
+                try:
+                    self._audio_device.stop(device_epoch=previous_epoch)
+                except Exception:
                     pass
         self._generation += 1
         self._pending_audio_request = None
@@ -698,6 +826,13 @@ class AVPreviewCoordinator:
                 code=error.code.value,
                 message=error.message,
             )
+            self._notify_playback_failure(
+                phase="coordinator",
+                error=self._state.error,
+                exception=None,
+                request_identity=self._playback_request_identity("coordinator"),
+                terminal_late=False,
+            )
             return self._state
 
         self._state = AVPreviewState(
@@ -720,6 +855,8 @@ class AVPreviewCoordinator:
             pending_audio_work=False,
             all_output_submitted=False,
         )
+        if reset_exception is not None:
+            return self._set_caught_error(reset_exception, "port")
         if reset_failure is not None:
             return self._set_port_error(reset_failure)
         self._issue_video_request(video_request)
@@ -782,6 +919,9 @@ class AVPreviewCoordinator:
             )
         except PlaybackPortFailure as error:
             self._set_port_error(error)
+            return False
+        except Exception as error:
+            self._set_caught_error(error, "port")
             return False
         self._epoch_prepared = True
         self._state = replace(
@@ -928,6 +1068,8 @@ class AVPreviewCoordinator:
                 self._audio_decoder.request(request)
             except PlaybackPortFailure as error:
                 self._set_port_error(error)
+            except Exception as error:
+                self._set_caught_error(error, "port")
             return
 
         self._mark_all_output_if_complete()
@@ -973,6 +1115,9 @@ class AVPreviewCoordinator:
         except PlaybackPortFailure as error:
             self._set_port_error(error)
             return
+        except Exception as error:
+            self._set_caught_error(error, "port")
+            return
         self._state = replace(
             self._state,
             playback_status=PlaybackStatus.PLAYING,
@@ -1007,6 +1152,9 @@ class AVPreviewCoordinator:
             )
         except PlaybackPortFailure as error:
             self._set_port_error(error)
+            return
+        except Exception as error:
+            self._set_caught_error(error, "port")
             return
         if observation.device_epoch != self._device_epoch:
             return
@@ -1095,6 +1243,8 @@ class AVPreviewCoordinator:
                 self._audio_device.stop(device_epoch=self._device_epoch)
             except PlaybackPortFailure as error:
                 return self._set_port_error(error)
+            except Exception as error:
+                return self._set_caught_error(error, "port")
         self._cancel_workers(self._generation)
         duration = self.duration
         self._pending_audio_request = None
@@ -1150,6 +1300,8 @@ class AVPreviewCoordinator:
             except PlaybackPortFailure:
                 pass
             return self._set_port_error(error)
+        except Exception as error:
+            return self._set_caught_error(error, "port")
         self._epoch_prepared = True
         self._visual_lag_anchor = None
         self._hard_exceeded_since = None
@@ -1251,6 +1403,9 @@ class AVPreviewCoordinator:
             self._video_decoder.request(request)
         except PlaybackPortFailure as error:
             self._set_port_error(error)
+            return
+        except Exception as error:
+            self._set_caught_error(error, "port")
             return
         self._video_request_pending = request
 
@@ -1420,6 +1575,9 @@ class AVPreviewCoordinator:
             except PlaybackPortFailure as error:
                 self._set_port_error(error)
                 return False
+            except Exception as error:
+                self._set_caught_error(error, "port")
+                return False
         self._submitted_end_frame = expected
         return True
 
@@ -1440,14 +1598,60 @@ class AVPreviewCoordinator:
         )
 
     def _set_port_error(self, error: PlaybackPortFailure) -> AVPreviewState:
-        return self._set_error(error.kind, error.code, error.message)
+        if (error.kind, error.code) not in _PORT_PLAYBACK_TYPED_CODES:
+            return self._set_caught_error(error, "port")
+        return self._set_error(
+            error.kind,
+            error.code,
+            error.message,
+            _phase="port",
+        )
+
+    def _set_caught_error(
+        self,
+        exception: BaseException,
+        phase: str,
+    ) -> AVPreviewState:
+        if not isinstance(exception, BaseException):
+            raise TypeError("exception must be a BaseException")
+        if phase not in {"coordinator", "audio_worker", "video_worker", "port"}:
+            raise ValueError("playback failure phase is invalid")
+        if self._state.playback_status in (
+            PlaybackStatus.ENDED,
+            PlaybackStatus.ERROR,
+            PlaybackStatus.CLOSED,
+        ):
+            return self._state
+        request_identity = self._playback_request_identity(phase)
+        return self._enter_error(
+            PlaybackError(
+                generation=self._generation,
+                device_epoch=self._device_epoch,
+                kind=PlaybackErrorKind.PLAYBACK,
+                code=f"preview_playback_{phase}_exception",
+                message="Preview playback failure",
+            ),
+            _phase=phase,
+            _caught_exception=exception,
+            _request_identity=request_identity,
+        )
 
     def _set_error(
         self,
         kind: PlaybackErrorKind,
         code: str,
         message: str,
+        *,
+        _phase: str = "coordinator",
+        _caught_exception: BaseException | None = None,
     ) -> AVPreviewState:
+        if self._state.playback_status in (
+            PlaybackStatus.ENDED,
+            PlaybackStatus.ERROR,
+            PlaybackStatus.CLOSED,
+        ):
+            return self._state
+        request_identity = self._playback_request_identity(_phase)
         return self._enter_error(
             PlaybackError(
                 generation=self._generation,
@@ -1455,10 +1659,22 @@ class AVPreviewCoordinator:
                 kind=kind,
                 code=code,
                 message=message,
-            )
+            ),
+            _phase=_phase,
+            _caught_exception=_caught_exception,
+            _request_identity=request_identity,
         )
 
-    def _enter_error(self, error: PlaybackError) -> AVPreviewState:
+    def _enter_error(
+        self,
+        error: PlaybackError,
+        *,
+        _phase: str = "coordinator",
+        _caught_exception: BaseException | None = None,
+        _request_identity: str | None = None,
+    ) -> AVPreviewState:
+        if _request_identity is None:
+            _request_identity = self._playback_request_identity(_phase)
         if self._audio_device is not None and self._device_epoch > 0:
             previous_epoch = self._device_epoch
             self._device_epoch += 1
@@ -1475,7 +1691,12 @@ class AVPreviewCoordinator:
             except PlaybackPortFailure:
                 try:
                     self._audio_device.stop(device_epoch=previous_epoch)
-                except PlaybackPortFailure:
+                except Exception:
+                    pass
+            except Exception:
+                try:
+                    self._audio_device.stop(device_epoch=previous_epoch)
+                except Exception:
                     pass
             self._epoch_output_start = output_start
             self._submitted_end_frame = output_start
@@ -1499,7 +1720,81 @@ class AVPreviewCoordinator:
             pending_audio_work=False,
             all_output_submitted=False,
         )
+        self._notify_playback_failure(
+            phase=_phase,
+            error=error,
+            exception=_caught_exception,
+            request_identity=_request_identity,
+            terminal_late=False,
+        )
         return self._state
+
+    def _playback_request_identity(self, phase: str) -> str:
+        if phase == "audio_worker":
+            request = self._pending_audio_request or self._state.audio_request
+            if request is not None:
+                return (
+                    f"audio-{request.generation}-{request.device_epoch}-"
+                    f"{request.request_id}"
+                )
+            return f"audio-{self._generation}-{self._device_epoch}"
+        if phase == "video_worker":
+            return f"video-{self._generation}"
+        if phase == "port":
+            return f"port-{self._generation}-{self._device_epoch}"
+        return f"coordinator-{self._generation}"
+
+    def _notify_playback_failure(
+        self,
+        *,
+        phase: str,
+        error: PlaybackError | None,
+        exception: BaseException | None,
+        request_identity: str,
+        terminal_late: bool,
+    ) -> None:
+        observer = self._playback_failure_observer
+        if observer is None:
+            self._pending_playback_failure = (
+                phase,
+                error,
+                exception,
+                request_identity,
+                terminal_late,
+            )
+            return
+        self._deliver_playback_failure(
+            phase,
+            error,
+            exception,
+            request_identity,
+            terminal_late,
+        )
+
+    def _deliver_playback_failure(
+        self,
+        phase: str,
+        error: PlaybackError | None,
+        exception: BaseException | None,
+        request_identity: str,
+        terminal_late: bool,
+    ) -> None:
+        observer = self._playback_failure_observer
+        if observer is None:
+            return
+        try:
+            observer(
+                phase=phase,
+                error=error,
+                exception=exception,
+                generation=self._generation,
+                device_epoch=self._device_epoch,
+                request_identity=request_identity,
+                terminal_late=terminal_late,
+            )
+        except BaseException:
+            # Diagnostics is an optional side effect and cannot become a playback failure.
+            return
 
     def _base_error_state(
         self,

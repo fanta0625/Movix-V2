@@ -1,6 +1,7 @@
 import importlib
 import ctypes
 import errno
+import logging
 import os
 from traceback import FrameSummary
 from datetime import UTC, datetime, timedelta
@@ -785,11 +786,9 @@ def test_runtime_accepts_only_private_fatal_input_and_redacts_file_stack_paths(
         def _bind_runtime(self) -> None:
             return None
 
-        def _write_lifecycle_projection(self, projection: bytes) -> None:
-            return None
-
-        def _write_fatal_projection(self, projection: bytes) -> None:
-            self.fatal_projections.append(projection)
+        def _write_debug_projection(self, projection: bytes) -> None:
+            if projection.startswith(b"fatal "):
+                self.fatal_projections.append(projection)
 
     terminal = _FatalTerminalCapability()
     runtime = module.create_local_diagnostics_runtime(_terminal_capability=terminal)
@@ -847,18 +846,16 @@ def test_fatal_projections_filter_control_characters_from_all_dynamic_fields(
         def _bind_runtime(self) -> None:
             return None
 
-        def _write_lifecycle_projection(self, projection: bytes) -> None:
-            return None
-
-        def _write_fatal_projection(self, projection: bytes) -> None:
-            self.fatal_projections.append(projection)
+        def _write_debug_projection(self, projection: bytes) -> None:
+            if projection.startswith(b"fatal "):
+                self.fatal_projections.append(projection)
 
     controls = "\t\x1b\x00\x85"
     exception_type = type("Callback\t\x1b\x85Failure", (RuntimeError,), {})
     monkeypatch.setattr(
         module,
-        "extract_tb",
-        lambda traceback: [
+        "_traceback_metadata_frames",
+        lambda traceback, **_kwargs: [
             FrameSummary(
                 f"C:\\Users\\alice\\private\\callback{controls}.py",
                 42,
@@ -887,6 +884,1521 @@ def test_fatal_projections_filter_control_characters_from_all_dynamic_fields(
     assert module._bounded_fatal_value("\x85") == "_"
 
     runtime.close()
+
+
+def test_canonical_fatal_projection_keeps_debug_chain_and_path_out_of_other_profiles(
+    monkeypatch,
+    tmp_path: Path,
+) -> None:
+    module, _ = _configure_local_app_data(monkeypatch, tmp_path)
+
+    class _Terminal:
+        def __init__(self) -> None:
+            self.projections = []
+
+        def _bind_runtime(self) -> None:
+            return None
+
+        def _write_debug_projection(self, projection: bytes) -> None:
+            self.projections.append(projection)
+
+    terminal = _Terminal()
+    runtime = module.create_local_diagnostics_runtime(_terminal_capability=terminal)
+    source_line = "SOURCE_LINE_TOKEN_LEAK MEDIA_BYTES PROJECT_JSON AI_RAW"
+    try:
+        exec(
+            compile(
+                "try:\n"
+                "    raise ValueError('TOKEN_LEAK credential=SECRET_LEAK')\n"
+                "except ValueError as cause:\n"
+                "    cause.add_note('NOTE_TOKEN_LEAK')\n"
+                f"    {source_line!r}\n"
+                "    raise RuntimeError('ARGS_TOKEN_LEAK') from cause\n",
+                r"C:\Users\alice\private\fatal_callback.py",
+                "exec",
+            ),
+            {},
+        )
+    except RuntimeError as error:
+        fatal_input = module._FatalExceptionInput(type(error), error.__traceback__, error)
+        observation = module._canonical_fatal_observation(
+            run_id="d" * 32,
+            ordinal=1,
+            timestamp="2026-08-17T00:00:00.000+00:00",
+            fatal_input=fatal_input,
+        )
+        profiles = module._project_canonical_observation(observation)
+        assert profiles.view is None
+        assert profiles.copy is None
+        runtime._record_fatal_exception(fatal_input)
+    else:
+        raise AssertionError("fatal fixture did not raise")
+
+    file_text = runtime.active_log_path.read_text(encoding="ascii")
+    debug_text = terminal.projections[-1].decode("ascii")
+    assert "fatal-chain index=1 relation=root exception=RuntimeError" in debug_text
+    assert "fatal-chain index=2 relation=cause exception=ValueError" in debug_text
+    assert r"C:\Users\alice\private\fatal_callback.py" in debug_text
+    assert r"C:\Users\alice" not in file_text
+    assert "fatal-chain" not in file_text
+    for forbidden in (
+        "TOKEN_LEAK",
+        "SECRET_LEAK",
+        "NOTE_TOKEN_LEAK",
+        "ARGS_TOKEN_LEAK",
+        "SOURCE_LINE_TOKEN_LEAK",
+        "MEDIA_BYTES",
+        "PROJECT_JSON",
+        "AI_RAW",
+    ):
+        assert forbidden not in file_text
+        assert forbidden not in debug_text
+
+    runtime.close()
+
+
+def test_canonical_lifecycle_profiles_do_not_deliver_to_view_or_copy() -> None:
+    module = _runtime_module()
+    observation = module._canonical_lifecycle_observation(
+        run_id="e" * 32,
+        ordinal=1,
+        timestamp="2026-08-17T00:00:00.000+00:00",
+        event=module._LifecycleEvent.RUNTIME_STARTED,
+    )
+
+    profiles = module._project_canonical_observation(observation)
+
+    assert profiles.view is None
+    assert profiles.copy is None
+    assert b"event=runtime_started" in profiles.file
+    assert b"event=runtime_started" in profiles.debug
+
+
+def _media_record_extra(module):
+    return {
+        "media_category": "media_worker_execution_failure",
+        "media_phase": "worker_execution",
+        "media_lifecycle": "pending",
+        "media_late_discarded": False,
+        "media_work_correlation": "media-work-owned",
+        "media_subscription_correlation": "media-subscription-owned",
+        "media_batch_correlation": "media-batch-owned",
+        "media_origin": "media_observation_owner",
+        "media_revision": 4,
+        "media_evidence_id": None,
+        "media_tab_id": "tab-owned",
+        "media_session_id": "session-owned",
+        "media_runtime_id": "runtime-owned",
+        "media_runtime_generation": 2,
+        "media_project_id": "project-owned",
+        "media_project_revision": 8,
+        "media_source_context_id": "source-owned",
+        "media_source_context_revision": 3,
+    }
+
+
+def _workspace_observation_fields(exception: BaseException) -> dict[str, object]:
+    return {
+        "source": "workspace",
+        "category": "workspace_projection_degraded",
+        "code": "program_settings_projection_refresh_failed",
+        "phase": "program_settings_projection_refresh",
+        "lifecycle": "committed",
+        "origin": "workspace_command_router",
+        "operation_id": "operation-owned",
+        "workspace_id": "workspace-owned",
+        "workspace_revision": 7,
+        "command": "edit.apply_program_settings",
+        "tab_id": "tab-owned",
+        "session_id": "session-owned",
+        "runtime_id": "runtime-owned",
+        "runtime_generation": 2,
+        "project_id": "project-owned",
+        "project_revision": 8,
+        "command_revision": 11,
+        "exception": exception,
+    }
+
+
+def _workspace_g2b_caught_fields(exception: BaseException) -> dict[str, object]:
+    return {
+        "source": "workspace",
+        "category": "workspace_caught_exception",
+        "code": "workspace_shell_effect_failed",
+        "phase": "shell_effect",
+        "lifecycle": "terminal",
+        "late_discarded": False,
+        "origin": "workspace_shell_effect_executor",
+        "invocation_id": "invocation-owned",
+        "operation_id": None,
+        "workspace_id": "workspace-owned",
+        "workspace_revision": 7,
+        "command": "export.open_panel",
+        "continuation_id": None,
+        "effect_id": "effect-owned",
+        "effect_kind": "set_export_panel_visible",
+        "tab_id": "tab-owned",
+        "tab_revision": 2,
+        "session_id": "session-owned",
+        "session_revision": 3,
+        "runtime_id": "runtime-owned",
+        "runtime_revision": 4,
+        "runtime_generation": 5,
+        "project_id": "project-owned",
+        "project_revision": 6,
+        "command_revision": 12,
+        "exception": exception,
+    }
+
+
+def _preview_admission_fields(
+    *,
+    code: str,
+    phase: str,
+    lifecycle: str,
+    late_discarded: bool = False,
+    batch: str | None = "batch-owned",
+    batch_revision: int | None = 4,
+    subscription: str | None = "subscription-owned",
+) -> dict[str, object]:
+    return {
+        "source": "preview",
+        "category": "preview_admission_failure",
+        "code": code,
+        "phase": phase,
+        "lifecycle": lifecycle,
+        "late_discarded": late_discarded,
+        "origin": "workspace_preview_runtime",
+        "tab_id": "tab-owned",
+        "session_id": "session-owned",
+        "runtime_id": "runtime-owned",
+        "runtime_generation": 2,
+        "project_id": "project-owned",
+        "project_revision": 8,
+        "source_context_id": "source-owned",
+        "source_context_revision": 3,
+        "request_id": "request-owned",
+        "request_revision": 1,
+        "batch": batch,
+        "batch_revision": batch_revision,
+        "subscription": subscription,
+    }
+
+
+def _export_admission_fields(
+    *,
+    code: str,
+    phase: str,
+    lifecycle: str,
+    late_discarded: bool = False,
+    batch: str | None = "batch-owned",
+    batch_revision: int | None = 4,
+    subscription: str | None = "subscription-owned",
+    job: str | None = "job-owned",
+) -> dict[str, object]:
+    return {
+        "source": "export",
+        "category": "export_preflight_or_plan_failure",
+        "code": code,
+        "phase": phase,
+        "lifecycle": lifecycle,
+        "late_discarded": late_discarded,
+        "origin": "workspace_export_runtime",
+        "tab_id": "tab-owned",
+        "session_id": "session-owned",
+        "runtime_id": "runtime-owned",
+        "runtime_generation": 2,
+        "project_id": "project-owned",
+        "project_revision": 8,
+        "source_context_id": "source-owned",
+        "source_context_revision": 3,
+        "request_id": "request-owned",
+        "request_revision": 1,
+        "batch": batch,
+        "batch_revision": batch_revision,
+        "subscription": subscription,
+        "job": job,
+    }
+
+
+def _export_backend_fields(
+    *,
+    code: str,
+    phase: str,
+    lifecycle: str,
+    late_discarded: bool = False,
+    job: str = "job-owned",
+    lease: str = "lease-owned",
+) -> dict[str, object]:
+    return {
+        "source": "export",
+        "category": "export_backend_failure",
+        "code": code,
+        "phase": phase,
+        "lifecycle": lifecycle,
+        "late_discarded": late_discarded,
+        "origin": "workspace_export_runtime",
+        "tab_id": "tab-owned",
+        "session_id": "session-owned",
+        "runtime_id": "runtime-owned",
+        "runtime_generation": 2,
+        "project_id": "project-owned",
+        "project_revision": 8,
+        "source_context_id": "source-owned",
+        "source_context_revision": 3,
+        "request_id": "request-owned",
+        "request_revision": 1,
+        "job": job,
+        "lease": lease,
+    }
+
+
+def _qt_theme_fields(
+    *,
+    code: str,
+    phase: str,
+    sink: str = "private_sink",
+    lifecycle: str = "failed",
+    late_discarded: bool = False,
+    exception: BaseException | None = None,
+) -> dict[str, object]:
+    return {
+        "source": "qt",
+        "category": "qt_theme_projection_failure",
+        "origin": "semantic_theme",
+        "sink": sink,
+        "code": code,
+        "phase": phase,
+        "lifecycle": lifecycle,
+        "late_discarded": late_discarded,
+        "exception": exception,
+    }
+
+
+def _preview_playback_fields(
+    *,
+    kind: str,
+    code: str,
+    phase: str,
+    lifecycle: str = "failed",
+    late_discarded: bool = False,
+    generation: int = 4,
+    device_epoch: int = 2,
+    request_identity: str = "audio-4-2-7",
+) -> dict[str, object]:
+    return {
+        "source": "preview",
+        "category": "preview_playback_failure",
+        "kind": kind,
+        "code": code,
+        "phase": phase,
+        "lifecycle": lifecycle,
+        "late_discarded": late_discarded,
+        "origin": "workspace_preview_runtime",
+        "tab_id": "tab-owned",
+        "session_id": "session-owned",
+        "runtime_id": "runtime-owned",
+        "runtime_generation": 2,
+        "project_id": "project-owned",
+        "project_revision": 8,
+        "source_context_id": "source-owned",
+        "source_context_revision": 3,
+        "request_id": "request-owned",
+        "request_revision": 1,
+        "generation": generation,
+        "device_epoch": device_epoch,
+        "request_identity": request_identity,
+    }
+
+
+def test_runtime_owned_preview_playback_intake_has_four_profile_redaction(
+    monkeypatch,
+    tmp_path: Path,
+) -> None:
+    module, _ = _configure_local_app_data(monkeypatch, tmp_path)
+
+    class _Terminal:
+        def __init__(self) -> None:
+            self.projections = []
+
+        def _bind_runtime(self) -> None:
+            return None
+
+        def _write_debug_projection(self, projection: bytes) -> None:
+            self.projections.append(projection)
+
+    monkeypatch.setattr(
+        module,
+        "_traceback_metadata_frames",
+        lambda _traceback: [
+            FrameSummary(
+                r"C:\Program Files\Movix\preview source.py",
+                42,
+                "decode_preview",
+            )
+        ],
+    )
+    terminal = _Terminal()
+    runtime = module.create_local_diagnostics_runtime(_terminal_capability=terminal)
+    observer = runtime._workspace_observer()
+    try:
+        typed = _preview_playback_fields(
+            kind="media",
+            code="media_decode_failed",
+            phase="audio_worker",
+        )
+        assert observer._observe_preview_playback_failure(**typed)
+        typed_file = runtime.active_log_path.read_text(encoding="ascii")
+        typed_debug = terminal.projections[-1].decode("ascii")
+        assert "category=preview_playback_failure" in typed_file
+        assert "code=media_decode_failed" in typed_file
+        assert "kind=" not in typed_file
+        assert "generation=4" not in typed_file
+        assert "kind=media" in typed_debug
+        assert "generation=4" in typed_debug
+        assert "batch=" not in typed_debug
+
+        try:
+            raise LookupError("CAUSE_RAW token=CAUSE_TOKEN")
+        except LookupError as cause:
+            try:
+                raise RuntimeError("ROOT_RAW token=ROOT_TOKEN") from cause
+            except RuntimeError as error:
+                caught = _preview_playback_fields(
+                    kind="playback",
+                    code="preview_playback_port_exception",
+                    phase="port",
+                    request_identity="port-4-2",
+                )
+                caught["exception"] = error
+                assert observer._observe_preview_playback_caught_exception(**caught)
+
+        caught_file = runtime.active_log_path.read_text(encoding="ascii")
+        caught_debug = terminal.projections[-1].decode("ascii")
+        assert "playback-chain" not in caught_file
+        assert "exception=" not in caught_file
+        assert "playback-chain index=1 relation=root exception=RuntimeError" in caught_debug
+        assert r"file=C:\Program Files\Movix\preview source.py" in caught_debug
+        for value in (
+            caught_file,
+            runtime._product_snapshot().errors[0],
+            runtime._copy_summary_payload().text,
+            str(runtime._details_projection().items),
+        ):
+            assert "ROOT_RAW" not in value
+            assert "CAUSE_RAW" not in value
+            assert "token=" not in value
+
+        before_file = runtime.active_log_path.read_bytes()
+        before_summary = runtime._product_snapshot()
+        late = _preview_playback_fields(
+            kind="playback",
+            code="preview_playback_port_exception",
+            phase="port",
+            lifecycle="terminal",
+            late_discarded=True,
+            request_identity="port-4-2",
+        )
+        late["exception"] = RuntimeError("LATE_RAW")
+        assert observer._observe_preview_playback_caught_exception(**late)
+        assert runtime.active_log_path.read_bytes() == before_file
+        assert runtime._product_snapshot() == before_summary
+        assert "late_discarded=true" in terminal.projections[-1].decode("ascii")
+        assert "LATE_RAW" not in terminal.projections[-1].decode("ascii")
+    finally:
+        runtime.close()
+
+
+def test_preview_playback_intake_covers_every_registered_typed_and_caught_row(
+    monkeypatch,
+    tmp_path: Path,
+) -> None:
+    module, _ = _configure_local_app_data(monkeypatch, tmp_path)
+    runtime = module.create_local_diagnostics_runtime()
+    observer = runtime._workspace_observer()
+    try:
+        index = 0
+        for (phase, kind), codes in module._PREVIEW_PLAYBACK_PHASE_CODES.items():
+            for code in sorted(codes):
+                index += 1
+                fields = _preview_playback_fields(
+                    kind=kind,
+                    code=code,
+                    phase=phase,
+                    request_identity=f"request-{index}",
+                )
+                assert observer._observe_preview_playback_failure(**fields)
+        for index, (code, phase) in enumerate(
+            module._PREVIEW_PLAYBACK_CAUGHT_ROWS.items(),
+            start=100,
+        ):
+            fields = _preview_playback_fields(
+                kind=module._PREVIEW_PLAYBACK_CAUGHT_KIND[phase],
+                code=code,
+                phase=phase,
+                request_identity=f"request-{index}",
+            )
+            fields["exception"] = RuntimeError("RAW caught message")
+            assert observer._observe_preview_playback_caught_exception(**fields)
+    finally:
+        runtime.close()
+
+
+def test_runtime_owned_media_logrecord_adapter_filters_and_lifecycles(
+    monkeypatch,
+    tmp_path: Path,
+) -> None:
+    module, _ = _configure_local_app_data(monkeypatch, tmp_path)
+
+    class _Terminal:
+        def __init__(self) -> None:
+            self.projections = []
+
+        def _bind_runtime(self) -> None:
+            return None
+
+        def _write_debug_projection(self, projection: bytes) -> None:
+            self.projections.append(projection)
+
+    terminal = _Terminal()
+    runtime = module.create_local_diagnostics_runtime(_terminal_capability=terminal)
+    logger = logging.getLogger(module._MEDIA_LOGGER_NAME)
+    owned_handlers = [
+        handler
+        for handler in logger.handlers
+        if isinstance(handler, module._MediaDiagnosticsLogHandler)
+    ]
+    assert len(owned_handlers) == 1
+
+    try:
+        try:
+            raise RuntimeError(
+                "RAW_MESSAGE token=TOKEN_LEAK "
+                r"path=C:\Users\alice\private\media.py"
+            )
+        except RuntimeError as error:
+            logger.error(
+                module._MEDIA_LOG_MESSAGE,
+                extra=_media_record_extra(module),
+                exc_info=(type(error), error, error.__traceback__),
+            )
+
+        before_invalid = runtime.active_log_path.read_bytes()
+        invalid_extra = _media_record_extra(module)
+        invalid_extra["unexpected"] = "forged"
+        try:
+            raise ValueError("invalid source")
+        except ValueError as error:
+            logger.error(
+                module._MEDIA_LOG_MESSAGE,
+                "ARGS_RAW",
+                extra=_media_record_extra(module),
+                exc_info=(type(error), error, error.__traceback__),
+            )
+            logger.error(
+                module._MEDIA_LOG_MESSAGE,
+                extra=_media_record_extra(module),
+                stack_info=True,
+                exc_info=(type(error), error, error.__traceback__),
+            )
+            logger.error(
+                module._MEDIA_LOG_MESSAGE,
+                extra=invalid_extra,
+                exc_info=(type(error), error, error.__traceback__),
+            )
+            logger.error(
+                "free form raw message",
+                extra=_media_record_extra(module),
+                exc_info=(type(error), error, error.__traceback__),
+            )
+        assert runtime.active_log_path.read_bytes() == before_invalid
+
+        file_text = runtime.active_log_path.read_text(encoding="ascii")
+        debug_text = terminal.projections[-1].decode("ascii")
+        assert "category=media_worker_execution_failure" in file_text
+        assert "category=media_worker_execution_failure" in debug_text
+        assert "media-chain index=1" in debug_text
+        assert "RAW_MESSAGE" not in file_text
+        assert "RAW_MESSAGE" not in debug_text
+        assert "TOKEN_LEAK" not in file_text
+        assert "TOKEN_LEAK" not in debug_text
+        assert r"C:\Users\alice\private" not in file_text
+        assert runtime._product_snapshot().errors[0].startswith(
+            "Media diagnostics: category=media_worker_execution_failure"
+        )
+        payload = runtime._copy_summary_payload()
+        assert "media_worker_execution_failure" in payload.text
+        assert "Category: media_worker_execution_failure" in payload.text
+        assert "Media diagnostics: category=" not in payload.text
+        assert "media-work-owned" not in payload.text
+        assert "TOKEN_LEAK" not in payload.text
+    finally:
+        runtime.close()
+        runtime.close()
+
+    assert not any(
+        isinstance(handler, module._MediaDiagnosticsLogHandler)
+        for handler in logger.handlers
+    )
+
+
+def test_workspace_observer_projects_one_filtered_canonical_observation(
+    monkeypatch,
+    tmp_path: Path,
+) -> None:
+    module, _ = _configure_local_app_data(monkeypatch, tmp_path)
+
+    class _Terminal:
+        def __init__(self) -> None:
+            self.projections = []
+
+        def _bind_runtime(self) -> None:
+            return None
+
+        def _write_debug_projection(self, projection: bytes) -> None:
+            self.projections.append(projection)
+
+    monkeypatch.setattr(
+        module,
+        "_traceback_metadata_frames",
+        lambda _traceback: [
+            FrameSummary(
+                r"C:\Users\alice\private\program_settings.py",
+                42,
+                "refresh_projection",
+            )
+        ],
+    )
+    terminal = _Terminal()
+    runtime = module.create_local_diagnostics_runtime(_terminal_capability=terminal)
+    observer = runtime._workspace_observer()
+    assert observer is runtime._workspace_observer()
+    observations = []
+    dispatch = runtime._dispatch_canonical_observation
+
+    def capture(observation) -> None:
+        observations.append(observation)
+        dispatch(observation)
+
+    monkeypatch.setattr(runtime, "_dispatch_canonical_observation", capture)
+    try:
+        try:
+            raise LookupError("CAUSE_MESSAGE token=CAUSE_TOKEN")
+        except LookupError as cause:
+            raise RuntimeError("RAW_MESSAGE token=ROOT_TOKEN") from cause
+    except RuntimeError as error:
+        assert observer._observe_workspace_projection_degraded(
+            **_workspace_observation_fields(error)
+        )
+    else:
+        raise AssertionError("Workspace diagnostics fixture did not raise")
+
+    observation = observations[-1]
+    assert observation.source == "workspace"
+    assert observation.workspace_context is not None
+    assert "exception" not in observation.__dataclass_fields__
+    assert not any(
+        isinstance(getattr(observation, name), BaseException)
+        for name in observation.__dataclass_fields__
+    )
+
+    file_text = runtime.active_log_path.read_text(encoding="ascii")
+    debug_text = terminal.projections[-1].decode("ascii")
+    view_text = runtime._product_snapshot().errors[0]
+    copy_text = runtime._copy_summary_payload().text
+    details = dict(runtime._details_projection().items)
+    operation_alias = runtime._diagnostics_alias("operation", "operation-owned")
+
+    assert "source=workspace" in file_text
+    assert "category=workspace_projection_degraded" in file_text
+    assert "code=program_settings_projection_refresh_failed" in file_text
+    assert f"operation={operation_alias}" in file_text
+    assert "operation-owned" not in file_text
+    assert "exception=RuntimeError" not in file_text
+    assert r"C:\Users\alice\private" not in file_text
+
+    assert "source=workspace" in debug_text
+    assert "lifecycle=committed" in debug_text
+    assert "origin=workspace_command_router" in debug_text
+    assert "operation=operation-owned" in debug_text
+    assert "workspace=workspace-owned workspace_revision=7" in debug_text
+    assert "command=edit.apply_program_settings" in debug_text
+    assert "tab=tab-owned session=session-owned runtime=runtime-owned" in debug_text
+    assert "runtime_generation=2" in debug_text
+    assert "project=project-owned project_revision=8 command_revision=11" in debug_text
+    assert "workspace-chain index=1 relation=root exception=RuntimeError" in debug_text
+    assert "workspace-chain index=2 relation=cause exception=LookupError" in debug_text
+    assert r"file=C:\Users\alice\private\program_settings.py" in debug_text
+
+    assert view_text.startswith(
+        "Workspace diagnostics: code=program_settings_projection_refresh_failed"
+    )
+    assert operation_alias in view_text
+    assert "operation-owned" not in view_text
+    assert "Code: program_settings_projection_refresh_failed" in copy_text
+    assert f"Operation: {operation_alias}" in copy_text
+    assert details["Code"] == "program_settings_projection_refresh_failed"
+    assert details["Operation"] == operation_alias
+    for projection in (file_text, debug_text, view_text, copy_text, str(details)):
+        assert "RAW_MESSAGE" not in projection
+        assert "CAUSE_MESSAGE" not in projection
+        assert "ROOT_TOKEN" not in projection
+        assert "CAUSE_TOKEN" not in projection
+    for product_projection in (view_text, copy_text, str(details)):
+        assert "RuntimeError" not in product_projection
+        assert "program_settings.py" not in product_projection
+    runtime.close()
+
+
+def test_workspace_g2b_operation_and_caught_profiles_are_filtered_and_late_is_debug_only(
+    monkeypatch,
+    tmp_path: Path,
+) -> None:
+    module, _ = _configure_local_app_data(monkeypatch, tmp_path)
+
+    class _Terminal:
+        def __init__(self) -> None:
+            self.projections = []
+
+        def _bind_runtime(self) -> None:
+            return None
+
+        def _write_debug_projection(self, projection: bytes) -> None:
+            self.projections.append(projection)
+
+    monkeypatch.setattr(
+        module,
+        "_traceback_metadata_frames",
+        lambda _traceback: [
+            FrameSummary(
+                r"C:\Users\alice\private\workspace.py",
+                42,
+                "dispatch",
+            )
+        ],
+    )
+    terminal = _Terminal()
+    runtime = module.create_local_diagnostics_runtime(_terminal_capability=terminal)
+    observer = runtime._workspace_observer()
+    try:
+        assert observer._observe_workspace_operation_failure(
+            source="workspace",
+            category="workspace_operation_failure",
+            owner="workspace",
+            code="workspace_path_invalid",
+            phase="loading",
+            lifecycle="rejected",
+            late_discarded=False,
+            origin="workspace_command_router",
+            invocation_id="invocation-open",
+            operation_id="operation-open",
+            workspace_id="workspace-owned",
+            workspace_revision=7,
+            command="document.open",
+            continuation_id=None,
+            tab_id=None,
+            tab_revision=None,
+            session_id=None,
+            session_revision=None,
+            runtime_id=None,
+            runtime_revision=None,
+            runtime_generation=None,
+            project_id=None,
+            project_revision=None,
+            command_revision=12,
+        )
+        operation_file = runtime.active_log_path.read_text(encoding="ascii")
+        operation_debug = terminal.projections[-1].decode("ascii")
+        assert "category=workspace_operation_failure" in operation_file
+        assert "owner=workspace" in operation_file
+        assert "exception=" not in operation_file
+        assert "workspace-chain" not in operation_file
+        assert "operation-open" not in operation_file
+        assert "category=workspace_operation_failure" in operation_debug
+        assert "operation=operation-open" in operation_debug
+        assert "exception=" not in operation_debug
+
+        try:
+            raise LookupError("CAUSE_MESSAGE token=CAUSE_TOKEN")
+        except LookupError as cause:
+            try:
+                raise RuntimeError("RAW_MESSAGE token=ROOT_TOKEN") from cause
+            except RuntimeError as error:
+                assert observer._observe_workspace_caught_exception(
+                    **_workspace_g2b_caught_fields(error)
+                )
+
+        caught_file = runtime.active_log_path.read_text(encoding="ascii")
+        caught_debug = terminal.projections[-1].decode("ascii")
+        caught_view = runtime._product_snapshot().errors[0]
+        caught_copy = runtime._copy_summary_payload().text
+        caught_details = dict(runtime._details_projection().items)
+        assert "category=workspace_caught_exception" in caught_file
+        assert "workspace-chain" not in caught_file
+        assert "RuntimeError" not in caught_file
+        assert "RAW_MESSAGE" not in caught_file
+        assert "CAUSE_MESSAGE" not in caught_file
+        assert "workspace-chain index=1" in caught_debug
+        assert r"file=C:\Users\alice\private\workspace.py" in caught_debug
+        assert "RAW_MESSAGE" not in caught_debug
+        assert "CAUSE_MESSAGE" not in caught_debug
+        for projection in (caught_view, caught_copy, str(caught_details)):
+            assert "workspace_shell_effect_failed" in projection
+            assert "RuntimeError" not in projection
+            assert "workspace-chain" not in projection
+            assert "effect-owned" not in projection
+            assert "RAW_MESSAGE" not in projection
+            assert "CAUSE_MESSAGE" not in projection
+
+        before_late_file = runtime.active_log_path.read_bytes()
+        before_late_view = runtime._product_snapshot()
+        before_late_copy = runtime._copy_summary_payload()
+        before_late_details = runtime._details_projection()
+        late_error = RuntimeError("LATE_RAW_MESSAGE")
+        late_fields = _workspace_g2b_caught_fields(late_error)
+        late_fields["late_discarded"] = True
+        assert observer._observe_workspace_caught_exception(**late_fields)
+        assert runtime.active_log_path.read_bytes() == before_late_file
+        assert runtime._product_snapshot() == before_late_view
+        assert runtime._copy_summary_payload() == before_late_copy
+        assert runtime._details_projection() == before_late_details
+        late_debug = terminal.projections[-1].decode("ascii")
+        assert "late_discarded=true" in late_debug
+        assert "LATE_RAW_MESSAGE" not in late_debug
+    finally:
+        runtime.close()
+
+
+def test_diagnostics_aliases_are_run_stable_kind_isolated_and_history_free(
+    monkeypatch,
+    tmp_path: Path,
+) -> None:
+    module, _ = _configure_local_app_data(monkeypatch, tmp_path)
+    runtime = module.create_local_diagnostics_runtime()
+    observer = runtime._workspace_observer()
+    try:
+        tab_alias = runtime._diagnostics_alias("tab", "identity-with-private-data")
+        assert tab_alias == runtime._diagnostics_alias(
+            "tab",
+            "identity-with-private-data",
+        )
+        assert tab_alias != runtime._diagnostics_alias(
+            "runtime",
+            "identity-with-private-data",
+        )
+        assert tab_alias != runtime._diagnostics_alias("tab", "another-identity")
+        assert tab_alias.isascii()
+        assert "identity-with-private-data" not in tab_alias
+        assert "_diagnostics_aliases" not in vars(runtime)
+
+        for index in range(128):
+            runtime._diagnostics_alias("tab", f"historical-identity-{index}")
+        assert "_diagnostics_aliases" not in vars(runtime)
+
+        assert observer._observe_preview_admission_failure(
+            **_preview_admission_fields(
+                code="worker_failed",
+                phase="delivery",
+                lifecycle="failed",
+            )
+        )
+        file_text = runtime.active_log_path.read_text(encoding="ascii")
+        view_text = runtime._product_snapshot().errors[0]
+        copy_text = runtime._copy_summary_payload().text
+        details_text = str(runtime._details_projection().items)
+        for projection in (file_text, view_text, copy_text, details_text):
+            assert "tab-owned" not in projection
+            assert "session-owned" not in projection
+            assert "runtime-owned" not in projection
+            assert "project-owned" not in projection
+            assert "request-owned" not in projection
+            assert "batch-owned" not in projection
+            assert "subscription-owned" not in projection
+    finally:
+        runtime.close()
+
+
+def test_preview_admission_profiles_filter_caught_fields_and_discard_late_product_profiles(
+    monkeypatch,
+    tmp_path: Path,
+) -> None:
+    module, _ = _configure_local_app_data(monkeypatch, tmp_path)
+
+    class _Terminal:
+        def __init__(self) -> None:
+            self.projections = []
+
+        def _bind_runtime(self) -> None:
+            return None
+
+        def _write_debug_projection(self, projection: bytes) -> None:
+            self.projections.append(projection)
+
+    monkeypatch.setattr(
+        module,
+        "_traceback_metadata_frames",
+        lambda _traceback: [
+            FrameSummary(
+                r"C:\Users\alice\private\preview.py",
+                42,
+                "admit_preview",
+            )
+        ],
+    )
+    terminal = _Terminal()
+    runtime = module.create_local_diagnostics_runtime(_terminal_capability=terminal)
+    observer = runtime._workspace_observer()
+    try:
+        typed = _preview_admission_fields(
+            code="worker_failed",
+            phase="delivery",
+            lifecycle="failed",
+        )
+        assert observer._observe_preview_admission_failure(**typed)
+        typed_file = runtime.active_log_path.read_text(encoding="ascii")
+        typed_debug = terminal.projections[-1].decode("ascii")
+        batch_alias = runtime._diagnostics_alias("batch", "batch-owned")
+        assert "category=preview_admission_failure" in typed_file
+        assert "code=worker_failed" in typed_file
+        assert f"batch={batch_alias}" in typed_file
+        assert "batch-owned" not in typed_file
+        assert "exception=" not in typed_file
+        assert "exception=" not in typed_debug
+        assert runtime._product_snapshot().errors[0].startswith(
+            "Preview admission diagnostics: code=worker_failed"
+        )
+
+        try:
+            raise LookupError("CAUSE_RAW token=CAUSE_TOKEN")
+        except LookupError as cause:
+            try:
+                raise RuntimeError("ROOT_RAW token=ROOT_TOKEN") from cause
+            except RuntimeError as error:
+                caught = _preview_admission_fields(
+                    code="preview_preflight_exception",
+                    phase="preflight",
+                    lifecycle="failed",
+                )
+                caught["exception"] = error
+                assert observer._observe_preview_caught_exception(**caught)
+
+        caught_file = runtime.active_log_path.read_text(encoding="ascii")
+        caught_debug = terminal.projections[-1].decode("ascii")
+        caught_view = runtime._product_snapshot().errors[0]
+        caught_copy = runtime._copy_summary_payload().text
+        caught_details = str(runtime._details_projection().items)
+        assert "code=preview_preflight_exception" in caught_file
+        assert "preview-chain" not in caught_file
+        assert "RuntimeError" not in caught_file
+        assert "preview-chain index=1 relation=root exception=RuntimeError" in caught_debug
+        assert r"file=C:\Users\alice\private\preview.py" in caught_debug
+        for projection in (caught_view, caught_copy, caught_details):
+            assert "preview_preflight_exception" in projection
+            assert "RuntimeError" not in projection
+            assert "ROOT_RAW" not in projection
+            assert "CAUSE_RAW" not in projection
+            assert "preview.py" not in projection
+
+        before_file = runtime.active_log_path.read_bytes()
+        before_view = runtime._product_snapshot()
+        before_copy = runtime._copy_summary_payload()
+        before_details = runtime._details_projection()
+        late = _preview_admission_fields(
+            code="preview_delivery_exception",
+            phase="delivery",
+            lifecycle="terminal",
+            late_discarded=True,
+        )
+        late["exception"] = RuntimeError("LATE_RAW")
+        assert observer._observe_preview_caught_exception(**late)
+        assert runtime.active_log_path.read_bytes() == before_file
+        assert runtime._product_snapshot() == before_view
+        assert runtime._copy_summary_payload() == before_copy
+        assert runtime._details_projection() == before_details
+        assert "late_discarded=true" in terminal.projections[-1].decode("ascii")
+        assert "LATE_RAW" not in terminal.projections[-1].decode("ascii")
+    finally:
+        runtime.close()
+
+
+def test_export_admission_profiles_filter_caught_fields_and_discard_late_product_profiles(
+    monkeypatch,
+    tmp_path: Path,
+) -> None:
+    module, _ = _configure_local_app_data(monkeypatch, tmp_path)
+
+    class _Terminal:
+        def __init__(self) -> None:
+            self.projections = []
+
+        def _bind_runtime(self) -> None:
+            return None
+
+        def _write_debug_projection(self, projection: bytes) -> None:
+            self.projections.append(projection)
+
+    monkeypatch.setattr(
+        module,
+        "_traceback_metadata_frames",
+        lambda _traceback: [
+            FrameSummary(
+                r"C:\Users\alice\private\export.py",
+                42,
+                "admit_export",
+            )
+        ],
+    )
+    terminal = _Terminal()
+    runtime = module.create_local_diagnostics_runtime(_terminal_capability=terminal)
+    observer = runtime._workspace_observer()
+    try:
+        typed = _export_admission_fields(
+            code="worker_failed",
+            phase="delivery",
+            lifecycle="failed",
+        )
+        assert observer._observe_export_preflight_or_plan_failure(**typed)
+        typed_file = runtime.active_log_path.read_text(encoding="ascii")
+        typed_debug = terminal.projections[-1].decode("ascii")
+        batch_alias = runtime._diagnostics_alias("batch", "batch-owned")
+        job_alias = runtime._diagnostics_alias("job", "job-owned")
+        assert "category=export_preflight_or_plan_failure" in typed_file
+        assert "code=worker_failed" in typed_file
+        assert f"batch={batch_alias}" in typed_file
+        assert f"job={job_alias}" in typed_file
+        assert "batch-owned" not in typed_file
+        assert "job-owned" not in typed_file
+        assert "exception=" not in typed_file
+        assert "exception=" not in typed_debug
+        assert runtime._product_snapshot().errors[0].startswith(
+            "Export admission diagnostics: code=worker_failed"
+        )
+
+        try:
+            raise LookupError("EXPORT_CAUSE_RAW token=CAUSE_TOKEN")
+        except LookupError as cause:
+            try:
+                raise RuntimeError("EXPORT_ROOT_RAW token=ROOT_TOKEN") from cause
+            except RuntimeError as error:
+                caught = _export_admission_fields(
+                    code="export_preflight_exception",
+                    phase="preflight",
+                    lifecycle="failed",
+                    job=None,
+                )
+                caught["exception"] = error
+                assert observer._observe_export_caught_exception(**caught)
+
+        caught_file = runtime.active_log_path.read_text(encoding="ascii")
+        caught_debug = terminal.projections[-1].decode("ascii")
+        caught_view = runtime._product_snapshot().errors[0]
+        caught_copy = runtime._copy_summary_payload().text
+        caught_details = str(runtime._details_projection().items)
+        assert "code=export_preflight_exception" in caught_file
+        assert "export-chain" not in caught_file
+        assert "RuntimeError" not in caught_file
+        assert "export-chain index=1 relation=root exception=RuntimeError" in caught_debug
+        assert r"file=C:\Users\alice\private\export.py" in caught_debug
+        for projection in (caught_view, caught_copy, caught_details):
+            assert "export_preflight_exception" in projection
+            assert "RuntimeError" not in projection
+            assert "EXPORT_ROOT_RAW" not in projection
+            assert "EXPORT_CAUSE_RAW" not in projection
+            assert "export.py" not in projection
+
+        before_file = runtime.active_log_path.read_bytes()
+        before_view = runtime._product_snapshot()
+        before_copy = runtime._copy_summary_payload()
+        before_details = runtime._details_projection()
+        late = _export_admission_fields(
+            code="export_delivery_exception",
+            phase="delivery",
+            lifecycle="terminal",
+            late_discarded=True,
+        )
+        late["exception"] = RuntimeError("EXPORT_LATE_RAW")
+        assert observer._observe_export_caught_exception(**late)
+        assert runtime.active_log_path.read_bytes() == before_file
+        assert runtime._product_snapshot() == before_view
+        assert runtime._copy_summary_payload() == before_copy
+        assert runtime._details_projection() == before_details
+        assert "late_discarded=true" in terminal.projections[-1].decode("ascii")
+        assert "EXPORT_LATE_RAW" not in terminal.projections[-1].decode("ascii")
+    finally:
+        runtime.close()
+
+
+def test_export_backend_profiles_keep_typed_and_caught_details_debug_only(
+    monkeypatch,
+    tmp_path: Path,
+) -> None:
+    module, _ = _configure_local_app_data(monkeypatch, tmp_path)
+
+    class _Terminal:
+        def __init__(self) -> None:
+            self.projections = []
+
+        def _bind_runtime(self) -> None:
+            return None
+
+        def _write_debug_projection(self, projection: bytes) -> None:
+            self.projections.append(projection)
+
+    monkeypatch.setattr(
+        module,
+        "_traceback_metadata_frames",
+        lambda _traceback: [
+            FrameSummary(
+                r"C:\Program Files\Movix\export backend.py",
+                42,
+                "run_backend",
+            )
+        ],
+    )
+    terminal = _Terminal()
+    runtime = module.create_local_diagnostics_runtime(_terminal_capability=terminal)
+    observer = runtime._workspace_observer()
+    try:
+        typed = _export_backend_fields(
+            code="export_backend_unexpected",
+            phase="render",
+            lifecycle="failed",
+        )
+        assert observer._observe_export_backend_failure(**typed)
+        typed_file = runtime.active_log_path.read_text(encoding="ascii")
+        typed_debug = terminal.projections[-1].decode("ascii")
+        assert "category=export_backend_failure" in typed_file
+        assert "code=export_backend_unexpected" in typed_file
+        assert "job-owned" not in typed_file
+        assert "lease-owned" not in typed_file
+        assert "job=job-owned" in typed_debug
+        assert "lease=lease-owned" in typed_debug
+        assert "exception=" not in typed_file
+        assert "exception=" not in typed_debug
+
+        try:
+            raise LookupError("BACKEND_CAUSE_RAW token=CAUSE_TOKEN")
+        except LookupError as cause:
+            try:
+                raise RuntimeError("BACKEND_ROOT_RAW token=ROOT_TOKEN") from cause
+            except RuntimeError as error:
+                caught = _export_backend_fields(
+                    code="export_backend_exception",
+                    phase="render",
+                    lifecycle="failed",
+                )
+                caught["exception"] = error
+                assert observer._observe_export_backend_caught_exception(**caught)
+
+        caught_file = runtime.active_log_path.read_text(encoding="ascii")
+        caught_debug = terminal.projections[-1].decode("ascii")
+        caught_view = runtime._product_snapshot().errors[0]
+        caught_copy = runtime._copy_summary_payload().text
+        caught_details = str(runtime._details_projection().items)
+        assert "export-backend-chain" not in caught_file
+        assert "RuntimeError" not in caught_file
+        assert "export-backend-chain index=1 relation=root exception=RuntimeError" in caught_debug
+        assert r"file=C:\Program Files\Movix\export backend.py" in caught_debug
+        for projection in (caught_view, caught_copy, caught_details):
+            assert "export_backend_exception" in projection
+            assert "RuntimeError" not in projection
+            assert "BACKEND_ROOT_RAW" not in projection
+            assert "BACKEND_CAUSE_RAW" not in projection
+            assert "ROOT_TOKEN" not in projection
+            assert "CAUSE_TOKEN" not in projection
+            assert "export backend.py" not in projection
+
+        before_file = runtime.active_log_path.read_bytes()
+        before_view = runtime._product_snapshot()
+        before_copy = runtime._copy_summary_payload()
+        before_details = runtime._details_projection()
+        late = _export_backend_fields(
+            code="export_backend_exception",
+            phase="render",
+            lifecycle="terminal",
+            late_discarded=True,
+        )
+        late["exception"] = RuntimeError("BACKEND_LATE_RAW")
+        assert observer._observe_export_backend_caught_exception(**late)
+        assert runtime.active_log_path.read_bytes() == before_file
+        assert runtime._product_snapshot() == before_view
+        assert runtime._copy_summary_payload() == before_copy
+        assert runtime._details_projection() == before_details
+        late_debug = terminal.projections[-1].decode("ascii")
+        assert "late_discarded=true" in late_debug
+        assert "BACKEND_LATE_RAW" not in late_debug
+    finally:
+        runtime.close()
+
+
+def test_qt_theme_profiles_keep_stable_product_fields_and_filtered_debug_chain(
+    monkeypatch,
+    tmp_path: Path,
+) -> None:
+    module, _ = _configure_local_app_data(monkeypatch, tmp_path)
+
+    class _Terminal:
+        def __init__(self) -> None:
+            self.projections = []
+
+        def _bind_runtime(self) -> None:
+            return None
+
+        def _write_debug_projection(self, projection: bytes) -> None:
+            self.projections.append(projection)
+
+    monkeypatch.setattr(
+        module,
+        "_traceback_metadata_frames",
+        lambda _traceback: [
+            FrameSummary(
+                r"C:\Program Files\Movix\semantic theme.py",
+                42,
+                "apply_theme",
+            )
+        ],
+    )
+    terminal = _Terminal()
+    runtime = module.create_local_diagnostics_runtime(_terminal_capability=terminal)
+    observer = runtime._workspace_observer()
+    entry_module = importlib.import_module("movix.application_entry")
+    try:
+        typed = _qt_theme_fields(
+            code="qt_theme_sink_apply_failed",
+            phase="apply",
+        )
+        assert observer._observe_qt_theme_projection_failure(**typed)
+        typed_file = runtime.active_log_path.read_text(encoding="ascii")
+        typed_debug = terminal.projections[-1].decode("ascii")
+        assert entry_module._is_qt_theme_projection(terminal.projections[-1])
+        assert "category=qt_theme_projection_failure" in typed_file
+        assert "code=qt_theme_sink_apply_failed" in typed_file
+        assert "phase=apply" in typed_file
+        assert "exception=" not in typed_file
+        assert "exception=" not in typed_debug
+        assert "sink=private_sink" in typed_debug
+
+        try:
+            raise LookupError("THEME_CAUSE_RAW token=CAUSE_TOKEN")
+        except LookupError as cause:
+            try:
+                raise RuntimeError("THEME_ROOT_RAW token=ROOT_TOKEN") from cause
+            except RuntimeError as error:
+                caught = _qt_theme_fields(
+                    code="qt_theme_application_apply_failed",
+                    phase="apply",
+                    sink="application",
+                    exception=error,
+                )
+                assert observer._observe_qt_theme_projection_failure(**caught)
+
+        caught_file = runtime.active_log_path.read_text(encoding="ascii")
+        caught_debug = terminal.projections[-1].decode("ascii")
+        assert entry_module._is_qt_theme_projection(terminal.projections[-1])
+        caught_view = runtime._product_snapshot().errors[0]
+        caught_copy = runtime._copy_summary_payload().text
+        caught_details = str(runtime._details_projection().items)
+        assert "qt-theme-chain" not in caught_file
+        assert "RuntimeError" not in caught_file
+        assert "qt-theme-chain index=1 relation=root exception=RuntimeError" in caught_debug
+        assert r"file=C:\Program Files\Movix\semantic theme.py" in caught_debug
+        assert "sink=application" in caught_debug
+        for projection in (caught_view, caught_copy, caught_details):
+            assert "qt_theme_application_apply_failed" in projection
+            assert "RuntimeError" not in projection
+            assert "THEME_ROOT_RAW" not in projection
+            assert "THEME_CAUSE_RAW" not in projection
+            assert "semantic theme.py" not in projection
+
+        before_file = runtime.active_log_path.read_bytes()
+        before_view = runtime._product_snapshot()
+        before_copy = runtime._copy_summary_payload()
+        before_details = runtime._details_projection()
+        late = _qt_theme_fields(
+            code="qt_theme_application_restore_failed",
+            phase="restore",
+            sink="application",
+            lifecycle="terminal",
+            late_discarded=True,
+            exception=RuntimeError("THEME_LATE_RAW"),
+        )
+        assert observer._observe_qt_theme_projection_failure(**late)
+        assert runtime.active_log_path.read_bytes() == before_file
+        assert runtime._product_snapshot() == before_view
+        assert runtime._copy_summary_payload() == before_copy
+        assert runtime._details_projection() == before_details
+        late_debug = terminal.projections[-1].decode("ascii")
+        assert "late_discarded=true" in late_debug
+        assert "THEME_LATE_RAW" not in late_debug
+    finally:
+        runtime.close()
+
+
+def test_qt_theme_intake_rejects_cross_family_before_exception_access(
+    monkeypatch,
+    tmp_path: Path,
+) -> None:
+    module, _ = _configure_local_app_data(monkeypatch, tmp_path)
+    runtime = module.create_local_diagnostics_runtime()
+    observer = runtime._workspace_observer()
+    reads = []
+
+    class _UnreadException(RuntimeError):
+        def __getattribute__(self, name):
+            if name in {"__traceback__", "__cause__", "__context__", "args", "__notes__"}:
+                reads.append(name)
+                raise AssertionError("exception details were read before Theme validation")
+            return super().__getattribute__(name)
+
+    error = _UnreadException("THEME_RAW")
+    try:
+        invalid = _qt_theme_fields(
+            code="qt_theme_sink_apply_failed",
+            phase="apply",
+            exception=error,
+        )
+        invalid["category"] = "export_backend_failure"
+        assert not observer._observe_qt_theme_projection_failure(**invalid)
+        assert reads == []
+
+        invalid = _qt_theme_fields(
+            code="qt_theme_sink_apply_failed",
+            phase="apply",
+            exception=error,
+        )
+        invalid["sink"] = "C:\\raw\\provider"
+        assert not observer._observe_qt_theme_projection_failure(**invalid)
+        assert reads == []
+    finally:
+        runtime.close()
+
+
+def test_workspace_g2b_intake_rejects_invalid_target_and_effect_before_exception_access(
+    monkeypatch,
+    tmp_path: Path,
+) -> None:
+    module, _ = _configure_local_app_data(monkeypatch, tmp_path)
+    runtime = module.create_local_diagnostics_runtime()
+    observer = runtime._workspace_observer()
+    reads = []
+
+    class _UnreadException(RuntimeError):
+        def __getattribute__(self, name):
+            if name in {
+                "__traceback__",
+                "__cause__",
+                "__context__",
+                "__suppress_context__",
+                "args",
+                "__notes__",
+            }:
+                reads.append(name)
+                raise AssertionError("exception text was read before G2B validation")
+            return super().__getattribute__(name)
+
+    error = _UnreadException("RAW_MESSAGE")
+    try:
+        invalid = _workspace_g2b_caught_fields(error)
+        invalid["effect_kind"] = "activate_dark_theme"
+        assert not observer._observe_workspace_caught_exception(**invalid)
+        assert reads == []
+
+        invalid = _workspace_g2b_caught_fields(error)
+        invalid["tab_id"] = None
+        assert not observer._observe_workspace_caught_exception(**invalid)
+        assert reads == []
+
+        invalid_operation = {
+            "source": "workspace",
+            "category": "workspace_operation_failure",
+            "owner": "workspace",
+            "code": "workspace_path_invalid",
+            "phase": "loading",
+            "lifecycle": "rejected",
+            "late_discarded": False,
+            "origin": "workspace_command_router",
+            "invocation_id": "invocation-open",
+            "operation_id": "operation-open",
+            "workspace_id": "workspace-owned",
+            "workspace_revision": 7,
+            "command": "document.open",
+            "continuation_id": None,
+            "tab_id": "tab-owned",
+            "tab_revision": 2,
+            "session_id": "session-owned",
+            "session_revision": 3,
+            "runtime_id": "runtime-owned",
+            "runtime_revision": 4,
+            "runtime_generation": 5,
+            "project_id": "project-owned",
+            "project_revision": 6,
+            "command_revision": 12,
+        }
+        assert not observer._observe_workspace_operation_failure(**invalid_operation)
+        assert reads == []
+
+        for field in (
+            "tab_id",
+            "tab_revision",
+            "session_id",
+            "session_revision",
+            "runtime_id",
+            "runtime_revision",
+            "runtime_generation",
+            "project_id",
+            "project_revision",
+        ):
+            invalid_operation[field] = None
+        assert observer._observe_workspace_operation_failure(**invalid_operation)
+
+        invalid_operation["origin"] = "workspace_lifecycle_driver"
+        assert not observer._observe_workspace_operation_failure(**invalid_operation)
+        assert reads == []
+    finally:
+        runtime.close()
+
+
+def test_workspace_intake_rejects_malformed_fields_before_exception_access(
+    monkeypatch,
+    tmp_path: Path,
+) -> None:
+    module, _ = _configure_local_app_data(monkeypatch, tmp_path)
+    runtime = module.create_local_diagnostics_runtime()
+    observer = runtime._workspace_observer()
+    reads = []
+
+    class _UnreadException(RuntimeError):
+        def __getattribute__(self, name):
+            if name in {
+                "__traceback__",
+                "__cause__",
+                "__context__",
+                "__suppress_context__",
+                "args",
+                "__notes__",
+            }:
+                reads.append(name)
+                raise AssertionError("exception text was read before intake validation")
+            return super().__getattribute__(name)
+
+    error = _UnreadException("RAW_MESSAGE token=TOKEN_LEAK")
+    before_file = runtime.active_log_path.read_bytes()
+    invalid_values = (
+        ("source", "preview"),
+        ("category", "workspace_operation_failure"),
+        ("code", "unknown"),
+        ("phase", "other"),
+        ("lifecycle", "failed"),
+        ("origin", "other_owner"),
+        ("command", "edit.undo"),
+        ("operation_id", "contains whitespace"),
+        ("workspace_id", "non-ascii-\u00e9"),
+        ("tab_id", ""),
+        ("session_id", object()),
+        ("runtime_generation", True),
+        ("project_revision", -1),
+        ("command_revision", "11"),
+    )
+    for field, value in invalid_values:
+        fields = _workspace_observation_fields(error)
+        fields[field] = value
+        assert not observer._observe_workspace_projection_degraded(**fields)
+        assert reads == []
+
+    for forbidden in ("message", "raw_message", "args", "notes", "unknown"):
+        fields = _workspace_observation_fields(error)
+        fields[forbidden] = "RAW_FIELD"
+        with pytest.raises(TypeError):
+            observer._observe_workspace_projection_degraded(**fields)
+        assert reads == []
+
+    missing = _workspace_observation_fields(error)
+    missing.pop("project_id")
+    with pytest.raises(TypeError):
+        observer._observe_workspace_projection_degraded(**missing)
+    assert reads == []
+    assert runtime.active_log_path.read_bytes() == before_file
+    runtime.close()
+
+
+def test_canonical_projection_marks_chain_frame_and_total_output_truncation(
+    monkeypatch,
+    tmp_path: Path,
+) -> None:
+    module, _ = _configure_local_app_data(monkeypatch, tmp_path)
+    monkeypatch.setattr(module, "_MAX_EXCEPTION_CHAIN_NODES", 1)
+    monkeypatch.setattr(module, "_MAX_FATAL_STACK_FRAMES", 1)
+    monkeypatch.setattr(
+        module,
+        "_traceback_metadata_frames",
+        lambda traceback, **_kwargs: [
+            FrameSummary(r"C:\Users\alice\one.py", 10, "first"),
+            FrameSummary(r"C:\Users\alice\two.py", 20, "second"),
+        ],
+    )
+
+    try:
+        try:
+            raise ValueError("one")
+        except ValueError as cause:
+            raise RuntimeError("two") from cause
+    except RuntimeError as error:
+        observation = module._canonical_fatal_observation(
+            run_id="a" * 32,
+            ordinal=1,
+            timestamp="2026-08-17T00:00:00.000+00:00",
+            fatal_input=module._FatalExceptionInput(type(error), error.__traceback__, error),
+        )
+    else:
+        raise AssertionError("fatal fixture did not raise")
+
+    profiles = module._project_canonical_observation(observation)
+    assert b"truncated=exception_chain" in profiles.file
+    assert b"truncated=traceback_frames" in profiles.debug
+
+    monkeypatch.setattr(module, "_MAX_PROFILE_BYTES", 80)
+    assert module._encode_profile(["x" * 120]) == b"truncated=profile_bytes\n"
+
+
+def test_canonical_fatal_projection_captures_context_without_exception_text() -> None:
+    module = _runtime_module()
+    try:
+        try:
+            raise LookupError("CONTEXT_TOKEN_LEAK")
+        except LookupError:
+            raise RuntimeError("ROOT_ARGS_TOKEN_LEAK")
+    except RuntimeError as error:
+        observation = module._canonical_fatal_observation(
+            run_id="b" * 32,
+            ordinal=1,
+            timestamp="2026-08-17T00:00:00.000+00:00",
+            fatal_input=module._FatalExceptionInput(type(error), error.__traceback__, error),
+        )
+    else:
+        raise AssertionError("fatal fixture did not raise")
+
+    assert [(node.relation, node.exception_type) for node in observation.exception_chain] == [
+        ("root", "RuntimeError"),
+        ("context", "LookupError"),
+    ]
+    debug = module._project_canonical_observation(observation).debug.decode("ascii")
+    assert "CONTEXT_TOKEN_LEAK" not in debug
+    assert "ROOT_ARGS_TOKEN_LEAK" not in debug
+
+
+def test_canonical_projection_marks_field_length_truncation() -> None:
+    module = _runtime_module()
+    long_type = type("T" * (module._MAX_FATAL_VALUE_CHARACTERS + 20), (RuntimeError,), {})
+    observation = module._canonical_fatal_observation(
+        run_id="c" * 32,
+        ordinal=1,
+        timestamp="2026-08-17T00:00:00.000+00:00",
+        fatal_input=module._FatalExceptionInput(long_type, None),
+    )
+
+    debug = module._project_canonical_observation(observation).debug.decode("ascii")
+    assert "truncated=exception_type" in debug
+    assert "[truncated=field_length]" in debug
 
 
 def test_directory_failure_degrades_without_a_fallback_directory(monkeypatch, tmp_path: Path) -> None:
@@ -1127,16 +2639,20 @@ def test_fatal_terminal_loss_forces_exit_before_a_file_fallback(
         terminator=terminate,
     )
     runtime = module.create_local_diagnostics_runtime(_terminal_capability=capability)
-    before = runtime.active_log_path.read_bytes()
-    stderr.broken = True
-
     try:
-        raise RuntimeError("TOKEN_LEAK")
-    except RuntimeError as error:
-        fatal_input = module._FatalExceptionInput(type(error), error.__traceback__)
+        before = runtime.active_log_path.read_bytes()
+        stderr.broken = True
 
-    with pytest.raises(_TerminalExit):
-        runtime._record_fatal_exception(fatal_input)
+        try:
+            raise RuntimeError("TOKEN_LEAK")
+        except RuntimeError as error:
+            fatal_input = module._FatalExceptionInput(type(error), error.__traceback__)
 
-    assert termination_codes == [1]
-    assert runtime.active_log_path.read_bytes() == before
+        with pytest.raises(_TerminalExit):
+            runtime._record_fatal_exception(fatal_input)
+
+        assert termination_codes == [1]
+        assert runtime.active_log_path.read_bytes() == before
+    finally:
+        stderr.broken = False
+        runtime.close()

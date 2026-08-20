@@ -44,7 +44,7 @@ from movix.media import (
     decode_audio_with_pyav,
 )
 
-from .real_media import local_media_path_from_target
+from .real_media import _MediaDecodeError, local_media_path_from_target
 
 
 @dataclass(frozen=True, slots=True)
@@ -218,13 +218,11 @@ class PyAVAudioDecoderAdapter(QObject):
         self._latest_identity = identity
         try:
             media_path = local_media_path_from_target(request.media_target)
-        except Exception as error:
-            code = getattr(error, "code", "invalid_media_uri")
-            message = getattr(error, "message", str(error))
+        except _MediaDecodeError as error:
             raise PlaybackPortFailure(
                 PlaybackErrorKind.MEDIA,
-                code,
-                message,
+                error.code,
+                error.message,
             ) from error
         task = _AudioDecodeTask(
             request,

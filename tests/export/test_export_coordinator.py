@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from threading import enumerate as enumerate_threads
+from threading import Event, enumerate as enumerate_threads
 from time import monotonic, sleep
 
 import pytest
@@ -75,6 +75,7 @@ def test_fake_backend_start_progress_completed_and_close() -> None:
     assert not coordinator.has_active_job
     assert coordinator.receipt is not None
     assert coordinator.retained_worker_count == 0
+    assert coordinator._backend_phases == {}
     assert coordinator.close().status is ExportStatus.CLOSED
     assert backend.is_closed
     assert backend.retained_job_count == 0
@@ -156,6 +157,7 @@ def test_cancel_retry_uses_new_identity_and_same_immutable_request_semantics() -
     assert cancelled.status is ExportStatus.CANCELLED
     assert cancelled.error is not None
     assert cancelled.error.code == "export_cancelled"
+    assert coordinator._backend_phases == {}
 
     retried = coordinator.retry()
     second_id = backend.wait_until_running()
@@ -163,8 +165,10 @@ def test_cancel_retry_uses_new_identity_and_same_immutable_request_semantics() -
     assert second_id != first_id == first.job_id
     assert backend.requests[1].plan is first_plan
     assert backend.requests[1].replace_existing
+    assert set(coordinator._backend_phases) == {second_id}
     backend.complete(second_id)
     assert coordinator.wait_for_terminal(timeout=2).status is ExportStatus.COMPLETED
+    assert coordinator._backend_phases == {}
     coordinator.close()
 
 
@@ -201,6 +205,169 @@ def test_stale_progress_error_and_finished_events_are_discarded() -> None:
     backend.complete(second_id)
     coordinator.wait_for_terminal(timeout=2)
     coordinator.close()
+
+
+def test_backend_diagnostics_observer_filters_typed_cancel_and_stale_events() -> None:
+    coordinator, backend, program = _coordinator()
+    observed = []
+    coordinator._bind_backend_diagnostics_observer(
+        lambda **fields: observed.append(fields)
+    )
+
+    first = coordinator.start(
+        program=program,
+        target_path="diagnostic-first.mp4",
+        replace_existing=False,
+    )
+    first_id = backend.wait_until_running()
+    typed = ExportBackendError(
+        ExportBackendErrorCode.MEDIA_OFFLINE,
+        "provider raw text",
+        ExportPhase.PREFLIGHT,
+        diagnostics=("provider raw diagnostics",),
+    )
+    backend.fail(first_id, typed)
+    terminal = coordinator.wait_for_terminal(timeout=2)
+
+    assert terminal.status is ExportStatus.ERROR
+    assert len(observed) == 1
+    assert observed[0]["error"] is typed
+    assert observed[0]["exception"] is None
+    assert observed[0]["late_discarded"] is False
+    assert set(coordinator._backend_phases) == {first_id}
+
+    second = coordinator.start(
+        program=program,
+        target_path="diagnostic-second.mp4",
+        replace_existing=False,
+    )
+    second_id = backend.wait_until_running()
+    assert set(coordinator._backend_phases) == {second_id}
+    coordinator.accept_error(
+        first.job_id,
+        ExportBackendError(
+            ExportBackendErrorCode.MEDIA_CHANGED,
+            "stale provider text",
+            ExportPhase.PREFLIGHT,
+        ),
+    )
+    assert len(observed) == 1
+
+    coordinator.cancel()
+    cancelled = coordinator.wait_for_terminal(timeout=2)
+    assert cancelled.status is ExportStatus.CANCELLED
+    assert second_id == second.job_id
+    assert len(observed) == 1
+    assert coordinator._backend_phases == {}
+    coordinator.close()
+
+
+def test_backend_diagnostics_observer_keeps_unknown_exception_transient_and_marks_late() -> None:
+    wait_timeout = 10.0
+
+    class _RaisingBackend:
+        def __init__(self, *, block: bool) -> None:
+            self.started = Event()
+            self.release = Event()
+            self.raised = Event()
+            self.block = block
+            self.closed = False
+
+        def run(self, _request, callbacks):
+            callbacks.phase_changed(ExportPhase.RENDER)
+            self.started.set()
+            if self.block:
+                assert self.release.wait(wait_timeout)
+            self.raised.set()
+            raise RuntimeError("BACKEND_RAW_PROVIDER_TEXT")
+
+        def cancel(self, _job_id: str) -> None:
+            return None
+
+        def close(self) -> None:
+            self.closed = True
+
+    scenario = make_export_scenario()
+    program = make_export_program(scenario.project, scenario.timeline_id)
+
+    current_backend = _RaisingBackend(block=False)
+    current = ExportCoordinator(
+        backend=current_backend,
+        profile_family=STANDARD_H264_SDR_V1,
+        provider_variant=LIBX264_REFERENCE_V1,
+    )
+    current_observed = []
+    current._bind_backend_diagnostics_observer(
+        lambda **fields: current_observed.append(fields)
+    )
+    current.start(
+        program=program,
+        target_path="diagnostic-current.mp4",
+        replace_existing=False,
+    )
+    assert current_backend.started.wait(wait_timeout)
+    assert current_backend.raised.wait(wait_timeout)
+    current_state = current.wait_for_terminal(timeout=wait_timeout)
+    assert current_state.status is ExportStatus.ERROR
+    assert current_state.error is not None
+    assert current_state.error.code == "export_backend_unexpected"
+    assert current_state.error.diagnostics == ()
+    assert len(current_observed) == 1
+    assert current_observed[0]["error"] is None
+    assert isinstance(current_observed[0]["exception"], RuntimeError)
+    assert current_observed[0]["late_discarded"] is False
+    current.close()
+
+    late_backend = _RaisingBackend(block=True)
+    late = ExportCoordinator(
+        backend=late_backend,
+        profile_family=STANDARD_H264_SDR_V1,
+        provider_variant=LIBX264_REFERENCE_V1,
+    )
+    late_observed = []
+    late._bind_backend_diagnostics_observer(
+        lambda **fields: late_observed.append(fields)
+    )
+    started = late.start(
+        program=program,
+        target_path="diagnostic-late.mp4",
+        replace_existing=False,
+    )
+    assert late_backend.started.wait(wait_timeout)
+    terminal = late.accept_error(
+        started.job_id,
+        ExportBackendError(
+            ExportBackendErrorCode.MEDIA_OFFLINE,
+            "terminal typed failure",
+            ExportPhase.PREFLIGHT,
+        ),
+    )
+    assert terminal.status is ExportStatus.ERROR
+    assert len(late_observed) == 1
+    assert set(late._backend_phases) == {started.job_id}
+    late_backend.release.set()
+    assert late_backend.raised.wait(wait_timeout)
+    completed = late.wait_for_terminal(timeout=wait_timeout)
+
+    assert completed.status is ExportStatus.ERROR
+    assert completed.error is not None
+    assert completed.error.code == "media_offline"
+    assert not late.has_active_job
+    assert late.receipt is None
+    assert len(late_observed) == 2
+    assert late_observed[1]["error"] is None
+    assert isinstance(late_observed[1]["exception"], RuntimeError)
+    assert late_observed[1]["late_discarded"] is True
+    assert late._backend_phases == {}
+    late_request = late.last_request
+    assert late_request is not None
+    late._accept_unexpected_backend_exception(
+        late_request,
+        Event(),
+        RuntimeError("retired late exception"),
+    )
+    assert len(late_observed) == 2
+    late.close()
 
 
 def test_structured_backend_error_is_retryable_without_project_mutation() -> None:

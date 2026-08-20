@@ -13,6 +13,7 @@ from movix.media import (
     MediaUriKind,
 )
 from movix.program import (
+    ProgramEvaluationResult,
     ProgramEvaluationSuccess,
     ProgramInputCorrelation,
     evaluate_full_program,
@@ -28,6 +29,12 @@ class MediaObservationBatchPlan:
     request: MediaObservationBatchRequest
 
 
+@dataclass(frozen=True, slots=True)
+class _MediaObservationBatchPlanningResult:
+    plan: MediaObservationBatchPlan
+    program_result: ProgramEvaluationResult
+
+
 def build_media_observation_batch_plan(
     project: Project,
     *,
@@ -40,6 +47,31 @@ def build_media_observation_batch_plan(
     source_context_revision: int,
 ) -> MediaObservationBatchPlan:
     """Build the exact owner request set without performing media I/O."""
+
+    return _build_media_observation_batch_plan_with_result(
+        project,
+        session_id=session_id,
+        project_revision=project_revision,
+        tab_id=tab_id,
+        runtime_id=runtime_id,
+        runtime_generation=runtime_generation,
+        source_context_id=source_context_id,
+        source_context_revision=source_context_revision,
+    ).plan
+
+
+def _build_media_observation_batch_plan_with_result(
+    project: Project,
+    *,
+    session_id: str,
+    project_revision: int,
+    tab_id: str,
+    runtime_id: str,
+    runtime_generation: int,
+    source_context_id: str,
+    source_context_revision: int,
+) -> _MediaObservationBatchPlanningResult:
+    """Retain the exact Program result for the private Preview admission consumer."""
 
     correlation = ProgramInputCorrelation(
         session_id,
@@ -61,10 +93,13 @@ def build_media_observation_batch_plan(
         source_context_revision=source_context_revision,
     )
     if not isinstance(program_result, ProgramEvaluationSuccess):
-        return MediaObservationBatchPlan(
-            None,
-            scope,
-            MediaObservationBatchRequest(()),
+        return _MediaObservationBatchPlanningResult(
+            MediaObservationBatchPlan(
+                None,
+                scope,
+                MediaObservationBatchRequest(()),
+            ),
+            program_result,
         )
 
     asset_ids = tuple(
@@ -93,10 +128,13 @@ def build_media_observation_batch_plan(
                 scope=scope,
             )
         )
-    return MediaObservationBatchPlan(
+    return _MediaObservationBatchPlanningResult(
+        MediaObservationBatchPlan(
+            program_result,
+            scope,
+            MediaObservationBatchRequest(tuple(requests)),
+        ),
         program_result,
-        scope,
-        MediaObservationBatchRequest(tuple(requests)),
     )
 
 

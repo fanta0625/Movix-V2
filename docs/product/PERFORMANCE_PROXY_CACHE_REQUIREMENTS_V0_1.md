@@ -623,8 +623,8 @@ Movix 不会只说“在高性能电脑上很流畅”。用户会看到最低�
 - 本文包含连续唯一的`PPC-REQ-001`–`PPC-REQ-144`，共144项详细要求。
 - 本文包含连续唯一的`PPC-SC-001`–`PPC-SC-045`，共45项产品验收场景。
 - 本文记录八个已锁定决策轴：`OPEN-012`的设备/规模/响应三个内部子轴，以及稳定`OPEN-075`–`OPEN-079`五项决定；历史A/B/C不构成并行政策。
-- `OPEN-012`锁定D-B / S-A / R-B；`OPEN-075`锁定proxy建议后确认；`OPEN-076`锁定自适应cache预算；`OPEN-077`锁定固定前台优先；`OPEN-078`锁定仅既有明确消费者的确定性派生；`OPEN-079`锁定近期终态摘要20项或30天。全局稳定决定为79项、已锁定75项、待决4项；待决集合仅`OPEN-011`、`OPEN-013`、`OPEN-014`、`OPEN-041`。
-- R0 Requirement仍为122项，`P0 / P1 / P2 = 77 / 32 / 13`，行级`LOCKED / OPEN / DEFERRED = 114 / 2 / 6`；行级OPEN仍只有`CMD-004`、`VIS-004`。
+- `OPEN-012`锁定D-B / S-A / R-B；`OPEN-075`锁定proxy建议后确认；`OPEN-076`锁定自适应cache预算；`OPEN-077`锁定固定前台优先；`OPEN-078`锁定仅既有明确消费者的确定性派生；`OPEN-079`锁定近期终态摘要20项或30天。本稿在R1k审核时保留的历史全局状态快照为：全局稳定决定为79项、已锁定75项、待决4项；待决集合仅`OPEN-011`、`OPEN-013`、`OPEN-014`、`OPEN-041`。该历史快照不代表当前全局状态，不指导当前决策、实现或验收。当前全局决定状态以[Desktop Editor Requirements](DESKTOP_EDITOR_REQUIREMENTS_V0_1.md)为准；涉及`OPEN-014`和`OPEN-084`的详细锁定结果以[Recovery / Diagnostics Requirements](RECOVERY_DIAGNOSTICS_REQUIREMENTS_V0_1.md)为准。
+- 本稿在R1k审核时保留的R0与行级状态历史快照为：R0 Requirement仍为122项，`P0 / P1 / P2 = 77 / 32 / 13`，行级`LOCKED / OPEN / DEFERRED = 114 / 2 / 6`；行级OPEN仍只有`CMD-004`、`VIS-004`。该历史快照不代表当前全局状态，不指导当前决策、实现或验收。
 - R0与R1a–R1j审核状态及全部既有锁定产品决定不变。当前阶段标记为：**R1k Performance / Proxy / Cache详细产品需求基线已于2026-07-26通过战略审核。**
 - 本基线不授权Architecture、ADR、Contract、Project JSON/Core、Workspace composition、E2b2d2c3f1、UI、代码、测试、公共API、benchmark或下一领域。
 - Workspace architecture、composition和全部代码实施继续暂停；E、v0.12.2与v0.12仍未完成，尚未进入v0.12.3。

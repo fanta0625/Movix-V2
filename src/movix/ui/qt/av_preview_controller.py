@@ -77,11 +77,11 @@ class QtAVPreviewController(QObject):
         panel.seek_requested.connect(self.seek)
         if audio_decoder is not None:
             audio_decoder.pcm_buffered.connect(self.accept_pcm_buffered)
-            audio_decoder.error_ready.connect(self.accept_error)
+            audio_decoder.error_ready.connect(self._accept_audio_error)
             audio_decoder.worker_finished.connect(self.accept_worker_finished)
         if video_decoder is not None:
             video_decoder.qt_frame_ready.connect(self.accept_qt_video_frame)
-            video_decoder.error_ready.connect(self.accept_error)
+            video_decoder.error_ready.connect(self._accept_video_error)
             video_decoder.worker_finished.connect(self.accept_worker_finished)
         self.display_state(coordinator.state)
         # AVPreviewCoordinator resolves its initial visual request during
@@ -147,6 +147,20 @@ class QtAVPreviewController(QObject):
             self.display_state(self._coordinator.accept_error(error))
 
     @Slot(object)
+    def _accept_audio_error(self, error: PlaybackError) -> None:
+        if not self._closed:
+            self.display_state(
+                self._coordinator._accept_error_from_source(error, "audio_worker")
+            )
+
+    @Slot(object)
+    def _accept_video_error(self, error: PlaybackError) -> None:
+        if not self._closed:
+            self.display_state(
+                self._coordinator._accept_error_from_source(error, "video_worker")
+            )
+
+    @Slot(object)
     def accept_worker_finished(self, event: PlaybackWorkerFinished) -> None:
         if not self._closed:
             self.display_state(self._coordinator.accept_worker_finished(event))
@@ -197,7 +211,7 @@ class QtAVPreviewController(QObject):
                         self._video_decoder.qt_frame_ready,
                         self.accept_qt_video_frame,
                     ),
-                    (self._video_decoder.error_ready, self.accept_error),
+                    (self._video_decoder.error_ready, self._accept_video_error),
                     (
                         self._video_decoder.worker_finished,
                         self.accept_worker_finished,
@@ -214,7 +228,7 @@ class QtAVPreviewController(QObject):
             connections.extend(
                 (
                     (self._audio_decoder.pcm_buffered, self.accept_pcm_buffered),
-                    (self._audio_decoder.error_ready, self.accept_error),
+                    (self._audio_decoder.error_ready, self._accept_audio_error),
                     (
                         self._audio_decoder.worker_finished,
                         self.accept_worker_finished,

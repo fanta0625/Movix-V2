@@ -221,6 +221,8 @@ class ExportCoordinator:
         self._cancel_event: Event | None = None
         self._future: Future[None] | None = None
         self._receipt: ExportReceipt | None = None
+        self._backend_diagnostics_observer: Callable[..., None] | None = None
+        self._backend_phases: dict[str, ExportPhase] = {}
         self._state = ExportState(None, ExportStatus.IDLE, None, None, None)
 
     @property
@@ -252,6 +254,17 @@ class ExportCoordinator:
     def is_closed(self) -> bool:
         with self._lock:
             return self._closed
+
+    def _bind_backend_diagnostics_observer(
+        self,
+        observer: Callable[..., None] | None,
+    ) -> None:
+        if observer is not None and not callable(observer):
+            raise TypeError("backend diagnostics observer must be callable or None")
+        with self._lock:
+            if self._closed:
+                return
+            self._backend_diagnostics_observer = observer
 
     def start(
         self,
@@ -351,7 +364,10 @@ class ExportCoordinator:
 
     def accept_phase(self, job_id: str, phase: ExportPhase) -> ExportState:
         with self._lock:
-            if not self._is_current(job_id) or self._state.status is ExportStatus.CANCELLING:
+            if not self._is_current(job_id):
+                return self._state
+            self._backend_phases[job_id] = phase
+            if self._state.status is ExportStatus.CANCELLING:
                 return self._state
             status = (
                 ExportStatus.PREFLIGHT
@@ -428,6 +444,7 @@ class ExportCoordinator:
                 receipt.target_path,
                 None,
             )
+            self._backend_phases.pop(job_id, None)
             self._release_active_job()
             return self._state
 
@@ -436,9 +453,11 @@ class ExportCoordinator:
         job_id: str,
         error: ExportBackendError,
     ) -> ExportState:
+        callback_request: ExportBackendRequest | None = None
         with self._lock:
             if not self._is_current(job_id):
                 return self._state
+            callback_request = self._active_request
             status = (
                 ExportStatus.CANCELLED
                 if error.code is ExportBackendErrorCode.CANCELLED
@@ -450,8 +469,21 @@ class ExportCoordinator:
                 status=status,
                 error=_from_backend_error(error),
             )
+            if error.code is ExportBackendErrorCode.CANCELLED:
+                self._backend_phases.pop(job_id, None)
             self._release_active_job()
-            return self._state
+            state = self._state
+        if (
+            callback_request is not None
+            and error.code is not ExportBackendErrorCode.CANCELLED
+        ):
+            self._emit_backend_diagnostics(
+                request=callback_request,
+                error=error,
+                phase=error.phase,
+                late_discarded=False,
+            )
+        return state
 
     def wait_for_terminal(self, timeout: float | None = None) -> ExportState:
         with self._lock:
@@ -497,6 +529,8 @@ class ExportCoordinator:
             self._receipt = None
             self._backend = None
             self._executor = None
+            self._backend_diagnostics_observer = None
+            self._backend_phases.clear()
             self._state = ExportState(None, ExportStatus.CLOSED, None, None, None)
             return self._state
 
@@ -506,6 +540,8 @@ class ExportCoordinator:
         self._active_request = request
         self._last_request = request
         self._cancel_event = Event()
+        self._backend_phases.clear()
+        self._backend_phases[request.job_id] = ExportPhase.RENDER
         self._receipt = None
         self._state = ExportState(
             request.job_id,
@@ -542,17 +578,78 @@ class ExportCoordinator:
         except ExportBackendError as error:
             self.accept_error(request.job_id, error)
         except Exception as error:
-            self.accept_error(
-                request.job_id,
-                ExportBackendError(
-                    code=ExportBackendErrorCode.BACKEND_UNEXPECTED,
-                    message="The export backend failed unexpectedly",
-                    phase=ExportPhase.RENDER,
-                    diagnostics=(f"{type(error).__name__}: {error}",),
-                ),
-            )
+            self._accept_unexpected_backend_exception(request, cancel_event, error)
         else:
             self.accept_completed(request.job_id, receipt)
+
+    def _accept_unexpected_backend_exception(
+        self,
+        request: ExportBackendRequest,
+        cancel_event: Event,
+        exception: Exception,
+    ) -> None:
+        with self._lock:
+            current = self._is_current(request.job_id)
+            phase = self._backend_phases.get(request.job_id)
+            if phase is None:
+                if not current:
+                    return
+                phase = ExportPhase.RENDER
+            if current:
+                error = ExportBackendError(
+                    code=ExportBackendErrorCode.BACKEND_UNEXPECTED,
+                    message="The export backend failed unexpectedly",
+                    phase=phase,
+                )
+                self._receipt = None
+                self._state = replace(
+                    self._state,
+                    status=ExportStatus.ERROR,
+                    error=_from_backend_error(error),
+                )
+                self._release_active_job()
+            self._backend_phases.pop(request.job_id, None)
+            cancelled = cancel_event.is_set()
+        if current:
+            if not cancelled:
+                self._emit_backend_diagnostics(
+                    request=request,
+                    exception=exception,
+                    phase=phase,
+                    late_discarded=False,
+                )
+            return
+        self._emit_backend_diagnostics(
+            request=request,
+            exception=exception,
+            phase=phase,
+            late_discarded=True,
+        )
+
+    def _emit_backend_diagnostics(
+        self,
+        *,
+        request: ExportBackendRequest,
+        error: ExportBackendError | None = None,
+        exception: BaseException | None = None,
+        phase: ExportPhase,
+        late_discarded: bool,
+    ) -> None:
+        with self._lock:
+            observer = self._backend_diagnostics_observer
+        if not callable(observer):
+            return
+        try:
+            observer(
+                request=request,
+                job_id=request.job_id,
+                error=error,
+                exception=exception,
+                phase=phase,
+                late_discarded=late_discarded,
+            )
+        except Exception:
+            return
 
     def _release_future(self, job_id: str, future: Future[None]) -> None:
         del job_id

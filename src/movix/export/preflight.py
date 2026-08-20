@@ -127,4 +127,15 @@ def _export_capability_evidence(
     )
 
 
+def _export_result_issue_code(result: object) -> str | None:
+    """Return the owner-issued first issue code without exposing issue text."""
+
+    issues = getattr(result, "issues", ())
+    if not isinstance(issues, tuple) or not issues:
+        return None
+    code = getattr(issues[0], "code", None)
+    value = getattr(code, "value", None)
+    return value if isinstance(value, str) and value else None
+
+
 __all__ = ["ExportProgramPreflightResult", "evaluate_export_program_preflight"]

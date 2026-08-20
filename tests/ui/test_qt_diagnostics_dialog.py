@@ -32,6 +32,10 @@ class _Runtime:
         self.open_calls = 0
         self.has_logs = True
         self.directory_failure = None
+        self.observer = _WorkspaceObserver()
+
+    def _workspace_observer(self):
+        return self.observer
 
     def _product_snapshot(self):
         return SimpleNamespace(
@@ -74,6 +78,17 @@ class _Runtime:
             has_logs=self.has_logs,
             failure_category=self.directory_failure,
         )
+
+
+class _WorkspaceObserver:
+    def _observe_workspace_projection_degraded(self, **_kwargs) -> bool:
+        return True
+
+    def _observe_workspace_operation_failure(self, **_kwargs) -> bool:
+        return True
+
+    def _observe_workspace_caught_exception(self, **_kwargs) -> bool:
+        return True
 
 
 class _DiagnosticsFatal(BaseException):
@@ -335,7 +350,10 @@ def test_dialog_creation_failure_clears_modal_state_without_replaying_effect(
         assert window._diagnostics_modal_active is False
         assert "UNIQUE_SECRET" not in window.statusBar().currentMessage()
         assert r"C:\Users\alice" not in window.statusBar().currentMessage()
-        assert "Diagnostics dialog unavailable" in window.statusBar().currentMessage()
+        assert (
+            window.statusBar().currentMessage()
+            == "A workspace shell effect failed. Investigate this issue in Diagnostics."
+        )
         assert window._command_router.snapshot().state_for(
             CommandId.APPLICATION_SHOW_DIAGNOSTICS
         ).enabled
@@ -364,7 +382,10 @@ def test_dialog_open_failure_clears_modal_state_and_redacts_failure(
         message = window.statusBar().currentMessage()
         assert "OPEN_SECRET" not in message
         assert r"C:\Users\alice" not in message
-        assert "Diagnostics dialog unavailable" in message
+        assert (
+            message
+            == "A workspace shell effect failed. Investigate this issue in Diagnostics."
+        )
     finally:
         window.deleteLater()
         _app().processEvents()

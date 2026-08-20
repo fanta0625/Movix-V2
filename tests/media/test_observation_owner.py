@@ -4,7 +4,7 @@ from concurrent.futures import Future
 from dataclasses import fields, replace
 from threading import Event
 import importlib.util
-import logging
+import importlib
 import os
 from pathlib import Path
 import threading
@@ -427,10 +427,18 @@ def test_delivery_closed_union_rejects_cross_state_combinations() -> None:
             )
 
 
-def test_terminal_delivery_releases_continuation_and_logs_worker_and_callback_errors(
+def test_media_diagnostics_use_runtime_consumer_and_keep_owner_terminal(
     monkeypatch: pytest.MonkeyPatch,
-    caplog: pytest.LogCaptureFixture,
+    tmp_path: Path,
 ) -> None:
+    diagnostics_module = importlib.import_module("movix.app._local_diagnostics")
+    monkeypatch.setattr(
+        diagnostics_module,
+        "_resolve_local_app_data_root",
+        lambda: tmp_path,
+    )
+    runtime = diagnostics_module.create_local_diagnostics_runtime()
+
     def fail(*_args, **_kwargs):
         raise RuntimeError("worker secret")
 
@@ -442,23 +450,197 @@ def test_terminal_delivery_releases_continuation_and_logs_worker_and_callback_er
 
     monkeypatch.setattr(owner_module, "observe_media_target", fail)
     owner = MediaObservationOwner(max_workers=1)
-    with caplog.at_level(logging.ERROR, logger=owner_module._LOGGER.name):
-        subscription = owner.subscribe_batch(_batch(_request("diagnostics")), broken_callback)
+    try:
+        subscription = owner.subscribe_batch(
+            _batch(_request("diagnostics")),
+            broken_callback,
+        )
         assert callback_called.wait(1.0)
-        # The continuation runs on the executor worker thread after the owner
-        # lock is released, so its failure is logged asynchronously.
         deadline = Event()
-        while "Media observation batch continuation failed" not in {
-            record.getMessage() for record in caplog.records
-        }:
+        while len(runtime.active_log_path.read_bytes().splitlines()) < 3:
             assert deadline.wait(0.01) is False
 
-    _assert_terminal_released(owner, subscription)
-    messages = [record.getMessage() for record in caplog.records]
-    assert "Media observation worker failed" in messages
-    assert "Media observation batch continuation failed" in messages
-    assert all(record.exc_info is not None for record in caplog.records)
-    owner.close()
+        _assert_terminal_released(owner, subscription)
+        log_text = runtime.active_log_path.read_text(encoding="ascii")
+        media_lines = [
+            line for line in log_text.splitlines() if "source=media" in line
+        ]
+        assert len(media_lines) == 2
+        assert "category=media_worker_execution_failure" in media_lines[0]
+        assert "category=media_batch_continuation_dispatch_failure" in media_lines[1]
+        assert "late_discarded=false" in media_lines[0]
+        assert "worker secret" not in log_text
+        assert "continuation secret" not in log_text
+        assert all("media-chain" not in line for line in media_lines)
+    finally:
+        owner.close()
+        runtime.close()
+
+
+def test_media_source_has_no_root_or_raw_output_without_runtime(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    def fail(*_args, **_kwargs):
+        raise RuntimeError("raw worker traceback secret")
+
+    monkeypatch.setattr(owner_module, "observe_media_target", fail)
+    owner = MediaObservationOwner(max_workers=1)
+    results = []
+    with caplog.at_level("ERROR", logger=owner_module._LOGGER.name):
+        subscription = owner.subscribe_batch(_batch(_request("no-runtime")), results.append)
+        deadline = Event()
+        while not results:
+            assert deadline.wait(0.01) is False
+    try:
+        assert results[0].lifecycle is MediaObservationLifecycle.FAILED
+        assert caplog.records == []
+        _assert_terminal_released(owner, subscription)
+    finally:
+        owner.close()
+
+
+def test_media_diagnostics_cover_all_four_runtime_categories(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    diagnostics_module = importlib.import_module("movix.app._local_diagnostics")
+    monkeypatch.setattr(
+        diagnostics_module,
+        "_resolve_local_app_data_root",
+        lambda: tmp_path,
+    )
+    runtime = diagnostics_module.create_local_diagnostics_runtime()
+    owner = MediaObservationOwner(max_workers=1)
+    original_retarget = owner_module._retarget_observation
+    try:
+        monkeypatch.setattr(
+            owner_module,
+            "observe_media_target",
+            lambda *_args, **_kwargs: (_ for _ in ()).throw(RuntimeError("worker")),
+        )
+        worker_results = []
+        worker_subscription = owner.subscribe_batch(
+            _batch(_request("worker")),
+            worker_results.append,
+        )
+        deadline = Event()
+        while not worker_results:
+            assert deadline.wait(0.01) is False
+        _assert_terminal_released(owner, worker_subscription)
+
+        monkeypatch.setattr(
+            owner_module,
+            "observe_media_target",
+            lambda *_args, **_kwargs: _observed(_baseline()),
+        )
+        monkeypatch.setattr(
+            owner_module,
+            "_retarget_observation",
+            lambda *_args, **_kwargs: (_ for _ in ()).throw(RuntimeError("construction")),
+        )
+        construction_results = []
+        construction_subscription = owner.subscribe_batch(
+            _batch(_request("construction")),
+            construction_results.append,
+        )
+        while not construction_results:
+            assert deadline.wait(0.01) is False
+        _assert_terminal_released(owner, construction_subscription)
+
+        monkeypatch.setattr(owner_module, "_retarget_observation", original_retarget)
+        continuation_results = []
+
+        def broken_continuation(_delivery) -> None:
+            continuation_results.append("called")
+            raise RuntimeError("continuation")
+
+        with owner._lock:
+            continuation_subscription = owner._subscribe_work_locked(
+                _request("continuation"),
+                broken_continuation,
+            )
+        while not continuation_results:
+            assert deadline.wait(0.01) is False
+        assert continuation_subscription.subscription_id not in owner._subscribers
+
+        def broken_batch(_delivery) -> None:
+            raise RuntimeError("batch continuation")
+
+        empty_batch = owner.subscribe_batch(_batch(), broken_batch)
+        assert empty_batch.subscription_id not in owner._batches
+
+        categories = {
+            line.split("category=", 1)[1].split(" ", 1)[0]
+            for line in runtime.active_log_path.read_text(encoding="ascii").splitlines()
+            if "source=media" in line
+        }
+        assert categories == {
+            "media_worker_execution_failure",
+            "media_delivery_construction_failure",
+            "media_continuation_dispatch_failure",
+            "media_batch_continuation_dispatch_failure",
+        }
+    finally:
+        owner.close()
+        runtime.close()
+
+
+@pytest.mark.parametrize("termination", ("stale", "closed"))
+def test_late_worker_exception_is_observed_without_reviving_terminal_state(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    termination: str,
+) -> None:
+    diagnostics_module = importlib.import_module("movix.app._local_diagnostics")
+    monkeypatch.setattr(
+        diagnostics_module,
+        "_resolve_local_app_data_root",
+        lambda: tmp_path,
+    )
+    started = Event()
+    release = Event()
+
+    def observe_late(*_args, **_kwargs):
+        started.set()
+        assert release.wait(1.0)
+        raise RuntimeError("late worker secret")
+
+    monkeypatch.setattr(owner_module, "observe_media_target", observe_late)
+    runtime = diagnostics_module.create_local_diagnostics_runtime()
+    owner = MediaObservationOwner(max_workers=1)
+    results = []
+    subscription = owner.subscribe_batch(_batch(_request(termination)), results.append)
+    assert started.wait(1.0)
+    if termination == "stale":
+        assert owner.mark_batch_stale(subscription)
+    else:
+        owner.close()
+    assert len(results) == 1
+    assert results[0].lifecycle is getattr(
+        MediaObservationLifecycle,
+        termination.upper(),
+    )
+    before_revision = owner.revision
+    before_batch_revision = owner.batch_revision
+    release.set()
+    deadline = Event()
+    while not any(
+        "category=media_worker_execution_failure" in line
+        and "late_discarded=true" in line
+        for line in runtime.active_log_path.read_text(encoding="ascii").splitlines()
+    ):
+        assert deadline.wait(0.01) is False
+
+    try:
+        assert len(results) == 1
+        assert owner.revision == before_revision
+        assert owner.batch_revision == before_batch_revision
+        assert owner._works == {}
+        assert owner._batches == {}
+    finally:
+        owner.close()
+        runtime.close()
 
 
 def test_old_runtime_generation_cannot_receive_new_runtime_result(

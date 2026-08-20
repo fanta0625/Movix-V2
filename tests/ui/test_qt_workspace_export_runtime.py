@@ -1,13 +1,27 @@
 from __future__ import annotations
 
 import time
+import threading
+from dataclasses import replace
+from types import SimpleNamespace
 
 from PySide6.QtWidgets import QApplication, QWidget
 
 import movix.media.observation_owner as observation_owner
 from movix.app import ExportStartCommandPayload
-from movix.export import ExportStatus, FakeExportBackend
-from movix.media import MediaObservationOwner
+from movix.export import (
+    ExportBackendError,
+    ExportBackendErrorCode,
+    ExportPhase,
+    ExportStatus,
+    FakeExportBackend,
+)
+from movix.media import (
+    AssetUnavailableMedia,
+    MediaObservationOwner,
+    MediaObservationOutcome,
+    MediaObservationReason,
+)
 from movix.ui.qt import ExportPanel
 from movix.ui.qt._workspace_export import _WorkspaceExportRuntime
 
@@ -33,7 +47,91 @@ def _wait_until(predicate, *, timeout: float = 3.0) -> None:
     app.processEvents()
 
 
-def _runtime(tmp_path):
+class _PreviewDiagnosticsObserver:
+    def __init__(self) -> None:
+        self.typed = []
+        self.caught = []
+
+    def _observe_preview_admission_failure(self, **fields):
+        self.typed.append(fields)
+        return True
+
+    def _observe_preview_caught_exception(self, **fields):
+        self.caught.append(fields)
+        return True
+
+
+class _ExportDiagnosticsObserver:
+    def __init__(self) -> None:
+        self.typed = []
+        self.caught = []
+        self.backend_typed = []
+        self.backend_caught = []
+
+    def _observe_export_preflight_or_plan_failure(self, **fields):
+        self.typed.append(fields)
+        return True
+
+    def _observe_export_caught_exception(self, **fields):
+        self.caught.append(fields)
+        return True
+
+    def _observe_export_backend_failure(self, **fields):
+        self.backend_typed.append(fields)
+        return True
+
+    def _observe_export_backend_caught_exception(self, **fields):
+        self.backend_caught.append(fields)
+        return True
+
+
+def _preview_runtime(
+    tmp_path,
+    observer: _PreviewDiagnosticsObserver,
+    owner: MediaObservationOwner | None = None,
+    project_session=None,
+    *,
+    project_id: str = "preview-admission-project",
+    session_suffix: str = "preview-admission",
+    tab_id: str = "tab-preview-admission",
+    runtime_id: str = "runtime-preview-admission",
+):
+    from movix.ui.qt import ReferencePreviewPanel
+    from movix.ui.qt._workspace_preview import _WorkspacePreviewRuntime
+
+    if project_session is None:
+        project, _asset = project_with_video(
+            project_id=project_id,
+            expected_baseline=None,
+        )
+        project, session = stage_session(suffix=session_suffix, project=project)
+    else:
+        project, session = project_session
+    parent = QWidget()
+    panel = ReferencePreviewPanel(parent)
+    observation_owner = owner or MediaObservationOwner()
+    observations = []
+    runtime = _WorkspacePreviewRuntime(
+        tab_id=tab_id,
+        session_id=session.session_id,
+        runtime_id=runtime_id,
+        runtime_generation=0,
+        project=project,
+        project_revision=0,
+        session=session,
+        project_path=(tmp_path / "preview.movix").resolve(),
+        panel=panel,
+        parent=parent,
+        transport_callback=lambda _command_id: None,
+        seek_callback=lambda _at: None,
+        observation_callback=observations.append,
+        observation_owner=observation_owner,
+        diagnostics_observer=observer,
+    )
+    return parent, project, session, runtime, observation_owner, observations
+
+
+def _runtime(tmp_path, observer=None):
     parent = QWidget()
     project, _value = project_with_video(
         project_id="export-runtime-project",
@@ -57,6 +155,7 @@ def _runtime(tmp_path):
         command_callback=lambda _command_id: None,
         observation_callback=lambda *_args: True,
         observation_owner=owner,
+        diagnostics_observer=observer,
         backend=backend,
     )
     return parent, project, runtime, backend, owner
@@ -85,7 +184,8 @@ def test_worker_failure_blocks_without_backend_request(tmp_path, monkeypatch) ->
             RuntimeError("probe failed")
         ),
     )
-    parent, _project, runtime, backend, owner = _runtime(tmp_path)
+    observer = _ExportDiagnosticsObserver()
+    parent, _project, runtime, backend, owner = _runtime(tmp_path, observer)
 
     _observation, job_id, error = runtime.start_export(
         ExportStartCommandPayload((tmp_path / "blocked.mp4").resolve(), False)
@@ -98,9 +198,63 @@ def test_worker_failure_blocks_without_backend_request(tmp_path, monkeypatch) ->
     assert preflight_calls == []
     assert backend.requests == ()
     assert runtime.coordinator.state.status is ExportStatus.IDLE
+    assert observer.typed
+    assert observer.typed[-1]["source"] == "export"
+    assert observer.typed[-1]["category"] == "export_preflight_or_plan_failure"
+    assert observer.typed[-1]["code"] == "worker_failed"
+    assert observer.typed[-1]["phase"] == "delivery"
+    assert observer.typed[-1]["job"] is None
     runtime.close()
     owner.close()
     parent.deleteLater()
+
+
+def test_export_plan_caught_boundary_is_stable_and_before_backend_start(
+    tmp_path,
+    monkeypatch,
+) -> None:
+    _app()
+    import movix.ui.qt._workspace_export as workspace_export
+
+    observer = _ExportDiagnosticsObserver()
+
+    def raise_plan(*_args, **_kwargs):
+        raise RuntimeError("export plan raw message")
+
+    monkeypatch.setattr(
+        workspace_export,
+        "_build_media_observation_batch_plan_with_result",
+        raise_plan,
+    )
+    parent, _project, runtime, backend, owner = _runtime(tmp_path, observer)
+    try:
+        _observation, job_id, error = runtime.start_export(
+            ExportStartCommandPayload((tmp_path / "blocked.mp4").resolve(), False)
+        )
+        assert job_id is None
+        assert error is not None
+        assert error.code == "media_observation_unavailable"
+        assert error.phase == "plan"
+        assert error.message == "Export admission is unavailable."
+        assert "export plan raw message" not in error.message
+        assert observer.typed == []
+        assert observer.caught
+        assert observer.caught[-1]["source"] == "export"
+        assert observer.caught[-1]["category"] == "export_preflight_or_plan_failure"
+        assert observer.caught[-1]["code"] == "export_plan_exception"
+        assert observer.caught[-1]["phase"] == "plan"
+        assert observer.caught[-1]["lifecycle"] == "failed"
+        assert observer.caught[-1]["late_discarded"] is False
+        assert observer.caught[-1]["batch"] is None
+        assert observer.caught[-1]["subscription"] is None
+        assert observer.caught[-1]["job"] is None
+        assert backend.requests == ()
+        assert runtime.coordinator.state.status is ExportStatus.IDLE
+        assert runtime._last_admission_correlation is None
+    finally:
+        runtime.close()
+        owner.close()
+        parent.deleteLater()
 
 
 def test_preview_worker_failure_blocks_before_preflight_or_decoder(
@@ -114,6 +268,12 @@ def test_preview_worker_failure_blocks_before_preflight_or_decoder(
     from movix.ui.qt._workspace_preview import _WorkspacePreviewRuntime
 
     preflight_calls = []
+    diagnostics_calls = []
+
+    class _DiagnosticsObserver:
+        def _observe_preview_admission_failure(self, **fields):
+            diagnostics_calls.append(fields)
+            return True
 
     def record_preflight(*args, **kwargs):
         preflight_calls.append((args, kwargs))
@@ -157,6 +317,7 @@ def test_preview_worker_failure_blocks_before_preflight_or_decoder(
         seek_callback=lambda _at: None,
         observation_callback=observations.append,
         observation_owner=owner,
+        diagnostics_observer=_DiagnosticsObserver(),
     )
 
     _wait_until(
@@ -171,9 +332,558 @@ def test_preview_worker_failure_blocks_before_preflight_or_decoder(
     assert runtime.coordinator is None
     assert runtime._video_decoder is None
     assert preflight_calls == []
+    assert diagnostics_calls
+    assert diagnostics_calls[-1]["category"] == "preview_admission_failure"
+    assert diagnostics_calls[-1]["code"] == "worker_failed"
+    assert diagnostics_calls[-1]["phase"] == "delivery"
+    assert diagnostics_calls[-1]["batch"] not in {None, "-"}
+    assert isinstance(diagnostics_calls[-1]["batch_revision"], int)
+    assert diagnostics_calls[-1]["subscription"] not in {None, "-"}
+    assert "probe failed" not in runtime._state.error.message
     runtime.close()
     owner.close()
     parent.deleteLater()
+
+
+def test_preview_plan_and_subscribe_caught_boundaries_are_failed_not_late(
+    tmp_path,
+    monkeypatch,
+) -> None:
+    import movix.ui.qt._workspace_preview as workspace_preview
+
+    observer = _PreviewDiagnosticsObserver()
+
+    def raise_plan(*_args, **_kwargs):
+        raise RuntimeError("plan raw message")
+
+    original_planner = workspace_preview._build_media_observation_batch_plan_with_result
+    monkeypatch.setattr(
+        workspace_preview,
+        "_build_media_observation_batch_plan_with_result",
+        raise_plan,
+    )
+    parent, _project, _session, runtime, owner, _observations = _preview_runtime(
+        tmp_path,
+        observer,
+    )
+    try:
+        assert observer.caught[-1]["code"] == "preview_plan_exception"
+        assert observer.caught[-1]["phase"] == "plan"
+        assert observer.caught[-1]["lifecycle"] == "failed"
+        assert observer.caught[-1]["late_discarded"] is False
+        assert observer.typed == []
+        assert runtime.coordinator is None
+        assert runtime._video_decoder is None
+    finally:
+        runtime.close()
+        owner.close()
+        parent.deleteLater()
+
+    observer = _PreviewDiagnosticsObserver()
+    owner = MediaObservationOwner()
+    monkeypatch.setattr(
+        workspace_preview,
+        "_build_media_observation_batch_plan_with_result",
+        original_planner,
+    )
+
+    def raise_subscribe(*_args, **_kwargs):
+        raise RuntimeError("subscribe raw message")
+
+    monkeypatch.setattr(owner, "subscribe_batch", raise_subscribe)
+    parent, _project, _session, runtime, owner, _observations = _preview_runtime(
+        tmp_path,
+        observer,
+        owner,
+    )
+    try:
+        assert observer.caught[-1]["code"] == "preview_subscribe_exception"
+        assert observer.caught[-1]["phase"] == "subscribe"
+        assert observer.caught[-1]["lifecycle"] == "failed"
+        assert observer.caught[-1]["late_discarded"] is False
+        assert observer.typed == []
+        assert runtime.coordinator is None
+        assert runtime._video_decoder is None
+    finally:
+        runtime.close()
+        owner.close()
+        parent.deleteLater()
+
+
+def test_preview_delivery_caught_boundary_is_failed_and_does_not_enter_preflight(
+    tmp_path,
+    monkeypatch,
+) -> None:
+    import movix.ui.qt._workspace_preview as workspace_preview
+
+    monkeypatch.setattr(
+        observation_owner,
+        "observe_media_target",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            RuntimeError("worker raw message")
+        ),
+    )
+    monkeypatch.setattr(
+        workspace_preview,
+        "_failure_reason_code",
+        lambda _failure: (_ for _ in ()).throw(RuntimeError("delivery raw message")),
+    )
+    observer = _PreviewDiagnosticsObserver()
+    parent, _project, _session, runtime, owner, observations = _preview_runtime(
+        tmp_path,
+        observer,
+    )
+    try:
+        _wait_until(lambda: bool(observer.caught))
+        assert observer.caught[-1]["code"] == "preview_delivery_exception"
+        assert observer.caught[-1]["phase"] == "delivery"
+        assert observer.caught[-1]["lifecycle"] == "failed"
+        assert observer.caught[-1]["late_discarded"] is False
+        assert observer.caught[-1]["batch"] not in {None, "-"}
+        assert isinstance(observer.caught[-1]["batch_revision"], int)
+        assert observer.caught[-1]["subscription"] not in {None, "-"}
+        assert observer.typed == []
+        assert runtime.coordinator is None
+        assert runtime._video_decoder is None
+        assert runtime._state.error is not None
+        assert runtime._state.error.code == "preview_admission_unavailable"
+        assert len(observations) == 1
+    finally:
+        runtime.close()
+        owner.close()
+        parent.deleteLater()
+
+
+def test_preview_delivery_typed_result_failure_stays_typed_before_preflight(
+    tmp_path,
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(
+        observation_owner,
+        "observe_media_target",
+        lambda _work_name, _target, *, location, **_kwargs: AssetUnavailableMedia(
+            "asset-1",
+            location,
+            MediaObservationOutcome.MISSING,
+            MediaObservationReason.MEDIA_FILE_MISSING,
+        ),
+    )
+    observer = _PreviewDiagnosticsObserver()
+    parent, _project, _session, runtime, owner, _observations = _preview_runtime(
+        tmp_path,
+        observer,
+    )
+    try:
+        _wait_until(lambda: bool(observer.typed))
+        assert observer.typed[0]["phase"] == "delivery"
+        assert observer.typed[0]["code"] == "media_file_missing"
+        assert observer.typed[0]["lifecycle"] == "failed"
+        assert observer.typed[0]["late_discarded"] is False
+        assert any(
+            fields["phase"] == "preflight" and fields["code"] == "media_missing"
+            for fields in observer.typed
+        )
+        assert runtime.coordinator is None
+        assert runtime._video_decoder is None
+    finally:
+        runtime.close()
+        owner.close()
+        parent.deleteLater()
+
+
+def test_preview_preflight_caught_boundary_is_failed_before_stack_creation(
+    tmp_path,
+    monkeypatch,
+) -> None:
+    import movix.ui.qt._workspace_preview as workspace_preview
+    from tests.preflight.expected_media_support import observed
+
+    project, _asset = project_with_video(
+        project_id="preview-preflight-exception-project",
+        expected_baseline=None,
+    )
+    project, session = stage_session(
+        suffix="preview-preflight-exception",
+        project=project,
+    )
+
+    def observe_ready(_work_name, _target, *, location, **_kwargs):
+        return observed(project.get_asset("asset-1"))
+
+    monkeypatch.setattr(observation_owner, "observe_media_target", observe_ready)
+    monkeypatch.setattr(
+        workspace_preview,
+        "evaluate_preview_program_preflight",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            RuntimeError("preflight raw message")
+        ),
+    )
+    observer = _PreviewDiagnosticsObserver()
+    parent, _project, _session, runtime, owner, observations = _preview_runtime(
+        tmp_path,
+        observer,
+        project_session=(project, session),
+    )
+    try:
+        _wait_until(lambda: bool(observer.caught))
+        fields = observer.caught[-1]
+        assert fields["code"] == "preview_preflight_exception"
+        assert fields["phase"] == "preflight"
+        assert fields["lifecycle"] == "failed"
+        assert fields["late_discarded"] is False
+        assert observer.typed == []
+        assert runtime.coordinator is None
+        assert runtime._video_decoder is None
+        assert len(observations) == 1
+    finally:
+        runtime.close()
+        owner.close()
+        parent.deleteLater()
+
+
+def test_preview_terminal_late_delivery_is_debug_only_and_frozen(
+    tmp_path,
+    monkeypatch,
+) -> None:
+    import movix.ui.qt._workspace_preview as workspace_preview
+
+    monkeypatch.setattr(
+        observation_owner,
+        "observe_media_target",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(RuntimeError("worker")),
+    )
+    observer = _PreviewDiagnosticsObserver()
+    parent, _project, _session, runtime, owner, observations = _preview_runtime(
+        tmp_path,
+        observer,
+    )
+    blocked_calls = []
+    monkeypatch.setattr(
+        runtime,
+        "_set_blocked",
+        lambda *args: blocked_calls.append(args),
+    )
+
+    def close_then_raise(_failure):
+        runtime.close()
+        raise RuntimeError("late delivery raw message")
+
+    monkeypatch.setattr(workspace_preview, "_failure_reason_code", close_then_raise)
+    try:
+        _wait_until(lambda: bool(observer.caught))
+        fields = observer.caught[-1]
+        assert fields["code"] == "preview_delivery_exception"
+        assert fields["phase"] == "delivery"
+        assert fields["lifecycle"] == "terminal"
+        assert fields["late_discarded"] is True
+        assert fields["batch"] not in {None, "-"}
+        assert fields["subscription"] not in {None, "-"}
+        assert observer.typed == []
+        assert blocked_calls == []
+        assert runtime.coordinator is None
+        assert runtime._video_decoder is None
+        assert runtime.is_closed
+        assert len(observations) == 0
+    finally:
+        if not runtime.is_closed:
+            runtime.close()
+        owner.close()
+        parent.deleteLater()
+
+
+def test_preview_terminal_late_preflight_is_debug_only_and_does_not_rebuild(
+    tmp_path,
+    monkeypatch,
+) -> None:
+    import movix.ui.qt._workspace_preview as workspace_preview
+    from tests.preflight.expected_media_support import observed
+
+    project, _asset = project_with_video(
+        project_id="preview-terminal-preflight-project",
+        expected_baseline=None,
+    )
+    project, session = stage_session(
+        suffix="preview-terminal-preflight",
+        project=project,
+    )
+    evaluation_ready = threading.Event()
+
+    def observe_ready(_work_name, _target, *, location, **_kwargs):
+        assert evaluation_ready.wait(timeout=3)
+        return observed(project.get_asset("asset-1"))
+
+    monkeypatch.setattr(observation_owner, "observe_media_target", observe_ready)
+    observer = _PreviewDiagnosticsObserver()
+    parent, _project, _session, runtime, owner, observations = _preview_runtime(
+        tmp_path,
+        observer,
+        project_session=(project, session),
+    )
+    blocked_calls = []
+    monkeypatch.setattr(
+        runtime,
+        "_set_blocked",
+        lambda *args: blocked_calls.append(args),
+    )
+
+    def close_then_raise(*_args, **_kwargs):
+        runtime.close()
+        raise RuntimeError("late preflight raw message")
+
+    monkeypatch.setattr(
+        workspace_preview,
+        "evaluate_preview_program_preflight",
+        close_then_raise,
+    )
+    evaluation_ready.set()
+    try:
+        _wait_until(lambda: bool(observer.caught))
+        fields = observer.caught[-1]
+        assert fields["code"] == "preview_preflight_exception"
+        assert fields["phase"] == "preflight"
+        assert fields["lifecycle"] == "terminal"
+        assert fields["late_discarded"] is True
+        assert observer.typed == []
+        assert blocked_calls == []
+        assert runtime.coordinator is None
+        assert runtime._video_decoder is None
+        assert runtime.is_closed
+        assert len(observations) == 0
+    finally:
+        if not runtime.is_closed:
+            runtime.close()
+        owner.close()
+        parent.deleteLater()
+
+
+def test_preview_refresh_keeps_retired_caught_correlation_frozen(
+    tmp_path,
+    monkeypatch,
+) -> None:
+    import movix.ui.qt._workspace_preview as workspace_preview
+
+    project, _asset = project_with_video(
+        project_id="preview-refresh-correlation-project",
+        expected_baseline=None,
+    )
+    project, session = stage_session(
+        suffix="preview-refresh-correlation",
+        project=project,
+    )
+    refreshed_project, _asset = project_with_video(
+        project_id=project.id,
+        expected_baseline=None,
+    )
+    monkeypatch.setattr(
+        observation_owner,
+        "observe_media_target",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            RuntimeError("refresh worker raw message")
+        ),
+    )
+    deliveries = []
+    original_observed_batch = workspace_preview._WorkspacePreviewRuntime._observed_batch
+
+    def capture_delivery(self, delivery):
+        deliveries.append(delivery)
+        return original_observed_batch(self, delivery)
+
+    monkeypatch.setattr(
+        workspace_preview._WorkspacePreviewRuntime,
+        "_observed_batch",
+        capture_delivery,
+    )
+    original_failure_reason_code = workspace_preview._failure_reason_code
+    refreshed = False
+    observer = _PreviewDiagnosticsObserver()
+    owner = MediaObservationOwner()
+    parent, _project, _session, runtime, owner, _observations = _preview_runtime(
+        tmp_path,
+        observer,
+        owner,
+        project_session=(project, session),
+    )
+
+    def refresh_then_raise(failure):
+        nonlocal refreshed
+        if not refreshed:
+            refreshed = True
+            runtime.refresh_project(
+                refreshed_project,
+                (tmp_path / "refreshed.movix").resolve(),
+                project_revision=7,
+            )
+            raise RuntimeError("retired delivery raw message")
+        return original_failure_reason_code(failure)
+
+    monkeypatch.setattr(
+        workspace_preview,
+        "_failure_reason_code",
+        refresh_then_raise,
+    )
+    try:
+        _wait_until(
+            lambda: any(fields["late_discarded"] for fields in observer.caught)
+        )
+        late = next(fields for fields in observer.caught if fields["late_discarded"])
+        assert late["code"] == "preview_delivery_exception"
+        assert late["lifecycle"] == "terminal"
+        assert late["project_id"] == project.id
+        assert late["project_revision"] == 0
+        assert late["request_revision"] == 1
+        assert late["request_id"] != runtime._request_id
+        assert runtime._project_revision == 7
+        assert runtime._request_revision == 2
+
+        _wait_until(
+            lambda: len(deliveries) >= 2
+            and runtime._batch_subscription is None
+            and runtime._active_admission is None
+        )
+        old_delivery = next(
+            delivery
+            for delivery in deliveries
+            if delivery.subscription_id == late["subscription"]
+        )
+        new_delivery = next(
+            delivery
+            for delivery in deliveries
+            if delivery.subscription_id != late["subscription"]
+        )
+        retired = runtime._retired_admission
+        assert retired is not None
+        assert retired[0] == new_delivery.subscription_id
+
+        caught_count = len(observer.caught)
+        runtime._observed_batch(old_delivery)
+        runtime._observed_batch(
+            replace(old_delivery, subscription_id="unknown-preview-subscription")
+        )
+        runtime._observed_batch(new_delivery)
+        assert len(observer.caught) == caught_count
+        assert runtime._retired_admission == retired
+    finally:
+        if not runtime.is_closed:
+            runtime.close()
+        owner.close()
+        parent.deleteLater()
+
+
+def test_preview_retired_admission_window_is_bounded_replaced_and_cleared(
+    tmp_path,
+) -> None:
+    observer = _PreviewDiagnosticsObserver()
+    parent, project, _session, runtime, owner, _observations = _preview_runtime(
+        tmp_path,
+        observer,
+    )
+    try:
+        first_subscription = runtime._batch_subscription
+        assert first_subscription is not None
+
+        runtime.refresh_project(
+            project,
+            (tmp_path / "preview-refresh-one.movix").resolve(),
+            project_revision=1,
+        )
+        first_retired = runtime._retired_admission
+        assert first_retired is not None
+        assert first_retired[0] == first_subscription.subscription_id
+
+        second_subscription = runtime._batch_subscription
+        assert second_subscription is not None
+        runtime.refresh_project(
+            project,
+            (tmp_path / "preview-refresh-two.movix").resolve(),
+            project_revision=2,
+        )
+        second_retired = runtime._retired_admission
+        assert second_retired is not None
+        assert second_retired[0] == second_subscription.subscription_id
+        assert second_retired[1] is not first_retired[1]
+
+        runtime.close()
+        assert runtime._retired_admission is None
+    finally:
+        if not runtime.is_closed:
+            runtime.close()
+        owner.close()
+        parent.deleteLater()
+
+
+def test_preview_two_tabs_keep_distinct_caught_correlations(
+    tmp_path,
+    monkeypatch,
+) -> None:
+    import movix.ui.qt._workspace_preview as workspace_preview
+
+    project_a, _asset = project_with_video(
+        project_id="preview-tab-a-project",
+        expected_baseline=None,
+    )
+    project_a, session_a = stage_session(
+        suffix="preview-tab-a",
+        project=project_a,
+    )
+    project_b, _asset = project_with_video(
+        project_id="preview-tab-b-project",
+        expected_baseline=None,
+    )
+    project_b, session_b = stage_session(
+        suffix="preview-tab-b",
+        project=project_b,
+    )
+    monkeypatch.setattr(
+        observation_owner,
+        "observe_media_target",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            RuntimeError("two-tab worker raw message")
+        ),
+    )
+    monkeypatch.setattr(
+        workspace_preview,
+        "_failure_reason_code",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            RuntimeError("two-tab delivery raw message")
+        ),
+    )
+    observer = _PreviewDiagnosticsObserver()
+    owner = MediaObservationOwner()
+    parent_a, _project, _session, runtime_a, owner, _observations_a = _preview_runtime(
+        tmp_path,
+        observer,
+        owner,
+        project_session=(project_a, session_a),
+        tab_id="tab-preview-a",
+        runtime_id="runtime-preview-a",
+    )
+    parent_b, _project, _session, runtime_b, _owner, _observations_b = _preview_runtime(
+        tmp_path,
+        observer,
+        owner,
+        project_session=(project_b, session_b),
+        tab_id="tab-preview-b",
+        runtime_id="runtime-preview-b",
+    )
+    try:
+        _wait_until(lambda: len(observer.caught) >= 2)
+        by_tab = {fields["tab_id"]: fields for fields in observer.caught}
+        assert set(by_tab) == {"tab-preview-a", "tab-preview-b"}
+        assert by_tab["tab-preview-a"]["runtime_id"] == "runtime-preview-a"
+        assert by_tab["tab-preview-a"]["project_id"] == project_a.id
+        assert by_tab["tab-preview-b"]["runtime_id"] == "runtime-preview-b"
+        assert by_tab["tab-preview-b"]["project_id"] == project_b.id
+        assert all(fields["lifecycle"] == "failed" for fields in by_tab.values())
+        assert all(not fields["late_discarded"] for fields in by_tab.values())
+        assert by_tab["tab-preview-a"]["request_id"] != by_tab["tab-preview-b"]["request_id"]
+    finally:
+        if not runtime_a.is_closed:
+            runtime_a.close()
+        if not runtime_b.is_closed:
+            runtime_b.close()
+        owner.close()
+        parent_a.deleteLater()
+        parent_b.deleteLater()
 
 
 def test_final_ready_admission_precedes_target_validation_and_backend_submit(
@@ -230,3 +940,331 @@ def test_ready_batch_allows_export_and_binds_one_backend_request(tmp_path, monke
     runtime.close()
     owner.close()
     parent.deleteLater()
+
+
+def test_backend_typed_failure_uses_bound_lease_and_stable_ui_message(
+    tmp_path,
+    monkeypatch,
+) -> None:
+    _app()
+    import movix.ui.qt._workspace_export as workspace_export
+
+    project_holder = {}
+
+    def observe_ready(asset_id, _target, *, location, **_kwargs):
+        return observed(project_holder["asset"])
+
+    monkeypatch.setattr(observation_owner, "observe_media_target", observe_ready)
+    observer = _ExportDiagnosticsObserver()
+    parent, project, runtime, backend, owner = _runtime(tmp_path, observer)
+    project_holder["asset"] = project.get_asset("asset-1")
+
+    try:
+        target = (tmp_path / "backend-typed.mp4").resolve()
+        _observation, job_id, error = runtime.start_export(
+            ExportStartCommandPayload(target, False)
+        )
+        assert error is None
+        assert job_id is not None
+        runtime.commit_export_launch("lease-typed", job_id)
+        backend.fail(
+            job_id,
+            ExportBackendError(
+                ExportBackendErrorCode.MEDIA_OFFLINE,
+                "RAW_PROVIDER_MESSAGE",
+                ExportPhase.PREFLIGHT,
+                path="C:/private/provider.mp4",
+                diagnostics=("RAW_PROVIDER_DIAGNOSTICS",),
+            ),
+        )
+
+        _wait_until(
+            lambda: bool(observer.backend_typed) and runtime._lease_id is None
+        )
+        fields = observer.backend_typed[-1]
+        assert observer.backend_caught == []
+        assert fields["category"] == "export_backend_failure"
+        assert fields["code"] == "media_offline"
+        assert fields["phase"] == "preflight"
+        assert fields["lifecycle"] == "failed"
+        assert fields["job"] == job_id
+        assert fields["lease"] == "lease-typed"
+        assert fields["late_discarded"] is False
+
+        state = runtime.coordinator.state
+        assert state.error is not None
+        ui_error = workspace_export._state_error(state, "poll")
+        assert ui_error.message == "Export source media is unavailable."
+        assert ui_error.details == ()
+        assert "RAW_PROVIDER" not in ui_error.message
+        assert runtime.panel.export_state is not None
+        assert runtime.panel.export_state.error is not None
+        assert runtime.panel.export_state.error.message == ui_error.message
+        assert runtime.panel.export_state.error.details == ()
+        assert runtime.panel.export_state.error.diagnostics == ()
+        from movix.ui.qt.product_shell import _product_owner_error_text
+
+        assert _product_owner_error_text(ui_error) == ui_error.message
+        assert runtime._lease_id is None
+    finally:
+        runtime.close()
+        owner.close()
+        parent.deleteLater()
+
+
+def test_backend_unknown_exception_is_caught_once_and_kept_out_of_ui(
+    tmp_path,
+    monkeypatch,
+) -> None:
+    _app()
+    import movix.ui.qt._workspace_export as workspace_export
+
+    project_holder = {}
+
+    def observe_ready(asset_id, _target, *, location, **_kwargs):
+        return observed(project_holder["asset"])
+
+    monkeypatch.setattr(observation_owner, "observe_media_target", observe_ready)
+    observer = _ExportDiagnosticsObserver()
+    parent, project, runtime, backend, owner = _runtime(tmp_path, observer)
+    project_holder["asset"] = project.get_asset("asset-1")
+
+    def raise_backend(_request, callbacks):
+        callbacks.phase_changed(ExportPhase.RENDER)
+        raise RuntimeError("RAW_BACKEND_PROVIDER_MESSAGE")
+
+    monkeypatch.setattr(backend, "run", raise_backend)
+    try:
+        target = (tmp_path / "backend-unknown.mp4").resolve()
+        _observation, job_id, error = runtime.start_export(
+            ExportStartCommandPayload(target, False)
+        )
+        assert error is None
+        assert job_id is not None
+        runtime.commit_export_launch("lease-unknown", job_id)
+        terminal = runtime.coordinator.wait_for_terminal(timeout=2)
+        assert terminal.status is ExportStatus.ERROR
+        _wait_until(lambda: bool(observer.backend_caught))
+        runtime.pump()
+        assert runtime._lease_id is None
+
+        fields = observer.backend_caught[-1]
+        assert observer.backend_typed == []
+        assert fields["category"] == "export_backend_failure"
+        assert fields["code"] == "export_backend_exception"
+        assert fields["phase"] == "render"
+        assert fields["lifecycle"] == "failed"
+        assert fields["job"] == job_id
+        assert fields["lease"] == "lease-unknown"
+        assert fields["late_discarded"] is False
+        assert isinstance(fields["exception"], RuntimeError)
+
+        state = runtime.coordinator.state
+        assert state.error is not None
+        assert state.error.code == "export_backend_unexpected"
+        assert state.error.diagnostics == ()
+        ui_error = workspace_export._state_error(state, "poll")
+        assert ui_error.message == "Export backend failed unexpectedly."
+        assert ui_error.details == ()
+        assert "RAW_BACKEND" not in ui_error.message
+        assert runtime.panel.export_state is not None
+        assert runtime.panel.export_state.error is not None
+        assert runtime.panel.export_state.error.message == ui_error.message
+        assert runtime.panel.export_state.error.details == ()
+        assert runtime.panel.export_state.error.diagnostics == ()
+        from movix.ui.qt.product_shell import _product_owner_error_text
+
+        assert _product_owner_error_text(ui_error) == ui_error.message
+        assert runtime._lease_id is None
+    finally:
+        runtime.close()
+        owner.close()
+        parent.deleteLater()
+
+
+def test_backend_diagnostic_retention_is_bounded_across_terminal_rounds(
+    tmp_path,
+    monkeypatch,
+) -> None:
+    _app()
+    project_holder = {}
+
+    def observe_ready(asset_id, _target, *, location, **_kwargs):
+        return observed(project_holder["asset"])
+
+    monkeypatch.setattr(observation_owner, "observe_media_target", observe_ready)
+    observer = _ExportDiagnosticsObserver()
+    parent, project, runtime, backend, owner = _runtime(tmp_path, observer)
+    project_holder["asset"] = project.get_asset("asset-1")
+
+    def start(target_name: str) -> str:
+        _observation, job_id, error = runtime.start_export(
+            ExportStartCommandPayload((tmp_path / target_name).resolve(), False)
+        )
+        assert error is None
+        assert job_id is not None
+        assert len(runtime._backend_correlations) == 1
+        assert len(runtime._pending_backend_diagnostics) == 0
+        runtime.commit_export_launch(f"lease-{job_id}", job_id)
+        backend.wait_until_running()
+        return job_id
+
+    try:
+        completed_job = start("bounded-completed.mp4")
+        backend.complete(completed_job)
+        _wait_until(lambda: runtime.coordinator.state.status is ExportStatus.COMPLETED)
+        runtime.pump()
+        assert runtime._backend_correlations == {}
+        assert runtime._pending_backend_diagnostics == {}
+
+        failed_job = start("bounded-failed.mp4")
+        backend.fail(
+            failed_job,
+            ExportBackendError(
+                ExportBackendErrorCode.MEDIA_OFFLINE,
+                "RAW_PROVIDER_MESSAGE",
+                ExportPhase.PREFLIGHT,
+            ),
+        )
+        _wait_until(
+            lambda: bool(observer.backend_typed)
+            and runtime.coordinator.state.status is ExportStatus.ERROR
+        )
+        runtime.pump()
+        assert set(runtime._backend_correlations) == {failed_job}
+        assert len(runtime._backend_correlations) == 1
+        assert len(runtime._pending_backend_diagnostics) == 0
+
+        _observation, retried_job, error = runtime.retry_export()
+        assert error is None
+        assert retried_job is not None
+        assert retried_job != failed_job
+        assert set(runtime._backend_correlations) == {retried_job}
+        assert len(runtime._pending_backend_diagnostics) == 0
+        runtime.commit_export_launch(f"lease-{retried_job}", retried_job)
+        backend.wait_until_running()
+        backend.complete(retried_job)
+        _wait_until(lambda: runtime.coordinator.state.status is ExportStatus.COMPLETED)
+        runtime.pump()
+        assert runtime._backend_correlations == {}
+        assert runtime._pending_backend_diagnostics == {}
+
+        cancelled_job = start("bounded-cancelled.mp4")
+        runtime.cancel_export()
+        _wait_until(lambda: runtime.coordinator.state.status is ExportStatus.CANCELLED)
+        runtime.pump()
+        assert cancelled_job == runtime.coordinator.state.job_id
+        assert runtime._backend_correlations == {}
+        assert runtime._pending_backend_diagnostics == {}
+        runtime.close()
+        assert runtime._backend_correlations == {}
+        assert runtime._pending_backend_diagnostics == {}
+    finally:
+        if not runtime.is_closed:
+            runtime.close()
+        owner.close()
+        parent.deleteLater()
+
+
+def test_backend_pending_and_terminal_late_diagnostics_are_single_use(
+    tmp_path,
+    monkeypatch,
+) -> None:
+    _app()
+    project_holder = {}
+
+    def observe_ready(asset_id, _target, *, location, **_kwargs):
+        return observed(project_holder["asset"])
+
+    monkeypatch.setattr(observation_owner, "observe_media_target", observe_ready)
+    observer = _ExportDiagnosticsObserver()
+    parent, project, runtime, backend, owner = _runtime(tmp_path, observer)
+    project_holder["asset"] = project.get_asset("asset-1")
+
+    try:
+        _observation, job_id, error = runtime.start_export(
+            ExportStartCommandPayload(
+                (tmp_path / "pending-current.mp4").resolve(),
+                False,
+            )
+        )
+        assert error is None
+        assert job_id is not None
+        request = runtime.coordinator.last_request
+        assert request is not None
+        entry = runtime._backend_correlations.pop(job_id)
+        assert entry[1] is None
+
+        typed_error = ExportBackendError(
+            ExportBackendErrorCode.MEDIA_CHANGED,
+            "RAW_PROVIDER_MESSAGE",
+            ExportPhase.PREFLIGHT,
+        )
+        runtime._receive_backend_diagnostics(
+            request=request,
+            job_id=job_id,
+            error=typed_error,
+            exception=None,
+            phase=ExportPhase.PREFLIGHT,
+            late_discarded=False,
+        )
+        assert set(runtime._pending_backend_diagnostics) == {job_id}
+
+        unknown_request = SimpleNamespace(job_id="unknown-job")
+        runtime._receive_backend_diagnostics(
+            request=unknown_request,
+            job_id="unknown-job",
+            error=typed_error,
+            exception=None,
+            phase=ExportPhase.PREFLIGHT,
+            late_discarded=False,
+        )
+        assert set(runtime._pending_backend_diagnostics) == {job_id}
+
+        runtime._backend_correlations[job_id] = entry
+        runtime.commit_export_launch("lease-pending", job_id)
+        assert len(observer.backend_typed) == 1
+        assert runtime._pending_backend_diagnostics == {}
+        assert set(runtime._backend_correlations) == {job_id}
+
+        runtime._receive_backend_diagnostics(
+            request=request,
+            job_id=job_id,
+            error=None,
+            exception=RuntimeError("RAW_LATE_PROVIDER_MESSAGE"),
+            phase=ExportPhase.RENDER,
+            late_discarded=True,
+        )
+        assert len(observer.backend_caught) == 1
+        assert observer.backend_caught[0]["late_discarded"] is True
+        assert runtime._backend_correlations == {}
+        assert runtime._pending_backend_diagnostics == {}
+
+        runtime._receive_backend_diagnostics(
+            request=request,
+            job_id=job_id,
+            error=None,
+            exception=RuntimeError("RETIRED_LATE_PROVIDER_MESSAGE"),
+            phase=ExportPhase.RENDER,
+            late_discarded=True,
+        )
+        runtime._receive_backend_diagnostics(
+            request=unknown_request,
+            job_id="unknown-job",
+            error=None,
+            exception=RuntimeError("UNKNOWN_LATE_PROVIDER_MESSAGE"),
+            phase=ExportPhase.RENDER,
+            late_discarded=True,
+        )
+        assert len(observer.backend_caught) == 1
+        assert runtime._backend_correlations == {}
+        assert runtime._pending_backend_diagnostics == {}
+
+        backend.complete(job_id)
+        _wait_until(lambda: runtime.coordinator.state.status is ExportStatus.COMPLETED)
+        runtime.pump()
+    finally:
+        if not runtime.is_closed:
+            runtime.close()
+        owner.close()
+        parent.deleteLater()

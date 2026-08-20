@@ -2857,3 +2857,80 @@ command领域不设inner compatibility期。当时NPE-CUT必须在同一changese
 Diagnostics 是 application-global、无 target、无 payload 的 read-only shell effect。WindowModal dialog 在交互前发布 modal projection，finished、创建/打开失败和 focus restore 通过唯一 live reference exactly-once 清理；Copy/Open Log Folder/Retry 是 dialog-local，不改变 Workspace command registry 或 continuation。Copy 使用 runtime 新鲜 redacted payload，Details 权限不进入 Copy；Open Folder 只消费 runtime 的同一路径。
 
 001F7 不改变 Workspace、ProjectSession、Project、history、dirty、revision、Recovery、tab/current、path registry 或任何公共 DTO/API。001E4、001E4R、001E4R2 的 DECIDED 历史记录与 001E5 的设计 Accepted 登记保持原样；当前实现证据和剩余非目标见 Local Diagnostics Runtime §24。
+
+## 20. REVIEW-DESIGN-DEBUG-TECHNICAL-PROJECTION-TYPED-OBSERVATION-001F8（FDL-03）Accepted
+
+`REVIEW-DESIGN-DEBUG-TECHNICAL-PROJECTION-TYPED-OBSERVATION-001F8 = Accepted` 只 `REOPEN` 与 Workspace 相关的 001E2 / `RDI-REQ-074`–`079` / `RDI-SC-037`–`041` 旧表述，即 Debug 仅复用已接纳事件和完整路径/过滤 stack；它 `SUPERSEDE WITH one application-private canonical typed observation input, one filtering pipeline, and four independent runtime-owned sink profiles`，唯一细节 owner 为 [Local Diagnostics Runtime](LOCAL_DIAGNOSTICS_RUNTIME_V0_1.md) §25。它不重开本 Contract 的 Workspace、ProjectSession、tab/current、origin、revision、continuation、cancel/stale/closed 或错误 owner；后续 G2A 实施状态见 §22。
+
+Workspace、ProjectSession、Preview 和 Export 继续只签发其 own-safe origin/correlation：operation、task/job、tab/session、Project/source revision、generation、phase/lifecycle 及稳定 code。它们不得自行生成 Diagnostics runtime、redaction、file/terminal writer、raw `LogRecord` handler、第二异常出口或 Debug 文本；runtime 只消费已验证 canonical input，不把 Debug 技术细节回写为 Workspace UI 或业务结果。普通 UI 继续不能显示 traceback；Copy 继续从 runtime 新鲜的产品安全 projection 生成，Details 权限不进入 Copy。
+
+| Workspace 结果 | canonical observation / sink 准入 | Debug | 生命周期不变量 |
+| --- | --- | --- | --- |
+| 普通成功 | 不建立泛化 observation；既有 lifecycle 标记除外 | 不输出内部 trace | 不改变 current、tab、Project 或 history |
+| typed failure / rejected / degraded | 运行时可投影稳定受限摘要 | 允许经同一过滤的技术字段 | 原 owner 保留错误、identity、revision 和可恢复动作 |
+| cancel / stale / closed | 可选受限状态轨迹；默认不写 file/View/Copy | 可见受限状态，不含 raw exception | 不重投、不复活终态、不改 current 或目标 tab |
+| unknown fatal | 唯一 fatal bridge | 准许异常链/过滤 traceback metadata，随后既有终止 | 不是 command rejection 或 `Workspace CLOSED` |
+
+当前实现已由 `REVIEW-IMPL-LOCAL-DIAGNOSTICS-CANONICAL-PIPELINE-001F9 = Accepted`（FDL-04）接受 lifecycle/fatal canonical consumer，并由 `REVIEW-IMPL-LOCAL-DIAGNOSTICS-MEDIA-ADAPTER-001G0 = Accepted`（FDL-05）接受 Media 四类 observation、private `LogRecord` adapter 与四处 raw bypass 原子删除；`001G2A` 又接受 Program Settings post-commit refresh 的唯一 Workspace projection consumer 与该处 raw logger 删除。其余 Workspace、Preview、Export 与 Qt theme 的 FDL-06 仍未实施，用户 UI 仍有待清理的 raw `str(error)` 路径。FDL-07 仍只能在 FDL-06 全部实施与复审后执行全量、四 sink、正式 `movix` 与 `movix --debug` smoke。不得为过渡增加 public DTO/API、test-only API、第二 router/runtime/writer/redaction 或 fallback。
+
+## 21. REVIEW-DESIGN-LOCAL-DIAGNOSTICS-WORKSPACE-PREVIEW-EXPORT-001G1（FDL-06）Accepted
+
+`REVIEW-DESIGN-LOCAL-DIAGNOSTICS-WORKSPACE-PREVIEW-EXPORT-001G1 = Accepted`。Workspace 范围只接受 `workspace_operation_failure`、`workspace_projection_degraded` 与 `workspace_caught_exception` 三类 private typed observation。唯一 Qt composition 把唯一 runtime observer 一次性注入现有 owner；`WorkspaceCommandRouter` 仍是公共 API，`WorkspaceCommandRouter(workspace)` 构造签名、package `__all__`、API Map、command registry 与公开 DTO 均不得变化。Diagnostics handoff 只能是 composition-owned private binding。
+
+Workspace/ProjectSession 继续拥有 exact tab/session/runtime generation、operation、command/continuation/effect、workspace/Project/command revision、phase/lifecycle、typed code 与恢复动作。runtime 不修改 command result、continuation state、tab/current、Project/history/dirty/revision、Close/Exit 或 shell effect。普通成功、用户取消、policy disabled、stale、closed 与正常 late callback 不建立泛化 observation。
+
+| Workspace 路径 | observation | 必须保持的用户结果和状态副作用 |
+| --- | --- | --- |
+| New/Open/Save/Save As/Close/Exit typed failure 或 rejected | `workspace_operation_failure` | 原 typed code、exact origin、dialog/continuation、path、dirty/history 与恢复动作不变 |
+| Program Settings 已提交后 projection refresh 失败 | `workspace_projection_degraded` | `ProjectEditStatus.COMMITTED` 与 fallback workspace/target snapshot 保持；不回滚、不重复提交 |
+| continuation dispatch 已捕获未知异常 | `workspace_caught_exception` | pending 保持 single-use；side-return 恢复可用，其他 continuation进入原 `QUARANTINED`，不重放 owner |
+| lifecycle worker、teardown/retry 或 shell-effect 已捕获未知异常 | `workspace_caught_exception` | 保留原 operation/origin、terminal 状态与同 operation retry；shell effect 失败不改写已完成业务结果 |
+| terminal 后 late exception | Debug-only `late_discarded` | 不复活 delivery、continuation、tab、revision、callback 或 teardown step |
+
+File/View/Copy 只接收稳定 code、phase、lifecycle 与 alias correlation；Debug 才可接收经验证的完整 operation/origin/revision 和过滤 exception metadata。所有普通 UI 错误文案改由闭集 typed code 映射，不使用 `str(error)`、raw diagnostics 或 Widget 文本；合法的工程路径、Save As 目标与原功能状态文本不属于 Diagnostics sink，不作机械删除。
+
+顺序实施中，`001G2A` 已建立 runtime private typed intake，以 Program Settings post-commit refresh 作为真实 production consumer，并在同批删除该处 raw `Logger.exception`；尚未开始的 `001G2B` 才覆盖 Workspace UI/lifecycle/continuation/teardown/shell effect。两批均少于两小时，必须验证 public constructor/API 不变、exact origin、single-use/quarantine、retry、Project/history/dirty/revision 和旧路线删除。后续 Preview/Export/Theme 批次及 FDL-07 顺序以 Local Diagnostics Runtime §28 为准。
+
+## 22. REVIEW-IMPL-LOCAL-DIAGNOSTICS-WORKSPACE-PROJECTION-001G2A Accepted
+
+`REVIEW-IMPL-LOCAL-DIAGNOSTICS-WORKSPACE-PROJECTION-001G2A = Accepted`（2026-08-17）。Workspace 实施接受范围只包含 Program Settings 已 `COMMITTED` 后 command projection refresh 失败：Router 保留原 `ProjectEditStatus.COMMITTED`、已提交 `ProjectEditObservation` 与 fallback workspace/target snapshot，不回滚、不重复提交、不改变 Project/history/dirty/revision 或用户恢复动作，并向唯一 private observer 投递一次 `workspace_projection_degraded` / `program_settings_projection_refresh_failed`。
+
+observer binding、Protocol、input 与 runtime handoff 均为私有；`WorkspaceCommandRouter(workspace)` 公共签名、command registry、package `__all__`、API Map 与公开 DTO 不变。唯一 Qt composition 在 `WorkspaceWindow` 构造中取得 runtime-owned 同一 observer 并绑定一次；`src/movix/ui/qt/application.py` 无差异不构成缺口。无 observer 时不建立 root/stderr fallback，Program Settings refresh 原 raw `_LOGGER.exception` 已删除。
+
+File/View/Details/Copy 的 Workspace 内容不含异常链、frame、异常消息、raw 文本或 Workspace 异常的完整路径；Debug 才可按 Local Diagnostics Runtime §29 获得严格校验的唯一 Workspace family。其余 Workspace operation/caught-exception、continuation、lifecycle、teardown、shell effect、Preview、Export 与 Theme 均未由本次接入；exact origin、single-use/quarantine、retry 和 terminal/stale/closed 行为未被本次复审接受为新能力。既有证据为五份聚焦测试 `272 passed`、五份生产源码 `py_compile` 及 diff/API/旧路线扫描通过；本次未重跑 pytest 或正式入口。唯一下一门是尚未开始的 `001G2B`，本登记不发布其源码提示词。
+
+## 23. REPAIR-DESIGN-LOCAL-DIAGNOSTICS-WORKSPACE-G2B-ENTRY-001G2BR Accepted
+
+`REPAIR-DESIGN-LOCAL-DIAGNOSTICS-WORKSPACE-G2B-ENTRY-001G2BR = Accepted`（2026-08-18）。本节只 `REOPEN` 001G1/001G1R 的 `001G2B` 入口文件遗漏，并接受 Local Diagnostics Runtime §28.3 的 corrected G2B row 与 §31 两个封闭 Debug family；不重开 §21 已接受的 Workspace owner、结果或用户恢复语义，也不表示 G2B 源码已经实施。
+
+`workspace_operation_failure` 只观察 `document.new`、`document.open`、`document.save`、`document.save_as`、`document.close` 与 `application.exit` 的真实 typed owner failure。准入只包含 §31 列出的 path/close/exit-plan、Project Storage、Project Format 与 publication-plan-mismatch code；普通 success/cancel/policy disabled/stale/closed、Save As 引导、command rejection 和 continuation rejection继续保持原 typed result但不建立该 observation。原 Workspace/ProjectSession/storage/format owner继续拥有 code、phase、operation、path、result、恢复动作、Project/history/dirty/revision 与 error lifetime；runtime 不复制第二份错误或改变返回值。
+
+`workspace_caught_exception` 只观察以下已捕获未知异常边界：Router continuation dispatch、Workspace lifecycle dispatch/continue worker、Exit primary/Return worker、Exit active-task terminal acceptance、Close/Exit teardown retry，以及 Router-issued shell effect executor。每一处必须保留 exact immutable invocation/origin、已存在的 operation/continuation/effect、Workspace/target identity 与 revision；不存在的 owner identity只能按 Runtime §31 的明确 sentinel 规则表达。continuation side-return 异常后保持原 AVAILABLE，其他 continuation保持原 QUARANTINED；teardown保持同 operation retry；effect ledger先终态再 refresh，失败不得重放外部 effect或改写已完成业务结果。
+
+shell effect 只指既有 Router-issued effect executor 的七个 effect kind。Theme effect callback 抛出异常可作为该 Workspace shell-effect boundary，但不得借此接纳 `_QtSemanticThemeOwner` 的 `capture/apply/restore` failure；Export panel/Open Output effect 也不得借此接纳 Export admission/backend/job failure。后两类领域 category 仍由后续 G2E/G2F/G2G 各自实施，当前入口继续拒绝。
+
+异常到达时原业务已 terminal 只允许 `late_discarded=true` 的 Debug-only 投影；不得复活 delivery、continuation、tab、Project revision、callback、teardown step 或 effect。File、View、Details、Copy 与普通 Workspace UI 不显示 exception chain、traceback、完整异常路径、raw message、raw Diagnostics 文本或 `str(error)`；普通 UI 只从闭集 typed code 映射原功能文案。Debug 的 exact header、chain/frame/truncation 与整体拒绝规则由 [Local Diagnostics Runtime](LOCAL_DIAGNOSTICS_RUNTIME_V0_1.md) §31 唯一拥有。
+
+`WorkspaceCommandRouter(workspace)` 公共签名、command registry、package `__all__`、API Map、Project/history/dirty/revision、single-use/quarantine、retry、terminal/stale/closed、A6/A8、普通 `movix` 与唯一 runtime/terminal handoff不变。001G2BR 不新增 `AppError`、公共 DTO/API、第二 observer/runtime/writer/redactor、root handler、fallback、日志配置或 UI owner；Preview、Export、Theme category、完整 typed domain、FDL-07、正式 smoke、Linux和完整 PySide6 矩阵均未接受。后继唯一实施门仍是尚未开始的 `001G2B`，其更正文件表见 Runtime §28.3；本登记不发布源码提示词。
+
+## 24. REPAIR-DESIGN-LOCAL-DIAGNOSTICS-WORKSPACE-G2B-RUNTIME-001G2BR2 Accepted
+
+`REPAIR-DESIGN-LOCAL-DIAGNOSTICS-WORKSPACE-G2B-RUNTIME-001G2BR2 = Accepted`（2026-08-18）。本节只 `REOPEN` §23 / 001G2BR 的 `001G2B` 文件表遗漏：后继同批在既有 Workspace、Qt owner 与 Application Entry 范围之外，额外允许 `src/movix/app/_local_diagnostics.py` 与 `tests/app/test_local_diagnostics_runtime.py`。更正后的唯一 8 份源码、6 份测试清单由 [Local Diagnostics Runtime](LOCAL_DIAGNOSTICS_RUNTIME_V0_1.md) §28.3、§32 拥有。
+
+该勘误不重开本 Contract 的 Workspace/ProjectSession/Router、operation/result/error、identity/revision、continuation/effect 或恢复语义。G2B 仍由现有 owner 签发 §23 已接受的 exact correlation，由唯一 Local Diagnostics runtime 的同一个既有 private Workspace observer接纳；Router private Protocol 与 runtime intake 可在实施批内扩展，但 `WorkspaceCommandRouter(workspace)` 公共签名、package `__all__`、API Map 和公开 DTO 不得变化。
+
+Local Diagnostics Runtime §31 的两个 family 闭集与拒绝规则保持不变。普通 success/cancel/stale/closed 不建立泛化 observation；single-use/quarantine、retry、terminal-loss-first、Project/history/dirty/revision、A6/A8、Media/fatal/G2A 既有协议不变。不得新增第二 observer/runtime/writer/redactor、fallback 或第二产品路线，也不得提前接纳 Preview、Export、Theme 或任何未列 category。该范围勘误登记时 G2B 源码仍未实施；本登记只完成源码任务发布前的范围收口，现行实施状态见 §25。
+
+## 25. REVIEW-IMPL-LOCAL-DIAGNOSTICS-WORKSPACE-FAILURES-001G2B Accepted
+
+`REVIEW-IMPL-LOCAL-DIAGNOSTICS-WORKSPACE-FAILURES-001G2B = Accepted`（2026-08-18）。本次只接受 Workspace Lifecycle / Command Delegation 对两个既有 private Diagnostics family 的真实接线：New、Open、Save、Save As、Close、Exit 的合法 owner operation failure 使用 `workspace_operation_failure`；continuation、lifecycle、Exit、active-task terminal、teardown retry 与 shell effect executor 的已捕获未知异常使用 `workspace_caught_exception`。原 owner 继续拥有 operation/result/error、exact origin、path、continuation、revision、Project/history/dirty 和恢复动作，Router 不改变业务结果。
+
+所有异常投递保留冻结的 invocation、operation、workspace、tab/session/runtime、continuation/effect 与 revision correlation。continuation 仍遵守 single-use/quarantine，teardown 仍按原 operation retry，shell effect 失败不重放外部 effect、不改写已完成业务结果；合法的 Project/path/Save As/原功能状态文案继续由原功能显示，失败文案只按闭集 typed code 映射并使用安全未知兜底。
+
+原业务已 terminal 后到达的异常只形成 `late_discarded` Debug projection，不触发 retry、replay、current-tab 推断、continuation/teardown/effect 重放或 Project/history/dirty/revision 改写。File、View、Details、Copy 不接收异常链、完整路径、raw message 或 raw Diagnostics；普通 Workspace UI 不使用 `str(error)`，Debug 才接收 runtime 过滤后的 chain/frame metadata 与 owner correlation。
+
+本接受不改变 `WorkspaceCommandRouter(workspace)` 公共签名、package `__all__`、API Map、ProjectSession、Workspace、A6/A8、terminal-loss-first、Media/fatal/G2A 协议，也不接入 Preview、Export、Theme 或完整 typed domain。private project-correlation retention 未显式回收登记为 FDL-07 资源/旧路线审计的非阻塞残余风险，不建立公共缓存或第二 owner。
+
+原实施轮与聚焦返修轮的证据分开登记：前者为 6 组 `68`、`59`、`453`、`98`、`42`、`43 passed` 及 8 份生产源码 `py_compile`，后者为 3 份测试 `151 passed` 及 5 份生产源码 `py_compile`；两轮均通过 `git diff --check`、范围/API/第二 observer-writer/raw 路径扫描。既有 PySide6 disconnect warning 与 Windows 临时目录清理 warning 不改变测试退出码。本次登记不运行 pytest、GUI、产品入口或 Debug 入口。
+
+完整 Diagnostics Product、Preview、Export、Theme、正式 `movix`/`movix --debug` smoke、全量 pytest、Linux 和完整 PySide6 矩阵仍未接受；唯一下一门为尚未开始的 `001G2C`。

@@ -21,6 +21,7 @@ from movix.app import (
     WorkspaceCommandResult,
     WorkspaceCommandRouter,
 )
+from movix.app.workspace_commands import _workspace_caught_error_text
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,7 +68,30 @@ class _WorkspaceCommandEffectExecutor:
         try:
             self._execute(effect)
         except Exception as error:
-            outcome = _EffectOutcome(effect.effect_id, False, str(error))
+            failure_code = "workspace_shell_effect_failed"
+            self._router._observe_workspace_caught_exception(
+                origin=effect.origin,
+                code=failure_code,
+                phase="shell_effect",
+                lifecycle="terminal",
+                exception=error,
+                operation_id=None,
+                continuation_id=None,
+                target=effect.origin.target,
+                effect_id=effect.effect_id,
+                effect_kind=effect.kind.value,
+                correlation=self._router._workspace_diagnostic_correlation(
+                    effect.origin,
+                    effect_id=effect.effect_id,
+                    effect_kind=effect.kind.value,
+                    target=effect.origin.target,
+                ),
+            )
+            outcome = _EffectOutcome(
+                effect.effect_id,
+                False,
+                _workspace_caught_error_text(failure_code),
+            )
         else:
             outcome = _EffectOutcome(effect.effect_id, True)
         self._ledger[effect.effect_id] = outcome

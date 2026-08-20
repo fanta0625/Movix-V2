@@ -627,6 +627,54 @@ def test_current_decoder_error_is_terminal_but_project_remains_read_only() -> No
     assert create_project_semantic_snapshot(harness.project) == before
 
 
+def test_playback_failure_handoff_keeps_phase_and_discards_terminal_late_typed_results() -> None:
+    harness = _linked_harness()
+    events: list[dict[str, object]] = []
+    harness.coordinator._set_playback_failure_observer(
+        lambda **event: events.append(event)
+    )
+    current = harness.coordinator.play()
+
+    failed = harness.coordinator._accept_error_from_source(
+        PlaybackError(
+            generation=current.generation,
+            device_epoch=current.device_epoch,
+            kind=PlaybackErrorKind.MEDIA,
+            code="media_decode_failed",
+            message="RAW worker message",
+        ),
+        "audio_worker",
+    )
+    assert failed.playback_status is PlaybackStatus.ERROR
+    assert len(events) == 1
+    assert events[0]["phase"] == "audio_worker"
+    assert events[0]["error"].code == "media_decode_failed"
+    assert events[0]["exception"] is None
+
+    harness.coordinator._accept_caught_exception_from_source(
+        RuntimeError("RAW terminal message"),
+        "audio_worker",
+        terminal_late=True,
+    )
+    assert len(events) == 2
+    assert events[1]["terminal_late"] is True
+    assert events[1]["error"] is None
+
+    retried = harness.coordinator.retry()
+    stale = harness.coordinator._accept_error_from_source(
+        PlaybackError(
+            generation=current.generation,
+            device_epoch=current.device_epoch,
+            kind=PlaybackErrorKind.MEDIA,
+            code="media_decode_failed",
+            message="STALE",
+        ),
+        "audio_worker",
+    )
+    assert stale is retried
+    assert len(events) == 2
+
+
 def test_fatal_device_state_is_structured_error_without_silent_fallback() -> None:
     harness = _linked_harness()
     _prime_audio_playback(harness)

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Callable
 
@@ -30,7 +30,9 @@ from movix.app import (
     VisualStatus,
     evaluate_preview_program_preflight,
 )
-from movix.app import build_media_observation_batch_plan
+from movix.app.media_observation_planning import (
+    _build_media_observation_batch_plan_with_result,
+)
 from movix.core import EntityId, Project, Time
 from movix.media import (
     MediaObservationBatchDelivery,
@@ -39,11 +41,160 @@ from movix.media import (
     MediaObservationLifecycle,
     MediaObservationOwner,
 )
+from movix.program import ProgramEvaluationSuccess
 
 from .audio_playback import PyAVAudioDecoderAdapter, QtAudioDeviceAdapter
 from .av_preview_controller import QtAVPreviewController
 from .preview_panel import ReferencePreviewPanel
 from .real_media import PyAVVideoDecoderAdapter
+
+
+_PREVIEW_ADMISSION_CATEGORY = "preview_admission_failure"
+_PREVIEW_ADMISSION_ORIGIN = "workspace_preview_runtime"
+_PREVIEW_ADMISSION_FALLBACK = "preview_admission_unavailable"
+_PREVIEW_ADMISSION_FALLBACK_MESSAGE = "Preview admission is unavailable."
+_PREVIEW_PLAN_CODES = frozenset(
+    {
+        "invalid_project_type",
+        "core_graph_invalid",
+        "project_snapshot_mismatch",
+        "project_id_mismatch",
+        "sequence_id_mismatch",
+        "graph_id_mismatch",
+        "negative_time",
+        "range_empty",
+        "range_reversed",
+        "range_starts_at_or_after_eos",
+        "range_crosses_eos",
+        "audio_only_program",
+        "independent_audio_clip",
+        "text_clip",
+        "unrecognized_core_object",
+        "unrecognized_core_enum",
+        "required_semantic_fact_missing",
+    }
+)
+_PREVIEW_DELIVERY_CODES = frozenset(
+    {
+        "unsupported_locator",
+        "target_not_addressable_on_host",
+        "invalid_location",
+        "media_file_missing",
+        "media_access_denied",
+        "media_not_file",
+        "media_open_failed",
+        "media_probe_failed",
+        "media_dependency_missing",
+        "observation_changed",
+        "cadence_evidence_incomplete",
+        "worker_failed",
+    }
+)
+_PREVIEW_PREFLIGHT_CODES = frozenset(
+    {
+        "media_missing",
+        "media_offline",
+        "media_changed",
+        "media_observation_unknown",
+        "media_observation_failed",
+        "media_decode_failed",
+        "media_decode_unknown",
+        "binding_missing",
+        "binding_index_mismatch",
+        "binding_kind_mismatch",
+        "binding_format_id_mismatch",
+        "source_presentation_timing_missing",
+        "source_declaration_fact_missing",
+        "source_declaration_mismatch",
+        "video_coded_raster_missing",
+        "video_pixel_aspect_ratio_missing",
+        "capability_unsupported",
+        "capability_unknown",
+        "consumer_kind_mismatch",
+        "correlation_component_mismatch",
+        "foreign_origin_component",
+        "component_revision_mismatch",
+        "missing_asset_evidence",
+        "duplicate_asset_evidence",
+        "unexpected_asset_evidence",
+        "contradictory_asset_evidence",
+        "missing_stream_evidence",
+        "duplicate_stream_evidence",
+        "unexpected_stream_evidence",
+        "contradictory_stream_evidence",
+        "missing_capability_evidence",
+        "duplicate_capability_evidence",
+        "unexpected_capability_evidence",
+        "contradictory_capability_evidence",
+    }
+)
+_PREVIEW_ADMISSION_MESSAGES = {
+    **{
+        code: "Preview project admission is invalid."
+        for code in _PREVIEW_PLAN_CODES
+    },
+    **{
+        code: "Preview media observation failed."
+        for code in _PREVIEW_DELIVERY_CODES
+    },
+    **{
+        code: "Preview media preflight is blocked."
+        for code in _PREVIEW_PREFLIGHT_CODES
+    },
+}
+_PREVIEW_PLAYBACK_CAUGHT_CODES = {
+    "coordinator": "preview_playback_coordinator_exception",
+    "audio_worker": "preview_playback_audio_worker_exception",
+    "video_worker": "preview_playback_video_worker_exception",
+    "port": "preview_playback_port_exception",
+}
+_PREVIEW_PLAYBACK_CAUGHT_KINDS = {
+    "coordinator": "playback",
+    "audio_worker": "media",
+    "video_worker": "media",
+    "port": "playback",
+}
+_PREVIEW_PLAYBACK_PORT_TYPED_CODES = {
+    (PlaybackErrorKind.AUDIO_DEVICE, "audio_output_device_missing"),
+    (PlaybackErrorKind.AUDIO_DEVICE, "audio_output_fatal"),
+    (PlaybackErrorKind.AUDIO_DEVICE, "audio_output_format_unsupported"),
+    (PlaybackErrorKind.AUDIO_DEVICE, "audio_output_io_failed"),
+    (PlaybackErrorKind.AUDIO_DEVICE, "audio_output_open_failed"),
+    (PlaybackErrorKind.MEDIA, "media_target_not_addressable"),
+    (PlaybackErrorKind.MEDIA, "unsupported_media_target"),
+    (PlaybackErrorKind.PLAYBACK, "playback_buffer_discontinuity"),
+    (PlaybackErrorKind.PLAYBACK, "playback_buffer_payload_invalid"),
+    (PlaybackErrorKind.PLAYBACK, "playback_clock_invalid"),
+    (PlaybackErrorKind.PLAYBACK, "playback_device_epoch_mismatch"),
+}
+
+
+@dataclass(frozen=True, slots=True)
+class _PreviewCorrelationSnapshot:
+    """Immutable identity captured for one Preview admission request."""
+
+    tab_id: str
+    session_id: str
+    runtime_id: str
+    runtime_generation: int
+    project_id: str
+    project_revision: int
+    source_context_id: str
+    source_context_revision: int
+    request_id: str
+    request_revision: int
+    batch: str = "-"
+    batch_revision: int | None = None
+    subscription: str = "-"
+
+
+@dataclass(frozen=True, slots=True)
+class _PreviewAdmission:
+    """Private owner snapshot retained while one admission is in flight."""
+
+    project: Project
+    plan: object | None
+    correlation: _PreviewCorrelationSnapshot
 
 
 class _ObservationSignals(QObject):
@@ -72,6 +223,7 @@ class _WorkspacePreviewRuntime(QObject):
         seek_callback: Callable[[Time], None],
         observation_callback: Callable[[PreviewCommandObservation], None],
         observation_owner: MediaObservationOwner,
+        diagnostics_observer: object | None = None,
     ) -> None:
         super().__init__(parent)
         self._tab_id = tab_id
@@ -89,6 +241,7 @@ class _WorkspacePreviewRuntime(QObject):
         self._transport_callback = transport_callback
         self._seek_callback = seek_callback
         self._observation_callback = observation_callback
+        self._diagnostics_observer = diagnostics_observer
         self._closed = False
         self._teardown_error: BaseException | None = None
         self._coordinator: AVPreviewCoordinator | None = None
@@ -99,6 +252,10 @@ class _WorkspacePreviewRuntime(QObject):
         self._batch_subscription: MediaObservationBatchSubscription | None = None
         self._batch_plan = None
         self._request_revision = 0
+        self._request_id = "-"
+        self._active_admission: _PreviewAdmission | None = None
+        self._retired_admission: tuple[str, _PreviewAdmission] | None = None
+        self._playback_correlation: _PreviewCorrelationSnapshot | None = None
         self._signals = _ObservationSignals(self)
         self._signals.completed.connect(
             self._observed_batch,
@@ -201,9 +358,13 @@ class _WorkspacePreviewRuntime(QObject):
         return self.observe_preview()
 
     def close(self) -> PreviewCommandObservation:
-        self._invalidate_batch(stale=False)
-        self.teardown_preview()
-        return self.observe_preview()
+        try:
+            self._invalidate_batch(stale=False)
+            self._retired_admission = None
+            self.teardown_preview()
+            return self.observe_preview()
+        finally:
+            self._retired_admission = None
 
     def teardown_preview(self) -> None:
         if self._closed:
@@ -241,6 +402,7 @@ class _WorkspacePreviewRuntime(QObject):
             self._teardown_error = error
         else:
             self._closed = True
+            self._retired_admission = None
         finally:
             if (
                 restored_controller_seek
@@ -256,9 +418,32 @@ class _WorkspacePreviewRuntime(QObject):
         self._project_id = project.id
         self._project = project
         self._request_revision += 1
+        request_revision = self._request_revision
+        request_id = f"preview-{self._runtime_id}-{request_revision}"
+        self._request_id = request_id
         context = self._session._observe_source_context()
+        initial_correlation = _PreviewCorrelationSnapshot(
+            tab_id=self._tab_id,
+            session_id=self._session_id,
+            runtime_id=self._runtime_id,
+            runtime_generation=self._runtime_generation,
+            project_id=project.id,
+            project_revision=project_revision,
+            source_context_id=context.source_context_id,
+            source_context_revision=context.source_context_revision,
+            request_id=request_id,
+            request_revision=request_revision,
+        )
+        admission = _PreviewAdmission(
+            project=project,
+            plan=None,
+            correlation=initial_correlation,
+        )
+        self._active_admission = admission
+        self._batch_plan = None
+        self._batch_subscription = None
         try:
-            plan = build_media_observation_batch_plan(
+            planning = _build_media_observation_batch_plan_with_result(
                 project,
                 session_id=self._session_id,
                 project_revision=project_revision,
@@ -268,90 +453,394 @@ class _WorkspacePreviewRuntime(QObject):
                 source_context_id=context.source_context_id,
                 source_context_revision=context.source_context_revision,
             )
-            self._batch_plan = plan
-            self._blocked_state = _blocked_preview_state(
-                ("media_observation_pending", "Waiting for media observation")
+            plan = planning.plan
+            correlation = _preview_correlation_from_scope(
+                plan.scope,
+                request_id=request_id,
+                request_revision=request_revision,
             )
-            self._panel.set_av_preview_state(self._blocked_state)
-            self._batch_subscription = self._observation_owner.subscribe_batch(
+            if not self._is_current_admission(admission):
+                return
+            admission = _PreviewAdmission(
+                project=project,
+                plan=plan,
+                correlation=correlation,
+            )
+            self._active_admission = admission
+        except Exception as error:
+            late_discarded = not self._is_current_admission(admission)
+            self._observe_preview_admission(
+                code="preview_plan_exception",
+                phase="plan",
+                exception=error,
+                correlation=admission.correlation,
+                late_discarded=late_discarded,
+            )
+            if self._is_current_admission(admission):
+                self._batch_plan = None
+                self._batch_subscription = None
+                self._set_blocked(
+                    _PREVIEW_ADMISSION_FALLBACK,
+                    _PREVIEW_ADMISSION_FALLBACK_MESSAGE,
+                )
+                self._finish_admission(admission)
+            return
+
+        if not self._is_current_admission(admission):
+            return
+        self._batch_plan = plan
+        if not isinstance(planning.program_result, ProgramEvaluationSuccess):
+            safe_error = _safe_preview_admission_error(
+                _result_issue_code(planning.program_result),
+                "plan",
+            )
+            if safe_error[2]:
+                self._observe_preview_admission(
+                    code=safe_error[0],
+                    phase="plan",
+                    correlation=admission.correlation,
+                )
+            if not self._is_current_admission(admission):
+                return
+            self._batch_plan = None
+            self._set_blocked(safe_error[0], safe_error[1])
+            self._finish_admission(admission)
+            return
+
+        if not self._is_current_admission(admission):
+            return
+        self._blocked_state = _blocked_preview_state(
+            ("media_observation_pending", "Waiting for media observation")
+        )
+        self._panel.set_av_preview_state(self._blocked_state)
+        if not self._is_current_admission(admission):
+            return
+        try:
+            subscription = self._observation_owner.subscribe_batch(
                 plan.request,
                 self._signals.completed.emit,
             )
         except Exception as error:
-            self._batch_plan = None
-            self._batch_subscription = None
-            self._blocked_state = _blocked_preview_state(
-                ("media_observation_unavailable", str(error))
+            late_discarded = not self._is_current_admission(admission)
+            self._observe_preview_admission(
+                code="preview_subscribe_exception",
+                phase="subscribe",
+                exception=error,
+                correlation=admission.correlation,
+                late_discarded=late_discarded,
             )
-            self._panel.set_av_preview_state(self._blocked_state)
+            if self._is_current_admission(admission):
+                self._batch_plan = None
+                self._batch_subscription = None
+                self._set_blocked(
+                    _PREVIEW_ADMISSION_FALLBACK,
+                    _PREVIEW_ADMISSION_FALLBACK_MESSAGE,
+                )
+                self._finish_admission(admission)
+            return
+        if not self._is_current_admission(admission):
+            self._observation_owner.cancel_batch(subscription)
+            return
+        self._batch_subscription = subscription
+
+    def _observe_preview_admission(
+        self,
+        *,
+        code: str,
+        phase: str,
+        correlation: _PreviewCorrelationSnapshot,
+        exception: BaseException | None = None,
+        late_discarded: bool = False,
+    ) -> None:
+        observer = self._diagnostics_observer
+        if exception is None:
+            if late_discarded:
+                return
+            observe = getattr(observer, "_observe_preview_admission_failure", None)
+            lifecycle = "failed" if phase == "delivery" else "blocked"
+        else:
+            observe = getattr(observer, "_observe_preview_caught_exception", None)
+            lifecycle = "terminal" if late_discarded else "failed"
+        if not callable(observe):
+            return
+        fields = {
+            "source": "preview",
+            "category": _PREVIEW_ADMISSION_CATEGORY,
+            "code": code,
+            "phase": phase,
+            "lifecycle": lifecycle,
+            "late_discarded": late_discarded,
+            "origin": _PREVIEW_ADMISSION_ORIGIN,
+            "tab_id": correlation.tab_id,
+            "session_id": correlation.session_id,
+            "runtime_id": correlation.runtime_id,
+            "runtime_generation": correlation.runtime_generation,
+            "project_id": correlation.project_id,
+            "project_revision": correlation.project_revision,
+            "source_context_id": correlation.source_context_id,
+            "source_context_revision": correlation.source_context_revision,
+            "request_id": correlation.request_id,
+            "request_revision": correlation.request_revision,
+            "batch": None if correlation.batch == "-" else correlation.batch,
+            "batch_revision": correlation.batch_revision,
+            "subscription": (
+                None if correlation.subscription == "-" else correlation.subscription
+            ),
+        }
+        if exception is None:
+            observe(**fields)
+        else:
+            fields["exception"] = exception
+            observe(**fields)
 
     def _observed_batch(self, delivery: object) -> None:
         if not isinstance(delivery, MediaObservationBatchDelivery):
             return
-        subscription = self._batch_subscription
-        plan = self._batch_plan
-        if (
-            self._closed
-            or subscription is None
-            or plan is None
-            or delivery.subscription_id != subscription.subscription_id
-        ):
+        try:
+            delivery_subscription_id = delivery.subscription_id
+            delivery_batch = delivery.evidence_set_id
+            delivery_revision = delivery.revision
+        except Exception:
             return
-        self._batch_subscription = None
-        self._batch_plan = None
-        if delivery.lifecycle not in (
+        active_admission = self._active_admission
+        subscription = self._batch_subscription
+        admission: _PreviewAdmission | None = None
+        late_discarded = True
+        if (
+            active_admission is not None
+            and subscription is not None
+            and active_admission.plan is not None
+            and delivery_subscription_id == subscription.subscription_id
+        ):
+            admission = active_admission
+            late_discarded = not self._is_current_admission(admission)
+        else:
+            retired_admission = self._retired_admission
+            if (
+                retired_admission is not None
+                and retired_admission[0] == delivery_subscription_id
+            ):
+                admission = retired_admission[1]
+        if admission is None or admission.plan is None:
+            return
+        plan = admission.plan
+        try:
+            if delivery.request != plan.request:
+                return
+        except Exception:
+            return
+        delivery_correlation = _preview_correlation_with_delivery(
+            admission.correlation,
+            batch=delivery_batch,
+            batch_revision=delivery_revision,
+            subscription=delivery_subscription_id,
+        )
+        if delivery_correlation is None:
+            return
+        try:
+            delivery_lifecycle = delivery.lifecycle
+        except Exception as error:
+            late_discarded = not self._is_current_admission(admission)
+            if late_discarded:
+                self._consume_retired_admission(
+                    delivery_subscription_id,
+                    admission,
+                )
+            self._observe_preview_admission(
+                code="preview_delivery_exception",
+                phase="delivery",
+                exception=error,
+                correlation=delivery_correlation,
+                late_discarded=late_discarded,
+            )
+            if not late_discarded:
+                self._set_blocked(
+                    _PREVIEW_ADMISSION_FALLBACK,
+                    _PREVIEW_ADMISSION_FALLBACK_MESSAGE,
+                )
+                self._finish_admission(admission)
+            return
+        if delivery_lifecycle not in (
             MediaObservationLifecycle.READY,
             MediaObservationLifecycle.FAILED,
         ):
-            self._set_blocked(
-                delivery.lifecycle.value,
-                "Media observation did not reach a final result",
-            )
             return
-        worker_failure = next(
-            (
-                member
-                for member in delivery.members
+        late_discarded = not self._is_current_admission(admission)
+        try:
+            delivery_members = delivery.members
+            failed_member = None
+            for member in delivery_members:
                 if (
                     member.lifecycle is MediaObservationLifecycle.FAILED
-                    and member.result is None
                     and member.failure is not None
-                    and member.failure.reason
-                    is MediaObservationFailureReason.WORKER_FAILED
+                ):
+                    failed_member = member
+                    break
+            if late_discarded and failed_member is not None:
+                _failure_reason_code(failed_member.failure)
+                failed_member.result
+        except Exception as error:
+            late_discarded = not self._is_current_admission(admission)
+            if late_discarded:
+                self._consume_retired_admission(
+                    delivery_subscription_id,
+                    admission,
                 )
-            ),
-            None,
-        )
-        if worker_failure is not None:
-            self._set_blocked(
-                MediaObservationFailureReason.WORKER_FAILED.value,
-                worker_failure.failure.message,
+            self._observe_preview_admission(
+                code="preview_delivery_exception",
+                phase="delivery",
+                exception=error,
+                correlation=delivery_correlation,
+                late_discarded=late_discarded,
             )
+            if self._is_current_admission(admission):
+                self._set_blocked(
+                    _PREVIEW_ADMISSION_FALLBACK,
+                    _PREVIEW_ADMISSION_FALLBACK_MESSAGE,
+                )
+                self._finish_admission(admission)
             return
-        context = plan.scope
+        late_discarded = not self._is_current_admission(admission)
+        if late_discarded:
+            return
+        self._retired_admission = (delivery_subscription_id, admission)
+        self._batch_subscription = None
+        self._batch_plan = None
+        if failed_member is not None:
+            try:
+                failure_code = _failure_reason_code(failed_member.failure)
+                failed_result = failed_member.result
+            except Exception as error:
+                late_discarded = not self._is_current_admission(admission)
+                if late_discarded:
+                    self._consume_retired_admission(
+                        delivery_subscription_id,
+                        admission,
+                    )
+                self._observe_preview_admission(
+                    code="preview_delivery_exception",
+                    phase="delivery",
+                    exception=error,
+                    correlation=delivery_correlation,
+                    late_discarded=late_discarded,
+                )
+                if self._is_current_admission(admission):
+                    self._set_blocked(
+                        _PREVIEW_ADMISSION_FALLBACK,
+                        _PREVIEW_ADMISSION_FALLBACK_MESSAGE,
+                    )
+                    self._finish_admission(admission)
+                return
+            if not self._is_current_admission(admission):
+                return
+            safe_error = _safe_preview_admission_error(failure_code, "delivery")
+            if safe_error[2]:
+                self._observe_preview_admission(
+                    code=safe_error[0],
+                    phase="delivery",
+                    correlation=delivery_correlation,
+                )
+                if not self._is_current_admission(admission):
+                    return
+            if (
+                failed_result is None
+                or failure_code == MediaObservationFailureReason.WORKER_FAILED.value
+            ):
+                self._set_blocked(safe_error[0], safe_error[1])
+                self._finish_admission(admission)
+                return
+        elif delivery_lifecycle is MediaObservationLifecycle.FAILED:
+            self._set_blocked(
+                _PREVIEW_ADMISSION_FALLBACK,
+                _PREVIEW_ADMISSION_FALLBACK_MESSAGE,
+            )
+            self._finish_admission(admission)
+            return
+        if not self._is_current_admission(admission):
+            return
         try:
             preflight = evaluate_preview_program_preflight(
-                self._project,
-                session_id=self._session_id,
-                project_revision=self._project_revision,
-                tab_id=self._tab_id,
-                runtime_id=self._runtime_id,
-                runtime_generation=self._runtime_generation,
-                source_context_id=context.source_context_id,
-                source_context_revision=context.source_context_revision,
-                request_id=f"preview-{self._runtime_id}-{self._project_revision}",
+                admission.project,
+                session_id=delivery_correlation.session_id,
+                project_revision=delivery_correlation.project_revision,
+                tab_id=delivery_correlation.tab_id,
+                runtime_id=delivery_correlation.runtime_id,
+                runtime_generation=delivery_correlation.runtime_generation,
+                source_context_id=delivery_correlation.source_context_id,
+                source_context_revision=delivery_correlation.source_context_revision,
+                request_id=delivery_correlation.request_id,
                 batch=delivery,
-                request_revision=self._request_revision,
+                request_revision=delivery_correlation.request_revision,
             )
             if not isinstance(preflight, PreviewProgramPreflightResult):
                 raise TypeError("Preview adapter returned an unsupported result")
         except Exception as error:
-            self._set_blocked("media_preflight_invalid", str(error))
+            self._observe_preview_admission(
+                code="preview_preflight_exception",
+                phase="preflight",
+                exception=error,
+                correlation=delivery_correlation,
+                late_discarded=not self._is_current_admission(admission),
+            )
+            if self._is_current_admission(admission):
+                self._set_blocked(
+                    _PREVIEW_ADMISSION_FALLBACK,
+                    _PREVIEW_ADMISSION_FALLBACK_MESSAGE,
+                )
+                self._finish_admission(admission)
+            return
+        if not self._is_current_admission(admission):
             return
         if preflight.program is None:
-            self._set_blocked(*_preflight_error(preflight.result))
+            if _result_status(preflight.result) == "stale":
+                self._finish_admission(admission)
+                return
+            safe_error = _safe_preview_admission_error(
+                _result_issue_code(preflight.result),
+                "preflight",
+            )
+            if safe_error[2]:
+                self._observe_preview_admission(
+                    code=safe_error[0],
+                    phase="preflight",
+                    correlation=delivery_correlation,
+                )
+                if not self._is_current_admission(admission):
+                    return
+            self._set_blocked(safe_error[0], safe_error[1])
+            self._finish_admission(admission)
             return
+        self._playback_correlation = delivery_correlation
         self._start_stack(preflight.program)
+        self._finish_admission(admission)
+
+    def _is_current_admission(self, admission: _PreviewAdmission) -> bool:
+        return not self._closed and self._active_admission is admission
+
+    def _finish_admission(self, admission: _PreviewAdmission) -> None:
+        if self._active_admission is admission:
+            self._active_admission = None
+            self._batch_plan = None
+
+    def _consume_retired_admission(
+        self,
+        subscription_id: str,
+        admission: _PreviewAdmission,
+    ) -> None:
+        retired_admission = self._retired_admission
+        if (
+            retired_admission is not None
+            and retired_admission[0] == subscription_id
+            and retired_admission[1] is admission
+        ):
+            self._retired_admission = None
+
+    def _retire_active_admission(self) -> None:
+        admission = self._active_admission
+        subscription = self._batch_subscription
+        if admission is not None and subscription is not None:
+            self._retired_admission = (subscription.subscription_id, admission)
+        self._active_admission = None
 
     def _set_blocked(self, code: str, message: str) -> None:
         self._release_stack()
@@ -361,6 +850,7 @@ class _WorkspacePreviewRuntime(QObject):
 
     def _invalidate_batch(self, *, stale: bool) -> None:
         subscription = self._batch_subscription
+        self._retire_active_admission()
         self._batch_subscription = None
         self._batch_plan = None
         if subscription is None:
@@ -382,6 +872,7 @@ class _WorkspacePreviewRuntime(QObject):
         self._coordinator = None
         self._video_decoder = None
         self._audio_decoder = None
+        self._playback_correlation = None
 
     def _configure_program(self, program: object) -> None:
         edit_rate, duration, _has_audio = AVPreviewCoordinator.describe_program(program)
@@ -408,6 +899,9 @@ class _WorkspacePreviewRuntime(QObject):
             audio_decoder=audio_decoder,
             video_decoder=video_decoder,
         )
+        coordinator._set_playback_failure_observer(
+            self._observe_preview_playback_failure
+        )
         controller = QtAVPreviewController(
             coordinator=coordinator,
             panel=self._panel,
@@ -428,16 +922,112 @@ class _WorkspacePreviewRuntime(QObject):
         self._audio_decoder = audio_decoder
         self._configure_program(program)
         if startup_audio_error is not None:
-            controller.accept_error(
+            coordinator._accept_error_from_source(
                 PlaybackError(
                     generation=coordinator.state.generation,
                     device_epoch=coordinator.state.device_epoch,
                     kind=startup_audio_error.kind,
                     code=startup_audio_error.code,
                     message=startup_audio_error.message,
-                )
+                ),
+                "port",
+                _caught_exception=(
+                    startup_audio_error
+                    if (
+                        startup_audio_error.kind,
+                        startup_audio_error.code,
+                    )
+                    not in _PREVIEW_PLAYBACK_PORT_TYPED_CODES
+                    else None
+                ),
             )
+            controller.display_state(coordinator.state)
         self._observation_callback(self.observe_preview())
+
+    def _observe_preview_playback_failure(
+        self,
+        *,
+        phase: str,
+        error: PlaybackError | None,
+        exception: BaseException | None,
+        generation: int,
+        device_epoch: int,
+        request_identity: str,
+        terminal_late: bool,
+    ) -> None:
+        correlation = self._playback_correlation
+        observer = self._diagnostics_observer
+        if (
+            (self._closed and not terminal_late)
+            or correlation is None
+            or not callable(observer)
+        ):
+            return
+        if exception is None:
+            if error is None or terminal_late:
+                return
+            observe = getattr(observer, "_observe_preview_playback_failure", None)
+            if not callable(observe):
+                return
+            fields = {
+                "source": "preview",
+                "category": "preview_playback_failure",
+                "kind": error.kind.value,
+                "code": error.code,
+                "phase": phase,
+                "lifecycle": "failed",
+                "late_discarded": False,
+                "origin": "workspace_preview_runtime",
+                "tab_id": correlation.tab_id,
+                "session_id": correlation.session_id,
+                "runtime_id": correlation.runtime_id,
+                "runtime_generation": correlation.runtime_generation,
+                "project_id": correlation.project_id,
+                "project_revision": correlation.project_revision,
+                "source_context_id": correlation.source_context_id,
+                "source_context_revision": correlation.source_context_revision,
+                "request_id": correlation.request_id,
+                "request_revision": correlation.request_revision,
+                "generation": generation,
+                "device_epoch": device_epoch,
+                "request_identity": request_identity,
+            }
+            observe(**fields)
+            return
+        observe = getattr(
+            observer,
+            "_observe_preview_playback_caught_exception",
+            None,
+        )
+        code = _PREVIEW_PLAYBACK_CAUGHT_CODES.get(phase)
+        kind = _PREVIEW_PLAYBACK_CAUGHT_KINDS.get(phase)
+        if not callable(observe) or code is None or kind is None:
+            return
+        fields = {
+            "source": "preview",
+            "category": "preview_playback_failure",
+            "kind": kind,
+            "code": code,
+            "phase": phase,
+            "lifecycle": "terminal" if terminal_late else "failed",
+            "late_discarded": terminal_late,
+            "origin": "workspace_preview_runtime",
+            "tab_id": correlation.tab_id,
+            "session_id": correlation.session_id,
+            "runtime_id": correlation.runtime_id,
+            "runtime_generation": correlation.runtime_generation,
+            "project_id": correlation.project_id,
+            "project_revision": correlation.project_revision,
+            "source_context_id": correlation.source_context_id,
+            "source_context_revision": correlation.source_context_revision,
+            "request_id": correlation.request_id,
+            "request_revision": correlation.request_revision,
+            "generation": generation,
+            "device_epoch": device_epoch,
+            "request_identity": request_identity,
+            "exception": exception,
+        }
+        observe(**fields)
 
     def _toggle_requested(self) -> None:
         if not self._closed:
@@ -463,15 +1053,98 @@ class _WorkspacePreviewRuntime(QObject):
 __all__: list[str] = []
 
 
-def _preflight_error(result: object) -> tuple[str, str]:
+def _preview_correlation_from_scope(
+    scope: object,
+    *,
+    request_id: str,
+    request_revision: int,
+) -> _PreviewCorrelationSnapshot:
+    return _PreviewCorrelationSnapshot(
+        tab_id=scope.tab_id,
+        session_id=scope.session_id,
+        runtime_id=scope.runtime_id,
+        runtime_generation=scope.runtime_generation,
+        project_id=scope.project_id,
+        project_revision=scope.project_revision,
+        source_context_id=scope.source_context_id,
+        source_context_revision=scope.source_context_revision,
+        request_id=request_id,
+        request_revision=request_revision,
+    )
+
+
+def _preview_correlation_with_delivery(
+    correlation: _PreviewCorrelationSnapshot,
+    *,
+    batch: object,
+    batch_revision: object,
+    subscription: object,
+) -> _PreviewCorrelationSnapshot | None:
+    if (
+        type(batch) is not str
+        or not batch
+        or batch == "-"
+        or type(batch_revision) is not int
+        or isinstance(batch_revision, bool)
+        or batch_revision < 0
+        or type(subscription) is not str
+        or not subscription
+        or subscription == "-"
+    ):
+        return None
+    return replace(
+        correlation,
+        batch=batch,
+        batch_revision=batch_revision,
+        subscription=subscription,
+    )
+
+
+def _result_issue_code(result: object) -> str | None:
     issues = getattr(result, "issues", ())
-    if issues:
-        code = getattr(issues[0], "code", None)
-        value = getattr(code, "value", None)
-        return (str(value or "preview_preflight_blocked"), str(issues[0]))
+    if not issues:
+        return None
+    code = getattr(issues[0], "code", None)
+    value = getattr(code, "value", None)
+    return value if type(value) is str else None
+
+
+def _result_status(result: object) -> str | None:
     status = getattr(result, "status", None)
     value = getattr(status, "value", None)
-    return (str(value or "preview_preflight_blocked"), "Preview preflight blocked")
+    return value if type(value) is str else None
+
+
+def _failure_reason_code(failure: object) -> str | None:
+    reason = getattr(failure, "reason", None)
+    value = getattr(reason, "value", None)
+    return value if type(value) is str else None
+
+
+def _safe_preview_admission_error(
+    code: str | None,
+    phase: str,
+) -> tuple[str, str, bool]:
+    phase_codes = {
+        "plan": _PREVIEW_PLAN_CODES,
+        "delivery": _PREVIEW_DELIVERY_CODES,
+        "preflight": _PREVIEW_PREFLIGHT_CODES,
+    }.get(phase, frozenset())
+    if code in phase_codes:
+        return code, _PREVIEW_ADMISSION_MESSAGES[code], True
+    return (
+        _PREVIEW_ADMISSION_FALLBACK,
+        _PREVIEW_ADMISSION_FALLBACK_MESSAGE,
+        False,
+    )
+
+
+def _preflight_error(result: object) -> tuple[str, str]:
+    code, message, _recognized = _safe_preview_admission_error(
+        _result_issue_code(result),
+        "preflight",
+    )
+    return code, message
 
 
 def _blocked_preview_state(error: tuple[str, str]) -> AVPreviewState:

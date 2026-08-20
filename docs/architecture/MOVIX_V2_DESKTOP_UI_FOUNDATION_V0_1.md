@@ -501,3 +501,43 @@ Theme 启动失败中，分类资源/应用失败必须在 show 前阻止半主�
 UI Foundation 当前实现状态同步为：001F7 已接受唯一 Product Menu Diagnostics… action、shared Window Chrome/WorkspaceWindow、唯一 Router/effect executor、application-owned runtime handoff 和 parented WindowModal dialog。modal projection、live reference、失败/finished cleanup 与 focus restore exactly-once；Copy preview/confirm/cancel、Details 权限、Open Folder 同路径 Retry 和 Project/history/dirty/revision/Recovery 不变量均由当前实现与测试覆盖。
 
 该登记不改变 Qt Widgets、唯一 Theme owner、application composition、Workspace/Project owner 或公共 API。用户 VALIDATE-LOCAL-DIAGNOSTICS-PRODUCT-SURFACE-WINDOWS-001F6 已完成 Welcome/Editor 与真实 Windows 交互清单；完整 Diagnostics Product、手动日志清理、诊断包、上传、Linux、完整 PySide6/Windows 矩阵仍属后续门。
+
+## 15. REVIEW-DESIGN-LOCAL-DIAGNOSTICS-WORKSPACE-PREVIEW-EXPORT-001G1（FDL-06）Accepted
+
+`REVIEW-DESIGN-LOCAL-DIAGNOSTICS-WORKSPACE-PREVIEW-EXPORT-001G1 = Accepted`。唯一 Qt application composition 在唯一 Local Diagnostics runtime 已建立后，取得一个 application-private observer，并向现有 Workspace、Preview、Export 与 `_QtSemanticThemeOwner` 各完成一次 private binding。composition 不解释业务结果、不从 current tab、Widget 文本或可见 path 推断 origin，也不建立第二 observer mechanism、runtime、writer、redaction、root handler、QApplication、Window、Workspace 或 Router。
+
+`WorkspaceCommandRouter` 继续是公共 API；其公共构造签名、`__all__` 与 API Map 不变。Diagnostics handoff 必须由 composition 私有完成。Workspace/Preview/Export 的 exact identity、revision、cancel/stale/closed/late 与恢复动作继续由各自 owner 签发；Qt 只把用户 intent 和 owner projection 接到原界面。正常 Preview media target/path 与 Export 用户选择 target path 保留，Theme 视觉也不改变。
+
+Qt theme 只允许形成 `qt_theme_projection_failure`：source identity 为 application 或 private sink alias，phase 固定为 `capture/apply/restore`，lifecycle 与 typed code 由唯一 Theme owner签发。单 sink apply failure 继续只恢复该 sink snapshot；application apply failure 继续恢复 palette/QSS snapshot并阻止半主题窗口；`sink-unavailable` 不是失败。observer 不取得 Widget 文本、palette/QSS 内容或第二视觉状态，也不改变 Project/Workspace/history/revision。
+
+普通成功、用户取消、policy disabled、stale、closed 与正常 late callback 不建立泛化 Diagnostics observation。File/View/Copy 只接收稳定 code、phase、lifecycle 与 alias correlation；Debug 才接收经验证的完整 owner identity和过滤 exception metadata。UI 错误文案只从闭集 typed code 映射，不显示 raw exception、Diagnostics text 或 Media stack。
+
+Theme 的顺序实施批为最后的 `001G2G`，有效工作少于两小时；它必须复用已由实施复审接受的 `001G2A` 同一 private intake，验证 application/sink snapshot恢复、一次 binding、无视觉/Project副作用，并原子替换 Theme 范围 raw stdlib logging。不得新增 fallback palette/QSS、第二 Theme owner或顺便实施 typed token schema、Light/High Contrast、Spectrum component、布局、控件或 UI foundation。FDL-06 当前只完成 G2A，`001G2B`–`001G2G` 尚未开始；全部 A–G 复审前不得进入 FDL-07。
+
+## 16. REVIEW-IMPL-LOCAL-DIAGNOSTICS-WORKSPACE-PROJECTION-001G2A Accepted
+
+`REVIEW-IMPL-LOCAL-DIAGNOSTICS-WORKSPACE-PROJECTION-001G2A = Accepted`（2026-08-17）。唯一 `WorkspaceWindow` composition 复用 application-owned `LocalDiagnosticsRuntime`，取得同一 private observer 并向既有 `WorkspaceCommandRouter` 绑定一次；没有第二 observer mechanism、runtime、writer、redaction、root handler、QApplication、Window、Workspace、Router 或公共 API。`src/movix/ui/qt/application.py` 未产生差异符合既有 runtime-to-window handoff，不构成缺口。
+
+本次只接受 Program Settings `COMMITTED` 后 projection refresh 失败的 Workspace projection；File/View/Details/Copy 的 Workspace 新增内容不含异常链、完整路径或 raw 文本，Debug 唯一 family 服从 Local Diagnostics Runtime §29 的严格闭集。Theme owner、palette/QSS、sink snapshot、视觉结果和 `qt_theme_projection_failure` 尚未接线；Preview、Export、其余 Workspace、typed token schema、Light、High Contrast、布局与控件也不在本次范围。
+
+既有自动证据为五份聚焦测试 `272 passed`、五份生产源码 `py_compile` 与 diff/API/旧路线扫描通过；本次登记未重跑 pytest、GUI 或正式入口。该登记时的下一门是尚未开始的 `001G2B`，现行实施状态见 §17；`001G2B`–`001G2G` 全部实施、复审和旧路线删除前不得进入 FDL-07。
+
+## 17. REVIEW-IMPL-LOCAL-DIAGNOSTICS-WORKSPACE-FAILURES-001G2B Accepted
+
+`REVIEW-IMPL-LOCAL-DIAGNOSTICS-WORKSPACE-FAILURES-001G2B = Accepted`（2026-08-18）。本次接受 Qt/Workspace 对 Local Diagnostics 的 G2B 接线，不改变 Workspace、Project、history、dirty、revision、Theme 或 Application Entry 的长期 owner。New、Open、Save、Save As、Close、Exit、continuation、teardown 与 shell effect 的失败只通过同一个 application-private runtime observer 进入 `workspace_operation_failure` 或 `workspace_caught_exception`；Qt 只提交用户 intent、owner projection 和稳定 typed 文案。
+
+唯一 Qt composition、唯一 runtime/private observer、唯一 writer/redaction 与 Application Entry validator 路线保持；不新增第二 observer、第二 writer、root handler、fallback、public DTO/API、Project schema、QApplication、Window、Workspace、Router 或 event loop。File、View、Details、Copy 继续是安全投影，合法 Project/path/Save As/原功能文案继续由原界面保留；Debug 才显示过滤后的 exception chain、frame metadata 与冻结 owner correlation。
+
+terminal 后的 late 异常只进入 Debug `late_discarded`，不得重试、重放、推断 current tab、复活 continuation/teardown/effect 或改写业务终态。A6/A8、terminal-loss-first、Media/fatal/G2A、Project/history/dirty/revision、single-use/quarantine 与 retry 不变；Preview、Export、Theme、完整 typed domain、完整 Diagnostics Product、正式入口 smoke、全量 pytest、Linux 和完整 PySide6 矩阵仍未接受。
+
+证据按两轮分别登记：原聚焦门为 6 组 `68`、`59`、`453`、`98`、`42`、`43 passed` 及 8 份生产源码 `py_compile`；聚焦返修为 3 份测试 `151 passed` 及 5 份生产源码 `py_compile`。两轮均通过 `git diff --check`、范围/API/第二 observer-writer/raw 路径扫描；既有 PySide6 disconnect warning 与 Windows 临时目录清理 warning 不改变测试退出码。本次只做文档复审，不运行 pytest、GUI 或任何 `movix` 入口。private project-correlation retention 未显式回收为 FDL-07 资源/旧路线审计的非阻塞残余风险，不形成公共缓存或新产品承诺。
+
+唯一下一门为尚未开始的 `001G2C`；本接受不发布其源码任务。
+
+## 18. REVIEW-IMPL-LOCAL-DIAGNOSTICS-PREVIEW-ADMISSION-001G2C Accepted
+
+`REVIEW-IMPL-LOCAL-DIAGNOSTICS-PREVIEW-ADMISSION-001G2C = Accepted`（2026-08-18）。本次接受 Qt/Workspace Preview admission 到 Local Diagnostics 的 G2C 实施子集，不改变 Desktop UI、Preview playback、Export、Theme、Project/history/dirty/revision 或 Application Entry 的长期 owner。四 phase 的 typed/caught observation 只经同一个 application-private observer/runtime/writer/redactor；不新增第二 observer、第二路线、公共 DTO/API 或 fallback。
+
+有效 admission 的 caught exception 为 `failed`；stale/closed/terminal late 只进入 Debug `terminal`、`late_discarded=true`，不进入 File/View/Details/Copy，不复活 decoder/controller、Preview state 或业务终态。冻结 admission snapshot 提供 correlation，刷新和双 tab 隔离；READY 前无 decoder/controller，失败、取消、stale、closed 不改 Project/history/dirty/revision。Entry grammar 只接受已登记 Preview family，允许 frame 文件名内部 ASCII 空格并拒绝 `=`、控制字符、非 ASCII、额外字段和结构注入。
+
+既有回流证据（本轮不重跑）为六份源码 `py_compile` 通过及五份聚焦测试合计 `247 passed`。retired admission/correlation 未显式回收，登记为 FDL-07 非阻塞资源审计风险；不宣称完整 Preview、playback、Export、Theme、FDL-07、正式入口 smoke、Linux、完整 PySide6 矩阵或发布完成。唯一下一门为尚未开始的 `001G2D`。

@@ -201,7 +201,9 @@ def test_reference_panel_distinguishes_gap_outside_and_error() -> None:
         )
     )
     panel.set_preview_state(error)
-    assert "ERROR [media/offline]" in panel.preview_text
+    assert panel.preview_text == (
+        "PLAYBACK FAILURE\nThe preview playback failure is unavailable."
+    )
     panel.close()
 
 

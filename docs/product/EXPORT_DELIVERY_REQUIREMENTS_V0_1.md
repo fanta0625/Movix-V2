@@ -21,7 +21,7 @@
 - 非目标：不设计 Architecture、ADR、Contract、Project JSON/Core 字段、DTO、schema、哈希、owner、Protocol、enum、线程、worker、进程、provider、编码/GPU/FFmpeg/PyAV 实现、UI 控件布局、实施顺序或版本计划；不授权代码实施。
 - 编号说明：本文使用 `EDL-REQ-###` 标识详细要求，使用 `EDL-SC-###` 标识产品验收场景；这些编号不是新的 R0 Requirement，不改变 R0 的 122 条 Requirement、优先级、行级状态或统计。
 
-R1j Export / Delivery详细产品需求基线已于2026-07-25通过战略审核，`OPEN-010`、`OPEN-040`与`OPEN-070`–`OPEN-074`保持锁定。经R1k状态同步后，全局稳定决定为连续唯一的`OPEN-001`–`OPEN-079`，共79项、已锁定75项、待决4项；本次审核只建立Product / Requirements基线，不等于批准Architecture、ADR、Contract、Project JSON/Core、Workspace composition、E2b2d2c3f1、UI、Delivery实现或代码。
+R1j Export / Delivery详细产品需求基线已于2026-07-25通过战略审核，`OPEN-010`、`OPEN-040`与`OPEN-070`–`OPEN-074`保持锁定。经R1k状态同步后，本稿保留的历史全局状态快照为：全局稳定决定为连续唯一的`OPEN-001`–`OPEN-079`，共79项、已锁定75项、待决4项；该历史快照只反映R1j/R1k审核时状态，不代表当前全局状态，不指导当前决策、实现或验收。当前全局决定状态以[Desktop Editor Requirements](DESKTOP_EDITOR_REQUIREMENTS_V0_1.md)为准；涉及`OPEN-014`和`OPEN-084`的详细锁定结果以[Recovery / Diagnostics Requirements](RECOVERY_DIAGNOSTICS_REQUIREMENTS_V0_1.md)为准。本次审核只建立Product / Requirements基线，不等于批准Architecture、ADR、Contract、Project JSON/Core、Workspace composition、E2b2d2c3f1、UI、Delivery实现或代码。
 
 ## 3. 术语
 
@@ -478,8 +478,8 @@ R1j Export / Delivery详细产品需求基线已于2026-07-25通过战略审核�
 
 - 本文包含连续唯一的 `EDL-REQ-001`–`EDL-REQ-150`，共 150 项详细要求。
 - 本文包含连续唯一的 `EDL-SC-001`–`EDL-SC-043`，共 43 项产品验收场景。
-- `OPEN-010`、`OPEN-040`与`OPEN-070`–`OPEN-074`均继续锁定，`OPEN-079`量化`OPEN-073`而不重开其第一层行为；全局稳定决定为连续唯一的`OPEN-001`–`OPEN-079`，共79项，其中已锁定75项、待决4项，待决集合仅`OPEN-011`、`OPEN-013`、`OPEN-014`、`OPEN-041`。
-- R0 Requirement仍为122项，`P0 / P1 / P2 = 77 / 32 / 13`，行级`LOCKED / OPEN / DEFERRED = 114 / 2 / 6`，行级OPEN仍只有`CMD-004`、`VIS-004`。
+- `OPEN-010`、`OPEN-040`与`OPEN-070`–`OPEN-074`均继续锁定，`OPEN-079`量化`OPEN-073`而不重开其第一层行为；本稿在R1j/R1k审核时保留的历史全局状态快照为：全局稳定决定为连续唯一的`OPEN-001`–`OPEN-079`，共79项，其中已锁定75项、待决4项，待决集合仅`OPEN-011`、`OPEN-013`、`OPEN-014`、`OPEN-041`。该历史快照不代表当前全局状态，不指导当前决策、实现或验收。当前全局决定状态以[Desktop Editor Requirements](DESKTOP_EDITOR_REQUIREMENTS_V0_1.md)为准；涉及`OPEN-014`和`OPEN-084`的详细锁定结果以[Recovery / Diagnostics Requirements](RECOVERY_DIAGNOSTICS_REQUIREMENTS_V0_1.md)为准。
+- 本稿在R1j/R1k审核时保留的R0与行级状态历史快照为：R0 Requirement仍为122项，`P0 / P1 / P2 = 77 / 32 / 13`，行级`LOCKED / OPEN / DEFERRED = 114 / 2 / 6`，行级OPEN仍只有`CMD-004`、`VIS-004`；该历史快照不代表当前全局状态，不指导当前决策、实现或验收。
 - R0 与 R1a–R1i 的审核状态、既有锁定决定、Requirement优先级和行级状态均不改变。
 - 本文不修改任何Architecture、ADR、Contract、Project JSON/Core、Timeline、Media、Preview、Export、Qt、Python、测试、example、公共API或API Map。
 - Workspace architecture、composition、E2b2d2c3f1和全部代码实施继续暂停；E、v0.12.2与v0.12仍未完成，尚未进入v0.12.3。

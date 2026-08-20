@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import inspect
 from fractions import Fraction
 from pathlib import Path
 from threading import Event, Thread
@@ -69,6 +70,12 @@ from movix.editing import (
 )
 from movix.compiler import compile_simple_plan
 from movix.core import Time
+from movix.app.workspace import (
+    WorkspaceLifecycleResult,
+    WorkspaceOperationError,
+    WorkspaceOperationErrorCode,
+    WorkspaceOperationPhase,
+)
 from movix.ui import MoveClipIntent, TrimClipEndIntent, TrimClipStartIntent
 from movix.app.workspace_timeline_drag import _WorkspaceTimelineDragOwner
 from tests.compiler.test_simple_plan import make_plan
@@ -1062,9 +1069,30 @@ def test_opaque_timeline_drag_close_acceptance_rejects_before_edit_owner(
 def test_command_public_api_is_exact_and_package_root_is_unique() -> None:
     assert command_module.__all__ == list(COMMAND_PUBLIC_API)
     assert len(app.__all__) == len(set(app.__all__)) == 134
+    assert tuple(inspect.signature(WorkspaceCommandRouter).parameters) == ("workspace",)
     for name in COMMAND_PUBLIC_API:
         assert getattr(app, name) is getattr(command_module, name)
     assert not hasattr(command_module, "CommandStateCoordinator")
+
+
+def test_workspace_diagnostics_observer_binds_privately_once() -> None:
+    router = WorkspaceCommandRouter(Workspace())
+
+    class _Observer:
+        def _observe_workspace_projection_degraded(self, **_kwargs) -> bool:
+            return True
+
+        def _observe_workspace_operation_failure(self, **_kwargs) -> bool:
+            return True
+
+        def _observe_workspace_caught_exception(self, **_kwargs) -> bool:
+            return True
+
+    observer = _Observer()
+    router._bind_local_diagnostics_observer(observer)
+    assert router._local_diagnostics_observer is observer
+    with pytest.raises(RuntimeError, match="already bound"):
+        router._bind_local_diagnostics_observer(observer)
 
 
 def test_registry_enum_reason_and_pending_sets_are_exact() -> None:
@@ -1502,6 +1530,27 @@ def test_program_settings_commit_survives_post_commit_projection_failure(
         session_id=target.session_id,
     )
     snapshot = router.snapshot()
+    fallback_target = router.snapshot_for(
+        tab_id=target.tab_id,
+        session_id=target.session_id,
+        runtime_id=target.runtime_id,
+        runtime_generation=target.runtime_generation,
+    )
+    assert fallback_target is not None
+    observations = []
+
+    class _Observer:
+        def _observe_workspace_projection_degraded(self, **kwargs) -> bool:
+            observations.append(kwargs)
+            return True
+
+        def _observe_workspace_operation_failure(self, **_kwargs) -> bool:
+            return True
+
+        def _observe_workspace_caught_exception(self, **_kwargs) -> bool:
+            return True
+
+    router._bind_local_diagnostics_observer(_Observer())
     projection_snapshot = router._projection.snapshot
     calls = 0
 
@@ -1524,7 +1573,218 @@ def test_program_settings_commit_survives_post_commit_projection_failure(
     )
     assert result.status is CommandResultStatus.EXECUTED
     assert result.project_edit_result.status is ProjectEditStatus.COMMITTED
+    assert result.workspace_snapshot == snapshot
+    assert result.target_snapshot == fallback_target
     assert session.observe().project.sequence.program_settings == _settings(1_280)
+    assert len(observations) == 1
+    observation = observations[0]
+    version = result.project_edit_result.observation.version
+    assert observation == {
+        "source": "workspace",
+        "category": "workspace_projection_degraded",
+        "code": "program_settings_projection_refresh_failed",
+        "phase": "program_settings_projection_refresh",
+        "lifecycle": "committed",
+        "origin": "workspace_command_router",
+        "operation_id": "apply-observer",
+        "workspace_id": snapshot.workspace_id,
+        "workspace_revision": snapshot.workspace_revision,
+        "command": "edit.apply_program_settings",
+        "tab_id": fallback_target.tab_id,
+        "session_id": fallback_target.session_id,
+        "runtime_id": fallback_target.runtime_id,
+        "runtime_generation": fallback_target.runtime_generation,
+        "project_id": version.project_id,
+        "project_revision": version.project_revision,
+        "command_revision": fallback_target.command_revision,
+        "exception": observation["exception"],
+    }
+    assert isinstance(observation["exception"], RuntimeError)
+
+
+def test_program_settings_projection_failure_without_observer_is_silent(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    workspace = Workspace()
+    router = WorkspaceCommandRouter(workspace)
+    _create(router, tmp_path / "silent-observer.movix", "Silent")
+    snapshot = router.snapshot()
+    target = snapshot.current_target
+    assert target is not None
+    projection_snapshot = router._projection.snapshot
+    calls = 0
+
+    def fail_after_b():
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return projection_snapshot()
+        raise RuntimeError("RAW_REFRESH_MESSAGE")
+
+    monkeypatch.setattr(router._projection, "snapshot", fail_after_b)
+    with caplog.at_level("DEBUG"):
+        result = router.dispatch(
+            WorkspaceCommandInvocation(
+                "apply-silent-observer",
+                CommandId.EDIT_APPLY_PROGRAM_SETTINGS,
+                snapshot.workspace_revision,
+                target=target,
+                payload=_settings(1_280),
+            )
+        )
+
+    assert result.status is CommandResultStatus.EXECUTED
+    assert result.project_edit_result.status is ProjectEditStatus.COMMITTED
+    assert caplog.records == []
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == ""
+
+
+def test_workspace_diagnostics_emit_typed_owner_failure_but_not_command_rejection() -> None:
+    workspace = Workspace()
+    router = WorkspaceCommandRouter(workspace)
+    operation_observations = []
+
+    class _Observer:
+        def _observe_workspace_projection_degraded(self, **_kwargs) -> bool:
+            return True
+
+        def _observe_workspace_operation_failure(self, **kwargs) -> bool:
+            operation_observations.append(kwargs)
+            return True
+
+        def _observe_workspace_caught_exception(self, **_kwargs) -> bool:
+            raise AssertionError("caught exception family must stay separate")
+
+    router._bind_local_diagnostics_observer(_Observer())
+    snapshot = router.snapshot()
+    origin = WorkspaceCommandOrigin(
+        "open-owner-failure",
+        snapshot.workspace_id,
+        CommandId.DOCUMENT_OPEN,
+        WorkspaceCommandScope.APPLICATION_GLOBAL,
+        snapshot.workspace_revision,
+        None,
+        "document.open",
+    )
+    lifecycle = WorkspaceLifecycleResult(
+        WorkspaceLifecycleResultStatus.REJECTED,
+        "operation-open-failure",
+        workspace.observe(),
+        error=WorkspaceOperationError(
+            WorkspaceOperationErrorCode.PATH_INVALID,
+            "RAW_OWNER_FAILURE_MESSAGE",
+            WorkspaceOperationPhase.LOADING,
+            snapshot.workspace_id,
+            operation_id="operation-open-failure",
+        ),
+    )
+
+    router._observe_workspace_operation_failure(origin, lifecycle)
+    rejected = router.dispatch(
+        WorkspaceCommandInvocation(
+            "stale-open-rejection",
+            CommandId.DOCUMENT_OPEN,
+            snapshot.workspace_revision + 1,
+        )
+    )
+
+    assert rejected.status is CommandResultStatus.COMMAND_STATE_STALE
+    assert len(operation_observations) == 1
+    observation = operation_observations[0]
+    assert observation["category"] == "workspace_operation_failure"
+    assert observation["owner"] == "workspace"
+    assert observation["code"] == "workspace_path_invalid"
+    assert observation["phase"] == "loading"
+    assert observation["command"] == "document.open"
+    assert "exception" not in observation
+    assert "RAW_OWNER_FAILURE_MESSAGE" not in repr(observation)
+
+
+def test_workspace_continuation_exception_is_quarantined_and_stable(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    workspace = Workspace()
+    router = WorkspaceCommandRouter(workspace)
+    caught_observations = []
+
+    class _Observer:
+        def _observe_workspace_projection_degraded(self, **_kwargs) -> bool:
+            return True
+
+        def _observe_workspace_operation_failure(self, **_kwargs) -> bool:
+            raise AssertionError("continuation exception must not be an operation failure")
+
+        def _observe_workspace_caught_exception(self, **kwargs) -> bool:
+            caught_observations.append(kwargs)
+            return True
+
+    router._bind_local_diagnostics_observer(_Observer())
+    initial = router.dispatch(
+        WorkspaceCommandInvocation(
+            "new-continuation-failure",
+            CommandId.DOCUMENT_NEW,
+            router.snapshot().workspace_revision,
+        )
+    )
+    assert initial.status is CommandResultStatus.DIALOG_REQUIRED
+
+    def fail_resume(*_args) -> None:
+        raise RuntimeError("RAW_CONTINUATION_MESSAGE")
+
+    monkeypatch.setattr(router, "_resume_target_dialog", fail_resume)
+    result = router.continue_pending(
+        continuation=initial.continuation,
+        payload=NewWorkspaceProjectRequest(
+            "Quarantined",
+            "Quarantined Sequence",
+            "Quarantined Timeline",
+            (tmp_path / "quarantined.movix").resolve(),
+            False,
+            _settings(),
+            initial.origin.captured_workspace_revision,
+        ),
+    )
+
+    assert result.status is CommandResultStatus.OWNER_ERROR
+    assert result.owner_error is not None
+    assert result.owner_error.code == "workspace_continuation_dispatch_failed"
+    assert result.owner_error.message == "Workspace continuation dispatch failed"
+    assert "RAW_CONTINUATION_MESSAGE" not in result.owner_error.message
+    assert router._continuations[initial.continuation.token].state.value == "quarantined"
+    assert len(caught_observations) == 1
+    observation = caught_observations[0]
+    assert observation["category"] == "workspace_caught_exception"
+    assert observation["code"] == "workspace_continuation_dispatch_failed"
+    assert observation["phase"] == "continuation_dispatch"
+    assert observation["lifecycle"] == "quarantined"
+    assert observation["continuation_id"] == initial.continuation.token
+    assert isinstance(observation["exception"], RuntimeError)
+
+    replay = router.continue_pending(
+        continuation=initial.continuation,
+        payload=NewWorkspaceProjectRequest(
+            "Quarantined",
+            "Quarantined Sequence",
+            "Quarantined Timeline",
+            (tmp_path / "quarantined.movix").resolve(),
+            False,
+            _settings(),
+            initial.origin.captured_workspace_revision,
+        ),
+    )
+    assert replay.continuation_rejection is not None
+    assert replay.continuation_rejection.code is WorkspaceContinuationRejectionCode.CONSUMED
+    assert len(caught_observations) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == ""
 
 
 def test_program_settings_noop_preserves_redo_branch(tmp_path: Path) -> None:

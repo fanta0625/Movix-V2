@@ -30,6 +30,65 @@ from .probe import CadenceProbeMode, _MediaProbeCancelled
 
 
 _LOGGER = logging.getLogger(__name__)
+_LOGGER.propagate = False
+if not any(isinstance(handler, logging.NullHandler) for handler in _LOGGER.handlers):
+    _LOGGER.addHandler(logging.NullHandler())
+
+_MEDIA_LOG_MESSAGE = "media observation diagnostics"
+
+
+def _emit_media_diagnostic(
+    *,
+    category: str,
+    phase: str,
+    lifecycle: MediaObservationLifecycle,
+    late_discarded: bool,
+    error: BaseException,
+    work_correlation: str | None,
+    subscription_correlation: str | None,
+    batch_correlation: str | None,
+    revision: int | None,
+    evidence_id: str | None,
+    scope: MediaObservationScope | None,
+) -> None:
+    """Register one closed structured source record without affecting delivery."""
+
+    try:
+        _LOGGER.error(
+            _MEDIA_LOG_MESSAGE,
+            extra={
+                "media_category": category,
+                "media_phase": phase,
+                "media_lifecycle": lifecycle.value,
+                "media_late_discarded": late_discarded,
+                "media_work_correlation": work_correlation,
+                "media_subscription_correlation": subscription_correlation,
+                "media_batch_correlation": batch_correlation,
+                "media_origin": "media_observation_owner",
+                "media_revision": revision,
+                "media_evidence_id": evidence_id,
+                "media_tab_id": None if scope is None else scope.tab_id,
+                "media_session_id": None if scope is None else scope.session_id,
+                "media_runtime_id": None if scope is None else scope.runtime_id,
+                "media_runtime_generation": (
+                    None if scope is None else scope.runtime_generation
+                ),
+                "media_project_id": None if scope is None else scope.project_id,
+                "media_project_revision": (
+                    None if scope is None else scope.project_revision
+                ),
+                "media_source_context_id": (
+                    None if scope is None else scope.source_context_id
+                ),
+                "media_source_context_revision": (
+                    None if scope is None else scope.source_context_revision
+                ),
+            },
+            exc_info=(type(error), error, error.__traceback__),
+        )
+    except BaseException:
+        # Logging infrastructure is observational and cannot alter Media state.
+        return
 
 
 class MediaObservationLifecycle(str, Enum):
@@ -360,6 +419,7 @@ class _Subscriber:
     subscription: _MediaObservationSubscription
     continuation: Callable[[MediaObservationDelivery], None] | None
     delivery: MediaObservationDelivery
+    batch_correlation: str | None
 
 
 @dataclass(slots=True)
@@ -370,6 +430,9 @@ class _Work:
     cancel_event: Event
     subscribers: dict[str, _Subscriber]
     future: Future[None] | None = None
+    diagnostic_subscription_id: str | None = None
+    diagnostic_batch_id: str | None = None
+    diagnostic_scope: MediaObservationScope | None = None
 
 
 @dataclass(slots=True)
@@ -479,6 +542,7 @@ class MediaObservationOwner:
                         batch_id,
                         value,
                     ),
+                    batch_correlation=subscription.subscription_id,
                     start=False,
                 )
                 batch.child_subscriptions[request_item.asset_id] = child
@@ -543,6 +607,7 @@ class MediaObservationOwner:
         request: MediaObservationRequest,
         continuation: Callable[[MediaObservationDelivery], None],
         *,
+        batch_correlation: str | None = None,
         start: bool = True,
     ) -> _MediaObservationSubscription:
         subscription = _MediaObservationSubscription(
@@ -560,8 +625,16 @@ class MediaObservationOwner:
                 subscribers={},
             )
             self._works[subscription.work_key] = work
+        work.diagnostic_subscription_id = subscription.subscription_id
+        work.diagnostic_batch_id = batch_correlation
+        work.diagnostic_scope = request.scope
         delivery = _pending_delivery(subscription, work, self._revision)
-        subscriber = _Subscriber(subscription, continuation, delivery)
+        subscriber = _Subscriber(
+            subscription,
+            continuation,
+            delivery,
+            batch_correlation,
+        )
         work.subscribers[subscription.subscription_id] = subscriber
         self._subscribers[subscription.subscription_id] = subscriber
         if start:
@@ -685,7 +758,11 @@ class MediaObservationOwner:
         ):
             raise ValueError("termination lifecycle is not cancellable")
         child_callbacks: list[
-            tuple[Callable[[MediaObservationDelivery], None], MediaObservationDelivery]
+            tuple[
+                Callable[[MediaObservationDelivery], None],
+                MediaObservationDelivery,
+                str | None,
+            ]
         ] = []
         callback: Callable[[MediaObservationBatchDelivery], None] | None = None
         final: MediaObservationBatchDelivery | None = None
@@ -702,10 +779,12 @@ class MediaObservationOwner:
                 terminated = self._terminate_work_locked(child, lifecycle)
                 if terminated is None:
                     continue
-                delivery, child_callback = terminated
+                delivery, child_callback, child_batch_correlation = terminated
                 batch.members[asset_id] = delivery
                 if child_callback is not None:
-                    child_callbacks.append((child_callback, delivery))
+                    child_callbacks.append(
+                        (child_callback, delivery, child_batch_correlation)
+                    )
             final = _batch_delivery(batch, lifecycle, revision=None)
             batch.delivery = final
             callback = batch.continuation
@@ -746,8 +825,30 @@ class MediaObservationOwner:
             # Cancellation always removes the work from _works first, so there
             # is no delivery to publish for a cancelled work.
             return
-        except Exception:
-            _LOGGER.exception("Media observation worker failed")
+        except Exception as error:
+            with self._lock:
+                late_discarded = (
+                    self._closed
+                    or self._works.get(work.key) is not work
+                    or not work.subscribers
+                )
+                diagnostic_revision = self._revision
+                diagnostic_subscription_id = work.diagnostic_subscription_id
+                diagnostic_batch_id = work.diagnostic_batch_id
+                diagnostic_scope = work.diagnostic_scope
+            _emit_media_diagnostic(
+                category="media_worker_execution_failure",
+                phase="worker_execution",
+                lifecycle=MediaObservationLifecycle.PENDING,
+                late_discarded=late_discarded,
+                error=error,
+                work_correlation=work.evidence_set_id,
+                subscription_correlation=diagnostic_subscription_id,
+                batch_correlation=diagnostic_batch_id,
+                revision=diagnostic_revision,
+                evidence_id=None,
+                scope=diagnostic_scope,
+            )
             observation = None
         self._finish_work(work, observation)
 
@@ -756,7 +857,20 @@ class MediaObservationOwner:
         work: _Work,
         observation: AssetMediaObservation | None,
     ) -> None:
-        callbacks: list[tuple[Callable[[MediaObservationDelivery], None], MediaObservationDelivery]] = []
+        callbacks: list[
+            tuple[
+                Callable[[MediaObservationDelivery], None],
+                MediaObservationDelivery,
+                str | None,
+            ]
+        ] = []
+        construction_diagnostics: list[
+            tuple[
+                BaseException,
+                _Subscriber,
+                MediaObservationDelivery,
+            ]
+        ] = []
         with self._lock:
             if self._closed or self._works.get(work.key) is not work:
                 return
@@ -804,8 +918,7 @@ class MediaObservationOwner:
                             result=result,
                             failure=typed_failure,
                         )
-                except Exception:
-                    _LOGGER.exception("Media observation delivery construction failed")
+                except Exception as error:
                     delivery = _terminal_delivery(
                         subscriber.subscription,
                         work,
@@ -817,12 +930,33 @@ class MediaObservationOwner:
                             "Media observation worker failed",
                         ),
                     )
+                    construction_diagnostics.append((error, subscriber, delivery))
                 subscriber.delivery = delivery
                 if subscriber.continuation is not None:
-                    callbacks.append((subscriber.continuation, delivery))
+                    callbacks.append(
+                        (
+                            subscriber.continuation,
+                            delivery,
+                            subscriber.batch_correlation,
+                        )
+                    )
                 subscriber.continuation = None
                 work.subscribers.pop(subscriber.subscription.subscription_id, None)
                 self._subscribers.pop(subscriber.subscription.subscription_id, None)
+        for error, subscriber, delivery in construction_diagnostics:
+            _emit_media_diagnostic(
+                category="media_delivery_construction_failure",
+                phase="delivery_construction",
+                lifecycle=delivery.lifecycle,
+                late_discarded=False,
+                error=error,
+                work_correlation=work.evidence_set_id,
+                subscription_correlation=subscriber.subscription.subscription_id,
+                batch_correlation=subscriber.batch_correlation,
+                revision=delivery.revision,
+                evidence_id=delivery.evidence_id,
+                scope=subscriber.subscription.request.scope,
+            )
         _invoke_callbacks(callbacks)
 
     def _terminate_work(
@@ -838,13 +972,14 @@ class MediaObservationOwner:
             raise ValueError("termination lifecycle is not cancellable")
         callback: Callable[[MediaObservationDelivery], None] | None = None
         delivery: MediaObservationDelivery | None = None
+        batch_correlation: str | None = None
         with self._lock:
             terminated = self._terminate_work_locked(subscription, lifecycle)
             if terminated is None:
                 return False
-            delivery, callback = terminated
+            delivery, callback, batch_correlation = terminated
         if callback is not None and delivery is not None:
-            _invoke_callbacks(((callback, delivery),))
+            _invoke_callbacks(((callback, delivery, batch_correlation),))
         return True
 
     def _terminate_work_locked(
@@ -854,6 +989,7 @@ class MediaObservationOwner:
     ) -> tuple[
         MediaObservationDelivery,
         Callable[[MediaObservationDelivery], None] | None,
+        str | None,
     ] | None:
         subscriber = self._subscribers.get(subscription.subscription_id)
         if (
@@ -884,7 +1020,7 @@ class MediaObservationOwner:
             self._works.pop(work.key, None)
             if work.future is not None:
                 work.future.cancel()
-        return delivery, callback
+        return delivery, callback, subscriber.batch_correlation
 
     def _subscriber(self, subscription: _MediaObservationSubscription) -> _Subscriber:
         if not isinstance(subscription, _MediaObservationSubscription):
@@ -1017,17 +1153,43 @@ def _failure_from_observation(
 
 def _invoke_callbacks(
     callbacks: tuple[
-        tuple[Callable[[MediaObservationDelivery], None], MediaObservationDelivery],
+        tuple[
+            Callable[[MediaObservationDelivery], None],
+            MediaObservationDelivery,
+            str | None,
+        ],
         ...,
     ]
-    | list[tuple[Callable[[MediaObservationDelivery], None], MediaObservationDelivery]],
+    | list[
+        tuple[
+            Callable[[MediaObservationDelivery], None],
+            MediaObservationDelivery,
+            str | None,
+        ]
+    ],
 ) -> None:
-    for continuation, delivery in callbacks:
+    for continuation, delivery, batch_correlation in callbacks:
         try:
             continuation(delivery)
-        except Exception:
+        except Exception as error:
             # A consumer continuation cannot corrupt owner state or worker reuse.
-            _LOGGER.exception("Media observation continuation failed")
+            _emit_media_diagnostic(
+                category="media_continuation_dispatch_failure",
+                phase="continuation_dispatch",
+                lifecycle=delivery.lifecycle,
+                late_discarded=delivery.lifecycle
+                in (
+                    MediaObservationLifecycle.STALE,
+                    MediaObservationLifecycle.CLOSED,
+                ),
+                error=error,
+                work_correlation=delivery.evidence_set_id,
+                subscription_correlation=delivery.subscription_id,
+                batch_correlation=batch_correlation,
+                revision=delivery.revision,
+                evidence_id=delivery.evidence_id,
+                scope=delivery.request.scope,
+            )
 
 
 def _invoke_batch_callback(
@@ -1036,8 +1198,24 @@ def _invoke_batch_callback(
 ) -> None:
     try:
         continuation(delivery)
-    except Exception:
-        _LOGGER.exception("Media observation batch continuation failed")
+    except Exception as error:
+        _emit_media_diagnostic(
+            category="media_batch_continuation_dispatch_failure",
+            phase="batch_continuation_dispatch",
+            lifecycle=delivery.lifecycle,
+            late_discarded=delivery.lifecycle
+            in (
+                MediaObservationLifecycle.STALE,
+                MediaObservationLifecycle.CLOSED,
+            ),
+            error=error,
+            work_correlation=None,
+            subscription_correlation=None,
+            batch_correlation=delivery.subscription_id,
+            revision=delivery.revision,
+            evidence_id=delivery.evidence_set_id,
+            scope=delivery.request.scope,
+        )
 
 
 def _require_identity(value: object, field_name: str) -> None:

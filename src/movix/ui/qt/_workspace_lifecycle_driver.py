@@ -20,6 +20,7 @@ from movix.app import (
     WorkspaceCommandResult,
     WorkspaceCommandRouter,
 )
+from movix.app.workspace_commands import _WorkspaceDiagnosticCorrelation
 
 
 class _LifecycleJobKind(Enum):
@@ -31,6 +32,7 @@ class _LifecycleJobKind(Enum):
 class _LifecycleJob:
     flow_id: str
     kind: _LifecycleJobKind
+    correlation: _WorkspaceDiagnosticCorrelation
 
 
 class _WorkspaceLifecycleDriver:
@@ -74,11 +76,12 @@ class _WorkspaceLifecycleDriver:
         flow_id: str,
         router: WorkspaceCommandRouter,
         invocation: WorkspaceCommandInvocation,
+        correlation: _WorkspaceDiagnosticCorrelation,
     ) -> None:
         self._ensure_can_submit(flow_id)
         executor = self._ensure_executor()
         self._submit(
-            _LifecycleJob(flow_id, _LifecycleJobKind.DISPATCH),
+            _LifecycleJob(flow_id, _LifecycleJobKind.DISPATCH, correlation),
             executor.submit(router.dispatch, invocation),
         )
 
@@ -88,11 +91,12 @@ class _WorkspaceLifecycleDriver:
         router: WorkspaceCommandRouter,
         continuation: WorkspaceCommandContinuation,
         request: object,
+        correlation: _WorkspaceDiagnosticCorrelation,
     ) -> None:
         self._ensure_can_submit(flow_id)
         executor = self._ensure_executor()
         self._submit(
-            _LifecycleJob(flow_id, _LifecycleJobKind.CONTINUE),
+            _LifecycleJob(flow_id, _LifecycleJobKind.CONTINUE, correlation),
             executor.submit(
                 router.continue_pending,
                 continuation=continuation,
@@ -154,7 +158,10 @@ class _WorkspaceLifecycleDriver:
             except BaseException as error:
                 self._error_callback(job, error)
             else:
-                self._result_callback(job, result)
+                try:
+                    self._result_callback(job, result)
+                except BaseException as error:
+                    self._error_callback(job, error)
         if not self._futures:
             self._timer.stop()
             self._idle_callback()

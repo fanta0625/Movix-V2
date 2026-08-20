@@ -486,3 +486,211 @@ handoff 只携带本次 `DebugProfile` 和不透明 `TerminalCapability`。它�
 Diagnostics dialog 由 QDialog.open() 异步显示，modal projection 在可交互前发布，finished/异常/关闭与焦点恢复 exactly-once。Copy 需要先展示 redacted preview，取消不写剪贴板，Details 的完整本机路径不会进入 Copy；Open Log Folder 只使用 application-owned runtime 的实际目录及同路径 Retry。所有结果保持 Project、history、dirty、revision、Recovery 和 Workspace lifecycle 不变，未知异常进入唯一 fatal bridge。
 
 用户正式证据 VALIDATE-LOCAL-DIAGNOSTICS-PRODUCT-SURFACE-WINDOWS-001F6 已覆盖 Welcome/Editor、modal、Copy 隐私、Open Folder、焦点与 Project 状态。001F7 不接受完整 Diagnostics/Debug Product、typed adapters、手动清理、诊断包、上传、Linux、完整 PySide6 矩阵或完整 Windows 支持矩阵；也不改变 001E1、001E5、001F5 的既有 Accepted 边界。
+
+## 14.14 REVIEW-DESIGN-DEBUG-TECHNICAL-PROJECTION-TYPED-OBSERVATION-001F8（FDL-03）Accepted
+
+`REVIEW-DESIGN-DEBUG-TECHNICAL-PROJECTION-TYPED-OBSERVATION-001F8 = Accepted` 只 `REOPEN` 本文 §14.4、§14.6 和 §14.11 对 001E2 的旧字段限制，即 `--debug` 只能复用已接纳事件并仅附加完整路径/过滤 stack；它 `SUPERSEDE` 为 Local Diagnostics Runtime §25 的一个 application-private canonical typed observation、一个敏感分类/过滤管线和四种独立 sink profile。本文的单一入口/单一 composition 结论不变。
+
+`movix.application_entry` 继续只拥有 argv、A6 已有 terminal capability、Windows 固定两跳和 A8 terminal fail-fast 的进程边界。它不创建 canonical observation、`LogRecord` adapter、redaction、file writer 或产品事件；唯一 Qt composition 在建立 `movix.app` runtime 后把 private terminal capability 交给该 runtime。Debug terminal 是 runtime-owned 独立高细节 sink，不能复用 file log、View/Details 或 Copy 文本，也不回灌文件或改变 root logging 配置。
+
+完整技术字段、例外链/traceback 准入、敏感禁止项、截断标记和 Media 四类异常矩阵以 Local Diagnostics Runtime §25 为唯一细节来源；A6/A8、普通 `movix`、Windows 两跳、唯一 QApplication/Window/Workspace/Router/event loop、Project/history/dirty/Recovery 与 terminal loss 强退不变。正常 UI 仍不显示 traceback；不存在第二命令、第二入口、第二 runtime、第二 writer、第二 redaction、第二异常出口、file fallback、上传或遥测。
+
+FDL-04 已由 §14.15 的 001F9 接受 lifecycle/fatal 对 canonical pipeline 的真实消费，以及未知 fatal 的独立高细节 Debug 子集；FDL-05 又由 §14.16 的 001G0 接受 Media private `LogRecord` adapter、四类异常接线与四处 raw bypass 原子删除。FDL-06 设计由 §14.17 接受，`001G2A` 的入口校验和允许文件范围由 §14.18 的 `001G1R = Accepted` 更正，其唯一 Program Settings post-commit Workspace projection consumer 已由 §14.19 的实施复审接受；`001G2B`–`001G2G` 与完整产品验收仍未实现。当前唯一下一门是尚未开始的 `001G2B`，本登记不发布其源码提示词；FDL-07 完整四 profile 与正式 `movix`/`movix --debug` smoke 仍在其后。任何需要改变 A6/A8、Linux 机制或公开入口的发现必须停止回流，不得在 bootstrap 另开实现路线。
+
+## 14.15 REVIEW-IMPL-LOCAL-DIAGNOSTICS-CANONICAL-PIPELINE-001F9（FDL-04）Accepted
+
+`REVIEW-IMPL-LOCAL-DIAGNOSTICS-CANONICAL-PIPELINE-001F9 = Accepted`（2026-08-17）。入口侧只接受既有一次性 private terminal capability 继续交给唯一 `movix.app` runtime，唯一 Qt fatal bridge 把未知异常实例交给同一 application-private canonical pipeline；`movix.application_entry` 不创建 observation、adapter、redaction、writer 或产品事件，也没有第二入口、QApplication、Window、Workspace、Router 或 event loop。
+
+runtime 从同一已过滤 canonical input 独立生成 file 与 Debug projection；lifecycle/fatal 不向 View/Details/Copy 新投递。未知 fatal 的 Debug 可显示过滤后的 cause/context、traceback metadata 与完整安全本机路径，file 不取得它们；禁止项、显式截断和 A8 terminal-loss-first 保持。FDL-04R 的既有证据为聚焦测试 `132 passed` 与相关生产文件 `py_compile` 通过；本次登记未运行 pytest、GUI、`movix` 或 `movix --debug`，正式入口 smoke 仍归 FDL-07。
+
+本接受不新增 public API、`__all__`、`LogRecord`/`NullHandler`/root logging 配置、Media source、typed domain/Workspace/Preview/Export adapter 或第二异常出口，不改变普通 `movix`、Windows 两跳、Project/history/dirty/Recovery 或 001F7 产品面，也不代表完整 Debug、Diagnostics Product、Linux、完整 PySide6 矩阵、上传、诊断包或遥测完成。
+
+## 14.16 REVIEW-IMPL-LOCAL-DIAGNOSTICS-MEDIA-ADAPTER-001G0（FDL-05）Accepted
+
+`REVIEW-IMPL-LOCAL-DIAGNOSTICS-MEDIA-ADAPTER-001G0 = Accepted`（2026-08-17）。入口侧只接受 `_TerminalCapability` 继续校验并写出唯一 runtime 已过滤的 Media Debug projection：固定 Media header、四组封闭 category/phase、生命周期、`late_discarded`、origin、受限 exception chain/frame/truncation 结构均须通过 projection validation；入口不接收 raw `LogRecord`、异常实例、自由文本或 file/View/Copy projection，也不创建 adapter、observation、redaction、writer 或产品事件。
+
+A6 的既有 terminal capability、A8 的运行时 terminal-loss-first 强退、Windows 固定两跳、单一 bootstrap/composition/QApplication/Window/Workspace/Router/event loop 均不变。terminal 能力校验失败或 stdout/stderr 不可继续写时仍先强退，不建立 file fallback、第二入口、第二 runtime/writer/redaction 或第二异常出口。FDL-05R 的既有回流证据为聚焦 pytest `160 passed`、相关生产文件 `py_compile` 与 diff 检查通过；本次登记未重新运行 pytest、GUI、`movix` 或 `movix --debug`。
+
+本接受不扩张普通 `movix`、001F7 产品面、Project/history/dirty/Recovery、公开 API 或 root logging 配置，也不包含完整 typed domain、Workspace/Preview/Export、完整 `RDI-SC-037`–`041`、完整 Product、正式 smoke、Linux、完整 PySide6 矩阵、上传、诊断包或遥测。仓库中非 Media stdlib logging 站点不属于本接受；在本小节接受时，后继 FDL-06 源码接线尚未开始，后续 G2A 实施状态见 §14.19。
+
+## 14.17 REVIEW-DESIGN-LOCAL-DIAGNOSTICS-WORKSPACE-PREVIEW-EXPORT-001G1（FDL-06）Accepted
+
+`REVIEW-DESIGN-LOCAL-DIAGNOSTICS-WORKSPACE-PREVIEW-EXPORT-001G1 = Accepted`。Application Entry 只接受唯一 Qt composition 在唯一 Local Diagnostics runtime 建立后取得一个 private observer，并向现有 Workspace、Preview、Export 与 Theme owner各完成一次 private binding。observer 不经过 argv、bootstrap handoff、环境变量、持久设置或公共 API；`movix.application_entry` 不创建 typed observation、category、adapter、writer、redaction、UI 文案或领域 identity。
+
+A6 的 terminal capability、A8 terminal-loss-first 强退、Windows 固定两跳、唯一 GUI script、单一 `movix.ui.qt.application` composition、QApplication/Window/Workspace/Router/event loop 与 normal `movix` 行为全部不变。Application Entry 仍只校验 runtime 已过滤的 Debug projection；它不接收 raw exception/message、owner DTO、Workspace result、Preview/Export path 或 Qt Widget 文本，也不把 Debug projection回灌 file/View/Copy。
+
+在本设计接受时，`001G2A` 的 private typed intake 与 Program Settings 真实 consumer、`001G2B`–`001G2G` 的其余 owner接线均尚未开始；本节不发布源码任务，不扩大 bootstrap 构造签名、package `__all__`、API Map、A6/A8 或公开入口。只有 A–G 全部实施、复审与旧路线删除后才能进入 FDL-07；完整 Product、正式 smoke、Linux 与完整 PySide6 矩阵继续延期。后续 G2A 实施状态见 §14.19。
+
+## 14.18 REVIEW-DESIGN-LOCAL-DIAGNOSTICS-WORKSPACE-PREVIEW-EXPORT-001G1R（FDL-06）Accepted
+
+`REVIEW-DESIGN-LOCAL-DIAGNOSTICS-WORKSPACE-PREVIEW-EXPORT-001G1R = Accepted`（2026-08-17）显式 `REOPEN REVIEW-DESIGN-LOCAL-DIAGNOSTICS-WORKSPACE-PREVIEW-EXPORT-001G1`，只更正 `001G2A` 的入口 Debug projection 校验边界和允许文件范围。当前运行事实是 `_TerminalCapability` 的 projection validator 位于 `src/movix/application_entry.py`，实际 validator 测试位于 `tests/test_application_entry.py`；`tests/ui/test_qt_application_entry.py` 覆盖 Qt composition/handoff 等 Qt 层行为，但不覆盖 bootstrap 字节 validator，不能替代该入口校验测试。
+
+因此本节 `SUPERSEDE` Local Diagnostics Runtime §28.3 的 original `001G2A` row，以其 §29 和当前更正表行为唯一实施范围：保留原四份源码和四份测试，只新增 `src/movix/application_entry.py` 与 `tests/test_application_entry.py`，`001G2B`–`001G2G` 和 A–G 顺序不变。`001G2A` 只允许入口新增一个 `source=workspace` / `category=workspace_projection_degraded` / `code=program_settings_projection_refresh_failed` / `phase=program_settings_projection_refresh` / `lifecycle=committed` / `command=edit.apply_program_settings` 的封闭 Workspace Debug projection family；完整 required header、owner correlation、chain/frame/truncation、ASCII、byte/line 上限和拒绝规则以 [Local Diagnostics Runtime](LOCAL_DIAGNOSTICS_RUNTIME_V0_1.md) §29 为唯一细节来源。
+
+入口必须在 `tests/test_application_entry.py` 同批证明接受该唯一 runtime-filtered projection，并拒绝 raw message、未知/缺失/重复字段、future Workspace/Preview/Export/Theme category、非 ASCII/控制字符/CR、末尾 LF 或 chain/frame/truncation 格式损坏和超限 bytes。现有 lifecycle、fatal 与 Media validator 必须保持不变。Application Entry 仍只验证并写出 runtime 已过滤的 Debug bytes；它不创建或解释 owner observation，不成为 observer、redactor、file/View/Copy writer、Workspace/Project owner 或通用异常边界。
+
+A6 terminal capability、A8 terminal-loss-first、Windows 固定两跳、唯一 runtime/terminal handoff、唯一 GUI script 与 Qt composition、`WorkspaceCommandRouter(workspace)` 公共签名、无 root handler/fallback、普通 `movix` 和四 profile 隐私矩阵均不改变。本设计登记自身不实施源码、不发布 `001G2A` 源码任务；当时必须先完成 001G1R 文档差异的正式回流复审，后续 G2A 实施状态见 §14.19。
+
+## 14.19 REVIEW-IMPL-LOCAL-DIAGNOSTICS-WORKSPACE-PROJECTION-001G2A Accepted
+
+`REVIEW-IMPL-LOCAL-DIAGNOSTICS-WORKSPACE-PROJECTION-001G2A = Accepted`（2026-08-17）。入口侧只接受 `_TerminalCapability` 新增一个封闭 Workspace Debug family：Program Settings 已 `COMMITTED` 后 refresh 失败的 `workspace_projection_degraded` / `program_settings_projection_refresh_failed`。validator 严格执行 §29 的 fixed header、完整且唯一字段集、owner correlation、chain/frame/truncation 顺序与上限、ASCII、行数和 byte 上限；raw/未知/缺失/重复字段或结构损坏时拒绝整体 bytes。
+
+入口仍拒绝 `workspace_operation_failure`、`workspace_caught_exception`、全部 Preview/Export category 与 `qt_theme_projection_failure`；既有 lifecycle、fatal 和 Media family 未放宽。Application Entry 仍只验证并写出唯一 runtime 已过滤的 Debug bytes，不创建 typed observation、observer、redaction、file/View/Details/Copy writer、Workspace owner 或通用异常边界，也不把 Debug 内容回灌其他 profile。
+
+唯一 Qt composition 继续把既有 runtime 传给 `WorkspaceWindow`，后者完成一次 private observer binding；`src/movix/ui/qt/application.py` 未修改符合这一既有 handoff，不是缺口。A6/A8、Windows 固定两跳、普通 `movix`、GUI script、QApplication/Window/Workspace/Router/event loop、Project/history/dirty/Recovery 与公开入口均未改变。既有证据为五份聚焦测试 `272 passed`、五份生产源码 `py_compile` 与入口/API/旧路线扫描通过；本登记未重跑 pytest、GUI、`movix` 或 `movix --debug`。其余 Workspace、Preview、Export、Theme、FDL-07、Linux 与完整 PySide6 矩阵未接受；唯一下一门是尚未开始的 `001G2B`，且本登记不发布其源码提示词。
+
+## 14.20 REPAIR-DESIGN-LOCAL-DIAGNOSTICS-WORKSPACE-G2B-ENTRY-001G2BR Accepted
+
+`REPAIR-DESIGN-LOCAL-DIAGNOSTICS-WORKSPACE-G2B-ENTRY-001G2BR = Accepted`（2026-08-18）。本节只 `REOPEN` 001G1/001G1R 的 `001G2B` 入口范围遗漏，并 `SUPERSEDE` Local Diagnostics Runtime §28.3 original `001G2B` row；更正后的同批范围新增 `src/movix/application_entry.py` 与 `tests/test_application_entry.py`。`001G2B` 源码仍未实施，本节也不发布源码任务。
+
+G2B 实施时，入口只可在现有 G2A Workspace validator 旁新增 `workspace_operation_failure` 与 `workspace_caught_exception` 两个封闭 family。每类 fixed source/category、code/phase/lifecycle 矩阵、required header、exact identity/sentinel、`late_discarded`、chain/frame/truncation、ASCII/byte/line 上限和整体拒绝规则以 [Local Diagnostics Runtime](LOCAL_DIAGNOSTICS_RUNTIME_V0_1.md) §31 为唯一细节来源；禁止“任意 workspace category”、任意 code 前缀、自由 header 字段或通过通用 printable-ASCII validator 放行。
+
+入口同批测试必须证明两类合法 runtime-filtered bytes 可写，并逐项拒绝 category/code/phase/lifecycle/origin/command/effect/sentinel 交叉组合、raw/未知/缺失/重复字段、非法 `late_discarded`、operation family 的异常体、caught family 缺失或损坏 chain/frame/truncation、非 ASCII/control/CR、缺失 LF、超行与超 bytes；同时证明 lifecycle、fatal、Media 和 `workspace_projection_degraded` 既有接受/拒绝矩阵未放宽，Preview、Export、Theme 和其他 Workspace category 仍被拒绝。
+
+`movix.application_entry` 仍只验证唯一 runtime 已过滤的 Debug bytes。它不观察 `WorkspaceCommandResult`、不读取异常链、不生成 category/code/UI 文案、不拥有 owner correlation、redaction、file/View/Details/Copy writer、root handler 或异常出口，也不把 Debug 内容回灌普通 UI。A6/A8、terminal-loss-first、固定两跳、唯一 bootstrap/composition/runtime/terminal handoff、普通 `movix` 与公开入口全部不变。当前源码在 G2B 实施前仍拒绝这两个 family；本设计接受不得被写成当前运行能力。
+
+## 14.21 REPAIR-DESIGN-LOCAL-DIAGNOSTICS-WORKSPACE-G2B-RUNTIME-001G2BR2 Accepted
+
+`REPAIR-DESIGN-LOCAL-DIAGNOSTICS-WORKSPACE-G2B-RUNTIME-001G2BR2 = Accepted`（2026-08-18）。本节只 `REOPEN` §14.20 / 001G2BR 的 `001G2B` 文件表遗漏，并接受 [Local Diagnostics Runtime](LOCAL_DIAGNOSTICS_RUNTIME_V0_1.md) §28.3、§32 的当前范围：在 001G2BR 已新增 Application Entry validator 源码与测试之外，同批再新增 `src/movix/app/_local_diagnostics.py` 与 `tests/app/test_local_diagnostics_runtime.py`，使更正范围恰为 8 份源码和 6 份测试。
+
+Application Entry 的职责不因本次勘误扩大。`movix.application_entry` 仍只验证并写出同一个 runtime 已过滤的 Debug bytes；runtime owner 通过同一个既有 private Workspace observer 接纳 §31 已锁定的 `workspace_operation_failure` 与 `workspace_caught_exception`。不得在 bootstrap 创建 observation、解释 owner result/exception、复制 redaction/profile writer，或新增 observer、公开 API、root handler、fallback 和第二路线。
+
+§31 的 fixed family、字段矩阵、identity/sentinel、`late_discarded`、chain/frame/truncation 与整体拒绝规则保持唯一 authority 且不作任何放宽。该设计登记时入口仍拒绝两个 G2B family；只有后继 001G2B 按 8/6 范围完成实现与复审后才改变，现行实施状态见 §14.22。A6/A8、terminal-loss-first、固定两跳、唯一 GUI script/composition/runtime/terminal handoff、普通 `movix`、四 profile和既有 lifecycle/fatal/Media/G2A validator 全部不变。
+
+## 14.22 REVIEW-IMPL-LOCAL-DIAGNOSTICS-WORKSPACE-FAILURES-001G2B Accepted
+
+`REVIEW-IMPL-LOCAL-DIAGNOSTICS-WORKSPACE-FAILURES-001G2B = Accepted`（2026-08-18）。Application Entry 现已接受且仅接受两个新增 Workspace Debug family：`workspace_operation_failure` 与 `workspace_caught_exception`。validator 严格复用 §31 的 fixed header、闭集 code/phase/lifecycle/command/effect、exact identity/sentinel、`late_discarded`、chain/frame/truncation、ASCII、byte/line 上限与整体拒绝规则；任何 raw/未知/缺失/重复字段、交叉组合或损坏 bytes 都整体拒绝，不做宽松降级。
+
+入口只验证唯一 Local Diagnostics runtime 已过滤的 Debug bytes，不创建 observation，不读取异常、不解释 Workspace result、不生成 File/View/Details/Copy 文案，不拥有 owner correlation、redaction、writer、root handler 或通用异常出口。唯一 Qt composition 继续向既有 WorkspaceWindow/Router 注入同一个 private observer；没有第二 observer、runtime、writer、fallback、QApplication、Window、Workspace、Router 或 event loop。
+
+late 异常只允许 `late_discarded=true`、`lifecycle=terminal` 的 Debug projection，不触发 retry、replay、current-tab 推断、continuation/teardown/effect 重放或业务状态改写。普通 `movix`、New/Open/Save/Save As/Close/Exit 生命周期、A6/A8、terminal-loss-first、既有 lifecycle/fatal/Media/G2A validator 与公开入口保持不变；Preview、Export、Theme 和完整 typed domain 仍由后续门处理。
+
+原实施轮与聚焦返修轮证据分开记录：原聚焦门为 `68`、`59`、`453`、`98`、`42`、`43 passed`，8 份生产源码 `py_compile` 通过；返修为 3 份测试 `151 passed`，5 份生产源码 `py_compile` 通过。两轮均通过 `git diff --check`、范围/API/第二 observer-writer/raw 路径扫描；既有 PySide6 disconnect warning 与 Windows 临时目录清理 warning 不改变测试退出码。本次文档复审不运行 pytest、GUI、`movix` 或 `movix --debug`。
+
+正式 `movix`/`movix --debug` smoke、全量 pytest、Linux、完整 PySide6 矩阵、Preview、Export、Theme 与完整 Diagnostics Product 仍未接受；唯一下一门为更正范围内、尚未实施的 `001G2C`。
+
+## 14.23 REPAIR-DESIGN-LOCAL-DIAGNOSTICS-PREVIEW-G2C-SCOPE-001G2CR Accepted
+
+`REPAIR-DESIGN-LOCAL-DIAGNOSTICS-PREVIEW-G2C-SCOPE-001G2CR = Accepted`（2026-08-18）。本节正式 `REOPEN` §14.17/§14.18 对 Preview admission 的入口边界，并 `SUPERSEDE` Local Diagnostics Runtime §28.3 的 original `001G2C` file table。Preview admission 的 owner、literal code/lifecycle 矩阵、exact correlation、四 profile 和不记录条件由 [Local Diagnostics Runtime v0.1](LOCAL_DIAGNOSTICS_RUNTIME_V0_1.md) §34 统一拥有；本节只锁定 Application Entry 的严格 Debug projection contract。
+
+直接 Product 锚点只取 `RDI-REQ-074`–`RDI-REQ-079`、`RDI-SC-037`–`RDI-SC-041`，以及 `PM-REQ-079`–`PM-REQ-083`、`PM-SC-027`、`PM-SC-028`、`PM-SC-030`、`PM-SC-031`、`PM-SC-033` 的 Preview admission 适用子集。该登记不把工程编号当 Product 编号，不接受完整 Preview、`preview_playback_failure`、Export、Theme、FDL-07 或正式入口人工 smoke。
+
+### 14.23.1 入口职责与 Preview Debug header
+
+`movix.application_entry` 只接收既有 Local Diagnostics runtime 已过滤的 Debug bytes，执行 ASCII/field/combination/size/truncation validation 并写入已有 terminal capability。它不创建 observation、读取异常、解释 Preview owner result、取得 Widget 文本、生成 File/View/Details/Copy 文案、拥有 owner correlation、保存异常实例或建立第二入口/第二 runtime/writer/redactor/root handler。
+
+Preview projection 必须以独立 token `preview` 开始。typed blocked 的 header 必须且只能包含一次以下字段：
+
+```text
+run ordinal time source category origin code phase lifecycle late_discarded
+tab session runtime runtime_generation
+project project_revision source_context source_context_revision
+request request_revision batch batch_revision subscription
+```
+
+caught exception 使用同一字段集并只增加一次 `exception` 字段；typed header 禁止 `exception`。`source=preview`、`category=preview_admission_failure`、`origin=workspace_preview_runtime` 是固定值；phase/code/lifecycle/late 组合必须命中 §34 闭集。`tab`、`session`、`runtime`、`runtime_generation`、`project`、`project_revision`、`source_context`、`source_context_revision`、`request`、`request_revision`、`batch`、`batch_revision`、`subscription` 必须来自同一 immutable Preview origin。`batch` 是 owner-issued `MediaObservationBatchDelivery.evidence_set_id` 的安全 alias，`batch_revision` 是其 exact delivery revision，`subscription` 是 exact subscription identity；plan/subscribe 仅在 owner identity 尚未建立时允许 §34 规定的 `-` sentinel，delivery/preflight 必须使用完整 exact batch/subscription identity。
+
+所有 identity 必须是 runtime 过滤后的非空 printable-ASCII 单 token；所有非 sentinel revision/generation 必须是无符号十进制。入口不得接受 current tab、current Widget、panel text、Project path、异常消息或 provider/OS 文本作为任何字段来源。
+
+### 14.23.2 严格 bytes grammar、chain/frame 与整体拒绝
+
+该 projection 必须只含 ASCII bytes，以单个末尾 LF 结束且不含 CR/control/空行；非换行 byte 只能位于 `0x20`–`0x7e`，总大小最多 `8192` bytes、最多 `40` 个非空行。header 字段必须完整、唯一、非空；未知、缺失、重复字段或任意自由字段都整体拒绝。
+
+非 late caught exception 的 body 只能按顺序包含 `preview-chain index=N relation=root|cause|context exception=FilteredType` 和 `preview-frame index=N file=FilteredSafePath function=FilteredFunction line=N`，chain 必须为 `1`–`12` 个连续项且第一项 `relation=root`，frame 可为 `0`–`12` 个连续项，index 从 `1` 递增。header `exception` 必须等于第一项异常类型。chain/frame 之后才允许不重复的 `truncated=AllowedReason`；reason 闭集为：
+
+```text
+exception_type exception_chain exception_chain_cycle traceback_frames
+traceback_filename traceback_function tab_id session_id runtime_id
+project_id source_context_id request_id batch_id subscription_id profile_bytes
+```
+
+typed blocked 不携带异常实例、`exception` 字段、chain、frame 或异常 body。late caught exception 只能由同一 runtime 过滤为 Debug-only `lifecycle=terminal`、`late_discarded=true`；File/View/Details/Copy 不建立该事件。任何非法 phase/lifecycle/code/origin/sentinel、未来 category、交叉组合、raw `message`/`repr`/`args`/`notes`/locals/source line、secret/token、媒体字节、Project JSON、AI 原文、未过滤 provider/OS 文本、损坏 chain/frame/truncation、超 byte/line/chain/frame 或缺失末尾 LF 都必须拒绝完整 bytes，不得部分写出、fallback 或转给另一个 validator。
+
+### 14.23.3 future category 与实施状态
+
+在后继 `001G2C` 完成六源五测范围并通过实施复审前，Application Entry 必须继续拒绝 `preview_admission_failure`。实施后只可新增这一 category 的 §34 闭集；`preview_playback_failure`、全部 Export category、`qt_theme_projection_failure`、未登记 Workspace category 和任何 future category 继续整体拒绝。现有 lifecycle、fatal、Media、G2A、G2B validator 与 A6/A8 terminal-loss-first 不放宽。
+
+本节是 Accepted 设计勘误，不是源码或测试实施接受；当前 `001G2C` 尚未开始，未授权修改 `application_entry.py`、新增公共 API 或运行入口 smoke。正式实现还必须证明 Preview 失败、取消、stale、closed、正常 late delivery不记录，READY 前不创建 decoder/controller，并且不修改 Project/history/dirty/revision。
+
+## 14.24 REVIEW-IMPL-LOCAL-DIAGNOSTICS-PREVIEW-ADMISSION-001G2C Accepted
+
+`REVIEW-IMPL-LOCAL-DIAGNOSTICS-PREVIEW-ADMISSION-001G2C = Accepted`（2026-08-18）。本次接受同一 Local Diagnostics runtime 已过滤的 Preview admission Debug bytes 进入既有 `_TerminalCapability` validator：仅 `preview_admission_failure` 的 plan/subscribe/delivery/preflight typed/caught 闭集可通过；未登记 Preview family、`preview_playback_failure`、Export、Theme 和 future category 继续整体拒绝。入口不拥有 Preview observation、correlation、UI 文案、异常实例或第二 runtime/writer/redactor。
+
+复审确认 header/order、ASCII、byte/line 上限、sentinel、chain/frame/truncation 和整体拒绝规则已与 §34 一致；frame 文件名允许内部 ASCII 空格，但拒绝 `=`、控制字符、非 ASCII、额外字段和结构注入。late caught 仅为 Debug `lifecycle=terminal`、`late_discarded=true`，不写其他 profile。既有回流证据（本轮不重跑）为六份源码 `py_compile` 通过及五份测试合计 `247 passed`；不代表正式入口 smoke、Linux 或完整 PySide6 矩阵完成。
+
+`001G2C` 登记不接受完整 Preview、playback、Export、Theme、FDL-07 或产品发布状态；retired admission/correlation 的显式回收仍是 FDL-07 非阻塞资源审计风险。唯一下一门为尚未开始的 `001G2D`。
+## 14.25 REPAIR-DESIGN-LOCAL-DIAGNOSTICS-PREVIEW-PLAYBACK-G2D-SCOPE-001G2DR Accepted
+
+`REPAIR-DESIGN-LOCAL-DIAGNOSTICS-PREVIEW-PLAYBACK-G2D-SCOPE-001G2DR = Accepted`（2026-08-18）。本节显式 `REOPEN` Preview playback 的 Entry 缺口，并 `SUPERSEDE` 任何把 `preview_playback_failure` 直接并入 §14.23 admission grammar 的解释。playback family 必须在同一个 `_TerminalCapability` validator 中拥有独立、闭集、整体拒绝的 grammar；Application Entry 仍不是 observer、typed intake、redactor、writer、Preview owner、异常 owner 或 UI 文案 owner。当前源码尚未新增该 playback 分支，因此当前运行时仍拒绝 `preview_playback_failure`；本节是 corrected `001G2D` 的未来实施 Contract，不是现行行为声明。
+
+完整 typed error/caught exception、phase、generation/device epoch/request identity 和四 profile 由 [AV Preview Coordination v0.1](AV_PREVIEW_COORDINATION_V0_1.md) §23 与 [Local Diagnostics Runtime v0.1](LOCAL_DIAGNOSTICS_RUNTIME_V0_1.md) §36 拥有。Entry 只接受 runtime 已过滤的 Debug bytes，且只增加本节这个 playback-family branch；不得改变 §14.23 的 `preview_admission_failure` grammar、batch/subscription sentinel、当前 lifecycle/fatal/Media/G2A/G2B family 或 A6/A8 terminal boundary。
+
+### 14.25.1 playback header 与闭集组合
+
+合法 projection 必须以独立 token `preview` 开始。typed playback header 必须按以下固定顺序、恰好一次包含全部字段；不得缺失、重复、为空或增加未知字段：
+
+```text
+run ordinal time source category origin kind code phase lifecycle late_discarded
+tab session runtime runtime_generation
+project project_revision source_context source_context_revision
+request request_revision generation device_epoch request_identity
+```
+
+caught playback header 只能在上述 header 最后追加一次 `exception`：
+
+```text
+run ordinal time source category origin kind code phase lifecycle late_discarded
+tab session runtime runtime_generation
+project project_revision source_context source_context_revision
+request request_revision generation device_epoch request_identity exception
+```
+
+每个字段值必须是 runtime 已过滤的 printable ASCII token；`source` 固定 `preview`，`category` 固定 `preview_playback_failure`，`origin` 固定 `workspace_preview_runtime`。`kind` 只允许 `core`、`media`、`audio_device`、`playback`；`phase` 只允许 `coordinator`、`audio_worker`、`video_worker`、`port`；`code` 必须是 AV §23.2 的 exact kind/phase pair，不得使用任意字符串、未来 code、异常类名或 provider/OS code。
+
+`lifecycle` 与 `late_discarded` 只允许以下组合：
+
+| input | lifecycle | late_discarded | profile |
+| --- | --- | --- | --- |
+| current typed `PlaybackError` 或 recognized `PlaybackPortFailure` | `failed` | `false` | File/View/Details/Copy/Debug 可按各自 profile 投影 |
+| current caught exception | `failed` | `false` | File/View/Details/Copy/Debug 可按各自 profile 投影 |
+| terminal-late caught exception | `terminal` | `true` | 仅 Debug |
+
+除上述组合外，`pending`、`ready`、`available`、`cancelled`、`stale`、`closed`、typed terminal、`late_discarded=true` 的非-terminal caught 或任何其他 phase/lifecycle 均必须拒绝。terminal-late 还必须满足原业务已经进入 `ended`、`error` 或 `closed`；stale、closed、正常 late result、cooperative cancel 和已终态后的 typed error 都不是 caught terminal-late projection。
+
+`tab`、`session`、`runtime`、`project`、`source_context`、`request`、`request_identity` 是同一 immutable Preview runtime 签发的安全 alias；`runtime_generation`、`project_revision`、`source_context_revision`、`request_revision`、`generation`、`device_epoch`、`ordinal` 必须是无符号十进制。`device_epoch=0` 只可作为 owner 内部 video sentinel，canonical Debug bytes 必须已经归一化为当前 coordinator epoch。`batch`、`batch_revision`、`subscription`、`subscription_revision`、`operation`、`message`、`details` 和任何 admission-only 字段在 playback header 中整体非法。
+
+### 14.25.2 playback body grammar
+
+typed playback projection 的 header 后不得出现 `exception`、chain 或 frame；只允许经过本节 truncation 闭集授权的 `truncated=...` 行。caught playback projection 的 body 必须按以下顺序构成：先是连续 chain，再是连续 frame，最后才是可选且不得重复的 truncation；不得插入空行或其他自由文本。
+
+```text
+playback-chain index=N relation=root|cause|context exception=FilteredType
+playback-frame index=N file=FilteredSafePath function=FilteredFunction line=N
+truncated=AllowedReason
+```
+
+caught chain 必须有 `1`–`12` 项，`index` 从 `1` 连续递增，首项固定 `relation=root`，其后只允许 `cause` 或 `context`；header `exception` 必须等于第一项的过滤异常类型。frame 可有 `0`–`12` 项，`index` 从 `1` 连续递增，`line` 是无符号十进制；`file` 与 `function` 只能是已过滤的 printable ASCII metadata，`file` 可保留内部 ASCII 空格但不得含 `=`、CR、LF 或控制字符。terminal-late caught 仍必须服从同一 chain/frame grammar，不能以 `late_discarded` 绕过结构校验。
+
+`truncated` 的 reason 闭集恰为：
+
+```text
+exception_type exception_chain exception_chain_cycle traceback_frames
+traceback_filename traceback_function tab_id session_id runtime_id project_id
+source_context_id request_id generation device_epoch request_identity profile_bytes
+```
+
+reason 只能在 chain/frame 之后出现，同一 reason 不得重复；typed projection 不得用 exception truncation reason 伪造 caught body。chain/frame 的 `exception`、`relation`、`file`、`function` 都必须是过滤后的安全值，不得包含 raw message、`repr`、`args`、`notes`、locals、source line、完整未过滤 provider/OS text、secret/token/credential、媒体内容或 Project JSON。
+
+### 14.25.3 bytes、整体拒绝与 family 隔离
+
+playback projection 必须是 ASCII bytes：单个末尾 LF、无 CR、无控制字符、无非 ASCII，最多 `8192` bytes、最多 `40` 个非空行。每个 header field 只能出现一次；每个 body prefix、index、relation、truncation reason 和 `key=value` 结构都必须由该 family 的 strict parser 校验。以下任一情况都必须拒绝整个 bytes 并写出零 bytes：
+
+- 未知/未来 category、未知 code/kind/phase/lifecycle/origin 或非法组合；
+- 缺失、重复、重排或增加 header field；出现 `batch`/`subscription` admission 字段；
+- `preview-chain`、`preview-frame`、`workspace-chain` 等其他 family prefix，非法 chain/frame index、relation、exception 对应关系或 truncation 顺序；
+- raw `message`、`repr`、`args`、`notes`、locals、source line、provider/OS 文本，任意自由字段，嵌入式 `=`、控制字符、结构注入或未过滤文本；
+- 缺失末尾 LF、空行、超 byte/line/chain/frame 上限、非法 sentinel、非十进制 revision/generation/device epoch，或任意 profile/lifecycle/late 条件不满足。
+
+未知 playback bytes 不得降级到 admission、workspace、Media、fatal 或 lifecycle family；admission bytes 也不得因字段“看起来安全”而被 playback branch 接受。validator 不得部分写出、截断后继续、调用 fallback parser、透传原 bytes 或从 current tab/Widget/异常对象补齐字段。
+
+本节只锁定未来 G2D Entry boundary。实施仍限于 Local Diagnostics Runtime §36.1 的 8 份源码、7 份测试；不新增入口、bootstrap、公共 API、第二 runtime/writer/redactor、旧 Preview adapter、Export/Theme/Project mutation 或 FDL-07。设计阶段不运行 pytest、py_compile、GUI、`movix` 或 `movix --debug`，不暂存、提交或推送。

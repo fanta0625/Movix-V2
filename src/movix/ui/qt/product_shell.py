@@ -56,6 +56,7 @@ from movix.app import (
     Workspace,
     WorkspaceCommandInvocation,
     WorkspaceCommandContinuation,
+    WorkspaceCommandOrigin,
     WorkspaceCommandResult,
     WorkspaceCommandRouter,
     WorkspaceCommandStateSnapshot,
@@ -76,7 +77,7 @@ from movix.core import (
 from .timeline_view import TimelineView
 from .export_panel import ExportPanel
 from .preview_panel import ReferencePreviewPanel
-from ._workspace_export import _WorkspaceExportRuntime
+from ._workspace_export import _WorkspaceExportRuntime, _stable_export_message
 from ._workspace_preview import _WorkspacePreviewRuntime
 from ._workspace_command_effect_executor import _WorkspaceCommandEffectExecutor
 from ._workspace_command_interaction import _WorkspaceCommandInteraction
@@ -84,13 +85,20 @@ from ._workspace_program_settings import (
     _ProgramSettingsDialog,
     _ProgramSettingsPanel,
 )
-from ._workspace_exit_driver import _ExitJobKind, _WorkspaceExitDriver
+from movix.app.workspace_commands import (
+    _WorkspaceDiagnosticCorrelation,
+    _workspace_caught_error_text,
+    _workspace_owner_error_text,
+    _workspace_user_error_text,
+)
+from ._workspace_exit_driver import _ExitJob, _ExitJobKind, _WorkspaceExitDriver
 from ._workspace_exit_dialog import _WorkspaceExitDialog
 from ._diagnostics_dialog import _DiagnosticsDialog
 from ._welcome_page import _WelcomePage
 from ._window_chrome import _WindowChrome
 from ._workspace_lifecycle_driver import (
     _LifecycleJob,
+    _LifecycleJobKind,
     _WorkspaceLifecycleDriver,
 )
 from .semantic_theme import _QtSemanticThemeOwner
@@ -98,6 +106,19 @@ from movix.app.workspace_timeline_drag import (
     _WorkspaceTimelineDragBinding,
     _WorkspaceTimelineDragOwner,
 )
+
+
+def _product_owner_error_text(error: object) -> str:
+    if getattr(error, "owner", None) == "export":
+        code = getattr(error, "code", None)
+        code_value = code if isinstance(code, str) else getattr(code, "value", None)
+        phase = getattr(error, "phase", "")
+        if isinstance(code_value, str):
+            return _stable_export_message(
+                code_value,
+                phase if isinstance(phase, str) else "",
+            )
+    return _workspace_owner_error_text(error)
 
 
 @dataclass(slots=True)
@@ -140,6 +161,12 @@ class WorkspaceWindow(QMainWindow):
         self._workspace = workspace or Workspace()
         self._diagnostics_runtime = _diagnostics_runtime
         self._command_router = WorkspaceCommandRouter(self._workspace)
+        self._diagnostics_observer = None
+        if self._diagnostics_runtime is not None:
+            self._diagnostics_observer = self._diagnostics_runtime._workspace_observer()
+            self._command_router._bind_local_diagnostics_observer(
+                self._diagnostics_observer
+            )
         self._timeline_drag_owner = _WorkspaceTimelineDragOwner(
             self._workspace,
             self._command_router,
@@ -181,6 +208,14 @@ class WorkspaceWindow(QMainWindow):
             str, WorkspaceCommandResult | BaseException
         ] = {}
         self._teardown_retry_attempted: set[str] = set()
+        self._teardown_origins: dict[str, WorkspaceCommandOrigin] = {}
+        self._teardown_correlations: dict[
+            str, _WorkspaceDiagnosticCorrelation
+        ] = {}
+        self._exit_correlations: dict[str, _WorkspaceDiagnosticCorrelation] = {}
+        self._exit_target_correlations: dict[
+            tuple[str, str], _WorkspaceDiagnosticCorrelation
+        ] = {}
         self._last_lifecycle_result: WorkspaceCommandResult | None = None
         self._lifecycle_driver = _WorkspaceLifecycleDriver(
             self,
@@ -485,7 +520,10 @@ class WorkspaceWindow(QMainWindow):
         try:
             result = self._command_router.dispatch(invocation)
         except RuntimeError as error:
-            self._handle_exit_runtime_failure(error)
+            self._handle_exit_runtime_failure(
+                error,
+                message="workspace_exit_worker_failed",
+            )
             return None
         self._accept_exit_command_result(result)
         return result
@@ -533,7 +571,6 @@ class WorkspaceWindow(QMainWindow):
                 )
                 if tab is None or identity_changed:
                     self._cancel_runtime_drag(runtime)
-                    runtime = self._tabs_by_id.pop(tab_id)
                     if self._semantic_theme_owner is not None:
                         self._semantic_theme_owner.unregister_sink(
                             runtime.view.timeline_scene
@@ -551,6 +588,7 @@ class WorkspaceWindow(QMainWindow):
                         self._command_router._unbind_preview_runtime(
                             runtime.preview_runtime
                         )
+                    self._tabs_by_id.pop(tab_id, None)
                     self._timeline_drag_owner.retire(
                         tab_id=runtime.tab_id,
                         session_id=runtime.session_id,
@@ -705,6 +743,7 @@ class WorkspaceWindow(QMainWindow):
             export_panel,
             panel,
         )
+        self._command_router._remember_diagnostic_target(self._target_for_tab(tab))
         if self._semantic_theme_owner is not None:
             self._semantic_theme_owner.register_sink(view.timeline_scene)
             self._semantic_theme_owner.register_sink(preview_panel)
@@ -725,6 +764,7 @@ class WorkspaceWindow(QMainWindow):
             seek_callback=lambda at: self._dispatch_preview_seek(runtime, at),
             observation_callback=self._accept_preview_runtime_observation,
             observation_owner=self._workspace.media_observation_owner,
+            diagnostics_observer=self._diagnostics_observer,
         )
         runtime.preview_runtime = preview_runtime
         self._command_router._bind_preview_runtime(preview_runtime)
@@ -751,6 +791,7 @@ class WorkspaceWindow(QMainWindow):
             ),
             observation_callback=self._accept_export_runtime_observation,
             observation_owner=self._workspace.media_observation_owner,
+            diagnostics_observer=self._diagnostics_observer,
         )
         runtime.export_runtime = export_runtime
         self._command_router._bind_export_runtime(export_runtime)
@@ -891,7 +932,7 @@ class WorkspaceWindow(QMainWindow):
                     )
                 return
             if edit_result.error is not None:
-                panel.show_feedback(edit_result.error.message)
+                panel.show_feedback(_product_owner_error_text(edit_result.error))
             else:
                 panel.show_feedback("Program Settings were rejected")
             self._project_actions(self._command_router.snapshot())
@@ -1115,7 +1156,67 @@ class WorkspaceWindow(QMainWindow):
             try:
                 self._workspace._accept_active_task_terminal(runtime)
             except BaseException as error:
-                self.statusBar().showMessage(str(error), 8_000)
+                state = self._workspace.observe()
+                operation_id = (
+                    None
+                    if state.exit_delivery is None
+                    else state.exit_delivery.operation_id
+                )
+                base = self._exit_target_correlations.get(
+                    (operation_id, observation.tab_id)
+                ) if operation_id is not None else None
+                if base is None:
+                    base = self._exit_correlations.get(operation_id)
+                if base is None and self._exit_outer is not None:
+                    base = self._command_router._workspace_diagnostic_correlation(
+                        self._exit_outer.origin,
+                        operation_id=operation_id,
+                        continuation_id=self._exit_outer.token,
+                    )
+                if base is not None:
+                    target = base.target
+                else:
+                    target = _workspace_window_target(
+                        self._command_router,
+                        observation.tab_id,
+                        session_id=observation.session_id,
+                        runtime_id=observation.runtime_id,
+                        runtime_generation=observation.runtime_generation,
+                    )
+                correlation = None
+                if base is not None and target is not None:
+                    correlation = self._command_router._workspace_diagnostic_correlation(
+                        base.origin,
+                        operation_id=base.operation_id or operation_id,
+                        continuation_id=None,
+                        target=target,
+                    )
+                late = correlation is None or self._exit_outer is None or (
+                    correlation is not None
+                    and _workspace_correlation_is_late(
+                        state,
+                        correlation,
+                        boundary_active=self._exit_outer is not None,
+                    )
+                )
+                if correlation is not None:
+                    self._command_router._observe_workspace_caught_exception(
+                        origin=correlation.origin,
+                        code="workspace_active_task_terminal_failed",
+                        phase="active_task_terminal",
+                        lifecycle="terminal" if late else "retryable",
+                        late_discarded=late,
+                        exception=error,
+                        correlation=correlation,
+                    )
+                if late:
+                    return released
+                self.statusBar().showMessage(
+                    _workspace_caught_error_text(
+                        "workspace_active_task_terminal_failed"
+                    ),
+                    8_000,
+                )
                 self._schedule_teardown_retry()
         self._sync_from_workspace()
         return released
@@ -1207,9 +1308,9 @@ class WorkspaceWindow(QMainWindow):
             result.project_edit_result is not None
             and result.project_edit_result.error is not None
         ):
-            message = result.project_edit_result.error.message
+            message = _product_owner_error_text(result.project_edit_result.error)
         elif result.owner_error is not None:
-            message = result.owner_error.message
+            message = _product_owner_error_text(result.owner_error)
         self.statusBar().showMessage(message, 5_000)
 
     def _project_actions(self, snapshot: WorkspaceCommandStateSnapshot) -> None:
@@ -1630,10 +1731,12 @@ class WorkspaceWindow(QMainWindow):
         self._lifecycle_flows[flow_id] = flow
         self._lifecycle_busy.add(busy_key)
         try:
+            origin = self._command_router._capture_workspace_origin(invocation)
             self._lifecycle_driver.submit_dispatch(
                 flow_id,
                 self._command_router,
                 invocation,
+                self._command_router._workspace_diagnostic_correlation(origin),
             )
         except BaseException:
             self._finish_lifecycle_flow(flow_id)
@@ -1712,11 +1815,16 @@ class WorkspaceWindow(QMainWindow):
         self._lifecycle_flows[flow.flow_id] = flow
         self._lifecycle_busy.add(busy_key)
         try:
+            correlation = self._command_router._workspace_diagnostic_correlation(
+                continuation.origin,
+                continuation_id=continuation.token,
+            )
             self._lifecycle_driver.submit_continue(
                 flow.flow_id,
                 self._command_router,
                 continuation,
                 payload,
+                correlation,
             )
         except BaseException:
             self._finish_lifecycle_flow(flow.flow_id)
@@ -1784,6 +1892,11 @@ class WorkspaceWindow(QMainWindow):
             self._command_router,
             outer,
             request,
+            self._command_router._workspace_diagnostic_correlation(
+                outer.origin,
+                operation_id=request.continuation.operation_id,
+                continuation_id=outer.token,
+            ),
         )
 
     def _accept_lifecycle_worker_result(
@@ -1795,6 +1908,23 @@ class WorkspaceWindow(QMainWindow):
         if flow is None:
             return
         self._last_lifecycle_result = result
+        if (
+            result.lifecycle_result is not None
+            and result.lifecycle_result.operation_id is not None
+        ):
+            operation_id = result.lifecycle_result.operation_id
+            target = self._command_router._workspace_diagnostic_target_for_result(
+                result.origin,
+                result,
+            ) or job.correlation.target
+            correlation = self._command_router._workspace_diagnostic_correlation(
+                result.origin,
+                operation_id=operation_id,
+                continuation_id=job.correlation.continuation_id,
+                target=target,
+            )
+            self._teardown_origins[operation_id] = correlation.origin
+            self._teardown_correlations[operation_id] = correlation
         if result.continuation is not None:
             flow.outer = result.continuation
         self._accept_lifecycle_command_projection(
@@ -1819,14 +1949,52 @@ class WorkspaceWindow(QMainWindow):
         error: BaseException,
     ) -> None:
         flow = self._lifecycle_flows.get(job.flow_id)
-        self.statusBar().showMessage(str(error), 8_000)
+        code = (
+            "workspace_lifecycle_dispatch_failed"
+            if job.kind is _LifecycleJobKind.DISPATCH
+            else "workspace_lifecycle_continue_failed"
+        )
+        state = self._workspace.observe()
+        late = flow is None or _workspace_correlation_is_late(
+            state,
+            job.correlation,
+            boundary_active=flow is not None,
+        )
+        phase = (
+            "lifecycle_dispatch"
+            if job.kind is _LifecycleJobKind.DISPATCH
+            else "lifecycle_continue"
+        )
+        if late:
+            self._command_router._observe_workspace_caught_exception(
+                origin=job.correlation.origin,
+                code=code,
+                phase=phase,
+                lifecycle="terminal",
+                late_discarded=True,
+                exception=error,
+                correlation=job.correlation,
+            )
+            if flow is not None:
+                self._finish_lifecycle_flow(job.flow_id, error)
+            return
+        self._command_router._observe_workspace_caught_exception(
+            origin=job.correlation.origin,
+            code=code,
+            phase=phase,
+            lifecycle="failed",
+            exception=error,
+            correlation=job.correlation,
+        )
+        message = _workspace_caught_error_text(code)
+        self.statusBar().showMessage(message, 8_000)
         self._sync_from_workspace()
         if flow is not None:
             self._project_welcome_feedback(
                 None,
                 flow.invocation,
                 operation_payload=flow.payload,
-                error_message=str(error),
+                error_message=message,
             )
         self._schedule_teardown_retry()
         self._finish_lifecycle_flow(job.flow_id, error)
@@ -2029,6 +2197,67 @@ class WorkspaceWindow(QMainWindow):
         automatic: bool = False,
     ) -> None:
         self._exit_last_result = result
+        if (
+            result.lifecycle_result is not None
+            and result.lifecycle_result.operation_id is not None
+        ):
+            operation_id = result.lifecycle_result.operation_id
+            target = self._command_router._workspace_diagnostic_target_for_result(
+                result.origin,
+                result,
+            )
+            self._exit_correlations[operation_id] = (
+                self._command_router._workspace_diagnostic_correlation(
+                    result.origin,
+                    operation_id=operation_id,
+                    continuation_id=(
+                        None
+                        if result.continuation is None
+                        else result.continuation.token
+                    ),
+                    target=target,
+                )
+            )
+            decision = result.lifecycle_result.decision
+            if isinstance(decision, ExitAggregateDecision):
+                for decision_tab in decision.tabs:
+                    state_tab = next(
+                        (
+                            item
+                            for item in result.lifecycle_result.workspace_state.tabs
+                            if item.tab_id == decision_tab.tab_id
+                            and item.session_id == decision_tab.session_id
+                            and item.runtime_id == decision_tab.runtime_id
+                            and item.runtime_generation
+                            == decision_tab.expected_runtime_generation
+                        ),
+                        None,
+                    )
+                    if state_tab is None:
+                        continue
+                    target = WorkspaceCommandTarget(
+                        decision_tab.tab_id,
+                        decision_tab.session_id,
+                        decision_tab.runtime_id,
+                        decision_tab.expected_runtime_generation,
+                        decision_tab.expected_tab_revision,
+                        decision_tab.expected_session_revision,
+                        state_tab.project_revision,
+                        decision_tab.expected_runtime_revision,
+                        result.workspace_snapshot.command_revision,
+                    )
+                    self._exit_target_correlations[
+                        (operation_id, decision_tab.tab_id)
+                    ] = self._command_router._workspace_diagnostic_correlation(
+                        result.origin,
+                        operation_id=operation_id,
+                        continuation_id=(
+                            None
+                            if result.continuation is None
+                            else result.continuation.token
+                        ),
+                        target=target,
+                    )
         if result.status is CommandResultStatus.EFFECT_REQUIRED:
             self._effect_executor.consume(result)
             return
@@ -2198,8 +2427,11 @@ class WorkspaceWindow(QMainWindow):
             if accepted:
                 try:
                     plan = dialog.build_plan()
-                except ValueError as error:
-                    self.statusBar().showMessage(str(error), 8_000)
+                except ValueError:
+                    self.statusBar().showMessage(
+                        "workspace_exit_plan_invalid",
+                        8_000,
+                    )
                     return
                 request = ContinueWorkspaceLifecycleRequest(
                     inner_continuation,
@@ -2226,6 +2458,11 @@ class WorkspaceWindow(QMainWindow):
                 self._command_router,
                 outer,
                 request,
+                self._command_router._workspace_diagnostic_correlation(
+                    outer.origin,
+                    operation_id=inner_continuation.operation_id,
+                    continuation_id=outer.token,
+                ),
             )
         except RuntimeError as error:
             self._handle_exit_runtime_failure(error)
@@ -2241,17 +2478,58 @@ class WorkspaceWindow(QMainWindow):
 
     def _accept_exit_worker_result(
         self,
-        _kind: _ExitJobKind,
+        _job: _ExitJob,
         result: WorkspaceCommandResult,
     ) -> None:
+        if self._exit_outer is None:
+            return
         self._accept_exit_command_result(result, automatic=True)
 
     def _accept_exit_worker_error(
         self,
-        _kind: _ExitJobKind,
+        job: _ExitJob,
         error: BaseException,
     ) -> None:
-        self._handle_exit_runtime_failure(error)
+        kind = job.kind
+        code = (
+            "workspace_exit_primary_continue_failed"
+            if kind is _ExitJobKind.PRIMARY
+            else "workspace_exit_return_continue_failed"
+        )
+        state = self._workspace.observe()
+        late = self._exit_outer is None or _workspace_correlation_is_late(
+            state,
+            job.correlation,
+            boundary_active=self._exit_outer is not None,
+        )
+        phase = (
+            "exit_primary_continue"
+            if kind is _ExitJobKind.PRIMARY
+            else "exit_return_continue"
+        )
+        if late:
+            self._command_router._observe_workspace_caught_exception(
+                origin=job.correlation.origin,
+                code=code,
+                phase=phase,
+                lifecycle="terminal",
+                late_discarded=True,
+                exception=error,
+                correlation=job.correlation,
+            )
+            return
+        self._command_router._observe_workspace_caught_exception(
+            origin=job.correlation.origin,
+            code=code,
+            phase=phase,
+            lifecycle="failed",
+            exception=error,
+            correlation=job.correlation,
+        )
+        self._handle_exit_runtime_failure(
+            error,
+            message=_workspace_caught_error_text(code),
+        )
 
     def _exit_workers_idle(self) -> None:
         state = self._workspace.observe()
@@ -2299,18 +2577,14 @@ class WorkspaceWindow(QMainWindow):
     ) -> str | None:
         message: str | None = None
         if result.operation_error is not None:
-            message = result.operation_error.message
+            message = _product_owner_error_text(result.operation_error)
         elif result.owner_error is not None:
-            message = result.owner_error.message
+            message = _product_owner_error_text(result.owner_error)
         elif (
             result.lifecycle_result is not None
             and result.lifecycle_result.error is not None
         ):
-            message = getattr(
-                result.lifecycle_result.error,
-                "message",
-                str(result.lifecycle_result.error),
-            )
+            message = _product_owner_error_text(result.lifecycle_result.error)
         elif result.continuation_rejection is not None:
             message = result.continuation_rejection.code.value
         elif result.command_rejection is not None:
@@ -2397,11 +2671,16 @@ class WorkspaceWindow(QMainWindow):
                 else:
                     self._welcome_page.focus_primary_action()
 
-    def _handle_exit_runtime_failure(self, error: BaseException) -> None:
-        self.statusBar().showMessage(str(error), 8_000)
+    def _handle_exit_runtime_failure(
+        self,
+        error: BaseException,
+        *,
+        message: str = "workspace_exit_worker_failed",
+    ) -> None:
+        self.statusBar().showMessage(message, 8_000)
         state = self._workspace.observe()
         if state.status is WorkspaceStatus.CLOSED:
-            self._drive_exit_state(state, error_message=str(error))
+            self._drive_exit_state(state, error_message=message)
             return
         self._exit_transaction_active = state.exit_delivery is not None
         if not self._exit_transaction_active:
@@ -2428,6 +2707,32 @@ class WorkspaceWindow(QMainWindow):
             and state.exit_delivery is not None
             and state.exit_delivery.operation_id == operation_id
         ):
+            base = self._exit_correlations.get(operation_id)
+            target = None
+            if error.tab_id is not None:
+                target_correlation = self._exit_target_correlations.get(
+                    (operation_id, error.tab_id)
+                )
+                if target_correlation is not None:
+                    target = target_correlation.target
+                    base = target_correlation
+            if target is None:
+                target = _workspace_window_target(
+                    self._command_router,
+                    error.tab_id,
+                    session_id=error.session_id,
+                    runtime_id=error.runtime_id,
+                    operation_id=operation_id,
+                )
+            if base is not None:
+                self._teardown_correlations[operation_id] = (
+                    self._command_router._workspace_diagnostic_correlation(
+                        base.origin,
+                        operation_id=operation_id,
+                        continuation_id=None,
+                        target=target or base.target,
+                    )
+                )
             retry = lambda: self._retry_exit_teardown(operation_id)
         else:
             tab = next(
@@ -2442,6 +2747,23 @@ class WorkspaceWindow(QMainWindow):
             )
             if tab is None:
                 return
+            target = _workspace_window_target(
+                self._command_router,
+                tab.tab_id,
+                session_id=tab.session_id,
+                runtime_id=tab.runtime_id,
+                runtime_generation=tab.runtime_generation,
+                operation_id=operation_id,
+            )
+            origin = self._teardown_origins.get(operation_id)
+            if target is not None and origin is not None:
+                self._teardown_correlations[operation_id] = (
+                    self._command_router._workspace_diagnostic_correlation(
+                        origin,
+                        operation_id=operation_id,
+                        target=target,
+                    )
+                )
             retry = lambda: self._retry_close_teardown(operation_id, tab)
         self._teardown_retry_attempted.add(operation_id)
         QTimer.singleShot(0, retry)
@@ -2456,14 +2778,71 @@ class WorkspaceWindow(QMainWindow):
                 runtime_generation=tab.runtime_generation,
             )
         except BaseException as error:
-            self.statusBar().showMessage(str(error), 8_000)
+            correlation = self._teardown_correlations.get(operation_id)
+            state = self._workspace.observe()
+            late = correlation is None or _workspace_correlation_is_late(
+                state,
+                correlation,
+                boundary_active=True,
+            )
+            if correlation is not None:
+                self._command_router._observe_workspace_caught_exception(
+                    origin=correlation.origin,
+                    code="workspace_close_teardown_retry_failed",
+                    phase="close_teardown_retry",
+                    lifecycle="terminal" if late else "retryable",
+                    late_discarded=late,
+                    exception=error,
+                    operation_id=operation_id,
+                    correlation=correlation,
+                )
+            if late:
+                return
+            self.statusBar().showMessage(
+                _workspace_caught_error_text("workspace_close_teardown_retry_failed"),
+                8_000,
+            )
         self._sync_from_workspace()
 
     def _retry_exit_teardown(self, operation_id: str) -> None:
         try:
             self._workspace._retry_exit_teardown(operation_id=operation_id)
         except BaseException as error:
-            self.statusBar().showMessage(str(error), 8_000)
+            state = self._workspace.observe()
+            correlation = self._teardown_correlations.get(operation_id)
+            if correlation is None:
+                base = self._exit_correlations.get(operation_id)
+                if base is not None:
+                    correlation = self._command_router._workspace_diagnostic_correlation(
+                        base.origin,
+                        operation_id=operation_id,
+                        target=base.target,
+                    )
+            late = correlation is None or self._exit_outer is None or (
+                correlation is not None
+                and _workspace_correlation_is_late(
+                    state,
+                    correlation,
+                    boundary_active=self._exit_outer is not None,
+                )
+            )
+            if correlation is not None:
+                self._command_router._observe_workspace_caught_exception(
+                    origin=correlation.origin,
+                    code="workspace_exit_teardown_retry_failed",
+                    phase="exit_teardown_retry",
+                    lifecycle="terminal" if late else "retryable",
+                    late_discarded=late,
+                    exception=error,
+                    operation_id=operation_id,
+                    correlation=correlation,
+                )
+            if late:
+                return
+            self.statusBar().showMessage(
+                _workspace_caught_error_text("workspace_exit_teardown_retry_failed"),
+                8_000,
+            )
         state = self._workspace.observe()
         self._sync_from_workspace()
         self._drive_exit_state(state, automatic=True)
@@ -2636,7 +3015,7 @@ class WorkspaceWindow(QMainWindow):
     def _show_lifecycle_error(self, result: WorkspaceLifecycleResult) -> None:
         message = "Workspace operation was rejected"
         if result.error is not None:
-            message = getattr(result.error, "message", str(result.error))
+            message = _product_owner_error_text(result.error)
         self.statusBar().showMessage(message, 8_000)
 
     def _choose_open_path(self) -> Path | None:
@@ -2735,6 +3114,75 @@ def _tab_for_close_decision(
         ),
         None,
     )
+
+
+def _workspace_window_target(
+    router: WorkspaceCommandRouter,
+    tab_id: str | None,
+    *,
+    session_id: str | None = None,
+    runtime_id: str | None = None,
+    runtime_generation: int | None = None,
+    operation_id: str | None = None,
+) -> WorkspaceCommandTarget | None:
+    if tab_id is None:
+        return None
+    state = router._workspace.observe()
+    tab = next(
+        (
+            item
+            for item in state.tabs
+            if item.tab_id == tab_id
+            and (session_id is None or item.session_id == session_id)
+            and (runtime_id is None or item.runtime_id == runtime_id)
+            and (
+                runtime_generation is None
+                or item.runtime_generation == runtime_generation
+            )
+            and (operation_id is None or item.operation_id == operation_id)
+        ),
+        None,
+    )
+    if tab is None:
+        return None
+    target = WorkspaceCommandTarget(
+        tab.tab_id,
+        tab.session_id,
+        tab.runtime_id,
+        tab.runtime_generation,
+        tab.tab_revision,
+        tab.session_revision,
+        tab.project_revision,
+        tab.runtime_revision,
+        router.snapshot().command_revision,
+    )
+    router._remember_diagnostic_target(target)
+    return target
+
+
+def _workspace_correlation_is_late(
+    state: WorkspaceState,
+    correlation: _WorkspaceDiagnosticCorrelation,
+    *,
+    boundary_active: bool,
+) -> bool:
+    if not boundary_active or state.status is WorkspaceStatus.CLOSED:
+        return True
+    target = correlation.target
+    if target is not None and not any(
+        tab.tab_id == target.tab_id
+        and tab.session_id == target.session_id
+        and tab.runtime_id == target.runtime_id
+        and tab.runtime_generation == target.runtime_generation
+        for tab in state.tabs
+    ):
+        return True
+    if correlation.operation_id is not None and not any(
+        operation.operation_id == correlation.operation_id
+        for operation in state.operations
+    ):
+        return True
+    return False
 
 
 __all__ = ["WorkspaceWindow"]
