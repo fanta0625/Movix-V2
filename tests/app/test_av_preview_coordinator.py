@@ -171,6 +171,45 @@ def test_gap_with_future_linked_audio_keeps_audio_master_and_submits_silence() -
     assert all(set(block.payload) <= {0} for block in harness.device.queued_blocks)
 
 
+def test_single_audio_contribution_requests_the_existing_decoder_once() -> None:
+    harness = _linked_harness(duration=Time(1, 5))
+
+    state = harness.coordinator.play()
+
+    assert state.playback_status is PlaybackStatus.BUFFERING
+    assert state.error is None
+    assert len(harness.audio_decoder.requests) == 1
+    assert harness.device.accepted_blocks == ()
+
+
+def test_multiple_preview_audio_contributions_fail_before_decoder_or_pcm_io(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import movix.app.av_preview as implementation
+
+    harness = _linked_harness()
+    original = implementation._preview_audio_contributions
+
+    def multiple(resolution):
+        contributions = original(resolution)
+        return contributions + contributions if contributions else contributions
+
+    monkeypatch.setattr(
+        implementation,
+        "_preview_audio_contributions",
+        multiple,
+    )
+
+    state = harness.coordinator.play()
+
+    assert state.playback_status is PlaybackStatus.ERROR
+    assert state.error is not None
+    assert state.error.code == "playback_plan_invalid"
+    assert harness.audio_decoder.requests == ()
+    assert harness.device.accepted_blocks == ()
+    assert all(effect[0] not in {"write", "start"} for effect in harness.device.effects)
+
+
 def test_audio_master_crosses_gap_to_linked_content_in_one_epoch() -> None:
     scenario = make_linked_av_scenario(
         source_rate=None,

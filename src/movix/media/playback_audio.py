@@ -137,6 +137,14 @@ class DecodedAudioSegment:
         object.__setattr__(self, "blocks", blocks)
 
 
+@dataclass(frozen=True, slots=True)
+class _ExactAudioDecodeResult:
+    window: AudioSampleWindow
+    phase_time_base: Fraction
+    first_rebased_input_time: Time | None
+    blocks: tuple[DecodedPCMBlock, ...]
+
+
 class AudioDecodeCancelled(Exception):
     """Cooperative cancellation marker; never exposed as a media failure."""
 
@@ -192,53 +200,26 @@ def decode_audio_with_pyav(
             video_binding,
         )
         _validate_saved_presentation_offset(request, audio_first, video_first)
-        window = resolve_audio_sample_window(
-            timeline_range=request.timeline_range,
-            source_range=request.source_range,
-            source_sample_rate=source_rate,
-            output_spec=request.output_spec,
-        )
-        phase_time_base = _phase_time_base(
-            request,
-            audio_first,
-            source_rate=source_rate,
-            stream_time_base=_stream_time_base(audio_stream, audio_binding),
-        )
-        if window.output_frame_count == 0:
-            return DecodedAudioSegment(
-                window=window,
-                physical_first_presentation_time=audio_first,
-                linked_video_first_presentation_time=video_first,
-                phase_time_base=phase_time_base,
-                first_rebased_input_time=None,
-                blocks=(),
-            )
-
-        _seek_audio(container, audio_stream, audio_first + request.source_range.start)
-        payload, first_rebased = _decode_resampled_payload(
+        decoded = _decode_exact_audio_stream_with_pyav(
             av=av,
             container=container,
-            stream=audio_stream,
-            request=request,
-            window=window,
-            physical_first=audio_first,
-            phase_time_base=phase_time_base,
-            source_rate=source_rate,
-            cancelled=is_cancelled,
-        )
-        blocks = _split_payload(
-            payload,
-            window=window,
+            audio_stream=audio_stream,
+            audio_binding=audio_binding,
+            physical_first_presentation_time=audio_first,
+            source_sample_rate=source_rate,
+            timeline_range=request.timeline_range,
+            source_range=request.source_range,
             output_spec=request.output_spec,
             block_target=request.block_target,
+            cancelled=is_cancelled,
         )
         return DecodedAudioSegment(
-            window=window,
+            window=decoded.window,
             physical_first_presentation_time=audio_first,
             linked_video_first_presentation_time=video_first,
-            phase_time_base=phase_time_base,
-            first_rebased_input_time=first_rebased,
-            blocks=blocks,
+            phase_time_base=decoded.phase_time_base,
+            first_rebased_input_time=decoded.first_rebased_input_time,
+            blocks=decoded.blocks,
         )
     except AudioDecodeCancelled:
         raise
@@ -260,25 +241,96 @@ def decode_audio_with_pyav(
         container.close()
 
 
+def _decode_exact_audio_stream_with_pyav(
+    *,
+    av: Any,
+    container: Any,
+    audio_stream: Any,
+    audio_binding: ContainerStreamBinding,
+    physical_first_presentation_time: Time,
+    source_sample_rate: int,
+    timeline_range: TimeRange,
+    source_range: TimeRange,
+    output_spec: AudioOutputSpec,
+    block_target: Time,
+    cancelled: Callable[[], bool],
+) -> _ExactAudioDecodeResult:
+    """Execute one preselected exact Audio Stream."""
+    window = resolve_audio_sample_window(
+        timeline_range=timeline_range,
+        source_range=source_range,
+        source_sample_rate=source_sample_rate,
+        output_spec=output_spec,
+    )
+    phase_time_base = _phase_time_base(
+        timeline_range=timeline_range,
+        source_range=source_range,
+        physical_first_presentation_time=physical_first_presentation_time,
+        source_sample_rate=source_sample_rate,
+        output_spec=output_spec,
+        stream_time_base=_stream_time_base(audio_stream, audio_binding),
+    )
+    if window.output_frame_count == 0:
+        return _ExactAudioDecodeResult(
+            window=window,
+            phase_time_base=phase_time_base,
+            first_rebased_input_time=None,
+            blocks=(),
+        )
+
+    _seek_audio(
+        container,
+        audio_stream,
+        physical_first_presentation_time + source_range.start,
+    )
+    payload, first_rebased = _decode_resampled_payload(
+        av=av,
+        container=container,
+        stream=audio_stream,
+        timeline_range=timeline_range,
+        source_range=source_range,
+        output_spec=output_spec,
+        window=window,
+        physical_first_presentation_time=physical_first_presentation_time,
+        phase_time_base=phase_time_base,
+        source_sample_rate=source_sample_rate,
+        cancelled=cancelled,
+    )
+    blocks = _split_payload(
+        payload,
+        window=window,
+        output_spec=output_spec,
+        block_target=block_target,
+    )
+    return _ExactAudioDecodeResult(
+        window=window,
+        phase_time_base=phase_time_base,
+        first_rebased_input_time=first_rebased,
+        blocks=blocks,
+    )
+
+
 def _decode_resampled_payload(
     *,
     av: Any,
     container: Any,
     stream: Any,
-    request: PyAVAudioDecodeRequest,
+    timeline_range: TimeRange,
+    source_range: TimeRange,
+    output_spec: AudioOutputSpec,
     window: AudioSampleWindow,
-    physical_first: Time,
+    physical_first_presentation_time: Time,
     phase_time_base: Fraction,
-    source_rate: int,
+    source_sample_rate: int,
     cancelled: Callable[[], bool],
 ) -> tuple[bytes, Time]:
-    output_format = _pyav_output_format(request.output_spec.sample_format)
-    output_layout = "mono" if request.output_spec.channel_count == 1 else "stereo"
+    output_format = _pyav_output_format(output_spec.sample_format)
+    output_layout = "mono" if output_spec.channel_count == 1 else "stereo"
     try:
         resampler = av.AudioResampler(
             format=output_format,
             layout=output_layout,
-            rate=request.output_spec.sample_rate,
+            rate=output_spec.sample_rate,
         )
     except Exception as error:
         raise _media_error(
@@ -286,10 +338,10 @@ def _decode_resampled_payload(
             f"Unable to create audio resampler: {error}",
         ) from error
 
-    physical_start = physical_first + request.source_range.start
-    physical_end = physical_first + request.source_range.end
+    physical_start = physical_first_presentation_time + source_range.start
+    physical_end = physical_first_presentation_time + source_range.end
     preroll = Time(1, 10)
-    decode_start = max(physical_first, physical_start - preroll)
+    decode_start = max(physical_first_presentation_time, physical_start - preroll)
     decode_end = physical_end + preroll
     output_parts: list[tuple[int, bytes]] = []
     previous_start: Fraction | None = None
@@ -309,7 +361,7 @@ def _decode_resampled_payload(
                 if (
                     isinstance(frame_rate, bool)
                     or not isinstance(frame_rate, int)
-                    or frame_rate != source_rate
+                    or frame_rate != source_sample_rate
                     or isinstance(samples, bool)
                     or not isinstance(samples, int)
                     or samples <= 0
@@ -319,7 +371,7 @@ def _decode_resampled_payload(
                         "Decoded audio frame rate/sample count is invalid",
                         details={
                             "frame_sample_rate": frame_rate,
-                            "stream_sample_rate": source_rate,
+                            "stream_sample_rate": source_sample_rate,
                             "samples": samples,
                         },
                     )
@@ -331,7 +383,7 @@ def _decode_resampled_payload(
                         details={"channel_count": channel_count},
                     )
                 physical_fraction = physical_time.to_fraction()
-                frame_end = physical_fraction + Fraction(samples, source_rate)
+                frame_end = physical_fraction + Fraction(samples, source_sample_rate)
                 if previous_start is not None and physical_fraction <= previous_start:
                     raise _media_error(
                         "media_audio_pts_discontinuity",
@@ -354,8 +406,9 @@ def _decode_resampled_payload(
                     reached_end = True
                     break
 
-                rebased = request.timeline_range.start + (
-                    (physical_time - physical_first) - request.source_range.start
+                rebased = timeline_range.start + (
+                    (physical_time - physical_first_presentation_time)
+                    - source_range.start
                 )
                 rebased_pts = rebased.to_fraction() / phase_time_base
                 if rebased_pts.denominator != 1:
@@ -382,7 +435,7 @@ def _decode_resampled_payload(
                 _collect_output_frames(
                     outputs,
                     output_parts,
-                    output_spec=request.output_spec,
+                    output_spec=output_spec,
                 )
             if reached_end:
                 break
@@ -402,7 +455,7 @@ def _decode_resampled_payload(
         _collect_output_frames(
             flushed,
             output_parts,
-            output_spec=request.output_spec,
+            output_spec=output_spec,
         )
     except MediaError:
         raise
@@ -418,7 +471,7 @@ def _decode_resampled_payload(
         output_parts,
         output_start=window.output_start_frame,
         output_end=window.output_end_frame,
-        bytes_per_frame=_bytes_per_output_frame(request.output_spec),
+        bytes_per_frame=_bytes_per_output_frame(output_spec),
     )
     return payload, first_rebased
 
@@ -530,19 +583,21 @@ def _split_payload(
 
 
 def _phase_time_base(
-    request: PyAVAudioDecodeRequest,
-    physical_first: Time,
     *,
-    source_rate: int,
+    timeline_range: TimeRange,
+    source_range: TimeRange,
+    physical_first_presentation_time: Time,
+    source_sample_rate: int,
+    output_spec: AudioOutputSpec,
     stream_time_base: Fraction,
 ) -> Fraction:
     denominators = (
-        request.timeline_range.start.to_fraction().denominator,
-        request.source_range.start.to_fraction().denominator,
-        physical_first.to_fraction().denominator,
+        timeline_range.start.to_fraction().denominator,
+        source_range.start.to_fraction().denominator,
+        physical_first_presentation_time.to_fraction().denominator,
         stream_time_base.denominator,
-        source_rate,
-        request.output_spec.sample_rate,
+        source_sample_rate,
+        output_spec.sample_rate,
     )
     denominator = lcm(*denominators)
     if denominator > 2_147_483_647:

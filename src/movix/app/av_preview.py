@@ -40,6 +40,7 @@ from .playback import (
 from ._program_preview import _ProgramPreviewProjection
 from .preview import _align_to_edit_rate
 from .preview_audio import (
+    PreviewAudioResolution,
     ResolvedPreviewAudioContent,
     ResolvedPreviewAudioSilence,
     ResolvedPreviewOutsideTimeline,
@@ -69,6 +70,19 @@ _PORT_PLAYBACK_TYPED_CODES = {
     (PlaybackErrorKind.PLAYBACK, "playback_clock_invalid"),
     (PlaybackErrorKind.PLAYBACK, "playback_device_epoch_mismatch"),
 }
+
+
+def _preview_audio_contributions(
+    resolution: PreviewAudioResolution,
+) -> tuple[ResolvedPreviewAudioContent, ...]:
+    if isinstance(resolution, ResolvedPreviewAudioContent):
+        return (resolution,)
+    if isinstance(
+        resolution,
+        (ResolvedPreviewAudioSilence, ResolvedPreviewOutsideTimeline),
+    ):
+        return ()
+    raise TypeError("Preview audio resolution has an unsupported value")
 
 
 class AVPreviewCoordinator:
@@ -969,7 +983,41 @@ class AVPreviewCoordinator:
                     "Audio preview plan returned an unsupported segment",
                 )
                 return
-            range_end = min(resolution.timeline_range.end, target)
+            contributions = _preview_audio_contributions(resolution)
+            if len(contributions) > 1:
+                self._set_error(
+                    PlaybackErrorKind.PLAYBACK,
+                    "playback_plan_invalid",
+                    "Audio preview requires a mixer for multiple contributions",
+                )
+                return
+            if not contributions and not isinstance(
+                resolution,
+                ResolvedPreviewAudioSilence,
+            ):
+                self._set_error(
+                    PlaybackErrorKind.PLAYBACK,
+                    "playback_plan_invalid",
+                    "Audio preview content did not produce one contribution",
+                )
+                return
+            if contributions and not isinstance(
+                resolution,
+                ResolvedPreviewAudioContent,
+            ):
+                self._set_error(
+                    PlaybackErrorKind.PLAYBACK,
+                    "playback_plan_invalid",
+                    "Audio preview silence produced a contribution",
+                )
+                return
+            content = contributions[0] if contributions else None
+            range_end = min(
+                content.timeline_range.end
+                if content is not None
+                else resolution.timeline_range.end,
+                target,
+            )
             if range_end <= self._buffer_cursor:
                 self._set_error(
                     PlaybackErrorKind.PLAYBACK,
@@ -1017,7 +1065,8 @@ class AVPreviewCoordinator:
                 )
                 continue
 
-            if resolution.binding is None:
+            assert content is not None
+            if content.binding is None:
                 self._set_error(
                     PlaybackErrorKind.MEDIA,
                     "media_binding_missing",
@@ -1025,7 +1074,7 @@ class AVPreviewCoordinator:
                 )
                 return
             source_range = TimeRange(
-                resolution.source_range.start,
+                content.source_range.start,
                 segment_range.duration,
             )
             self._audio_request_sequence += 1
@@ -1033,22 +1082,22 @@ class AVPreviewCoordinator:
                 generation=self._generation,
                 device_epoch=self._device_epoch,
                 request_id=self._audio_request_sequence,
-                timeline_id=resolution.timeline_id,
+                timeline_id=content.timeline_id,
                 timeline_range=segment_range,
-                link_id=resolution.link_id,
-                clip_id=resolution.clip_id,
-                asset_id=resolution.asset_id,
-                stream_id=resolution.stream_id,
-                linked_video_stream_id=resolution.linked_video_stream_id,
-                media_target=resolution.media_target,
+                link_id=content.link_id,
+                clip_id=content.clip_id,
+                asset_id=content.asset_id,
+                stream_id=content.stream_id,
+                linked_video_stream_id=content.linked_video_stream_id,
+                media_target=content.media_target,
                 source_range=source_range,
-                presentation_offset=resolution.presentation_offset,
+                presentation_offset=content.presentation_offset,
                 linked_video_presentation_offset=(
-                    resolution.linked_video_presentation_offset
+                    content.linked_video_presentation_offset
                 ),
-                declared_sample_rate=resolution.declared_sample_rate,
-                binding=resolution.binding,
-                linked_video_binding=resolution.linked_video_binding,
+                declared_sample_rate=content.declared_sample_rate,
+                binding=content.binding,
+                linked_video_binding=content.linked_video_binding,
                 output_spec=self._audio_device.output_spec,
             )
             self._pending_audio_request = request

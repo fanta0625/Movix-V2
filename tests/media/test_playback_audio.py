@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+import movix.media.playback_audio as playback_audio_module
 from movix.core import ContainerStreamBinding, StreamKind, Time, TimeRange
 from movix.media import (
     AudioDecodeCancelled,
@@ -232,6 +233,73 @@ def test_cancellation_is_not_reported_as_media_failure() -> None:
 
     with pytest.raises(AudioDecodeCancelled):
         decode_audio_with_pyav(request, cancelled=lambda: True)
+
+
+def test_linked_admission_calls_exact_audio_execution_once_after_validation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    request = _multistream_request(
+        audio_index=1,
+        audio_format_id=2,
+        video_index=0,
+        video_format_id=1,
+        source_rate=48_000,
+        timeline_start=Time(1, 96_000),
+        source_start=Time(1, 96_000),
+        duration=Time(1, 96_000),
+    )
+    window = playback_audio_module.resolve_audio_sample_window(
+        timeline_range=request.timeline_range,
+        source_range=request.source_range,
+        source_sample_rate=48_000,
+        output_spec=request.output_spec,
+    )
+    calls: list[dict[str, object]] = []
+
+    def execute_exact_audio(
+        **kwargs: object,
+    ) -> playback_audio_module._ExactAudioDecodeResult:
+        calls.append(kwargs)
+        return playback_audio_module._ExactAudioDecodeResult(
+            window=window,
+            phase_time_base=Time(1, 48_000).to_fraction(),
+            first_rebased_input_time=None,
+            blocks=(),
+        )
+
+    monkeypatch.setattr(
+        playback_audio_module,
+        "_decode_exact_audio_stream_with_pyav",
+        execute_exact_audio,
+    )
+
+    decoded = decode_audio_with_pyav(request)
+
+    assert len(calls) == 1
+    assert set(calls[0]) == {
+        "av",
+        "container",
+        "audio_stream",
+        "audio_binding",
+        "physical_first_presentation_time",
+        "source_sample_rate",
+        "timeline_range",
+        "source_range",
+        "output_spec",
+        "block_target",
+        "cancelled",
+    }
+    assert calls[0]["audio_binding"] == request.binding
+    assert getattr(calls[0]["audio_stream"], "index") == 1
+    assert decoded.physical_first_presentation_time == Time.zero()
+    assert decoded.linked_video_first_presentation_time == Time.zero()
+
+    mismatched = _replace_request(request, presentation_offset=Time(1, 4))
+    with pytest.raises(MediaError) as raised:
+        decode_audio_with_pyav(mismatched)
+
+    assert raised.value.code == "media_presentation_offset_mismatch"
+    assert len(calls) == 1
 
 
 def test_zero_output_window_returns_empty_without_resampler_loop() -> None:

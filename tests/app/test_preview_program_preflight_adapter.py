@@ -4,6 +4,7 @@ from dataclasses import replace
 
 import pytest
 
+import movix.app.preview_preflight as preview_preflight
 from movix.app import (
     build_media_observation_batch_plan,
     evaluate_preview_program_preflight,
@@ -20,6 +21,7 @@ from movix.preflight import (
     ProgramPreflightBlockedCode,
     ProgramPreflightReady,
 )
+from movix.program import ProgramCapabilityKind
 
 from tests.preflight.expected_media_support import (
     expected_media_baseline,
@@ -75,6 +77,33 @@ def test_complete_observation_is_ready_without_mutating_project(
     assert result.program is result.result.program
     assert result.program.correlation.project_id == project.id
     assert create_project_semantic_snapshot(project) == before
+
+
+def test_unadvertised_preview_capability_is_typed_blocked_without_exception(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    unsupported = ProgramCapabilityKind.VIDEO_DECODE_EXACT_STREAM
+    monkeypatch.setattr(
+        preview_preflight,
+        "_PREVIEW_SUPPORTED_CAPABILITIES",
+        frozenset(
+            preview_preflight._PREVIEW_SUPPORTED_CAPABILITIES - {unsupported}
+        ),
+    )
+    project, asset = project_with_video(
+        project_id="project-preview-capability",
+        expected_baseline=None,
+    )
+
+    result = _evaluate(project, observed(asset))
+
+    assert isinstance(result.result, ProgramPreflightBlocked)
+    assert result.program is None
+    assert any(
+        issue.code is ProgramPreflightBlockedCode.CAPABILITY_UNSUPPORTED
+        and issue.requirement.kind is unsupported
+        for issue in result.result.issues
+    )
 
 
 @pytest.mark.parametrize(

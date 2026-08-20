@@ -565,6 +565,15 @@ def _iter_audio_blocks(
     partition = _AudioBlockPartitionValidator(request.plan.audio_frame_count)
     block_size = request.execution_policy.audio_block_frames
     for segment in request.plan.segments:
+        contributions = _audio_contributions_for_segment(segment)
+        if len(contributions) > 1:
+            raise _export_backend_error(
+                ExportBackendErrorCode.BACKEND_UNEXPECTED,
+                "Export audio requires a mixer for multiple contributions",
+                ExportPhase.RENDER,
+                details={"contribution_count": len(contributions)},
+            )
+        source = contributions[0] if contributions else None
         start = segment.audio_output_window.start_frame
         end = segment.audio_output_window.end_frame
         while start < end:
@@ -572,11 +581,11 @@ def _iter_audio_blocks(
             block_end = min(start + block_size, end)
             descriptor = AudioBlockDescriptor(start, block_end - start)
             partition.accept(descriptor)
-            if segment.audio is None:
+            if source is None:
                 payload = bytes(descriptor.sample_count * 4)
             else:
                 _revalidate_target(
-                    segment.audio.media_target,
+                    source.media_target,
                     request,
                     observer,
                     baselines,
@@ -584,7 +593,7 @@ def _iter_audio_blocks(
                 )
                 payload = _decode_audio_chunk(
                     segment,
-                    segment.audio,
+                    source,
                     descriptor,
                     cancelled,
                 )
@@ -601,6 +610,14 @@ def _iter_audio_blocks(
             yield _BufferedAudio(descriptor, bytes(descriptor.sample_count * 4))
             start = block_end
     partition.finish()
+
+
+def _audio_contributions_for_segment(
+    segment: RenderSegment,
+) -> tuple[AudioRenderSource, ...]:
+    if segment.audio is None:
+        return ()
+    return (segment.audio,)
 
 
 class _VideoSegmentSession:

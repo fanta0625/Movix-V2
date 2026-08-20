@@ -110,20 +110,17 @@ def evaluate_preview_program_preflight(
 def _preview_capability_evidence(
     program: ProgramEvaluationSuccess,
 ) -> tuple[ProgramCapabilityEvidence, ...]:
-    unknown = tuple(
-        requirement.kind
-        for requirement in program.capability_requirements
-        if requirement.kind not in _PREVIEW_SUPPORTED_CAPABILITIES
-    )
-    if unknown:
-        raise ValueError(f"Preview executor has no evidence for: {unknown!r}")
     return tuple(
         ProgramCapabilityEvidence(
             requirement,
             CapabilityEvidenceScope.REALTIME,
             _PREVIEW_EXECUTOR_ID,
             _PREVIEW_EXECUTOR_REVISION,
-            CapabilitySupport.SUPPORTED,
+            (
+                CapabilitySupport.SUPPORTED
+                if requirement.kind in _PREVIEW_SUPPORTED_CAPABILITIES
+                else CapabilitySupport.UNSUPPORTED
+            ),
         )
         for requirement in program.capability_requirements
     )

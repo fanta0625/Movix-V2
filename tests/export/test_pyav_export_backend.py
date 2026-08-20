@@ -31,6 +31,7 @@ from movix.export import (
     ExportPresetId,
     ExportBackendRequest,
     ExportChromaSubsampling,
+    ExecutionPolicy,
     H264_MF_SOFTWARE_CANDIDATE_V1,
     LIBX264_REFERENCE_V1,
     PyAVSourceRevisionObserver,
@@ -747,6 +748,142 @@ def test_long_timeline_audio_descriptor_validation_keeps_constant_state(
 
     assert seen == block_count
     assert maximum <= 2
+
+
+def test_audio_contribution_projection_preserves_zero_and_single_routes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import movix.export._pyav_backend as implementation
+
+    project, timeline_id = make_backend_project(duration=Time(1, 25))
+    request = make_backend_request(project, timeline_id, Path("unused.mp4"))
+    segment = request.plan.segments[0]
+    assert segment.audio is not None
+
+    assert implementation._audio_contributions_for_segment(
+        SimpleNamespace(audio=None)
+    ) == ()
+    assert implementation._audio_contributions_for_segment(segment) == (
+        segment.audio,
+    )
+
+    decode_calls = []
+    monkeypatch.setattr(
+        implementation,
+        "_revalidate_target",
+        lambda *args, **kwargs: None,
+    )
+
+    def decode(segment, source, descriptor, cancelled):
+        decode_calls.append((segment, source, descriptor))
+        return bytes(descriptor.sample_count * 4)
+
+    monkeypatch.setattr(implementation, "_decode_audio_chunk", decode)
+    request = replace(
+        request,
+        execution_policy=ExecutionPolicy(
+            audio_block_frames=request.plan.audio_frame_count,
+        ),
+    )
+
+    blocks = tuple(
+        implementation._iter_audio_blocks(
+            request,
+            SimpleNamespace(),
+            {},
+            lambda: False,
+        )
+    )
+
+    assert len(decode_calls) == 1
+    assert decode_calls[0][1] is segment.audio
+    assert all(set(block.payload) <= {0} for block in blocks)
+
+
+def test_zero_audio_contribution_emits_existing_silence() -> None:
+    import movix.export._pyav_backend as implementation
+
+    block_count = 4
+    request = SimpleNamespace(
+        execution_policy=SimpleNamespace(audio_block_frames=2),
+        plan=SimpleNamespace(
+            segments=(
+                SimpleNamespace(
+                    audio_output_window=SimpleNamespace(
+                        start_frame=0,
+                        end_frame=block_count,
+                    ),
+                    audio=None,
+                ),
+            ),
+            audio_padding_window=None,
+            audio_frame_count=block_count,
+        ),
+    )
+
+    blocks = tuple(
+        implementation._iter_audio_blocks(
+            request,
+            SimpleNamespace(),
+            {},
+            lambda: False,
+        )
+    )
+
+    assert len(blocks) == 2
+    assert all(set(block.payload) <= {0} for block in blocks)
+
+
+def test_multiple_export_audio_contributions_fail_before_backend_audio_io(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import movix.export._pyav_backend as implementation
+
+    calls = {"revalidate": 0, "decode": 0}
+
+    def revalidate(*args, **kwargs):
+        calls["revalidate"] += 1
+
+    def decode(*args, **kwargs):
+        calls["decode"] += 1
+        return b""
+
+    monkeypatch.setattr(implementation, "_revalidate_target", revalidate)
+    monkeypatch.setattr(implementation, "_decode_audio_chunk", decode)
+    monkeypatch.setattr(
+        implementation,
+        "_audio_contributions_for_segment",
+        lambda segment: (object(), object()),
+    )
+    request = SimpleNamespace(
+        execution_policy=SimpleNamespace(audio_block_frames=2),
+        plan=SimpleNamespace(
+            segments=(
+                SimpleNamespace(
+                    audio_output_window=SimpleNamespace(
+                        start_frame=0,
+                        end_frame=4,
+                    ),
+                    audio=None,
+                ),
+            ),
+            audio_padding_window=None,
+            audio_frame_count=4,
+        ),
+    )
+
+    with pytest.raises(ExportBackendError) as raised:
+        next(
+            implementation._iter_audio_blocks(
+                request,
+                SimpleNamespace(),
+                {},
+                lambda: False,
+            )
+        )
+
+    assert raised.value.code is ExportBackendErrorCode.BACKEND_UNEXPECTED
+    assert calls == {"revalidate": 0, "decode": 0}
 
 
 @pytest.mark.parametrize("phase", tuple(ExportPhase))

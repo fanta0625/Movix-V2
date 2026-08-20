@@ -108,20 +108,17 @@ def evaluate_export_program_preflight(
 def _export_capability_evidence(
     program: ProgramEvaluationSuccess,
 ) -> tuple[ProgramCapabilityEvidence, ...]:
-    unknown = tuple(
-        requirement.kind
-        for requirement in program.capability_requirements
-        if requirement.kind not in _EXPORT_SUPPORTED_CAPABILITIES
-    )
-    if unknown:
-        raise ValueError(f"Export executor has no evidence for: {unknown!r}")
     return tuple(
         ProgramCapabilityEvidence(
             requirement,
             CapabilityEvidenceScope.OFFLINE,
             _EXPORT_EXECUTOR_ID,
             _EXPORT_EXECUTOR_REVISION,
-            CapabilitySupport.SUPPORTED,
+            (
+                CapabilitySupport.SUPPORTED
+                if requirement.kind in _EXPORT_SUPPORTED_CAPABILITIES
+                else CapabilitySupport.UNSUPPORTED
+            ),
         )
         for requirement in program.capability_requirements
     )
