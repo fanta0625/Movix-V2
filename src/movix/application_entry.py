@@ -2483,6 +2483,7 @@ _G2B_OPERATION_REQUIRED_FIELDS = {
     b"category",
     b"owner",
     b"code",
+    b"reason",
     b"phase",
     b"lifecycle",
     b"late_discarded",
@@ -2503,6 +2504,16 @@ _G2B_OPERATION_REQUIRED_FIELDS = {
     b"project",
     b"project_revision",
     b"command_revision",
+}
+_G2B_PATH_IDENTITY_REASONS = {
+    b"identity_inspection_failed",
+    b"path_normalization_failed",
+    b"path_resolution_failed",
+    b"parent_resolution_failed",
+    b"parent_identity_failed",
+    b"directory_case_rule_unavailable",
+    b"directory_case_rule_invalid",
+    b"target_identity_failed",
 }
 _G2B_CAUGHT_REQUIRED_FIELDS = {
     b"run",
@@ -2626,6 +2637,11 @@ def _is_workspace_operation_projection(projection: bytes) -> bool:
     }:
         return False
     if fields[b"command"] not in _G2B_COMMANDS:
+        return False
+    if fields[b"code"] == b"workspace_path_identity_unavailable":
+        if fields[b"reason"] not in _G2B_PATH_IDENTITY_REASONS:
+            return False
+    elif fields[b"reason"] != b"-":
         return False
     if not _g2b_operation_matrix(fields):
         return False

@@ -103,14 +103,10 @@ def _plan_to_json(plan: object, inspect_frames: list[int]) -> dict[str, Any]:
                 "video_clip_id": (
                     segment.video.clip_id if segment.video is not None else None
                 ),
-                "audio_clip_id": (
-                    segment.audio.clip_id if segment.audio is not None else None
-                ),
-                "audio_silence_reason": (
-                    segment.audio_silence_reason.value
-                    if segment.audio_silence_reason is not None
-                    else None
-                ),
+                "audio_contribution_clip_ids": [
+                    contribution.clip_id
+                    for contribution in segment.audio_contributions
+                ],
                 "audio_window": [
                     segment.audio_output_window.start_frame,
                     segment.audio_output_window.end_frame,

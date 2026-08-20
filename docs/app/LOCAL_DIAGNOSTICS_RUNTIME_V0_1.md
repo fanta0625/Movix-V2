@@ -1342,3 +1342,25 @@ Playback Debug bytes 必须交给既有 `_TerminalCapability` 的独立 playback
 用户随后在可交互 Windows 环境通过正式 `movix` 与 `movix --debug` A-D smoke。Debug run `377f463d34ab4792aef34891d94f336a` 的正式 file sink 逐值记录 `ordinal=1 runtime_started` 与 `ordinal=2 runtime_stopped`，进程正常退出；终端出现的 `av_preview_controller.py:240` PySide disconnect warning 与 §19、Application Entry §14.10 已登记的既有非阻塞 cleanup 噪声一致，不是 Diagnostics event、raw traceback、fatal 路径或 terminal failure。
 
 本接受不扩大为完整 Diagnostics Product、完整 Preview/Export/Theme Product、Linux、完整 `PySide6>=6.8,<7.0` 矩阵、手动日志清理、上传、遥测、诊断包或 Recovery/Delivery summary。G2D-G2G consumer 路径之外的旧 `str(error)` 站点仍为 `DEFERRED`；不得把本接受表述为全仓 raw logging 清零。没有公共 API、schema、第二 observer/runtime/writer/redactor、root logging handler、fallback、Project mutation 或新的 Product 路线。
+
+## 39. `REPAIR-CONTRACT-WORKSPACE-PATH-IDENTITY-REASON-001` Accepted（2026-08-21）
+
+本修复因正式`movix --debug PATH_TO_PROJECT`出现`workspace_path_identity_unavailable`但Debug只保留顶层code、无法区分失败阶段而`REOPEN` §31.1与§33中该单一operation row。用户可见拒绝、UI文案、Workspace fail-closed path identity规则、其他G2B family及四profile隐私边界均不改变。
+
+`workspace_operation_failure` Debug header在`continuation`后新增且必须恰好一次包含`reason`。除`workspace_path_identity_unavailable`外，所有operation row固定`reason=-`；该path row只允许以下封闭、安全、无路径/消息的阶段码：
+
+```text
+identity_inspection_failed path_normalization_failed path_resolution_failed
+parent_resolution_failed parent_identity_failed directory_case_rule_unavailable
+directory_case_rule_invalid target_identity_failed
+```
+
+未知reason、WinError/errno文本、异常类型名、完整路径、raw message、`repr`、provider/OS文本或任意自由值必须由runtime intake或Application Entry整体拒绝。File、View、Details、Copy不增加`reason`；普通UI仍只映射稳定`workspace_path_identity_unavailable`。Debug只投影owner已经归一化的阶段码，不接收异常实例、chain或frame，也不创建第二observer/runtime/writer/redactor。
+
+路径身份实现继续在无法证明时拒绝，不得假定Windows目录一定大小写不敏感、不得重试后静默降级。Win32目录case-rule查询必须以pointer-sized`HANDLE`签名关闭每个成功打开的目录handle；这只修复native handle生命周期，不改变identity算法、Project/history/dirty/revision、Workspace transaction、公开API或持久schema。
+
+### 39.1 同一正式命令的后续根因澄清（2026-08-21）
+
+对用户原始`av_sync_preview_project.movix.json`进行owner级精确复现后，确认该次拒绝发生在物理identity port之前：Workspace把Open source误用了New/Save As的规范`.movix`目标校验，再把该`ValueError`错误归类为`workspace_path_identity_unavailable`。因此§39的Win32 handle修复与阶段reason仍是有效的资源/诊断返修，但不能被表述为已证明该次用户事件由Win32 case-rule查询造成。
+
+现行修复按既有v0.4-only Contract恢复边界：Open接收绝对现有普通文件，再由唯一reader按内容严格要求`schema == "movix.project.v0.4"`；文件名可为技术fixture使用的`.movix.json`。New与Save As继续只产生规范`.movix`目标。路径参数本身非法时使用既有`workspace_path_invalid`，只有进入物理identity port后无法建立身份才使用`workspace_path_identity_unavailable`及§39的封闭`reason`。这不增加legacy schema、fallback reader、第二path owner或公开API。

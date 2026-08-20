@@ -1,8 +1,9 @@
 # ExportPlan v0.1 vectors
 
 这些 JSON 文档使用语言无关 schema `movix.export_plan.vector.v0.1` 固定
-Movix v0.11.1 的 preset、节目 partition、绝对视频/音频 grid 与 frame target
-可观察结果。
+当前 preset、Program partition、绝对视频/音频 grid、ordered audio
+contributions 与 frame target 可观察结果。零贡献写空数组，一项逐值保留；
+向量不从 `AVClipLink` 重新选择音频。
 
 向量内嵌由当前writer生成的规范`movix.project.v0.4`输入，并由唯一v0.4 reader
 直接读取；ExportPlan本身不进入Project JSON。Python适配器位于

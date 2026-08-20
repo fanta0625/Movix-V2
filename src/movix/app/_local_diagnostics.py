@@ -91,6 +91,18 @@ _WORKSPACE_OPERATION_COMMANDS = frozenset(
         "application.exit",
     }
 )
+_WORKSPACE_PATH_IDENTITY_REASONS = frozenset(
+    {
+        "identity_inspection_failed",
+        "path_normalization_failed",
+        "path_resolution_failed",
+        "parent_resolution_failed",
+        "parent_identity_failed",
+        "directory_case_rule_unavailable",
+        "directory_case_rule_invalid",
+        "target_identity_failed",
+    }
+)
 _WORKSPACE_EFFECT_COMMANDS = {
     "set_export_panel_visible": "export.open_panel",
     "activate_light_theme": "view.theme_light",
@@ -549,6 +561,7 @@ class _WorkspaceOperationDiagnosticContext:
     category: str
     owner: str
     code: str
+    reason: str
     phase: str
     lifecycle: str
     late_discarded: bool
@@ -1995,6 +2008,7 @@ class _WorkspaceDiagnosticsObserver:
         category: str,
         owner: str,
         code: str,
+        reason: str,
         phase: str,
         lifecycle: str,
         late_discarded: bool,
@@ -2021,6 +2035,7 @@ class _WorkspaceDiagnosticsObserver:
             category=category,
             owner=owner,
             code=code,
+            reason=reason,
             phase=phase,
             lifecycle=lifecycle,
             late_discarded=late_discarded,
@@ -2085,6 +2100,7 @@ class _WorkspaceDiagnosticsObserver:
             category=category,
             owner=None,
             code=code,
+            reason=None,
             phase=phase,
             lifecycle=lifecycle,
             late_discarded=late_discarded,
@@ -3472,6 +3488,7 @@ def _validate_workspace_operation_input(
     category: str,
     owner: str | None,
     code: str,
+    reason: str | None,
     phase: str,
     lifecycle: str,
     late_discarded: bool,
@@ -3517,9 +3534,15 @@ def _validate_workspace_operation_input(
             or origin != _WORKSPACE_ORIGIN
             or type(owner) is not str
             or owner not in {"workspace", "project_storage", "project_format", "project_session"}
+            or type(reason) is not str
         ):
             return None
-    elif owner is not None:
+        if code == "workspace_path_identity_unavailable":
+            if reason not in _WORKSPACE_PATH_IDENTITY_REASONS:
+                return None
+        elif reason != "-":
+            return None
+    elif owner is not None or reason is not None:
         return None
 
     normalized_invocation = _workspace_required_identity(invocation_id)
@@ -3688,6 +3711,7 @@ def _validate_workspace_operation_input(
         category=category,
         owner=owner or "-",
         code=code,
+        reason=reason or "-",
         phase=phase,
         lifecycle=lifecycle,
         late_discarded=late_discarded,
@@ -4242,6 +4266,7 @@ def _canonical_workspace_operation_observation(
         category=source_context.category,
         owner=source_context.owner,
         code=source_context.code,
+        reason=source_context.reason,
         phase=source_context.phase,
         lifecycle=source_context.lifecycle,
         late_discarded=source_context.late_discarded,
@@ -5624,8 +5649,13 @@ def _validate_workspace_operation_context(
             context.command,
         ):
             raise ValueError("Workspace operation diagnostics matrix is invalid")
+        if context.code == "workspace_path_identity_unavailable":
+            if context.reason not in _WORKSPACE_PATH_IDENTITY_REASONS:
+                raise ValueError("Workspace operation diagnostics reason is invalid")
+        elif context.reason != "-":
+            raise ValueError("Workspace operation diagnostics reason is invalid")
     else:
-        if context.owner != "-":
+        if context.owner != "-" or context.reason != "-":
             raise ValueError("Workspace caught diagnostics owner is invalid")
         row = _workspace_caught_row(context.code)
         if (
@@ -5701,6 +5731,7 @@ def _validate_workspace_operation_context(
         context.category,
         context.owner,
         context.code,
+        context.reason,
         context.phase,
         context.lifecycle,
         context.origin,
@@ -6731,6 +6762,8 @@ def _format_workspace_g2b_header(
         f"workspace_revision={context.workspace_revision} command={context.command} "
         f"continuation={field('continuation', context.continuation_id)} "
     )
+    if context.category == _WORKSPACE_OPERATION_CATEGORY:
+        values += f"reason={context.reason} "
     if context.category == _WORKSPACE_CAUGHT_CATEGORY:
         values += (
             f"effect={field('effect', context.effect_id)} effect_kind={field('effect_kind', context.effect_kind)} "

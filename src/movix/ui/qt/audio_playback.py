@@ -618,11 +618,9 @@ def _media_decode_request(
         media_path=media_path,
         timeline_range=request.timeline_range,
         source_range=request.source_range,
-        presentation_offset=request.presentation_offset,
-        linked_video_presentation_offset=request.linked_video_presentation_offset,
-        declared_sample_rate=request.declared_sample_rate,
         binding=request.binding,
-        linked_video_binding=request.linked_video_binding,
+        physical_first_presentation_time=request.physical_first_presentation_time,
+        source_sample_rate=request.source_sample_rate,
         output_spec=request.output_spec,
         block_target=block_target,
     )

@@ -52,17 +52,6 @@ class ProgramContentKind(str, Enum):
     VIDEO_AUDIO = "video_audio"
 
 
-class ProgramAudioKind(str, Enum):
-    LINKED_ORIGINAL = "linked_original"
-    CANONICAL_SILENCE = "canonical_silence"
-
-
-class ProgramSilenceReason(str, Enum):
-    PROGRAM_GAP = "program_gap"
-    VISIBLE_VIDEO_UNLINKED = "visible_video_unlinked"
-    VIDEO_ONLY_ASSET = "video_only_asset"
-
-
 class ProgramFitMode(str, Enum):
     FIT = "fit"
 
@@ -97,7 +86,7 @@ class ProgramCapabilityKind(str, Enum):
     BLACK_CANVAS_BACKGROUND = "black_canvas_background"
     VIDEO_HARD_CUT = "video_hard_cut"
     AUDIO_DECODE_EXACT_STREAM = "audio_decode_exact_stream"
-    LINKED_AUDIO_TIME_MAPPING = "linked_audio_time_mapping"
+    AUDIO_CONTRIBUTION_MIX = "audio_contribution_mix"
     CANONICAL_SILENCE = "canonical_silence"
 
 
@@ -116,8 +105,6 @@ class ProgramInvalidCode(str, Enum):
 
 
 class ProgramUnsupportedCode(str, Enum):
-    AUDIO_ONLY_PROGRAM = "audio_only_program"
-    INDEPENDENT_AUDIO_CLIP = "independent_audio_clip"
     TEXT_CLIP = "text_clip"
 
 
@@ -384,32 +371,20 @@ class ProgramVideoSpan:
 
 @dataclass(frozen=True, slots=True)
 class ProgramAudioSpan:
-    link_id: EntityId
     track_id: EntityId
     clip_id: EntityId
     source: ProgramSourceKey
-    linked_video_source: ProgramSourceKey
     timeline_range: TimeRange
     source_range: TimeRange
 
     def __post_init__(self) -> None:
-        _require_entity_id(self.link_id, field_name="link_id")
         _require_entity_id(self.track_id, field_name="track_id")
         _require_entity_id(self.clip_id, field_name="clip_id")
-        source = _require_source_key(
+        _require_source_key(
             self.source,
             field_name="source",
             kind=StreamKind.AUDIO,
         )
-        linked_video_source = _require_source_key(
-            self.linked_video_source,
-            field_name="linked_video_source",
-            kind=StreamKind.VIDEO,
-        )
-        if source.asset_id != linked_video_source.asset_id:
-            raise ValueError(
-                "linked audio and video sources must belong to the same Asset"
-            )
         timeline_range = _require_time_range(
             self.timeline_range,
             field_name="timeline_range",
@@ -425,25 +400,11 @@ class ProgramAudioSpan:
 
 
 @dataclass(frozen=True, slots=True)
-class ProgramAudioSilence:
-    timeline_range: TimeRange
-    reason: ProgramSilenceReason
-
-    def __post_init__(self) -> None:
-        _require_time_range(self.timeline_range, field_name="timeline_range")
-        if not isinstance(self.reason, ProgramSilenceReason):
-            raise TypeError("reason must be a ProgramSilenceReason")
-
-
-ProgramSegmentAudio: TypeAlias = ProgramAudioSpan | ProgramAudioSilence
-
-
-@dataclass(frozen=True, slots=True)
 class ProgramSegment:
     timeline_range: TimeRange
     content_kind: ProgramContentKind
     video: ProgramVideoSpan | None
-    audio: ProgramSegmentAudio
+    audio_contributions: tuple[ProgramAudioSpan, ...]
 
     def __post_init__(self) -> None:
         timeline_range = _require_time_range(
@@ -454,58 +415,39 @@ class ProgramSegment:
             raise TypeError("content_kind must be a ProgramContentKind")
         if self.video is not None and not isinstance(self.video, ProgramVideoSpan):
             raise TypeError("video must be a ProgramVideoSpan or None")
-        if not isinstance(self.audio, (ProgramAudioSpan, ProgramAudioSilence)):
+        if not isinstance(self.audio_contributions, tuple):
+            raise TypeError("audio_contributions must be a tuple")
+        if any(
+            not isinstance(contribution, ProgramAudioSpan)
+            for contribution in self.audio_contributions
+        ):
             raise TypeError(
-                "audio must be a ProgramAudioSpan or ProgramAudioSilence"
+                "audio_contributions must contain ProgramAudioSpan values"
             )
 
         if self.video is not None and self.video.timeline_range != timeline_range:
             raise ValueError("video timeline_range must equal segment timeline_range")
-        if self.audio.timeline_range != timeline_range:
-            raise ValueError("audio timeline_range must equal segment timeline_range")
-
-        if self.content_kind is ProgramContentKind.GAP:
-            if self.video is not None:
-                raise ValueError("GAP segment must not contain video")
-            if not isinstance(self.audio, ProgramAudioSilence) or (
-                self.audio.reason is not ProgramSilenceReason.PROGRAM_GAP
-            ):
+        for contribution in self.audio_contributions:
+            if contribution.timeline_range != timeline_range:
                 raise ValueError(
-                    "GAP segment requires PROGRAM_GAP canonical silence"
+                    "audio contribution timeline_range must equal segment "
+                    "timeline_range"
                 )
-            return
 
-        if self.content_kind is ProgramContentKind.VIDEO_ONLY:
-            if self.video is None:
-                raise ValueError("VIDEO_ONLY segment requires video")
-            if not isinstance(
-                self.audio,
-                ProgramAudioSilence,
-            ) or self.audio.reason not in (
-                ProgramSilenceReason.VISIBLE_VIDEO_UNLINKED,
-                ProgramSilenceReason.VIDEO_ONLY_ASSET,
-            ):
-                raise ValueError(
-                    "VIDEO_ONLY segment requires non-gap canonical silence"
-                )
-            return
-
-        if self.content_kind is ProgramContentKind.VIDEO_AUDIO:
-            if self.video is None or not isinstance(self.audio, ProgramAudioSpan):
-                raise ValueError(
-                    "VIDEO_AUDIO segment requires video and linked audio"
-                )
-            if self.audio.linked_video_source != self.video.source:
-                raise ValueError(
-                    "linked audio source must identify the segment video source"
-                )
-            if self.audio.track_id == self.video.track_id:
-                raise ValueError("linked audio and video must use distinct Tracks")
-            if self.audio.clip_id == self.video.clip_id:
-                raise ValueError("linked audio and video must use distinct Clips")
-            return
-
-        raise ValueError("AUDIO_ONLY success segments are not supported in v0.1")
+        expected_kind = (
+            ProgramContentKind.VIDEO_AUDIO
+            if self.video is not None and self.audio_contributions
+            else ProgramContentKind.VIDEO_ONLY
+            if self.video is not None
+            else ProgramContentKind.AUDIO_ONLY
+            if self.audio_contributions
+            else ProgramContentKind.GAP
+        )
+        if self.content_kind is not expected_kind:
+            raise ValueError(
+                "content_kind must match the optional video and audio "
+                "contributions"
+            )
 
 
 @dataclass(frozen=True, slots=True)
@@ -556,53 +498,22 @@ class ProgramInstantVideo:
 
 @dataclass(frozen=True, slots=True)
 class ProgramInstantAudio:
-    link_id: EntityId
     track_id: EntityId
     clip_id: EntityId
     source: ProgramSourceKey
-    linked_video_source: ProgramSourceKey
     program_time: Time
     source_time: Time
-    kind: ProgramAudioKind = field(
-        init=False,
-        default=ProgramAudioKind.LINKED_ORIGINAL,
-    )
 
     def __post_init__(self) -> None:
-        _require_entity_id(self.link_id, field_name="link_id")
         _require_entity_id(self.track_id, field_name="track_id")
         _require_entity_id(self.clip_id, field_name="clip_id")
-        source = _require_source_key(
+        _require_source_key(
             self.source,
             field_name="source",
             kind=StreamKind.AUDIO,
         )
-        linked_video_source = _require_source_key(
-            self.linked_video_source,
-            field_name="linked_video_source",
-            kind=StreamKind.VIDEO,
-        )
-        if source.asset_id != linked_video_source.asset_id:
-            raise ValueError(
-                "linked audio and video sources must belong to the same Asset"
-            )
         _require_non_negative_time(self.program_time, field_name="program_time")
         _require_non_negative_time(self.source_time, field_name="source_time")
-
-
-@dataclass(frozen=True, slots=True)
-class ProgramInstantSilence:
-    reason: ProgramSilenceReason
-    program_time: Time
-    kind: ProgramAudioKind = field(
-        init=False,
-        default=ProgramAudioKind.CANONICAL_SILENCE,
-    )
-
-    def __post_init__(self) -> None:
-        if not isinstance(self.reason, ProgramSilenceReason):
-            raise TypeError("reason must be a ProgramSilenceReason")
-        _require_non_negative_time(self.program_time, field_name="program_time")
 
 
 def _frame_time_at(at: Time, edit_rate: FrameRate) -> Time:
@@ -621,7 +532,7 @@ class ProgramInstantSemantics:
     state: ProgramTimeState
     content_kind: ProgramContentKind | None
     video: ProgramInstantVideo | None
-    audio: ProgramInstantAudio | ProgramInstantSilence | None
+    audio_contributions: tuple[ProgramInstantAudio, ...]
 
     def __post_init__(self) -> None:
         if not isinstance(self.header, ProgramHeader):
@@ -641,14 +552,20 @@ class ProgramInstantSemantics:
             ProgramInstantVideo,
         ):
             raise TypeError("video must be a ProgramInstantVideo or None")
-        if self.audio is not None and not isinstance(
-            self.audio,
-            (ProgramInstantAudio, ProgramInstantSilence),
+        if not isinstance(self.audio_contributions, tuple):
+            raise TypeError("audio_contributions must be a tuple")
+        if any(
+            not isinstance(contribution, ProgramInstantAudio)
+            for contribution in self.audio_contributions
         ):
             raise TypeError(
-                "audio must be a ProgramInstantAudio, ProgramInstantSilence, "
-                "or None"
+                "audio_contributions must contain ProgramInstantAudio values"
             )
+        for contribution in self.audio_contributions:
+            if contribution.program_time != at:
+                raise ValueError(
+                    "instant audio contribution program_time must equal at"
+                )
 
         self._validate_time_state(at)
         self._validate_content_combination(at)
@@ -680,9 +597,10 @@ class ProgramInstantSemantics:
             ProgramTimeState.EOS,
             ProgramTimeState.AFTER_EOS,
         ):
-            if any(
-                value is not None
-                for value in (self.content_kind, self.video, self.audio)
+            if (
+                self.content_kind is not None
+                or self.video is not None
+                or self.audio_contributions
             ):
                 raise ValueError(
                     "EMPTY/EOS/AFTER_EOS must not retain Program content"
@@ -694,58 +612,34 @@ class ProgramInstantSemantics:
                 raise ValueError("GAP state requires GAP content_kind")
             if self.video is not None:
                 raise ValueError("GAP state must not contain video")
-            if not isinstance(self.audio, ProgramInstantSilence) or (
-                self.audio.reason is not ProgramSilenceReason.PROGRAM_GAP
-            ):
-                raise ValueError("GAP state requires PROGRAM_GAP silence")
-            if self.audio.program_time != at:
-                raise ValueError("instant silence program_time must equal at")
+            if self.audio_contributions:
+                raise ValueError("GAP state must not contain audio contributions")
             return
 
-        if self.content_kind is ProgramContentKind.VIDEO_ONLY:
-            if self.video is None:
-                raise ValueError("VIDEO_ONLY content requires instant video")
-            if not isinstance(
-                self.audio,
-                ProgramInstantSilence,
-            ) or self.audio.reason not in (
-                ProgramSilenceReason.VISIBLE_VIDEO_UNLINKED,
-                ProgramSilenceReason.VIDEO_ONLY_ASSET,
-            ):
-                raise ValueError(
-                    "VIDEO_ONLY content requires non-gap canonical silence"
-                )
-            if self.audio.program_time != at:
-                raise ValueError("instant silence program_time must equal at")
-        elif self.content_kind is ProgramContentKind.VIDEO_AUDIO:
-            if self.video is None or not isinstance(
-                self.audio,
-                ProgramInstantAudio,
-            ):
-                raise ValueError(
-                    "VIDEO_AUDIO content requires instant video and linked audio"
-                )
-            if self.audio.program_time != at:
-                raise ValueError("instant audio program_time must equal at")
-            if self.audio.linked_video_source != self.video.source:
-                raise ValueError(
-                    "instant linked audio must identify the selected video source"
-                )
-            if self.audio.track_id == self.video.track_id:
-                raise ValueError("linked audio and video must use distinct Tracks")
-            if self.audio.clip_id == self.video.clip_id:
-                raise ValueError("linked audio and video must use distinct Clips")
-        else:
+        expected_kind = (
+            ProgramContentKind.VIDEO_AUDIO
+            if self.video is not None and self.audio_contributions
+            else ProgramContentKind.VIDEO_ONLY
+            if self.video is not None
+            else ProgramContentKind.AUDIO_ONLY
+            if self.audio_contributions
+            else ProgramContentKind.GAP
+        )
+        if self.content_kind is not expected_kind:
             raise ValueError(
-                "CONTENT state requires VIDEO_ONLY or VIDEO_AUDIO content"
+                "content_kind must match the optional video and audio "
+                "contributions"
             )
+        if self.content_kind is ProgramContentKind.GAP:
+            raise ValueError("CONTENT state cannot represent an empty interval")
 
-        expected_frame_time = _frame_time_at(at, self.header.edit_rate)
-        if self.video.frame_time != expected_frame_time:
-            raise ValueError(
-                "instant video frame_time must be floor(at * edit_rate) / "
-                "edit_rate"
-            )
+        if self.video is not None:
+            expected_frame_time = _frame_time_at(at, self.header.edit_rate)
+            if self.video.frame_time != expected_frame_time:
+                raise ValueError(
+                    "instant video frame_time must be floor(at * edit_rate) / "
+                    "edit_rate"
+                )
 
 
 def _require_segments(value: object) -> tuple[ProgramSegment, ...]:
@@ -974,7 +868,6 @@ class ProgramSourceDependency:
 class ProgramCapabilityRequirement:
     kind: ProgramCapabilityKind
     source: ProgramSourceKey | None = None
-    link_id: EntityId | None = None
     conform: ConformPolicy | None = None
     display_transform: VideoDisplayTransform | None = None
 
@@ -983,8 +876,6 @@ class ProgramCapabilityRequirement:
             raise TypeError("kind must be a ProgramCapabilityKind")
         if self.source is not None and not isinstance(self.source, ProgramSourceKey):
             raise TypeError("source must be a ProgramSourceKey or None")
-        if self.link_id is not None:
-            _require_entity_id(self.link_id, field_name="link_id")
         if self.conform is not None:
             if not isinstance(self.conform, ConformPolicy) or self.conform not in (
                 ConformPolicy.NONE,
@@ -1001,20 +892,20 @@ class ProgramCapabilityRequirement:
 
         if self.kind is ProgramCapabilityKind.VIDEO_DECODE_EXACT_STREAM:
             self._require_video_source()
-            self._require_absent("link_id", "conform", "display_transform")
+            self._require_absent("conform", "display_transform")
         elif self.kind is ProgramCapabilityKind.VIDEO_SAMPLE_CONFORM:
             self._require_video_source()
             if self.conform is None:
                 raise ValueError("video sample conform requires conform")
-            self._require_absent("link_id", "display_transform")
+            self._require_absent("display_transform")
         elif self.kind is ProgramCapabilityKind.VIDEO_DISPLAY_TRANSFORM:
             self._require_video_source()
             if self.display_transform is None:
                 raise ValueError("video display transform requires transform")
-            self._require_absent("link_id", "conform")
+            self._require_absent("conform")
         elif self.kind is ProgramCapabilityKind.VIDEO_CANVAS_FIT:
             self._require_video_source()
-            self._require_absent("link_id", "conform", "display_transform")
+            self._require_absent("conform", "display_transform")
         elif self.kind in (
             ProgramCapabilityKind.BLACK_CANVAS_BACKGROUND,
             ProgramCapabilityKind.VIDEO_HARD_CUT,
@@ -1022,18 +913,14 @@ class ProgramCapabilityRequirement:
         ):
             self._require_absent(
                 "source",
-                "link_id",
                 "conform",
                 "display_transform",
             )
         elif self.kind is ProgramCapabilityKind.AUDIO_DECODE_EXACT_STREAM:
             self._require_audio_source()
-            self._require_absent("link_id", "conform", "display_transform")
-        elif self.kind is ProgramCapabilityKind.LINKED_AUDIO_TIME_MAPPING:
-            self._require_audio_source()
-            if self.link_id is None:
-                raise ValueError("linked audio mapping requires link_id")
             self._require_absent("conform", "display_transform")
+        elif self.kind is ProgramCapabilityKind.AUDIO_CONTRIBUTION_MIX:
+            self._require_absent("source", "conform", "display_transform")
 
     def _require_video_source(self) -> None:
         if self.source is None or self.source.kind is not StreamKind.VIDEO:
@@ -1158,7 +1045,7 @@ _CAPABILITY_SORT_RANK = {
     ProgramCapabilityKind.BLACK_CANVAS_BACKGROUND: 5,
     ProgramCapabilityKind.VIDEO_HARD_CUT: 6,
     ProgramCapabilityKind.AUDIO_DECODE_EXACT_STREAM: 7,
-    ProgramCapabilityKind.LINKED_AUDIO_TIME_MAPPING: 8,
+    ProgramCapabilityKind.AUDIO_CONTRIBUTION_MIX: 8,
     ProgramCapabilityKind.CANONICAL_SILENCE: 9,
 }
 
@@ -1219,7 +1106,7 @@ def _capability_sort_key(
         _CAPABILITY_SORT_RANK[requirement.kind],
         "" if source is None else source.asset_id,
         "" if source is None else source.stream_id,
-        "" if requirement.link_id is None else requirement.link_id,
+        "",
         "" if requirement.conform is None else requirement.conform.value,
         rotation,
         mirror,

@@ -249,6 +249,19 @@ class _ProjectPathIdentityPort(Protocol):
     ) -> _ProjectPathIdentity: ...
 
 
+class _ProjectPathIdentityInspectionError(OSError):
+    """Private fail-closed identity error with a sink-safe stage code."""
+
+    def __init__(self, reason_code: str, cause: OSError | None = None) -> None:
+        error_number = (
+            getattr(errno, "EIO", errno.EINVAL)
+            if cause is None or cause.errno is None
+            else cause.errno
+        )
+        super().__init__(error_number, reason_code)
+        self.reason_code = reason_code
+
+
 class _StandardLibraryProjectPathIdentityPort:
     """Private physical-identity seam; opaque keys are never serialized."""
 
@@ -269,14 +282,46 @@ class _StandardLibraryProjectPathIdentityPort:
     ) -> _ProjectPathIdentity:
         if not isinstance(purpose, _ProjectPathInspectionPurpose):
             raise TypeError("purpose must be a _ProjectPathInspectionPurpose")
-        requested = _absolute_path(path)
-        publication_path = requested.resolve(strict=False)
-        parent = publication_path.parent.resolve(strict=True)
+        try:
+            requested = _absolute_path(path)
+        except (OSError, TypeError, ValueError) as error:
+            raise _ProjectPathIdentityInspectionError(
+                "path_normalization_failed",
+                error if isinstance(error, OSError) else None,
+            ) from error
+        try:
+            publication_path = requested.resolve(strict=False)
+        except (OSError, TypeError, ValueError) as error:
+            raise _ProjectPathIdentityInspectionError(
+                "path_resolution_failed",
+                error if isinstance(error, OSError) else None,
+            ) from error
+        try:
+            parent = publication_path.parent.resolve(strict=True)
+        except (OSError, TypeError, ValueError) as error:
+            raise _ProjectPathIdentityInspectionError(
+                "parent_resolution_failed",
+                error if isinstance(error, OSError) else None,
+            ) from error
         publication_path = parent / publication_path.name
-        parent_status = parent.stat()
-        case_sensitive = self._case_sensitivity_resolver(parent)
+        try:
+            parent_status = parent.stat()
+        except (OSError, TypeError, ValueError) as error:
+            raise _ProjectPathIdentityInspectionError(
+                "parent_identity_failed",
+                error if isinstance(error, OSError) else None,
+            ) from error
+        try:
+            case_sensitive = self._case_sensitivity_resolver(parent)
+        except (OSError, TypeError, ValueError) as error:
+            raise _ProjectPathIdentityInspectionError(
+                "directory_case_rule_unavailable",
+                error if isinstance(error, OSError) else None,
+            ) from error
         if not isinstance(case_sensitive, bool):
-            raise TypeError("case_sensitivity_resolver must return bool")
+            raise _ProjectPathIdentityInspectionError(
+                "directory_case_rule_invalid"
+            )
         leaf_key = (
             publication_path.name
             if case_sensitive
@@ -293,6 +338,11 @@ class _StandardLibraryProjectPathIdentityPort:
             exists = False
             is_regular_file = False
             object_key = None
+        except (OSError, TypeError, ValueError) as error:
+            raise _ProjectPathIdentityInspectionError(
+                "target_identity_failed",
+                error if isinstance(error, OSError) else None,
+            ) from error
         else:
             exists = True
             is_regular_file = stat.S_ISREG(target_status.st_mode)
@@ -329,7 +379,8 @@ def _windows_directory_is_case_sensitive(path: Path) -> bool:
     import ctypes
     from ctypes import wintypes
 
-    create_file = ctypes.WinDLL("kernel32", use_last_error=True).CreateFileW
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    create_file = kernel32.CreateFileW
     create_file.argtypes = (
         wintypes.LPCWSTR,
         wintypes.DWORD,
@@ -340,7 +391,6 @@ def _windows_directory_is_case_sensitive(path: Path) -> bool:
         wintypes.HANDLE,
     )
     create_file.restype = wintypes.HANDLE
-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     get_information = kernel32.GetFileInformationByHandleEx
     get_information.argtypes = (
         wintypes.HANDLE,
@@ -350,6 +400,8 @@ def _windows_directory_is_case_sensitive(path: Path) -> bool:
     )
     get_information.restype = wintypes.BOOL
     close_handle = kernel32.CloseHandle
+    close_handle.argtypes = (wintypes.HANDLE,)
+    close_handle.restype = wintypes.BOOL
 
     handle = create_file(
         str(path),

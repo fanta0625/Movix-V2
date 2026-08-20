@@ -238,7 +238,7 @@ def test_audio_master_crosses_gap_to_linked_content_in_one_epoch() -> None:
     assert crossed.device_epoch == old_epoch + 1
     assert crossed.position == Time(101, 100)
     assert crossed.segment is not None
-    assert getattr(crossed.segment, "link_id", None) == scenario.pair.link.id
+    assert crossed.segment.clip_id == scenario.pair.audio.id
     assert any(set(block.payload) <= {0} for block in harness.device.accepted_blocks)
     assert any(set(block.payload) == {9} for block in harness.device.accepted_blocks)
 
@@ -284,7 +284,7 @@ def test_adjacent_linked_hard_cut_keeps_absolute_pcm_continuity() -> None:
     )
     assert crossed.position == Time(101, 100)
     assert crossed.segment is not None
-    assert getattr(crossed.segment, "link_id", None) == next_pair.link.id
+    assert crossed.segment.clip_id == next_pair.audio.id
     assert crossed.video_request is not None
     assert crossed.video_request.clip_id == next_pair.video.id
 

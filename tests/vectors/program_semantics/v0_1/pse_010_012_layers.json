@@ -352,41 +352,37 @@
                 },
                 "conform": "none"
               },
-              "audio": {
-                "link_id": "lower-link",
-                "track_id": "a-lower",
-                "clip_id": "lower-audio-clip",
-                "source": {
-                  "asset_id": "lower",
-                  "stream_id": "lower-audio",
-                  "kind": "audio"
-                },
-                "linked_video_source": {
-                  "asset_id": "lower",
-                  "stream_id": "lower-video",
-                  "kind": "video"
-                },
-                "timeline_range": {
-                  "start": {
-                    "value": 0,
-                    "timescale": 1
+              "audio_contributions": [
+                {
+                  "track_id": "a-lower",
+                  "clip_id": "lower-audio-clip",
+                  "source": {
+                    "asset_id": "lower",
+                    "stream_id": "lower-audio",
+                    "kind": "audio"
                   },
-                  "duration": {
-                    "value": 1,
-                    "timescale": 1
-                  }
-                },
-                "source_range": {
-                  "start": {
-                    "value": 0,
-                    "timescale": 1
+                  "timeline_range": {
+                    "start": {
+                      "value": 0,
+                      "timescale": 1
+                    },
+                    "duration": {
+                      "value": 1,
+                      "timescale": 1
+                    }
                   },
-                  "duration": {
-                    "value": 1,
-                    "timescale": 1
+                  "source_range": {
+                    "start": {
+                      "value": 0,
+                      "timescale": 1
+                    },
+                    "duration": {
+                      "value": 1,
+                      "timescale": 1
+                    }
                   }
                 }
-              }
+              ]
             },
             {
               "timeline_range": {
@@ -399,7 +395,7 @@
                   "timescale": 1
                 }
               },
-              "content_kind": "video_only",
+              "content_kind": "video_audio",
               "video": {
                 "track_id": "v-upper",
                 "clip_id": "upper-video-clip",
@@ -430,19 +426,37 @@
                 },
                 "conform": "none"
               },
-              "audio": {
-                "timeline_range": {
-                  "start": {
-                    "value": 1,
-                    "timescale": 1
+              "audio_contributions": [
+                {
+                  "track_id": "a-lower",
+                  "clip_id": "lower-audio-clip",
+                  "source": {
+                    "asset_id": "lower",
+                    "stream_id": "lower-audio",
+                    "kind": "audio"
                   },
-                  "duration": {
-                    "value": 2,
-                    "timescale": 1
+                  "timeline_range": {
+                    "start": {
+                      "value": 1,
+                      "timescale": 1
+                    },
+                    "duration": {
+                      "value": 2,
+                      "timescale": 1
+                    }
+                  },
+                  "source_range": {
+                    "start": {
+                      "value": 1,
+                      "timescale": 1
+                    },
+                    "duration": {
+                      "value": 2,
+                      "timescale": 1
+                    }
                   }
-                },
-                "reason": "visible_video_unlinked"
-              }
+                }
+              ]
             },
             {
               "timeline_range": {
@@ -486,41 +500,37 @@
                 },
                 "conform": "none"
               },
-              "audio": {
-                "link_id": "lower-link",
-                "track_id": "a-lower",
-                "clip_id": "lower-audio-clip",
-                "source": {
-                  "asset_id": "lower",
-                  "stream_id": "lower-audio",
-                  "kind": "audio"
-                },
-                "linked_video_source": {
-                  "asset_id": "lower",
-                  "stream_id": "lower-video",
-                  "kind": "video"
-                },
-                "timeline_range": {
-                  "start": {
-                    "value": 3,
-                    "timescale": 1
+              "audio_contributions": [
+                {
+                  "track_id": "a-lower",
+                  "clip_id": "lower-audio-clip",
+                  "source": {
+                    "asset_id": "lower",
+                    "stream_id": "lower-audio",
+                    "kind": "audio"
                   },
-                  "duration": {
-                    "value": 1,
-                    "timescale": 1
-                  }
-                },
-                "source_range": {
-                  "start": {
-                    "value": 3,
-                    "timescale": 1
+                  "timeline_range": {
+                    "start": {
+                      "value": 3,
+                      "timescale": 1
+                    },
+                    "duration": {
+                      "value": 1,
+                      "timescale": 1
+                    }
                   },
-                  "duration": {
-                    "value": 1,
-                    "timescale": 1
+                  "source_range": {
+                    "start": {
+                      "value": 3,
+                      "timescale": 1
+                    },
+                    "duration": {
+                      "value": 1,
+                      "timescale": 1
+                    }
                   }
                 }
-              }
+              ]
             }
           ]
         },
@@ -643,7 +653,6 @@
               "stream_id": "lower-video",
               "kind": "video"
             },
-            "link_id": null,
             "conform": null,
             "display_transform": null
           },
@@ -654,7 +663,6 @@
               "stream_id": "upper-video",
               "kind": "video"
             },
-            "link_id": null,
             "conform": null,
             "display_transform": null
           },
@@ -665,7 +673,6 @@
               "stream_id": "lower-video",
               "kind": "video"
             },
-            "link_id": null,
             "conform": "none",
             "display_transform": null
           },
@@ -676,7 +683,6 @@
               "stream_id": "upper-video",
               "kind": "video"
             },
-            "link_id": null,
             "conform": "none",
             "display_transform": null
           },
@@ -687,7 +693,6 @@
               "stream_id": "lower-video",
               "kind": "video"
             },
-            "link_id": null,
             "conform": null,
             "display_transform": {
               "rotation_degrees_cw": 0,
@@ -701,7 +706,6 @@
               "stream_id": "upper-video",
               "kind": "video"
             },
-            "link_id": null,
             "conform": null,
             "display_transform": {
               "rotation_degrees_cw": 0,
@@ -715,7 +719,6 @@
               "stream_id": "lower-video",
               "kind": "video"
             },
-            "link_id": null,
             "conform": null,
             "display_transform": null
           },
@@ -726,21 +729,18 @@
               "stream_id": "upper-video",
               "kind": "video"
             },
-            "link_id": null,
             "conform": null,
             "display_transform": null
           },
           {
             "kind": "black_canvas_background",
             "source": null,
-            "link_id": null,
             "conform": null,
             "display_transform": null
           },
           {
             "kind": "video_hard_cut",
             "source": null,
-            "link_id": null,
             "conform": null,
             "display_transform": null
           },
@@ -751,25 +751,6 @@
               "stream_id": "lower-audio",
               "kind": "audio"
             },
-            "link_id": null,
-            "conform": null,
-            "display_transform": null
-          },
-          {
-            "kind": "linked_audio_time_mapping",
-            "source": {
-              "asset_id": "lower",
-              "stream_id": "lower-audio",
-              "kind": "audio"
-            },
-            "link_id": "lower-link",
-            "conform": null,
-            "display_transform": null
-          },
-          {
-            "kind": "canonical_silence",
-            "source": null,
-            "link_id": null,
             "conform": null,
             "display_transform": null
           }
@@ -779,7 +760,7 @@
       }
     },
     {
-      "name": "upper_blocks_lower_audio",
+      "name": "upper_video_does_not_block_lower_audio",
       "pse_ids": [
         "PSE-010",
         "PSE-011"
@@ -841,7 +822,7 @@
             "timescale": 1
           },
           "state": "content",
-          "content_kind": "video_only",
+          "content_kind": "video_audio",
           "video": {
             "track_id": "v-upper",
             "clip_id": "upper-video-clip",
@@ -865,16 +846,58 @@
             "source_frame": 25,
             "conform": "none"
           },
-          "audio": {
-            "reason": "visible_video_unlinked",
-            "program_time": {
-              "value": 2,
-              "timescale": 1
-            },
-            "kind": "canonical_silence"
-          }
+          "audio_contributions": [
+            {
+              "track_id": "a-lower",
+              "clip_id": "lower-audio-clip",
+              "source": {
+                "asset_id": "lower",
+                "stream_id": "lower-audio",
+                "kind": "audio"
+              },
+              "program_time": {
+                "value": 2,
+                "timescale": 1
+              },
+              "source_time": {
+                "value": 2,
+                "timescale": 1
+              }
+            }
+          ]
         },
         "source_dependencies": [
+          {
+            "source": {
+              "asset_id": "lower",
+              "stream_id": "lower-audio",
+              "kind": "audio"
+            },
+            "semantic_media_target": {
+              "path_flavor": "posix",
+              "normalized_absolute_path": "/movix/program-vectors/media/lower.mov"
+            },
+            "binding": null,
+            "presentation_offset": {
+              "value": 0,
+              "timescale": 1
+            },
+            "declared_duration": {
+              "value": 30,
+              "timescale": 1
+            },
+            "frame_rate_mode": null,
+            "frame_rate": null,
+            "declared_sample_rate": 48000,
+            "display_transform": null,
+            "media_revision_constraint": "match_expected_media_baseline",
+            "required_facts": [
+              "media_bytes",
+              "exact_stream_binding",
+              "stable_media_revision",
+              "audio_presentation_timing"
+            ]
+          },
           {
             "source": {
               "asset_id": "upper",
@@ -923,7 +946,6 @@
               "stream_id": "upper-video",
               "kind": "video"
             },
-            "link_id": null,
             "conform": null,
             "display_transform": null
           },
@@ -934,7 +956,6 @@
               "stream_id": "upper-video",
               "kind": "video"
             },
-            "link_id": null,
             "conform": "none",
             "display_transform": null
           },
@@ -945,7 +966,6 @@
               "stream_id": "upper-video",
               "kind": "video"
             },
-            "link_id": null,
             "conform": null,
             "display_transform": {
               "rotation_degrees_cw": 0,
@@ -959,21 +979,22 @@
               "stream_id": "upper-video",
               "kind": "video"
             },
-            "link_id": null,
             "conform": null,
             "display_transform": null
           },
           {
             "kind": "black_canvas_background",
             "source": null,
-            "link_id": null,
             "conform": null,
             "display_transform": null
           },
           {
-            "kind": "canonical_silence",
-            "source": null,
-            "link_id": null,
+            "kind": "audio_decode_exact_stream",
+            "source": {
+              "asset_id": "lower",
+              "stream_id": "lower-audio",
+              "kind": "audio"
+            },
             "conform": null,
             "display_transform": null
           }
@@ -983,7 +1004,7 @@
       }
     },
     {
-      "name": "lower_restored",
+      "name": "lower_video_restored_audio_continues",
       "pse_ids": [
         "PSE-012"
       ],
@@ -1068,30 +1089,25 @@
             "source_frame": 75,
             "conform": "none"
           },
-          "audio": {
-            "link_id": "lower-link",
-            "track_id": "a-lower",
-            "clip_id": "lower-audio-clip",
-            "source": {
-              "asset_id": "lower",
-              "stream_id": "lower-audio",
-              "kind": "audio"
-            },
-            "linked_video_source": {
-              "asset_id": "lower",
-              "stream_id": "lower-video",
-              "kind": "video"
-            },
-            "program_time": {
-              "value": 3,
-              "timescale": 1
-            },
-            "source_time": {
-              "value": 3,
-              "timescale": 1
-            },
-            "kind": "linked_original"
-          }
+          "audio_contributions": [
+            {
+              "track_id": "a-lower",
+              "clip_id": "lower-audio-clip",
+              "source": {
+                "asset_id": "lower",
+                "stream_id": "lower-audio",
+                "kind": "audio"
+              },
+              "program_time": {
+                "value": 3,
+                "timescale": 1
+              },
+              "source_time": {
+                "value": 3,
+                "timescale": 1
+              }
+            }
+          ]
         },
         "source_dependencies": [
           {
@@ -1173,7 +1189,6 @@
               "stream_id": "lower-video",
               "kind": "video"
             },
-            "link_id": null,
             "conform": null,
             "display_transform": null
           },
@@ -1184,7 +1199,6 @@
               "stream_id": "lower-video",
               "kind": "video"
             },
-            "link_id": null,
             "conform": "none",
             "display_transform": null
           },
@@ -1195,7 +1209,6 @@
               "stream_id": "lower-video",
               "kind": "video"
             },
-            "link_id": null,
             "conform": null,
             "display_transform": {
               "rotation_degrees_cw": 0,
@@ -1209,14 +1222,12 @@
               "stream_id": "lower-video",
               "kind": "video"
             },
-            "link_id": null,
             "conform": null,
             "display_transform": null
           },
           {
             "kind": "black_canvas_background",
             "source": null,
-            "link_id": null,
             "conform": null,
             "display_transform": null
           },
@@ -1227,18 +1238,6 @@
               "stream_id": "lower-audio",
               "kind": "audio"
             },
-            "link_id": null,
-            "conform": null,
-            "display_transform": null
-          },
-          {
-            "kind": "linked_audio_time_mapping",
-            "source": {
-              "asset_id": "lower",
-              "stream_id": "lower-audio",
-              "kind": "audio"
-            },
-            "link_id": "lower-link",
             "conform": null,
             "display_transform": null
           }

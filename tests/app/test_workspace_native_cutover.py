@@ -4790,6 +4790,41 @@ def test_v04_open_reads_and_parses_one_exact_source(
     assert target_read_count == 1
 
 
+def test_open_accepts_v04_media_smoke_fixture_with_json_suffix() -> None:
+    target = (
+        Path(__file__).parents[1]
+        / "fixtures"
+        / "media"
+        / "av_sync_preview_project.movix.json"
+    ).resolve()
+    workspace = Workspace()
+
+    opened = workspace.open_project(
+        OpenWorkspaceProjectRequest(target, workspace.observe().workspace_revision)
+    )
+
+    assert opened.status is WorkspaceLifecycleResultStatus.COMMITTED
+    assert opened.error is None
+    assert opened.workspace_state.tabs[0].path == target
+    assert opened.workspace_state.tabs[0].source_kind is DocumentSourceKind.CANONICAL
+
+
+def test_open_invalid_path_is_not_misreported_as_identity_unavailable() -> None:
+    workspace = Workspace()
+
+    rejected = workspace.open_project(
+        OpenWorkspaceProjectRequest(
+            Path("relative.movix"),
+            workspace.observe().workspace_revision,
+        )
+    )
+
+    assert rejected.status is WorkspaceLifecycleResultStatus.REJECTED
+    assert isinstance(rejected.error, WorkspaceOperationError)
+    assert rejected.error.code is WorkspaceOperationErrorCode.PATH_INVALID
+    assert rejected.error.cause_code is None
+
+
 def test_explicit_router_target_survives_current_tab_switch(tmp_path: Path) -> None:
     workspace = Workspace()
     new_project(workspace, (tmp_path / "a.movix").resolve(), "A")

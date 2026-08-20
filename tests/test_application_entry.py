@@ -863,9 +863,16 @@ _WORKSPACE_OPERATION_PROJECTION = (
     b"late_discarded=false origin=workspace_command_router "
     b"invocation=invocation-owned operation=operation-owned "
     b"workspace=workspace-owned workspace_revision=7 command=document.open "
-    b"continuation=- tab=- tab_revision=- session=- session_revision=- "
+    b"continuation=- reason=- tab=- tab_revision=- session=- session_revision=- "
     b"runtime=- runtime_revision=- runtime_generation=- project=- "
     b"project_revision=- command_revision=12\n"
+)
+
+_WORKSPACE_PATH_IDENTITY_PROJECTION = (
+    _WORKSPACE_OPERATION_PROJECTION.replace(
+        b"code=workspace_path_invalid phase=loading",
+        b"code=workspace_path_identity_unavailable phase=preparing",
+    ).replace(b"reason=-", b"reason=directory_case_rule_unavailable")
 )
 
 _WORKSPACE_CAUGHT_PROJECTION = (
@@ -1157,6 +1164,7 @@ def test_terminal_capability_accepts_only_filtered_workspace_projection() -> Non
     "projection",
     (
         _WORKSPACE_OPERATION_PROJECTION,
+        _WORKSPACE_PATH_IDENTITY_PROJECTION,
         _WORKSPACE_CAUGHT_PROJECTION,
         _WORKSPACE_SHELL_EFFECT_PROJECTION,
     ),
@@ -1184,6 +1192,12 @@ def test_terminal_capability_accepts_g2b_workspace_debug_projections(
         ),
         _WORKSPACE_OPERATION_PROJECTION.replace(
             b"tab=- tab_revision=-", b"tab=tab-owned tab_revision=-"
+        ),
+        _WORKSPACE_OPERATION_PROJECTION.replace(
+            b"reason=-", b"reason=directory_case_rule_unavailable"
+        ),
+        _WORKSPACE_PATH_IDENTITY_PROJECTION.replace(
+            b"reason=directory_case_rule_unavailable", b"reason=WinError5"
         ),
         _WORKSPACE_CAUGHT_PROJECTION.replace(
             b"workspace-chain index=1", b"workspace-chain index=2"

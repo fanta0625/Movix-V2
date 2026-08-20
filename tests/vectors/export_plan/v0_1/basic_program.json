@@ -226,8 +226,7 @@
               }
             },
             "video_clip_id": null,
-            "audio_clip_id": null,
-            "audio_silence_reason": "video_gap",
+            "audio_contribution_clip_ids": [],
             "audio_window": [
               0,
               48000
@@ -245,8 +244,9 @@
               }
             },
             "video_clip_id": "video-a",
-            "audio_clip_id": "audio-a",
-            "audio_silence_reason": null,
+            "audio_contribution_clip_ids": [
+              "audio-a"
+            ],
             "audio_window": [
               48000,
               96000
@@ -330,8 +330,7 @@
               }
             },
             "video_clip_id": null,
-            "audio_clip_id": null,
-            "audio_silence_reason": "video_gap",
+            "audio_contribution_clip_ids": [],
             "audio_window": [
               0,
               48000
@@ -349,8 +348,9 @@
               }
             },
             "video_clip_id": "video-a",
-            "audio_clip_id": "audio-a",
-            "audio_silence_reason": null,
+            "audio_contribution_clip_ids": [
+              "audio-a"
+            ],
             "audio_window": [
               48000,
               96000

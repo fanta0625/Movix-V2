@@ -2,7 +2,7 @@
 
 ## 1. 文档状态与范围
 
-- 状态：§§2–12是已实现的Movix v0.10.1-v0.10.4 linked-only路径；**§13由`PROGRAM-INDEPENDENT-AUDIO-ACCEPT-001 = Accepted`（2026-08-20）接受为后继目标，并Supersede当前resolver选link、decoder打开关联video及跨视频offset验证的长期边界。** 旧段落继续作为VERIFIED current implementation，不得引用为独立节目音频的目标Contract。
+- 状态：§§2–12保留为Movix v0.10.1-v0.10.4 linked-only历史路径；**§13及本任务已完成source-independent Audio Stream原子cutover。** 当前decoder只消费Program/Media preflight批准的exact Audio Stream，不打开关联video，也不执行跨视频offset验证；多贡献仍在consumer final preflight阻塞，mixer DSP与完整Audio Product不属于本批。
 - 公共导入路径：`movix.app` 的 preview audio policy，以及 `movix.media` 的纯 sample/time API。
 - 前置契约：当前Core/v0.4 Project Contract、`PROGRAM_SEMANTIC_EVALUATION_V0_1.md`、`PROGRAM_CONSUMER_PREFLIGHT_ADAPTERS_V0_1.md`与`MEDIA_PROBE_IMPORT_V0_1.md`。旧`TIMELINE_CORE_V0_2.md`及v0.1-v0.3格式只作Historical/Superseded背景。
 - 阶段来源：`MOVIX_V2_V0_10_PLAN.md` 第 3、5、9、17 节。
@@ -290,8 +290,8 @@ schema 固定为 `movix.audio_playback.vector.v0.1`。向量覆盖：
 - 非零/分数 `T0`、`S0`、physical first PTS 与 Core presentation offset；
 - `source_time(k)`、physical phase、相邻连续 source phase；
 - 未重基 PTS 但 output count 正确的反例；
-- top visible linked/unlinked、lower covered linked、gap、video-only、outside；
-- bound/unbound resolution 与 Project 只读；mixed binding 另由直接单测固定；
+- Program贡献不受top-visible video overlay、link或unlink影响；零贡献、gap、video-only与outside保持区分；
+- exact Audio Stream的bound/unbound resolution、source sample rate、physical first PTS与Project只读；mixed binding另由直接单测固定；
 - 负时间、非法 rate/spec、duration mismatch 与 output end-exclusive 错误。
 
 Python 参考适配器位于 `tests/app/test_audio_playback_vectors.py`。向量不是服务 wire format，也不承诺 PCM bit-exact。
@@ -370,7 +370,7 @@ timeline_time = timeline_range.start
 
 Core `presentation_offset`继续是Asset内的声明事实，但其与物理observation的比较只在Media admission/shared preflight完成；decoder不再携带或比较该字段。sample rate与expected/observed revision同理。
 
-现有`media_presentation_offset_mismatch`由`movix.media.playback_audio`通过“audio first PTS - linked video first PTS”与两条Core offset之差比较产生，唯一owner是旧linked-only decoder边界。该校验对独立Audio Stream没有合法video输入，因此随source-independent decoder的原子cutover删除producer、consumer mapping与旧测试oracle，不迁移到Program、Preview、Export或Diagnostics，也不新增替代错误码。缺失/不匹配继续由现存Media/preflight timing、declaration、binding与revision issue拥有；READY后的audio PTS/decode/discontinuity错误继续由现有runtime错误拥有。
+旧`media_presentation_offset_mismatch`曾由`movix.media.playback_audio`通过“audio first PTS - linked video first PTS”与两条Core offset之差比较产生。source-independent decoder原子cutover已删除media producer、Preview/Export consumer mapping与旧测试oracle，不迁移到Program、Preview、Export或Diagnostics，也不新增替代错误码；application entry和Local Diagnostics的既有非目标allowlist按本批边界保持不变。缺失/不匹配继续由现存Media/preflight timing、declaration、binding、sample rate与revision issue拥有；READY后的audio PTS/decode/discontinuity错误继续由现有runtime错误拥有。
 
 本设计批不修改`LOCAL_DIAGNOSTICS_RUNTIME_V0_1.md`或Diagnostics源码。后继删除旧producer时仍复用唯一observer/runtime/writer/redactor、四profile和strict Entry grammar；不得借删除旧code建立第二日志路线。
 
@@ -386,6 +386,6 @@ Core `presentation_offset`继续是Asset内的声明事实，但其与物理obse
 | 零贡献 | 不创建decode request；由Program规范静音拥有 |
 | 两项及以上且mixer未ready | final preflight因`AUDIO_CONTRIBUTION_MIX`阻塞；不得逐项启动decoder后丢弃或选择结果 |
 
-### 13.5 实施停止线
+### 13.5 当前实施与剩余停止线
 
-只有Program最终DTO、Preview/Export consumer和shared preflight都准备好后，才能在同一破坏性cutover中删除旧resolver输入、video字段、双流打开与`media_presentation_offset_mismatch`。本次Accepted只锁定边界；未修改源码、测试、公共API或API Map，也不宣称source-independent decoder已经实现。
+Program最终DTO、Preview/Export consumer、shared preflight和source-independent decoder request/backend已在同一破坏性cutover完成：`PyAVAudioDecodeRequest`只接收批准的Audio binding、物理首PTS、source sample rate及既有时间范围，`DecodedAudioSegment`不再携带关联video事实。当前剩余停止线是多贡献mixer实现与正式产品/GUI验收；在此之前不得从preflight绕过`AUDIO_CONTRIBUTION_MIX`启动decoder。

@@ -11,7 +11,7 @@
 - 历史状态：001A–001C设计与返修已Accepted；当前代码实现了共享package与Preview/Export adapters。
 - reset状态：**`REVIEW-DESIGN-V04-ONLY-MEDIA-ADMISSION-RESET-001 = Accepted`。** §19已supersede旧unverified-blocking、Accept恢复与legacy/opaque前置；001A完成Core/格式/compiler片段，001B完成五态shared preflight，001C1完成batch/provenance，001C2完成app storage/Open及旧链删除，001C3完成Qt Preview与Export真实consumer接线并删除轻量Media Panel/独立Recheck路线，001D1完成v0.4 artifact重建，001D2完整自动门通过，001D4正式`movix`入口人工复验通过。v0.4-only Media cutover = `Accepted`，已提交为`21c54e4`；`integration/expected-media-v04`尚未合并或发布。完整Media Panel及完整Media Product仍未完成。
 - 设计日期：2026-08-05。
-- 当前代码事实：[`Program Semantic Evaluation v0.1`](PROGRAM_SEMANTIC_EVALUATION_V0_1.md)已经实现并公开；`movix.preflight`当前公开47项共同纯API，`movix.app`与`movix.export`各自拥有batch-only adapter，Qt Preview与Export runtime已由001C3接入唯一Workspace `MediaObservationOwner` batch路线。轻量Media Panel与独立Recheck已删除，完整Media Panel尚未实现。`MediaObservationBatchPlan`与`build_media_observation_batch_plan`由`movix.app.media_observation_planning`拥有并从`movix.app`根入口公开；它们只做纯planning，不执行媒体I/O或Project mutation。工作树不得恢复legacy/opaque/Accept路线、fallback或兼容alias。
+- 当前代码事实：[`Program Semantic Evaluation v0.1`](PROGRAM_SEMANTIC_EVALUATION_V0_1.md)已经完成独立音频原子cutover并公开42项Program API；`movix.preflight`当前公开47项共同纯API，`movix.app`与`movix.export`各自拥有batch-only adapter，Qt Preview与Export runtime已由001C3接入唯一Workspace `MediaObservationOwner` batch路线。轻量Media Panel与独立Recheck已删除，完整Media Panel尚未实现。`MediaObservationBatchPlan`与`build_media_observation_batch_plan`由`movix.app.media_observation_planning`拥有并从`movix.app`根入口公开；它们只做纯planning，不执行媒体I/O或Project mutation。工作树不得恢复legacy/opaque/Accept路线、fallback或兼容alias。
 
 真实来源分工固定为：
 
@@ -1884,3 +1884,15 @@ owner只保留尚未终止的pending batch。final DTO在owner锁内封存并从
 3. 删除扫描与聚焦验证：已删除Qt旧Accept/legacy/opaque及single-work调用；完整pytest、artifact/example/smoke重建和正式`movix`入口人工Preview/Export/Close/Exit复验均已通过。结果已提交为`21c54e4`，但`integration/expected-media-v04`尚未合并或发布；正式Import/Replace/Relink和完整Media Product仍由后续阶段负责。
 
 001C1已修改media/preflight及直接Preview/Export adapter的公共API和测试；001C2/001C3已完成Workspace/Qt旧链删除与唯一owner batch接线，001D4已完成正式入口人工复验。完整多Asset Media产品闭环仍不得据此宣称完成；本批结果已提交为`21c54e4`，但`integration/expected-media-v04`尚未合并或发布。本批不执行暂存或提交。
+
+## 21. 独立节目音频原子接线（`IMPL-PROGRAM-INDEPENDENT-AUDIO-ATOMIC-CUTOVER-001`）
+
+本节是当前shared consumer preflight对独立节目音频的实施状态补充，优先于早期仅描述linked-only消费者的历史段落：
+
+- `ProgramEvaluationSuccess`的`audio_contributions`是Preview与Export共同输入。零项不创建decode request；一项只要求该项exact Audio Stream；多项要求单一`AUDIO_CONTRIBUTION_MIX` capability。
+- shared evaluation继续由`MediaObservationOwner`/preflight拥有binding、物理首PTS、声明presentation offset、sample rate和source revision比较。声明或观察缺少sample rate、binding、首PTS或revision事实时，结果在READY前typed阻塞，不构造Audio decode request。
+- Preview与Export各自的final capability evidence目前不支持`AUDIO_CONTRIBUTION_MIX`。多贡献因此分别进入`CAPABILITY_UNSUPPORTED`（future provider无法确定时保持typed `CAPABILITY_UNKNOWN`），不得启动coordinator、decoder、device、backend、temp file或output I/O。
+- READY后的单贡献请求只携带批准的exact Audio binding、物理首PTS、source sample rate、timeline/source range和既有correlation/generation/device epoch；shared preflight之外的consumer不得遍历Timeline或查询`AVClipLink`。
+- 取消、generation/device epoch变化和stale result继续沿用既有丢弃规则；Program/preflight/runtime不写Project、history、dirty或revision。mixer DSP、Timeline unlink入口、Diagnostics runtime/Entry grammar和完整Media Product仍属范围外或后续门。
+
+本节对应的实现由`src/movix/preflight/_evaluation.py`、Preview/Export final preflight及其现有测试共同证明；本批不新增preflight DTO、compatibility alias或第二Diagnostics路线。

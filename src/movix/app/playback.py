@@ -9,6 +9,7 @@ from movix.core import (
     ContainerStreamBinding,
     EntityId,
     LocalSemanticMediaTarget,
+    StreamKind,
     Time,
     TimeRange,
 )
@@ -155,18 +156,14 @@ class AudioDecodeRequest:
     request_id: int
     timeline_id: EntityId
     timeline_range: TimeRange
-    link_id: EntityId
     clip_id: EntityId
     asset_id: EntityId
     stream_id: EntityId
-    linked_video_stream_id: EntityId
     media_target: LocalSemanticMediaTarget
     source_range: TimeRange
-    presentation_offset: Time
-    linked_video_presentation_offset: Time
-    declared_sample_rate: int | None
-    binding: ContainerStreamBinding | None
-    linked_video_binding: ContainerStreamBinding | None
+    physical_first_presentation_time: Time
+    source_sample_rate: int
+    binding: ContainerStreamBinding
     output_spec: AudioOutputSpec
 
     def __post_init__(self) -> None:
@@ -175,6 +172,18 @@ class AudioDecodeRequest:
         _validate_counter(self.request_id, field="request_id")
         if self.timeline_range.duration != self.source_range.duration:
             raise ValueError("Audio decode Timeline/source durations must match")
+        if not isinstance(self.physical_first_presentation_time, Time):
+            raise TypeError("physical_first_presentation_time must be a Time")
+        if (
+            isinstance(self.source_sample_rate, bool)
+            or not isinstance(self.source_sample_rate, int)
+            or self.source_sample_rate <= 0
+        ):
+            raise ValueError("source_sample_rate must be a positive integer")
+        if not isinstance(self.binding, ContainerStreamBinding):
+            raise TypeError("binding must be a ContainerStreamBinding")
+        if self.binding.kind is not StreamKind.AUDIO:
+            raise ValueError("binding must identify an exact AUDIO stream")
         if not isinstance(self.media_target, LocalSemanticMediaTarget):
             raise TypeError("media_target must be a LocalSemanticMediaTarget")
         if not isinstance(self.output_spec, AudioOutputSpec):

@@ -388,7 +388,6 @@ _PLAYBACK_ERROR_LABELS = {
     "media_file_missing": "The preview media file is unavailable.",
     "media_not_file": "The preview media target is not a file.",
     "media_open_failed": "The preview media could not be opened.",
-    "media_presentation_offset_mismatch": "Preview media timing does not match.",
     "media_resample_failed": "Preview audio resampling failed.",
     "media_resample_output_short": "Preview audio resampling returned short data.",
     "media_resample_phase_unrepresentable": "Preview audio resampling timing is invalid.",

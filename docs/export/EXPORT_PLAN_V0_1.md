@@ -6,7 +6,7 @@
 - 历史实现阶段：Movix v2 v0.11.1；完整颜色纯契约于 v0.11.2 补齐
 - 历史状态：已实现并通过自动测试，2026-07-16；当时的preset、测试数据和Project/Timeline输入语义见下文历史说明
 - 当前状态：002T已将plan输入原子切换为exact `ProgramEvaluationSuccess`；`build_export_plan(program, preset_id)`不再读取Project/Timeline或解析URI，不改变`movix.export_plan.v0.1` wire/DTO版本
-- 后继接受：**`PROGRAM-INDEPENDENT-AUDIO-ACCEPT-001 = Accepted`（2026-08-20）。** §13接受audio-only/独立Audio Clip、有序audio contributions、source-independent backend交接与mixer缺失阻塞；它在目标行为上Supersede §§5–11依赖singular linked audio、`AVClipLink`、linked-only `has_audio_stream`及无video即失败的规定。旧段落继续描述VERIFIED current implementation或明确Historical v0.11.1机制，不表示后继consumer/backend已经实现。
+- 后继接受：**`PROGRAM-INDEPENDENT-AUDIO-ACCEPT-001 = Accepted`（2026-08-20）。** §13及本任务已完成audio-only/独立Audio Clip、有序audio contributions、source-independent backend交接与mixer缺失阻塞；它在目标行为上Supersede §§5–11依赖singular linked audio、`AVClipLink`、linked-only `has_audio_stream`及无video即失败的规定。旧段落继续作为VERIFIED/Historical v0.11.1机制，不是当前consumer/backend路线。
 - Media Admission reset状态：**Accepted；001C3已完成Export batch-only admission cutover，001D2完整自动门已通过（`2371 passed、1 skipped`，退出码`0`，唯一skip为`WinError 1314` symlink权限环境项），001D4正式`movix`入口人工复验已通过；v0.4-only Media cutover = Accepted，已提交为`21c54e4`**。plan的纯输入与owner不变；只有最终Export admission READY后才能建立plan，fresh完整`unverified` observation可以READY，`changed/missing/unsupported`不得建立plan。完整Media Product仍未完成。
 - Python 公共入口：`movix.export`
 
@@ -190,9 +190,9 @@ Historical v0.11.1算法以Timeline `0/duration` 与所有video Clip的start/end
 
 这与旧Preview的top-visible + linked original audio有限策略相同，但导出边界不依赖`movix.app`。这些契约测试只证明Historical有限子集，不能限制§13的Accepted目标。
 
-该Historical算法不是[`Program Semantic Evaluation`](../program/PROGRAM_SEMANTIC_EVALUATION_V0_1.md)。当前002T已经删除Project/Timeline重解析并消费exact Program结果，但当前Program/plan DTO仍是linked-only实现差距；不得恢复旧resolver或以其限制audio-only/独立audio。
+该Historical算法不是[`Program Semantic Evaluation`](../program/PROGRAM_SEMANTIC_EVALUATION_V0_1.md)。当前002T已经删除Project/Timeline重解析并消费exact Program结果；当前Program/plan DTO已切换到可选video与有序audio contributions，不得恢复旧resolver或以历史限制audio-only/独立audio。
 
-当前实现只要任一segment有linked audio即`has_audio_stream=True`；这是VERIFIED linked-only DTO事实。§13的目标改为只要任一Program contribution存在即为true；unlink不得改变该值。
+当前实现只要任一segment有audio contribution即`has_audio_stream=True`；零贡献全程不创建纯静音audio stream；unlink不得改变Program contribution或该值。
 
 unbound 仍是合法 Core/plan 状态。source DTO 与 `SourceStreamRequirement` 保留 `binding=None`；v0.11.2 preflight 必须返回明确 `media_binding_missing`，不得用 Core Stream ID、唯一物理流或类型序号回退。
 
@@ -337,7 +337,7 @@ schema：
 movix.export_plan.vector.v0.1
 ```
 
-Python adapter：`tests/export/test_export_plan_vectors.py`。
+既有语言无关vector与Python adapter已在独立音频原子cutover中迁移：segment使用有序`audio_contribution_clip_ids`数组，零项为空数组，不再出现singular `audio_clip_id`或`audio_silence_reason`。直接单测继续补充audio-only、多贡献preflight及backend行为。
 
 v0.1 固定以下可观察行为：
 
@@ -400,7 +400,7 @@ class RenderSegment:
 
 `ExportPlan.has_audio_stream`当且仅当任一segment存在至少一项audio contribution。若为true，backend创建覆盖完整encoded duration的audio stream，并对零贡献segment及CFR padding写规范silence；若全程零贡献则不创建纯静音audio stream。
 
-这些是同一DTO家族的目标字段，不是当前公共API。精确版本、导出名称与数量只在原子实现批同步owner module、`__all__`、Contract/vector测试和API Map；本设计批不提前修改API Map。
+这些字段已经作为同一DTO家族的当前公共实现；没有v2 plan、compat field、adapter或第二wire路线。当前`movix.export.__all__`为91项，公开模型与API Map已删除`ExportAudioSilenceReason`及singular audio字段。
 
 ### 13.3 final preflight、plan与backend
 
@@ -436,6 +436,6 @@ frozen Program
 
 ### 13.5 cutover与完成线
 
-实现必须与Program DTO、Preview consumer和source-independent decoder同一原子cutover，删除singular `audio`、link/video字段、`ExportAudioSilenceReason`、无video即失败oracle、linked-only vectors及旧backend request；不保留compat字段、双跑或fallback。自动门还必须覆盖audio-only black+audio、独立audio、unlink等值、零/一贡献、offline mixer supported与unsupported/unknown矩阵、round-trip source revision请求和取消/stale/late隔离。
+实现必须与Program DTO、Preview consumer和source-independent decoder同一原子cutover，删除singular `audio`、link/video字段、`ExportAudioSilenceReason`、无video即失败oracle、linked-only vector expected及旧backend request；既有语言无关vector/runner必须迁移到最终tuple，不能删除或以Python-only测试替代，不保留compat字段、双跑或fallback。自动门还必须覆盖audio-only black+audio、独立audio、unlink等值、零/一贡献、offline mixer supported与unsupported/unknown矩阵、round-trip source revision请求和取消/stale/late隔离。
 
-本次只接受设计，不修改代码/测试/公共API，不宣称Export consumer、backend mixer、`EDL-SC-038`或完整Export Product已经完成。
+Export consumer、source-independent backend request与plan DTO已完成本任务的原子cutover；自动测试覆盖audio-only black+audio、独立audio、unlink等值、零/一贡献、多贡献preflight阻塞、source revision和取消/stale隔离。backend在多贡献未获mixer时于PREFLIGHT阶段停止，不调用capability或输出I/O。backend mixer、`EDL-SC-038`完整Product和正式GUI/入口验收仍未完成。

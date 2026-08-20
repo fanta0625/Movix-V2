@@ -149,26 +149,215 @@
         "query": {
           "mode": "full"
         },
-        "issues": [
+        "semantics": {
+          "header": {
+            "semantics_version": "movix.program_semantic_evaluation.v0.1",
+            "program_start": {
+              "value": 0,
+              "timescale": 1
+            },
+            "content_end": {
+              "value": 3,
+              "timescale": 1
+            },
+            "eos": {
+              "value": 3,
+              "timescale": 1
+            },
+            "edit_rate": {
+              "numerator": 25,
+              "denominator": 1
+            },
+            "canvas_intent": {
+              "canvas": {
+                "width_pixels": 1920,
+                "height_pixels": 1080,
+                "pixel_aspect_ratio": {
+                  "numerator": 1,
+                  "denominator": 1
+                }
+              },
+              "fit_mode": "fit",
+              "alignment": "center",
+              "background": "black",
+              "crop": false,
+              "stretch": false
+            }
+          },
+          "is_empty": false,
+          "segments": [
+            {
+              "timeline_range": {
+                "start": {
+                  "value": 0,
+                  "timescale": 1
+                },
+                "duration": {
+                  "value": 1,
+                  "timescale": 1
+                }
+              },
+              "content_kind": "audio_only",
+              "video": null,
+              "audio_contributions": [
+                {
+                  "track_id": "a1",
+                  "clip_id": "audio-B",
+                  "source": {
+                    "asset_id": "audio-asset",
+                    "stream_id": "audio",
+                    "kind": "audio"
+                  },
+                  "timeline_range": {
+                    "start": {
+                      "value": 0,
+                      "timescale": 1
+                    },
+                    "duration": {
+                      "value": 1,
+                      "timescale": 1
+                    }
+                  },
+                  "source_range": {
+                    "start": {
+                      "value": 0,
+                      "timescale": 1
+                    },
+                    "duration": {
+                      "value": 1,
+                      "timescale": 1
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "timeline_range": {
+                "start": {
+                  "value": 1,
+                  "timescale": 1
+                },
+                "duration": {
+                  "value": 1,
+                  "timescale": 1
+                }
+              },
+              "content_kind": "gap",
+              "video": null,
+              "audio_contributions": []
+            },
+            {
+              "timeline_range": {
+                "start": {
+                  "value": 2,
+                  "timescale": 1
+                },
+                "duration": {
+                  "value": 1,
+                  "timescale": 1
+                }
+              },
+              "content_kind": "audio_only",
+              "video": null,
+              "audio_contributions": [
+                {
+                  "track_id": "a1",
+                  "clip_id": "audio-A",
+                  "source": {
+                    "asset_id": "audio-asset",
+                    "stream_id": "audio",
+                    "kind": "audio"
+                  },
+                  "timeline_range": {
+                    "start": {
+                      "value": 2,
+                      "timescale": 1
+                    },
+                    "duration": {
+                      "value": 1,
+                      "timescale": 1
+                    }
+                  },
+                  "source_range": {
+                    "start": {
+                      "value": 2,
+                      "timescale": 1
+                    },
+                    "duration": {
+                      "value": 1,
+                      "timescale": 1
+                    }
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "source_dependencies": [
           {
-            "code": "audio_only_program",
-            "path": "timelines.timeline-1",
-            "entity_id": "timeline-1",
-            "at": null,
-            "time_range": null,
-            "expected_id": null,
-            "actual_id": null,
-            "detected_content_kind": "audio_only",
-            "related_entity_ids": [
-              "audio-A",
-              "audio-B"
+            "source": {
+              "asset_id": "audio-asset",
+              "stream_id": "audio",
+              "kind": "audio"
+            },
+            "semantic_media_target": {
+              "path_flavor": "posix",
+              "normalized_absolute_path": "/movix/program-vectors/media/audio-asset.mov"
+            },
+            "binding": null,
+            "presentation_offset": {
+              "value": 0,
+              "timescale": 1
+            },
+            "declared_duration": {
+              "value": 30,
+              "timescale": 1
+            },
+            "frame_rate_mode": null,
+            "frame_rate": null,
+            "declared_sample_rate": 48000,
+            "display_transform": null,
+            "media_revision_constraint": "match_expected_media_baseline",
+            "required_facts": [
+              "media_bytes",
+              "exact_stream_binding",
+              "stable_media_revision",
+              "audio_presentation_timing"
             ]
           }
         ],
-        "semantics": null,
-        "source_dependencies": [],
-        "capability_requirements": [],
-        "status": "unsupported"
+        "capability_requirements": [
+          {
+            "kind": "black_canvas_background",
+            "source": null,
+            "conform": null,
+            "display_transform": null
+          },
+          {
+            "kind": "video_hard_cut",
+            "source": null,
+            "conform": null,
+            "display_transform": null
+          },
+          {
+            "kind": "audio_decode_exact_stream",
+            "source": {
+              "asset_id": "audio-asset",
+              "stream_id": "audio",
+              "kind": "audio"
+            },
+            "conform": null,
+            "display_transform": null
+          },
+          {
+            "kind": "canonical_silence",
+            "source": null,
+            "conform": null,
+            "display_transform": null
+          }
+        ],
+        "issues": [],
+        "status": "success"
       }
     },
     {
@@ -193,26 +382,121 @@
           },
           "mode": "time"
         },
-        "issues": [
+        "semantics": {
+          "header": {
+            "semantics_version": "movix.program_semantic_evaluation.v0.1",
+            "program_start": {
+              "value": 0,
+              "timescale": 1
+            },
+            "content_end": {
+              "value": 3,
+              "timescale": 1
+            },
+            "eos": {
+              "value": 3,
+              "timescale": 1
+            },
+            "edit_rate": {
+              "numerator": 25,
+              "denominator": 1
+            },
+            "canvas_intent": {
+              "canvas": {
+                "width_pixels": 1920,
+                "height_pixels": 1080,
+                "pixel_aspect_ratio": {
+                  "numerator": 1,
+                  "denominator": 1
+                }
+              },
+              "fit_mode": "fit",
+              "alignment": "center",
+              "background": "black",
+              "crop": false,
+              "stretch": false
+            }
+          },
+          "at": {
+            "value": 0,
+            "timescale": 1
+          },
+          "state": "content",
+          "content_kind": "audio_only",
+          "video": null,
+          "audio_contributions": [
+            {
+              "track_id": "a1",
+              "clip_id": "audio-B",
+              "source": {
+                "asset_id": "audio-asset",
+                "stream_id": "audio",
+                "kind": "audio"
+              },
+              "program_time": {
+                "value": 0,
+                "timescale": 1
+              },
+              "source_time": {
+                "value": 0,
+                "timescale": 1
+              }
+            }
+          ]
+        },
+        "source_dependencies": [
           {
-            "code": "audio_only_program",
-            "path": "timelines.timeline-1",
-            "entity_id": "timeline-1",
-            "at": null,
-            "time_range": null,
-            "expected_id": null,
-            "actual_id": null,
-            "detected_content_kind": "audio_only",
-            "related_entity_ids": [
-              "audio-A",
-              "audio-B"
+            "source": {
+              "asset_id": "audio-asset",
+              "stream_id": "audio",
+              "kind": "audio"
+            },
+            "semantic_media_target": {
+              "path_flavor": "posix",
+              "normalized_absolute_path": "/movix/program-vectors/media/audio-asset.mov"
+            },
+            "binding": null,
+            "presentation_offset": {
+              "value": 0,
+              "timescale": 1
+            },
+            "declared_duration": {
+              "value": 30,
+              "timescale": 1
+            },
+            "frame_rate_mode": null,
+            "frame_rate": null,
+            "declared_sample_rate": 48000,
+            "display_transform": null,
+            "media_revision_constraint": "match_expected_media_baseline",
+            "required_facts": [
+              "media_bytes",
+              "exact_stream_binding",
+              "stable_media_revision",
+              "audio_presentation_timing"
             ]
           }
         ],
-        "semantics": null,
-        "source_dependencies": [],
-        "capability_requirements": [],
-        "status": "unsupported"
+        "capability_requirements": [
+          {
+            "kind": "black_canvas_background",
+            "source": null,
+            "conform": null,
+            "display_transform": null
+          },
+          {
+            "kind": "audio_decode_exact_stream",
+            "source": {
+              "asset_id": "audio-asset",
+              "stream_id": "audio",
+              "kind": "audio"
+            },
+            "conform": null,
+            "display_transform": null
+          }
+        ],
+        "issues": [],
+        "status": "success"
       }
     }
   ]

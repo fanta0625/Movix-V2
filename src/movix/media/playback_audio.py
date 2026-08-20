@@ -27,11 +27,9 @@ class PyAVAudioDecodeRequest:
     media_path: Path
     timeline_range: TimeRange
     source_range: TimeRange
-    presentation_offset: Time
-    linked_video_presentation_offset: Time
-    declared_sample_rate: int | None
-    binding: ContainerStreamBinding | None
-    linked_video_binding: ContainerStreamBinding | None
+    binding: ContainerStreamBinding
+    physical_first_presentation_time: Time
+    source_sample_rate: int
     output_spec: AudioOutputSpec
     block_target: Time = Time(1, 50)
 
@@ -50,23 +48,23 @@ class PyAVAudioDecodeRequest:
                 "media_audio_sample_mapping_invalid",
                 "Timeline/source decode ranges must have equal durations",
             )
-        for field, value in (
-            ("presentation_offset", self.presentation_offset),
-            (
-                "linked_video_presentation_offset",
-                self.linked_video_presentation_offset,
-            ),
-        ):
-            if not isinstance(value, Time):
-                raise TypeError(f"{field} must be a Time")
-        if self.declared_sample_rate is not None and (
-            isinstance(self.declared_sample_rate, bool)
-            or not isinstance(self.declared_sample_rate, int)
-            or self.declared_sample_rate <= 0
+        if not isinstance(self.binding, ContainerStreamBinding):
+            raise TypeError("binding must be a ContainerStreamBinding")
+        if self.binding.kind is not StreamKind.AUDIO:
+            raise _media_error(
+                "media_binding_kind_mismatch",
+                "Saved binding is not an audio binding",
+            )
+        if not isinstance(self.physical_first_presentation_time, Time):
+            raise TypeError("physical_first_presentation_time must be a Time")
+        if (
+            isinstance(self.source_sample_rate, bool)
+            or not isinstance(self.source_sample_rate, int)
+            or self.source_sample_rate <= 0
         ):
             raise _media_error(
                 "media_audio_timing_unavailable",
-                "declared_sample_rate must be positive or None",
+                "source_sample_rate must be a positive integer",
             )
         if not isinstance(self.output_spec, AudioOutputSpec):
             raise TypeError("output_spec must be an AudioOutputSpec")
@@ -105,7 +103,6 @@ class DecodedPCMBlock:
 class DecodedAudioSegment:
     window: AudioSampleWindow
     physical_first_presentation_time: Time
-    linked_video_first_presentation_time: Time
     phase_time_base: Fraction
     first_rebased_input_time: Time | None
     blocks: tuple[DecodedPCMBlock, ...]
@@ -115,8 +112,6 @@ class DecodedAudioSegment:
             raise TypeError("window must be an AudioSampleWindow")
         if not isinstance(self.physical_first_presentation_time, Time):
             raise TypeError("physical_first_presentation_time must be a Time")
-        if not isinstance(self.linked_video_first_presentation_time, Time):
-            raise TypeError("linked_video_first_presentation_time must be a Time")
         if not isinstance(self.phase_time_base, Fraction) or self.phase_time_base <= 0:
             raise TypeError("phase_time_base must be a positive Fraction")
         if self.first_rebased_input_time is not None and not isinstance(
@@ -161,30 +156,19 @@ def decode_audio_with_pyav(
     _check_cancelled(is_cancelled)
     _validate_path(request.media_path)
     audio_binding = _require_binding(request.binding, kind=StreamKind.AUDIO)
-    video_binding = _require_binding(
-        request.linked_video_binding,
-        kind=StreamKind.VIDEO,
-    )
     av = _load_pyav()
     container = _open_input(av, request.media_path)
     try:
         audio_stream = select_bound_pyav_stream(container, audio_binding)
-        video_stream = select_bound_pyav_stream(container, video_binding)
         source_rate = _audio_sample_rate(audio_stream)
-        if request.declared_sample_rate is None:
-            raise _media_error(
-                "media_audio_timing_unavailable",
-                "Core audio stream has no declared sample rate",
-                container_stream_index=audio_binding.container_stream_index,
-            )
-        if source_rate != request.declared_sample_rate:
+        if source_rate != request.source_sample_rate:
             raise _media_error(
                 "media_audio_sample_rate_mismatch",
-                "Physical and declared audio sample rates differ",
+                "Physical and approved audio sample rates differ",
                 container_stream_index=audio_binding.container_stream_index,
                 details={
                     "actual_sample_rate": source_rate,
-                    "declared_sample_rate": request.declared_sample_rate,
+                    "approved_sample_rate": request.source_sample_rate,
                 },
             )
         audio_first = _first_presentation_time(
@@ -193,20 +177,23 @@ def decode_audio_with_pyav(
             audio_stream,
             audio_binding,
         )
-        video_first = _first_presentation_time(
-            av,
-            request.media_path,
-            video_stream,
-            video_binding,
-        )
-        _validate_saved_presentation_offset(request, audio_first, video_first)
+        if audio_first != request.physical_first_presentation_time:
+            raise _media_error(
+                "media_audio_timing_unavailable",
+                "Physical audio first PTS differs from the approved observation",
+                container_stream_index=audio_binding.container_stream_index,
+                details={
+                    "actual_first_pts": audio_first,
+                    "approved_first_pts": request.physical_first_presentation_time,
+                },
+            )
         decoded = _decode_exact_audio_stream_with_pyav(
             av=av,
             container=container,
             audio_stream=audio_stream,
             audio_binding=audio_binding,
-            physical_first_presentation_time=audio_first,
-            source_sample_rate=source_rate,
+            physical_first_presentation_time=request.physical_first_presentation_time,
+            source_sample_rate=request.source_sample_rate,
             timeline_range=request.timeline_range,
             source_range=request.source_range,
             output_spec=request.output_spec,
@@ -215,8 +202,7 @@ def decode_audio_with_pyav(
         )
         return DecodedAudioSegment(
             window=decoded.window,
-            physical_first_presentation_time=audio_first,
-            linked_video_first_presentation_time=video_first,
+            physical_first_presentation_time=request.physical_first_presentation_time,
             phase_time_base=decoded.phase_time_base,
             first_rebased_input_time=decoded.first_rebased_input_time,
             blocks=decoded.blocks,
@@ -609,31 +595,11 @@ def _phase_time_base(
     return Fraction(1, denominator)
 
 
-def _validate_saved_presentation_offset(
-    request: PyAVAudioDecodeRequest,
-    audio_first: Time,
-    video_first: Time,
-) -> None:
-    actual = audio_first - video_first
-    saved = request.presentation_offset - request.linked_video_presentation_offset
-    if actual != saved:
-        raise _media_error(
-            "media_presentation_offset_mismatch",
-            "Physical A/V first-PTS difference does not match the saved offsets",
-            details={"actual": actual, "saved": saved},
-        )
-
-
 def _require_binding(
-    binding: ContainerStreamBinding | None,
+    binding: ContainerStreamBinding,
     *,
     kind: StreamKind,
 ) -> ContainerStreamBinding:
-    if binding is None:
-        raise _media_error(
-            "media_binding_missing",
-            f"Core {kind.value} stream has no physical container binding",
-        )
     if not isinstance(binding, ContainerStreamBinding) or binding.kind is not kind:
         raise _media_error(
             "media_binding_kind_mismatch",

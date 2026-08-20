@@ -33,7 +33,6 @@ from movix.core import (
 from movix.export import (
     EXPORT_AUDIO_SAMPLE_RATE,
     EXPORT_PLAN_VERSION,
-    ExportAudioSilenceReason,
     ExportChromaSubsampling,
     ExportColorMatrix,
     ExportColorPrimaries,
@@ -52,8 +51,6 @@ from movix.export import (
     resolve_export_video_frame,
     video_frame_index_at_or_after,
 )
-from movix.program import ProgramEvaluationUnsupported, ProgramUnsupportedCode
-
 from tests.core.support import make_empty_project
 
 from .support import (
@@ -137,10 +134,11 @@ def test_linked_plan_is_immutable_exact_and_project_read_only() -> None:
     assert plan.has_audio_stream
     assert len(plan.segments) == 1
     segment = plan.segments[0]
-    assert segment.audio is not None
-    assert segment.audio.source_sample_window is not None
-    assert segment.audio.source_sample_window.source_start_sample == 14_700
-    assert segment.audio.source_sample_window.output_end_frame == 96_000
+    assert len(segment.audio_contributions) == 1
+    audio = segment.audio_contributions[0]
+    assert audio.source_sample_window is not None
+    assert audio.source_sample_window.source_start_sample == 14_700
+    assert audio.source_sample_window.output_end_frame == 96_000
     assert segment.source_time_for_output_frame(1) == Time(16001, 48000)
     assert create_project_semantic_snapshot(scenario.project) == before
     with pytest.raises(FrozenInstanceError):
@@ -220,7 +218,7 @@ def test_irrelevant_lower_layer_boundaries_merge_to_maximal_visible_segment() ->
     assert plan.segments[0].video.clip_id == "video-left"
 
 
-def test_top_visible_unlinked_overlay_matches_preview_program_policy() -> None:
+def test_video_overlay_does_not_change_independent_audio_policy() -> None:
     scenario = make_export_scenario(source_rate=None, duration=Time.seconds(3))
     editor = scenario.project.edit_timeline(scenario.timeline_id)
     top = editor.add_track(track_id="v2", name="V2", kind=TrackKind.VIDEO)
@@ -246,18 +244,15 @@ def test_top_visible_unlinked_overlay_matches_preview_program_policy() -> None:
             program,
             segment.timeline_range.start,
         )
-        if segment.audio is not None:
+        if segment.audio_contributions:
             assert isinstance(preview, ResolvedPreviewAudioContent)
-            assert preview.link_id == segment.audio.link_id
+            assert preview.clip_id == segment.audio_contributions[0].clip_id
         else:
             assert isinstance(preview, ResolvedPreviewAudioSilence)
-            assert preview.reason.value == segment.audio_silence_reason.value
-    assert plan.segments[1].audio_silence_reason is (
-        ExportAudioSilenceReason.VISIBLE_VIDEO_UNLINKED
-    )
+            assert preview.reason.value == "canonical_silence"
 
 
-def test_gap_emits_black_and_silence_while_later_linked_audio_creates_stream() -> None:
+def test_gap_emits_black_and_silence_while_later_audio_creates_stream() -> None:
     scenario = make_export_scenario(source_rate=None, duration=Time.seconds(1))
     editor = scenario.project.edit_timeline(scenario.timeline_id)
     editor.move_linked_av("link-left", new_start=Time.seconds(1))
@@ -271,9 +266,9 @@ def test_gap_emits_black_and_silence_while_later_linked_audio_creates_stream() -
     assert plan.has_audio_stream
     assert len(plan.segments) == 2
     assert plan.segments[0].video is None
-    assert plan.segments[0].audio_silence_reason is ExportAudioSilenceReason.VIDEO_GAP
+    assert plan.segments[0].audio_contributions == ()
     assert resolve_export_video_frame(plan, 0).kind is ExportVideoFrameKind.BLACK
-    assert plan.segments[1].audio is not None
+    assert len(plan.segments[1].audio_contributions) == 1
     assert plan.segments[0].audio_output_window.end_frame == 48_000
     assert plan.segments[1].audio_output_window.start_frame == 48_000
 
@@ -289,10 +284,7 @@ def test_video_only_plan_has_no_audio_stream_but_keeps_canonical_audio_grid() ->
 
     assert not plan.has_audio_stream
     assert plan.audio_frame_count == 48_000
-    assert plan.segments[0].audio is None
-    assert plan.segments[0].audio_silence_reason is (
-        ExportAudioSilenceReason.VIDEO_ONLY_ASSET
-    )
+    assert plan.segments[0].audio_contributions == ()
 
 
 def test_fractional_edit_rate_tail_padding_uses_ceil_absolute_grids() -> None:
@@ -381,9 +373,10 @@ def test_unknown_audio_sample_rate_preserves_phase_without_inventing_ownership()
     )
 
     segment = plan.segments[0]
-    assert segment.audio is not None
-    assert segment.audio.declared_sample_rate is None
-    assert segment.audio.source_sample_window is None
+    assert len(segment.audio_contributions) == 1
+    audio = segment.audio_contributions[0]
+    assert audio.declared_sample_rate is None
+    assert audio.source_sample_window is None
     assert segment.source_time_for_output_frame(1) == Time(1, 48_000)
 
 
@@ -397,8 +390,8 @@ def test_unbound_is_preserved_for_strict_backend_preflight_without_fallback() ->
 
     assert plan.segments[0].video is not None
     assert plan.segments[0].video.binding is None
-    assert plan.segments[0].audio is not None
-    assert plan.segments[0].audio.binding is None
+    assert len(plan.segments[0].audio_contributions) == 1
+    assert plan.segments[0].audio_contributions[0].binding is None
     request = plan.source_revision_requests[0]
     assert {requirement.core_stream_id for requirement in request.streams} == {
         "video-0",
@@ -407,7 +400,7 @@ def test_unbound_is_preserved_for_strict_backend_preflight_without_fallback() ->
     assert all(requirement.binding is None for requirement in request.streams)
 
 
-def test_no_video_program_and_frame_range_fail_structurally() -> None:
+def test_audio_only_program_builds_black_video_and_frame_range_stays_structural() -> None:
     project = make_empty_project(
         name="Audio only",
         project_id="audio-only",
@@ -434,7 +427,7 @@ def test_no_video_program_and_frame_range_fail_structurally() -> None:
 
     from movix.program import ProgramInputCorrelation, evaluate_full_program
 
-    unsupported = evaluate_full_program(
+    program = evaluate_full_program(
         project,
         correlation=ProgramInputCorrelation(
             "session-audio-only",
@@ -445,17 +438,24 @@ def test_no_video_program_and_frame_range_fail_structurally() -> None:
             create_project_semantic_snapshot(project),
         ),
     )
-    assert isinstance(unsupported, ProgramEvaluationUnsupported)
-    assert unsupported.issues[0].code is ProgramUnsupportedCode.AUDIO_ONLY_PROGRAM
+    plan = build_test_export_plan(
+        project,
+        timeline.id,
+        ExportPresetId.LANDSCAPE_1080P_V0_1,
+    )
+    assert plan.has_audio_stream
+    assert plan.segments[0].video is None
+    assert len(plan.segments[0].audio_contributions) == 1
+    assert resolve_export_video_frame(plan, 0).kind is ExportVideoFrameKind.BLACK
 
     scenario = make_export_scenario()
-    plan = build_test_export_plan(
+    video_plan = build_test_export_plan(
         scenario.project,
         scenario.timeline_id,
         ExportPresetId.LANDSCAPE_1080P_V0_1,
     )
     with pytest.raises(ExportPlanError) as out_of_range:
-        resolve_export_video_frame(plan, plan.video_frame_count)
+        resolve_export_video_frame(video_plan, video_plan.video_frame_count)
     assert out_of_range.value.code is ExportPlanErrorCode.FRAME_INDEX_OUT_OF_RANGE
 
 

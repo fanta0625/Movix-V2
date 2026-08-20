@@ -1699,10 +1699,59 @@ def test_workspace_diagnostics_emit_typed_owner_failure_but_not_command_rejectio
     assert observation["category"] == "workspace_operation_failure"
     assert observation["owner"] == "workspace"
     assert observation["code"] == "workspace_path_invalid"
+    assert observation["reason"] == "-"
     assert observation["phase"] == "loading"
     assert observation["command"] == "document.open"
     assert "exception" not in observation
     assert "RAW_OWNER_FAILURE_MESSAGE" not in repr(observation)
+
+
+def test_workspace_diagnostics_preserve_safe_path_identity_reason() -> None:
+    workspace = Workspace()
+    router = WorkspaceCommandRouter(workspace)
+    observations = []
+
+    class _Observer:
+        def _observe_workspace_projection_degraded(self, **_kwargs) -> bool:
+            return True
+
+        def _observe_workspace_operation_failure(self, **kwargs) -> bool:
+            observations.append(kwargs)
+            return True
+
+        def _observe_workspace_caught_exception(self, **_kwargs) -> bool:
+            return True
+
+    router._bind_local_diagnostics_observer(_Observer())
+    snapshot = router.snapshot()
+    origin = WorkspaceCommandOrigin(
+        "open-identity-failure",
+        snapshot.workspace_id,
+        CommandId.DOCUMENT_OPEN,
+        WorkspaceCommandScope.APPLICATION_GLOBAL,
+        snapshot.workspace_revision,
+        None,
+        "document.open",
+    )
+    lifecycle = WorkspaceLifecycleResult(
+        WorkspaceLifecycleResultStatus.REJECTED,
+        "operation-open-identity-failure",
+        workspace.observe(),
+        error=WorkspaceOperationError(
+            WorkspaceOperationErrorCode.PATH_IDENTITY_UNAVAILABLE,
+            "RAW_IDENTITY_MESSAGE",
+            WorkspaceOperationPhase.PREPARING,
+            snapshot.workspace_id,
+            operation_id="operation-open-identity-failure",
+            cause_code="directory_case_rule_unavailable",
+        ),
+    )
+
+    router._observe_workspace_operation_failure(origin, lifecycle)
+
+    assert len(observations) == 1
+    assert observations[0]["reason"] == "directory_case_rule_unavailable"
+    assert "RAW_IDENTITY_MESSAGE" not in repr(observations[0])
 
 
 def test_workspace_continuation_exception_is_quarantined_and_stable(

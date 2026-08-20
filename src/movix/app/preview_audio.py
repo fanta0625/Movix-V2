@@ -15,29 +15,23 @@ from movix.program import ProgramEvaluationSuccess
 
 
 class PreviewAudioSilenceReason(str, Enum):
-    VIDEO_GAP = "video_gap"
-    VISIBLE_VIDEO_UNLINKED = "visible_video_unlinked"
-    VIDEO_ONLY_ASSET = "video_only_asset"
+    CANONICAL_SILENCE = "canonical_silence"
 
 
 @dataclass(frozen=True, slots=True)
 class ResolvedPreviewAudioContent:
     timeline_id: EntityId
     timeline_range: TimeRange
-    link_id: EntityId
     track_id: EntityId
     clip_id: EntityId
     asset_id: EntityId
     stream_id: EntityId
-    linked_video_stream_id: EntityId
     media_target: LocalSemanticMediaTarget
     source_range: TimeRange
     asset_presentation_range: TimeRange
-    declared_sample_rate: int | None
+    source_sample_rate: int | None
     binding: ContainerStreamBinding | None
-    linked_video_binding: ContainerStreamBinding | None
-    presentation_offset: Time
-    linked_video_presentation_offset: Time
+    physical_first_presentation_time: Time
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,14 +65,14 @@ def resolve_preview_audio_at(
     return _ProgramPreviewProjection(program).resolve_audio_at(at)
 
 
-def has_future_linked_preview_audio(
+def has_future_preview_audio(
     program: ProgramEvaluationSuccess,
     at: Time = Time.zero(),
 ) -> bool:
-    """Return whether an admitted FULL Program has linked audio after ``at``."""
+    """Return whether an admitted FULL Program has audio after ``at``."""
     from ._program_preview import _ProgramPreviewProjection
 
-    return _ProgramPreviewProjection(program).has_future_linked_audio(at)
+    return _ProgramPreviewProjection(program).has_future_audio(at)
 
 
 __all__ = [
@@ -87,6 +81,6 @@ __all__ = [
     "ResolvedPreviewAudioContent",
     "ResolvedPreviewAudioSilence",
     "ResolvedPreviewOutsideTimeline",
-    "has_future_linked_preview_audio",
+    "has_future_preview_audio",
     "resolve_preview_audio_at",
 ]

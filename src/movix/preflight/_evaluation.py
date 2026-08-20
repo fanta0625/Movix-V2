@@ -106,12 +106,10 @@ def _same_requirement_identity(
         and left_source is not None
         and right_source is not None
         and left_source == right_source
-        and left.link_id == right.link_id
     ) or (
         left.kind == right.kind
         and left.source is None
         and right.source is None
-        and left.link_id == right.link_id
     )
 
 
@@ -127,7 +125,7 @@ _CAPABILITY_REQUIREMENT_RANK = (
     ProgramCapabilityKind.BLACK_CANVAS_BACKGROUND,
     ProgramCapabilityKind.VIDEO_HARD_CUT,
     ProgramCapabilityKind.AUDIO_DECODE_EXACT_STREAM,
-    ProgramCapabilityKind.LINKED_AUDIO_TIME_MAPPING,
+    ProgramCapabilityKind.AUDIO_CONTRIBUTION_MIX,
     ProgramCapabilityKind.CANONICAL_SILENCE,
 )
 
@@ -151,7 +149,6 @@ def _capability_requirement_key(
         source_key[0],
         source_key[1],
         source_key[2],
-        "" if requirement.link_id is None else requirement.link_id,
         "" if requirement.conform is None else requirement.conform.value,
         transform_key[0],
         transform_key[1],
@@ -953,8 +950,16 @@ def _validate_source_facts(
                 ProgramSourceFactField.PIXEL_ASPECT_RATIO,
                 blocked,
             )
-    elif dependency.declared_sample_rate is not None:
-        if actual.sample_rate is None:
+    else:
+        if dependency.declared_sample_rate is None:
+            _source_issue(
+                ProgramPreflightBlockedCode.SOURCE_DECLARATION_FACT_MISSING,
+                dependency,
+                actual,
+                ProgramSourceFactField.DECLARED_SAMPLE_RATE,
+                blocked,
+            )
+        elif actual.sample_rate is None:
             _source_issue(
                 ProgramPreflightBlockedCode.SOURCE_DECLARATION_FACT_MISSING,
                 dependency,

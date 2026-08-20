@@ -99,7 +99,6 @@
           {
             "kind": "black_canvas_background",
             "source": null,
-            "link_id": null,
             "conform": null,
             "display_transform": null
           }
@@ -172,14 +171,13 @@
           "state": "empty",
           "content_kind": null,
           "video": null,
-          "audio": null
+          "audio_contributions": []
         },
         "source_dependencies": [],
         "capability_requirements": [
           {
             "kind": "black_canvas_background",
             "source": null,
-            "link_id": null,
             "conform": null,
             "display_transform": null
           }
@@ -252,14 +250,13 @@
           "state": "after_eos",
           "content_kind": null,
           "video": null,
-          "audio": null
+          "audio_contributions": []
         },
         "source_dependencies": [],
         "capability_requirements": [
           {
             "kind": "black_canvas_background",
             "source": null,
-            "link_id": null,
             "conform": null,
             "display_transform": null
           }

@@ -29,8 +29,6 @@ def test_real_decode_uses_absolute_grid_and_bounded_contiguous_blocks() -> None:
     request = _multistream_request(
         audio_index=1,
         audio_format_id=2,
-        video_index=0,
-        video_format_id=1,
         source_rate=48_000,
         timeline_start=Time.zero(),
         source_start=Time.zero(),
@@ -59,8 +57,6 @@ def test_fractional_timeline_source_phase_44100_to_48000_is_rebased() -> None:
     request = _multistream_request(
         audio_index=3,
         audio_format_id=4,
-        video_index=2,
-        video_format_id=3,
         source_rate=44_100,
         timeline_start=timeline_start,
         source_start=source_start,
@@ -90,18 +86,15 @@ def test_nonzero_physical_first_pts_and_48000_to_44100_phase() -> None:
         media_path=MEDIA_ROOT / "av_cfr_offset.mp4",
         timeline_range=TimeRange(timeline_start, Time(1, 5)),
         source_range=TimeRange(source_start, Time(1, 5)),
-        presentation_offset=Time(1, 4),
-        linked_video_presentation_offset=Time.zero(),
-        declared_sample_rate=48_000,
         binding=ContainerStreamBinding(1, StreamKind.AUDIO, 2),
-        linked_video_binding=ContainerStreamBinding(0, StreamKind.VIDEO, 1),
+        physical_first_presentation_time=Time(1, 4),
+        source_sample_rate=48_000,
         output_spec=AudioOutputSpec(44_100, 1, AudioSampleFormat.FLOAT32),
     )
 
     decoded = decode_audio_with_pyav(request)
 
     assert decoded.physical_first_presentation_time == Time(1, 4)
-    assert decoded.linked_video_first_presentation_time == Time.zero()
     assert decoded.first_rebased_input_time == timeline_start - source_start
     assert decoded.window.output_start_frame == 2
     assert decoded.window.output_end_frame == 8_822
@@ -112,8 +105,6 @@ def test_adjacent_partitions_keep_output_and_source_phase_continuous() -> None:
     first = _multistream_request(
         audio_index=3,
         audio_format_id=4,
-        video_index=2,
-        video_format_id=3,
         source_rate=44_100,
         timeline_start=Time.zero(),
         source_start=Time.zero(),
@@ -122,8 +113,6 @@ def test_adjacent_partitions_keep_output_and_source_phase_continuous() -> None:
     second = _multistream_request(
         audio_index=3,
         audio_format_id=4,
-        video_index=2,
-        video_format_id=3,
         source_rate=44_100,
         timeline_start=Time(1, 10),
         source_start=Time(1, 10),
@@ -148,7 +137,6 @@ def test_adjacent_partitions_keep_output_and_source_phase_continuous() -> None:
 @pytest.mark.parametrize(
     ("binding", "expected_code"),
     [
-        (None, "media_binding_missing"),
         (
             ContainerStreamBinding(3, StreamKind.AUDIO, 999),
             "media_binding_id_mismatch",
@@ -163,8 +151,6 @@ def test_binding_failure_never_falls_back(binding, expected_code: str) -> None:
     request = _multistream_request(
         audio_index=1,
         audio_format_id=2,
-        video_index=0,
-        video_format_id=1,
         source_rate=48_000,
         timeline_start=Time.zero(),
         source_start=Time.zero(),
@@ -174,11 +160,9 @@ def test_binding_failure_never_falls_back(binding, expected_code: str) -> None:
         media_path=request.media_path,
         timeline_range=request.timeline_range,
         source_range=request.source_range,
-        presentation_offset=request.presentation_offset,
-        linked_video_presentation_offset=request.linked_video_presentation_offset,
-        declared_sample_rate=request.declared_sample_rate,
         binding=binding,
-        linked_video_binding=request.linked_video_binding,
+        physical_first_presentation_time=request.physical_first_presentation_time,
+        source_sample_rate=request.source_sample_rate,
         output_spec=request.output_spec,
     )
 
@@ -188,12 +172,10 @@ def test_binding_failure_never_falls_back(binding, expected_code: str) -> None:
     assert raised.value.code == expected_code
 
 
-def test_offline_rate_and_presentation_offset_fail_structurally() -> None:
+def test_offline_rate_and_approved_first_pts_fail_structurally() -> None:
     base = _multistream_request(
         audio_index=1,
         audio_format_id=2,
-        video_index=0,
-        video_format_id=1,
         source_rate=48_000,
         timeline_start=Time.zero(),
         source_start=Time.zero(),
@@ -206,12 +188,12 @@ def test_offline_rate_and_presentation_offset_fail_structurally() -> None:
             "media_file_missing",
         ),
         (
-            _replace_request(base, declared_sample_rate=44_100),
+            _replace_request(base, source_sample_rate=44_100),
             "media_audio_sample_rate_mismatch",
         ),
         (
-            _replace_request(base, presentation_offset=Time(1, 4)),
-            "media_presentation_offset_mismatch",
+            _replace_request(base, physical_first_presentation_time=Time(1, 4)),
+            "media_audio_timing_unavailable",
         ),
     ):
         with pytest.raises(MediaError) as raised:
@@ -223,8 +205,6 @@ def test_cancellation_is_not_reported_as_media_failure() -> None:
     request = _multistream_request(
         audio_index=1,
         audio_format_id=2,
-        video_index=0,
-        video_format_id=1,
         source_rate=48_000,
         timeline_start=Time.zero(),
         source_start=Time.zero(),
@@ -235,14 +215,12 @@ def test_cancellation_is_not_reported_as_media_failure() -> None:
         decode_audio_with_pyav(request, cancelled=lambda: True)
 
 
-def test_linked_admission_calls_exact_audio_execution_once_after_validation(
+def test_source_independent_admission_calls_exact_audio_execution_once_after_validation(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     request = _multistream_request(
         audio_index=1,
         audio_format_id=2,
-        video_index=0,
-        video_format_id=1,
         source_rate=48_000,
         timeline_start=Time(1, 96_000),
         source_start=Time(1, 96_000),
@@ -292,13 +270,15 @@ def test_linked_admission_calls_exact_audio_execution_once_after_validation(
     assert calls[0]["audio_binding"] == request.binding
     assert getattr(calls[0]["audio_stream"], "index") == 1
     assert decoded.physical_first_presentation_time == Time.zero()
-    assert decoded.linked_video_first_presentation_time == Time.zero()
 
-    mismatched = _replace_request(request, presentation_offset=Time(1, 4))
+    mismatched = _replace_request(
+        request,
+        physical_first_presentation_time=Time(1, 4),
+    )
     with pytest.raises(MediaError) as raised:
         decode_audio_with_pyav(mismatched)
 
-    assert raised.value.code == "media_presentation_offset_mismatch"
+    assert raised.value.code == "media_audio_timing_unavailable"
     assert len(calls) == 1
 
 
@@ -306,8 +286,6 @@ def test_zero_output_window_returns_empty_without_resampler_loop() -> None:
     request = _multistream_request(
         audio_index=1,
         audio_format_id=2,
-        video_index=0,
-        video_format_id=1,
         source_rate=48_000,
         timeline_start=Time(1, 96_000),
         source_start=Time(1, 96_000),
@@ -325,8 +303,6 @@ def _multistream_request(
     *,
     audio_index: int,
     audio_format_id: int,
-    video_index: int,
-    video_format_id: int,
     source_rate: int,
     timeline_start: Time,
     source_start: Time,
@@ -336,19 +312,13 @@ def _multistream_request(
         media_path=MEDIA_ROOT / "av_multistream.mp4",
         timeline_range=TimeRange(timeline_start, duration),
         source_range=TimeRange(source_start, duration),
-        presentation_offset=Time.zero(),
-        linked_video_presentation_offset=Time.zero(),
-        declared_sample_rate=source_rate,
         binding=ContainerStreamBinding(
             audio_index,
             StreamKind.AUDIO,
             audio_format_id,
         ),
-        linked_video_binding=ContainerStreamBinding(
-            video_index,
-            StreamKind.VIDEO,
-            video_format_id,
-        ),
+        physical_first_presentation_time=Time.zero(),
+        source_sample_rate=source_rate,
         output_spec=AudioOutputSpec(48_000, 2, AudioSampleFormat.INT16),
     )
 
@@ -361,11 +331,9 @@ def _replace_request(
         "media_path": request.media_path,
         "timeline_range": request.timeline_range,
         "source_range": request.source_range,
-        "presentation_offset": request.presentation_offset,
-        "linked_video_presentation_offset": request.linked_video_presentation_offset,
-        "declared_sample_rate": request.declared_sample_rate,
         "binding": request.binding,
-        "linked_video_binding": request.linked_video_binding,
+        "physical_first_presentation_time": request.physical_first_presentation_time,
+        "source_sample_rate": request.source_sample_rate,
         "output_spec": request.output_spec,
         "block_target": request.block_target,
     }

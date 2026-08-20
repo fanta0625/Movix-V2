@@ -89,12 +89,6 @@ class OutputColorContract:
             )
 
 
-class ExportAudioSilenceReason(str, Enum):
-    VIDEO_GAP = "video_gap"
-    VISIBLE_VIDEO_UNLINKED = "visible_video_unlinked"
-    VIDEO_ONLY_ASSET = "video_only_asset"
-
-
 class ExportVideoFrameKind(str, Enum):
     CONTENT = "content"
     BLACK = "black"
@@ -186,17 +180,13 @@ class VideoRenderSource:
 
 @dataclass(frozen=True, slots=True)
 class AudioRenderSource:
-    link_id: EntityId
     track_id: EntityId
     clip_id: EntityId
     asset_id: EntityId
     stream_id: EntityId
-    linked_video_stream_id: EntityId
     media_target: LocalSemanticMediaTarget
     binding: ContainerStreamBinding | None
-    linked_video_binding: ContainerStreamBinding | None
     presentation_offset: Time
-    linked_video_presentation_offset: Time
     source_range: TimeRange
     declared_sample_rate: int | None
     source_sample_window: AudioSampleWindow | None
@@ -239,24 +229,55 @@ class AudioOutputWindow:
 class RenderSegment:
     timeline_range: TimeRange
     video: VideoRenderSource | None
-    audio: AudioRenderSource | None
+    audio_contributions: tuple[AudioRenderSource, ...]
     audio_output_window: AudioOutputWindow
-    audio_silence_reason: ExportAudioSilenceReason | None
 
     def __post_init__(self) -> None:
         if self.audio_output_window.timeline_range != self.timeline_range:
             raise ValueError("RenderSegment audio window must match timeline_range")
-        if (self.audio is None) != (self.audio_silence_reason is not None):
+        if not isinstance(self.audio_contributions, tuple):
+            raise TypeError("RenderSegment audio_contributions must be a tuple")
+        if any(
+            not isinstance(value, AudioRenderSource)
+            for value in self.audio_contributions
+        ):
             raise ValueError(
-                "RenderSegment must contain audio or an explicit silence reason"
+                "RenderSegment audio_contributions must contain AudioRenderSource values"
             )
 
-    def source_time_for_output_frame(self, output_frame: int) -> Time:
-        if self.audio is None:
+    def source_time_for_output_frame(
+        self,
+        output_frame: int,
+        contribution_index: int | None = None,
+    ) -> Time:
+        if not self.audio_contributions:
             raise _export_plan_error(
                 ExportPlanErrorCode.AUDIO_FRAME_OUT_OF_RANGE,
                 "A silence segment has no source time",
                 details={"output_frame": output_frame},
+            )
+        if contribution_index is None:
+            if len(self.audio_contributions) != 1:
+                raise _export_plan_error(
+                    ExportPlanErrorCode.INVALID_PROJECT,
+                    "Multiple audio contributions require an explicit index",
+                    details={
+                        "contribution_count": len(self.audio_contributions),
+                    },
+                )
+            contribution_index = 0
+        if (
+            isinstance(contribution_index, bool)
+            or not isinstance(contribution_index, int)
+            or not 0 <= contribution_index < len(self.audio_contributions)
+        ):
+            raise _export_plan_error(
+                ExportPlanErrorCode.INVALID_PROJECT,
+                "Audio contribution index is outside the RenderSegment",
+                details={
+                    "contribution_index": contribution_index,
+                    "contribution_count": len(self.audio_contributions),
+                },
             )
         if (
             isinstance(output_frame, bool)
@@ -273,9 +294,10 @@ class RenderSegment:
                     "start_frame": self.audio_output_window.start_frame,
                     "end_frame": self.audio_output_window.end_frame,
                 },
-            )
+        )
         timeline_time = Time(output_frame, self.audio_output_window.sample_rate)
-        return self.audio.source_range.start + (
+        source = self.audio_contributions[contribution_index]
+        return source.source_range.start + (
             timeline_time - self.timeline_range.start
         )
 
@@ -479,7 +501,6 @@ __all__ = [
     "AudioRenderSource",
     "EXPORT_AUDIO_SAMPLE_RATE",
     "EXPORT_PLAN_VERSION",
-    "ExportAudioSilenceReason",
     "ExportAudioSpec",
     "ExportChromaSubsampling",
     "ExportColorMatrix",

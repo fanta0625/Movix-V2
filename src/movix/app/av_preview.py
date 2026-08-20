@@ -185,7 +185,7 @@ class AVPreviewCoordinator:
         return (
             projection.edit_rate,
             projection.duration,
-            projection.has_future_linked_audio(),
+            projection.has_future_audio(),
         )
 
     def play(self) -> AVPreviewState:
@@ -827,7 +827,7 @@ class AVPreviewCoordinator:
         try:
             clock_kind = (
                 PlaybackClockKind.AUDIO_DEVICE
-                if self._has_future_linked_audio(position)
+                if self._has_future_audio(position)
                 else PlaybackClockKind.MONOTONIC
             )
             segment = self._resolve_audio_at(position)
@@ -1070,7 +1070,7 @@ class AVPreviewCoordinator:
                 self._set_error(
                     PlaybackErrorKind.MEDIA,
                     "media_binding_missing",
-                    "Selected linked audio stream has no physical binding",
+                    "Selected audio stream has no physical binding",
                 )
                 return
             source_range = TimeRange(
@@ -1084,20 +1084,16 @@ class AVPreviewCoordinator:
                 request_id=self._audio_request_sequence,
                 timeline_id=content.timeline_id,
                 timeline_range=segment_range,
-                link_id=content.link_id,
                 clip_id=content.clip_id,
                 asset_id=content.asset_id,
                 stream_id=content.stream_id,
-                linked_video_stream_id=content.linked_video_stream_id,
                 media_target=content.media_target,
                 source_range=source_range,
-                presentation_offset=content.presentation_offset,
-                linked_video_presentation_offset=(
-                    content.linked_video_presentation_offset
+                physical_first_presentation_time=(
+                    content.physical_first_presentation_time
                 ),
-                declared_sample_rate=content.declared_sample_rate,
+                source_sample_rate=content.source_sample_rate,
                 binding=content.binding,
-                linked_video_binding=content.linked_video_binding,
                 output_spec=self._audio_device.output_spec,
             )
             self._pending_audio_request = request
@@ -1542,8 +1538,8 @@ class AVPreviewCoordinator:
     def _resolve_audio_at(self, position: Time):
         return self._program_projection.resolve_audio_at(position)
 
-    def _has_future_linked_audio(self, position: Time) -> bool:
-        return self._program_projection.has_future_linked_audio(position)
+    def _has_future_audio(self, position: Time) -> bool:
+        return self._program_projection.has_future_audio(position)
 
     def _make_silence_blocks(
         self,

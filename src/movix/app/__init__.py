@@ -49,7 +49,7 @@ from .preview_audio import (
     ResolvedPreviewAudioContent,
     ResolvedPreviewAudioSilence,
     ResolvedPreviewOutsideTimeline,
-    has_future_linked_preview_audio,
+    has_future_preview_audio,
     resolve_preview_audio_at,
 )
 from .project_session import (
@@ -286,7 +286,7 @@ __all__ = [
     "WorkspaceOperationState",
     "WorkspaceState",
     "WorkspaceStatus",
-    "has_future_linked_preview_audio",
+    "has_future_preview_audio",
     "build_media_observation_batch_plan",
     "resolve_preview_audio_at",
     "evaluate_preview_program_preflight",

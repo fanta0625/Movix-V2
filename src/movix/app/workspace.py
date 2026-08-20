@@ -49,6 +49,7 @@ from .project_storage import (
     _PreparedProjectPublicationPlan,
     _PreparedProjectPublicationPort,
     _ProjectPathIdentity,
+    _ProjectPathIdentityInspectionError,
     _ProjectPathIdentityPort,
     _ProjectPathInspectionPurpose,
     _ProjectPublicationDisposition,
@@ -2318,7 +2319,11 @@ class Workspace:
         try:
             with self._lock:
                 self._admit_workspace(expected_revision)
-                identity = self._inspect(path, _ProjectPathInspectionPurpose.PREPARE)
+                identity = self._inspect(
+                    path,
+                    _ProjectPathInspectionPurpose.PREPARE,
+                    require_canonical_suffix=False,
+                )
                 if not identity.exists or not identity.is_regular_file:
                     raise self._operation_error_value(
                         WorkspaceOperationErrorCode.PATH_INVALID,
@@ -2371,6 +2376,7 @@ class Workspace:
                 fresh = self._inspect(
                     identity.publication_path,
                     _ProjectPathInspectionPurpose.PREPUBLICATION,
+                    require_canonical_suffix=False,
                 )
                 if not _same_observed_object(identity, fresh):
                     staged.discard(operation_id=operation_id)
@@ -5823,25 +5829,48 @@ class Workspace:
         self._reservations[reservation_id] = identity
         return identity, reservation_id
 
-    def _inspect(self, path: Path, purpose):
+    def _inspect(
+        self,
+        path: Path,
+        purpose,
+        *,
+        require_canonical_suffix: bool = True,
+    ):
         try:
-            _validate_target(path)
+            _validate_path(
+                path,
+                require_canonical_suffix=require_canonical_suffix,
+            )
+        except (TypeError, ValueError) as error:
+            raise self._operation_error_value(
+                WorkspaceOperationErrorCode.PATH_INVALID,
+                "Project path is invalid",
+                WorkspaceOperationPhase.PREPARING,
+                path=path if isinstance(path, Path) and path.is_absolute() else None,
+            ) from error
+        try:
             return self._identity_port.inspect(path, purpose)
         except WorkspaceOperationError:
             raise
         except (OSError, TypeError, ValueError) as error:
+            cause_code = (
+                error.reason_code
+                if isinstance(error, _ProjectPathIdentityInspectionError)
+                else "identity_inspection_failed"
+            )
             raise self._operation_error_value(
                 WorkspaceOperationErrorCode.PATH_IDENTITY_UNAVAILABLE,
                 "Project path identity could not be established",
                 WorkspaceOperationPhase.PREPARING,
                 path=path if isinstance(path, Path) else None,
-                cause_code=type(error).__name__,
+                cause_code=cause_code,
             ) from error
 
     def _revalidate_claim(self, tab: _Tab) -> None:
         fresh = self._inspect(
             tab.identity.publication_path,
             _ProjectPathInspectionPurpose.PREPUBLICATION,
+            require_canonical_suffix=False,
         )
         if not _same_observed_object(tab.identity, fresh):
             raise self._operation_error_value(
@@ -6093,9 +6122,13 @@ def _tab_status(status: ProjectSessionStatus) -> ProjectTabStatus:
 
 
 def _validate_target(path: Path) -> None:
+    _validate_path(path, require_canonical_suffix=True)
+
+
+def _validate_path(path: Path, *, require_canonical_suffix: bool) -> None:
     if not isinstance(path, Path) or not path.is_absolute():
         raise ValueError("Project path must be an absolute Path")
-    if path.suffix != ".movix":
+    if require_canonical_suffix and path.suffix != ".movix":
         raise ValueError("Project path must use the canonical .movix suffix")
 
 

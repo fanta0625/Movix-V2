@@ -560,7 +560,7 @@ def test_text_clip_is_unsupported_for_the_whole_graph() -> None:
     assert result.issues[0].entity_id == "text-1"
 
 
-def test_audio_only_timeline_has_one_issue_with_all_audio_ids() -> None:
+def test_audio_only_timeline_is_admitted() -> None:
     project = _make_project()
     _add_audio_clip(project, clip_id="𐀀", at=Time.zero())
     _add_audio_clip(project, clip_id="A", at=Time.seconds(2))
@@ -572,17 +572,11 @@ def test_audio_only_timeline_has_one_issue_with_all_audio_ids() -> None:
         query=FullProgramQuery(),
     )
 
-    assert isinstance(result, ProgramEvaluationUnsupported)
-    assert len(result.issues) == 1
-    issue = result.issues[0]
-    assert issue.code is ProgramUnsupportedCode.AUDIO_ONLY_PROGRAM
-    assert issue.path == "timelines.timeline-1"
-    assert issue.entity_id == "timeline-1"
-    assert issue.detected_content_kind is ProgramContentKind.AUDIO_ONLY
-    assert issue.related_entity_ids == ("A", "𐀀")
+    assert isinstance(result, _ProgramEvaluationAdmission)
+    assert result.content_end == Time.seconds(3)
 
 
-def test_video_with_each_independent_audio_clip_is_unsupported() -> None:
+def test_video_with_each_independent_audio_clip_is_admitted() -> None:
     project = _make_project()
     _add_video_clip(project)
     _add_audio_clip(project, clip_id="audio-2", at=Time.seconds(2))
@@ -595,22 +589,10 @@ def test_video_with_each_independent_audio_clip_is_unsupported() -> None:
         query=FullProgramQuery(),
     )
 
-    assert isinstance(result, ProgramEvaluationUnsupported)
-    assert tuple(issue.code for issue in result.issues) == (
-        ProgramUnsupportedCode.INDEPENDENT_AUDIO_CLIP,
-        ProgramUnsupportedCode.INDEPENDENT_AUDIO_CLIP,
-    )
-    assert tuple(issue.entity_id for issue in result.issues) == (
-        "audio-1",
-        "audio-2",
-    )
-    assert all(
-        issue.detected_content_kind is ProgramContentKind.AUDIO_ONLY
-        for issue in result.issues
-    )
+    assert isinstance(result, _ProgramEvaluationAdmission)
 
 
-def test_linked_audio_is_not_classified_as_independent() -> None:
+def test_linked_audio_is_admitted_without_link_specific_program_issue() -> None:
     project = _make_project()
     editor = project.edit_timeline(project.timeline.id)
     editor.add_track(
@@ -1024,23 +1006,20 @@ def test_issue_order_ignores_discovery_order_and_uses_unicode_scalar_order() -> 
         tuple(reversed(discovery_order))
     )
 
-    left_result = _admit_program_evaluation(
+    left_result = program.evaluate_full_program(
         left,
         correlation=_make_correlation(left),
-        query=FullProgramQuery(),
     )
-    right_result = _admit_program_evaluation(
+    right_result = program.evaluate_full_program(
         right,
         correlation=_make_correlation(right),
-        query=FullProgramQuery(),
     )
 
-    assert isinstance(left_result, ProgramEvaluationUnsupported)
-    assert isinstance(right_result, ProgramEvaluationUnsupported)
-    assert left_result.issues == right_result.issues
-    assert tuple(issue.entity_id for issue in left_result.issues) == (
-        "A",
-        "Ω",
-        "中",
-        "𐀀",
+    assert isinstance(left_result, program.ProgramEvaluationSuccess)
+    assert isinstance(right_result, program.ProgramEvaluationSuccess)
+    left_contributions = left_result.semantics.segments[0].audio_contributions
+    right_contributions = right_result.semantics.segments[0].audio_contributions
+    assert tuple(value.clip_id for value in left_contributions) == discovery_order
+    assert tuple(value.clip_id for value in right_contributions) == tuple(
+        reversed(discovery_order)
     )

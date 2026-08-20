@@ -1585,8 +1585,9 @@ def test_workspace_g2b_operation_and_caught_profiles_are_filtered_and_late_is_de
             source="workspace",
             category="workspace_operation_failure",
             owner="workspace",
-            code="workspace_path_invalid",
-            phase="loading",
+            code="workspace_path_identity_unavailable",
+            reason="directory_case_rule_unavailable",
+            phase="preparing",
             lifecycle="rejected",
             late_discarded=False,
             origin="workspace_command_router",
@@ -1611,11 +1612,13 @@ def test_workspace_g2b_operation_and_caught_profiles_are_filtered_and_late_is_de
         operation_debug = terminal.projections[-1].decode("ascii")
         assert "category=workspace_operation_failure" in operation_file
         assert "owner=workspace" in operation_file
+        assert "reason=" not in operation_file
         assert "exception=" not in operation_file
         assert "workspace-chain" not in operation_file
         assert "operation-open" not in operation_file
         assert "category=workspace_operation_failure" in operation_debug
         assert "operation=operation-open" in operation_debug
+        assert "reason=directory_case_rule_unavailable" in operation_debug
         assert "exception=" not in operation_debug
 
         try:
@@ -2213,6 +2216,7 @@ def test_workspace_g2b_intake_rejects_invalid_target_and_effect_before_exception
             "category": "workspace_operation_failure",
             "owner": "workspace",
             "code": "workspace_path_invalid",
+            "reason": "-",
             "phase": "loading",
             "lifecycle": "rejected",
             "late_discarded": False,

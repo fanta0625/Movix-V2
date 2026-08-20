@@ -183,19 +183,7 @@
               },
               "content_kind": "gap",
               "video": null,
-              "audio": {
-                "timeline_range": {
-                  "start": {
-                    "value": 0,
-                    "timescale": 1
-                  },
-                  "duration": {
-                    "value": 1,
-                    "timescale": 1
-                  }
-                },
-                "reason": "program_gap"
-              }
+              "audio_contributions": []
             },
             {
               "timeline_range": {
@@ -239,19 +227,7 @@
                 },
                 "conform": "none"
               },
-              "audio": {
-                "timeline_range": {
-                  "start": {
-                    "value": 1,
-                    "timescale": 1
-                  },
-                  "duration": {
-                    "value": 1,
-                    "timescale": 1
-                  }
-                },
-                "reason": "video_only_asset"
-              }
+              "audio_contributions": []
             }
           ]
         },
@@ -304,7 +280,6 @@
               "stream_id": "video",
               "kind": "video"
             },
-            "link_id": null,
             "conform": null,
             "display_transform": null
           },
@@ -315,7 +290,6 @@
               "stream_id": "video",
               "kind": "video"
             },
-            "link_id": null,
             "conform": "none",
             "display_transform": null
           },
@@ -326,7 +300,6 @@
               "stream_id": "video",
               "kind": "video"
             },
-            "link_id": null,
             "conform": null,
             "display_transform": {
               "rotation_degrees_cw": 90,
@@ -340,28 +313,24 @@
               "stream_id": "video",
               "kind": "video"
             },
-            "link_id": null,
             "conform": null,
             "display_transform": null
           },
           {
             "kind": "black_canvas_background",
             "source": null,
-            "link_id": null,
             "conform": null,
             "display_transform": null
           },
           {
             "kind": "video_hard_cut",
             "source": null,
-            "link_id": null,
             "conform": null,
             "display_transform": null
           },
           {
             "kind": "canonical_silence",
             "source": null,
-            "link_id": null,
             "conform": null,
             "display_transform": null
           }
@@ -435,28 +404,19 @@
           "state": "gap",
           "content_kind": "gap",
           "video": null,
-          "audio": {
-            "reason": "program_gap",
-            "program_time": {
-              "value": 0,
-              "timescale": 1
-            },
-            "kind": "canonical_silence"
-          }
+          "audio_contributions": []
         },
         "source_dependencies": [],
         "capability_requirements": [
           {
             "kind": "black_canvas_background",
             "source": null,
-            "link_id": null,
             "conform": null,
             "display_transform": null
           },
           {
             "kind": "canonical_silence",
             "source": null,
-            "link_id": null,
             "conform": null,
             "display_transform": null
           }
@@ -552,14 +512,7 @@
             "source_frame": 0,
             "conform": "none"
           },
-          "audio": {
-            "reason": "video_only_asset",
-            "program_time": {
-              "value": 1,
-              "timescale": 1
-            },
-            "kind": "canonical_silence"
-          }
+          "audio_contributions": []
         },
         "source_dependencies": [
           {
@@ -610,7 +563,6 @@
               "stream_id": "video",
               "kind": "video"
             },
-            "link_id": null,
             "conform": null,
             "display_transform": null
           },
@@ -621,7 +573,6 @@
               "stream_id": "video",
               "kind": "video"
             },
-            "link_id": null,
             "conform": "none",
             "display_transform": null
           },
@@ -632,7 +583,6 @@
               "stream_id": "video",
               "kind": "video"
             },
-            "link_id": null,
             "conform": null,
             "display_transform": {
               "rotation_degrees_cw": 90,
@@ -646,21 +596,18 @@
               "stream_id": "video",
               "kind": "video"
             },
-            "link_id": null,
             "conform": null,
             "display_transform": null
           },
           {
             "kind": "black_canvas_background",
             "source": null,
-            "link_id": null,
             "conform": null,
             "display_transform": null
           },
           {
             "kind": "canonical_silence",
             "source": null,
-            "link_id": null,
             "conform": null,
             "display_transform": null
           }

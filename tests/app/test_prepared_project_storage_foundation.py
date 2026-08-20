@@ -23,10 +23,12 @@ from movix.app.project_storage import (
     _PrepareProjectPublicationRequest,
     _PreparedProjectPublicationPlan,
     _ProjectPathInspectionPurpose,
+    _ProjectPathIdentityInspectionError,
     _ProjectPublicationDisposition,
     _ProjectPublicationOutcome,
     _StandardLibraryPreparedProjectStorage,
     _StandardLibraryProjectPathIdentityPort,
+    _windows_directory_is_case_sensitive,
     _storage_error,
 )
 from movix.app.project_storage_fakes import (
@@ -661,6 +663,62 @@ def test_unavailable_directory_case_rule_is_typed_rejected_before_temp(
     source = inspect.getsource(_StandardLibraryProjectPathIdentityPort.inspect)
     assert "normcase" not in source
     assert ".lstat(" not in source
+
+
+def test_identity_inspection_exposes_only_stable_case_rule_reason(
+    tmp_path: Path,
+) -> None:
+    def unavailable(_path: Path) -> bool:
+        raise OSError(errno.EACCES, "RAW_OS_PATH_AND_MESSAGE")
+
+    identity_port = _StandardLibraryProjectPathIdentityPort(
+        case_sensitivity_resolver=unavailable
+    )
+
+    with pytest.raises(_ProjectPathIdentityInspectionError) as raised:
+        identity_port.inspect(
+            tmp_path / "project.movix",
+            _ProjectPathInspectionPurpose.PREPARE,
+        )
+
+    assert raised.value.reason_code == "directory_case_rule_unavailable"
+    assert "RAW_OS_PATH_AND_MESSAGE" not in str(raised.value)
+
+
+def test_windows_case_rule_uses_pointer_sized_close_handle_signature(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import ctypes
+    from ctypes import wintypes
+
+    if not hasattr(ctypes, "WinDLL"):
+        pytest.skip("Win32 ctypes API is unavailable")
+
+    class _Function:
+        def __init__(self, result: int) -> None:
+            self.result = result
+            self.argtypes = None
+            self.restype = None
+            self.calls: list[tuple[object, ...]] = []
+
+        def __call__(self, *args: object) -> int:
+            self.calls.append(args)
+            return self.result
+
+    class _Kernel32:
+        def __init__(self) -> None:
+            self.CreateFileW = _Function(123)
+            self.GetFileInformationByHandleEx = _Function(1)
+            self.CloseHandle = _Function(1)
+
+    kernel32 = _Kernel32()
+    monkeypatch.setattr(ctypes, "WinDLL", lambda *_args, **_kwargs: kernel32)
+
+    assert not _windows_directory_is_case_sensitive(tmp_path)
+    assert kernel32.CloseHandle.argtypes == (wintypes.HANDLE,)
+    assert kernel32.CloseHandle.restype is wintypes.BOOL
+    assert kernel32.CloseHandle.calls == [(123,)]
 
 
 def test_exact_plan_single_use_and_operation_correlation_are_enforced(

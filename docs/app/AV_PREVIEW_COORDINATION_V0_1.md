@@ -2,7 +2,7 @@
 
 ## 1. 文档状态与范围
 
-- 状态：v0.10.2 A/V transport契约已实现；当前累计NPE-CUT工作树已把该transport接入真实多标签Workspace产品路径，但完整Preview / Monitoring Product仍未完成。v0.4-only Media Admission reset已经**Accepted**，001C3已完成正式Qt Preview/Export的唯一owner batch-only consumer接线并删除Qt旧调用方；001D4正式`movix`入口人工复验已通过，v0.4-only Media cutover = `Accepted`，已提交为`21c54e4`；完整Product场景仍未完成。**2026-08-20的`PROGRAM-INDEPENDENT-AUDIO-ACCEPT-001 = Accepted`新增§24作为后继目标；它在目标行为上Supersede本文依赖linked-only resolver、link字段audio request及“unlinked即静音”的规定。既有段落继续描述VERIFIED current implementation或明确Historical证据，不表示独立音频consumer已经实现。**
+- 状态：v0.10.2 A/V transport契约已实现；当前累计NPE-CUT工作树已把该transport接入真实多标签Workspace产品路径，但完整Preview / Monitoring Product仍未完成。v0.4-only Media Admission reset已经**Accepted**，001C3已完成正式Qt Preview/Export的唯一owner batch-only consumer接线并删除Qt旧调用方；001D4正式`movix`入口人工复验已通过，v0.4-only Media cutover = `Accepted`，已提交为`21c54e4`；完整Product场景仍未完成。**2026-08-20的`PROGRAM-INDEPENDENT-AUDIO-ACCEPT-001 = Accepted`及本任务已完成§24定义的Program/Preview/source-independent Audio consumer cutover。** 旧linked-only resolver、link字段和“unlinked即静音”只保留为历史证据；多贡献mixer、正式独立音频产品验收与GUI smoke仍未完成。
 - 当前实施状态：每个READY标签拥有稳定且独立的私有`_WorkspacePreviewRuntime`。它先取得exact `ProgramEvaluationSuccess`并执行realtime shared preflight；只有最终`ProgramPreflightReady`才创建`AVPreviewCoordinator`及decoder/controller。fresh完整unverified与match可以在final READY后按policy通过；changed、missing/offline、unsupported、incomplete或capability问题保持typed blocked，终止态及无closed result的worker failure不进入preflight。`WorkspaceWindow`、`WorkspaceCommandRouter`、`QtAVPreviewController`和`ReferencePreviewPanel`只负责生命周期接线、exact-origin委托、调度或投影，不拥有第二份transport state。
 - 公共导入路径：`movix.app`。
 - 前置契约：`docs/media/AUDIO_PLAYBACK_RESOLUTION_V0_1.md`。
@@ -482,7 +482,7 @@ worker/port 不得直接写日志、调用 observer、读取 current tab、读�
 | `coordinator` | `media` | `media_binding_missing` |
 | `coordinator` | `audio_device` | `audio_output_device_missing`、`audio_output_fatal` |
 | `coordinator` | `playback` | `playback_audio_decoder_missing`、`playback_audio_result_mismatch`、`playback_buffer_discontinuity`、`playback_buffer_identity_mismatch`、`playback_buffer_payload_invalid`、`playback_clock_invalid`、`playback_plan_invalid`、`playback_plan_no_progress` |
-| `audio_worker` | `media` | `media_access_denied`、`media_audio_layout_unsupported`、`media_audio_pts_discontinuity`、`media_audio_sample_mapping_invalid`、`media_audio_sample_rate_mismatch`、`media_audio_sample_unavailable`、`media_audio_timing_unavailable`、`media_binding_id_mismatch`、`media_binding_index_missing`、`media_binding_kind_mismatch`、`media_binding_missing`、`media_decode_failed`、`media_dependency_missing`、`media_file_missing`、`media_not_file`、`media_open_failed`、`media_presentation_offset_mismatch`、`media_resample_failed`、`media_resample_output_short`、`media_resample_phase_unrepresentable`、`media_seek_failed` |
+| `audio_worker` | `media` | `media_access_denied`、`media_audio_layout_unsupported`、`media_audio_pts_discontinuity`、`media_audio_sample_mapping_invalid`、`media_audio_sample_rate_mismatch`、`media_audio_sample_unavailable`、`media_audio_timing_unavailable`、`media_binding_id_mismatch`、`media_binding_index_missing`、`media_binding_kind_mismatch`、`media_binding_missing`、`media_decode_failed`、`media_dependency_missing`、`media_file_missing`、`media_not_file`、`media_open_failed`、`media_resample_failed`、`media_resample_output_short`、`media_resample_phase_unrepresentable`、`media_seek_failed` |
 | `video_worker` | `media` | `media_access_denied`、`media_binding_id_mismatch`、`media_binding_index_missing`、`media_binding_kind_mismatch`、`media_binding_missing`、`media_decode_failed`、`media_dependency_missing`、`media_file_missing`、`media_frame_unavailable`、`media_image_conversion_failed`、`media_not_file`、`media_open_failed`、`media_seek_failed`、`media_target_not_addressable`、`media_time_out_of_range`、`media_timing_unavailable`、`unsupported_media_target` |
 | `port` | `audio_device` | `audio_output_device_missing`、`audio_output_fatal`、`audio_output_format_unsupported`、`audio_output_io_failed`、`audio_output_open_failed` |
 | `port` | `media` | `media_target_not_addressable`、`unsupported_media_target` |
@@ -572,7 +572,7 @@ audio-only与video+audio使用同一transport timeline、generation、epoch、bu
 
 - Program/shared preflight在READY前因媒体事实或`AUDIO_CONTRIBUTION_MIX`阻塞，继续走现有Preview admission/preflight observation及其严格Entry grammar；它不是`preview_playback_failure`，且不得启动playback stack。
 - READY后exact Audio Stream的typed decode/resample/PTS/设备/port失败，优先复用现有`preview_playback_failure` handoff、`PlaybackError` closed set和Retry状态机。worker/port仍不得直接写日志。
-- `media_presentation_offset_mismatch`仅属于§23.2所记的当前linked-only audio worker闭集；source-independent decoder原子cutover时与旧producer、mapping和测试oracle一并从该闭集删除，不替换为新code。
+- `media_presentation_offset_mismatch`的media producer、Preview/Export mapping和测试oracle已随source-independent decoder原子cutover删除，不替换为新code；application entry与Local Diagnostics的既有非目标allowlist保持不变。
 - future mixer在没有能映射到既有closed typed code与同一observer/runtime grammar的实施设计前必须保持preflight unsupported；不得用generic message、第二category或第二writer抢跑。
 - 用户取消、stale、closed、terminal-late和正常worker finish继续不是failure；generation/epoch/request不匹配的结果只丢弃，不复活声音或状态。
 - 唯一observer、`LocalDiagnosticsRuntime`、writer、redactor、四profile、safe alias、隐私禁止项及严格Entry grammar全部冻结并复用。本节不修改`LOCAL_DIAGNOSTICS_RUNTIME_V0_1.md`、application entry或Diagnostics源码。
@@ -581,4 +581,4 @@ audio-only与video+audio使用同一transport timeline、generation、epoch、bu
 
 现有明确用户选择的visual-only政策只处理其既定audio device场景；它不得覆盖mixer capability缺失、decode失败或Program贡献存在的默认行为。任何Preview降级都保持Program audio和requirements不变并显示既有typed notice，不能把无声输出冒充节目成功。
 
-实现必须与Program DTO、Export consumer和source-independent decoder同一原子cutover，删除`resolve_preview_audio_at()` linked-only owner、`has_future_linked_preview_audio()`决策、link字段request及旧silence oracle；不得双跑或fallback。本次只接受设计，不修改代码/测试/公共API，也不宣称`PM-REQ-059`–`PM-REQ-072`、完整Preview Product或GUI已经完成。
+Program DTO、Export consumer和source-independent decoder已完成同一原子cutover，已删除`resolve_preview_audio_at()`的linked-only owner行为、`has_future_linked_preview_audio()`决策、link字段request及旧silence oracle；当前函数只消费Program audio contributions。多贡献未获mixer时仍必须在final preflight阻塞，不得双跑或fallback。本批代码路径已实现；`PM-REQ-059`–`PM-REQ-072`的完整Product与GUI验收仍未完成。

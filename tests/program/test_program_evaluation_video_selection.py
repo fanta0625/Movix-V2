@@ -35,7 +35,7 @@ from movix.program.evaluation import (
     _admit_program_evaluation,
     _build_program_evaluation_scope,
     _build_program_header,
-    _collect_video_candidate_boundaries,
+    _collect_program_candidate_boundaries,
     _select_top_visible_video,
     _select_video_intervals,
 )
@@ -232,7 +232,7 @@ def test_empty_full_and_time_scopes_do_not_fabricate_ranges_or_frames() -> None:
     assert zero_scope.at == Time.zero()
     assert after_scope.time_range is None
     assert after_scope.at == Time.seconds(3)
-    assert _collect_video_candidate_boundaries(full, scope=full_scope) == ()
+    assert _collect_program_candidate_boundaries(full, scope=full_scope) == ()
     assert _select_video_intervals(full, scope=full_scope) == ()
     assert _select_top_visible_video(at_zero, at=zero_scope.at) is None
     assert _select_top_visible_video(after, at=after_scope.at) is None
@@ -299,11 +299,11 @@ def test_candidate_boundaries_are_exact_sorted_deduplicated_and_scope_local() ->
     )
     instant = _admit(project, ProgramTimeQuery(Time(7, 4)))
 
-    assert _collect_video_candidate_boundaries(
+    assert _collect_program_candidate_boundaries(
         full,
         scope=_build_program_evaluation_scope(full),
     ) == tuple(Time.seconds(value) for value in range(5))
-    assert _collect_video_candidate_boundaries(
+    assert _collect_program_candidate_boundaries(
         ranged,
         scope=_build_program_evaluation_scope(ranged),
     ) == (
@@ -312,7 +312,7 @@ def test_candidate_boundaries_are_exact_sorted_deduplicated_and_scope_local() ->
         Time.seconds(3),
         Time(7, 2),
     )
-    assert _collect_video_candidate_boundaries(
+    assert _collect_program_candidate_boundaries(
         instant,
         scope=_build_program_evaluation_scope(instant),
     ) == ()
@@ -624,7 +624,7 @@ def test_foundation_is_frozen_read_only_private_and_has_no_success_aggregate(
 
     header = _build_program_header(admission)
     scope = _build_program_evaluation_scope(admission)
-    boundaries = _collect_video_candidate_boundaries(admission, scope=scope)
+    boundaries = _collect_program_candidate_boundaries(admission, scope=scope)
     intervals = _select_video_intervals(admission, scope=scope)
     selected = _select_top_visible_video(admission, at=Time.zero())
 

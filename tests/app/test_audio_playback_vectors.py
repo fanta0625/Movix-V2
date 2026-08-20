@@ -289,25 +289,19 @@ def _resolution_to_json(result: object) -> dict[str, Any]:
             "kind": "content",
             "timeline_id": result.timeline_id,
             "timeline_range": _range_to_json(result.timeline_range),
-            "link_id": result.link_id,
             "track_id": result.track_id,
             "clip_id": result.clip_id,
             "asset_id": result.asset_id,
             "stream_id": result.stream_id,
-            "linked_video_stream_id": result.linked_video_stream_id,
             "media_target": result.media_target.normalized_absolute_path,
             "source_range": _range_to_json(result.source_range),
             "asset_presentation_range": _range_to_json(
                 result.asset_presentation_range
             ),
-            "declared_sample_rate": result.declared_sample_rate,
+            "source_sample_rate": result.source_sample_rate,
             "binding": _binding_to_json(result.binding),
-            "linked_video_binding": _binding_to_json(
-                result.linked_video_binding
-            ),
-            "presentation_offset": _time_to_json(result.presentation_offset),
-            "linked_video_presentation_offset": _time_to_json(
-                result.linked_video_presentation_offset
+            "physical_first_presentation_time": _time_to_json(
+                result.physical_first_presentation_time
             ),
         }
     if isinstance(result, ResolvedPreviewAudioSilence):

@@ -38,7 +38,6 @@ from .models import (
     PROGRAM_SEMANTICS_VERSION,
     FullProgramQuery,
     ProgramAlignment,
-    ProgramAudioSilence,
     ProgramAudioSpan,
     ProgramBackground,
     ProgramCapabilityKind,
@@ -59,14 +58,12 @@ from .models import (
     ProgramInputCorrelation,
     ProgramInstantAudio,
     ProgramInstantSemantics,
-    ProgramInstantSilence,
     ProgramInstantVideo,
     ProgramInvalidCode,
     ProgramMediaRevisionConstraint,
     ProgramRangeRequest,
     ProgramRangeSemantics as _ProgramRangeSemantics,
     ProgramSegment as _ProgramSegment,
-    ProgramSilenceReason,
     ProgramSourceDependency,
     ProgramSourceKey,
     ProgramTimeQuery,
@@ -147,15 +144,6 @@ class _ProgramVideoIntervalSelection:
             raise ValueError(
                 "video and source_range must either both exist or both be None"
             )
-
-
-@dataclass(frozen=True, slots=True)
-class _ProgramLinkedAudioSelection:
-    link: AVClipLink
-    track: Track
-    clip: MediaClip
-    asset: Asset
-    stream: AudioStream
 
 
 _ProgramEvaluationAdmissionResult: TypeAlias = (
@@ -347,7 +335,7 @@ def _build_program_evaluation_scope(
     )
 
 
-def _collect_video_candidate_boundaries(
+def _collect_program_candidate_boundaries(
     admission: _ProgramEvaluationAdmission,
     *,
     scope: _ProgramEvaluationScope,
@@ -359,7 +347,7 @@ def _collect_video_candidate_boundaries(
     scope_end = scope.time_range.end
     candidates = [scope_start, scope_end, admission.content_end]
     for track in admission.project.timeline.tracks:
-        if track.kind is not TrackKind.VIDEO:
+        if track.kind not in (TrackKind.VIDEO, TrackKind.AUDIO):
             continue
         for item in track.items:
             candidates.extend(
@@ -434,7 +422,7 @@ def _select_video_intervals(
     *,
     scope: _ProgramEvaluationScope,
 ) -> tuple[_ProgramVideoIntervalSelection, ...]:
-    boundaries = _collect_video_candidate_boundaries(
+    boundaries = _collect_program_candidate_boundaries(
         admission,
         scope=scope,
     )
@@ -461,163 +449,99 @@ def _select_video_intervals(
     return tuple(intervals)
 
 
-def _select_exact_linked_audio(
+def _select_audio_contributions_for_interval(
     admission: _ProgramEvaluationAdmission,
     *,
-    video: _ProgramVideoSelection,
-) -> _ProgramLinkedAudioSelection | None:
-    timeline = admission.project.timeline
-    link = timeline.find_av_clip_link_for_clip(video.clip.id)
-    if link is None:
-        return None
-    if link.video_clip_id != video.clip.id:
-        raise RuntimeError(
-            "admitted top-visible video was not the video member of its AVClipLink"
-        )
-
-    audio_clip = timeline.get_item(link.audio_clip_id)
-    audio_track = next(
-        (
-            track
-            for track in timeline.tracks
-            if any(item is audio_clip for item in track.items)
-        ),
-        None,
-    )
-    if audio_track is None:
-        raise RuntimeError("admitted linked audio Clip had no containing Track")
-
-    audio_asset = admission.project.get_asset(audio_clip.asset_id)
-    audio_stream = audio_asset.get_stream(audio_clip.stream_id)
-    if (
-        audio_track.kind is not TrackKind.AUDIO
-        or not isinstance(audio_clip, MediaClip)
-        or not isinstance(audio_stream, AudioStream)
-        or audio_clip.conform is not ConformPolicy.NONE
-        or audio_clip.timeline_range != video.clip.timeline_range
-        or audio_asset.id != video.asset.id
-    ):
-        raise RuntimeError(
-            "admitted Core AVClipLink violated linked audio selection invariants"
-        )
-
-    return _ProgramLinkedAudioSelection(
-        link=link,
-        track=audio_track,
-        clip=audio_clip,
-        asset=audio_asset,
-        stream=audio_stream,
-    )
-
-
-def _select_audio_for_interval(
-    admission: _ProgramEvaluationAdmission,
-    *,
-    interval: _ProgramVideoIntervalSelection,
-) -> ProgramAudioSpan | ProgramAudioSilence:
-    timeline_range = interval.timeline_range
+    timeline_range: TimeRange,
+) -> tuple[ProgramAudioSpan, ...]:
     if (
         timeline_range.start < Time.zero()
         or timeline_range.end > admission.content_end
     ):
         raise RuntimeError("Program audio interval must stay within Program EOS")
 
-    video = interval.video
-    if video is None:
-        return ProgramAudioSilence(
-            timeline_range=timeline_range,
-            reason=ProgramSilenceReason.PROGRAM_GAP,
-        )
-    if (
-        timeline_range.start < video.clip.timeline_range.start
-        or timeline_range.end > video.clip.timeline_range.end
-    ):
-        raise RuntimeError(
-            "Program video interval must stay within its selected video Clip"
-        )
-
-    audio = _select_exact_linked_audio(admission, video=video)
-    if audio is None:
-        return ProgramAudioSilence(
-            timeline_range=timeline_range,
-            reason=_canonical_silence_reason(video),
-        )
-
-    return ProgramAudioSpan(
-        link_id=audio.link.id,
-        track_id=audio.track.id,
-        clip_id=audio.clip.id,
-        source=_program_source_key(audio.asset, audio.stream),
-        linked_video_source=_program_source_key(video.asset, video.stream),
-        timeline_range=timeline_range,
-        source_range=TimeRange(
-            start=(
-                audio.clip.source_range.start
-                + (timeline_range.start - audio.clip.timeline_range.start)
-            ),
-            duration=timeline_range.duration,
-        ),
-    )
-
-
-def _select_audio_intervals(
-    admission: _ProgramEvaluationAdmission,
-    *,
-    video_intervals: tuple[_ProgramVideoIntervalSelection, ...],
-) -> tuple[ProgramAudioSpan | ProgramAudioSilence, ...]:
-    return tuple(
-        _select_audio_for_interval(admission, interval=interval)
-        for interval in video_intervals
-    )
+    contributions: list[ProgramAudioSpan] = []
+    for track in admission.project.timeline.tracks:
+        if track.kind is not TrackKind.AUDIO:
+            continue
+        for item in track.items:
+            if not isinstance(item, MediaClip):
+                continue
+            if (
+                item.timeline_range.start > timeline_range.start
+                or item.timeline_range.end < timeline_range.end
+            ):
+                continue
+            asset = admission.project.get_asset(item.asset_id)
+            stream = asset.get_stream(item.stream_id)
+            if not isinstance(stream, AudioStream):
+                raise RuntimeError(
+                    "admitted Audio Track item did not resolve to AudioStream"
+                )
+            if item.conform is not ConformPolicy.NONE:
+                raise RuntimeError(
+                    "admitted audio contribution requires ConformPolicy.NONE"
+                )
+            contributions.append(
+                ProgramAudioSpan(
+                    track_id=track.id,
+                    clip_id=item.id,
+                    source=_program_source_key(asset, stream),
+                    timeline_range=timeline_range,
+                    source_range=TimeRange(
+                        start=(
+                            item.source_range.start
+                            + (
+                                timeline_range.start
+                                - item.timeline_range.start
+                            )
+                        ),
+                        duration=timeline_range.duration,
+                    ),
+                )
+            )
+    return tuple(contributions)
 
 
 def _select_instant_audio(
     admission: _ProgramEvaluationAdmission,
     *,
     at: Time,
-    video: _ProgramVideoSelection | None,
-) -> ProgramInstantAudio | ProgramInstantSilence | None:
+) -> tuple[ProgramInstantAudio, ...]:
     if at < Time.zero():
         raise RuntimeError("admitted Program instant must not be negative")
     if at >= admission.content_end:
-        return None
-    if video is None:
-        return ProgramInstantSilence(
-            reason=ProgramSilenceReason.PROGRAM_GAP,
-            program_time=at,
-        )
-    if not video.clip.timeline_range.contains(at):
-        raise RuntimeError(
-            "Program instant must be contained by its selected video Clip"
-        )
+        return ()
 
-    audio = _select_exact_linked_audio(admission, video=video)
-    if audio is None:
-        return ProgramInstantSilence(
-            reason=_canonical_silence_reason(video),
-            program_time=at,
-        )
-
-    return ProgramInstantAudio(
-        link_id=audio.link.id,
-        track_id=audio.track.id,
-        clip_id=audio.clip.id,
-        source=_program_source_key(audio.asset, audio.stream),
-        linked_video_source=_program_source_key(video.asset, video.stream),
-        program_time=at,
-        source_time=(
-            audio.clip.source_range.start
-            + (at - audio.clip.timeline_range.start)
-        ),
-    )
-
-
-def _canonical_silence_reason(
-    video: _ProgramVideoSelection,
-) -> ProgramSilenceReason:
-    if any(isinstance(stream, AudioStream) for stream in video.asset.streams):
-        return ProgramSilenceReason.VISIBLE_VIDEO_UNLINKED
-    return ProgramSilenceReason.VIDEO_ONLY_ASSET
+    contributions: list[ProgramInstantAudio] = []
+    for track in admission.project.timeline.tracks:
+        if track.kind is not TrackKind.AUDIO:
+            continue
+        for item in track.items:
+            if not isinstance(item, MediaClip) or not item.timeline_range.contains(at):
+                continue
+            asset = admission.project.get_asset(item.asset_id)
+            stream = asset.get_stream(item.stream_id)
+            if not isinstance(stream, AudioStream):
+                raise RuntimeError(
+                    "admitted Audio Track item did not resolve to AudioStream"
+                )
+            if item.conform is not ConformPolicy.NONE:
+                raise RuntimeError(
+                    "admitted audio contribution requires ConformPolicy.NONE"
+                )
+            contributions.append(
+                ProgramInstantAudio(
+                    track_id=track.id,
+                    clip_id=item.id,
+                    source=_program_source_key(asset, stream),
+                    program_time=at,
+                    source_time=(
+                        item.source_range.start + (at - item.timeline_range.start)
+                    ),
+                )
+            )
+    return tuple(contributions)
 
 
 def _program_source_key(
@@ -634,12 +558,15 @@ def _program_source_key(
 def _build_program_segment(
     *,
     video_interval: _ProgramVideoIntervalSelection,
-    audio: ProgramAudioSpan | ProgramAudioSilence,
+    audio_contributions: tuple[ProgramAudioSpan, ...],
 ) -> _ProgramSegment:
     timeline_range = video_interval.timeline_range
-    if audio.timeline_range != timeline_range:
+    if any(
+        contribution.timeline_range != timeline_range
+        for contribution in audio_contributions
+    ):
         raise RuntimeError(
-            "Program audio leaf must match its video interval Timeline range"
+            "Program audio contribution must match its interval Timeline range"
         )
 
     video_selection = video_interval.video
@@ -661,18 +588,21 @@ def _build_program_segment(
             conform=video_selection.conform,
         )
 
-    if video_span is None:
-        content_kind = ProgramContentKind.GAP
-    elif isinstance(audio, ProgramAudioSpan):
-        content_kind = ProgramContentKind.VIDEO_AUDIO
-    else:
-        content_kind = ProgramContentKind.VIDEO_ONLY
+    content_kind = (
+        ProgramContentKind.VIDEO_AUDIO
+        if video_span is not None and audio_contributions
+        else ProgramContentKind.VIDEO_ONLY
+        if video_span is not None
+        else ProgramContentKind.AUDIO_ONLY
+        if audio_contributions
+        else ProgramContentKind.GAP
+    )
 
     return _ProgramSegment(
         timeline_range=timeline_range,
         content_kind=content_kind,
         video=video_span,
-        audio=audio,
+        audio_contributions=audio_contributions,
     )
 
 
@@ -684,7 +614,10 @@ def _program_segments_can_merge(
         left.timeline_range.end == right.timeline_range.start
         and left.content_kind is right.content_kind
         and _program_video_spans_can_merge(left.video, right.video)
-        and _program_audio_leaves_can_merge(left.audio, right.audio)
+        and _program_audio_contributions_can_merge(
+            left.audio_contributions,
+            right.audio_contributions,
+        )
     )
 
 
@@ -703,26 +636,16 @@ def _program_video_spans_can_merge(
     )
 
 
-def _program_audio_leaves_can_merge(
-    left: ProgramAudioSpan | ProgramAudioSilence,
-    right: ProgramAudioSpan | ProgramAudioSilence,
+def _program_audio_contributions_can_merge(
+    left: tuple[ProgramAudioSpan, ...],
+    right: tuple[ProgramAudioSpan, ...],
 ) -> bool:
-    if isinstance(left, ProgramAudioSilence) or isinstance(
-        right,
-        ProgramAudioSilence,
-    ):
-        return (
-            isinstance(left, ProgramAudioSilence)
-            and isinstance(right, ProgramAudioSilence)
-            and left.reason is right.reason
-        )
-    return (
-        left.link_id == right.link_id
-        and left.track_id == right.track_id
-        and left.clip_id == right.clip_id
-        and left.source == right.source
-        and left.linked_video_source == right.linked_video_source
-        and left.source_range.end == right.source_range.start
+    return len(left) == len(right) and all(
+        left_item.track_id == right_item.track_id
+        and left_item.clip_id == right_item.clip_id
+        and left_item.source == right_item.source
+        and left_item.source_range.end == right_item.source_range.start
+        for left_item, right_item in zip(left, right)
     )
 
 
@@ -751,56 +674,49 @@ def _merge_program_segments(
             conform=left.video.conform,
         )
 
-    if isinstance(left.audio, ProgramAudioSilence) and isinstance(
-        right.audio,
-        ProgramAudioSilence,
-    ):
-        audio: ProgramAudioSpan | ProgramAudioSilence = ProgramAudioSilence(
-            timeline_range=timeline_range,
-            reason=left.audio.reason,
-        )
-    elif isinstance(left.audio, ProgramAudioSpan) and isinstance(
-        right.audio,
-        ProgramAudioSpan,
-    ):
-        audio = ProgramAudioSpan(
-            link_id=left.audio.link_id,
-            track_id=left.audio.track_id,
-            clip_id=left.audio.clip_id,
-            source=left.audio.source,
-            linked_video_source=left.audio.linked_video_source,
+    audio_contributions = tuple(
+        ProgramAudioSpan(
+            track_id=left_item.track_id,
+            clip_id=left_item.clip_id,
+            source=left_item.source,
             timeline_range=timeline_range,
             source_range=TimeRange.from_start_end(
-                left.audio.source_range.start,
-                right.audio.source_range.end,
+                left_item.source_range.start,
+                right_item.source_range.end,
             ),
         )
-    else:
-        raise RuntimeError("mergeable Program audio leaves changed representation")
+        for left_item, right_item in zip(
+            left.audio_contributions,
+            right.audio_contributions,
+        )
+    )
 
     return _ProgramSegment(
         timeline_range=timeline_range,
         content_kind=left.content_kind,
         video=video,
-        audio=audio,
+        audio_contributions=audio_contributions,
     )
 
 
 def _build_program_segments(
     *,
     video_intervals: tuple[_ProgramVideoIntervalSelection, ...],
-    audio_leaves: tuple[ProgramAudioSpan | ProgramAudioSilence, ...],
+    audio_contributions: tuple[tuple[ProgramAudioSpan, ...], ...],
 ) -> tuple[_ProgramSegment, ...]:
-    if len(video_intervals) != len(audio_leaves):
+    if len(video_intervals) != len(audio_contributions):
         raise RuntimeError(
-            "Program video intervals and audio leaves must correspond exactly"
+            "Program video intervals and audio contributions must correspond"
         )
 
     segments: list[_ProgramSegment] = []
-    for video_interval, audio in zip(video_intervals, audio_leaves):
+    for video_interval, contributions in zip(
+        video_intervals,
+        audio_contributions,
+    ):
         segment = _build_program_segment(
             video_interval=video_interval,
-            audio=audio,
+            audio_contributions=contributions,
         )
         if segments and _program_segments_can_merge(segments[-1], segment):
             segments[-1] = _merge_program_segments(segments[-1], segment)
@@ -817,13 +733,16 @@ def _build_scoped_program_segments(
     if scope.mode is ProgramEvaluationMode.TIME:
         raise RuntimeError("TIME scope does not produce Program segments")
     video_intervals = _select_video_intervals(admission, scope=scope)
-    audio_leaves = _select_audio_intervals(
-        admission,
-        video_intervals=video_intervals,
+    audio_contributions = tuple(
+        _select_audio_contributions_for_interval(
+            admission,
+            timeline_range=interval.timeline_range,
+        )
+        for interval in video_intervals
     )
     return _build_program_segments(
         video_intervals=video_intervals,
-        audio_leaves=audio_leaves,
+        audio_contributions=audio_contributions,
     )
 
 
@@ -879,7 +798,7 @@ def _build_instant_program_semantics(
             state=state,
             content_kind=None,
             video=None,
-            audio=None,
+            audio_contributions=(),
         )
     if at == admission.content_end:
         return ProgramInstantSemantics(
@@ -888,7 +807,7 @@ def _build_instant_program_semantics(
             state=ProgramTimeState.EOS,
             content_kind=None,
             video=None,
-            audio=None,
+            audio_contributions=(),
         )
     if at > admission.content_end:
         return ProgramInstantSemantics(
@@ -897,53 +816,49 @@ def _build_instant_program_semantics(
             state=ProgramTimeState.AFTER_EOS,
             content_kind=None,
             video=None,
-            audio=None,
+            audio_contributions=(),
         )
 
     video_selection = _select_top_visible_video(admission, at=at)
-    audio = _select_instant_audio(
-        admission,
-        at=at,
-        video=video_selection,
-    )
-    if video_selection is None:
-        if not isinstance(audio, ProgramInstantSilence):
-            raise RuntimeError("an in-Program video gap must produce silence")
+    audio_contributions = _select_instant_audio(admission, at=at)
+    if video_selection is None and not audio_contributions:
         return ProgramInstantSemantics(
             header=header,
             at=at,
             state=ProgramTimeState.GAP,
             content_kind=ProgramContentKind.GAP,
             video=None,
-            audio=audio,
+            audio_contributions=(),
         )
 
-    video = ProgramInstantVideo(
-        track_id=video_selection.track.id,
-        clip_id=video_selection.clip.id,
-        source=_program_source_key(
-            video_selection.asset,
-            video_selection.stream,
-        ),
-        frame_time=video_selection.frame_time,
-        source_time=video_selection.source_time,
-        sample_time=video_selection.sample_time,
-        source_frame=video_selection.source_frame,
-        conform=video_selection.conform,
-    )
-    if isinstance(audio, ProgramInstantAudio):
+    video = None
+    if video_selection is not None:
+        video = ProgramInstantVideo(
+            track_id=video_selection.track.id,
+            clip_id=video_selection.clip.id,
+            source=_program_source_key(
+                video_selection.asset,
+                video_selection.stream,
+            ),
+            frame_time=video_selection.frame_time,
+            source_time=video_selection.source_time,
+            sample_time=video_selection.sample_time,
+            source_frame=video_selection.source_frame,
+            conform=video_selection.conform,
+        )
+    if audio_contributions and video_selection is not None:
         content_kind = ProgramContentKind.VIDEO_AUDIO
-    elif isinstance(audio, ProgramInstantSilence):
+    elif video_selection is not None:
         content_kind = ProgramContentKind.VIDEO_ONLY
     else:
-        raise RuntimeError("in-Program video content must produce audio or silence")
+        content_kind = ProgramContentKind.AUDIO_ONLY
     return ProgramInstantSemantics(
         header=header,
         at=at,
         state=ProgramTimeState.CONTENT,
         content_kind=content_kind,
         video=video,
-        audio=audio,
+        audio_contributions=audio_contributions,
     )
 
 
@@ -963,19 +878,20 @@ def _selected_video_requirements(
     )
 
 
-def _selected_linked_audio_requirements(
+def _selected_audio_requirements(
     semantics: _ProgramFullSemantics
     | ProgramInstantSemantics
     | _ProgramRangeSemantics,
-) -> tuple[tuple[ProgramSourceKey, str], ...]:
+) -> tuple[ProgramSourceKey, ...]:
     if isinstance(semantics, ProgramInstantSemantics):
-        if not isinstance(semantics.audio, ProgramInstantAudio):
-            return ()
-        return ((semantics.audio.source, semantics.audio.link_id),)
+        return tuple(
+            contribution.source
+            for contribution in semantics.audio_contributions
+        )
     return tuple(
-        (segment.audio.source, segment.audio.link_id)
+        contribution.source
         for segment in semantics.segments
-        if isinstance(segment.audio, ProgramAudioSpan)
+        for contribution in segment.audio_contributions
     )
 
 
@@ -985,9 +901,22 @@ def _semantics_contains_canonical_silence(
     | _ProgramRangeSemantics,
 ) -> bool:
     if isinstance(semantics, ProgramInstantSemantics):
-        return isinstance(semantics.audio, ProgramInstantSilence)
+        return semantics.state is ProgramTimeState.GAP or (
+            semantics.state is ProgramTimeState.CONTENT
+            and not semantics.audio_contributions
+        )
+    return any(not segment.audio_contributions for segment in semantics.segments)
+
+
+def _semantics_contains_audio_mix(
+    semantics: _ProgramFullSemantics
+    | ProgramInstantSemantics
+    | _ProgramRangeSemantics,
+) -> bool:
+    if isinstance(semantics, ProgramInstantSemantics):
+        return len(semantics.audio_contributions) >= 2
     return any(
-        isinstance(segment.audio, ProgramAudioSilence)
+        len(segment.audio_contributions) >= 2
         for segment in semantics.segments
     )
 
@@ -1006,17 +935,15 @@ def _segments_have_hard_cut(
             if right.video is None
             else (right.video.clip_id, right.video.source)
         )
-        left_link = (
-            left.audio.link_id
-            if isinstance(left.audio, ProgramAudioSpan)
-            else None
+        left_audio = tuple(
+            (contribution.track_id, contribution.clip_id, contribution.source)
+            for contribution in left.audio_contributions
         )
-        right_link = (
-            right.audio.link_id
-            if isinstance(right.audio, ProgramAudioSpan)
-            else None
+        right_audio = tuple(
+            (contribution.track_id, contribution.clip_id, contribution.source)
+            for contribution in right.audio_contributions
         )
-        if left_video != right_video or left_link != right_link:
+        if left_video != right_video or left_audio != right_audio:
             return True
     return False
 
@@ -1079,9 +1006,7 @@ def _collect_source_dependencies(
 ) -> tuple[ProgramSourceDependency, ...]:
     sources = tuple(
         source for source, _ in _selected_video_requirements(semantics)
-    ) + tuple(
-        source for source, _ in _selected_linked_audio_requirements(semantics)
-    )
+    ) + _selected_audio_requirements(semantics)
     return tuple(_build_source_dependency(project, source) for source in sources)
 
 
@@ -1131,18 +1056,17 @@ def _collect_capability_requirements(
                 )
             )
 
-    for source, link_id in _selected_linked_audio_requirements(semantics):
-        requirements.extend(
-            (
-                ProgramCapabilityRequirement(
-                    kind=ProgramCapabilityKind.AUDIO_DECODE_EXACT_STREAM,
-                    source=source,
-                ),
-                ProgramCapabilityRequirement(
-                    kind=ProgramCapabilityKind.LINKED_AUDIO_TIME_MAPPING,
-                    source=source,
-                    link_id=link_id,
-                ),
+    for source in _selected_audio_requirements(semantics):
+        requirements.append(
+            ProgramCapabilityRequirement(
+                kind=ProgramCapabilityKind.AUDIO_DECODE_EXACT_STREAM,
+                source=source,
+            )
+        )
+    if _semantics_contains_audio_mix(semantics):
+        requirements.append(
+            ProgramCapabilityRequirement(
+                kind=ProgramCapabilityKind.AUDIO_CONTRIBUTION_MIX,
             )
         )
     if _semantics_contains_canonical_silence(semantics):
@@ -1699,49 +1623,14 @@ def _scan_program_unsupported(
 ) -> tuple[ProgramEvaluationIssue, ...]:
     timeline = project.timeline
     timeline_path = f"timelines.{timeline.id}"
-    video_clips: list[MediaClip] = []
-    audio_clips: list[tuple[Track, MediaClip]] = []
     text_clips: list[tuple[Track, TextClip]] = []
 
     for track in timeline.tracks:
         for item in track.items:
             if isinstance(item, TextClip):
                 text_clips.append((track, item))
-                continue
-            stream = project.get_asset(item.asset_id).get_stream(item.stream_id)
-            if isinstance(stream, VideoStream):
-                video_clips.append(item)
-            else:
-                audio_clips.append((track, item))
 
     issues: list[ProgramEvaluationIssue] = []
-    if audio_clips and not video_clips:
-        issues.append(
-            ProgramEvaluationIssue(
-                code=ProgramUnsupportedCode.AUDIO_ONLY_PROGRAM,
-                path=timeline_path,
-                entity_id=timeline.id,
-                detected_content_kind=ProgramContentKind.AUDIO_ONLY,
-                related_entity_ids=tuple(clip.id for _, clip in audio_clips),
-            )
-        )
-    elif video_clips:
-        linked_audio_clip_ids = {
-            link.audio_clip_id for link in timeline.av_clip_links
-        }
-        for track, clip in audio_clips:
-            if clip.id not in linked_audio_clip_ids:
-                issues.append(
-                    ProgramEvaluationIssue(
-                        code=ProgramUnsupportedCode.INDEPENDENT_AUDIO_CLIP,
-                        path=(
-                            f"{timeline_path}.tracks.{track.id}.items.{clip.id}"
-                        ),
-                        entity_id=clip.id,
-                        detected_content_kind=ProgramContentKind.AUDIO_ONLY,
-                    )
-                )
-
     for track, clip in text_clips:
         issues.append(
             ProgramEvaluationIssue(

@@ -299,6 +299,7 @@ def export_with_pyav(
         _validate_request_spec(request)
 
         report_phase(ExportPhase.PREFLIGHT)
+        _ensure_audio_contributions_supported(request.plan)
         capability = inspect_pyav_capability(request.spec)
         if not capability.supported:
             issue = capability.issues[0]
@@ -321,6 +322,7 @@ def export_with_pyav(
             baselines[source_request.media_target] = observer.observe(
                 source_request,
             )
+        _validate_audio_observations(request.plan, baselines)
         _check_cancelled(is_cancelled, ExportPhase.PREFLIGHT)
         target = _validate_target(request)
         temp = (
@@ -591,11 +593,14 @@ def _iter_audio_blocks(
                     baselines,
                     phase=ExportPhase.RENDER,
                 )
+                observation = _approved_audio_observation(source, baselines)
                 payload = _decode_audio_chunk(
                     segment,
                     source,
                     descriptor,
                     cancelled,
+                    physical_first_presentation_time=observation.first_presentation_time,
+                    source_sample_rate=observation.sample_rate,
                 )
             yield _BufferedAudio(descriptor, payload)
             start = block_end
@@ -615,9 +620,62 @@ def _iter_audio_blocks(
 def _audio_contributions_for_segment(
     segment: RenderSegment,
 ) -> tuple[AudioRenderSource, ...]:
-    if segment.audio is None:
-        return ()
-    return (segment.audio,)
+    return segment.audio_contributions
+
+
+def _ensure_audio_contributions_supported(plan: ExportPlan) -> None:
+    for segment in plan.segments:
+        if len(segment.audio_contributions) > 1:
+            raise _export_backend_error(
+                ExportBackendErrorCode.BACKEND_UNEXPECTED,
+                "Export audio mixer capability is not available",
+                ExportPhase.PREFLIGHT,
+                details={
+                    "contribution_count": len(segment.audio_contributions),
+                },
+            )
+
+
+def _validate_audio_observations(
+    plan: ExportPlan,
+    baselines: dict[LocalSemanticMediaTarget, SourceMediaRevision],
+) -> None:
+    for segment in plan.segments:
+        for source in segment.audio_contributions:
+            if source.binding is None or source.binding.kind is not StreamKind.AUDIO:
+                raise _export_backend_error(
+                    ExportBackendErrorCode.MEDIA_BINDING_MISSING,
+                    "Audio contribution has no approved exact binding",
+                    ExportPhase.PREFLIGHT,
+                    path=source.media_target.normalized_absolute_path,
+                )
+            _approved_audio_observation(source, baselines)
+
+
+def _approved_audio_observation(
+    source: AudioRenderSource,
+    baselines: dict[LocalSemanticMediaTarget, SourceMediaRevision],
+) -> ObservedSourceStream:
+    revision = baselines[source.media_target]
+    for observation in revision.streams:
+        if (
+            observation.asset_id == source.asset_id
+            and observation.core_stream_id == source.stream_id
+        ):
+            if observation.sample_rate is None:
+                raise _export_backend_error(
+                    ExportBackendErrorCode.RESAMPLE_FAILED,
+                    "Approved audio observation has no sample rate",
+                    ExportPhase.PREFLIGHT,
+                    path=revision.canonical_path,
+                )
+            return observation
+    raise _export_backend_error(
+        ExportBackendErrorCode.MEDIA_REVISION_UNVERIFIABLE,
+        "Approved audio observation is missing the exact stream",
+        ExportPhase.PREFLIGHT,
+        path=revision.canonical_path,
+    )
 
 
 class _VideoSegmentSession:
@@ -808,6 +866,9 @@ def _decode_audio_chunk(
     source: AudioRenderSource,
     descriptor: AudioBlockDescriptor,
     cancelled: Callable[[], bool],
+    *,
+    physical_first_presentation_time: Time,
+    source_sample_rate: int,
 ) -> bytes:
     start = Time(descriptor.start_sample, 48_000)
     end = Time(descriptor.end_sample, 48_000)
@@ -817,11 +878,9 @@ def _decode_audio_chunk(
         media_path=_local_media_path(source.media_target),
         timeline_range=timeline_range,
         source_range=TimeRange(source_start, timeline_range.duration),
-        presentation_offset=source.presentation_offset,
-        linked_video_presentation_offset=source.linked_video_presentation_offset,
-        declared_sample_rate=source.declared_sample_rate,
         binding=source.binding,
-        linked_video_binding=source.linked_video_binding,
+        physical_first_presentation_time=physical_first_presentation_time,
+        source_sample_rate=source_sample_rate,
         output_spec=_AUDIO_OUTPUT_SPEC,
         block_target=timeline_range.duration,
     )
@@ -1658,7 +1717,6 @@ def _map_media_error(error: MediaError, phase: ExportPhase, path: str) -> Export
         "media_audio_timing_unavailable": ExportBackendErrorCode.RESAMPLE_FAILED,
         "media_audio_sample_rate_mismatch": ExportBackendErrorCode.RESAMPLE_FAILED,
         "media_resample_phase_unrepresentable": ExportBackendErrorCode.RESAMPLE_FAILED,
-        "media_presentation_offset_mismatch": ExportBackendErrorCode.RESAMPLE_FAILED,
         "media_audio_pts_discontinuity": ExportBackendErrorCode.TIMESTAMP_VIOLATION,
         "media_audio_sample_unavailable": ExportBackendErrorCode.RESAMPLE_FAILED,
     }

@@ -688,6 +688,7 @@ class _WorkspaceDiagnosticsObserver(Protocol):
         category: str,
         owner: str,
         code: str,
+        reason: str,
         phase: str,
         lifecycle: str,
         late_discarded: bool,
@@ -1994,15 +1995,23 @@ class WorkspaceCommandRouter:
         if isinstance(error, WorkspaceOperationError):
             phase = error.phase.value
             operation_id = error.operation_id or lifecycle.operation_id
+            reason = (
+                error.cause_code or "identity_inspection_failed"
+                if error.code is WorkspaceOperationErrorCode.PATH_IDENTITY_UNAVAILABLE
+                else "-"
+            )
         elif isinstance(error, ProjectStorageError):
             phase = error.phase.value
             operation_id = error.operation_id or lifecycle.operation_id
+            reason = "-"
         elif isinstance(error, ProjectFormatError):
             phase = "loading"
             operation_id = lifecycle.operation_id
+            reason = "-"
         else:
             phase = error.phase
             operation_id = error.operation_id or lifecycle.operation_id
+            reason = "-"
         if origin.command_id.value not in {
             "document.new",
             "document.open",
@@ -2024,6 +2033,7 @@ class WorkspaceCommandRouter:
             category="workspace_operation_failure",
             owner=owner,
             code=code,
+            reason=reason,
             phase=phase,
             lifecycle=lifecycle.status.value,
             late_discarded=False,
@@ -2072,6 +2082,7 @@ class WorkspaceCommandRouter:
             category="workspace_caught_exception",
             owner=None,
             code=code,
+            reason=None,
             phase=phase,
             lifecycle=lifecycle,
             late_discarded=late_discarded,
@@ -2104,6 +2115,7 @@ class WorkspaceCommandRouter:
         category: str,
         owner: str | None,
         code: str,
+        reason: str | None,
         phase: str,
         lifecycle: str,
         late_discarded: bool,
@@ -2180,6 +2192,7 @@ class WorkspaceCommandRouter:
                     return
                 observer._observe_workspace_operation_failure(
                     owner=owner,
+                    reason=reason or "-",
                     **kwargs,
                 )
             else:

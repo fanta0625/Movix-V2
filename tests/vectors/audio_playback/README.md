@@ -5,7 +5,7 @@
 ## 文档结构
 
 - `vector_schema` 固定为 `movix.audio_playback.vector.v0.1`。
-- 可选 `project` 是完整 `movix.project.v0.2`；执行器必须重新加载纯 Project 数据，不能保存运行时播放器对象。
+- 可选 `project` 是完整 `movix.project.v0.4`；执行器必须重新加载纯 Project 数据，不能保存运行时播放器对象。
 - `cases` 中每项包含稳定 `name`、`operation`、输入和 `expected`。
 - Time 使用 `{ "value": int, "timescale": positive-int }`，比较前约分为最简有理数。
 - TimeRange 使用 `{ "start": Time, "duration": positive-Time }`，所有区间均为左闭右开。
@@ -14,7 +14,7 @@
 
 ## 操作
 
-- `resolve_preview_audio`：选择当前 visible video 的 linked original audio，或返回显式 silence / outside。
+- `resolve_preview_audio`：投影Program已选的零、一或多项audio contributions；零项为规范静音，多项由consumer preflight阻塞，不能私自选择一项。
 - `sample_index`：计算 `Q_R(t) = ceil(t * R)`。
 - `sample_window`：计算 source sample ownership、绝对 Timeline output frame range，并检查指定 output frame 的 Timeline/source/physical phase。
 - `physical_time_to_timeline`：验证 `T0 + ((p - physical_first_presentation_time) - S0)`。

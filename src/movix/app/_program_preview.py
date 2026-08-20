@@ -12,12 +12,10 @@ from movix.core import (
     TimeRange,
 )
 from movix.program import (
-    ProgramAudioSilence,
     ProgramAudioSpan,
     ProgramEvaluationSuccess,
     ProgramFullSemantics,
     ProgramSegment,
-    ProgramSilenceReason,
     ProgramSourceDependency,
 )
 from movix.ui import PreviewRequest
@@ -66,10 +64,10 @@ class _ProgramPreviewProjection:
     def duration(self) -> Time:
         return self._semantics.header.eos
 
-    def has_future_linked_audio(self, at: Time = Time.zero()) -> bool:
+    def has_future_audio(self, at: Time = Time.zero()) -> bool:
         return any(
             segment.timeline_range.end > at
-            and isinstance(segment.audio, ProgramAudioSpan)
+            and segment.audio_contributions
             for segment in self._semantics.segments
         )
 
@@ -131,27 +129,23 @@ class _ProgramPreviewProjection:
                 timeline_duration=self.duration,
             )
         remaining = TimeRange(at, segment.timeline_range.end - at)
-        audio = segment.audio
-        if isinstance(audio, ProgramAudioSilence):
+        audio_contributions = segment.audio_contributions
+        if not audio_contributions:
             return ResolvedPreviewAudioSilence(
                 timeline_id=self.timeline_id,
                 timeline_range=remaining,
-                reason={
-                    ProgramSilenceReason.PROGRAM_GAP: (
-                        PreviewAudioSilenceReason.VIDEO_GAP
-                    ),
-                    ProgramSilenceReason.VISIBLE_VIDEO_UNLINKED: (
-                        PreviewAudioSilenceReason.VISIBLE_VIDEO_UNLINKED
-                    ),
-                    ProgramSilenceReason.VIDEO_ONLY_ASSET: (
-                        PreviewAudioSilenceReason.VIDEO_ONLY_ASSET
-                    ),
-                }[audio.reason],
+                reason=PreviewAudioSilenceReason.CANONICAL_SILENCE,
             )
+        if len(audio_contributions) != 1:
+            raise CoreError(
+                ErrorCode.UNSUPPORTED_OPERATION,
+                "Preview audio mixer capability was not admitted",
+                entity_id=self.timeline_id,
+            )
+        audio = audio_contributions[0]
         if not isinstance(audio, ProgramAudioSpan):
-            raise TypeError("Preview Program audio has an unsupported value")
+            raise TypeError("Preview Program audio contribution has an unsupported value")
         dependency = self._dependency(audio.source)
-        linked_video = self._dependency(audio.linked_video_source)
         target = dependency.semantic_media_target
         if not isinstance(target, LocalSemanticMediaTarget):
             raise CoreError(
@@ -163,26 +157,28 @@ class _ProgramPreviewProjection:
             at - audio.timeline_range.start
         )
         source_range = TimeRange(source_start, remaining.duration)
+        if dependency.declared_sample_rate is None:
+            raise CoreError(
+                ErrorCode.UNSUPPORTED_OPERATION,
+                "Preview audio requires an approved source sample rate",
+                entity_id=audio.source.asset_id,
+            )
         return ResolvedPreviewAudioContent(
             timeline_id=self.timeline_id,
             timeline_range=remaining,
-            link_id=audio.link_id,
             track_id=audio.track_id,
             clip_id=audio.clip_id,
             asset_id=audio.source.asset_id,
             stream_id=audio.source.stream_id,
-            linked_video_stream_id=audio.linked_video_source.stream_id,
             media_target=target,
             source_range=source_range,
             asset_presentation_range=TimeRange(
                 dependency.presentation_offset + source_start,
                 remaining.duration,
             ),
-            declared_sample_rate=dependency.declared_sample_rate,
+            source_sample_rate=dependency.declared_sample_rate,
             binding=dependency.binding,
-            linked_video_binding=linked_video.binding,
-            presentation_offset=dependency.presentation_offset,
-            linked_video_presentation_offset=linked_video.presentation_offset,
+            physical_first_presentation_time=dependency.presentation_offset,
         )
 
     def _segment_at(self, at: Time) -> ProgramSegment | None:

@@ -390,30 +390,25 @@
             "source_frame": 37,
             "conform": "none"
           },
-          "audio": {
-            "link_id": "left-link",
-            "track_id": "a1",
-            "clip_id": "left-audio-clip",
-            "source": {
-              "asset_id": "left",
-              "stream_id": "left-audio",
-              "kind": "audio"
-            },
-            "linked_video_source": {
-              "asset_id": "left",
-              "stream_id": "left-video",
-              "kind": "video"
-            },
-            "program_time": {
-              "value": 1,
-              "timescale": 2
-            },
-            "source_time": {
-              "value": 7,
-              "timescale": 4
-            },
-            "kind": "linked_original"
-          }
+          "audio_contributions": [
+            {
+              "track_id": "a1",
+              "clip_id": "left-audio-clip",
+              "source": {
+                "asset_id": "left",
+                "stream_id": "left-audio",
+                "kind": "audio"
+              },
+              "program_time": {
+                "value": 1,
+                "timescale": 2
+              },
+              "source_time": {
+                "value": 7,
+                "timescale": 4
+              }
+            }
+          ]
         },
         "source_dependencies": [
           {
@@ -503,7 +498,6 @@
               "stream_id": "left-video",
               "kind": "video"
             },
-            "link_id": null,
             "conform": null,
             "display_transform": null
           },
@@ -514,7 +508,6 @@
               "stream_id": "left-video",
               "kind": "video"
             },
-            "link_id": null,
             "conform": "none",
             "display_transform": null
           },
@@ -525,7 +518,6 @@
               "stream_id": "left-video",
               "kind": "video"
             },
-            "link_id": null,
             "conform": null,
             "display_transform": {
               "rotation_degrees_cw": 0,
@@ -539,14 +531,12 @@
               "stream_id": "left-video",
               "kind": "video"
             },
-            "link_id": null,
             "conform": null,
             "display_transform": null
           },
           {
             "kind": "black_canvas_background",
             "source": null,
-            "link_id": null,
             "conform": null,
             "display_transform": null
           },
@@ -557,18 +547,6 @@
               "stream_id": "left-audio",
               "kind": "audio"
             },
-            "link_id": null,
-            "conform": null,
-            "display_transform": null
-          },
-          {
-            "kind": "linked_audio_time_mapping",
-            "source": {
-              "asset_id": "left",
-              "stream_id": "left-audio",
-              "kind": "audio"
-            },
-            "link_id": "left-link",
             "conform": null,
             "display_transform": null
           }
@@ -663,30 +641,25 @@
             "source_frame": 50,
             "conform": "none"
           },
-          "audio": {
-            "link_id": "right-link",
-            "track_id": "a1",
-            "clip_id": "right-audio-clip",
-            "source": {
-              "asset_id": "right",
-              "stream_id": "right-audio",
-              "kind": "audio"
-            },
-            "linked_video_source": {
-              "asset_id": "right",
-              "stream_id": "right-video",
-              "kind": "video"
-            },
-            "program_time": {
-              "value": 1,
-              "timescale": 1
-            },
-            "source_time": {
-              "value": 13,
-              "timescale": 6
-            },
-            "kind": "linked_original"
-          }
+          "audio_contributions": [
+            {
+              "track_id": "a1",
+              "clip_id": "right-audio-clip",
+              "source": {
+                "asset_id": "right",
+                "stream_id": "right-audio",
+                "kind": "audio"
+              },
+              "program_time": {
+                "value": 1,
+                "timescale": 1
+              },
+              "source_time": {
+                "value": 13,
+                "timescale": 6
+              }
+            }
+          ]
         },
         "source_dependencies": [
           {
@@ -776,7 +749,6 @@
               "stream_id": "right-video",
               "kind": "video"
             },
-            "link_id": null,
             "conform": null,
             "display_transform": null
           },
@@ -787,7 +759,6 @@
               "stream_id": "right-video",
               "kind": "video"
             },
-            "link_id": null,
             "conform": "none",
             "display_transform": null
           },
@@ -798,7 +769,6 @@
               "stream_id": "right-video",
               "kind": "video"
             },
-            "link_id": null,
             "conform": null,
             "display_transform": {
               "rotation_degrees_cw": 0,
@@ -812,14 +782,12 @@
               "stream_id": "right-video",
               "kind": "video"
             },
-            "link_id": null,
             "conform": null,
             "display_transform": null
           },
           {
             "kind": "black_canvas_background",
             "source": null,
-            "link_id": null,
             "conform": null,
             "display_transform": null
           },
@@ -830,18 +798,6 @@
               "stream_id": "right-audio",
               "kind": "audio"
             },
-            "link_id": null,
-            "conform": null,
-            "display_transform": null
-          },
-          {
-            "kind": "linked_audio_time_mapping",
-            "source": {
-              "asset_id": "right",
-              "stream_id": "right-audio",
-              "kind": "audio"
-            },
-            "link_id": "right-link",
             "conform": null,
             "display_transform": null
           }

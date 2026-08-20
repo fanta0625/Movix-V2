@@ -38,7 +38,6 @@ _PREVIEW_SUPPORTED_CAPABILITIES = frozenset(
         ProgramCapabilityKind.BLACK_CANVAS_BACKGROUND,
         ProgramCapabilityKind.VIDEO_HARD_CUT,
         ProgramCapabilityKind.AUDIO_DECODE_EXACT_STREAM,
-        ProgramCapabilityKind.LINKED_AUDIO_TIME_MAPPING,
         ProgramCapabilityKind.CANONICAL_SILENCE,
     )
 )

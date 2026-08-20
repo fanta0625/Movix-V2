@@ -728,7 +728,7 @@ def test_long_timeline_audio_descriptor_validation_keeps_constant_state(
                         start_frame=0,
                         end_frame=block_count,
                     ),
-                    audio=None,
+                    audio_contributions=(),
                 ),
             ),
             audio_padding_window=None,
@@ -758,13 +758,14 @@ def test_audio_contribution_projection_preserves_zero_and_single_routes(
     project, timeline_id = make_backend_project(duration=Time(1, 25))
     request = make_backend_request(project, timeline_id, Path("unused.mp4"))
     segment = request.plan.segments[0]
-    assert segment.audio is not None
+    assert len(segment.audio_contributions) == 1
+    audio = segment.audio_contributions[0]
 
     assert implementation._audio_contributions_for_segment(
-        SimpleNamespace(audio=None)
+        SimpleNamespace(audio_contributions=())
     ) == ()
     assert implementation._audio_contributions_for_segment(segment) == (
-        segment.audio,
+        audio,
     )
 
     decode_calls = []
@@ -773,8 +774,17 @@ def test_audio_contribution_projection_preserves_zero_and_single_routes(
         "_revalidate_target",
         lambda *args, **kwargs: None,
     )
+    monkeypatch.setattr(
+        implementation,
+        "_approved_audio_observation",
+        lambda *args, **kwargs: SimpleNamespace(
+            first_presentation_time=Time.zero(),
+            sample_rate=48_000,
+        ),
+    )
 
-    def decode(segment, source, descriptor, cancelled):
+    def decode(segment, source, descriptor, cancelled, **kwargs):
+        del kwargs
         decode_calls.append((segment, source, descriptor))
         return bytes(descriptor.sample_count * 4)
 
@@ -796,7 +806,7 @@ def test_audio_contribution_projection_preserves_zero_and_single_routes(
     )
 
     assert len(decode_calls) == 1
-    assert decode_calls[0][1] is segment.audio
+    assert decode_calls[0][1] is audio
     assert all(set(block.payload) <= {0} for block in blocks)
 
 
@@ -813,7 +823,7 @@ def test_zero_audio_contribution_emits_existing_silence() -> None:
                         start_frame=0,
                         end_frame=block_count,
                     ),
-                    audio=None,
+                    audio_contributions=(),
                 ),
             ),
             audio_padding_window=None,
@@ -864,7 +874,7 @@ def test_multiple_export_audio_contributions_fail_before_backend_audio_io(
                         start_frame=0,
                         end_frame=4,
                     ),
-                    audio=None,
+                    audio_contributions=(),
                 ),
             ),
             audio_padding_window=None,
@@ -884,6 +894,47 @@ def test_multiple_export_audio_contributions_fail_before_backend_audio_io(
 
     assert raised.value.code is ExportBackendErrorCode.BACKEND_UNEXPECTED
     assert calls == {"revalidate": 0, "decode": 0}
+
+
+def test_multiple_export_audio_contributions_stop_before_capability_or_output_io(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import movix.export._pyav_backend as implementation
+
+    project, timeline_id = make_backend_project(duration=Time(1, 25))
+    base = make_backend_request(project, timeline_id, tmp_path / "multi.mp4")
+    segment = base.plan.segments[0]
+    audio = segment.audio_contributions[0]
+    multi_segment = replace(
+        segment,
+        audio_contributions=(audio, audio),
+    )
+    request = replace(
+        base,
+        plan=replace(base.plan, segments=(multi_segment,)),
+    )
+    calls = {"capability": 0, "open": 0}
+
+    def capability(*args: object, **kwargs: object) -> object:
+        del args, kwargs
+        calls["capability"] += 1
+        raise AssertionError("capability probing must follow mixer preflight")
+
+    def load_pyav() -> object:
+        calls["open"] += 1
+        raise AssertionError("PyAV output must follow mixer preflight")
+
+    monkeypatch.setattr(implementation, "inspect_pyav_capability", capability)
+    monkeypatch.setattr(implementation, "_load_pyav", load_pyav)
+
+    with pytest.raises(ExportBackendError) as raised:
+        export_with_pyav(request)
+
+    assert raised.value.code is ExportBackendErrorCode.BACKEND_UNEXPECTED
+    assert raised.value.phase is ExportPhase.PREFLIGHT
+    assert calls == {"capability": 0, "open": 0}
+    assert not Path(request.target_path).exists()
 
 
 @pytest.mark.parametrize("phase", tuple(ExportPhase))

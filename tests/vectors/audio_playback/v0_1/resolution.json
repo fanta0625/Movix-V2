@@ -428,12 +428,10 @@
             "timescale": 20
           }
         },
-        "link_id": "link-bound",
         "track_id": "track-a1",
         "clip_id": "clip-audio-bound",
         "asset_id": "asset-bound",
         "stream_id": "audio-bound",
-        "linked_video_stream_id": "video-bound",
         "media_target": "/project/media/bound-av.mp4",
         "source_range": {
           "start": {
@@ -455,29 +453,20 @@
             "timescale": 20
           }
         },
-        "declared_sample_rate": 48000,
+        "source_sample_rate": 48000,
         "binding": {
           "container_stream_index": 9,
           "kind": "audio",
           "format_stream_id": 90
         },
-        "linked_video_binding": {
-          "container_stream_index": 7,
-          "kind": "video",
-          "format_stream_id": 70
-        },
-        "presentation_offset": {
+        "physical_first_presentation_time": {
           "value": 0,
           "timescale": 1
-        },
-        "linked_video_presentation_offset": {
-          "value": 1,
-          "timescale": 10
         }
       }
     },
     {
-      "name": "top_visible_unlinked_hides_lower_linked_audio",
+      "name": "independent_audio_continues_under_unlinked_video_overlay",
       "operation": "resolve_preview_audio",
       "assert_read_only": true,
       "query": {
@@ -488,7 +477,7 @@
         }
       },
       "expected": {
-        "kind": "silence",
+        "kind": "content",
         "timeline_id": "timeline-main",
         "timeline_range": {
           "start": {
@@ -500,11 +489,45 @@
             "timescale": 2
           }
         },
-        "reason": "visible_video_unlinked"
+        "track_id": "track-a1",
+        "clip_id": "clip-audio-bound",
+        "asset_id": "asset-bound",
+        "stream_id": "audio-bound",
+        "media_target": "/project/media/bound-av.mp4",
+        "source_range": {
+          "start": {
+            "value": 2,
+            "timescale": 1
+          },
+          "duration": {
+            "value": 1,
+            "timescale": 2
+          }
+        },
+        "asset_presentation_range": {
+          "start": {
+            "value": 2,
+            "timescale": 1
+          },
+          "duration": {
+            "value": 1,
+            "timescale": 2
+          }
+        },
+        "source_sample_rate": 48000,
+        "binding": {
+          "container_stream_index": 9,
+          "kind": "audio",
+          "format_stream_id": 90
+        },
+        "physical_first_presentation_time": {
+          "value": 0,
+          "timescale": 1
+        }
       }
     },
     {
-      "name": "lower_linked_audio_resumes_after_overlay",
+      "name": "independent_audio_continues_after_video_overlay",
       "operation": "resolve_preview_audio",
       "query": {
         "timeline_id": "timeline-main",
@@ -526,12 +549,10 @@
             "timescale": 2
           }
         },
-        "link_id": "link-bound",
         "track_id": "track-a1",
         "clip_id": "clip-audio-bound",
         "asset_id": "asset-bound",
         "stream_id": "audio-bound",
-        "linked_video_stream_id": "video-bound",
         "media_target": "/project/media/bound-av.mp4",
         "source_range": {
           "start": {
@@ -553,29 +574,20 @@
             "timescale": 2
           }
         },
-        "declared_sample_rate": 48000,
+        "source_sample_rate": 48000,
         "binding": {
           "container_stream_index": 9,
           "kind": "audio",
           "format_stream_id": 90
         },
-        "linked_video_binding": {
-          "container_stream_index": 7,
-          "kind": "video",
-          "format_stream_id": 70
-        },
-        "presentation_offset": {
+        "physical_first_presentation_time": {
           "value": 0,
           "timescale": 1
-        },
-        "linked_video_presentation_offset": {
-          "value": 1,
-          "timescale": 10
         }
       }
     },
     {
-      "name": "adjacent_unbound_link_is_content_without_fallback",
+      "name": "adjacent_unbound_audio_is_content_without_fallback",
       "operation": "resolve_preview_audio",
       "assert_read_only": true,
       "query": {
@@ -598,12 +610,10 @@
             "timescale": 1
           }
         },
-        "link_id": "link-unbound",
         "track_id": "track-a1",
         "clip_id": "clip-audio-unbound",
         "asset_id": "asset-unbound",
         "stream_id": "audio-unbound",
-        "linked_video_stream_id": "video-unbound",
         "media_target": "/project/media/unbound-av.mp4",
         "source_range": {
           "start": {
@@ -625,21 +635,16 @@
             "timescale": 1
           }
         },
-        "declared_sample_rate": 44100,
+        "source_sample_rate": 44100,
         "binding": null,
-        "linked_video_binding": null,
-        "presentation_offset": {
+        "physical_first_presentation_time": {
           "value": 0,
           "timescale": 1
-        },
-        "linked_video_presentation_offset": {
-          "value": 1,
-          "timescale": 5
         }
       }
     },
     {
-      "name": "video_gap_is_explicit_silence_until_next_video",
+      "name": "zero_contribution_gap_is_canonical_silence",
       "operation": "resolve_preview_audio",
       "query": {
         "timeline_id": "timeline-main",
@@ -661,11 +666,11 @@
             "timescale": 1
           }
         },
-        "reason": "video_gap"
+        "reason": "canonical_silence"
       }
     },
     {
-      "name": "video_only_visible_asset_is_explicit_silence",
+      "name": "zero_contribution_video_segment_is_canonical_silence",
       "operation": "resolve_preview_audio",
       "query": {
         "timeline_id": "timeline-main",
@@ -687,11 +692,11 @@
             "timescale": 1
           }
         },
-        "reason": "video_only_asset"
+        "reason": "canonical_silence"
       }
     },
     {
-      "name": "tail_gap_extends_to_timeline_duration",
+      "name": "zero_contribution_tail_is_canonical_silence",
       "operation": "resolve_preview_audio",
       "query": {
         "timeline_id": "timeline-main",
@@ -713,7 +718,7 @@
             "timescale": 1
           }
         },
-        "reason": "video_gap"
+        "reason": "canonical_silence"
       }
     },
     {

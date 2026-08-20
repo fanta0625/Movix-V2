@@ -2934,3 +2934,9 @@ Local Diagnostics Runtime §31 的两个 family 闭集与拒绝规则保持不�
 原实施轮与聚焦返修轮的证据分开登记：前者为 6 组 `68`、`59`、`453`、`98`、`42`、`43 passed` 及 8 份生产源码 `py_compile`，后者为 3 份测试 `151 passed` 及 5 份生产源码 `py_compile`；两轮均通过 `git diff --check`、范围/API/第二 observer-writer/raw 路径扫描。既有 PySide6 disconnect warning 与 Windows 临时目录清理 warning 不改变测试退出码。本次登记不运行 pytest、GUI、产品入口或 Debug 入口。
 
 完整 Diagnostics Product、Preview、Export、Theme、正式 `movix`/`movix --debug` smoke、全量 pytest、Linux 和完整 PySide6 矩阵仍未接受；唯一下一门为尚未开始的 `001G2C`。
+
+## 26. Open source路径校验实现对齐（2026-08-21，VERIFIED）
+
+本节记录对既有Accepted边界的bugfix，不建立新的Product决定：Open的source资格由绝对现有普通文件与唯一v0.4 reader共同判定，不把New/Save As的规范`.movix`输出后缀规则前置到Open。因而仓库正式smoke使用的`*.movix.json`只要内容是`movix.project.v0.4`即可打开；v0.1-v0.3、future schema与malformed JSON仍按既有typed `ProjectFormatError`拒绝，不建立legacy reader、migration或fallback。New与Save As仍要求规范`.movix`目标。
+
+Workspace在调用物理path identity port前先校验路径参数；非`Path`、相对路径或规范写入目标后缀错误使用既有`workspace_path_invalid`。`workspace_path_identity_unavailable`只表示物理identity inspection确实无法完成，不能再承载参数或Open后缀校验错误。该修复不改变重复路径、reservation、ProjectSession、history、dirty、revision、command Router、Diagnostics owner或公开API。
