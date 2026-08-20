@@ -2,9 +2,9 @@
 
 ## 1. 文档状态与范围
 
-- 状态：已实现（Movix v0.10.1）。
+- 状态：§§2–12是已实现的Movix v0.10.1-v0.10.4 linked-only路径；**§13由`PROGRAM-INDEPENDENT-AUDIO-ACCEPT-001 = Accepted`（2026-08-20）接受为后继目标，并Supersede当前resolver选link、decoder打开关联video及跨视频offset验证的长期边界。** 旧段落继续作为VERIFIED current implementation，不得引用为独立节目音频的目标Contract。
 - 公共导入路径：`movix.app` 的 preview audio policy，以及 `movix.media` 的纯 sample/time API。
-- 前置契约：`TIMELINE_CORE_V0_2.md`、`TIMELINE_CORE_PYTHON_API_V0_2.md`、`MEDIA_PROBE_IMPORT_V0_1.md`。
+- 前置契约：当前Core/v0.4 Project Contract、`PROGRAM_SEMANTIC_EVALUATION_V0_1.md`、`PROGRAM_CONSUMER_PREFLIGHT_ADAPTERS_V0_1.md`与`MEDIA_PROBE_IMPORT_V0_1.md`。旧`TIMELINE_CORE_V0_2.md`及v0.1-v0.3格式只作Historical/Superseded背景。
 - 阶段来源：`MOVIX_V2_V0_10_PLAN.md` 第 3、5、9、17 节。
 - 真实来源：本文、`tests/app/test_preview_audio.py`、`tests/media/test_audio_time.py` 与 `tests/vectors/audio_playback/v0_1/` 共同固定公开行为。
 
@@ -316,3 +316,76 @@ backend 按 binding 的 container global index、kind 与可选 format ID 严格
 - v0.10.3 已实现 PyAV decode/resample phase、严格物理 binding、QAudioSink adapter、设备格式逐候选验证、buffer/worker/cancel 生命周期和真实 fixture；Qt adapter 不改变本文纯映射契约。
 - v0.10.4 已接入正式 Qt transport并通过自动/offscreen、短真实 QAudioSink controller测试，以及用户于 2026-07-16 确认的真实窗口/audible sync人工验收；v0.10 已最终完成。
 - 桌面 playback backend/master clock ADR 是 v0.10.3 前置门槛，不阻塞本 v0.1 契约或已完成的纯 v0.10.2 状态机。
+
+## 13. Accepted后继：source-independent Audio Stream decode
+
+### 13.1 owner与输入交接
+
+`PROGRAM-INDEPENDENT-AUDIO-ACCEPT-001`锁定以下单向交接：
+
+```text
+Program exact audio contribution
+    -> MediaObservationOwner + shared consumer preflight
+       （binding、首PTS、presentation offset、sample rate、revision比较）
+    -> final consumer READY
+    -> movix.media exact Audio Stream decoder
+       （只解码已批准binding并执行sample/time映射）
+```
+
+- Program拥有哪项Audio Clip/Stream在何时贡献；它不打开媒体。
+- Workspace唯一`MediaObservationOwner`拥有物理观察；shared preflight把Program dependency与冻结observation逐字段比较，并继续使用现有`SOURCE_PRESENTATION_TIMING_MISSING`、`SOURCE_DECLARATION_FACT_MISSING`、`SOURCE_DECLARATION_MISMATCH`及binding/revision issue。
+- `movix.media` decoder只拥有READY后一个exact Audio Stream的同步decode/resample执行。它不选择Program contribution、不执行admission、不更新observation/baseline，也不打开或验证任何关联Video Stream。
+- Preview与Export可以传入不同`AudioOutputSpec`并使用不同realtime/offline executor，但两者必须从同一Program contribution及同一Media/preflight事实生成请求。
+
+### 13.2 同一decode DTO家族的目标形状
+
+后继原子cutover修改现有`PyAVAudioDecodeRequest`与`DecodedAudioSegment`，不创建兼容request、adapter或第二decoder：
+
+```python
+@dataclass(frozen=True, slots=True)
+class PyAVAudioDecodeRequest:
+    media_path: Path
+    timeline_range: TimeRange
+    source_range: TimeRange
+    binding: ContainerStreamBinding
+    physical_first_presentation_time: Time
+    source_sample_rate: int
+    output_spec: AudioOutputSpec
+    block_target: Time = Time(1, 50)
+```
+
+`binding`必须是preflight已批准的exact AUDIO binding；`physical_first_presentation_time`与`source_sample_rate`必须来自同一次冻结physical observation并已完成presentation offset、declaration与revision比较。request删除`presentation_offset`、`linked_video_presentation_offset`、`declared_sample_rate`、`linked_video_binding`；decoder不得从container顺序、唯一流或extension fallback选流。
+
+目标`DecodedAudioSegment`继续返回`AudioSampleWindow`、该Audio Stream的`physical_first_presentation_time`、phase time base、首个重基input time和bounded blocks，但删除`linked_video_first_presentation_time`。物理frame PTS仍用于该Audio Stream内部的phase、continuity与bounded ownership；观察到的frame违反冻结首PTS/sample rate或PTS连续性时是runtime decode失败，不触发关联video检查，也不得反写Project或MediaObservationOwner。
+
+### 13.3 timing与旧跨视频校验处置
+
+`physical_first_presentation_time`继续是source local time `0`的物理基准，目标映射仍为：
+
+```text
+timeline_time = timeline_range.start
+              + ((physical_pts - physical_first_presentation_time)
+                 - source_range.start)
+```
+
+Core `presentation_offset`继续是Asset内的声明事实，但其与物理observation的比较只在Media admission/shared preflight完成；decoder不再携带或比较该字段。sample rate与expected/observed revision同理。
+
+现有`media_presentation_offset_mismatch`由`movix.media.playback_audio`通过“audio first PTS - linked video first PTS”与两条Core offset之差比较产生，唯一owner是旧linked-only decoder边界。该校验对独立Audio Stream没有合法video输入，因此随source-independent decoder的原子cutover删除producer、consumer mapping与旧测试oracle，不迁移到Program、Preview、Export或Diagnostics，也不新增替代错误码。缺失/不匹配继续由现存Media/preflight timing、declaration、binding与revision issue拥有；READY后的audio PTS/decode/discontinuity错误继续由现有runtime错误拥有。
+
+本设计批不修改`LOCAL_DIAGNOSTICS_RUNTIME_V0_1.md`或Diagnostics源码。后继删除旧producer时仍复用唯一observer/runtime/writer/redactor、四profile和strict Entry grammar；不得借删除旧code建立第二日志路线。
+
+### 13.4 执行结果矩阵
+
+| 情况 | 结果 |
+| --- | --- |
+| exact Audio binding、冻结timing/rate/revision全部通过 | decoder只打开该container并严格选择该Audio Stream |
+| audio-only、独立audio或linked audio | decoder请求形状完全相同；`AVClipLink`和video不存在于输入 |
+| binding缺失/错kind/错index/错format，或timing/rate/revision未通过 | final preflight BLOCKED；不得调用decoder |
+| READY后文件消失、selected audio stream改变、decode/resample/PTS失败 | structured media/runtime failure；不fallback、不填静音、不打开video复核 |
+| cancellation | `AudioDecodeCancelled`，不是媒体失败，不产生Project/history/dirty变化 |
+| 零贡献 | 不创建decode request；由Program规范静音拥有 |
+| 两项及以上且mixer未ready | final preflight因`AUDIO_CONTRIBUTION_MIX`阻塞；不得逐项启动decoder后丢弃或选择结果 |
+
+### 13.5 实施停止线
+
+只有Program最终DTO、Preview/Export consumer和shared preflight都准备好后，才能在同一破坏性cutover中删除旧resolver输入、video字段、双流打开与`media_presentation_offset_mismatch`。本次Accepted只锁定边界；未修改源码、测试、公共API或API Map，也不宣称source-independent decoder已经实现。

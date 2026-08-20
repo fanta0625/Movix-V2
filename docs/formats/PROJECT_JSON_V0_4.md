@@ -28,7 +28,7 @@
 
 ## 3. 顶层结构
 
-顶层字段与v0.3相同：
+v0.4顶层字段完整、closed且自包含，不从v0.3继承runtime规则：
 
 ```json
 {
@@ -42,7 +42,20 @@
 }
 ```
 
-字段集合是closed的。UTF-8、两空格缩进、末尾换行、有限数字、精确时间/帧率以及Sequence/Timeline完整性规则继续沿用v0.3。当前公共入口是`Project.to_dict()`、`Project.from_dict()`、`Project.save_json()`、`Project.load_json()`及`target_project_to_v04_*`/`target_project_from_v04_*`；写入必须提供`ProjectDocumentContext`。
+字段集合是closed的。规范编码固定为UTF-8、两空格缩进、末尾换行；数字必须有限，`Time`、`TimeRange`、`FrameRate`与pixel aspect ratio使用当前Core Contract的规范精确表示。当前公共入口是`Project.to_dict()`、`Project.from_dict()`、`Project.save_json()`、`Project.load_json()`及`target_project_to_v04_*`/`target_project_from_v04_*`；写入必须提供`ProjectDocumentContext`。
+
+`sequence`必须是恰一项closed mapping：`id`、`name`、`timeline_id`、`program_settings`。`program_settings`恰含`edit_rate`与`canvas`；`canvas`恰含正整数`width_pixels/height_pixels`及最简正有理`pixel_aspect_ratio`。`timeline`必须是恰一项closed mapping：`id`、`name`、`metadata`、`tracks`、`av_clip_links`。`sequence.timeline_id`必须逐值等于`timeline.id`；不存在第二Sequence、第二Timeline、`main_timeline_id`、plural `timelines`或未归属graph。
+
+v0.4 reader在发布Project前必须完整验证：
+
+- Project、Sequence、Timeline、Asset、Stream、Track、Clip与link identity符合当前Core规则，所有引用命中exact实体且不得产生非法alias/duplicate；
+- Stream的kind、duration、presentation offset、binding及video/audio条件字段符合当前Core值对象；binding kind必须与Stream kind一致；
+- 每个Track只含与其kind兼容的item；Media Clip引用exact Asset/Stream，source range在Stream合法范围内，Timeline range合法，同Trackitem不重叠；
+- `av_clip_links`中每项恰含`id/video_clip_id/audio_clip_id`，成员均存在、分别位于video/audio Track、引用同一Asset、具有相同Timeline range与相同Asset presentation range，且一个Clip至多属于一个link；
+- 每个存在的link必须合法，但Video/Audio Clip不要求必须linked。未linked的Audio Clip与只有Audio Track内容的Project在格式/Core层合法；Program能否执行由当前Program/preflight Contract决定，不由reader删除或静音化；
+- 任一字段、引用或完整性错误拒绝整个document，不发布半Project、不选择第一项、不修复引用、不进入fallback。
+
+字段级Core语义以当前[Sequence / Program Model](../core/SEQUENCE_PROGRAM_MODEL_V0_1.md)及Core package行为为准；该引用只复用当前领域不变量，不把任何v0.1-v0.3格式文档恢复为runtime authority。
 
 ## 4. Asset结构
 
@@ -107,9 +120,9 @@ Save As不复制、移动或重新定位媒体，也不改变Project semantic sn
 - v0.4 reader严格校验`uri_kind`/`uri`组合，不回退旧locator grammar；仅允许`project_relative`和`absolute_local`。
 - malformed、unknown field、非法baseline、unsupported uri kind、context缺失或不可表示target都以typed `ProjectFormatError`拒绝整个document，不发布半Project。
 
-## 8. 原子cutover与验收
+## 8. 已完成原子cutover与验收（Historical实施门）
 
-后继实现必须把下列内容放入同一个最终changeset：
+以下记录v0.4-only cutover当时必须同批完成且现已完成的门；不是新的待实施兼容路线：
 
 1. v0.4 schema、Core reader/writer、Project方法与app storage/Open成为唯一产品路径；
 2. 删除v0.1-v0.3 reader/migration模块、公共`ProjectMigration*`/schema集合、Workspace legacy decision/continuation和所有调用方；
@@ -121,3 +134,14 @@ Save As不复制、移动或重新定位媒体，也不改变Project semantic sn
 允许保留的v0.1-v0.3内容仅限明确标注historical/superseded的文档与Git历史；生产代码、运行时分支、公共入口、fixture、example、smoke和测试oracle中不得保留可执行旧路线。不得以双reader、compatibility field、异常fallback或test-only production seam换取全仓绿色。
 
 本设计反向检查要求：v0.4 writer输出唯一schema；baseline `None` round-trip后仍unverified且可由fresh evidence消费；observation不修改Project；Save As只重编码同一local semantic target；任一reader/admission失败都发生在Project或runtime外部副作用前。
+
+## 9. Accepted独立音频表示
+
+`PROGRAM-INDEPENDENT-AUDIO-ACCEPT-001 = Accepted`不改变v0.4 schema：
+
+- Audio Clip始终按Track `items[]`中的普通`type="media"`项保存，并通过`asset_id/stream_id/source_range/timeline_range`引用exact Audio Stream；是否linked不增加字段。
+- linked A/V只由`timeline.av_clip_links[]`中的可选关系表达。unlink的持久结果就是删除该exact link entry，两个member item及其全部字段逐值保留。
+- audio-only Project与独立Audio Clip使用同一现有表示，reader不得因没有video或link而typed unsupported。
+- Program audio contributions、Preview/Export execution DTO、mixer capability、physical first PTS observation、decoder request、meter、Diagnostics与runtime状态均不写入Project JSON。
+
+因此独立音频实现不需要v0.5、migration、兼容字段或第二writer。若未来专业mix引入新的持久节目意图，必须由其Product/Core/format设计单独接受，不能把本次派生Program DTO偷写进v0.4。

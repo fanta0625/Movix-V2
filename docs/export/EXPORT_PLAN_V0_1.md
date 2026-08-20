@@ -6,6 +6,7 @@
 - 历史实现阶段：Movix v2 v0.11.1；完整颜色纯契约于 v0.11.2 补齐
 - 历史状态：已实现并通过自动测试，2026-07-16；当时的preset、测试数据和Project/Timeline输入语义见下文历史说明
 - 当前状态：002T已将plan输入原子切换为exact `ProgramEvaluationSuccess`；`build_export_plan(program, preset_id)`不再读取Project/Timeline或解析URI，不改变`movix.export_plan.v0.1` wire/DTO版本
+- 后继接受：**`PROGRAM-INDEPENDENT-AUDIO-ACCEPT-001 = Accepted`（2026-08-20）。** §13接受audio-only/独立Audio Clip、有序audio contributions、source-independent backend交接与mixer缺失阻塞；它在目标行为上Supersede §§5–11依赖singular linked audio、`AVClipLink`、linked-only `has_audio_stream`及无video即失败的规定。旧段落继续描述VERIFIED current implementation或明确Historical v0.11.1机制，不表示后继consumer/backend已经实现。
 - Media Admission reset状态：**Accepted；001C3已完成Export batch-only admission cutover，001D2完整自动门已通过（`2371 passed、1 skipped`，退出码`0`，唯一skip为`WinError 1314` symlink权限环境项），001D4正式`movix`入口人工复验已通过；v0.4-only Media cutover = Accepted，已提交为`21c54e4`**。plan的纯输入与owner不变；只有最终Export admission READY后才能建立plan，fresh完整`unverified` observation可以READY，`changed/missing/unsupported`不得建立plan。完整Media Product仍未完成。
 - Python 公共入口：`movix.export`
 
@@ -93,8 +94,7 @@ def get_export_preset(
 ) -> ExportPreset: ...
 
 def build_export_plan(
-    project: Project,
-    timeline_id: EntityId,
+    program: ProgramEvaluationSuccess,
     preset_id: ExportPresetId,
 ) -> ExportPlan: ...
 
@@ -145,24 +145,26 @@ def compare_source_revisions(
 
 ## 5. ExportPlan snapshot
 
-`build_export_plan()` 执行以下只读步骤：
+当前`build_export_plan()`执行以下只读步骤；Project/Timeline直读步骤是Historical/Superseded v0.11.1实现，不再是当前API：
 
-1. 校验Project，并确认目标Timeline属于Project的唯一Sequence；
-2. 从`Sequence.program_settings`固定节目edit rate与精确Program Canvas，再固定交付族preset及完整输出颜色/fit intent；
-3. 读取当前 video item 边界和 top-visible 结果；
-4. 读取 linked original audio、逻辑 source range、binding、presentation offset、cadence 和 display transform；
-5. 建立最大连续 `RenderSegment`、精确输出 counts 和 source revision requests；
+1. 校验exact `ProgramEvaluationSuccess`及其full semantics/correlation；
+2. 从`ProgramHeader`固定节目edit rate、EOS与精确Program Canvas，再固定交付族preset及完整输出颜色/fit intent；
+3. 逐值消费Program segments、source dependencies与capability requirements，不重新求值video/audio；
+4. 将当前Program DTO投影到`RenderSegment`、精确输出counts与source revision requests；
+5. 保留Program给出的source identity、逻辑source range、binding、presentation offset、cadence和display transform；
 6. 返回不引用可变 Project 的纯 DTO graph。
 
 plan建立后发生的edit/undo/redo、Program Settings Apply、Save/Save As或标签切换不改变已返回DTO。上述动作只会改变同一标签未来的新Start；retry继续使用上一次失败或取消任务的冻结request。plan不保存Project、history、Workspace、decoder、codec context、文件handle、buffer、worker、clock、Qt/PyAV对象或进度。
 
 这只是 Project 语义 snapshot。URI 指向的文件可能在导出期间离线、被替换或原地变化；v0.11.2 必须按第 10 节观察和重新验证，不能把 immutable DTO 等同于媒体 byte snapshot。
 
-## 6. 节目选择与 segment partition
+## 6. 节目选择与 segment partition（v0.11.1选择算法为Historical/Superseded）
+
+当前002T builder不再执行本节旧resolver；它逐值消费Program partition。以下§6.1–§6.2保留v0.11.1/当前linked-only DTO的实现背景，后继独立音频目标以§13为准。
 
 ### 6.1 video
 
-候选边界是 Timeline `0/duration` 与所有 video Clip 的 start/end。每个半开候选区间在左端调用 Core `resolve_video_at()`：
+Historical v0.11.1算法以Timeline `0/duration` 与所有video Clip的start/end为候选边界，并在每个半开候选区间左端调用Core `resolve_video_at()`：
 
 - content 选择 `ResolvedVideoContent.visible`，即 bottom-to-top layers 中最后一个 top-visible Clip；
 - gap 保存 `video=None`，后端输出黑场；
@@ -186,11 +188,11 @@ plan建立后发生的edit/undo/redo、Program Settings Apply、Save/Save As或�
 - 无 link 且 Asset 没有 audio stream：`video_only_asset`；
 - video gap：`video_gap`。
 
-这与当前preview的top-visible + linked original audio有限策略相同，但导出边界不依赖`movix.app`。契约测试直接比较两个边界在相同segment左端的选择结果，防止这一个有限子集静默分叉。
+这与旧Preview的top-visible + linked original audio有限策略相同，但导出边界不依赖`movix.app`。这些契约测试只证明Historical有限子集，不能限制§13的Accepted目标。
 
-该算法不是[`Program Semantic Evaluation`](../architecture/MOVIX_V2_SEQUENCE_PROGRAM_ARCHITECTURE.md)：它不合成lower layer、mix/effects/titles/captions/color，也没有覆盖完整节目能力与consumer preflight。Preview与Export分别调用现有有限resolver，只能证明所覆盖选择规则一致；当前Preview尚未按Program Canvas执行视觉构图，不能据此宣称Preview/Export Canvas parity。当前Preview差距见[`AV Preview Coordination`](../app/AV_PREVIEW_COORDINATION_V0_1.md)。
+该Historical算法不是[`Program Semantic Evaluation`](../program/PROGRAM_SEMANTIC_EVALUATION_V0_1.md)。当前002T已经删除Project/Timeline重解析并消费exact Program结果，但当前Program/plan DTO仍是linked-only实现差距；不得恢复旧resolver或以其限制audio-only/独立audio。
 
-只要任一 segment 有 linked audio，`has_audio_stream=True`；后端必须创建覆盖完整 encoded duration 的 audio stream，并在 gap、unlinked、video-only 与尾部写 silence。全程无 linked audio 时 `has_audio_stream=False`，最终文件不创建纯静音 audio stream。
+当前实现只要任一segment有linked audio即`has_audio_stream=True`；这是VERIFIED linked-only DTO事实。§13的目标改为只要任一Program contribution存在即为true；unlink不得改变该值。
 
 unbound 仍是合法 Core/plan 状态。source DTO 与 `SourceStreamRequirement` 保留 `binding=None`；v0.11.2 preflight 必须返回明确 `media_binding_missing`，不得用 Core Stream ID、唯一物理流或类型序号回退。
 
@@ -360,3 +362,80 @@ v0.1 固定以下可观察行为：
 - observation/probe I/O可以在admission中发生；plan构建、backend prepare、decode、encode、mux、临时输出、验证与publish只能在最终Export READY后发生。
 
 本节supersede本文中任何把Project baseline存在当作Export首次消费前提、把legacy输入当作当前产品路线或把002T描述为已完成最终Media Admission的结论。001D2完整自动门及001D4正式`movix`入口人工复验已验证当前代码允许fresh完整`unverified` admission并删除旧输入路线；v0.4-only Media cutover = `Accepted`，已提交为`21c54e4`，但不得据此宣称完整Media Product。
+
+## 13. Accepted后继：独立节目音频Export消费
+
+### 13.1 Product锚点与共同Program输入
+
+本节直接追踪[Export / Delivery Requirements](../product/EXPORT_DELIVERY_REQUIREMENTS_V0_1.md)的`EDL-REQ-019`、`EDL-REQ-133`、`EDL-REQ-135`与`EDL-SC-038`，并消费[Program Semantic Evaluation §26](../program/PROGRAM_SEMANTIC_EVALUATION_V0_1.md)的Accepted结果。
+
+- audio-only和独立Audio Clip是受支持的Program内容，不得再触发`export_no_video_program`。`video is None`的节目区间按既有Program Canvas black background生成视频帧；audio contribution仍正常进入成片。
+- 空Program仍由`eos == 0`、无segments和无贡献在preflight阻塞；不得生成成功空文件。仅无video不等于empty，仅无audio也不等于empty。
+- Export plan逐值消费Program给出的可选video与有序audio contributions；不遍历Timeline、不查询`AVClipLink`、不按Track或container顺序重新选择。
+- unlink前后Program contributions不变，因此plan、source revision requests、`has_audio_stream`与最终声音必须不变。
+
+### 13.2 同一plan DTO家族的目标形状
+
+后继cutover修改现有`AudioRenderSource`和`RenderSegment`，不创建v2 plan、compat field、adapter或第二wire路线。目标`AudioRenderSource`删除`link_id`、`linked_video_stream_id`、`linked_video_binding`与`linked_video_presentation_offset`，保留exact Audio contribution需要的：
+
+```text
+track_id / clip_id / asset_id / stream_id
+media_target / exact audio binding
+audio presentation_offset / source_range / declared_sample_rate
+source_sample_window（可在现有规则下为None并由READY observation补足）
+```
+
+目标segment核心形状为：
+
+```python
+@dataclass(frozen=True, slots=True)
+class RenderSegment:
+    timeline_range: TimeRange
+    video: VideoRenderSource | None
+    audio_contributions: tuple[AudioRenderSource, ...]
+    audio_output_window: AudioOutputWindow
+```
+
+`audio_contributions`顺序与Program逐值相同；零项就是该window的规范静音，不再用link-derived `ExportAudioSilenceReason`建立第二节目解释。多项的每个source time均按其自身`source_range`和相同absolute output grid计算；任何source-time helper必须显式指定contribution identity/index，不能沿用singular `segment.audio`暗中选择一项。
+
+`ExportPlan.has_audio_stream`当且仅当任一segment存在至少一项audio contribution。若为true，backend创建覆盖完整encoded duration的audio stream，并对零贡献segment及CFR padding写规范silence；若全程零贡献则不创建纯静音audio stream。
+
+这些是同一DTO家族的目标字段，不是当前公共API。精确版本、导出名称与数量只在原子实现批同步owner module、`__all__`、Contract/vector测试和API Map；本设计批不提前修改API Map。
+
+### 13.3 final preflight、plan与backend
+
+Export顺序固定为：
+
+```text
+frozen Program
+    -> batch Media observation
+    -> offline shared preflight（含全部Program capability evidence）
+    -> READY
+    -> build_export_plan()
+    -> backend prepare/render/verify/publish
+```
+
+| Program audio | offline evidence | 结果 |
+| --- | --- | --- |
+| 零贡献 | 不要求decode/mixer | 可按video/black节目建立plan；无audio stream |
+| 任一时刻最多一项 | exact Audio Stream及offline decode能力ready | 建立有序single-contribution plan并严格解码 |
+| 任一时刻两项及以上 | `AUDIO_CONTRIBUTION_MIX=SUPPORTED` | 建立完整tuple plan，由未来shared offline mixer执行 |
+| 任一时刻两项及以上 | mixer unsupported/unknown | 现有`CAPABILITY_UNSUPPORTED`/`CAPABILITY_UNKNOWN`使final Export preflight BLOCKED；不建plan、不创建job/backend/temp file |
+
+缺mixer时禁止选第一项、选择top/bottom Track、串行覆盖、输出部分Track或把多贡献写成silence。Preview realtime可与Export offline拥有不同evidence，但Export不得修改Program集合以取得READY。
+
+### 13.4 source-independent backend与Diagnostics
+
+- 每项`AudioRenderSource`只生成exact Audio Stream decode request；backend不打开关联video验证首PTS/offset。binding、first PTS、presentation offset、sample rate和revision比较继续由Media observation/shared preflight拥有。
+- READY后backend可以使用已冻结observation建立source-independent request；物理执行不得用unique stream/container order fallback，也不得让解码失败变成silence。
+- READY前的media/mixer capability blocked或plan typed failure继续复用现有`export_preflight_or_plan_failure` observation。
+- READY后的exact audio decode、resample、未来shared mixer、encode/mux/verify/publish typed failure优先复用现有`export_backend_failure` handoff、job/lease/lifecycle和Retry；不得新增audio日志路线、writer或observer。
+- future mixer若不能映射到既有closed Export backend error/phase与strict Entry grammar，必须保持preflight unsupported并返回设计门，不能用generic message或第二Diagnostics category实现。
+- success、用户取消/拒绝覆盖、stale、closed与正常late result继续不建立泛化observation；terminal late只按既有Debug-only规则丢弃。
+- 唯一observer/runtime/writer/redactor、四profile、safe alias、隐私过滤与Entry grammar保持冻结。本设计批不修改Local Diagnostics authority、application entry或Diagnostics源码。
+
+### 13.5 cutover与完成线
+
+实现必须与Program DTO、Preview consumer和source-independent decoder同一原子cutover，删除singular `audio`、link/video字段、`ExportAudioSilenceReason`、无video即失败oracle、linked-only vectors及旧backend request；不保留compat字段、双跑或fallback。自动门还必须覆盖audio-only black+audio、独立audio、unlink等值、零/一贡献、offline mixer supported与unsupported/unknown矩阵、round-trip source revision请求和取消/stale/late隔离。
+
+本次只接受设计，不修改代码/测试/公共API，不宣称Export consumer、backend mixer、`EDL-SC-038`或完整Export Product已经完成。

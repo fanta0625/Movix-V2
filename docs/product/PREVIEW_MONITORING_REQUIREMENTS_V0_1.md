@@ -4,6 +4,7 @@
 
 - 状态：**R1d Preview / Source & Program Monitoring 详细产品需求基线已于2026-07-24通过战略审核，八项产品决定保持锁定。**
 - Media Admission reset状态：`OPEN-051-R`/`OPEN-053-R`及`PM-REQ-073`–`PM-REQ-083`相关修订已由`REVIEW-DESIGN-V04-ONLY-MEDIA-ADMISSION-RESET-001 = Accepted`锁定；001C3已完成Preview与Export的唯一Workspace `MediaObservationOwner` batch-only consumer接线，此后轻量Media Panel与独立Recheck已删除，完整Media Panel尚未实现。001D1 artifact重建、001D2完整自动门与001D4正式`movix`入口人工复验均已通过；完整Preview / Monitoring Product场景仍未完成。
+- 独立节目音频状态：**`PROGRAM-INDEPENDENT-AUDIO-ACCEPT-001 = Accepted`。** Preview目标消费Program给出的audio contributions；link只改变Timeline共同编辑和组合显示，unlink不改变节目贡献或可听结果。当前Preview实现仍是linked-only，这是待原子cutover关闭的实现差距，不是目标Product验收或静音依据；本次登记不表示独立音频Preview或完整Product已经实现。
 - 上位产品基线：[`MOVIX_V2_PRODUCT.md`](MOVIX_V2_PRODUCT.md)、[`DESKTOP_EDITOR_REQUIREMENTS_V0_1.md`](DESKTOP_EDITOR_REQUIREMENTS_V0_1.md)、已审核的 [`WORKSPACE_PROJECT_REQUIREMENTS_V0_1.md`](WORKSPACE_PROJECT_REQUIREMENTS_V0_1.md)、[`MEDIA_ASSET_MANAGEMENT_REQUIREMENTS_V0_1.md`](MEDIA_ASSET_MANAGEMENT_REQUIREMENTS_V0_1.md) 与 [`TIMELINE_EDITING_REQUIREMENTS_V0_1.md`](TIMELINE_EDITING_REQUIREMENTS_V0_1.md)。
 - 目标：完整定义第一代 Source Monitor、Program Monitor、transport、seek/scrub、逐帧、source range、timecode、A/V、gap/EOS、编辑刷新、错误恢复、多标签生命周期、Program Canvas/Export 一致性及 P1/P2 专业监看边界。
 - 长期职责：本文经战略审核后成为 Preview / Monitoring 的完整总产品需求；后续只建立 Architecture、ADR、Contract、实施 Plan 或对本文作必要增量修订，不再另建重复的完整 Preview 总需求。
@@ -150,7 +151,7 @@ Monitor 的用户可观察状态由正交维度组成，不以一个模糊的“
 - `PM-REQ-059`：Program 的画面、节目声音、playhead 与 timecode观察当前 Sequence 同一节目时间和已定义 Stream/binding；不得各自推进独立时钟真相。
 - `PM-REQ-060`：Source 的画面、声音、position 与 timecode观察同一 Asset/Stream 源时间；选择另一个 Stream 是明确 Source 事务，不在播放失败时 fallback。
 - `PM-REQ-061`：硬切时画面与声音按同一节目切点改变；旧 Clip 的画面/声音不能跨过切点保留，边界 buffering 也不得播放错误一侧内容。
-- `PM-REQ-062`：video-only 显示视频并提供规范静音；audio-only Source/Program 显示明确音频状态和位置，不制造黑色视频帧错误；gap 显示空节目并按节目政策静音。
+- `PM-REQ-062`：Program只有在当前节目时刻为真正video-only或零audio contribution时才提供规范静音；audio-only、独立Audio Clip以及linked/unlinked Audio Clip均由同一Program contributions决定节目声音，link状态不得改变贡献选择。audio-only Source/Program显示明确音频状态和位置，不制造黑色视频帧错误；gap显示空节目并按节目政策静音。
 - `PM-REQ-063`：Program 尾部无可听内容但仍在节目内容时间域时使用明确静音区间；到节目 EOS 后停止节目播放。静音不是掩盖 unbound、decode、device 或 changed错误的 fallback。
 - `PM-REQ-064`：buffering 可以保留最近稳定位置和不会冒充新内容的稳定画面；不得继续旧声音、错误推进 playhead，或把尚未到达的目标显示为当前。
 - `PM-REQ-065`：Pause 后保存最近稳定、可解释位置；Resume 从该位置继续，不无提示退到上一个视频帧或 source start。
@@ -371,7 +372,7 @@ P0锁定响应式双Monitor：宽窗口Source与Program并列，窄窗口使用�
 | `PM-SC-017` A/V硬切 | 播放包含相邻linked A/V硬切节目 | 画面与声音在同一节目切点改变，无旧侧残留或错侧buffer | `PM-REQ-059`–`PM-REQ-061` |
 | `PM-SC-018` video-only | Source/Program播放video-only | 画面正常、明确规范静音，无伪音频错误或fallback | `PM-REQ-062`–`PM-REQ-063` |
 | `PM-SC-019` audio-only | Source/Program播放audio-only | 声音/位置正常，画面显示audio-only而非decode黑屏错误，不伪造帧 | `PM-REQ-062` |
-| `PM-SC-020` gap与尾部静音 | 播放穿过gap、unlinked/video-only静音与节目尾部 | 规范静音不掩盖错误；gap清内容；timecode按节目推进并在EOS停止 | `PM-REQ-062`–`PM-REQ-064` |
+| `PM-SC-020` gap、零贡献与unlink | 播放穿过gap、零audio contribution或真正video-only区间 -> 将linked pair解除关联但保留Audio Clip -> 重播同一范围 | 零贡献或真正video-only才是规范静音；unlink只改变Timeline共同编辑和组合显示，Audio Clip仍存在时Program contributions与可听结果逐值不变；Preview不得查询link重新选择节目音频；gap清内容，timecode按节目推进并在EOS停止，且规范静音不掩盖错误 | `PM-REQ-062`–`PM-REQ-064` |
 | `PM-SC-021` Buffering与Pause | 播放进入buffering -> Pause -> Resume | 最近稳定位置/允许画面可保留且标明；无旧声音、假推进或退帧 | `PM-REQ-018`–`PM-REQ-019`、`PM-REQ-064`–`PM-REQ-065` |
 | `PM-SC-022` Program gap | seek/step/play到轨道无内容区间 | 显示gap/empty并静音，不保留前一帧；与fit黑边可区分 | `PM-REQ-067`–`PM-REQ-069` |
 | `PM-SC-023` EOS与节目结束后marker | 播放到EOS -> seek到EOS后marker -> Replay | EOS等于内容结束；结束后显示明确gap；marker不扩展节目/Export；Replay从0 | `PM-REQ-067`–`PM-REQ-069` |

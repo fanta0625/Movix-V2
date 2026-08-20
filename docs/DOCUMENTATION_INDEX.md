@@ -42,10 +42,10 @@ Product文档只定义用户目标、优先级、决定和可观察验收，不�
 | [DESKTOP_EDITOR_REQUIREMENTS_V0_1.md](product/DESKTOP_EDITOR_REQUIREMENTS_V0_1.md) | 第一代桌面编辑器总需求矩阵与P0/P1/P2边界 |
 | [WORKSPACE_PROJECT_REQUIREMENTS_V0_1.md](product/WORKSPACE_PROJECT_REQUIREMENTS_V0_1.md) | Workspace、多工程标签、Project lifecycle与隔离需求基线 |
 | [MEDIA_ASSET_MANAGEMENT_REQUIREMENTS_V0_1.md](product/MEDIA_ASSET_MANAGEMENT_REQUIREMENTS_V0_1.md) | Import、Asset、binding、offline/relink/replace与媒体revision需求基线；v0.4-only admission reset及本批cutover已Accepted，完整Media Product仍未完成 |
-| [TIMELINE_EDITING_REQUIREMENTS_V0_1.md](product/TIMELINE_EDITING_REQUIREMENTS_V0_1.md) | Timeline、Sequence、编辑、selection、history与P1/P2剪辑需求基线 |
+| [TIMELINE_EDITING_REQUIREMENTS_V0_1.md](product/TIMELINE_EDITING_REQUIREMENTS_V0_1.md) | Timeline、Sequence、编辑、selection、history与P1/P2剪辑需求基线；独立音频Accepted目标固定link只拥有编辑关系，unlink不改变节目声音 |
 | [PREVIEW_MONITORING_REQUIREMENTS_V0_1.md](product/PREVIEW_MONITORING_REQUIREMENTS_V0_1.md) | Source/Program Monitoring、transport、多标签预览与Accepted v0.4-only admission需求 |
 | [AI_EDITING_REQUIREMENTS_V0_1.md](product/AI_EDITING_REQUIREMENTS_V0_1.md) | AI intent、candidate、accept、stale与history需求基线 |
-| [AUDIO_MIXING_REQUIREMENTS_V0_1.md](product/AUDIO_MIXING_REQUIREMENTS_V0_1.md) | Audio/Mixing P0、首次P1与长期专业边界 |
+| [AUDIO_MIXING_REQUIREMENTS_V0_1.md](product/AUDIO_MIXING_REQUIREMENTS_V0_1.md) | Audio/Mixing P0、首次P1与长期专业边界；独立音频Accepted目标固定零/一/多项贡献语义及mixer缺失时的显式阻塞 |
 | [COLOR_MANAGEMENT_REQUIREMENTS_V0_1.md](product/COLOR_MANAGEMENT_REQUIREMENTS_V0_1.md) | SDR/BT.709、确认、grading与scopes需求基线 |
 | [EFFECTS_COMPOSITING_KEYFRAMES_REQUIREMENTS_V0_1.md](product/EFFECTS_COMPOSITING_KEYFRAMES_REQUIREMENTS_V0_1.md) | transition、effect、mask、transform与keyframe需求基线 |
 | [TITLES_GRAPHICS_CAPTIONS_REQUIREMENTS_V0_1.md](product/TITLES_GRAPHICS_CAPTIONS_REQUIREMENTS_V0_1.md) | Title、Graphic、Caption、SRT与字体需求基线 |
@@ -73,11 +73,11 @@ API地图不是计划API清单、runtime manifest或数据结构大全。计划�
 | 文档 | 什么时候读 |
 | --- | --- |
 | [TIMELINE_CORE_V0_2.md](core/TIMELINE_CORE_V0_2.md) | 修改当前Core v0.2 Stream、link、连续音频时间、display或关联原子语义 |
-| [TIMELINE_CORE_PYTHON_API_V0_2.md](core/TIMELINE_CORE_PYTHON_API_V0_2.md) | 修改当前Core Python API、编辑器或媒体解析入口 |
+| [TIMELINE_CORE_PYTHON_API_V0_2.md](core/TIMELINE_CORE_PYTHON_API_V0_2.md) | **Historical / Superseded**：回顾旧Timeline API与`TimelineEditSession`；§12只登记当前Core中的独立音频/unlink Accepted语义，当前公共API仍以代码`__all__`为准 |
 | [TIMELINE_CORE_V0_1.md](core/TIMELINE_CORE_V0_1.md) | 回顾v0.2未替代的基础领域语义 |
 | [TIMELINE_CORE_PYTHON_API_V0_1.md](core/TIMELINE_CORE_PYTHON_API_V0_1.md) | 回顾v0.2未替代的基础Python API |
 | [SEQUENCE_PROGRAM_MODEL_V0_1.md](core/SEQUENCE_PROGRAM_MODEL_V0_1.md) | 修改当前单Sequence/单graph、ProgramSettings、无rate Timeline及Core Project模型 |
-| [PROJECT_JSON_V0_4.md](formats/PROJECT_JSON_V0_4.md) | Accepted唯一`movix.project.v0.4` Core reader/writer、Asset semantic locator/expected baseline、document context与Save As编码不变量；001A已实现格式片段 |
+| [PROJECT_JSON_V0_4.md](formats/PROJECT_JSON_V0_4.md) | Accepted唯一`movix.project.v0.4` Core reader/writer、自包含完整性规则、Asset semantic locator/expected baseline、document context与Save As编码不变量；独立音频复用现有Clip/link schema，不新增持久字段 |
 | [PROJECT_JSON_V0_3.md](formats/PROJECT_JSON_V0_3.md) | **Historical / Superseded**：只回顾v0.3格式与单graph来源；不再拥有runtime reader/migration |
 | [PROJECT_JSON_V0_2.md](formats/PROJECT_JSON_V0_2.md) | 回顾legacy v0.2输入与历史格式；不是当前writer Contract |
 | [PROJECT_JSON_V0_1.md](formats/PROJECT_JSON_V0_1.md) | 回顾legacy v0.1输入与历史格式；不是当前writer Contract |
@@ -87,13 +87,13 @@ API地图不是计划API清单、runtime manifest或数据结构大全。计划�
 
 | 文档 | 什么时候读 |
 | --- | --- |
-| [PROGRAM_SEMANTIC_EVALUATION_V0_1.md](program/PROGRAM_SEMANTIC_EVALUATION_V0_1.md) | 实现、消费或审核跨Preview/Export共享的只读Program节目求值、时间/EOS、video/audio选择、Canvas意图、资源依赖、能力需求与revision correlation；Preview/Export当前只消费其exact success结果 |
+| [PROGRAM_SEMANTIC_EVALUATION_V0_1.md](program/PROGRAM_SEMANTIC_EVALUATION_V0_1.md) | 实现、消费或审核跨Preview/Export共享的只读Program语义；§§2–25记录当前linked-only实现，§26是独立音频Accepted目标：video可选、有序audio contributions、零项静音及多项mix capability |
 | [PROGRAM_CONSUMER_PREFLIGHT_ADAPTERS_V0_1.md](program/PROGRAM_CONSUMER_PREFLIGHT_ADAPTERS_V0_1.md) | 既有设计/实现与v0.4-only reset及本批cutover均已Accepted；fresh unverified在证据完整时可READY，历史阻塞/Accept路线已退出；当前公共API仍以代码为准 |
 | [PROJECT_UNIFIED_HISTORY_V0_1.md](editing/PROJECT_UNIFIED_HISTORY_V0_1.md) | 修改当前18项公共editing API、Project统一history或`ProjectSession`唯一commit/history边界 |
 | [EXPECTED_MEDIA_BASELINE_V0_1.md](media/EXPECTED_MEDIA_BASELINE_V0_1.md) | **v0.4-only Media Admission reset已Accepted**，固定五态矩阵与删除Accept/legacy/opaque路线；当前产品路线为Open、Preview与Export，正式Import/Replace/Relink和完整Media Panel仍是后续Product缺口 |
 | [MEDIA_PROBE_IMPORT_V0_1.md](media/MEDIA_PROBE_IMPORT_V0_1.md) | 修改probe/import、cadence、display、binding或Asset原子导入 |
-| [AUDIO_PLAYBACK_RESOLUTION_V0_1.md](media/AUDIO_PLAYBACK_RESOLUTION_V0_1.md) | 修改preview audio节目解析、sample grid、PTS或resampler phase |
-| [EXPORT_PLAN_V0_1.md](export/EXPORT_PLAN_V0_1.md) | 修改ExportPlan、preset、segment、CFR/audio grid或source revision纯契约 |
+| [AUDIO_PLAYBACK_RESOLUTION_V0_1.md](media/AUDIO_PLAYBACK_RESOLUTION_V0_1.md) | 修改preview audio节目解析、sample grid、PTS或resampler phase；§13是只消费exact Audio Stream的source-independent decoder Accepted目标 |
+| [EXPORT_PLAN_V0_1.md](export/EXPORT_PLAN_V0_1.md) | 修改ExportPlan、preset、segment、CFR/audio grid或source revision纯契约；§13固定Export消费共享有序audio contributions并在mixer缺失时preflight阻塞 |
 | [EXPORT_BACKEND_V0_1.md](export/EXPORT_BACKEND_V0_1.md) | 修改profile/spec/capability、颜色、PyAV backend、MP4验证或原子发布 |
 | [EXPORT_COORDINATION_V0_1.md](export/EXPORT_COORDINATION_V0_1.md) | 修改job identity、state/progress、worker、cancel/retry/close或Qt导出入口 |
 
@@ -105,7 +105,7 @@ API地图不是计划API清单、runtime manifest或数据结构大全。计划�
 | --- | --- |
 | [DOCUMENT_LIFECYCLE_V0_1.md](app/DOCUMENT_LIFECYCLE_V0_1.md) | 历史/被替代：回顾旧单`DocumentSession` lifecycle、storage与command foundation；不是当前session/lifecycle authority |
 | [COMMAND_ROUTING_V0_1.md](app/COMMAND_ROUTING_V0_1.md) | 历史/被替代：回顾旧Command Router路线；不是当前Router或command owner authority |
-| [AV_PREVIEW_COORDINATION_V0_1.md](app/AV_PREVIEW_COORDINATION_V0_1.md) | 修改A/V transport、clock/device/decoder ports、buffer/sync、EOS、error或preview close |
+| [AV_PREVIEW_COORDINATION_V0_1.md](app/AV_PREVIEW_COORDINATION_V0_1.md) | 修改A/V transport、clock/device/decoder ports、buffer/sync、EOS、error或preview close；§24固定Preview消费共享有序audio contributions、exact Audio Stream及mixer缺失阻塞 |
 | [WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md](app/WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md) | 修改当前Workspace、每标签`ProjectSession`、runtime identity、lifecycle、path registry或`WorkspaceCommandRouter` delegation；`REVIEW-DESIGN-LOCAL-DIAGNOSTICS-COMMAND-SURFACE-001E5 = Accepted` 保留001E4/001E4R的设计 Accepted 与历史28/6/11记录；`REVIEW-IMPL-LOCAL-DIAGNOSTICS-PRODUCT-SURFACE-001F7 = Accepted` 登记当前29/7/12、23/6、shared Router/effect executor、异步dialog及Project不变量 |
 | [LOCAL_DIAGNOSTICS_RUNTIME_V0_1.md](app/LOCAL_DIAGNOSTICS_RUNTIME_V0_1.md) | **B2/001C3/001E2 设计均 Accepted；`REVIEW-IMPL-LOCAL-DIAGNOSTICS-FOUNDATION-001E1 = Accepted` 与 `REVIEW-DESIGN-LOCAL-DIAGNOSTICS-COMMAND-SURFACE-001E5 = Accepted` 保持；001E4/001E4R/001E4R2保留历史DECIDED。** `REVIEW-IMPL-LOCAL-DIAGNOSTICS-PRODUCT-SURFACE-001F7 = Accepted` 已接受当前唯一 runtime handoff、29/7/12、23/6、View/Details/Copy/Open Folder/Retry 与不变量；完整 Product、手动清理、typed/stdlib adapters、完整 PySide6 矩阵和 Linux 仍未完成 |
 | [DESKTOP_APPLICATION_ENTRY_WELCOME_V0_1.md](app/DESKTOP_APPLICATION_ENTRY_WELCOME_V0_1.md) | **Windows实现收口Accepted；`CLOSEOUT-DESKTOP-APPLICATION-ENTRY-WELCOME-WIN-001G = Accepted`；A-D当前Windows实现门已关闭**；001D7R 已接受固定两跳入口与两项 smoke，001E2 已固定 Debug-only terminal projection，001E1 已接受 lifecycle/fatal-only runtime 与入口的单一 handoff/composition 交接；`REVIEW-IMPL-LOCAL-DIAGNOSTICS-PRODUCT-SURFACE-001F7 = Accepted` 已登记当前 Welcome/Editor Diagnostics 子集；Linux/跨平台/完整无障碍/完整Desktop UI/完整Debug/完整Diagnostics Product/正式OS矩阵仍未完成 |
@@ -120,9 +120,9 @@ API地图不是计划API清单、runtime manifest或数据结构大全。计划�
 | `Sequence`, `ProgramSettings`, graph ownership | 当前`movix.core`；Sequence / Program Model与Sequence Architecture |
 | Project JSON schema、reader与writer | 当前代码reader/writer为v0.4唯一产品路径；v0.1-v0.3 runtime reader/migration已删除；首次发布前破坏性切换政策见[ADR-0006](adr/0006-pre-release-breaking-cutover-compatibility-policy.md) |
 | Project transaction/history/edit façade | 当前`movix.editing` + 每标签`ProjectSession`；Project-level Unified History |
-| Program Semantic Evaluation、source dependency与共同capability requirement | `movix.program`；[Program Semantic Evaluation](program/PROGRAM_SEMANTIC_EVALUATION_V0_1.md)（Contract与001G实现均已Accepted） |
+| Program Semantic Evaluation、source dependency与共同capability requirement | `movix.program`；[Program Semantic Evaluation](program/PROGRAM_SEMANTIC_EVALUATION_V0_1.md)（001G linked-only实现已Accepted；§26独立音频设计已Accepted但尚未实现） |
 | Program Consumer Preflight共同词汇/判定与Preview/Export专属policy | `movix.preflight`拥有47项共同纯API；app/export各自拥有最终adapter、policy/result/lifecycle；见[Program Consumer Preflight / Adapters](program/PROGRAM_CONSUMER_PREFLIGHT_ADAPTERS_V0_1.md)与[Python Package API Maps](PYTHON_PACKAGE_API_MAPS.md) |
-| Media probe/import/binding/audio time与expected-media observation/comparison | `movix.media`；Media Probe / Import、Audio Playback Resolution与[Expected Media Baseline](media/EXPECTED_MEDIA_BASELINE_V0_1.md) |
+| Media probe/import/binding/audio time与expected-media observation/comparison | `movix.media`；Media Probe / Import、Audio Playback Resolution与[Expected Media Baseline](media/EXPECTED_MEDIA_BASELINE_V0_1.md)；Media admission/preflight拥有exact Audio Stream binding、首PTS、offset、sample rate与revision比较 |
 | Project/session、storage、semantic baseline、dirty、revision与commit | 当前`movix.app.ProjectSession`；Workspace Lifecycle、Unified History与Project JSON v0.4 Contract |
 | Command invocation/result/dialog/effect/continuation与状态投影 | 当前`movix.app.workspace_commands`与唯一`WorkspaceCommandRouter`；Workspace Lifecycle / Command Delegation |
 | 旧`DocumentSession`与旧Command Router | 历史/被替代；Document Lifecycle与Command Routing只解释旧路线 |
@@ -142,7 +142,7 @@ API地图不是计划API清单、runtime manifest或数据结构大全。计划�
 | [MOVIX_V2_DESKTOP_UI_FOUNDATION_V0_1.md](architecture/MOVIX_V2_DESKTOP_UI_FOUNDATION_V0_1.md) | **Accepted；Windows Chrome D与Application Entry/Welcome Windows D当前实现门均已关闭**；004D2/004D3及`CLOSEOUT-DESKTOP-APPLICATION-ENTRY-WELCOME-WIN-001G`状态已同步。Windows是当前Desktop主门；Linux兼容、系统阴影、完整主题/平台矩阵、Desktop UI与Product仍未完成 |
 | [MOVIX_V2_DESKTOP_WINDOW_CHROME_V0_1.md](architecture/MOVIX_V2_DESKTOP_WINDOW_CHROME_V0_1.md) | **Accepted；004D2作为004D3最终集成的一部分接受，004D3 Accepted**；当前Windows style仅补`WS_THICKFRAME`，maximize/restore统一`ShowWindow(hwnd, 3/9)`，Qt拥有可见状态投影，DWM按状态投影，Win+Arrow/Edge Snap正式`movix`证据已通过。系统阴影、Snap Layout、fullscreen正式入口、完整平台/Product状态仍未完成 |
 | [MOVIX_V2_DESKTOP_WELCOME_RECENT_COMPACT_MENU_V0_1.md](architecture/MOVIX_V2_DESKTOP_WELCOME_RECENT_COMPACT_MENU_V0_1.md) | **Accepted设计；Compact Menu、Window Chrome 004D2/004D3与Application Entry/Welcome Windows D状态已同步**；`CLOSEOUT-DESKTOP-APPLICATION-ENTRY-WELCOME-WIN-001G = Accepted`；`REVIEW-DESIGN-LOCAL-DIAGNOSTICS-COMMAND-SURFACE-001E5 = Accepted` 保持001E4/001E4R的Diagnostics设计与历史DECIDED状态；`REVIEW-IMPL-LOCAL-DIAGNOSTICS-PRODUCT-SURFACE-001F7 = Accepted` 已登记当前根层 Diagnostics 与共享路由；Recent Projects、完整视觉/平台/Product状态仍未完成，Linux兼容属于未来统一平台门 |
-| [MOVIX_V2_SEQUENCE_PROGRAM_ARCHITECTURE.md](architecture/MOVIX_V2_SEQUENCE_PROGRAM_ARCHITECTURE.md) | Accepted Sequence/Program、统一history、semantic evaluation与迁移架构 |
+| [MOVIX_V2_SEQUENCE_PROGRAM_ARCHITECTURE.md](architecture/MOVIX_V2_SEQUENCE_PROGRAM_ARCHITECTURE.md) | Accepted Sequence/Program、统一history与semantic evaluation架构；§19接受独立音频owner/依赖、source-independent decoder、Diagnostics复用及mixer延期边界 |
 | [MOVIX_V2_PORTABILITY_STRATEGY.md](architecture/MOVIX_V2_PORTABILITY_STRATEGY.md) | desktop-first下的平台与未来移动边界；Windows当前主门，Linux未来统一兼容门 |
 | [MOVIX_V2_ARCHITECTURE_V0_2.md](architecture/MOVIX_V2_ARCHITECTURE_V0_2.md) | v0.2历史模块架构记录 |
 | [v0.3](architecture/MOVIX_V2_V0_3_PLAN.md)、[v0.4](architecture/MOVIX_V2_V0_4_PLAN.md)、[v0.5](architecture/MOVIX_V2_V0_5_PLAN.md)、[v0.6](architecture/MOVIX_V2_V0_6_PLAN.md)、[v0.7](architecture/MOVIX_V2_V0_7_PLAN.md)、[v0.8](architecture/MOVIX_V2_V0_8_PLAN.md)、[v0.9](architecture/MOVIX_V2_V0_9_PLAN.md)、[v0.10](architecture/MOVIX_V2_V0_10_PLAN.md)、[v0.11](architecture/MOVIX_V2_V0_11_PLAN.md) | 已完成阶段的设计、拆分、验收与历史证据 |

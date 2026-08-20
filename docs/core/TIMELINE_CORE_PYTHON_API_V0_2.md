@@ -2,16 +2,17 @@
 
 ## 1. 文档状态
 
-- 状态：v0.2 API 已实现（v0.9.1 / v0.9.3）
+- 状态：**Historical/Superseded v0.2 API增量快照**（v0.9.1/v0.9.3）。其中`AVClipLink`、binding、Stream与精确时间等仍存在的概念须以当前Core代码/Contract解释；v0.2 Project常量、plural Timeline、`TimelineEditSession`和示例不是当前API。2026-08-20的`PROGRAM-INDEPENDENT-AUDIO-ACCEPT-001 = Accepted`以§12登记当前Core/Editing后继边界。
 - 对应领域规格：`TIMELINE_CORE_V0_2.md`
 - 前一版本：`TIMELINE_CORE_PYTHON_API_V0_1.md`
 - 公共导入路径：`movix.core`
+- 当前authority：package `__all__`、Project JSON v0.4、Sequence/Program Model与Project-level Unified History。v0.1-v0.3 reader/migration及旧Timeline history已经删除。
 
-本文只列出 v0.2 新增和演进的 Python 公共接口。未修改的 v0.1 名称、签名和行为继续有效。调用方不得依赖 `movix.core` 内部子模块。
+本文§§2–11只记录v0.2当时新增和演进的Python接口；其中“继续有效”“当前writer”与公共导入表均限定于该Historical版本。调用方不得从本历史快照推断当前公共面，当前准确名称只以package `__all__`为准。
 
-## 2. 公共导入
+## 2. Historical/Superseded v0.2公共导入快照
 
-v0.2 新增以下公开名称：
+v0.2当时新增以下公开名称；该列表不是当前API Map或runtime manifest：
 
 ```python
 from movix.core import (
@@ -336,7 +337,9 @@ merge_split
 
 未关联 Clip 的既有行为不变。调用方必须先用 `find_av_clip_link_for_clip()` 解析关系，再调用关联 API；不得通过依次操作两个成员模拟原子关联编辑。
 
-### 7.4 `movix.editing` 关联 history API
+### 7.4 Historical/Superseded `movix.editing`关联history API
+
+本节旧command与`TimelineEditSession`已经从当前公共面和产品代码删除。当前唯一history owner是每标签`ProjectSession`，公开编辑能力通过`ProjectEditSession` façade提交；以下只保留历史回放语义证据。
 
 以下类型通过 `movix.editing` 明确导出：
 
@@ -379,7 +382,9 @@ class LinkedAVSnapshot:
 
 关联 command 的回放只调用一个 Core 聚合 API。delete undo 用一次 `insert_linked_av_clips()` 恢复完整 pair；split undo 使用 strict merge，redo 通过保存的 `LinkedAVSplitIds` 复用三个右侧 ID。局部状态不匹配返回 `EditingError(code="history_conflict")`，不推进 cursor。binding 不进入 snapshot 或冲突比较。
 
-## 8. Project API 与持久化
+## 8. Historical/Superseded v0.2 Project API与持久化
+
+本节只描述v0.2当时的reader/writer。当前唯一格式与完整性规则见[Project JSON v0.4](../formats/PROJECT_JSON_V0_4.md)，不存在v0.1-v0.3 runtime reader或migration。
 
 既有接口签名不变：
 
@@ -413,7 +418,7 @@ LINKED_EDIT_REQUIRED = "linked_edit_required"
 
 关联编辑继续复用 `invalid_time` / `invalid_time_range`、`duplicate_id`、`entity_not_found`、`track_type_mismatch`、`clip_overlap`、`source_out_of_bounds` 与视频 frame/conform 错误。strict merge 的结构兼容性失败使用 `invalid_av_link`。显式 split ID 在定位 link 前完成格式和占用检查；任何失败均不提交候选 Timeline。
 
-## 10. 最小示例
+## 10. Historical/Superseded v0.2最小示例
 
 ```python
 from movix.core import (
@@ -467,8 +472,21 @@ assert pair.audio.source_range.start == Time.seconds(2)
 assert editor.timeline.find_av_clip_link_for_clip(pair.video.id) == pair.link
 ```
 
-## 11. v0.2 不提供的 API
+## 11. Historical v0.2不提供的API
 
 - 不提供 cadence probe、Container 打开、Stream 自动选择或 binding 修复。
-- 不提供 detach/unlink、通用 group、audio resolver 或 sample mapping。
+- v0.2当时不提供detach/unlink、通用group、audio resolver或sample mapping；这不是§12已接受后继行为的限制。
 - `movix.core` 不保存 history、undo/redo、app intent、Qt 或 exporter 类型；平台无关的关联 undo/redo 由独立 `movix.editing` 包提供，且 history 不进入 Project JSON。
+
+## 12. Accepted后继：编辑link与节目音频分离
+
+`PROGRAM-INDEPENDENT-AUDIO-ACCEPT-001`锁定以下当前Core/Editing Contract边界：
+
+1. Audio Track上的Audio `MediaClip`无论是否属于`AVClipLink`都保持合法；audio-only Project内容和独立Audio Clip不需要新Core类型、兼容字段或持久schema。
+2. `AVClipLink`只约束一个已存在的video/audio pair如何共同编辑。Timeline完整性只验证存在的link及其成员，不要求每个Audio Clip必须linked，也不把link变成Program inclusion、capability或decoder binding。
+3. “解除音画关联”按exact link identity删除一项现有`AVClipLink`，保留两个member Clip、Track归属、Timeline/source ranges、Asset/Stream引用、binding与metadata逐值不变。它不复制、提取或删除音频。
+4. unlink必须经当前Project级editing owner形成一次原子Project mutation/history entry；Undo恢复同一exact link identity，Redo再次只删除link。失败、取消、stale、成员缺失、lock或Project冲突时Project/history/cursor/dirty/revision全部不变。
+5. Core/Editing不计算可听结果；Program负责证明unlink前后audio contributions逐值相同。Preview/Export不得借Core link query重建节目选择。
+6. v0.4 serialization只通过`timeline.av_clip_links`是否包含该关系保存unlink结果；不增加`linked`布尔、audio role、Program DTO、mixer或migration字段。
+
+当前代码尚无公开unlink intent/operation，因此这是Accepted而未实现的局部能力。精确API名称、DTO、错误与public/private位置须在实现批结合现有`ProjectEditSession`和Core primitive确定；若形成公共API，必须同批同步owner module、package `__all__`、详细Contract和公共导入测试。候选名称不得提前进入API Map。

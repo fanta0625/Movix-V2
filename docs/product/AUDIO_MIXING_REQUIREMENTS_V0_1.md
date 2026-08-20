@@ -2,10 +2,10 @@
 
 ## 1. 文档状态与职责
 
-- 状态：**R1f Audio / Mixing 详细产品需求基线已于 2026-07-25 通过战略审核，`OPEN-036`、`OPEN-068` 与 `OPEN-069` 三项 Audio 产品决定保持锁定。**
+- 状态：**R1f Audio / Mixing 详细产品需求基线已于 2026-07-25 通过战略审核，`OPEN-036`、`OPEN-068` 与 `OPEN-069` 三项 Audio 产品决定保持锁定。2026-08-20的`PROGRAM-INDEPENDENT-AUDIO-ACCEPT-001`已接受独立节目音频边界：audio-only与独立Audio Clip是合法节目内容，linked A/V的编辑关系不决定声音是否进入节目，Preview与Export消费同一有序audio contributions；零项是规范静音，一项可执行，两项及以上在mixer能力未交付时必须分别在最终preflight明确阻塞。该登记不宣称mixer、consumer、decoder或GUI已经实现。**
 - Media Admission同步状态：fresh unverified消费与删除Accept路线的行级修订已由`REVIEW-DESIGN-V04-ONLY-MEDIA-ADMISSION-RESET-001 = Accepted`锁定；001A不改变Audio既有实现状态。
 - 上位产品基线：[`MOVIX_V2_PRODUCT.md`](MOVIX_V2_PRODUCT.md)、[`DESKTOP_EDITOR_REQUIREMENTS_V0_1.md`](DESKTOP_EDITOR_REQUIREMENTS_V0_1.md)，以及已审核的 [`MEDIA_ASSET_MANAGEMENT_REQUIREMENTS_V0_1.md`](MEDIA_ASSET_MANAGEMENT_REQUIREMENTS_V0_1.md)、[`TIMELINE_EDITING_REQUIREMENTS_V0_1.md`](TIMELINE_EDITING_REQUIREMENTS_V0_1.md)、[`PREVIEW_MONITORING_REQUIREMENTS_V0_1.md`](PREVIEW_MONITORING_REQUIREMENTS_V0_1.md) 与 [`AI_EDITING_REQUIREMENTS_V0_1.md`](AI_EDITING_REQUIREMENTS_V0_1.md)。
-- 当前技术事实入口：[`TIMELINE_CORE_V0_2.md`](../core/TIMELINE_CORE_V0_2.md)、[`PROJECT_JSON_V0_2.md`](../formats/PROJECT_JSON_V0_2.md)、[`AV_PREVIEW_COORDINATION_V0_1.md`](../app/AV_PREVIEW_COORDINATION_V0_1.md)、[`EXPORT_PLAN_V0_1.md`](../export/EXPORT_PLAN_V0_1.md) 与 [`EXPORT_BACKEND_V0_1.md`](../export/EXPORT_BACKEND_V0_1.md)。
+- 当前技术事实入口：当前Core Contract、[`PROJECT_JSON_V0_4.md`](../formats/PROJECT_JSON_V0_4.md)、[`PROGRAM_SEMANTIC_EVALUATION_V0_1.md`](../program/PROGRAM_SEMANTIC_EVALUATION_V0_1.md)、[`AV_PREVIEW_COORDINATION_V0_1.md`](../app/AV_PREVIEW_COORDINATION_V0_1.md)、[`EXPORT_PLAN_V0_1.md`](../export/EXPORT_PLAN_V0_1.md) 与 [`EXPORT_BACKEND_V0_1.md`](../export/EXPORT_BACKEND_V0_1.md)。v0.1-v0.3格式和旧Timeline history仅是Historical/Superseded材料。
 - 目标：定义 `AUD-001` 第一代专业音频平衡与 `AUD-002` P1 mixing、pan、bus/routing、automation、音频效果的用户可观察行为，并将 `OPEN-036`、`OPEN-068` 与 `OPEN-069` 已锁定方案保持为已审核产品基线。
 - 非目标：审核只建立 Product / Requirements 基线；不设计或授权 Audio Architecture、ADR、Contract、Project JSON 字段、Core 模型、类型、DTO、Protocol、enum、command、QAction、Qt Widget、mixer graph、automation/effect owner、线程、worker、buffer、timer、realtime callback、sample format、内部增益表示、DSP 算法、time-stretch 库、插件格式、codec/provider、第三方库或 composition；不修改 Preview/Export/Core/Timeline 契约，不授权代码实现。
 - 编号说明：本文使用 `AUD-REQ-###` 标识 R1f 内部详细要求，使用 `AUD-SC-###` 标识产品验收场景；三项已锁定产品决定沿用或进入 R0 稳定编号 `OPEN-036`、`OPEN-068` 与 `OPEN-069`。这些编号不是新的 R0 Requirement，不改变 R0 的 122 条 Requirement、优先级或行级状态。
@@ -63,7 +63,7 @@
 
 | 详细要求 | 产品行为 |
 | --- | --- |
-| `AUD-REQ-001` | Source audio Stream 的 identity、binding、sample rate、channel layout、语言、duration 与媒体状态只由 Media 提供；Audio 只消费明确选择且允许消费的 Stream。 |
+| `AUD-REQ-001` | Source audio Stream 的 identity、binding、首PTS、presentation offset、sample rate、channel layout、语言、duration、revision 与媒体状态只由 Media admission/preflight 提供；Audio物理解码只消费已精确选择且允许消费的Audio Stream，不因来源同时含视频或存在`AVClipLink`而打开、选择或验证关联Video Stream。 |
 | `AUD-REQ-002` | Project/program mix 表示用户希望保存、重开并重复得到的节目声音意图；已交付的 Clip/Track level、mute/solo 与 channel intent 必须属于这一类。 |
 | `AUD-REQ-003` | Preview Monitoring volume/mute 是全应用监听偏好，不是 Project/program mix；切换 Source、Program 或标签不改变其应用级归属。 |
 | `AUD-REQ-004` | Export 只消费启动时冻结的 Project/program mix 与交付请求，不读取应用监听 volume/mute、设备响度、meter 或 visual-only 状态。 |
@@ -113,7 +113,7 @@
 | `AUD-REQ-022` | 多选提交对显示的全部 Audio Clip 目标原子执行；任一目标 locked、stale、已删除、范围非法或不支持时全部不变，不允许 partial commit。 |
 | `AUD-REQ-023` | 若选择中只有一部分对象具有可调 Audio Clip，产品必须在提交前明确缩小作用域并让用户知道哪些对象不参与；不得执行后才披露静默忽略。 |
 | `AUD-REQ-024` | 同一用户操作对多个 Clip 的相对调整或统一设值必须清楚区分；P0 至少提供一种可预测的统一设值方式，不能根据选中顺序猜测。 |
-| `AUD-REQ-025` | audio-only 与 video+audio Clip 使用同一 Audio level 入口和节目语义；来源是否有视频不改变 level 的持久性、历史或输出解释。 |
+| `AUD-REQ-025` | audio-only、独立Audio Clip与linked video/audio中的Audio Clip使用同一Audio level入口和节目语义；来源是否有视频以及是否存在`AVClipLink`不改变其持久性、历史、节目贡献或输出解释。解除关联只改变共同编辑关系，操作前后的节目声音保持不变。 |
 | `AUD-REQ-026` | Program Preview 应在成功 level 提交后观察 fresh 当前 mix；提交前的临时 audition 若提供，只是会话反馈，取消不得留下 Project/history/dirty 变化。 |
 | `AUD-REQ-027` | Save/重开后 Clip/Track level 恢复到最近成功保存的 Project 内容；应用或设备默认值不得覆盖已保存值。 |
 
@@ -128,7 +128,7 @@
 | `AUD-REQ-032` | 多个 Track solo 采用加法组合；每个 solo Track 都可听，不使用“最后一个 solo 独占”或按轨道顺序猜测。 |
 | `AUD-REQ-033` | mute 优先于 solo：同一 Track 同时 mute 与 solo 时保持两个持久状态可见，但该 Track 不可听，并明确显示“solo 中但被 mute”。 |
 | `AUD-REQ-034` | Clip mute 在 solo Track 上仍生效；解除 Track solo 或 Track mute 不清除 Clip mute，也不改变 Clip level。 |
-| `AUD-REQ-035` | 没有任何 solo Track 时，所有未 Track-mute 的 Audio Track 参与节目 mix；有 solo 时，未 solo Track 显示被 solo 筛选而不是被写入 mute。 |
+| `AUD-REQ-035` | 没有任何 solo Track 时，所有未 Track-mute 的 Audio Track在各自有效区间形成节目audio contributions；有 solo 时，未 solo Track显示被solo筛选而不是被写入mute。任一节目时刻的全部可听贡献都必须进入同一确定性集合，不得因track顺序、link关系或mixer尚未实现而静默丢弃任何一项。 |
 | `AUD-REQ-036` | 对空 Audio Track 执行 mute/solo 仍是合法持久状态；solo 空 Track 可以使其他未 solo Track 静音，结果必须明确，不能因为当前无 Clip 而忽略操作。 |
 | `AUD-REQ-037` | video-only Track/Clip、gap 与没有 Audio Track 的空 Sequence 不显示可执行 Audio mute/solo；Program 呈现规范静音而不是音频错误。 |
 | `AUD-REQ-038` | Clip mute、Track mute 与 Track solo 都属于 Project/program mix，进入统一历史、造成 dirty 并随保存重开恢复；它们不是 R1d 应用监听 mute。 |
@@ -146,7 +146,7 @@
 | --- | --- |
 | `AUD-REQ-044` | P0 至少提供每条 Audio Track meter 与一个 master/program meter；P0 不提供每 Clip meter，避免把可见 Clip 数量扩大为持续 runtime 观察面。 |
 | `AUD-REQ-045` | Track meter 观察该 Track 在已支持 Clip/Track level、channel intent、mute/solo 之后对节目 mix 的实际贡献；master/program meter 观察最终已支持节目 mix。 |
-| `AUD-REQ-046` | meter 是只读 runtime observation，不进入 Project、history、dirty、Save、recovery 或 Export request；清空、刷新或丢失 meter 不改变声音真相。 |
+| `AUD-REQ-046` | meter 是只读 runtime observation，不进入 Project、history、dirty、Save、recovery 或 Export request；清空、刷新或丢失 meter 不改变声音真相。多贡献mixer尚不可执行时，meter必须显示当前observation不可用或对应阻塞状态，不得选择一项贡献伪造Track/master节目读数。 |
 | `AUD-REQ-047` | meter 必须至少区分正常 signal peak、overload、无信号、被 mute、被 solo 筛选和当前 observation 不可用；不得只用同一条零电平表示全部状态。 |
 | `AUD-REQ-048` | overload 是节目 signal path 的观察，不是设备音量或扬声器失真推断；Track 与 master overload 的归属必须可定位。 |
 | `AUD-REQ-049` | overload 指示不能因瞬时刷新丢失到用户无法发现；可以提供明确的短时保持或用户清除反馈，但具体刷新率、保持时长和 DSP 检测算法不由本文锁定。 |
@@ -230,7 +230,7 @@ Track-owned 意图不因 Clip 跨 Track 移动而复制；Clip-owned 意图随 C
 | `AUD-REQ-092` | 迟到 meter、decoder、device、analysis、effect 或 mix-validation 结果若不能证明属于同一标签、Project mix revision、媒体 revision和请求语义则丢弃，不改投前台标签。 |
 | `AUD-REQ-093` | Program Preview 在 level/mute/solo/channel或后续mix mutation成功后观察当前Project fresh结果；编辑前playing/paused意图继续服从R1d `OPEN-059`。 |
 | `AUD-REQ-094` | Source Monitor 监听原始所选Source语义并受应用监听控制；它不读取Timeline Clip/Track mix作为Source truth，也不与Program同时发声。 |
-| `AUD-REQ-095` | Program Preview 与 Export 对同一冻结 Project、媒体revision和受支持mix意图语义一致；当前设备差异、窗口状态或监听volume不改变节目结果。 |
+| `AUD-REQ-095` | Program Preview 与 Export 对同一冻结 Project、媒体revision和mix意图消费同一有序audio contributions：零项是规范静音，一项按精确Audio Stream执行，两项及以上要求共同的`AUDIO_CONTRIBUTION_MIX`节目能力。实时与离线backend可以拥有不同能力证据，但任一端缺少该能力都必须由自身最终preflight阻塞，不得选择第一项、静默混音或丢弃声音；设备差异、窗口状态、监听volume和`AVClipLink`不改变节目集合。 |
 | `AUD-REQ-096` | active Export 启动时冻结其标签的Project/program mix；之后level/mute/solo/Undo/Redo/Save或其他mix修改只影响当前Project与后续任务，不改变正在运行的输出。 |
 | `AUD-REQ-097` | active Export的meter/progress/error只属于该job；它不成为当前Program meter，也不能反向锁住正常Audio编辑。 |
 | `AUD-REQ-098` | Preview device failure不取消active Export；Export failure/completion也不表示Preview mix已失败、停止或成功。 |
@@ -256,6 +256,8 @@ Track-owned 意图不因 Clip 跨 Track 移动而复制；Clip-owned 意图随 C
 2. 同一冻结 Project、相同媒体 revision 与相同节目设置在 Program Preview 和 Export 中具有相同可听内容选择、level、mute/solo、channel intent、pan/routing/automation/effect结果。
 3. 实时 Preview 的瞬时 buffering、设备响度、latency 与 meter ballistics 不属于导出节目；但可听时间关系、静音边界和效果延迟政策必须一致。
 4. 任一端无法执行已声明 mix 时，必须给出稳定影响范围与阻塞/恢复动作；不得 Preview 静默 bypass 而 Export执行，或反之。
+5. Program是有序audio contributions的唯一节目语义owner；Preview与Export不得重新遍历Timeline、依赖`AVClipLink`或建立第二份可听选择规则。
+6. 零贡献规范为静音且不要求mixer；一项贡献允许由精确Audio Stream执行；两项及以上声明`AUDIO_CONTRIBUTION_MIX`。共享DSP owner、算法、内部格式、latency与第三方依赖留给后续设计，但在其交付前两端必须明确阻塞多贡献区间。
 5. Export codec、sample format、最终响度标准、报告和 delivery preset 仍由后续 Export / Delivery 产品需求拥有。
 
 ## 13. P1/P2 专业混音增量
@@ -395,7 +397,7 @@ Track-owned 意图不因 Clip 跨 Track 移动而复制；Clip-owned 意图随 C
 | `AUD-SC-004` 多选Clip原子level | 多选audio-only、linked A/V、video-only对象 -> 查看目标摘要 -> 制造一个locked/stale目标 | 实际Audio Clip集合事前可见；非音频对象不静默参与；任一合法目标失败时全部level/history/dirty不变 | `AUD-REQ-020`–`AUD-REQ-024` |
 | `AUD-SC-005` linked A/V split | 为linked audio设level/mute/channel intent -> 从video成员split -> 分别检查两侧 | 左右audio继承静态intent；video没有第二份值；一次结构历史事务，后续两侧可独立调整 | `AUD-REQ-070`、`AUD-REQ-077`–`AUD-REQ-080` |
 | `AUD-SC-006` linked trim/move/delete | 已调mix的linked pair依次trim、跨Audio Track move、delete并Undo | trim/move不重置Clip intent；目标Track mix生效；delete移除且Undo完整恢复identity/link/mix | `AUD-REQ-018`–`AUD-REQ-019`、`AUD-REQ-077`–`AUD-REQ-079` |
-| `AUD-SC-007` audio-only与video+audio一致入口 | 分别选择audio-only与linked video/audio -> 修改Clip level/mute/channel | 两者使用同一Audio语义；video-only无虚假Audio控件；linked video只定位同一audio member | `AUD-REQ-020`、`AUD-REQ-025`、`AUD-REQ-066` |
+| `AUD-SC-007` audio-only、独立与linked audio一致入口 | 分别选择audio-only、独立Audio Clip与linked video/audio -> 修改Clip level/mute/channel -> 解除linked pair关联 | 三者使用同一Audio语义；video-only无虚假Audio控件；linked video只定位同一audio member；解除关联前后节目声音不变 | `AUD-REQ-020`、`AUD-REQ-025`、`AUD-REQ-066` |
 | `AUD-SC-008` Save与重开 | 调整Clip/Track level与mute/solo/channel -> Save -> 再编辑 -> Undo到保存点 -> 重开 | Save不截断历史；dirty按完整snapshot；重开恢复最近保存mix而不恢复meter/runtime/history | `AUD-REQ-027`、`AUD-REQ-080`–`AUD-REQ-082`、`AUD-REQ-088` |
 | `AUD-SC-009` Clip mute | Clip有非unity level -> mute/unmute -> trim/移动 | mute时该范围无声且level保留；解除后恢复；操作不改source/link/Track | `AUD-REQ-028`–`AUD-REQ-029`、`AUD-REQ-034` |
 | `AUD-SC-010` Track mute | Track含多个Clip -> Track mute -> 继续结构编辑 -> unmute | 全Track节目贡献静音但结构仍可见可编辑；unmute恢复原mix，不改变target/patch/lock | `AUD-REQ-030`、`AUD-REQ-038` |
@@ -416,7 +418,7 @@ Track-owned 意图不因 Clip 跨 Track 移动而复制；Clip-owned 意图随 C
 | `AUD-SC-025` Stream重选 | 已引用Asset严格重选音频Stream，新旧layout兼容/不兼容各一次 | 兼容时intent经原子验证保留；不兼容时Media重选全不变，无Audio事后修补或fallback | `AUD-REQ-072`、`OPEN-052` |
 | `AUD-SC-026` Replace与派生结果stale | 有meter/mapping/analysis结果时Replace -> 等待旧结果 | 旧结果全部stale；新layout须重新验证；Project不被旧结果覆盖 | `AUD-REQ-073`、`AUD-REQ-092` |
 | `AUD-SC-027` offline/changed/unverified/binding/decode | 分别制造五类Media状态并尝试Audio控制、Program/Export | offline/changed/binding/decode准确阻塞；fresh unverified不单独阻塞且标签持续；Audio不建立baseline、不换流、不用静音隐藏 | `AUD-REQ-074`、`AUD-REQ-086` |
-| `AUD-SC-028` Preview与Export一致 | 同一Project设置不同level/mute/solo/channel -> Program检查 -> Export | 已支持mix的可听选择与channel结果一致；不支持项在开始前阻塞，不各自fallback | `AUD-REQ-095`、§12 |
+| `AUD-SC-028` Preview与Export一致 | 同一Project依次形成零项、一项、两项及以上audio contributions，并包含audio-only、独立Audio Clip和解除关联前后状态 -> Program检查 -> Export | 两端消费同一有序贡献；零项规范静音，一项精确执行；解除关联不改变声音；多项在mixer能力缺失时分别于开始前明确阻塞，不选择第一项、不静默丢弃或各自fallback | `AUD-REQ-095`、§12 |
 | `AUD-SC-029` 应用监听volume/mute | 调整R1d volume/mute -> 切Source/Program/标签 -> Export | 所有Monitor/标签共享监听偏好；Project mix/history/dirty与Export完全不变 | `AUD-REQ-003`–`AUD-REQ-004`、§11 |
 | `AUD-SC-030` Undo/Redo后fresh mix | 播放时修改level/solo -> Undo/Redo | Program按R1d保持原transport意图并使用fresh恢复mix；旧meter/solo filter不回流 | `AUD-REQ-043`、`AUD-REQ-087`、`AUD-REQ-093` |
 | `AUD-SC-031` 失败/取消原子性 | 多选mix提交中制造locked、非法layout、Project冲突，再取消未提交手势 | 每次Project/history/branch/dirty/selection/mix全不变；没有partial mutation | `AUD-REQ-083`–`AUD-REQ-085` |
@@ -444,12 +446,12 @@ Track-owned 意图不因 Clip 跨 Track 移动而复制；Clip-owned 意图随 C
 
 | 冲突 / 缺口 | R1f 产品要求 | 当前来源或实际行为 | 本文处理 |
 | --- | --- | --- | --- |
-| `AUD-001` P0专业平衡 vs有限原声A/V | Clip/Track level、mute/solo、Track/master meter、基础channel control | 当前Preview/Export主要选择top-visible video的linked original audio，只有有限静音区间与设备路径 | 显式登记；不从现有resolver缩小产品目标，不修改实现 |
+| `AUD-001` P0专业平衡 vs有限原声A/V | Clip/Track level、mute/solo、Track/master meter、基础channel control；audio-only与独立Audio Clip合法 | 当前Preview/Export主要选择top-visible video的linked original audio，只有有限静音区间与设备路径 | `PROGRAM-INDEPENDENT-AUDIO-ACCEPT-001`已关闭linked-only Contract限制；当前resolver是实现差距，不反向缩小产品目标 |
 | 持久mix vs Core/Project JSON | P0/P1 mix意图保存、重开、Undo/Redo | 当前Core AudioStream只有有限identity/duration/sample rate/offset/binding，`AVClipLink`明确不含gain/pan/mute/channel；Project JSON无mix字段 | 登记模型/格式缺口；不设计schema或owner |
-| 统一Project history vs有限Timeline history | 所有Audio mutation进入每标签单线性历史 | 当前`TimelineEditSession`只覆盖有限Clip/linked A/V编辑；完整snapshot dirty不等于统一事务序列 | 继承`OPEN-054`，不选择history架构 |
+| 统一Project history vs Historical Timeline history | 所有Audio mutation进入每标签单线性历史 | 当前Project级统一history owner已取代`TimelineEditSession`；后者是Historical/Superseded API | 冲突已关闭；未来Audio mutation接入现有唯一history owner，不建立第二history |
 | Project mix vs应用监听 | 两类volume/mute名称、持久性和Export结果严格分离 | R1d已锁定应用级监听volume/mute，但产品表面未来容易与Track/Clip控件混淆 | 本文给出显式分类、文案与验收，不修改R1d语义 |
 | 多标签产品 vs单活动runtime/provider | 每标签mix/meter/error隔离，切换立即停声 | 当前仍是单活动`DocumentSession`/runtime provider与单Preview组合 | 登记冲突；不预选每标签coordinator或composition |
-| Preview/Export统一节目mix vs两条有限路径 | 已交付mix语义与时间关系一致 | Preview使用audio-device master/绝对grid；Export使用48 kHz stereo/AAC路径，二者都只覆盖有限linked original audio | 只把当前共同硬切行为视为技术事实，不把48 kHz/stereo/codec提升为产品政策 |
+| Preview/Export统一节目mix vs两条有限路径 | 两端消费同一有序audio contributions和节目时间关系 | Preview使用audio-device master/绝对grid；Export使用48 kHz stereo/AAC路径，二者当前都只覆盖有限linked original audio | 共同Program语义已Accepted；实时/离线backend能力可以不同，但多贡献能力缺失必须各自preflight阻塞，不把48 kHz/stereo/codec提升为产品政策 |
 | 当前48 kHz/stereo事实 vs已锁定channel政策 | `OPEN-068`锁定stereo节目与显式基础mapping，但不锁定sample rate、内部格式或算法 | 当前Preview格式协商偏好stereo，Export固定48 kHz stereo | 登记实现与产品来源差异；禁止从当前实现扩张产品政策 |
 | Effects/keyframe/automation缺口 | 首次P1最小automation/effect闭环，后续扩展 | 当前无Audio parameter/effect/keyframe/latency/missing effect统一模型 | 登记跨领域依赖；不创建类型、Contract或插件决定 |
 | speed/reverse/freeze缺口 | `OPEN-069`锁定恒定慢/快保留音高意图与reverse/freeze静音政策 | 当前Core只支持1× Clip语义，Preview/Export无完整变速音频 | 登记实现缺口；不选择算法、库、实时/离线或缓存方案 |
@@ -467,5 +469,6 @@ Track-owned 意图不因 Clip 跨 Track 移动而复制；Clip-owned 意图随 C
 - R0 Requirement 仍为122项，`P0 / P1 / P2 = 77 / 32 / 13`，行级`LOCKED / OPEN / DEFERRED = 114 / 2 / 6`；稳定决定为69项、已锁定57项、待决12项。
 - 本文不改变R1a–R1e已审核产品语义，不修改任何Architecture、ADR、Contract、Project JSON、Core、Timeline、Preview、Export、Qt、Python、测试、example、`__init__.py`或API Map。
 - Workspace architecture、AI Architecture、composition、E2b2d2c3f1与全部代码实施继续暂停；E、v0.12.2与v0.12仍未完成，尚未进入v0.12.3。
-- Project mix、统一历史、多标签 runtime、Preview/Export 统一 mix、automation/effect/speed 模型和 Performance 数值仍是实现缺口；其他专业领域及后续顺序仍由战略总对话决定，当前不授权下一领域。
+- Project mix字段、多标签runtime、Preview/Export consumer、source-independent decoder、共享mixer DSP、automation/effect/speed模型和Performance数值仍是实现缺口；统一Project history已经建立，不得再以Historical `TimelineEditSession`描述当前事实。
 - 当前阶段结束状态：**R1f Audio / Mixing 详细产品需求基线已于 2026-07-25 通过战略审核，`OPEN-036`、`OPEN-068` 与 `OPEN-069` 三项 Audio 产品决定保持锁定。**
+- 独立节目音频阶段状态：**`PROGRAM-INDEPENDENT-AUDIO-ACCEPT-001 = Accepted`；Product结果已锁定，代码与产品入口未完成。**

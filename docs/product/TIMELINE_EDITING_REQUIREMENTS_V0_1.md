@@ -2,7 +2,7 @@
 
 ## 1. 文档状态与职责
 
-- 状态：**R1c Timeline / Editing 与第一代 Sequence 详细产品需求基线已于 2026-07-24 通过战略审核，九项 Timeline 产品决定保持锁定；2026-07-29的`DEC-PJM-TARGET-001`作为`TE-REQ-004`后继修订，已同步第一代单Sequence/单graph产品映射。**
+- 状态：**R1c Timeline / Editing 与第一代 Sequence 详细产品需求基线已于 2026-07-24 通过战略审核，九项 Timeline 产品决定保持锁定；2026-07-29的`DEC-PJM-TARGET-001`作为`TE-REQ-004`后继修订，已同步第一代单Sequence/单graph产品映射。2026-08-20的`PROGRAM-INDEPENDENT-AUDIO-ACCEPT-001`进一步接受默认 linked A/V 的混合体验与独立节目音频边界：素材仍以一个带原声的视频理解，Timeline 保持独立视频/音频轨与可见关联，P0 提供明确解除关联；关联成员优先以“视觉一体、结构分离”的派生组合呈现，但不建立新的持久Clip、group或工程真相。`AVClipLink`只拥有编辑关系；解除关联不改变节目声音。该接受登记不宣称当前Preview、Export、decoder、mixer或GUI已经完成。**
 - Media Admission同步状态：fresh unverified Add与删除Accept history事务的行级修订已由`REVIEW-DESIGN-V04-ONLY-MEDIA-ADMISSION-RESET-001 = Accepted`锁定；001C3已完成Preview/Export运行时consumer的唯一owner batch-only接线，正式Import/Replace/Relink与Timeline transaction入口仍待001D，Timeline transaction owner不变。
 - 上位产品基线：[`MOVIX_V2_PRODUCT.md`](MOVIX_V2_PRODUCT.md)、[`DESKTOP_EDITOR_REQUIREMENTS_V0_1.md`](DESKTOP_EDITOR_REQUIREMENTS_V0_1.md)、已审核的 [`WORKSPACE_PROJECT_REQUIREMENTS_V0_1.md`](WORKSPACE_PROJECT_REQUIREMENTS_V0_1.md) 与 [`MEDIA_ASSET_MANAGEMENT_REQUIREMENTS_V0_1.md`](MEDIA_ASSET_MANAGEMENT_REQUIREMENTS_V0_1.md)。
 - 目标：定义第一代单 Sequence 专业 Timeline、多轨编辑、选择与导航、基础编辑工具、历史、媒体异常、filmstrip，以及 P1/P2 专业能力的用户可观察行为。
@@ -28,10 +28,10 @@
 
 ### 2.2 非目标
 
-- 第一代不暴露多 Sequence、nested/compound、multicam editing、完整 link/unlink/group、ripple/roll/slip/slide、工程内变速或完整工具模式；这些不是永久 OUT，分层见第 14 节。
+- 第一代不暴露多 Sequence、nested/compound、multicam editing、任意重新关联/多成员 link、group、ripple/roll/slip/slide、工程内变速或完整工具模式；这些不是永久 OUT，分层见第 14 节。默认 linked A/V 与其明确解除关联属于 P0，不等于上述通用 link/relink/group 能力。
 - 本文不决定播放中移动 playhead 的 transport 后果、scrub 音频、逐帧 VFR 选择、Source/Program Monitor 控件深度或 decoder 恢复；这些继续属于 `OPEN-005`、`OPEN-030` 与 Preview/Monitoring 详细需求。
 - 本文不锁定轨道数、Clip 数、Timeline 时长、像素比例、缩略图采样密度、响应阈值或缓存预算；这些由 Performance 详细需求量化。
-- 本文不把当前公开Core Timeline直接重命名为Product Sequence。`DEC-PJM-TARGET-001`已冻结第一代目标Project恰有一个Sequence和一个由其排他拥有的Timeline graph；准确目标类型、v0.3 schema与legacy迁移由[Project JSON v0.3 Contract](../formats/PROJECT_JSON_V0_3.md)拥有，尚未实现。
+- 本文不把当前公开Core Timeline直接重命名为Product Sequence。`DEC-PJM-TARGET-001`冻结的第一代Project恰有一个Sequence和一个由其排他拥有的Timeline graph；当前准确类型与完整性由[Project JSON v0.4 Contract](../formats/PROJECT_JSON_V0_4.md)和当前Core Contract拥有，v0.1-v0.3只作为Historical/Superseded格式回看。
 - 本文不实现或修改任何公开 API、Package API Map、Project JSON schema、Qt 产品入口或测试。
 
 ### 2.3 不得破坏的不变量
@@ -56,7 +56,7 @@
 | `TE-REQ-001` | 第一代每个工程创建、打开或恢复后恰有一个用户可见的当前 Sequence；没有创建、删除、复制、切换或嵌套 Sequence 的入口。底层存在多个 Timeline 不能自动变成多个 Product Sequence。 |
 | `TE-REQ-002` | New 显式选择并持久化唯一 Sequence 的节目设置；edit rate 当前固定为 `30/1`，不得从媒体、窗口、Timeline zoom 或导出 preset 猜测。 |
 | `TE-REQ-003` | Timeline、Program Preview 与 Export 必须使用同一当前 Sequence 的内容、edit rate、节目内容结束时间与节目设置；任何区域无法解释该 Sequence 时应明确阻塞，而不是选择另一对象或默认值。Timeline 可导航范围不得被误用为节目 EOS 或 Export 时长。 |
-| `TE-REQ-004` | 经`DEC-PJM-TARGET-001`后继修订，第一代目标Project必须是exactly one Sequence + exactly one由其排他拥有的Timeline graph；不得保留额外未归属graph。legacy v0.1/v0.2单Timeline只有在显式迁移参数exact匹配时进入目标；多Timeline不得猜main、取第一项、丢弃内容或自动转为多Sequence，必须typed阻塞且源文件保持不变。该目标映射已冻结但尚未实现。 |
+| `TE-REQ-004` | 经`DEC-PJM-TARGET-001`后继修订，第一代Project必须是exactly one Sequence + exactly one由其排他拥有的Timeline graph；不得保留额外未归属graph。当前v0.4 reader/writer只接受这一完整映射，不猜main、不取第一项、不丢弃内容。v0.1-v0.3 migration与plural Timeline属于Historical/Superseded开发路径，不是当前runtime authority。 |
 
 ### 3.2 时间范围、帧边界、gap 与 EOS
 
@@ -104,10 +104,11 @@
 - track target 与 source patch 是当前标签的 Timeline 会话状态；同类可有多个 target，每个启用的 patched 源分量必须明确映射到兼容目标轨。切换标签分别保留，关闭重开可以清空，不进入 Project/history，也不造成 dirty。它们不能被缓存成跨标签默认目标。
 - `TE-REQ-020`：依据已锁定的 `OPEN-029` 方案 A，track lock 与 sync lock 状态属于持久 Project 内容；每次明确改变作为一个 Project mutation 进入 `OPEN-054` 的统一历史并造成 dirty，保存重开后恢复。仅 hover、临时目标预览或 meter 不造成 dirty；具体持久字段不由本文设计。video visible、audio mute/solo 等节目/监听控制的持久深度仍由对应 Preview/Audio 详细需求锁定。
 - `TE-REQ-021`：Audio track level、mute、solo、metering 和基础声道控制由 `AUD-001`/`OPEN-036` 的 Audio 详细需求最终锁定；R1c 只要求 Timeline 轨头提供一致入口/投影，不复制混音真相。
+- `TE-REQ-021A`：带可用视频与原声分量的 Asset 在 Media/Source 侧仍以一个素材理解。恰有一组可用 video/audio 分量且具有共同可解释 presentation range 时，两个对应 source patch 默认同时启用并映射到当前兼容目标，Append、Insert 或 Overwrite 默认在独立 video/audio Track 放置一个 linked A/V pair；用户仍可明确关闭任一 patch 后只放置单 Clip。多路音频、多路视频或无共同范围的素材不得按显示顺序、第一流或扩展名猜测应关联的分量，必须由用户明确 patch 后才可放置。
 
 ### 4.3 后台任务期间
 
-- `TE-REQ-022`：filmstrip、未来 waveform 或媒体检查运行时，轨道与 Clip 的结构性编辑仍可进行；编辑提交后旧任务变为 stale，不能要求用户等待可重建派生结果。
+- `TE-REQ-022`：filmstrip、waveform 或媒体检查运行时，轨道与 Clip 的结构性编辑仍可进行；编辑提交后旧任务变为 stale，不能要求用户等待可重建派生结果。
 - `TE-REQ-023`：保存期间持久编辑按 Workspace 已锁定规则被阻止或等待；只读导航、selection、scroll、zoom 和已有稳定 filmstrip 可以继续。
 - `TE-REQ-024`：active Export 使用启动时冻结的节目状态；之后的 Timeline edit/undo/redo/save 不改变该任务，也不能让 Export 状态反向锁死正常编辑。
 
@@ -117,8 +118,10 @@
 
 - `TE-REQ-025`：Timeline selection 是当前标签内的会话状态，包含零个或多个显式选择对象，以及其中一个 primary selection。primary 是最后一次直接选择、明确指定或操作保留的对象。
 - `TE-REQ-026`：linked A/V 任一成员被选中时，保留用户直接点击成员为 primary，并把仍有效的 linked companion 作为共同高亮与默认共同编辑对象；linked companion 不是第二个 primary。
+- `TE-REQ-026A`：默认 linked A/V pair 在未选中时也必须可辨认：两个成员显示同一素材识别名称或等价稳定摘要、明确的非颜色 A/V 或链条标记，以及一致的配对视觉线索。仅相同时间范围、上下相邻或相似颜色不足以表达关联。hover、selection、drag、trim 与 split feedback 必须同时覆盖两个成员，并以可见组框、括号或等价的低噪声提示让用户知道音频是该视频的关联原声；具体图形不在本 Product 固定，但常态不得用跨越其他轨道的粗连接线制造视觉噪声。
+- `TE-REQ-026B`：当默认 linked A/V pair 位于相邻兼容 video/audio Track 且保持共同 Timeline range 时，Timeline 应优先把两成员呈现为一个跨两轨的组合视觉：共同外框包住上方 video filmstrip或诚实占位与下方独立、半透明音频区域中的 waveform或诚实占位，内部轨道分界和轨头归属仍清楚可辨。该组合只由两个既有 Clip、它们的关联和可重建媒体投影派生，不是新的Clip、group、selection truth或持久Project对象；命中video/audio区域仍分别保留被直接命中的成员为primary。宽度或轨高不足时可以依次减少filmstrip采样、waveform细节和次要文字，但必须保留稳定几何、可命中的成员区域与非颜色关联标记。成员不相邻时改用配对标记、共同hover/selection和操作期间的低噪声提示，不画覆盖中间轨道的常驻组合外框或粗连线。仅解除关联后共同外框和配对反馈立即分离为两个完整Clip视觉，两个Clip的位置、范围、source mapping和可重建画面/波形不因此移动或消失。
 - `TE-REQ-027`：普通单击选择目标并清除原多选；单击 Timeline 空白清除 Timeline selection；修饰键单击切换成员；Shift 范围选择只在可解释的同类顺序内扩展；框选按可见几何命中并在 release 时形成一次选择结果。
-- `TE-REQ-028`：选择 linked pair 的一个成员时，框选/修饰键不得制造“视觉上只选一个、执行时偷偷改两个”的隐藏状态；共同作用范围必须在提交前可见。
+- `TE-REQ-028`：选择 linked pair 的一个成员时，框选/修饰键不得制造“视觉上只选一个、执行时偷偷改两个”的隐藏状态；共同作用范围、拖动/裁剪后两成员的预期位置及任一成员导致的拒绝都必须在提交前可见。
 - `TE-REQ-029`：选中 Clip 不自动 seek、不改变 Source range、Media selection、track target 或 source patch；选择 marker 也不自动改变 Clip selection，除非用户执行明确的导航动作。
 - `TE-REQ-030`：Media selection、Timeline selection、Source range、Program playhead 与 track target 可以同时存在，各自投影清楚；Panel 焦点决定当前快捷键语境，而不是强迫清空其他领域状态。
 
@@ -178,6 +181,7 @@
 - `TE-REQ-047`：依据已锁定的 `OPEN-031` 方案 B，用户提供明确 source range 时必须严格使用该非空、精确范围；它须位于所有启用的 patched 分量各自合法范围内，并能按当前 Sequence edit rate 得到可解释的 Clip 映射。未提供明确范围时，只有当所有启用的 patched 分量存在唯一、共同、非空的完整合法 presentation range，才使用该共同范围；无法建立时阻止编辑并引导用户先在 Source Monitor 设置范围。禁止第一流、显示顺序、扩展名、各分量不同范围或其他 fallback。该要求只锁定 Timeline 消费政策，不决定 Source Monitor 控件或 transport；非法范围在 Project mutation 前拒绝。
 - `TE-REQ-048`：source patch 决定本次参与的视频/音频源分量及目标轨；track target 只提供 Timeline-local 命令目标/受控默认，不得暗中重写显式 patch。
 - `TE-REQ-049`：linked A/V placement、move、trim、split 与 delete 以用户可见关系为一个原子编辑；任一成员的轨道、source、collision 或 lock 校验失败，全部不变。
+- `TE-REQ-049A`：用户执行明确的“解除音画关联”时，操作对象是当前完整 linked A/V pair；成功后保留两个现有 Clip、各自 Track、当前时间范围、source mapping 与媒体引用，只删除两者的关联。它不提取或复制音频、不创建新 Asset、不删除任一成员，也不改变该Audio Clip对节目的贡献、操作前后的可听结果、audio mix、mute/solo 或 source patch。解除关联与其 Undo/Redo 各自是一个可理解的 Project mutation，保存重开后保持结果；任何成员 stale、locked 或无法证明完整 pair 时整个操作拒绝且不留下半解除状态。
 - `TE-REQ-050`：一次用户提交只产生一个可理解 history entry。实时 drag/trim 中间反馈、snap 候选、对话草稿和 seek 不产生 history。
 - `TE-REQ-051`：编辑成功后 selection、playhead 与视口按各操作的明确规则保持或更新；它们自身不进入历史。失败时三者与 Project/history/dirty 均保持提交前状态，错误说明阻塞对象和恢复动作。
 
@@ -271,8 +275,8 @@
 - `TE-REQ-082`：gap 不绘制素材画面；offline、unverified、changed、unbound、binding mismatch 与 decode failure 使用可区分占位/状态。占位不能清除错误，也不能冒充成功解码。
 - `TE-REQ-083`：filmstrip 请求至少绑定工程标签、Sequence、Clip identity、Project/媒体 revision、已确认 Stream/binding、source mapping、可见范围、zoom/显示规格与请求 generation。任一变化后迟到结果必须拒绝。
 - `TE-REQ-084`：Clip 被 trim、split、delete、Replace、Stream 重选，标签被切换/关闭，或 Sequence 被未来切换后，旧结果不得写入已变化 Clip、错误的 split side 或当前标签。
-- `TE-REQ-085`：thumbnail/cache 是本地、可清理、可重建状态，不进入 Project、history 或 dirty；缓存失败不阻止结构编辑。
-- `TE-REQ-086`：采样密度、跨 Clip/标签复用、分辨率、DPR、降级、内存/磁盘预算和性能阈值留给后续 UI/Architecture 与 Performance 需求；R1c 只固定可观察正确性和 stale 边界。
+- `TE-REQ-085`：filmstrip、waveform及其cache是本地、可清理、可重建状态，不进入 Project、history 或 dirty；结果缺失、stale或缓存失败时显示诚实占位，不阻止结构编辑，也不拆散仍有效的linked组合视觉。
+- `TE-REQ-086`：filmstrip与waveform的采样密度、跨 Clip/标签复用、分辨率、DPR、降级、内存/磁盘预算和性能阈值留给后续 UI/Architecture 与 Performance 需求；R1c 只固定可观察正确性、映射归属、组合呈现和 stale 边界。
 
 ## 13. Track target、source patch、lock 与 sync lock 决策 — `OPEN-029`
 
@@ -327,9 +331,9 @@
 
 **已锁定 B。** 首次 P1 支持恒定慢/快、reverse 与 freeze；speed ramp/time remapping 作为同一能力族的后续 P1 增量，不降为 P2 或永久 OUT。音频是否变调、time-stretch 或静音必须与 Audio 详细需求共同锁定。该层次不授权当前实现，也不改变对应 Requirement 优先级。
 
-### 14.4 link/unlink/group、工具系统、copy 与 multicam
+### 14.4 高级 link/relink/group、工具系统、copy 与 multicam
 
-- `TE-REQ-087`：P1 应提供显式 link/unlink，并让关联变化成为可撤销、可保存、可审计的 Project mutation；link 不等于 group。
+- `TE-REQ-087`：P1 应提供显式重新关联，以及超出默认单视频/单原声 pair 的通用 link；关联变化成为可撤销、可保存、可审计的 Project mutation，且 link 不等于 group。P0 的默认 linked A/V 创建和“解除音画关联”仅覆盖同一 Asset、共同 presentation range 的完整 pair，不替代 P1 对任意合法独立 Clip、多音频成员或重新关联的范围、兼容性和冲突规则。
 - `TE-REQ-088`：group 与更完整 selection/tool mode 属于 P1 后续深度；group 成员、嵌套组、跨轨移动与 lock 冲突必须在交付前明确，不能用 UI 多选临时状态冒充持久 group。
 - `TE-REQ-089`：P2 multicam Timeline/Program Monitor 消费 R1b 已准备的素材组、角度标签和同步依据，负责多角度监看、实时/离线角度切换、切点、精修、历史与节目输出；Media 不拥有这些结果。
 
@@ -407,10 +411,10 @@ R1c共锁定九项Timeline产品决定：六项既有决定`OPEN-007`、`OPEN-02
 | 场景 ID | 用户路径 | 可观察通过条件 | 主要追踪 |
 | --- | --- | --- | --- |
 | `TE-SC-001` 多轨创建与管理 | 新工程 -> 创建多条video/audio轨 -> 命名/重排 -> 删除空轨与尝试删除非空轨 | 视频/音频层级清楚；成功动作一个历史事务并dirty；非空轨拒绝且定位内容；数量阈值未被R1c写死 | `TL-009`、`TE-REQ-014`–`TE-REQ-018`、`OPEN-029` |
-| `TE-SC-002` target/patch/lock/sync lock | 确认多流素材 -> 设置source patch与track target -> 分别切换track lock/sync lock/mute/solo -> 执行编辑 | 各控制名称、状态和作用不同；target/patch不越过lock；sync lock只影响时间位移；Audio投影不建立第二份混音真相 | `TL-009`、`AUD-001`、`TE-REQ-019`–`TE-REQ-021`、`OPEN-029` |
-| `TE-SC-003` selection与linked companion | 单击linked video/audio成员 -> 修饰多选 -> 框选 -> 空白点击 | primary保留直接对象；linked companion共同高亮；多选范围明确；空白清除Timeline selection且不移动playhead | `TL-003`、`CMD-002`、`TE-REQ-025`–`TE-REQ-030` |
+| `TE-SC-002` target/patch/lock/sync lock | 确认多流素材 -> 设置source patch与track target -> 分别切换track lock/sync lock/mute/solo -> 执行编辑 | 各控制名称、状态和作用不同；target/patch不越过lock；sync lock只影响时间位移；Audio投影不建立第二份混音真相；多流素材不猜测默认关联分量 | `TL-009`、`AUD-001`、`TE-REQ-019`–`TE-REQ-021A`、`OPEN-029` |
+| `TE-SC-003` selection、组合呈现与解除关联 | 在相邻V/A轨放置默认linked pair -> 检查filmstrip+waveform组合视觉 -> 缩窄Clip/轨高并制造frame或waveform未就绪 -> hover/单击video或audio成员 -> drag或trim -> 把成员放到不相邻轨 -> 解除音画关联 -> Undo -> 空白点击 | 相邻成员以共同外框呈现为一个带原声的视频但轨道分界仍明确；缺少派生媒体或空间不足时诚实降级且关联标记、几何和命中稳定；primary保留直接成员，companion与操作反馈共同覆盖两边；非相邻时改用低噪声配对反馈而不跨轨画常驻粗线；解除关联只拆分视觉和编辑关系，保留两Clip及其位置/映射，节目声音在解除前后不变；Undo恢复关联；空白点击不移动playhead | `TL-003`、`TL-007`、`CMD-002`、`TE-REQ-025`–`TE-REQ-030`、`TE-REQ-049A`、`TE-REQ-085`–`TE-REQ-086` |
 | `TE-SC-004` 焦点与标签切换 | A/B标签拥有不同selection/playhead -> Timeline/Preview/Media/文本框分别按Delete/Space/Ctrl+Z -> 切换时保持按键或旧dialog返回 | 命令只作用当前标签与正确焦点；文本优先；旧标签无副作用，dialog结果不改投B | `TL-003`、`CMD-002`、`TE-REQ-031`–`TE-REQ-034` |
-| `TE-SC-005` 多轨Insert与source range | Source先提供明确A/V range并patch到目标轨执行Insert；再分别以无明确range但patched分量有唯一共同完整范围、无共同范围两种素材重试；切换某轨sync lock | 明确range严格使用；唯一共同完整范围可用；无法建立时引导先设range且不fallback；合法Insert按方案B移动patched目标轨与启用sync lock的相关轨；lock/collision任一失败全不变；成功一个历史事务 | `TL-001`、`TL-009`、`TL-010`、`TE-REQ-046`–`TE-REQ-053`、`OPEN-029`、`OPEN-031` |
+| `TE-SC-005` 多轨Insert与source range | Source先提供同一Asset的明确A/V range并patch到目标轨执行Insert；再分别以无明确range但patched分量有唯一共同完整范围、无共同范围、多路音频但仅一条明确patch三种素材重试；切换某轨sync lock | 明确range严格使用；唯一共同完整范围可用且形成默认linked A/V pair；多路素材只放置用户明确patch的分量；无法建立时引导先设range且不fallback；合法Insert按方案B移动patched目标轨与启用sync lock的相关轨；lock/collision任一失败全不变；成功一个历史事务 | `TL-001`、`TL-009`、`TL-010`、`TE-REQ-046`–`TE-REQ-053`、`OPEN-029`、`OPEN-031` |
 | `TE-SC-006` 多轨Overwrite与Append | 同一source range分别执行Append/Overwrite，覆盖跨Clip边界并包含locked目标；再放置尾部marker后Append | Append从节目内容结束时间共同起点且不受尾部marker影响；Overwrite不移动范围后内容；覆盖结果可预见；locked参与者导致Project/history/dirty全不变 | `MED-006`、`TL-010`、`TE-REQ-052`、`TE-REQ-054`–`TE-REQ-055`、`OPEN-031`、`OPEN-056` |
 | `TE-SC-007` linked A/V move | 多选linked pair与另一Clip -> 拖到兼容轨/负时间/碰撞/锁轨 | 合法move保持source mapping、相对偏移和link；任一非法整体拒绝；drag反馈不产生中间历史 | `TL-001`、`TE-REQ-049`–`TE-REQ-051`、`TE-REQ-056` |
 | `TE-SC-008` linked A/V双向trim | 分别向内/向外trim两端 -> 尝试越source/collision/lock | 两成员共同范围与映射可解释；基础trim不暗中ripple/roll；失败全不变 | `TL-001`、`TL-012`、`TE-REQ-057`、`OPEN-031` |
@@ -433,7 +437,7 @@ R1c共锁定九项Timeline产品决定：六项既有决定`OPEN-007`、`OPEN-02
 | `TE-SC-025` P1 advanced trim | 分别执行ripple/roll，并检查slip/slide入口及制造sync lock、source handle、collision失败 | 首次P1只交付ripple/roll；slip/slide保留后续P1且当前无伪入口；每项保持项/变化项可预见、一个事务、失败全不变 | `TL-011`、`OPEN-043` |
 | `TE-SC-026` P1 multi Sequence | 第一代检查无伪入口 -> P1创建/命名/切换/duplicate/delete影响检查 -> Save重开 | 第一代始终唯一Sequence；P1恢复可生产的多个独立节目，Timeline/Program/Export/AI只解释当前Sequence；P2前不伪装nesting | `SEQ-001`、`SEQ-003`、`OPEN-039`、`OPEN-044` |
 | `TE-SC-027` P1 speed | 对linked A/V应用恒定慢/快、reverse、freeze并检查未纳入的ramp/remapping -> Preview/filmstrip/Save/Export/Undo | 首次P1只展示已锁定四类；ramp/remapping保留后续P1且当前无伪入口；节目时长/source/audio政策明确；四处映射一致；失败/Undo完整恢复 | `TL-013`、`OPEN-045`、`TE-REQ-080`–`TE-REQ-081` |
-| `TE-SC-028` P1 link/group/copy | unlink/relink、group候选、同工程同Sequence copy/paste/duplicate、跨Sequence与跨标签paste | 复制明确Clip selection及linked companion；paste使用合法target/playhead，paste/duplicate结果获得新identity且各为一个原子可撤销事务；marker/track/group/effect/跨Sequence不自动复制；跨标签始终拒绝 | `TL-008`、`OPEN-025`、`OPEN-055`、`TE-REQ-087`–`TE-REQ-088` |
+| `TE-SC-028` P1高级link/group/copy | 重新关联、通用link与group候选、同工程同Sequence copy/paste/duplicate、跨Sequence与跨标签paste | P0默认pair的解除关联已可用；P1的重新关联/通用link只在完整兼容性规则满足时提交。复制明确Clip selection及linked companion；paste使用合法target/playhead，paste/duplicate结果获得新identity且各为一个原子可撤销事务；marker/track/group/effect/跨Sequence不自动复制；跨标签始终拒绝 | `TL-008`、`OPEN-025`、`OPEN-055`、`TE-REQ-087`–`TE-REQ-088` |
 | `TE-SC-029` P2 nesting与multicam | 使用P1多Sequence -> 建nested/compound候选 -> Media准备多机位 -> Program切角与精修 | P2边界按`OPEN-044`保持可审计nesting；Media只准备角度，Timeline/Program拥有切点/精修/历史/输出；未交付前无伪入口 | `SEQ-002`、`MC-001`、`OPEN-044`、`OPEN-046`、`TE-REQ-089` |
 | `TE-SC-030` 单Sequence保存重开 | New选择30/1节目设置 -> 多轨编辑/marker -> Save重开 -> Timeline/Program/Export | 唯一Sequence内容、轨道、marker和设置恢复且三处一致；selection/playhead/scroll/zoom/history/cache不伪装持久 | `SEQ-003`、`SET-003`、`OPEN-039`、`TE-REQ-001`–`TE-REQ-004` |
 
@@ -442,8 +446,9 @@ R1c共锁定九项Timeline产品决定：六项既有决定`OPEN-007`、`OPEN-02
 | 冲突/缺口 | R1c 产品要求 | 当前来源或实际行为 | 本任务处理 |
 | --- | --- | --- | --- |
 | 专业多轨 vs 当前 Core/editing | P0多视频/音频轨、target/patch/lock/sync lock、Insert/Overwrite、marker/snapping | Core有多轨容器、同轨无重叠与基础轨操作；editing history只覆盖有限Clip/linked A/V move/trim/split/delete | 显式登记；不以已有primitive宣称产品完成，不修改Contract |
-| Product单Sequence vs Core多Timeline | 第一代目标Project恰有一个Sequence和一个排他graph；legacy多Timelinetyped阻塞并保留源文件 | 当前Core仍可创建plural Timeline并有`main_timeline_id`，产品仍运行旧模型 | `DEC-PJM-TARGET-001`与v0.3 Contract已冻结映射/迁移政策但尚未实现；不得把当前plural能力或main当目标证据 |
-| 统一用户历史 vs Timeline history | Import、Timeline、Media mutation、未来AI需要可预测顺序 | 当前`TimelineEditSession`只记录有限Clip操作；Document dirty用完整snapshot但没有统一Project事务序列 | `OPEN-054`已锁定单一线性用户历史；不选择owner/transaction实现 |
+| 第一代单Sequence vs Historical plural Timeline | 第一代Project恰有一个Sequence和一个排他graph | 当前v0.4 Core/reader/writer已是exactly one Sequence + one owned Timeline graph；plural Timeline、`main_timeline_id`和v0.1-v0.3 migration是Historical/Superseded开发路径 | 冲突已关闭；当前runtime authority是v0.4与当前Core Contract |
+| 统一用户历史 vs Historical Timeline history | Import、Timeline、Media mutation、未来AI需要可预测顺序 | 当前由Project级统一history owner接收已接线mutation；`TimelineEditSession`是Historical/Superseded API，已经删除 | 冲突已关闭；未接入统一history的未来mutation仍各自作为实现缺口，不恢复第二history owner |
+| linked编辑关系 vs 独立节目音频 | linked A/V共同编辑并组合显示；解除关联不改变声音；audio-only与独立Audio Clip是合法节目内容 | 当前Program/Preview/Export仍只解析top-visible video的linked original audio | `PROGRAM-INDEPENDENT-AUDIO-ACCEPT-001`接受独立节目音频目标；当前linked-only路径明确登记为实现差距，不再反向限制Product |
 | 专业选择/工具 vs Qt Timeline | P0 primary+linked companion+多选/框选、标尺/playhead、snap/marker、专业zoom | 当前Qt主要为单primary选择、linked反馈、基础drag/trim/Delete/Split；zoom直接二维scale且无完整产品playhead/filmstrip | 作为实际差距；不决定Widget/QGraphicsItem |
 | 完整Preview目标 vs暂停seek方案 | Timeline发seek intent，Preview需处理快速seek、播放中seek、stale frame | 当前AVPreview有generation/stale与seek基础；v0.12历史曾采用有限暂停/seek表达 | `OPEN-005`/`OPEN-030`继续待决，不把历史实现锁定为产品 |
 | filmstrip目标 vs单图/无实现 | filmstrip随visible range/zoom/trim/source mapping | v0.12历史Plan只承诺入点单图并明确不做密集filmstrip；当前无完整产品缩略图闭环 | 继承`OPEN-008`的新Product决定；Plan只解释历史包络 |
@@ -456,8 +461,9 @@ R1c共锁定九项Timeline产品决定：六项既有决定`OPEN-007`、`OPEN-02
 ## 20. 评审结论与阶段影响
 
 - R0、R1a、R1b 已审核；R1c Timeline / Editing 与第一代 Sequence 详细产品需求基线已于 2026-07-24 通过战略审核，九项 Timeline 产品决定保持锁定。
-- `DEC-PJM-TARGET-001`已作为`TE-REQ-004`后继修订同步到Product；这只表示目标映射和legacy多Timeline阻塞政策已冻结，不表示目标Project、v0.3 reader/writer、Save/Open或产品接线已经实现。
+- `DEC-PJM-TARGET-001`已作为`TE-REQ-004`后继修订同步到Product；当前v0.4与统一Project history已取代Historical/Superseded的v0.3、plural Timeline和`TimelineEditSession`描述。
 - 六项既有决定 `OPEN-007`、`OPEN-029`、`OPEN-031`、`OPEN-043`、`OPEN-044`、`OPEN-045` 已由待决转为锁定；原两项决策问题已分别登记并锁定为 `OPEN-054`、`OPEN-055`，并新增锁定 `OPEN-056`。稳定决策统计为 56 项、已锁定 33 项、待决 23 项。
 - `OPEN-005`、`OPEN-030` 等非 R1c 独占决策继续待决；本文不锁定其 Preview/Monitoring 行为。
 - 本文不改变任何公开行为、数据格式、模块边界、Architecture、ADR、Contract、Plan、Python、测试、example 或 `__all__`。
+- `PROGRAM-INDEPENDENT-AUDIO-ACCEPT-001`已接受linked编辑关系与节目音频贡献分离的产品结果；实现、公共API、Preview/Export consumer、source-independent decoder与mixer仍须按对应Contract的原子cutover门推进。
 - Workspace architecture、composition、E2b2d2c3f1 与所有代码实施继续暂停；E、v0.12.2 与 v0.12 仍未完成，尚未进入 v0.12.3。

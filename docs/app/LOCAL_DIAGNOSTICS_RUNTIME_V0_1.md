@@ -1330,3 +1330,15 @@ Playback Debug bytes 必须交给既有 `_TerminalCapability` 的独立 playback
 | `DEFERRED` | G2D-G2G consumer 路径之外的旧 `str(error)` 站点仍未清理。 | 旧 raw Diagnostics 路线已清理的表述仅限 G2D-G2G consumer 路径；不得表述为全仓 raw 路线清零，范围外站点继续 `DEFERRED`。 |
 
 本节不改变 Project、history、dirty、revision、Preview/Export 业务语义或任何公开行为，也不改变现有 owner、API、Product 需求、Contract 和历史 Accepted 记录。
+
+## 38. `REVIEW-IMPL-LOCAL-DIAGNOSTICS-CONSUMER-CLOSEOUT-001G3` Accepted（2026-08-20）
+
+本节完成 G2D-G2G consumer 接线与 FDL-07 的统一正式实施复审，并 `SUPERSEDE` §37 中“正式 Windows smoke、最终复审与提交资格尚未完成”的两项 `DEFERRED`。§37 继续保留为人工门关闭前的历史状态；本节是该范围的当前结论。
+
+`REVIEW-IMPL-LOCAL-DIAGNOSTICS-CONSUMER-CLOSEOUT-001G3 = Accepted`。接受范围仅包括 Preview playback、Export admission/preflight/plan、Export coordinator/backend/job/lease、Qt Theme、对应 Application Entry grammar，以及 FDL-07 对 Preview retired admission 和 Diagnostics alias 的有界化返修。上述路径继续复用唯一 application-global observer/runtime/writer/redactor、四 profile 和严格 family-specific Entry grammar；普通 UI 只消费稳定 typed projection，Debug 才接收同一 redactor 后的异常链、frame、路径和 owner correlation。成功、取消、stale、closed、正常 late result 保持静默，terminal-late exception 只按各自 Contract 进入一次 Debug projection。
+
+最终自动证据为 `python -m pytest -q`：`2621 passed, 0 skipped, 27 warnings`，退出码为 `0`；`git diff --check` 通过。自动门同时覆盖 terminal-loss-first、无 file fallback、Retry 新 identity/lease、Preview 单槽退休、HMAC alias 无历史映射、秘密过滤、ASCII/截断、跨 family 拒绝，以及 Project/history/dirty/revision 与 Preview/Export 业务状态不被 Diagnostics 改写。27 条 warning 均为既有 PySide/libpyside disconnect cleanup `RuntimeWarning`，没有新增 pytest warning、失败或超时。
+
+用户随后在可交互 Windows 环境通过正式 `movix` 与 `movix --debug` A-D smoke。Debug run `377f463d34ab4792aef34891d94f336a` 的正式 file sink 逐值记录 `ordinal=1 runtime_started` 与 `ordinal=2 runtime_stopped`，进程正常退出；终端出现的 `av_preview_controller.py:240` PySide disconnect warning 与 §19、Application Entry §14.10 已登记的既有非阻塞 cleanup 噪声一致，不是 Diagnostics event、raw traceback、fatal 路径或 terminal failure。
+
+本接受不扩大为完整 Diagnostics Product、完整 Preview/Export/Theme Product、Linux、完整 `PySide6>=6.8,<7.0` 矩阵、手动日志清理、上传、遥测、诊断包或 Recovery/Delivery summary。G2D-G2G consumer 路径之外的旧 `str(error)` 站点仍为 `DEFERRED`；不得把本接受表述为全仓 raw logging 清零。没有公共 API、schema、第二 observer/runtime/writer/redactor、root logging handler、fallback、Project mutation 或新的 Product 路线。

@@ -5,6 +5,7 @@
 - 契约标识：`movix.program_semantic_evaluation.v0.1`。
 - 设计任务：`DESIGN-PROGRAM-SEMANTIC-EVALUATION-001`。
 - 状态：**Accepted。** 2026-08-04经战略总对话审核接受；`REVIEW-PROGRAM-SEMANTIC-EVALUATION-001 = Accepted`。
+- 后继接受：**`PROGRAM-INDEPENDENT-AUDIO-ACCEPT-001 = Accepted`（2026-08-20）。** §26接受独立节目音频、source-independent decoder交接、共同preflight与mixer延期边界。§§2–25继续准确描述当前已实现的linked-only v0.1代码、公共面与历史向量，但其中“audio-only/独立audio unsupported”、singular audio DTO、`AVClipLink`能力和linked-only选择规则对下一次原子cutover的目标行为均由§26 Supersede；不得再将这些当前实现限制引用为长期Program Contract。
 - 长期 owner：`movix.program`。
 - 实施状态：**Program实现完成并已通过最终战略审核。** `IMPL-PROGRAM-SEMANTIC-EVALUATION-001G`已实现纯`movix.program`、三个公共evaluator、47项package-root API及`PSE-001`–`PSE-036`静态语言无关向量；2026-08-05复核结论为`REVIEW-IMPL-PROGRAM-SEMANTIC-EVALUATION-001G = Accepted`。本状态不等同于后继consumer、cutover或Product验收完成。
 - 本文接受本身不授权代码实现；本次`movix.program`实现来自用户对`IMPL-PROGRAM-SEMANTIC-EVALUATION-001G`的独立明确授权。该授权不包含consumer cutover、Monitoring、ExportPlan vNext、Qt接线、媒体探测、renderer或产品验收。
@@ -15,13 +16,15 @@
 | 领域 | Product文档 | 直接ID |
 | --- | --- | --- |
 | Preview / Monitoring | [Preview / Monitoring Requirements](../product/PREVIEW_MONITORING_REQUIREMENTS_V0_1.md) | `PM-REQ-005`–`PM-REQ-006`、`PM-REQ-059`–`PM-REQ-072`、`PM-REQ-091`–`PM-REQ-098`；`PM-SC-017`–`PM-SC-025`、`PM-SC-040`–`PM-SC-043` |
-| Export / Delivery | [Export / Delivery Requirements](../product/EXPORT_DELIVERY_REQUIREMENTS_V0_1.md) | `EDL-REQ-016`–`EDL-REQ-025`；`EDL-SC-001`–`EDL-SC-003` |
+| Export / Delivery | [Export / Delivery Requirements](../product/EXPORT_DELIVERY_REQUIREMENTS_V0_1.md) | `EDL-REQ-019`、`EDL-REQ-133`、`EDL-REQ-135`；`EDL-SC-038` |
+| Timeline / Editing | [Timeline / Editing Requirements](../product/TIMELINE_EDITING_REQUIREMENTS_V0_1.md) | `TE-REQ-021A`、`TE-REQ-026A`、`TE-REQ-026B`、`TE-REQ-049A`；`TE-SC-003` |
+| Audio / Mixing | [Audio / Mixing Requirements](../product/AUDIO_MIXING_REQUIREMENTS_V0_1.md) | `AUD-REQ-001`、`AUD-REQ-025`、`AUD-REQ-035`、`AUD-REQ-046`、`AUD-REQ-095`；`AUD-SC-028` |
 
 用于划清后继consumer preflight、但不由本批实现的锚点是`PM-REQ-073`–`PM-REQ-083`、`EDL-REQ-029`–`EDL-REQ-033`和`EDL-SC-006`。
 
 `DESIGN-PROGRAM-SEMANTIC-EVALUATION-001`和`IMPL-PROGRAM-SEMANTIC-EVALUATION-001G`只是工程任务ID，不是PRD编号。Contract与Program实现完成也不表示上述Product需求或场景已经通过产品自动验收或人工验收。
 
-上位长期决定是[Sequence / Program Architecture §8–§10、§14–§17](../architecture/MOVIX_V2_SEQUENCE_PROGRAM_ARCHITECTURE.md)和[ADR-0004](../adr/0004-sequence-aggregate-and-shared-program-evaluation-ownership.md)。当前输入模型、revision和消费者事实分别见[Sequence / Program Model](../core/SEQUENCE_PROGRAM_MODEL_V0_1.md)、[Project-level Unified History](../editing/PROJECT_UNIFIED_HISTORY_V0_1.md)、[Project JSON v0.3](../formats/PROJECT_JSON_V0_3.md)、[A/V Preview Coordination](../app/AV_PREVIEW_COORDINATION_V0_1.md)、[ExportPlan v0.1](../export/EXPORT_PLAN_V0_1.md)和[Export Coordination](../export/EXPORT_COORDINATION_V0_1.md)。
+上位长期决定是[Sequence / Program Architecture §8–§10、§14–§17](../architecture/MOVIX_V2_SEQUENCE_PROGRAM_ARCHITECTURE.md)和[ADR-0004](../adr/0004-sequence-aggregate-and-shared-program-evaluation-ownership.md)。当前输入模型、revision和消费者事实分别见[Sequence / Program Model](../core/SEQUENCE_PROGRAM_MODEL_V0_1.md)、[Project-level Unified History](../editing/PROJECT_UNIFIED_HISTORY_V0_1.md)、[Project JSON v0.4](../formats/PROJECT_JSON_V0_4.md)、[A/V Preview Coordination](../app/AV_PREVIEW_COORDINATION_V0_1.md)、[ExportPlan v0.1](../export/EXPORT_PLAN_V0_1.md)和[Export Coordination](../export/EXPORT_COORDINATION_V0_1.md)。v0.1-v0.3格式、plural Timeline和`TimelineEditSession`只作为Historical/Superseded背景，不是当前runtime authority。
 
 真实来源分工保持不变：Product定义用户结果，Architecture/ADR定义owner与依赖，本文定义Program求值公开行为与不变量；`src/movix/program/`与`tests/program/`说明当前Program实现事实，既有Preview/Export代码测试仍只说明consumer旧resolver的运行事实。
 
@@ -445,7 +448,7 @@ class ProgramUnknownCode(str, Enum):
     REQUIRED_SEMANTIC_FACT_MISSING = "required_semantic_fact_missing"
 ```
 
-新Core节目对象进入仓库时，必须先裁决为新增supported语义或新增明确unsupported code；不能长期依赖`unrecognized_*`代替设计。当前v0.3合法模型没有必须产生`unknown`的正常路径；保留typed unknown是forward-safety，不是当前能力假实现。
+新Core节目对象进入仓库时，必须先裁决为新增supported语义或新增明确unsupported code；不能长期依赖`unrecognized_*`代替设计。当前v0.4合法模型没有必须产生`unknown`的正常路径；保留typed unknown是forward-safety，不是当前能力假实现。
 
 ### 10.3 issue DTO
 
@@ -694,7 +697,9 @@ class ProgramSourceKey:
 
 `ProgramSourceKey.asset_id/stream_id`必须是非空Core `EntityId`，`kind`只允许当前`StreamKind.VIDEO/AUDIO`，并必须逐值匹配该Asset中的exact Stream；同一key不得指向两种kind。URI、binding和媒体观察变化不会另造source identity。
 
-### 12.3 span DTO
+### 12.3 当前linked-only实现的span DTO（目标由§26 Supersede）
+
+以下类型与字段是当前公共实现事实；其中singular audio、`link_id`和`linked_video_source`不是后继独立音频目标。
 
 ```python
 @dataclass(frozen=True, slots=True)
@@ -882,7 +887,7 @@ typed result
 
 纯构造/扫描helper保持owner-internal；consumer必须逐值检查的字段均由上述公共DTO承载，不由adapter重建语义。package根显式导出、精确`__all__`与公共导入测试是当前公开面oracle，API Map只做导航。
 
-## 13. DTO不变量与允许组合矩阵
+## 13. 当前linked-only DTO不变量与允许组合矩阵（目标由§26 Supersede）
 
 ### 13.1 `ProgramSegment`组合
 
@@ -1113,7 +1118,7 @@ Time求值只声明该instant所需能力，不因query之外未来cut增加hard
 
 Program metadata当前没有被Accepted Contract赋予节目语义；evaluator不得从任意metadata key发明effect、opacity、mix或geometry。未来赋予语义时必须通过同一program owner和closed DTO版本化扩展。
 
-## 17. semantic evaluation与consumer preflight分界
+## 17. 当前linked-only semantic evaluation与consumer preflight分界（目标由§26 Supersede）
 
 | 情况 | semantic evaluation | resource dependency / requirement | Preview preflight | Export preflight |
 | --- | --- | --- | --- | --- |
@@ -1252,7 +1257,7 @@ fixture外层恰有`vector_schema`、`name`、`project`、`correlation`和`cases
 - `expected`按本文DTO字段名直接投影：concrete result DTO不增加隐藏wrapper，`None`写`null`、tuple写有序JSON array、enum写wire value、固定default字段也不得省略；`correlation: "echo_input_exact"`可以作为test adapter断言指令，但不能替代逐字段比较实际echo。
 - tuple顺序必须逐项比较，不能转set后比较。
 
-## 21. 平台无关测试矩阵
+## 21. 当前linked-only实现的平台无关测试矩阵（目标由§26 Supersede）
 
 | 向量ID | 输入重点 | mode | 期望 |
 | --- | --- | --- | --- |
@@ -1327,7 +1332,7 @@ consumer preflight后继矩阵还必须在同一`PSE-035`Program结果上覆盖�
 
 本文已经Accepted，但接受本身不授权实现；本次独立实施授权已经完成`movix.program`完整实现、公开导出和公共导入测试，因此已同步package `__init__.py`、精确47项`__all__`及[Python Package API Maps](../PYTHON_PACKAGE_API_MAPS.md)。代码`__all__`始终是当前公开面的oracle。
 
-## 24. 反向检查
+## 24. 当前linked-only实现的反向检查（目标由§26 Supersede）
 
 | 检查问题 | 结论 | Contract依据 |
 | --- | --- | --- |
@@ -1351,3 +1356,128 @@ consumer preflight后继矩阵还必须在同一`PSE-035`Program结果上覆盖�
 - 本批Preview/Export consumer preflight及真实产品接线已完成；renderer和完整Preview/Export/Media Product仍未完成。这些后继状态不影响本文作为Program领域Contract的既有Accepted状态，也不得被扩写为完整Product完成。
 
 Program Semantic Evaluation本身不存在需要保留的TBD、第二owner、兼容双路线或数据损坏风险；`IMPL-PROGRAM-SEMANTIC-EVALUATION-001G`的Program实现、公开面、语言向量与战略接受保持有效。后继preflight/Expected Media代码已经完成v0.4-only reset、唯一observation owner接线、Accept/legacy删除及最终consumer cutover，并通过001D4正式`movix`入口人工复验；不能由Program或本批cutover完成倒推完整Media Product完成。
+
+## 26. Accepted后继：独立节目音频
+
+### 26.1 状态、Supersede范围与owner
+
+`PROGRAM-INDEPENDENT-AUDIO-ACCEPT-001`接受以下后继边界，并在目标行为上Supersede §§2.2–2.3、§§8.3–10、§§12–17、§§19–25中依赖linked original audio、singular audio或audio-only unsupported的规定：
+
+- `movix.program`仍是Program语义、audio contributions集合、source dependency和平台无关capability requirement的唯一owner；不建立第二Program DTO、Preview私有节目解释或Export私有节目解释。
+- Core仍拥有Project、唯一Sequence/Timeline graph、Track、Clip、Stream与`AVClipLink`。`AVClipLink`只表达共同编辑关系，不进入Program contribution、dependency、capability或执行DTO。
+- Media admission/preflight仍拥有exact Stream binding、物理首PTS、Core presentation offset、sample rate、expected/observed revision及其比较；Program只声明每项exact Audio Stream及其所需事实。
+- Preview与Export继续逐值消费同一Program结果；实时与离线backend可给出不同能力证据，但不能改变贡献集合或节目时间映射。
+- 本接受登记不新增持久schema。v0.4中合法Audio Track `MediaClip`已经足以表达audio-only、独立audio和linked audio；unlink只删除既有link关系，不改Clip、Track、range、source或Asset引用。
+
+§§2–25及当前47项公共面仍是**VERIFIED current implementation**，不是被隐藏删除的事实；它们必须在后继实现的单次破坏性cutover中按ADR-0006替换，不能以兼容字段、双跑、fallback或第二DTO保留。本文本次只接受设计，不修改`src/`、测试、`__all__`或API Map。
+
+### 26.2 唯一节目选择与有序贡献
+
+对full、range和Time三类求值，视频继续按§8选择可选的top-visible `ProgramVideoSpan`/`ProgramInstantVideo`。音频独立执行以下规则：
+
+1. 在query scope内扫描全部Audio Track的合法Audio `MediaClip`，不先选择video，也不遍历`AVClipLink`。
+2. 当前节目时刻覆盖的每个合法、按当前Project节目控制仍可听的Audio Clip形成一项贡献；当前Core尚无mix控制字段时，每个覆盖时刻的Audio Clip均形成贡献。
+3. 每项贡献的source必须是该Clip引用Asset中的exact Audio Stream；source mapping固定为`clip.source_range.start + (program_time - clip.timeline_range.start)`，不借用video frame、video presentation offset或link identity。
+4. contribution tuple按Core `Timeline.tracks`的规范tuple顺序排列；同一Track内按规范item顺序，稳定tie-break为`timeline_range.start`后`clip_id`。同轨重叠仍由Core完整性规则拒绝，不能靠排序选择赢家。
+5. segment边界是query边界、video选择变化以及所有Audio Clip起止边界的有序并集。相邻segment只有在video、全部贡献identity与各自affine source mapping均连续时才能合并。
+6. unlink前后Clip与Track未变，因此有序贡献、source dependency、capability requirement和可听节目结果必须逐值不变；只有Core编辑关系及Timeline组合显示改变。
+
+target content组合固定为：
+
+| video | `audio_contributions` | `ProgramContentKind` | 结果 |
+| --- | --- | --- | --- |
+| `None` | `()` | `GAP` | 规范静音 |
+| 有 | `()` | `VIDEO_ONLY` | 视频 + 规范静音 |
+| `None` | 非空 | `AUDIO_ONLY` | 合法成功节目内容 |
+| 有 | 非空 | `VIDEO_AUDIO` | 合法成功节目内容；是否linked不参与分类 |
+
+空Project仍以`eos == 0`和空segments表达；EOS/AFTER_EOS不携带旧贡献。零贡献是absence的规范静音，不再需要`visible_video_unlinked`等依赖link的silence reason。
+
+### 26.3 同一DTO家族的原子目标形状
+
+后继cutover修改现有Program DTO家族，不并列创建v2/adapter/shadow DTO。目标形状锁定为：
+
+```python
+@dataclass(frozen=True, slots=True)
+class ProgramAudioSpan:
+    track_id: EntityId
+    clip_id: EntityId
+    source: ProgramSourceKey
+    timeline_range: TimeRange
+    source_range: TimeRange
+
+
+@dataclass(frozen=True, slots=True)
+class ProgramSegment:
+    timeline_range: TimeRange
+    content_kind: ProgramContentKind
+    video: ProgramVideoSpan | None
+    audio_contributions: tuple[ProgramAudioSpan, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class ProgramInstantAudio:
+    track_id: EntityId
+    clip_id: EntityId
+    source: ProgramSourceKey
+    program_time: Time
+    source_time: Time
+
+
+@dataclass(frozen=True, slots=True)
+class ProgramInstantSemantics:
+    header: ProgramHeader
+    at: Time
+    state: ProgramTimeState
+    content_kind: ProgramContentKind | None
+    video: ProgramInstantVideo | None
+    audio_contributions: tuple[ProgramInstantAudio, ...]
+```
+
+因此目标`ProgramAudioSpan`/`ProgramInstantAudio`不含`link_id`、`linked_video_source`或linked kind。`ProgramAudioKind`、`ProgramSilenceReason`、`ProgramAudioSilence`、`ProgramSegmentAudio`与`ProgramInstantSilence`随原子cutover删除；`AUDIO_ONLY_PROGRAM`和`INDEPENDENT_AUDIO_CLIP`从`ProgramUnsupportedCode`删除，`TEXT_CLIP`继续按当前Contract typed阻塞。精确公共导出数量与semantics version只在实现批确定并同步owner module、package `__all__`、Contract测试与API Map；这些候选不得提前进入当前API Map。
+
+### 26.4 dependency与capability
+
+每项scope内实际贡献产生exact AUDIO `ProgramSourceDependency`，包含现有`MEDIA_BYTES`、`EXACT_STREAM_BINDING`、`STABLE_MEDIA_REVISION`和`AUDIO_PRESENTATION_TIMING`事实；相同source按现有规则去重。link、关联video及其资源事实不得因音频贡献而加入dependency。
+
+目标capability规则固定为：
+
+| scope内贡献数量 | capability requirement |
+| --- | --- |
+| 任一时刻零项 | `CANONICAL_SILENCE`，按当前无参数规则去重 |
+| 每个unique exact Audio source | `AUDIO_DECODE_EXACT_STREAM` |
+| 任一时刻恰有一项 | 不要求mixer；该项可由exact-stream decoder执行 |
+| 任一时刻两项及以上 | 整个求值scope恰一项`AUDIO_CONTRIBUTION_MIX` |
+
+`AUDIO_CONTRIBUTION_MIX`加入同一`ProgramCapabilityKind` closed词汇，且`source/link_id/conform/display_transform`均为`None`。`LINKED_AUDIO_TIME_MAPPING`及requirement DTO的`link_id`参数随原子cutover删除。Program只声明多贡献必须共同合成，不决定DSP算法、sample format、latency、线程或provider。
+
+### 26.5 Preview/Export最终preflight与执行边界
+
+- Preview与Export的共同preflight必须接收完全相同的contributions、dependencies和requirements。每项exact requirement仍需一项对应evidence。
+- 当前mixer未实现时，Preview realtime与Export offline evidence对`AUDIO_CONTRIBUTION_MIX`必须分别为`UNSUPPORTED`或有typed reason的`UNKNOWN`；各自最终结果分别以现有`CAPABILITY_UNSUPPORTED`或`CAPABILITY_UNKNOWN`进入`BLOCKED`。
+- 被阻塞的consumer不得启动coordinator、decoder、renderer/backend或输出I/O；不得选择第一项、顺序播放各项、让lower/upper Track静默消失，也不得把多项误当规范静音。
+- realtime与offline未来可独立达到`SUPPORTED`，所以一端可READY而另一端BLOCKED；READY端仍执行同一Program集合，不得改变语义以迁就自身backend。
+- Preview可成为未来共享mixer的第一个真实consumer，但mixer不能成为Preview私有Program语义或复制贡献选择。共享DSP owner、算法、内部格式、latency和依赖选择登记为`FRONTIER-MIXER-DSP-OWNER-001`，必须在任何多贡献执行实现前另行完成设计；由于当前closed preflight能无损阻塞，这一FRONTIER不阻塞本节Accepted。
+
+### 26.6 失败、取消、降级与隐私矩阵
+
+| 情况 | owner与结果 | Diagnostics/恢复 |
+| --- | --- | --- |
+| audio-only或独立Audio Clip，零/一贡献且全部事实与能力ready | Program success；对应consumer可执行 | 不产生失败日志；零项规范静音、一项exact decode |
+| 两项及以上且mixer evidence unsupported/unknown | Program success + `AUDIO_CONTRIBUTION_MIX`；对应final preflight `BLOCKED` | 复用现有Preview admission或Export preflight/plan失败入口及既有恢复动作，不启动runtime |
+| READY后exact audio decode或未来mixer执行失败 | Program不变；由对应runtime/backend失败 | Preview优先复用`preview_playback_failure`，Export优先复用`export_backend_failure`；不得新增audio日志路线 |
+| 用户取消、切标签、关闭或请求stale | 对应consumer按既有generation/correlation取消或丢弃 | 取消不是失败；不得写Project/history/dirty或产生误导性failure |
+| Preview明确进入既有visual-only政策 | Program audio及requirements保持不变，显式notice | 只允许既有可见降级；不得把mixer缺失或decode失败静默降成无声成功。Export无对应降级 |
+| binding、timing、sample rate或revision不匹配 | Media admission/preflight阻塞，不改变Program选择 | 复用现有typed source fact issue与既有Diagnostics grammar |
+| 日志与导出支持包 | 只记录既有strict Entry允许字段 | 复用唯一observer/runtime/writer/redactor和四profile；URI、路径、binding、provider message与媒体内容继续按现有redaction/grammar处理 |
+
+### 26.7 cutover、验证与完成线
+
+后继实现必须遵守以下顺序：
+
+1. 稳定地基：在现有owner内准备最终贡献算法、DTO构造不变量和exact-stream decoder port；不得公开候选API或切换consumer。
+2. 消费者就绪：Preview/Export真实consumer能够读取最终tuple并对`AUDIO_CONTRIBUTION_MIX`提供closed evidence；仍不改变当前公共Program DTO。
+3. 原子接线：同一批替换Program DTO/enum/capability及全部consumer，切换source-independent decoder请求，删除linked-only resolver、link-derived dependency、旧unsupported oracle和cross-video audio验证；同步`__all__`、API Map、Contract/语言向量与全量测试，不保留兼容字段或fallback。
+4. 产品闭环：通过正式`movix`入口验证linked A/V共同编辑/组合显示、unlink前后声音一致、audio-only/独立audio、零/一贡献，以及多贡献缺mixer时Preview/Export明确阻塞。
+
+只有步骤3完成后才能宣称独立音频代码路径已实现；只有步骤4完成后才能宣称对应Product场景完成。本次接受登记只完成设计一致性，不授权上述实施。
