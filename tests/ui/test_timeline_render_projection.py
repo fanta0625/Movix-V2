@@ -35,6 +35,7 @@ def _owner_publish_kwargs(
     runtime_revision: int = 0,
     selected_clip_ids: tuple[str, ...] = (),
     primary_clip_id: str | None = None,
+    playhead: Time | None = None,
     runtime_id: str = "runtime-1",
     expected_renderer_epoch: int | None = None,
     expected_render_generation: int | None = None,
@@ -51,6 +52,7 @@ def _owner_publish_kwargs(
         "selection_correlation": selection_correlation,
         "selected_clip_ids": selected_clip_ids,
         "primary_clip_id": primary_clip_id,
+        "playhead": playhead,
         "expected_renderer_epoch": (
             owner.renderer_epoch
             if expected_renderer_epoch is None
@@ -153,9 +155,18 @@ def test_render_snapshot_is_immutable_leaf_only_and_has_no_domain_leaks() -> Non
             "audio_media_state",
             "z_order",
         },
+        "_TimelineRenderPlayhead": {
+            "line_geometry",
+            "handle_geometry",
+            "label",
+            "theme_token",
+            "temporal_token",
+            "z_order",
+        },
         "_TimelineRenderSnapshot": {
             "content_width",
             "content_height",
+            "playhead",
             "ruler",
             "tracks",
             "ticks",
@@ -230,6 +241,139 @@ def test_render_snapshot_is_immutable_leaf_only_and_has_no_domain_leaks() -> Non
         )
 
     assert_leaf_payload(snapshot, ("snapshot",))
+
+
+def test_playhead_projection_covers_zero_middle_eos_and_after_eos() -> None:
+    view_model = _linked_view_model()
+    middle = Time.seconds(view_model.duration.to_fraction() / 2)
+    cases = (
+        (Time.zero(), "before_eos"),
+        (middle, "before_eos"),
+        (view_model.duration, "at_eos"),
+        (view_model.duration + Time.seconds(1), "after_eos"),
+    )
+
+    for playhead, temporal_token in cases:
+        snapshot = _TimelineRenderProjection(
+            view_model,
+            playhead=playhead,
+        ).snapshot
+        visual = snapshot.playhead
+        expected_x = playhead.to_fraction() * view_model.pixels_per_second
+        assert visual.temporal_token == temporal_token
+        assert visual.line_geometry.x == expected_x
+        assert visual.line_geometry.height == snapshot.content_height
+        assert visual.handle_geometry.x == expected_x - 6
+        assert visual.label == projection_module._format_time_label(playhead)
+        assert visual.theme_token == "playhead"
+        assert visual.z_order > 10
+
+    after = _TimelineRenderProjection(
+        view_model,
+        playhead=view_model.duration + Time.seconds(1),
+    ).snapshot
+    assert after.content_width == view_model.content_width
+
+
+def test_negative_playhead_rejects_publication_without_mutating_owner() -> None:
+    view_model = _linked_view_model()
+    owner = _TimelineRenderProjectionOwner(
+        tab_id="tab-1",
+        session_id="session-1",
+        runtime_id="runtime-1",
+        runtime_generation=0,
+    )
+    initial = _publish_owner_view_model(owner, view_model)
+    assert initial is not None
+    before = (
+        owner.projection,
+        owner.envelope,
+        owner.render_generation,
+        owner.viewport_revision,
+    )
+
+    assert (
+        owner.publish_selection(
+            **_owner_publish_kwargs(
+                owner,
+                playhead=Time.seconds(-1),
+                runtime_revision=1,
+            )
+        )
+        is None
+    )
+    assert (
+        owner.publish_view_model(
+            view_model,
+            **_owner_publish_kwargs(
+                owner,
+                playhead=Time.seconds(-1),
+                runtime_revision=1,
+            )
+        )
+        is None
+    )
+    assert (
+        owner.projection,
+        owner.envelope,
+        owner.render_generation,
+        owner.viewport_revision,
+    ) == before
+
+
+def test_selection_and_viewport_publications_retain_one_playhead_visual() -> None:
+    view_model = _linked_view_model()
+    middle = Time.seconds(view_model.duration.to_fraction() / 2)
+    owner = _TimelineRenderProjectionOwner(
+        tab_id="tab-1",
+        session_id="session-1",
+        runtime_id="runtime-1",
+        runtime_generation=0,
+    )
+    initial = _publish_owner_view_model(owner, view_model, playhead=middle)
+    assert initial is not None
+
+    selected = owner.publish_selection(
+        **_owner_publish_kwargs(
+            owner,
+            playhead=middle,
+            selection_correlation="selection-1",
+            runtime_revision=1,
+            selected_clip_ids=("clip-video-left",),
+            primary_clip_id="clip-video-left",
+        )
+    )
+    assert selected is not None
+    assert selected.snapshot.playhead is initial.snapshot.playhead
+    assert selected.snapshot.playhead.temporal_token == "before_eos"
+
+    payload = _viewport_payload()
+    changed = owner.publish_viewport(
+        payload,
+        tab_id=selected.tab_id,
+        session_id=selected.session_id,
+        runtime_id=selected.runtime_id,
+        runtime_generation=selected.runtime_generation,
+        current_tab_id="tab-1",
+        base_viewport_revision=selected.viewport_revision,
+        expected_renderer_epoch=selected.renderer_epoch,
+        expected_render_generation=selected.render_generation,
+    )
+    assert changed is not None
+    assert changed.snapshot.playhead is selected.snapshot.playhead
+    assert changed.snapshot.playhead == initial.snapshot.playhead
+
+    after = owner.publish_selection(
+        **_owner_publish_kwargs(
+            owner,
+            playhead=view_model.duration + Time.seconds(1),
+            selection_correlation="selection-2",
+            runtime_revision=2,
+        )
+    )
+    assert after is not None
+    assert after.snapshot.playhead.temporal_token == "after_eos"
+    assert after.snapshot.playhead is owner.projection.snapshot.playhead
 
 
 def test_projection_keys_are_unique_stable_and_resolve_exactly() -> None:
@@ -987,6 +1131,9 @@ def test_timeline_scene_consumes_current_envelope_without_view_model_storage(
     } == {"clip-video-left", "clip-audio-left"}
     assert scene._grid_item is not None
     assert scene._grid_item._snapshot is envelope.snapshot
+    assert scene._playhead_item is not None
+    assert scene._playhead_item._visual is envelope.snapshot.playhead
+    assert scene._playhead_item.zValue() == envelope.snapshot.playhead.z_order
     assert scene._projection is owner.projection
     assert scene._projection is not None
     rendered_clips_by_id = {
@@ -1026,6 +1173,49 @@ def test_timeline_scene_consumes_current_envelope_without_view_model_storage(
             if item.is_clip_selected
         ),
     ) == before
+    scene._revoke_render_envelope()
+
+
+def test_timeline_scene_draws_after_eos_playhead_without_changing_viewport_width(
+    qt_application: object,
+) -> None:
+    pytest.importorskip("PySide6")
+    from PySide6.QtGui import QColor, QImage, QPainter
+    from movix.ui.qt.timeline_scene import TimelineScene
+
+    del qt_application
+    view_model = _linked_view_model()
+    after = view_model.duration + Time.seconds(1)
+    owner = _TimelineRenderProjectionOwner(
+        tab_id="tab-1",
+        session_id="session-1",
+        runtime_id="runtime-1",
+        runtime_generation=0,
+    )
+    envelope = _publish_owner_view_model(owner, view_model, playhead=after)
+    assert envelope is not None
+
+    scene = TimelineScene()
+    scene._set_render_owner(owner)
+    assert scene._set_render_envelope(envelope)
+    assert scene._playhead_item is not None
+    assert scene._playhead_item._visual.temporal_token == "after_eos"
+    content_origin_x, _ = scene._content_origin
+    assert scene.sceneRect().right() > float(
+        content_origin_x + envelope.snapshot.content_width
+    )
+
+    image = QImage(800, 320, QImage.Format.Format_ARGB32)
+    background = QColor("#010101")
+    image.fill(background)
+    painter = QPainter(image)
+    scene._playhead_item.paint(painter, None)
+    painter.end()
+    assert any(
+        image.pixelColor(x, y) != background
+        for x in range(image.width())
+        for y in range(image.height())
+    )
     scene._revoke_render_envelope()
 
 

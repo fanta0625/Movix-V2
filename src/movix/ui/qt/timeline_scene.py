@@ -7,7 +7,7 @@ from typing import Final
 
 try:
     from PySide6.QtCore import QPointF, QRectF, Qt, Signal
-    from PySide6.QtGui import QBrush, QColor, QFont, QPainter, QPen, QTransform
+    from PySide6.QtGui import QBrush, QColor, QFont, QPainter, QPen
     from PySide6.QtWidgets import (
         QGraphicsItem,
         QGraphicsScene,
@@ -31,6 +31,7 @@ from movix.ui.viewmodel._timeline_render_projection import (
     _TimelineRenderClip,
     _TimelineRenderEnvelope,
     _TimelineRenderPair,
+    _TimelineRenderPlayhead,
     _TimelineRenderProjection,
     _TimelineRenderProjectionOwner,
     _TimelineRenderSnapshot,
@@ -45,6 +46,7 @@ SCENE_MARGIN: Final[int] = 16
 CLIP_INSET: Final[int] = 6
 MIN_CLIP_WIDTH: Final[float] = 1.0
 TRIM_HANDLE_WIDTH: Final[float] = 8.0
+_PLAYHEAD_LABEL_RESERVE: Final[Fraction] = Fraction(112, 1)
 
 _Z_SELECTED_CLIP: Final[int] = 20
 
@@ -307,6 +309,103 @@ class _TimelineGridItem(QGraphicsItem):
         painter.restore()
 
 
+class _TimelinePlayheadItem(QGraphicsItem):
+    """Paint one immutable playhead leaf visual above grid and clips."""
+
+    def __init__(
+        self,
+        visual: _TimelineRenderPlayhead,
+        *,
+        timeline_left: float,
+        timeline_top: float,
+        tokens: _SemanticThemeTokens,
+    ) -> None:
+        super().__init__()
+        self._visual = visual
+        self._timeline_left = timeline_left
+        self._timeline_top = timeline_top
+        self._tokens = tokens
+        self._bounds = self._build_bounds()
+        self.setZValue(visual.z_order)
+        _disable_item_mouse_events(self)
+
+    def boundingRect(self) -> QRectF:
+        return self._bounds
+
+    def paint(
+        self,
+        painter: QPainter,
+        option: object,
+        widget: object | None = None,
+    ) -> None:
+        del option, widget
+        line = self._geometry_rect(self._visual.line_geometry)
+        handle = self._geometry_rect(self._visual.handle_geometry)
+        color = QColor(_theme_color(self._tokens, self._visual.theme_token))
+
+        painter.save()
+        line_pen = QPen(
+            color,
+            max(1.0, _fraction_to_float(self._visual.line_geometry.width)),
+        )
+        line_pen.setStyle(_playhead_line_style(self._visual.temporal_token))
+        painter.setPen(line_pen)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        center_x = (line.left() + line.right()) / 2
+        painter.drawLine(
+            QPointF(center_x, line.top()),
+            QPointF(center_x, line.bottom()),
+        )
+
+        handle_pen = QPen(color, 1)
+        if self._visual.temporal_token == "after_eos":
+            handle_pen.setStyle(Qt.PenStyle.DashLine)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+        else:
+            handle_pen.setStyle(Qt.PenStyle.SolidLine)
+            painter.setBrush(QBrush(color))
+        painter.setPen(handle_pen)
+        painter.drawRect(handle)
+        if self._visual.temporal_token == "at_eos":
+            painter.drawLine(
+                QPointF(handle.left(), handle.bottom()),
+                QPointF(handle.right(), handle.bottom()),
+            )
+
+        _paint_text(
+            painter,
+            self._visual.label,
+            x=handle.right() + 4,
+            y=self._timeline_top + 4,
+            color=QColor(self._tokens.text_primary),
+            point_size=8,
+            bold=True,
+        )
+        painter.restore()
+
+    def _geometry_rect(self, geometry: _PixelGeometry) -> QRectF:
+        return QRectF(
+            self._timeline_left + _fraction_to_float(geometry.x),
+            self._timeline_top + _fraction_to_float(geometry.y),
+            max(1.0, _fraction_to_float(geometry.width)),
+            max(1.0, _fraction_to_float(geometry.height)),
+        )
+
+    def _build_bounds(self) -> QRectF:
+        line = self._geometry_rect(self._visual.line_geometry)
+        handle = self._geometry_rect(self._visual.handle_geometry)
+        return line.united(handle).adjusted(
+            -2,
+            -2,
+            _fraction_to_float(_PLAYHEAD_LABEL_RESERVE),
+            2,
+        )
+
+    def _apply_semantic_theme_tokens(self, tokens: _SemanticThemeTokens) -> None:
+        self._tokens = tokens
+        self.update()
+
+
 class _TimelineClipItem(QGraphicsItem):
     """Rendered Clip block with a Core Clip ID for UI selection only."""
 
@@ -512,6 +611,7 @@ class TimelineScene(QGraphicsScene):
         self._projection: _TimelineRenderProjection | None = None
         self._clip_items: dict[EntityId, _TimelineClipItem] = {}
         self._grid_item: _TimelineGridItem | None = None
+        self._playhead_item: _TimelinePlayheadItem | None = None
         self._selected_clip_id: EntityId | None = None
         self._drag_state: _DragState | None = None
         self._last_move_intent: MoveClipIntent | None = None
@@ -662,9 +762,7 @@ class TimelineScene(QGraphicsScene):
         self._render(emit_selection=False)
 
     def select_at(self, scene_pos: QPointF) -> EntityId | None:
-        clip_item = _clip_item_from_graphics_item(
-            self.itemAt(scene_pos, QTransform())
-        )
+        clip_item = self._clip_item_at(scene_pos)
         if clip_item is None:
             self.clear_clip_selection()
             return None
@@ -730,9 +828,7 @@ class TimelineScene(QGraphicsScene):
         self._last_trim_start_intent = None
         self._last_trim_end_intent = None
         self._has_handled_left_press = True
-        clip_item = _clip_item_from_graphics_item(
-            self.itemAt(scene_pos, QTransform())
-        )
+        clip_item = self._clip_item_at(scene_pos)
         if clip_item is None:
             self.clear_clip_selection()
             return True
@@ -757,6 +853,12 @@ class TimelineScene(QGraphicsScene):
             )
         )
         return True
+
+    def _clip_item_at(self, scene_pos: QPointF) -> _TimelineClipItem | None:
+        for item in reversed(tuple(self._clip_items.values())):
+            if item.sceneBoundingRect().contains(scene_pos):
+                return item
+        return None
 
     def handle_mouse_move(self, scene_pos: QPointF) -> bool:
         drag_state = self._drag_state
@@ -840,6 +942,8 @@ class TimelineScene(QGraphicsScene):
         if self._grid_item is not None:
             self._grid_item._tokens = tokens
             self._grid_item.update()
+        if self._playhead_item is not None:
+            self._playhead_item._apply_semantic_theme_tokens(tokens)
         for item in self._clip_items.values():
             item._apply_semantic_theme_tokens(tokens)
         self._request_repaint()
@@ -878,6 +982,7 @@ class TimelineScene(QGraphicsScene):
         self.clear()
         self._clip_items.clear()
         self._grid_item = None
+        self._playhead_item = None
         self._last_move_intent = None
         self._last_trim_start_intent = None
         self._last_trim_end_intent = None
@@ -888,7 +993,21 @@ class TimelineScene(QGraphicsScene):
             return
 
         snapshot = projection.snapshot
-        content_width = _fraction_to_float(snapshot.content_width)
+        playhead_right = max(
+            snapshot.playhead.line_geometry.x
+            + snapshot.playhead.line_geometry.width,
+            snapshot.playhead.handle_geometry.x
+            + snapshot.playhead.handle_geometry.width,
+        )
+        visual_content_width = max(
+            snapshot.content_width,
+            playhead_right + (
+                _PLAYHEAD_LABEL_RESERVE
+                if snapshot.playhead.temporal_token == "after_eos"
+                else Fraction(0)
+            ),
+        )
+        content_width = _fraction_to_float(visual_content_width)
         content_height = _fraction_to_float(snapshot.content_height)
         content_origin_x, content_origin_y = self._content_origin
         timeline_left = _fraction_to_float(content_origin_x)
@@ -910,6 +1029,11 @@ class TimelineScene(QGraphicsScene):
             projection,
             timeline_left,
             timeline_top,
+        )
+        self._add_playhead(
+            snapshot.playhead,
+            timeline_left=timeline_left,
+            timeline_top=timeline_top,
         )
 
     def _add_grid_layer(
@@ -965,6 +1089,22 @@ class TimelineScene(QGraphicsScene):
             )
             self._clip_items[clip_id] = item
             self.addItem(item)
+
+    def _add_playhead(
+        self,
+        visual: _TimelineRenderPlayhead,
+        *,
+        timeline_left: float,
+        timeline_top: float,
+    ) -> None:
+        item = _TimelinePlayheadItem(
+            visual,
+            timeline_left=timeline_left,
+            timeline_top=timeline_top,
+            tokens=self._semantic_theme_tokens,
+        )
+        self._playhead_item = item
+        self.addItem(item)
 
     def _cancel_drag_feedback(self) -> None:
         drag_state = self._drag_state
@@ -1105,18 +1245,18 @@ def _theme_color(tokens: _SemanticThemeTokens, theme_token: str) -> str:
     return color
 
 
+def _playhead_line_style(temporal_token: str) -> Qt.PenStyle:
+    if temporal_token == "before_eos":
+        return Qt.PenStyle.SolidLine
+    if temporal_token == "at_eos":
+        return Qt.PenStyle.DashLine
+    if temporal_token == "after_eos":
+        return Qt.PenStyle.DotLine
+    raise ValueError(f"Unknown playhead temporal token: {temporal_token}")
+
+
 def _track_kind_label(kind: str) -> str:
     return kind.removesuffix("_track").upper()
-
-
-def _clip_item_from_graphics_item(
-    item: QGraphicsItem | None,
-) -> _TimelineClipItem | None:
-    while item is not None:
-        if isinstance(item, _TimelineClipItem):
-            return item
-        item = item.parentItem()
-    return None
 
 
 __all__ = [

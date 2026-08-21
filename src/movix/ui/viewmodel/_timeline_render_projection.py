@@ -1,13 +1,13 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from fractions import Fraction
 from typing import Final
 
 from movix.core import EntityId, Time, TimeRange
 
 from .time_mapping import pixel_x_to_time
-from .timeline import ClipKind, ClipView, TimelineViewModel
+from .timeline import ClipKind, ClipView, TimelineViewModel, _format_time_label
 
 
 TIMELINE_GUTTER_WIDTH: Final[int] = 128
@@ -17,6 +17,11 @@ _LABEL_LIMIT: Final[int] = 80
 _LINKED_PAIR_COMBINED_CUE: Final[str] = "combined_frame"
 _LINKED_PAIR_QUIET_CUE: Final[str] = "quiet_marker"
 _MEDIA_PLACEHOLDER_STATE: Final[str] = "placeholder"
+_PLAYHEAD_THEME_TOKEN: Final[str] = "playhead"
+_PLAYHEAD_Z_ORDER: Final[int] = 30
+_PLAYHEAD_TEMPORAL_TOKENS: Final[frozenset[str]] = frozenset(
+    {"before_eos", "at_eos", "after_eos"}
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -87,9 +92,26 @@ class _TimelineRenderPair:
 
 
 @dataclass(frozen=True, slots=True)
+class _TimelineRenderPlayhead:
+    """Leaf-only playhead visual projected from one per-tab runtime Time."""
+
+    line_geometry: _PixelGeometry
+    handle_geometry: _PixelGeometry
+    label: str
+    theme_token: str
+    temporal_token: str
+    z_order: int
+
+    def __post_init__(self) -> None:
+        if self.temporal_token not in _PLAYHEAD_TEMPORAL_TOKENS:
+            raise ValueError("playhead temporal_token is not supported")
+
+
+@dataclass(frozen=True, slots=True)
 class _TimelineRenderSnapshot:
     content_width: Fraction
     content_height: Fraction
+    playhead: _TimelineRenderPlayhead
     ruler: _TimelineRenderRuler
     tracks: tuple[_TimelineRenderTrack, ...]
     ticks: tuple[_TimelineRenderTick, ...]
@@ -206,17 +228,28 @@ class _TimelineRenderProjection:
 
     __slots__ = (
         "_clip_ids_by_visual_key",
+        "_duration",
         "_edit_rate",
+        "_playhead",
         "_pixels_per_second",
         "_snapshot",
         "_visual_keys_by_clip_id",
     )
 
-    def __init__(self, view_model: TimelineViewModel) -> None:
+    def __init__(
+        self,
+        view_model: TimelineViewModel,
+        *,
+        playhead: Time | None = None,
+    ) -> None:
         if not isinstance(view_model, TimelineViewModel):
             raise TypeError("view_model must be a TimelineViewModel")
         self._pixels_per_second = view_model.pixels_per_second
         self._edit_rate = view_model.edit_rate
+        self._duration = view_model.duration
+        self._playhead = _validate_playhead(
+            Time.zero() if playhead is None else playhead
+        )
         self._clip_ids_by_visual_key: dict[str, EntityId] = {}
         self._visual_keys_by_clip_id: dict[EntityId, str] = {}
         self._snapshot = self._build_snapshot(view_model)
@@ -224,6 +257,30 @@ class _TimelineRenderProjection:
     @property
     def snapshot(self) -> _TimelineRenderSnapshot:
         return self._snapshot
+
+    def _with_playhead(self, playhead: Time) -> _TimelineRenderProjection:
+        resolved_playhead = _validate_playhead(playhead)
+        if resolved_playhead == self._playhead:
+            return self
+
+        projection = object.__new__(type(self))
+        projection._pixels_per_second = self._pixels_per_second
+        projection._edit_rate = self._edit_rate
+        projection._duration = self._duration
+        projection._playhead = resolved_playhead
+        projection._clip_ids_by_visual_key = dict(self._clip_ids_by_visual_key)
+        projection._visual_keys_by_clip_id = dict(self._visual_keys_by_clip_id)
+        projection._snapshot = replace(
+            self._snapshot,
+            playhead=_build_playhead_visual(
+                resolved_playhead,
+                duration=self._duration,
+                pixels_per_second=self._pixels_per_second,
+                content_height=self._snapshot.content_height,
+                ruler_height=self._snapshot.ruler.geometry.height,
+            ),
+        )
+        return projection
 
     def _resolve_clip_id(self, visual_key: str) -> EntityId:
         if not isinstance(visual_key, str):
@@ -373,6 +430,13 @@ class _TimelineRenderProjection:
         return _TimelineRenderSnapshot(
             content_width=content_width,
             content_height=content_height,
+            playhead=_build_playhead_visual(
+                self._playhead,
+                duration=view_model.duration,
+                pixels_per_second=view_model.pixels_per_second,
+                content_height=content_height,
+                ruler_height=Fraction(view_model.ruler_height),
+            ),
             ruler=ruler,
             tracks=tracks,
             ticks=ticks,
@@ -505,6 +569,7 @@ class _TimelineRenderProjectionOwner:
         self,
         view_model: TimelineViewModel,
         *,
+        playhead: Time | None = None,
         tab_id: str,
         session_id: str,
         runtime_id: str,
@@ -521,7 +586,14 @@ class _TimelineRenderProjectionOwner:
     ) -> _TimelineRenderEnvelope | None:
         if not isinstance(view_model, TimelineViewModel):
             raise TypeError("view_model must be a TimelineViewModel")
-        projection = _TimelineRenderProjection(view_model)
+        try:
+            resolved_playhead = _requested_playhead(playhead, self._projection)
+        except ValueError:
+            return None
+        projection = _TimelineRenderProjection(
+            view_model,
+            playhead=resolved_playhead,
+        )
         return self._publish(
             projection=projection,
             tab_id=tab_id,
@@ -610,6 +682,7 @@ class _TimelineRenderProjectionOwner:
     def publish_selection(
         self,
         *,
+        playhead: Time | None = None,
         tab_id: str,
         session_id: str,
         runtime_id: str,
@@ -626,6 +699,12 @@ class _TimelineRenderProjectionOwner:
     ) -> _TimelineRenderEnvelope | None:
         projection = self._projection
         if projection is None:
+            return None
+        try:
+            projection = projection._with_playhead(
+                _requested_playhead(playhead, projection)
+            )
+        except ValueError:
             return None
         return self._publish(
             projection=projection,
@@ -851,6 +930,63 @@ def _selection_payload(
         tuple(selected_visual_keys),
         primary_visual_key,
         tuple(linked_pair_keys),
+    )
+
+
+def _requested_playhead(
+    playhead: Time | None,
+    current_projection: _TimelineRenderProjection | None,
+) -> Time:
+    if playhead is None:
+        return (
+            Time.zero()
+            if current_projection is None
+            else current_projection._playhead
+        )
+    return _validate_playhead(playhead)
+
+
+def _validate_playhead(playhead: Time) -> Time:
+    if not isinstance(playhead, Time):
+        raise TypeError("playhead must be a Time")
+    if playhead < Time.zero():
+        raise ValueError("playhead must not be negative")
+    return playhead
+
+
+def _build_playhead_visual(
+    playhead: Time,
+    *,
+    duration: Time,
+    pixels_per_second: int,
+    content_height: Fraction,
+    ruler_height: Fraction,
+) -> _TimelineRenderPlayhead:
+    temporal_token = (
+        "before_eos"
+        if playhead < duration
+        else "at_eos"
+        if playhead == duration
+        else "after_eos"
+    )
+    x = playhead.to_fraction() * pixels_per_second
+    return _TimelineRenderPlayhead(
+        line_geometry=_PixelGeometry(
+            x=x,
+            y=Fraction(0),
+            width=Fraction(2),
+            height=content_height,
+        ),
+        handle_geometry=_PixelGeometry(
+            x=x - Fraction(6),
+            y=Fraction(0),
+            width=Fraction(12),
+            height=min(Fraction(12), max(Fraction(1), ruler_height)),
+        ),
+        label=_format_time_label(playhead),
+        theme_token=_PLAYHEAD_THEME_TOKEN,
+        temporal_token=temporal_token,
+        z_order=_PLAYHEAD_Z_ORDER,
     )
 
 

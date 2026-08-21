@@ -1455,6 +1455,168 @@ def test_timeline_selection_publishes_one_tab_envelope_and_revokes_on_close(
     _dispose_window(window, app)
 
 
+def test_timeline_render_projects_router_playhead_without_project_mutation(
+    tmp_path: Path,
+) -> None:
+    app = _app()
+    from movix.ui.qt import WorkspaceWindow
+
+    window = WorkspaceWindow()
+    assert window.new_project((tmp_path / "playhead-projection.movix").resolve()) is not None
+    tab = window.workspace.observe().tabs[0]
+    runtime = window._tabs_by_id[tab.tab_id]
+    initial = runtime.render_owner.envelope
+    assert initial is not None
+    session = window.workspace.get_project_session(
+        tab_id=tab.tab_id,
+        session_id=tab.session_id,
+    )
+    before = session.observe()
+    before_project = create_project_semantic_snapshot(before.project)
+    before_generation = initial.render_generation
+
+    target = window._target_for_tab(tab)
+    window._command_router.update_interaction(
+        target=target,
+        playhead=Time.seconds(1),
+    )
+    tab = window.workspace.observe().tabs[0]
+    assert window._publish_timeline_render(runtime, tab)
+    envelope = runtime.render_owner.envelope
+    assert envelope is not None
+    assert envelope.render_generation == before_generation + 1
+    assert envelope.snapshot.playhead.label == "1s"
+    assert envelope.snapshot.playhead.temporal_token == "after_eos"
+    assert runtime.view.timeline_scene._playhead_item is not None
+    assert (
+        runtime.view.timeline_scene._playhead_item._visual
+        is envelope.snapshot.playhead
+    )
+
+    after = session.observe()
+    assert create_project_semantic_snapshot(after.project) == before_project
+    assert after.editing.history == before.editing.history
+    assert after.state.project_revision == before.state.project_revision
+    assert after.state.is_dirty == before.state.is_dirty
+    _dispose_window(window, app)
+
+
+def test_preview_seek_callback_projects_accepted_video_time_to_timeline(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app = _app()
+    from movix.core import FrameRate, ProgramCanvas, ProgramSettings
+    from movix.ui.qt import WorkspaceWindow
+    from movix.ui.qt._workspace_preview import PyAVVideoDecoderAdapter
+
+    monkeypatch.setattr(
+        PyAVVideoDecoderAdapter,
+        "request",
+        lambda _decoder, _request: None,
+    )
+
+    settings = ProgramSettings(
+        FrameRate(25),
+        ProgramCanvas(1_920, 1_080, Fraction(1, 1)),
+    )
+    window = WorkspaceWindow()
+    path_a = _media_ready_video_compiled_path(
+        tmp_path / "seek-owner-a.movix",
+        project_id="project-seek-owner-a",
+        sequence_id="sequence-seek-owner-a",
+        program_settings=settings,
+    )
+    path_b = _media_ready_video_compiled_path(
+        tmp_path / "seek-owner-b.movix",
+        project_id="project-seek-owner-b",
+        sequence_id="sequence-seek-owner-b",
+        program_settings=settings,
+    )
+    assert window.open_project(path_a) is not None
+    assert window.open_project(path_b) is not None
+
+    tab_a, tab_b = window.workspace.observe().tabs
+    runtime_a = window._tabs_by_id[tab_a.tab_id]
+    runtime_b = window._tabs_by_id[tab_b.tab_id]
+    preview_a = runtime_a.preview_runtime
+    preview_b = runtime_b.preview_runtime
+    assert preview_a is not None and preview_b is not None
+    _wait_until(lambda: preview_a.coordinator is not None)
+    _wait_until(lambda: preview_b.coordinator is not None)
+    window.tab_widget.setCurrentWidget(runtime_a.page)
+    app.processEvents()
+
+    session_a = window.workspace.get_project_session(
+        tab_id=tab_a.tab_id,
+        session_id=tab_a.session_id,
+    )
+    before = session_a.observe()
+    before_project = create_project_semantic_snapshot(before.project)
+    requested = Time(1_001, 1_000)
+
+    runtime_a.preview_panel.seek_requested.emit(requested)
+    app.processEvents()
+
+    accepted = preview_a.observe_preview()
+    assert accepted.video_time == Time.seconds(1)
+    assert accepted.video_time != requested
+    command_projection = window._command_router._projection.tab_projection(
+        window._target_for_tab(tab_a)
+    )
+    assert command_projection is not None
+    assert command_projection.playhead == accepted.video_time
+    envelope = runtime_a.render_owner.envelope
+    assert envelope is not None
+    assert envelope.snapshot.playhead.label == "1s"
+    assert runtime_a.view.timeline_scene._playhead_item is not None
+    assert (
+        runtime_a.view.timeline_scene._playhead_item._visual
+        is envelope.snapshot.playhead
+    )
+
+    after = session_a.observe()
+    assert create_project_semantic_snapshot(after.project) == before_project
+    assert after.editing.history == before.editing.history
+    assert after.state.project_revision == before.state.project_revision
+    assert after.state.is_dirty == before.state.is_dirty
+    assert runtime_a.project_revision == before.state.project_revision
+
+    a_observation_before_stale = preview_a.observe_preview()
+    a_envelope_before_stale = runtime_a.render_owner.envelope
+    b_observation_before_stale = preview_b.observe_preview()
+    b_envelope_before_stale = runtime_b.render_owner.envelope
+    window.tab_widget.setCurrentWidget(runtime_b.page)
+    app.processEvents()
+
+    runtime_a.preview_panel.seek_requested.emit(Time.seconds(2))
+    app.processEvents()
+
+    assert (
+        preview_a.observe_preview().video_time
+        == a_observation_before_stale.video_time
+    )
+    assert preview_a.observe_preview().runtime_generation == (
+        a_observation_before_stale.runtime_generation
+    )
+    assert runtime_a.render_owner.envelope is a_envelope_before_stale
+    assert (
+        preview_b.observe_preview().video_time
+        == b_observation_before_stale.video_time
+    )
+    assert preview_b.observe_preview().runtime_generation == (
+        b_observation_before_stale.runtime_generation
+    )
+    assert runtime_b.render_owner.envelope is b_envelope_before_stale
+    stale_after = session_a.observe()
+    assert create_project_semantic_snapshot(stale_after.project) == before_project
+    assert stale_after.editing.history == before.editing.history
+    assert stale_after.state.project_revision == before.state.project_revision
+    assert stale_after.state.is_dirty == before.state.is_dirty
+    assert runtime_a.project_revision == before.state.project_revision
+    _dispose_window(window, app)
+
+
 def test_timeline_press_reacquires_item_after_selection_envelope_rebuild(
     tmp_path: Path,
 ) -> None:
