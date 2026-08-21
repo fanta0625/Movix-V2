@@ -76,7 +76,6 @@ class _TimelineRenderPair:
     geometry: _PixelGeometry
     video_geometry: _PixelGeometry
     audio_geometry: _PixelGeometry
-    time_range: TimeRange
     visual_key: str
     video_visual_key: str
     audio_visual_key: str
@@ -422,7 +421,6 @@ def _build_render_pair(
         geometry=pair_geometry,
         video_geometry=video_geometry,
         audio_geometry=audio_geometry,
-        time_range=TimeRange(video_clip.start, video_clip.duration),
         visual_key=pair_key,
         video_visual_key=video_render.visual_key,
         audio_visual_key=audio_render.visual_key,

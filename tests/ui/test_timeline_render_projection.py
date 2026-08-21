@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import inspect
-from dataclasses import FrozenInstanceError, fields, replace
+from dataclasses import FrozenInstanceError, fields, is_dataclass, replace
 from fractions import Fraction
 
 import pytest
@@ -92,7 +92,7 @@ def _viewport_payload(
     )
 
 
-def test_render_snapshot_is_immutable_and_does_not_expose_core_identity() -> None:
+def test_render_snapshot_is_immutable_leaf_only_and_has_no_domain_leaks() -> None:
     view_model = _linked_view_model()
     projection = _TimelineRenderProjection(view_model)
     snapshot = projection.snapshot
@@ -104,40 +104,132 @@ def test_render_snapshot_is_immutable_and_does_not_expose_core_identity() -> Non
     with pytest.raises(FrozenInstanceError):
         snapshot.pairs[0].pairing_cue = "changed"
 
-    forbidden_fields = {
-        "id",
-        "timeline_id",
-        "track_id",
-        "av_link_id",
-        "linked_partner_clip_id",
-        "asset_id",
-        "stream_id",
-        "source_range",
-        "timeline_range",
+    expected_fields = {
+        "_PixelGeometry": {"x", "y", "width", "height"},
+        "_TimelineRenderRuler": {
+            "geometry",
+            "label",
+            "visual_kind",
+            "theme_token",
+            "visual_key",
+            "z_order",
+        },
+        "_TimelineRenderTrack": {
+            "geometry",
+            "label",
+            "visual_kind",
+            "theme_token",
+            "visual_key",
+            "z_order",
+        },
+        "_TimelineRenderTick": {
+            "geometry",
+            "label",
+            "visual_kind",
+            "theme_token",
+            "visual_key",
+            "z_order",
+        },
+        "_TimelineRenderClip": {
+            "geometry",
+            "label",
+            "visual_kind",
+            "theme_token",
+            "visual_key",
+            "linked_pair_key",
+            "member_role",
+            "z_order",
+        },
+        "_TimelineRenderPair": {
+            "geometry",
+            "video_geometry",
+            "audio_geometry",
+            "visual_key",
+            "video_visual_key",
+            "audio_visual_key",
+            "is_adjacent",
+            "pairing_cue",
+            "video_media_state",
+            "audio_media_state",
+            "z_order",
+        },
+        "_TimelineRenderSnapshot": {
+            "content_width",
+            "content_height",
+            "ruler",
+            "tracks",
+            "ticks",
+            "clips",
+            "pairs",
+        },
     }
-    render_values = (
-        snapshot.ruler,
-        *snapshot.tracks,
-        *snapshot.ticks,
-        *snapshot.clips,
-        *snapshot.pairs,
-    )
-    for value in render_values:
-        assert not forbidden_fields.intersection(
-            field.name for field in fields(value)
+    domain_identity_values = {
+        view_model.timeline_id,
+        *(track.id for track in view_model.tracks),
+        *(clip.id for clip in view_model.clips),
+        *(
+            clip.av_link_id
+            for clip in view_model.clips
+            if clip.av_link_id is not None
+        ),
+        *(
+            clip.linked_partner_clip_id
+            for clip in view_model.clips
+            if clip.linked_partner_clip_id is not None
+        ),
+    }
+
+    def assert_leaf_payload(value: object, path: tuple[str, ...]) -> None:
+        if is_dataclass(value) and not isinstance(value, type):
+            type_name = type(value).__name__
+            assert type_name in expected_fields, (path, type_name)
+            value_fields = fields(value)
+            assert {field.name for field in value_fields} == expected_fields[
+                type_name
+            ]
+            for field in value_fields:
+                assert_leaf_payload(
+                    getattr(value, field.name),
+                    (*path, field.name),
+                )
+            return
+        if isinstance(value, tuple):
+            for index, item in enumerate(value):
+                assert_leaf_payload(item, (*path, str(index)))
+            return
+        if isinstance(value, Fraction):
+            assert path[-1] in {
+                "x",
+                "y",
+                "width",
+                "height",
+                "content_width",
+                "content_height",
+            }, path
+            return
+        if type(value) is str:
+            assert all(
+                identity not in value for identity in domain_identity_values
+            )
+            assert "://" not in value
+            assert not value.startswith(("/", "\\"))
+            assert not (
+                len(value) >= 3
+                and value[1] == ":"
+                and value[2] in "/\\"
+            )
+            return
+        if type(value) is int:
+            assert path[-1] == "z_order", path
+            return
+        if type(value) is bool or value is None:
+            return
+        pytest.fail(
+            "render snapshot leaked non-visual value "
+            f"at {'.'.join(path)}: {type(value).__module__}.{type(value).__name__}"
         )
 
-    raw_identity = {
-        "timeline-1",
-        "track-v1",
-        "track-a1",
-        "clip-video-left",
-        "clip-audio-left",
-        "link-left",
-    }
-    rendered = repr(snapshot)
-    assert raw_identity.isdisjoint(rendered.split())
-    assert all(identity not in rendered for identity in raw_identity)
+    assert_leaf_payload(snapshot, ("snapshot",))
 
 
 def test_projection_keys_are_unique_stable_and_resolve_exactly() -> None:
@@ -219,7 +311,6 @@ def test_linked_projection_only_adds_opaque_pair_state() -> None:
     assert pair.visual_key == linked_by_key["clip-00000000"].linked_pair_key
     assert pair.video_visual_key == "clip-00000000"
     assert pair.audio_visual_key == "clip-00000001"
-    assert pair.time_range == TimeRange(Time.zero(), Time.seconds(4))
     assert pair.video_geometry == linked_by_key["clip-00000000"].geometry
     assert pair.audio_geometry == linked_by_key["clip-00000001"].geometry
     assert pair.geometry.x == min(
@@ -288,7 +379,6 @@ def test_non_adjacent_linked_projection_uses_quiet_pairing_cue() -> None:
     pair = snapshot.pairs[0]
     assert pair.is_adjacent is False
     assert pair.pairing_cue == "quiet_marker"
-    assert pair.time_range == TimeRange(Time.zero(), Time.seconds(4))
     assert pair.video_geometry.y == video_track.y
     assert pair.audio_geometry.y == moved_audio_track.y
 
@@ -897,6 +987,19 @@ def test_timeline_scene_consumes_current_envelope_without_view_model_storage(
     } == {"clip-video-left", "clip-audio-left"}
     assert scene._grid_item is not None
     assert scene._grid_item._snapshot is envelope.snapshot
+    assert scene._projection is owner.projection
+    assert scene._projection is not None
+    rendered_clips_by_id = {
+        scene._projection._resolve_clip_id(clip.visual_key): clip
+        for clip in envelope.snapshot.clips
+    }
+    assert set(scene._clip_items) == set(rendered_clips_by_id)
+    for clip_id, item in scene._clip_items.items():
+        rendered_clip = rendered_clips_by_id[clip_id]
+        assert item.visual_key == rendered_clip.visual_key
+        assert item.timeline_x == rendered_clip.geometry.x
+        assert item.timeline_width == rendered_clip.geometry.width
+        assert item.linked_pair_key == rendered_clip.linked_pair_key
     assert envelope.snapshot.pairs[0].pairing_cue == "combined_frame"
     assert {
         item.media_visual_state
