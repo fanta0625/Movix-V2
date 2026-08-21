@@ -14,6 +14,10 @@ except ModuleNotFoundError as error:
 from movix.core import Time
 from movix.app import CommandId
 from movix.ui.viewmodel import TimelineViewModel
+from movix.ui.viewmodel._timeline_render_projection import (
+    _TimelineRenderEnvelope,
+    _TimelineRenderProjectionOwner,
+)
 
 from .timeline_scene import TimelineScene
 
@@ -32,6 +36,7 @@ class TimelineView(QGraphicsView):
     ) -> None:
         super().__init__(parent)
         self._timeline_scene = TimelineScene(parent=self)
+        self._pending_render_envelope: _TimelineRenderEnvelope | None = None
         self._timeline_scene.selected_clip_id_changed.connect(
             self._forward_selected_clip_id_changed
         )
@@ -48,7 +53,29 @@ class TimelineView(QGraphicsView):
         return self._timeline_scene
 
     def set_view_model(self, view_model: TimelineViewModel) -> None:
+        pending_envelope = self._pending_render_envelope
+        self._pending_render_envelope = None
+        if pending_envelope is not None:
+            if not self._timeline_scene._set_render_envelope(pending_envelope):
+                raise RuntimeError("Timeline render envelope consumption was rejected")
+            return
         self._timeline_scene.set_view_model(view_model)
+
+    def _set_render_owner(self, owner: _TimelineRenderProjectionOwner) -> None:
+        self._timeline_scene._set_render_owner(owner)
+
+    def _stage_render_envelope(self, envelope: _TimelineRenderEnvelope) -> None:
+        if not isinstance(envelope, _TimelineRenderEnvelope):
+            raise TypeError("envelope must be a _TimelineRenderEnvelope")
+        self._pending_render_envelope = envelope
+
+    def _set_render_envelope(self, envelope: _TimelineRenderEnvelope) -> bool:
+        self._pending_render_envelope = None
+        return self._timeline_scene._set_render_envelope(envelope)
+
+    def _revoke_render_envelope(self) -> None:
+        self._pending_render_envelope = None
+        self._timeline_scene._revoke_render_envelope()
 
     def reset_zoom(self) -> None:
         self.resetTransform()

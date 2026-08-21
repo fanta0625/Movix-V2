@@ -1396,6 +1396,65 @@ def test_open_preserves_persisted_project_name_instead_of_path_stem(
     _dispose_window(reopened, app)
 
 
+def test_timeline_selection_publishes_one_tab_envelope_and_revokes_on_close(
+    tmp_path: Path,
+) -> None:
+    app = _app()
+    from movix.core import FrameRate, ProgramCanvas, ProgramSettings
+    from movix.ui.qt import WorkspaceWindow
+
+    window = WorkspaceWindow()
+    path = _media_ready_video_compiled_path(
+        tmp_path / "selection-envelope.movix",
+        project_id="project-selection-envelope",
+        sequence_id="sequence-selection-envelope",
+        program_settings=ProgramSettings(
+            FrameRate(25),
+            ProgramCanvas(1_920, 1_080, Fraction(1, 1)),
+        ),
+    )
+    opened = window.open_project(path)
+    assert opened is not None and opened.status.value == "committed"
+
+    tab = window.workspace.observe().tabs[0]
+    runtime = window._tabs_by_id[tab.tab_id]
+    owner = runtime.render_owner
+    initial = owner.envelope
+    assert initial is not None
+    assert initial.selected_visual_keys == ()
+    assert runtime.view.timeline_scene._projection is owner.projection
+
+    runtime.view.timeline_scene.select_clip("clip-v1-001")
+    app.processEvents()
+
+    envelope = owner.envelope
+    assert envelope is not None
+    assert envelope.render_generation > initial.render_generation
+    assert envelope.selected_visual_keys == ("clip-00000000",)
+    assert envelope.primary_visual_key == "clip-00000000"
+    assert envelope.selected_linked_pair_keys == ()
+    assert "clip-v1-001" not in repr(envelope)
+    assert runtime.view.timeline_scene._projection is owner.projection
+    assert runtime.view.timeline_scene.selected_clip_id == "clip-v1-001"
+
+    command_projection = window._command_router._projection.tab_projection(
+        window._target_for_tab(tab)
+    )
+    assert command_projection is not None
+    assert command_projection.interaction.selection.selected_clip_ids == (
+        "clip-v1-001",
+    )
+    assert envelope.selection_correlation == (
+        command_projection.interaction.selection.selection_correlation
+    )
+
+    assert window.close_current()
+    _wait_until(lambda: tab.tab_id not in window._tabs_by_id)
+    assert owner.envelope is None
+    assert runtime.view.timeline_scene._render_envelope is None
+    _dispose_window(window, app)
+
+
 def test_undo_redo_qactions_dispatch_once_without_coordinator_mutation(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

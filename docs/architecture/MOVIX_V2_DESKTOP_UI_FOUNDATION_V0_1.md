@@ -36,7 +36,7 @@ Foundation 设计长期 Product 锚点：
 ### 2.2 固定决定
 
 1. 使用标准 Qt Widgets 构建原生桌面结构。
-2. 不使用 QML，不自绘常见基础控件；Timeline 专用绘制仍属于既有领域 View 边界。
+2. `SUPERSEDE` 本文原先的全局“No QML”规则，仅在受限的 Timeline 专用渲染叶子范围内替换为 Qt Quick；Workspace 壳、普通控件、Monitor、Inspector、Export、Diagnostics 及其他桌面 UI 仍使用 Qt Widgets。该例外受 [Timeline Rendering Architecture](MOVIX_V2_TIMELINE_RENDERING_ARCHITECTURE_V0_1.md) 与 [ADR-0007](../adr/0007-widgets-shell-qt-quick-timeline-renderer.md) 约束，不构成当前正式 Timeline 产品路径或公共 QML 边界。
 3. Spectrum 2 是唯一可见 UI 方向；当前运行时只采用已发布 Spectrum 规范和 Movix approved token。
 4. QSS 是独立、可打包的资源，由唯一 application-level theme owner 加载。
 5. 禁止页面级内联 `setStyleSheet` 和重复颜色常量。
@@ -541,3 +541,15 @@ terminal 后的 late 异常只进入 Debug `late_discarded`，不得重试、重
 有效 admission 的 caught exception 为 `failed`；stale/closed/terminal late 只进入 Debug `terminal`、`late_discarded=true`，不进入 File/View/Details/Copy，不复活 decoder/controller、Preview state 或业务终态。冻结 admission snapshot 提供 correlation，刷新和双 tab 隔离；READY 前无 decoder/controller，失败、取消、stale、closed 不改 Project/history/dirty/revision。Entry grammar 只接受已登记 Preview family，允许 frame 文件名内部 ASCII 空格并拒绝 `=`、控制字符、非 ASCII、额外字段和结构注入。
 
 既有回流证据（本轮不重跑）为六份源码 `py_compile` 通过及五份聚焦测试合计 `247 passed`。retired admission/correlation 未显式回收，登记为 FDL-07 非阻塞资源审计风险；不宣称完整 Preview、playback、Export、Theme、FDL-07、正式入口 smoke、Linux、完整 PySide6 矩阵或发布完成。唯一下一门为尚未开始的 `001G2D`。
+
+## 19. SUPERSEDE-GLOBAL-NO-QML-FOR-TIMELINE-LEAF-001 Accepted
+
+`SUPERSEDE` 本文第 2.2 条原有的全局“No QML”表述，`WITH` 一个仅限 Timeline 渲染叶子的 Qt Quick 例外。该替换只接受设计边界，不授权当前正式 Timeline 接线、`src/**` 改动或第二生产 renderer。
+
+- Qt Widgets 继续拥有桌面壳、QMainWindow、Workspace composition、普通控件、Monitor、Inspector、Export、Diagnostics、菜单、命令入口和生命周期；Qt Quick 不得扩展为第二壳、第二 Theme owner 或第二 composition root。
+- Qt Quick/QML/QSG 只消费由 Qt-independent ViewModel/adapter 生成的不可变纯视觉投影。Core、Program、Project JSON、editing history、selection truth、viewport truth、command/Router、dirty、revision、continuation、媒体路径/字节和 raw exception 不进入 QML/QSG。
+- 当前正式 Timeline 仍是现有 Qt/QGraphics View 路线；本 Goal 只允许私有 spike 验证候选，不进行产品切换、不建立 QGraphics/Qt Quick 双跑或 fallback。
+- 生产 cutover 必须在未来单一原子批次中完成全部 consumer 接线、owner/schema/writer 不变量复核、旧 renderer 删除和完整测试；若候选失败，重新打开本决定，不增加 QGraphics fallback。
+- Product 与 Product Contract 继续保持技术中立；本节不把 Qt Quick、RHI、OpenGL、Windows GPU 或任何移动/LoongArch能力写成产品承诺。
+
+详细 owner、失败/取消/降级/隐私矩阵和替换条件见 [MOVIX_V2_TIMELINE_RENDERING_ARCHITECTURE_V0_1.md](MOVIX_V2_TIMELINE_RENDERING_ARCHITECTURE_V0_1.md) 与 [ADR-0007](../adr/0007-widgets-shell-qt-quick-timeline-renderer.md)。

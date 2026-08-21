@@ -140,6 +140,7 @@ API地图不是计划API清单、runtime manifest或数据结构大全。计划�
 | --- | --- |
 | [MOVIX_V2_WORKSPACE_COMPOSITION_ARCHITECTURE.md](architecture/MOVIX_V2_WORKSPACE_COMPOSITION_ARCHITECTURE.md) | Accepted路线B长期Workspace/per-tab composition架构 |
 | [MOVIX_V2_DESKTOP_UI_FOUNDATION_V0_1.md](architecture/MOVIX_V2_DESKTOP_UI_FOUNDATION_V0_1.md) | **Accepted；Windows Chrome D与Application Entry/Welcome Windows D当前实现门均已关闭**；004D2/004D3及`CLOSEOUT-DESKTOP-APPLICATION-ENTRY-WELCOME-WIN-001G`状态已同步。Windows是当前Desktop主门；Linux兼容、系统阴影、完整主题/平台矩阵、Desktop UI与Product仍未完成 |
+| [MOVIX_V2_TIMELINE_RENDERING_ARCHITECTURE_V0_1.md](architecture/MOVIX_V2_TIMELINE_RENDERING_ARCHITECTURE_V0_1.md) | **Accepted设计收口；Widgets壳 + Qt Quick Timeline叶子 renderer**；仅定义owner、RHI、矩阵与未来单renderer cutover，当前不接正式Timeline、不代表Product验收 |
 | [MOVIX_V2_DESKTOP_WINDOW_CHROME_V0_1.md](architecture/MOVIX_V2_DESKTOP_WINDOW_CHROME_V0_1.md) | **Accepted；004D2作为004D3最终集成的一部分接受，004D3 Accepted**；当前Windows style仅补`WS_THICKFRAME`，maximize/restore统一`ShowWindow(hwnd, 3/9)`，Qt拥有可见状态投影，DWM按状态投影，Win+Arrow/Edge Snap正式`movix`证据已通过。系统阴影、Snap Layout、fullscreen正式入口、完整平台/Product状态仍未完成 |
 | [MOVIX_V2_DESKTOP_WELCOME_RECENT_COMPACT_MENU_V0_1.md](architecture/MOVIX_V2_DESKTOP_WELCOME_RECENT_COMPACT_MENU_V0_1.md) | **Accepted设计；Compact Menu、Window Chrome 004D2/004D3与Application Entry/Welcome Windows D状态已同步**；`CLOSEOUT-DESKTOP-APPLICATION-ENTRY-WELCOME-WIN-001G = Accepted`；`REVIEW-DESIGN-LOCAL-DIAGNOSTICS-COMMAND-SURFACE-001E5 = Accepted` 保持001E4/001E4R的Diagnostics设计与历史DECIDED状态；`REVIEW-IMPL-LOCAL-DIAGNOSTICS-PRODUCT-SURFACE-001F7 = Accepted` 已登记当前根层 Diagnostics 与共享路由；Recent Projects、完整视觉/平台/Product状态仍未完成，Linux兼容属于未来统一平台门 |
 | [MOVIX_V2_SEQUENCE_PROGRAM_ARCHITECTURE.md](architecture/MOVIX_V2_SEQUENCE_PROGRAM_ARCHITECTURE.md) | Accepted Sequence/Program、统一history与semantic evaluation架构；§19接受独立音频owner/依赖、source-independent decoder、Diagnostics复用及mixer延期边界 |
@@ -160,6 +161,7 @@ API地图不是计划API清单、runtime manifest或数据结构大全。计划�
 | [ADR-0004](adr/0004-sequence-aggregate-and-shared-program-evaluation-ownership.md) | Sequence graph owner与共享Program Semantic Evaluation |
 | [ADR-0005](adr/0005-spectrum-visual-and-fluent-window-behavior-authority.md) | Spectrum 2 可见 UI、Fluent/Windows Window Chrome 行为、Qt adapter 与 Product/Movix owner 边界 |
 | [ADR-0006](adr/0006-pre-release-breaking-cutover-compatibility-policy.md) | **Accepted且仍是唯一兼容政策来源**；v0.4-only Media Admission reset及本批原子cutover已Accepted |
+| [ADR-0007](adr/0007-widgets-shell-qt-quick-timeline-renderer.md) | **Accepted设计决策**；Widgets壳、单一Qt Quick Timeline叶子、RHI非OpenGL绑定、候选比较、原子cutover与替换条件 |
 
 ADR记录长期选择、被拒绝方案、后果和替换条件，不自动授权实现。首次正式发布前的schema、fixture、example、smoke与v0.1–v0.3 Project兼容政策统一以[ADR-0006](adr/0006-pre-release-breaking-cutover-compatibility-policy.md)为唯一真实来源；旧Contract中的兼容文字只可作为历史或待supersede开发过渡，不能形成并列政策。
 

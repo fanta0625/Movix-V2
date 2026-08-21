@@ -1,0 +1,3009 @@
+{
+  "private_spike_status": "BLOCKED",
+  "common_scenegraph_synchronization_endpoint": "QQuickWindow.afterSynchronizing",
+  "common_frame_completion_endpoint": "QQuickWindow.afterFrameEnd",
+  "embedding_endpoint_match": true,
+  "embedding_performance_comparison_allowed": false,
+  "performance_comparison_block_reason": "both embeddings must PASS the exact 32/32 lifecycle and screenshot gates",
+  "preferred_candidate": null,
+  "results": [
+    {
+      "mode": "qquickwidget",
+      "status": "PASS",
+      "private_spike_status": "VERIFIED",
+      "failure_count": 0,
+      "failures": [],
+      "runtime_ms": 581.6081,
+      "projection": {
+        "kind": "fixed synthetic blocks and labels",
+        "item_count": 20,
+        "geometry_owner": "python ProjectionAdapter",
+        "qml_role": "draw incoming projection fields only",
+        "target_generation_owner": "python ProjectionAdapter",
+        "media_bytes": false,
+        "waveform": false,
+        "filmstrip": false
+      },
+      "failure_scope": {
+        "renderer_owned": [
+          "projection updates",
+          "renderer-derived requests",
+          "texture resources",
+          "QSG scenegraph resources"
+        ],
+        "independent_paths_untouched": [
+          "Preview decoder/playback",
+          "Preview",
+          "Export",
+          "audio device",
+          "export backend",
+          "output I/O"
+        ]
+      },
+      "environment": {
+        "python": "3.13.14",
+        "pyside6": "6.11.1",
+        "qt": "6.11.1",
+        "platform": "Windows-11-10.0.26200-SP0",
+        "machine": "AMD64"
+      },
+      "graphics": {
+        "graphics_api": "Direct3D11",
+        "renderer_interface_api": "Direct3D11",
+        "qt_quick_backend_env": "auto",
+        "qsg_rhi_backend_env": "auto",
+        "scenegraph_synchronization_endpoint": "QQuickWindow.afterSynchronizing",
+        "frame_completion_endpoint": "QQuickWindow.afterFrameEnd"
+      },
+      "window": {
+        "platform_name": "windows",
+        "window_visible": true,
+        "window_id": 1114322,
+        "native_window_handle": true,
+        "screen_name": "WinDisc",
+        "screen_geometry": [
+          0,
+          0,
+          1024,
+          768
+        ],
+        "logical_dpi": [
+          96.0,
+          96.0
+        ],
+        "physical_dpi": [
+          -26009.6,
+          -19507.199999999997
+        ],
+        "device_pixel_ratio": 1.0,
+        "window_size": [
+          1000,
+          620
+        ]
+      },
+      "events": {
+        "resize": 10,
+        "focus_in": 2,
+        "hover": 4,
+        "hit_test": 2,
+        "drag_start": 2,
+        "drag_proposal": 2,
+        "drag_release": 1,
+        "zoom": 1,
+        "scroll": 1,
+        "keyboard_focus": 3,
+        "focus_out": 1
+      },
+      "checks": {
+        "real_window": {
+          "passed": true,
+          "platform_name": "windows",
+          "window_visible": true,
+          "window_id": 1114322,
+          "native_window_handle": true,
+          "screen_name": "WinDisc",
+          "screen_geometry": [
+            0,
+            0,
+            1024,
+            768
+          ],
+          "logical_dpi": [
+            96.0,
+            96.0
+          ],
+          "physical_dpi": [
+            -26009.6,
+            -19507.199999999997
+          ],
+          "device_pixel_ratio": 1.0,
+          "window_size": [
+            1000,
+            620
+          ]
+        },
+        "hit_test": {
+          "passed": true,
+          "events": 2,
+          "cases": [
+            {
+              "item_index": 0,
+              "track": 0,
+              "zoom": 0.75,
+              "scroll": 0.0,
+              "point": [
+                256.5,
+                97.0
+              ],
+              "expected_identity": "synthetic-0-0",
+              "actual_identity": "synthetic-0-0",
+              "identity_match": true,
+              "target_generation": 4,
+              "sync_confirmed": true,
+              "frame_completed": true,
+              "frame_gate_match": true
+            },
+            {
+              "item_index": 6,
+              "track": 1,
+              "zoom": 1.35,
+              "scroll": 120.0,
+              "point": [
+                654.9000000000001,
+                161.0
+              ],
+              "expected_identity": "synthetic-1-1",
+              "actual_identity": "synthetic-1-1",
+              "identity_match": true,
+              "target_generation": 5,
+              "sync_confirmed": true,
+              "frame_completed": true,
+              "frame_gate_match": true
+            },
+            {
+              "item_index": 12,
+              "track": 2,
+              "zoom": 0.85,
+              "scroll": 280.0,
+              "point": [
+                357.5,
+                225.0
+              ],
+              "expected_identity": "synthetic-2-2",
+              "actual_identity": "synthetic-2-2",
+              "identity_match": true,
+              "target_generation": 6,
+              "sync_confirmed": true,
+              "frame_completed": true,
+              "frame_gate_match": true
+            },
+            {
+              "item_index": 19,
+              "track": 3,
+              "zoom": 1.1,
+              "scroll": 500.0,
+              "point": [
+                811.2,
+                289.0
+              ],
+              "expected_identity": "synthetic-3-4",
+              "actual_identity": "synthetic-3-4",
+              "identity_match": true,
+              "target_generation": 7,
+              "sync_confirmed": true,
+              "frame_completed": true,
+              "frame_gate_match": true
+            }
+          ],
+          "track_count": 4,
+          "identity_count": 4
+        },
+        "hover": {
+          "passed": true,
+          "events": 4
+        },
+        "drag_proposal": {
+          "passed": true,
+          "events": 2,
+          "committed_command": false
+        },
+        "keyboard_focus": {
+          "passed": true,
+          "events": 3,
+          "focus_marker": 2
+        },
+        "zoom_scroll": {
+          "passed": true,
+          "zoom_events": 1,
+          "scroll_events": 1,
+          "final_zoom": 1.1,
+          "final_scroll": 60.0
+        },
+        "resize": {
+          "passed": true,
+          "events": 10,
+          "samples": 3,
+          "endpoint": "QQuickWindow.afterFrameEnd"
+        },
+        "frame_completion": {
+          "passed": true,
+          "sync_endpoint": "QQuickWindow.afterSynchronizing",
+          "frame_endpoint": "QQuickWindow.afterFrameEnd",
+          "samples": 32,
+          "expected_samples": 32,
+          "complete_matches": 32,
+          "complete_match_count": 32,
+          "sync_signal_count": 45,
+          "frame_signal_count": 45,
+          "signal_count": 45,
+          "process_events_is_measurement_endpoint": false,
+          "sample_records": [
+            {
+              "label": "projection-0",
+              "sync_endpoint": "QQuickWindow.afterSynchronizing",
+              "frame_endpoint": "QQuickWindow.afterFrameEnd",
+              "target_generation": 19,
+              "sync_confirmed": true,
+              "frame_completed": true,
+              "pre_sync_frame_signals_ignored": 0,
+              "event_order": [
+                {
+                  "stage": "projection_update",
+                  "sequence": 1,
+                  "timestamp_ns": 93702566639100
+                },
+                {
+                  "stage": "scenegraph_synchronization",
+                  "sequence": 2,
+                  "timestamp_ns": 93702566860700
+                },
+                {
+                  "stage": "afterFrameEnd",
+                  "sequence": 3,
+                  "timestamp_ns": 93702567747300
+                }
+              ],
+              "event_stages": [
+                "projection_update",
+                "scenegraph_synchronization",
+                "afterFrameEnd"
+              ],
+              "order_valid": true,
+              "complete_match": true,
+              "latency_ms": 2.5112,
+              "sample_kind": "frame"
+            },
+            {
+              "label": "projection-1",
+              "sync_endpoint": "QQuickWindow.afterSynchronizing",
+              "frame_endpoint": "QQuickWindow.afterFrameEnd",
+              "target_generation": 20,
+              "sync_confirmed": true,
+              "frame_completed": true,
+              "pre_sync_frame_signals_ignored": 0,
+              "event_order": [
+                {
+                  "stage": "projection_update",
+                  "sequence": 1,
+                  "timestamp_ns": 93702569535500
+                },
+                {
+                  "stage": "scenegraph_synchronization",
+                  "sequence": 2,
+                  "timestamp_ns": 93702573578600
+                },
+                {
+                  "stage": "afterFrameEnd",
+                  "sequence": 3,
+                  "timestamp_ns": 93702573903600
+                }
+              ],
+              "event_stages": [
+                "projection_update",
+                "scenegraph_synchronization",
+                "afterFrameEnd"
+              ],
+              "order_valid": true,
+              "complete_match": true,
+              "latency_ms": 6.0676,
+              "sample_kind": "frame"
+            },
+            {
+              "label": "projection-2",
+              "sync_endpoint": "QQuickWindow.afterSynchronizing",
+              "frame_endpoint": "QQuickWindow.afterFrameEnd",
+              "target_generation": 21,
+              "sync_confirmed": true,
+              "frame_completed": true,
+              "pre_sync_frame_signals_ignored": 0,
+              "event_order": [
+                {
+                  "stage": "projection_update",
+                  "sequence": 1,
+                  "timestamp_ns": 93702575982900
+                },
+                {
+                  "stage": "scenegraph_synchronization",
+                  "sequence": 2,
+                  "timestamp_ns": 93702579191700
+                },
+                {
+                  "stage": "afterFrameEnd",
+                  "sequence": 3,
+                  "timestamp_ns": 93702579499700
+                }
+              ],
+              "event_stages": [
+                "projection_update",
+                "scenegraph_synchronization",
+                "afterFrameEnd"
+              ],
+              "order_valid": true,
+              "complete_match": true,
+              "latency_ms": 5.5301,
+              "sample_kind": "frame"
+            },
+            {
+              "label": "projection-3",
+              "sync_endpoint": "QQuickWindow.afterSynchronizing",
+              "frame_endpoint": "QQuickWindow.afterFrameEnd",
+              "target_generation": 22,
+              "sync_confirmed": true,
+              "frame_completed": true,
+              "pre_sync_frame_signals_ignored": 0,
+              "event_order": [
+                {
+                  "stage": "projection_update",
+                  "sequence": 1,
+                  "timestamp_ns": 93702581120500
+                },
+                {
+                  "stage": "scenegraph_synchronization",
+                  "sequence": 2,
+                  "timestamp_ns": 93702584884500
+                },
+                {
+                  "stage": "afterFrameEnd",
+                  "sequence": 3,
+                  "timestamp_ns": 93702585150800
+                }
+              ],
+              "event_stages": [
+                "projection_update",
+                "scenegraph_synchronization",
+                "afterFrameEnd"
+              ],
+              "order_valid": true,
+              "complete_match": true,
+              "latency_ms": 5.5931,
+              "sample_kind": "frame"
+            },
+            {
+              "label": "projection-4",
+              "sync_endpoint": "QQuickWindow.afterSynchronizing",
+              "frame_endpoint": "QQuickWindow.afterFrameEnd",
+              "target_generation": 23,
+              "sync_confirmed": true,
+              "frame_completed": true,
+              "pre_sync_frame_signals_ignored": 0,
+              "event_order": [
+                {
+                  "stage": "projection_update",
+                  "sequence": 1,
+                  "timestamp_ns": 93702586946300
+                },
+                {
+                  "stage": "scenegraph_synchronization",
+                  "sequence": 2,
+                  "timestamp_ns": 93702591048000
+                },
+                {
+                  "stage": "afterFrameEnd",
+                  "sequence": 3,
+                  "timestamp_ns": 93702591313700
+                }
+              ],
+              "event_stages": [
+                "projection_update",
+                "scenegraph_synchronization",
+                "afterFrameEnd"
+              ],
+              "order_valid": true,
+              "complete_match": true,
+              "latency_ms": 6.1092,
+              "sample_kind": "frame"
+            },
+            {
+              "label": "projection-5",
+              "sync_endpoint": "QQuickWindow.afterSynchronizing",
+              "frame_endpoint": "QQuickWindow.afterFrameEnd",
+              "target_generation": 24,
+              "sync_confirmed": true,
+              "frame_completed": true,
+              "pre_sync_frame_signals_ignored": 0,
+              "event_order": [
+                {
+                  "stage": "projection_update",
+                  "sequence": 1,
+                  "timestamp_ns": 93702592878300
+                },
+                {
+                  "stage": "scenegraph_synchronization",
+                  "sequence": 2,
+                  "timestamp_ns": 93702596245900
+                },
+                {
+                  "stage": "afterFrameEnd",
+                  "sequence": 3,
+                  "timestamp_ns": 93702596546200
+                }
+              ],
+              "event_stages": [
+                "projection_update",
+                "scenegraph_synchronization",
+                "afterFrameEnd"
+              ],
+              "order_valid": true,
+              "complete_match": true,
+              "latency_ms": 5.176,
+              "sample_kind": "frame"
+            },
+            {
+              "label": "projection-6",
+              "sync_endpoint": "QQuickWindow.afterSynchronizing",
+              "frame_endpoint": "QQuickWindow.afterFrameEnd",
+              "target_generation": 25,
+              "sync_confirmed": true,
+              "frame_completed": true,
+              "pre_sync_frame_signals_ignored": 0,
+              "event_order": [
+                {
+                  "stage": "projection_update",
+                  "sequence": 1,
+                  "timestamp_ns": 93702598184300
+                },
+                {
+                  "stage": "scenegraph_synchronization",
+                  "sequence": 2,
+                  "timestamp_ns": 93702601909100
+                },
+                {
+                  "stage": "afterFrameEnd",
+                  "sequence": 3,
+                  "timestamp_ns": 93702602176100
+                }
+              ],
+              "event_stages": [
+                "projection_update",
+                "scenegraph_synchronization",
+                "afterFrameEnd"
+              ],
+              "order_valid": true,
+              "complete_match": true,
+              "latency_ms": 5.5664,
+              "sample_kind": "frame"
+            },
+            {
+              "label": "projection-7",
+              "sync_endpoint": "QQuickWindow.afterSynchronizing",
+              "frame_endpoint": "QQuickWindow.afterFrameEnd",
+              "target_generation": 26,
+              "sync_confirmed": true,
+              "frame_completed": true,
+              "pre_sync_frame_signals_ignored": 0,
+              "event_order": [
+                {
+                  "stage": "projection_update",
+                  "sequence": 1,
+                  "timestamp_ns": 93702603758400
+                },
+                {
+                  "stage": "scenegraph_synchronization",
+                  "sequence": 2,
+                  "timestamp_ns": 93702607620800
+                },
+                {
+                  "stage": "afterFrameEnd",
+                  "sequence": 3,
+                  "timestamp_ns": 93702607884600
+                }
+              ],
+              "event_stages": [
+                "projection_update",
+                "scenegraph_synchronization",
+                "afterFrameEnd"
+              ],
+              "order_valid": true,
+              "complete_match": true,
+              "latency_ms": 5.6493,
+              "sample_kind": "frame"
+            },
+            {
+              "label": "projection-8",
+              "sync_endpoint": "QQuickWindow.afterSynchronizing",
+              "frame_endpoint": "QQuickWindow.afterFrameEnd",
+              "target_generation": 27,
+              "sync_confirmed": true,
+              "frame_completed": true,
+              "pre_sync_frame_signals_ignored": 0,
+              "event_order": [
+                {
+                  "stage": "projection_update",
+                  "sequence": 1,
+                  "timestamp_ns": 93702609516900
+                },
+                {
+                  "stage": "scenegraph_synchronization",
+                  "sequence": 2,
+                  "timestamp_ns": 93702613360500
+                },
+                {
+                  "stage": "afterFrameEnd",
+                  "sequence": 3,
+                  "timestamp_ns": 93702613626300
+                }
+              ],
+              "event_stages": [
+                "projection_update",
+                "scenegraph_synchronization",
+                "afterFrameEnd"
+              ],
+              "order_valid": true,
+              "complete_match": true,
+              "latency_ms": 5.6857,
+              "sample_kind": "frame"
+            },
+            {
+              "label": "projection-9",
+              "sync_endpoint": "QQuickWindow.afterSynchronizing",
+              "frame_endpoint": "QQuickWindow.afterFrameEnd",
+              "target_generation": 28,
+              "sync_confirmed": true,
+              "frame_completed": true,
+              "pre_sync_frame_signals_ignored": 0,
+              "event_order": [
+                {
+                  "stage": "projection_update",
+                  "sequence": 1,
+                  "timestamp_ns": 93702615161900
+                },
+                {
+                  "stage": "scenegraph_synchronization",
+                  "sequence": 2,
+                  "timestamp_ns": 93702619108400
+                },
+                {
+                  "stage": "afterFrameEnd",
+                  "sequence": 3,
+                  "timestamp_ns": 93702619367700
+                }
+              ],
+              "event_stages": [
+                "projection_update",
+                "scenegraph_synchronization",
+                "afterFrameEnd"
+              ],
+              "order_valid": true,
+              "complete_match": true,
+              "latency_ms": 5.6825,
+              "sample_kind": "frame"
+            },
+            {
+              "label": "projection-10",
+              "sync_endpoint": "QQuickWindow.afterSynchronizing",
+              "frame_endpoint": "QQuickWindow.afterFrameEnd",
+              "target_generation": 29,
+              "sync_confirmed": true,
+              "frame_completed": true,
+              "pre_sync_frame_signals_ignored": 0,
+              "event_order": [
+                {
+                  "stage": "projection_update",
+                  "sequence": 1,
+                  "timestamp_ns": 93702620965200
+                },
+                {
+                  "stage": "scenegraph_synchronization",
+                  "sequence": 2,
+                  "timestamp_ns": 93702624869300
+                },
+                {
+                  "stage": "afterFrameEnd",
+                  "sequence": 3,
+                  "timestamp_ns": 93702625132700
+                }
+              ],
+              "event_stages": [
+                "projection_update",
+                "scenegraph_synchronization",
+                "afterFrameEnd"
+              ],
+              "order_valid": true,
+              "complete_match": true,
+              "latency_ms": 5.7094,
+              "sample_kind": "frame"
+            },
+            {
+              "label": "projection-11",
+              "sync_endpoint": "QQuickWindow.afterSynchronizing",
+              "frame_endpoint": "QQuickWindow.afterFrameEnd",
+              "target_generation": 30,
+              "sync_confirmed": true,
+              "frame_completed": true,
+              "pre_sync_frame_signals_ignored": 0,
+              "event_order": [
+                {
+                  "stage": "projection_update",
+                  "sequence": 1,
+                  "timestamp_ns": 93702627071000
+                },
+                {
+                  "stage": "scenegraph_synchronization",
+                  "sequence": 2,
+                  "timestamp_ns": 93702630528700
+                },
+                {
+                  "stage": "afterFrameEnd",
+                  "sequence": 3,
+                  "timestamp_ns": 93702630800600
+                }
+              ],
+              "event_stages": [
+                "projection_update",
+                "scenegraph_synchronization",
+                "afterFrameEnd"
+              ],
+              "order_valid": true,
+              "complete_match": true,
+              "latency_ms": 5.5998,
+              "sample_kind": "frame"
+            },
+            {
+              "label": "projection-12",
+              "sync_endpoint": "QQuickWindow.afterSynchronizing",
+              "frame_endpoint": "QQuickWindow.afterFrameEnd",
+              "target_generation": 31,
+              "sync_confirmed": true,
+              "frame_completed": true,
+              "pre_sync_frame_signals_ignored": 0,
+              "event_order": [
+                {
+                  "stage": "projection_update",
+                  "sequence": 1,
+                  "timestamp_ns": 93702632361000
+                },
+                {
+                  "stage": "scenegraph_synchronization",
+                  "sequence": 2,
+                  "timestamp_ns": 93702636018400
+                },
+                {
+                  "stage": "afterFrameEnd",
+                  "sequence": 3,
+                  "timestamp_ns": 93702636270900
+                }
+              ],
+              "event_stages": [
+                "projection_update",
+                "scenegraph_synchronization",
+                "afterFrameEnd"
+              ],
+              "order_valid": true,
+              "complete_match": true,
+              "latency_ms": 5.4105,
+              "sample_kind": "frame"
+            },
+            {
+              "label": "projection-13",
+              "sync_endpoint": "QQuickWindow.afterSynchronizing",
+              "frame_endpoint": "QQuickWindow.afterFrameEnd",
+              "target_generation": 32,
+              "sync_confirmed": true,
+              "frame_completed": true,
+              "pre_sync_frame_signals_ignored": 0,
+              "event_order": [
+                {
+                  "stage": "projection_update",
+                  "sequence": 1,
+                  "timestamp_ns": 93702637806400
+                },
+                {
+                  "stage": "scenegraph_synchronization",
+                  "sequence": 2,
+                  "timestamp_ns": 93702641185300
+                },
+                {
+                  "stage": "afterFrameEnd",
+                  "sequence": 3,
+                  "timestamp_ns": 93702641447300
+                }
+              ],
+              "event_stages": [
+                "projection_update",
+                "scenegraph_synchronization",
+                "afterFrameEnd"
+              ],
+              "order_valid": true,
+              "complete_match": true,
+              "latency_ms": 5.1193,
+              "sample_kind": "frame"
+            },
+            {
+              "label": "projection-14",
+              "sync_endpoint": "QQuickWindow.afterSynchronizing",
+              "frame_endpoint": "QQuickWindow.afterFrameEnd",
+              "target_generation": 33,
+              "sync_confirmed": true,
+              "frame_completed": true,
+              "pre_sync_frame_signals_ignored": 0,
+              "event_order": [
+                {
+                  "stage": "projection_update",
+                  "sequence": 1,
+                  "timestamp_ns": 93702642975000
+                },
+                {
+                  "stage": "scenegraph_synchronization",
+                  "sequence": 2,
+                  "timestamp_ns": 93702646870700
+                },
+                {
+                  "stage": "afterFrameEnd",
+                  "sequence": 3,
+                  "timestamp_ns": 93702647128400
+                }
+              ],
+              "event_stages": [
+                "projection_update",
+                "scenegraph_synchronization",
+                "afterFrameEnd"
+              ],
+              "order_valid": true,
+              "complete_match": true,
+              "latency_ms": 5.6237,
+              "sample_kind": "frame"
+            },
+            {
+              "label": "projection-15",
+              "sync_endpoint": "QQuickWindow.afterSynchronizing",
+              "frame_endpoint": "QQuickWindow.afterFrameEnd",
+              "target_generation": 34,
+              "sync_confirmed": true,
+              "frame_completed": true,
+              "pre_sync_frame_signals_ignored": 0,
+              "event_order": [
+                {
+                  "stage": "projection_update",
+                  "sequence": 1,
+                  "timestamp_ns": 93702648699100
+                },
+                {
+                  "stage": "scenegraph_synchronization",
+                  "sequence": 2,
+                  "timestamp_ns": 93702652539800
+                },
+                {
+                  "stage": "afterFrameEnd",
+                  "sequence": 3,
+                  "timestamp_ns": 93702652796600
+                }
+              ],
+              "event_stages": [
+                "projection_update",
+                "scenegraph_synchronization",
+                "afterFrameEnd"
+              ],
+              "order_valid": true,
+              "complete_match": true,
+              "latency_ms": 5.6085,
+              "sample_kind": "frame"
+            },
+            {
+              "label": "projection-16",
+              "sync_endpoint": "QQuickWindow.afterSynchronizing",
+              "frame_endpoint": "QQuickWindow.afterFrameEnd",
+              "target_generation": 35,
+              "sync_confirmed": true,
+              "frame_completed": true,
+              "pre_sync_frame_signals_ignored": 0,
+              "event_order": [
+                {
+                  "stage": "projection_update",
+                  "sequence": 1,
+                  "timestamp_ns": 93702654420400
+                },
+                {
+                  "stage": "scenegraph_synchronization",
+                  "sequence": 2,
+                  "timestamp_ns": 93702657614600
+                },
+                {
+                  "stage": "afterFrameEnd",
+                  "sequence": 3,
+                  "timestamp_ns": 93702657871200
+                }
+              ],
+              "event_stages": [
+                "projection_update",
+                "scenegraph_synchronization",
+                "afterFrameEnd"
+              ],
+              "order_valid": true,
+              "complete_match": true,
+              "latency_ms": 5.0176,
+              "sample_kind": "frame"
+            },
+            {
+              "label": "projection-17",
+              "sync_endpoint": "QQuickWindow.afterSynchronizing",
+              "frame_endpoint": "QQuickWindow.afterFrameEnd",
+              "target_generation": 36,
+              "sync_confirmed": true,
+              "frame_completed": true,
+              "pre_sync_frame_signals_ignored": 0,
+              "event_order": [
+                {
+                  "stage": "projection_update",
+                  "sequence": 1,
+                  "timestamp_ns": 93702659477300
+                },
+                {
+                  "stage": "scenegraph_synchronization",
+                  "sequence": 2,
+                  "timestamp_ns": 93702663042700
+                },
+                {
+                  "stage": "afterFrameEnd",
+                  "sequence": 3,
+                  "timestamp_ns": 93702663301300
+                }
+              ],
+              "event_stages": [
+                "projection_update",
+                "scenegraph_synchronization",
+                "afterFrameEnd"
+              ],
+              "order_valid": true,
+              "complete_match": true,
+              "latency_ms": 5.3766,
+              "sample_kind": "frame"
+            },
+            {
+              "label": "projection-18",
+              "sync_endpoint": "QQuickWindow.afterSynchronizing",
+              "frame_endpoint": "QQuickWindow.afterFrameEnd",
+              "target_generation": 37,
+              "sync_confirmed": true,
+              "frame_completed": true,
+              "pre_sync_frame_signals_ignored": 0,
+              "event_order": [
+                {
+                  "stage": "projection_update",
+                  "sequence": 1,
+                  "timestamp_ns": 93702665225800
+                },
+                {
+                  "stage": "scenegraph_synchronization",
+                  "sequence": 2,
+                  "timestamp_ns": 93702668769600
+                },
+                {
+                  "stage": "afterFrameEnd",
+                  "sequence": 3,
+                  "timestamp_ns": 93702669018400
+                }
+              ],
+              "event_stages": [
+                "projection_update",
+                "scenegraph_synchronization",
+                "afterFrameEnd"
+              ],
+              "order_valid": true,
+              "complete_match": true,
+              "latency_ms": 5.6569,
+              "sample_kind": "frame"
+            },
+            {
+              "label": "projection-19",
+              "sync_endpoint": "QQuickWindow.afterSynchronizing",
+              "frame_endpoint": "QQuickWindow.afterFrameEnd",
+              "target_generation": 38,
+              "sync_confirmed": true,
+              "frame_completed": true,
+              "pre_sync_frame_signals_ignored": 0,
+              "event_order": [
+                {
+                  "stage": "projection_update",
+                  "sequence": 1,
+                  "timestamp_ns": 93702670770200
+                },
+                {
+                  "stage": "scenegraph_synchronization",
+                  "sequence": 2,
+                  "timestamp_ns": 93702674411200
+                },
+                {
+                  "stage": "afterFrameEnd",
+                  "sequence": 3,
+                  "timestamp_ns": 93702674712400
+                }
+              ],
+              "event_stages": [
+                "projection_update",
+                "scenegraph_synchronization",
+                "afterFrameEnd"
+              ],
+              "order_valid": true,
+              "complete_match": true,
+              "latency_ms": 5.6332,
+              "sample_kind": "frame"
+            },
+            {
+              "label": "projection-20",
+              "sync_endpoint": "QQuickWindow.afterSynchronizing",
+              "frame_endpoint": "QQuickWindow.afterFrameEnd",
+              "target_generation": 39,
+              "sync_confirmed": true,
+              "frame_completed": true,
+              "pre_sync_frame_signals_ignored": 0,
+              "event_order": [
+                {
+                  "stage": "projection_update",
+                  "sequence": 1,
+                  "timestamp_ns": 93702676291200
+                },
+                {
+                  "stage": "scenegraph_synchronization",
+                  "sequence": 2,
+                  "timestamp_ns": 93702679745700
+                },
+                {
+                  "stage": "afterFrameEnd",
+                  "sequence": 3,
+                  "timestamp_ns": 93702680016200
+                }
+              ],
+              "event_stages": [
+                "projection_update",
+                "scenegraph_synchronization",
+                "afterFrameEnd"
+              ],
+              "order_valid": true,
+              "complete_match": true,
+              "latency_ms": 5.2441,
+              "sample_kind": "frame"
+            },
+            {
+              "label": "projection-21",
+              "sync_endpoint": "QQuickWindow.afterSynchronizing",
+              "frame_endpoint": "QQuickWindow.afterFrameEnd",
+              "target_generation": 40,
+              "sync_confirmed": true,
+              "frame_completed": true,
+              "pre_sync_frame_signals_ignored": 0,
+              "event_order": [
+                {
+                  "stage": "projection_update",
+                  "sequence": 1,
+                  "timestamp_ns": 93702681598700
+                },
+                {
+                  "stage": "scenegraph_synchronization",
+                  "sequence": 2,
+                  "timestamp_ns": 93702685577400
+                },
+                {
+                  "stage": "afterFrameEnd",
+                  "sequence": 3,
+                  "timestamp_ns": 93702685846900
+                }
+              ],
+              "event_stages": [
+                "projection_update",
+                "scenegraph_synchronization",
+                "afterFrameEnd"
+              ],
+              "order_valid": true,
+              "complete_match": true,
+              "latency_ms": 5.7714,
+              "sample_kind": "frame"
+            },
+            {
+              "label": "projection-22",
+              "sync_endpoint": "QQuickWindow.afterSynchronizing",
+              "frame_endpoint": "QQuickWindow.afterFrameEnd",
+              "target_generation": 41,
+              "sync_confirmed": true,
+              "frame_completed": true,
+              "pre_sync_frame_signals_ignored": 0,
+              "event_order": [
+                {
+                  "stage": "projection_update",
+                  "sequence": 1,
+                  "timestamp_ns": 93702687495300
+                },
+                {
+                  "stage": "scenegraph_synchronization",
+                  "sequence": 2,
+                  "timestamp_ns": 93702691258500
+                },
+                {
+                  "stage": "afterFrameEnd",
+                  "sequence": 3,
+                  "timestamp_ns": 93702691520100
+                }
+              ],
+              "event_stages": [
+                "projection_update",
+                "scenegraph_synchronization",
+                "afterFrameEnd"
+              ],
+              "order_valid": true,
+              "complete_match": true,
+              "latency_ms": 5.6137,
+              "sample_kind": "frame"
+            },
+            {
+              "label": "projection-23",
+              "sync_endpoint": "QQuickWindow.afterSynchronizing",
+              "frame_endpoint": "QQuickWindow.afterFrameEnd",
+              "target_generation": 42,
+              "sync_confirmed": true,
+              "frame_completed": true,
+              "pre_sync_frame_signals_ignored": 0,
+              "event_order": [
+                {
+                  "stage": "projection_update",
+                  "sequence": 1,
+                  "timestamp_ns": 93702693153100
+                },
+                {
+                  "stage": "scenegraph_synchronization",
+                  "sequence": 2,
+                  "timestamp_ns": 93702696982500
+                },
+                {
+                  "stage": "afterFrameEnd",
+                  "sequence": 3,
+                  "timestamp_ns": 93702697240700
+                }
+              ],
+              "event_stages": [
+                "projection_update",
+                "scenegraph_synchronization",
+                "afterFrameEnd"
+              ],
+              "order_valid": true,
+              "complete_match": true,
+              "latency_ms": 5.6588,
+              "sample_kind": "frame"
+            },
+            {
+              "label": "projection-24",
+              "sync_endpoint": "QQuickWindow.afterSynchronizing",
+              "frame_endpoint": "QQuickWindow.afterFrameEnd",
+              "target_generation": 43,
+              "sync_confirmed": true,
+              "frame_completed": true,
+              "pre_sync_frame_signals_ignored": 0,
+              "event_order": [
+                {
+                  "stage": "projection_update",
+                  "sequence": 1,
+                  "timestamp_ns": 93702698913700
+                },
+                {
+                  "stage": "scenegraph_synchronization",
+                  "sequence": 2,
+                  "timestamp_ns": 93702702060200
+                },
+                {
+                  "stage": "afterFrameEnd",
+                  "sequence": 3,
+                  "timestamp_ns": 93702702328300
+                }
+              ],
+              "event_stages": [
+                "projection_update",
+                "scenegraph_synchronization",
+                "afterFrameEnd"
+              ],
+              "order_valid": true,
+              "complete_match": true,
+              "latency_ms": 5.0252,
+              "sample_kind": "frame"
+            },
+            {
+              "label": "projection-25",
+              "sync_endpoint": "QQuickWindow.afterSynchronizing",
+              "frame_endpoint": "QQuickWindow.afterFrameEnd",
+              "target_generation": 44,
+              "sync_confirmed": true,
+              "frame_completed": true,
+              "pre_sync_frame_signals_ignored": 0,
+              "event_order": [
+                {
+                  "stage": "projection_update",
+                  "sequence": 1,
+                  "timestamp_ns": 93702703974400
+                },
+                {
+                  "stage": "scenegraph_synchronization",
+                  "sequence": 2,
+                  "timestamp_ns": 93702707776000
+                },
+                {
+                  "stage": "afterFrameEnd",
+                  "sequence": 3,
+                  "timestamp_ns": 93702708042300
+                }
+              ],
+              "event_stages": [
+                "projection_update",
+                "scenegraph_synchronization",
+                "afterFrameEnd"
+              ],
+              "order_valid": true,
+              "complete_match": true,
+              "latency_ms": 5.6538,
+              "sample_kind": "frame"
+            },
+            {
+              "label": "projection-26",
+              "sync_endpoint": "QQuickWindow.afterSynchronizing",
+              "frame_endpoint": "QQuickWindow.afterFrameEnd",
+              "target_generation": 45,
+              "sync_confirmed": true,
+              "frame_completed": true,
+              "pre_sync_frame_signals_ignored": 0,
+              "event_order": [
+                {
+                  "stage": "projection_update",
+                  "sequence": 1,
+                  "timestamp_ns": 93702710247900
+                },
+                {
+                  "stage": "scenegraph_synchronization",
+                  "sequence": 2,
+                  "timestamp_ns": 93702714442600
+                },
+                {
+                  "stage": "afterFrameEnd",
+                  "sequence": 3,
+                  "timestamp_ns": 93702714702300
+                }
+              ],
+              "event_stages": [
+                "projection_update",
+                "scenegraph_synchronization",
+                "afterFrameEnd"
+              ],
+              "order_valid": true,
+              "complete_match": true,
+              "latency_ms": 6.5974,
+              "sample_kind": "frame"
+            },
+            {
+              "label": "projection-27",
+              "sync_endpoint": "QQuickWindow.afterSynchronizing",
+              "frame_endpoint": "QQuickWindow.afterFrameEnd",
+              "target_generation": 46,
+              "sync_confirmed": true,
+              "frame_completed": true,
+              "pre_sync_frame_signals_ignored": 0,
+              "event_order": [
+                {
+                  "stage": "projection_update",
+                  "sequence": 1,
+                  "timestamp_ns": 93702716356900
+                },
+                {
+                  "stage": "scenegraph_synchronization",
+                  "sequence": 2,
+                  "timestamp_ns": 93702719942200
+                },
+                {
+                  "stage": "afterFrameEnd",
+                  "sequence": 3,
+                  "timestamp_ns": 93702720200900
+                }
+              ],
+              "event_stages": [
+                "projection_update",
+                "scenegraph_synchronization",
+                "afterFrameEnd"
+              ],
+              "order_valid": true,
+              "complete_match": true,
+              "latency_ms": 5.44,
+              "sample_kind": "frame"
+            },
+            {
+              "label": "projection-28",
+              "sync_endpoint": "QQuickWindow.afterSynchronizing",
+              "frame_endpoint": "QQuickWindow.afterFrameEnd",
+              "target_generation": 47,
+              "sync_confirmed": true,
+              "frame_completed": true,
+              "pre_sync_frame_signals_ignored": 0,
+              "event_order": [
+                {
+                  "stage": "projection_update",
+                  "sequence": 1,
+                  "timestamp_ns": 93702722088800
+                },
+                {
+                  "stage": "scenegraph_synchronization",
+                  "sequence": 2,
+                  "timestamp_ns": 93702725658600
+                },
+                {
+                  "stage": "afterFrameEnd",
+                  "sequence": 3,
+                  "timestamp_ns": 93702725924400
+                }
+              ],
+              "event_stages": [
+                "projection_update",
+                "scenegraph_synchronization",
+                "afterFrameEnd"
+              ],
+              "order_valid": true,
+              "complete_match": true,
+              "latency_ms": 5.6286,
+              "sample_kind": "frame"
+            },
+            {
+              "label": "projection-29",
+              "sync_endpoint": "QQuickWindow.afterSynchronizing",
+              "frame_endpoint": "QQuickWindow.afterFrameEnd",
+              "target_generation": 48,
+              "sync_confirmed": true,
+              "frame_completed": true,
+              "pre_sync_frame_signals_ignored": 0,
+              "event_order": [
+                {
+                  "stage": "projection_update",
+                  "sequence": 1,
+                  "timestamp_ns": 93702727481500
+                },
+                {
+                  "stage": "scenegraph_synchronization",
+                  "sequence": 2,
+                  "timestamp_ns": 93702731392900
+                },
+                {
+                  "stage": "afterFrameEnd",
+                  "sequence": 3,
+                  "timestamp_ns": 93702731663400
+                }
+              ],
+              "event_stages": [
+                "projection_update",
+                "scenegraph_synchronization",
+                "afterFrameEnd"
+              ],
+              "order_valid": true,
+              "complete_match": true,
+              "latency_ms": 5.67,
+              "sample_kind": "frame"
+            },
+            {
+              "label": "projection-30",
+              "sync_endpoint": "QQuickWindow.afterSynchronizing",
+              "frame_endpoint": "QQuickWindow.afterFrameEnd",
+              "target_generation": 49,
+              "sync_confirmed": true,
+              "frame_completed": true,
+              "pre_sync_frame_signals_ignored": 0,
+              "event_order": [
+                {
+                  "stage": "projection_update",
+                  "sequence": 1,
+                  "timestamp_ns": 93702733428500
+                },
+                {
+                  "stage": "scenegraph_synchronization",
+                  "sequence": 2,
+                  "timestamp_ns": 93702737087800
+                },
+                {
+                  "stage": "afterFrameEnd",
+                  "sequence": 3,
+                  "timestamp_ns": 93702737356300
+                }
+              ],
+              "event_stages": [
+                "projection_update",
+                "scenegraph_synchronization",
+                "afterFrameEnd"
+              ],
+              "order_valid": true,
+              "complete_match": true,
+              "latency_ms": 5.6021,
+              "sample_kind": "frame"
+            },
+            {
+              "label": "projection-31",
+              "sync_endpoint": "QQuickWindow.afterSynchronizing",
+              "frame_endpoint": "QQuickWindow.afterFrameEnd",
+              "target_generation": 50,
+              "sync_confirmed": true,
+              "frame_completed": true,
+              "pre_sync_frame_signals_ignored": 0,
+              "event_order": [
+                {
+                  "stage": "projection_update",
+                  "sequence": 1,
+                  "timestamp_ns": 93702738991500
+                },
+                {
+                  "stage": "scenegraph_synchronization",
+                  "sequence": 2,
+                  "timestamp_ns": 93702742786200
+                },
+                {
+                  "stage": "afterFrameEnd",
+                  "sequence": 3,
+                  "timestamp_ns": 93702743059500
+                }
+              ],
+              "event_stages": [
+                "projection_update",
+                "scenegraph_synchronization",
+                "afterFrameEnd"
+              ],
+              "order_valid": true,
+              "complete_match": true,
+              "latency_ms": 5.5929,
+              "sample_kind": "frame"
+            },
+            {
+              "label": "resize-840x520",
+              "sync_endpoint": "QQuickWindow.afterSynchronizing",
+              "frame_endpoint": "QQuickWindow.afterFrameEnd",
+              "target_generation": 51,
+              "sync_confirmed": true,
+              "frame_completed": true,
+              "pre_sync_frame_signals_ignored": 0,
+              "event_order": [
+                {
+                  "stage": "projection_update",
+                  "sequence": 1,
+                  "timestamp_ns": 93702744954800
+                },
+                {
+                  "stage": "scenegraph_synchronization",
+                  "sequence": 2,
+                  "timestamp_ns": 93702748432400
+                },
+                {
+                  "stage": "afterFrameEnd",
+                  "sequence": 3,
+                  "timestamp_ns": 93702748654500
+                }
+              ],
+              "event_stages": [
+                "projection_update",
+                "scenegraph_synchronization",
+                "afterFrameEnd"
+              ],
+              "order_valid": true,
+              "complete_match": true,
+              "latency_ms": 4.6698,
+              "sample_kind": "resize"
+            },
+            {
+              "label": "resize-1180x680",
+              "sync_endpoint": "QQuickWindow.afterSynchronizing",
+              "frame_endpoint": "QQuickWindow.afterFrameEnd",
+              "target_generation": 54,
+              "sync_confirmed": true,
+              "frame_completed": true,
+              "pre_sync_frame_signals_ignored": 0,
+              "event_order": [
+                {
+                  "stage": "projection_update",
+                  "sequence": 1,
+                  "timestamp_ns": 93702751309100
+                },
+                {
+                  "stage": "scenegraph_synchronization",
+                  "sequence": 2,
+                  "timestamp_ns": 93702754378300
+                },
+                {
+                  "stage": "afterFrameEnd",
+                  "sequence": 3,
+                  "timestamp_ns": 93702754593900
+                }
+              ],
+              "event_stages": [
+                "projection_update",
+                "scenegraph_synchronization",
+                "afterFrameEnd"
+              ],
+              "order_valid": true,
+              "complete_match": true,
+              "latency_ms": 3.6916,
+              "sample_kind": "resize"
+            },
+            {
+              "label": "resize-960x560",
+              "sync_endpoint": "QQuickWindow.afterSynchronizing",
+              "frame_endpoint": "QQuickWindow.afterFrameEnd",
+              "target_generation": 55,
+              "sync_confirmed": true,
+              "frame_completed": true,
+              "pre_sync_frame_signals_ignored": 0,
+              "event_order": [
+                {
+                  "stage": "projection_update",
+                  "sequence": 1,
+                  "timestamp_ns": 93702756414600
+                },
+                {
+                  "stage": "scenegraph_synchronization",
+                  "sequence": 2,
+                  "timestamp_ns": 93702759675100
+                },
+                {
+                  "stage": "afterFrameEnd",
+                  "sequence": 3,
+                  "timestamp_ns": 93702759891100
+                }
+              ],
+              "event_stages": [
+                "projection_update",
+                "scenegraph_synchronization",
+                "afterFrameEnd"
+              ],
+              "order_valid": true,
+              "complete_match": true,
+              "latency_ms": 4.6999,
+              "sample_kind": "resize"
+            }
+          ]
+        },
+        "screenshot": {
+          "passed": true,
+          "width": 928,
+          "height": 497,
+          "sample_colors": 16,
+          "path": "tools/perf/timeline_qtquick_spike/artifacts/qquickwidget.png",
+          "final_target_generation": 56,
+          "generation_label": "GENERATION 56",
+          "generation_visible_in_projection": true,
+          "frame_gate_match": true
+        },
+        "release": {
+          "passed": true,
+          "window_visible_after_close": false,
+          "renderer_source_cleared": true,
+          "renderer_wrappers_valid_after_deferred_delete": 0
+        }
+      },
+      "metrics_ms": {
+        "valid": false,
+        "synchronization_endpoint": "QQuickWindow.afterSynchronizing",
+        "measurement_endpoint": "QQuickWindow.afterFrameEnd",
+        "samples": 32,
+        "cold_samples": 4,
+        "warm_samples": 28,
+        "p50": null,
+        "p95": null,
+        "longest_freeze": null,
+        "cold_p50": null,
+        "warm_p50": null,
+        "resize_p50": null,
+        "resize_p95": null,
+        "suppressed_reason": "p50/p95 and preferred candidate require both embeddings to PASS, exactly 32/32 complete lifecycle matches, and non-empty screenshots"
+      },
+      "release": {
+        "window_visible_after_close": false,
+        "renderer_source_cleared": true,
+        "renderer_wrappers_valid_after_deferred_delete": 0
+      },
+      "screenshot": "tools/perf/timeline_qtquick_spike/artifacts/qquickwidget.png"
+    },
+    {
+      "mode": "qquickview-container",
+      "status": "FAIL",
+      "private_spike_status": "BLOCKED",
+      "failure_count": 0,
+      "failures": [],
+      "runtime_ms": 367.5682,
+      "projection": {
+        "kind": "fixed synthetic blocks and labels",
+        "item_count": 20,
+        "geometry_owner": "python ProjectionAdapter",
+        "qml_role": "draw incoming projection fields only",
+        "target_generation_owner": "python ProjectionAdapter",
+        "media_bytes": false,
+        "waveform": false,
+        "filmstrip": false
+      },
+      "failure_scope": {
+        "renderer_owned": [
+          "projection updates",
+          "renderer-derived requests",
+          "texture resources",
+          "QSG scenegraph resources"
+        ],
+        "independent_paths_untouched": [
+          "Preview decoder/playback",
+          "Preview",
+          "Export",
+          "audio device",
+          "export backend",
+          "output I/O"
+        ]
+      },
+      "environment": {
+        "python": "3.13.14",
+        "pyside6": "6.11.1",
+        "qt": "6.11.1",
+        "platform": "Windows-11-10.0.26200-SP0",
+        "machine": "AMD64"
+      },
+      "graphics": {
+        "graphics_api": "Direct3D11",
+        "renderer_interface_api": "Direct3D11",
+        "qt_quick_backend_env": "auto",
+        "qsg_rhi_backend_env": "auto",
+        "scenegraph_synchronization_endpoint": "QQuickWindow.afterSynchronizing",
+        "frame_completion_endpoint": "QQuickWindow.afterFrameEnd"
+      },
+      "window": {
+        "platform_name": "windows",
+        "window_visible": true,
+        "window_id": 1179858,
+        "native_window_handle": true,
+        "screen_name": "WinDisc",
+        "screen_geometry": [
+          0,
+          0,
+          1024,
+          768
+        ],
+        "logical_dpi": [
+          96.0,
+          96.0
+        ],
+        "physical_dpi": [
+          -26009.6,
+          -19507.199999999997
+        ],
+        "device_pixel_ratio": 1.0,
+        "window_size": [
+          1000,
+          620
+        ]
+      },
+      "events": {
+        "resize": 15,
+        "focus_in": 3,
+        "hover": 4,
+        "hit_test": 2,
+        "drag_start": 2,
+        "drag_proposal": 2,
+        "drag_release": 1,
+        "zoom": 1,
+        "scroll": 1,
+        "keyboard_focus": 5,
+        "focus_out": 1
+      },
+      "checks": {
+        "real_window": {
+          "passed": true,
+          "platform_name": "windows",
+          "window_visible": true,
+          "window_id": 1179858,
+          "native_window_handle": true,
+          "screen_name": "WinDisc",
+          "screen_geometry": [
+            0,
+            0,
+            1024,
+            768
+          ],
+          "logical_dpi": [
+            96.0,
+            96.0
+          ],
+          "physical_dpi": [
+            -26009.6,
+            -19507.199999999997
+          ],
+          "device_pixel_ratio": 1.0,
+          "window_size": [
+            1000,
+            620
+          ]
+        },
+        "hit_test": {
+          "passed": true,
+          "events": 2,
+          "cases": [
+            {
+              "item_index": 0,
+              "track": 0,
+              "zoom": 0.75,
+              "scroll": 0.0,
+              "point": [
+                256.5,
+                97.0
+              ],
+              "expected_identity": "synthetic-0-0",
+              "actual_identity": "synthetic-0-0",
+              "identity_match": true,
+              "target_generation": 5,
+              "sync_confirmed": true,
+              "frame_completed": true,
+              "frame_gate_match": true
+            },
+            {
+              "item_index": 6,
+              "track": 1,
+              "zoom": 1.35,
+              "scroll": 120.0,
+              "point": [
+                654.9000000000001,
+                161.0
+              ],
+              "expected_identity": "synthetic-1-1",
+              "actual_identity": "synthetic-1-1",
+              "identity_match": true,
+              "target_generation": 6,
+              "sync_confirmed": true,
+              "frame_completed": true,
+              "frame_gate_match": true
+            },
+            {
+              "item_index": 12,
+              "track": 2,
+              "zoom": 0.85,
+              "scroll": 280.0,
+              "point": [
+                357.5,
+                225.0
+              ],
+              "expected_identity": "synthetic-2-2",
+              "actual_identity": "synthetic-2-2",
+              "identity_match": true,
+              "target_generation": 7,
+              "sync_confirmed": true,
+              "frame_completed": true,
+              "frame_gate_match": true
+            },
+            {
+              "item_index": 19,
+              "track": 3,
+              "zoom": 1.1,
+              "scroll": 500.0,
+              "point": [
+                811.2,
+                289.0
+              ],
+              "expected_identity": "synthetic-3-4",
+              "actual_identity": "synthetic-3-4",
+              "identity_match": true,
+              "target_generation": 8,
+              "sync_confirmed": true,
+              "frame_completed": true,
+              "frame_gate_match": true
+            }
+          ],
+          "track_count": 4,
+          "identity_count": 4
+        },
+        "hover": {
+          "passed": true,
+          "events": 4
+        },
+        "drag_proposal": {
+          "passed": true,
+          "events": 2,
+          "committed_command": false
+        },
+        "keyboard_focus": {
+          "passed": true,
+          "events": 5,
+          "focus_marker": 4
+        },
+        "zoom_scroll": {
+          "passed": true,
+          "zoom_events": 1,
+          "scroll_events": 1,
+          "final_zoom": 1.1,
+          "final_scroll": 60.0
+        },
+        "resize": {
+          "passed": true,
+          "events": 15,
+          "samples": 3,
+          "endpoint": "QQuickWindow.afterFrameEnd"
+        },
+        "frame_completion": {
+          "passed": true,
+          "sync_endpoint": "QQuickWindow.afterSynchronizing",
+          "frame_endpoint": "QQuickWindow.afterFrameEnd",
+          "samples": 32,
+          "expected_samples": 32,
+          "complete_matches": 32,
+          "complete_match_count": 32,
+          "sync_signal_count": 45,
+          "frame_signal_count": 45,
+          "signal_count": 45,
+          "process_events_is_measurement_endpoint": false,
+          "sample_records": [
+            {
+              "label": "projection-0",
+              "sync_endpoint": "QQuickWindow.afterSynchronizing",
+              "frame_endpoint": "QQuickWindow.afterFrameEnd",
+              "target_generation": 23,
+              "sync_confirmed": true,
+              "frame_completed": true,
+              "pre_sync_frame_signals_ignored": 1,
+              "event_order": [
+                {
+                  "stage": "projection_update",
+                  "sequence": 1,
+                  "timestamp_ns": 93703013662900
+                },
+                {
+                  "stage": "scenegraph_synchronization",
+                  "sequence": 2,
+                  "timestamp_ns": 93703016673500
+                },
+                {
+                  "stage": "afterFrameEnd",
+                  "sequence": 3,
+                  "timestamp_ns": 93703016965200
+                }
+              ],
+              "event_stages": [
+                "projection_update",
+                "scenegraph_synchronization",
+                "afterFrameEnd"
+              ],
+              "order_valid": true,
+              "complete_match": true,
+              "latency_ms": 4.9242,
+              "sample_kind": "frame"
+            },
+            {
+              "label": "projection-1",
+              "sync_endpoint": "QQuickWindow.afterSynchronizing",
+              "frame_endpoint": "QQuickWindow.afterFrameEnd",
+              "target_generation": 24,
+              "sync_confirmed": true,
+              "frame_completed": true,
+              "pre_sync_frame_signals_ignored": 0,
+              "event_order": [
+                {
+                  "stage": "projection_update",
+                  "sequence": 1,
+                  "timestamp_ns": 93703018471800
+                },
+                {
+                  "stage": "scenegraph_synchronization",
+                  "sequence": 2,
+                  "timestamp_ns": 93703022690700
+                },
+                {
+                  "stage": "afterFrameEnd",
+                  "sequence": 3,
+                  "timestamp_ns": 93703022949100
+                }
+              ],
+              "event_stages": [
+                "projection_update",
+                "scenegraph_synchronization",
+                "afterFrameEnd"
+              ],
+              "order_valid": true,
+              "complete_match": true,
+              "latency_ms": 5.9618,
+              "sample_kind": "frame"
+            },
+            {
+              "label": "projection-2",
+              "sync_endpoint": "QQuickWindow.afterSynchronizing",
+              "frame_endpoint": "QQuickWindow.afterFrameEnd",
+              "target_generation": 25,
+              "sync_confirmed": true,
+              "frame_completed": true,
+              "pre_sync_frame_signals_ignored": 0,
+              "event_order": [
+                {
+                  "stage": "projection_update",
+                  "sequence": 1,
+                  "timestamp_ns": 93703024402600
+                },
+                {
+                  "stage": "scenegraph_synchronization",
+                  "sequence": 2,
+                  "timestamp_ns": 93703028184000
+                },
+                {
+                  "stage": "afterFrameEnd",
+                  "sequence": 3,
+                  "timestamp_ns": 93703028442200
+                }
+              ],
+              "event_stages": [
+                "projection_update",
+                "scenegraph_synchronization",
+                "afterFrameEnd"
+              ],
+              "order_valid": true,
+              "complete_match": true,
+              "latency_ms": 5.4694,
+              "sample_kind": "frame"
+            },
+            {
+              "label": "projection-3",
+              "sync_endpoint": "QQuickWindow.afterSynchronizing",
+              "frame_endpoint": "QQuickWindow.afterFrameEnd",
+              "target_generation": 26,
+              "sync_confirmed": true,
+              "frame_completed": true,
+              "pre_sync_frame_signals_ignored": 0,
+              "event_order": [
+                {
+                  "stage": "projection_update",
+                  "sequence": 1,
+                  "timestamp_ns": 93703029987300
+                },
+                {
+                  "stage": "scenegraph_synchronization",
+                  "sequence": 2,
+                  "timestamp_ns": 93703034343200
+                },
+                {
+                  "stage": "afterFrameEnd",
+                  "sequence": 3,
+                  "timestamp_ns": 93703034547700
+                }
+              ],
+              "event_stages": [
+                "projection_update",
+                "scenegraph_synchronization",
+                "afterFrameEnd"
+              ],
+              "order_valid": true,
+              "complete_match": true,
+              "latency_ms": 6.079,
+              "sample_kind": "frame"
+            },
+            {
+              "label": "projection-4",
+              "sync_endpoint": "QQuickWindow.afterSynchronizing",
+              "frame_endpoint": "QQuickWindow.afterFrameEnd",
+              "target_generation": 27,
+              "sync_confirmed": true,
+              "frame_completed": true,
+              "pre_sync_frame_signals_ignored": 0,
+              "event_order": [
+                {
+                  "stage": "projection_update",
+                  "sequence": 1,
+                  "timestamp_ns": 93703036417600
+                },
+                {
+                  "stage": "scenegraph_synchronization",
+                  "sequence": 2,
+                  "timestamp_ns": 93703039863200
+                },
+                {
+                  "stage": "afterFrameEnd",
+                  "sequence": 3,
+                  "timestamp_ns": 93703040154000
+                }
+              ],
+              "event_stages": [
+                "projection_update",
+                "scenegraph_synchronization",
+                "afterFrameEnd"
+              ],
+              "order_valid": true,
+              "complete_match": true,
+              "latency_ms": 5.5723,
+              "sample_kind": "frame"
+            },
+            {
+              "label": "projection-5",
+              "sync_endpoint": "QQuickWindow.afterSynchronizing",
+              "frame_endpoint": "QQuickWindow.afterFrameEnd",
+              "target_generation": 28,
+              "sync_confirmed": true,
+              "frame_completed": true,
+              "pre_sync_frame_signals_ignored": 0,
+              "event_order": [
+                {
+                  "stage": "projection_update",
+                  "sequence": 1,
+                  "timestamp_ns": 93703041630800
+                },
+                {
+                  "stage": "scenegraph_synchronization",
+                  "sequence": 2,
+                  "timestamp_ns": 93703044912900
+                },
+                {
+                  "stage": "afterFrameEnd",
+                  "sequence": 3,
+                  "timestamp_ns": 93703045214300
+                }
+              ],
+              "event_stages": [
+                "projection_update",
+                "scenegraph_synchronization",
+                "afterFrameEnd"
+              ],
+              "order_valid": true,
+              "complete_match": true,
+              "latency_ms": 5.0349,
+              "sample_kind": "frame"
+            },
+            {
+              "label": "projection-6",
+              "sync_endpoint": "QQuickWindow.afterSynchronizing",
+              "frame_endpoint": "QQuickWindow.afterFrameEnd",
+              "target_generation": 29,
+              "sync_confirmed": true,
+              "frame_completed": true,
+              "pre_sync_frame_signals_ignored": 0,
+              "event_order": [
+                {
+                  "stage": "projection_update",
+                  "sequence": 1,
+                  "timestamp_ns": 93703047066100
+                },
+                {
+                  "stage": "scenegraph_synchronization",
+                  "sequence": 2,
+                  "timestamp_ns": 93703050497700
+                },
+                {
+                  "stage": "afterFrameEnd",
+                  "sequence": 3,
+                  "timestamp_ns": 93703050809900
+                }
+              ],
+              "event_stages": [
+                "projection_update",
+                "scenegraph_synchronization",
+                "afterFrameEnd"
+              ],
+              "order_valid": true,
+              "complete_match": true,
+              "latency_ms": 5.5654,
+              "sample_kind": "frame"
+            },
+            {
+              "label": "projection-7",
+              "sync_endpoint": "QQuickWindow.afterSynchronizing",
+              "frame_endpoint": "QQuickWindow.afterFrameEnd",
+              "target_generation": 30,
+              "sync_confirmed": true,
+              "frame_completed": true,
+              "pre_sync_frame_signals_ignored": 0,
+              "event_order": [
+                {
+                  "stage": "projection_update",
+                  "sequence": 1,
+                  "timestamp_ns": 93703052605000
+                },
+                {
+                  "stage": "scenegraph_synchronization",
+                  "sequence": 2,
+                  "timestamp_ns": 93703056971400
+                },
+                {
+                  "stage": "afterFrameEnd",
+                  "sequence": 3,
+                  "timestamp_ns": 93703057228500
+                }
+              ],
+              "event_stages": [
+                "projection_update",
+                "scenegraph_synchronization",
+                "afterFrameEnd"
+              ],
+              "order_valid": true,
+              "complete_match": true,
+              "latency_ms": 6.3903,
+              "sample_kind": "frame"
+            },
+            {
+              "label": "projection-8",
+              "sync_endpoint": "QQuickWindow.afterSynchronizing",
+              "frame_endpoint": "QQuickWindow.afterFrameEnd",
+              "target_generation": 31,
+              "sync_confirmed": true,
+              "frame_completed": true,
+              "pre_sync_frame_signals_ignored": 0,
+              "event_order": [
+                {
+                  "stage": "projection_update",
+                  "sequence": 1,
+                  "timestamp_ns": 93703058822800
+                },
+                {
+                  "stage": "scenegraph_synchronization",
+                  "sequence": 2,
+                  "timestamp_ns": 93703061980000
+                },
+                {
+                  "stage": "afterFrameEnd",
+                  "sequence": 3,
+                  "timestamp_ns": 93703062238900
+                }
+              ],
+              "event_stages": [
+                "projection_update",
+                "scenegraph_synchronization",
+                "afterFrameEnd"
+              ],
+              "order_valid": true,
+              "complete_match": true,
+              "latency_ms": 4.9864,
+              "sample_kind": "frame"
+            },
+            {
+              "label": "projection-9",
+              "sync_endpoint": "QQuickWindow.afterSynchronizing",
+              "frame_endpoint": "QQuickWindow.afterFrameEnd",
+              "target_generation": 32,
+              "sync_confirmed": true,
+              "frame_completed": true,
+              "pre_sync_frame_signals_ignored": 0,
+              "event_order": [
+                {
+                  "stage": "projection_update",
+                  "sequence": 1,
+                  "timestamp_ns": 93703063897300
+                },
+                {
+                  "stage": "scenegraph_synchronization",
+                  "sequence": 2,
+                  "timestamp_ns": 93703067558000
+                },
+                {
+                  "stage": "afterFrameEnd",
+                  "sequence": 3,
+                  "timestamp_ns": 93703067799100
+                }
+              ],
+              "event_stages": [
+                "projection_update",
+                "scenegraph_synchronization",
+                "afterFrameEnd"
+              ],
+              "order_valid": true,
+              "complete_match": true,
+              "latency_ms": 5.5369,
+              "sample_kind": "frame"
+            },
+            {
+              "label": "projection-10",
+              "sync_endpoint": "QQuickWindow.afterSynchronizing",
+              "frame_endpoint": "QQuickWindow.afterFrameEnd",
+              "target_generation": 33,
+              "sync_confirmed": true,
+              "frame_completed": true,
+              "pre_sync_frame_signals_ignored": 0,
+              "event_order": [
+                {
+                  "stage": "projection_update",
+                  "sequence": 1,
+                  "timestamp_ns": 93703069342200
+                },
+                {
+                  "stage": "scenegraph_synchronization",
+                  "sequence": 2,
+                  "timestamp_ns": 93703073544900
+                },
+                {
+                  "stage": "afterFrameEnd",
+                  "sequence": 3,
+                  "timestamp_ns": 93703073778900
+                }
+              ],
+              "event_stages": [
+                "projection_update",
+                "scenegraph_synchronization",
+                "afterFrameEnd"
+              ],
+              "order_valid": true,
+              "complete_match": true,
+              "latency_ms": 5.956,
+              "sample_kind": "frame"
+            },
+            {
+              "label": "projection-11",
+              "sync_endpoint": "QQuickWindow.afterSynchronizing",
+              "frame_endpoint": "QQuickWindow.afterFrameEnd",
+              "target_generation": 34,
+              "sync_confirmed": true,
+              "frame_completed": true,
+              "pre_sync_frame_signals_ignored": 0,
+              "event_order": [
+                {
+                  "stage": "projection_update",
+                  "sequence": 1,
+                  "timestamp_ns": 93703075308600
+                },
+                {
+                  "stage": "scenegraph_synchronization",
+                  "sequence": 2,
+                  "timestamp_ns": 93703079077900
+                },
+                {
+                  "stage": "afterFrameEnd",
+                  "sequence": 3,
+                  "timestamp_ns": 93703079326200
+                }
+              ],
+              "event_stages": [
+                "projection_update",
+                "scenegraph_synchronization",
+                "afterFrameEnd"
+              ],
+              "order_valid": true,
+              "complete_match": true,
+              "latency_ms": 5.5226,
+              "sample_kind": "frame"
+            },
+            {
+              "label": "projection-12",
+              "sync_endpoint": "QQuickWindow.afterSynchronizing",
+              "frame_endpoint": "QQuickWindow.afterFrameEnd",
+              "target_generation": 35,
+              "sync_confirmed": true,
+              "frame_completed": true,
+              "pre_sync_frame_signals_ignored": 0,
+              "event_order": [
+                {
+                  "stage": "projection_update",
+                  "sequence": 1,
+                  "timestamp_ns": 93703080882600
+                },
+                {
+                  "stage": "scenegraph_synchronization",
+                  "sequence": 2,
+                  "timestamp_ns": 93703085050700
+                },
+                {
+                  "stage": "afterFrameEnd",
+                  "sequence": 3,
+                  "timestamp_ns": 93703085281500
+                }
+              ],
+              "event_stages": [
+                "projection_update",
+                "scenegraph_synchronization",
+                "afterFrameEnd"
+              ],
+              "order_valid": true,
+              "complete_match": true,
+              "latency_ms": 5.9298,
+              "sample_kind": "frame"
+            },
+            {
+              "label": "projection-13",
+              "sync_endpoint": "QQuickWindow.afterSynchronizing",
+              "frame_endpoint": "QQuickWindow.afterFrameEnd",
+              "target_generation": 36,
+              "sync_confirmed": true,
+              "frame_completed": true,
+              "pre_sync_frame_signals_ignored": 0,
+              "event_order": [
+                {
+                  "stage": "projection_update",
+                  "sequence": 1,
+                  "timestamp_ns": 93703086888200
+                },
+                {
+                  "stage": "scenegraph_synchronization",
+                  "sequence": 2,
+                  "timestamp_ns": 93703090067300
+                },
+                {
+                  "stage": "afterFrameEnd",
+                  "sequence": 3,
+                  "timestamp_ns": 93703090393400
+                }
+              ],
+              "event_stages": [
+                "projection_update",
+                "scenegraph_synchronization",
+                "afterFrameEnd"
+              ],
+              "order_valid": true,
+              "complete_match": true,
+              "latency_ms": 5.0826,
+              "sample_kind": "frame"
+            },
+            {
+              "label": "projection-14",
+              "sync_endpoint": "QQuickWindow.afterSynchronizing",
+              "frame_endpoint": "QQuickWindow.afterFrameEnd",
+              "target_generation": 37,
+              "sync_confirmed": true,
+              "frame_completed": true,
+              "pre_sync_frame_signals_ignored": 0,
+              "event_order": [
+                {
+                  "stage": "projection_update",
+                  "sequence": 1,
+                  "timestamp_ns": 93703092307000
+                },
+                {
+                  "stage": "scenegraph_synchronization",
+                  "sequence": 2,
+                  "timestamp_ns": 93703095324200
+                },
+                {
+                  "stage": "afterFrameEnd",
+                  "sequence": 3,
+                  "timestamp_ns": 93703095520400
+                }
+              ],
+              "event_stages": [
+                "projection_update",
+                "scenegraph_synchronization",
+                "afterFrameEnd"
+              ],
+              "order_valid": true,
+              "complete_match": true,
+              "latency_ms": 5.0995,
+              "sample_kind": "frame"
+            },
+            {
+              "label": "projection-15",
+              "sync_endpoint": "QQuickWindow.afterSynchronizing",
+              "frame_endpoint": "QQuickWindow.afterFrameEnd",
+              "target_generation": 38,
+              "sync_confirmed": true,
+              "frame_completed": true,
+              "pre_sync_frame_signals_ignored": 0,
+              "event_order": [
+                {
+                  "stage": "projection_update",
+                  "sequence": 1,
+                  "timestamp_ns": 93703097384300
+                },
+                {
+                  "stage": "scenegraph_synchronization",
+                  "sequence": 2,
+                  "timestamp_ns": 93703100853500
+                },
+                {
+                  "stage": "afterFrameEnd",
+                  "sequence": 3,
+                  "timestamp_ns": 93703101100500
+                }
+              ],
+              "event_stages": [
+                "projection_update",
+                "scenegraph_synchronization",
+                "afterFrameEnd"
+              ],
+              "order_valid": true,
+              "complete_match": true,
+              "latency_ms": 5.5446,
+              "sample_kind": "frame"
+            },
+            {
+              "label": "projection-16",
+              "sync_endpoint": "QQuickWindow.afterSynchronizing",
+              "frame_endpoint": "QQuickWindow.afterFrameEnd",
+              "target_generation": 39,
+              "sync_confirmed": true,
+              "frame_completed": true,
+              "pre_sync_frame_signals_ignored": 0,
+              "event_order": [
+                {
+                  "stage": "projection_update",
+                  "sequence": 1,
+                  "timestamp_ns": 93703102609900
+                },
+                {
+                  "stage": "scenegraph_synchronization",
+                  "sequence": 2,
+                  "timestamp_ns": 93703105824400
+                },
+                {
+                  "stage": "afterFrameEnd",
+                  "sequence": 3,
+                  "timestamp_ns": 93703106081600
+                }
+              ],
+              "event_stages": [
+                "projection_update",
+                "scenegraph_synchronization",
+                "afterFrameEnd"
+              ],
+              "order_valid": true,
+              "complete_match": true,
+              "latency_ms": 4.9554,
+              "sample_kind": "frame"
+            },
+            {
+              "label": "projection-17",
+              "sync_endpoint": "QQuickWindow.afterSynchronizing",
+              "frame_endpoint": "QQuickWindow.afterFrameEnd",
+              "target_generation": 40,
+              "sync_confirmed": true,
+              "frame_completed": true,
+              "pre_sync_frame_signals_ignored": 0,
+              "event_order": [
+                {
+                  "stage": "projection_update",
+                  "sequence": 1,
+                  "timestamp_ns": 93703107585100
+                },
+                {
+                  "stage": "scenegraph_synchronization",
+                  "sequence": 2,
+                  "timestamp_ns": 93703111572300
+                },
+                {
+                  "stage": "afterFrameEnd",
+                  "sequence": 3,
+                  "timestamp_ns": 93703111828200
+                }
+              ],
+              "event_stages": [
+                "projection_update",
+                "scenegraph_synchronization",
+                "afterFrameEnd"
+              ],
+              "order_valid": true,
+              "complete_match": true,
+              "latency_ms": 5.7168,
+              "sample_kind": "frame"
+            },
+            {
+              "label": "projection-18",
+              "sync_endpoint": "QQuickWindow.afterSynchronizing",
+              "frame_endpoint": "QQuickWindow.afterFrameEnd",
+              "target_generation": 41,
+              "sync_confirmed": true,
+              "frame_completed": true,
+              "pre_sync_frame_signals_ignored": 0,
+              "event_order": [
+                {
+                  "stage": "projection_update",
+                  "sequence": 1,
+                  "timestamp_ns": 93703113379000
+                },
+                {
+                  "stage": "scenegraph_synchronization",
+                  "sequence": 2,
+                  "timestamp_ns": 93703116499100
+                },
+                {
+                  "stage": "afterFrameEnd",
+                  "sequence": 3,
+                  "timestamp_ns": 93703116728400
+                }
+              ],
+              "event_stages": [
+                "projection_update",
+                "scenegraph_synchronization",
+                "afterFrameEnd"
+              ],
+              "order_valid": true,
+              "complete_match": true,
+              "latency_ms": 4.8754,
+              "sample_kind": "frame"
+            },
+            {
+              "label": "projection-19",
+              "sync_endpoint": "QQuickWindow.afterSynchronizing",
+              "frame_endpoint": "QQuickWindow.afterFrameEnd",
+              "target_generation": 42,
+              "sync_confirmed": true,
+              "frame_completed": true,
+              "pre_sync_frame_signals_ignored": 0,
+              "event_order": [
+                {
+                  "stage": "projection_update",
+                  "sequence": 1,
+                  "timestamp_ns": 93703118270600
+                },
+                {
+                  "stage": "scenegraph_synchronization",
+                  "sequence": 2,
+                  "timestamp_ns": 93703121949100
+                },
+                {
+                  "stage": "afterFrameEnd",
+                  "sequence": 3,
+                  "timestamp_ns": 93703122198300
+                }
+              ],
+              "event_stages": [
+                "projection_update",
+                "scenegraph_synchronization",
+                "afterFrameEnd"
+              ],
+              "order_valid": true,
+              "complete_match": true,
+              "latency_ms": 5.4418,
+              "sample_kind": "frame"
+            },
+            {
+              "label": "projection-20",
+              "sync_endpoint": "QQuickWindow.afterSynchronizing",
+              "frame_endpoint": "QQuickWindow.afterFrameEnd",
+              "target_generation": 43,
+              "sync_confirmed": true,
+              "frame_completed": true,
+              "pre_sync_frame_signals_ignored": 0,
+              "event_order": [
+                {
+                  "stage": "projection_update",
+                  "sequence": 1,
+                  "timestamp_ns": 93703123731600
+                },
+                {
+                  "stage": "scenegraph_synchronization",
+                  "sequence": 2,
+                  "timestamp_ns": 93703126964300
+                },
+                {
+                  "stage": "afterFrameEnd",
+                  "sequence": 3,
+                  "timestamp_ns": 93703127234500
+                }
+              ],
+              "event_stages": [
+                "projection_update",
+                "scenegraph_synchronization",
+                "afterFrameEnd"
+              ],
+              "order_valid": true,
+              "complete_match": true,
+              "latency_ms": 5.0076,
+              "sample_kind": "frame"
+            },
+            {
+              "label": "projection-21",
+              "sync_endpoint": "QQuickWindow.afterSynchronizing",
+              "frame_endpoint": "QQuickWindow.afterFrameEnd",
+              "target_generation": 44,
+              "sync_confirmed": true,
+              "frame_completed": true,
+              "pre_sync_frame_signals_ignored": 0,
+              "event_order": [
+                {
+                  "stage": "projection_update",
+                  "sequence": 1,
+                  "timestamp_ns": 93703129225800
+                },
+                {
+                  "stage": "scenegraph_synchronization",
+                  "sequence": 2,
+                  "timestamp_ns": 93703133531700
+                },
+                {
+                  "stage": "afterFrameEnd",
+                  "sequence": 3,
+                  "timestamp_ns": 93703133750300
+                }
+              ],
+              "event_stages": [
+                "projection_update",
+                "scenegraph_synchronization",
+                "afterFrameEnd"
+              ],
+              "order_valid": true,
+              "complete_match": true,
+              "latency_ms": 6.4852,
+              "sample_kind": "frame"
+            },
+            {
+              "label": "projection-22",
+              "sync_endpoint": "QQuickWindow.afterSynchronizing",
+              "frame_endpoint": "QQuickWindow.afterFrameEnd",
+              "target_generation": 45,
+              "sync_confirmed": true,
+              "frame_completed": true,
+              "pre_sync_frame_signals_ignored": 0,
+              "event_order": [
+                {
+                  "stage": "projection_update",
+                  "sequence": 1,
+                  "timestamp_ns": 93703135249800
+                },
+                {
+                  "stage": "scenegraph_synchronization",
+                  "sequence": 2,
+                  "timestamp_ns": 93703138790800
+                },
+                {
+                  "stage": "afterFrameEnd",
+                  "sequence": 3,
+                  "timestamp_ns": 93703139075100
+                }
+              ],
+              "event_stages": [
+                "projection_update",
+                "scenegraph_synchronization",
+                "afterFrameEnd"
+              ],
+              "order_valid": true,
+              "complete_match": true,
+              "latency_ms": 5.2953,
+              "sample_kind": "frame"
+            },
+            {
+              "label": "projection-23",
+              "sync_endpoint": "QQuickWindow.afterSynchronizing",
+              "frame_endpoint": "QQuickWindow.afterFrameEnd",
+              "target_generation": 46,
+              "sync_confirmed": true,
+              "frame_completed": true,
+              "pre_sync_frame_signals_ignored": 0,
+              "event_order": [
+                {
+                  "stage": "projection_update",
+                  "sequence": 1,
+                  "timestamp_ns": 93703141007500
+                },
+                {
+                  "stage": "scenegraph_synchronization",
+                  "sequence": 2,
+                  "timestamp_ns": 93703144508000
+                },
+                {
+                  "stage": "afterFrameEnd",
+                  "sequence": 3,
+                  "timestamp_ns": 93703144777000
+                }
+              ],
+              "event_stages": [
+                "projection_update",
+                "scenegraph_synchronization",
+                "afterFrameEnd"
+              ],
+              "order_valid": true,
+              "complete_match": true,
+              "latency_ms": 5.6664,
+              "sample_kind": "frame"
+            },
+            {
+              "label": "projection-24",
+              "sync_endpoint": "QQuickWindow.afterSynchronizing",
+              "frame_endpoint": "QQuickWindow.afterFrameEnd",
+              "target_generation": 47,
+              "sync_confirmed": true,
+              "frame_completed": true,
+              "pre_sync_frame_signals_ignored": 0,
+              "event_order": [
+                {
+                  "stage": "projection_update",
+                  "sequence": 1,
+                  "timestamp_ns": 93703146282700
+                },
+                {
+                  "stage": "scenegraph_synchronization",
+                  "sequence": 2,
+                  "timestamp_ns": 93703150209300
+                },
+                {
+                  "stage": "afterFrameEnd",
+                  "sequence": 3,
+                  "timestamp_ns": 93703150461800
+                }
+              ],
+              "event_stages": [
+                "projection_update",
+                "scenegraph_synchronization",
+                "afterFrameEnd"
+              ],
+              "order_valid": true,
+              "complete_match": true,
+              "latency_ms": 5.6586,
+              "sample_kind": "frame"
+            },
+            {
+              "label": "projection-25",
+              "sync_endpoint": "QQuickWindow.afterSynchronizing",
+              "frame_endpoint": "QQuickWindow.afterFrameEnd",
+              "target_generation": 48,
+              "sync_confirmed": true,
+              "frame_completed": true,
+              "pre_sync_frame_signals_ignored": 0,
+              "event_order": [
+                {
+                  "stage": "projection_update",
+                  "sequence": 1,
+                  "timestamp_ns": 93703152183000
+                },
+                {
+                  "stage": "scenegraph_synchronization",
+                  "sequence": 2,
+                  "timestamp_ns": 93703156097500
+                },
+                {
+                  "stage": "afterFrameEnd",
+                  "sequence": 3,
+                  "timestamp_ns": 93703156341000
+                }
+              ],
+              "event_stages": [
+                "projection_update",
+                "scenegraph_synchronization",
+                "afterFrameEnd"
+              ],
+              "order_valid": true,
+              "complete_match": true,
+              "latency_ms": 5.8481,
+              "sample_kind": "frame"
+            },
+            {
+              "label": "projection-26",
+              "sync_endpoint": "QQuickWindow.afterSynchronizing",
+              "frame_endpoint": "QQuickWindow.afterFrameEnd",
+              "target_generation": 49,
+              "sync_confirmed": true,
+              "frame_completed": true,
+              "pre_sync_frame_signals_ignored": 0,
+              "event_order": [
+                {
+                  "stage": "projection_update",
+                  "sequence": 1,
+                  "timestamp_ns": 93703157883600
+                },
+                {
+                  "stage": "scenegraph_synchronization",
+                  "sequence": 2,
+                  "timestamp_ns": 93703161744200
+                },
+                {
+                  "stage": "afterFrameEnd",
+                  "sequence": 3,
+                  "timestamp_ns": 93703162021100
+                }
+              ],
+              "event_stages": [
+                "projection_update",
+                "scenegraph_synchronization",
+                "afterFrameEnd"
+              ],
+              "order_valid": true,
+              "complete_match": true,
+              "latency_ms": 5.6525,
+              "sample_kind": "frame"
+            },
+            {
+              "label": "projection-27",
+              "sync_endpoint": "QQuickWindow.afterSynchronizing",
+              "frame_endpoint": "QQuickWindow.afterFrameEnd",
+              "target_generation": 50,
+              "sync_confirmed": true,
+              "frame_completed": true,
+              "pre_sync_frame_signals_ignored": 0,
+              "event_order": [
+                {
+                  "stage": "projection_update",
+                  "sequence": 1,
+                  "timestamp_ns": 93703163876400
+                },
+                {
+                  "stage": "scenegraph_synchronization",
+                  "sequence": 2,
+                  "timestamp_ns": 93703167436600
+                },
+                {
+                  "stage": "afterFrameEnd",
+                  "sequence": 3,
+                  "timestamp_ns": 93703167680400
+                }
+              ],
+              "event_stages": [
+                "projection_update",
+                "scenegraph_synchronization",
+                "afterFrameEnd"
+              ],
+              "order_valid": true,
+              "complete_match": true,
+              "latency_ms": 5.6183,
+              "sample_kind": "frame"
+            },
+            {
+              "label": "projection-28",
+              "sync_endpoint": "QQuickWindow.afterSynchronizing",
+              "frame_endpoint": "QQuickWindow.afterFrameEnd",
+              "target_generation": 51,
+              "sync_confirmed": true,
+              "frame_completed": true,
+              "pre_sync_frame_signals_ignored": 0,
+              "event_order": [
+                {
+                  "stage": "projection_update",
+                  "sequence": 1,
+                  "timestamp_ns": 93703169809200
+                },
+                {
+                  "stage": "scenegraph_synchronization",
+                  "sequence": 2,
+                  "timestamp_ns": 93703173186800
+                },
+                {
+                  "stage": "afterFrameEnd",
+                  "sequence": 3,
+                  "timestamp_ns": 93703173430800
+                }
+              ],
+              "event_stages": [
+                "projection_update",
+                "scenegraph_synchronization",
+                "afterFrameEnd"
+              ],
+              "order_valid": true,
+              "complete_match": true,
+              "latency_ms": 5.7155,
+              "sample_kind": "frame"
+            },
+            {
+              "label": "projection-29",
+              "sync_endpoint": "QQuickWindow.afterSynchronizing",
+              "frame_endpoint": "QQuickWindow.afterFrameEnd",
+              "target_generation": 52,
+              "sync_confirmed": true,
+              "frame_completed": true,
+              "pre_sync_frame_signals_ignored": 0,
+              "event_order": [
+                {
+                  "stage": "projection_update",
+                  "sequence": 1,
+                  "timestamp_ns": 93703175586100
+                },
+                {
+                  "stage": "scenegraph_synchronization",
+                  "sequence": 2,
+                  "timestamp_ns": 93703180208100
+                },
+                {
+                  "stage": "afterFrameEnd",
+                  "sequence": 3,
+                  "timestamp_ns": 93703180458100
+                }
+              ],
+              "event_stages": [
+                "projection_update",
+                "scenegraph_synchronization",
+                "afterFrameEnd"
+              ],
+              "order_valid": true,
+              "complete_match": true,
+              "latency_ms": 6.9971,
+              "sample_kind": "frame"
+            },
+            {
+              "label": "projection-30",
+              "sync_endpoint": "QQuickWindow.afterSynchronizing",
+              "frame_endpoint": "QQuickWindow.afterFrameEnd",
+              "target_generation": 53,
+              "sync_confirmed": true,
+              "frame_completed": true,
+              "pre_sync_frame_signals_ignored": 0,
+              "event_order": [
+                {
+                  "stage": "projection_update",
+                  "sequence": 1,
+                  "timestamp_ns": 93703182057400
+                },
+                {
+                  "stage": "scenegraph_synchronization",
+                  "sequence": 2,
+                  "timestamp_ns": 93703185233300
+                },
+                {
+                  "stage": "afterFrameEnd",
+                  "sequence": 3,
+                  "timestamp_ns": 93703185504600
+                }
+              ],
+              "event_stages": [
+                "projection_update",
+                "scenegraph_synchronization",
+                "afterFrameEnd"
+              ],
+              "order_valid": true,
+              "complete_match": true,
+              "latency_ms": 5.0174,
+              "sample_kind": "frame"
+            },
+            {
+              "label": "projection-31",
+              "sync_endpoint": "QQuickWindow.afterSynchronizing",
+              "frame_endpoint": "QQuickWindow.afterFrameEnd",
+              "target_generation": 54,
+              "sync_confirmed": true,
+              "frame_completed": true,
+              "pre_sync_frame_signals_ignored": 0,
+              "event_order": [
+                {
+                  "stage": "projection_update",
+                  "sequence": 1,
+                  "timestamp_ns": 93703187402800
+                },
+                {
+                  "stage": "scenegraph_synchronization",
+                  "sequence": 2,
+                  "timestamp_ns": 93703192084300
+                },
+                {
+                  "stage": "afterFrameEnd",
+                  "sequence": 3,
+                  "timestamp_ns": 93703192347100
+                }
+              ],
+              "event_stages": [
+                "projection_update",
+                "scenegraph_synchronization",
+                "afterFrameEnd"
+              ],
+              "order_valid": true,
+              "complete_match": true,
+              "latency_ms": 6.7951,
+              "sample_kind": "frame"
+            },
+            {
+              "label": "resize-840x520",
+              "sync_endpoint": "QQuickWindow.afterSynchronizing",
+              "frame_endpoint": "QQuickWindow.afterFrameEnd",
+              "target_generation": 56,
+              "sync_confirmed": true,
+              "frame_completed": true,
+              "pre_sync_frame_signals_ignored": 0,
+              "event_order": [
+                {
+                  "stage": "projection_update",
+                  "sequence": 1,
+                  "timestamp_ns": 93703195464600
+                },
+                {
+                  "stage": "scenegraph_synchronization",
+                  "sequence": 2,
+                  "timestamp_ns": 93703199951100
+                },
+                {
+                  "stage": "afterFrameEnd",
+                  "sequence": 3,
+                  "timestamp_ns": 93703200170400
+                }
+              ],
+              "event_stages": [
+                "projection_update",
+                "scenegraph_synchronization",
+                "afterFrameEnd"
+              ],
+              "order_valid": true,
+              "complete_match": true,
+              "latency_ms": 5.0521,
+              "sample_kind": "resize"
+            },
+            {
+              "label": "resize-1180x680",
+              "sync_endpoint": "QQuickWindow.afterSynchronizing",
+              "frame_endpoint": "QQuickWindow.afterFrameEnd",
+              "target_generation": 61,
+              "sync_confirmed": true,
+              "frame_completed": true,
+              "pre_sync_frame_signals_ignored": 0,
+              "event_order": [
+                {
+                  "stage": "projection_update",
+                  "sequence": 1,
+                  "timestamp_ns": 93703205254300
+                },
+                {
+                  "stage": "scenegraph_synchronization",
+                  "sequence": 2,
+                  "timestamp_ns": 93703207965100
+                },
+                {
+                  "stage": "afterFrameEnd",
+                  "sequence": 3,
+                  "timestamp_ns": 93703208170000
+                }
+              ],
+              "event_stages": [
+                "projection_update",
+                "scenegraph_synchronization",
+                "afterFrameEnd"
+              ],
+              "order_valid": true,
+              "complete_match": true,
+              "latency_ms": 3.2991,
+              "sample_kind": "resize"
+            },
+            {
+              "label": "resize-960x560",
+              "sync_endpoint": "QQuickWindow.afterSynchronizing",
+              "frame_endpoint": "QQuickWindow.afterFrameEnd",
+              "target_generation": 63,
+              "sync_confirmed": true,
+              "frame_completed": true,
+              "pre_sync_frame_signals_ignored": 0,
+              "event_order": [
+                {
+                  "stage": "projection_update",
+                  "sequence": 1,
+                  "timestamp_ns": 93703211056300
+                },
+                {
+                  "stage": "scenegraph_synchronization",
+                  "sequence": 2,
+                  "timestamp_ns": 93703214017500
+                },
+                {
+                  "stage": "afterFrameEnd",
+                  "sequence": 3,
+                  "timestamp_ns": 93703214234600
+                }
+              ],
+              "event_stages": [
+                "projection_update",
+                "scenegraph_synchronization",
+                "afterFrameEnd"
+              ],
+              "order_valid": true,
+              "complete_match": true,
+              "latency_ms": 3.6212,
+              "sample_kind": "resize"
+            }
+          ]
+        },
+        "screenshot": {
+          "passed": false,
+          "width": 928,
+          "height": 497,
+          "sample_colors": 1,
+          "path": "tools/perf/timeline_qtquick_spike/artifacts/qquickview-container.png",
+          "final_target_generation": 64,
+          "generation_label": "GENERATION 64",
+          "generation_visible_in_projection": true,
+          "frame_gate_match": true
+        },
+        "release": {
+          "passed": true,
+          "window_visible_after_close": false,
+          "renderer_source_cleared": true,
+          "renderer_wrappers_valid_after_deferred_delete": 0
+        }
+      },
+      "metrics_ms": {
+        "valid": false,
+        "synchronization_endpoint": "QQuickWindow.afterSynchronizing",
+        "measurement_endpoint": "QQuickWindow.afterFrameEnd",
+        "samples": 32,
+        "cold_samples": 4,
+        "warm_samples": 28,
+        "p50": null,
+        "p95": null,
+        "longest_freeze": null,
+        "cold_p50": null,
+        "warm_p50": null,
+        "resize_p50": null,
+        "resize_p95": null,
+        "suppressed_reason": "p50/p95 and preferred candidate require both embeddings to PASS, exactly 32/32 complete lifecycle matches, and non-empty screenshots"
+      },
+      "release": {
+        "window_visible_after_close": false,
+        "renderer_source_cleared": true,
+        "renderer_wrappers_valid_after_deferred_delete": 0
+      },
+      "screenshot": "tools/perf/timeline_qtquick_spike/artifacts/qquickview-container.png"
+    }
+  ]
+}

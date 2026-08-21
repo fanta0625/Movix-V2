@@ -74,6 +74,9 @@ from movix.core import (
     FrameRate,
     Time,
 )
+from movix.ui.viewmodel._timeline_render_projection import (
+    _TimelineRenderProjectionOwner,
+)
 from .timeline_view import TimelineView
 from .export_panel import ExportPanel
 from .preview_panel import ReferencePreviewPanel
@@ -130,6 +133,7 @@ class _TabRuntime:
     project_revision: int
     page: QWidget
     view: TimelineView
+    render_owner: _TimelineRenderProjectionOwner
     preview_panel: ReferencePreviewPanel
     export_panel: ExportPanel
     program_settings_panel: _ProgramSettingsPanel
@@ -571,6 +575,8 @@ class WorkspaceWindow(QMainWindow):
                 )
                 if tab is None or identity_changed:
                     self._cancel_runtime_drag(runtime)
+                    runtime.render_owner.revoke()
+                    runtime.view._revoke_render_envelope()
                     if self._semantic_theme_owner is not None:
                         self._semantic_theme_owner.unregister_sink(
                             runtime.view.timeline_scene
@@ -608,6 +614,12 @@ class WorkspaceWindow(QMainWindow):
                 elif tab.project_revision != runtime.project_revision:
                     self._cancel_runtime_drag(runtime)
                     self._project_program_settings(runtime, tab)
+                    view_model = self._timeline_drag_owner.build_view_model(
+                        tab_id=tab.tab_id,
+                        session_id=tab.session_id,
+                        runtime_id=tab.runtime_id,
+                        runtime_generation=tab.runtime_generation,
+                    )
                     project = self._project_for_tab(tab)
                     if runtime.preview_runtime is not None:
                         observation = runtime.preview_runtime.refresh_project(
@@ -622,7 +634,11 @@ class WorkspaceWindow(QMainWindow):
                             tab.path,
                             tab.project_revision,
                         )
-                    runtime.project_revision = tab.project_revision
+                    self._publish_timeline_render(
+                        runtime,
+                        tab,
+                        view_model=view_model,
+                    )
                 else:
                     project = None
                     path_changed = (
@@ -693,15 +709,20 @@ class WorkspaceWindow(QMainWindow):
 
     def _create_tab_runtime(self, tab: ProjectTabState) -> _TabRuntime:
         page = QWidget(self._tabs)
-        view = TimelineView(
-            self._timeline_drag_owner.build_view_model(
-                tab_id=tab.tab_id,
-                session_id=tab.session_id,
-                runtime_id=tab.runtime_id,
-                runtime_generation=tab.runtime_generation,
-            ),
-            page,
+        render_owner = _TimelineRenderProjectionOwner(
+            tab_id=tab.tab_id,
+            session_id=tab.session_id,
+            runtime_id=tab.runtime_id,
+            runtime_generation=tab.runtime_generation,
         )
+        view_model = self._timeline_drag_owner.build_view_model(
+            tab_id=tab.tab_id,
+            session_id=tab.session_id,
+            runtime_id=tab.runtime_id,
+            runtime_generation=tab.runtime_generation,
+        )
+        view = TimelineView(parent=page)
+        view._set_render_owner(render_owner)
         layout = QVBoxLayout(page)
         layout.setContentsMargins(0, 0, 0, 0)
         preview_panel = ReferencePreviewPanel(page)
@@ -739,6 +760,7 @@ class WorkspaceWindow(QMainWindow):
             tab.project_revision,
             page,
             view,
+            render_owner,
             preview_panel,
             export_panel,
             panel,
@@ -824,6 +846,8 @@ class WorkspaceWindow(QMainWindow):
         view.drag_active_changed.connect(
             lambda active, owned=runtime: self._publish_timeline_drag(owned, active)
         )
+        if not self._publish_timeline_render(runtime, tab, view_model=view_model):
+            raise RuntimeError("Timeline render envelope publication failed")
         return runtime
 
     def _apply_program_settings(
@@ -1234,7 +1258,20 @@ class WorkspaceWindow(QMainWindow):
         result = binding.commit(intent)
         self._publish_drag_inactive(runtime)
         if result.view_model is not None:
-            runtime.view.set_view_model(result.view_model)
+            tab = next(
+                (
+                    item
+                    for item in self._workspace.observe().tabs
+                    if item.tab_id == runtime.tab_id
+                ),
+                None,
+            )
+            if tab is not None:
+                self._publish_timeline_render(
+                    runtime,
+                    tab,
+                    view_model=result.view_model,
+                )
             if result.committed:
                 self._sync_from_workspace()
             else:
@@ -1284,14 +1321,25 @@ class WorkspaceWindow(QMainWindow):
         ):
             runtime = self._tabs_by_id.get(target.tab_id)
             if self._runtime_matches_target(runtime, target):
-                runtime.view.set_view_model(
-                    self._timeline_drag_owner.build_view_model(
-                        tab_id=target.tab_id,
-                        session_id=target.session_id,
-                        runtime_id=target.runtime_id,
-                        runtime_generation=target.runtime_generation,
-                    )
+                tab = next(
+                    (
+                        item
+                        for item in self._workspace.observe().tabs
+                        if item.tab_id == target.tab_id
+                    ),
+                    None,
                 )
+                if tab is not None:
+                    self._publish_timeline_render(
+                        runtime,
+                        tab,
+                        view_model=self._timeline_drag_owner.build_view_model(
+                            tab_id=target.tab_id,
+                            session_id=target.session_id,
+                            runtime_id=target.runtime_id,
+                            runtime_generation=target.runtime_generation,
+                        ),
+                    )
         if result.status is CommandResultStatus.EFFECT_REQUIRED:
             outcome = self._effect_executor.consume(result)
             if not outcome.succeeded and outcome.detail is not None:
@@ -1391,6 +1439,67 @@ class WorkspaceWindow(QMainWindow):
                 pass
         self._project_actions(self._command_router.snapshot())
 
+    def _publish_timeline_render(
+        self,
+        runtime: _TabRuntime,
+        tab: ProjectTabState,
+        *,
+        view_model: object | None = None,
+        expected_renderer_epoch: int | None = None,
+        expected_render_generation: int | None = None,
+    ) -> bool:
+        if (
+            tab.tab_id != runtime.tab_id
+            or tab.session_id != runtime.session_id
+            or tab.runtime_id != runtime.runtime_id
+            or tab.runtime_generation != runtime.runtime_generation
+        ):
+            return False
+        try:
+            target = self._target_for_tab(tab)
+            projection = self._command_router._projection.tab_projection(target)
+        except (RuntimeError, ValueError):
+            return False
+        if projection is None:
+            return False
+
+        command_snapshot = projection.snapshot
+        selection = projection.interaction.selection
+        owner = runtime.render_owner
+        if expected_renderer_epoch is None:
+            expected_renderer_epoch = owner.renderer_epoch
+        if expected_render_generation is None:
+            expected_render_generation = owner.render_generation
+        owner_kwargs = dict(
+            tab_id=command_snapshot.tab_id,
+            session_id=command_snapshot.session_id,
+            runtime_id=command_snapshot.runtime_id,
+            runtime_generation=command_snapshot.runtime_generation,
+            tab_revision=command_snapshot.tab_revision,
+            session_revision=command_snapshot.session_revision,
+            project_revision=command_snapshot.project_revision,
+            runtime_revision=command_snapshot.runtime_revision,
+            selection_correlation=selection.selection_correlation,
+            selected_clip_ids=selection.selected_clip_ids,
+            primary_clip_id=selection.primary_clip_id,
+            expected_renderer_epoch=expected_renderer_epoch,
+            expected_render_generation=expected_render_generation,
+        )
+        if view_model is None:
+            envelope = owner.publish_selection(**owner_kwargs)
+        else:
+            envelope = owner.publish_view_model(view_model, **owner_kwargs)
+        if envelope is None:
+            return False
+        if view_model is None:
+            if not runtime.view._set_render_envelope(envelope):
+                return False
+        else:
+            runtime.view._stage_render_envelope(envelope)
+            runtime.view.set_view_model(view_model)
+        runtime.project_revision = command_snapshot.project_revision
+        return True
+
     def _publish_timeline_selection(
         self, runtime: _TabRuntime, clip_id: object
     ) -> None:
@@ -1402,13 +1511,24 @@ class WorkspaceWindow(QMainWindow):
         )
         if tab is None or runtime.session_id != tab.session_id:
             return
+        expected_renderer_epoch = runtime.render_owner.renderer_epoch
+        expected_render_generation = runtime.render_owner.render_generation
         target = self._target_for_tab(tab)
         selected = () if clip_id is None else (str(clip_id),)
-        self._command_router.update_interaction(
-            target=target,
-            focus_scope=FocusScope.TIMELINE,
-            selected_clip_ids=selected,
-            primary_clip_id=None if not selected else selected[0],
+        try:
+            self._command_router.update_interaction(
+                target=target,
+                focus_scope=FocusScope.TIMELINE,
+                selected_clip_ids=selected,
+                primary_clip_id=None if not selected else selected[0],
+            )
+        except (RuntimeError, ValueError):
+            return
+        self._publish_timeline_render(
+            runtime,
+            tab,
+            expected_renderer_epoch=expected_renderer_epoch,
+            expected_render_generation=expected_render_generation,
         )
         self._project_actions(self._command_router.snapshot())
 
@@ -2024,14 +2144,25 @@ class WorkspaceWindow(QMainWindow):
         if target_is_live:
             runtime = self._tabs_by_id.get(target.tab_id)
             if self._runtime_matches_target(runtime, target):
-                runtime.view.set_view_model(
-                    self._timeline_drag_owner.build_view_model(
-                        tab_id=target.tab_id,
-                        session_id=target.session_id,
-                        runtime_id=target.runtime_id,
-                        runtime_generation=target.runtime_generation,
-                    )
+                tab = next(
+                    (
+                        item
+                        for item in live_workspace_state.tabs
+                        if item.tab_id == target.tab_id
+                    ),
+                    None,
                 )
+                if tab is not None:
+                    self._publish_timeline_render(
+                        runtime,
+                        tab,
+                        view_model=self._timeline_drag_owner.build_view_model(
+                            tab_id=target.tab_id,
+                            session_id=target.session_id,
+                            runtime_id=target.runtime_id,
+                            runtime_generation=target.runtime_generation,
+                        ),
+                    )
         self._sync_from_workspace()
         message = self._command_result_error_message(
             result,

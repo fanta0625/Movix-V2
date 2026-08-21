@@ -22,27 +22,28 @@ except ModuleNotFoundError as error:
 
 from shiboken6 import isValid
 
-from movix.core import EntityId, TrackKind
+from movix.core import EntityId
 from movix.ui import MoveClipIntent, TrimClipEndIntent, TrimClipStartIntent
-from movix.ui.viewmodel import (
-    ClipKind,
-    ClipView,
-    TimelineViewModel,
-    TrackView,
-    pixel_x_to_time,
+from movix.ui.viewmodel import TimelineViewModel
+from movix.ui.viewmodel._timeline_render_projection import (
+    TIMELINE_GUTTER_WIDTH,
+    _TimelineRenderClip,
+    _TimelineRenderEnvelope,
+    _TimelineRenderProjection,
+    _TimelineRenderProjectionOwner,
+    _TimelineRenderSnapshot,
+    _TimelineRenderTrack,
 )
 
 from .semantic_theme import _SemanticThemeTokens, _default_theme_tokens
 
 
-GUTTER_WIDTH: Final[int] = 128
+GUTTER_WIDTH: Final[int] = TIMELINE_GUTTER_WIDTH
 SCENE_MARGIN: Final[int] = 16
 CLIP_INSET: Final[int] = 6
 MIN_CLIP_WIDTH: Final[float] = 1.0
 TRIM_HANDLE_WIDTH: Final[float] = 8.0
 
-_Z_GRID_LAYER: Final[int] = 0
-_Z_CLIP: Final[int] = 10
 _Z_SELECTED_CLIP: Final[int] = 20
 
 
@@ -67,25 +68,21 @@ class _TimelineGridItem(QGraphicsItem):
 
     def __init__(
         self,
-        view_model: TimelineViewModel,
+        snapshot: _TimelineRenderSnapshot,
         *,
         timeline_left: float,
         timeline_top: float,
-        content_width: float,
-        content_height: float,
         scene_width: float,
         scene_height: float,
         tokens: _SemanticThemeTokens,
     ) -> None:
         super().__init__()
-        self._view_model = view_model
+        self._snapshot = snapshot
         self._timeline_left = timeline_left
         self._timeline_top = timeline_top
-        self._content_width = content_width
-        self._content_height = content_height
         self._scene_rect = QRectF(0, 0, scene_width, scene_height)
         self._tokens = tokens
-        self.setZValue(_Z_GRID_LAYER)
+        self.setZValue(snapshot.ruler.z_order)
         _disable_item_mouse_events(self)
 
     def boundingRect(self) -> QRectF:
@@ -104,17 +101,21 @@ class _TimelineGridItem(QGraphicsItem):
         painter.restore()
 
     def _paint_ruler(self, painter: QPainter) -> None:
-        view_model = self._view_model
-        ruler_height = float(view_model.ruler_height)
-        full_width = GUTTER_WIDTH + self._content_width
-        ruler_rect = QRectF(SCENE_MARGIN, self._timeline_top, full_width, ruler_height)
+        ruler = self._snapshot.ruler
+        ruler_height = float(ruler.geometry.height)
+        ruler_rect = QRectF(
+            SCENE_MARGIN + _fraction_to_float(ruler.geometry.x),
+            self._timeline_top + _fraction_to_float(ruler.geometry.y),
+            _fraction_to_float(ruler.geometry.width),
+            ruler_height,
+        )
         tokens = self._tokens
         painter.setPen(QPen(QColor(tokens.border)))
-        painter.setBrush(QBrush(QColor(tokens.timeline_ruler)))
+        painter.setBrush(QBrush(QColor(_theme_color(tokens, ruler.theme_token))))
         painter.drawRect(ruler_rect)
         _paint_text(
             painter,
-            view_model.timeline_name,
+            ruler.label,
             x=SCENE_MARGIN + 8,
             y=self._timeline_top + 8,
             color=QColor(tokens.text_primary),
@@ -122,9 +123,11 @@ class _TimelineGridItem(QGraphicsItem):
             bold=True,
         )
 
-        content_bottom = self._timeline_top + self._content_height
-        for tick in view_model.ticks:
-            x = self._timeline_left + _fraction_to_float(tick.x)
+        content_bottom = self._timeline_top + _fraction_to_float(
+            self._snapshot.content_height
+        )
+        for tick in self._snapshot.ticks:
+            x = self._timeline_left + _fraction_to_float(tick.geometry.x)
             painter.setPen(QPen(QColor(tokens.border)))
             painter.drawLine(
                 int(round(x)),
@@ -132,7 +135,7 @@ class _TimelineGridItem(QGraphicsItem):
                 int(round(x)),
                 int(round(self._timeline_top + ruler_height)),
             )
-            painter.setPen(QPen(QColor(tokens.timeline_grid)))
+            painter.setPen(QPen(QColor(_theme_color(tokens, tick.theme_token))))
             painter.drawLine(
                 int(round(x)),
                 int(round(self._timeline_top + ruler_height)),
@@ -150,18 +153,17 @@ class _TimelineGridItem(QGraphicsItem):
 
     def _paint_tracks(self, painter: QPainter) -> None:
         tokens = self._tokens
-        for track in self._view_model.tracks:
-            y = self._timeline_top + _fraction_to_float(track.y)
-            background = (
-                tokens.surface
-                if track.index % 2 == 0
-                else tokens.elevated_surface
-            )
+        for track in self._snapshot.tracks:
+            y = self._timeline_top + _fraction_to_float(track.geometry.y)
+            track_x = SCENE_MARGIN + _fraction_to_float(track.geometry.x)
+            track_width = _fraction_to_float(track.geometry.width)
+            track_height = _fraction_to_float(track.geometry.height)
+            background = _theme_color(tokens, track.theme_token)
             track_rect = QRectF(
-                SCENE_MARGIN,
+                track_x,
                 y,
-                GUTTER_WIDTH + self._content_width,
-                track.height,
+                track_width,
+                track_height,
             )
             painter.setPen(QPen(QColor(tokens.border)))
             painter.setBrush(QBrush(QColor(background)))
@@ -170,31 +172,31 @@ class _TimelineGridItem(QGraphicsItem):
                 int(round(self._timeline_left)),
                 int(round(y)),
                 int(round(self._timeline_left)),
-                int(round(y + track.height)),
+                int(round(y + track_height)),
             )
             painter.drawLine(
                 int(round(SCENE_MARGIN)),
                 int(round(y)),
-                int(round(self._timeline_left + self._content_width)),
+                int(round(track_x + track_width)),
                 int(round(y)),
             )
             painter.drawLine(
                 int(round(SCENE_MARGIN)),
-                int(round(y + track.height)),
-                int(round(self._timeline_left + self._content_width)),
-                int(round(y + track.height)),
+                int(round(y + track_height)),
+                int(round(track_x + track_width)),
+                int(round(y + track_height)),
             )
             self._paint_track_label(painter, track, y)
 
     def _paint_track_label(
         self,
         painter: QPainter,
-        track: TrackView,
+        track: _TimelineRenderTrack,
         y: float,
     ) -> None:
         _paint_text(
             painter,
-            track.name,
+            track.label,
             x=SCENE_MARGIN + 8,
             y=y + 10,
             color=QColor(self._tokens.text_primary),
@@ -203,7 +205,7 @@ class _TimelineGridItem(QGraphicsItem):
         )
         _paint_text(
             painter,
-            _track_kind_label(track.kind),
+            _track_kind_label(track.visual_kind),
             x=SCENE_MARGIN + 8,
             y=y + 30,
             color=QColor(self._tokens.text_secondary),
@@ -216,27 +218,28 @@ class _TimelineClipItem(QGraphicsItem):
 
     def __init__(
         self,
-        clip: ClipView,
+        clip: _TimelineRenderClip,
+        clip_id: EntityId,
         rect: QRectF,
         tokens: _SemanticThemeTokens,
     ) -> None:
         super().__init__()
-        self._clip_id = clip.id
-        self._timeline_x = clip.x
-        self._timeline_width = clip.width
+        self._clip_id = clip_id
+        self._visual_key = clip.visual_key
+        self._timeline_x = clip.geometry.x
+        self._timeline_width = clip.geometry.width
         self._label = clip.label
-        self._is_linked = clip.is_linked
-        self._linked_partner_clip_id = clip.linked_partner_clip_id
+        self._linked_pair_key = clip.linked_pair_key
+        self._theme_token = clip.theme_token
+        self._z_order = clip.z_order
         self._rect = rect
         self._is_clip_selected = False
-        self._clip_kind = clip.kind
-        self._track_kind = clip.track_kind
         self._tokens = tokens
         self._normal_pen = QPen()
         self._selected_pen = QPen()
         self._brush = QBrush()
         self._refresh_theme_brushes()
-        self.setZValue(_Z_CLIP)
+        self.setZValue(clip.z_order)
         self.setFlag(
             QGraphicsItem.GraphicsItemFlag.ItemClipsChildrenToShape,
             True,
@@ -275,7 +278,7 @@ class _TimelineClipItem(QGraphicsItem):
             point_size=9,
             bold=True,
         )
-        if self._is_linked and self._rect.width() >= 34:
+        if self._linked_pair_key is not None and self._rect.width() >= 34:
             _paint_text(
                 painter,
                 "AV",
@@ -295,6 +298,10 @@ class _TimelineClipItem(QGraphicsItem):
         return self._clip_id
 
     @property
+    def visual_key(self) -> str:
+        return self._visual_key
+
+    @property
     def timeline_x(self) -> Fraction:
         return self._timeline_x
 
@@ -307,12 +314,12 @@ class _TimelineClipItem(QGraphicsItem):
         return self._is_clip_selected
 
     @property
-    def linked_partner_clip_id(self) -> EntityId | None:
-        return self._linked_partner_clip_id
+    def linked_pair_key(self) -> str | None:
+        return self._linked_pair_key
 
     def set_clip_selected(self, selected: bool) -> None:
         self._is_clip_selected = selected
-        self.setZValue(_Z_SELECTED_CLIP if selected else _Z_CLIP)
+        self.setZValue(_Z_SELECTED_CLIP if selected else self._z_order)
         self.update()
 
     def _apply_semantic_theme_tokens(self, tokens: _SemanticThemeTokens) -> None:
@@ -326,14 +333,10 @@ class _TimelineClipItem(QGraphicsItem):
         self._brush = QBrush(QColor(self._fill_color()))
 
     def _fill_color(self) -> str:
-        if self._clip_kind is ClipKind.TEXT:
-            return self._tokens.accent
-        if self._track_kind == TrackKind.AUDIO:
-            return self._tokens.audio_clip
-        return self._tokens.video_clip
+        return _theme_color(self._tokens, self._theme_token)
 
     def _selected_color(self) -> str:
-        if self._is_linked:
+        if self._linked_pair_key is not None:
             return self._tokens.linked_selection
         return self._tokens.selection
 
@@ -359,7 +362,12 @@ class _TimelineClipItem(QGraphicsItem):
 
 
 class TimelineScene(QGraphicsScene):
-    """Render a TimelineViewModel into an interactive QGraphicsScene."""
+    """Render a private Timeline projection into an interactive QGraphicsScene.
+
+    A supplied TimelineViewModel is consumed to build the projection; the
+    scene retains only projection data, adapter EntityId mappings, and
+    transient interaction state.
+    """
 
     move_intent_created = Signal(object)
     trim_start_intent_created = Signal(object)
@@ -373,7 +381,9 @@ class TimelineScene(QGraphicsScene):
         parent: object | None = None,
     ) -> None:
         super().__init__(parent)
-        self._view_model: TimelineViewModel | None = None
+        self._render_owner: _TimelineRenderProjectionOwner | None = None
+        self._render_envelope: _TimelineRenderEnvelope | None = None
+        self._projection: _TimelineRenderProjection | None = None
         self._clip_items: dict[EntityId, _TimelineClipItem] = {}
         self._grid_item: _TimelineGridItem | None = None
         self._selected_clip_id: EntityId | None = None
@@ -390,10 +400,6 @@ class TimelineScene(QGraphicsScene):
         )
         if view_model is not None:
             self.set_view_model(view_model)
-
-    @property
-    def view_model(self) -> TimelineViewModel | None:
-        return self._view_model
 
     @property
     def selected_clip_id(self) -> EntityId | None:
@@ -437,8 +443,90 @@ class TimelineScene(QGraphicsScene):
     def set_view_model(self, view_model: TimelineViewModel) -> None:
         if not isinstance(view_model, TimelineViewModel):
             raise TypeError("view_model must be a TimelineViewModel")
-        self._view_model = view_model
-        self._render()
+        owner = self._render_owner
+        if owner is None:
+            owner = _TimelineRenderProjectionOwner(
+                tab_id="__direct_timeline_scene__",
+                session_id="__direct_timeline_scene__",
+                runtime_id="__direct_timeline_scene__",
+                runtime_generation=0,
+            )
+            self._render_owner = owner
+        current = owner.envelope
+        if current is None:
+            tab_id = "__direct_timeline_scene__"
+            session_id = "__direct_timeline_scene__"
+            runtime_id = "__direct_timeline_scene__"
+            runtime_generation = 0
+            tab_revision = 0
+            session_revision = 0
+            project_revision = 0
+            runtime_revision = 0
+            selection_correlation = "__direct_selection__"
+            expected_renderer_epoch = owner.renderer_epoch
+            expected_render_generation = owner.render_generation
+        else:
+            tab_id = current.tab_id
+            session_id = current.session_id
+            runtime_id = current.runtime_id
+            runtime_generation = current.runtime_generation
+            tab_revision = current.tab_revision
+            session_revision = current.session_revision
+            project_revision = current.project_revision
+            runtime_revision = current.runtime_revision
+            selection_correlation = current.selection_correlation
+            expected_renderer_epoch = owner.renderer_epoch
+            expected_render_generation = owner.render_generation
+        envelope = owner.publish_view_model(
+            view_model,
+            tab_id=tab_id,
+            session_id=session_id,
+            runtime_id=runtime_id,
+            runtime_generation=runtime_generation,
+            tab_revision=tab_revision,
+            session_revision=session_revision,
+            project_revision=project_revision,
+            runtime_revision=runtime_revision,
+            selection_correlation=selection_correlation,
+            selected_clip_ids=(),
+            primary_clip_id=None,
+            expected_renderer_epoch=expected_renderer_epoch,
+            expected_render_generation=expected_render_generation,
+        )
+        if envelope is None or not self._set_render_envelope(envelope):
+            raise RuntimeError("Timeline render envelope publication was rejected")
+
+    def _set_render_owner(self, owner: _TimelineRenderProjectionOwner) -> None:
+        if not isinstance(owner, _TimelineRenderProjectionOwner):
+            raise TypeError("owner must be a _TimelineRenderProjectionOwner")
+        if self._render_owner is not None and self._render_owner is not owner:
+            raise RuntimeError("Timeline render owner cannot be replaced")
+        self._render_owner = owner
+        self._projection = owner.projection
+        if owner.envelope is not None:
+            self._set_render_envelope(owner.envelope)
+
+    def _set_render_envelope(self, envelope: _TimelineRenderEnvelope) -> bool:
+        if not isinstance(envelope, _TimelineRenderEnvelope):
+            raise TypeError("envelope must be a _TimelineRenderEnvelope")
+        owner = self._render_owner
+        projection = None if owner is None else owner.projection
+        if (
+            owner is None
+            or projection is None
+            or not owner.accepts(envelope)
+        ):
+            return False
+        self._projection = projection
+        self._render_envelope = envelope
+        self._render(emit_selection=False)
+        self._apply_render_selection(envelope)
+        return True
+
+    def _revoke_render_envelope(self) -> None:
+        self._render_envelope = None
+        self._projection = None
+        self._render(emit_selection=False)
 
     def select_at(self, scene_pos: QPointF) -> EntityId | None:
         clip_item = _clip_item_from_graphics_item(
@@ -456,20 +544,47 @@ class TimelineScene(QGraphicsScene):
         except KeyError as error:
             raise ValueError(f"Clip is not visible in this scene: {clip_id}") from error
 
-        selected_ids = {clip_id}
-        if selected_item.linked_partner_clip_id is not None:
-            selected_ids.add(selected_item.linked_partner_clip_id)
         for item_id, item in self._clip_items.items():
-            item.set_clip_selected(item_id in selected_ids)
+            item.set_clip_selected(
+                item_id == clip_id
+                or (
+                    selected_item.linked_pair_key is not None
+                    and item.linked_pair_key == selected_item.linked_pair_key
+                )
+            )
         self._request_repaint()
         self._set_selected_clip_id(clip_id)
 
     def clear_clip_selection(self) -> None:
+        self._clear_clip_selection(emit_selection=True)
+
+    def _clear_clip_selection(self, *, emit_selection: bool) -> None:
         self._cancel_drag_feedback()
         for item in self._clip_items.values():
             item.set_clip_selected(False)
         self._request_repaint()
-        self._set_selected_clip_id(None)
+        self._set_selected_clip_id(None, emit=emit_selection)
+
+    def _apply_render_selection(self, envelope: _TimelineRenderEnvelope) -> None:
+        selected_visual_keys = set(envelope.selected_visual_keys)
+        selected_linked_pair_keys = set(envelope.selected_linked_pair_keys)
+        for item in self._clip_items.values():
+            item.set_clip_selected(
+                item.visual_key in selected_visual_keys
+                or (
+                    item.linked_pair_key is not None
+                    and item.linked_pair_key in selected_linked_pair_keys
+                )
+            )
+        primary_clip_id = None
+        if envelope.primary_visual_key is not None:
+            projection = self._projection
+            if projection is None:
+                return
+            primary_clip_id = projection._resolve_clip_id(
+                envelope.primary_visual_key
+            )
+        self._set_selected_clip_id(primary_clip_id, emit=False)
 
     def cancel_active_drag(self) -> None:
         """Cancel the current visual gesture without creating an edit intent."""
@@ -534,17 +649,15 @@ class TimelineScene(QGraphicsScene):
         if delta == 0:
             return None
 
-        view_model = self._view_model
-        if view_model is None:
+        projection = self._projection
+        if projection is None:
             return None
 
         if drag_state.mode == _DragMode.MOVE:
             intent = MoveClipIntent(
-                clip_id=drag_state.item.clip_id,
-                new_start=pixel_x_to_time(
+                clip_id=projection._resolve_clip_id(drag_state.item.visual_key),
+                new_start=projection._time_for_content_x(
                     drag_state.item.timeline_x + delta,
-                    pixels_per_second=view_model.pixels_per_second,
-                    edit_rate=view_model.edit_rate,
                 ),
                 target_track_id=None,
             )
@@ -552,14 +665,13 @@ class TimelineScene(QGraphicsScene):
             self.move_intent_created.emit(intent)
             return intent
 
-        new_edge = pixel_x_to_time(
+        new_edge = projection._time_for_content_x(
             _trimmed_timeline_x(drag_state, delta),
-            pixels_per_second=view_model.pixels_per_second,
-            edit_rate=view_model.edit_rate,
         )
+        clip_id = projection._resolve_clip_id(drag_state.item.visual_key)
         if drag_state.mode == _DragMode.TRIM_START:
             intent = TrimClipStartIntent(
-                clip_id=drag_state.item.clip_id,
+                clip_id=clip_id,
                 new_start=new_edge,
             )
             self._last_trim_start_intent = intent
@@ -567,7 +679,7 @@ class TimelineScene(QGraphicsScene):
             return intent
 
         intent = TrimClipEndIntent(
-            clip_id=drag_state.item.clip_id,
+            clip_id=clip_id,
             new_end=new_edge,
         )
         self._last_trim_end_intent = intent
@@ -621,8 +733,8 @@ class TimelineScene(QGraphicsScene):
             return
         super().mouseReleaseEvent(event)
 
-    def _render(self) -> None:
-        self.clear_clip_selection()
+    def _render(self, *, emit_selection: bool = True) -> None:
+        self._clear_clip_selection(emit_selection=emit_selection)
         self.clear()
         self._clip_items.clear()
         self._grid_item = None
@@ -630,13 +742,14 @@ class TimelineScene(QGraphicsScene):
         self._last_trim_start_intent = None
         self._last_trim_end_intent = None
         self._has_handled_left_press = False
-        view_model = self._view_model
-        if view_model is None:
+        projection = self._projection
+        if projection is None:
             self.setSceneRect(QRectF(0, 0, 0, 0))
             return
 
-        content_width = _fraction_to_float(view_model.content_width)
-        content_height = _fraction_to_float(view_model.content_height)
+        snapshot = projection.snapshot
+        content_width = _fraction_to_float(snapshot.content_width)
+        content_height = _fraction_to_float(snapshot.content_height)
         scene_width = GUTTER_WIDTH + content_width + SCENE_MARGIN * 2
         scene_height = content_height + SCENE_MARGIN * 2
         self.setSceneRect(QRectF(0, 0, scene_width, scene_height))
@@ -644,35 +757,34 @@ class TimelineScene(QGraphicsScene):
         timeline_left = SCENE_MARGIN + GUTTER_WIDTH
         timeline_top = SCENE_MARGIN
         self._add_grid_layer(
-            view_model,
+            snapshot,
             timeline_left=timeline_left,
             timeline_top=timeline_top,
-            content_width=content_width,
-            content_height=content_height,
             scene_width=scene_width,
             scene_height=scene_height,
             tokens=self._semantic_theme_tokens,
         )
-        self._add_clips(view_model, timeline_left, timeline_top)
+        self._add_clips(
+            snapshot,
+            projection,
+            timeline_left,
+            timeline_top,
+        )
 
     def _add_grid_layer(
         self,
-        view_model: TimelineViewModel,
+        snapshot: _TimelineRenderSnapshot,
         *,
         timeline_left: float,
         timeline_top: float,
-        content_width: float,
-        content_height: float,
         scene_width: float,
         scene_height: float,
         tokens: _SemanticThemeTokens,
     ) -> None:
         grid_item = _TimelineGridItem(
-            view_model,
+            snapshot,
             timeline_left=timeline_left,
             timeline_top=timeline_top,
-            content_width=content_width,
-            content_height=content_height,
             scene_width=scene_width,
             scene_height=scene_height,
             tokens=tokens,
@@ -682,21 +794,27 @@ class TimelineScene(QGraphicsScene):
 
     def _add_clips(
         self,
-        view_model: TimelineViewModel,
+        snapshot: _TimelineRenderSnapshot,
+        projection: _TimelineRenderProjection,
         timeline_left: float,
         timeline_top: float,
     ) -> None:
-        for clip in view_model.clips:
-            x = timeline_left + _fraction_to_float(clip.x)
-            y = timeline_top + _fraction_to_float(clip.y) + CLIP_INSET
-            width = max(MIN_CLIP_WIDTH, _fraction_to_float(clip.width))
-            height = max(1.0, float(clip.height - CLIP_INSET * 2))
+        for clip in snapshot.clips:
+            clip_id = projection._resolve_clip_id(clip.visual_key)
+            x = timeline_left + _fraction_to_float(clip.geometry.x)
+            y = timeline_top + _fraction_to_float(clip.geometry.y) + CLIP_INSET
+            width = max(MIN_CLIP_WIDTH, _fraction_to_float(clip.geometry.width))
+            height = max(
+                1.0,
+                _fraction_to_float(clip.geometry.height) - CLIP_INSET * 2,
+            )
             item = _TimelineClipItem(
                 clip,
+                clip_id,
                 QRectF(x, y, width, height),
                 self._semantic_theme_tokens,
             )
-            self._clip_items[clip.id] = item
+            self._clip_items[clip_id] = item
             self.addItem(item)
 
     def _cancel_drag_feedback(self) -> None:
@@ -705,11 +823,17 @@ class TimelineScene(QGraphicsScene):
             self._set_drag_state(None)
             self._restore_drag_item(drag_state)
 
-    def _set_selected_clip_id(self, clip_id: EntityId | None) -> None:
+    def _set_selected_clip_id(
+        self,
+        clip_id: EntityId | None,
+        *,
+        emit: bool = True,
+    ) -> None:
         if self._selected_clip_id == clip_id:
             return
         self._selected_clip_id = clip_id
-        self.selected_clip_id_changed.emit(clip_id)
+        if emit:
+            self.selected_clip_id_changed.emit(clip_id)
 
     def _set_drag_state(self, drag_state: _DragState | None) -> None:
         was_active = self._drag_state is not None
@@ -825,8 +949,15 @@ def _trimmed_timeline_x(drag_state: _DragState, delta: Fraction) -> Fraction:
     return drag_state.item.timeline_x + drag_state.item.timeline_width + delta
 
 
-def _track_kind_label(kind: TrackKind) -> str:
-    return kind.value.upper()
+def _theme_color(tokens: _SemanticThemeTokens, theme_token: str) -> str:
+    color = getattr(tokens, theme_token, None)
+    if not isinstance(color, str):
+        raise ValueError(f"Unknown Timeline theme token: {theme_token}")
+    return color
+
+
+def _track_kind_label(kind: str) -> str:
+    return kind.removesuffix("_track").upper()
 
 
 def _clip_item_from_graphics_item(

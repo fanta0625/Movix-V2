@@ -1,0 +1,130 @@
+# Movix v2 Timeline Rendering Architecture v0.1
+
+## 1. 文档状态与范围
+
+- 状态：**Accepted（设计收口；不代表正式 Timeline 实现或 Product 验收）**。
+- 决策门：`INTEGRATE-TIMELINE-QTQUICK-GOAL-001 / QTQUICK_DECISION`。
+- 日期：2026-08-21。
+- 本文是 Desktop UI Foundation 的受限 Timeline 渲染叶子补充；[ADR-0007](../adr/0007-widgets-shell-qt-quick-timeline-renderer.md) 记录长期选择、候选与替换条件。
+- 当前正式 Product、Timeline editing、Audio/Preview/Export、Commands/Accessibility 与 Performance Contract 仍是行为真相。它们不因本文选择 Qt Quick 而改变技术中立性。
+
+本文只关闭渲染路线与 owner 边界。它不接入正式 Timeline，不修改 `src/**`、Project/schema/history/public API、selection/command owner 或正式 `movix` composition，不建立双 renderer。
+
+## 2. Product 锚点与非目标
+
+Product 只提供可观察结果：Timeline visual projection、linked/unlink 语义、zoom/scroll、pointer/keyboard interaction、DPI/accessibility、Preview/Export 的一致 Program 结果和性能证据。相关入口包括：
+
+- Timeline：`TE-REQ-026A/B`、`TE-REQ-041`–`TE-REQ-045`、`TE-REQ-083`–`TE-REQ-086`、`TE-REQ-049A`、`TE-SC-003`；
+- Performance：`PPC-REQ-039`–`PPC-REQ-043`、`PPC-REQ-050`–`PPC-REQ-053`、`PPC-SC-010`；
+- Commands/Accessibility：`CKA-REQ-079`–`CKA-REQ-096`、`CKA-SC-010`–`CKA-SC-011`；
+- Audio/Preview/Export：`AUD-REQ-025`、`AUD-REQ-046`、`AUD-REQ-095`、`PM-REQ-059`、`PM-REQ-062`、`EDL-REQ-019`、`EDL-REQ-133`、`EDL-REQ-135`。
+
+这些锚点不指定 Qt Widgets、QGraphics、QML、QSG、RHI 或 GPU API。以下内容是满足它们时的工程边界，不是新的 Product 要求。
+
+非目标：
+
+- 当前阶段不实现 Timeline renderer、filmstrip、waveform、decoder、cache、media I/O 或正式入口接线；private spike 的彩色块和采样线只是固定纯投影，不是媒体性能证据。
+- 不把 Core/Program/Project/history/selection/viewport/command 的任何对象、状态或 owner 复制到 QML/QSG。
+- 不承诺固定 OpenGL、移动平台、LoongArch 或国产 OS；Windows 是当前 Desktop 真实验证主门，其他平台由未来平台门决定。
+
+## 3. 决策与候选
+
+### 3.1 固定路线
+
+用户已选择：**Qt Widgets 壳 + Qt Quick Timeline 叶子 renderer**。壳仍是当前 `movix.ui.qt` composition；Qt Quick 只能作为单一 Timeline 专用绘制叶子。该选择尚未接入正式 Timeline，也不产生第二生产渲染路线。
+
+Qt Quick 使用 Qt 的 RHI/scenegraph 抽象。实际 backend 必须从真实 Windows 运行时记录；设计不绑定 OpenGL，也不把某个 backend、GPU 或驱动写成公共承诺。
+
+### 3.2 候选比较
+
+| 候选 | 选择理由 | 主要风险 | 本门结论 |
+| --- | --- | --- | --- |
+| 现有 Qt `QGraphicsView` Timeline | 当前正式产品事实，owner 边界成熟 | 不能回答 Qt Quick 叶子在真实窗口、DPI、RHI 和冻结时间上的路线问题 | 保留为历史/当前事实；本 Goal 不新增 fallback，也不与 Qt Quick 双跑 |
+| `QQuickWidget` | 直接嵌入 Widgets，壳的布局与生命周期接线较直观 | scenegraph 与 QWidget 渲染/resize/focus 交互、资源释放和冻结行为需实测 | private comparator |
+| `QQuickView` + `QWidget.createWindowContainer()` | 原生 `QQuickWindow` 边界清晰，可观察真实 window/RHI 行为 | native child window、focus、DPI、resize、teardown 和容器布局更复杂 | private comparator；是否作为最终 embedding 由 spike 证据决定 |
+| Qt Quick 全壳/QML application | 可统一 QML 页面 | 违反 Widgets 壳、composition 与 owner 约束，扩大 QML 真相面 | 拒绝 |
+
+Spike 可以同时测量两个 Qt Quick embedding 候选，但这不是产品双 renderer。正式产品只能选择一个 renderer/embedding，并在同一原子 cutover 中删除旧路线。
+
+## 4. Owner 与依赖边界
+
+| 领域 | 唯一 owner | Qt Quick 允许看到的内容 |
+| --- | --- | --- |
+| Core 时间、FrameRate、Project/Timeline/Track/Clip 语义 | `movix.core` | 不可见；adapter 只读取已批准的纯投影 |
+| Program、audio contributions、preflight、Preview/Export 结果 | `movix.program` 及各自 consumer | 不可见；renderer 不解释节目语义、不创建 I/O |
+| Project JSON、editing history、dirty、revision、save/reopen | Core/editing/app 既有 owner | 不可见；视觉变化不构成 mutation |
+| selection、command、Router、drag/trim/move proposal | 既有 app/editing/intent owner | QML/QSG 不拥有；adapter 将 pointer/keyboard 结果交给既有 owner |
+| per-tab viewport/View State 与纯 Timeline ViewModel | `movix.ui` / `movix.ui.viewmodel` | 只通过不可变 projection 输入几何、缩放、滚动和可见状态 |
+| Widgets 壳、Workspace composition、Qt 生命周期 | `movix.ui.qt` | 管理 embedding、focus、DPI、resize、resource 和 teardown |
+| Timeline Qt Quick 叶子 | 私有 Qt adapter + QML/QSG scenegraph | 只绘制 projection；不返回业务 truth |
+| RHI/backend/platform | Qt、OS 和运行时 capability probe | 记录真实 API/backend；不进入 Core、Project 或 Product API |
+
+依赖方向保持：Core/Program/editing 不依赖 Qt；`movix.ui` 保持纯 Python；只有 `movix.ui.qt` 及私有 spike 接触 PySide6/Qt Quick。QML 文件是 renderer 资源，不是 Project 或公共 API。
+
+## 5. Projection 与输入合同
+
+### 5.1 纯 projection
+
+adapter 在 Qt/QML 边界外完成 domain 到视觉的投影，输入为既有 ViewModel 的纯值，输出为固定字段的 immutable render snapshot。snapshot 可包含投影后的像素几何、颜色 token、短显示 label、semantic visual state、viewport scale/offset 和 adapter-minted visual key；不得包含 Core 对象、Project ID 的业务语义副本、媒体 bytes/path、exception chain、history command 或可回写 callback。
+
+QML/QSG 只消费 snapshot 并执行绘制。它不读取 Project、调用 Program、查询 selection、修改 viewport 真相或决定 clip/track 的可见性规则。时间计算仍使用 `Time`、`FrameRate`、`TimeRange` 在纯 Python owner 中完成；不得在 QML 用 float 充当工程时间。
+
+### 5.2 输入与交互
+
+pointer、hover、hit test、keyboard focus、zoom、scroll、resize 和 drag proposal 的事件接收与坐标映射属于 Qt adapter/纯 ViewModel 边界。adapter 先在 projection 上做 hit test 并生成 proposal，再调用既有 app/editing intent owner；QML/QSG 不发 command、不保存 selection、不提交 history。
+
+取消或 stale 时，adapter 撤销 callback acceptance 并丢弃 proposal；renderer 销毁不影响 Project、history、dirty、revision 或活动 Preview/Export。
+
+## 6. 正常、失败、取消、降级与隐私矩阵
+
+| 状态 | renderer 行为 | 业务不变量 | Diagnostics/隐私 |
+| --- | --- | --- | --- |
+| 正常 | snapshot 成功，单一 Qt Quick 叶子绘制；交互只产生既有 intent/proposal | 不改 Project/history/dirty/revision；selection/command 仍由原 owner 决定 | 只记录稳定 typed lifecycle；不泄露 raw exception、path 或媒体数据 |
+| 初始化/资源/RHI/scenegraph 失败 | 返回 typed `renderer_unavailable` / `renderer_failed` 状态，并停止 renderer-owned projection updates、renderer-derived requests、texture 与 QSG 资源 | 只停止 renderer-owned 工作；Preview decoder/playback、Export、audio device、export backend 与 output I/O 保持独立；不创建第二 renderer/fallback；工程保持不变 | File/View 使用闭集稳定 code；Debug 才保留过滤后的诊断元数据 |
+| 用户取消、tab/window 关闭 | revoke projection/callback acceptance，释放 QML/QSG/window/container 资源 | 不提交 mutation；late callback 丢弃；不复活 tab/runtime/command | 取消不是 failure；不得重复重试或污染 Project |
+| 能力降级 | 由 Qt adapter 识别 software RHI、较低采样或 reduced projection，并明确显示 typed degraded 状态 | 只能保留语义正确的可观察投影；不得把降级说成目标性能达标 | 记录真实 capability/backend；不把 software/offscreen 证据写成产品性能 |
+| privacy | spike 使用固定 synthetic projection；生产只发送必要视觉值 | QML/QSG 无 Project JSON、媒体 bytes/path、history、selection truth 或 raw exception | 文件落点、异常链和 provider/OS 原文留在 Diagnostics owner |
+
+失败时不以 QGraphics fallback 恢复“绿色”；ADR-0006 要求首次正式发布前的开发期路线在 cutover 中删除旧路线，不保留双 owner、双 writer、fallback 或兼容字段。
+
+## 7. 平台、RHI 与验证边界
+
+Windows 是当前 Desktop 主验证平台。每次 private spike 必须记录 Python、PySide6、Qt、Windows、实际 Qt Quick graphics API/RHI backend、屏幕/DPI、窗口模式、样本数、cold/warm 口径、p50、p95、最长冻结和失败。`QQuickView` 与 `QQuickWidget` 的结果必须分别标识，不能合并成一个平均数。两个 embedding 只有在相同的 `QQuickWindow.afterSynchronizing` 与 `QQuickWindow.afterFrameEnd` 终点、以及逐样本完整生命周期顺序都成立时才允许比较；没有该门时不得写入 p50/p95 或 preferred candidate。
+
+本次 spike 的帧门是：Python 记录目标 projection 更新，然后等待该更新之后的 `QQuickWindow.afterSynchronizing`，再等待对应的 `QQuickWindow.afterFrameEnd` 生命周期确认。每个样本记录 target generation、sync confirmation、frame completion 和事件顺序，并且只接受 `projection_update < scenegraph_synchronization < afterFrameEnd`；不读取 QML 属性，不把属性同步回显或 generation label 当作已渲染证明。`processEvents()` 只用于驱动事件循环，不是计时终点；该证据也不宣称 OS compositor/vsync presentation latency。
+
+“Qt Quick”是渲染框架选择，不是“固定 OpenGL”。RHI/backend 由 Qt/OS runtime 选择并被观测；没有对移动或 LoongArch 的产品支持承诺。offscreen、静态 `py_compile`、unit test 或 example 不能替代 Windows 真实窗口、截图、focus/DPI/resize/release 检查。
+
+## 8. 分阶段接线与单 renderer cutover
+
+1. 稳定地基：纯 projection、typed capability/result、renderer port 和 private spike；不切 Product owner/schema。
+2. 消费者就绪：真实 Timeline consumer 能消费最终 snapshot/port；仍不切正式 product path，不保留兼容 adapter。
+3. 原子接线：同一批接入全部 Timeline consumer，固定一个 Qt Quick embedding，删除旧 QGraphics renderer、旧 writer/reader/fallback 和相关测试 oracle；跑完整 pytest、round-trip、公共 API 与旧路线删除扫描。
+4. 产品闭环：正式 `movix` 入口验证选中、拖动 proposal、zoom/scroll、DPI/focus、failure/cancel/recovery、save/reopen、Preview/Export 与 Diagnostics。
+
+本 Goal 只完成设计收口和 private spike；没有授权第 3、4 步。
+
+## 9. 替换条件与下一门
+
+重新打开本文和 ADR-0007 的条件包括：
+
+- 两个 embedding 候选都无法在真实 Windows 窗口中满足 owner、focus、DPI、resize、release、交互正确性或冻结上限；
+- 实际 RHI/backend 依赖迫使 Core、Program、Project/history、selection、viewport 或 command 进入 QML/QSG；
+- 需要第二 production renderer、QGraphics fallback、双 writer、兼容字段或非原子切换才能维持运行；
+- 真实 Product/Contract 结果无法由 projection + 既有 owner 边界满足。
+
+替换只能重新走 Architecture/ADR 决策门。不得把失败隐藏为 offscreen 通过，也不得未经新门授权接入正式 Timeline。正式接线前的下一门是：在真实 Timeline projection、正式 focus/DPI/窗口矩阵和产品失败/取消恢复条件下完成 consumer-ready 评审，再由独立任务获得单 renderer 原子 cutover 授权。
+
+## 10. PRIVATE_SPIKE-001 真实 Windows 证据
+
+2026-08-21 在 Windows 11、Python `3.13.14`、PySide6/Qt `6.11.1` 下，以未设置 `QT_QPA_PLATFORM`、`QT_QUICK_BACKEND` 或 `QSG_RHI_BACKEND` 的真实窗口运行：
+
+```powershell
+python tools/perf/timeline_qtquick_spike/main.py --mode all --iterations 32
+```
+
+两个 embedding 各自创建一个真实 top-level window，并在同一进程中顺序释放。本次真实环境为 Windows 11、Python `3.13.14`、PySide6/Qt `6.11.1`、`WinDisc` screen、logical DPI `96`、device pixel ratio `1.0`；Qt runtime 实际报告 `Direct3D11`，没有把 Qt Quick 解释为固定 OpenGL。两个 embedding 使用同一 `QQuickWindow.afterSynchronizing` 与 `QQuickWindow.afterFrameEnd` 终点；两边的 32 个 frame sample 都记录 target generation、sync confirmation、frame completion 和三事件顺序，`processEvents_is_measurement_endpoint=false`。native container 的首个 stale `afterFrameEnd` 被正确忽略，不能越过 synchronization 成为样本完成。
+
+`QQuickWidget` 的真实窗口截图非空且最终 target generation 可见；`QQuickView + createWindowContainer` 的 frame lifecycle 记录完整，但在当前会话 DirectComposition/D3D11 swapchain 创建失败，真实截图为单色黑屏，最终 generation 不可见。因此最终 aggregate report 为 `PRIVATE_SPIKE = BLOCKED`，未保留 p50/p95、性能比较或 preferred candidate；[QQuickWidget PNG](../../tools/perf/timeline_qtquick_spike/artifacts/qquickwidget.png)、[QQuickWidget JSON](../../tools/perf/timeline_qtquick_spike/artifacts/qquickwidget.json)、[QQuickView container PNG](../../tools/perf/timeline_qtquick_spike/artifacts/qquickview-container.png) 和 [QQuickView container JSON](../../tools/perf/timeline_qtquick_spike/artifacts/qquickview-container.json) 保留真实 artifact 与逐样本顺序。JSON 中的 artifact 引用均为仓库相对路径；截图只证明 synthetic projection 非空且结构正确，不证明 filmstrip/waveform 吞吐。
+
+renderer failure 只停止 renderer-owned projection updates、renderer-derived requests、texture 与 QSG 资源；Preview decoder/playback、Export、audio device、export backend 与 output I/O 仍由各自 owner 独立运行。后续 consumer-ready 必须在具备可见 native child composition 的真实 Windows 会话中重跑两个候选；只有两边各自 32/32 完整通过生命周期与截图 gate 时，才允许恢复 p50/p95 和 preferred candidate。本节已 supersede 旧的 `processEvents()` 返回时间报告；若共同帧门或截图 gate继续失败，保持 `PRIVATE_SPIKE = BLOCKED`。
