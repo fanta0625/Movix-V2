@@ -20,6 +20,7 @@ from movix.ui.viewmodel._timeline_render_projection import (
     _TimelineRenderEnvelope,
     _TimelineRenderProjectionOwner,
     _TimelineViewportPayload,
+    _TimelineViewportVisual,
     _TimelineViewportProposal,
 )
 
@@ -47,6 +48,7 @@ class TimelineView(QGraphicsView):
         self._applying_viewport = False
         self._horizontal_scale = Fraction(1, 1)
         self._viewport_offset = (Fraction(0, 1), Fraction(0, 1))
+        self._applied_viewport_visual: _TimelineViewportVisual | None = None
         self._timeline_scene.selected_clip_id_changed.connect(
             self._forward_selected_clip_id_changed
         )
@@ -70,7 +72,7 @@ class TimelineView(QGraphicsView):
             if not self._timeline_scene._set_render_envelope(pending_envelope):
                 raise RuntimeError("Timeline render envelope consumption was rejected")
             self._accepted_render_envelope = pending_envelope
-            self._apply_viewport(pending_envelope.viewport)
+            self._apply_viewport(pending_envelope.viewport_visual)
             if direct_mode:
                 self._enable_direct_render_owner()
             return
@@ -79,7 +81,7 @@ class TimelineView(QGraphicsView):
         if envelope is None:
             raise RuntimeError("Timeline render envelope publication was rejected")
         self._accepted_render_envelope = envelope
-        self._apply_viewport(envelope.viewport)
+        self._apply_viewport(envelope.viewport_visual)
         if direct_mode:
             self._enable_direct_render_owner()
 
@@ -88,7 +90,7 @@ class TimelineView(QGraphicsView):
         envelope = self._timeline_scene._render_envelope
         if envelope is not None:
             self._accepted_render_envelope = envelope
-            self._apply_viewport(envelope.viewport)
+            self._apply_viewport(envelope.viewport_visual)
 
     def _stage_render_envelope(self, envelope: _TimelineRenderEnvelope) -> None:
         if not isinstance(envelope, _TimelineRenderEnvelope):
@@ -100,12 +102,13 @@ class TimelineView(QGraphicsView):
         if not self._timeline_scene._set_render_envelope(envelope):
             return False
         self._accepted_render_envelope = envelope
-        self._apply_viewport(envelope.viewport)
+        self._apply_viewport(envelope.viewport_visual)
         return True
 
     def _revoke_render_envelope(self) -> None:
         self._pending_render_envelope = None
         self._accepted_render_envelope = None
+        self._applied_viewport_visual = None
         self._timeline_scene._revoke_render_envelope()
 
     def reset_zoom(self) -> None:
@@ -260,19 +263,25 @@ class TimelineView(QGraphicsView):
             visible_time_range=visible_time_range,
         )
 
-    def _apply_viewport(self, payload: _TimelineViewportPayload) -> None:
+    def _apply_viewport(self, visual: _TimelineViewportVisual) -> None:
+        if not isinstance(visual, _TimelineViewportVisual):
+            raise TypeError("visual must be a _TimelineViewportVisual")
         self._applying_viewport = True
         try:
-            self._horizontal_scale = payload.horizontal_scale
-            self._viewport_offset = payload.offset
+            self._applied_viewport_visual = visual
+            self._horizontal_scale = visual.scale_x
+            self._viewport_offset = (
+                visual.visible_scene_geometry.x,
+                visual.visible_scene_geometry.y,
+            )
             self.setTransform(
-                QTransform.fromScale(float(payload.horizontal_scale), 1.0),
+                QTransform.fromScale(float(visual.scale_x), 1.0),
                 False,
             )
             self.horizontalScrollBar().setValue(
-                round(payload.offset_x * payload.horizontal_scale)
+                round(visual.pixel_scroll_x)
             )
-            self.verticalScrollBar().setValue(round(payload.offset_y))
+            self.verticalScrollBar().setValue(round(visual.pixel_scroll_y))
         finally:
             self._applying_viewport = False
 
@@ -284,7 +293,7 @@ class TimelineView(QGraphicsView):
         if envelope is None:
             return
         payload = self._viewport_payload_from_qt()
-        self._apply_viewport(envelope.viewport)
+        self._apply_viewport(envelope.viewport_visual)
         if payload is not None:
             self.viewport_proposal.emit(
                 _TimelineViewportProposal(

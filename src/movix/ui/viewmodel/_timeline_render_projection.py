@@ -92,6 +92,75 @@ class _TimelineRenderPair:
 
 
 @dataclass(frozen=True, slots=True)
+class _TimelineViewportVisual:
+    """Immutable scalar viewport state safe to pass to a render leaf."""
+
+    logical_viewport_size: tuple[Fraction, Fraction]
+    pixel_scroll_offset: tuple[Fraction, Fraction]
+    scale_x: Fraction
+    dpr: Fraction
+    visible_scene_geometry: _PixelGeometry
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "logical_viewport_size",
+            _scalar_pair(
+                self.logical_viewport_size,
+                "logical_viewport_size",
+                non_negative=False,
+            ),
+        )
+        object.__setattr__(
+            self,
+            "pixel_scroll_offset",
+            _scalar_pair(
+                self.pixel_scroll_offset,
+                "pixel_scroll_offset",
+                non_negative=True,
+            ),
+        )
+        object.__setattr__(self, "scale_x", _positive_scalar(self.scale_x, "scale_x"))
+        object.__setattr__(self, "dpr", _positive_scalar(self.dpr, "dpr"))
+        geometry = self.visible_scene_geometry
+        if not isinstance(geometry, _PixelGeometry):
+            raise TypeError("visible_scene_geometry must be a _PixelGeometry")
+        normalized_geometry = _PixelGeometry(
+            x=_fraction_scalar(geometry.x, "visible_scene_geometry.x"),
+            y=_fraction_scalar(geometry.y, "visible_scene_geometry.y"),
+            width=_fraction_scalar(
+                geometry.width,
+                "visible_scene_geometry.width",
+            ),
+            height=_fraction_scalar(
+                geometry.height,
+                "visible_scene_geometry.height",
+            ),
+        )
+        if normalized_geometry.x < 0 or normalized_geometry.y < 0:
+            raise ValueError("visible_scene_geometry origin must not be negative")
+        if normalized_geometry.width <= 0 or normalized_geometry.height <= 0:
+            raise ValueError("visible_scene_geometry size must be positive")
+        object.__setattr__(self, "visible_scene_geometry", normalized_geometry)
+
+    @property
+    def logical_width(self) -> Fraction:
+        return self.logical_viewport_size[0]
+
+    @property
+    def logical_height(self) -> Fraction:
+        return self.logical_viewport_size[1]
+
+    @property
+    def pixel_scroll_x(self) -> Fraction:
+        return self.pixel_scroll_offset[0]
+
+    @property
+    def pixel_scroll_y(self) -> Fraction:
+        return self.pixel_scroll_offset[1]
+
+
+@dataclass(frozen=True, slots=True)
 class _TimelineRenderPlayhead:
     """Leaf-only playhead visual projected from one per-tab runtime Time."""
 
@@ -213,6 +282,7 @@ class _TimelineRenderEnvelope:
     render_generation: int
     viewport_revision: int
     viewport: _TimelineViewportPayload
+    viewport_visual: _TimelineViewportVisual
     snapshot: _TimelineRenderSnapshot
     selected_visual_keys: tuple[str, ...]
     primary_visual_key: str | None
@@ -815,6 +885,7 @@ class _TimelineRenderProjectionOwner:
         )
         if not isinstance(next_viewport, _TimelineViewportPayload):
             raise TypeError("viewport_payload must be a _TimelineViewportPayload")
+        next_viewport_visual = _build_viewport_visual(next_viewport)
         next_viewport_revision = self._viewport_revision + int(
             next_viewport != self._viewport_payload
         )
@@ -853,6 +924,7 @@ class _TimelineRenderProjectionOwner:
             render_generation=self._render_generation + 1,
             viewport_revision=next_viewport_revision,
             viewport=next_viewport,
+            viewport_visual=next_viewport_visual,
             snapshot=projection.snapshot,
             selected_visual_keys=selected_visual_keys,
             primary_visual_key=primary_visual_key,
@@ -1036,6 +1108,28 @@ def _default_viewport_payload() -> _TimelineViewportPayload:
         logical_viewport_size=(Fraction(1, 1), Fraction(1, 1)),
         normalized_dpr=Fraction(1, 1),
         visible_time_range=TimeRange(Time.zero(), Time.seconds(1)),
+    )
+
+
+def _build_viewport_visual(
+    payload: _TimelineViewportPayload,
+) -> _TimelineViewportVisual:
+    if not isinstance(payload, _TimelineViewportPayload):
+        raise TypeError("payload must be a _TimelineViewportPayload")
+    return _TimelineViewportVisual(
+        logical_viewport_size=payload.logical_viewport_size,
+        pixel_scroll_offset=(
+            payload.offset_x * payload.horizontal_scale,
+            payload.offset_y,
+        ),
+        scale_x=payload.horizontal_scale,
+        dpr=payload.normalized_dpr,
+        visible_scene_geometry=_PixelGeometry(
+            x=payload.offset_x,
+            y=payload.offset_y,
+            width=payload.logical_width / payload.horizontal_scale,
+            height=payload.logical_height,
+        ),
     )
 
 

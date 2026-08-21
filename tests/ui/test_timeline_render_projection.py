@@ -15,6 +15,7 @@ from movix.ui.viewmodel._timeline_render_projection import (
     _TimelineRenderProjection,
     _TimelineRenderProjectionOwner,
     _TimelineViewportPayload,
+    _TimelineViewportVisual,
 )
 
 from tests.core.support import make_linked_av_scenario, make_scenario
@@ -173,6 +174,13 @@ def test_render_snapshot_is_immutable_leaf_only_and_has_no_domain_leaks() -> Non
             "clips",
             "pairs",
         },
+        "_TimelineViewportVisual": {
+            "logical_viewport_size",
+            "pixel_scroll_offset",
+            "scale_x",
+            "dpr",
+            "visible_scene_geometry",
+        },
     }
     domain_identity_values = {
         view_model.timeline_id,
@@ -209,14 +217,25 @@ def test_render_snapshot_is_immutable_leaf_only_and_has_no_domain_leaks() -> Non
                 assert_leaf_payload(item, (*path, str(index)))
             return
         if isinstance(value, Fraction):
-            assert path[-1] in {
-                "x",
-                "y",
-                "width",
-                "height",
-                "content_width",
-                "content_height",
-            }, path
+            assert (
+                path[-1]
+                in {
+                    "x",
+                    "y",
+                    "width",
+                    "height",
+                    "content_width",
+                    "content_height",
+                    "scale_x",
+                    "dpr",
+                }
+                or (
+                    len(path) >= 2
+                    and path[-2]
+                    in {"logical_viewport_size", "pixel_scroll_offset"}
+                    and path[-1] in {"0", "1"}
+                )
+            ), path
             return
         if type(value) is str:
             assert all(
@@ -241,6 +260,15 @@ def test_render_snapshot_is_immutable_leaf_only_and_has_no_domain_leaks() -> Non
         )
 
     assert_leaf_payload(snapshot, ("snapshot",))
+    owner = _TimelineRenderProjectionOwner(
+        tab_id="tab-1",
+        session_id="session-1",
+        runtime_id="runtime-1",
+        runtime_generation=0,
+    )
+    envelope = _publish_owner_view_model(owner, view_model)
+    assert envelope is not None
+    assert_leaf_payload(envelope.viewport_visual, ("viewport_visual",))
 
 
 def test_playhead_projection_covers_zero_middle_eos_and_after_eos() -> None:
@@ -686,6 +714,70 @@ def test_viewport_payload_is_immutable_and_revision_isolated_from_selection() ->
     assert retained.viewport_revision == changed.viewport_revision
 
 
+def test_viewport_visual_is_immutable_leaf_safe_and_does_not_duplicate_content_size() -> None:
+    view_model = _linked_view_model()
+    owner = _TimelineRenderProjectionOwner(
+        tab_id="tab-1",
+        session_id="session-1",
+        runtime_id="runtime-1",
+        runtime_generation=0,
+    )
+    envelope = _publish_owner_view_model(owner, view_model)
+    assert envelope is not None
+
+    visual = envelope.viewport_visual
+    assert isinstance(visual, _TimelineViewportVisual)
+    assert {field.name for field in fields(visual)} == {
+        "logical_viewport_size",
+        "pixel_scroll_offset",
+        "scale_x",
+        "dpr",
+        "visible_scene_geometry",
+    }
+    assert visual.logical_viewport_size == envelope.viewport.logical_viewport_size
+    assert visual.pixel_scroll_offset == (Fraction(0, 1), Fraction(0, 1))
+    assert visual.scale_x == envelope.viewport.horizontal_scale
+    assert visual.dpr == envelope.viewport.normalized_dpr
+    assert visual.visible_scene_geometry == projection_module._PixelGeometry(
+        x=Fraction(0, 1),
+        y=Fraction(0, 1),
+        width=Fraction(1, 1),
+        height=Fraction(1, 1),
+    )
+    assert "content_width" not in {field.name for field in fields(visual)}
+    assert "content_height" not in {field.name for field in fields(visual)}
+    assert "TimeRange" not in repr(visual)
+    with pytest.raises(FrozenInstanceError):
+        visual.scale_x = Fraction(2, 1)
+
+    payload = _viewport_payload(
+        horizontal_scale=Fraction(3, 2),
+        offset=(Fraction(40, 1), Fraction(12, 1)),
+    )
+    changed = owner.publish_viewport(
+        payload,
+        tab_id=envelope.tab_id,
+        session_id=envelope.session_id,
+        runtime_id=envelope.runtime_id,
+        runtime_generation=envelope.runtime_generation,
+        current_tab_id="tab-1",
+        base_viewport_revision=envelope.viewport_revision,
+        expected_renderer_epoch=envelope.renderer_epoch,
+        expected_render_generation=envelope.render_generation,
+    )
+    assert changed is not None
+    assert changed.viewport_visual.logical_viewport_size == (Fraction(640, 1), Fraction(360, 1))
+    assert changed.viewport_visual.pixel_scroll_offset == (Fraction(60, 1), Fraction(12, 1))
+    assert changed.viewport_visual.scale_x == Fraction(3, 2)
+    assert changed.viewport_visual.dpr == Fraction(5, 4)
+    assert changed.viewport_visual.visible_scene_geometry == projection_module._PixelGeometry(
+        x=Fraction(40, 1),
+        y=Fraction(12, 1),
+        width=Fraction(1280, 1) / 3,
+        height=Fraction(360, 1),
+    )
+
+
 def test_viewport_proposal_requires_current_tab_identity_and_renderer_generation() -> None:
     view_model = _linked_view_model()
     owner = _TimelineRenderProjectionOwner(
@@ -777,8 +869,44 @@ def test_timeline_view_applies_horizontal_viewport_scale_only(
     )
     assert changed is not None
     assert view._set_render_envelope(changed)
+    assert view._applied_viewport_visual is changed.viewport_visual
+    assert changed.viewport_visual.pixel_scroll_offset == (Fraction(18, 1), Fraction(8, 1))
     assert view.transform().m11() == 1.5
     assert view.transform().m22() == 1.0
+    view.deleteLater()
+
+
+def test_timeline_view_horizontal_scroll_accepts_visual_proposal(
+    qt_application: object,
+) -> None:
+    pytest.importorskip("PySide6")
+    from movix.ui.qt.timeline_view import TimelineView
+
+    view = TimelineView(_linked_view_model())
+    view.resize(420, 320)
+    view.show()
+    qt_application.processEvents()
+
+    owner = view.timeline_scene._render_owner
+    initial = view.timeline_scene._render_envelope
+    assert owner is not None
+    assert initial is not None
+    scrollbar = view.horizontalScrollBar()
+    assert scrollbar.maximum() > 0
+
+    target = max(1, scrollbar.maximum() // 2)
+    scrollbar.setValue(target)
+    qt_application.processEvents()
+
+    accepted = owner.envelope
+    assert accepted is not None
+    assert accepted is not initial
+    assert accepted.viewport_revision == initial.viewport_revision + 1
+    assert accepted.viewport.offset_x == Fraction(target, 1)
+    assert accepted.viewport_visual.pixel_scroll_x == Fraction(target, 1)
+    assert view._accepted_render_envelope is accepted
+    assert view._applied_viewport_visual is accepted.viewport_visual
+    assert view._applied_viewport_visual == accepted.viewport_visual
     view.deleteLater()
 
 

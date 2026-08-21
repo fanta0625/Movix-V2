@@ -1705,6 +1705,11 @@ def test_timeline_viewport_is_per_tab_and_current_tab_gated(
     accepted_first = first_runtime.render_owner.envelope
     assert accepted_first is not None
     assert accepted_first.viewport is first_payload
+    assert first_runtime.view._applied_viewport_visual is accepted_first.viewport_visual
+    assert accepted_first.viewport_visual.pixel_scroll_offset == (
+        Fraction(60, 1),
+        Fraction(12, 1),
+    )
 
     window.tab_widget.setCurrentWidget(second_runtime.page)
     app.processEvents()
@@ -1774,6 +1779,7 @@ def test_timeline_viewport_resize_and_zoom_use_accepted_scalar_envelopes(
     assert resized.viewport_revision > initial.viewport_revision
     assert resized.viewport.logical_width == Fraction(runtime.view.viewport().width(), 1)
     assert resized.viewport.logical_height == Fraction(runtime.view.viewport().height(), 1)
+    assert runtime.view._applied_viewport_visual is resized.viewport_visual
 
     runtime.view.zoom_in()
     app.processEvents()
@@ -1783,6 +1789,8 @@ def test_timeline_viewport_resize_and_zoom_use_accepted_scalar_envelopes(
         resized.viewport.horizontal_scale * Fraction(6, 5)
     )
     assert zoomed.viewport_revision == resized.viewport_revision + 1
+    assert runtime.view._applied_viewport_visual is zoomed.viewport_visual
+    assert zoomed.viewport_visual.scale_x == zoomed.viewport.horizontal_scale
     assert runtime.view.transform().m22() == 1.0
     assert runtime.view.transform().m11() == float(zoomed.viewport.horizontal_scale)
     _dispose_window(window, app)
