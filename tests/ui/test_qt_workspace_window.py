@@ -1455,6 +1455,177 @@ def test_timeline_selection_publishes_one_tab_envelope_and_revokes_on_close(
     _dispose_window(window, app)
 
 
+def test_timeline_press_reacquires_item_after_selection_envelope_rebuild(
+    tmp_path: Path,
+) -> None:
+    app = _app()
+    from PySide6.QtCore import QPointF
+    from movix.core import FrameRate, ProgramCanvas, ProgramSettings
+    from movix.ui.qt import WorkspaceWindow
+
+    window = WorkspaceWindow()
+    path = _media_ready_video_compiled_path(
+        tmp_path / "selection-press-rebuild.movix",
+        project_id="project-selection-press-rebuild",
+        sequence_id="sequence-selection-press-rebuild",
+        program_settings=ProgramSettings(
+            FrameRate(25),
+            ProgramCanvas(1_920, 1_080, Fraction(1, 1)),
+        ),
+    )
+    opened = window.open_project(path)
+    assert opened is not None and opened.status.value == "committed"
+
+    tab = window.workspace.observe().tabs[0]
+    runtime = window._tabs_by_id[tab.tab_id]
+    scene = runtime.view.timeline_scene
+    original_item = scene._clip_items["clip-v1-001"]
+    center = original_item.sceneBoundingRect().center()
+    press = QPointF(round(center.x()), round(center.y()))
+
+    assert scene.handle_mouse_press(press)
+    assert scene.selected_clip_id == "clip-v1-001"
+    assert scene._drag_state is not None
+    assert scene._drag_state.item is scene._clip_items["clip-v1-001"]
+    assert scene._drag_state.item is not original_item
+
+    assert scene.handle_mouse_release(press) is None
+    app.processEvents()
+    _dispose_window(window, app)
+
+
+def test_timeline_viewport_is_per_tab_and_current_tab_gated(
+    tmp_path: Path,
+) -> None:
+    app = _app()
+    from movix.core import TimeRange
+    from movix.ui.qt import WorkspaceWindow
+    from movix.ui.viewmodel._timeline_render_projection import (
+        _TimelineViewportPayload,
+        _TimelineViewportProposal,
+    )
+
+    window = WorkspaceWindow()
+    assert window.new_project((tmp_path / "viewport-a.movix").resolve()) is not None
+    assert window.new_project((tmp_path / "viewport-b.movix").resolve()) is not None
+    first, second = window.workspace.observe().tabs
+    first_runtime = window._tabs_by_id[first.tab_id]
+    second_runtime = window._tabs_by_id[second.tab_id]
+    assert first_runtime.view._direct_render_owner is None
+    assert second_runtime.view._direct_render_owner is None
+
+    window.tab_widget.setCurrentWidget(first_runtime.page)
+    app.processEvents()
+    assert window.workspace.observe().current_tab_id == first.tab_id
+    first_envelope = first_runtime.render_owner.envelope
+    assert first_envelope is not None
+    first_payload = _TimelineViewportPayload(
+        horizontal_scale=Fraction(3, 2),
+        offset=(Fraction(40, 1), Fraction(12, 1)),
+        logical_viewport_size=(Fraction(720, 1), Fraction(420, 1)),
+        normalized_dpr=Fraction(5, 4),
+        visible_time_range=TimeRange(
+            Time.seconds(Fraction(4, 10)),
+            Time.seconds(Fraction(24, 10)),
+        ),
+    )
+    first_proposal = _TimelineViewportProposal(
+        payload=first_payload,
+        tab_id=first_envelope.tab_id,
+        session_id=first_envelope.session_id,
+        runtime_id=first_envelope.runtime_id,
+        runtime_generation=first_envelope.runtime_generation,
+        base_viewport_revision=first_envelope.viewport_revision,
+        renderer_epoch=first_envelope.renderer_epoch,
+        render_generation=first_envelope.render_generation,
+    )
+    assert window._accept_timeline_viewport(first_runtime, first_proposal)
+    accepted_first = first_runtime.render_owner.envelope
+    assert accepted_first is not None
+    assert accepted_first.viewport is first_payload
+
+    window.tab_widget.setCurrentWidget(second_runtime.page)
+    app.processEvents()
+    assert window.workspace.observe().current_tab_id == second.tab_id
+    assert not first_runtime.viewport_acceptance_open
+    assert window._accept_timeline_viewport(first_runtime, first_proposal) is False
+    assert first_runtime.render_owner.envelope is accepted_first
+
+    second_envelope = second_runtime.render_owner.envelope
+    assert second_envelope is not None
+    second_payload = _TimelineViewportPayload(
+        horizontal_scale=Fraction(4, 3),
+        offset=(Fraction(8, 1), Fraction(6, 1)),
+        logical_viewport_size=(Fraction(640, 1), Fraction(360, 1)),
+        normalized_dpr=Fraction(1, 1),
+        visible_time_range=TimeRange(
+            Time.seconds(Fraction(1, 5)),
+            Time.seconds(Fraction(2, 1)),
+        ),
+    )
+    second_proposal = _TimelineViewportProposal(
+        payload=second_payload,
+        tab_id=second_envelope.tab_id,
+        session_id=second_envelope.session_id,
+        runtime_id=second_envelope.runtime_id,
+        runtime_generation=second_envelope.runtime_generation,
+        base_viewport_revision=second_envelope.viewport_revision,
+        renderer_epoch=second_envelope.renderer_epoch,
+        render_generation=second_envelope.render_generation,
+    )
+    assert window._accept_timeline_viewport(second_runtime, second_proposal)
+
+    window.tab_widget.setCurrentWidget(first_runtime.page)
+    app.processEvents()
+    assert window.workspace.observe().current_tab_id == first.tab_id
+    assert first_runtime.viewport_acceptance_open
+    assert first_runtime.render_owner.envelope is not None
+    assert first_runtime.render_owner.envelope.viewport is first_payload
+
+    assert window.close_current()
+    _wait_until(lambda: first.tab_id not in window._tabs_by_id)
+    assert not first_runtime.viewport_acceptance_open
+    assert first_runtime.render_owner.envelope is None
+    assert window._accept_timeline_viewport(first_runtime, first_proposal) is False
+    _dispose_window(window, app)
+
+
+def test_timeline_viewport_resize_and_zoom_use_accepted_scalar_envelopes(
+    tmp_path: Path,
+) -> None:
+    app = _app()
+    from movix.ui.qt import WorkspaceWindow
+
+    window = WorkspaceWindow()
+    assert window.new_project((tmp_path / "viewport-adapter.movix").resolve()) is not None
+    window.show()
+    app.processEvents()
+    tab = window.workspace.observe().tabs[0]
+    runtime = window._tabs_by_id[tab.tab_id]
+    initial = runtime.render_owner.envelope
+    assert initial is not None
+
+    runtime.view.resize(900, 500)
+    app.processEvents()
+    resized = runtime.render_owner.envelope
+    assert resized is not None
+    assert resized.viewport_revision > initial.viewport_revision
+    assert resized.viewport.logical_width == Fraction(runtime.view.viewport().width(), 1)
+    assert resized.viewport.logical_height == Fraction(runtime.view.viewport().height(), 1)
+
+    runtime.view.zoom_in()
+    app.processEvents()
+    zoomed = runtime.render_owner.envelope
+    assert zoomed is not None
+    assert zoomed.viewport.horizontal_scale == (
+        resized.viewport.horizontal_scale * Fraction(6, 5)
+    )
+    assert zoomed.viewport_revision == resized.viewport_revision + 1
+    assert runtime.view.transform().m22() == 1.0
+    assert runtime.view.transform().m11() == float(zoomed.viewport.horizontal_scale)
+    _dispose_window(window, app)
+
+
 def test_undo_redo_qactions_dispatch_once_without_coordinator_mutation(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

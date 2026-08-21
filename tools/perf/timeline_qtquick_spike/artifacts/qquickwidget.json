@@ -4,7 +4,7 @@
   "private_spike_status": "VERIFIED",
   "failure_count": 0,
   "failures": [],
-  "runtime_ms": 581.6081,
+  "runtime_ms": 2153.2684,
   "projection": {
     "kind": "fixed synthetic blocks and labels",
     "item_count": 20,
@@ -49,31 +49,31 @@
   "window": {
     "platform_name": "windows",
     "window_visible": true,
-    "window_id": 1114322,
+    "window_id": 5047946,
     "native_window_handle": true,
-    "screen_name": "WinDisc",
+    "screen_name": "P275MV",
     "screen_geometry": [
       0,
       0,
-      1024,
-      768
+      1920,
+      1080
     ],
     "logical_dpi": [
       96.0,
       96.0
     ],
     "physical_dpi": [
-      -26009.6,
-      -19507.199999999997
+      81.82550335570468,
+      81.8865671641791
     ],
-    "device_pixel_ratio": 1.0,
+    "device_pixel_ratio": 2.0,
     "window_size": [
       1000,
       620
     ]
   },
   "events": {
-    "resize": 10,
+    "resize": 8,
     "focus_in": 2,
     "hover": 4,
     "hit_test": 2,
@@ -90,24 +90,24 @@
       "passed": true,
       "platform_name": "windows",
       "window_visible": true,
-      "window_id": 1114322,
+      "window_id": 5047946,
       "native_window_handle": true,
-      "screen_name": "WinDisc",
+      "screen_name": "P275MV",
       "screen_geometry": [
         0,
         0,
-        1024,
-        768
+        1920,
+        1080
       ],
       "logical_dpi": [
         96.0,
         96.0
       ],
       "physical_dpi": [
-        -26009.6,
-        -19507.199999999997
+        81.82550335570468,
+        81.8865671641791
       ],
-      "device_pixel_ratio": 1.0,
+      "device_pixel_ratio": 2.0,
       "window_size": [
         1000,
         620
@@ -212,7 +212,7 @@
     },
     "resize": {
       "passed": true,
-      "events": 10,
+      "events": 8,
       "samples": 3,
       "endpoint": "QQuickWindow.afterFrameEnd"
     },
@@ -224,9 +224,11 @@
       "expected_samples": 32,
       "complete_matches": 32,
       "complete_match_count": 32,
-      "sync_signal_count": 45,
-      "frame_signal_count": 45,
-      "signal_count": 45,
+      "sync_signal_count": 52,
+      "frame_signal_count": 52,
+      "post_completion_sync_signal_count": 0,
+      "post_completion_frame_signal_count": 0,
+      "signal_count": 52,
       "process_events_is_measurement_endpoint": false,
       "sample_records": [
         {
@@ -241,17 +243,17 @@
             {
               "stage": "projection_update",
               "sequence": 1,
-              "timestamp_ns": 93702566639100
+              "timestamp_ns": 126649063921100
             },
             {
               "stage": "scenegraph_synchronization",
               "sequence": 2,
-              "timestamp_ns": 93702566860700
+              "timestamp_ns": 126649079041200
             },
             {
               "stage": "afterFrameEnd",
               "sequence": 3,
-              "timestamp_ns": 93702567747300
+              "timestamp_ns": 126649079879600
             }
           ],
           "event_stages": [
@@ -261,7 +263,7 @@
           ],
           "order_valid": true,
           "complete_match": true,
-          "latency_ms": 2.5112,
+          "latency_ms": 17.9001,
           "sample_kind": "frame"
         },
         {
@@ -276,17 +278,17 @@
             {
               "stage": "projection_update",
               "sequence": 1,
-              "timestamp_ns": 93702569535500
+              "timestamp_ns": 126649097765700
             },
             {
               "stage": "scenegraph_synchronization",
               "sequence": 2,
-              "timestamp_ns": 93702573578600
+              "timestamp_ns": 126649112473600
             },
             {
               "stage": "afterFrameEnd",
               "sequence": 3,
-              "timestamp_ns": 93702573903600
+              "timestamp_ns": 126649112794200
             }
           ],
           "event_stages": [
@@ -296,7 +298,7 @@
           ],
           "order_valid": true,
           "complete_match": true,
-          "latency_ms": 6.0676,
+          "latency_ms": 16.9976,
           "sample_kind": "frame"
         },
         {
@@ -311,17 +313,17 @@
             {
               "stage": "projection_update",
               "sequence": 1,
-              "timestamp_ns": 93702575982900
+              "timestamp_ns": 126649130629600
             },
             {
               "stage": "scenegraph_synchronization",
               "sequence": 2,
-              "timestamp_ns": 93702579191700
+              "timestamp_ns": 126649146262000
             },
             {
               "stage": "afterFrameEnd",
               "sequence": 3,
-              "timestamp_ns": 93702579499700
+              "timestamp_ns": 126649146596300
             }
           ],
           "event_stages": [
@@ -331,7 +333,7 @@
           ],
           "order_valid": true,
           "complete_match": true,
-          "latency_ms": 5.5301,
+          "latency_ms": 17.7148,
           "sample_kind": "frame"
         },
         {
@@ -346,17 +348,17 @@
             {
               "stage": "projection_update",
               "sequence": 1,
-              "timestamp_ns": 93702581120500
+              "timestamp_ns": 126649164440900
             },
             {
               "stage": "scenegraph_synchronization",
               "sequence": 2,
-              "timestamp_ns": 93702584884500
+              "timestamp_ns": 126649179706600
             },
             {
               "stage": "afterFrameEnd",
               "sequence": 3,
-              "timestamp_ns": 93702585150800
+              "timestamp_ns": 126649180096300
             }
           ],
           "event_stages": [
@@ -366,7 +368,7 @@
           ],
           "order_valid": true,
           "complete_match": true,
-          "latency_ms": 5.5931,
+          "latency_ms": 17.9397,
           "sample_kind": "frame"
         },
         {
@@ -381,17 +383,17 @@
             {
               "stage": "projection_update",
               "sequence": 1,
-              "timestamp_ns": 93702586946300
+              "timestamp_ns": 126649197876300
             },
             {
               "stage": "scenegraph_synchronization",
               "sequence": 2,
-              "timestamp_ns": 93702591048000
+              "timestamp_ns": 126649212678900
             },
             {
               "stage": "afterFrameEnd",
               "sequence": 3,
-              "timestamp_ns": 93702591313700
+              "timestamp_ns": 126649213011300
             }
           ],
           "event_stages": [
@@ -401,7 +403,7 @@
           ],
           "order_valid": true,
           "complete_match": true,
-          "latency_ms": 6.1092,
+          "latency_ms": 17.4836,
           "sample_kind": "frame"
         },
         {
@@ -416,17 +418,17 @@
             {
               "stage": "projection_update",
               "sequence": 1,
-              "timestamp_ns": 93702592878300
+              "timestamp_ns": 126649230924000
             },
             {
               "stage": "scenegraph_synchronization",
               "sequence": 2,
-              "timestamp_ns": 93702596245900
+              "timestamp_ns": 126649245955500
             },
             {
               "stage": "afterFrameEnd",
               "sequence": 3,
-              "timestamp_ns": 93702596546200
+              "timestamp_ns": 126649246238400
             }
           ],
           "event_stages": [
@@ -436,7 +438,7 @@
           ],
           "order_valid": true,
           "complete_match": true,
-          "latency_ms": 5.176,
+          "latency_ms": 17.2718,
           "sample_kind": "frame"
         },
         {
@@ -451,17 +453,17 @@
             {
               "stage": "projection_update",
               "sequence": 1,
-              "timestamp_ns": 93702598184300
+              "timestamp_ns": 126649263923000
             },
             {
               "stage": "scenegraph_synchronization",
               "sequence": 2,
-              "timestamp_ns": 93702601909100
+              "timestamp_ns": 126649279805300
             },
             {
               "stage": "afterFrameEnd",
               "sequence": 3,
-              "timestamp_ns": 93702602176100
+              "timestamp_ns": 126649280084500
             }
           ],
           "event_stages": [
@@ -471,7 +473,7 @@
           ],
           "order_valid": true,
           "complete_match": true,
-          "latency_ms": 5.5664,
+          "latency_ms": 17.9626,
           "sample_kind": "frame"
         },
         {
@@ -486,17 +488,17 @@
             {
               "stage": "projection_update",
               "sequence": 1,
-              "timestamp_ns": 93702603758400
+              "timestamp_ns": 126649297855100
             },
             {
               "stage": "scenegraph_synchronization",
               "sequence": 2,
-              "timestamp_ns": 93702607620800
+              "timestamp_ns": 126649312559800
             },
             {
               "stage": "afterFrameEnd",
               "sequence": 3,
-              "timestamp_ns": 93702607884600
+              "timestamp_ns": 126649312877700
             }
           ],
           "event_stages": [
@@ -506,7 +508,7 @@
           ],
           "order_valid": true,
           "complete_match": true,
-          "latency_ms": 5.6493,
+          "latency_ms": 17.2591,
           "sample_kind": "frame"
         },
         {
@@ -521,17 +523,17 @@
             {
               "stage": "projection_update",
               "sequence": 1,
-              "timestamp_ns": 93702609516900
+              "timestamp_ns": 126649330850200
             },
             {
               "stage": "scenegraph_synchronization",
               "sequence": 2,
-              "timestamp_ns": 93702613360500
+              "timestamp_ns": 126649345732900
             },
             {
               "stage": "afterFrameEnd",
               "sequence": 3,
-              "timestamp_ns": 93702613626300
+              "timestamp_ns": 126649346002800
             }
           ],
           "event_stages": [
@@ -541,7 +543,7 @@
           ],
           "order_valid": true,
           "complete_match": true,
-          "latency_ms": 5.6857,
+          "latency_ms": 17.0866,
           "sample_kind": "frame"
         },
         {
@@ -556,17 +558,17 @@
             {
               "stage": "projection_update",
               "sequence": 1,
-              "timestamp_ns": 93702615161900
+              "timestamp_ns": 126649363904100
             },
             {
               "stage": "scenegraph_synchronization",
               "sequence": 2,
-              "timestamp_ns": 93702619108400
+              "timestamp_ns": 126649379191900
             },
             {
               "stage": "afterFrameEnd",
               "sequence": 3,
-              "timestamp_ns": 93702619367700
+              "timestamp_ns": 126649379512400
             }
           ],
           "event_stages": [
@@ -576,7 +578,7 @@
           ],
           "order_valid": true,
           "complete_match": true,
-          "latency_ms": 5.6825,
+          "latency_ms": 17.323,
           "sample_kind": "frame"
         },
         {
@@ -591,17 +593,17 @@
             {
               "stage": "projection_update",
               "sequence": 1,
-              "timestamp_ns": 93702620965200
+              "timestamp_ns": 126649397446100
             },
             {
               "stage": "scenegraph_synchronization",
               "sequence": 2,
-              "timestamp_ns": 93702624869300
+              "timestamp_ns": 126649412717100
             },
             {
               "stage": "afterFrameEnd",
               "sequence": 3,
-              "timestamp_ns": 93702625132700
+              "timestamp_ns": 126649413014000
             }
           ],
           "event_stages": [
@@ -611,7 +613,7 @@
           ],
           "order_valid": true,
           "complete_match": true,
-          "latency_ms": 5.7094,
+          "latency_ms": 17.4272,
           "sample_kind": "frame"
         },
         {
@@ -626,17 +628,17 @@
             {
               "stage": "projection_update",
               "sequence": 1,
-              "timestamp_ns": 93702627071000
+              "timestamp_ns": 126649431313100
             },
             {
               "stage": "scenegraph_synchronization",
               "sequence": 2,
-              "timestamp_ns": 93702630528700
+              "timestamp_ns": 126649446173000
             },
             {
               "stage": "afterFrameEnd",
               "sequence": 3,
-              "timestamp_ns": 93702630800600
+              "timestamp_ns": 126649446463500
             }
           ],
           "event_stages": [
@@ -646,7 +648,7 @@
           ],
           "order_valid": true,
           "complete_match": true,
-          "latency_ms": 5.5998,
+          "latency_ms": 17.3593,
           "sample_kind": "frame"
         },
         {
@@ -661,17 +663,17 @@
             {
               "stage": "projection_update",
               "sequence": 1,
-              "timestamp_ns": 93702632361000
+              "timestamp_ns": 126649464360800
             },
             {
               "stage": "scenegraph_synchronization",
               "sequence": 2,
-              "timestamp_ns": 93702636018400
+              "timestamp_ns": 126649479656700
             },
             {
               "stage": "afterFrameEnd",
               "sequence": 3,
-              "timestamp_ns": 93702636270900
+              "timestamp_ns": 126649480019400
             }
           ],
           "event_stages": [
@@ -681,7 +683,7 @@
           ],
           "order_valid": true,
           "complete_match": true,
-          "latency_ms": 5.4105,
+          "latency_ms": 17.5983,
           "sample_kind": "frame"
         },
         {
@@ -696,17 +698,17 @@
             {
               "stage": "projection_update",
               "sequence": 1,
-              "timestamp_ns": 93702637806400
+              "timestamp_ns": 126649497906600
             },
             {
               "stage": "scenegraph_synchronization",
               "sequence": 2,
-              "timestamp_ns": 93702641185300
+              "timestamp_ns": 126649513019000
             },
             {
               "stage": "afterFrameEnd",
               "sequence": 3,
-              "timestamp_ns": 93702641447300
+              "timestamp_ns": 126649513386800
             }
           ],
           "event_stages": [
@@ -716,7 +718,7 @@
           ],
           "order_valid": true,
           "complete_match": true,
-          "latency_ms": 5.1193,
+          "latency_ms": 17.5052,
           "sample_kind": "frame"
         },
         {
@@ -731,17 +733,17 @@
             {
               "stage": "projection_update",
               "sequence": 1,
-              "timestamp_ns": 93702642975000
+              "timestamp_ns": 126649530844900
             },
             {
               "stage": "scenegraph_synchronization",
               "sequence": 2,
-              "timestamp_ns": 93702646870700
+              "timestamp_ns": 126649546504200
             },
             {
               "stage": "afterFrameEnd",
               "sequence": 3,
-              "timestamp_ns": 93702647128400
+              "timestamp_ns": 126649546841000
             }
           ],
           "event_stages": [
@@ -751,7 +753,7 @@
           ],
           "order_valid": true,
           "complete_match": true,
-          "latency_ms": 5.6237,
+          "latency_ms": 17.7337,
           "sample_kind": "frame"
         },
         {
@@ -766,17 +768,17 @@
             {
               "stage": "projection_update",
               "sequence": 1,
-              "timestamp_ns": 93702648699100
+              "timestamp_ns": 126649565106100
             },
             {
               "stage": "scenegraph_synchronization",
               "sequence": 2,
-              "timestamp_ns": 93702652539800
+              "timestamp_ns": 126649579638200
             },
             {
               "stage": "afterFrameEnd",
               "sequence": 3,
-              "timestamp_ns": 93702652796600
+              "timestamp_ns": 126649579978500
             }
           ],
           "event_stages": [
@@ -786,7 +788,7 @@
           ],
           "order_valid": true,
           "complete_match": true,
-          "latency_ms": 5.6085,
+          "latency_ms": 17.4522,
           "sample_kind": "frame"
         },
         {
@@ -801,17 +803,17 @@
             {
               "stage": "projection_update",
               "sequence": 1,
-              "timestamp_ns": 93702654420400
+              "timestamp_ns": 126649597794600
             },
             {
               "stage": "scenegraph_synchronization",
               "sequence": 2,
-              "timestamp_ns": 93702657614600
+              "timestamp_ns": 126649612916900
             },
             {
               "stage": "afterFrameEnd",
               "sequence": 3,
-              "timestamp_ns": 93702657871200
+              "timestamp_ns": 126649613183700
             }
           ],
           "event_stages": [
@@ -821,7 +823,7 @@
           ],
           "order_valid": true,
           "complete_match": true,
-          "latency_ms": 5.0176,
+          "latency_ms": 17.3465,
           "sample_kind": "frame"
         },
         {
@@ -836,17 +838,17 @@
             {
               "stage": "projection_update",
               "sequence": 1,
-              "timestamp_ns": 93702659477300
+              "timestamp_ns": 126649631101100
             },
             {
               "stage": "scenegraph_synchronization",
               "sequence": 2,
-              "timestamp_ns": 93702663042700
+              "timestamp_ns": 126649646200100
             },
             {
               "stage": "afterFrameEnd",
               "sequence": 3,
-              "timestamp_ns": 93702663301300
+              "timestamp_ns": 126649646495400
             }
           ],
           "event_stages": [
@@ -856,7 +858,7 @@
           ],
           "order_valid": true,
           "complete_match": true,
-          "latency_ms": 5.3766,
+          "latency_ms": 17.2934,
           "sample_kind": "frame"
         },
         {
@@ -871,17 +873,17 @@
             {
               "stage": "projection_update",
               "sequence": 1,
-              "timestamp_ns": 93702665225800
+              "timestamp_ns": 126649665003400
             },
             {
               "stage": "scenegraph_synchronization",
               "sequence": 2,
-              "timestamp_ns": 93702668769600
+              "timestamp_ns": 126649679614600
             },
             {
               "stage": "afterFrameEnd",
               "sequence": 3,
-              "timestamp_ns": 93702669018400
+              "timestamp_ns": 126649680007200
             }
           ],
           "event_stages": [
@@ -891,7 +893,7 @@
           ],
           "order_valid": true,
           "complete_match": true,
-          "latency_ms": 5.6569,
+          "latency_ms": 17.4779,
           "sample_kind": "frame"
         },
         {
@@ -906,17 +908,17 @@
             {
               "stage": "projection_update",
               "sequence": 1,
-              "timestamp_ns": 93702670770200
+              "timestamp_ns": 126649697827100
             },
             {
               "stage": "scenegraph_synchronization",
               "sequence": 2,
-              "timestamp_ns": 93702674411200
+              "timestamp_ns": 126649713146200
             },
             {
               "stage": "afterFrameEnd",
               "sequence": 3,
-              "timestamp_ns": 93702674712400
+              "timestamp_ns": 126649713436600
             }
           ],
           "event_stages": [
@@ -926,7 +928,7 @@
           ],
           "order_valid": true,
           "complete_match": true,
-          "latency_ms": 5.6332,
+          "latency_ms": 17.4913,
           "sample_kind": "frame"
         },
         {
@@ -941,17 +943,17 @@
             {
               "stage": "projection_update",
               "sequence": 1,
-              "timestamp_ns": 93702676291200
+              "timestamp_ns": 126649731020900
             },
             {
               "stage": "scenegraph_synchronization",
               "sequence": 2,
-              "timestamp_ns": 93702679745700
+              "timestamp_ns": 126649746411800
             },
             {
               "stage": "afterFrameEnd",
               "sequence": 3,
-              "timestamp_ns": 93702680016200
+              "timestamp_ns": 126649746731200
             }
           ],
           "event_stages": [
@@ -961,7 +963,7 @@
           ],
           "order_valid": true,
           "complete_match": true,
-          "latency_ms": 5.2441,
+          "latency_ms": 17.4277,
           "sample_kind": "frame"
         },
         {
@@ -976,17 +978,17 @@
             {
               "stage": "projection_update",
               "sequence": 1,
-              "timestamp_ns": 93702681598700
+              "timestamp_ns": 126649765019000
             },
             {
               "stage": "scenegraph_synchronization",
               "sequence": 2,
-              "timestamp_ns": 93702685577400
+              "timestamp_ns": 126649779754400
             },
             {
               "stage": "afterFrameEnd",
               "sequence": 3,
-              "timestamp_ns": 93702685846900
+              "timestamp_ns": 126649780044100
             }
           ],
           "event_stages": [
@@ -996,7 +998,7 @@
           ],
           "order_valid": true,
           "complete_match": true,
-          "latency_ms": 5.7714,
+          "latency_ms": 17.1929,
           "sample_kind": "frame"
         },
         {
@@ -1011,17 +1013,17 @@
             {
               "stage": "projection_update",
               "sequence": 1,
-              "timestamp_ns": 93702687495300
+              "timestamp_ns": 126649798137000
             },
             {
               "stage": "scenegraph_synchronization",
               "sequence": 2,
-              "timestamp_ns": 93702691258500
+              "timestamp_ns": 126649813150600
             },
             {
               "stage": "afterFrameEnd",
               "sequence": 3,
-              "timestamp_ns": 93702691520100
+              "timestamp_ns": 126649813419600
             }
           ],
           "event_stages": [
@@ -1031,7 +1033,7 @@
           ],
           "order_valid": true,
           "complete_match": true,
-          "latency_ms": 5.6137,
+          "latency_ms": 17.263,
           "sample_kind": "frame"
         },
         {
@@ -1046,17 +1048,17 @@
             {
               "stage": "projection_update",
               "sequence": 1,
-              "timestamp_ns": 93702693153100
+              "timestamp_ns": 126649831331000
             },
             {
               "stage": "scenegraph_synchronization",
               "sequence": 2,
-              "timestamp_ns": 93702696982500
+              "timestamp_ns": 126649846662300
             },
             {
               "stage": "afterFrameEnd",
               "sequence": 3,
-              "timestamp_ns": 93702697240700
+              "timestamp_ns": 126649846936000
             }
           ],
           "event_stages": [
@@ -1066,7 +1068,7 @@
           ],
           "order_valid": true,
           "complete_match": true,
-          "latency_ms": 5.6588,
+          "latency_ms": 17.5333,
           "sample_kind": "frame"
         },
         {
@@ -1081,17 +1083,17 @@
             {
               "stage": "projection_update",
               "sequence": 1,
-              "timestamp_ns": 93702698913700
+              "timestamp_ns": 126649864694400
             },
             {
               "stage": "scenegraph_synchronization",
               "sequence": 2,
-              "timestamp_ns": 93702702060200
+              "timestamp_ns": 126649879869300
             },
             {
               "stage": "afterFrameEnd",
               "sequence": 3,
-              "timestamp_ns": 93702702328300
+              "timestamp_ns": 126649880129400
             }
           ],
           "event_stages": [
@@ -1101,7 +1103,7 @@
           ],
           "order_valid": true,
           "complete_match": true,
-          "latency_ms": 5.0252,
+          "latency_ms": 17.3589,
           "sample_kind": "frame"
         },
         {
@@ -1116,17 +1118,17 @@
             {
               "stage": "projection_update",
               "sequence": 1,
-              "timestamp_ns": 93702703974400
+              "timestamp_ns": 126649898764900
             },
             {
               "stage": "scenegraph_synchronization",
               "sequence": 2,
-              "timestamp_ns": 93702707776000
+              "timestamp_ns": 126649913807100
             },
             {
               "stage": "afterFrameEnd",
               "sequence": 3,
-              "timestamp_ns": 93702708042300
+              "timestamp_ns": 126649914159100
             }
           ],
           "event_stages": [
@@ -1136,7 +1138,7 @@
           ],
           "order_valid": true,
           "complete_match": true,
-          "latency_ms": 5.6538,
+          "latency_ms": 17.5446,
           "sample_kind": "frame"
         },
         {
@@ -1151,17 +1153,17 @@
             {
               "stage": "projection_update",
               "sequence": 1,
-              "timestamp_ns": 93702710247900
+              "timestamp_ns": 126649932772400
             },
             {
               "stage": "scenegraph_synchronization",
               "sequence": 2,
-              "timestamp_ns": 93702714442600
+              "timestamp_ns": 126649946786500
             },
             {
               "stage": "afterFrameEnd",
               "sequence": 3,
-              "timestamp_ns": 93702714702300
+              "timestamp_ns": 126649947108300
             }
           ],
           "event_stages": [
@@ -1171,7 +1173,7 @@
           ],
           "order_valid": true,
           "complete_match": true,
-          "latency_ms": 6.5974,
+          "latency_ms": 17.4653,
           "sample_kind": "frame"
         },
         {
@@ -1186,17 +1188,17 @@
             {
               "stage": "projection_update",
               "sequence": 1,
-              "timestamp_ns": 93702716356900
+              "timestamp_ns": 126649964652400
             },
             {
               "stage": "scenegraph_synchronization",
               "sequence": 2,
-              "timestamp_ns": 93702719942200
+              "timestamp_ns": 126649980503500
             },
             {
               "stage": "afterFrameEnd",
               "sequence": 3,
-              "timestamp_ns": 93702720200900
+              "timestamp_ns": 126649980880000
             }
           ],
           "event_stages": [
@@ -1206,7 +1208,7 @@
           ],
           "order_valid": true,
           "complete_match": true,
-          "latency_ms": 5.44,
+          "latency_ms": 18.0649,
           "sample_kind": "frame"
         },
         {
@@ -1221,17 +1223,17 @@
             {
               "stage": "projection_update",
               "sequence": 1,
-              "timestamp_ns": 93702722088800
+              "timestamp_ns": 126649998268100
             },
             {
               "stage": "scenegraph_synchronization",
               "sequence": 2,
-              "timestamp_ns": 93702725658600
+              "timestamp_ns": 126650013381700
             },
             {
               "stage": "afterFrameEnd",
               "sequence": 3,
-              "timestamp_ns": 93702725924400
+              "timestamp_ns": 126650013670000
             }
           ],
           "event_stages": [
@@ -1241,7 +1243,7 @@
           ],
           "order_valid": true,
           "complete_match": true,
-          "latency_ms": 5.6286,
+          "latency_ms": 17.3856,
           "sample_kind": "frame"
         },
         {
@@ -1256,17 +1258,17 @@
             {
               "stage": "projection_update",
               "sequence": 1,
-              "timestamp_ns": 93702727481500
+              "timestamp_ns": 126650031762900
             },
             {
               "stage": "scenegraph_synchronization",
               "sequence": 2,
-              "timestamp_ns": 93702731392900
+              "timestamp_ns": 126650046841100
             },
             {
               "stage": "afterFrameEnd",
               "sequence": 3,
-              "timestamp_ns": 93702731663400
+              "timestamp_ns": 126650047100500
             }
           ],
           "event_stages": [
@@ -1276,7 +1278,7 @@
           ],
           "order_valid": true,
           "complete_match": true,
-          "latency_ms": 5.67,
+          "latency_ms": 17.28,
           "sample_kind": "frame"
         },
         {
@@ -1291,17 +1293,17 @@
             {
               "stage": "projection_update",
               "sequence": 1,
-              "timestamp_ns": 93702733428500
+              "timestamp_ns": 126650064876300
             },
             {
               "stage": "scenegraph_synchronization",
               "sequence": 2,
-              "timestamp_ns": 93702737087800
+              "timestamp_ns": 126650079959600
             },
             {
               "stage": "afterFrameEnd",
               "sequence": 3,
-              "timestamp_ns": 93702737356300
+              "timestamp_ns": 126650080238800
             }
           ],
           "event_stages": [
@@ -1311,7 +1313,7 @@
           ],
           "order_valid": true,
           "complete_match": true,
-          "latency_ms": 5.6021,
+          "latency_ms": 17.2753,
           "sample_kind": "frame"
         },
         {
@@ -1326,17 +1328,17 @@
             {
               "stage": "projection_update",
               "sequence": 1,
-              "timestamp_ns": 93702738991500
+              "timestamp_ns": 126650098291100
             },
             {
               "stage": "scenegraph_synchronization",
               "sequence": 2,
-              "timestamp_ns": 93702742786200
+              "timestamp_ns": 126650113411300
             },
             {
               "stage": "afterFrameEnd",
               "sequence": 3,
-              "timestamp_ns": 93702743059500
+              "timestamp_ns": 126650113715300
             }
           ],
           "event_stages": [
@@ -1346,7 +1348,7 @@
           ],
           "order_valid": true,
           "complete_match": true,
-          "latency_ms": 5.5929,
+          "latency_ms": 17.2067,
           "sample_kind": "frame"
         },
         {
@@ -1361,17 +1363,17 @@
             {
               "stage": "projection_update",
               "sequence": 1,
-              "timestamp_ns": 93702744954800
+              "timestamp_ns": 126650187202300
             },
             {
               "stage": "scenegraph_synchronization",
               "sequence": 2,
-              "timestamp_ns": 93702748432400
+              "timestamp_ns": 126650187405200
             },
             {
               "stage": "afterFrameEnd",
               "sequence": 3,
-              "timestamp_ns": 93702748654500
+              "timestamp_ns": 126650187741500
             }
           ],
           "event_stages": [
@@ -1381,14 +1383,14 @@
           ],
           "order_valid": true,
           "complete_match": true,
-          "latency_ms": 4.6698,
+          "latency_ms": 1.5698,
           "sample_kind": "resize"
         },
         {
           "label": "resize-1180x680",
           "sync_endpoint": "QQuickWindow.afterSynchronizing",
           "frame_endpoint": "QQuickWindow.afterFrameEnd",
-          "target_generation": 54,
+          "target_generation": 52,
           "sync_confirmed": true,
           "frame_completed": true,
           "pre_sync_frame_signals_ignored": 0,
@@ -1396,17 +1398,17 @@
             {
               "stage": "projection_update",
               "sequence": 1,
-              "timestamp_ns": 93702751309100
+              "timestamp_ns": 126650254007200
             },
             {
               "stage": "scenegraph_synchronization",
               "sequence": 2,
-              "timestamp_ns": 93702754378300
+              "timestamp_ns": 126650269700100
             },
             {
               "stage": "afterFrameEnd",
               "sequence": 3,
-              "timestamp_ns": 93702754593900
+              "timestamp_ns": 126650270017200
             }
           ],
           "event_stages": [
@@ -1416,14 +1418,14 @@
           ],
           "order_valid": true,
           "complete_match": true,
-          "latency_ms": 3.6916,
+          "latency_ms": 17.0657,
           "sample_kind": "resize"
         },
         {
           "label": "resize-960x560",
           "sync_endpoint": "QQuickWindow.afterSynchronizing",
           "frame_endpoint": "QQuickWindow.afterFrameEnd",
-          "target_generation": 55,
+          "target_generation": 53,
           "sync_confirmed": true,
           "frame_completed": true,
           "pre_sync_frame_signals_ignored": 0,
@@ -1431,17 +1433,17 @@
             {
               "stage": "projection_update",
               "sequence": 1,
-              "timestamp_ns": 93702756414600
+              "timestamp_ns": 126650370891300
             },
             {
               "stage": "scenegraph_synchronization",
               "sequence": 2,
-              "timestamp_ns": 93702759675100
+              "timestamp_ns": 126650371076100
             },
             {
               "stage": "afterFrameEnd",
               "sequence": 3,
-              "timestamp_ns": 93702759891100
+              "timestamp_ns": 126650371409800
             }
           ],
           "event_stages": [
@@ -1451,19 +1453,19 @@
           ],
           "order_valid": true,
           "complete_match": true,
-          "latency_ms": 4.6999,
+          "latency_ms": 1.5526,
           "sample_kind": "resize"
         }
       ]
     },
     "screenshot": {
       "passed": true,
-      "width": 928,
-      "height": 497,
-      "sample_colors": 16,
+      "width": 1856,
+      "height": 1000,
+      "sample_colors": 10,
       "path": "tools/perf/timeline_qtquick_spike/artifacts/qquickwidget.png",
-      "final_target_generation": 56,
-      "generation_label": "GENERATION 56",
+      "final_target_generation": 54,
+      "generation_label": "GENERATION 54",
       "generation_visible_in_projection": true,
       "frame_gate_match": true
     },
@@ -1475,20 +1477,19 @@
     }
   },
   "metrics_ms": {
-    "valid": false,
+    "valid": true,
     "synchronization_endpoint": "QQuickWindow.afterSynchronizing",
     "measurement_endpoint": "QQuickWindow.afterFrameEnd",
     "samples": 32,
     "cold_samples": 4,
     "warm_samples": 28,
-    "p50": null,
-    "p95": null,
-    "longest_freeze": null,
-    "cold_p50": null,
-    "warm_p50": null,
-    "resize_p50": null,
-    "resize_p95": null,
-    "suppressed_reason": "p50/p95 and preferred candidate require both embeddings to PASS, exactly 32/32 complete lifecycle matches, and non-empty screenshots"
+    "p50": 17.42745,
+    "p95": 17.950004999999997,
+    "longest_freeze": 18.0649,
+    "cold_p50": 17.80745,
+    "warm_p50": 17.406399999999998,
+    "resize_p50": 1.5698,
+    "resize_p95": 15.516109999999998
   },
   "release": {
     "window_visible_after_close": false,

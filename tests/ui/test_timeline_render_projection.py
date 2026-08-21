@@ -6,14 +6,15 @@ from fractions import Fraction
 
 import pytest
 
-from movix.core import Time, TimeRange
+from movix.core import Time, TimeRange, TrackKind
 from movix.ui import MoveClipIntent, TrimClipStartIntent
-from movix.ui.viewmodel import TimelineViewModel
+from movix.ui.viewmodel import TimelineViewModel, TrackView
 from movix.ui.viewmodel import _timeline_render_projection as projection_module
 from movix.ui.viewmodel._timeline_render_projection import (
     _TimelineRenderEnvelope,
     _TimelineRenderProjection,
     _TimelineRenderProjectionOwner,
+    _TimelineViewportPayload,
 )
 
 from tests.core.support import make_linked_av_scenario, make_scenario
@@ -74,6 +75,23 @@ def _publish_owner_view_model(
     )
 
 
+def _viewport_payload(
+    *,
+    horizontal_scale: Fraction = Fraction(2, 1),
+    offset: tuple[Fraction, Fraction] = (Fraction(12, 1), Fraction(8, 1)),
+) -> _TimelineViewportPayload:
+    return _TimelineViewportPayload(
+        horizontal_scale=horizontal_scale,
+        offset=offset,
+        logical_viewport_size=(Fraction(640, 1), Fraction(360, 1)),
+        normalized_dpr=Fraction(5, 4),
+        visible_time_range=TimeRange(
+            Time.seconds(Fraction(1, 2)),
+            Time.seconds(Fraction(4, 1)),
+        ),
+    )
+
+
 def test_render_snapshot_is_immutable_and_does_not_expose_core_identity() -> None:
     view_model = _linked_view_model()
     projection = _TimelineRenderProjection(view_model)
@@ -83,6 +101,8 @@ def test_render_snapshot_is_immutable_and_does_not_expose_core_identity() -> Non
         snapshot.clips = ()
     with pytest.raises(FrozenInstanceError):
         snapshot.clips[0].label = "changed"
+    with pytest.raises(FrozenInstanceError):
+        snapshot.pairs[0].pairing_cue = "changed"
 
     forbidden_fields = {
         "id",
@@ -100,6 +120,7 @@ def test_render_snapshot_is_immutable_and_does_not_expose_core_identity() -> Non
         *snapshot.tracks,
         *snapshot.ticks,
         *snapshot.clips,
+        *snapshot.pairs,
     )
     for value in render_values:
         assert not forbidden_fields.intersection(
@@ -193,6 +214,27 @@ def test_linked_projection_only_adds_opaque_pair_state() -> None:
         "clip-00000001"
     ].linked_pair_key
     assert unlinked_by_key["clip-00000000"].linked_pair_key is None
+    assert len(linked.pairs) == 1
+    pair = linked.pairs[0]
+    assert pair.visual_key == linked_by_key["clip-00000000"].linked_pair_key
+    assert pair.video_visual_key == "clip-00000000"
+    assert pair.audio_visual_key == "clip-00000001"
+    assert pair.time_range == TimeRange(Time.zero(), Time.seconds(4))
+    assert pair.video_geometry == linked_by_key["clip-00000000"].geometry
+    assert pair.audio_geometry == linked_by_key["clip-00000001"].geometry
+    assert pair.geometry.x == min(
+        pair.video_geometry.x,
+        pair.audio_geometry.x,
+    )
+    assert pair.geometry.y == min(
+        pair.video_geometry.y,
+        pair.audio_geometry.y,
+    )
+    assert pair.is_adjacent is True
+    assert pair.pairing_cue == "combined_frame"
+    assert pair.video_media_state == "placeholder"
+    assert pair.audio_media_state == "placeholder"
+    assert unlinked.pairs == ()
 
     source_geometry = [
         (clip.id, clip.start, clip.duration, clip.x, clip.y, clip.width, clip.height)
@@ -202,6 +244,53 @@ def test_linked_projection_only_adds_opaque_pair_state() -> None:
         (clip.id, clip.start, clip.duration, clip.x, clip.y, clip.width, clip.height)
         for clip in unlinked_view_model.clips
     ]
+
+
+def test_non_adjacent_linked_projection_uses_quiet_pairing_cue() -> None:
+    view_model = _linked_view_model()
+    video_track, audio_track = view_model.tracks
+    moved_audio_track = replace(
+        audio_track,
+        index=2,
+        y=Fraction(168, 1),
+    )
+    middle_track = TrackView(
+        id="track-s1",
+        name="S1",
+        kind=TrackKind.SUBTITLE,
+        index=1,
+        y=Fraction(100, 1),
+        height=audio_track.height,
+    )
+    moved_audio_clip = replace(
+        next(
+            clip
+            for clip in view_model.clips
+            if clip.track_kind is TrackKind.AUDIO
+        ),
+        track_index=2,
+        y=Fraction(168, 1),
+    )
+    non_adjacent = replace(
+        view_model,
+        tracks=(video_track, middle_track, moved_audio_track),
+        clips=tuple(
+            moved_audio_clip
+            if clip.id == moved_audio_clip.id
+            else clip
+            for clip in view_model.clips
+        ),
+        content_height=Fraction(232, 1),
+    )
+
+    snapshot = _TimelineRenderProjection(non_adjacent).snapshot
+    assert len(snapshot.pairs) == 1
+    pair = snapshot.pairs[0]
+    assert pair.is_adjacent is False
+    assert pair.pairing_cue == "quiet_marker"
+    assert pair.time_range == TimeRange(Time.zero(), Time.seconds(4))
+    assert pair.video_geometry.y == video_track.y
+    assert pair.audio_geometry.y == moved_audio_track.y
 
 
 def test_empty_or_path_like_labels_never_fall_back_to_core_identity() -> None:
@@ -278,6 +367,298 @@ def test_render_envelope_is_immutable_and_selection_is_opaque() -> None:
         "link-left",
     ):
         assert identity not in rendered
+
+
+def test_viewport_payload_is_immutable_and_revision_isolated_from_selection() -> None:
+    view_model = _linked_view_model()
+    owner = _TimelineRenderProjectionOwner(
+        tab_id="tab-1",
+        session_id="session-1",
+        runtime_id="runtime-1",
+        runtime_generation=0,
+    )
+    initial = _publish_owner_view_model(
+        owner,
+        view_model,
+        selection_correlation="selection-1",
+        selected_clip_ids=("clip-video-left",),
+        primary_clip_id="clip-video-left",
+    )
+    assert initial is not None
+    payload = _viewport_payload()
+    with pytest.raises(FrozenInstanceError):
+        payload.horizontal_scale = Fraction(3, 1)
+
+    changed = owner.publish_viewport(
+        payload,
+        tab_id=initial.tab_id,
+        session_id=initial.session_id,
+        runtime_id=initial.runtime_id,
+        runtime_generation=initial.runtime_generation,
+        current_tab_id="tab-1",
+        base_viewport_revision=initial.viewport_revision,
+        expected_renderer_epoch=initial.renderer_epoch,
+        expected_render_generation=initial.render_generation,
+    )
+    assert changed is not None
+    assert changed.viewport is payload
+    assert changed.viewport_revision == initial.viewport_revision + 1
+    assert changed.render_generation == initial.render_generation + 1
+    assert changed.selected_visual_keys == initial.selected_visual_keys
+    assert changed.primary_visual_key == initial.primary_visual_key
+    assert changed.selected_linked_pair_keys == initial.selected_linked_pair_keys
+    assert changed.viewport.visible_time_range == payload.visible_time_range
+
+    no_op = owner.publish_viewport(
+        payload,
+        tab_id=changed.tab_id,
+        session_id=changed.session_id,
+        runtime_id=changed.runtime_id,
+        runtime_generation=changed.runtime_generation,
+        current_tab_id="tab-1",
+        base_viewport_revision=changed.viewport_revision,
+        expected_renderer_epoch=changed.renderer_epoch,
+        expected_render_generation=changed.render_generation,
+    )
+    assert no_op is changed
+    assert owner.viewport_revision == changed.viewport_revision
+    assert owner.render_generation == changed.render_generation
+
+    stale = owner.publish_viewport(
+        _viewport_payload(offset=(Fraction(20, 1), Fraction(8, 1))),
+        tab_id=changed.tab_id,
+        session_id=changed.session_id,
+        runtime_id=changed.runtime_id,
+        runtime_generation=changed.runtime_generation,
+        current_tab_id="tab-1",
+        base_viewport_revision=initial.viewport_revision,
+        expected_renderer_epoch=changed.renderer_epoch,
+        expected_render_generation=changed.render_generation,
+    )
+    assert stale is None
+    assert owner.envelope is changed
+
+    retained = owner.publish_selection(
+        **_owner_publish_kwargs(
+            owner,
+            selection_correlation="selection-2",
+            runtime_revision=1,
+            selected_clip_ids=("clip-audio-left",),
+            primary_clip_id="clip-audio-left",
+        )
+    )
+    assert retained is not None
+    assert retained.viewport is payload
+    assert retained.viewport_revision == changed.viewport_revision
+
+
+def test_viewport_proposal_requires_current_tab_identity_and_renderer_generation() -> None:
+    view_model = _linked_view_model()
+    owner = _TimelineRenderProjectionOwner(
+        tab_id="tab-1",
+        session_id="session-1",
+        runtime_id="runtime-1",
+        runtime_generation=0,
+    )
+    initial = _publish_owner_view_model(owner, view_model)
+    assert initial is not None
+    payload = _viewport_payload()
+    common = dict(
+        tab_id=initial.tab_id,
+        session_id=initial.session_id,
+        runtime_id=initial.runtime_id,
+        runtime_generation=initial.runtime_generation,
+        base_viewport_revision=initial.viewport_revision,
+        expected_renderer_epoch=initial.renderer_epoch,
+        expected_render_generation=initial.render_generation,
+    )
+    assert (
+        owner.publish_viewport(
+            payload,
+            current_tab_id="tab-2",
+            **common,
+        )
+        is None
+    )
+    assert (
+        owner.publish_viewport(
+            payload,
+            current_tab_id="tab-1",
+            runtime_id="runtime-replacement",
+            **{
+                key: value
+                for key, value in common.items()
+                if key != "runtime_id"
+            },
+        )
+        is None
+    )
+    assert (
+        owner.publish_viewport(
+            payload,
+            current_tab_id="tab-1",
+            expected_render_generation=initial.render_generation + 1,
+            **{
+                key: value
+                for key, value in common.items()
+                if key != "expected_render_generation"
+            },
+        )
+        is None
+    )
+
+
+def test_timeline_view_applies_horizontal_viewport_scale_only(
+    qt_application: object,
+) -> None:
+    pytest.importorskip("PySide6")
+    from movix.ui.qt.timeline_view import TimelineView
+
+    del qt_application
+    view_model = _linked_view_model()
+    owner = _TimelineRenderProjectionOwner(
+        tab_id="tab-1",
+        session_id="session-1",
+        runtime_id="runtime-1",
+        runtime_generation=0,
+    )
+    initial = _publish_owner_view_model(owner, view_model)
+    assert initial is not None
+    view = TimelineView()
+    view._set_render_owner(owner)
+    assert view._set_render_envelope(initial)
+    assert view.transform().m11() == 1.0
+    assert view.transform().m22() == 1.0
+
+    changed = owner.publish_viewport(
+        _viewport_payload(horizontal_scale=Fraction(3, 2)),
+        tab_id="tab-1",
+        session_id="session-1",
+        runtime_id="runtime-1",
+        runtime_generation=0,
+        current_tab_id="tab-1",
+        base_viewport_revision=initial.viewport_revision,
+        expected_renderer_epoch=initial.renderer_epoch,
+        expected_render_generation=initial.render_generation,
+    )
+    assert changed is not None
+    assert view._set_render_envelope(changed)
+    assert view.transform().m11() == 1.5
+    assert view.transform().m22() == 1.0
+    view.deleteLater()
+
+
+def test_direct_timeline_view_accepts_own_zoom_and_reset_proposals(
+    qt_application: object,
+) -> None:
+    pytest.importorskip("PySide6")
+    from movix.ui.qt.timeline_view import TimelineView
+
+    view = TimelineView(_linked_view_model())
+    owner = view.timeline_scene._render_owner
+    initial = view.timeline_scene._render_envelope
+    assert owner is not None
+    assert initial is not None
+    assert view._direct_render_owner is owner
+
+    view.zoom_in()
+    zoomed = view.timeline_scene._render_envelope
+    assert zoomed is not None
+    assert zoomed.viewport_revision == initial.viewport_revision + 1
+    assert zoomed.viewport.horizontal_scale == Fraction(6, 5)
+    assert view.transform().m11() == 1.2
+    assert view.transform().m22() == 1.0
+
+    view.reset_zoom()
+    reset = view.timeline_scene._render_envelope
+    assert reset is not None
+    assert reset.viewport_revision == zoomed.viewport_revision + 1
+    assert reset.viewport.horizontal_scale == Fraction(1, 1)
+    assert view.transform().m11() == 1.0
+    assert view.transform().m22() == 1.0
+    view.deleteLater()
+
+
+def test_visible_time_range_uses_content_origin_and_clips_content_edges(
+    qt_application: object,
+) -> None:
+    pytest.importorskip("PySide6")
+    from movix.ui.qt.timeline_view import TimelineView
+
+    view = TimelineView(_linked_view_model())
+    view.resize(640, 320)
+    qt_application.processEvents()
+    projection = view.timeline_scene._projection
+    assert projection is not None
+    content_origin_x, _ = view.timeline_scene._content_origin
+    assert content_origin_x == Fraction(144, 1)
+    content_width = Fraction(projection.snapshot.content_width)
+    pixels_per_second = Fraction(projection._pixels_per_second, 1)
+    scale = Fraction(3, 1)
+    viewport_width = Fraction(max(1, view.viewport().width()), 1)
+    viewport_span = viewport_width / scale
+    time_denominator = pixels_per_second
+    scene_end = Fraction(str(view.timeline_scene.sceneRect().right()))
+
+    cases = (
+        ("gutter", Fraction(0, 1)),
+        ("content_zero", content_origin_x),
+        ("middle", content_origin_x + content_width / 2),
+        ("end", scene_end - viewport_span),
+    )
+    for label, offset in cases:
+        payload = view._viewport_payload_from_qt(
+            horizontal_scale=scale,
+            offset=(offset, Fraction(0, 1)),
+        )
+        assert payload is not None, label
+        visible_start = payload.visible_time_range.start.to_fraction()
+        visible_end = payload.visible_time_range.end.to_fraction()
+        viewport_end = offset + viewport_span
+        content_end = content_origin_x + content_width
+        visible_scene_start = max(offset, content_origin_x)
+        visible_scene_end = min(viewport_end, content_end)
+        if visible_scene_end <= visible_scene_start:
+            if offset >= content_end:
+                visible_scene_end = content_end
+                visible_scene_start = max(
+                    content_origin_x,
+                    content_end - viewport_span,
+                )
+            else:
+                visible_scene_start = content_origin_x
+                visible_scene_end = min(
+                    content_end,
+                    content_origin_x + viewport_span,
+                )
+        assert visible_start == (
+            (visible_scene_start - content_origin_x) / time_denominator
+        ), label
+        assert visible_end == (
+            (visible_scene_end - content_origin_x) / time_denominator
+        ), label
+        assert Fraction(0, 1) <= visible_start < visible_end <= (
+            content_width / time_denominator
+        ), label
+
+    same_scene_x = content_origin_x + content_width / 4
+    scale_one = view._viewport_payload_from_qt(
+        horizontal_scale=Fraction(1, 1),
+        offset=(same_scene_x, Fraction(0, 1)),
+    )
+    scale_three = view._viewport_payload_from_qt(
+        horizontal_scale=Fraction(3, 1),
+        offset=(same_scene_x, Fraction(0, 1)),
+    )
+    assert scale_one is not None
+    assert scale_three is not None
+    assert (
+        scale_one.visible_time_range.start
+        == scale_three.visible_time_range.start
+    )
+    assert scale_one.visible_time_range.end > scale_three.visible_time_range.end
+
+    view.deleteLater()
 
 
 def test_render_owner_drops_stale_identity_and_late_publish_after_revoke() -> None:
@@ -514,6 +895,13 @@ def test_timeline_scene_consumes_current_envelope_without_view_model_storage(
         for clip_id, item in scene._clip_items.items()
         if item.is_clip_selected
     } == {"clip-video-left", "clip-audio-left"}
+    assert scene._grid_item is not None
+    assert scene._grid_item._snapshot is envelope.snapshot
+    assert envelope.snapshot.pairs[0].pairing_cue == "combined_frame"
+    assert {
+        item.media_visual_state
+        for item in scene._clip_items.values()
+    } == {"placeholder"}
 
     before = (
         scene._render_envelope,

@@ -4,16 +4,19 @@ from dataclasses import dataclass
 from fractions import Fraction
 from typing import Final
 
-from movix.core import EntityId, FrameRate, Time
+from movix.core import EntityId, Time, TimeRange
 
 from .time_mapping import pixel_x_to_time
-from .timeline import ClipKind, TimelineViewModel
+from .timeline import ClipKind, ClipView, TimelineViewModel
 
 
 TIMELINE_GUTTER_WIDTH: Final[int] = 128
 _GRID_Z_ORDER: Final[int] = 0
 _CLIP_Z_ORDER: Final[int] = 10
 _LABEL_LIMIT: Final[int] = 80
+_LINKED_PAIR_COMBINED_CUE: Final[str] = "combined_frame"
+_LINKED_PAIR_QUIET_CUE: Final[str] = "quiet_marker"
+_MEDIA_PLACEHOLDER_STATE: Final[str] = "placeholder"
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,6 +70,24 @@ class _TimelineRenderClip:
 
 
 @dataclass(frozen=True, slots=True)
+class _TimelineRenderPair:
+    """Pure visual projection for one linked video/audio pair."""
+
+    geometry: _PixelGeometry
+    video_geometry: _PixelGeometry
+    audio_geometry: _PixelGeometry
+    time_range: TimeRange
+    visual_key: str
+    video_visual_key: str
+    audio_visual_key: str
+    is_adjacent: bool
+    pairing_cue: str
+    video_media_state: str
+    audio_media_state: str
+    z_order: int
+
+
+@dataclass(frozen=True, slots=True)
 class _TimelineRenderSnapshot:
     content_width: Fraction
     content_height: Fraction
@@ -74,6 +95,84 @@ class _TimelineRenderSnapshot:
     tracks: tuple[_TimelineRenderTrack, ...]
     ticks: tuple[_TimelineRenderTick, ...]
     clips: tuple[_TimelineRenderClip, ...]
+    pairs: tuple[_TimelineRenderPair, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class _TimelineViewportPayload:
+    """Private, Qt-independent scalar state for one Timeline viewport."""
+
+    horizontal_scale: Fraction
+    offset: tuple[Fraction, Fraction]
+    logical_viewport_size: tuple[Fraction, Fraction]
+    normalized_dpr: Fraction
+    visible_time_range: TimeRange
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "horizontal_scale",
+            _positive_scalar(self.horizontal_scale, "horizontal_scale"),
+        )
+        object.__setattr__(
+            self,
+            "offset",
+            _scalar_pair(self.offset, "offset", non_negative=True),
+        )
+        object.__setattr__(
+            self,
+            "logical_viewport_size",
+            _scalar_pair(
+                self.logical_viewport_size,
+                "logical_viewport_size",
+                non_negative=False,
+            ),
+        )
+        object.__setattr__(
+            self,
+            "normalized_dpr",
+            _positive_scalar(self.normalized_dpr, "normalized_dpr"),
+        )
+        if not isinstance(self.visible_time_range, TimeRange):
+            raise TypeError("visible_time_range must be a TimeRange")
+
+    @property
+    def offset_x(self) -> Fraction:
+        return self.offset[0]
+
+    @property
+    def offset_y(self) -> Fraction:
+        return self.offset[1]
+
+    @property
+    def logical_width(self) -> Fraction:
+        return self.logical_viewport_size[0]
+
+    @property
+    def logical_height(self) -> Fraction:
+        return self.logical_viewport_size[1]
+
+    @property
+    def dpr(self) -> Fraction:
+        return self.normalized_dpr
+
+
+@dataclass(frozen=True, slots=True)
+class _TimelineViewportProposal:
+    """Private immutable proposal emitted by the Qt scalar adapter."""
+
+    payload: _TimelineViewportPayload
+    tab_id: str
+    session_id: str
+    runtime_id: str
+    runtime_generation: int
+    base_viewport_revision: int
+    renderer_epoch: int
+    render_generation: int
+
+    @property
+    def viewport(self) -> _TimelineViewportPayload:
+        return self.payload
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,10 +190,16 @@ class _TimelineRenderEnvelope:
     selection_correlation: str
     renderer_epoch: int
     render_generation: int
+    viewport_revision: int
+    viewport: _TimelineViewportPayload
     snapshot: _TimelineRenderSnapshot
     selected_visual_keys: tuple[str, ...]
     primary_visual_key: str | None
     selected_linked_pair_keys: tuple[str, ...]
+
+    @property
+    def viewport_payload(self) -> _TimelineViewportPayload:
+        return self.viewport
 
 
 class _TimelineRenderProjection:
@@ -211,6 +316,9 @@ class _TimelineRenderProjection:
         )
 
         pair_keys_by_link_id: dict[EntityId, str] = {}
+        pair_members_by_key: dict[
+            str, dict[str, tuple[ClipView, _TimelineRenderClip]]
+        ] = {}
         clips: list[_TimelineRenderClip] = []
         for index, clip in enumerate(view_model.clips):
             visual_key = f"clip-{index:08d}"
@@ -229,27 +337,39 @@ class _TimelineRenderProjection:
                 member_role = _member_role(clip.track_kind.value)
 
             visual_kind = _clip_visual_kind(clip.kind, clip.track_kind.value)
-            clips.append(
-                _TimelineRenderClip(
-                    geometry=_PixelGeometry(
-                        Fraction(clip.x),
-                        Fraction(clip.y),
-                        Fraction(clip.width),
-                        Fraction(clip.height),
-                    ),
-                    label=_short_label(
-                        clip.label,
-                        fallback=f"{_clip_label_kind(visual_kind)} {index + 1}",
-                        forbidden=(clip.id, clip.av_link_id or ""),
-                    ),
-                    visual_kind=visual_kind,
-                    theme_token=_clip_theme_token(visual_kind),
-                    visual_key=visual_key,
-                    linked_pair_key=linked_pair_key,
-                    member_role=member_role,
-                    z_order=_CLIP_Z_ORDER,
-                )
+            rendered_clip = _TimelineRenderClip(
+                geometry=_PixelGeometry(
+                    Fraction(clip.x),
+                    Fraction(clip.y),
+                    Fraction(clip.width),
+                    Fraction(clip.height),
+                ),
+                label=_short_label(
+                    clip.label,
+                    fallback=f"{_clip_label_kind(visual_kind)} {index + 1}",
+                    forbidden=(clip.id, clip.av_link_id or ""),
+                ),
+                visual_kind=visual_kind,
+                theme_token=_clip_theme_token(visual_kind),
+                visual_key=visual_key,
+                linked_pair_key=linked_pair_key,
+                member_role=member_role,
+                z_order=_CLIP_Z_ORDER,
             )
+            clips.append(rendered_clip)
+            if linked_pair_key is not None:
+                members = pair_members_by_key.setdefault(linked_pair_key, {})
+                if member_role in members:
+                    raise ValueError(
+                        f"Timeline linked pair has duplicate {member_role} members"
+                    )
+                members[member_role] = (clip, rendered_clip)
+
+        pairs: list[_TimelineRenderPair] = []
+        for pair_key, members in sorted(pair_members_by_key.items()):
+            pair = _build_render_pair(pair_key, members)
+            if pair is not None:
+                pairs.append(pair)
 
         return _TimelineRenderSnapshot(
             content_width=content_width,
@@ -258,7 +378,64 @@ class _TimelineRenderProjection:
             tracks=tracks,
             ticks=ticks,
             clips=tuple(clips),
+            pairs=tuple(pairs),
         )
+
+
+def _build_render_pair(
+    pair_key: str,
+    members: dict[str, tuple[ClipView, _TimelineRenderClip]],
+) -> _TimelineRenderPair | None:
+    video_member = members.get("video")
+    audio_member = members.get("audio")
+    if video_member is None or audio_member is None:
+        return None
+
+    video_clip, video_render = video_member
+    audio_clip, audio_render = audio_member
+    if (
+        video_clip.start != audio_clip.start
+        or video_clip.duration != audio_clip.duration
+    ):
+        return None
+
+    video_geometry = video_render.geometry
+    audio_geometry = audio_render.geometry
+    left = min(video_geometry.x, audio_geometry.x)
+    top = min(video_geometry.y, audio_geometry.y)
+    right = max(
+        video_geometry.x + video_geometry.width,
+        audio_geometry.x + audio_geometry.width,
+    )
+    bottom = max(
+        video_geometry.y + video_geometry.height,
+        audio_geometry.y + audio_geometry.height,
+    )
+    pair_geometry = _PixelGeometry(
+        x=left,
+        y=top,
+        width=right - left,
+        height=bottom - top,
+    )
+    is_adjacent = abs(video_clip.track_index - audio_clip.track_index) == 1
+    return _TimelineRenderPair(
+        geometry=pair_geometry,
+        video_geometry=video_geometry,
+        audio_geometry=audio_geometry,
+        time_range=TimeRange(video_clip.start, video_clip.duration),
+        visual_key=pair_key,
+        video_visual_key=video_render.visual_key,
+        audio_visual_key=audio_render.visual_key,
+        is_adjacent=is_adjacent,
+        pairing_cue=(
+            _LINKED_PAIR_COMBINED_CUE
+            if is_adjacent
+            else _LINKED_PAIR_QUIET_CUE
+        ),
+        video_media_state=_MEDIA_PLACEHOLDER_STATE,
+        audio_media_state=_MEDIA_PLACEHOLDER_STATE,
+        z_order=_CLIP_Z_ORDER - 1,
+    )
 
 
 class _TimelineRenderProjectionOwner:
@@ -270,6 +447,8 @@ class _TimelineRenderProjectionOwner:
         "_projection",
         "_render_generation",
         "_renderer_epoch",
+        "_viewport_payload",
+        "_viewport_revision",
         "_runtime_generation",
         "_runtime_id",
         "_session_id",
@@ -296,6 +475,8 @@ class _TimelineRenderProjectionOwner:
         self._envelope: _TimelineRenderEnvelope | None = None
         self._renderer_epoch = 1
         self._render_generation = 0
+        self._viewport_payload = _default_viewport_payload()
+        self._viewport_revision = 0
         self._active = True
 
     @property
@@ -313,6 +494,14 @@ class _TimelineRenderProjectionOwner:
     @property
     def render_generation(self) -> int:
         return self._render_generation
+
+    @property
+    def viewport_payload(self) -> _TimelineViewportPayload:
+        return self._viewport_payload
+
+    @property
+    def viewport_revision(self) -> int:
+        return self._viewport_revision
 
     def publish_view_model(
         self,
@@ -348,6 +537,74 @@ class _TimelineRenderProjectionOwner:
             selection_correlation=selection_correlation,
             selected_clip_ids=selected_clip_ids,
             primary_clip_id=primary_clip_id,
+            expected_renderer_epoch=expected_renderer_epoch,
+            expected_render_generation=expected_render_generation,
+        )
+
+    def publish_viewport(
+        self,
+        payload: _TimelineViewportPayload,
+        *,
+        tab_id: str,
+        session_id: str,
+        runtime_id: str,
+        runtime_generation: int,
+        current_tab_id: str | None,
+        base_viewport_revision: int,
+        expected_renderer_epoch: int,
+        expected_render_generation: int,
+    ) -> _TimelineRenderEnvelope | None:
+        if not isinstance(payload, _TimelineViewportPayload):
+            raise TypeError("payload must be a _TimelineViewportPayload")
+        if current_tab_id is not None and not isinstance(current_tab_id, str):
+            raise TypeError("current_tab_id must be a string or None")
+        for identity, name in (
+            (tab_id, "tab_id"),
+            (session_id, "session_id"),
+            (runtime_id, "runtime_id"),
+        ):
+            _identity(identity, name)
+        _revision(runtime_generation, "runtime_generation")
+        _revision(base_viewport_revision, "base_viewport_revision")
+        _revision(expected_renderer_epoch, "expected_renderer_epoch")
+        _revision(expected_render_generation, "expected_render_generation")
+        if (
+            current_tab_id != self._tab_id
+            or not self._acceptance_matches(
+                tab_id=tab_id,
+                session_id=session_id,
+                runtime_id=runtime_id,
+                runtime_generation=runtime_generation,
+                expected_renderer_epoch=expected_renderer_epoch,
+                expected_render_generation=expected_render_generation,
+            )
+            or base_viewport_revision != self._viewport_revision
+            or self._envelope is None
+        ):
+            return None
+        if payload == self._viewport_payload:
+            return self._envelope
+
+        current = self._envelope
+        return self._publish(
+            projection=self._projection,
+            tab_id=current.tab_id,
+            session_id=current.session_id,
+            runtime_id=current.runtime_id,
+            runtime_generation=current.runtime_generation,
+            tab_revision=current.tab_revision,
+            session_revision=current.session_revision,
+            project_revision=current.project_revision,
+            runtime_revision=current.runtime_revision,
+            selection_correlation=current.selection_correlation,
+            selected_clip_ids=(),
+            primary_clip_id=None,
+            opaque_selection=(
+                current.selected_visual_keys,
+                current.primary_visual_key,
+                current.selected_linked_pair_keys,
+            ),
+            viewport_payload=payload,
             expected_renderer_epoch=expected_renderer_epoch,
             expected_render_generation=expected_render_generation,
         )
@@ -409,7 +666,7 @@ class _TimelineRenderProjectionOwner:
     def _publish(
         self,
         *,
-        projection: _TimelineRenderProjection,
+        projection: _TimelineRenderProjection | None,
         tab_id: str,
         session_id: str,
         runtime_id: str,
@@ -421,6 +678,10 @@ class _TimelineRenderProjectionOwner:
         selection_correlation: str,
         selected_clip_ids: tuple[str, ...],
         primary_clip_id: str | None,
+        opaque_selection: tuple[
+            tuple[str, ...], str | None, tuple[str, ...]
+        ] | None = None,
+        viewport_payload: _TimelineViewportPayload | None = None,
         expected_renderer_epoch: int,
         expected_render_generation: int,
     ) -> _TimelineRenderEnvelope | None:
@@ -456,14 +717,30 @@ class _TimelineRenderProjectionOwner:
         ):
             return None
 
-        selection = _selection_payload(
-            projection,
-            selected_clip_ids=selected_clip_ids,
-            primary_clip_id=primary_clip_id,
-        )
+        if projection is None:
+            return None
+        if opaque_selection is None:
+            selection = _selection_payload(
+                projection,
+                selected_clip_ids=selected_clip_ids,
+                primary_clip_id=primary_clip_id,
+            )
+        else:
+            selection = opaque_selection
         if selection is None:
             return None
         selected_visual_keys, primary_visual_key, linked_pair_keys = selection
+
+        next_viewport = (
+            self._viewport_payload
+            if viewport_payload is None
+            else viewport_payload
+        )
+        if not isinstance(next_viewport, _TimelineViewportPayload):
+            raise TypeError("viewport_payload must be a _TimelineViewportPayload")
+        next_viewport_revision = self._viewport_revision + int(
+            next_viewport != self._viewport_payload
+        )
 
         current = self._envelope
         if current is not None:
@@ -497,6 +774,8 @@ class _TimelineRenderProjectionOwner:
             selection_correlation=selection_correlation,
             renderer_epoch=self._renderer_epoch,
             render_generation=self._render_generation + 1,
+            viewport_revision=next_viewport_revision,
+            viewport=next_viewport,
             snapshot=projection.snapshot,
             selected_visual_keys=selected_visual_keys,
             primary_visual_key=primary_visual_key,
@@ -505,7 +784,32 @@ class _TimelineRenderProjectionOwner:
         self._projection = projection
         self._envelope = envelope
         self._render_generation = envelope.render_generation
+        self._viewport_payload = next_viewport
+        self._viewport_revision = next_viewport_revision
         return envelope
+
+    def _acceptance_matches(
+        self,
+        *,
+        tab_id: str,
+        session_id: str,
+        runtime_id: str,
+        runtime_generation: int,
+        expected_renderer_epoch: int,
+        expected_render_generation: int,
+    ) -> bool:
+        return (
+            self._active
+            and (tab_id, session_id, runtime_id, runtime_generation)
+            == (
+                self._tab_id,
+                self._session_id,
+                self._runtime_id,
+                self._runtime_generation,
+            )
+            and expected_renderer_epoch == self._renderer_epoch
+            and expected_render_generation == self._render_generation
+        )
 
 
 def _selection_payload(
@@ -557,6 +861,48 @@ def _identity(value: str, name: str) -> None:
         raise TypeError(f"{name} must be a string")
     if not value:
         raise ValueError(f"{name} must not be empty")
+
+
+def _positive_scalar(value: object, name: str) -> Fraction:
+    scalar = _fraction_scalar(value, name)
+    if scalar <= 0:
+        raise ValueError(f"{name} must be greater than zero")
+    return scalar
+
+
+def _fraction_scalar(value: object, name: str) -> Fraction:
+    if isinstance(value, bool) or not isinstance(value, (int, Fraction)):
+        raise TypeError(f"{name} must be an integer or Fraction")
+    return Fraction(value)
+
+
+def _scalar_pair(
+    value: object,
+    name: str,
+    *,
+    non_negative: bool,
+) -> tuple[Fraction, Fraction]:
+    if not isinstance(value, tuple) or len(value) != 2:
+        raise TypeError(f"{name} must be a two-value tuple")
+    pair = (
+        _fraction_scalar(value[0], f"{name}[0]"),
+        _fraction_scalar(value[1], f"{name}[1]"),
+    )
+    if non_negative and any(item < 0 for item in pair):
+        raise ValueError(f"{name} must not contain negative values")
+    if not non_negative and any(item <= 0 for item in pair):
+        raise ValueError(f"{name} must contain positive values")
+    return pair
+
+
+def _default_viewport_payload() -> _TimelineViewportPayload:
+    return _TimelineViewportPayload(
+        horizontal_scale=Fraction(1, 1),
+        offset=(Fraction(0, 1), Fraction(0, 1)),
+        logical_viewport_size=(Fraction(1, 1), Fraction(1, 1)),
+        normalized_dpr=Fraction(1, 1),
+        visible_time_range=TimeRange(Time.zero(), Time.seconds(1)),
+    )
 
 
 def _revision(value: int, name: str) -> None:

@@ -27,10 +27,10 @@ Qt Quick 通过 Qt RHI/scenegraph 抽象运行。实现和 spike 必须记录真
 
 - 现有 QGraphicsView：保留为当前正式产品事实；不作为新的 Qt Quick fallback，也不与候选双跑。
 - `QQuickWidget`：作为 Widgets 嵌入候选，重点测 scenegraph/QWidget 交互、focus、DPI、resize、freeze 和 release。
-- `QQuickView + QWidget.createWindowContainer()`：作为 native `QQuickWindow` 嵌入候选，重点测 native child window、focus、DPI、resize、freeze 和 release。
+- `QQuickView + QWidget.createWindowContainer()`：作为 native `QQuickWindow` 嵌入候选，重点测 native child window、focus、DPI、resize、freeze 和 release；最新 spike 仅将其标记为 preferred candidate / PROPOSAL。
 - Qt Quick 全壳/QML application：拒绝。它扩大 QML owner 面，违反 Widgets shell、Workspace composition 和普通控件边界。
 
-本 ADR 选择 Qt Quick **renderer family**，并把两个 embedding 实现留给 private spike 做证据比较；spike 只能推荐一个最终 embedding，不在本 ADR 之外生成第二产品路径。若两个候选都不满足门槛，状态回到 Architecture/ADR replacement review，不增加 QGraphics fallback。
+本 ADR 选择 Qt Quick **renderer family**，并把两个 embedding 实现留给 private spike 做证据比较；最新 artifact 的 `preferred_candidate` 只能作为 PROPOSAL，不能视为 Accepted embedding 或 production renderer。spike 只能推荐一个最终 embedding，不在本 ADR 之外生成第二产品路径。若两个候选都不满足门槛，状态回到 Architecture/ADR replacement review，不增加 QGraphics fallback。
 
 ### 4. 生命周期与失败处理
 
@@ -66,10 +66,25 @@ Qt Quick 通过 Qt RHI/scenegraph 抽象运行。实现和 spike 必须记录真
 
 ## Verification Status
 
-本 ADR 的设计门已关闭；`DOCUMENT_CLOSEOUT` 只验证文档一致性。`AUDIO_PRODUCT_SMOKE` 的正式入口证据仍受 Windows Computer Use native pipe 阻塞，不能由本 ADR 或 offscreen 证据替代。当前 `PRIVATE_SPIKE = BLOCKED`：两个 embedding 都有共同的 synchronization/frame lifecycle 与 32/32 sample records，但 native container 在当前 Windows 会话的 DirectComposition/D3D11 swapchain 失败，真实截图为黑屏，不能完成两张截图 gate。
+本 ADR 的设计门已关闭；`DOCUMENT_CLOSEOUT` 只验证文档一致性。`AUDIO_PRODUCT_SMOKE` 的正式入口证据仍受 Windows Computer Use native pipe 阻塞，不能由本 ADR 或 offscreen 证据替代。最新真实 Windows artifact 已将当前状态收口为 `PRIVATE_SPIKE = VERIFIED`：两个 embedding 共享同一 synchronization/frame lifecycle 终点，各自 32/32 sample、截图和 release gate 均通过。该状态不等于 consumer-ready、正式 Timeline 接线或 Product 验收。
 
 ## Private Spike Result
 
-2026-08-21 的 Windows private spike 在 PySide6/Qt `6.11.1`、实际 `Direct3D11` RHI、`WinDisc` screen、logical DPI `96`、device pixel ratio `1.0` 下运行。`QQuickWidget` 与 `QQuickView + createWindowContainer` 各执行 `32` 个 frame sample；每个 sample 都记录 target generation、`QQuickWindow.afterSynchronizing`、`QQuickWindow.afterFrameEnd` 和严格的 `projection_update < scenegraph_synchronization < afterFrameEnd` 顺序。QML 没有同步回显属性，Python 也不在 `afterFrameEnd` 读取 projection generation；`processEvents()` 只驱动事件循环。
+最新证据来源为 [all.json](../../tools/perf/timeline_qtquick_spike/artifacts/all.json)，per-mode artifact 为 [QQuickWidget JSON](../../tools/perf/timeline_qtquick_spike/artifacts/qquickwidget.json)、[QQuickWidget PNG](../../tools/perf/timeline_qtquick_spike/artifacts/qquickwidget.png)、[QQuickView container JSON](../../tools/perf/timeline_qtquick_spike/artifacts/qquickview-container.json) 和 [QQuickView container PNG](../../tools/perf/timeline_qtquick_spike/artifacts/qquickview-container.png)。运行命令为：
 
-两边 frame lifecycle 都达到 32/32，四轨多 item hit identity、hover、drag proposal、keyboard focus、DPI、resize 和 deferred-delete release 通过；`QQuickWidget` 截图非空且最终 target generation 可见。native container 的 DirectComposition/D3D11 swapchain 在当前会话创建失败，截图为单色黑屏，因此 aggregate `PRIVATE_SPIKE = BLOCKED`，`all.json` 的性能比较为 false、preferred candidate 为 null，p50/p95 字段被抑制。不要用该 partial evidence 推断 embedding 优劣；后续 consumer-ready 必须在可见 native child composition 的真实 Windows 会话重跑。renderer failure 只停止 renderer-owned projection updates、renderer-derived requests、texture 与 QSG 资源；独立 Preview decoder/playback、Export、audio device、export backend 与 output I/O 不受其生命周期控制。
+```powershell
+python tools/perf/timeline_qtquick_spike/main.py --mode all --iterations 32
+```
+
+共同环境为 Windows `Windows-11-10.0.26200-SP0`、Python `3.13.14`、PySide6/Qt `6.11.1`、`AMD64`、`P275MV` screen、screen geometry `[0, 0, 1920, 1080]`、logical DPI `[96.0, 96.0]`、physical DPI `[81.82550335570468, 81.8865671641791]`、device pixel ratio `2.0`、window size `[1000, 620]`、真实可见窗口和 native window handle。Qt runtime 与 renderer interface 均为 `Direct3D11`；`qt_quick_backend_env` 和 `qsg_rhi_backend_env` 均为 `auto`。共同帧终点为 `QQuickWindow.afterSynchronizing` -> `QQuickWindow.afterFrameEnd`，`process_events_is_measurement_endpoint=false`，QML 没有回读属性或 generation echo 证明。
+
+| embedding | frame samples | complete matches | lifecycle records | p50 ms | p95 ms | longest freeze ms | screenshot | release |
+| --- | ---: | ---: | --- | ---: | ---: | ---: | --- | --- |
+| `QQuickWidget` | `32/32` | `32` | 35 records; all event stage lists length `3`; invalid `0` | `17.42745` | `17.950004999999997` | `18.0649` | `1856x1000`, `sample_colors=10`, final generation `54` visible | passed; source cleared; wrappers alive `0` |
+| `QQuickView + QWidget.createWindowContainer()` | `32/32` | `32` | 35 records; all event stage lists length `3`; invalid `0` | `16.6101` | `16.79973` | `17.231` | `1856x1000`, `sample_colors=10`, final generation `61` visible | passed; source cleared; wrappers alive `0` |
+
+The JSON also records `cold_p50/warm_p50/resize_p50/resize_p95` as `17.80745/17.406399999999998/1.5698/15.516109999999998` ms for `QQuickWidget` and `16.1599/16.61815/17.059/17.067999999999998` ms for the native container. Synchronization/frame signal totals are `52/52` and `49/49`; per-sample lifecycle remains exactly three stages. Both screenshot checks have `passed=true`, `frame_gate_match=true`, and `generation_visible_in_projection=true`; both release checks have `passed=true`, `window_visible_after_close=false`, `renderer_source_cleared=true`, and `renderer_wrappers_valid_after_deferred_delete=0`.
+
+An earlier real Windows run did encounter a DirectComposition/D3D11 swapchain creation failure for the native container, with a black screenshot and no visible final generation. That remains a historical run fact and is not deleted; the latest real Windows rerun supersedes it as the current artifact evidence and now records both embeddings as passing. `QQuickView + QWidget.createWindowContainer()` remains preferred candidate / PROPOSAL only; it is not Accepted, not a formal embedding, and not a production renderer.
+
+Widgets shell and the current formal QGraphics Timeline remain unchanged. Full QML shell and Preview Qt Quick migration remain `DEFERRED`. 正式接线仍需 real Timeline consumer-ready review, single-renderer atomic cutover, old-route deletion, full pytest, Project/API/dependency gates, and formal `movix` GUI acceptance. Until those gates close, this ADR does not authorize a Qt Quick consumer, formal Timeline migration, or production renderer.

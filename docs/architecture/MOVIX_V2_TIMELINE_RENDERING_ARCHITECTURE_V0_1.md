@@ -41,10 +41,10 @@ Qt Quick 使用 Qt 的 RHI/scenegraph 抽象。实际 backend 必须从真实 Wi
 | --- | --- | --- | --- |
 | 现有 Qt `QGraphicsView` Timeline | 当前正式产品事实，owner 边界成熟 | 不能回答 Qt Quick 叶子在真实窗口、DPI、RHI 和冻结时间上的路线问题 | 保留为历史/当前事实；本 Goal 不新增 fallback，也不与 Qt Quick 双跑 |
 | `QQuickWidget` | 直接嵌入 Widgets，壳的布局与生命周期接线较直观 | scenegraph 与 QWidget 渲染/resize/focus 交互、资源释放和冻结行为需实测 | private comparator |
-| `QQuickView` + `QWidget.createWindowContainer()` | 原生 `QQuickWindow` 边界清晰，可观察真实 window/RHI 行为 | native child window、focus、DPI、resize、teardown 和容器布局更复杂 | private comparator；是否作为最终 embedding 由 spike 证据决定 |
+| `QQuickView` + `QWidget.createWindowContainer()` | 原生 `QQuickWindow` 边界清晰，可观察真实 window/RHI 行为 | native child window、focus、DPI、resize、teardown 和容器布局更复杂 | private comparator；最新 spike 仅标记为 preferred candidate / PROPOSAL，不是 Accepted embedding 或 production renderer |
 | Qt Quick 全壳/QML application | 可统一 QML 页面 | 违反 Widgets 壳、composition 与 owner 约束，扩大 QML 真相面 | 拒绝 |
 
-Spike 可以同时测量两个 Qt Quick embedding 候选，但这不是产品双 renderer。正式产品只能选择一个 renderer/embedding，并在同一原子 cutover 中删除旧路线。
+Spike 可以同时测量两个 Qt Quick embedding 候选，但这不是产品双 renderer。最新 artifact 将 `QQuickView + QWidget.createWindowContainer()` 记录为 preferred candidate / PROPOSAL only；这不是 Accepted embedding、正式 Timeline 接线或 production renderer。正式产品只能选择一个 renderer/embedding，并在同一原子 cutover 中删除旧路线；Widgets 壳保持不变。
 
 ## 4. Owner 与依赖边界
 
@@ -117,14 +117,29 @@ Windows 是当前 Desktop 主验证平台。每次 private spike 必须记录 Py
 
 ## 10. PRIVATE_SPIKE-001 真实 Windows 证据
 
-2026-08-21 在 Windows 11、Python `3.13.14`、PySide6/Qt `6.11.1` 下，以未设置 `QT_QPA_PLATFORM`、`QT_QUICK_BACKEND` 或 `QSG_RHI_BACKEND` 的真实窗口运行：
+### 10.1 最新 artifact 状态
+
+最新证据来源为 [all.json](../../tools/perf/timeline_qtquick_spike/artifacts/all.json)，对应的 per-mode JSON/PNG 为 [QQuickWidget JSON](../../tools/perf/timeline_qtquick_spike/artifacts/qquickwidget.json)、[QQuickWidget PNG](../../tools/perf/timeline_qtquick_spike/artifacts/qquickwidget.png)、[QQuickView container JSON](../../tools/perf/timeline_qtquick_spike/artifacts/qquickview-container.json) 和 [QQuickView container PNG](../../tools/perf/timeline_qtquick_spike/artifacts/qquickview-container.png)。最新 `all.json` 的 aggregate 状态为 `PRIVATE_SPIKE = VERIFIED`，`embedding_endpoint_match=true`，`embedding_performance_comparison_allowed=true`，`preferred_candidate=qquickview-container`；后者仅是 preferred candidate / PROPOSAL，不是 Accepted embedding、正式 Timeline 接线或 production renderer。
+
+验证命令为：
 
 ```powershell
 python tools/perf/timeline_qtquick_spike/main.py --mode all --iterations 32
 ```
 
-两个 embedding 各自创建一个真实 top-level window，并在同一进程中顺序释放。本次真实环境为 Windows 11、Python `3.13.14`、PySide6/Qt `6.11.1`、`WinDisc` screen、logical DPI `96`、device pixel ratio `1.0`；Qt runtime 实际报告 `Direct3D11`，没有把 Qt Quick 解释为固定 OpenGL。两个 embedding 使用同一 `QQuickWindow.afterSynchronizing` 与 `QQuickWindow.afterFrameEnd` 终点；两边的 32 个 frame sample 都记录 target generation、sync confirmation、frame completion 和三事件顺序，`processEvents_is_measurement_endpoint=false`。native container 的首个 stale `afterFrameEnd` 被正确忽略，不能越过 synchronization 成为样本完成。
+共同运行环境和窗口证据（两种 embedding 的 JSON 相同）：Windows `Windows-11-10.0.26200-SP0`、Python `3.13.14`、PySide6/Qt `6.11.1`、`AMD64`、`P275MV` screen、screen geometry `[0, 0, 1920, 1080]`、logical DPI `[96.0, 96.0]`、physical DPI `[81.82550335570468, 81.8865671641791]`、device pixel ratio `2.0`、window size `[1000, 620]`、真实可见窗口和 native window handle。Qt runtime 与 renderer interface 均报告 `Direct3D11`；`qt_quick_backend_env` 与 `qsg_rhi_backend_env` 均为 `auto`，未设置 backend override。共同 lifecycle endpoint 为 `QQuickWindow.afterSynchronizing` -> `QQuickWindow.afterFrameEnd`，`process_events_is_measurement_endpoint=false`。
 
-`QQuickWidget` 的真实窗口截图非空且最终 target generation 可见；`QQuickView + createWindowContainer` 的 frame lifecycle 记录完整，但在当前会话 DirectComposition/D3D11 swapchain 创建失败，真实截图为单色黑屏，最终 generation 不可见。因此最终 aggregate report 为 `PRIVATE_SPIKE = BLOCKED`，未保留 p50/p95、性能比较或 preferred candidate；[QQuickWidget PNG](../../tools/perf/timeline_qtquick_spike/artifacts/qquickwidget.png)、[QQuickWidget JSON](../../tools/perf/timeline_qtquick_spike/artifacts/qquickwidget.json)、[QQuickView container PNG](../../tools/perf/timeline_qtquick_spike/artifacts/qquickview-container.png) 和 [QQuickView container JSON](../../tools/perf/timeline_qtquick_spike/artifacts/qquickview-container.json) 保留真实 artifact 与逐样本顺序。JSON 中的 artifact 引用均为仓库相对路径；截图只证明 synthetic projection 非空且结构正确，不证明 filmstrip/waveform 吞吐。
+| embedding | frame samples | complete matches | lifecycle records | p50 ms | p95 ms | longest freeze ms | screenshot | release |
+| --- | ---: | ---: | --- | ---: | ---: | ---: | --- | --- |
+| `QQuickWidget` | `32/32` | `32` | 35 records; all event stage lists length `3`; invalid `0` | `17.42745` | `17.950004999999997` | `18.0649` | `1856x1000`, `sample_colors=10`, final generation `54` visible | passed; source cleared; wrappers alive `0` |
+| `QQuickView + QWidget.createWindowContainer()` | `32/32` | `32` | 35 records; all event stage lists length `3`; invalid `0` | `16.6101` | `16.79973` | `17.231` | `1856x1000`, `sample_colors=10`, final generation `61` visible | passed; source cleared; wrappers alive `0` |
 
-renderer failure 只停止 renderer-owned projection updates、renderer-derived requests、texture 与 QSG 资源；Preview decoder/playback、Export、audio device、export backend 与 output I/O 仍由各自 owner 独立运行。后续 consumer-ready 必须在具备可见 native child composition 的真实 Windows 会话中重跑两个候选；只有两边各自 32/32 完整通过生命周期与截图 gate 时，才允许恢复 p50/p95 和 preferred candidate。本节已 supersede 旧的 `processEvents()` 返回时间报告；若共同帧门或截图 gate继续失败，保持 `PRIVATE_SPIKE = BLOCKED`。
+The JSON also records `cold_p50/warm_p50/resize_p50/resize_p95` as `17.80745/17.406399999999998/1.5698/15.516109999999998` ms for `QQuickWidget` and `16.1599/16.61815/17.059/17.067999999999998` ms for the native container. Synchronization/frame signal totals are `52/52` and `49/49`; these totals include runtime lifecycle signals and do not replace the per-sample three-stage gate. Both screenshot checks have `passed=true`, `frame_gate_match=true`, and `generation_visible_in_projection=true`; both release checks have `passed=true`, `window_visible_after_close=false`, `renderer_source_cleared=true`, and `renderer_wrappers_valid_after_deferred_delete=0`.
+
+### 10.2 历史运行事实与覆盖关系
+
+先前真实 Windows 会话中，native container 曾发生 DirectComposition/D3D11 swapchain 创建失败，截图为黑屏且最终 generation 不可见；当时 aggregate gate 未通过，性能字段被抑制。该黑屏是保留的历史运行事实，不被删除或改写；它已被后续真实 Windows rerun 的最新 `all.json` 覆盖为当前证据，当前两个 embedding 均通过 32/32、截图和 release gate。
+
+### 10.3 当前边界与下一门
+
+Widgets 壳、当前正式 QGraphics Timeline、Preview、全 QML 主壳和生产入口均未因本 spike 改变；全 QML 主壳与 Preview 的 Qt Quick 迁移保持 `DEFERRED`。本证据不修改 Product 需求，也不宣称 Qt Quick consumer-ready 或 Timeline Product 完成。正式接线仍缺真实 Timeline consumer-ready 评审、单 renderer 原子切换、旧路线删除、全量 pytest、Project/API/依赖门以及正式 `movix` GUI 验收；在这些门完成前不得接受具体 embedding、接入正式 Timeline 或发布 production renderer。

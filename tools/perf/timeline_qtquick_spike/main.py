@@ -149,6 +149,8 @@ class ProjectionAdapter(QWidget):
         self.frame_signal: Any = None
         self.sync_signal_count = 0
         self.frame_signal_count = 0
+        self.post_completion_sync_signal_count = 0
+        self.post_completion_frame_signal_count = 0
         self.pending_frame: dict[str, Any] | None = None
         self.frame_gate_valid = True
         self.frame_sample_records: list[dict[str, Any]] = []
@@ -383,6 +385,12 @@ class ProjectionAdapter(QWidget):
         pending = self.pending_frame
         if pending is None:
             return
+        # A single event-loop pump can deliver trailing signals after the
+        # first valid frame; they belong to no new target and must not mutate
+        # the completed sample.
+        if pending["frame_ns"] is not None:
+            self.post_completion_sync_signal_count += 1
+            return
         if pending["sync_ns"] is not None:
             self.frame_gate_valid = False
             self._record_signal_failure(
@@ -409,6 +417,9 @@ class ProjectionAdapter(QWidget):
         self.frame_signal_count += 1
         pending = self.pending_frame
         if pending is None:
+            return
+        if pending["frame_ns"] is not None:
+            self.post_completion_frame_signal_count += 1
             return
         if pending["sync_ns"] is None:
             pending["pre_sync_frame_signals"] += 1
@@ -776,6 +787,8 @@ class ProjectionAdapter(QWidget):
             "complete_match_count": sum(matches),
             "sync_signal_count": self.sync_signal_count,
             "frame_signal_count": self.frame_signal_count,
+            "post_completion_sync_signal_count": self.post_completion_sync_signal_count,
+            "post_completion_frame_signal_count": self.post_completion_frame_signal_count,
             "signal_count": self.frame_signal_count,
             "process_events_is_measurement_endpoint": False,
             "sample_records": self.frame_sample_records,

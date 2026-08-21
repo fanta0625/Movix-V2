@@ -27,8 +27,10 @@ from movix.ui import MoveClipIntent, TrimClipEndIntent, TrimClipStartIntent
 from movix.ui.viewmodel import TimelineViewModel
 from movix.ui.viewmodel._timeline_render_projection import (
     TIMELINE_GUTTER_WIDTH,
+    _PixelGeometry,
     _TimelineRenderClip,
     _TimelineRenderEnvelope,
+    _TimelineRenderPair,
     _TimelineRenderProjection,
     _TimelineRenderProjectionOwner,
     _TimelineRenderSnapshot,
@@ -98,6 +100,7 @@ class _TimelineGridItem(QGraphicsItem):
         painter.save()
         self._paint_ruler(painter)
         self._paint_tracks(painter)
+        self._paint_linked_pairs(painter)
         painter.restore()
 
     def _paint_ruler(self, painter: QPainter) -> None:
@@ -212,6 +215,97 @@ class _TimelineGridItem(QGraphicsItem):
             point_size=8,
         )
 
+    def _paint_linked_pairs(self, painter: QPainter) -> None:
+        for pair in self._snapshot.pairs:
+            video_rect = self._member_rect(pair.video_geometry)
+            audio_rect = self._member_rect(pair.audio_geometry)
+            if pair.is_adjacent:
+                self._paint_combined_pair(
+                    painter,
+                    pair,
+                    video_rect,
+                    audio_rect,
+                )
+            else:
+                self._paint_quiet_pair_marker(
+                    painter,
+                    video_rect,
+                    audio_rect,
+                )
+
+    def _member_rect(self, geometry: _PixelGeometry) -> QRectF:
+        return QRectF(
+            self._timeline_left + _fraction_to_float(geometry.x),
+            self._timeline_top
+            + _fraction_to_float(geometry.y)
+            + CLIP_INSET,
+            max(MIN_CLIP_WIDTH, _fraction_to_float(geometry.width)),
+            max(1.0, _fraction_to_float(geometry.height) - CLIP_INSET * 2),
+        )
+
+    def _paint_combined_pair(
+        self,
+        painter: QPainter,
+        pair: _TimelineRenderPair,
+        video_rect: QRectF,
+        audio_rect: QRectF,
+    ) -> None:
+        del pair
+        left = min(video_rect.left(), audio_rect.left())
+        right = max(video_rect.right(), audio_rect.right())
+        top = min(video_rect.top(), audio_rect.top())
+        bottom = max(video_rect.bottom(), audio_rect.bottom())
+        outer = QRectF(left - 3, top - 3, right - left + 6, bottom - top + 6)
+
+        painter.save()
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.setPen(
+            QPen(
+                QColor(self._tokens.linked_selection),
+                2,
+                Qt.PenStyle.SolidLine,
+            )
+        )
+        painter.drawRoundedRect(outer, 2, 2)
+
+        upper, lower = sorted(
+            (video_rect, audio_rect),
+            key=lambda rect: rect.top(),
+        )
+        boundary_y = (upper.bottom() + lower.top()) / 2
+        painter.setPen(
+            QPen(
+                QColor(self._tokens.linked_selection),
+                1,
+                Qt.PenStyle.DashLine,
+            )
+        )
+        painter.drawLine(QPointF(left, boundary_y), QPointF(right, boundary_y))
+        painter.restore()
+
+    def _paint_quiet_pair_marker(
+        self,
+        painter: QPainter,
+        video_rect: QRectF,
+        audio_rect: QRectF,
+    ) -> None:
+        painter.save()
+        painter.setPen(
+            QPen(
+                QColor(self._tokens.linked_selection),
+                1,
+                Qt.PenStyle.SolidLine,
+            )
+        )
+        for rect in (video_rect, audio_rect):
+            x = rect.right() + 2
+            painter.drawLine(QPointF(x, rect.top() + 4), QPointF(x + 4, rect.top() + 4))
+            painter.drawLine(
+                QPointF(x, rect.bottom() - 4),
+                QPointF(x + 4, rect.bottom() - 4),
+            )
+        painter.restore()
+
 
 class _TimelineClipItem(QGraphicsItem):
     """Rendered Clip block with a Core Clip ID for UI selection only."""
@@ -222,6 +316,8 @@ class _TimelineClipItem(QGraphicsItem):
         clip_id: EntityId,
         rect: QRectF,
         tokens: _SemanticThemeTokens,
+        *,
+        media_visual_state: str = "not_applicable",
     ) -> None:
         super().__init__()
         self._clip_id = clip_id
@@ -230,6 +326,8 @@ class _TimelineClipItem(QGraphicsItem):
         self._timeline_width = clip.geometry.width
         self._label = clip.label
         self._linked_pair_key = clip.linked_pair_key
+        self._member_role = clip.member_role
+        self._media_visual_state = media_visual_state
         self._theme_token = clip.theme_token
         self._z_order = clip.z_order
         self._rect = rect
@@ -260,6 +358,8 @@ class _TimelineClipItem(QGraphicsItem):
         painter.setPen(self._selected_pen if self._is_clip_selected else self._normal_pen)
         painter.setBrush(self._brush)
         painter.drawRect(self._rect)
+        if self._media_visual_state == "placeholder":
+            self._paint_media_placeholder(painter)
         if self._is_clip_selected:
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(QBrush(QColor(self._selected_color())))
@@ -290,6 +390,28 @@ class _TimelineClipItem(QGraphicsItem):
             )
         painter.restore()
 
+    def _paint_media_placeholder(self, painter: QPainter) -> None:
+        placeholder = self._rect.adjusted(2, 2, -2, -2)
+        if placeholder.width() <= 0 or placeholder.height() <= 0:
+            return
+        color = QColor(self._tokens.thumbnail_placeholder)
+        fill = QColor(color)
+        fill.setAlpha(72)
+        painter.save()
+        painter.setPen(QPen(color, 1, Qt.PenStyle.DashLine))
+        painter.setBrush(QBrush(fill, Qt.BrushStyle.BDiagPattern))
+        painter.drawRect(placeholder)
+        if placeholder.width() >= 72:
+            role = self._member_role.title() or "Media"
+            _paint_elided_text(
+                painter,
+                f"{role} placeholder",
+                placeholder.adjusted(4, 0, -4, 0),
+                color=QColor(self._tokens.text_secondary),
+                point_size=7,
+            )
+        painter.restore()
+
     def pen(self) -> QPen:
         return self._selected_pen if self._is_clip_selected else self._normal_pen
 
@@ -316,6 +438,10 @@ class _TimelineClipItem(QGraphicsItem):
     @property
     def linked_pair_key(self) -> str | None:
         return self._linked_pair_key
+
+    @property
+    def media_visual_state(self) -> str:
+        return self._media_visual_state
 
     def set_clip_selected(self, selected: bool) -> None:
         self._is_clip_selected = selected
@@ -404,6 +530,13 @@ class TimelineScene(QGraphicsScene):
     @property
     def selected_clip_id(self) -> EntityId | None:
         return self._selected_clip_id
+
+    @property
+    def _content_origin(self) -> tuple[Fraction, Fraction]:
+        return (
+            Fraction(SCENE_MARGIN + GUTTER_WIDTH, 1),
+            Fraction(SCENE_MARGIN, 1),
+        )
 
     @property
     def has_active_drag(self) -> bool:
@@ -604,8 +737,15 @@ class TimelineScene(QGraphicsScene):
             self.clear_clip_selection()
             return True
 
+        clip_id = clip_item.clip_id
         drag_mode = clip_item.trim_handle_at(scene_pos) or _DragMode.MOVE
-        self.select_clip(clip_item.clip_id)
+        self.select_clip(clip_id)
+        # Selection is synchronously accepted by the shell, which can publish
+        # a fresh envelope and rebuild this QGraphicsScene. Never retain the
+        # pre-signal QGraphicsItem after that boundary.
+        clip_item = self._clip_items.get(clip_id)
+        if clip_item is None:
+            return True
         self._set_drag_state(
             _DragState(
                 item=clip_item,
@@ -750,12 +890,13 @@ class TimelineScene(QGraphicsScene):
         snapshot = projection.snapshot
         content_width = _fraction_to_float(snapshot.content_width)
         content_height = _fraction_to_float(snapshot.content_height)
-        scene_width = GUTTER_WIDTH + content_width + SCENE_MARGIN * 2
-        scene_height = content_height + SCENE_MARGIN * 2
+        content_origin_x, content_origin_y = self._content_origin
+        timeline_left = _fraction_to_float(content_origin_x)
+        timeline_top = _fraction_to_float(content_origin_y)
+        scene_width = timeline_left + content_width + SCENE_MARGIN
+        scene_height = timeline_top + content_height + SCENE_MARGIN
         self.setSceneRect(QRectF(0, 0, scene_width, scene_height))
 
-        timeline_left = SCENE_MARGIN + GUTTER_WIDTH
-        timeline_top = SCENE_MARGIN
         self._add_grid_layer(
             snapshot,
             timeline_left=timeline_left,
@@ -799,6 +940,10 @@ class TimelineScene(QGraphicsScene):
         timeline_left: float,
         timeline_top: float,
     ) -> None:
+        media_states_by_visual_key: dict[str, str] = {}
+        for pair in snapshot.pairs:
+            media_states_by_visual_key[pair.video_visual_key] = pair.video_media_state
+            media_states_by_visual_key[pair.audio_visual_key] = pair.audio_media_state
         for clip in snapshot.clips:
             clip_id = projection._resolve_clip_id(clip.visual_key)
             x = timeline_left + _fraction_to_float(clip.geometry.x)
@@ -813,6 +958,10 @@ class TimelineScene(QGraphicsScene):
                 clip_id,
                 QRectF(x, y, width, height),
                 self._semantic_theme_tokens,
+                media_visual_state=media_states_by_visual_key.get(
+                    clip.visual_key,
+                    "not_applicable",
+                ),
             )
             self._clip_items[clip_id] = item
             self.addItem(item)
