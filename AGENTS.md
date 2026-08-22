@@ -124,6 +124,12 @@ Package API Map只列当前已实现且公开的名称、owner、能力族和Con
 
 使用4空格缩进、类型注解和显式导入。Core值对象优先`@dataclass(frozen=True, slots=True)`；领域校验使用`CoreError`和`ErrorCode`。模块/函数/变量用snake_case，类/enum用PascalCase，私有helper加`_`。
 
+### 外部 Python 风格基线
+
+新增或实质修改的 Python 代码默认遵守本地锁定的[Google Python Style Guide 快照](docs/references/google-python-style-guide/SOURCE.md)。优先级依次为当前Product、Accepted Architecture、ADR、Contract、本文和既有公共API/owner边界，随后才是该外部风格基线；发生冲突时不得以风格规则改变领域语义、依赖方向或公开行为。
+
+该规则只前向适用，不因风格批量重排或拆分历史文件。Google 指南的80字符行宽、命名、import、注释、类型和函数聚焦规则适用于新增或实质修改的代码；不建立单文件行数上限，是否创建邻近私有模块仍取决于独立owner、生命周期、依赖方向或生产consumer。`pylint`、formatter或CI强制门必须作为独立任务配置，引用本快照本身不自动新增依赖或验证步骤。
+
 pytest通过`python -m pip install -e ".[dev]"`安装，以`python -m pytest`运行；不得依赖全局pytest。测试使用`test_*`并按领域分组；新改测试优先函数、fixture、`pytest.mark.parametrize`和`pytest.raises`。已有`unittest.TestCase`除非整文件纳入改动，不做纯语法迁移。领域错误优先`expect_core_error`。
 
 修改Core行为、时间/帧率、Project JSON读写、Simple Plan输出或公共API必须更新测试。长期行为、不变量和回归留在`tests/`。验证按风险分层：

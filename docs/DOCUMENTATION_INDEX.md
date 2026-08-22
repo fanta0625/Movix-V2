@@ -176,6 +176,12 @@ ADR记录长期选择、被拒绝方案、后果和替换条件，不自动授�
 5. 被替代文档显式标注superseded/historical，不继续作为当前路线扩写。
 6. README只做项目级最终入口；内部foundation和迁移批次不滚动同步README。
 
+### 外部参考快照
+
+| 文档 | 用途 |
+| --- | --- |
+| [Google Python Style Guide snapshot](references/google-python-style-guide/SOURCE.md) | 新增或实质修改Python代码的前向风格基线；`AGENTS.md`、Product、Architecture、ADR、Contract和既有owner/API优先。快照更新、lint或formatter接线均须独立任务。 |
+
 ```text
 docs/
 ├── PROJECT_CONTEXT.md
@@ -190,7 +196,8 @@ docs/
 ├── formats/
 ├── media/
 ├── export/
-└── app/
+├── app/
+└── references/
 ```
 
 未来只有在历史文档显著影响导航时才建立`docs/archive/`；不因单个小功能机械拆分文档。
