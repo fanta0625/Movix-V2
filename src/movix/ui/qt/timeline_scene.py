@@ -36,6 +36,8 @@ from movix.ui.viewmodel._timeline_render_projection import (
     _TimelineRenderProjectionOwner,
     _TimelineRenderSnapshot,
     _TimelineRenderTrack,
+    _TimelineSelectionVisual,
+    _selection_visual,
 )
 
 from .semantic_theme import _SemanticThemeTokens, _default_theme_tokens
@@ -79,6 +81,7 @@ class _TimelineGridItem(QGraphicsItem):
         scene_width: float,
         scene_height: float,
         tokens: _SemanticThemeTokens,
+        selection_visual: _TimelineSelectionVisual,
     ) -> None:
         super().__init__()
         self._snapshot = snapshot
@@ -86,6 +89,12 @@ class _TimelineGridItem(QGraphicsItem):
         self._timeline_top = timeline_top
         self._scene_rect = QRectF(0, 0, scene_width, scene_height)
         self._tokens = tokens
+        self._selection_visual = selection_visual
+        self._pair_highlighted_keys = frozenset(
+            item.pair_visual_key
+            for item in selection_visual.pairs
+            if "pair_highlight" in item.tokens
+        )
         self.setZValue(snapshot.ruler.z_order)
         _disable_item_mouse_events(self)
 
@@ -221,19 +230,38 @@ class _TimelineGridItem(QGraphicsItem):
         for pair in self._snapshot.pairs:
             video_rect = self._member_rect(pair.video_geometry)
             audio_rect = self._member_rect(pair.audio_geometry)
+            pair_color = QColor(self._pair_color(pair.visual_key))
             if pair.is_adjacent:
                 self._paint_combined_pair(
                     painter,
                     pair,
                     video_rect,
                     audio_rect,
+                    pair_color,
                 )
             else:
                 self._paint_quiet_pair_marker(
                     painter,
                     video_rect,
                     audio_rect,
+                    pair_color,
                 )
+
+    def set_selection_visual(self, selection_visual: _TimelineSelectionVisual) -> None:
+        if not isinstance(selection_visual, _TimelineSelectionVisual):
+            raise TypeError("selection_visual must be _TimelineSelectionVisual")
+        self._selection_visual = selection_visual
+        self._pair_highlighted_keys = frozenset(
+            item.pair_visual_key
+            for item in selection_visual.pairs
+            if "pair_highlight" in item.tokens
+        )
+        self.update()
+
+    def _pair_color(self, pair_visual_key: str) -> str:
+        if pair_visual_key in self._pair_highlighted_keys:
+            return self._tokens.selection
+        return self._tokens.linked_selection
 
     def _member_rect(self, geometry: _PixelGeometry) -> QRectF:
         return QRectF(
@@ -251,6 +279,7 @@ class _TimelineGridItem(QGraphicsItem):
         pair: _TimelineRenderPair,
         video_rect: QRectF,
         audio_rect: QRectF,
+        pair_color: QColor,
     ) -> None:
         del pair
         left = min(video_rect.left(), audio_rect.left())
@@ -263,7 +292,7 @@ class _TimelineGridItem(QGraphicsItem):
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.setPen(
             QPen(
-                QColor(self._tokens.linked_selection),
+                pair_color,
                 2,
                 Qt.PenStyle.SolidLine,
             )
@@ -277,7 +306,7 @@ class _TimelineGridItem(QGraphicsItem):
         boundary_y = (upper.bottom() + lower.top()) / 2
         painter.setPen(
             QPen(
-                QColor(self._tokens.linked_selection),
+                pair_color,
                 1,
                 Qt.PenStyle.DashLine,
             )
@@ -290,11 +319,12 @@ class _TimelineGridItem(QGraphicsItem):
         painter: QPainter,
         video_rect: QRectF,
         audio_rect: QRectF,
+        pair_color: QColor,
     ) -> None:
         painter.save()
         painter.setPen(
             QPen(
-                QColor(self._tokens.linked_selection),
+                pair_color,
                 1,
                 Qt.PenStyle.SolidLine,
             )
@@ -430,7 +460,7 @@ class _TimelineClipItem(QGraphicsItem):
         self._theme_token = clip.theme_token
         self._z_order = clip.z_order
         self._rect = rect
-        self._is_clip_selected = False
+        self._selection_tokens: frozenset[str] = frozenset()
         self._tokens = tokens
         self._normal_pen = QPen()
         self._selected_pen = QPen()
@@ -454,12 +484,12 @@ class _TimelineClipItem(QGraphicsItem):
     ) -> None:
         del option, widget
         painter.save()
-        painter.setPen(self._selected_pen if self._is_clip_selected else self._normal_pen)
+        painter.setPen(self._selected_pen if self.is_clip_selected else self._normal_pen)
         painter.setBrush(self._brush)
         painter.drawRect(self._rect)
         if self._media_visual_state == "placeholder":
             self._paint_media_placeholder(painter)
-        if self._is_clip_selected:
+        if self.is_clip_selected:
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(QBrush(QColor(self._selected_color())))
             handle_width = min(TRIM_HANDLE_WIDTH, self._rect.width() / 2)
@@ -512,7 +542,7 @@ class _TimelineClipItem(QGraphicsItem):
         painter.restore()
 
     def pen(self) -> QPen:
-        return self._selected_pen if self._is_clip_selected else self._normal_pen
+        return self._selected_pen if self.is_clip_selected else self._normal_pen
 
     @property
     def clip_id(self) -> EntityId:
@@ -532,7 +562,11 @@ class _TimelineClipItem(QGraphicsItem):
 
     @property
     def is_clip_selected(self) -> bool:
-        return self._is_clip_selected
+        return bool(self._selection_tokens)
+
+    @property
+    def selection_visual_tokens(self) -> frozenset[str]:
+        return self._selection_tokens
 
     @property
     def linked_pair_key(self) -> str | None:
@@ -542,9 +576,13 @@ class _TimelineClipItem(QGraphicsItem):
     def media_visual_state(self) -> str:
         return self._media_visual_state
 
-    def set_clip_selected(self, selected: bool) -> None:
-        self._is_clip_selected = selected
-        self.setZValue(_Z_SELECTED_CLIP if selected else self._z_order)
+    def set_selection_visual(self, tokens: frozenset[str]) -> None:
+        if not isinstance(tokens, frozenset):
+            raise TypeError("tokens must be a frozenset")
+        if any(type(token) is not str for token in tokens):
+            raise TypeError("tokens must contain strings")
+        self._selection_tokens = tokens
+        self.setZValue(_Z_SELECTED_CLIP if tokens else self._z_order)
         self.update()
 
     def _apply_semantic_theme_tokens(self, tokens: _SemanticThemeTokens) -> None:
@@ -566,7 +604,7 @@ class _TimelineClipItem(QGraphicsItem):
         return self._tokens.selection
 
     def trim_handle_at(self, scene_pos: QPointF) -> _DragMode | None:
-        if not self._is_clip_selected:
+        if not self.is_clip_selected:
             return None
         local_pos = self.mapFromScene(scene_pos)
         if not self.boundingRect().contains(local_pos):
@@ -612,6 +650,7 @@ class TimelineScene(QGraphicsScene):
         self._clip_items: dict[EntityId, _TimelineClipItem] = {}
         self._grid_item: _TimelineGridItem | None = None
         self._playhead_item: _TimelinePlayheadItem | None = None
+        self._selection_visual = _TimelineSelectionVisual((), ())
         self._selected_clip_id: EntityId | None = None
         self._drag_state: _DragState | None = None
         self._last_move_intent: MoveClipIntent | None = None
@@ -771,51 +810,71 @@ class TimelineScene(QGraphicsScene):
 
     def select_clip(self, clip_id: EntityId) -> None:
         try:
-            selected_item = self._clip_items[clip_id]
+            self._clip_items[clip_id]
         except KeyError as error:
             raise ValueError(f"Clip is not visible in this scene: {clip_id}") from error
 
-        for item_id, item in self._clip_items.items():
-            item.set_clip_selected(
-                item_id == clip_id
-                or (
-                    selected_item.linked_pair_key is not None
-                    and item.linked_pair_key == selected_item.linked_pair_key
-                )
-            )
-        self._request_repaint()
-        self._set_selected_clip_id(clip_id)
+        projection = self._projection
+        if projection is None:
+            raise RuntimeError("Timeline scene has no render projection")
+        selection_visual = _selection_visual(
+            projection,
+            selected_clip_ids=(clip_id,),
+            primary_clip_id=clip_id,
+        )
+        if selection_visual is None:
+            raise ValueError(f"Clip is not visible in this scene: {clip_id}")
+        self._apply_selection_visual(selection_visual, emit_selection=True)
 
     def clear_clip_selection(self) -> None:
         self._clear_clip_selection(emit_selection=True)
 
     def _clear_clip_selection(self, *, emit_selection: bool) -> None:
         self._cancel_drag_feedback()
-        for item in self._clip_items.values():
-            item.set_clip_selected(False)
-        self._request_repaint()
-        self._set_selected_clip_id(None, emit=emit_selection)
+        self._apply_selection_visual(
+            _TimelineSelectionVisual((), ()),
+            emit_selection=emit_selection,
+        )
 
     def _apply_render_selection(self, envelope: _TimelineRenderEnvelope) -> None:
-        selected_visual_keys = set(envelope.selected_visual_keys)
-        selected_linked_pair_keys = set(envelope.selected_linked_pair_keys)
+        self._apply_selection_visual(
+            envelope.selection_visual,
+            emit_selection=False,
+        )
+
+    def _apply_selection_visual(
+        self,
+        selection_visual: _TimelineSelectionVisual,
+        *,
+        emit_selection: bool,
+    ) -> None:
+        if not isinstance(selection_visual, _TimelineSelectionVisual):
+            raise TypeError("selection_visual must be _TimelineSelectionVisual")
+        self._selection_visual = selection_visual
+        clip_tokens_by_key = {
+            item.visual_key: item.tokens for item in selection_visual.clips
+        }
         for item in self._clip_items.values():
-            item.set_clip_selected(
-                item.visual_key in selected_visual_keys
-                or (
-                    item.linked_pair_key is not None
-                    and item.linked_pair_key in selected_linked_pair_keys
-                )
+            item.set_selection_visual(
+                clip_tokens_by_key.get(item.visual_key, frozenset())
             )
+        if self._grid_item is not None:
+            self._grid_item.set_selection_visual(selection_visual)
         primary_clip_id = None
-        if envelope.primary_visual_key is not None:
-            projection = self._projection
-            if projection is None:
-                return
-            primary_clip_id = projection._resolve_clip_id(
-                envelope.primary_visual_key
+        projection = self._projection
+        if projection is not None:
+            primary_visual = next(
+                (
+                    item.visual_key
+                    for item in selection_visual.clips
+                    if "primary" in item.tokens
+                ),
+                None,
             )
-        self._set_selected_clip_id(primary_clip_id, emit=False)
+            if primary_visual is not None:
+                primary_clip_id = projection._resolve_clip_id(primary_visual)
+        self._set_selected_clip_id(primary_clip_id, emit=emit_selection)
+        self._request_repaint()
 
     def cancel_active_drag(self) -> None:
         """Cancel the current visual gesture without creating an edit intent."""
@@ -1023,6 +1082,7 @@ class TimelineScene(QGraphicsScene):
             scene_width=scene_width,
             scene_height=scene_height,
             tokens=self._semantic_theme_tokens,
+            selection_visual=self._selection_visual,
         )
         self._add_clips(
             snapshot,
@@ -1045,6 +1105,7 @@ class TimelineScene(QGraphicsScene):
         scene_width: float,
         scene_height: float,
         tokens: _SemanticThemeTokens,
+        selection_visual: _TimelineSelectionVisual,
     ) -> None:
         grid_item = _TimelineGridItem(
             snapshot,
@@ -1053,6 +1114,7 @@ class TimelineScene(QGraphicsScene):
             scene_width=scene_width,
             scene_height=scene_height,
             tokens=tokens,
+            selection_visual=selection_visual,
         )
         self._grid_item = grid_item
         self.addItem(grid_item)

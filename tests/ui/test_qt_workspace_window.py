@@ -1421,8 +1421,18 @@ def test_timeline_selection_publishes_one_tab_envelope_and_revokes_on_close(
     owner = runtime.render_owner
     initial = owner.envelope
     assert initial is not None
-    assert initial.selected_visual_keys == ()
+    assert initial.selection_visual.clips == ()
+    assert initial.selection_visual.pairs == ()
     assert runtime.view.timeline_scene._projection is owner.projection
+    session = window.workspace.get_project_session(
+        tab_id=tab.tab_id,
+        session_id=tab.session_id,
+    )
+    before_session = session.observe()
+    before_project = create_project_semantic_snapshot(before_session.project)
+    before_history = before_session.editing.history
+    before_dirty = before_session.state.is_dirty
+    before_playhead = initial.snapshot.playhead
 
     runtime.view.timeline_scene.select_clip("clip-v1-001")
     app.processEvents()
@@ -1430,9 +1440,11 @@ def test_timeline_selection_publishes_one_tab_envelope_and_revokes_on_close(
     envelope = owner.envelope
     assert envelope is not None
     assert envelope.render_generation > initial.render_generation
-    assert envelope.selected_visual_keys == ("clip-00000000",)
-    assert envelope.primary_visual_key == "clip-00000000"
-    assert envelope.selected_linked_pair_keys == ()
+    assert tuple(
+        (item.visual_key, item.tokens)
+        for item in envelope.selection_visual.clips
+    ) == (("clip-00000000", frozenset({"selected", "primary"})),)
+    assert envelope.selection_visual.pairs == ()
     assert "clip-v1-001" not in repr(envelope)
     assert runtime.view.timeline_scene._projection is owner.projection
     assert runtime.view.timeline_scene.selected_clip_id == "clip-v1-001"
@@ -1447,6 +1459,11 @@ def test_timeline_selection_publishes_one_tab_envelope_and_revokes_on_close(
     assert envelope.selection_correlation == (
         command_projection.interaction.selection.selection_correlation
     )
+    after_session = session.observe()
+    assert create_project_semantic_snapshot(after_session.project) == before_project
+    assert after_session.editing.history == before_history
+    assert after_session.state.is_dirty is before_dirty
+    assert envelope.snapshot.playhead is before_playhead
 
     assert window.close_current()
     _wait_until(lambda: tab.tab_id not in window._tabs_by_id)

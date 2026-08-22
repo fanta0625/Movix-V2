@@ -14,6 +14,9 @@ from movix.ui.viewmodel._timeline_render_projection import (
     _TimelineRenderEnvelope,
     _TimelineRenderProjection,
     _TimelineRenderProjectionOwner,
+    _TimelineSelectionVisual,
+    _TimelineSelectionVisualClip,
+    _TimelineSelectionVisualPair,
     _TimelineViewportPayload,
     _TimelineViewportVisual,
 )
@@ -174,6 +177,9 @@ def test_render_snapshot_is_immutable_leaf_only_and_has_no_domain_leaks() -> Non
             "clips",
             "pairs",
         },
+        "_TimelineSelectionVisualClip": {"visual_key", "tokens"},
+        "_TimelineSelectionVisualPair": {"pair_visual_key", "tokens"},
+        "_TimelineSelectionVisual": {"clips", "pairs"},
         "_TimelineViewportVisual": {
             "logical_viewport_size",
             "pixel_scroll_offset",
@@ -215,6 +221,10 @@ def test_render_snapshot_is_immutable_leaf_only_and_has_no_domain_leaks() -> Non
         if isinstance(value, tuple):
             for index, item in enumerate(value):
                 assert_leaf_payload(item, (*path, str(index)))
+            return
+        if isinstance(value, frozenset):
+            for item in sorted(value):
+                assert_leaf_payload(item, (*path, "token"))
             return
         if isinstance(value, Fraction):
             assert (
@@ -268,6 +278,7 @@ def test_render_snapshot_is_immutable_leaf_only_and_has_no_domain_leaks() -> Non
     )
     envelope = _publish_owner_view_model(owner, view_model)
     assert envelope is not None
+    assert_leaf_payload(envelope.selection_visual, ("selection_visual",))
     assert_leaf_payload(envelope.viewport_visual, ("viewport_visual",))
 
 
@@ -618,10 +629,23 @@ def test_render_envelope_is_immutable_and_selection_is_opaque() -> None:
 
     assert envelope is not None
     with pytest.raises(FrozenInstanceError):
-        envelope.selected_visual_keys = ()
-    assert envelope.selected_visual_keys == ("clip-00000000",)
-    assert envelope.primary_visual_key == "clip-00000000"
-    assert envelope.selected_linked_pair_keys == ("pair-00000000",)
+        envelope.selection_visual = _TimelineSelectionVisual((), ())
+    assert envelope.selection_visual.clips == (
+        _TimelineSelectionVisualClip(
+            visual_key="clip-00000000",
+            tokens=frozenset({"selected", "primary"}),
+        ),
+        _TimelineSelectionVisualClip(
+            visual_key="clip-00000001",
+            tokens=frozenset({"linked_companion"}),
+        ),
+    )
+    assert envelope.selection_visual.pairs == (
+        _TimelineSelectionVisualPair(
+            pair_visual_key="pair-00000000",
+            tokens=frozenset({"pair_highlight"}),
+        ),
+    )
     rendered = repr(envelope)
     for identity in (
         "clip-video-left",
@@ -629,6 +653,109 @@ def test_render_envelope_is_immutable_and_selection_is_opaque() -> None:
         "link-left",
     ):
         assert identity not in rendered
+
+
+def test_selection_visual_projects_each_member_primary_and_unlink_feedback() -> None:
+    view_model = _linked_view_model()
+    unlinked_view_model = replace(
+        view_model,
+        clips=tuple(
+            replace(
+                clip,
+                av_link_id=None,
+                linked_partner_clip_id=None,
+                is_linked=False,
+            )
+            for clip in view_model.clips
+        ),
+    )
+    owner = _TimelineRenderProjectionOwner(
+        tab_id="tab-1",
+        session_id="session-1",
+        runtime_id="runtime-1",
+        runtime_generation=0,
+    )
+
+    video = _publish_owner_view_model(
+        owner,
+        view_model,
+        selection_correlation="selection-1",
+        selected_clip_ids=("clip-video-left",),
+        primary_clip_id="clip-video-left",
+    )
+    assert video is not None
+    assert video.selection_visual.clips == (
+        _TimelineSelectionVisualClip(
+            visual_key="clip-00000000",
+            tokens=frozenset({"selected", "primary"}),
+        ),
+        _TimelineSelectionVisualClip(
+            visual_key="clip-00000001",
+            tokens=frozenset({"linked_companion"}),
+        ),
+    )
+    assert video.selection_visual.pairs[0].tokens == frozenset({"pair_highlight"})
+
+    audio = owner.publish_selection(
+        **_owner_publish_kwargs(
+            owner,
+            selection_correlation="selection-2",
+            runtime_revision=1,
+            selected_clip_ids=("clip-audio-left",),
+            primary_clip_id="clip-audio-left",
+        )
+    )
+    assert audio is not None
+    assert audio.selection_visual.clips == (
+        _TimelineSelectionVisualClip(
+            visual_key="clip-00000000",
+            tokens=frozenset({"linked_companion"}),
+        ),
+        _TimelineSelectionVisualClip(
+            visual_key="clip-00000001",
+            tokens=frozenset({"selected", "primary"}),
+        ),
+    )
+    assert sum("primary" in item.tokens for item in audio.selection_visual.clips) == 1
+
+    empty = owner.publish_selection(
+        **_owner_publish_kwargs(
+            owner,
+            selection_correlation="selection-3",
+            runtime_revision=2,
+        )
+    )
+    assert empty is not None
+    assert empty.selection_visual == _TimelineSelectionVisual((), ())
+
+    linked_again = owner.publish_selection(
+        **_owner_publish_kwargs(
+            owner,
+            selection_correlation="selection-4",
+            runtime_revision=3,
+            selected_clip_ids=("clip-video-left",),
+            primary_clip_id="clip-video-left",
+        )
+    )
+    assert linked_again is not None
+    unlinked = owner.publish_view_model(
+        unlinked_view_model,
+        **_owner_publish_kwargs(
+            owner,
+            selection_correlation="selection-4",
+            runtime_revision=4,
+            selected_clip_ids=("clip-video-left",),
+            primary_clip_id="clip-video-left",
+        ),
+    )
+    assert unlinked is not None
+    assert unlinked.selection_visual.clips == (
+        _TimelineSelectionVisualClip(
+            visual_key="clip-00000000",
+            tokens=frozenset({"selected", "primary"}),
+        ),
+    )
+    assert unlinked.selection_visual.pairs == ()
 
 
 def test_viewport_payload_is_immutable_and_revision_isolated_from_selection() -> None:
@@ -666,9 +793,7 @@ def test_viewport_payload_is_immutable_and_revision_isolated_from_selection() ->
     assert changed.viewport is payload
     assert changed.viewport_revision == initial.viewport_revision + 1
     assert changed.render_generation == initial.render_generation + 1
-    assert changed.selected_visual_keys == initial.selected_visual_keys
-    assert changed.primary_visual_key == initial.primary_visual_key
-    assert changed.selected_linked_pair_keys == initial.selected_linked_pair_keys
+    assert changed.selection_visual is initial.selection_visual
     assert changed.viewport.visible_time_range == payload.visible_time_range
 
     no_op = owner.publish_viewport(
@@ -1151,11 +1276,16 @@ def test_render_owner_requires_same_correlation_payload_to_match() -> None:
             primary_clip_id="clip-video-left",
         )
     )
-    assert different_pair_state is None
-    assert owner.projection is before_projection
-    assert owner.envelope is before_envelope
+    assert different_pair_state is not None
+    assert different_pair_state.selection_visual.pairs == ()
+    assert owner.projection is not before_projection
+    assert owner.envelope is different_pair_state
     assert owner.renderer_epoch == before_epoch
-    assert owner.render_generation == before_generation
+    assert owner.render_generation > before_generation
+
+    before_projection = owner.projection
+    before_envelope = owner.envelope
+    before_generation = owner.render_generation
 
     same_payload = owner.publish_selection(
         **_owner_publish_kwargs(
@@ -1182,8 +1312,12 @@ def test_render_owner_requires_same_correlation_payload_to_match() -> None:
     )
     assert new_correlation is not None
     assert new_correlation.selection_correlation == "selection-2"
-    assert new_correlation.selected_visual_keys == ("clip-00000001",)
-    assert new_correlation.primary_visual_key == "clip-00000001"
+    assert new_correlation.selection_visual.clips == (
+        _TimelineSelectionVisualClip(
+            visual_key="clip-00000001",
+            tokens=frozenset({"selected", "primary"}),
+        ),
+    )
 
 
 def test_render_owner_rejects_same_correlation_selection_set_change() -> None:
@@ -1252,13 +1386,22 @@ def test_timeline_scene_consumes_current_envelope_without_view_model_storage(
     assert not hasattr(scene, "_view_model")
     assert not hasattr(scene, "view_model")
     assert scene.selected_clip_id == "clip-video-left"
+    assert scene._selection_visual is envelope.selection_visual
     assert {
         clip_id
         for clip_id, item in scene._clip_items.items()
         if item.is_clip_selected
     } == {"clip-video-left", "clip-audio-left"}
+    assert scene._clip_items["clip-video-left"].selection_visual_tokens == frozenset(
+        {"selected", "primary"}
+    )
+    assert scene._clip_items["clip-audio-left"].selection_visual_tokens == frozenset(
+        {"linked_companion"}
+    )
     assert scene._grid_item is not None
     assert scene._grid_item._snapshot is envelope.snapshot
+    assert scene._grid_item._selection_visual is envelope.selection_visual
+    assert scene._grid_item._pair_highlighted_keys == {"pair-00000000"}
     assert scene._playhead_item is not None
     assert scene._playhead_item._visual is envelope.snapshot.playhead
     assert scene._playhead_item.zValue() == envelope.snapshot.playhead.z_order
@@ -1280,6 +1423,39 @@ def test_timeline_scene_consumes_current_envelope_without_view_model_storage(
         item.media_visual_state
         for item in scene._clip_items.values()
     } == {"placeholder"}
+
+    unlinked_view_model = replace(
+        view_model,
+        clips=tuple(
+            replace(
+                clip,
+                av_link_id=None,
+                linked_partner_clip_id=None,
+                is_linked=False,
+            )
+            for clip in view_model.clips
+        ),
+    )
+    unlinked = owner.publish_view_model(
+        unlinked_view_model,
+        **_owner_publish_kwargs(
+            owner,
+            selection_correlation="selection-1",
+            runtime_revision=1,
+            selected_clip_ids=("clip-video-left",),
+            primary_clip_id="clip-video-left",
+        ),
+    )
+    assert unlinked is not None
+    assert scene._set_render_envelope(unlinked)
+    assert scene._selection_visual is unlinked.selection_visual
+    assert {
+        clip_id
+        for clip_id, item in scene._clip_items.items()
+        if item.is_clip_selected
+    } == {"clip-video-left"}
+    assert scene._grid_item is not None
+    assert scene._grid_item._pair_highlighted_keys == set()
 
     before = (
         scene._render_envelope,

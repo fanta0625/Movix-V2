@@ -22,6 +22,9 @@ _PLAYHEAD_Z_ORDER: Final[int] = 30
 _PLAYHEAD_TEMPORAL_TOKENS: Final[frozenset[str]] = frozenset(
     {"before_eos", "at_eos", "after_eos"}
 )
+_SELECTION_VISUAL_TOKENS: Final[frozenset[str]] = frozenset(
+    {"selected", "primary", "linked_companion", "pair_highlight"}
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,6 +92,64 @@ class _TimelineRenderPair:
     video_media_state: str
     audio_media_state: str
     z_order: int
+
+
+@dataclass(frozen=True, slots=True)
+class _TimelineSelectionVisualClip:
+    """Leaf-safe selection tokens for one opaque clip visual key."""
+
+    visual_key: str
+    tokens: frozenset[str]
+
+    def __post_init__(self) -> None:
+        _identity(self.visual_key, "visual_key")
+        object.__setattr__(
+            self,
+            "tokens",
+            _selection_clip_tokens(self.tokens),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class _TimelineSelectionVisualPair:
+    """Leaf-safe selection tokens for one opaque linked-pair visual key."""
+
+    pair_visual_key: str
+    tokens: frozenset[str]
+
+    def __post_init__(self) -> None:
+        _identity(self.pair_visual_key, "pair_visual_key")
+        object.__setattr__(
+            self,
+            "tokens",
+            _selection_pair_tokens(self.tokens),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class _TimelineSelectionVisual:
+    """Immutable visual-only selection state safe to pass to a render leaf."""
+
+    clips: tuple[_TimelineSelectionVisualClip, ...]
+    pairs: tuple[_TimelineSelectionVisualPair, ...]
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.clips, tuple):
+            raise TypeError("clips must be a tuple")
+        if not isinstance(self.pairs, tuple):
+            raise TypeError("pairs must be a tuple")
+        if any(not isinstance(item, _TimelineSelectionVisualClip) for item in self.clips):
+            raise TypeError("clips must contain _TimelineSelectionVisualClip values")
+        if any(not isinstance(item, _TimelineSelectionVisualPair) for item in self.pairs):
+            raise TypeError("pairs must contain _TimelineSelectionVisualPair values")
+        clip_keys = tuple(item.visual_key for item in self.clips)
+        pair_keys = tuple(item.pair_visual_key for item in self.pairs)
+        if len(set(clip_keys)) != len(clip_keys):
+            raise ValueError("clips must not contain duplicate visual keys")
+        if len(set(pair_keys)) != len(pair_keys):
+            raise ValueError("pairs must not contain duplicate pair visual keys")
+        if sum("primary" in item.tokens for item in self.clips) > 1:
+            raise ValueError("selection visual must contain at most one primary")
 
 
 @dataclass(frozen=True, slots=True)
@@ -284,9 +345,7 @@ class _TimelineRenderEnvelope:
     viewport: _TimelineViewportPayload
     viewport_visual: _TimelineViewportVisual
     snapshot: _TimelineRenderSnapshot
-    selected_visual_keys: tuple[str, ...]
-    primary_visual_key: str | None
-    selected_linked_pair_keys: tuple[str, ...]
+    selection_visual: _TimelineSelectionVisual
 
     @property
     def viewport_payload(self) -> _TimelineViewportPayload:
@@ -579,6 +638,7 @@ class _TimelineRenderProjectionOwner:
         "_projection",
         "_render_generation",
         "_renderer_epoch",
+        "_selection_identity",
         "_viewport_payload",
         "_viewport_revision",
         "_runtime_generation",
@@ -607,6 +667,7 @@ class _TimelineRenderProjectionOwner:
         self._envelope: _TimelineRenderEnvelope | None = None
         self._renderer_epoch = 1
         self._render_generation = 0
+        self._selection_identity: tuple[tuple[str, ...], str | None] | None = None
         self._viewport_payload = _default_viewport_payload()
         self._viewport_revision = 0
         self._active = True
@@ -739,11 +800,8 @@ class _TimelineRenderProjectionOwner:
             selection_correlation=current.selection_correlation,
             selected_clip_ids=(),
             primary_clip_id=None,
-            opaque_selection=(
-                current.selected_visual_keys,
-                current.primary_visual_key,
-                current.selected_linked_pair_keys,
-            ),
+            opaque_selection=current.selection_visual,
+            selection_identity=self._selection_identity,
             viewport_payload=payload,
             expected_renderer_epoch=expected_renderer_epoch,
             expected_render_generation=expected_render_generation,
@@ -801,6 +859,7 @@ class _TimelineRenderProjectionOwner:
         self._render_generation += 1
         self._projection = None
         self._envelope = None
+        self._selection_identity = None
 
     def accepts(self, envelope: _TimelineRenderEnvelope) -> bool:
         return (
@@ -825,9 +884,8 @@ class _TimelineRenderProjectionOwner:
         selection_correlation: str,
         selected_clip_ids: tuple[str, ...],
         primary_clip_id: str | None,
-        opaque_selection: tuple[
-            tuple[str, ...], str | None, tuple[str, ...]
-        ] | None = None,
+        opaque_selection: _TimelineSelectionVisual | None = None,
+        selection_identity: tuple[tuple[str, ...], str | None] | None = None,
         viewport_payload: _TimelineViewportPayload | None = None,
         expected_renderer_epoch: int,
         expected_render_generation: int,
@@ -867,16 +925,19 @@ class _TimelineRenderProjectionOwner:
         if projection is None:
             return None
         if opaque_selection is None:
-            selection = _selection_payload(
+            selection = _selection_visual(
                 projection,
                 selected_clip_ids=selected_clip_ids,
                 primary_clip_id=primary_clip_id,
             )
+            if selection is not None:
+                selection_identity = (selected_clip_ids, primary_clip_id)
         else:
             selection = opaque_selection
         if selection is None:
             return None
-        selected_visual_keys, primary_visual_key, linked_pair_keys = selection
+        if selection_identity is None:
+            return None
 
         next_viewport = (
             self._viewport_payload
@@ -901,11 +962,7 @@ class _TimelineRenderProjectionOwner:
                 if value < previous:
                     return None
             if selection_correlation == current.selection_correlation:
-                if (
-                    selected_visual_keys != current.selected_visual_keys
-                    or primary_visual_key != current.primary_visual_key
-                    or linked_pair_keys != current.selected_linked_pair_keys
-                ):
+                if selection_identity != self._selection_identity:
                     return None
             elif runtime_revision == current.runtime_revision:
                 return None
@@ -926,13 +983,12 @@ class _TimelineRenderProjectionOwner:
             viewport=next_viewport,
             viewport_visual=next_viewport_visual,
             snapshot=projection.snapshot,
-            selected_visual_keys=selected_visual_keys,
-            primary_visual_key=primary_visual_key,
-            selected_linked_pair_keys=linked_pair_keys,
+            selection_visual=selection,
         )
         self._projection = projection
         self._envelope = envelope
         self._render_generation = envelope.render_generation
+        self._selection_identity = selection_identity
         self._viewport_payload = next_viewport
         self._viewport_revision = next_viewport_revision
         return envelope
@@ -961,12 +1017,12 @@ class _TimelineRenderProjectionOwner:
         )
 
 
-def _selection_payload(
+def _selection_visual(
     projection: _TimelineRenderProjection,
     *,
     selected_clip_ids: tuple[str, ...],
     primary_clip_id: str | None,
-) -> tuple[tuple[str, ...], str | None, tuple[str, ...]] | None:
+) -> _TimelineSelectionVisual | None:
     if not isinstance(selected_clip_ids, tuple):
         raise TypeError("selected_clip_ids must be a tuple")
     if any(not isinstance(clip_id, str) for clip_id in selected_clip_ids):
@@ -981,27 +1037,81 @@ def _selection_payload(
     clips_by_visual_key = {
         clip.visual_key: clip for clip in projection.snapshot.clips
     }
-    selected_visual_keys: list[str] = []
-    linked_pair_keys: list[str] = []
+    direct_clip_keys: set[str] = set()
+    selected_pair_keys: set[str] = set()
     for clip_id in selected_clip_ids:
         try:
             visual_key = projection._resolve_visual_key(clip_id)
         except KeyError:
             return None
-        selected_visual_keys.append(visual_key)
+        direct_clip_keys.add(visual_key)
         linked_pair_key = clips_by_visual_key[visual_key].linked_pair_key
-        if linked_pair_key is not None and linked_pair_key not in linked_pair_keys:
-            linked_pair_keys.append(linked_pair_key)
+        if linked_pair_key is not None:
+            selected_pair_keys.add(linked_pair_key)
 
-    primary_visual_key = (
+    primary_clip_key = (
         None
         if primary_clip_id is None
         else projection._resolve_visual_key(primary_clip_id)
     )
-    return (
-        tuple(selected_visual_keys),
-        primary_visual_key,
-        tuple(linked_pair_keys),
+    companion_visual_keys: set[str] = set()
+    pair_members_by_key: dict[str, tuple[str, ...]] = {}
+    for pair in projection.snapshot.pairs:
+        pair_members_by_key[pair.visual_key] = (
+            pair.video_visual_key,
+            pair.audio_visual_key,
+        )
+    for rendered_clip in projection.snapshot.clips:
+        pair_key = rendered_clip.linked_pair_key
+        if pair_key is None or pair_key not in selected_pair_keys:
+            continue
+        pair_members = pair_members_by_key.get(pair_key)
+        if pair_members is None:
+            pair_members = tuple(
+                item.visual_key
+                for item in projection.snapshot.clips
+                if item.linked_pair_key == pair_key
+            )
+        companion_visual_keys.update(
+            member_key
+            for member_key in pair_members
+            if member_key not in direct_clip_keys
+        )
+
+    clip_visuals = tuple(
+        _TimelineSelectionVisualClip(
+            visual_key=rendered_clip.visual_key,
+            tokens=frozenset(
+                token
+                for token, enabled in (
+                    ("selected", rendered_clip.visual_key in direct_clip_keys),
+                    ("primary", rendered_clip.visual_key == primary_clip_key),
+                    (
+                        "linked_companion",
+                        rendered_clip.visual_key in companion_visual_keys,
+                    ),
+                )
+                if enabled
+            ),
+        )
+        for rendered_clip in projection.snapshot.clips
+        if (
+            rendered_clip.visual_key in direct_clip_keys
+            or rendered_clip.visual_key in companion_visual_keys
+        )
+    )
+    pair_visual_keys = {pair.visual_key for pair in projection.snapshot.pairs}
+    pair_visuals = tuple(
+        _TimelineSelectionVisualPair(
+            pair_visual_key=pair.visual_key,
+            tokens=frozenset({"pair_highlight"}),
+        )
+        for pair in projection.snapshot.pairs
+        if pair.visual_key in (selected_pair_keys & pair_visual_keys)
+    )
+    return _TimelineSelectionVisual(
+        clips=clip_visuals,
+        pairs=pair_visuals,
     )
 
 
@@ -1060,6 +1170,37 @@ def _build_playhead_visual(
         temporal_token=temporal_token,
         z_order=_PLAYHEAD_Z_ORDER,
     )
+
+
+def _selection_token_set(value: object, name: str) -> frozenset[str]:
+    if not isinstance(value, frozenset):
+        raise TypeError(f"{name} must be a frozenset")
+    if any(type(token) is not str for token in value):
+        raise TypeError(f"{name} must contain strings")
+    if not value:
+        raise ValueError(f"{name} must not be empty")
+    unknown = value - _SELECTION_VISUAL_TOKENS
+    if unknown:
+        raise ValueError(f"{name} contains unsupported tokens: {sorted(unknown)}")
+    return value
+
+
+def _selection_clip_tokens(value: object) -> frozenset[str]:
+    tokens = _selection_token_set(value, "clip selection tokens")
+    if "pair_highlight" in tokens:
+        raise ValueError("pair_highlight is only valid for pair selection visuals")
+    if "linked_companion" in tokens and len(tokens) != 1:
+        raise ValueError("linked_companion cannot be combined with direct selection")
+    if "primary" in tokens and "selected" not in tokens:
+        raise ValueError("primary requires selected")
+    return tokens
+
+
+def _selection_pair_tokens(value: object) -> frozenset[str]:
+    tokens = _selection_token_set(value, "pair selection tokens")
+    if tokens != frozenset({"pair_highlight"}):
+        raise ValueError("pair selection tokens must be pair_highlight only")
+    return tokens
 
 
 def _identity(value: str, name: str) -> None:
