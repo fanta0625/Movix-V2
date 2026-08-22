@@ -27,6 +27,7 @@ from movix.ui import MoveClipIntent, TrimClipEndIntent, TrimClipStartIntent
 from movix.ui.viewmodel import TimelineViewModel
 from movix.ui.viewmodel._timeline_render_projection import (
     TIMELINE_GUTTER_WIDTH,
+    _DRAG_OVERLAY_Z_ORDER,
     _PixelGeometry,
     _TimelineRenderClip,
     _TimelineRenderEnvelope,
@@ -36,6 +37,8 @@ from movix.ui.viewmodel._timeline_render_projection import (
     _TimelineRenderProjectionOwner,
     _TimelineRenderSnapshot,
     _TimelineRenderTrack,
+    _TimelineDragOverlay,
+    _TimelineDragOverlayVisual,
     _TimelineSelectionVisual,
     _selection_visual,
 )
@@ -61,12 +64,9 @@ class _DragMode(str, Enum):
 
 @dataclass(slots=True)
 class _DragState:
-    item: _TimelineClipItem
+    visual_key: str
     mode: _DragMode
     press_scene_x: Fraction
-    original_pos_x: float
-    original_pos_y: float
-    original_rect: QRectF
 
 
 class _TimelineGridItem(QGraphicsItem):
@@ -82,6 +82,7 @@ class _TimelineGridItem(QGraphicsItem):
         scene_height: float,
         tokens: _SemanticThemeTokens,
         selection_visual: _TimelineSelectionVisual,
+        drag_overlay: _TimelineDragOverlay,
     ) -> None:
         super().__init__()
         self._snapshot = snapshot
@@ -90,11 +91,10 @@ class _TimelineGridItem(QGraphicsItem):
         self._scene_rect = QRectF(0, 0, scene_width, scene_height)
         self._tokens = tokens
         self._selection_visual = selection_visual
-        self._pair_highlighted_keys = frozenset(
-            item.pair_visual_key
-            for item in selection_visual.pairs
-            if "pair_highlight" in item.tokens
-        )
+        self._drag_overlay = drag_overlay
+        self._pair_highlighted_keys = frozenset()
+        self._drag_overlay_by_key: dict[str, _TimelineDragOverlayVisual] = {}
+        self._refresh_visual_state()
         self.setZValue(snapshot.ruler.z_order)
         _disable_item_mouse_events(self)
 
@@ -228,8 +228,12 @@ class _TimelineGridItem(QGraphicsItem):
 
     def _paint_linked_pairs(self, painter: QPainter) -> None:
         for pair in self._snapshot.pairs:
-            video_rect = self._member_rect(pair.video_geometry)
-            audio_rect = self._member_rect(pair.audio_geometry)
+            video_rect = self._member_rect(
+                self._geometry_for_visual(pair.video_visual_key, pair.video_geometry)
+            )
+            audio_rect = self._member_rect(
+                self._geometry_for_visual(pair.audio_visual_key, pair.audio_geometry)
+            )
             pair_color = QColor(self._pair_color(pair.visual_key))
             if pair.is_adjacent:
                 self._paint_combined_pair(
@@ -251,12 +255,33 @@ class _TimelineGridItem(QGraphicsItem):
         if not isinstance(selection_visual, _TimelineSelectionVisual):
             raise TypeError("selection_visual must be _TimelineSelectionVisual")
         self._selection_visual = selection_visual
+        self._refresh_visual_state()
+        self.update()
+
+    def set_drag_overlay(self, drag_overlay: _TimelineDragOverlay) -> None:
+        if not isinstance(drag_overlay, _TimelineDragOverlay):
+            raise TypeError("drag_overlay must be a _TimelineDragOverlay")
+        self._drag_overlay = drag_overlay
+        self._refresh_visual_state()
+        self.update()
+
+    def _refresh_visual_state(self) -> None:
         self._pair_highlighted_keys = frozenset(
             item.pair_visual_key
-            for item in selection_visual.pairs
+            for item in self._selection_visual.pairs
             if "pair_highlight" in item.tokens
         )
-        self.update()
+        self._drag_overlay_by_key = {
+            item.visual_key: item for item in self._drag_overlay.clips
+        }
+
+    def _geometry_for_visual(
+        self,
+        visual_key: str,
+        geometry: _PixelGeometry,
+    ) -> _PixelGeometry:
+        overlay = self._drag_overlay_by_key.get(visual_key)
+        return geometry if overlay is None else overlay.geometry
 
     def _pair_color(self, pair_visual_key: str) -> str:
         if pair_visual_key in self._pair_highlighted_keys:
@@ -459,7 +484,9 @@ class _TimelineClipItem(QGraphicsItem):
         self._media_visual_state = media_visual_state
         self._theme_token = clip.theme_token
         self._z_order = clip.z_order
-        self._rect = rect
+        self._base_rect = QRectF(rect)
+        self._rect = QRectF(rect)
+        self._drag_overlay: _TimelineDragOverlayVisual | None = None
         self._selection_tokens: frozenset[str] = frozenset()
         self._tokens = tokens
         self._normal_pen = QPen()
@@ -582,8 +609,39 @@ class _TimelineClipItem(QGraphicsItem):
         if any(type(token) is not str for token in tokens):
             raise TypeError("tokens must contain strings")
         self._selection_tokens = tokens
-        self.setZValue(_Z_SELECTED_CLIP if tokens else self._z_order)
+        self._refresh_z_order()
         self.update()
+
+    @property
+    def drag_overlay(self) -> _TimelineDragOverlayVisual | None:
+        return self._drag_overlay
+
+    def set_drag_overlay(
+        self,
+        overlay: _TimelineDragOverlayVisual | None,
+        rect: QRectF | None,
+    ) -> None:
+        if overlay is not None and not isinstance(
+            overlay, _TimelineDragOverlayVisual
+        ):
+            raise TypeError("overlay must be a _TimelineDragOverlayVisual or None")
+        if overlay is None:
+            next_rect = self._base_rect
+        else:
+            if not isinstance(rect, QRectF):
+                raise TypeError("rect must be a QRectF for an active overlay")
+            next_rect = rect
+        self.prepareGeometryChange()
+        self._drag_overlay = overlay
+        self._rect = QRectF(next_rect)
+        self._refresh_z_order()
+        self.update()
+
+    def _refresh_z_order(self) -> None:
+        if self._drag_overlay is not None:
+            self.setZValue(self._drag_overlay.z_order)
+        else:
+            self.setZValue(_Z_SELECTED_CLIP if self._selection_tokens else self._z_order)
 
     def _apply_semantic_theme_tokens(self, tokens: _SemanticThemeTokens) -> None:
         self._tokens = tokens
@@ -618,12 +676,6 @@ class _TimelineClipItem(QGraphicsItem):
     def rect(self) -> QRectF:
         return QRectF(self._rect)
 
-    def set_temporary_rect(self, rect: QRectF) -> None:
-        self.prepareGeometryChange()
-        self._rect = rect
-        self.update()
-
-
 class TimelineScene(QGraphicsScene):
     """Render a private Timeline projection into an interactive QGraphicsScene.
 
@@ -637,6 +689,7 @@ class TimelineScene(QGraphicsScene):
     trim_end_intent_created = Signal(object)
     selected_clip_id_changed = Signal(object)
     drag_active_changed = Signal(bool)
+    render_envelope_changed = Signal(object)
 
     def __init__(
         self,
@@ -651,6 +704,7 @@ class TimelineScene(QGraphicsScene):
         self._grid_item: _TimelineGridItem | None = None
         self._playhead_item: _TimelinePlayheadItem | None = None
         self._selection_visual = _TimelineSelectionVisual((), ())
+        self._drag_overlay = _TimelineDragOverlay(())
         self._selected_clip_id: EntityId | None = None
         self._drag_state: _DragState | None = None
         self._last_move_intent: MoveClipIntent | None = None
@@ -789,15 +843,24 @@ class TimelineScene(QGraphicsScene):
             or not owner.accepts(envelope)
         ):
             return False
+        if self._drag_state is not None and not envelope.drag_overlay.clips:
+            self._set_drag_state(None)
         self._projection = projection
         self._render_envelope = envelope
+        self._selection_visual = envelope.selection_visual
+        self._drag_overlay = envelope.drag_overlay
         self._render(emit_selection=False)
         self._apply_render_selection(envelope)
+        self._apply_drag_overlay(envelope.drag_overlay)
+        self.render_envelope_changed.emit(envelope)
         return True
 
     def _revoke_render_envelope(self) -> None:
         self._render_envelope = None
         self._projection = None
+        self._selection_visual = _TimelineSelectionVisual((), ())
+        self._drag_overlay = _TimelineDragOverlay(())
+        self._selected_clip_id = None
         self._render(emit_selection=False)
 
     def select_at(self, scene_pos: QPointF) -> EntityId | None:
@@ -882,6 +945,38 @@ class TimelineScene(QGraphicsScene):
         self._cancel_drag_feedback()
         self._has_handled_left_press = False
 
+    def _publish_drag_overlay(self, drag_overlay: _TimelineDragOverlay) -> bool:
+        if not isinstance(drag_overlay, _TimelineDragOverlay):
+            raise TypeError("drag_overlay must be a _TimelineDragOverlay")
+        owner = self._render_owner
+        envelope = self._render_envelope
+        if owner is None or envelope is None:
+            self._drag_overlay = _TimelineDragOverlay(())
+            self._apply_drag_overlay(self._drag_overlay)
+            return False
+        accepted = owner.publish_drag_overlay(
+            drag_overlay,
+            selection_visual=self._selection_visual,
+            selection_identity=self._selection_identity_payload(),
+            expected_renderer_epoch=envelope.renderer_epoch,
+            expected_render_generation=envelope.render_generation,
+        )
+        if accepted is None:
+            self._drag_overlay = _TimelineDragOverlay(())
+            self._apply_drag_overlay(self._drag_overlay)
+            return False
+        if accepted is envelope:
+            self._drag_overlay = accepted.drag_overlay
+            self._apply_drag_overlay(self._drag_overlay)
+            return True
+        return self._set_render_envelope(accepted)
+
+    def _selection_identity_payload(self) -> tuple[tuple[str, ...], str | None]:
+        if self._selected_clip_id is None:
+            return (), None
+        clip_id = str(self._selected_clip_id)
+        return (clip_id,), clip_id
+
     def handle_mouse_press(self, scene_pos: QPointF) -> bool:
         self._last_move_intent = None
         self._last_trim_start_intent = None
@@ -903,12 +998,9 @@ class TimelineScene(QGraphicsScene):
             return True
         self._set_drag_state(
             _DragState(
-                item=clip_item,
+                visual_key=clip_item.visual_key,
                 mode=drag_mode,
                 press_scene_x=_scene_x_to_fraction(scene_pos),
-                original_pos_x=float(clip_item.pos().x()),
-                original_pos_y=float(clip_item.pos().y()),
-                original_rect=clip_item.rect(),
             )
         )
         return True
@@ -924,15 +1016,14 @@ class TimelineScene(QGraphicsScene):
         if drag_state is None:
             return False
 
-        delta = _drag_delta(drag_state, scene_pos)
-        if drag_state.mode == _DragMode.MOVE:
-            drag_state.item.setPos(
-                drag_state.original_pos_x + float(delta),
-                drag_state.original_pos_y,
-            )
-        else:
-            drag_state.item.set_temporary_rect(_trim_feedback_rect(drag_state, delta))
-        self._request_repaint()
+        delta = self._effective_drag_delta(
+            drag_state,
+            _drag_delta(drag_state, scene_pos),
+        )
+        if not self._publish_drag_overlay(
+            self._build_drag_overlay(drag_state, delta)
+        ):
+            self.cancel_active_drag()
         return True
 
     def handle_mouse_release(
@@ -943,22 +1034,28 @@ class TimelineScene(QGraphicsScene):
             self._has_handled_left_press = False
             return None
 
-        delta = _drag_delta(drag_state, scene_pos)
+        delta = self._effective_drag_delta(
+            drag_state,
+            _drag_delta(drag_state, scene_pos),
+        )
         self._set_drag_state(None)
         self._has_handled_left_press = False
-        self._restore_drag_item(drag_state)
+        self._publish_drag_overlay(_TimelineDragOverlay(()))
         if delta == 0:
             return None
 
         projection = self._projection
         if projection is None:
             return None
+        clip = self._render_clip_for_key(drag_state.visual_key)
+        if clip is None:
+            return None
 
         if drag_state.mode == _DragMode.MOVE:
             intent = MoveClipIntent(
-                clip_id=projection._resolve_clip_id(drag_state.item.visual_key),
+                clip_id=projection._resolve_clip_id(drag_state.visual_key),
                 new_start=projection._time_for_content_x(
-                    drag_state.item.timeline_x + delta,
+                    clip.geometry.x + delta,
                 ),
                 target_track_id=None,
             )
@@ -967,9 +1064,13 @@ class TimelineScene(QGraphicsScene):
             return intent
 
         new_edge = projection._time_for_content_x(
-            _trimmed_timeline_x(drag_state, delta),
+            (
+                clip.geometry.x + delta
+                if drag_state.mode == _DragMode.TRIM_START
+                else clip.geometry.x + clip.geometry.width + delta
+            ),
         )
-        clip_id = projection._resolve_clip_id(drag_state.item.visual_key)
+        clip_id = projection._resolve_clip_id(drag_state.visual_key)
         if drag_state.mode == _DragMode.TRIM_START:
             intent = TrimClipStartIntent(
                 clip_id=clip_id,
@@ -1037,7 +1138,7 @@ class TimelineScene(QGraphicsScene):
         super().mouseReleaseEvent(event)
 
     def _render(self, *, emit_selection: bool = True) -> None:
-        self._clear_clip_selection(emit_selection=emit_selection)
+        del emit_selection
         self.clear()
         self._clip_items.clear()
         self._grid_item = None
@@ -1083,6 +1184,7 @@ class TimelineScene(QGraphicsScene):
             scene_height=scene_height,
             tokens=self._semantic_theme_tokens,
             selection_visual=self._selection_visual,
+            drag_overlay=self._drag_overlay,
         )
         self._add_clips(
             snapshot,
@@ -1095,6 +1197,7 @@ class TimelineScene(QGraphicsScene):
             timeline_left=timeline_left,
             timeline_top=timeline_top,
         )
+        self._apply_drag_overlay(self._drag_overlay)
 
     def _add_grid_layer(
         self,
@@ -1106,6 +1209,7 @@ class TimelineScene(QGraphicsScene):
         scene_height: float,
         tokens: _SemanticThemeTokens,
         selection_visual: _TimelineSelectionVisual,
+        drag_overlay: _TimelineDragOverlay,
     ) -> None:
         grid_item = _TimelineGridItem(
             snapshot,
@@ -1115,6 +1219,7 @@ class TimelineScene(QGraphicsScene):
             scene_height=scene_height,
             tokens=tokens,
             selection_visual=selection_visual,
+            drag_overlay=drag_overlay,
         )
         self._grid_item = grid_item
         self.addItem(grid_item)
@@ -1132,17 +1237,14 @@ class TimelineScene(QGraphicsScene):
             media_states_by_visual_key[pair.audio_visual_key] = pair.audio_media_state
         for clip in snapshot.clips:
             clip_id = projection._resolve_clip_id(clip.visual_key)
-            x = timeline_left + _fraction_to_float(clip.geometry.x)
-            y = timeline_top + _fraction_to_float(clip.geometry.y) + CLIP_INSET
-            width = max(MIN_CLIP_WIDTH, _fraction_to_float(clip.geometry.width))
-            height = max(
-                1.0,
-                _fraction_to_float(clip.geometry.height) - CLIP_INSET * 2,
-            )
             item = _TimelineClipItem(
                 clip,
                 clip_id,
-                QRectF(x, y, width, height),
+                _clip_scene_rect(
+                    clip.geometry,
+                    timeline_left=timeline_left,
+                    timeline_top=timeline_top,
+                ),
                 self._semantic_theme_tokens,
                 media_visual_state=media_states_by_visual_key.get(
                     clip.visual_key,
@@ -1169,10 +1271,9 @@ class TimelineScene(QGraphicsScene):
         self.addItem(item)
 
     def _cancel_drag_feedback(self) -> None:
-        drag_state = self._drag_state
-        if drag_state is not None:
+        if self._drag_state is not None:
             self._set_drag_state(None)
-            self._restore_drag_item(drag_state)
+        self._publish_drag_overlay(_TimelineDragOverlay(()))
 
     def _set_selected_clip_id(
         self,
@@ -1193,12 +1294,117 @@ class TimelineScene(QGraphicsScene):
         if was_active != is_active:
             self.drag_active_changed.emit(is_active)
 
-    def _restore_drag_item(self, drag_state: _DragState) -> None:
-        drag_state.item.setPos(
-            drag_state.original_pos_x,
-            drag_state.original_pos_y,
+    def _render_clip_for_key(self, visual_key: str) -> _TimelineRenderClip | None:
+        envelope = self._render_envelope
+        if envelope is None:
+            return None
+        return next(
+            (clip for clip in envelope.snapshot.clips if clip.visual_key == visual_key),
+            None,
         )
-        drag_state.item.set_temporary_rect(drag_state.original_rect)
+
+    def _affected_render_clips(
+        self,
+        visual_key: str,
+    ) -> tuple[_TimelineRenderClip, ...]:
+        envelope = self._render_envelope
+        if envelope is None:
+            return ()
+        selected = self._render_clip_for_key(visual_key)
+        if selected is None:
+            return ()
+        pair_key = selected.linked_pair_key
+        if pair_key is None:
+            return (selected,)
+        return tuple(
+            clip
+            for clip in envelope.snapshot.clips
+            if clip.visual_key == visual_key or clip.linked_pair_key == pair_key
+        )
+
+    def _effective_drag_delta(
+        self,
+        drag_state: _DragState,
+        delta: Fraction,
+    ) -> Fraction:
+        clips = self._affected_render_clips(drag_state.visual_key)
+        if not clips:
+            return delta
+        minimum_width = Fraction(1, 1)
+        if drag_state.mode == _DragMode.MOVE:
+            return max(delta, max(-clip.geometry.x for clip in clips))
+        available = min(
+            max(Fraction(0, 1), clip.geometry.width - minimum_width)
+            for clip in clips
+        )
+        if drag_state.mode == _DragMode.TRIM_START:
+            return min(delta, available)
+        return max(delta, -available)
+
+    def _build_drag_overlay(
+        self,
+        drag_state: _DragState,
+        delta: Fraction,
+    ) -> _TimelineDragOverlay:
+        visuals = []
+        for clip in self._affected_render_clips(drag_state.visual_key):
+            geometry = clip.geometry
+            if drag_state.mode == _DragMode.MOVE:
+                geometry = _PixelGeometry(
+                    x=geometry.x + delta,
+                    y=geometry.y,
+                    width=geometry.width,
+                    height=geometry.height,
+                )
+            elif drag_state.mode == _DragMode.TRIM_START:
+                geometry = _PixelGeometry(
+                    x=geometry.x + delta,
+                    y=geometry.y,
+                    width=geometry.width - delta,
+                    height=geometry.height,
+                )
+            else:
+                geometry = _PixelGeometry(
+                    x=geometry.x,
+                    y=geometry.y,
+                    width=geometry.width + delta,
+                    height=geometry.height,
+                )
+            visuals.append(
+                _TimelineDragOverlayVisual(
+                    visual_key=clip.visual_key,
+                    geometry=geometry,
+                    mode=drag_state.mode.value,
+                    state="active",
+                    z_order=_DRAG_OVERLAY_Z_ORDER,
+                )
+            )
+        return _TimelineDragOverlay(tuple(visuals))
+
+    def _apply_drag_overlay(self, drag_overlay: _TimelineDragOverlay) -> None:
+        if not isinstance(drag_overlay, _TimelineDragOverlay):
+            raise TypeError("drag_overlay must be a _TimelineDragOverlay")
+        self._drag_overlay = drag_overlay
+        overlays_by_key = {
+            item.visual_key: item for item in drag_overlay.clips
+        }
+        content_origin_x, content_origin_y = self._content_origin
+        timeline_left = _fraction_to_float(content_origin_x)
+        timeline_top = _fraction_to_float(content_origin_y)
+        for item in self._clip_items.values():
+            overlay = overlays_by_key.get(item.visual_key)
+            rect = (
+                None
+                if overlay is None
+                else _clip_scene_rect(
+                    overlay.geometry,
+                    timeline_left=timeline_left,
+                    timeline_top=timeline_top,
+                )
+            )
+            item.set_drag_overlay(overlay, rect)
+        if self._grid_item is not None:
+            self._grid_item.set_drag_overlay(drag_overlay)
         self._request_repaint()
 
     def _request_repaint(self) -> None:
@@ -1258,46 +1464,26 @@ def _fraction_to_float(value: Fraction) -> float:
     return float(value)
 
 
+def _clip_scene_rect(
+    geometry: _PixelGeometry,
+    *,
+    timeline_left: float,
+    timeline_top: float,
+) -> QRectF:
+    return QRectF(
+        timeline_left + _fraction_to_float(geometry.x),
+        timeline_top + _fraction_to_float(geometry.y) + CLIP_INSET,
+        max(MIN_CLIP_WIDTH, _fraction_to_float(geometry.width)),
+        max(1.0, _fraction_to_float(geometry.height) - CLIP_INSET * 2),
+    )
+
+
 def _scene_x_to_fraction(scene_pos: QPointF) -> Fraction:
     return Fraction(round(scene_pos.x()), 1)
 
 
 def _drag_delta(drag_state: _DragState, scene_pos: QPointF) -> Fraction:
-    delta = _scene_x_to_fraction(scene_pos) - drag_state.press_scene_x
-    if drag_state.mode == _DragMode.MOVE:
-        return max(delta, -drag_state.item.timeline_x)
-    return delta
-
-
-def _trim_feedback_rect(drag_state: _DragState, delta: Fraction) -> QRectF:
-    original_rect = drag_state.original_rect
-    if drag_state.mode == _DragMode.TRIM_START:
-        left = min(
-            original_rect.left() + float(delta),
-            original_rect.right() - MIN_CLIP_WIDTH,
-        )
-        return QRectF(
-            left,
-            original_rect.top(),
-            original_rect.right() - left,
-            original_rect.height(),
-        )
-    right = max(
-        original_rect.right() + float(delta),
-        original_rect.left() + MIN_CLIP_WIDTH,
-    )
-    return QRectF(
-        original_rect.left(),
-        original_rect.top(),
-        right - original_rect.left(),
-        original_rect.height(),
-    )
-
-
-def _trimmed_timeline_x(drag_state: _DragState, delta: Fraction) -> Fraction:
-    if drag_state.mode == _DragMode.TRIM_START:
-        return drag_state.item.timeline_x + delta
-    return drag_state.item.timeline_x + drag_state.item.timeline_width + delta
+    return _scene_x_to_fraction(scene_pos) - drag_state.press_scene_x
 
 
 def _theme_color(tokens: _SemanticThemeTokens, theme_token: str) -> str:

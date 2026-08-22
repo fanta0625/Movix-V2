@@ -1665,11 +1665,228 @@ def test_timeline_press_reacquires_item_after_selection_envelope_rebuild(
     assert scene.handle_mouse_press(press)
     assert scene.selected_clip_id == "clip-v1-001"
     assert scene._drag_state is not None
-    assert scene._drag_state.item is scene._clip_items["clip-v1-001"]
-    assert scene._drag_state.item is not original_item
+    assert scene._drag_state.visual_key == "clip-00000000"
+    assert not hasattr(scene._drag_state, "item")
+    assert scene._clip_items["clip-v1-001"] is not original_item
 
     assert scene.handle_mouse_release(press) is None
     app.processEvents()
+    _dispose_window(window, app)
+
+
+def test_timeline_drag_overlay_esc_keeps_runtime_state_and_viewport_projection(
+    tmp_path: Path,
+) -> None:
+    app = _app()
+    from PySide6.QtCore import QPointF, Qt
+    from PySide6.QtTest import QTest
+    from movix.core import FrameRate, ProgramCanvas, ProgramSettings
+    from movix.ui.qt import WorkspaceWindow
+
+    window = WorkspaceWindow()
+    path = _media_ready_video_compiled_path(
+        tmp_path / "drag-overlay-esc.movix",
+        project_id="project-drag-overlay-esc",
+        sequence_id="sequence-drag-overlay-esc",
+        program_settings=ProgramSettings(
+            FrameRate(25),
+            ProgramCanvas(1_920, 1_080, Fraction(1, 1)),
+        ),
+    )
+    opened = window.open_project(path)
+    assert opened is not None and opened.status.value == "committed"
+    window.show()
+    app.processEvents()
+
+    tab = window.workspace.observe().tabs[0]
+    runtime = window._tabs_by_id[tab.tab_id]
+    scene = runtime.view.timeline_scene
+    session = window.workspace.get_project_session(
+        tab_id=tab.tab_id,
+        session_id=tab.session_id,
+    )
+    before = session.observe()
+    before_project = create_project_semantic_snapshot(before.project)
+    before_history = before.editing.history
+    before_project_revision = before.state.project_revision
+    before_dirty = before.state.is_dirty
+
+    scene.select_clip("clip-v1-001")
+    app.processEvents()
+    selected = runtime.render_owner.envelope
+    assert selected is not None
+    point = scene._clip_items["clip-v1-001"].sceneBoundingRect().center()
+    assert scene.handle_mouse_press(point)
+    assert scene.handle_mouse_move(QPointF(point.x() + 24, point.y()))
+    active = runtime.render_owner.envelope
+    assert active is not None
+    assert active.drag_overlay.clips
+    assert active.selection_visual.clips
+    assert active.snapshot.playhead is selected.snapshot.playhead
+    assert active.viewport_visual is selected.viewport_visual
+    assert runtime.view._accepted_render_envelope is active
+
+    emitted: list[object] = []
+    scene.move_intent_created.connect(emitted.append)
+    runtime.view.setFocus()
+    QTest.keyClick(runtime.view, Qt.Key.Key_Escape)
+    app.processEvents()
+
+    assert not scene.has_active_drag
+    assert runtime.drag_binding is None
+    cleared = runtime.render_owner.envelope
+    assert cleared is not None
+    assert cleared.drag_overlay.clips == ()
+    assert runtime.view._accepted_render_envelope is cleared
+    assert emitted == []
+    after = session.observe()
+    assert create_project_semantic_snapshot(after.project) == before_project
+    assert after.editing.history == before_history
+    assert after.state.project_revision == before_project_revision
+    assert after.state.is_dirty is before_dirty
+    _dispose_window(window, app)
+
+
+def test_timeline_drag_overlay_release_commits_once_after_visual_clear(
+    tmp_path: Path,
+) -> None:
+    app = _app()
+    from PySide6.QtCore import QPointF
+    from movix.core import FrameRate, ProgramCanvas, ProgramSettings
+    from movix.ui.qt import WorkspaceWindow
+
+    window = WorkspaceWindow()
+    path = _media_ready_video_compiled_path(
+        tmp_path / "drag-overlay-release.movix",
+        project_id="project-drag-overlay-release",
+        sequence_id="sequence-drag-overlay-release",
+        program_settings=ProgramSettings(
+            FrameRate(25),
+            ProgramCanvas(1_920, 1_080, Fraction(1, 1)),
+        ),
+    )
+    opened = window.open_project(path)
+    assert opened is not None and opened.status.value == "committed"
+    tab = window.workspace.observe().tabs[0]
+    runtime = window._tabs_by_id[tab.tab_id]
+    scene = runtime.view.timeline_scene
+    session = window.workspace.get_project_session(
+        tab_id=tab.tab_id,
+        session_id=tab.session_id,
+    )
+    before = session.observe()
+    before_project = create_project_semantic_snapshot(before.project)
+    before_history_cursor = before.editing.history.cursor
+    before_revision = before.state.project_revision
+    before_dirty = before.state.is_dirty
+    emitted: list[object] = []
+    scene.move_intent_created.connect(emitted.append)
+
+    point = scene._clip_items["clip-v1-001"].sceneBoundingRect().center()
+    assert scene.handle_mouse_press(point)
+    assert scene.handle_mouse_move(QPointF(point.x() + 24, point.y()))
+    active = runtime.render_owner.envelope
+    assert active is not None and active.drag_overlay.clips
+    during = session.observe()
+    assert create_project_semantic_snapshot(during.project) == before_project
+    assert during.editing.history.cursor == before_history_cursor
+    assert during.state.project_revision == before_revision
+    assert during.state.is_dirty is before_dirty
+
+    intent = scene.handle_mouse_release(QPointF(point.x() + 24, point.y()))
+    app.processEvents()
+    assert intent is not None
+    assert len(emitted) == 1
+    assert runtime.drag_binding is None
+    envelope = runtime.render_owner.envelope
+    assert envelope is not None
+    assert envelope.drag_overlay.clips == ()
+    after = session.observe()
+    assert after.editing.history.cursor == before_history_cursor + 1
+    assert after.state.project_revision > before_revision
+    assert after.state.is_dirty is True
+    _dispose_window(window, app)
+
+
+def test_timeline_drag_overlay_tab_switch_and_close_revoke_without_mutation(
+    tmp_path: Path,
+) -> None:
+    app = _app()
+    from PySide6.QtCore import QPointF
+    from movix.core import FrameRate, ProgramCanvas, ProgramSettings
+    from movix.ui.qt import WorkspaceWindow
+
+    window = WorkspaceWindow()
+    path_a = _media_ready_video_compiled_path(
+        tmp_path / "drag-overlay-a.movix",
+        project_id="project-drag-overlay-a",
+        sequence_id="sequence-drag-overlay-a",
+        program_settings=ProgramSettings(
+            FrameRate(25),
+            ProgramCanvas(1_920, 1_080, Fraction(1, 1)),
+        ),
+    )
+    path_b = _media_ready_video_compiled_path(
+        tmp_path / "drag-overlay-b.movix",
+        project_id="project-drag-overlay-b",
+        sequence_id="sequence-drag-overlay-b",
+        program_settings=ProgramSettings(
+            FrameRate(25),
+            ProgramCanvas(1_920, 1_080, Fraction(1, 1)),
+        ),
+    )
+    assert window.open_project(path_a) is not None
+    assert window.open_project(path_b) is not None
+    tab_a, tab_b = window.workspace.observe().tabs
+    runtime_a = window._tabs_by_id[tab_a.tab_id]
+    runtime_b = window._tabs_by_id[tab_b.tab_id]
+    session_a = window.workspace.get_project_session(
+        tab_id=tab_a.tab_id,
+        session_id=tab_a.session_id,
+    )
+    before_a = session_a.observe()
+    before_project_a = create_project_semantic_snapshot(before_a.project)
+    before_history_a = before_a.editing.history
+    before_revision_a = before_a.state.project_revision
+    before_dirty_a = before_a.state.is_dirty
+
+    window.tab_widget.setCurrentWidget(runtime_a.page)
+    app.processEvents()
+    scene_a = runtime_a.view.timeline_scene
+    point_a = scene_a._clip_items["clip-v1-001"].sceneBoundingRect().center()
+    assert scene_a.handle_mouse_press(point_a)
+    assert scene_a.handle_mouse_move(QPointF(point_a.x() + 24, point_a.y()))
+    assert runtime_a.render_owner.envelope is not None
+    assert runtime_a.render_owner.envelope.drag_overlay.clips
+
+    window.tab_widget.setCurrentWidget(runtime_b.page)
+    app.processEvents()
+    assert not scene_a.has_active_drag
+    assert runtime_a.drag_binding is None
+    assert runtime_a.render_owner.envelope is not None
+    assert runtime_a.render_owner.envelope.drag_overlay.clips == ()
+    after_switch = session_a.observe()
+    assert create_project_semantic_snapshot(after_switch.project) == before_project_a
+    assert after_switch.editing.history == before_history_a
+    assert after_switch.state.project_revision == before_revision_a
+    assert after_switch.state.is_dirty is before_dirty_a
+
+    window.tab_widget.setCurrentWidget(runtime_a.page)
+    app.processEvents()
+    scene_a = runtime_a.view.timeline_scene
+    point_a = scene_a._clip_items["clip-v1-001"].sceneBoundingRect().center()
+    assert scene_a.handle_mouse_press(point_a)
+    assert scene_a.handle_mouse_move(QPointF(point_a.x() + 24, point_a.y()))
+    assert window.close_current()
+    _wait_until(lambda: tab_a.tab_id not in window._tabs_by_id)
+    assert runtime_a.render_owner.envelope is None
+    assert runtime_a.view.timeline_scene._render_envelope is None
+    after_close = session_a.observe()
+    assert after_close.project is None
+    assert after_close.editing.history == before_history_a
+    assert after_close.state.project_revision == before_revision_a
+    assert after_close.state.is_dirty is before_dirty_a
+    assert tab_b.tab_id in window._tabs_by_id
     _dispose_window(window, app)
 
 

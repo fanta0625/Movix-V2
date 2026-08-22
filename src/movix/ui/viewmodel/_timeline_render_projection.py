@@ -22,6 +22,11 @@ _PLAYHEAD_Z_ORDER: Final[int] = 30
 _PLAYHEAD_TEMPORAL_TOKENS: Final[frozenset[str]] = frozenset(
     {"before_eos", "at_eos", "after_eos"}
 )
+_DRAG_OVERLAY_MODE_TOKENS: Final[frozenset[str]] = frozenset(
+    {"move", "trim_start", "trim_end"}
+)
+_DRAG_OVERLAY_STATE_TOKENS: Final[frozenset[str]] = frozenset({"active"})
+_DRAG_OVERLAY_Z_ORDER: Final[int] = _CLIP_Z_ORDER + 15
 _SELECTION_VISUAL_TOKENS: Final[frozenset[str]] = frozenset(
     {"selected", "primary", "linked_companion", "pair_highlight"}
 )
@@ -150,6 +155,60 @@ class _TimelineSelectionVisual:
             raise ValueError("pairs must not contain duplicate pair visual keys")
         if sum("primary" in item.tokens for item in self.clips) > 1:
             raise ValueError("selection visual must contain at most one primary")
+
+
+@dataclass(frozen=True, slots=True)
+class _TimelineDragOverlayVisual:
+    """Immutable visual-only geometry for one active drag member."""
+
+    visual_key: str
+    geometry: _PixelGeometry
+    mode: str
+    state: str
+    z_order: int
+
+    def __post_init__(self) -> None:
+        _identity(self.visual_key, "visual_key")
+        object.__setattr__(
+            self,
+            "geometry",
+            _drag_overlay_geometry(self.geometry),
+        )
+        if type(self.mode) is not str or self.mode not in _DRAG_OVERLAY_MODE_TOKENS:
+            raise ValueError("drag overlay mode is not supported")
+        if type(self.state) is not str or self.state not in _DRAG_OVERLAY_STATE_TOKENS:
+            raise ValueError("drag overlay state is not supported")
+        if type(self.z_order) is not int or self.z_order < 0:
+            raise ValueError("drag overlay z_order must be a non-negative integer")
+
+
+@dataclass(frozen=True, slots=True)
+class _TimelineDragOverlay:
+    """Immutable visual-only drag state safe to pass to the render leaf."""
+
+    clips: tuple[_TimelineDragOverlayVisual, ...]
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.clips, tuple):
+            raise TypeError("clips must be a tuple")
+        if any(
+            not isinstance(item, _TimelineDragOverlayVisual)
+            for item in self.clips
+        ):
+            raise TypeError(
+                "clips must contain _TimelineDragOverlayVisual values"
+            )
+        visual_keys = tuple(item.visual_key for item in self.clips)
+        if len(set(visual_keys)) != len(visual_keys):
+            raise ValueError("drag overlay clips must not duplicate visual keys")
+        if self.clips:
+            modes = {item.mode for item in self.clips}
+            states = {item.state for item in self.clips}
+            z_orders = {item.z_order for item in self.clips}
+            if len(modes) != 1 or len(states) != 1 or len(z_orders) != 1:
+                raise ValueError(
+                    "drag overlay clips must share mode, state, and z_order"
+                )
 
 
 @dataclass(frozen=True, slots=True)
@@ -346,6 +405,7 @@ class _TimelineRenderEnvelope:
     viewport_visual: _TimelineViewportVisual
     snapshot: _TimelineRenderSnapshot
     selection_visual: _TimelineSelectionVisual
+    drag_overlay: _TimelineDragOverlay
 
     @property
     def viewport_payload(self) -> _TimelineViewportPayload:
@@ -803,6 +863,79 @@ class _TimelineRenderProjectionOwner:
             opaque_selection=current.selection_visual,
             selection_identity=self._selection_identity,
             viewport_payload=payload,
+            drag_overlay=current.drag_overlay,
+            expected_renderer_epoch=expected_renderer_epoch,
+            expected_render_generation=expected_render_generation,
+        )
+
+    def publish_drag_overlay(
+        self,
+        overlay: _TimelineDragOverlay,
+        *,
+        selection_visual: _TimelineSelectionVisual | None = None,
+        selection_identity: tuple[tuple[str, ...], str | None] | None = None,
+        expected_renderer_epoch: int,
+        expected_render_generation: int,
+    ) -> _TimelineRenderEnvelope | None:
+        if not isinstance(overlay, _TimelineDragOverlay):
+            raise TypeError("overlay must be a _TimelineDragOverlay")
+        if selection_visual is not None and not isinstance(
+            selection_visual, _TimelineSelectionVisual
+        ):
+            raise TypeError(
+                "selection_visual must be a _TimelineSelectionVisual or None"
+            )
+        if selection_identity is not None:
+            _selection_identity(selection_identity)
+        _revision(expected_renderer_epoch, "expected_renderer_epoch")
+        _revision(expected_render_generation, "expected_render_generation")
+        current = self._envelope
+        if (
+            current is None
+            or not self._acceptance_matches(
+                tab_id=current.tab_id,
+                session_id=current.session_id,
+                runtime_id=current.runtime_id,
+                runtime_generation=current.runtime_generation,
+                expected_renderer_epoch=expected_renderer_epoch,
+                expected_render_generation=expected_render_generation,
+            )
+        ):
+            return None
+        next_selection = (
+            current.selection_visual
+            if selection_visual is None
+            else selection_visual
+        )
+        next_selection_identity = (
+            self._selection_identity
+            if selection_identity is None
+            else selection_identity
+        )
+        if (
+            overlay == current.drag_overlay
+            and next_selection is current.selection_visual
+            and next_selection_identity == self._selection_identity
+        ):
+            return current
+        return self._publish(
+            projection=self._projection,
+            tab_id=current.tab_id,
+            session_id=current.session_id,
+            runtime_id=current.runtime_id,
+            runtime_generation=current.runtime_generation,
+            tab_revision=current.tab_revision,
+            session_revision=current.session_revision,
+            project_revision=current.project_revision,
+            runtime_revision=current.runtime_revision,
+            selection_correlation=current.selection_correlation,
+            selected_clip_ids=(),
+            primary_clip_id=None,
+            opaque_selection=next_selection,
+            selection_identity=next_selection_identity,
+            viewport_payload=current.viewport,
+            drag_overlay=overlay,
+            allow_selection_identity_change=selection_identity is not None,
             expected_renderer_epoch=expected_renderer_epoch,
             expected_render_generation=expected_render_generation,
         )
@@ -847,6 +980,11 @@ class _TimelineRenderProjectionOwner:
             selection_correlation=selection_correlation,
             selected_clip_ids=selected_clip_ids,
             primary_clip_id=primary_clip_id,
+            drag_overlay=(
+                self._envelope.drag_overlay
+                if self._envelope is not None
+                else _TimelineDragOverlay(())
+            ),
             expected_renderer_epoch=expected_renderer_epoch,
             expected_render_generation=expected_render_generation,
         )
@@ -887,6 +1025,8 @@ class _TimelineRenderProjectionOwner:
         opaque_selection: _TimelineSelectionVisual | None = None,
         selection_identity: tuple[tuple[str, ...], str | None] | None = None,
         viewport_payload: _TimelineViewportPayload | None = None,
+        drag_overlay: _TimelineDragOverlay | None = None,
+        allow_selection_identity_change: bool = False,
         expected_renderer_epoch: int,
         expected_render_generation: int,
     ) -> _TimelineRenderEnvelope | None:
@@ -939,6 +1079,20 @@ class _TimelineRenderProjectionOwner:
         if selection_identity is None:
             return None
 
+        if drag_overlay is None:
+            drag_overlay = _TimelineDragOverlay(())
+        elif not isinstance(drag_overlay, _TimelineDragOverlay):
+            raise TypeError("drag_overlay must be a _TimelineDragOverlay")
+        render_visual_keys = {
+            clip.visual_key for clip in projection.snapshot.clips
+        }
+        if any(
+            item.visual_key not in render_visual_keys
+            for item in drag_overlay.clips
+        ):
+            return None
+
+        current = self._envelope
         next_viewport = (
             self._viewport_payload
             if viewport_payload is None
@@ -946,12 +1100,15 @@ class _TimelineRenderProjectionOwner:
         )
         if not isinstance(next_viewport, _TimelineViewportPayload):
             raise TypeError("viewport_payload must be a _TimelineViewportPayload")
-        next_viewport_visual = _build_viewport_visual(next_viewport)
+        next_viewport_visual = (
+            current.viewport_visual
+            if current is not None and next_viewport == current.viewport
+            else _build_viewport_visual(next_viewport)
+        )
         next_viewport_revision = self._viewport_revision + int(
             next_viewport != self._viewport_payload
         )
 
-        current = self._envelope
         if current is not None:
             for value, previous in (
                 (tab_revision, current.tab_revision),
@@ -962,7 +1119,10 @@ class _TimelineRenderProjectionOwner:
                 if value < previous:
                     return None
             if selection_correlation == current.selection_correlation:
-                if selection_identity != self._selection_identity:
+                if (
+                    not allow_selection_identity_change
+                    and selection_identity != self._selection_identity
+                ):
                     return None
             elif runtime_revision == current.runtime_revision:
                 return None
@@ -984,6 +1144,7 @@ class _TimelineRenderProjectionOwner:
             viewport_visual=next_viewport_visual,
             snapshot=projection.snapshot,
             selection_visual=selection,
+            drag_overlay=drag_overlay,
         )
         self._projection = projection
         self._envelope = envelope
@@ -1185,6 +1346,20 @@ def _selection_token_set(value: object, name: str) -> frozenset[str]:
     return value
 
 
+def _drag_overlay_geometry(value: object) -> _PixelGeometry:
+    if not isinstance(value, _PixelGeometry):
+        raise TypeError("drag overlay geometry must be a _PixelGeometry")
+    geometry = _PixelGeometry(
+        x=_fraction_scalar(value.x, "drag overlay geometry.x"),
+        y=_fraction_scalar(value.y, "drag overlay geometry.y"),
+        width=_fraction_scalar(value.width, "drag overlay geometry.width"),
+        height=_fraction_scalar(value.height, "drag overlay geometry.height"),
+    )
+    if geometry.width <= 0 or geometry.height <= 0:
+        raise ValueError("drag overlay geometry must have positive size")
+    return geometry
+
+
 def _selection_clip_tokens(value: object) -> frozenset[str]:
     tokens = _selection_token_set(value, "clip selection tokens")
     if "pair_highlight" in tokens:
@@ -1201,6 +1376,25 @@ def _selection_pair_tokens(value: object) -> frozenset[str]:
     if tokens != frozenset({"pair_highlight"}):
         raise ValueError("pair selection tokens must be pair_highlight only")
     return tokens
+
+
+def _selection_identity(
+    value: object,
+) -> tuple[tuple[str, ...], str | None]:
+    if not isinstance(value, tuple) or len(value) != 2:
+        raise TypeError("selection_identity must be a two-value tuple")
+    selected_clip_ids, primary_clip_id = value
+    if not isinstance(selected_clip_ids, tuple):
+        raise TypeError("selection_identity clip ids must be a tuple")
+    if any(type(clip_id) is not str for clip_id in selected_clip_ids):
+        raise TypeError("selection_identity clip ids must contain strings")
+    if len(set(selected_clip_ids)) != len(selected_clip_ids):
+        raise ValueError("selection_identity clip ids must not duplicate")
+    if primary_clip_id is not None and type(primary_clip_id) is not str:
+        raise TypeError("selection_identity primary must be a string or None")
+    if primary_clip_id is not None and primary_clip_id not in selected_clip_ids:
+        raise ValueError("selection_identity primary must be selected")
+    return selected_clip_ids, primary_clip_id
 
 
 def _identity(value: str, name: str) -> None:

@@ -7,13 +7,15 @@ from fractions import Fraction
 import pytest
 
 from movix.core import Time, TimeRange, TrackKind
-from movix.ui import MoveClipIntent, TrimClipStartIntent
+from movix.ui import MoveClipIntent, TrimClipEndIntent, TrimClipStartIntent
 from movix.ui.viewmodel import TimelineViewModel, TrackView
 from movix.ui.viewmodel import _timeline_render_projection as projection_module
 from movix.ui.viewmodel._timeline_render_projection import (
     _TimelineRenderEnvelope,
     _TimelineRenderProjection,
     _TimelineRenderProjectionOwner,
+    _TimelineDragOverlay,
+    _TimelineDragOverlayVisual,
     _TimelineSelectionVisual,
     _TimelineSelectionVisualClip,
     _TimelineSelectionVisualPair,
@@ -180,6 +182,14 @@ def test_render_snapshot_is_immutable_leaf_only_and_has_no_domain_leaks() -> Non
         "_TimelineSelectionVisualClip": {"visual_key", "tokens"},
         "_TimelineSelectionVisualPair": {"pair_visual_key", "tokens"},
         "_TimelineSelectionVisual": {"clips", "pairs"},
+        "_TimelineDragOverlayVisual": {
+            "visual_key",
+            "geometry",
+            "mode",
+            "state",
+            "z_order",
+        },
+        "_TimelineDragOverlay": {"clips"},
         "_TimelineViewportVisual": {
             "logical_viewport_size",
             "pixel_scroll_offset",
@@ -279,6 +289,7 @@ def test_render_snapshot_is_immutable_leaf_only_and_has_no_domain_leaks() -> Non
     envelope = _publish_owner_view_model(owner, view_model)
     assert envelope is not None
     assert_leaf_payload(envelope.selection_visual, ("selection_visual",))
+    assert_leaf_payload(envelope.drag_overlay, ("drag_overlay",))
     assert_leaf_payload(envelope.viewport_visual, ("viewport_visual",))
 
 
@@ -653,6 +664,111 @@ def test_render_envelope_is_immutable_and_selection_is_opaque() -> None:
         "link-left",
     ):
         assert identity not in rendered
+
+
+def test_drag_overlay_is_immutable_opaque_and_generation_gated() -> None:
+    view_model = _linked_view_model()
+    owner = _TimelineRenderProjectionOwner(
+        tab_id="tab-1",
+        session_id="session-1",
+        runtime_id="runtime-1",
+        runtime_generation=0,
+    )
+    initial = _publish_owner_view_model(owner, view_model)
+    assert initial is not None
+    video, audio = initial.snapshot.clips[:2]
+    overlay = _TimelineDragOverlay(
+        (
+            _TimelineDragOverlayVisual(
+                visual_key=video.visual_key,
+                geometry=replace(video.geometry, x=video.geometry.x + 24),
+                mode="move",
+                state="active",
+                z_order=25,
+            ),
+            _TimelineDragOverlayVisual(
+                visual_key=audio.visual_key,
+                geometry=replace(audio.geometry, x=audio.geometry.x + 24),
+                mode="move",
+                state="active",
+                z_order=25,
+            ),
+        )
+    )
+
+    active = owner.publish_drag_overlay(
+        overlay,
+        expected_renderer_epoch=initial.renderer_epoch,
+        expected_render_generation=initial.render_generation,
+    )
+    assert active is not None
+    assert active.drag_overlay is overlay
+    assert active.render_generation == initial.render_generation + 1
+    assert active.snapshot is initial.snapshot
+    assert active.selection_visual is initial.selection_visual
+    assert active.viewport_visual is initial.viewport_visual
+    assert active.snapshot.playhead is initial.snapshot.playhead
+    assert all(
+        isinstance(item, _TimelineDragOverlayVisual)
+        and isinstance(item.geometry, projection_module._PixelGeometry)
+        and item.mode == "move"
+        and item.state == "active"
+        and type(item.z_order) is int
+        for item in active.drag_overlay.clips
+    )
+    rendered = repr(active.drag_overlay)
+    for identity in ("clip-video-left", "clip-audio-left"):
+        assert identity not in rendered
+
+    with pytest.raises(FrozenInstanceError):
+        active.drag_overlay = _TimelineDragOverlay(())
+    with pytest.raises(ValueError):
+        _TimelineDragOverlayVisual(
+            visual_key=video.visual_key,
+            geometry=video.geometry,
+            mode="blocked",
+            state="active",
+            z_order=25,
+        )
+    with pytest.raises(ValueError):
+        _TimelineDragOverlayVisual(
+            visual_key=video.visual_key,
+            geometry=video.geometry,
+            mode="move",
+            state="blocked",
+            z_order=25,
+        )
+
+    stale = owner.publish_drag_overlay(
+        _TimelineDragOverlay(()),
+        expected_renderer_epoch=active.renderer_epoch,
+        expected_render_generation=initial.render_generation,
+    )
+    assert stale is None
+    assert owner.envelope is active
+
+    viewport = owner.publish_viewport(
+        _viewport_payload(offset=(Fraction(24, 1), Fraction(8, 1))),
+        tab_id="tab-1",
+        session_id="session-1",
+        runtime_id="runtime-1",
+        runtime_generation=0,
+        current_tab_id="tab-1",
+        base_viewport_revision=active.viewport_revision,
+        expected_renderer_epoch=active.renderer_epoch,
+        expected_render_generation=active.render_generation,
+    )
+    assert viewport is not None
+    assert viewport.drag_overlay is overlay
+    assert viewport.snapshot.playhead is active.snapshot.playhead
+
+    cleared = owner.publish_drag_overlay(
+        _TimelineDragOverlay(()),
+        expected_renderer_epoch=viewport.renderer_epoch,
+        expected_render_generation=viewport.render_generation,
+    )
+    assert cleared is not None
+    assert cleared.drag_overlay == _TimelineDragOverlay(())
 
 
 def test_selection_visual_projects_each_member_primary_and_unlink_feedback() -> None:
@@ -1575,3 +1691,142 @@ def test_timeline_scene_resolves_opaque_keys_for_move_and_trim_intents(
     assert isinstance(trim_intent, TrimClipStartIntent)
     assert trim_intent.clip_id == "clip-scene"
     assert trim_intent.new_start == Time.seconds(Fraction(6, 5))
+
+
+@pytest.mark.parametrize(
+    ("mode", "offset"),
+    (("move", 24), ("trim_start", 20), ("trim_end", 20)),
+)
+def test_timeline_scene_consumes_each_drag_overlay_mode(
+    qt_application: object,
+    mode: str,
+    offset: int,
+) -> None:
+    pytest.importorskip("PySide6")
+    from PySide6.QtCore import QPointF
+    from movix.ui.qt.timeline_scene import TimelineScene
+
+    del qt_application
+    scenario = make_scenario()
+    scenario.editor.insert_media_clip(
+        clip_id="clip-scene-overlay",
+        track_id=scenario.video_track.id,
+        asset_id=scenario.asset.id,
+        stream_id="video-0",
+        at=Time.seconds(1),
+        source_range=TimeRange(Time.zero(), Time.seconds(2)),
+        name="Overlay clip",
+    )
+    view_model = TimelineViewModel.from_timeline(
+        scenario.editor.timeline,
+        edit_rate=scenario.project.sequence.program_settings.edit_rate,
+    )
+    scene = TimelineScene(view_model)
+    item = scene._clip_items["clip-scene-overlay"]
+    scene.select_clip("clip-scene-overlay")
+    if mode == "move":
+        press = item.sceneBoundingRect().center()
+    elif mode == "trim_start":
+        press = QPointF(
+            round(item.rect().left() + 1),
+            round(item.rect().center().y()),
+        )
+    else:
+        press = QPointF(
+            round(item.rect().right() - 1),
+            round(item.rect().center().y()),
+        )
+
+    assert scene.handle_mouse_press(press)
+    before = scene._render_envelope
+    assert before is not None
+    base_clip = next(
+        clip
+        for clip in before.snapshot.clips
+        if clip.visual_key == item.visual_key
+    )
+    assert scene.handle_mouse_move(QPointF(press.x() + offset, press.y()))
+    active = scene._render_envelope
+    assert active is not None
+    assert len(active.drag_overlay.clips) == 1
+    overlay = active.drag_overlay.clips[0]
+    assert overlay.visual_key == item.visual_key
+    assert overlay.mode == mode
+    assert overlay.state == "active"
+    assert overlay.z_order == 25
+    if mode == "move":
+        assert overlay.geometry.x == base_clip.geometry.x + offset
+        assert overlay.geometry.width == base_clip.geometry.width
+    elif mode == "trim_start":
+        assert overlay.geometry.x == base_clip.geometry.x + offset
+        assert overlay.geometry.width == base_clip.geometry.width - offset
+    else:
+        assert overlay.geometry.x == base_clip.geometry.x
+        assert overlay.geometry.width == base_clip.geometry.width + offset
+    active_item = scene._clip_items["clip-scene-overlay"]
+    assert active_item.drag_overlay is overlay
+    assert scene._drag_state is not None
+    assert not hasattr(scene._drag_state, "item")
+
+    release = scene.handle_mouse_release(
+        QPointF(press.x() + offset, press.y())
+    )
+    if mode == "move":
+        assert isinstance(release, MoveClipIntent)
+    elif mode == "trim_start":
+        assert isinstance(release, TrimClipStartIntent)
+    else:
+        assert isinstance(release, TrimClipEndIntent)
+    assert scene._render_envelope is not None
+    assert scene._render_envelope.drag_overlay == _TimelineDragOverlay(())
+    assert scene._clip_items["clip-scene-overlay"].drag_overlay is None
+
+
+def test_timeline_scene_drag_overlay_keeps_linked_pair_members_together(
+    qt_application: object,
+) -> None:
+    pytest.importorskip("PySide6")
+    from PySide6.QtCore import QPointF
+    from movix.ui.qt.timeline_scene import TimelineScene
+
+    del qt_application
+    scene = TimelineScene(_linked_view_model())
+    scene.select_clip("clip-video-left")
+    video_item = scene._clip_items["clip-video-left"]
+    press = video_item.sceneBoundingRect().center()
+    assert scene.handle_mouse_press(press)
+    assert scene.handle_mouse_move(QPointF(press.x() + 24, press.y()))
+
+    envelope = scene._render_envelope
+    assert envelope is not None
+    overlays = envelope.drag_overlay.clips
+    assert tuple(item.visual_key for item in overlays) == (
+        "clip-00000000",
+        "clip-00000001",
+    )
+    assert {item.mode for item in overlays} == {"move"}
+    assert {item.state for item in overlays} == {"active"}
+    assert {item.z_order for item in overlays} == {25}
+    base_by_key = {
+        clip.visual_key: clip for clip in envelope.snapshot.clips
+    }
+    assert all(
+        item.geometry.x == base_by_key[item.visual_key].geometry.x + 24
+        for item in overlays
+    )
+    assert scene._grid_item is not None
+    assert set(scene._grid_item._drag_overlay_by_key) == {
+        "clip-00000000",
+        "clip-00000001",
+    }
+    assert {
+        item.visual_key
+        for item in scene._clip_items.values()
+        if item.drag_overlay is not None
+    } == {"clip-00000000", "clip-00000001"}
+
+    intent = scene.handle_mouse_release(QPointF(press.x() + 24, press.y()))
+    assert isinstance(intent, MoveClipIntent)
+    assert intent.clip_id == "clip-video-left"
+    assert scene._render_envelope is not None
+    assert scene._render_envelope.drag_overlay == _TimelineDragOverlay(())

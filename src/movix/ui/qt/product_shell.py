@@ -1606,6 +1606,10 @@ class WorkspaceWindow(QMainWindow):
         self._project_actions(self._command_router.snapshot())
 
     def _publish_timeline_drag(self, runtime: _TabRuntime, active: bool) -> None:
+        # The titlebar owns a window Escape shortcut for fullscreen. During a
+        # Timeline drag, let TimelineView receive Escape so it can cancel the
+        # visual gesture before that shortcut is restored on release.
+        self._set_timeline_escape_shortcut_enabled(not active)
         tab = next(
             (item for item in self._workspace.observe().tabs if item.tab_id == runtime.tab_id),
             None,
@@ -1649,12 +1653,19 @@ class WorkspaceWindow(QMainWindow):
         self._cancel_runtime_drag(runtime)
 
     def _cancel_runtime_drag(self, runtime: _TabRuntime) -> None:
+        self._set_timeline_escape_shortcut_enabled(True)
         binding = runtime.drag_binding
         runtime.drag_binding = None
         if binding is not None:
             binding.cancel()
         runtime.view.timeline_scene.cancel_active_drag()
         self._publish_drag_inactive(runtime)
+
+    def _set_timeline_escape_shortcut_enabled(self, enabled: bool) -> None:
+        try:
+            self._window_chrome.titlebar._fullscreen_escape.setEnabled(enabled)
+        except RuntimeError:
+            return
 
     def _cancel_all_runtime_drags(self) -> None:
         for runtime in tuple(self._tabs_by_id.values()):

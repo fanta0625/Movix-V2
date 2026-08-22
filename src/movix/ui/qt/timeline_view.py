@@ -55,6 +55,9 @@ class TimelineView(QGraphicsView):
         self._timeline_scene.drag_active_changed.connect(
             self._forward_drag_active_changed
         )
+        self._timeline_scene.render_envelope_changed.connect(
+            self._accept_scene_render_envelope
+        )
         self.setScene(self._timeline_scene)
         self._configure_view()
         if view_model is not None:
@@ -328,6 +331,14 @@ class TimelineView(QGraphicsView):
         return True
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
+        if (
+            event.key() == Qt.Key.Key_Escape
+            and not event.isAutoRepeat()
+            and self._timeline_scene.has_active_drag
+        ):
+            self._timeline_scene.cancel_active_drag()
+            event.accept()
+            return
         selected_clip_id = self._timeline_scene.selected_clip_id
         if (
             event.key() == Qt.Key.Key_Delete
@@ -346,6 +357,13 @@ class TimelineView(QGraphicsView):
 
     def _forward_drag_active_changed(self, active: bool) -> None:
         self.drag_active_changed.emit(active)
+
+    def _accept_scene_render_envelope(self, envelope: object) -> None:
+        if not isinstance(envelope, _TimelineRenderEnvelope):
+            raise TypeError("envelope must be a _TimelineRenderEnvelope")
+        self._accepted_render_envelope = envelope
+        if self._applied_viewport_visual != envelope.viewport_visual:
+            self._apply_viewport(envelope.viewport_visual)
 
     def _configure_view(self) -> None:
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
