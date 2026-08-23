@@ -37,6 +37,7 @@ from movix.ui.viewmodel._timeline_render_projection import (
     _TimelineRenderProjectionOwner,
     _TimelineRenderSnapshot,
     _TimelineRenderTrack,
+    _TimelineResourceVisual,
     _TimelineDragOverlay,
     _TimelineDragOverlayVisual,
     _TimelineSelectionVisual,
@@ -52,6 +53,10 @@ CLIP_INSET: Final[int] = 6
 MIN_CLIP_WIDTH: Final[float] = 1.0
 TRIM_HANDLE_WIDTH: Final[float] = 8.0
 _PLAYHEAD_LABEL_RESERVE: Final[Fraction] = Fraction(112, 1)
+_CLIP_TEXT_INSET_X: Final[float] = 8.0
+_CLIP_TEXT_INSET_Y: Final[float] = 2.0
+_RESOURCE_STATUS_ROW_HEIGHT: Final[float] = 12.0
+_LINKED_PAIR_CUE_RESERVE_WIDTH: Final[float] = 28.0
 
 _Z_SELECTED_CLIP: Final[int] = 20
 
@@ -462,26 +467,26 @@ class _TimelinePlayheadItem(QGraphicsItem):
 
 
 class _TimelineClipItem(QGraphicsItem):
-    """Rendered Clip block with a Core Clip ID for UI selection only."""
+    """Rendered Clip block addressed by an opaque visual key."""
 
     def __init__(
         self,
         clip: _TimelineRenderClip,
-        clip_id: EntityId,
         rect: QRectF,
         tokens: _SemanticThemeTokens,
         *,
-        media_visual_state: str = "not_applicable",
+        resource_visual: _TimelineResourceVisual | None = None,
     ) -> None:
         super().__init__()
-        self._clip_id = clip_id
         self._visual_key = clip.visual_key
         self._timeline_x = clip.geometry.x
         self._timeline_width = clip.geometry.width
         self._label = clip.label
         self._linked_pair_key = clip.linked_pair_key
         self._member_role = clip.member_role
-        self._media_visual_state = media_visual_state
+        if resource_visual is not None and resource_visual.visual_key != clip.visual_key:
+            raise ValueError("resource visual key must match the Clip visual key")
+        self._resource_visual = resource_visual
         self._theme_token = clip.theme_token
         self._z_order = clip.z_order
         self._base_rect = QRectF(rect)
@@ -514,8 +519,8 @@ class _TimelineClipItem(QGraphicsItem):
         painter.setPen(self._selected_pen if self.is_clip_selected else self._normal_pen)
         painter.setBrush(self._brush)
         painter.drawRect(self._rect)
-        if self._media_visual_state == "placeholder":
-            self._paint_media_placeholder(painter)
+        if self._resource_visual is not None:
+            self._paint_resource_visual(painter)
         if self.is_clip_selected:
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(QBrush(QColor(self._selected_color())))
@@ -526,14 +531,23 @@ class _TimelineClipItem(QGraphicsItem):
             painter.drawRect(
                 QRectF(self._rect.right() - handle_width, self._rect.top(), handle_width, self._rect.height())
             )
+        title_rect, status_rect = self._text_layout()
         _paint_elided_text(
             painter,
             self._label,
-            self._rect.adjusted(8, 0, -8, 0),
+            title_rect,
             color=QColor(self._tokens.text_on_accent),
             point_size=9,
             bold=True,
         )
+        if status_rect is not None and self._resource_visual is not None:
+            _paint_elided_text(
+                painter,
+                self._resource_visual.status_text,
+                status_rect,
+                color=QColor(self._tokens.text_secondary),
+                point_size=7,
+            )
         if self._linked_pair_key is not None and self._rect.width() >= 34:
             _paint_text(
                 painter,
@@ -546,34 +560,84 @@ class _TimelineClipItem(QGraphicsItem):
             )
         painter.restore()
 
-    def _paint_media_placeholder(self, painter: QPainter) -> None:
-        placeholder = self._rect.adjusted(2, 2, -2, -2)
-        if placeholder.width() <= 0 or placeholder.height() <= 0:
+    def _text_layout(self) -> tuple[QRectF, QRectF | None]:
+        text_rect = self._rect.adjusted(
+            _CLIP_TEXT_INSET_X,
+            _CLIP_TEXT_INSET_Y,
+            -_CLIP_TEXT_INSET_X,
+            -_CLIP_TEXT_INSET_Y,
+        )
+        has_resource_status = (
+            self._resource_visual is not None
+            and self._resource_visual.placeholder_style != "none"
+        )
+        if not has_resource_status or text_rect.height() <= 0:
+            return self._title_rect(text_rect), None
+
+        status_height = min(
+            _RESOURCE_STATUS_ROW_HEIGHT,
+            text_rect.height() / 2,
+        )
+        title_height = text_rect.height() - status_height
+        if title_height <= 0 or status_height <= 0:
+            return self._title_rect(text_rect), None
+        title_rect = self._title_rect(
+            QRectF(
+                text_rect.left(),
+                text_rect.top(),
+                text_rect.width(),
+                title_height,
+            )
+        )
+        status_rect = QRectF(
+            text_rect.left(),
+            text_rect.top() + title_height,
+            text_rect.width(),
+            status_height,
+        )
+        return title_rect, status_rect
+
+    def _title_rect(self, text_rect: QRectF) -> QRectF:
+        if self._linked_pair_key is None or self._rect.width() < 34:
+            return text_rect
+        title_width = max(
+            0.0,
+            text_rect.width() - _LINKED_PAIR_CUE_RESERVE_WIDTH,
+        )
+        return QRectF(
+            text_rect.left(),
+            text_rect.top(),
+            title_width,
+            text_rect.height(),
+        )
+
+    def _paint_resource_visual(self, painter: QPainter) -> None:
+        visual = self._resource_visual
+        if visual is None or visual.placeholder_style == "none":
+            return
+        resource_rect = self._rect.adjusted(2, 2, -2, -2)
+        if resource_rect.width() <= 0 or resource_rect.height() <= 0:
             return
         color = QColor(self._tokens.thumbnail_placeholder)
         fill = QColor(color)
-        fill.setAlpha(72)
+        if visual.placeholder_style == "pending":
+            fill_alpha = 56
+            line_style = Qt.PenStyle.DashLine
+        elif visual.placeholder_style == "unverified":
+            fill_alpha = 44
+            line_style = Qt.PenStyle.DashLine
+        else:
+            fill_alpha = 72
+            line_style = Qt.PenStyle.DotLine
+        fill.setAlpha(fill_alpha)
         painter.save()
-        painter.setPen(QPen(color, 1, Qt.PenStyle.DashLine))
+        painter.setPen(QPen(color, 1, line_style))
         painter.setBrush(QBrush(fill, Qt.BrushStyle.BDiagPattern))
-        painter.drawRect(placeholder)
-        if placeholder.width() >= 72:
-            role = self._member_role.title() or "Media"
-            _paint_elided_text(
-                painter,
-                f"{role} placeholder",
-                placeholder.adjusted(4, 0, -4, 0),
-                color=QColor(self._tokens.text_secondary),
-                point_size=7,
-            )
+        painter.drawRect(resource_rect)
         painter.restore()
 
     def pen(self) -> QPen:
         return self._selected_pen if self.is_clip_selected else self._normal_pen
-
-    @property
-    def clip_id(self) -> EntityId:
-        return self._clip_id
 
     @property
     def visual_key(self) -> str:
@@ -600,8 +664,8 @@ class _TimelineClipItem(QGraphicsItem):
         return self._linked_pair_key
 
     @property
-    def media_visual_state(self) -> str:
-        return self._media_visual_state
+    def resource_visual(self) -> _TimelineResourceVisual | None:
+        return self._resource_visual
 
     def set_selection_visual(self, tokens: frozenset[str]) -> None:
         if not isinstance(tokens, frozenset):
@@ -868,8 +932,9 @@ class TimelineScene(QGraphicsScene):
         if clip_item is None:
             self.clear_clip_selection()
             return None
-        self.select_clip(clip_item.clip_id)
-        return clip_item.clip_id
+        clip_id = self._clip_id_for_item(clip_item)
+        self.select_clip(clip_id)
+        return clip_id
 
     def select_clip(self, clip_id: EntityId) -> None:
         try:
@@ -987,7 +1052,7 @@ class TimelineScene(QGraphicsScene):
             self.clear_clip_selection()
             return True
 
-        clip_id = clip_item.clip_id
+        clip_id = self._clip_id_for_item(clip_item)
         drag_mode = clip_item.trim_handle_at(scene_pos) or _DragMode.MOVE
         self.select_clip(clip_id)
         # Selection is synchronously accepted by the shell, which can publish
@@ -1010,6 +1075,12 @@ class TimelineScene(QGraphicsScene):
             if item.sceneBoundingRect().contains(scene_pos):
                 return item
         return None
+
+    def _clip_id_for_item(self, item: _TimelineClipItem) -> EntityId:
+        projection = self._projection
+        if projection is None:
+            raise RuntimeError("Timeline scene has no render projection")
+        return projection._resolve_clip_id(item.visual_key)
 
     def handle_mouse_move(self, scene_pos: QPointF) -> bool:
         drag_state = self._drag_state
@@ -1231,24 +1302,22 @@ class TimelineScene(QGraphicsScene):
         timeline_left: float,
         timeline_top: float,
     ) -> None:
-        media_states_by_visual_key: dict[str, str] = {}
-        for pair in snapshot.pairs:
-            media_states_by_visual_key[pair.video_visual_key] = pair.video_media_state
-            media_states_by_visual_key[pair.audio_visual_key] = pair.audio_media_state
+        resources_by_visual_key = {
+            visual.visual_key: visual
+            for visual in snapshot.resource_visuals
+        }
         for clip in snapshot.clips:
             clip_id = projection._resolve_clip_id(clip.visual_key)
             item = _TimelineClipItem(
                 clip,
-                clip_id,
                 _clip_scene_rect(
                     clip.geometry,
                     timeline_left=timeline_left,
                     timeline_top=timeline_top,
                 ),
                 self._semantic_theme_tokens,
-                media_visual_state=media_states_by_visual_key.get(
+                resource_visual=resources_by_visual_key.get(
                     clip.visual_key,
-                    "not_applicable",
                 ),
             )
             self._clip_items[clip_id] = item

@@ -16,7 +16,23 @@ _CLIP_Z_ORDER: Final[int] = 10
 _LABEL_LIMIT: Final[int] = 80
 _LINKED_PAIR_COMBINED_CUE: Final[str] = "combined_frame"
 _LINKED_PAIR_QUIET_CUE: Final[str] = "quiet_marker"
-_MEDIA_PLACEHOLDER_STATE: Final[str] = "placeholder"
+_TIMELINE_RESOURCE_TOKENS: Final[frozenset[str]] = frozenset(
+    {
+        "pending",
+        "match",
+        "unverified",
+        "changed",
+        "missing",
+        "offline",
+        "unsupported",
+        "observation_failed",
+        "unbound",
+        "binding_mismatch",
+    }
+)
+_TIMELINE_RESOURCE_PLACEHOLDER_STYLES: Final[frozenset[str]] = frozenset(
+    {"none", "pending", "unverified", "warning"}
+)
 _PLAYHEAD_THEME_TOKEN: Final[str] = "playhead"
 _PLAYHEAD_Z_ORDER: Final[int] = 30
 _PLAYHEAD_TEMPORAL_TOKENS: Final[frozenset[str]] = frozenset(
@@ -83,6 +99,30 @@ class _TimelineRenderClip:
 
 
 @dataclass(frozen=True, slots=True)
+class _TimelineResourceVisual:
+    """Leaf-safe resource state keyed only by an opaque clip visual key."""
+
+    visual_key: str
+    token: str
+    placeholder_style: str
+    status_text: str
+
+    def __post_init__(self) -> None:
+        _identity(self.visual_key, "resource visual_key")
+        if self.token not in _TIMELINE_RESOURCE_TOKENS:
+            raise ValueError("resource token is not supported")
+        if self.placeholder_style not in _TIMELINE_RESOURCE_PLACEHOLDER_STYLES:
+            raise ValueError("resource placeholder_style is not supported")
+        normalized = _short_label(
+            self.status_text,
+            fallback="Media status unavailable",
+        )
+        if not normalized:
+            raise ValueError("resource status_text must be non-empty")
+        object.__setattr__(self, "status_text", normalized)
+
+
+@dataclass(frozen=True, slots=True)
 class _TimelineRenderPair:
     """Pure visual projection for one linked video/audio pair."""
 
@@ -94,8 +134,6 @@ class _TimelineRenderPair:
     audio_visual_key: str
     is_adjacent: bool
     pairing_cue: str
-    video_media_state: str
-    audio_media_state: str
     z_order: int
 
 
@@ -306,6 +344,33 @@ class _TimelineRenderSnapshot:
     ticks: tuple[_TimelineRenderTick, ...]
     clips: tuple[_TimelineRenderClip, ...]
     pairs: tuple[_TimelineRenderPair, ...]
+    resource_visuals: tuple[_TimelineResourceVisual, ...]
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.resource_visuals, tuple):
+            raise TypeError("resource_visuals must be a tuple")
+        if any(
+            not isinstance(value, _TimelineResourceVisual)
+            for value in self.resource_visuals
+        ):
+            raise TypeError(
+                "resource_visuals must contain _TimelineResourceVisual values"
+            )
+        clip_keys = {clip.visual_key for clip in self.clips}
+        media_keys = {
+            clip.visual_key
+            for clip in self.clips
+            if clip.visual_kind != "text_clip"
+        }
+        resource_keys = tuple(value.visual_key for value in self.resource_visuals)
+        if len(resource_keys) != len(set(resource_keys)):
+            raise ValueError("resource_visuals must not contain duplicate keys")
+        if set(resource_keys) != media_keys:
+            raise ValueError(
+                "resource_visuals must cover each MediaClip exactly once"
+            )
+        if any(value.visual_key not in clip_keys for value in self.resource_visuals):
+            raise ValueError("resource visual key must belong to a rendered Clip")
 
 
 @dataclass(frozen=True, slots=True)
@@ -471,6 +536,33 @@ class _TimelineRenderProjection:
         )
         return projection
 
+    def _with_resource_visuals(
+        self,
+        resource_visuals: tuple[_TimelineResourceVisual, ...],
+    ) -> _TimelineRenderProjection:
+        if not isinstance(resource_visuals, tuple):
+            raise TypeError("resource_visuals must be a tuple")
+        expected_keys = tuple(
+            visual.visual_key for visual in self._snapshot.resource_visuals
+        )
+        actual_keys = tuple(visual.visual_key for visual in resource_visuals)
+        if actual_keys != expected_keys:
+            raise ValueError(
+                "resource_visuals must preserve the current MediaClip visual scope"
+            )
+        projection = object.__new__(type(self))
+        projection._pixels_per_second = self._pixels_per_second
+        projection._edit_rate = self._edit_rate
+        projection._duration = self._duration
+        projection._playhead = self._playhead
+        projection._clip_ids_by_visual_key = dict(self._clip_ids_by_visual_key)
+        projection._visual_keys_by_clip_id = dict(self._visual_keys_by_clip_id)
+        projection._snapshot = replace(
+            self._snapshot,
+            resource_visuals=resource_visuals,
+        )
+        return projection
+
     def _resolve_clip_id(self, visual_key: str) -> EntityId:
         if not isinstance(visual_key, str):
             raise TypeError("visual_key must be a string")
@@ -616,6 +708,16 @@ class _TimelineRenderProjection:
             if pair is not None:
                 pairs.append(pair)
 
+        resource_visuals = tuple(
+            _make_timeline_resource_visual(
+                clip.visual_key,
+                token="pending",
+                status_text="Checking media",
+            )
+            for clip in clips
+            if clip.visual_kind != "text_clip"
+        )
+
         return _TimelineRenderSnapshot(
             content_width=content_width,
             content_height=content_height,
@@ -631,6 +733,7 @@ class _TimelineRenderProjection:
             ticks=ticks,
             clips=tuple(clips),
             pairs=tuple(pairs),
+            resource_visuals=resource_visuals,
         )
 
 
@@ -683,8 +786,6 @@ def _build_render_pair(
             if is_adjacent
             else _LINKED_PAIR_QUIET_CUE
         ),
-        video_media_state=_MEDIA_PLACEHOLDER_STATE,
-        audio_media_state=_MEDIA_PLACEHOLDER_STATE,
         z_order=_CLIP_Z_ORDER - 1,
     )
 
@@ -985,6 +1086,53 @@ class _TimelineRenderProjectionOwner:
                 if self._envelope is not None
                 else _TimelineDragOverlay(())
             ),
+            expected_renderer_epoch=expected_renderer_epoch,
+            expected_render_generation=expected_render_generation,
+        )
+
+    def publish_resource_visuals(
+        self,
+        resource_visuals: tuple[_TimelineResourceVisual, ...],
+        *,
+        expected_renderer_epoch: int,
+        expected_render_generation: int,
+    ) -> _TimelineRenderEnvelope | None:
+        """Publish accepted Timeline resource visuals through the private gate."""
+
+        if not isinstance(resource_visuals, tuple):
+            raise TypeError("resource_visuals must be a tuple")
+        current = self._envelope
+        if current is None or not self._acceptance_matches(
+            tab_id=current.tab_id,
+            session_id=current.session_id,
+            runtime_id=current.runtime_id,
+            runtime_generation=current.runtime_generation,
+            expected_renderer_epoch=expected_renderer_epoch,
+            expected_render_generation=expected_render_generation,
+        ):
+            return None
+        if self._projection is None:
+            return None
+        if resource_visuals == current.snapshot.resource_visuals:
+            return current
+        projection = self._projection._with_resource_visuals(resource_visuals)
+        return self._publish(
+            projection=projection,
+            tab_id=current.tab_id,
+            session_id=current.session_id,
+            runtime_id=current.runtime_id,
+            runtime_generation=current.runtime_generation,
+            tab_revision=current.tab_revision,
+            session_revision=current.session_revision,
+            project_revision=current.project_revision,
+            runtime_revision=current.runtime_revision,
+            selection_correlation=current.selection_correlation,
+            selected_clip_ids=(),
+            primary_clip_id=None,
+            opaque_selection=current.selection_visual,
+            selection_identity=self._selection_identity,
+            viewport_payload=current.viewport,
+            drag_overlay=current.drag_overlay,
             expected_renderer_epoch=expected_renderer_epoch,
             expected_render_generation=expected_render_generation,
         )
@@ -1499,6 +1647,32 @@ def _member_role(track_kind: str) -> str:
     if track_kind in {"video", "audio"}:
         return track_kind
     return "member"
+
+
+def _make_timeline_resource_visual(
+    visual_key: str,
+    *,
+    token: str,
+    status_text: str,
+) -> _TimelineResourceVisual:
+    return _TimelineResourceVisual(
+        visual_key=visual_key,
+        token=token,
+        placeholder_style=_resource_placeholder_style(token),
+        status_text=status_text,
+    )
+
+
+def _resource_placeholder_style(token: str) -> str:
+    if token == "pending":
+        return "pending"
+    if token == "match":
+        return "none"
+    if token == "unverified":
+        return "unverified"
+    if token in _TIMELINE_RESOURCE_TOKENS:
+        return "warning"
+    raise ValueError("resource token is not supported")
 
 
 def _short_label(

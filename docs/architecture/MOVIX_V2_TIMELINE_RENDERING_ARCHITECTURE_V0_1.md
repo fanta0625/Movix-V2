@@ -7,14 +7,16 @@
 - 日期：2026-08-21。
 - 本文是 Desktop UI Foundation 的受限 Timeline 渲染叶子补充；[ADR-0007](../adr/0007-widgets-shell-qt-quick-timeline-renderer.md) 记录长期选择、候选与替换条件。
 - 当前正式 Product、Timeline editing、Audio/Preview/Export、Commands/Accessibility 与 Performance Contract 仍是行为真相。它们不因本文选择 Qt Quick 而改变技术中立性。
+- `REVIEW-DESIGN-TIMELINE-RESOURCE-STATE-005B = Accepted`：**正式设计接受**。本接受仍只收口 Timeline-specific media observation consumer 的唯一 owner、scope、隐私和状态矩阵；当前 `005C` 私有 consumer 实现已按本文 §5.3 原子接线并通过自动验证，但不构成新的 Accepted 决定或完整 Timeline Product 完成。正式 Timeline 全状态 GUI 人工矩阵继续为 **DEFERRED**。
+- `FOUNDATION-TIMELINE-DRAG-OVERLAY-004A` 的正式 `movix` 人工验收已由用户确认通过（**VERIFIED**）；该集成仍未完成，不得合并或发布。
 
-本文只关闭渲染路线与 owner 边界。它不接入正式 Timeline，不修改 `src/**`、Project/schema/history/public API、selection/command owner 或正式 `movix` composition，不建立双 renderer。
+本文的 005B 登记只关闭渲染路线与 owner 边界；当前 005C 实现是私有 QGraphics Timeline consumer，不修改 Project/schema/history/public API、selection/command owner 或正式 `movix` composition，不建立双 renderer，也不把当前实现写成 Product 完成。
 
 ## 2. Product 锚点与非目标
 
 Product 只提供可观察结果：Timeline visual projection、linked/unlink 语义、zoom/scroll、pointer/keyboard interaction、DPI/accessibility、Preview/Export 的一致 Program 结果和性能证据。相关入口包括：
 
-- Timeline：`TE-REQ-026A/B`、`TE-REQ-041`–`TE-REQ-045`、`TE-REQ-083`–`TE-REQ-086`、`TE-REQ-049A`、`TE-SC-003`；
+- Timeline：`TE-REQ-026A/B`、`TE-REQ-041`–`TE-REQ-045`、`TE-REQ-076`–`TE-REQ-086`、`TE-REQ-049A`、`TE-SC-003`、`TE-SC-019`–`TE-SC-024`；
 - Performance：`PPC-REQ-039`–`PPC-REQ-043`、`PPC-REQ-050`–`PPC-REQ-053`、`PPC-SC-010`；
 - Commands/Accessibility：`CKA-REQ-079`–`CKA-REQ-096`、`CKA-SC-010`–`CKA-SC-011`；
 - Audio/Preview/Export：`AUD-REQ-025`、`AUD-REQ-046`、`AUD-REQ-095`、`PM-REQ-059`、`PM-REQ-062`、`EDL-REQ-019`、`EDL-REQ-133`、`EDL-REQ-135`。
@@ -75,6 +77,62 @@ pointer、hover、hit test、keyboard focus、zoom、scroll、resize 和 drag pr
 
 取消或 stale 时，adapter 撤销 callback acceptance 并丢弃 proposal；renderer 销毁不影响 Project、history、dirty、revision 或活动 Preview/Export。
 
+### 5.3 Timeline-specific media observation consumer registration（`REVIEW-DESIGN-TIMELINE-RESOURCE-STATE-005B`，Accepted）
+
+本登记把 `005C` 的 Timeline resource-state consumer 收口为一个每标签、私有、只读的 consumer。当前实现已经消费该边界；它不新增公开 API、DTO、Project/schema/history 字段、物理 I/O owner、Preview/Export policy、QML 路线或第二 feed，也不把自动验证解释为完整 Product 完成。
+
+#### 5.3.1 观察集合与唯一物理 owner
+
+- Workspace 只创建并拥有一个 `MediaObservationOwner`；它是唯一的物理 I/O 与 physical work owner，继续负责有界 work、owner-issued evidence/set/revision、typed delivery、取消、终止和 late-result discard。Qt、Timeline consumer、Preview、Export 均不得直接 probe、decode 或另建 work owner。
+- 每个标签的 Timeline consumer 从该标签当前 Project 的当前 Sequence 收集**全部 `MediaClip` 引用的 Asset**，按 Asset identity 去重，再把同一 Asset 的观察结果展开到引用它的每个 Clip。该集合不是 Preview/Export 的 Program dependency 集合复用，也不是 viewport 可见范围、filmstrip 或 waveform 请求。
+- Workspace owner 可以按 exact physical work key 在多个 subscription 间去重物理观察；这只是 owner 内部 work 复用。Timeline 不借用 Preview/Export 的 batch、delivery、set/revision 或 correlation，也不把多个其他 consumer 的 delivery 手工拼成自己的 feed。
+
+#### 5.3.2 模块职责与接受门
+
+| 边界 | 005B 固定职责 | 明确不拥有 |
+| --- | --- | --- |
+| Workspace `MediaObservationOwner` | 唯一物理 I/O/work、owner delivery、work/batch provenance、取消、终止与 late discard | Timeline resource truth、Project、history、Router |
+| 每标签 Timeline consumer | 在 private Python envelope/acceptance gate 中持有 exact subscription 与 correlation，执行 revoke/stale gate，并只接受匹配的 owner envelope | 媒体真相、Project、history、dirty/revision、Router、物理 work |
+| `movix.app` | 纯 planning/classification：计算当前 Sequence 的 Asset 集合、Clip-to-Asset 关联和 leaf 分类；零媒体 I/O、零 Project mutation | Qt/PyAV、物理观察、Project commit、history |
+| `movix.ui.viewmodel` | 只把私有 Clip identity 映射为 opaque visual key | Media truth、Asset observation、分类、Project/Router、Qt/PySide6 |
+| `movix.ui.qt` | 管理每标签 consumer 生命周期、订阅/撤销、exact correlation 校验和 accepted envelope publication | probe/decode、媒体真相、Project/history、第二 Router/feed |
+| Timeline render leaf | 只接收 `opaque visual key`、闭集 leaf token、placeholder style 与短状态文本，再绘制 resource visual 与既有几何/组合视觉 | subscription、correlation、observation、Clip/Asset identity truth、command/history |
+
+接受门至少逐值绑定 tab、session、runtime、runtime generation、Project/Sequence identity 与 revision、Clip-to-Asset scope、consumer generation，以及该 Timeline subscription 的 owner set/evidence identity 与 revision。上述 correlation 仅存在于 private Python envelope/acceptance gate，不进入 public DTO、QML 或 render leaf payload。任一项变化、标签切换/关闭、Sequence/Clip mutation、Replace/Relink/Stream 重选或 owner revoke 后，旧 subscription 只能进入 stale/drop 路径；`stale` 不是可发布的 leaf 状态，迟到 envelope 不得写入新 Clip、split side、错误标签或 renderer。
+
+accepted envelope 是 private Python 中不可变的 runtime/view projection，不推进 Project revision，不写 history/dirty，不改变 Router/selection truth，也不携带媒体 bytes、path、Core object、Project object、exception chain 或可回写 callback。render leaf 只能从它取得 opaque visual key、闭集 leaf token、placeholder style 与短状态文本；不得取得 correlation 或其他 owner/context 字段。
+
+#### 5.3.3 Leaf 状态词
+
+以下是 Timeline resource visual 的固定 leaf vocabulary。它是 consumer projection 词汇，不扩张 Expected Media §18 的五态 final media DTO，也不为 Preview/Export 增加 policy：
+
+| leaf 词 | 005B 语义 |
+| --- | --- |
+| `pending` | 当前 subscription 尚未形成可接受的最终观察 envelope；结构和 Clip identity 仍可见。 |
+| `match` | accepted observation 与持久 expected baseline 匹配。 |
+| `unverified` | accepted fresh observation 存在，但没有持久 baseline；它不是独立阻塞条件。 |
+| `changed` | accepted observation 与持久 expected baseline 不匹配；不得用新字节静默替换旧节目语义。 |
+| `missing` | Asset/target 没有可用的当前位置或目标。 |
+| `offline` | 已知目标在当前主机/位置不可访问；与 `missing` 保持可区分的 leaf 反馈，但仍只映射既有 typed availability reason。 |
+| `unsupported` | 仅当现有 `AssetUnresolvedMedia` 或 typed source-observation failure 明确给出 unsupported reason 时投影；不从不存在的 Timeline capability source 推断。 |
+| `observation_failed` | owner observation/delivery 以 typed failure 结束，未形成可消费的媒体结果；不得改标为成功或伪造解码结果。 |
+
+`unbound` 与 `binding_mismatch` 只是附加 binding 词：前者表示 Clip 没有可接受的 Asset/Stream 绑定，后者表示 Clip binding 与 accepted observation 不一致；二者不能被压成 `match` 或 `unverified`。`stale` 是丢弃门；`degraded` 是 renderer capability/state 的唯一降级词，不把 renderer 能力投影为 resource `unsupported`；`decode_failed` 延后给真实 decoder owner，005C 不创建或冒充该状态。TE-REQ-082 要求的区别仍由最终 decoder/filmstrip owner补齐。
+
+| consumer outcome | 固定行为 |
+| --- | --- |
+| 正常 | 接受 exact owner envelope，为每个 `MediaClip` 发布唯一 resource visual；不改变 Project、history、dirty、revision、Router 或 selection。 |
+| 观察失败 | 默认只在 consumer projection 中显示 `observation_failed`；只有 closed `AssetUnresolvedMedia` 或 typed source-observation failure 明确为 unsupported 时才显示 `unsupported`；不把失败变成成功证据，不启动 decoder/filmstrip/Preview/Export I/O。 |
+| 取消、关闭或 stale | 先 revoke acceptance，再取消或放弃 subscription；不发布 `stale`，迟到结果直接丢弃，不能复活标签或新 Clip。 |
+| renderer degraded | `degraded` 只由 renderer capability/state 表达；保持资源 leaf 语义，不用 fallback、双跑或第二 feed 伪造“绿色”。 |
+| 隐私 | private Python envelope/acceptance gate 仅含必要 typed leaf 值、opaque visual key 和 correlation；render leaf 仅接收 opaque key、闭集 token、placeholder style 与短状态文本；不携带媒体 bytes/path、raw exception、Project JSON 或可上传数据。 |
+
+#### 5.3.4 005C 原子删除与唯一 resource visual
+
+`005C` 已按本节原子条件完成：当前 `_TimelineRenderPair` 只保留几何与 pairing cue，resource visual 改为**每个 `MediaClip` 一个且仅一个**，每个 Clip 的 opaque visual key 是唯一视觉关联入口；linked pair 仍只提供 TE-SC-003 所需的组合/配对视觉 cue，不拥有 resource status 或媒体 feed。旧 pair resource 状态字段及其测试断言在当前 `src/tests` 扫描中为零命中；现有 `placeholder_style` 是 per-Clip leaf visual 样式，不是旧 pair resource state。
+
+该切换的既有不变量保持不变：不得保留兼容字段、Preview/Export 借用、静态 placeholder 与 resource visual 双路线、异常 fallback、双跑或第二 observation feed。当前实现已通过旧路线扫描；正式 Timeline 全状态 GUI 人工矩阵仍为 **DEFERRED**。
+
 ## 6. 正常、失败、取消、降级与隐私矩阵
 
 | 状态 | renderer 行为 | 业务不变量 | Diagnostics/隐私 |
@@ -103,6 +161,8 @@ Windows 是当前 Desktop 主验证平台。每次 private spike 必须记录 Py
 4. 产品闭环：正式 `movix` 入口验证选中、拖动 proposal、zoom/scroll、DPI/focus、failure/cancel/recovery、save/reopen、Preview/Export 与 Diagnostics。
 
 本 Goal 只完成设计收口和 private spike；没有授权第 3、4 步。
+
+本登记已接受 `005B` 的 consumer boundary；`005C` 的私有实现已完成 planning/classification、accepted envelope 与 per-Clip resource visual 的原子接线，并通过全量自动验证。该实现不改变 005B 的 Accepted 语义；正式 Timeline 全状态 GUI 人工矩阵仍为 **DEFERRED**。本 checkpoint 仅为恢复与复审锚点；集成未完成，不得合并或发布。
 
 ## 9. 替换条件与下一门
 

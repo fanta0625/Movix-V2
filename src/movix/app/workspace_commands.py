@@ -778,6 +778,7 @@ class CommandOwnerError:
         if self.owner not in {
             "workspace",
             "project_session",
+            "project_format",
             "project_storage",
             "editing",
             "preview",
@@ -2686,6 +2687,7 @@ class WorkspaceCommandRouter:
                 and lifecycle.status is WorkspaceLifecycleResultStatus.REJECTED
                 and pending.inner is None
                 and pending.wrapper.dialog_id is not None
+                and not isinstance(lifecycle.error, ProjectFormatError)
             ):
                 pending.state = _ContinuationState.AVAILABLE
                 self._observe_workspace_operation_failure(

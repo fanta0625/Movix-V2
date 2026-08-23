@@ -157,9 +157,13 @@ def test_render_snapshot_is_immutable_leaf_only_and_has_no_domain_leaks() -> Non
             "audio_visual_key",
             "is_adjacent",
             "pairing_cue",
-            "video_media_state",
-            "audio_media_state",
             "z_order",
+        },
+        "_TimelineResourceVisual": {
+            "visual_key",
+            "token",
+            "placeholder_style",
+            "status_text",
         },
         "_TimelineRenderPlayhead": {
             "line_geometry",
@@ -178,6 +182,7 @@ def test_render_snapshot_is_immutable_leaf_only_and_has_no_domain_leaks() -> Non
             "ticks",
             "clips",
             "pairs",
+            "resource_visuals",
         },
         "_TimelineSelectionVisualClip": {"visual_key", "tokens"},
         "_TimelineSelectionVisualPair": {"pair_visual_key", "tokens"},
@@ -517,8 +522,10 @@ def test_linked_projection_only_adds_opaque_pair_state() -> None:
     )
     assert pair.is_adjacent is True
     assert pair.pairing_cue == "combined_frame"
-    assert pair.video_media_state == "placeholder"
-    assert pair.audio_media_state == "placeholder"
+    assert tuple(visual.token for visual in linked.resource_visuals) == (
+        "pending",
+        "pending",
+    )
     assert unlinked.pairs == ()
 
     source_geometry = [
@@ -529,6 +536,35 @@ def test_linked_projection_only_adds_opaque_pair_state() -> None:
         (clip.id, clip.start, clip.duration, clip.x, clip.y, clip.width, clip.height)
         for clip in unlinked_view_model.clips
     ]
+
+
+@pytest.mark.parametrize(
+    ("token", "expected_placeholder_style"),
+    (
+        ("pending", "pending"),
+        ("match", "none"),
+        ("unverified", "unverified"),
+        ("changed", "warning"),
+        ("missing", "warning"),
+        ("offline", "warning"),
+        ("unsupported", "warning"),
+        ("observation_failed", "warning"),
+        ("unbound", "warning"),
+        ("binding_mismatch", "warning"),
+    ),
+)
+def test_resource_visual_mapping_keeps_unverified_visible_and_match_quiet(
+    token: str,
+    expected_placeholder_style: str,
+) -> None:
+    visual = projection_module._make_timeline_resource_visual(
+        "clip-resource",
+        token=token,
+        status_text="Media status",
+    )
+
+    assert visual.token == token
+    assert visual.placeholder_style == expected_placeholder_style
 
 
 def test_non_adjacent_linked_projection_uses_quiet_pairing_cue() -> None:
@@ -1536,9 +1572,10 @@ def test_timeline_scene_consumes_current_envelope_without_view_model_storage(
         assert item.linked_pair_key == rendered_clip.linked_pair_key
     assert envelope.snapshot.pairs[0].pairing_cue == "combined_frame"
     assert {
-        item.media_visual_state
+        item.resource_visual.token
         for item in scene._clip_items.values()
-    } == {"placeholder"}
+        if item.resource_visual is not None
+    } == {"pending"}
 
     unlinked_view_model = replace(
         view_model,

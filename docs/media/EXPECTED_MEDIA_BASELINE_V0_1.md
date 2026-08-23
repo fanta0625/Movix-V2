@@ -957,7 +957,7 @@ pure preflight不访问filesystem、PyAV、Qt、device或backend，不创建part
 
 ## 19. Observation batch provenance design（001，Accepted；001C1已实现）
 
-本节直接响应`OPEN-050`、`OPEN-051-R`、`OPEN-053-R`、`MA-SC-042`–`MA-SC-050`、`PM-REQ-079`–`PM-REQ-083`与`EDL-REQ-029`–`EDL-REQ-033`。它只解决“一个Program consumer需要多个Asset时如何形成一份可审计的媒体证据”，不改变Project baseline、Program语义、Preview/Export专属policy或物理work的I/O owner。设计已由`REVIEW-DESIGN-MEDIA-OBSERVATION-BATCH-PROVENANCE-001 = Accepted`接受；001C1实现其media/preflight及直接adapter边界，001C3已完成Workspace/Qt真实batch-only接线。
+本节直接响应`OPEN-050`、`OPEN-051-R`、`OPEN-053-R`、`MA-SC-042`–`MA-SC-050`、`PM-REQ-079`–`PM-REQ-083`与`EDL-REQ-029`–`EDL-REQ-033`。它固定 observation batch DTO 的一般 cardinality/provenance 规则，不替各 consumer 解释 declared scope，也不改变Project baseline、Program语义、Preview/Export专属policy或物理work的I/O owner。设计已由`REVIEW-DESIGN-MEDIA-OBSERVATION-BATCH-PROVENANCE-001 = Accepted`接受；001C1实现其media/preflight及直接adapter边界，001C3已完成Workspace/Qt真实batch-only接线。
 
 ### 19.1 唯一owner与批次组成
 
@@ -966,7 +966,7 @@ pure preflight不访问filesystem、PyAV、Qt、device或backend，不创建part
 ```python
 MediaObservationBatchRequest:
     requests: tuple[MediaObservationRequest, ...]
-    # 每个Program dependency Asset恰好一条；按asset_id规范排序。
+    # 每个声明 consumer scope 的 Asset 恰好一条；按 asset_id 规范排序。
 
 MediaObservationBatchDelivery =
     PendingBatch
@@ -977,7 +977,7 @@ MediaObservationBatchDelivery =
 
 每个batch DTO都包含`subscription_id`、owner-issued `evidence_set_id`和规范排序的`members: tuple[MediaObservationDelivery, ...]`；`ReadyBatch`与`FailedBatch`另包含owner-issued `revision`，`PendingBatch`与`TerminatedBatch`不携带可用于preflight的batch revision。`members`逐Asset保留原有delivery的`request`、`work_key`、`evidence_id`、work-level `evidence_set_id/revision`、lifecycle、result与typed failure；不得只保存聚合后的observation。
 
-batch的成员集合在订阅时冻结，必须恰好覆盖Program的unique dependency Asset集合；零dependency Program也通过同一batch入口提交空tuple并取得owner-issued empty batch，不得为单Asset或空Program保留第二快捷路径。所有成员的完整`MediaObservationScope`必须逐值相同，`FULL_SCAN`、target、location与cadence要求仍按每个request单独验证。
+这里的 declared scope 是 consumer 在创建 batch 时明确声明的 Asset 集合，不由 batch DTO 反推。Preview/Export 的 declared scope 才是 Program 的 unique dependency Asset 集合；Timeline 的 declared scope 只由 §19.5 定义为当前 Sequence 的全部 `MediaClip` Asset。batch的成员集合在订阅时冻结，必须恰好覆盖该请求声明的 consumer scope；空 scope 也通过同一batch入口提交空tuple并取得owner-issued empty batch，不得为单Asset或空scope保留第二快捷路径。所有成员的完整`MediaObservationScope`必须逐值相同，`FULL_SCAN`、target、location与cadence要求仍按每个request单独验证。
 
 owner按`MediaObservationWorkKey`去重和复用物理work；不同Asset只要work key相同，就共享一次物理观察，但在batch中保留每个Asset自己的member/request/result/provenance。不同work可以并行完成，完成顺序不影响成员排序或batch identity。consumer不能把多个单work delivery手工拼成batch。
 
@@ -1007,7 +1007,7 @@ owner按`MediaObservationWorkKey`去重和复用物理work；不同Asset只要wo
 
 ### 19.4 下游消费与原子实施范围
 
-Preview与Export都只消费同一个final `ReadyBatch | FailedBatch` DTO，并调用同一个纯`build_program_consumer_preflight_request`；两端不再分别接收delivery tuple、裸observation或自行发行set。构造后的`ProgramMediaEvidenceSet.set_id/revision`与`ConsumerPreflightCorrelation.media_observation_set_id/revision`逐值等于batch set/revision；每个`ProgramAssetEvidence`增加一个只读`observation_provenance`（work key、evidence id、work evidence set id、work revision），因此聚合不会丢失物理来源。capability evidence引用batch set/revision，不能引用某个Asset的work revision。
+Preview与Export都只消费同一个final `ReadyBatch | FailedBatch` DTO，并调用同一个纯`build_program_consumer_preflight_request`；两端不再分别接收delivery tuple、裸observation或自行发行set。这里的 Preview/Export 的 declared scope 正是 Program unique dependency Asset 集合；现有 Program Preflight 的 exact dependency coverage、builder 与 assembly 规则保持不变，Timeline scope 不进入该 builder/assembly。构造后的`ProgramMediaEvidenceSet.set_id/revision`与`ConsumerPreflightCorrelation.media_observation_set_id/revision`逐值等于batch set/revision；每个`ProgramAssetEvidence`增加一个只读`observation_provenance`（work key、evidence id、work evidence set id、work revision），因此聚合不会丢失物理来源。capability evidence引用batch set/revision，不能引用某个Asset的work revision。
 
 后继原子实施必须同时完成：
 
@@ -1017,6 +1017,21 @@ Preview与Export都只消费同一个final `ReadyBatch | FailedBatch` DTO，并�
 4. 测试覆盖：不同work独立work provenance但同一batch；相同work跨Asset只执行一次；单Asset与零Asset同一路线；READY+closed FAILED、全FAILED、worker failure；PENDING/取消/stale/close/late result；scope、project/source-context/runtime/consumer generation变化；batch revision发行与不可变性；取消batch不破坏共享work；Preview/Export相同batch DTO和相同common result；旧deliveries tuple、裸observation和混合batch provenance均被拒绝。
 
 001C1已将实际由media/preflight及直接Preview/Export adapter消费的batch/provenance名称同步到`__all__`和Package API Map；001C2已把app storage/Open接到唯一v0.4路线并删除Accept/legacy/opaque，001C3已把Qt真实runtime接到唯一owner batch路线并删除Qt旧调用方，001D1已完成当前artifact重建与聚焦跨domain测试，本批完整pytest自动门及正式`movix`入口人工复验均已通过，v0.4-only Media cutover = `Accepted`，结果已提交为`21c54e4`但`integration/expected-media-v04`尚未合并或发布。本证据只覆盖直接smoke子集，不扩写为完整Preview/Export/Product完成。
+
+### 19.5 Timeline-specific media observation consumer registration（`REVIEW-DESIGN-TIMELINE-RESOURCE-STATE-005B`，Accepted）
+
+本节为 Timeline 定义唯一的 declared scope：当前 Sequence 的全部 `MediaClip` 引用 Asset（按 Asset identity 去重）；该边界已由 `REVIEW-DESIGN-TIMELINE-RESOURCE-STATE-005B = Accepted` 正式接受。它不重开 §19.1–§19.4 的 Preview/Export Program batch 规则。它复用同一个 Workspace `MediaObservationOwner` 的物理 work owner 边界，但不复用 Preview/Export 的 Program dependency 集合、batch delivery、evidence set/revision 或 consumer correlation，也不改变 §18 的 final media DTO 矩阵。
+
+- Workspace `MediaObservationOwner` 是唯一物理 I/O/work owner，继续拥有 physical work、owner-issued evidence/provenance、typed delivery、subscription lifecycle、cancel/revoke、stale/closed/late-result 处理和 observation revision。Timeline consumer 不直接 probe、decode、读取 Project JSON 或创建第二 owner。
+- 每个标签的 Timeline consumer 观察当前 Sequence 的**全部 `MediaClip` 引用 Asset**，按 Asset identity 去重；相同 Asset 的观察结果再按 Clip-to-Asset 关联展开给每个引用它的 Clip。它不按 Preview/Export Program dependency 过滤，不按 viewport/visible range 过滤，也不把 filmstrip/waveform 请求当作观察集合。
+- app 只做纯 planning/classification，计算 Asset 集合、Clip-to-Asset 关联和 leaf 分类；`ui.viewmodel` 只把私有 Clip identity 映射为 opaque visual key；`ui.qt` 只管理每标签 consumer 生命周期、subscription/correlation/revoke 和 accepted envelope publication。三者都不拥有媒体真相、Project、history 或 Router。
+- owner 可以为多个精确 subscription 去重相同 physical work，但 Timeline 必须拥有自己的 subscription/correlation/acceptance gate；不能借用 Preview/Export 的结果或手工拼接其他 consumer 的 delivery。correlation 仅存在于 private Python envelope/acceptance gate；accepted envelope 只是不变的 runtime/view projection，不写 Project/history/dirty/revision，也不携带媒体 bytes/path、Core/Project object 或 raw exception。
+
+Timeline consumer 的 private Python correlation 至少覆盖 tab、session、runtime、runtime generation、Project/Sequence identity 与 revision、Clip-to-Asset scope、consumer generation，以及本 subscription 的 owner evidence/set identity 与 revision；它只用于 acceptance gate。scope、Clip/Asset/Stream binding、Project/source context、generation 或 owner identity 任一变化后，consumer 必须 revoke 当前接受权并丢弃迟到结果；`stale` 是丢弃门，不是 final media state，也不得下传 render leaf。
+
+Timeline resource visual 的 leaf vocabulary 固定为：`pending`、`match`、`unverified`、`changed`、`missing`、`offline`、`unsupported`、`observation_failed`；`unbound` 与 `binding_mismatch` 是附加 binding 词。`offline` 是对既有 typed unavailable reason 的可区分 leaf 投影，不新增 §18 final state；`unsupported` 仅投影现有 `AssetUnresolvedMedia` 或 typed source-observation failure 中明确的 unsupported reason，不从不存在的 Timeline capability source 推断；`observation_failed` 表示其他 observation/delivery failure，不伪造 `missing`、`unsupported` 或成功结果。`degraded` 只属于 renderer capability/state，`decode_failed` 延后至真实 decoder owner，`stale` 不得发布为 leaf 状态。
+
+当前 `005C` 实现已按本节原子条件完成：Timeline projection 为每个 `MediaClip` 提供唯一 resource visual，linked pair 的组合 cue 仅保留视觉语义，pair 不拥有 resource status 或媒体 feed。旧 pair resource 状态字段及其测试断言在当前 `src/tests` 扫描中为零命中；不得引入兼容字段、Preview/Export 借用、静态 placeholder 与 resource visual 双路线、fallback 或第二 feed。自动验证已通过，正式 Timeline 全状态 GUI 人工矩阵仍为 **DEFERRED**。
 
 ## 20. 001D4正式产品人工证据与已提交状态（Accepted）
 

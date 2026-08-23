@@ -83,6 +83,7 @@ from .export_panel import ExportPanel
 from .preview_panel import ReferencePreviewPanel
 from ._workspace_export import _WorkspaceExportRuntime, _stable_export_message
 from ._workspace_preview import _WorkspacePreviewRuntime
+from ._workspace_timeline_resource import _WorkspaceTimelineResourceRuntime
 from ._workspace_command_effect_executor import _WorkspaceCommandEffectExecutor
 from ._workspace_command_interaction import _WorkspaceCommandInteraction
 from ._workspace_program_settings import (
@@ -138,6 +139,7 @@ class _TabRuntime:
     preview_panel: ReferencePreviewPanel
     export_panel: ExportPanel
     program_settings_panel: _ProgramSettingsPanel
+    timeline_resource_runtime: _WorkspaceTimelineResourceRuntime | None = None
     preview_runtime: _WorkspacePreviewRuntime | None = None
     export_runtime: _WorkspaceExportRuntime | None = None
     drag_binding: _WorkspaceTimelineDragBinding | None = None
@@ -579,6 +581,8 @@ class WorkspaceWindow(QMainWindow):
                 )
                 if tab is None or identity_changed:
                     runtime.viewport_acceptance_open = False
+                    if runtime.timeline_resource_runtime is not None:
+                        runtime.timeline_resource_runtime.close()
                     runtime.render_owner.revoke()
                     runtime.view._revoke_render_envelope()
                     self._cancel_runtime_drag(runtime)
@@ -618,6 +622,8 @@ class WorkspaceWindow(QMainWindow):
                     self._tabs.insertTab(desired_index, runtime.page, "")
                 elif tab.project_revision != runtime.project_revision:
                     self._cancel_runtime_drag(runtime)
+                    if runtime.timeline_resource_runtime is not None:
+                        runtime.timeline_resource_runtime.revoke(stale=True)
                     self._project_program_settings(runtime, tab)
                     view_model = self._timeline_drag_owner.build_view_model(
                         tab_id=tab.tab_id,
@@ -645,6 +651,11 @@ class WorkspaceWindow(QMainWindow):
                         view_model=view_model,
                     ):
                         runtime.project_revision = tab.project_revision
+                        if runtime.timeline_resource_runtime is not None:
+                            runtime.timeline_resource_runtime.refresh_project(
+                                project,
+                                tab.project_revision,
+                            )
                 else:
                     project = None
                     path_changed = (
@@ -671,9 +682,16 @@ class WorkspaceWindow(QMainWindow):
                             tab.path,
                             tab.project_revision,
                         )
+                    if path_changed and runtime.timeline_resource_runtime is not None:
+                        runtime.timeline_resource_runtime.refresh_project(
+                            project or self._project_for_tab(tab),
+                            tab.project_revision,
+                        )
                 if tab.status.value != "ready":
                     runtime.viewport_acceptance_open = False
                     self._cancel_runtime_drag(runtime)
+                    if runtime.timeline_resource_runtime is not None:
+                        runtime.timeline_resource_runtime.revoke(stale=True)
                 current_index = self._tabs.indexOf(runtime.page)
                 if current_index != desired_index:
                     self._tabs.tabBar().moveTab(current_index, desired_index)
@@ -684,6 +702,7 @@ class WorkspaceWindow(QMainWindow):
             if state.current_tab_id is not None:
                 runtime = self._tabs_by_id[state.current_tab_id]
                 self._tabs.setCurrentWidget(runtime.page)
+            self._sync_timeline_resource_runtimes(state, live_tabs)
         finally:
             self._syncing_tabs = False
         self._project_actions(self._command_router.snapshot())
@@ -723,6 +742,37 @@ class WorkspaceWindow(QMainWindow):
                 self._page_host.setCurrentWidget(page)
                 if page is self._welcome_page:
                     self._welcome_page.focus_primary_action()
+
+    def _sync_timeline_resource_runtimes(
+        self,
+        state: WorkspaceState,
+        live_tabs: dict[str, ProjectTabState],
+    ) -> None:
+        current_tab = live_tabs.get(state.current_tab_id)
+        current_is_ready = (
+            current_tab is not None
+            and current_tab.status is ProjectTabStatus.READY
+        )
+        for runtime in self._tabs_by_id.values():
+            resource_runtime = runtime.timeline_resource_runtime
+            tab = live_tabs.get(runtime.tab_id)
+            owns_current_resource = (
+                current_is_ready
+                and tab is current_tab
+                and runtime.project_revision == current_tab.project_revision
+            )
+            if not owns_current_resource:
+                if (
+                    resource_runtime is not None
+                    and resource_runtime.is_active
+                ):
+                    resource_runtime.revoke(stale=True)
+                continue
+            if resource_runtime is not None and not resource_runtime.is_active:
+                resource_runtime.activate(
+                    self._project_for_tab(current_tab),
+                    current_tab.project_revision,
+                )
 
     def _create_tab_runtime(self, tab: ProjectTabState) -> _TabRuntime:
         page = QWidget(self._tabs)
@@ -870,6 +920,19 @@ class WorkspaceWindow(QMainWindow):
         )
         if not self._publish_timeline_render(runtime, tab, view_model=view_model):
             raise RuntimeError("Timeline render envelope publication failed")
+        runtime.timeline_resource_runtime = _WorkspaceTimelineResourceRuntime(
+            tab_id=tab.tab_id,
+            session_id=tab.session_id,
+            runtime_id=tab.runtime_id,
+            runtime_generation=tab.runtime_generation,
+            project=project,
+            project_revision=tab.project_revision,
+            session=session_owner,
+            render_owner=render_owner,
+            render_view=view,
+            observation_owner=self._workspace.media_observation_owner,
+            parent=page,
+        )
         return runtime
 
     def _apply_program_settings(
@@ -2791,15 +2854,19 @@ class WorkspaceWindow(QMainWindow):
         payload: object | None = None,
     ) -> str | None:
         message: str | None = None
+        display_error: object | None = None
         if result.operation_error is not None:
-            message = _product_owner_error_text(result.operation_error)
+            display_error = result.operation_error
+            message = _product_owner_error_text(display_error)
         elif result.owner_error is not None:
-            message = _product_owner_error_text(result.owner_error)
+            display_error = result.owner_error
+            message = _product_owner_error_text(display_error)
         elif (
             result.lifecycle_result is not None
             and result.lifecycle_result.error is not None
         ):
-            message = _product_owner_error_text(result.lifecycle_result.error)
+            display_error = result.lifecycle_result.error
+            message = _product_owner_error_text(display_error)
         elif result.continuation_rejection is not None:
             message = result.continuation_rejection.code.value
         elif result.command_rejection is not None:
@@ -2833,7 +2900,10 @@ class WorkspaceWindow(QMainWindow):
             affected_path = getattr(payload, "source", None)
         if affected_path is None:
             affected_path = getattr(payload, "target", None)
-        if isinstance(affected_path, Path):
+        if (
+            isinstance(affected_path, Path)
+            and getattr(display_error, "owner", None) != "project_format"
+        ):
             return f"{affected_path}: {message}"
         return message
 

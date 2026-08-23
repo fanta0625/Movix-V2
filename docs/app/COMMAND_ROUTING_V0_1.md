@@ -1,6 +1,12 @@
 # Movix Command Routing v0.1 契约
 
-> **当前行为与已接受后继目标：** 本文继续拥有现有单 Router、单 active document 的实际公开行为与测试证据。路线 B 的 Workspace Router、per-tab delegation 与 origin-bound continuation 目标由已接受的 [Workspace Lifecycle / Command Delegation v0.1](WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md) 承接；目标Contract已于2026-07-27经战略总对话复审接受，但当前代码尚未迁移，也不改变当前23项Router API。
+> **历史/被替代边界：** 本文保留旧单 Router、单 active document 路线的设计与迁移证据。当前 Workspace Router、per-tab delegation、origin-bound continuation 及其 owner/error result authority 由已接受的 [Workspace Lifecycle / Command Delegation v0.1](WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md) 承接；本文的旧 `CommandOwnerError` owner 闭集、错误映射和 result carrier 不再是当前运行或实施 oracle。
+
+> **REPAIR-DESIGN-WORKSPACE-PROJECT-FORMAT-COMMAND-ERROR-005E2D = Accepted：** Accepted 设计固定 `ProjectFormatError` 经 Workspace Command Router 结果投影时唯一使用 `owner="project_format"`，保留原始 `project_format_*` code 和既有安全用户文案；不得沿用本文旧 `core`/`document` 映射，也不得改映射为 `project_storage`。v0.1–v0.3、future schema 与 malformed Project 只做 typed 拒绝，不创建标签/session/reservation，不进入 fatal bridge。
+
+> **REPAIR-WORKSPACE-PROJECT-FORMAT-COMMAND-ERROR-005E2 = VERIFIED：** 已修复 `CommandOwnerError` 的八项闭集，现有 Project Format lifecycle mapping 可构造 `OWNER_ERROR`，并逐值保留七个 `project_format_*` code 与既有安全文案；详细决定、矩阵和实现记录见 [Workspace Lifecycle / Command Delegation v0.1](WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md) §27。集成未完成，不得合并或发布。
+
+> **REPAIR-WORKSPACE-PROJECT-FORMAT-UI-PATH-PRIVACY-005E2I = VERIFIED：** Qt Product Shell 仅对 typed `owner="project_format"` 移除 `affected_path` 前缀，其他 owner 的路径上下文保持不变；七个 code 的 UI 安全文案、完整路径和 raw 异常内容回归已通过。完整 Project Format GUI 隐私 smoke与 isolated Debug `reference_error` / `model_invalid` 检查仍为 **DEFERRED**。集成未完成，不得合并或发布。
 
 ## 1. 文档状态、范围与真实来源
 
@@ -228,7 +234,7 @@ class CommandRouter:
 
 ## 3. DTO、closed payload与result不变量
 
-所有上节dataclass均使用`frozen=True, slots=True`。共同校验固定为：bool字段拒绝整数；revision是非bool的非负整数；非空identity/code/owner必须是去除空白后仍非空的字符串；`Path`字段在构造时转换为`Path`并要求绝对路径；`details`只接受字符串pair并按key/value规范排序。`CommandOwnerError.owner`虽不增加独立enum，但只接受`router/document/core/editing/preview/export`六个固定值；`message`只用于诊断/呈现，行为不能解析它。
+所有上节dataclass均使用`frozen=True, slots=True`。共同校验固定为：bool字段拒绝整数；revision是非bool的非负整数；非空identity/code/owner必须是去除空白后仍非空的字符串；`Path`字段在构造时转换为`Path`并要求绝对路径；`details`只接受字符串pair并按key/value规范排序。`CommandOwnerError.owner`在本历史路线中只记录旧的`router/document/core/editing/preview/export`六值；该闭集已被当前 Workspace Contract §27 的 `workspace/project_session/project_format/project_storage/editing/preview/export/shell_effect` 闭集 supersede，不得据此实施当前 Router。`message`只用于诊断/呈现，行为不能解析它。
 
 payload的附加不变量固定为：
 
@@ -838,6 +844,8 @@ router内部结构化映射固定为：
 | `CommandExportPort` | `export` | port返回的稳定code/phase/details |
 
 `DocumentSessionError`固定映射为`code=error.code.value`、`message=error.message`、`phase=error.phase`。`details`先保留`error.details`；`error.cause_code`或`error.cause_path`非None时，再分别以稳定字符串pair `("cause_code", error.cause_code)`和`("cause_path", error.cause_path)`加入，最终仍由`CommandOwnerError`不变量规范排序。router不接收、保存或暴露原`ProjectStorageError`对象及其diagnostics；需要底层诊断时由DocumentSession异常链的`__cause__`保留。
+
+本文历史 mapping 不承载 Project Format。Accepted 目标中的 `ProjectFormatError` 只按 Workspace Contract §27 映射为 `CommandOwnerError(owner="project_format", code=error.code.value)`；`project_format_*` code 不得落入旧 `core`、`document` 或 `project_storage` 行，也不得新增直接 lifecycle-error carrier。当前源码已按 §27 完成闭集接线；该历史文档不再拥有该决定。
 
 `EditingError`固定映射`code=error.code`、`message=error.message`、`phase=None`、`details=()`。`CoreError`固定映射`code=error.code.value`、`message=error.message`、`phase=error.path`（缺失时为None）和原`error.details`，不自动加入`entity_id`。因`CommandOwnerError.details`只接受字符串pair，Core details中的字符串值保持原值，其他合法JSON值使用`json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)`转换为稳定紧凑JSON；最终pair顺序仍由`CommandOwnerError`不变量规范化。router不得从message反推code、phase、entity或恢复行为。
 

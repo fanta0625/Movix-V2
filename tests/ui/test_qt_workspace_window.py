@@ -814,6 +814,36 @@ def test_workspace_window_binds_runtime_workspace_observer_once(tmp_path: Path) 
         ("project_storage", "document_write_failed", "The project could not be saved."),
         ("project_format", "project_format_invalid_json", "The project file is invalid."),
         (
+            "project_format",
+            "project_format_unsupported_schema",
+            "The project file uses an unsupported schema.",
+        ),
+        (
+            "project_format",
+            "project_format_missing_field",
+            "The project file format is invalid.",
+        ),
+        (
+            "project_format",
+            "project_format_unknown_field",
+            "The project file format is invalid.",
+        ),
+        (
+            "project_format",
+            "project_format_invalid_field",
+            "The project file format is invalid.",
+        ),
+        (
+            "project_format",
+            "project_format_reference_error",
+            "The project file references unavailable data.",
+        ),
+        (
+            "project_format",
+            "project_format_model_invalid",
+            "The project file contains invalid project data.",
+        ),
+        (
             "project_session",
             "project_session_publication_plan_mismatch",
             "The project publication plan is no longer valid.",
@@ -832,7 +862,7 @@ def test_workspace_command_ui_maps_owner_code_without_raw_message(
     tmp_path: Path,
 ) -> None:
     app = _app()
-    from movix.app import CommandId
+    from movix.app import CommandId, CommandOwnerError
     from movix.app.project_session import (
         ProjectSessionError,
         ProjectSessionErrorCode,
@@ -886,10 +916,14 @@ def test_workspace_command_ui_maps_owner_code_without_raw_message(
             operation_error = None
             owner_error = None
     elif owner == "project_format":
-        error = ProjectFormatError(ProjectFormatErrorCode.INVALID_JSON, raw, path=str(path))
+        error = ProjectFormatError(
+            ProjectFormatErrorCode(code),
+            raw,
+            path=str(path),
+        )
         lifecycle_result = SimpleNamespace(error=error)
         operation_error = None
-        owner_error = None
+        owner_error = CommandOwnerError(owner, code, raw, phase="lifecycle")
     else:
         error = ProjectSessionError(
             ProjectSessionErrorCode.PUBLICATION_PLAN_MISMATCH,
@@ -916,11 +950,14 @@ def test_workspace_command_ui_maps_owner_code_without_raw_message(
         payload=SimpleNamespace(path=path),
     )
 
-    assert message == f"{path}: {expected}"
+    if owner == "project_format":
+        assert message == expected
+    else:
+        assert message == f"{path}: {expected}"
+        assert str(path) in message
     assert "RAW_OWNER_MESSAGE" not in message
     assert "OWNER_TOKEN" not in message
     assert "WIN32_PROVIDER" not in message
-    assert str(path) in message
     _dispose_window(window, app)
 
 
@@ -1604,6 +1641,13 @@ def test_preview_seek_callback_projects_accepted_video_time_to_timeline(
     b_observation_before_stale = preview_b.observe_preview()
     b_envelope_before_stale = runtime_b.render_owner.envelope
     window.tab_widget.setCurrentWidget(runtime_b.page)
+    b_pending_envelope = runtime_b.render_owner.envelope
+    assert b_pending_envelope is not None
+    assert b_pending_envelope is not b_envelope_before_stale
+    assert {
+        visual.token
+        for visual in b_pending_envelope.snapshot.resource_visuals
+    } == {"pending"}
     app.processEvents()
 
     runtime_a.preview_panel.seek_requested.emit(Time.seconds(2))
@@ -1624,13 +1668,216 @@ def test_preview_seek_callback_projects_accepted_video_time_to_timeline(
     assert preview_b.observe_preview().runtime_generation == (
         b_observation_before_stale.runtime_generation
     )
-    assert runtime_b.render_owner.envelope is b_envelope_before_stale
+    assert runtime_b.render_owner.envelope is not b_envelope_before_stale
     stale_after = session_a.observe()
     assert create_project_semantic_snapshot(stale_after.project) == before_project
     assert stale_after.editing.history == before.editing.history
     assert stale_after.state.project_revision == before.state.project_revision
     assert stale_after.state.is_dirty == before.state.is_dirty
     assert runtime_a.project_revision == before.state.project_revision
+    _dispose_window(window, app)
+
+
+@pytest.mark.parametrize("transition", ("new", "open"))
+def test_timeline_resource_state_follows_new_and_open_current_tab(
+    tmp_path: Path,
+    transition: str,
+) -> None:
+    app = _app()
+    from movix.core import FrameRate, ProgramCanvas, ProgramSettings
+    from movix.ui.qt import WorkspaceWindow
+
+    settings = ProgramSettings(
+        FrameRate(25),
+        ProgramCanvas(1_920, 1_080, Fraction(1, 1)),
+    )
+    window = WorkspaceWindow()
+    path_a = _media_ready_video_compiled_path(
+        tmp_path / "resource-state-a.movix",
+        project_id="project-resource-state-a",
+        sequence_id="sequence-resource-state-a",
+        program_settings=settings,
+    )
+    path_b = _media_ready_video_compiled_path(
+        tmp_path / "resource-state-b.movix",
+        project_id="project-resource-state-b",
+        sequence_id="sequence-resource-state-b",
+        program_settings=settings,
+    )
+    opened = window.open_project(path_a)
+    assert opened is not None and opened.status.value == "committed"
+    tab_a = window.workspace.observe().tabs[0]
+    runtime_a = window._tabs_by_id[tab_a.tab_id]
+
+    if transition == "new":
+        result = window.new_project(
+            (tmp_path / "resource-state-new.movix").resolve()
+        )
+    else:
+        result = window.open_project(path_b)
+    assert result is not None and result.status.value == "committed"
+
+    state = window.workspace.observe()
+    assert len(state.tabs) == 2
+    assert state.current_tab_id == state.tabs[1].tab_id
+    runtime_b = window._tabs_by_id[state.tabs[1].tab_id]
+    resource_a = runtime_a.timeline_resource_runtime
+    resource_b = runtime_b.timeline_resource_runtime
+    assert resource_a is not None and resource_b is not None
+    assert not resource_a.is_active
+    assert resource_a.subscription is None
+    assert resource_a.accepted_evidence is None
+    assert resource_b.is_active
+    assert resource_b.plan is not None
+    assert sum(
+        int(
+            runtime.timeline_resource_runtime is not None
+            and runtime.timeline_resource_runtime.is_active
+        )
+        for runtime in window._tabs_by_id.values()
+    ) == 1
+    _dispose_window(window, app)
+
+
+def test_timeline_resource_successor_reactivates_once_after_current_close(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app = _app()
+    from movix.core import FrameRate, ProgramCanvas, ProgramSettings
+    from movix.ui.qt import WorkspaceWindow
+    from movix.ui.qt import _workspace_timeline_resource as resource_module
+
+    settings = ProgramSettings(
+        FrameRate(25),
+        ProgramCanvas(1_920, 1_080, Fraction(1, 1)),
+    )
+    original_activate = resource_module._WorkspaceTimelineResourceRuntime.activate
+    activations: list[str] = []
+
+    def record_activate(runtime, project, project_revision):
+        activations.append(runtime._tab_id)
+        return original_activate(runtime, project, project_revision)
+
+    monkeypatch.setattr(
+        resource_module._WorkspaceTimelineResourceRuntime,
+        "activate",
+        record_activate,
+    )
+    window = WorkspaceWindow()
+    for name in ("a", "b"):
+        path = _media_ready_video_compiled_path(
+            tmp_path / f"resource-close-{name}.movix",
+            project_id=f"project-resource-close-{name}",
+            sequence_id=f"sequence-resource-close-{name}",
+            program_settings=settings,
+        )
+        opened = window.open_project(path)
+        assert opened is not None and opened.status.value == "committed"
+
+    tab_a, tab_b = window.workspace.observe().tabs
+    runtime_a = window._tabs_by_id[tab_a.tab_id]
+    runtime_b = window._tabs_by_id[tab_b.tab_id]
+    resource_a = runtime_a.timeline_resource_runtime
+    resource_b = runtime_b.timeline_resource_runtime
+    assert resource_a is not None and resource_b is not None
+    window.tab_widget.setCurrentWidget(runtime_a.page)
+    app.processEvents()
+    assert window.workspace.observe().current_tab_id == tab_a.tab_id
+    assert resource_a.is_active
+    assert not resource_b.is_active
+    activations.clear()
+
+    assert window.close_current()
+    _wait_until(lambda: tab_a.tab_id not in window._tabs_by_id)
+    _wait_until(lambda: resource_b.accepted_evidence is not None)
+    assert activations == [tab_b.tab_id]
+    assert window.workspace.observe().current_tab_id == tab_b.tab_id
+    assert resource_b.is_active
+    assert resource_b.subscription is None
+    assert resource_a.is_closed
+    assert window.workspace.media_observation_owner.active_batch_count == 0
+    assert sum(
+        int(
+            runtime.timeline_resource_runtime is not None
+            and runtime.timeline_resource_runtime.is_active
+        )
+        for runtime in window._tabs_by_id.values()
+    ) == 1
+    _dispose_window(window, app)
+
+
+def test_timeline_resource_late_old_delivery_cannot_reactivate_closed_scope(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app = _app()
+    from movix.core import FrameRate, ProgramCanvas, ProgramSettings
+    from movix.ui.qt import WorkspaceWindow
+    from movix.ui.qt import _workspace_timeline_resource as resource_module
+
+    original_accept = (
+        resource_module._WorkspaceTimelineResourceRuntime._accept_delivery
+    )
+    held: list[tuple[object, object]] = []
+    hold_initial = True
+
+    def hold_initial_delivery(runtime, delivery):
+        if hold_initial:
+            held.append((runtime, delivery))
+            return
+        original_accept(runtime, delivery)
+
+    monkeypatch.setattr(
+        resource_module._WorkspaceTimelineResourceRuntime,
+        "_accept_delivery",
+        hold_initial_delivery,
+    )
+    settings = ProgramSettings(
+        FrameRate(25),
+        ProgramCanvas(1_920, 1_080, Fraction(1, 1)),
+    )
+    window = WorkspaceWindow()
+    path_a = _media_ready_video_compiled_path(
+        tmp_path / "resource-late-a.movix",
+        project_id="project-resource-late-a",
+        sequence_id="sequence-resource-late-a",
+        program_settings=settings,
+    )
+    path_b = _media_ready_video_compiled_path(
+        tmp_path / "resource-late-b.movix",
+        project_id="project-resource-late-b",
+        sequence_id="sequence-resource-late-b",
+        program_settings=settings,
+    )
+    opened = window.open_project(path_a)
+    assert opened is not None and opened.status.value == "committed"
+    _wait_until(lambda: len(held) == 1)
+    tab_a = window.workspace.observe().tabs[0]
+    runtime_a = window._tabs_by_id[tab_a.tab_id]
+    resource_a = runtime_a.timeline_resource_runtime
+    assert resource_a is not None and resource_a.subscription is not None
+    hold_initial = False
+
+    opened = window.open_project(path_b)
+    assert opened is not None and opened.status.value == "committed"
+    tab_b = window.workspace.observe().tabs[1]
+    runtime_b = window._tabs_by_id[tab_b.tab_id]
+    resource_b = runtime_b.timeline_resource_runtime
+    assert resource_b is not None
+    _wait_until(lambda: resource_b.accepted_evidence is not None)
+    before_late = runtime_b.render_owner.envelope
+    assert before_late is not None
+    assert not resource_a.is_active
+    assert resource_a.subscription is None
+
+    late_runtime, late_delivery = held[0]
+    original_accept(late_runtime, late_delivery)
+    app.processEvents()
+
+    assert resource_a.accepted_evidence is None
+    assert runtime_b.render_owner.envelope is before_late
+    assert window.workspace.observe().current_tab_id == tab_b.tab_id
     _dispose_window(window, app)
 
 

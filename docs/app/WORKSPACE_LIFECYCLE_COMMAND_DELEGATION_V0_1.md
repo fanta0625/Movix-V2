@@ -2203,7 +2203,7 @@ WorkspaceCommandResult(
 )
 ```
 
-桥接validation固定为：path必须absolute且规范化；Export target必须`.mp4`，bool拒绝`0/1`；dialog/effect的`origin.command_id`必须属于其kind允许的registry行。四个target dialog不带`lifecycle_result`；`WORKSPACE_LIFECYCLE`必须带同origin、status为PENDING的已接受lifecycle result且不带`suggested_path`。`CommandShellEffect.effect_id`必须是Router为该exact `origin.invocation_id + command_id + purpose`新生成且不复用的identity；panel effect只带`target_visible`并要求exact target origin，Open Output只带exact origin与absolute `output_path`，theme/About/Close Application是global且不带二者，Close Application只可在fresh Workspace `CLOSED`后产生。`CommandOwnerError.owner`闭集为`workspace/project_session/project_storage/editing/preview/export/shell_effect`，`code`非空且是owner typed code的原值，Qt不得解析`message`；details冻结、key唯一且顺序稳定。
+桥接validation固定为：path必须absolute且规范化；Export target必须`.mp4`，bool拒绝`0/1`；dialog/effect的`origin.command_id`必须属于其kind允许的registry行。四个target dialog不带`lifecycle_result`；`WORKSPACE_LIFECYCLE`必须带同origin、status为PENDING的已接受lifecycle result且不带`suggested_path`。`CommandShellEffect.effect_id`必须是Router为该exact `origin.invocation_id + command_id + purpose`新生成且不复用的identity；panel effect只带`target_visible`并要求exact target origin，Open Output只带exact origin与absolute `output_path`，theme/About/Close Application是global且不带二者，Close Application只可在fresh Workspace `CLOSED`后产生。`CommandOwnerError.owner`闭集为`workspace/project_session/project_format/project_storage/editing/preview/export/shell_effect`，`code`非空且是owner typed code的原值，Qt不得解析`message`；details冻结、key唯一且顺序稳定。
 
 `WorkspaceCommandPending`的两个identity槽互斥：`LIFECYCLE_DECISION/LIFECYCLE_CHILD_TERMINAL`必须且只带`operation_id`；`EXPORT_JOB`必须且只带`job_id`。identity必须与同一result的lifecycle result或exact origin Export observation逐值相等。它不拥有进度、terminal或retry truth，只把本次command result关联到已有owner。
 
@@ -2940,3 +2940,128 @@ Local Diagnostics Runtime §31 的两个 family 闭集与拒绝规则保持不�
 本节记录对既有Accepted边界的bugfix，不建立新的Product决定：Open的source资格由绝对现有普通文件与唯一v0.4 reader共同判定，不把New/Save As的规范`.movix`输出后缀规则前置到Open。因而仓库正式smoke使用的`*.movix.json`只要内容是`movix.project.v0.4`即可打开；v0.1-v0.3、future schema与malformed JSON仍按既有typed `ProjectFormatError`拒绝，不建立legacy reader、migration或fallback。New与Save As仍要求规范`.movix`目标。
 
 Workspace在调用物理path identity port前先校验路径参数；非`Path`、相对路径或规范写入目标后缀错误使用既有`workspace_path_invalid`。`workspace_path_identity_unavailable`只表示物理identity inspection确实无法完成，不能再承载参数或Open后缀校验错误。该修复不改变重复路径、reservation、ProjectSession、history、dirty、revision、command Router、Diagnostics owner或公开API。
+
+## 27. REPAIR-DESIGN-WORKSPACE-PROJECT-FORMAT-COMMAND-ERROR-005E2D（Accepted，2026-08-22）
+
+本节是对既有 Product、ADR 与 Workspace Command Contract 冲突的最小收口，不建立新的产品场景、Project schema、migration policy 或公共 API。`REPAIR-DESIGN-WORKSPACE-PROJECT-FORMAT-COMMAND-ERROR-005E2D = Accepted`（2026-08-22）。本次接受只登记本节已有决定，不授权源码、测试、提交或发布；集成未完成，不得合并或发布。
+
+### 27.1 目标、锚点与范围
+
+**VERIFIED** 直接锚点如下：
+
+- [Workspace / Project Requirements](../product/WORKSPACE_PROJECT_REQUIREMENTS_V0_1.md) §1、§4.2 与 `WP-SC-001`、`WP-SC-002`：Open 的取消/失败不得创建标签，成功才进入 Editor；多标签 Open 失败不得替换原标签或页面。
+- [ADR-0006](../adr/0006-pre-release-breaking-cutover-compatibility-policy.md)：首次正式发布前只接受当前 v0.4 路线；v0.1–v0.3、future schema、fixture、example 与 smoke 不形成兼容义务；不保留 reader、migration、fallback 或双路线。
+- 本 Contract §13.2.1、§23、§25、§26：`WorkspaceCommandResult` 已有 typed owner-error 分支；Project Format 已是 Open loading 的 typed failure；Diagnostics 的 `workspace_operation_failure` 已覆盖 Project Format code，unknown fatal 仍走独立 fatal bridge。
+
+本次目标是让同一个 `ProjectFormatError` 在 Workspace Command Router 结果中只有一个 owner、一个 code 投影和一套安全用户文案。非目标是修改 `ProjectFormatError` 类型或 code enum、Core reader、Project JSON、ProjectStorage、Workspace lifecycle、Diagnostics runtime、公共导出、API Map 或 Qt 业务路径。
+
+### 27.2 唯一 owner 与投影不变量
+
+**Accepted** 唯一 command-result owner 为 `project_format`。`ProjectFormatError` 类型和 `ProjectFormatErrorCode` 仍由 Project format/Core 领域拥有；本节只固定它穿过 Workspace Command Router 时的 owner 名称，不把 Core 类型 owner 改成 command result owner。
+
+`CommandOwnerError.owner` 的当前闭集准确为：
+
+```text
+workspace
+project_session
+project_format
+project_storage
+editing
+preview
+export
+shell_effect
+```
+
+Project Format 的唯一映射固定为：
+
+```text
+owner = "project_format"
+code  = ProjectFormatError.code.value  # 原始 project_format_* 值，逐值保留
+phase = "lifecycle"                    # command projection phase
+```
+
+Router 不从 `message` 推断 code、owner、phase 或恢复动作。用户展示继续只使用既有 owner/code 安全文案表；不向普通 UI 透传原始异常消息、JSON 内容、完整路径、entity id、cause 或 details。`WorkspaceLifecycleResult.error` 仍保留原始 typed `ProjectFormatError`，`WorkspaceCommandResult` 不增加直接携带该异常的新字段或第二 terminal error carrier。
+
+### 27.3 候选比较与决定
+
+| 候选 | owner/result 形状 | Product、依赖与长期影响 | 失败/隐私/验证影响 | 结论 |
+| --- | --- | --- | --- | --- |
+| 1. 增加 `project_format` owner | 在既有 `CommandOwnerError.owner` 闭集中增加一个值；`WorkspaceCommandResult` 继续使用既有 `OWNER_ERROR` 分支 | 与 `ProjectFormatError` 的 `project_format_*` code、Open loading owner 和 Diagnostics row 一致；不新增 DTO、schema、reader 或依赖；可原子删除当前构造阻塞 | 保留既有安全 owner/code 文案、`workspace_operation_failure` 和 non-fatal 语义；只需补 owner 闭集与回归 | **推荐；Accepted** |
+| 2. 改造 command result 直接携带 terminal lifecycle error | 新增或扩大 result 的直接 lifecycle-error carrier，绕过 `CommandOwnerError` 投影 | 会与现有 `lifecycle_result.error`、`owner_error` 和 closed result matrix 重复承载同一失败；扩大公共 DTO/Contract/API 测试面，制造第二错误路径 | Qt/consumer 必须再判断异常类型，容易绕过 owner/code 安全文案和 Diagnostics correlation；需同步更多文件，超出本修复 | **拒绝** |
+| 3. 映射为 `project_storage` | 继续使用现有 storage owner | Project format validation 不是文件访问、path identity、publication 或 write failure；`project_format_*` code 与 `project_storage` owner 不一致，会把内容/schema拒绝混入 I/O 错误 | 破坏错误矩阵、fatal/Diagnostics owner 语义和恢复文案；将来无法按 code prefix 做唯一路由 | **拒绝** |
+
+方案 1 放弃了“直接携带任意领域异常”的表达自由，但保留了原始 lifecycle typed error 和 exact `project_format_*` code；这是当前 closed result、单一 user projection 和 ADR-0006 v0.4-only policy 的必要取舍。
+
+### 27.4 Project Format 失败、恢复与隐私矩阵
+
+#### 27.4.1 code 与安全用户文案
+
+以下表是当前 `ProjectFormatErrorCode` 到 Router code 与现有安全用户文案的一对一 oracle；任何新增 code 必须先修订本 Contract，不得使用前缀猜测或 raw message fallback。
+
+| 输入/失败类别 | typed code | `CommandOwnerError.owner` | 现有安全用户文案 |
+| --- | --- | --- | --- |
+| invalid JSON | `project_format_invalid_json` | `project_format` | `The project file is invalid.` |
+| v0.1–v0.3 或 future schema | `project_format_unsupported_schema` | `project_format` | `The project file uses an unsupported schema.` |
+| schema 缺失 | `project_format_missing_field` | `project_format` | `The project file format is invalid.` |
+| schema 类型或字段值错误 | `project_format_invalid_field` | `project_format` | `The project file format is invalid.` |
+| 未知字段 | `project_format_unknown_field` | `project_format` | `The project file format is invalid.` |
+| reference 不可用 | `project_format_reference_error` | `project_format` | `The project file references unavailable data.` |
+| Project model 无效 | `project_format_model_invalid` | `project_format` | `The project file contains invalid project data.` |
+
+`code` 必须逐值保留上述字符串；不得改写为 `unsupported_schema`、`invalid_json`、`project_storage/*`、`core/*` 或 generic `operation_failed`。安全文案由 owner/code 闭集选择，未知 typed code 使用既有安全未知兜底，不显示 `ProjectFormatError.message`。
+
+#### 27.4.2 正常、失败、取消、降级与隐私
+
+| 状态 | Workspace lifecycle / Router 结果 | Project、标签、reservation、revision | 恢复与用户可见行为 | Diagnostics / 隐私 |
+| --- | --- | --- | --- | --- |
+| 正常 | 合法 v0.4 Open 沿用既有成功结果；不生成 `CommandOwnerError` | 只有成功 commit 后才创建/聚焦标签、session、持久 path reservation 并推进既有 revision；本修复不改变成功路径 | 进入 Editor，现有标签隔离与安全状态文案不变 | 不建立 Project Format failure observation |
+| 失败 | Workspace 返回 `REJECTED + ProjectFormatError`；Router 投影为 `OWNER_ERROR + CommandOwnerError(project_format, exact project_format_*, safe text)` | 不创建或保留失败标签/session/reservation；任何内部临时 identity reservation 必须在返回前释放；Project/history/dirty/current/page/revision 不变 | 用户可修正文件后重新 Open；不自动迁移、不覆盖、不重试旧 token、不退出应用 | 只允许既有 `workspace_operation_failure`，owner=`project_format`、phase=`loading`、command=`document.open`；不进入 `workspace_caught_exception` 或 fatal bridge |
+| 取消 | 文件选择或既有 Open dialog 取消仍是 typed cancel；不伪装成 Project Format failure | 零标签/session/reservation/Project/history/dirty/revision 副作用 | 留在原页面/原当前标签；用户可再次 Open | 普通 cancel 不建立 Project Format 或 fatal observation |
+| 降级/不支持 | v0.1–v0.3、future schema 和 malformed Project 只做 typed 拒绝；不提供 legacy reader、migration、schema selector、fallback 或 `project_storage` 重映射 | 同失败行；不得创建第二 product path 或兼容 owner | 用户需选择合法 v0.4 Project 或返回；应用保持可继续工作 | 仍按 exact typed code 记录受限 operation failure，不扩大 fatal/Debug family |
+| 隐私 | UI 只显示上表安全文案；`CommandOwnerError.message` 不作为恢复 oracle | 不把原始 JSON、内容、credentials、完整本机路径或异常链写入 Project、history 或 command DTO | 仅提供 Open/返回/重新选择等既有动作，不暴露内部 owner 细节 | Debug 继续服从 [Local Diagnostics Runtime](LOCAL_DIAGNOSTICS_RUNTIME_V0_1.md) §31 的过滤与闭集；typed Project Format 失败不记录 raw message，不触发终止 |
+
+失败发生在 Open loading 的 ProjectSession/tab commit 之前。若实现为取得物理 identity 而短暂建立内部 admission reservation，它不是失败结果的 Workspace reservation；必须在 typed result 发布前释放，失败后不得留下可查询或可重用的 reservation。
+
+`ProjectFormatError` 是正常 typed operation failure，不是 unknown fatal。fatal bridge 只处理既有 unknown uncaught exception；Project Format failure 不写 fatal terminal record、不调用应用退出、不把 Workspace 置为 `CLOSED`，并保留用户返回/重新 Open 的恢复入口。
+
+### 27.5 REPAIR-WORKSPACE-PROJECT-FORMAT-COMMAND-ERROR-005E2（VERIFIED；实现历史收口）
+
+`REPAIR-WORKSPACE-PROJECT-FORMAT-COMMAND-ERROR-005E2 = VERIFIED`。本节登记 `005E2D` 已接受决定的实现结果：`CommandOwnerError` 接受且只接受 §27.2 的八项闭集，`ProjectFormatError` 映射为 `owner="project_format"`，七个 `project_format_*` code 逐值保留，既有 owner/code 安全文案表继续作为用户投影。原先 projection construction boundary 的 fatal 是已修复的历史缺陷，不是当前运行状态；当前失败保持 typed、non-fatal，不进入 fatal terminal record。
+
+单一目标：修复 `CommandOwnerError` 闭集，使现有 Project Format lifecycle mapping 能构造并按 §27.2–§27.4 投影；不扩大 result/API/schema/reader/migration/Diagnostics owner。
+
+精确允许修改文件：
+
+```text
+src/movix/app/workspace_commands.py
+tests/app/test_workspace_commands.py
+tests/app/test_workspace_native_cutover.py
+```
+
+其中源码只允许修改 `workspace_commands.py`；两个测试文件是允许新增/修改回归的完整测试范围。`tests/app/test_local_diagnostics_runtime.py` 可作为只读回归运行，但不在本实现任务的修改范围内。禁止修改 `workspace.py`、Core Project reader/codec、`project_storage.py`、Application Entry、Qt source、公共 `__all__`、API Map、Project JSON、migration/fallback 或日志 runtime。
+
+聚焦自动验证必须覆盖：
+
+1. `CommandOwnerError` 接受且只接受 §27.2 闭集；七个 `project_format_*` code 保持逐值映射，message 仍由既有 owner/code 安全表投影。
+2. Open 对 v0.1–v0.3、future schema、invalid JSON、missing schema、schema type/field error 以及其余 malformed v0.4 Project 返回 exact typed rejection；Router 结果为 `OWNER_ERROR`，owner 为 `project_format`，无 raw message parsing。
+3. 每个失败向量都证明无新增/替换/残留 tab、ProjectSession、Workspace path reservation、Project/history/dirty/current/page/revision；valid v0.4 Open 的既有成功回归保持通过。
+4. Diagnostics observer 只得到 `workspace_operation_failure` 的 `project_format`/exact code/`loading` projection；不生成 `workspace_caught_exception`、fatal terminal projection、应用退出或 `Workspace CLOSED`。
+5. 通过 `python -m pytest tests/app/test_workspace_commands.py tests/app/test_workspace_native_cutover.py`，并运行相关 `tests/app/test_local_diagnostics_runtime.py` 回归；同时执行 `git diff --check` 与旧路线/owner 映射扫描。
+
+正式 GUI 验收门必须在自动测试后使用真实产品入口，不得用临时窗口、offscreen harness 或 examples 替代：
+
+```powershell
+movix
+movix PATH_TO_PROJECT
+movix --debug PATH_TO_PROJECT
+```
+
+使用一个合法 v0.4 Project 和上述每类失败输入，检查 Open/启动路径在正式 `QMainWindow` 中显示对应安全文案；失败不新增或替换标签、不留下 session/reservation，原 Welcome/Editor 与当前标签保持不变，进程不退出且控制台无 fatal traceback。随后用合法 v0.4 Project 成功进入 Editor；`--debug` 只出现既有 typed `workspace_operation_failure`（owner/code/loading）投影，不出现 fatal terminal projection。若 PySide6、正式 `movix` 入口或 Windows smoke 不可用，任务停止并回流，不以 offscreen 通过替代人工门。
+
+实现一旦需要修改上述允许范围之外的源码、错误 result shape、日志 runtime、Project reader/schema、migration/fallback 或第二 owner，必须停止并重新进入战略复审；不得以兼容字段、双映射、fallback 或 raw message 路径绕过本节决定。
+
+### 27.6 REPAIR-WORKSPACE-PROJECT-FORMAT-UI-PATH-PRIVACY-005E2I（VERIFIED；UI 实现历史收口）
+
+`REPAIR-WORKSPACE-PROJECT-FORMAT-UI-PATH-PRIVACY-005E2I = VERIFIED`。本批只在 Qt Product Shell 的 command-result message projection 与对应 UI 回归中收口隐私边界：当且仅当 typed `CommandOwnerError.owner == "project_format"` 时，UI 不拼接 `affected_path`；安全文案仍按 owner/code 选择，绝不从 raw message、异常文本或路径字符串推断 owner/code。其他 owner 的既有路径上下文保持不变。
+
+当前自动证据包括 UI workspace window 聚焦回归、Workspace command/diagnostics 回归、全量 `2450 passed, 1 skipped, 27 warnings`、`compileall` 与 `git diff --check`。完整 Project Format GUI 隐私 smoke、isolated Debug `reference_error` / `model_invalid` 和正式 Timeline 全状态人工矩阵继续 **DEFERRED**；本节不改变 §27.2–§27.4 的 owner、code、状态、副作用、公共 API、schema、reader 或 migration 语义。集成未完成，不得合并或发布。

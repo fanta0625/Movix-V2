@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib.util
+import re
 from pathlib import Path
 
 import pytest
@@ -37,6 +38,7 @@ def test_qt_preview_boundary_does_not_resolve_or_map_source_time() -> None:
         not in {
             "audio_playback.py",
             "command_actions.py",
+            "_workspace_timeline_resource.py",
         }
     )
 
@@ -45,7 +47,7 @@ def test_qt_preview_boundary_does_not_resolve_or_map_source_time() -> None:
     visible_reads = {
         line.strip()
         for line in source.splitlines()
-        if ".visible" in line
+        if re.search(r"\.visible(?![A-Za-z0-9_])", line)
     }
     assert visible_reads == {
         "action.setVisible(state.visible)",

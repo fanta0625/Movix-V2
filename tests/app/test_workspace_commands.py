@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import copy
 import inspect
+import json
 from fractions import Fraction
 from pathlib import Path
 from threading import Event, Thread
@@ -59,6 +61,8 @@ from movix.core import (
     ProgramCanvas,
     ProgramSettings,
     ProjectDocumentContext,
+    ProjectFormatError,
+    ProjectFormatErrorCode,
     target_project_to_v04_bytes,
 )
 from movix.editing import (
@@ -114,6 +118,33 @@ COMMAND_PUBLIC_API = (
     "WorkspaceContinuationRejection",
     "WorkspaceCommandRouter",
 )
+
+
+_COMMAND_OWNER_CLOSED_SET = (
+    "workspace",
+    "project_session",
+    "project_format",
+    "project_storage",
+    "editing",
+    "preview",
+    "export",
+    "shell_effect",
+)
+_PROJECT_FORMAT_SAFE_MESSAGES = {
+    ProjectFormatErrorCode.INVALID_JSON: "The project file is invalid.",
+    ProjectFormatErrorCode.UNSUPPORTED_SCHEMA: (
+        "The project file uses an unsupported schema."
+    ),
+    ProjectFormatErrorCode.MISSING_FIELD: "The project file format is invalid.",
+    ProjectFormatErrorCode.UNKNOWN_FIELD: "The project file format is invalid.",
+    ProjectFormatErrorCode.INVALID_FIELD: "The project file format is invalid.",
+    ProjectFormatErrorCode.REFERENCE_ERROR: (
+        "The project file references unavailable data."
+    ),
+    ProjectFormatErrorCode.MODEL_INVALID: (
+        "The project file contains invalid project data."
+    ),
+}
 
 
 def _settings(width: int = 1_920) -> ProgramSettings:
@@ -192,6 +223,50 @@ def _open_compiled(router: WorkspaceCommandRouter, target: Path) -> None:
         ),
     )
     assert result.status is CommandResultStatus.EXECUTED
+
+
+def _compiled_v04_bytes(target: Path) -> bytes:
+    context = ProjectDocumentContext(
+        MediaPathFlavor.WINDOWS,
+        str(target.resolve()).replace("\\", "/"),
+    )
+    project = compile_simple_plan(
+        make_plan(),
+        sequence_id="sequence-main",
+        sequence_name="Program",
+        program_settings=_settings(),
+        project_document_context=context,
+    )
+    return target_project_to_v04_bytes(project, target_context=context)
+
+
+def _project_format_open_content(target: Path, case_name: str) -> str:
+    schemas = {
+        "legacy_v0.1": "movix.project.v0.1",
+        "legacy_v0.2": "movix.project.v0.2",
+        "legacy_v0.3": "movix.project.v0.3",
+        "future_v0.5": "movix.project.v0.5",
+    }
+    if case_name in schemas:
+        return json.dumps({"schema": schemas[case_name]})
+    if case_name == "invalid_json":
+        return "not-json {"
+    if case_name == "missing_schema":
+        return json.dumps({"id": "missing-schema"})
+    if case_name == "schema_type":
+        return json.dumps({"schema": 42})
+
+    document = json.loads(_compiled_v04_bytes(target))
+    if case_name == "unknown_field":
+        document["unexpected"] = True
+    elif case_name == "reference_error":
+        document["sequence"]["timeline_id"] = "missing-timeline"
+    elif case_name == "model_invalid":
+        items = document["timeline"]["tracks"][0]["items"]
+        items.append(copy.deepcopy(items[0]))
+    else:
+        raise AssertionError(f"unknown project format case: {case_name}")
+    return json.dumps(document)
 
 
 def _begin_timeline_drag(
@@ -1073,6 +1148,157 @@ def test_command_public_api_is_exact_and_package_root_is_unique() -> None:
     for name in COMMAND_PUBLIC_API:
         assert getattr(app, name) is getattr(command_module, name)
     assert not hasattr(command_module, "CommandStateCoordinator")
+
+
+def test_command_owner_error_closed_set_is_exact() -> None:
+    for owner in _COMMAND_OWNER_CLOSED_SET:
+        assert CommandOwnerError(owner, "test_code", "test message").owner == owner
+
+    for owner in ("", "project-format", "diagnostics", "project_format_extra"):
+        with pytest.raises(ValueError, match="closed set"):
+            CommandOwnerError(owner, "test_code", "test message")
+
+
+@pytest.mark.parametrize(
+    ("code", "safe_message"),
+    tuple(_PROJECT_FORMAT_SAFE_MESSAGES.items()),
+)
+def test_project_format_owner_projection_preserves_code_and_safe_text(
+    code: ProjectFormatErrorCode,
+    safe_message: str,
+) -> None:
+    projected = command_module._owner_error_from_lifecycle(
+        ProjectFormatError(
+            code,
+            "private lifecycle message",
+            path="private.path",
+        )
+    )
+
+    assert projected is not None
+    assert projected.owner == "project_format"
+    assert projected.code == code.value
+    assert projected.phase == "lifecycle"
+    assert projected.details == ()
+    assert command_module._workspace_owner_error_text(projected) == safe_message
+
+
+@pytest.mark.parametrize(
+    ("case_name", "expected_code"),
+    (
+        ("legacy_v0.1", ProjectFormatErrorCode.UNSUPPORTED_SCHEMA),
+        ("legacy_v0.2", ProjectFormatErrorCode.UNSUPPORTED_SCHEMA),
+        ("legacy_v0.3", ProjectFormatErrorCode.UNSUPPORTED_SCHEMA),
+        ("future_v0.5", ProjectFormatErrorCode.UNSUPPORTED_SCHEMA),
+        ("invalid_json", ProjectFormatErrorCode.INVALID_JSON),
+        ("missing_schema", ProjectFormatErrorCode.MISSING_FIELD),
+        ("schema_type", ProjectFormatErrorCode.INVALID_FIELD),
+        ("unknown_field", ProjectFormatErrorCode.UNKNOWN_FIELD),
+        ("reference_error", ProjectFormatErrorCode.REFERENCE_ERROR),
+        ("model_invalid", ProjectFormatErrorCode.MODEL_INVALID),
+    ),
+)
+def test_project_format_open_router_returns_typed_owner_error_without_state_change(
+    tmp_path: Path,
+    case_name: str,
+    expected_code: ProjectFormatErrorCode,
+) -> None:
+    workspace = Workspace()
+    router = WorkspaceCommandRouter(workspace)
+    valid_path = (tmp_path / f"valid-{case_name}.movix").resolve()
+    assert _create(router, valid_path, "Existing").status is (
+        CommandResultStatus.EXECUTED
+    )
+
+    before_workspace = workspace.observe()
+    before_router = router.snapshot()
+    tab = before_workspace.tabs[0]
+    session = workspace.get_project_session(
+        tab_id=tab.tab_id,
+        session_id=tab.session_id,
+    )
+    before_session = session.observe()
+    operation_observations: list[dict[str, object]] = []
+    caught_observations: list[dict[str, object]] = []
+
+    class _Observer:
+        def _observe_workspace_projection_degraded(self, **_kwargs) -> bool:
+            return True
+
+        def _observe_workspace_operation_failure(self, **kwargs) -> bool:
+            operation_observations.append(kwargs)
+            return True
+
+        def _observe_workspace_caught_exception(self, **kwargs) -> bool:
+            caught_observations.append(kwargs)
+            return True
+
+    router._bind_local_diagnostics_observer(_Observer())
+    bad_path = (tmp_path / f"bad-{case_name}.movix").resolve()
+    bad_path.write_text(
+        _project_format_open_content(bad_path, case_name),
+        encoding="utf-8",
+    )
+
+    initial = router.dispatch(
+        WorkspaceCommandInvocation(
+            f"open-format-error-{case_name}",
+            CommandId.DOCUMENT_OPEN,
+            before_router.workspace_revision,
+        )
+    )
+    assert initial.status is CommandResultStatus.DIALOG_REQUIRED
+    assert initial.continuation is not None
+    result = router.continue_pending(
+        continuation=initial.continuation,
+        payload=OpenWorkspaceProjectRequest(
+            bad_path,
+            initial.origin.captured_workspace_revision,
+        ),
+    )
+
+    assert result.status is CommandResultStatus.OWNER_ERROR
+    assert result.owner_error is not None
+    assert result.owner_error.owner == "project_format"
+    assert result.owner_error.code == expected_code.value
+    assert result.owner_error.phase == "lifecycle"
+    assert result.owner_error.details == ()
+    assert result.operation_error is None
+    assert command_module._workspace_owner_error_text(result.owner_error) == (
+        _PROJECT_FORMAT_SAFE_MESSAGES[expected_code]
+    )
+    assert (
+        router._continuations[initial.continuation.token].state.value
+        == "consumed"
+    )
+
+    after_workspace = workspace.observe()
+    assert after_workspace.tabs == before_workspace.tabs
+    assert after_workspace.current_tab_id == before_workspace.current_tab_id
+    assert after_workspace.workspace_revision == before_workspace.workspace_revision
+    assert after_workspace.status is before_workspace.status
+    assert router.snapshot() == before_router
+    after_session = session.observe()
+    assert after_session.state == before_session.state
+    assert after_session.semantic_snapshot == before_session.semantic_snapshot
+    assert after_session.editing == before_session.editing
+    assert workspace._reservations == {}
+    assert workspace._pending_close == {}
+    assert workspace._pending_task_close == {}
+    assert workspace._pending_exit == {}
+    assert workspace._exit_journal is None
+    assert workspace._lifecycle_operations == {}
+
+    assert len(operation_observations) == 1
+    observation = operation_observations[0]
+    assert observation["category"] == "workspace_operation_failure"
+    assert observation["owner"] == "project_format"
+    assert observation["code"] == expected_code.value
+    assert observation["phase"] == "loading"
+    assert observation["lifecycle"] == "rejected"
+    assert observation["command"] == "document.open"
+    assert "exception" not in observation
+    assert caught_observations == []
 
 
 def test_workspace_diagnostics_observer_binds_privately_once() -> None:
