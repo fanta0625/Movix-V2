@@ -1,6 +1,18 @@
 from __future__ import annotations
 
-from movix.core import EntityId, Time
+from dataclasses import dataclass
+from fractions import Fraction
+
+from movix.core import (
+    CoreError,
+    EntityId,
+    FrameRate,
+    MediaClip,
+    Time,
+    Timeline,
+    TimelineItem,
+    Track,
+)
 from movix.editing.project_edits import (
     MoveClipEdit,
     ProjectEditOperation,
@@ -20,6 +32,45 @@ from movix.ui import (
 from movix.ui.viewmodel import TimelineViewModel
 
 from .project_session import ProjectSession, ProjectSessionObservation
+
+
+@dataclass(frozen=True, slots=True)
+class _TimelineTrimBounds:
+    clip_id: EntityId
+    start_min: Time
+    start_max: Time
+    end_min: Time
+    end_max: Time | None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.clip_id, str) or not self.clip_id.strip():
+            raise ValueError("clip_id must be a non-empty EntityId")
+        for name in ("start_min", "start_max", "end_min"):
+            if not isinstance(getattr(self, name), Time):
+                raise TypeError(f"{name} must be a Time")
+        if self.end_max is not None and not isinstance(self.end_max, Time):
+            raise TypeError("end_max must be a Time or None")
+        if self.start_min > self.start_max:
+            raise ValueError("start_min must not exceed start_max")
+        if self.end_max is not None and self.end_min > self.end_max:
+            raise ValueError("end_min must not exceed end_max")
+
+
+@dataclass(frozen=True, slots=True)
+class _TimelineMoveBounds:
+    clip_id: EntityId
+    start_min: Time
+    start_max: Time | None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.clip_id, str) or not self.clip_id.strip():
+            raise ValueError("clip_id must be a non-empty EntityId")
+        if not isinstance(self.start_min, Time):
+            raise TypeError("start_min must be a Time")
+        if self.start_max is not None and not isinstance(self.start_max, Time):
+            raise TypeError("start_max must be a Time or None")
+        if self.start_max is not None and self.start_min > self.start_max:
+            raise ValueError("start_min must not exceed start_max")
 
 
 class TimelineEditCoordinator:
@@ -84,6 +135,120 @@ class TimelineEditCoordinator:
             track_gap=self._track_gap,
             ruler_height=self._ruler_height,
             tick_interval=self._tick_interval,
+        )
+
+    def _trim_bounds_at(
+        self,
+        clip_id: EntityId,
+        *,
+        expected: ProjectEditVersion,
+    ) -> _TimelineTrimBounds | None:
+        observation = self.observe()
+        project = observation.project
+        if project is None or observation.editing.version != expected:
+            return None
+        timeline = project.timeline
+        located = _locate_timeline_item(timeline, clip_id)
+        if located is None:
+            return None
+        members = _linked_edit_members(timeline, located)
+        if members is None:
+            return None
+        _, _, item, _ = located
+        current_start = item.timeline_range.start
+        current_end = item.timeline_range.end
+        edit_rate = project.sequence.program_settings.edit_rate
+        frame_duration = edit_rate.frame_duration
+        start_min = Time.zero()
+        end_max: Time | None = None
+        try:
+            for track, member, item_index in members:
+                if item_index > 0:
+                    start_min = max(
+                        start_min,
+                        track.items[item_index - 1].timeline_range.end,
+                    )
+                if item_index + 1 < len(track.items):
+                    candidate = track.items[item_index + 1].timeline_range.start
+                    end_max = (
+                        candidate
+                        if end_max is None
+                        else min(end_max, candidate)
+                    )
+                if not isinstance(member, MediaClip):
+                    continue
+                start_min = max(
+                    start_min,
+                    current_start - member.source_range.start,
+                )
+                stream = project.get_asset(member.asset_id).get_stream(
+                    member.stream_id
+                )
+                if stream.duration is not None:
+                    candidate = current_end + (
+                        stream.duration - member.source_range.end
+                    )
+                    end_max = candidate if end_max is None else min(
+                        end_max,
+                        candidate,
+                    )
+        except CoreError:
+            return None
+        start_min = _ceil_to_frame(start_min, edit_rate)
+        end_max = (
+            None if end_max is None else _floor_to_frame(end_max, edit_rate)
+        )
+        return _TimelineTrimBounds(
+            clip_id=clip_id,
+            start_min=start_min,
+            start_max=current_end - frame_duration,
+            end_min=current_start + frame_duration,
+            end_max=end_max,
+        )
+
+    def _move_bounds_at(
+        self,
+        clip_id: EntityId,
+        *,
+        expected: ProjectEditVersion,
+    ) -> _TimelineMoveBounds | None:
+        observation = self.observe()
+        project = observation.project
+        if project is None or observation.editing.version != expected:
+            return None
+        located = _locate_timeline_item(project.timeline, clip_id)
+        if located is None:
+            return None
+        members = _linked_edit_members(project.timeline, located)
+        if members is None:
+            return None
+
+        start_min = Time.zero()
+        start_max: Time | None = None
+        current_start = located[2].timeline_range.start
+        for track, member, item_index in members:
+            member_min = Time.zero()
+            if item_index > 0:
+                member_min = track.items[item_index - 1].timeline_range.end
+            start_min = max(start_min, member_min)
+            if item_index + 1 < len(track.items):
+                member_max = (
+                    track.items[item_index + 1].timeline_range.start
+                    - member.timeline_range.duration
+                )
+                start_max = (
+                    member_max
+                    if start_max is None
+                    else min(start_max, member_max)
+                )
+        if current_start < start_min or (
+            start_max is not None and current_start > start_max
+        ):
+            return None
+        return _TimelineMoveBounds(
+            clip_id=clip_id,
+            start_min=start_min,
+            start_max=start_max,
         )
 
     def execute(
@@ -182,6 +347,58 @@ class TimelineEditCoordinator:
             name="Replace program settings",
             impact_summary=("program_settings",),
         )
+
+
+def _locate_timeline_item(
+    timeline: Timeline,
+    clip_id: EntityId,
+) -> tuple[Timeline, Track, TimelineItem, int] | None:
+    for track in timeline.tracks:
+        for item_index, item in enumerate(track.items):
+            if item.id == clip_id:
+                return timeline, track, item, item_index
+    return None
+
+
+def _linked_edit_members(
+    timeline: Timeline,
+    located: tuple[Timeline, Track, TimelineItem, int],
+) -> tuple[tuple[Track, TimelineItem, int], ...] | None:
+    _, track, item, item_index = located
+    link = timeline.find_av_clip_link_for_clip(item.id)
+    if link is None:
+        return ((track, item, item_index),)
+    partner_id = (
+        link.audio_clip_id
+        if item.id == link.video_clip_id
+        else link.video_clip_id
+    )
+    partner = _locate_timeline_item(timeline, partner_id)
+    if partner is None:
+        return None
+    _, partner_track, partner_item, partner_index = partner
+    return (
+        (track, item, item_index),
+        (partner_track, partner_item, partner_index),
+    )
+
+
+def _floor_to_frame(value: Time, edit_rate: FrameRate) -> Time:
+    frame_position = value.to_fraction() * Fraction(
+        edit_rate.numerator,
+        edit_rate.denominator,
+    )
+    frame_count = frame_position.numerator // frame_position.denominator
+    return Time.frames(frame_count, edit_rate)
+
+
+def _ceil_to_frame(value: Time, edit_rate: FrameRate) -> Time:
+    frame_position = value.to_fraction() * Fraction(
+        edit_rate.numerator,
+        edit_rate.denominator,
+    )
+    frame_count = -(-frame_position.numerator // frame_position.denominator)
+    return Time.frames(frame_count, edit_rate)
 
 
 __all__ = ["TimelineEditCoordinator"]

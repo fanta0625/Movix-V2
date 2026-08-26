@@ -3,6 +3,9 @@
 ## 1. 文档状态与职责
 
 - 状态：**R1c Timeline / Editing 与第一代 Sequence 详细产品需求基线已于 2026-07-24 通过战略审核，九项 Timeline 产品决定保持锁定；2026-07-29的`DEC-PJM-TARGET-001`作为`TE-REQ-004`后继修订，已同步第一代单Sequence/单graph产品映射。2026-08-20的`PROGRAM-INDEPENDENT-AUDIO-ACCEPT-001`进一步接受默认 linked A/V 的混合体验与独立节目音频边界：素材仍以一个带原声的视频理解，Timeline 保持独立视频/音频轨与可见关联，P0 提供明确解除关联；关联成员优先以“视觉一体、结构分离”的派生组合呈现，但不建立新的持久Clip、group或工程真相。`AVClipLink`只拥有编辑关系；解除关联不改变节目声音。该接受登记不宣称当前Preview、Export、decoder、mixer或GUI已经完成。**
+- linked A/V 单卡重开状态：**`REVIEW-DESIGN-TIMELINE-LINKED-AV-SINGLE-CARD-REOPEN-006S = Accepted`（2026-08-25）已复验006R。它显式`REOPEN TE-REQ-026A`、`REOPEN TE-REQ-026B`、`REOPEN TE-SC-003`、`REOPEN TE-SC-007`、`REOPEN TE-SC-008`、`REOPEN TE-SC-009`、`REOPEN TE-SC-010`，并`SUPERSEDE two visible members / two hit regions / cross-track frame / direct Video-or-Audio primary / non-adjacent alternate cue WITH one visible composite card / one card hit surface`。底层仍是两个Clip/Track；本登记不新增pair selection/resource state、Project schema、公共API或实现完成声明。**
+- linked A/V 单卡契约修复状态：**`REPAIR-DESIGN-TIMELINE-LINKED-AV-SINGLE-CARD-006S1 = Accepted`（2026-08-25）。它显式`REOPEN TE-REQ-026`、`REOPEN TE-REQ-027`、`REOPEN TE-REQ-028`，并`SUPERSEDE direct member primary / modifier member toggle / partial pair selection / exact media binding snapshot rejection WITH whole composite-card selection / fixed Video Clip pointer primary / link-derived Audio companion / structural-link projection independent of media binding`。完整结构link与共同range决定单卡成立；`unbound`、`binding_mismatch`及mixed binding只改变各自per-Clip `V`/`A` resource visual，不拆卡，也不建立pair selection/resource state。**
+- pointer hard-stop 统一设计接受登记：**`REVIEW-DESIGN-DESKTOP-SETTINGS-NO-AUTO-COLLAPSE-007F = Accepted`（2026-08-25）。** 本登记把明确合法范围的 pointer 直接操作统一为拖动期间持续钳制到最近合法边界；直接锚点为`TE-REQ-049`、`TE-REQ-050`、`TE-REQ-056`、`TE-REQ-057`及`TE-SC-007`、`TE-SC-008`。006MR1R 已接受的 linked A/V trim hard-stop 保持`VERIFIED`，不重新实现；当前水平同轨 body move 的拖动期 hard-stop仍是`DEFERRED`实现差距。`REPAIR-DESIGN-TIMELINE-BODY-MOVE-HARD-STOP-SCOPE-007H0 = Accepted`只把该当前路径交给[Desktop UI Foundation第20.11.3a节](../architecture/MOVIX_V2_DESKTOP_UI_FOUNDATION_V0_1.md)，不降低`TE-REQ-056`的跨兼容轨和track lock长期用户要求。
 - Media Admission同步状态：fresh unverified Add与删除Accept history事务的行级修订已由`REVIEW-DESIGN-V04-ONLY-MEDIA-ADMISSION-RESET-001 = Accepted`锁定；001C3已完成Preview/Export运行时consumer的唯一owner batch-only接线，正式Import/Replace/Relink与Timeline transaction入口仍待001D，Timeline transaction owner不变。
 - 上位产品基线：[`MOVIX_V2_PRODUCT.md`](MOVIX_V2_PRODUCT.md)、[`DESKTOP_EDITOR_REQUIREMENTS_V0_1.md`](DESKTOP_EDITOR_REQUIREMENTS_V0_1.md)、已审核的 [`WORKSPACE_PROJECT_REQUIREMENTS_V0_1.md`](WORKSPACE_PROJECT_REQUIREMENTS_V0_1.md) 与 [`MEDIA_ASSET_MANAGEMENT_REQUIREMENTS_V0_1.md`](MEDIA_ASSET_MANAGEMENT_REQUIREMENTS_V0_1.md)。
 - 目标：定义第一代单 Sequence 专业 Timeline、多轨编辑、选择与导航、基础编辑工具、历史、媒体异常、filmstrip，以及 P1/P2 专业能力的用户可观察行为。
@@ -46,6 +49,29 @@
 - unverified Media必须持续标识；fresh完整observation、严格binding及consumer能力满足时允许Add、Program Preview和Export，source range与任何消费成功都不建立baseline。
 - 任一用户编辑完整成功后才改变 Project、history 和 dirty；失败、取消、stale 或部分资源失败不得留下半 Clip、半 link、半轨道变化或半个 history entry。
 - 每次异步结果必须能证明仍属于同一标签、Sequence、Project/媒体版本和请求语义；不能证明时丢弃，不得“尽量显示”。
+
+### 2.4 `REVIEW-DESIGN-DESKTOP-SETTINGS-NO-AUTO-COLLAPSE-007F = Accepted`
+
+本登记同时接受 pointer hard-stop 的统一用户结果与其当前实现分层。它正式
+`SUPERSEDE bounded pointer visual overshoot followed by release-time rebound WITH continuous
+nearest-legal-boundary hard stop during pointer movement and an equivalent clamped release intent`。
+
+- `VERIFIED`：linked A/V trim 已由`REVIEW-IMPL-TIMELINE-TRIM-BOUNDARY-HARD-STOP-006MR1R = Accepted`
+  接受。press时冻结的私有 bounds、单跳/多步/release-only等价、边界 no-op、Escape/stale/close 取消和
+  linked 原子提交边界继续有效；007F 不重新实现或扩大该 trim owner。
+- `DEFERRED`：当前 Timeline body move 已证明 exact binding、drag threshold 和release时的最终原子
+  拒绝；当前真实 pointer路径固定为水平同轨，尚未证明其越过collision或负时间连续边界时的拖动期
+  hard-stop。不得把最终拒绝或当前负时间几何保护写成 move hard-stop完成；007H的唯一实施范围见
+  [Desktop UI Foundation第20.11.3a节](../architecture/MOVIX_V2_DESKTOP_UI_FOUNDATION_V0_1.md)。
+- `DECIDED`：连续数值边界使用最近合法值；locked、collision、不兼容轨等离散非法目标保留最后
+  可证明合法的 projection，release 不产生 mutation。该区分不新增第二 Timeline 编辑路线、公共 API、
+  Project/schema、history owner 或 UI 自有领域校验。
+
+统一验收语义如下：pointer 越出合法范围时，可见几何和值固定在最近合法边界；继续向外移动不改变
+组件，返回合法范围后立即恢复跟随；release 只提交一次钳制后的合法 intent，已经位于边界时不产生
+空提交、history、revision 或偏好写入。快速、慢速、单跳、多步与 release-only 在可比较场景中结果
+一致。cancel、Escape、stale、close 或 owner 失效恢复最后确认状态，不产生回弹动画。UI 只消费真实
+owner 给出的边界，不复制 Project、collision、source、lock 或时间领域校验。
 
 ## 3. Sequence 与时间真相
 
@@ -117,11 +143,11 @@
 ### 5.1 Selection 模型
 
 - `TE-REQ-025`：Timeline selection 是当前标签内的会话状态，包含零个或多个显式选择对象，以及其中一个 primary selection。primary 是最后一次直接选择、明确指定或操作保留的对象。
-- `TE-REQ-026`：linked A/V 任一成员被选中时，保留用户直接点击成员为 primary，并把仍有效的 linked companion 作为共同高亮与默认共同编辑对象；linked companion 不是第二个 primary。
-- `TE-REQ-026A`：默认 linked A/V pair 在未选中时也必须可辨认：两个成员显示同一素材识别名称或等价稳定摘要、明确的非颜色 A/V 或链条标记，以及一致的配对视觉线索。仅相同时间范围、上下相邻或相似颜色不足以表达关联。hover、selection、drag、trim 与 split feedback 必须同时覆盖两个成员，并以可见组框、括号或等价的低噪声提示让用户知道音频是该视频的关联原声；具体图形不在本 Product 固定，但常态不得用跨越其他轨道的粗连接线制造视觉噪声。
-- `TE-REQ-026B`：当默认 linked A/V pair 位于相邻兼容 video/audio Track 且保持共同 Timeline range 时，Timeline 应优先把两成员呈现为一个跨两轨的组合视觉：共同外框包住上方 video filmstrip或诚实占位与下方独立、半透明音频区域中的 waveform或诚实占位，内部轨道分界和轨头归属仍清楚可辨。该组合只由两个既有 Clip、它们的关联和可重建媒体投影派生，不是新的Clip、group、selection truth或持久Project对象；命中video/audio区域仍分别保留被直接命中的成员为primary。宽度或轨高不足时可以依次减少filmstrip采样、waveform细节和次要文字，但必须保留稳定几何、可命中的成员区域与非颜色关联标记。成员不相邻时改用配对标记、共同hover/selection和操作期间的低噪声提示，不画覆盖中间轨道的常驻组合外框或粗连线。仅解除关联后共同外框和配对反馈立即分离为两个完整Clip视觉，两个Clip的位置、范围、source mapping和可重建画面/波形不因此移动或消失。
-- `TE-REQ-027`：普通单击选择目标并清除原多选；单击 Timeline 空白清除 Timeline selection；修饰键单击切换成员；Shift 范围选择只在可解释的同类顺序内扩展；框选按可见几何命中并在 release 时形成一次选择结果。
-- `TE-REQ-028`：选择 linked pair 的一个成员时，框选/修饰键不得制造“视觉上只选一个、执行时偷偷改两个”的隐藏状态；共同作用范围、拖动/裁剪后两成员的预期位置及任一成员导致的拒绝都必须在提交前可见。
+- `TE-REQ-026`：linked状态下，普通点击或修饰键点击composite card时，选择目标始终是整张card。用户可见selection、高亮与默认编辑作用范围覆盖完整linked pair；底层只以Video Clip作为pointer primary，Audio Clip只由当前有效link解析为companion，不存在可直接选择的Audio member、第二个primary或部分pair selection。该规则不创建pair selection truth；unlink成功后两个Clip立即恢复为可独立选择的普通Clip，Undo恢复link后重新按整卡选择。
+- `TE-REQ-026A`：默认 linked A/V pair 在未选中时也必须以**一条可见lane中的一张composite card**被辨认为一个带原声的视频。卡内显示一个稳定素材名称或等价摘要、明确的非颜色 linked A/V 标记，以及分别属于底层Video Clip与Audio Clip的`V`/`A` resource visual；不能把两个Clip重复画成两张可见member card或两个pointer hit region。hover、selection、drag、trim、split与delete feedback覆盖整张卡及其唯一一组body/start/end handles，让用户在操作前看见完整原子作用范围。
+- `TE-REQ-026B`：composite card固定投影在linked Video Clip所在的可见Video lane；底层Video Clip、Audio Clip、各自Track、identity、TimeRange、source mapping与媒体引用保持分离。卡的body和左右handle共同构成一个card hit surface，pointer命中始终以Video Clip为primary、Audio Clip为linked companion；不得创建pair selection truth。只含linked companion的Audio Track不单独显示；Audio Track含任一独立或已unlink Audio Clip时正常显示，但linked Audio Clip仍不重复绘制。省略独立Audio lane/card不得让`TE-REQ-019`的Audio Track lock、mute、solo或其他已实现的非默认控制状态静默消失；这些状态必须由同一Track owner在单lane轨头或既有等价表面保持可辨，不建立第二份控制真相。卡内的`V`/`A`状态、filmstrip/waveform或诚实占位仍分别由各Clip的可重建resource visual派生，不聚合为pair resource state。宽度不足时可依次减少真实派生媒体细节和次要文字，但必须保留稳定卡几何、唯一body/handles、linked标记及可区分的`V`/`A`诚实状态。成员Track是否相邻不产生第二视觉规则。unlink成功后立即显示两个独立Clip及其Track；Undo恢复link后立即重新组合为单卡，两个Clip的位置、范围、source mapping和可听结果不因此改变。
+- `TE-REQ-027`：普通单击选择可见目标并清除原多选；单击 Timeline 空白清除 Timeline selection；修饰键单击切换整个可见目标。linked composite card在普通、修饰键、Shift范围选择与框选中都只计为一个可见目标，不提供member toggle；未linked的Video Clip与Audio Clip仍各自独立参与选择。Shift范围选择只在可解释的同类顺序内扩展；框选按可见几何命中并在release时形成一次选择结果。
+- `TE-REQ-028`：linked状态的selection与编辑反馈始终覆盖整张composite card，不得制造用户可见的Audio member选择、只选一侧或其他partial pair selection。提交前可证明的共同作用范围、拖动/裁剪后两Clip预期位置都在单卡上显示；若Audio companion的lock、collision、source或stale约束导致最终owner拒绝，单卡必须立即显示整个操作被拒绝及既有typed原因/恢复反馈，不得只在隐藏Audio member上表达，也不得留下半selection、半mutation或history。
 - `TE-REQ-029`：选中 Clip 不自动 seek、不改变 Source range、Media selection、track target 或 source patch；选择 marker 也不自动改变 Clip selection，除非用户执行明确的导航动作。
 - `TE-REQ-030`：Media selection、Timeline selection、Source range、Program playhead 与 track target 可以同时存在，各自投影清楚；Panel 焦点决定当前快捷键语境，而不是强迫清空其他领域状态。
 
@@ -196,8 +222,8 @@
 
 ### 8.3 Move、基础 trim、blade 与 delete
 
-- `TE-REQ-056`：基础 move 改变明确 selection 的 Timeline placement，可跨兼容同类轨；保持 source mapping、选中集合相对位置与 linked A/V 同步。它不自动 ripple；目标 collision、负时间、不兼容轨或 lock 使整个 move 拒绝。
-- `TE-REQ-057`：基础双向 trim 支持从 Clip 左/右边缘向内或在可证明 source/轨道空间内向外延伸；linked A/V 保持共同节目范围和可解释 source 对应。基础 trim 不暗中变成 roll/ripple trim。
+- `TE-REQ-056`：基础 move 改变明确 selection 的 Timeline placement，可跨兼容同类轨；保持 source mapping、选中集合相对位置与 linked A/V 同步。它不自动 ripple；目标 collision、负时间、不兼容轨或 lock 使整个 move 拒绝。pointer gesture 在存在连续数值边界时，transient 几何与 proposal 必须持续硬停止在最近合法值；collision、lock 或不兼容轨等离散非法目标保留最后可证明合法的 projection，release 不产生 mutation。当前 body move 的拖动期实现为`DEFERRED`；当前同轨路径的007H实施边界唯一见[Desktop UI Foundation第20.11.3a节](../architecture/MOVIX_V2_DESKTOP_UI_FOUNDATION_V0_1.md)，不得把它误读为本要求的跨轨或lock结果已经实施。
+- `TE-REQ-057`：基础双向 trim 支持从 Clip 左/右边缘向内或在可证明 source/轨道空间内向外延伸；linked A/V 保持共同节目范围和可解释 source 对应。pointer 越过当前手势开始时可证明的 source、collision 或最小时长边界时，单张composite card的transient几何与底层两个Clip的proposal必须共同硬停止在最近合法边界，不得先跟随pointer形变再在释放时回弹；释放提交该边界且只产生一个history entry。pointer越界本身不是校验失败；若手势期间Project/lock/图结构失效，或最终校验仍失败，则整体取消且Project/history/revision不变。该行为只依赖press起点与release/latest pointer位置，不要求卡预先选中，也不暗中变成roll/ripple trim。
 - `TE-REQ-058`：blade/split 只在 Clip 严格内部的合法帧边界成功；边缘、gap、EOS、locked Clip 或 source mapping 不可证明时不产生零长 Clip 或 history entry。linked pair 一次分割并保持两侧关系。
 - `TE-REQ-059`：基础 delete 删除明确 selection 并留下 gap；不自动 ripple。linked companion 共同删除；任一锁定成员或引用约束失败则全部不变。
 - `TE-REQ-060`：同轨 Clip collision 不被静默层叠、覆盖或挪位。只有明确 Overwrite、Insert/ripple 或未来允许同轨重叠的独立领域语义才能改变此底线。
@@ -412,14 +438,14 @@ R1c共锁定九项Timeline产品决定：六项既有决定`OPEN-007`、`OPEN-02
 | --- | --- | --- | --- |
 | `TE-SC-001` 多轨创建与管理 | 新工程 -> 创建多条video/audio轨 -> 命名/重排 -> 删除空轨与尝试删除非空轨 | 视频/音频层级清楚；成功动作一个历史事务并dirty；非空轨拒绝且定位内容；数量阈值未被R1c写死 | `TL-009`、`TE-REQ-014`–`TE-REQ-018`、`OPEN-029` |
 | `TE-SC-002` target/patch/lock/sync lock | 确认多流素材 -> 设置source patch与track target -> 分别切换track lock/sync lock/mute/solo -> 执行编辑 | 各控制名称、状态和作用不同；target/patch不越过lock；sync lock只影响时间位移；Audio投影不建立第二份混音真相；多流素材不猜测默认关联分量 | `TL-009`、`AUD-001`、`TE-REQ-019`–`TE-REQ-021A`、`OPEN-029` |
-| `TE-SC-003` selection、组合呈现与解除关联 | 在相邻V/A轨放置默认linked pair -> 检查filmstrip+waveform组合视觉 -> 缩窄Clip/轨高并制造frame或waveform未就绪 -> hover/单击video或audio成员 -> drag或trim -> 把成员放到不相邻轨 -> 解除音画关联 -> Undo -> 空白点击 | 相邻成员以共同外框呈现为一个带原声的视频但轨道分界仍明确；缺少派生媒体或空间不足时诚实降级且关联标记、几何和命中稳定；primary保留直接成员，companion与操作反馈共同覆盖两边；非相邻时改用低噪声配对反馈而不跨轨画常驻粗线；解除关联只拆分视觉和编辑关系，保留两Clip及其位置/映射，节目声音在解除前后不变；Undo恢复关联；空白点击不移动playhead | `TL-003`、`TL-007`、`CMD-002`、`TE-REQ-025`–`TE-REQ-030`、`TE-REQ-049A`、`TE-REQ-085`–`TE-REQ-086` |
+| `TE-SC-003` selection、单卡呈现与解除关联 | 放置默认linked pair -> 检查单lane composite card及隐藏的companion-only Audio Track -> 再在同一Audio Track加入独立Audio Clip -> 依次制造双unbound、单侧bound/mixed binding与`binding_mismatch` -> 缩窄卡宽并制造frame或waveform未就绪 -> 普通/修饰键点击card body或handles -> drag或trim -> 解除音画关联 -> 分别选择两个Clip -> Undo -> 空白点击 | 完整结构link与共同range始终只绘制一张card；普通/修饰键点击只选择整卡，Video Clip固定为pointer primary且Audio Clip只作为link-derived companion，不存在Audio member或partial pair selection；binding状态只分别改变卡内V/A诚实visual而不拆卡；Audio Track仅在含独立/已unlink音频时显示且不重复绘制linked audio；一组body/handles稳定命中并显示完整原子作用范围与任一companion拒绝；unlink恢复两个Clip独立选择且节目声音不变，Undo重新组合；空白点击不移动playhead | `TL-003`、`TL-007`、`CMD-002`、`TE-REQ-021A`、`TE-REQ-025`–`TE-REQ-030`、`TE-REQ-042`、`TE-REQ-049A`、`TE-REQ-078`、`TE-REQ-085`–`TE-REQ-086` |
 | `TE-SC-004` 焦点与标签切换 | A/B标签拥有不同selection/playhead -> Timeline/Preview/Media/文本框分别按Delete/Space/Ctrl+Z -> 切换时保持按键或旧dialog返回 | 命令只作用当前标签与正确焦点；文本优先；旧标签无副作用，dialog结果不改投B | `TL-003`、`CMD-002`、`TE-REQ-031`–`TE-REQ-034` |
 | `TE-SC-005` 多轨Insert与source range | Source先提供同一Asset的明确A/V range并patch到目标轨执行Insert；再分别以无明确range但patched分量有唯一共同完整范围、无共同范围、多路音频但仅一条明确patch三种素材重试；切换某轨sync lock | 明确range严格使用；唯一共同完整范围可用且形成默认linked A/V pair；多路素材只放置用户明确patch的分量；无法建立时引导先设range且不fallback；合法Insert按方案B移动patched目标轨与启用sync lock的相关轨；lock/collision任一失败全不变；成功一个历史事务 | `TL-001`、`TL-009`、`TL-010`、`TE-REQ-046`–`TE-REQ-053`、`OPEN-029`、`OPEN-031` |
 | `TE-SC-006` 多轨Overwrite与Append | 同一source range分别执行Append/Overwrite，覆盖跨Clip边界并包含locked目标；再放置尾部marker后Append | Append从节目内容结束时间共同起点且不受尾部marker影响；Overwrite不移动范围后内容；覆盖结果可预见；locked参与者导致Project/history/dirty全不变 | `MED-006`、`TL-010`、`TE-REQ-052`、`TE-REQ-054`–`TE-REQ-055`、`OPEN-031`、`OPEN-056` |
-| `TE-SC-007` linked A/V move | 多选linked pair与另一Clip -> 拖到兼容轨/负时间/碰撞/锁轨 | 合法move保持source mapping、相对偏移和link；任一非法整体拒绝；drag反馈不产生中间历史 | `TL-001`、`TE-REQ-049`–`TE-REQ-051`、`TE-REQ-056` |
-| `TE-SC-008` linked A/V双向trim | 分别向内/向外trim两端 -> 尝试越source/collision/lock | 两成员共同范围与映射可解释；基础trim不暗中ripple/roll；失败全不变 | `TL-001`、`TL-012`、`TE-REQ-057`、`OPEN-031` |
-| `TE-SC-009` blade/split | 在Clip内部帧、边缘、gap、EOS分别blade，并用快捷键对selected linked pair split | 仅严格内部合法帧成功；linked pair一次分割；边缘/gap/EOS不产生零长Clip/history | `TL-001`、`TL-012`、`TE-REQ-058`、`OPEN-031` |
-| `TE-SC-010` delete与gap | 删除单Clip、多选、linked pair、locked成员 -> Undo | 基础delete留下gap且不ripple；linked关系原子；locked失败；Undo完整恢复identity/placement/link | `TL-001`、`TL-002`、`TE-REQ-059`–`TE-REQ-060`、`TE-REQ-070`–`TE-REQ-075` |
+| `TE-SC-007` linked A/V move | 多选composite card与另一Clip -> 从card body拖到兼容轨/负时间/碰撞/锁轨 | 唯一body反馈驱动底层linked pair原子move；连续数值边界在拖动期间停在最近合法值并在返回合法范围后恢复跟随；collision、锁轨或不兼容轨等离散非法目标保留最后可证明合法projection，release不得产生mutation；合法move保持source mapping、相对偏移和link，drag反馈不产生中间历史；Audio companion不出现第二ghost或命中面。当前同轨hard-stop的007H范围唯一见[Desktop UI Foundation第20.11.3a节](../architecture/MOVIX_V2_DESKTOP_UI_FOUNDATION_V0_1.md)；本场景的兼容轨和锁轨结果继续是长期Product要求。 | `TL-001`、`TE-REQ-049`–`TE-REQ-051`、`TE-REQ-056` |
+| `TE-SC-008` linked A/V双向trim | 不预选card，分别抓取单卡左右handle向内/向外trim；以单跳、多步和无中间move的release越过source/collision/最小时长边界；再制造lock或stale | 单跳、多步与release-only得到同一结果；单卡preview与底层两Clip proposal在最近合法边界硬停止，释放原子提交且history只增加1；边界已是当前位置时不形变、不提交；Escape、lock、stale或最终校验失败全不变；基础trim不暗中ripple/roll | `TL-001`、`TL-012`、`TE-REQ-049`–`TE-REQ-050`、`TE-REQ-057`、`OPEN-031` |
+| `TE-SC-009` blade/split | 在composite card内部帧、边缘、gap、EOS分别blade，并用快捷键对selected card split | 唯一卡面命中在严格内部合法帧时一次分割底层linked pair并保持两侧单卡关系；边缘/gap/EOS不产生零长Clip/history或第二Audio命中面 | `TL-001`、`TL-012`、`TE-REQ-058`、`OPEN-031` |
+| `TE-SC-010` delete与gap | 删除单Clip、多选、selected composite card、locked companion -> Undo | 选择单卡后delete原子删除底层linked pair并留下gap且不ripple；任一底层成员locked则整体失败；Undo完整恢复identity/placement/link及单卡投影 | `TL-001`、`TL-002`、`TE-REQ-059`–`TE-REQ-060`、`TE-REQ-070`–`TE-REQ-075` |
 | `TE-SC-011` snapping与marker | 开关snapping -> gesture中临时反转 -> 靠近playhead/Clip edge/Sequence start/节目内容结束时间/marker -> 新增/移动/重命名/改色/删除marker | 反馈与提交时间一致；关闭或反转后无隐式吸附；五类P0目标均可解释；marker持久、dirty且逐事务Undo/Redo；无隐藏吸附 | `TL-012`、`TE-REQ-061`–`TE-REQ-069`、`OPEN-031` |
 | `TE-SC-012` playhead、节目尾部与标尺 | 空Sequence、gap、Clip边缘、最后一帧、节目EOS和尾部marker点击/拖动；输入负值、合法节目结束后时间与非法文本；再删除/trim最后内容 | 合法非负帧时间可扩展导航范围；节目EOS与最后一帧可区分；负值规范到0、非法输入不改位置；尾部marker保持绝对时间且不延长节目，Program明确显示结束后/gap而非最后一帧 | `TL-004`、`TL-005`、`PRE-005`、`TE-REQ-005`–`TE-REQ-013`、`TE-REQ-035`–`TE-REQ-036`、`TE-REQ-068`、`OPEN-056` |
 | `TE-SC-013` 快速seek stale | A连续拖playhead -> frame迟到 -> 切B/关闭A -> 旧error/finished到达 | 只显示最新且匹配标签/Sequence/generation/intent的结果；B无A画面错误；不锁定播放中seek终态 | `TL-005`、`PRE-007`、`TE-REQ-037`–`TE-REQ-040`、`OPEN-005`、`OPEN-030` |

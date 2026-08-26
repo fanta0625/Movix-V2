@@ -18,8 +18,8 @@ try:
         QMainWindow,
         QMessageBox,
         QStackedWidget,
+        QStatusBar,
         QTabWidget,
-        QVBoxLayout,
         QWidget,
     )
 except ModuleNotFoundError as error:
@@ -90,6 +90,7 @@ from ._workspace_program_settings import (
     _ProgramSettingsDialog,
     _ProgramSettingsPanel,
 )
+from ._workspace_layout import _WorkspaceLayout
 from movix.app.workspace_commands import (
     _WorkspaceDiagnosticCorrelation,
     _workspace_caught_error_text,
@@ -126,6 +127,21 @@ def _product_owner_error_text(error: object) -> str:
     return _workspace_owner_error_text(error)
 
 
+def _timeline_command_rejection_code(result: WorkspaceCommandResult) -> str | None:
+    """Return the existing typed command code for Timeline card feedback."""
+
+    if result.command_rejection is not None:
+        return result.command_rejection.code.value
+    if result.continuation_rejection is not None:
+        return result.continuation_rejection.code.value
+    if result.owner_error is not None:
+        return result.owner_error.code
+    edit = result.project_edit_result
+    if edit is not None and edit.error is not None:
+        return edit.error.cause_code or edit.error.code.value
+    return None
+
+
 @dataclass(slots=True)
 class _TabRuntime:
     tab_id: str
@@ -139,6 +155,7 @@ class _TabRuntime:
     preview_panel: ReferencePreviewPanel
     export_panel: ExportPanel
     program_settings_panel: _ProgramSettingsPanel
+    workspace_layout: _WorkspaceLayout
     timeline_resource_runtime: _WorkspaceTimelineResourceRuntime | None = None
     preview_runtime: _WorkspacePreviewRuntime | None = None
     export_runtime: _WorkspaceExportRuntime | None = None
@@ -256,6 +273,7 @@ class WorkspaceWindow(QMainWindow):
         self._page_host.addWidget(self._welcome_page)
         self._page_host.addWidget(self._tabs)
         self.setCentralWidget(self._page_host)
+        self.setStatusBar(QStatusBar(self))
         self._window_chrome = _WindowChrome(self, self._actions, self)
         self.setMenuWidget(self._window_chrome)
         window_ref = ref(self)
@@ -492,6 +510,7 @@ class WorkspaceWindow(QMainWindow):
         return self._close_index(index)
 
     def closeEvent(self, event: QCloseEvent) -> None:
+        self._stop_workspace_layout_motion()
         if (
             self._workspace.observe().status is WorkspaceStatus.CLOSED
             and not self._exit_driver.active
@@ -505,6 +524,7 @@ class WorkspaceWindow(QMainWindow):
         self.request_exit()
 
     def request_exit(self) -> WorkspaceCommandResult | None:
+        self._stop_workspace_layout_motion()
         state = self._workspace.observe()
         if state.status is WorkspaceStatus.CLOSED:
             return self._exit_last_result
@@ -535,6 +555,18 @@ class WorkspaceWindow(QMainWindow):
             return None
         self._accept_exit_command_result(result)
         return result
+
+    def _stop_workspace_layout_motion(
+        self,
+        runtime: _TabRuntime | None = None,
+    ) -> None:
+        runtimes = (
+            (runtime,)
+            if runtime is not None
+            else tuple(self._tabs_by_id.values())
+        )
+        for owned_runtime in runtimes:
+            owned_runtime.workspace_layout._stop_and_reset_handle_motion()
 
     def _build_actions(self) -> None:
         definitions = (
@@ -581,6 +613,7 @@ class WorkspaceWindow(QMainWindow):
                 )
                 if tab is None or identity_changed:
                     runtime.viewport_acceptance_open = False
+                    runtime.workspace_layout._stop_and_reset_handle_motion()
                     if runtime.timeline_resource_runtime is not None:
                         runtime.timeline_resource_runtime.close()
                     runtime.render_owner.revoke()
@@ -621,6 +654,7 @@ class WorkspaceWindow(QMainWindow):
                     self._tabs_by_id[tab.tab_id] = runtime
                     self._tabs.insertTab(desired_index, runtime.page, "")
                 elif tab.project_revision != runtime.project_revision:
+                    runtime.workspace_layout._stop_and_reset_handle_motion()
                     self._cancel_runtime_drag(runtime)
                     if runtime.timeline_resource_runtime is not None:
                         runtime.timeline_resource_runtime.revoke(stale=True)
@@ -689,6 +723,7 @@ class WorkspaceWindow(QMainWindow):
                         )
                 if tab.status.value != "ready":
                     runtime.viewport_acceptance_open = False
+                    runtime.workspace_layout._stop_and_reset_handle_motion()
                     self._cancel_runtime_drag(runtime)
                     if runtime.timeline_resource_runtime is not None:
                         runtime.timeline_resource_runtime.revoke(stale=True)
@@ -762,6 +797,7 @@ class WorkspaceWindow(QMainWindow):
                 and runtime.project_revision == current_tab.project_revision
             )
             if not owns_current_resource:
+                runtime.workspace_layout._stop_and_reset_handle_motion()
                 if (
                     resource_runtime is not None
                     and resource_runtime.is_active
@@ -790,11 +826,7 @@ class WorkspaceWindow(QMainWindow):
         )
         view = TimelineView(parent=page)
         view._set_render_owner(render_owner)
-        layout = QVBoxLayout(page)
-        layout.setContentsMargins(0, 0, 0, 0)
         preview_panel = ReferencePreviewPanel(page)
-        layout.addWidget(preview_panel)
-        layout.addWidget(view)
         session_owner = self._workspace.get_project_session(
             tab_id=tab.tab_id,
             session_id=tab.session_id,
@@ -815,10 +847,15 @@ class WorkspaceWindow(QMainWindow):
             ),
             parent=page,
         )
-        layout.addWidget(panel)
         export_panel = ExportPanel(page)
         export_panel.hide()
-        layout.addWidget(export_panel)
+        workspace_layout = _WorkspaceLayout(
+            page,
+            program=preview_panel,
+            timeline=view,
+            program_settings=panel,
+            export=export_panel,
+        )
         runtime = _TabRuntime(
             tab.tab_id,
             tab.session_id,
@@ -831,6 +868,7 @@ class WorkspaceWindow(QMainWindow):
             preview_panel,
             export_panel,
             panel,
+            workspace_layout,
         )
         self._command_router._remember_diagnostic_target(self._target_for_tab(tab))
         if self._semantic_theme_owner is not None:
@@ -905,7 +943,7 @@ class WorkspaceWindow(QMainWindow):
                 owned, command_id, at
             )
         )
-        view.selected_clip_id_changed.connect(
+        view.timeline_scene.selection_changed.connect(
             lambda clip_id, owned=runtime: self._publish_timeline_selection(
                 owned, clip_id
             )
@@ -1210,6 +1248,8 @@ class WorkspaceWindow(QMainWindow):
             raise ValueError("command_id is not an Export command")
         if self._tabs_by_id.get(runtime.tab_id) is not runtime:
             return None
+        if command_id is CommandId.EXPORT_CANCEL:
+            runtime.workspace_layout._stop_and_reset_handle_motion()
         state = self._workspace.observe()
         tab = next(
             (
@@ -1278,6 +1318,7 @@ class WorkspaceWindow(QMainWindow):
         owned = self._tabs_by_id.get(observation.tab_id)
         if owned is None or owned.export_runtime is not runtime:
             return False
+        self._stop_workspace_layout_motion(owned)
         released = self._command_router._accept_export_runtime_observation(
             runtime,
             observation,
@@ -1361,6 +1402,10 @@ class WorkspaceWindow(QMainWindow):
         binding = runtime.drag_binding
         if binding is None:
             self.statusBar().showMessage("Timeline drag origin is stale", 5_000)
+            runtime.view.timeline_scene._set_timeline_rejection_feedback(
+                getattr(intent, "clip_id", runtime.view.timeline_scene.selected_clip_id),
+                "timeline_drag_origin_stale",
+            )
             return
         runtime.drag_binding = None
         result = binding.commit(intent)
@@ -1386,6 +1431,18 @@ class WorkspaceWindow(QMainWindow):
         else:
             self._refresh_tab_labels()
         self._project_actions(self._command_router.snapshot())
+        feedback_clip_id = getattr(
+            intent,
+            "clip_id",
+            runtime.view.timeline_scene.selected_clip_id,
+        )
+        if result.committed or result.view_model is not None:
+            runtime.view.timeline_scene._clear_timeline_rejection_feedback()
+        elif result.rejection_code is not None:
+            runtime.view.timeline_scene._set_timeline_rejection_feedback(
+                feedback_clip_id,
+                result.rejection_code,
+            )
         if result.message is not None:
             self.statusBar().showMessage(result.message, 5_000)
 
@@ -1412,6 +1469,7 @@ class WorkspaceWindow(QMainWindow):
         return result
 
     def _accept_command_result(self, result: WorkspaceCommandResult) -> None:
+        self._stop_workspace_layout_motion()
         if result.status is CommandResultStatus.EFFECT_REQUIRED:
             outcome = self._effect_executor.consume(result)
             if not outcome.succeeded and outcome.detail is not None:
@@ -1420,7 +1478,22 @@ class WorkspaceWindow(QMainWindow):
         self._sync_from_workspace()
         self._project_welcome_feedback(result)
         if result.status is CommandResultStatus.EXECUTED:
+            target = result.origin.target
+            runtime = None if target is None else self._tabs_by_id.get(target.tab_id)
+            if runtime is not None:
+                runtime.view.timeline_scene._clear_timeline_rejection_feedback()
             return
+        target = result.origin.target
+        runtime = None if target is None else self._tabs_by_id.get(target.tab_id)
+        if runtime is not None:
+            code = _timeline_command_rejection_code(result)
+            if code is None:
+                runtime.view.timeline_scene._clear_timeline_rejection_feedback()
+            else:
+                runtime.view.timeline_scene._set_timeline_rejection_feedback(
+                    runtime.view.timeline_scene.selected_clip_id,
+                    code,
+                )
         message = result.status.value
         if result.command_rejection is not None:
             message = result.command_rejection.code.value
@@ -1637,7 +1710,7 @@ class WorkspaceWindow(QMainWindow):
         return runtime.view._set_render_envelope(envelope)
 
     def _publish_timeline_selection(
-        self, runtime: _TabRuntime, clip_id: object
+        self, runtime: _TabRuntime, selection: object
     ) -> None:
         if runtime.drag_binding is not None:
             self._cancel_runtime_drag(runtime)
@@ -1650,7 +1723,24 @@ class WorkspaceWindow(QMainWindow):
         expected_renderer_epoch = runtime.render_owner.renderer_epoch
         expected_render_generation = runtime.render_owner.render_generation
         target = self._target_for_tab(tab)
-        selected = () if clip_id is None else (str(clip_id),)
+        if selection is None:
+            selected = ()
+        elif isinstance(selection, tuple):
+            selected = tuple(str(clip_id) for clip_id in selection)
+        else:
+            selected = (str(selection),)
+        if selected:
+            projection = runtime.view.timeline_scene._projection
+            if projection is not None:
+                try:
+                    selected = tuple(
+                        dict.fromkeys(
+                            projection._pointer_primary_clip_id(clip_id)
+                            for clip_id in selected
+                        )
+                    )
+                except (KeyError, TypeError):
+                    return
         try:
             self._command_router.update_interaction(
                 target=target,
@@ -1701,9 +1791,39 @@ class WorkspaceWindow(QMainWindow):
             target=target,
             drag_id=f"timeline-drag-{uuid4().hex}",
         )
-        if runtime.drag_binding is None:
+        binding = runtime.drag_binding
+        if binding is None:
             runtime.view.timeline_scene.cancel_active_drag()
             self._publish_drag_inactive(runtime)
+        else:
+            scene = runtime.view.timeline_scene
+            # App-only lifecycle callers own a valid binding but have no Scene
+            # pointer gesture to receive transient move/trim bounds.
+            if scene.has_active_drag:
+                drag_state = scene._drag_state
+                if drag_state is None:
+                    accepted = False
+                elif drag_state.mode.value == "move":
+                    bounds = binding.move_bounds
+                    accepted = scene._set_active_move_bounds(
+                        clip_id=bounds.clip_id,
+                        start_min=bounds.start_min,
+                        start_max=bounds.start_max,
+                    )
+                else:
+                    bounds = binding.trim_bounds
+                    if bounds is None:
+                        accepted = False
+                    else:
+                        accepted = scene._set_active_trim_bounds(
+                            clip_id=bounds.clip_id,
+                            start_min=bounds.start_min,
+                            start_max=bounds.start_max,
+                            end_min=bounds.end_min,
+                            end_max=bounds.end_max,
+                        )
+                if not accepted:
+                    self._cancel_runtime_drag(runtime)
         self._project_actions(self._command_router.snapshot())
 
     def _finish_drag_release(
@@ -1836,8 +1956,7 @@ class WorkspaceWindow(QMainWindow):
             return False
         if effect.target_visible is None:
             raise RuntimeError("Panel effect lost its visibility target")
-        panel = runtime.export_panel
-        panel.setVisible(effect.target_visible)
+        runtime.workspace_layout.set_export_visible(effect.target_visible)
         tab = next(
             (
                 item
@@ -2030,6 +2149,7 @@ class WorkspaceWindow(QMainWindow):
         return result
 
     def _cancel_target_dialog(self, initial: WorkspaceCommandResult) -> None:
+        self._stop_workspace_layout_motion()
         request = initial.dialog_request
         continuation = initial.continuation
         if request is None or continuation is None:
@@ -2128,6 +2248,7 @@ class WorkspaceWindow(QMainWindow):
         self,
         invocation: WorkspaceCommandInvocation,
     ) -> WorkspaceCommandResult | None:
+        self._stop_workspace_layout_motion()
         flow_id = self._submit_lifecycle_invocation(invocation)
         if flow_id is None:
             return None
@@ -2151,6 +2272,7 @@ class WorkspaceWindow(QMainWindow):
         flow: _LifecycleFlow,
         request: ContinueWorkspaceLifecycleRequest,
     ) -> None:
+        self._stop_workspace_layout_motion()
         outer = flow.outer
         if outer is None:
             raise RuntimeError("Lifecycle continuation has no Router correlation")
@@ -2336,6 +2458,7 @@ class WorkspaceWindow(QMainWindow):
         flow: _LifecycleFlow,
         result: WorkspaceCommandResult,
     ) -> None:
+        self._stop_workspace_layout_motion()
         lifecycle = result.lifecycle_result
         decision = lifecycle.decision
         inner = lifecycle.continuation
@@ -2394,6 +2517,7 @@ class WorkspaceWindow(QMainWindow):
         decision: CloseTaskDecision,
         origin_tab: ProjectTabState,
     ) -> CloseTaskAction:
+        self._stop_workspace_layout_motion()
         box = QMessageBox(self)
         box.setWindowTitle(f'Task Active - "{origin_tab.display_name}"')
         labels = {
@@ -2679,6 +2803,7 @@ class WorkspaceWindow(QMainWindow):
     ) -> None:
         if self._exit_modal_active or self._exit_outer is None:
             return
+        self._stop_workspace_layout_motion()
         outer = self._exit_outer
         self._exit_modal_active = True
         self._exit_dialog_invalidated = False
@@ -3257,6 +3382,7 @@ class WorkspaceWindow(QMainWindow):
         )
         if runtime is None:
             return True
+        self._stop_workspace_layout_motion(runtime)
         runtime.viewport_acceptance_open = False
         self._cancel_runtime_drag(runtime)
         state = self._workspace.observe()

@@ -3,6 +3,13 @@
 ## 1. 文档状态与设计门
 
 - Foundation 既有设计状态：Accepted
+- Desktop Workspace Redesign 正式接受登记：`REVIEW-DESIGN-DESKTOP-WORKSPACE-REDESIGN-006B = Accepted`。本登记只接受第 20 节的设计边界，不表示 splitter、布局偏好、动效或 linked A/V 视觉已经实现。
+- Desktop Gradient 与 AI Reserved Shell 正式接受登记：`REVIEW-DESIGN-DESKTOP-GRADIENT-AI-SHELL-007B-ACCEPT = Accepted`。正式接受 007B、007B1、007B2 的 Product/ADR/Architecture 设计边界，不授权代码、测试或实现完成声明。
+- 两个主操作渐变实现正式接受登记：`REVIEW-IMPL-DESKTOP-GRADIENT-PRIMARY-ACTIONS-007CR = Accepted`。仅接受 007C 的 QSS/契约测试子集；reserved shell 与 v2 codec 的当前实现已由`007D`/`007D1`标记为`VERIFIED`，不宣称真实 AI workflow、完整 `AIE-SC-041`、完整 Windows GUI或完整 Desktop UI 完成。
+- 无障碍延期正式接受登记：`REVIEW-DESIGN-DESKTOP-ACCESSIBILITY-DEFERRAL-006N = Accepted`（2026-08-24）。该登记`SUPERSEDE`本文与006B/006L中无障碍专属实现和验收的当前效力为`DEFERRED`，不改变普通命令、现有快捷键、文本/IME安全、当前标签隔离、鼠标工作流或已有Qt属性。
+- linked A/V 单卡重开正式接受登记：`REVIEW-DESIGN-TIMELINE-LINKED-AV-SINGLE-CARD-REOPEN-006S = Accepted`（2026-08-25）。该登记复验006R，并以第20.6、20.6a、20.6b、20.7及20.9节的单lane、单card投影替代006B/006L的双member可见路线；底层两个Clip/Track与既有原子编辑owner不变。
+- linked A/V 单卡契约修复正式接受登记：`REPAIR-DESIGN-TIMELINE-LINKED-AV-SINGLE-CARD-006S1 = Accepted`（2026-08-25）。该登记显式重开`TE-REQ-026`–`028`，以整卡selection、固定Video pointer primary、link-derived Audio companion及binding-independent结构投影修复006S内部冲突；详见第20.6、20.7及20.10节。
+- Settings 常驻与统一 pointer hard-stop 正式接受登记：`REVIEW-DESIGN-DESKTOP-SETTINGS-NO-AUTO-COLLAPSE-007F = Accepted`（2026-08-25）。本登记替换 1280/1024 Dock 自动隐藏规则，接受 `>=1024` logical px 的 Dock visible-by-default、Program/Dock/AI 最小边界及统一 pointer hard-stop；Workspace splitter hard-stop与Settings常驻已由`007G`实施并经`007G1`复审，二者均为`VERIFIED`；`007H`当前同轨水平 body move hard-stop也已`VERIFIED`，006MR1R trim hard-stop保持已接受事实。`REPAIR-DESIGN-TIMELINE-BODY-MOVE-HARD-STOP-SCOPE-007H0 = Accepted`拥有007H的既有范围，详见第20.11.3a节；`007E1`只完成原失败点的针对性正式入口人工复验，完整`007E` Windows GUI矩阵仍为`DEFERRED`，仅在恢复可交互 Windows GUI环境后重开。
 - 本次标题栏布局返修设计状态：**Accepted**；战略审核：`REPAIR-DESIGN-DESKTOP-CHROME-COMPACT-MENU-LAYOUT-001B = Accepted`
 - `IMPL-DESKTOP-CHROME-COMPACT-MENU-CUTOVER-002A = Accepted`：`[Movix][菜单]` 已接入共享 Window Chrome，Product/System Menu 已分离，Export QAction identity 保持，QMenuBar 与 Main global toolbar 已移除；`Alt+M`、`Alt+Space`、标题栏非交互区域右键、modal/fullscreen guards 与 focus restoration 测试已覆盖。定向 `148 passed`、战略复跑六个相关 UI 文件 `182 passed`、全仓 `2122 passed, 1 skipped`，PySide6/Qt `6.11.1`，唯一 skip 为 Windows `WinError 1314` symlink 权限，用户已确认 Windows 人工测试通过。
 - 审核：`REVIEW-DESIGN-DESKTOP-UI-FOUNDATION-001B = Accepted`
@@ -14,15 +21,15 @@
 - 本文是已接受的 Desktop UI Foundation设计基础；002A、B/C、两次resize修复及 004D2/004D3 已 Accepted，Windows Chrome D 当前已实现行为门已关闭。`CLOSEOUT-DESKTOP-APPLICATION-ENTRY-WELCOME-WIN-001G = Accepted` 已同步关闭 Application Entry/Welcome 的 Windows A-D 实现门；这不代表任何Product场景、完整 Desktop UI 或完整平台完成，也不替代Product、Contract、代码或测试真实来源。
 - Local Diagnostics 实现边界复审：`REVIEW-DESIGN-LOCAL-DIAGNOSTICS-IMPLEMENTATION-BOUNDARIES-001C3 = Accepted`；接受 C1 Frontier 1/2 与 C2 Frontier 3，C1/C2 的 `DECIDED` 文字保留为历史记录。`REVIEW-IMPL-WINDOWS-DEBUG-GUI-LAUNCHER-001D7R = Accepted` 已接受固定两跳 Debug launcher，`REVIEW-IMPL-LOCAL-DIAGNOSTICS-FOUNDATION-001E1 = Accepted` 已接受 lifecycle/fatal-only Diagnostics runtime、file/terminal sink 和唯一 Qt fatal bridge；当前受限 Diagnostics view、Copy Summary、Open Log Folder 已由 `REVIEW-IMPL-LOCAL-DIAGNOSTICS-PRODUCT-SURFACE-001F7 = Accepted` 收口，完整 Product 与 PySide6 版本矩阵仍未完成。
 - 本文只固定第一代 Desktop UI 的长期设计边界、owner、资源边界、布局规则、状态词汇、视觉评审方式和后续批次停止线。
-- 本文不修改Product、Contract、schema、公共API、README或ADR；Theme Foundation、002A与Window Chrome A-D当前状态及证据记录在本文，Application Entry/Welcome Windows D 已按其 app Contract 收口；Recent、视觉/主题和完整平台验证仍按各自门推进。完整无障碍、完整 `CKA-SC-001`、Linux和正式OS矩阵不因本次 Windows 证据完成而关闭。
+- 本文不修改Contract、schema、公共API、README或ADR；Theme Foundation、002A与Window Chrome A-D当前状态及证据记录在本文，Application Entry/Welcome Windows D 已按其 app Contract 收口；Recent、视觉/主题和完整平台验证仍按各自门推进。完整无障碍和`CKA-SC-001`已由`006N`标记为`DEFERRED`而非当前未关闭门；Linux和正式OS矩阵不因本次Windows证据完成而关闭。
 
-本次状态收口记录已经完成的 Theme/QSS Foundation 实现及返修，并不把整个 Desktop UI、Window Chrome、Welcome 或 Product 场景写成完成。直接相关 Product 锚点为 [`DESKTOP_EDITOR_REQUIREMENTS_V0_1.md`](../product/DESKTOP_EDITOR_REQUIREMENTS_V0_1.md) 的 `NAV-001`、`NAV-002`、`VIS-003`、`VIS-004`，以及 [`COMMANDS_KEYBOARD_ACCESSIBILITY_REQUIREMENTS_V0_1.md`](../product/COMMANDS_KEYBOARD_ACCESSIBILITY_REQUIREMENTS_V0_1.md) 的 `CKA-REQ-040`、`CKA-REQ-075`、`CKA-REQ-079`、`CKA-SC-010`。004D 当前状态收口的直接 Product 锚点只取该 Commands 文档的 `CKA-REQ-008` 与 `CKA-REQ-045`。native zoom、DWM、Windows Snap、精确 Logo 位置、圆角和主工具栏取舍没有独立 PRD 编号，属于 Accepted Window Chrome Architecture 决定，不伪装成 PRD 或 Product 完成。Windows 是当前 Desktop 主验收平台；Linux 兼容属于未来统一平台门，本文不宣称 Linux 支持、跨平台完成或完整 Product 状态。
+本次状态收口记录已经完成的 Theme/QSS Foundation 实现及返修，并不把整个 Desktop UI、Window Chrome、Welcome 或 Product 场景写成完成。历史直接 Product 锚点包括 [`DESKTOP_EDITOR_REQUIREMENTS_V0_1.md`](../product/DESKTOP_EDITOR_REQUIREMENTS_V0_1.md) 的 `NAV-001`、`NAV-002`、`VIS-003`、`VIS-004`，以及 [`COMMANDS_KEYBOARD_ACCESSIBILITY_REQUIREMENTS_V0_1.md`](../product/COMMANDS_KEYBOARD_ACCESSIBILITY_REQUIREMENTS_V0_1.md) 的 `CKA-REQ-040`、`CKA-REQ-075`、`CKA-REQ-079`、`CKA-SC-010`；其中无障碍专属实现与验收已由`006N`标记为`DEFERRED`。004D 当前状态收口的直接 Product 锚点只取该 Commands 文档的 `CKA-REQ-008` 与 `CKA-REQ-045`。native zoom、DWM、Windows Snap、精确 Logo 位置、圆角和主工具栏取舍没有独立 PRD 编号，属于 Accepted Window Chrome Architecture 决定，不伪装成 PRD 或 Product 完成。Windows 是当前 Desktop 主验收平台；Linux 兼容属于未来统一平台门，本文不宣称 Linux 支持、跨平台完成或完整 Product 状态。
 
 Foundation 设计长期 Product 锚点：
 
 - [`DESKTOP_EDITOR_REQUIREMENTS_V0_1.md`](../product/DESKTOP_EDITOR_REQUIREMENTS_V0_1.md)：`NAV-001` 至 `NAV-006`
 - [`WORKSPACE_PROJECT_REQUIREMENTS_V0_1.md`](../product/WORKSPACE_PROJECT_REQUIREMENTS_V0_1.md)：`WP-SC-001`、`WP-SC-002`
-- [`COMMANDS_KEYBOARD_ACCESSIBILITY_REQUIREMENTS_V0_1.md`](../product/COMMANDS_KEYBOARD_ACCESSIBILITY_REQUIREMENTS_V0_1.md)：`CKA-REQ-012`、`CKA-REQ-015` 及键盘/焦点要求
+- [`COMMANDS_KEYBOARD_ACCESSIBILITY_REQUIREMENTS_V0_1.md`](../product/COMMANDS_KEYBOARD_ACCESSIBILITY_REQUIREMENTS_V0_1.md)：`CKA-REQ-012`继续拥有当前标签fresh隔离；`CKA-REQ-015`及键盘/焦点无障碍要求为`DEFERRED`历史材料
 - [`PERFORMANCE_PROXY_CACHE_REQUIREMENTS_V0_1.md`](../product/PERFORMANCE_PROXY_CACHE_REQUIREMENTS_V0_1.md)：`PPC-REQ-006`、`PPC-REQ-033`
 
 本文只引用这些 ID，不复制 Product 需求矩阵。Product 场景仍以 Product 文档、Contract、代码和测试为真实来源；本文不宣称任何 `NAV`、`WP`、`CKA` 或 `PPC` 场景完成。
@@ -31,7 +38,7 @@ Foundation 设计长期 Product 锚点：
 
 ### 2.1 目标
 
-第一代 UI 应支持专业 NLE 的反复编辑工作：用户能在一个主窗口中识别当前工程、切换多个独立标签、定位 Media、Source/Program Monitor、Timeline、Inspector、任务状态和 Export 入口，并在鼠标断开时通过键盘完成同一条主要路径。
+第一代 UI 应支持专业 NLE 的反复编辑工作：用户能在一个主窗口中识别当前工程、切换多个独立标签、定位 Media、Source/Program Monitor、Timeline、Inspector、任务状态和 Export 入口。鼠标断开后的完整keyboard-only主路径已由`006N`标记为`DEFERRED`，不再是当前Foundation实现或验收门。
 
 ### 2.2 固定决定
 
@@ -65,9 +72,9 @@ Foundation 设计长期 Product 锚点：
 | Spectrum 2 | 所有可见普通组件的视觉语言、层级、状态、排版、间距和形状方向 | Window Chrome 行为、Product 状态、Project 或业务命令 |
 | 已发布 Spectrum | 当前可实施的 global/alias/component token 方法、desktop scale 和已发布组件规范 | Spectrum 2 尚未稳定的具体运行时数值 |
 | Fluent/Windows | Window Chrome 的 drag/resize、caption controls、system menu、window state 和平台 capability 行为 | 普通组件视觉、颜色、Theme owner、Product command 或 close lifecycle |
-| Qt | `QWindow` move/resize、`QPalette`、QSS、Widgets 和 accessibility adapter | Product/Contract 语义和 Project truth |
-| Product/Contract | enabled、disabled reason、dirty、task、warning/error、键盘和辅助技术语义 | 视觉 token 和品牌色 |
-| Movix | 黑曜石 neutral、蓝紫粉 Welcome gradient、Timeline/Monitor/Inspector domain token | 第二套全局颜色或第二 Theme owner |
+| Qt | `QWindow` move/resize、`QPalette`、QSS、Widgets 和未来重开后的 accessibility adapter | Product/Contract 语义和 Project truth |
+| Product/Contract | enabled、disabled reason、dirty、task、warning/error；键盘和辅助技术语义仅在`006N`重开后恢复为当前门 | 视觉 token 和品牌色 |
+| Movix | 黑曜石 neutral、受限品牌 / 真实 AI 身份来源语义、Timeline/Monitor/Inspector domain token | 第二套全局颜色、第二 Theme owner、普通操作或状态语义 |
 
 Spectrum 2 的 direction-only/reference-only 内容只作为文档方向，不得进入当前运行时 manifest。当前代码中的 color-only Theme Foundation 仍是已实现事实；typed token schema、Light projection、High Contrast projection 和 Spectrum component migration 都是后续实现，不在本文中宣称完成。
 
@@ -154,7 +161,7 @@ Diagnostics runtime 建立后，唯一 Qt composition 在首个窗口 `show()` �
 | Project tabs: [A*] [B] [C]                                  overflow  |
 +-----------------------------------------------------------------------+
 | Media 220 px | Source Monitor / Program Monitor switch view | Dock    |
-|              | one monitor visible at a time                | collapsed |
+|              | one monitor visible at a time                | visible |
 +--------------+-----------------------------------------------+----------+
 | Timeline: primary work surface, never displaced by Inspector/Export   |
 +-----------------------------------------------------------------------+
@@ -162,7 +169,7 @@ Diagnostics runtime 建立后，唯一 Qt composition 在首个窗口 `show()` �
 +-----------------------------------------------------------------------+
 ```
 
-推荐的中央 Qt 结构是一个纵向 `QSplitter`：上方工作区与下方 Timeline。1920-class 上方再用横向 `QSplitter` 分为 Media、Source Monitor、Program Monitor 和唯一的 Secondary Tool Dock。Inspector 与 Export 共享该右侧 dock，通过 tab/工具域切换，第一代不同时展开。1280-class 的 Source/Program 使用切换视图，右侧 dock 默认折叠并由命令打开。Inspector 不得作为横跨 Monitor 与 Timeline 的整行。Export 隐藏/重开只改变 dock 投影，保持同一任务和 owner。
+推荐的中央 Qt 结构是一个纵向 `QSplitter`：上方工作区与下方 Timeline。1920-class 上方再用横向 `QSplitter` 分为 Media、Source Monitor、Program Monitor 和唯一的 Secondary Tool Dock。Inspector 与 Export 共享该右侧 dock，通过 tab/工具域切换，第一代不同时展开。1280-class 的 Source/Program 使用切换视图，右侧 dock 仍默认可见并由既有入口切换页面；Inspector 不得作为横跨 Monitor 与 Timeline 的整行。Export 隐藏/重开只改变 dock 页面投影，保持同一任务和 owner。
 
 标题栏不占用一个 Main global toolbar 行。Product Menu 是标题栏左侧 Logo 右侧的唯一产品菜单入口；它复用包括 `EXPORT_OPEN_PANEL` 在内的既有 File/Edit `QAction`，其中 Export 只经当前 Router 打开当前前台工程的既有 Export Panel，不直接启动 Export、不建立新 owner 或第二 QAction。Save、Undo 等动作只在产品实际存在的菜单、快捷键、Panel 或局部入口之间保持同一 identity、state 和 result，不要求每个动作同时拥有所有入口表面。System Window Menu 只由 `Alt+Space` 或标题栏非交互区域右键触发。002A 已移除可见 Qt window menu、传统 File/Edit menu bar 和 Main global toolbar；Welcome 与 Editor 复用同一 shared Window Chrome。
 
@@ -191,18 +198,49 @@ Diagnostics runtime 建立后，唯一 Qt composition 在首个窗口 `show()` �
 
 | 视口 | 规则 |
 | --- | --- |
-| 1280x720，100% DPI | shared titlebar/project tabs 合计保持紧凑；不保留 Main global toolbar；Media lane 可收缩到约 220 logical px；Source/Program 使用切换视图；Secondary Tool Dock 默认折叠；Timeline 是主要工作面，不能被 Inspector/Export 挤掉。 |
+| 1280x720，100% DPI | shared titlebar/project tabs 合计保持紧凑；不保留 Main global toolbar；Media lane 可收缩到约 220 logical px；Source/Program 使用切换视图；Secondary Tool Dock 默认可见并在内部滚动；Timeline 是主要工作面，不能被 Inspector/Export 挤掉。 |
 | 1920x1080，100% DPI | shared titlebar/project tabs 保持紧凑；不保留 Main global toolbar；Media lane 约 260–300 logical px；Source/Program 并排并保持独立标题和 transport；Inspector/Export 共享唯一右侧 Secondary Tool Dock，通过 tab/工具域切换；Timeline 位于中央下方，默认占中央高度 45%–55%，可由 `QSplitter` 调整。 |
 | 100%–200% DPI | 所有控件尺寸按 logical pixel 与 `QStyle` metric 放大；文字不依赖固定物理像素；Tab 顺序和可见区域不因缩放而消失。 |
 | 更窄或更矮窗口 | 依次折叠 Inspector、Media 辅助列和次要工具栏；不得隐藏当前工程、当前目标、Timeline 或任务错误；不得自动创建第二窗口。 |
 
-共同规则：StatusBar 始终显示关键错误、pending 和任务摘要，不随 dock 折叠消失。响应判断基于 logical viewport 和 layout 约束，不依赖物理像素。任何自动折叠都只改变 View topology，不改变 Project、Workspace、history、selection、playhead、Preview、Export 或 revision 真相。
+共同规则：StatusBar 始终显示关键错误、pending 和任务摘要，不随 Dock 页面切换或用户手动折叠消失。响应判断基于 logical viewport 和 layout 约束，不依赖物理像素。当前支持的 `>=1024` logical px 桌面宽度保持 Secondary Tool Dock 可见；只有用户明确折叠才改变其 View topology，不改变 Project、Workspace、history、selection、playhead、Preview、Export 或 revision 真相。
 
 ## 5. 视觉方向与 token 成熟度
 
 ### 5.1 方向
 
-第一代采用黑曜石中性底色，降低长时间编辑视觉噪声；高饱和电光蓝作为通用交互主色；紫罗兰只用于品牌、AI 和创意语义辅助。高饱和色只占少量界面面积，不把所有 surface 染成深蓝或紫色。Welcome 蓝紫粉渐变是 Movix-only component exception，不是全局 Spectrum token。
+第一代采用黑曜石中性底色，降低长时间编辑视觉噪声；高饱和电光蓝作为通用交互主色；紫罗兰只用于品牌、真实 AI 身份来源和创意语义辅助。高饱和色只占少量界面面积，不把所有 surface 染成深蓝或紫色。受限 Movix 品牌 / 真实 AI 身份来源语义不是全局 Spectrum token，也不是通用操作或状态色；007B 只为两个明确真实操作保留例外。
+
+### 5.1a REVIEW-DESIGN-DESKTOP-SPECTRUM-GRADIENT-REOPEN-006I Accepted
+
+`REVIEW-DESIGN-DESKTOP-SPECTRUM-GRADIENT-REOPEN-006I = Accepted` 正式
+`REOPEN` 旧 Welcome-only gradient exception，并
+`SUPERSEDE Welcome-only gradient exception WITH restricted Movix brand / real-AI identity semantic`。
+完整 authority、失败/取消/降级/隐私矩阵由 [ADR-0005](../adr/0005-spectrum-visual-and-fluent-window-behavior-authority.md)
+第 3.1 节拥有；本节只登记 Workspace/Theme 的消费边界。
+
+| 区域 | 消费边界 |
+| --- | --- |
+| Welcome New/Open | 当前生产 consumer，继续消费既有五段品牌 ramp 与独立 2px focus cue。 |
+| Shared Chrome brand slot | 已实现的当前生产 consumer 为静态、非交互的 16px Movix mark；它不是 Window Chrome 背景、胶囊、glow 或通用品牌填充，也不物化 shine、渐变背景或临时 Logo。 |
+| `CommandId.EDIT_APPLY_PROGRAM_SETTINGS` | 已实现的当前生产 consumer；真实主操作只消费受限五段渐变与固定 QSS 矩阵。 |
+| `CommandId.EXPORT_START` | 已实现的当前生产 consumer；真实主操作只消费受限五段渐变与固定 QSS 矩阵。 |
+| Movix AI reserved shell | 007B1 设计 Accepted；只允许静态身份、诚实不可用说明和 private 折叠控制。 |
+| 未来真实 AI workflow | 仍为 FRONTIER；未来原位替换 reserved body，并删除 reserved-only 路线。 |
+| 页面、通用 action 与专业状态区 | 除 `CommandId.EDIT_APPLY_PROGRAM_SETTINGS` 与 `CommandId.EXPORT_START` 两个已实现的精确例外外，受限渐变不扩散到页面、其他普通 action 或专业状态；菜单、Save、其他 Export控制、transport、play、slider、tab selected、generic primary action、Monitor、Timeline、Clip、playhead、selection、linked cue、resource state 与 StatusBar 继续保持稳定 Spectrum 与各自语义。 |
+
+AI drawer/chat 仍是未物化条件槽：不得出现抽屉、聊天、在线点、快捷操作、typing、发送按钮、入口、shortcut 或 `QAction`。该视觉决定不物化 AI workflow。渐变不能表达 focus、pending、success、warning、error、offline、changed、missing、stale、disabled 或 online；focus、错误与 resource state 保持独立 2px focus ring 和既有非颜色提示。相关装饰过渡在 reduced motion 下为 `0 ms`，不得 pulse、shine、hue rotation、循环或延迟 owner state。
+
+007C 已实现固定 normal/hover/pressed/disabled/focus/reduced-motion QSS 矩阵：两个真实主操作只消费既有五段 brand ramp、既有 disabled semantic 与独立 focus ring，不新增 token、hex 或 generic selector。007B1 的 shell 位于 Upper splitter 最右侧，WIDE 展开约 `280–320px`，MEDIUM/COMPACT 保留 `36px` rail；shell 不含 AI command、输入、发送、消息、任务、provider、网络或 Project 状态，也不创建第二 AI panel、`QAction`、`CommandId`、公共 API 或页面 stylesheet。
+
+| 状态 | 007C 固定 QSS 结果 |
+| --- | --- |
+| normal | 既有五段 brand ramp 的静态正常呈现。 |
+| hover | 同一五段 ramp 的既有 hover 投影，不改变 hit geometry。 |
+| pressed | 同一五段 ramp 的既有 pressed 投影，不引入第二渐变或动画。 |
+| disabled | 既有 disabled semantic 与诚实 disabled reason，不伪装可用。 |
+| focus | 独立 `2px` focus ring；渐变不表达 focus，不改变布局。 |
+| reduced-motion | 输出保持静态，装饰 transition 为 `0 ms`，不 pulse、shine、hue rotation 或循环。 |
 
 已发布 Spectrum 的 token 分层、desktop scale、组件状态和组件规范是当前稳定适配基线。Spectrum 2 的表达性品牌色、图标、动态密度/对比度、motion 和具体新数值仍属于 direction-only/reference-only，不能被写成当前运行时真相。
 
@@ -256,7 +294,7 @@ desktop/cursor scale 是默认基线。普通控件高度、间距、圆角、di
 
 | 组件 | Spectrum/Movix 可见外观 | Qt Widgets 映射 | 运行时状态边界 |
 | --- | --- | --- | --- |
-| Button | borderless surface/text；primary 只由 approved accent 表达；Welcome 使用 Movix 渐变例外 | `QPushButton` + QSS selector + private focus overlay | command enabled/checked/disabled reason 来自 Product/Contract |
+| Button | borderless surface/text；primary 只由 approved accent 表达；Welcome 与两个精确主操作是当前受限品牌语义 consumer | `QPushButton` + QSS selector + private focus overlay | command enabled/checked/disabled reason 来自 Product/Contract |
 | ActionButton | Button 的 action emphasis 变体，不创建第二 palette | `QPushButton` / `QAction` projection | action identity、shortcut 和 terminal result 来自 command owner |
 | ToolButton | 紧凑 icon/text surface，default/hover/pressed 无边框 | `QToolButton` + QSS selector | tooltip、accessible name、checked 和 disabled reason 由 Qt projection 接收 |
 | Menu | 紧凑 surface、清晰 selected/disabled/focus，保留键盘导航 | `QMenu` / `QAction` | menu tree、visible/enabled/checked/shortcut 只来自既有 command projection |
@@ -301,9 +339,9 @@ Manifest 校验必须拒绝缺失 token、未声明的多余 token、非法值�
 
 普通按钮 hover、pressed 和 checked 使用 manifest 中明确命名的半透明 overlay token：hover 是中性白色低 alpha 亮层，pressed 是中性黑色低 alpha 暗层，checked/selected 继续保留稳定的语义选中颜色。manifest 接受不透明六位色和 Qt 实际验证过的 `#AARRGGBB` alpha 色。alpha token 仍只来自 `tokens.json`，页面、Python 和 QSS 不复制颜色字面量。
 
-普通 `QPushButton` / `QToolButton` 的 default/hover/pressed 保持无边框；keyboard focus 使用独立 2px 外圈或 overlay，不改变控件布局尺寸。标准控件采用 desktop-cursor scale 的 approved component token；Welcome New/Open 是不低于 48 logical px 的 Movix-only component exception，消费蓝紫粉渐变。该渐变不扩散为页面、Window Chrome 或状态色。
+普通 `QPushButton` / `QToolButton` 继续使用稳定 Spectrum 的 default/hover/pressed/checked/selected 状态，default/hover/pressed 保持无边框；keyboard focus 使用独立 2px 外圈或 overlay，不改变控件布局尺寸。标准控件采用 desktop-cursor scale 的 approved component token；Welcome New/Open、Chrome 静态 16px mark、`CommandId.EDIT_APPLY_PROGRAM_SETTINGS` 与 `CommandId.EXPORT_START` 是当前受限品牌语义 consumer。除后两个已实现的精确例外外，受限渐变不扩散到页面、其他普通 action 或专业状态；Chrome mark 不是 Window Chrome 背景、胶囊、glow 或通用品牌填充。
 
-当前实现事实仍是 color-only `tokens.json`、Python `_SemanticThemeTokens` 投影和 QSS placeholder；typed global -> alias -> component schema 尚未实现。Welcome 当前实现保留蓝紫粉对角渐变及 hover/pressed 视觉；其长期 authority 是 Movix welcome-action component exception，不宣称 Spectrum 2 runtime 或完整 Product Welcome 已完成。
+当前实现事实仍是 color-only `tokens.json`、Python `_SemanticThemeTokens` 投影和 QSS placeholder；typed global -> alias -> component schema 尚未实现。Welcome 的蓝紫粉对角渐变及 hover/pressed 视觉、Chrome 静态 16px mark，以及 007C 的两个真实主操作渐变均已实现，且是当前受限品牌语义 consumer；007B1 的 AI reserved shell 与 007B2 的 v2 codec 当前实现已由`007D`/`007D1`标记为`VERIFIED`，但不因此宣称真实 AI workflow、Spectrum 2 runtime、完整 Product Welcome 或完整 `AIE-SC-041` 已完成。Welcome hover/pressed 的 reduced-motion 接线仍属后续实现，不能用当前行为宣称该矩阵已经交付。
 
 保留方案对比：
 
@@ -360,7 +398,7 @@ Theme owner 采用“全局先应用、延迟 sink 注册”。主题应用不�
 | Timeline clip / track | semantic clip fill | hover outline | drag/trim feedback | tool mode only | selected border/fill | keyboard target ring | locked/muted presentation | dragged clip/track preview with source identity | pending edit/task badge | media/format warning | invalid or stale error state |
 | Feedback / Status | quiet text | n/a | n/a | n/a | current scope | focusable details | n/a | n/a | progress and cancel | explanation + next action | explanation + recovery |
 
-所有状态必须同时满足可见性、键盘可达性和当前标签归属。颜色不是唯一来源；文本、图标、非尺寸变化的字体或稳定背景、位置或状态说明必须共同表达语义，符合 `CKA-REQ-012`、`CKA-REQ-015` 的焦点和 fresh projection 要求。普通按钮 default/hover/pressed 仍无边框；focus 的 2px indicator 是独立外圈/overlay，不是普通 border 状态，也不得引起布局位移。
+所有状态继续满足可见性和当前标签归属；`CKA-REQ-012`的fresh projection保持。键盘可达、非颜色合规及`CKA-REQ-015`焦点验收已由`006N`标记为`DEFERRED`，表中既有focus/non-color描述只保留为未来重开材料，不构成当前实现门。普通按钮default/hover/pressed仍无边框；已有focus indicator不得被故意破坏，但其2px外圈/overlay不作为当前完成证据。
 
 ### 7.1 001B Desktop Chrome 状态矩阵
 
@@ -404,11 +442,11 @@ QSS 不拥有 Project 状态、任务状态、命令权限、布局拓扑、业�
 - Windows Chrome D 当前已实现行为门由 004D2/004D3 关闭：`WinIdChange` 后 style adapter 只补 `WS_THICKFRAME`；Windows caption、双击、System Window Menu 与 fullscreen 恢复统一发送 `ShowWindow(hwnd, 3/9)`；Qt `WindowStateChange` 继续拥有可见状态投影；DWM 为 normal/restored `ROUND(2)`、maximized/fullscreen `DONOTROUND(1)`。adapter 不拥有第二份状态或 restore geometry。系统阴影仍为 Unproven，fullscreen没有正式产品入口；禁止使用`QWidget` mask、QSS clipping或自绘裁切伪造，Linux compositor保持未覆盖。
 - 字体族使用 Qt 可解析的逻辑 family 与 fallback，不把仓库外绝对字体路径写入资源；最终字体组合必须经真实 Windows/Linux 截图确认。
 - 100%–200% DPI 使用 logical pixels；不以 offscreen 800x800 的屏幕 geometry 推断产品布局。offscreen 与 Linux WSLg/X11/Wayland 证据归入未来统一平台门，当前真实窗口主验收只取 Windows。
-- 小字号文本、focus ring、disabled 文本、warning/error 状态必须做对比度测量；色盲场景不能只依赖 hue。
-- Tab/Shift+Tab 按视觉与任务顺序移动；复合区域内部使用自身 navigation；隐藏/disabled 控件不获得快捷键权限。
+- 小字号文本、focus ring、disabled文本与warning/error的无障碍对比度、色盲和非颜色合规验收为`DEFERRED`；普通可读性仍可在视觉批检查。
+- Tab/Shift+Tab顺序和复合区域keyboard navigation为`DEFERRED`；既有快捷键权限不得因控件隐藏或disabled而扩大。
 - Titlebar focus 顺序为 Product Menu -> Minimize -> Maximize/Restore -> Close；Logo、工程标题和明确 drag surface 不可聚焦。`Alt+M` 只打开 Product Menu，`Alt+Space`/标题栏非交互区域右键只打开 System Window Menu；modal/fullscreen 下两种菜单与三类入口均被阻断，caption controls 与 move/resize 服从 modal isolation，focus restore 和 caption/product action owner 不交叉。
 - 未来 native System Window Menu adapter 必须保留 modal/fullscreen guards；不得以“原生行为”为由绕过 modal、fullscreen 或 Exit continuation。
-- CKA 的鼠标断开主链要求 Welcome New/Open、标签、Timeline、Source/Program、Save、Export 和错误恢复均可达；本 Foundation 只固定结构与状态边界，不宣称场景完成。
+- CKA的鼠标断开主链已由`006N`标记为`DEFERRED`；本Foundation当前只固定普通结构、视觉、pointer与状态owner边界。
 
 ## 10. 远程 Qt 视觉评审基线
 
@@ -468,9 +506,9 @@ SCP 截图不得替代 Product、Contract、真实窗口人工 smoke 或性能�
 | `IMPL-DESKTOP-QT-SPECTRUM-TOKEN-SCHEMA-001A` | 后续实现 typed global -> alias -> component token schema | 仅 Theme resource、private projection、QSS template 和定向测试 | runtime 只接受 published/approved；direction-only/reference-only 不得进入 manifest projection |
 | `IMPL-DESKTOP-QT-SPECTRUM-COMPONENTS-001A` | 基础 Button/ActionButton/ToolButton/Menu/Tab 迁移 | Qt common controls 和对应 tests | default/hover/pressed 无边框；focus 为独立 2px 外圈/overlay |
 | `IMPL-DESKTOP-QT-SPECTRUM-FORMS-FEEDBACK-001A` | Input/Dialog/ScrollArea/Toolbar/Status/Feedback 迁移 | Qt common controls 和对应 tests | Product/Contract 继续拥有状态语义和错误恢复 |
-| `IMPL-DESKTOP-QT-SPECTRUM-MOVIX-DOMAIN-001A` | Timeline/Monitor/Inspector 与 Welcome action exception | 领域 token、Welcome projection 和对应 Qt tests | 不创建第二 global theme；Welcome gradient 只属于 Movix component exception |
+| `IMPL-DESKTOP-QT-SPECTRUM-MOVIX-DOMAIN-001A` | Timeline/Monitor/Inspector 与受限品牌语义 current/future consumer | 领域 token、Welcome projection 和对应 Qt tests | 不创建第二 global theme；普通 action/状态区不消费受限语义 |
 | `IMPL-DESKTOP-WINDOW-CHROME-SPECTRUM-FLUENT-001A` | 将 Spectrum visual tokens 接入已实现 Chrome | 仅 Qt Chrome visual integration 和 tests | Fluent/Windows 仍只拥有行为；不重做 MOVE/RESIZE |
-| `VERIFY-DESKTOP-SPECTRUM2-THEME-MATRIX-001A` | 最终主题、DPI、High Contrast、字体和辅助技术验证 | 自动测试、Windows 真实窗口和验证记录 | offscreen 不替代真实窗口；不宣称 Product 场景完成 |
+| `VERIFY-DESKTOP-SPECTRUM2-THEME-MATRIX-001A` | `006N`后无障碍DPI/字体、High Contrast和辅助技术验证为`DEFERRED`；普通视觉主题验证须另行重收口 | 当前不启动无障碍自动测试或Windows人工矩阵 | offscreen与既有属性均不构成无障碍完成证据 |
 
 Welcome D0 的明确边界（历史范围；Welcome 内容已由上面的 Accepted 设计替代）：
 
@@ -553,3 +591,584 @@ terminal 后的 late 异常只进入 Debug `late_discarded`，不得重试、重
 - Product 与 Product Contract 继续保持技术中立；本节不把 Qt Quick、RHI、OpenGL、Windows GPU 或任何移动/LoongArch能力写成产品承诺。
 
 详细 owner、失败/取消/降级/隐私矩阵和替换条件见 [MOVIX_V2_TIMELINE_RENDERING_ARCHITECTURE_V0_1.md](MOVIX_V2_TIMELINE_RENDERING_ARCHITECTURE_V0_1.md) 与 [ADR-0007](../adr/0007-widgets-shell-qt-quick-timeline-renderer.md)。
+
+## 20. REVIEW-DESIGN-DESKTOP-WORKSPACE-REDESIGN-006B Accepted
+
+`REVIEW-DESIGN-DESKTOP-WORKSPACE-REDESIGN-006B = Accepted`（2026-08-23）。本节正式接受
+`DESIGN-DESKTOP-WORKSPACE-REDESIGN-006A` 的 `DECIDED` 设计包，并细化第 3.1、4、5、8、9 节；原有
+Media/Source 长期 composition 不得再被解释为当前已实现界面。直接 Product 锚点为
+[`DESKTOP_EDITOR_REQUIREMENTS_V0_1.md`](../product/DESKTOP_EDITOR_REQUIREMENTS_V0_1.md) 的
+`NAV-003`、`SET-001`、`VIS-002`–`VIS-004`，
+[`TIMELINE_EDITING_REQUIREMENTS_V0_1.md`](../product/TIMELINE_EDITING_REQUIREMENTS_V0_1.md) 的
+`TE-REQ-026A`、`TE-REQ-026B`、`TE-REQ-076`、`TE-REQ-082`–`TE-REQ-086` 与 `TE-SC-003`，以及
+[`COMMANDS_KEYBOARD_ACCESSIBILITY_REQUIREMENTS_V0_1.md`](../product/COMMANDS_KEYBOARD_ACCESSIBILITY_REQUIREMENTS_V0_1.md)
+的 `CKA-REQ-030`、`040`–`041`、`074`–`096` 与 `CKA-SC-009`–`011`。
+上述Commands/Accessibility锚点自`006N = Accepted`起只作为`DEFERRED`重开材料，不再授权006B、006C3或006M的当前无障碍实现和验收。
+
+### 20.1 复审结论、当前真实树与条件化目标树
+
+- `VERIFIED`：当前 `WorkspaceWindow` 最小窗口是 `1024x680` logical pixels；每个真实 Project tab
+  仍是固定 `QVBoxLayout`，依次物化 Program Monitor（`ReferencePreviewPanel`）、Timeline
+  （`TimelineView`）、Program Settings 和默认隐藏、只由既有 `EXPORT_OPEN_PANEL` 显示的
+  `ExportPanel`。当前生产树没有 `QSplitter`、workspace layout preference、Media Panel、Source
+  Monitor、AI Panel 或这些未实现能力的可见入口。
+- `VERIFIED`：当前唯一 Theme owner 是 application-level `_QtSemanticThemeOwner`，运行时颜色只来自
+  既有 `tokens.json` 与 application QSS；当前 Timeline 已投影 linked pair 几何/配对 cue，并按每个
+  `MediaClip` 独立投影 resource visual。
+- `VERIFIED`：复审确认本设计与 [ADR-0005](../adr/0005-spectrum-visual-and-fluent-window-behavior-authority.md)、
+  [ADR-0007](../adr/0007-widgets-shell-qt-quick-timeline-renderer.md)、Workspace composition、Project
+  持久化和 Timeline resource owner 保持一致，未发现真实 authority 冲突，因此支持 006B Accepted 登记。
+- 复审结论：没有剩余设计提案需要与 Accepted 决定并列。后续仅剩分批实施、自动验证和正式 GUI smoke。
+
+当前真实树是：
+
+```text
+WorkspaceWindow
+├── shared Window Chrome
+├── page host
+│   └── current Project tab: fixed QVBoxLayout
+│       ├── Program Monitor / ReferencePreviewPanel
+│       ├── Timeline / TimelineView
+│       ├── Program Settings
+│       └── ExportPanel（默认隐藏，由既有 Export command 显示）
+└── StatusBar
+```
+
+接受的条件化目标树是：
+
+```text
+WorkspaceWindow
+├── shared Window Chrome                         （固定，不进入 splitter）
+├── Project tabs                                 （固定，不进入 splitter）
+├── RootVerticalSplitter
+│   ├── UpperHorizontalSplitter
+│   │   ├── Media slot                           （未物化条件槽）
+│   │   ├── Source Monitor slot                  （未物化条件槽）
+│   │   ├── Program Monitor                      （当前真实模块）
+│   │   └── Secondary Tool Dock
+│   │       ├── Program Settings                 （当前模块，承担已实现 Inspector 范围）
+│   │       └── Export                           （当前真实模块；与前者互斥显示）
+│   └── Timeline                                 （当前真实模块）
+└── StatusBar                                    （固定，不进入 splitter）
+```
+
+`RootVerticalSplitter` 只调整 Upper 与 Timeline；`UpperHorizontalSplitter` 只包含当时已经拥有真实
+panel、owner 和可达入口的模块。在 1920-class 且 Source 已真实交付时，Media、Source、Program 与
+Secondary Dock 是同一横向 splitter 的独立可拖拽 pane；在 1280/1024-class，Source 与 Program
+退化为同一 monitor cell 的切换视图，该 cell 仍可和其他已物化 pane 调整尺寸。Titlebar、Project
+tabs 与 StatusBar 永远不是自由 pane。
+
+Media、Source、AI、waveform、filmstrip 或其他派生媒体没有真实 owner/command/panel 前只能作为
+未物化条件槽或 `DEFERRED` 能力存在；不得显示空白 pane、disabled toolbar、假菜单、占位 tab 或
+看似可点击的入口。当前不存在的模块不得为满足线框而提前创建。Program 与 Timeline 不允许折叠；
+Program Settings/Inspector 与 Export 继续共享唯一 Secondary Tool Dock，同一时刻只显示其中一个，
+不得并列形成第二工作流或第二 Export owner。
+
+### 20.2 三档 logical-pixel 布局与 overflow
+
+下表的比例是首次启动或偏好失效后的默认值，不是 Project 数据；用户有效偏好在满足 minimum 后优先。
+所有数值都是 logical pixels，100%–200% DPI 下由 Qt layout、DPR 与 `QStyle` metric 投影，不按物理
+pixel 固定，不通过缩小字体换空间。
+
+| 可用窗口 | Root 默认比例（Upper / Timeline） | Upper 规则 | minimum、collapse 与 overflow |
+| --- | --- | --- | --- |
+| `1920x1080` | `48% / 52%`；Timeline 保持第 4.3 节的 45%–55% 初始范围 | 已物化 Media 为 `260`–`300`；真实 Source 与 Program 并排；Secondary Dock 默认 `320`–`380` | Upper `>=220`，Timeline `>=300`；Media `>=220`、Source `>=320`、Program `>=480`、Dock `>=280`。Project tabs 使用可滚动 overflow，不压缩标题或关闭入口。 |
+| `1280x720` | `44% / 56%` | 已物化 Media 最低 `220`；Source/Program 在同一 monitor cell 切换；Dock 默认可见 | Upper `>=220`，Timeline `>=300`，Program cell `>=480`，Dock `>=280`。Dock 内容内部滚动，不把 Timeline 推出可视区。 |
+| `1024x680` 最小支持窗口 | `40% / 60%` | 当前 Upper 只保留 Program；Dock 默认可见并与 Program、AI rail 同时满足最小宽度。未来 Media/Source 已交付后仍先进入辅助区或 monitor 切换，不并排挤压 Program | Timeline `>=300`、Upper `>=220`、Program `>=480`、Dock `>=280`、AI rail `36`；不显示全局横向滚动条。标题、当前工程、Program、Timeline、Settings/Dock、关键错误和任务状态始终可见。 |
+
+当前支持的 `>=1024` logical px 窗口可以同时容纳 Program `480`、Dock `280` 与 AI `36` 的最小边界，
+因此不因尺寸档自动隐藏 Secondary Tool Dock。空间压力由 Dock 内容内部滚动、Source/Program monitor
+切换和未物化条件槽处理；不得把 Dock 的尺寸档变化写成 manual collapse。只有用户明确把 Dock 拖到
+折叠边界或使用既有 private 折叠控制时才折叠，且只恢复该用户选择的 `last-visible ratio`。窗口 resize、
+size class 变化和 Export 不形成或清除 manual collapse；小于当前 `1024` logical px 及手机布局策略为
+`DEFERRED`。隐藏、disabled、后台或尚未物化的控件仍不得接收既有命令；专门Tab顺序验收为`DEFERRED`。
+
+### 20.3 splitter、resize、collapse、restore 与 persistence
+
+| 对象/事件 | 鼠标 resize | 键盘 resize（`006N`后`DEFERRED`） | collapse / restore | 可持久化内容 | 不变量 |
+| --- | --- | --- | --- | --- | --- |
+| Root splitter | handle 跟随 pointer 即时调整 Upper/Timeline | 历史目标：聚焦separator后方向键调整；当前不实现或验收 | 两侧均不可完全折叠；只在 minimum 范围内调整 | normalized Upper/Timeline ratio 与 last-visible ratio | 不改 Project、playhead、selection、zoom、Preview、Export 或 revision |
+| Upper splitter | 每个已物化 pane 都能直接拖拽；未物化 slot 不占 handle | 历史目标：方向键调整相邻pane；当前不实现或验收 | 只允许 Media、Source 和 Secondary Dock 手动折叠；Program 不折叠 | 已物化稳定 slot 的 normalized ratios、manual collapse、last-visible ratios | 不创建或显示不存在的模块，不因 resize 切换命令 owner |
+| Secondary Tool Dock | 作为 Upper 的一个 pane 调宽/调窄 | 历史目标：separator与dock内tab键盘可达；当前不实现或验收 | Program Settings/Inspector 与 Export 互斥显示；打开 Export 可恢复 dock，但不保存 Export 活动页 | 只保存 Dock ratio、manual collapse 与 last-visible ratio | Export 仍由既有 QAction/Router/effect 打开；不启动任务、不复制状态 |
+| 窗口跨尺寸档 | 由 Qt splitter/layout 在 pointer 期间即时钳制 minimum；Dock 保持可见 | 系统窗口 resize 后规则相同 | Dock 不因 size class 自动隐藏；Source/Program 只按已接受 monitor 切换规则投影 | 不保存 size class、resize 结果或 active page；manual collapse 只由明确用户动作改变 | 不抢焦点，不延迟 error/close/stale/revoke/resource state |
+| 取消、关闭或偏好失败 | 当前有效几何保持可用 | 历史keyboard目标不补执行未完成sequence；当前不验收 | 回到最近有效 ratio 或本档默认 | 写失败不污染旧值；读失败使用本档默认 | 不产生 Project/history/dirty/revision 或第二 Diagnostics owner |
+
+布局偏好是 application-private、带 v2 schema 的单一记录；v2 是唯一 reader/writer，它属于
+application global settings adapter，不属于 Project tab View State。除 schema `version` 外只允许保存：
+稳定 slot 的 normalized ratio、用户明确的 manual collapse，以及对应 `last-visible ratio`。写入在
+splitter release 或明确 collapse/restore 完成后发生；window resize、size class、Export、hover、focus、当前
+Dock 页和运行中动画不写入偏好。v1 不是 migration input，也不存在第二 reader/writer。
+
+明确禁止持久化 raw logical/physical pixel、`QSplitter.saveState()` opaque bytes、Widget/QObject handle、
+callback、path/URI、媒体 bytes、Project/Sequence/Clip identity、tab/session/runtime identity、Project JSON、
+history、dirty、revision、selection、playhead、zoom、Preview 或 Export task state。偏好不得进入 Project
+保存、另存、round-trip、Recovery、Undo/Redo 或 Diagnostics payload，也不得上传或通过网络同步。
+v1、未知版本、损坏值、非有限或其他非法 ratio、缺失 slot 或 minimum 冲突必须直接使用当前尺寸档默认值；
+不迁移、不回写、不使用 fallback，不得猜测旧 opaque state、抛出 raw exception 给用户或阻止 Editor 打开。
+
+### 20.4 视觉 token、动效与 reduced motion
+
+Workspace 继续消费唯一 `_QtSemanticThemeOwner` 发布的既有 semantic tokens：window/surface/panel 建立
+黑曜石中性层级，blue accent 表达主交互，violet 用于品牌、linked/selection 和未来真实 AI 语义，
+pink 保留 playhead/有限品牌强调。`REVIEW-DESIGN-DESKTOP-SPECTRUM-GRADIENT-REOPEN-006I`
+允许的受限品牌 / 真实 AI 身份来源语义只按第 5.1a 节和 ADR-0005 第 3.1 节消费，不扩展为
+Timeline/Monitor/Clip/状态色或 AI workflow；007B1 只接受静态 reserved shell 设计，不物化 AI UI。
+布局不得添加第二 Theme owner、页面级 `setStyleSheet`、局部
+hex 常量、第二 global palette 或从参考 HTML 复制一套颜色系统；QSS 只拥有视觉状态，不拥有 splitter
+topology、minimum、collapse、命令或业务状态。
+
+| 反馈 | 默认时长 | reduced motion | 约束 |
+| --- | --- | --- | --- |
+| hover、tab indicator、低噪声 linked cue；已有focus ring不故意破坏 | `120 ms` | `0 ms` | 只允许opacity/color/border过渡，不改变hit geometry；focus验收为`DEFERRED` |
+| Dock 内容切换与辅助 pane 显隐 | `140 ms` | `0 ms` | 语义页立即切换；装饰过渡不能延迟可见内容或enabled state |
+| 用户触发的 splitter collapse/restore | `180 ms` | `0 ms` | resize 过程直接跟随 pointer；动画只从已确认几何到目标几何，可被新输入或关闭立即打断 |
+| command、error、close、cancel、stale/revoke、resource visual、task/disabled reason | `0 ms` | `0 ms` | 关键状态在owner projection到达时立即可见；辅助技术取得为`DEFERRED`验收 |
+
+禁止持续 pulse、循环装饰、位移/缩放造成的 layout shift、延迟 command dispatch、延迟错误/关闭，或用动画
+遮盖 offline/changed/stale。reduced motion 由同一 application UI preference/system projection 控制，只将
+装饰动效归零，不改变命令、状态、Project、selection、布局偏好或 Timeline 几何。
+
+### 20.5 `REVIEW-DESIGN-DESKTOP-ACCESSIBILITY-DEFERRAL-006N = Accepted`
+
+本节正式接受用户于2026-08-24确认的无障碍延期，并`SUPERSEDE`本文、006B与006L中要求新的accessible
+separator、Tab/focus navigation、命名 accessible action、键盘 trim、非颜色合规、High Contrast、字体/DPI
+无障碍投影或 NVDA/Narrator 验收的条款。当前不新增相关 `QAction`、Qt accessibility adapter、快捷键、测试或
+人工 smoke，也不以已有代码或自动测试把它们标记为完成。普通鼠标 splitter 拖拽、现有命令、文本/IME 安全、真实
+pane 可见性和linked composite card的pointer hit surface不受此调整影响；不应故意破坏已有 Qt 属性。唯一重开条件是用户在
+UI 范围固定后明确要求无障碍需求并重新确认验收。
+
+`006C3`与`006M`工作树中现存的splitter accessibility/keyboard resize、Timeline keyboard focus/trim、accessible
+action/text及相应测试均未被接受，不得作为完成证据；本次只登记authority，不删除或修改这些代码。`006I`渐变
+语义已由`REVIEW-DESIGN-DESKTOP-SPECTRUM-GRADIENT-REOPEN-006I = Accepted`满足。006MR/006MR1/006P1R
+随后只接受pointer生命周期、原子编辑与hard-stop证据；006S又替代其两轨可见surface。当前Timeline唯一后续门是
+006T单卡projection原子替换；006C3的无障碍部分继续`DEFERRED`。
+
+### 20.6 linked A/V 组合视觉与 per-Clip resource visual
+
+linked A/V 始终是两个既有Clip identity、两个既有Track与一个既有link；可见composite card只从这些真相和
+当前投影派生，不是第三个Clip、group、selection truth、Project/history对象、resource state owner或observation
+feed。当前接受的唯一呈现是把该pair投影到Video Clip所在的一条可见lane中的一张card；Audio companion不再
+作为第二张card绘制，Track是否相邻也不产生另一套视觉。
+
+- composite card只有一个body和一对start/end handles，三者组成同一card hit surface。body、hover、selection、
+  drag ghost、trim和split preview都只出现一次，并驱动既有linked原子move/trim/split/delete与hard-stop。
+- 普通点击、修饰键点击、Shift范围选择与框选都把composite card作为一个可见selection target，并显示整卡
+  selection。card的body/handles命中只向既有selection/intent owner提交底层Video Clip identity，使Video Clip固定为
+  pointer primary；Audio Clip只由当前link解析为companion。linked状态不允许按卡内`V`/`A`视觉位置改换primary，
+  不发行用户可见的Audio member selection、member toggle或partial pair selection，也不创建pair identity或pair
+  selection truth。
+- 只包含linked companion的Audio Track在可见投影中省略；一旦该Track含有独立或已unlink Audio Clip，就显示
+  真实Audio Track及这些独立card，但linked Audio Clip仍不重复绘制。省略仅属于UI projection，不删除Track、
+  Clip、lock、collision、source mapping或节目音频语义；已经实现的Audio Track非默认lock/mute/solo等状态必须
+  由同一Track owner在单lane轨头或既有等价表面保持可辨，不得因省略单独lane而静默隐藏或复制控制真相。
+- unlink成功后，两个现有Clip及其Track立即展开为两个独立可见card；Undo恢复link后立即重新组合。该切换继续
+  由既有editing/history owner提交，不搬移Clip、不改变source mapping或节目声音；unlink后的两个Clip恢复独立
+  selection target，Undo后再次只允许整卡selection。
+
+每个 `MediaClip` 继续拥有一个且仅一个独立 resource visual。闭集主词 `pending`、`match`、`unverified`、
+`changed`、`missing`、`offline`、`unsupported`、`observation_failed`，以及附加 binding 词 `unbound`、
+`binding_mismatch` 的 owner、接受门、stale/drop 和隐私边界完全由
+[Timeline Rendering Architecture 第 5.3 节](MOVIX_V2_TIMELINE_RENDERING_ARCHITECTURE_V0_1.md) 拥有。
+composite card内部以非交互的`V`/`A`视觉区分别消费Video Clip与Audio Clip的短状态文字、图案/icon和诚实
+placeholder；它们共享card hit surface但仍由各自opaque Clip visual key关联。card不复制、聚合、平均或覆盖
+这些状态，也不增加pair-level resource token。完整结构link与共同Timeline/Asset presentation range决定单卡成立；
+media binding不参与单卡成立。双`unbound`、单侧bound的mixed binding、`binding_mismatch`或两侧不同resource
+outcome都保持一张card，并分别显示真实V/A leaf。`stale`仍只触发drop，不成为leaf token。
+
+| Clip 可见宽度 | 组合视觉降级 |
+| --- | --- |
+| `>=120` | 单卡、linked标记、主标题、V/A各自短resource status与已有诚实placeholder全部可见。 |
+| `64`–`119` | 保留单卡、linked标记、V/A、单行截断主标题和各自resource icon/pattern；次要文字先隐藏。 |
+| `34`–`63` | 保留稳定单卡几何、左右handle、V/A与各自resource pattern；隐藏标题。 |
+| `<34` | 不缩小handle或拆分卡面；只保留linked标记、V/A与各自状态pattern；完整accessible name不是当前验收门。 |
+
+没有真实waveform、filmstrip、decoder或派生结果时只画诚实placeholder。HTML或其他外部视觉稿只具有视觉
+参考价值；不得复制假缩略图、随机/静态装饰波形、raw hex、页面级style或媒体transport。也不得新增第二
+observation feed，或把path、bytes、handle、raw exception、callback、correlation、Project、history、selection
+truth、viewport truth、Router放入QML/render leaf。
+
+#### 20.6a `REVIEW-DESIGN-TIMELINE-LINKED-AV-HANDLES-WAVEFORM-006L = Accepted`
+
+`006L`保留未来真实waveform owner、诚实placeholder、logical-px稳定handle和无障碍`DEFERRED`边界；其原有
+双member可见handle、分轨命中、primary/companion线型及非相邻替代cue已由
+`REVIEW-DESIGN-TIMELINE-LINKED-AV-SINGLE-CARD-REOPEN-006S = Accepted`正式`SUPERSEDE`，不再是当前实现
+或测试oracle。底层两个Clip、Track、TimeRange、resource visual和既有原子编辑仍保持不变。
+
+所有尺寸均为time-to-view映射之后的logical px；horizontal zoom不得改变视觉或命中宽度。composite card的
+start/end精确edge中心各有一个全卡高、宽`10`的handle lane，card其余区域是唯一body。窄卡两条lane重叠时只按
+距精确edge最近者决定trim；正中等距不猜测trim而按body处理，用户可放大后精确操作。
+
+| 状态 | 单卡可见表达 | cursor |
+| --- | --- | --- |
+| normal | 一张稳定card、linked标记和轻量边界；不显示重型trim rail。 | arrow |
+| hover body | 单卡outline提升；超过既有系统drag threshold后才进入一次move feedback。 | arrow；move时`SizeAllCursor` |
+| hover edge | 被命中的单侧handle显示`2px` solid rail与向内`4px`上下短帽。 | `SizeHorCursor` |
+| selected | 单卡整体选择轮廓及两端稳定edge；不绘制第二companion轮廓。 | body为arrow，edge为`SizeHorCursor` |
+| focus | `DEFERRED`：不在当前视觉批新增keyboard focus或accessibility projection。 | n/a |
+| drag / move | 只有一个card ghost，位移proposal仍包含底层两个Clip。 | `SizeAllCursor` |
+| active trim | 只强化被操作的一侧；单卡几何预览与底层两Clip proposal共同hard-stop。 | `SizeHorCursor` |
+
+linked A/V的pointer move/trim/split/delete继续由既有Timeline owner原子决定；专门的Timeline composite
+accessible object、Trim start / Trim end action、keyboard trim mode、screen-reader notification和accessible
+text均为`DEFERRED`，不新增CommandId。
+
+任一Audio companion的lock、collision、source或stale约束导致既有owner拒绝时，整张card显示一次被拒绝的
+操作范围及既有typed原因/恢复反馈；不得把失败只画在未显示的Audio member上，也不得留下半selection、半mutation、
+history或revision。renderer/Scene不复制这些领域校验。
+
+真实waveform只可由[Timeline Rendering Architecture 第5.3.5节](MOVIX_V2_TIMELINE_RENDERING_ARCHITECTURE_V0_1.md)
+所定义的未来`movix.media` owner接线。当前没有被该owner接受的amplitude projection时，单卡内部的V/A视觉
+继续显示各自诚实placeholder；`match`或`unverified`不表示waveform ready，也不得画随机、静态装饰或借用
+Preview decoder的波形。
+
+#### 20.6b `REPAIR-DESIGN-TIMELINE-TRIM-BOUNDARY-HARD-STOP-006MR1 = Accepted`
+
+本登记接受用户于 2026-08-24 确认的 pointer trim 边界硬停止体验，并细化 `TE-REQ-049`、`050`、`057`
+和 `TE-SC-008`。它只修正已接入正式 Workspace 的 linked A/V pointer trim；不增加 keyboard/accessibility、
+CommandId、Project/schema、公共 API、history 语义、timer/debounce、每次 move 提交或第二编辑路线。
+
+手势开始时，App Timeline editing owner 必须绑定 exact Project edit version、composite card确定的Video primary
+Clip与一个私有、不可变的trim bounds值。该值取linked pair两成员可证明约束的交集：各自source headroom、同轨前后
+邻居 collision、Sequence edit-rate 帧边界和一帧最小时长。任何成员、Asset/Stream、link、Track 或 exact
+version 无法证明时不发布 bounds，并取消整个手势；Qt Scene 不读取 Project、Track、Stream 或 history 来建立
+第二套编辑校验。
+
+Qt Scene 只消费该手势的私有 `Time` bounds，并通过既有 time-to-view 映射钳制 transient overlay 与 release
+intent。最终有效位置只由 press 起点和 release/latest pointer 位置决定，不依赖 move 事件数量、频率、速度，
+也不要求card在press前已选中。pointer越过可证明边界时，单卡几何与底层两个Clip的proposal共同停在最近合法位置；
+继续越界不形变，release 只通过既有 opaque binding 提交一次边界。若边界等于当前几何，则不创建 intent、
+history 或 revision。
+
+Core/editing 继续拥有最终 source、collision、lock、原子性和 stale 校验；硬停止不是 fallback，也不把真实
+校验失败变成成功。Escape、tab 切换、close、销毁、stale、lock、图结构变化或最终拒绝仍取消且不提交；pointer
+capture继续在所有终止路径释放。单卡两侧`10` logical px handle lane、最近边缘仲裁、单卡hover/cursor、
+Delete、per-Clip V/A resource leaf与无障碍`DEFERRED`边界不变。
+
+本局部 owner 细化不需要新 ADR。若必须把 bounds 变成公共 API/Project 状态、在 Qt 复制领域校验、引入
+异步等待或每次 move mutation，立即停止并回到 Product/Architecture 门。
+
+### 20.7 失败、隐私、延期项与后续实施顺序
+
+| 情况 | 接受结果 |
+| --- | --- |
+| 偏好读取 v1/未知版本/损坏值/非法 ratio | 直接使用当前尺寸档默认；不迁移、不回写、不使用 fallback，也不猜测 opaque splitter bytes。 |
+| 有效 v2 偏好写入失败 | 保留当前会话几何和上一个有效 v2 持久值；不污染 Project、history、dirty、revision 或 Diagnostics owner。 |
+| resize/collapse 被 Escape、close、tab 销毁或 stale runtime 打断 | 立即停止装饰动画并拒绝迟到 callback；不补提交 preference，不复活 pane 或 tab。 |
+| renderer/resource degraded | 保留底层两Clip/Track、稳定单卡几何、唯一hit surface和既有per-Clip V/A状态；不启用fallback、第二feed或假媒体。 |
+| linked companion edit rejection | lock、collision、source或stale的既有typed拒绝在同一张card显示完整作用范围、原因与恢复反馈；不显示隐藏member错误，不复制校验或提交半结果。 |
+| privacy | layout record 不含工程/标签/路径/媒体/任务 identity；render leaf 不含 path、bytes、raw exception、callback 或 correlation；无网络同步。 |
+
+`DEFERRED`：真实 Media Panel、Source Monitor、AI Panel、waveform、filmstrip、decoder/派生媒体、全部无障碍
+实现与验收（包括 keyboard-only、accessible action、NVDA/Narrator、High Contrast、字体/DPI 无障碍投影）、尚未交付
+pane 的 focus command，以及任何正式 Qt Quick Timeline cutover。条件槽在对应
+Product/owner/command/Contract 与实现门完成前保持未物化。
+
+后续实施顺序如下；当前没有会改变下游路线的设计 `FRONTIER`。每批有效工作不超过两小时，本 006B
+不授权这些代码改动：
+
+| 后续批 | 单一目标与允许文件 | 自动测试 | 正式 GUI smoke |
+| --- | --- | --- | --- |
+| `IMPL-DESKTOP-WORKSPACE-SPLITTER-006C1` | 只建立当前真实 Program、Program Settings/Export Dock 与 Timeline 的 Root/Upper splitter；允许 `src/movix/ui/qt/product_shell.py`、`src/movix/ui/qt/_workspace_layout.py`、`tests/ui/test_qt_workspace_window.py` | topology、minimum、current command identity、无条件槽占位、diff/API/依赖扫描 | `movix`：1920/1280/1024 拖拽、Dock 互斥、Timeline 不消失、close/error 不延迟 |
+| `IMPL-DESKTOP-WORKSPACE-PREFERENCE-006C2` | 只建立 application-private versioned ratio/collapse record；允许 `src/movix/ui/qt/application.py`、`src/movix/ui/qt/_workspace_layout.py`、`src/movix/ui/qt/_workspace_layout_preferences.py`、`tests/ui/test_qt_application_entry.py`、`tests/ui/test_qt_workspace_window.py` | round-trip、损坏/未知版本、auto/manual 区分、禁止 Project/QSplitter opaque bytes | `movix`：三档重启恢复、损坏偏好安全默认、Project dirty/revision 不变 |
+| `IMPL-DESKTOP-WORKSPACE-VISUAL-A11Y-006C3` | 原批次尚未按`006N`正式重收口；后续只能另行接受为普通视觉/pointer批。splitter focus/accessible separator、keyboard resize/collapse和无障碍测试为`DEFERRED`。 | 当前工作树的无障碍专属代码/测试不作为完成证据；重收口前不得接受006C3实现 | 待重收口后只做普通视觉/pointer smoke；keyboard、无障碍DPI/字体和NVDA路径为`DEFERRED` |
+| `IMPL-TIMELINE-LINKED-AV-HANDLES-006M` | 006M/006MR只保留已验证的pointer生命周期与hard-stop事实；其双member painting与分轨hit oracle已由006S替代，不得继续补丁式扩展。keyboard focus、keyboard trim mode、accessible action/text和相关测试为`DEFERRED`。 | 当前两轨可见结果不是006S完成证据；必须由006T原子删除并替换 | 无独立GUI门；并入006T单卡smoke |
+| `IMPL-TIMELINE-LINKED-AV-VISUAL-006C4` | `SUPERSEDED BY IMPL-TIMELINE-LINKED-AV-SINGLE-CARD-PROJECTION-006T`；不得按旧pair painting或非相邻cue继续实施。 | 不适用 | 不适用 |
+| `IMPL-TIMELINE-LINKED-AV-SINGLE-CARD-PROJECTION-006T`（按006S1重新发布） | 原子替换当前两轨可见路线，并把既有typed编辑拒绝经private app result/Qt composition转发到单卡；只允许`src/movix/app/workspace_timeline_drag.py`、`src/movix/ui/viewmodel/_timeline_render_projection.py`、`src/movix/ui/qt/product_shell.py`、`src/movix/ui/qt/timeline_scene.py`、`tests/app/test_workspace_commands.py`、`tests/ui/test_qt_workspace_commands.py`、`tests/ui/test_timeline_render_projection.py`、`tests/ui/test_qt_timeline_resource_runtime.py` | 底层两identity/Track保持；单卡/单hit surface；整卡普通/修饰键选择且删除`_TimelineSelectionVisualPair`/`pair_highlight`等member/pair selection projection；companion-only Audio Track省略；独立音频Track显示且linked audio不重复；Video pointer primary；unbound/binding_mismatch/mixed仍为单卡V/A per-Clip leaf；companion拒绝以既有typed code单卡反馈，禁止解析message；unlink/Undo；body/handles move/trim/split/delete/hard-stop；旧路线、exact-binding snapshot rejection与假媒体/raw hex扫描 | 正式`movix`：`TE-SC-003`、`007`–`010`，含整卡普通/修饰键选择、窄卡、unbound/mixed/mismatch、独立音频同轨、unlink/Undo、lock/collision/source/stale/Escape与无traceback |
+| `VERIFY-DESKTOP-WORKSPACE-REDESIGN-006C5` | 006T回流后不改生产文件；只运行聚焦/相关UI、全量pytest、旧路线和范围扫描 | 全量pytest、`git diff --check`、public API/依赖/第二owner/Project persistence及双可见路线删除扫描 | 正式`movix`在1920x1080、1280x720、1024x680的普通工作流smoke；无障碍DPI/字体与其他无障碍验收为`DEFERRED` |
+
+本决定不需要新 ADR：它消费而不改变 ADR-0005 的 Spectrum/Fluent authority，也不改变 ADR-0007 的
+QML/leaf 边界。若后续实现必须新增 Product command/owner、Project 持久化、QML 主壳、第二 Theme owner、
+Preview/Export policy、decoder、pair-level resource state，或必须合并 Clip identity、建立第二 observation feed/
+renderer/fallback，立即停止并重新进入 Product/Architecture/ADR 门。当前 checkpoint 继续是“集成未完成，
+不得合并或发布”；本 Accepted 只关闭设计复审，不关闭任何实现、GUI、Product 或发布门。
+
+### 20.8 `REVIEW-IMPL-DESKTOP-WORKSPACE-VISIBLE-SURFACE-006O1R = Accepted`
+
+`REVIEW-IMPL-DESKTOP-WORKSPACE-VISIBLE-SURFACE-006O1R = Accepted`（2026-08-24）。本登记接受
+`IMPL-DESKTOP-WORKSPACE-VISIBLE-SURFACE-006O1` 已接入正式 Workspace 第一屏的可见面；直接 Product
+锚点是 `VIS-002`、`VIS-003` 和 `WP-SC-018`。品牌渐变的唯一 authority 仍是 ADR-0005 §3.1 与
+`REVIEW-DESIGN-DESKTOP-SPECTRUM-GRADIENT-REOPEN-006I = Accepted`，本登记不扩张该语义。
+
+- `VERIFIED`：既有 Movix Chrome brand slot 中的静态、非交互 16px mark 已实现，且是当前生产 consumer；它只通过唯一 Theme
+  owner 的 QSS placeholder 消费既有五段品牌 ramp：`brand_blue`、`brand_blue_violet`、`brand_violet`、
+  `brand_action_end`、`brand_magenta`。它不是 Window Chrome 背景、胶囊、glow 或通用品牌填充，也不是通用 action、Export、Timeline、Clip、
+  playhead、selection 或 resource state 的样式来源；没有新增 token、raw hex 或第二 Theme owner。
+- `VERIFIED`：紧凑、非交互的 Program Monitor、Secondary Tool Dock 和 Timeline 标题带已分别包裹既有真实
+  Program、Dock 和 Timeline widget；标题仅为标签，不是 tab、按钮或 Command 入口。Secondary Dock 标题只会
+  随既有 stack 中的真实 Program Settings 与 Export 页面切换，不物化 Media、Source、AI drawer/chat 或其他假 pane。
+- `VERIFIED`：根/上层 splitter、application-private 布局偏好、既有 Router 与 QAction identity、Export
+  exactly-once 和 StatusBar 位置保持不变；新增视觉 wrapper 不改变 Program、Dock 或 Timeline 的 widget identity、
+  Router 或生命周期。既有 120/140ms 动效和 reduced-motion 行为不变。
+- `VERIFIED`：聚焦自动验证为 167 passed、22 warnings、0 skipped；Window Chrome、Workspace、Theme 与
+  Export UI 测试均由真实 PySide6 执行。用户随后以正式
+  `movix "E:\Movix-NPE-Smoke-001\projects\B\B-relative.movix"` 在 1920x1080、1280x720、1024x680
+  复核，Program 与 Timeline 持续可见，splitter、Dock 折叠恢复、Export 开关和 StatusBar 均通过，且无假 pane、
+  卡死或控制台 traceback。
+
+`DEFERRED`：本接受不代表完整 Desktop UI、Timeline Clip、AI、Media、Source、waveform、无障碍或发布完成。
+006MR/006MR1/006P1R已收口pointer生命周期与hard-stop；其当前两轨可见结果随后被006S否定。唯一下一门是
+`IMPL-TIMELINE-LINKED-AV-SINGLE-CARD-PROJECTION-006T`。当前integration checkpoint仍为“集成未完成，
+不得合并或发布”。
+
+### 20.8a `REVIEW-DESIGN-DESKTOP-GRADIENT-AI-SHELL-007B-ACCEPT = Accepted`
+
+本登记正式接受 007B、007B1、007B2 的 Product/ADR/Architecture 设计边界，直接
+Product 锚点为 `AIE-REQ-198` 与 `AIE-SC-041`。它只登记设计 Accepted；007C 的当前
+实现与测试状态由第 20.8b 节单独收口，007D 与完整 Desktop UI 不在本登记范围。
+
+- `VERIFIED`：允许受限五段 brand ramp 的真实主操作 consumer 只有
+  `CommandId.EDIT_APPLY_PROGRAM_SETTINGS` 与 `CommandId.EXPORT_START`。两者必须服从
+  ADR-0005 的 normal/hover/pressed/disabled/focus/reduced-motion QSS 矩阵，并只消费
+  既有五段 ramp、既有 disabled semantic 与独立 focus ring；不新增 token、hex 或
+  generic selector。
+- `VERIFIED`：Upper splitter 最右侧允许长期可见的 Movix AI reserved shell；当前实现由`007D`/`007D1`
+  标记为`VERIFIED`。WIDE 展开约`280–320px`，MEDIUM/COMPACT 保留 `36px` rail。shell 本体非交互，唯一允许的 UI
+  控制是 private 折叠控制；只显示静态身份和诚实不可用说明，不含 AI command、输入、发送、消息、任务、provider、网络
+  或 Project 状态；不创建第二 AI panel、`QAction`、`CommandId`、公共 API 或页面
+  stylesheet。
+- `VERIFIED`：当前不物化 AI workflow。未来真实 AI workflow 必须原位替换 reserved body，
+  并删除 reserved-only 路线；这是独立 `FRONTIER`，不因本登记获得实现授权。
+- `VERIFIED`：007B2 规定 layout preference 使用 v2 唯一 reader/writer；v2 codec 的当前实现已由`007D`/`007D1`
+  标记为`VERIFIED`，v1 不是 migration input；
+  v1、未知版本、损坏值、非法 ratio、缺失 slot 或 minimum 冲突直接使用当前尺寸档默认值，
+  不迁移、不回写、不使用 fallback。007D/007D1已删除或重写旧 v1 codec oracle，只保留 v2 生产路线；
+  不将该私有 layout codec 扩写为真实 AI workflow、公共 API、Project/schema 或完整 Desktop UI 完成。
+
+状态矩阵沿用 ADR-0005：正常只投影静态 UI，不改 Project/history/dirty/revision；失败
+沿用既有 Theme startup/sink 的 fail-closed 边界且偏好非法记录直接使用本档默认；取消
+不提交偏好或业务 mutation；降级只把装饰过渡归零并保留 `36px` rail；隐私不读取、记录
+或上传 AI、Project、路径、媒体、provider 或网络状态。
+
+本设计登记发布时的下一门是 007C；其实现现已由第 20.8b 节接受。007D（reserved
+shell 与 v2 codec 实现）和 007E（Windows GUI 验证）在本设计登记中均为
+`DEFERRED`；当前状态以第 20.8b 节为准，AI 能力与完整 Desktop UI 不在本登记范围。
+
+### 20.8b `REVIEW-IMPL-DESKTOP-GRADIENT-PRIMARY-ACTIONS-007CR = Accepted`
+
+`REVIEW-IMPL-DESKTOP-GRADIENT-PRIMARY-ACTIONS-007CR = Accepted`（2026-08-25）。
+本登记复审并接受 007C 的局部 QSS 实现与契约测试；直接 Product 锚点为
+`AIE-REQ-198`、`AIE-SC-041`、`VIS-002` 与 `VIS-003`。
+
+- `VERIFIED`：当前 gradient consumer 恰为 Welcome New/Open、Chrome 静态 16px mark、
+  `CommandId.EDIT_APPLY_PROGRAM_SETTINGS` 与 `CommandId.EXPORT_START`。后两个 consumer
+  只由 `QPushButton#program-settings-apply` 和 `QPushButton#movix-export-start` 两组精确
+  objectName selector 命中；普通 `QPushButton` / `QToolButton`、其他 Export 控制和
+  selected 状态不命中 gradient selector。
+- `VERIFIED`：normal、hover、pressed 与 focus 均使用静态
+  `brand_blue -> brand_blue_violet -> brand_violet -> brand_action_end -> brand_magenta`
+  五段 ramp。normal 预留稳定 `2px transparent` border；hover、pressed 与 focus 分别
+  使用 `accent_hover`、`brand_blue_pressed` 与独立 `focus_ring`。disabled 及
+  disabled:hover/pressed/checked/focus 组合态由更具体且靠后的 selector 覆盖为
+  `panel` / `text_disabled`，无 gradient；没有 transition、pulse、shine、位移或循环。
+- `VERIFIED`：复验为 `159 passed`、PySide6 零 skip；QSS placeholder 与 35 项 token
+  完全匹配，且无新增 token、raw hex、`setStyleSheet`、第二 Theme owner或公共导出。
+  代码与测试改动只位于 007C 允许的 QSS 与语义主题契约测试。
+- `VERIFIED`：`007D`与`007D1`已收口 AI reserved shell 与 v2 layout preference codec 的当前
+  实现；它们仍只证明私有 UI 路径，不物化真实 AI workflow、AI command、输入、发送、消息、任务、provider、网络
+  或 Project 状态。
+- `DEFERRED`：完整`007E` Windows GUI矩阵仍须在正式`movix`入口完成；当前不可用的交互式 Windows GUI
+  环境恢复后才重开。自动测试与`007E1`的针对性正式入口人工复验不替代该完整矩阵。
+- `FRONTIER`：真实 AI workflow 继续独立于上述 UI 路径，不因`007D`/`007D1`、007CR、007G、007G1、007H或007E1
+  获得完成声明。
+
+该段登记保留历史发布顺序：007D 后继续累计 007E，007F接受后的历史实施顺序为
+`007G -> 007H -> 007E`。当前`007G`、`007G1`、`007H`及`007E1`均为`VERIFIED`；完整`007E`
+Windows GUI矩阵是当前唯一`DEFERRED`人工门，且不表示完整 Workspace、Desktop UI、Product、可合并或可发布。
+
+### 20.9 `REVIEW-DESIGN-TIMELINE-LINKED-AV-SINGLE-CARD-REOPEN-006S = Accepted`
+
+`REVIEW-DESIGN-TIMELINE-LINKED-AV-SINGLE-CARD-REOPEN-006S = Accepted`（2026-08-25）。本登记复验006R，
+直接Product锚点为`TE-REQ-021A`、`025`–`030`、`042`、`049`、`049A`、`050`、`056`–`060`、`078`、
+`085`、`086`及`TE-SC-003`、`007`–`010`。
+
+- `REOPEN TE-REQ-026A`、`REOPEN TE-REQ-026B`、`REOPEN TE-SC-003`、`REOPEN TE-SC-007`、
+  `REOPEN TE-SC-008`、`REOPEN TE-SC-009`、`REOPEN TE-SC-010`。
+- `SUPERSEDE two visible members / two hit regions / cross-track shared frame / direct Video-or-Audio primary /
+  non-adjacent alternate cue WITH one visible composite card / one card hit surface`。
+- `VERIFIED`：底层两个Clip/Track、link、per-Clip resource visual、Project/history/revision、Program音频贡献、
+  既有linked原子编辑与hard-stop足以支持该投影；无需新的pair state、schema、公共API、owner或ADR。
+- `VERIFIED`：当前工作树仍绘制两张member card并保留分轨hit surface，因此006S只接受设计，不接受当前实现，
+  也不关闭自动测试或正式GUI门。
+
+| 状态 | 006S接受结果 |
+| --- | --- |
+| 正常 | Video lane显示一张card；Video Clip为primary、Audio Clip为companion；一组body/handles驱动既有原子编辑；有独立音频才显示Audio Track，linked audio不重复绘制。 |
+| 失败 | 任一底层成员lock、collision、source或stale校验失败时整体拒绝；不留下半投影、半mutation或history。 |
+| 取消 | Escape、tab/close/销毁或stale撤销单卡feedback并释放pointer capture；Project/history/revision不变。 |
+| 降级 | 保留稳定单卡、唯一hit surface、linked标记及per-Clip V/A诚实状态；无真实媒体结果时不伪造。 |
+| 隐私 | render leaf不取得path、bytes、raw exception或correlation；HTML只作视觉参考，不复制假媒体、raw hex或第二样式owner。 |
+
+`DEFERRED`：真实filmstrip/waveform/decoder/cache、keyboard/accessibility、Qt Quick cutover及完整Timeline Product
+仍不在006S范围。下一安全动作只有006T原子替换；在旧双可见路线删除、聚焦自动门、旧路线扫描与正式`movix`
+GUI smoke通过前，当前changeset暂不能提交、合并或发布。
+
+### 20.10 `REPAIR-DESIGN-TIMELINE-LINKED-AV-SINGLE-CARD-006S1 = Accepted`
+
+`REPAIR-DESIGN-TIMELINE-LINKED-AV-SINGLE-CARD-006S1 = Accepted`（2026-08-25）。本修复保持006S的单lane、
+单card结果，并显式`REOPEN TE-REQ-026`、`REOPEN TE-REQ-027`、`REOPEN TE-REQ-028`：
+
+- `SUPERSEDE direct member primary / modifier member toggle / partial pair selection / exact media binding snapshot
+  rejection WITH whole composite-card selection / fixed Video Clip pointer primary / link-derived Audio companion /
+  structural-link projection independent of media binding`。
+- `VERIFIED`：Core合法`AVClipLink`已证明两个MediaClip、Track角色、共同Timeline/Asset presentation range；binding
+  是否存在不参与link合法性，editing snapshot也不保存binding。单卡无需修改Core/editing、Project schema或公共API。
+- `VERIFIED`：linked选择只通过Video Clip identity进入既有owner，Audio Clip由link派生为companion；用户只看见整卡
+  selection。unlink后两个Clip恢复独立选择，Undo后重新组合；不存在pair selection truth。006T必须删除当前private
+  `_TimelineSelectionVisualPair`、`pair_highlight`及Audio member selection projection，整卡选择只由Video identity与link派生。
+- `VERIFIED`：`unbound`、`binding_mismatch`及mixed binding继续按两个opaque Clip key投影per-Clip V/A visual；
+  companion的lock、collision、source或stale拒绝由既有typed owner决定并在单卡反馈中显示。
+- `VERIFIED`：当前private drag result与Qt composition已拥有拒绝返回和Scene引用，但只把message显示到StatusBar；006T
+  必须在上述private边界保留既有typed cause code并转发给单卡瞬态反馈。禁止解析message、建立新公共错误API或把
+  renderer变成校验owner。
+
+本修复不接受当前双可见实现，也不新增代码、测试、ADR、Contract、schema、公共API、QML、媒体派生实现或无障碍
+范围。006T按本节重新发布；在单卡实现原子替换、自动门与正式GUI门通过前，当前changeset不得提交、合并或发布。
+
+### 20.11 `REVIEW-DESIGN-DESKTOP-SETTINGS-NO-AUTO-COLLAPSE-007F = Accepted`
+
+`REVIEW-DESIGN-DESKTOP-SETTINGS-NO-AUTO-COLLAPSE-007F = Accepted`（2026-08-25）。本登记正式接受
+Settings / Secondary Tool Dock 常驻与统一 pointer hard-stop 设计，并同步当前实现差距。直接 Product
+锚点为 [`DESKTOP_EDITOR_REQUIREMENTS_V0_1.md`](../product/DESKTOP_EDITOR_REQUIREMENTS_V0_1.md) 的
+`WS-001`、`VIS-003`、`SET-001`，[`TIMELINE_EDITING_REQUIREMENTS_V0_1.md`](../product/TIMELINE_EDITING_REQUIREMENTS_V0_1.md)
+的 `TE-REQ-049`、`TE-REQ-050`、`TE-REQ-056`、`TE-REQ-057`、`TE-SC-007`、`TE-SC-008`，以及
+[`AI_EDITING_REQUIREMENTS_V0_1.md`](../product/AI_EDITING_REQUIREMENTS_V0_1.md) 的 `AIE-REQ-198`、
+`AIE-SC-041`（仅作布局边界核对）。本登记只接受设计 authority；不修改代码、测试、Project/schema、
+公共 API、第二 layout owner、第二 Timeline 编辑路线或完整 Workspace Redesign 完成状态。
+
+#### 20.11.1 Settings 常驻边界
+
+正式替换为：
+
+`SUPERSEDE Secondary Tool Dock automatic collapse at 1280/1024 WITH visible-by-default Secondary Tool Dock at every currently supported desktop width >= 1024 logical px; manual collapse only`。
+
+- `DECIDED`：当前支持的 `1920`、`1280` 和 `1024` logical-px 档均不得因窗口尺寸档自动隐藏
+  Settings 所在的 Secondary Tool Dock。Dock 仍是 Program Settings/Inspector 与 Export 的唯一共享容器；
+  Export 页面切换不创建第二 Dock 或 owner。
+- `DECIDED`：当前 `1024` 最小桌面窗口同时容纳 Program minimum `480` logical px、Dock minimum
+  `280` logical px 与 AI reserved shell rail `36` logical px。Dock 内容内部滚动，Source/Program 继续
+  使用已接受的 monitor 切换边界；不得以尺寸档自动隐藏 Settings。
+- `DECIDED`：只有用户明确把 Dock pointer 拖到折叠边界，或使用既有 private 折叠控制，才设置
+  `manual collapse`。window resize、size class 变化和 Export 都不是手动折叠，也不得写入或清除该偏好。
+- `DECIDED`：AI reserved shell 在 MEDIUM/COMPACT 仍可自动收为 `36px` rail；这是 AI shell 自身的
+  可见投影，不改变 Settings 常驻或 Secondary Tool Dock owner。手机和小于当前 `1024` logical px 的
+  布局策略为`DEFERRED`。
+
+#### 20.11.2 统一 pointer hard-stop
+
+正式替换为：
+
+`SUPERSEDE bounded pointer visual overshoot followed by release-time rebound WITH continuous nearest-legal-boundary hard stop during pointer movement and an equivalent clamped release intent`。
+
+统一规则如下：
+
+| 情况 | Accepted 结果 |
+| --- | --- |
+| 连续数值 minimum/maximum 或其他合法范围 | pointer 越界时可见几何和值固定在最近合法值；pointer 返回合法范围后立即恢复跟随。 |
+| pointer 继续越界 | 组件不继续改变，不出现越界视觉后再回弹。 |
+| release | 只提交一次钳制后的合法 intent；若已经位于边界，release 不产生空提交、history、revision 或偏好写入。 |
+| 快速/慢速/单跳/多步/release-only | 在可比较场景中使用同一 press 起点和最终 pointer 结果，得到一致的投影与提交结果。 |
+| cancel、Escape、stale、close、owner 失效 | 恢复最后确认状态，释放 pointer capture，不产生回弹动画或迟到 mutation。 |
+| locked、collision、不兼容轨等离散非法目标 | 保留最后可证明合法的 projection；release 不产生 mutation，不把离散非法目标伪装成连续边界。 |
+| Qt 原生 slider、scrollbar、spinbox 等 | 继续消费其真实 `minimum`/`maximum`；不新增延迟纠正路线。 |
+| Window resize | 继续由 Qt/OS system resize 与 `minimumSize` 拥有；不新增手写 geometry fallback 或释放后修正。 |
+
+UI 只能消费真实 owner 给出的边界，不复制 Project、collision、source、lock 或时间领域校验。连续
+边界由 owner 提供最近合法值；离散非法目标由 owner 保留最后可证明合法 projection。pointer hard-stop
+是 transient visual/proposal 边界，不是每次 move 的 Project mutation，也不是 fallback 校验。
+
+#### 20.11.3 Owner、状态与当前差距
+
+| 责任 | 唯一 owner / 非 owner 边界 |
+| --- | --- |
+| Settings / Program data | `ProgramSettings` 与每标签 `ProjectSession` / `movix.editing` 继续拥有 Project、history、dirty、revision 与 commit；Dock 不保存第二份 Settings。 |
+| Dock geometry / preference | 现有 application-private `_WorkspaceLayout` 与 v2 preference adapter 继续拥有布局投影和偏好；不进入 Project JSON、history 或公共 API。 |
+| Timeline pointer bounds | `007H = VERIFIED`：private app Timeline editing owner 在 press 时冻结当前同轨合法时间 bounds 并提供既有 typed intent；`TimelineScene`只消费 transient geometry。Core/editing仍拥有最终 collision、stale、原子性与 revision 判定。跨轨 target、track lock、source 或 link 校验不转移给 Scene，也不属于007H。 |
+| Export | 既有 `Workspace`/Router/Export owner 继续拥有 Export；Export 只切换同一 Dock 的页面或可见投影，不创建第二 Dock、writer 或 history。 |
+
+| 状态 | 结果与状态词 |
+| --- | --- |
+| 正常 | `VERIFIED`：Dock 在 `>=1024` logical px 可见；007H的同轨 body move hard-stop只改变 transient proposal，成功 release 才经既有 Project transaction 提交一次。 |
+| 失败 | `DECIDED`：owner 无法证明当前同轨 bounds、Project/graph失效或最终校验失败时取消；Project、history、dirty、revision与最后确认几何不变。不存在的跨轨或track-lock路径不伪造为当前失败分支。 |
+| 取消 | `DECIDED`：Escape、cancel、stale、close、owner失效释放 capture并恢复最后确认状态；无动画回弹。 |
+| 降级 | `DECIDED`：AI shell可降为`36px` rail，Dock内容可内部滚动；小于`1024` logical px/手机策略为`DEFERRED`。当前不存在cross-track或track-lock pointer降级路线；两项能力分别保持`DEFERRED`。 |
+| 隐私 | `DECIDED`：本登记不增加数据流；布局偏好不含Project、路径、媒体或任务identity，pointer transient不进入Project JSON、日志上传或网络。 |
+
+现状必须保持可区分：
+
+- `VERIFIED`：linked A/V trim hard-stop 已由 `REVIEW-IMPL-TIMELINE-TRIM-BOUNDARY-HARD-STOP-006MR1R = Accepted`
+  接受；007F 不重新实现、不扩大其 owner，不把它写成尚未完成。
+- `VERIFIED`：当前`TimelineScene`仅创建`target_track_id=None`的 body move intent，当前`Track`/`Project`
+  不拥有track lock字段或持久语义。因此当前真实 pointer 路径只会水平留在每个成员已有轨道；它不具有跨轨
+  target或track-lock enforcement路径。
+- `VERIFIED`：007H已实现当前同轨水平 body move的拖动期 hard-stop，精确范围仍由第20.11.3a节唯一拥有；
+  trim只做回归验证。跨兼容轨pointer targeting与track-lock pointer enforcement仍保持`DEFERRED`，直到
+  真实Project owner、持久语义和正式production pointer target路径获准实施。
+- `VERIFIED`：`007G`已收口 Program `480`、Dock `280`、AI `36`及 root/timeline minimum 的 Workspace
+  splitter pointer hard-stop，并删除尺寸档驱动的 Dock 自动折叠；`007G1`已完成该范围复审。两个 UI 测试文件
+  完整门为`165 passed、22 warnings`，007G1聚焦门为`31 passed、110 deselected`，hard-stop专项为`12/12 passed`；
+  PySide6实际执行，`compileall`与`git diff --check`均通过。二者均为`VERIFIED`，不改写为`Accepted`。
+- `VERIFIED`：`007E1`已完成原失败点的针对性正式入口人工复验；自动证据为聚焦`9 passed`、
+  `test_qt_workspace_window.py`的`159 passed、22 warnings`、`test_qt_application_entry.py`的`24 passed`与
+  `test_workspace_commands.py`的`86 passed`，PySide6实际执行且无skip，`compileall`与`git diff --check`均通过。
+- `DEFERRED`：完整007E Windows GUI矩阵继续保持`DEFERRED`，仅在恢复可交互 Windows GUI环境后重开；007F、
+  007G、007G1、007H及007E1均不等同完整GUI、自动测试、完整Workspace Redesign、完整Desktop UI或Product完成。
+- `CONFLICT`：本轮未发现 Product、Accepted Architecture、ADR、Contract 与上述接受结果的真实来源冲突。
+  若未来扩大007H范围而需要公共API、Project/schema、第二layout owner、第二Timeline编辑路线、手写window resize
+  fallback，或加入跨轨target/track-lock enforcement，必须停止并回到战略门。
+
+#### 20.11.3a `REPAIR-DESIGN-TIMELINE-BODY-MOVE-HARD-STOP-SCOPE-007H0 = Accepted`
+
+`REPAIR-DESIGN-TIMELINE-BODY-MOVE-HARD-STOP-SCOPE-007H0 = Accepted`（2026-08-25）只修正
+007H的实施范围，不降低[`TE-REQ-056`](../product/TIMELINE_EDITING_REQUIREMENTS_V0_1.md)的长期用户结果，
+也不重新打开006MR1R trim owner。
+
+`SUPERSEDE 007H coverage of current lock and incompatible-track pointer paths WITH current horizontal same-track
+body-move hard-stop; cross-track targeting and track-lock pointer enforcement remain DEFERRED until their real
+owners and production pointer paths exist.`
+
+- `VERIFIED`：当前`TimelineScene`的 body move release intent固定为`target_track_id=None`；当前`Track`
+  和`Project`没有track lock字段或owner。因而当前真实路径只可将primary Clip及其link-derived companion
+  水平留在各自原有Track，不能诚实地声称已经存在跨兼容轨或lock pointer分支。
+- `VERIFIED`：private app `TimelineEditCoordinator`在press时以exact edit version、primary Clip和完整
+  structural link快照生成私有、不可变的 body-move bounds。每个真实成员Track以该成员前一item结束时间、
+  后一item开始时间减该成员时长形成其所在合法连续区间；下界至少为`Time.zero()`。linked pair必须取两个
+  成员Track区间的交集，不能只按可见Video card或任一单独Track计算。
+- `VERIFIED`：`TimelineScene`只消费上述bounds来钳制transient overlay和release intent；不得读取Timeline、
+  计算collision、解析source或link，也不得新增target Track命中。release只提交一次钳制后的既有
+  `target_track_id=None` intent；钳制结果等于press起点时不创建intent，因此不产生history、dirty或revision。
+- `DEFERRED`：跨兼容轨pointer targeting与track-lock pointer enforcement不属于007H。它们继续保留
+  `TE-REQ-056`的长期要求，直到Project的唯一owner、持久lock语义和正式production pointer target路径均
+  获准实施；不得以UI估算、metadata、公共API、Project/schema、fallback或第二编辑路线代替这些前置条件。
+
+| 状态 | 007H接受结果 |
+| --- | --- |
+| 正常 | press后同轨body move始终投影到共同合法连续区间的最近边界；pointer回到区间后恢复跟随。release仅一次提交钳制后的现有intent，linked pair保持既有原子提交。 |
+| 失败 | 无法在press时证明bounds、link/member/Project在最终commit时失效，或editing拒绝时，恢复最后确认状态；Project、history、dirty和revision不变。collision不是Scene自己的错误分支。 |
+| 取消 | Escape、stale、tab/close、owner失效和显式cancel都清除overlay、释放pointer capture并恢复最后确认状态；不得有迟到intent或mutation。 |
+| 降级 | 没有cross-track或track-lock pointer fallback。当前同轨路径以外的用户结果保持`DEFERRED`，不显示虚假的target或lock反馈。 |
+| 隐私 | bounds只含已有Clip identity、精确Time和已捕获的版本关联；不进入Project JSON、history、日志上传或网络。 |
+
+#### 20.11.4 当前状态与后续人工门
+
+`007D`与`007D1`当前实现均为`VERIFIED`，但只收口 AI reserved shell 与 v2 layout preference codec 的私有
+UI路径，不物化真实 AI workflow；真实 AI workflow 继续为`FRONTIER`。`007G`、`007G1`与`007H`均为
+`VERIFIED`；下表保留这些实施范围及其验证边界，不能误读为当前待实施门。
+
+| 状态门 | 单一目标 | 允许文件 | 聚焦验收与停止线 |
+| --- | --- | --- | --- |
+| `007G` Settings 常驻与 Workspace splitter hard-stop（`VERIFIED`；历史实施范围） | 删除尺寸档驱动的 Dock 自动折叠；让 Settings/Dock 在 `1920/1280/1024` 保持可见；对 root/upper/AI splitter 的连续 minimum/maximum pointer 几何实施持续 hard-stop，并保留既有 AI `36px` rail、manual collapse 与 v2 preference owner。 | `src/movix/ui/qt/_workspace_layout.py`、`src/movix/ui/qt/_workspace_layout_preferences.py`、`tests/ui/test_qt_workspace_window.py`、`tests/ui/test_qt_application_entry.py` | 聚焦 splitter 快速/慢速/单跳/多步越界、回入范围、manual collapse、resize、Export、偏好 round-trip 和 Project/history/revision no-op；扫描旧自动折叠路线。若需要 window geometry fallback、第二 preference/layout owner、Project 写入或把 resize/Export 写成 manual collapse，标记`CONFLICT`并停止。 |
+| `007H` Timeline body move hard-stop（`VERIFIED`；历史实施范围） | 只为当前水平、同轨 body move接入private app owner在press时冻结的共同合法时间bounds；每个成员Track的collision形成连续区间，下界至少为`0`，linked pair取两个真实成员Track的交集。Scene只消费bounds；release只一次提交钳制后的`target_track_id=None` intent；边界no-op不产生history/revision。trim只做006MR1R回归验证，不重写trim owner。 | `src/movix/app/timeline_editing.py`、`src/movix/app/workspace_timeline_drag.py`、`src/movix/ui/qt/product_shell.py`、`src/movix/ui/qt/timeline_scene.py`、`tests/app/test_workspace_commands.py`、`tests/ui/test_qt_workspace_window.py` | app测试覆盖press冻结、负时间下界、同轨collision连续区间、linked pair双成员交集、stale/owner失效和一次commit；正式Workspace Qt测试覆盖快/慢、单跳/多步/release-only等价、回到区间、边界no-op、Escape/close与overlay/capture恢复；回归006MR1R trim。扫描保持`target_track_id=None`、无track-lock字段或target Track UI。未来扩大为跨轨target/track-lock enforcement，或新增公共API、Project/schema、第二编辑路线、UI领域校验、fallback/双跑时，标记`CONFLICT`并停止。 |
+
+`007E1 = VERIFIED`：自动证据为聚焦`9 passed`、`test_qt_workspace_window.py`为`159 passed、22 warnings`、
+`test_qt_application_entry.py`为`24 passed`、`test_workspace_commands.py`为`86 passed`；PySide6实际执行且无skip，
+`compileall`与`git diff --check`均通过。用户已通过007E1原失败点的针对性正式入口人工复验。
+
+完整`007E` Windows GUI矩阵继续`DEFERRED`，仅在恢复可交互 Windows GUI环境后重开。届时仍使用正式`movix`
+入口检查 `1920/1280/1024` Dock/Settings 常驻、AI rail、manual collapse、Workspace splitter hard-stop、Timeline
+body move/trim hard-stop、Export 页面切换、cancel/stale/close 和无 traceback；offscreen、unit、example 或007E1
+均不能替代该完整人工证据。
+
+本设计不需要新 ADR：它收口既有 Product、Workspace UI Foundation、ADR-0005 的视觉/窗口 authority、
+现有 private layout preference 与 Project/editing owner，不改变公开 API、Project/schema、第三方依赖或
+模块依赖边。007F保持`Accepted`；`007D`、`007D1`、`007G`、`007G1`、`007H`与`007E1`的`VERIFIED`均不关闭
+完整007E、完整Workspace、完整Desktop UI、完整Product或最终战略复审。当前集成仍未完成，不得合并或发布。

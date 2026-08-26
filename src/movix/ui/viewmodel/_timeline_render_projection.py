@@ -14,8 +14,6 @@ TIMELINE_GUTTER_WIDTH: Final[int] = 128
 _GRID_Z_ORDER: Final[int] = 0
 _CLIP_Z_ORDER: Final[int] = 10
 _LABEL_LIMIT: Final[int] = 80
-_LINKED_PAIR_COMBINED_CUE: Final[str] = "combined_frame"
-_LINKED_PAIR_QUIET_CUE: Final[str] = "quiet_marker"
 _TIMELINE_RESOURCE_TOKENS: Final[frozenset[str]] = frozenset(
     {
         "pending",
@@ -44,7 +42,7 @@ _DRAG_OVERLAY_MODE_TOKENS: Final[frozenset[str]] = frozenset(
 _DRAG_OVERLAY_STATE_TOKENS: Final[frozenset[str]] = frozenset({"active"})
 _DRAG_OVERLAY_Z_ORDER: Final[int] = _CLIP_Z_ORDER + 15
 _SELECTION_VISUAL_TOKENS: Final[frozenset[str]] = frozenset(
-    {"selected", "primary", "linked_companion", "pair_highlight"}
+    {"selected", "primary"}
 )
 
 
@@ -93,7 +91,7 @@ class _TimelineRenderClip:
     visual_kind: str
     theme_token: str
     visual_key: str
-    linked_pair_key: str | None
+    linked_card_key: str | None
     member_role: str
     z_order: int
 
@@ -123,18 +121,44 @@ class _TimelineResourceVisual:
 
 
 @dataclass(frozen=True, slots=True)
-class _TimelineRenderPair:
-    """Pure visual projection for one linked video/audio pair."""
+class _TimelineRenderCard:
+    """One visible card projected from one or two underlying Clips."""
 
     geometry: _PixelGeometry
-    video_geometry: _PixelGeometry
-    audio_geometry: _PixelGeometry
+    label: str
+    theme_token: str
     visual_key: str
-    video_visual_key: str
-    audio_visual_key: str
-    is_adjacent: bool
-    pairing_cue: str
+    primary_visual_key: str
+    primary_role: str
+    companion_visual_key: str | None
+    companion_role: str | None
+    member_visual_keys: tuple[str, ...]
     z_order: int
+
+    def __post_init__(self) -> None:
+        _identity(self.visual_key, "card visual_key")
+        _identity(self.primary_visual_key, "card primary_visual_key")
+        if not isinstance(self.label, str) or not self.label:
+            raise ValueError("card label must be non-empty")
+        _identity(self.theme_token, "card theme_token")
+        if self.primary_role not in {"video", "audio", "member"}:
+            raise ValueError("card primary_role is not supported")
+        if self.companion_role is not None and self.companion_role != "audio":
+            raise ValueError("card companion_role must be audio or None")
+        if self.companion_visual_key is not None:
+            _identity(self.companion_visual_key, "card companion_visual_key")
+        if not isinstance(self.member_visual_keys, tuple):
+            raise TypeError("card member_visual_keys must be a tuple")
+        if self.primary_visual_key not in self.member_visual_keys:
+            raise ValueError("card members must include the primary visual key")
+        if self.companion_visual_key is not None and (
+            self.companion_visual_key not in self.member_visual_keys
+        ):
+            raise ValueError("card members must include the companion visual key")
+        if len(set(self.member_visual_keys)) != len(self.member_visual_keys):
+            raise ValueError("card members must not duplicate visual keys")
+        if self.companion_visual_key == self.primary_visual_key:
+            raise ValueError("card primary and companion must differ")
 
 
 @dataclass(frozen=True, slots=True)
@@ -154,43 +178,19 @@ class _TimelineSelectionVisualClip:
 
 
 @dataclass(frozen=True, slots=True)
-class _TimelineSelectionVisualPair:
-    """Leaf-safe selection tokens for one opaque linked-pair visual key."""
-
-    pair_visual_key: str
-    tokens: frozenset[str]
-
-    def __post_init__(self) -> None:
-        _identity(self.pair_visual_key, "pair_visual_key")
-        object.__setattr__(
-            self,
-            "tokens",
-            _selection_pair_tokens(self.tokens),
-        )
-
-
-@dataclass(frozen=True, slots=True)
 class _TimelineSelectionVisual:
     """Immutable visual-only selection state safe to pass to a render leaf."""
 
     clips: tuple[_TimelineSelectionVisualClip, ...]
-    pairs: tuple[_TimelineSelectionVisualPair, ...]
 
     def __post_init__(self) -> None:
         if not isinstance(self.clips, tuple):
             raise TypeError("clips must be a tuple")
-        if not isinstance(self.pairs, tuple):
-            raise TypeError("pairs must be a tuple")
         if any(not isinstance(item, _TimelineSelectionVisualClip) for item in self.clips):
             raise TypeError("clips must contain _TimelineSelectionVisualClip values")
-        if any(not isinstance(item, _TimelineSelectionVisualPair) for item in self.pairs):
-            raise TypeError("pairs must contain _TimelineSelectionVisualPair values")
         clip_keys = tuple(item.visual_key for item in self.clips)
-        pair_keys = tuple(item.pair_visual_key for item in self.pairs)
         if len(set(clip_keys)) != len(clip_keys):
             raise ValueError("clips must not contain duplicate visual keys")
-        if len(set(pair_keys)) != len(pair_keys):
-            raise ValueError("pairs must not contain duplicate pair visual keys")
         if sum("primary" in item.tokens for item in self.clips) > 1:
             raise ValueError("selection visual must contain at most one primary")
 
@@ -343,7 +343,7 @@ class _TimelineRenderSnapshot:
     tracks: tuple[_TimelineRenderTrack, ...]
     ticks: tuple[_TimelineRenderTick, ...]
     clips: tuple[_TimelineRenderClip, ...]
-    pairs: tuple[_TimelineRenderPair, ...]
+    cards: tuple[_TimelineRenderCard, ...]
     resource_visuals: tuple[_TimelineResourceVisual, ...]
 
     def __post_init__(self) -> None:
@@ -356,7 +356,24 @@ class _TimelineRenderSnapshot:
             raise TypeError(
                 "resource_visuals must contain _TimelineResourceVisual values"
             )
+        if not isinstance(self.cards, tuple):
+            raise TypeError("cards must be a tuple")
+        if any(
+            not isinstance(card, _TimelineRenderCard) for card in self.cards
+        ):
+            raise TypeError("cards must contain _TimelineRenderCard values")
         clip_keys = {clip.visual_key for clip in self.clips}
+        card_keys = tuple(card.visual_key for card in self.cards)
+        if len(card_keys) != len(set(card_keys)):
+            raise ValueError("cards must not contain duplicate visual keys")
+        if any(card.visual_key not in clip_keys for card in self.cards):
+            raise ValueError("card visual key must belong to a rendered Clip")
+        if any(
+            member_key not in clip_keys
+            for card in self.cards
+            for member_key in card.member_visual_keys
+        ):
+            raise ValueError("card members must belong to rendered Clips")
         media_keys = {
             clip.visual_key
             for clip in self.clips
@@ -579,6 +596,24 @@ class _TimelineRenderProjection:
         except KeyError as error:
             raise KeyError(f"Unknown Timeline clip id: {clip_id}") from error
 
+    def _pointer_primary_clip_id(self, clip_id: EntityId) -> EntityId:
+        """Resolve a linked Audio pointer to the visible Video card identity."""
+
+        visual_key = self._resolve_visual_key(clip_id)
+        rendered = next(
+            clip
+            for clip in self._snapshot.clips
+            if clip.visual_key == visual_key
+        )
+        if rendered.linked_card_key is None or rendered.member_role != "audio":
+            return clip_id
+        card = next(
+            card
+            for card in self._snapshot.cards
+            if card.companion_visual_key == visual_key
+        )
+        return self._resolve_clip_id(card.primary_visual_key)
+
     def _time_for_content_x(self, x: Fraction) -> Time:
         return pixel_x_to_time(
             x,
@@ -591,7 +626,61 @@ class _TimelineRenderProjection:
         view_model: TimelineViewModel,
     ) -> _TimelineRenderSnapshot:
         content_width = Fraction(view_model.content_width)
-        content_height = Fraction(view_model.content_height)
+
+        clips_by_track: dict[int, tuple[ClipView, ...]] = {
+            track.index: tuple(
+                clip for clip in view_model.clips if clip.track_index == track.index
+            )
+            for track in view_model.tracks
+        }
+        valid_link_ids: set[EntityId] = set()
+        link_members: dict[EntityId, dict[str, ClipView]] = {}
+        for clip in view_model.clips:
+            if not clip.is_linked or clip.av_link_id is None:
+                continue
+            role = _member_role(clip.track_kind.value)
+            members = link_members.setdefault(clip.av_link_id, {})
+            if role in members:
+                raise ValueError(
+                    f"Timeline linked card has duplicate {role} members"
+                )
+            members[role] = clip
+        for link_id, members in link_members.items():
+            video = members.get("video")
+            audio = members.get("audio")
+            if (
+                video is not None
+                and audio is not None
+                and video.start == audio.start
+                and video.duration == audio.duration
+            ):
+                valid_link_ids.add(link_id)
+
+        hidden_audio_tracks = {
+            track.index
+            for track in view_model.tracks
+            if track.kind.value == "audio"
+            and clips_by_track[track.index]
+            and all(
+                clip.is_linked
+                and clip.av_link_id in valid_link_ids
+                and _member_role(clip.track_kind.value) == "audio"
+                for clip in clips_by_track[track.index]
+            )
+        }
+        visible_track_y: dict[int, Fraction] = {}
+        visible_track_views: list[tuple[object, Fraction, int]] = []
+        next_track_y = Fraction(view_model.ruler_height)
+        for track in view_model.tracks:
+            if track.index in hidden_audio_tracks:
+                continue
+            visible_track_y[track.index] = next_track_y
+            visible_track_views.append((track, next_track_y, len(visible_track_views)))
+            next_track_y += Fraction(track.height + view_model.track_gap)
+        if visible_track_views:
+            content_height = next_track_y - Fraction(view_model.track_gap)
+        else:
+            content_height = Fraction(view_model.ruler_height)
         full_width = content_width + TIMELINE_GUTTER_WIDTH
 
         ruler = _TimelineRenderRuler(
@@ -616,7 +705,7 @@ class _TimelineRenderProjection:
             _TimelineRenderTrack(
                 geometry=_PixelGeometry(
                     Fraction(0),
-                    Fraction(track.y),
+                    track_y,
                     full_width,
                     Fraction(track.height),
                 ),
@@ -627,12 +716,12 @@ class _TimelineRenderProjection:
                 ),
                 visual_kind=f"{track.kind.value}_track",
                 theme_token=(
-                    "surface" if track.index % 2 == 0 else "elevated_surface"
+                    "surface" if order % 2 == 0 else "elevated_surface"
                 ),
                 visual_key=f"track-{track.index:08d}",
                 z_order=_GRID_Z_ORDER,
             )
-            for track in view_model.tracks
+            for track, track_y, order in visible_track_views
         )
 
         ticks = tuple(
@@ -652,32 +741,38 @@ class _TimelineRenderProjection:
             for index, tick in enumerate(view_model.ticks)
         )
 
-        pair_keys_by_link_id: dict[EntityId, str] = {}
-        pair_members_by_key: dict[
-            str, dict[str, tuple[ClipView, _TimelineRenderClip]]
-        ] = {}
+        visual_key_by_clip_id = {
+            clip.id: f"clip-{index:08d}"
+            for index, clip in enumerate(view_model.clips)
+        }
+        video_visual_key_by_link_id = {
+            link_id: visual_key_by_clip_id[members["video"].id]
+            for link_id, members in link_members.items()
+            if link_id in valid_link_ids
+        }
+        link_id_by_video_visual_key = {
+            visual_key: link_id
+            for link_id, visual_key in video_visual_key_by_link_id.items()
+        }
         clips: list[_TimelineRenderClip] = []
         for index, clip in enumerate(view_model.clips):
-            visual_key = f"clip-{index:08d}"
+            visual_key = visual_key_by_clip_id[clip.id]
             if clip.id in self._visual_keys_by_clip_id:
                 raise ValueError(f"Timeline clip id is not unique: {clip.id}")
             self._clip_ids_by_visual_key[visual_key] = clip.id
             self._visual_keys_by_clip_id[clip.id] = visual_key
 
-            linked_pair_key: str | None = None
+            linked_card_key: str | None = None
             member_role = "none"
-            if clip.is_linked and clip.av_link_id is not None:
-                linked_pair_key = pair_keys_by_link_id.get(clip.av_link_id)
-                if linked_pair_key is None:
-                    linked_pair_key = f"pair-{index:08d}"
-                    pair_keys_by_link_id[clip.av_link_id] = linked_pair_key
+            if clip.is_linked and clip.av_link_id in valid_link_ids:
+                linked_card_key = video_visual_key_by_link_id[clip.av_link_id]
                 member_role = _member_role(clip.track_kind.value)
 
             visual_kind = _clip_visual_kind(clip.kind, clip.track_kind.value)
             rendered_clip = _TimelineRenderClip(
                 geometry=_PixelGeometry(
                     Fraction(clip.x),
-                    Fraction(clip.y),
+                    visible_track_y.get(clip.track_index, Fraction(clip.y)),
                     Fraction(clip.width),
                     Fraction(clip.height),
                 ),
@@ -689,24 +784,65 @@ class _TimelineRenderProjection:
                 visual_kind=visual_kind,
                 theme_token=_clip_theme_token(visual_kind),
                 visual_key=visual_key,
-                linked_pair_key=linked_pair_key,
+                linked_card_key=linked_card_key,
                 member_role=member_role,
                 z_order=_CLIP_Z_ORDER,
             )
             clips.append(rendered_clip)
-            if linked_pair_key is not None:
-                members = pair_members_by_key.setdefault(linked_pair_key, {})
-                if member_role in members:
-                    raise ValueError(
-                        f"Timeline linked pair has duplicate {member_role} members"
-                    )
-                members[member_role] = (clip, rendered_clip)
 
-        pairs: list[_TimelineRenderPair] = []
-        for pair_key, members in sorted(pair_members_by_key.items()):
-            pair = _build_render_pair(pair_key, members)
-            if pair is not None:
-                pairs.append(pair)
+        clips_by_link_id: dict[
+            EntityId, dict[str, _TimelineRenderClip]
+        ] = {}
+        for clip in clips:
+            if clip.linked_card_key is None:
+                continue
+            clips_by_link_id.setdefault(
+                link_id_by_video_visual_key[clip.linked_card_key],
+                {},
+            )[clip.member_role] = clip
+
+        cards: list[_TimelineRenderCard] = []
+        card_keys: set[str] = set()
+        for link_id in sorted(valid_link_ids):
+            members = clips_by_link_id[link_id]
+            video = members["video"]
+            audio = members["audio"]
+            cards.append(
+                _TimelineRenderCard(
+                    geometry=video.geometry,
+                    label=video.label,
+                    theme_token=video.theme_token,
+                    visual_key=video.visual_key,
+                    primary_visual_key=video.visual_key,
+                    primary_role="video",
+                    companion_visual_key=audio.visual_key,
+                    companion_role="audio",
+                    member_visual_keys=(video.visual_key, audio.visual_key),
+                    z_order=_CLIP_Z_ORDER,
+                )
+            )
+            card_keys.add(video.visual_key)
+        for clip in clips:
+            if clip.visual_key in card_keys:
+                continue
+            if clip.linked_card_key is not None and clip.member_role == "audio":
+                continue
+            cards.append(
+                _TimelineRenderCard(
+                    geometry=clip.geometry,
+                    label=clip.label,
+                    theme_token=clip.theme_token,
+                    visual_key=clip.visual_key,
+                    primary_visual_key=clip.visual_key,
+                    primary_role=(
+                        "audio" if clip.visual_kind == "audio_clip" else "video"
+                    ),
+                    companion_visual_key=None,
+                    companion_role=None,
+                    member_visual_keys=(clip.visual_key,),
+                    z_order=clip.z_order,
+                )
+            )
 
         resource_visuals = tuple(
             _make_timeline_resource_visual(
@@ -732,62 +868,9 @@ class _TimelineRenderProjection:
             tracks=tracks,
             ticks=ticks,
             clips=tuple(clips),
-            pairs=tuple(pairs),
+            cards=tuple(cards),
             resource_visuals=resource_visuals,
         )
-
-
-def _build_render_pair(
-    pair_key: str,
-    members: dict[str, tuple[ClipView, _TimelineRenderClip]],
-) -> _TimelineRenderPair | None:
-    video_member = members.get("video")
-    audio_member = members.get("audio")
-    if video_member is None or audio_member is None:
-        return None
-
-    video_clip, video_render = video_member
-    audio_clip, audio_render = audio_member
-    if (
-        video_clip.start != audio_clip.start
-        or video_clip.duration != audio_clip.duration
-    ):
-        return None
-
-    video_geometry = video_render.geometry
-    audio_geometry = audio_render.geometry
-    left = min(video_geometry.x, audio_geometry.x)
-    top = min(video_geometry.y, audio_geometry.y)
-    right = max(
-        video_geometry.x + video_geometry.width,
-        audio_geometry.x + audio_geometry.width,
-    )
-    bottom = max(
-        video_geometry.y + video_geometry.height,
-        audio_geometry.y + audio_geometry.height,
-    )
-    pair_geometry = _PixelGeometry(
-        x=left,
-        y=top,
-        width=right - left,
-        height=bottom - top,
-    )
-    is_adjacent = abs(video_clip.track_index - audio_clip.track_index) == 1
-    return _TimelineRenderPair(
-        geometry=pair_geometry,
-        video_geometry=video_geometry,
-        audio_geometry=audio_geometry,
-        visual_key=pair_key,
-        video_visual_key=video_render.visual_key,
-        audio_visual_key=audio_render.visual_key,
-        is_adjacent=is_adjacent,
-        pairing_cue=(
-            _LINKED_PAIR_COMBINED_CUE
-            if is_adjacent
-            else _LINKED_PAIR_QUIET_CUE
-        ),
-        z_order=_CLIP_Z_ORDER - 1,
-    )
 
 
 class _TimelineRenderProjectionOwner:
@@ -1343,85 +1426,54 @@ def _selection_visual(
     if primary_clip_id is not None and primary_clip_id not in selected_clip_ids:
         return None
 
-    clips_by_visual_key = {
-        clip.visual_key: clip for clip in projection.snapshot.clips
+    cards_by_member = {
+        member_key: card
+        for card in projection.snapshot.cards
+        for member_key in card.member_visual_keys
     }
-    direct_clip_keys: set[str] = set()
-    selected_pair_keys: set[str] = set()
+    selected_card_keys: list[str] = []
     for clip_id in selected_clip_ids:
         try:
             visual_key = projection._resolve_visual_key(clip_id)
         except KeyError:
             return None
-        direct_clip_keys.add(visual_key)
-        linked_pair_key = clips_by_visual_key[visual_key].linked_pair_key
-        if linked_pair_key is not None:
-            selected_pair_keys.add(linked_pair_key)
+        card = cards_by_member.get(visual_key)
+        card_key = visual_key if card is None else card.primary_visual_key
+        if card_key not in selected_card_keys:
+            selected_card_keys.append(card_key)
 
-    primary_clip_key = (
-        None
-        if primary_clip_id is None
-        else projection._resolve_visual_key(primary_clip_id)
-    )
-    companion_visual_keys: set[str] = set()
-    pair_members_by_key: dict[str, tuple[str, ...]] = {}
-    for pair in projection.snapshot.pairs:
-        pair_members_by_key[pair.visual_key] = (
-            pair.video_visual_key,
-            pair.audio_visual_key,
+    primary_clip_key: str | None = None
+    if primary_clip_id is not None:
+        try:
+            primary_visual_key = projection._resolve_visual_key(primary_clip_id)
+        except KeyError:
+            return None
+        card = cards_by_member.get(primary_visual_key)
+        primary_clip_key = (
+            primary_visual_key
+            if card is None
+            else card.primary_visual_key
         )
-    for rendered_clip in projection.snapshot.clips:
-        pair_key = rendered_clip.linked_pair_key
-        if pair_key is None or pair_key not in selected_pair_keys:
-            continue
-        pair_members = pair_members_by_key.get(pair_key)
-        if pair_members is None:
-            pair_members = tuple(
-                item.visual_key
-                for item in projection.snapshot.clips
-                if item.linked_pair_key == pair_key
-            )
-        companion_visual_keys.update(
-            member_key
-            for member_key in pair_members
-            if member_key not in direct_clip_keys
-        )
+        if primary_clip_key not in selected_card_keys:
+            return None
 
     clip_visuals = tuple(
         _TimelineSelectionVisualClip(
-            visual_key=rendered_clip.visual_key,
+            visual_key=card_key,
             tokens=frozenset(
-                token
-                for token, enabled in (
-                    ("selected", rendered_clip.visual_key in direct_clip_keys),
-                    ("primary", rendered_clip.visual_key == primary_clip_key),
-                    (
-                        "linked_companion",
-                        rendered_clip.visual_key in companion_visual_keys,
+                {
+                    "selected",
+                    *(
+                        ("primary",)
+                        if card_key == primary_clip_key
+                        else ()
                     ),
-                )
-                if enabled
+                }
             ),
         )
-        for rendered_clip in projection.snapshot.clips
-        if (
-            rendered_clip.visual_key in direct_clip_keys
-            or rendered_clip.visual_key in companion_visual_keys
-        )
+        for card_key in selected_card_keys
     )
-    pair_visual_keys = {pair.visual_key for pair in projection.snapshot.pairs}
-    pair_visuals = tuple(
-        _TimelineSelectionVisualPair(
-            pair_visual_key=pair.visual_key,
-            tokens=frozenset({"pair_highlight"}),
-        )
-        for pair in projection.snapshot.pairs
-        if pair.visual_key in (selected_pair_keys & pair_visual_keys)
-    )
-    return _TimelineSelectionVisual(
-        clips=clip_visuals,
-        pairs=pair_visuals,
-    )
+    return _TimelineSelectionVisual(clips=clip_visuals)
 
 
 def _requested_playhead(
@@ -1510,19 +1562,8 @@ def _drag_overlay_geometry(value: object) -> _PixelGeometry:
 
 def _selection_clip_tokens(value: object) -> frozenset[str]:
     tokens = _selection_token_set(value, "clip selection tokens")
-    if "pair_highlight" in tokens:
-        raise ValueError("pair_highlight is only valid for pair selection visuals")
-    if "linked_companion" in tokens and len(tokens) != 1:
-        raise ValueError("linked_companion cannot be combined with direct selection")
     if "primary" in tokens and "selected" not in tokens:
         raise ValueError("primary requires selected")
-    return tokens
-
-
-def _selection_pair_tokens(value: object) -> frozenset[str]:
-    tokens = _selection_token_set(value, "pair selection tokens")
-    if tokens != frozenset({"pair_highlight"}):
-        raise ValueError("pair selection tokens must be pair_highlight only")
     return tokens
 
 

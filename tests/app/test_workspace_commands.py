@@ -225,6 +225,25 @@ def _open_compiled(router: WorkspaceCommandRouter, target: Path) -> None:
     assert result.status is CommandResultStatus.EXECUTED
 
 
+def _open_existing(router: WorkspaceCommandRouter, target: Path) -> None:
+    before = router.snapshot()
+    initial = router.dispatch(
+        WorkspaceCommandInvocation(
+            f"open-existing-dialog-{target.stem}",
+            CommandId.DOCUMENT_OPEN,
+            before.workspace_revision,
+        )
+    )
+    result = router.continue_pending(
+        continuation=initial.continuation,
+        payload=OpenWorkspaceProjectRequest(
+            target.resolve(),
+            initial.origin.captured_workspace_revision,
+        ),
+    )
+    assert result.status is CommandResultStatus.EXECUTED
+
+
 def _compiled_v04_bytes(target: Path) -> bytes:
     context = ProjectDocumentContext(
         MediaPathFlavor.WINDOWS,
@@ -274,14 +293,15 @@ def _begin_timeline_drag(
     router: WorkspaceCommandRouter,
     *,
     drag_id: str = "drag-test",
+    clip_id: str = "clip-v1-001",
 ):
     target = router.snapshot().current_target
     assert target is not None
     router.update_interaction(
         target=target,
         focus_scope=FocusScope.TIMELINE,
-        selected_clip_ids=("clip-v1-001",),
-        primary_clip_id="clip-v1-001",
+        selected_clip_ids=(clip_id,),
+        primary_clip_id=clip_id,
     )
     target = router.snapshot().current_target
     router.update_interaction(
@@ -967,6 +987,182 @@ def test_background_active_export_does_not_block_other_tab_close(
     assert state.export_slot.tab_id == tab_a.tab_id
     assert runtime.active_job_id is not None
     runtime.complete(router)
+
+
+@pytest.mark.parametrize(
+    ("clip_id", "expected"),
+    (
+        (
+            "clip-video-1",
+            (
+                Fraction(0, 1),
+                Fraction(0, 1),
+                Fraction(1, 25),
+                Fraction(7, 25),
+            ),
+        ),
+        (
+            "8b8cda5a-0d4a-4416-9b26-483f8c550d51",
+            (
+                Fraction(7, 25),
+                Fraction(9, 25),
+                Fraction(8, 25),
+                Fraction(18, 25),
+            ),
+        ),
+        (
+            "69518469-f991-41b9-9cb3-ad8e35614b29",
+            (
+                Fraction(24, 25),
+                Fraction(34, 25),
+                Fraction(28, 25),
+                Fraction(35, 25),
+            ),
+        ),
+    ),
+    ids=("first-video", "second-video", "third-audio"),
+)
+def test_opaque_timeline_drag_captures_exact_trim_bounds(
+    clip_id: str,
+    expected: tuple[Fraction, Fraction, Fraction, Fraction],
+) -> None:
+    workspace = Workspace()
+    router = WorkspaceCommandRouter(workspace)
+    _open_existing(
+        router,
+        Path("tests/fixtures/media/linked_av_project.movix.json"),
+    )
+    _owner, binding, target = _begin_timeline_drag(
+        workspace,
+        router,
+        clip_id=clip_id,
+    )
+
+    bounds = binding.trim_bounds
+
+    assert bounds.clip_id == clip_id
+    assert (
+        bounds.start_min.to_fraction(),
+        bounds.start_max.to_fraction(),
+        bounds.end_min.to_fraction(),
+        bounds.end_max.to_fraction(),
+    ) == expected
+    assert _history_cursor(workspace, target) == 0
+
+
+@pytest.mark.parametrize(
+    ("clip_id", "expected_min", "expected_max"),
+    (
+        ("clip-video-1", Fraction(0), Fraction(6, 25)),
+        (
+            "8b8cda5a-0d4a-4416-9b26-483f8c550d51",
+            Fraction(1, 25),
+            Fraction(24, 25),
+        ),
+        (
+            "854a3c7a-785c-4936-bfa5-e8122b676357",
+            Fraction(2, 5),
+            None,
+        ),
+    ),
+    ids=("first", "middle", "last-no-successor"),
+)
+def test_opaque_timeline_drag_captures_exact_move_bounds(
+    clip_id: str,
+    expected_min: Fraction,
+    expected_max: Fraction | None,
+) -> None:
+    workspace = Workspace()
+    router = WorkspaceCommandRouter(workspace)
+    _open_existing(
+        router,
+        Path("tests/fixtures/media/linked_av_project.movix.json"),
+    )
+    _owner, binding, target = _begin_timeline_drag(
+        workspace,
+        router,
+        clip_id=clip_id,
+    )
+
+    bounds = binding.move_bounds
+
+    assert bounds.clip_id == clip_id
+    assert bounds.start_min.to_fraction() == expected_min
+    assert (
+        None
+        if bounds.start_max is None
+        else bounds.start_max.to_fraction()
+    ) == expected_max
+    assert _history_cursor(workspace, target) == 0
+
+
+def test_opaque_timeline_drag_freezes_linked_move_intersection_at_press(
+    tmp_path: Path,
+) -> None:
+    document = json.loads(
+        Path("tests/fixtures/media/linked_av_project.movix.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    audio_items = document["timeline"]["tracks"][1]["items"]
+    successor = copy.deepcopy(audio_items[0])
+    successor["id"] = "independent-audio-successor"
+    successor["name"] = "Independent audio successor"
+    successor["timeline_range"] = {
+        "start": {"value": 15, "timescale": 25},
+        "duration": {"value": 1, "timescale": 25},
+    }
+    successor["source_range"] = {
+        "start": {"value": 0, "timescale": 1},
+        "duration": {"value": 1, "timescale": 25},
+    }
+    audio_items.append(successor)
+    target_path = tmp_path / "linked-move-intersection.movix.json"
+    target_path.write_text(json.dumps(document), encoding="utf-8")
+
+    workspace = Workspace()
+    router = WorkspaceCommandRouter(workspace)
+    _open_existing(router, target_path)
+    _owner, binding, target = _begin_timeline_drag(
+        workspace,
+        router,
+        clip_id="8b8cda5a-0d4a-4416-9b26-483f8c550d51",
+    )
+
+    bounds = binding.move_bounds
+    assert bounds.start_min == Time.seconds(Fraction(1, 25))
+    assert bounds.start_max == Time.seconds(Fraction(12, 25))
+    assert _history_cursor(workspace, target) == 0
+
+
+def test_opaque_timeline_drag_move_bounds_remain_frozen_after_competing_edit(
+    tmp_path: Path,
+) -> None:
+    workspace = Workspace()
+    router = WorkspaceCommandRouter(workspace)
+    _open_compiled(router, (tmp_path / "move-freeze.movix").resolve())
+    _owner, binding, target = _begin_timeline_drag(workspace, router)
+    before = binding.move_bounds
+    session = workspace.get_project_session(
+        tab_id=target.tab_id,
+        session_id=target.session_id,
+    )
+    observation = session.observe()
+    competing = session.editing.execute(
+        ProjectEditRequest(
+            expected=observation.editing.version,
+            operations=(ReplaceProgramSettingsEdit(_settings(1_280)),),
+            name="Competing edit",
+        )
+    )
+    assert competing.status is ProjectEditStatus.COMMITTED
+
+    assert binding.move_bounds == before
+    result = binding.commit(
+        MoveClipIntent("clip-v1-001", Time.seconds(1))
+    )
+    assert not result.committed
+    assert _history_cursor(workspace, target) == 1
 
 
 @pytest.mark.parametrize(

@@ -15,10 +15,12 @@
 - R1j 状态：[`EXPORT_DELIVERY_REQUIREMENTS_V0_1.md`](EXPORT_DELIVERY_REQUIREMENTS_V0_1.md)详细产品需求基线已于2026-07-25通过战略审核，`OPEN-010`、`OPEN-040`与`OPEN-070`–`OPEN-074`保持锁定。R0 Requirement、优先级和行级状态不变；本次审核只建立Product / Requirements基线，不授权Architecture、ADR、Contract、Project JSON/Core、Workspace composition、E2b2d2c3f1、UI、Delivery实现、代码、测试或公共API。
 - R1k 状态：[`PERFORMANCE_PROXY_CACHE_REQUIREMENTS_V0_1.md`](PERFORMANCE_PROXY_CACHE_REQUIREMENTS_V0_1.md)已于2026-07-26通过战略审核，成为Performance / Proxy / Cache详细产品需求基线；`OPEN-012`锁定D-B / S-A / R-B，`OPEN-075`–`OPEN-079`保持锁定。R0 Requirement、优先级和行级状态不变；审核不授权Architecture、ADR、Contract、Project JSON/Core、benchmark、Workspace composition、E2b2d2c3f1、代码、测试或公共API。
 - `REVIEW-DESIGN-RDI-DEBUG-CROSS-PLATFORM-001A6 = Accepted`：接受 `RDI-REQ-067`–`079`、`RDI-SC-031`–`042`、`DESIGN-RDI-DEBUG-EXISTING-TERMINAL-ONLY-REOPEN-001A3` 与 `REPAIR-DESIGN-RDI-DEBUG-CROSS-PLATFORM-TARGET-001A5`。`REVIEW-DESIGN-RDI-DEBUG-TERMINAL-FAIL-FAST-001A8 = Accepted` 正式接受 A7 的运行中终端失效强退策略，A6 其余 Accepted 决定保持不变。这是设计登记，不是 Debug 实现或可运行声明；当前 Windows 具体终端边界已锁定，Linux 具体实现与验收仍 `DEFERRED`，Debug 运行期间确认启动终端不能继续输出时立即强制结束整个 Debug 进程；普通日志降级仍不影响 Project、Save、Recovery、Preview 或 Export。
-- Commands / Keyboard / Accessibility状态：[`COMMANDS_KEYBOARD_ACCESSIBILITY_REQUIREMENTS_V0_1.md`](COMMANDS_KEYBOARD_ACCESSIBILITY_REQUIREMENTS_V0_1.md)已于2026-07-26通过战略审核，成为详细产品需求基线；`OPEN-011`复合锁定B/A，`OPEN-080`–`OPEN-083`均锁定方案B，`CMD-004`与`VIS-004`收敛为P0 / LOCKED。审核只建立Product / Requirements基线，不授权Architecture、ADR、Contract、Project JSON/Core、正式OS支持矩阵、无障碍认证、Workspace composition、E2b2d2c3f1、Qt/UI、代码、测试、公共API或benchmark。
+- Commands / Keyboard / Accessibility状态：[`COMMANDS_KEYBOARD_ACCESSIBILITY_REQUIREMENTS_V0_1.md`](COMMANDS_KEYBOARD_ACCESSIBILITY_REQUIREMENTS_V0_1.md)已于2026-07-26通过战略审核，成为详细产品需求基线；普通命令、现有快捷键、文本/IME安全与当前标签隔离继续适用。`REVIEW-DESIGN-DESKTOP-ACCESSIBILITY-DEFERRAL-006N = Accepted` 已于2026-08-24将`CMD-004`、`VIS-004`及`OPEN-011`、`OPEN-080`–`OPEN-083`中的无障碍专属实现和验收范围标记为`DEFERRED`，在再次明确授权前不再作为当前门。审核只建立Product / Requirements基线，不授权Architecture、ADR、Contract、Project JSON/Core、正式OS支持矩阵、无障碍认证、Workspace composition、E2b2d2c3f1、Qt/UI、代码、测试、公共API或benchmark。
 - Recovery / Diagnostics状态：[`RECOVERY_DIAGNOSTICS_REQUIREMENTS_V0_1.md`](RECOVERY_DIAGNOSTICS_REQUIREMENTS_V0_1.md)已于2026-07-26通过战略审核，成为详细产品需求基线；`OPEN-013`复合锁定`C-B / R-B / L-B`，`OPEN-014`复合锁定`S-B / P-B`，新增`OPEN-084`并锁定方案A。R0 Requirement、优先级和行级状态不变；审核不授权Architecture、ADR、Contract、Project JSON/Core、Recovery格式、日志框架/schema/目录、Workspace composition、E2b2d2c3f1、Qt/UI、代码、测试、benchmark、诊断包、网络发送、遥测或自动崩溃上传。
 - 第一代P0/P1详细产品需求状态：R1a～R1k、Commands / Keyboard / Accessibility与Recovery / Diagnostics均已形成通过战略审核的详细产品需求基线，产品需求写作阶段已经收口；需求完成不等于真实产品能力已经实现。
 - Interchange / Extensibility状态：[`INTERCHANGE_EXTENSIBILITY_REQUIREMENTS_V0_1.md`](INTERCHANGE_EXTENSIBILITY_REQUIREMENTS_V0_1.md)已建立未来P2详细产品需求可评审稿，等待战略审核，不是正式基线。`IEX-REQ-*`、`IEX-SC-*`与12项`IEX-DEC-CAND-*`都只是评审材料，候选均未选择；`OPEN-041`继续是唯一待决稳定决定，正式进入P2规划前不再推进。
+- 无障碍范围接受登记（2026-08-24）：`REVIEW-DESIGN-DESKTOP-ACCESSIBILITY-DEFERRAL-006N = Accepted`。本登记正式`REOPEN`上述条款的当前交付效力，并`SUPERSEDE`其无障碍专属实现和验收门为`DEFERRED`：`CMD-004`、`VIS-004`、`OPEN-011`、`OPEN-080`–`OPEN-083`以及详细 Commands 文档中要求keyboard-only替代、辅助技术、非颜色合规、High Contrast、字体/DPI无障碍投影或NVDA/Narrator验收的部分，在用户再次明确要求前均不是当前完成门。这不删除既有`CommandId`、菜单、普通快捷键、文本/IME安全、当前标签隔离或鼠标路径，也不授权故意破坏现有Qt属性。唯一重开条件是用户在UI范围固定后再次明确要求无障碍需求；代码、测试、平台变化或时间均不自动重开。
+- 桌面 Settings 与 pointer hard-stop 设计接受登记（2026-08-25）：`REVIEW-DESIGN-DESKTOP-SETTINGS-NO-AUTO-COLLAPSE-007F = Accepted`。本登记正式接受 Settings / Secondary Tool Dock 在当前支持的桌面窗口范围内常驻，以及所有有明确合法范围的 pointer 直接操作在拖动期间持续钳制到最近合法边界；它不新增 R0 Requirement、OPEN ID、Project/schema、公共 API 或实现完成声明。详细边界与实现差距由 Desktop UI Foundation 和 Timeline / Editing 需求文档同步拥有。
 - 目标：为第一代桌面产品建立长期总需求入口，统一记录用户、端到端任务、产品优先级、决策状态和用户可观察验收。
 - 非目标：不设计类、Protocol、DTO、命令 payload、QAction、timer、pump、composition 对象图或算法；不修改 Preview、Timeline、Media、app、core、export 的技术 Contract；不调整 v0.12 实施拆分；不授权任何代码实施。
 - 适用用户：专业剪辑师、专业内容创作者，以及需要精确时间、可靠媒体管理、可控节目结构和专业交付能力的用户；AI 可以降低操作成本，但不限制专业手动控制深度。
@@ -75,6 +77,36 @@ Code / tests             反映当前实际行为
 - 精确 Time、FrameRate、物理流绑定、关联 A/V、编辑原子性和 stale 隔离沿用已有长期契约；产品验收不以 Python 类型或内部对象为条件。
 - `movix.core` 继续不依赖 app、ui 或 export；专业能力扩展必须先形成相应产品、Architecture 与 Contract 边界，不能由 UI 或 AI 私建语义。
 - Preview、Export 活动和其他长任务期间，窗口必须保持响应，且用户能理解当前状态及可用操作。
+
+### 2.4 `006N` authority 映射
+
+| 既有 Product authority | `006N` 当前状态 | 当前仍保留 |
+| --- | --- | --- |
+| `CMD-004` | 完整keyboard-only主链、专门焦点导航与键盘等价验收为`DEFERRED` | 普通`CommandId`、现有快捷键、文本/IME安全、当前标签隔离和鼠标路径 |
+| `VIS-004` | 整项无障碍实现和验收为`DEFERRED` | 已有Qt属性不故意破坏；不据此宣称无障碍完成 |
+| `OPEN-011` | 关键控件辅助技术语义、真实读屏与无鼠标主链为`DEFERRED` | `REL-002`继续拥有正式OS支持矩阵 |
+| `OPEN-080` | 新快捷键定制、为无障碍新增映射及对应冲突矩阵为`DEFERRED` | 已交付普通快捷键保持原identity和行为 |
+| `OPEN-081`、`OPEN-082` | 固定Panel聚焦命令与Timeline键盘等价为`DEFERRED` | pointer选择、命中与既有editing原子性不变 |
+| `OPEN-083` | 非颜色合规、meter/scope辅助摘要与视觉替代验收为`DEFERRED` | 普通可见状态可继续存在，但不作为无障碍完成证据 |
+
+`006N`不创建新的运行时状态、owner、公共API、Project/schema/history/revision或持久化边界；详细要求和场景的精确子范围由[Commands / Keyboard / Accessibility基线 §2.2](COMMANDS_KEYBOARD_ACCESSIBILITY_REQUIREMENTS_V0_1.md)拥有。
+
+### 2.5 `REVIEW-DESIGN-DESKTOP-SETTINGS-NO-AUTO-COLLAPSE-007F = Accepted`
+
+`REVIEW-DESIGN-DESKTOP-SETTINGS-NO-AUTO-COLLAPSE-007F = Accepted`（2026-08-25）正式接受以下
+Product可观察结果；直接锚点为`WS-001`、`VIS-003`和`SET-001`：
+
+| Product锚点 | Accepted用户结果 |
+| --- | --- |
+| `WS-001` | 当前支持的桌面窗口宽度 `>=1024` logical px 中，Secondary Tool Dock 默认可见并继续承载 Settings/Inspector 与 Export；布局变化不改变 Project、dirty、history 或任务真相。 |
+| `VIS-003` | `1920`、`1280`和`1024` logical-px 档均保持 Settings 所在 Dock 可见；Program minimum `480`、Dock minimum `280`与 AI reserved shell rail `36` 可以在当前 `1024` 最小桌面窗口同时容纳。 |
+| `SET-001` | 只有用户明确把 Dock 拖到折叠边界或使用既有 private 折叠控制，才形成 manual collapse 并按既有 application-private 偏好边界处理；窗口 resize、尺寸档变化和 Export 不写成手动折叠。 |
+
+本登记明确 `SUPERSEDE Secondary Tool Dock automatic collapse at 1280/1024 WITH visible-by-default
+Secondary Tool Dock at every currently supported desktop width >= 1024 logical px; manual collapse only`。
+Export 继续与 Program Settings 共享同一 Dock，不创建第二 Dock 或 owner；MEDIUM/COMPACT 的 AI
+reserved shell 仍可收为 `36px` rail，但不影响 Settings 常驻。手机或小于当前 `1024` logical px 的布局
+策略为`DEFERRED`。本登记只接受 Product 结果，不把 007D、007E 或完整 Workspace Redesign 写成完成。
 
 ## 3. 分类与状态词汇
 
@@ -219,11 +251,11 @@ Code / tests             反映当前实际行为
 | CMD-001 | 从菜单或工具栏执行相同动作 | 菜单、工具栏和当前标签局部按钮对同一产品动作具有一致名称、状态和结果，并只作用于选中标签 | P0 | LOCKED | 同一动作不会因入口不同而绕过确认、dirty 或错误处理，也不会改变后台标签 | 本矩阵 | 所有入口必须复用同一产品命令语义与当前标签可用性判断 |
 | CMD-002 | 使用快捷键高效操作 | 文档、编辑和播放快捷键遵循当前标签及其焦点；文本输入优先，不误删 Clip、误触播放或作用于后台标签 | P0 | LOCKED | 标签切换后，Timeline、Preview、Media、文本框和 modal 中快捷键各自行为正确 | [Timeline / Editing 详细需求基线](TIMELINE_EDITING_REQUIREMENTS_V0_1.md) + [Preview / Monitoring R1d](PREVIEW_MONITORING_REQUIREMENTS_V0_1.md) | 焦点上下文不能读取或修改工程真相，且只能属于当前标签 |
 | CMD-003 | 知道命令为何不可用 | disabled 控件有简洁原因；快捷键尝试不可用命令时给非模态反馈 | P1 | LOCKED | 用户无需猜测未选 Clip、未选画布、正在保存或任务冲突 | 本矩阵 | menu、toolbar、shortcut 与 status 使用同一禁用原因 |
-| CMD-004 | 仅用键盘完成关键路径 | Welcome、标签、Import/Stream确认、Media/Source/Timeline、Monitor、Save/dirty、AI审阅、Export、错误恢复和Exit均可只用键盘完成；稳定Tab/复合区域导航与固定主要Panel聚焦命令并存 | P0 | LOCKED | 鼠标断开后在Windows真实产品窗口完成全部P0主链；文本/IME不误触编辑或播放，modal后焦点安全恢复，后台标签零副作用 | [Commands / Keyboard / Accessibility基线](COMMANDS_KEYBOARD_ACCESSIBILITY_REQUIREMENTS_V0_1.md) | `OPEN-011`、`OPEN-081`、`OPEN-082`已锁定；具体物理按键仍需真实冲突验证，不要求每个按钮都有快捷键 |
+| CMD-004 | 仅用键盘完成关键路径 | 历史keyboard-only范围保留为未来重开材料；当前不要求Welcome到Exit的完整无鼠标主链、固定Panel聚焦或Timeline键盘等价 | P0 | DEFERRED | 当前不以鼠标断开主链、专门焦点路径或完整键盘替代作为验收门；普通命令、现有快捷键、文本/IME安全和当前标签隔离继续按各自既有要求验收 | [Commands / Keyboard / Accessibility基线](COMMANDS_KEYBOARD_ACCESSIBILITY_REQUIREMENTS_V0_1.md) | `006N = Accepted`只延期无障碍专属范围；不删除已有命令/快捷键，也不改变鼠标工作流 |
 | VIS-001 | 选择舒适主题 | 提供受控 Light/Dark，两者不改变工程、播放位置或导出状态 | P1 | LOCKED | 切换后所有当前产品区域风格一致，重启恢复规则见 SET-001 | 本矩阵 | 视觉 token 集中管理，不能成为第二份工程或状态真相 |
-| VIS-002 | 看清文字、选择和警告 | 正文、控件、焦点、选中、offline、warning 不仅靠颜色区分，Light/Dark 均可读 | P0 | LOCKED | 长中英文文件名和错误状态仍可辨识，关键操作不被截断 | 本矩阵 | 当前对比测试不等于全面无障碍认证 |
-| VIS-003 | 在常见 DPI 和字体设置下使用 | 100%–200% DPI、系统字体放大和 1024×680 最小窗口下主路径可用，次要区域可滚动 | P0 | LOCKED | 不缩小字体换空间；Preview/Timeline 保留主空间，按钮文本不被截断 | 本矩阵 | 真实 Light/Dark/DPI/布局均未人工确认 |
-| VIS-004 | 明确第一代无障碍范围 | 第一代包含键盘、焦点、文本输入安全、非颜色表达、关键控件语义和关键P0路径读屏；P0 meter提供按需关键摘要，Color scopes仅在首次P1真实交付时提供经领域评审摘要 | P0 | LOCKED | Windows真实窗口由NVDA完成关键P0详细路径、Narrator完成基础smoke；Light/Dark/High Contrast、DPI、字体和最小窗口有真实证据，未宣称完整认证 | [Commands / Keyboard / Accessibility基线](COMMANDS_KEYBOARD_ACCESSIBILITY_REQUIREMENTS_V0_1.md) | `OPEN-011`、`OPEN-083`已锁定；`REL-002`仍拥有正式OS支持矩阵，不承诺多平台同等支持或完整空间替代 |
+| VIS-002 | 看清文字、选择和警告 | 正文、控件、选中、offline和warning在Light/Dark中保持普通视觉可读 | P0 | LOCKED | 长中英文文件名和错误状态仍可辨识，关键操作不被截断 | 本矩阵 | 非颜色合规与专门focus无障碍验收由`006N`标记为`DEFERRED` |
+| VIS-003 | 在常见 DPI 和窗口尺寸下使用 | 100%–200%普通桌面DPI与1024×680最小窗口下主路径可用，次要区域可滚动 | P0 | LOCKED | logical-pixel布局不以缩小字体换空间；Preview/Timeline保留主空间，普通按钮文本不被截断 | 本矩阵 | 无障碍字体放大与专门DPI验收由`006N`标记为`DEFERRED`；普通DPI布局仍需真实确认 |
+| VIS-004 | 第一代无障碍范围 | 历史范围保留为未来重开材料；在用户再次明确授权前，不实现或验收键盘替代、辅助技术、非颜色合规、关键控件语义、关键P0路径读屏、High Contrast 或无障碍字体/DPI 投影 | P0 | DEFERRED | 当前没有 NVDA、Narrator、High Contrast、无障碍 DPI/字体或完整键盘无鼠标路径验收；重开后才重新定义验收矩阵，仍不宣称完整认证 | [Commands / Keyboard / Accessibility基线](COMMANDS_KEYBOARD_ACCESSIBILITY_REQUIREMENTS_V0_1.md) | 不删除现有普通命令、快捷键、文本/IME 安全或鼠标工作流；唯一重开条件是用户明确要求无障碍 |
 | PERF-001 | 感到应用启动和操作及时 | 为启动、打开、导入反馈、seek 反馈、常用编辑和关闭建立可测响应目标 | P0 | LOCKED | 在建议规模工程上有明确阈值和设备基线，不以“感觉流畅”代替 | 本矩阵 | 可测响应目标已纳入；具体设备与数值见 OPEN-012 |
 | PERF-002 | 知道第一代适合多大工程 | 明确建议媒体数量、Timeline 时长、Clip 数、分辨率/帧率和存储条件，并说明超出后的行为 | P0 | LOCKED | 文档和产品提示使用同一建议规模；超限不静默损坏工程 | 本矩阵 | 建议工程规模已纳入；具体媒体数、时长和 Clip 数等见 OPEN-012 |
 | PERF-003 | 长任务不拖死界面 | 媒体检查、缩略图、Preview、保存和 Export 使用有界后台工作；窗口持续响应并可安全关闭 | P0 | LOCKED | 压力场景无无界队列、永久 busy、线程销毁警告或退出挂起 | [Performance / Proxy / Cache R1k基线](PERFORMANCE_PROXY_CACHE_REQUIREMENTS_V0_1.md) | `OPEN-012`锁定量化响应，`OPEN-077`锁定固定前台优先 |
@@ -285,12 +317,12 @@ Code / tests             反映当前实际行为
 | P1 | 32 |
 | P2 | 13 |
 | OUT | 0 |
-| LOCKED | 116 |
+| LOCKED | 114 |
 | OPEN | 0 |
-| DEFERRED | 6 |
+| DEFERRED | 8 |
 | OUT（决策） | 0 |
 
-第8节保留84个连续稳定产品决策ID，其中83项已锁定、1项仍待用户决定。决策登记可以细化行级`LOCKED`能力，不应与Requirement计数混淆。`CMD-004`和`VIS-004`已经随`OPEN-011`与`OPEN-080`–`OPEN-083`收敛为`LOCKED`，当前不再有行级`OPEN`。当前没有行级`OUT`：原先笼统排除的专业能力已按第一代、优先增强和长期层级重新登记；这不表示全部能力都是第一代P0。
+第8节保留84个连续稳定产品决策ID，其中83项已锁定、1项仍待用户决定。决策登记可以细化行级`LOCKED`能力，不应与Requirement计数混淆。`CMD-004`与`VIS-004`自2026-08-24起为`DEFERRED`；`OPEN-011`与`OPEN-080`–`OPEN-083`的无障碍专属部分也不再构成当前实现或验收门。普通命令、现有快捷键、文本/IME安全、当前标签隔离和鼠标工作流仍由其他`LOCKED`要求拥有。当前没有行级`OPEN`或`OUT`：原先笼统排除的专业能力已按第一代、优先增强和长期层级重新登记；这不表示全部能力都是第一代P0。
 
 ## 6. 跨领域端到端验收场景
 
@@ -343,7 +375,7 @@ Code / tests             反映当前实际行为
 | OPEN-008 | 方案B：Media使用稳定、确定、revision-aware代表图；Timeline filmstrip随可见范围、zoom和trim按source mapping重采样 | TL-007、MED-005 | [Media / Asset Management §11、§15](MEDIA_ASSET_MANAGEMENT_REQUIREMENTS_V0_1.md) |
 | OPEN-009 | 方案A：保守可证明同源，不能证明不静默合并；第一代提供与Relink分离的显式原子Replace | MED-003、MED-007、MED-008 | [Media / Asset Management §9、§15](MEDIA_ASSET_MANAGEMENT_REQUIREMENTS_V0_1.md) |
 | OPEN-010 | 方案A：失败任务并列显示“重试原任务”和“按当前工程新建导出”，执行前展示冻结版本与当前版本差异；原目标旧版本是Retry，当前工程建立新任务 | EXP-005 | [Export / Delivery §7、§15](EXPORT_DELIVERY_REQUIREMENTS_V0_1.md) |
-| OPEN-011 | 复合锁定B/A：第一代在键盘、焦点、文本输入安全和非颜色基础上，增加关键控件可访问语义及关键P0路径真实读屏操作；Windows真实产品窗口是本领域唯一主验收平台，NVDA执行详细路径、Narrator做基础smoke；不承诺正式认证、多平台同等支持或复杂专业空间替代，正式OS支持矩阵仍由REL-002拥有 | CMD-004、VIS-004 | [Commands / Keyboard / Accessibility §12–§15](COMMANDS_KEYBOARD_ACCESSIBILITY_REQUIREMENTS_V0_1.md) |
+| OPEN-011 | 历史复合锁定B/A保留为重开材料。自2026-08-24起，关键控件可访问语义、关键P0路径真实读屏、键盘替代主链和 NVDA/Narrator 验收均为`DEFERRED`；既有普通命令、快捷键和文本/IME 安全不因此删除。唯一重开条件是用户明确要求无障碍需求；正式 OS 支持矩阵仍由 REL-002 拥有 | CMD-004、VIS-004 | [Commands / Keyboard / Accessibility §2.2](COMMANDS_KEYBOARD_ACCESSIBILITY_REQUIREMENTS_V0_1.md) |
 | OPEN-012 | 复合锁定D-B / S-A / R-B：发布最低M/推荐R双档，R同时作为量化性能验收参考；基础专业规模为约3标签、250 Asset、60分钟Sequence、1500 Clip、8V/16A/4 Title/4 Caption及原媒体外至少150GiB任务空间的软建议；R档/A规模采用B平衡响应完整p50/p95，M档不承担同一组p95 | PERF-001、PERF-002、PERF-003 | [Performance / Proxy / Cache §15.1–§15.3](PERFORMANCE_PROXY_CACHE_REQUIREMENTS_V0_1.md) |
 | OPEN-013 | 复合锁定C-B / R-B / L-B：首次dirty后2分钟、持续dirty每5分钟形成usable候选；重要持久修改安静30秒后可提前形成，普通成功候选至少间隔2分钟，失焦/休眠前存在未覆盖修改且距上次成功至少60秒时可尽力补拍；每工程8个、全局80个、30天、2GiB、安全空闲`max(10GiB, 5%)`；Save/Save As后只留最新已覆盖候选7天，clean Close归安全副本，Discard明确选择删除或保留7天 | DOC-009、SET-002 | [Recovery / Diagnostics §5、§7.1–§7.3](RECOVERY_DIAGNOSTICS_REQUIREMENTS_V0_1.md) |
 | OPEN-014 | 复合锁定S-B / P-B：日志单文件10MiB、活动加历史总量200MiB、最长30天、最多20个历史，单文件上限或新会话轮转；默认日志与Copy摘要使用会话稳定别名，媒体为扩展名加别名、输出为脱敏basename，用户目录和完整父路径隐藏，本地Details风险说明后可主动展开完整路径与已安全过滤的受限错误，凭据/token/secrets始终剔除 | DIA-003、DIA-004、PRI-001 | [Recovery / Diagnostics §6、§7.4–§7.5](RECOVERY_DIAGNOSTICS_REQUIREMENTS_V0_1.md) |
@@ -413,10 +445,10 @@ Code / tests             反映当前实际行为
 | OPEN-077 | 方案A：固定前台优先，顺序为Project mutation/Save publication/Cancel/Close安全状态和当前输入、当前Preview/Timeline、已确认active任务最低可观察前进、当前标签可重建派生、后台标签可重建派生；后台不得永久饥饿，不预选调度实现 | PERF-003、PERF-004 | [Performance / Proxy / Cache §8、§15.6](PERFORMANCE_PROXY_CACHE_REQUIREMENTS_V0_1.md) |
 | OPEN-078 | 方案A：首次P1只包含已有明确消费者的Media代表图、Timeline waveform/filmstrip、当前Program scopes及AI明确请求的有界contact sheet/准确帧/短范围上下文；消费者须有已审核用途和真实入口，不建立通用scene/转写/OCR/embedding或全媒体自动分析 | PERF-004、MED-011、AI-007 | [Performance / Proxy / Cache §11、§15.7](PERFORMANCE_PROXY_CACHE_REQUIREMENTS_V0_1.md) |
 | OPEN-079 | 方案A：近期终态摘要最多20项且最长30天，任一边界先到即清理，用户可手动清除；不删除显式保存完整report、不恢复未完成队列、不改变recovery或日志政策 | EXP-008、PRO-002 | [Performance / Proxy / Cache §10、§15.8](PERFORMANCE_PROXY_CACHE_REQUIREMENTS_V0_1.md) |
-| OPEN-080 | 方案B：P0提供经过冲突验证的固定默认快捷键；首次P1提供受控修改、即时冲突检测、占用定位、清除和恢复默认；profile导入/导出及多套映射延期 | CMD-002、CMD-004 | [Commands / Keyboard / Accessibility §7–§8、§15.3](COMMANDS_KEYBOARD_ACCESSIBILITY_REQUIREMENTS_V0_1.md) |
-| OPEN-081 | 方案B：在稳定Tab/复合区域导航外，为已交付且可见的Media、Source、Program、Timeline、AI、Export等主要区域提供固定聚焦命令；只移动当前标签焦点，不改变selection、Project、playhead或transport，不建立用户自定义拓扑 | NAV-005、NAV-006、CMD-002、CMD-004 | [Commands / Keyboard / Accessibility §6–§7、§15.4](COMMANDS_KEYBOARD_ACCESSIBILITY_REQUIREMENTS_V0_1.md) |
-| OPEN-082 | 方案B：Timeline键盘等价覆盖基础结构编辑、track target/patch/lock、marker、snapping、Fit及精确时间/数值输入；高级修剪、关键帧、mask、曲线和复杂空间编辑延期 | TL-001、TL-006、TL-009、TL-012、CMD-004 | [Commands / Keyboard / Accessibility §6、§9、§15.5](COMMANDS_KEYBOARD_ACCESSIBILITY_REQUIREMENTS_V0_1.md) |
-| OPEN-083 | 方案B：关键状态和错误具有非颜色、可读取表达；P0为已锁定AUD-001/OPEN-036的Track与master/program meter提供按需当前或近期峰值、过载标记或等价关键摘要；首次P1仅在OPEN-037锁定的Color scopes真实交付时提供经Color领域评审的关键摘要；不承诺完整画布、waveform或scope非视觉探索，数值语义仍由Audio/Color后续Product/Contract拥有 | AUD-001、COL-002、VIS-002、VIS-004 | [Commands / Keyboard / Accessibility §11–§12、§14、§15.6](COMMANDS_KEYBOARD_ACCESSIBILITY_REQUIREMENTS_V0_1.md) |
+| OPEN-080 | 历史方案B保留；`006N`将新快捷键定制、为无障碍新增映射及对应冲突验收标记为`DEFERRED`。现有普通快捷键保持原identity和行为；profile导入/导出及多套映射继续延期 | CMD-002、CMD-004 | [Commands / Keyboard / Accessibility §2.2、§15.3](COMMANDS_KEYBOARD_ACCESSIBILITY_REQUIREMENTS_V0_1.md) |
+| OPEN-081 | 历史方案B保留；固定Panel/Monitor聚焦命令、Tab/复合区域的无鼠标导航验收为`DEFERRED`。当前标签隔离和已有鼠标路径不变 | NAV-005、NAV-006、CMD-002、CMD-004 | [Commands / Keyboard / Accessibility §2.2、§15.4](COMMANDS_KEYBOARD_ACCESSIBILITY_REQUIREMENTS_V0_1.md) |
+| OPEN-082 | 历史方案B保留；Timeline键盘等价、专门keyboard trim/focus及相关验收为`DEFERRED`。pointer hit、selection、link与editing原子性继续由既有owner拥有 | TL-001、TL-006、TL-009、TL-012、CMD-004 | [Commands / Keyboard / Accessibility §2.2、§15.5](COMMANDS_KEYBOARD_ACCESSIBILITY_REQUIREMENTS_V0_1.md) |
+| OPEN-083 | 历史方案B保留；非颜色合规、meter/scope辅助摘要、High Contrast及视觉替代验收为`DEFERRED`。不承诺完整画布、waveform或scope非视觉探索，数值语义仍由Audio/Color后续Product/Contract拥有 | AUD-001、COL-002、VIS-002、VIS-004 | [Commands / Keyboard / Accessibility §2.2、§15.6](COMMANDS_KEYBOARD_ACCESSIBILITY_REQUIREMENTS_V0_1.md) |
 | OPEN-084 | 方案A：首版只提供本地只读Diagnostics、Copy Diagnostic Summary和Open Log Folder；不提供Save/Send Diagnostic Package、自动崩溃报告、自动日志上传或遥测，未来诊断包须独立评审内容、脱敏、原子本地保存、保留和分享边界 | DIA-001、DIA-002、DIA-003、PRI-001 | [Recovery / Diagnostics §6.1、§7.6](RECOVERY_DIAGNOSTICS_REQUIREMENTS_V0_1.md) |
 
 ### 8.2 待用户决策
@@ -445,7 +477,7 @@ Code / tests             反映当前实际行为
 | [Interchange / Extensibility](INTERCHANGE_EXTENSIBILITY_REQUIREMENTS_V0_1.md) | 未来P2详细产品需求可评审稿，等待战略审核，不是正式基线；12项候选均未选择，`OPEN-041`继续待决，正式进入P2规划前不再推进 |
 | [AI Editing](AI_EDITING_REQUIREMENTS_V0_1.md) | R1e AI Editing 详细产品需求基线已于 2026-07-24 通过战略审核，13 项 AI 产品决定保持锁定；覆盖组合式intent、受控节目结构action family、scope/baseline、依赖闭合局部接受、每次Accept一个历史事务、stale不rebase、单active任务与队列、关闭/候选会话、隔离Preview、混合授权、渐进媒体上下文、标准P1解释及专业影响面板；审核只建立Product / Requirements基线，不授权实现 |
 | [Performance / Proxy / Cache](PERFORMANCE_PROXY_CACHE_REQUIREMENTS_V0_1.md) | R1k详细产品需求基线已于2026-07-26通过战略审核；覆盖M/R设备、A基础专业规模、B平衡响应、proxy建议后确认、自适应cache预算、固定前台优先、有限analysis、20项/30天摘要、失效、磁盘/内存、取消和原媒体交付边界；不授权实现 |
-| [Commands / Keyboard / Accessibility](COMMANDS_KEYBOARD_ACCESSIBILITY_REQUIREMENTS_V0_1.md) | 已于2026-07-26通过战略审核；覆盖命令入口一致性、当前标签/焦点/文本输入作用域、鼠标断开P0主路径、默认快捷键、固定Panel聚焦、专业基础Timeline键盘等价、非颜色表达、P0 meter按需摘要、关键P0读屏及Windows真实窗口验收；不授权实现或正式认证 |
+| [Commands / Keyboard / Accessibility](COMMANDS_KEYBOARD_ACCESSIBILITY_REQUIREMENTS_V0_1.md) | 已于2026-07-26通过战略审核；`REVIEW-DESIGN-DESKTOP-ACCESSIBILITY-DEFERRAL-006N = Accepted`后，普通命令入口一致性、当前标签/文本输入作用域与已交付快捷键继续适用。鼠标断开P0主路径、固定Panel聚焦、专业Timeline键盘等价、非颜色合规、辅助技术、P0 meter摘要和Windows无障碍验收为`DEFERRED`，仅保留为用户明确重开后的材料；不授权实现或正式认证 |
 | [Recovery / Diagnostics](RECOVERY_DIAGNOSTICS_REQUIREMENTS_V0_1.md) | 已于2026-07-26通过战略审核；覆盖2分钟首份/5分钟周期、8/80/30天/2GiB与安全空间、Save/Close/Discard生命周期、本地只读Diagnostics、10/200MiB/30天日志、路径脱敏、Details秘密剔除和首版无诊断包；不授权实现、网络、遥测或自动崩溃上传 |
 
 ## 10. 对当前阶段的影响
@@ -463,7 +495,7 @@ Code / tests             反映当前实际行为
 - R1i Titles / Graphics / Captions 详细产品需求基线已于 2026-07-25 通过战略审核，OPEN-035 保持锁定；具体行为继续按普通Title、双行Lower Third、基础Graphic、自身Fade、独立Title/Graphics Track、多语言Caption Track、SRT候选、统一样式、Burn-in/SRT sidecar、字体fallback、花字延期和AI候选完整收敛。本次审核只建立Product / Requirements基线，不授权Architecture、ADR、Contract、Project JSON/Core模型、Preview/Export重构、UI、排版/字幕库、字体引擎、GPU、缓存、Delivery封装、composition或实现。
 - R1j Export / Delivery详细产品需求基线已于2026-07-25通过战略审核，`OPEN-010`、`OPEN-040`与`OPEN-070`–`OPEN-074`保持锁定。`EXP-001`继续与SEQ-003、CAN-001、CAN-002及OPEN-039的持久节目画布决定对齐；当前稳定决定为84项、已锁定83项、待决1项；R0 Requirement、优先级和行级状态不变。本次审核只建立Product / Requirements基线，不授权Architecture、ADR、Contract、Project JSON/Core、Workspace composition、E2b2d2c3f1、UI、Delivery实现或代码实施。
 - R1k Performance / Proxy / Cache详细产品需求基线已于2026-07-26通过战略审核。`OPEN-012`锁定D-B / S-A / R-B，`OPEN-075`–`OPEN-079`分别锁定proxy建议后确认、自适应cache预算、固定前台优先、首次P1仅既有明确消费者的确定性派生和20项/30天近期终态摘要；R0的122项Requirement、`77 / 32 / 13`与Performance自身决定保持不变。审核不授权Architecture、ADR、Contract、Project JSON/Core、Workspace composition、E2b2d2c3f1、benchmark、代码、测试或公共API。
-- Commands / Keyboard / Accessibility详细产品需求基线已于2026-07-26通过战略审核。`OPEN-011`复合锁定B/A，`OPEN-080`–`OPEN-083`均锁定方案B；`CMD-004`与`VIS-004`转为P0 / LOCKED。当前全局统计为84项稳定决定、83项已锁定、1项待决，R0行级`LOCKED / OPEN / DEFERRED = 116 / 0 / 6`。审核不授权Architecture、ADR、Contract、Project JSON/Core、正式OS支持矩阵、无障碍认证、Workspace composition、E2b2d2c3f1、Qt/UI、benchmark、代码、测试或公共API。
+- Commands / Keyboard / Accessibility详细产品需求基线已于2026-07-26通过战略审核。历史`OPEN-011`复合B/A与`OPEN-080`–`OPEN-083`方案B仍作为重开材料；`REVIEW-DESIGN-DESKTOP-ACCESSIBILITY-DEFERRAL-006N = Accepted`已将`CMD-004`、`VIS-004`及这些决定的无障碍专属部分标记为`DEFERRED`。当前全局统计为84项稳定决定、83项已锁定、1项待决，R0行级`LOCKED / OPEN / DEFERRED = 114 / 0 / 8`。普通命令、现有快捷键、文本/IME安全、当前标签隔离和鼠标路径保持；审核不授权Architecture、ADR、Contract、Project JSON/Core、正式OS支持矩阵、无障碍认证、Workspace composition、E2b2d2c3f1、Qt/UI、benchmark、代码、测试或公共API。
 - Recovery / Diagnostics详细产品需求基线已于2026-07-26通过战略审核。`OPEN-013`复合锁定`C-B / R-B / L-B`，`OPEN-014`复合锁定`S-B / P-B`，`OPEN-084`锁定方案A；R0 Requirement、优先级和行级状态不变。审核只建立Product / Requirements基线，不授权Architecture、ADR、Contract、Project JSON/Core、Recovery格式、日志框架/schema/目录、Workspace composition、E2b2d2c3f1、Qt/UI、代码、测试、benchmark、诊断包、网络发送、遥测或自动崩溃上传。
 - 第一代P0/P1产品需求写作阶段已经收口；R1a～R1k、Commands / Keyboard / Accessibility与Recovery / Diagnostics详细产品需求基线已审核。产品需求写清不等于相应产品能力已经实现，所有实现缺口继续按当前代码、测试、Contract与阶段状态判断。
 - Interchange / Extensibility未来P2可评审稿已停放，尚不是正式基线；12项候选均未选择，`OPEN-041`仍是唯一待决稳定决定，正式进入P2规划前不再推进。

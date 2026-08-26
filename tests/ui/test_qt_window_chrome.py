@@ -208,6 +208,11 @@ def test_frame_is_private_frameless_and_uses_compact_product_menu_chrome() -> No
         assert "_WindowChrome" not in qt.__all__
         assert window._window_chrome.titlebar.height() == 40
         assert window._window_chrome.titlebar.brand.text() == "Movix"
+        brand_mark = window._window_chrome.titlebar._brand_mark
+        assert brand_mark.objectName() == "movix-window-brand-mark"
+        assert brand_mark.size().width() == 16
+        assert brand_mark.size().height() == 16
+        assert brand_mark.focusPolicy() == Qt.FocusPolicy.NoFocus
         assert window._window_chrome.titlebar.brand.focusPolicy() == Qt.FocusPolicy.NoFocus
         assert window._window_chrome.titlebar.product_menu_button.text() == "☰"
         assert window._window_chrome.titlebar.product_menu_button.menu() is (

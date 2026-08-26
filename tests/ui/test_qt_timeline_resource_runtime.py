@@ -134,6 +134,67 @@ def test_timeline_runtime_projects_one_opaque_resource_per_media_clip(
     observation_owner.close()
 
 
+@pytest.mark.parametrize(
+    ("token", "expect_placeholder"),
+    (
+        ("pending", True),
+        ("match", False),
+        ("unverified", True),
+        ("changed", True),
+        ("missing", True),
+        ("offline", True),
+        ("unsupported", True),
+        ("observation_failed", True),
+        ("unbound", True),
+        ("binding_mismatch", True),
+    ),
+)
+def test_timeline_resource_leaf_tokens_paint_without_composite_state(
+    qt_application: object,
+    token: str,
+    expect_placeholder: bool,
+) -> None:
+    from PySide6.QtCore import QRectF, Qt
+    from PySide6.QtGui import QImage, QPainter
+    from movix.ui.viewmodel._timeline_render_projection import (
+        _make_timeline_resource_visual,
+    )
+    from tests.app.test_timeline_media_observation_planning import (
+        _timeline_project,
+    )
+
+    del qt_application
+    _render_owner, view = _rendered_timeline(_timeline_project())
+    item = view.timeline_scene._clip_items["clip-a-1"]
+    item._rect = QRectF(20, 10, 240, 48)
+    item._resource_visual = _make_timeline_resource_visual(
+        item.visual_key,
+        token=token,
+        status_text=f"Media {token}",
+    )
+
+    def paint_item() -> QImage:
+        image = QImage(300, 80, QImage.Format.Format_ARGB32)
+        image.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(image)
+        item.paint(painter, None)
+        painter.end()
+        return image
+
+    with_resource = paint_item()
+    resource_visual = item._resource_visual
+    assert resource_visual.visual_key == item.visual_key
+    item._resource_visual = None
+    without_resource = paint_item()
+    paint_difference = sum(
+        with_resource.pixelColor(x, y)
+        != without_resource.pixelColor(x, y)
+        for x in range(with_resource.width())
+        for y in range(with_resource.height())
+    )
+    assert (paint_difference > 20) is expect_placeholder
+
+
 def test_timeline_resource_paint_distinguishes_unverified_from_match(
     qt_application: object,
 ) -> None:
@@ -203,7 +264,7 @@ def test_timeline_resource_paint_distinguishes_unverified_from_match(
     assert match_pixels > 0
 
 
-def test_timeline_resource_text_rows_are_separate_at_normal_and_compact_widths(
+def test_timeline_resource_text_degrades_without_hiding_resource_pattern(
     qt_application: object,
 ) -> None:
     from PySide6.QtCore import QRectF
@@ -245,16 +306,24 @@ def test_timeline_resource_text_rows_are_separate_at_normal_and_compact_widths(
 
     item._rect = QRectF(0, 0, 56, 48)
     compact_title_rect, compact_status_rect = item._text_layout()
-    assert compact_status_rect is not None
-    assert compact_title_rect.width() > 0
-    assert compact_status_rect.width() > 0
-    assert compact_title_rect.bottom() <= compact_status_rect.top()
+    assert compact_title_rect.isEmpty()
+    assert compact_status_rect is None
     compact_image = paint_item()
     assert any(
         compact_image.pixelColor(x, y) != QColor("#010101")
         for x in range(compact_image.width())
         for y in range(compact_image.height())
     )
+    resource_visual = item._resource_visual
+    item._resource_visual = None
+    compact_without_resource = paint_item()
+    item._resource_visual = resource_visual
+    assert sum(
+        compact_image.pixelColor(x, y)
+        != compact_without_resource.pixelColor(x, y)
+        for x in range(compact_image.width())
+        for y in range(compact_image.height())
+    ) > 20
 
 
 @pytest.mark.parametrize(

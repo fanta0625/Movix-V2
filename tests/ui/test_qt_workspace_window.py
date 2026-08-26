@@ -4,14 +4,18 @@ from movix.core import ProgramSettings, Time, create_project_semantic_snapshot
 from tests.core.support import project_document_context
 from tests.preflight.expected_media_support import expected_media_baseline
 
+import copy
 import importlib.util
 import inspect
+import json
 import threading
 import time
+from collections.abc import Iterator
 from dataclasses import replace
 from fractions import Fraction
 from pathlib import Path
 from types import SimpleNamespace
+from typing import TYPE_CHECKING
 
 import pytest
 
@@ -21,6 +25,17 @@ pytestmark = pytest.mark.skipif(
 )
 
 
+if TYPE_CHECKING:
+    from PySide6.QtCore import QPoint
+    from PySide6.QtWidgets import QSplitter, QWidget
+
+    from movix.app import WorkspaceCommandInvocation, WorkspaceCommandResult
+    from movix.ui.qt._workspace_layout import _WorkspaceLayout
+    from movix.ui.qt._workspace_layout_preferences import (
+        _WorkspaceLayoutPreferences,
+    )
+
+
 def _app():
     from PySide6.QtWidgets import QApplication
 
@@ -28,6 +43,173 @@ def _app():
     if application is None:
         raise AssertionError("tests/ui/conftest.py must own QApplication")
     return application
+
+
+def _drag_splitter_handle(splitter: QSplitter, delta: int) -> None:
+    _drag_splitter_handle_at(splitter, 1, delta)
+
+
+def _drag_splitter_handle_at(
+    splitter: QSplitter,
+    index: int,
+    delta: int,
+) -> None:
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
+
+    handle = splitter.handle(index)
+    if splitter.orientation() == Qt.Orientation.Horizontal:
+        start = QPoint(1, handle.height() // 2)
+        target = handle.mapToGlobal(start) + QPoint(delta, 0)
+    else:
+        start = QPoint(handle.width() // 2, 1)
+        target = handle.mapToGlobal(start) + QPoint(0, delta)
+    QTest.mousePress(
+        handle,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+        start,
+    )
+    _app().processEvents()
+    QTest.mouseMove(splitter, splitter.mapFromGlobal(target), 20)
+    _app().processEvents()
+    QTest.mouseRelease(
+        splitter,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+        splitter.mapFromGlobal(target),
+    )
+    _app().processEvents()
+
+
+def _drag_dock_to_width(layout: _WorkspaceLayout, width: int) -> None:
+    splitter = layout.upper_splitter
+    current_width = splitter.sizes()[1]
+    delta = current_width - width
+    if width <= 0:
+        delta = current_width + 20
+    _drag_splitter_handle(splitter, delta)
+
+
+def _drag_ai_to_width(layout: _WorkspaceLayout, width: int) -> None:
+    splitter = layout.upper_splitter
+    current_width = splitter.sizes()[2]
+    delta = current_width - width
+    _drag_splitter_handle_at(splitter, 2, delta)
+
+
+def _run_splitter_drag(
+    splitter: QSplitter,
+    index: int,
+    move_deltas: tuple[int, ...],
+    release_delta: int,
+) -> tuple[list[tuple[int, ...]], tuple[int, ...]]:
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
+
+    handle = splitter.handle(index)
+    global_start: QPoint
+    if splitter.orientation() == Qt.Orientation.Horizontal:
+        start = QPoint(1, handle.height() // 2)
+        global_start = handle.mapToGlobal(start)
+
+        def point_for_delta(delta: int) -> QPoint:
+            target = global_start + QPoint(delta, 0)
+            return splitter.mapFromGlobal(target)
+
+    else:
+        start = QPoint(handle.width() // 2, 1)
+        global_start = handle.mapToGlobal(start)
+
+        def point_for_delta(delta: int) -> QPoint:
+            target = global_start + QPoint(0, delta)
+            return splitter.mapFromGlobal(target)
+
+    QTest.mousePress(
+        handle,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+        start,
+    )
+    _app().processEvents()
+    live_sizes: list[tuple[int, ...]] = []
+    for delta in move_deltas:
+        QTest.mouseMove(splitter, point_for_delta(delta), 20)
+        _app().processEvents()
+        live_sizes.append(tuple(splitter.sizes()))
+    release = point_for_delta(release_delta)
+    QTest.mouseRelease(
+        splitter,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+        release,
+    )
+    _app().processEvents()
+    return live_sizes, tuple(splitter.sizes())
+
+
+def _workspace_splitter_case(
+    layout: _WorkspaceLayout,
+    splitter_kind: str,
+) -> tuple[QSplitter, int, int]:
+    if splitter_kind == "root":
+        return layout.root_splitter, 1, 40
+    if splitter_kind == "dock":
+        return layout.upper_splitter, 1, 40
+    if splitter_kind == "ai":
+        return layout.upper_splitter, 2, 20
+    raise AssertionError(f"unknown splitter kind: {splitter_kind}")
+
+
+def _splitter_handle_points(
+    splitter: QSplitter,
+    index: int,
+    delta: int,
+) -> tuple[QWidget, QPoint, QPoint]:
+    from PySide6.QtCore import QPoint, Qt
+
+    handle = splitter.handle(index)
+    start = handle.rect().center()
+    if splitter.orientation() == Qt.Orientation.Horizontal:
+        moved = QPoint(start.x() + delta, start.y())
+    else:
+        moved = QPoint(start.x(), start.y() + delta)
+    return handle, start, moved
+
+
+@pytest.fixture(autouse=True)
+def _workspace_layout_preferences_scope(
+    tmp_path: Path,
+) -> Iterator[_WorkspaceLayoutPreferences]:
+    """Bind workspace tests to a temporary user-scope INI file."""
+
+    from PySide6.QtCore import QSettings
+    from movix.ui.qt._workspace_layout_preferences import (
+        _WorkspaceLayoutPreferences,
+        _bind_workspace_layout_preferences,
+        _unbind_workspace_layout_preferences,
+    )
+
+    application = _app()
+    application.setOrganizationName("Movix")
+    application.setApplicationName("Movix")
+    QSettings.setPath(
+        QSettings.Format.IniFormat,
+        QSettings.Scope.UserScope,
+        str(tmp_path),
+    )
+    settings = QSettings(
+        QSettings.Format.IniFormat,
+        QSettings.Scope.UserScope,
+        "Movix",
+        "Movix",
+    )
+    preferences = _WorkspaceLayoutPreferences(_settings=settings)
+    _bind_workspace_layout_preferences(application, preferences)
+    try:
+        yield preferences
+    finally:
+        _unbind_workspace_layout_preferences(application, preferences)
 
 
 def _ten_second_expected_media_baseline():
@@ -230,6 +412,2229 @@ def _media_ready_video_compiled_path(
     )
     project.save_json(path.resolve())
     return path.resolve()
+
+
+def _linked_move_intersection_project(path: Path) -> Path:
+    source = Path("tests/fixtures/media/linked_av_project.movix.json")
+    document = json.loads(source.read_text(encoding="utf-8"))
+    audio_items = document["timeline"]["tracks"][1]["items"]
+    successor = copy.deepcopy(audio_items[0])
+    successor["id"] = "independent-audio-successor"
+    successor["name"] = "Independent audio successor"
+    successor["timeline_range"] = {
+        "start": {"value": 15, "timescale": 25},
+        "duration": {"value": 1, "timescale": 25},
+    }
+    successor["source_range"] = {
+        "start": {"value": 0, "timescale": 1},
+        "duration": {"value": 1, "timescale": 25},
+    }
+    audio_items.append(successor)
+    path.write_text(json.dumps(document), encoding="utf-8")
+    return path.resolve()
+
+
+@pytest.mark.parametrize(
+    ("width", "height", "upper_ratio", "ai_collapsed"),
+    (
+        (1_920, 1_080, 0.48, False),
+        (1_280, 720, 0.44, True),
+        (1_024, 680, 0.40, True),
+    ),
+)
+def test_workspace_splitter_topology_defaults_and_visibility(
+    tmp_path: Path,
+    width: int,
+    height: int,
+    upper_ratio: float,
+    ai_collapsed: bool,
+) -> None:
+    app = _app()
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QTabBar
+    from movix.ui.qt import WorkspaceWindow
+
+    window = WorkspaceWindow()
+    window.resize(width, height)
+    _new_named_project(window, tmp_path / f"layout-{width}.movix", "Layout")
+    window.show()
+    app.processEvents()
+
+    runtime = window._current_runtime()
+    assert runtime is not None
+    layout = runtime.workspace_layout
+    root = layout.root_splitter
+    upper = layout.upper_splitter
+    root_sizes = root.sizes()
+    upper_sizes = upper.sizes()
+
+    assert root.orientation() is Qt.Orientation.Vertical
+    assert upper.orientation() is Qt.Orientation.Horizontal
+    assert root.count() == 2
+    assert root.widget(0) is upper
+    assert root.widget(1) is layout.timeline_panel
+    assert upper.count() == 3
+    assert upper.widget(0) is layout.program_panel
+    assert upper.widget(1) is layout.secondary_dock
+    assert upper.widget(2) is layout.ai_reserved_shell
+    assert layout.program_title.text() == "Program Monitor"
+    assert layout.program_title.parent() is layout.program_panel
+    assert layout.timeline_title.text() == "Timeline"
+    assert layout.timeline_title.parent() is layout.timeline_panel
+    assert layout.dock_title.text() == "Program Settings"
+    assert layout.dock_title.parent() is layout.secondary_dock
+    assert layout.ai_reserved_shell.objectName() == "movix-ai-reserved-shell"
+    assert layout.ai_title.objectName() == "movix-ai-reserved-title"
+    assert layout.ai_title.text() == "Movix AI"
+    assert layout.ai_unavailable.objectName() == (
+        "movix-ai-reserved-unavailable"
+    )
+    assert "unavailable" in layout.ai_unavailable.text().lower()
+    assert layout.ai_toggle.objectName() == "movix-ai-reserved-toggle"
+    program_content = layout.program_panel.layout().itemAt(1).widget()
+    assert program_content is runtime.preview_panel
+    assert layout.timeline_panel.layout().itemAt(1).widget() is runtime.view
+    assert layout.panel_stack.count() == 2
+    assert layout.panel_stack.currentWidget() is runtime.program_settings_panel
+    assert runtime.export_panel.isHidden()
+    assert not runtime.page.findChildren(QTabBar)
+
+    assert not root.isCollapsible(0)
+    assert not root.isCollapsible(1)
+    assert not upper.isCollapsible(0)
+    assert upper.isCollapsible(1)
+    assert not upper.isCollapsible(2)
+    assert upper.minimumHeight() >= 220
+    assert root.minimumHeight() >= 520
+    assert runtime.preview_panel.minimumWidth() >= 480
+    assert runtime.view.minimumHeight() >= 300
+    assert layout.ai_reserved_shell.minimumWidth() == 36
+    assert layout.ai_reserved_shell.maximumWidth() == 320
+
+    assert root_sizes[0] >= 220
+    assert root_sizes[1] >= 300
+    assert abs(root_sizes[0] / sum(root_sizes) - upper_ratio) <= 0.04
+    assert upper_sizes[0] >= 480
+    assert not layout.is_dock_collapsed
+    assert upper_sizes[1] >= 280
+    if ai_collapsed:
+        assert layout.is_ai_collapsed
+        assert upper_sizes[2] == 36
+    else:
+        assert not layout.is_ai_collapsed
+        assert 280 <= upper_sizes[2] <= 320
+
+    assert window.tab_widget.isVisible()
+    assert window.statusBar().isVisible()
+    assert window.tab_widget.tabText(0) == "Layout"
+    assert layout.program_title.isVisible()
+    assert layout.timeline_title.isVisible()
+    assert runtime.preview_panel.isVisible()
+    assert runtime.view.isVisible()
+    assert layout.ai_reserved_shell.isVisible()
+    assert layout.ai_toggle.isVisible()
+    _dispose_window(window, app)
+
+
+def test_workspace_default_first_ai_toggle_consumes_pending_layout_refresh(
+    tmp_path: Path,
+) -> None:
+    app = _app()
+    from movix.ui.qt import WorkspaceWindow
+
+    window = WorkspaceWindow()
+    assert window.size().width() == 1_200
+    assert window.size().height() == 820
+    _new_named_project(
+        window,
+        tmp_path / "default-first-ai-toggle.movix",
+        "Default AI",
+    )
+    window.show()
+    runtime = window._current_runtime()
+    assert runtime is not None
+    layout = runtime.workspace_layout
+
+    layout.ai_toggle.click()
+    app.processEvents()
+    _spin_qt_events(layout._AI_MOTION_DURATION_MS + 30)
+
+    sizes = layout.upper_splitter.sizes()
+    assert sizes[0] >= layout._PROGRAM_MINIMUM_WIDTH
+    assert sizes[1] >= layout._DOCK_MINIMUM_WIDTH
+    assert layout._AI_EXPANDED_MINIMUM_WIDTH <= sizes[2] <= (
+        layout._AI_EXPANDED_MAXIMUM_WIDTH
+    )
+    assert not layout.is_ai_collapsed
+    assert layout.panel_stack.currentWidget() is runtime.program_settings_panel
+    assert runtime.program_settings_panel.isVisible()
+    _dispose_window(window, app)
+
+
+@pytest.mark.parametrize(
+    "current_dock_width",
+    (
+        pytest.param(0, id="preference-wide"),
+        pytest.param(520, id="current-wide"),
+    ),
+)
+def test_ai_toggle_reprojects_and_restores_nonmanual_dock_geometry(
+    tmp_path: Path,
+    _workspace_layout_preferences_scope: _WorkspaceLayoutPreferences,
+    current_dock_width: int,
+) -> None:
+    from movix.ui.qt import WorkspaceWindow
+    from movix.ui.qt._workspace_layout_preferences import (
+        _WorkspaceLayoutPreferenceRecord,
+    )
+
+    preference = _WorkspaceLayoutPreferenceRecord(
+        version=2,
+        root_ratio=0.40,
+        root_last_visible_ratio=0.40,
+        dock_ratio=0.40,
+        dock_manual_collapsed=False,
+        dock_last_visible_ratio=0.40,
+        ai_ratio=0.25,
+        ai_manual_collapsed=True,
+        ai_last_visible_ratio=0.25,
+    )
+    assert _workspace_layout_preferences_scope.write(preference)
+
+    app = _app()
+    window = WorkspaceWindow()
+    _new_named_project(
+        window,
+        tmp_path / "ai-dock-reprojection.movix",
+        "AI Dock Reprojection",
+    )
+    window.show()
+    app.processEvents()
+    runtime = window._current_runtime()
+    assert runtime is not None
+    layout = runtime.workspace_layout
+    available = layout._available_upper_width()
+    expected_restore_width = (
+        round(available * preference.dock_last_visible_ratio)
+        if current_dock_width < layout._DOCK_MINIMUM_WIDTH
+        else current_dock_width
+    )
+
+    layout._set_splitter_sizes(
+        layout.upper_splitter,
+        [
+            available - current_dock_width - layout._AI_RAIL_WIDTH,
+            current_dock_width,
+            layout._AI_RAIL_WIDTH,
+        ],
+    )
+    assert not layout._manual_dock_collapsed
+    assert _workspace_layout_preferences_scope.read() == preference
+
+    layout.ai_toggle.click()
+    app.processEvents()
+    _spin_qt_events(layout._AI_MOTION_DURATION_MS + 30)
+    expanded_sizes = tuple(layout.upper_splitter.sizes())
+    assert expanded_sizes[0] >= layout._PROGRAM_MINIMUM_WIDTH
+    assert expanded_sizes[1] >= layout._DOCK_MINIMUM_WIDTH
+    assert expanded_sizes[1] < expected_restore_width
+    assert layout._AI_EXPANDED_MINIMUM_WIDTH <= expanded_sizes[2] <= (
+        layout._AI_EXPANDED_MAXIMUM_WIDTH
+    )
+    expanded_preference = _workspace_layout_preferences_scope.read()
+    assert expanded_preference is not None
+    assert expanded_preference.dock_ratio == preference.dock_ratio
+    assert expanded_preference.dock_last_visible_ratio == (
+        preference.dock_last_visible_ratio
+    )
+    assert not expanded_preference.dock_manual_collapsed
+
+    layout.ai_toggle.click()
+    app.processEvents()
+    _spin_qt_events(layout._AI_MOTION_DURATION_MS + 30)
+    collapsed_sizes = tuple(layout.upper_splitter.sizes())
+    assert collapsed_sizes[0] >= layout._PROGRAM_MINIMUM_WIDTH
+    assert collapsed_sizes[1] == expected_restore_width
+    assert collapsed_sizes[2] == layout._AI_RAIL_WIDTH
+    assert not layout.is_dock_collapsed
+    assert layout.is_ai_collapsed
+    collapsed_preference = _workspace_layout_preferences_scope.read()
+    assert collapsed_preference is not None
+    assert collapsed_preference.dock_ratio == preference.dock_ratio
+    assert collapsed_preference.dock_last_visible_ratio == (
+        preference.dock_last_visible_ratio
+    )
+    assert not collapsed_preference.dock_manual_collapsed
+    _dispose_window(window, app)
+
+
+def test_workspace_1024_ai_toggle_keeps_settings_and_rail(
+    tmp_path: Path,
+    _workspace_layout_preferences_scope: _WorkspaceLayoutPreferences,
+) -> None:
+    app = _app()
+    from movix.ui.qt import WorkspaceWindow
+
+    window = WorkspaceWindow()
+    window.resize(1_024, 680)
+    _new_named_project(
+        window,
+        tmp_path / "ai-rail-1024.movix",
+        "AI Rail",
+    )
+    window.show()
+    app.processEvents()
+    runtime = window._current_runtime()
+    assert runtime is not None
+    layout = runtime.workspace_layout
+    before_preferences = _workspace_layout_preferences_scope.read()
+    tab = window.workspace.observe().tabs[0]
+    session = window.workspace.get_project_session(
+        tab_id=tab.tab_id,
+        session_id=tab.session_id,
+    )
+    before = session.observe()
+
+    layout.ai_toggle.click()
+    app.processEvents()
+    _spin_qt_events(layout._AI_MOTION_DURATION_MS + 30)
+
+    sizes = layout.upper_splitter.sizes()
+    assert sizes[0] >= layout._PROGRAM_MINIMUM_WIDTH
+    assert sizes[1] >= layout._DOCK_MINIMUM_WIDTH
+    assert sizes[2] == layout._AI_RAIL_WIDTH
+    assert layout.is_ai_collapsed
+    assert not layout.is_dock_collapsed
+    assert layout.panel_stack.currentWidget() is runtime.program_settings_panel
+    assert runtime.program_settings_panel.isVisible()
+    assert _workspace_layout_preferences_scope.read() == before_preferences
+    after = session.observe()
+    assert create_project_semantic_snapshot(after.project) == (
+        create_project_semantic_snapshot(before.project)
+    )
+    assert after.editing.history == before.editing.history
+    assert after.state.project_revision == before.state.project_revision
+    assert after.state.is_dirty is before.state.is_dirty
+    _dispose_window(window, app)
+
+
+def test_workspace_splitter_visual_hover_keeps_geometry_and_hit_zone(
+    tmp_path: Path,
+) -> None:
+    app = _app()
+    from PySide6.QtCore import QPoint
+    from PySide6.QtTest import QTest
+    from movix.ui.qt import WorkspaceWindow
+    from movix.ui.qt.semantic_theme import _load_theme_resources
+
+    _, style_sheet = _load_theme_resources()
+    app.setStyleSheet(style_sheet)
+    window = WorkspaceWindow()
+    window.resize(1_920, 1_080)
+    _new_named_project(window, tmp_path / "visual-hover.movix", "Visual")
+    window.show()
+    app.processEvents()
+
+    runtime = window._current_runtime()
+    assert runtime is not None
+    layout = runtime.workspace_layout
+    root_handle = layout.root_splitter.handle(1)
+    upper_handle = layout.upper_splitter.handle(1)
+    root_geometry = root_handle.geometry()
+    upper_geometry = upper_handle.geometry()
+
+    assert root_handle.objectName() == "movix-workspace-root-handle"
+    assert upper_handle.objectName() == "movix-workspace-upper-handle"
+    assert layout.upper_splitter.handleWidth() == layout._SPLITTER_HANDLE_WIDTH
+    assert upper_handle.width() == layout._SPLITTER_HANDLE_WIDTH
+
+    QTest.mouseMove(window, QPoint(10, 10))
+    app.processEvents()
+    normal_color = upper_handle.grab().toImage().pixelColor(
+        upper_handle.width() // 2,
+        upper_handle.height() // 2,
+    )
+    QTest.mouseMove(
+        upper_handle,
+        QPoint(upper_handle.width() // 2, upper_handle.height() // 2),
+    )
+    app.processEvents()
+    hover_color = upper_handle.grab().toImage().pixelColor(
+        upper_handle.width() // 2,
+        upper_handle.height() // 2,
+    )
+    assert upper_handle.property("movixWorkspaceHover") == "true"
+    assert normal_color != hover_color
+    assert root_handle.geometry() == root_geometry
+    assert upper_handle.geometry() == upper_geometry
+
+    layout.collapse_dock()
+    app.processEvents()
+    assert layout.is_dock_collapsed
+    assert upper_handle.width() == layout._SPLITTER_HANDLE_WIDTH
+    _drag_dock_to_width(layout, 360)
+    assert not layout.is_dock_collapsed
+    assert upper_handle.width() == layout._SPLITTER_HANDLE_WIDTH
+    _dispose_window(window, app)
+
+
+def test_ai_reserved_shell_has_only_one_private_toggle_and_persists_state(
+    tmp_path: Path,
+    _workspace_layout_preferences_scope: _WorkspaceLayoutPreferences,
+) -> None:
+    app = _app()
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import (
+        QComboBox,
+        QLineEdit,
+        QListWidget,
+        QPushButton,
+        QTextEdit,
+    )
+    from movix.ui.qt import WorkspaceWindow
+
+    window = WorkspaceWindow()
+    window.resize(1_920, 1_080)
+    _new_named_project(window, tmp_path / "ai-toggle.movix", "AI Toggle")
+    window.show()
+    app.processEvents()
+    runtime = window._current_runtime()
+    assert runtime is not None
+    layout = runtime.workspace_layout
+    shell = layout.ai_reserved_shell
+
+    assert shell.findChildren(QLineEdit) == []
+    assert shell.findChildren(QTextEdit) == []
+    assert shell.findChildren(QListWidget) == []
+    assert shell.findChildren(QComboBox) == []
+    assert shell.findChildren(QPushButton) == []
+    assert shell.findChildren(type(layout.ai_toggle)) == [layout.ai_toggle]
+    assert layout.ai_toggle.arrowType() is Qt.ArrowType.RightArrow
+    assert _workspace_layout_preferences_scope.read() is None
+
+    layout.ai_toggle.click()
+    app.processEvents()
+    _spin_qt_events(layout._AI_MOTION_DURATION_MS + 30)
+    collapsed = _workspace_layout_preferences_scope.read()
+    assert collapsed is not None
+    assert collapsed.ai_manual_collapsed
+    assert layout.is_ai_collapsed
+    assert layout.upper_splitter.sizes()[2] == layout._AI_RAIL_WIDTH
+    assert layout.ai_toggle.arrowType() is Qt.ArrowType.LeftArrow
+
+    layout.ai_toggle.click()
+    app.processEvents()
+    _spin_qt_events(layout._AI_MOTION_DURATION_MS + 30)
+    expanded = _workspace_layout_preferences_scope.read()
+    assert expanded is not None
+    assert not expanded.ai_manual_collapsed
+    assert not layout.is_ai_collapsed
+    assert 280 <= layout.upper_splitter.sizes()[2] <= 320
+    assert layout.ai_toggle.arrowType() is Qt.ArrowType.RightArrow
+    _dispose_window(window, app)
+
+
+def test_ai_toggle_motion_commits_once_for_each_completed_round_trip(
+    tmp_path: Path,
+    _workspace_layout_preferences_scope: _WorkspaceLayoutPreferences,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app = _app()
+    from PySide6.QtCore import QAbstractAnimation, Qt
+    from movix.ui.qt import WorkspaceWindow
+    import movix.ui.qt._workspace_layout as workspace_layout_module
+
+    monkeypatch.setattr(
+        workspace_layout_module,
+        "QApplication",
+        SimpleNamespace(
+            isEffectEnabled=lambda effect: effect is Qt.UIEffect.UI_General
+        ),
+    )
+    writes: list[object] = []
+    write = _workspace_layout_preferences_scope.write
+
+    def record_write(record) -> bool:
+        writes.append(record)
+        return write(record)
+
+    monkeypatch.setattr(
+        _workspace_layout_preferences_scope,
+        "write",
+        record_write,
+    )
+
+    window = WorkspaceWindow()
+    window.resize(1_920, 1_080)
+    _new_named_project(window, tmp_path / "ai-motion-round-trips.movix", "AI")
+    window.show()
+    app.processEvents()
+    runtime = window._current_runtime()
+    assert runtime is not None
+    layout = runtime.workspace_layout
+
+    for completed_round_trips, expected_collapsed in enumerate(
+        (True, False, True, False),
+        1,
+    ):
+        start_width = layout.upper_splitter.sizes()[2]
+        layout.ai_toggle.click()
+        app.processEvents()
+        assert layout._ai_geometry_animation.duration() == (
+            layout._AI_MOTION_DURATION_MS
+        )
+        assert (
+            layout._ai_geometry_animation.state()
+            is QAbstractAnimation.State.Running
+        )
+        assert layout.upper_splitter.sizes()[2] == start_width
+        assert len(writes) == completed_round_trips - 1
+        _spin_qt_events(layout._AI_MOTION_DURATION_MS + 40)
+        assert layout._ai_geometry_animation.state() is (
+            QAbstractAnimation.State.Stopped
+        )
+        assert layout.is_ai_collapsed is expected_collapsed
+        assert layout.ai_title.isVisible() is not expected_collapsed
+        assert layout.ai_unavailable.isVisible() is not expected_collapsed
+        assert len(writes) == completed_round_trips
+
+    assert len(writes) == 4
+    assert [record.ai_manual_collapsed for record in writes] == [
+        True,
+        False,
+        True,
+        False,
+    ]
+    _dispose_window(window, app)
+
+
+def test_ai_toggle_cancellation_restores_confirmed_geometry_without_write(
+    tmp_path: Path,
+    _workspace_layout_preferences_scope: _WorkspaceLayoutPreferences,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app = _app()
+    from PySide6.QtCore import QAbstractAnimation, Qt
+    from PySide6.QtTest import QTest
+    from movix.ui.qt import WorkspaceWindow
+    import movix.ui.qt._workspace_layout as workspace_layout_module
+
+    monkeypatch.setattr(
+        workspace_layout_module,
+        "QApplication",
+        SimpleNamespace(
+            isEffectEnabled=lambda effect: effect is Qt.UIEffect.UI_General
+        ),
+    )
+    window = WorkspaceWindow()
+    window.resize(1_920, 1_080)
+    _new_named_project(window, tmp_path / "ai-motion-cancel.movix", "AI")
+    window.show()
+    app.processEvents()
+    runtime = window._current_runtime()
+    assert runtime is not None
+    layout = runtime.workspace_layout
+    confirmed = tuple(layout.upper_splitter.sizes())
+
+    layout.ai_toggle.click()
+    app.processEvents()
+    assert layout._ai_geometry_animation.state() is (
+        QAbstractAnimation.State.Running
+    )
+    QTest.qWait(45)
+    app.processEvents()
+    assert layout._ai_geometry_active
+    layout.ai_toggle.click()
+    app.processEvents()
+    assert layout._ai_geometry_animation.state() is (
+        QAbstractAnimation.State.Stopped
+    )
+    assert not layout._ai_geometry_active
+    assert tuple(layout.upper_splitter.sizes()) == confirmed
+    assert _workspace_layout_preferences_scope.read() is None
+
+    layout.ai_toggle.click()
+    app.processEvents()
+    QTest.qWait(45)
+    app.processEvents()
+    assert layout._ai_geometry_active
+    handle = layout.upper_splitter.handle(2)
+    point = handle.rect().center()
+    press_global = handle.mapToGlobal(point)
+    QTest.mousePress(
+        handle,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+        point,
+    )
+    app.processEvents()
+    assert not layout._ai_geometry_active
+    assert tuple(layout.upper_splitter.sizes()) == confirmed
+    QTest.mouseRelease(
+        handle,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+        handle.mapFromGlobal(press_global),
+    )
+    app.processEvents()
+    assert _workspace_layout_preferences_scope.read() is None
+    _dispose_window(window, app)
+
+
+@pytest.mark.parametrize(
+    "cancel_kind",
+    ("export", "close", "destroy"),
+)
+def test_ai_toggle_cancellation_boundaries_do_not_commit(
+    tmp_path: Path,
+    _workspace_layout_preferences_scope: _WorkspaceLayoutPreferences,
+    monkeypatch: pytest.MonkeyPatch,
+    cancel_kind: str,
+) -> None:
+    app = _app()
+    from PySide6.QtCore import QAbstractAnimation, Qt
+    from PySide6.QtTest import QTest
+    from movix.ui.qt import WorkspaceWindow
+    import movix.ui.qt._workspace_layout as workspace_layout_module
+
+    monkeypatch.setattr(
+        workspace_layout_module,
+        "QApplication",
+        SimpleNamespace(
+            isEffectEnabled=lambda effect: effect is Qt.UIEffect.UI_General
+        ),
+    )
+    window = WorkspaceWindow()
+    window.resize(1_920, 1_080)
+    _new_named_project(window, tmp_path / f"ai-{cancel_kind}.movix", "AI")
+    window.show()
+    app.processEvents()
+    runtime = window._current_runtime()
+    assert runtime is not None
+    layout = runtime.workspace_layout
+    layout.ai_toggle.click()
+    app.processEvents()
+    QTest.qWait(45)
+    app.processEvents()
+    assert layout._ai_geometry_animation.state() is (
+        QAbstractAnimation.State.Running
+    )
+
+    if cancel_kind == "export":
+        assert window._open_export_panel() is not None
+        app.processEvents()
+    elif cancel_kind == "close":
+        window._stop_workspace_layout_motion()
+    else:
+        _dispose_window(window, app)
+
+    assert _workspace_layout_preferences_scope.read() is None
+    if cancel_kind != "destroy":
+        assert layout._ai_geometry_animation.state() is (
+            QAbstractAnimation.State.Stopped
+        )
+        assert not layout._ai_geometry_active
+        _dispose_window(window, app)
+
+
+def test_ai_toggle_reduced_motion_completes_immediately_once(
+    tmp_path: Path,
+    _workspace_layout_preferences_scope: _WorkspaceLayoutPreferences,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app = _app()
+    from PySide6.QtCore import QAbstractAnimation
+    from movix.ui.qt import WorkspaceWindow
+    import movix.ui.qt._workspace_layout as workspace_layout_module
+
+    monkeypatch.setattr(
+        workspace_layout_module,
+        "QApplication",
+        SimpleNamespace(isEffectEnabled=lambda _effect: False),
+    )
+    window = WorkspaceWindow()
+    window.resize(1_920, 1_080)
+    _new_named_project(window, tmp_path / "ai-reduced-motion.movix", "AI")
+    window.show()
+    app.processEvents()
+    runtime = window._current_runtime()
+    assert runtime is not None
+    layout = runtime.workspace_layout
+
+    layout.ai_toggle.click()
+    app.processEvents()
+    assert layout._ai_geometry_animation.duration() == 0
+    assert layout._ai_geometry_animation.state() is (
+        QAbstractAnimation.State.Stopped
+    )
+    assert not layout._ai_geometry_active
+    assert layout.is_ai_collapsed
+    saved = _workspace_layout_preferences_scope.read()
+    assert saved is not None
+    assert saved.ai_manual_collapsed
+    _dispose_window(window, app)
+
+
+def test_ai_splitter_release_commits_but_set_sizes_and_resize_do_not(
+    tmp_path: Path,
+    _workspace_layout_preferences_scope: _WorkspaceLayoutPreferences,
+) -> None:
+    app = _app()
+    from movix.ui.qt import WorkspaceWindow
+
+    window = WorkspaceWindow()
+    window.resize(1_920, 1_080)
+    _new_named_project(window, tmp_path / "ai-drag.movix", "AI Drag")
+    window.show()
+    app.processEvents()
+    runtime = window._current_runtime()
+    assert runtime is not None
+    layout = runtime.workspace_layout
+
+    _drag_ai_to_width(layout, 320)
+    saved = _workspace_layout_preferences_scope.read()
+    assert saved is not None
+    sizes = layout.upper_splitter.sizes()
+    assert not saved.ai_manual_collapsed
+    assert 280 <= sizes[2] <= 320
+    assert saved.ai_ratio == pytest.approx(sizes[2] / sum(sizes))
+
+    layout.upper_splitter.setSizes([sizes[0], sizes[1], 36])
+    app.processEvents()
+    assert _workspace_layout_preferences_scope.read() == saved
+
+    window.resize(1_024, 680)
+    app.processEvents()
+    assert layout.is_ai_collapsed
+    assert _workspace_layout_preferences_scope.read() == saved
+    window.resize(1_920, 1_080)
+    app.processEvents()
+    assert not layout.is_ai_collapsed
+    assert _workspace_layout_preferences_scope.read() == saved
+    _dispose_window(window, app)
+
+
+def test_export_temporarily_forces_ai_rail_and_restores_without_write(
+    tmp_path: Path,
+    _workspace_layout_preferences_scope: _WorkspaceLayoutPreferences,
+) -> None:
+    app = _app()
+    from movix.ui.qt import WorkspaceWindow
+
+    window = WorkspaceWindow()
+    window.resize(1_920, 1_080)
+    _new_named_project(window, tmp_path / "ai-export.movix", "AI Export")
+    window.show()
+    app.processEvents()
+    runtime = window._current_runtime()
+    assert runtime is not None
+    layout = runtime.workspace_layout
+    _drag_ai_to_width(layout, 288)
+    saved = _workspace_layout_preferences_scope.read()
+    assert saved is not None
+    assert not layout.is_ai_collapsed
+
+    assert window._open_export_panel() is not None
+    app.processEvents()
+    assert layout.panel_stack.currentWidget() is runtime.export_panel
+    assert layout.is_ai_collapsed
+    assert layout.upper_splitter.sizes()[2] == layout._AI_RAIL_WIDTH
+    assert _workspace_layout_preferences_scope.read() == saved
+
+    window._actions["export"].trigger()
+    app.processEvents()
+    assert layout.panel_stack.currentWidget() is runtime.program_settings_panel
+    assert not layout.is_ai_collapsed
+    assert _workspace_layout_preferences_scope.read() == saved
+    _dispose_window(window, app)
+
+
+def test_workspace_splitter_opacity_motion_keeps_state_and_geometry(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app = _app()
+    from PySide6.QtCore import QAbstractAnimation, Qt
+    from PySide6.QtWidgets import QGraphicsOpacityEffect
+    from movix.ui.qt import WorkspaceWindow
+    import movix.ui.qt._workspace_layout as workspace_layout_module
+
+    monkeypatch.setattr(
+        workspace_layout_module,
+        "QApplication",
+        SimpleNamespace(
+            isEffectEnabled=lambda effect: effect is Qt.UIEffect.UI_General
+        ),
+    )
+    window = WorkspaceWindow()
+    window.resize(1_920, 1_080)
+    _new_named_project(window, tmp_path / "motion-enabled.movix", "Motion")
+    window.show()
+    app.processEvents()
+
+    runtime = window._current_runtime()
+    assert runtime is not None
+    layout = runtime.workspace_layout
+    root_handle = layout.root_splitter.handle(1)
+    upper_handle = layout.upper_splitter.handle(1)
+    upper_sizes = layout.upper_splitter.sizes()
+    upper_geometry = upper_handle.geometry()
+
+    for handle in (root_handle, upper_handle):
+        effect = handle.graphicsEffect()
+        assert isinstance(effect, QGraphicsOpacityEffect)
+        assert effect.opacity() == pytest.approx(
+            layout._HANDLE_BASE_OPACITY
+        )
+
+    layout._set_handle_visual_property(
+        upper_handle,
+        "movixWorkspaceHover",
+        True,
+    )
+    upper_motion = layout._handle_motion[upper_handle]
+    assert upper_handle.property("movixWorkspaceHover") == "true"
+    assert upper_motion.animation.duration() == 120
+    assert upper_motion.animation.state() is QAbstractAnimation.State.Running
+    assert layout.upper_splitter.sizes() == upper_sizes
+    assert upper_handle.geometry() == upper_geometry
+
+    app.processEvents()
+    assert upper_motion.animation.state() is QAbstractAnimation.State.Running
+    from PySide6.QtTest import QTest
+
+    QTest.qWait(layout._HANDLE_MOTION_DURATION_MS + 30)
+    app.processEvents()
+    assert upper_motion.animation.state() is QAbstractAnimation.State.Stopped
+    assert upper_motion.effect.opacity() == pytest.approx(
+        layout._HANDLE_ACTIVE_OPACITY
+    )
+    _dispose_window(window, app)
+
+
+def test_workspace_splitter_opacity_motion_reduced_and_drag_are_immediate(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app = _app()
+    from PySide6.QtCore import QAbstractAnimation, QPoint, Qt
+    from PySide6.QtTest import QTest
+    from movix.ui.qt import WorkspaceWindow
+    import movix.ui.qt._workspace_layout as workspace_layout_module
+
+    monkeypatch.setattr(
+        workspace_layout_module,
+        "QApplication",
+        SimpleNamespace(isEffectEnabled=lambda _effect: False),
+    )
+    window = WorkspaceWindow()
+    window.resize(1_920, 1_080)
+    _new_named_project(window, tmp_path / "motion-immediate.movix", "Motion")
+    window.show()
+    app.processEvents()
+
+    runtime = window._current_runtime()
+    assert runtime is not None
+    layout = runtime.workspace_layout
+    upper_handle = layout.upper_splitter.handle(1)
+    motion = layout._handle_motion[upper_handle]
+
+    layout._set_handle_visual_property(
+        upper_handle,
+        "movixWorkspaceHover",
+        True,
+    )
+    assert upper_handle.property("movixWorkspaceHover") == "true"
+    assert motion.animation.duration() == 0
+    assert motion.animation.state() is QAbstractAnimation.State.Stopped
+    assert motion.effect.opacity() == pytest.approx(
+        layout._HANDLE_ACTIVE_OPACITY
+    )
+
+    monkeypatch.setattr(
+        workspace_layout_module,
+        "QApplication",
+        SimpleNamespace(
+            isEffectEnabled=lambda effect: effect is Qt.UIEffect.UI_General
+        ),
+    )
+    layout._set_handle_visual_property(
+        upper_handle,
+        "movixWorkspaceHover",
+        False,
+    )
+    assert motion.animation.duration() == 120
+    assert motion.animation.state() is QAbstractAnimation.State.Running
+
+    press_point = QPoint(
+        upper_handle.width() // 2,
+        upper_handle.height() // 2,
+    )
+    QTest.mousePress(
+        upper_handle,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+        press_point,
+    )
+    app.processEvents()
+    assert layout._splitter_drag_active
+    assert motion.animation.state() is QAbstractAnimation.State.Stopped
+    QTest.mouseMove(upper_handle, press_point, 20)
+    app.processEvents()
+    assert motion.animation.state() is QAbstractAnimation.State.Stopped
+    QTest.mouseRelease(
+        upper_handle,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+        press_point,
+    )
+    app.processEvents()
+    assert not layout._splitter_drag_active
+    assert motion.animation.state() is QAbstractAnimation.State.Stopped
+    _dispose_window(window, app)
+
+
+@pytest.mark.parametrize(
+    ("effects_enabled", "expected_duration"),
+    ((True, 140), (False, 0)),
+    ids=("enabled", "disabled"),
+)
+def test_workspace_dock_opacity_motion_keeps_semantics_immediate(
+    tmp_path: Path,
+    _workspace_layout_preferences_scope: _WorkspaceLayoutPreferences,
+    monkeypatch: pytest.MonkeyPatch,
+    effects_enabled: bool,
+    expected_duration: int,
+) -> None:
+    app = _app()
+    from PySide6.QtCore import QAbstractAnimation
+    from PySide6.QtWidgets import QGraphicsOpacityEffect
+    from movix.ui.qt import WorkspaceWindow
+    import movix.ui.qt._workspace_layout as workspace_layout_module
+
+    monkeypatch.setattr(
+        workspace_layout_module,
+        "QApplication",
+        SimpleNamespace(isEffectEnabled=lambda _effect: effects_enabled),
+    )
+    window = WorkspaceWindow()
+    window.resize(1_920, 1_080)
+    _new_named_project(window, tmp_path / "dock-motion.movix", "Dock Motion")
+    window.show()
+    app.processEvents()
+
+    runtime = window._current_runtime()
+    assert runtime is not None
+    layout = runtime.workspace_layout
+    before_preferences = _workspace_layout_preferences_scope.read()
+    export_effect = runtime.export_panel.graphicsEffect()
+    program_effect = runtime.program_settings_panel.graphicsEffect()
+    assert isinstance(export_effect, QGraphicsOpacityEffect)
+    assert isinstance(program_effect, QGraphicsOpacityEffect)
+    assert export_effect.opacity() == pytest.approx(1.0)
+    assert program_effect.opacity() == pytest.approx(1.0)
+
+    semantic_snapshots: list[tuple[QWidget, bool, bool]] = []
+    start_motion = layout._start_dock_motion
+
+    def capture_semantics(panel: QWidget) -> None:
+        semantic_snapshots.append(
+            (
+                layout.panel_stack.currentWidget(),
+                panel.isVisible(),
+                panel.isEnabled(),
+            )
+        )
+        start_motion(panel)
+
+    monkeypatch.setattr(layout, "_start_dock_motion", capture_semantics)
+    opened = window._open_export_panel()
+    assert opened is not None
+    assert layout.panel_stack.currentWidget() is runtime.export_panel
+    assert runtime.export_panel.isVisible()
+    assert runtime.export_panel.isEnabled()
+    assert runtime.program_settings_panel.isHidden()
+    assert window._actions["export"].isChecked()
+    assert semantic_snapshots == [
+        (runtime.export_panel, True, True)
+    ]
+    export_motion = layout._dock_motion[runtime.export_panel]
+    assert export_motion.animation.duration() == expected_duration
+    if effects_enabled:
+        assert export_motion.animation.state() is (
+            QAbstractAnimation.State.Running
+        )
+    else:
+        assert export_motion.animation.state() is (
+            QAbstractAnimation.State.Stopped
+        )
+        assert export_motion.effect.opacity() == pytest.approx(1.0)
+
+    app.processEvents()
+    closed = window._open_export_panel()
+    assert closed is not None
+    assert layout.panel_stack.currentWidget() is runtime.program_settings_panel
+    assert runtime.program_settings_panel.isVisible()
+    assert runtime.program_settings_panel.isEnabled()
+    assert runtime.export_panel.isHidden()
+    assert not window._actions["export"].isChecked()
+    assert semantic_snapshots[-1] == (
+        runtime.program_settings_panel,
+        True,
+        True,
+    )
+    program_motion = layout._dock_motion[runtime.program_settings_panel]
+    assert export_motion.animation.state() is QAbstractAnimation.State.Stopped
+    assert export_motion.effect.opacity() == pytest.approx(1.0)
+    assert program_motion.animation.duration() == expected_duration
+    if effects_enabled:
+        assert program_motion.animation.state() is (
+            QAbstractAnimation.State.Running
+        )
+    else:
+        assert program_motion.animation.state() is (
+            QAbstractAnimation.State.Stopped
+        )
+        assert program_motion.effect.opacity() == pytest.approx(1.0)
+    assert _workspace_layout_preferences_scope.read() == before_preferences
+    _dispose_window(window, app)
+
+
+def test_workspace_dock_opacity_motion_stops_on_generic_workspace_cleanup(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app = _app()
+    from PySide6.QtCore import QAbstractAnimation, Qt
+    from movix.ui.qt import WorkspaceWindow
+    import movix.ui.qt._workspace_layout as workspace_layout_module
+
+    monkeypatch.setattr(
+        workspace_layout_module,
+        "QApplication",
+        SimpleNamespace(isEffectEnabled=lambda _effect: True),
+    )
+    window = WorkspaceWindow()
+    window.resize(1_920, 1_080)
+    _new_named_project(window, tmp_path / "dock-cleanup.movix", "Cleanup")
+    window.show()
+    app.processEvents()
+
+    runtime = window._current_runtime()
+    assert runtime is not None
+    layout = runtime.workspace_layout
+    assert window._open_export_panel() is not None
+    motion = layout._dock_motion[runtime.export_panel]
+    assert motion.animation.state() is QAbstractAnimation.State.Running
+    assert motion.effect.opacity() < 1.0
+
+    layout._stop_and_reset_handle_motion()
+
+    assert motion.animation.state() is QAbstractAnimation.State.Stopped
+    assert motion.effect.opacity() == pytest.approx(1.0)
+    _dispose_window(window, app)
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+def test_workspace_dock_switches_panels_without_tabs_and_restores_collapse(
+    tmp_path: Path,
+) -> None:
+    app = _app()
+    from PySide6.QtWidgets import QTabBar
+    from movix.ui.qt import WorkspaceWindow
+
+    window = WorkspaceWindow()
+    window.resize(1_024, 680)
+    _new_named_project(window, tmp_path / "dock-switch.movix", "Dock")
+    window.show()
+    app.processEvents()
+    runtime = window._current_runtime()
+    assert runtime is not None
+    layout = runtime.workspace_layout
+
+    assert not layout.is_dock_collapsed
+    assert layout.panel_stack.currentWidget() is runtime.program_settings_panel
+    assert layout.dock_title.text() == "Program Settings"
+    assert not runtime.program_settings_panel.isHidden()
+    assert runtime.export_panel.isHidden()
+    assert not runtime.page.findChildren(QTabBar)
+
+    opened = window._open_export_panel()
+    app.processEvents()
+    assert opened is not None
+    assert layout.panel_stack.currentWidget() is runtime.export_panel
+    assert layout.dock_title.text() == "Export"
+    assert runtime.export_panel.isVisible()
+    assert runtime.program_settings_panel.isHidden()
+    assert not layout.is_dock_collapsed
+    assert layout.is_ai_collapsed
+    assert layout.upper_splitter.sizes()[2] == layout._AI_RAIL_WIDTH
+
+    window._actions["export"].trigger()
+    app.processEvents()
+    assert layout.panel_stack.currentWidget() is runtime.program_settings_panel
+    assert layout.dock_title.text() == "Program Settings"
+    assert runtime.export_panel.isHidden()
+    assert not runtime.program_settings_panel.isHidden()
+    assert not layout.is_dock_collapsed
+    assert layout.is_ai_collapsed
+    assert not window._actions["export"].isChecked()
+    _dispose_window(window, app)
+
+
+def test_workspace_splitter_moves_preserve_noncollapsible_minimums(
+    tmp_path: Path,
+) -> None:
+    app = _app()
+    from movix.ui.qt import WorkspaceWindow
+
+    window = WorkspaceWindow()
+    window.resize(1_920, 1_080)
+    _new_named_project(window, tmp_path / "splitter-move.movix", "Move")
+    window.show()
+    app.processEvents()
+    runtime = window._current_runtime()
+    assert runtime is not None
+    layout = runtime.workspace_layout
+
+    root = layout.root_splitter
+    root_before = root.sizes()
+    root.moveSplitter(root_before[0] + 24, 1)
+    root_sizes = root.sizes()
+    assert root_sizes != root_before
+    assert root_sizes[0] >= 220
+    assert root_sizes[1] >= 300
+
+    upper = layout.upper_splitter
+    upper_before = upper.sizes()
+    upper.moveSplitter(upper_before[0] + 24, 1)
+    upper_sizes = upper.sizes()
+    assert upper_sizes != upper_before
+    assert upper_sizes[0] >= 480
+    assert upper_sizes[1] >= 280
+
+    layout.collapse_dock()
+    assert layout.is_dock_collapsed
+    assert layout.upper_splitter.sizes()[0] >= 480
+    layout.expand_dock()
+    assert not layout.is_dock_collapsed
+    assert layout.upper_splitter.sizes()[1] >= 280
+    _dispose_window(window, app)
+
+
+@pytest.mark.parametrize(
+    ("profile", "move_targets"),
+    (
+        ("fast", (200,)),
+        ("slow", (260, 240, 220, 200)),
+        ("multi-step", (320, 260, 200)),
+        ("release-only", ()),
+    ),
+)
+@pytest.mark.parametrize("handle_index", (1, 2), ids=("dock", "ai"))
+def test_workspace_upper_splitter_hard_stop_is_profile_invariant(
+    tmp_path: Path,
+    profile: str,
+    move_targets: tuple[int, ...],
+    handle_index: int,
+) -> None:
+    app = _app()
+    from movix.ui.qt import WorkspaceWindow
+
+    window = WorkspaceWindow()
+    window.resize(1_920, 1_080)
+    _new_named_project(
+        window,
+        tmp_path / f"upper-hard-stop-{handle_index}-{profile}.movix",
+        "Upper Hard Stop",
+    )
+    window.show()
+    app.processEvents()
+    runtime = window._current_runtime()
+    assert runtime is not None
+    layout = runtime.workspace_layout
+    splitter = layout.upper_splitter
+    start_sizes = tuple(splitter.sizes())
+    start_width = start_sizes[handle_index]
+    move_deltas = tuple(start_width - target for target in move_targets)
+    release_delta = start_width - 200
+
+    live_sizes, final_sizes = _run_splitter_drag(
+        splitter,
+        handle_index,
+        move_deltas,
+        release_delta,
+    )
+
+    for sizes in live_sizes + [final_sizes]:
+        assert sizes[0] >= layout._PROGRAM_MINIMUM_WIDTH
+        assert sizes[1] == 0 or sizes[1] >= layout._DOCK_MINIMUM_WIDTH
+        assert sizes[2] == layout._AI_RAIL_WIDTH or (
+            layout._AI_EXPANDED_MINIMUM_WIDTH
+            <= sizes[2]
+            <= layout._AI_EXPANDED_MAXIMUM_WIDTH
+        )
+    assert final_sizes[handle_index] == layout._DOCK_MINIMUM_WIDTH
+    if handle_index == 1:
+        assert [sizes[1] for sizes in live_sizes] == [
+            0
+            if target < layout._DOCK_MINIMUM_WIDTH / 2
+            else max(target, layout._DOCK_MINIMUM_WIDTH)
+            for target in move_targets
+        ]
+    else:
+        assert [sizes[2] for sizes in live_sizes] == [
+            layout._AI_RAIL_WIDTH
+            if target
+            < (layout._AI_RAIL_WIDTH + layout._AI_EXPANDED_MINIMUM_WIDTH) / 2
+            else max(target, layout._AI_EXPANDED_MINIMUM_WIDTH)
+            for target in move_targets
+        ]
+    _dispose_window(window, app)
+
+
+@pytest.mark.parametrize(
+    "profile",
+    ("fast", "slow", "single", "multi-step", "release-only"),
+)
+def test_workspace_ai_handle_keeps_nonmanual_dock_at_minimum(
+    tmp_path: Path,
+    _workspace_layout_preferences_scope: _WorkspaceLayoutPreferences,
+    profile: str,
+) -> None:
+    from movix.ui.qt import WorkspaceWindow
+    from movix.ui.qt._workspace_layout_preferences import (
+        _WorkspaceLayoutPreferenceRecord,
+    )
+
+    preference = _WorkspaceLayoutPreferenceRecord(
+        version=2,
+        root_ratio=0.48,
+        root_last_visible_ratio=0.48,
+        dock_ratio=0.30,
+        dock_manual_collapsed=False,
+        dock_last_visible_ratio=0.30,
+        ai_ratio=0.17,
+        ai_manual_collapsed=False,
+        ai_last_visible_ratio=0.17,
+    )
+    assert _workspace_layout_preferences_scope.write(preference)
+
+    app = _app()
+    window = WorkspaceWindow()
+    window.resize(1_920, 1_080)
+    _new_named_project(
+        window,
+        tmp_path / f"ai-handle-{profile}.movix",
+        "AI Handle",
+    )
+    window.show()
+    app.processEvents()
+    runtime = window._current_runtime()
+    assert runtime is not None
+    layout = runtime.workspace_layout
+    splitter = layout.upper_splitter
+    start_sizes = tuple(splitter.sizes())
+    assert start_sizes[1] >= layout._DOCK_MINIMUM_WIDTH
+    assert not layout._manual_dock_collapsed
+    before_preferences = _workspace_layout_preferences_scope.read()
+    assert before_preferences == preference
+
+    if profile == "fast":
+        move_deltas = (-400,)
+        release_delta = -400
+    elif profile == "slow":
+        move_deltas = (-120, -280, -400)
+        release_delta = 0
+    elif profile == "single":
+        move_deltas = (-400,)
+        release_delta = 0
+    elif profile == "multi-step":
+        move_deltas = (-120, -280, -400, -480, 0)
+        release_delta = 0
+    else:
+        move_deltas = ()
+        release_delta = -400
+
+    live_sizes, final_sizes = _run_splitter_drag(
+        splitter,
+        2,
+        move_deltas,
+        release_delta,
+    )
+
+    for sizes in live_sizes + [final_sizes]:
+        assert sizes[0] >= layout._PROGRAM_MINIMUM_WIDTH
+        assert sizes[1] >= layout._DOCK_MINIMUM_WIDTH
+        assert layout._AI_RAIL_WIDTH == sizes[2] or (
+            layout._AI_EXPANDED_MINIMUM_WIDTH
+            <= sizes[2]
+            <= layout._AI_EXPANDED_MAXIMUM_WIDTH
+        )
+    assert not layout.is_dock_collapsed
+    if profile in {"slow", "single", "multi-step"}:
+        assert final_sizes == start_sizes
+    else:
+        assert final_sizes[1] == layout._DOCK_MINIMUM_WIDTH
+        assert final_sizes[2] == layout._AI_EXPANDED_MAXIMUM_WIDTH
+
+    after_preferences = _workspace_layout_preferences_scope.read()
+    assert after_preferences is not None
+    assert before_preferences is not None
+    assert after_preferences.dock_ratio == before_preferences.dock_ratio
+    assert after_preferences.dock_last_visible_ratio == (
+        before_preferences.dock_last_visible_ratio
+    )
+    assert after_preferences.dock_manual_collapsed is (
+        before_preferences.dock_manual_collapsed
+    )
+    _dispose_window(window, app)
+
+
+@pytest.mark.parametrize("handle_index", (1, 2), ids=("dock", "ai"))
+def test_workspace_upper_splitter_hard_stop_returns_to_pointer_tracking(
+    tmp_path: Path,
+    handle_index: int,
+) -> None:
+    app = _app()
+    from movix.ui.qt import WorkspaceWindow
+
+    window = WorkspaceWindow()
+    window.resize(1_920, 1_080)
+    _new_named_project(
+        window,
+        tmp_path / f"upper-hard-stop-return-{handle_index}.movix",
+        "Upper Return",
+    )
+    window.show()
+    app.processEvents()
+    runtime = window._current_runtime()
+    assert runtime is not None
+    layout = runtime.workspace_layout
+    splitter = layout.upper_splitter
+    start_width = splitter.sizes()[handle_index]
+    targets = (200, 100, 50, 300)
+    deltas = tuple(start_width - target for target in targets)
+    live_sizes, final_sizes = _run_splitter_drag(
+        splitter,
+        handle_index,
+        deltas,
+        deltas[-1],
+    )
+
+    assert len(live_sizes) == len(targets)
+    if handle_index == 1:
+        assert [sizes[1] for sizes in live_sizes] == [
+            layout._DOCK_MINIMUM_WIDTH,
+            0,
+            0,
+            300,
+        ]
+        assert final_sizes[1] == 300
+    else:
+        assert [sizes[2] for sizes in live_sizes] == [
+            layout._AI_EXPANDED_MINIMUM_WIDTH,
+            layout._AI_RAIL_WIDTH,
+            layout._AI_RAIL_WIDTH,
+            300,
+        ]
+        assert final_sizes[2] == 300
+    _dispose_window(window, app)
+
+
+def test_workspace_root_splitter_hard_stop_is_live_and_release_only(
+    tmp_path: Path,
+) -> None:
+    app = _app()
+    from movix.ui.qt import WorkspaceWindow
+
+    window = WorkspaceWindow()
+    window.resize(1_920, 1_080)
+    _new_named_project(window, tmp_path / "root-hard-stop.movix", "Root")
+    window.show()
+    app.processEvents()
+    runtime = window._current_runtime()
+    assert runtime is not None
+    layout = runtime.workspace_layout
+    splitter = layout.root_splitter
+    available = sum(splitter.sizes())
+    upper_minimum = max(
+        layout._UPPER_MINIMUM_HEIGHT,
+        splitter.widget(0).minimumHeight(),
+        splitter.widget(0).minimumSizeHint().height(),
+    )
+    timeline_minimum = max(
+        layout._TIMELINE_MINIMUM_HEIGHT,
+        splitter.widget(1).minimumHeight(),
+        splitter.widget(1).minimumSizeHint().height(),
+    )
+    start_upper = splitter.sizes()[0]
+    minimum_delta = upper_minimum - start_upper
+    maximum_delta = available - timeline_minimum - start_upper
+
+    live_sizes, final_sizes = _run_splitter_drag(
+        splitter,
+        1,
+        (minimum_delta, maximum_delta),
+        maximum_delta,
+    )
+
+    assert [sizes[0] for sizes in live_sizes] == [
+        upper_minimum,
+        available - timeline_minimum,
+    ]
+    assert [sizes[1] for sizes in live_sizes] == [
+        available - upper_minimum,
+        timeline_minimum,
+    ]
+    assert final_sizes == live_sizes[-1]
+
+    start_upper = splitter.sizes()[0]
+    release_only_delta = (
+        upper_minimum - start_upper - 10_000
+    )
+    _, release_only_sizes = _run_splitter_drag(
+        splitter,
+        1,
+        (),
+        release_only_delta,
+    )
+    assert release_only_sizes[0] == upper_minimum
+    assert release_only_sizes[1] == (
+        available - upper_minimum
+    )
+    _dispose_window(window, app)
+
+
+def test_workspace_splitter_hard_stop_boundary_release_is_noop(
+    tmp_path: Path,
+    _workspace_layout_preferences_scope: _WorkspaceLayoutPreferences,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app = _app()
+    from movix.ui.qt import WorkspaceWindow
+
+    writes: list[object] = []
+    write = _workspace_layout_preferences_scope.write
+
+    def record_write(record: object) -> bool:
+        writes.append(record)
+        return write(record)
+
+    monkeypatch.setattr(
+        _workspace_layout_preferences_scope,
+        "write",
+        record_write,
+    )
+    window = WorkspaceWindow()
+    window.resize(1_920, 1_080)
+    _new_named_project(window, tmp_path / "hard-stop-no-op.movix", "No-op")
+    window.show()
+    app.processEvents()
+    runtime = window._current_runtime()
+    assert runtime is not None
+    layout = runtime.workspace_layout
+    tab = window.workspace.observe().tabs[0]
+    session = window.workspace.get_project_session(
+        tab_id=tab.tab_id,
+        session_id=tab.session_id,
+    )
+    before = session.observe()
+
+    layout.collapse_dock()
+    writes.clear()
+    start_sizes = tuple(layout.upper_splitter.sizes())
+    live_sizes, final_sizes = _run_splitter_drag(
+        layout.upper_splitter,
+        1,
+        (200,),
+        200,
+    )
+
+    assert live_sizes == [start_sizes]
+    assert final_sizes == start_sizes
+    assert writes == []
+    after = session.observe()
+    assert create_project_semantic_snapshot(after.project) == (
+        create_project_semantic_snapshot(before.project)
+    )
+    assert after.editing.history == before.editing.history
+    assert after.state.project_revision == before.state.project_revision
+    assert after.state.is_dirty is before.state.is_dirty
+    _dispose_window(window, app)
+
+
+@pytest.mark.parametrize(
+    "splitter_kind",
+    ("root", "dock", "ai"),
+)
+@pytest.mark.parametrize(
+    "cancel_kind",
+    ("escape", "owner-stop"),
+)
+def test_workspace_splitter_cancel_blocks_late_qt_drag_and_allows_fresh_drag(
+    tmp_path: Path,
+    _workspace_layout_preferences_scope: _WorkspaceLayoutPreferences,
+    monkeypatch: pytest.MonkeyPatch,
+    splitter_kind: str,
+    cancel_kind: str,
+) -> None:
+    app = _app()
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QWidget
+    from movix.ui.qt import WorkspaceWindow
+
+    writes: list[object] = []
+    write = _workspace_layout_preferences_scope.write
+
+    def record_write(record: object) -> bool:
+        writes.append(record)
+        return write(record)
+
+    monkeypatch.setattr(
+        _workspace_layout_preferences_scope,
+        "write",
+        record_write,
+    )
+    window = WorkspaceWindow()
+    window.resize(1_920, 1_080)
+    _new_named_project(
+        window,
+        tmp_path / f"splitter-cancel-{splitter_kind}.movix",
+        "Cancel",
+    )
+    window.show()
+    app.processEvents()
+    runtime = window._current_runtime()
+    assert runtime is not None
+    layout = runtime.workspace_layout
+    splitter, index, delta = _workspace_splitter_case(
+        layout,
+        splitter_kind,
+    )
+    handle, start, moved = _splitter_handle_points(
+        splitter,
+        index,
+        delta,
+    )
+    confirmed = tuple(splitter.sizes())
+    before_preferences = _workspace_layout_preferences_scope.read()
+    tab = window.workspace.observe().tabs[0]
+    session = window.workspace.get_project_session(
+        tab_id=tab.tab_id,
+        session_id=tab.session_id,
+    )
+    before = session.observe()
+    before_project = create_project_semantic_snapshot(before.project)
+
+    QTest.mousePress(
+        handle,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+        start,
+    )
+    QTest.mouseMove(handle, moved)
+    app.processEvents()
+    assert tuple(splitter.sizes()) != confirmed
+    assert QWidget.mouseGrabber() is handle
+
+    if cancel_kind == "escape":
+        QTest.keyClick(window, Qt.Key.Key_Escape)
+    else:
+        window._stop_workspace_layout_motion()
+    app.processEvents()
+
+    assert tuple(splitter.sizes()) == confirmed
+    assert QWidget.mouseGrabber() is not handle
+    _, _, late = _splitter_handle_points(
+        splitter,
+        index,
+        delta * 2,
+    )
+    QTest.mouseMove(handle, late)
+    app.processEvents()
+    assert tuple(splitter.sizes()) == confirmed
+    QTest.mouseRelease(
+        handle,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+        late,
+    )
+    app.processEvents()
+
+    assert tuple(splitter.sizes()) == confirmed
+    assert writes == []
+    assert _workspace_layout_preferences_scope.read() == before_preferences
+    after_cancel = session.observe()
+    assert create_project_semantic_snapshot(after_cancel.project) == (
+        before_project
+    )
+    assert after_cancel.editing.history == before.editing.history
+    assert after_cancel.state.project_revision == before.state.project_revision
+    assert after_cancel.state.is_dirty is before.state.is_dirty
+
+    _, fresh_sizes = _run_splitter_drag(
+        splitter,
+        index,
+        (delta,),
+        delta,
+    )
+    assert fresh_sizes != confirmed
+    assert len(writes) == 1
+    after_fresh = session.observe()
+    assert create_project_semantic_snapshot(after_fresh.project) == (
+        before_project
+    )
+    assert after_fresh.editing.history == before.editing.history
+    assert after_fresh.state.project_revision == before.state.project_revision
+    assert after_fresh.state.is_dirty is before.state.is_dirty
+    _dispose_window(window, app)
+
+
+@pytest.mark.parametrize(
+    "splitter_kind",
+    ("root", "dock", "ai"),
+)
+def test_workspace_splitter_resize_cancel_blocks_late_qt_drag(
+    tmp_path: Path,
+    _workspace_layout_preferences_scope: _WorkspaceLayoutPreferences,
+    monkeypatch: pytest.MonkeyPatch,
+    splitter_kind: str,
+) -> None:
+    app = _app()
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QWidget
+    from movix.ui.qt import WorkspaceWindow
+
+    writes: list[object] = []
+    write = _workspace_layout_preferences_scope.write
+
+    def record_write(record: object) -> bool:
+        writes.append(record)
+        return write(record)
+
+    monkeypatch.setattr(
+        _workspace_layout_preferences_scope,
+        "write",
+        record_write,
+    )
+    window = WorkspaceWindow()
+    window.resize(1_920, 1_080)
+    _new_named_project(
+        window,
+        tmp_path / f"splitter-resize-{splitter_kind}.movix",
+        "Resize",
+    )
+    window.show()
+    app.processEvents()
+    runtime = window._current_runtime()
+    assert runtime is not None
+    layout = runtime.workspace_layout
+    splitter, index, delta = _workspace_splitter_case(
+        layout,
+        splitter_kind,
+    )
+    handle, start, moved = _splitter_handle_points(
+        splitter,
+        index,
+        delta,
+    )
+    confirmed = tuple(splitter.sizes())
+    before_preferences = _workspace_layout_preferences_scope.read()
+    tab = window.workspace.observe().tabs[0]
+    session = window.workspace.get_project_session(
+        tab_id=tab.tab_id,
+        session_id=tab.session_id,
+    )
+    before = session.observe()
+    before_project = create_project_semantic_snapshot(before.project)
+
+    QTest.mousePress(
+        handle,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+        start,
+    )
+    QTest.mouseMove(handle, moved)
+    app.processEvents()
+    assert tuple(splitter.sizes()) != confirmed
+    assert QWidget.mouseGrabber() is handle
+
+    if splitter_kind == "root":
+        window.resize(window.width() - 40, window.height())
+    else:
+        window.resize(window.width(), window.height() - 40)
+    app.processEvents()
+
+    assert tuple(splitter.sizes()) == confirmed
+    assert QWidget.mouseGrabber() is not handle
+    _, _, late = _splitter_handle_points(
+        splitter,
+        index,
+        delta * 2,
+    )
+    QTest.mouseMove(handle, late)
+    QTest.mouseRelease(
+        handle,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+        late,
+    )
+    app.processEvents()
+
+    assert tuple(splitter.sizes()) == confirmed
+    assert writes == []
+    assert _workspace_layout_preferences_scope.read() == before_preferences
+    after = session.observe()
+    assert create_project_semantic_snapshot(after.project) == before_project
+    assert after.editing.history == before.editing.history
+    assert after.state.project_revision == before.state.project_revision
+    assert after.state.is_dirty is before.state.is_dirty
+    _dispose_window(window, app)
+
+
+@pytest.mark.parametrize(
+    "width",
+    (1_024, 1_920),
+    ids=("compact", "wide"),
+)
+def test_export_close_restores_dock_state_without_size_class_change(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    width: int,
+) -> None:
+    app = _app()
+    from movix.app import CommandId
+    from movix.ui.qt import WorkspaceWindow
+
+    window = WorkspaceWindow()
+    window.resize(width, 680 if width < 1_600 else 1_080)
+    _new_named_project(
+        window,
+        tmp_path / f"export-same-class-{width}.movix",
+        "Same Class",
+    )
+    window.show()
+    app.processEvents()
+    runtime = window._current_runtime()
+    assert runtime is not None
+    layout = runtime.workspace_layout
+    assert not layout.is_dock_collapsed
+
+    dispatches: list[WorkspaceCommandInvocation] = []
+    dispatch = window._command_router.dispatch
+
+    def capture(
+        invocation: WorkspaceCommandInvocation,
+    ) -> WorkspaceCommandResult:
+        dispatches.append(invocation)
+        return dispatch(invocation)
+
+    monkeypatch.setattr(window._command_router, "dispatch", capture)
+    opened = window._open_export_panel()
+    app.processEvents()
+    assert opened is not None
+    assert len(dispatches) == 1
+    assert layout.panel_stack.currentWidget() is runtime.export_panel
+    assert not layout.is_dock_collapsed
+    assert layout.is_ai_collapsed
+
+    dispatches.clear()
+    window.resize(width - 16, 680 if width < 1_600 else 1_080)
+    app.processEvents()
+    assert dispatches == []
+    assert layout.panel_stack.currentWidget() is runtime.export_panel
+    assert not layout.is_dock_collapsed
+    assert layout.is_ai_collapsed
+
+    window._actions["export"].trigger()
+    app.processEvents()
+    assert len(dispatches) == 1
+    assert dispatches[0].command_id is CommandId.EXPORT_OPEN_PANEL
+    assert layout.panel_stack.currentWidget() is runtime.program_settings_panel
+    assert not layout.is_dock_collapsed
+    assert layout.is_ai_collapsed is (width < 1_600)
+    _dispose_window(window, app)
+
+
+@pytest.mark.parametrize(
+    ("start_width", "target_width"),
+    ((1_920, 1_024), (1_024, 1_920)),
+    ids=("wide-to-compact", "compact-to-wide"),
+)
+def test_export_close_restores_current_size_class_after_resize(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    start_width: int,
+    target_width: int,
+) -> None:
+    app = _app()
+    from movix.app import CommandId
+    from movix.ui.qt import WorkspaceWindow
+
+    window = WorkspaceWindow()
+    window.resize(start_width, 680 if start_width < 1_600 else 1_080)
+    _new_named_project(
+        window,
+        tmp_path / f"export-cross-class-{start_width}-{target_width}.movix",
+        "Cross Class",
+    )
+    window.show()
+    app.processEvents()
+    runtime = window._current_runtime()
+    assert runtime is not None
+    layout = runtime.workspace_layout
+    assert not layout.is_dock_collapsed
+
+    dispatches: list[WorkspaceCommandInvocation] = []
+    dispatch = window._command_router.dispatch
+
+    def capture(
+        invocation: WorkspaceCommandInvocation,
+    ) -> WorkspaceCommandResult:
+        dispatches.append(invocation)
+        return dispatch(invocation)
+
+    monkeypatch.setattr(window._command_router, "dispatch", capture)
+    opened = window._open_export_panel()
+    app.processEvents()
+    assert opened is not None
+    assert layout.panel_stack.currentWidget() is runtime.export_panel
+    assert not layout.is_dock_collapsed
+    assert layout.is_ai_collapsed
+
+    dispatches.clear()
+    window.resize(target_width, 680 if target_width < 1_600 else 1_080)
+    app.processEvents()
+    assert dispatches == []
+    assert layout.panel_stack.currentWidget() is runtime.export_panel
+    assert not layout.is_dock_collapsed
+    assert layout.is_ai_collapsed
+
+    window._actions["export"].trigger()
+    app.processEvents()
+    assert len(dispatches) == 1
+    assert dispatches[0].command_id is CommandId.EXPORT_OPEN_PANEL
+    assert layout.panel_stack.currentWidget() is runtime.program_settings_panel
+    assert not layout.is_dock_collapsed
+    assert layout.is_ai_collapsed is (target_width < 1_600)
+    _dispose_window(window, app)
+
+
+def test_workspace_layout_preferences_restore_across_tabs_and_reopen(
+    tmp_path: Path,
+    _workspace_layout_preferences_scope: _WorkspaceLayoutPreferences,
+) -> None:
+    app = _app()
+    from movix.ui.qt import WorkspaceWindow
+
+    window = WorkspaceWindow()
+    window.resize(1_920, 1_080)
+    _new_named_project(window, tmp_path / "preference-a.movix", "A")
+    window.show()
+    app.processEvents()
+    runtime_a = window._current_runtime()
+    assert runtime_a is not None
+    layout_a = runtime_a.workspace_layout
+
+    _drag_splitter_handle(layout_a.root_splitter, 24)
+    _drag_dock_to_width(layout_a, layout_a.upper_splitter.sizes()[1] + 24)
+    saved = _workspace_layout_preferences_scope.read()
+    assert saved is not None
+
+    window.new_project((tmp_path / "preference-b.movix").resolve())
+    app.processEvents()
+    runtime_b = window._current_runtime()
+    assert runtime_b is not None
+    assert runtime_b.workspace_layout.root_splitter.sizes()[0] / sum(
+        runtime_b.workspace_layout.root_splitter.sizes()
+    ) == pytest.approx(saved.root_ratio, abs=0.02)
+    assert runtime_b.workspace_layout.upper_splitter.sizes()[1] / sum(
+        runtime_b.workspace_layout.upper_splitter.sizes()
+    ) == pytest.approx(saved.dock_ratio, abs=0.02)
+    assert _workspace_layout_preferences_scope._settings.allKeys() == [
+        "workspace/layout_preferences"
+    ]
+    _dispose_window(window, app)
+
+    reopened = WorkspaceWindow()
+    reopened.resize(1_920, 1_080)
+    _new_named_project(reopened, tmp_path / "preference-reopen.movix", "Reopen")
+    reopened.show()
+    app.processEvents()
+    runtime_reopened = reopened._current_runtime()
+    assert runtime_reopened is not None
+    root_sizes = runtime_reopened.workspace_layout.root_splitter.sizes()
+    dock_sizes = runtime_reopened.workspace_layout.upper_splitter.sizes()
+    assert root_sizes[0] / sum(root_sizes) == pytest.approx(
+        saved.root_ratio,
+        abs=0.02,
+    )
+    assert dock_sizes[1] / sum(dock_sizes) == pytest.approx(
+        saved.dock_ratio,
+        abs=0.02,
+    )
+    _dispose_window(reopened, app)
+
+
+def test_manual_collapse_is_not_created_by_size_class_resize(
+    tmp_path: Path,
+    _workspace_layout_preferences_scope: _WorkspaceLayoutPreferences,
+) -> None:
+    app = _app()
+    from movix.ui.qt import WorkspaceWindow
+
+    window = WorkspaceWindow()
+    window.resize(1_920, 1_080)
+    _new_named_project(window, tmp_path / "collapse-state.movix", "Collapse")
+    window.show()
+    app.processEvents()
+    runtime = window._current_runtime()
+    assert runtime is not None
+    layout = runtime.workspace_layout
+    layout.expand_dock()
+    expanded = _workspace_layout_preferences_scope.read()
+    assert expanded is not None
+    assert not expanded.dock_manual_collapsed
+
+    window.resize(1_024, 680)
+    app.processEvents()
+    assert not layout.is_dock_collapsed
+    assert _workspace_layout_preferences_scope.read() == expanded
+
+    window.resize(1_920, 1_080)
+    app.processEvents()
+    assert not layout.is_dock_collapsed
+
+    layout.collapse_dock()
+    manually_collapsed = _workspace_layout_preferences_scope.read()
+    assert manually_collapsed is not None
+    assert manually_collapsed.dock_manual_collapsed
+    window.resize(1_024, 680)
+    app.processEvents()
+    window.resize(1_920, 1_080)
+    app.processEvents()
+    assert layout.is_dock_collapsed
+    assert _workspace_layout_preferences_scope.read() == manually_collapsed
+
+    layout.expand_dock()
+    restored = _workspace_layout_preferences_scope.read()
+    assert restored is not None
+    assert not restored.dock_manual_collapsed
+    assert not layout.is_dock_collapsed
+    _dispose_window(window, app)
+
+
+def test_last_visible_dock_ratio_restores_after_manual_collapse(
+    tmp_path: Path,
+    _workspace_layout_preferences_scope: _WorkspaceLayoutPreferences,
+) -> None:
+    app = _app()
+    from movix.ui.qt import WorkspaceWindow
+
+    window = WorkspaceWindow()
+    window.resize(1_920, 1_080)
+    _new_named_project(window, tmp_path / "last-visible.movix", "Last Visible")
+    window.show()
+    app.processEvents()
+    runtime = window._current_runtime()
+    assert runtime is not None
+    layout = runtime.workspace_layout
+    _drag_dock_to_width(layout, layout.upper_splitter.sizes()[1] + 80)
+    saved = _workspace_layout_preferences_scope.read()
+    assert saved is not None
+    assert saved.dock_last_visible_ratio == pytest.approx(saved.dock_ratio)
+
+    layout.collapse_dock()
+    assert layout.is_dock_collapsed
+    layout.expand_dock()
+    restored_sizes = layout.upper_splitter.sizes()
+    assert restored_sizes[1] / sum(restored_sizes) == pytest.approx(
+        saved.dock_last_visible_ratio,
+        abs=0.02,
+    )
+    _dispose_window(window, app)
+
+
+def test_splitter_release_persists_current_ratios(
+    tmp_path: Path,
+    _workspace_layout_preferences_scope: _WorkspaceLayoutPreferences,
+) -> None:
+    app = _app()
+    from movix.ui.qt import WorkspaceWindow
+
+    window = WorkspaceWindow()
+    window.resize(1_920, 1_080)
+    _new_named_project(window, tmp_path / "release-persist.movix", "Release")
+    window.show()
+    app.processEvents()
+    runtime = window._current_runtime()
+    assert runtime is not None
+    layout = runtime.workspace_layout
+
+    _drag_splitter_handle(layout.root_splitter, 20)
+    _drag_dock_to_width(layout, layout.upper_splitter.sizes()[1] + 20)
+
+    saved = _workspace_layout_preferences_scope.read()
+    assert saved is not None
+    root_sizes = layout.root_splitter.sizes()
+    dock_sizes = layout.upper_splitter.sizes()
+    assert saved.root_ratio == pytest.approx(root_sizes[0] / sum(root_sizes))
+    assert saved.dock_ratio == pytest.approx(
+        dock_sizes[1] / sum(dock_sizes),
+        abs=1e-6,
+    )
+    _dispose_window(window, app)
+
+
+def test_real_dock_drag_persists_manual_collapse_and_restore(
+    tmp_path: Path,
+    _workspace_layout_preferences_scope: _WorkspaceLayoutPreferences,
+) -> None:
+    app = _app()
+    from movix.ui.qt import WorkspaceWindow
+
+    window = WorkspaceWindow()
+    window.resize(1_920, 1_080)
+    _new_named_project(window, tmp_path / "real-dock-drag-a.movix", "A")
+    window.show()
+    app.processEvents()
+    runtime = window._current_runtime()
+    assert runtime is not None
+    layout = runtime.workspace_layout
+
+    _drag_dock_to_width(layout, 360)
+    expanded = _workspace_layout_preferences_scope.read()
+    assert expanded is not None
+    assert not expanded.dock_manual_collapsed
+    assert expanded.dock_last_visible_ratio == pytest.approx(
+        expanded.dock_ratio,
+    )
+
+    _drag_dock_to_width(layout, 0)
+    collapsed = _workspace_layout_preferences_scope.read()
+    assert collapsed is not None
+    assert collapsed.dock_manual_collapsed
+    assert collapsed.dock_ratio == expanded.dock_ratio
+    assert collapsed.dock_last_visible_ratio == (
+        expanded.dock_last_visible_ratio
+    )
+    assert layout.is_dock_collapsed
+
+    _drag_splitter_handle(layout.root_splitter, 20)
+    after_root_drag = _workspace_layout_preferences_scope.read()
+    assert after_root_drag is not None
+    assert after_root_drag.dock_manual_collapsed
+    assert after_root_drag.dock_ratio == collapsed.dock_ratio
+    assert after_root_drag.dock_last_visible_ratio == (
+        collapsed.dock_last_visible_ratio
+    )
+    _dispose_window(window, app)
+
+    reopened = WorkspaceWindow()
+    reopened.resize(1_920, 1_080)
+    _new_named_project(
+        reopened,
+        tmp_path / "real-dock-drag-b.movix",
+        "B",
+    )
+    reopened.show()
+    app.processEvents()
+    reopened_runtime = reopened._current_runtime()
+    assert reopened_runtime is not None
+    reopened_layout = reopened_runtime.workspace_layout
+    assert reopened_layout.is_dock_collapsed
+
+    reopened.activateWindow()
+    app.processEvents()
+    _drag_dock_to_width(reopened_layout, 360)
+    restored = _workspace_layout_preferences_scope.read()
+    assert restored is not None
+    assert not restored.dock_manual_collapsed
+    dock_sizes = reopened_layout.upper_splitter.sizes()
+    assert restored.dock_ratio == pytest.approx(
+        dock_sizes[1] / sum(dock_sizes),
+        abs=1e-6,
+    )
+    assert restored.dock_last_visible_ratio == pytest.approx(
+        restored.dock_ratio,
+    )
+    _dispose_window(reopened, app)
+
+    reopened_again = WorkspaceWindow()
+    reopened_again.resize(1_920, 1_080)
+    _new_named_project(
+        reopened_again,
+        tmp_path / "real-dock-drag-c.movix",
+        "C",
+    )
+    reopened_again.show()
+    app.processEvents()
+    final_runtime = reopened_again._current_runtime()
+    assert final_runtime is not None
+    final_layout = final_runtime.workspace_layout
+    final_sizes = final_layout.upper_splitter.sizes()
+    assert not final_layout.is_dock_collapsed
+    assert final_sizes[1] / sum(final_sizes) == pytest.approx(
+        restored.dock_ratio,
+        abs=0.02,
+    )
+    final_layout.upper_splitter.setSizes(
+        [final_sizes[0] + final_sizes[1], 0, final_sizes[2]],
+    )
+    app.processEvents()
+    assert _workspace_layout_preferences_scope.read() == restored
+    _dispose_window(reopened_again, app)
+
+
+def test_layout_preferences_do_not_change_project_state_or_save_result(
+    tmp_path: Path,
+    _workspace_layout_preferences_scope: _WorkspaceLayoutPreferences,
+) -> None:
+    app = _app()
+    from movix.ui.qt import WorkspaceWindow
+
+    window = WorkspaceWindow()
+    window.resize(1_920, 1_080)
+    _new_named_project(
+        window,
+        tmp_path / "project-state.movix",
+        "Project State",
+    )
+    window.show()
+    app.processEvents()
+    tab = window.workspace.observe().tabs[0]
+    _dirty_tab(window, tab.tab_id, width=1_280)
+    tab = window.workspace.observe().tabs[0]
+    session = window.workspace.get_project_session(
+        tab_id=tab.tab_id,
+        session_id=tab.session_id,
+    )
+    before = session.observe()
+    runtime = window._current_runtime()
+    assert runtime is not None
+    layout = runtime.workspace_layout
+    _drag_splitter_handle(layout.root_splitter, 20)
+    _drag_dock_to_width(layout, layout.upper_splitter.sizes()[1] + 20)
+    layout.collapse_dock()
+    layout.expand_dock()
+    assert window._open_export_panel() is not None
+    app.processEvents()
+    window._actions["export"].trigger()
+    app.processEvents()
+
+    after = session.observe()
+    current_tab = window.workspace.observe().tabs[0]
+    assert current_tab.project_revision == tab.project_revision
+    assert current_tab.is_dirty == tab.is_dirty
+    assert after.editing == before.editing
+    assert create_project_semantic_snapshot(after.project) == (
+        create_project_semantic_snapshot(before.project)
+    )
+    saved = window.save_current()
+    assert saved is not None and saved.status.value == "committed"
+    assert not window.workspace.observe().tabs[0].is_dirty
+    _dispose_window(window, app)
+
+
+def test_invalid_or_minimum_conflicting_preferences_use_safe_defaults(
+    tmp_path: Path,
+    _workspace_layout_preferences_scope: _WorkspaceLayoutPreferences,
+) -> None:
+    from movix.ui.qt import WorkspaceWindow
+    from movix.ui.qt._workspace_layout_preferences import (
+        _WorkspaceLayoutPreferenceRecord,
+    )
+
+    invalid_record = _WorkspaceLayoutPreferenceRecord(
+        version=2,
+        root_ratio=0.9,
+        root_last_visible_ratio=0.9,
+        dock_ratio=0.9,
+        dock_manual_collapsed=False,
+        dock_last_visible_ratio=0.9,
+        ai_ratio=0.9,
+        ai_manual_collapsed=False,
+        ai_last_visible_ratio=0.9,
+    )
+    assert _workspace_layout_preferences_scope.write(invalid_record)
+
+    app = _app()
+    window = WorkspaceWindow()
+    window.resize(1_024, 680)
+    _new_named_project(window, tmp_path / "minimum-conflict.movix", "Defaults")
+    window.show()
+    app.processEvents()
+    runtime = window._current_runtime()
+    assert runtime is not None
+    root_sizes = runtime.workspace_layout.root_splitter.sizes()
+    assert root_sizes[0] / sum(root_sizes) == pytest.approx(0.40, abs=0.04)
+    assert not runtime.workspace_layout.is_dock_collapsed
+
+    window.resize(1_920, 1_080)
+    app.processEvents()
+    dock_sizes = runtime.workspace_layout.upper_splitter.sizes()
+    assert dock_sizes[0] >= 480
+    assert dock_sizes[1] >= 280
+    assert dock_sizes[1] / sum(dock_sizes) < 0.8
+    _dispose_window(window, app)
+
+
+def test_export_temporary_geometry_does_not_write_layout_preferences(
+    tmp_path: Path,
+    _workspace_layout_preferences_scope: _WorkspaceLayoutPreferences,
+) -> None:
+    app = _app()
+    from movix.ui.qt import WorkspaceWindow
+
+    window = WorkspaceWindow()
+    window.resize(1_920, 1_080)
+    _new_named_project(window, tmp_path / "export-preference.movix", "Export")
+    window.show()
+    app.processEvents()
+    runtime = window._current_runtime()
+    assert runtime is not None
+    layout = runtime.workspace_layout
+    layout.expand_dock()
+    window.resize(1_024, 680)
+    app.processEvents()
+    assert not layout.is_dock_collapsed
+    before = _workspace_layout_preferences_scope.read()
+    assert before is not None
+
+    assert window._open_export_panel() is not None
+    app.processEvents()
+    temporary_sizes = layout.upper_splitter.sizes()
+    _drag_dock_to_width(layout, temporary_sizes[1] + 40)
+    window._actions["export"].trigger()
+    app.processEvents()
+
+    assert _workspace_layout_preferences_scope.read() == before
+    assert not layout.is_dock_collapsed
+    _dispose_window(window, app)
 
 
 def test_product_export_runtime_uses_router_program_canvas_and_global_slot(
@@ -1459,7 +3864,6 @@ def test_timeline_selection_publishes_one_tab_envelope_and_revokes_on_close(
     initial = owner.envelope
     assert initial is not None
     assert initial.selection_visual.clips == ()
-    assert initial.selection_visual.pairs == ()
     assert runtime.view.timeline_scene._projection is owner.projection
     session = window.workspace.get_project_session(
         tab_id=tab.tab_id,
@@ -1481,7 +3885,6 @@ def test_timeline_selection_publishes_one_tab_envelope_and_revokes_on_close(
         (item.visual_key, item.tokens)
         for item in envelope.selection_visual.clips
     ) == (("clip-00000000", frozenset({"selected", "primary"})),)
-    assert envelope.selection_visual.pairs == ()
     assert "clip-v1-001" not in repr(envelope)
     assert runtime.view.timeline_scene._projection is owner.projection
     assert runtime.view.timeline_scene.selected_clip_id == "clip-v1-001"
@@ -2055,11 +4458,891 @@ def test_timeline_drag_overlay_release_commits_once_after_visual_clear(
     _dispose_window(window, app)
 
 
+@pytest.mark.parametrize(
+    ("edge", "expected_edge"),
+    (
+        ("start", Fraction(24, 25)),
+        ("end", Fraction(32, 25)),
+    ),
+)
+@pytest.mark.parametrize(
+    "move_profile",
+    ("release-only", "single-jump", "multi-step"),
+)
+def test_timeline_pointer_trim_release_geometry_is_speed_independent(
+    edge: str,
+    expected_edge: Fraction,
+    move_profile: str,
+) -> None:
+    app = _app()
+    from PySide6.QtCore import QPoint, QPointF, Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QWidget
+    from movix.core import Time
+    from movix.ui.qt import WorkspaceWindow
+
+    video_clip_id = "854a3c7a-785c-4936-bfa5-e8122b676357"
+    audio_clip_id = "69518469-f991-41b9-9cb3-ad8e35614b29"
+    window = WorkspaceWindow()
+    opened = window.open_project(
+        Path("tests/fixtures/media/linked_av_project.movix.json").resolve()
+    )
+    assert opened is not None and opened.status.value == "committed"
+    window.resize(1_024, 900)
+    window.show()
+    app.processEvents()
+
+    tab = window.workspace.observe().tabs[0]
+    runtime = window._tabs_by_id[tab.tab_id]
+    view = runtime.view
+    viewport = view.viewport()
+    scene = view.timeline_scene
+    session = window.workspace.get_project_session(
+        tab_id=tab.tab_id,
+        session_id=tab.session_id,
+    )
+    before = session.observe()
+    assert before.project is not None
+    timeline = before.project.get_timeline(
+        before.project.sequence.timeline_id
+    )
+    before_video = timeline.get_item(video_clip_id)
+    before_audio = timeline.get_item(audio_clip_id)
+    assert before_video.timeline_range == before_audio.timeline_range
+    assert before_video.source_range == before_audio.source_range
+
+    item = scene._clip_items[video_clip_id]
+    item_rect = item.sceneBoundingRect()
+    if edge == "start":
+        press_scene = QPointF(item_rect.left() + 1, item_rect.center().y())
+        delta = -12
+        signal = scene.trim_start_intent_created
+    else:
+        press_scene = QPointF(item_rect.right() - 1, item_rect.center().y())
+        delta = -12
+        signal = scene.trim_end_intent_created
+    press = view.mapFromScene(press_scene)
+    release_y = viewport.height() - 2
+    release = QPoint(press.x() + delta, release_y)
+    emitted: list[object] = []
+    signal.connect(emitted.append)
+
+    QTest.mousePress(
+        viewport,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+        press,
+    )
+    app.processEvents()
+    assert scene.has_active_drag
+    assert runtime.drag_binding is not None
+    assert QWidget.mouseGrabber() is viewport
+    if move_profile == "single-jump":
+        QTest.mouseMove(viewport, release)
+    elif move_profile == "multi-step":
+        for numerator in (1, 2, 3):
+            point = QPoint(
+                press.x() + delta * numerator // 3,
+                press.y() + (release.y() - press.y()) * numerator // 3,
+            )
+            QTest.mouseMove(viewport, point)
+            app.processEvents()
+
+    during = session.observe()
+    assert during.editing.history.cursor == before.editing.history.cursor
+    assert during.state.project_revision == before.state.project_revision
+    QTest.mouseRelease(
+        viewport,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+        release,
+    )
+    app.processEvents()
+
+    assert len(emitted) == 1
+    intent = emitted[0]
+    assert intent.clip_id == video_clip_id
+    expected = Time.seconds(expected_edge)
+    if edge == "start":
+        assert intent.new_start == expected
+    else:
+        assert intent.new_end == expected
+    after = session.observe()
+    assert after.project is not None
+    after_timeline = after.project.get_timeline(
+        after.project.sequence.timeline_id
+    )
+    after_video = after_timeline.get_item(video_clip_id)
+    after_audio = after_timeline.get_item(audio_clip_id)
+    assert after_video.timeline_range == after_audio.timeline_range
+    assert after_video.source_range == after_audio.source_range
+    if edge == "start":
+        assert after_video.timeline_range.start == expected
+        assert after_video.timeline_range.end == before_video.timeline_range.end
+        assert after_video.source_range.start == Time.zero()
+        assert after_video.source_range.end == before_video.source_range.end
+    else:
+        assert (
+            after_video.timeline_range.start
+            == before_video.timeline_range.start
+        )
+        assert after_video.timeline_range.end == expected
+        assert after_video.source_range.start == before_video.source_range.start
+        assert after_video.source_range.end == Time.seconds(Fraction(8, 25))
+    assert after.editing.history.cursor == before.editing.history.cursor + 1
+    assert after.state.project_revision == before.state.project_revision + 1
+    assert runtime.drag_binding is None
+    assert QWidget.mouseGrabber() is not viewport
+    assert runtime.render_owner.envelope is not None
+    assert runtime.render_owner.envelope.drag_overlay.clips == ()
+
+    undo = window.undo_current()
+    app.processEvents()
+    assert undo.status.value == "executed"
+    undone = session.observe()
+    assert undone.project is not None
+    undone_timeline = undone.project.get_timeline(
+        undone.project.sequence.timeline_id
+    )
+    undone_video = undone_timeline.get_item(video_clip_id)
+    undone_audio = undone_timeline.get_item(audio_clip_id)
+    assert undone_video.timeline_range == undone_audio.timeline_range
+    assert undone_video.source_range == undone_audio.source_range
+    assert undone_video.timeline_range == before_video.timeline_range
+    assert undone_video.source_range == before_video.source_range
+    assert undone.editing.history.cursor == before.editing.history.cursor
+    assert undone.state.project_revision == before.state.project_revision + 2
+    _dispose_window(window, app)
+
+
+@pytest.mark.parametrize(
+    (
+        "video_clip_id",
+        "audio_clip_id",
+        "edge",
+        "delta",
+        "expected_edge",
+        "expected_source_edge",
+        "expected_x",
+        "expected_width",
+    ),
+    (
+        (
+            "clip-video-1",
+            "clip-audio-1",
+            "end",
+            80,
+            Fraction(7, 25),
+            Fraction(7, 25),
+            Fraction(0, 1),
+            Fraction(28, 1),
+        ),
+        (
+            "8b8cda5a-0d4a-4416-9b26-483f8c550d51",
+            "7afdbd21-da46-4a0a-ba13-6a409c9edb37",
+            "end",
+            80,
+            Fraction(18, 25),
+            Fraction(11, 25),
+            Fraction(28, 1),
+            Fraction(44, 1),
+        ),
+        (
+            "854a3c7a-785c-4936-bfa5-e8122b676357",
+            "69518469-f991-41b9-9cb3-ad8e35614b29",
+            "start",
+            -80,
+            Fraction(24, 25),
+            Fraction(0, 1),
+            Fraction(96, 1),
+            Fraction(44, 1),
+        ),
+    ),
+    ids=(
+        "first-end-collision-bound",
+        "second-end-source-bound",
+        "third-start-source-bound",
+    ),
+)
+@pytest.mark.parametrize(
+    "move_profile",
+    ("release-only", "single-jump", "multi-step"),
+)
+def test_timeline_pointer_trim_stops_at_last_legal_boundary(
+    video_clip_id: str,
+    audio_clip_id: str,
+    edge: str,
+    delta: int,
+    expected_edge: Fraction,
+    expected_source_edge: Fraction,
+    expected_x: Fraction,
+    expected_width: Fraction,
+    move_profile: str,
+) -> None:
+    app = _app()
+    from PySide6.QtCore import QPoint, QPointF, Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QWidget
+    from movix.core import Time
+    from movix.ui.qt import WorkspaceWindow
+
+    window = WorkspaceWindow()
+    opened = window.open_project(
+        Path("tests/fixtures/media/linked_av_project.movix.json").resolve()
+    )
+    assert opened is not None and opened.status.value == "committed"
+    window.resize(1_024, 900)
+    window.show()
+    app.processEvents()
+
+    tab = window.workspace.observe().tabs[0]
+    runtime = window._tabs_by_id[tab.tab_id]
+    view = runtime.view
+    viewport = view.viewport()
+    scene = view.timeline_scene
+    session = window.workspace.get_project_session(
+        tab_id=tab.tab_id,
+        session_id=tab.session_id,
+    )
+    before = session.observe()
+    assert before.project is not None
+    before_timeline = before.project.get_timeline(
+        before.project.sequence.timeline_id
+    )
+    before_video = before_timeline.get_item(video_clip_id)
+    before_audio = before_timeline.get_item(audio_clip_id)
+    assert before_video.timeline_range == before_audio.timeline_range
+    assert before_video.source_range == before_audio.source_range
+    item_rect = scene._clip_items[video_clip_id].sceneBoundingRect()
+    if edge == "start":
+        press_scene = QPointF(item_rect.left() + 1, item_rect.center().y())
+        signal = scene.trim_start_intent_created
+    else:
+        press_scene = QPointF(item_rect.right() - 1, item_rect.center().y())
+        signal = scene.trim_end_intent_created
+    press = view.mapFromScene(press_scene)
+    release = QPoint(press.x() + delta, press.y())
+    emitted: list[object] = []
+    signal.connect(emitted.append)
+
+    QTest.mousePress(
+        viewport,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+        press,
+    )
+    app.processEvents()
+    assert scene.has_active_drag
+    assert runtime.drag_binding is not None
+    assert QWidget.mouseGrabber() is viewport
+    if move_profile == "single-jump":
+        QTest.mouseMove(viewport, release)
+    elif move_profile == "multi-step":
+        for numerator in (1, 2, 3, 4):
+            QTest.mouseMove(
+                viewport,
+                QPoint(press.x() + delta * numerator // 4, press.y()),
+            )
+            app.processEvents()
+
+    during = session.observe()
+    assert during.editing.history.cursor == before.editing.history.cursor
+    assert during.state.project_revision == before.state.project_revision
+    if move_profile != "release-only":
+        envelope = runtime.render_owner.envelope
+        assert envelope is not None
+        assert len(envelope.drag_overlay.clips) == 1
+        visual = envelope.drag_overlay.clips[0]
+        assert visual.visual_key == scene._clip_items[video_clip_id].visual_key
+        assert visual.geometry.x == expected_x
+        assert visual.geometry.width == expected_width
+
+    QTest.mouseRelease(
+        viewport,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+        release,
+    )
+    app.processEvents()
+
+    assert len(emitted) == 1
+    intent = emitted[0]
+    assert intent.clip_id == video_clip_id
+    expected = Time.seconds(expected_edge)
+    if edge == "start":
+        assert intent.new_start == expected
+    else:
+        assert intent.new_end == expected
+    after = session.observe()
+    assert after.project is not None
+    timeline = after.project.get_timeline(after.project.sequence.timeline_id)
+    video = timeline.get_item(video_clip_id)
+    audio = timeline.get_item(audio_clip_id)
+    assert video.timeline_range == audio.timeline_range
+    assert video.source_range == audio.source_range
+    if edge == "start":
+        assert video.timeline_range.start == expected
+        assert video.source_range.start == Time.seconds(expected_source_edge)
+    else:
+        assert video.timeline_range.end == expected
+        assert video.source_range.end == Time.seconds(expected_source_edge)
+    assert after.editing.history.cursor == before.editing.history.cursor + 1
+    assert after.state.project_revision == before.state.project_revision + 1
+    assert runtime.drag_binding is None
+    assert QWidget.mouseGrabber() is not viewport
+
+    undo = window.undo_current()
+    app.processEvents()
+    assert undo.status.value == "executed"
+    undone = session.observe()
+    assert undone.project is not None
+    undone_timeline = undone.project.get_timeline(
+        undone.project.sequence.timeline_id
+    )
+    undone_video = undone_timeline.get_item(video_clip_id)
+    undone_audio = undone_timeline.get_item(audio_clip_id)
+    assert undone_video.timeline_range == undone_audio.timeline_range
+    assert undone_video.source_range == undone_audio.source_range
+    assert undone_video.timeline_range == before_video.timeline_range
+    assert undone_video.source_range == before_video.source_range
+    assert undone.editing.history.cursor == before.editing.history.cursor
+    assert undone.state.project_revision == before.state.project_revision + 2
+    _dispose_window(window, app)
+
+
+@pytest.mark.parametrize(
+    ("edge", "delta"),
+    (("start", 80), ("end", -80)),
+)
+def test_timeline_pointer_trim_stays_fixed_at_current_minimum_boundary(
+    edge: str,
+    delta: int,
+) -> None:
+    app = _app()
+    from PySide6.QtCore import QPoint, QPointF, Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QWidget
+    from movix.ui.qt import WorkspaceWindow
+
+    video_clip_id = "clip-video-1"
+    audio_clip_id = "clip-audio-1"
+    window = WorkspaceWindow()
+    opened = window.open_project(
+        Path("tests/fixtures/media/linked_av_project.movix.json").resolve()
+    )
+    assert opened is not None and opened.status.value == "committed"
+    window.resize(1_024, 900)
+    window.show()
+    app.processEvents()
+
+    tab = window.workspace.observe().tabs[0]
+    runtime = window._tabs_by_id[tab.tab_id]
+    view = runtime.view
+    viewport = view.viewport()
+    scene = view.timeline_scene
+    session = window.workspace.get_project_session(
+        tab_id=tab.tab_id,
+        session_id=tab.session_id,
+    )
+    before = session.observe()
+    before_project = create_project_semantic_snapshot(before.project)
+    item_rect = scene._clip_items[video_clip_id].sceneBoundingRect()
+    if edge == "start":
+        press_scene = QPointF(item_rect.left() + 1, item_rect.center().y())
+        signal = scene.trim_start_intent_created
+    else:
+        press_scene = QPointF(item_rect.right() - 1, item_rect.center().y())
+        signal = scene.trim_end_intent_created
+    press = view.mapFromScene(press_scene)
+    release = QPoint(press.x() + delta, press.y())
+    emitted: list[object] = []
+    signal.connect(emitted.append)
+
+    QTest.mousePress(
+        viewport,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+        press,
+    )
+    QTest.mouseMove(viewport, release)
+    app.processEvents()
+
+    assert scene.has_active_drag
+    assert runtime.drag_binding is not None
+    assert QWidget.mouseGrabber() is viewport
+    during = session.observe()
+    assert during.editing.history == before.editing.history
+    assert during.state.project_revision == before.state.project_revision
+    envelope = runtime.render_owner.envelope
+    assert envelope is not None
+    assert len(envelope.drag_overlay.clips) == 1
+    visual = envelope.drag_overlay.clips[0]
+    assert visual.visual_key == scene._clip_items[video_clip_id].visual_key
+    assert visual.geometry.x == 0
+    assert visual.geometry.width == 4
+
+    QTest.mouseRelease(
+        viewport,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+        release,
+    )
+    app.processEvents()
+
+    after = session.observe()
+    assert emitted == []
+    assert create_project_semantic_snapshot(after.project) == before_project
+    assert after.editing.history == before.editing.history
+    assert after.state.project_revision == before.state.project_revision
+    assert runtime.drag_binding is None
+    assert QWidget.mouseGrabber() is not viewport
+    _dispose_window(window, app)
+
+
+@pytest.mark.parametrize(
+    ("move_profile", "delta", "expected_start", "expected_x"),
+    (
+        ("release-only", -100, Fraction(1, 25), Fraction(4)),
+        ("single-jump", -100, Fraction(1, 25), Fraction(4)),
+        ("multi-step", -100, Fraction(1, 25), Fraction(4)),
+        ("release-only", 160, Fraction(24, 25), Fraction(96)),
+        ("single-jump", 160, Fraction(24, 25), Fraction(96)),
+        ("multi-step", 160, Fraction(24, 25), Fraction(96)),
+    ),
+    ids=(
+        "left-release-only",
+        "left-single-jump",
+        "left-multi-step",
+        "right-release-only",
+        "right-single-jump",
+        "right-multi-step",
+    ),
+)
+def test_timeline_body_move_stops_at_same_track_collision_bounds(
+    move_profile: str,
+    delta: int,
+    expected_start: Fraction,
+    expected_x: Fraction,
+) -> None:
+    app = _app()
+    from PySide6.QtCore import QPoint, QPointF, Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QWidget
+    from movix.core import Time
+    from movix.ui.qt import WorkspaceWindow
+
+    clip_id = "8b8cda5a-0d4a-4416-9b26-483f8c550d51"
+    window = WorkspaceWindow()
+    opened = window.open_project(
+        Path("tests/fixtures/media/linked_av_project.movix.json").resolve()
+    )
+    assert opened is not None and opened.status.value == "committed"
+    window.resize(1_024, 900)
+    window.show()
+    app.processEvents()
+
+    tab = window.workspace.observe().tabs[0]
+    runtime = window._tabs_by_id[tab.tab_id]
+    view = runtime.view
+    viewport = view.viewport()
+    scene = view.timeline_scene
+    session = window.workspace.get_project_session(
+        tab_id=tab.tab_id,
+        session_id=tab.session_id,
+    )
+    before = session.observe()
+    item_rect = scene._clip_items[clip_id].sceneBoundingRect()
+    press = view.mapFromScene(item_rect.center())
+    target = QPoint(press.x() + delta, press.y())
+    emitted: list[object] = []
+    scene.move_intent_created.connect(emitted.append)
+
+    QTest.mousePress(
+        viewport,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+        press,
+    )
+    app.processEvents()
+    assert scene.has_active_drag
+    assert runtime.drag_binding is not None
+    assert QWidget.mouseGrabber() is viewport
+
+    if move_profile == "single-jump":
+        QTest.mouseMove(viewport, target)
+    elif move_profile == "multi-step":
+        for numerator in (1, 2, 3, 4):
+            point = QPoint(
+                press.x() + delta * numerator // 4,
+                press.y(),
+            )
+            QTest.mouseMove(viewport, point)
+            app.processEvents()
+
+    during = session.observe()
+    assert during.editing.history == before.editing.history
+    assert during.state.project_revision == before.state.project_revision
+    if move_profile != "release-only":
+        envelope = runtime.render_owner.envelope
+        assert envelope is not None
+        assert len(envelope.drag_overlay.clips) == 1
+        visual = envelope.drag_overlay.clips[0]
+        assert visual.geometry.x == expected_x
+        assert visual.geometry.width == 12
+
+    QTest.mouseRelease(
+        viewport,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+        target,
+    )
+    app.processEvents()
+
+    assert len(emitted) == 1
+    assert emitted[0].clip_id == clip_id
+    assert emitted[0].new_start == Time.seconds(expected_start)
+    after = session.observe()
+    assert after.editing.history.cursor == before.editing.history.cursor + 1
+    assert after.state.project_revision == before.state.project_revision + 1
+    assert after.state.is_dirty is True
+    assert runtime.drag_binding is None
+    assert QWidget.mouseGrabber() is not viewport
+    _dispose_window(window, app)
+
+
+def test_timeline_body_move_outside_bound_recovers_on_return() -> None:
+    app = _app()
+    from PySide6.QtCore import QPoint, QPointF, Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QWidget
+    from movix.core import Time
+    from movix.ui.qt import WorkspaceWindow
+
+    clip_id = "8b8cda5a-0d4a-4416-9b26-483f8c550d51"
+    window = WorkspaceWindow()
+    opened = window.open_project(
+        Path("tests/fixtures/media/linked_av_project.movix.json").resolve()
+    )
+    assert opened is not None and opened.status.value == "committed"
+    window.resize(1_024, 900)
+    window.show()
+    app.processEvents()
+    tab = window.workspace.observe().tabs[0]
+    runtime = window._tabs_by_id[tab.tab_id]
+    view = runtime.view
+    viewport = view.viewport()
+    scene = view.timeline_scene
+    session = window.workspace.get_project_session(
+        tab_id=tab.tab_id,
+        session_id=tab.session_id,
+    )
+    before = session.observe()
+    item_rect = scene._clip_items[clip_id].sceneBoundingRect()
+    press = view.mapFromScene(item_rect.center())
+    emitted: list[object] = []
+    scene.move_intent_created.connect(emitted.append)
+
+    QTest.mousePress(
+        viewport,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+        press,
+    )
+    outside = QPoint(press.x() + 160, press.y())
+    QTest.mouseMove(viewport, outside)
+    app.processEvents()
+    envelope = runtime.render_owner.envelope
+    assert envelope is not None and envelope.drag_overlay.clips
+    first = envelope.drag_overlay.clips[0]
+    assert first.geometry.x == 96
+    QTest.mouseMove(viewport, QPoint(press.x() + 240, press.y()))
+    app.processEvents()
+    envelope = runtime.render_owner.envelope
+    assert envelope is not None and envelope.drag_overlay.clips
+    assert envelope.drag_overlay.clips[0].geometry.x == first.geometry.x
+
+    returned = QPoint(press.x() + 20, press.y())
+    QTest.mouseMove(viewport, returned)
+    app.processEvents()
+    envelope = runtime.render_owner.envelope
+    assert envelope is not None and envelope.drag_overlay.clips
+    assert envelope.drag_overlay.clips[0].geometry.x == 48
+    during = session.observe()
+    assert during.editing.history == before.editing.history
+    assert during.state.project_revision == before.state.project_revision
+
+    QTest.mouseRelease(
+        viewport,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+        returned,
+    )
+    app.processEvents()
+    assert len(emitted) == 1
+    assert emitted[0].new_start == Time.seconds(Fraction(12, 25))
+    assert runtime.drag_binding is None
+    assert QWidget.mouseGrabber() is not viewport
+    _dispose_window(window, app)
+
+
+def test_timeline_body_move_uses_linked_companion_collision_bound(
+    tmp_path: Path,
+) -> None:
+    app = _app()
+    from PySide6.QtCore import QPoint, QPointF, Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QWidget
+    from movix.core import Time
+    from movix.ui.qt import WorkspaceWindow
+
+    video_clip_id = "8b8cda5a-0d4a-4416-9b26-483f8c550d51"
+    audio_clip_id = "7afdbd21-da46-4a0a-ba13-6a409c9edb37"
+    window = WorkspaceWindow()
+    opened = window.open_project(
+        _linked_move_intersection_project(
+            tmp_path / "linked-move-intersection.movix.json"
+        )
+    )
+    assert opened is not None and opened.status.value == "committed"
+    window.resize(1_024, 900)
+    window.show()
+    app.processEvents()
+    tab = window.workspace.observe().tabs[0]
+    runtime = window._tabs_by_id[tab.tab_id]
+    view = runtime.view
+    viewport = view.viewport()
+    scene = view.timeline_scene
+    session = window.workspace.get_project_session(
+        tab_id=tab.tab_id,
+        session_id=tab.session_id,
+    )
+    before = session.observe()
+    item_rect = scene._clip_items[video_clip_id].sceneBoundingRect()
+    press = view.mapFromScene(item_rect.center())
+    target = QPoint(press.x() + 160, press.y())
+    emitted: list[object] = []
+    scene.move_intent_created.connect(emitted.append)
+
+    QTest.mousePress(
+        viewport,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+        press,
+    )
+    QTest.mouseMove(viewport, target)
+    app.processEvents()
+    envelope = runtime.render_owner.envelope
+    assert envelope is not None and envelope.drag_overlay.clips
+    assert envelope.drag_overlay.clips[0].geometry.x == 48
+    during = session.observe()
+    assert during.editing.history == before.editing.history
+    assert during.state.project_revision == before.state.project_revision
+
+    QTest.mouseRelease(
+        viewport,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+        target,
+    )
+    app.processEvents()
+    assert len(emitted) == 1
+    assert emitted[0].new_start == Time.seconds(Fraction(12, 25))
+    after = session.observe()
+    assert after.project is not None
+    timeline = after.project.get_timeline(after.project.sequence.timeline_id)
+    expected_start = Time.seconds(Fraction(12, 25))
+    video = timeline.get_item(video_clip_id)
+    audio = timeline.get_item(audio_clip_id)
+    assert video.timeline_range.start == expected_start
+    assert audio.timeline_range.start == expected_start
+    assert after.editing.history.cursor == before.editing.history.cursor + 1
+    assert runtime.drag_binding is None
+    assert QWidget.mouseGrabber() is not viewport
+    _dispose_window(window, app)
+
+
+def test_timeline_body_move_at_zero_boundary_is_no_op() -> None:
+    app = _app()
+    from PySide6.QtCore import QPoint, QPointF, Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QWidget
+    from movix.ui.qt import WorkspaceWindow
+
+    clip_id = "clip-video-1"
+    window = WorkspaceWindow()
+    opened = window.open_project(
+        Path("tests/fixtures/media/linked_av_project.movix.json").resolve()
+    )
+    assert opened is not None and opened.status.value == "committed"
+    window.resize(1_024, 900)
+    window.show()
+    app.processEvents()
+    tab = window.workspace.observe().tabs[0]
+    runtime = window._tabs_by_id[tab.tab_id]
+    view = runtime.view
+    viewport = view.viewport()
+    scene = view.timeline_scene
+    session = window.workspace.get_project_session(
+        tab_id=tab.tab_id,
+        session_id=tab.session_id,
+    )
+    before = session.observe()
+    item_rect = scene._clip_items[clip_id].sceneBoundingRect()
+    press = view.mapFromScene(item_rect.center())
+    emitted: list[object] = []
+    scene.move_intent_created.connect(emitted.append)
+
+    QTest.mousePress(
+        viewport,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+        press,
+    )
+    target = QPoint(press.x() - 100, press.y())
+    QTest.mouseMove(viewport, target)
+    QTest.mouseRelease(
+        viewport,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+        target,
+    )
+    app.processEvents()
+
+    after = session.observe()
+    assert emitted == []
+    assert after.editing.history == before.editing.history
+    assert after.state.project_revision == before.state.project_revision
+    assert after.state.is_dirty is before.state.is_dirty
+    assert runtime.drag_binding is None
+    assert QWidget.mouseGrabber() is not viewport
+    _dispose_window(window, app)
+
+
+def test_timeline_pointer_trim_escape_from_viewport_does_not_commit() -> None:
+    app = _app()
+    from PySide6.QtCore import QPoint, QPointF, Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QWidget
+    from movix.ui.qt import WorkspaceWindow
+
+    clip_id = "854a3c7a-785c-4936-bfa5-e8122b676357"
+    window = WorkspaceWindow()
+    opened = window.open_project(
+        Path("tests/fixtures/media/linked_av_project.movix.json").resolve()
+    )
+    assert opened is not None and opened.status.value == "committed"
+    window.resize(1_024, 900)
+    window.show()
+    app.processEvents()
+
+    tab = window.workspace.observe().tabs[0]
+    runtime = window._tabs_by_id[tab.tab_id]
+    view = runtime.view
+    viewport = view.viewport()
+    scene = view.timeline_scene
+    session = window.workspace.get_project_session(
+        tab_id=tab.tab_id,
+        session_id=tab.session_id,
+    )
+    before = session.observe()
+    before_project = create_project_semantic_snapshot(before.project)
+    item_rect = scene._clip_items[clip_id].sceneBoundingRect()
+    press = view.mapFromScene(
+        QPointF(item_rect.left() + 1, item_rect.center().y())
+    )
+    move = QPoint(press.x() - 12, viewport.height() - 2)
+
+    QTest.mousePress(
+        viewport,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+        press,
+    )
+    QTest.mouseMove(viewport, move)
+    app.processEvents()
+    assert scene.has_active_drag
+    assert runtime.drag_binding is not None
+    assert QWidget.mouseGrabber() is viewport
+    view.setFocus()
+    QTest.keyClick(view, Qt.Key.Key_Escape)
+    app.processEvents()
+
+    after = session.observe()
+    assert create_project_semantic_snapshot(after.project) == before_project
+    assert after.editing.history == before.editing.history
+    assert after.state.project_revision == before.state.project_revision
+    assert runtime.drag_binding is None
+    assert QWidget.mouseGrabber() is not viewport
+    assert runtime.render_owner.envelope is not None
+    assert runtime.render_owner.envelope.drag_overlay.clips == ()
+    _dispose_window(window, app)
+
+
+def test_timeline_pointer_trim_view_destroy_releases_capture() -> None:
+    app = _app()
+    from PySide6.QtCore import QCoreApplication, QEvent, QPointF, Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QWidget
+    from movix.ui.qt import WorkspaceWindow
+
+    clip_id = "854a3c7a-785c-4936-bfa5-e8122b676357"
+    window = WorkspaceWindow()
+    opened = window.open_project(
+        Path("tests/fixtures/media/linked_av_project.movix.json").resolve()
+    )
+    assert opened is not None and opened.status.value == "committed"
+    window.resize(1_024, 900)
+    window.show()
+    app.processEvents()
+
+    tab = window.workspace.observe().tabs[0]
+    runtime = window._tabs_by_id[tab.tab_id]
+    view = runtime.view
+    viewport = view.viewport()
+    scene = view.timeline_scene
+    session = window.workspace.get_project_session(
+        tab_id=tab.tab_id,
+        session_id=tab.session_id,
+    )
+    before = session.observe()
+    before_project = create_project_semantic_snapshot(before.project)
+    item_rect = scene._clip_items[clip_id].sceneBoundingRect()
+    press = view.mapFromScene(
+        QPointF(item_rect.left() + 1, item_rect.center().y())
+    )
+
+    QTest.mousePress(
+        viewport,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+        press,
+    )
+    app.processEvents()
+    assert scene.has_active_drag
+    assert runtime.drag_binding is not None
+    assert QWidget.mouseGrabber() is viewport
+
+    view.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    app.processEvents()
+
+    after = session.observe()
+    assert create_project_semantic_snapshot(after.project) == before_project
+    assert after.editing.history == before.editing.history
+    assert after.state.project_revision == before.state.project_revision
+    assert runtime.drag_binding is None
+    assert QWidget.mouseGrabber() is not viewport
+    window.hide()
+    window.deleteLater()
+    app.processEvents()
+
+
 def test_timeline_drag_overlay_tab_switch_and_close_revoke_without_mutation(
     tmp_path: Path,
 ) -> None:
     app = _app()
     from PySide6.QtCore import QPointF
+    from PySide6.QtWidgets import QWidget
     from movix.core import FrameRate, ProgramCanvas, ProgramSettings
     from movix.ui.qt import WorkspaceWindow
 
@@ -2084,9 +5367,13 @@ def test_timeline_drag_overlay_tab_switch_and_close_revoke_without_mutation(
     )
     assert window.open_project(path_a) is not None
     assert window.open_project(path_b) is not None
+    window.resize(1_024, 900)
+    window.show()
+    app.processEvents()
     tab_a, tab_b = window.workspace.observe().tabs
     runtime_a = window._tabs_by_id[tab_a.tab_id]
     runtime_b = window._tabs_by_id[tab_b.tab_id]
+    viewport_a = runtime_a.view.viewport()
     session_a = window.workspace.get_project_session(
         tab_id=tab_a.tab_id,
         session_id=tab_a.session_id,
@@ -2105,6 +5392,7 @@ def test_timeline_drag_overlay_tab_switch_and_close_revoke_without_mutation(
     assert scene_a.handle_mouse_move(QPointF(point_a.x() + 24, point_a.y()))
     assert runtime_a.render_owner.envelope is not None
     assert runtime_a.render_owner.envelope.drag_overlay.clips
+    assert QWidget.mouseGrabber() is viewport_a
 
     window.tab_widget.setCurrentWidget(runtime_b.page)
     app.processEvents()
@@ -2112,6 +5400,7 @@ def test_timeline_drag_overlay_tab_switch_and_close_revoke_without_mutation(
     assert runtime_a.drag_binding is None
     assert runtime_a.render_owner.envelope is not None
     assert runtime_a.render_owner.envelope.drag_overlay.clips == ()
+    assert QWidget.mouseGrabber() is not viewport_a
     after_switch = session_a.observe()
     assert create_project_semantic_snapshot(after_switch.project) == before_project_a
     assert after_switch.editing.history == before_history_a
@@ -2124,10 +5413,12 @@ def test_timeline_drag_overlay_tab_switch_and_close_revoke_without_mutation(
     point_a = scene_a._clip_items["clip-v1-001"].sceneBoundingRect().center()
     assert scene_a.handle_mouse_press(point_a)
     assert scene_a.handle_mouse_move(QPointF(point_a.x() + 24, point_a.y()))
+    assert QWidget.mouseGrabber() is viewport_a
     assert window.close_current()
     _wait_until(lambda: tab_a.tab_id not in window._tabs_by_id)
     assert runtime_a.render_owner.envelope is None
     assert runtime_a.view.timeline_scene._render_envelope is None
+    assert QWidget.mouseGrabber() is not viewport_a
     after_close = session_a.observe()
     assert after_close.project is None
     assert after_close.editing.history == before_history_a
@@ -2253,7 +5544,9 @@ def test_timeline_viewport_resize_and_zoom_use_accepted_scalar_envelopes(
     initial = runtime.render_owner.envelope
     assert initial is not None
 
-    runtime.view.resize(900, 500)
+    # Resize through the real Workspace splitter so the Timeline remains a
+    # splitter-owned child while its viewport projection is measured.
+    window.resize(1_024, 900)
     app.processEvents()
     resized = runtime.render_owner.envelope
     assert resized is not None

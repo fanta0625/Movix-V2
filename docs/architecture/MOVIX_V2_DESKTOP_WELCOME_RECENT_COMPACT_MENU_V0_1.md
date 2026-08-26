@@ -6,6 +6,9 @@
 - 本次布局返修设计状态：**Accepted**；战略审核：`REPAIR-DESIGN-DESKTOP-CHROME-COMPACT-MENU-LAYOUT-001B = Accepted`。
 - `IMPL-DESKTOP-CHROME-COMPACT-MENU-CUTOVER-002A = Accepted`：`[Movix][菜单]` 已接入共享 Window Chrome，Product/System Menu 已分离，既有 Export QAction identity 保持，QMenuBar 与 Main global toolbar 已移除；`Alt+M`、`Alt+Space`、标题栏非交互区域右键、modal/fullscreen guards 与 focus restoration 测试已覆盖。定向 `148 passed`、战略复跑六个相关 UI 文件 `182 passed`、全仓 `2122 passed, 1 skipped`，PySide6/Qt `6.11.1`，唯一 skip 为 Windows `WinError 1314` symlink 权限，用户已确认 Windows 人工测试通过。
 - 视觉架构审核：`REVIEW-DESIGN-DESKTOP-SPECTRUM2-FLUENT-ADAPTATION-001A = Accepted`。
+- `REVIEW-DESIGN-DESKTOP-SPECTRUM-GRADIENT-REOPEN-006I = Accepted`：正式以受限 Movix 品牌 / 真实 AI 身份来源语义替代旧 Welcome-only gradient exception；该门建立的初始生产 consumer 为 Welcome 与 Chrome 静态 16px mark，当前四项 consumer 见 007CR。
+- `REVIEW-DESIGN-DESKTOP-GRADIENT-AI-SHELL-007B-ACCEPT = Accepted`：正式接受 007B、007B1、007B2 的设计边界；两个授权真实主操作 consumer 仅为 `CommandId.EDIT_APPLY_PROGRAM_SETTINGS` 与 `CommandId.EXPORT_START`。
+- `REVIEW-IMPL-DESKTOP-GRADIENT-PRIMARY-ACTIONS-007CR = Accepted`：两个真实主操作的精确 QSS 接线已接受；reserved shell、v2 codec、Windows GUI 与完整 `AIE-SC-041` 仍未完成。
 - 本文保留设计边界并记录 002A 实现收口；本批不修改代码、不提交 Git，也不宣称 Product 场景完成。
 - 关闭重入修复状态：**Accepted**；`REPAIR-DESKTOP-WINDOW-CLOSE-REENTRANCY-001E = Accepted`。最新证据为定向 `109 passed`、全仓 `2119 passed, 1 skipped`、PySide6/Qt `6.11.1`；唯一 skip 是 Windows `WinError 1314` symlink 权限，用户已通过 Windows 正式产品入口人工测试。
 - 001A 的战略审核锚点为 `NAV-001`、`NAV-002`、`DOC-007`、`OPEN-023`、`WP-SC-001`、`WP-SC-002`、`WP-SC-014`、`CKA-SC-001`、`CKA-SC-008`；本次 001B 只复审标题栏布局与入口一致性。`CLOSEOUT-DESKTOP-APPLICATION-ENTRY-WELCOME-WIN-001G = Accepted` 已收口 Application Entry/Welcome 的 Windows A-D 实现门；Windows Desktop 实现已提交，Linux/跨平台和完整 Product 仍是后续限制。
@@ -41,7 +44,9 @@
 
 本设计的可见 UI 唯一方向是 Spectrum 2，实际运行时只允许已发布 Spectrum 规范与 Movix approved token manifest 的值。Spectrum 2 尚未发布、仅 direction/reference-only 的内容只保留在架构文档或 ADR，不进入当前 `tokens.json`、QSS 或其他运行时真相。Fluent/Windows 只负责 Window Chrome 的拖动、缩放、系统菜单和 caption 行为，不拥有 Welcome、Recent、Menu 或普通控件的视觉、色值、Theme 或 Product command 语义；Qt Widgets 是实际 adapter。
 
-Welcome 的蓝紫粉连续渐变是 Movix welcome-action component exception，由 Movix 品牌 token 负责，不构成第二套 Theme 或 Fluent 视觉来源。默认仍是同一 Theme owner 的黑曜石 Dark；未来 Light 是同一 owner 的批准投影，High Contrast 跟随系统 palette/roles；本设计和当前代码均未实现 Light、High Contrast、typed token schema 或组件迁移，也不提供用户主题选择或持久化。
+当前生产 consumer 是 Welcome New/Open 的蓝紫粉连续渐变、Chrome 静态 16px Movix mark、`CommandId.EDIT_APPLY_PROGRAM_SETTINGS` 与 `CommandId.EXPORT_START`，均由同一 Movix 品牌 token 与 `_QtSemanticThemeOwner` 负责，不构成第二套 Theme 或 Fluent 视觉来源。两个真实主操作已由 007CR 接受，服从固定 normal/hover/pressed/disabled/focus/reduced-motion QSS 矩阵且只消费既有五段 brand ramp；精确 selector 不扩散到普通按钮、其他 Export 控制或 selected 状态。007B1 接受 Upper splitter 最右侧 reserved shell 的设计：WIDE 约 `280–320px`，MEDIUM/COMPACT 为 `36px` rail，只显示静态身份、诚实不可用说明和 private 折叠控制；当前不得物化 AI command、输入、发送、消息、任务、provider、网络、Project 状态或 AI workflow。默认仍是同一 Theme owner 的黑曜石 Dark；未来 Light 是同一 owner 的批准投影，High Contrast 跟随系统 palette/roles；本设计和当前代码均未实现 Light、High Contrast、typed token schema 或组件迁移，也不提供用户主题选择或持久化。
+
+007B2 固定 layout preference 以 v2 为唯一 reader/writer；v1 不是 migration input，v1、未知版本、损坏值和非法 ratio 直接使用当前尺寸档默认值，不迁移、不回写、不使用 fallback。007D 必须删除或重写旧 v1 codec oracle，只保留 v2 生产路线；本设计不接受当前代码或测试为完成证据。
 
 当前代码事实必须保持可区分：
 
@@ -371,7 +376,7 @@ Recent row 的 Open intent 至少包含：`DOCUMENT_OPEN_RECENT`、canonical pat
 +------------------------------------------------------+
 ```
 
-Welcome 的 New/Open 在未 hover、未 pressed、未 focused 时采用相同的无边框蓝紫粉轻微对角渐变，由左上蓝色向右下紫粉色过渡，五段依次消费 `brand_blue`、`brand_blue_violet`、`brand_violet`、`brand_action_end`、`brand_magenta`。两者采用相同且不低于 48 logical px 的稳定高度。New 仍是默认键盘焦点和第一操作，但不再以 Create 强视觉主动作、Open 较轻 secondary action 的方式区分二者。New/Open hover 使用同一私有视觉组件，让蓝色以固定宽度、与默认渐变方向协调的渐隐斜向前缘从左向右平滑填满按钮；pressed 使用完整的更深蓝色。focus 使用独立、不改变布局的 2px 外圈/overlay，不把普通按钮边框重新定义为 focus indicator，因此启动时 New 可以仅因 focus cue 与 Open 不同。普通 QPushButton/QToolButton 使用无边框和 6px 圆角，hover 使用中性低 alpha 亮层，pressed 使用中性低 alpha 暗层，checked/selected 保留稳定语义选中颜色。所有颜色仍由唯一 `tokens.json` / QSS template 投影，不得复制 hex 到 Python。本按钮动态视觉的后续人工验收不要求生成或保存截图，只回流通过或具体失败状态。
+Welcome 的 New/Open 在未 hover、未 pressed、未 focused 时采用相同的无边框蓝紫粉轻微对角渐变，由左上蓝色向右下紫粉色过渡，五段依次消费 `brand_blue`、`brand_blue_violet`、`brand_violet`、`brand_action_end`、`brand_magenta`。两者采用相同且不低于 48 logical px 的稳定高度。New 仍是默认键盘焦点和第一操作，但不再以 Create 强视觉主动作、Open 较轻 secondary action 的方式区分二者。New/Open hover 使用同一私有视觉组件，让蓝色以固定宽度、与默认渐变方向协调的渐隐斜向前缘从左向右平滑填满按钮；pressed 使用完整的更深蓝色。focus 使用独立、不改变布局的 2px 外圈/overlay，不把普通按钮边框重新定义为 focus indicator，因此启动时 New 可以仅因 focus cue 与 Open 不同。普通 QPushButton/QToolButton 使用无边框和 6px 圆角，hover 使用中性低 alpha 亮层，pressed 使用中性低 alpha 暗层，checked/selected 保留稳定语义选中颜色。所有颜色仍由唯一 `tokens.json` / QSS template 投影，不得复制 hex 到 Python。当前 hover/pressed 视觉的 reduced-motion 接线尚未实施；不得在此基础上加入 pulse、shine、hue rotation 或循环动效。本按钮动态视觉的后续人工验收不要求生成或保存截图，只回流通过或具体失败状态。
 
 上图的标题栏在 Welcome 与 Editor 完全一致；零标签 Welcome 不因为没有 Project tab 而改变 Logo、Product Menu、drag surface 或 caption controls 的位置。右侧最小化、最大化/还原、关闭 controls 不表示可见左上角 Window Menu。
 

@@ -41,6 +41,7 @@ class TimelineView(QGraphicsView):
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
+        self._pointer_capture_active = False
         self._timeline_scene = TimelineScene(parent=self)
         self._pending_render_envelope: _TimelineRenderEnvelope | None = None
         self._accepted_render_envelope: _TimelineRenderEnvelope | None = None
@@ -352,11 +353,50 @@ class TimelineView(QGraphicsView):
             return
         super().keyPressEvent(event)
 
+    def leaveEvent(self, event: object) -> None:
+        self._timeline_scene.clear_hover()
+        super().leaveEvent(event)
+
+    def closeEvent(self, event: object) -> None:
+        self._cancel_pointer_interaction()
+        super().closeEvent(event)
+
+    def event(self, event: QEvent) -> bool:
+        if event.type() == QEvent.Type.Destroy:
+            self._cancel_pointer_interaction()
+        return super().event(event)
+
     def _forward_selected_clip_id_changed(self, clip_id: object) -> None:
         self.selected_clip_id_changed.emit(clip_id)
 
     def _forward_drag_active_changed(self, active: bool) -> None:
+        if active:
+            self._capture_pointer()
+        else:
+            self._release_pointer_capture()
         self.drag_active_changed.emit(active)
+
+    def _capture_pointer(self) -> None:
+        viewport = self.viewport()
+        if not viewport.isVisible():
+            self._pointer_capture_active = False
+            return
+        if QWidget.mouseGrabber() is not viewport:
+            viewport.grabMouse()
+        self._pointer_capture_active = QWidget.mouseGrabber() is viewport
+
+    def _release_pointer_capture(self) -> None:
+        if not getattr(self, "_pointer_capture_active", False):
+            return
+        viewport = self.viewport()
+        if QWidget.mouseGrabber() is viewport:
+            viewport.releaseMouse()
+        self._pointer_capture_active = False
+
+    def _cancel_pointer_interaction(self) -> None:
+        if self._timeline_scene.has_active_drag:
+            self._timeline_scene.cancel_active_drag()
+        self._release_pointer_capture()
 
     def _accept_scene_render_envelope(self, envelope: object) -> None:
         if not isinstance(envelope, _TimelineRenderEnvelope):
@@ -367,6 +407,7 @@ class TimelineView(QGraphicsView):
 
     def _configure_view(self) -> None:
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setMouseTracking(True)
         self.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         self.setDragMode(QGraphicsView.DragMode.NoDrag)
         self.setViewportUpdateMode(

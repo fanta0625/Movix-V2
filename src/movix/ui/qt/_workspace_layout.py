@@ -1,0 +1,1893 @@
+"""Private nested splitter layout for the current Workspace product tab."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from enum import Enum
+
+try:
+    from PySide6.QtCore import (
+        QCoreApplication,
+        QEvent,
+        QEasingCurve,
+        QObject,
+        QPropertyAnimation,
+        QTimer,
+        Qt,
+        QVariantAnimation,
+    )
+    from PySide6.QtWidgets import (
+        QApplication,
+        QGraphicsOpacityEffect,
+        QLabel,
+        QStackedWidget,
+        QSplitter,
+        QSplitterHandle,
+        QSizePolicy,
+        QToolButton,
+        QVBoxLayout,
+        QWidget,
+    )
+except ModuleNotFoundError as error:
+    if error.name == "PySide6":
+        raise ModuleNotFoundError(
+            "movix.ui.qt requires PySide6. "
+            "Install PySide6 to use the Qt viewer."
+        ) from error
+    raise
+
+from ._workspace_layout_preferences import (
+    _WorkspaceLayoutPreferenceRecord,
+    _workspace_layout_preferences_for_current_application,
+)
+
+
+class _WorkspaceSizeClass(Enum):
+    WIDE = "wide"
+    MEDIUM = "medium"
+    COMPACT = "compact"
+
+
+_WORKSPACE_HANDLE_HOVER_PROPERTY = "movixWorkspaceHover"
+_ROOT_HANDLE_KIND = "root"
+_UPPER_HANDLE_KIND = "upper"
+_AI_HANDLE_KIND = "ai"
+_WORKSPACE_HANDLE_OBJECT_NAMES = {
+    _ROOT_HANDLE_KIND: "movix-workspace-root-handle",
+    _UPPER_HANDLE_KIND: "movix-workspace-upper-handle",
+    _AI_HANDLE_KIND: "movix-workspace-ai-handle",
+}
+
+
+@dataclass(slots=True)
+class _WorkspaceOpacityMotion:
+    effect: QGraphicsOpacityEffect
+    animation: QPropertyAnimation
+
+
+@dataclass(frozen=True, slots=True)
+class _WorkspaceAIMotionSnapshot:
+    sizes: tuple[int, ...]
+    manual_collapsed: bool
+    auto_collapsed: bool
+    ai_ratio: float | None
+    ai_last_visible_ratio: float | None
+    last_visible_width: int
+    expanded: bool
+
+
+class _WorkspaceLayout(QObject):
+    """Own the current product tab's private nested splitter composition."""
+
+    _UPPER_MINIMUM_HEIGHT = 220
+    _TIMELINE_MINIMUM_HEIGHT = 300
+    _PROGRAM_MINIMUM_WIDTH = 480
+    _DOCK_MINIMUM_WIDTH = 280
+    _DEFAULT_DOCK_WIDTH = 340
+    _AI_RAIL_WIDTH = 36
+    _AI_EXPANDED_MINIMUM_WIDTH = 280
+    _AI_DEFAULT_WIDTH = 300
+    _AI_EXPANDED_MAXIMUM_WIDTH = 320
+    _PANEL_TITLE_HEIGHT = 24
+    _SPLITTER_HANDLE_WIDTH = 8
+    _HANDLE_MOTION_DURATION_MS = 120
+    _HANDLE_BASE_OPACITY = 0.72
+    _HANDLE_ACTIVE_OPACITY = 1.0
+    _DOCK_MOTION_DURATION_MS = 140
+    _DOCK_CONTENT_START_OPACITY = 0.0
+    _DOCK_CONTENT_BASE_OPACITY = 1.0
+    _AI_CONTENT_START_OPACITY = 0.0
+    _AI_CONTENT_BASE_OPACITY = 1.0
+    _AI_MOTION_DURATION_MS = 180
+
+    def __init__(
+        self,
+        page: QWidget,
+        *,
+        program: QWidget,
+        timeline: QWidget,
+        program_settings: QWidget,
+        export: QWidget,
+    ) -> None:
+        super().__init__(page)
+        self._page = page
+        self._program = program
+        self._timeline = timeline
+        self._program_settings = program_settings
+        self._export = export
+        self._preferences = (
+            _workspace_layout_preferences_for_current_application()
+        )
+        preference = self._preferences.read()
+        self._root_preference_ratio = (
+            None if preference is None else preference.root_ratio
+        )
+        self._root_user_ratio: float | None = None
+        self._root_ratio = None if preference is None else preference.root_ratio
+        self._root_last_visible_ratio = (
+            None
+            if preference is None
+            else preference.root_last_visible_ratio
+        )
+        self._dock_ratio = None if preference is None else preference.dock_ratio
+        self._last_visible_dock_ratio = (
+            None
+            if preference is None
+            else preference.dock_last_visible_ratio
+        )
+        self._manual_dock_collapsed = (
+            False if preference is None else preference.dock_manual_collapsed
+        )
+        self._ai_ratio = None if preference is None else preference.ai_ratio
+        self._ai_last_visible_ratio = (
+            None
+            if preference is None
+            else preference.ai_last_visible_ratio
+        )
+        self._manual_ai_collapsed = (
+            False if preference is None else preference.ai_manual_collapsed
+        )
+        self._persisted_ai_ratio = self._ai_ratio
+        self._persisted_ai_last_visible_ratio = self._ai_last_visible_ratio
+        self._persisted_ai_manual_collapsed = self._manual_ai_collapsed
+        self._size_class: _WorkspaceSizeClass | None = None
+        self._last_visible_dock_width = self._DEFAULT_DOCK_WIDTH
+        self._last_visible_ai_width = self._AI_DEFAULT_WIDTH
+        self._ai_auto_collapsed = False
+        self._dock_was_collapsed_for_export = False
+        self._ai_was_collapsed_for_export = False
+        self._export_open_size_class: _WorkspaceSizeClass | None = None
+        self._export_ai_open_size_class: _WorkspaceSizeClass | None = None
+        self._export_last_visible_ratio: float | None = None
+        self._export_last_visible_width: int | None = None
+        self._export_dock_ratio: float | None = None
+        self._export_ai_ratio: float | None = None
+        self._export_ai_last_visible_ratio: float | None = None
+        self._export_ai_width: int | None = None
+        self._setting_sizes = 0
+        self._splitter_drag_active = False
+        self._splitter_drag_handle: QObject | None = None
+        self._splitter_drag_moved = False
+        self._splitter_drag_start_position: float | None = None
+        self._splitter_drag_delta = 0.0
+        self._splitter_drag_start_sizes: tuple[int, ...] | None = None
+        self._splitter_cancel_pending_release = False
+        self._splitter_application_filter_installed = False
+        self._handle_motion: dict[
+            QSplitterHandle, _WorkspaceOpacityMotion
+        ] = {}
+        self._dock_motion: dict[QWidget, _WorkspaceOpacityMotion] = {}
+        self._ai_motion: dict[QWidget, _WorkspaceOpacityMotion] = {}
+        self._ai_content_target_expanded: bool | None = None
+        self._ai_geometry_animation = QVariantAnimation(self)
+        self._ai_geometry_animation.setEasingCurve(
+            QEasingCurve.Type.OutCubic
+        )
+        self._ai_geometry_animation.valueChanged.connect(
+            self._apply_ai_geometry_animation_value
+        )
+        self._ai_geometry_animation.finished.connect(
+            self._finish_ai_geometry_motion
+        )
+        self._ai_geometry_active = False
+        self._ai_geometry_snapshot: _WorkspaceAIMotionSnapshot | None = None
+        self._ai_geometry_target_sizes: tuple[int, ...] | None = None
+        self._ai_geometry_target_expanded = False
+        self._ai_geometry_record_last_visible = False
+        self._ai_geometry_commit_pending = False
+        self._ai_geometry_pending_dock_restore_width: int | None = None
+        self._ai_expansion_dock_restore_width: int | None = None
+        self._page_has_been_shown = False
+        self._last_layout_geometry: tuple[int, int, int] | None = None
+        self._layout_refresh_timer = QTimer(self)
+        self._layout_refresh_timer.setSingleShot(True)
+        self._layout_refresh_timer.timeout.connect(
+            self._apply_current_size_class
+        )
+
+        self.root_splitter = QSplitter(Qt.Orientation.Vertical, page)
+        self.root_splitter.setObjectName("movix-workspace-root-splitter")
+        self.root_splitter.setChildrenCollapsible(False)
+
+        self.upper_splitter = QSplitter(
+            Qt.Orientation.Horizontal,
+            self.root_splitter,
+        )
+        self.upper_splitter.setObjectName("movix-workspace-upper-splitter")
+        # Keep the collapsed dock separator reachable for a real drag.
+        self.upper_splitter.setHandleWidth(self._SPLITTER_HANDLE_WIDTH)
+        self.upper_splitter.setChildrenCollapsible(True)
+        self.upper_splitter.setMinimumHeight(self._UPPER_MINIMUM_HEIGHT)
+
+        self.secondary_dock = QWidget(self.upper_splitter)
+        self.secondary_dock.setObjectName("movix-secondary-tool-dock")
+        self.secondary_dock.setMinimumWidth(0)
+        self.secondary_dock.setSizePolicy(
+            QSizePolicy.Policy.Ignored,
+            QSizePolicy.Policy.Expanding,
+        )
+        self.dock_title = self._make_panel_title(
+            "Program Settings",
+            "movix-secondary-tool-title",
+            self.secondary_dock,
+        )
+        self.panel_stack = QStackedWidget(self.secondary_dock)
+        self.panel_stack.setObjectName("movix-secondary-tool-stack")
+        self.panel_stack.setSizePolicy(
+            QSizePolicy.Policy.Ignored,
+            QSizePolicy.Policy.Expanding,
+        )
+        self.panel_stack.addWidget(program_settings)
+        self.panel_stack.addWidget(export)
+        self.panel_stack.setCurrentWidget(program_settings)
+        self._configure_dock_motion(program_settings)
+        self._configure_dock_motion(export)
+        dock_layout = QVBoxLayout(self.secondary_dock)
+        dock_layout.setContentsMargins(0, 0, 0, 0)
+        dock_layout.setSpacing(0)
+        dock_layout.addWidget(self.dock_title)
+        dock_layout.addWidget(self.panel_stack, 1)
+
+        self.ai_reserved_shell = QWidget(self.upper_splitter)
+        self.ai_reserved_shell.setObjectName("movix-ai-reserved-shell")
+        self.ai_reserved_shell.setMinimumWidth(self._AI_RAIL_WIDTH)
+        self.ai_reserved_shell.setMaximumWidth(
+            self._AI_EXPANDED_MAXIMUM_WIDTH
+        )
+        self.ai_reserved_shell.setSizePolicy(
+            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Expanding,
+        )
+        self.ai_title = QLabel("Movix AI", self.ai_reserved_shell)
+        self.ai_title.setObjectName("movix-ai-reserved-title")
+        self.ai_title.setAlignment(Qt.AlignmentFlag.AlignVCenter)
+        self.ai_title.setFixedHeight(self._PANEL_TITLE_HEIGHT)
+        self.ai_title.setTextInteractionFlags(
+            Qt.TextInteractionFlag.NoTextInteraction
+        )
+        self.ai_unavailable = QLabel(
+            "AI is unavailable in this build.",
+            self.ai_reserved_shell,
+        )
+        self.ai_unavailable.setObjectName("movix-ai-reserved-unavailable")
+        self.ai_unavailable.setWordWrap(True)
+        self.ai_unavailable.setTextInteractionFlags(
+            Qt.TextInteractionFlag.NoTextInteraction
+        )
+        self.ai_toggle = QToolButton(self.ai_reserved_shell)
+        self.ai_toggle.setObjectName("movix-ai-reserved-toggle")
+        self.ai_toggle.setArrowType(Qt.ArrowType.RightArrow)
+        self.ai_toggle.setAutoRaise(True)
+        self.ai_toggle.setFixedSize(24, 24)
+        self.ai_toggle.setToolTip("Collapse Movix AI reserved shell")
+        self.ai_toggle.clicked.connect(self._toggle_ai_shell)
+        ai_layout = QVBoxLayout(self.ai_reserved_shell)
+        ai_layout.setContentsMargins(4, 4, 4, 4)
+        ai_layout.setSpacing(4)
+        ai_layout.addWidget(self.ai_title)
+        ai_layout.addWidget(self.ai_unavailable)
+        ai_layout.addStretch(1)
+        ai_layout.addWidget(
+            self.ai_toggle,
+            0,
+            Qt.AlignmentFlag.AlignHCenter,
+        )
+        self._configure_ai_motion(self.ai_title)
+        self._configure_ai_motion(self.ai_unavailable)
+
+        program.setObjectName("movix-program-monitor")
+        program.setMinimumWidth(self._PROGRAM_MINIMUM_WIDTH)
+        program.setMinimumHeight(self._UPPER_MINIMUM_HEIGHT)
+        self.program_panel = QWidget(self.upper_splitter)
+        self.program_panel.setObjectName("movix-program-panel")
+        self.program_panel.setMinimumWidth(self._PROGRAM_MINIMUM_WIDTH)
+        self.program_title = self._make_panel_title(
+            "Program Monitor",
+            "movix-program-monitor-title",
+            self.program_panel,
+        )
+        program_layout = QVBoxLayout(self.program_panel)
+        program_layout.setContentsMargins(0, 0, 0, 0)
+        program_layout.setSpacing(0)
+        program_layout.addWidget(self.program_title)
+        program_layout.addWidget(program, 1)
+
+        timeline.setObjectName("movix-timeline")
+        timeline.setMinimumHeight(self._TIMELINE_MINIMUM_HEIGHT)
+        self.timeline_panel = QWidget(self.root_splitter)
+        self.timeline_panel.setObjectName("movix-timeline-panel")
+        self.timeline_title = self._make_panel_title(
+            "Timeline",
+            "movix-timeline-title",
+            self.timeline_panel,
+        )
+        timeline_layout = QVBoxLayout(self.timeline_panel)
+        timeline_layout.setContentsMargins(0, 0, 0, 0)
+        timeline_layout.setSpacing(0)
+        timeline_layout.addWidget(self.timeline_title)
+        timeline_layout.addWidget(timeline, 1)
+
+        self.upper_splitter.addWidget(self.program_panel)
+        self.upper_splitter.addWidget(self.secondary_dock)
+        self.upper_splitter.addWidget(self.ai_reserved_shell)
+        self.root_splitter.addWidget(self.upper_splitter)
+        self.root_splitter.addWidget(self.timeline_panel)
+        self.root_splitter.setCollapsible(0, False)
+        self.root_splitter.setCollapsible(1, False)
+        self.upper_splitter.setCollapsible(0, False)
+        self.upper_splitter.setCollapsible(1, True)
+        self.upper_splitter.setCollapsible(2, False)
+        root_handle = self.root_splitter.handle(1)
+        dock_handle = self.upper_splitter.handle(1)
+        ai_handle = self.upper_splitter.handle(2)
+        self._configure_splitter_handle(root_handle, _ROOT_HANDLE_KIND)
+        self._configure_splitter_handle(dock_handle, _UPPER_HANDLE_KIND)
+        self._configure_splitter_handle(ai_handle, _AI_HANDLE_KIND)
+        self.root_splitter.setMinimumHeight(
+            self._UPPER_MINIMUM_HEIGHT
+            + self._TIMELINE_MINIMUM_HEIGHT
+            + self.root_splitter.handleWidth()
+        )
+        self.root_splitter.setStretchFactor(0, 1)
+        self.root_splitter.setStretchFactor(1, 1)
+        self.upper_splitter.setStretchFactor(0, 1)
+        self.upper_splitter.setStretchFactor(1, 0)
+
+        page_layout = QVBoxLayout(page)
+        page_layout.setContentsMargins(0, 0, 0, 0)
+        page_layout.setSpacing(0)
+        page_layout.addWidget(self.root_splitter)
+        page.installEventFilter(self)
+        self.root_splitter.handle(1).installEventFilter(self)
+        self.upper_splitter.handle(1).installEventFilter(self)
+        self.upper_splitter.handle(2).installEventFilter(self)
+        self.root_splitter.splitterMoved.connect(self._remember_root_ratio)
+        self.upper_splitter.splitterMoved.connect(self._remember_dock_width)
+        self.upper_splitter.splitterMoved.connect(self._remember_ai_width)
+        self._schedule_layout_refresh()
+
+    def _make_panel_title(
+        self,
+        text: str,
+        object_name: str,
+        parent: QWidget,
+    ) -> QLabel:
+        title = QLabel(text, parent)
+        title.setObjectName(object_name)
+        title.setAlignment(Qt.AlignmentFlag.AlignVCenter)
+        title.setFixedHeight(self._PANEL_TITLE_HEIGHT)
+        title.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        title.setTextInteractionFlags(Qt.TextInteractionFlag.NoTextInteraction)
+        return title
+
+    def _configure_splitter_handle(
+        self,
+        handle: QSplitterHandle,
+        kind: str,
+    ) -> None:
+        handle.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        handle.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
+        handle.setObjectName(_WORKSPACE_HANDLE_OBJECT_NAMES[kind])
+        handle.setProperty(_WORKSPACE_HANDLE_HOVER_PROPERTY, "false")
+        self._configure_handle_motion(handle)
+
+    def _configure_handle_motion(self, handle: QSplitterHandle) -> None:
+        effect = QGraphicsOpacityEffect(handle)
+        effect.setOpacity(self._HANDLE_BASE_OPACITY)
+        handle.setGraphicsEffect(effect)
+        animation = QPropertyAnimation(effect, b"opacity", self)
+        animation.setDuration(self._handle_motion_duration())
+        animation.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._handle_motion[handle] = _WorkspaceOpacityMotion(
+            effect=effect,
+            animation=animation,
+        )
+
+    def _configure_dock_motion(self, panel: QWidget) -> None:
+        effect = QGraphicsOpacityEffect(panel)
+        effect.setOpacity(self._DOCK_CONTENT_BASE_OPACITY)
+        panel.setGraphicsEffect(effect)
+        animation = QPropertyAnimation(effect, b"opacity", self)
+        animation.setDuration(self._dock_motion_duration())
+        animation.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._dock_motion[panel] = _WorkspaceOpacityMotion(
+            effect=effect,
+            animation=animation,
+        )
+
+    def _configure_ai_motion(self, panel: QWidget) -> None:
+        effect = QGraphicsOpacityEffect(panel)
+        effect.setOpacity(self._AI_CONTENT_BASE_OPACITY)
+        panel.setGraphicsEffect(effect)
+        animation = QPropertyAnimation(effect, b"opacity", self)
+        animation.setDuration(self._ai_motion_duration())
+        animation.setEasingCurve(QEasingCurve.Type.OutCubic)
+        animation.finished.connect(self._finish_ai_content_motion)
+        self._ai_motion[panel] = _WorkspaceOpacityMotion(
+            effect=effect,
+            animation=animation,
+        )
+
+    def _handle_motion_target(self, handle: QSplitterHandle) -> float:
+        if not handle.isEnabled():
+            return self._HANDLE_BASE_OPACITY
+        is_hovered = (
+            handle.property(_WORKSPACE_HANDLE_HOVER_PROPERTY) == "true"
+        )
+        return (
+            self._HANDLE_ACTIVE_OPACITY
+            if is_hovered
+            else self._HANDLE_BASE_OPACITY
+        )
+
+    @classmethod
+    def _handle_motion_duration(cls) -> int:
+        try:
+            enabled = QApplication.isEffectEnabled(
+                Qt.UIEffect.UI_General
+            )
+        except (RuntimeError, TypeError):
+            enabled = False
+        return cls._HANDLE_MOTION_DURATION_MS if enabled else 0
+
+    @classmethod
+    def _dock_motion_duration(cls) -> int:
+        try:
+            enabled = QApplication.isEffectEnabled(
+                Qt.UIEffect.UI_General
+            )
+        except (RuntimeError, TypeError):
+            enabled = False
+        return cls._DOCK_MOTION_DURATION_MS if enabled else 0
+
+    @classmethod
+    def _ai_motion_duration(cls) -> int:
+        try:
+            enabled = QApplication.isEffectEnabled(
+                Qt.UIEffect.UI_General
+            )
+        except (RuntimeError, TypeError):
+            enabled = False
+        return cls._AI_MOTION_DURATION_MS if enabled else 0
+
+    def _update_handle_motion(
+        self,
+        handle: QSplitterHandle,
+        *,
+        animate: bool = True,
+    ) -> None:
+        motion = self._handle_motion.get(handle)
+        if motion is None:
+            return
+        target = self._handle_motion_target(handle)
+        animation = motion.animation
+        animation.stop()
+        duration = self._handle_motion_duration()
+        animation.setDuration(duration)
+        active_modal = getattr(
+            QApplication,
+            "activeModalWidget",
+            lambda: None,
+        )()
+        if (
+            not animate
+            or self._splitter_drag_active
+            or not handle.isEnabled()
+            or active_modal is not None
+        ):
+            motion.effect.setOpacity(target)
+            return
+        current = motion.effect.opacity()
+        if abs(current - target) < 1e-6:
+            motion.effect.setOpacity(target)
+            return
+        animation.setStartValue(current)
+        animation.setEndValue(target)
+        if duration == 0:
+            motion.effect.setOpacity(target)
+            return
+        animation.start()
+
+    def _stop_and_reset_handle_motion(self) -> None:
+        self._cancel_splitter_drag()
+        for handle in tuple(self._handle_motion):
+            try:
+                self._update_handle_motion(handle, animate=False)
+            except RuntimeError:
+                continue
+        self._stop_and_reset_dock_motion()
+        self._stop_and_reset_ai_motion()
+
+    def _clear_splitter_drag_state(self) -> None:
+        self._splitter_drag_active = False
+        self._splitter_drag_handle = None
+        self._splitter_drag_moved = False
+        self._splitter_drag_start_position = None
+        self._splitter_drag_delta = 0.0
+        self._splitter_drag_start_sizes = None
+
+    @staticmethod
+    def _release_splitter_capture(handle: QSplitterHandle) -> None:
+        try:
+            if QWidget.mouseGrabber() is handle:
+                handle.releaseMouse()
+        except RuntimeError:
+            pass
+
+    def _install_splitter_application_filter(self) -> None:
+        if self._splitter_application_filter_installed:
+            return
+        application = QCoreApplication.instance()
+        if application is None:
+            return
+        application.installEventFilter(self)
+        self._splitter_application_filter_installed = True
+
+    def _remove_splitter_application_filter(self) -> None:
+        if not self._splitter_application_filter_installed:
+            return
+        application = QCoreApplication.instance()
+        if application is not None:
+            application.removeEventFilter(self)
+        self._splitter_application_filter_installed = False
+
+    def _cancel_splitter_drag(self, *, restore: bool = True) -> None:
+        if not self._splitter_drag_active:
+            return
+        handle = self._splitter_drag_handle
+        start_sizes = self._splitter_drag_start_sizes
+        if restore and handle is not None and start_sizes is not None:
+            try:
+                if handle is self.root_splitter.handle(1):
+                    splitter = self.root_splitter
+                elif handle is self.upper_splitter.handle(1) or (
+                    handle is self.upper_splitter.handle(2)
+                ):
+                    splitter = self.upper_splitter
+                else:
+                    splitter = None
+                if splitter is not None:
+                    self._set_splitter_sizes(splitter, list(start_sizes))
+            except RuntimeError:
+                pass
+        if isinstance(handle, QSplitterHandle):
+            self._splitter_cancel_pending_release = True
+            self._release_splitter_capture(handle)
+        self._clear_splitter_drag_state()
+        if isinstance(handle, QSplitterHandle):
+            try:
+                self._update_handle_motion(handle, animate=False)
+            except RuntimeError:
+                pass
+
+    def _stop_and_reset_dock_motion(self) -> None:
+        for motion in tuple(self._dock_motion.values()):
+            try:
+                motion.animation.stop()
+                motion.animation.setDuration(self._dock_motion_duration())
+                motion.effect.setOpacity(self._DOCK_CONTENT_BASE_OPACITY)
+            except RuntimeError:
+                continue
+
+    def _stop_and_reset_ai_motion(self) -> None:
+        self._cancel_ai_geometry_motion()
+        collapsed = self.is_ai_collapsed
+        for panel, motion in tuple(self._ai_motion.items()):
+            try:
+                motion.animation.stop()
+                motion.animation.setDuration(0)
+                motion.effect.setOpacity(
+                    self._AI_CONTENT_START_OPACITY
+                    if collapsed
+                    else self._AI_CONTENT_BASE_OPACITY
+                )
+                panel.setVisible(not collapsed)
+            except RuntimeError:
+                continue
+        self._ai_content_target_expanded = None
+
+    def _start_dock_motion(self, panel: QWidget) -> None:
+        motion = self._dock_motion.get(panel)
+        if motion is None:
+            return
+        animation = motion.animation
+        animation.stop()
+        duration = self._dock_motion_duration()
+        animation.setDuration(duration)
+        motion.effect.setOpacity(self._DOCK_CONTENT_START_OPACITY)
+        if duration == 0:
+            motion.effect.setOpacity(self._DOCK_CONTENT_BASE_OPACITY)
+            return
+        animation.setStartValue(self._DOCK_CONTENT_START_OPACITY)
+        animation.setEndValue(self._DOCK_CONTENT_BASE_OPACITY)
+        animation.start()
+
+    def _start_ai_motion(self, *, expanded: bool, animate: bool = True) -> None:
+        duration = self._ai_motion_duration() if animate else 0
+        self._ai_content_target_expanded = expanded
+        for panel, motion in tuple(self._ai_motion.items()):
+            try:
+                motion.animation.stop()
+                motion.animation.setDuration(duration)
+                panel.setVisible(True)
+                target = (
+                    self._AI_CONTENT_BASE_OPACITY
+                    if expanded
+                    else self._AI_CONTENT_START_OPACITY
+                )
+                current = motion.effect.opacity()
+                if not animate or duration == 0:
+                    motion.effect.setOpacity(target)
+                    panel.setVisible(expanded)
+                    continue
+                motion.animation.setStartValue(current)
+                motion.animation.setEndValue(target)
+                motion.animation.start()
+            except RuntimeError:
+                continue
+
+    def _finish_ai_content_motion(self) -> None:
+        sender = self.sender()
+        panel = next(
+            (
+                panel
+                for panel, motion in self._ai_motion.items()
+                if motion.animation is sender
+            ),
+            None,
+        )
+        if panel is None or self._ai_content_target_expanded is not False:
+            return
+        try:
+            if self.is_ai_collapsed:
+                panel.setVisible(False)
+        except RuntimeError:
+            return
+
+    def _capture_ai_motion_snapshot(self) -> _WorkspaceAIMotionSnapshot:
+        sizes = tuple(self.upper_splitter.sizes())
+        return _WorkspaceAIMotionSnapshot(
+            sizes=sizes,
+            manual_collapsed=self._manual_ai_collapsed,
+            auto_collapsed=self._ai_auto_collapsed,
+            ai_ratio=self._ai_ratio,
+            ai_last_visible_ratio=self._ai_last_visible_ratio,
+            last_visible_width=self._last_visible_ai_width,
+            expanded=not self.is_ai_collapsed,
+        )
+
+    def _restore_ai_motion_snapshot(
+        self,
+        snapshot: _WorkspaceAIMotionSnapshot,
+    ) -> None:
+        self._manual_ai_collapsed = snapshot.manual_collapsed
+        self._ai_auto_collapsed = snapshot.auto_collapsed
+        self._ai_ratio = snapshot.ai_ratio
+        self._ai_last_visible_ratio = snapshot.ai_last_visible_ratio
+        self._last_visible_ai_width = snapshot.last_visible_width
+        if len(snapshot.sizes) == 3:
+            self._set_splitter_sizes(
+                self.upper_splitter,
+                list(snapshot.sizes),
+            )
+        self._set_ai_shell_content(expanded=snapshot.expanded)
+
+    def _start_ai_geometry_motion(
+        self,
+        target_sizes: tuple[int, ...],
+        *,
+        expanded: bool,
+        animate: bool,
+        commit: bool,
+        record_last_visible: bool,
+        snapshot: _WorkspaceAIMotionSnapshot | None = None,
+    ) -> bool:
+        if len(target_sizes) != 3:
+            return False
+        if self._ai_geometry_active:
+            self._cancel_ai_geometry_motion()
+        start_sizes = tuple(self.upper_splitter.sizes())
+        if len(start_sizes) != 3:
+            return False
+
+        duration = self._ai_motion_duration() if animate else 0
+        self._ai_geometry_animation.stop()
+        self._ai_geometry_animation.setDuration(duration)
+        motion_snapshot = snapshot or self._capture_ai_motion_snapshot()
+        self._ai_geometry_active = True
+        self._ai_geometry_snapshot = motion_snapshot
+        self._ai_geometry_target_sizes = target_sizes
+        self._ai_geometry_target_expanded = expanded
+        self._ai_geometry_record_last_visible = record_last_visible
+        self._ai_geometry_commit_pending = commit
+        if expanded and not motion_snapshot.expanded:
+            self._ai_geometry_pending_dock_restore_width = (
+                None
+                if self._manual_dock_collapsed
+                else self._visible_dock_width(
+                    sum(start_sizes),
+                    start_sizes[1],
+                )
+            )
+        else:
+            self._ai_geometry_pending_dock_restore_width = None
+        self._ai_geometry_animation.setStartValue(start_sizes[2])
+        self._ai_geometry_animation.setEndValue(target_sizes[2])
+
+        if duration == 0:
+            self._apply_ai_geometry_animation_value(target_sizes[2])
+            self._finish_ai_geometry_motion()
+        else:
+            self._ai_geometry_animation.start()
+        return True
+
+    def _apply_ai_geometry_animation_value(self, value: object) -> None:
+        if not self._ai_geometry_active:
+            return
+        start_sizes = None
+        snapshot = self._ai_geometry_snapshot
+        target_sizes = self._ai_geometry_target_sizes
+        if snapshot is not None:
+            start_sizes = snapshot.sizes
+        if (
+            target_sizes is None
+            or start_sizes is None
+            or len(start_sizes) != 3
+        ):
+            return
+        try:
+            ai_width = int(round(float(value)))
+        except (TypeError, ValueError):
+            return
+        start_ai_width = start_sizes[2]
+        target_ai_width = target_sizes[2]
+        if target_ai_width == start_ai_width:
+            progress = 1.0
+        else:
+            progress = (ai_width - start_ai_width) / (
+                target_ai_width - start_ai_width
+            )
+        progress = min(max(progress, 0.0), 1.0)
+        dock_width = round(
+            start_sizes[1]
+            + (target_sizes[1] - start_sizes[1]) * progress
+        )
+        available = sum(target_sizes)
+        program_width = available - dock_width - ai_width
+        self._set_splitter_sizes(
+            self.upper_splitter,
+            [program_width, dock_width, ai_width],
+        )
+
+    def _finish_ai_geometry_motion(self) -> None:
+        if not self._ai_geometry_active:
+            return
+        target_sizes = self._ai_geometry_target_sizes
+        if target_sizes is None:
+            self._cancel_ai_geometry_motion()
+            return
+        target_expanded = self._ai_geometry_target_expanded
+        snapshot = self._ai_geometry_snapshot
+        pending_dock_restore_width = (
+            self._ai_geometry_pending_dock_restore_width
+        )
+        self._set_splitter_sizes(self.upper_splitter, list(target_sizes))
+        if target_expanded:
+            sizes = self.upper_splitter.sizes()
+            total = sum(sizes)
+            if len(sizes) == 3 and total > 0:
+                self._last_visible_ai_width = sizes[2]
+                self._ai_ratio = sizes[2] / total
+                if self._ai_geometry_record_last_visible:
+                    self._ai_last_visible_ratio = self._ai_ratio
+            if (
+                snapshot is not None
+                and not snapshot.expanded
+                and pending_dock_restore_width is not None
+                and len(snapshot.sizes) == 3
+                and target_sizes[1] != snapshot.sizes[1]
+            ):
+                self._ai_expansion_dock_restore_width = (
+                    pending_dock_restore_width
+                )
+            elif snapshot is not None and not snapshot.expanded:
+                self._ai_expansion_dock_restore_width = None
+        else:
+            for panel in tuple(self._ai_motion):
+                try:
+                    panel.setVisible(False)
+                except RuntimeError:
+                    continue
+            self._ai_expansion_dock_restore_width = None
+        commit = self._ai_geometry_commit_pending
+        self._ai_geometry_active = False
+        self._ai_geometry_snapshot = None
+        self._ai_geometry_target_sizes = None
+        self._ai_geometry_target_expanded = False
+        self._ai_geometry_record_last_visible = False
+        self._ai_geometry_commit_pending = False
+        self._ai_geometry_pending_dock_restore_width = None
+        if commit:
+            self._commit_ai_preference()
+
+    def _cancel_ai_geometry_motion(self) -> None:
+        if not self._ai_geometry_active:
+            return
+        self._ai_geometry_animation.stop()
+        snapshot = self._ai_geometry_snapshot
+        self._ai_geometry_active = False
+        self._ai_geometry_snapshot = None
+        self._ai_geometry_target_sizes = None
+        self._ai_geometry_target_expanded = False
+        self._ai_geometry_record_last_visible = False
+        self._ai_geometry_commit_pending = False
+        self._ai_geometry_pending_dock_restore_width = None
+        self._ai_geometry_animation.setDuration(0)
+        if snapshot is not None:
+            self._restore_ai_motion_snapshot(snapshot)
+
+    @property
+    def is_dock_collapsed(self) -> bool:
+        sizes = self.upper_splitter.sizes()
+        return len(sizes) == 3 and sizes[1] <= 1
+
+    @property
+    def is_ai_collapsed(self) -> bool:
+        sizes = self.upper_splitter.sizes()
+        return len(sizes) == 3 and sizes[2] <= self._AI_RAIL_WIDTH + 1
+
+    def set_export_visible(self, visible: bool) -> None:
+        self._cancel_splitter_drag()
+        self._stop_and_reset_handle_motion()
+        self._apply_current_size_class()
+        if visible:
+            if self.panel_stack.currentWidget() is not self._export:
+                self._dock_was_collapsed_for_export = self.is_dock_collapsed
+                self._ai_was_collapsed_for_export = self.is_ai_collapsed
+                self._export_open_size_class = self._size_class
+                self._export_ai_open_size_class = self._size_class
+                self._export_last_visible_ratio = self._last_visible_dock_ratio
+                self._export_last_visible_width = self._last_visible_dock_width
+                self._export_dock_ratio = self._dock_ratio
+                self._export_ai_ratio = self._ai_ratio
+                self._export_ai_last_visible_ratio = (
+                    self._ai_last_visible_ratio
+                )
+                self._export_ai_width = self._last_visible_ai_width
+                self.panel_stack.setCurrentWidget(self._export)
+                self.dock_title.setText("Export")
+                self.ai_toggle.setEnabled(False)
+                self._collapse_ai(temporary=True, animate=False)
+                self._expand_dock(temporary=True)
+                self._start_dock_motion(self._export)
+            else:
+                self.ai_toggle.setEnabled(False)
+                self._collapse_ai(temporary=True, animate=False)
+                self._expand_dock(temporary=True)
+            return
+
+        was_export_visible = self.panel_stack.currentWidget() is self._export
+        self.panel_stack.setCurrentWidget(self._program_settings)
+        self.dock_title.setText("Program Settings")
+        self.ai_toggle.setEnabled(True)
+        if not was_export_visible:
+            self._dock_was_collapsed_for_export = False
+            self._ai_was_collapsed_for_export = False
+            self._export_open_size_class = None
+            self._export_ai_open_size_class = None
+            return
+
+        self._restore_export_geometry()
+        self._dock_was_collapsed_for_export = False
+        self._ai_was_collapsed_for_export = False
+        self._export_open_size_class = None
+        self._export_ai_open_size_class = None
+        self._export_last_visible_ratio = None
+        self._export_last_visible_width = None
+        self._export_dock_ratio = None
+        self._export_ai_ratio = None
+        self._export_ai_last_visible_ratio = None
+        self._export_ai_width = None
+        self._start_dock_motion(self._program_settings)
+
+    def collapse_dock(self) -> None:
+        self._ai_expansion_dock_restore_width = None
+        self._manual_dock_collapsed = True
+        self._collapse_dock()
+        self._persist_preferences()
+
+    def expand_dock(self) -> None:
+        self._ai_expansion_dock_restore_width = None
+        self._manual_dock_collapsed = False
+        self._expand_dock(temporary=False)
+        self._persist_preferences()
+
+    def collapse_ai(self) -> None:
+        self._stop_and_reset_ai_motion()
+        snapshot = self._capture_ai_motion_snapshot()
+        self._manual_ai_collapsed = True
+        self._ai_auto_collapsed = False
+        if not self._collapse_ai(
+            temporary=False,
+            animate=True,
+            commit=True,
+            snapshot=snapshot,
+        ):
+            self._restore_ai_motion_snapshot(snapshot)
+
+    def expand_ai(self) -> None:
+        self._stop_and_reset_ai_motion()
+        snapshot = self._capture_ai_motion_snapshot()
+        self._manual_ai_collapsed = False
+        self._ai_auto_collapsed = False
+        if not self._expand_ai(
+            temporary=False,
+            animate=True,
+            commit=True,
+            snapshot=snapshot,
+        ):
+            self._restore_ai_motion_snapshot(snapshot)
+
+    def _toggle_ai_shell(self) -> None:
+        if self.panel_stack.currentWidget() is self._export:
+            return
+        self._layout_refresh_timer.stop()
+        self._apply_current_size_class()
+        self._layout_refresh_timer.stop()
+        if self._ai_geometry_active:
+            self._stop_and_reset_ai_motion()
+            return
+        if self.is_ai_collapsed:
+            self.expand_ai()
+        else:
+            self.collapse_ai()
+
+    def _apply_current_size_class(self) -> None:
+        page_width = self._page.width()
+        root_height = self.root_splitter.height()
+        if page_width <= 0 or root_height <= 0:
+            return
+        size_class = self._size_class_for_width(page_width)
+        geometry = (
+            self.root_splitter.width(),
+            self.root_splitter.height(),
+            self.upper_splitter.width(),
+        )
+        if size_class is self._size_class:
+            if geometry == self._last_layout_geometry:
+                return
+            self._set_root_default(size_class)
+            if self.panel_stack.currentWidget() is self._export:
+                self._collapse_ai(temporary=True, animate=False)
+                self._expand_dock(temporary=True)
+            else:
+                self._apply_same_class_layout_state(size_class)
+            self._last_layout_geometry = geometry
+            return
+        self._size_class = size_class
+        self._set_root_default(size_class)
+        self._apply_automatic_ai_state(size_class)
+        self._apply_dock_layout_state()
+        if self.panel_stack.currentWidget() is self._export:
+            self._collapse_ai(temporary=True, animate=False)
+            self._expand_dock(temporary=True)
+        self._last_layout_geometry = geometry
+
+    def _apply_same_class_layout_state(
+        self,
+        size_class: _WorkspaceSizeClass,
+    ) -> None:
+        if (
+            not self._manual_ai_collapsed
+            and not self._ai_auto_collapsed
+        ):
+            self._expand_ai(temporary=True, animate=False)
+        elif self._ai_auto_collapsed:
+            self._collapse_ai(automatic=True, animate=False)
+        self._apply_dock_layout_state()
+
+    def _apply_dock_layout_state(self) -> None:
+        if self._manual_dock_collapsed:
+            self._collapse_dock()
+        else:
+            self._expand_dock(temporary=True)
+
+    def _apply_automatic_ai_state(
+        self,
+        size_class: _WorkspaceSizeClass,
+    ) -> None:
+        if (
+            size_class is _WorkspaceSizeClass.WIDE
+            and not self._manual_ai_collapsed
+        ):
+            self._ai_auto_collapsed = False
+            self._expand_ai(temporary=True, animate=False)
+            return
+        self._ai_auto_collapsed = (
+            size_class is not _WorkspaceSizeClass.WIDE
+        )
+        self._collapse_ai(automatic=True, animate=False)
+
+    def _set_root_default(self, size_class: _WorkspaceSizeClass) -> None:
+        ratios = {
+            _WorkspaceSizeClass.WIDE: 0.48,
+            _WorkspaceSizeClass.MEDIUM: 0.44,
+            _WorkspaceSizeClass.COMPACT: 0.40,
+        }
+        available = (
+            self.root_splitter.height() - self.root_splitter.handleWidth()
+        )
+        available = max(
+            available,
+            self._UPPER_MINIMUM_HEIGHT + self._TIMELINE_MINIMUM_HEIGHT,
+        )
+        ratio = self._root_user_ratio or self._root_preference_ratio
+        if not self._ratio_fits(
+            available,
+            ratio,
+            self._UPPER_MINIMUM_HEIGHT,
+            self._TIMELINE_MINIMUM_HEIGHT,
+        ):
+            ratio = ratios[size_class]
+        upper = round(available * ratio)
+        upper = max(
+            self._UPPER_MINIMUM_HEIGHT,
+            min(upper, available - self._TIMELINE_MINIMUM_HEIGHT),
+        )
+        self._set_splitter_sizes(
+            self.root_splitter,
+            [upper, available - upper],
+        )
+        sizes = self.root_splitter.sizes()
+        if len(sizes) == 2 and sum(sizes) > 0:
+            actual_ratio = sizes[0] / sum(sizes)
+            self._root_ratio = actual_ratio
+            self._root_last_visible_ratio = actual_ratio
+
+    def _available_upper_width(self) -> int:
+        handle_count = max(0, self.upper_splitter.count() - 1)
+        return max(
+            0,
+            self.upper_splitter.width()
+            - handle_count * self.upper_splitter.handleWidth(),
+        )
+
+    def _remember_dock_width(self, _position: int, _index: int) -> None:
+        if (
+            self._setting_sizes
+            or self.panel_stack.currentWidget() is self._export
+        ):
+            return
+        sizes = self.upper_splitter.sizes()
+        total = sum(sizes)
+        if (
+            len(sizes) == 3
+            and total > 0
+            and sizes[1] >= self._DOCK_MINIMUM_WIDTH
+        ):
+            self._last_visible_dock_width = sizes[1]
+            self._dock_ratio = sizes[1] / total
+            self._last_visible_dock_ratio = self._dock_ratio
+
+    def _remember_ai_width(self, _position: int, _index: int) -> None:
+        if (
+            self._setting_sizes
+            or self.panel_stack.currentWidget() is self._export
+        ):
+            return
+        sizes = self.upper_splitter.sizes()
+        total = sum(sizes)
+        if (
+            len(sizes) == 3
+            and total > 0
+            and sizes[2] >= self._AI_EXPANDED_MINIMUM_WIDTH
+        ):
+            self._last_visible_ai_width = sizes[2]
+            self._ai_ratio = sizes[2] / total
+            self._ai_last_visible_ratio = self._ai_ratio
+
+    def _remember_root_ratio(self, _position: int, _index: int) -> None:
+        if self._setting_sizes:
+            return
+        sizes = self.root_splitter.sizes()
+        total = sum(sizes)
+        if (
+            len(sizes) == 2
+            and total > 0
+            and sizes[0] >= self._UPPER_MINIMUM_HEIGHT
+            and sizes[1] >= self._TIMELINE_MINIMUM_HEIGHT
+        ):
+            self._root_ratio = sizes[0] / total
+            self._root_last_visible_ratio = self._root_ratio
+            self._root_user_ratio = self._root_ratio
+
+    def _collapse_dock(self) -> None:
+        available = self._available_upper_width()
+        if available <= 0:
+            return
+        ai_width = self._current_ai_width()
+        ai_width = min(
+            max(ai_width, self._AI_RAIL_WIDTH),
+            self._AI_EXPANDED_MAXIMUM_WIDTH,
+        )
+        program_width = available - ai_width
+        if program_width < self._PROGRAM_MINIMUM_WIDTH:
+            ai_width = self._AI_RAIL_WIDTH
+            program_width = available - ai_width
+        self._set_splitter_sizes(
+            self.upper_splitter,
+            [max(program_width, self._PROGRAM_MINIMUM_WIDTH), 0, ai_width],
+        )
+
+    def _visible_dock_width(self, available: int, current_width: int) -> int:
+        """Return the last known visible Dock width for this geometry."""
+
+        if current_width >= self._DOCK_MINIMUM_WIDTH:
+            return current_width
+        ratio = self._last_visible_dock_ratio or self._dock_ratio
+        if ratio is not None:
+            return round(available * ratio)
+        return self._last_visible_dock_width
+
+    def _expand_dock(self, *, temporary: bool) -> None:
+        sizes = self._expanded_dock_sizes()
+        if sizes is None:
+            return
+        self._set_splitter_sizes(self.upper_splitter, list(sizes))
+        sizes = self.upper_splitter.sizes()
+        total = sum(sizes)
+        if (
+            len(sizes) == 3
+            and total > 0
+            and sizes[1] >= self._DOCK_MINIMUM_WIDTH
+        ):
+            actual_ratio = sizes[1] / total
+            self._dock_ratio = actual_ratio
+            if not temporary:
+                self._last_visible_dock_ratio = actual_ratio
+                self._last_visible_dock_width = sizes[1]
+
+    def _expanded_dock_sizes(self) -> tuple[int, int, int] | None:
+        available = self._available_upper_width()
+        ai_width = self._current_ai_width()
+        maximum_dock_width = (
+            available - self._PROGRAM_MINIMUM_WIDTH - ai_width
+        )
+        if maximum_dock_width < self._DOCK_MINIMUM_WIDTH:
+            return None
+        ratio = (
+            self._last_visible_dock_ratio
+            or self._dock_ratio
+            or self._default_dock_ratio()
+        )
+        if not self._ratio_fits_width(
+            ratio,
+            available,
+            self._DOCK_MINIMUM_WIDTH,
+            maximum_dock_width,
+        ):
+            ratio = self._default_dock_ratio()
+        dock_width = round(available * ratio)
+        dock_width = min(
+            max(dock_width, self._DOCK_MINIMUM_WIDTH),
+            maximum_dock_width,
+        )
+        return available - dock_width - ai_width, dock_width, ai_width
+
+    def _collapse_ai(
+        self,
+        *,
+        automatic: bool = False,
+        temporary: bool = False,
+        animate: bool = False,
+        commit: bool = False,
+        snapshot: _WorkspaceAIMotionSnapshot | None = None,
+    ) -> bool:
+        available = self._available_upper_width()
+        if available <= 0:
+            return False
+        sizes = self.upper_splitter.sizes()
+        dock_width = (
+            sizes[1]
+            if len(sizes) == 3
+            else self._DOCK_MINIMUM_WIDTH
+        )
+        if self._manual_dock_collapsed:
+            dock_width = 0
+        elif self._ai_expansion_dock_restore_width is not None:
+            dock_width = self._ai_expansion_dock_restore_width
+        else:
+            dock_width = self._visible_dock_width(available, dock_width)
+        maximum_dock_width = (
+            available - self._PROGRAM_MINIMUM_WIDTH - self._AI_RAIL_WIDTH
+        )
+        if not self._manual_dock_collapsed:
+            if maximum_dock_width < self._DOCK_MINIMUM_WIDTH:
+                return False
+            dock_width = min(
+                max(dock_width, self._DOCK_MINIMUM_WIDTH),
+                maximum_dock_width,
+            )
+        else:
+            dock_width = min(max(dock_width, 0), maximum_dock_width)
+        program_width = available - dock_width - self._AI_RAIL_WIDTH
+        if program_width < self._PROGRAM_MINIMUM_WIDTH:
+            return False
+        target_sizes = (program_width, dock_width, self._AI_RAIL_WIDTH)
+        self._set_ai_shell_content(expanded=False)
+        if automatic:
+            self._ai_auto_collapsed = (
+                self._size_class is not _WorkspaceSizeClass.WIDE
+            )
+        started = self._start_ai_geometry_motion(
+            target_sizes,
+            expanded=False,
+            animate=animate and not temporary,
+            commit=commit,
+            record_last_visible=False,
+            snapshot=snapshot,
+        )
+        if not started:
+            return False
+        self._start_ai_motion(
+            expanded=False,
+            animate=animate and not temporary,
+        )
+        return True
+
+    def _expand_ai(
+        self,
+        *,
+        temporary: bool,
+        animate: bool = False,
+        commit: bool = False,
+        snapshot: _WorkspaceAIMotionSnapshot | None = None,
+    ) -> bool:
+        available = self._available_upper_width()
+        if available <= 0:
+            return False
+        sizes = self.upper_splitter.sizes()
+        current_dock_width = sizes[1] if len(sizes) == 3 else 0
+        if self._manual_dock_collapsed:
+            dock_width = 0
+            minimum_dock_width = 0
+        else:
+            dock_width = self._visible_dock_width(
+                available,
+                current_dock_width,
+            )
+            minimum_dock_width = self._DOCK_MINIMUM_WIDTH
+        maximum_ai_with_visible_dock = (
+            available - self._PROGRAM_MINIMUM_WIDTH - minimum_dock_width
+        )
+        if maximum_ai_with_visible_dock < self._AI_EXPANDED_MINIMUM_WIDTH:
+            return False
+        ratio = (
+            self._ai_last_visible_ratio
+            or self._ai_ratio
+            or self._default_ai_ratio()
+        )
+        ai_width = min(
+            max(round(available * ratio), self._AI_EXPANDED_MINIMUM_WIDTH),
+            self._AI_EXPANDED_MAXIMUM_WIDTH,
+            maximum_ai_with_visible_dock,
+        )
+        maximum_dock_width = available - self._PROGRAM_MINIMUM_WIDTH - ai_width
+        if self._manual_dock_collapsed:
+            dock_width = 0
+        else:
+            if maximum_dock_width < self._DOCK_MINIMUM_WIDTH:
+                return False
+            dock_width = min(
+                max(dock_width, self._DOCK_MINIMUM_WIDTH),
+                maximum_dock_width,
+            )
+        program_width = available - dock_width - ai_width
+        if program_width < self._PROGRAM_MINIMUM_WIDTH:
+            return False
+        target_sizes = (program_width, dock_width, ai_width)
+        self._set_ai_shell_content(expanded=True)
+        started = self._start_ai_geometry_motion(
+            target_sizes,
+            expanded=True,
+            animate=animate and not temporary,
+            commit=commit,
+            record_last_visible=not temporary,
+            snapshot=snapshot,
+        )
+        if not started:
+            return False
+        self._start_ai_motion(
+            expanded=True,
+            animate=animate and not temporary,
+        )
+        return True
+
+    def _set_ai_shell_content(self, *, expanded: bool) -> None:
+        self.ai_toggle.setArrowType(
+            Qt.ArrowType.RightArrow if expanded else Qt.ArrowType.LeftArrow
+        )
+        self.ai_toggle.setToolTip(
+            "Collapse Movix AI reserved shell"
+            if expanded
+            else "Expand Movix AI reserved shell"
+        )
+
+    def _current_ai_width(self) -> int:
+        sizes = self.upper_splitter.sizes()
+        if len(sizes) != 3:
+            return self._AI_RAIL_WIDTH
+        return min(
+            max(sizes[2], self._AI_RAIL_WIDTH),
+            self._AI_EXPANDED_MAXIMUM_WIDTH,
+        )
+
+    def _default_dock_ratio(self) -> float:
+        available = max(self._available_upper_width(), 1)
+        return min(
+            max(self._DEFAULT_DOCK_WIDTH / available, 0.05),
+            0.8,
+        )
+
+    def _default_ai_ratio(self) -> float:
+        available = max(self._available_upper_width(), 1)
+        return min(
+            max(self._AI_DEFAULT_WIDTH / available, 0.05),
+            0.5,
+        )
+
+    @staticmethod
+    def _ratio_fits_width(
+        ratio: float | None,
+        available: int,
+        minimum: int,
+        maximum: int,
+    ) -> bool:
+        if ratio is None or maximum < minimum or available <= 0:
+            return False
+        width = available * ratio
+        return minimum <= width <= maximum
+
+    def _restore_export_geometry(self) -> None:
+        if self._export_last_visible_ratio is not None:
+            self._last_visible_dock_ratio = self._export_last_visible_ratio
+        if self._export_last_visible_width is not None:
+            self._last_visible_dock_width = self._export_last_visible_width
+        if self._export_dock_ratio is not None:
+            self._dock_ratio = self._export_dock_ratio
+        if self._export_ai_ratio is not None:
+            self._ai_ratio = self._export_ai_ratio
+        if self._export_ai_last_visible_ratio is not None:
+            self._ai_last_visible_ratio = self._export_ai_last_visible_ratio
+        if self._export_ai_width is not None:
+            self._last_visible_ai_width = self._export_ai_width
+
+        if self._size_class is not None:
+            self._apply_automatic_ai_state(self._size_class)
+        elif self._ai_was_collapsed_for_export:
+            self._collapse_ai(temporary=True, animate=False)
+        else:
+            self._expand_ai(temporary=True, animate=False)
+        if self._dock_was_collapsed_for_export:
+            self._collapse_dock()
+        else:
+            self._expand_dock(temporary=True)
+
+    def _persist_preferences(self) -> None:
+        if self.panel_stack.currentWidget() is self._export:
+            return
+        if self._root_ratio is None:
+            return
+        dock_ratio = self._dock_ratio or self._default_dock_ratio()
+        dock_last_visible_ratio = (
+            self._last_visible_dock_ratio or dock_ratio
+        )
+        if self._persisted_ai_ratio is None:
+            ai_ratio = (
+                self._ai_last_visible_ratio
+                or self._ai_ratio
+                or self._default_ai_ratio()
+            )
+            ai_last_visible_ratio = self._ai_last_visible_ratio or ai_ratio
+            ai_manual_collapsed = self._manual_ai_collapsed
+        else:
+            ai_ratio = self._persisted_ai_ratio
+            ai_last_visible_ratio = (
+                self._persisted_ai_last_visible_ratio or ai_ratio
+            )
+            ai_manual_collapsed = bool(self._persisted_ai_manual_collapsed)
+        record = _WorkspaceLayoutPreferenceRecord(
+            version=2,
+            root_ratio=self._root_ratio,
+            root_last_visible_ratio=(
+                self._root_last_visible_ratio or self._root_ratio
+            ),
+            dock_ratio=dock_ratio,
+            dock_manual_collapsed=self._manual_dock_collapsed,
+            dock_last_visible_ratio=dock_last_visible_ratio,
+            ai_ratio=ai_ratio,
+            ai_manual_collapsed=ai_manual_collapsed,
+            ai_last_visible_ratio=ai_last_visible_ratio,
+        )
+        self._preferences.write(record)
+
+    def _commit_ai_preference(self) -> None:
+        if self.panel_stack.currentWidget() is self._export:
+            return
+        ratio = (
+            self._ai_last_visible_ratio
+            or self._ai_ratio
+            or self._default_ai_ratio()
+        )
+        self._persisted_ai_ratio = ratio
+        self._persisted_ai_last_visible_ratio = (
+            self._ai_last_visible_ratio or ratio
+        )
+        self._persisted_ai_manual_collapsed = self._manual_ai_collapsed
+        self._persist_preferences()
+
+    def _finish_upper_splitter_drag(self, *, changed: bool) -> None:
+        """Persist manual state derived from a completed Upper drag."""
+
+        if not changed or self.panel_stack.currentWidget() is self._export:
+            return
+        self._ai_expansion_dock_restore_width = None
+        sizes = self.upper_splitter.sizes()
+        if len(sizes) != 3:
+            return
+        dock_size = sizes[1]
+        if dock_size <= 1:
+            self._manual_dock_collapsed = True
+            return
+        if dock_size < self._DOCK_MINIMUM_WIDTH:
+            return
+        self._manual_dock_collapsed = False
+        self._remember_dock_width(0, 1)
+
+    def _finish_ai_splitter_drag(self, *, changed: bool) -> None:
+        """Persist AI state only after a completed Upper AI drag."""
+
+        if not changed or self.panel_stack.currentWidget() is self._export:
+            return
+        sizes = self.upper_splitter.sizes()
+        if len(sizes) != 3:
+            return
+        ai_size = sizes[2]
+        if ai_size < self._AI_EXPANDED_MINIMUM_WIDTH:
+            self._manual_ai_collapsed = True
+            self._collapse_ai(temporary=False, animate=False)
+        else:
+            self._manual_ai_collapsed = False
+            self._remember_ai_width(0, 2)
+            self._set_ai_shell_content(expanded=True)
+            self._start_ai_motion(expanded=True, animate=False)
+        self._commit_ai_preference()
+
+    @classmethod
+    def _project_dock_width(cls, width: int, maximum: int) -> int:
+        if maximum < cls._DOCK_MINIMUM_WIDTH:
+            return 0
+        if width < cls._DOCK_MINIMUM_WIDTH:
+            midpoint = cls._DOCK_MINIMUM_WIDTH / 2
+            return (
+                0
+                if width < midpoint
+                else cls._DOCK_MINIMUM_WIDTH
+            )
+        return min(width, maximum)
+
+    @classmethod
+    def _project_ai_width(cls, width: int, maximum: int) -> int:
+        maximum = min(maximum, cls._AI_EXPANDED_MAXIMUM_WIDTH)
+        if maximum < cls._AI_EXPANDED_MINIMUM_WIDTH:
+            return cls._AI_RAIL_WIDTH
+        if width < cls._AI_EXPANDED_MINIMUM_WIDTH:
+            midpoint = (
+                cls._AI_RAIL_WIDTH + cls._AI_EXPANDED_MINIMUM_WIDTH
+            ) / 2
+            return (
+                cls._AI_RAIL_WIDTH
+                if width < midpoint
+                else cls._AI_EXPANDED_MINIMUM_WIDTH
+            )
+        return min(max(width, cls._AI_EXPANDED_MINIMUM_WIDTH), maximum)
+
+    def _project_upper_drag_sizes(
+        self,
+        handle: QSplitterHandle,
+    ) -> tuple[int, int, int] | None:
+        start_sizes = self._splitter_drag_start_sizes
+        if start_sizes is None or len(start_sizes) != 3:
+            return None
+        available = self._available_upper_width()
+        delta = round(self._splitter_drag_delta)
+        if available <= 0:
+            return None
+        if handle is self.upper_splitter.handle(1):
+            desired_dock_width = start_sizes[1] - delta
+            desired_ai_width = start_sizes[2]
+        elif handle is self.upper_splitter.handle(2):
+            desired_dock_width = start_sizes[1] + delta
+            desired_ai_width = start_sizes[2] - delta
+        else:
+            return None
+
+        if handle is self.upper_splitter.handle(1):
+            ai_width = self._project_ai_width(
+                start_sizes[2],
+                available - self._PROGRAM_MINIMUM_WIDTH,
+            )
+            dock_width = self._project_dock_width(
+                desired_dock_width,
+                available - self._PROGRAM_MINIMUM_WIDTH - ai_width,
+            )
+        elif self._manual_dock_collapsed:
+            ai_width = self._project_ai_width(
+                desired_ai_width,
+                available - self._PROGRAM_MINIMUM_WIDTH,
+            )
+            dock_width = self._project_dock_width(
+                desired_dock_width,
+                available - self._PROGRAM_MINIMUM_WIDTH - ai_width,
+            )
+        else:
+            ai_width = self._project_ai_width(
+                desired_ai_width,
+                available
+                - self._PROGRAM_MINIMUM_WIDTH
+                - self._DOCK_MINIMUM_WIDTH,
+            )
+            maximum_dock_width = (
+                available - self._PROGRAM_MINIMUM_WIDTH - ai_width
+            )
+            if maximum_dock_width < self._DOCK_MINIMUM_WIDTH:
+                return None
+            dock_width = min(
+                max(desired_dock_width, self._DOCK_MINIMUM_WIDTH),
+                maximum_dock_width,
+            )
+
+        program_width = available - dock_width - ai_width
+        if program_width < self._PROGRAM_MINIMUM_WIDTH:
+            ai_width = self._AI_RAIL_WIDTH
+            maximum_dock_width = (
+                available - self._PROGRAM_MINIMUM_WIDTH - ai_width
+            )
+            if (
+                self._manual_dock_collapsed
+                or handle is self.upper_splitter.handle(1)
+            ):
+                dock_width = self._project_dock_width(
+                    desired_dock_width,
+                    maximum_dock_width,
+                )
+            else:
+                if maximum_dock_width < self._DOCK_MINIMUM_WIDTH:
+                    return None
+                dock_width = min(
+                    max(desired_dock_width, self._DOCK_MINIMUM_WIDTH),
+                    maximum_dock_width,
+                )
+            program_width = available - dock_width - ai_width
+        if program_width < self._PROGRAM_MINIMUM_WIDTH:
+            return None
+        return program_width, dock_width, ai_width
+
+    def _apply_user_upper_drag(self, handle: QSplitterHandle) -> None:
+        projected = self._project_upper_drag_sizes(handle)
+        if projected is None:
+            return
+        if tuple(self.upper_splitter.sizes()) != projected:
+            self._set_splitter_sizes(
+                self.upper_splitter,
+                list(projected),
+            )
+
+    def _project_root_drag_sizes(self) -> tuple[int, int] | None:
+        start_sizes = self._splitter_drag_start_sizes
+        if start_sizes is None or len(start_sizes) != 2:
+            return None
+        available = sum(start_sizes)
+        upper_minimum = max(
+            self._UPPER_MINIMUM_HEIGHT,
+            self.root_splitter.widget(0).minimumHeight(),
+            self.root_splitter.widget(0).minimumSizeHint().height(),
+        )
+        timeline_minimum = max(
+            self._TIMELINE_MINIMUM_HEIGHT,
+            self.root_splitter.widget(1).minimumHeight(),
+            self.root_splitter.widget(1).minimumSizeHint().height(),
+        )
+        if available <= upper_minimum + timeline_minimum:
+            return None
+        upper = round(start_sizes[0] + self._splitter_drag_delta)
+        upper = min(
+            max(upper, upper_minimum),
+            available - timeline_minimum,
+        )
+        return upper, available - upper
+
+    def _apply_user_root_drag(self) -> None:
+        projected = self._project_root_drag_sizes()
+        if projected is None:
+            return
+        if tuple(self.root_splitter.sizes()) != projected:
+            self._set_splitter_sizes(
+                self.root_splitter,
+                list(projected),
+            )
+
+    def _set_splitter_sizes(
+        self,
+        splitter: QSplitter,
+        sizes: list[int],
+    ) -> None:
+        self._setting_sizes += 1
+        try:
+            splitter.setSizes(sizes)
+        finally:
+            self._setting_sizes -= 1
+
+    def _schedule_layout_refresh(self) -> None:
+        if not self._splitter_drag_active:
+            self._layout_refresh_timer.start(0)
+
+    @staticmethod
+    def _ratio_fits(
+        available: int,
+        ratio: float | None,
+        first_minimum: int,
+        second_minimum: int,
+    ) -> bool:
+        if ratio is None or available <= first_minimum + second_minimum:
+            return False
+        return (
+            available * ratio >= first_minimum
+            and available * (1.0 - ratio) >= second_minimum
+        )
+
+    @classmethod
+    def _dock_ratio_fits(
+        cls,
+        available: int,
+        ratio: float | None,
+        program_minimum: int,
+        dock_minimum: int,
+    ) -> bool:
+        if ratio is None:
+            return False
+        return cls._ratio_fits(
+            available,
+            1.0 - ratio,
+            program_minimum,
+            dock_minimum,
+        )
+
+    @staticmethod
+    def _size_class_for_width(width: int) -> _WorkspaceSizeClass:
+        if width >= 1_600:
+            return _WorkspaceSizeClass.WIDE
+        if width >= 1_152:
+            return _WorkspaceSizeClass.MEDIUM
+        return _WorkspaceSizeClass.COMPACT
+
+    def _set_handle_visual_property(
+        self,
+        handle: QSplitterHandle,
+        property_name: str,
+        enabled: bool,
+    ) -> None:
+        handle.setProperty(property_name, "true" if enabled else "false")
+        style = handle.style()
+        style.unpolish(handle)
+        style.polish(handle)
+        handle.update()
+        self._update_handle_motion(handle)
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        root_handle = self.root_splitter.handle(1)
+        dock_handle = self.upper_splitter.handle(1)
+        ai_handle = self.upper_splitter.handle(2)
+        is_handle = (
+            watched is root_handle
+            or watched is dock_handle
+            or watched is ai_handle
+        )
+        if self._splitter_cancel_pending_release:
+            if event.type() is QEvent.Type.MouseMove:
+                if not event.buttons() & Qt.MouseButton.LeftButton:
+                    self._splitter_cancel_pending_release = False
+                    self._remove_splitter_application_filter()
+                    return False
+                return True
+            if (
+                event.type() is QEvent.Type.MouseButtonRelease
+                and event.button() == Qt.MouseButton.LeftButton
+            ):
+                self._splitter_cancel_pending_release = False
+                self._remove_splitter_application_filter()
+                return True
+            if (
+                is_handle
+                and event.type() is QEvent.Type.MouseButtonPress
+                and event.button() == Qt.MouseButton.LeftButton
+            ):
+                self._splitter_cancel_pending_release = False
+        if watched is self._page and event.type() is QEvent.Type.Show:
+            if not self._page_has_been_shown:
+                self._page_has_been_shown = True
+                self._last_layout_geometry = None
+                self._apply_current_size_class()
+        elif (
+            self._splitter_drag_active
+            and event.type() is QEvent.Type.ShortcutOverride
+            and event.key() == Qt.Key.Key_Escape
+        ):
+            event.accept()
+            return True
+        elif (
+            self._splitter_drag_active
+            and event.type() is QEvent.Type.KeyPress
+            and event.key() == Qt.Key.Key_Escape
+        ):
+            self._cancel_splitter_drag()
+            return True
+        elif (
+            self._splitter_drag_active
+            and event.type()
+            in {
+                QEvent.Type.Close,
+                QEvent.Type.Destroy,
+                QEvent.Type.Hide,
+                QEvent.Type.WindowDeactivate,
+            }
+            and (
+                watched is self._page
+                or is_handle
+                or watched is self._page.window()
+            )
+        ):
+            self._cancel_splitter_drag()
+        elif (
+            is_handle
+            and event.type() is QEvent.Type.MouseButtonPress
+            and event.button() == Qt.MouseButton.LeftButton
+        ):
+            self._cancel_splitter_drag()
+            self._stop_and_reset_handle_motion()
+            self._splitter_cancel_pending_release = False
+            self._splitter_drag_active = True
+            self._splitter_drag_handle = watched
+            self._splitter_drag_moved = False
+            self._splitter_drag_start_sizes = tuple(
+                self.root_splitter.sizes()
+                if watched is root_handle
+                else self.upper_splitter.sizes()
+            )
+            position = event.globalPosition()
+            self._splitter_drag_start_position = (
+                float(position.y())
+                if watched is root_handle
+                else float(position.x())
+            )
+            self._splitter_drag_delta = 0.0
+            self._layout_refresh_timer.stop()
+            if isinstance(watched, QSplitterHandle):
+                self._install_splitter_application_filter()
+                watched.grabMouse()
+            return True
+        elif (
+            self._splitter_drag_active
+            and event.type() is QEvent.Type.MouseMove
+        ):
+            handle = self._splitter_drag_handle
+            if not isinstance(handle, QSplitterHandle):
+                self._cancel_splitter_drag()
+                return True
+            self._splitter_drag_moved = True
+            if self._splitter_drag_start_position is not None:
+                position = event.globalPosition()
+                current_position = (
+                    float(position.y())
+                    if handle is root_handle
+                    else float(position.x())
+                )
+                self._splitter_drag_delta = (
+                    current_position - self._splitter_drag_start_position
+                )
+            if handle is root_handle:
+                self._apply_user_root_drag()
+            else:
+                self._apply_user_upper_drag(handle)
+            return True
+        elif (
+            self._splitter_drag_active
+            and event.type() is QEvent.Type.MouseButtonRelease
+            and event.button() == Qt.MouseButton.LeftButton
+        ):
+            handle = self._splitter_drag_handle
+            if not isinstance(handle, QSplitterHandle):
+                self._cancel_splitter_drag()
+                return True
+            if self._splitter_drag_start_position is not None:
+                position = event.globalPosition()
+                current_position = (
+                    float(position.y())
+                    if handle is root_handle
+                    else float(position.x())
+                )
+                self._splitter_drag_delta = (
+                    current_position - self._splitter_drag_start_position
+                )
+                if abs(self._splitter_drag_delta) > 0.0:
+                    self._splitter_drag_moved = True
+            was_user_drag = self._splitter_drag_moved
+            start_sizes = self._splitter_drag_start_sizes
+            if was_user_drag and handle is root_handle:
+                self._apply_user_root_drag()
+            elif was_user_drag:
+                self._apply_user_upper_drag(handle)
+            current_sizes = tuple(
+                self.root_splitter.sizes()
+                if handle is root_handle
+                else self.upper_splitter.sizes()
+            )
+            changed = (
+                was_user_drag
+                and start_sizes is not None
+                and current_sizes != start_sizes
+            )
+            self._splitter_drag_active = False
+            if was_user_drag and handle is dock_handle:
+                self._finish_upper_splitter_drag(changed=changed)
+            elif was_user_drag and handle is ai_handle:
+                self._finish_ai_splitter_drag(changed=changed)
+            if was_user_drag and handle is root_handle and changed:
+                self._remember_root_ratio(0, 1)
+            self._release_splitter_capture(handle)
+            self._remove_splitter_application_filter()
+            self._clear_splitter_drag_state()
+            self._update_handle_motion(handle, animate=False)
+            if was_user_drag and handle is not ai_handle and changed:
+                self._persist_preferences()
+            return True
+        elif watched is self._page and event.type() is QEvent.Type.Resize:
+            self._cancel_splitter_drag()
+            self._stop_and_reset_handle_motion()
+            self._schedule_layout_refresh()
+        elif is_handle:
+            if not isinstance(watched, QSplitterHandle):
+                return False
+            if event.type() is QEvent.Type.Enter:
+                self._set_handle_visual_property(
+                    watched,
+                    _WORKSPACE_HANDLE_HOVER_PROPERTY,
+                    True,
+                )
+            elif event.type() is QEvent.Type.Leave:
+                self._set_handle_visual_property(
+                    watched,
+                    _WORKSPACE_HANDLE_HOVER_PROPERTY,
+                    False,
+                )
+        return False

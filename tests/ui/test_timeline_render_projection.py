@@ -18,7 +18,6 @@ from movix.ui.viewmodel._timeline_render_projection import (
     _TimelineDragOverlayVisual,
     _TimelineSelectionVisual,
     _TimelineSelectionVisualClip,
-    _TimelineSelectionVisualPair,
     _TimelineViewportPayload,
     _TimelineViewportVisual,
 )
@@ -31,6 +30,44 @@ def _linked_view_model() -> TimelineViewModel:
     return TimelineViewModel.from_timeline(
         scenario.editor.timeline,
         edit_rate=scenario.project.sequence.program_settings.edit_rate,
+    )
+
+
+def _non_adjacent_linked_view_model() -> TimelineViewModel:
+    view_model = _linked_view_model()
+    video_track, audio_track = view_model.tracks
+    moved_audio_track = replace(
+        audio_track,
+        index=2,
+        y=Fraction(168, 1),
+    )
+    middle_track = TrackView(
+        id="track-s1",
+        name="S1",
+        kind=TrackKind.SUBTITLE,
+        index=1,
+        y=Fraction(100, 1),
+        height=audio_track.height,
+    )
+    moved_audio_clip = replace(
+        next(
+            clip
+            for clip in view_model.clips
+            if clip.track_kind is TrackKind.AUDIO
+        ),
+        track_index=2,
+        y=Fraction(168, 1),
+    )
+    return replace(
+        view_model,
+        tracks=(video_track, middle_track, moved_audio_track),
+        clips=tuple(
+            moved_audio_clip
+            if clip.id == moved_audio_clip.id
+            else clip
+            for clip in view_model.clips
+        ),
+        content_height=Fraction(232, 1),
     )
 
 
@@ -110,7 +147,7 @@ def test_render_snapshot_is_immutable_leaf_only_and_has_no_domain_leaks() -> Non
     with pytest.raises(FrozenInstanceError):
         snapshot.clips[0].label = "changed"
     with pytest.raises(FrozenInstanceError):
-        snapshot.pairs[0].pairing_cue = "changed"
+        snapshot.cards[0].label = "changed"
 
     expected_fields = {
         "_PixelGeometry": {"x", "y", "width", "height"},
@@ -144,19 +181,20 @@ def test_render_snapshot_is_immutable_leaf_only_and_has_no_domain_leaks() -> Non
             "visual_kind",
             "theme_token",
             "visual_key",
-            "linked_pair_key",
+            "linked_card_key",
             "member_role",
             "z_order",
         },
-        "_TimelineRenderPair": {
+        "_TimelineRenderCard": {
             "geometry",
-            "video_geometry",
-            "audio_geometry",
+            "label",
+            "theme_token",
             "visual_key",
-            "video_visual_key",
-            "audio_visual_key",
-            "is_adjacent",
-            "pairing_cue",
+            "primary_visual_key",
+            "primary_role",
+            "companion_visual_key",
+            "companion_role",
+            "member_visual_keys",
             "z_order",
         },
         "_TimelineResourceVisual": {
@@ -181,12 +219,11 @@ def test_render_snapshot_is_immutable_leaf_only_and_has_no_domain_leaks() -> Non
             "tracks",
             "ticks",
             "clips",
-            "pairs",
+            "cards",
             "resource_visuals",
         },
         "_TimelineSelectionVisualClip": {"visual_key", "tokens"},
-        "_TimelineSelectionVisualPair": {"pair_visual_key", "tokens"},
-        "_TimelineSelectionVisual": {"clips", "pairs"},
+        "_TimelineSelectionVisual": {"clips"},
         "_TimelineDragOverlayVisual": {
             "visual_key",
             "geometry",
@@ -444,10 +481,10 @@ def test_projection_keys_are_unique_stable_and_resolve_exactly() -> None:
     ]
     assert len(keys) == len(set(keys))
     assert not any(clip_id in keys for clip_id in ("clip-video-left", "clip-audio-left"))
-    assert not any("link-left" in pair_key for pair_key in (
-        clip.linked_pair_key
+    assert not any("link-left" in card_key for card_key in (
+        clip.linked_card_key
         for clip in snapshot.clips
-        if clip.linked_pair_key is not None
+        if clip.linked_card_key is not None
     ))
 
     for rendered_clip, source_clip in zip(snapshot.clips, view_model.clips):
@@ -463,7 +500,7 @@ def test_projection_keys_are_unique_stable_and_resolve_exactly() -> None:
     assert second.snapshot == snapshot
 
 
-def test_linked_projection_only_adds_opaque_pair_state() -> None:
+def test_linked_projection_projects_one_video_card_and_keeps_two_clip_resources() -> None:
     view_model = _linked_view_model()
     linked = _TimelineRenderProjection(view_model).snapshot
     unlinked_view_model = replace(
@@ -491,42 +528,26 @@ def test_linked_projection_only_adds_opaque_pair_state() -> None:
     assert [clip.visual_kind for clip in linked.clips] == [
         clip.visual_kind for clip in unlinked.clips
     ]
-    assert len(
-        {
-            clip.linked_pair_key
-            for clip in linked.clips
-            if clip.linked_pair_key is not None
-        }
-    ) == 1
+    assert len({clip.linked_card_key for clip in linked.clips if clip.linked_card_key}) == 1
     assert {clip.member_role for clip in linked.clips} == {"video", "audio"}
-    assert all(clip.linked_pair_key is None for clip in unlinked.clips)
+    assert all(clip.linked_card_key is None for clip in unlinked.clips)
     assert all(clip.member_role == "none" for clip in unlinked.clips)
-    assert linked_by_key["clip-00000000"].linked_pair_key == linked_by_key[
+    assert linked_by_key["clip-00000000"].linked_card_key == linked_by_key[
         "clip-00000001"
-    ].linked_pair_key
-    assert unlinked_by_key["clip-00000000"].linked_pair_key is None
-    assert len(linked.pairs) == 1
-    pair = linked.pairs[0]
-    assert pair.visual_key == linked_by_key["clip-00000000"].linked_pair_key
-    assert pair.video_visual_key == "clip-00000000"
-    assert pair.audio_visual_key == "clip-00000001"
-    assert pair.video_geometry == linked_by_key["clip-00000000"].geometry
-    assert pair.audio_geometry == linked_by_key["clip-00000001"].geometry
-    assert pair.geometry.x == min(
-        pair.video_geometry.x,
-        pair.audio_geometry.x,
-    )
-    assert pair.geometry.y == min(
-        pair.video_geometry.y,
-        pair.audio_geometry.y,
-    )
-    assert pair.is_adjacent is True
-    assert pair.pairing_cue == "combined_frame"
+    ].linked_card_key
+    assert unlinked_by_key["clip-00000000"].linked_card_key is None
+    assert len(linked.cards) == 1
+    card = linked.cards[0]
+    assert card.visual_key == "clip-00000000"
+    assert card.primary_visual_key == "clip-00000000"
+    assert card.companion_visual_key == "clip-00000001"
+    assert card.geometry == linked_by_key["clip-00000000"].geometry
+    assert card.geometry.y == linked_by_key["clip-00000000"].geometry.y
     assert tuple(visual.token for visual in linked.resource_visuals) == (
         "pending",
         "pending",
     )
-    assert unlinked.pairs == ()
+    assert len(unlinked.cards) == len(unlinked.clips)
 
     source_geometry = [
         (clip.id, clip.start, clip.duration, clip.x, clip.y, clip.width, clip.height)
@@ -567,50 +588,15 @@ def test_resource_visual_mapping_keeps_unverified_visible_and_match_quiet(
     assert visual.placeholder_style == expected_placeholder_style
 
 
-def test_non_adjacent_linked_projection_uses_quiet_pairing_cue() -> None:
-    view_model = _linked_view_model()
-    video_track, audio_track = view_model.tracks
-    moved_audio_track = replace(
-        audio_track,
-        index=2,
-        y=Fraction(168, 1),
-    )
-    middle_track = TrackView(
-        id="track-s1",
-        name="S1",
-        kind=TrackKind.SUBTITLE,
-        index=1,
-        y=Fraction(100, 1),
-        height=audio_track.height,
-    )
-    moved_audio_clip = replace(
-        next(
-            clip
-            for clip in view_model.clips
-            if clip.track_kind is TrackKind.AUDIO
-        ),
-        track_index=2,
-        y=Fraction(168, 1),
-    )
-    non_adjacent = replace(
-        view_model,
-        tracks=(video_track, middle_track, moved_audio_track),
-        clips=tuple(
-            moved_audio_clip
-            if clip.id == moved_audio_clip.id
-            else clip
-            for clip in view_model.clips
-        ),
-        content_height=Fraction(232, 1),
-    )
-
-    snapshot = _TimelineRenderProjection(non_adjacent).snapshot
-    assert len(snapshot.pairs) == 1
-    pair = snapshot.pairs[0]
-    assert pair.is_adjacent is False
-    assert pair.pairing_cue == "quiet_marker"
-    assert pair.video_geometry.y == video_track.y
-    assert pair.audio_geometry.y == moved_audio_track.y
+def test_non_adjacent_linked_projection_stays_one_video_lane_card() -> None:
+    view_model = _non_adjacent_linked_view_model()
+    video_track, middle_track, _audio_track = view_model.tracks
+    snapshot = _TimelineRenderProjection(view_model).snapshot
+    assert len(snapshot.cards) == 1
+    card = snapshot.cards[0]
+    assert card.geometry.y == video_track.y
+    assert all(track.visual_key != "track-00000002" for track in snapshot.tracks)
+    assert middle_track.kind is TrackKind.SUBTITLE
 
 
 def test_empty_or_path_like_labels_never_fall_back_to_core_identity() -> None:
@@ -676,21 +662,11 @@ def test_render_envelope_is_immutable_and_selection_is_opaque() -> None:
 
     assert envelope is not None
     with pytest.raises(FrozenInstanceError):
-        envelope.selection_visual = _TimelineSelectionVisual((), ())
+        envelope.selection_visual = _TimelineSelectionVisual(())
     assert envelope.selection_visual.clips == (
         _TimelineSelectionVisualClip(
             visual_key="clip-00000000",
             tokens=frozenset({"selected", "primary"}),
-        ),
-        _TimelineSelectionVisualClip(
-            visual_key="clip-00000001",
-            tokens=frozenset({"linked_companion"}),
-        ),
-    )
-    assert envelope.selection_visual.pairs == (
-        _TimelineSelectionVisualPair(
-            pair_visual_key="pair-00000000",
-            tokens=frozenset({"pair_highlight"}),
         ),
     )
     rendered = repr(envelope)
@@ -712,19 +688,12 @@ def test_drag_overlay_is_immutable_opaque_and_generation_gated() -> None:
     )
     initial = _publish_owner_view_model(owner, view_model)
     assert initial is not None
-    video, audio = initial.snapshot.clips[:2]
+    video = initial.snapshot.clips[0]
     overlay = _TimelineDragOverlay(
         (
             _TimelineDragOverlayVisual(
                 visual_key=video.visual_key,
                 geometry=replace(video.geometry, x=video.geometry.x + 24),
-                mode="move",
-                state="active",
-                z_order=25,
-            ),
-            _TimelineDragOverlayVisual(
-                visual_key=audio.visual_key,
-                geometry=replace(audio.geometry, x=audio.geometry.x + 24),
                 mode="move",
                 state="active",
                 z_order=25,
@@ -807,7 +776,7 @@ def test_drag_overlay_is_immutable_opaque_and_generation_gated() -> None:
     assert cleared.drag_overlay == _TimelineDragOverlay(())
 
 
-def test_selection_visual_projects_each_member_primary_and_unlink_feedback() -> None:
+def test_selection_visual_projects_one_card_and_video_primary_after_unlink() -> None:
     view_model = _linked_view_model()
     unlinked_view_model = replace(
         view_model,
@@ -841,12 +810,7 @@ def test_selection_visual_projects_each_member_primary_and_unlink_feedback() -> 
             visual_key="clip-00000000",
             tokens=frozenset({"selected", "primary"}),
         ),
-        _TimelineSelectionVisualClip(
-            visual_key="clip-00000001",
-            tokens=frozenset({"linked_companion"}),
-        ),
     )
-    assert video.selection_visual.pairs[0].tokens == frozenset({"pair_highlight"})
 
     audio = owner.publish_selection(
         **_owner_publish_kwargs(
@@ -861,10 +825,6 @@ def test_selection_visual_projects_each_member_primary_and_unlink_feedback() -> 
     assert audio.selection_visual.clips == (
         _TimelineSelectionVisualClip(
             visual_key="clip-00000000",
-            tokens=frozenset({"linked_companion"}),
-        ),
-        _TimelineSelectionVisualClip(
-            visual_key="clip-00000001",
             tokens=frozenset({"selected", "primary"}),
         ),
     )
@@ -878,7 +838,7 @@ def test_selection_visual_projects_each_member_primary_and_unlink_feedback() -> 
         )
     )
     assert empty is not None
-    assert empty.selection_visual == _TimelineSelectionVisual((), ())
+    assert empty.selection_visual == _TimelineSelectionVisual(())
 
     linked_again = owner.publish_selection(
         **_owner_publish_kwargs(
@@ -907,7 +867,6 @@ def test_selection_visual_projects_each_member_primary_and_unlink_feedback() -> 
             tokens=frozenset({"selected", "primary"}),
         ),
     )
-    assert unlinked.selection_visual.pairs == ()
 
 
 def test_viewport_payload_is_immutable_and_revision_isolated_from_selection() -> None:
@@ -1418,7 +1377,7 @@ def test_render_owner_requires_same_correlation_payload_to_match() -> None:
     assert owner.renderer_epoch == before_epoch
     assert owner.render_generation == before_generation
 
-    different_pair_state = owner.publish_view_model(
+    different_projection_state = owner.publish_view_model(
         unlinked_view_model,
         **_owner_publish_kwargs(
             owner,
@@ -1428,10 +1387,15 @@ def test_render_owner_requires_same_correlation_payload_to_match() -> None:
             primary_clip_id="clip-video-left",
         )
     )
-    assert different_pair_state is not None
-    assert different_pair_state.selection_visual.pairs == ()
+    assert different_projection_state is not None
+    assert different_projection_state.selection_visual.clips == (
+        _TimelineSelectionVisualClip(
+            visual_key="clip-00000000",
+            tokens=frozenset({"selected", "primary"}),
+        ),
+    )
     assert owner.projection is not before_projection
-    assert owner.envelope is different_pair_state
+    assert owner.envelope is different_projection_state
     assert owner.renderer_epoch == before_epoch
     assert owner.render_generation > before_generation
 
@@ -1543,39 +1507,47 @@ def test_timeline_scene_consumes_current_envelope_without_view_model_storage(
         clip_id
         for clip_id, item in scene._clip_items.items()
         if item.is_clip_selected
-    } == {"clip-video-left", "clip-audio-left"}
+    } == {"clip-video-left"}
     assert scene._clip_items["clip-video-left"].selection_visual_tokens == frozenset(
         {"selected", "primary"}
-    )
-    assert scene._clip_items["clip-audio-left"].selection_visual_tokens == frozenset(
-        {"linked_companion"}
     )
     assert scene._grid_item is not None
     assert scene._grid_item._snapshot is envelope.snapshot
     assert scene._grid_item._selection_visual is envelope.selection_visual
-    assert scene._grid_item._pair_highlighted_keys == {"pair-00000000"}
     assert scene._playhead_item is not None
     assert scene._playhead_item._visual is envelope.snapshot.playhead
     assert scene._playhead_item.zValue() == envelope.snapshot.playhead.z_order
     assert scene._projection is owner.projection
     assert scene._projection is not None
-    rendered_clips_by_id = {
-        scene._projection._resolve_clip_id(clip.visual_key): clip
-        for clip in envelope.snapshot.clips
+    rendered_cards_by_id = {
+        scene._projection._resolve_clip_id(card.visual_key): card
+        for card in envelope.snapshot.cards
     }
-    assert set(scene._clip_items) == set(rendered_clips_by_id)
+    assert set(scene._clip_items) == set(rendered_cards_by_id)
     for clip_id, item in scene._clip_items.items():
-        rendered_clip = rendered_clips_by_id[clip_id]
-        assert item.visual_key == rendered_clip.visual_key
-        assert item.timeline_x == rendered_clip.geometry.x
-        assert item.timeline_width == rendered_clip.geometry.width
-        assert item.linked_pair_key == rendered_clip.linked_pair_key
-    assert envelope.snapshot.pairs[0].pairing_cue == "combined_frame"
+        card = rendered_cards_by_id[clip_id]
+        assert item.visual_key == card.visual_key
+        assert item.timeline_x == card.geometry.x
+        assert item.timeline_width == card.geometry.width
+        assert item.linked_card_key == (
+            card.visual_key if card.companion_visual_key is not None else None
+        )
     assert {
-        item.resource_visual.token
+        visual.token
         for item in scene._clip_items.values()
-        if item.resource_visual is not None
+        for visual in item.resource_visuals
     } == {"pending"}
+    linked_card_state = {
+        clip_id: (
+            item.visual_key,
+            item.timeline_x,
+            item.timeline_width,
+            item._label,
+            item._theme_token,
+            item.resource_visuals,
+        )
+        for clip_id, item in scene._clip_items.items()
+    }
 
     unlinked_view_model = replace(
         view_model,
@@ -1602,13 +1574,35 @@ def test_timeline_scene_consumes_current_envelope_without_view_model_storage(
     assert unlinked is not None
     assert scene._set_render_envelope(unlinked)
     assert scene._selection_visual is unlinked.selection_visual
+    assert len(unlinked.snapshot.cards) == 2
+    unlinked_card_state = {
+        clip_id: (
+            item.visual_key,
+            item.timeline_x,
+            item.timeline_width,
+            item._label,
+            item._theme_token,
+            item.resource_visuals,
+        )
+        for clip_id, item in scene._clip_items.items()
+    }
+    assert set(unlinked_card_state) == {"clip-video-left", "clip-audio-left"}
+    assert unlinked_card_state["clip-video-left"][:-1] == linked_card_state[
+        "clip-video-left"
+    ][:-1]
+    assert unlinked_card_state["clip-video-left"][-1] == (
+        linked_card_state["clip-video-left"][-1][0],
+    )
+    assert unlinked_card_state["clip-audio-left"][-1] == (
+        linked_card_state["clip-video-left"][-1][1],
+    )
+    assert all(item.linked_card_key is None for item in scene._clip_items.values())
     assert {
         clip_id
         for clip_id, item in scene._clip_items.items()
         if item.is_clip_selected
     } == {"clip-video-left"}
     assert scene._grid_item is not None
-    assert scene._grid_item._pair_highlighted_keys == set()
 
     before = (
         scene._render_envelope,
@@ -1819,7 +1813,7 @@ def test_timeline_scene_consumes_each_drag_overlay_mode(
     assert scene._clip_items["clip-scene-overlay"].drag_overlay is None
 
 
-def test_timeline_scene_drag_overlay_keeps_linked_pair_members_together(
+def test_timeline_scene_drag_overlay_uses_one_linked_card(
     qt_application: object,
 ) -> None:
     pytest.importorskip("PySide6")
@@ -1837,10 +1831,7 @@ def test_timeline_scene_drag_overlay_keeps_linked_pair_members_together(
     envelope = scene._render_envelope
     assert envelope is not None
     overlays = envelope.drag_overlay.clips
-    assert tuple(item.visual_key for item in overlays) == (
-        "clip-00000000",
-        "clip-00000001",
-    )
+    assert tuple(item.visual_key for item in overlays) == ("clip-00000000",)
     assert {item.mode for item in overlays} == {"move"}
     assert {item.state for item in overlays} == {"active"}
     assert {item.z_order for item in overlays} == {25}
@@ -1852,18 +1843,484 @@ def test_timeline_scene_drag_overlay_keeps_linked_pair_members_together(
         for item in overlays
     )
     assert scene._grid_item is not None
-    assert set(scene._grid_item._drag_overlay_by_key) == {
-        "clip-00000000",
-        "clip-00000001",
-    }
+    assert set(scene._grid_item._drag_overlay_by_key) == {"clip-00000000"}
     assert {
         item.visual_key
         for item in scene._clip_items.values()
         if item.drag_overlay is not None
-    } == {"clip-00000000", "clip-00000001"}
+    } == {"clip-00000000"}
 
     intent = scene.handle_mouse_release(QPointF(press.x() + 24, press.y()))
     assert isinstance(intent, MoveClipIntent)
     assert intent.clip_id == "clip-video-left"
     assert scene._render_envelope is not None
     assert scene._render_envelope.drag_overlay == _TimelineDragOverlay(())
+
+
+def test_linked_single_card_paint_stays_on_video_lane(
+    qt_application: object,
+) -> None:
+    pytest.importorskip("PySide6")
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QImage, QPainter
+    from movix.ui.qt.timeline_scene import TimelineScene
+
+    del qt_application
+    scene = TimelineScene(_linked_view_model())
+    assert len(scene._clip_items) == 1
+    item = scene._clip_items["clip-video-left"]
+    assert item.linked_card_key == item.visual_key
+    assert len(item.resource_visuals) == 2
+    image = QImage(800, 160, QImage.Format.Format_ARGB32)
+    image.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(image)
+    item.paint(painter, None)
+    painter.end()
+    assert any(
+        image.pixelColor(x, y).alpha() > 0
+        for x in range(image.width())
+        for y in range(image.height())
+    )
+
+
+def test_timeline_text_and_member_mark_ignore_horizontal_zoom(
+    qt_application: object,
+) -> None:
+    pytest.importorskip("PySide6")
+    from PySide6.QtCore import QRectF, Qt
+    from PySide6.QtGui import QColor, QImage, QPainter
+    from movix.ui.qt import timeline_scene as timeline_scene_module
+
+    del qt_application
+
+    def painted_size(image: QImage) -> tuple[int, int]:
+        pixels = tuple(
+            (x, y)
+            for x in range(image.width())
+            for y in range(image.height())
+            if image.pixelColor(x, y).alpha() > 0
+        )
+        assert pixels
+        xs = tuple(point[0] for point in pixels)
+        ys = tuple(point[1] for point in pixels)
+        return max(xs) - min(xs) + 1, max(ys) - min(ys) + 1
+
+    title_sizes = []
+    mark_sizes = []
+    for horizontal_scale in (0.5, 1.0, 2.0):
+        title_image = QImage(600, 80, QImage.Format.Format_ARGB32)
+        title_image.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(title_image)
+        painter.scale(horizontal_scale, 1.0)
+        timeline_scene_module._paint_elided_text(
+            painter,
+            "Camera",
+            QRectF(20, 10, 200, 40),
+            color=QColor("white"),
+            point_size=9,
+            bold=True,
+        )
+        painter.end()
+        title_sizes.append(painted_size(title_image))
+
+        mark_image = QImage(200, 80, QImage.Format.Format_ARGB32)
+        mark_image.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(mark_image)
+        painter.scale(horizontal_scale, 1.0)
+        timeline_scene_module._paint_text(
+            painter,
+            "V",
+            x=20,
+            y=10,
+            color=QColor("white"),
+            point_size=7,
+            bold=True,
+        )
+        painter.end()
+        mark_sizes.append(painted_size(mark_image))
+
+    assert len(set(title_sizes)) == 1
+    assert len(set(mark_sizes)) == 1
+
+
+@pytest.mark.parametrize("visible_width", (120, 119, 64, 63, 34, 33))
+def test_linked_clip_width_tiers_keep_titles_marks_and_resource_leaf(
+    qt_application: object,
+    monkeypatch: pytest.MonkeyPatch,
+    visible_width: int,
+) -> None:
+    pytest.importorskip("PySide6")
+    from PySide6.QtCore import QRectF, Qt
+    from PySide6.QtGui import QColor, QImage, QPainter
+    from movix.ui.qt import timeline_scene as timeline_scene_module
+    from movix.ui.qt.timeline_scene import TimelineScene
+
+    del qt_application
+    scene = TimelineScene(_linked_view_model())
+    video = scene._clip_items["clip-video-left"]
+    assert len(scene._clip_items) == 1
+    assert len(video.resource_visuals) == 2
+    text_calls: list[tuple[str, QColor, int, bool]] = []
+    mark_calls: list[str] = []
+
+    def record_elided_text(
+        painter: QPainter,
+        text: str,
+        rect: QRectF,
+        *,
+        color: QColor,
+        point_size: int,
+        bold: bool = False,
+    ) -> None:
+        del painter
+        if rect.isEmpty():
+            return
+        text_calls.append((text, QColor(color), point_size, bold))
+
+    def record_mark(
+        painter: QPainter,
+        text: str,
+        **kwargs: object,
+    ) -> None:
+        del painter, kwargs
+        mark_calls.append(text)
+
+    monkeypatch.setattr(
+        timeline_scene_module,
+        "_paint_elided_text",
+        record_elided_text,
+    )
+    monkeypatch.setattr(timeline_scene_module, "_paint_text", record_mark)
+
+    def paint_item(item: object) -> QImage:
+        image = QImage(220, 80, QImage.Format.Format_ARGB32)
+        image.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(image)
+        item.paint(painter, None)
+        painter.end()
+        return image
+
+    video._rect = QRectF(20, 10, visible_width, 48)
+    text_calls.clear()
+    mark_calls.clear()
+    with_resource = paint_item(video)
+    video_title = next(
+        (call for call in text_calls if call[0] == video._label),
+        None,
+    )
+    assert mark_calls == ["V", "A", "AV"]
+    resource_visuals = video._resource_visuals
+    resource_visual = video._resource_visual
+    assert resource_visuals
+    video._resource_visuals = ()
+    video._resource_visual = None
+    without_resource = paint_item(video)
+    video._resource_visuals = resource_visuals
+    video._resource_visual = resource_visual
+    assert sum(
+        with_resource.pixelColor(x, y)
+        != without_resource.pixelColor(x, y)
+        for x in range(with_resource.width())
+        for y in range(with_resource.height())
+    ) > 20
+
+    if visible_width >= 64:
+        assert video_title is not None
+        assert video_title[1:] == (
+            QColor(video._tokens.text_on_accent),
+            9,
+            True,
+        )
+    else:
+        assert video_title is None
+
+
+def test_non_adjacent_linked_card_paints_on_video_lane(
+    qt_application: object,
+) -> None:
+    pytest.importorskip("PySide6")
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QImage, QPainter
+    from movix.ui.qt.timeline_scene import TimelineScene
+
+    del qt_application
+    scene = TimelineScene(_non_adjacent_linked_view_model())
+    grid = scene._grid_item
+    assert grid is not None
+    assert len(grid._snapshot.cards) == 1
+    assert len(scene._clip_items) == 1
+    card = grid._snapshot.cards[0]
+    assert card.companion_visual_key == "clip-00000001"
+    assert card.geometry.y == grid._snapshot.tracks[0].geometry.y
+    image = QImage(800, 360, QImage.Format.Format_ARGB32)
+    image.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(image)
+    grid.paint(painter, None)
+    painter.end()
+    assert any(
+        image.pixelColor(x, y).alpha() > 0
+        for x in range(image.width())
+        for y in range(image.height())
+    )
+
+
+def test_linked_card_interactions_keep_video_primary(
+    qt_application: object,
+) -> None:
+    pytest.importorskip("PySide6")
+    from PySide6.QtCore import QPointF, Qt
+    from movix.ui.qt.timeline_scene import TimelineScene
+
+    del qt_application
+
+    scene = TimelineScene(_linked_view_model())
+    video = scene._clip_items["clip-video-left"]
+    scene.update_hover(video.rect().center())
+    assert scene._grid_item is not None
+    assert video._interaction_highlighted
+    assert video._interaction_primary
+
+    scene.clear_hover()
+    scene.select_clip("clip-video-left")
+    assert video.selection_visual_tokens == frozenset({"selected", "primary"})
+
+    press = video.rect().center()
+    assert scene.handle_mouse_press(press)
+    assert scene.handle_mouse_move(QPointF(press.x() + 24, press.y()))
+    assert {overlay.mode for overlay in scene._drag_overlay.clips} == {"move"}
+    assert len(scene._drag_overlay.clips) == 1
+    scene.cancel_active_drag()
+
+    scene = TimelineScene(_linked_view_model())
+    video = scene._clip_items["clip-video-left"]
+    trim_point = QPointF(video.rect().left() + 1, video.rect().center().y())
+    assert scene.handle_mouse_press(trim_point)
+    assert scene.handle_mouse_move(
+        QPointF(trim_point.x() + 20, trim_point.y())
+    )
+    assert {overlay.mode for overlay in scene._drag_overlay.clips} == {
+        "trim_start"
+    }
+    assert len(scene._drag_overlay.clips) == 1
+    scene.cancel_active_drag()
+
+
+def test_timeline_scene_card_edge_lane_is_zoom_invariant(
+    qt_application: object,
+) -> None:
+    pytest.importorskip("PySide6")
+    from PySide6.QtCore import QPointF, Qt
+    from PySide6.QtGui import QTransform
+    from movix.ui.qt.timeline_view import TimelineView
+
+    del qt_application
+    view = TimelineView(_linked_view_model())
+    view.setTransform(QTransform.fromScale(2.0, 1.0), False)
+    scene = view.timeline_scene
+    video = scene._clip_items["clip-video-left"]
+
+    video_lane = QPointF(
+        video.rect().left() - 2.4,
+        video.rect().top() - 5,
+    )
+    hit = scene._hit_test_at(video_lane)
+    assert hit is not None
+    assert hit.item is video
+    assert hit.edge.value == "trim_start"
+    assert scene.update_hover(video_lane) == Qt.CursorShape.SizeHorCursor
+    assert video._interaction_primary
+
+    outside_lane = QPointF(
+        video.rect().left() - 2.6,
+        video.rect().top() - 5,
+    )
+    assert scene._hit_test_at(outside_lane) is None
+
+    assert scene.handle_mouse_press(video.rect().center())
+    assert scene.selected_clip_id == "clip-video-left"
+    assert video.selection_visual_tokens == frozenset({"selected", "primary"})
+    scene.cancel_active_drag()
+
+
+def test_modifier_selection_toggles_cards_and_never_selects_linked_audio_member(
+    qt_application: object,
+) -> None:
+    pytest.importorskip("PySide6")
+    from PySide6.QtCore import Qt
+    from movix.ui.qt.timeline_scene import TimelineScene
+
+    del qt_application
+    scene = TimelineScene(_linked_view_model())
+    scene.select_clip("clip-video-left")
+    scene.select_clip(
+        "clip-audio-left",
+        modifiers=Qt.KeyboardModifier.ControlModifier,
+    )
+    assert scene.selected_clip_id is None
+    assert scene._selection_pointer_ids() == ()
+    assert len(scene._clip_items) == 1
+
+    unlinked_view_model = replace(
+        _linked_view_model(),
+        clips=tuple(
+            replace(
+                clip,
+                av_link_id=None,
+                linked_partner_clip_id=None,
+                is_linked=False,
+            )
+            for clip in _linked_view_model().clips
+        ),
+    )
+    scene.set_view_model(unlinked_view_model)
+    scene.select_clip("clip-video-left")
+    scene.select_clip(
+        "clip-audio-left",
+        modifiers=Qt.KeyboardModifier.ControlModifier,
+    )
+    assert scene._selection_pointer_ids() == (
+        "clip-video-left",
+        "clip-audio-left",
+    )
+    assert scene.selected_clip_id == "clip-audio-left"
+    assert all(
+        item.selection_visual_tokens == frozenset({"selected"})
+        for clip_id, item in scene._clip_items.items()
+        if clip_id == "clip-video-left"
+    )
+    assert scene._clip_items["clip-audio-left"].selection_visual_tokens == (
+        frozenset({"selected", "primary"})
+    )
+    scene.select_clip(
+        "clip-audio-left",
+        modifiers=Qt.KeyboardModifier.ControlModifier,
+    )
+    assert scene._selection_pointer_ids() == ("clip-video-left",)
+    assert scene.selected_clip_id == "clip-video-left"
+
+
+def test_linked_companion_rejection_code_is_visible_on_video_card(
+    qt_application: object,
+) -> None:
+    pytest.importorskip("PySide6")
+
+    del qt_application
+    from movix.ui.qt.timeline_scene import TimelineScene
+
+    scene = TimelineScene(_linked_view_model())
+    assert scene._set_timeline_rejection_feedback(
+        "clip-audio-left",
+        "linked_companion_lock",
+    )
+    card = scene._clip_items["clip-video-left"]
+    assert card.rejection_code == "linked_companion_lock"
+    assert "Edit rejected: linked_companion_lock" in card._status_text()
+    scene._clear_timeline_rejection_feedback()
+    assert card.rejection_code is None
+
+
+def test_narrow_clip_hit_lane_uses_nearest_edge_and_midpoint_is_body(
+    qt_application: object,
+) -> None:
+    pytest.importorskip("PySide6")
+    from PySide6.QtCore import QPointF, QRectF
+    from movix.ui.qt.timeline_scene import TimelineScene
+
+    del qt_application
+    scene = TimelineScene(_linked_view_model())
+    item = scene._clip_items["clip-video-left"]
+    narrow = QRectF(100, item.rect().top(), 8, item.rect().height())
+    item._base_rect = narrow
+    item._rect = narrow
+    y = narrow.center().y()
+
+    start_hit = scene._hit_test_at(QPointF(101, y))
+    assert start_hit is not None and start_hit.edge is not None
+    assert start_hit.edge.value == "trim_start"
+    end_hit = scene._hit_test_at(QPointF(107, y))
+    assert end_hit is not None and end_hit.edge is not None
+    assert end_hit.edge.value == "trim_end"
+    midpoint_hit = scene._hit_test_at(QPointF(104, y))
+    assert midpoint_hit is not None
+    assert midpoint_hit.item is item
+    assert midpoint_hit.edge is None
+    title_rect, status_rect = item._text_layout()
+    assert title_rect.isEmpty()
+    assert status_rect is None
+
+
+def test_timeline_handle_paint_is_logical_width_and_companion_is_dashed(
+    qt_application: object,
+) -> None:
+    pytest.importorskip("PySide6")
+    from PySide6.QtCore import QRectF
+    from PySide6.QtGui import QColor, QImage, QPainter
+    from movix.ui.qt.timeline_scene import _DragMode, TimelineScene
+
+    del qt_application
+    scene = TimelineScene(_linked_view_model())
+    item = scene._clip_items["clip-video-left"]
+    item._rect = QRectF(20, 10, 80, 40)
+    background = QColor("#010101")
+
+    for horizontal_scale in (0.5, 1.0, 2.0):
+        image = QImage(320, 80, QImage.Format.Format_ARGB32)
+        image.fill(background)
+        painter = QPainter(image)
+        painter.scale(horizontal_scale, 1.0)
+        item._paint_edge_handle(
+            painter,
+            _DragMode.TRIM_START,
+            primary=True,
+        )
+        painter.end()
+        rail_pixels = tuple(
+            x
+            for x in range(image.width())
+            if image.pixelColor(x, 30) != background
+        )
+        assert len(rail_pixels) == 2
+
+    companion = QImage(160, 80, QImage.Format.Format_ARGB32)
+    companion.fill(background)
+    painter = QPainter(companion)
+    item._paint_edge_handle(
+        painter,
+        _DragMode.TRIM_START,
+        primary=False,
+    )
+    painter.end()
+    painted_y = {
+        y
+        for y in range(companion.height())
+        if companion.pixelColor(20, y) != background
+    }
+    assert painted_y
+    assert any(y not in painted_y for y in range(10, 50))
+
+
+def test_timeline_move_waits_for_system_drag_threshold(
+    qt_application: object,
+) -> None:
+    pytest.importorskip("PySide6")
+    from PySide6.QtCore import QPointF
+    from PySide6.QtWidgets import QApplication
+    from movix.ui.qt.timeline_scene import TimelineScene
+
+    del qt_application
+    scene = TimelineScene(_linked_view_model())
+    item = scene._clip_items["clip-video-left"]
+    press = item.rect().center()
+    assert scene.handle_mouse_press(press)
+    assert scene.has_active_drag
+    below_threshold = QPointF(
+        press.x() + max(1, QApplication.startDragDistance() - 1),
+        press.y(),
+    )
+    assert scene.handle_mouse_move(below_threshold)
+    assert scene.has_active_drag
+    assert scene._render_envelope is not None
+    assert scene._render_envelope.drag_overlay == _TimelineDragOverlay(())
+    assert scene.handle_mouse_release(below_threshold) is None
+    assert scene._drag_state is None
+    assert scene.last_move_intent is None

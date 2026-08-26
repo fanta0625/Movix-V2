@@ -7,8 +7,9 @@ from typing import Final
 
 try:
     from PySide6.QtCore import QPointF, QRectF, Qt, Signal
-    from PySide6.QtGui import QBrush, QColor, QFont, QPainter, QPen
+    from PySide6.QtGui import QBrush, QColor, QFont, QPainter, QPen, QTransform
     from PySide6.QtWidgets import (
+        QApplication,
         QGraphicsItem,
         QGraphicsScene,
         QGraphicsSceneMouseEvent,
@@ -22,7 +23,7 @@ except ModuleNotFoundError as error:
 
 from shiboken6 import isValid
 
-from movix.core import EntityId
+from movix.core import EntityId, Time
 from movix.ui import MoveClipIntent, TrimClipEndIntent, TrimClipStartIntent
 from movix.ui.viewmodel import TimelineViewModel
 from movix.ui.viewmodel._timeline_render_projection import (
@@ -31,7 +32,7 @@ from movix.ui.viewmodel._timeline_render_projection import (
     _PixelGeometry,
     _TimelineRenderClip,
     _TimelineRenderEnvelope,
-    _TimelineRenderPair,
+    _TimelineRenderCard,
     _TimelineRenderPlayhead,
     _TimelineRenderProjection,
     _TimelineRenderProjectionOwner,
@@ -51,12 +52,19 @@ GUTTER_WIDTH: Final[int] = TIMELINE_GUTTER_WIDTH
 SCENE_MARGIN: Final[int] = 16
 CLIP_INSET: Final[int] = 6
 MIN_CLIP_WIDTH: Final[float] = 1.0
-TRIM_HANDLE_WIDTH: Final[float] = 8.0
+TRIM_HANDLE_WIDTH: Final[float] = 10.0
 _PLAYHEAD_LABEL_RESERVE: Final[Fraction] = Fraction(112, 1)
 _CLIP_TEXT_INSET_X: Final[float] = 8.0
 _CLIP_TEXT_INSET_Y: Final[float] = 2.0
 _RESOURCE_STATUS_ROW_HEIGHT: Final[float] = 12.0
-_LINKED_PAIR_CUE_RESERVE_WIDTH: Final[float] = 28.0
+_HANDLE_PRIMARY_WIDTH: Final[float] = 2.0
+_HANDLE_COMPANION_WIDTH: Final[float] = 1.0
+_HANDLE_CAP_LENGTH: Final[float] = 4.0
+_HANDLE_DASH_LENGTH: Final[float] = 4.0
+_HANDLE_DASH_GAP: Final[float] = 3.0
+_TITLE_VISIBLE_WIDTH: Final[float] = 64.0
+_STATUS_TEXT_VISIBLE_WIDTH: Final[float] = 120.0
+_HIT_TIE_EPSILON: Final[float] = 1e-7
 
 _Z_SELECTED_CLIP: Final[int] = 20
 
@@ -72,6 +80,35 @@ class _DragState:
     visual_key: str
     mode: _DragMode
     press_scene_x: Fraction
+    feedback_active: bool
+
+
+@dataclass(frozen=True, slots=True)
+class _TrimBounds:
+    clip_id: EntityId
+    start_min: Time
+    start_max: Time
+    end_min: Time
+    end_max: Time | None
+
+
+@dataclass(frozen=True, slots=True)
+class _MoveBounds:
+    clip_id: EntityId
+    start_min: Time
+    start_max: Time | None
+
+
+@dataclass(frozen=True, slots=True)
+class _HoverState:
+    visual_key: str
+    edge: _DragMode | None
+
+
+@dataclass(frozen=True, slots=True)
+class _HitResult:
+    item: _TimelineClipItem
+    edge: _DragMode | None
 
 
 class _TimelineGridItem(QGraphicsItem):
@@ -97,7 +134,6 @@ class _TimelineGridItem(QGraphicsItem):
         self._tokens = tokens
         self._selection_visual = selection_visual
         self._drag_overlay = drag_overlay
-        self._pair_highlighted_keys = frozenset()
         self._drag_overlay_by_key: dict[str, _TimelineDragOverlayVisual] = {}
         self._refresh_visual_state()
         self.setZValue(snapshot.ruler.z_order)
@@ -116,7 +152,6 @@ class _TimelineGridItem(QGraphicsItem):
         painter.save()
         self._paint_ruler(painter)
         self._paint_tracks(painter)
-        self._paint_linked_pairs(painter)
         painter.restore()
 
     def _paint_ruler(self, painter: QPainter) -> None:
@@ -231,31 +266,6 @@ class _TimelineGridItem(QGraphicsItem):
             point_size=8,
         )
 
-    def _paint_linked_pairs(self, painter: QPainter) -> None:
-        for pair in self._snapshot.pairs:
-            video_rect = self._member_rect(
-                self._geometry_for_visual(pair.video_visual_key, pair.video_geometry)
-            )
-            audio_rect = self._member_rect(
-                self._geometry_for_visual(pair.audio_visual_key, pair.audio_geometry)
-            )
-            pair_color = QColor(self._pair_color(pair.visual_key))
-            if pair.is_adjacent:
-                self._paint_combined_pair(
-                    painter,
-                    pair,
-                    video_rect,
-                    audio_rect,
-                    pair_color,
-                )
-            else:
-                self._paint_quiet_pair_marker(
-                    painter,
-                    video_rect,
-                    audio_rect,
-                    pair_color,
-                )
-
     def set_selection_visual(self, selection_visual: _TimelineSelectionVisual) -> None:
         if not isinstance(selection_visual, _TimelineSelectionVisual):
             raise TypeError("selection_visual must be _TimelineSelectionVisual")
@@ -271,11 +281,6 @@ class _TimelineGridItem(QGraphicsItem):
         self.update()
 
     def _refresh_visual_state(self) -> None:
-        self._pair_highlighted_keys = frozenset(
-            item.pair_visual_key
-            for item in self._selection_visual.pairs
-            if "pair_highlight" in item.tokens
-        )
         self._drag_overlay_by_key = {
             item.visual_key: item for item in self._drag_overlay.clips
         }
@@ -287,86 +292,6 @@ class _TimelineGridItem(QGraphicsItem):
     ) -> _PixelGeometry:
         overlay = self._drag_overlay_by_key.get(visual_key)
         return geometry if overlay is None else overlay.geometry
-
-    def _pair_color(self, pair_visual_key: str) -> str:
-        if pair_visual_key in self._pair_highlighted_keys:
-            return self._tokens.selection
-        return self._tokens.linked_selection
-
-    def _member_rect(self, geometry: _PixelGeometry) -> QRectF:
-        return QRectF(
-            self._timeline_left + _fraction_to_float(geometry.x),
-            self._timeline_top
-            + _fraction_to_float(geometry.y)
-            + CLIP_INSET,
-            max(MIN_CLIP_WIDTH, _fraction_to_float(geometry.width)),
-            max(1.0, _fraction_to_float(geometry.height) - CLIP_INSET * 2),
-        )
-
-    def _paint_combined_pair(
-        self,
-        painter: QPainter,
-        pair: _TimelineRenderPair,
-        video_rect: QRectF,
-        audio_rect: QRectF,
-        pair_color: QColor,
-    ) -> None:
-        del pair
-        left = min(video_rect.left(), audio_rect.left())
-        right = max(video_rect.right(), audio_rect.right())
-        top = min(video_rect.top(), audio_rect.top())
-        bottom = max(video_rect.bottom(), audio_rect.bottom())
-        outer = QRectF(left - 3, top - 3, right - left + 6, bottom - top + 6)
-
-        painter.save()
-        painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.setPen(
-            QPen(
-                pair_color,
-                2,
-                Qt.PenStyle.SolidLine,
-            )
-        )
-        painter.drawRoundedRect(outer, 2, 2)
-
-        upper, lower = sorted(
-            (video_rect, audio_rect),
-            key=lambda rect: rect.top(),
-        )
-        boundary_y = (upper.bottom() + lower.top()) / 2
-        painter.setPen(
-            QPen(
-                pair_color,
-                1,
-                Qt.PenStyle.DashLine,
-            )
-        )
-        painter.drawLine(QPointF(left, boundary_y), QPointF(right, boundary_y))
-        painter.restore()
-
-    def _paint_quiet_pair_marker(
-        self,
-        painter: QPainter,
-        video_rect: QRectF,
-        audio_rect: QRectF,
-        pair_color: QColor,
-    ) -> None:
-        painter.save()
-        painter.setPen(
-            QPen(
-                pair_color,
-                1,
-                Qt.PenStyle.SolidLine,
-            )
-        )
-        for rect in (video_rect, audio_rect):
-            x = rect.right() + 2
-            painter.drawLine(QPointF(x, rect.top() + 4), QPointF(x + 4, rect.top() + 4))
-            painter.drawLine(
-                QPointF(x, rect.bottom() - 4),
-                QPointF(x + 4, rect.bottom() - 4),
-            )
-        painter.restore()
 
 
 class _TimelinePlayheadItem(QGraphicsItem):
@@ -471,34 +396,48 @@ class _TimelineClipItem(QGraphicsItem):
 
     def __init__(
         self,
-        clip: _TimelineRenderClip,
+        card: _TimelineRenderCard,
         rect: QRectF,
         tokens: _SemanticThemeTokens,
         *,
-        resource_visual: _TimelineResourceVisual | None = None,
+        resource_visuals: tuple[_TimelineResourceVisual, ...] = (),
     ) -> None:
         super().__init__()
-        self._visual_key = clip.visual_key
-        self._timeline_x = clip.geometry.x
-        self._timeline_width = clip.geometry.width
-        self._label = clip.label
-        self._linked_pair_key = clip.linked_pair_key
-        self._member_role = clip.member_role
-        if resource_visual is not None and resource_visual.visual_key != clip.visual_key:
-            raise ValueError("resource visual key must match the Clip visual key")
-        self._resource_visual = resource_visual
-        self._theme_token = clip.theme_token
-        self._z_order = clip.z_order
+        self._visual_key = card.visual_key
+        self._timeline_x = card.geometry.x
+        self._timeline_width = card.geometry.width
+        self._label = card.label
+        self._linked_card_key = (
+            card.visual_key if card.companion_visual_key is not None else None
+        )
+        self._resource_roles = {card.primary_visual_key: card.primary_role}
+        if card.companion_visual_key is not None and card.companion_role is not None:
+            self._resource_roles[card.companion_visual_key] = card.companion_role
+        self._resource_visuals = tuple(resource_visuals)
+        if any(
+            visual.visual_key not in card.member_visual_keys
+            for visual in self._resource_visuals
+        ):
+            raise ValueError("resource visual key must belong to the card")
+        self._resource_visual = (
+            self._resource_visuals[0] if len(self._resource_visuals) == 1 else None
+        )
+        self._theme_token = card.theme_token
+        self._z_order = card.z_order
         self._base_rect = QRectF(rect)
         self._rect = QRectF(rect)
         self._drag_overlay: _TimelineDragOverlayVisual | None = None
+        self._feedback_code: str | None = None
         self._selection_tokens: frozenset[str] = frozenset()
+        self._interaction_highlighted = False
+        self._interaction_primary = False
+        self._interaction_edge: _DragMode | None = None
         self._tokens = tokens
         self._normal_pen = QPen()
         self._selected_pen = QPen()
         self._brush = QBrush()
         self._refresh_theme_brushes()
-        self.setZValue(clip.z_order)
+        self.setZValue(card.z_order)
         self.setFlag(
             QGraphicsItem.GraphicsItemFlag.ItemClipsChildrenToShape,
             True,
@@ -516,63 +455,85 @@ class _TimelineClipItem(QGraphicsItem):
     ) -> None:
         del option, widget
         painter.save()
-        painter.setPen(self._selected_pen if self.is_clip_selected else self._normal_pen)
+        painter.setPen(self._outline_pen())
         painter.setBrush(self._brush)
         painter.drawRect(self._rect)
-        if self._resource_visual is not None:
+        if self._resource_visuals or self._resource_visual is not None:
             self._paint_resource_visual(painter)
-        if self.is_clip_selected:
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QBrush(QColor(self._selected_color())))
-            handle_width = min(TRIM_HANDLE_WIDTH, self._rect.width() / 2)
-            painter.drawRect(
-                QRectF(self._rect.left(), self._rect.top(), handle_width, self._rect.height())
-            )
-            painter.drawRect(
-                QRectF(self._rect.right() - handle_width, self._rect.top(), handle_width, self._rect.height())
-            )
-        title_rect, status_rect = self._text_layout()
+        horizontal_scale = _horizontal_painter_scale(painter)
+        visible_width = self._rect.width() * horizontal_scale
+        title_rect, status_rect = self._text_layout(
+            horizontal_scale=horizontal_scale
+        )
+        title_color, title_point_size, title_bold = self._title_style()
         _paint_elided_text(
             painter,
             self._label,
             title_rect,
-            color=QColor(self._tokens.text_on_accent),
-            point_size=9,
-            bold=True,
+            color=QColor(title_color),
+            point_size=title_point_size,
+            bold=title_bold,
         )
-        if status_rect is not None and self._resource_visual is not None:
+        status_text = self._status_text()
+        if status_rect is not None and status_text is not None:
             _paint_elided_text(
                 painter,
-                self._resource_visual.status_text,
+                status_text,
                 status_rect,
                 color=QColor(self._tokens.text_secondary),
                 point_size=7,
             )
-        if self._linked_pair_key is not None and self._rect.width() >= 34:
+        if self._linked_card_key is not None:
+            mark_x = (
+                self._rect.center().x() - 3
+                if visible_width < 34
+                else self._rect.right() - 14 / horizontal_scale
+            )
             _paint_text(
                 painter,
                 "AV",
-                x=self._rect.right() - 24,
+                x=max(self._rect.left() + 2, mark_x),
                 y=self._rect.top() + 4,
                 color=QColor(self._tokens.text_on_accent),
                 point_size=7,
                 bold=True,
             )
+        if self._feedback_code is not None:
+            feedback_rect = self._rect.adjusted(4, 4, -4, -4)
+            _paint_elided_text(
+                painter,
+                self._feedback_code,
+                feedback_rect,
+                color=QColor(self._tokens.text_on_accent),
+                point_size=7,
+                bold=True,
+            )
+        self._paint_handles(painter)
         painter.restore()
 
-    def _text_layout(self) -> tuple[QRectF, QRectF | None]:
+    def _text_layout(
+        self,
+        *,
+        horizontal_scale: float | None = None,
+    ) -> tuple[QRectF, QRectF | None]:
+        if horizontal_scale is None:
+            horizontal_scale = self._horizontal_view_scale()
+        visible_width = self._rect.width() * horizontal_scale
+        if visible_width < _TITLE_VISIBLE_WIDTH:
+            return QRectF(), None
+        horizontal_inset = _CLIP_TEXT_INSET_X / horizontal_scale
         text_rect = self._rect.adjusted(
-            _CLIP_TEXT_INSET_X,
+            horizontal_inset,
             _CLIP_TEXT_INSET_Y,
-            -_CLIP_TEXT_INSET_X,
+            -horizontal_inset,
             -_CLIP_TEXT_INSET_Y,
         )
         has_resource_status = (
-            self._resource_visual is not None
-            and self._resource_visual.placeholder_style != "none"
+            visible_width >= _STATUS_TEXT_VISIBLE_WIDTH
+            and self._status_text() is not None
         )
         if not has_resource_status or text_rect.height() <= 0:
-            return self._title_rect(text_rect), None
+            return self._title_rect(text_rect, horizontal_scale), None
 
         status_height = min(
             _RESOURCE_STATUS_ROW_HEIGHT,
@@ -580,14 +541,15 @@ class _TimelineClipItem(QGraphicsItem):
         )
         title_height = text_rect.height() - status_height
         if title_height <= 0 or status_height <= 0:
-            return self._title_rect(text_rect), None
+            return self._title_rect(text_rect, horizontal_scale), None
         title_rect = self._title_rect(
             QRectF(
                 text_rect.left(),
                 text_rect.top(),
                 text_rect.width(),
                 title_height,
-            )
+            ),
+            horizontal_scale,
         )
         status_rect = QRectF(
             text_rect.left(),
@@ -597,44 +559,75 @@ class _TimelineClipItem(QGraphicsItem):
         )
         return title_rect, status_rect
 
-    def _title_rect(self, text_rect: QRectF) -> QRectF:
-        if self._linked_pair_key is None or self._rect.width() < 34:
-            return text_rect
-        title_width = max(
-            0.0,
-            text_rect.width() - _LINKED_PAIR_CUE_RESERVE_WIDTH,
-        )
-        return QRectF(
-            text_rect.left(),
-            text_rect.top(),
-            title_width,
-            text_rect.height(),
-        )
+    def _title_style(self) -> tuple[str, int, bool]:
+        return self._tokens.text_on_accent, 9, True
+
+    def _title_rect(
+        self,
+        text_rect: QRectF,
+        horizontal_scale: float,
+    ) -> QRectF:
+        del horizontal_scale
+        return text_rect
 
     def _paint_resource_visual(self, painter: QPainter) -> None:
-        visual = self._resource_visual
-        if visual is None or visual.placeholder_style == "none":
-            return
         resource_rect = self._rect.adjusted(2, 2, -2, -2)
         if resource_rect.width() <= 0 or resource_rect.height() <= 0:
             return
-        color = QColor(self._tokens.thumbnail_placeholder)
-        fill = QColor(color)
-        if visual.placeholder_style == "pending":
-            fill_alpha = 56
-            line_style = Qt.PenStyle.DashLine
-        elif visual.placeholder_style == "unverified":
-            fill_alpha = 44
-            line_style = Qt.PenStyle.DashLine
-        else:
-            fill_alpha = 72
-            line_style = Qt.PenStyle.DotLine
-        fill.setAlpha(fill_alpha)
-        painter.save()
-        painter.setPen(QPen(color, 1, line_style))
-        painter.setBrush(QBrush(fill, Qt.BrushStyle.BDiagPattern))
-        painter.drawRect(resource_rect)
-        painter.restore()
+        visuals = self._resource_visuals
+        if len(visuals) <= 1:
+            visuals = () if self._resource_visual is None else (self._resource_visual,)
+        for index, visual in enumerate(visuals):
+            if visual.placeholder_style == "none":
+                continue
+            height = resource_rect.height() / max(1, len(visuals))
+            visual_rect = QRectF(
+                resource_rect.left(),
+                resource_rect.top() + index * height,
+                resource_rect.width(),
+                height,
+            )
+            color = QColor(self._tokens.thumbnail_placeholder)
+            fill = QColor(color)
+            if visual.placeholder_style == "pending":
+                fill_alpha = 56
+                line_style = Qt.PenStyle.DashLine
+            elif visual.placeholder_style == "unverified":
+                fill_alpha = 44
+                line_style = Qt.PenStyle.DashLine
+            else:
+                fill_alpha = 72
+                line_style = Qt.PenStyle.DotLine
+            fill.setAlpha(fill_alpha)
+            painter.save()
+            painter.setPen(QPen(color, 1, line_style))
+            painter.setBrush(QBrush(fill, Qt.BrushStyle.BDiagPattern))
+            painter.drawRect(visual_rect)
+            role = self._resource_roles.get(visual.visual_key)
+            if role in {"video", "audio"}:
+                _paint_text(
+                    painter,
+                    role[0].upper(),
+                    x=visual_rect.left() + 3,
+                    y=visual_rect.top() + 3,
+                    color=QColor(self._tokens.text_on_accent),
+                    point_size=7,
+                    bold=True,
+                )
+            painter.restore()
+
+    def _status_text(self) -> str | None:
+        values = []
+        visuals = self._resource_visuals
+        if len(visuals) <= 1:
+            visuals = () if self._resource_visual is None else (self._resource_visual,)
+        for visual in visuals:
+            if visual.placeholder_style != "none":
+                role = self._resource_roles.get(visual.visual_key, "member").upper()
+                values.append(f"{role}: {visual.status_text}")
+        if self._feedback_code is not None:
+            values.append(f"Edit rejected: {self._feedback_code}")
+        return " | ".join(values) if values else None
 
     def pen(self) -> QPen:
         return self._selected_pen if self.is_clip_selected else self._normal_pen
@@ -660,12 +653,26 @@ class _TimelineClipItem(QGraphicsItem):
         return self._selection_tokens
 
     @property
-    def linked_pair_key(self) -> str | None:
-        return self._linked_pair_key
+    def linked_card_key(self) -> str | None:
+        return self._linked_card_key
 
     @property
     def resource_visual(self) -> _TimelineResourceVisual | None:
         return self._resource_visual
+
+    @property
+    def resource_visuals(self) -> tuple[_TimelineResourceVisual, ...]:
+        return self._resource_visuals
+
+    @property
+    def rejection_code(self) -> str | None:
+        return self._feedback_code
+
+    def set_rejection_feedback(self, code: str | None) -> None:
+        if code is not None and (not isinstance(code, str) or not code.strip()):
+            raise ValueError("rejection code must be a non-empty string or None")
+        self._feedback_code = code
+        self.update()
 
     def set_selection_visual(self, tokens: frozenset[str]) -> None:
         if not isinstance(tokens, frozenset):
@@ -674,6 +681,26 @@ class _TimelineClipItem(QGraphicsItem):
             raise TypeError("tokens must contain strings")
         self._selection_tokens = tokens
         self._refresh_z_order()
+        self.update()
+
+    def set_interaction_visual(
+        self,
+        *,
+        highlighted: bool,
+        primary: bool,
+        edge: _DragMode | None,
+    ) -> None:
+        next_state = (highlighted, primary, edge)
+        current_state = (
+            self._interaction_highlighted,
+            self._interaction_primary,
+            self._interaction_edge,
+        )
+        if next_state == current_state:
+            return
+        self._interaction_highlighted = highlighted
+        self._interaction_primary = primary
+        self._interaction_edge = edge
         self.update()
 
     @property
@@ -713,29 +740,162 @@ class _TimelineClipItem(QGraphicsItem):
         self.update()
 
     def _refresh_theme_brushes(self) -> None:
-        self._normal_pen = QPen(QColor(self._tokens.border), 1)
-        self._selected_pen = QPen(QColor(self._selected_color()), 3)
+        self._normal_pen = _cosmetic_pen(
+            QColor(self._tokens.border),
+            1,
+            Qt.PenStyle.SolidLine,
+        )
+        self._selected_pen = _cosmetic_pen(
+            QColor(self._selected_color()),
+            2,
+            Qt.PenStyle.SolidLine,
+        )
         self._brush = QBrush(QColor(self._fill_color()))
 
     def _fill_color(self) -> str:
         return _theme_color(self._tokens, self._theme_token)
 
     def _selected_color(self) -> str:
-        if self._linked_pair_key is not None:
+        if self._linked_card_key is not None:
             return self._tokens.linked_selection
         return self._tokens.selection
 
-    def trim_handle_at(self, scene_pos: QPointF) -> _DragMode | None:
-        if not self.is_clip_selected:
-            return None
+    def _outline_pen(self) -> QPen:
+        if not (
+            self.is_clip_selected
+            or self._interaction_highlighted
+            or self._drag_overlay is not None
+        ):
+            return self._normal_pen
+        if self._is_primary_visual:
+            return self._selected_pen
+        return _cosmetic_pen(
+            QColor(self._selected_color()),
+            1,
+            Qt.PenStyle.DashLine,
+        )
+
+    @property
+    def _is_primary_visual(self) -> bool:
+        return "primary" in self._selection_tokens or self._interaction_primary
+
+    def _paint_handles(self, painter: QPainter) -> None:
+        overlay_mode = (
+            None if self._drag_overlay is None else self._drag_overlay.mode
+        )
+        if overlay_mode == _DragMode.MOVE.value:
+            return
+        if overlay_mode in {
+            _DragMode.TRIM_START.value,
+            _DragMode.TRIM_END.value,
+        }:
+            modes = (_DragMode(overlay_mode),)
+        elif self._interaction_edge is not None:
+            modes = (self._interaction_edge,)
+        elif self.is_clip_selected:
+            modes = (_DragMode.TRIM_START, _DragMode.TRIM_END)
+        else:
+            return
+        for mode in modes:
+            self._paint_edge_handle(
+                painter,
+                mode,
+                primary=self._is_primary_visual,
+            )
+
+    def _paint_edge_handle(
+        self,
+        painter: QPainter,
+        mode: _DragMode,
+        *,
+        primary: bool,
+    ) -> None:
+        horizontal_scale = _horizontal_painter_scale(painter)
+        color = QColor(self._selected_color())
+        rail_width = (
+            _HANDLE_PRIMARY_WIDTH if primary else _HANDLE_COMPANION_WIDTH
+        ) / horizontal_scale
+        rail_x = (
+            self._rect.left()
+            if mode == _DragMode.TRIM_START
+            else self._rect.right() - rail_width
+        )
+        painter.save()
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QBrush(color))
+        if primary:
+            painter.drawRect(
+                QRectF(
+                    rail_x,
+                    self._rect.top(),
+                    rail_width,
+                    self._rect.height(),
+                )
+            )
+            cap_width = min(
+                self._rect.width(),
+                _HANDLE_CAP_LENGTH / horizontal_scale,
+            )
+            cap_x = (
+                self._rect.left()
+                if mode == _DragMode.TRIM_START
+                else self._rect.right() - cap_width
+            )
+            for cap_y in (self._rect.top(), self._rect.bottom() - 2):
+                painter.drawRect(QRectF(cap_x, cap_y, cap_width, 2))
+        else:
+            dash_y = self._rect.top()
+            while dash_y < self._rect.bottom():
+                dash_height = min(
+                    _HANDLE_DASH_LENGTH,
+                    self._rect.bottom() - dash_y,
+                )
+                painter.drawRect(
+                    QRectF(rail_x, dash_y, rail_width, dash_height)
+                )
+                dash_y += _HANDLE_DASH_LENGTH + _HANDLE_DASH_GAP
+        painter.restore()
+
+    def edge_hit_candidates(
+        self,
+        scene_pos: QPointF,
+        *,
+        horizontal_scale: float,
+    ) -> tuple[tuple[_DragMode, float], ...]:
         local_pos = self.mapFromScene(scene_pos)
-        if not self.boundingRect().contains(local_pos):
+        full_track_top = self._rect.top() - CLIP_INSET
+        full_track_bottom = self._rect.bottom() + CLIP_INSET
+        if not full_track_top <= local_pos.y() <= full_track_bottom:
+            return ()
+        half_lane = TRIM_HANDLE_WIDTH / (2 * horizontal_scale)
+        candidates = []
+        for mode, edge_x in (
+            (_DragMode.TRIM_START, self._rect.left()),
+            (_DragMode.TRIM_END, self._rect.right()),
+        ):
+            distance = abs(local_pos.x() - edge_x)
+            if distance <= half_lane:
+                candidates.append((mode, distance))
+        return tuple(candidates)
+
+    def contains_body_at(self, scene_pos: QPointF) -> bool:
+        return self._rect.contains(self.mapFromScene(scene_pos))
+
+    def _horizontal_view_scale(self) -> float:
+        scene = self.scene()
+        if scene is None or not scene.views():
+            return 1.0
+        scale = abs(scene.views()[0].transform().m11())
+        return scale if scale > 0 else 1.0
+
+    def trim_handle_at(self, scene_pos: QPointF) -> _DragMode | None:
+        candidates = self.edge_hit_candidates(
+            scene_pos,
+            horizontal_scale=1.0,
+        )
+        if len(candidates) != 1:
             return None
-        if local_pos.x() <= self._rect.left() + TRIM_HANDLE_WIDTH:
-            return _DragMode.TRIM_START
-        if local_pos.x() >= self._rect.right() - TRIM_HANDLE_WIDTH:
-            return _DragMode.TRIM_END
-        return None
+        return candidates[0][0]
 
     def rect(self) -> QRectF:
         return QRectF(self._rect)
@@ -752,6 +912,7 @@ class TimelineScene(QGraphicsScene):
     trim_start_intent_created = Signal(object)
     trim_end_intent_created = Signal(object)
     selected_clip_id_changed = Signal(object)
+    selection_changed = Signal(object)
     drag_active_changed = Signal(bool)
     render_envelope_changed = Signal(object)
 
@@ -767,14 +928,19 @@ class TimelineScene(QGraphicsScene):
         self._clip_items: dict[EntityId, _TimelineClipItem] = {}
         self._grid_item: _TimelineGridItem | None = None
         self._playhead_item: _TimelinePlayheadItem | None = None
-        self._selection_visual = _TimelineSelectionVisual((), ())
+        self._selection_visual = _TimelineSelectionVisual(())
         self._drag_overlay = _TimelineDragOverlay(())
         self._selected_clip_id: EntityId | None = None
         self._drag_state: _DragState | None = None
+        self._active_move_bounds: _MoveBounds | None = None
+        self._active_trim_bounds: _TrimBounds | None = None
+        self._hover_state: _HoverState | None = None
         self._last_move_intent: MoveClipIntent | None = None
         self._last_trim_start_intent: TrimClipStartIntent | None = None
         self._last_trim_end_intent: TrimClipEndIntent | None = None
         self._has_handled_left_press: bool = False
+        self._feedback_clip_id: EntityId | None = None
+        self._feedback_code: str | None = None
         # Direct construction still consumes the same package resource as the
         # application owner; it does not create an application or theme owner.
         self._semantic_theme_tokens = _default_theme_tokens()
@@ -829,6 +995,88 @@ class TimelineScene(QGraphicsScene):
         intent = self._last_trim_end_intent
         self._last_trim_end_intent = None
         return intent
+
+    def _set_timeline_rejection_feedback(
+        self,
+        clip_id: EntityId | None,
+        code: str | None,
+    ) -> bool:
+        if clip_id is None or code is None:
+            return False
+        projection = self._projection
+        if projection is None:
+            return False
+        try:
+            primary_clip_id = projection._pointer_primary_clip_id(clip_id)
+        except (KeyError, TypeError):
+            return False
+        item = self._clip_items.get(primary_clip_id)
+        if item is None:
+            return False
+        self._feedback_clip_id = primary_clip_id
+        self._feedback_code = code
+        item.set_rejection_feedback(code)
+        self._request_repaint()
+        return True
+
+    def _clear_timeline_rejection_feedback(self) -> None:
+        self._feedback_clip_id = None
+        self._feedback_code = None
+        for item in self._clip_items.values():
+            item.set_rejection_feedback(None)
+        self._request_repaint()
+
+    def _set_active_trim_bounds(
+        self,
+        *,
+        clip_id: EntityId,
+        start_min: Time,
+        start_max: Time,
+        end_min: Time,
+        end_max: Time | None,
+    ) -> bool:
+        drag_state = self._drag_state
+        projection = self._projection
+        if (
+            drag_state is None
+            or projection is None
+            or projection._resolve_clip_id(drag_state.visual_key) != clip_id
+        ):
+            return False
+        if drag_state.mode is _DragMode.MOVE:
+            return True
+        self._active_trim_bounds = _TrimBounds(
+            clip_id,
+            start_min,
+            start_max,
+            end_min,
+            end_max,
+        )
+        return True
+
+    def _set_active_move_bounds(
+        self,
+        *,
+        clip_id: EntityId,
+        start_min: Time,
+        start_max: Time | None,
+    ) -> bool:
+        drag_state = self._drag_state
+        projection = self._projection
+        if (
+            drag_state is None
+            or projection is None
+            or projection._resolve_clip_id(drag_state.visual_key) != clip_id
+        ):
+            return False
+        if drag_state.mode is not _DragMode.MOVE:
+            return True
+        self._active_move_bounds = _MoveBounds(
+            clip_id,
+            start_min,
+            start_max,
+        )
+        return True
 
     def set_view_model(self, view_model: TimelineViewModel) -> None:
         if not isinstance(view_model, TimelineViewModel):
@@ -907,7 +1155,15 @@ class TimelineScene(QGraphicsScene):
             or not owner.accepts(envelope)
         ):
             return False
-        if self._drag_state is not None and not envelope.drag_overlay.clips:
+        previous = self._render_envelope
+        snapshot_changed = (
+            previous is not None and previous.snapshot is not envelope.snapshot
+        )
+        if snapshot_changed:
+            self._hover_state = None
+            self._set_drag_state(None)
+            self._has_handled_left_press = False
+        if self.has_active_drag and not envelope.drag_overlay.clips:
             self._set_drag_state(None)
         self._projection = projection
         self._render_envelope = envelope
@@ -916,39 +1172,75 @@ class TimelineScene(QGraphicsScene):
         self._render(emit_selection=False)
         self._apply_render_selection(envelope)
         self._apply_drag_overlay(envelope.drag_overlay)
+        self._apply_interaction_visuals()
         self.render_envelope_changed.emit(envelope)
         return True
 
     def _revoke_render_envelope(self) -> None:
+        self._set_drag_state(None)
+        self._hover_state = None
         self._render_envelope = None
         self._projection = None
-        self._selection_visual = _TimelineSelectionVisual((), ())
+        self._selection_visual = _TimelineSelectionVisual(())
         self._drag_overlay = _TimelineDragOverlay(())
         self._selected_clip_id = None
+        self._feedback_clip_id = None
+        self._feedback_code = None
+        self._has_handled_left_press = False
         self._render(emit_selection=False)
+        self._set_view_cursor(Qt.CursorShape.ArrowCursor)
 
-    def select_at(self, scene_pos: QPointF) -> EntityId | None:
-        clip_item = self._clip_item_at(scene_pos)
-        if clip_item is None:
+    def select_at(
+        self,
+        scene_pos: QPointF,
+        *,
+        modifiers: Qt.KeyboardModifier = Qt.KeyboardModifier.NoModifier,
+    ) -> EntityId | None:
+        hit = self._hit_test_at(scene_pos)
+        if hit is None:
             self.clear_clip_selection()
             return None
-        clip_id = self._clip_id_for_item(clip_item)
-        self.select_clip(clip_id)
+        clip_id = self._clip_id_for_item(hit.item)
+        self.select_clip(clip_id, modifiers=modifiers)
         return clip_id
 
-    def select_clip(self, clip_id: EntityId) -> None:
-        try:
-            self._clip_items[clip_id]
-        except KeyError as error:
-            raise ValueError(f"Clip is not visible in this scene: {clip_id}") from error
-
+    def select_clip(
+        self,
+        clip_id: EntityId,
+        *,
+        modifiers: Qt.KeyboardModifier = Qt.KeyboardModifier.NoModifier,
+    ) -> None:
         projection = self._projection
         if projection is None:
             raise RuntimeError("Timeline scene has no render projection")
+        primary_clip_id = projection._pointer_primary_clip_id(clip_id)
+        try:
+            self._clip_items[primary_clip_id]
+        except KeyError as error:
+            raise ValueError(
+                f"Clip is not visible in this scene: {clip_id}"
+            ) from error
+        selected_clip_ids = self._selection_pointer_ids()
+        selection_modifier = _selection_modifier_active(modifiers)
+        if selection_modifier and primary_clip_id in selected_clip_ids:
+            selected_clip_ids = tuple(
+                selected
+                for selected in selected_clip_ids
+                if selected != primary_clip_id
+            )
+        elif selection_modifier:
+            selected_clip_ids = (*selected_clip_ids, primary_clip_id)
+        else:
+            selected_clip_ids = (primary_clip_id,)
+        next_primary = (
+            primary_clip_id
+            if primary_clip_id in selected_clip_ids
+            else (selected_clip_ids[-1] if selected_clip_ids else None)
+        )
         selection_visual = _selection_visual(
             projection,
-            selected_clip_ids=(clip_id,),
-            primary_clip_id=clip_id,
+            selected_clip_ids=selected_clip_ids,
+            primary_clip_id=next_primary,
         )
         if selection_visual is None:
             raise ValueError(f"Clip is not visible in this scene: {clip_id}")
@@ -960,7 +1252,7 @@ class TimelineScene(QGraphicsScene):
     def _clear_clip_selection(self, *, emit_selection: bool) -> None:
         self._cancel_drag_feedback()
         self._apply_selection_visual(
-            _TimelineSelectionVisual((), ()),
+            _TimelineSelectionVisual(()),
             emit_selection=emit_selection,
         )
 
@@ -1002,6 +1294,9 @@ class TimelineScene(QGraphicsScene):
             if primary_visual is not None:
                 primary_clip_id = projection._resolve_clip_id(primary_visual)
         self._set_selected_clip_id(primary_clip_id, emit=emit_selection)
+        if emit_selection:
+            self.selection_changed.emit(self._selection_pointer_ids())
+        self._apply_interaction_visuals()
         self._request_repaint()
 
     def cancel_active_drag(self) -> None:
@@ -1009,6 +1304,12 @@ class TimelineScene(QGraphicsScene):
 
         self._cancel_drag_feedback()
         self._has_handled_left_press = False
+        self._set_view_cursor(
+            Qt.CursorShape.SizeHorCursor
+            if self._hover_state is not None
+            and self._hover_state.edge is not None
+            else Qt.CursorShape.ArrowCursor
+        )
 
     def _publish_drag_overlay(self, drag_overlay: _TimelineDragOverlay) -> bool:
         if not isinstance(drag_overlay, _TimelineDragOverlay):
@@ -1037,44 +1338,106 @@ class TimelineScene(QGraphicsScene):
         return self._set_render_envelope(accepted)
 
     def _selection_identity_payload(self) -> tuple[tuple[str, ...], str | None]:
-        if self._selected_clip_id is None:
-            return (), None
-        clip_id = str(self._selected_clip_id)
-        return (clip_id,), clip_id
+        selected = self._selection_pointer_ids()
+        return selected, (
+            None if self._selected_clip_id is None else str(self._selected_clip_id)
+        )
 
-    def handle_mouse_press(self, scene_pos: QPointF) -> bool:
+    def _selection_pointer_ids(self) -> tuple[EntityId, ...]:
+        projection = self._projection
+        if projection is None:
+            return ()
+        return tuple(
+            projection._resolve_clip_id(item.visual_key)
+            for item in self._selection_visual.clips
+        )
+
+    def handle_mouse_press(
+        self,
+        scene_pos: QPointF,
+        modifiers: Qt.KeyboardModifier = Qt.KeyboardModifier.NoModifier,
+    ) -> bool:
         self._last_move_intent = None
         self._last_trim_start_intent = None
         self._last_trim_end_intent = None
+        self._active_move_bounds = None
+        self._active_trim_bounds = None
         self._has_handled_left_press = True
-        clip_item = self._clip_item_at(scene_pos)
-        if clip_item is None:
+        hit = self._hit_test_at(scene_pos)
+        if hit is None:
             self.clear_clip_selection()
+            self._set_hover_state(None)
+            self._set_view_cursor(Qt.CursorShape.ArrowCursor)
             return True
 
+        clip_item = hit.item
         clip_id = self._clip_id_for_item(clip_item)
-        drag_mode = clip_item.trim_handle_at(scene_pos) or _DragMode.MOVE
-        self.select_clip(clip_id)
+        drag_mode = hit.edge or _DragMode.MOVE
+        self.select_clip(clip_id, modifiers=modifiers)
         # Selection is synchronously accepted by the shell, which can publish
         # a fresh envelope and rebuild this QGraphicsScene. Never retain the
         # pre-signal QGraphicsItem after that boundary.
         clip_item = self._clip_items.get(clip_id)
         if clip_item is None:
             return True
+        if _selection_modifier_active(modifiers):
+            self._set_view_cursor(Qt.CursorShape.ArrowCursor)
+            return True
         self._set_drag_state(
             _DragState(
                 visual_key=clip_item.visual_key,
                 mode=drag_mode,
                 press_scene_x=_scene_x_to_fraction(scene_pos),
+                feedback_active=drag_mode != _DragMode.MOVE,
             )
+        )
+        self._set_hover_state(
+            _HoverState(
+                visual_key=clip_item.visual_key,
+                edge=hit.edge,
+            )
+        )
+        self._set_view_cursor(
+            Qt.CursorShape.SizeHorCursor
+            if hit.edge is not None
+            else Qt.CursorShape.ArrowCursor
         )
         return True
 
     def _clip_item_at(self, scene_pos: QPointF) -> _TimelineClipItem | None:
-        for item in reversed(tuple(self._clip_items.values())):
-            if item.sceneBoundingRect().contains(scene_pos):
-                return item
-        return None
+        hit = self._hit_test_at(scene_pos)
+        return None if hit is None else hit.item
+
+    def _hit_test_at(self, scene_pos: QPointF) -> _HitResult | None:
+        horizontal_scale = self._horizontal_view_scale()
+        items = tuple(reversed(tuple(self._clip_items.values())))
+        body_item = next(
+            (item for item in items if item.contains_body_at(scene_pos)),
+            None,
+        )
+        edge_candidates: list[tuple[float, _TimelineClipItem, _DragMode]] = []
+        for item in items:
+            edge_candidates.extend(
+                (distance, item, mode)
+                for mode, distance in item.edge_hit_candidates(
+                    scene_pos,
+                    horizontal_scale=horizontal_scale,
+                )
+            )
+        if edge_candidates:
+            nearest_distance = min(
+                distance for distance, _item, _mode in edge_candidates
+            )
+            nearest = tuple(
+                (item, mode)
+                for distance, item, mode in edge_candidates
+                if abs(distance - nearest_distance) <= _HIT_TIE_EPSILON
+            )
+            if len(nearest) == 1:
+                return _HitResult(item=nearest[0][0], edge=nearest[0][1])
+        if body_item is None:
+            return None
+        return _HitResult(item=body_item, edge=None)
 
     def _clip_id_for_item(self, item: _TimelineClipItem) -> EntityId:
         projection = self._projection
@@ -1085,16 +1448,40 @@ class TimelineScene(QGraphicsScene):
     def handle_mouse_move(self, scene_pos: QPointF) -> bool:
         drag_state = self._drag_state
         if drag_state is None:
+            self.update_hover(scene_pos)
             return False
 
+        requested_delta = _drag_delta(drag_state, scene_pos)
+        if (
+            drag_state.mode == _DragMode.MOVE
+            and not drag_state.feedback_active
+            and self._logical_drag_distance(requested_delta)
+            < QApplication.startDragDistance()
+        ):
+            self._set_view_cursor(Qt.CursorShape.ArrowCursor)
+            return True
+        if not drag_state.feedback_active:
+            drag_state = _DragState(
+                visual_key=drag_state.visual_key,
+                mode=drag_state.mode,
+                press_scene_x=drag_state.press_scene_x,
+                feedback_active=True,
+            )
+            self._set_drag_state(drag_state)
         delta = self._effective_drag_delta(
             drag_state,
-            _drag_delta(drag_state, scene_pos),
+            requested_delta,
         )
         if not self._publish_drag_overlay(
             self._build_drag_overlay(drag_state, delta)
         ):
             self.cancel_active_drag()
+        else:
+            self._set_view_cursor(
+                Qt.CursorShape.SizeAllCursor
+                if drag_state.mode == _DragMode.MOVE
+                else Qt.CursorShape.SizeHorCursor
+            )
         return True
 
     def handle_mouse_release(
@@ -1105,15 +1492,36 @@ class TimelineScene(QGraphicsScene):
             self._has_handled_left_press = False
             return None
 
+        requested_delta = _drag_delta(drag_state, scene_pos)
+        if (
+            drag_state.mode == _DragMode.MOVE
+            and not drag_state.feedback_active
+            and self._logical_drag_distance(requested_delta)
+            < QApplication.startDragDistance()
+        ):
+            self._set_drag_state(None)
+            self._has_handled_left_press = False
+            self._publish_drag_overlay(_TimelineDragOverlay(()))
+            self.update_hover(scene_pos)
+            return None
         delta = self._effective_drag_delta(
             drag_state,
-            _drag_delta(drag_state, scene_pos),
+            requested_delta,
         )
         self._set_drag_state(None)
         self._has_handled_left_press = False
         self._publish_drag_overlay(_TimelineDragOverlay(()))
+        self.update_hover(scene_pos)
         if delta == 0:
             return None
+
+        return self._create_intent(drag_state, delta)
+
+    def _create_intent(
+        self,
+        drag_state: _DragState,
+        delta: Fraction,
+    ) -> MoveClipIntent | TrimClipStartIntent | TrimClipEndIntent | None:
 
         projection = self._projection
         if projection is None:
@@ -1159,6 +1567,85 @@ class TimelineScene(QGraphicsScene):
         self.trim_end_intent_created.emit(intent)
         return intent
 
+    def update_hover(self, scene_pos: QPointF) -> Qt.CursorShape:
+        if self.has_active_drag:
+            cursor = (
+                Qt.CursorShape.SizeAllCursor
+                if self._drag_state is not None
+                and self._drag_state.mode == _DragMode.MOVE
+                else Qt.CursorShape.SizeHorCursor
+            )
+            self._set_view_cursor(cursor)
+            return cursor
+        hit = self._hit_test_at(scene_pos)
+        if hit is None:
+            self._set_hover_state(None)
+            cursor = Qt.CursorShape.ArrowCursor
+        else:
+            self._set_hover_state(
+                _HoverState(
+                    visual_key=hit.item.visual_key,
+                    edge=hit.edge,
+                )
+            )
+            cursor = (
+                Qt.CursorShape.SizeHorCursor
+                if hit.edge is not None
+                else Qt.CursorShape.ArrowCursor
+            )
+        self._set_view_cursor(cursor)
+        return cursor
+
+    def clear_hover(self) -> None:
+        if self.has_active_drag:
+            return
+        self._set_hover_state(None)
+        self._set_view_cursor(Qt.CursorShape.ArrowCursor)
+
+    def _set_hover_state(self, state: _HoverState | None) -> None:
+        if self._hover_state == state:
+            return
+        self._hover_state = state
+        self._apply_interaction_visuals()
+
+    def _apply_interaction_visuals(self) -> None:
+        direct_visual_key: str | None = None
+        edge: _DragMode | None = None
+        if self._drag_state is not None:
+            direct_visual_key = self._drag_state.visual_key
+            if self._drag_state.mode != _DragMode.MOVE:
+                edge = self._drag_state.mode
+        elif self._hover_state is not None:
+            direct_visual_key = self._hover_state.visual_key
+            edge = self._hover_state.edge
+
+        affected_keys: frozenset[str] = frozenset()
+        if direct_visual_key is not None:
+            affected = self._affected_render_clips(direct_visual_key)
+            affected_keys = frozenset(clip.visual_key for clip in affected)
+        for item in self._clip_items.values():
+            is_primary = item.visual_key == direct_visual_key
+            item.set_interaction_visual(
+                highlighted=item.visual_key in affected_keys,
+                primary=is_primary,
+                edge=edge if item.visual_key in affected_keys else None,
+            )
+        self._request_repaint()
+
+    def _horizontal_view_scale(self) -> float:
+        views = self.views()
+        if not views:
+            return 1.0
+        scale = abs(views[0].transform().m11())
+        return scale if scale > 0 else 1.0
+
+    def _logical_drag_distance(self, delta: Fraction) -> float:
+        return abs(float(delta)) * self._horizontal_view_scale()
+
+    def _set_view_cursor(self, cursor: Qt.CursorShape) -> None:
+        for view in self.views():
+            view.viewport().setCursor(cursor)
+
     def _semantic_theme_sink_available(self) -> bool:
         return isValid(self)
 
@@ -1186,7 +1673,10 @@ class TimelineScene(QGraphicsScene):
 
     def mousePressEvent(self, event: QGraphicsSceneMouseEvent) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
-            handled = self.handle_mouse_press(event.scenePos())
+            handled = self.handle_mouse_press(
+                event.scenePos(),
+                event.modifiers(),
+            )
             if handled:
                 event.accept()
                 return
@@ -1217,7 +1707,6 @@ class TimelineScene(QGraphicsScene):
         self._last_move_intent = None
         self._last_trim_start_intent = None
         self._last_trim_end_intent = None
-        self._has_handled_left_press = False
         projection = self._projection
         if projection is None:
             self.setSceneRect(QRectF(0, 0, 0, 0))
@@ -1263,12 +1752,17 @@ class TimelineScene(QGraphicsScene):
             timeline_left,
             timeline_top,
         )
+        if self._feedback_clip_id is not None and self._feedback_code is not None:
+            feedback_item = self._clip_items.get(self._feedback_clip_id)
+            if feedback_item is not None:
+                feedback_item.set_rejection_feedback(self._feedback_code)
         self._add_playhead(
             snapshot.playhead,
             timeline_left=timeline_left,
             timeline_top=timeline_top,
         )
         self._apply_drag_overlay(self._drag_overlay)
+        self._apply_interaction_visuals()
 
     def _add_grid_layer(
         self,
@@ -1306,19 +1800,22 @@ class TimelineScene(QGraphicsScene):
             visual.visual_key: visual
             for visual in snapshot.resource_visuals
         }
-        for clip in snapshot.clips:
-            clip_id = projection._resolve_clip_id(clip.visual_key)
+        for card in snapshot.cards:
+            clip_id = projection._resolve_clip_id(card.visual_key)
+            resource_visuals = tuple(
+                resources_by_visual_key[key]
+                for key in card.member_visual_keys
+                if key in resources_by_visual_key
+            )
             item = _TimelineClipItem(
-                clip,
+                card,
                 _clip_scene_rect(
-                    clip.geometry,
+                    card.geometry,
                     timeline_left=timeline_left,
                     timeline_top=timeline_top,
                 ),
                 self._semantic_theme_tokens,
-                resource_visual=resources_by_visual_key.get(
-                    clip.visual_key,
-                ),
+                resource_visuals=resource_visuals,
             )
             self._clip_items[clip_id] = item
             self.addItem(item)
@@ -1357,11 +1854,15 @@ class TimelineScene(QGraphicsScene):
             self.selected_clip_id_changed.emit(clip_id)
 
     def _set_drag_state(self, drag_state: _DragState | None) -> None:
-        was_active = self._drag_state is not None
-        is_active = drag_state is not None
+        was_active = self.has_active_drag
         self._drag_state = drag_state
+        if drag_state is None:
+            self._active_move_bounds = None
+            self._active_trim_bounds = None
+        is_active = self.has_active_drag
         if was_active != is_active:
             self.drag_active_changed.emit(is_active)
+        self._apply_interaction_visuals()
 
     def _render_clip_for_key(self, visual_key: str) -> _TimelineRenderClip | None:
         envelope = self._render_envelope
@@ -1382,14 +1883,7 @@ class TimelineScene(QGraphicsScene):
         selected = self._render_clip_for_key(visual_key)
         if selected is None:
             return ()
-        pair_key = selected.linked_pair_key
-        if pair_key is None:
-            return (selected,)
-        return tuple(
-            clip
-            for clip in envelope.snapshot.clips
-            if clip.visual_key == visual_key or clip.linked_pair_key == pair_key
-        )
+        return (selected,)
 
     def _effective_drag_delta(
         self,
@@ -1399,6 +1893,60 @@ class TimelineScene(QGraphicsScene):
         clips = self._affected_render_clips(drag_state.visual_key)
         if not clips:
             return delta
+        move_bounds = self._active_move_bounds
+        trim_bounds = self._active_trim_bounds
+        projection = self._projection
+        if (
+            move_bounds is not None
+            and projection is not None
+            and drag_state.mode is _DragMode.MOVE
+        ):
+            selected = self._render_clip_for_key(drag_state.visual_key)
+            if selected is None:
+                return delta
+            pixels_per_second = Fraction(projection._pixels_per_second, 1)
+            requested = selected.geometry.x + delta
+            bounded = max(
+                requested,
+                move_bounds.start_min.to_fraction() * pixels_per_second,
+            )
+            if move_bounds.start_max is not None:
+                bounded = min(
+                    bounded,
+                    move_bounds.start_max.to_fraction() * pixels_per_second,
+                )
+            return bounded - selected.geometry.x
+        if (
+            trim_bounds is not None
+            and projection is not None
+            and drag_state.mode is not _DragMode.MOVE
+        ):
+            selected = self._render_clip_for_key(drag_state.visual_key)
+            if selected is None:
+                return delta
+            pixels_per_second = Fraction(projection._pixels_per_second, 1)
+            if drag_state.mode is _DragMode.TRIM_START:
+                requested = selected.geometry.x + delta
+                bounded = min(
+                    max(
+                        requested,
+                        trim_bounds.start_min.to_fraction()
+                        * pixels_per_second,
+                    ),
+                    trim_bounds.start_max.to_fraction() * pixels_per_second,
+                )
+                return bounded - selected.geometry.x
+            requested = selected.geometry.x + selected.geometry.width + delta
+            bounded = max(
+                requested,
+                trim_bounds.end_min.to_fraction() * pixels_per_second,
+            )
+            if trim_bounds.end_max is not None:
+                bounded = min(
+                    bounded,
+                    trim_bounds.end_max.to_fraction() * pixels_per_second,
+                )
+            return bounded - selected.geometry.x - selected.geometry.width
         minimum_width = Fraction(1, 1)
         if drag_state.mode == _DragMode.MOVE:
             return max(delta, max(-clip.geometry.x for clip in clips))
@@ -1474,6 +2022,7 @@ class TimelineScene(QGraphicsScene):
             item.set_drag_overlay(overlay, rect)
         if self._grid_item is not None:
             self._grid_item.set_drag_overlay(drag_overlay)
+        self._apply_interaction_visuals()
         self._request_repaint()
 
     def _request_repaint(self) -> None:
@@ -1490,13 +2039,20 @@ def _paint_text(
     point_size: int,
     bold: bool = False,
 ) -> None:
+    position = painter.worldTransform().map(QPointF(x, y))
+    painter.save()
+    painter.setWorldTransform(QTransform())
     font = QFont()
     font.setPointSize(point_size)
     font.setBold(bold)
     painter.setFont(font)
     painter.setPen(QPen(color))
     metrics = painter.fontMetrics()
-    painter.drawText(QPointF(x, y + metrics.ascent()), text)
+    painter.drawText(
+        QPointF(position.x(), position.y() + metrics.ascent()),
+        text,
+    )
+    painter.restore()
 
 
 def _paint_elided_text(
@@ -1510,6 +2066,9 @@ def _paint_elided_text(
 ) -> None:
     if rect.width() <= 0 or rect.height() <= 0:
         return
+    viewport_rect = painter.worldTransform().mapRect(rect)
+    painter.save()
+    painter.setWorldTransform(QTransform())
     font = QFont()
     font.setPointSize(point_size)
     font.setBold(bold)
@@ -1519,9 +2078,14 @@ def _paint_elided_text(
     label = metrics.elidedText(
         text,
         Qt.TextElideMode.ElideRight,
-        max(0, int(rect.width())),
+        max(0, int(viewport_rect.width())),
     )
-    painter.drawText(rect, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, label)
+    painter.drawText(
+        viewport_rect,
+        Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+        label,
+    )
+    painter.restore()
 
 
 def _disable_item_mouse_events(item: QGraphicsItem) -> None:
@@ -1548,11 +2112,26 @@ def _clip_scene_rect(
 
 
 def _scene_x_to_fraction(scene_pos: QPointF) -> Fraction:
-    return Fraction(round(scene_pos.x()), 1)
+    return Fraction(str(scene_pos.x())).limit_denominator(1_000_000)
 
 
 def _drag_delta(drag_state: _DragState, scene_pos: QPointF) -> Fraction:
     return _scene_x_to_fraction(scene_pos) - drag_state.press_scene_x
+
+
+def _horizontal_painter_scale(painter: QPainter) -> float:
+    scale = abs(painter.worldTransform().m11())
+    return scale if scale > 0 else 1.0
+
+
+def _cosmetic_pen(
+    color: QColor,
+    width: float,
+    style: Qt.PenStyle,
+) -> QPen:
+    pen = QPen(color, width, style)
+    pen.setCosmetic(True)
+    return pen
 
 
 def _theme_color(tokens: _SemanticThemeTokens, theme_token: str) -> str:
@@ -1574,6 +2153,17 @@ def _playhead_line_style(temporal_token: str) -> Qt.PenStyle:
 
 def _track_kind_label(kind: str) -> str:
     return kind.removesuffix("_track").upper()
+
+
+def _selection_modifier_active(
+    modifiers: Qt.KeyboardModifier,
+) -> bool:
+    selection_modifiers = (
+        Qt.KeyboardModifier.ControlModifier
+        | Qt.KeyboardModifier.ShiftModifier
+        | Qt.KeyboardModifier.MetaModifier
+    )
+    return bool(modifiers & selection_modifiers)
 
 
 __all__ = [

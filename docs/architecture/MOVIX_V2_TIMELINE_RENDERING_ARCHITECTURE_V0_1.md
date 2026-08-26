@@ -8,17 +8,20 @@
 - 本文是 Desktop UI Foundation 的受限 Timeline 渲染叶子补充；[ADR-0007](../adr/0007-widgets-shell-qt-quick-timeline-renderer.md) 记录长期选择、候选与替换条件。
 - 当前正式 Product、Timeline editing、Audio/Preview/Export、Commands/Accessibility 与 Performance Contract 仍是行为真相。它们不因本文选择 Qt Quick 而改变技术中立性。
 - `REVIEW-DESIGN-TIMELINE-RESOURCE-STATE-005B = Accepted`：**正式设计接受**。本接受仍只收口 Timeline-specific media observation consumer 的唯一 owner、scope、隐私和状态矩阵；当前 `005C` 私有 consumer 实现已按本文 §5.3 原子接线并通过自动验证，但不构成新的 Accepted 决定或完整 Timeline Product 完成。正式 Timeline 全状态 GUI 人工矩阵继续为 **DEFERRED**。
+- `REVIEW-DESIGN-DESKTOP-ACCESSIBILITY-DEFERRAL-006N = Accepted`：正式将本文与006L中的keyboard-only、keyboard focus/trim、accessible action/text/adapter、非颜色合规、High Contrast、无障碍DPI/字体及NVDA/Narrator实现和验收标记为`DEFERRED`。普通pointer、hit、visual projection、现有命令/快捷键、文本/IME、当前标签隔离和已有Qt属性不变。
+- `REVIEW-DESIGN-TIMELINE-LINKED-AV-SINGLE-CARD-REOPEN-006S = Accepted`（2026-08-25）：复验006R并正式接受linked A/V单lane、单card projection；旧双member可见、分轨hit、跨轨frame、direct Video/Audio primary及non-adjacent替代cue不再是当前renderer Contract。
+- `REPAIR-DESIGN-TIMELINE-LINKED-AV-SINGLE-CARD-006S1 = Accepted`（2026-08-25）：显式重开并修复`TE-REQ-026`–`028`的selection语义与006S的binding门；完整结构link与共同range决定单卡成立，media binding只分别投影为per-Clip `V`/`A` resource visual。
 - `FOUNDATION-TIMELINE-DRAG-OVERLAY-004A` 的正式 `movix` 人工验收已由用户确认通过（**VERIFIED**）；该集成仍未完成，不得合并或发布。
 
 本文的 005B 登记只关闭渲染路线与 owner 边界；当前 005C 实现是私有 QGraphics Timeline consumer，不修改 Project/schema/history/public API、selection/command owner 或正式 `movix` composition，不建立双 renderer，也不把当前实现写成 Product 完成。
 
 ## 2. Product 锚点与非目标
 
-Product 只提供可观察结果：Timeline visual projection、linked/unlink 语义、zoom/scroll、pointer/keyboard interaction、DPI/accessibility、Preview/Export 的一致 Program 结果和性能证据。相关入口包括：
+Product 当前只提供可观察结果：Timeline visual projection、linked/unlink语义、zoom/scroll、pointer interaction、Preview/Export的一致Program结果和性能证据。`006N`已`SUPERSEDE`keyboard-only、DPI/字体无障碍投影、辅助技术和无障碍验收的当前效力为`DEFERRED`，仅在用户明确重开后才回到本架构的consumer范围。相关入口包括：
 
-- Timeline：`TE-REQ-026A/B`、`TE-REQ-041`–`TE-REQ-045`、`TE-REQ-076`–`TE-REQ-086`、`TE-REQ-049A`、`TE-SC-003`、`TE-SC-019`–`TE-SC-024`；
+- Timeline：`TE-REQ-021A`、`TE-REQ-025`–`TE-REQ-030`、`TE-REQ-041`–`TE-REQ-045`、`TE-REQ-049`–`TE-REQ-050`、`TE-REQ-056`–`TE-REQ-060`、`TE-REQ-076`–`TE-REQ-086`、`TE-REQ-049A`、`TE-SC-003`、`TE-SC-007`–`TE-SC-010`、`TE-SC-019`–`TE-SC-024`；
 - Performance：`PPC-REQ-039`–`PPC-REQ-043`、`PPC-REQ-050`–`PPC-REQ-053`、`PPC-SC-010`；
-- Commands/Accessibility：`CKA-REQ-079`–`CKA-REQ-096`、`CKA-SC-010`–`CKA-SC-011`；
+- Commands/Accessibility：相关`CKA-REQ`与`CKA-SC`当前为`DEFERRED`无障碍范围，不构成 renderer 或 adapter 实施门；
 - Audio/Preview/Export：`AUD-REQ-025`、`AUD-REQ-046`、`AUD-REQ-095`、`PM-REQ-059`、`PM-REQ-062`、`EDL-REQ-019`、`EDL-REQ-133`、`EDL-REQ-135`。
 
 这些锚点不指定 Qt Widgets、QGraphics、QML、QSG、RHI 或 GPU API。以下内容是满足它们时的工程边界，不是新的 Product 要求。
@@ -55,7 +58,7 @@ Spike 可以同时测量两个 Qt Quick embedding 候选，但这不是产品双
 | Core 时间、FrameRate、Project/Timeline/Track/Clip 语义 | `movix.core` | 不可见；adapter 只读取已批准的纯投影 |
 | Program、audio contributions、preflight、Preview/Export 结果 | `movix.program` 及各自 consumer | 不可见；renderer 不解释节目语义、不创建 I/O |
 | Project JSON、editing history、dirty、revision、save/reopen | Core/editing/app 既有 owner | 不可见；视觉变化不构成 mutation |
-| selection、command、Router、drag/trim/move proposal | 既有 app/editing/intent owner | QML/QSG 不拥有；adapter 将 pointer/keyboard 结果交给既有 owner |
+| selection、command、Router、drag/trim/move proposal | 既有 app/editing/intent owner | QML/QSG 不拥有；adapter 只将当前 pointer proposal 交给既有 owner；keyboard/a11y 为`DEFERRED` |
 | per-tab viewport/View State 与纯 Timeline ViewModel | `movix.ui` / `movix.ui.viewmodel` | 只通过不可变 projection 输入几何、缩放、滚动和可见状态 |
 | Widgets 壳、Workspace composition、Qt 生命周期 | `movix.ui.qt` | 管理 embedding、focus、DPI、resize、resource 和 teardown |
 | Timeline Qt Quick 叶子 | 私有 Qt adapter + QML/QSG scenegraph | 只绘制 projection；不返回业务 truth |
@@ -73,9 +76,14 @@ QML/QSG 只消费 snapshot 并执行绘制。它不读取 Project、调用 Progr
 
 ### 5.2 输入与交互
 
-pointer、hover、hit test、keyboard focus、zoom、scroll、resize 和 drag proposal 的事件接收与坐标映射属于 Qt adapter/纯 ViewModel 边界。adapter 先在 projection 上做 hit test 并生成 proposal，再调用既有 app/editing intent owner；QML/QSG 不发 command、不保存 selection、不提交 history。
+pointer、hover、hit test、zoom、scroll、resize 和 drag proposal 的事件接收与坐标映射属于 Qt adapter/纯 ViewModel 边界。adapter 先在 projection 上做 hit test 并生成 proposal，再调用既有 app/editing intent owner；keyboard focus 与 accessibility adapter 不在当前范围。QML/QSG 不发 command、不保存 selection、不提交 history。
 
 取消或 stale 时，adapter 撤销 callback acceptance 并丢弃 proposal；renderer 销毁不影响 Project、history、dirty、revision 或活动 Preview/Export。
+
+当前`006M`工作树中的keyboard focus/trim、accessible description/action及相应测试尚未接受，不能证明本架构的
+无障碍范围完成；`006N`不删除或修改这些代码。006MR/006MR1/006P1R随后只接受pointer生命周期、原子编辑与
+hard-stop证据；006S又替代其双member可见surface。当前唯一源码门是006T单卡projection原子替换，无障碍仍为
+`DEFERRED`。
 
 ### 5.3 Timeline-specific media observation consumer registration（`REVIEW-DESIGN-TIMELINE-RESOURCE-STATE-005B`，Accepted）
 
@@ -129,9 +137,103 @@ accepted envelope 是 private Python 中不可变的 runtime/view projection，�
 
 #### 5.3.4 005C 原子删除与唯一 resource visual
 
-`005C` 已按本节原子条件完成：当前 `_TimelineRenderPair` 只保留几何与 pairing cue，resource visual 改为**每个 `MediaClip` 一个且仅一个**，每个 Clip 的 opaque visual key 是唯一视觉关联入口；linked pair 仍只提供 TE-SC-003 所需的组合/配对视觉 cue，不拥有 resource status 或媒体 feed。旧 pair resource 状态字段及其测试断言在当前 `src/tests` 扫描中为零命中；现有 `placeholder_style` 是 per-Clip leaf visual 样式，不是旧 pair resource state。
+`005C`已按本节原子条件完成：resource visual为**每个`MediaClip`一个且仅一个**，每个Clip的opaque visual key
+是唯一资源关联入口；linked projection不拥有resource status或媒体feed。旧pair resource状态字段及其测试断言在
+当前`src/tests`扫描中为零命中；现有`placeholder_style`是per-Clip leaf visual样式，不是旧pair resource state。
+
+`006S`不重开上述owner或leaf闭集，只重开可见composition。当前`_TimelineRenderPair`与`TimelineScene`仍保留
+两member几何、两张可见Clip item和分轨hit surface；这是下一006T必须原子替换的当前实现事实，不是006S完成
+证据。006T必须继续让Audio Clip的resource visual存在于private snapshot，并在单卡内部的`A`视觉区消费；不得
+因Audio Clip不再单独绘制而删除、复制或提升为pair-level状态。
 
 该切换的既有不变量保持不变：不得保留兼容字段、Preview/Export 借用、静态 placeholder 与 resource visual 双路线、异常 fallback、双跑或第二 observation feed。当前实现已通过旧路线扫描；正式 Timeline 全状态 GUI 人工矩阵仍为 **DEFERRED**。
+
+#### 5.3.5 未来真实 waveform owner 与接线门（`REVIEW-DESIGN-TIMELINE-LINKED-AV-HANDLES-WAVEFORM-006L`，Accepted）
+
+本登记不实现 waveform，也不把 waveform 并入当前 `MediaObservationOwner` 或 resource leaf vocabulary。未来 waveform
+decode、真实 amplitude artifact、freshness 和 cache artifact 的唯一领域 owner 是 `movix.media`：它可以在既有可选
+PyAV / 媒体 I/O 边界内工作，且不依赖 app、ui 或 Qt。`MediaObservationOwner` 继续只拥有观察；`match` 或 fresh
+`unverified` 最多许可请求 waveform work，绝不表示 waveform ready。
+
+未来 `movix.ui.qt` 只拥有每标签 lifecycle、revoke/stale acceptance gate 和向现有单一 Timeline render envelope 的
+publication。render leaf只取得opaque Clip visual key与已投影的amplitude samples，不取得path、PCM、decoder、
+callback、correlation、Core/Project object或raw exception。该接线不创建pair waveform/resource state、第二renderer、
+平行Timeline resource feed，也不得借用Preview decoder；Video/Audio Clip继续各自拥有与source mapping对齐的
+artifact或诚实placeholder，但只在同一composite card内部的`V`/`A`视觉区消费，不重复绘制linked Audio card。
+
+接线前，每个请求必须能精确证明 Asset、Audio Stream、binding、media revision、source presentation mapping、Clip、
+tab/runtime 和 request generation。trim、split、Replace、Relink、Stream 重选、revision 或 tab/runtime 变化后先 revoke
+并丢弃迟到 projection；普通 move 或 unlink 在 source mapping 不变时才可复用 fresh artifact。队列必须有界，并服从
+当前 Timeline 优先、Export 期间可降频及普通 cache 总预算；预算不足、清理、缺失或暂停不得阻止结构编辑。
+
+| waveform outcome | Project / history | render-envelope 结果 |
+| --- | --- | --- |
+| ready | 不变 | 只绘制与该 member source mapping 对齐的真实 waveform。 |
+| not present / pending | 不变 | 诚实 placeholder；可在预算允许时请求未来 owner work。 |
+| stale / cancelled | 不变 | 先 revoke；迟到 artifact 直接丢弃。 |
+| decode / cache failed | 不变 | future owner 的 typed failure placeholder 与恢复动作；不得冒充现有 `observation_failed`。 |
+| resource / renderer degraded | 不变 | 保留底层Clip、单卡几何、唯一hit surface与既有per-Clip V/A resource state。 |
+| privacy | 不变 | 本地处理；render leaf 无 path、PCM、exception chain 或上传数据。 |
+
+真实 waveform 的 typed outcome、artifact codec、分辨率、DPR、容量/性能保证与缓存位置继续 **DEFERRED**，直到有真实
+production consumer、明确 Product 保证或独立 Architecture / Contract 接线门；在此之前不得创建 test-only DTO、公共 API、
+decoder/cache implementation 或静态装饰波形。
+
+### 5.4 linked A/V single-card projection（006S与006S1，Accepted）
+
+本登记复验006R，并显式`REOPEN TE-REQ-026A`、`REOPEN TE-REQ-026B`、`REOPEN TE-SC-003`、
+`REOPEN TE-SC-007`、`REOPEN TE-SC-008`、`REOPEN TE-SC-009`、`REOPEN TE-SC-010`。它
+`SUPERSEDE two visible members / two hit regions / cross-track shared frame / direct Video-or-Audio primary /
+non-adjacent alternate cue WITH one visible composite card / one card hit surface`。
+
+`REPAIR-DESIGN-TIMELINE-LINKED-AV-SINGLE-CARD-006S1 = Accepted`进一步显式`REOPEN TE-REQ-026`、
+`REOPEN TE-REQ-027`、`REOPEN TE-REQ-028`，并`SUPERSEDE direct member primary / modifier member toggle /
+partial pair selection / exact media binding snapshot rejection WITH whole composite-card selection / fixed Video
+Clip pointer primary / link-derived Audio companion / structural-link projection independent of media binding`。
+
+private projection owner仍从底层两个Clip、两个Track、经Core验证的完整`AVClipLink`及共同Timeline/Asset
+presentation range建立一个不可变pair projection，
+但只发行一份可见card geometry，锚定Video Clip所在的可见Video lane。Audio Clip继续保留opaque visual key、
+resource visual、source mapping及编辑identity，却不发行第二可见Clip item。pair不因Track相邻性切换形状或cue；
+只有无法证明完整结构link或共同range时才拒绝该结构snapshot并走既有typed renderer failure/degraded边界，不猜测、
+不自动unlink，也不回退到旧双绘制路线。media binding不参与单卡成立：双`unbound`、单侧bound的mixed binding、
+`binding_mismatch`或两成员不同的resource outcome都继续发行同一张card，并按两个opaque Clip key分别显示真实的
+`V`/`A` resource visual；不得因资源状态拆卡、拒绝结构snapshot或聚合为pair resource state。
+
+可见Track集合也是private projection：只含linked companion的Audio Track被省略并从可见y布局中压缩；只要该Track
+存在一个独立或已unlink Audio Clip，就发行真实Audio Track，但过滤同Track上的linked companion visual。该规则不
+改变Core Track顺序、lock/mute/solo、collision、Project/history/dirty/revision或Program audio contribution。保存重开
+从同一Project真相重建相同投影；unlink后Audio Clip变为独立并立即使其Track/card可见，Undo后再次组合。已经实现的
+Audio Track非默认控制状态必须由既有Track owner投影到单lane轨头或现有等价表面；render leaf不得复制状态或把省略
+Audio lane解释为省略Track语义。
+
+单卡只有一个body与start/end两个handle lane。普通点击、修饰键点击、Shift范围选择与框选都把整张card作为
+一个可见selection target；body和handles只映射到Video Clip visual key，Video Clip固定为pointer primary，Audio Clip
+仅由当前link解析为companion。linked状态不得发行用户可见的Audio member selection、member toggle或partial pair
+selection；卡内`V`/`A` resource视觉是非交互leaf，不能改变primary。unlink后两个Clip恢复独立selection target，
+Undo恢复link后再次收敛为整卡选择；全过程不新增pair identity或pair selection truth。
+当前private `_TimelineSelectionVisualPair`、`pair_highlight`及Audio member selection token属于旧双member视觉projection，
+006T必须原子删除；单卡selection visual只从Video Clip selection identity与当前link派生，不保存第二份pair/member状态。
+move/trim/split/delete proposal继续携带既有Clip identity并由app/editing owner原子扩展到pair；renderer不拥有lock、
+source、collision、stale、history或hard-stop真相。trim只消费既有private bounds，使单卡geometry与底层两Clip proposal
+共同停在最近合法边界。若Audio companion触发lock、collision、source或stale拒绝，adapter只消费既有owner的typed
+结果，在同一张card上显示整个操作被拒绝及恢复反馈；不得把原因藏在未绘制的Audio member、发布半pair或复制校验。
+
+| outcome | projection结果 | Project/history |
+| --- | --- | --- |
+| normal | 一张card、一个body、两个edge lanes及整卡selection；卡内分别消费V/A per-Clip leaf；Audio companion不重复绘制。 | 不变；成功编辑仍由既有owner一次提交。 |
+| unbound / binding mismatch / mixed binding | 保留同一张card与整卡selection；分别显示两个Clip的真实V/A leaf，不拒绝结构snapshot。 | 不变；binding不进入link或history snapshot。 |
+| invalid / locked / collision / source / stale | 不发布半pair或第二路线；在单卡显示整个操作被拒绝及既有typed原因/恢复反馈。 | 不变；无半selection、mutation/history/revision。 |
+| cancel/close | revoke card/gesture acceptance并丢弃late projection，释放pointer capture。 | 不变。 |
+| resource/renderer degraded | 保留稳定卡几何、linked标记、唯一hit surface及诚实V/A placeholder。 | 不变；不fallback、不伪造媒体。 |
+| privacy | render leaf无path、bytes、PCM、raw exception、callback或correlation；HTML只作视觉参考。 | 无新增持久化、日志或上传。 |
+
+本决定不新增公共API/DTO、Project schema、pair state、renderer/feed、QML路线或ADR。唯一下一实现门是
+`IMPL-TIMELINE-LINKED-AV-SINGLE-CARD-PROJECTION-006T`（按006S1重新发布）：在当前private projection与
+`TimelineScene`内原子替换旧双可见路线，并只在既有private `workspace_timeline_drag` result与Qt composition中保留、
+转发最终owner的typed rejection code到单卡瞬态反馈。当前StatusBar message可以继续作为等价辅助反馈，但不得替代
+卡面反馈，也不得解析message反推原因；无需改变Core/editing语义、Project schema或公共API。更新聚焦测试并执行旧
+路线删除扫描；真实filmstrip/waveform/decoder/cache、keyboard/accessibility及Qt Quick cutover继续`DEFERRED`。
 
 ## 6. 正常、失败、取消、降级与隐私矩阵
 
@@ -173,7 +275,11 @@ Windows 是当前 Desktop 主验证平台。每次 private spike 必须记录 Py
 - 需要第二 production renderer、QGraphics fallback、双 writer、兼容字段或非原子切换才能维持运行；
 - 真实 Product/Contract 结果无法由 projection + 既有 owner 边界满足。
 
-替换只能重新走 Architecture/ADR 决策门。不得把失败隐藏为 offscreen 通过，也不得未经新门授权接入正式 Timeline。正式接线前的下一门是：在真实 Timeline projection、正式 focus/DPI/窗口矩阵和产品失败/取消恢复条件下完成 consumer-ready 评审，再由独立任务获得单 renderer 原子 cutover 授权。
+替换只能重新走 Architecture/ADR 决策门。不得把失败隐藏为 offscreen 通过，也不得未经新门授权接入正式 Timeline。
+当前先执行006S锁定的`IMPL-TIMELINE-LINKED-AV-SINGLE-CARD-PROJECTION-006T`，原子删除QGraphics正式路径中的
+旧双可见member与分轨hit oracle；该局部Product projection通过自动与正式GUI门后，Qt Quick正式接线仍须在真实
+Timeline projection、focus/DPI/窗口矩阵和产品失败/取消恢复条件下完成consumer-ready评审，再由独立任务获得单
+renderer原子cutover授权。
 
 ## 10. PRIVATE_SPIKE-001 真实 Windows 证据
 

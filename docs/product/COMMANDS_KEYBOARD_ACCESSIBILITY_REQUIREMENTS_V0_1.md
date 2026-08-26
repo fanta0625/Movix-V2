@@ -2,32 +2,50 @@
 
 ## 1. 用户会看到什么
 
-这份详细产品需求基线规定：用户不接鼠标时，能够从 Welcome 一直完成导入、剪辑、监看、保存、AI 审阅、导出、错误恢复和退出；同一个动作从菜单、Toolbar、Panel 按钮、上下文菜单或快捷键进入时得到同一个结果；看不清颜色、使用系统高对比度或屏幕阅读器时，仍能知道焦点、选择、错误、播放和任务状态。
+这份详细产品需求保留命令入口一致性、当前标签隔离、文本/IME 安全和已交付普通快捷键的产品基线。完整无鼠标主链、辅助技术、非颜色合规、High Contrast、字体/DPI 无障碍投影及真实读屏验收当前不作为产品实现或验收门。
 
-第一代不要求每个按钮都有独立快捷键，也不承诺完整 WCAG、Section 508 或其他正式认证。已锁定的第一代下限是：P0 主路径必须只用键盘完成；关键控件与关键 P0 路径提供真实屏幕阅读器支持；Windows 真实产品窗口是本领域唯一主验收平台；高级专业空间导航明确延期。
+第一代不要求每个按钮都有独立快捷键，也不承诺完整 WCAG、Section 508 或其他正式认证。无障碍专属范围只有在用户再次明确要求后重开；高级专业空间导航继续独立延期。
 
 ## 2. 文档状态、目标与非目标
 
 - 状态：**Commands / Keyboard / Accessibility 详细产品需求基线，已于 2026-07-26 通过战略审核。**
-- Media Admission同步状态：unverified不再产生全局disabled reason的行级修订已由`REVIEW-DESIGN-V04-ONLY-MEDIA-ADMISSION-RESET-001 = Accepted`锁定；命令删除尚未实施，可访问状态标签要求不变。
-- 战略结果：`OPEN-011`复合锁定 B/A，`OPEN-080`–`OPEN-083`均锁定方案B；`CMD-004`与`VIS-004`收敛为P0 / LOCKED。
+- 无障碍延期复审：`REVIEW-DESIGN-DESKTOP-ACCESSIBILITY-DEFERRAL-006N = Accepted`（2026-08-24）。
+- Media Admission同步状态：unverified不再产生全局disabled reason的行级修订已由`REVIEW-DESIGN-V04-ONLY-MEDIA-ADMISSION-RESET-001 = Accepted`锁定；命令删除尚未实施，普通状态标签owner不变，其无障碍验收服从`006N`。
+- 战略结果：历史`OPEN-011`复合B/A与`OPEN-080`–`OPEN-083`方案B保留为重开材料；`006N`已将其中无障碍专属部分以及`CMD-004`、`VIS-004`标记为`DEFERRED`。普通命令、现有快捷键、文本/IME安全与当前标签隔离继续适用。
 - 编号说明：本文使用连续唯一的`CKA-REQ-###`标识详细产品要求，使用`CKA-SC-###`标识产品验收场景；它们不是新的R0 Requirement。`OPEN-011-A`与`OPEN-011-P`只表示`OPEN-011`内部子轴，不是稳定ID。
-- 目标：固定`OPEN-011`、`CMD-004`与`VIS-004`已确认范围，并为第一代命令、键盘、焦点、非颜色表达、辅助技术和真实窗口验收提供用户可观察基线。
+- 目标：固定普通命令、文本输入与已交付快捷键的用户可观察基线，并保留`OPEN-011`、`CMD-004`与`VIS-004`的历史无障碍材料，等待用户明确重开。
 - 涉及产品领域：Workspace / Project、Media、Timeline、Source / Program Monitoring、AI Editing、Export / Delivery、Titles / Graphics / Captions，以及 Performance 已锁定的设备、DPI 与命令响应边界。
 - 依赖边界：本稿只规定产品入口一致性、焦点语境、键盘可达性、非颜色表达、辅助技术暴露和真实窗口验收；各领域继续拥有自己的 Project mutation、history、媒体、transport、任务、错误和 stale 语义。
-- 验收目标：关键路径在鼠标断开时可完成；文本输入不误触危险命令；焦点和状态不只靠颜色；所选辅助技术深度在真实产品窗口中实际可操作。
+- 验收目标：当前只验收已交付普通命令、文本输入安全和鼠标工作流；无鼠标全路径、无障碍焦点/状态、辅助技术和真实读屏验收均为`DEFERRED`。
 
 ### 2.1 明确非目标
 
 - 不设计 Architecture、ADR、Contract、Project JSON/Core、模块、owner、命令 payload、公共 API、Qt Widget 层级或 composition。
 - 不预选 QAction、Router、QAccessible、UI Automation 对象、Qt accessible interface、自动检查库或测试实现。
-- 不改写任何既有详细产品决定，不开始 E2b2d2c3f1、Recovery / Diagnostics 或 Interchange / Extensibility。
+- 除`006N`明确`REOPEN/SUPERSEDE`的当前无障碍交付效力外，不改写其他详细产品决定，不开始 E2b2d2c3f1、Recovery / Diagnostics 或 Interchange / Extensibility。
 - 不授权 UI、代码、测试、benchmark、依赖选择或 Git commit。
 - 不把当前 Qt、QAction、菜单、Toolbar、typed dialog、focus observation、Light/Dark theme 或 offscreen 测试提升为产品范围上限或无障碍完成证据。
 - 不要求每个按钮、每个 Timeline 对象或每个视觉像素都有独立快捷键或连续语音描述。
 - 不在第一代承担多平台同等无障碍矩阵、完整专业 Timeline 空间替代、完整快捷键 profile 交换或正式标准认证。
 
-### 2.2 关键不变量
+### 2.2 `REVIEW-DESIGN-DESKTOP-ACCESSIBILITY-DEFERRAL-006N = Accepted`
+
+本接受登记正式`REOPEN`历史无障碍交付效力，并`SUPERSEDE`其当前实现和验收门为`DEFERRED`。下列无障碍专属承诺在用户再次明确要求前均不是当前门：无鼠标替代与固定Panel焦点命令、Timeline键盘等价、辅助技术保留组合冲突验收、非颜色合规、可访问名称/角色/值/通知/动作、High Contrast、字体/DPI无障碍投影，以及NVDA/Narrator和正式人工无障碍场景。
+
+| 详细范围 | 当前状态 | 保留的非无障碍语义 |
+| --- | --- | --- |
+| `CKA-REQ-015`–`CKA-REQ-041` | keyboard-only、专门Tab/focus、固定Panel聚焦、Timeline键盘导航和对应验收为`DEFERRED` | `CKA-REQ-028`涉及的当前标签归属不得被解释为跨标签授权；普通鼠标流程不变 |
+| `CKA-REQ-055` | 辅助技术保留组合冲突验收为`DEFERRED` | 平台与IME保留组合仍受文本/IME安全边界保护 |
+| `CKA-REQ-058` | 名称和非颜色表达部分为`DEFERRED` | Media/Timeline/Source/Program/track target各自状态owner继续独立 |
+| `CKA-REQ-061` | Timeline键盘等价为`DEFERRED` | pointer编辑、既有命令合法性和失败原子性不变 |
+| `CKA-REQ-074`–`CKA-REQ-100` | 非颜色合规、辅助技术、High Contrast、无障碍DPI/字体、真实读屏与相关P0/P1分层为`DEFERRED` | 已有可见状态与Qt属性可以保留，但不构成无障碍完成证据 |
+| `CKA-SC-001`、`005`、`009`–`011`、`013`、`014` | 其中keyboard-only、非颜色、辅助技术、无障碍DPI/字体和读屏验收部分为`DEFERRED` | `CKA-SC-013`的后台任务归属/stale隔离与`CKA-SC-014`的dirty/Exit业务原子性仍由各自普通owner约束 |
+
+此调整不要求删除已存在的`CommandId`、菜单、普通快捷键、文本/IME安全、鼠标操作、当前标签隔离、正常错误处理或已经可用的Qt属性；也不授权新增无障碍专属`QAction`、accessible action、screen-reader adapter、强制Tab顺序、专门键盘trim/focus、High Contrast主题或无障碍测试。`006C3`与`006M`工作树中未接受的无障碍代码和测试不得作为完成证据，本登记也不删除或修改它们。没有“代码已存在”“自动测试通过”或“平台可用”的自动重开条件。唯一重开条件是用户在UI范围固定后明确要求无障碍需求，并重新确认范围、验收和平台。
+
+### 2.3 当前保留的不变量
+
+下列条目只在不属于2.2延期范围时继续作为当前约束；涉及keyboard-only、非颜色合规、辅助技术、High Contrast或无障碍DPI/字体的文字保留为未来重开材料，不构成当前实现或验收门。
 
 - 菜单、Toolbar、局部按钮、上下文菜单和快捷键只作用于当前前台工程标签；后台标签不得接收 Save、Undo、Redo、Delete、Split、Play 或 Export。
 - 焦点只是当前交互上下文，不是 Project、selection、history、playhead、transport 或任务真相。
@@ -60,7 +78,7 @@
 
 ### 3.1 详细要求编号
 
-下列编号整理第4–14节已经由本次战略选择授权的要求。后续章节负责解释用户路径、边界和验收，不因编号新增R0 Requirement、实现机制或平台承诺。
+下列编号整理历史战略选择授权的要求。`2.2`所列无障碍专属部分当前为`DEFERRED`，不构成实现或验收门；其余普通命令与输入安全语义继续适用。后续章节负责解释用户路径、边界和验收，不因编号新增R0 Requirement、实现机制或平台承诺。
 
 | 详细要求 | 已锁定产品要求 |
 | --- | --- |
@@ -376,9 +394,11 @@ Media、Timeline、Source、Program、AI、Titles/Captions文本编辑、Export 
 
 长中英文工程、文件、轨道、Clip、Title、Caption和输出名称必须保留可区分部分；视觉截断时可通过键盘Details、辅助文字或完整名称读取，tooltip只作为补充。关键按钮文本不能在1024×680最小窗口、系统字体放大或200% DPI下被无替代地截断；次要区域可滚动，不缩小字体换空间。
 
-真实视觉验收至少组合：Light/Dark、Windows High Contrast、100%/150%/200% DPI、系统字体放大、1920×1080与2560×1440工作区，以及1024×680最小窗口。无需做所有维度的完全笛卡尔积，但必须覆盖极值和关键交叉组合，并记录未测组合。
+历史无障碍视觉矩阵至少组合Light/Dark、Windows High Contrast、100%/150%/200%DPI、系统字体放大、1920×1080与2560×1440工作区，以及1024×680最小窗口；该矩阵已由`006N`标记为`DEFERRED`，当前不得据此启动无障碍验收。普通Light/Dark、logical-DPI和最小窗口布局继续由Desktop Editor Requirements的非无障碍视觉范围拥有。
 
-## 12. 辅助技术最低范围
+## 12. 辅助技术历史材料（`DEFERRED`）
+
+本节保留用户重开时的候选范围；`2.2`已`SUPERSEDE`其作为当前实现或验收门的效力。
 
 ### 12.1 已锁定深度
 
@@ -409,7 +429,9 @@ Media、Timeline、Source、Program、AI、Titles/Captions文本编辑、Export 
 
 第一代可以借鉴WCAG等原则，但本稿不承诺完整WCAG、Section 508或其他认证，也不使用“完全无障碍”宣传。正式符合性目标需要独立范围、审计、平台矩阵、缺陷治理和发布证据，属于第15节C档/P2方向。
 
-## 13. 验收平台、工具和真实窗口方法
+## 13. 无障碍验收历史材料（`DEFERRED`）
+
+本节仅保留未来重开时的候选平台与证据方法；不得据此启动无障碍 smoke、测试或实现。
 
 ### 13.1 已锁定主验收矩阵
 
@@ -438,7 +460,7 @@ Media、Timeline、Source、Program、AI、Titles/Captions文本编辑、Export 
 
 ## 14. P0 / P1 / P2 分层
 
-以下分层已经战略确认；它只建立Product / Requirements基线，不表示能力已经实现：
+以下分层保留历史战略选择；`2.2`已将其中无障碍专属范围标记为`DEFERRED`，不表示当前能力或实施门：
 
 | 层级 | 已锁定范围 |
 | --- | --- |
@@ -450,7 +472,7 @@ Media、Timeline、Source、Program、AI、Titles/Captions文本编辑、Export 
 
 ## 15. 已锁定决定与A/B/C历史取舍
 
-本节保留战略审核时的互斥选项以解释取舍。最终组合已锁定为`B / A / B / B / B / B`；只有各小节标记“已选择”的方案是当前权威行为。
+本节保留战略审核时的互斥选项以解释取舍。历史组合为`B / A / B / B / B / B`；`2.2`已`SUPERSEDE`其中无障碍专属范围为`DEFERRED`，只有不属于该范围的普通命令/输入语义仍为当前权威行为。
 
 ### 15.1 `OPEN-011-A`：第一代辅助技术深度（已选择B）
 
@@ -514,6 +536,8 @@ Media、Timeline、Source、Program、AI、Titles/Captions文本编辑、Export 
 
 ## 16. 可观察验收场景
 
+下表保留历史场景定义。`006N`只延期2.2映射的无障碍验收部分；未被延期的普通命令、文本/IME、当前标签、stale与业务原子性继续由各自要求和领域owner验收。
+
 | 场景 | 操作 | 通过条件 | 追踪详细要求 |
 | --- | --- | --- | --- |
 | `CKA-SC-001` 键盘P0总链 | 鼠标断开，按第5节从Welcome完成New、Import、Stream确认、Media/Source/Timeline编辑、Monitor、Save、AI审阅、Export、错误返回和Exit | 所有步骤可到达、执行、取消；无鼠标补救；状态与目标清楚；后台标签零副作用 | `CKA-REQ-015`–`CKA-REQ-027`、`CKA-REQ-093` |
@@ -538,12 +562,12 @@ Media、Timeline、Source、Program、AI、Titles/Captions文本编辑、Export 
 | `CMD-001` | `CKA-REQ-001`–`CKA-REQ-007`、`CKA-SC-002` |
 | `CMD-002` | `CKA-REQ-007`–`CKA-REQ-013`、`CKA-REQ-042`–`CKA-REQ-067`、`CKA-SC-003`–`006` |
 | `CMD-003` | `CKA-REQ-002`、`CKA-REQ-004`、`CKA-REQ-070`、`CKA-REQ-075`、`CKA-SC-008` |
-| `CMD-004` | `CKA-REQ-015`–`CKA-REQ-041`、`CKA-REQ-091`–`CKA-REQ-096`、`CKA-SC-001` |
+| `CMD-004` | `DEFERRED`：`CKA-REQ-015`–`CKA-REQ-041`、`CKA-REQ-091`–`CKA-REQ-096`、`CKA-SC-001`的keyboard-only与无障碍验收含义；普通命令、现有快捷键、文本/IME和当前标签语义不受影响 |
 | `VIS-001` | `CKA-REQ-079`–`CKA-REQ-081`、`CKA-SC-009` |
 | `VIS-002` | `CKA-REQ-074`–`CKA-REQ-081`、`CKA-SC-009` |
 | `VIS-003` | `CKA-REQ-040`–`CKA-REQ-041`、`CKA-REQ-078`–`CKA-REQ-081`、`CKA-REQ-092`、`CKA-SC-010` |
-| `VIS-004` | `CKA-REQ-082`–`CKA-REQ-100`、`CKA-SC-011` |
-| `OPEN-011` | §12–§15已锁定B/A复合结果；`CKA-REQ-082`–`CKA-REQ-096` |
+| `VIS-004` | `DEFERRED`：`CKA-REQ-082`–`CKA-REQ-100`、`CKA-SC-011`，仅在用户明确重开无障碍后恢复为验收追踪 |
+| `OPEN-011` | `DEFERRED`：其无障碍专属部分及`CKA-REQ-082`–`CKA-REQ-096`；普通命令/文本输入语义不受影响 |
 
 ### 16.2 R0跨领域E2E追踪
 
@@ -567,7 +591,7 @@ Media、Timeline、Source、Program、AI、Titles/Captions文本编辑、Export 
 - 当前产品仍以单活动DocumentSession/单页面基础为主，而R0要求多工程标签；前台命令、焦点和任务隔离尚无完整真实窗口闭环。
 - 独立Source Monitor、正式AI入口与候选审阅、完整专业Timeline多选/target/patch/snapping/marker、Titles/Captions产品UI及完整Delivery产品面均未实现。
 - 当前session-only Canvas与持久Sequence节目设置要求冲突，会影响Export键盘路径，但本稿不修改Architecture或Contract。
-- Light/Dark、High Contrast、100%–200%DPI、系统字体放大、1024×680、真实键盘/IME和真实屏幕阅读器均没有完整产品验收证据。
+- Light/Dark与普通logical-DPI/最小窗口布局仍没有完整产品验收证据；High Contrast、无障碍DPI/字体、keyboard-only和真实屏幕阅读器证据由`006N`标记为`DEFERRED`，不再列作当前完成门。真实文本/IME安全仍按普通输入范围验收。
 
 ### 17.2 来源关系与已确认边界
 
@@ -590,7 +614,7 @@ Media、Timeline、Source、Program、AI、Titles/Captions文本编辑、Export 
 
 ## 18. 战略审核状态与后续交接
 
-产品负责人已经确认`B / A / B / B / B / B`：`OPEN-011`复合锁定关键P0读屏与Windows单一主平台，`OPEN-080`–`OPEN-083`分别锁定首次P1受控快捷键定制、固定Panel聚焦、专业基础Timeline键盘等价和分层视觉摘要。总需求矩阵同步后，`CMD-004`与`VIS-004`均为P0 / LOCKED。
+产品负责人历史上确认`B / A / B / B / B / B`：`OPEN-011`曾锁定关键P0读屏与Windows单一主平台，`OPEN-080`–`OPEN-083`曾覆盖首次P1受控快捷键定制、固定Panel聚焦、专业基础Timeline键盘等价和分层视觉摘要。`REVIEW-DESIGN-DESKTOP-ACCESSIBILITY-DEFERRAL-006N = Accepted`已于2026-08-24将其中无障碍专属范围及`CMD-004`、`VIS-004`标记为`DEFERRED`；普通命令、已交付快捷键、文本/IME安全、当前标签隔离、鼠标工作流和已有Qt属性不受影响。
 
 本次战略审核（2026-07-26）保留的全局状态历史快照为：连续稳定决定`OPEN-001`–`OPEN-083`共83项，其中已锁定80项、待决3项；待决仅`OPEN-013`、`OPEN-014`、`OPEN-041`。R0 Requirement仍为122项，`P0 / P1 / P2 = 77 / 32 / 13`，行级`LOCKED / OPEN / DEFERRED = 116 / 0 / 6`，不再有行级OPEN。该历史快照只反映审核时状态，不代表当前全局状态，不指导当前决策、实现或验收。当前全局决定状态以[Desktop Editor Requirements](DESKTOP_EDITOR_REQUIREMENTS_V0_1.md)为准；涉及`OPEN-014`和`OPEN-084`的详细锁定结果以[Recovery / Diagnostics Requirements](RECOVERY_DIAGNOSTICS_REQUIREMENTS_V0_1.md)为准。
 

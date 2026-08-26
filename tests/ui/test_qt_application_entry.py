@@ -2,7 +2,8 @@ import importlib
 import importlib.util
 import inspect
 from pathlib import Path
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
+from typing import ClassVar
 
 import pytest
 
@@ -48,10 +49,18 @@ class _FakeApplication:
     exec_calls = 0
     on_exec = None
     exit_code = 0
+    organization_names: ClassVar[list[str]] = []
+    application_names: ClassVar[list[str]] = []
 
     def __init__(self, argv):
         self.argv = list(argv)
         type(self).instances.append(self)
+
+    def setOrganizationName(self, name: str) -> None:
+        type(self).organization_names.append(name)
+
+    def setApplicationName(self, name: str) -> None:
+        type(self).application_names.append(name)
 
     @classmethod
     def instance(cls):
@@ -147,13 +156,22 @@ class _FakeFatalBridge:
         type(self).events.append(("fatal", exception_type, traceback))
 
 
+class _FakeLayoutPreferences:
+    instances: ClassVar[list["_FakeLayoutPreferences"]] = []
+
+    def __init__(self) -> None:
+        type(self).instances.append(self)
+
+
 @pytest.fixture
-def fake_application(monkeypatch):
+def fake_application(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
     module = _application_module()
     _FakeApplication.instances = []
     _FakeApplication.exec_calls = 0
     _FakeApplication.on_exec = None
     _FakeApplication.exit_code = 0
+    _FakeApplication.organization_names = []
+    _FakeApplication.application_names = []
     _FakeThemeOwner.instances = []
     _FakeThemeOwner.events = []
     _FakeThemeOwner.fail = False
@@ -169,6 +187,14 @@ def fake_application(monkeypatch):
     _FakeDiagnosticsRuntime.terminal_capabilities = []
     _FakeDiagnosticsRuntime.observer_calls = 0
     _FakeFatalBridge.events = []
+    _FakeLayoutPreferences.instances = []
+
+    def install_fatal_diagnostics_bridge(
+        _application: object,
+        _runtime: object,
+    ) -> _FakeFatalBridge:
+        return _FakeFatalBridge()
+
     monkeypatch.setattr(module, "QApplication", _FakeApplication)
     monkeypatch.setattr(module, "_QtSemanticThemeOwner", _FakeThemeOwner)
     monkeypatch.setattr(module, "WorkspaceWindow", _FakeWindow)
@@ -176,7 +202,12 @@ def fake_application(monkeypatch):
     monkeypatch.setattr(
         module,
         "_install_fatal_diagnostics_bridge",
-        lambda application, runtime: _FakeFatalBridge(),
+        install_fatal_diagnostics_bridge,
+    )
+    monkeypatch.setattr(
+        module,
+        "_create_workspace_layout_preferences",
+        _FakeLayoutPreferences,
     )
     return module
 
@@ -186,6 +217,9 @@ def test_theme_is_applied_before_window_and_only_one_of_each_is_created(fake_app
     assert _FakeThemeOwner.events == ["theme", "window", "install"]
     assert len(_FakeApplication.instances) == 1
     assert len(_FakeWindow.instances) == 1
+    assert len(_FakeLayoutPreferences.instances) == 1
+    assert _FakeApplication.organization_names == ["Movix"]
+    assert _FakeApplication.application_names == ["Movix"]
     assert _FakeWindow.show_calls == 1
     assert _FakeApplication.exec_calls == 1
     assert (
@@ -465,3 +499,168 @@ def test_main_is_not_package_root_public_api() -> None:
     import movix.ui.qt as qt
 
     assert "main" not in qt.__all__
+
+
+def test_workspace_layout_preference_codec_is_versioned_and_stable() -> None:
+    from movix.ui.qt._workspace_layout_preferences import (
+        _WorkspaceLayoutPreferenceRecord,
+        _WorkspaceLayoutPreferencesCodec,
+    )
+
+    record = _WorkspaceLayoutPreferenceRecord(
+        version=2,
+        root_ratio=0.48,
+        root_last_visible_ratio=0.48,
+        dock_ratio=0.3,
+        dock_manual_collapsed=False,
+        dock_last_visible_ratio=0.3,
+        ai_ratio=0.16,
+        ai_manual_collapsed=False,
+        ai_last_visible_ratio=0.16,
+    )
+    serialized = _WorkspaceLayoutPreferencesCodec.encode(record)
+
+    assert serialized == (
+        '{"root":{"last_visible_ratio":0.48,"ratio":0.48},'
+        '"upper":{"ai":{"last_visible_ratio":0.16,'
+        '"manual_collapsed":false,"ratio":0.16},'
+        '"dock":{"last_visible_ratio":0.3,'
+        '"manual_collapsed":false,"ratio":0.3}},"version":2}'
+    )
+    decoded = _WorkspaceLayoutPreferencesCodec.decode(serialized)
+    assert decoded == record
+    assert _WorkspaceLayoutPreferencesCodec.encode(decoded) == serialized
+
+
+@pytest.mark.parametrize(
+    "serialized",
+    (
+        '{"root":{},"upper":{"dock":{}},"version":1}',
+        '{"root":{"last_visible_ratio":0.48,"ratio":NaN},'
+        '"upper":{"ai":{"last_visible_ratio":0.16,'
+        '"manual_collapsed":false,"ratio":0.16},'
+        '"dock":{"last_visible_ratio":0.3,'
+        '"manual_collapsed":false,"ratio":0.3}},"version":2}',
+        '{"root":{"last_visible_ratio":0.48,"ratio":0.48},'
+        '"upper":{"dock":{"last_visible_ratio":0.3,'
+        '"manual_collapsed":false,"ratio":0.3}},"version":2}',
+        '{"root":{"last_visible_ratio":0.48,"ratio":0.48},'
+        '"upper":{"ai":{"last_visible_ratio":0.16,'
+        '"manual_collapsed":false,"ratio":0.16},'
+        '"dock":{"last_visible_ratio":0.3,'
+        '"manual_collapsed":false,"ratio":0.3}},"version":3}',
+    ),
+)
+def test_workspace_layout_preference_codec_rejects_invalid_records(
+    serialized: str,
+) -> None:
+    from movix.ui.qt._workspace_layout_preferences import (
+        _WorkspaceLayoutPreferencesCodec,
+    )
+
+    assert _WorkspaceLayoutPreferencesCodec.decode(serialized) is None
+
+
+def test_workspace_layout_preferences_use_movix_ini_identity(
+    tmp_path: Path,
+) -> None:
+    from PySide6.QtCore import QSettings
+    from movix.ui.qt._workspace_layout_preferences import (
+        _WorkspaceLayoutPreferenceRecord,
+        _WorkspaceLayoutPreferences,
+    )
+
+    QSettings.setPath(
+        QSettings.Format.IniFormat,
+        QSettings.Scope.UserScope,
+        str(tmp_path),
+    )
+    adapter = _WorkspaceLayoutPreferences()
+    record = _WorkspaceLayoutPreferenceRecord(
+        version=2,
+        root_ratio=0.44,
+        root_last_visible_ratio=0.44,
+        dock_ratio=0.34,
+        dock_manual_collapsed=True,
+        dock_last_visible_ratio=0.34,
+        ai_ratio=0.16,
+        ai_manual_collapsed=True,
+        ai_last_visible_ratio=0.16,
+    )
+
+    assert adapter.write(record)
+    settings = QSettings(
+        QSettings.Format.IniFormat,
+        QSettings.Scope.UserScope,
+        "Movix",
+        "Movix",
+    )
+    assert tmp_path.resolve() in Path(settings.fileName()).resolve().parents
+    assert adapter.read() == record
+
+
+def test_workspace_layout_preferences_failures_are_safe() -> None:
+    from PySide6.QtCore import QSettings
+    from movix.ui.qt._workspace_layout_preferences import (
+        _WorkspaceLayoutPreferenceRecord,
+        _WorkspaceLayoutPreferences,
+    )
+
+    class _FailingSettings:
+        values: dict[str, object]
+        pending: dict[str, object]
+        fail_next_sync: bool
+
+        def __init__(self) -> None:
+            self.values = {}
+            self.pending = {}
+            self.fail_next_sync = False
+
+        def value(self, key: str, default: object) -> object:
+            return self.values.get(key, default)
+
+        def setValue(self, key: str, value: object) -> None:
+            self.pending[key] = value
+
+        def remove(self, key: str) -> None:
+            self.pending.pop(key, None)
+
+        def sync(self) -> None:
+            if self.fail_next_sync:
+                self.fail_next_sync = False
+                raise OSError("settings unavailable")
+            self.values = dict(self.pending)
+
+        def status(self) -> QSettings.Status:
+            return QSettings.Status.NoError
+
+    record = _WorkspaceLayoutPreferenceRecord(
+        version=2,
+        root_ratio=0.48,
+        root_last_visible_ratio=0.48,
+        dock_ratio=0.3,
+        dock_manual_collapsed=False,
+        dock_last_visible_ratio=0.3,
+        ai_ratio=0.16,
+        ai_manual_collapsed=False,
+        ai_last_visible_ratio=0.16,
+    )
+    settings = _FailingSettings()
+    adapter = _WorkspaceLayoutPreferences(_settings=settings)
+    settings.fail_next_sync = True
+    assert adapter.read() is None
+    assert adapter.write(record)
+    settings.fail_next_sync = True
+    changed = _WorkspaceLayoutPreferenceRecord(
+        version=2,
+        root_ratio=0.4,
+        root_last_visible_ratio=0.4,
+        dock_ratio=0.35,
+        dock_manual_collapsed=True,
+        dock_last_visible_ratio=0.35,
+        ai_ratio=0.18,
+        ai_manual_collapsed=True,
+        ai_last_visible_ratio=0.18,
+    )
+    assert not adapter.write(changed)
+    assert adapter.read() == record

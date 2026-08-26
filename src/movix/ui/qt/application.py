@@ -13,6 +13,11 @@ from ._fatal_diagnostics import (
     _FatalDiagnosticsApplication as QApplication,
     _install_fatal_diagnostics_bridge,
 )
+from ._workspace_layout_preferences import (
+    _WorkspaceLayoutPreferences,
+    _bind_workspace_layout_preferences,
+    _unbind_workspace_layout_preferences,
+)
 from .product_shell import WorkspaceWindow
 from .semantic_theme import _QtSemanticThemeOwner, _ThemeStartupFailure
 
@@ -39,10 +44,27 @@ def _parse_args(argv: Sequence[str]) -> argparse.Namespace:
         raise _ArgumentParseExit(int(error.code)) from None
 
 
-def _consume_bootstrap_handoff(bootstrap_handoff: object | None) -> object | None:
+def _consume_bootstrap_handoff(
+    bootstrap_handoff: object | None,
+) -> object | None:
     if bootstrap_handoff is None:
         return None
     return bootstrap_handoff._consume()
+
+
+def _create_workspace_layout_preferences() -> _WorkspaceLayoutPreferences:
+    return _WorkspaceLayoutPreferences()
+
+
+def _configure_application_identity(application: object) -> None:
+    """Set the identity used by the private application settings adapter."""
+
+    set_organization_name = getattr(application, "setOrganizationName", None)
+    if callable(set_organization_name):
+        set_organization_name("Movix")
+    set_application_name = getattr(application, "setApplicationName", None)
+    if callable(set_application_name):
+        set_application_name("Movix")
 
 
 def _run_application(
@@ -55,26 +77,39 @@ def _run_application(
         return 3
 
     application = QApplication([sys.argv[0], *argv])
+    _configure_application_identity(application)
+    layout_preferences = _create_workspace_layout_preferences()
+    _bind_workspace_layout_preferences(application, layout_preferences)
     diagnostics_runtime = create_local_diagnostics_runtime(
         _terminal_capability=terminal_capability,
     )
     try:
-        fatal_bridge = _install_fatal_diagnostics_bridge(application, diagnostics_runtime)
+        fatal_bridge = _install_fatal_diagnostics_bridge(
+            application,
+            diagnostics_runtime,
+        )
     except BaseException:
         try:
             diagnostics_runtime.close()
         except BaseException:
             pass
+        _unbind_workspace_layout_preferences(application, layout_preferences)
         return 1
     try:
         try:
             theme_owner = _QtSemanticThemeOwner(
                 application=application,
-                _diagnostics_observer=diagnostics_runtime._workspace_observer(),
+                _diagnostics_observer=(
+                    diagnostics_runtime._workspace_observer()
+                ),
             )
         except _ThemeStartupFailure:
             fatal_bridge.remove()
             diagnostics_runtime.close()
+            _unbind_workspace_layout_preferences(
+                application,
+                layout_preferences,
+            )
             return 1
         try:
             window = WorkspaceWindow(_diagnostics_runtime=diagnostics_runtime)
@@ -95,10 +130,12 @@ def _run_application(
         exit_code = int(application.exec())
     except BaseException as error:
         fatal_bridge._handle_exception(type(error), error.__traceback__)
+        _unbind_workspace_layout_preferences(application, layout_preferences)
         return 1
     else:
         fatal_bridge.remove()
         diagnostics_runtime.close()
+        _unbind_workspace_layout_preferences(application, layout_preferences)
         if window.workspace.observe().status.value != "closed":
             return 1
         return exit_code

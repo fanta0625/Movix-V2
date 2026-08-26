@@ -8,7 +8,11 @@ from movix.editing import ProjectEditResult, ProjectEditStatus
 from movix.ui import MoveClipIntent, TrimClipEndIntent, TrimClipStartIntent
 from movix.ui.viewmodel import TimelineViewModel
 
-from .timeline_editing import TimelineEditCoordinator
+from .timeline_editing import (
+    TimelineEditCoordinator,
+    _TimelineMoveBounds,
+    _TimelineTrimBounds,
+)
 from .workspace import Workspace, WorkspaceOperationError
 from .workspace_commands import (
     WorkspaceCommandRouter,
@@ -27,12 +31,21 @@ class _WorkspaceTimelineDragResult:
     committed: bool
     view_model: TimelineViewModel | None = None
     message: str | None = None
+    rejection_code: str | None = None
 
 
 class _WorkspaceTimelineDragBinding:
     """Opaque, single-use binding for one exact Timeline gesture."""
 
-    __slots__ = ("_correlation", "_coordinator", "_lock", "_router", "_terminal")
+    __slots__ = (
+        "_correlation",
+        "_coordinator",
+        "_lock",
+        "_router",
+        "_terminal",
+        "_move_bounds",
+        "_trim_bounds",
+    )
 
     def __init__(
         self,
@@ -40,16 +53,28 @@ class _WorkspaceTimelineDragBinding:
         router: WorkspaceCommandRouter,
         correlation: _TimelineDragCorrelation,
         coordinator: TimelineEditCoordinator,
+        move_bounds: _TimelineMoveBounds,
+        trim_bounds: _TimelineTrimBounds | None,
     ) -> None:
         self._router = router
         self._correlation = correlation
         self._coordinator = coordinator
+        self._move_bounds = move_bounds
+        self._trim_bounds = trim_bounds
         self._lock = Lock()
         self._terminal: _WorkspaceTimelineDragResult | None = None
 
     @property
     def drag_id(self) -> EntityId:
         return self._correlation.drag_id
+
+    @property
+    def trim_bounds(self) -> _TimelineTrimBounds | None:
+        return self._trim_bounds
+
+    @property
+    def move_bounds(self) -> _TimelineMoveBounds:
+        return self._move_bounds
 
     def cancel(self) -> _WorkspaceTimelineDragResult:
         with self._lock:
@@ -82,26 +107,39 @@ class _WorkspaceTimelineDragBinding:
                 callback=execute,
             )
             if not accepted or raw is None:
-                self._terminal = self._rejected("Timeline drag origin is stale")
+                self._terminal = self._rejected(
+                    "Timeline drag origin is stale",
+                    rejection_code="timeline_drag_origin_stale",
+                )
                 return self._terminal
             edit, view_model = raw
             message = None if edit.error is None else edit.error.message
+            rejection_code = None
+            if edit.error is not None:
+                rejection_code = edit.error.cause_code or edit.error.code.value
             self._terminal = _WorkspaceTimelineDragResult(
-                self.drag_id,
-                self._correlation.target.tab_id,
-                edit.status is ProjectEditStatus.COMMITTED,
-                view_model,
-                message,
+                drag_id=self.drag_id,
+                tab_id=self._correlation.target.tab_id,
+                committed=edit.status is ProjectEditStatus.COMMITTED,
+                view_model=view_model,
+                message=message,
+                rejection_code=rejection_code,
             )
             return self._terminal
 
-    def _rejected(self, message: str) -> _WorkspaceTimelineDragResult:
+    def _rejected(
+        self,
+        message: str,
+        *,
+        rejection_code: str | None = None,
+    ) -> _WorkspaceTimelineDragResult:
         return _WorkspaceTimelineDragResult(
-            self.drag_id,
-            self._correlation.target.tab_id,
-            False,
-            None,
-            message,
+            drag_id=self.drag_id,
+            tab_id=self._correlation.target.tab_id,
+            committed=False,
+            view_model=None,
+            message=message,
+            rejection_code=rejection_code,
         )
 
 
@@ -151,10 +189,22 @@ class _WorkspaceTimelineDragOwner:
             )
         except (WorkspaceOperationError, RuntimeError):
             return None
+        move_bounds = coordinator._move_bounds_at(
+            correlation.primary_clip_id,
+            expected=correlation.editing_version,
+        )
+        trim_bounds = coordinator._trim_bounds_at(
+            correlation.primary_clip_id,
+            expected=correlation.editing_version,
+        )
+        if move_bounds is None:
+            return None
         return _WorkspaceTimelineDragBinding(
             router=self._router,
             correlation=correlation,
             coordinator=coordinator,
+            move_bounds=move_bounds,
+            trim_bounds=trim_bounds,
         )
 
     def retire(

@@ -341,6 +341,19 @@ AI Editing
 
 若后续讨论 token 或成本，只能把降低上下文体积、传输量、处理成本和延迟作为产品目标，不承诺特定 provider 的精确 token 节省比例，也不以优化为由放宽授权、准确时间或 stale 要求。
 
+### 12.5 Desktop Gradient 与 AI Reserved Shell
+
+`REVIEW-DESIGN-DESKTOP-GRADIENT-AI-SHELL-007B-ACCEPT = Accepted` 正式接受
+007B、007B1、007B2 的设计登记。本登记只增加当前 Desktop 的可观察产品边界，
+不授权代码、测试、AI composition、provider、网络或 Project schema。
+`REVIEW-IMPL-DESKTOP-GRADIENT-PRIMARY-ACTIONS-007CR = Accepted` 又正式接受
+007C 的 gradient 子集实现；当前 consumer 为 Welcome New/Open、Chrome 静态 16px
+mark、`CommandId.EDIT_APPLY_PROGRAM_SETTINGS` 与 `CommandId.EXPORT_START`。
+
+| 详细要求 | 产品行为 |
+| --- | --- |
+| `AIE-REQ-198` | Desktop 可长期保留右侧 Movix AI reserved shell；shell 本体不可交互，唯一允许的 UI 控制是 private 折叠控制，只显示静态身份和诚实不可用说明；不得出现 AI command、输入、发送、消息、任务、provider、网络或 Project 状态。受限五段 brand ramp 当前由 Welcome New/Open、Chrome 16px mark、`CommandId.EDIT_APPLY_PROGRAM_SETTINGS` 与 `CommandId.EXPORT_START` 消费；两个主操作的 QSS 接线已由 007CR 接受，且不扩散为 generic gradient。WIDE shell 展开约 `280–320px`，MEDIUM/COMPACT 保留 `36px` rail。布局偏好以 v2 为唯一 reader/writer；v1、未知版本、损坏值或非法 ratio 直接使用当前尺寸档默认值，不迁移、不回写、不使用 fallback。未来真实 AI workflow 原位替换 reserved body，并删除 reserved-only 路线。` |
+
 ## 13. 解释与透明度
 
 | 详细要求 | 产品行为 |
@@ -601,6 +614,7 @@ R0 已锁定“隔离候选 + Accept All/Reject/Partial Accept”：未接受候
 | `AIE-SC-038` 清理派生上下文 | 生成代表帧、contact sheet、临时代理和分析结果 -> 执行清理并制造部分清理失败 | 只删除Movix精确拥有的可重建派生数据；原媒体、Project、用户proxy、history和dirty不变，失败不冒充全部清理成功 | `AIE-REQ-191`–`AIE-REQ-192` |
 | `AIE-SC-039` 图片授权不扩张类别 | 只授权选定代表帧 -> AI随后需要音频、原媒体、完整路径或诊断日志 | 每个新增类别都重新显示摘要并等待用户动作；未授权类别不发送，图片授权不能被解释为媒体或诊断总授权 | `AIE-REQ-175`、`AIE-REQ-179`、`AIE-REQ-181`、`AIE-REQ-183`–`AIE-REQ-184` |
 | `AIE-SC-040` 高级分析未交付 | 检查语义镜头、精彩片段、OCR、embedding、转写、说话人/音频事件、跨工程缓存或自动预算等未交付能力 | 产品无虚假成功、伪入口或“已理解”声明；P0仍可用最小紧凑上下文与按需精确证据完成`OPEN-061`范围 | `AIE-REQ-176`、`AIE-REQ-196`–`AIE-REQ-197`、§12.4 |
+| `AIE-SC-041` Desktop Gradient 与 AI Reserved Shell | 在 WIDE、MEDIUM、COMPACT 三档查看 Desktop 第一屏，检查 Welcome、Chrome 16px mark、两个真实主操作 consumer 和右侧 reserved shell | 当前 gradient consumer 为 Welcome New/Open、Chrome 16px mark、`CommandId.EDIT_APPLY_PROGRAM_SETTINGS` 与 `CommandId.EXPORT_START`；两个主操作的 normal/hover/pressed/disabled/focus/reduced-motion 固定矩阵只消费既有五段 brand ramp，007CR 仅接受该 gradient 子集。reserved shell、v2 codec 与 Windows 正式 GUI 证据仍为 `DEFERRED`，因此不宣称完整 `AIE-SC-041` 完成；当前不显示 AI workflow | `AIE-REQ-198` |
 
 ## 19. 当前来源冲突与产品缺口
 
@@ -622,10 +636,12 @@ R0 已锁定“隔离候选 + Accept All/Reject/Partial Accept”：未接受候
 
 ## 20. 数量、评审状态与阶段影响
 
-- 本文包含连续唯一的 `AIE-REQ-001`–`AIE-REQ-197`，共 197 项详细要求。
-- 本文包含连续唯一的 `AIE-SC-001`–`AIE-SC-040`，共 40 项产品验收场景。
+- 本文包含连续唯一的 `AIE-REQ-001`–`AIE-REQ-198`，共 198 项详细要求。
+- 本文包含连续唯一的 `AIE-SC-001`–`AIE-SC-041`，共 41 项产品验收场景。
 - 本文不再包含临时决策候选；原七项临时选择已依次稳定登记为 `OPEN-061`–`OPEN-067`。
 - `OPEN-001`、`OPEN-002`、`OPEN-003`、`OPEN-004`、`OPEN-016`、`OPEN-042` 与 `OPEN-061`–`OPEN-067` 共 13 项 AI 产品决定已锁定。
+- `AIE-REQ-198` 与 `AIE-SC-041` 不新增 R0 Requirement，也不改变 R0 Requirement 或 OPEN 决定数量。
+- `REVIEW-IMPL-DESKTOP-GRADIENT-PRIMARY-ACTIONS-007CR = Accepted` 只接受 `AIE-SC-041` 的 gradient 子集；198 项要求与 41 项场景的数量保持不变，完整场景仍等待 reserved shell、v2 codec 与 Windows GUI 门。
 - R0 当前共有 67 项稳定决策，其中 54 项已锁定、13 项待决；Requirement 行级统计为 `LOCKED / OPEN / DEFERRED = 114 / 2 / 6`。
 - R0、R1a、R1b、R1c、R1d 已审核状态保持；R1e AI Editing 详细产品需求基线已于 2026-07-24 通过战略审核，13 项 AI 产品决定保持锁定。
 - 本文不改变任何公开行为、数据格式、模块边界、Architecture、ADR、Contract、Project JSON、Simple Plan、Plan、Python、测试、example、`__init__.py` 或 API Map。

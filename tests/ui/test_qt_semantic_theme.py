@@ -204,6 +204,365 @@ def test_button_state_selectors_are_manifest_backed_without_border_motion() -> N
         assert "border" not in block.group("body")
 
 
+def test_primary_action_gradient_has_exact_static_state_matrix() -> None:
+    qss = _resource_text("movix.qss")
+    selectors = {
+        "normal": (
+            "QPushButton#program-settings-apply,\n"
+            "QPushButton#movix-export-start"
+        ),
+        "hover": (
+            "QPushButton#program-settings-apply:hover,\n"
+            "QPushButton#movix-export-start:hover"
+        ),
+        "pressed": (
+            "QPushButton#program-settings-apply:pressed,\n"
+            "QPushButton#movix-export-start:pressed"
+        ),
+        "focus": (
+            "QPushButton#program-settings-apply:focus,\n"
+            "QPushButton#movix-export-start:focus"
+        ),
+        "disabled": (
+            "QPushButton#program-settings-apply:disabled,\n"
+            "QPushButton#movix-export-start:disabled"
+        ),
+        "disabled_combinations": (
+            "QPushButton#program-settings-apply:disabled:hover,\n"
+            "QPushButton#program-settings-apply:disabled:pressed,\n"
+            "QPushButton#program-settings-apply:disabled:checked,\n"
+            "QPushButton#program-settings-apply:disabled:focus,\n"
+            "QPushButton#movix-export-start:disabled:hover,\n"
+            "QPushButton#movix-export-start:disabled:pressed,\n"
+            "QPushButton#movix-export-start:disabled:checked,\n"
+            "QPushButton#movix-export-start:disabled:focus"
+        ),
+    }
+
+    def block(selector: str) -> str:
+        match = re.search(
+            rf"{re.escape(selector)}\s*\{{(?P<body>.*?)\n\}}",
+            qss,
+            re.DOTALL,
+        )
+        assert match is not None
+        return match.group("body")
+
+    bodies = {name: block(selector) for name, selector in selectors.items()}
+    expected_stops = (
+        ("0", "brand_blue"),
+        ("0.25", "brand_blue_violet"),
+        ("0.5", "brand_violet"),
+        ("0.75", "brand_action_end"),
+        ("1", "brand_magenta"),
+    )
+    for state in ("normal", "hover", "pressed", "focus"):
+        body = bodies[state]
+        assert "background: qlineargradient(" in body
+        assert "x1: 0, y1: 0, x2: 1, y2: 1" in body
+        assert tuple(
+            re.findall(
+                r"stop:\s*([0-9.]+)\s+\{\{([a-z_]+)\}\}",
+                body,
+            )
+        ) == expected_stops
+
+    assert "border: 2px solid transparent;" in bodies["normal"]
+    assert "border: 2px solid {{accent_hover}};" in bodies["hover"]
+    assert (
+        "border: 2px solid {{brand_blue_pressed}};"
+        in bodies["pressed"]
+    )
+    assert "border: 2px solid {{focus_ring}};" in bodies["focus"]
+    assert "color: {{text_on_accent}};" in bodies["normal"]
+
+    for state in ("disabled", "disabled_combinations"):
+        body = bodies[state]
+        assert "background: {{panel}};" in body
+        assert "border: 2px solid transparent;" in body
+        assert "color: {{text_disabled}};" in body
+        assert "qlineargradient" not in body
+
+    enabled_matrix = "".join(
+        bodies[state] for state in ("normal", "hover", "pressed", "focus")
+    )
+    for forbidden in ("transition", "animation", "pulse", "shine"):
+        assert forbidden not in enabled_matrix
+    assert qss.index(selectors["disabled"]) > qss.index(selectors["focus"])
+    assert qss.index(selectors["disabled_combinations"]) > qss.index(
+        selectors["disabled"]
+    )
+
+
+def test_primary_action_gradient_selectors_are_exact_and_isolated() -> None:
+    qss = _resource_text("movix.qss")
+    expected_headers = {
+        (
+            "QPushButton#program-settings-apply,\n"
+            "QPushButton#movix-export-start"
+        ),
+        (
+            "QPushButton#program-settings-apply:hover,\n"
+            "QPushButton#movix-export-start:hover"
+        ),
+        (
+            "QPushButton#program-settings-apply:pressed,\n"
+            "QPushButton#movix-export-start:pressed"
+        ),
+        (
+            "QPushButton#program-settings-apply:focus,\n"
+            "QPushButton#movix-export-start:focus"
+        ),
+    }
+    gradient_headers = set()
+    for match in re.finditer(r"background:\s*qlineargradient\(", qss):
+        header_start = qss.rfind("}", 0, match.start()) + 1
+        header_end = qss.rfind("{", header_start, match.start())
+        header = qss[header_start:header_end].strip()
+        if "program-settings-apply" in header or "movix-export-start" in header:
+            gradient_headers.add(header)
+
+    assert gradient_headers == expected_headers
+    gradient_selectors = {
+        selector.strip()
+        for header in gradient_headers
+        for selector in header.split(",")
+    }
+    assert gradient_selectors == {
+        "QPushButton#program-settings-apply",
+        "QPushButton#movix-export-start",
+        "QPushButton#program-settings-apply:hover",
+        "QPushButton#movix-export-start:hover",
+        "QPushButton#program-settings-apply:pressed",
+        "QPushButton#movix-export-start:pressed",
+        "QPushButton#program-settings-apply:focus",
+        "QPushButton#movix-export-start:focus",
+    }
+    for unrelated_selector in (
+        "QPushButton",
+        "QPushButton:hover",
+        "QToolButton",
+        "QToolButton:hover",
+        "QMenu::item:selected",
+        "QTabBar::tab:selected",
+    ):
+        assert unrelated_selector not in gradient_selectors
+
+
+def test_workspace_splitter_visual_hierarchy_and_hover_state() -> None:
+    qss = _resource_text("movix.qss")
+
+    def block(selector: str) -> str:
+        match = re.search(
+            rf"{re.escape(selector)}\s*\{{(?P<body>.*?)\n\}}",
+            qss,
+            re.DOTALL,
+        )
+        assert match is not None
+        return match.group("body")
+
+    assert "QSplitter#movix-workspace-root-splitter" in qss
+    assert "QSplitter#movix-workspace-upper-splitter" in qss
+    assert "background: {{window}};" in block(
+        "QSplitter#movix-workspace-root-splitter,\n"
+        "QSplitter#movix-workspace-upper-splitter"
+    )
+    assert "background: {{surface}};" in block(
+        "QWidget#movix-program-panel"
+    )
+    assert "border: 1px solid {{border}};" in block(
+        "QWidget#movix-program-panel"
+    )
+    assert "background: {{panel}};" in block(
+        "QWidget#movix-secondary-tool-dock,\n"
+        "QStackedWidget#movix-secondary-tool-stack"
+    )
+    assert "border: 1px solid {{border}};" in block(
+        "QWidget#movix-secondary-tool-dock"
+    )
+    assert "background: {{timeline_background}};" in block(
+        "QWidget#movix-timeline-panel"
+    )
+    assert "border-top: 1px solid {{divider}};" in block(
+        "QWidget#movix-timeline-panel"
+    )
+
+    title = block(
+        "QLabel#movix-program-monitor-title,\n"
+        "QLabel#movix-secondary-tool-title,\n"
+        "QLabel#movix-timeline-title"
+    )
+    assert "background: {{panel}};" in title
+    assert "border-bottom: 1px solid {{divider}};" in title
+    assert "color: {{text_secondary}};" in title
+
+    mark = block("QFrame#movix-window-brand-mark")
+    for token in (
+        "brand_blue",
+        "brand_blue_violet",
+        "brand_violet",
+        "brand_action_end",
+        "brand_magenta",
+    ):
+        assert f"{{{{{token}}}}}" in mark
+    assert "border-radius: 2px;" in mark
+
+    normal = block(
+        "QSplitterHandle#movix-workspace-root-handle,\n"
+        "QSplitterHandle#movix-workspace-upper-handle"
+    )
+    hover = block(
+        "QSplitterHandle#movix-workspace-root-handle"
+        "[movixWorkspaceHover=\"true\"],\n"
+        "QSplitterHandle#movix-workspace-upper-handle"
+        "[movixWorkspaceHover=\"true\"]"
+    )
+    assert "background: {{surface}};" in normal
+    assert "border: 1px solid {{divider}};" in normal
+    assert "background: {{hover_overlay}};" in hover
+    assert "border: 1px solid {{border}};" in hover
+    assert normal != hover
+
+
+def test_ai_reserved_shell_uses_neutral_tokens_without_gradient() -> None:
+    qss = _resource_text("movix.qss")
+
+    def block(selector: str) -> str:
+        match = re.search(
+            rf"{re.escape(selector)}\s*\{{(?P<body>.*?)\n\}}",
+            qss,
+            re.DOTALL,
+        )
+        assert match is not None
+        return match.group("body")
+
+    shell = block("QWidget#movix-ai-reserved-shell")
+    title = block("QLabel#movix-ai-reserved-title")
+    unavailable = block("QLabel#movix-ai-reserved-unavailable")
+    toggle = block("QToolButton#movix-ai-reserved-toggle")
+    toggle_hover = block("QToolButton#movix-ai-reserved-toggle:hover")
+    toggle_pressed = block("QToolButton#movix-ai-reserved-toggle:pressed")
+    ai_handle = block("QSplitterHandle#movix-workspace-ai-handle")
+    ai_handle_hover = block(
+        'QSplitterHandle#movix-workspace-ai-handle'
+        '[movixWorkspaceHover="true"]'
+    )
+
+    combined = "".join(
+        (
+            shell,
+            title,
+            unavailable,
+            toggle,
+            toggle_hover,
+            toggle_pressed,
+            ai_handle,
+            ai_handle_hover,
+        )
+    )
+    assert "qlineargradient" not in combined
+    assert "#" not in combined
+    for token in (
+        "panel",
+        "border",
+        "divider",
+        "text_primary",
+        "text_secondary",
+        "surface",
+        "hover_overlay",
+        "pressed_overlay",
+    ):
+        assert f"{{{{{token}}}}}" in combined
+
+
+def test_form_and_dialog_control_states_use_semantic_tokens() -> None:
+    qss = _resource_text("movix.qss")
+
+    def block(selector: str) -> str:
+        match = re.search(
+            rf"{re.escape(selector)}\s*\{{(?P<body>.*?)\n\}}",
+            qss,
+            re.DOTALL,
+        )
+        assert match is not None
+        return match.group("body")
+
+    scroll_area = block("QScrollArea")
+    assert "background: {{panel}};" in scroll_area
+    assert "border: 1px solid {{divider}};" in scroll_area
+
+    track = block("QScrollBar:vertical,\nQScrollBar:horizontal")
+    track_hover = block(
+        "QScrollBar:vertical:hover,\nQScrollBar:horizontal:hover"
+    )
+    track_pressed = block(
+        "QScrollBar:vertical:pressed,\nQScrollBar:horizontal:pressed"
+    )
+    thumb = block(
+        "QScrollBar::handle:vertical,\n"
+        "QScrollBar::handle:horizontal"
+    )
+    thumb_hover = block(
+        "QScrollBar::handle:vertical:hover,\n"
+        "QScrollBar::handle:horizontal:hover"
+    )
+    thumb_pressed = block(
+        "QScrollBar::handle:vertical:pressed,\n"
+        "QScrollBar::handle:horizontal:pressed"
+    )
+    assert "background: {{surface}};" in track
+    assert "background: {{panel}};" in track_hover
+    assert "background: {{elevated_surface}};" in track_pressed
+    assert "background: {{border}};" in thumb
+    assert "background: {{accent_hover}};" in thumb_hover
+    assert "background: {{accent}};" in thumb_pressed
+    scrollbar_states = "".join(
+        (track, track_hover, track_pressed, thumb, thumb_hover, thumb_pressed)
+    )
+    assert "min-height" not in scrollbar_states
+    assert "min-width" not in scrollbar_states
+
+    popup = block("QComboBox QAbstractItemView")
+    popup_hover = block("QComboBox QAbstractItemView::item:hover")
+    popup_selected = block("QComboBox QAbstractItemView::item:selected")
+    assert "background: {{elevated_surface}};" in popup
+    assert "border: 1px solid {{border}};" in popup
+    assert "background: {{hover_overlay}};" in popup_hover
+    assert "background: {{selection}};" in popup_selected
+    assert "color: {{text_on_accent}};" in popup_selected
+
+    radio = block("QRadioButton::indicator")
+    radio_hover = block("QRadioButton::indicator:unchecked:hover")
+    radio_pressed = block("QRadioButton::indicator:unchecked:pressed")
+    radio_checked = block("QRadioButton::indicator:checked")
+    radio_disabled = block("QRadioButton::indicator:disabled")
+    assert "background: {{elevated_surface}};" in radio
+    assert "background: {{hover_overlay}};" in radio_hover
+    assert "background: {{pressed_overlay}};" in radio_pressed
+    assert "border: 4px solid {{accent}};" in radio_checked
+    assert "background: {{panel}};" in radio_disabled
+
+    button_box = block("QDialogButtonBox")
+    default_button = block("QDialogButtonBox QPushButton:default")
+    default_pressed = block(
+        "QDialogButtonBox QPushButton:default:pressed"
+    )
+    default_disabled = block(
+        "QDialogButtonBox QPushButton:default:disabled"
+    )
+    assert "background: {{panel}};" in button_box
+    assert "border-top: 1px solid {{divider}};" in button_box
+    assert "background: {{accent}};" in default_button
+    assert "color: {{text_on_accent}};" in default_button
+    assert "background: {{brand_blue_pressed}};" in default_pressed
+    assert "color: {{text_disabled}};" in default_disabled
+
+    tooltip = block("QToolTip")
+    assert "background: {{elevated_surface}};" in tooltip
+    assert "border: 1px solid {{border}};" in tooltip
+    assert "color: {{text_primary}};" in tooltip
+
+
 def test_alpha_tokens_are_validated_by_qcolor_and_qss() -> None:
     from PySide6.QtGui import QColor
     from PySide6.QtWidgets import QWidget
