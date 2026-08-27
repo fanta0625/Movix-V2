@@ -1,0 +1,167 @@
+{
+  "schema": "movix.project.v0.4",
+  "id": "independent-audio-project",
+  "name": "Movix Independent Audio Acceptance",
+  "metadata": {},
+  "assets": [
+    {
+      "id": "independent-audio-asset",
+      "name": "A/V fixture independent audio",
+      "uri_kind": "project_relative",
+      "uri": "av_sync_preview.mp4",
+      "expected_media_baseline": null,
+      "metadata": {},
+      "streams": [
+        {
+          "kind": "video",
+          "id": "independent-video-stream",
+          "duration": {
+            "value": 32,
+            "timescale": 1
+          },
+          "presentation_offset": {
+            "value": 0,
+            "timescale": 1
+          },
+          "frame_rate_mode": "constant",
+          "frame_rate": {
+            "numerator": 25,
+            "denominator": 1
+          },
+          "display_transform": {
+            "rotation_degrees_cw": 0,
+            "mirrored_horizontally": false
+          },
+          "binding": {
+            "type": "container_stream",
+            "container_stream_index": 0,
+            "kind": "video",
+            "format_stream_id": 1
+          },
+          "metadata": {}
+        },
+        {
+          "kind": "audio",
+          "id": "independent-audio-stream",
+          "duration": {
+            "value": 32,
+            "timescale": 1
+          },
+          "presentation_offset": {
+            "value": 0,
+            "timescale": 1
+          },
+          "sample_rate": 48000,
+          "binding": {
+            "type": "container_stream",
+            "container_stream_index": 1,
+            "kind": "audio",
+            "format_stream_id": 2
+          },
+          "metadata": {}
+        }
+      ]
+    }
+  ],
+  "sequence": {
+    "id": "independent-audio-sequence",
+    "name": "Program",
+    "timeline_id": "independent-audio-timeline",
+    "program_settings": {
+      "edit_rate": {
+        "numerator": 25,
+        "denominator": 1
+      },
+      "canvas": {
+        "width_pixels": 1920,
+        "height_pixels": 1080,
+        "pixel_aspect_ratio": {
+          "numerator": 1,
+          "denominator": 1
+        }
+      }
+    }
+  },
+  "timeline": {
+    "id": "independent-audio-timeline",
+    "name": "Independent Audio Program",
+    "metadata": {},
+    "tracks": [
+      {
+        "id": "independent-v1",
+        "name": "V1",
+        "kind": "video",
+        "metadata": {},
+        "items": [
+          {
+            "type": "media",
+            "id": "independent-video-clip",
+            "name": "Independent video program",
+            "asset_id": "independent-audio-asset",
+            "stream_id": "independent-video-stream",
+            "source_range": {
+              "start": {
+                "value": 0,
+                "timescale": 1
+              },
+              "duration": {
+                "value": 10,
+                "timescale": 1
+              }
+            },
+            "timeline_range": {
+              "start": {
+                "value": 0,
+                "timescale": 1
+              },
+              "duration": {
+                "value": 10,
+                "timescale": 1
+              }
+            },
+            "conform": "none",
+            "metadata": {}
+          }
+        ]
+      },
+      {
+        "id": "independent-a1",
+        "name": "A1",
+        "kind": "audio",
+        "metadata": {},
+        "items": [
+          {
+            "type": "media",
+            "id": "independent-audio-clip",
+            "name": "Independent audio program",
+            "asset_id": "independent-audio-asset",
+            "stream_id": "independent-audio-stream",
+            "source_range": {
+              "start": {
+                "value": 0,
+                "timescale": 1
+              },
+              "duration": {
+                "value": 10,
+                "timescale": 1
+              }
+            },
+            "timeline_range": {
+              "start": {
+                "value": 0,
+                "timescale": 1
+              },
+              "duration": {
+                "value": 10,
+                "timescale": 1
+              }
+            },
+            "conform": "none",
+            "metadata": {}
+          }
+        ]
+      }
+    ],
+    "av_clip_links": []
+  }
+}

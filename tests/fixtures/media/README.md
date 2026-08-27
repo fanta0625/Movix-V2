@@ -126,7 +126,7 @@ ff877d22dbadc11262dae5afffc4ec10228767a63cb9e23c961af006879042b2  video_rotated.
 706f16ae50856d31167e162cf7248d98aaf97c0cc019bef4d003cfee19bcd5a4  video_vfr.mp4
 ```
 
-四个当前Project JSON都由v0.4 writer生成，使用`project_relative` locator，
+当前Project JSON都由v0.4 writer生成，使用`project_relative` locator，
 `expected_media_baseline`保持`null`，并由唯一v0.4 reader直接读取。只重建这些Project而
 不重新编码媒体：
 
@@ -145,4 +145,22 @@ python tests\fixtures\media\generate_project_fixtures.py
 
 ```powershell
 movix tests\fixtures\media\linked_av_project.movix.json
+```
+
+## Independent audio product smoke
+
+以下四个 Project 复用 `av_sync_preview.mp4` 的精确音频流，不新增媒体二进制：
+
+- `audio_only_project.movix.json` 只有一项 Audio contribution，没有 Video Clip。
+- `independent_audio_project.movix.json` 以未关联的独立 Audio Clip 覆盖一个视频节目。
+- `av_sync_unlinked_project.movix.json` 与 `av_sync_preview_project.movix.json` 使用相同的
+  Clip 时间、source mapping 与 Stream，只移除 `AVClipLink`。
+- `multi_audio_project.movix.json` 的两条 Audio Track 在 `2..4s` 重叠，形成
+  `AUDIO_CONTRIBUTION_MIX`；当前 Preview 与 Export 会在 final preflight 阻塞。
+
+这四个 Project JSON 不进入 `SHA256SUMS`；媒体二进制仍由 `SHA256SUMS` 拥有。
+生成 Project JSON 的命令仍为：
+
+```powershell
+python tests\fixtures\media\generate_project_fixtures.py
 ```

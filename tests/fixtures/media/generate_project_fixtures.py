@@ -234,7 +234,11 @@ def build_linked_av_unbound_project(media_path: Path) -> Project:
     return project
 
 
-def build_av_sync_project(media_path: Path) -> Project:
+def build_av_sync_project(
+    media_path: Path,
+    *,
+    include_links: bool = True,
+) -> Project:
     project = _project(
         name="v0.10 A/V sync preview",
         project_id="sync-project",
@@ -269,18 +273,189 @@ def build_av_sync_project(media_path: Path) -> Project:
         ("b", Time(262, 25), Time.seconds(10), Time.seconds(10)),
         ("c", Time(512, 25), Time.seconds(22), Time(238, 25)),
     ):
-        editor.insert_linked_av_clips(
-            video_track_id=video.id,
-            audio_track_id=audio.id,
-            asset_id="sync-asset",
-            video_stream_id="video-stream-0",
-            audio_stream_id="audio-stream-1",
-            at=at,
-            asset_source_range=TimeRange(source_start, duration),
-            video_clip_id=f"video-{suffix}",
-            audio_clip_id=f"audio-{suffix}",
-            link_id=f"link-{suffix}",
-        )
+        source_range = TimeRange(source_start, duration)
+        if include_links:
+            editor.insert_linked_av_clips(
+                video_track_id=video.id,
+                audio_track_id=audio.id,
+                asset_id="sync-asset",
+                video_stream_id="video-stream-0",
+                audio_stream_id="audio-stream-1",
+                at=at,
+                asset_source_range=source_range,
+                video_clip_id=f"video-{suffix}",
+                audio_clip_id=f"audio-{suffix}",
+                link_id=f"link-{suffix}",
+            )
+        else:
+            editor.insert_media_clip(
+                track_id=video.id,
+                asset_id="sync-asset",
+                stream_id="video-stream-0",
+                at=at,
+                source_range=source_range,
+                clip_id=f"video-{suffix}",
+            )
+            editor.insert_media_clip(
+                track_id=audio.id,
+                asset_id="sync-asset",
+                stream_id="audio-stream-1",
+                at=at,
+                source_range=source_range,
+                clip_id=f"audio-{suffix}",
+            )
+    return project
+
+
+def build_audio_only_project(media_path: Path) -> Project:
+    project = _project(
+        name="Movix Audio-only Acceptance",
+        project_id="audio-only-project",
+        sequence_id="audio-only-sequence",
+        timeline_id="audio-only-timeline",
+        timeline_name="Audio-only Program",
+    )
+    project.add_asset(
+        asset_id="audio-only-asset",
+        name="A/V fixture audio stream",
+        semantic_media_target=_local_target(media_path),
+        streams=(
+            AudioStream(
+                id="audio-only-stream",
+                duration=Time.seconds(32),
+                sample_rate=48_000,
+                binding=ContainerStreamBinding(1, StreamKind.AUDIO, 2),
+            ),
+        ),
+    )
+    editor = project.edit_timeline(project.timeline.id)
+    audio = editor.add_track(
+        track_id="audio-only-a1",
+        name="A1",
+        kind=TrackKind.AUDIO,
+    )
+    editor.insert_media_clip(
+        track_id=audio.id,
+        asset_id="audio-only-asset",
+        stream_id="audio-only-stream",
+        at=Time.zero(),
+        source_range=TimeRange(Time.zero(), Time.seconds(5)),
+        name="Audio-only program",
+        clip_id="audio-only-clip",
+    )
+    return project
+
+
+def build_independent_audio_project(media_path: Path) -> Project:
+    project = _project(
+        name="Movix Independent Audio Acceptance",
+        project_id="independent-audio-project",
+        sequence_id="independent-audio-sequence",
+        timeline_id="independent-audio-timeline",
+        timeline_name="Independent Audio Program",
+    )
+    project.add_asset(
+        asset_id="independent-audio-asset",
+        name="A/V fixture independent audio",
+        semantic_media_target=_local_target(media_path),
+        streams=(
+            VideoStream(
+                id="independent-video-stream",
+                duration=Time.seconds(32),
+                frame_rate=FrameRate(25, 1),
+                binding=ContainerStreamBinding(0, StreamKind.VIDEO, 1),
+            ),
+            AudioStream(
+                id="independent-audio-stream",
+                duration=Time.seconds(32),
+                sample_rate=48_000,
+                binding=ContainerStreamBinding(1, StreamKind.AUDIO, 2),
+            ),
+        ),
+    )
+    editor = project.edit_timeline(project.timeline.id)
+    video = editor.add_track(
+        track_id="independent-v1",
+        name="V1",
+        kind=TrackKind.VIDEO,
+    )
+    audio = editor.add_track(
+        track_id="independent-a1",
+        name="A1",
+        kind=TrackKind.AUDIO,
+    )
+    program_range = TimeRange(Time.zero(), Time.seconds(10))
+    editor.insert_media_clip(
+        track_id=video.id,
+        asset_id="independent-audio-asset",
+        stream_id="independent-video-stream",
+        at=Time.zero(),
+        source_range=program_range,
+        name="Independent video program",
+        clip_id="independent-video-clip",
+    )
+    editor.insert_media_clip(
+        track_id=audio.id,
+        asset_id="independent-audio-asset",
+        stream_id="independent-audio-stream",
+        at=Time.zero(),
+        source_range=program_range,
+        name="Independent audio program",
+        clip_id="independent-audio-clip",
+    )
+    return project
+
+
+def build_multi_audio_project(media_path: Path) -> Project:
+    project = _project(
+        name="Movix Multi-audio Acceptance",
+        project_id="multi-audio-project",
+        sequence_id="multi-audio-sequence",
+        timeline_id="multi-audio-timeline",
+        timeline_name="Multi-audio Program",
+    )
+    project.add_asset(
+        asset_id="multi-audio-asset",
+        name="A/V fixture mix source",
+        semantic_media_target=_local_target(media_path),
+        streams=(
+            AudioStream(
+                id="multi-audio-stream",
+                duration=Time.seconds(32),
+                sample_rate=48_000,
+                binding=ContainerStreamBinding(1, StreamKind.AUDIO, 2),
+            ),
+        ),
+    )
+    editor = project.edit_timeline(project.timeline.id)
+    first = editor.add_track(
+        track_id="multi-audio-a1",
+        name="A1",
+        kind=TrackKind.AUDIO,
+    )
+    second = editor.add_track(
+        track_id="multi-audio-a2",
+        name="A2",
+        kind=TrackKind.AUDIO,
+    )
+    editor.insert_media_clip(
+        track_id=first.id,
+        asset_id="multi-audio-asset",
+        stream_id="multi-audio-stream",
+        at=Time.zero(),
+        source_range=TimeRange(Time.zero(), Time.seconds(4)),
+        name="First audio contribution",
+        clip_id="multi-audio-clip-a1",
+    )
+    editor.insert_media_clip(
+        track_id=second.id,
+        asset_id="multi-audio-asset",
+        stream_id="multi-audio-stream",
+        at=Time.seconds(2),
+        source_range=TimeRange(Time.seconds(4), Time.seconds(3)),
+        name="Second audio contribution",
+        clip_id="multi-audio-clip-a2",
+    )
     return project
 
 
@@ -367,6 +542,27 @@ def generate_projects(output_directory: Path) -> tuple[Path, ...]:
         (
             "av_sync_preview_project.movix.json",
             build_av_sync_project(output_directory / "av_sync_preview.mp4"),
+        ),
+        (
+            "audio_only_project.movix.json",
+            build_audio_only_project(output_directory / "av_sync_preview.mp4"),
+        ),
+        (
+            "independent_audio_project.movix.json",
+            build_independent_audio_project(
+                output_directory / "av_sync_preview.mp4"
+            ),
+        ),
+        (
+            "av_sync_unlinked_project.movix.json",
+            build_av_sync_project(
+                output_directory / "av_sync_preview.mp4",
+                include_links=False,
+            ),
+        ),
+        (
+            "multi_audio_project.movix.json",
+            build_multi_audio_project(output_directory / "av_sync_preview.mp4"),
         ),
     )
     paths = []

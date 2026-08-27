@@ -1,0 +1,102 @@
+{
+  "schema": "movix.project.v0.4",
+  "id": "audio-only-project",
+  "name": "Movix Audio-only Acceptance",
+  "metadata": {},
+  "assets": [
+    {
+      "id": "audio-only-asset",
+      "name": "A/V fixture audio stream",
+      "uri_kind": "project_relative",
+      "uri": "av_sync_preview.mp4",
+      "expected_media_baseline": null,
+      "metadata": {},
+      "streams": [
+        {
+          "kind": "audio",
+          "id": "audio-only-stream",
+          "duration": {
+            "value": 32,
+            "timescale": 1
+          },
+          "presentation_offset": {
+            "value": 0,
+            "timescale": 1
+          },
+          "sample_rate": 48000,
+          "binding": {
+            "type": "container_stream",
+            "container_stream_index": 1,
+            "kind": "audio",
+            "format_stream_id": 2
+          },
+          "metadata": {}
+        }
+      ]
+    }
+  ],
+  "sequence": {
+    "id": "audio-only-sequence",
+    "name": "Program",
+    "timeline_id": "audio-only-timeline",
+    "program_settings": {
+      "edit_rate": {
+        "numerator": 25,
+        "denominator": 1
+      },
+      "canvas": {
+        "width_pixels": 1920,
+        "height_pixels": 1080,
+        "pixel_aspect_ratio": {
+          "numerator": 1,
+          "denominator": 1
+        }
+      }
+    }
+  },
+  "timeline": {
+    "id": "audio-only-timeline",
+    "name": "Audio-only Program",
+    "metadata": {},
+    "tracks": [
+      {
+        "id": "audio-only-a1",
+        "name": "A1",
+        "kind": "audio",
+        "metadata": {},
+        "items": [
+          {
+            "type": "media",
+            "id": "audio-only-clip",
+            "name": "Audio-only program",
+            "asset_id": "audio-only-asset",
+            "stream_id": "audio-only-stream",
+            "source_range": {
+              "start": {
+                "value": 0,
+                "timescale": 1
+              },
+              "duration": {
+                "value": 5,
+                "timescale": 1
+              }
+            },
+            "timeline_range": {
+              "start": {
+                "value": 0,
+                "timescale": 1
+              },
+              "duration": {
+                "value": 5,
+                "timescale": 1
+              }
+            },
+            "conform": "none",
+            "metadata": {}
+          }
+        ]
+      }
+    ],
+    "av_clip_links": []
+  }
+}
