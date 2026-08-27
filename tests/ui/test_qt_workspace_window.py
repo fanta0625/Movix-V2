@@ -496,6 +496,280 @@ def _linked_move_intersection_project(path: Path) -> Path:
     return path.resolve()
 
 
+def _adjacent_linked_seam_project(path: Path) -> Path:
+    source = Path("tests/fixtures/media/linked_av_project.movix.json")
+    document = json.loads(source.read_text(encoding="utf-8"))
+    video_track = document["timeline"]["tracks"][0]
+    audio_track = document["timeline"]["tracks"][1]
+    linked_video = video_track["items"][0]
+    linked_audio = audio_track["items"][0]
+    linked_duration = {
+        "start": {"value": 0, "timescale": 1},
+        "duration": {"value": 10, "timescale": 25},
+    }
+    linked_timeline_range = {
+        "start": {"value": 0, "timescale": 25},
+        "duration": {"value": 10, "timescale": 25},
+    }
+    linked_video["source_range"] = copy.deepcopy(linked_duration)
+    linked_video["timeline_range"] = copy.deepcopy(linked_timeline_range)
+    linked_audio["source_range"] = copy.deepcopy(linked_duration)
+    linked_audio["timeline_range"] = copy.deepcopy(linked_timeline_range)
+
+    successor = copy.deepcopy(linked_video)
+    successor["id"] = "clip-adjacent-right"
+    successor["name"] = "Adjacent right"
+    successor["source_range"] = {
+        "start": {"value": 0, "timescale": 1},
+        "duration": {"value": 10, "timescale": 25},
+    }
+    successor["timeline_range"] = {
+        "start": {"value": 10, "timescale": 25},
+        "duration": {"value": 10, "timescale": 25},
+    }
+    video_track["items"] = [linked_video, successor]
+    audio_track["items"] = [linked_audio]
+    document["timeline"]["av_clip_links"] = [
+        link
+        for link in document["timeline"]["av_clip_links"]
+        if link["id"] == "link-av-1"
+    ]
+    path.write_text(json.dumps(document), encoding="utf-8")
+    return path.resolve()
+
+
+def test_timeline_adjacent_seam_qtest_freezes_trim_target_and_commits_once(
+    tmp_path: Path,
+) -> None:
+    app = _app()
+    from PySide6.QtCore import QPointF, Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QWidget
+    from movix.ui import TrimClipStartIntent
+    from movix.ui.qt import WorkspaceWindow
+    from movix.ui.qt.timeline_scene import _DragMode
+
+    window = WorkspaceWindow()
+    path = _adjacent_linked_seam_project(
+        tmp_path / "adjacent-linked-seam.movix"
+    )
+    opened = window.open_project(path)
+    assert opened is not None and opened.status.value == "committed"
+    window.resize(1_024, 900)
+    window.show()
+    app.processEvents()
+
+    tab = window.workspace.observe().tabs[0]
+    runtime = window._tabs_by_id[tab.tab_id]
+    view = runtime.view
+    view.reset_zoom()
+    app.processEvents()
+    viewport = view.viewport()
+    scene = view.timeline_scene
+    left_id = "clip-video-1"
+    right_id = "clip-adjacent-right"
+
+    def seam_points() -> tuple[float, float, object, object, object]:
+        left_rect = scene._clip_items[left_id].rect()
+        right_rect = scene._clip_items[right_id].rect()
+        assert left_rect.right() == pytest.approx(right_rect.left())
+        y = left_rect.center().y()
+        seam_x = left_rect.right()
+        return (
+            seam_x,
+            y,
+            view.mapFromScene(QPointF(seam_x - 1, y)),
+            view.mapFromScene(QPointF(seam_x, y)),
+            view.mapFromScene(QPointF(seam_x + 1, y)),
+        )
+
+    seam_x, _y, left_side, center, right_side = seam_points()
+    QTest.mouseMove(viewport, left_side, 20)
+    app.processEvents()
+    assert scene._hover_state is not None
+    assert scene._hover_state.visual_key == scene._clip_items[
+        left_id
+    ].visual_key
+    assert scene._hover_state.edge is _DragMode.TRIM_END
+    assert viewport.cursor().shape() == Qt.CursorShape.SizeHorCursor
+
+    QTest.mouseMove(viewport, center, 20)
+    app.processEvents()
+    assert scene._hover_state is not None
+    assert scene._hover_state.edge is _DragMode.TRIM_END
+
+    QTest.mouseMove(viewport, right_side, 20)
+    app.processEvents()
+    assert scene._hover_state is not None
+    assert scene._hover_state.visual_key == scene._clip_items[
+        right_id
+    ].visual_key
+    assert scene._hover_state.edge is _DragMode.TRIM_START
+    QTest.mouseMove(viewport, center, 20)
+    app.processEvents()
+    assert scene._hover_state is not None
+    assert scene._hover_state.edge is _DragMode.TRIM_START
+    QTest.mouseMove(window.statusBar(), window.statusBar().rect().center(), 20)
+    app.processEvents()
+    assert scene._hover_state is None
+    assert scene._shared_seam_entry is None
+    assert scene._last_hit_scene_x is None
+
+    scene.select_clip(left_id)
+    scene.select_clip(
+        right_id,
+        modifiers=Qt.KeyboardModifier.ControlModifier,
+    )
+    app.processEvents()
+    seam_x, y, left_side, center, right_side = seam_points()
+    QTest.mouseMove(viewport, right_side, 20)
+    QTest.mouseMove(viewport, center, 20)
+    app.processEvents()
+
+    session = window.workspace.get_project_session(
+        tab_id=tab.tab_id,
+        session_id=tab.session_id,
+    )
+    before = session.observe()
+    assert before.project is not None
+    before_project = create_project_semantic_snapshot(before.project)
+    before_timeline = before.project.get_timeline(
+        before.project.sequence.timeline_id
+    )
+    before_left = before_timeline.get_item(left_id)
+    before_audio = before_timeline.get_item("clip-audio-1")
+    before_right = before_timeline.get_item(right_id)
+    before_history_cursor = before.editing.history.cursor
+    before_revision = before.state.project_revision
+    before_dirty = before.state.is_dirty
+    emitted: list[object] = []
+    scene.trim_start_intent_created.connect(emitted.append)
+
+    QTest.mousePress(
+        viewport,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+        center,
+    )
+    app.processEvents()
+    assert scene._drag_state is not None
+    right = scene._clip_items[right_id]
+    assert scene._drag_state.visual_key == right.visual_key
+    assert scene._drag_state.mode is _DragMode.TRIM_START
+    assert right._interaction_primary
+    assert right._interaction_edge is _DragMode.TRIM_START
+    assert right._interaction_pressed
+    assert not scene._clip_items[left_id]._interaction_primary
+
+    cross_target = view.mapFromScene(QPointF(seam_x - 40, y))
+    QTest.mouseMove(viewport, cross_target, 20)
+    app.processEvents()
+    envelope = runtime.render_owner.envelope
+    assert envelope is not None
+    assert len(envelope.drag_overlay.clips) == 1
+    assert envelope.drag_overlay.clips[0].visual_key == right.visual_key
+    assert envelope.drag_overlay.clips[0].mode == _DragMode.TRIM_START.value
+    right = scene._clip_items[right_id]
+    assert right._interaction_primary
+    assert right._interaction_edge is _DragMode.TRIM_START
+    assert right._interaction_pressed
+    assert not scene._clip_items[left_id]._interaction_primary
+    assert emitted == []
+    during = session.observe()
+    assert create_project_semantic_snapshot(during.project) == before_project
+    assert during.editing.history.cursor == before_history_cursor
+    assert during.state.project_revision == before_revision
+    assert during.state.is_dirty is before_dirty
+
+    view.setFocus()
+    QTest.keyClick(view, Qt.Key.Key_Escape)
+    app.processEvents()
+    assert not scene.has_active_drag
+    assert runtime.drag_binding is None
+    assert QWidget.mouseGrabber() is not viewport
+    cancelled = session.observe()
+    assert create_project_semantic_snapshot(cancelled.project) == before_project
+    assert cancelled.editing.history.cursor == before_history_cursor
+    assert cancelled.state.project_revision == before_revision
+    assert cancelled.state.is_dirty is before_dirty
+    assert emitted == []
+    envelope = runtime.render_owner.envelope
+    assert envelope is not None
+    assert envelope.drag_overlay.clips == ()
+
+    seam_x, y, _left_side, center, right_side = seam_points()
+    QTest.mouseMove(viewport, right_side, 20)
+    QTest.mouseMove(viewport, center, 20)
+    app.processEvents()
+    release = view.mapFromScene(QPointF(seam_x + 20, y))
+    QTest.mousePress(
+        viewport,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+        center,
+    )
+    app.processEvents()
+    assert scene._drag_state is not None
+    assert scene._drag_state.mode is _DragMode.TRIM_START
+    right = scene._clip_items[right_id]
+    assert scene._drag_state.visual_key == right.visual_key
+    QTest.mouseRelease(
+        viewport,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+        release,
+    )
+    app.processEvents()
+
+    assert len(emitted) == 1
+    intent = emitted[0]
+    assert isinstance(intent, TrimClipStartIntent)
+    assert intent.clip_id == right_id
+    assert intent.new_start > before_right.timeline_range.start
+    assert runtime.drag_binding is None
+    assert QWidget.mouseGrabber() is not viewport
+    envelope = runtime.render_owner.envelope
+    assert envelope is not None
+    assert envelope.drag_overlay.clips == ()
+    after = session.observe()
+    assert after.project is not None
+    after_timeline = after.project.get_timeline(
+        after.project.sequence.timeline_id
+    )
+    after_left = after_timeline.get_item(left_id)
+    after_audio = after_timeline.get_item("clip-audio-1")
+    after_right = after_timeline.get_item(right_id)
+    assert after_left.timeline_range == before_left.timeline_range
+    assert after_audio.timeline_range == before_audio.timeline_range
+    assert after_right.timeline_range.start == intent.new_start
+    assert after_right.timeline_range.end == before_right.timeline_range.end
+    assert after.editing.history.cursor == before_history_cursor + 1
+    assert after.state.project_revision == before_revision + 1
+    assert after.state.is_dirty is True
+
+    undo = window.undo_current()
+    app.processEvents()
+    assert undo.status.value == "executed"
+    undone = session.observe()
+    assert undone.project is not None
+    undone_timeline = undone.project.get_timeline(
+        undone.project.sequence.timeline_id
+    )
+    assert undone_timeline.get_item(left_id).timeline_range == (
+        before_left.timeline_range
+    )
+    assert undone_timeline.get_item("clip-audio-1").timeline_range == (
+        before_audio.timeline_range
+    )
+    assert undone_timeline.get_item(right_id).timeline_range == (
+        before_right.timeline_range
+    )
+    assert undone.editing.history.cursor == before_history_cursor
+    assert undone.state.project_revision == before_revision + 2
+    assert undone.state.is_dirty is before_dirty
+    _dispose_window(window, app)
+
+
 @pytest.mark.parametrize(
     ("width", "height", "upper_ratio", "ai_collapsed"),
     (

@@ -33,6 +33,44 @@ def _linked_view_model() -> TimelineViewModel:
     )
 
 
+def _adjacent_view_model(*, linked_left: bool) -> TimelineViewModel:
+    if linked_left:
+        scenario = make_linked_av_scenario()
+        scenario.editor.insert_media_clip(
+            clip_id="clip-adjacent-right",
+            track_id=scenario.video_track.id,
+            asset_id=scenario.asset.id,
+            stream_id="video-0",
+            at=Time.seconds(4),
+            source_range=TimeRange(Time.zero(), Time.seconds(2)),
+            name="Adjacent right",
+        )
+    else:
+        scenario = make_scenario()
+        scenario.editor.insert_media_clip(
+            clip_id="clip-adjacent-left",
+            track_id=scenario.video_track.id,
+            asset_id=scenario.asset.id,
+            stream_id="video-0",
+            at=Time.zero(),
+            source_range=TimeRange(Time.zero(), Time.seconds(2)),
+            name="Adjacent left",
+        )
+        scenario.editor.insert_media_clip(
+            clip_id="clip-adjacent-right",
+            track_id=scenario.video_track.id,
+            asset_id=scenario.asset.id,
+            stream_id="video-0",
+            at=Time.seconds(2),
+            source_range=TimeRange(Time.seconds(2), Time.seconds(2)),
+            name="Adjacent right",
+        )
+    return TimelineViewModel.from_timeline(
+        scenario.editor.timeline,
+        edit_rate=scenario.project.sequence.program_settings.edit_rate,
+    )
+
+
 def _non_adjacent_linked_view_model() -> TimelineViewModel:
     view_model = _linked_view_model()
     video_track, audio_track = view_model.tracks
@@ -2519,6 +2557,142 @@ def test_timeline_scene_card_edge_lane_is_zoom_invariant(
     assert scene.selected_clip_id == "clip-video-left"
     assert video.selection_visual_tokens == frozenset({"selected", "primary"})
     scene.cancel_active_drag()
+
+
+@pytest.mark.parametrize(
+    "linked_left",
+    (False, True),
+    ids=("ordinary-left", "linked-card-left"),
+)
+@pytest.mark.parametrize("horizontal_scale", (0.5, 1.0, 2.0))
+def test_timeline_adjacent_seam_tracks_entry_side_and_freezes_press(
+    qt_application: object,
+    linked_left: bool,
+    horizontal_scale: float,
+) -> None:
+    assert qt_application is not None
+    from PySide6.QtCore import QPointF, Qt
+    from PySide6.QtGui import QTransform
+    from movix.ui.qt.timeline_scene import _DragMode
+    from movix.ui.qt.timeline_view import TimelineView
+
+    view = TimelineView(_adjacent_view_model(linked_left=linked_left))
+    view.setTransform(QTransform.fromScale(horizontal_scale, 1.0), False)
+    scene = view.timeline_scene
+    left_id = "clip-video-left" if linked_left else "clip-adjacent-left"
+    right_id = "clip-adjacent-right"
+    left = scene._clip_items[left_id]
+    right = scene._clip_items[right_id]
+    seam_x = left.rect().right()
+    assert seam_x == pytest.approx(right.rect().left())
+    y = left.rect().center().y()
+    left_side = QPointF(seam_x - 1, y)
+    center = QPointF(seam_x, y)
+    right_side = QPointF(seam_x + 1, y)
+
+    def assert_hit(
+        point: QPointF,
+        expected_item: object,
+        expected_edge: _DragMode | None,
+    ) -> None:
+        hit = scene._hit_test_at(point)
+        assert hit is not None
+        assert hit.item is expected_item
+        assert hit.edge is expected_edge
+
+    scene.update_hover(left_side)
+    assert_hit(left_side, left, _DragMode.TRIM_END)
+    assert scene._hover_state is not None
+    assert scene._hover_state.visual_key == left.visual_key
+    assert scene._hover_state.edge is _DragMode.TRIM_END
+    assert scene.update_hover(center) == Qt.CursorShape.SizeHorCursor
+    assert_hit(center, left, _DragMode.TRIM_END)
+    assert left._interaction_primary
+    assert left._interaction_highlighted
+    assert left._interaction_edge is _DragMode.TRIM_END
+    assert not right._interaction_primary
+    assert not right._interaction_highlighted
+
+    assert scene.update_hover(right_side) == Qt.CursorShape.SizeHorCursor
+    assert_hit(right_side, right, _DragMode.TRIM_START)
+    assert right._interaction_primary
+    assert right._interaction_highlighted
+    assert right._interaction_edge is _DragMode.TRIM_START
+    assert not left._interaction_primary
+    assert not left._interaction_highlighted
+    assert scene.update_hover(center) == Qt.CursorShape.SizeHorCursor
+    assert_hit(center, right, _DragMode.TRIM_START)
+
+    scene.update_hover(left_side)
+    view.set_view_model(_adjacent_view_model(linked_left=linked_left))
+    left = scene._clip_items[left_id]
+    right = scene._clip_items[right_id]
+    seam_x = left.rect().right()
+    y = left.rect().center().y()
+    left_side = QPointF(seam_x - 1, y)
+    center = QPointF(seam_x, y)
+    right_side = QPointF(seam_x + 1, y)
+    replaced_center = scene._hit_test_at(center)
+    assert replaced_center is not None
+    assert replaced_center.edge is None
+
+    scene.clear_hover()
+    safe_center = scene._hit_test_at(center)
+    assert safe_center is not None
+    assert safe_center.edge is None
+    assert scene.update_hover(center) == Qt.CursorShape.ArrowCursor
+
+    scene.select_clip(left_id)
+    scene.select_clip(
+        right_id,
+        modifiers=Qt.KeyboardModifier.ControlModifier,
+    )
+    left = scene._clip_items[left_id]
+    right = scene._clip_items[right_id]
+    seam_x = left.rect().right()
+    y = left.rect().center().y()
+    left_side = QPointF(seam_x - 1, y)
+    center = QPointF(seam_x, y)
+    right_side = QPointF(seam_x + 1, y)
+    scene.clear_hover()
+    unproven_center = scene._hit_test_at(center)
+    assert unproven_center is not None
+    assert unproven_center.edge is None
+    assert scene.update_hover(center) == Qt.CursorShape.ArrowCursor
+    scene.update_hover(left_side)
+    assert_hit(left_side, left, _DragMode.TRIM_END)
+    scene.update_hover(right_side)
+    assert_hit(right_side, right, _DragMode.TRIM_START)
+
+    assert scene.handle_mouse_press(center)
+    assert scene._drag_state is not None
+    assert scene._drag_state.visual_key == right.visual_key
+    assert scene._drag_state.mode is _DragMode.TRIM_START
+    right = scene._clip_items[right_id]
+    assert right._interaction_primary
+    assert right._interaction_edge is _DragMode.TRIM_START
+    assert right._interaction_pressed
+    assert not scene._clip_items[left_id]._interaction_primary
+
+    assert_hit(left_side, right, _DragMode.TRIM_START)
+    scene.handle_mouse_move(QPointF(seam_x - 40, y))
+    overlay = scene._drag_overlay.clips
+    assert len(overlay) == 1
+    assert overlay[0].visual_key == right.visual_key
+    assert overlay[0].mode == _DragMode.TRIM_START.value
+    right = scene._clip_items[right_id]
+    assert_hit(left_side, right, _DragMode.TRIM_START)
+    assert scene.last_trim_start_intent is None
+
+    scene.cancel_active_drag()
+    assert scene._shared_seam_entry is None
+    assert scene._last_hit_scene_x is None
+    assert scene.last_trim_start_intent is None
+    assert scene._drag_overlay.clips == ()
+
+    scene.update_hover(left_side)
+    assert scene.update_hover(center) == Qt.CursorShape.SizeHorCursor
+    assert_hit(center, scene._clip_items[left_id], _DragMode.TRIM_END)
 
 
 def test_modifier_selection_toggles_cards_and_never_selects_linked_audio_member(

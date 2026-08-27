@@ -106,6 +106,13 @@ class _HoverState:
 
 
 @dataclass(frozen=True, slots=True)
+class _SharedSeamEntry:
+    seam_x: Fraction
+    visual_key: str
+    edge: _DragMode
+
+
+@dataclass(frozen=True, slots=True)
 class _HitResult:
     item: _TimelineClipItem
     edge: _DragMode | None
@@ -1193,6 +1200,8 @@ class TimelineScene(QGraphicsScene):
         self._active_move_bounds: _MoveBounds | None = None
         self._active_trim_bounds: _TrimBounds | None = None
         self._hover_state: _HoverState | None = None
+        self._shared_seam_entry: _SharedSeamEntry | None = None
+        self._last_hit_scene_x: Fraction | None = None
         self._last_move_intent: MoveClipIntent | None = None
         self._last_trim_start_intent: TrimClipStartIntent | None = None
         self._last_trim_end_intent: TrimClipEndIntent | None = None
@@ -1418,6 +1427,7 @@ class TimelineScene(QGraphicsScene):
             previous is not None and previous.snapshot is not envelope.snapshot
         )
         if snapshot_changed:
+            self._clear_shared_seam_state()
             self._hover_state = None
             self._set_drag_state(None)
             self._has_handled_left_press = False
@@ -1435,6 +1445,7 @@ class TimelineScene(QGraphicsScene):
         return True
 
     def _revoke_render_envelope(self) -> None:
+        self._clear_shared_seam_state()
         self._set_drag_state(None)
         self._hover_state = None
         self._render_envelope = None
@@ -1560,6 +1571,7 @@ class TimelineScene(QGraphicsScene):
     def cancel_active_drag(self) -> None:
         """Cancel the current visual gesture without creating an edit intent."""
 
+        self._clear_shared_seam_state()
         self._cancel_drag_feedback()
         self._has_handled_left_press = False
         self._set_hover_state(None)
@@ -1663,16 +1675,44 @@ class TimelineScene(QGraphicsScene):
         return None if hit is None else hit.item
 
     def _hit_test_at(self, scene_pos: QPointF) -> _HitResult | None:
+        if self._drag_state is not None:
+            item = next(
+                (
+                    candidate
+                    for candidate in self._clip_items.values()
+                    if candidate.visual_key == self._drag_state.visual_key
+                ),
+                None,
+            )
+            if item is None:
+                return None
+            edge = (
+                None
+                if self._drag_state.mode is _DragMode.MOVE
+                else self._drag_state.mode
+            )
+            return _HitResult(item=item, edge=edge)
+
         horizontal_scale = self._horizontal_view_scale()
+        current_x = _scene_x_to_fraction(scene_pos)
+        previous_x = self._last_hit_scene_x
+        self._last_hit_scene_x = current_x
         items = tuple(reversed(tuple(self._clip_items.values())))
         body_item = next(
             (item for item in items if item.contains_body_at(scene_pos)),
             None,
         )
-        edge_candidates: list[tuple[float, _TimelineClipItem, _DragMode]] = []
+        edge_candidates: list[
+            tuple[float, _TimelineClipItem, _DragMode, Fraction]
+        ] = []
         for item in items:
             edge_candidates.extend(
-                (distance, item, mode)
+                (
+                    distance,
+                    item,
+                    mode,
+                    _edge_scene_x(item, mode),
+                )
                 for mode, distance in item.edge_hit_candidates(
                     scene_pos,
                     horizontal_scale=horizontal_scale,
@@ -1680,18 +1720,107 @@ class TimelineScene(QGraphicsScene):
             )
         if edge_candidates:
             nearest_distance = min(
-                distance for distance, _item, _mode in edge_candidates
+                distance
+                for distance, _item, _mode, _edge_x in edge_candidates
             )
             nearest = tuple(
-                (item, mode)
-                for distance, item, mode in edge_candidates
+                (item, mode, edge_x)
+                for distance, item, mode, edge_x in edge_candidates
                 if abs(distance - nearest_distance) <= _HIT_TIE_EPSILON
             )
+            shared_seam_hit = self._shared_seam_hit(
+                nearest,
+                current_x=current_x,
+                previous_x=previous_x,
+                horizontal_scale=horizontal_scale,
+            )
+            if shared_seam_hit is not None:
+                return shared_seam_hit
             if len(nearest) == 1:
+                self._clear_shared_seam_state()
                 return _HitResult(item=nearest[0][0], edge=nearest[0][1])
+        self._clear_shared_seam_state()
         if body_item is None:
             return None
         return _HitResult(item=body_item, edge=None)
+
+    def _shared_seam_hit(
+        self,
+        nearest: tuple[
+            tuple[_TimelineClipItem, _DragMode, Fraction], ...
+        ],
+        *,
+        current_x: Fraction,
+        previous_x: Fraction | None,
+        horizontal_scale: float,
+    ) -> _HitResult | None:
+        candidates_by_seam: dict[
+            Fraction, list[tuple[_TimelineClipItem, _DragMode]]
+        ] = {}
+        for item, mode, edge_x in nearest:
+            candidates_by_seam.setdefault(edge_x, []).append((item, mode))
+
+        shared_groups = []
+        for seam_x, candidates in candidates_by_seam.items():
+            if len(candidates) != 2:
+                continue
+            items = {item.visual_key for item, _mode in candidates}
+            modes = {mode for _item, mode in candidates}
+            if (
+                len(items) != 2
+                or modes != {_DragMode.TRIM_START, _DragMode.TRIM_END}
+                or not _same_clip_lane(candidates[0][0], candidates[1][0])
+            ):
+                continue
+            shared_groups.append((seam_x, tuple(candidates)))
+
+        if len(shared_groups) != 1:
+            return None
+        seam_x, candidates = shared_groups[0]
+        if len(candidates) != len(nearest):
+            return None
+
+        if float(current_x - seam_x) < -_HIT_TIE_EPSILON:
+            preferred_edge = _DragMode.TRIM_END
+            preferred_visual_key = None
+        elif float(current_x - seam_x) > _HIT_TIE_EPSILON:
+            preferred_edge = _DragMode.TRIM_START
+            preferred_visual_key = None
+        else:
+            entry = self._shared_seam_entry
+            lane_half_width = TRIM_HANDLE_WIDTH / (2 * horizontal_scale)
+            if (
+                entry is None
+                or entry.seam_x != seam_x
+                or previous_x is None
+                or abs(float(previous_x - seam_x))
+                > lane_half_width + _HIT_TIE_EPSILON
+            ):
+                return None
+            preferred_edge = entry.edge
+            preferred_visual_key = entry.visual_key
+
+        selected = next(
+            (
+                (item, mode)
+                for item, mode in candidates
+                if mode is preferred_edge
+                and (
+                    preferred_visual_key is None
+                    or item.visual_key == preferred_visual_key
+                )
+            ),
+            None,
+        )
+        if selected is None:
+            return None
+        item, edge = selected
+        self._shared_seam_entry = _SharedSeamEntry(
+            seam_x=seam_x,
+            visual_key=item.visual_key,
+            edge=edge,
+        )
+        return _HitResult(item=item, edge=edge)
 
     def _clip_id_for_item(self, item: _TimelineClipItem) -> EntityId:
         projection = self._projection
@@ -1851,6 +1980,7 @@ class TimelineScene(QGraphicsScene):
         return cursor
 
     def clear_hover(self) -> None:
+        self._clear_shared_seam_state()
         if self.has_active_drag:
             return
         self._set_hover_state(None)
@@ -1861,6 +1991,10 @@ class TimelineScene(QGraphicsScene):
             return
         self._hover_state = state
         self._apply_interaction_visuals()
+
+    def _clear_shared_seam_state(self) -> None:
+        self._shared_seam_entry = None
+        self._last_hit_scene_x = None
 
     def _apply_interaction_visuals(self) -> None:
         direct_visual_key: str | None = None
@@ -2421,6 +2555,28 @@ def _clip_scene_rect(
 
 def _scene_x_to_fraction(scene_pos: QPointF) -> Fraction:
     return Fraction(str(scene_pos.x())).limit_denominator(1_000_000)
+
+
+def _edge_scene_x(item: _TimelineClipItem, mode: _DragMode) -> Fraction:
+    edge_x = (
+        item.rect().left()
+        if mode is _DragMode.TRIM_START
+        else item.rect().right()
+    )
+    return Fraction(str(edge_x)).limit_denominator(1_000_000)
+
+
+def _same_clip_lane(
+    first: _TimelineClipItem,
+    second: _TimelineClipItem,
+) -> bool:
+    first_rect = first.rect()
+    second_rect = second.rect()
+    return (
+        abs(first_rect.top() - second_rect.top()) <= _HIT_TIE_EPSILON
+        and abs(first_rect.bottom() - second_rect.bottom())
+        <= _HIT_TIE_EPSILON
+    )
 
 
 def _drag_delta(drag_state: _DragState, scene_pos: QPointF) -> Fraction:
