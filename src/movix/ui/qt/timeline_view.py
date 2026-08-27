@@ -5,7 +5,7 @@ from fractions import Fraction
 try:
     from PySide6.QtCore import QEvent, Qt, Signal
     from PySide6.QtGui import QKeyEvent, QPainter, QTransform
-    from PySide6.QtWidgets import QGraphicsView, QWidget
+    from PySide6.QtWidgets import QFrame, QGraphicsView, QWidget
 except ModuleNotFoundError as error:
     if error.name == "PySide6":
         raise ModuleNotFoundError(
@@ -30,6 +30,8 @@ from .timeline_scene import TimelineScene
 class TimelineView(QGraphicsView):
     """QGraphicsView for TimelineViewModel."""
 
+    _WORKSPACE_PRESENTATION_SCALE = Fraction(5, 2)
+
     command_requested = Signal(object, object)
     selected_clip_id_changed = Signal(object)
     drag_active_changed = Signal(bool)
@@ -50,6 +52,7 @@ class TimelineView(QGraphicsView):
         self._horizontal_scale = Fraction(1, 1)
         self._viewport_offset = (Fraction(0, 1), Fraction(0, 1))
         self._applied_viewport_visual: _TimelineViewportVisual | None = None
+        self._workspace_content_framed = False
         self._timeline_scene.selected_clip_id_changed.connect(
             self._forward_selected_clip_id_changed
         )
@@ -123,6 +126,23 @@ class TimelineView(QGraphicsView):
 
     def zoom_out(self) -> None:
         self._propose_horizontal_scale(self._horizontal_scale * Fraction(5, 6))
+
+    def _frame_workspace_content(self) -> bool:
+        """Give the first real Workspace frame a legible horizontal scale."""
+
+        if self._workspace_content_framed:
+            return True
+        if (
+            not self.isVisible()
+            or self.viewport().width() <= 0
+            or self._accepted_render_envelope is None
+        ):
+            return False
+        self._propose_horizontal_scale(self._WORKSPACE_PRESENTATION_SCALE)
+        self._workspace_content_framed = (
+            self._horizontal_scale == self._WORKSPACE_PRESENTATION_SCALE
+        )
+        return self._workspace_content_framed
 
     def _reapply_render_envelope(self) -> bool:
         envelope = self._accepted_render_envelope
@@ -406,6 +426,9 @@ class TimelineView(QGraphicsView):
             self._apply_viewport(envelope.viewport_visual)
 
     def _configure_view(self) -> None:
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        self.setLineWidth(0)
+        self.setMidLineWidth(0)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setMouseTracking(True)
         self.setRenderHint(QPainter.RenderHint.Antialiasing, True)

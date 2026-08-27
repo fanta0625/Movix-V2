@@ -2889,7 +2889,7 @@ Workspace/ProjectSession 继续拥有 exact tab/session/runtime generation、ope
 
 File/View/Copy 只接收稳定 code、phase、lifecycle 与 alias correlation；Debug 才可接收经验证的完整 operation/origin/revision 和过滤 exception metadata。所有普通 UI 错误文案改由闭集 typed code 映射，不使用 `str(error)`、raw diagnostics 或 Widget 文本；合法的工程路径、Save As 目标与原功能状态文本不属于 Diagnostics sink，不作机械删除。
 
-顺序实施中，`001G2A` 已建立 runtime private typed intake，以 Program Settings post-commit refresh 作为真实 production consumer，并在同批删除该处 raw `Logger.exception`；尚未开始的 `001G2B` 才覆盖 Workspace UI/lifecycle/continuation/teardown/shell effect。两批均少于两小时，必须验证 public constructor/API 不变、exact origin、single-use/quarantine、retry、Project/history/dirty/revision 和旧路线删除。后续 Preview/Export/Theme 批次及 FDL-07 顺序以 Local Diagnostics Runtime §28 为准。
+顺序实施中，`001G2A` 已建立 runtime private typed intake，以 Program Settings post-commit refresh 作为真实 production consumer，并在同批删除该处 raw `Logger.exception`；尚未开始的 `001G2B` 才覆盖 Workspace UI/lifecycle/continuation/teardown/shell effect。两批均按各自单一owner和可独立验证结果组织，必须验证 public constructor/API 不变、exact origin、single-use/quarantine、retry、Project/history/dirty/revision 和旧路线删除。后续 Preview/Export/Theme 批次及 FDL-07 顺序以 Local Diagnostics Runtime §28 为准。
 
 ## 22. REVIEW-IMPL-LOCAL-DIAGNOSTICS-WORKSPACE-PROJECTION-001G2A Accepted
 

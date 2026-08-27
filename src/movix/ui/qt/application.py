@@ -71,6 +71,7 @@ def _run_application(
     args: argparse.Namespace,
     argv: Sequence[str],
     terminal_capability: object | None,
+    application_version: str | None,
 ) -> int:
     existing = QApplication.instance()
     if existing is not None:
@@ -80,9 +81,15 @@ def _run_application(
     _configure_application_identity(application)
     layout_preferences = _create_workspace_layout_preferences()
     _bind_workspace_layout_preferences(application, layout_preferences)
-    diagnostics_runtime = create_local_diagnostics_runtime(
-        _terminal_capability=terminal_capability,
-    )
+    if application_version is None:
+        diagnostics_runtime = create_local_diagnostics_runtime(
+            _terminal_capability=terminal_capability,
+        )
+    else:
+        diagnostics_runtime = create_local_diagnostics_runtime(
+            _terminal_capability=terminal_capability,
+            _application_version=application_version,
+        )
     try:
         fatal_bridge = _install_fatal_diagnostics_bridge(
             application,
@@ -145,6 +152,7 @@ def main(
     argv: Sequence[str] | None = None,
     *,
     _bootstrap_handoff: object | None = None,
+    _application_version: str | None = None,
 ) -> int:
     """Run the package-owned Movix GUI application.
 
@@ -158,4 +166,9 @@ def main(
         parsed = _parse_args(arguments)
     except _ArgumentParseExit as error:
         return error.code
-    return _run_application(parsed, arguments, terminal_capability)
+    return _run_application(
+        parsed,
+        arguments,
+        terminal_capability,
+        _application_version,
+    )

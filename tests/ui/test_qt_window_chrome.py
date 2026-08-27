@@ -218,6 +218,12 @@ def test_frame_is_private_frameless_and_uses_compact_product_menu_chrome() -> No
         assert window._window_chrome.titlebar.product_menu_button.menu() is (
             window._window_chrome.product_menu
         )
+        assert window.tab_widget.objectName() == "movix-project-tabs"
+        assert window.tab_widget.tabBar().objectName() == (
+            "movix-project-tab-bar"
+        )
+        assert window.statusBar().objectName() == "movix-status-bar"
+        assert window.statusBar().currentMessage() == ""
         assert window.findChildren(QMenuBar) == []
         assert window.findChildren(QToolBar, "movix-main-toolbar") == []
         assert window._window_chrome.product_menu is not (

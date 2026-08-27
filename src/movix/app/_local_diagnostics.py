@@ -26,9 +26,6 @@ from traceback import StackSummary, walk_tb
 from types import TracebackType
 from uuid import uuid4
 
-from movix import __version__
-
-
 _ACTIVE_LOG_NAME = "movix.log"
 _HISTORY_LOG_PREFIX = "movix-history-"
 _MAX_ACTIVE_LOG_BYTES = 10 * 1024 * 1024
@@ -929,7 +926,12 @@ class _DiagnosticsDirectoryObservation:
 class LocalDiagnosticsRuntime:
     """Own the private, redacted application-local file sink for one run."""
 
-    def __init__(self, *, _terminal_capability: object | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        _terminal_capability: object | None = None,
+        _application_version: str | None = None,
+    ) -> None:
         self._lock = RLock()
         self._active_log_path: Path | None = None
         self._closed = False
@@ -957,6 +959,7 @@ class LocalDiagnosticsRuntime:
         self._current_theme_category: str | None = None
         self._run_id = uuid4().hex
         self._terminal_capability = _terminal_capability
+        self._application_version = _application_version
         self._workspace_observer_instance = _WorkspaceDiagnosticsObserver(self)
 
     @classmethod
@@ -964,8 +967,12 @@ class LocalDiagnosticsRuntime:
         cls,
         *,
         _terminal_capability: object | None = None,
+        _application_version: str | None = None,
     ) -> LocalDiagnosticsRuntime:
-        runtime = cls(_terminal_capability=_terminal_capability)
+        runtime = cls(
+            _terminal_capability=_terminal_capability,
+            _application_version=_application_version,
+        )
         try:
             runtime._install_media_log_handler()
             if runtime._terminal_capability is not None:
@@ -1016,8 +1023,8 @@ class LocalDiagnosticsRuntime:
         path_status = "Available" if directory.exists and directory.failure_category is None else "Unavailable"
         return _DiagnosticsProductSnapshot(
             observed_at=_utc_now().isoformat(timespec="seconds"),
-            application_version=_safe_product_value(__version__),
-            build=_safe_product_value(__version__),
+            application_version=_safe_product_value(self._application_version),
+            build=_safe_product_value(self._application_version),
             platform=_platform_description(),
             capabilities=(
                 ("Local diagnostics runtime", "Available"),
@@ -1942,10 +1949,14 @@ class LocalDiagnosticsRuntime:
 def create_local_diagnostics_runtime(
     *,
     _terminal_capability: object | None = None,
+    _application_version: str | None = None,
 ) -> LocalDiagnosticsRuntime:
     """Create the private runtime consumed by the sole Qt composition root."""
 
-    return LocalDiagnosticsRuntime.start(_terminal_capability=_terminal_capability)
+    return LocalDiagnosticsRuntime.start(
+        _terminal_capability=_terminal_capability,
+        _application_version=_application_version,
+    )
 
 
 class _WorkspaceDiagnosticsObserver:

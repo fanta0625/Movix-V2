@@ -52,16 +52,16 @@ GUTTER_WIDTH: Final[int] = TIMELINE_GUTTER_WIDTH
 SCENE_MARGIN: Final[int] = 16
 CLIP_INSET: Final[int] = 6
 MIN_CLIP_WIDTH: Final[float] = 1.0
-TRIM_HANDLE_WIDTH: Final[float] = 10.0
+TRIM_HANDLE_WIDTH: Final[float] = 14.0
 _PLAYHEAD_LABEL_RESERVE: Final[Fraction] = Fraction(112, 1)
 _CLIP_TEXT_INSET_X: Final[float] = 8.0
 _CLIP_TEXT_INSET_Y: Final[float] = 2.0
 _RESOURCE_STATUS_ROW_HEIGHT: Final[float] = 12.0
-_HANDLE_PRIMARY_WIDTH: Final[float] = 2.0
-_HANDLE_COMPANION_WIDTH: Final[float] = 1.0
-_HANDLE_CAP_LENGTH: Final[float] = 4.0
-_HANDLE_DASH_LENGTH: Final[float] = 4.0
-_HANDLE_DASH_GAP: Final[float] = 3.0
+_EDGE_GRIP_WIDTH: Final[float] = 4.0
+_EDGE_GRIP_HEIGHT: Final[float] = 30.0
+_EDGE_GRIP_PRESSED_SCALE: Final[float] = 1.1
+_EDGE_GRIP_NEUTRAL_ALPHA: Final[int] = 140
+_EDGE_GRIP_GLOW_ALPHA: Final[int] = 120
 _TITLE_VISIBLE_WIDTH: Final[float] = 64.0
 _STATUS_TEXT_VISIBLE_WIDTH: Final[float] = 120.0
 _HIT_TIE_EPSILON: Final[float] = 1e-7
@@ -150,67 +150,180 @@ class _TimelineGridItem(QGraphicsItem):
     ) -> None:
         del option, widget
         painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+        painter.fillRect(
+            self._scene_rect,
+            QColor(self._tokens.timeline_background),
+        )
         self._paint_ruler(painter)
         self._paint_tracks(painter)
+        self._paint_empty_workspace(painter)
+        self._paint_time_grid(painter)
+        self._paint_frame(painter)
         painter.restore()
 
     def _paint_ruler(self, painter: QPainter) -> None:
         ruler = self._snapshot.ruler
         ruler_height = float(ruler.geometry.height)
-        ruler_rect = QRectF(
-            SCENE_MARGIN + _fraction_to_float(ruler.geometry.x),
-            self._timeline_top + _fraction_to_float(ruler.geometry.y),
+        ruler_left = SCENE_MARGIN + _fraction_to_float(ruler.geometry.x)
+        ruler_width = max(
             _fraction_to_float(ruler.geometry.width),
+            self._scene_rect.right() - ruler_left - SCENE_MARGIN,
+        )
+        ruler_rect = QRectF(
+            ruler_left,
+            self._timeline_top + _fraction_to_float(ruler.geometry.y),
+            ruler_width,
             ruler_height,
         )
         tokens = self._tokens
-        painter.setPen(QPen(QColor(tokens.border)))
+        painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(QBrush(QColor(_theme_color(tokens, ruler.theme_token))))
         painter.drawRect(ruler_rect)
-        _paint_text(
+        gutter_right = min(self._timeline_left, ruler_rect.right())
+        gutter_rect = QRectF(
+            ruler_rect.left(),
+            ruler_rect.top(),
+            max(0.0, gutter_right - ruler_rect.left()),
+            ruler_rect.height(),
+        )
+        painter.setBrush(QBrush(QColor(tokens.panel)))
+        painter.drawRect(gutter_rect)
+        _paint_elided_text(
             painter,
             ruler.label,
-            x=SCENE_MARGIN + 8,
-            y=self._timeline_top + 8,
+            QRectF(
+                ruler_rect.left() + 8,
+                ruler_rect.top() + 2,
+                max(0.0, gutter_right - ruler_rect.left() - 16),
+                max(0.0, ruler_rect.height() - 4),
+            ),
             color=QColor(tokens.text_primary),
             point_size=9,
             bold=True,
         )
 
-        content_bottom = self._timeline_top + _fraction_to_float(
-            self._snapshot.content_height
+        tick_positions = tuple(
+            (
+                tick,
+                self._timeline_left
+                + _fraction_to_float(tick.geometry.x),
+            )
+            for tick in self._snapshot.ticks
         )
-        for tick in self._snapshot.ticks:
-            x = self._timeline_left + _fraction_to_float(tick.geometry.x)
-            painter.setPen(QPen(QColor(tokens.border)))
+        for index, (tick, x) in enumerate(tick_positions):
+            painter.setPen(
+                _cosmetic_pen(
+                    QColor(tokens.divider),
+                    1.0,
+                    Qt.PenStyle.SolidLine,
+                )
+            )
             painter.drawLine(
                 int(round(x)),
                 int(round(self._timeline_top)),
                 int(round(x)),
                 int(round(self._timeline_top + ruler_height)),
             )
-            painter.setPen(QPen(QColor(_theme_color(tokens, tick.theme_token))))
-            painter.drawLine(
-                int(round(x)),
-                int(round(self._timeline_top + ruler_height)),
-                int(round(x)),
-                int(round(content_bottom)),
+            next_x = (
+                tick_positions[index + 1][1]
+                if index + 1 < len(tick_positions)
+                else ruler_rect.right()
             )
-            _paint_text(
+            label_left = x + 4
+            label_width = max(0.0, next_x - x - 8)
+            if label_width <= 0 and index > 0:
+                previous_x = tick_positions[index - 1][1]
+                label_width = max(
+                    0.0,
+                    min(_TITLE_VISIBLE_WIDTH, x - previous_x - 8),
+                )
+                label_left = x - label_width
+            _paint_elided_text(
                 painter,
                 tick.label,
-                x=x + 4,
-                y=self._timeline_top + 6,
+                QRectF(
+                    label_left,
+                    ruler_rect.top() + 2,
+                    label_width,
+                    max(0.0, ruler_rect.height() - 4),
+                ),
                 color=QColor(tokens.text_secondary),
                 point_size=8,
             )
 
+    def _paint_time_grid(self, painter: QPainter) -> None:
+        content_bottom = self._content_bottom()
+        ruler_bottom = self._timeline_top + _fraction_to_float(
+            self._snapshot.ruler.geometry.height
+        )
+        for tick in self._snapshot.ticks:
+            x = self._timeline_left + _fraction_to_float(tick.geometry.x)
+            painter.setPen(
+                _cosmetic_pen(
+                    QColor(_theme_color(self._tokens, tick.theme_token)),
+                    1.0,
+                    Qt.PenStyle.SolidLine,
+                )
+            )
+            painter.drawLine(
+                int(round(x)),
+                int(round(ruler_bottom)),
+                int(round(x)),
+                int(round(content_bottom)),
+            )
+
+    def _paint_empty_workspace(self, painter: QPainter) -> None:
+        model_content_bottom = self._timeline_top + _fraction_to_float(
+            self._snapshot.content_height
+        )
+        workspace_bottom = self._scene_rect.bottom() - SCENE_MARGIN
+        if workspace_bottom <= model_content_bottom:
+            return
+        workspace_left = self._timeline_left
+        workspace_right = self._scene_rect.right() - SCENE_MARGIN
+        workspace_rect = QRectF(
+            workspace_left,
+            model_content_bottom,
+            max(0.0, workspace_right - workspace_left),
+            workspace_bottom - model_content_bottom,
+        )
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QBrush(QColor(self._tokens.surface)))
+        painter.drawRect(workspace_rect)
+        painter.setPen(
+            _cosmetic_pen(
+                QColor(self._tokens.divider),
+                1.0,
+                Qt.PenStyle.SolidLine,
+            )
+        )
+        painter.drawLine(
+            int(round(workspace_left)),
+            int(round(model_content_bottom)),
+            int(round(workspace_right)),
+            int(round(model_content_bottom)),
+        )
+
+    def _content_bottom(self) -> float:
+        model_content_bottom = self._timeline_top + _fraction_to_float(
+            self._snapshot.content_height
+        )
+        return max(
+            model_content_bottom,
+            self._scene_rect.bottom() - SCENE_MARGIN,
+        )
+
     def _paint_tracks(self, painter: QPainter) -> None:
         tokens = self._tokens
+        rows: list[tuple[float, float, float, float]] = []
         for track in self._snapshot.tracks:
             y = self._timeline_top + _fraction_to_float(track.geometry.y)
             track_x = SCENE_MARGIN + _fraction_to_float(track.geometry.x)
-            track_width = _fraction_to_float(track.geometry.width)
+            track_width = max(
+                _fraction_to_float(track.geometry.width),
+                self._scene_rect.right() - track_x - SCENE_MARGIN,
+            )
             track_height = _fraction_to_float(track.geometry.height)
             background = _theme_color(tokens, track.theme_token)
             track_rect = QRectF(
@@ -219,51 +332,143 @@ class _TimelineGridItem(QGraphicsItem):
                 track_width,
                 track_height,
             )
-            painter.setPen(QPen(QColor(tokens.border)))
+            painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(QBrush(QColor(background)))
             painter.drawRect(track_rect)
-            painter.drawLine(
-                int(round(self._timeline_left)),
-                int(round(y)),
-                int(round(self._timeline_left)),
-                int(round(y + track_height)),
+            gutter_right = min(self._timeline_left, track_rect.right())
+            gutter_rect = QRectF(
+                track_rect.left(),
+                track_rect.top(),
+                max(0.0, gutter_right - track_rect.left()),
+                track_rect.height(),
             )
-            painter.drawLine(
-                int(round(SCENE_MARGIN)),
-                int(round(y)),
-                int(round(track_x + track_width)),
-                int(round(y)),
+            painter.setBrush(QBrush(QColor(tokens.panel)))
+            painter.drawRect(gutter_rect)
+            self._paint_track_label(
+                painter,
+                track,
+                y,
+                track_x=track_x,
+                track_width=track_width,
+                track_height=track_height,
             )
-            painter.drawLine(
-                int(round(SCENE_MARGIN)),
-                int(round(y + track_height)),
-                int(round(track_x + track_width)),
-                int(round(y + track_height)),
+            rows.append(
+                (
+                    y,
+                    track_height,
+                    track_x,
+                    track_x + track_width,
+                )
             )
-            self._paint_track_label(painter, track, y)
+
+        divider_pen = _cosmetic_pen(
+            QColor(tokens.divider),
+            1.0,
+            Qt.PenStyle.SolidLine,
+        )
+        painter.setPen(divider_pen)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        for index, (y, height, track_x, track_right) in enumerate(rows):
+            if index == 0:
+                boundary_y = y
+            else:
+                previous_y, previous_height, _, _ = rows[index - 1]
+                previous_bottom = previous_y + previous_height
+                boundary_y = (previous_bottom + y) / 2
+            painter.drawLine(
+                int(round(track_x)),
+                int(round(boundary_y)),
+                int(round(track_right)),
+                int(round(boundary_y)),
+            )
+        if rows:
+            last_y, last_height, track_x, track_right = rows[-1]
+            painter.drawLine(
+                int(round(track_x)),
+                int(round(last_y + last_height)),
+                int(round(track_right)),
+                int(round(last_y + last_height)),
+            )
 
     def _paint_track_label(
         self,
         painter: QPainter,
         track: _TimelineRenderTrack,
         y: float,
+        *,
+        track_x: float,
+        track_width: float,
+        track_height: float,
     ) -> None:
-        _paint_text(
+        gutter_right = min(self._timeline_left, track_x + track_width)
+        label_width = max(0.0, gutter_right - track_x - 16)
+        _paint_elided_text(
             painter,
             track.label,
-            x=SCENE_MARGIN + 8,
-            y=y + 10,
+            QRectF(
+                track_x + 8,
+                y + 4,
+                label_width,
+                max(0.0, min(22.0, track_height - 4)),
+            ),
             color=QColor(self._tokens.text_primary),
             point_size=9,
             bold=True,
         )
-        _paint_text(
+        _paint_elided_text(
             painter,
             _track_kind_label(track.visual_kind),
-            x=SCENE_MARGIN + 8,
-            y=y + 30,
+            QRectF(
+                track_x + 8,
+                y + 26,
+                label_width,
+                max(0.0, track_height - 26),
+            ),
             color=QColor(self._tokens.text_secondary),
             point_size=8,
+        )
+
+    def _paint_frame(self, painter: QPainter) -> None:
+        ruler = self._snapshot.ruler
+        ruler_left = SCENE_MARGIN + _fraction_to_float(ruler.geometry.x)
+        ruler_width = max(
+            _fraction_to_float(ruler.geometry.width),
+            self._scene_rect.right() - ruler_left - SCENE_MARGIN,
+        )
+        ruler_rect = QRectF(
+            ruler_left,
+            self._timeline_top + _fraction_to_float(ruler.geometry.y),
+            ruler_width,
+            _fraction_to_float(ruler.geometry.height),
+        )
+        content_bottom = self._content_bottom()
+        frame_rect = QRectF(
+            ruler_rect.left(),
+            ruler_rect.top(),
+            ruler_rect.width(),
+            max(0.0, content_bottom - ruler_rect.top()),
+        )
+        painter.setPen(
+            _cosmetic_pen(
+                QColor(self._tokens.border),
+                1.0,
+                Qt.PenStyle.SolidLine,
+            )
+        )
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawRect(frame_rect)
+        painter.setPen(
+            _cosmetic_pen(
+                QColor(self._tokens.divider),
+                1.0,
+                Qt.PenStyle.SolidLine,
+            )
+        )
+        painter.drawLine(
+            int(round(self._timeline_left)),
+            int(round(ruler_rect.top())),
+            int(round(self._timeline_left)),
+            int(round(content_bottom)),
         )
 
     def set_selection_visual(self, selection_visual: _TimelineSelectionVisual) -> None:
@@ -432,6 +637,7 @@ class _TimelineClipItem(QGraphicsItem):
         self._interaction_highlighted = False
         self._interaction_primary = False
         self._interaction_edge: _DragMode | None = None
+        self._interaction_pressed = False
         self._tokens = tokens
         self._normal_pen = QPen()
         self._selected_pen = QPen()
@@ -574,19 +780,10 @@ class _TimelineClipItem(QGraphicsItem):
         resource_rect = self._rect.adjusted(2, 2, -2, -2)
         if resource_rect.width() <= 0 or resource_rect.height() <= 0:
             return
-        visuals = self._resource_visuals
-        if len(visuals) <= 1:
-            visuals = () if self._resource_visual is None else (self._resource_visual,)
-        for index, visual in enumerate(visuals):
+        entries = self._resource_paint_entries(resource_rect)
+        for role, visual, visual_rect in entries:
             if visual.placeholder_style == "none":
                 continue
-            height = resource_rect.height() / max(1, len(visuals))
-            visual_rect = QRectF(
-                resource_rect.left(),
-                resource_rect.top() + index * height,
-                resource_rect.width(),
-                height,
-            )
             color = QColor(self._tokens.thumbnail_placeholder)
             fill = QColor(color)
             if visual.placeholder_style == "pending":
@@ -603,7 +800,6 @@ class _TimelineClipItem(QGraphicsItem):
             painter.setPen(QPen(color, 1, line_style))
             painter.setBrush(QBrush(fill, Qt.BrushStyle.BDiagPattern))
             painter.drawRect(visual_rect)
-            role = self._resource_roles.get(visual.visual_key)
             if role in {"video", "audio"}:
                 _paint_text(
                     painter,
@@ -618,16 +814,76 @@ class _TimelineClipItem(QGraphicsItem):
 
     def _status_text(self) -> str | None:
         values = []
-        visuals = self._resource_visuals
-        if len(visuals) <= 1:
-            visuals = () if self._resource_visual is None else (self._resource_visual,)
-        for visual in visuals:
+        for role, visual in self._resource_visual_entries():
             if visual.placeholder_style != "none":
-                role = self._resource_roles.get(visual.visual_key, "member").upper()
-                values.append(f"{role}: {visual.status_text}")
+                values.append(f"{role.upper()}: {visual.status_text}")
         if self._feedback_code is not None:
             values.append(f"Edit rejected: {self._feedback_code}")
         return " | ".join(values) if values else None
+
+    def _resource_visual_entries(
+        self,
+    ) -> tuple[tuple[str, _TimelineResourceVisual], ...]:
+        visuals = self._resource_visuals
+        if len(visuals) <= 1:
+            visuals = (
+                ()
+                if self._resource_visual is None
+                else (self._resource_visual,)
+            )
+        entries: list[tuple[str, _TimelineResourceVisual]] = []
+        used_keys: set[str] = set()
+        for role in ("video", "audio", "member"):
+            for visual in visuals:
+                if visual.visual_key in used_keys:
+                    continue
+                visual_role = self._resource_roles.get(
+                    visual.visual_key,
+                    "member",
+                )
+                if visual_role == role:
+                    entries.append((role, visual))
+                    used_keys.add(visual.visual_key)
+        for visual in visuals:
+            if visual.visual_key not in used_keys:
+                entries.append(
+                    (
+                        self._resource_roles.get(
+                            visual.visual_key,
+                            "member",
+                        ),
+                        visual,
+                    )
+                )
+        return tuple(entries)
+
+    def _resource_paint_entries(
+        self,
+        resource_rect: QRectF,
+    ) -> tuple[tuple[str, _TimelineResourceVisual, QRectF], ...]:
+        entries = self._resource_visual_entries()
+        visuals_by_role = {role: visual for role, visual in entries}
+        video = visuals_by_role.get("video")
+        audio = visuals_by_role.get("audio")
+        if video is not None and audio is not None:
+            audio_height = resource_rect.height() / 4
+            return (
+                ("video", video, resource_rect),
+                (
+                    "audio",
+                    audio,
+                    QRectF(
+                        resource_rect.left(),
+                        resource_rect.bottom() - audio_height,
+                        resource_rect.width(),
+                        audio_height,
+                    ),
+                ),
+            )
+        return tuple(
+            (role, visual, resource_rect)
+            for role, visual in entries
+        )
 
     def pen(self) -> QPen:
         return self._selected_pen if self.is_clip_selected else self._normal_pen
@@ -689,18 +945,21 @@ class _TimelineClipItem(QGraphicsItem):
         highlighted: bool,
         primary: bool,
         edge: _DragMode | None,
+        pressed: bool = False,
     ) -> None:
-        next_state = (highlighted, primary, edge)
+        next_state = (highlighted, primary, edge, pressed)
         current_state = (
             self._interaction_highlighted,
             self._interaction_primary,
             self._interaction_edge,
+            self._interaction_pressed,
         )
         if next_state == current_state:
             return
         self._interaction_highlighted = highlighted
         self._interaction_primary = primary
         self._interaction_edge = edge
+        self._interaction_pressed = pressed
         self.update()
 
     @property
@@ -789,18 +1048,29 @@ class _TimelineClipItem(QGraphicsItem):
             _DragMode.TRIM_START.value,
             _DragMode.TRIM_END.value,
         }:
-            modes = (_DragMode(overlay_mode),)
-        elif self._interaction_edge is not None:
-            modes = (self._interaction_edge,)
-        elif self.is_clip_selected:
-            modes = (_DragMode.TRIM_START, _DragMode.TRIM_END)
-        else:
+            self._paint_edge_handle(
+                painter,
+                _DragMode(overlay_mode),
+                active=True,
+                pressed=True,
+            )
             return
-        for mode in modes:
+        if self._interaction_pressed and self._interaction_edge is not None:
+            self._paint_edge_handle(
+                painter,
+                self._interaction_edge,
+                active=True,
+                pressed=True,
+            )
+            return
+        if not self._interaction_highlighted:
+            return
+        for mode in (_DragMode.TRIM_START, _DragMode.TRIM_END):
             self._paint_edge_handle(
                 painter,
                 mode,
-                primary=self._is_primary_visual,
+                active=mode is self._interaction_edge,
+                pressed=False,
             )
 
     def _paint_edge_handle(
@@ -808,52 +1078,42 @@ class _TimelineClipItem(QGraphicsItem):
         painter: QPainter,
         mode: _DragMode,
         *,
-        primary: bool,
+        active: bool,
+        pressed: bool,
     ) -> None:
         horizontal_scale = _horizontal_painter_scale(painter)
-        color = QColor(self._selected_color())
-        rail_width = (
-            _HANDLE_PRIMARY_WIDTH if primary else _HANDLE_COMPANION_WIDTH
-        ) / horizontal_scale
-        rail_x = (
-            self._rect.left()
-            if mode == _DragMode.TRIM_START
-            else self._rect.right() - rail_width
+        grip_rect = _edge_grip_rect(
+            self._rect,
+            mode,
+            horizontal_scale=horizontal_scale,
+            pressed=pressed,
         )
         painter.save()
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QBrush(color))
-        if primary:
-            painter.drawRect(
-                QRectF(
-                    rail_x,
-                    self._rect.top(),
-                    rail_width,
-                    self._rect.height(),
-                )
+        grip_color = QColor(self._tokens.text_on_accent)
+        grip_color.setAlpha(_EDGE_GRIP_NEUTRAL_ALPHA)
+        if active:
+            glow_color = QColor(self._tokens.accent_violet)
+            glow_color.setAlpha(_EDGE_GRIP_GLOW_ALPHA)
+            glow_inset_x = 2 / horizontal_scale
+            glow_rect = grip_rect.adjusted(
+                -glow_inset_x,
+                -2,
+                glow_inset_x,
+                2,
             )
-            cap_width = min(
-                self._rect.width(),
-                _HANDLE_CAP_LENGTH / horizontal_scale,
+            painter.setBrush(QBrush(glow_color))
+            painter.drawRoundedRect(
+                glow_rect,
+                2 / horizontal_scale,
+                2,
             )
-            cap_x = (
-                self._rect.left()
-                if mode == _DragMode.TRIM_START
-                else self._rect.right() - cap_width
-            )
-            for cap_y in (self._rect.top(), self._rect.bottom() - 2):
-                painter.drawRect(QRectF(cap_x, cap_y, cap_width, 2))
-        else:
-            dash_y = self._rect.top()
-            while dash_y < self._rect.bottom():
-                dash_height = min(
-                    _HANDLE_DASH_LENGTH,
-                    self._rect.bottom() - dash_y,
-                )
-                painter.drawRect(
-                    QRectF(rail_x, dash_y, rail_width, dash_height)
-                )
-                dash_y += _HANDLE_DASH_LENGTH + _HANDLE_DASH_GAP
+        painter.setBrush(QBrush(grip_color))
+        painter.drawRoundedRect(
+            grip_rect,
+            1 / horizontal_scale,
+            1,
+        )
         painter.restore()
 
     def edge_hit_candidates(
@@ -863,9 +1123,7 @@ class _TimelineClipItem(QGraphicsItem):
         horizontal_scale: float,
     ) -> tuple[tuple[_DragMode, float], ...]:
         local_pos = self.mapFromScene(scene_pos)
-        full_track_top = self._rect.top() - CLIP_INSET
-        full_track_bottom = self._rect.bottom() + CLIP_INSET
-        if not full_track_top <= local_pos.y() <= full_track_bottom:
+        if not self._rect.top() <= local_pos.y() <= self._rect.bottom():
             return ()
         half_lane = TRIM_HANDLE_WIDTH / (2 * horizontal_scale)
         candidates = []
@@ -891,7 +1149,7 @@ class _TimelineClipItem(QGraphicsItem):
     def trim_handle_at(self, scene_pos: QPointF) -> _DragMode | None:
         candidates = self.edge_hit_candidates(
             scene_pos,
-            horizontal_scale=1.0,
+            horizontal_scale=self._horizontal_view_scale(),
         )
         if len(candidates) != 1:
             return None
@@ -1304,12 +1562,8 @@ class TimelineScene(QGraphicsScene):
 
         self._cancel_drag_feedback()
         self._has_handled_left_press = False
-        self._set_view_cursor(
-            Qt.CursorShape.SizeHorCursor
-            if self._hover_state is not None
-            and self._hover_state.edge is not None
-            else Qt.CursorShape.ArrowCursor
-        )
+        self._set_hover_state(None)
+        self._set_view_cursor(Qt.CursorShape.ArrowCursor)
 
     def _publish_drag_overlay(self, drag_overlay: _TimelineDragOverlay) -> bool:
         if not isinstance(drag_overlay, _TimelineDragOverlay):
@@ -1629,6 +1883,11 @@ class TimelineScene(QGraphicsScene):
                 highlighted=item.visual_key in affected_keys,
                 primary=is_primary,
                 edge=edge if item.visual_key in affected_keys else None,
+                pressed=(
+                    self._drag_state is not None
+                    and self._drag_state.mode is not _DragMode.MOVE
+                    and item.visual_key in affected_keys
+                ),
             )
         self._request_repaint()
 
@@ -1733,7 +1992,12 @@ class TimelineScene(QGraphicsScene):
         timeline_left = _fraction_to_float(content_origin_x)
         timeline_top = _fraction_to_float(content_origin_y)
         scene_width = timeline_left + content_width + SCENE_MARGIN
+        scene_width = max(scene_width, self._workspace_scene_width(scene_width))
         scene_height = timeline_top + content_height + SCENE_MARGIN
+        scene_height = max(
+            scene_height,
+            self._workspace_scene_height(scene_height),
+        )
         self.setSceneRect(QRectF(0, 0, scene_width, scene_height))
 
         self._add_grid_layer(
@@ -1763,6 +2027,50 @@ class TimelineScene(QGraphicsScene):
         )
         self._apply_drag_overlay(self._drag_overlay)
         self._apply_interaction_visuals()
+
+    def _workspace_scene_width(self, scene_width: float) -> float:
+        views = tuple(self.views())
+        view = next(
+            (
+                candidate
+                for candidate in views
+                if candidate.objectName() == "movix-timeline"
+            ),
+            None,
+        )
+        if view is None or view.viewport().width() <= 0:
+            return scene_width
+        envelope = self._render_envelope
+        scale = (
+            1.0
+            if envelope is None
+            else float(envelope.viewport.horizontal_scale)
+        )
+        if scale <= 0:
+            return scene_width
+        return max(scene_width, view.viewport().width() / scale)
+
+    def _workspace_scene_height(self, scene_height: float) -> float:
+        view = next(
+            (
+                candidate
+                for candidate in self.views()
+                if candidate.objectName() == "movix-timeline"
+            ),
+            None,
+        )
+        if view is None or view.viewport().height() <= 0:
+            return scene_height
+        envelope = self._render_envelope
+        if (
+            not view._workspace_content_framed
+            and (
+                envelope is None
+                or envelope.viewport.horizontal_scale == Fraction(1, 1)
+            )
+        ):
+            return scene_height
+        return max(scene_height, float(view.viewport().height()))
 
     def _add_grid_layer(
         self,
@@ -2122,6 +2430,25 @@ def _drag_delta(drag_state: _DragState, scene_pos: QPointF) -> Fraction:
 def _horizontal_painter_scale(painter: QPainter) -> float:
     scale = abs(painter.worldTransform().m11())
     return scale if scale > 0 else 1.0
+
+
+def _edge_grip_rect(
+    rect: QRectF,
+    mode: _DragMode,
+    *,
+    horizontal_scale: float,
+    pressed: bool,
+) -> QRectF:
+    grip_scale = _EDGE_GRIP_PRESSED_SCALE if pressed else 1.0
+    grip_width = _EDGE_GRIP_WIDTH * grip_scale / horizontal_scale
+    grip_height = _EDGE_GRIP_HEIGHT * grip_scale
+    edge_x = rect.left() if mode is _DragMode.TRIM_START else rect.right()
+    return QRectF(
+        edge_x - grip_width / 2,
+        rect.center().y() - grip_height / 2,
+        grip_width,
+        grip_height,
+    )
 
 
 def _cosmetic_pen(

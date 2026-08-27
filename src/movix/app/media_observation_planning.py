@@ -51,7 +51,7 @@ class MediaObservationBatchPlan:
 @dataclass(frozen=True, slots=True)
 class _MediaObservationBatchPlanningResult:
     plan: MediaObservationBatchPlan
-    program_result: ProgramEvaluationResult
+    issue_code: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -419,7 +419,7 @@ def _build_media_observation_batch_plan_with_result(
     source_context_id: str,
     source_context_revision: int,
 ) -> _MediaObservationBatchPlanningResult:
-    """Retain the exact Program result for the private Preview admission consumer."""
+    """Build a private consumer result without exposing Program DTOs to Qt."""
 
     correlation = ProgramInputCorrelation(
         session_id,
@@ -447,7 +447,7 @@ def _build_media_observation_batch_plan_with_result(
                 scope,
                 MediaObservationBatchRequest(()),
             ),
-            program_result,
+            _program_result_issue_code(program_result),
         )
 
     asset_ids = tuple(
@@ -482,8 +482,19 @@ def _build_media_observation_batch_plan_with_result(
             scope,
             MediaObservationBatchRequest(tuple(requests)),
         ),
-        program_result,
+        None,
     )
+
+
+def _program_result_issue_code(result: ProgramEvaluationResult) -> str:
+    """Project the first required Program failure issue to its stable code."""
+
+    if isinstance(result, ProgramEvaluationSuccess):
+        raise ValueError("successful Program evaluation has no failure issue")
+    code = result.issues[0].code.value
+    if not isinstance(code, str) or not code:
+        raise ValueError("Program evaluation issue code must be a non-empty string")
+    return code
 
 
 __all__ = ["MediaObservationBatchPlan", "build_media_observation_batch_plan"]

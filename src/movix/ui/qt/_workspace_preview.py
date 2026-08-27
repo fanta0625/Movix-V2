@@ -41,8 +41,6 @@ from movix.media import (
     MediaObservationLifecycle,
     MediaObservationOwner,
 )
-from movix.program import ProgramEvaluationSuccess
-
 from .audio_playback import PyAVAudioDecoderAdapter, QtAudioDeviceAdapter
 from .av_preview_controller import QtAVPreviewController
 from .preview_panel import ReferencePreviewPanel
@@ -489,9 +487,9 @@ class _WorkspacePreviewRuntime(QObject):
         if not self._is_current_admission(admission):
             return
         self._batch_plan = plan
-        if not isinstance(planning.program_result, ProgramEvaluationSuccess):
+        if planning.issue_code is not None:
             safe_error = _safe_preview_admission_error(
-                _result_issue_code(planning.program_result),
+                planning.issue_code,
                 "plan",
             )
             if safe_error[2]:

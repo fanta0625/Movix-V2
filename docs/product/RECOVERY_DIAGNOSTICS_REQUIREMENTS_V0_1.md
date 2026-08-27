@@ -634,7 +634,7 @@ Program Settings refresh failure 保持 edit `COMMITTED` 与 fallback snapshot�
 
 Preview panel 正常显示的媒体 target/path 和 Export panel 显示的用户选择目标路径继续属于各自原功能 Contract，不是 Local Diagnostics sink，不因 FDL-06 删除。只清理错误消息、Diagnostics projection 与 raw logging bypass；不得机械删除所有 path 或 `str` 调用。尚未接入正式 Workspace composition 的旧 Preview adapter继续 `DEFERRED`，不在 FDL-06 顺便清理。
 
-本设计接受时固定尚未开始的顺序实施批 `001G2A`–`001G2G`：A 为 private typed intake、Program Settings refresh 真实 consumer 与该处 raw `Logger.exception` 原子删除；B–G 依次覆盖 Workspace UI/lifecycle、Preview admission、Preview worker、Export admission、Export backend/job 与 Qt theme。每项有效工作少于两小时，必须分别通过 owner/隐私/旧路线删除门；只有全部实施、逐批复审与旧路线删除完成后才能进入 FDL-07。后续 G2A 实施状态以 §12.6 为准。
+本设计接受时固定尚未开始的顺序实施批 `001G2A`–`001G2G`：A 为 private typed intake、Program Settings refresh 真实 consumer 与该处 raw `Logger.exception` 原子删除；B–G 依次覆盖 Workspace UI/lifecycle、Preview admission、Preview worker、Export admission、Export backend/job 与 Qt theme。各项按独立可验证结果、owner边界和原子性组织，必须分别通过 owner/隐私/旧路线删除门；只有全部实施、逐批复审与旧路线删除完成后才能进入 FDL-07。后续 G2A 实施状态以 §12.6 为准。
 
 本接受仍不包含完整 typed domain、完整 `RDI-SC-037`–`041`、Recovery/Delivery summary、完整 Product、上传、诊断包、Linux、完整 PySide6 矩阵、全量 pytest 或正式 `movix`/`movix --debug` smoke。仓库中不属于上述八类的非 Media stdlib logging 站点不因本登记被接受或清除。
 

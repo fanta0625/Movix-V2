@@ -263,4 +263,4 @@ python examples\timeline_viewer.py tests\fixtures\media\av_sync_preview_project.
 
 用户明确选择的 Export target path、Panel 中冻结任务目标和 completed receipt 路径继续属于 Export 原功能 Contract 权限，不是 Local Diagnostics sink，FDL-06 不删除。只清理错误消息、Diagnostics projection 与 raw provider/OS 文本旁路；普通 UI 文案只从闭集 typed code 映射。File/View/Copy 只取得稳定 code/phase/lifecycle/alias，Debug 才可取得已验证完整 job/lease/request identity 与过滤 exception metadata。
 
-顺序批 `001G2E` 覆盖正式 Export admission/preflight/plan，`001G2F` 覆盖 coordinator/backend/job 与 terminal lease handoff；每批少于两小时，分别验证 immutable request、blocked-before-job、cancel非终态、新job Retry、stale/closed/late隔离、lease exactly-once release、teardown 与 raw 路线删除。不得为过滤 Diagnostics 改写领域 typed diagnostics、publication、target permission 或 Open Output。FDL-06 尚未实施。
+顺序批 `001G2E` 覆盖正式 Export admission/preflight/plan，`001G2F` 覆盖 coordinator/backend/job 与 terminal lease handoff；两批按各自唯一owner和可独立验证结果组织，分别验证 immutable request、blocked-before-job、cancel非终态、新job Retry、stale/closed/late隔离、lease exactly-once release、teardown 与 raw 路线删除。不得为过滤 Diagnostics 改写领域 typed diagnostics、publication、target permission 或 Open Output。FDL-06 尚未实施。

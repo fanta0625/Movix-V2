@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import ast
 import time
 import threading
 from dataclasses import replace
+from pathlib import Path
 from types import SimpleNamespace
 
 from PySide6.QtWidgets import QApplication, QWidget
@@ -45,6 +47,61 @@ def _wait_until(predicate, *, timeout: float = 3.0) -> None:
         app.processEvents()
         time.sleep(0.005)
     app.processEvents()
+
+
+def test_qt_admission_adapters_do_not_import_program_evaluation_dtos() -> None:
+    root = Path(__file__).parents[2] / "src" / "movix" / "ui" / "qt"
+    paths = (root / "_workspace_preview.py", root / "_workspace_export.py")
+    imports = []
+    for path in paths:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.module == "movix.program":
+                imports.append((path.name, tuple(alias.name for alias in node.names)))
+    assert imports == []
+
+
+def test_export_panel_visual_roles_keep_admission_surface_compact() -> None:
+    app = _app()
+    panel = ExportPanel()
+    panel.resize(280, 420)
+    panel.show()
+    app.processEvents()
+
+    margins = panel.layout().contentsMargins()
+    actual_margins = (
+        margins.left(),
+        margins.top(),
+        margins.right(),
+        margins.bottom(),
+    )
+    assert actual_margins == (
+        12,
+        12,
+        12,
+        12,
+    )
+    assert panel.layout().horizontalSpacing() == 8
+    assert panel.layout().verticalSpacing() == 8
+    for widget, object_name in (
+        (panel._preset, "movix-export-preset"),
+        (panel._target, "movix-export-target"),
+        (panel._browse, "movix-export-browse"),
+        (panel._start, "movix-export-start"),
+        (panel._cancel, "movix-export-cancel"),
+        (panel._retry, "movix-export-retry"),
+        (panel._open_output, "movix-export-open-output"),
+        (panel._progress, "movix-export-progress"),
+        (panel._status, "movix-export-status"),
+        (panel._error, "movix-export-error"),
+        (panel._recovery, "movix-export-recovery"),
+    ):
+        assert widget.objectName() == object_name
+    assert panel._error.wordWrap()
+    assert panel._recovery.wordWrap()
+    assert panel._job_canvas.wordWrap()
+    assert panel._receipt.wordWrap()
+    panel.close()
 
 
 class _PreviewDiagnosticsObserver:

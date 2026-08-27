@@ -192,11 +192,20 @@ class _FakeKernel32:
         return self.set_stdout if handle_kind == -11 else self.set_stderr
 
 
-def _capture_delegate(monkeypatch, module, result: int = 17):
-    calls = []
+class _DelegateCalls(list):
+    """Keep handoff assertions while recording the private version scalar."""
 
-    def delegate(argv, bootstrap_handoff):
+    def __init__(self) -> None:
+        super().__init__()
+        self.application_versions: list[str] = []
+
+
+def _capture_delegate(monkeypatch, module, result: int = 17):
+    calls = _DelegateCalls()
+
+    def delegate(argv, bootstrap_handoff, application_version):
         calls.append((list(argv), bootstrap_handoff))
+        calls.application_versions.append(application_version)
         return result
 
     monkeypatch.setattr(module, "_delegate_to_qt", delegate)
@@ -283,6 +292,7 @@ def test_normal_mode_skips_terminal_effect_and_delegates_once_with_existing_argv
 
     assert module.main(["relative-project.movix"]) == 23
     assert calls == [(["relative-project.movix"], None)]
+    assert calls.application_versions == [module.__version__]
 
 
 def test_windows_existing_writable_streams_are_reused_without_attach(monkeypatch) -> None:
@@ -302,6 +312,7 @@ def test_windows_existing_writable_streams_are_reused_without_attach(monkeypatch
 
     assert module.main(["--debug", "relative-project.movix"]) == 17
     assert calls[0][0] == ["relative-project.movix"]
+    assert calls.application_versions == [module.__version__]
     capability = calls[0][1]._consume()
     assert capability._stdout is stdout
     assert capability._stderr is stderr

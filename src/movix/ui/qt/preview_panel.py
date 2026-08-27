@@ -10,6 +10,7 @@ try:
         QLabel,
         QPushButton,
         QSlider,
+        QSizePolicy,
         QVBoxLayout,
         QWidget,
     )
@@ -57,21 +58,38 @@ class ReferencePreviewPanel(QWidget):
             _REFERENCE_PREVIEW_PLACEHOLDER_OBJECT_NAME
         )
         self._preview_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._preview_label.setMinimumHeight(180)
+        self._preview_label.setMinimumHeight(128)
+        self._preview_label.setSizePolicy(
+            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Expanding,
+        )
         self._preview_label.setWordWrap(True)
         self._diagnostics_label = QLabel("", self)
+        self._diagnostics_label.setObjectName("movix-preview-diagnostics")
         self._diagnostics_label.setTextInteractionFlags(
             Qt.TextInteractionFlag.TextSelectableByMouse
         )
         self._diagnostics_label.setWordWrap(True)
+        self._diagnostics_label.setSizePolicy(
+            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Maximum,
+        )
 
         self._play_button = QPushButton("Play", self)
+        self._play_button.setObjectName("movix-preview-play")
         self._pause_button = QPushButton("Pause", self)
+        self._pause_button.setObjectName("movix-preview-pause")
         self._retry_button = QPushButton("Retry", self)
+        self._retry_button.setObjectName("movix-preview-retry")
         self._playhead_slider = QSlider(Qt.Orientation.Horizontal, self)
+        self._playhead_slider.setObjectName("movix-preview-playhead")
         self._playhead_label = QLabel("00:00.000 / 00:00.000", self)
+        self._playhead_label.setObjectName("movix-preview-timecode")
+        self._playhead_label.setFixedHeight(32)
 
         controls = QHBoxLayout()
+        controls.setContentsMargins(0, 0, 0, 0)
+        controls.setSpacing(6)
         controls.addWidget(self._play_button)
         controls.addWidget(self._pause_button)
         controls.addWidget(self._retry_button)
@@ -79,9 +97,11 @@ class ReferencePreviewPanel(QWidget):
         controls.addWidget(self._playhead_label)
 
         layout = QVBoxLayout(self)
-        layout.addWidget(self._preview_label)
-        layout.addWidget(self._diagnostics_label)
-        layout.addLayout(controls)
+        layout.setContentsMargins(8, 8, 8, 8)
+        layout.setSpacing(6)
+        layout.addWidget(self._preview_label, 1)
+        layout.addWidget(self._diagnostics_label, 0)
+        layout.addLayout(controls, 0)
 
         self._play_button.clicked.connect(self.play_requested.emit)
         self._pause_button.clicked.connect(self.pause_requested.emit)

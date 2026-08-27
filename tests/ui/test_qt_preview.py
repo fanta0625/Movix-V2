@@ -139,6 +139,59 @@ def test_reference_panel_displays_states_and_emits_exact_seek_time() -> None:
     panel.close()
 
 
+def test_reference_panel_visual_frame_and_transport_use_compact_roles() -> None:
+    application = _ensure_app()
+
+    from PySide6.QtGui import QColor
+    from movix.ui.qt import ReferencePreviewPanel
+    from movix.ui.qt.semantic_theme import _QtSemanticThemeOwner
+
+    owner = _QtSemanticThemeOwner(application=application)
+    panel = ReferencePreviewPanel()
+    panel.resize(480, 280)
+    panel.show()
+    application.processEvents()
+
+    margins = panel.layout().contentsMargins()
+    actual_margins = (
+        margins.left(),
+        margins.top(),
+        margins.right(),
+        margins.bottom(),
+    )
+    assert actual_margins == (
+        8,
+        8,
+        8,
+        8,
+    )
+    assert panel._preview_label.minimumHeight() == 128
+    assert panel._playhead_label.minimumHeight() == 32
+    assert panel._playhead_label.maximumHeight() == 32
+    assert not panel._preview_label.geometry().intersects(
+        panel._diagnostics_label.geometry()
+    )
+    assert not panel._diagnostics_label.geometry().intersects(
+        panel._playhead_label.geometry()
+    )
+    assert panel._diagnostics_label.objectName() == "movix-preview-diagnostics"
+    assert panel._play_button.objectName() == "movix-preview-play"
+    assert panel._pause_button.objectName() == "movix-preview-pause"
+    assert panel._retry_button.objectName() == "movix-preview-retry"
+    assert panel._playhead_slider.objectName() == "movix-preview-playhead"
+    assert panel._playhead_label.objectName() == "movix-preview-timecode"
+
+    image = panel._preview_label.grab().toImage()
+    colors = {
+        image.pixelColor(x, y).name().upper()
+        for y in range(image.height())
+        for x in range(image.width())
+    }
+    assert QColor(owner.tokens.thumbnail_placeholder).name().upper() in colors
+    assert QColor(owner.tokens.border).name().upper() in colors
+    panel.close()
+
+
 def test_reference_panel_keeps_play_enabled_at_end_for_restart() -> None:
     _ensure_app()
     coordinator = _make_preview_coordinator()

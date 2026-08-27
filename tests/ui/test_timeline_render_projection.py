@@ -1883,6 +1883,96 @@ def test_linked_single_card_paint_stays_on_video_lane(
     )
 
 
+def test_linked_resource_roles_keep_video_full_card_and_audio_overlay(
+    qt_application: object,
+) -> None:
+    pytest.importorskip("PySide6")
+    from PySide6.QtCore import QRectF
+    from PySide6.QtGui import QColor, QImage, QPainter
+    from movix.ui.qt.timeline_scene import TimelineScene
+
+    del qt_application
+    scene = TimelineScene(_linked_view_model())
+    item = scene._clip_items["clip-video-left"]
+    item._rect = QRectF(30, 20, 120, 80)
+    resource_rect = item.rect().adjusted(2, 2, -2, -2)
+    original_visuals = item._resource_visuals
+    assert len(original_visuals) == 2
+
+    item._resource_visuals = tuple(reversed(original_visuals))
+    entries = item._resource_visual_entries()
+    assert [role for role, _visual in entries] == ["video", "audio"]
+    paint_entries = item._resource_paint_entries(resource_rect)
+    by_role = {role: rect for role, _visual, rect in paint_entries}
+    assert by_role["video"] == resource_rect
+    assert by_role["audio"].height() == pytest.approx(
+        resource_rect.height() / 4
+    )
+    assert by_role["audio"].bottom() == pytest.approx(resource_rect.bottom())
+    assert by_role["audio"].top() > resource_rect.top()
+
+    def paint_resources() -> QImage:
+        image = QImage(200, 130, QImage.Format.Format_ARGB32)
+        image.fill(QColor("#010101"))
+        painter = QPainter(image)
+        item._paint_resource_visual(painter)
+        painter.end()
+        return image
+
+    linked_image = paint_resources()
+    video_visual = next(
+        visual
+        for visual in original_visuals
+        if item._resource_roles[visual.visual_key] == "video"
+    )
+    item._resource_visuals = (video_visual,)
+    item._resource_visual = video_visual
+    video_only_image = paint_resources()
+    item._resource_visuals = tuple(reversed(original_visuals))
+    item._resource_visual = None
+
+    audio_top = round(by_role["audio"].top())
+    top_difference = sum(
+        linked_image.pixelColor(x, y)
+        != video_only_image.pixelColor(x, y)
+        for x in range(
+            round(resource_rect.left()), round(resource_rect.right())
+        )
+        for y in range(round(resource_rect.top()), audio_top)
+    )
+    bottom_difference = sum(
+        linked_image.pixelColor(x, y)
+        != video_only_image.pixelColor(x, y)
+        for x in range(
+            round(resource_rect.left()), round(resource_rect.right())
+        )
+        for y in range(audio_top, round(resource_rect.bottom()))
+    )
+    assert top_difference == 0
+    assert bottom_difference > 0
+
+    unlinked_view_model = replace(
+        _linked_view_model(),
+        clips=tuple(
+            replace(
+                clip,
+                av_link_id=None,
+                linked_partner_clip_id=None,
+                is_linked=False,
+            )
+            for clip in _linked_view_model().clips
+        ),
+    )
+    unlinked_scene = TimelineScene(unlinked_view_model)
+    for independent in unlinked_scene._clip_items.values():
+        independent_rect = independent.rect().adjusted(2, 2, -2, -2)
+        independent_entries = independent._resource_paint_entries(
+            independent_rect
+        )
+        assert len(independent_entries) == 1
+        assert independent_entries[0][2] == independent_rect
+
+
 def test_timeline_text_and_member_mark_ignore_horizontal_zoom(
     qt_application: object,
 ) -> None:
@@ -2064,6 +2154,109 @@ def test_non_adjacent_linked_card_paints_on_video_lane(
     )
 
 
+def test_timeline_grid_uses_semantic_surfaces_dividers_and_text_rects(
+    qt_application: object,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    pytest.importorskip("PySide6")
+    from PySide6.QtCore import QRectF
+    from PySide6.QtGui import QColor, QImage, QPainter
+    from movix.ui.qt import timeline_scene as timeline_scene_module
+    from movix.ui.qt.timeline_scene import TimelineScene
+
+    del qt_application
+    scene = TimelineScene(_non_adjacent_linked_view_model())
+    grid = scene._grid_item
+    assert grid is not None
+    tokens = scene._semantic_theme_tokens
+    scene_rect = scene.sceneRect()
+    image = QImage(
+        int(scene_rect.width()) + 2,
+        int(scene_rect.height()) + 2,
+        QImage.Format.Format_ARGB32,
+    )
+    image.fill(QColor(tokens.timeline_background))
+    painter = QPainter(image)
+    grid.paint(painter, None)
+    painter.end()
+
+    def pixel(x: float, y: float) -> QColor:
+        return image.pixelColor(int(round(x)), int(round(y)))
+
+    gutter_x = grid._timeline_left - 8
+    body_x = grid._timeline_left + 20
+    tracks = grid._snapshot.tracks
+    assert len(tracks) >= 2
+    for track in tracks:
+        track_y = grid._timeline_top + float(track.geometry.y)
+        track_center = track_y + float(track.geometry.height) / 2
+        assert pixel(gutter_x, track_center) == QColor(tokens.panel)
+        assert pixel(body_x, track_center) == QColor(
+            getattr(tokens, track.theme_token)
+        )
+
+    tick = next(
+        tick
+        for tick in grid._snapshot.ticks
+        if tick.geometry.x > 0
+    )
+    tick_x = grid._timeline_left + float(tick.geometry.x)
+    first_track_y = grid._timeline_top + float(tracks[0].geometry.y)
+    first_track_center = first_track_y + float(tracks[0].geometry.height) / 2
+    assert pixel(tick_x, first_track_center) == QColor(tokens.timeline_grid)
+    assert pixel(grid._timeline_left, first_track_center) == QColor(
+        tokens.divider
+    )
+
+    previous_bottom = first_track_y + float(tracks[0].geometry.height)
+    next_track_y = grid._timeline_top + float(tracks[1].geometry.y)
+    row_divider_y = (previous_bottom + next_track_y) / 2
+    assert pixel(body_x, row_divider_y) == QColor(tokens.divider)
+    assert pixel(16, grid._timeline_top + 10) == QColor(tokens.border)
+
+    text_calls: list[tuple[str, QRectF, QColor, int, bool]] = []
+
+    def record_elided_text(
+        painter: QPainter,
+        text: str,
+        rect: QRectF,
+        *,
+        color: QColor,
+        point_size: int,
+        bold: bool = False,
+    ) -> None:
+        del painter
+        text_calls.append((text, rect, QColor(color), point_size, bold))
+
+    monkeypatch.setattr(
+        timeline_scene_module,
+        "_paint_elided_text",
+        record_elided_text,
+    )
+    text_image = QImage(
+        int(scene_rect.width()) + 2,
+        int(scene_rect.height()) + 2,
+        QImage.Format.Format_ARGB32,
+    )
+    text_painter = QPainter(text_image)
+    grid.paint(text_painter, None)
+    text_painter.end()
+
+    labels = {call[0] for call in text_calls}
+    assert grid._snapshot.ruler.label in labels
+    assert {track.label for track in tracks} <= labels
+    assert len(text_calls) == 1 + len(grid._snapshot.ticks) + 2 * len(tracks)
+    assert all(
+        call[1].width() > 0 and call[1].height() > 0
+        for call in text_calls
+    )
+    assert all(
+        call[2]
+        in (QColor(tokens.text_primary), QColor(tokens.text_secondary))
+        for call in text_calls
+    )
+
+
 def test_linked_card_interactions_keep_video_primary(
     qt_application: object,
 ) -> None:
@@ -2105,8 +2298,185 @@ def test_linked_card_interactions_keep_video_primary(
     scene.cancel_active_drag()
 
 
+def test_timeline_grip_state_matrix_clears_transient_visuals(
+    qt_application: object,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    pytest.importorskip("PySide6")
+    from PySide6.QtCore import QPointF, QRectF
+    from PySide6.QtGui import QColor, QImage, QPainter
+    from movix.ui.qt import timeline_scene as timeline_scene_module
+    from movix.ui.qt.timeline_scene import _DragMode, TimelineScene
+
+    del qt_application
+    scene = TimelineScene(_linked_view_model())
+    item = scene._clip_items["clip-video-left"]
+    item._rect = QRectF(40, 20, 120, 80)
+    item._base_rect = QRectF(item._rect)
+    calls: list[tuple[str, bool, bool]] = []
+    original_paint_edge_handle = (
+        timeline_scene_module._TimelineClipItem._paint_edge_handle
+    )
+
+    def record_paint_edge_handle(
+        clip_item: object,
+        painter: QPainter,
+        mode: _DragMode,
+        *,
+        active: bool,
+        pressed: bool,
+    ) -> None:
+        calls.append((mode.value, active, pressed))
+        original_paint_edge_handle(
+            clip_item,
+            painter,
+            mode,
+            active=active,
+            pressed=pressed,
+        )
+
+    monkeypatch.setattr(
+        timeline_scene_module._TimelineClipItem,
+        "_paint_edge_handle",
+        record_paint_edge_handle,
+    )
+
+    def paint_item() -> QImage:
+        image = QImage(220, 140, QImage.Format.Format_ARGB32)
+        image.fill(QColor("#010101"))
+        painter = QPainter(image)
+        item.paint(painter, None)
+        painter.end()
+        return image
+
+    def difference(
+        first: QImage,
+        second: QImage,
+        left: int,
+        right: int,
+        top: int,
+        bottom: int,
+    ) -> int:
+        return sum(
+            first.pixelColor(x, y) != second.pixelColor(x, y)
+            for x in range(left, right)
+            for y in range(top, bottom)
+        )
+
+    item.set_selection_visual(frozenset())
+    item.set_interaction_visual(
+        highlighted=False,
+        primary=False,
+        edge=None,
+    )
+    calls.clear()
+    normal = paint_item()
+    assert calls == []
+
+    item.set_interaction_visual(
+        highlighted=True,
+        primary=True,
+        edge=None,
+    )
+    calls.clear()
+    card_hover = paint_item()
+    assert calls == [
+        ("trim_start", False, False),
+        ("trim_end", False, False),
+    ]
+    assert difference(normal, card_hover, 36, 44, 45, 75) > 0
+    assert difference(normal, card_hover, 156, 164, 45, 75) > 0
+
+    item.set_interaction_visual(
+        highlighted=True,
+        primary=True,
+        edge=_DragMode.TRIM_START,
+    )
+    calls.clear()
+    edge_hover = paint_item()
+    assert calls == [
+        ("trim_start", True, False),
+        ("trim_end", False, False),
+    ]
+    assert difference(card_hover, edge_hover, 36, 44, 42, 78) > 0
+    assert difference(card_hover, edge_hover, 156, 164, 42, 78) == 0
+
+    item.set_selection_visual(frozenset({"selected", "primary"}))
+    item.set_interaction_visual(
+        highlighted=False,
+        primary=False,
+        edge=None,
+    )
+    calls.clear()
+    selected_only = paint_item()
+    assert calls == []
+    assert difference(normal, selected_only, 38, 39, 45, 75) == 0
+    assert difference(normal, selected_only, 161, 162, 45, 75) == 0
+
+    trim_point = QPointF(item.rect().left() + 1, item.rect().center().y())
+    assert scene.handle_mouse_press(trim_point)
+    calls.clear()
+    pressed = paint_item()
+    assert calls == [("trim_start", True, True)]
+    assert difference(edge_hover, pressed, 36, 44, 38, 82) > 0
+
+    assert scene.handle_mouse_move(
+        QPointF(trim_point.x() + 20, trim_point.y())
+    )
+    item = scene._clip_items["clip-video-left"]
+    calls.clear()
+    active_trim = paint_item()
+    assert calls == [("trim_start", True, True)]
+    assert scene._drag_overlay.clips
+    assert scene._drag_overlay.clips[0].mode == "trim_start"
+
+    scene.cancel_active_drag()
+    assert not scene.has_active_drag
+    assert scene._drag_overlay.clips == ()
+    item = scene._clip_items["clip-video-left"]
+    calls.clear()
+    paint_item()
+    assert calls == []
+
+    body_point = item.rect().center()
+    assert scene.handle_mouse_press(body_point)
+    assert scene.handle_mouse_move(QPointF(body_point.x() + 20, body_point.y()))
+    item = scene._clip_items["clip-video-left"]
+    calls.clear()
+    move_drag = paint_item()
+    assert calls == []
+    assert scene._drag_overlay.clips
+    assert scene._drag_overlay.clips[0].mode == "move"
+
+    release_outside = QPointF(
+        body_point.x(),
+        item.rect().top() - 20,
+    )
+    assert scene.handle_mouse_release(release_outside) is None
+    assert not scene.has_active_drag
+    assert scene._drag_overlay.clips == ()
+    item = scene._clip_items["clip-video-left"]
+    assert not item._interaction_highlighted
+
+    body_point = item.rect().center()
+    scene.update_hover(body_point)
+    assert item._interaction_highlighted
+    scene.clear_hover()
+    assert not item._interaction_highlighted
+
+    assert scene.handle_mouse_press(body_point)
+    assert scene.handle_mouse_move(QPointF(body_point.x() + 20, body_point.y()))
+    scene.cancel_active_drag()
+    assert not scene.has_active_drag
+    assert scene._drag_overlay.clips == ()
+    item = scene._clip_items["clip-video-left"]
+    assert not item._interaction_highlighted
+
+
+@pytest.mark.parametrize("horizontal_scale", (0.5, 1.0, 2.0))
 def test_timeline_scene_card_edge_lane_is_zoom_invariant(
     qt_application: object,
+    horizontal_scale: float,
 ) -> None:
     pytest.importorskip("PySide6")
     from PySide6.QtCore import QPointF, Qt
@@ -2115,26 +2485,35 @@ def test_timeline_scene_card_edge_lane_is_zoom_invariant(
 
     del qt_application
     view = TimelineView(_linked_view_model())
-    view.setTransform(QTransform.fromScale(2.0, 1.0), False)
+    view.setTransform(QTransform.fromScale(horizontal_scale, 1.0), False)
     scene = view.timeline_scene
     video = scene._clip_items["clip-video-left"]
 
-    video_lane = QPointF(
-        video.rect().left() - 2.4,
-        video.rect().top() - 5,
-    )
-    hit = scene._hit_test_at(video_lane)
-    assert hit is not None
-    assert hit.item is video
-    assert hit.edge.value == "trim_start"
-    assert scene.update_hover(video_lane) == Qt.CursorShape.SizeHorCursor
-    assert video._interaction_primary
+    lane_half_width = 7 / horizontal_scale
+    y = video.rect().center().y()
+    for edge_x, expected_edge in (
+        (video.rect().left(), "trim_start"),
+        (video.rect().right(), "trim_end"),
+    ):
+        inside_lane = QPointF(
+            edge_x + lane_half_width - 0.25 / horizontal_scale,
+            y,
+        )
+        hit = scene._hit_test_at(inside_lane)
+        assert hit is not None
+        assert hit.item is video
+        assert hit.edge is not None
+        assert hit.edge.value == expected_edge
+        assert scene.update_hover(inside_lane) == Qt.CursorShape.SizeHorCursor
+        assert video._interaction_primary
 
-    outside_lane = QPointF(
-        video.rect().left() - 2.6,
-        video.rect().top() - 5,
-    )
-    assert scene._hit_test_at(outside_lane) is None
+        outside_lane = QPointF(
+            edge_x + lane_half_width + 0.25 / horizontal_scale
+            if expected_edge == "trim_end"
+            else edge_x - lane_half_width - 0.25 / horizontal_scale,
+            y,
+        )
+        assert scene._hit_test_at(outside_lane) is None
 
     assert scene.handle_mouse_press(video.rect().center())
     assert scene.selected_clip_id == "clip-video-left"
@@ -2249,54 +2628,55 @@ def test_narrow_clip_hit_lane_uses_nearest_edge_and_midpoint_is_body(
     assert status_rect is None
 
 
-def test_timeline_handle_paint_is_logical_width_and_companion_is_dashed(
+@pytest.mark.parametrize("horizontal_scale", (0.5, 1.0, 2.0))
+def test_timeline_grip_paint_is_logical_4x30(
     qt_application: object,
+    horizontal_scale: float,
 ) -> None:
     pytest.importorskip("PySide6")
     from PySide6.QtCore import QRectF
     from PySide6.QtGui import QColor, QImage, QPainter
+    from movix.ui.qt import timeline_scene as timeline_scene_module
     from movix.ui.qt.timeline_scene import _DragMode, TimelineScene
 
     del qt_application
     scene = TimelineScene(_linked_view_model())
     item = scene._clip_items["clip-video-left"]
-    item._rect = QRectF(20, 10, 80, 40)
+    item._rect = QRectF(100, 20, 80, 60)
     background = QColor("#010101")
 
-    for horizontal_scale in (0.5, 1.0, 2.0):
-        image = QImage(320, 80, QImage.Format.Format_ARGB32)
-        image.fill(background)
-        painter = QPainter(image)
-        painter.scale(horizontal_scale, 1.0)
-        item._paint_edge_handle(
-            painter,
-            _DragMode.TRIM_START,
-            primary=True,
-        )
-        painter.end()
-        rail_pixels = tuple(
-            x
-            for x in range(image.width())
-            if image.pixelColor(x, 30) != background
-        )
-        assert len(rail_pixels) == 2
-
-    companion = QImage(160, 80, QImage.Format.Format_ARGB32)
-    companion.fill(background)
-    painter = QPainter(companion)
+    image = QImage(320, 120, QImage.Format.Format_ARGB32)
+    image.fill(background)
+    painter = QPainter(image)
+    painter.scale(horizontal_scale, 1.0)
     item._paint_edge_handle(
         painter,
         _DragMode.TRIM_START,
-        primary=False,
+        active=False,
+        pressed=False,
     )
     painter.end()
-    painted_y = {
-        y
-        for y in range(companion.height())
-        if companion.pixelColor(20, y) != background
+    grip_rect = timeline_scene_module._edge_grip_rect(
+        item.rect(),
+        _DragMode.TRIM_START,
+        horizontal_scale=horizontal_scale,
+        pressed=False,
+    )
+    assert grip_rect.width() == pytest.approx(4 / horizontal_scale)
+    assert grip_rect.height() == pytest.approx(30)
+    painted = {
+        (x, y)
+        for x in range(image.width())
+        for y in range(image.height())
+        if image.pixelColor(x, y) != background
     }
-    assert painted_y
-    assert any(y not in painted_y for y in range(10, 50))
+    assert painted
+    expected_center_x = round(item.rect().left() * horizontal_scale)
+    assert any(
+        abs(x - expected_center_x) <= 3
+        and round(grip_rect.top()) <= y <= round(grip_rect.bottom())
+        for x, y in painted
+    )
 
 
 def test_timeline_move_waits_for_system_drag_threshold(

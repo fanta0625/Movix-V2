@@ -661,7 +661,9 @@ def test_product_projections_map_expected_directory_oserror_to_stable_values(
     category: str,
 ) -> None:
     module, _ = _configure_local_app_data(monkeypatch, tmp_path)
-    runtime = module.create_local_diagnostics_runtime()
+    runtime = module.create_local_diagnostics_runtime(
+        _application_version="test-application-version",
+    )
     try:
         def fail_observation(**_kwargs):
             raise error
@@ -669,7 +671,8 @@ def test_product_projections_map_expected_directory_oserror_to_stable_values(
         monkeypatch.setattr(runtime, "_log_directory_observation", fail_observation)
         snapshot = runtime._product_snapshot()
         details = runtime._details_projection()
-        assert snapshot.application_version
+        assert snapshot.application_version == "test-application-version"
+        assert snapshot.build == snapshot.application_version
         assert snapshot.platform
         assert snapshot.capabilities
         assert snapshot.log_status == f"Unavailable: {category}"

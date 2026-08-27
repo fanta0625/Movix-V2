@@ -409,7 +409,7 @@ Export三份详细Contract、Package API Map、`docs/PROJECT_CONTEXT.md`和`docs
 
 Preview panel 正常展示的媒体 target/path 属于 Preview 功能界面和本 Contract 的节目/媒体投影权限，不是 Local Diagnostics sink，FDL-06 不删除或降阶该正常信息。只清理错误消息、Diagnostics projection 与 raw bypass；普通 UI 不显示 exception message、Media stack 或 raw diagnostics，用户文案只从 typed code 映射。File/View/Copy 只取得稳定 code/phase/lifecycle/alias，Debug 才可取得已验证完整 identity 与过滤 exception metadata。
 
-顺序批 `001G2C` 覆盖正式 Workspace Preview admission，`001G2D` 覆盖正式 Preview worker/playback；每批少于两小时，并分别验证 final admission、generation/device epoch/request、ERROR-only Retry、stale/closed/late 隔离与 raw 路线删除。当前未接正式 Workspace composition 的旧 Preview adapter继续 `DEFERRED`，不在这两批顺便清理，也不得成为第二 observer 或 fallback。FDL-06 尚未实施。
+顺序批 `001G2C` 覆盖正式 Workspace Preview admission，`001G2D` 覆盖正式 Preview worker/playback；两批按各自唯一owner和可独立验证结果组织，并分别验证 final admission、generation/device epoch/request、ERROR-only Retry、stale/closed/late 隔离与 raw 路线删除。当前未接正式 Workspace composition 的旧 Preview adapter继续 `DEFERRED`，不在这两批顺便清理，也不得成为第二 observer 或 fallback。FDL-06 尚未实施。
 
 ## 21. REPAIR-DESIGN-LOCAL-DIAGNOSTICS-PREVIEW-G2C-SCOPE-001G2CR Accepted
 

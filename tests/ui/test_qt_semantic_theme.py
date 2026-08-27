@@ -396,6 +396,46 @@ def test_workspace_splitter_visual_hierarchy_and_hover_state() -> None:
     assert "border-bottom: 1px solid {{divider}};" in title
     assert "color: {{text_secondary}};" in title
 
+    timeline_view = block("QGraphicsView#movix-timeline")
+    assert "background: {{timeline_background}};" in timeline_view
+    assert "border: none;" in timeline_view
+    assert "padding: 0;" in timeline_view
+
+    export_back = block("QToolButton#movix-export-back-button")
+    export_back_hover = block(
+        "QToolButton#movix-export-back-button:hover"
+    )
+    export_back_pressed = block(
+        "QToolButton#movix-export-back-button:pressed"
+    )
+    export_back_focus = block("QToolButton#movix-export-back-button:focus")
+    export_back_disabled = block(
+        "QToolButton#movix-export-back-button:disabled,\n"
+        "QToolButton#movix-export-back-button:disabled:hover,\n"
+        "QToolButton#movix-export-back-button:disabled:pressed,\n"
+        "QToolButton#movix-export-back-button:disabled:focus"
+    )
+    assert "background: {{panel}};" in export_back
+    assert "border: 1px solid {{divider}};" in export_back
+    assert "border-radius: 3px;" in export_back
+    assert "min-width: 24px;" in export_back
+    assert "min-height: 24px;" in export_back
+    assert "padding: 0;" in export_back
+    assert "background: {{hover_overlay}};" in export_back_hover
+    assert "background: {{pressed_overlay}};" in export_back_pressed
+    assert "border: 1px solid {{focus_ring}};" in export_back_focus
+    assert "background: {{panel}};" in export_back_disabled
+    assert "color: {{text_disabled}};" in export_back_disabled
+    assert "#" not in "".join(
+        (
+            export_back,
+            export_back_hover,
+            export_back_pressed,
+            export_back_focus,
+            export_back_disabled,
+        )
+    )
+
     mark = block("QFrame#movix-window-brand-mark")
     for token in (
         "brand_blue",
@@ -422,6 +462,238 @@ def test_workspace_splitter_visual_hierarchy_and_hover_state() -> None:
     assert "background: {{hover_overlay}};" in hover
     assert "border: 1px solid {{border}};" in hover
     assert normal != hover
+
+
+def test_workspace_chrome_tabs_and_status_bar_use_token_bands() -> None:
+    qss = _resource_text("movix.qss")
+
+    def block(selector: str) -> str:
+        match = re.search(
+            rf"{re.escape(selector)}\s*\{{(?P<body>.*?)\n\}}",
+            qss,
+            re.DOTALL,
+        )
+        assert match is not None
+        return match.group("body")
+
+    chrome = block("QWidget#movix-window-chrome")
+    titlebar = block("QFrame#movix-window-titlebar")
+    tabs = block("QTabWidget#movix-project-tabs")
+    tab_pane = block("QTabWidget#movix-project-tabs::pane")
+    tab_bar = block("QTabBar#movix-project-tab-bar")
+    tab = block("QTabBar#movix-project-tab-bar::tab")
+    hover = block("QTabBar#movix-project-tab-bar::tab:hover")
+    pressed = block("QTabBar#movix-project-tab-bar::tab:pressed")
+    focus = block("QTabBar#movix-project-tab-bar::tab:focus")
+    selected = block(
+        "QTabBar#movix-project-tab-bar::tab:selected,\n"
+        "QTabBar#movix-project-tab-bar::tab:selected:hover,\n"
+        "QTabBar#movix-project-tab-bar::tab:selected:pressed,\n"
+        "QTabBar#movix-project-tab-bar::tab:selected:focus"
+    )
+    disabled = block(
+        "QTabBar#movix-project-tab-bar::tab:disabled,\n"
+        "QTabBar#movix-project-tab-bar::tab:disabled:hover,\n"
+        "QTabBar#movix-project-tab-bar::tab:disabled:pressed,\n"
+        "QTabBar#movix-project-tab-bar::tab:disabled:selected,\n"
+        "QTabBar#movix-project-tab-bar::tab:disabled:selected:hover,\n"
+        "QTabBar#movix-project-tab-bar::tab:disabled:selected:pressed,\n"
+        "QTabBar#movix-project-tab-bar::tab:disabled:focus"
+    )
+    status_bar = block("QStatusBar#movix-status-bar")
+    status_item = block("QStatusBar#movix-status-bar::item")
+
+    assert "background: {{panel}};" in chrome
+    assert "border: none;" in chrome
+    assert "background: {{panel}};" in titlebar
+    assert "border-bottom: 1px solid {{divider}};" in titlebar
+    assert "background: {{window}};" in tabs
+    assert "background: {{window}};" in tab_pane
+    assert "border-top: 1px solid {{divider}};" in tab_pane
+    assert "background: {{panel}};" in tab_bar
+    assert "border: none;" in tab_bar
+    assert "background: {{panel}};" in tab
+    assert "color: {{text_secondary}};" in tab
+    assert "padding: 5px 12px;" in tab
+    assert "background: {{hover_overlay}};" in hover
+    assert "background: {{pressed_overlay}};" in pressed
+    assert "background: {{elevated_surface}};" in focus
+    assert "background: {{selection}};" in selected
+    assert "border-bottom: 1px solid {{accent_hover}};" in selected
+    assert "color: {{text_on_accent}};" in selected
+    assert "background: {{panel}};" in disabled
+    assert "color: {{text_disabled}};" in disabled
+    assert "background: {{panel}};" in status_bar
+    assert "border-top: 1px solid {{divider}};" in status_bar
+    assert "color: {{text_secondary}};" in status_item
+    assert all(
+        "qlineargradient" not in body
+        for body in (tab, hover, pressed, focus, selected, disabled)
+    )
+
+
+def test_workspace_bands_render_surfaces_and_one_pixel_dividers() -> None:
+    from PySide6.QtGui import QColor
+    from PySide6.QtWidgets import (
+        QFrame,
+        QStatusBar,
+        QTabWidget,
+        QVBoxLayout,
+        QWidget,
+    )
+    from movix.ui.qt.semantic_theme import _QtSemanticThemeOwner
+
+    application = _ensure_app()
+    owner = _QtSemanticThemeOwner(application=application)
+    host = QWidget()
+    layout = QVBoxLayout(host)
+    layout.setContentsMargins(0, 0, 0, 0)
+    layout.setSpacing(0)
+
+    titlebar = QFrame(host)
+    titlebar.setObjectName("movix-window-titlebar")
+    titlebar.setFrameShape(QFrame.Shape.NoFrame)
+    titlebar.setFixedHeight(40)
+    tabs = QTabWidget(host)
+    tabs.setObjectName("movix-project-tabs")
+    tabs.tabBar().setObjectName("movix-project-tab-bar")
+    tabs.addTab(QWidget(), "Project")
+    tabs.addTab(QWidget(), "Second")
+    status_bar = QStatusBar(host)
+    status_bar.setObjectName("movix-status-bar")
+    status_bar.showMessage("Real status")
+    layout.addWidget(titlebar)
+    layout.addWidget(tabs)
+    layout.addWidget(status_bar)
+
+    host.resize(360, 180)
+    host.show()
+    application.processEvents()
+
+    def colors(widget: QWidget) -> set[str]:
+        image = widget.grab().toImage()
+        return {
+            image.pixelColor(x, y).name().upper()
+            for y in range(image.height())
+            for x in range(image.width())
+        }
+
+    panel = QColor(owner.tokens.panel).name().upper()
+    window = QColor(owner.tokens.window).name().upper()
+    divider = QColor(owner.tokens.divider).name().upper()
+    selection = QColor(owner.tokens.selection).name().upper()
+
+    assert panel in colors(titlebar)
+    assert divider in colors(titlebar)
+    tab_colors = colors(tabs)
+    assert panel in tab_colors
+    assert window in tab_colors
+    assert selection in tab_colors
+    assert divider in tab_colors
+    assert status_bar.currentMessage() == "Real status"
+    assert panel in colors(status_bar)
+    assert divider in colors(status_bar)
+
+
+def test_workspace_visual_bands_use_dark_window_and_lighter_semantic_surface_hierarchy() -> None:
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QColor
+    from PySide6.QtWidgets import (
+        QHBoxLayout,
+        QLabel,
+        QStackedWidget,
+        QToolButton,
+        QVBoxLayout,
+        QWidget,
+    )
+    from movix.ui.qt.semantic_theme import _QtSemanticThemeOwner
+
+    application = _ensure_app()
+    owner = _QtSemanticThemeOwner(application=application)
+    host = QWidget()
+    host_layout = QHBoxLayout(host)
+    host_layout.setContentsMargins(0, 0, 0, 0)
+    host_layout.setSpacing(8)
+
+    program_panel = QWidget(host)
+    program_panel.setObjectName("movix-program-panel")
+    program_panel.setMinimumWidth(360)
+    program_layout = QVBoxLayout(program_panel)
+    program_layout.setContentsMargins(0, 0, 0, 0)
+    program_layout.setSpacing(0)
+    program_title = QLabel("Program Monitor", program_panel)
+    program_title.setObjectName("movix-program-monitor-title")
+    program_title.setFixedHeight(24)
+    program_layout.addWidget(program_title)
+    program_monitor = QWidget(program_panel)
+    program_monitor.setObjectName("movix-program-monitor")
+    monitor_layout = QVBoxLayout(program_monitor)
+    monitor_layout.setContentsMargins(8, 8, 8, 8)
+    canvas = QLabel("Preview unavailable", program_monitor)
+    canvas.setObjectName("_movix_reference_preview_placeholder")
+    canvas.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    monitor_layout.addWidget(canvas)
+    program_layout.addWidget(program_monitor, 1)
+
+    dock = QWidget(host)
+    dock.setObjectName("movix-secondary-tool-dock")
+    dock.setMinimumWidth(260)
+    dock_layout = QVBoxLayout(dock)
+    dock_layout.setContentsMargins(0, 0, 0, 0)
+    dock_layout.setSpacing(0)
+    dock_title = QLabel("Program Settings", dock)
+    dock_title.setObjectName("movix-secondary-tool-title")
+    dock_title.setFixedHeight(24)
+    dock_layout.addWidget(dock_title)
+    stack = QStackedWidget(dock)
+    stack.setObjectName("movix-secondary-tool-stack")
+    stack.addWidget(QWidget(stack))
+    dock_layout.addWidget(stack, 1)
+
+    ai_shell = QWidget(host)
+    ai_shell.setObjectName("movix-ai-reserved-shell")
+    ai_shell.setMinimumWidth(200)
+    ai_layout = QVBoxLayout(ai_shell)
+    ai_layout.setContentsMargins(4, 4, 4, 4)
+    ai_layout.setSpacing(4)
+    ai_title = QLabel("Movix AI", ai_shell)
+    ai_title.setObjectName("movix-ai-reserved-title")
+    ai_title.setFixedHeight(24)
+    ai_layout.addWidget(ai_title)
+    unavailable = QLabel("AI is unavailable in this build.", ai_shell)
+    unavailable.setObjectName("movix-ai-reserved-unavailable")
+    unavailable.setWordWrap(True)
+    ai_layout.addWidget(unavailable)
+    ai_layout.addStretch(1)
+    toggle = QToolButton(ai_shell)
+    toggle.setObjectName("movix-ai-reserved-toggle")
+    toggle.setFixedSize(24, 24)
+    ai_layout.addWidget(toggle, 0, Qt.AlignmentFlag.AlignHCenter)
+
+    host_layout.addWidget(program_panel, 1)
+    host_layout.addWidget(dock)
+    host_layout.addWidget(ai_shell)
+    host.resize(920, 320)
+    host.show()
+    application.processEvents()
+
+    def contains_color(widget: QWidget, value: str) -> bool:
+        expected = QColor(value).name().upper()
+        image = widget.grab().toImage()
+        return any(
+            image.pixelColor(x, y).name().upper() == expected
+            for y in range(image.height())
+            for x in range(image.width())
+        )
+
+    assert contains_color(host, owner.tokens.window)
+    assert contains_color(program_panel, owner.tokens.surface)
+    assert contains_color(canvas, owner.tokens.thumbnail_placeholder)
+    assert contains_color(dock, owner.tokens.panel)
+    assert contains_color(ai_shell, owner.tokens.panel)
+    assert contains_color(program_title, owner.tokens.divider)
+    assert contains_color(dock_title, owner.tokens.divider)
+    host.close()
 
 
 def test_ai_reserved_shell_uses_neutral_tokens_without_gradient() -> None:
@@ -827,7 +1099,7 @@ def test_package_resources_load_outside_repository_cwd(tmp_path) -> None:
         tokens, style_sheet = _load_theme_resources()
     finally:
         os.chdir(current)
-    assert tokens.window == "#0B0D12"
+    assert tokens.window == "#111315"
     assert "{{" not in style_sheet
     assert "QPushButton:focus" in style_sheet
 
@@ -838,7 +1110,10 @@ def test_owner_applies_palette_and_qss_before_any_sink_exists() -> None:
 
     application = _ensure_app()
     owner = _QtSemanticThemeOwner(application=application)
-    assert application.palette().color(QPalette.ColorRole.Window) == QColor("#0B0D12")
+    assert (
+        application.palette().color(QPalette.ColorRole.Window)
+        == QColor("#111315")
+    )
     assert application.palette().color(QPalette.ColorRole.Highlight) == QColor(
         owner.tokens.selection
     )

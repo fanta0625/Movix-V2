@@ -43,30 +43,36 @@ class _ProgramSettingsParseError(ValueError):
 
 
 class _ProgramSettingsFields(QWidget):
+    _FIELD_MINIMUM_WIDTH = 104
+
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
+        self.setObjectName("movix-program-settings-fields")
         self.setSizePolicy(
             QSizePolicy.Policy.Expanding,
             QSizePolicy.Policy.Fixed,
         )
         form = QFormLayout(self)
-        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapAllRows)
+        form.setContentsMargins(0, 0, 0, 0)
+        form.setHorizontalSpacing(10)
+        form.setVerticalSpacing(2)
+        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.DontWrapRows)
         form.setFieldGrowthPolicy(
             QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow
         )
-        self.width = _field("program-settings-width", form, "Width (pixels)")
-        self.height = _field("program-settings-height", form, "Height (pixels)")
+        self.width = _field("program-settings-width", form, "Width (px)")
+        self.height = _field("program-settings-height", form, "Height (px)")
         self.par_numerator = _field(
-            "program-settings-par-numerator", form, "Pixel aspect numerator"
+            "program-settings-par-numerator", form, "PAR numerator"
         )
         self.par_denominator = _field(
-            "program-settings-par-denominator", form, "Pixel aspect denominator"
+            "program-settings-par-denominator", form, "PAR denominator"
         )
         self.rate_numerator = _field(
-            "program-settings-rate-numerator", form, "Edit-rate numerator"
+            "program-settings-rate-numerator", form, "Rate numerator"
         )
         self.rate_denominator = _field(
-            "program-settings-rate-denominator", form, "Edit-rate denominator"
+            "program-settings-rate-denominator", form, "Rate denominator"
         )
         self._set_tab_order()
 
@@ -165,7 +171,7 @@ class _ProgramSettingsPanel(QGroupBox):
         reset_callback: Callable[["_ProgramSettingsPanel"], None],
         parent: QWidget | None = None,
     ) -> None:
-        super().__init__("Program Settings", parent)
+        super().__init__(parent)
         self.setObjectName("movix-program-settings-panel")
         self._apply_callback = apply_callback
         self._reset_callback = reset_callback
@@ -181,10 +187,12 @@ class _ProgramSettingsPanel(QGroupBox):
         self._scroll_content = QWidget(self._scroll_area)
         self._scroll_content.setObjectName("program-settings-scroll-content")
         content_layout = QVBoxLayout(self._scroll_content)
-        content_layout.setContentsMargins(0, 0, 0, 0)
+        content_layout.setContentsMargins(6, 6, 6, 6)
         self.fields = _ProgramSettingsFields(self._scroll_content)
         content_layout.addWidget(self.fields)
         buttons = QHBoxLayout()
+        buttons.setContentsMargins(0, 0, 0, 0)
+        buttons.setSpacing(6)
         self.apply_button = QPushButton("Apply", self._scroll_content)
         self.apply_button.setObjectName("program-settings-apply")
         self.reset_button = QPushButton("Reset", self._scroll_content)
@@ -428,6 +436,7 @@ class _ProgramSettingsDialog(QDialog):
 def _field(object_name: str, form: QFormLayout, label: str) -> QLineEdit:
     editor = QLineEdit()
     editor.setObjectName(object_name)
+    editor.setMinimumWidth(_ProgramSettingsFields._FIELD_MINIMUM_WIDTH)
     editor.setInputMethodHints(Qt.InputMethodHint.ImhDigitsOnly)
     form.addRow(label, editor)
     return editor

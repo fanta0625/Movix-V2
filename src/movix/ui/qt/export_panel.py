@@ -29,10 +29,12 @@ from movix.export import (
 class ExportPanel(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
+        self.setObjectName("movix-export-panel")
         self._state: ExportState | None = None
         self._product_binding_token: object | None = None
 
         self._preset = QComboBox(self)
+        self._preset.setObjectName("movix-export-preset")
         self._preset.addItem("请选择导出方向…", None)
         self._preset.addItem(
             "横屏 1920×1080",
@@ -43,14 +45,19 @@ class ExportPanel(QWidget):
             ExportPresetId.PORTRAIT_1080P_V0_1.value,
         )
         self._target = QLineEdit(self)
+        self._target.setObjectName("movix-export-target")
         self._target.setReadOnly(True)
         self._target.setPlaceholderText("请选择目标 .mp4 文件")
         self._browse = QPushButton("选择路径…", self)
+        self._browse.setObjectName("movix-export-browse")
         self._start = QPushButton("开始导出", self)
         self._start.setObjectName("movix-export-start")
         self._cancel = QPushButton("取消", self)
+        self._cancel.setObjectName("movix-export-cancel")
         self._retry = QPushButton("重试", self)
+        self._retry.setObjectName("movix-export-retry")
         self._open_output = QPushButton("用系统播放器打开", self)
+        self._open_output.setObjectName("movix-export-open-output")
         self._default_button_presentations = tuple(
             _button_presentation(button)
             for button in (
@@ -61,18 +68,28 @@ class ExportPanel(QWidget):
             )
         )
         self._progress = QProgressBar(self)
+        self._progress.setObjectName("movix-export-progress")
         self._progress.setRange(0, 1000)
         self._progress.setValue(0)
         self._progress.setFormat("0.0%")
         self._status = QLabel("尚未开始导出", self)
+        self._status.setObjectName("movix-export-status")
         self._error = QLabel("", self)
+        self._error.setObjectName("movix-export-error")
         self._error.setWordWrap(True)
         self._recovery = QLabel("", self)
+        self._recovery.setObjectName("movix-export-recovery")
         self._recovery.setWordWrap(True)
         self._job_canvas_title = QLabel("导出启动时画布", self)
+        self._job_canvas_title.setObjectName("movix-export-job-canvas-title")
         self._job_canvas = QLabel("—", self)
+        self._job_canvas.setObjectName("movix-export-job-canvas")
+        self._job_canvas.setWordWrap(True)
         self._receipt_title = QLabel("验证摘要", self)
+        self._receipt_title.setObjectName("movix-export-receipt-title")
         self._receipt = QLabel("—", self)
+        self._receipt.setObjectName("movix-export-receipt")
+        self._receipt.setWordWrap(True)
         self._job_canvas_title.hide()
         self._job_canvas.hide()
         self._receipt_title.hide()
@@ -81,6 +98,9 @@ class ExportPanel(QWidget):
         self._heading = QLabel("MP4 导出", self)
         self._heading.setObjectName("movix-export-content-heading")
         layout = QGridLayout(self)
+        layout.setContentsMargins(12, 12, 12, 12)
+        layout.setHorizontalSpacing(8)
+        layout.setVerticalSpacing(8)
         layout.addWidget(self._heading, 0, 0)
         layout.addWidget(self._preset, 0, 1)
         layout.addWidget(self._target, 1, 0, 1, 2)

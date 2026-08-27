@@ -108,6 +108,81 @@ Export 继续与 Program Settings 共享同一 Dock，不创建第二 Dock 或 o
 reserved shell 仍可收为 `36px` rail，但不影响 Settings 常驻。手机或小于当前 `1024` logical px 的布局
 策略为`DEFERRED`。本登记只接受 Product 结果，不把 007D、007E 或完整 Workspace Redesign 写成完成。
 
+`REPAIR-IMPL-DESKTOP-AI-SPLITTER-ADJACENT-BOUNDARY-007G2 = VERIFIED`（2026-08-26）只修复
+AI splitter 在相邻 Dock 边界上的当前 pointer 结果：有空间时保持 Program 几何不变、只移动相邻
+Dock 边界；`1024 x 680` 无可用展开空间时保持 press 几何；manual-collapsed Dock 保持为零。
+007G 与 007G1 继续为`VERIFIED`，不改写为`Accepted`。正式`movix`入口人工复验已通过；该修复
+不改变`WS-001`、`VIS-003`、`SET-001`的长期Product结果，也不新增Project、history、revision、
+dirty或偏好写入。
+
+### 2.6 `DESIGN-DESKTOP-WORKSPACE-REFERENCE-VISUALS-008C = Accepted`
+
+本登记只收口主界面 PNG/HTML 参考稿到当前真实 Qt Workspace 的可观察视觉映射，状态为
+`Accepted`；正式接受登记为`REVIEW-DESIGN-DESKTOP-WORKSPACE-REFERENCE-VISUALS-008C1 = Accepted`。
+`REPAIR-DESIGN-DESKTOP-WORKSPACE-VISUAL-FREEDOM-008C2 = Accepted`（2026-08-27）根据整屏视觉
+仍明显未达到参考方向的新证据，重开008C的实施自由度，但不重开其Product结果、能力边界或诚实性要求。
+它不是实现完成、正式 GUI 完成或新的 Product 能力。直接锚点为`NAV-003`、`WS-001`、`VIS-002`与`VIS-003`，不新增或改写 R0
+Requirement、OPEN 决定、Product 场景或验收数量。
+
+| Product锚点 | 008C保持的现有用户结果 | 参考视觉映射边界 |
+| --- | --- | --- |
+| `NAV-003` | 主窗口清楚呈现 Project tabs、Program monitoring 与 Timeline 的工作区关系。 | 以全部当前真实区域的整屏构图为验收对象，可以重组其视觉比例、层级、排版和表现组件；参考稿左侧 Media/Effects/Transitions 区域及 Source Monitor 不在本批物化。 |
+| `WS-001` | Workspace 按任务组织，Settings/Export 继续由同一 Secondary Tool Dock 承载。 | 可以跨真实 Workspace 区域统一 surface hierarchy、标题、密度、间距、图标、分隔和视觉反馈；不创建第二 Dock、第二 layout owner 或新的工作流。 |
+| `VIS-002` | Light/Dark 下文字、控件、选择、离线与警告状态可读。 | 参考稿颜色映射到唯一 Theme owner；允许在该 owner 内增加或调整 private semantic tokens，但不复制 HTML 原始色值、不使用逐控件 raw color或建立第二套主题。静态 AI reserved shell 继续使用诚实不可用状态。 |
+| `VIS-003` | 当前支持的 `1024 x 680` 及更大桌面窗口保持主路径可用，次要内容可滚动。 | Program、Dock、AI rail、Timeline 与 splitter 的Accepted minimum仍是硬边界；边界以上的比例、留白和视觉构图可以调整。正式 GUI 矩阵继续`DEFERRED`。 |
+
+`[Movix][菜单]` Compact Menu 继续是当前菜单入口；本登记不恢复`QMenuBar`或 Main global
+toolbar。HTML 中的 AI 聊天、消息、输入、在线状态、快捷操作、未实现工具按钮和静态媒体内容
+均为参考稿内容，不物化为控件或占位。008B 的单卡、grip、hit lane 与 placeholder 视觉已
+单独登记为`VERIFIED`；其用户可见构图、几何和交互状态保持，但允许在不改变这些结果的前提下调整
+private presentation code、语义颜色、排版和与整屏的视觉融合。后续实施边界由
+[Desktop UI Foundation 第 20.12 节](../architecture/MOVIX_V2_DESKTOP_UI_FOUNDATION_V0_1.md)
+拥有。`008B`继续为`VERIFIED`；`008D`实现与Windows验证现为`VERIFIED`，不写成`Accepted`或完整
+Desktop UI/Product完成。`008E`、`008E1`与`REPAIR-IMPL-DESKTOP-EXPORT-DOCK-RETURN-008E2`均为`VERIFIED`：
+008E生产实现与自动门已完成，当前固定Dark正式`movix`人工复验已由用户确认通过，本登记不新增截图路径、
+测试重复次数或Light证据。008E2收口Export标题的icon-only返回控件复用既有`EXPORT_OPEN_PANEL` QAction/Router，
+返回Program Settings不取消active Export；Export期间AI处于临时rail且AI toggle为disabled，返回后恢复现有可操作规则。
+008D/008E的局部自动和人工证据只证明其登记行为与回归，不证明整屏视觉已经收敛。
+
+008C2正式`SUPERSEDE region-isolated visual completion / existing-token-only projection / blanket
+prohibition on presentation-layer edits WITH full-frame composition-first convergence / private semantic-token
+evolution under the sole Theme owner / presentation changes across existing real Workspace surfaces while Product,
+owner, minimum-size and interaction invariants remain fixed`。整屏前后图和整体设计复审是视觉收敛证据；
+selector、局部像素断言或测试通过不能单独证明UI设计完成。不存在真实能力的参考区域仍须省略，但剩余
+真实区域必须重新构图，不得机械保留空洞或以“当前组件结构”阻止合理的视觉设计。
+
+`008F`、`008FR1`、`008FR2`与`008G`均为`VERIFIED`；原008F整屏视觉收敛与008G累计自动门已完成，当前没有新的Desktop UI实现门。`007E`、`008B`及
+`008D–008F`累计 Windows GUI 矩阵继续`DEFERRED`。本节
+不授权代码、测试、API、schema、Project 或提交。
+
+### 2.7 `CLOSEOUT-DESKTOP-WORKSPACE-CHROME-VISUALS-008D2 = VERIFIED`
+
+本节只登记008D的当前实现与人工验证事实，不改变Product要求，也不把008D写成`Accepted`或完整
+Desktop UI完成。直接Product锚点为`NAV-003`、`WS-001`、`VIS-002`、`VIS-003`与`SET-001`。
+
+008D实际实现与针对性测试的四文件闭集为：
+
+- `src/movix/ui/qt/product_shell.py`
+- `src/movix/ui/qt/resources/theme/movix.qss`
+- `tests/ui/test_qt_semantic_theme.py`
+- `tests/ui/test_qt_window_chrome.py`
+
+Chrome/theme聚焦门为`63 passed、0 skipped`；当前Workspace门为`170 passed、22条既有warning、
+0 skipped`，Qt Application Entry门为`25 passed`，`compileall`与`git diff --check`均通过。正式
+正式`movix`入口下，`1200 x 820`与`1024 x 680`均验证当前固定Dark runtime，每种尺寸重复两次且均
+`PASS`。本轮未登记截图文件，不提供截图路径。`VIS-001`与`VIS-002`的长期Light/Dark Product要求
+保持不变；Light实现、主题选择、持久化及验证仍属于未来同一Theme owner范围，不属于008D或008E当前
+完成证据。
+
+该登记只关闭008D实现和Windows验证状态；`008D`不等同Product场景、完整Workspace或完整Desktop UI
+完成。真实AI workflow、Media/Source能力、完整Product边界与`007E`、`008B`及`008D–008F`累计
+Windows GUI矩阵的`DEFERRED`状态不变。`008E`、`008E1`与`REPAIR-IMPL-DESKTOP-EXPORT-DOCK-RETURN-008E2`
+均为`VERIFIED`；当前固定Dark正式`movix`人工复验已由用户确认通过，本登记不新增截图路径、测试重复次数
+或Light证据。008E2收口Export标题的icon-only返回控件复用既有`EXPORT_OPEN_PANEL` QAction/Router，返回
+Program Settings不取消active Export；Export期间AI处于临时rail且AI toggle为disabled，返回后恢复现有可操作规则。
+008C2之后，008D/008E证据只作为局部检查点；`008F`、`008FR1`、`008FR2`与`008G`均为
+`VERIFIED`，整屏复审与累计自动门已完成；当前没有新的Desktop UI实现门。当前集成仍未完成，不得合并或发布。
+
 ## 3. 分类与状态词汇
 
 ### 3.1 产品优先级

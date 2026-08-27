@@ -90,7 +90,7 @@ Recent 代码 cutover 的硬前置门为 `CONTRACT-DESKTOP-OPEN-RECENT-ENABLEMEN
 4. 由应用级唯一 Recent owner 保存本地路径历史；Recent 不进入 Project JSON、Project history、dirty、Workspace tab truth 或 revision。
 5. Welcome 采用“创建/打开在上、Recent 在下”的紧凑信息层级，不使用大缩略图、营销内容或竞品业务。
 6. 任何 Recent 操作都先通过既有 Open lifecycle；成功前不创建 tab，失败不污染既有 Workspace。
-7. 后续实施保持每批不超过两小时；Window Chrome D 与 Application Entry/Welcome Windows D 当前实现门已关闭，Welcome/Recent、完整视觉/平台/Product门仍独立推进。
+7. 后续实施按单一可验证结果、owner边界和原子性组织；Window Chrome D 与 Application Entry/Welcome Windows D 当前实现门已关闭，Welcome/Recent、完整视觉/平台/Product门仍独立推进。
 
 ### 3.2 非目标
 
@@ -460,7 +460,7 @@ RecentProjection: loading state / entries / per-entry availability / provider fe
 
 ## 9. 后续实施拆分
 
-每批预计有效工作时间不超过两小时。所有中间批次都只能产生“集成未完成”的 changeset；除最终验证批完成外，不得宣称 Product 场景完成。
+各批按单一可验证结果、owner边界和原子性组织。所有中间批次都只能产生“集成未完成”的 changeset；除最终验证批完成外，不得宣称 Product 场景完成。
 
 ### 9.0 001B 后续四批（A-D 独立顺序批）
 

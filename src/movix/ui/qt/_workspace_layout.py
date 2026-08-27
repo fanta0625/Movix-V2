@@ -16,9 +16,11 @@ try:
         Qt,
         QVariantAnimation,
     )
+    from PySide6.QtGui import QAction
     from PySide6.QtWidgets import (
         QApplication,
         QGraphicsOpacityEffect,
+        QGridLayout,
         QLabel,
         QStackedWidget,
         QSplitter,
@@ -83,7 +85,7 @@ class _WorkspaceLayout(QObject):
     _TIMELINE_MINIMUM_HEIGHT = 300
     _PROGRAM_MINIMUM_WIDTH = 480
     _DOCK_MINIMUM_WIDTH = 280
-    _DEFAULT_DOCK_WIDTH = 340
+    _DEFAULT_DOCK_WIDTH = 300
     _AI_RAIL_WIDTH = 36
     _AI_EXPANDED_MINIMUM_WIDTH = 280
     _AI_DEFAULT_WIDTH = 300
@@ -108,6 +110,7 @@ class _WorkspaceLayout(QObject):
         timeline: QWidget,
         program_settings: QWidget,
         export: QWidget,
+        export_action: QAction,
     ) -> None:
         super().__init__(page)
         self._page = page
@@ -231,6 +234,26 @@ class _WorkspaceLayout(QObject):
             "movix-secondary-tool-title",
             self.secondary_dock,
         )
+        self.dock_title.setMinimumWidth(0)
+        self.dock_title.setSizePolicy(
+            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Fixed,
+        )
+        self.export_return_button = QToolButton(self.secondary_dock)
+        self.export_return_button.setObjectName("movix-export-back-button")
+        self.export_return_button.setDefaultAction(export_action)
+        self.export_return_button.setToolButtonStyle(
+            Qt.ToolButtonStyle.ToolButtonIconOnly
+        )
+        self.export_return_button.setArrowType(Qt.ArrowType.LeftArrow)
+        self.export_return_button.setAutoRaise(True)
+        self.export_return_button.setFixedSize(24, 24)
+        self.export_return_button.setToolTip("Back to Program Settings")
+        self.export_return_button.setStatusTip("Back to Program Settings")
+        self.export_return_button.setAccessibleName(
+            "Back to Program Settings"
+        )
+        self.export_return_button.setVisible(False)
         self.panel_stack = QStackedWidget(self.secondary_dock)
         self.panel_stack.setObjectName("movix-secondary-tool-stack")
         self.panel_stack.setSizePolicy(
@@ -242,11 +265,19 @@ class _WorkspaceLayout(QObject):
         self.panel_stack.setCurrentWidget(program_settings)
         self._configure_dock_motion(program_settings)
         self._configure_dock_motion(export)
-        dock_layout = QVBoxLayout(self.secondary_dock)
+        dock_layout = QGridLayout(self.secondary_dock)
         dock_layout.setContentsMargins(0, 0, 0, 0)
-        dock_layout.setSpacing(0)
-        dock_layout.addWidget(self.dock_title)
-        dock_layout.addWidget(self.panel_stack, 1)
+        dock_layout.setHorizontalSpacing(4)
+        dock_layout.setVerticalSpacing(0)
+        dock_layout.addWidget(self.dock_title, 0, 0)
+        dock_layout.addWidget(
+            self.export_return_button,
+            0,
+            1,
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
+        )
+        dock_layout.addWidget(self.panel_stack, 1, 0, 1, 2)
+        dock_layout.setColumnStretch(0, 1)
 
         self.ai_reserved_shell = QWidget(self.upper_splitter)
         self.ai_reserved_shell.setObjectName("movix-ai-reserved-shell")
@@ -274,13 +305,28 @@ class _WorkspaceLayout(QObject):
         self.ai_unavailable.setTextInteractionFlags(
             Qt.TextInteractionFlag.NoTextInteraction
         )
-        self.ai_toggle = QToolButton(self.ai_reserved_shell)
+        self.ai_rail_control = QWidget(self.ai_reserved_shell)
+        self.ai_rail_control.setObjectName("movix-ai-rail-control")
+        self.ai_rail_control.setFixedWidth(26)
+        rail_layout = QVBoxLayout(self.ai_rail_control)
+        rail_layout.setContentsMargins(0, 0, 0, 0)
+        rail_layout.setSpacing(0)
+        self.ai_rail_label = QLabel("AI", self.ai_rail_control)
+        self.ai_rail_label.setObjectName("movix-ai-reserved-rail-label")
+        self.ai_rail_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.ai_rail_label.setFixedSize(24, 20)
+        self.ai_rail_label.setTextInteractionFlags(
+            Qt.TextInteractionFlag.NoTextInteraction
+        )
+        self.ai_toggle = QToolButton(self.ai_rail_control)
         self.ai_toggle.setObjectName("movix-ai-reserved-toggle")
         self.ai_toggle.setArrowType(Qt.ArrowType.RightArrow)
         self.ai_toggle.setAutoRaise(True)
         self.ai_toggle.setFixedSize(24, 24)
         self.ai_toggle.setToolTip("Collapse Movix AI reserved shell")
         self.ai_toggle.clicked.connect(self._toggle_ai_shell)
+        rail_layout.addWidget(self.ai_rail_label)
+        rail_layout.addWidget(self.ai_toggle)
         ai_layout = QVBoxLayout(self.ai_reserved_shell)
         ai_layout.setContentsMargins(4, 4, 4, 4)
         ai_layout.setSpacing(4)
@@ -288,7 +334,7 @@ class _WorkspaceLayout(QObject):
         ai_layout.addWidget(self.ai_unavailable)
         ai_layout.addStretch(1)
         ai_layout.addWidget(
-            self.ai_toggle,
+            self.ai_rail_control,
             0,
             Qt.AlignmentFlag.AlignHCenter,
         )
@@ -861,6 +907,7 @@ class _WorkspaceLayout(QObject):
         self._stop_and_reset_handle_motion()
         self._apply_current_size_class()
         if visible:
+            self.export_return_button.setVisible(True)
             if self.panel_stack.currentWidget() is not self._export:
                 self._dock_was_collapsed_for_export = self.is_dock_collapsed
                 self._ai_was_collapsed_for_export = self.is_ai_collapsed
@@ -887,6 +934,7 @@ class _WorkspaceLayout(QObject):
             return
 
         was_export_visible = self.panel_stack.currentWidget() is self._export
+        self.export_return_button.setVisible(False)
         self.panel_stack.setCurrentWidget(self._program_settings)
         self.dock_title.setText("Program Settings")
         self.ai_toggle.setEnabled(True)
@@ -1030,9 +1078,9 @@ class _WorkspaceLayout(QObject):
 
     def _set_root_default(self, size_class: _WorkspaceSizeClass) -> None:
         ratios = {
-            _WorkspaceSizeClass.WIDE: 0.48,
-            _WorkspaceSizeClass.MEDIUM: 0.44,
-            _WorkspaceSizeClass.COMPACT: 0.40,
+            _WorkspaceSizeClass.WIDE: 0.56,
+            _WorkspaceSizeClass.MEDIUM: 0.55,
+            _WorkspaceSizeClass.COMPACT: 0.48,
         }
         available = (
             self.root_splitter.height() - self.root_splitter.handleWidth()
@@ -1324,6 +1372,7 @@ class _WorkspaceLayout(QObject):
         return True
 
     def _set_ai_shell_content(self, *, expanded: bool) -> None:
+        self.ai_rail_label.setVisible(not expanded)
         self.ai_toggle.setArrowType(
             Qt.ArrowType.RightArrow if expanded else Qt.ArrowType.LeftArrow
         )
@@ -1542,30 +1591,30 @@ class _WorkspaceLayout(QObject):
                 available - self._PROGRAM_MINIMUM_WIDTH - ai_width,
             )
         elif self._manual_dock_collapsed:
+            dock_width = 0
             ai_width = self._project_ai_width(
                 desired_ai_width,
                 available - self._PROGRAM_MINIMUM_WIDTH,
             )
-            dock_width = self._project_dock_width(
-                desired_dock_width,
-                available - self._PROGRAM_MINIMUM_WIDTH - ai_width,
-            )
         else:
+            program_width = start_sizes[0]
+            maximum_ai_width = (
+                available
+                - program_width
+                - self._DOCK_MINIMUM_WIDTH
+            )
+            if maximum_ai_width < self._AI_EXPANDED_MINIMUM_WIDTH:
+                return start_sizes
             ai_width = self._project_ai_width(
                 desired_ai_width,
-                available
-                - self._PROGRAM_MINIMUM_WIDTH
-                - self._DOCK_MINIMUM_WIDTH,
+                maximum_ai_width,
             )
-            maximum_dock_width = (
-                available - self._PROGRAM_MINIMUM_WIDTH - ai_width
-            )
-            if maximum_dock_width < self._DOCK_MINIMUM_WIDTH:
+            if ai_width == start_sizes[2]:
+                return start_sizes
+            dock_width = available - program_width - ai_width
+            if dock_width < self._DOCK_MINIMUM_WIDTH:
                 return None
-            dock_width = min(
-                max(desired_dock_width, self._DOCK_MINIMUM_WIDTH),
-                maximum_dock_width,
-            )
+            return program_width, dock_width, ai_width
 
         program_width = available - dock_width - ai_width
         if program_width < self._PROGRAM_MINIMUM_WIDTH:

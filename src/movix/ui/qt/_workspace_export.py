@@ -60,8 +60,6 @@ from movix.media import (
     MediaObservationLifecycle,
     MediaObservationOwner,
 )
-from movix.program import ProgramEvaluationSuccess
-
 from .export_panel import ExportPanel
 
 
@@ -687,7 +685,6 @@ class _WorkspaceExportRuntime(QObject):
                 source_context_revision=context_revision,
             )
             plan = planning.plan
-            program_result = planning.program_result
         except Exception as error:
             self._observe_export_failure(
                 code="export_plan_exception",
@@ -701,8 +698,8 @@ class _WorkspaceExportRuntime(QObject):
                 "Export admission is unavailable.",
                 phase="plan",
             )
-        if not isinstance(program_result, ProgramEvaluationSuccess):
-            code = _export_result_issue_code(program_result)
+        if planning.issue_code is not None:
+            code = planning.issue_code
             safe_code = code if code in _EXPORT_PLAN_CODES else "export_invalid_project"
             self._observe_export_failure(
                 code=safe_code,

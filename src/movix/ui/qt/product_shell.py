@@ -255,6 +255,8 @@ class WorkspaceWindow(QMainWindow):
         self.resize(1_200, 820)
 
         self._tabs = QTabWidget(self)
+        self._tabs.setObjectName("movix-project-tabs")
+        self._tabs.tabBar().setObjectName("movix-project-tab-bar")
         self._tabs.setTabsClosable(True)
         self._tabs.setMovable(True)
         self._tabs.currentChanged.connect(self._current_index_changed)
@@ -273,7 +275,9 @@ class WorkspaceWindow(QMainWindow):
         self._page_host.addWidget(self._welcome_page)
         self._page_host.addWidget(self._tabs)
         self.setCentralWidget(self._page_host)
-        self.setStatusBar(QStatusBar(self))
+        status_bar = QStatusBar(self)
+        status_bar.setObjectName("movix-status-bar")
+        self.setStatusBar(status_bar)
         self._window_chrome = _WindowChrome(self, self._actions, self)
         self.setMenuWidget(self._window_chrome)
         window_ref = ref(self)
@@ -304,6 +308,10 @@ class WorkspaceWindow(QMainWindow):
             QEvent.Type.ActivationChange,
         }:
             self._window_chrome.sync_window_state()
+
+    def showEvent(self, event: QEvent) -> None:
+        super().showEvent(event)
+        QTimer.singleShot(0, self._frame_current_timeline)
 
     @property
     def workspace(self) -> Workspace:
@@ -777,6 +785,12 @@ class WorkspaceWindow(QMainWindow):
                 self._page_host.setCurrentWidget(page)
                 if page is self._welcome_page:
                     self._welcome_page.focus_primary_action()
+        QTimer.singleShot(0, self._frame_current_timeline)
+
+    def _frame_current_timeline(self) -> None:
+        runtime = self._current_runtime()
+        if runtime is not None:
+            runtime.view._frame_workspace_content()
 
     def _sync_timeline_resource_runtimes(
         self,
@@ -855,6 +869,7 @@ class WorkspaceWindow(QMainWindow):
             timeline=view,
             program_settings=panel,
             export=export_panel,
+            export_action=self._actions["export"],
         )
         runtime = _TabRuntime(
             tab.tab_id,
@@ -1531,6 +1546,12 @@ class WorkspaceWindow(QMainWindow):
                 )
                 if runtime.export_runtime is not None:
                     runtime.export_runtime.project_command_snapshot(local)
+                runtime.workspace_layout.export_return_button.setToolTip(
+                    "Back to Program Settings"
+                )
+                runtime.workspace_layout.export_return_button.setStatusTip(
+                    "Back to Program Settings"
+                )
 
     def _target_for_tab(self, tab: ProjectTabState) -> WorkspaceCommandTarget:
         snapshot = self._command_router.snapshot_for(

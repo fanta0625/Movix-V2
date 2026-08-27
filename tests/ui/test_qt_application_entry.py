@@ -130,12 +130,14 @@ class _FakeDiagnosticsRuntime:
     instances = []
     events = []
     terminal_capabilities = []
+    application_versions = []
     observer_calls = 0
 
-    def __init__(self, *, _terminal_capability=None):
+    def __init__(self, *, _terminal_capability=None, _application_version=None):
         type(self).instances.append(self)
         type(self).events.append("created")
         type(self).terminal_capabilities.append(_terminal_capability)
+        type(self).application_versions.append(_application_version)
         self.observer = object()
 
     def _workspace_observer(self):
@@ -185,6 +187,7 @@ def fake_application(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
     _FakeDiagnosticsRuntime.instances = []
     _FakeDiagnosticsRuntime.events = []
     _FakeDiagnosticsRuntime.terminal_capabilities = []
+    _FakeDiagnosticsRuntime.application_versions = []
     _FakeDiagnosticsRuntime.observer_calls = 0
     _FakeFatalBridge.events = []
     _FakeLayoutPreferences.instances = []
@@ -251,6 +254,11 @@ def test_diagnostics_runtime_is_created_once_before_show_and_closed_after_event_
         _FakeWindow.instances[0].diagnostics_runtime
         is _FakeDiagnosticsRuntime.instances[0]
     )
+
+
+def test_private_application_version_reaches_diagnostics_runtime(fake_application) -> None:
+    assert fake_application.main([], _application_version="test-version") == 0
+    assert _FakeDiagnosticsRuntime.application_versions == ["test-version"]
 
 
 def test_debug_handoff_is_consumed_before_application_and_passed_once_to_runtime(

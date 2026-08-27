@@ -11,6 +11,8 @@ import sys
 from enum import Enum
 from typing import Callable, Sequence
 
+from movix import __version__
+
 
 _STD_ERROR_HANDLE = -12
 _STD_OUTPUT_HANDLE = -11
@@ -3065,9 +3067,14 @@ def _remove_debug_options(arguments: Sequence[str]) -> list[str]:
 def _delegate_to_qt(
     argv: Sequence[str],
     bootstrap_handoff: _BootstrapHandoff | None,
+    application_version: str,
 ) -> int:
     application = importlib.import_module("movix.ui.qt.application")
-    return application.main(argv, _bootstrap_handoff=bootstrap_handoff)
+    return application.main(
+        argv,
+        _bootstrap_handoff=bootstrap_handoff,
+        _application_version=application_version,
+    )
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -3080,13 +3087,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         return error.code
 
     if not parsed.debug:
-        return _delegate_to_qt(arguments, None)
+        return _delegate_to_qt(arguments, None, __version__)
 
     terminal_capability = _establish_debug_terminal()
     if terminal_capability is None:
         return 1
     forwarded_argv = _remove_debug_options(arguments)
-    return _delegate_to_qt(forwarded_argv, _BootstrapHandoff(terminal_capability))
+    return _delegate_to_qt(
+        forwarded_argv,
+        _BootstrapHandoff(terminal_capability),
+        __version__,
+    )
 
 
 if __name__ == "__main__":

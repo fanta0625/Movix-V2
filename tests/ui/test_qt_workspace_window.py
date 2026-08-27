@@ -148,6 +148,68 @@ def _run_splitter_drag(
     return live_sizes, tuple(splitter.sizes())
 
 
+def _upper_ai_geometry_snapshot(
+    layout: _WorkspaceLayout,
+) -> tuple[tuple[int, ...], int, int, int, int, int]:
+    from PySide6.QtCore import QPoint
+
+    upper = layout.upper_splitter
+    settings_origin = layout.secondary_dock.mapTo(upper, QPoint(0, 0))
+    ai_handle_origin = upper.handle(2).mapTo(upper, QPoint(0, 0))
+    settings_left = settings_origin.x()
+    settings_width = layout.secondary_dock.width()
+    return (
+        tuple(upper.sizes()),
+        layout.program_panel.width(),
+        settings_left,
+        settings_width,
+        settings_left + settings_width,
+        ai_handle_origin.x(),
+    )
+
+
+def _run_ai_drag_with_geometry(
+    layout: _WorkspaceLayout,
+    move_deltas: tuple[int, ...],
+    release_delta: int,
+) -> tuple[
+    list[tuple[tuple[int, ...], int, int, int, int, int]],
+    tuple[tuple[int, ...], int, int, int, int, int],
+]:
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
+
+    splitter = layout.upper_splitter
+    handle = splitter.handle(2)
+    start = QPoint(1, handle.height() // 2)
+    global_start = handle.mapToGlobal(start)
+
+    def point_for_delta(delta: int) -> QPoint:
+        target = global_start + QPoint(delta, 0)
+        return splitter.mapFromGlobal(target)
+
+    QTest.mousePress(
+        handle,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+        start,
+    )
+    _app().processEvents()
+    live_geometry = []
+    for delta in move_deltas:
+        QTest.mouseMove(splitter, point_for_delta(delta), 20)
+        _app().processEvents()
+        live_geometry.append(_upper_ai_geometry_snapshot(layout))
+    QTest.mouseRelease(
+        splitter,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+        point_for_delta(release_delta),
+    )
+    _app().processEvents()
+    return live_geometry, _upper_ai_geometry_snapshot(layout)
+
+
 def _workspace_splitter_case(
     layout: _WorkspaceLayout,
     splitter_kind: str,
@@ -437,9 +499,10 @@ def _linked_move_intersection_project(path: Path) -> Path:
 @pytest.mark.parametrize(
     ("width", "height", "upper_ratio", "ai_collapsed"),
     (
-        (1_920, 1_080, 0.48, False),
-        (1_280, 720, 0.44, True),
-        (1_024, 680, 0.40, True),
+        (1_920, 1_080, 0.56, False),
+        (1_280, 720, 0.48, True),
+        (1_200, 820, 0.55, True),
+        (1_024, 680, 0.48, True),
     ),
 )
 def test_workspace_splitter_topology_defaults_and_visibility(
@@ -451,7 +514,7 @@ def test_workspace_splitter_topology_defaults_and_visibility(
 ) -> None:
     app = _app()
     from PySide6.QtCore import Qt
-    from PySide6.QtWidgets import QTabBar
+    from PySide6.QtWidgets import QFrame, QTabBar
     from movix.ui.qt import WorkspaceWindow
 
     window = WorkspaceWindow()
@@ -483,6 +546,10 @@ def test_workspace_splitter_topology_defaults_and_visibility(
     assert layout.timeline_title.parent() is layout.timeline_panel
     assert layout.dock_title.text() == "Program Settings"
     assert layout.dock_title.parent() is layout.secondary_dock
+    assert layout.program_title.height() == 24
+    assert layout.dock_title.height() == 24
+    assert layout.ai_title.height() == 24
+    assert upper.handleWidth() == 8
     assert layout.ai_reserved_shell.objectName() == "movix-ai-reserved-shell"
     assert layout.ai_title.objectName() == "movix-ai-reserved-title"
     assert layout.ai_title.text() == "Movix AI"
@@ -493,9 +560,18 @@ def test_workspace_splitter_topology_defaults_and_visibility(
     assert layout.ai_toggle.objectName() == "movix-ai-reserved-toggle"
     program_content = layout.program_panel.layout().itemAt(1).widget()
     assert program_content is runtime.preview_panel
+    assert runtime.preview_panel.objectName() == "movix-program-monitor"
     assert layout.timeline_panel.layout().itemAt(1).widget() is runtime.view
+    assert runtime.view.frameShape() == QFrame.Shape.NoFrame
+    assert runtime.view.frameWidth() == 0
+    assert (
+        layout.timeline_title.geometry().bottom() + 1
+        == runtime.view.geometry().top()
+    )
     assert layout.panel_stack.count() == 2
+    assert layout.panel_stack.objectName() == "movix-secondary-tool-stack"
     assert layout.panel_stack.currentWidget() is runtime.program_settings_panel
+    assert runtime.program_settings_panel.title() == ""
     assert runtime.export_panel.isHidden()
     assert not runtime.page.findChildren(QTabBar)
 
@@ -533,6 +609,52 @@ def test_workspace_splitter_topology_defaults_and_visibility(
     assert runtime.view.isVisible()
     assert layout.ai_reserved_shell.isVisible()
     assert layout.ai_toggle.isVisible()
+    _dispose_window(window, app)
+
+
+def test_workspace_visual_shell_renders_program_dock_and_ai_token_bands(
+    tmp_path: Path,
+) -> None:
+    app = _app()
+    from PySide6.QtGui import QColor
+    from movix.ui.qt import WorkspaceWindow
+    from movix.ui.qt.semantic_theme import _QtSemanticThemeOwner
+
+    owner = _QtSemanticThemeOwner(application=app)
+    window = WorkspaceWindow()
+    window.resize(1_200, 820)
+    _new_named_project(window, tmp_path / "visual-shell.movix", "Visual Shell")
+    window.show()
+    app.processEvents()
+
+    runtime = window._current_runtime()
+    assert runtime is not None
+    layout = runtime.workspace_layout
+
+    def colors(widget) -> set[str]:
+        image = widget.grab().toImage()
+        return {
+            image.pixelColor(x, y).name().upper()
+            for y in range(image.height())
+            for x in range(image.width())
+        }
+
+    panel = QColor(owner.tokens.panel).name().upper()
+    surface = QColor(owner.tokens.surface).name().upper()
+    thumbnail = QColor(owner.tokens.thumbnail_placeholder).name().upper()
+    divider = QColor(owner.tokens.divider).name().upper()
+
+    assert surface in colors(runtime.preview_panel)
+    assert thumbnail in colors(runtime.preview_panel._preview_label)
+    assert panel in colors(layout.timeline_title)
+    assert divider in colors(layout.timeline_title)
+    assert panel in colors(layout.dock_title)
+    assert panel in colors(layout.ai_reserved_shell)
+    assert divider in colors(layout.program_title)
+    assert divider in colors(layout.dock_title)
+    assert layout.program_title.height() == 24
+    assert layout.dock_title.height() == 24
+    assert layout.upper_splitter.handleWidth() == 8
     _dispose_window(window, app)
 
 
@@ -810,6 +932,9 @@ def test_ai_reserved_shell_has_only_one_private_toggle_and_persists_state(
     assert shell.findChildren(QPushButton) == []
     assert shell.findChildren(type(layout.ai_toggle)) == [layout.ai_toggle]
     assert layout.ai_toggle.arrowType() is Qt.ArrowType.RightArrow
+    assert layout.ai_toggle.text() == ""
+    assert layout.ai_title.isVisible()
+    assert layout.ai_unavailable.isVisible()
     assert _workspace_layout_preferences_scope.read() is None
 
     layout.ai_toggle.click()
@@ -821,6 +946,10 @@ def test_ai_reserved_shell_has_only_one_private_toggle_and_persists_state(
     assert layout.is_ai_collapsed
     assert layout.upper_splitter.sizes()[2] == layout._AI_RAIL_WIDTH
     assert layout.ai_toggle.arrowType() is Qt.ArrowType.LeftArrow
+    assert layout.ai_toggle.isVisible()
+    assert not layout.ai_title.isVisible()
+    assert not layout.ai_unavailable.isVisible()
+    assert layout.ai_toggle.width() <= layout.ai_reserved_shell.width()
 
     layout.ai_toggle.click()
     app.processEvents()
@@ -831,6 +960,8 @@ def test_ai_reserved_shell_has_only_one_private_toggle_and_persists_state(
     assert not layout.is_ai_collapsed
     assert 280 <= layout.upper_splitter.sizes()[2] <= 320
     assert layout.ai_toggle.arrowType() is Qt.ArrowType.RightArrow
+    assert layout.ai_title.isVisible()
+    assert layout.ai_unavailable.isVisible()
     _dispose_window(window, app)
 
 
@@ -1503,6 +1634,177 @@ def test_workspace_dock_switches_panels_without_tabs_and_restores_collapse(
     _dispose_window(window, app)
 
 
+@pytest.mark.parametrize(
+    ("width", "height", "ai_mode", "manual_dock"),
+    (
+        (1_200, 820, "rail", False),
+        (1_200, 820, "expanded", False),
+        (1_024, 680, "rail", False),
+        (1_200, 820, "rail", True),
+    ),
+    ids=("1200-rail", "1200-expanded", "1024-rail", "1200-manual-dock"),
+)
+def test_export_title_return_button_round_trips_through_existing_action(
+    tmp_path: Path,
+    _workspace_layout_preferences_scope: _WorkspaceLayoutPreferences,
+    monkeypatch: pytest.MonkeyPatch,
+    width: int,
+    height: int,
+    ai_mode: str,
+    manual_dock: bool,
+) -> None:
+    app = _app()
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from movix.app import CommandId
+    from movix.ui.qt import WorkspaceWindow
+    from movix.ui.qt.semantic_theme import _load_theme_resources
+
+    _, style_sheet = _load_theme_resources()
+    app.setStyleSheet(style_sheet)
+    window = WorkspaceWindow()
+    window.resize(width, height)
+    _new_named_project(
+        window,
+        tmp_path / f"export-back-{width}-{ai_mode}-{manual_dock}.movix",
+        "Export Back",
+    )
+    window.show()
+    app.processEvents()
+
+    runtime = window._current_runtime()
+    assert runtime is not None
+    layout = runtime.workspace_layout
+    if ai_mode == "expanded":
+        layout.expand_ai()
+        app.processEvents()
+        _spin_qt_events(layout._AI_MOTION_DURATION_MS + 30)
+        assert not layout.is_ai_collapsed
+    if manual_dock:
+        layout.collapse_dock()
+        app.processEvents()
+        assert layout.is_dock_collapsed
+
+    writes: list[object] = []
+    write = _workspace_layout_preferences_scope.write
+
+    def record_write(record: object) -> bool:
+        writes.append(record)
+        return write(record)
+
+    monkeypatch.setattr(
+        _workspace_layout_preferences_scope,
+        "write",
+        record_write,
+    )
+    writes.clear()
+
+    tab = window.workspace.observe().tabs[0]
+    session = window.workspace.get_project_session(
+        tab_id=tab.tab_id,
+        session_id=tab.session_id,
+    )
+    before = session.observe()
+    before_project = create_project_semantic_snapshot(before.project)
+    before_preferences = _workspace_layout_preferences_scope.read()
+    export_action = window._actions["export"]
+    action_identity = id(export_action)
+    assert export_action.property("movixCommandId") == (
+        CommandId.EXPORT_OPEN_PANEL.value
+    )
+    assert layout.export_return_button.defaultAction() is export_action
+    assert id(layout.export_return_button.defaultAction()) == action_identity
+    assert not export_action.isChecked()
+    assert not layout.export_return_button.isChecked()
+    assert layout.export_return_button.isHidden()
+    assert layout.panel_stack.currentWidget() is runtime.program_settings_panel
+    assert layout.dock_title.text() == "Program Settings"
+    assert runtime.program_settings_panel.isVisible()
+    assert runtime.export_panel.isHidden()
+
+    dispatches = []
+    dispatch = window._command_router.dispatch
+
+    def capture(invocation):
+        dispatches.append(invocation)
+        return dispatch(invocation)
+
+    monkeypatch.setattr(window._command_router, "dispatch", capture)
+    for _ in range(2):
+        opened = window._open_export_panel()
+        assert opened is not None
+        app.processEvents()
+        assert layout.panel_stack.currentWidget() is runtime.export_panel
+        assert layout.dock_title.text() == "Export"
+        assert runtime.export_panel.isVisible()
+        assert runtime.program_settings_panel.isHidden()
+        assert layout.export_return_button.isVisible()
+        assert layout.export_return_button.isEnabled()
+        assert layout.export_return_button.defaultAction() is export_action
+        assert layout.export_return_button.toolButtonStyle() is (
+            Qt.ToolButtonStyle.ToolButtonIconOnly
+        )
+        assert layout.export_return_button.arrowType() is Qt.ArrowType.LeftArrow
+        assert layout.export_return_button.toolTip() == (
+            "Back to Program Settings"
+        )
+        assert export_action.isChecked()
+        assert layout.export_return_button.isChecked()
+        assert not layout.ai_toggle.isEnabled()
+        assert layout.is_ai_collapsed
+        assert layout.upper_splitter.sizes()[2] == layout._AI_RAIL_WIDTH
+
+        title_rect = layout.dock_title.geometry()
+        button_rect = layout.export_return_button.geometry()
+        assert not title_rect.intersects(button_rect)
+        assert title_rect.right() < button_rect.left()
+        assert layout.dock_title.fontMetrics().horizontalAdvance(
+            layout.dock_title.text()
+        ) <= layout.dock_title.width()
+
+        dispatches.clear()
+        QTest.mouseClick(
+            layout.export_return_button,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+            layout.export_return_button.rect().center(),
+        )
+        app.processEvents()
+        assert len(dispatches) == 1
+        assert dispatches[0].command_id is CommandId.EXPORT_OPEN_PANEL
+        assert dispatches[0].target is not None
+        assert layout.panel_stack.currentWidget() is (
+            runtime.program_settings_panel
+        )
+        assert layout.dock_title.text() == "Program Settings"
+        assert runtime.export_panel.isHidden()
+        assert runtime.program_settings_panel.isVisible()
+        assert layout.export_return_button.isHidden()
+        assert layout.ai_toggle.isEnabled()
+        assert not export_action.isChecked()
+        assert not layout.export_return_button.isChecked()
+        assert layout.export_return_button.defaultAction() is export_action
+        assert id(layout.export_return_button.defaultAction()) == action_identity
+        assert writes == []
+        assert layout.is_dock_collapsed is manual_dock
+        assert layout.is_ai_collapsed
+
+    after = session.observe()
+    assert create_project_semantic_snapshot(after.project) == before_project
+    assert after.editing.history == before.editing.history
+    assert after.state.project_revision == before.state.project_revision
+    assert after.state.is_dirty is before.state.is_dirty
+    assert _workspace_layout_preferences_scope.read() == before_preferences
+
+    if width == 1_200:
+        layout.ai_toggle.click()
+        app.processEvents()
+        _spin_qt_events(layout._AI_MOTION_DURATION_MS + 30)
+        assert layout.ai_toggle.isEnabled()
+        assert not layout.is_ai_collapsed
+    _dispose_window(window, app)
+
+
 def test_workspace_splitter_moves_preserve_noncollapsible_minimums(
     tmp_path: Path,
 ) -> None:
@@ -1618,7 +1920,7 @@ def test_workspace_upper_splitter_hard_stop_is_profile_invariant(
     "profile",
     ("fast", "slow", "single", "multi-step", "release-only"),
 )
-def test_workspace_ai_handle_keeps_nonmanual_dock_at_minimum(
+def test_workspace_ai_handle_hard_stop_keeps_nonmanual_geometry(
     tmp_path: Path,
     _workspace_layout_preferences_scope: _WorkspaceLayoutPreferences,
     profile: str,
@@ -1657,6 +1959,7 @@ def test_workspace_ai_handle_keeps_nonmanual_dock_at_minimum(
     splitter = layout.upper_splitter
     start_sizes = tuple(splitter.sizes())
     assert start_sizes[1] >= layout._DOCK_MINIMUM_WIDTH
+    assert start_sizes[2] == layout._AI_EXPANDED_MAXIMUM_WIDTH
     assert not layout._manual_dock_collapsed
     before_preferences = _workspace_layout_preferences_scope.read()
     assert before_preferences == preference
@@ -1687,28 +1990,254 @@ def test_workspace_ai_handle_keeps_nonmanual_dock_at_minimum(
     for sizes in live_sizes + [final_sizes]:
         assert sizes[0] >= layout._PROGRAM_MINIMUM_WIDTH
         assert sizes[1] >= layout._DOCK_MINIMUM_WIDTH
-        assert layout._AI_RAIL_WIDTH == sizes[2] or (
-            layout._AI_EXPANDED_MINIMUM_WIDTH
-            <= sizes[2]
-            <= layout._AI_EXPANDED_MAXIMUM_WIDTH
-        )
+        assert sizes[2] == start_sizes[2]
     assert not layout.is_dock_collapsed
-    if profile in {"slow", "single", "multi-step"}:
-        assert final_sizes == start_sizes
-    else:
-        assert final_sizes[1] == layout._DOCK_MINIMUM_WIDTH
-        assert final_sizes[2] == layout._AI_EXPANDED_MAXIMUM_WIDTH
+    assert live_sizes == [start_sizes] * len(move_deltas)
+    assert final_sizes == start_sizes
 
     after_preferences = _workspace_layout_preferences_scope.read()
     assert after_preferences is not None
     assert before_preferences is not None
-    assert after_preferences.dock_ratio == before_preferences.dock_ratio
-    assert after_preferences.dock_last_visible_ratio == (
-        before_preferences.dock_last_visible_ratio
+    assert after_preferences == before_preferences
+    _dispose_window(window, app)
+
+
+@pytest.mark.parametrize(
+    ("profile", "move_deltas", "release_delta"),
+    (
+        ("fast", (700,), 700),
+        ("slow", (240, 520, 900), 900),
+        ("multi-step", (160, 360, 720, 1_200), 1_200),
+        ("release-only", (), 900),
+    ),
+)
+@pytest.mark.parametrize("direction", (-1, 1), ids=("left", "right"))
+def test_workspace_ai_handle_1024_rail_hard_stop_preserves_press_geometry(
+    tmp_path: Path,
+    _workspace_layout_preferences_scope: _WorkspaceLayoutPreferences,
+    monkeypatch: pytest.MonkeyPatch,
+    direction: int,
+    profile: str,
+    move_deltas: tuple[int, ...],
+    release_delta: int,
+) -> None:
+    from movix.ui.qt import WorkspaceWindow
+
+    writes: list[object] = []
+    write = _workspace_layout_preferences_scope.write
+
+    def record_write(record: object) -> bool:
+        writes.append(record)
+        return write(record)
+
+    monkeypatch.setattr(
+        _workspace_layout_preferences_scope,
+        "write",
+        record_write,
     )
-    assert after_preferences.dock_manual_collapsed is (
-        before_preferences.dock_manual_collapsed
+    app = _app()
+    window = WorkspaceWindow()
+    window.resize(1_024, 680)
+    _new_named_project(
+        window,
+        tmp_path / f"ai-rail-hard-stop-{direction}-{profile}.movix",
+        "AI Rail Hard Stop",
     )
+    window.show()
+    app.processEvents()
+    writes.clear()
+
+    runtime = window._current_runtime()
+    assert runtime is not None
+    layout = runtime.workspace_layout
+    splitter = layout.upper_splitter
+    start = _upper_ai_geometry_snapshot(layout)
+    start_sizes = start[0]
+    assert not layout.is_dock_collapsed
+    assert layout.is_ai_collapsed
+    assert start_sizes[1] >= layout._DOCK_MINIMUM_WIDTH
+    assert start_sizes[2] == layout._AI_RAIL_WIDTH
+    assert (
+        sum(start_sizes)
+        - start_sizes[0]
+        - layout._DOCK_MINIMUM_WIDTH
+        < layout._AI_EXPANDED_MINIMUM_WIDTH
+    )
+
+    tab = window.workspace.observe().tabs[0]
+    session = window.workspace.get_project_session(
+        tab_id=tab.tab_id,
+        session_id=tab.session_id,
+    )
+    before = session.observe()
+    before_project = create_project_semantic_snapshot(before.project)
+    before_preferences = _workspace_layout_preferences_scope.read()
+
+    directed_moves = tuple(direction * delta for delta in move_deltas)
+    directed_release = direction * release_delta
+    live_geometry, release_geometry = _run_ai_drag_with_geometry(
+        layout,
+        directed_moves,
+        directed_release,
+    )
+
+    for observed in [*live_geometry, release_geometry]:
+        assert observed[0] == start[0]
+        assert observed[1] == start[1]
+        assert observed[2:] == start[2:]
+    assert live_geometry == [start] * len(move_deltas)
+    assert release_geometry == start
+    assert writes == []
+    assert _workspace_layout_preferences_scope.read() == before_preferences
+
+    after = session.observe()
+    assert create_project_semantic_snapshot(after.project) == before_project
+    assert after.editing.history == before.editing.history
+    assert after.state.project_revision == before.state.project_revision
+    assert after.state.is_dirty is before.state.is_dirty
+    _dispose_window(window, app)
+
+
+def test_workspace_ai_handle_freezes_program_and_moves_only_adjacent_boundary(
+    tmp_path: Path,
+    _workspace_layout_preferences_scope: _WorkspaceLayoutPreferences,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from movix.ui.qt import WorkspaceWindow
+
+    writes: list[object] = []
+    write = _workspace_layout_preferences_scope.write
+
+    def record_write(record: object) -> bool:
+        writes.append(record)
+        return write(record)
+
+    monkeypatch.setattr(
+        _workspace_layout_preferences_scope,
+        "write",
+        record_write,
+    )
+    app = _app()
+    window = WorkspaceWindow()
+    window.resize(1_920, 1_080)
+    _new_named_project(
+        window,
+        tmp_path / "ai-adjacent-boundary.movix",
+        "AI Adjacent Boundary",
+    )
+    window.show()
+    app.processEvents()
+    writes.clear()
+
+    runtime = window._current_runtime()
+    assert runtime is not None
+    layout = runtime.workspace_layout
+    available = layout._available_upper_width()
+    dock_width = 700
+    rail_width = layout._AI_RAIL_WIDTH
+    program_width = available - dock_width - rail_width
+    assert program_width >= layout._PROGRAM_MINIMUM_WIDTH
+    layout._set_splitter_sizes(
+        layout.upper_splitter,
+        [program_width, dock_width, rail_width],
+    )
+    app.processEvents()
+
+    start = _upper_ai_geometry_snapshot(layout)
+    start_sizes = start[0]
+    assert not layout._manual_dock_collapsed
+    assert start_sizes[2] == rail_width
+    targets = (
+        layout._AI_EXPANDED_MINIMUM_WIDTH,
+        layout._AI_EXPANDED_MAXIMUM_WIDTH,
+        400,
+        rail_width,
+    )
+    move_deltas = tuple(rail_width - target for target in targets)
+    live_geometry, release_geometry = _run_ai_drag_with_geometry(
+        layout,
+        move_deltas,
+        0,
+    )
+
+    expected_ai_widths = (
+        layout._AI_EXPANDED_MINIMUM_WIDTH,
+        layout._AI_EXPANDED_MAXIMUM_WIDTH,
+        layout._AI_EXPANDED_MAXIMUM_WIDTH,
+        rail_width,
+    )
+    assert len(live_geometry) == len(expected_ai_widths)
+    for observed, expected_ai_width in zip(
+        live_geometry,
+        expected_ai_widths,
+        strict=True,
+    ):
+        sizes = observed[0]
+        expected_dock_width = (
+            start_sizes[1] + start_sizes[2] - expected_ai_width
+        )
+        assert sizes[0] == start_sizes[0]
+        assert sizes[1] == expected_dock_width
+        assert sizes[2] == expected_ai_width
+        assert observed[1] == start[1]
+        assert observed[2] == start[2]
+        assert observed[3] == expected_dock_width
+        assert observed[4] == observed[2] + observed[3]
+        assert observed[5] == start[5] + sizes[1] - start_sizes[1]
+
+    assert live_geometry[0][4] != start[4]
+    assert live_geometry[1][4] != start[4]
+    assert live_geometry[2] == live_geometry[1]
+    assert live_geometry[3] == start
+    assert release_geometry == start
+    assert writes == []
+    assert _workspace_layout_preferences_scope.read() is None
+    _dispose_window(window, app)
+
+
+@pytest.mark.parametrize("direction", (-1, 1), ids=("left", "right"))
+def test_manual_collapsed_dock_stays_zero_during_ai_drag(
+    tmp_path: Path,
+    _workspace_layout_preferences_scope: _WorkspaceLayoutPreferences,
+    direction: int,
+) -> None:
+    from movix.ui.qt import WorkspaceWindow
+
+    app = _app()
+    window = WorkspaceWindow()
+    window.resize(1_920, 1_080)
+    _new_named_project(
+        window,
+        tmp_path / f"ai-manual-dock-{direction}.movix",
+        "AI Manual Dock",
+    )
+    window.show()
+    app.processEvents()
+    runtime = window._current_runtime()
+    assert runtime is not None
+    layout = runtime.workspace_layout
+    layout.collapse_dock()
+    app.processEvents()
+    before_preferences = _workspace_layout_preferences_scope.read()
+    assert before_preferences is not None
+    assert before_preferences.dock_manual_collapsed
+    assert layout.is_dock_collapsed
+
+    move_deltas = tuple(direction * delta for delta in (160, 400, 800))
+    live_geometry, release_geometry = _run_ai_drag_with_geometry(
+        layout,
+        move_deltas,
+        move_deltas[-1],
+    )
+
+    for observed in [*live_geometry, release_geometry]:
+        assert observed[0][1] == 0
+        assert observed[3] == 0
+        assert observed[4] == observed[2]
+    assert layout._manual_dock_collapsed
+    after_preferences = _workspace_layout_preferences_scope.read()
+    assert after_preferences is not None
+    assert after_preferences.dock_manual_collapsed
     _dispose_window(window, app)
 
 
@@ -2591,7 +3120,7 @@ def test_invalid_or_minimum_conflicting_preferences_use_safe_defaults(
     runtime = window._current_runtime()
     assert runtime is not None
     root_sizes = runtime.workspace_layout.root_splitter.sizes()
-    assert root_sizes[0] / sum(root_sizes) == pytest.approx(0.40, abs=0.04)
+    assert root_sizes[0] / sum(root_sizes) == pytest.approx(0.48, abs=0.04)
     assert not runtime.workspace_layout.is_dock_collapsed
 
     window.resize(1_920, 1_080)
@@ -2713,6 +3242,8 @@ def test_export_action_hide_reopen_preserves_exact_active_job_slot_and_tab_state
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     app = _app()
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
     from movix.app import (
         CommandId,
         CommandResultStatus,
@@ -2823,8 +3354,14 @@ def test_export_action_hide_reopen_preserves_exact_active_job_slot_and_tab_state
     export_a.pump()
     first_progress = runtime_a.export_panel.progress_value
 
-    action.trigger()
+    QTest.mouseClick(
+        runtime_a.workspace_layout.export_return_button,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+        runtime_a.workspace_layout.export_return_button.rect().center(),
+    )
     app.processEvents()
+    assert len(panel_results) == 2
     assert runtime_a.export_panel.isHidden()
     assert not action.isChecked()
     assert export_a.coordinator.state.job_id == job_id
@@ -3620,37 +4157,51 @@ def test_real_two_tab_switch_coalesces_final_command_action_and_focus_projection
         callback()
 
     observer._callback = record_final_observation
-    window.tab_widget.setCurrentWidget(runtime_b.page)
+
+    def switch_and_assert(tab_id: str, runtime: object) -> None:
+        deliveries.clear()
+        window.tab_widget.setCurrentWidget(runtime.page)
+        for _ in range(3):
+            app.processEvents()
+
+        assert len(deliveries) == 1
+        workspace_state = window.workspace.observe()
+        command_state = window._command_router.snapshot()
+        target = command_state.current_target
+        assert workspace_state.current_tab_id == tab_id
+        assert window.tab_widget.currentWidget() is runtime.page
+        assert target is not None and target.tab_id == tab_id
+        local_state = window._command_router.snapshot_for(
+            tab_id=target.tab_id,
+            session_id=target.session_id,
+            runtime_id=target.runtime_id,
+            runtime_generation=target.runtime_generation,
+        )
+        assert local_state is not None
+        focus_scope, modal_active, ime_composing = deliveries[0]
+        assert local_state.focus_scope is focus_scope
+        tab_projection = window._command_router._projection.tab_projection(target)
+        assert tab_projection is not None
+        assert tab_projection.interaction.modal_active is modal_active
+        assert tab_projection.interaction.ime_composing is ime_composing
+        for key, command_id in window._action_commands.items():
+            action = window._actions[key]
+            state = command_state.state_for(command_id)
+            assert action.isVisible() is state.visible
+            assert action.isEnabled() is state.enabled
+            assert action.isChecked() is bool(state.checked)
+
+    switch_and_assert(tab_b.tab_id, runtime_b)
+    switch_and_assert(tab_a.tab_id, runtime_a)
+    switch_and_assert(tab_b.tab_id, runtime_b)
+    _dispose_window(window, app)
+    deliveries_after_teardown = len(deliveries)
     for _ in range(3):
         app.processEvents()
-
-    assert len(deliveries) == 1
-    workspace_state = window.workspace.observe()
-    command_state = window._command_router.snapshot()
-    target = command_state.current_target
-    assert workspace_state.current_tab_id == tab_b.tab_id
-    assert window.tab_widget.currentWidget() is runtime_b.page
-    assert target is not None and target.tab_id == tab_b.tab_id
-    local_state = window._command_router.snapshot_for(
-        tab_id=target.tab_id,
-        session_id=target.session_id,
-        runtime_id=target.runtime_id,
-        runtime_generation=target.runtime_generation,
-    )
-    assert local_state is not None
-    focus_scope, modal_active, ime_composing = deliveries[0]
-    assert local_state.focus_scope is focus_scope
-    tab_projection = window._command_router._projection.tab_projection(target)
-    assert tab_projection is not None
-    assert tab_projection.interaction.modal_active is modal_active
-    assert tab_projection.interaction.ime_composing is ime_composing
-    for key, command_id in window._action_commands.items():
-        action = window._actions[key]
-        state = command_state.state_for(command_id)
-        assert action.isVisible() is state.visible
-        assert action.isEnabled() is state.enabled
-        assert action.isChecked() is bool(state.checked)
-    _dispose_window(window, app)
+    assert len(deliveries) == deliveries_after_teardown
+    assert not observer._delivery_pending
+    assert not observer._delivery_running
+    assert not observer._successor_requested
 
 
 def test_workspace_window_composes_one_exact_preview_runtime_per_tab(
@@ -4495,6 +5046,8 @@ def test_timeline_pointer_trim_release_geometry_is_speed_independent(
     tab = window.workspace.observe().tabs[0]
     runtime = window._tabs_by_id[tab.tab_id]
     view = runtime.view
+    view.reset_zoom()
+    app.processEvents()
     viewport = view.viewport()
     scene = view.timeline_scene
     session = window.workspace.get_project_session(
@@ -4698,6 +5251,8 @@ def test_timeline_pointer_trim_stops_at_last_legal_boundary(
     tab = window.workspace.observe().tabs[0]
     runtime = window._tabs_by_id[tab.tab_id]
     view = runtime.view
+    view.reset_zoom()
+    app.processEvents()
     viewport = view.viewport()
     scene = view.timeline_scene
     session = window.workspace.get_project_session(
@@ -4838,6 +5393,8 @@ def test_timeline_pointer_trim_stays_fixed_at_current_minimum_boundary(
     tab = window.workspace.observe().tabs[0]
     runtime = window._tabs_by_id[tab.tab_id]
     view = runtime.view
+    view.reset_zoom()
+    app.processEvents()
     viewport = view.viewport()
     scene = view.timeline_scene
     session = window.workspace.get_project_session(
@@ -4944,6 +5501,8 @@ def test_timeline_body_move_stops_at_same_track_collision_bounds(
     tab = window.workspace.observe().tabs[0]
     runtime = window._tabs_by_id[tab.tab_id]
     view = runtime.view
+    view.reset_zoom()
+    app.processEvents()
     viewport = view.viewport()
     scene = view.timeline_scene
     session = window.workspace.get_project_session(
@@ -5030,6 +5589,8 @@ def test_timeline_body_move_outside_bound_recovers_on_return() -> None:
     tab = window.workspace.observe().tabs[0]
     runtime = window._tabs_by_id[tab.tab_id]
     view = runtime.view
+    view.reset_zoom()
+    app.processEvents()
     viewport = view.viewport()
     scene = view.timeline_scene
     session = window.workspace.get_project_session(
@@ -5414,6 +5975,7 @@ def test_timeline_drag_overlay_tab_switch_and_close_revoke_without_mutation(
     assert scene_a.handle_mouse_press(point_a)
     assert scene_a.handle_mouse_move(QPointF(point_a.x() + 24, point_a.y()))
     assert QWidget.mouseGrabber() is viewport_a
+    app.processEvents()
     assert window.close_current()
     _wait_until(lambda: tab_a.tab_id not in window._tabs_by_id)
     assert runtime_a.render_owner.envelope is None
