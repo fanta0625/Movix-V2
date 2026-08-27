@@ -2,7 +2,7 @@
 
 ## 1. 文档状态与设计门
 
-- `008F = VERIFIED`、`008FR1 = VERIFIED`、`008FR2 = VERIFIED`，且`008G = VERIFIED`（2026-08-27）：008F整屏复审及累计自动门已通过。正式Windows累计GUI smoke继续`DEFERRED`；当前集成仍未完成，不得合并或发布。
+- `008F = VERIFIED`、`008FR1 = VERIFIED`、`008FR2 = VERIFIED`、`008G = VERIFIED`，且`008G3 = VERIFIED`（2026-08-27）：008F整屏复审、累计自动门及当前正式Windows累计GUI清单均已通过。用户确认发布清单全部通过；未登记截图、重复次数、实际DPI或逐尺寸日志。当前集成仍未完成，不得合并或发布。
 
 - Foundation 既有设计状态：Accepted
 - Desktop Workspace Redesign 正式接受登记：`REVIEW-DESIGN-DESKTOP-WORKSPACE-REDESIGN-006B = Accepted`。本登记只接受第 20 节的设计边界，不表示 splitter、布局偏好、动效或 linked A/V 视觉已经实现。
@@ -12,10 +12,10 @@
 - linked A/V 单卡重开正式接受登记：`REVIEW-DESIGN-TIMELINE-LINKED-AV-SINGLE-CARD-REOPEN-006S = Accepted`（2026-08-25）。该登记复验006R，并以第20.6、20.6a、20.6b、20.7及20.9节的单lane、单card投影替代006B/006L的双member可见路线；底层两个Clip/Track与既有原子编辑owner不变。
 - linked A/V 单卡契约修复正式接受登记：`REPAIR-DESIGN-TIMELINE-LINKED-AV-SINGLE-CARD-006S1 = Accepted`（2026-08-25）。该登记显式重开`TE-REQ-026`–`028`，以整卡selection、固定Video pointer primary、link-derived Audio companion及binding-independent结构投影修复006S内部冲突；详见第20.6、20.7及20.10节。
 - linked A/V 参考视觉返修状态：`REPAIR-DESIGN-TIMELINE-LINKED-AV-REFERENCE-VISUALS-008A = Accepted`（2026-08-26；状态返修`REPAIR-DESIGN-TIMELINE-LINKED-AV-REFERENCE-VISUALS-STATUS-008A1 = VERIFIED`）。008A的视觉决定保持不变；008A1状态返修已验证。该登记显式`REOPEN REVIEW-DESIGN-TIMELINE-LINKED-AV-HANDLES-WAVEFORM-006L`，并把第20.6a的视觉authority收口为14 logical-px全卡高edge hit lane与居中的4 x 30 logical-px grip；006L的10 logical-px lane、2px rail与4px短帽仅保留为被`SUPERSEDE`的历史，不再是当前规则。真实filmstrip/waveform、decoder/cache与媒体owner边界不变，006MR1R的编辑语义与无障碍`DEFERRED`边界不变。
-- linked A/V 参考卡视觉实现状态：`IMPL-TIMELINE-LINKED-AV-REFERENCE-CARD-VISUALS-008B = VERIFIED`。当前源码与已登记测试已证明008A的单卡、14 logical-px全卡高edge hit lane、居中4 x 30 logical-px grip及状态矩阵已接入当前诚实placeholder；真实filmstrip/waveform、decoder/cache、完整正式`movix` GUI矩阵与无障碍继续`DEFERRED`。该实现不新增pair resource state、第二resource feed、公共API、Project/schema或媒体owner。
-- 主界面参考视觉设计正式接受登记：`DESIGN-DESKTOP-WORKSPACE-REFERENCE-VISUALS-008C = Accepted`；`REVIEW-DESIGN-DESKTOP-WORKSPACE-REFERENCE-VISUALS-008C1 = Accepted`（2026-08-26）；`REPAIR-DESIGN-DESKTOP-WORKSPACE-VISUAL-FREEDOM-008C2 = Accepted`（2026-08-27）。参考稿映射到当前真实Project tabs、Program Monitor、Settings/Export Dock、Timeline、StatusBar与静态AI reserved shell；保留`[Movix][菜单]`Compact Menu，不恢复QMenuBar或Main global toolbar。Media/Effects/Transitions、Source Monitor、AI聊天及未实现工具/状态仍不物化；008C2允许在唯一Qt Theme owner内演进private semantic tokens并跨真实Workspace区域调整presentation。`008B`继续为`VERIFIED`且用户结果不变；`008D`、`008E`、`008E1`与`REPAIR-IMPL-DESKTOP-EXPORT-DOCK-RETURN-008E2`保持`VERIFIED`局部检查点，不写成`Accepted`或完整Desktop UI/Product完成。当前固定Dark正式`movix`人工复验已由用户确认通过，本登记不新增截图路径、测试重复次数或Light证据。008E2收口Export标题的icon-only返回控件复用既有`EXPORT_OPEN_PANEL` QAction/Router，返回Program Settings不取消active Export；Export期间AI处于临时rail且AI toggle为disabled，返回后恢复现有可操作规则。`008F`、`008FR1`、`008FR2`与`008G`均为`VERIFIED`，整屏复审与累计自动门已完成；当前没有新的Desktop UI实现门。正式GUI矩阵保持`DEFERRED`，`007E`、`008B`及`008D–008F`累计Windows GUI矩阵继续`DEFERRED`。
-- `CLOSEOUT-DESKTOP-WORKSPACE-CHROME-VISUALS-008D2 = VERIFIED`（2026-08-26）：008D实现与Windows人工验证已完成其登记范围；四文件闭集、`63 passed、0 skipped` Chrome/theme聚焦门、Workspace/Qt Application Entry自动证据及正式`movix`固定Dark runtime的尺寸验证详见第20.12.3节。本登记不接受Product场景、完整Desktop UI或累计Windows GUI矩阵，不登记截图路径。
-- Settings 常驻与统一 pointer hard-stop 正式接受登记：`REVIEW-DESIGN-DESKTOP-SETTINGS-NO-AUTO-COLLAPSE-007F = Accepted`（2026-08-25）。本登记替换 1280/1024 Dock 自动隐藏规则，接受 `>=1024` logical px 的 Dock visible-by-default、Program/Dock/AI 最小边界及统一 pointer hard-stop；Workspace splitter hard-stop与Settings常驻已由`007G`实施并经`007G1`复审，二者均为`VERIFIED`；`REPAIR-IMPL-DESKTOP-AI-SPLITTER-ADJACENT-BOUNDARY-007G2 = VERIFIED`只修复当前AI splitter相邻Dock边界，007G与007G1仍为`VERIFIED`而非`Accepted`；`007H`当前同轨水平 body move hard-stop也已`VERIFIED`，006MR1R trim hard-stop保持已接受事实。`REPAIR-DESIGN-TIMELINE-BODY-MOVE-HARD-STOP-SCOPE-007H0 = Accepted`拥有007H的既有范围，详见第20.11.3a节；`007E1`只完成原失败点的针对性正式入口人工复验，完整`007E` Windows GUI矩阵仍为`DEFERRED`，仅在恢复可交互 Windows GUI环境后重开。
+- linked A/V 参考卡视觉实现状态：`IMPL-TIMELINE-LINKED-AV-REFERENCE-CARD-VISUALS-008B = VERIFIED`。当前源码与已登记测试已证明008A的单卡、14 logical-px全卡高edge hit lane、居中4 x 30 logical-px grip及状态矩阵已接入当前诚实placeholder；`REPAIR-IMPL-TIMELINE-ADJACENT-SEAM-HANDLE-DISAMBIGUATION-008H = VERIFIED`已修复相邻Clip接缝命中并完成人工复验；当前正式`movix` GUI范围已由`008G3 = VERIFIED`覆盖。真实filmstrip/waveform、decoder/cache与无障碍继续`DEFERRED`。该实现不新增pair resource state、第二resource feed、公共API、Project/schema或媒体owner。
+- 主界面参考视觉设计正式接受登记：`DESIGN-DESKTOP-WORKSPACE-REFERENCE-VISUALS-008C = Accepted`；`REVIEW-DESIGN-DESKTOP-WORKSPACE-REFERENCE-VISUALS-008C1 = Accepted`（2026-08-26）；`REPAIR-DESIGN-DESKTOP-WORKSPACE-VISUAL-FREEDOM-008C2 = Accepted`（2026-08-27）。参考稿映射到当前真实Project tabs、Program Monitor、Settings/Export Dock、Timeline、StatusBar与静态AI reserved shell；保留`[Movix][菜单]`Compact Menu，不恢复QMenuBar或Main global toolbar。Media/Effects/Transitions、Source Monitor、AI聊天及未实现工具/状态仍不物化；008C2允许在唯一Qt Theme owner内演进private semantic tokens并跨真实Workspace区域调整presentation。`008B`继续为`VERIFIED`且用户结果不变；`008D`、`008E`、`008E1`与`REPAIR-IMPL-DESKTOP-EXPORT-DOCK-RETURN-008E2`保持`VERIFIED`局部检查点，不写成`Accepted`或完整Desktop UI/Product完成。当前固定Dark正式`movix`人工复验已由用户确认通过，本登记不新增截图路径、测试重复次数或Light证据。008E2收口Export标题的icon-only返回控件复用既有`EXPORT_OPEN_PANEL` QAction/Router，返回Program Settings不取消active Export；Export期间AI处于临时rail且AI toggle为disabled，返回后恢复现有可操作规则。`008F`、`008FR1`、`008FR2`、`008G`与`008G3`均为`VERIFIED`，整屏复审、累计自动门与当前`007E`、`008B`、`008D–008F`累计正式Windows GUI门已完成；当前没有新的Desktop UI实现门。无障碍、真实媒体能力和完整Product仍未完成。
+- `CLOSEOUT-DESKTOP-WORKSPACE-CHROME-VISUALS-008D2 = VERIFIED`（2026-08-26）：008D实现与Windows人工验证已完成其登记范围；四文件闭集、`63 passed、0 skipped` Chrome/theme聚焦门、Workspace/Qt Application Entry自动证据及正式`movix`固定Dark runtime的尺寸验证详见第20.12.3节。本登记不接受Product场景或完整Desktop UI；当前累计Windows GUI范围另由`008G3 = VERIFIED`关闭，不登记截图路径。
+- Settings 常驻与统一 pointer hard-stop 正式接受登记：`REVIEW-DESIGN-DESKTOP-SETTINGS-NO-AUTO-COLLAPSE-007F = Accepted`（2026-08-25）。本登记替换 1280/1024 Dock 自动隐藏规则，接受 `>=1024` logical px 的 Dock visible-by-default、Program/Dock/AI 最小边界及统一 pointer hard-stop；Workspace splitter hard-stop与Settings常驻已由`007G`实施并经`007G1`复审，二者均为`VERIFIED`；`REPAIR-IMPL-DESKTOP-AI-SPLITTER-ADJACENT-BOUNDARY-007G2 = VERIFIED`只修复当前AI splitter相邻Dock边界，007G与007G1仍为`VERIFIED`而非`Accepted`；`007H`当前同轨水平 body move hard-stop也已`VERIFIED`，006MR1R trim hard-stop保持已接受事实。`REPAIR-DESIGN-TIMELINE-BODY-MOVE-HARD-STOP-SCOPE-007H0 = Accepted`拥有007H的既有范围，详见第20.11.3a节；完整`007E` Windows GUI矩阵现由`008G3 = VERIFIED`累计人工门关闭。
 - 本次标题栏布局返修设计状态：**Accepted**；战略审核：`REPAIR-DESIGN-DESKTOP-CHROME-COMPACT-MENU-LAYOUT-001B = Accepted`
 - `IMPL-DESKTOP-CHROME-COMPACT-MENU-CUTOVER-002A = Accepted`：`[Movix][菜单]` 已接入共享 Window Chrome，Product/System Menu 已分离，Export QAction identity 保持，QMenuBar 与 Main global toolbar 已移除；`Alt+M`、`Alt+Space`、标题栏非交互区域右键、modal/fullscreen guards 与 focus restoration 测试已覆盖。定向 `148 passed`、战略复跑六个相关 UI 文件 `182 passed`、全仓 `2122 passed, 1 skipped`，PySide6/Qt `6.11.1`，唯一 skip 为 Windows `WinError 1314` symlink 权限，用户已确认 Windows 人工测试通过。
 - 审核：`REVIEW-DESIGN-DESKTOP-UI-FOUNDATION-001B = Accepted`
@@ -888,8 +888,8 @@ Product/owner/command/Contract 与实现门完成前保持未物化。
 | `IMPL-DESKTOP-WORKSPACE-VISUAL-A11Y-006C3` | 原批次尚未按`006N`正式重收口；后续只能另行接受为普通视觉/pointer批。splitter focus/accessible separator、keyboard resize/collapse和无障碍测试为`DEFERRED`。 | 当前工作树的无障碍专属代码/测试不作为完成证据；重收口前不得接受006C3实现 | 待重收口后只做普通视觉/pointer smoke；keyboard、无障碍DPI/字体和NVDA路径为`DEFERRED` |
 | `IMPL-TIMELINE-LINKED-AV-HANDLES-006M` | 006M/006MR只保留已验证的pointer生命周期与hard-stop事实；其双member painting与分轨hit oracle已由006S替代，不得继续补丁式扩展。keyboard focus、keyboard trim mode、accessible action/text和相关测试为`DEFERRED`。 | 历史两轨可见结果随后由006T原子删除并替换；当前006T状态见下方`VERIFIED`登记 | 无独立GUI门；历史上并入006T单卡smoke |
 | `IMPL-TIMELINE-LINKED-AV-VISUAL-006C4` | `SUPERSEDED BY IMPL-TIMELINE-LINKED-AV-SINGLE-CARD-PROJECTION-006T`（历史已完成替换）；不得按旧pair painting或非相邻cue继续实施。 | 不适用 | 不适用 |
-| `IMPL-TIMELINE-LINKED-AV-SINGLE-CARD-PROJECTION-006T`（历史实施任务，`VERIFIED`） | 已原子替换两轨可见路线，并把既有typed编辑拒绝经private app result/Qt composition转发到单卡；实现文件与聚焦测试范围沿用本行原登记。 | 底层两identity/Track保持；单卡/单hit surface；整卡普通/修饰键选择；旧member/pair selection oracle已迁移；companion-only Audio Track省略；独立音频Track显示且linked audio不重复；Video pointer primary；unbound/binding_mismatch/mixed仍为单卡V/A per-Clip leaf；companion拒绝以既有typed code单卡反馈；unlink/Undo；body/handles move/trim/split/delete/hard-stop；旧路线与假媒体/raw hex扫描已登记 | 现有源码与测试证明该实现；完整正式`movix`单卡GUI矩阵仍为`DEFERRED`，不扩写为`Accepted`或完整GUI完成 |
-| `VERIFY-DESKTOP-WORKSPACE-REDESIGN-006C5` | 历史006T回流后不改生产文件；只运行聚焦/相关UI、全量pytest、旧路线和范围扫描 | 全量pytest、`git diff --check`、public API/依赖/第二owner/Project persistence及双可见路线删除扫描 | 正式`movix`在1920x1080、1280x720、1024x680的普通工作流smoke；无障碍DPI/字体与其他无障碍验收为`DEFERRED`；完整单卡GUI矩阵当前仍`DEFERRED` |
+| `IMPL-TIMELINE-LINKED-AV-SINGLE-CARD-PROJECTION-006T`（历史实施任务，`VERIFIED`） | 已原子替换两轨可见路线，并把既有typed编辑拒绝经private app result/Qt composition转发到单卡；实现文件与聚焦测试范围沿用本行原登记。 | 底层两identity/Track保持；单卡/单hit surface；整卡普通/修饰键选择；旧member/pair selection oracle已迁移；companion-only Audio Track省略；独立音频Track显示且linked audio不重复；Video pointer primary；unbound/binding_mismatch/mixed仍为单卡V/A per-Clip leaf；companion拒绝以既有typed code单卡反馈；unlink/Undo；body/handles move/trim/split/delete/hard-stop；旧路线与假媒体/raw hex扫描已登记 | 现有源码与测试证明该实现；当前正式`movix`单卡GUI范围已由`008G3 = VERIFIED`覆盖，不扩写为`Accepted`或完整Timeline Product完成；005B全资源状态矩阵与无障碍仍为`DEFERRED` |
+| `VERIFY-DESKTOP-WORKSPACE-REDESIGN-006C5` | 历史006T回流后不改生产文件；只运行聚焦/相关UI、全量pytest、旧路线和范围扫描 | 全量pytest、`git diff --check`、public API/依赖/第二owner/Project persistence及双可见路线删除扫描 | 当前Workspace与006T正式GUI范围已由`008G3 = VERIFIED`覆盖；005B全资源状态矩阵、无障碍DPI/字体与其他无障碍验收仍为`DEFERRED` |
 
 本决定不需要新 ADR：它消费而不改变 ADR-0005 的 Spectrum/Fluent authority，也不改变 ADR-0007 的
 QML/leaf 边界。若后续实现必须新增 Product command/owner、Project 持久化、QML 主壳、第二 Theme owner、
@@ -981,14 +981,14 @@ shell 与 v2 codec 实现）和 007E（Windows GUI 验证）在本设计登记�
 - `VERIFIED`：`007D`与`007D1`已收口 AI reserved shell 与 v2 layout preference codec 的当前
   实现；它们仍只证明私有 UI 路径，不物化真实 AI workflow、AI command、输入、发送、消息、任务、provider、网络
   或 Project 状态。
-- `DEFERRED`：完整`007E` Windows GUI矩阵仍须在正式`movix`入口完成；当前不可用的交互式 Windows GUI
-  环境恢复后才重开。自动测试与`007E1`的针对性正式入口人工复验不替代该完整矩阵。
+- `VERIFIED`：`VERIFY-DESKTOP-WORKSPACE-CUMULATIVE-WINDOWS-GUI-008G3`已在恢复的Windows环境中由用户
+  确认正式`movix`累计清单全部通过，关闭当前完整`007E`矩阵；不登记截图、重复次数、实际DPI或逐尺寸日志。
 - `FRONTIER`：真实 AI workflow 继续独立于上述 UI 路径，不因`007D`/`007D1`、007CR、007G、007G1、007H或007E1
   获得完成声明。
 
 该段登记保留历史发布顺序：007D 后继续累计 007E，007F接受后的历史实施顺序为
-`007G -> 007H -> 007E`。当前`007G`、`007G1`、`007H`及`007E1`均为`VERIFIED`；完整`007E`
-Windows GUI矩阵是当前唯一`DEFERRED`人工门，且不表示完整 Workspace、Desktop UI、Product、可合并或可发布。
+`007G -> 007H -> 007E`。当前`007G`、`007G1`、`007H`、`007E1`及`008G3`均为`VERIFIED`；
+007E累计人工门已关闭，但仍不表示完整 Workspace、Desktop UI、Product、可合并或可发布。
 
 ### 20.9 `REVIEW-DESIGN-TIMELINE-LINKED-AV-SINGLE-CARD-REOPEN-006S = Accepted`
 
@@ -1014,8 +1014,8 @@ Windows GUI矩阵是当前唯一`DEFERRED`人工门，且不表示完整 Workspa
 | 隐私 | render leaf不取得path、bytes、raw exception或correlation；HTML只作视觉参考，不复制假媒体、raw hex或第二样式owner。 |
 
 `DEFERRED`：真实filmstrip/waveform/decoder/cache、keyboard/accessibility、Qt Quick cutover及完整Timeline Product
-仍不在006S范围。历史下一安全动作曾是006T原子替换；该历史任务现已回流为`VERIFIED`，完整正式`movix`
-单卡GUI矩阵仍为`DEFERRED`。
+仍不在006S范围。历史下一安全动作曾是006T原子替换；该历史任务现已回流为`VERIFIED`，当前正式`movix`
+单卡GUI范围已由`008G3 = VERIFIED`覆盖。
 
 ### 20.10 `REPAIR-DESIGN-TIMELINE-LINKED-AV-SINGLE-CARD-006S1 = Accepted`
 
@@ -1037,7 +1037,7 @@ Windows GUI矩阵是当前唯一`DEFERRED`人工门，且不表示完整 Workspa
 
 本修复不接受当时的双可见实现，也不新增代码、测试、ADR、Contract、schema、公共API、QML、媒体派生实现或无障碍
 范围。006T曾按本节重新发布，现已登记为`VERIFIED`；当时在单卡实现原子替换、自动门与正式GUI门通过前，changeset
-不得提交、合并或发布。完整正式GUI矩阵仍未完成。
+不得提交、合并或发布。当前正式GUI范围随后已由`008G3 = VERIFIED`覆盖。
 
 ### 20.10a `IMPL-TIMELINE-LINKED-AV-SINGLE-CARD-PROJECTION-006T = VERIFIED`（历史实现状态）
 
@@ -1062,11 +1062,11 @@ Windows GUI矩阵是当前唯一`DEFERRED`人工门，且不表示完整 Workspa
 | 降级 | 当前只消费per-Clip诚实placeholder；该`VERIFIED`实现未由006T伪造真实filmstrip/waveform/decoder/cache。 | 真实媒体能力与缓存继续由未来`movix.media` owner负责。 |
 | 隐私 | Scene/render leaf只消费opaque key与已投影leaf值。 | 不取得媒体path、PCM、decoder、cache、Project真相或raw exception。 |
 
-完整正式`movix`单卡GUI矩阵（窗口尺寸、窄卡、DPI、focus、release、视觉状态与无traceback）保持
-`DEFERRED`；无障碍keyboard/focus/action/text与完整Product也保持`DEFERRED`。006MR1R与007H的hard-stop、取消、
+当前正式`movix`单卡GUI范围（窗口尺寸、窄卡、focus、release、视觉状态与无traceback）已由
+`008G3 = VERIFIED`覆盖；本登记不补造实际DPI、逐尺寸日志、截图或重复次数。无障碍keyboard/focus/action/text与完整Product仍保持`DEFERRED`。006MR1R与007H的hard-stop、取消、
 stale、一次提交、Project/history/dirty/revision边界不因本登记改变。
 
-### 20.10b `IMPL-TIMELINE-LINKED-AV-REFERENCE-CARD-VISUALS-008B = VERIFIED`（实现状态；正式GUI矩阵`DEFERRED`）
+### 20.10b `IMPL-TIMELINE-LINKED-AV-REFERENCE-CARD-VISUALS-008B = VERIFIED`（实现与当前正式GUI范围均已验证）
 
 当前源码与已登记测试已证明008B实现了当前诚实per-Clip placeholder上的局部视觉接线：一张linked A/V composite
 card、唯一body/start/end handles、14 logical-px全卡高edge hit lane、每端居中的`4 x 30` logical-px grip，以及008A已锁定的
@@ -1074,10 +1074,11 @@ normal/card hover/edge hover/pressed/selected/active-trim视觉状态。窄卡�
 指示器按logical px稳定且不随zoom缩放；这些视觉决定不在008B重开。
 
 008B不实现或伪造真实filmstrip、waveform、decoder或cache；不画随机/静态装饰波形，不借用Preview decoder，不新增
-pair resource state、第二resource feed、公共API、Project/schema、媒体owner或无障碍入口。真实媒体artifact、完整
-正式`movix`GUI矩阵和无障碍继续`DEFERRED`；006MR1R与007H的hard-stop、取消、stale、一次提交、
-Project/history/dirty/revision边界继续不变。本轮不重复实施008B；本轮只进行主界面参考视觉设计收口，不运行GUI
-smoke。008B的正式`movix`GUI矩阵仍须在Windows GUI恢复后随累计矩阵人工验证。
+pair resource state、第二resource feed、公共API、Project/schema、媒体owner或无障碍入口。真实媒体artifact继续
+`DEFERRED`；当前正式`movix`GUI范围已由`008G3 = VERIFIED`累计人工门覆盖；无障碍继续`DEFERRED`。006MR1R与007H的hard-stop、
+取消、stale、一次提交、Project/history/dirty/revision边界继续不变。`008H = VERIFIED`只修复同轨两个不同Clip
+共享接缝时的拉手消歧：左侧命中左Clip end、右侧命中右Clip start，中心沿用最后已证明进入侧，无证据时不猜测，
+press后冻结目标；selection不参与判定。用户已完成正式入口人工复验。
 
 ### 20.11 `REVIEW-DESIGN-DESKTOP-SETTINGS-NO-AUTO-COLLAPSE-007F = Accepted`
 
@@ -1165,8 +1166,9 @@ UI 只能消费真实 owner 给出的边界，不复制 Project、collision、so
 - `VERIFIED`：`007E1`已完成原失败点的针对性正式入口人工复验；自动证据为聚焦`9 passed`、
   `test_qt_workspace_window.py`的`159 passed、22 warnings`、`test_qt_application_entry.py`的`24 passed`与
   `test_workspace_commands.py`的`86 passed`，PySide6实际执行且无skip，`compileall`与`git diff --check`均通过。
-- `DEFERRED`：完整007E Windows GUI矩阵继续保持`DEFERRED`，仅在恢复可交互 Windows GUI环境后重开；007F、
-  007G、007G1、007H及007E1均不等同完整GUI、自动测试、完整Workspace Redesign、完整Desktop UI或Product完成。
+- `VERIFIED`：`VERIFY-DESKTOP-WORKSPACE-CUMULATIVE-WINDOWS-GUI-008G3`已由用户确认正式`movix`累计清单
+  全部通过，关闭当前完整007E Windows GUI矩阵；007F、007G、007G1、007H、007E1及008G3仍不等同
+  完整Workspace Redesign、完整Desktop UI或Product完成。
 - `CONFLICT`：本轮未发现 Product、Accepted Architecture、ADR、Contract 与上述接受结果的真实来源冲突。
   若未来扩大007H范围而需要公共API、Project/schema、第二layout owner、第二Timeline编辑路线、手写window resize
   fallback，或加入跨轨target/track-lock enforcement，必须停止并回到战略门。
@@ -1219,15 +1221,16 @@ UI路径，不物化真实 AI workflow；真实 AI workflow 继续为`FRONTIER`�
 `test_qt_application_entry.py`为`24 passed`、`test_workspace_commands.py`为`86 passed`；PySide6实际执行且无skip，
 `compileall`与`git diff --check`均通过。用户已通过007E1原失败点的针对性正式入口人工复验。
 
-完整`007E` Windows GUI矩阵继续`DEFERRED`，仅在恢复可交互 Windows GUI环境后重开。届时仍使用正式`movix`
-入口检查 `1920/1280/1024` Dock/Settings 常驻、AI rail、manual collapse、Workspace splitter hard-stop、Timeline
-body move/trim hard-stop、Export 页面切换、cancel/stale/close 和无 traceback；offscreen、unit、example 或007E1
-均不能替代该完整人工证据。
+`VERIFY-DESKTOP-WORKSPACE-CUMULATIVE-WINDOWS-GUI-008G3 = VERIFIED`已使用正式`movix`入口由用户确认
+发布清单全部通过，覆盖`1920/1280/1024` Dock/Settings 常驻、AI rail、manual collapse、Workspace splitter
+hard-stop、Timeline body move/trim hard-stop、Export页面切换、cancel/stale/close和无traceback的当前范围。
+本登记不新增截图、重复次数、实际DPI或逐尺寸日志；offscreen、unit、example或007E1仍不能单独替代该证据。
 
 本设计不需要新 ADR：它收口既有 Product、Workspace UI Foundation、ADR-0005 的视觉/窗口 authority、
 现有 private layout preference 与 Project/editing owner，不改变公开 API、Project/schema、第三方依赖或
-模块依赖边。007F保持`Accepted`；`007D`、`007D1`、`007G`、`007G1`、`007H`与`007E1`的`VERIFIED`均不关闭
-完整007E、完整Workspace、完整Desktop UI、完整Product或最终战略复审。当前集成仍未完成，不得合并或发布。
+模块依赖边。007F保持`Accepted`；`007D`、`007D1`、`007G`、`007G1`、`007H`、`007E1`与`008G3`的
+`VERIFIED`关闭当前007E累计人工门，但不关闭完整Workspace、完整Desktop UI、完整Product或最终战略复审。
+当前集成仍未完成，不得合并或发布。
 
 ### 20.12 `DESIGN-DESKTOP-WORKSPACE-REFERENCE-VISUALS-008C = Accepted`
 
@@ -1361,12 +1364,12 @@ owner、schema 或产品路径的授权。
      预期延期项和剩余 consumer 清单。任何未登记失败、范围外 diff、fallback、双 owner 或为追求全绿
      扩大产品范围时标记`CONFLICT`并停止。
 
-#### 20.12.4 Windows 恢复后的累计正式 GUI smoke
+#### 20.12.4 `VERIFY-DESKTOP-WORKSPACE-CUMULATIVE-WINDOWS-GUI-008G3 = VERIFIED`
 
-当前正式 GUI 矩阵保持`DEFERRED`。Windows GUI 恢复后，只能使用正式入口 `movix` 或
-`movix PATH_TO_PROJECT` 进行累计人工验收；offscreen、unit、example、artifact 或008G自动门不能
-替代该证据。矩阵至少覆盖现有 `1920`、`1280`、`1024` logical-px 档及`1024 x 680`最小窗口和既有
-100%–200% DPI范围，逐项执行：
+Windows GUI恢复后，用户已通过正式入口`movix`或`movix PATH_TO_PROJECT`确认发布的累计人工清单全部
+通过；offscreen、unit、example、artifact或008G自动门未被用来替代该证据。发布矩阵覆盖现有
+`1920`、`1280`、`1024` logical-px档、`1024 x 680`最小窗口及既有`100%–200%`普通桌面DPI范围；
+本登记不补造每次运行的实际DPI、逐尺寸日志、截图或重复次数：
 
 - 007E既有 Workspace splitter、Settings 常驻、AI rail、manual collapse、Timeline body move/trim、
   Export、cancel/stale/close 与无 traceback。
@@ -1378,5 +1381,7 @@ owner、schema 或产品路径的授权。
   没有 Media/Source/AI 聊天、消息、输入、在线状态或未实现按钮物化。
 - 008F整屏层级、比例、密度、排版、真实状态与Timeline编辑工作面；确认008B卡片与命中语义没有回归。
 
-每一项同时检查正常、失败/不可用、取消/关闭、降级与隐私边界，以及控制台无 traceback；人工矩阵
-通过前不得把008C写成代码实现完成或正式GUI完成，也不得把完整 Workspace 或完整 Desktop UI 写成完成；不得合并或发布。
+每一项同时检查正常、失败/不可用、取消/关闭、降级与隐私边界，以及控制台无traceback。该矩阵现为
+`VERIFIED`，关闭当前`007E`、`008B`及`008D–008F`正式GUI范围，但不把008C、完整Workspace、完整
+Desktop UI或完整Product写成完成，也不关闭真实filmstrip/waveform/decoder/cache、跨轨target/track-lock、
+无障碍、真实AI workflow、Media/Source、独立音频产品smoke、Linux或发布门；当前集成仍不得合并或发布。

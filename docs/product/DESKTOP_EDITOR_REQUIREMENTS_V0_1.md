@@ -129,7 +129,7 @@ Requirement、OPEN 决定、Product 场景或验收数量。
 | `NAV-003` | 主窗口清楚呈现 Project tabs、Program monitoring 与 Timeline 的工作区关系。 | 以全部当前真实区域的整屏构图为验收对象，可以重组其视觉比例、层级、排版和表现组件；参考稿左侧 Media/Effects/Transitions 区域及 Source Monitor 不在本批物化。 |
 | `WS-001` | Workspace 按任务组织，Settings/Export 继续由同一 Secondary Tool Dock 承载。 | 可以跨真实 Workspace 区域统一 surface hierarchy、标题、密度、间距、图标、分隔和视觉反馈；不创建第二 Dock、第二 layout owner 或新的工作流。 |
 | `VIS-002` | Light/Dark 下文字、控件、选择、离线与警告状态可读。 | 参考稿颜色映射到唯一 Theme owner；允许在该 owner 内增加或调整 private semantic tokens，但不复制 HTML 原始色值、不使用逐控件 raw color或建立第二套主题。静态 AI reserved shell 继续使用诚实不可用状态。 |
-| `VIS-003` | 当前支持的 `1024 x 680` 及更大桌面窗口保持主路径可用，次要内容可滚动。 | Program、Dock、AI rail、Timeline 与 splitter 的Accepted minimum仍是硬边界；边界以上的比例、留白和视觉构图可以调整。正式 GUI 矩阵继续`DEFERRED`。 |
+| `VIS-003` | 当前支持的 `1024 x 680` 及更大桌面窗口保持主路径可用，次要内容可滚动。 | Program、Dock、AI rail、Timeline 与 splitter 的Accepted minimum仍是硬边界；边界以上的比例、留白和视觉构图可以调整。当前累计正式GUI范围已由`008G3 = VERIFIED`覆盖。 |
 
 `[Movix][菜单]` Compact Menu 继续是当前菜单入口；本登记不恢复`QMenuBar`或 Main global
 toolbar。HTML 中的 AI 聊天、消息、输入、在线状态、快捷操作、未实现工具按钮和静态媒体内容
@@ -151,8 +151,9 @@ owner, minimum-size and interaction invariants remain fixed`。整屏前后图�
 selector、局部像素断言或测试通过不能单独证明UI设计完成。不存在真实能力的参考区域仍须省略，但剩余
 真实区域必须重新构图，不得机械保留空洞或以“当前组件结构”阻止合理的视觉设计。
 
-`008F`、`008FR1`、`008FR2`与`008G`均为`VERIFIED`；原008F整屏视觉收敛与008G累计自动门已完成，当前没有新的Desktop UI实现门。`007E`、`008B`及
-`008D–008F`累计 Windows GUI 矩阵继续`DEFERRED`。本节
+`008F`、`008FR1`、`008FR2`与`008G`均为`VERIFIED`；原008F整屏视觉收敛与008G累计自动门已完成，当前没有新的Desktop UI实现门。
+`VERIFY-DESKTOP-WORKSPACE-CUMULATIVE-WINDOWS-GUI-008G3 = VERIFIED`已由用户确认发布的正式`movix`累计清单全部通过，
+关闭`007E`、`008B`及`008D–008F`的当前实现GUI范围；本登记不补造截图、重复次数、实际DPI或逐尺寸日志。本节
 不授权代码、测试、API、schema、Project 或提交。
 
 ### 2.7 `CLOSEOUT-DESKTOP-WORKSPACE-CHROME-VISUALS-008D2 = VERIFIED`
@@ -175,8 +176,8 @@ Chrome/theme聚焦门为`63 passed、0 skipped`；当前Workspace门为`170 pass
 完成证据。
 
 该登记只关闭008D实现和Windows验证状态；`008D`不等同Product场景、完整Workspace或完整Desktop UI
-完成。真实AI workflow、Media/Source能力、完整Product边界与`007E`、`008B`及`008D–008F`累计
-Windows GUI矩阵的`DEFERRED`状态不变。`008E`、`008E1`与`REPAIR-IMPL-DESKTOP-EXPORT-DOCK-RETURN-008E2`
+完成。真实AI workflow、Media/Source能力与完整Product边界仍未完成；`007E`、`008B`及`008D–008F`
+累计Windows GUI范围现由`008G3 = VERIFIED`关闭。`008E`、`008E1`与`REPAIR-IMPL-DESKTOP-EXPORT-DOCK-RETURN-008E2`
 均为`VERIFIED`；当前固定Dark正式`movix`人工复验已由用户确认通过，本登记不新增截图路径、测试重复次数
 或Light证据。008E2收口Export标题的icon-only返回控件复用既有`EXPORT_OPEN_PANEL` QAction/Router，返回
 Program Settings不取消active Export；Export期间AI处于临时rail且AI toggle为disabled，返回后恢复现有可操作规则。
@@ -329,7 +330,7 @@ Program Settings不取消active Export；Export期间AI处于临时rail且AI tog
 | CMD-004 | 仅用键盘完成关键路径 | 历史keyboard-only范围保留为未来重开材料；当前不要求Welcome到Exit的完整无鼠标主链、固定Panel聚焦或Timeline键盘等价 | P0 | DEFERRED | 当前不以鼠标断开主链、专门焦点路径或完整键盘替代作为验收门；普通命令、现有快捷键、文本/IME安全和当前标签隔离继续按各自既有要求验收 | [Commands / Keyboard / Accessibility基线](COMMANDS_KEYBOARD_ACCESSIBILITY_REQUIREMENTS_V0_1.md) | `006N = Accepted`只延期无障碍专属范围；不删除已有命令/快捷键，也不改变鼠标工作流 |
 | VIS-001 | 选择舒适主题 | 提供受控 Light/Dark，两者不改变工程、播放位置或导出状态 | P1 | LOCKED | 切换后所有当前产品区域风格一致，重启恢复规则见 SET-001 | 本矩阵 | 视觉 token 集中管理，不能成为第二份工程或状态真相 |
 | VIS-002 | 看清文字、选择和警告 | 正文、控件、选中、offline和warning在Light/Dark中保持普通视觉可读 | P0 | LOCKED | 长中英文文件名和错误状态仍可辨识，关键操作不被截断 | 本矩阵 | 非颜色合规与专门focus无障碍验收由`006N`标记为`DEFERRED` |
-| VIS-003 | 在常见 DPI 和窗口尺寸下使用 | 100%–200%普通桌面DPI与1024×680最小窗口下主路径可用，次要区域可滚动 | P0 | LOCKED | logical-pixel布局不以缩小字体换空间；Preview/Timeline保留主空间，普通按钮文本不被截断 | 本矩阵 | 无障碍字体放大与专门DPI验收由`006N`标记为`DEFERRED`；普通DPI布局仍需真实确认 |
+| VIS-003 | 在常见 DPI 和窗口尺寸下使用 | 100%–200%普通桌面DPI与1024×680最小窗口下主路径可用，次要区域可滚动 | P0 | LOCKED | logical-pixel布局不以缩小字体换空间；Preview/Timeline保留主空间，普通按钮文本不被截断 | 本矩阵 | 当前实现范围由`008G3 = VERIFIED`覆盖；无障碍字体放大与专门DPI验收由`006N`标记为`DEFERRED` |
 | VIS-004 | 第一代无障碍范围 | 历史范围保留为未来重开材料；在用户再次明确授权前，不实现或验收键盘替代、辅助技术、非颜色合规、关键控件语义、关键P0路径读屏、High Contrast 或无障碍字体/DPI 投影 | P0 | DEFERRED | 当前没有 NVDA、Narrator、High Contrast、无障碍 DPI/字体或完整键盘无鼠标路径验收；重开后才重新定义验收矩阵，仍不宣称完整认证 | [Commands / Keyboard / Accessibility基线](COMMANDS_KEYBOARD_ACCESSIBILITY_REQUIREMENTS_V0_1.md) | 不删除现有普通命令、快捷键、文本/IME 安全或鼠标工作流；唯一重开条件是用户明确要求无障碍 |
 | PERF-001 | 感到应用启动和操作及时 | 为启动、打开、导入反馈、seek 反馈、常用编辑和关闭建立可测响应目标 | P0 | LOCKED | 在建议规模工程上有明确阈值和设备基线，不以“感觉流畅”代替 | 本矩阵 | 可测响应目标已纳入；具体设备与数值见 OPEN-012 |
 | PERF-002 | 知道第一代适合多大工程 | 明确建议媒体数量、Timeline 时长、Clip 数、分辨率/帧率和存储条件，并说明超出后的行为 | P0 | LOCKED | 文档和产品提示使用同一建议规模；超限不静默损坏工程 | 本矩阵 | 建议工程规模已纳入；具体媒体数、时长和 Clip 数等见 OPEN-012 |
