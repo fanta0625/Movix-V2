@@ -396,10 +396,13 @@ def test_workspace_splitter_visual_hierarchy_and_hover_state() -> None:
     assert "border-bottom: 1px solid {{divider}};" in title
     assert "color: {{text_secondary}};" in title
 
-    timeline_view = block("QGraphicsView#movix-timeline")
-    assert "background: {{timeline_background}};" in timeline_view
-    assert "border: none;" in timeline_view
-    assert "padding: 0;" in timeline_view
+    assert "QWidget#movix-timeline-panel" in qss
+    graphics_view_selector = "Q" + "GraphicsView"
+    assert graphics_view_selector not in qss
+    assert "timeline_ruler" in qss
+    assert "timeline_grid" in qss
+    assert "video_clip" in qss
+    assert "audio_clip" in qss
 
     export_back = block("QToolButton#movix-export-back-button")
     export_back_hover = block(
@@ -1254,16 +1257,32 @@ def test_theme_does_not_change_workspace_observation() -> None:
 
 
 def test_real_timeline_and_preview_sinks_receive_tokens_without_project_change() -> None:
-    from movix.ui.qt import ReferencePreviewPanel, TimelineScene
+    from movix.ui.qt import ReferencePreviewPanel
+    from movix.ui.qt._timeline_quick_adapter import _TimelineQuickAdapter
+    from movix.ui.viewmodel._timeline_render_projection import (
+        _TimelineRenderProjectionOwner,
+    )
     from movix.ui.qt.semantic_theme import _QtSemanticThemeOwner
 
     application = _ensure_app()
-    scene = TimelineScene()
+    render_owner = _TimelineRenderProjectionOwner(
+        tab_id="tab-theme",
+        session_id="session-theme",
+        runtime_id="runtime-theme",
+        runtime_generation=0,
+    )
+    adapter = _TimelineQuickAdapter(render_owner)
     panel = ReferencePreviewPanel()
     owner = _QtSemanticThemeOwner(application=application)
-    assert owner.register_sink(scene) is True
+    application.processEvents()
+    assert owner.register_sink(adapter) is True
     assert owner.register_sink(panel) is True
-    assert scene._semantic_theme_tokens is owner.tokens
+    assert adapter._semantic_theme_tokens is owner.tokens
+    root = adapter._quick_view.rootObject()
+    assert root is not None
+    assert root.property("themeTokens")["timeline_background"] == (
+        owner.tokens.timeline_background
+    )
     assert panel._semantic_theme_tokens is owner.tokens
 
 

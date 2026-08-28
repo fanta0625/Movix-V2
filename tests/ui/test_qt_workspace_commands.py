@@ -10,7 +10,7 @@ import pytest
 
 pytest.importorskip("PySide6")
 
-from PySide6.QtCore import QEvent, QPoint, Qt
+from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
 from PySide6.QtGui import QInputMethodEvent, QKeyEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
@@ -58,6 +58,29 @@ def _app() -> QApplication:
     if application is None:
         raise AssertionError("tests/ui/conftest.py must own QApplication")
     return application
+
+
+def _select_timeline_clip(runtime, clip_id: str) -> None:
+    adapter = runtime.timeline
+    assert adapter._publish_selection(
+        (clip_id,),
+        primary_clip_id=clip_id,
+    )
+
+
+def _timeline_card_point(runtime, clip_id: str) -> QPointF:
+    envelope = runtime.render_owner.envelope
+    projection = runtime.render_owner.projection
+    assert envelope is not None and projection is not None
+    visual_key = projection._resolve_visual_key(clip_id)
+    card = next(
+        card for card in envelope.snapshot.cards if card.visual_key == visual_key
+    )
+    scale = envelope.viewport_visual.scale_x
+    return QPointF(
+        float((card.geometry.x + card.geometry.width / 2) * scale),
+        float(card.geometry.y + card.geometry.height / 2),
+    )
 
 
 def _ten_second_expected_media_baseline():
@@ -656,8 +679,8 @@ def test_timeline_local_delete_ignores_auto_repeat_and_uses_router_once(
     window = WorkspaceWindow()
     window.open_project(_compiled_path(tmp_path / "delete.movix"))
     runtime = window._current_runtime()
-    runtime.view.timeline_scene.select_clip("clip-v1-001")
-    runtime.view.setFocus()
+    _select_timeline_clip(runtime, "clip-v1-001")
+    runtime.timeline.setFocus()
     app.processEvents()
     calls = []
     dispatch = window._command_router.dispatch
@@ -675,14 +698,14 @@ def test_timeline_local_delete_ignores_auto_repeat_and_uses_router_once(
         True,
         3,
     )
-    runtime.view.keyPressEvent(repeated)
+    runtime.timeline.keyPressEvent(repeated)
     assert calls == []
     single = QKeyEvent(
         QEvent.Type.KeyPress,
         Qt.Key.Key_Delete,
         Qt.KeyboardModifier.NoModifier,
     )
-    runtime.view.keyPressEvent(single)
+    runtime.timeline.keyPressEvent(single)
     assert len(calls) == 1
     assert calls[0].command_id is CommandId.EDIT_DELETE
     assert calls[0].target.tab_id == runtime.tab_id
@@ -696,7 +719,7 @@ def test_text_focus_modal_drag_and_selection_reproject_delete_reason(
     window = WorkspaceWindow()
     window.open_project(_compiled_path(tmp_path / "focus.movix"))
     runtime = window._current_runtime()
-    runtime.view.timeline_scene.select_clip("clip-v1-001")
+    _select_timeline_clip(runtime, "clip-v1-001")
     app.processEvents()
     timeline = window._command_router.snapshot()
     window._command_router.update_interaction(
@@ -841,7 +864,7 @@ def test_split_local_request_uses_frame_aligned_playhead_and_exact_origin(
     window = WorkspaceWindow()
     window.open_project(_compiled_path(tmp_path / "split.movix"))
     runtime = window._current_runtime()
-    runtime.view.timeline_scene.select_clip("clip-v1-001")
+    _select_timeline_clip(runtime, "clip-v1-001")
     result = window._dispatch_timeline_command(
         runtime,
         CommandId.EDIT_SPLIT,
@@ -1099,7 +1122,6 @@ def test_move_commit_refreshes_playing_preview_without_cross_tab_change(
 
 def test_visual_drag_switch_to_b_cancels_old_release_and_refreshes_neither_view(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     app = _app()
     window = WorkspaceWindow()
@@ -1110,29 +1132,20 @@ def test_visual_drag_switch_to_b_cancels_old_release_and_refreshes_neither_view(
     runtime_b = window._tabs_by_id[second.tab_id]
     window.tab_widget.setCurrentWidget(runtime_a.page)
     app.processEvents()
-    scene = runtime_a.view.timeline_scene
-    point = scene._clip_items["clip-v1-001"].sceneBoundingRect().center()
-    refreshed = []
-    set_view_model = type(runtime_a.view).set_view_model
-
-    def record(view, view_model):
-        refreshed.append(view)
-        return set_view_model(view, view_model)
-
-    monkeypatch.setattr(type(runtime_a.view), "set_view_model", record)
-    assert scene.handle_mouse_press(point)
-    assert scene.has_active_drag
+    adapter = runtime_a.timeline
+    point = _timeline_card_point(runtime_a, "clip-v1-001")
+    assert adapter.handle_mouse_press(point)
+    assert adapter.has_active_drag
     assert runtime_a.drag_binding is not None
 
     window.tab_widget.setCurrentWidget(runtime_b.page)
     app.processEvents()
 
-    assert not scene.has_active_drag
+    assert not adapter.has_active_drag
     assert runtime_a.drag_binding is None
-    assert scene.handle_mouse_release(point) is None
+    assert adapter.handle_mouse_release(point) is None
     assert _history_cursor(window, runtime_a) == 0
     assert _history_cursor(window, runtime_b) == 0
-    assert refreshed == []
     assert window.workspace.observe().current_tab_id == second.tab_id
     _dispose(window)
 
@@ -1154,17 +1167,17 @@ def test_visual_drag_modal_or_ime_observation_cancels_before_release(
     window = WorkspaceWindow()
     window.open_project(_compiled_path(tmp_path / f"drag-{observed[1]}-{observed[2]}.movix"))
     runtime = window._current_runtime()
-    scene = runtime.view.timeline_scene
-    point = scene._clip_items["clip-v1-001"].sceneBoundingRect().center()
-    assert scene.handle_mouse_press(point)
+    adapter = runtime.timeline
+    point = _timeline_card_point(runtime, "clip-v1-001")
+    assert adapter.handle_mouse_press(point)
     assert runtime.drag_binding is not None
     monkeypatch.setattr(window._interaction_observer, "observe", lambda: observed)
 
     window._publish_qt_interaction()
 
-    assert not scene.has_active_drag
+    assert not adapter.has_active_drag
     assert runtime.drag_binding is None
-    assert scene.handle_mouse_release(point) is None
+    assert adapter.handle_mouse_release(point) is None
     assert _history_cursor(window, runtime) == 0
     _dispose(window)
 
@@ -1176,16 +1189,16 @@ def test_visual_drag_selection_change_cancels_without_edit_owner_call(
     window = WorkspaceWindow()
     window.open_project(_compiled_path(tmp_path / "drag-selection.movix"))
     runtime = window._current_runtime()
-    scene = runtime.view.timeline_scene
-    point = scene._clip_items["clip-v1-001"].sceneBoundingRect().center()
-    assert scene.handle_mouse_press(point)
+    adapter = runtime.timeline
+    point = _timeline_card_point(runtime, "clip-v1-001")
+    assert adapter.handle_mouse_press(point)
     assert runtime.drag_binding is not None
 
-    scene.clear_clip_selection()
+    assert adapter._publish_selection(())
 
-    assert not scene.has_active_drag
+    assert not adapter.has_active_drag
     assert runtime.drag_binding is None
-    assert scene.handle_mouse_release(point) is None
+    assert adapter.handle_mouse_release(point) is None
     assert _history_cursor(window, runtime) == 0
     _dispose(window)
 
@@ -1197,9 +1210,9 @@ def test_visual_drag_project_revision_publication_cancels_before_old_release(
     window = WorkspaceWindow()
     window.open_project(_compiled_path(tmp_path / "drag-project-stale.movix"))
     runtime = window._current_runtime()
-    scene = runtime.view.timeline_scene
-    point = scene._clip_items["clip-v1-001"].sceneBoundingRect().center()
-    assert scene.handle_mouse_press(point)
+    adapter = runtime.timeline
+    point = _timeline_card_point(runtime, "clip-v1-001")
+    assert adapter.handle_mouse_press(point)
     assert runtime.drag_binding is not None
     session = window.workspace.get_project_session(
         tab_id=runtime.tab_id,
@@ -1224,9 +1237,9 @@ def test_visual_drag_project_revision_publication_cancels_before_old_release(
 
     window._sync_from_workspace()
 
-    assert not scene.has_active_drag
+    assert not adapter.has_active_drag
     assert runtime.drag_binding is None
-    assert scene.handle_mouse_release(point) is None
+    assert adapter.handle_mouse_release(point) is None
     assert _history_cursor(window, runtime) == 1
     _dispose(window)
 

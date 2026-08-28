@@ -25,7 +25,7 @@
 | `movix.app` | 134 | §9与[App Python API Map](app/APP_PYTHON_API_V0_1.md) |
 | `movix.ui` | 11 | §10.1 |
 | `movix.ui.viewmodel` | 6 | §10.2 |
-| `movix.ui.qt` | 20 | §10.3 |
+| `movix.ui.qt` | 18 | §10.3 |
 
 `movix`根包当前没有`__all__`，不另行登记一组跨包聚合API。
 
@@ -156,7 +156,7 @@
 | `movix.ui.viewmodel.timeline` | `ClipKind`, `ClipView`, `TimeTick`, `TimelineViewModel`, `TrackView` | [Core Python API v0.2](core/TIMELINE_CORE_PYTHON_API_V0_2.md)，`tests/ui/test_timeline_view_model.py` |
 | `movix.ui.viewmodel.time_mapping` | `pixel_x_to_time` | `tests/ui/test_time_mapping.py` |
 
-### 10.3 `movix.ui.qt`（20）
+### 10.3 `movix.ui.qt`（18）
 
 | 能力族 / owner module | 当前公共名称 | 详细Contract与测试 |
 | --- | --- | --- |
@@ -167,8 +167,6 @@
 | real media / `movix.ui.qt.real_media` | `PyAVVideoDecoderAdapter`, `QtAVPreviewFrame`, `QtPreviewFrame`, `RealMediaAdapter`, `decode_preview_frame` | [A/V Preview](app/AV_PREVIEW_COORDINATION_V0_1.md)，`tests/ui/test_qt_workspace_commands.py`, `tests/ui/test_qt_workspace_window.py` |
 | fake media / `movix.ui.qt.fake_media` | `FakeMediaAdapter` | [v0.8 Plan](architecture/MOVIX_V2_V0_8_PLAN.md)，`tests/ui/test_qt_preview.py` |
 | export panel / `movix.ui.qt.export_panel` | `ExportPanel` | [Export Coordination](export/EXPORT_COORDINATION_V0_1.md)，`tests/ui/test_qt_workspace_export_runtime.py`, `tests/ui/test_qt_workspace_window.py` |
-| Timeline scene / `movix.ui.qt.timeline_scene` | `TimelineScene` | [v0.7 Plan](architecture/MOVIX_V2_V0_7_PLAN.md)，`tests/ui/test_qt_semantic_theme.py`, `tests/ui/test_qt_workspace_window.py` |
-| Timeline view / `movix.ui.qt.timeline_view` | `TimelineView` | [v0.7 Plan](architecture/MOVIX_V2_V0_7_PLAN.md)，`tests/ui/test_qt_semantic_theme.py`, `tests/ui/test_qt_workspace_window.py` |
 | Workspace product shell / `movix.ui.qt.product_shell` | `WorkspaceWindow` | [Workspace Lifecycle / Command Delegation](app/WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md)，`tests/ui/test_qt_workspace_window.py` |
 
 private aggregate Exit dialog、command adapters、Canvas session和NPE test harness即使可从owner module定向导入，也不属于上述公共入口。

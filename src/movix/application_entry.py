@@ -1322,7 +1322,7 @@ _QT_THEME_TYPED_HEADER_ORDER = (
 _QT_THEME_CAUGHT_HEADER_ORDER = _QT_THEME_TYPED_HEADER_ORDER + (b"exception",)
 _QT_THEME_SINKS = {
     b"application",
-    b"timeline_scene",
+    b"timeline_quick_adapter",
     b"reference_preview_panel",
     b"private_sink",
 }

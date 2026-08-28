@@ -45,6 +45,35 @@ def _app():
     return application
 
 
+def _select_timeline_clip(runtime, clip_id: str) -> None:
+    adapter = runtime.timeline
+    assert adapter._publish_selection(
+        (clip_id,),
+        primary_clip_id=clip_id,
+    )
+
+
+def _timeline_card_point(runtime, clip_id: str, *, edge: str | None = None):
+    from PySide6.QtCore import QPointF
+
+    adapter = runtime.timeline
+    envelope = runtime.render_owner.envelope
+    projection = runtime.render_owner.projection
+    assert envelope is not None and projection is not None
+    visual_key = projection._resolve_visual_key(clip_id)
+    card = next(
+        card for card in envelope.snapshot.cards if card.visual_key == visual_key
+    )
+    left, top, width, height = adapter._card_window_geometry(card, envelope)
+    if edge == "start":
+        x = left + 1
+    elif edge == "end":
+        x = left + width - 1
+    else:
+        x = left + width / 2
+    return QPointF(float(x), float(top + height / 2))
+
+
 def _drag_splitter_handle(splitter: QSplitter, delta: int) -> None:
     _drag_splitter_handle_at(splitter, 1, delta)
 
@@ -384,14 +413,6 @@ def _dirty_tab(window, tab_id: str, *, width: int) -> None:
         )
     )
     assert result.status is ProjectEditStatus.COMMITTED
-    runtime.view.set_view_model(
-        window._timeline_drag_owner.build_view_model(
-            tab_id=tab.tab_id,
-            session_id=tab.session_id,
-            runtime_id=tab.runtime_id,
-            runtime_generation=tab.runtime_generation,
-        )
-    )
     window._sync_from_workspace()
 
 
@@ -496,280 +517,6 @@ def _linked_move_intersection_project(path: Path) -> Path:
     return path.resolve()
 
 
-def _adjacent_linked_seam_project(path: Path) -> Path:
-    source = Path("tests/fixtures/media/linked_av_project.movix.json")
-    document = json.loads(source.read_text(encoding="utf-8"))
-    video_track = document["timeline"]["tracks"][0]
-    audio_track = document["timeline"]["tracks"][1]
-    linked_video = video_track["items"][0]
-    linked_audio = audio_track["items"][0]
-    linked_duration = {
-        "start": {"value": 0, "timescale": 1},
-        "duration": {"value": 10, "timescale": 25},
-    }
-    linked_timeline_range = {
-        "start": {"value": 0, "timescale": 25},
-        "duration": {"value": 10, "timescale": 25},
-    }
-    linked_video["source_range"] = copy.deepcopy(linked_duration)
-    linked_video["timeline_range"] = copy.deepcopy(linked_timeline_range)
-    linked_audio["source_range"] = copy.deepcopy(linked_duration)
-    linked_audio["timeline_range"] = copy.deepcopy(linked_timeline_range)
-
-    successor = copy.deepcopy(linked_video)
-    successor["id"] = "clip-adjacent-right"
-    successor["name"] = "Adjacent right"
-    successor["source_range"] = {
-        "start": {"value": 0, "timescale": 1},
-        "duration": {"value": 10, "timescale": 25},
-    }
-    successor["timeline_range"] = {
-        "start": {"value": 10, "timescale": 25},
-        "duration": {"value": 10, "timescale": 25},
-    }
-    video_track["items"] = [linked_video, successor]
-    audio_track["items"] = [linked_audio]
-    document["timeline"]["av_clip_links"] = [
-        link
-        for link in document["timeline"]["av_clip_links"]
-        if link["id"] == "link-av-1"
-    ]
-    path.write_text(json.dumps(document), encoding="utf-8")
-    return path.resolve()
-
-
-def test_timeline_adjacent_seam_qtest_freezes_trim_target_and_commits_once(
-    tmp_path: Path,
-) -> None:
-    app = _app()
-    from PySide6.QtCore import QPointF, Qt
-    from PySide6.QtTest import QTest
-    from PySide6.QtWidgets import QWidget
-    from movix.ui import TrimClipStartIntent
-    from movix.ui.qt import WorkspaceWindow
-    from movix.ui.qt.timeline_scene import _DragMode
-
-    window = WorkspaceWindow()
-    path = _adjacent_linked_seam_project(
-        tmp_path / "adjacent-linked-seam.movix"
-    )
-    opened = window.open_project(path)
-    assert opened is not None and opened.status.value == "committed"
-    window.resize(1_024, 900)
-    window.show()
-    app.processEvents()
-
-    tab = window.workspace.observe().tabs[0]
-    runtime = window._tabs_by_id[tab.tab_id]
-    view = runtime.view
-    view.reset_zoom()
-    app.processEvents()
-    viewport = view.viewport()
-    scene = view.timeline_scene
-    left_id = "clip-video-1"
-    right_id = "clip-adjacent-right"
-
-    def seam_points() -> tuple[float, float, object, object, object]:
-        left_rect = scene._clip_items[left_id].rect()
-        right_rect = scene._clip_items[right_id].rect()
-        assert left_rect.right() == pytest.approx(right_rect.left())
-        y = left_rect.center().y()
-        seam_x = left_rect.right()
-        return (
-            seam_x,
-            y,
-            view.mapFromScene(QPointF(seam_x - 1, y)),
-            view.mapFromScene(QPointF(seam_x, y)),
-            view.mapFromScene(QPointF(seam_x + 1, y)),
-        )
-
-    seam_x, _y, left_side, center, right_side = seam_points()
-    QTest.mouseMove(viewport, left_side, 20)
-    app.processEvents()
-    assert scene._hover_state is not None
-    assert scene._hover_state.visual_key == scene._clip_items[
-        left_id
-    ].visual_key
-    assert scene._hover_state.edge is _DragMode.TRIM_END
-    assert viewport.cursor().shape() == Qt.CursorShape.SizeHorCursor
-
-    QTest.mouseMove(viewport, center, 20)
-    app.processEvents()
-    assert scene._hover_state is not None
-    assert scene._hover_state.edge is _DragMode.TRIM_END
-
-    QTest.mouseMove(viewport, right_side, 20)
-    app.processEvents()
-    assert scene._hover_state is not None
-    assert scene._hover_state.visual_key == scene._clip_items[
-        right_id
-    ].visual_key
-    assert scene._hover_state.edge is _DragMode.TRIM_START
-    QTest.mouseMove(viewport, center, 20)
-    app.processEvents()
-    assert scene._hover_state is not None
-    assert scene._hover_state.edge is _DragMode.TRIM_START
-    QTest.mouseMove(window.statusBar(), window.statusBar().rect().center(), 20)
-    app.processEvents()
-    assert scene._hover_state is None
-    assert scene._shared_seam_entry is None
-    assert scene._last_hit_scene_x is None
-
-    scene.select_clip(left_id)
-    scene.select_clip(
-        right_id,
-        modifiers=Qt.KeyboardModifier.ControlModifier,
-    )
-    app.processEvents()
-    seam_x, y, left_side, center, right_side = seam_points()
-    QTest.mouseMove(viewport, right_side, 20)
-    QTest.mouseMove(viewport, center, 20)
-    app.processEvents()
-
-    session = window.workspace.get_project_session(
-        tab_id=tab.tab_id,
-        session_id=tab.session_id,
-    )
-    before = session.observe()
-    assert before.project is not None
-    before_project = create_project_semantic_snapshot(before.project)
-    before_timeline = before.project.get_timeline(
-        before.project.sequence.timeline_id
-    )
-    before_left = before_timeline.get_item(left_id)
-    before_audio = before_timeline.get_item("clip-audio-1")
-    before_right = before_timeline.get_item(right_id)
-    before_history_cursor = before.editing.history.cursor
-    before_revision = before.state.project_revision
-    before_dirty = before.state.is_dirty
-    emitted: list[object] = []
-    scene.trim_start_intent_created.connect(emitted.append)
-
-    QTest.mousePress(
-        viewport,
-        Qt.MouseButton.LeftButton,
-        Qt.KeyboardModifier.NoModifier,
-        center,
-    )
-    app.processEvents()
-    assert scene._drag_state is not None
-    right = scene._clip_items[right_id]
-    assert scene._drag_state.visual_key == right.visual_key
-    assert scene._drag_state.mode is _DragMode.TRIM_START
-    assert right._interaction_primary
-    assert right._interaction_edge is _DragMode.TRIM_START
-    assert right._interaction_pressed
-    assert not scene._clip_items[left_id]._interaction_primary
-
-    cross_target = view.mapFromScene(QPointF(seam_x - 40, y))
-    QTest.mouseMove(viewport, cross_target, 20)
-    app.processEvents()
-    envelope = runtime.render_owner.envelope
-    assert envelope is not None
-    assert len(envelope.drag_overlay.clips) == 1
-    assert envelope.drag_overlay.clips[0].visual_key == right.visual_key
-    assert envelope.drag_overlay.clips[0].mode == _DragMode.TRIM_START.value
-    right = scene._clip_items[right_id]
-    assert right._interaction_primary
-    assert right._interaction_edge is _DragMode.TRIM_START
-    assert right._interaction_pressed
-    assert not scene._clip_items[left_id]._interaction_primary
-    assert emitted == []
-    during = session.observe()
-    assert create_project_semantic_snapshot(during.project) == before_project
-    assert during.editing.history.cursor == before_history_cursor
-    assert during.state.project_revision == before_revision
-    assert during.state.is_dirty is before_dirty
-
-    view.setFocus()
-    QTest.keyClick(view, Qt.Key.Key_Escape)
-    app.processEvents()
-    assert not scene.has_active_drag
-    assert runtime.drag_binding is None
-    assert QWidget.mouseGrabber() is not viewport
-    cancelled = session.observe()
-    assert create_project_semantic_snapshot(cancelled.project) == before_project
-    assert cancelled.editing.history.cursor == before_history_cursor
-    assert cancelled.state.project_revision == before_revision
-    assert cancelled.state.is_dirty is before_dirty
-    assert emitted == []
-    envelope = runtime.render_owner.envelope
-    assert envelope is not None
-    assert envelope.drag_overlay.clips == ()
-
-    seam_x, y, _left_side, center, right_side = seam_points()
-    QTest.mouseMove(viewport, right_side, 20)
-    QTest.mouseMove(viewport, center, 20)
-    app.processEvents()
-    release = view.mapFromScene(QPointF(seam_x + 20, y))
-    QTest.mousePress(
-        viewport,
-        Qt.MouseButton.LeftButton,
-        Qt.KeyboardModifier.NoModifier,
-        center,
-    )
-    app.processEvents()
-    assert scene._drag_state is not None
-    assert scene._drag_state.mode is _DragMode.TRIM_START
-    right = scene._clip_items[right_id]
-    assert scene._drag_state.visual_key == right.visual_key
-    QTest.mouseRelease(
-        viewport,
-        Qt.MouseButton.LeftButton,
-        Qt.KeyboardModifier.NoModifier,
-        release,
-    )
-    app.processEvents()
-
-    assert len(emitted) == 1
-    intent = emitted[0]
-    assert isinstance(intent, TrimClipStartIntent)
-    assert intent.clip_id == right_id
-    assert intent.new_start > before_right.timeline_range.start
-    assert runtime.drag_binding is None
-    assert QWidget.mouseGrabber() is not viewport
-    envelope = runtime.render_owner.envelope
-    assert envelope is not None
-    assert envelope.drag_overlay.clips == ()
-    after = session.observe()
-    assert after.project is not None
-    after_timeline = after.project.get_timeline(
-        after.project.sequence.timeline_id
-    )
-    after_left = after_timeline.get_item(left_id)
-    after_audio = after_timeline.get_item("clip-audio-1")
-    after_right = after_timeline.get_item(right_id)
-    assert after_left.timeline_range == before_left.timeline_range
-    assert after_audio.timeline_range == before_audio.timeline_range
-    assert after_right.timeline_range.start == intent.new_start
-    assert after_right.timeline_range.end == before_right.timeline_range.end
-    assert after.editing.history.cursor == before_history_cursor + 1
-    assert after.state.project_revision == before_revision + 1
-    assert after.state.is_dirty is True
-
-    undo = window.undo_current()
-    app.processEvents()
-    assert undo.status.value == "executed"
-    undone = session.observe()
-    assert undone.project is not None
-    undone_timeline = undone.project.get_timeline(
-        undone.project.sequence.timeline_id
-    )
-    assert undone_timeline.get_item(left_id).timeline_range == (
-        before_left.timeline_range
-    )
-    assert undone_timeline.get_item("clip-audio-1").timeline_range == (
-        before_audio.timeline_range
-    )
-    assert undone_timeline.get_item(right_id).timeline_range == (
-        before_right.timeline_range
-    )
-    assert undone.editing.history.cursor == before_history_cursor
-    assert undone.state.project_revision == before_revision + 2
-    assert undone.state.is_dirty is before_dirty
-    _dispose_window(window, app)
-
-
 @pytest.mark.parametrize(
     ("width", "height", "upper_ratio", "ai_collapsed"),
     (
@@ -788,7 +535,7 @@ def test_workspace_splitter_topology_defaults_and_visibility(
 ) -> None:
     app = _app()
     from PySide6.QtCore import Qt
-    from PySide6.QtWidgets import QFrame, QTabBar
+    from PySide6.QtWidgets import QTabBar
     from movix.ui.qt import WorkspaceWindow
 
     window = WorkspaceWindow()
@@ -835,12 +582,13 @@ def test_workspace_splitter_topology_defaults_and_visibility(
     program_content = layout.program_panel.layout().itemAt(1).widget()
     assert program_content is runtime.preview_panel
     assert runtime.preview_panel.objectName() == "movix-program-monitor"
-    assert layout.timeline_panel.layout().itemAt(1).widget() is runtime.view
-    assert runtime.view.frameShape() == QFrame.Shape.NoFrame
-    assert runtime.view.frameWidth() == 0
+    assert layout.timeline_panel.layout().itemAt(1).widget() is runtime.timeline
+    assert runtime.timeline._quick_view is not None
+    assert runtime.timeline._container is not None
+    assert runtime.timeline._container.parentWidget() is runtime.timeline
     assert (
         layout.timeline_title.geometry().bottom() + 1
-        == runtime.view.geometry().top()
+        == runtime.timeline.geometry().top()
     )
     assert layout.panel_stack.count() == 2
     assert layout.panel_stack.objectName() == "movix-secondary-tool-stack"
@@ -857,7 +605,7 @@ def test_workspace_splitter_topology_defaults_and_visibility(
     assert upper.minimumHeight() >= 220
     assert root.minimumHeight() >= 520
     assert runtime.preview_panel.minimumWidth() >= 480
-    assert runtime.view.minimumHeight() >= 300
+    assert runtime.timeline.minimumHeight() >= 300
     assert layout.ai_reserved_shell.minimumWidth() == 36
     assert layout.ai_reserved_shell.maximumWidth() == 320
 
@@ -880,7 +628,7 @@ def test_workspace_splitter_topology_defaults_and_visibility(
     assert layout.program_title.isVisible()
     assert layout.timeline_title.isVisible()
     assert runtime.preview_panel.isVisible()
-    assert runtime.view.isVisible()
+    assert runtime.timeline.isVisible()
     assert layout.ai_reserved_shell.isVisible()
     assert layout.ai_toggle.isVisible()
     _dispose_window(window, app)
@@ -4418,7 +4166,7 @@ def test_real_two_tab_switch_coalesces_final_command_action_and_focus_projection
     runtime_b = window._tabs_by_id[tab_b.tab_id]
     window.show()
     window.tab_widget.setCurrentWidget(runtime_a.page)
-    runtime_a.view.setFocus()
+    runtime_a.timeline.setFocus()
     for _ in range(3):
         app.processEvents()
 
@@ -4689,7 +4437,8 @@ def test_timeline_selection_publishes_one_tab_envelope_and_revokes_on_close(
     initial = owner.envelope
     assert initial is not None
     assert initial.selection_visual.clips == ()
-    assert runtime.view.timeline_scene._projection is owner.projection
+    assert runtime.timeline._render_owner is owner
+    assert runtime.render_owner.projection is owner.projection
     session = window.workspace.get_project_session(
         tab_id=tab.tab_id,
         session_id=tab.session_id,
@@ -4700,7 +4449,7 @@ def test_timeline_selection_publishes_one_tab_envelope_and_revokes_on_close(
     before_dirty = before_session.state.is_dirty
     before_playhead = initial.snapshot.playhead
 
-    runtime.view.timeline_scene.select_clip("clip-v1-001")
+    _select_timeline_clip(runtime, "clip-v1-001")
     app.processEvents()
 
     envelope = owner.envelope
@@ -4711,8 +4460,8 @@ def test_timeline_selection_publishes_one_tab_envelope_and_revokes_on_close(
         for item in envelope.selection_visual.clips
     ) == (("clip-00000000", frozenset({"selected", "primary"})),)
     assert "clip-v1-001" not in repr(envelope)
-    assert runtime.view.timeline_scene._projection is owner.projection
-    assert runtime.view.timeline_scene.selected_clip_id == "clip-v1-001"
+    assert runtime.render_owner.projection is owner.projection
+    assert runtime.timeline.selected_clip_id == "clip-v1-001"
 
     command_projection = window._command_router._projection.tab_projection(
         window._target_for_tab(tab)
@@ -4733,7 +4482,9 @@ def test_timeline_selection_publishes_one_tab_envelope_and_revokes_on_close(
     assert window.close_current()
     _wait_until(lambda: tab.tab_id not in window._tabs_by_id)
     assert owner.envelope is None
-    assert runtime.view.timeline_scene._render_envelope is None
+    assert runtime.timeline._accepted_envelope is None
+    assert runtime.timeline._quick_view is None
+    assert runtime.timeline._container is None
     _dispose_window(window, app)
 
 
@@ -4769,10 +4520,10 @@ def test_timeline_render_projects_router_playhead_without_project_mutation(
     assert envelope.render_generation == before_generation + 1
     assert envelope.snapshot.playhead.label == "1s"
     assert envelope.snapshot.playhead.temporal_token == "after_eos"
-    assert runtime.view.timeline_scene._playhead_item is not None
-    assert (
-        runtime.view.timeline_scene._playhead_item._visual
-        is envelope.snapshot.playhead
+    root = runtime.timeline._quick_view.rootObject()
+    assert root is not None
+    assert root.property("renderedPlayheadX") == float(
+        envelope.snapshot.playhead.line_geometry.x
     )
 
     after = session.observe()
@@ -4851,10 +4602,10 @@ def test_preview_seek_callback_projects_accepted_video_time_to_timeline(
     envelope = runtime_a.render_owner.envelope
     assert envelope is not None
     assert envelope.snapshot.playhead.label == "1s"
-    assert runtime_a.view.timeline_scene._playhead_item is not None
-    assert (
-        runtime_a.view.timeline_scene._playhead_item._visual
-        is envelope.snapshot.playhead
+    root = runtime_a.timeline._quick_view.rootObject()
+    assert root is not None
+    assert root.property("renderedPlayheadX") == float(
+        envelope.snapshot.playhead.line_geometry.x
     )
 
     after = session_a.observe()
@@ -5109,11 +4860,10 @@ def test_timeline_resource_late_old_delivery_cannot_reactivate_closed_scope(
     _dispose_window(window, app)
 
 
-def test_timeline_press_reacquires_item_after_selection_envelope_rebuild(
+def test_timeline_press_reacquires_card_after_selection_envelope_rebuild(
     tmp_path: Path,
 ) -> None:
     app = _app()
-    from PySide6.QtCore import QPointF
     from movix.core import FrameRate, ProgramCanvas, ProgramSettings
     from movix.ui.qt import WorkspaceWindow
 
@@ -5130,21 +4880,14 @@ def test_timeline_press_reacquires_item_after_selection_envelope_rebuild(
     opened = window.open_project(path)
     assert opened is not None and opened.status.value == "committed"
 
-    tab = window.workspace.observe().tabs[0]
-    runtime = window._tabs_by_id[tab.tab_id]
-    scene = runtime.view.timeline_scene
-    original_item = scene._clip_items["clip-v1-001"]
-    center = original_item.sceneBoundingRect().center()
-    press = QPointF(round(center.x()), round(center.y()))
-
-    assert scene.handle_mouse_press(press)
-    assert scene.selected_clip_id == "clip-v1-001"
-    assert scene._drag_state is not None
-    assert scene._drag_state.visual_key == "clip-00000000"
-    assert not hasattr(scene._drag_state, "item")
-    assert scene._clip_items["clip-v1-001"] is not original_item
-
-    assert scene.handle_mouse_release(press) is None
+    runtime = window._current_runtime()
+    adapter = runtime.timeline
+    point = _timeline_card_point(runtime, "clip-v1-001")
+    assert adapter.handle_mouse_press(point)
+    assert adapter.selected_clip_id == "clip-v1-001"
+    assert adapter._pointer_state is not None
+    assert adapter._pointer_state.visual_key == "clip-00000000"
+    assert adapter.handle_mouse_release(point) is None
     app.processEvents()
     _dispose_window(window, app)
 
@@ -5153,8 +4896,8 @@ def test_timeline_drag_overlay_esc_keeps_runtime_state_and_viewport_projection(
     tmp_path: Path,
 ) -> None:
     app = _app()
-    from PySide6.QtCore import QPointF, Qt
-    from PySide6.QtTest import QTest
+    from PySide6.QtCore import QEvent, QPointF, Qt
+    from PySide6.QtGui import QKeyEvent
     from movix.core import FrameRate, ProgramCanvas, ProgramSettings
     from movix.ui.qt import WorkspaceWindow
 
@@ -5173,51 +4916,46 @@ def test_timeline_drag_overlay_esc_keeps_runtime_state_and_viewport_projection(
     window.show()
     app.processEvents()
 
-    tab = window.workspace.observe().tabs[0]
-    runtime = window._tabs_by_id[tab.tab_id]
-    scene = runtime.view.timeline_scene
+    runtime = window._current_runtime()
+    adapter = runtime.timeline
     session = window.workspace.get_project_session(
-        tab_id=tab.tab_id,
-        session_id=tab.session_id,
+        tab_id=runtime.tab_id,
+        session_id=runtime.session_id,
     )
     before = session.observe()
     before_project = create_project_semantic_snapshot(before.project)
     before_history = before.editing.history
-    before_project_revision = before.state.project_revision
+    before_revision = before.state.project_revision
     before_dirty = before.state.is_dirty
+    point = _timeline_card_point(runtime, "clip-v1-001")
 
-    scene.select_clip("clip-v1-001")
-    app.processEvents()
-    selected = runtime.render_owner.envelope
-    assert selected is not None
-    point = scene._clip_items["clip-v1-001"].sceneBoundingRect().center()
-    assert scene.handle_mouse_press(point)
-    assert scene.handle_mouse_move(QPointF(point.x() + 24, point.y()))
+    assert adapter.handle_mouse_press(point)
+    assert adapter.handle_mouse_move(QPointF(point.x() + 24, point.y()))
     active = runtime.render_owner.envelope
     assert active is not None
     assert active.drag_overlay.clips
     assert active.selection_visual.clips
-    assert active.snapshot.playhead is selected.snapshot.playhead
-    assert active.viewport_visual is selected.viewport_visual
-    assert runtime.view._accepted_render_envelope is active
+    assert adapter._accepted_envelope is active
 
-    emitted: list[object] = []
-    scene.move_intent_created.connect(emitted.append)
-    runtime.view.setFocus()
-    QTest.keyClick(runtime.view, Qt.Key.Key_Escape)
+    key_event = QKeyEvent(
+        QEvent.Type.KeyPress,
+        Qt.Key.Key_Escape,
+        Qt.KeyboardModifier.NoModifier,
+    )
+    adapter.keyPressEvent(key_event)
     app.processEvents()
 
-    assert not scene.has_active_drag
+    assert key_event.isAccepted()
+    assert not adapter.has_active_drag
     assert runtime.drag_binding is None
     cleared = runtime.render_owner.envelope
     assert cleared is not None
     assert cleared.drag_overlay.clips == ()
-    assert runtime.view._accepted_render_envelope is cleared
-    assert emitted == []
+    assert adapter._accepted_envelope is cleared
     after = session.observe()
     assert create_project_semantic_snapshot(after.project) == before_project
     assert after.editing.history == before_history
-    assert after.state.project_revision == before_project_revision
+    assert after.state.project_revision == before_revision
     assert after.state.is_dirty is before_dirty
     _dispose_window(window, app)
 
@@ -5228,6 +4966,7 @@ def test_timeline_drag_overlay_release_commits_once_after_visual_clear(
     app = _app()
     from PySide6.QtCore import QPointF
     from movix.core import FrameRate, ProgramCanvas, ProgramSettings
+    from movix.ui import MoveClipIntent
     from movix.ui.qt import WorkspaceWindow
 
     window = WorkspaceWindow()
@@ -5242,72 +4981,52 @@ def test_timeline_drag_overlay_release_commits_once_after_visual_clear(
     )
     opened = window.open_project(path)
     assert opened is not None and opened.status.value == "committed"
-    tab = window.workspace.observe().tabs[0]
-    runtime = window._tabs_by_id[tab.tab_id]
-    scene = runtime.view.timeline_scene
+
+    runtime = window._current_runtime()
+    adapter = runtime.timeline
     session = window.workspace.get_project_session(
-        tab_id=tab.tab_id,
-        session_id=tab.session_id,
+        tab_id=runtime.tab_id,
+        session_id=runtime.session_id,
     )
     before = session.observe()
     before_project = create_project_semantic_snapshot(before.project)
-    before_history_cursor = before.editing.history.cursor
+    before_cursor = before.editing.history.cursor
     before_revision = before.state.project_revision
     before_dirty = before.state.is_dirty
-    emitted: list[object] = []
-    scene.move_intent_created.connect(emitted.append)
+    emitted: list[MoveClipIntent] = []
+    adapter.move_intent_created.connect(emitted.append)
+    point = _timeline_card_point(runtime, "clip-v1-001")
 
-    point = scene._clip_items["clip-v1-001"].sceneBoundingRect().center()
-    assert scene.handle_mouse_press(point)
-    assert scene.handle_mouse_move(QPointF(point.x() + 24, point.y()))
-    active = runtime.render_owner.envelope
-    assert active is not None and active.drag_overlay.clips
+    assert adapter.handle_mouse_press(point)
+    assert adapter.handle_mouse_move(QPointF(point.x() + 24, point.y()))
     during = session.observe()
     assert create_project_semantic_snapshot(during.project) == before_project
-    assert during.editing.history.cursor == before_history_cursor
+    assert during.editing.history.cursor == before_cursor
     assert during.state.project_revision == before_revision
     assert during.state.is_dirty is before_dirty
 
-    intent = scene.handle_mouse_release(QPointF(point.x() + 24, point.y()))
+    intent = adapter.handle_mouse_release(
+        QPointF(point.x() + 24, point.y())
+    )
     app.processEvents()
-    assert intent is not None
-    assert len(emitted) == 1
+    assert isinstance(intent, MoveClipIntent)
+    assert emitted == [intent]
     assert runtime.drag_binding is None
     envelope = runtime.render_owner.envelope
     assert envelope is not None
     assert envelope.drag_overlay.clips == ()
     after = session.observe()
-    assert after.editing.history.cursor == before_history_cursor + 1
-    assert after.state.project_revision > before_revision
+    assert after.editing.history.cursor == before_cursor + 1
+    assert after.state.project_revision == before_revision + 1
     assert after.state.is_dirty is True
     _dispose_window(window, app)
 
 
-@pytest.mark.parametrize(
-    ("edge", "expected_edge"),
-    (
-        ("start", Fraction(24, 25)),
-        ("end", Fraction(32, 25)),
-    ),
-)
-@pytest.mark.parametrize(
-    "move_profile",
-    ("release-only", "single-jump", "multi-step"),
-)
-def test_timeline_pointer_trim_release_geometry_is_speed_independent(
-    edge: str,
-    expected_edge: Fraction,
-    move_profile: str,
-) -> None:
+def test_timeline_pointer_trim_projects_existing_bounds_to_quick_overlay() -> None:
     app = _app()
-    from PySide6.QtCore import QPoint, QPointF, Qt
-    from PySide6.QtTest import QTest
-    from PySide6.QtWidgets import QWidget
-    from movix.core import Time
+    from PySide6.QtCore import QPointF
     from movix.ui.qt import WorkspaceWindow
 
-    video_clip_id = "854a3c7a-785c-4936-bfa5-e8122b676357"
-    audio_clip_id = "69518469-f991-41b9-9cb3-ad8e35614b29"
     window = WorkspaceWindow()
     opened = window.open_project(
         Path("tests/fixtures/media/linked_av_project.movix.json").resolve()
@@ -5317,859 +5036,76 @@ def test_timeline_pointer_trim_release_geometry_is_speed_independent(
     window.show()
     app.processEvents()
 
-    tab = window.workspace.observe().tabs[0]
-    runtime = window._tabs_by_id[tab.tab_id]
-    view = runtime.view
-    view.reset_zoom()
-    app.processEvents()
-    viewport = view.viewport()
-    scene = view.timeline_scene
+    runtime = window._current_runtime()
+    adapter = runtime.timeline
+    clip_id = "854a3c7a-785c-4936-bfa5-e8122b676357"
+    point = _timeline_card_point(runtime, clip_id, edge="start")
     session = window.workspace.get_project_session(
-        tab_id=tab.tab_id,
-        session_id=tab.session_id,
+        tab_id=runtime.tab_id,
+        session_id=runtime.session_id,
     )
     before = session.observe()
-    assert before.project is not None
-    timeline = before.project.get_timeline(
-        before.project.sequence.timeline_id
-    )
-    before_video = timeline.get_item(video_clip_id)
-    before_audio = timeline.get_item(audio_clip_id)
-    assert before_video.timeline_range == before_audio.timeline_range
-    assert before_video.source_range == before_audio.source_range
+    before_cursor = before.editing.history.cursor
+    before_revision = before.state.project_revision
 
-    item = scene._clip_items[video_clip_id]
-    item_rect = item.sceneBoundingRect()
-    if edge == "start":
-        press_scene = QPointF(item_rect.left() + 1, item_rect.center().y())
-        delta = -12
-        signal = scene.trim_start_intent_created
-    else:
-        press_scene = QPointF(item_rect.right() - 1, item_rect.center().y())
-        delta = -12
-        signal = scene.trim_end_intent_created
-    press = view.mapFromScene(press_scene)
-    release_y = viewport.height() - 2
-    release = QPoint(press.x() + delta, release_y)
-    emitted: list[object] = []
-    signal.connect(emitted.append)
-
-    QTest.mousePress(
-        viewport,
-        Qt.MouseButton.LeftButton,
-        Qt.KeyboardModifier.NoModifier,
-        press,
-    )
-    app.processEvents()
-    assert scene.has_active_drag
-    assert runtime.drag_binding is not None
-    assert QWidget.mouseGrabber() is viewport
-    if move_profile == "single-jump":
-        QTest.mouseMove(viewport, release)
-    elif move_profile == "multi-step":
-        for numerator in (1, 2, 3):
-            point = QPoint(
-                press.x() + delta * numerator // 3,
-                press.y() + (release.y() - press.y()) * numerator // 3,
-            )
-            QTest.mouseMove(viewport, point)
-            app.processEvents()
-
+    assert adapter.handle_mouse_press(point)
+    binding = runtime.drag_binding
+    assert binding is not None
+    bounds = binding.trim_bounds
+    assert bounds is not None
+    assert adapter.handle_mouse_move(QPointF(point.x() - 1_000, point.y()))
+    envelope = runtime.render_owner.envelope
+    projection = runtime.render_owner.projection
+    assert envelope is not None and projection is not None
+    assert envelope.drag_overlay.clips
+    overlay = envelope.drag_overlay.clips[0]
+    expected_x = bounds.start_min.to_fraction() * projection._pixels_per_second
+    assert overlay.geometry.x == expected_x
+    assert overlay.geometry.width > 0
     during = session.observe()
-    assert during.editing.history.cursor == before.editing.history.cursor
-    assert during.state.project_revision == before.state.project_revision
-    QTest.mouseRelease(
-        viewport,
-        Qt.MouseButton.LeftButton,
-        Qt.KeyboardModifier.NoModifier,
-        release,
-    )
-    app.processEvents()
+    assert during.editing.history.cursor == before_cursor
+    assert during.state.project_revision == before_revision
 
-    assert len(emitted) == 1
-    intent = emitted[0]
-    assert intent.clip_id == video_clip_id
-    expected = Time.seconds(expected_edge)
-    if edge == "start":
-        assert intent.new_start == expected
-    else:
-        assert intent.new_end == expected
-    after = session.observe()
-    assert after.project is not None
-    after_timeline = after.project.get_timeline(
-        after.project.sequence.timeline_id
-    )
-    after_video = after_timeline.get_item(video_clip_id)
-    after_audio = after_timeline.get_item(audio_clip_id)
-    assert after_video.timeline_range == after_audio.timeline_range
-    assert after_video.source_range == after_audio.source_range
-    if edge == "start":
-        assert after_video.timeline_range.start == expected
-        assert after_video.timeline_range.end == before_video.timeline_range.end
-        assert after_video.source_range.start == Time.zero()
-        assert after_video.source_range.end == before_video.source_range.end
-    else:
-        assert (
-            after_video.timeline_range.start
-            == before_video.timeline_range.start
-        )
-        assert after_video.timeline_range.end == expected
-        assert after_video.source_range.start == before_video.source_range.start
-        assert after_video.source_range.end == Time.seconds(Fraction(8, 25))
-    assert after.editing.history.cursor == before.editing.history.cursor + 1
-    assert after.state.project_revision == before.state.project_revision + 1
+    adapter.cancel_active_drag()
+    app.processEvents()
     assert runtime.drag_binding is None
-    assert QWidget.mouseGrabber() is not viewport
     assert runtime.render_owner.envelope is not None
     assert runtime.render_owner.envelope.drag_overlay.clips == ()
-
-    undo = window.undo_current()
-    app.processEvents()
-    assert undo.status.value == "executed"
-    undone = session.observe()
-    assert undone.project is not None
-    undone_timeline = undone.project.get_timeline(
-        undone.project.sequence.timeline_id
-    )
-    undone_video = undone_timeline.get_item(video_clip_id)
-    undone_audio = undone_timeline.get_item(audio_clip_id)
-    assert undone_video.timeline_range == undone_audio.timeline_range
-    assert undone_video.source_range == undone_audio.source_range
-    assert undone_video.timeline_range == before_video.timeline_range
-    assert undone_video.source_range == before_video.source_range
-    assert undone.editing.history.cursor == before.editing.history.cursor
-    assert undone.state.project_revision == before.state.project_revision + 2
     _dispose_window(window, app)
 
 
-@pytest.mark.parametrize(
-    (
-        "video_clip_id",
-        "audio_clip_id",
-        "edge",
-        "delta",
-        "expected_edge",
-        "expected_source_edge",
-        "expected_x",
-        "expected_width",
-    ),
-    (
-        (
-            "clip-video-1",
-            "clip-audio-1",
-            "end",
-            80,
-            Fraction(7, 25),
-            Fraction(7, 25),
-            Fraction(0, 1),
-            Fraction(28, 1),
-        ),
-        (
-            "8b8cda5a-0d4a-4416-9b26-483f8c550d51",
-            "7afdbd21-da46-4a0a-ba13-6a409c9edb37",
-            "end",
-            80,
-            Fraction(18, 25),
-            Fraction(11, 25),
-            Fraction(28, 1),
-            Fraction(44, 1),
-        ),
-        (
-            "854a3c7a-785c-4936-bfa5-e8122b676357",
-            "69518469-f991-41b9-9cb3-ad8e35614b29",
-            "start",
-            -80,
-            Fraction(24, 25),
-            Fraction(0, 1),
-            Fraction(96, 1),
-            Fraction(44, 1),
-        ),
-    ),
-    ids=(
-        "first-end-collision-bound",
-        "second-end-source-bound",
-        "third-start-source-bound",
-    ),
-)
-@pytest.mark.parametrize(
-    "move_profile",
-    ("release-only", "single-jump", "multi-step"),
-)
-def test_timeline_pointer_trim_stops_at_last_legal_boundary(
-    video_clip_id: str,
-    audio_clip_id: str,
-    edge: str,
-    delta: int,
-    expected_edge: Fraction,
-    expected_source_edge: Fraction,
-    expected_x: Fraction,
-    expected_width: Fraction,
-    move_profile: str,
-) -> None:
-    app = _app()
-    from PySide6.QtCore import QPoint, QPointF, Qt
-    from PySide6.QtTest import QTest
-    from PySide6.QtWidgets import QWidget
-    from movix.core import Time
-    from movix.ui.qt import WorkspaceWindow
-
-    window = WorkspaceWindow()
-    opened = window.open_project(
-        Path("tests/fixtures/media/linked_av_project.movix.json").resolve()
-    )
-    assert opened is not None and opened.status.value == "committed"
-    window.resize(1_024, 900)
-    window.show()
-    app.processEvents()
-
-    tab = window.workspace.observe().tabs[0]
-    runtime = window._tabs_by_id[tab.tab_id]
-    view = runtime.view
-    view.reset_zoom()
-    app.processEvents()
-    viewport = view.viewport()
-    scene = view.timeline_scene
-    session = window.workspace.get_project_session(
-        tab_id=tab.tab_id,
-        session_id=tab.session_id,
-    )
-    before = session.observe()
-    assert before.project is not None
-    before_timeline = before.project.get_timeline(
-        before.project.sequence.timeline_id
-    )
-    before_video = before_timeline.get_item(video_clip_id)
-    before_audio = before_timeline.get_item(audio_clip_id)
-    assert before_video.timeline_range == before_audio.timeline_range
-    assert before_video.source_range == before_audio.source_range
-    item_rect = scene._clip_items[video_clip_id].sceneBoundingRect()
-    if edge == "start":
-        press_scene = QPointF(item_rect.left() + 1, item_rect.center().y())
-        signal = scene.trim_start_intent_created
-    else:
-        press_scene = QPointF(item_rect.right() - 1, item_rect.center().y())
-        signal = scene.trim_end_intent_created
-    press = view.mapFromScene(press_scene)
-    release = QPoint(press.x() + delta, press.y())
-    emitted: list[object] = []
-    signal.connect(emitted.append)
-
-    QTest.mousePress(
-        viewport,
-        Qt.MouseButton.LeftButton,
-        Qt.KeyboardModifier.NoModifier,
-        press,
-    )
-    app.processEvents()
-    assert scene.has_active_drag
-    assert runtime.drag_binding is not None
-    assert QWidget.mouseGrabber() is viewport
-    if move_profile == "single-jump":
-        QTest.mouseMove(viewport, release)
-    elif move_profile == "multi-step":
-        for numerator in (1, 2, 3, 4):
-            QTest.mouseMove(
-                viewport,
-                QPoint(press.x() + delta * numerator // 4, press.y()),
-            )
-            app.processEvents()
-
-    during = session.observe()
-    assert during.editing.history.cursor == before.editing.history.cursor
-    assert during.state.project_revision == before.state.project_revision
-    if move_profile != "release-only":
-        envelope = runtime.render_owner.envelope
-        assert envelope is not None
-        assert len(envelope.drag_overlay.clips) == 1
-        visual = envelope.drag_overlay.clips[0]
-        assert visual.visual_key == scene._clip_items[video_clip_id].visual_key
-        assert visual.geometry.x == expected_x
-        assert visual.geometry.width == expected_width
-
-    QTest.mouseRelease(
-        viewport,
-        Qt.MouseButton.LeftButton,
-        Qt.KeyboardModifier.NoModifier,
-        release,
-    )
-    app.processEvents()
-
-    assert len(emitted) == 1
-    intent = emitted[0]
-    assert intent.clip_id == video_clip_id
-    expected = Time.seconds(expected_edge)
-    if edge == "start":
-        assert intent.new_start == expected
-    else:
-        assert intent.new_end == expected
-    after = session.observe()
-    assert after.project is not None
-    timeline = after.project.get_timeline(after.project.sequence.timeline_id)
-    video = timeline.get_item(video_clip_id)
-    audio = timeline.get_item(audio_clip_id)
-    assert video.timeline_range == audio.timeline_range
-    assert video.source_range == audio.source_range
-    if edge == "start":
-        assert video.timeline_range.start == expected
-        assert video.source_range.start == Time.seconds(expected_source_edge)
-    else:
-        assert video.timeline_range.end == expected
-        assert video.source_range.end == Time.seconds(expected_source_edge)
-    assert after.editing.history.cursor == before.editing.history.cursor + 1
-    assert after.state.project_revision == before.state.project_revision + 1
-    assert runtime.drag_binding is None
-    assert QWidget.mouseGrabber() is not viewport
-
-    undo = window.undo_current()
-    app.processEvents()
-    assert undo.status.value == "executed"
-    undone = session.observe()
-    assert undone.project is not None
-    undone_timeline = undone.project.get_timeline(
-        undone.project.sequence.timeline_id
-    )
-    undone_video = undone_timeline.get_item(video_clip_id)
-    undone_audio = undone_timeline.get_item(audio_clip_id)
-    assert undone_video.timeline_range == undone_audio.timeline_range
-    assert undone_video.source_range == undone_audio.source_range
-    assert undone_video.timeline_range == before_video.timeline_range
-    assert undone_video.source_range == before_video.source_range
-    assert undone.editing.history.cursor == before.editing.history.cursor
-    assert undone.state.project_revision == before.state.project_revision + 2
-    _dispose_window(window, app)
-
-
-@pytest.mark.parametrize(
-    ("edge", "delta"),
-    (("start", 80), ("end", -80)),
-)
-def test_timeline_pointer_trim_stays_fixed_at_current_minimum_boundary(
-    edge: str,
-    delta: int,
-) -> None:
-    app = _app()
-    from PySide6.QtCore import QPoint, QPointF, Qt
-    from PySide6.QtTest import QTest
-    from PySide6.QtWidgets import QWidget
-    from movix.ui.qt import WorkspaceWindow
-
-    video_clip_id = "clip-video-1"
-    audio_clip_id = "clip-audio-1"
-    window = WorkspaceWindow()
-    opened = window.open_project(
-        Path("tests/fixtures/media/linked_av_project.movix.json").resolve()
-    )
-    assert opened is not None and opened.status.value == "committed"
-    window.resize(1_024, 900)
-    window.show()
-    app.processEvents()
-
-    tab = window.workspace.observe().tabs[0]
-    runtime = window._tabs_by_id[tab.tab_id]
-    view = runtime.view
-    view.reset_zoom()
-    app.processEvents()
-    viewport = view.viewport()
-    scene = view.timeline_scene
-    session = window.workspace.get_project_session(
-        tab_id=tab.tab_id,
-        session_id=tab.session_id,
-    )
-    before = session.observe()
-    before_project = create_project_semantic_snapshot(before.project)
-    item_rect = scene._clip_items[video_clip_id].sceneBoundingRect()
-    if edge == "start":
-        press_scene = QPointF(item_rect.left() + 1, item_rect.center().y())
-        signal = scene.trim_start_intent_created
-    else:
-        press_scene = QPointF(item_rect.right() - 1, item_rect.center().y())
-        signal = scene.trim_end_intent_created
-    press = view.mapFromScene(press_scene)
-    release = QPoint(press.x() + delta, press.y())
-    emitted: list[object] = []
-    signal.connect(emitted.append)
-
-    QTest.mousePress(
-        viewport,
-        Qt.MouseButton.LeftButton,
-        Qt.KeyboardModifier.NoModifier,
-        press,
-    )
-    QTest.mouseMove(viewport, release)
-    app.processEvents()
-
-    assert scene.has_active_drag
-    assert runtime.drag_binding is not None
-    assert QWidget.mouseGrabber() is viewport
-    during = session.observe()
-    assert during.editing.history == before.editing.history
-    assert during.state.project_revision == before.state.project_revision
-    envelope = runtime.render_owner.envelope
-    assert envelope is not None
-    assert len(envelope.drag_overlay.clips) == 1
-    visual = envelope.drag_overlay.clips[0]
-    assert visual.visual_key == scene._clip_items[video_clip_id].visual_key
-    assert visual.geometry.x == 0
-    assert visual.geometry.width == 4
-
-    QTest.mouseRelease(
-        viewport,
-        Qt.MouseButton.LeftButton,
-        Qt.KeyboardModifier.NoModifier,
-        release,
-    )
-    app.processEvents()
-
-    after = session.observe()
-    assert emitted == []
-    assert create_project_semantic_snapshot(after.project) == before_project
-    assert after.editing.history == before.editing.history
-    assert after.state.project_revision == before.state.project_revision
-    assert runtime.drag_binding is None
-    assert QWidget.mouseGrabber() is not viewport
-    _dispose_window(window, app)
-
-
-@pytest.mark.parametrize(
-    ("move_profile", "delta", "expected_start", "expected_x"),
-    (
-        ("release-only", -100, Fraction(1, 25), Fraction(4)),
-        ("single-jump", -100, Fraction(1, 25), Fraction(4)),
-        ("multi-step", -100, Fraction(1, 25), Fraction(4)),
-        ("release-only", 160, Fraction(24, 25), Fraction(96)),
-        ("single-jump", 160, Fraction(24, 25), Fraction(96)),
-        ("multi-step", 160, Fraction(24, 25), Fraction(96)),
-    ),
-    ids=(
-        "left-release-only",
-        "left-single-jump",
-        "left-multi-step",
-        "right-release-only",
-        "right-single-jump",
-        "right-multi-step",
-    ),
-)
-def test_timeline_body_move_stops_at_same_track_collision_bounds(
-    move_profile: str,
-    delta: int,
-    expected_start: Fraction,
-    expected_x: Fraction,
-) -> None:
-    app = _app()
-    from PySide6.QtCore import QPoint, QPointF, Qt
-    from PySide6.QtTest import QTest
-    from PySide6.QtWidgets import QWidget
-    from movix.core import Time
-    from movix.ui.qt import WorkspaceWindow
-
-    clip_id = "8b8cda5a-0d4a-4416-9b26-483f8c550d51"
-    window = WorkspaceWindow()
-    opened = window.open_project(
-        Path("tests/fixtures/media/linked_av_project.movix.json").resolve()
-    )
-    assert opened is not None and opened.status.value == "committed"
-    window.resize(1_024, 900)
-    window.show()
-    app.processEvents()
-
-    tab = window.workspace.observe().tabs[0]
-    runtime = window._tabs_by_id[tab.tab_id]
-    view = runtime.view
-    view.reset_zoom()
-    app.processEvents()
-    viewport = view.viewport()
-    scene = view.timeline_scene
-    session = window.workspace.get_project_session(
-        tab_id=tab.tab_id,
-        session_id=tab.session_id,
-    )
-    before = session.observe()
-    item_rect = scene._clip_items[clip_id].sceneBoundingRect()
-    press = view.mapFromScene(item_rect.center())
-    target = QPoint(press.x() + delta, press.y())
-    emitted: list[object] = []
-    scene.move_intent_created.connect(emitted.append)
-
-    QTest.mousePress(
-        viewport,
-        Qt.MouseButton.LeftButton,
-        Qt.KeyboardModifier.NoModifier,
-        press,
-    )
-    app.processEvents()
-    assert scene.has_active_drag
-    assert runtime.drag_binding is not None
-    assert QWidget.mouseGrabber() is viewport
-
-    if move_profile == "single-jump":
-        QTest.mouseMove(viewport, target)
-    elif move_profile == "multi-step":
-        for numerator in (1, 2, 3, 4):
-            point = QPoint(
-                press.x() + delta * numerator // 4,
-                press.y(),
-            )
-            QTest.mouseMove(viewport, point)
-            app.processEvents()
-
-    during = session.observe()
-    assert during.editing.history == before.editing.history
-    assert during.state.project_revision == before.state.project_revision
-    if move_profile != "release-only":
-        envelope = runtime.render_owner.envelope
-        assert envelope is not None
-        assert len(envelope.drag_overlay.clips) == 1
-        visual = envelope.drag_overlay.clips[0]
-        assert visual.geometry.x == expected_x
-        assert visual.geometry.width == 12
-
-    QTest.mouseRelease(
-        viewport,
-        Qt.MouseButton.LeftButton,
-        Qt.KeyboardModifier.NoModifier,
-        target,
-    )
-    app.processEvents()
-
-    assert len(emitted) == 1
-    assert emitted[0].clip_id == clip_id
-    assert emitted[0].new_start == Time.seconds(expected_start)
-    after = session.observe()
-    assert after.editing.history.cursor == before.editing.history.cursor + 1
-    assert after.state.project_revision == before.state.project_revision + 1
-    assert after.state.is_dirty is True
-    assert runtime.drag_binding is None
-    assert QWidget.mouseGrabber() is not viewport
-    _dispose_window(window, app)
-
-
-def test_timeline_body_move_outside_bound_recovers_on_return() -> None:
-    app = _app()
-    from PySide6.QtCore import QPoint, QPointF, Qt
-    from PySide6.QtTest import QTest
-    from PySide6.QtWidgets import QWidget
-    from movix.core import Time
-    from movix.ui.qt import WorkspaceWindow
-
-    clip_id = "8b8cda5a-0d4a-4416-9b26-483f8c550d51"
-    window = WorkspaceWindow()
-    opened = window.open_project(
-        Path("tests/fixtures/media/linked_av_project.movix.json").resolve()
-    )
-    assert opened is not None and opened.status.value == "committed"
-    window.resize(1_024, 900)
-    window.show()
-    app.processEvents()
-    tab = window.workspace.observe().tabs[0]
-    runtime = window._tabs_by_id[tab.tab_id]
-    view = runtime.view
-    view.reset_zoom()
-    app.processEvents()
-    viewport = view.viewport()
-    scene = view.timeline_scene
-    session = window.workspace.get_project_session(
-        tab_id=tab.tab_id,
-        session_id=tab.session_id,
-    )
-    before = session.observe()
-    item_rect = scene._clip_items[clip_id].sceneBoundingRect()
-    press = view.mapFromScene(item_rect.center())
-    emitted: list[object] = []
-    scene.move_intent_created.connect(emitted.append)
-
-    QTest.mousePress(
-        viewport,
-        Qt.MouseButton.LeftButton,
-        Qt.KeyboardModifier.NoModifier,
-        press,
-    )
-    outside = QPoint(press.x() + 160, press.y())
-    QTest.mouseMove(viewport, outside)
-    app.processEvents()
-    envelope = runtime.render_owner.envelope
-    assert envelope is not None and envelope.drag_overlay.clips
-    first = envelope.drag_overlay.clips[0]
-    assert first.geometry.x == 96
-    QTest.mouseMove(viewport, QPoint(press.x() + 240, press.y()))
-    app.processEvents()
-    envelope = runtime.render_owner.envelope
-    assert envelope is not None and envelope.drag_overlay.clips
-    assert envelope.drag_overlay.clips[0].geometry.x == first.geometry.x
-
-    returned = QPoint(press.x() + 20, press.y())
-    QTest.mouseMove(viewport, returned)
-    app.processEvents()
-    envelope = runtime.render_owner.envelope
-    assert envelope is not None and envelope.drag_overlay.clips
-    assert envelope.drag_overlay.clips[0].geometry.x == 48
-    during = session.observe()
-    assert during.editing.history == before.editing.history
-    assert during.state.project_revision == before.state.project_revision
-
-    QTest.mouseRelease(
-        viewport,
-        Qt.MouseButton.LeftButton,
-        Qt.KeyboardModifier.NoModifier,
-        returned,
-    )
-    app.processEvents()
-    assert len(emitted) == 1
-    assert emitted[0].new_start == Time.seconds(Fraction(12, 25))
-    assert runtime.drag_binding is None
-    assert QWidget.mouseGrabber() is not viewport
-    _dispose_window(window, app)
-
-
-def test_timeline_body_move_uses_linked_companion_collision_bound(
+def test_timeline_typed_rejection_projects_opaque_feedback_to_quick_leaf(
     tmp_path: Path,
 ) -> None:
-    app = _app()
-    from PySide6.QtCore import QPoint, QPointF, Qt
-    from PySide6.QtTest import QTest
-    from PySide6.QtWidgets import QWidget
-    from movix.core import Time
+    _app()
+    from movix.core import FrameRate, ProgramCanvas, ProgramSettings
+    from movix.ui import MoveClipIntent
     from movix.ui.qt import WorkspaceWindow
 
-    video_clip_id = "8b8cda5a-0d4a-4416-9b26-483f8c550d51"
-    audio_clip_id = "7afdbd21-da46-4a0a-ba13-6a409c9edb37"
     window = WorkspaceWindow()
-    opened = window.open_project(
-        _linked_move_intersection_project(
-            tmp_path / "linked-move-intersection.movix.json"
-        )
+    path = _media_ready_video_compiled_path(
+        tmp_path / "typed-rejection.movix",
+        project_id="project-typed-rejection",
+        sequence_id="sequence-typed-rejection",
+        program_settings=ProgramSettings(
+            FrameRate(25),
+            ProgramCanvas(1_920, 1_080, Fraction(1, 1)),
+        ),
     )
+    opened = window.open_project(path)
     assert opened is not None and opened.status.value == "committed"
-    window.resize(1_024, 900)
-    window.show()
-    app.processEvents()
-    tab = window.workspace.observe().tabs[0]
-    runtime = window._tabs_by_id[tab.tab_id]
-    view = runtime.view
-    viewport = view.viewport()
-    scene = view.timeline_scene
-    session = window.workspace.get_project_session(
-        tab_id=tab.tab_id,
-        session_id=tab.session_id,
-    )
-    before = session.observe()
-    item_rect = scene._clip_items[video_clip_id].sceneBoundingRect()
-    press = view.mapFromScene(item_rect.center())
-    target = QPoint(press.x() + 160, press.y())
-    emitted: list[object] = []
-    scene.move_intent_created.connect(emitted.append)
+    runtime = window._current_runtime()
+    _select_timeline_clip(runtime, "clip-v1-001")
 
-    QTest.mousePress(
-        viewport,
-        Qt.MouseButton.LeftButton,
-        Qt.KeyboardModifier.NoModifier,
-        press,
-    )
-    QTest.mouseMove(viewport, target)
-    app.processEvents()
-    envelope = runtime.render_owner.envelope
-    assert envelope is not None and envelope.drag_overlay.clips
-    assert envelope.drag_overlay.clips[0].geometry.x == 48
-    during = session.observe()
-    assert during.editing.history == before.editing.history
-    assert during.state.project_revision == before.state.project_revision
-
-    QTest.mouseRelease(
-        viewport,
-        Qt.MouseButton.LeftButton,
-        Qt.KeyboardModifier.NoModifier,
-        target,
-    )
-    app.processEvents()
-    assert len(emitted) == 1
-    assert emitted[0].new_start == Time.seconds(Fraction(12, 25))
-    after = session.observe()
-    assert after.project is not None
-    timeline = after.project.get_timeline(after.project.sequence.timeline_id)
-    expected_start = Time.seconds(Fraction(12, 25))
-    video = timeline.get_item(video_clip_id)
-    audio = timeline.get_item(audio_clip_id)
-    assert video.timeline_range.start == expected_start
-    assert audio.timeline_range.start == expected_start
-    assert after.editing.history.cursor == before.editing.history.cursor + 1
-    assert runtime.drag_binding is None
-    assert QWidget.mouseGrabber() is not viewport
-    _dispose_window(window, app)
-
-
-def test_timeline_body_move_at_zero_boundary_is_no_op() -> None:
-    app = _app()
-    from PySide6.QtCore import QPoint, QPointF, Qt
-    from PySide6.QtTest import QTest
-    from PySide6.QtWidgets import QWidget
-    from movix.ui.qt import WorkspaceWindow
-
-    clip_id = "clip-video-1"
-    window = WorkspaceWindow()
-    opened = window.open_project(
-        Path("tests/fixtures/media/linked_av_project.movix.json").resolve()
-    )
-    assert opened is not None and opened.status.value == "committed"
-    window.resize(1_024, 900)
-    window.show()
-    app.processEvents()
-    tab = window.workspace.observe().tabs[0]
-    runtime = window._tabs_by_id[tab.tab_id]
-    view = runtime.view
-    viewport = view.viewport()
-    scene = view.timeline_scene
-    session = window.workspace.get_project_session(
-        tab_id=tab.tab_id,
-        session_id=tab.session_id,
-    )
-    before = session.observe()
-    item_rect = scene._clip_items[clip_id].sceneBoundingRect()
-    press = view.mapFromScene(item_rect.center())
-    emitted: list[object] = []
-    scene.move_intent_created.connect(emitted.append)
-
-    QTest.mousePress(
-        viewport,
-        Qt.MouseButton.LeftButton,
-        Qt.KeyboardModifier.NoModifier,
-        press,
-    )
-    target = QPoint(press.x() - 100, press.y())
-    QTest.mouseMove(viewport, target)
-    QTest.mouseRelease(
-        viewport,
-        Qt.MouseButton.LeftButton,
-        Qt.KeyboardModifier.NoModifier,
-        target,
-    )
-    app.processEvents()
-
-    after = session.observe()
-    assert emitted == []
-    assert after.editing.history == before.editing.history
-    assert after.state.project_revision == before.state.project_revision
-    assert after.state.is_dirty is before.state.is_dirty
-    assert runtime.drag_binding is None
-    assert QWidget.mouseGrabber() is not viewport
-    _dispose_window(window, app)
-
-
-def test_timeline_pointer_trim_escape_from_viewport_does_not_commit() -> None:
-    app = _app()
-    from PySide6.QtCore import QPoint, QPointF, Qt
-    from PySide6.QtTest import QTest
-    from PySide6.QtWidgets import QWidget
-    from movix.ui.qt import WorkspaceWindow
-
-    clip_id = "854a3c7a-785c-4936-bfa5-e8122b676357"
-    window = WorkspaceWindow()
-    opened = window.open_project(
-        Path("tests/fixtures/media/linked_av_project.movix.json").resolve()
-    )
-    assert opened is not None and opened.status.value == "committed"
-    window.resize(1_024, 900)
-    window.show()
-    app.processEvents()
-
-    tab = window.workspace.observe().tabs[0]
-    runtime = window._tabs_by_id[tab.tab_id]
-    view = runtime.view
-    viewport = view.viewport()
-    scene = view.timeline_scene
-    session = window.workspace.get_project_session(
-        tab_id=tab.tab_id,
-        session_id=tab.session_id,
-    )
-    before = session.observe()
-    before_project = create_project_semantic_snapshot(before.project)
-    item_rect = scene._clip_items[clip_id].sceneBoundingRect()
-    press = view.mapFromScene(
-        QPointF(item_rect.left() + 1, item_rect.center().y())
-    )
-    move = QPoint(press.x() - 12, viewport.height() - 2)
-
-    QTest.mousePress(
-        viewport,
-        Qt.MouseButton.LeftButton,
-        Qt.KeyboardModifier.NoModifier,
-        press,
-    )
-    QTest.mouseMove(viewport, move)
-    app.processEvents()
-    assert scene.has_active_drag
-    assert runtime.drag_binding is not None
-    assert QWidget.mouseGrabber() is viewport
-    view.setFocus()
-    QTest.keyClick(view, Qt.Key.Key_Escape)
-    app.processEvents()
-
-    after = session.observe()
-    assert create_project_semantic_snapshot(after.project) == before_project
-    assert after.editing.history == before.editing.history
-    assert after.state.project_revision == before.state.project_revision
-    assert runtime.drag_binding is None
-    assert QWidget.mouseGrabber() is not viewport
-    assert runtime.render_owner.envelope is not None
-    assert runtime.render_owner.envelope.drag_overlay.clips == ()
-    _dispose_window(window, app)
-
-
-def test_timeline_pointer_trim_view_destroy_releases_capture() -> None:
-    app = _app()
-    from PySide6.QtCore import QCoreApplication, QEvent, QPointF, Qt
-    from PySide6.QtTest import QTest
-    from PySide6.QtWidgets import QWidget
-    from movix.ui.qt import WorkspaceWindow
-
-    clip_id = "854a3c7a-785c-4936-bfa5-e8122b676357"
-    window = WorkspaceWindow()
-    opened = window.open_project(
-        Path("tests/fixtures/media/linked_av_project.movix.json").resolve()
-    )
-    assert opened is not None and opened.status.value == "committed"
-    window.resize(1_024, 900)
-    window.show()
-    app.processEvents()
-
-    tab = window.workspace.observe().tabs[0]
-    runtime = window._tabs_by_id[tab.tab_id]
-    view = runtime.view
-    viewport = view.viewport()
-    scene = view.timeline_scene
-    session = window.workspace.get_project_session(
-        tab_id=tab.tab_id,
-        session_id=tab.session_id,
-    )
-    before = session.observe()
-    before_project = create_project_semantic_snapshot(before.project)
-    item_rect = scene._clip_items[clip_id].sceneBoundingRect()
-    press = view.mapFromScene(
-        QPointF(item_rect.left() + 1, item_rect.center().y())
-    )
-
-    QTest.mousePress(
-        viewport,
-        Qt.MouseButton.LeftButton,
-        Qt.KeyboardModifier.NoModifier,
-        press,
-    )
-    app.processEvents()
-    assert scene.has_active_drag
-    assert runtime.drag_binding is not None
-    assert QWidget.mouseGrabber() is viewport
-
-    view.deleteLater()
-    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
-    app.processEvents()
-
-    after = session.observe()
-    assert create_project_semantic_snapshot(after.project) == before_project
-    assert after.editing.history == before.editing.history
-    assert after.state.project_revision == before.state.project_revision
-    assert runtime.drag_binding is None
-    assert QWidget.mouseGrabber() is not viewport
-    window.hide()
-    window.deleteLater()
-    app.processEvents()
+    window._apply_intent(runtime, MoveClipIntent("clip-v1-001", Time.zero()))
+    root = runtime.timeline._quick_view.rootObject()
+    assert root is not None
+    rejection = root.property("rejectionVisual")
+    assert rejection["visualKey"] == "clip-00000000"
+    assert rejection["code"] == "timeline_drag_origin_stale"
+    runtime.timeline._clear_timeline_rejection_feedback()
+    assert root.property("rejectionVisual") == {}
+    _dispose_window(window, _app())
 
 
 def test_timeline_drag_overlay_tab_switch_and_close_revoke_without_mutation(
@@ -6177,89 +5113,77 @@ def test_timeline_drag_overlay_tab_switch_and_close_revoke_without_mutation(
 ) -> None:
     app = _app()
     from PySide6.QtCore import QPointF
-    from PySide6.QtWidgets import QWidget
     from movix.core import FrameRate, ProgramCanvas, ProgramSettings
     from movix.ui.qt import WorkspaceWindow
 
+    settings = ProgramSettings(
+        FrameRate(25),
+        ProgramCanvas(1_920, 1_080, Fraction(1, 1)),
+    )
     window = WorkspaceWindow()
-    path_a = _media_ready_video_compiled_path(
-        tmp_path / "drag-overlay-a.movix",
-        project_id="project-drag-overlay-a",
-        sequence_id="sequence-drag-overlay-a",
-        program_settings=ProgramSettings(
-            FrameRate(25),
-            ProgramCanvas(1_920, 1_080, Fraction(1, 1)),
-        ),
-    )
-    path_b = _media_ready_video_compiled_path(
-        tmp_path / "drag-overlay-b.movix",
-        project_id="project-drag-overlay-b",
-        sequence_id="sequence-drag-overlay-b",
-        program_settings=ProgramSettings(
-            FrameRate(25),
-            ProgramCanvas(1_920, 1_080, Fraction(1, 1)),
-        ),
-    )
-    assert window.open_project(path_a) is not None
-    assert window.open_project(path_b) is not None
-    window.resize(1_024, 900)
-    window.show()
-    app.processEvents()
+    for suffix in ("a", "b"):
+        path = _media_ready_video_compiled_path(
+            tmp_path / f"drag-overlay-{suffix}.movix",
+            project_id=f"project-drag-overlay-{suffix}",
+            sequence_id=f"sequence-drag-overlay-{suffix}",
+            program_settings=settings,
+        )
+        assert window.open_project(path) is not None
+
     tab_a, tab_b = window.workspace.observe().tabs
     runtime_a = window._tabs_by_id[tab_a.tab_id]
     runtime_b = window._tabs_by_id[tab_b.tab_id]
-    viewport_a = runtime_a.view.viewport()
-    session_a = window.workspace.get_project_session(
-        tab_id=tab_a.tab_id,
-        session_id=tab_a.session_id,
-    )
-    before_a = session_a.observe()
-    before_project_a = create_project_semantic_snapshot(before_a.project)
-    before_history_a = before_a.editing.history
-    before_revision_a = before_a.state.project_revision
-    before_dirty_a = before_a.state.is_dirty
-
     window.tab_widget.setCurrentWidget(runtime_a.page)
     app.processEvents()
-    scene_a = runtime_a.view.timeline_scene
-    point_a = scene_a._clip_items["clip-v1-001"].sceneBoundingRect().center()
-    assert scene_a.handle_mouse_press(point_a)
-    assert scene_a.handle_mouse_move(QPointF(point_a.x() + 24, point_a.y()))
+    adapter_a = runtime_a.timeline
+    point = _timeline_card_point(runtime_a, "clip-v1-001")
+    session_a = window.workspace.get_project_session(
+        tab_id=runtime_a.tab_id,
+        session_id=runtime_a.session_id,
+    )
+    before = session_a.observe()
+    before_project = create_project_semantic_snapshot(before.project)
+    before_history = before.editing.history
+    before_revision = before.state.project_revision
+
+    assert adapter_a.handle_mouse_press(point)
+    assert adapter_a.handle_mouse_move(QPointF(point.x() + 24, point.y()))
     assert runtime_a.render_owner.envelope is not None
     assert runtime_a.render_owner.envelope.drag_overlay.clips
-    assert QWidget.mouseGrabber() is viewport_a
 
     window.tab_widget.setCurrentWidget(runtime_b.page)
     app.processEvents()
-    assert not scene_a.has_active_drag
+    assert not adapter_a.has_active_drag
     assert runtime_a.drag_binding is None
-    assert runtime_a.render_owner.envelope is not None
-    assert runtime_a.render_owner.envelope.drag_overlay.clips == ()
-    assert QWidget.mouseGrabber() is not viewport_a
+    assert adapter_a._accepted_envelope is None
+    assert adapter_a._quick_view is None
+    assert adapter_a._container is None
+    assert adapter_a.handle_mouse_release(point) is None
     after_switch = session_a.observe()
-    assert create_project_semantic_snapshot(after_switch.project) == before_project_a
-    assert after_switch.editing.history == before_history_a
-    assert after_switch.state.project_revision == before_revision_a
-    assert after_switch.state.is_dirty is before_dirty_a
+    assert create_project_semantic_snapshot(after_switch.project) == before_project
+    assert after_switch.editing.history == before_history
+    assert after_switch.state.project_revision == before_revision
 
     window.tab_widget.setCurrentWidget(runtime_a.page)
     app.processEvents()
-    scene_a = runtime_a.view.timeline_scene
-    point_a = scene_a._clip_items["clip-v1-001"].sceneBoundingRect().center()
-    assert scene_a.handle_mouse_press(point_a)
-    assert scene_a.handle_mouse_move(QPointF(point_a.x() + 24, point_a.y()))
-    assert QWidget.mouseGrabber() is viewport_a
-    app.processEvents()
+    assert adapter_a._accepted_envelope is runtime_a.render_owner.envelope
+    assert adapter_a._quick_view is not None
+    assert adapter_a._container is not None
+    return_point = _timeline_card_point(runtime_a, "clip-v1-001")
+    assert adapter_a.handle_mouse_press(return_point)
+    assert adapter_a.handle_mouse_move(
+        QPointF(return_point.x() + 24, return_point.y())
+    )
     assert window.close_current()
     _wait_until(lambda: tab_a.tab_id not in window._tabs_by_id)
     assert runtime_a.render_owner.envelope is None
-    assert runtime_a.view.timeline_scene._render_envelope is None
-    assert QWidget.mouseGrabber() is not viewport_a
+    assert runtime_a.timeline._accepted_envelope is None
+    assert runtime_a.timeline._quick_view is None
+    assert runtime_a.timeline._container is None
     after_close = session_a.observe()
     assert after_close.project is None
-    assert after_close.editing.history == before_history_a
-    assert after_close.state.project_revision == before_revision_a
-    assert after_close.state.is_dirty is before_dirty_a
+    assert after_close.editing.history == before_history
+    assert after_close.state.project_revision == before_revision
     assert tab_b.tab_id in window._tabs_by_id
     _dispose_window(window, app)
 
@@ -6281,8 +5205,8 @@ def test_timeline_viewport_is_per_tab_and_current_tab_gated(
     first, second = window.workspace.observe().tabs
     first_runtime = window._tabs_by_id[first.tab_id]
     second_runtime = window._tabs_by_id[second.tab_id]
-    assert first_runtime.view._direct_render_owner is None
-    assert second_runtime.view._direct_render_owner is None
+    assert first_runtime.timeline._render_owner is first_runtime.render_owner
+    assert second_runtime.timeline._render_owner is second_runtime.render_owner
 
     window.tab_widget.setCurrentWidget(first_runtime.page)
     app.processEvents()
@@ -6313,7 +5237,9 @@ def test_timeline_viewport_is_per_tab_and_current_tab_gated(
     accepted_first = first_runtime.render_owner.envelope
     assert accepted_first is not None
     assert accepted_first.viewport is first_payload
-    assert first_runtime.view._applied_viewport_visual is accepted_first.viewport_visual
+    assert first_runtime.timeline._applied_viewport_visual is (
+        accepted_first.viewport_visual
+    )
     assert accepted_first.viewport_visual.pixel_scroll_offset == (
         Fraction(60, 1),
         Fraction(12, 1),
@@ -6323,6 +5249,7 @@ def test_timeline_viewport_is_per_tab_and_current_tab_gated(
     app.processEvents()
     assert window.workspace.observe().current_tab_id == second.tab_id
     assert not first_runtime.viewport_acceptance_open
+    assert first_runtime.timeline._accepted_envelope is None
     assert window._accept_timeline_viewport(first_runtime, first_proposal) is False
     assert first_runtime.render_owner.envelope is accepted_first
 
@@ -6354,13 +5281,18 @@ def test_timeline_viewport_is_per_tab_and_current_tab_gated(
     app.processEvents()
     assert window.workspace.observe().current_tab_id == first.tab_id
     assert first_runtime.viewport_acceptance_open
-    assert first_runtime.render_owner.envelope is not None
+    assert first_runtime.timeline._accepted_envelope is (
+        first_runtime.render_owner.envelope
+    )
     assert first_runtime.render_owner.envelope.viewport is first_payload
 
     assert window.close_current()
     _wait_until(lambda: first.tab_id not in window._tabs_by_id)
     assert not first_runtime.viewport_acceptance_open
     assert first_runtime.render_owner.envelope is None
+    assert first_runtime.timeline._accepted_envelope is None
+    assert first_runtime.timeline._quick_view is None
+    assert first_runtime.timeline._container is None
     assert window._accept_timeline_viewport(first_runtime, first_proposal) is False
     _dispose_window(window, app)
 
@@ -6380,18 +5312,26 @@ def test_timeline_viewport_resize_and_zoom_use_accepted_scalar_envelopes(
     initial = runtime.render_owner.envelope
     assert initial is not None
 
-    # Resize through the real Workspace splitter so the Timeline remains a
-    # splitter-owned child while its viewport projection is measured.
     window.resize(1_024, 900)
-    app.processEvents()
+    _wait_until(
+        lambda: (
+            runtime.render_owner.envelope is not None
+            and runtime.render_owner.envelope.viewport.logical_height
+            == Fraction(runtime.timeline._quick_view.height(), 1)
+        )
+    )
     resized = runtime.render_owner.envelope
     assert resized is not None
     assert resized.viewport_revision > initial.viewport_revision
-    assert resized.viewport.logical_width == Fraction(runtime.view.viewport().width(), 1)
-    assert resized.viewport.logical_height == Fraction(runtime.view.viewport().height(), 1)
-    assert runtime.view._applied_viewport_visual is resized.viewport_visual
+    assert resized.viewport.logical_width == Fraction(
+        runtime.timeline._quick_view.width(), 1
+    )
+    assert resized.viewport.logical_height == Fraction(
+        runtime.timeline._quick_view.height(), 1
+    )
+    assert runtime.timeline._applied_viewport_visual is resized.viewport_visual
 
-    runtime.view.zoom_in()
+    runtime.timeline.zoom_in()
     app.processEvents()
     zoomed = runtime.render_owner.envelope
     assert zoomed is not None
@@ -6399,11 +5339,16 @@ def test_timeline_viewport_resize_and_zoom_use_accepted_scalar_envelopes(
         resized.viewport.horizontal_scale * Fraction(6, 5)
     )
     assert zoomed.viewport_revision == resized.viewport_revision + 1
-    assert runtime.view._applied_viewport_visual is zoomed.viewport_visual
-    assert zoomed.viewport_visual.scale_x == zoomed.viewport.horizontal_scale
-    assert runtime.view.transform().m22() == 1.0
-    assert runtime.view.transform().m11() == float(zoomed.viewport.horizontal_scale)
+    assert runtime.timeline._applied_viewport_visual is zoomed.viewport_visual
+    root = runtime.timeline._quick_view.rootObject()
+    assert root is not None
+    assert root.property("renderedViewportScale") == float(
+        zoomed.viewport.horizontal_scale
+    )
     _dispose_window(window, app)
+
+
+
 
 
 def test_undo_redo_qactions_dispatch_once_without_coordinator_mutation(
@@ -6464,12 +5409,11 @@ def test_undo_redo_qactions_dispatch_once_without_coordinator_mutation(
 
 
 def test_delayed_exact_undo_stays_on_captured_tab_and_refreshes_only_it(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
 ) -> None:
     app = _app()
     from movix.app import CommandId, CommandResultStatus
     from movix.ui.qt import WorkspaceWindow
-    from movix.ui.qt.timeline_view import TimelineView
 
     window = WorkspaceWindow()
     window.new_project((tmp_path / "a.movix").resolve())
@@ -6484,21 +5428,16 @@ def test_delayed_exact_undo_stays_on_captured_tab_and_refreshes_only_it(
     window.tab_widget.setCurrentWidget(second_runtime.page)
     app.processEvents()
 
-    refreshed = []
-    set_view_model = TimelineView.set_view_model
-
-    def record_refresh(view, view_model):
-        refreshed.append(view)
-        return set_view_model(view, view_model)
-
-    monkeypatch.setattr(TimelineView, "set_view_model", record_refresh)
+    first_render_generation = first_runtime.render_owner.render_generation
+    second_render_generation = second_runtime.render_owner.render_generation
     result = window._dispatch_edit_invocation(captured)
     app.processEvents()
 
     assert result.status is CommandResultStatus.EXECUTED
     assert result.origin.target == captured.target
     assert window.workspace.observe().current_tab_id == second.tab_id
-    assert refreshed == [first_runtime.view]
+    assert first_runtime.render_owner.render_generation > first_render_generation
+    assert second_runtime.render_owner.render_generation == second_render_generation
     first_session = window.workspace.get_project_session(
         tab_id=first.tab_id, session_id=first.session_id
     )
@@ -6511,7 +5450,7 @@ def test_delayed_exact_undo_stays_on_captured_tab_and_refreshes_only_it(
 
 
 def test_stale_exact_undo_is_typed_and_has_no_side_effect(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
 ) -> None:
     app = _app()
     from movix.app import (
@@ -6520,7 +5459,6 @@ def test_stale_exact_undo_is_typed_and_has_no_side_effect(
         WorkspaceCommandRejectionCode,
     )
     from movix.ui.qt import WorkspaceWindow
-    from movix.ui.qt.timeline_view import TimelineView
 
     window = WorkspaceWindow()
     window.new_project((tmp_path / "stale-a.movix").resolve())
@@ -6546,14 +5484,8 @@ def test_stale_exact_undo_is_typed_and_has_no_side_effect(
     )
     before_first = first_session.observe()
     before_second = second_session.observe()
-    refreshed = []
-    set_view_model = TimelineView.set_view_model
-
-    def record_refresh(view, view_model):
-        refreshed.append(view)
-        return set_view_model(view, view_model)
-
-    monkeypatch.setattr(TimelineView, "set_view_model", record_refresh)
+    first_render_generation = first_runtime.render_owner.render_generation
+    second_render_generation = second_runtime.render_owner.render_generation
     result = window._dispatch_edit_invocation(captured)
     app.processEvents()
 
@@ -6569,7 +5501,8 @@ def test_stale_exact_undo_is_typed_and_has_no_side_effect(
     assert after_second.editing == before_second.editing
     assert create_project_semantic_snapshot(after_second.project) == create_project_semantic_snapshot(before_second.project)
     assert window.workspace.observe().current_tab_id == second.tab_id
-    assert refreshed == []
+    assert first_runtime.render_owner.render_generation == first_render_generation
+    assert second_runtime.render_owner.render_generation == second_render_generation
     window.save_current()
     window.tab_widget.setCurrentWidget(first_runtime.page)
     app.processEvents()
@@ -6590,7 +5523,7 @@ def test_exit_qaction_uses_standard_quit_and_file_menu_reuses_instance() -> None
 
     assert action.shortcut() == QKeySequence(QKeySequence.StandardKey.Quit)
     assert sum(item is action for item in file_menu.actions()) == 1
-    assert len(qt_module.__all__) == len(set(qt_module.__all__)) == 20
+    assert len(qt_module.__all__) == len(set(qt_module.__all__)) == 18
     assert "_WorkspaceExitDialog" not in qt_module.__all__
     assert not hasattr(qt_module, "_WorkspaceExitDialog")
     _dispose_window(window, app)

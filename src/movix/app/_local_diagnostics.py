@@ -303,7 +303,12 @@ _QT_THEME_CATEGORY = "qt_theme_projection_failure"
 _QT_THEME_ORIGIN = "semantic_theme"
 _QT_THEME_PHASES = frozenset({"capture", "apply", "restore"})
 _QT_THEME_SINKS = frozenset(
-    {"application", "timeline_scene", "reference_preview_panel", "private_sink"}
+    {
+        "application",
+        "timeline_quick_adapter",
+        "reference_preview_panel",
+        "private_sink",
+    }
 )
 _QT_THEME_ROWS = {
     "qt_theme_application_capture_failed": ("application", "capture"),

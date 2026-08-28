@@ -37,7 +37,7 @@ def test_workspace_presentation_scale_is_one_shot_per_tab(
         second.tab_id: [],
     }
     for runtime in (first, second):
-        original = runtime.view._propose_horizontal_scale
+        original = runtime.timeline._propose_horizontal_scale
         recorded = proposals[runtime.tab_id]
 
         def record(
@@ -45,46 +45,49 @@ def test_workspace_presentation_scale_is_one_shot_per_tab(
             *,
             _original=original,
             _recorded=recorded,
-        ) -> None:
+        ) -> bool:
             _recorded.append(scale)
-            _original(scale)
+            return _original(scale)
 
-        monkeypatch.setattr(runtime.view, "_propose_horizontal_scale", record)
+        monkeypatch.setattr(runtime.timeline, "_propose_horizontal_scale", record)
 
     window.show()
     for _ in range(8):
         qt_application.processEvents()
 
     presentation_scale = Fraction(5, 2)
-    assert second.view._workspace_content_framed
+    assert second.timeline._workspace_content_framed
     assert proposals[second.tab_id] == [presentation_scale]
-    assert not first.view._workspace_content_framed
+    assert not first.timeline._workspace_content_framed
     assert proposals[first.tab_id] == []
 
-    second.view.zoom_in()
+    second.timeline.zoom_in()
     for _ in range(3):
         qt_application.processEvents()
-    scrollbar = second.view.horizontalScrollBar()
-    assert scrollbar.maximum() > 0
-    scrollbar.setValue(max(1, scrollbar.maximum() // 3))
+    second.timeline._propose_scroll(Fraction(120), Fraction(0))
     for _ in range(3):
         qt_application.processEvents()
-    assert second.view._horizontal_scale == Fraction(3, 1)
-    assert second.view._viewport_offset[0] > 0
+    second_envelope = second.render_owner.envelope
+    assert second_envelope is not None
+    assert second_envelope.viewport.horizontal_scale == Fraction(3, 1)
+    assert second_envelope.viewport.offset_x > 0
 
     window._sync_from_workspace()
     for _ in range(3):
         qt_application.processEvents()
-    assert second.view._horizontal_scale == Fraction(3, 1)
-    assert second.view._viewport_offset[0] > 0
+    second_envelope = second.render_owner.envelope
+    assert second_envelope is not None
+    assert second_envelope.viewport.horizontal_scale == Fraction(3, 1)
+    assert second_envelope.viewport.offset_x > 0
     assert proposals[second.tab_id].count(presentation_scale) == 1
 
     window.resize(1_024, 680)
     for _ in range(4):
         qt_application.processEvents()
-    assert second.view._horizontal_scale == Fraction(3, 1)
-    assert second.view._viewport_offset[0] > 0
-    assert second.view.horizontalScrollBar().value() > 0
+    second_envelope = second.render_owner.envelope
+    assert second_envelope is not None
+    assert second_envelope.viewport.horizontal_scale == Fraction(3, 1)
+    assert second_envelope.viewport.offset_x > 0
 
     window.hide()
     for _ in range(2):
@@ -92,22 +95,25 @@ def test_workspace_presentation_scale_is_one_shot_per_tab(
     window.show()
     for _ in range(4):
         qt_application.processEvents()
-    assert second.view._horizontal_scale == Fraction(3, 1)
-    assert second.view._viewport_offset[0] > 0
+    second_envelope = second.render_owner.envelope
+    assert second_envelope is not None
+    assert second_envelope.viewport.horizontal_scale == Fraction(3, 1)
+    assert second_envelope.viewport.offset_x > 0
     assert proposals[second.tab_id].count(presentation_scale) == 1
 
     window.tab_widget.setCurrentWidget(first.page)
     for _ in range(4):
         qt_application.processEvents()
-    assert first.view._workspace_content_framed
+    assert first.timeline._workspace_content_framed
     assert proposals[first.tab_id] == [presentation_scale]
 
     window.tab_widget.setCurrentWidget(second.page)
     for _ in range(4):
         qt_application.processEvents()
-    assert second.view._horizontal_scale == Fraction(3, 1)
-    assert second.view._viewport_offset[0] > 0
-    assert second.view.horizontalScrollBar().value() > 0
+    second_envelope = second.render_owner.envelope
+    assert second_envelope is not None
+    assert second_envelope.viewport.horizontal_scale == Fraction(3, 1)
+    assert second_envelope.viewport.offset_x > 0
     assert proposals[second.tab_id].count(presentation_scale) == 1
 
     window.hide()

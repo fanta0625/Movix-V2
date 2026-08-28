@@ -67,7 +67,7 @@ _THEME_DIAGNOSTICS_CATEGORY = "qt_theme_projection_failure"
 _THEME_DIAGNOSTICS_ORIGIN = "semantic_theme"
 _THEME_APPLICATION_SINK = "application"
 _THEME_SINK_ALIASES = {
-    "TimelineScene": "timeline_scene",
+    "_TimelineQuickAdapter": "timeline_quick_adapter",
     "ReferencePreviewPanel": "reference_preview_panel",
 }
 
@@ -99,15 +99,17 @@ class _QtSemanticThemeOwner:
         self,
         *,
         application: QApplication,
-        timeline_scene: _SemanticThemeSink | None = None,
+        timeline_adapter: _SemanticThemeSink | None = None,
         reference_preview_panel: _SemanticThemeSink | None = None,
         initial_light_active: bool | None = None,
         _diagnostics_observer: object | None = None,
     ) -> None:
         if not isinstance(application, QApplication):
             raise TypeError("application must be a QApplication")
-        if (timeline_scene is None) != (reference_preview_panel is None):
-            raise TypeError("timeline_scene and reference_preview_panel must be paired")
+        if (timeline_adapter is None) != (reference_preview_panel is None):
+            raise TypeError(
+                "timeline_adapter and reference_preview_panel must be paired"
+            )
         if initial_light_active is not None:
             _require_bool(initial_light_active, "initial_light_active")
             if initial_light_active:
@@ -132,8 +134,8 @@ class _QtSemanticThemeOwner:
             ) from error
         self._sinks: dict[int, weakref.ReferenceType[_SemanticThemeSink]] = {}
         self._apply_application_visuals()
-        if timeline_scene is not None and reference_preview_panel is not None:
-            self.register_sink(timeline_scene)
+        if timeline_adapter is not None and reference_preview_panel is not None:
+            self.register_sink(timeline_adapter)
             self.register_sink(reference_preview_panel)
 
     @property

@@ -21,8 +21,6 @@ try:
         RealMediaAdapter,
         decode_preview_frame,
     )
-    from .timeline_scene import TimelineScene
-    from .timeline_view import TimelineView
     from .product_shell import WorkspaceWindow
 except ModuleNotFoundError as error:
     if error.name == "PySide6":
@@ -46,10 +44,8 @@ __all__ = [
     "QtPreviewFrame",
     "RealMediaAdapter",
     "decode_preview_frame",
-    "TimelineScene",
     "TrimClipEndIntent",
     "TrimClipStartIntent",
-    "TimelineView",
     "WorkspaceWindow",
     "select_qt_audio_output_format",
 ]

@@ -150,12 +150,6 @@ QWidget#movix-timeline-panel {
     padding: 0;
 }
 
-QGraphicsView#movix-timeline {
-    background: {{timeline_background}};
-    border: none;
-    padding: 0;
-}
-
 QLabel#movix-program-monitor-title,
 QLabel#movix-secondary-tool-title,
 QLabel#movix-timeline-title {
@@ -1068,31 +1062,6 @@ QFrame#movix-divider {
     background: {{divider}};
 }
 
-QGraphicsView {
-    background: {{timeline_background}};
-    border: 1px solid {{border}};
-}
-
-QWidget#movix-timeline-ruler {
-    background: {{timeline_ruler}};
-}
-
-QWidget#movix-timeline-grid {
-    background: {{timeline_grid}};
-}
-
-QWidget#movix-video-clip {
-    background: {{video_clip}};
-}
-
-QWidget#movix-audio-clip {
-    background: {{audio_clip}};
-}
-
-QWidget#movix-linked-selection {
-    background: {{linked_selection}};
-}
-
-QWidget#movix-playhead {
-    background: {{playhead}};
-}
+/* Timeline Quick receives these visual tokens through the semantic theme sink. */
+/* {{timeline_ruler}} {{timeline_grid}} {{video_clip}} {{audio_clip}} */
+/* {{linked_selection}} {{playhead}} {{thumbnail_placeholder}} */

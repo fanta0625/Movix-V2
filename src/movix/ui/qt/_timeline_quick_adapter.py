@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from enum import Enum
 from fractions import Fraction
 from pathlib import Path
@@ -20,6 +20,9 @@ except ModuleNotFoundError as error:
         ) from error
     raise
 
+from shiboken6 import isValid
+
+from movix.app import CommandId
 from movix.core import Time, TimeRange
 from movix.ui import MoveClipIntent, TrimClipEndIntent, TrimClipStartIntent
 from movix.ui.viewmodel._timeline_render_projection import (
@@ -117,6 +120,22 @@ class _PointerState:
     feedback_active: bool
 
 
+@dataclass(frozen=True, slots=True)
+class _ActiveMoveBounds:
+    clip_id: str
+    start_min: Time
+    start_max: Time | None
+
+
+@dataclass(frozen=True, slots=True)
+class _ActiveTrimBounds:
+    clip_id: str
+    start_min: Time
+    start_max: Time
+    end_min: Time
+    end_max: Time | None
+
+
 class _TimelineQuickAdapter(QWidget):
     """Consume one accepted Timeline envelope with one Qt Quick leaf."""
 
@@ -126,6 +145,7 @@ class _TimelineQuickAdapter(QWidget):
     move_intent_created = Signal(object)
     trim_start_intent_created = Signal(object)
     trim_end_intent_created = Signal(object)
+    command_requested = Signal(object, object)
     selected_clip_id_changed = Signal(object)
     selection_changed = Signal(object)
     drag_active_changed = Signal(bool)
@@ -170,6 +190,15 @@ class _TimelineQuickAdapter(QWidget):
         self._last_trim_start_intent: TrimClipStartIntent | None = None
         self._last_trim_end_intent: TrimClipEndIntent | None = None
         self._viewport_schedule_serial = 0
+        self._active_move_bounds: _ActiveMoveBounds | None = None
+        self._active_trim_bounds: _ActiveTrimBounds | None = None
+        self._rejection_visual: dict[str, str] | None = None
+        self._workspace_content_framed = False
+        self._resume_viewport_sync_pending = False
+
+        from .semantic_theme import _default_theme_tokens
+
+        self._semantic_theme_tokens = _default_theme_tokens()
 
         self._layout = QVBoxLayout(self)
         self._layout.setContentsMargins(0, 0, 0, 0)
@@ -195,6 +224,11 @@ class _TimelineQuickAdapter(QWidget):
     @property
     def last_trim_end_intent(self) -> TrimClipEndIntent | None:
         return self._last_trim_end_intent
+
+    @property
+    def _applied_viewport_visual(self) -> _TimelineViewportVisual | None:
+        envelope = self._accepted_render_envelope
+        return None if envelope is None else envelope.viewport_visual
 
     def take_move_intent(self) -> MoveClipIntent | None:
         intent = self._last_move_intent
@@ -385,6 +419,90 @@ class _TimelineQuickAdapter(QWidget):
         """Cancel the current pointer gesture without creating an intent."""
 
         self._cancel_pointer_interaction()
+
+    def _set_timeline_rejection_feedback(
+        self,
+        clip_id: str | None,
+        code: str | None,
+    ) -> bool:
+        if not isinstance(clip_id, str) or not clip_id or not isinstance(code, str):
+            return False
+        if not code:
+            return False
+        projection = self._render_owner.projection
+        envelope = self._input_envelope()
+        if projection is None or envelope is None:
+            return False
+        try:
+            primary_clip_id = projection._pointer_primary_clip_id(clip_id)
+            visual_key = projection._resolve_visual_key(primary_clip_id)
+        except (KeyError, TypeError):
+            return False
+        if self._card_for_key(envelope, visual_key) is None:
+            return False
+        self._rejection_visual = {"visualKey": visual_key, "code": code}
+        self._publish_rejection_visual()
+        return True
+
+    def _clear_timeline_rejection_feedback(self) -> None:
+        self._rejection_visual = None
+        self._publish_rejection_visual()
+
+    def _set_active_move_bounds(
+        self,
+        *,
+        clip_id: str,
+        start_min: Time,
+        start_max: Time | None,
+    ) -> bool:
+        state = self._pointer_state
+        projection = self._render_owner.projection
+        if state is None or projection is None:
+            return False
+        try:
+            resolved_clip_id = projection._resolve_clip_id(state.visual_key)
+        except (KeyError, TypeError):
+            return False
+        if resolved_clip_id != clip_id:
+            return False
+        if state.mode is not _PointerMode.MOVE:
+            return True
+        self._active_move_bounds = _ActiveMoveBounds(
+            clip_id=clip_id,
+            start_min=start_min,
+            start_max=start_max,
+        )
+        return True
+
+    def _set_active_trim_bounds(
+        self,
+        *,
+        clip_id: str,
+        start_min: Time,
+        start_max: Time,
+        end_min: Time,
+        end_max: Time | None,
+    ) -> bool:
+        state = self._pointer_state
+        projection = self._render_owner.projection
+        if state is None or projection is None:
+            return False
+        try:
+            resolved_clip_id = projection._resolve_clip_id(state.visual_key)
+        except (KeyError, TypeError):
+            return False
+        if resolved_clip_id != clip_id:
+            return False
+        if state.mode is _PointerMode.MOVE:
+            return True
+        self._active_trim_bounds = _ActiveTrimBounds(
+            clip_id=clip_id,
+            start_min=start_min,
+            start_max=start_max,
+            end_min=end_min,
+            end_max=end_max,
+        )
+        return True
 
     def update_hover(self, window_pos: QPointF) -> Qt.CursorShape:
         """Update opaque pointer feedback without changing owner state."""
@@ -715,11 +833,51 @@ class _TimelineQuickAdapter(QWidget):
         delta: Fraction,
     ) -> Fraction:
         minimum_width = Fraction(1, 1)
+        projection = self._render_owner.projection
+        pixels_per_second = (
+            Fraction(1, 1)
+            if projection is None
+            else Fraction(projection._pixels_per_second, 1)
+        )
         if state.mode is _PointerMode.MOVE:
-            return max(delta, -state.base_geometry.x)
+            effective = max(delta, -state.base_geometry.x)
+            bounds = self._active_move_bounds
+            if bounds is None:
+                return effective
+            current_start = state.base_geometry.x / pixels_per_second
+            lower = bounds.start_min.to_fraction()
+            upper = (
+                None
+                if bounds.start_max is None
+                else bounds.start_max.to_fraction()
+            )
+            next_start = current_start + effective / pixels_per_second
+            next_start = max(lower, next_start)
+            if upper is not None:
+                next_start = min(upper, next_start)
+            return (next_start - current_start) * pixels_per_second
         if state.mode is _PointerMode.TRIM_START:
-            return min(delta, state.base_geometry.width - minimum_width)
-        return max(delta, -(state.base_geometry.width - minimum_width))
+            effective = min(delta, state.base_geometry.width - minimum_width)
+            bounds = self._active_trim_bounds
+            if bounds is None:
+                return effective
+            current_start = state.base_geometry.x / pixels_per_second
+            next_start = current_start + effective / pixels_per_second
+            next_start = max(bounds.start_min.to_fraction(), next_start)
+            next_start = min(bounds.start_max.to_fraction(), next_start)
+            return (next_start - current_start) * pixels_per_second
+        effective = max(delta, -(state.base_geometry.width - minimum_width))
+        bounds = self._active_trim_bounds
+        if bounds is None:
+            return effective
+        current_end = (
+            state.base_geometry.x + state.base_geometry.width
+        ) / pixels_per_second
+        next_end = current_end + effective / pixels_per_second
+        next_end = max(bounds.end_min.to_fraction(), next_end)
+        if bounds.end_max is not None:
+            next_end = min(bounds.end_max.to_fraction(), next_end)
+        return (next_end - current_end) * pixels_per_second
 
     def _build_drag_overlay(
         self,
@@ -833,6 +991,8 @@ class _TimelineQuickAdapter(QWidget):
         if was_active:
             self._publish_drag_overlay(_TimelineDragOverlay(()))
         self._pointer_state = None
+        self._active_move_bounds = None
+        self._active_trim_bounds = None
         self._left_press_handled = False
         self._hover_hit = None
         self._clear_shared_seam_state()
@@ -851,6 +1011,8 @@ class _TimelineQuickAdapter(QWidget):
         if publish_overlay and was_active:
             self._publish_drag_overlay(_TimelineDragOverlay(()))
         self._pointer_state = None
+        self._active_move_bounds = None
+        self._active_trim_bounds = None
         self._left_press_handled = False
         self._hover_hit = None
         self._clear_shared_seam_state()
@@ -1157,6 +1319,92 @@ class _TimelineQuickAdapter(QWidget):
             return False
         return self._emit_viewport_proposal(payload)
 
+    def reset_zoom(self) -> None:
+        self._propose_horizontal_scale(Fraction(1, 1))
+
+    def zoom_in(self) -> None:
+        envelope = self._accepted_render_envelope
+        if envelope is not None:
+            self._propose_horizontal_scale(
+                envelope.viewport.horizontal_scale * Fraction(6, 5)
+            )
+
+    def zoom_out(self) -> None:
+        envelope = self._accepted_render_envelope
+        if envelope is not None:
+            self._propose_horizontal_scale(
+                envelope.viewport.horizontal_scale * Fraction(5, 6)
+            )
+
+    def _frame_workspace_content(self) -> bool:
+        """Give the first real Workspace frame a legible horizontal scale."""
+
+        if self._workspace_content_framed:
+            return True
+        if (
+            not self.isVisible()
+            or self._viewport_size()[0] <= 0
+            or self._accepted_render_envelope is None
+        ):
+            return False
+        if not self._propose_horizontal_scale(Fraction(5, 2)):
+            return False
+        envelope = self._accepted_render_envelope
+        self._workspace_content_framed = (
+            envelope is not None
+            and envelope.viewport.horizontal_scale == Fraction(5, 2)
+        )
+        return self._workspace_content_framed
+
+    def _reapply_render_envelope(self) -> bool:
+        if self._quick_view is None:
+            if not self._resume_renderer():
+                return False
+        envelope = self._render_owner.envelope
+        if envelope is None:
+            return False
+        return self._set_render_envelope(envelope)
+
+    def _resume_renderer(self) -> bool:
+        if self._closed:
+            return False
+        if self._quick_view is not None:
+            return True
+        if self._renderer_state != "loading":
+            return False
+        self._resume_viewport_sync_pending = True
+        resumed = self._build_renderer()
+        if not resumed:
+            self._resume_viewport_sync_pending = False
+        elif self.isVisible():
+            QTimer.singleShot(0, self._release_resume_viewport_sync)
+        return resumed
+
+    def _release_resume_viewport_sync(self) -> None:
+        try:
+            if (
+                not isValid(self)
+                or self._closed
+                or not self._resume_viewport_sync_pending
+            ):
+                return
+        except RuntimeError:
+            return
+        self._resume_viewport_sync_pending = False
+        self._schedule_viewport_proposal()
+
+    def request_split(self, at: Time) -> bool:
+        if not isinstance(at, Time):
+            raise TypeError("at must be a Time")
+        if (
+            self._input_envelope() is None
+            or self._selected_clip_id is None
+            or self.has_active_drag
+        ):
+            return False
+        self.command_requested.emit(CommandId.EDIT_SPLIT, at)
+        return True
+
     def _propose_scroll(
         self,
         delta_x: Fraction,
@@ -1212,7 +1460,10 @@ class _TimelineQuickAdapter(QWidget):
         return True
 
     def _schedule_viewport_proposal(self) -> None:
-        if self._accepted_render_envelope is None:
+        if (
+            self._accepted_render_envelope is None
+            or self._resume_viewport_sync_pending
+        ):
             return
         self._viewport_schedule_serial += 1
         token = (
@@ -1226,6 +1477,8 @@ class _TimelineQuickAdapter(QWidget):
         )
 
     def _emit_scheduled_viewport(self, token: tuple[int, int, int]) -> None:
+        if not self._renderer_callback_is_current(token[0]):
+            return
         if token != (
             self._renderer_generation,
             self._acceptance_generation,
@@ -1267,15 +1520,7 @@ class _TimelineQuickAdapter(QWidget):
                 event.accept()
                 return True
         elif event_type is QEvent.Type.KeyPress:
-            if (
-                event.key() == Qt.Key.Key_Escape
-                and not event.isAutoRepeat()
-                and (
-                    self._pointer_state is not None
-                    or self._left_press_handled
-                )
-            ):
-                self._cancel_pointer_interaction()
+            if self._handle_key_press(event):
                 event.accept()
                 return True
         elif event_type in {
@@ -1316,21 +1561,38 @@ class _TimelineQuickAdapter(QWidget):
 
     def showEvent(self, event: object) -> None:
         super().showEvent(event)
+        if self._resume_viewport_sync_pending:
+            QTimer.singleShot(0, self._release_resume_viewport_sync)
         self._schedule_viewport_proposal()
 
     def keyPressEvent(self, event: object) -> None:
+        if self._handle_key_press(event):
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+    def _handle_key_press(self, event: object) -> bool:
+        if event.isAutoRepeat():
+            return False
         if (
             event.key() == Qt.Key.Key_Escape
-            and not event.isAutoRepeat()
             and (
                 self._pointer_state is not None
                 or self._left_press_handled
             )
         ):
             self._cancel_pointer_interaction()
-            event.accept()
-            return
-        super().keyPressEvent(event)
+            return True
+        if (
+            event.key() == Qt.Key.Key_Delete
+            and event.modifiers() == Qt.KeyboardModifier.NoModifier
+            and self._selected_clip_id is not None
+            and not self.has_active_drag
+            and self._input_envelope() is not None
+        ):
+            self.command_requested.emit(CommandId.EDIT_DELETE, None)
+            return True
+        return False
 
     def _set_render_envelope(self, envelope: _TimelineRenderEnvelope) -> bool:
         """Apply an owner-accepted immutable envelope to the QML leaf."""
@@ -1386,8 +1648,10 @@ class _TimelineQuickAdapter(QWidget):
             return False
 
         try:
+            self._set_qml_theme_tokens(root)
             projection = _qml_projection(envelope)
             root.setProperty("projection", projection)
+            self._set_qml_rejection_visual(root)
         except Exception:
             self._mark_renderer_failure(
                 "projection_apply",
@@ -1397,7 +1661,13 @@ class _TimelineQuickAdapter(QWidget):
 
         self._accepted_render_envelope = envelope
         self._needs_owner_envelope = False
+        if self._rejection_visual is not None and not any(
+            card.visual_key == self._rejection_visual["visualKey"]
+            for card in envelope.snapshot.cards
+        ):
+            self._rejection_visual = None
         self._sync_selected_clip_id(envelope)
+        self._publish_rejection_visual()
         self._set_pointer_visual()
         self._schedule_frame_watchdog()
         self.render_envelope_changed.emit(envelope)
@@ -1489,6 +1759,9 @@ class _TimelineQuickAdapter(QWidget):
 
         self._set_renderer_state("ready")
         self._observe_renderer_capability(generation)
+        quick_root = quick_view.rootObject()
+        if quick_root is not None:
+            self._set_qml_theme_tokens(quick_root)
         self._apply_current_owner_envelope()
         return self._renderer_state in {"ready", "degraded"}
 
@@ -1513,6 +1786,12 @@ class _TimelineQuickAdapter(QWidget):
         )
         quick_view.afterFrameEnd.connect(
             lambda token=generation: self._on_after_frame_end(token)
+        )
+        quick_view.widthChanged.connect(
+            lambda _value, token=generation: self._on_renderer_resize(token)
+        )
+        quick_view.heightChanged.connect(
+            lambda _value, token=generation: self._on_renderer_resize(token)
         )
         quick_view.destroyed.connect(
             lambda _object=None, token=generation: self._on_renderer_destroyed(
@@ -1570,6 +1849,11 @@ class _TimelineQuickAdapter(QWidget):
             return
         self._pending_frame_token = None
 
+    def _on_renderer_resize(self, generation: int) -> None:
+        if not self._renderer_callback_is_current(generation):
+            return
+        self._schedule_viewport_proposal()
+
     def _schedule_frame_watchdog(self) -> None:
         self._frame_serial += 1
         token = (
@@ -1584,6 +1868,8 @@ class _TimelineQuickAdapter(QWidget):
         )
 
     def _on_frame_watchdog(self, token: tuple[int, int, int]) -> None:
+        if not self._renderer_callback_is_current(token[0]):
+            return
         if (
             self._closed
             or not self._acceptance_active
@@ -1680,12 +1966,16 @@ class _TimelineQuickAdapter(QWidget):
         )
 
     def _teardown_failed_renderer(self, generation: int) -> None:
-        if (
-            self._closed
-            or generation != self._renderer_generation
-            or self._renderer_state
-            not in {"renderer_unavailable", "renderer_failed"}
-        ):
+        try:
+            if (
+                not isValid(self)
+                or self._closed
+                or generation != self._renderer_generation
+                or self._renderer_state
+                not in {"renderer_unavailable", "renderer_failed"}
+            ):
+                return
+        except RuntimeError:
             return
         self._teardown_renderer()
 
@@ -1705,13 +1995,18 @@ class _TimelineQuickAdapter(QWidget):
         self._acceptance_active = False
         self._cancel_pointer_interaction(publish_overlay=False)
         self._accepted_render_envelope = None
+        self._active_move_bounds = None
+        self._active_trim_bounds = None
+        self._rejection_visual = None
         self._selected_clip_ids = ()
         self._selected_clip_id = None
         self._hover_hit = None
         self._clear_shared_seam_state()
         self._pending_frame_token = None
         self._needs_owner_envelope = False
+        self._resume_viewport_sync_pending = False
         self._set_pointer_visual()
+        self._publish_rejection_visual()
         if clear_projection:
             self._clear_qml_projection()
 
@@ -1725,6 +2020,88 @@ class _TimelineQuickAdapter(QWidget):
                 root.setProperty("projection", _empty_qml_projection())
         except Exception:
             return
+
+    def _publish_rejection_visual(self) -> None:
+        quick_view = self._quick_view
+        if quick_view is None:
+            return
+        try:
+            root = quick_view.rootObject()
+            if root is not None:
+                self._set_qml_rejection_visual(root)
+        except RuntimeError:
+            return
+
+    def _set_qml_rejection_visual(self, root: object) -> None:
+        root.setProperty(
+            "rejectionVisual",
+            {} if self._rejection_visual is None else dict(self._rejection_visual),
+        )
+
+    def _semantic_theme_sink_available(self) -> bool:
+        if self._closed or self._renderer_state not in {"ready", "degraded"}:
+            return False
+        quick_view = self._quick_view
+        if quick_view is None:
+            return False
+        try:
+            return quick_view.rootObject() is not None
+        except RuntimeError:
+            return False
+
+    def _capture_semantic_theme_snapshot(self) -> object:
+        from .semantic_theme import _SemanticThemeTokens
+
+        quick_view = self._quick_view
+        if quick_view is None:
+            raise RuntimeError("Timeline Quick theme sink has no QQuickView")
+        root = quick_view.rootObject()
+        if root is None:
+            raise RuntimeError("Timeline Quick theme sink has no QML root")
+        return (
+            self._semantic_theme_tokens,
+            root.property("themeTokens"),
+        )
+
+    def _apply_semantic_theme_tokens(self, tokens: object) -> None:
+        from .semantic_theme import _SemanticThemeTokens
+
+        if not isinstance(tokens, _SemanticThemeTokens):
+            raise TypeError("tokens must be _SemanticThemeTokens")
+        quick_view = self._quick_view
+        if quick_view is None:
+            raise RuntimeError("Timeline Quick theme sink has no QQuickView")
+        root = quick_view.rootObject()
+        if root is None:
+            raise RuntimeError("Timeline Quick theme sink has no QML root")
+        self._semantic_theme_tokens = tokens
+        self._set_qml_theme_tokens(root)
+
+    def _restore_semantic_theme_snapshot(self, snapshot: object) -> None:
+        from .semantic_theme import _SemanticThemeTokens
+
+        if (
+            not isinstance(snapshot, tuple)
+            or len(snapshot) != 2
+            or not isinstance(snapshot[0], _SemanticThemeTokens)
+            or not isinstance(snapshot[1], dict)
+        ):
+            raise TypeError("Timeline Quick theme snapshot is invalid")
+        quick_view = self._quick_view
+        if quick_view is None:
+            raise RuntimeError("Timeline Quick theme sink has no QQuickView")
+        root = quick_view.rootObject()
+        if root is None:
+            raise RuntimeError("Timeline Quick theme sink has no QML root")
+        self._semantic_theme_tokens = snapshot[0]
+        root.setProperty("themeTokens", dict(snapshot[1]))
+
+    def _set_qml_theme_tokens(self, root: object) -> None:
+        tokens = self._semantic_theme_tokens
+        root.setProperty(
+            "themeTokens",
+            {field.name: getattr(tokens, field.name) for field in fields(tokens)},
+        )
 
     def _teardown_renderer(self) -> None:
         self._pending_frame_token = None
@@ -1773,6 +2150,15 @@ class _TimelineQuickAdapter(QWidget):
             except RuntimeError:
                 pass
 
+    def _suspend_renderer(self) -> None:
+        if self._closed:
+            return
+        self._revoke_acceptance(clear_projection=True)
+        self._teardown_renderer()
+        self._renderer_failure_code = None
+        self._renderer_capability = "unknown"
+        self._set_renderer_state("loading")
+
     def _rebuild_renderer(self) -> bool:
         if self._closed:
             return False
@@ -1783,11 +2169,15 @@ class _TimelineQuickAdapter(QWidget):
         return self._apply_current_owner_envelope()
 
     def _renderer_callback_is_current(self, generation: int) -> bool:
-        return (
-            not self._closed
-            and self._acceptance_active
-            and generation == self._renderer_generation
-        )
+        try:
+            return (
+                isValid(self)
+                and not self._closed
+                and self._acceptance_active
+                and generation == self._renderer_generation
+            )
+        except RuntimeError:
+            return False
 
     def _quick_view_status_is_error(self, quick_view: QQuickView) -> bool:
         try:
@@ -1808,6 +2198,11 @@ class _TimelineQuickAdapter(QWidget):
         self._close_renderer()
         event.accept()
         super().closeEvent(event)
+
+    def event(self, event: QEvent) -> bool:
+        if event.type() == QEvent.Type.Destroy:
+            self._close_renderer()
+        return super().event(event)
 
     @property
     def _accepted_envelope(self) -> _TimelineRenderEnvelope | None:
@@ -2032,9 +2427,22 @@ def _qml_resource_visual(
         "visualKey": visual.visual_key,
         "role": role,
         "token": visual.token,
+        "themeToken": _resource_theme_token(visual.token),
         "placeholderStyle": visual.placeholder_style,
         "statusText": visual.status_text,
     }
+
+
+def _resource_theme_token(token: str) -> str:
+    if token == "match":
+        return "success"
+    if token in {"pending", "unverified", "offline", "unbound"}:
+        return "warning"
+    if token in {"changed", "missing", "unsupported", "observation_failed"}:
+        return "error"
+    if token == "binding_mismatch":
+        return "accent_violet"
+    return "text_secondary"
 
 
 def _resource_role_token(role: str | None) -> str:
