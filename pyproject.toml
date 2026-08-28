@@ -28,7 +28,11 @@ dev = [
 where = ["src"]
 
 [tool.setuptools.package-data]
-"movix.ui.qt" = ["resources/theme/*.json", "resources/theme/*.qss"]
+"movix.ui.qt" = [
+    "resources/theme/*.json",
+    "resources/theme/*.qss",
+    "resources/timeline/*.qml",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
