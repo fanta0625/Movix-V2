@@ -11,6 +11,7 @@ from typing import Final
 try:
     from PySide6.QtCore import QEvent, QPoint, QPointF, QTimer, QUrl, Qt, Signal
     from PySide6.QtGui import QCloseEvent
+    from PySide6.QtQml import QQmlComponent
     from PySide6.QtQuick import QQuickView
     from PySide6.QtWidgets import QApplication, QVBoxLayout, QWidget
 except ModuleNotFoundError as error:
@@ -165,6 +166,7 @@ class _TimelineQuickAdapter(QWidget):
         self._accepted_render_envelope: _TimelineRenderEnvelope | None = None
 
         self._quick_view: QQuickView | None = None
+        self._qml_component: QQmlComponent | None = None
         self._container: QWidget | None = None
         self._renderer_state = "loading"
         self._renderer_failure_code: str | None = None
@@ -1718,7 +1720,19 @@ class _TimelineQuickAdapter(QWidget):
                 QQuickView.ResizeMode.SizeRootObjectToView
             )
             quick_view.setColor(Qt.GlobalColor.transparent)
-            quick_view.setSource(QUrl.fromLocalFile(str(_QML_PATH)))
+            qml_url = QUrl.fromLocalFile(str(_QML_PATH))
+            component = QQmlComponent(quick_view.engine(), quick_view)
+            component.loadUrl(
+                qml_url,
+                QQmlComponent.CompilationMode.PreferSynchronous,
+            )
+            if component.status() == QQmlComponent.Status.Error:
+                raise RuntimeError("Timeline QML component failed to load")
+            quick_root = component.create()
+            if quick_root is None:
+                raise RuntimeError("Timeline QML root is unavailable")
+            quick_view.setContent(qml_url, component, quick_root)
+            self._qml_component = component
         except Exception:
             self._mark_renderer_failure(
                 "qml_load",
@@ -2136,9 +2150,10 @@ class _TimelineQuickAdapter(QWidget):
             except RuntimeError:
                 pass
             try:
-                quick_view.setSource(QUrl())
-            except RuntimeError:
+                quick_view.setContent(QUrl(), None, None)
+            except (RuntimeError, TypeError):
                 pass
+        self._qml_component = None
         if container is not None:
             try:
                 container.deleteLater()

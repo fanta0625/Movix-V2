@@ -1,6 +1,10 @@
 from __future__ import annotations
 
 import importlib.util
+import os
+import subprocess
+import sys
+import textwrap
 from fractions import Fraction
 from pathlib import Path
 
@@ -11,6 +15,78 @@ pytestmark = pytest.mark.skipif(
     importlib.util.find_spec("PySide6") is None,
     reason="PySide6 is not installed",
 )
+
+
+@pytest.mark.skipif(
+    sys.platform != "win32",
+    reason="The formal movix entry smoke is Windows-specific",
+)
+def test_windows_formal_entry_reaches_visible_window_and_closes() -> None:
+    repository_root = Path(__file__).resolve().parents[2]
+    source_root = repository_root / "src"
+    project_path = (
+        repository_root
+        / "tests"
+        / "fixtures"
+        / "media"
+        / "linked_av_project.movix.json"
+    )
+    script = textwrap.dedent(
+        """
+        import sys
+
+        from PySide6.QtCore import QTimer
+
+        from movix.ui.qt import application as application_module
+        from movix.ui.qt.product_shell import WorkspaceWindow
+
+
+        original_show = WorkspaceWindow.show
+
+
+        def show_and_close(self, *args, **kwargs):
+            result = original_show(self, *args, **kwargs)
+            print(
+                f"show_reached visible={self.isVisible()} "
+                f"handle={int(self.winId())}",
+                flush=True,
+            )
+            QTimer.singleShot(250, self.close)
+            return result
+
+
+        WorkspaceWindow.show = show_and_close
+        application_return = application_module.main(
+            [sys.argv[1]],
+            _application_version="formal-test",
+        )
+        print(f"application_return={application_return}", flush=True)
+        raise SystemExit(application_return)
+        """
+    )
+    environment = os.environ.copy()
+    environment["PYTHONPATH"] = str(source_root)
+    environment.pop("QT_QPA_PLATFORM", None)
+    completed = subprocess.run(
+        [
+            sys.executable,
+            "-u",
+            "-c",
+            script,
+            str(project_path),
+        ],
+        cwd=repository_root,
+        env=environment,
+        capture_output=True,
+        text=True,
+        timeout=15,
+        check=False,
+    )
+
+    output = completed.stdout + completed.stderr
+    assert completed.returncode == 0, output
+    assert "show_reached visible=True" in completed.stdout, output
+    assert "application_return=0" in completed.stdout, output
 
 
 def _rendered_envelope():
