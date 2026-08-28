@@ -4,7 +4,8 @@
 
 - 状态：**R1d Preview / Source & Program Monitoring 详细产品需求基线已于2026-07-24通过战略审核，八项产品决定保持锁定。**
 - Media Admission reset状态：`OPEN-051-R`/`OPEN-053-R`及`PM-REQ-073`–`PM-REQ-083`相关修订已由`REVIEW-DESIGN-V04-ONLY-MEDIA-ADMISSION-RESET-001 = Accepted`锁定；001C3已完成Preview与Export的唯一Workspace `MediaObservationOwner` batch-only consumer接线，此后轻量Media Panel与独立Recheck已删除，完整Media Panel尚未实现。001D1 artifact重建、001D2完整自动门与001D4正式`movix`入口人工复验均已通过；完整Preview / Monitoring Product场景仍未完成。
-- 独立节目音频状态：**`PROGRAM-INDEPENDENT-AUDIO-ACCEPT-001 = Accepted`。** Preview目标消费Program给出的audio contributions；link只改变Timeline共同编辑和组合显示，unlink不改变节目贡献或可听结果。当前Preview实现仍是linked-only，这是待原子cutover关闭的实现差距，不是目标Product验收或静音依据；本次登记不表示独立音频Preview或完整Product已经实现。
+- 独立节目音频状态：**`PROGRAM-INDEPENDENT-AUDIO-ACCEPT-001 = Accepted`。** Preview目标消费Program给出的audio contributions；link只改变Timeline共同编辑和组合显示，unlink不改变节目贡献或可听结果。当前实现已切换为可选video与有序audio contributions，并由最终preflight处理零项规范静音、单项执行和多项mixer缺失阻塞；完整Preview / Monitoring Product、真实mixer及其他未交付能力仍未完成。
+- 累计验证状态：**`VERIFY-PROGRAM-INDEPENDENT-AUDIO-WINDOWS-PRODUCT-SMOKE-001S = VERIFIED`（2026-08-28）。**用户确认通过正式`movix PATH_TO_PROJECT`入口完成audio-only、独立Audio、linked/unlinked、zero-contribution静音、多Audio Preview/Export启动前阻塞及恢复，以及Timeline、Project Format、Workspace、Export、Diagnostics入口矩阵。本登记只确认当前实现范围，不新增Product要求，也不把完整Preview / Monitoring、mixer或未来Source/Media能力写成完成。
 - 上位产品基线：[`MOVIX_V2_PRODUCT.md`](MOVIX_V2_PRODUCT.md)、[`DESKTOP_EDITOR_REQUIREMENTS_V0_1.md`](DESKTOP_EDITOR_REQUIREMENTS_V0_1.md)、已审核的 [`WORKSPACE_PROJECT_REQUIREMENTS_V0_1.md`](WORKSPACE_PROJECT_REQUIREMENTS_V0_1.md)、[`MEDIA_ASSET_MANAGEMENT_REQUIREMENTS_V0_1.md`](MEDIA_ASSET_MANAGEMENT_REQUIREMENTS_V0_1.md) 与 [`TIMELINE_EDITING_REQUIREMENTS_V0_1.md`](TIMELINE_EDITING_REQUIREMENTS_V0_1.md)。
 - 目标：完整定义第一代 Source Monitor、Program Monitor、transport、seek/scrub、逐帧、source range、timecode、A/V、gap/EOS、编辑刷新、错误恢复、多标签生命周期、Program Canvas/Export 一致性及 P1/P2 专业监看边界。
 - 长期职责：本文经战略审核后成为 Preview / Monitoring 的完整总产品需求；后续只建立 Architecture、ADR、Contract、实施 Plan 或对本文作必要增量修订，不再另建重复的完整 Preview 总需求。
@@ -414,7 +415,7 @@ P0锁定响应式双Monitor：宽窗口Source与Program并列，窄窗口使用�
 | 有限技术基础 vs专业Monitoring | transport/generation/A/V/stale可复用为当前证据，但不等于完整Monitoring | 当前`AVPreviewCoordinator`、Qt Panel/Controller主要覆盖Program硬切、有限slider和错误 | 不把现有对象提升为未来composition |
 | 多标签产品 vs单活动runtime/provider | 每标签独立Source/Program状态，前台命令与迟到结果隔离 | 当前单活动DocumentSession/runtime provider只解析一组preview | 登记冲突；不决定对象集合或owner |
 | 持久Canvas vs session-only Canvas | Sequence Canvas保存重开且Program/Export一致 | 当前private Canvas foundation是session-only且不进入Project | 登记缺口；不修改schema |
-| 完整节目语义 vs有限硬切 | 未来多轨、变速、效果、混音、色彩在Program/Export一致 | 当前Preview/Export只支持有限top-visible+linked original audio硬切节目 | 登记阶段差距，不虚假宣称 |
+| 完整节目语义 vs有限硬切 | 未来多轨、变速、效果、混音、色彩在Program/Export一致 | 当前Preview/Export支持有限top-visible video与Program提供的有序audio contributions；零贡献为规范静音，单项可执行，多项在mixer能力缺失时启动前阻塞 | 登记阶段差距，不虚假宣称 |
 | EOS后导航 vs当前duration钳制 | Timeline可导航范围可超过节目EOS，Program显示结束后/gap | 当前Qt slider以Timeline duration设上界，当前协调器seek规范到duration/ENDED | 登记与R1c `OPEN-056`的可能差距；不修改Contract/代码 |
 | 产品Requirements vs v0.12历史Plan | R1d是完整Preview产品需求来源 | v0.12 Plan只解释有限历史包络，真实composition未完成 | Plan不能替代R1d，不恢复E2b2d2c3f1 |
 

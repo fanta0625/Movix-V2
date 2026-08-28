@@ -87,7 +87,7 @@ API地图不是计划API清单、runtime manifest或数据结构大全。计划�
 
 | 文档 | 什么时候读 |
 | --- | --- |
-| [PROGRAM_SEMANTIC_EVALUATION_V0_1.md](program/PROGRAM_SEMANTIC_EVALUATION_V0_1.md) | 实现、消费或审核跨Preview/Export共享的只读Program语义；§§2–25记录当前linked-only实现，§26是独立音频Accepted目标：video可选、有序audio contributions、零项静音及多项mix capability |
+| [PROGRAM_SEMANTIC_EVALUATION_V0_1.md](program/PROGRAM_SEMANTIC_EVALUATION_V0_1.md) | 实现、消费或审核跨Preview/Export共享的只读Program语义；§§2–25保留历史linked-only决策并说明当前迁移后的实现，§26记录独立音频边界：video可选、有序audio contributions、零项静音及多项mix capability |
 | [PROGRAM_CONSUMER_PREFLIGHT_ADAPTERS_V0_1.md](program/PROGRAM_CONSUMER_PREFLIGHT_ADAPTERS_V0_1.md) | 既有设计/实现与v0.4-only reset及本批cutover均已Accepted；fresh unverified在证据完整时可READY，历史阻塞/Accept路线已退出；当前公共API仍以代码为准 |
 | [PROJECT_UNIFIED_HISTORY_V0_1.md](editing/PROJECT_UNIFIED_HISTORY_V0_1.md) | 修改当前18项公共editing API、Project统一history或`ProjectSession`唯一commit/history边界 |
 | [EXPECTED_MEDIA_BASELINE_V0_1.md](media/EXPECTED_MEDIA_BASELINE_V0_1.md) | **v0.4-only Media Admission reset已Accepted**，固定五态矩阵与删除Accept/legacy/opaque路线；当前产品路线为Open、Preview与Export，正式Import/Replace/Relink和完整Media Panel仍是后续Product缺口 |
@@ -120,7 +120,7 @@ API地图不是计划API清单、runtime manifest或数据结构大全。计划�
 | `Sequence`, `ProgramSettings`, graph ownership | 当前`movix.core`；Sequence / Program Model与Sequence Architecture |
 | Project JSON schema、reader与writer | 当前代码reader/writer为v0.4唯一产品路径；v0.1-v0.3 runtime reader/migration已删除；首次发布前破坏性切换政策见[ADR-0006](adr/0006-pre-release-breaking-cutover-compatibility-policy.md) |
 | Project transaction/history/edit façade | 当前`movix.editing` + 每标签`ProjectSession`；Project-level Unified History |
-| Program Semantic Evaluation、source dependency与共同capability requirement | `movix.program`；[Program Semantic Evaluation](program/PROGRAM_SEMANTIC_EVALUATION_V0_1.md)（001G linked-only实现已Accepted；§26独立音频设计已Accepted但尚未实现） |
+| Program Semantic Evaluation、source dependency与共同capability requirement | `movix.program`；[Program Semantic Evaluation](program/PROGRAM_SEMANTIC_EVALUATION_V0_1.md)（当前实现为可选video、有序audio contributions、audio-only与link/unlink独立贡献；§26保留边界与多贡献mix capability要求） |
 | Program Consumer Preflight共同词汇/判定与Preview/Export专属policy | `movix.preflight`拥有47项共同纯API；app/export各自拥有最终adapter、policy/result/lifecycle；见[Program Consumer Preflight / Adapters](program/PROGRAM_CONSUMER_PREFLIGHT_ADAPTERS_V0_1.md)与[Python Package API Maps](PYTHON_PACKAGE_API_MAPS.md) |
 | Media probe/import/binding/audio time与expected-media observation/comparison | `movix.media`；Media Probe / Import、Audio Playback Resolution与[Expected Media Baseline](media/EXPECTED_MEDIA_BASELINE_V0_1.md)；Media admission/preflight拥有exact Audio Stream binding、首PTS、offset、sample rate与revision比较 |
 | Project/session、storage、semantic baseline、dirty、revision与commit | 当前`movix.app.ProjectSession`；Workspace Lifecycle、Unified History与Project JSON v0.4 Contract |
