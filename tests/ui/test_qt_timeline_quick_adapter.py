@@ -51,6 +51,63 @@ def _rendered_envelope():
     return owner, envelope
 
 
+def _adjacent_rendered_envelope():
+    from movix.core import Time, TimeRange
+    from movix.ui.viewmodel import TimelineViewModel
+    from movix.ui.viewmodel._timeline_render_projection import (
+        _TimelineRenderProjectionOwner,
+    )
+    from tests.core.support import make_scenario
+
+    scenario = make_scenario()
+    scenario.editor.insert_media_clip(
+        clip_id="clip-adjacent-left",
+        track_id=scenario.video_track.id,
+        asset_id=scenario.asset.id,
+        stream_id="video-0",
+        at=Time.zero(),
+        source_range=TimeRange(Time.zero(), Time.seconds(2)),
+        name="Adjacent left",
+    )
+    scenario.editor.insert_media_clip(
+        clip_id="clip-adjacent-right",
+        track_id=scenario.video_track.id,
+        asset_id=scenario.asset.id,
+        stream_id="video-0",
+        at=Time.seconds(2),
+        source_range=TimeRange(Time.seconds(2), Time.seconds(2)),
+        name="Adjacent right",
+    )
+    view_model = TimelineViewModel.from_timeline(
+        scenario.editor.timeline,
+        edit_rate=scenario.project.sequence.program_settings.edit_rate,
+    )
+    owner = _TimelineRenderProjectionOwner(
+        tab_id="tab-quick",
+        session_id="session-quick",
+        runtime_id="runtime-quick",
+        runtime_generation=0,
+    )
+    envelope = owner.publish_view_model(
+        view_model,
+        tab_id="tab-quick",
+        session_id="session-quick",
+        runtime_id="runtime-quick",
+        runtime_generation=0,
+        tab_revision=0,
+        session_revision=0,
+        project_revision=0,
+        runtime_revision=0,
+        selection_correlation="selection-quick",
+        selected_clip_ids=("clip-adjacent-left",),
+        primary_clip_id="clip-adjacent-left",
+        expected_renderer_epoch=owner.renderer_epoch,
+        expected_render_generation=owner.render_generation,
+    )
+    assert envelope is not None
+    return owner, envelope
+
+
 def _process_events(application: object) -> None:
     application.processEvents()
     application.processEvents()
@@ -497,4 +554,309 @@ def test_qquickview_degraded_capability_keeps_the_same_qquick_embedding(
     adapter._set_renderer_capability("unknown")
     assert adapter._renderer_state == "ready"
     assert adapter._renderer_capability == "unknown"
+    adapter.close()
+
+
+def test_qquickview_adapter_maps_container_coordinates_and_edge_lanes(
+    qt_application: object,
+) -> None:
+    from PySide6.QtCore import QPoint, QPointF
+    from movix.ui.qt._timeline_quick_adapter import (
+        _PointerMode,
+        _TimelineQuickAdapter,
+    )
+
+    owner, envelope = _rendered_envelope()
+    adapter = _TimelineQuickAdapter(owner)
+    adapter.resize(640, 360)
+    adapter.show()
+    _process_events(qt_application)
+    assert adapter._set_render_envelope(envelope)
+
+    container = adapter._container
+    quick_view = adapter._quick_view
+    assert container is not None
+    assert quick_view is not None
+    local_position = QPointF(17.5, 44.25)
+    quick_position = adapter._widgets_to_quick_window(local_position)
+    expected_offset = container.mapToGlobal(QPoint(0, 0))
+    expected_window = quick_view.mapToGlobal(QPoint(0, 0))
+    assert quick_position == QPointF(
+        local_position.x() + expected_offset.x() - expected_window.x(),
+        local_position.y() + expected_offset.y() - expected_window.y(),
+    )
+    assert adapter._quick_window_to_widgets(quick_position) == local_position
+
+    card = envelope.snapshot.cards[0]
+    center_y = float(card.geometry.y + card.geometry.height / 2)
+    assert adapter._hit_test_at(
+        QPointF(7, center_y), envelope
+    ).edge is _PointerMode.TRIM_START
+    assert adapter._hit_test_at(QPointF(8, center_y), envelope).edge is None
+    assert adapter._hit_test_at(
+        QPointF(float(card.geometry.width) - 7, center_y), envelope
+    ).edge is _PointerMode.TRIM_END
+    assert adapter._hit_test_at(
+        QPointF(float(card.geometry.width) - 8, center_y), envelope
+    ).edge is None
+
+    assert adapter.handle_mouse_press(QPointF(0, center_y))
+    assert adapter.selected_clip_id == "clip-video-left"
+    assert adapter._pointer_state is not None
+    assert adapter._pointer_state.mode is _PointerMode.TRIM_START
+    root = quick_view.rootObject()
+    assert root is not None
+    assert root.property("renderedPointerSummary") == (
+        "clip-00000000:trim_start:pressed"
+    )
+    assert adapter.handle_mouse_release(QPointF(0, center_y)) is None
+    adapter.close()
+
+
+def test_qquickview_adapter_freezes_adjacent_seam_press_target(
+    qt_application: object,
+) -> None:
+    from PySide6.QtCore import QPointF
+    from movix.ui import TrimClipEndIntent
+    from movix.ui.qt._timeline_quick_adapter import (
+        _PointerMode,
+        _TimelineQuickAdapter,
+    )
+
+    owner, envelope = _adjacent_rendered_envelope()
+    adapter = _TimelineQuickAdapter(owner)
+    adapter.resize(640, 360)
+    adapter.show()
+    _process_events(qt_application)
+    assert adapter._set_render_envelope(envelope)
+
+    left, right = sorted(
+        envelope.snapshot.cards,
+        key=lambda card: card.geometry.x,
+    )
+    assert left.geometry.x + left.geometry.width == right.geometry.x
+    seam_x = float(left.geometry.x + left.geometry.width)
+    center_y = float(left.geometry.y + left.geometry.height / 2)
+
+    left_hit = adapter._hit_test_at(QPointF(seam_x - 3, center_y), envelope)
+    assert left_hit is not None
+    assert left_hit.visual_key == left.visual_key
+    assert left_hit.edge is _PointerMode.TRIM_END
+    right_hit = adapter._hit_test_at(QPointF(seam_x + 3, center_y), envelope)
+    assert right_hit is not None
+    assert right_hit.visual_key == right.visual_key
+    assert right_hit.edge is _PointerMode.TRIM_START
+
+    adapter._clear_shared_seam_state()
+    no_entry_hit = adapter._hit_test_at(QPointF(seam_x, center_y), envelope)
+    assert no_entry_hit is not None
+    assert no_entry_hit.edge is None
+
+    adapter._clear_shared_seam_state()
+    assert adapter.handle_mouse_move(QPointF(seam_x - 3, center_y))
+    assert adapter.handle_mouse_press(QPointF(seam_x, center_y))
+    state = adapter._pointer_state
+    assert state is not None
+    assert state.visual_key == left.visual_key
+    assert state.mode is _PointerMode.TRIM_END
+    assert adapter.handle_mouse_move(QPointF(seam_x + 40, center_y))
+    intent = adapter.handle_mouse_release(QPointF(seam_x + 40, center_y))
+    assert isinstance(intent, TrimClipEndIntent)
+    assert intent.clip_id == "clip-adjacent-left"
+    assert adapter._pointer_state is None
+    adapter.close()
+
+
+def test_qquickview_adapter_releases_capture_and_emits_one_release_intent(
+    qt_application: object,
+) -> None:
+    from PySide6.QtCore import QPointF
+    from movix.ui import MoveClipIntent
+    from movix.ui.qt._timeline_quick_adapter import _TimelineQuickAdapter
+
+    owner, envelope = _rendered_envelope()
+    adapter = _TimelineQuickAdapter(owner)
+    adapter.resize(640, 360)
+    adapter.show()
+    _process_events(qt_application)
+    assert adapter._set_render_envelope(envelope)
+
+    card = envelope.snapshot.cards[0]
+    center_y = float(card.geometry.y + card.geometry.height / 2)
+    emitted: list[MoveClipIntent] = []
+    adapter.move_intent_created.connect(emitted.append)
+    assert adapter.handle_mouse_press(QPointF(120, center_y))
+    assert adapter._pointer_capture_active
+    assert adapter._pointer_capture_target == "quick_window"
+    assert adapter.handle_mouse_move(QPointF(140, center_y))
+    intent = adapter.handle_mouse_release(QPointF(140, center_y))
+    assert isinstance(intent, MoveClipIntent)
+    assert emitted == [intent]
+    assert adapter.handle_mouse_release(QPointF(140, center_y)) is None
+    assert adapter._pointer_capture_active is False
+    assert adapter._accepted_envelope is not None
+    assert not adapter._accepted_envelope.drag_overlay.clips
+    adapter.close()
+
+
+def test_qquickview_adapter_esc_and_revoke_discard_late_release(
+    qt_application: object,
+) -> None:
+    from PySide6.QtCore import QEvent, QPointF, Qt
+    from PySide6.QtGui import QKeyEvent
+    from movix.ui.qt._timeline_quick_adapter import _TimelineQuickAdapter
+
+    owner, envelope = _rendered_envelope()
+    adapter = _TimelineQuickAdapter(owner)
+    adapter.resize(640, 360)
+    adapter.show()
+    _process_events(qt_application)
+    assert adapter._set_render_envelope(envelope)
+
+    card = envelope.snapshot.cards[0]
+    center_y = float(card.geometry.y + card.geometry.height / 2)
+    emitted: list[object] = []
+    adapter.move_intent_created.connect(emitted.append)
+    adapter.trim_start_intent_created.connect(emitted.append)
+    adapter.trim_end_intent_created.connect(emitted.append)
+    assert adapter.handle_mouse_press(QPointF(120, center_y))
+    assert adapter.handle_mouse_move(QPointF(145, center_y))
+    key_event = QKeyEvent(
+        QEvent.Type.KeyPress,
+        Qt.Key.Key_Escape,
+        Qt.KeyboardModifier.NoModifier,
+    )
+    adapter.keyPressEvent(key_event)
+    assert key_event.isAccepted()
+    assert adapter._pointer_state is None
+    assert adapter._pointer_capture_active is False
+    assert emitted == []
+    assert adapter.handle_mouse_release(QPointF(145, center_y)) is None
+
+    assert adapter.handle_mouse_press(QPointF(120, center_y))
+    assert adapter.handle_mouse_move(QPointF(150, center_y))
+    old_generation = adapter._renderer_generation
+    old_frame_token = adapter._pending_frame_token
+    adapter._revoke_acceptance(clear_projection=True)
+    assert adapter._pointer_state is None
+    assert adapter._pointer_capture_active is False
+    assert adapter.handle_mouse_release(QPointF(150, center_y)) is None
+    if old_frame_token is not None:
+        adapter._on_after_frame_end(old_generation)
+        adapter._on_frame_watchdog(old_frame_token)
+    assert emitted == []
+    assert adapter._accepted_envelope is None
+    adapter.close()
+
+
+def test_qquickview_adapter_discards_external_overlay_when_owner_revision_changes(
+    qt_application: object,
+) -> None:
+    from PySide6.QtCore import QPointF
+    from movix.ui.viewmodel._timeline_render_projection import (
+        _make_timeline_resource_visual,
+    )
+    from movix.ui.qt._timeline_quick_adapter import _TimelineQuickAdapter
+
+    owner, envelope = _rendered_envelope()
+    adapter = _TimelineQuickAdapter(owner)
+    adapter.resize(640, 360)
+    adapter.show()
+    _process_events(qt_application)
+    assert adapter._set_render_envelope(envelope)
+
+    card = envelope.snapshot.cards[0]
+    center_y = float(card.geometry.y + card.geometry.height / 2)
+    assert adapter.handle_mouse_press(QPointF(120, center_y))
+    assert adapter.handle_mouse_move(QPointF(145, center_y))
+    assert adapter._accepted_envelope is not None
+    assert adapter._accepted_envelope.drag_overlay.clips
+
+    resources = tuple(
+        _make_timeline_resource_visual(
+            visual.visual_key,
+            token="match",
+            status_text="Media verified",
+        )
+        for visual in envelope.snapshot.resource_visuals
+    )
+    newer = owner.publish_resource_visuals(
+        resources,
+        expected_renderer_epoch=owner.renderer_epoch,
+        expected_render_generation=owner.render_generation,
+    )
+    assert newer is not None
+    assert newer.drag_overlay.clips
+    assert adapter._set_render_envelope(newer)
+    assert adapter._pointer_state is None
+    assert adapter._accepted_envelope is not None
+    assert not adapter._accepted_envelope.drag_overlay.clips
+    assert adapter.handle_mouse_release(QPointF(145, center_y)) is None
+    adapter.close()
+
+
+def test_qquickview_adapter_viewport_proposal_is_current_tab_gated(
+    qt_application: object,
+) -> None:
+    from PySide6.QtCore import QSize
+    from movix.ui.viewmodel._timeline_render_projection import (
+        _TimelineViewportProposal,
+    )
+    from movix.ui.qt._timeline_quick_adapter import _TimelineQuickAdapter
+
+    owner, envelope = _rendered_envelope()
+    adapter = _TimelineQuickAdapter(owner)
+    adapter.resize(QSize(200, 100))
+    adapter.show()
+    _process_events(qt_application)
+    assert adapter._set_render_envelope(envelope)
+
+    proposals: list[_TimelineViewportProposal] = []
+    adapter.viewport_proposal.connect(proposals.append)
+    assert adapter._request_viewport_proposal()
+    proposal = proposals[-1]
+    assert proposal.tab_id == "tab-quick"
+    assert proposal.payload.logical_viewport_size == (200, 100)
+    assert owner.publish_viewport(
+        proposal.payload,
+        tab_id=proposal.tab_id,
+        session_id=proposal.session_id,
+        runtime_id=proposal.runtime_id,
+        runtime_generation=proposal.runtime_generation,
+        current_tab_id="tab-other",
+        base_viewport_revision=proposal.base_viewport_revision,
+        expected_renderer_epoch=proposal.renderer_epoch,
+        expected_render_generation=proposal.render_generation,
+    ) is None
+    accepted = owner.publish_viewport(
+        proposal.payload,
+        tab_id=proposal.tab_id,
+        session_id=proposal.session_id,
+        runtime_id=proposal.runtime_id,
+        runtime_generation=proposal.runtime_generation,
+        current_tab_id=proposal.tab_id,
+        base_viewport_revision=proposal.base_viewport_revision,
+        expected_renderer_epoch=proposal.renderer_epoch,
+        expected_render_generation=proposal.render_generation,
+    )
+    assert accepted is not None
+    assert adapter._set_render_envelope(accepted)
+
+    proposals.clear()
+    assert adapter._propose_horizontal_scale(
+        2,
+        anchor_x=100,
+    )
+    zoom = proposals[-1]
+    assert zoom.payload.horizontal_scale == 2
+    assert zoom.payload.offset_x == 50
+    adapter._schedule_viewport_proposal()
+    late_token = (
+        adapter._renderer_generation,
+        adapter._acceptance_generation,
+        adapter._viewport_schedule_serial,
+    )
+    adapter._revoke_acceptance(clear_projection=True)
+    adapter._emit_scheduled_viewport(late_token)
+    assert len(proposals) == 1
     adapter.close()

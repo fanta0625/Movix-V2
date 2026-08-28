@@ -11,7 +11,7 @@ Item {
     property var projection: ({
         contentWidth: 0,
         contentHeight: 0,
-        ruler: { geometry: { x: 0, y: 0, width: 0, height: 0 }, label: "", themeToken: "timeline_ruler" },
+        ruler: { geometry: { x: 0, y: 0, width: 0, height: 0 }, label: "", themeToken: "timeline_ruler", layerZ: 0 },
         tracks: [],
         ticks: [],
         cards: [],
@@ -19,7 +19,8 @@ Item {
             line: { x: 0, y: 0, width: 0, height: 0 },
             handle: { x: 0, y: 0, width: 0, height: 0 },
             label: "",
-            themeToken: "playhead"
+            themeToken: "playhead",
+            layerZ: 0
         },
         selection: [],
         dragOverlay: [],
@@ -34,6 +35,7 @@ Item {
         }
     })
 
+    property var pointerVisual: []
     property int renderedCardCount: projection.cards.length
     property int renderedTrackCount: projection.tracks.length
     property int renderedTickCount: projection.ticks.length
@@ -46,6 +48,7 @@ Item {
     property real renderedViewportDpr: projection.viewport.dpr
     property real renderedVisibleSceneX: projection.viewport.visibleScene.x
     property real renderedPlayheadX: projection.playhead.line.x
+    property string renderedPointerSummary: pointerSummary()
 
     function themeColor(token) {
         switch (token) {
@@ -85,6 +88,26 @@ Item {
             }
         }
         return false
+    }
+
+    function pointerFor(visualKey) {
+        for (var i = 0; i < pointerVisual.length; i++) {
+            if (pointerVisual[i].visualKey === visualKey) {
+                return pointerVisual[i]
+            }
+        }
+        return null
+    }
+
+    function pointerSummary() {
+        var values = []
+        for (var i = 0; i < pointerVisual.length; i++) {
+            var pointer = pointerVisual[i]
+            var edge = pointer.edge || "body"
+            var state = pointer.pressed ? "pressed" : "hover"
+            values.push(pointer.visualKey + ":" + edge + ":" + state)
+        }
+        return values.join("|")
     }
 
     function selectionKeySummary() {
@@ -226,15 +249,29 @@ Item {
                     required property var modelData
                     required property int index
                     property real cardScale: root.projection.viewport.scaleX
+                    property var pointerState: root.pointerFor(modelData.visualKey)
+                    property bool pointerHighlighted: pointerState !== null
+                        && pointerState.highlighted === true
+                    property bool pointerPressed: pointerState !== null
+                        && pointerState.pressed === true
+                    property bool pointerDragging: pointerState !== null
+                        && pointerState.dragging === true
+                    property string pointerEdge: pointerState === null
+                        ? ""
+                        : (pointerState.edge || "")
                     x: modelData.geometry.x * cardScale
                     y: modelData.geometry.y
                     width: Math.max(1, modelData.geometry.width * cardScale)
                     height: Math.max(1, modelData.geometry.height)
                     radius: 2
-                    clip: true
+                    clip: false
                     color: root.themeColor(modelData.themeToken)
-                    border.width: root.selectionHas(modelData.visualKey, "selected") ? 2 : 1
-                    border.color: root.selectionHas(modelData.visualKey, "primary")
+                    border.width: card.pointerHighlighted
+                        || root.selectionHas(modelData.visualKey, "selected")
+                        ? 2 : 1
+                    border.color: card.pointerHighlighted
+                        ? "#f5f7fa"
+                        : root.selectionHas(modelData.visualKey, "primary")
                         ? "#f5f7fa"
                         : root.selectionHas(modelData.visualKey, "selected")
                         ? "#d9ae62"
@@ -285,6 +322,42 @@ Item {
                                 font.pixelSize: 9
                                 elide: Text.ElideRight
                             }
+                        }
+                    }
+
+                    Item {
+                        id: pointerGrips
+                        anchors.fill: parent
+                        visible: card.pointerHighlighted
+                            && (!card.pointerDragging || card.pointerEdge !== "")
+                        z: 100
+
+                        Rectangle {
+                            property real gripWidth: card.pointerPressed ? 5 : 4
+                            property real gripHeight: card.pointerPressed ? 33 : 30
+                            visible: card.pointerEdge === ""
+                                || card.pointerEdge === "trim_start"
+                            x: -gripWidth / 2
+                            y: (card.height - gripHeight) / 2
+                            width: gripWidth
+                            height: gripHeight
+                            radius: 1
+                            color: card.pointerEdge === "trim_start"
+                                ? "#b98cf0" : "#f4f6f8"
+                        }
+
+                        Rectangle {
+                            property real gripWidth: card.pointerPressed ? 5 : 4
+                            property real gripHeight: card.pointerPressed ? 33 : 30
+                            visible: card.pointerEdge === ""
+                                || card.pointerEdge === "trim_end"
+                            x: card.width - gripWidth / 2
+                            y: (card.height - gripHeight) / 2
+                            width: gripWidth
+                            height: gripHeight
+                            radius: 1
+                            color: card.pointerEdge === "trim_end"
+                                ? "#b98cf0" : "#f4f6f8"
                         }
                     }
                 }
