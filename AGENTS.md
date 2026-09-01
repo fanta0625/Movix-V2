@@ -156,6 +156,16 @@ movix PATH_TO_PROJECT
 
 交付必须说明已运行自动测试、PySide6是否缺失/跳过、手动命令和交互清单；检查窗口、轨道/Clip、选择/拖动、静态文字/表格线及控制台traceback。发现视觉或交互问题先作为当前阶段bugfix处理。
 
+### SSH环境下的UI验证延期
+
+当用户明确说明当前为SSH环境时，继续功能实现以及所有可在该环境中可靠执行的自动验证，包括纯Python、Contract、ViewModel、adapter和环境支持的PySide6/QTest/offscreen回归。不得把SSH环境笼统解释为暂停全部UI自动测试；可执行的自动回归仍须按改动风险运行并如实报告。
+
+正式`movix`可见窗口人工验收，以及依赖本地物理Windows console的鼠标/hover/焦点、Alt+Tab、native dialog、窗口生命周期、DPI、RHI/backend/device和正式性能采样，统一标记为`DEFERRED`。不得使用PowerShell UI Automation、RDP、临时GUI harness、tests/examples窗口或offscreen结果替代正式产品证据；Computer Use只是一种可选操作辅助，不是验收authority。
+
+SSH下缺少正式桌面证据不阻塞owner边界独立、自动验证充分的功能开发，但不得据此关闭Product场景、阶段、RHI、性能、发布或完整GUI门。若任务的唯一可验证结果就是正式桌面观察，则在安全检查点停止并标记`DEFERRED`，不得把环境缺口报告为产品缺陷或实现失败。
+
+每个涉及延期GUI证据的交付和子任务回流都必须维护累计人工验收清单，至少包含任务/能力、正式`movix`命令、fixture、前置环境、精确交互步骤、预期可见结果、控制台或artifact检查和证据边界。用户明确说明本地Windows物理console可用后，优先把兼容项目合并为一次正式入口集中验收；用户经正式入口直接观察并逐项确认的结果可作为对应范围的人工证据，但不得扩大到未执行项目。
+
 仅当Qt/UI改动是未接真实入口的私有foundation、现有example不经过该路径，且真实PySide6 offscreen与回归均通过时，禁止为它创建临时窗口或人工harness；明确写明当前无真实产品路径可验收，人工验收延期到首次真实`QMainWindow`、composition或产品入口接线。
 
 ## 文档维护
