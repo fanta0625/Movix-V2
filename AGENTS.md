@@ -132,6 +132,16 @@ Package API Map只列当前已实现且公开的名称、owner、能力族和Con
 
 pytest通过`python -m pip install -e ".[dev]"`安装，以`python -m pytest`运行；不得依赖全局pytest。测试使用`test_*`并按领域分组；新改测试优先函数、fixture、`pytest.mark.parametrize`和`pytest.raises`。已有`unittest.TestCase`除非整文件纳入改动，不做纯语法迁移。领域错误优先`expect_core_error`。
 
+### 测试生成文件与临时目录
+
+由测试、smoke或验证任务新增且需长期保留的测试代码、fixture、vector、golden与snapshot必须位于`tests/`下的对应领域目录，不得散落到系统盘、用户目录、仓库外路径或其他临时位置。任务生成的可丢弃文件统一写入`tests/.tmp/<task-id>/`；该目录只用于任务临时数据，不是fixture、Contract、正式证据或可提交内容的owner。
+
+运行自动测试或验证命令时，在进程范围内把`TMP`、`TEMP`和`TMPDIR`指向本任务的`tests/.tmp/<task-id>/os-temp/`，pytest使用`--basetemp=tests/.tmp/<task-id>/pytest/`，需要生成Python bytecode时使用`PYTHONPYCACHEPREFIX=tests/.tmp/<task-id>/pycache/`。不得为此持久修改用户或系统环境变量。只有被测行为本身就是平台临时目录语义时才可例外使用系统临时目录；任务回流必须说明例外、实际路径和清理结果。
+
+任务结束前只可清理自己创建的`tests/.tmp/<task-id>/`，并须先解析和核验目标仍位于当前仓库的`tests/.tmp/`下；需要保留失败现场时，回流必须列出精确路径、保留原因和后续清理条件。长期资源必须经过审查后移入`tests/`的正式领域目录，不能把临时目录直接转为fixture。
+
+本规则不迁移或改写既有owner固定的正式performance artifact、`tools/perf/`的manifest/generator/validator及其Contract指定fixture、Export目标同目录临时发布文件、Diagnostics日志、产品用户数据或第三方工具自身cache。正式`movix`入口人工验收不得通过重定向系统临时目录或产品路径来改变真实运行条件；人工smoke所需的任务自建输入和辅助文件仍必须来自`tests/`或本任务`tests/.tmp/`目录。
+
 修改Core行为、时间/帧率、Project JSON读写、Simple Plan输出或公共API必须更新测试。长期行为、不变量和回归留在`tests/`。验证按风险分层：
 
 ```text
