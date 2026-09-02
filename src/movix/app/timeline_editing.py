@@ -17,6 +17,7 @@ from movix.editing.project_edits import (
     MoveClipEdit,
     ProjectEditOperation,
     ProjectEditRequest,
+    ReorderTrackEdit,
     RenameTrackEdit,
     ReplaceProgramSettingsEdit,
     TrimClipEndEdit,
@@ -357,6 +358,20 @@ class TimelineEditCoordinator:
         return self.execute(
             RenameTrackEdit(track_id=track_id, new_name=new_name),
             name="Rename track",
+            impact_summary=(track_id,),
+        )
+
+    def reorder_track(
+        self,
+        track_id: EntityId,
+        target_ordinal: int,
+    ) -> ProjectEditResult:
+        return self.execute(
+            ReorderTrackEdit(
+                track_id=track_id,
+                target_ordinal=target_ordinal,
+            ),
+            name="Reorder track",
             impact_summary=(track_id,),
         )
 

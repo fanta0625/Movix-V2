@@ -12,6 +12,7 @@ from movix.editing.project_edits import (
     DeleteClipEdit,
     MoveClipEdit,
     ProjectEditRequest,
+    ReorderTrackEdit,
     RenameTrackEdit,
     ReplaceProgramSettingsEdit,
     SplitClipEdit,
@@ -38,6 +39,7 @@ def test_native_dto_and_enum_shapes_remain_frozen_and_exact() -> None:
         DeleteClipEdit("clip"),
         SplitClipEdit("clip", Time.seconds(1)),
         RenameTrackEdit("track", "Renamed"),
+        ReorderTrackEdit("track", 0),
         ReplaceProgramSettingsEdit(
             ProgramSettings(
                 FrameRate(30, 1),
@@ -97,4 +99,6 @@ def test_native_names_are_public_after_atomic_cutover() -> None:
     assert expected_public.issubset(editing.__all__)
     assert "RenameTrackEdit" in editing.__all__
     assert editing.RenameTrackEdit is RenameTrackEdit
-    assert len(editing.__all__) == len(set(editing.__all__)) == 19
+    assert "ReorderTrackEdit" in editing.__all__
+    assert editing.ReorderTrackEdit is ReorderTrackEdit
+    assert len(editing.__all__) == len(set(editing.__all__)) == 20

@@ -15,6 +15,7 @@ from movix.core import (
     FrameRate,
     Time,
     TimeRange,
+    Track,
     TrackKind,
     VideoStream,
 )
@@ -34,6 +35,7 @@ from movix.editing._project_history import (
     ProjectMutationTransaction,
     TimelineGraphChange,
     TimelineGraphParticipantState,
+    TimelineTrackOrderChange,
 )
 from movix.editing._project_history_engine import (
     prepare_project_execute,
@@ -146,6 +148,28 @@ def make_candidate(
     return project
 
 
+def make_reorder_candidate() -> _TargetProject:
+    project = make_candidate()
+    editor = project.edit_timeline(project.timeline.id)
+    editor.add_track(
+        track_id="track-v2",
+        name="V2",
+        kind=TrackKind.VIDEO,
+        metadata={"movix.track": {"role": "secondary"}},
+    )
+    editor.add_track(
+        track_id="track-a2",
+        name="A2",
+        kind=TrackKind.AUDIO,
+    )
+    editor.add_track(
+        track_id="track-s2",
+        name="S2",
+        kind=TrackKind.SUBTITLE,
+    )
+    return project
+
+
 def make_history(
     *,
     entries=(),
@@ -180,6 +204,82 @@ def track_snapshot(
         if track.id == track_id:
             return TrackSnapshot.from_track(track, index)
     raise AssertionError(f"missing Track {track_id}")
+
+
+def track_order_change(
+    candidate: _TargetProject,
+    *,
+    track_id: str = "track-v2",
+    target_ordinal: int = 0,
+) -> TimelineTrackOrderChange:
+    before = tuple(
+        TrackSnapshot.from_track(track, index)
+        for index, track in enumerate(candidate.timeline.tracks)
+    )
+    target_kind = candidate.timeline.get_track(track_id).kind
+    kind_tracks = [
+        track
+        for track in candidate.timeline.tracks
+        if track.kind == target_kind
+    ]
+    old_ordinal = next(
+        ordinal for ordinal, track in enumerate(kind_tracks) if track.id == track_id
+    )
+    moved = kind_tracks.pop(old_ordinal)
+    kind_tracks.insert(target_ordinal, moved)
+    kind_index = iter(kind_tracks)
+    after_tracks = tuple(
+        next(kind_index) if track.kind == target_kind else track
+        for track in candidate.timeline.tracks
+    )
+    after = tuple(
+        TrackSnapshot.from_track(track, index)
+        for index, track in enumerate(after_tracks)
+    )
+    return TimelineTrackOrderChange(
+        timeline_id=candidate.timeline.id,
+        before=before,
+        after=after,
+    )
+
+
+def mutate_reorder_candidate(
+    candidate: _TargetProject,
+    *,
+    mutation: str,
+    undo: bool,
+) -> None:
+    editor = candidate.edit_timeline(candidate.timeline.id)
+    if mutation == "order":
+        editor.reorder_track("track-v1", 0 if undo else 1)
+        return
+    if mutation == "name":
+        editor.rename_track("track-v2", "Changed elsewhere")
+        return
+    if mutation == "metadata":
+        track = candidate.timeline.get_track("track-v2")
+        editor._commit_track_updates(
+            {
+                track.id: Track(
+                    id=track.id,
+                    name=track.name,
+                    kind=track.kind,
+                    items=track.items,
+                    metadata={"movix.track": {"role": "changed"}},
+                )
+            }
+        )
+        return
+    if mutation == "membership":
+        editor.insert_text_clip(
+            track_id="track-s2",
+            text="Out of band",
+            timeline_range=TimeRange(Time.seconds(10), Time.seconds(1)),
+            name="Out of band",
+            clip_id="clip-out-of-band",
+        )
+        return
+    raise AssertionError(f"unknown reorder mutation: {mutation}")
 
 
 def link_snapshot(
@@ -290,7 +390,10 @@ def transaction(
     resolved_graph_id = (
         "timeline-1"
         if not isinstance(graph_id, (str, type(None)))
-        and any(isinstance(value, TimelineGraphChange) for value in change_set.application_order)
+        and any(
+            isinstance(value, (TimelineGraphChange, TimelineTrackOrderChange))
+            for value in change_set.application_order
+        )
         else None
         if not isinstance(graph_id, (str, type(None)))
         else graph_id
@@ -519,6 +622,239 @@ def test_rename_track_history_replays_undo_redo_and_rejects_conflict_and_stale()
     assert_rejected(stale, ProjectEditingErrorCode.PROJECT_STALE)
     assert stale_candidate.timeline.get_track("track-s1").name == "S1"
     assert stale_history == make_history()
+
+
+def test_track_reorder_uses_only_full_track_order_and_replays_atomically() -> None:
+    candidate = make_reorder_candidate()
+    history = make_history()
+    before_semantics = candidate_semantics(candidate)
+    change = track_order_change(candidate)
+
+    result = execute(candidate, history, 0, (change,))
+
+    assert isinstance(result, PreparedProjectCommit)
+    assert result.next_project_revision == 1
+    assert result.next_history.cursor == 1
+    assert result.next_candidate.timeline.tracks == tuple(
+        result.next_candidate.timeline.get_track(track_id)
+        for track_id in (
+            "track-v2",
+            "track-a1",
+            "track-s1",
+            "track-v1",
+            "track-a2",
+            "track-s2",
+        )
+    )
+    assert result.next_candidate.timeline.get_item("clip-video").id == "clip-video"
+    assert result.next_candidate.timeline.get_item("clip-audio").id == "clip-audio"
+    assert result.next_candidate.timeline.get_item("clip-text").id == "clip-text"
+    assert result.next_candidate.timeline.get_av_clip_link("link-1") == (
+        candidate.timeline.get_av_clip_link("link-1")
+    )
+    entry_change = result.next_history.entries[0].change_set.application_order[0]
+    assert isinstance(entry_change, TimelineTrackOrderChange)
+    assert len(entry_change.before) == len(candidate.timeline.tracks)
+    assert len(entry_change.after) == len(candidate.timeline.tracks)
+    assert not hasattr(entry_change, "clips")
+    assert not hasattr(entry_change, "links")
+    before_by_id = {track.track_id: track for track in entry_change.before}
+    after_by_id = {track.track_id: track for track in entry_change.after}
+    assert set(before_by_id) == set(after_by_id)
+    for track_id, before_track in before_by_id.items():
+        after_track = after_by_id[track_id]
+        assert (
+            before_track.kind,
+            before_track.name,
+            before_track.metadata,
+            before_track.item_ids,
+        ) == (
+            after_track.kind,
+            after_track.name,
+            after_track.metadata,
+            after_track.item_ids,
+        )
+    assert candidate_semantics(candidate) == before_semantics
+
+    undone = prepare_project_undo(
+        candidate=result.next_candidate,
+        history=result.next_history,
+        project_revision=1,
+        session_id="session-1",
+        base_state_id="state-undo-reorder",
+        prepare_id="prepare-undo-reorder",
+    )
+    assert isinstance(undone, PreparedProjectCommit)
+    assert tuple(track.id for track in undone.next_candidate.timeline.tracks) == (
+        "track-v1",
+        "track-a1",
+        "track-s1",
+        "track-v2",
+        "track-a2",
+        "track-s2",
+    )
+    assert undone.next_project_revision == 2
+
+    redone = prepare_project_redo(
+        candidate=undone.next_candidate,
+        history=undone.next_history,
+        project_revision=2,
+        session_id="session-1",
+        base_state_id="state-redo-reorder",
+        prepare_id="prepare-redo-reorder",
+    )
+    assert isinstance(redone, PreparedProjectCommit)
+    assert tuple(track.id for track in redone.next_candidate.timeline.tracks) == (
+        "track-v2",
+        "track-a1",
+        "track-s1",
+        "track-v1",
+        "track-a2",
+        "track-s2",
+    )
+    assert redone.next_project_revision == 3
+
+
+def test_track_reorder_conflict_and_stale_preserve_inputs() -> None:
+    candidate = make_reorder_candidate()
+    history = make_history()
+    change = track_order_change(candidate)
+
+    conflict_candidate = make_reorder_candidate()
+    conflict_candidate.edit_timeline(
+        conflict_candidate.timeline.id
+    ).reorder_track("track-v1", 1)
+    conflict = execute(
+        conflict_candidate,
+        history,
+        0,
+        (change,),
+        transaction_id="transaction-reorder-conflict",
+    )
+    assert_rejected(conflict, ProjectEditingErrorCode.MUTATION_CONFLICT)
+    assert tuple(
+        track.id for track in conflict_candidate.timeline.tracks
+    ) == (
+        "track-v2",
+        "track-a1",
+        "track-s1",
+        "track-v1",
+        "track-a2",
+        "track-s2",
+    )
+    assert history == make_history()
+
+    stale = prepare_project_execute(
+        candidate=candidate,
+        history=history,
+        project_revision=1,
+        session_id="session-1",
+        base_state_id="state-reorder-stale",
+        transaction=transaction(
+            (change,),
+            revision=0,
+            transaction_id="transaction-reorder-stale",
+        ),
+        entry_id="entry-reorder-stale",
+        prepare_id="prepare-reorder-stale",
+    )
+    assert_rejected(stale, ProjectEditingErrorCode.PROJECT_STALE)
+    assert candidate_semantics(candidate) == candidate_semantics(
+        make_reorder_candidate()
+    )
+    assert history == make_history()
+
+
+@pytest.mark.parametrize(
+    "mutation", ("order", "name", "metadata", "membership")
+)
+def test_track_reorder_undo_conflict_preserves_candidate_history_and_revision(
+    mutation: str,
+) -> None:
+    candidate = make_reorder_candidate()
+    prepared = execute(
+        candidate,
+        make_history(),
+        0,
+        (track_order_change(candidate),),
+    )
+    assert isinstance(prepared, PreparedProjectCommit)
+
+    conflict_candidate = prepared.next_candidate
+    mutate_reorder_candidate(conflict_candidate, mutation=mutation, undo=True)
+    before_candidate = candidate_semantics(conflict_candidate)
+    before_timeline = conflict_candidate.timeline
+    history = prepared.next_history
+    before_history = history
+    project_revision = 1
+
+    result = prepare_project_undo(
+        candidate=conflict_candidate,
+        history=history,
+        project_revision=project_revision,
+        session_id="session-1",
+        base_state_id="state-undo-reorder-conflict",
+        prepare_id=f"prepare-undo-reorder-{mutation}",
+    )
+
+    assert_rejected(result, ProjectEditingErrorCode.HISTORY_CONFLICT)
+    assert candidate_semantics(conflict_candidate) == before_candidate
+    assert conflict_candidate.timeline is before_timeline
+    assert history is before_history
+    assert history.entries == prepared.next_history.entries
+    assert history.cursor == prepared.next_history.cursor == 1
+    assert project_revision == 1
+
+
+@pytest.mark.parametrize(
+    "mutation", ("order", "name", "metadata", "membership")
+)
+def test_track_reorder_redo_conflict_preserves_candidate_history_and_revision(
+    mutation: str,
+) -> None:
+    candidate = make_reorder_candidate()
+    prepared = execute(
+        candidate,
+        make_history(),
+        0,
+        (track_order_change(candidate),),
+    )
+    assert isinstance(prepared, PreparedProjectCommit)
+    undone = prepare_project_undo(
+        candidate=prepared.next_candidate,
+        history=prepared.next_history,
+        project_revision=1,
+        session_id="session-1",
+        base_state_id="state-undo-reorder-before-conflict",
+        prepare_id="prepare-undo-reorder-before-conflict",
+    )
+    assert isinstance(undone, PreparedProjectCommit)
+
+    conflict_candidate = undone.next_candidate
+    mutate_reorder_candidate(conflict_candidate, mutation=mutation, undo=False)
+    before_candidate = candidate_semantics(conflict_candidate)
+    before_timeline = conflict_candidate.timeline
+    history = undone.next_history
+    before_history = history
+    project_revision = 2
+
+    result = prepare_project_redo(
+        candidate=conflict_candidate,
+        history=history,
+        project_revision=project_revision,
+        session_id="session-1",
+        base_state_id="state-redo-reorder-conflict",
+        prepare_id=f"prepare-redo-reorder-{mutation}",
+    )
+
+    assert_rejected(result, ProjectEditingErrorCode.HISTORY_CONFLICT)
+    assert candidate_semantics(conflict_candidate) == before_candidate
+    assert conflict_candidate.timeline is before_timeline
+    assert history is before_history
+    assert history.entries == undone.next_history.entries
+    assert history.cursor == undone.next_history.cursor == 0
+    assert history.can_redo
+    assert project_revision == 2
 
 
 def test_execute_canvas_consumes_m3_and_empty_or_duplicate_settings_are_no_op() -> None:
@@ -1130,7 +1466,7 @@ def test_engine_does_not_use_project_json_and_private_names_stay_private(
         monkeypatch.setattr(_TargetProject, name, forbidden_json)
     result = execute(candidate, make_history(), 0, (timeline_change(candidate),))
     assert isinstance(result, PreparedProjectCommit)
-    assert len(editing.__all__) == 19
+    assert len(editing.__all__) == 20
     assert len(editing.__all__) == len(set(editing.__all__))
     for name in (
         "ProjectPreparationResult",

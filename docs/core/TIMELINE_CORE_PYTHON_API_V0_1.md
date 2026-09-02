@@ -526,7 +526,7 @@ class TimelineEditor:
 
     def remove_track(self, track_id: EntityId) -> Track: ...
 
-    def reorder_track(self, track_id: EntityId, new_index: int) -> Track: ...
+    def reorder_track(self, track_id: EntityId, target_ordinal: int) -> Track: ...
 
     def insert_media_clip(
         self,
@@ -583,9 +583,13 @@ class TimelineEditor:
 ### 10.1 Track 操作
 
 - add_track() 的 index 为空时追加到末尾。
-- index 和 new_index 的合法范围是 `0 <= index < track_count`；追加时允许 `index == track_count`。
+- add_track() 的 index 合法范围是 `0 <= index < track_count`；追加时允许
+  `index == track_count`。
 - remove_track() 只允许删除空 Track，非空时返回 `entity_in_use`。
-- reorder_track() 不改变 Track ID 和内容；非法索引返回 `invalid_track_order`。
+- reorder_track() 的 target_ordinal 是目标 TrackKind 子序列中的最终 ordinal，合法范围是
+  `0 <= target_ordinal < same_kind_count`；bool、非整数和越界值返回
+  `invalid_track_order`。它只重排该 kind 占据的全局槽位，其他 kind 的槽位与顺序不变；
+  Track ID、kind、name、metadata 和 items 不变，同 ordinal 为 no-op。
 
 ### 10.2 插入 MediaClip
 

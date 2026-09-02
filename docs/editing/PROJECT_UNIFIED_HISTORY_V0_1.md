@@ -5,8 +5,8 @@
 - 契约版本：`movix.project_unified_history.v0.1`。
 - 状态：**Accepted；2026-07-27经战略总对话审核接受。**
 - 日期：2026-07-27。
-- 实施状态：**原始NPE-CUT已完成原生Project editing公共面与真实调用方切换，结果已提交为`21c54e4`；该提交的`movix.editing.__all__`为18项且不含`RenameTrackEdit`；`integration/expected-media-v04`尚未合并或发布。** 后续`007C1`新增第19项`RenameTrackEdit`；因此当前`movix.editing.__all__`准确且唯一地包含§5.3的19个名称，但该新增状态不属于`21c54e4`。每标签`movix.app.project_session.ProjectSession`是published Project、history、current semantic snapshot、saved baseline、dirty、Project revision与commit的唯一owner，`ProjectEditSession`只是同一owner的无独立状态façade。Timeline graph与ProgramSettings mutation共享一次transaction、一个entry和同一线性history；Save不进入history，dirty比较完整Core `ProjectSemanticSnapshot`与最近成功baseline。旧`TimelineEditSession`、`EditHistory`、`DocumentSession`及app旧`ProjectSnapshot`实现和产品调用均已删除。H1–H3、NPE-I1、PJM/PS/NPE-P1的有日期段落继续保留为当时private实施证据，不代表当前可见性。
-- ProjectSession当前状态：公共ProjectSession lifecycle与Workspace取得路径已经实现，Compiler/storage/Router/coordinator/runtime/Qt/example等真实调用方均使用同一目标ProjectSession/editing owner；没有compatibility adapter、旧owner fallback或按标签混用。相关详细Contract、API Map/最终数量、PROJECT_CONTEXT和DOCUMENTATION_INDEX已经同步；本批只同步当前提交事实，不重新运行全量测试或人工验收。
+- 实施状态：**原始NPE-CUT已完成原生Project editing公共面与真实调用方切换，结果已提交为`21c54e4`；该提交的`movix.editing.__all__`为18项且不含`RenameTrackEdit`；`integration/expected-media-v04`尚未合并或发布。** 后续`007C1`新增第19项`RenameTrackEdit`，本批`007C2`新增第20项`ReorderTrackEdit`；因此当前`movix.editing.__all__`准确且唯一地包含§5.3的20个名称，但这些后续新增状态不属于`21c54e4`。每标签`movix.app.project_session.ProjectSession`是published Project、history、current semantic snapshot、saved baseline、dirty、Project revision与commit的唯一owner，`ProjectEditSession`只是同一owner的无独立状态façade。Timeline graph与ProgramSettings mutation共享一次transaction、一个entry和同一线性history；Save不进入history，dirty比较完整Core `ProjectSemanticSnapshot`与最近成功baseline。旧`TimelineEditSession`、`EditHistory`、`DocumentSession`及app旧`ProjectSnapshot`实现和产品调用均已删除。H1–H3、NPE-I1、PJM/PS/NPE-P1的有日期段落继续保留为当时private实施证据，不代表当前可见性。
+- ProjectSession当前状态：公共ProjectSession lifecycle与Workspace取得路径已经实现，Compiler/storage/Router/coordinator/runtime/Qt/example等真实调用方均使用同一目标ProjectSession/editing owner；没有compatibility adapter、旧owner fallback或按标签混用。相关详细Contract、API Map、PROJECT_CONTEXT和DOCUMENTATION_INDEX已按对应变更批次同步；测试与人工验收证据归档于对应批次记录。
 - 领域owner：`movix.editing`拥有平台无关Project mutation transaction、回放与单一线性history语义，只依赖`movix.core`和标准库。
 - 实例生命周期owner：每标签Project Session拥有history实例、完整saved baseline、dirty、Project revision、Save/Reopen与session stale接受域。
 - Model交接：[Sequence / Program Model v0.1](../core/SEQUENCE_PROGRAM_MODEL_V0_1.md)拥有Project/Sequence/ProgramSettings/graph领域值、合法性与候选替换；本文不重复定义模型字段或graph ownership。
@@ -14,7 +14,7 @@
 
 本文固定子批次1的Project级事务、execute/undo/redo、composite、branch、no-op、失败、取消、stale、冲突、dirty、revision、Save/Reopen与迁移边界。未来Media/AI closed mutation必须能消费该边界，但本批不虚构其模型、入口或实现已经完成。
 
-本文§5.3列出的19个`movix.editing`名称已经实现并公开；其中原始NPE-CUT提交`21c54e4`只包含不含`RenameTrackEdit`的18项，第19项由其后的`007C1`新增。owner-internal transaction/change/entry与prepared seam仍保持私有。Package API Map和阶段数量已经按当前代码`__all__`完成校准，代码`__all__`仍是当前公开面的oracle。
+本文§5.3列出的20个`movix.editing`名称已经实现并公开；其中原始NPE-CUT提交`21c54e4`只包含不含`RenameTrackEdit`的18项，第19项由其后的`007C1`新增，第20项`ReorderTrackEdit`由本批`007C2`新增。owner-internal transaction/change/entry与prepared seam仍保持私有。Package API Map和阶段数量已经按当前代码`__all__`完成校准，代码`__all__`仍是当前公开面的oracle。
 
 ## 2. 目标、非目标与核心不变量
 
@@ -154,7 +154,7 @@ revision字段是历史相关性证据，不是undo时要恢复的revision值。
 
 ### 5.3 原生Project editing公共面与可见性裁决
 
-本节是2026-07-29形成、经`REVIEW-NPE-D1-001`要求返修并由`REVIEW-NPE-D1-002`接受的原生API设计；原始NPE-CUT提交`21c54e4`实现其中18项公共名称，`RenameTrackEdit`作为第19项由后续`007C1`加入。当前结构为：
+本节是2026-07-29形成、经`REVIEW-NPE-D1-001`要求返修并由`REVIEW-NPE-D1-002`接受的原生API设计；原始NPE-CUT提交`21c54e4`实现其中18项公共名称，`RenameTrackEdit`作为第19项由后续`007C1`加入，`ReorderTrackEdit`作为第20项由本批`007C2`加入。当前结构为：
 
 ```text
 movix.app.project_session.ProjectSession
@@ -169,13 +169,13 @@ movix.app.project_session.ProjectSession
 | --- | --- | --- | --- |
 | façade与相关性 | `ProjectEditSession`, `ProjectEditVersion`, `ProjectEditObservation` | `movix.editing.project_session` | `ProjectEditSession`是Protocol；另外两者是frozen/slotted只读值 |
 | execute request | `ProjectEditRequest`, `ProjectEditOperation` | `movix.editing.project_edits` | request是typed intent集合，不是raw transaction/change；alias是closed union |
-| Timeline intents | `MoveClipEdit`, `TrimClipStartEdit`, `TrimClipEndEdit`, `DeleteClipEdit`, `SplitClipEdit`, `RenameTrackEdit` | `movix.editing.project_edits` | Clip operation的selected member与Track operation的Track ID只是显式目标；linked闭包由editing owner重新解析，Track rename只改变Core允许的`Track.name` |
+| Timeline intents | `MoveClipEdit`, `TrimClipStartEdit`, `TrimClipEndEdit`, `DeleteClipEdit`, `SplitClipEdit`, `RenameTrackEdit`, `ReorderTrackEdit` | `movix.editing.project_edits` | Clip operation的selected member与Track operation的Track ID只是显式目标；linked闭包由editing owner重新解析，Track rename只改变Core允许的`Track.name`；Track reorder使用目标 kind 子序列的最终 ordinal |
 | Settings intent | `ReplaceProgramSettingsEdit` | `movix.editing.project_edits` | 携带完整目标`ProgramSettings`，与graph intent可在同一request提交 |
 | typed result/error | `ProjectEditResult`, `ProjectEditStatus`, `ProjectEditingError`, `ProjectEditingErrorCode` | `movix.editing.project_result` | result始终返回owner提供的非空current或terminal只读observation；领域拒绝不靠英文message |
 | history observation | `ProjectHistoryObservation`, `ProjectHistoryItemMetadata`, `ProjectMutationOrigin` | `movix.editing.project_history` | 只公开cursor/capability和相邻Undo/Redo metadata，不公开entry change payload |
 | per-tab唯一owner | `ProjectSession` | `movix.app.project_session` | 由Workspace owner-internal factory创建并从`movix.app`导出；调用方无公开constructor |
 
-旧`AVClipLinkSnapshot`、`ClipSnapshot`、`LinkedAVSnapshot`、`PlacedClipSnapshot`只在迁移前作为公共纯值存在；当前如有复用也仅是owner-internal graph snapshot primitive，不再从package公共入口导出。旧21项已经全部退出，当前公共面只由上表19个原生名称组成。
+旧`AVClipLinkSnapshot`、`ClipSnapshot`、`LinkedAVSnapshot`、`PlacedClipSnapshot`只在迁移前作为公共纯值存在；当前如有复用也仅是owner-internal graph snapshot primitive，不再从package公共入口导出。旧21项已经全部退出，当前公共面只由上表20个原生名称组成。
 
 owner-internal/test seam必须保持私有：
 
@@ -183,6 +183,7 @@ owner-internal/test seam必须保持私有：
 ProjectMutationTransaction
 ProjectChange / ProjectChangeSet
 TimelineGraphChange / TimelineGraphParticipantState
+TimelineTrackOrderChange
 ProgramSettingsChange
 ProjectHistoryEntry / mutable history state
 CompositeProjectChangeBuilder
@@ -226,6 +227,14 @@ Session一次不可失败内存commit原子替换published editing state
 
 - `COMMITTED`只用于Project真正改变且Project、entry、cursor、revision、snapshot与dirty已在同一次内存commit中全部同步发布的终态。
 - 一次transaction无论含多少closed change都只形成一个entry、一次revision推进和一次dirty刷新。
+- `ReorderTrackEdit`是单项Timeline request：builder记录完整Track顺序的
+  `TimelineTrackOrderChange`，只以 Track 的 `item_ids` 做精确 membership 校验，
+  不建立独立 Clip、AVClipLink 或 ProgramSettings participant。
+- `TimelineTrackOrderChange`分别比较每个`TrackKind`的Track ID子序列；no-op可以有零个
+  变化 kind，非no-op必须且只能有一个变化 kind。因此同时重排Video+Audio、
+  Video+Subtitle等构造必须拒绝，不限制同一kind内目标ordinal形成的移动距离。
+- 含`ReorderTrackEdit`的request若还有其他operation，必须在candidate应用前以
+  `INVALID_REQUEST`拒绝，并保持Project、history、cursor、dirty与revision不变。
 - execute成功后旧redo branch才被截断；commit前不得预先删除branch。
 - commit成功是领域事务的不可回退点。之后View刷新、observer回调或invalidation发送失败只能记录诊断并允许消费者重新observe；不得回滚已提交state，也不得把结果伪报为`REJECTED`/失败。通知实现不能在commit区间内运行。
 
@@ -269,6 +278,8 @@ Session一次不可失败内存commit原子替换published editing state
 - 一批确认Import；
 - 每次Accept All或成功Partial Accept；
 - 未来Replace/Stream重选需要的全部引用更新。
+- 同类Track reorder只改变目标 `TrackKind` 子序列的顺序；其他 kind 的全局槽位与顺序、
+  Track ID/kind/name/metadata/item_ids均保持不变，且作为一个 Project mutation。
 
 composite builder必须：
 
@@ -646,9 +657,10 @@ Timeline UI intent到`MoveClipEdit`等公共operation的纯值翻译属于app `T
 | `DeleteClipEdit` | exact Clip/link参与闭包 | 一个graph change | linked member删除整对及link；unlinked只删目标Clip；无partner遗漏 |
 | `SplitClipEdit` | strict内部时间、完整Clip/link与目标ID占用 | 一个graph change | candidate内生成并记录稳定right Clip/link IDs；Redo只回放记录值，不重新生成 |
 | `RenameTrackEdit` | exact Timeline、Track、Track属性与expected version | 一个`TimelineGraphChange` | 只改变`Track.name`；保留Track ID、kind、metadata、items、顺序及所有Clip/link关系；相同名称为NO_OP |
+| `ReorderTrackEdit` | exact Timeline、完整Track顺序与expected version | 一个`TimelineTrackOrderChange` | target是目标kind子序列最终 ordinal；只重排一个kind占据的全局槽位，允许同一kind内任意合法距离移动；完整before/after只保留TrackSnapshot，item_ids用于membership冲突校验；同 ordinal为NO_OP |
 | `ReplaceProgramSettingsEdit` | exact Sequence、current settings、graph合法性 | 一个`ProgramSettingsChange` | 相同完整settings为NO_OP；TimelineEditor/Core从candidate ProgramSettings rate直接验证graph alignment/conform，不读取或同步Timeline rate投影 |
 
-一个`ProjectEditRequest.operations`可以同时含graph与settings operation。façade只捕获一次base Project，按closed family声明的依赖顺序在同一未发布candidate执行，完成后构造一个内部change set、一个entry和一次commit。公开tuple顺序表达用户事务的领域意图，不等于canonical entry排序；如果edit-rate与graph conform需要特殊依赖，owner-internal builder必须先闭合依赖或typed拒绝，不能让app/Qt猜顺序。Media和accepted AI未来各自提供窄intent builder，最终仍只向同一内部commit port交付closed changes；不得公开raw transaction作为绕过领域owner的万能入口。
+一个`ProjectEditRequest.operations`通常可以同时含graph与settings operation，但含`ReorderTrackEdit`时必须且只能含这一项。façade只捕获一次base Project，按closed family声明的依赖顺序在同一未发布candidate执行，完成后构造一个内部change set、一个entry和一次commit。公开tuple顺序表达用户事务的领域意图，不等于canonical entry排序；如果edit-rate与graph conform需要特殊依赖，owner-internal builder必须先闭合依赖或typed拒绝，不能让app/Qt猜顺序。Media和accepted AI未来各自提供窄intent builder，最终仍只向同一内部commit port交付closed changes；不得公开raw transaction作为绕过领域owner的万能入口。
 
 ### 13.5 NPE-I1到NPE-CUT依赖图与当前结果
 

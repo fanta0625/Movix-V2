@@ -23,6 +23,7 @@ from movix.core._target_project import _TargetProject
 from movix.editing.project_edits import (
     MoveClipEdit,
     ProjectEditRequest,
+    ReorderTrackEdit,
     RenameTrackEdit,
     ReplaceProgramSettingsEdit,
 )
@@ -60,6 +61,22 @@ def make_project(*, suffix: str = "a") -> _TargetProject:
         timeline_range=TimeRange(Time.zero(), Time.seconds(2)),
         clip_id=f"clip-{suffix}",
         name="Title",
+    )
+    return project
+
+
+def make_reorder_project(*, suffix: str = "reorder") -> _TargetProject:
+    project = make_project(suffix=suffix)
+    editor = project.edit_timeline(project.timeline.id)
+    editor.add_track(
+        track_id=f"track-{suffix}-s2",
+        name="Titles 2",
+        kind=TrackKind.SUBTITLE,
+    )
+    editor.add_track(
+        track_id=f"track-{suffix}-s3",
+        name="Titles 3",
+        kind=TrackKind.SUBTITLE,
     )
     return project
 
@@ -501,6 +518,173 @@ def test_timeline_edit_coordinator_is_the_real_track_rename_consumer() -> None:
         == "Coordinator title"
     )
     assert observation.editing.history.entry_count == 1
+
+
+def test_track_reorder_runs_through_coordinator_session_history_and_save_reopen(
+    tmp_path: Path,
+) -> None:
+    _, session = stage_session(project=make_reorder_project())
+    coordinator = TimelineEditCoordinator(project_session=session)
+    before = coordinator.observe()
+
+    committed = coordinator.reorder_track("track-reorder-s3", 0)
+    after = coordinator.observe()
+
+    assert committed.status is ProjectEditStatus.COMMITTED
+    assert committed.entry_id is not None
+    assert after.project is not None
+    assert tuple(track.id for track in after.project.timeline.tracks) == (
+        "track-reorder-s3",
+        "track-reorder",
+        "track-reorder-s2",
+    )
+    assert after.state.project_revision == before.state.project_revision + 1
+    assert after.state.session_revision == before.state.session_revision + 1
+    assert after.state.is_dirty
+    assert after.editing.history.entry_count == 1
+    assert after.editing.history.cursor == 1
+
+    stale = session.editing.execute(
+        ProjectEditRequest(
+            expected=before.editing.version,
+            operations=(ReorderTrackEdit("track-reorder-s2", 0),),
+            name="Stale reorder",
+            transaction_id="reorder-stale",
+        )
+    )
+    assert stale.status is ProjectEditStatus.REJECTED
+    assert stale.error is not None
+    assert stale.error.code is ProjectEditingErrorCode.PROJECT_STALE
+    assert coordinator.observe().editing.history.entry_count == 1
+
+    undone = session.editing.undo(expected=after.editing.version)
+    after_undo = coordinator.observe()
+    assert undone.status is ProjectEditStatus.COMMITTED
+    assert after_undo.project is not None
+    assert tuple(track.id for track in after_undo.project.timeline.tracks) == (
+        "track-reorder",
+        "track-reorder-s2",
+        "track-reorder-s3",
+    )
+    assert after_undo.state.project_revision == after.state.project_revision + 1
+    assert after_undo.editing.history.cursor == 0
+    assert not after_undo.state.is_dirty
+
+    redone = session.editing.redo(expected=after_undo.editing.version)
+    after_redo = coordinator.observe()
+    assert redone.status is ProjectEditStatus.COMMITTED
+    assert after_redo.project is not None
+    assert tuple(track.id for track in after_redo.project.timeline.tracks) == (
+        "track-reorder-s3",
+        "track-reorder",
+        "track-reorder-s2",
+    )
+    assert after_redo.state.project_revision == after_undo.state.project_revision + 1
+    assert after_redo.editing.history.cursor == 1
+
+    session.editing.undo(expected=after_redo.editing.version)
+    branched = coordinator.reorder_track("track-reorder-s2", 0)
+    after_branch = coordinator.observe()
+    assert branched.status is ProjectEditStatus.COMMITTED
+    assert after_branch.project is not None
+    assert tuple(track.id for track in after_branch.project.timeline.tracks) == (
+        "track-reorder-s2",
+        "track-reorder",
+        "track-reorder-s3",
+    )
+    assert after_branch.editing.history.entry_count == 1
+    assert not after_branch.editing.history.can_redo
+
+    before_cancel = coordinator.observe()
+    prepared_cancel = session._prepare_save(operation_id="cancel-track-reorder")
+    assert isinstance(prepared_cancel, session_module._PreparedSave)
+    cancelled = session._complete_save(prepared_cancel, cancelled=True)
+    after_cancel = coordinator.observe()
+    assert cancelled.status is session_module.ProjectSessionOperationStatus.CANCELLED
+    assert after_cancel.state.project_revision == before_cancel.state.project_revision
+    assert after_cancel.editing.history == before_cancel.editing.history
+    assert after_cancel.semantic_snapshot == before_cancel.semantic_snapshot
+    assert after_cancel.state.is_dirty
+
+    prepared_save = session._prepare_save(operation_id="save-track-reorder")
+    assert isinstance(prepared_save, session_module._PreparedSave)
+    saved = session._complete_save(prepared_save, succeeded=True)
+    after_save = coordinator.observe()
+    assert saved.status is session_module.ProjectSessionOperationStatus.COMMITTED
+    assert after_save.state.project_revision == before_cancel.state.project_revision
+    assert after_save.editing.history == before_cancel.editing.history
+    assert not after_save.state.is_dirty
+    assert after_save.project is not None
+
+    path = tmp_path / "track-reorder.movix"
+    after_save.project.save_json(path)
+    reopened_project = _TargetProject.load_json(path)
+    _, reopened_session = stage_session(
+        suffix="reopened-reorder",
+        project=reopened_project,
+    )
+    reopened = reopened_session.observe()
+    assert reopened.project is not None
+    assert tuple(track.id for track in reopened.project.timeline.tracks) == (
+        "track-reorder-s2",
+        "track-reorder",
+        "track-reorder-s3",
+    )
+    assert reopened.state.project_revision == 0
+    assert reopened.editing.history.entry_count == 0
+    assert not reopened.state.is_dirty
+
+
+def test_track_reorder_mixed_request_no_op_and_invalid_ordinal_are_atomic() -> None:
+    _, session = stage_session(project=make_reorder_project())
+    before = session.observe()
+
+    mixed = session.editing.execute(
+        ProjectEditRequest(
+            expected=before.editing.version,
+            operations=(
+                ReorderTrackEdit("track-reorder-s3", 0),
+                RenameTrackEdit("track-reorder", "Still titles"),
+            ),
+            name="Mixed reorder",
+            transaction_id="reorder-mixed",
+        )
+    )
+    assert mixed.status is ProjectEditStatus.REJECTED
+    assert mixed.error is not None
+    assert mixed.error.code is ProjectEditingErrorCode.INVALID_REQUEST
+    after_mixed = session.observe()
+    assert after_mixed.state == before.state
+    assert after_mixed.semantic_snapshot == before.semantic_snapshot
+    assert after_mixed.editing == before.editing
+
+    no_op = session.editing.execute(
+        ProjectEditRequest(
+            expected=after_mixed.editing.version,
+            operations=(ReorderTrackEdit("track-reorder", 0),),
+            name="Equivalent reorder",
+        )
+    )
+    assert no_op.status is ProjectEditStatus.NO_OP
+    after_no_op = session.observe()
+    assert after_no_op.state == after_mixed.state
+    assert after_no_op.semantic_snapshot == after_mixed.semantic_snapshot
+    assert after_no_op.editing == after_mixed.editing
+
+    invalid = session.editing.execute(
+        ProjectEditRequest(
+            expected=after_no_op.editing.version,
+            operations=(ReorderTrackEdit("track-reorder-s3", 3),),
+            name="Invalid reorder",
+        )
+    )
+    assert invalid.status is ProjectEditStatus.REJECTED
+    assert invalid.error is not None
+    assert invalid.error.code is ProjectEditingErrorCode.TRANSACTION_FAILED
+    after_invalid = session.observe()
+    assert after_invalid.state == after_no_op.state
+    assert after_invalid.semantic_snapshot == after_no_op.semantic_snapshot
+    assert after_invalid.editing == after_no_op.editing
 
 
 def test_track_rename_no_op_failure_save_and_reopen_keep_session_boundaries(
@@ -1557,7 +1741,7 @@ def test_snapshot_algorithm_and_public_surface_are_single_after_cutover() -> Non
     assert "class ProjectSemanticSnapshot" not in text
     assert not (root / "src/movix/editing/_project_semantics.py").exists()
     assert len(core.__all__) == len(set(core.__all__)) == 57
-    assert len(editing.__all__) == len(set(editing.__all__)) == 19
+    assert len(editing.__all__) == len(set(editing.__all__)) == 20
     assert len(app.__all__) == len(set(app.__all__)) == 134
     for name in (
         "ProjectSession",

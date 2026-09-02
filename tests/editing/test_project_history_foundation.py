@@ -25,6 +25,7 @@ from movix.editing._project_history import (
     ProjectMutationTransaction,
     TimelineGraphChange,
     TimelineGraphParticipantState,
+    TimelineTrackOrderChange,
 )
 from movix.editing._snapshots import (
     ClipSnapshot,
@@ -305,6 +306,138 @@ def test_track_participants_are_precise_immutable_graph_data() -> None:
             timeline_id="timeline-1",
             clips=(make_clip(clip_id="clip-1", track_id="track-v1"),),
             tracks=(replace(first, item_ids=()),),
+        )
+
+
+def test_track_order_change_has_full_order_without_clip_participants() -> None:
+    metadata = freeze_json({"movix.track": {"role": "main"}})
+    assert isinstance(metadata, FrozenJSONDict)
+    video_one = TrackSnapshot(
+        track_id="track-v1",
+        index=0,
+        name="V1",
+        kind=TrackKind.VIDEO,
+        metadata=metadata,
+        item_ids=("clip-v1",),
+    )
+    audio_one = TrackSnapshot(
+        track_id="track-a1",
+        index=1,
+        name="A1",
+        kind=TrackKind.AUDIO,
+        metadata=metadata,
+        item_ids=("clip-a1",),
+    )
+    video_two = TrackSnapshot(
+        track_id="track-v2",
+        index=2,
+        name="V2",
+        kind=TrackKind.VIDEO,
+        metadata=metadata,
+        item_ids=(),
+    )
+    audio_two = TrackSnapshot(
+        track_id="track-a2",
+        index=3,
+        name="A2",
+        kind=TrackKind.AUDIO,
+        metadata=metadata,
+        item_ids=(),
+    )
+    before = (video_one, audio_one, video_two, audio_two)
+    after = (
+        replace(video_two, index=0),
+        audio_one,
+        replace(video_one, index=2),
+        audio_two,
+    )
+
+    change = TimelineTrackOrderChange(
+        timeline_id="timeline-1",
+        before=before,
+        after=after,
+    )
+
+    assert change.before == before
+    assert change.after == after
+    assert change.canonical_target == ("timeline_track_order", "timeline-1")
+    assert not change.is_no_op
+    assert not hasattr(change, "clips")
+    assert not hasattr(change, "links")
+    assert ProjectChangeSet((change,)).application_order == (change,)
+
+    no_op = TimelineTrackOrderChange(
+        timeline_id="timeline-1",
+        before=before,
+        after=before,
+    )
+    assert no_op.is_no_op
+    assert ProjectChangeSet((no_op,)).is_no_op
+
+    with pytest.raises(ValueError, match="index/order"):
+        TimelineTrackOrderChange(
+            timeline_id="timeline-1",
+            before=before,
+            after=(
+                replace(video_two, index=0, name="Renamed"),
+                audio_one,
+                replace(video_one, index=2),
+                audio_two,
+            ),
+        )
+
+    with pytest.raises(ValueError, match="one TrackKind"):
+        TimelineTrackOrderChange(
+            timeline_id="timeline-1",
+            before=before,
+            after=(
+                replace(video_two, index=0),
+                replace(audio_two, index=1),
+                replace(video_one, index=2),
+                replace(audio_one, index=3),
+            ),
+        )
+
+    subtitle_one = TrackSnapshot(
+        track_id="track-s1",
+        index=4,
+        name="S1",
+        kind=TrackKind.SUBTITLE,
+        metadata=metadata,
+        item_ids=("clip-s1",),
+    )
+    subtitle_two = TrackSnapshot(
+        track_id="track-s2",
+        index=5,
+        name="S2",
+        kind=TrackKind.SUBTITLE,
+        metadata=metadata,
+        item_ids=(),
+    )
+    extended_before = (*before, subtitle_one, subtitle_two)
+    with pytest.raises(ValueError, match="one TrackKind"):
+        TimelineTrackOrderChange(
+            timeline_id="timeline-1",
+            before=extended_before,
+            after=(
+                replace(video_two, index=0),
+                audio_one,
+                replace(video_one, index=2),
+                audio_two,
+                replace(subtitle_two, index=4),
+                replace(subtitle_one, index=5),
+            ),
+        )
+    with pytest.raises(ValueError, match="kind slots"):
+        TimelineTrackOrderChange(
+            timeline_id="timeline-1",
+            before=before,
+            after=(
+                replace(audio_one, index=0),
+                replace(video_one, index=1),
+                video_two,
+                audio_two,
+            ),
         )
 
 
@@ -756,7 +889,7 @@ def test_foundation_defines_no_published_project_or_history_owner() -> None:
     assert not hasattr(foundation, "ProjectEditSession")
     assert not hasattr(foundation, "PublishedProjectState")
     assert not hasattr(PreparedProjectCommit, "commit")
-    assert len(editing.__all__) == 19
+    assert len(editing.__all__) == 20
     assert len(editing.__all__) == len(set(editing.__all__))
     for name in (
         "ProjectHistoryEntry",

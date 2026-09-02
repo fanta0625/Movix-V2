@@ -6,7 +6,7 @@ from enum import Enum
 from math import isfinite
 from typing import TypeAlias, TypeVar
 
-from movix.core import EntityId
+from movix.core import EntityId, TrackKind
 from movix.core._project_semantic_snapshot import (
     ProjectSemanticSnapshot,
     create_project_semantic_snapshot,
@@ -190,6 +190,104 @@ class TimelineGraphChange:
         return ("timeline_graph", self.timeline_id)
 
 
+@dataclass(frozen=True, slots=True, init=False)
+class TimelineTrackOrderChange:
+    timeline_id: EntityId
+    before: tuple[TrackSnapshot, ...]
+    after: tuple[TrackSnapshot, ...]
+
+    def __init__(
+        self,
+        *,
+        timeline_id: EntityId,
+        before: Sequence[TrackSnapshot],
+        after: Sequence[TrackSnapshot],
+    ) -> None:
+        resolved_timeline_id = validate_entity_id(timeline_id)
+        before_values = _require_ordered_sequence(before, field_name="before")
+        after_values = _require_ordered_sequence(after, field_name="after")
+        if any(not isinstance(track, TrackSnapshot) for track in before_values):
+            raise TypeError("before must contain TrackSnapshot values")
+        if any(not isinstance(track, TrackSnapshot) for track in after_values):
+            raise TypeError("after must contain TrackSnapshot values")
+        if len(before_values) != len(after_values):
+            raise ValueError("Track order changes must preserve Track count")
+
+        for side_name, tracks in (("before", before_values), ("after", after_values)):
+            if tuple(track.index for track in tracks) != tuple(range(len(tracks))):
+                raise ValueError(
+                    f"{side_name} must contain the complete contiguous Track order"
+                )
+            track_ids = [track.track_id for track in tracks]
+            if len(track_ids) != len(set(track_ids)):
+                raise ValueError(f"{side_name} Track IDs must be unique")
+
+        before_by_id = {track.track_id: track for track in before_values}
+        after_by_id = {track.track_id: track for track in after_values}
+        if set(before_by_id) != set(after_by_id):
+            raise ValueError("Track order changes must preserve Track IDs")
+        if any(
+            before_track.kind != after_track.kind
+            for before_track, after_track in zip(
+                before_values,
+                after_values,
+                strict=True,
+            )
+        ):
+            raise ValueError("Track order changes must preserve kind slots")
+        for track_id, before_track in before_by_id.items():
+            after_track = after_by_id[track_id]
+            if (
+                before_track.kind != after_track.kind
+                or before_track.name != after_track.name
+                or before_track.metadata != after_track.metadata
+                or before_track.item_ids != after_track.item_ids
+            ):
+                raise ValueError(
+                    "Track order changes may only change Track index/order"
+                )
+
+        before_ids_by_kind: dict[TrackKind, tuple[EntityId, ...]] = {
+            kind: tuple(
+                track.track_id for track in before_values if track.kind == kind
+            )
+            for kind in {track.kind for track in before_values}
+        }
+        after_ids_by_kind: dict[TrackKind, tuple[EntityId, ...]] = {
+            kind: tuple(
+                track.track_id for track in after_values if track.kind == kind
+            )
+            for kind in {track.kind for track in after_values}
+        }
+        changed_kinds = {
+            kind
+            for kind in before_ids_by_kind.keys() | after_ids_by_kind.keys()
+            if (
+                before_ids_by_kind.get(kind, ())
+                != after_ids_by_kind.get(kind, ())
+            )
+        }
+        if len(changed_kinds) > 1 or (
+            before_values != after_values and not changed_kinds
+        ):
+            raise ValueError(
+                "A non-no-op Track order change must change at most one "
+                "TrackKind sub-sequence"
+            )
+
+        object.__setattr__(self, "timeline_id", resolved_timeline_id)
+        object.__setattr__(self, "before", before_values)
+        object.__setattr__(self, "after", after_values)
+
+    @property
+    def is_no_op(self) -> bool:
+        return self.before == self.after
+
+    @property
+    def canonical_target(self) -> tuple[str, EntityId]:
+        return ("timeline_track_order", self.timeline_id)
+
+
 @dataclass(frozen=True, slots=True)
 class ProgramSettingsChange:
     sequence_id: EntityId
@@ -214,7 +312,7 @@ class ProgramSettingsChange:
 
 
 ProjectChange: TypeAlias = (
-    TimelineGraphChange | ProgramSettingsChange
+    TimelineGraphChange | TimelineTrackOrderChange | ProgramSettingsChange
 )
 
 
@@ -228,6 +326,20 @@ def _merge_changes(
         if previous.after != current.before:
             raise ValueError("Consecutive Timeline changes must have a continuous state")
         return TimelineGraphChange(before=previous.before, after=current.after)
+    if isinstance(previous, TimelineTrackOrderChange) and isinstance(
+        current, TimelineTrackOrderChange
+    ):
+        if previous.timeline_id != current.timeline_id:
+            raise ValueError(
+                "Consecutive Track order changes must keep Timeline identity"
+            )
+        if previous.after != current.before:
+            raise ValueError("Consecutive Timeline changes must have a continuous state")
+        return TimelineTrackOrderChange(
+            timeline_id=previous.timeline_id,
+            before=previous.before,
+            after=current.after,
+        )
     if isinstance(previous, ProgramSettingsChange) and isinstance(
         current, ProgramSettingsChange
     ):
@@ -257,7 +369,11 @@ class ProjectChangeSet:
         for change in values:
             if not isinstance(
                 change,
-                (TimelineGraphChange, ProgramSettingsChange),
+                (
+                    TimelineGraphChange,
+                    TimelineTrackOrderChange,
+                    ProgramSettingsChange,
+                ),
             ):
                 raise TypeError("ProjectChangeSet accepts only closed Project changes")
             if change.is_no_op:
@@ -300,7 +416,7 @@ def _validate_change_correlation(
     timeline_changes = tuple(
         change
         for change in changes.application_order
-        if isinstance(change, TimelineGraphChange)
+        if isinstance(change, (TimelineGraphChange, TimelineTrackOrderChange))
     )
     settings_changes = tuple(
         change

@@ -29,6 +29,7 @@ from ._project_history import (
     ProjectMutationTransaction,
     TimelineGraphChange,
     TimelineGraphParticipantState,
+    TimelineTrackOrderChange,
 )
 from ._project_candidate import clone_target_project
 from ._snapshots import (
@@ -371,11 +372,82 @@ def _apply_change(
         )
         _apply_timeline_target(candidate, change, target=target)
         return candidate
+    if isinstance(change, TimelineTrackOrderChange):
+        expected = change.before if forward else change.after
+        target = change.after if forward else change.before
+        _validate_track_order_participation(
+            candidate,
+            change,
+            expected=expected,
+            conflict_code=conflict_code,
+        )
+        _apply_timeline_track_order(candidate, target=target)
+        return candidate
     raise _EngineRejection(
         invalid_code,
         "Project change family is not supported by the editing engine",
         {"reason": "unsupported_project_change", "value_type": type(change).__name__},
     )
+
+
+def _validate_track_order_participation(
+    candidate: _TargetProject,
+    change: TimelineTrackOrderChange,
+    *,
+    expected: tuple[TrackSnapshot, ...],
+    conflict_code: ProjectEditingErrorCode,
+) -> None:
+    if change.timeline_id != candidate.timeline.id:
+        raise _EngineRejection(
+            ProjectEditingErrorCode.TARGET_STALE,
+            "Timeline Track order change does not match the candidate graph",
+            {
+                "reason": "timeline_identity_mismatch",
+                "expected_graph_id": candidate.timeline.id,
+                "change_graph_id": change.timeline_id,
+            },
+        )
+    current = tuple(
+        TrackSnapshot.from_track(track, index)
+        for index, track in enumerate(candidate.timeline.tracks)
+    )
+    if current != expected:
+        raise _EngineRejection(
+            conflict_code,
+            "Current Timeline Track order does not match the expected side",
+            {
+                "reason": "timeline_track_order_state_mismatch",
+                "timeline_id": candidate.timeline.id,
+            },
+        )
+
+
+def _apply_timeline_track_order(
+    candidate: _TargetProject,
+    *,
+    target: tuple[TrackSnapshot, ...],
+) -> None:
+    editor = candidate.edit_timeline(candidate.timeline.id)
+    track_ids_by_kind: dict[object, list[EntityId]] = {}
+    for track in target:
+        track_ids_by_kind.setdefault(track.kind, []).append(track.track_id)
+    for track_ids in track_ids_by_kind.values():
+        for target_ordinal, track_id in enumerate(track_ids):
+            editor.reorder_track(track_id, target_ordinal)
+    current = tuple(
+        TrackSnapshot.from_track(track, index)
+        for index, track in enumerate(candidate.timeline.tracks)
+    )
+    if current != target:
+        raise _EngineRejection(
+            ProjectEditingErrorCode.TRANSACTION_FAILED,
+            "Core Track reorder did not produce the declared target order",
+            {
+                "reason": "timeline_track_order_apply_mismatch",
+                "timeline_id": candidate.timeline.id,
+            },
+        )
+
 
 def _validate_graph_participation(
     candidate: _TargetProject,

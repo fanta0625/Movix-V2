@@ -20,6 +20,7 @@ from ._project_history import (
     ProjectMutationTransaction,
     TimelineGraphChange,
     TimelineGraphParticipantState,
+    TimelineTrackOrderChange,
 )
 from ._project_candidate import clone_target_project
 from ._snapshots import (
@@ -160,6 +161,27 @@ class RenameTrackEdit:
             raise TypeError("new_name must be a string")
 
 
+@dataclass(frozen=True, slots=True)
+class ReorderTrackEdit:
+    track_id: EntityId
+    target_ordinal: int
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "track_id",
+            _require_entity_id(self.track_id, field_name="track_id"),
+        )
+        if (
+            isinstance(self.target_ordinal, bool)
+            or not isinstance(self.target_ordinal, int)
+            or self.target_ordinal < 0
+        ):
+            raise ValueError(
+                "target_ordinal must be a non-bool non-negative integer"
+            )
+
+
 ProjectEditOperation: TypeAlias = (
     MoveClipEdit
     | TrimClipStartEdit
@@ -168,6 +190,7 @@ ProjectEditOperation: TypeAlias = (
     | SplitClipEdit
     | ReplaceProgramSettingsEdit
     | RenameTrackEdit
+    | ReorderTrackEdit
 )
 
 
@@ -179,6 +202,7 @@ _OPERATION_TYPES = (
     SplitClipEdit,
     ReplaceProgramSettingsEdit,
     RenameTrackEdit,
+    ReorderTrackEdit,
 )
 
 
@@ -230,6 +254,14 @@ def _build_project_mutation_transaction(
     request: ProjectEditRequest,
     transaction_id: EntityId,
 ) -> ProjectMutationTransaction:
+    if any(
+        isinstance(operation, ReorderTrackEdit)
+        for operation in request.operations
+    ) and len(request.operations) != 1:
+        raise ValueError(
+            "ReorderTrackEdit must be the only operation in a ProjectEditRequest"
+        )
+
     working = clone_target_project(candidate)
     family_order: list[str] = []
 
@@ -243,7 +275,11 @@ def _build_project_mutation_transaction(
                 family_order.append("graph")
             _apply_graph_operation(working, operation)
 
-    graph_change = _graph_change(candidate, working)
+    graph_change = (
+        _track_order_change(candidate, working)
+        if isinstance(request.operations[0], ReorderTrackEdit)
+        else _graph_change(candidate, working)
+    )
     settings_change = (
         None
         if candidate.sequence.program_settings == working.sequence.program_settings
@@ -285,9 +321,16 @@ def _apply_graph_operation(
     | TrimClipEndEdit
     | DeleteClipEdit
     | SplitClipEdit
-    | RenameTrackEdit,
+    | RenameTrackEdit
+    | ReorderTrackEdit,
 ) -> None:
     timeline = candidate.timeline
+    if isinstance(operation, ReorderTrackEdit):
+        candidate.edit_timeline(timeline.id).reorder_track(
+            operation.track_id,
+            operation.target_ordinal,
+        )
+        return
     if isinstance(operation, RenameTrackEdit):
         candidate.edit_timeline(timeline.id).rename_track(
             operation.track_id,
@@ -435,6 +478,20 @@ def _graph_change(
     return TimelineGraphChange(before=before, after=after)
 
 
+def _track_order_change(
+    before_candidate: _TargetProject,
+    after_candidate: _TargetProject,
+) -> TimelineTrackOrderChange | None:
+    before_tracks = _tracks_in_order(before_candidate.timeline)
+    after_tracks = _tracks_in_order(after_candidate.timeline)
+    change = TimelineTrackOrderChange(
+        timeline_id=before_candidate.timeline.id,
+        before=before_tracks,
+        after=after_tracks,
+    )
+    return None if change.is_no_op else change
+
+
 def _placed_clips(timeline: _TargetTimeline) -> dict[EntityId, PlacedClipSnapshot]:
     return {
         item.id: PlacedClipSnapshot(track.id, ClipSnapshot.from_item(item))
@@ -456,6 +513,13 @@ def _tracks(timeline: _TargetTimeline) -> dict[EntityId, TrackSnapshot]:
         track.id: TrackSnapshot.from_track(track, index)
         for index, track in enumerate(timeline.tracks)
     }
+
+
+def _tracks_in_order(timeline: _TargetTimeline) -> tuple[TrackSnapshot, ...]:
+    return tuple(
+        TrackSnapshot.from_track(track, index)
+        for index, track in enumerate(timeline.tracks)
+    )
 
 
 def _track_configuration(

@@ -249,7 +249,11 @@ metadata
 规则：
 
 - Track 在 Timeline 中按列表顺序排列，不额外保存可漂移的轨道序号。
-- 重排 Track 时，每个现有 Track 必须且只能出现一次，目标索引必须位于有效范围内；否则返回 `invalid_track_order`。
+- 重排 Track 时，目标值是目标 `TrackKind` 子序列中的最终 ordinal，必须满足
+  `0 <= target_ordinal < same_kind_count`；bool、非整数和越界值返回
+  `invalid_track_order`。
+- 重排只改该 kind 已占据的全局槽位；其他 kind 的槽位与相对顺序不变，不能跨 kind
+  重排。同 ordinal 是 no-op。
 - 视频轨中只能放置引用视频流的 MediaClip。
 - 音频轨中只能放置引用音频流的 MediaClip。
 - 字幕轨中只能放置 TextClip。

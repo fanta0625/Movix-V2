@@ -279,30 +279,45 @@ class _TimelineEditorAlgorithms:
         )
         return track
 
-    def reorder_track(self, track_id: EntityId, new_index: int) -> Track:
+    def reorder_track(self, track_id: EntityId, target_ordinal: int) -> Track:
         timeline = self.timeline
         track = timeline.get_track(track_id)
+        kind_indices = [
+            index
+            for index, value in enumerate(timeline.tracks)
+            if value.kind == track.kind
+        ]
+        same_kind_count = len(kind_indices)
         if (
-            isinstance(new_index, bool)
-            or not isinstance(new_index, int)
-            or new_index < 0
-            or new_index >= len(timeline.tracks)
+            isinstance(target_ordinal, bool)
+            or not isinstance(target_ordinal, int)
+            or target_ordinal < 0
+            or target_ordinal >= same_kind_count
         ):
             raise CoreError(
                 ErrorCode.INVALID_TRACK_ORDER,
-                "Track index is outside the valid range",
+                "Track kind ordinal is outside the valid range",
                 entity_id=track.id,
                 details={
-                    "new_index": repr(new_index),
-                    "track_count": len(timeline.tracks),
+                    "target_ordinal": repr(target_ordinal),
+                    "same_kind_count": same_kind_count,
+                    "kind": track.kind.value,
                 },
             )
-        tracks = list(timeline.tracks)
-        old_index = next(
-            index for index, value in enumerate(tracks) if value.id == track.id
+        old_ordinal = next(
+            ordinal
+            for ordinal, index in enumerate(kind_indices)
+            if timeline.tracks[index].id == track.id
         )
-        tracks.pop(old_index)
-        tracks.insert(new_index, track)
+        if old_ordinal == target_ordinal:
+            return track
+
+        kind_tracks = [timeline.tracks[index] for index in kind_indices]
+        kind_tracks.pop(old_ordinal)
+        kind_tracks.insert(target_ordinal, track)
+        tracks = list(timeline.tracks)
+        for index, value in zip(kind_indices, kind_tracks, strict=True):
+            tracks[index] = value
         self._commit_tracks(tracks)
         return track
 

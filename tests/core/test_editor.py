@@ -417,23 +417,98 @@ class TimelineEditingContractTests(TestCase):
 
     def test_reorder_track_changes_only_track_order(self) -> None:
         scenario = make_scenario()
-        scenario.editor.reorder_track(scenario.subtitle_track.id, 0)
+        video_two = scenario.editor.add_track(
+            name="V2",
+            kind=TrackKind.VIDEO,
+            track_id="track-v2",
+        )
+        audio_two = scenario.editor.add_track(
+            name="A2",
+            kind=TrackKind.AUDIO,
+            track_id="track-a2",
+        )
+        subtitle_two = scenario.editor.add_track(
+            name="S2",
+            kind=TrackKind.SUBTITLE,
+            track_id="track-s2",
+        )
+
+        scenario.editor.reorder_track(video_two.id, 0)
         self.assertEqual(
             [track.id for track in scenario.editor.timeline.tracks],
             [
+                video_two.id,
+                scenario.audio_track.id,
                 scenario.subtitle_track.id,
                 scenario.video_track.id,
-                scenario.audio_track.id,
+                audio_two.id,
+                subtitle_two.id,
             ],
         )
+
+        scenario.editor.reorder_track(audio_two.id, 0)
+        scenario.editor.reorder_track(subtitle_two.id, 0)
+        self.assertEqual(
+            [track.id for track in scenario.editor.timeline.tracks],
+            [
+                video_two.id,
+                audio_two.id,
+                subtitle_two.id,
+                scenario.video_track.id,
+                scenario.audio_track.id,
+                scenario.subtitle_track.id,
+            ],
+        )
+
+    def test_reorder_track_same_ordinal_is_a_no_op(self) -> None:
+        scenario = make_scenario()
+        before_timeline = scenario.editor.timeline
+        returned = scenario.editor.reorder_track(scenario.video_track.id, 0)
+
+        self.assertIs(returned, scenario.video_track)
+        self.assertIs(scenario.editor.timeline, before_timeline)
+
+    def test_reorder_track_preserves_other_kind_slots_and_track_fields(self) -> None:
+        scenario = make_scenario()
+        video_two = scenario.editor.add_track(
+            name="V2",
+            kind=TrackKind.VIDEO,
+            track_id="track-v2",
+            metadata={"movix.track": {"role": "secondary"}},
+        )
+        before = scenario.editor.timeline
+        scenario.editor.reorder_track(video_two.id, 0)
+        after = scenario.editor.timeline
+
+        self.assertEqual(
+            [track.id for track in after.tracks],
+            [video_two.id, scenario.audio_track.id, scenario.subtitle_track.id,
+             scenario.video_track.id],
+        )
+        self.assertEqual(
+            tuple(track.id for track in before.tracks if track.kind is not TrackKind.VIDEO),
+            tuple(track.id for track in after.tracks if track.kind is not TrackKind.VIDEO),
+        )
+        reordered = after.get_track(video_two.id)
+        self.assertEqual(reordered.kind, video_two.kind)
+        self.assertEqual(reordered.name, video_two.name)
+        self.assertEqual(reordered.metadata, video_two.metadata)
+        self.assertEqual(reordered.items, video_two.items)
 
     def test_invalid_track_order_is_rejected_atomically(self) -> None:
         scenario = make_scenario()
         before = tuple(track.id for track in scenario.editor.timeline.tracks)
-        with expect_core_error(self, ErrorCode.INVALID_TRACK_ORDER):
-            scenario.editor.reorder_track(scenario.video_track.id, 99)
-        after = tuple(track.id for track in scenario.editor.timeline.tracks)
-        self.assertEqual(after, before)
+        for target_ordinal in (True, -1, 1, 99):
+            with self.subTest(target_ordinal=target_ordinal):
+                with expect_core_error(self, ErrorCode.INVALID_TRACK_ORDER):
+                    scenario.editor.reorder_track(
+                        scenario.video_track.id,
+                        target_ordinal,
+                    )
+                self.assertEqual(
+                    tuple(track.id for track in scenario.editor.timeline.tracks),
+                    before,
+                )
 
     def test_rename_track_preserves_identity_attributes_items_and_order(self) -> None:
         scenario, clip = self._insert_video()

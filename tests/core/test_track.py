@@ -125,18 +125,29 @@ class TrackEditingContractTests(TestCase):
         a1 = editor.add_track(
             track_id="track-a1", name="A1", kind=TrackKind.AUDIO
         )
-        returned = editor.reorder_track(a1.id, 0)
-        self.assertEqual(returned, a1)
-        self.assertEqual([track.id for track in editor.timeline.tracks], [a1.id, v1.id])
+        v2 = editor.add_track(
+            track_id="track-v2", name="V2", kind=TrackKind.VIDEO
+        )
+        a2 = editor.add_track(
+            track_id="track-a2", name="A2", kind=TrackKind.AUDIO
+        )
+        returned = editor.reorder_track(a2.id, 0)
+        self.assertEqual(returned, a2)
+        self.assertEqual(
+            [track.id for track in editor.timeline.tracks],
+            [v1.id, a2.id, v2.id, a1.id],
+        )
+        self.assertEqual(editor.timeline.get_track(v1.id), v1)
+        self.assertEqual(editor.timeline.get_track(a2.id), a2)
 
-    def test_reorder_rejects_invalid_index_atomically(self) -> None:
+    def test_reorder_rejects_invalid_ordinal_atomically(self) -> None:
         editor = make_editor()
         track = editor.add_track(
             track_id="track-v1", name="V1", kind=TrackKind.VIDEO
         )
         before = editor.timeline.tracks
-        for index in (-1, 1, 99):
-            with self.subTest(index=index):
+        for target_ordinal in (True, -1, 1, 99):
+            with self.subTest(target_ordinal=target_ordinal):
                 with expect_core_error(self, ErrorCode.INVALID_TRACK_ORDER):
-                    editor.reorder_track(track.id, index)
+                    editor.reorder_track(track.id, target_ordinal)
                 self.assertEqual(editor.timeline.tracks, before)
