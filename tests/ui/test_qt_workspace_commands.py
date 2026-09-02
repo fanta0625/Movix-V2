@@ -10,8 +10,8 @@ import pytest
 
 pytest.importorskip("PySide6")
 
-from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
-from PySide6.QtGui import QInputMethodEvent, QKeyEvent
+from PySide6.QtCore import QEvent, QPoint, QPointF, QSize, Qt
+from PySide6.QtGui import QInputMethodEvent, QKeyEvent, QKeySequence, QWindow
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
     QApplication,
@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QMenu,
     QScrollArea,
+    QToolButton,
     QWidget,
 )
 
@@ -37,7 +38,13 @@ from movix.app import (
     WorkspaceCommandInvocation,
 )
 from movix.compiler import compile_simple_plan
-from movix.core import FrameRate, ProgramCanvas, ProgramSettings, Time
+from movix.core import (
+    FrameRate,
+    ProgramCanvas,
+    ProgramSettings,
+    Time,
+    create_project_semantic_snapshot,
+)
 from movix.editing import ProjectEditRequest, ProjectEditStatus, ReplaceProgramSettingsEdit
 from movix.ui import MoveClipIntent, TrimClipEndIntent
 from movix.ui.qt import WorkspaceWindow
@@ -47,7 +54,14 @@ from movix.ui.qt._workspace_command_effect_executor import (
 from movix.ui.qt._workspace_command_interaction import (
     _WorkspaceCommandInteraction,
 )
-from movix.app.workspace_commands import _workspace_caught_error_text
+from movix.app.workspace_commands import (
+    CommandReasonCode,
+    _workspace_caught_error_text,
+)
+from movix.ui.qt.product_shell import (
+    _COMMAND_REASON_USER_TEXT,
+    _command_feedback_text,
+)
 from tests.compiler.test_simple_plan import make_plan
 from tests.core.support import project_document_context
 from tests.preflight.expected_media_support import expected_media_baseline
@@ -68,6 +82,20 @@ def _select_timeline_clip(runtime, clip_id: str) -> None:
     )
 
 
+def _icon_pixels(button: QToolButton) -> frozenset[tuple[int, int, int]]:
+    pixmap = button.icon().pixmap(button.iconSize())
+    assert not pixmap.isNull()
+    image = pixmap.toImage()
+    pixels = {
+        (x, y, image.pixelColor(x, y).rgba())
+        for x in range(image.width())
+        for y in range(image.height())
+        if image.pixelColor(x, y).alpha() > 0
+    }
+    assert pixels
+    return frozenset(pixels)
+
+
 def _timeline_card_point(runtime, clip_id: str) -> QPointF:
     envelope = runtime.render_owner.envelope
     projection = runtime.render_owner.projection
@@ -77,8 +105,13 @@ def _timeline_card_point(runtime, clip_id: str) -> QPointF:
         card for card in envelope.snapshot.cards if card.visual_key == visual_key
     )
     scale = envelope.viewport_visual.scale_x
+    visual = envelope.viewport_visual
     return QPointF(
-        float((card.geometry.x + card.geometry.width / 2) * scale),
+        float(
+            visual.framing_inset_x
+            + (card.geometry.x + card.geometry.width / 2) * scale
+            - visual.pixel_scroll_x
+        ),
         float(card.geometry.y + card.geometry.height / 2),
     )
 
@@ -455,9 +488,20 @@ def test_program_settings_dialog_layout_survives_font_growth() -> None:
 
 
 def _begin_exact_drag(window: WorkspaceWindow, runtime, clip_id: str) -> None:
+    _focus_timeline(window, runtime)
     window._publish_timeline_selection(runtime, clip_id)
     window._publish_timeline_drag(runtime, True)
     assert runtime.drag_binding is not None
+
+
+def _focus_timeline(window: WorkspaceWindow, runtime) -> None:
+    app = _app()
+    window.show()
+    window.tab_widget.setCurrentWidget(runtime.page)
+    container = runtime.timeline._container
+    assert container is not None
+    container.setFocus(Qt.FocusReason.OtherFocusReason)
+    app.processEvents()
 
 
 def test_qt_interaction_observer_coalesces_all_related_events_in_one_turn() -> None:
@@ -492,6 +536,28 @@ def test_qt_interaction_observer_coalesces_all_related_events_in_one_turn() -> N
     assert len(deliveries) == 1
 
     app.removeEventFilter(observer)
+    parent.deleteLater()
+    app.processEvents()
+
+
+def test_qt_interaction_observer_coalesces_qquick_window_focus_events() -> None:
+    app = _app()
+    parent = QWidget()
+    native_window = QWindow()
+    deliveries = []
+    observer = _WorkspaceCommandInteraction(
+        parent,
+        lambda: deliveries.append(observer.observe()),
+    )
+
+    observer.eventFilter(native_window, QEvent(QEvent.Type.FocusIn))
+    observer.eventFilter(native_window, QEvent(QEvent.Type.FocusOut))
+    assert deliveries == []
+    app.processEvents()
+    assert len(deliveries) == 1
+
+    app.removeEventFilter(observer)
+    native_window.deleteLater()
     parent.deleteLater()
     app.processEvents()
 
@@ -605,10 +671,369 @@ def test_product_menu_and_shortcut_actions_project_the_same_public_state(
         assert action.property("movixCommandId") == command_id.value
         assert action.isVisible() is state.visible
         assert action.isEnabled() is state.enabled
-        assert action.statusTip() == (
-            "" if state.reason_code is None else state.reason_code.value
-        )
+        feedback = _command_feedback_text(action, state.reason_code)
+        assert action.toolTip() == feedback
+        assert action.statusTip() == feedback
+        for reason_code in CommandReasonCode:
+            assert reason_code.value not in action.toolTip()
+            assert reason_code.value not in action.statusTip()
+        if key.startswith("timeline_"):
+            assert sum(action in menu.actions() for menu in menus) == 0
+            continue
         assert sum(action in menu.actions() for menu in menus) == 1
+    _dispose(window)
+
+
+def test_timeline_viewport_actions_and_local_tools_share_router_effect_path(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app = _app()
+    window = WorkspaceWindow()
+    window.open_project(_compiled_path(tmp_path / "timeline-tools.movix"))
+    app.processEvents()
+
+    runtime = window._current_runtime()
+    assert runtime is not None
+    timeline = runtime.timeline
+    window.show()
+    app.processEvents()
+    assert timeline._container is not None
+    timeline._container.setFocus()
+    app.processEvents()
+
+    actions = tuple(
+        window._actions[key]
+        for key in (
+            "timeline_zoom_out",
+            "timeline_zoom_in",
+            "timeline_fit_sequence",
+            "timeline_fit_selection",
+        )
+    )
+    buttons = runtime.workspace_layout.timeline_tool_buttons
+    assert len(buttons) == 4
+    assert all(isinstance(button, QToolButton) for button in buttons)
+    assert tuple(button.defaultAction() for button in buttons) == actions
+    assert all(
+        button.toolButtonStyle() == Qt.ToolButtonStyle.ToolButtonIconOnly
+        for button in buttons
+    )
+    assert all(
+        button.focusPolicy() == Qt.FocusPolicy.NoFocus for button in buttons
+    )
+    assert all(button.size() == QSize(28, 24) for button in buttons)
+    assert all(button.iconSize() == QSize(18, 18) for button in buttons)
+    icon_pixels = tuple(_icon_pixels(button) for button in buttons)
+    assert len(set(icon_pixels)) == 4
+    assert actions[0].shortcut() == QKeySequence("-")
+    assert actions[1].shortcut() == QKeySequence("+")
+    assert actions[2].shortcut().isEmpty()
+    assert actions[3].shortcut().isEmpty()
+    assert "timeline_zoom_reset" not in window._actions
+    assert not actions[3].isEnabled()
+    assert actions[3].toolTip() == (
+        "Fit Selection - Select at least one Timeline clip first."
+    )
+    assert buttons[3].toolTip() == actions[3].toolTip()
+    assert buttons[3].statusTip() == actions[3].statusTip()
+    _select_timeline_clip(runtime, "clip-v1-001")
+    app.processEvents()
+    assert actions[3].isEnabled()
+
+    calls = []
+    dispatch = window._command_router.dispatch
+
+    def capture(invocation):
+        result = dispatch(invocation)
+        if invocation.command_id in {
+            CommandId.VIEW_TIMELINE_ZOOM_OUT,
+            CommandId.VIEW_TIMELINE_ZOOM_IN,
+            CommandId.VIEW_TIMELINE_FIT_SEQUENCE,
+            CommandId.VIEW_TIMELINE_FIT_SELECTION,
+        }:
+            calls.append((invocation, result))
+        return result
+
+    monkeypatch.setattr(
+        window._command_router,
+        "dispatch",
+        capture,
+    )
+    app.processEvents()
+    calls.clear()
+    for button, action, command_id in zip(
+        buttons[:3],
+        actions[:3],
+        (
+            CommandId.VIEW_TIMELINE_ZOOM_OUT,
+            CommandId.VIEW_TIMELINE_ZOOM_IN,
+            CommandId.VIEW_TIMELINE_FIT_SEQUENCE,
+        ),
+    ):
+        assert action.isEnabled()
+        button.click()
+        app.processEvents()
+        invocation, result = calls[-1]
+        assert invocation.command_id is command_id
+        assert result.status is CommandResultStatus.EFFECT_REQUIRED
+        assert result.shell_effect is not None
+        assert (
+            result.shell_effect.kind
+            is CommandShellEffectKind.APPLY_TIMELINE_VIEWPORT
+        )
+        assert not hasattr(result.shell_effect, "viewport_proposal")
+
+    buttons[3].click()
+    app.processEvents()
+    invocation, result = calls[-1]
+    assert invocation.command_id is CommandId.VIEW_TIMELINE_FIT_SELECTION
+    assert result.status is CommandResultStatus.EFFECT_REQUIRED
+    assert result.shell_effect is not None
+    assert not hasattr(result.shell_effect, "viewport_proposal")
+    assert timeline._accepted_render_envelope is not None
+    _dispose(window)
+
+
+def test_timeline_local_tools_use_exhaustive_typed_feedback_without_effect(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app = _app()
+    assert set(_COMMAND_REASON_USER_TEXT) == set(CommandReasonCode)
+    for reason_code, text in _COMMAND_REASON_USER_TEXT.items():
+        assert reason_code.value not in text
+        assert "_" not in text
+
+    window = WorkspaceWindow()
+    window.open_project(_compiled_path(tmp_path / "typed-feedback.movix"))
+    window.show()
+    app.processEvents()
+    runtime = window._current_runtime()
+    assert runtime is not None
+    timeline = runtime.timeline
+    buttons = runtime.workspace_layout.timeline_tool_buttons
+    actions = tuple(
+        window._actions[key]
+        for key in (
+            "timeline_zoom_out",
+            "timeline_zoom_in",
+            "timeline_fit_sequence",
+            "timeline_fit_selection",
+        )
+    )
+
+    window.tab_widget.setFocus()
+    app.processEvents()
+    focus_widget = app.focusWidget()
+    assert focus_widget is not None
+    assert focus_widget is not timeline._container
+    snapshot = window._command_router.snapshot()
+    action_keys = (
+        "timeline_zoom_out",
+        "timeline_zoom_in",
+        "timeline_fit_sequence",
+        "timeline_fit_selection",
+    )
+    for key, action, button in zip(action_keys, actions, buttons):
+        state = snapshot.state_for(window._action_commands[key])
+        assert state.reason_code is CommandReasonCode.FOCUS_OUTSIDE_SCOPE
+        feedback = _command_feedback_text(action, state.reason_code)
+        assert feedback == f"{action.text()} - Focus the Timeline first."
+        assert action.toolTip() == feedback
+        assert action.statusTip() == feedback
+        assert feedback == button.toolTip()
+        assert feedback == button.statusTip()
+        for reason_code in CommandReasonCode:
+            assert reason_code.value not in action.toolTip()
+            assert reason_code.value not in action.statusTip()
+    before_workspace = window._workspace.observe()
+    before_snapshot = window._command_router.snapshot()
+    before_envelope = timeline._accepted_render_envelope
+    before_high_water = timeline.navigation_tail_high_water
+    dispatch_calls = []
+    dispatch = window._command_router.dispatch
+
+    def capture(invocation):
+        dispatch_calls.append(invocation)
+        return dispatch(invocation)
+
+    monkeypatch.setattr(window._command_router, "dispatch", capture)
+    QTest.mouseMove(buttons[1], QPoint(5, 5))
+    app.processEvents()
+    assert app.focusWidget() is focus_widget
+    assert window._workspace.observe() == before_workspace
+    assert window._command_router.snapshot() == before_snapshot
+    assert timeline._accepted_render_envelope is before_envelope
+    assert timeline.navigation_tail_high_water == before_high_water
+    buttons[1].click()
+    app.processEvents()
+    assert not dispatch_calls
+    assert app.focusWidget() is focus_widget
+    assert window._workspace.observe() == before_workspace
+    assert timeline._accepted_render_envelope is before_envelope
+    assert timeline.navigation_tail_high_water == before_high_water
+
+    timeline._container.setFocus()
+    app.processEvents()
+    snapshot = window._command_router.snapshot()
+    fit_selection = actions[3]
+    fit_selection_state = snapshot.state_for(
+        window._action_commands["timeline_fit_selection"]
+    )
+    assert fit_selection_state.reason_code is CommandReasonCode.NO_SELECTION
+    assert fit_selection.toolTip() == (
+        "Fit Selection - Select at least one Timeline clip first."
+    )
+    assert buttons[3].toolTip() == fit_selection.toolTip()
+    assert buttons[3].statusTip() == fit_selection.statusTip()
+    buttons[3].click()
+    app.processEvents()
+    assert not dispatch_calls
+    assert app.focusWidget() is timeline._container
+    assert window._workspace.observe() == before_workspace
+    assert timeline._accepted_render_envelope is before_envelope
+    assert timeline.navigation_tail_high_water == before_high_water
+    _dispose(window)
+
+
+def test_real_qquick_clip_click_refreshes_timeline_tools_without_toolbar_focus(
+    tmp_path: Path,
+) -> None:
+    app = _app()
+    window = WorkspaceWindow()
+    window.open_project(_compiled_path(tmp_path / "timeline-clip-focus.movix"))
+    window.show()
+    app.processEvents()
+
+    runtime = window._current_runtime()
+    assert runtime is not None
+    timeline = runtime.timeline
+    container = timeline._container
+    assert container is not None
+    action_keys = (
+        "timeline_zoom_out",
+        "timeline_zoom_in",
+        "timeline_fit_sequence",
+        "timeline_fit_selection",
+    )
+    actions = tuple(window._actions[key] for key in action_keys)
+    buttons = runtime.workspace_layout.timeline_tool_buttons
+    session = window.workspace.get_project_session(
+        tab_id=runtime.tab_id,
+        session_id=runtime.session_id,
+    )
+    before = session.observe()
+    assert before.project is not None
+    before_project = create_project_semantic_snapshot(before.project)
+    before_history = before.editing.history
+    before_project_revision = before.state.project_revision
+    before_dirty = before.state.is_dirty
+
+    def settle_events() -> None:
+        for _ in range(3):
+            app.processEvents()
+            QTest.qWait(0)
+
+    window.tab_widget.setFocus()
+    app.processEvents()
+    assert window._interaction_observer.observe()[0] is not FocusScope.TIMELINE
+
+    clip_point = _timeline_card_point(runtime, "clip-v1-001")
+    QTest.mouseClick(
+        container,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+        QPoint(round(clip_point.x()), round(clip_point.y())),
+    )
+    settle_events()
+
+    assert window._interaction_observer.observe()[0] is FocusScope.TIMELINE
+    target = window._command_router.snapshot().current_target
+    assert target is not None
+    assert target.focus_scope is FocusScope.TIMELINE
+    assert all(action.isEnabled() for action in actions)
+    assert all(
+        window._command_router.snapshot()
+        .state_for(window._action_commands[key])
+        .enabled
+        for key in action_keys
+    )
+    assert all(button.isEnabled() for button in buttons)
+    assert timeline.selected_clip_id == "clip-v1-001"
+
+    envelope = timeline._accepted_render_envelope
+    assert envelope is not None
+    blank_point = next(
+        (
+            QPoint(x, y)
+            for y in (
+                container.height() // 2,
+                container.height() - 10,
+                10,
+            )
+            for x in (container.width() // 2, 10)
+            if container.rect().contains(QPoint(x, y))
+            and timeline._hit_test_at(QPointF(x, y), envelope) is None
+        ),
+        None,
+    )
+    assert blank_point is not None
+    QTest.mouseMove(container, blank_point)
+    QTest.mouseClick(
+        container,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+        blank_point,
+    )
+    settle_events()
+
+    snapshot = window._command_router.snapshot()
+    fit_selection = actions[3]
+    assert window._interaction_observer.observe()[0] is FocusScope.TIMELINE
+    assert all(action.isEnabled() for action in actions[:3])
+    assert not fit_selection.isEnabled()
+    assert (
+        snapshot.state_for(
+            window._action_commands["timeline_fit_selection"]
+        ).reason_code
+        is CommandReasonCode.NO_SELECTION
+    )
+    assert timeline.selected_clip_id is None
+    assert all(button.isEnabled() for button in buttons[:3])
+    assert not buttons[3].isEnabled()
+
+    text_input = runtime.program_settings_panel.fields.width
+    text_input.setFocus(Qt.FocusReason.OtherFocusReason)
+    settle_events()
+    assert window._interaction_observer.observe()[0] is FocusScope.TEXT_INPUT
+    assert not any(action.isEnabled() for action in actions)
+    assert not any(button.isEnabled() for button in buttons)
+
+    QTest.mouseMove(buttons[1], QPoint(5, 5))
+    settle_events()
+    assert not any(action.isEnabled() for action in actions)
+    assert not any(button.isEnabled() for button in buttons)
+
+    window.tab_widget.setFocus()
+    settle_events()
+    assert window._interaction_observer.observe()[0] is not FocusScope.TIMELINE
+    assert not any(action.isEnabled() for action in actions)
+    assert not any(button.isEnabled() for button in buttons)
+
+    container.setFocus(Qt.FocusReason.OtherFocusReason)
+    settle_events()
+    assert window._interaction_observer.observe()[0] is FocusScope.TIMELINE
+    assert all(action.isEnabled() for action in actions[:3])
+    assert not actions[3].isEnabled()
+    assert all(button.isEnabled() for button in buttons[:3])
+    assert not buttons[3].isEnabled()
+    after = session.observe()
+    assert after.project is not None
+    assert create_project_semantic_snapshot(after.project) == before_project
+    assert after.editing.history == before_history
+    assert after.state.project_revision == before_project_revision
+    assert after.state.is_dirty is before_dirty
     _dispose(window)
 
 
@@ -864,6 +1289,11 @@ def test_split_local_request_uses_frame_aligned_playhead_and_exact_origin(
     window = WorkspaceWindow()
     window.open_project(_compiled_path(tmp_path / "split.movix"))
     runtime = window._current_runtime()
+    window.show()
+    _app().processEvents()
+    assert runtime.timeline._container is not None
+    runtime.timeline._container.setFocus()
+    _app().processEvents()
     _select_timeline_clip(runtime, "clip-v1-001")
     result = window._dispatch_timeline_command(
         runtime,
@@ -1133,6 +1563,7 @@ def test_visual_drag_switch_to_b_cancels_old_release_and_refreshes_neither_view(
     window.tab_widget.setCurrentWidget(runtime_a.page)
     app.processEvents()
     adapter = runtime_a.timeline
+    _focus_timeline(window, runtime_a)
     point = _timeline_card_point(runtime_a, "clip-v1-001")
     assert adapter.handle_mouse_press(point)
     assert adapter.has_active_drag
@@ -1168,6 +1599,7 @@ def test_visual_drag_modal_or_ime_observation_cancels_before_release(
     window.open_project(_compiled_path(tmp_path / f"drag-{observed[1]}-{observed[2]}.movix"))
     runtime = window._current_runtime()
     adapter = runtime.timeline
+    _focus_timeline(window, runtime)
     point = _timeline_card_point(runtime, "clip-v1-001")
     assert adapter.handle_mouse_press(point)
     assert runtime.drag_binding is not None
@@ -1190,6 +1622,7 @@ def test_visual_drag_selection_change_cancels_without_edit_owner_call(
     window.open_project(_compiled_path(tmp_path / "drag-selection.movix"))
     runtime = window._current_runtime()
     adapter = runtime.timeline
+    _focus_timeline(window, runtime)
     point = _timeline_card_point(runtime, "clip-v1-001")
     assert adapter.handle_mouse_press(point)
     assert runtime.drag_binding is not None
@@ -1211,6 +1644,7 @@ def test_visual_drag_project_revision_publication_cancels_before_old_release(
     window.open_project(_compiled_path(tmp_path / "drag-project-stale.movix"))
     runtime = window._current_runtime()
     adapter = runtime.timeline
+    _focus_timeline(window, runtime)
     point = _timeline_card_point(runtime, "clip-v1-001")
     assert adapter.handle_mouse_press(point)
     assert runtime.drag_binding is not None

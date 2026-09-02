@@ -2,14 +2,14 @@
 
 ## 1. 文档状态与范围
 
-- `008F = VERIFIED`、`008FR1 = VERIFIED`、`008FR2 = VERIFIED`、`008G = VERIFIED`，且`008G3 = VERIFIED`（2026-08-27）：008F整屏复审、累计自动门及当前正式Windows累计GUI清单均已通过。用户确认发布清单全部通过；未登记截图、重复次数、实际DPI或逐尺寸日志。该记录已纳入本次累计集成收口；真实filmstrip/waveform、无障碍、完整Timeline Product及Qt Quick正式cutover仍为`DEFERRED`。
+- `008F = VERIFIED`、`008FR1 = VERIFIED`、`008FR2 = VERIFIED`、`008G = VERIFIED`，且`008G3 = VERIFIED`（2026-08-27）：008F整屏复审、累计自动门及当时正式Windows累计GUI清单均已通过。用户确认发布清单全部通过；未登记截图、重复次数、实际DPI或逐尺寸日志。该记录形成时真实filmstrip/waveform、无障碍、完整Timeline Product及Qt Quick正式cutover仍为`DEFERRED`；该记录已纳入本次累计集成收口，当前 C4状态见§8.2。
 
-- 状态：**Accepted（设计收口；不代表正式 Timeline 实现或 Product 验收）**。
+- 状态：**Accepted（设计收口）；`IMPL-QTQUICK-TIMELINE-SINGLE-RENDERER-C4 = VERIFIED`（006D当前实现与证据收口）**。这不代表完整 Timeline Product、完整 Diagnostics、真实 media performance 或发布完成。
 - 决策门：`INTEGRATE-TIMELINE-QTQUICK-GOAL-001 / QTQUICK_DECISION`。
 - 日期：2026-08-21；embedding 与 consumer-ready 设计门于 2026-08-28 接受。
 - 本文是 Desktop UI Foundation 的受限 Timeline 渲染叶子补充；[ADR-0007](../adr/0007-widgets-shell-qt-quick-timeline-renderer.md) 记录长期选择、候选与替换条件。
 - 当前正式 Product、Timeline editing、Audio/Preview/Export、Commands/Accessibility 与 Performance Contract 仍是行为真相。它们不因本文选择 Qt Quick 而改变技术中立性。
-- `REVIEW-DESIGN-QTQUICK-TIMELINE-CUTOVER-READINESS-009B = Accepted`（2026-08-28）：正式接受唯一 embedding 目标、consumer-ready contract、当前用户结果保留矩阵、cutover 后延期范围及 QGraphics/API/test/composition 原子删除 manifest。本接受只授权后续 consumer-ready 任务规划；当前没有 Qt Quick production consumer，尚未 consumer-ready、未 cutover，也未证明 Qt Quick 与当前正式 QGraphics Timeline 的产品结果等价。本门不发布实现任务，不修改 Product、公开 API、代码、测试或 artifact。
+- `REVIEW-DESIGN-QTQUICK-TIMELINE-CUTOVER-READINESS-009B = Accepted`（2026-08-28）：正式接受唯一 embedding 目标、consumer-ready contract、当前用户结果保留矩阵、cutover 后延期范围及 QGraphics/API/test/composition 原子删除 manifest。本接受只授权后续 consumer-ready 任务规划；在009B形成时没有 Qt Quick production consumer，尚未 consumer-ready、未 cutover，也未证明 Qt Quick 与当时正式 QGraphics Timeline 的产品结果等价。本门不发布实现任务，不修改 Product、公开 API、代码、测试或 artifact。
 - `REVIEW-DESIGN-TIMELINE-RESOURCE-STATE-005B = Accepted`：**正式设计接受**。本接受仍只收口 Timeline-specific media observation consumer 的唯一 owner、scope、隐私和状态矩阵；当前 `005C` 私有 consumer 实现已按本文 §5.3 原子接线并通过自动验证，本次正式`movix`累计人工矩阵也已由用户确认通过，但这不构成新的 Accepted 决定或完整 Timeline Product 完成。真实filmstrip/waveform、无障碍和其他完整Timeline Product能力继续为 **DEFERRED**。
 - `REVIEW-DESIGN-DESKTOP-ACCESSIBILITY-DEFERRAL-006N = Accepted`：正式将本文与006L中的keyboard-only、keyboard focus/trim、accessible action/text/adapter、非颜色合规、High Contrast、无障碍DPI/字体及NVDA/Narrator实现和验收标记为`DEFERRED`。普通pointer、hit、visual projection、现有命令/快捷键、文本/IME、当前标签隔离和已有Qt属性不变。
 - `REVIEW-DESIGN-TIMELINE-LINKED-AV-SINGLE-CARD-REOPEN-006S = Accepted`（2026-08-25）：复验006R并正式接受linked A/V单lane、单card projection；旧双member可见、分轨hit、跨轨frame、direct Video/Audio primary及non-adjacent替代cue不再是当前renderer Contract。
@@ -20,7 +20,7 @@
 - `CLOSEOUT-DESKTOP-WORKSPACE-CHROME-VISUALS-008D2 = VERIFIED`：008D只完成共享 Chrome、Project tabs 与 StatusBar 的既有视觉投影；四文件实现闭集、自动证据及正式`movix` Windows当前固定Dark runtime人工证据由 Desktop UI Foundation 第20.12.3节拥有。本登记不关闭正式 Timeline GUI矩阵或完整Product边界。
 - `FOUNDATION-TIMELINE-DRAG-OVERLAY-004A` 的正式 `movix` 人工验收已由用户确认通过（**VERIFIED**）；该证据已纳入本次累计集成收口，不改变跨轨、lock、真实媒体与完整Product的延期边界。
 
-本文的 005B 登记只关闭渲染路线与 owner 边界；当前 005C 实现是私有 QGraphics Timeline consumer，不修改 Project/schema/history/public API、selection/command owner 或正式 `movix` composition，不建立双 renderer，也不把当前实现写成 Product 完成。
+本文的 005B 登记只关闭渲染路线与 owner 边界；005B形成时的 005C 实现是私有 QGraphics Timeline consumer，不修改 Project/schema/history/public API、selection/command owner 或正式 `movix` composition，不建立双 renderer，也不把当时实现写成 Product 完成。当前 C4 路线见 §8.2。
 
 ## 2. Product 锚点与非目标
 
@@ -35,7 +35,7 @@ Product 当前只提供可观察结果：Timeline visual projection、linked/unl
 
 非目标：
 
-- 当前阶段不实现 Timeline renderer、filmstrip、waveform、decoder、cache、media I/O 或正式入口接线；private spike 的彩色块和采样线只是固定纯投影，不是媒体性能证据。
+- 009B设计形成阶段不实现 Timeline renderer、filmstrip、waveform、decoder、cache、media I/O 或正式入口接线；private spike 的彩色块和采样线只是固定纯投影，不是媒体性能证据。当前 C4实现不改变后续媒体能力的延期边界。
 - 不把 Core/Program/Project/history/selection/viewport/command 的任何对象、状态或 owner 复制到 QML/QSG。
 - 不承诺固定 OpenGL、移动平台、LoongArch 或国产 OS；Windows 是当前 Desktop 真实验证主门，其他平台由未来平台门决定。
 
@@ -43,7 +43,7 @@ Product 当前只提供可观察结果：Timeline visual projection、linked/unl
 
 ### 3.1 固定路线
 
-用户已选择：**Qt Widgets 壳 + Qt Quick Timeline 叶子 renderer**。壳仍是当前 `movix.ui.qt` composition；Qt Quick 只能作为单一 Timeline 专用绘制叶子。该选择尚未接入正式 Timeline，也不产生第二生产渲染路线。
+用户已选择：**Qt Widgets 壳 + Qt Quick Timeline 叶子 renderer**。壳仍是当前 `movix.ui.qt` composition；Qt Quick 只能作为单一 Timeline 专用绘制叶子。该选择在形成时尚未接入正式 Timeline，也不产生第二生产渲染路线；006D已登记其当前唯一 production route。
 
 Qt Quick 使用 Qt 的 RHI/scenegraph 抽象。实际 backend 必须从真实 Windows 运行时记录；设计不绑定 OpenGL，也不把某个 backend、GPU 或驱动写成公共承诺。
 
@@ -51,12 +51,12 @@ Qt Quick 使用 Qt 的 RHI/scenegraph 抽象。实际 backend 必须从真实 Wi
 
 | 候选 | 选择理由 | 主要风险 | 本门结论 |
 | --- | --- | --- | --- |
-| 现有 Qt `QGraphicsView` Timeline | 当前正式产品事实，owner 边界成熟 | 不能回答 Qt Quick 叶子在真实窗口、DPI、RHI 和冻结时间上的路线问题 | 保留为历史/当前事实；本 Goal 不新增 fallback，也不与 Qt Quick 双跑 |
+| 现有 Qt `QGraphicsView` Timeline | 009B形成时的正式产品事实，owner 边界成熟 | 不能回答 Qt Quick 叶子在真实窗口、DPI、RHI 和冻结时间上的路线问题 | 作为历史事实保留；本 Goal 不新增 fallback，也不与 Qt Quick 双跑 |
 | `QQuickWidget` | 直接嵌入 Widgets，壳的布局与生命周期接线较直观 | scenegraph 与 QWidget 渲染/resize/focus 交互、资源释放和冻结行为需实测 | 已完成 comparator；拒绝作为 production embedding、fallback、feature flag 或第二路径 |
-| `QQuickView` + `QWidget.createWindowContainer()` | 原生 `QQuickWindow` 边界清晰，可观察真实 window/RHI 行为；最新同终点 spike 的 p50、p95 与 longest freeze 更低 | native child window、focus、DPI、resize、teardown 和容器布局更复杂；历史 D3D11 黑屏与较高 resize 样本仍是实施验证风险 | `009B = Accepted` 的唯一正式 embedding 设计目标；未实现、未 consumer-ready、未 cutover、未证明产品等价 |
+| `QQuickView` + `QWidget.createWindowContainer()` | 原生 `QQuickWindow` 边界清晰，可观察真实 window/RHI 行为；历史同终点 spike 的 p50、p95 与 longest freeze 更低 | native child window、focus、DPI、resize、teardown 和容器布局更复杂；历史 D3D11 黑屏与较高 resize 样本仍是实施验证风险 | `009B = Accepted` 的唯一正式 embedding 设计目标；006D当前已完成单 renderer 原子切换并收口为`VERIFIED` |
 | Qt Quick 全壳/QML application | 可统一 QML 页面 | 违反 Widgets 壳、composition 与 owner 约束，扩大 QML 真相面 | 拒绝 |
 
-Spike 同时测量两个 Qt Quick embedding 候选，但这不是产品双 renderer。`009B` 基于两个候选共享相同 scenegraph synchronization/frame completion 终点、截图与 release 均通过的既有 artifact，选择 `QQuickView + QWidget.createWindowContainer()` 为唯一 Accepted embedding 设计目标。该选择同时服从更清晰的 native `QQuickWindow` 生命周期边界；它不把历史 D3D11 黑屏或 native container 的 focus/DPI/resize/teardown 风险改写为已解决，也不把 spike 写成真实 Timeline 产品证据。`QQuickWidget` 到此只保留 comparator 历史，不得成为 fallback、feature flag 或第二生产路径。正式产品仍须在单一原子 cutover 中删除旧 QGraphics 路线；Widgets 壳保持不变。
+Spike形成时同时测量两个 Qt Quick embedding 候选，但这不是产品双 renderer。`009B` 基于两个候选共享相同 scenegraph synchronization/frame completion 终点、截图与 release 均通过的既有 artifact，选择 `QQuickView + QWidget.createWindowContainer()` 为唯一 Accepted embedding 设计目标。该选择同时服从更清晰的 native `QQuickWindow` 生命周期边界；它不把历史 D3D11 黑屏或 native container 的 focus/DPI/resize/teardown 风险改写为已解决，也不把 spike 写成真实 Timeline 产品证据。`QQuickWidget` 到此只保留 comparator 历史，不得成为 fallback、feature flag 或第二生产路径。009B形成时正式产品仍须在单一原子 cutover 中删除旧 QGraphics 路线；当前 C4已完成该删除，Widgets 壳保持不变。
 
 ## 4. Owner 与依赖边界
 
@@ -249,7 +249,7 @@ source、collision、stale、history或hard-stop真相。trim只消费既有priv
 `TimelineScene`内原子替换旧双可见路线，并只在既有private `workspace_timeline_drag` result与Qt composition中保留、
 转发最终owner的typed rejection code到单卡瞬态反馈，当前状态为`VERIFIED`。当前StatusBar message可以继续作为
 等价辅助反馈，但不得替代卡面反馈，也不得解析message反推原因；无需改变Core/editing语义、Project schema或公共API。
-真实filmstrip/waveform/decoder/cache、keyboard/accessibility及Qt Quick cutover继续`DEFERRED`。
+006S/006S1形成时，真实filmstrip/waveform/decoder/cache、keyboard/accessibility及Qt Quick cutover继续`DEFERRED`；当前 C4状态见§8.2。
 `IMPL-TIMELINE-LINKED-AV-REFERENCE-CARD-VISUALS-008B`现为`VERIFIED`，只接入008A视觉到当前诚实placeholder；
 当前正式`movix` GUI范围已由`008G3 = VERIFIED`覆盖。主界面参考视觉设计`008C`现为`Accepted`，其中Timeline外围视觉已由
 `008F`、`008FR1`与`008FR2`完成并由`008G`累计自动门收口；008D实现与Windows验证为`VERIFIED`，`008E`、`008E1`与
@@ -323,13 +323,13 @@ source或stale拒绝仍由既有owner决定，并在整张card上显示typed拒�
 
 008C在本文只拥有Timeline渲染侧的视觉边界，已由`REVIEW-DESIGN-DESKTOP-WORKSPACE-REFERENCE-VISUALS-008C1 = Accepted`正式接受；
 `REPAIR-DESIGN-DESKTOP-WORKSPACE-VISUAL-FREEDOM-008C2 = Accepted`重开其presentation自由度。直接承接`NAV-003`、`WS-001`、`VIS-002`与`VIS-003`；
-它不新增 Timeline requirement、renderer、Project/schema、公共API或编辑owner。当前真实组件与008F已完成
+它不新增 Timeline requirement、renderer、Project/schema、公共API或编辑owner。008C/008F形成时的真实组件与已完成
 范围如下：
 
 | 参考区域 | 当前真实 Qt 组件 | 008F已完成的视觉范围 |
 | --- | --- | --- |
-| Timeline 外围 | `_WorkspaceLayout.timeline_panel`、`TimelineView`、`TimelineScene` | 标题带、真实工具、标尺、轨头、网格、surface hierarchy、分隔与framing可以作为整屏编辑工作面共同调整。 |
-| Clip 内容 | `TimelineScene` 当前单卡 projection | 可以调整private painting/style、排版与semantic颜色以融入整屏；必须保持008B的单卡构图、整卡filmstrip/下缘waveform、14 logical-px hit lane、居中`4 x 30` grip、placeholder诚实性与状态矩阵。 |
+| Timeline 外围 | 008C/008F形成时的 `_WorkspaceLayout.timeline_panel`、`TimelineView`、`TimelineScene`；当前由单一 Qt Quick adapter/container 承载 | 标题带、真实工具、标尺、轨头、网格、surface hierarchy、分隔与framing可以作为整屏编辑工作面共同调整。 |
+| Clip 内容 | 008C/008F形成时的 `TimelineScene` 单卡 projection；当前由 Qt Quick leaf 消费同一 projection | 可以调整private painting/style、排版与semantic颜色以融入整屏；必须保持008B的单卡构图、整卡filmstrip/下缘waveform、14 logical-px hit lane、居中`4 x 30` grip、placeholder诚实性与状态矩阵。 |
 | 参考稿媒体/波形 | 当前不存在对应真实 media artifact 的 Workspace pane | 不新增静态/随机媒体、waveform、Source Monitor、Media 面板或第二 resource feed。 |
 | 参考稿 AI/工具按钮 | 当前 Timeline 无对应 workflow | 不新增 AI 聊天、消息、输入、在线状态、快捷操作、未实现工具按钮或第二 global toolbar。 |
 
@@ -352,7 +352,7 @@ dirty/revision语义时才标记`CONFLICT`并停止。当前正式Timeline GUI�
 
 ### 5.6 Qt Quick consumer-ready 设计合同（`009B = Accepted`）
 
-`009B` 关闭的是后续 consumer-ready 任务的设计输入，不是 consumer-ready 实现、原子 cutover 或 Product 验收。当前生产代码不存在 Qt Quick Timeline consumer；当前正式 `movix` 仍使用 QGraphics Timeline。只有下列合同、保留矩阵、延期范围和删除 manifest 在后续任务中被逐项实现与验证后，战略门才可另行评估是否授权 cutover。
+`009B` 关闭的是后续 consumer-ready 任务的设计输入，不是 consumer-ready 实现、原子 cutover 或 Product 验收；在009B形成时生产代码不存在 Qt Quick Timeline consumer，正式 `movix` 使用 QGraphics Timeline。下列合同、保留矩阵、延期范围和删除 manifest构成当时的实施约束；006D已登记当前唯一 production route和原子切换结果。
 
 #### 5.6.1 输入、输出与 owner
 
@@ -372,14 +372,14 @@ Esc、tab switch、modal/IME 阻断、stale、renderer revoke、tab close 和 wi
 
 | 用户结果 | cutover 后必须保持的结果 | 当前/未来证据边界 |
 | --- | --- | --- |
-| linked A/V 构图 | 一张 Video-lane composite card；Video 是 primary，Audio 是 companion；每个底层 Clip 仍有独立 `V`/`A` resource visual | 当前 QGraphics 代码、测试与正式 GUI 结果为 `VERIFIED`；Qt Quick 等价性尚未证明 |
-| edge 与接缝 | 14 logical-px 全卡高 edge lane、居中 `4 x 30` logical-px grip；相邻 Clip 接缝按进入侧消歧，press 后冻结目标 | 当前 QGraphics 结果为 `VERIFIED`；Qt Quick 必须在正式 consumer oracle 与真实窗口复验 |
-| selection 与编辑 | 整卡 selection；move/trim 继续使用既有 Python hard-stop/collision bounds；QML 不拥有 selection 或合法性 | 当前 owner 与 QGraphics 结果为 `VERIFIED`；Qt Quick pointer/坐标等价性是实施门 |
-| 取消与撤销 | Esc、tab switch、tab/window close、stale、revoke 均取消 overlay/capture/binding，不产生 mutation | 当前 QGraphics 结果为 `VERIFIED`；Qt Quick lifecycle/release 是实施门 |
+| linked A/V 构图 | 一张 Video-lane composite card；Video 是 primary，Audio 是 companion；每个底层 Clip 仍有独立 `V`/`A` resource visual | 009B形成时的 QGraphics 代码、测试与正式 GUI 结果为 `VERIFIED`；006D当前 Qt Quick 路线沿用该结果 |
+| edge 与接缝 | 14 logical-px 全卡高 edge lane、居中 `4 x 30` logical-px grip；相邻 Clip 接缝按进入侧消歧，press 后冻结目标 | 009B形成时的 QGraphics 结果为 `VERIFIED`；006D当前正式路线已完成对应切换 |
+| selection 与编辑 | 整卡 selection；move/trim 继续使用既有 Python hard-stop/collision bounds；QML 不拥有 selection 或合法性 | 既有 owner 结果在009B形成时为`VERIFIED`；当前 adapter仍只交付既有 proposal |
+| 取消与撤销 | Esc、tab switch、tab/window close、stale、revoke 均取消 overlay/capture/binding，不产生 mutation | 既有 QGraphics 结果在009B形成时为`VERIFIED`；006D当前路线已完成 lifecycle/release接线 |
 | 一次性提交 | 合法且非 no-op 的一次 pointer release 恰好产生一次 edit、一个 history entry、一次 revision 推进并按既有 owner 设置 dirty；拒绝、取消或 no-op 均零推进 | app/editing/Router/drag owner oracle 保留；Qt Quick adapter 需证明不重复 delivery |
 | viewport 与资源 | zoom/scroll/viewport 继续 per-tab、current-tab gated；资源 placeholder/typed rejection 继续由 accepted envelope 驱动 | projection/resource observation/stale oracle 保留；Qt Quick leaf 需证明只消费 opaque visual state |
 
-上述 `VERIFIED` 仅描述当前正式 QGraphics 实现和既有 owner 证据。`009B = Accepted` 不把任何一项 Qt Quick 结果写成 `VERIFIED`，也不关闭正式 `movix` GUI、DPI/focus/resize/release、Project save/reopen、Preview/Export 隔离或性能门。
+上述 `VERIFIED` 在009B形成时仅描述正式 QGraphics 实现和既有 owner 证据。006D已在约定 GUI范围和生产 RHI evidence内完成 Qt Quick 单 renderer 原子切换；该状态不关闭完整正式 `movix` GUI、Project save/reopen、Preview/Export 隔离、完整 Diagnostics 或真实 media performance。
 
 #### 5.6.4 cutover 后仍为 `DEFERRED`
 
@@ -398,6 +398,20 @@ cutover 必须是一个破坏性原子批，至少同时完成下列删除和替
 
 原子批禁止 QGraphics fallback、`QQuickWidget` fallback、双 renderer、双 owner、双跑、feature flag、compatibility alias、第二 media feed 或 renderer 间状态同步。若其中任一项需要保留，cutover 不得开始。
 
+#### 5.6.6 `DOC-QTQUICK-TIMELINE-TWO-AXIS-SCROLLBARS-C4-003A` 双轴 scrollbar、标尺与稳定 gutter（`DECIDED`）
+
+本节形成时把 Timeline Product §7.2 revision `3` 的 viewport 决定落为下一实施批的 Architecture 边界；Product 仍是 viewport 参数与用户可观察语义的唯一 owner，Workspace Contract §27.7.3 负责 current-tab、focus 与生命周期契约。本节形成时不把当时 C4 frontier 的实现接线写成 `VERIFIED`，也不改变 `009B`/`010B` 的历史接受状态；当前 C4 状态见 §8.2。
+
+- 唯一路径：每个 ready tab 由同一个私有 adapter 持有一对 Widgets `QScrollBar`（水平、垂直）以及一个 `QQuickView + QWidget.createWindowContainer()`。bar 的 widget geometry、输入和生命周期属于 adapter；QML leaf 只消费最终 immutable visual geometry 并绘制。QML 不导入 Controls、不手绘 scrollbar、不拥有范围、整数位置、可见性或启用状态。
+- 唯一范围来源：水平 bar 的 scene extent 由当前 tab 的 navigation tail high-water 提供；垂直 bar 的 scene extent 由同一 immutable envelope 的 `snapshot.content_height` 提供。adapter 不从 linked Audio companion 推导第二轨道或高度；Audio 仍只是 composite card 的 companion visual。
+- 稳定可见集合：adapter 先使用真实 Widgets bar 的实际 gutter/geometry 求解水平与垂直 overflow 的稳定可见 bar 集合，再从该集合得到最终 inner W/H。无 overflow 时对应 bar 必须同时 hidden、disabled，并贡献零 gutter；无 envelope、acceptance revoke、stale、关闭或 renderer failure 也必须在同一轮完成 hidden、disabled 与 gutter 移除。
+- proposal 去振荡：只有稳定可见集合和最终 inner W/H 确定后才能生成 viewport proposal。以 `(acceptance, viewport revision, final inner size, visible bar set)` 为去重键，每个组合最多排队一次异步 proposal；acceptance、revision、inner-size 或可见集合变化会丢弃旧 token，不得用补偿 proposal 修正 gutter 振荡。
+- 几何分层：Fit、resize、zoom 和 navigation tail extension 都在最终 inner W/H 上重算，并保留既有两侧 `32 logical px` framing inset。ruler 的纵向位置固定在 inner viewport 顶部，时间轴横向 offset 仍作用于 ruler；轨道、card、tick 位于 ruler 下方的 body layer，只在 body clip 内按垂直 offset 滚动。
+- 输入与接受：普通 wheel 同时保留横向/纵向 navigation；Shift 在没有原生横向 delta 时把纵向 delta 映射为横向，原生横向 delta 始终走横向；Ctrl/Meta wheel 与 pinch 走连续时间密度 zoom；thumb drag 使用单调、端点精确的私有整数到 offset 映射；track click 只执行朝点击方向的一次 page-step。整数 slider value 不是 viewport 真相，bar action 必须在同一事件处理内通过 exact current-tab acceptance 后才保持新值，失败或 revoke 立即恢复最后 accepted value，不创建延迟纠正路径。
+- 焦点与边界：scrollbar pointer press 先把焦点纳入 Timeline focus scope，不能产生 `FOCUS_OUTSIDE_SCOPE`；keyboard-only 与 accessibility 路径继续 `DEFERRED`。本路线不新增公开接口、Project/schema、history、dirty、selection、playhead、第二 renderer、第二 owner、第二 media feed 或 fallback。
+
+该登记形成时的下一实现批最小允许文件为 `src/movix/ui/qt/_timeline_quick_adapter.py`、`src/movix/ui/qt/resources/timeline/timeline_leaf.qml` 与对应的 `tests/ui/test_qt_timeline_quick_adapter.py`、`tests/ui/test_qt_workspace_presentation.py`。只有在补充 immutable `content_height` 纯 projection 契约测试确有必要时，才允许触及 `tests/ui/test_timeline_render_projection.py`；不得因此修改 projection 公共面。`product_shell.py`、`_workspace_layout.py`、QSS、API Map、ADR、Project/schema 与 Workspace command surface 不属于该登记形成时的默认范围；若实现需要扩大范围，先回到战略门。当前 C4 已由 §8.2 登记为 `VERIFIED`。
+
 ## 6. 正常、失败、取消、降级与隐私矩阵
 
 | 状态 | renderer 行为 | 业务不变量 | Diagnostics/隐私 |
@@ -412,7 +426,7 @@ cutover 必须是一个破坏性原子批，至少同时完成下列删除和替
 
 ## 7. 平台、RHI 与验证边界
 
-Windows 是当前 Desktop 主验证平台。private spike 必须记录 Python、PySide6、Qt、Windows、实际 Qt Quick graphics API/RHI backend、屏幕/DPI、窗口模式、样本数、cold/warm 口径、p50、p95、最长冻结和失败。既有 comparator 中 `QQuickView` 与 `QQuickWidget` 的结果必须分别标识，不能合并成一个平均数；两个 embedding 只有在相同的 `QQuickWindow.afterSynchronizing` 与 `QQuickWindow.afterFrameEnd` 终点、以及逐样本完整生命周期顺序都成立时才允许比较。`009B` 后的 production consumer 验证只覆盖唯一 Accepted embedding，不再要求持续运行 `QQuickWidget` comparator；只有 Architecture/ADR replacement review 重开候选时才可新增比较证据。
+Windows 是当前 Desktop 主验证平台。private spike 如采集量化结果，应声明 Python、PySide6、Qt、Windows、实际 Qt Quick graphics API/RHI backend、屏幕/DPI、窗口模式、样本数、cold/warm 口径、p50、p95、最长冻结和失败；这些只是所声明环境下的描述性技术观察，不构成固定设备、数值 SLA 或 Product 性能门。既有 comparator 中 `QQuickView` 与 `QQuickWidget` 的结果必须分别标识，不能合并成一个平均数；两个 embedding 只有在相同的 `QQuickWindow.afterSynchronizing` 与 `QQuickWindow.afterFrameEnd` 终点、以及逐样本完整生命周期顺序都成立时才允许比较。`009B` 后的 production consumer 验证只覆盖唯一 Accepted embedding，不再要求持续运行 `QQuickWidget` comparator；只有 Architecture/ADR replacement review 重开候选时才可新增比较证据。
 
 本次 spike 的帧门是：Python 记录目标 projection 更新，然后等待该更新之后的 `QQuickWindow.afterSynchronizing`，再等待对应的 `QQuickWindow.afterFrameEnd` 生命周期确认。每个样本记录 target generation、sync confirmation、frame completion 和事件顺序，并且只接受 `projection_update < scenegraph_synchronization < afterFrameEnd`；不读取 QML 属性，不把属性同步回显或 generation label 当作已渲染证明。`processEvents()` 只用于驱动事件循环，不是计时终点；该证据也不宣称 OS compositor/vsync presentation latency。
 
@@ -425,26 +439,64 @@ Windows 是当前 Desktop 主验证平台。private spike 必须记录 Python、
 3. 原子接线：同一批接入全部 Timeline consumer，固定一个 Qt Quick embedding，删除旧 QGraphics renderer、旧 writer/reader/fallback 和相关测试 oracle；跑完整 pytest、round-trip、公共 API 与旧路线删除扫描。
 4. 产品闭环：正式 `movix` 入口验证选中、拖动 proposal、zoom/scroll、DPI/focus、failure/cancel/recovery、save/reopen、Preview/Export 与 Diagnostics。
 
-原 Goal 完成 renderer-family 设计和 private spike；`009B = Accepted` 进一步关闭 embedding 与 consumer-ready 设计门。该接受只授权第 2 步的任务规划，未授权第 2 步实现，也未授权第 3、4 步、实施任务发布或任何 cutover。
+原 Goal 完成 renderer-family 设计和 private spike；`009B = Accepted` 进一步关闭 embedding 与 consumer-ready 设计门。该接受只授权第 2 步的任务规划，未授权第 2 步实现，也未授权第 3、4 步、实施任务发布或任何 cutover；这些是009B形成时的状态，当前 C4见§8.2。
 
 ### 8.1 C1-C4 consumer-ready 分段登记（`REVIEW-DESIGN-QTQUICK-TIMELINE-CONSUMER-READY-STAGING-010B = Accepted`）
 
-本登记把已复审的 C1-C4 顺序写入 `009B` 的既有合同，不增加新的 Product 结果、owner、公开 API、持久 schema 或实现授权。C1-C3 是 additive 的 consumer-ready 批次：它们的唯一目标是让最终的私有 Qt adapter 直接消费既有 `_TimelineRenderProjectionOwner` immutable envelope；不得接入 `ProductShell` 或替换当前正式 QGraphics 路径。该 adapter 是最终 production consumer，测试或临时窗口只能验证它，不能成为其唯一 consumer。
+本登记把已复审的 C1-C4 顺序写入 `009B` 的既有合同，不增加新的 Product 结果、owner、公开 API、持久 schema 或实现授权。C1-C3 是 additive 的 consumer-ready 批次：它们的唯一目标是让最终的私有 Qt adapter 直接消费既有 `_TimelineRenderProjectionOwner` immutable envelope；在010B形成时不得接入 `ProductShell` 或替换当时正式 QGraphics 路径。该 adapter 是最终 production consumer，测试或临时窗口只能验证它，不能成为其唯一 consumer；当前 C4切换与证据已由006D登记。
 
 | 分段 | 唯一可验证结果 | 固定边界与下一门 |
 | --- | --- | --- |
 | C1 私有渲染叶子 | 在 `movix.ui.qt` 内形成唯一 Accepted embedding 的私有 `QQuickView + QWidget.createWindowContainer()` adapter 与 QML/QSG leaf，直接绘制既有 immutable envelope 的 opaque visual state | additive；不接 `ProductShell`，不发布 public API；C2 只能在该同一 adapter 上补 lifecycle/failure |
 | C2 生命周期/失败 | 该同一 adapter 处理初始化、QML/RHI/scenegraph/frame failure、acceptance revoke、close/late-discard 与同 family rebuild，保持 §6 的失败、取消、降级和隐私矩阵 | additive；failure 只停止 renderer-owned work，绝不改 Project/history/dirty/revision 或独立 Preview/Export/media owner；C3 在同一 adapter 上补输入/viewport |
 | C3 输入/viewport | adapter 在既有 acceptance gate 上完成 Widgets/QQuickWindow 坐标映射、pointer/capture、proposal 与 per-tab current-tab-gated viewport input，并直接消费 owner 更新后的 immutable envelope | additive；所有 edit intent、commit、cancel、rejection、selection 与合法性仍回到既有 Python owner；完成后才可请求 C4 integration worktree 门 |
-| C4 单 renderer 原子切换 | 在独立 integration worktree 中将全部真实 Timeline consumer 原子切到该私有 adapter，并执行 §5.6.5 的 QGraphics/API/test/composition 旧路线删除 manifest | 同批删除旧 renderer、owner/wiring、公开导出、QGraphics QSS 与 renderer-specific oracle；完整自动门、旧路线扫描、正式 `movix` GUI、save/reopen、Preview/Export/Diagnostics 隔离以及性能最终门全部通过后才可结束 integration |
+| C4 单 renderer 原子切换 | 该登记形成时在独立 integration worktree 中将全部真实 Timeline consumer 原子切到该私有 adapter，并执行 §5.6.5 的 QGraphics/API/test/composition 旧路线删除 manifest | 该登记形成时同批删除旧 renderer、owner/wiring、公开导出、QGraphics QSS 与 renderer-specific oracle；当时 C4 工程收口还需通过下述命名的 viewport engineering evidence 子门。完整 Product 性能门另按下述 Product 性能阶段跟踪，不由本行或该子门关闭；当前 C4状态见§8.2 |
 
 C1-C3 不得引入 QGraphics 或 `QQuickWidget` fallback、双 renderer、双 owner、feature flag、公开 compatibility API 或第二媒体 feed；不得由测试、spike 或临时窗口形成第二产品路径。C4 同样不得用这些机制暂时维持全仓绿色。
 
-`OPEN-012-R` 的 R 档、A 基础专业规模固定性能 fixture 是 C4 的最终接受门，不阻塞 C1-C3；必须用可再分发或受控生成的真实媒体、Project 与操作脚本按 Performance Contract 采样。private synthetic spike 仅保留 embedding/risk 历史证据，不能替代该 fixture、不能证明真实 filmstrip/waveform 吞吐，也不能提前关闭性能门。
+#### 8.1.1 `DOC-QTQUICK-TIMELINE-C4-VIEWPORT-PERFORMANCE-GATE-005B`（`VERIFIED` 历史登记；006A 已 supersede 当前 gate）
 
-跨轨、track lock、snapping、marker、Source workflow 以及真实媒体 artifact（filmstrip、waveform、decoder、cache）继续为 `DEFERRED`，由各自未来 Product 与 owner 门重开。本 `010B` 只收口实施前计划，不发布或授权 C1-C3 实现任务，也不授权 C4 cutover。
+005B 的 consumer boundary、当前 tab 的私有 adapter、viewport correctness 与 C4 局部证据仍作为历史工程记录保留。006A `SUPERSEDE 005B` 的当前 C4 campaign gate，当前不再要求该 campaign，也不把旧的 Product 性能门、设备条件或统计条件作为 C4 完成条件。
 
-本登记已接受 `005B` 的 consumer boundary；`005C` 的私有实现已完成 planning/classification、accepted envelope 与 per-Clip resource visual 的原子接线，并通过全量自动验证。该实现不改变 005B 的 Accepted 语义；当前resource/drag/trim/cancel/Undo实现子集已由用户通过正式`movix`入口确认，真实filmstrip/waveform、无障碍及完整Timeline Product仍为 **DEFERRED**。此前 checkpoint 仅为恢复与复审锚点；本次累计集成收口已完成。
+该 docs-only 登记当时不删除现有 C4 probe/tooling；随后 006B 已完成专用 evidence 接线清理。该登记形成时 C4 仍为 `FRONTIER`，待最终复审后才能关闭；跨轨、track lock、snapping、marker、Source workflow、真实 filmstrip/waveform/decoder/cache 及完整 Product、C5、发布继续按各自 owner 保持 `DEFERRED`。
+
+#### 8.1.2 `DOC-QTQUICK-TIMELINE-VIEWPORT-PERFORMANCE-POLICY-005C1`（`DECIDED` 历史登记；006A 已 supersede 当前 gate）
+
+005C1 的 viewport identity、真实输入关联、current-tab acceptance、stale/revoke、隐私边界和唯一 production consumer 作为历史工程记录保留。006A `SUPERSEDE 005C1` 的当前 C4 campaign gate，删除固定设备、固定样本/轮次、fingerprint、artifact digest 和阈值对当前 C4 的约束；不再要求该 campaign。
+
+现有 C4 probe、manifest、generator、validator 和相关测试已由 006B 清理；006D 只同步该已完成清理，不重复执行删除，也不把其历史规则写成当前 Product 或 C4 完成条件。单一 QQuickView/container、单 renderer、RHI 隔离、无 fallback、viewport/frame 正确性和全部 Project/history/dirty/revision 不变量继续由本 Architecture、ADR-0007 与相应 owner 保持。
+
+#### 8.1.3 `DOC-QTQUICK-TIMELINE-VIEWPORT-EVIDENCE-CAPABILITY-FREEZE-C4-005E`（`DECIDED` 历史登记；006A 已 supersede 当前 gate）
+
+005E、005E1 和 005E2 的 capability、lifecycle、viewport identity、stale/revoke、privacy 与单 owner 工程边界作为历史记录保留。006A `SUPERSEDE 005E/005E1/005E2` 的当前 C4 campaign gate，不再要求固定设备、fingerprint、样本/轮次、campaign digest、阶段统计或阈值；Timeline Product §7.2 仍独占 viewport 的用户可观察语义，Local Diagnostics §40 的 backend/device 仍只表示通用诊断事实。
+
+现有 probe、validator、manifest、generator、artifact 及其测试已由 006B 清理；006D 只同步该已完成清理，不重复执行删除，也不把它们的历史规则写成当前 Product 或 C4 完成条件。任何未来技术观察必须沿唯一正常 `movix` composition、同一 private adapter、真实 Qt input 与对应 frame lifecycle 诚实记录，且不新增第二 composition、renderer、owner、feed、public API、CLI、环境变量、fallback、双 writer 或兼容字段。
+
+**Capability 与环境观察。**`renderer_state`、`backend`、`device_state`、console、fixture 和 RHI 观察仍是技术事实，必须各自从真实 source 取得，不能互相推导、改名或用 fallback 补齐。它们可以用于诊断 renderer 是否处于 ready/degraded/unavailable，以及解释一次技术观察的环境；本 Architecture 不把它们组合成固定资格 oracle、fingerprint、digest、参考设备或 Product 性能门。
+
+若未来需要技术证据，记录实际环境、fixture identity、canonical input、accepted envelope、`afterSynchronizing`/`afterFrameEnd` 生命周期、stale/revoke/close/failure 和失败原因；只保留必要的非敏感结果。`backend`/`device_state` 的隔离、QQuickView/container、单 renderer、RHI 隔离和无 fallback 路线继续有效，但任何统计仅是所声明环境下的描述性证据。
+
+**Retired campaign implementation boundary.**旧 005E 系列的 operation protocol、continuous closure、artifact 字段和统计聚合不再是当前 Architecture 规则。后续若有独立技术观察，只能使用同一真实 Qt adapter 已接受的 input/envelope/frame lifecycle，并在记录中保留 stale、revoke、close、failure 和 resource 竞争的真实结果；不能将技术观察升级为 Product SLA 或 C4 完成门。
+
+在006D之前 C4 仍为 `FRONTIER`，原因是最终复审尚未完成，而不是等待一项已撤销的性能 campaign。006B 已删除专用 probe/campaign tooling；该阶段仍保持单一 `QQuickView + QWidget.createWindowContainer()`、单 renderer、RHI 隔离、无 fallback、唯一 owner 和真实 viewport/frame/Project 正确性边界。
+
+#### 8.1.4 `005H` 正式 Windows GUI evidence（`VERIFIED`）
+
+本登记只记录已通过的正式入口人工观察，不新增 Product/Contract/ADR 决定、公开 API、Project/schema、第二 renderer、第二 owner、performance artifact 或新的产品路径。用户在正式 `movix` 入口、本地物理 Windows console、`3840x2160`、约 `200%` DPI、PySide6/Qt `6.11.1` 下，完成以下当前累计 GUI 清单且全部通过：启动单 renderer、viewport、Fit/rejection、DPI/resize/focus、双标签 revoke、Save/reopen、Preview/Export/Diagnostics。
+
+Save 后的任务副本保持 `v0.4`、5 轨和 3 个 linked A/V composite；另一个对照副本未变化。console 无 traceback、fatal、卡死或重复窗口，最终进程退出。该证据未使用 Computer Use、自动输入、RDP、offscreen 或临时 GUI harness；未启动 performance campaign，也未生成正式 artifact。登记不包含用户名、C 盘绝对路径、临时目录随机 ID 或文件 hash；后续测试临时路径规则由 `b2159cb` 所属提交拥有，本登记不重复定义。
+
+`005H` 只关闭当时累计 GUI evidence 项，并保持 `VERIFIED`。005H登记时 C4 总体仍为 `FRONTIER`，原因是最终复审尚未完成；006A 已撤销旧 R 档、固定数值响应和相关 campaign gate，不再等待或要求该 campaign。真实 media performance、C5、完整 Product 与发布继续为 `DEFERRED`；本证据不改变 §8.1.3 的 artifact、privacy、正确性或 stop-line 规则。当前 C4状态见§8.2。
+
+### 8.2 `DOC-QTQUICK-TIMELINE-C4-FINAL-CLOSEOUT-006D`（`VERIFIED`，2026-09-02）
+
+`C5`、完整 Timeline/Product、完整 Diagnostics、真实 media performance 与发布继续保持 `DEFERRED`。
+
+006B 清理与 006C 正式 Windows GUI/RHI evidence 已在当前 owner 收口。C4 唯一 production 路线是一个 `QQuickView` 加一个 `QWidget.createWindowContainer()`；旧 Timeline QGraphics 路线、`QQuickWidget`、fallback 和第二 renderer 均不存在。`005H` 正式 Windows GUI evidence 保持 `VERIFIED`；006B 已删除 C4 专用 probe/campaign 接线、工具和测试，通用 `timeline_renderer_runtime_observation` 保留。
+
+006C 正式证据保持 `VERIFIED`：Normal run=`5ecb63214413409aa574ecd36682577e`，Debug run=`e2c7ae7e997e4e70bf442b61eb7254c6`。两次 run 均为 `embedding=qquickview_window_container`、`backend=direct3d11`、`device_state=null`，生命周期均为 `initialization`、`scenegraph`、`after_synchronizing`、`after_frame_end`、`release`，无 `typed_failure`。File/Debug 技术元数据一致，`run_id` 不同；`826dab3f...` 不属于最终配对。
+
+`direct3d11` 与 `device_state=null` 只是本次技术观察，不是硬件承诺、性能 SLA 或正确性保证。R档、`OPEN-012-R`、固定阈值及30-run/三轮 campaign 已撤销，不构成 C4 门。本 `VERIFIED` 仅表示 Qt Quick Timeline 单 renderer 原子切换、当前约定 GUI 范围、006B 清理和生产 RHI evidence 闭合；不扩大为 C5、完整 Timeline/Product、完整 Diagnostics、真实 media performance 或发布完成。相关 Product 锚点为 `TE-REQ-025–030、041–045、049–051、056、076–086`、`TE-SC-003、007、008、014、015、019–024`，Diagnostics 设计锚点为 `RDI-REQ-080–090`、`RDI-SC-043–047`。
 
 ## 9. 替换条件与下一门
 
@@ -467,7 +519,7 @@ C1-C3 不得引入 QGraphics 或 `QQuickWidget` fallback、双 renderer、双 ow
 
 ### 10.1 最新 artifact 状态
 
-最新证据来源为 [all.json](../../tools/perf/timeline_qtquick_spike/artifacts/all.json)，对应的 per-mode JSON/PNG 为 [QQuickWidget JSON](../../tools/perf/timeline_qtquick_spike/artifacts/qquickwidget.json)、[QQuickWidget PNG](../../tools/perf/timeline_qtquick_spike/artifacts/qquickwidget.png)、[QQuickView container JSON](../../tools/perf/timeline_qtquick_spike/artifacts/qquickview-container.json) 和 [QQuickView container PNG](../../tools/perf/timeline_qtquick_spike/artifacts/qquickview-container.png)。最新 `all.json` 的 aggregate 状态为 `PRIVATE_SPIKE = VERIFIED`，`embedding_endpoint_match=true`，`embedding_performance_comparison_allowed=true`，`preferred_candidate=qquickview-container`。artifact 本身只记录 preferred candidate；`009B` 在保留其历史证据边界的前提下，将 `QQuickView + QWidget.createWindowContainer()` 接受为唯一 embedding 设计目标。该接受不是正式 Timeline 接线、production renderer、consumer-ready 或 Product 结果等价证明。
+最新证据来源为 [all.json](../../tools/perf/timeline_qtquick_spike/artifacts/all.json)，对应的 per-mode JSON/PNG 为 [QQuickWidget JSON](../../tools/perf/timeline_qtquick_spike/artifacts/qquickwidget.json)、[QQuickWidget PNG](../../tools/perf/timeline_qtquick_spike/artifacts/qquickwidget.png)、[QQuickView container JSON](../../tools/perf/timeline_qtquick_spike/artifacts/qquickview-container.json) 和 [QQuickView container PNG](../../tools/perf/timeline_qtquick_spike/artifacts/qquickview-container.png)。最新 `all.json` 的 aggregate 状态为 `PRIVATE_SPIKE = VERIFIED`，`embedding_endpoint_match=true`，`embedding_performance_comparison_allowed=true`，`preferred_candidate=qquickview-container`。artifact 本身只记录 preferred candidate；`009B` 在保留其历史证据边界的前提下，将 `QQuickView + QWidget.createWindowContainer()` 接受为唯一 embedding 设计目标。该接受不是正式 Timeline 接线、production renderer、consumer-ready、Product 性能验收或 Product 结果等价证明；下述样本和分位数也只是该历史 spike 的描述性记录。
 
 验证命令为：
 
@@ -490,4 +542,4 @@ The JSON also records `cold_p50/warm_p50/resize_p50/resize_p95` as `17.80745/17.
 
 ### 10.3 当前边界与下一门
 
-Widgets 壳、当前正式 QGraphics Timeline、Preview、全 QML 主壳和生产入口均未因本 spike 或 `009B` 设计接受而改变；全 QML 主壳与 Preview 的 Qt Quick 迁移保持 `DEFERRED`。本证据不修改 Product 需求，也不宣称 Qt Quick consumer-ready 或 Timeline Product 完成。当前 QGraphics 实现的正式`movix` GUI验收已由用户确认通过；`009B` 只允许后续规划 consumer-ready 任务，尚未发布实现任务。Qt Quick 正式接线仍缺真实 consumer 实现与 oracle、单 renderer 原子切换、旧路线删除以及独立的 Project/API/依赖/性能和正式 GUI 门。
+PRIVATE_SPIKE-001形成时，Widgets 壳、当时正式 QGraphics Timeline、Preview、全 QML 主壳和生产入口均未因该 spike 或 `009B` 设计接受而改变；全 QML 主壳与 Preview 的 Qt Quick 迁移保持 `DEFERRED`。该历史证据不修改 Product 需求，也不宣称当时已有 Qt Quick consumer-ready 或 Timeline Product 完成。当时 QGraphics 实现的正式`movix` GUI验收已由用户确认通过；`009B` 只允许后续规划 consumer-ready 任务，尚未发布实现任务。当前 C4已由006D完成唯一 Qt Quick production route的单 renderer 原子切换和旧路线清理；全量 Product、真实 media performance、C5与发布仍按各自 owner 延期。

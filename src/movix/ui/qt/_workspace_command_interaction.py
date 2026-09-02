@@ -52,17 +52,6 @@ class _WorkspaceCommandInteraction(QObject):
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
         event_type = event.type()
-        if (
-            event_type == QEvent.Type.FocusOut
-            and isinstance(watched, QWidget)
-            and _focus_scope(watched) is FocusScope.TIMELINE
-        ):
-            return False
-        if event_type in {
-            QEvent.Type.FocusIn,
-            QEvent.Type.FocusOut,
-        } and not isinstance(watched, QWidget):
-            return False
         if event_type in {
             QEvent.Type.WindowActivate,
             QEvent.Type.WindowDeactivate,

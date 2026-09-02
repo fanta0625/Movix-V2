@@ -2,7 +2,7 @@
 
 ## 1. 用户最终会感受到什么
 
-Movix 不会只说“在高性能电脑上很流畅”。用户会看到最低可用 M 档和推荐 R 档：M 档说明 16 GiB、SSD、无独显条件下适合怎样的 1080p 与 proxy 工作，R 档说明 32 GiB、NVMe 和受支持硬件解码条件下的日常专业体验，并同时作为量化性能验收参考。产品还会说明建议同时打开多少工程、每个工程大约适合多少素材、Clip、轨道和节目时长。这些数字是经过固定 fixture 验证的软建议，不是硬上限；超过建议仍可继续，产品只会说明可能变慢的区域，并给出关闭后台任务、生成 proxy、清理缓存或减少同时打开标签等可选动作，绝不会自动关闭标签、丢弃 dirty 工程或降低输出正确性。
+Movix 不会只说“在高性能电脑上很流畅”。用户会看到最低可用 M 档：M 档说明 16 GiB、SSD、无独显条件下适合怎样的 1080p 与 proxy 工作。产品还会说明建议同时打开多少工程、每个工程大约适合多少素材、Clip、轨道和节目时长。这些数字是经过固定 fixture 验证的软建议，不是硬上限；超过建议仍可继续，产品只会说明可能变慢的区域，并给出关闭后台任务、生成 proxy、清理缓存或减少同时打开标签等可选动作，绝不会自动关闭标签、丢弃 dirty 工程或降低输出正确性。性能观察如需量化，必须连同实际运行环境和负载诚实报告；当前不设固定设备档、数值响应 SLA 或正式 campaign 门。
 
 点击、选择、菜单、快捷键、编辑提交、Undo/Redo、缩放、滚动、切换标签、seek、逐帧、保存和任务提交都会先有“输入已被接受”的即时反馈；真正完成、后台仍在运行和估算时间则分开显示。spinner 只能说明正在处理，不能冒充已经打开、保存、取消、生成或导出完成。长任务期间，主窗口、当前标签编辑、保存、切换和取消继续可用；Preview、Export、AI、proxy、thumbnail、filmstrip、waveform、scope 与分析竞争资源时，用户能看到谁被优先、谁被降频或暂停，以及何时恢复。
 
@@ -10,20 +10,20 @@ Movix 不会只说“在高性能电脑上很流畅”。用户会看到最低�
 
 ## 2. 文档状态、目标与边界
 
-- 状态：**R1k Performance / Proxy / Cache 详细产品需求基线已于 2026-07-26 通过战略审核。**
+- 状态：**R1k Performance / Proxy / Cache 详细产品需求基线已于 2026-07-26 通过战略审核；006A 已同步撤销 R 档及其数值响应、campaign 约束。**
 - Media Admission同步状态：fresh unverified不单独阻塞Export的行级修订已由`REVIEW-DESIGN-V04-ONLY-MEDIA-ADMISSION-RESET-001 = Accepted`锁定；001C3已完成Export唯一owner batch-only admission接线，proxy不得冒充原媒体的政策不变；proxy/cache自身Product范围仍未完成。
 - 上位产品基线：[`DESKTOP_EDITOR_REQUIREMENTS_V0_1.md`](DESKTOP_EDITOR_REQUIREMENTS_V0_1.md)。
 - 已审核交接来源：[`WORKSPACE_PROJECT_REQUIREMENTS_V0_1.md`](WORKSPACE_PROJECT_REQUIREMENTS_V0_1.md)、[`MEDIA_ASSET_MANAGEMENT_REQUIREMENTS_V0_1.md`](MEDIA_ASSET_MANAGEMENT_REQUIREMENTS_V0_1.md)、[`TIMELINE_EDITING_REQUIREMENTS_V0_1.md`](TIMELINE_EDITING_REQUIREMENTS_V0_1.md)、[`PREVIEW_MONITORING_REQUIREMENTS_V0_1.md`](PREVIEW_MONITORING_REQUIREMENTS_V0_1.md)、[`AI_EDITING_REQUIREMENTS_V0_1.md`](AI_EDITING_REQUIREMENTS_V0_1.md) 与 [`EXPORT_DELIVERY_REQUIREMENTS_V0_1.md`](EXPORT_DELIVERY_REQUIREMENTS_V0_1.md)。
-- 目标：细化 `PERF-001`–`PERF-004`，固定 `OPEN-012` 的设备、建议工程规模和量化响应目标，并定义 `OPEN-075`–`OPEN-079` 对首次 P1 proxy、cache、后台资源政策、有限 background analysis 和近期终态摘要的产品行为。
-- 编号说明：本文使用 `PPC-REQ-###` 标识详细要求，使用 `PPC-SC-###` 标识产品验收场景；它们不是新的 R0 Requirement。`OPEN-012` 与 `OPEN-075`–`OPEN-079` 是已经登记到总需求矩阵的稳定决定，`OPEN-012-D/S/R`只是同一复合决定的内部子章节标签。
+- 目标：细化 `PERF-001`–`PERF-004`，保留 `OPEN-012` 的 M 公开基线、A 基础专业规模软建议和设备无关观察语义，并定义 `OPEN-075`–`OPEN-079` 对首次 P1 proxy、cache、后台资源政策、有限 background analysis 和近期终态摘要的产品行为。
+- 编号说明：本文使用 `PPC-REQ-###` 标识详细要求，使用 `PPC-SC-###` 标识产品验收场景；它们不是新的 R0 Requirement。`OPEN-012` 与 `OPEN-075`–`OPEN-079` 是已经登记到总需求矩阵的稳定决定；`OPEN-012-D/R` 的旧档位与数值响应子决定已由 006A 明确 supersede，`OPEN-012-S` 的 A 规模仍有效。
 - 本基线只定义用户目标、资源政策、可观察状态和验收负载，不选择内部 owner、存储布局、线程、进程、GPU 队列、调度算法、provider 或公共 API。
 
 ### 2.1 目标与验收结果
 
 本基线固定以下已经通过战略审核的产品结果：
 
-1. 用户公开看到最低可用 M 档和推荐 R 档，R 档同时作为量化性能验收参考；
-2. `OPEN-012` 采用基础专业建议规模和 B 档平衡响应；
+1. 用户公开看到最低可用 M 档；不新增推荐档、V 档或参考设备；
+2. `OPEN-012` 保留 A 基础专业规模软建议，并以输入接受、前台完成和后台终态分离作为响应观察边界；
 3. 资源竞争采用 `OPEN-077` 固定前台优先；
 4. proxy、cache、有限 analysis 和近期终态摘要分别服从 `OPEN-075`–`OPEN-079`；
 5. 后续 Architecture 与 Contract 应固定哪些状态、错误、失效证据和可重复测量入口。
@@ -43,7 +43,8 @@ Movix 不会只说“在高性能电脑上很流畅”。用户会看到最低�
 
 - Core Project 仍是工程真相；proxy、cache、analysis、任务、UI、Preview frame 和报告都不是 Project truth。
 - Media 拥有 Asset/Stream identity、binding、expected baseline/current revision 以及 proxy 关联的媒体语义；Performance 不建立第二份媒体身份。
-- Timeline 拥有 Clip mapping、节目时间、zoom/viewport 与 filmstrip 需求；Performance 只定义响应目标和负载。
+- Timeline 拥有 Clip mapping、节目时间、zoom/viewport 与 filmstrip 需求；Performance 只定义响应观察边界和负载。
+- Timeline viewport 参数只引用 Timeline Product §7 的 viewport policy revision `3`；本稿不复制其参数，也不成为 viewport 参数 owner。
 - Preview 拥有准确 frame、seek、frame step 与 transport 结果；性能降级不得显示错误帧或用旧画面冒充 fresh。
 - AI 拥有渐进上下文、scope 与发送授权；Performance 不扩大 `OPEN-002`/`OPEN-067` 的数据范围。
 - Delivery 拥有冻结输出和临时发布数据，默认要求原媒体；proxy/cache 不得成为可靠 Export 的隐式来源。
@@ -59,13 +60,12 @@ Movix 不会只说“在高性能电脑上很流畅”。用户会看到最低�
 | 术语 | 白话解释 | 本稿边界 |
 | --- | --- | --- |
 | 最低可用设备 | 能完成受支持本地闭环，但复杂 4K 通常需要 proxy 或降载 | 不是“所有素材实时”的承诺 |
-| 推荐设备 | 第一代日常专业工程的主要用户建议 | 按`OPEN-012`同时作为量化性能验收参考 |
-| 性能验收参考设备 | 固定设备能力等级、系统条件和存储状态，用于重复测量 | 不指定品牌、型号或硬件 API |
+| 声明运行环境 | 公开或内部性能观察所实际使用的设备、系统、显示、存储和资源条件 | 不形成新的推荐档、参考设备或购买承诺 |
 | 建议工程规模 | 产品经过验证、可给出明确响应预期的软建议范围 | 不是 schema、导入、标签或轨道硬上限 |
 | 输入接受反馈 | 控件/状态明确表明本次输入已被收到并绑定正确对象 | 不表示操作或后台工作已经完成 |
 | 操作完成 | 用户请求的原子结果已真实提交或明确失败 | spinner、排队或“开始处理”不算完成 |
 | 后台完成 | probe、thumbnail、proxy、analysis、AI 或 Export 到真实 terminal | 可以明显晚于输入接受和前台操作完成 |
-| p50 / p95 | 重复样本中 50% / 95% 不超过该时长 | 首页用“典型一半/绝大多数”解释 |
+| p50 / p95 | 在已声明环境和负载下对已采集样本作描述性汇总 | 不是当前固定产品阈值；不得脱离样本和失败说明单独宣传 |
 | cold / warm | 应用、OS 文件缓存或派生缓存未热身 / 已有可复用 fresh 数据 | 两类结果必须分开报告 |
 | proxy | 针对明确 Asset/Stream/revision 生成的可重建编辑媒体 | 不是原媒体、Project Asset、binding 或 Export truth |
 | cache | 可删除并按规则重建的本地派生数据 | 不包含原媒体、Project、history、recovery 或日志 |
@@ -79,7 +79,7 @@ Movix 不会只说“在高性能电脑上很流畅”。用户会看到最低�
 
 ### 4.1 设备、负载、状态三层观察
 
-性能声明必须同时固定三个层次：
+性能观察或声明必须同时说明三个层次；这不是固定设备档或数值 SLA：
 
 ```text
 设备层：CPU能力 + 内存 + 图形/硬件解码条件 + 存储 + 显示/DPI + OS测试范围
@@ -87,7 +87,7 @@ Movix 不会只说“在高性能电脑上很流畅”。用户会看到最低�
 状态层：cold/warm + original/proxy + 单/多标签 + 无竞争/资源竞争 + 正常/压力
 ```
 
-只给毫秒而不说明设备和 fixture、只给“推荐电脑”而不说明工程规模、或只测空工程热缓存，均不能形成产品性能结论。
+只给毫秒而不说明实际环境和 fixture、只给“高性能电脑”而不说明工程规模、或只测空工程热缓存，均不能形成诚实的产品性能结论。
 
 ### 4.2 四个时间点不得混淆
 
@@ -104,7 +104,7 @@ Movix 不会只说“在高性能电脑上很流畅”。用户会看到最低�
 
 | ID | 产品要求 |
 | --- | --- |
-| `PPC-REQ-001` | 每次公开性能声明必须同时标明设备档、OS测试范围、显示/DPI、存储类型与空闲空间、fixture版本、cold/warm、original/proxy、标签数和竞争条件。 |
+| `PPC-REQ-001` | 每次公开性能观察必须同时标明实际运行环境、OS测试范围、显示/DPI、存储类型与空闲空间、fixture版本、cold/warm、original/proxy、标签数和竞争条件；不得把环境写成新的推荐档或参考设备。 |
 | `PPC-REQ-002` | CPU以可理解的能力等级、物理高性能核心/并行能力和持续负载条件描述，不绑定品牌、具体型号或指令集营销名称。 |
 | `PPC-REQ-003` | 内存档位必须给出明确容量，并说明达到压力时哪些可重建任务会降级；不得把交换空间当作等价物理内存。 |
 | `PPC-REQ-004` | GPU/硬件解码分别说明“正确性是否必需”和“达到某类原媒体实时预期是否需要”；硬件加速不可用时不得改变节目或输出正确性。 |
@@ -112,8 +112,8 @@ Movix 不会只说“在高性能电脑上很流畅”。用户会看到最低�
 | `PPC-REQ-006` | 显示基线至少覆盖 1920×1080 与 2560×1440 工作区，并在 100%–200% DPI 范围验证主路径；4K显示不等于4K媒体性能。 |
 | `PPC-REQ-007` | OS范围以正式发布时仍受供应商支持的 64-bit 桌面系统和单独兼容证据表达；本稿不替代 `REL-002` 的正式版本/发行矩阵。 |
 | `PPC-REQ-008` | 设备档说明必须分别写明常见1080p、4K、Long-GOP/帧内、VFR、多Stream和高位深/复杂codec的原媒体或proxy预期，不能只写“支持4K”。 |
-| `PPC-REQ-009` | 最低设备允许用fresh proxy达到编辑目标，但必须明确哪些4K/复杂原媒体不承诺实时；推荐设备也不能承诺任意codec、任意多层效果的满质量实时。 |
-| `PPC-REQ-010` | 性能验收参考设备必须可复购为同一能力等级并冻结测试条件；替换品牌或型号时重新建立等价证据，而不是让品牌成为需求。 |
+| `PPC-REQ-009` | M 档允许用fresh proxy达到编辑目标，但必须明确哪些4K/复杂原媒体不承诺实时；任何实际环境都不能承诺任意codec、任意多层效果的满质量实时。 |
+| `PPC-REQ-010` | 可选量化观察必须记录实际环境和测试条件，使同一份结果可解释、可复核；本稿不要求固定参考设备、品牌、型号或硬件 API。 |
 | `PPC-REQ-011` | 建议规模是软建议；超过后仍允许New/Open/Import/建轨和编辑，产品说明影响与动作，不自动关闭标签、删除Asset、丢dirty或截断Timeline。 |
 | `PPC-REQ-012` | 标签建议数量同时计入前台和后台标签；后台任务、Preview稳定画面和未保存Project的内存仍须纳入负载。 |
 | `PPC-REQ-013` | 每工程Asset规模按已导入Asset计数，并另记录每个容器的支持Stream数、offline/changed项和同时probe/thumbnail项，不能只按文件数估计。 |
@@ -123,7 +123,7 @@ Movix 不会只说“在高性能电脑上很流畅”。用户会看到最低�
 | `PPC-REQ-017` | 专业负载必须覆盖多语言Caption、Effects/Transform/Opacity/Keyframes、全部音频waveform、可见filmstrip、Media thumbnail和打开的Program scopes。 |
 | `PPC-REQ-018` | 原媒体容量不计入Movix cache预算，但测试必须保证媒体盘有安全空闲空间；cache/proxy与Delivery临时空间单独计量。 |
 | `PPC-REQ-019` | 产品提示必须指出当前工程相对哪项建议超出、可能影响哪里、可选动作及继续后果；不得用一个模糊“工程过大”警告替代。 |
-| `PPC-REQ-020` | 设备与规模基线服从第15节已锁定的`OPEN-012`；A/B/C未选项只保留为历史取舍，不构成并行产品政策或验收通过条件。 |
+| `PPC-REQ-020` | 设备与规模基线服从第15节当前保留的 M 公开基线和 A 软建议；不建立新的推荐档、V 档、参考设备或固定数值验收条件。 |
 
 ## 6. 状态、真相与派生数据分类
 
@@ -154,7 +154,7 @@ Movix 不会只说“在高性能电脑上很流畅”。用户会看到最低�
 | `PPC-REQ-038` | 菜单、工具栏和快捷键测输入到visible/enabled/checked/状态反馈更新；disabled原因也须在同一交互预算内出现。 |
 | `PPC-REQ-039` | Timeline点击、primary/multi-selection和playhead intent测输入接受；move/trim/blade/delete测手势提交到唯一原子Project/history结果。 |
 | `PPC-REQ-040` | Undo/Redo测命令接受与完整Project/history/dirty/selection投影；只移动cursor或先显示旧画面不算完成。 |
-| `PPC-REQ-041` | zoom/scroll测输入到下一次正确viewport映射，连续输入还须记录最长冻结和丢弃旧filmstrip时的占位真实性。 |
+| `PPC-REQ-041` | zoom/scroll观察引用 Timeline Product §7 的 viewport policy revision `3`；若收集量化结果，须记录所用 fixture identity/version、输入到下一次正确 viewport 映射的描述性统计与最长冻结，以及丢弃旧 filmstrip 时的占位真实性。该条只定义观察记录，不复制或拥有 viewport 参数，也不设固定阈值。 |
 | `PPC-REQ-042` | 标签切换测新标签成为前台到标题、Timeline、Media、Program、命令与任务摘要全部一致；旧声音停止属于独立必须立即观察的安全条件。 |
 | `PPC-REQ-043` | Program seek同时测目标位置反馈、seeking状态和fresh稳定frame/gap/EOS；保留旧稳定画面时必须标识，不能作为到达时间。 |
 | `PPC-REQ-044` | frame step测命令接受、精确相邻位置更新和fresh frame/gap/边界结果；Program与Source按各自既有时间语义测量。 |
@@ -163,11 +163,11 @@ Movix 不会只说“在高性能电脑上很流畅”。用户会看到最低�
 | `PPC-REQ-047` | Cancel测请求已接受反馈、结果接受权是否撤销和真实terminal；不能为不可控外部执行承诺虚假固定取消完成时间。 |
 | `PPC-REQ-048` | Close/Exit测进入可观察处理状态、dirty/任务摘要出现和真实terminal；窗口提前隐藏不算响应成功。 |
 | `PPC-REQ-049` | 超过一个可感知等待阈值的操作必须显示真实阶段；只有可从已完成工作和剩余工作推导时才显示百分比或ETA。 |
-| `PPC-REQ-050` | 量化结果至少报告p50、p95、样本数、失败数和最差异常说明；平均值不能替代p95。 |
+| `PPC-REQ-050` | 收集量化结果时至少报告 p50、p95、样本数、失败数和最差异常说明；平均值不能替代分位数，且统计结果必须标明实际环境与负载，不构成固定 SLA。 |
 | `PPC-REQ-051` | UI响应与后台吞吐分开：前者关注输入接受/前台完成，后者按媒体分钟、帧、Asset或输出单位报告，不以关闭功能提高响应。 |
-| `PPC-REQ-052` | 每个选定阈值在建议规模fixture、参考设备及规定cold/warm/original/proxy条件下成立；空工程或热缓存结果只能作为附加数据。 |
-| `PPC-REQ-053` | 未达到响应目标时产品可以显示降级、暂停可重建任务或建议proxy，但不能丢Project结果、降低Export正确性或把失败样本排除。 |
-| `PPC-REQ-054` | 第15节B列是R档、A规模fixture下的产品目标，不是当前代码已经达到的事实；A/C列只保留为历史取舍，不得作为并行SLA或用来选择最有利结果。M档不承担同一组p95量化承诺。 |
+| `PPC-REQ-052` | 任意未来声明的量化目标都必须在已声明的建议规模 fixture、实际运行环境及规定 cold/warm/original/proxy 条件下解释；空工程或热缓存结果只能作为附加数据。本稿当前不选定阈值或参考设备。 |
+| `PPC-REQ-053` | 观察到响应不足或资源压力时，产品可以显示降级、暂停可重建任务或建议proxy，但不能丢Project结果、降低Export正确性或把失败样本排除。 |
+| `PPC-REQ-054` | 旧 R 档响应目标与第15节旧阈值表已由 006A supersede；当前没有固定设备档、固定 p50/p95 数值、R/A/B 响应档或正式 campaign 要求。输入接受、前台操作完成、后台 terminal、正确性、可观察降级和安全取消仍必须分别真实报告。 |
 
 ## 8. 响应性、资源竞争与多标签
 
@@ -307,7 +307,7 @@ Movix 不会只说“在高性能电脑上很流畅”。用户会看到最低�
 
 | ID | 产品要求 |
 | --- | --- |
-| `PPC-REQ-137` | P0必须建立设备/fixture/统计口径、建议规模软边界、用户可感知响应目标、长任务响应性、压力降级、空间预检与正确性底线。 |
+| `PPC-REQ-137` | P0必须建立实际环境/fixture/统计口径、建议规模软边界、输入接受与前台完成的观察边界、长任务响应性、压力降级、空间预检与正确性底线；不因此建立固定数值 SLA。 |
 | `PPC-REQ-138` | P0不要求proxy/cache管理产品已交付，但不得把当前无量化证据、单机偶然结果或timer/worker实现宣称为满足Performance基线。 |
 | `PPC-REQ-139` | 首次P1交付用户控制proxy全生命周期、可查看/清理/迁移的cache管理、资源竞争政策和选定的有限analysis范围。 |
 | `PPC-REQ-140` | 首次P1 proxy/cache/analysis全部交付前不得宣称`PERF-004`完成；单有thumbnail目录或后台worker不算产品闭环。 |
@@ -318,13 +318,13 @@ Movix 不会只说“在高性能电脑上很流畅”。用户会看到最低�
 
 ## 14. 性能验收方法
 
-### 14.1 固定测试矩阵
+### 14.1 声明环境与观察矩阵
 
-每个被选择的响应/规模档位至少覆盖以下矩阵；不要求每个组合都作为一条CI测试，但发布证据必须说明实际覆盖与遗漏：
+任何自愿收集的性能观察都应说明以下维度的实际覆盖与遗漏；本节不创建固定设备档、样本量、轮次或 campaign 门：
 
 | 维度 | 最少条件 |
 | --- | --- |
-| 设备 | 选定最低/推荐档；性能验收参考设备 |
+| 环境 | 实际设备能力、OS、显示/DPI、存储和资源条件 |
 | 启动 | cold OS/app cache；warm app/filesystem cache |
 | 派生数据 | cold cache；warm fresh cache；stale cache隔离 |
 | 媒体路径 | original；fresh proxy；proxy-only Preview警告 |
@@ -333,47 +333,39 @@ Movix 不会只说“在高性能电脑上很流畅”。用户会看到最低�
 | 资源 | 正常；内存压力；接近cache预算；低于安全空闲空间；自定义位置断开 |
 | 结果 | 成功；失败；取消；stale；部分清理/部分批量成功 |
 
-### 14.2 采样与报告
+### 14.2 采样与诚实报告
 
-- 每个短响应场景在环境稳定后至少采集30个有效样本；启动等高成本场景可采用不少于20个样本，但必须报告样本数与置信限制。
+- 本稿不规定固定有效样本数、独立运行轮次或正式 campaign；收集数据时必须报告样本数、覆盖范围和置信限制，不得把一次偶然运行写成产品基线。
 - cold与warm样本分组，不先运行一遍再把所有结果写成cold；原媒体与proxy样本分组。
-- 报告p50和p95，并列失败数、超时数、最坏样本原因和系统压力观察；不得删除“看起来异常”但可复现的样本。
+- 可量化时报告 p50 和 p95，并列失败数、超时数、最坏样本原因和系统压力观察；不得删除“看起来异常”但可复现的样本；这些统计不构成固定产品阈值。
 - UI输入接受、前台操作完成、后台terminal和任务吞吐分别计时；计时入口与用户可观察状态对齐。
 - 固定fixture使用可再分发或受控生成的媒体、Project和操作脚本，记录checksum/版本；不得依赖测试者个人媒体作为唯一证据。
-- 同一版本在参考设备重复至少三轮独立运行，顺序随机或平衡cold/warm与竞争条件，避免只测最有利顺序。
+- 若为后续独立证据重复运行，应说明运行次数、顺序以及 cold/warm 与竞争条件；本稿不把特定轮次设为当前门。
 - 失败不能通过禁用filmstrip、waveform、scopes、Effects、Caption、正确性检查或改用较小fixture“优化”；按已锁定政策发生的降级必须作为可观察行为验收。
-- R1k状态同步不运行benchmark，也不根据本机偶然结果证明达标；已锁定数值只是后续benchmark与Contract的产品目标，当前代码是否达到仍需独立证据。
+- R1k 状态同步不运行 benchmark，也不根据本机偶然结果证明达标；当前没有固定数值或正式 campaign，任何后续量化目标都须另经对应 Product/Contract 决定。
 
 ## 15. 已锁定产品决定与历史取舍
 
-本节记录八个已经通过战略审核的决策轴：`OPEN-012`以设备、规模、响应三个内部子轴形成一个复合锁定结果，`OPEN-075`–`OPEN-079`分别固定proxy自动化、cache预算、资源竞争、首次P1有限analysis和近期终态摘要量化。`OPEN-012-D/S/R`不是独立稳定OPEN ID。各节保留A/B/C只用于解释历史取舍；标为“未选”的方案不构成并行产品政策、实施自由或验收替代口径。
+本节记录 `OPEN-012` 当前保留的 M 公开基线、A 基础专业规模软建议和设备无关响应观察，以及 `OPEN-075`–`OPEN-079` 的 proxy、cache、资源竞争、有限 analysis 和近期终态摘要决定。006A 已登记旧 R 档与旧响应数值的撤销；历史档位不构成并行产品政策、实施自由或验收替代口径。
 
-### 15.1 `OPEN-012-D`：设备基线如何对用户发布
+### 15.1 `OPEN-012-D`：旧 M/R 双档的退休登记
 
-#### 已锁定设备能力档
+`OPEN-012-D` 的 M/R 双档已由 006A `SUPERSEDE`，当前只保留 M 档公开基线；不建立新的推荐档、V 档或性能验收参考设备。M 档只描述受支持本地闭环和复杂媒体的 proxy/降载预期，不承诺所有素材实时。
 
-| 维度 | 最低可用设备 M | 推荐设备 R（同时作为量化性能验收参考） |
-| --- | --- | --- |
-| CPU能力 | 4核8线程持续桌面负载等级 | 8核16线程持续桌面负载等级；验收记录电源、散热和其他持续负载条件 |
-| 内存 | 16 GiB；压力时允许降低可重建派生数据驻留和后台并发 | 32 GiB；用于A规模fixture的主要原媒体/proxy混合工作，验收前记录空闲内存和其他常驻程序 |
-| GPU/硬件解码 | correctness不依赖，不强制独显；常见1080p可用，复杂Long-GOP/VFR、多层效果和4K可建议proxy | 具备受支持硬件解码能力的集显或独显；常见1080p30/60 original为主要路径，硬件加速不可用时不得改变节目或输出正确性 |
-| 存储与空闲 | SSD；开始cache/proxy任务前须满足任务估算与`OPEN-076`安全空闲政策 | NVMe级SSD；A规模fixture要求原媒体之外至少150 GiB proxy/cache任务空间，并继续满足`OPEN-076`安全空闲政策 |
-| 显示与DPI | 1920×1080，100%–150% DPI；满足R0最小窗口约束 | 2560×1440，100%–200% DPI；量化主样本固定2560×1440@150%，补测1920×1080@100% |
-| OS范围 | 正式发布矩阵中仍受供应商支持的64-bit桌面OS；具体版本仍由`REL-002`决定 | 与M档同一未决发布边界；每次量化记录准确OS配置，但参考结果不构成Windows/Linux完整正式支持矩阵 |
-| 1080p预期 | 常见8-bit SDR、30/60fps单/少量Stream可尝试original；复杂Long-GOP/VFR/多层效果可建议proxy | 常见1080p30/60 original为主要路径；高位深、复杂VFR、多Stream或多层效果按状态建议proxy |
-| 4K预期 | 根据codec、VFR、多层效果和资源压力建议proxy；original可继续尝试，但不承诺达到R档响应 | 常见8-bit SDR 4K30根据codec与硬件能力使用original或proxy；4K60、复杂codec、VFR、多层效果建议proxy，不承诺任意4K实时 |
-
-#### A/B/C
-
-| 选项 | 用户看到什么 | 首版影响 | 后续扩展 | 具体例子 |
-| --- | --- | --- | --- | --- |
-| A 单一推荐档（未选） | 只发布R档；不声明最低档，R同时是验收参考 | 文案最短、验证面最小，但低配用户不知道能否受限使用 | 以后再增加M/V会改变支持预期与测试矩阵 | 16 GiB用户只看到“不在推荐范围”，无法区分不能用还是建议proxy |
-| B 最低/推荐双档（已锁定） | 发布M与R，R同时作为量化性能验收参考；明确M的1080p与4K proxy条件 | 两档最易解释，验收设备与用户推荐重合；替换参考硬件时仍须证明等价能力 | 规模扩大后可单独评审独立V档，不影响当前M/R承诺 | 用户看到“16 GiB可用、4K建议proxy；32 GiB为日常推荐” |
-| C 最低/推荐/验收三档（未选） | 发布M/R，并单独公开V为可重复测试参考；V不是购买品牌推荐 | 文档和采购维护最多，但用户承诺与工程验收最清楚分离 | 可在不改变M/R文案时更新等价V证据 | 用户按M/R判断购买，评审报告按V复现实测 |
+| 维度 | M 档公开基线 |
+| --- | --- |
+| CPU能力 | 4核8线程持续桌面负载等级 |
+| 内存 | 16 GiB；压力时允许降低可重建派生数据驻留和后台并发 |
+| GPU/硬件解码 | correctness不依赖，不强制独显；常见1080p可用，复杂Long-GOP/VFR、多层效果和4K可建议proxy |
+| 存储与空闲 | SSD；开始cache/proxy任务前须满足任务估算与`OPEN-076`安全空闲政策 |
+| 显示与DPI | 1920×1080，100%–150% DPI；满足R0最小窗口约束 |
+| OS范围 | 正式发布矩阵中仍受供应商支持的64-bit桌面OS；具体版本仍由`REL-002`决定 |
+| 1080p预期 | 常见8-bit SDR、30/60fps单/少量Stream可尝试original；复杂Long-GOP/VFR/多层效果可建议proxy |
+| 4K预期 | 根据codec、VFR、多层效果和资源压力建议proxy；original可继续尝试，但不承诺固定响应时间 |
 
 ### 15.2 `OPEN-012-S`：建议工程规模
 
-`OPEN-012`已锁定A基础专业规模。下表A列是R档量化fixture与产品软建议的权威范围；B/C列只用于保留历史取舍。
+`OPEN-012-S` 的 A 基础专业规模软建议保持有效。下表 A 列是产品建议范围；B/C 列只作为未来规模讨论的历史取舍，不是当前性能档位或 SLA fixture。
 
 | 维度 | A 基础专业规模 | B 标准专业规模 | C 扩展专业规模 |
 | --- | ---: | ---: | ---: |
@@ -394,45 +386,19 @@ Movix 不会只说“在高性能电脑上很流畅”。用户会看到最低�
 | --- | --- | --- | --- | --- |
 | A 基础专业规模（已锁定） | 面向短片、访谈、社媒与中小型专业节目；超过3标签/250 Asset仍可继续 | fixture、proxy预算与回归面最可控，较早形成可信基线 | 后续按证据升到B，不改变软建议原则 | 45分钟、900 Clip、6V/12A、4K30混合工程在建议内 |
 | B 标准专业规模（未选） | 覆盖较长节目与更大素材库，5标签/500 Asset/2小时Sequence | 首版性能和专业能力实现压力明显增加，需要更成熟virtualization/cache | 可向长节目与多Sequence扩展 | 90分钟、2500 Clip、10V/20A、多语言字幕工程在建议内 |
-| C 扩展专业规模（未选） | 以长节目和大型素材库为第一版公开目标 | benchmark、内存、磁盘、UI虚拟化与后台调度成本最高 | 后续增量空间最大，但首版失败面也最大 | 3小时、5500 Clip、16V/32A工程仍需满足选定响应档 |
+| C 扩展专业规模（未选） | 以长节目和大型素材库为第一版公开目标 | benchmark、内存、磁盘、UI虚拟化与后台调度成本最高 | 后续增量空间最大，但首版失败面也最大 | 3小时、5500 Clip、16V/32A工程仍需满足既有正确性和资源政策 |
 
-### 15.3 `OPEN-012-R`：用户可感知响应目标
+### 15.3 `OPEN-012-R`：已由 006A supersede 的旧响应目标
 
-下表B列已经锁定为R档、A基础专业规模fixture下的产品目标；“p50 / p95”表示典型一半样本/绝大多数样本不超过。A/C列只保留历史取舍。M档不承担R档同一组p95量化承诺，但输入接受、正确性、可观察降级和安全取消底线保持一致。后台terminal没有可证明固定时长时不伪造目标，只量化提交、阶段与取消反馈。
+`OPEN-012-R` 的完整阈值表、A/B/C 响应档和当前产品门含义已由 006A `SUPERSEDE`。当前不设固定设备档、固定 p50/p95 数值或正式 campaign 要求，也不把任意一次运行结果写成达标证据。
 
-| 场景 | A 紧响应 p50/p95 | B 平衡响应 p50/p95 | C 保守响应 p50/p95 | 完成口径 |
-| --- | --- | --- | --- | --- |
-| cold启动到Welcome显示 | 2.0s / 3.5s | 3.0s / 5.0s | 4.0s / 7.0s | Welcome主要动作和状态可见 |
-| cold启动到可操作 | 3.0s / 5.0s | 4.0s / 7.0s | 6.0s / 10.0s | New/Open可用且输入可接受 |
-| warm启动到可操作 | 1.5s / 3.0s | 2.0s / 4.0s | 3.0s / 6.0s | 同上，单独报告warm |
-| New/Open开始反馈 | 50ms / 100ms | 75ms / 150ms | 100ms / 250ms | 目标与processing状态已归属 |
-| 工程打开到Editor可操作 | 5s / 10s | 8s / 15s | 12s / 25s | 当前标签基本编辑/Save/Close可用；后台检查可继续 |
-| Import选择后首次反馈 | 50ms / 100ms | 75ms / 150ms | 100ms / 250ms | 选择已接受、文件数和所属标签可见 |
-| probe首项进入checking | 0.5s / 1.0s | 1.0s / 2.0s | 2.0s / 4.0s | 首项真实阶段，不是批量spinner |
-| 首个thumbnail结果（cold） | 2s / 5s | 4s / 8s | 6s / 12s | 首个fresh代表图或明确失败/占位 |
-| 菜单/工具栏/快捷键反馈 | 50ms / 100ms | 75ms / 150ms | 100ms / 250ms | 状态或禁用原因更新 |
-| Timeline点击/选择 | 50ms / 100ms | 75ms / 150ms | 100ms / 250ms | selection/focus fresh投影 |
-| move/trim/blade/delete提交 | 75ms / 150ms | 100ms / 250ms | 200ms / 400ms | Project/history/dirty原子结果 |
-| Undo/Redo | 100ms / 200ms | 150ms / 300ms | 250ms / 500ms | 完整Project和投影完成 |
-| zoom/scroll下一正确视觉更新 | 16ms / 50ms | 33ms / 80ms | 50ms / 120ms | viewport正确；旧filmstrip不冒充 |
-| 连续zoom/scroll最长冻结 | 250ms / 500ms | 400ms / 800ms | 600ms / 1.2s | 窗口仍接收输入，冻结单独记录 |
-| 标签切换完整投影 | 200ms / 400ms | 300ms / 600ms | 500ms / 1.0s | 标题/Timeline/Media/Program/命令一致；旧声音立即停止另验 |
-| Program seek目标反馈 | 50ms / 100ms | 75ms / 150ms | 100ms / 250ms | 目标位置与seeking状态可见 |
-| Program seek稳定画面（warm proxy） | 250ms / 500ms | 400ms / 800ms | 700ms / 1.5s | fresh frame/gap/EOS，不含旧稳定画面 |
-| Program seek稳定画面（cold original） | 0.8s / 2.0s | 1.2s / 3.0s | 2.0s / 5.0s | 同上；复杂媒体超出时持续显示真实buffering |
-| frame step稳定结果（warm） | 150ms / 350ms | 250ms / 500ms | 400ms / 800ms | 相邻精确位置与fresh结果 |
-| Save/Save As开始反馈 | 50ms / 100ms | 75ms / 150ms | 100ms / 250ms | SAVING与目标可见 |
-| Save publication完成 | 2s / 4s | 3s / 6s | 5s / 10s | 真实receipt后clean；用户选路径时间排除 |
-| Export/AI/proxy提交反馈 | 50ms / 100ms | 75ms / 150ms | 100ms / 250ms | 请求摘要与所属标签已接受 |
-| 任务queued/running状态可见 | 300ms / 700ms | 500ms / 1.0s | 800ms / 1.5s | 真实阶段；不代表terminal |
-| Cancel请求反馈 | 50ms / 100ms | 75ms / 150ms | 100ms / 250ms | cancel requested可见；terminal另计 |
-| Close/Exit进入处理状态 | 50ms / 100ms | 75ms / 150ms | 100ms / 250ms | dirty/任务摘要或closing状态可见；terminal另计 |
+当前仍有效的响应观察边界只有：
 
-| 选项 | 用户看到什么 | 首版影响 | 后续扩展 | 具体例子 |
-| --- | --- | --- | --- | --- |
-| A 紧响应（未选） | 更接近高端专业工具的即时感；复杂original更频繁建议proxy | 性能工程、预取和UI虚拟化要求最高，首版风险大 | 可在保持目标时扩大规模 | 95% warm proxy seek需500ms内fresh |
-| B 平衡响应（已锁定） | 常用命令即时，打开/seek有清楚阶段且不过度宽松 | 需要真实优化但更适合首版可测交付 | 后续可逐项收紧p95 | 95%编辑提交250ms内、warm proxy seek800ms内 |
-| C 保守响应（未选） | 仍有即时接受反馈，但打开和cold original允许更长等待 | 最容易达成，专业用户可能明显感到迟缓 | 可先交付再收紧，但会形成体验债务 | cold open可到25s、cold original seek可到5s |
+- 输入接受必须与目标对象、标签和状态的可观察更新分开记录；
+- 前台操作完成必须以真实的 Project mutation、切换或 fresh 结果为准，不能以 spinner、排队或开始处理冒充；
+- probe、thumbnail、proxy、analysis、AI 和 Export 的后台 terminal 必须与输入接受、前台完成和估算时间分开；
+- viewport、frame、Project、Save、Export、stale/revoke、资源竞争和降级都必须按各自正确性与恢复语义观察；
+- 如后续收集量化统计，必须声明实际环境、fixture、cold/warm、媒体路径、样本覆盖和失败，不得转化为本稿当前 SLA。
 
 ### 15.4 `OPEN-075`：Proxy建议后确认
 
@@ -480,23 +446,23 @@ Movix 不会只说“在高性能电脑上很流畅”。用户会看到最低�
 
 | 决策轴 | 已锁定结果 | 理由 |
 | --- | --- | --- |
-| `OPEN-012-D` | B 最低/推荐双档 | 用户能理解能否使用与何时需要proxy；R同时作为量化参考可减少首版维护面。未来若需独立V档，必须另行评审，不自动采用历史C方案。 |
-| `OPEN-012-S` | A 基础专业规模 | 先为60分钟、250 Asset、1500 Clip和受控多轨建立可信证据，比从最大规模开始更可测、可解释。 |
-| `OPEN-012-R` | B 平衡响应 | 保留专业工具的即时反馈与合理p95，同时不给首版冷打开和复杂original设过度激进目标。 |
+| `OPEN-012-D` | 006A supersede 旧 M/R 双档，仅保留 M 公开基线 | 继续说明受支持本地闭环与复杂媒体的 proxy/降载预期；不建立推荐档、V 档或参考设备。 |
+| `OPEN-012-S` | A 基础专业规模软建议 | 先为60分钟、250 Asset、1500 Clip和受控多轨建立可解释的规模边界；该软建议与旧响应档及固定数值 SLA 解耦。 |
+| `OPEN-012-R` | 006A supersede 旧响应目标 | 完整阈值表和当前产品门已撤销；当前仅保留输入接受、前台完成、后台 terminal、正确性和诚实报告边界。 |
 | `OPEN-075` | B 建议后确认 | 比纯手动更能帮助4K用户，又不静默消耗大量磁盘或创建任务风暴。 |
 | `OPEN-076` | B 自适应预算 | 能适应不同SSD容量，规则仍足够简单；默认不自动删用户proxy。 |
 | `OPEN-077` | A 固定前台优先 | 最容易形成可重复验收和清楚用户心智，同时为active任务保留最低前进并避免后台永久饥饿。 |
 | `OPEN-078` | A 仅既有消费者确定派生 | 与`OPEN-038`“有限”和`OPEN-067`渐进上下文最一致，不把scene/OCR/转写一次性塞入首版。 |
 | `OPEN-079` | A 20项或30天 | 足以承接“近期摘要”，同时控制隐私、磁盘和产品表面；完整历史已有显式保存report路径。 |
 
-以上组合已经通过战略审核，是本基线的唯一权威产品政策。核心不是数值最大或自动化最强，而是先形成能复现、能解释、能逐步扩展的第一版主流桌面基线。
+以上当前组合是本基线的唯一权威产品政策：M 公开基线、A 规模软建议、设备无关的观察与报告语义，以及 `OPEN-075`–`OPEN-079` 的资源和派生数据政策。旧响应数值与 campaign 门不再是当前产品要求。
 
 ### 15.10 平台范围边界
 
-- R1k第一版性能目标和兼容性验收矩阵面向主流桌面配置；LoongArch、国产操作系统及其他国产软硬件生态不进入本轮承诺，后续必须独立进行兼容性适配评审。
+- R1k第一版环境说明和兼容性观察面向主流桌面配置；LoongArch、国产操作系统及其他国产软硬件生态不进入本轮承诺，后续必须独立进行兼容性适配评审。
 - 该排除不表示Windows、Linux或其他系统的完整正式支持矩阵已经确定；最低OS版本、发行版、installer和runtime支持继续由`REL-002`及未来发布工作决定。
 - 后续平台适配可以关闭或降低可选硬件加速、后台proxy、analysis、派生预生成、后台并发和高质量实时Preview，但不得降低Project读写、Timeline编辑/Undo/Redo、dirty/Save/Close保护、原媒体/proxy身份、多标签隔离或Export正确性。
-- R1k不绑定CPU/GPU品牌、硬件解码API、provider或内部实现架构；独显和硬件解码不是正确性的前提。
+- R1k不绑定CPU/GPU品牌、硬件解码API、provider或内部实现架构；独显和硬件解码不是正确性的前提，也不形成固定性能参考设备。
 
 ## 16. 跨领域职责与交接
 
@@ -517,23 +483,23 @@ Movix 不会只说“在高性能电脑上很流畅”。用户会看到最低�
 
 ## 17. 产品验收场景
 
-所有场景只描述用户路径和可观察通过条件；具体数值统一使用`OPEN-012`锁定的M/R设备、A规模fixture与B平衡响应，资源与P1行为统一使用`OPEN-075`–`OPEN-079`。历史未选方案不得替代验收失败。
+所有场景只描述用户路径和可观察通过条件；M 公开基线、A 规模软建议和声明运行环境用于解释负载，资源与 P1 行为统一使用`OPEN-075`–`OPEN-079`。不再使用旧响应档或固定数值作为当前验收条件。
 
 | 场景 ID | 用户路径 | 可观察通过条件 | 主要追踪 |
 | --- | --- | --- | --- |
-| `PPC-SC-001` 设备说明 | 查看最低M/推荐R说明 -> 对比1080p/4K、original/proxy | 两档CPU、内存、GPU/硬解、SSD/空闲、显示/DPI、OS和素材预期完整；R同时是量化参考，无品牌/API绑定 | `PPC-REQ-001`–`PPC-REQ-010`、`OPEN-012-D` |
-| `PPC-SC-002` 最低设备1080p | 在M档打开建议规模内1080p fixture -> original编辑 -> proxy编辑 | original/proxy条件和未达实时的提示与M档说明一致；正确性相同，且不套用R档同一组p95 | `PPC-REQ-004`、`PPC-REQ-008`–`PPC-REQ-009` |
+| `PPC-SC-001` 设备说明 | 查看M档说明 -> 对比1080p/4K、original/proxy | M档CPU、内存、GPU/硬解、SSD/空闲、显示/DPI、OS和素材预期完整；不产生推荐档或参考设备承诺 | `PPC-REQ-001`–`PPC-REQ-010` |
+| `PPC-SC-002` M档1080p | 在M档打开建议规模内1080p fixture -> original编辑 -> proxy编辑 | original/proxy条件和未达实时的提示与M档说明一致；正确性相同，不套用已撤销的固定数值目标 | `PPC-REQ-004`、`PPC-REQ-008`–`PPC-REQ-009` |
 | `PPC-SC-003` 最低设备4K | 在最低档打开4K30/60复杂素材 -> 查看建议 -> 继续original或生成proxy | 不虚假承诺实时；用户可继续且看见影响/建议，proxy不改Project | `PPC-REQ-008`–`PPC-REQ-011`、`PPC-REQ-071`–`PPC-REQ-082` |
-| `PPC-SC-004` 建议规模fixture | 在参考设备加载选定Asset/时长/Clip/四类Track/字幕/Effects/派生负载 | fixture每个维度可复现，SSD条件满足，结果不靠删功能通过 | `PPC-REQ-012`–`PPC-REQ-018`、`OPEN-012-S` |
+| `PPC-SC-004` 建议规模fixture | 在声明的运行环境加载选定Asset/时长/Clip/四类Track/字幕/Effects/派生负载 | fixture每个维度可复现，SSD条件满足，观察不靠删功能或隐藏失败样本获得 | `PPC-REQ-012`–`PPC-REQ-018`、`OPEN-012-S` |
 | `PPC-SC-005` 超出软建议 | 超过标签、Asset或Clip建议 -> 继续打开/编辑/保存/关闭 | 显示具体超出项、可能影响和动作；不硬阻止、不自动关标签、不丢dirty | `PPC-REQ-011`、`PPC-REQ-019` |
-| `PPC-SC-006` cold/warm启动 | 在R档参考设备重复cold/warm启动 | Welcome显示和可操作分别计时；报告样本/p50/p95/失败，符合B平衡响应 | `PPC-REQ-033`、`PPC-REQ-050`–`PPC-REQ-054`、`OPEN-012-R` |
+| `PPC-SC-006` cold/warm启动 | 在声明的运行环境观察cold/warm启动 | Welcome显示和可操作分别观察；如收集统计则报告样本、分位数和失败，不形成固定 SLA | `PPC-REQ-033`、`PPC-REQ-050`–`PPC-REQ-054` |
 | `PPC-SC-007` New/Open反馈 | New/Open确认 -> 工程加载 -> 后台媒体检查继续 | T1及时出现；Editor可操作与全部检查完成分开；目标标签准确 | `PPC-REQ-034`–`PPC-REQ-035` |
-| `PPC-SC-008` 批量Import首反馈 | 选择大量混合媒体 -> 观察第一项checking/首结果/全部结果 | 不等待全批次才反馈；逐项状态真实，R档/A规模下符合B平衡响应 | `PPC-REQ-036`–`PPC-REQ-037` |
-| `PPC-SC-009` 命令与编辑响应 | 菜单/工具栏/快捷键 -> selection -> move/trim/blade/delete -> Undo/Redo | T1/T2分开且只作用当前标签；原子结果与p50/p95符合B平衡响应 | `PPC-REQ-038`–`PPC-REQ-040` |
-| `PPC-SC-010` zoom/scroll压力 | 长Sequence连续zoom/scroll并显示filmstrip | viewport映射正确、最长冻结可测；旧filmstrip不冒充，Project不变 | `PPC-REQ-041`、`PPC-REQ-051`–`PPC-REQ-053` |
+| `PPC-SC-008` 批量Import首反馈 | 选择大量混合媒体 -> 观察第一项checking/首结果/全部结果 | 不等待全批次才反馈；逐项状态真实，输入接受、前台完成和后台 terminal 分开 | `PPC-REQ-036`–`PPC-REQ-037` |
+| `PPC-SC-009` 命令与编辑响应 | 菜单/工具栏/快捷键 -> selection -> move/trim/blade/delete -> Undo/Redo | T1/T2分开且只作用当前标签；原子结果、Project/history/dirty和失败原因可观察 | `PPC-REQ-038`–`PPC-REQ-040` |
+| `PPC-SC-010` zoom/scroll压力 | 长Sequence连续zoom/scroll并显示filmstrip | 引用的 Timeline viewport policy revision `3` 与 fixture identity/version 可复核，并记录 p50、p95、最长冻结；viewport映射正确；旧filmstrip不冒充，Project不变 | `PPC-REQ-041`、`PPC-REQ-051`–`PPC-REQ-053` |
 | `PPC-SC-011` 标签切换 | 达到建议标签数且各有不同frame/task/dirty -> 快速切换 | 完整前台投影符合目标；旧声音立即停、旧结果不跨标签 | `PPC-REQ-042`、`PPC-REQ-061`、`PPC-REQ-067` |
 | `PPC-SC-012` seek original/proxy | cold original与warm proxy分别seek到frame/gap/EOS | 目标反馈与稳定fresh结果分别计时；旧稳定画面标识清楚 | `PPC-REQ-043`、`PPC-REQ-052`–`PPC-REQ-054` |
-| `PPC-SC-013` frame step | Source VFR和Program gap/边界逐帧 | 相邻位置和fresh结果符合既有时间语义与B平衡响应，不伪造帧 | `PPC-REQ-044` |
+| `PPC-SC-013` frame step | Source VFR和Program gap/边界逐帧 | 相邻位置和fresh结果符合既有时间语义，不伪造帧；任何计时与产品正确性分开报告 | `PPC-REQ-044` |
 | `PPC-SC-014` Save反馈 | 建议规模dirty工程Save/Save As -> 成功/权限/空间失败 | SAVING立即可见；真实receipt才clean；失败保持Project/旧文件且UI响应 | `PPC-REQ-045`、`PPC-REQ-055` |
 | `PPC-SC-015` 任务提交与取消 | 分别提交Export/AI/proxy -> Cancel -> 底层延迟terminal | 提交/queued/running/cancel requested符合目标；terminal不被spinner或请求接受冒充 | `PPC-REQ-046`–`PPC-REQ-047` |
 | `PPC-SC-016` Close/Exit | 多dirty标签与活动任务 -> Close/Exit | 快速进入可观察汇总/processing；真实终态前窗口响应且不提前消失 | `PPC-REQ-048`、`PPC-REQ-064`–`PPC-REQ-066` |
@@ -565,14 +531,14 @@ Movix 不会只说“在高性能电脑上很流畅”。用户会看到最低�
 | `PPC-SC-042` 安全删除边界 | 自定义cache指向含外部文件/别名/链接的目录 -> 清理 | 只删Movix精确拥有派生数据；原媒体、Project、外部文件全保留 | `PPC-REQ-132` |
 | `PPC-SC-043` Delivery临时数据 | active Export与cache清理同时运行 -> terminal后残留清理失败 | active temp不被清；正式结果正确；terminal残留按Delivery独立报告 | `PPC-REQ-026`、`PPC-REQ-096`、`PPC-REQ-134` |
 | `PPC-SC-044` 近期摘要量化 | 连续完成不同终态任务 -> 超过20项或30天 -> 手动清摘要 -> 显式保存report | 任一边界先到即清理且用户可手动清；完整report独立保留；不恢复未完成队列、不越权清日志/recovery | `PPC-REQ-027`、`PPC-REQ-135`、`OPEN-079` |
-| `PPC-SC-045` 验收重复性 | 在固定fixture执行cold/warm、original/proxy、单/多标签、无竞争/竞争、正常/压力三轮 | UI/吞吐分开，样本与p50/p95完整；失败未被删功能、降正确性或换小fixture掩盖 | §14、`PPC-REQ-050`–`PPC-REQ-054` |
+| `PPC-SC-045` 观察可复核性 | 在固定fixture按声明环境执行cold/warm、original/proxy、单/多标签、无竞争/竞争、正常/压力观察 | UI/吞吐分开；样本覆盖、统计（如有）与失败完整，未用删功能、降正确性或换小fixture掩盖 | §14、`PPC-REQ-050`–`PPC-REQ-054` |
 
 ## 18. 当前实现 / Contract 与目标产品的显式差距
 
 | 差距 | 目标产品要求 | 当前实际事实 | 本稿处理 |
 | --- | --- | --- | --- |
-| 产品目标尚无实现证据 | 已锁定M/R设备、A规模fixture、B响应、cold/warm/original/proxy与压力矩阵 | 当前测试通过数、单机耗时和运行吞吐只是历史/实现证据，不能证明达到产品目标 | 不从现有耗时倒推；后续benchmark按`OPEN-012`建立证据 |
-| timer/worker不是政策 | 用户响应目标和资源竞争可观察 | 当前Qt有5 ms pump、部分产品观察/continuation使用50 ms timer；Export有当前有界worker实现 | 明确不修改、不提升为长期目标，不预选未来调度 |
+| 产品观察尚无完整实现证据 | M 公开基线、A 规模软建议、cold/warm/original/proxy与压力观察矩阵 | 当前测试通过数、单机耗时和运行吞吐只是历史/实现证据，不能替代完整产品观察 | 不从现有耗时倒推；后续量化证据另按授权建立 |
+| timer/worker不是政策 | 用户响应观察边界和资源竞争可观察 | 当前Qt有5 ms pump、部分产品观察/continuation使用50 ms timer；Export有当前有界worker实现 | 明确不修改、不提升为长期目标，不预选未来调度 |
 | 多标签产品缺失 | 每标签任务隔离、当前优先和软建议 | 当前仍以单活动DocumentSession/runtime为基础，真实多标签composition未完成 | 登记架构缺口，不决定owner集合 |
 | Proxy产品缺失 | 生成/暂停/取消/重试/删除/失效/使用状态完整闭环 | 当前代码没有已交付proxy管理、proxy Preview切换或proxy缓存产品面 | 不用文件/codec primitive冒充产品完成 |
 | Cache管理缺失 | 分类占用、精确清理、预算、安全空间、自定义位置与迁移 | 当前没有统一产品cache manager、磁盘预算、目录迁移或清理状态契约 | 交给后续Architecture/Contract |
@@ -603,11 +569,11 @@ Movix 不会只说“在高性能电脑上很流畅”。用户会看到最低�
 - 固定精确清理范围、in-use阻止、partial cleanup、目录断开、空间预检和恢复错误；
 - 固定任务归属、多标签late result隔离、资源降级和恢复freshness；
 - 建立性能fixture版本、观察点、计时入口、采样统计和报告格式；Markdown不是运行时manifest或测试oracle；
-- 为`OPEN-012`已锁定数值建立可执行测试入口，但不把历史未选方案或设备品牌写进公共API。
+- 如需为`OPEN-012`建立量化观察入口，必须另行明确 owner、Contract 和报告边界；不把历史档位、固定阈值或设备品牌写进公共API。
 
 ### 19.3 未覆盖风险
 
-- 不同codec、driver、硬件解码能力和操作系统调度差异可能让同一“能力等级”波动，参考设备等价性仍需真实证据；
+- 不同codec、driver、硬件解码能力和操作系统调度差异可能让同一负载的观察结果波动；任何报告都必须保留实际环境和限制，不把单机结果泛化为 SLA；
 - 建议规模内同时启用未来全部专业P1能力，可能超过首次实现的渲染/内存能力；需要分阶段报告，而不是缩小已锁定领域正确性；
 - proxy在原媒体offline时允许受限Preview会增加用户误以为可Export的风险，持续来源标识与preflight必须共同验收；
 - cache跨工程复用可能节省空间，但会扩大identity、隐私和安全删除风险；本稿不授权跨工程共享实现；
@@ -616,15 +582,15 @@ Movix 不会只说“在高性能电脑上很流畅”。用户会看到最低�
 - 自动清理在可移动磁盘、链接、外部清理和权限变化下存在误删风险；后续Contract必须以精确拥有证据和失败保守为底线；
 - limited analysis的消费者若尚未真实交付，对应类别不能因本稿选中就提前自动运行；Product选择不等于实现已可用；
 - 近期终态摘要与完整report的字段、路径脱敏和诊断交接仍需R1j/Diagnostics协作；`OPEN-079`只锁定20项/30天、先到即清理与手动清除，不越权决定`OPEN-013`/`OPEN-014`；
-- 正式OS支持、release provider、installer和分发能力仍由后续发布需求决定，参考设备测试不构成正式平台认证。
+- 正式OS支持、release provider、installer和分发能力仍由后续发布需求决定；任意环境观察不构成正式平台认证。
 
 ## 20. 数量、评审状态与阶段影响
 
 - 本文包含连续唯一的`PPC-REQ-001`–`PPC-REQ-144`，共144项详细要求。
 - 本文包含连续唯一的`PPC-SC-001`–`PPC-SC-045`，共45项产品验收场景。
-- 本文记录八个已锁定决策轴：`OPEN-012`的设备/规模/响应三个内部子轴，以及稳定`OPEN-075`–`OPEN-079`五项决定；历史A/B/C不构成并行政策。
-- `OPEN-012`锁定D-B / S-A / R-B；`OPEN-075`锁定proxy建议后确认；`OPEN-076`锁定自适应cache预算；`OPEN-077`锁定固定前台优先；`OPEN-078`锁定仅既有明确消费者的确定性派生；`OPEN-079`锁定近期终态摘要20项或30天。本稿在R1k审核时保留的历史全局状态快照为：全局稳定决定为79项、已锁定75项、待决4项；待决集合仅`OPEN-011`、`OPEN-013`、`OPEN-014`、`OPEN-041`。该历史快照不代表当前全局状态，不指导当前决策、实现或验收。当前全局决定状态以[Desktop Editor Requirements](DESKTOP_EDITOR_REQUIREMENTS_V0_1.md)为准；涉及`OPEN-014`和`OPEN-084`的详细锁定结果以[Recovery / Diagnostics Requirements](RECOVERY_DIAGNOSTICS_REQUIREMENTS_V0_1.md)为准。
+- 本文记录 `OPEN-012` 当前保留的 M 公开基线、A 规模软建议与设备无关观察，以及稳定`OPEN-075`–`OPEN-079`五项决定；旧 R 档、响应档与 campaign 只在 006A supersede 登记中保留。
+- `OPEN-012-D` 的旧 M/R 双档与旧 R 档响应目标已由 006A supersede；`OPEN-012-S` 保留 A 基础专业规模软建议。`OPEN-075`锁定proxy建议后确认；`OPEN-076`锁定自适应cache预算；`OPEN-077`锁定固定前台优先；`OPEN-078`锁定仅既有明确消费者的确定性派生；`OPEN-079`锁定近期终态摘要20项或30天。本稿在R1k审核时保留的历史全局状态快照不代表当前全局状态，不指导当前决策、实现或验收。当前全局决定状态以[Desktop Editor Requirements](DESKTOP_EDITOR_REQUIREMENTS_V0_1.md)为准；涉及`OPEN-014`和`OPEN-084`的详细锁定结果以[Recovery / Diagnostics Requirements](RECOVERY_DIAGNOSTICS_REQUIREMENTS_V0_1.md)为准。
 - 本稿在R1k审核时保留的R0与行级状态历史快照为：R0 Requirement仍为122项，`P0 / P1 / P2 = 77 / 32 / 13`，行级`LOCKED / OPEN / DEFERRED = 114 / 2 / 6`；行级OPEN仍只有`CMD-004`、`VIS-004`。该历史快照不代表当前全局状态，不指导当前决策、实现或验收。
 - R0与R1a–R1j审核状态及全部既有锁定产品决定不变。当前阶段标记为：**R1k Performance / Proxy / Cache详细产品需求基线已于2026-07-26通过战略审核。**
-- 本基线不授权Architecture、ADR、Contract、Project JSON/Core、Workspace composition、E2b2d2c3f1、UI、代码、测试、公共API、benchmark或下一领域。
+- 本基线不授权Architecture、ADR、Contract、Project JSON/Core、Workspace composition、E2b2d2c3f1、UI、代码、测试、公共API、benchmark或下一领域；006A 的文档同步不改变这些边界。
 - Workspace architecture、composition和全部代码实施继续暂停；E、v0.12.2与v0.12仍未完成，尚未进入v0.12.3。

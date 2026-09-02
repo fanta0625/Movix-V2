@@ -12,15 +12,19 @@ try:
         QEasingCurve,
         QObject,
         QPropertyAnimation,
+        QPointF,
+        QRectF,
+        QSize,
         QTimer,
         Qt,
         QVariantAnimation,
     )
-    from PySide6.QtGui import QAction
+    from PySide6.QtGui import QAction, QIcon, QPainter, QPalette, QPen, QPixmap
     from PySide6.QtWidgets import (
         QApplication,
         QGraphicsOpacityEffect,
         QGridLayout,
+        QHBoxLayout,
         QLabel,
         QStackedWidget,
         QSplitter,
@@ -48,6 +52,13 @@ class _WorkspaceSizeClass(Enum):
     WIDE = "wide"
     MEDIUM = "medium"
     COMPACT = "compact"
+
+
+class _TimelineToolIcon(Enum):
+    ZOOM_OUT = "zoom_out"
+    ZOOM_IN = "zoom_in"
+    FIT_SEQUENCE = "fit_sequence"
+    FIT_SELECTION = "fit_selection"
 
 
 _WORKSPACE_HANDLE_HOVER_PROPERTY = "movixWorkspaceHover"
@@ -101,6 +112,10 @@ class _WorkspaceLayout(QObject):
     _AI_CONTENT_START_OPACITY = 0.0
     _AI_CONTENT_BASE_OPACITY = 1.0
     _AI_MOTION_DURATION_MS = 180
+    _TIMELINE_TOOL_BUTTON_WIDTH = 28
+    _TIMELINE_TOOL_BUTTON_HEIGHT = 24
+    _TIMELINE_TOOL_ICON_SIZE = 18
+    _TIMELINE_TOOL_ICON_RASTER_SCALE = 4
 
     def __init__(
         self,
@@ -111,6 +126,10 @@ class _WorkspaceLayout(QObject):
         program_settings: QWidget,
         export: QWidget,
         export_action: QAction,
+        timeline_zoom_out_action: QAction,
+        timeline_zoom_in_action: QAction,
+        timeline_fit_sequence_action: QAction,
+        timeline_fit_selection_action: QAction,
     ) -> None:
         super().__init__(page)
         self._page = page
@@ -367,11 +386,48 @@ class _WorkspaceLayout(QObject):
             "movix-timeline-title",
             self.timeline_panel,
         )
-        timeline_layout = QVBoxLayout(self.timeline_panel)
+        self.timeline_tools = QWidget(self.timeline_panel)
+        self.timeline_tools.setObjectName("movix-timeline-tools")
+        self.timeline_tools.setFixedSize(
+            self._TIMELINE_TOOL_BUTTON_WIDTH * 4
+            + 2 * 3
+            + 4,
+            self._TIMELINE_TOOL_BUTTON_HEIGHT,
+        )
+        timeline_tools_layout = QHBoxLayout(self.timeline_tools)
+        timeline_tools_layout.setContentsMargins(0, 0, 4, 0)
+        timeline_tools_layout.setSpacing(2)
+        self.timeline_tool_buttons = (
+            self._make_timeline_tool_button(
+                timeline_zoom_out_action,
+                "timeline-zoom-out-button",
+                _TimelineToolIcon.ZOOM_OUT,
+            ),
+            self._make_timeline_tool_button(
+                timeline_zoom_in_action,
+                "timeline-zoom-in-button",
+                _TimelineToolIcon.ZOOM_IN,
+            ),
+            self._make_timeline_tool_button(
+                timeline_fit_sequence_action,
+                "timeline-fit-sequence-button",
+                _TimelineToolIcon.FIT_SEQUENCE,
+            ),
+            self._make_timeline_tool_button(
+                timeline_fit_selection_action,
+                "timeline-fit-selection-button",
+                _TimelineToolIcon.FIT_SELECTION,
+            ),
+        )
+        for button in self.timeline_tool_buttons:
+            timeline_tools_layout.addWidget(button)
+        timeline_layout = QGridLayout(self.timeline_panel)
         timeline_layout.setContentsMargins(0, 0, 0, 0)
         timeline_layout.setSpacing(0)
-        timeline_layout.addWidget(self.timeline_title)
-        timeline_layout.addWidget(timeline, 1)
+        timeline_layout.addWidget(self.timeline_title, 0, 0)
+        timeline_layout.addWidget(self.timeline_tools, 0, 1)
+        timeline_layout.addWidget(timeline, 1, 0, 1, 2)
+        timeline_layout.setColumnStretch(0, 1)
 
         self.upper_splitter.addWidget(self.program_panel)
         self.upper_splitter.addWidget(self.secondary_dock)
@@ -411,6 +467,114 @@ class _WorkspaceLayout(QObject):
         self.upper_splitter.splitterMoved.connect(self._remember_dock_width)
         self.upper_splitter.splitterMoved.connect(self._remember_ai_width)
         self._schedule_layout_refresh()
+
+    def _make_timeline_tool_button(
+        self,
+        action: QAction,
+        object_name: str,
+        icon_kind: _TimelineToolIcon,
+    ) -> QToolButton:
+        button = QToolButton(self.timeline_tools)
+        button.setObjectName(object_name)
+        icon = self._make_timeline_tool_icon(icon_kind)
+        action.setIcon(icon)
+        button.setDefaultAction(action)
+        button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
+        button.setAutoRaise(True)
+        button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        button.setFixedSize(
+            self._TIMELINE_TOOL_BUTTON_WIDTH,
+            self._TIMELINE_TOOL_BUTTON_HEIGHT,
+        )
+        button.setIconSize(
+            QSize(
+                self._TIMELINE_TOOL_ICON_SIZE,
+                self._TIMELINE_TOOL_ICON_SIZE,
+            )
+        )
+        label = action.text().replace("&", "").replace("…", "")
+        button.setToolTip(label)
+        button.setStatusTip(label)
+        button.setAccessibleName(label)
+        return button
+
+    def _make_timeline_tool_icon(
+        self,
+        icon_kind: _TimelineToolIcon,
+    ) -> QIcon:
+        icon = QIcon()
+        palette = self._page.palette()
+        for mode, color_group in (
+            (QIcon.Mode.Normal, QPalette.ColorGroup.Active),
+            (QIcon.Mode.Disabled, QPalette.ColorGroup.Disabled),
+        ):
+            raster_size = self._TIMELINE_TOOL_ICON_SIZE * (
+                self._TIMELINE_TOOL_ICON_RASTER_SCALE
+            )
+            pixmap = QPixmap(raster_size, raster_size)
+            pixmap.fill(Qt.GlobalColor.transparent)
+            painter = QPainter(pixmap)
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            painter.scale(
+                self._TIMELINE_TOOL_ICON_RASTER_SCALE,
+                self._TIMELINE_TOOL_ICON_RASTER_SCALE,
+            )
+            pen = QPen(
+                palette.color(
+                    color_group,
+                    QPalette.ColorRole.ButtonText,
+                )
+            )
+            pen.setWidthF(1.7)
+            pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+            pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+            painter.setPen(pen)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            self._draw_timeline_tool_icon(painter, icon_kind)
+            painter.end()
+            pixmap.setDevicePixelRatio(self._TIMELINE_TOOL_ICON_RASTER_SCALE)
+            icon.addPixmap(pixmap, mode)
+        return icon
+
+    @staticmethod
+    def _draw_timeline_tool_icon(
+        painter: QPainter,
+        icon_kind: _TimelineToolIcon,
+    ) -> None:
+        if icon_kind in {
+            _TimelineToolIcon.ZOOM_OUT,
+            _TimelineToolIcon.ZOOM_IN,
+        }:
+            painter.drawEllipse(QRectF(2.0, 2.0, 9.0, 9.0))
+            painter.drawLine(QPointF(10.0, 10.0), QPointF(15.5, 15.5))
+            painter.drawLine(QPointF(4.5, 6.5), QPointF(8.5, 6.5))
+            if icon_kind is _TimelineToolIcon.ZOOM_IN:
+                painter.drawLine(QPointF(6.5, 4.5), QPointF(6.5, 8.5))
+            return
+
+        if icon_kind is _TimelineToolIcon.FIT_SEQUENCE:
+            painter.drawLine(QPointF(2.0, 5.0), QPointF(2.0, 2.0))
+            painter.drawLine(QPointF(2.0, 2.0), QPointF(5.0, 2.0))
+            painter.drawLine(QPointF(13.0, 2.0), QPointF(16.0, 2.0))
+            painter.drawLine(QPointF(16.0, 2.0), QPointF(16.0, 5.0))
+            painter.drawLine(QPointF(2.0, 13.0), QPointF(2.0, 16.0))
+            painter.drawLine(QPointF(2.0, 16.0), QPointF(5.0, 16.0))
+            painter.drawLine(QPointF(13.0, 16.0), QPointF(16.0, 16.0))
+            painter.drawLine(QPointF(16.0, 16.0), QPointF(16.0, 13.0))
+            painter.drawLine(QPointF(4.0, 9.0), QPointF(14.0, 9.0))
+            for x in (6.0, 9.0, 12.0):
+                painter.drawLine(QPointF(x, 7.5), QPointF(x, 10.5))
+            return
+
+        painter.drawLine(QPointF(2.0, 5.0), QPointF(2.0, 2.0))
+        painter.drawLine(QPointF(2.0, 2.0), QPointF(5.0, 2.0))
+        painter.drawLine(QPointF(13.0, 2.0), QPointF(16.0, 2.0))
+        painter.drawLine(QPointF(16.0, 2.0), QPointF(16.0, 5.0))
+        painter.drawLine(QPointF(2.0, 13.0), QPointF(2.0, 16.0))
+        painter.drawLine(QPointF(2.0, 16.0), QPointF(5.0, 16.0))
+        painter.drawLine(QPointF(13.0, 16.0), QPointF(16.0, 16.0))
+        painter.drawLine(QPointF(16.0, 16.0), QPointF(16.0, 13.0))
+        painter.drawRect(QRectF(5.0, 5.0, 8.0, 8.0))
 
     def _make_panel_title(
         self,

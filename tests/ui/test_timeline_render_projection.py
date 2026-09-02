@@ -128,6 +128,7 @@ def _viewport_payload(
     *,
     horizontal_scale: Fraction = Fraction(2, 1),
     offset: tuple[Fraction, Fraction] = (Fraction(12, 1), Fraction(8, 1)),
+    framing_inset_x: Fraction = Fraction(0, 1),
 ) -> _TimelineViewportPayload:
     return _TimelineViewportPayload(
         horizontal_scale=horizontal_scale,
@@ -138,6 +139,7 @@ def _viewport_payload(
             Time.seconds(Fraction(1, 2)),
             Time.seconds(Fraction(4, 1)),
         ),
+        framing_inset_x=framing_inset_x,
     )
 
 
@@ -420,6 +422,7 @@ def test_viewport_payload_and_visual_are_immutable_and_revision_isolated() -> No
     )
     assert changed.viewport_visual.scale_x == Fraction(2, 1)
     assert changed.viewport_visual.dpr == Fraction(5, 4)
+    assert changed.viewport_visual.framing_inset_x == Fraction(0, 1)
     assert changed.selection_visual is initial.selection_visual
     assert owner.publish_viewport(
         payload,
@@ -432,6 +435,34 @@ def test_viewport_payload_and_visual_are_immutable_and_revision_isolated() -> No
         expected_renderer_epoch=changed.renderer_epoch,
         expected_render_generation=changed.render_generation,
     ) is changed
+
+
+def test_viewport_visual_keeps_private_framing_inset_outside_scene_geometry() -> None:
+    owner = _TimelineRenderProjectionOwner(
+        tab_id="tab-1",
+        session_id="session-1",
+        runtime_id="runtime-1",
+        runtime_generation=0,
+    )
+    initial = _publish_owner_view_model(owner, _linked_view_model())
+    assert initial is not None
+    payload = _viewport_payload(framing_inset_x=Fraction(32, 1))
+    changed = owner.publish_viewport(
+        payload,
+        tab_id=initial.tab_id,
+        session_id=initial.session_id,
+        runtime_id=initial.runtime_id,
+        runtime_generation=initial.runtime_generation,
+        current_tab_id=initial.tab_id,
+        base_viewport_revision=initial.viewport_revision,
+        expected_renderer_epoch=initial.renderer_epoch,
+        expected_render_generation=initial.render_generation,
+    )
+    assert changed is not None
+    assert changed.viewport_visual.framing_inset_x == Fraction(32, 1)
+    assert changed.viewport_visual.visible_scene_geometry.x == Fraction(12, 1)
+    assert changed.viewport_visual.visible_scene_geometry.width == Fraction(288, 1)
+    assert changed.viewport_visual.pixel_scroll_x == Fraction(24, 1)
 
 
 def test_viewport_proposal_requires_current_tab_identity_and_generation() -> None:

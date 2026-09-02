@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import importlib.util
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 
@@ -615,6 +616,48 @@ def test_welcome_open_failure_is_structured_feedback_without_phantom_tab(tmp_pat
     assert state.current_tab_id is None
     assert window._page_host.currentWidget() is window._welcome_page
     assert str(missing) in window._welcome_page.feedback.text()
+
+
+@pytest.mark.parametrize(
+    ("selected_path", "expected_path"),
+    [
+        (
+            "tests/fixtures/media/audio_only_project.movix.json",
+            Path("tests/fixtures/media/audio_only_project.movix.json"),
+        ),
+        ("", None),
+    ],
+)
+def test_open_dialog_filters_v04_json_and_preserves_selection_or_cancel(
+    monkeypatch: pytest.MonkeyPatch,
+    selected_path: str,
+    expected_path: Path | None,
+):
+    from movix.ui.qt import product_shell
+
+    captured = []
+
+    def fake_get_open_file_name(parent, title, directory, file_filter):
+        captured.append((parent, title, directory, file_filter))
+        return selected_path, ""
+
+    monkeypatch.setattr(
+        product_shell.QFileDialog,
+        "getOpenFileName",
+        fake_get_open_file_name,
+    )
+
+    window = _window()
+
+    assert window._choose_open_path() == expected_path
+    assert captured == [
+        (
+            window,
+            "Open Movix Project",
+            "",
+            "Movix Project (*.movix *.movix.json)",
+        )
+    ]
 
 
 def test_welcome_new_pending_does_not_publish_phantom_tab(

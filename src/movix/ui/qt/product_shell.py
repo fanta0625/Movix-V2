@@ -92,6 +92,7 @@ from ._workspace_program_settings import (
 )
 from ._workspace_layout import _WorkspaceLayout
 from movix.app.workspace_commands import (
+    CommandReasonCode,
     _WorkspaceDiagnosticCorrelation,
     _workspace_caught_error_text,
     _workspace_owner_error_text,
@@ -140,6 +141,76 @@ def _timeline_command_rejection_code(result: WorkspaceCommandResult) -> str | No
     if edit is not None and edit.error is not None:
         return edit.error.cause_code or edit.error.code.value
     return None
+
+
+_COMMAND_REASON_USER_TEXT: dict[CommandReasonCode, str] = {
+    CommandReasonCode.WORKSPACE_EXIT_PREPARING: (
+        "Wait for Exit preparation to finish."
+    ),
+    CommandReasonCode.WORKSPACE_EXITING: "Wait for Exit to finish.",
+    CommandReasonCode.WORKSPACE_CLOSED: "Open a project tab first.",
+    CommandReasonCode.CURRENT_TAB_REQUIRED: "Open a project tab first.",
+    CommandReasonCode.TARGET_NOT_READY: (
+        "Wait for the project to finish loading."
+    ),
+    CommandReasonCode.TARGET_SAVING: "Wait for the current save to finish.",
+    CommandReasonCode.TARGET_CLOSE_PREPARING: (
+        "Finish or cancel closing the tab first."
+    ),
+    CommandReasonCode.TARGET_CLOSING: "Wait for the tab to finish closing.",
+    CommandReasonCode.TARGET_CLEAN: "Make a project change first.",
+    CommandReasonCode.MODAL_ACTIVE: "Close the active dialog first.",
+    CommandReasonCode.TEXT_INPUT_ACTIVE: "Finish text editing first.",
+    CommandReasonCode.IME_COMPOSING: "Finish text composition first.",
+    CommandReasonCode.TIMELINE_DRAG_ACTIVE: "Finish the Timeline drag first.",
+    CommandReasonCode.FOCUS_OUTSIDE_SCOPE: "Focus the Timeline first.",
+    CommandReasonCode.NO_SELECTION: (
+        "Select at least one Timeline clip first."
+    ),
+    CommandReasonCode.NOTHING_TO_UNDO: "Make a project change first.",
+    CommandReasonCode.NOTHING_TO_REDO: "Undo a project change first.",
+    CommandReasonCode.PREVIEW_UNAVAILABLE: "Make the Preview available first.",
+    CommandReasonCode.PREVIEW_CLOSED: "Open the Preview first.",
+    CommandReasonCode.PREVIEW_ERROR: "Resolve the Preview error first.",
+    CommandReasonCode.PREVIEW_RETRY_UNAVAILABLE: (
+        "Wait for a Preview error first."
+    ),
+    CommandReasonCode.TIMELINE_EMPTY: "Add at least one Timeline clip first.",
+    CommandReasonCode.EXPORT_SLOT_BUSY: "Wait for the active Export to finish.",
+    CommandReasonCode.EXPORT_JOB_ACTIVE: (
+        "Wait for the active Export to finish."
+    ),
+    CommandReasonCode.EXPORT_JOB_INACTIVE: "Start an Export first.",
+    CommandReasonCode.EXPORT_CANCEL_UNAVAILABLE: (
+        "Wait until Export cancellation is available."
+    ),
+    CommandReasonCode.EXPORT_RETRY_UNAVAILABLE: (
+        "Complete a failed Export first."
+    ),
+    CommandReasonCode.EXPORT_OUTPUT_UNAVAILABLE: "Complete an Export first.",
+    CommandReasonCode.RECENT_PROJECT_UNAVAILABLE: (
+        "Open a recent project first."
+    ),
+    CommandReasonCode.FEATURE_UNAVAILABLE: (
+        "This feature is unavailable in this build."
+    ),
+    CommandReasonCode.COMMAND_STATE_STALE: (
+        "Refresh the current command state first."
+    ),
+}
+
+if set(_COMMAND_REASON_USER_TEXT) != set(CommandReasonCode):
+    raise RuntimeError("CommandReasonCode requires a Qt user-text mapping")
+
+
+def _command_feedback_text(
+    action: QAction,
+    reason_code: CommandReasonCode | None,
+) -> str:
+    label = action.text().replace("&", "").replace("…", "")
+    if reason_code is None:
+        return label
+    return f"{label} - {_COMMAND_REASON_USER_TEXT[reason_code]}"
 
 
 @dataclass(slots=True)
@@ -298,6 +369,7 @@ class WorkspaceWindow(QMainWindow):
             panel_callback=self._execute_panel_effect,
             theme_callback=self._execute_theme_effect,
             close_callback=self._consume_terminal_close_effect,
+            viewport_callback=self._execute_timeline_viewport_effect,
         )
         self._sync_from_workspace()
 
@@ -313,7 +385,6 @@ class WorkspaceWindow(QMainWindow):
         if hasattr(self, "_interaction_observer"):
             self._interaction_observer._resume_delivery()
         super().showEvent(event)
-        QTimer.singleShot(0, self._frame_current_timeline)
 
     def hideEvent(self, event: QEvent) -> None:
         if hasattr(self, "_interaction_observer"):
@@ -597,10 +668,48 @@ class WorkspaceWindow(QMainWindow):
             ("export", CommandId.EXPORT_OPEN_PANEL, "&Export…", QKeySequence(), self._open_export_panel),
             ("exit", CommandId.APPLICATION_EXIT, "E&xit", QKeySequence.StandardKey.Quit, self.request_exit),
             ("diagnostics", CommandId.APPLICATION_SHOW_DIAGNOSTICS, "Diagnostics…", QKeySequence(), self._show_diagnostics_command),
+            (
+                "timeline_zoom_out",
+                CommandId.VIEW_TIMELINE_ZOOM_OUT,
+                "Zoom Out",
+                QKeySequence("-"),
+                lambda: self._dispatch_timeline_viewport_command(
+                    CommandId.VIEW_TIMELINE_ZOOM_OUT
+                ),
+            ),
+            (
+                "timeline_zoom_in",
+                CommandId.VIEW_TIMELINE_ZOOM_IN,
+                "Zoom In",
+                QKeySequence("+"),
+                lambda: self._dispatch_timeline_viewport_command(
+                    CommandId.VIEW_TIMELINE_ZOOM_IN
+                ),
+            ),
+            (
+                "timeline_fit_sequence",
+                CommandId.VIEW_TIMELINE_FIT_SEQUENCE,
+                "Fit Sequence",
+                QKeySequence(),
+                lambda: self._dispatch_timeline_viewport_command(
+                    CommandId.VIEW_TIMELINE_FIT_SEQUENCE
+                ),
+            ),
+            (
+                "timeline_fit_selection",
+                CommandId.VIEW_TIMELINE_FIT_SELECTION,
+                "Fit Selection",
+                QKeySequence(),
+                lambda: self._dispatch_timeline_viewport_command(
+                    CommandId.VIEW_TIMELINE_FIT_SELECTION
+                ),
+            ),
         )
         for key, command_id, label, shortcut, callback in definitions:
             action = QAction(label, self)
             action.setShortcut(shortcut)
+            action.setToolTip(label.replace("&", "").replace("…", ""))
+            action.setStatusTip(label.replace("&", "").replace("…", ""))
             if command_id in {CommandId.EDIT_DELETE, CommandId.EDIT_SPLIT}:
                 action.setAutoRepeat(False)
             action.setProperty("movixCommandId", command_id.value)
@@ -813,13 +922,6 @@ class WorkspaceWindow(QMainWindow):
                 self._page_host.setCurrentWidget(page)
                 if page is self._welcome_page:
                     self._welcome_page.focus_primary_action()
-        QTimer.singleShot(0, self._frame_current_timeline)
-
-    def _frame_current_timeline(self) -> None:
-        runtime = self._current_runtime()
-        if runtime is not None:
-            runtime.timeline._frame_workspace_content()
-
     def _sync_timeline_resource_runtimes(
         self,
         state: WorkspaceState,
@@ -866,7 +968,11 @@ class WorkspaceWindow(QMainWindow):
             runtime_id=tab.runtime_id,
             runtime_generation=tab.runtime_generation,
         )
-        timeline = _TimelineQuickAdapter(render_owner, parent=page)
+        timeline = _TimelineQuickAdapter(
+            render_owner,
+            parent=page,
+            diagnostics_observer=self._diagnostics_observer,
+        )
         preview_panel = ReferencePreviewPanel(page)
         session_owner = self._workspace.get_project_session(
             tab_id=tab.tab_id,
@@ -897,6 +1003,12 @@ class WorkspaceWindow(QMainWindow):
             program_settings=panel,
             export=export_panel,
             export_action=self._actions["export"],
+            timeline_zoom_out_action=self._actions["timeline_zoom_out"],
+            timeline_zoom_in_action=self._actions["timeline_zoom_in"],
+            timeline_fit_sequence_action=self._actions["timeline_fit_sequence"],
+            timeline_fit_selection_action=self._actions[
+                "timeline_fit_selection"
+            ],
         )
         runtime = _TabRuntime(
             tab.tab_id,
@@ -997,6 +1109,9 @@ class WorkspaceWindow(QMainWindow):
             lambda proposal, owned=runtime: self._accept_timeline_viewport(
                 owned, proposal
             )
+        )
+        timeline.viewport_feedback.connect(
+            lambda message: self.statusBar().showMessage(message, 5_000)
         )
         if not self._publish_timeline_render(runtime, tab, view_model=view_model):
             raise RuntimeError("Timeline render envelope publication failed")
@@ -1510,13 +1625,18 @@ class WorkspaceWindow(QMainWindow):
         self._accept_command_result(result)
         return result
 
-    def _accept_command_result(self, result: WorkspaceCommandResult) -> None:
-        self._stop_workspace_layout_motion()
+    def _accept_command_result(self, result: WorkspaceCommandResult) -> bool:
+        if not (
+            result.shell_effect is not None
+            and result.shell_effect.kind
+            is CommandShellEffectKind.APPLY_TIMELINE_VIEWPORT
+        ):
+            self._stop_workspace_layout_motion()
         if result.status is CommandResultStatus.EFFECT_REQUIRED:
             outcome = self._effect_executor.consume(result)
             if not outcome.succeeded and outcome.detail is not None:
                 self.statusBar().showMessage(outcome.detail, 5_000)
-            return
+            return outcome.succeeded
         self._sync_from_workspace()
         self._project_welcome_feedback(result)
         if result.status is CommandResultStatus.EXECUTED:
@@ -1524,7 +1644,7 @@ class WorkspaceWindow(QMainWindow):
             runtime = None if target is None else self._tabs_by_id.get(target.tab_id)
             if runtime is not None:
                 runtime.timeline._clear_timeline_rejection_feedback()
-            return
+            return True
         target = result.origin.target
         runtime = None if target is None else self._tabs_by_id.get(target.tab_id)
         if runtime is not None:
@@ -1547,6 +1667,7 @@ class WorkspaceWindow(QMainWindow):
         elif result.owner_error is not None:
             message = _product_owner_error_text(result.owner_error)
         self.statusBar().showMessage(message, 5_000)
+        return False
 
     def _project_actions(self, snapshot: WorkspaceCommandStateSnapshot) -> None:
         for key, command_id in self._action_commands.items():
@@ -1557,9 +1678,15 @@ class WorkspaceWindow(QMainWindow):
             if state.checked is not None:
                 action.setCheckable(True)
                 action.setChecked(state.checked)
-            reason = "" if state.reason_code is None else state.reason_code.value
-            action.setStatusTip(reason)
-            action.setToolTip(reason)
+            feedback = _command_feedback_text(action, state.reason_code)
+            action.setStatusTip(feedback)
+            action.setToolTip(feedback)
+            if key.startswith("timeline_"):
+                for runtime in self._tabs_by_id.values():
+                    for button in runtime.workspace_layout.timeline_tool_buttons:
+                        if button.defaultAction() is action:
+                            button.setStatusTip(feedback)
+                            button.setToolTip(feedback)
         for runtime in self._tabs_by_id.values():
             local = self._command_router.snapshot_for(
                 tab_id=runtime.tab_id,
@@ -1704,57 +1831,24 @@ class WorkspaceWindow(QMainWindow):
             or self._tabs_by_id.get(runtime.tab_id) is not runtime
         ):
             return False
-        state = self._workspace.observe()
-        if state.status is not WorkspaceStatus.ACTIVE:
-            return False
-        tab = next(
-            (item for item in state.tabs if item.tab_id == runtime.tab_id),
-            None,
+        requires_focus = getattr(
+            runtime.timeline,
+            "_viewport_proposal_requires_focus",
+            True,
         )
-        if (
-            tab is None
-            or tab.status is not ProjectTabStatus.READY
-            or state.current_tab_id != runtime.tab_id
-            or (
-                tab.tab_id,
-                tab.session_id,
-                tab.runtime_id,
-                tab.runtime_generation,
-            )
-            != (
-                runtime.tab_id,
-                runtime.session_id,
-                runtime.runtime_id,
-                runtime.runtime_generation,
-            )
-            or (
-                proposal.tab_id,
-                proposal.session_id,
-                proposal.runtime_id,
-                proposal.runtime_generation,
-            )
-            != (
-                runtime.tab_id,
-                runtime.session_id,
-                runtime.runtime_id,
-                runtime.runtime_generation,
-            )
-        ):
+        if not isinstance(requires_focus, bool):
             return False
-        envelope = runtime.render_owner.publish_viewport(
-            proposal.payload,
-            tab_id=proposal.tab_id,
-            session_id=proposal.session_id,
-            runtime_id=proposal.runtime_id,
-            runtime_generation=proposal.runtime_generation,
-            current_tab_id=state.current_tab_id,
-            base_viewport_revision=proposal.base_viewport_revision,
-            expected_renderer_epoch=proposal.renderer_epoch,
-            expected_render_generation=proposal.render_generation,
+        target = self._command_router._accept_timeline_viewport_proposal(
+            proposal,
+            require_focus=requires_focus,
         )
-        if envelope is None:
+        if target is None:
             return False
-        return runtime.timeline._set_render_envelope(envelope)
+        return self._apply_timeline_viewport_proposal(
+            runtime,
+            proposal,
+            target=target,
+        )
 
     def _publish_timeline_selection(
         self, runtime: _TabRuntime, selection: object
@@ -1791,7 +1885,6 @@ class WorkspaceWindow(QMainWindow):
         try:
             self._command_router.update_interaction(
                 target=target,
-                focus_scope=FocusScope.TIMELINE,
                 selected_clip_ids=selected,
                 primary_clip_id=None if not selected else selected[0],
             )
@@ -1828,9 +1921,14 @@ class WorkspaceWindow(QMainWindow):
                 )
             return
         target = self._target_for_tab(tab)
+        focus_scope, modal_active, ime_composing = (
+            self._interaction_observer.observe()
+        )
         self._command_router.update_interaction(
             target=target,
-            focus_scope=FocusScope.TIMELINE,
+            focus_scope=focus_scope,
+            modal_active=modal_active,
+            ime_composing=ime_composing,
             timeline_drag_active=active,
         )
         target = self._target_for_tab(tab)
@@ -1916,12 +2014,19 @@ class WorkspaceWindow(QMainWindow):
             return
         try:
             target = self._target_for_tab(tab)
+            focus_scope, modal_active, ime_composing = (
+                self._interaction_observer.observe()
+            )
             self._command_router.update_interaction(
                 target=target,
+                focus_scope=focus_scope,
+                modal_active=modal_active,
+                ime_composing=ime_composing,
                 timeline_drag_active=False,
             )
         except (RuntimeError, ValueError):
             return
+        self._project_actions(self._command_router.snapshot())
 
     def _refresh_tab_labels(self) -> None:
         state = self._workspace.observe()
@@ -1943,10 +2048,36 @@ class WorkspaceWindow(QMainWindow):
     ) -> bool:
         return (
             runtime is not None
+            and runtime.tab_id == target.tab_id
             and runtime.session_id == target.session_id
             and runtime.runtime_id == target.runtime_id
             and runtime.runtime_generation == target.runtime_generation
         )
+
+    def _dispatch_timeline_viewport_command(
+        self,
+        command_id: CommandId,
+    ) -> WorkspaceCommandResult:
+        if command_id not in {
+            CommandId.VIEW_TIMELINE_ZOOM_IN,
+            CommandId.VIEW_TIMELINE_ZOOM_OUT,
+            CommandId.VIEW_TIMELINE_FIT_SEQUENCE,
+            CommandId.VIEW_TIMELINE_FIT_SELECTION,
+        }:
+            raise ValueError("command_id must be a Timeline viewport command")
+        self._publish_qt_interaction()
+        snapshot = self._command_router.snapshot()
+        target = snapshot.current_target
+        result = self._command_router.dispatch(
+            WorkspaceCommandInvocation(
+                f"timeline-viewport-command-{uuid4().hex}",
+                command_id,
+                snapshot.workspace_revision,
+                target=target,
+            )
+        )
+        self._accept_command_result(result)
+        return result
 
     def _dispatch_timeline_command(
         self,
@@ -1962,15 +2093,32 @@ class WorkspaceWindow(QMainWindow):
         )
         if tab is None or runtime.session_id != tab.session_id:
             return None
+        if command_id is CommandId.EDIT_SPLIT and not isinstance(at, Time):
+            raise TypeError("Split command requires a Core Time")
+        self._publish_qt_interaction()
         target = self._target_for_tab(tab)
-        kwargs = {"target": target, "focus_scope": FocusScope.TIMELINE}
-        if command_id is CommandId.EDIT_SPLIT:
-            if not isinstance(at, Time):
-                raise TypeError("Split command requires a Core Time")
-            kwargs["playhead"] = at
-        self._command_router.update_interaction(**kwargs)
+        focus_scope, modal_active, ime_composing = (
+            self._interaction_observer.observe()
+        )
+        if (
+            command_id is CommandId.EDIT_SPLIT
+            and focus_scope is FocusScope.TIMELINE
+            and not modal_active
+            and not ime_composing
+        ):
+            projection = self._command_router._projection.tab_projection(target)
+            if (
+                projection is not None
+                and not projection.interaction.timeline_drag_active
+                and projection.interaction.selection is not None
+                and projection.interaction.selection.selected_clip_ids
+            ):
+                self._command_router.update_interaction(
+                    target=target,
+                    playhead=at,
+                )
+                target = self._target_for_tab(tab)
         snapshot = self._command_router.snapshot()
-        target = self._target_for_tab(tab)
         result = self._command_router.dispatch(
             WorkspaceCommandInvocation(
                 f"timeline-command-{uuid4().hex}",
@@ -1990,9 +2138,11 @@ class WorkspaceWindow(QMainWindow):
 
     def _split_current_at_playhead(self) -> WorkspaceCommandResult | None:
         runtime = self._current_runtime()
-        return None if runtime is None else self._dispatch_timeline_command(
-            runtime, CommandId.EDIT_SPLIT, Time.zero()
-        )
+        if runtime is None:
+            return None
+        projection = runtime.render_owner.projection
+        at = Time.zero() if projection is None else projection._playhead
+        return self._dispatch_timeline_command(runtime, CommandId.EDIT_SPLIT, at)
 
     def _execute_panel_effect(self, effect: CommandShellEffect) -> bool:
         if effect.kind is not CommandShellEffectKind.SET_EXPORT_PANEL_VISIBLE:
@@ -2019,6 +2169,85 @@ class WorkspaceWindow(QMainWindow):
         values["export_panel_visible"] = effect.target_visible
         self._command_router.update_interaction(**values)
         return True
+
+    def _apply_timeline_viewport_proposal(
+        self,
+        runtime: _TabRuntime,
+        proposal: object,
+        *,
+        target: WorkspaceCommandTarget,
+    ) -> bool:
+        if not isinstance(proposal, _TimelineViewportProposal):
+            return False
+        if not self._runtime_matches_target(runtime, target):
+            return False
+        state = self._workspace.observe()
+        if state.status is not WorkspaceStatus.ACTIVE:
+            return False
+        if state.current_tab_id != target.tab_id:
+            return False
+        tab = next(
+            (item for item in state.tabs if item.tab_id == target.tab_id),
+            None,
+        )
+        if tab is None or tab.status is not ProjectTabStatus.READY:
+            return False
+        if not runtime.viewport_acceptance_open:
+            return False
+        try:
+            if self._target_for_tab(tab) != target:
+                return False
+        except (RuntimeError, ValueError):
+            return False
+        if (
+            proposal.tab_id,
+            proposal.session_id,
+            proposal.runtime_id,
+            proposal.runtime_generation,
+        ) != (
+            target.tab_id,
+            target.session_id,
+            target.runtime_id,
+            target.runtime_generation,
+        ):
+            return False
+        envelope = runtime.render_owner.publish_viewport(
+            proposal.payload,
+            tab_id=proposal.tab_id,
+            session_id=proposal.session_id,
+            runtime_id=proposal.runtime_id,
+            runtime_generation=proposal.runtime_generation,
+            current_tab_id=state.current_tab_id,
+            base_viewport_revision=proposal.base_viewport_revision,
+            expected_renderer_epoch=proposal.renderer_epoch,
+            expected_render_generation=proposal.render_generation,
+        )
+        if envelope is None:
+            return False
+        return runtime.timeline._set_render_envelope(envelope)
+
+    def _execute_timeline_viewport_effect(
+        self,
+        effect: CommandShellEffect,
+    ) -> bool:
+        if effect.kind is not CommandShellEffectKind.APPLY_TIMELINE_VIEWPORT:
+            return False
+        target = effect.origin.target
+        if target is None:
+            return False
+        runtime = self._tabs_by_id.get(target.tab_id)
+        if not self._runtime_matches_target(runtime, target):
+            return False
+        proposal = runtime.timeline._viewport_proposal_for_command(
+            effect.origin.command_id
+        )
+        if proposal is None:
+            return False
+        return self._apply_timeline_viewport_proposal(
+            runtime,
+            proposal,
+            target=target,
+        )
 
     def _show_diagnostics_command(self) -> WorkspaceCommandResult:
         snapshot = self._command_router.snapshot()
@@ -3486,7 +3715,10 @@ class WorkspaceWindow(QMainWindow):
 
     def _choose_open_path(self) -> Path | None:
         value, _ = QFileDialog.getOpenFileName(
-            self, "Open Movix Project", "", "Movix Project (*.movix)"
+            self,
+            "Open Movix Project",
+            "",
+            "Movix Project (*.movix *.movix.json)",
         )
         return Path(value) if value else None
 

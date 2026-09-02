@@ -37,9 +37,9 @@
 
 - 第一代不暴露多 Sequence、nested/compound、multicam editing、任意重新关联/多成员 link、group、ripple/roll/slip/slide、工程内变速或完整工具模式；这些不是永久 OUT，分层见第 14 节。默认 linked A/V 与其明确解除关联属于 P0，不等于上述通用 link/relink/group 能力。
 - 本文不决定播放中移动 playhead 的 transport 后果、scrub 音频、逐帧 VFR 选择、Source/Program Monitor 控件深度或 decoder 恢复；这些继续属于 `OPEN-005`、`OPEN-030` 与 Preview/Monitoring 详细需求。
-- 本文不锁定轨道数、Clip 数、Timeline 时长、像素比例、缩略图采样密度、响应阈值或缓存预算；这些由 Performance 详细需求量化。
+- 本文不锁定轨道数、Clip 数、Timeline 时长、缩略图采样密度、响应阈值或缓存预算；viewport policy 参数由第 7 节固定，Performance 只量化响应证据。
 - 本文不把当前公开Core Timeline直接重命名为Product Sequence。`DEC-PJM-TARGET-001`冻结的第一代Project恰有一个Sequence和一个由其排他拥有的Timeline graph；当前准确类型与完整性由[Project JSON v0.4 Contract](../formats/PROJECT_JSON_V0_4.md)和当前Core Contract拥有，v0.1-v0.3只作为Historical/Superseded格式回看。
-- 本文不实现或修改任何公开 API、Package API Map、Project JSON schema、Qt 产品入口或测试。
+- 本文不实现或修改任何公开 API、Package API Map、Project JSON schema、Qt 产品入口或测试；除第 7.2 节已锁定的 Timeline viewport 路线外，不新增其他 renderer 或状态 owner。本轮只同步指定文档，不修改源码、测试、GUI 或 Git 状态，也不授权 scrollbar 实现。
 
 ### 2.3 不得破坏的不变量
 
@@ -92,7 +92,7 @@ owner 给出的边界，不复制 Project、collision、source、lock 或时间�
 
 - `TE-REQ-005`：Sequence 的节目起点为精确时间 `0`；持久 Clip 边界、marker 时间和所有帧对齐编辑结果必须落在 Sequence edit rate 的合法帧边界上。
 - `TE-REQ-006`：Sequence **节目内容结束时间**是当前所有持久节目内容的最大结束时间；空 Sequence 的节目内容结束时间为 `0`。删除、move 或向内 trim 最末内容可以缩短该时间；普通 gap、尾部 marker 与当前 playhead 都不延长节目内容，也不制造隐含黑场输出。
-- `TE-REQ-007`：节目内容时间域使用左闭右开语义 `[0, 节目内容结束时间)`；节目内容结束时间是默认全 Sequence Program Preview/Export 的节目 EOS，不是最后一帧的第二个名字。最后一个可见帧的起点严格早于 EOS。Timeline 可导航范围是独立的会话/视图语义，其上界至少覆盖节目内容、全部 sequence marker 与当前 playhead；具体视口增长、滚动上限和性能政策留给 UI/Performance 设计。
+- `TE-REQ-007`：节目内容时间域使用左闭右开语义 `[0, 节目内容结束时间)`；节目内容结束时间是默认全 Sequence Program Preview/Export 的节目 EOS，不是最后一帧的第二个名字。最后一个可见帧的起点严格早于 EOS。Timeline 可导航范围是独立的会话/视图语义，其上界至少覆盖节目内容、全部 sequence marker 与当前 playhead；具体 viewport 参数、增长/滚动边界、边界反馈和 Fit 例外由第 7 节唯一 Timeline Product policy 固定，Performance 只定义响应测量。
 - `TE-REQ-008`：轨道没有内容覆盖的合法区间是 gap。gap 保持可导航、可放置、可标记；Program Preview 必须显示明确空节目状态，不能保留上一帧冒充内容。
 - `TE-REQ-009`：持续 Program transport 可以拥有帧间连续位置，但所有 frame-aligned edit intent 必须使用当前 Sequence edit rate 上可解释的帧边界。Timeline 不从像素或连续 transport 位置自行创造近似工程时间。
 
@@ -107,7 +107,7 @@ owner 给出的边界，不复制 Project、collision、source、lock 或时间�
 
 ### 3.4 `OPEN-056` Sequence 尾部与 marker
 
-`OPEN-056` 已锁定：节目内容结束时间与 Timeline 可导航范围是两个不同概念。默认全 Sequence Program Preview/Export 在节目内容结束时间到达节目 EOS；尾部 marker、尾部 playhead 或可导航视口不延长输出、不制造黑场，也不承担 Sequence In/Out、work area 或 Export range 的职责。将来若支持这些显式范围，由 Preview/Delivery 详细需求独立定义。删除、trim 或 move 内容后，既有 marker 始终保留原绝对 Sequence time；Timeline 可继续导航到节目结束后的 marker，而 Program Monitor 必须投影明确的节目结束后/gap 状态。该决定不锁定视口增长算法、滚动上限或性能阈值。
+`OPEN-056` 已锁定：节目内容结束时间与 Timeline 可导航范围是两个不同概念。默认全 Sequence Program Preview/Export 在节目内容结束时间到达节目 EOS；尾部 marker、尾部 playhead 或可导航视口不延长输出、不制造黑场，也不承担 Sequence In/Out、work area 或 Export range 的职责。将来若支持这些显式范围，由 Preview/Delivery 详细需求独立定义。删除、trim 或 move 内容后，既有 marker 始终保留原绝对 Sequence time；Timeline 可继续导航到节目结束后的 marker，而 Program Monitor 必须投影明确的节目结束后/gap 状态。该决定不改变第 7 节唯一 Timeline viewport policy；显式 In/Out、work area 和 Export range 仍由 Preview/Delivery 详细需求独立定义。
 
 ## 4. Timeline 工作区与轨道
 
@@ -186,14 +186,38 @@ owner 给出的边界，不复制 Project、collision、source、lock 或时间�
 
 ### 7.1 已锁定产品行为
 
-- `TE-REQ-041`：水平滚动与时间缩放只改变当前标签 Timeline 视图；不改变 Project、history、dirty、playhead 时间、selection 身份、Clip 边界或 marker 时间。
+- `TE-REQ-041`：水平/垂直滚动与时间缩放只改变当前标签 Timeline 视图；不改变 Project、history、dirty、playhead 时间、selection 身份、Clip 边界或 marker 时间。
 - `TE-REQ-042`：缩放只改变横向时间密度，不缩放轨高、文字、图标、trim handle 或焦点指示；linked card的`14` logical-px全卡高hit lane与居中的`4 x 30` logical-px视觉抓手保持逻辑像素稳定，不随zoom缩放；滚动后仍能定位全部合法时间。
-- `TE-REQ-043`：鼠标、触控板、快捷键和可见工具栏入口必须有一致的 zoom 语义；普通滚动不被无提示劫持为 zoom。
+- `TE-REQ-043`：鼠标、触控板、双轴 scrollbar 的 navigation 交互，以及快捷键和可见工具栏入口的 zoom 交互，必须分别遵循一致语义；普通滚动不被无提示劫持为 zoom。
 - `TE-REQ-044`：缩放后 playhead、selection、Clip edge、marker 与 filmstrip 必须按同一时间映射对齐；旧 filmstrip 可先显示占位，但不能错位冒充 fresh 结果。
-- `TE-REQ-045`：最小/最大缩放与极端时长必须保留可操作的 Clip/边缘和反馈；具体比例和阈值由 Performance 需求确定。
+- `TE-REQ-045`：最小/最大缩放与极端时长必须保留可操作的 Clip/边缘和反馈；普通手动范围、步进、Fit 规则、导航增长与边界反馈由本节唯一 Timeline viewport policy 固定。Fit 不设置独立固定倍率范围：有限且底层可表达的范围必须精确Fit；不可表达或无可用 viewport 宽度时必须给出稳定边界反馈并保持全部 viewport/session 与 Project 状态不变。Performance 只引用该 policy 记录响应证据，不拥有 viewport 参数。
 - `OPEN-007` 已锁定方案 A：时间密度连续变化；指针位于 Timeline 时以 pointer time 为锚点，否则依次锚定可见 playhead、viewport center。P0 同时提供 Fit Sequence 与 Fit Selection；Fit Sequence 覆盖当前 Timeline 可导航范围，Fit Selection 覆盖当前可解释选择范围，二者均不改变节目 EOS、Project、history 或 dirty。
 
-### 7.2 历史取舍记录
+### 7.2 唯一 Timeline viewport policy（revision 3）
+
+本节是所有 Timeline viewport 参数的唯一 Product owner；所有 viewport、zoom、scroll 与 navigation tail high-water 状态均为每标签 session-only，不进入 Project 或 history。该 policy revision 为 `3`。
+
+- 双轴生产 surface：Timeline 只使用 adapter 内的一对 Widgets `QScrollBar` 作为水平和垂直 scrollbar，并置于唯一 `QQuickView + QWidget.createWindowContainer()` 路径中。QML 不导入 Controls、不手绘 scrollbar，也不拥有 scrollbar 的范围、位置、可见性或启用状态；bar 的整数位置只是输入/反馈，不是 viewport 真相。
+- 范围与 owner：水平范围来自当前标签的 navigation tail high-water；垂直范围只来自 immutable projection 的 `content_height`。linked Audio companion 继续属于同一张 composite card，不产生第二条轨道或第二个高度 owner。
+- Overflow 与失效：只有对应方向发生 overflow 时，bar 才可见且启用。无 overflow、无 envelope、acceptance revoke、stale、关闭或 renderer failure 时，必须在同一轮隐藏并禁用对应 bar，且不保留任何 gutter。
+- 稳定 gutter：先用真实 Widgets bar 的 gutter 求出稳定的可见 bar 集合，再由该集合计算最终 inner W/H 并生成 viewport proposal；不得先用临时集合发布 proposal。每个 `(acceptance, viewport revision, final inner size, visible bar set)` 组合最多生成一次异步 proposal；组合变化会使旧 proposal 失效，不得因 H/V 互相占用 gutter 发生振荡。
+- 固定标尺与滚动内容：标尺在 inner viewport 顶部纵向固定，横向随时间 offset 滚动；轨道、card 和 tick 位于标尺下方的 body layer，受 body clip 裁剪并随垂直 offset 滚动。
+- 最终尺寸重算：Fit、resize、zoom 和 navigation tail extension 都必须使用最终 gutter 后的 inner W/H 重新计算；既有两侧各 `32 logical px` 的 framing inset 保持不变，不能被 scrollbar gutter 取代或重复计算。
+- 输入映射：普通 wheel 保持二维 navigation，横向 delta 作用于时间轴、纵向 delta 作用于轨道；只有纵向 delta 时，Shift 将其映射到横向 navigation，原生横向 delta 始终作用于横向 navigation。Ctrl/Meta wheel 与 pinch 只改变连续时间密度并按既有 pointer anchor 计算；thumb drag 使用同一私有映射提交 viewport proposal；track click 使用向点击方向的一次 page-step，不跳到未接受的任意位置。
+- Exact acceptance：bar 的整数位置不是 viewport 真相，必须使用单调且端点精确的私有映射（最小值对应左/上边界，最大值对应各自最大 offset）。bar action 在同一事件处理内以 exact current-tab acceptance 验证成功后才保留新值；失败、stale、revoke 或撤销时立即恢复最后 accepted 值，不建立延迟纠正路线。scrollbar pointer press 先进入 Timeline focus scope，不能产生 `FOCUS_OUTSIDE_SCOPE`；keyboard 与 accessibility 路径继续 `DEFERRED`。
+- 以上 scrollbar、gutter、ruler 与 viewport 状态均不新增公开 API、Project/schema、history、dirty、selection、playhead、第二 renderer、第二 owner、第二 media feed 或 fallback。
+
+- 初始密度：每个新建或重开的标签初始 viewport 时间密度固定为 `1x`；该值及其后续 viewport 状态只属于当前标签 session，关闭标签后不持久化。
+- 基准与普通范围：`1x = 100 logical px/s`；普通时间密度范围为 `0.5x–16x`。`+/-` 是稳定步进，向外每次乘以 `1.2x`、向内每次除以 `1.2x`；普通边界处继续向外操作只给出边界反馈。
+- Route 2：Fit 的时间密度可以位于普通 `0.5x–16x` 范围之外；低于 `0.5x` 时手动 Zoom In、高于 `16x` 时手动 Zoom Out，均按一个 `1.2x` 步进逐次向普通范围回归。继续向外操作只显示边界反馈，不提交会改变 viewport 的 proposal，viewport 保持不变。
+- 连续输入映射：Ctrl/Meta wheel 的每个正/负 `120 angle-delta` 增量分别使时间密度乘以/除以 `1.2x`；pixel wheel 与 native pinch 按实际连续位移施加连续乘法比例，不做阈值量化；普通 wheel 仍只负责导航。
+- Fit：Fit Sequence 与 Fit Selection 对目标有限时间范围进行精确Fit，内容屏幕映射左右各保留 `32 logical px`。Fit 使用实际可用 viewport 宽度减去两侧 framing inset 计算精确倍率，不设置独立固定倍率上限或下限；范围从 `0` 开始时左侧 scroll 语义仍为 `0`，framing 只属于 private viewport/projection visual。空 Sequence 的 Fit Sequence 范围固定为 `[0, 1s]`。无选择执行 Fit Selection 时返回 `NO_SELECTION`，并保持 viewport、zoom、scroll、navigation range/high-water 及其他 session 状态零变化。
+- Fit boundary：当目标范围、计算结果或 viewport 尺寸不能被底层标量和可用宽度有限表达时，必须在 proposal 前检查 Qt/QML 实际消费的 `offset*scale`、范围端点映射、pixel scroll、content extent*scale 与可见几何；任何非有限结果都不提交 proposal，不改变 viewport、high-water、Project、history、dirty、revision、selection 或 playhead，只显示稳定的不可用边界反馈。
+- Navigation range：Fit Sequence 与普通 navigation 的上界至少覆盖 `max(program EOS/content, 当前合法 playhead)`；未来 marker projection 接入后还必须覆盖真实 marker projection 的尾部。当前没有 marker projection consumer，consumer 只能声明前两项实际范围并保持 marker 为 `FRONTIER`。
+- Navigation tail：右侧 navigation tail high-water 按每标签 session-only 维护；单次需要向右扩展时，恰好增加一个当前 viewport 时间宽度与 `10s` 两者较大值，不因超大输入跨越多个扩展步长，超出新边界的请求钳制在该边界。左侧边界固定为 `0`，到达该边界只给出边界反馈。扩展 viewport 或 high-water 不改变 Project、history、dirty、revision、selection 或 playhead。
+- 边界反馈：触达普通 zoom 范围边界、Fit 不可用边界、左侧滚动 `0` 边界或右侧导航扩展边界时，Timeline 显示简短状态反馈；该反馈不产生 Project、history、dirty、revision、selection 或 playhead 变化。
+
+### 7.3 历史取舍记录
 
 | 选项 | 行为 | P0/P1 与验收差异 | 历史/架构影响 |
 | --- | --- | --- | --- |
@@ -394,7 +418,7 @@ owner 给出的边界，不复制 Project、collision、source、lock 或时间�
 
 | 决策 | 当前状态 | 已锁定结论或交叉依赖 | 边界/后续影响 |
 | --- | --- | --- | --- |
-| `OPEN-007` zoom | 已锁定，方案A | 连续时间密度；pointer、可见playhead、viewport center分级锚定；P0含Fit Sequence与Fit Selection | 像素比例、阈值与性能预算后续定义 |
+| `OPEN-007` zoom | 已锁定，方案A | 连续时间密度；pointer、可见playhead、viewport center分级锚定；P0含Fit Sequence与Fit Selection；具体 viewport policy 见§7.2 | Performance 只记录引用 policy revision、fixture 与响应证据 |
 | `OPEN-029` 多轨控制 | 已锁定，方案A | 固定轨类型的专业多轨基础；任意轨道管理、多target、逐源patch、track/sync lock | 复杂Audio路由与规模上限未纳入 |
 | `OPEN-031` 基础编辑深度 | 已锁定，方案B | 专业基础编辑、多选/框选、sync-lock Insert、完整P0 snap target与名称/颜色marker | 三点/四点与完整Monitoring未纳入；`OPEN-030`仍待决 |
 | `OPEN-043` 高级修剪 | 已锁定，方案B | 首次P1交付ripple/roll，slip/slide为后续P1增量 | 交付层次不授权实现；工具契约后续设计 |
@@ -402,7 +426,7 @@ owner 给出的边界，不复制 Project、collision、source、lock 或时间�
 | `OPEN-045` 变速 | 已锁定，方案B | 首次P1恒定慢/快、reverse、freeze；ramp/remapping为后续P1 | Audio处理与时间映射架构后续设计 |
 | `OPEN-054` 统一历史 | 已锁定，方案C | P0每标签焦点无关单一线性历史；P1加可视历史面板且顺序不变 | 不选择内部owner、command、transaction、revision或API |
 | `OPEN-055` 同工程复制 | 已锁定，方案A | P1当前工程/当前Sequence Clip copy/paste/duplicate；linked companion共同复制，paste使用合法target/playhead，结果获新identity，每次paste/duplicate原子可撤销 | marker/track/group/effect/跨Sequence首次不纳入；跨标签仍禁止 |
-| `OPEN-056` Sequence尾部 | 已锁定 | 区分节目内容结束时间与Timeline可导航范围；尾部marker不延长节目或阻止缩短内容 | 显式In/Out、work area、Export range及视口/性能后续定义 |
+| `OPEN-056` Sequence尾部 | 已锁定 | 区分节目内容结束时间与Timeline可导航范围；尾部marker不延长节目或阻止缩短内容 | viewport policy 见§7.2；显式In/Out、work area、Export range及性能证据由对应详细需求定义 |
 | `OPEN-005` Preview seek | 交叉依赖，待决 | R1c只固定seek intent与stale拒绝 | 播放中seek/scrub/失败恢复不由本文锁定 |
 | `OPEN-030` Monitoring | 交叉依赖，待决 | R1c只固定Timeline消费source range与节目位置 | Source/Program控件、逐帧、timecode与transport不由本文锁定 |
 
@@ -453,8 +477,8 @@ R1c共锁定九项Timeline产品决定：六项既有决定`OPEN-007`、`OPEN-02
 | `TE-SC-011` snapping与marker | 开关snapping -> gesture中临时反转 -> 靠近playhead/Clip edge/Sequence start/节目内容结束时间/marker -> 新增/移动/重命名/改色/删除marker | 反馈与提交时间一致；关闭或反转后无隐式吸附；五类P0目标均可解释；marker持久、dirty且逐事务Undo/Redo；无隐藏吸附 | `TL-012`、`TE-REQ-061`–`TE-REQ-069`、`OPEN-031` |
 | `TE-SC-012` playhead、节目尾部与标尺 | 空Sequence、gap、Clip边缘、最后一帧、节目EOS和尾部marker点击/拖动；输入负值、合法节目结束后时间与非法文本；再删除/trim最后内容 | 合法非负帧时间可扩展导航范围；节目EOS与最后一帧可区分；负值规范到0、非法输入不改位置；尾部marker保持绝对时间且不延长节目，Program明确显示结束后/gap而非最后一帧 | `TL-004`、`TL-005`、`PRE-005`、`TE-REQ-005`–`TE-REQ-013`、`TE-REQ-035`–`TE-REQ-036`、`TE-REQ-068`、`OPEN-056` |
 | `TE-SC-013` 快速seek stale | A连续拖playhead -> frame迟到 -> 切B/关闭A -> 旧error/finished到达 | 只显示最新且匹配标签/Sequence/generation/intent的结果；B无A画面错误；不锁定播放中seek终态 | `TL-005`、`PRE-007`、`TE-REQ-037`–`TE-REQ-040`、`OPEN-005`、`OPEN-030` |
-| `TE-SC-014` 连续zoom与锚点 | 在pointer、可见playhead、均不可见三种状态下使用鼠标/触控板/快捷键/工具栏 | 连续时间密度按pointer、可见playhead、viewport center分级锚定；锚点时间不漂移；轨高文字不缩放；Project/history/dirty不变 | `TL-006`、`TE-REQ-041`–`TE-REQ-045`、`OPEN-007` |
-| `TE-SC-015` Fit与极端时长 | 短Sequence、极长Sequence、极短Clip、多选及尾部marker分别Fit Sequence/Fit Selection并到达min/max | P0两种Fit入口均可用；Fit Sequence覆盖当前导航范围且不改节目EOS，Fit Selection覆盖选择；边缘可操作、边界有反馈、filmstrip不错误错位 | `TL-006`、`TE-REQ-041`–`TE-REQ-045`、`OPEN-007`、`OPEN-056` |
+| `TE-SC-014` 连续zoom与锚点 | 新建/重开标签先检查初始密度，再在pointer、可见playhead、均不可见三种状态下使用鼠标/触控板/快捷键/工具栏；分别发送普通wheel、Ctrl/Meta wheel的正/负`120 angle-delta`、pixel wheel与native pinch，并触达普通zoom范围边界；同时操作水平/垂直 scrollbar 的 thumb 与 track click | 初始密度为`1x`且关闭后不持久化；`1x = 100 logical px/s`；普通范围`0.5x–16x`；`+/-`按`1.2x`稳定步进；每个正/负`120 angle-delta`分别使密度乘/除`1.2x`；pixel wheel与native pinch按连续乘法比例变化且无阈值量化；普通wheel只导航；连续时间密度按pointer、可见playhead、viewport center分级锚定；Fit 位于普通范围外时按 Route 2 由手动缩放逐步回归普通范围，继续向外只反馈且 viewport 不变；锚点时间不漂移；轨高文字不缩放；普通边界显示简短Timeline状态反馈；对应方向无overflow时 bar 隐藏/禁用且不占 gutter；bar action 通过单调端点精确映射并在同一事件内经 exact current-tab acceptance 后保持，失败立即恢复最后 accepted 值；track click 只执行一次 page-step；scrollbar press 先进入 Timeline focus scope；Project/history/dirty/revision/selection/playhead不变 | `TL-006`、`TE-REQ-041`–`TE-REQ-045`、`OPEN-007` |
+| `TE-SC-015` Fit与极端时长 | 空Sequence、有限的极短/极长Sequence、极短Clip、多选、无选择及全部sequence marker（含进入真实marker projection的尾部marker）分别Fit Sequence/Fit Selection；再测试不可表达范围、无可用宽度、左侧`0`滚动边界与右侧导航扩展边界，并覆盖水平/垂直 overflow 组合、revoke/stale/关闭与 renderer failure | P0两种Fit入口均可用；Fit每侧`32 logical px`且实际屏幕映射准确；空Sequence范围为`[0, 1s]`；有限且可表达范围按实际宽度精确Fit，不受独立固定倍率范围限制；Fit 位于普通范围外时按 Route 2 允许手动缩放逐步回归，继续向外只反馈且 viewport/high-water 不变；Fit expressibility 在 proposal 前覆盖 `offset*scale`、范围端点映射、pixel scroll、content extent*scale 及可见几何，任何非有限结果均稳定拒绝且零状态变化；无选择Fit Selection返回`NO_SELECTION`且零状态变化；不可表达或无可用宽度时显示稳定反馈且 viewport/high-water/Project/history/dirty/revision/selection/playhead 全不变；Fit Sequence覆盖当前navigation range且不改节目EOS，Fit Selection覆盖选择；左侧`0`边界与右侧扩展边界均显示简短Timeline状态反馈；右侧tail high-water每次恰好增加`max(viewport时间宽度, 10s)`一个步长，超大delta钳制在新边界；这些反馈不改变Project/history/dirty/revision/selection/playhead；marker进入真实projection后扩展同一navigation range；无marker projection的consumer不得声称完整marker Fit；边缘可操作、filmstrip不错误错位；最终 gutter 后 inner W/H 被用于 Fit/resize/zoom/tail extension；ruler 纵向固定、横向随时间滚动；无 envelope、revoke、stale、关闭或 failure 时两个 bar 同轮隐藏/禁用且不保留 gutter | `TL-006`、`TE-REQ-041`–`TE-REQ-045`、`OPEN-007`、`OPEN-056` |
 | `TE-SC-016` 保存后dirty | 编辑A -> Save -> 编辑B -> Undo到保存点 -> 再Undo -> Redo回保存点 | 只在内容等于保存snapshot时clean；保存不截断history；history本身不持久 | `TL-002`、`TE-REQ-070`–`TE-REQ-073` |
 | `TE-SC-017` redo branch | 连续编辑 -> Undo两项 -> 新建marker或move -> 尝试Redo | 新事务使旧redo失效；若保存点在丢弃分支，dirty仍由完整snapshot判断 | `TL-002`、`TE-REQ-067`、`TE-REQ-073` |
 | `TE-SC-018` Import后统一历史 | Import有效集合 -> Add/Insert -> move -> Undo/Redo -> 焦点在Media/Timeline间切换 | 依据`OPEN-054`依次撤销move、Add、Import，焦点不改变顺序；Redo按同一线性序列恢复；每步失败原子 | `MED-001`、`TL-002`、`OPEN-048`、`OPEN-054`、`TE-REQ-070`、`TE-REQ-074`–`TE-REQ-075` |

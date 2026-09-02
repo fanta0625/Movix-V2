@@ -732,10 +732,15 @@ Debug 的异常链必须保留 cause/context 的结构而不输出原始异常�
 
 ### 25.2 准入与产品结果矩阵
 
+`REOPEN REVIEW-DESIGN-LOCAL-DIAGNOSTICS-VERBOSITY-POLICY-001E2` 及本节与 §28.1 中“普通成功不建立 observation”关于本 family 的普通成功准入子集。
+
+`SUPERSEDE REVIEW-DESIGN-LOCAL-DIAGNOSTICS-VERBOSITY-POLICY-001E2、Local Diagnostics §25.2 与 §28.1 中“普通成功不建立 observation”的 timeline family 子集 WITH 仅 timeline_renderer_runtime_observation 可记录有界正常 lifecycle`。该例外严格限于 `timeline_renderer_runtime_observation`；Workspace、Preview、Export、Media、Theme 及其他 family 的普通成功仍不得建立 observation。它不授权通用 trace、逐帧记录或新的 verbosity policy。
+
 | 输入/业务结果 | canonical observation | File / View / Copy | Debug terminal | 不变量 |
 | --- | --- | --- | --- | --- |
 | runtime started/stopped | 既有 lifecycle 输入 | file 既有最小标记；其他 profile 不自动生成 | 有 terminal 时可见最小 lifecycle | 当前 001E1 行为保持 |
-| 普通成功 | 不因成功建立泛化 Diagnostics observation | 不写 | 不写 | 不把内部 trace 伪装为产品诊断 |
+| 普通成功（Workspace/Preview/Export/Media/Theme及其他 family） | 不因成功建立泛化 Diagnostics observation | 不写 | 不写 | 001E2 规则保持；不把内部 trace 伪装为产品诊断 |
+| Timeline renderer 正常 lifecycle（仅 `timeline_renderer_runtime_observation`） | 仅记录当前 generation 有界的正常 lifecycle；不建立通用成功 observation | 只允许既有 File/Debug projection；View / Details / Copy 不写 | 只允许同一已验证 technical metadata | 仅本 family 的明确例外；不逐帧、不扩张为 trace 或新 verbosity |
 | 普通 typed failure | 已验证 typed failure | 稳定受限摘要；Copy 仍须用户动作/确认 | 准许的技术字段 | 领域 owner、结果与 identity 不变 |
 | rejected / degraded | 已验证 typed outcome | 稳定受限摘要或既有状态 | 准许的技术字段 | 不改变 Project、history、dirty、revision |
 | cancel / stale / closed | 可选受限状态 observation，不含 raw exception | 默认不写 file/View/Copy | 可显示受限状态轨迹 | 不重投、不复活终态、不改变 owner revision |
@@ -811,7 +816,7 @@ private intake 必须在读取异常链、traceback 或任何可变文本前拒�
 | `export_backend_failure` | tab/session/runtime generation、immutable request、job、lease、backend phase/lifecycle | typed backend/job failure 或已捕获未知异常；cancel 非终态、Retry 建立新 job、lease exactly-once release |
 | `qt_theme_projection_failure` | application 或 private sink alias、`capture/apply/restore`、lifecycle | 只观察既有 theme failure；唯一 Theme owner、全局/单 sink snapshot 恢复和视觉结果不变 |
 
-普通成功、用户取消、policy disabled、stale、closed 与正常 late callback不建立泛化 observation。若 caught exception 到达时业务已经 terminal，只允许 Debug-only `late_discarded`；不得复活 Workspace delivery/continuation、Preview generation/callback、Export job/lease 或任何 revision。
+`REOPEN REVIEW-DESIGN-LOCAL-DIAGNOSTICS-VERBOSITY-POLICY-001E2` 及本节 §25.2 中“普通成功不建立 observation”关于 `timeline_renderer_runtime_observation` 的普通成功准入子集；`SUPERSEDE REVIEW-DESIGN-LOCAL-DIAGNOSTICS-VERBOSITY-POLICY-001E2、Local Diagnostics §25.2 与 §28.1 中该 timeline family 子集 WITH 仅该 family 可记录有界正常 lifecycle`。因此，除该 family 外，普通 Workspace、Preview、Export、Media、Theme 成功、用户取消、policy disabled、stale、closed 与正常 late callback 仍不建立泛化 observation；Timeline family 也只允许已列出的有界 lifecycle，不扩张为通用 trace、逐帧记录或新的 verbosity policy。若 caught exception 到达时业务已经 terminal，只允许 Debug-only `late_discarded`；不得复活 Workspace delivery/continuation、Preview generation/callback、Export job/lease 或任何 revision。
 
 ### 28.2 四 profile 与 UI 文案
 
@@ -1364,3 +1369,173 @@ directory_case_rule_invalid target_identity_failed
 对用户原始`av_sync_preview_project.movix.json`进行owner级精确复现后，确认该次拒绝发生在物理identity port之前：Workspace把Open source误用了New/Save As的规范`.movix`目标校验，再把该`ValueError`错误归类为`workspace_path_identity_unavailable`。因此§39的Win32 handle修复与阶段reason仍是有效的资源/诊断返修，但不能被表述为已证明该次用户事件由Win32 case-rule查询造成。
 
 现行修复按既有v0.4-only Contract恢复边界：Open接收绝对现有普通文件，再由唯一reader按内容严格要求`schema == "movix.project.v0.4"`；文件名可为技术fixture使用的`.movix.json`。New与Save As继续只产生规范`.movix`目标。路径参数本身非法时使用既有`workspace_path_invalid`，只有进入物理identity port后无法建立身份才使用`workspace_path_identity_unavailable`及§39的封闭`reason`。这不增加legacy schema、fallback reader、第二path owner或公开API。
+
+## 40. `DESIGN-QTQUICK-TIMELINE-C4-RHI-DIAGNOSTICS-001`（`DECIDED`，2026-08-30；形成时状态）
+
+本节是 C4 唯一 `QQuickView + QWidget.createWindowContainer()` 路线的 RHI/backend/device-state/lifecycle evidence Contract 收口。以本节形成时为准，main 已完成唯一 `QQuickView + QWidget.createWindowContainer()` Timeline 生产接线，并已同批删除旧 Timeline QGraphics 路线；当时 C4 总体仍为 `FRONTIER`。本节把真实 Qt Quick runtime observation 接到既有 `movix.app` Local Diagnostics runtime 的唯一 private observer、canonical observation、redaction 和 sink profile；不建立第二 runtime、writer、redactor、observer、命令或持久 schema。当前 C4 evidence与状态见§40.10。
+
+### 40.1 唯一 owner、source 与 canonical input
+
+| 边界 | 唯一职责与硬约束 |
+| --- | --- |
+| Qt source | `src/movix/ui/qt/_timeline_quick_adapter.py` 是唯一 source。它在现有 `QQuickView`/container generation 内读取安全的 Qt API，先把 enum、device state、lifecycle 和已有 typed renderer failure 归一为标量，再调用现有 `_WorkspaceDiagnosticsObserver` 的 private intake；不写文件、不接触 `LocalDiagnosticsRuntime` sink、不传 Qt object。 |
+| composition handoff | 现有 `src/movix/ui/qt/product_shell.py` 只把同一个 application-global observer 传给每个现有 Timeline adapter。`src/movix/ui/qt/application.py` 继续只创建一个 runtime、fatal bridge 和 `WorkspaceWindow`，不增加第二 handoff 或第二 composition。 |
+| Diagnostics consumer | `src/movix/app/_local_diagnostics.py` 中现有 `LocalDiagnosticsRuntime`、`_WorkspaceDiagnosticsObserver`、canonical pipeline、file writer 和既有 Debug terminal writer 是唯一真实 consumer；View、Details、Copy 对本 family 不成为新 consumer。 |
+| 业务 owner | Timeline adapter、render owner、Project、history、revision、dirty、selection 和 close/rebuild state 继续由既有 Qt/Core/UI owner 拥有。Diagnostics 只能旁观已经归一化的技术事实。 |
+
+canonical source input 是一个封闭的 private scalar row，字段固定如下；`QQuickView`、`QQuickGraphicsDevice`、`QSGRendererInterface`、异常实例和任何 native object 都不能跨越 adapter/observer 边界：
+
+| 字段 | 封闭值与准入规则 |
+| --- | --- |
+| `source` | 固定 `qt`。 |
+| `category` | 固定 `timeline_renderer_runtime_observation`；不得借用 `preview_playback_failure`、`qt_theme_projection_failure` 或其他 family。 |
+| `origin` | 固定 `timeline_quick_adapter`；不是自由 provider 名称。 |
+| `embedding` | 固定 `qquickview_window_container`，只代表 `QQuickView + QWidget.createWindowContainer()`，不记录 object name、地址或 class repr。 |
+| `backend` | 只接受 §40.2 的实际 `graphicsApi()` allowlist token；无法安全取得 allowlist token 时，在能安全形成并准入的情况下只接受 `unavailable` sentinel，否则静默隔离；该 sentinel 不得被解释为实际 backend。 |
+| `device_state` | 只接受 `present`、`null`、`unavailable`，规则见 §40.3。 |
+| `generation` | adapter 当前 renderer generation 的非负整数；不得从 tab、Project、Widget 或 QML property 推导。 |
+| `lifecycle` | 只接受 `initialization`、`scenegraph`、`after_synchronizing`、`after_frame_end`、`typed_failure`、`release`。 |
+| `failure_code` | 非 `typed_failure` 固定为 `-`；`typed_failure` 只接受 §40.4 的现有 renderer failure code。不得携带异常文本或自由 code。 |
+
+既有 runtime 为每条已接受 canonical observation 生成自己的 `run_id`、UTC `timestamp` 和全局 `ordinal`；`ordinal` 是唯一顺序字段，不接受 Qt timestamp、frame serial、native address 或 source 自造 correlation。family row 不含 `tab_id`、Project identity、selection identity、media identity 或任何视觉 payload。
+
+### 40.2 graphics API allowlist
+
+实际 backend 只能由 `QQuickView.rendererInterface().graphicsApi()` 返回的 `QSGRendererInterface.GraphicsApi` 成员映射得到。RHI 后缀别名归一到同一个 ASCII token；不得调用 `str()`/`repr()`，不得把任意 `.name`、provider 文本或 OS 文本直接写出。
+
+| Qt `GraphicsApi` member | canonical `backend` |
+| --- | --- |
+| `OpenGL`、`OpenGLRhi` | `opengl` |
+| `OpenVG` | `openvg` |
+| `Direct3D11`、`Direct3D11Rhi` | `direct3d11` |
+| `Direct3D12` | `direct3d12` |
+| `Vulkan`、`VulkanRhi` | `vulkan` |
+| `Metal`、`MetalRhi` | `metal` |
+| `Software` | `software` |
+| `Null`、`NullRhi` | `null` |
+
+`Unknown`、API 缺失、返回值不是登记成员、allowlist 映射失败或调用失败时，在能安全形成并通过既有 observer intake 的情况下，canonical row 的 `backend` 只能是 `unavailable` sentinel；若连该 sentinel 都无法安全形成或准入，则静默隔离、不建立该 row。不得用 `unknown`、异常类型、异常 message 或 guessed backend 补值。`unavailable` 只说明“本次没有安全观察到实际 allowlisted backend”，不是新增 Qt backend。
+
+当前 adapter 的 `renderer_capability`（例如 `hardware_rhi`、`software_rhi`、`degraded`）继续是 UI-private state，不复制为第二 Diagnostics field；本 family 的稳定 capability evidence 只由 allowlisted `backend`、三值 `device_state` 和 closed lifecycle code 表达。
+
+### 40.3 device-state allowlist
+
+device observation 只从当前 `QQuickView`（`QQuickWindow` API）的 `graphicsDevice().isNull()` 得到：
+
+| 安全观察结果 | `device_state` | 允许内容 |
+| --- | --- | --- |
+| `graphicsDevice()` 得到可安全调用的 `QQuickGraphicsDevice`，且 `isNull()` 返回 `False` | `present` | 只记录状态，不记录 device object。 |
+| 同一安全调用返回 `True` | `null` | 只记录状态，不把 null 解释为硬件缺失原因。 |
+| API 不存在、device object 不可用、`isNull()` 抛出/返回非布尔值或 observer 无法安全完成 | 能安全形成并准入时为 `unavailable`；否则静默隔离 | 不记录异常、地址、repr、provider/OS 文本。 |
+
+`QQuickGraphicsDevice` 的 native handle/pointer、地址、vendor、driver、adapter、serial、device name、PCI/硬件标识和 OS 原文全部拒绝。能安全形成并准入的 `unavailable` 是受限能力事实；observer 无法安全观察或准入时静默隔离。device state observation failure 不能升级为 renderer failure，也不能改变 renderer、Project 或 close 语义。
+
+### 40.4 bounded renderer lifecycle 与顺序
+
+同一 renderer generation 由 adapter 的 private per-generation gate 只接受每个 lifecycle code 一次；runtime 不接收 adapter object identity。接受顺序使用既有 runtime `ordinal`，并满足 `release` 终止、不得倒退或重复：
+
+| lifecycle | 真实 source boundary | 每 generation 上限 |
+| --- | --- | ---: |
+| `initialization` | 唯一 QQuickView 与 window container 成功建立并进入现有 renderer 生命周期 | 1 |
+| `scenegraph` | 当前 generation 的 `sceneGraphInitialized` | 1 |
+| `after_synchronizing` | 当前 generation 的 `QQuickWindow.afterSynchronizing` 首次有效回调 | 1 |
+| `after_frame_end` | 当前 generation 的 `QQuickWindow.afterFrameEnd` 首次有效回调 | 1 |
+| `typed_failure` | 当前 generation 首次进入既有 `_RENDERER_FAILURE_CODES` typed failure | 1 |
+| `release` | revoke/close/teardown 使 generation 失效前的唯一释放边界 | 1 |
+
+正常 generation 可以没有 `typed_failure`；失败 generation 可以在已到达的正常阶段后增加一次 `typed_failure`，然后至多一次 `release`。缺失的中间阶段不伪造成功或 failure。`afterSynchronizing` 与 `afterFrameEnd` 只取首次当前回调；后续逐帧回调不建立 observation，不记录 frame count、frame time、分位数、vsync/compositor latency 或性能结论。
+
+`typed_failure` 的 `failure_code` 只允许既有 adapter closed set：`qml_load`、`rhi`、`scenegraph`、`frame_lifecycle`、`projection_apply`。adapter 对 Qt `sceneGraphError` 等输入只能映射成这些稳定 code；observer observation failure、allowlist miss、device unavailable 或 record limit 不得冒充其中任何 renderer failure。
+
+每个 Timeline adapter 在一次 Diagnostics run 内最多接受 32 个 renderer generation；每个 generation 最多 6 条 family row，整个 run 的 family row 总数最多 192 条。32-generation source gate 是 adapter private，不把 tab identity 写进 canonical row。达到上限后，既有 observer 只拒绝新的 family input，不写截断 raw fallback、不写第二 marker、不改变 renderer 或业务状态；每条 profile 仍受既有 `_MAX_PROFILE_BYTES = 8192` 及 `10 MiB / 200 MiB / 30 天 / 20 个历史` file policy 约束。
+
+### 40.5 既有 profile 投影
+
+canonical row 经过现有一次 redaction 后，由现有 runtime 独立投影。family-specific payload 只允许 `embedding`、`backend`、`device_state`、`generation`、`lifecycle`、`failure_code`；`source`、`category`、`origin` 是固定 admission metadata，`run_id`、`timestamp`、`ordinal` 是既有 runtime envelope。
+
+| profile | 本 family 的允许结果 |
+| --- | --- |
+| File | 保留一条最小 ASCII safe summary，包含固定 family metadata、embedding、backend、device state、generation、lifecycle、failure code 与既有 run/ordinal/time。不得包含任何 Qt/native/raw material。 |
+| Debug | 可取得同一条已验证的 technical metadata，包含与 File 相同的 family fields；不得因为 Debug 增加 exception chain/frame、object repr/address、路径、provider/OS 文本或 hardware identity。它仍通过既有 terminal writer 和 strict projection boundary。 |
+| View | 不为该 family 自动建立当前 Diagnostics summary、capability item、error item 或新 UI 文案；既有 View projection 保持不变。 |
+| Details | 不自动加入 Timeline renderer、backend、device 或 lifecycle item；既有 Details 的 session-only 规则保持不变。 |
+| Copy | 不自动加入 backend/device/generation/lifecycle/failure field，不改变 Copy preview、确认、取消或 payload category；既有 Copy redaction 保持不变。 |
+
+Open Log Folder 仍只是既有 file sink 的显式动作，不是第二 reader、第二 writer 或第二 evidence route。正式 C4 GUI/RHI File 证据使用 normal `movix PATH_TO_PROJECT` run；Debug terminal/File 同一 run 投影一致性另使用 `movix --debug PATH_TO_PROJECT` run。两次 run 各自共享自己的既有 runtime 但具有不同 `run_id`；普通 run 不存在 Debug terminal projection，`--debug` 不增加新的 profile 或命令。
+
+### 40.6 正常、失败、取消/关闭、降级与隐私矩阵
+
+| 情形 | canonical / profile 结果 | renderer、Project 与 lifecycle 不变量 |
+| --- | --- | --- |
+| 正常 | 当前 generation 至多按顺序得到 `initialization`、`scenegraph`、首次 `after_synchronizing`、首次 `after_frame_end`、`release`；File/Debug 只出现允许字段。 | 保持唯一 QQuickView/container；不改变 Project、history、revision、dirty、selection。 |
+| typed failure | 既有 `qml_load`/`rhi`/`scenegraph`/`frame_lifecycle`/`projection_apply` 只形成一次 `typed_failure`，随后至多一次 `release`；不透传异常。 | 继续使用 Architecture §6 的 revoke/teardown/rebuild；不切 QGraphics/QQuickWidget，不由 Diagnostics 决定失败或恢复。 |
+| cancel / close | 当前 generation 只在有效 release boundary 形成一次 `release`；cancel、close、revoke、rebuild 后的 late callback 不建立任何 family row。 | 不复活 renderer、envelope、selection、callback 或 close；既有窗口/Workspace 语义不变。 |
+| stale / out-of-order / duplicate | adapter gate 拒绝旧 generation、重复或倒退的 lifecycle 和逐帧回调；runtime 只为已接受 row 分配单调全局 ordinal，不写 Debug-only late row。 | 不推进 generation、不恢复 acceptance、不追加 file/View/Copy/Debug evidence。 |
+| degraded / unavailable | `software`、`null`、`backend=unavailable` 和/或 `device_state=null/unavailable` 在能安全形成并准入时只作为安全能力事实；不加入 raw reason。 | 保留同一 QQuickView/container；不能安全观察或准入的输入静默隔离，不变成业务/renderer failure，不建立 fallback。 |
+| observer missing / intake rejected / unsafe observation / family cap | 不建立 row 或 projection，静默隔离；不向其他 logger、stderr、file、View 或 raw fallback 转发。 | renderer、Project、history、revision、dirty、selection、close 和既有 error semantics 全部保持。 |
+| file sink `OSError` | 服从既有 logging degraded；不建立 file fallback、marker 或第二 sink。 | 应用继续运行，renderer、Project、history、revision、dirty、selection、close 和业务结果不变。 |
+| Debug terminal 生命线失效 / terminal write failure | 不建立 renderer `typed_failure`，不建立 raw fallback 或第二 projection。 | 严格服从 RDI-REQ-075..079/A8，立即强退整个 Debug 进程，不执行正常 Close/Exit，不等待 Workspace/task/export，不写假的 `Workspace CLOSED` 或 Recovery；未保存内容可能丢失。terminal loss 不是 renderer failure，close 语义不宣称不变。 |
+| unexpected runtime / canonical pipeline internal exception | 本 family 不自创新政策；继续交给既有 Diagnostics/fatal owner。 | 不由本 family 推断 renderer、业务或 close 结果；既有 owner 的 fatal/非 fatal 语义优先。 |
+| privacy input | 只接受固定 ASCII token、非负 generation、固定 lifecycle/failure closed set；任何 Project/tab/selection/media/path/object/exception/provider/OS material 整体拒绝。 | 拒绝是 Diagnostics 内部结果，不向 Qt UI 或业务 owner 回写，不改变原错误和生命周期。 |
+
+### 40.7 privacy 禁止项与 source-to-sink 矩阵
+
+| 数据 | intake | File / Debug | View / Details / Copy |
+| --- | --- | --- | --- |
+| backend | 仅 allowlist mapping；`Unknown`/自由值拒绝或归一为 `unavailable` sentinel | 仅 canonical token | 不新增投影 |
+| device | 只取 `isNull()` 的三值结果 | 只写 `present/null/unavailable` | 不新增投影 |
+| generation / order / lifecycle | adapter 当前 generation + 既有 runtime ordinal | 只写非负数和 closed code | 不新增投影 |
+| typed failure | 只接受既有五值 code | 只写 code；不读取异常对象 | 不新增投影 |
+| Qt/native/provider/OS | object、pointer、address、repr、vendor、driver、serial、device name、OS/provider text 一律不接纳 | 一律禁止 | 一律禁止 |
+| Project/tab/selection/media/visual | 不接纳、不推导、不从 Widget/QML 文本补值 | 一律禁止 | 一律禁止 |
+| exception | 本 family 不接收 exception instance、message、args、chain、traceback | 只允许已归一的 typed failure code | 一律禁止 |
+
+所有拒绝发生在唯一 private observer/canonical admission 内；不得以 `str(error)`、`repr(error)`、`getattr` fallback、Widget 文本、QML property、路径、日志内容或第二 redactor 补偿。file 与 Debug 的“同一 technical metadata”不放宽共同 privacy boundary。
+
+### 40.8 真实 consumer、后续实现文件与手动证据
+
+本决定形成时的后续实现只能在战略复审后，以单一可验证批次接线以下既有文件；不新建文件、不新增公共导入、不修改 Project schema：
+
+| 文件 | 后续唯一职责 |
+| --- | --- |
+| `src/movix/app/_local_diagnostics.py` | 在现有 `_WorkspaceDiagnosticsObserver`/`LocalDiagnosticsRuntime` 中增加该 family 的 private scalar validator、canonical context、bounded admission 和 File/Debug projector；复用现有 redaction/sink，禁止 View/Details/Copy 自动投影。 |
+| `src/movix/ui/qt/_timeline_quick_adapter.py` | 从当前 QQuickView 读取 allowlisted `graphicsApi()`、`graphicsDevice().isNull()`，接入六段 lifecycle 和 generation gate；只调用 observer，不直接写文件。 |
+| `src/movix/ui/qt/product_shell.py` | 将既有 application-global observer 传给每个现有 Timeline adapter；不创建 per-tab observer/runtime。 |
+| `src/movix/application_entry.py` | 仅在既有 Debug strict grammar 需要时增加该 family 的已验证 projection parser；只消费 runtime 已过滤 bytes，不观察 Qt、不创建 observation。 |
+| `tests/app/test_local_diagnostics_runtime.py` | 覆盖 closed input、allowlist/device states、`32/6/192` bound、File/Debug 同值、View/Details/Copy 无新增、privacy 和 observer failure isolation。 |
+| `tests/ui/test_qt_timeline_quick_adapter.py` | 覆盖单一 QQuickView/container 的六段 lifecycle、首次 callback gate、typed failure、revoke/close/rebuild 和 stale/late 静默；不把 offscreen 作为产品证据。 |
+| `tests/ui/test_qt_workspace_window.py`、`tests/test_application_entry.py` | 覆盖同一 observer handoff、per-tab isolation、strict Debug projection admission 与既有 Workspace/terminal 不变量。 |
+
+正式 C4 GUI/RHI File 证据入口：
+
+```powershell
+movix PATH_TO_PROJECT
+```
+
+Debug terminal/File 同一 run 投影一致性证据入口：
+
+```powershell
+movix --debug PATH_TO_PROJECT
+```
+
+在交互式 Windows 环境中，前一条 normal run 只检查正式 GUI 与 File evidence；后一条 `--debug` run 检查既有 Diagnostics Debug profile、A8 terminal 生命线以及该 run 内 File/Debug terminal 的同一已验证 technical metadata。两次运行具有不同 `run_id`，普通 run 不存在 Debug terminal projection；`--debug` 只验证既有 Diagnostics Debug profile 和 A8，不替代正式 C4 GUI 证据。人工门确认真实 allowlisted backend、三值 device state、generation/ordinal/lifecycle 有界顺序、failure/release、重复 frame 不写入，以及 File/Debug/View/Details/Copy/privacy 矩阵。offscreen、单元测试、examples、private spike 或 API introspection 只能作为技术回归/诊断，不能证明 C4 `VERIFIED`、`Accepted`、可进入 C5 或完成。不得创建临时窗口、harness、第二命令、PowerShell UI Automation 或 GUI fallback。
+
+### 40.9 状态、Frontier、Deferred 与停止线（形成时登记）
+
+- `DECIDED`：本节已经收口 family、唯一 owner、canonical scalar input、backend/device allowlist、六段 bounded lifecycle、既有 profile surfaces、`32/6/192` 上限、privacy 禁止项和正式手动证据命令。
+- `VERIFIED（局部实现事实，不等同于当时 C4 状态）`：本节形成时 main 已完成唯一 `QQuickView + QWidget.createWindowContainer()` Timeline 生产接线，并已同批删除旧 Timeline QGraphics 路线。
+- `FRONTIER`：本节形成时 C4 总体仍未收口；专用 evidence 接线清理、正式 GUI、生产 RHI 原始证据和最终战略复审仍待完成。当前 C4由§40.10登记为`VERIFIED`。
+- `DEFERRED`（本节形成时）：本 family 的源码/测试接线、完整 pytest、正式 GUI/RHI smoke、save/reopen、Preview/Export/Diagnostics isolation、性能最终门、C5 和发布复审仍未完成；006D不把这些历史待完成项改写成当前 C4门，本节不改变 Architecture/ADR-0007 的状态。
+- 本设计文档批未修改Context、Timeline Product、Performance、Architecture、ADR、API Map、源码、测试、配置或Git metadata；该表述属于形成时记录。
+- 形成时后续实现严格限于§40.8列出的8个既有文件；当前 C4文档收口不新增文件或公共面。
+- 若后续实现要求第9个文件、新文件、public API、raw device/driver data、新runtime/writer/redactor、第二renderer/fallback，或Product/Architecture/Contract无法同时成立，必须停止并回流CONFLICT。
+
+### 40.10 `DOC-QTQUICK-TIMELINE-C4-FINAL-CLOSEOUT-006D`（`VERIFIED`，2026-09-02）
+
+`C5`、完整 Timeline/Product、完整 Diagnostics、真实 media performance 与发布继续保持 `DEFERRED`。
+
+006B 清理与 006C 正式 Windows GUI/RHI evidence 已完成当前 owner 收口。C4 唯一 production 路线是一个 `QQuickView` 加一个 `QWidget.createWindowContainer()`；旧 Timeline QGraphics 路线、`QQuickWidget`、fallback 和第二 renderer 均不存在。`005H` 正式 Windows GUI evidence保持`VERIFIED`；006B已删除 C4 专用 probe/campaign 接线、工具和测试，通用 `timeline_renderer_runtime_observation` 保留。
+
+006C 正式 Normal与Debug evidence保持`VERIFIED`：Normal run=`5ecb63214413409aa574ecd36682577e`，Debug run=`e2c7ae7e997e4e70bf442b61eb7254c6`。两次 run 均为`embedding=qquickview_window_container`、`backend=direct3d11`、`device_state=null`，生命周期为`initialization`、`scenegraph`、`after_synchronizing`、`after_frame_end`、`release`，无`typed_failure`。File/Debug技术元数据一致、`run_id`不同；`826dab3f...`不属于最终配对。
+
+`direct3d11`与`device_state=null`只是本次技术观察，不是硬件承诺、性能 SLA或正确性保证。R档、`OPEN-012-R`、固定阈值及30-run/三轮 campaign已撤销，不构成当前门。本`VERIFIED`只表示 Qt Quick Timeline 单 renderer 原子切换、当前约定 GUI范围、006B清理和生产 RHI evidence闭合；不扩大为 C5、完整 Timeline/Product、完整 Diagnostics、真实 media performance或发布完成。`RDI-REQ-080–090`与`RDI-SC-043–047`的设计状态仍为`DECIDED`，不因本证据变为完整 Diagnostics Product或新的兼容承诺。

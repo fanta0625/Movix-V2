@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib.util
+import math
 import os
 import subprocess
 import sys
@@ -89,7 +90,7 @@ def test_windows_formal_entry_reaches_visible_window_and_closes() -> None:
     assert "application_return=0" in completed.stdout, output
 
 
-def _rendered_envelope():
+def _rendered_envelope(*, playhead=None):
     from movix.ui.viewmodel import TimelineViewModel
     from movix.ui.viewmodel._timeline_render_projection import (
         _TimelineRenderProjectionOwner,
@@ -109,6 +110,7 @@ def _rendered_envelope():
     )
     envelope = owner.publish_view_model(
         view_model,
+        playhead=playhead,
         tab_id="tab-quick",
         session_id="session-quick",
         runtime_id="runtime-quick",
@@ -207,6 +209,86 @@ def _publish_new_selection(owner: object, *, runtime_revision: int):
     )
 
 
+def _publish_equivalent_selection(
+    owner: object,
+    envelope: object,
+    *,
+    runtime_revision: int,
+):
+    return owner.publish_selection(
+        tab_id=envelope.tab_id,
+        session_id=envelope.session_id,
+        runtime_id=envelope.runtime_id,
+        runtime_generation=envelope.runtime_generation,
+        tab_revision=envelope.tab_revision,
+        session_revision=envelope.session_revision,
+        project_revision=envelope.project_revision,
+        runtime_revision=runtime_revision,
+        selection_correlation=f"selection-equivalent-{runtime_revision}",
+        selected_clip_ids=("clip-video-left",),
+        primary_clip_id="clip-video-left",
+        expected_renderer_epoch=owner.renderer_epoch,
+        expected_render_generation=owner.render_generation,
+    )
+
+
+def _accept_viewport_proposal(owner: object, adapter: object, proposal: object):
+    accepted = owner.publish_viewport(
+        proposal.payload,
+        tab_id=proposal.tab_id,
+        session_id=proposal.session_id,
+        runtime_id=proposal.runtime_id,
+        runtime_generation=proposal.runtime_generation,
+        current_tab_id=proposal.tab_id,
+        base_viewport_revision=proposal.base_viewport_revision,
+        expected_renderer_epoch=proposal.renderer_epoch,
+        expected_render_generation=proposal.render_generation,
+    )
+    assert accepted is not None
+    assert adapter._set_render_envelope(accepted)
+    return accepted
+
+
+def _ready_scrollbar_adapter(qt_application: object):
+    from PySide6.QtCore import QSize
+    from movix.ui.qt._timeline_quick_adapter import _TimelineQuickAdapter
+
+    owner, envelope = _rendered_envelope()
+    adapter = _TimelineQuickAdapter(owner)
+    adapter.resize(QSize(200, 100))
+    adapter.show()
+    _process_events(qt_application)
+    assert adapter._set_render_envelope(envelope)
+
+    proposals: list[object] = []
+
+    def accept(proposal: object) -> None:
+        proposals.append(proposal)
+        _accept_viewport_proposal(owner, adapter, proposal)
+
+    adapter.viewport_proposal.connect(accept)
+    assert adapter._request_viewport_proposal()
+    proposals.clear()
+    return owner, adapter, proposals, accept
+
+
+def _scrollbar_subcontrol_center(bar: object, subcontrol: object) -> object:
+    from PySide6.QtWidgets import QStyle, QStyleOptionSlider
+
+    option = QStyleOptionSlider()
+    bar.initStyleOption(option)
+    rect = bar.style().subControlRect(
+        QStyle.ComplexControl.CC_ScrollBar,
+        option,
+        subcontrol,
+        bar,
+    )
+    assert rect.isValid()
+    assert rect.width() > 0
+    assert rect.height() > 0
+    return rect.center()
+
+
 def test_qquickview_container_consumes_the_complete_visual_envelope(
     qt_application: object,
 ) -> None:
@@ -245,6 +327,238 @@ def test_qquickview_container_consumes_the_complete_visual_envelope(
     assert root.property("renderedViewportDpr") == 1.0
     assert root.property("renderedVisibleSceneX") == 0.0
     assert root.property("renderedPlayheadX") == 0.0
+
+
+def test_qquickview_frame_watchdog_stops_after_successful_first_frame_idle(
+    qt_application: object,
+) -> None:
+    from PySide6.QtTest import QTest
+    from movix.ui.qt import _timeline_quick_adapter as adapter_module
+    from movix.ui.qt._timeline_quick_adapter import _TimelineQuickAdapter
+
+    owner, envelope = _rendered_envelope()
+    adapter = _TimelineQuickAdapter(owner)
+    try:
+        adapter.resize(640, 360)
+        adapter.show()
+        _process_events(qt_application)
+
+        assert adapter._accepted_envelope is envelope
+        assert adapter._frame_request_token is None
+        assert adapter._pending_frame_token is None
+        QTest.qWait(adapter_module._FRAME_WATCHDOG_MILLISECONDS + 150)
+        _process_events(qt_application)
+
+        assert adapter._renderer_state in {"ready", "degraded"}
+        assert adapter._renderer_failure_code is None
+        assert adapter._accepted_envelope is envelope
+        assert adapter._pending_frame_token is None
+    finally:
+        adapter.close()
+        _process_events(qt_application)
+
+
+def test_qquickview_frame_watchdog_ignores_equivalent_envelope(
+    qt_application: object,
+) -> None:
+    from PySide6.QtTest import QTest
+    from movix.ui.qt import _timeline_quick_adapter as adapter_module
+    from movix.ui.qt._timeline_quick_adapter import _TimelineQuickAdapter
+
+    owner, envelope = _rendered_envelope()
+    adapter = _TimelineQuickAdapter(owner)
+    try:
+        adapter.resize(640, 360)
+        adapter.show()
+        _process_events(qt_application)
+        assert adapter._set_render_envelope(envelope)
+        assert adapter._frame_request_token is None
+
+        equivalent = _publish_equivalent_selection(
+            owner,
+            envelope,
+            runtime_revision=1,
+        )
+        assert equivalent is not None
+        assert equivalent is not envelope
+        assert equivalent.snapshot == envelope.snapshot
+        assert equivalent.selection_visual == envelope.selection_visual
+        assert equivalent.viewport_visual == envelope.viewport_visual
+        assert adapter._set_render_envelope(equivalent)
+        assert adapter._frame_request_token is None
+        assert adapter._pending_frame_token is None
+
+        QTest.qWait(adapter_module._FRAME_WATCHDOG_MILLISECONDS + 150)
+        _process_events(qt_application)
+        assert adapter._renderer_state in {"ready", "degraded"}
+        assert adapter._renderer_failure_code is None
+    finally:
+        adapter.close()
+        _process_events(qt_application)
+
+
+def test_qquickview_frame_watchdog_keeps_latest_request_after_merge(
+    qt_application: object,
+) -> None:
+    from movix.ui.viewmodel._timeline_render_projection import (
+        _make_timeline_resource_visual,
+    )
+    from movix.ui.qt._timeline_quick_adapter import _TimelineQuickAdapter
+
+    owner, envelope = _rendered_envelope()
+    adapter = _TimelineQuickAdapter(owner)
+    try:
+        adapter.resize(640, 360)
+        adapter.show()
+        _process_events(qt_application)
+        assert adapter._set_render_envelope(envelope)
+
+        first = _publish_new_selection(owner, runtime_revision=1)
+        assert first is not None
+        assert adapter._set_render_envelope(first)
+        old_timer = adapter._pending_frame_token
+        assert old_timer is not None
+        generation = adapter._renderer_generation
+        adapter._on_after_synchronizing(generation)
+
+        resources = tuple(
+            _make_timeline_resource_visual(
+                visual.visual_key,
+                token="match",
+                status_text="Media verified",
+            )
+            for visual in first.snapshot.resource_visuals
+        )
+        merged = owner.publish_resource_visuals(
+            resources,
+            expected_renderer_epoch=owner.renderer_epoch,
+            expected_render_generation=owner.render_generation,
+        )
+        assert merged is not None
+        assert adapter._set_render_envelope(merged)
+        new_timer = adapter._pending_frame_token
+        assert new_timer is not None
+        assert new_timer != old_timer
+
+        adapter._on_after_frame_end(generation)
+        assert adapter._pending_frame_token is new_timer
+        adapter._on_frame_watchdog(old_timer)
+        assert adapter._renderer_state in {"ready", "degraded"}
+        assert adapter._accepted_envelope is merged
+        assert adapter._pending_frame_token is new_timer
+
+        adapter._on_after_synchronizing(generation)
+        adapter._on_after_frame_end(generation)
+        assert adapter._frame_request_token is None
+        assert adapter._pending_frame_token is None
+        adapter._on_frame_watchdog(old_timer)
+        assert adapter._renderer_state in {"ready", "degraded"}
+    finally:
+        adapter.close()
+        _process_events(qt_application)
+
+
+def test_qquickview_frame_watchdog_defers_hidden_unexposed_and_minimized(
+    qt_application: object,
+) -> None:
+    from PySide6.QtTest import QTest
+    from movix.ui.viewmodel._timeline_render_projection import (
+        _make_timeline_resource_visual,
+    )
+    from movix.ui.qt import _timeline_quick_adapter as adapter_module
+    from movix.ui.qt._timeline_quick_adapter import _TimelineQuickAdapter
+
+    owner, envelope = _rendered_envelope()
+    adapter = _TimelineQuickAdapter(owner)
+    try:
+        adapter.resize(640, 360)
+        adapter.show()
+        _process_events(qt_application)
+        assert adapter._set_render_envelope(envelope)
+
+        adapter.hide()
+        _process_events(qt_application)
+        assert not adapter._frame_watchdog_surface_is_eligible()
+        hidden = _publish_new_selection(owner, runtime_revision=1)
+        assert hidden is not None
+        assert adapter._set_render_envelope(hidden)
+        assert adapter._frame_request_token is not None
+        assert adapter._pending_frame_token is None
+        QTest.qWait(adapter_module._FRAME_WATCHDOG_MILLISECONDS + 150)
+        _process_events(qt_application)
+        assert adapter._renderer_state in {"ready", "degraded"}
+        assert adapter._renderer_failure_code is None
+
+        adapter.show()
+        _process_events(qt_application)
+        assert adapter._accepted_envelope is hidden
+        if adapter._frame_request_token is not None:
+            generation = adapter._renderer_generation
+            adapter._on_after_synchronizing(generation)
+            adapter._on_after_frame_end(generation)
+
+        quick_view = adapter._quick_view
+        assert quick_view is not None
+        quick_view.hide()
+        _process_events(qt_application)
+        assert not quick_view.isExposed()
+        resources = tuple(
+            _make_timeline_resource_visual(
+                visual.visual_key,
+                token="match",
+                status_text="Media verified",
+            )
+            for visual in hidden.snapshot.resource_visuals
+        )
+        unexposed = owner.publish_resource_visuals(
+            resources,
+            expected_renderer_epoch=owner.renderer_epoch,
+            expected_render_generation=owner.render_generation,
+        )
+        assert unexposed is not None
+        assert adapter._set_render_envelope(unexposed)
+        assert adapter._pending_frame_token is None
+        QTest.qWait(adapter_module._FRAME_WATCHDOG_MILLISECONDS + 150)
+        _process_events(qt_application)
+        assert adapter._renderer_state in {"ready", "degraded"}
+        assert adapter._renderer_failure_code is None
+
+        quick_view.show()
+        _process_events(qt_application)
+        assert adapter._accepted_envelope is unexposed
+
+        adapter.showMinimized()
+        _process_events(qt_application)
+        assert adapter._qt_window_is_minimized(adapter.window())
+        minimized_resources = tuple(
+            _make_timeline_resource_visual(
+                visual.visual_key,
+                token="unverified",
+                status_text="Media pending",
+            )
+            for visual in unexposed.snapshot.resource_visuals
+        )
+        minimized = owner.publish_resource_visuals(
+            minimized_resources,
+            expected_renderer_epoch=owner.renderer_epoch,
+            expected_render_generation=owner.render_generation,
+        )
+        assert minimized is not None
+        assert adapter._set_render_envelope(minimized)
+        assert adapter._frame_request_token is not None
+        assert adapter._pending_frame_token is None
+        QTest.qWait(adapter_module._FRAME_WATCHDOG_MILLISECONDS + 150)
+        _process_events(qt_application)
+        assert adapter._renderer_state in {"ready", "degraded"}
+        assert adapter._renderer_failure_code is None
+
+        adapter.showNormal()
+        adapter.show()
+        _process_events(qt_application)
+        assert adapter._accepted_envelope is minimized
+    finally:
+        adapter.close()
+        _process_events(qt_application)
 
 
 def test_qquickview_leaf_consumes_owner_resource_drag_and_viewport_updates(
@@ -446,6 +760,9 @@ def test_qquickview_scenegraph_failure_discards_late_private_payloads(
     adapter.show()
     _process_events(qt_application)
     assert adapter._set_render_envelope(envelope)
+    requested = _publish_new_selection(owner, runtime_revision=1)
+    assert requested is not None
+    assert adapter._set_render_envelope(requested)
     old_generation = adapter._renderer_generation
     old_frame_token = adapter._pending_frame_token
     assert old_frame_token is not None
@@ -479,12 +796,28 @@ def test_qquickview_frame_watchdog_reports_closed_failure_state(
 ) -> None:
     from movix.ui.qt._timeline_quick_adapter import _TimelineQuickAdapter
 
+    records: list[dict[str, object]] = []
+
+    class _Observer:
+        def _observe_timeline_renderer_runtime_observation(
+            self,
+            **kwargs: object,
+        ) -> bool:
+            records.append(kwargs)
+            return True
+
     owner, envelope = _rendered_envelope()
-    adapter = _TimelineQuickAdapter(owner)
+    adapter = _TimelineQuickAdapter(
+        owner,
+        diagnostics_observer=_Observer(),
+    )
     adapter.resize(640, 360)
     adapter.show()
     _process_events(qt_application)
     assert adapter._set_render_envelope(envelope)
+    requested = _publish_new_selection(owner, runtime_revision=1)
+    assert requested is not None
+    assert adapter._set_render_envelope(requested)
     frame_token = adapter._pending_frame_token
     assert frame_token is not None
 
@@ -495,6 +828,10 @@ def test_qquickview_frame_watchdog_reports_closed_failure_state(
     assert adapter._accepted_envelope is None
     adapter._on_frame_watchdog(frame_token)
     assert adapter._renderer_state == "renderer_failed"
+    _process_events(qt_application)
+    lifecycle = [record["lifecycle"] for record in records]
+    assert lifecycle.count("typed_failure") == 1
+    assert lifecycle.count("release") == 1
     adapter.close()
 
 
@@ -512,6 +849,9 @@ def test_qquickview_revoke_discards_late_envelope_resource_frame_and_callback(
     adapter.show()
     _process_events(qt_application)
     assert adapter._set_render_envelope(envelope)
+    requested = _publish_new_selection(owner, runtime_revision=1)
+    assert requested is not None
+    assert adapter._set_render_envelope(requested)
     owner_epoch = owner.renderer_epoch
     owner_generation = owner.render_generation
     old_renderer_generation = adapter._renderer_generation
@@ -522,7 +862,7 @@ def test_qquickview_revoke_discards_late_envelope_resource_frame_and_callback(
     assert not adapter._acceptance_active
     assert adapter._accepted_envelope is None
     assert adapter._pending_frame_token is None
-    assert owner.envelope is envelope
+    assert owner.envelope is requested
     assert owner.renderer_epoch == owner_epoch
     assert owner.render_generation == owner_generation
     root = adapter._quick_view.rootObject()
@@ -892,7 +1232,10 @@ def test_qquickview_adapter_viewport_proposal_is_current_tab_gated(
     assert adapter._request_viewport_proposal()
     proposal = proposals[-1]
     assert proposal.tab_id == "tab-quick"
-    assert proposal.payload.logical_viewport_size == (200, 100)
+    assert adapter._scrollbar_layout is not None
+    assert proposal.payload.logical_viewport_size == tuple(
+        Fraction(value) for value in adapter._scrollbar_layout.inner_size
+    )
     assert owner.publish_viewport(
         proposal.payload,
         tab_id=proposal.tab_id,
@@ -925,7 +1268,7 @@ def test_qquickview_adapter_viewport_proposal_is_current_tab_gated(
     )
     zoom = proposals[-1]
     assert zoom.payload.horizontal_scale == 2
-    assert zoom.payload.offset_x == 50
+    assert zoom.payload.offset_x == 34
     adapter._schedule_viewport_proposal()
     late_token = (
         adapter._renderer_generation,
@@ -936,3 +1279,1661 @@ def test_qquickview_adapter_viewport_proposal_is_current_tab_gated(
     adapter._emit_scheduled_viewport(late_token)
     assert len(proposals) == 1
     adapter.close()
+
+
+def test_qquickview_adapter_initial_layout_accepts_framing_and_retries_stale(
+    qt_application: object,
+) -> None:
+    from PySide6.QtCore import QPointF
+    from movix.ui.qt._timeline_quick_adapter import (
+        _FIT_PADDING,
+        _TimelineQuickAdapter,
+    )
+
+    owner, envelope = _rendered_envelope()
+    adapter = _TimelineQuickAdapter(owner)
+    try:
+        proposals: list[object] = []
+        adapter.viewport_proposal.connect(proposals.append)
+        adapter.resize(640, 360)
+        adapter.show()
+        _process_events(qt_application)
+
+        assert proposals
+        initial = proposals[-1]
+        assert initial.payload.framing_inset_x == _FIT_PADDING
+        assert adapter._initial_framing_pending
+        assert owner.viewport_revision == envelope.viewport_revision
+
+        assert owner.publish_viewport(
+            initial.payload,
+            tab_id=initial.tab_id,
+            session_id=initial.session_id,
+            runtime_id=initial.runtime_id,
+            runtime_generation=initial.runtime_generation,
+            current_tab_id="tab-other",
+            base_viewport_revision=initial.base_viewport_revision,
+            expected_renderer_epoch=initial.renderer_epoch,
+            expected_render_generation=initial.render_generation,
+        ) is None
+        assert adapter._initial_framing_pending
+
+        proposals.clear()
+        assert adapter._request_viewport_proposal()
+        retry = proposals[-1]
+        assert retry.payload.framing_inset_x == _FIT_PADDING
+        accepted = _accept_viewport_proposal(owner, adapter, retry)
+        assert accepted.viewport.framing_inset_x == _FIT_PADDING
+        assert not adapter._initial_framing_pending
+
+        root = adapter._quick_view.rootObject()
+        assert root is not None
+        assert root.property("renderedViewportFramingInsetX") == 32.0
+        card = accepted.snapshot.cards[0]
+        left, top, _width, height = adapter._card_window_geometry(
+            card,
+            accepted,
+        )
+        assert left == _FIT_PADDING
+        assert adapter._hit_test_at(
+            QPointF(float(left + 1), float(top + height / 2)),
+            accepted,
+        ) is not None
+
+        proposals.clear()
+        assert adapter._propose_horizontal_scale(2, anchor_x=100)
+        assert proposals[-1].payload.framing_inset_x == _FIT_PADDING
+        proposals.clear()
+        assert adapter.fit_sequence()
+        assert proposals[-1].payload.framing_inset_x == _FIT_PADDING
+        proposals.clear()
+        assert adapter.fit_selection()
+        assert proposals[-1].payload.framing_inset_x == _FIT_PADDING
+    finally:
+        adapter.close()
+        _process_events(qt_application)
+
+
+def test_qquickview_adapter_owns_stable_two_axis_scrollbars(
+    qt_application: object,
+) -> None:
+    from PySide6.QtCore import QSize
+    from PySide6.QtWidgets import QApplication, QScrollBar
+    from movix.ui.qt._timeline_quick_adapter import _TimelineQuickAdapter
+
+    owner, envelope = _rendered_envelope()
+    adapter = _TimelineQuickAdapter(owner)
+    try:
+        adapter.resize(QSize(200, 100))
+        adapter.show()
+        _process_events(qt_application)
+        assert adapter._set_render_envelope(envelope)
+        _process_events(qt_application)
+
+        horizontal = adapter._horizontal_scrollbar
+        vertical = adapter._vertical_scrollbar
+        layout = adapter._scrollbar_layout
+        assert isinstance(horizontal, QScrollBar)
+        assert isinstance(vertical, QScrollBar)
+        assert layout is not None
+        assert layout.visible_bar_set == (True, True)
+        assert horizontal.isVisible() and horizontal.isEnabled()
+        assert vertical.isVisible() and vertical.isEnabled()
+        assert horizontal.geometry().getRect() == (
+            0,
+            layout.inner_height,
+            layout.inner_width,
+            layout.horizontal_extent,
+        )
+        assert vertical.geometry().getRect() == (
+            layout.inner_width,
+            0,
+            layout.vertical_extent,
+            layout.inner_height,
+        )
+        assert adapter._container is not None
+        assert adapter._container.size().toTuple() == layout.inner_size
+        assert horizontal.maximum() > horizontal.minimum()
+        assert vertical.maximum() > vertical.minimum()
+
+        accepted_proposals: list[object] = []
+
+        def accept(proposal: object) -> None:
+            accepted_proposals.append(proposal)
+            _accept_viewport_proposal(owner, adapter, proposal)
+
+        adapter.viewport_proposal.connect(accept)
+        horizontal.setValue(horizontal.maximum())
+        assert accepted_proposals
+        accepted = adapter._accepted_envelope
+        assert accepted is not None
+        assert accepted.viewport.offset_x == layout.horizontal_max_offset
+        assert accepted.viewport.logical_viewport_size == tuple(
+            Fraction(value) for value in layout.inner_size
+        )
+        assert horizontal.value() == horizontal.maximum()
+
+        vertical.setValue(vertical.maximum())
+        accepted = adapter._accepted_envelope
+        assert accepted is not None
+        assert accepted.viewport.offset_y == layout.vertical_max_offset
+        assert vertical.value() == vertical.maximum()
+    finally:
+        adapter.close()
+        _process_events(qt_application)
+
+
+def test_qquickview_adapter_restores_rejected_scrollbar_value_immediately(
+    qt_application: object,
+) -> None:
+    from PySide6.QtCore import QSize
+    from movix.ui.qt._timeline_quick_adapter import _TimelineQuickAdapter
+
+    owner, envelope = _rendered_envelope()
+    adapter = _TimelineQuickAdapter(owner)
+    try:
+        adapter.resize(QSize(200, 100))
+        adapter.show()
+        _process_events(qt_application)
+        assert adapter._set_render_envelope(envelope)
+        _process_events(qt_application)
+        horizontal = adapter._horizontal_scrollbar
+        previous_value = horizontal.value()
+
+        def reject_as_stale(proposal: object) -> None:
+            owner.publish_viewport(
+                proposal.payload,
+                tab_id=proposal.tab_id,
+                session_id=proposal.session_id,
+                runtime_id=proposal.runtime_id,
+                runtime_generation=proposal.runtime_generation,
+                current_tab_id="tab-other",
+                base_viewport_revision=proposal.base_viewport_revision,
+                expected_renderer_epoch=proposal.renderer_epoch,
+                expected_render_generation=proposal.render_generation,
+            )
+
+        adapter.viewport_proposal.connect(reject_as_stale)
+        horizontal.setValue(horizontal.maximum())
+        assert horizontal.value() == previous_value
+        assert adapter._accepted_envelope is envelope
+    finally:
+        adapter.close()
+        _process_events(qt_application)
+
+
+def test_qquickview_adapter_endpoint_single_step_add_extends_tail_once_per_press(
+    qt_application: object,
+) -> None:
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QApplication, QAbstractSlider, QStyle
+
+    owner, adapter, proposals, _accept = _ready_scrollbar_adapter(
+        qt_application
+    )
+    try:
+        horizontal = adapter._horizontal_scrollbar
+        layout = adapter._scrollbar_layout
+        assert layout is not None
+        horizontal.setValue(horizontal.maximum())
+        proposals.clear()
+        before = adapter._accepted_envelope
+        before_tail = adapter.navigation_tail_high_water
+        before_revision = owner.viewport_revision
+        assert before is not None
+        assert before.viewport.offset_x == layout.horizontal_max_offset
+
+        actions: list[object] = []
+        horizontal.actionTriggered.connect(actions.append)
+        single_step_add = (
+            QAbstractSlider.SliderAction.SliderSingleStepAdd
+        )
+        press_position = _scrollbar_subcontrol_center(
+            horizontal,
+            QStyle.SubControl.SC_ScrollBarAddLine,
+        )
+        QTest.mousePress(
+            horizontal,
+            Qt.MouseButton.LeftButton,
+            pos=press_position,
+        )
+        assert adapter._scrollbar_pointer_axis == "horizontal"
+        assert actions == [single_step_add.value]
+        assert len(proposals) == 1
+        after = adapter._accepted_envelope
+        after_tail = adapter.navigation_tail_high_water
+        assert after is not None
+        assert after_tail is not None
+        assert before_tail is not None
+        assert after_tail > before_tail
+        assert after.viewport.offset_x > before.viewport.offset_x
+        assert owner.viewport_revision == before_revision + 1
+        QTest.mouseRelease(
+            horizontal,
+            Qt.MouseButton.LeftButton,
+            pos=press_position,
+        )
+        assert adapter._scrollbar_pointer_axis is None
+
+        focus_widget = QApplication.focusWidget()
+        focus_owners = []
+        while focus_widget is not None:
+            focus_owners.append(focus_widget)
+            focus_widget = focus_widget.parentWidget()
+        assert adapter in focus_owners
+
+        horizontal.setValue(horizontal.maximum())
+        proposals.clear()
+        second_before = adapter._accepted_envelope
+        second_before_tail = adapter.navigation_tail_high_water
+        assert second_before is not None
+        assert second_before_tail == after_tail
+        second_position = _scrollbar_subcontrol_center(
+            horizontal,
+            QStyle.SubControl.SC_ScrollBarAddLine,
+        )
+        QTest.mousePress(
+            horizontal,
+            Qt.MouseButton.LeftButton,
+            pos=second_position,
+        )
+        QTest.mouseRelease(
+            horizontal,
+            Qt.MouseButton.LeftButton,
+            pos=second_position,
+        )
+        assert actions[-1] == single_step_add.value
+        assert len(proposals) == 1
+        second_after = adapter._accepted_envelope
+        second_after_tail = adapter.navigation_tail_high_water
+        assert second_after is not None
+        assert second_after_tail is not None
+        assert second_after_tail > second_before_tail
+        assert second_after.viewport.offset_x > second_before.viewport.offset_x
+        assert adapter._scrollbar_pointer_axis is None
+    finally:
+        adapter.close()
+        _process_events(qt_application)
+
+
+def test_qquickview_adapter_endpoint_single_step_add_autorepeat_extends_once(
+    qt_application: object,
+) -> None:
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QAbstractSlider, QStyle
+
+    _owner, adapter, _proposals, _accept = _ready_scrollbar_adapter(
+        qt_application
+    )
+    try:
+        horizontal = adapter._horizontal_scrollbar
+        horizontal.setValue(horizontal.maximum())
+        before_tail = adapter.navigation_tail_high_water
+        assert before_tail is not None
+        single_step_add = (
+            QAbstractSlider.SliderAction.SliderSingleStepAdd
+        )
+        actions: list[object] = []
+        tail_observations: list[object] = []
+
+        def observe_action(action: object) -> None:
+            if action == single_step_add.value:
+                actions.append(action)
+                tail_observations.append(
+                    adapter.navigation_tail_high_water
+                )
+
+        horizontal.actionTriggered.connect(observe_action)
+        press_position = _scrollbar_subcontrol_center(
+            horizontal,
+            QStyle.SubControl.SC_ScrollBarAddLine,
+        )
+        QTest.mousePress(
+            horizontal,
+            Qt.MouseButton.LeftButton,
+            pos=press_position,
+        )
+        horizontal.setRepeatAction(
+            single_step_add,
+            thresholdTime=60,
+            repeatTime=20,
+        )
+        QTest.qWait(260)
+        QTest.mouseRelease(
+            horizontal,
+            Qt.MouseButton.LeftButton,
+            pos=press_position,
+        )
+        _process_events(qt_application)
+
+        assert len(actions) >= 2
+        extended_tails = {
+            tail
+            for tail in tail_observations
+            if tail is not None and tail > before_tail
+        }
+        assert len(extended_tails) == 1
+        assert adapter.navigation_tail_high_water is not None
+        assert adapter.navigation_tail_high_water > before_tail
+        assert adapter._scrollbar_pointer_axis is None
+        assert not adapter._scrollbar_tail_extension_consumed
+    finally:
+        adapter.close()
+        _process_events(qt_application)
+
+
+def test_qquickview_adapter_scrollbar_page_step_add_is_normal_page_step(
+    qt_application: object,
+) -> None:
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QAbstractSlider, QStyle
+
+    owner, adapter, proposals, _accept = _ready_scrollbar_adapter(
+        qt_application
+    )
+    try:
+        horizontal = adapter._horizontal_scrollbar
+        assert horizontal.value() == horizontal.minimum()
+        before = adapter._accepted_envelope
+        before_tail = adapter.navigation_tail_high_water
+        before_revision = owner.viewport_revision
+        assert before is not None
+        assert before_tail is not None
+
+        actions: list[object] = []
+        horizontal.actionTriggered.connect(actions.append)
+        page_step_add = QAbstractSlider.SliderAction.SliderPageStepAdd
+        press_position = _scrollbar_subcontrol_center(
+            horizontal,
+            QStyle.SubControl.SC_ScrollBarAddPage,
+        )
+        QTest.mousePress(
+            horizontal,
+            Qt.MouseButton.LeftButton,
+            pos=press_position,
+        )
+        QTest.mouseRelease(
+            horizontal,
+            Qt.MouseButton.LeftButton,
+            pos=press_position,
+        )
+
+        after = adapter._accepted_envelope
+        assert actions[-1] == page_step_add.value
+        assert len(proposals) == 1
+        assert after is not None
+        assert after.viewport.offset_x > before.viewport.offset_x
+        assert adapter.navigation_tail_high_water == before_tail
+        assert owner.viewport_revision == before_revision + 1
+    finally:
+        adapter.close()
+        _process_events(qt_application)
+
+
+def test_qquickview_adapter_non_forward_scrollbar_actions_do_not_extend_tail(
+    qt_application: object,
+) -> None:
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QAbstractSlider, QStyle
+
+    owner, adapter, _proposals, accept = _ready_scrollbar_adapter(
+        qt_application
+    )
+    try:
+        horizontal = adapter._horizontal_scrollbar
+        vertical = adapter._vertical_scrollbar
+        before_tail = adapter.navigation_tail_high_water
+        assert before_tail is not None
+
+        actions: list[object] = []
+        horizontal.actionTriggered.connect(actions.append)
+        vertical.actionTriggered.connect(actions.append)
+
+        vertical_position = _scrollbar_subcontrol_center(
+            vertical,
+            QStyle.SubControl.SC_ScrollBarAddLine,
+        )
+        QTest.mousePress(
+            vertical,
+            Qt.MouseButton.LeftButton,
+            pos=vertical_position,
+        )
+        QTest.mouseRelease(
+            vertical,
+            Qt.MouseButton.LeftButton,
+            pos=vertical_position,
+        )
+        assert actions[-1] == (
+            QAbstractSlider.SliderAction.SliderSingleStepAdd.value
+        )
+        assert adapter.navigation_tail_high_water == before_tail
+
+        horizontal.setValue(horizontal.maximum())
+        backward_position = _scrollbar_subcontrol_center(
+            horizontal,
+            QStyle.SubControl.SC_ScrollBarSubLine,
+        )
+        QTest.mousePress(
+            horizontal,
+            Qt.MouseButton.LeftButton,
+            pos=backward_position,
+        )
+        QTest.mouseRelease(
+            horizontal,
+            Qt.MouseButton.LeftButton,
+            pos=backward_position,
+        )
+        assert actions[-1] == (
+            QAbstractSlider.SliderAction.SliderSingleStepSub.value
+        )
+        assert adapter.navigation_tail_high_water == before_tail
+
+        horizontal.setValue(horizontal.maximum())
+        slider_position = _scrollbar_subcontrol_center(
+            horizontal,
+            QStyle.SubControl.SC_ScrollBarSlider,
+        )
+        drag_position = QPoint(slider_position.x() - 20, slider_position.y())
+        QTest.mousePress(
+            horizontal,
+            Qt.MouseButton.LeftButton,
+            pos=slider_position,
+        )
+        QTest.mouseMove(horizontal, drag_position, delay=20)
+        QTest.mouseRelease(
+            horizontal,
+            Qt.MouseButton.LeftButton,
+            pos=drag_position,
+        )
+        assert QAbstractSlider.SliderAction.SliderMove.value in actions
+        assert adapter.navigation_tail_high_water == before_tail
+
+        horizontal.setValue(horizontal.maximum())
+        adapter.viewport_proposal.disconnect(accept)
+        horizontal.triggerAction(
+            QAbstractSlider.SliderAction.SliderSingleStepAdd
+        )
+        assert adapter.navigation_tail_high_water == before_tail
+    finally:
+        adapter.close()
+        _process_events(qt_application)
+
+
+@pytest.mark.parametrize("rejection", ["stale", "revoke"])
+def test_qquickview_adapter_endpoint_single_step_add_rejection_rolls_back(
+    qt_application: object,
+    rejection: str,
+) -> None:
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QStyle
+
+    owner, adapter, proposals, accept = _ready_scrollbar_adapter(
+        qt_application
+    )
+    try:
+        horizontal = adapter._horizontal_scrollbar
+        horizontal.setValue(horizontal.maximum())
+        proposals.clear()
+        previous_adapter_envelope = adapter._accepted_envelope
+        previous_owner_envelope = owner.envelope
+        previous_high_water = adapter.navigation_tail_high_water
+        previous_revision = owner.viewport_revision
+        previous_value = horizontal.value()
+        previous_feedback = adapter.last_viewport_feedback
+        assert previous_adapter_envelope is not None
+        assert previous_owner_envelope is not None
+
+        adapter.viewport_proposal.disconnect(accept)
+
+        def reject(proposal: object) -> None:
+            proposals.append(proposal)
+            if rejection == "revoke":
+                adapter._revoke_acceptance(clear_projection=True)
+                return
+            assert owner.publish_viewport(
+                proposal.payload,
+                tab_id=proposal.tab_id,
+                session_id=proposal.session_id,
+                runtime_id=proposal.runtime_id,
+                runtime_generation=proposal.runtime_generation,
+                current_tab_id="tab-other",
+                base_viewport_revision=proposal.base_viewport_revision,
+                expected_renderer_epoch=proposal.renderer_epoch,
+                expected_render_generation=proposal.render_generation,
+            ) is None
+
+        adapter.viewport_proposal.connect(reject)
+        press_position = _scrollbar_subcontrol_center(
+            horizontal,
+            QStyle.SubControl.SC_ScrollBarAddLine,
+        )
+        QTest.mousePress(
+            horizontal,
+            Qt.MouseButton.LeftButton,
+            pos=press_position,
+        )
+        assert len(proposals) == 1
+        assert adapter.navigation_tail_high_water == previous_high_water
+        assert adapter._pending_navigation_tail_high_water is None
+        assert adapter.last_viewport_feedback == previous_feedback
+        assert owner.viewport_revision == previous_revision
+        assert owner.envelope is previous_owner_envelope
+        QTest.mouseRelease(
+            horizontal,
+            Qt.MouseButton.LeftButton,
+            pos=press_position,
+        )
+
+        assert len(proposals) == 1
+        assert adapter.navigation_tail_high_water == previous_high_water
+        assert adapter._pending_navigation_tail_high_water is None
+        assert adapter.last_viewport_feedback == previous_feedback
+        assert owner.viewport_revision == previous_revision
+        assert owner.envelope is previous_owner_envelope
+        assert owner.envelope.selection_visual == (
+            previous_owner_envelope.selection_visual
+        )
+        if rejection == "stale":
+            assert adapter._accepted_envelope is previous_adapter_envelope
+            assert horizontal.value() == previous_value
+        else:
+            assert adapter._accepted_envelope is None
+            assert adapter._scrollbar_layout is None
+            assert horizontal.isHidden()
+            assert not horizontal.isEnabled()
+        assert adapter._scrollbar_pointer_axis is None
+        assert not adapter._scrollbar_tail_extension_consumed
+    finally:
+        adapter.close()
+        _process_events(qt_application)
+
+
+def test_qquickview_leaf_keeps_ruler_fixed_while_body_scrolls(
+    qt_application: object,
+) -> None:
+    from PySide6.QtCore import QObject, QSize, Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QApplication
+    from movix.ui.qt._timeline_quick_adapter import _TimelineQuickAdapter
+
+    owner, envelope = _rendered_envelope()
+    adapter = _TimelineQuickAdapter(owner)
+    try:
+        adapter.resize(QSize(200, 100))
+        adapter.show()
+        _process_events(qt_application)
+        assert adapter._set_render_envelope(envelope)
+        _process_events(qt_application)
+
+        def accept(proposal: object) -> None:
+            _accept_viewport_proposal(owner, adapter, proposal)
+
+        adapter.viewport_proposal.connect(accept)
+        assert adapter._request_viewport_proposal()
+        _process_events(qt_application)
+        root = adapter._quick_view.rootObject()
+        assert root is not None
+        body = root.findChild(QObject, "timelineBodyViewport")
+        layer = root.findChild(QObject, "timelineLayer")
+        assert body is not None
+        assert layer is not None
+        assert body.height() == 54.0
+        assert layer.height() == 64.0
+        assert root.property("renderedRulerY") == 0.0
+        assert root.property("renderedBodyY") == 32.0
+        assert root.property("renderedBodyHeight") == 54.0
+
+        horizontal = adapter._horizontal_scrollbar
+        vertical = adapter._vertical_scrollbar
+        QTest.mousePress(
+            horizontal,
+            Qt.MouseButton.LeftButton,
+            pos=horizontal.rect().center(),
+        )
+        focus_widget = QApplication.focusWidget()
+        focus_owners = []
+        while focus_widget is not None:
+            focus_owners.append(focus_widget)
+            focus_widget = focus_widget.parentWidget()
+        assert adapter in focus_owners
+        QTest.mouseRelease(
+            horizontal,
+            Qt.MouseButton.LeftButton,
+            pos=horizontal.rect().center(),
+        )
+
+        horizontal.setValue(horizontal.maximum())
+        vertical.setValue(vertical.maximum())
+        _process_events(qt_application)
+        assert root.property("renderedRulerY") == 0.0
+        assert root.property("renderedRulerScrollX") == -246.0
+        assert root.property("renderedBodyY") == 32.0
+        assert root.property("renderedBodyScrollY") == -10.0
+    finally:
+        adapter.close()
+        _process_events(qt_application)
+
+
+@pytest.mark.parametrize(
+    "scale",
+    (
+        pytest.param(Fraction(1, 2), id="manual-min"),
+        pytest.param(Fraction(1), id="default"),
+        pytest.param(Fraction(2), id="manual-zoom"),
+        pytest.param(Fraction(16), id="manual-max"),
+        pytest.param(Fraction(36, 125), id="route2-fit-below-min"),
+        pytest.param(Fraction(288, 5), id="route2-fit-above-max"),
+    ),
+)
+def test_qquickview_leaf_keeps_playhead_geometry_logical_across_zoom_and_fit(
+    qt_application: object,
+    scale: Fraction,
+) -> None:
+    from PySide6.QtCore import QObject, QSize
+    from movix.core import Time, TimeRange
+    from movix.ui.qt._timeline_quick_adapter import _TimelineQuickAdapter
+    from movix.ui.viewmodel._timeline_render_projection import (
+        _TimelineViewportPayload,
+    )
+
+    owner, envelope = _rendered_envelope(playhead=Time.seconds(1))
+    adapter = _TimelineQuickAdapter(owner)
+    try:
+        adapter.resize(QSize(640, 360))
+        adapter.show()
+        _process_events(qt_application)
+        assert adapter._set_render_envelope(envelope)
+
+        framing_inset = Fraction(32)
+        target_window_x = Fraction(56)
+        playhead_x = envelope.snapshot.playhead.line_geometry.x
+        offset_x = playhead_x - (target_window_x - framing_inset) / scale
+        assert offset_x > 0
+        payload = _TimelineViewportPayload(
+            horizontal_scale=scale,
+            offset=(offset_x, Fraction(0)),
+            logical_viewport_size=(Fraction(640), Fraction(360)),
+            normalized_dpr=Fraction(2),
+            visible_time_range=TimeRange(Time.zero(), Time.seconds(10)),
+            framing_inset_x=framing_inset,
+        )
+        accepted = owner.publish_viewport(
+            payload,
+            tab_id=envelope.tab_id,
+            session_id=envelope.session_id,
+            runtime_id=envelope.runtime_id,
+            runtime_generation=envelope.runtime_generation,
+            current_tab_id=envelope.tab_id,
+            base_viewport_revision=envelope.viewport_revision,
+            expected_renderer_epoch=owner.renderer_epoch,
+            expected_render_generation=owner.render_generation,
+        )
+        assert accepted is not None
+        assert adapter._set_render_envelope(accepted)
+        _process_events(qt_application)
+
+        root = adapter._quick_view.rootObject()
+        assert root is not None
+        line = root.findChild(QObject, "timelinePlayheadLine")
+        handle = root.findChild(QObject, "timelinePlayheadHandle")
+        scene = root.findChild(QObject, "timelineLayer")
+        ruler_content = root.findChild(QObject, "timelineRulerContent")
+        assert line is not None
+        assert handle is not None
+        assert scene is not None
+        assert ruler_content is not None
+
+        mapped_x = float(playhead_x * scale)
+        parent_x = float(
+            framing_inset
+            - accepted.viewport.offset_x * accepted.viewport.horizontal_scale
+        )
+        expected_window_x = float(target_window_x)
+        assert root.property("renderedViewportScale") == pytest.approx(
+            float(scale)
+        )
+        assert root.property("renderedViewportFramingInsetX") == 32.0
+        assert root.property("renderedViewportDpr") == 2.0
+        assert line.x() == pytest.approx(mapped_x)
+        assert line.width() == pytest.approx(2.0)
+        assert line.height() == pytest.approx(
+            float(envelope.snapshot.playhead.line_geometry.height)
+        )
+        assert handle.width() == pytest.approx(12.0)
+        assert handle.height() == pytest.approx(12.0)
+        assert handle.x() + handle.width() / 2 == pytest.approx(mapped_x)
+        assert scene.x() == pytest.approx(parent_x)
+        assert ruler_content.x() == pytest.approx(parent_x)
+        assert scene.x() + line.x() == pytest.approx(expected_window_x)
+        assert (
+            ruler_content.x() + handle.x() + handle.width() / 2
+            == pytest.approx(expected_window_x)
+        )
+    finally:
+        adapter.close()
+        _process_events(qt_application)
+
+
+def test_qquickview_adapter_maps_continuous_zoom_and_three_level_anchors(
+    qt_application: object,
+) -> None:
+    from PySide6.QtCore import QPointF
+    from movix.ui.qt._timeline_quick_adapter import _TimelineQuickAdapter
+    from movix.ui.viewmodel._timeline_render_projection import (
+        _TimelineViewportPayload,
+    )
+    from movix.core import Time, TimeRange
+
+    owner, envelope = _rendered_envelope()
+    adapter = _TimelineQuickAdapter(owner)
+    adapter.resize(640, 360)
+    adapter.show()
+    _process_events(qt_application)
+    assert adapter._set_render_envelope(envelope)
+
+    assert adapter._continuous_scale_factor(120) == Fraction(6, 5)
+    assert adapter._continuous_scale_factor(-120) == Fraction(5, 6)
+    assert adapter._continuous_scale_factor(12) > 1
+
+    proposals = []
+    adapter.viewport_proposal.connect(proposals.append)
+    assert adapter._resolve_anchor_x(Fraction(17)) == Fraction(17)
+    adapter._last_pointer_window_x = Fraction(80)
+    assert adapter._propose_horizontal_scale(Fraction(2))
+    assert proposals[-1].payload.horizontal_scale == 2
+    assert proposals[-1].payload.offset_x == 24
+
+    centered_payload = _TimelineViewportPayload(
+        horizontal_scale=Fraction(1),
+        offset=(Fraction(100), Fraction(0)),
+        logical_viewport_size=(Fraction(640), Fraction(360)),
+        normalized_dpr=Fraction(1),
+        visible_time_range=TimeRange(
+            Time.seconds(1),
+            Time.seconds(7),
+        ),
+    )
+    centered = owner.publish_viewport(
+        centered_payload,
+        tab_id=envelope.tab_id,
+        session_id=envelope.session_id,
+        runtime_id=envelope.runtime_id,
+        runtime_generation=envelope.runtime_generation,
+        current_tab_id=envelope.tab_id,
+        base_viewport_revision=envelope.viewport_revision,
+        expected_renderer_epoch=owner.renderer_epoch,
+        expected_render_generation=owner.render_generation,
+    )
+    assert centered is not None
+    assert adapter._set_render_envelope(centered)
+    adapter._last_pointer_window_x = None
+    assert adapter._resolve_anchor_x(None) == Fraction(320)
+
+    proposals.clear()
+
+    class _Wheel:
+        def modifiers(self):
+            from PySide6.QtCore import Qt
+
+            return Qt.KeyboardModifier.ControlModifier
+
+        def angleDelta(self):
+            from PySide6.QtCore import QPoint
+
+            return QPoint(0, 120)
+
+        def pixelDelta(self):
+            from PySide6.QtCore import QPoint
+
+            return QPoint(0, 0)
+
+    assert adapter._handle_wheel(_Wheel(), QPointF(100, 40))
+    assert proposals[-1].payload.horizontal_scale == Fraction(6, 5)
+    adapter.close()
+
+
+def test_qquickview_adapter_fit_selection_sequence_and_manual_bounds(
+    qt_application: object,
+) -> None:
+    from movix.ui.qt._timeline_quick_adapter import _TimelineQuickAdapter
+    from movix.core import Time
+
+    owner, envelope = _rendered_envelope()
+    adapter = _TimelineQuickAdapter(owner)
+    adapter.resize(640, 360)
+    adapter.show()
+    _process_events(qt_application)
+    assert adapter._set_render_envelope(envelope)
+
+    selection_bounds = adapter._selection_fit_bounds(envelope)
+    assert selection_bounds is not None
+    selected_card = next(
+        card
+        for card in envelope.snapshot.cards
+        if card.visual_key == "clip-00000000"
+    )
+    assert selection_bounds == (
+        selected_card.geometry.x,
+        selected_card.geometry.x + selected_card.geometry.width,
+    )
+
+    proposals = []
+    adapter.viewport_proposal.connect(proposals.append)
+    assert adapter.fit_selection()
+    selection_fit = proposals[-1]
+    assert selection_fit.payload.logical_viewport_size == (640, 360)
+    assert selection_fit.payload.framing_inset_x == 32
+    selection_span = selection_bounds[1] - selection_bounds[0]
+    assert selection_fit.payload.horizontal_scale == Fraction(576) / selection_span
+    assert selection_fit.payload.offset_x == selection_bounds[0]
+    assert selection_fit.payload.visible_time_range.start.to_fraction() == (
+        selection_bounds[0] / 100
+    )
+    assert selection_fit.payload.visible_time_range.end.to_fraction() == (
+        selection_bounds[1] / 100
+    )
+    assert (
+        selection_fit.payload.framing_inset_x
+        + (selection_bounds[0] - selection_fit.payload.offset_x)
+        * selection_fit.payload.horizontal_scale
+        == 32
+    )
+    assert (
+        selection_fit.payload.framing_inset_x
+        + (selection_bounds[1] - selection_fit.payload.offset_x)
+        * selection_fit.payload.horizontal_scale
+        == 608
+    )
+
+    proposals.clear()
+    assert adapter.fit_sequence()
+    sequence_fit = proposals[-1]
+    assert sequence_fit.payload.offset_x == 0
+    assert sequence_fit.payload.framing_inset_x == 32
+    assert sequence_fit.payload.visible_time_range.start == Time.zero()
+    navigation_end = adapter._current_navigation_end_scene_x()
+    assert sequence_fit.payload.horizontal_scale == Fraction(576) / navigation_end
+    assert (
+        sequence_fit.payload.framing_inset_x
+        + navigation_end * sequence_fit.payload.horizontal_scale
+        == 608
+    )
+
+    assert adapter._resolve_manual_scale(Fraction(1, 4)) == (
+        Fraction(1, 2),
+        "Timeline zoom minimum",
+    )
+    assert adapter._resolve_manual_scale(Fraction(32)) == (
+        Fraction(16),
+        "Timeline zoom maximum",
+    )
+    assert not hasattr(adapter, "_resolve_fit_scale")
+    adapter.close()
+
+
+def test_qquickview_adapter_fit_exact_extremes_and_unavailable_zero_state(
+    qt_application: object,
+) -> None:
+    from movix.ui.qt._timeline_quick_adapter import _TimelineQuickAdapter
+
+    owner, envelope = _rendered_envelope()
+    adapter = _TimelineQuickAdapter(owner)
+    adapter.resize(640, 360)
+    adapter.show()
+    _process_events(qt_application)
+    assert adapter._set_render_envelope(envelope)
+
+    pixels_per_second = Fraction(owner.projection._pixels_per_second)
+    short_end = Fraction(1, 10**100)
+    short_fit = adapter._fit_payload(start=Fraction(0), end=short_end)
+    assert short_fit is not None
+    assert short_fit.horizontal_scale == Fraction(576, 1) / short_end
+    assert short_fit.visible_time_range.start.to_fraction() == 0
+    assert short_fit.visible_time_range.end.to_fraction() == (
+        short_end / pixels_per_second
+    )
+
+    long_end = Fraction(10**100, 1)
+    adapter._navigation_tail_high_water = long_end / pixels_per_second
+    long_fit = adapter._fit_payload(start=Fraction(0), end=long_end)
+    assert long_fit is not None
+    assert long_fit.horizontal_scale == Fraction(576, 1) / long_end
+    assert long_fit.visible_time_range.start.to_fraction() == 0
+    assert long_fit.visible_time_range.end.to_fraction() == (
+        long_end / pixels_per_second
+    )
+
+    proposals = []
+    adapter.viewport_proposal.connect(proposals.append)
+    before_envelope = owner.envelope
+    before_revision = owner.viewport_revision
+    before_high_water = adapter.navigation_tail_high_water
+    assert adapter._fit_payload(
+        start=Fraction(0),
+        end=Fraction(1, 10**1000),
+    ) is None
+    assert adapter.last_viewport_feedback == "Timeline fit unavailable"
+    assert proposals == []
+    assert owner.envelope is before_envelope
+    assert owner.viewport_revision == before_revision
+    assert adapter.navigation_tail_high_water == before_high_water
+
+    adapter.resize(40, 360)
+    _process_events(qt_application)
+    proposals.clear()
+    before_envelope = owner.envelope
+    before_revision = owner.viewport_revision
+    before_high_water = adapter.navigation_tail_high_water
+    assert not adapter.fit_sequence()
+    assert adapter.last_viewport_feedback == "Timeline fit unavailable"
+    assert proposals == []
+    assert owner.envelope is before_envelope
+    assert owner.viewport_revision == before_revision
+    assert adapter.navigation_tail_high_water == before_high_water
+    adapter.close()
+
+
+def test_qquickview_adapter_rejects_nonzero_unexpressible_fit_before_proposal(
+    qt_application: object,
+) -> None:
+    from movix.ui.qt._timeline_quick_adapter import _TimelineQuickAdapter
+
+    owner, envelope = _rendered_envelope()
+    adapter = _TimelineQuickAdapter(owner)
+    adapter.resize(640, 360)
+    adapter.show()
+    _process_events(qt_application)
+    assert adapter._set_render_envelope(envelope)
+
+    start = Fraction(10**200, 1)
+    requested_scale = Fraction(10**200, 1)
+    end = start + Fraction(576, 10**200)
+    assert all(
+        math.isfinite(float(value))
+        for value in (start, end, requested_scale)
+    )
+    assert Fraction(576, 1) / (end - start) == requested_scale
+
+    proposals = []
+    adapter.viewport_proposal.connect(proposals.append)
+    before_envelope = owner.envelope
+    before_revision = owner.viewport_revision
+    before_high_water = adapter.navigation_tail_high_water
+    before_renderer_state = adapter._renderer_state
+    assert adapter._fit_payload(start=start, end=end) is None
+    assert proposals == []
+    assert owner.envelope is before_envelope
+    assert adapter._accepted_envelope is envelope
+    assert owner.viewport_revision == before_revision
+    assert adapter.navigation_tail_high_water == before_high_water
+    assert adapter._renderer_state == before_renderer_state
+    assert adapter._renderer_state in {"ready", "degraded"}
+    assert adapter._renderer_failure_code is None
+    adapter.close()
+
+
+@pytest.mark.parametrize("outside_side", ("low", "high"))
+def test_qquickview_adapter_route_two_manual_zoom_returns_inward_and_rejects_outward(
+    qt_application: object,
+    outside_side: str,
+) -> None:
+    from movix.app import CommandId
+    from movix.ui.qt._timeline_quick_adapter import (
+        _MAX_HORIZONTAL_SCALE,
+        _MIN_HORIZONTAL_SCALE,
+        _TimelineQuickAdapter,
+    )
+
+    owner, envelope = _rendered_envelope()
+    adapter = _TimelineQuickAdapter(owner)
+    adapter.resize(640, 360)
+    adapter.show()
+    _process_events(qt_application)
+    assert adapter._set_render_envelope(envelope)
+
+    pixels_per_second = Fraction(owner.projection._pixels_per_second)
+    fit_end = Fraction(2000) if outside_side == "low" else Fraction(10)
+    if outside_side == "low":
+        adapter._navigation_tail_high_water = fit_end / pixels_per_second
+    fit_payload = adapter._fit_payload(start=Fraction(0), end=fit_end)
+    assert fit_payload is not None
+    fit_envelope = owner.publish_viewport(
+        fit_payload,
+        tab_id=envelope.tab_id,
+        session_id=envelope.session_id,
+        runtime_id=envelope.runtime_id,
+        runtime_generation=envelope.runtime_generation,
+        current_tab_id=envelope.tab_id,
+        base_viewport_revision=envelope.viewport_revision,
+        expected_renderer_epoch=owner.renderer_epoch,
+        expected_render_generation=owner.render_generation,
+    )
+    assert fit_envelope is not None
+    assert adapter._set_render_envelope(fit_envelope)
+    current = adapter._accepted_envelope
+    assert current is not None
+    assert (
+        current.viewport.horizontal_scale < _MIN_HORIZONTAL_SCALE
+        if outside_side == "low"
+        else current.viewport.horizontal_scale > _MAX_HORIZONTAL_SCALE
+    )
+
+    if outside_side == "low":
+        outward_command = CommandId.VIEW_TIMELINE_ZOOM_OUT
+        inward_factor = Fraction(6, 5)
+        outward_factor = Fraction(5, 6)
+        boundary_feedback = "Timeline zoom minimum"
+    else:
+        outward_command = CommandId.VIEW_TIMELINE_ZOOM_IN
+        inward_factor = Fraction(5, 6)
+        outward_factor = Fraction(6, 5)
+        boundary_feedback = "Timeline zoom maximum"
+
+    proposals = []
+    adapter.viewport_proposal.connect(proposals.append)
+    before_envelope = owner.envelope
+    before_revision = owner.viewport_revision
+    before_high_water = adapter.navigation_tail_high_water
+    no_op_command_proposal = adapter._viewport_proposal_for_command(
+        outward_command
+    )
+    assert no_op_command_proposal is not None
+    assert no_op_command_proposal.payload is before_envelope.viewport
+    assert adapter.last_viewport_feedback == boundary_feedback
+    assert _accept_viewport_proposal(
+        owner,
+        adapter,
+        no_op_command_proposal,
+    ) is before_envelope
+    assert owner.viewport_revision == before_revision
+    assert adapter.navigation_tail_high_water == before_high_water
+
+    outward_scale = current.viewport.horizontal_scale * outward_factor
+    assert adapter._propose_horizontal_scale(outward_scale)
+    assert proposals == []
+    assert adapter.last_viewport_feedback == boundary_feedback
+    assert owner.envelope is before_envelope
+    assert owner.viewport_revision == before_revision
+    assert adapter.navigation_tail_high_water == before_high_water
+
+    steps = 0
+    while True:
+        current = adapter._accepted_envelope
+        assert current is not None
+        current_scale = current.viewport.horizontal_scale
+        if (
+            _MIN_HORIZONTAL_SCALE <= current_scale <= _MAX_HORIZONTAL_SCALE
+        ):
+            break
+        expected_scale = current_scale * inward_factor
+        assert adapter._propose_horizontal_scale(expected_scale)
+        assert len(proposals) == steps + 1
+        proposal = proposals[-1]
+        assert proposal.payload.horizontal_scale == expected_scale
+        _accept_viewport_proposal(owner, adapter, proposal)
+        steps += 1
+        assert steps <= 16
+
+    assert steps > 0
+    current = adapter._accepted_envelope
+    assert current is not None
+    assert _MIN_HORIZONTAL_SCALE <= current.viewport.horizontal_scale <= (
+        _MAX_HORIZONTAL_SCALE
+    )
+    adapter.close()
+
+
+def test_qquickview_adapter_fit_sequence_covers_playhead_after_eos(
+    qt_application: object,
+) -> None:
+    from movix.core import Time
+    from movix.ui.qt._timeline_quick_adapter import _TimelineQuickAdapter
+
+    owner, envelope = _rendered_envelope()
+    adapter = _TimelineQuickAdapter(owner)
+    adapter.resize(640, 360)
+    adapter.show()
+    _process_events(qt_application)
+    assert adapter._set_render_envelope(envelope)
+
+    projection = owner.projection
+    assert projection is not None
+    playhead = projection._duration + Time.seconds(9)
+    after_eos = owner.publish_selection(
+        playhead=playhead,
+        tab_id=envelope.tab_id,
+        session_id=envelope.session_id,
+        runtime_id=envelope.runtime_id,
+        runtime_generation=envelope.runtime_generation,
+        tab_revision=envelope.tab_revision,
+        session_revision=envelope.session_revision,
+        project_revision=envelope.project_revision,
+        runtime_revision=envelope.runtime_revision + 1,
+        selection_correlation="selection-after-eos",
+        selected_clip_ids=("clip-video-left",),
+        primary_clip_id="clip-video-left",
+        expected_renderer_epoch=owner.renderer_epoch,
+        expected_render_generation=owner.render_generation,
+    )
+    assert after_eos is not None
+    assert adapter._set_render_envelope(after_eos)
+
+    pixels_per_second = Fraction(projection._pixels_per_second)
+    navigation_end = playhead.to_fraction() * pixels_per_second
+    assert adapter._base_navigation_end_seconds() == playhead.to_fraction()
+
+    proposals = []
+    adapter.viewport_proposal.connect(proposals.append)
+    assert adapter.fit_sequence()
+    payload = proposals[-1].payload
+    assert payload.offset_x == 0
+    assert payload.framing_inset_x == 32
+    assert payload.visible_time_range.start == Time.zero()
+    assert payload.visible_time_range.end == playhead
+    assert payload.horizontal_scale == Fraction(576) / navigation_end
+    assert (
+        payload.framing_inset_x
+        + navigation_end * payload.horizontal_scale
+        == 608
+    )
+    adapter.close()
+
+
+def test_qquickview_adapter_fit_nonzero_selection_maps_to_framed_edges(
+    qt_application: object,
+) -> None:
+    from movix.ui.qt._timeline_quick_adapter import _TimelineQuickAdapter
+
+    owner, envelope = _adjacent_rendered_envelope()
+    adapter = _TimelineQuickAdapter(owner)
+    adapter.resize(640, 360)
+    adapter.show()
+    _process_events(qt_application)
+    assert adapter._set_render_envelope(envelope)
+    assert adapter._publish_selection(
+        ("clip-adjacent-right",),
+        primary_clip_id="clip-adjacent-right",
+    )
+
+    selected_envelope = adapter._input_envelope()
+    assert selected_envelope is not None
+    bounds = adapter._selection_fit_bounds(selected_envelope)
+    assert bounds is not None
+    assert bounds[0] > 0
+
+    proposals = []
+    adapter.viewport_proposal.connect(proposals.append)
+    assert adapter.fit_selection()
+    payload = proposals[-1].payload
+    span = bounds[1] - bounds[0]
+    assert payload.offset_x == bounds[0]
+    assert payload.framing_inset_x == 32
+    assert payload.horizontal_scale == Fraction(576) / span
+    assert (
+        payload.framing_inset_x
+        + (bounds[0] - payload.offset_x) * payload.horizontal_scale
+        == 32
+    )
+    assert (
+        payload.framing_inset_x
+        + (bounds[1] - payload.offset_x) * payload.horizontal_scale
+        == 608
+    )
+    adapter.close()
+
+
+def test_qquickview_adapter_framing_inset_preserves_hit_anchor_and_resize_mapping(
+    qt_application: object,
+) -> None:
+    from PySide6.QtCore import QPointF
+    from movix.ui.qt._timeline_quick_adapter import (
+        _PointerMode,
+        _TimelineQuickAdapter,
+    )
+
+    owner, envelope = _rendered_envelope()
+    adapter = _TimelineQuickAdapter(owner)
+    adapter.resize(640, 360)
+    adapter.show()
+    _process_events(qt_application)
+    assert adapter._set_render_envelope(envelope)
+
+    inset_payload = adapter._viewport_payload_from_qt(
+        horizontal_scale=Fraction(2),
+        offset=(Fraction(0), Fraction(0)),
+        framing_inset_x=Fraction(32),
+    )
+    assert inset_payload is not None
+    accepted = owner.publish_viewport(
+        inset_payload,
+        tab_id=envelope.tab_id,
+        session_id=envelope.session_id,
+        runtime_id=envelope.runtime_id,
+        runtime_generation=envelope.runtime_generation,
+        current_tab_id=envelope.tab_id,
+        base_viewport_revision=envelope.viewport_revision,
+        expected_renderer_epoch=owner.renderer_epoch,
+        expected_render_generation=owner.render_generation,
+    )
+    assert accepted is not None
+    assert adapter._set_render_envelope(accepted)
+
+    card = accepted.snapshot.cards[0]
+    commands = []
+    adapter.command_requested.connect(lambda *args: commands.append(args))
+    left, top, width, height = adapter._card_window_geometry(card, accepted)
+    assert left == 32
+    center_y = float(top + height / 2)
+    left_hit = adapter._hit_test_at(QPointF(float(left + 1), center_y), accepted)
+    assert left_hit is not None and left_hit.edge is _PointerMode.TRIM_START
+    body_hit = adapter._hit_test_at(QPointF(float(left + 8), center_y), accepted)
+    assert body_hit is not None and body_hit.edge is None
+
+    anchor = Fraction(200)
+    anchored = adapter._viewport_payload_for_scale(
+        Fraction(3),
+        anchor_x=anchor,
+    )
+    assert anchored is not None
+    assert anchored.framing_inset_x == 32
+    scene_at_anchor = accepted.viewport.offset_x + (
+        anchor - accepted.viewport.framing_inset_x
+    ) / accepted.viewport.horizontal_scale
+    assert (
+        anchored.framing_inset_x
+        + (scene_at_anchor - anchored.offset_x) * anchored.horizontal_scale
+        == anchor
+    )
+
+    anchored_envelope = owner.publish_viewport(
+        anchored,
+        tab_id=envelope.tab_id,
+        session_id=envelope.session_id,
+        runtime_id=envelope.runtime_id,
+        runtime_generation=envelope.runtime_generation,
+        current_tab_id=envelope.tab_id,
+        base_viewport_revision=accepted.viewport_revision,
+        expected_renderer_epoch=owner.renderer_epoch,
+        expected_render_generation=owner.render_generation,
+    )
+    assert anchored_envelope is not None
+    assert adapter._set_render_envelope(anchored_envelope)
+
+    proposals = []
+    adapter.viewport_proposal.connect(proposals.append)
+    adapter.resize(800, 360)
+    _process_events(qt_application)
+    proposals.clear()
+    assert adapter._request_viewport_proposal()
+    resized = proposals[-1].payload
+    assert resized.framing_inset_x == 32
+    assert resized.offset_x == anchored.offset_x
+    assert resized.visible_time_range.start == anchored.visible_time_range.start
+    assert commands == []
+    assert not hasattr(adapter, "_viewport_command_id")
+    adapter.close()
+
+
+def test_qquickview_adapter_scroll_tail_feedback_and_session_reset(
+    qt_application: object,
+) -> None:
+    from movix.ui.qt._timeline_quick_adapter import _TimelineQuickAdapter
+
+    owner, envelope = _rendered_envelope()
+    adapter = _TimelineQuickAdapter(owner)
+    adapter.resize(640, 360)
+    adapter.show()
+    _process_events(qt_application)
+    assert adapter._set_render_envelope(envelope)
+    proposals = []
+    adapter.viewport_proposal.connect(proposals.append)
+    assert adapter._request_viewport_proposal()
+    initial_size = proposals.pop()
+    accepted_size = owner.publish_viewport(
+        initial_size.payload,
+        tab_id=initial_size.tab_id,
+        session_id=initial_size.session_id,
+        runtime_id=initial_size.runtime_id,
+        runtime_generation=initial_size.runtime_generation,
+        current_tab_id=initial_size.tab_id,
+        base_viewport_revision=initial_size.base_viewport_revision,
+        expected_renderer_epoch=initial_size.renderer_epoch,
+        expected_render_generation=initial_size.render_generation,
+    )
+    assert accepted_size is not None
+    assert adapter._set_render_envelope(accepted_size)
+
+    commands = []
+    adapter.command_requested.connect(lambda *args: commands.append(args))
+    revision_before = owner.viewport_revision
+    assert adapter._propose_scroll(Fraction(-1), Fraction(0))
+    assert adapter.last_viewport_feedback == "Timeline start boundary"
+    assert owner.viewport_revision == revision_before
+    assert proposals == []
+
+    base_end = adapter._base_navigation_end_seconds()
+    assert adapter._propose_scroll(Fraction(640), Fraction(0))
+    first_tail = adapter.navigation_tail_high_water
+    assert first_tail is not None
+    viewport_time_width = Fraction(640, 100)
+    assert adapter.last_viewport_feedback == "Timeline navigation tail extended"
+    assert len(proposals) == 1
+
+    proposal = proposals[-1]
+    assert first_tail == base_end
+    expected_first_tail = base_end + max(viewport_time_width, Fraction(10))
+    assert adapter._pending_navigation_tail_high_water is not None
+    assert adapter._pending_navigation_tail_high_water[1] == expected_first_tail
+    accepted = owner.publish_viewport(
+        proposal.payload,
+        tab_id=proposal.tab_id,
+        session_id=proposal.session_id,
+        runtime_id=proposal.runtime_id,
+        runtime_generation=proposal.runtime_generation,
+        current_tab_id=proposal.tab_id,
+        base_viewport_revision=proposal.base_viewport_revision,
+        expected_renderer_epoch=proposal.renderer_epoch,
+        expected_render_generation=proposal.render_generation,
+    )
+    assert accepted is not None
+    assert adapter._set_render_envelope(accepted)
+    first_tail = adapter.navigation_tail_high_water
+    assert first_tail == expected_first_tail
+    proposals.clear()
+    assert adapter._propose_scroll(Fraction(2_000), Fraction(0))
+    second_proposal = proposals[-1]
+    second_tail = adapter.navigation_tail_high_water
+    assert second_tail == first_tail
+    expected_second_tail = first_tail + max(
+        viewport_time_width,
+        Fraction(10),
+    )
+    assert adapter._pending_navigation_tail_high_water is not None
+    assert adapter._pending_navigation_tail_high_water[1] == expected_second_tail
+    accepted = owner.publish_viewport(
+        second_proposal.payload,
+        tab_id=second_proposal.tab_id,
+        session_id=second_proposal.session_id,
+        runtime_id=second_proposal.runtime_id,
+        runtime_generation=second_proposal.runtime_generation,
+        current_tab_id=second_proposal.tab_id,
+        base_viewport_revision=second_proposal.base_viewport_revision,
+        expected_renderer_epoch=second_proposal.renderer_epoch,
+        expected_render_generation=second_proposal.render_generation,
+    )
+    assert accepted is not None
+    assert adapter._set_render_envelope(accepted)
+    second_tail = adapter.navigation_tail_high_water
+    assert second_tail == expected_second_tail
+    assert second_proposal.payload.offset_x == (
+        second_tail * 100 - 576
+    )
+    assert commands == []
+
+    adapter._last_pointer_window_x = Fraction(20)
+    adapter._revoke_acceptance(clear_projection=True)
+    assert adapter.last_viewport_feedback is None
+    assert adapter._last_pointer_window_x is None
+    assert adapter._viewport_proposal_requires_focus is True
+    assert adapter.navigation_tail_high_water == second_tail
+
+    replacement = _TimelineQuickAdapter(owner)
+    replacement.resize(640, 360)
+    replacement.show()
+    _process_events(qt_application)
+    assert replacement._set_render_envelope(accepted)
+    assert replacement.navigation_tail_high_water == base_end
+    adapter.close()
+    replacement.close()
+
+
+def test_timeline_renderer_observation_gate_is_bounded_and_generation_scoped(
+    qt_application: object,
+    monkeypatch,
+) -> None:
+    from movix.ui.qt import _timeline_quick_adapter as adapter_module
+    from movix.ui.qt._timeline_quick_adapter import _TimelineQuickAdapter
+
+    owner, _envelope = _rendered_envelope()
+    records: list[dict[str, object]] = []
+
+    class _Observer:
+        def _observe_timeline_renderer_runtime_observation(
+            self,
+            **kwargs: object,
+        ) -> bool:
+            records.append(kwargs)
+            return True
+
+    monkeypatch.setattr(
+        _TimelineQuickAdapter,
+        "_build_renderer",
+        lambda _self: True,
+    )
+    adapter = _TimelineQuickAdapter(
+        owner,
+        diagnostics_observer=_Observer(),
+    )
+    adapter._renderer_generation = 1
+    backend = "vulkan"
+    device_state = "present"
+    for lifecycle in (
+        "initialization",
+        "scenegraph",
+        "after_synchronizing",
+        "after_frame_end",
+    ):
+        adapter._deliver_renderer_observation(
+            1,
+            lifecycle,
+            "-",
+            backend,
+            device_state,
+        )
+    adapter._deliver_renderer_observation(
+        1,
+        "after_frame_end",
+        "-",
+        backend,
+        device_state,
+    )
+    adapter._deliver_renderer_observation(
+        1,
+        "typed_failure",
+        "rhi",
+        backend,
+        device_state,
+    )
+    adapter._deliver_renderer_observation(
+        1,
+        "typed_failure",
+        "scenegraph",
+        backend,
+        device_state,
+    )
+    adapter._deliver_renderer_observation(
+        1,
+        "release",
+        "-",
+        backend,
+        device_state,
+    )
+    adapter._deliver_renderer_observation(
+        1,
+        "release",
+        "-",
+        backend,
+        device_state,
+    )
+
+    assert [record["lifecycle"] for record in records] == [
+        "initialization",
+        "scenegraph",
+        "after_synchronizing",
+        "after_frame_end",
+        "typed_failure",
+        "release",
+    ]
+    assert records[4]["failure_code"] == "rhi"
+    assert all(
+        record["embedding"] == "qquickview_window_container"
+        and record["category"] == "timeline_renderer_runtime_observation"
+        for record in records
+    )
+
+    before_stale = len(records)
+    adapter._renderer_generation = 2
+    adapter._deliver_renderer_observation(
+        1,
+        "scenegraph",
+        "-",
+        backend,
+        device_state,
+    )
+    assert len(records) == before_stale
+
+    for generation in range(2, 34):
+        adapter._renderer_generation = generation
+        adapter._deliver_renderer_observation(
+            generation,
+            "initialization",
+            "-",
+            backend,
+            device_state,
+        )
+    assert len(adapter._timeline_observation_gates) == 32
+    assert {record["generation"] for record in records} == set(range(1, 33))
+    adapter._renderer_generation = 33
+    adapter._deliver_renderer_observation(
+        33,
+        "initialization",
+        "-",
+        backend,
+        device_state,
+    )
+    assert len(adapter._timeline_observation_gates) == 32
+    adapter.close()
+
+
+def test_timeline_renderer_backend_and_device_use_closed_tokens() -> None:
+    from movix.ui.qt import _timeline_quick_adapter as adapter_module
+
+    class _Api:
+        def __init__(self, name: object) -> None:
+            self.name = name
+
+    class _Interface:
+        def __init__(self, api: object) -> None:
+            self._api = api
+
+        def graphicsApi(self) -> object:
+            return self._api
+
+    class _Device:
+        def __init__(self, value: object) -> None:
+            self._value = value
+
+        def isNull(self) -> object:
+            return self._value
+
+    class _View:
+        def __init__(self, api: object, device: object) -> None:
+            self._interface = _Interface(api)
+            self._device = _Device(device)
+
+        def rendererInterface(self) -> object:
+            return self._interface
+
+        def graphicsDevice(self) -> object:
+            return self._device
+
+    for name, expected in (
+        ("OpenGL", "opengl"),
+        ("OpenGLRhi", "opengl"),
+        ("OpenVG", "openvg"),
+        ("Direct3D11", "direct3d11"),
+        ("Direct3D11Rhi", "direct3d11"),
+        ("Direct3D12", "direct3d12"),
+        ("Vulkan", "vulkan"),
+        ("VulkanRhi", "vulkan"),
+        ("Metal", "metal"),
+        ("MetalRhi", "metal"),
+        ("Software", "software"),
+        ("Null", "null"),
+        ("NullRhi", "null"),
+    ):
+        assert (
+            adapter_module._TimelineQuickAdapter._timeline_renderer_backend(
+                _View(_Api(name), False)
+            )
+            == expected
+        )
+    assert (
+        adapter_module._TimelineQuickAdapter._timeline_renderer_backend(
+            _View(_Api("Unknown"), False)
+        )
+        == "unavailable"
+    )
+    assert (
+        adapter_module._TimelineQuickAdapter._timeline_renderer_backend(
+            _View(object(), False)
+        )
+        == "unavailable"
+    )
+    assert (
+        adapter_module._TimelineQuickAdapter._timeline_renderer_device_state(
+            _View(_Api("Vulkan"), False)
+        )
+        == "present"
+    )
+    assert (
+        adapter_module._TimelineQuickAdapter._timeline_renderer_device_state(
+            _View(_Api("Vulkan"), True)
+        )
+        == "null"
+    )
+    assert (
+        adapter_module._TimelineQuickAdapter._timeline_renderer_device_state(
+            _View(_Api("Vulkan"), 1)
+        )
+        == "unavailable"
+    )
+
+
+def test_qquickview_runtime_observations_use_the_injected_runtime_observer(
+    qt_application: object,
+    monkeypatch,
+    tmp_path: Path,
+) -> None:
+    from movix.app import _local_diagnostics as diagnostics_module
+    from movix.ui.qt._timeline_quick_adapter import _TimelineQuickAdapter
+
+    monkeypatch.setattr(
+        diagnostics_module,
+        "_resolve_local_app_data_root",
+        lambda: tmp_path / "local-app-data",
+    )
+    runtime = diagnostics_module.create_local_diagnostics_runtime()
+    owner, _envelope = _rendered_envelope()
+    adapter = _TimelineQuickAdapter(
+        owner,
+        diagnostics_observer=runtime._workspace_observer(),
+    )
+    try:
+        adapter.resize(640, 360)
+        adapter.show()
+        _process_events(qt_application)
+
+        assert runtime._timeline_observation_count >= 1
+        log_text = runtime.active_log_path.read_text(encoding="ascii")
+        assert "category=timeline_renderer_runtime_observation" in log_text
+        assert "embedding=qquickview_window_container" in log_text
+    finally:
+        adapter.close()
+        _process_events(qt_application)
+        runtime.close()

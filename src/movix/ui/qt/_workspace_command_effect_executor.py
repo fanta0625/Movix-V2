@@ -43,6 +43,7 @@ class _WorkspaceCommandEffectExecutor:
         panel_callback,
         theme_callback,
         close_callback,
+        viewport_callback=None,
     ) -> None:
         self._window = window
         self._router = router
@@ -50,6 +51,7 @@ class _WorkspaceCommandEffectExecutor:
         self._panel_callback = panel_callback
         self._theme_callback = theme_callback
         self._close_callback = close_callback
+        self._viewport_callback = viewport_callback
         self._ledger: dict[str, _EffectOutcome | None] = {}
 
     def consume(self, result: WorkspaceCommandResult) -> _EffectOutcome:
@@ -134,6 +136,12 @@ class _WorkspaceCommandEffectExecutor:
                 raise RuntimeError("The output path could not be opened")
         elif kind is CommandShellEffectKind.CLOSE_APPLICATION:
             self._close_callback()
+        elif kind is CommandShellEffectKind.APPLY_TIMELINE_VIEWPORT:
+            if (
+                self._viewport_callback is None
+                or self._viewport_callback(effect) is not True
+            ):
+                raise RuntimeError("The Timeline viewport has no product sink")
         else:
             raise ValueError("unsupported shell effect kind")
 

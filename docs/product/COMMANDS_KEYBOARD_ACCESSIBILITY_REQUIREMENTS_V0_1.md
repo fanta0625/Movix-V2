@@ -14,7 +14,7 @@
 - 战略结果：历史`OPEN-011`复合B/A与`OPEN-080`–`OPEN-083`方案B保留为重开材料；`006N`已将其中无障碍专属部分以及`CMD-004`、`VIS-004`标记为`DEFERRED`。普通命令、现有快捷键、文本/IME安全与当前标签隔离继续适用。
 - 编号说明：本文使用连续唯一的`CKA-REQ-###`标识详细产品要求，使用`CKA-SC-###`标识产品验收场景；它们不是新的R0 Requirement。`OPEN-011-A`与`OPEN-011-P`只表示`OPEN-011`内部子轴，不是稳定ID。
 - 目标：固定普通命令、文本输入与已交付快捷键的用户可观察基线，并保留`OPEN-011`、`CMD-004`与`VIS-004`的历史无障碍材料，等待用户明确重开。
-- 涉及产品领域：Workspace / Project、Media、Timeline、Source / Program Monitoring、AI Editing、Export / Delivery、Titles / Graphics / Captions，以及 Performance 已锁定的设备、DPI 与命令响应边界。
+- 涉及产品领域：Workspace / Project、Media、Timeline、Source / Program Monitoring、AI Editing、Export / Delivery、Titles / Graphics / Captions，以及 Performance 当前保留的 M 基线、DPI、设备无关观察和命令响应边界。
 - 依赖边界：本稿只规定产品入口一致性、焦点语境、键盘可达性、非颜色表达、辅助技术暴露和真实窗口验收；各领域继续拥有自己的 Project mutation、history、媒体、transport、任务、错误和 stale 语义。
 - 验收目标：当前只验收已交付普通命令、文本输入安全和鼠标工作流；无鼠标全路径、无障碍焦点/状态、辅助技术和真实读屏验收均为`DEFERRED`。
 
@@ -95,7 +95,7 @@
 | CKA-REQ-011 | 目标明确的Panel或Monitor局部命令只作用于该目标；目标不明时拒绝并给出聚焦指引。 |
 | CKA-REQ-012 | 标签、Project、任务、媒体、modal或焦点变化后，全部命令入口从当前标签fresh事实重新投影。 |
 | CKA-REQ-013 | 旧标签、已关闭对象或stale异步结果不得继续命令、抢焦点、回退当前状态或冒充当前结果。 |
-| CKA-REQ-014 | R档/A规模下命令输入接受和状态/禁用原因反馈继续采用已锁定的p50 75 ms、p95 150 ms产品验收目标。 |
+| CKA-REQ-014 | 在 A 基础专业规模软建议下，命令输入接受和状态/禁用原因反馈必须可观察；输入接受、前台完成和后台终态分开，不采用固定数值 SLA。 |
 | CKA-REQ-015 | 鼠标断开时，用户能在Welcome完成New/Open、取消和成功进入前台工程标签。 |
 | CKA-REQ-016 | 鼠标断开时，用户能定位、切换、识别dirty/任务状态并关闭多个工程标签。 |
 | CKA-REQ-017 | 鼠标断开时，用户能完成多文件Import、逐项检查、失败项排除、Stream选择、确认或取消。 |
@@ -194,7 +194,7 @@
 - 同一当前标签、当前 Sequence、当前 Panel 或当前 Monitor 目标；
 - 同一 dirty、覆盖、stale、lock、媒体可信度、权限和任务 gate；
 - 同一成功、失败、取消、Details、Retry 或返回路径；
-- 同一输入接受与 fresh 状态反馈时限。
+  - 同一输入接受与 fresh 状态反馈观察边界；不在本稿另设固定数值。
 
 该一致性约束只覆盖产品实际存在的入口；不要求每个动作同时拥有菜单、Toolbar、Panel按钮、上下文菜单和快捷键。某类入口被隐藏或移除不赋予快捷键额外权限，仍存在的入口也不得因此获得独立的命令语义。
 
@@ -217,7 +217,7 @@
 - 标签切换、任务 terminal、媒体状态变化、Project mutation、Undo/Redo、modal 关闭或焦点切换后，入口状态必须从当前标签 fresh 事实重新投影。
 - 快速切换时，旧标签的 key repeat、drag、dialog、frame、error、progress 或完成通知不能继续执行或夺取当前焦点。
 - 后台任务完成可以在所属标签产生带工程名的摘要，但不自动聚焦 Panel，不把当前屏幕阅读器上下文切到后台标签。
-- 已锁定 Performance B 档目标继续适用：R 档/A 规模下，菜单、Toolbar、快捷键的状态或禁用原因反馈目标为 p50 75 ms / p95 150 ms；这是未来验收目标，不是当前实现已达成的事实。
+- Performance 的旧 R/A/B 数值响应目标已由 006A 撤销。菜单、Toolbar、快捷键的状态或禁用原因反馈仍须在正确对象和当前标签上可观察，并与前台完成、后台 terminal 分开；本稿不设固定数值 SLA。
 
 ## 5. 第一代键盘主路径
 
@@ -438,7 +438,7 @@ Media、Timeline、Source、Program、AI、Titles/Captions文本编辑、Export 
 - 主平台：Windows真实桌面窗口；具体正式支持版本仍由`REL-002`决定，每次验收记录准确OS build、语言、DPI和显示配置。
 - 屏幕阅读器：NVDA作为关键P0路径的主要人工验收工具；Windows Narrator做系统内置工具smoke。两者都在同一Windows平台，不扩张为第二OS正式支持。
 - 输入：US English键盘布局、中文输入法与英文输入；覆盖IME composition、候选选择、全角/半角和中英文切换。
-- 视觉：Light、Dark、Windows High Contrast、100%/150%/200% DPI、系统字体放大、1024×680最小窗口和R1k M/R显示条件。
+- 视觉：Light、Dark、Windows High Contrast、100%/150%/200% DPI、系统字体放大、1024×680最小窗口和R1k M档显示条件。
 - 操作：鼠标断开，使用真实产品主窗口、真实modal、真实标签切换和真实任务状态完成第5节路径。
 
 不得把R1k明确排除的LoongArch、国产操作系统或其他国产软硬件生态重新放入第一代正式验收矩阵；Windows/Linux/macOS多平台同等矩阵也不在本领域基线中。该边界不等于正式Windows版本支持已经锁定。
@@ -632,4 +632,4 @@ Media、Timeline、Source、Program、AI、Titles/Captions文本编辑、Export 
 - `AI_EDITING_REQUIREMENTS_V0_1.md`：AI文本优先、scope、任务、候选、Accept/Reject、stale、历史和错误；
 - `EXPORT_DELIVERY_REQUIREMENTS_V0_1.md`：Export目标/覆盖、状态、Cancel、Open Output、错误和关闭；
 - `TITLES_GRAPHICS_CAPTIONS_REQUIREMENTS_V0_1.md`：Title/Caption草稿、文本本地历史、列表/Timeline cue、错误和多标签；
-- `PERFORMANCE_PROXY_CACHE_REQUIREMENTS_V0_1.md`：M/R设备、显示/DPI、输入接受、命令/selection响应和验收方法。
+- `PERFORMANCE_PROXY_CACHE_REQUIREMENTS_V0_1.md`：M公开基线、A规模软建议、设备无关的显示/DPI、输入接受、命令/selection观察和验收方法。

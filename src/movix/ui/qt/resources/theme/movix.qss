@@ -162,6 +162,50 @@ QLabel#movix-timeline-title {
     padding: 0 10px;
 }
 
+QWidget#movix-timeline-tools {
+    background: {{panel}};
+    border: none;
+    border-bottom: 1px solid {{divider}};
+}
+
+QToolButton#timeline-zoom-out-button,
+QToolButton#timeline-zoom-in-button,
+QToolButton#timeline-fit-sequence-button,
+QToolButton#timeline-fit-selection-button {
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 2px;
+    color: {{text_secondary}};
+    min-width: 28px;
+    max-width: 28px;
+    min-height: 24px;
+    max-height: 24px;
+    padding: 0;
+}
+
+QToolButton#timeline-zoom-out-button:hover,
+QToolButton#timeline-zoom-in-button:hover,
+QToolButton#timeline-fit-sequence-button:hover,
+QToolButton#timeline-fit-selection-button:hover {
+    background: {{hover_overlay}};
+    border: 1px solid {{divider}};
+}
+
+QToolButton#timeline-zoom-out-button:pressed,
+QToolButton#timeline-zoom-in-button:pressed,
+QToolButton#timeline-fit-sequence-button:pressed,
+QToolButton#timeline-fit-selection-button:pressed {
+    background: {{pressed_overlay}};
+}
+
+QToolButton#timeline-zoom-out-button:disabled,
+QToolButton#timeline-zoom-in-button:disabled,
+QToolButton#timeline-fit-sequence-button:disabled,
+QToolButton#timeline-fit-selection-button:disabled {
+    background: transparent;
+    color: {{text_disabled}};
+}
+
 QSplitterHandle#movix-workspace-root-handle,
 QSplitterHandle#movix-workspace-upper-handle {
     background: {{surface}};

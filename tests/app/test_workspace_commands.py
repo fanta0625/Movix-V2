@@ -1520,14 +1520,17 @@ def test_workspace_diagnostics_observer_binds_privately_once() -> None:
 def test_registry_enum_reason_and_pending_sets_are_exact() -> None:
     definitions = command_module._COMMAND_DEFINITIONS
     registry = command_module._COMMAND_REGISTRY
-    assert len(definitions) == len(registry) == len(CommandId) == 29
+    assert len(definitions) == len(registry) == len(CommandId) == 31
     assert tuple(item.command_id for item in definitions) == tuple(CommandId)
     assert tuple(registry) == tuple(CommandId)
-    assert len({item.command_id for item in definitions}) == 29
-    assert sum(item.availability.value == "product" for item in definitions) == 23
+    assert len({item.command_id for item in definitions}) == 31
+    assert (
+        sum(item.availability.value == "product" for item in definitions)
+        == 27
+    )
     assert sum(
         item.availability.value == "feature_unavailable" for item in definitions
-    ) == 6
+    ) == 4
     assert not hasattr(CommandId, "VIEW_" + "MEDIA_PANEL")
     assert tuple(FocusScope) == (
         FocusScope.GLOBAL,
@@ -1535,11 +1538,180 @@ def test_registry_enum_reason_and_pending_sets_are_exact() -> None:
         FocusScope.PREVIEW,
         FocusScope.TEXT_INPUT,
     )
-    assert len(CommandShellEffectKind) == 7
+    assert len(CommandShellEffectKind) == 8
     with pytest.raises(TypeError):
         registry[CommandId.DOCUMENT_NEW] = definitions[0]
-    assert len(CommandReasonCode) == len({item.value for item in CommandReasonCode}) == 31
+    assert len(CommandReasonCode) == len(
+        {item.value for item in CommandReasonCode}
+    ) == 31
     assert len(WorkspaceCommandPendingKind) == 3
+
+
+def test_timeline_viewport_commands_use_one_exact_target_effect_and_fit_gate(
+    tmp_path: Path,
+) -> None:
+    workspace = Workspace()
+    router = WorkspaceCommandRouter(workspace)
+    _create(router, tmp_path / "viewport.movix", "Viewport")
+    initial = router.snapshot()
+    target = initial.current_target
+    assert target is not None
+    router.update_interaction(
+        target=target,
+        focus_scope=FocusScope.TIMELINE,
+    )
+    initial = router.snapshot()
+    target = initial.current_target
+    assert target is not None
+    for command_id in (
+        CommandId.VIEW_TIMELINE_ZOOM_OUT,
+        CommandId.VIEW_TIMELINE_ZOOM_IN,
+        CommandId.VIEW_TIMELINE_FIT_SEQUENCE,
+    ):
+        state = initial.state_for(command_id)
+        assert state.visible and state.enabled
+        result = router.dispatch(
+            WorkspaceCommandInvocation(
+                f"{command_id.value}-effect",
+                command_id,
+                initial.workspace_revision,
+                target=target,
+            )
+        )
+        assert result.status is CommandResultStatus.EFFECT_REQUIRED
+        assert result.shell_effect is not None
+        assert (
+            result.shell_effect.kind
+            is CommandShellEffectKind.APPLY_TIMELINE_VIEWPORT
+        )
+        assert result.shell_effect.origin.target == target
+        assert not hasattr(result.shell_effect, "viewport_proposal")
+
+    no_selection = initial.state_for(CommandId.VIEW_TIMELINE_FIT_SELECTION)
+    assert no_selection.visible and not no_selection.enabled
+    assert no_selection.reason_code is CommandReasonCode.NO_SELECTION
+    before = router.snapshot()
+    rejected = router.dispatch(
+        WorkspaceCommandInvocation(
+            "viewport-fit-selection-empty",
+            CommandId.VIEW_TIMELINE_FIT_SELECTION,
+            before.workspace_revision,
+            target=target,
+        )
+    )
+    assert rejected.status is CommandResultStatus.REJECTED
+    assert rejected.shell_effect is None
+    assert rejected.command_rejection is not None
+    assert dict(rejected.command_rejection.details)["reason_code"] == (
+        CommandReasonCode.NO_SELECTION.value
+    )
+    assert router.snapshot() == before
+
+    router.update_interaction(
+        target=target,
+        focus_scope=FocusScope.TIMELINE,
+        selected_clip_ids=("clip-selected",),
+        primary_clip_id="clip-selected",
+    )
+    selected = router.snapshot()
+    result = router.dispatch(
+        WorkspaceCommandInvocation(
+            "viewport-fit-selection-selected",
+            CommandId.VIEW_TIMELINE_FIT_SELECTION,
+            selected.workspace_revision,
+            target=selected.current_target,
+        )
+    )
+    assert result.status is CommandResultStatus.EFFECT_REQUIRED
+    assert result.shell_effect is not None
+    assert (
+        result.shell_effect.kind
+        is CommandShellEffectKind.APPLY_TIMELINE_VIEWPORT
+    )
+    assert not hasattr(result.shell_effect, "viewport_proposal")
+
+
+@pytest.mark.parametrize(
+    "interaction, reason_code",
+    (
+        ({"focus_scope": FocusScope.GLOBAL}, CommandReasonCode.FOCUS_OUTSIDE_SCOPE),
+        ({"focus_scope": FocusScope.TEXT_INPUT}, CommandReasonCode.TEXT_INPUT_ACTIVE),
+        (
+            {
+                "focus_scope": FocusScope.TEXT_INPUT,
+                "ime_composing": True,
+            },
+            CommandReasonCode.IME_COMPOSING,
+        ),
+        ({"modal_active": True}, CommandReasonCode.MODAL_ACTIVE),
+        (
+            {"timeline_drag_active": True},
+            CommandReasonCode.TIMELINE_DRAG_ACTIVE,
+        ),
+    ),
+    ids=("outside-focus", "text", "ime", "modal", "drag"),
+)
+def test_timeline_viewport_interaction_gate_has_zero_effect(
+    tmp_path: Path,
+    interaction: dict[str, object],
+    reason_code: CommandReasonCode,
+) -> None:
+    workspace = Workspace()
+    router = WorkspaceCommandRouter(workspace)
+    _create(router, tmp_path / "viewport-gate.movix", "Viewport gate")
+    initial = router.snapshot()
+    router.update_interaction(
+        target=initial.current_target,
+        focus_scope=FocusScope.TIMELINE,
+    )
+    ready = router.snapshot()
+    router.update_interaction(target=ready.current_target, **interaction)
+    blocked = router.snapshot()
+    state = blocked.state_for(CommandId.VIEW_TIMELINE_ZOOM_IN)
+    assert not state.enabled
+    assert state.reason_code is reason_code
+
+    result = router.dispatch(
+        WorkspaceCommandInvocation(
+            "viewport-interaction-gate",
+            CommandId.VIEW_TIMELINE_ZOOM_IN,
+            blocked.workspace_revision,
+            target=blocked.current_target,
+        )
+    )
+
+    assert result.status is CommandResultStatus.REJECTED
+    assert result.shell_effect is None
+    assert router.snapshot() == blocked
+
+
+def test_timeline_viewport_stale_target_has_zero_effect(tmp_path: Path) -> None:
+    workspace = Workspace()
+    router = WorkspaceCommandRouter(workspace)
+    _create(router, tmp_path / "viewport-stale-a.movix", "Viewport A")
+    target_a = router.snapshot().current_target
+    assert target_a is not None
+    router.update_interaction(
+        target=target_a,
+        focus_scope=FocusScope.TIMELINE,
+    )
+    target_a = router.snapshot().current_target
+    assert target_a is not None
+    _create(router, tmp_path / "viewport-stale-b.movix", "Viewport B")
+    before = router.snapshot()
+
+    result = router.dispatch(
+        WorkspaceCommandInvocation(
+            "viewport-stale-target",
+            CommandId.VIEW_TIMELINE_ZOOM_IN,
+            before.workspace_revision,
+            target=target_a,
+        )
+    )
+
+    assert result.status is CommandResultStatus.COMMAND_STATE_STALE
+    assert result.shell_effect is None
+    assert router.snapshot() == before
 
 
 def test_preview_runtime_binding_routes_exact_owner_and_publishes_fresh_c(
@@ -2464,11 +2636,13 @@ def test_selection_summary_closed_validation(factory, error) -> None:
         factory()
 
 
-def test_workspace_snapshot_has_29_and_per_tab_snapshot_has_21(tmp_path: Path) -> None:
+def test_workspace_snapshot_has_31_and_per_tab_snapshot_has_23(
+    tmp_path: Path,
+) -> None:
     workspace = Workspace()
     router = WorkspaceCommandRouter(workspace)
     empty = router.snapshot()
-    assert len(empty.states) == 29
+    assert len(empty.states) == 31
     assert empty.current_target is None
     assert empty.state_for(CommandId.EDIT_DELETE).reason_code is CommandReasonCode.CURRENT_TAB_REQUIRED
 
@@ -2484,7 +2658,7 @@ def test_workspace_snapshot_has_29_and_per_tab_snapshot_has_21(tmp_path: Path) -
         runtime_generation=target.runtime_generation,
     )
     assert tab is not None
-    assert len(tab.states) == 21
+    assert len(tab.states) == 23
     assert current.current_target == _target(tab)
     with pytest.raises(ValueError):
         tab.state_for(CommandId.DOCUMENT_NEW)

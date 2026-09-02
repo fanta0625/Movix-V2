@@ -1998,7 +1998,7 @@ EXITING接受后才逐个复用ProjectSession的exact Close prepare/accept/termi
 
 | 当前公开名称 | 目标结论 | 迁移义务 |
 | --- | --- | --- |
-| `CommandId` | **同名原生保留并收口** | 唯一owner为`movix.app.workspace_commands`；当前准确为28项；`document.close`是标签Close，`application.exit`是Workspace Exit；不按字符串猜scope |
+| `CommandId` | **同名原生保留并收口** | 唯一owner为`movix.app.workspace_commands`；当前准确为31项；`document.close`是标签Close，`application.exit`是Workspace Exit；不按字符串猜scope |
 | `CommandReasonCode` | **breaking replacement** | 唯一owner同上；只保留§13.2.2值，旧single-document原因不设alias |
 | `FocusScope` | **同名原生保留** | per-tab interaction observation；不是Workspace/Project truth，与exact `focus_epoch`相关 |
 | `SelectionSummary` | **breaking replacement** | per-tab Runtime selection的immutable projection；必须有opaque correlation，不得跨tab复用 |
@@ -2006,10 +2006,10 @@ EXITING接受后才逐个复用ProjectSession的exact Close prepare/accept/termi
 | `PreviewCommandObservation` | **breaking replacement** | 显式绑定origin tab/session/runtime/generation，不复制Preview truth |
 | `ExportCommandObservation` | **breaking replacement** | 显式绑定origin；global slot仍由Workspace组合，不写回Export owner |
 | `CommandState` | **breaking replacement** | enabled/visible/checked/reason继续typed，新增registry-derived scope |
-| `CommandStateSnapshot` | **breaking replacement并扩展** | 只表达exact per-tab Project command snapshot，当前为21项target-scoped state；公开Workspace组合投影由新`WorkspaceCommandStateSnapshot`表达 |
+| `CommandStateSnapshot` | **breaking replacement并扩展** | 只表达exact per-tab Project command snapshot，当前为23项target-scoped state；公开Workspace组合投影由新`WorkspaceCommandStateSnapshot`表达 |
 | `CommandStateCoordinator` | **公开删除** | 不进入package root/API Map；由owner-internal per-tab state boundary + application projection owner取代，Qt不可构造 |
 
-新增且唯一的command-state公开名称为`WorkspaceCommandStateSnapshot`，owner同样是`movix.app.workspace_commands`；它表达application-global + fresh current-tab的28项组合投影，不替代、包装或别名per-tab `CommandStateSnapshot`。因此command-state package-root名单仍恰好是上表除`CommandStateCoordinator`外的9项 + `WorkspaceCommandStateSnapshot`，共10项。
+新增且唯一的command-state公开名称为`WorkspaceCommandStateSnapshot`，owner同样是`movix.app.workspace_commands`；它表达application-global + fresh current-tab的31项组合投影，不替代、包装或别名per-tab `CommandStateSnapshot`。因此command-state package-root名单仍恰好是上表除`CommandStateCoordinator`外的9项 + `WorkspaceCommandStateSnapshot`，共10项。
 
 本返修另外新增的公开command-result包装名称恰好为`WorkspaceCommandPendingKind`与`WorkspaceCommandPending`，二者不进入上表10项command-state计数，也不拥有领域pending truth。连同§12.1其余既有Workspace command候选，`movix.app.workspace_commands`目标package-root总数由29变为31；准确31项名单以§12.1代码块为准。
 
@@ -2127,7 +2127,7 @@ PENDING = "pending"
 OWNER_ERROR = "owner_error"
 ```
 
-`CommandDialogKind`是breaking native enum，member/value恰好为`NEW_PROJECT_TARGET = "new_project_target"`、`OPEN_PROJECT_PATH = "open_project_path"`、`SAVE_AS_TARGET = "save_as_target"`、`EXPORT_TARGET = "export_target"`与`WORKSPACE_LIFECYCLE = "workspace_lifecycle"`；旧`DOCUMENT_DIRTY/EXIT_EXPORT`值删除，不设alias，Close/Exit的准确阶段继续由已接受`WorkspaceLifecycleResult`表达。`CommandShellEffectKind`恰好为`SET_EXPORT_PANEL_VISIBLE = "set_export_panel_visible"`、`ACTIVATE_LIGHT_THEME = "activate_light_theme"`、`ACTIVATE_DARK_THEME = "activate_dark_theme"`、`SHOW_ABOUT = "show_about"`、`OPEN_OUTPUT = "open_output"`与`CLOSE_APPLICATION = "close_application"`；不保留轻量Media Panel effect或deprecated alias。
+`CommandDialogKind`是breaking native enum，member/value恰好为`NEW_PROJECT_TARGET = "new_project_target"`、`OPEN_PROJECT_PATH = "open_project_path"`、`SAVE_AS_TARGET = "save_as_target"`、`EXPORT_TARGET = "export_target"`与`WORKSPACE_LIFECYCLE = "workspace_lifecycle"`；旧`DOCUMENT_DIRTY/EXIT_EXPORT`值删除，不设alias，Close/Exit的准确阶段继续由已接受`WorkspaceLifecycleResult`表达。`CommandShellEffectKind`恰好为`SET_EXPORT_PANEL_VISIBLE = "set_export_panel_visible"`、`ACTIVATE_LIGHT_THEME = "activate_light_theme"`、`ACTIVATE_DARK_THEME = "activate_dark_theme"`、`SHOW_ABOUT = "show_about"`、`OPEN_OUTPUT = "open_output"`、`CLOSE_APPLICATION = "close_application"`、`SHOW_DIAGNOSTICS = "show_diagnostics"`与`APPLY_TIMELINE_VIEWPORT = "apply_timeline_viewport"`；不保留轻量Media Panel effect或deprecated alias。
 
 `WorkspaceCommandPendingKind`是command result层唯一PENDING discriminator，member/value恰好为：
 
@@ -2285,7 +2285,7 @@ validation固定为：
 4. Preview/Export observation必须与interaction的exact tab/session/runtime/generation相等才可组合；不相等是invariant，不降级为“不可用”。`PreviewCommandObservation.video_time`必须是`Time`，`playback_status`必须是`PlaybackStatus`。
 5. Export的`cancel_available=True`要求active job；active/retry不共存；output不与active/retry共存且必须是已规范化的absolute path字符串。全局Export slot只从`WorkspaceState.export_slot`组合，不写入此DTO。
 6. `CommandState.enabled`当且仅当`reason_code is None`；enabled时`user_text is None`。hidden状态固定为`visible=False/enabled=False/reason_code=FEATURE_UNAVAILABLE/user_text=None/checked=None/allows_auto_repeat=False`。可check命令恰好为`view.media_panel`、两个theme、`playback.toggle`和`export.open_panel`；可见时checked必须是bool，其余命令必须`None`。`allows_auto_repeat=True`只可能用于Previous/Next Frame，且只有对应项的`availability`已在后续Product/Contract版本中成为`PRODUCT`时才可发布；当前两项仍隐藏，故当前所有已发布state均为`False`。能力正式进入产品面后，该位不因普通disabled/checked变化而改变。
-7. `CommandStateSnapshot.states`必须按`CommandId`声明顺序恰好包含21个non-`APPLICATION_GLOBAL`状态且无重复；所有identity/revision/focus/selection必须来自同轮coherent read。`WorkspaceCommandStateSnapshot.states`必须恰好包含全28项；有current tab时`current_target`identity/revision必须与本次组合的per-tab snapshot相等，无tab时必须为`None`。两种snapshot都只提供`state_for(command_id)`作lookup；per-tab snapshot对application-global id拒绝查询。
+7. `CommandStateSnapshot.states`必须按`CommandId`声明顺序恰好包含23个non-`APPLICATION_GLOBAL`状态且无重复；所有identity/revision/focus/selection必须来自同轮coherent read。`WorkspaceCommandStateSnapshot.states`必须恰好包含全31项；有current tab时`current_target`identity/revision必须与本次组合的per-tab snapshot相等，无tab时必须为`None`。两种snapshot都只提供`state_for(command_id)`作lookup；per-tab snapshot对application-global id拒绝查询。
 
 #### 13.2.2 `CommandReasonCode`与禁用优先级
 
@@ -2339,7 +2339,7 @@ tab_id/session_id/runtime_id/runtime_generation
 tab_revision/session_revision/project_revision/runtime_revision
 focus_scope/focus_epoch/selection_correlation
 command_revision
-states: tuple[CommandState, ...]  # 恰好21个non-APPLICATION_GLOBAL CommandId，声明顺序
+states: tuple[CommandState, ...]  # 恰好23个non-APPLICATION_GLOBAL CommandId，声明顺序
 ```
 
 每个tab的Project command boundary只从一次coherent read中获取`ProjectSessionObservation + ProjectEditObservation + Project Runtime interaction/Preview/Export observation`。Project与editing observation的session/project/sequence/graph/revision必须逐值相关；runtime/Preview/Export必须命中同tab/session/runtime/generation。组合期间任一相关revision改变就丢弃本次中间值并重读，不得拼接“旧Project + 新history/selection”。组合失败不发布snapshot、不替换semantic key、不推进revision。
@@ -2353,13 +2353,13 @@ application-lifetime owner-internal `WorkspaceCommandProjectionOwner`消费fresh
 
 per-tab与Workspace `command_revision`都在各自owner首次成功发布时为`0`，之后每次semantic key改变恰好`+1`；一次组合commit同时改变多项state也只`+1`，等价重投影为`+0`，数值不在owner换代间复用。`focus_epoch`在每tab interaction owner首次有效observation时为`0`，每次§10.1声明的semantic focus事件恰好`+1`；`selection_correlation`是不复用opaque identity，不允许Qt以数值自增或从selected ID集合派生。
 
-#### 13.2.4 28项immutable `CommandId` registry
+#### 13.2.4 31项immutable `CommandId` registry
 
-owner-internal `WorkspaceCommandDefinition`固定字段为`command_id`、`scope`、`focus_requirement: FocusScope | None`、`explicit_target_policy`、`initial_payload_family`、`resume_payload_family`、`handler_family`、`required_gates: frozenset[LongTaskGate]`、`availability`、`state_fact_family`、`lifecycle_policy_family`、`repeat_policy`、`result_family`。`explicit_target_policy`只有`FORBIDDEN`、`CAPTURE_CURRENT_OR_EXACT`、`EXACT_LOCAL`；`availability`只有`PRODUCT`与`FEATURE_UNAVAILABLE`；`repeat_policy`只有`IGNORE_AUTOREPEAT`和`BOUNDED_LATEST_WINS`。registry是按`CommandId`声明顺序构造的immutable mapping，启动时证明恰好28项、无重复、key与definition id相等且字段合法；失败是composition invariant。initial payload只进入`dispatch()`，resume payload只进入§13.2.1的`continue_pending()`；`FORBIDDEN`不是`None`的别名，两个入口不得互换family。
+owner-internal `WorkspaceCommandDefinition`固定字段为`command_id`、`scope`、`focus_requirement: FocusScope | None`、`explicit_target_policy`、`initial_payload_family`、`resume_payload_family`、`handler_family`、`required_gates: frozenset[LongTaskGate]`、`availability`、`state_fact_family`、`lifecycle_policy_family`、`repeat_policy`、`result_family`。`explicit_target_policy`只有`FORBIDDEN`、`CAPTURE_CURRENT_OR_EXACT`、`EXACT_LOCAL`；`availability`只有`PRODUCT`与`FEATURE_UNAVAILABLE`；`repeat_policy`只有`IGNORE_AUTOREPEAT`和`BOUNDED_LATEST_WINS`。registry是按`CommandId`声明顺序构造的immutable mapping，启动时证明恰好31项、无重复、key与definition id相等且字段合法；失败是composition invariant。initial payload只进入`dispatch()`，resume payload只进入§13.2.1的`continue_pending()`；`FORBIDDEN`不是`None`的别名，两个入口不得互换family。
 
-本Contract版本的`FEATURE_UNAVAILABLE`集合恰好为`DOCUMENT_OPEN_RECENT`、三个`VIEW_TIMELINE_ZOOM_*`与`PLAYBACK_PREVIOUS_FRAME/PLAYBACK_NEXT_FRAME`；它们仍有完整scope/target/payload/owner/gate definition，但投影固定为hidden state且dispatch零owner/effect。将来产品批要启用时必须修订Contract和测试，不使用runtime feature flag或selector。其余22项`availability=PRODUCT`。
+本Contract版本的`FEATURE_UNAVAILABLE`集合恰好为`DOCUMENT_OPEN_RECENT`、`VIEW_TIMELINE_ZOOM_RESET`与`PLAYBACK_PREVIOUS_FRAME/PLAYBACK_NEXT_FRAME`；它们仍有完整scope/target/payload/owner/gate definition，但投影固定为hidden state且dispatch零owner/effect。将来产品批要启用时必须修订Contract和测试，不使用runtime feature flag或selector。其余27项`availability=PRODUCT`。
 
-当前`CommandId`表格即完整28项名称、值和顺序oracle；`EDIT_APPLY_PROGRAM_SETTINGS`紧随`EDIT_DELETE`，其后为Timeline View隐藏命令。不得恢复已删除的Media Panel command，也不得增加deprecated alias。该删除不新增Python公开名称：`workspace_commands`公共名单仍31项、command-state名单仍10项。
+当前`CommandId`表格即完整31项名称、值和顺序oracle；`EDIT_APPLY_PROGRAM_SETTINGS`紧随`EDIT_DELETE`，其后为Timeline View命令。不得恢复已删除的Media Panel command，也不得增加deprecated alias。该删除不新增Python公开名称：`workspace_commands`公共名单仍31项、command-state名单仍10项。
 
 简写及失败投影固定为：`W`=`WORKSPACE_MUTATION_OPEN`，失败依status为`WORKSPACE_EXIT_PREPARING/WORKSPACE_EXITING/WORKSPACE_CLOSED`；`T`=`TARGET_COMMAND_ACCEPTING`，只证明exact tab/session/runtime/generation仍live且没有进入Close preparing/Closing/closed接受域，无target为`CURRENT_TAB_REQUIRED`，非accepting为`TARGET_NOT_READY/TARGET_CLOSE_PREPARING/TARGET_CLOSING`。**SAVING仍通过T**，因为纯View、允许的Preview、状态观察与active Export cooperative Cancel仍可用；`P`=`TARGET_PERSISTENT_MUTATION_OPEN`，只给Project持久mutation使用，在T通过后遇到SAVING返回`TARGET_SAVING`，不承担Preview/View/Export Cancel gate；`G`=`GLOBAL_EXPORT_SLOT_FREE`，占用为`EXPORT_SLOT_BUSY`。Close与Export Start/Retry的SAVING拒绝由各自唯一`lifecycle_policy_family`与§13.2.5 join得到`TARGET_SAVING`，不复制进T/P。`A/B/C`表示普通fresh gate、owner成功提交后重投影；shell effect只到A/B并按§13.2.1私有executor执行后fresh read，旧的“effect已完成并附带C”缩写删除。`ORIGIN_LIFECYCLE_CAPABILITY`只出现在已存在的Close/Exit continuation definition，不是下表普通initial dispatch的gate。
 
@@ -2377,9 +2377,11 @@ owner-internal `WorkspaceCommandDefinition`固定字段为`command_id`、`scope`
 | `EDIT_SPLIT = "edit.split"` | focus-local / Timeline / local必须exact，menu/shortcut可捕获current | initial `None` / resume `FORBIDDEN` | unique Router以B selection/playhead构造`ProjectEditRequest(SplitClipEdit)` | `T+P`；modal/IME/text/drag/focus/selection/frame/internal-range事实 | A/B + focus/selection/Project version；`ProjectEditResult` + C |
 | `EDIT_DELETE = "edit.delete"` | focus-local / Timeline / 同Split | initial `None` / resume `FORBIDDEN` | unique Router以B selection构造单一Project transaction | `T+P`；modal/IME/text/drag/focus/selection事实 | 同Split；无playhead依赖 |
 | `EDIT_APPLY_PROGRAM_SETTINGS = "edit.apply_program_settings"` | `CURRENT_TAB` / none / `EXACT_LOCAL` | initial `ProgramSettings` / resume `FORBIDDEN` | unique Router以B Project edit observation构造且只构造一个`ProjectEditRequest(ReplaceProgramSettingsEdit)`并委托exact `ProjectSession.editing.execute` | `T+P`；PRODUCT；modal/IME及Project lifecycle事实；普通text-field focus不构成竞争shortcut，Qt raw draft不参与command state | A/B + exact tab/session/runtime/generation/project/command；owner返回typed `ProjectEditResult`后C；`NO_OP/REJECTED`零Project/history/dirty mutation |
-| `VIEW_TIMELINE_ZOOM_IN = "view.timeline_zoom_in"` | focus-local / Timeline / exact local | initial `None` / resume `FORBIDDEN` | future typed Timeline View effect | `FEATURE_UNAVAILABLE`优先；启用后才检查`T`/focus/modal/IME/text/drag | hidden；零effect |
-| `VIEW_TIMELINE_ZOOM_OUT = "view.timeline_zoom_out"` | focus-local / Timeline / exact local | initial `None` / resume `FORBIDDEN` | future typed Timeline View effect | 同zoom in | 同zoom in |
-| `VIEW_TIMELINE_ZOOM_RESET = "view.timeline_zoom_reset"` | focus-local / Timeline / exact local | initial `None` / resume `FORBIDDEN` | future typed Timeline View effect | 同zoom in | 同zoom in |
+| `VIEW_TIMELINE_ZOOM_IN = "view.timeline_zoom_in"` | focus-local / Timeline / exact local | initial `None` / resume `FORBIDDEN` | unique Router -> `CommandShellEffect(APPLY_TIMELINE_VIEWPORT, exact target)`；private adapter proposal never enters the effect | `T` + focus/modal/IME/text/drag gate；normal scale boundary only gives feedback | `EFFECT_REQUIRED + B`；Qt executor resolves the exact origin runtime and refreshes; no Project/history/revision mutation |
+| `VIEW_TIMELINE_ZOOM_OUT = "view.timeline_zoom_out"` | focus-local / Timeline / exact local | initial `None` / resume `FORBIDDEN` | same unique viewport effect path as Zoom In | same Zoom In | same Zoom In |
+| `VIEW_TIMELINE_ZOOM_RESET = "view.timeline_zoom_reset"` | focus-local / Timeline / exact local | initial `None` / resume `FORBIDDEN` | hidden; no handler/effect | `FEATURE_UNAVAILABLE`优先 | hidden；零effect |
+| `VIEW_TIMELINE_FIT_SEQUENCE = "view.timeline_fit_sequence"` | focus-local / Timeline / exact local | initial `None` / resume `FORBIDDEN` | same unique viewport effect path；fit only current navigation range | `T` + focus/modal/IME/text/drag gate；finite and expressible range is fit exactly, unavailable fit gives stable feedback and zero mutation | `EFFECT_REQUIRED + B`；exact origin runtime only；without marker projection no full-marker-fit claim |
+| `VIEW_TIMELINE_FIT_SELECTION = "view.timeline_fit_selection"` | focus-local / Timeline / exact local | initial `None` / resume `FORBIDDEN` | same unique viewport effect path；selection geometry comes from the immutable envelope | `T` + focus/modal/IME/text/drag gate；empty selection=`NO_SELECTION` | empty selection returns typed rejection and zero effect；otherwise `EFFECT_REQUIRED + B` with exact origin runtime |
 | `VIEW_THEME_LIGHT = "view.theme_light"` | global / none / forbidden | initial `None` / resume `FORBIDDEN` | `CommandShellEffect(ACTIVATE_LIGHT_THEME)` | 无long-task gate；modal/Workspace terminal gate；checked来自application interaction | `EFFECT_REQUIRED + B`；Qt executor后fresh read |
 | `VIEW_THEME_DARK = "view.theme_dark"` | global / none / forbidden | initial `None` / resume `FORBIDDEN` | `CommandShellEffect(ACTIVATE_DARK_THEME)` | 同Light，checked取反向theme truth | 同Light effect pipeline |
 | `PLAYBACK_TOGGLE = "playback.toggle"` | focus-local / Preview / local必须exact，menu/shortcut可捕获current | initial `None` / resume `FORBIDDEN` | exact origin `AVPreviewCoordinator.play/pause` | `T`；SAVING允许；preview absent/closed/error/focus/modal/IME/text/drag reason；checked=`requested_playing` | A/B + runtime/generation/focus；owner提交后typed Preview result + C |
@@ -2510,7 +2512,7 @@ native modal必须在打开前以immutable origin记录发起tab、发起对象�
 
 | 分类 | 必须迁移/替代的行为向量 | 不得继续绑定的legacy形状 |
 | --- | --- | --- |
-| **必须迁移：公共值与validation** | 28 `CommandId`值/顺序；reason/focus enum精确值；DTO frozen/slotted/strict bool/revision/identity；state hidden/checkable/repeat不变量；per-tab snapshot恰好21项、Workspace snapshot恰好28项，均无重复、有序与`state_for` | 旧single-document fields、旧reason enum数量、旧constructor positional shape |
+| **必须迁移：公共值与validation** | 31 `CommandId`值/顺序；reason/focus enum精确值；DTO frozen/slotted/strict bool/revision/identity；state hidden/checkable/repeat不变量；per-tab snapshot恰好23项、Workspace snapshot恰好31项，均无重复、有序与`state_for` | 旧single-document fields、旧reason enum数量、旧constructor positional shape |
 | **必须迁移：state/revision** | modal/drag/focus/selection/history/Preview/Export原因优先级；equivalent projection不推进；semantic target变化单调推进；composition failure不发布；输入DTO/Project/history不变 | `DocumentState.state_revision`代替Workspace/per-tab revision，以live mutable Project另一时刻拼投影 |
 | **必须迁移：Router** | complete immutable classification；A/B两次fresh gate；hidden/disabled/stale/wrong payload的固定前置且零owner call；B reason胜出；owner成功后C；post-projection/protocol violation不伪造result；typed owner error不解析message | current-only provider、`TimelineEditSession` identity、旧document/session revision pair、旧private route class名 |
 | **必须迁移：Editing** | Undo/Redo只从same-round history观察；Delete与Split的fresh selection/link/Core重查；Split strict internal range/frame alignment；typed error/result/C refresh；零副作用stale | `EditingError`、`TimelineEditResult`、Qt提交selected member/partner/can_split，Delete/Split直调coordinator |
@@ -2624,9 +2626,9 @@ Qt parser只负责raw text到既有Core public value的无损转换和字段定�
 
 成功关闭并重开规范v0.3文件必须得到逐字段规范等价的ProgramSettings、新session identity、empty history、project revision 0与clean baseline。JSON只保存完整Project/Sequence/ProgramSettings/graph语义；selection、playhead、Qt草稿、panel折叠、window geometry、history entries/cursor、dirty/revision及Preview/Export task均不进入JSON。Preview和Export后继只能读取exact Project ProgramSettings observation；preset、backend capability、Panel或runtime不得写回或覆盖Canvas truth。
 
-反向封闭结论：现有公开DTO已能表达New positive/cancel/stale、ProgramSettings `COMMITTED/NO_OP/REJECTED`与command rejection/stale，无需新增公共DTO/status/reason。Program Settings Apply没有普通`OWNER_ERROR` terminal分支：commit后的observer/invalidation失败仍保持`COMMITTED`并只记录诊断；未知异常、非法shape或`ProjectEditSession`协议违例不伪装成普通command result，而按§11.5 fail-fast，且不得自动retry或再次调用editing owner。该边界不新增持久command quarantine状态或owner，也不新增第二错误总线；显示恢复只能来自fresh Project observation。New在完整settings确认前没有文件/owner publication，existing Apply只经唯一Router和`ReplaceProgramSettingsEdit`；外部文件publication与Project memory commit边界分别沿用§6.2/§12.5.5及Unified History。§10.1与本节矩阵对Project/session/tab/workspace/command/runtime/focus/selection revision各保留唯一owner。registry最终28项（22 PRODUCT/6 FEATURE_UNAVAILABLE），per-tab snapshot 21项，Workspace snapshot 28项；公共command-state仍10项，`workspace_commands`公共名单仍31项。不存在Qt/Preview/Export第二Canvas owner、第二Router/bus、compatibility adapter或Canvas缺失分支。
+反向封闭结论：现有公开DTO已能表达New positive/cancel/stale、ProgramSettings `COMMITTED/NO_OP/REJECTED`与command rejection/stale，无需新增公共DTO/status/reason。Program Settings Apply没有普通`OWNER_ERROR` terminal分支：commit后的observer/invalidation失败仍保持`COMMITTED`并只记录诊断；未知异常、非法shape或`ProjectEditSession`协议违例不伪装成普通command result，而按§11.5 fail-fast，且不得自动retry或再次调用editing owner。该边界不新增持久command quarantine状态或owner，也不新增第二错误总线；显示恢复只能来自fresh Project observation。New在完整settings确认前没有文件/owner publication，existing Apply只经唯一Router和`ReplaceProgramSettingsEdit`；外部文件publication与Project memory commit边界分别沿用§6.2/§12.5.5及Unified History。§10.1与本节矩阵对Project/session/tab/workspace/command/runtime/focus/selection revision各保留唯一owner。当前registry 31项（27 PRODUCT/4 FEATURE_UNAVAILABLE），per-tab snapshot 23项，Workspace snapshot 31项；公共command-state仍10项，`workspace_commands`公共名单仍31项。不存在Qt/Preview/Export第二Canvas owner、第二Router/bus、compatibility adapter或Canvas缺失分支。
 
-反向封闭结论（完整command纵切）：上述DTO可表达零tab、exact per-tab snapshot、current Workspace projection、per-tab focus/selection、lifecycle decision/child terminal、Export job pending、target dialog、editing result与执行前effect B；每个PENDING分支都有唯一推进owner。§13.2.4和§13.2.5覆盖全28项及Saving/Export/Close/Exit join，合法v0.3 Canvas只来自Core ProgramSettings；§13.2.7把stale gate放在每一次Project/owner mutation或effect登记之前，owner提交后才发布C，effect则由Qt exactly-once执行后公开fresh read。§10.1对每种revision/correlation只设一个owner。该模型只有一个`WorkspaceCommandRouter`、一份registry和一个Workspace projection owner；per-tab port、pending wrapper和Qt effect ledger都不是第二公共Router/bus或业务truth。
+反向封闭结论（完整command纵切）：上述DTO可表达零tab、exact per-tab snapshot、current Workspace projection、per-tab focus/selection、lifecycle decision/child terminal、Export job pending、target dialog、editing result与执行前effect B；每个PENDING分支都有唯一推进owner。§13.2.4和§13.2.5覆盖全31项及Saving/Export/Close/Exit join，合法v0.3 Canvas只来自Core ProgramSettings；§13.2.7把stale gate放在每一次Project/owner mutation或effect登记之前，owner提交后才发布C，effect则由Qt exactly-once执行后公开fresh read。§10.1对每种revision/correlation只设一个owner。该模型只有一个`WorkspaceCommandRouter`、一份registry和一个Workspace projection owner；per-tab port、pending wrapper和Qt effect ledger都不是第二公共Router/bus或业务truth。
 
 ### 13.3 Command Router 23 项
 
@@ -2796,7 +2798,7 @@ command领域不设inner compatibility期。当时NPE-CUT必须在同一changese
 | 每tab唯一`ProjectSession`、Core v0.4 snapshot与stable editing façade | 公共writer/schema为v0.4；每标签graph、ProgramSettings、expected media baseline、history、dirty、revision和commit由同一ProjectSession边界管理 | Save As只改变document encoding/context/path projection，不改变semantic Project、history、dirty或project revision |
 | New/Open新增tab或聚焦existing | 原生Workspace lifecycle与Qt入口已有实现证据 | legacy document-switch只作为测试语义来源，不恢复 |
 | 每tab稳定runtime | app composition按tab/runtime持有exact coordinator并向`WorkspaceWindow`发放单次opaque drag binding；binding在owner mutation前原子重验current/READY/generation/Project edit version/focus/selection/modal/IME，Qt只暂存binding与View record | Qt Widget不持有Project/history/editing façade；tab/focus/selection/Project version/runtime/Close变化先取消旧视觉drag，不重定向current |
-| outer Workspace Router + per-tab boundary | `WorkspaceCommandRouter`已实现lifecycle、Undo/Redo/Delete/Split、Program Settings Apply及typed dialog/PENDING/effect边界；当前29项registry由唯一私有projection owner生成，其中 Diagnostics 为 application-global effect，已删除Media Panel command/effect | `workspace_commands`公共名称仍31项、`movix.app.__all__`为134项且唯一；没有inner Router、第二command bus或新增reason/status DTO |
+| outer Workspace Router + per-tab boundary | `WorkspaceCommandRouter`已实现lifecycle、Undo/Redo/Delete/Split、Program Settings Apply、Timeline viewport及typed dialog/PENDING/effect边界；当前31项registry由唯一私有projection owner生成，其中 Diagnostics 为 application-global effect，Timeline viewport 为唯一 target-scoped shell effect，已删除Media Panel command/effect | `workspace_commands`公共名称仍31项、`movix.app.__all__`为134项且唯一；没有inner Router、第二command bus或新增reason/status DTO |
 | New Canvas与existing Program Settings panel | `REPAIR-NPE-CUT-CAN-I1-002`已使Landscape/Portrait/Custom全部只更新dialog-local草稿并清除确认，只有显式Confirm Canvas才启用Create；Qt在exact target后向既有New request显式提供`target.stem`/`"Program"`/`"Timeline"`，tab继续投影持久`Project.name`。连续New隔离、字段/preset失效、非法或未确认零副作用、Open/Save As/legacy不重命名均有真实PySide6 offscreen与app聚焦回归证据 | 未新增owner、公共API或第二路线，也未改变publication、Program Settings Apply及legacy owner；后续NPE-CUT最终验证和人工验收已通过，旧Canvas session/default不得恢复 |
 | origin-bound多tabcontinuation | Workspace lifecycle/Exit与New/Open/Save As/Export dialog continuation均绑定workspace/tab/session/runtime/operation或application origin | token按purpose/dialog/command/origin逐值校验；current变化不重定向，unknown/mismatch/stale在owner副作用前拒绝 |
 | 多origin continuation驱动 | Workspace lifecycle/Exit Qt driver及target dialog `continue_pending()`均消费origin-bound token；replacement决策换新token，Exit execution/Wait Return按Contract复用outer identity | current变化不重定向origin；driver只观察owner或提交exact resume，timer不是owner |
@@ -3065,3 +3067,45 @@ movix --debug PATH_TO_PROJECT
 `REPAIR-WORKSPACE-PROJECT-FORMAT-UI-PATH-PRIVACY-005E2I = VERIFIED`。本批只在 Qt Product Shell 的 command-result message projection 与对应 UI 回归中收口隐私边界：当且仅当 typed `CommandOwnerError.owner == "project_format"` 时，UI 不拼接 `affected_path`；安全文案仍按 owner/code 选择，绝不从 raw message、异常文本或路径字符串推断 owner/code。其他 owner 的既有路径上下文保持不变。
 
 当前自动证据包括 UI workspace window 聚焦回归、Workspace command/diagnostics 回归、全量 `2450 passed, 1 skipped, 27 warnings`、`compileall` 与 `git diff --check`。完整 Project Format GUI 隐私 smoke、isolated Debug `reference_error` / `model_invalid` 和正式 Timeline 全状态人工矩阵继续 **DEFERRED**；本节不改变 §27.2–§27.4 的 owner、code、状态、副作用、公共 API、schema、reader 或 migration 语义。集成未完成，不得合并或发布。
+
+### 27.7 IMPL-QTQUICK-TIMELINE-C4-VIEWPORT-ENTRY-001R2（历史记录；形成时`FRONTIER`；当前 C4见27.8）
+
+`IMPL-QTQUICK-TIMELINE-C4-VIEWPORT-ENTRY-001R2`的唯一目标是落实 Timeline Product §7.2 revision 3 的 viewport entry 返修，不改变 Project、ProjectSession、editing history、dirty、任何持久revision、selection或playhead owner。直接Product锚点为 Timeline §7.1 的 `TE-REQ-041`–`TE-REQ-045`、`TE-SC-014`–`TE-SC-015`与§7.2；渲染接线继续服从 Timeline Rendering Architecture、ADR-0006 与 ADR-0007。该登记形成时集成未完成，不得合并或发布；当前 C4已由006D收口。
+
+#### 27.7.1 唯一路径与命令面
+
+当前registry准确为31项：27 `PRODUCT`、4 `FEATURE_UNAVAILABLE`；per-tab snapshot准确为23项，Workspace snapshot准确为31项，`movix.app`公共名称与`__all__`不新增Quick API。新增`VIEW_TIMELINE_FIT_SEQUENCE`与`VIEW_TIMELINE_FIT_SELECTION`；`VIEW_TIMELINE_ZOOM_IN/OUT`已启用，`VIEW_TIMELINE_ZOOM_RESET`仍hidden且dispatch与effect均为零。四个Timeline局部按钮按同一QAction/Router路径提供Zoom Out、Zoom In、Fit Sequence、Fit Selection；`+`/`-`只进入该路径，Fit不注册物理快捷键。
+
+四个命令都属于focus-local、exact-local，并只映射到唯一`CommandShellEffectKind.APPLY_TIMELINE_VIEWPORT`。Router在发行前取得fresh current target，校验target与focus/modal/IME/text/drag gate；空selection的Fit Selection返回`NO_SELECTION`与零effect。Shell effect的origin是不可改写的exact target，且不携带private viewport proposal/object；ProductShell effect executor只能用`effect.origin.target.tab_id`取得runtime，再由该origin对应runtime生成exact-target proposal，验证完整identity、current tab、READY、acceptance与fresh target，禁止按当前tab重新解析origin。执行后才由唯一projection owner发布新的immutable envelope并刷新公开command snapshot。
+
+Timeline adapter只消费同一immutable envelope的selection visual与card geometry：Fit Selection只对匹配visual/member key的card求并集，不复制Router selection；Fit Sequence只覆盖当前navigation range。当前没有marker projection consumer，因此Fit Sequence不得声称覆盖完整marker范围。wheel/pinch/scroll/resize/初始同步产生的viewport proposal只在当前Qt session内经private exact current-tab acceptance消费，既不生成CommandId/effect，也不进入Project JSON、history、dirty或持久command state。
+
+#### 27.7.2 Viewport与生命周期不变量
+
+初始和重开均为`1x`，`1x = 100px/s`；普通手动范围为`0.5x`–`16x`，Fit不设置独立固定倍率范围，对有限且可表达的目标范围按实际可用宽度精确计算，两侧各保留`32px`。Route 2允许Fit位于普通范围外：低于`0.5x`时手动Zoom In、高于`16x`时手动Zoom Out，按一个`1.2x`步进逐次向普通范围回归；继续向外只显示边界反馈，不提交会改变viewport的proposal且viewport保持不变。Fit expressibility 必须在 proposal 前覆盖 Qt/QML 实际消费的`offset*scale`、范围端点映射、pixel scroll、content extent*scale及可见几何；任何非有限结果均稳定拒绝。Fit目标不可表达或 viewport 无可用宽度时只显示稳定反馈并保持 viewport、high-water、Project、history、dirty、revision、selection与playhead零变化。每`120` angle-delta严格对应`1.2x`或`1/1.2x`；pixel wheel与native pinch使用连续乘法，普通wheel保持navigation语义。anchor按explicit pointer、最后pointer、可见playhead、viewport center三层回退，并在 private framing inset 下保持同一时间映射。
+
+Fit两侧保留`32px` framing inset；空Sequence按`[0, 1s]`处理；Fit Selection无选择不改变viewport。navigation base upper bound覆盖`max(program EOS/content, 当前合法playhead)`，未来真实marker projection接入后再覆盖marker尾部，当前无marker consumer保持`FRONTIER`。右侧tail从左边界`0`开始，单次需要扩展时恰好增加`max(当前viewport时间宽度, 10s)`一个步长，超大delta钳制在新边界，不跨多个步长；左边界、普通scale边界、Fit不可用边界和tail扩展都产生稳定状态反馈。renderer suspend/reopen只重置临时输入反馈与proposal metadata，保留本session tail high-water；新建或重开session重新从`1x`和基础navigation range开始。
+
+本节自动回归只证明实现接线、exact-target gate、immutable envelope几何与单QQuickView/`createWindowContainer`/projection publisher不变量；不得据此声称C4、RHI或性能`VERIFIED`。正式产品`movix`入口中的scroll、连续zoom、四按钮、A/B隔离、Fit、边界反馈、resize/DPI/focus及保存重开不持久化观察仍是本批的人工收口门。
+
+#### 27.7.3 `DOC-QTQUICK-TIMELINE-TWO-AXIS-SCROLLBARS-C4-003A`（`DECIDED`历史登记；形成时实施为`FRONTIER`；当前 C4见27.8）
+
+本登记把 Timeline Product §7.2 revision `3` 的双轴 viewport 行为写入 Workspace 交接契约；它只收口当时下一实施任务的 owner、输入、接受与失效边界，不把形成时 C4 或本次文档工作写成产品完成。viewport、zoom、scroll 与 navigation tail 仍是当前 tab 的 session-only 状态，不进入 Project、history、dirty 或持久 command state。
+
+- 唯一路径与范围：Timeline adapter 内的一对 Widgets `QScrollBar` 是水平/垂直 scrollbar 的唯一生产 owner，并与唯一 `QQuickView + QWidget.createWindowContainer()` 同属一个 tab runtime。水平范围来自该 tab 的 navigation tail high-water；垂直范围只消费 immutable envelope 的 `snapshot.content_height`。linked Audio companion 不创建第二轨道或高度 owner；QML 只绘制，不导入 Controls、不手绘 scrollbar、不拥有范围或状态。
+- 可见性与 gutter：只有方向性 overflow 时对应 bar 才 hidden=false 且 enabled=true。无 overflow、无 envelope、acceptance revoke、stale、tab/window close 或 renderer failure 时，同一事件轮次必须 hidden、disabled 并移除其 gutter。adapter 先依据真实 Widgets gutter 求稳定的可见 bar 集合，再以最终 inner W/H 生成 proposal；每个 `(acceptance, viewport revision, final inner size, visible bar set)` 组合最多一次异步 proposal，旧组合不得通过延迟 proposal 回写或纠正。
+- 几何与标尺：Fit、resize、zoom、tail extension 只使用最终 gutter 后的 inner W/H 重新计算，并保留两侧 `32 logical px` framing inset。ruler 纵向固定在 inner viewport 顶部但随时间横向滚动；轨道、card、tick 在 ruler 下方的 body 区域裁剪并按垂直 offset 滚动。
+- 输入与 bar action：普通 wheel 继续二维 navigation；Shift 在没有原生横向 delta 时把纵向 delta 映射为横向，原生横向 delta 始终作用于横向；Ctrl/Meta wheel 与 pinch 继续连续 zoom。thumb drag 使用单调且端点精确的私有整数位置映射，track click 使用向点击方向的一次 page-step。整数位置不是真实 viewport，bar action 必须在同一事件处理内经 exact current-tab acceptance 成功后才保留新值；失败、stale、revoke 或撤销立即恢复最后 accepted 值，不走延迟纠正。
+- 焦点与范围外行为：scrollbar pointer press 必须先进入 Timeline focus scope，不能产生 `FOCUS_OUTSIDE_SCOPE`；keyboard 与 accessibility 路径保持 `DEFERRED`。本登记不增加新的 command、公开接口、Project/schema、history、dirty、selection、playhead、renderer、owner、media feed 或 fallback。
+
+该登记形成时的下一实现批只允许修改 adapter、Timeline QML leaf 及其聚焦测试：`src/movix/ui/qt/_timeline_quick_adapter.py`、`src/movix/ui/qt/resources/timeline/timeline_leaf.qml`、`tests/ui/test_qt_timeline_quick_adapter.py`、`tests/ui/test_qt_workspace_presentation.py`；只有纯 projection 的 `content_height` 契约测试确有必要时才可修改 `tests/ui/test_timeline_render_projection.py`。不得修改 `product_shell.py`、`_workspace_layout.py`、QSS、API Map、ADR、Project/schema 或 command surface；006D当前 C4已完成最终接线和文档收口，本历史范围不再构成下一实现批。
+
+### 27.8 `DOC-QTQUICK-TIMELINE-C4-FINAL-CLOSEOUT-006D`（`VERIFIED`，2026-09-02）
+
+`C5`、完整 Timeline/Product、完整 Diagnostics、真实 media performance 与发布继续保持 `DEFERRED`。
+
+当前 C4 唯一 production 路线是一个 `QQuickView` 加一个 `QWidget.createWindowContainer()`；旧 Timeline QGraphics 路线、`QQuickWidget`、fallback 和第二 renderer 均不存在。`005H` 正式 Windows GUI evidence保持`VERIFIED`；`006B`已删除 C4 专用 probe/campaign 接线、工具和测试，通用 `timeline_renderer_runtime_observation` 保留。
+
+`006C` 正式 Normal与Debug evidence保持`VERIFIED`：Normal run=`5ecb63214413409aa574ecd36682577e`，Debug run=`e2c7ae7e997e4e70bf442b61eb7254c6`。两次 run 均为`embedding=qquickview_window_container`、`backend=direct3d11`、`device_state=null`，生命周期为`initialization`、`scenegraph`、`after_synchronizing`、`after_frame_end`、`release`，无`typed_failure`。File/Debug技术元数据一致、`run_id`不同；`826dab3f...`不属于最终配对。
+
+`direct3d11`与`device_state=null`只是本次技术观察，不是硬件承诺、性能 SLA或正确性保证。R档、`OPEN-012-R`、固定阈值及30-run/三轮 campaign已撤销，不构成当前门。本`VERIFIED`只表示 Qt Quick Timeline 单 renderer 原子切换、当前约定 GUI范围、006B清理和生产 RHI evidence闭合；不扩大为 C5、完整 Timeline/Product、完整 Diagnostics、真实 media performance或发布完成。`TE-REQ-025–030、041–045、049–051、056、076–086`、`TE-SC-003、007、008、014、015、019–024`及`RDI-REQ-080–090`、`RDI-SC-043–047`的更大范围仍由各自 owner拥有。

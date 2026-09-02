@@ -462,7 +462,7 @@ R1j Export / Delivery详细产品需求基线已于2026-07-25通过战略审核�
 - Media Contract 后续定义足以满足产品重复性的identity/revision证据与变化检测，不由Product指定哈希算法。
 - Audio/Color/Effects/Titles/Captions Contract与实现必须先形成可冻结、可执行、可报告的共同节目语义，Delivery才可宣称对应闭环；Color迁移不得重新决定R1g已锁定的用户确认政策。
 - ADR/发布工作后续决定正式provider、受控build、平台矩阵、SBOM、许可证与法律批准；现有reference/candidate不自动入选。
-- Performance / Proxy / Cache R1k基线已锁定R档/A规模/B响应、cache空间政策和固定前台优先；后续Architecture、Contract与benchmark必须继承这些目标，建立preflight、进度、队列资源、取消与长任务证据，不得重新选择产品档位。
+- Performance / Proxy / Cache R1k基线经006A同步为M档公开基线、A基础专业规模软建议、设备无关的输入接受/前台完成/后台终态观察和诚实报告语义；`OPEN-075`–`OPEN-079`的cache空间政策、固定前台优先及proxy/analysis边界继续适用。后续Architecture、Contract与任何量化观察必须继承这些正确性与资源要求，不建立固定设备档或数值响应SLA。
 
 ### 19.2 未覆盖风险
 

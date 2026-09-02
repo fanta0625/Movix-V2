@@ -1345,6 +1345,65 @@ _QT_THEME_TRUNCATIONS = {
     b"sink_id",
     b"profile_bytes",
 }
+_TIMELINE_RENDERER_REQUIRED_FIELDS = {
+    b"run",
+    b"ordinal",
+    b"time",
+    b"source",
+    b"category",
+    b"origin",
+    b"embedding",
+    b"backend",
+    b"device_state",
+    b"generation",
+    b"lifecycle",
+    b"failure_code",
+}
+_TIMELINE_RENDERER_HEADER_ORDER = (
+    b"run",
+    b"ordinal",
+    b"time",
+    b"source",
+    b"category",
+    b"origin",
+    b"embedding",
+    b"backend",
+    b"device_state",
+    b"generation",
+    b"lifecycle",
+    b"failure_code",
+)
+_TIMELINE_RENDERER_BACKENDS = {
+    b"opengl",
+    b"openvg",
+    b"direct3d11",
+    b"direct3d12",
+    b"vulkan",
+    b"metal",
+    b"software",
+    b"null",
+    b"unavailable",
+}
+_TIMELINE_RENDERER_DEVICE_STATES = {
+    b"present",
+    b"null",
+    b"unavailable",
+}
+_TIMELINE_RENDERER_LIFECYCLES = {
+    b"initialization",
+    b"scenegraph",
+    b"after_synchronizing",
+    b"after_frame_end",
+    b"typed_failure",
+    b"release",
+}
+_TIMELINE_RENDERER_FAILURE_CODES = {
+    b"qml_load",
+    b"rhi",
+    b"scenegraph",
+    b"frame_lifecycle",
+    b"projection_apply",
+}
 
 _PREVIEW_PLAYBACK_TYPED_REQUIRED_FIELDS = {
     b"run",
@@ -2106,6 +2165,69 @@ def _is_export_backend_projection(projection: bytes) -> bool:
         and 0 <= frame_count <= 12
         and first_exception == fields[b"exception"]
     )
+
+
+def _is_timeline_renderer_projection(projection: bytes) -> bool:
+    """Validate the fixed, runtime-filtered Timeline renderer grammar."""
+
+    if (
+        type(projection) is not bytes
+        or len(projection) > 8192
+        or not projection.endswith(b"\n")
+        or b"\r" in projection
+    ):
+        return False
+    lines = projection[:-1].split(b"\n")
+    if len(lines) != 1 or any(
+        byte < 32 or byte > 126 for byte in lines[0]
+    ):
+        return False
+    header = lines[0].split(b" ")
+    if not header or header[0] != b"timeline-renderer":
+        return False
+    fields: dict[bytes, bytes] = {}
+    order: list[bytes] = []
+    for field in header[1:]:
+        key, separator, value = field.partition(b"=")
+        if (
+            not key
+            or not separator
+            or not value
+            or b"=" in value
+            or key in fields
+        ):
+            return False
+        fields[key] = value
+        order.append(key)
+    if (
+        set(fields) != _TIMELINE_RENDERER_REQUIRED_FIELDS
+        or tuple(order) != _TIMELINE_RENDERER_HEADER_ORDER
+    ):
+        return False
+    if (
+        fields[b"source"] != b"qt"
+        or fields[b"category"] != b"timeline_renderer_runtime_observation"
+        or fields[b"origin"] != b"timeline_quick_adapter"
+        or fields[b"embedding"] != b"qquickview_window_container"
+        or fields[b"backend"] not in _TIMELINE_RENDERER_BACKENDS
+        or fields[b"device_state"] not in _TIMELINE_RENDERER_DEVICE_STATES
+        or fields[b"lifecycle"] not in _TIMELINE_RENDERER_LIFECYCLES
+    ):
+        return False
+    try:
+        valid_ordinal = _is_positive_decimal(fields[b"ordinal"])
+        valid_generation = _is_nonnegative_decimal(fields[b"generation"])
+    except ValueError:
+        return False
+    if not valid_ordinal or not valid_generation:
+        return False
+    if not _is_entry_identity(fields[b"run"], allow_sentinel=False):
+        return False
+    if not _is_entry_identity(fields[b"time"], allow_sentinel=False):
+        return False
+    if fields[b"lifecycle"] == b"typed_failure":
+        return fields[b"failure_code"] in _TIMELINE_RENDERER_FAILURE_CODES
+    return fields[b"failure_code"] == b"-"
 
 
 def _is_qt_theme_projection(projection: bytes) -> bool:
@@ -3044,6 +3166,7 @@ def _is_debug_projection(projection: bytes) -> bool:
         or _is_preview_projection(projection)
         or _is_export_projection(projection)
         or _is_export_backend_projection(projection)
+        or _is_timeline_renderer_projection(projection)
         or _is_qt_theme_projection(projection)
         or _is_preview_playback_projection(projection)
         or _is_workspace_projection(projection)

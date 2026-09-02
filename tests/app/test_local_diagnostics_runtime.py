@@ -2663,3 +2663,146 @@ def test_fatal_terminal_loss_forces_exit_before_a_file_fallback(
     finally:
         stderr.broken = False
         runtime.close()
+
+
+def _timeline_renderer_fields(
+    *,
+    generation: int = 0,
+    lifecycle: str = "initialization",
+    backend: str = "vulkan",
+    device_state: str = "present",
+    failure_code: str = "-",
+) -> dict[str, object]:
+    return {
+        "source": "qt",
+        "category": "timeline_renderer_runtime_observation",
+        "origin": "timeline_quick_adapter",
+        "embedding": "qquickview_window_container",
+        "backend": backend,
+        "device_state": device_state,
+        "generation": generation,
+        "lifecycle": lifecycle,
+        "failure_code": failure_code,
+    }
+
+
+def test_timeline_renderer_file_debug_profiles_are_isolated(
+    monkeypatch,
+    tmp_path: Path,
+) -> None:
+    module, _ = _configure_local_app_data(monkeypatch, tmp_path)
+
+    class _Terminal:
+        def __init__(self) -> None:
+            self.projections: list[bytes] = []
+
+        def _bind_runtime(self) -> None:
+            return None
+
+        def _write_debug_projection(self, projection: bytes) -> None:
+            self.projections.append(projection)
+
+    terminal = _Terminal()
+    runtime = module.create_local_diagnostics_runtime(
+        _terminal_capability=terminal,
+    )
+    observer = runtime._workspace_observer()
+    entry_module = importlib.import_module("movix.application_entry")
+    try:
+        before_view = runtime._product_snapshot()
+        before_copy = runtime._copy_summary_payload()
+        before_details = runtime._details_projection()
+
+        assert observer._observe_timeline_renderer_runtime_observation(
+            **_timeline_renderer_fields()
+        )
+        file_lines = runtime.active_log_path.read_bytes().splitlines()
+        file_projection = file_lines[-1] + b"\n"
+        debug_projection = terminal.projections[-1]
+        assert file_projection == debug_projection
+        assert entry_module._is_timeline_renderer_projection(debug_projection)
+        assert b"source=qt" in file_projection
+        assert (
+            b"category=timeline_renderer_runtime_observation" in file_projection
+        )
+        assert b"embedding=qquickview_window_container" in file_projection
+        assert b"backend=vulkan" in file_projection
+        assert b"device_state=present" in file_projection
+        assert b"generation=0" in file_projection
+        assert b"lifecycle=initialization" in file_projection
+        assert b"failure_code=-" in file_projection
+        for forbidden in (
+            b"exception=",
+            b"path=",
+            b"project=",
+            b"tab=",
+            b"vendor=",
+            b"driver=",
+            b"native",
+        ):
+            assert forbidden not in file_projection
+        assert runtime._product_snapshot() == before_view
+        assert runtime._copy_summary_payload() == before_copy
+        assert runtime._details_projection() == before_details
+
+        before_file = runtime.active_log_path.read_bytes()
+        assert not observer._observe_timeline_renderer_runtime_observation(
+            **_timeline_renderer_fields(backend="vendor")
+        )
+        assert not observer._observe_timeline_renderer_runtime_observation(
+            **_timeline_renderer_fields(generation=True)
+        )
+        assert runtime.active_log_path.read_bytes() == before_file
+
+        assert observer._observe_timeline_renderer_runtime_observation(
+            **_timeline_renderer_fields(
+                lifecycle="typed_failure",
+                failure_code="rhi",
+                backend="unavailable",
+                device_state="null",
+            )
+        )
+        assert entry_module._is_timeline_renderer_projection(
+            terminal.projections[-1]
+        )
+    finally:
+        runtime.close()
+
+
+def test_timeline_renderer_runtime_family_stops_at_192_rows(
+    monkeypatch,
+    tmp_path: Path,
+) -> None:
+    module, _ = _configure_local_app_data(monkeypatch, tmp_path)
+    runtime = module.create_local_diagnostics_runtime()
+    observer = runtime._workspace_observer()
+    lifecycles = (
+        "initialization",
+        "scenegraph",
+        "after_synchronizing",
+        "after_frame_end",
+        "typed_failure",
+        "release",
+    )
+    try:
+        for generation in range(32):
+            for lifecycle in lifecycles:
+                fields = _timeline_renderer_fields(
+                    generation=generation,
+                    lifecycle=lifecycle,
+                    failure_code=(
+                        "rhi" if lifecycle == "typed_failure" else "-"
+                    ),
+                )
+                assert observer._observe_timeline_renderer_runtime_observation(
+                    **fields
+                )
+
+        before_file = runtime.active_log_path.read_bytes()
+        assert runtime._timeline_observation_count == 192
+        assert not observer._observe_timeline_renderer_runtime_observation(
+            **_timeline_renderer_fields(generation=32)
+        )
+        assert runtime.active_log_path.read_bytes() == before_file
+    finally:
+        runtime.close()

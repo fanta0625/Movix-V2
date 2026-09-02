@@ -319,6 +319,41 @@ _QT_THEME_ROWS = {
     "qt_theme_sink_restore_failed": ("sink", "restore"),
 }
 
+_TIMELINE_RENDERER_SOURCE = "qt"
+_TIMELINE_RENDERER_CATEGORY = "timeline_renderer_runtime_observation"
+_TIMELINE_RENDERER_ORIGIN = "timeline_quick_adapter"
+_TIMELINE_RENDERER_EMBEDDING = "qquickview_window_container"
+_TIMELINE_RENDERER_BACKENDS = frozenset(
+    {
+        "opengl",
+        "openvg",
+        "direct3d11",
+        "direct3d12",
+        "vulkan",
+        "metal",
+        "software",
+        "null",
+        "unavailable",
+    }
+)
+_TIMELINE_RENDERER_DEVICE_STATES = frozenset(
+    {"present", "null", "unavailable"}
+)
+_TIMELINE_RENDERER_LIFECYCLES = frozenset(
+    {
+        "initialization",
+        "scenegraph",
+        "after_synchronizing",
+        "after_frame_end",
+        "typed_failure",
+        "release",
+    }
+)
+_TIMELINE_RENDERER_FAILURE_CODES = frozenset(
+    {"qml_load", "rhi", "scenegraph", "frame_lifecycle", "projection_apply"}
+)
+_MAX_TIMELINE_RENDERER_OBSERVATIONS = 192
+
 _PREVIEW_PLAYBACK_SOURCE = "preview"
 _PREVIEW_PLAYBACK_CATEGORY = "preview_playback_failure"
 _PREVIEW_PLAYBACK_ORIGIN = "workspace_preview_runtime"
@@ -752,6 +787,27 @@ class _QtThemeCaughtExceptionInput:
 
 
 @dataclass(frozen=True, slots=True)
+class _TimelineRendererDiagnosticContext:
+    """Validated scalar lifecycle and capability facts from the Qt leaf."""
+
+    category: str
+    origin: str
+    embedding: str
+    backend: str
+    device_state: str
+    generation: int
+    lifecycle: str
+    failure_code: str
+
+
+@dataclass(frozen=True, slots=True)
+class _TimelineRendererObservationInput:
+    """Validated timeline renderer input before canonical projection."""
+
+    context: _TimelineRendererDiagnosticContext
+
+
+@dataclass(frozen=True, slots=True)
 class _PreviewPlaybackDiagnosticContext:
     """Validated playback correlation shared by all Diagnostics profiles."""
 
@@ -829,6 +885,7 @@ class _CanonicalObservation:
     export_context: _ExportAdmissionDiagnosticContext | None = None
     export_backend_context: _ExportBackendDiagnosticContext | None = None
     theme_context: _QtThemeDiagnosticContext | None = None
+    timeline_context: _TimelineRendererDiagnosticContext | None = None
     playback_context: _PreviewPlaybackDiagnosticContext | None = None
 
 
@@ -959,6 +1016,7 @@ class LocalDiagnosticsRuntime:
         ) = None
         self._theme_copy_context: _QtThemeDiagnosticContext | None = None
         self._playback_copy_context: _PreviewPlaybackDiagnosticContext | None = None
+        self._timeline_observation_count = 0
         self._current_preview_category: str | None = None
         self._current_export_category: str | None = None
         self._current_theme_category: str | None = None
@@ -1745,6 +1803,31 @@ class LocalDiagnosticsRuntime:
             )
             self._dispatch_canonical_observation(observation)
 
+    def _record_timeline_renderer_observation(
+        self,
+        record_input: _TimelineRendererObservationInput,
+    ) -> bool:
+        """Consume one bounded Timeline renderer observation."""
+
+        with self._lock:
+            if (
+                type(record_input) is not _TimelineRendererObservationInput
+                or self._closed
+                or self._timeline_observation_count
+                >= _MAX_TIMELINE_RENDERER_OBSERVATIONS
+            ):
+                return False
+            self._timeline_observation_count += 1
+            self._event_ordinal += 1
+            observation = _canonical_timeline_renderer_observation(
+                run_id=self._run_id,
+                ordinal=self._event_ordinal,
+                timestamp=_utc_now().isoformat(timespec="milliseconds"),
+                record_input=record_input,
+            )
+            self._dispatch_canonical_observation(observation)
+            return True
+
     def _dispatch_canonical_observation(self, observation: _CanonicalObservation) -> None:
         """Validate once, then independently project the active runtime sinks."""
 
@@ -2492,6 +2575,34 @@ class _WorkspaceDiagnosticsObserver:
             self._runtime._record_qt_theme_failure(record_input)
             return True
         return False
+
+    def _observe_timeline_renderer_runtime_observation(
+        self,
+        *,
+        source: str,
+        category: str,
+        origin: str,
+        embedding: str,
+        backend: str,
+        device_state: str,
+        generation: int,
+        lifecycle: str,
+        failure_code: str = "-",
+    ) -> bool:
+        record_input = _validate_timeline_renderer_input(
+            source=source,
+            category=category,
+            origin=origin,
+            embedding=embedding,
+            backend=backend,
+            device_state=device_state,
+            generation=generation,
+            lifecycle=lifecycle,
+            failure_code=failure_code,
+        )
+        if record_input is None:
+            return False
+        return self._runtime._record_timeline_renderer_observation(record_input)
 
     def _observe_preview_playback_failure(
         self,
@@ -3355,6 +3466,74 @@ def _validate_qt_theme_input(
         exception_type=type(exception),
         exception=exception,
         traceback=traceback,
+    )
+
+
+def _validate_timeline_renderer_input(
+    *,
+    source: str,
+    category: str,
+    origin: str,
+    embedding: str,
+    backend: str,
+    device_state: str,
+    generation: int,
+    lifecycle: str,
+    failure_code: str,
+) -> _TimelineRendererObservationInput | None:
+    """Validate only the closed scalar Timeline renderer input shape."""
+
+    if (
+        type(source) is not str
+        or source != _TIMELINE_RENDERER_SOURCE
+        or type(category) is not str
+        or category != _TIMELINE_RENDERER_CATEGORY
+        or type(origin) is not str
+        or origin != _TIMELINE_RENDERER_ORIGIN
+        or type(embedding) is not str
+        or embedding != _TIMELINE_RENDERER_EMBEDDING
+        or type(backend) is not str
+        or backend not in _TIMELINE_RENDERER_BACKENDS
+        or type(device_state) is not str
+        or device_state not in _TIMELINE_RENDERER_DEVICE_STATES
+        or type(generation) is not int
+        or generation < 0
+        or type(lifecycle) is not str
+        or lifecycle not in _TIMELINE_RENDERER_LIFECYCLES
+        or type(failure_code) is not str
+    ):
+        return None
+    if lifecycle == "typed_failure":
+        if failure_code not in _TIMELINE_RENDERER_FAILURE_CODES:
+            return None
+    elif failure_code != "-":
+        return None
+
+    for value in (
+        source,
+        category,
+        origin,
+        embedding,
+        backend,
+        device_state,
+        lifecycle,
+        failure_code,
+    ):
+        try:
+            _require_sink_safe_value(value)
+        except (TypeError, ValueError):
+            return None
+    return _TimelineRendererObservationInput(
+        _TimelineRendererDiagnosticContext(
+            category=category,
+            origin=origin,
+            embedding=embedding,
+            backend=backend,
+            device_state=device_state,
+            generation=generation,
+            lifecycle=lifecycle,
+            failure_code=failure_code,
+        )
     )
 
 
@@ -4697,6 +4876,30 @@ def _canonical_qt_theme_observation(
     )
 
 
+def _canonical_timeline_renderer_observation(
+    *,
+    run_id: str,
+    ordinal: int,
+    timestamp: str,
+    record_input: _TimelineRendererObservationInput,
+) -> _CanonicalObservation:
+    if type(record_input) is not _TimelineRendererObservationInput:
+        raise TypeError("Timeline renderer input must be private and validated")
+    return _CanonicalObservation(
+        run_id=_filtered_value(run_id),
+        ordinal=ordinal,
+        timestamp=_filtered_value(timestamp),
+        source=_TIMELINE_RENDERER_SOURCE,
+        event=None,
+        category=record_input.context.category,
+        exception_type=None,
+        exception_chain=(),
+        traceback_frames=(),
+        truncations=(),
+        timeline_context=record_input.context,
+    )
+
+
 def _canonical_preview_playback_observation(
     *,
     run_id: str,
@@ -4947,11 +5150,33 @@ def _validate_canonical_observation(observation: _CanonicalObservation) -> None:
             or observation.export_context is not None
             or observation.export_backend_context is not None
             or observation.theme_context is not None
+            or observation.timeline_context is not None
             or observation.playback_context is not None
         ):
             raise ValueError("lifecycle diagnostics observation has Preview fields")
     elif observation.source == "qt":
-        if observation.theme_context is not None:
+        if observation.timeline_context is not None:
+            if (
+                observation.event is not None
+                or observation.category != _TIMELINE_RENDERER_CATEGORY
+                or observation.media_context is not None
+                or observation.workspace_context is not None
+                or observation.preview_context is not None
+                or observation.export_context is not None
+                or observation.export_backend_context is not None
+                or observation.theme_context is not None
+                or observation.playback_context is not None
+                or observation.category != observation.timeline_context.category
+                or observation.exception_type is not None
+                or observation.exception_chain
+                or observation.traceback_frames
+                or observation.truncations
+            ):
+                raise ValueError(
+                    "Timeline renderer diagnostics observation is invalid"
+                )
+            _validate_timeline_renderer_context(observation.timeline_context)
+        elif observation.theme_context is not None:
             if (
                 observation.event is not None
                 or observation.category != _QT_THEME_CATEGORY
@@ -4960,6 +5185,7 @@ def _validate_canonical_observation(observation: _CanonicalObservation) -> None:
                 or observation.preview_context is not None
                 or observation.export_context is not None
                 or observation.export_backend_context is not None
+                or observation.timeline_context is not None
                 or observation.playback_context is not None
                 or observation.category != observation.theme_context.category
             ):
@@ -4988,6 +5214,7 @@ def _validate_canonical_observation(observation: _CanonicalObservation) -> None:
                 observation.preview_context is not None
                 or observation.export_context is not None
                 or observation.export_backend_context is not None
+                or observation.timeline_context is not None
                 or observation.playback_context is not None
             ):
                 raise ValueError("fatal diagnostics observation has Preview fields")
@@ -5002,6 +5229,7 @@ def _validate_canonical_observation(observation: _CanonicalObservation) -> None:
             or observation.export_context is not None
             or observation.export_backend_context is not None
             or observation.theme_context is not None
+            or observation.timeline_context is not None
             or observation.playback_context is not None
             or observation.category != observation.media_context.category
         ):
@@ -5017,6 +5245,7 @@ def _validate_canonical_observation(observation: _CanonicalObservation) -> None:
             or observation.export_context is not None
             or observation.export_backend_context is not None
             or observation.theme_context is not None
+            or observation.timeline_context is not None
             or (context is None) == (playback_context is None)
             or observation.category
             != (
@@ -5061,6 +5290,7 @@ def _validate_canonical_observation(observation: _CanonicalObservation) -> None:
             or observation.workspace_context is not None
             or observation.preview_context is not None
             or observation.theme_context is not None
+            or observation.timeline_context is not None
             or observation.playback_context is not None
             or (context is None) == (backend_context is None)
             or observation.category
@@ -5103,6 +5333,7 @@ def _validate_canonical_observation(observation: _CanonicalObservation) -> None:
             or observation.export_context is not None
             or observation.export_backend_context is not None
             or observation.theme_context is not None
+            or observation.timeline_context is not None
             or observation.playback_context is not None
             or observation.category != observation.workspace_context.category
         ):
@@ -5208,6 +5439,11 @@ def _project_canonical_observation(
             observation,
             alias or _default_workspace_alias,
         )
+    if (
+        observation.source == _TIMELINE_RENDERER_SOURCE
+        and observation.timeline_context is not None
+    ):
+        return _project_timeline_renderer_observation(observation)
     if observation.source == _QT_THEME_SOURCE and observation.theme_context is not None:
         return _project_qt_theme_observation(
             observation,
@@ -5850,6 +6086,46 @@ def _validate_qt_theme_context(context: _QtThemeDiagnosticContext) -> None:
         _require_sink_safe_value(value)
 
 
+def _validate_timeline_renderer_context(
+    context: _TimelineRendererDiagnosticContext,
+) -> None:
+    if type(context) is not _TimelineRendererDiagnosticContext:
+        raise ValueError("Timeline renderer diagnostics context is invalid")
+    if (
+        type(context.category) is not str
+        or type(context.origin) is not str
+        or type(context.embedding) is not str
+        or type(context.backend) is not str
+        or type(context.device_state) is not str
+        or type(context.lifecycle) is not str
+        or context.category != _TIMELINE_RENDERER_CATEGORY
+        or context.origin != _TIMELINE_RENDERER_ORIGIN
+        or context.embedding != _TIMELINE_RENDERER_EMBEDDING
+        or context.backend not in _TIMELINE_RENDERER_BACKENDS
+        or context.device_state not in _TIMELINE_RENDERER_DEVICE_STATES
+        or type(context.generation) is not int
+        or context.generation < 0
+        or context.lifecycle not in _TIMELINE_RENDERER_LIFECYCLES
+        or type(context.failure_code) is not str
+    ):
+        raise ValueError("Timeline renderer diagnostics metadata is invalid")
+    if context.lifecycle == "typed_failure":
+        if context.failure_code not in _TIMELINE_RENDERER_FAILURE_CODES:
+            raise ValueError("Timeline renderer failure code is invalid")
+    elif context.failure_code != "-":
+        raise ValueError("Timeline renderer non-failure code is invalid")
+    for value in (
+        context.category,
+        context.origin,
+        context.embedding,
+        context.backend,
+        context.device_state,
+        context.lifecycle,
+        context.failure_code,
+    ):
+        _require_sink_safe_value(value)
+
+
 def _project_preview_observation(
     observation: _CanonicalObservation,
     alias,
@@ -6093,6 +6369,42 @@ def _project_export_backend_observation(
         copy=_format_export_backend_copy_projection(observation, alias),
         debug=_format_export_backend_debug_projection(observation),
     )
+
+
+def _project_timeline_renderer_observation(
+    observation: _CanonicalObservation,
+) -> _DiagnosticsProfiles:
+    if observation.timeline_context is None:
+        raise ValueError(
+            "Timeline renderer diagnostics observation has no context"
+        )
+    projection = _format_timeline_renderer_projection(observation)
+    return _DiagnosticsProfiles(
+        file=projection,
+        view=None,
+        copy=None,
+        debug=projection,
+    )
+
+
+def _format_timeline_renderer_projection(
+    observation: _CanonicalObservation,
+) -> bytes:
+    context = observation.timeline_context
+    if context is None:
+        raise ValueError(
+            "Timeline renderer diagnostics observation has no context"
+        )
+    header = (
+        f"timeline-renderer run={observation.run_id} "
+        f"ordinal={observation.ordinal} time={observation.timestamp} "
+        f"source={_TIMELINE_RENDERER_SOURCE} "
+        f"category={context.category} origin={context.origin} "
+        f"embedding={context.embedding} backend={context.backend} "
+        f"device_state={context.device_state} generation={context.generation} "
+        f"lifecycle={context.lifecycle} failure_code={context.failure_code}"
+    )
+    return _encode_profile([header])
 
 
 def _project_qt_theme_observation(

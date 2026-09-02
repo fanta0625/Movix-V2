@@ -33,6 +33,7 @@ Item {
             scrollY: 0,
             scaleX: 1,
             dpr: 1,
+            framingInsetX: 0,
             visibleScene: { x: 0, y: 0, width: 640, height: 360 }
         }
     })
@@ -49,9 +50,15 @@ Item {
     property real renderedViewportScrollX: projection.viewport.scrollX
     property real renderedViewportScrollY: projection.viewport.scrollY
     property real renderedViewportDpr: projection.viewport.dpr
+    property real renderedViewportFramingInsetX: projection.viewport.framingInsetX
     property real renderedVisibleSceneX: projection.viewport.visibleScene.x
     property real renderedPlayheadX: projection.playhead.line.x
     property string renderedPointerSummary: pointerSummary()
+    property real renderedRulerY: rulerLayer.y
+    property real renderedRulerScrollX: rulerContent.x
+    property real renderedBodyY: bodyViewport.y
+    property real renderedBodyHeight: bodyViewport.height
+    property real renderedBodyScrollY: sceneLayer.y
 
     function themeColor(token) {
         return root.themeTokens[token] || root.themeTokens.text_secondary || "transparent"
@@ -171,30 +178,86 @@ Item {
         clip: true
 
         Item {
-            id: sceneLayer
-            objectName: "timelineLayer"
-            x: -root.projection.viewport.scrollX
-            y: -root.projection.viewport.scrollY
-            width: root.projection.contentWidth * root.projection.viewport.scaleX
-            height: root.projection.contentHeight
+            id: rulerLayer
+            objectName: "timelineRulerLayer"
+            width: parent.width
+            height: root.projection.ruler.geometry.height
+            clip: true
+            z: root.projection.ruler.layerZ + 1
 
-            Rectangle {
-                x: root.projection.ruler.geometry.x * root.projection.viewport.scaleX
-                y: root.projection.ruler.geometry.y
-                width: root.projection.ruler.geometry.width * root.projection.viewport.scaleX
+            Item {
+                id: rulerContent
+                objectName: "timelineRulerContent"
+                x: root.projection.viewport.framingInsetX
+                    - root.projection.viewport.scrollX
+                y: 0
+                width: root.projection.ruler.geometry.width
+                    * root.projection.viewport.scaleX
                 height: root.projection.ruler.geometry.height
-                color: root.themeColor(root.projection.ruler.themeToken)
-                z: root.projection.ruler.layerZ
-            }
 
-            Text {
-                x: 8
-                y: 5
-                text: root.projection.ruler.label
-                color: root.themeColor("text_secondary")
-                font.pixelSize: 12
-                elide: Text.ElideRight
+                Rectangle {
+                    x: root.projection.ruler.geometry.x
+                        * root.projection.viewport.scaleX
+                    y: root.projection.ruler.geometry.y
+                    width: root.projection.ruler.geometry.width
+                        * root.projection.viewport.scaleX
+                    height: root.projection.ruler.geometry.height
+                    color: root.themeColor(root.projection.ruler.themeToken)
+                    z: root.projection.ruler.layerZ
+                }
+
+                Text {
+                    x: 8
+                    y: 5
+                    text: root.projection.ruler.label
+                    color: root.themeColor("text_secondary")
+                    font.pixelSize: 12
+                    elide: Text.ElideRight
+                }
+
+                Rectangle {
+                    objectName: "timelinePlayheadHandle"
+                    x: (
+                        root.projection.playhead.handle.x
+                        + root.projection.playhead.handle.width / 2
+                    ) * root.projection.viewport.scaleX
+                        - root.projection.playhead.handle.width / 2
+                    y: root.projection.playhead.handle.y
+                    width: Math.max(1, root.projection.playhead.handle.width)
+                    height: root.projection.playhead.handle.height
+                    radius: 2
+                    color: root.themeColor(root.projection.playhead.themeToken)
+                    z: root.projection.playhead.layerZ
+                }
             }
+        }
+
+        Item {
+            id: bodyViewport
+            objectName: "timelineBodyViewport"
+            y: root.projection.ruler.geometry.height
+            width: parent.width
+            height: Math.max(
+                0,
+                parent.height - root.projection.ruler.geometry.height
+            )
+            clip: true
+
+            Item {
+                id: sceneLayer
+                objectName: "timelineLayer"
+                x: root.projection.viewport.framingInsetX
+                    - root.projection.viewport.scrollX
+                y: -root.projection.viewport.scrollY
+                width: Math.max(
+                    root.projection.contentWidth,
+                    root.projection.ruler.geometry.width
+                ) * root.projection.viewport.scaleX
+                height: Math.max(
+                    0,
+                    root.projection.contentHeight
+                        - root.projection.ruler.geometry.height
+                )
 
             Repeater {
                 model: root.projection.tracks
@@ -203,6 +266,7 @@ Item {
                     required property int index
                     x: modelData.geometry.x * root.projection.viewport.scaleX
                     y: modelData.geometry.y
+                        - root.projection.ruler.geometry.height
                     width: modelData.geometry.width * root.projection.viewport.scaleX
                     height: modelData.geometry.height
                     color: root.themeColor(modelData.themeToken)
@@ -228,6 +292,7 @@ Item {
                     required property int index
                     x: modelData.geometry.x * root.projection.viewport.scaleX
                     y: modelData.geometry.y
+                        - root.projection.ruler.geometry.height
                     width: 1
                     height: modelData.geometry.height
                     color: root.themeColor(modelData.themeToken)
@@ -256,6 +321,7 @@ Item {
                         : (pointerState.edge || "")
                     x: modelData.geometry.x * cardScale
                     y: modelData.geometry.y
+                        - root.projection.ruler.geometry.height
                     width: Math.max(1, modelData.geometry.width * cardScale)
                     height: Math.max(1, modelData.geometry.height)
                     radius: 2
@@ -369,6 +435,7 @@ Item {
                     required property var modelData
                     x: modelData.geometry.x * root.projection.viewport.scaleX
                     y: modelData.geometry.y
+                        - root.projection.ruler.geometry.height
                     width: Math.max(1, modelData.geometry.width * root.projection.viewport.scaleX)
                     height: Math.max(1, modelData.geometry.height)
                     color: modelData.mode === "move"
@@ -384,9 +451,11 @@ Item {
             }
 
             Rectangle {
+                objectName: "timelinePlayheadLine"
                 x: root.projection.playhead.line.x * root.projection.viewport.scaleX
                 y: root.projection.playhead.line.y
-                width: Math.max(1, root.projection.playhead.line.width * root.projection.viewport.scaleX)
+                    - root.projection.ruler.geometry.height
+                width: Math.max(1, root.projection.playhead.line.width)
                 height: root.projection.playhead.line.height
                 color: root.themeColor(root.projection.playhead.themeToken)
                 z: root.projection.playhead.layerZ
@@ -407,6 +476,7 @@ Item {
                     for (var j = 0; j < root.projection.cards.length; j++) {
                         if (root.projection.cards[j].visualKey === root.rejectionVisual.visualKey)
                             return root.projection.cards[j].geometry.y
+                                - root.projection.ruler.geometry.height
                     }
                     return 0
                 }
@@ -440,14 +510,6 @@ Item {
                 }
             }
 
-            Rectangle {
-                x: root.projection.playhead.handle.x * root.projection.viewport.scaleX
-                y: root.projection.playhead.handle.y
-                width: Math.max(1, root.projection.playhead.handle.width * root.projection.viewport.scaleX)
-                height: root.projection.playhead.handle.height
-                radius: 2
-                color: root.themeColor(root.projection.playhead.themeToken)
-                z: root.projection.playhead.layerZ
             }
         }
     }

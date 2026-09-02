@@ -1814,3 +1814,111 @@ def test_gui_script_has_one_qt_free_bootstrap_and_no_forbidden_terminal_api() ->
         "fallback",
     ):
         assert forbidden not in source
+
+
+def _timeline_renderer_projection(**overrides: bytes) -> bytes:
+    fields = {
+        b"run": b"0123456789abcdef0123456789abcdef",
+        b"ordinal": b"7",
+        b"time": b"2026-08-30T00:00:00.000+00:00",
+        b"source": b"qt",
+        b"category": b"timeline_renderer_runtime_observation",
+        b"origin": b"timeline_quick_adapter",
+        b"embedding": b"qquickview_window_container",
+        b"backend": b"vulkan",
+        b"device_state": b"present",
+        b"generation": b"3",
+        b"lifecycle": b"after_synchronizing",
+        b"failure_code": b"-",
+    }
+    fields.update(
+        {key.encode("ascii"): value for key, value in overrides.items()}
+    )
+    return (
+        b"timeline-renderer "
+        + b" ".join(key + b"=" + value for key, value in fields.items())
+        + b"\n"
+    )
+
+
+def test_timeline_renderer_debug_projection_uses_fixed_ascii_grammar() -> None:
+    module = _entry_module()
+    projection = _timeline_renderer_projection()
+
+    assert module._is_timeline_renderer_projection(projection)
+    assert module._is_debug_projection(projection)
+    for backend in (
+        b"opengl",
+        b"openvg",
+        b"direct3d11",
+        b"direct3d12",
+        b"vulkan",
+        b"metal",
+        b"software",
+        b"null",
+        b"unavailable",
+    ):
+        assert module._is_timeline_renderer_projection(
+            _timeline_renderer_projection(backend=backend)
+        )
+    for device_state in (b"present", b"null", b"unavailable"):
+        assert module._is_timeline_renderer_projection(
+            _timeline_renderer_projection(device_state=device_state)
+        )
+    for lifecycle in (
+        b"initialization",
+        b"scenegraph",
+        b"after_synchronizing",
+        b"after_frame_end",
+        b"release",
+    ):
+        assert module._is_timeline_renderer_projection(
+            _timeline_renderer_projection(lifecycle=lifecycle)
+        )
+    for failure_code in (
+        b"qml_load",
+        b"rhi",
+        b"scenegraph",
+        b"frame_lifecycle",
+        b"projection_apply",
+    ):
+        assert module._is_timeline_renderer_projection(
+            _timeline_renderer_projection(
+                lifecycle=b"typed_failure",
+                failure_code=failure_code,
+            )
+        )
+
+
+@pytest.mark.parametrize(
+    "projection",
+    (
+        _timeline_renderer_projection(backend=b"unknown"),
+        _timeline_renderer_projection(device_state=b"false"),
+        _timeline_renderer_projection(
+            lifecycle=b"typed_failure",
+            failure_code=b"-",
+        ),
+        _timeline_renderer_projection(
+            lifecycle=b"after_frame_end",
+            failure_code=b"rhi",
+        ),
+        _timeline_renderer_projection()[:-1] + b"\r\n",
+        _timeline_renderer_projection() + b"raw=extra\n",
+        _timeline_renderer_projection().replace(
+            b"backend=vulkan",
+            b"backend=vulkan exception=RuntimeError",
+        ),
+        _timeline_renderer_projection().replace(
+            b"device_state=present",
+            b"device_state=present vendor=NVIDIA",
+        ),
+    ),
+)
+def test_timeline_renderer_debug_projection_rejects_open_or_unbounded_fields(
+    projection: bytes,
+) -> None:
+    module = _entry_module()
+
+    assert not module._is_timeline_renderer_projection(projection)
+    assert not module._is_debug_projection(projection)

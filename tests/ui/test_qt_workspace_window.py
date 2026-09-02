@@ -19,6 +19,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from movix.app import FocusScope
+
 PYSIDE6_AVAILABLE = importlib.util.find_spec("PySide6") is not None
 pytestmark = pytest.mark.skipif(
     not PYSIDE6_AVAILABLE, reason="PySide6 is not installed"
@@ -534,7 +536,7 @@ def test_workspace_splitter_topology_defaults_and_visibility(
     ai_collapsed: bool,
 ) -> None:
     app = _app()
-    from PySide6.QtCore import Qt
+    from PySide6.QtCore import QSize, Qt
     from PySide6.QtWidgets import QTabBar
     from movix.ui.qt import WorkspaceWindow
 
@@ -565,6 +567,16 @@ def test_workspace_splitter_topology_defaults_and_visibility(
     assert layout.program_title.parent() is layout.program_panel
     assert layout.timeline_title.text() == "Timeline"
     assert layout.timeline_title.parent() is layout.timeline_panel
+    assert layout.timeline_tools.size() == QSize(122, 24)
+    assert len(layout.timeline_tool_buttons) == 4
+    assert all(
+        button.size() == QSize(28, 24)
+        for button in layout.timeline_tool_buttons
+    )
+    assert all(
+        button.iconSize() == QSize(18, 18)
+        for button in layout.timeline_tool_buttons
+    )
     assert layout.dock_title.text() == "Program Settings"
     assert layout.dock_title.parent() is layout.secondary_dock
     assert layout.program_title.height() == 24
@@ -582,7 +594,10 @@ def test_workspace_splitter_topology_defaults_and_visibility(
     program_content = layout.program_panel.layout().itemAt(1).widget()
     assert program_content is runtime.preview_panel
     assert runtime.preview_panel.objectName() == "movix-program-monitor"
-    assert layout.timeline_panel.layout().itemAt(1).widget() is runtime.timeline
+    assert (
+        layout.timeline_panel.layout().itemAtPosition(1, 0).widget()
+        is runtime.timeline
+    )
     assert runtime.timeline._quick_view is not None
     assert runtime.timeline._container is not None
     assert runtime.timeline._container.parentWidget() is runtime.timeline
@@ -3763,12 +3778,92 @@ def test_workspace_window_binds_runtime_workspace_observer_once(tmp_path: Path) 
     assert window._command_router._local_diagnostics_observer is runtime.observer
     window.new_project((tmp_path / "observer-preview.movix").resolve())
     tab = window.workspace.observe().tabs[0]
+    assert (
+        window._tabs_by_id[tab.tab_id].timeline._diagnostics_observer
+        is runtime.observer
+    )
     assert window._tabs_by_id[tab.tab_id].preview_runtime is not None
     assert (
         window._tabs_by_id[tab.tab_id].preview_runtime._diagnostics_observer
         is runtime.observer
     )
     _dispose_window(window, app)
+
+
+def test_timeline_idle_keeps_renderer_and_diagnostics_generation_healthy(
+    tmp_path: Path,
+) -> None:
+    app = _app()
+    from movix.ui.qt import WorkspaceWindow
+
+    records: list[dict[str, object]] = []
+
+    class _Observer:
+        def _observe_workspace_projection_degraded(self, **_kwargs) -> bool:
+            return True
+
+        def _observe_workspace_operation_failure(self, **_kwargs) -> bool:
+            return True
+
+        def _observe_workspace_caught_exception(self, **_kwargs) -> bool:
+            return True
+
+        def _observe_timeline_renderer_runtime_observation(
+            self,
+            **kwargs: object,
+        ) -> bool:
+            records.append(kwargs)
+            return True
+
+    class _Runtime:
+        def __init__(self) -> None:
+            self.observer = _Observer()
+
+        def _workspace_observer(self):
+            return self.observer
+
+    window = WorkspaceWindow(_diagnostics_runtime=_Runtime())
+    try:
+        assert (
+            window.new_project(
+                (tmp_path / "timeline-idle-watchdog.movix").resolve()
+            )
+            is not None
+        )
+        window.show()
+        app.processEvents()
+        _spin_qt_events(1_150)
+
+        runtime = window._current_runtime()
+        assert runtime is not None
+        assert runtime.timeline._quick_view is not None
+        assert runtime.timeline._container is not None
+        assert any(
+            record["lifecycle"] == "after_frame_end" for record in records
+        )
+        assert not any(
+            record["lifecycle"] in {"typed_failure", "release"}
+            for record in records
+        )
+
+        window.hide()
+        _spin_qt_events(1_150)
+        assert runtime.timeline._quick_view is not None
+        assert not any(
+            record["lifecycle"] in {"typed_failure", "release"}
+            for record in records
+        )
+
+        window.show()
+        app.processEvents()
+        _spin_qt_events(1_150)
+        assert runtime.timeline._quick_view is not None
+        assert not any(
+            record["lifecycle"] in {"typed_failure", "release"}
+            for record in records
+        )
+    finally:
+        _dispose_window(window, app)
 
 
 @pytest.mark.parametrize(
@@ -4882,6 +4977,11 @@ def test_timeline_press_reacquires_card_after_selection_envelope_rebuild(
 
     runtime = window._current_runtime()
     adapter = runtime.timeline
+    window.show()
+    app.processEvents()
+    assert adapter._container is not None
+    adapter._container.setFocus()
+    app.processEvents()
     point = _timeline_card_point(runtime, "clip-v1-001")
     assert adapter.handle_mouse_press(point)
     assert adapter.selected_clip_id == "clip-v1-001"
@@ -4984,6 +5084,11 @@ def test_timeline_drag_overlay_release_commits_once_after_visual_clear(
 
     runtime = window._current_runtime()
     adapter = runtime.timeline
+    window.show()
+    app.processEvents()
+    assert adapter._container is not None
+    adapter._container.setFocus()
+    app.processEvents()
     session = window.workspace.get_project_session(
         tab_id=runtime.tab_id,
         session_id=runtime.session_id,
@@ -5133,9 +5238,14 @@ def test_timeline_drag_overlay_tab_switch_and_close_revoke_without_mutation(
     tab_a, tab_b = window.workspace.observe().tabs
     runtime_a = window._tabs_by_id[tab_a.tab_id]
     runtime_b = window._tabs_by_id[tab_b.tab_id]
+    window.show()
+    app.processEvents()
     window.tab_widget.setCurrentWidget(runtime_a.page)
     app.processEvents()
     adapter_a = runtime_a.timeline
+    assert adapter_a._container is not None
+    adapter_a._container.setFocus()
+    app.processEvents()
     point = _timeline_card_point(runtime_a, "clip-v1-001")
     session_a = window.workspace.get_project_session(
         tab_id=runtime_a.tab_id,
@@ -5169,6 +5279,8 @@ def test_timeline_drag_overlay_tab_switch_and_close_revoke_without_mutation(
     assert adapter_a._accepted_envelope is runtime_a.render_owner.envelope
     assert adapter_a._quick_view is not None
     assert adapter_a._container is not None
+    adapter_a._container.setFocus()
+    app.processEvents()
     return_point = _timeline_card_point(runtime_a, "clip-v1-001")
     assert adapter_a.handle_mouse_press(return_point)
     assert adapter_a.handle_mouse_move(
@@ -5192,6 +5304,7 @@ def test_timeline_viewport_is_per_tab_and_current_tab_gated(
     tmp_path: Path,
 ) -> None:
     app = _app()
+    from movix.app import CommandId
     from movix.core import TimeRange
     from movix.ui.qt import WorkspaceWindow
     from movix.ui.viewmodel._timeline_render_projection import (
@@ -5209,6 +5322,7 @@ def test_timeline_viewport_is_per_tab_and_current_tab_gated(
     assert second_runtime.timeline._render_owner is second_runtime.render_owner
 
     window.tab_widget.setCurrentWidget(first_runtime.page)
+    first_runtime.timeline.setFocus()
     app.processEvents()
     assert window.workspace.observe().current_tab_id == first.tab_id
     first_envelope = first_runtime.render_owner.envelope
@@ -5233,6 +5347,7 @@ def test_timeline_viewport_is_per_tab_and_current_tab_gated(
         renderer_epoch=first_envelope.renderer_epoch,
         render_generation=first_envelope.render_generation,
     )
+    first_runtime.timeline._viewport_proposal_requires_focus = False
     assert window._accept_timeline_viewport(first_runtime, first_proposal)
     accepted_first = first_runtime.render_owner.envelope
     assert accepted_first is not None
@@ -5275,6 +5390,7 @@ def test_timeline_viewport_is_per_tab_and_current_tab_gated(
         renderer_epoch=second_envelope.renderer_epoch,
         render_generation=second_envelope.render_generation,
     )
+    second_runtime.timeline._viewport_proposal_requires_focus = False
     assert window._accept_timeline_viewport(second_runtime, second_proposal)
 
     window.tab_widget.setCurrentWidget(first_runtime.page)
@@ -5294,6 +5410,149 @@ def test_timeline_viewport_is_per_tab_and_current_tab_gated(
     assert first_runtime.timeline._quick_view is None
     assert first_runtime.timeline._container is None
     assert window._accept_timeline_viewport(first_runtime, first_proposal) is False
+    _dispose_window(window, app)
+
+
+@pytest.mark.parametrize(
+    "interaction",
+    (
+        {"focus_scope": FocusScope.GLOBAL},
+        {"focus_scope": FocusScope.TEXT_INPUT},
+        {
+            "focus_scope": FocusScope.TEXT_INPUT,
+            "ime_composing": True,
+        },
+        {"modal_active": True},
+        {"timeline_drag_active": True},
+    ),
+    ids=("outside-focus", "text", "ime", "modal", "drag"),
+)
+def test_private_timeline_viewport_acceptance_has_zero_effect_for_blocked_interaction(
+    tmp_path: Path,
+    interaction: dict[str, object],
+) -> None:
+    app = _app()
+    from movix.app import CommandId
+    from movix.ui.qt import WorkspaceWindow
+
+    window = WorkspaceWindow()
+    assert (
+        window.new_project((tmp_path / "viewport-private.movix").resolve())
+        is not None
+    )
+    window.show()
+    app.processEvents()
+    runtime = window._current_runtime()
+    assert runtime is not None
+    assert runtime.timeline._container is not None
+    runtime.timeline._container.setFocus()
+    app.processEvents()
+    window._publish_qt_interaction()
+
+    proposal = runtime.timeline._viewport_proposal_for_command(
+        CommandId.VIEW_TIMELINE_ZOOM_IN
+    )
+    assert proposal is not None
+    before_envelope = runtime.render_owner.envelope
+    before_revision = runtime.render_owner.viewport_revision
+    before_high_water = runtime.timeline.navigation_tail_high_water
+    target = window._command_router.snapshot().current_target
+    assert target is not None
+    window._command_router.update_interaction(
+        target=target,
+        **interaction,
+    )
+
+    assert window._accept_timeline_viewport(runtime, proposal) is False
+    assert runtime.render_owner.envelope is before_envelope
+    assert runtime.render_owner.viewport_revision == before_revision
+    assert runtime.timeline.navigation_tail_high_water == before_high_water
+    _dispose_window(window, app)
+
+
+def test_timeline_viewport_effect_uses_exact_origin_after_current_switch(
+    tmp_path: Path,
+) -> None:
+    app = _app()
+    from movix.app import CommandId, FocusScope, WorkspaceCommandInvocation
+    from movix.ui.qt import WorkspaceWindow
+
+    window = WorkspaceWindow()
+    assert (
+        window.new_project((tmp_path / "viewport-origin-a.movix").resolve())
+        is not None
+    )
+    assert (
+        window.new_project((tmp_path / "viewport-origin-b.movix").resolve())
+        is not None
+    )
+    tab_a, tab_b = window.workspace.observe().tabs
+    runtime_a = window._tabs_by_id[tab_a.tab_id]
+    runtime_b = window._tabs_by_id[tab_b.tab_id]
+
+    window.tab_widget.setCurrentWidget(runtime_a.page)
+    app.processEvents()
+    snapshot = window._command_router.snapshot()
+    window._command_router.update_interaction(
+        target=snapshot.current_target,
+        focus_scope=FocusScope.TIMELINE,
+    )
+    target = window._command_router.snapshot().current_target
+    assert target is not None
+    result = window._command_router.dispatch(
+        WorkspaceCommandInvocation(
+            "viewport-origin-effect",
+            CommandId.VIEW_TIMELINE_ZOOM_IN,
+            window._command_router.snapshot().workspace_revision,
+            target=target,
+        )
+    )
+    assert result.shell_effect is not None
+    assert result.shell_effect.origin.target is not None
+    assert result.shell_effect.origin.target.tab_id == tab_a.tab_id
+    assert not hasattr(result.shell_effect, "viewport_proposal")
+
+    window.tab_widget.setCurrentWidget(runtime_b.page)
+    app.processEvents()
+    a_before = runtime_a.render_owner.envelope
+    b_before = runtime_b.render_owner.envelope
+    assert a_before is not None and b_before is not None
+    failed = window._effect_executor.consume(result)
+    assert not failed.succeeded
+    assert runtime_a.render_owner.envelope is a_before
+    assert runtime_b.render_owner.envelope is b_before
+
+    window.tab_widget.setCurrentWidget(runtime_a.page)
+    app.processEvents()
+    snapshot = window._command_router.snapshot()
+    window._command_router.update_interaction(
+        target=snapshot.current_target,
+        focus_scope=FocusScope.TIMELINE,
+    )
+    target = window._command_router.snapshot().current_target
+    assert target is not None
+    fresh_result = window._command_router.dispatch(
+        WorkspaceCommandInvocation(
+            "viewport-origin-effect-fresh",
+            CommandId.VIEW_TIMELINE_ZOOM_IN,
+            window._command_router.snapshot().workspace_revision,
+            target=target,
+        )
+    )
+    assert fresh_result.shell_effect is not None
+    assert not hasattr(fresh_result.shell_effect, "viewport_proposal")
+    succeeded = window._effect_executor.consume(fresh_result)
+    assert succeeded.succeeded
+    assert runtime_a.render_owner.envelope is not None
+    assert runtime_b.render_owner.envelope is not None
+    assert (
+        runtime_a.render_owner.envelope.viewport.horizontal_scale
+        == Fraction(6, 5)
+    )
+    assert (
+        runtime_b.render_owner.envelope.viewport.horizontal_scale
+        == Fraction(1, 1)
+    )
     _dispose_window(window, app)
 
 
@@ -5331,6 +5590,8 @@ def test_timeline_viewport_resize_and_zoom_use_accepted_scalar_envelopes(
     )
     assert runtime.timeline._applied_viewport_visual is resized.viewport_visual
 
+    runtime.timeline.setFocus()
+    app.processEvents()
     runtime.timeline.zoom_in()
     app.processEvents()
     zoomed = runtime.render_owner.envelope

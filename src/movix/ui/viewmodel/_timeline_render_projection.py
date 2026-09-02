@@ -258,6 +258,7 @@ class _TimelineViewportVisual:
     scale_x: Fraction
     dpr: Fraction
     visible_scene_geometry: _PixelGeometry
+    framing_inset_x: Fraction = Fraction(0)
 
     def __post_init__(self) -> None:
         object.__setattr__(
@@ -300,6 +301,13 @@ class _TimelineViewportVisual:
         if normalized_geometry.width <= 0 or normalized_geometry.height <= 0:
             raise ValueError("visible_scene_geometry size must be positive")
         object.__setattr__(self, "visible_scene_geometry", normalized_geometry)
+        framing_inset_x = _fraction_scalar(
+            self.framing_inset_x,
+            "framing_inset_x",
+        )
+        if framing_inset_x < 0:
+            raise ValueError("framing_inset_x must not be negative")
+        object.__setattr__(self, "framing_inset_x", framing_inset_x)
 
     @property
     def logical_width(self) -> Fraction:
@@ -399,6 +407,7 @@ class _TimelineViewportPayload:
     logical_viewport_size: tuple[Fraction, Fraction]
     normalized_dpr: Fraction
     visible_time_range: TimeRange
+    framing_inset_x: Fraction = Fraction(0)
 
     def __post_init__(self) -> None:
         object.__setattr__(
@@ -427,6 +436,17 @@ class _TimelineViewportPayload:
         )
         if not isinstance(self.visible_time_range, TimeRange):
             raise TypeError("visible_time_range must be a TimeRange")
+        framing_inset_x = _fraction_scalar(
+            self.framing_inset_x,
+            "framing_inset_x",
+        )
+        if framing_inset_x < 0:
+            raise ValueError("framing_inset_x must not be negative")
+        if framing_inset_x * 2 >= self.logical_width:
+            raise ValueError(
+                "framing_inset_x must leave positive horizontal content space"
+            )
+        object.__setattr__(self, "framing_inset_x", framing_inset_x)
 
     @property
     def offset_x(self) -> Fraction:
@@ -1651,9 +1671,11 @@ def _build_viewport_visual(
         visible_scene_geometry=_PixelGeometry(
             x=payload.offset_x,
             y=payload.offset_y,
-            width=payload.logical_width / payload.horizontal_scale,
+            width=(payload.logical_width - 2 * payload.framing_inset_x)
+            / payload.horizontal_scale,
             height=payload.logical_height,
         ),
+        framing_inset_x=payload.framing_inset_x,
     )
 
 

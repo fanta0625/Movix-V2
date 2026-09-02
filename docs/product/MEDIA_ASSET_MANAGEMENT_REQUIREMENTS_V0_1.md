@@ -95,7 +95,7 @@
 | Source / Program Monitoring | Asset/Stream、source-time 语义、代表图与物理媒体状态 | Source Monitor transport、In/Out、当前 source range、Program playhead、逐帧和监看交互 |
 | Audio | 原始音频 Stream、语言/声道/sample rate observation 与选择 | 声道解释、clip/track level、mute/solo、路由、metering、mixing 和输出一致性 |
 | Color | 原始色彩 metadata observation、unknown/conflict 状态 | 输入/工作/监看/输出色彩政策、显示转换、校色和 scopes |
-| Performance | Import、probe、thumbnail、relink、proxy/cache场景及其身份/失效输入 | 已锁定`OPEN-012`设备/规模/响应、`OPEN-075`–`OPEN-078`的proxy/cache/资源/analysis政策及可重复验收负载 |
+| Performance | Import、probe、thumbnail、relink、proxy/cache场景及其身份/失效输入 | `OPEN-012`当前保留M公开基线、A基础专业规模软建议和设备无关观察/报告语义；`OPEN-075`–`OPEN-078`的proxy/cache/资源/analysis政策继续适用 |
 | AI | 当前工程的可用 Asset/Stream、用户选择和明确状态 | AI 作用范围、候选、解释、上传授权、stale 冲突和历史单位 |
 | Export | Project URI/binding、当前媒体 revision observation 和可用性 | 冻结节目、preflight、原媒体/代理政策、编码、输出原子性和报告 |
 | Multicam Timeline / Monitoring | 已准备的素材组、角度标签、同步依据与结果 | 多机位监看、实时角度切换、切点、精修、历史和节目输出 |
@@ -165,7 +165,7 @@ R1b 不选择 watcher、timer、worker 或线程模型，但锁定以下用户�
 - 长任务开始后媒体发生变化时，基于旧 observation 的结果为 stale，不得继续提交、显示或覆盖新状态；
 - 是否使用文件系统 watcher 只影响发现变化的及时性，属于后续 Architecture，不是 Project truth 或产品正确性的唯一来源。
 
-具体新鲜度窗口仍由对应消费领域与后续Contract决定；量化响应统一服从R1k已锁定的`OPEN-012`，R1b不另造数值。
+具体新鲜度窗口仍由对应消费领域与后续Contract决定；输入接受、前台完成和后台 terminal 必须分开观察，量化结果如收集须声明实际环境、fixture与限制；R1b不另造固定数值 SLA。
 
 ### 6.4 Media Panel 汇总状态
 
@@ -572,7 +572,7 @@ Media不拥有多机位监看、实时角度切换、切点、精修或节目输
 
 ### 14.3 性能测量场景
 
-R1k已经通过`OPEN-012`锁定R档/A规模/B平衡响应，并要求后续benchmark在该基线上量化以下Media场景；这些数值是产品目标，不表示当前代码已经达到：
+`OPEN-012`当前保留M公开基线与A基础专业规模软建议，并要求后续观察诚实报告以下Media场景；本节不设固定设备档、固定数值或正式 campaign 门：
 
 - 选择大量文件后出现第一条可理解反馈的延迟；
 - Project 激活后大量 Asset 初始异步检查的首个状态、逐项完成与前台可操作性；
@@ -730,7 +730,7 @@ R1k已经通过`OPEN-012`锁定R档/A规模/B平衡响应，并要求后续bench
 | `PRE-010` | §4.2、§6.5、§11.1、§12 | Source Monitor拥有source range和源监看；fresh unverified允许持续标识的消费且不建立baseline | `MA-SC-027`、`MA-SC-049`–`MA-SC-050` |
 | `AUD-001` | §8.1、§8.3 | Media提供原始音频；Audio拥有路由和电平 | `MA-SC-006`、`MA-SC-008` |
 | `COL-001` | §4.2、§11.2 | Media保留metadata状态；Color拥有解释 | `MA-SC-037` |
-| `PERF-001`–`PERF-004` | §11.3、§13.3、§14.3 | Media定义测量场景；R1k锁定量化目标与资源政策 | `MA-SC-031`–`MA-SC-033`、`MA-SC-038` |
+| `PERF-001`–`PERF-004` | §11.3、§13.3、§14.3 | Media定义设备无关观察场景；R1k保留规模软建议与资源政策，不锁定固定响应数值 | `MA-SC-031`–`MA-SC-033`、`MA-SC-038` |
 | `FB-001`–`FB-004` | §6、§10、§14.1–14.2 | Media投影稳定反馈并遵守标签stale | `MA-SC-002`、`MA-SC-023`、`MA-SC-032` |
 | `PRI-001` | §14.4 | Media本地闭环与脱敏 | `MA-SC-040` |
 | `PRO-001` | §2.3、§6.5、§8.4、§9、§14 | 精确binding、Import/Replace/Relink失败原子性和stale共同底线 | `MA-SC-004`、`MA-SC-014`、`MA-SC-017`、`MA-SC-048`–`MA-SC-050` |

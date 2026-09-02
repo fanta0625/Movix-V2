@@ -229,7 +229,7 @@ python examples\timeline_viewer.py tests\fixtures\media\av_sync_preview_project.
 | `EDL-REQ-116`–`121`；`EDL-SC-032`–`037` | success receipt含exact target、spec/provider、source revisions、validation、size与执行信息；Panel能显示当前终态子集 | failed/cancelled/stale完整report、用户可保存report、近期终态摘要、20项/30天清理、跨重启摘要行为均未实现 |
 | `EDL-REQ-122`–`132`；`EDL-SC-032`–`037`相关部分 | 稳定plan/backend错误、source changed/binding/capability/target/verify/publish/cancel分类，失败保护Project/history/dirty及未发布temp/既有目标 | effect/font/title/caption/full color/mix定位与完整Product恢复动作未实现；三种重建动作及完整报告仍缺失 |
 | P1 preset生命周期、多文件交付、队列及In/Out | 当前只有两个版本化单文件交付族、单active job、完整Sequence `[0, EOS)` | P1 preset CRUD/默认迁移、多文件逐项结果/部分成功、有界队列、In/Out与跨重启政策均未实现 |
-| `PPC-REQ-041`–`042`、`055`–`058`；`PPC-SC-010`、`011`、`018` | Qt事件循环测试证明active Export期间Panel、切标签、Close/Exit仍可推进；A/B投影隔离、编辑/Save/Cancel入口未被global slot冒充为全局冻结 | 未按固定fixture/参考设备报告样本数、失败数、p50/p95与资源竞争结果；`OPEN-012-R`正式性能基线未完成，既有流畅smoke/worker证据不能替代 |
+| `PPC-REQ-041`–`042`、`055`–`058`；`PPC-SC-010`、`011`、`018` | Qt事件循环测试证明active Export期间Panel、切标签、Close/Exit仍可推进；A/B投影隔离、编辑/Save/Cancel入口未被global slot冒充为全局冻结 | 尚未按声明环境/fixture完整报告样本数、失败数、可选统计与资源竞争结果；这些技术 smoke/worker 证据不能替代真实产品正确性、资源和终态观察 |
 | ADR-0002正式分发门禁 | 当前产品明确且唯一使用`STANDARD_H264_SDR_V2 + LIBX264_REFERENCE_V1`；无provider fallback；h264_mf只有历史技术spike | libx264仍为development/reference，h264_mf仍为非分发candidate；正式provider/build/installer/SBOM/notices/source/Windows矩阵与法律/发布审批均未完成 |
 
 ## 12. 剩余风险与阶段边界
@@ -238,7 +238,7 @@ python examples\timeline_viewer.py tests\fixtures\media\av_sync_preview_project.
 - ExportPlan 不冻结媒体 bytes，轻量 revision observation 仍有 v0.11.2 已记录的原地改写漏检风险；
 - 当前composition使用development/reference libx264；h264_mf仍只是当前单机非分发candidate。正式build、wheel/DLL、installer、SBOM、许可证与法律/发布审批按ADR-0002仍是正式分发硬门禁；
 - 当前Preview尚未按Program Canvas执行视觉构图，不能声称Preview/Export Canvas parity；该真实差距不绑定旧v0.12.3排期；
-- 完整Program Semantic Evaluation、mix/effects/titles/captions/color、Product preflight/媒体恢复、overwrite stale protection、三种重建动作、完整report/近期摘要/跨重启、P1 preset/多文件/队列/In-Out及`OPEN-012-R`正式性能基线均保持未完成；
+- 完整Program Semantic Evaluation、mix/effects/titles/captions/color、Product preflight/媒体恢复、overwrite stale protection、三种重建动作、完整report/近期摘要/跨重启、P1 preset/多文件/队列/In-Out以及真实 media performance 观察均保持未完成；不存在另行待执行的固定 R 档或数值 campaign 门；
 - 既有Export job/backend证据仍有效，v0.4-only Media Admission reset已由当前代码实现并通过001D2完整自动门；2026-08-12用户通过正式`movix`使用新目标完成Export并通过Open Output人工验证，目标为`E:\Movix-NPE-Smoke-001\projects\B\export-manual-001d3.mp4`，文件大小438389 bytes；不得把该直接smoke子集扩写为完整Export / Delivery Product完成。001D4正式入口综合复验已通过，v0.4-only Media cutover已提交为`21c54e4`。
 
 ## 13. v0.4-only Media Admission reset（Accepted；001D2完整自动门已通过）

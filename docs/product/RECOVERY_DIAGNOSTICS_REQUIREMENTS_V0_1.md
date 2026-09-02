@@ -570,8 +570,8 @@ proxy/cache ─────────────────→ 继续由 Per
 
 ## 12. 评审状态与阶段影响
 
-- `RDI-REQ-001`–`066` 为已审核基线的连续唯一详细要求，共 66 项；`RDI-REQ-067`–`079` 为 A6 接受、并由 A8 正式接受 A7 对运行中终端失效语义的定向修订的连续唯一详细要求；当前稿共 79 项，均不是新的 R0 Requirement，Accepted 不代表实现完成。
-- `RDI-SC-001`–`030` 为已审核基线的连续唯一产品验收场景，共 30 项；`RDI-SC-031`–`042` 为 A6 接受、并由 A8 正式接受 A7 对运行中终端失效分支的定向修订的连续唯一新增场景；当前稿共 42 项，场景是设计验收目标而非当前 Debug 运行证据。
+- `RDI-REQ-001`–`066` 为已审核基线的连续唯一详细要求，共 66 项；`RDI-REQ-067`–`079` 为 A6 接受、并由 A8 正式接受 A7 对运行中终端失效语义的定向修订的连续唯一详细要求；`RDI-REQ-080`–`090` 为本轮 C4 RHI Diagnostics 决定的连续唯一详细要求；当前稿共 90 项，均不是新的 R0 Requirement，`DECIDED` 或 `Accepted` 均不代表本轮 C4 实现完成。
+- `RDI-SC-001`–`030` 为已审核基线的连续唯一产品验收场景，共 30 项；`RDI-SC-031`–`042` 为 A6 接受、并由 A8 正式接受 A7 对运行中终端失效分支的定向修订的连续唯一新增场景；`RDI-SC-043`–`047` 为本轮 C4 RHI Diagnostics 决定的连续唯一新增场景；当前稿共 47 项，场景是设计验收目标而非当前 Debug 或 Qt Quick 运行证据。
 - `REVIEW-DESIGN-WINDOWS-DEBUG-GUI-LAUNCHER-001D6R = Accepted` 只登记 A6 Windows terminal discovery/Win32 permission 子集的固定两跳修订；`DESIGN-WINDOWS-DEBUG-GUI-LAUNCHER-001D6 = DECIDED` 作为历史保留，A8 和 Product 场景结果不变。
 - `REVIEW-IMPL-WINDOWS-DEBUG-GUI-LAUNCHER-001D7R = Accepted`：`IMPL-WINDOWS-DEBUG-GUI-LAUNCHER-PARENT-CHAIN-001D7` 的 Windows 固定两跳正式入口范围已验证。实现保持显式 terminal PID、创建时间验证、11 项完整 Win32 allowlist、`PROCESS_QUERY_LIMITED_INFORMATION`、metadata 不持久化和 Qt 前 fail-closed；普通 `movix` 不执行 Debug terminal effect；A8 运行中终端失效强退、private handoff、唯一 Qt composition 和 Diagnostics owner 均不变。
 - 001D7 自动证据为入口组 `59 passed`、相关跨模块 `105 passed`、完整 `tests/ui` `341 passed`，并通过 `py_compile`、`git diff --check`、editable 安装与唯一 `gui_scripts` 入口检查。正式 PowerShell `movix --debug` 同一 run 只显示一次 `runtime_started`，GUI 正常打开并在关闭后只显示一次 `runtime_stopped`；正式普通 `movix` 回归通过。PySide disconnect `RuntimeWarning` 是既有非阻塞清理噪声，不是 Debug 终端失败、raw traceback 或 fatal 路径。PowerShell 在 GUI 异步输出后不重绘提示符不表示进程未退出；lifecycle projection 继续保持单行 LF，不为 shell 提示符重绘改变协议。
@@ -591,6 +591,50 @@ REVIEW-IMPL-LOCAL-DIAGNOSTICS-PRODUCT-SURFACE-001F7 = Accepted（2026-08-16）�
 用户提供的正式人工证据 VALIDATE-LOCAL-DIAGNOSTICS-PRODUCT-SURFACE-WINDOWS-001F6 已通过 Welcome/Editor、modal、Copy 隐私、Open Log Folder、焦点和 Project 状态不变清单。自动证据为七文件门 252 passed、全仓 2504 passed / 1 skipped；唯一 skip 是既有 Windows symlink 权限 WinError 1314。001F5 package-aware Windows provider 的 Accepted 状态与证据不因本登记扩大。
 
 本登记不接受完整 Diagnostics Product、真实 typed/Delivery/Recovery adapters、手动日志清理、诊断包、上传、Linux、完整 PySide6 矩阵或完整 Windows 支持矩阵；也不授权 Git 暂存、提交、合并、推送或发布。
+
+### 12.9 `DESIGN-QTQUICK-TIMELINE-C4-RHI-DIAGNOSTICS-001`（`DECIDED`；形成时状态）
+
+本轮只收口 C4 唯一 `QQuickView + QWidget.createWindowContainer()` 路线的 RHI/backend/device-state/lifecycle 证据如何进入既有 Local Diagnostics。直接锚点为 `DIA-001`–`DIA-004`、`PRI-001`、`OPEN-014`、`OPEN-084`、`RDI-REQ-036`–`056`、`RDI-REQ-067`–`079`、`RDI-SC-037`–`042`，以及 Timeline Rendering Architecture §6–§7 和 ADR-0007。以本节形成时为准，main 已完成唯一 `QQuickView + QWidget.createWindowContainer()` Timeline 生产接线，并已同批删除旧 Timeline QGraphics 路线；当时 C4 总体仍为 `FRONTIER`。本节只定义用户可复审的本地证据边界；当前 C4 evidence与状态见§12.9.1。
+
+`REOPEN REVIEW-DESIGN-LOCAL-DIAGNOSTICS-VERBOSITY-POLICY-001E2` 及 Local Diagnostics §25.2/§28.1 中“普通成功不建立 observation”关于本 family 的普通成功准入子集。
+
+`SUPERSEDE REVIEW-DESIGN-LOCAL-DIAGNOSTICS-VERBOSITY-POLICY-001E2、Local Diagnostics §25.2 与 §28.1 中“普通成功不建立 observation”的 timeline family 子集 WITH 仅 timeline_renderer_runtime_observation 可记录有界正常 lifecycle`。该例外严格限于 `timeline_renderer_runtime_observation`：Workspace、Preview、Export、Media、Theme 及其他 family 的普通成功仍不得建立 observation。它不授权通用 trace、逐帧记录或新的 verbosity policy。
+
+| ID | 产品要求 |
+| --- | --- |
+| `RDI-REQ-080` | 新增的唯一 family 是封闭的 `timeline_renderer_runtime_observation`。它只能由现有 `movix.app` Local Diagnostics runtime 及其既有 private observer 接收；Qt Quick adapter 只提交已经归一化的 source observation，不直接写文件、不创建 logger/writer/redactor/runtime，也不增加第二 Diagnostics 路线。 |
+| `RDI-REQ-081` | 每条有效 observation 只表达固定的 `QQuickView + QWidget.createWindowContainer()` embedding、实际 Qt `graphicsApi()` allowlist token、`device_state`、renderer generation、既有 run ordinal 的顺序、lifecycle code 和可选 typed failure code；不得从 Project、tab、selection、media、QML visual payload 或 Widget 文本补值。 |
+| `RDI-REQ-082` | 实际 backend 只能由 Qt `graphicsApi()` 的封闭 allowlist 映射得到：`OpenGL/OpenGLRhi`、`OpenVG`、`Direct3D11/Direct3D11Rhi`、`Direct3D12`、`Vulkan/VulkanRhi`、`Metal/MetalRhi`、`Software`、`Null/NullRhi` 分别归一为 `opengl`、`openvg`、`direct3d11`、`direct3d12`、`vulkan`、`metal`、`software`、`null`。`Unknown`、缺失、异常或未登记值在能安全形成并通过既有 intake 的情况下只能产生 `backend=unavailable` 的非 backend sentinel；若连该 sentinel 都无法安全形成或准入，则静默隔离、不建立该 row。任何情况下都不能写出原名、`repr` 或 provider/OS 文本，也不能声称已观察到实际 backend。 |
+| `RDI-REQ-083` | device 只允许 `present`、`null`、`unavailable` 三值；adapter 只能基于 `QQuickView.graphicsDevice().isNull()` 将安全布尔结果归一为 `present/null`，API 缺失、对象不可用、返回非布尔值或调用失败在能安全形成并通过既有 intake 时归一为 `unavailable`；若 observation 或 admission 本身不安全，则静默隔离、不建立该 row。不得记录 native device pointer/address、`repr`、vendor、driver、adapter、serial、hardware identifier 或 OS 原文。 |
+| `RDI-REQ-084` | 每个 renderer generation 最多记录一次 `initialization`、`scenegraph`、`after_synchronizing`（Qt `afterSynchronizing` 的首次当前回调）、`after_frame_end`（Qt `afterFrameEnd` 的首次当前回调）、`typed_failure` 和 `release`；正常路径可没有 `typed_failure`，禁止逐帧记录、frame timing、QML property、visual payload 或性能结论。 |
+| `RDI-REQ-085` | lifecycle 顺序使用现有 Diagnostics run 的 runtime ordinal；同一 generation 内必须保持 accepted observation 的单调顺序，`release` 为终态。`typed_failure` 只能投影 adapter 已有闭集 `qml_load`、`rhi`、`scenegraph`、`frame_lifecycle`、`projection_apply` 中的 code；观察失败本身不得被伪装成 renderer failure。 |
+| `RDI-REQ-086` | 发生 cancel、tab/window close、revoke、rebuild、stale 或 late callback 时，当前 generation 先按既有 adapter lifecycle 收口并至多记录一次 `release`；失效 generation 的 callback 不追加 observation、不推进或复活 renderer、不恢复 envelope/selection，不产生 terminal-late/raw fallback 记录。 |
+| `RDI-REQ-087` | file 只保留最小安全摘要；Debug 可取得同一条已经验证的 embedding/backend/device-state/generation/ordinal/lifecycle/failure technical metadata。View、Details、Copy 不因本 family 自动新增 projection、summary、details item、copy field 或用户动作；既有 File/View/Details/Copy 与 Debug terminal profile、Open Log Folder、`OPEN-014` 保留和 `OPEN-084` 无诊断包/无上传政策不变。 |
+| `RDI-REQ-088` | 所有 profile 共同禁止 Project/JSON、tab identity、selection、media/path/bytes、clip/visual/QML payload、native object/address、vendor/driver/serial、raw exception/message/`repr`/`args`/traceback、provider/OS 原文、secret/token/credential 和任意自由字符串；typed failure code 之外不保留异常材料。 |
+| `RDI-REQ-089` | 证据必须有界：每个 generation 最多 6 条 family record，每个 Timeline adapter 在一次 Diagnostics run 内最多 32 个 renderer generation，整个 run 最多 192 条 family record；达到任一上限后只拒绝新的 family observation，不写 marker/raw fallback，不改变业务或 renderer。adapter 的 source gate 是 private，不能把 tab identity 写入 row；每条 profile 继续服从既有 8192-byte bounded projection、10 MiB active、200 MiB total、30 天和 20 个历史文件规则。 |
+| `RDI-REQ-090` | observer 缺失、intake 被拒绝、allowlist/device 无法安全观察（包括无法安全形成或准入 `unavailable` sentinel）或达到 family 上限时，静默隔离，不改变 renderer、Project、history、revision、dirty、selection、业务结果或既有 renderer/close 语义。file sink `OSError` 服从既有 logging degraded，应用继续运行，不建立 file fallback。Debug terminal 生命线失效或 terminal write 失败时严格服从 `RDI-REQ-075`–`079`/A8：立即强退整个 Debug 进程，不执行正常 Close/Exit，不等待 Workspace/task/export，不写假的 `Workspace CLOSED` 或 Recovery；未保存内容可能丢失。terminal loss 不是 renderer failure，也不得映射为 `typed_failure`，因此此处不把 close 语义写成不变。未预期的 runtime/canonical pipeline 内部异常不由本 family 自创新政策，继续服从既有 Diagnostics/fatal owner。正式 C4 GUI/RHI File 证据入口为 `movix PATH_TO_PROJECT`，Debug terminal/File 同一 run 投影一致性证据入口为 `movix --debug PATH_TO_PROJECT`；两次运行的 `run_id` 不同，普通 run 不存在 Debug terminal projection。不得新增命令、上传、遥测、持久 schema 或兼容路线。 |
+
+本批新增要求只属于 Diagnostics evidence contract；它不重开 Timeline 的 Project/selection/history owner，不改变 Performance 的 benchmark/fixture policy，也不把 RHI evidence 转成性能、硬件识别或正确性保证。
+
+| ID | 产品验收场景 | 用户结果与边界 |
+| --- | --- | --- |
+| `RDI-SC-043` | 正常 renderer runtime evidence | 使用正式 `movix PATH_TO_PROJECT` 打开含 Timeline 的工程，作为正式 C4 GUI/RHI File 证据检查该 normal run：file 至多出现当前 generation 的 `initialization`、`scenegraph`、首次 `after_synchronizing`、首次 `after_frame_end` 与最终 `release`；在 backend/device 可安全形成并准入时只出现实际 allowlist token 或三值 state，无法安全观察时静默隔离，不得猜测或补 raw。另以 `movix --debug PATH_TO_PROJECT` 建立独立 Debug run，验证该 run 的 File 与 Debug terminal 只投影同一已验证 technical metadata；两次 run 的 `run_id` 不同，普通 run 不存在 Debug terminal projection。View、Details、Copy 无新增 family 投影，Project/history/dirty/selection 不变。 |
+| `RDI-SC-044` | typed renderer failure | 在唯一 QQuickView/container renderer 发生已登记的 QML/RHI/scenegraph/frame/projection typed failure 时，Diagnostics 最多记录一次对应 `typed_failure` 和一次 `release`，不记录异常原文；renderer 仍遵循 Architecture 的 revoke/teardown/rebuild 语义，不切到 QGraphics/QQuickWidget fallback，不改变 Project/history/revision/dirty/selection。 |
+| `RDI-SC-045` | cancel、close、stale 与 late lifecycle | 在 cancel、关闭 tab/window、revoke 或 rebuild 后注入/观察旧 generation 的 scenegraph、afterSynchronizing、afterFrameEnd、failure 或 release 回调；旧回调不补写、不复活、不恢复 renderer 或 selection，当前 run 至多保留有效 generation 的一次 release，close 语义保持既有结果。 |
+| `RDI-SC-046` | degraded backend/device 与 observer failure | 分别检查实际 `software`/`null` backend、device `null`/`unavailable`、backend allowlist 无法安全解析，以及 observer 缺失、intake 拒绝、allowlist/device 无法安全观察或达到上限：能安全准入的 sentinel 只保留安全 token/state，不能安全观察的输入静默隔离，embedding 仍为 QQuickView/container，不建立 fallback。file sink `OSError` 只进入既有 logging degraded，应用继续；Debug terminal 生命线失效或 write 失败严格执行 A8 立即强退，不执行正常 Close/Exit，未保存内容可能丢失，且不映射为 renderer `typed_failure`；未预期 runtime/canonical pipeline 异常继续服从既有 Diagnostics/fatal owner。除 A8 terminal loss 外，以上隔离不改变业务或 renderer；terminal loss 也不得被表述为 close 语义不变，且任何路径均无 raw fallback。 |
+| `RDI-SC-047` | bounded privacy and profile isolation | 检查多 generation、重复 frame callback、上限、file、Debug、View、Details、Copy 和 Open Log Folder；最多遵守 `32/6/192` 上限，重复 frame 不产生记录，file/Debug 仅含已验证 technical metadata，其他三个 profile 不自动新增字段，敏感输入在所有出口均不可见。 |
+
+本节的 `DECIDED` 只表示 Product owner 已收口这些用户结果和验收目标。以本节形成时为准，main 的唯一 QQuickView/container 生产接线及旧 Timeline QGraphics 路线删除属于已核实的局部实现事实；当时 C4 总体仍为 `FRONTIER`，待专用 evidence 接线清理及最终复审。006D已完成该清理并登记当前 C4 `VERIFIED`，但不把 `RDI-REQ-080`–`090` 或 `RDI-SC-043`–`047` 写成新的 `Accepted` 或完整 Diagnostics Product。006A 撤销的旧性能档位和固定数值不构成当前 Diagnostics 依赖。
+
+#### 12.9.1 `DOC-QTQUICK-TIMELINE-C4-FINAL-CLOSEOUT-006D`（`VERIFIED`，2026-09-02）
+
+`C5`、完整 Timeline/Product、完整 Diagnostics、真实 media performance 与发布继续保持 `DEFERRED`。
+
+006D同步当前 owner 的 C4状态：唯一 production 路线是一个 `QQuickView` 加一个 `QWidget.createWindowContainer()`；旧 Timeline QGraphics 路线、`QQuickWidget`、fallback 和第二 renderer 均不存在。`005H` 正式 Windows GUI evidence保持`VERIFIED`；`006B`已删除 C4 专用 probe/campaign 接线、工具和测试，通用 `timeline_renderer_runtime_observation` 保留。
+
+`006C` 正式 Normal与Debug evidence保持`VERIFIED`：Normal run=`5ecb63214413409aa574ecd36682577e`，Debug run=`e2c7ae7e997e4e70bf442b61eb7254c6`。两次 run 均为`embedding=qquickview_window_container`、`backend=direct3d11`、`device_state=null`，生命周期为`initialization`、`scenegraph`、`after_synchronizing`、`after_frame_end`、`release`，无`typed_failure`。File/Debug技术元数据一致、`run_id`不同；`826dab3f...`不属于最终配对。
+
+`direct3d11`与`device_state=null`只是本次技术观察，不是硬件承诺、性能 SLA或正确性保证。R档、`OPEN-012-R`、固定阈值及30-run/三轮 campaign已撤销，不构成当前门。本`VERIFIED`仅表示 Qt Quick Timeline 单 renderer 原子切换、当前约定 GUI范围、006B清理和生产 RHI evidence闭合；不扩大为 C5、完整 Timeline/Product、完整 Diagnostics、真实 media performance或发布完成。`RDI-REQ-080–090`与`RDI-SC-043–047`仍是`DECIDED`设计目标，不等于本次完整 Diagnostics验收。
 
 ### 12.2 REVIEW-DESIGN-DEBUG-TECHNICAL-PROJECTION-TYPED-OBSERVATION-001F8（FDL-03）Accepted
 

@@ -404,6 +404,41 @@ def test_workspace_splitter_visual_hierarchy_and_hover_state() -> None:
     assert "video_clip" in qss
     assert "audio_clip" in qss
 
+    timeline_tools = block("QWidget#movix-timeline-tools")
+    assert "background: {{panel}};" in timeline_tools
+    timeline_buttons = block(
+        "QToolButton#timeline-zoom-out-button,\n"
+        "QToolButton#timeline-zoom-in-button,\n"
+        "QToolButton#timeline-fit-sequence-button,\n"
+        "QToolButton#timeline-fit-selection-button"
+    )
+    timeline_buttons_hover = block(
+        "QToolButton#timeline-zoom-out-button:hover,\n"
+        "QToolButton#timeline-zoom-in-button:hover,\n"
+        "QToolButton#timeline-fit-sequence-button:hover,\n"
+        "QToolButton#timeline-fit-selection-button:hover"
+    )
+    timeline_buttons_pressed = block(
+        "QToolButton#timeline-zoom-out-button:pressed,\n"
+        "QToolButton#timeline-zoom-in-button:pressed,\n"
+        "QToolButton#timeline-fit-sequence-button:pressed,\n"
+        "QToolButton#timeline-fit-selection-button:pressed"
+    )
+    timeline_buttons_disabled = block(
+        "QToolButton#timeline-zoom-out-button:disabled,\n"
+        "QToolButton#timeline-zoom-in-button:disabled,\n"
+        "QToolButton#timeline-fit-sequence-button:disabled,\n"
+        "QToolButton#timeline-fit-selection-button:disabled"
+    )
+    assert "border-radius: 2px;" in timeline_buttons
+    assert "min-width: 28px;" in timeline_buttons
+    assert "max-width: 28px;" in timeline_buttons
+    assert "min-height: 24px;" in timeline_buttons
+    assert "max-height: 24px;" in timeline_buttons
+    assert "background: {{hover_overlay}};" in timeline_buttons_hover
+    assert "background: {{pressed_overlay}};" in timeline_buttons_pressed
+    assert "color: {{text_disabled}};" in timeline_buttons_disabled
+
     export_back = block("QToolButton#movix-export-back-button")
     export_back_hover = block(
         "QToolButton#movix-export-back-button:hover"

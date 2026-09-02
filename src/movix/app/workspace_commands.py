@@ -155,6 +155,8 @@ class CommandId(str, Enum):
     VIEW_TIMELINE_ZOOM_IN = "view.timeline_zoom_in"
     VIEW_TIMELINE_ZOOM_OUT = "view.timeline_zoom_out"
     VIEW_TIMELINE_ZOOM_RESET = "view.timeline_zoom_reset"
+    VIEW_TIMELINE_FIT_SEQUENCE = "view.timeline_fit_sequence"
+    VIEW_TIMELINE_FIT_SELECTION = "view.timeline_fit_selection"
     VIEW_THEME_LIGHT = "view.theme_light"
     VIEW_THEME_DARK = "view.theme_dark"
     PLAYBACK_TOGGLE = "playback.toggle"
@@ -239,6 +241,7 @@ class CommandShellEffectKind(str, Enum):
     OPEN_OUTPUT = "open_output"
     CLOSE_APPLICATION = "close_application"
     SHOW_DIAGNOSTICS = "show_diagnostics"
+    APPLY_TIMELINE_VIEWPORT = "apply_timeline_viewport"
 
 
 class WorkspaceCommandPendingKind(str, Enum):
@@ -842,13 +845,31 @@ class CommandShellEffect:
         panel = self.kind is CommandShellEffectKind.SET_EXPORT_PANEL_VISIBLE
         if panel:
             _strict_bool(self.target_visible, "target_visible")
-            if self.origin.target is None or self.output_path is not None:
+            if (
+                self.origin.target is None
+                or self.output_path is not None
+            ):
                 raise ValueError("panel effect requires only an exact target visibility")
         elif self.kind is CommandShellEffectKind.OPEN_OUTPUT:
-            if self.origin.target is None or self.target_visible is not None:
+            if (
+                self.origin.target is None
+                or self.target_visible is not None
+            ):
                 raise ValueError("Open Output requires an exact target and path")
             _normalized_absolute_path(self.output_path, "output_path")
-        elif self.target_visible is not None or self.output_path is not None:
+        elif self.kind is CommandShellEffectKind.APPLY_TIMELINE_VIEWPORT:
+            if self.origin.target is None:
+                raise ValueError(
+                    "Timeline viewport effect requires an exact target"
+                )
+            if self.target_visible is not None or self.output_path is not None:
+                raise ValueError(
+                    "Timeline viewport effect cannot carry other target fields"
+                )
+        elif (
+            self.target_visible is not None
+            or self.output_path is not None
+        ):
             raise ValueError("global shell effect cannot carry target fields")
         if _EFFECT_KINDS.get(self.origin.command_id) is not self.kind:
             raise ValueError("effect kind does not match origin command")
@@ -1076,9 +1097,63 @@ _COMMAND_DEFINITIONS = (
     _definition(CommandId.EDIT_SPLIT, _F, FocusScope.TIMELINE, _LOCAL, _NONE, _NO_RESUME, "editing.split", (_T, _P), _PRODUCT, "timeline_split", "edit", "project_edit"),
     _definition(CommandId.EDIT_DELETE, _F, FocusScope.TIMELINE, _LOCAL, _NONE, _NO_RESUME, "editing.delete", (_T, _P), _PRODUCT, "timeline_delete", "edit", "project_edit"),
     _definition(CommandId.EDIT_APPLY_PROGRAM_SETTINGS, _C, None, _LOCAL, (ProgramSettings,), _NO_RESUME, "editing.replace_program_settings", (_T, _P), _PRODUCT, "program_settings_apply", "edit", "project_edit"),
-    _definition(CommandId.VIEW_TIMELINE_ZOOM_IN, _F, FocusScope.TIMELINE, _LOCAL, _NONE, _NO_RESUME, "shell.timeline_zoom", (_T,), _HIDDEN, "zoom", "view", "effect"),
-    _definition(CommandId.VIEW_TIMELINE_ZOOM_OUT, _F, FocusScope.TIMELINE, _LOCAL, _NONE, _NO_RESUME, "shell.timeline_zoom", (_T,), _HIDDEN, "zoom", "view", "effect"),
+    _definition(
+        CommandId.VIEW_TIMELINE_ZOOM_IN,
+        _F,
+        FocusScope.TIMELINE,
+        _LOCAL,
+        _NONE,
+        _NO_RESUME,
+        "shell.timeline_viewport",
+        (_T,),
+        _PRODUCT,
+        "viewport",
+        "view",
+        "effect",
+    ),
+    _definition(
+        CommandId.VIEW_TIMELINE_ZOOM_OUT,
+        _F,
+        FocusScope.TIMELINE,
+        _LOCAL,
+        _NONE,
+        _NO_RESUME,
+        "shell.timeline_viewport",
+        (_T,),
+        _PRODUCT,
+        "viewport",
+        "view",
+        "effect",
+    ),
     _definition(CommandId.VIEW_TIMELINE_ZOOM_RESET, _F, FocusScope.TIMELINE, _LOCAL, _NONE, _NO_RESUME, "shell.timeline_zoom", (_T,), _HIDDEN, "zoom", "view", "effect"),
+    _definition(
+        CommandId.VIEW_TIMELINE_FIT_SEQUENCE,
+        _F,
+        FocusScope.TIMELINE,
+        _LOCAL,
+        _NONE,
+        _NO_RESUME,
+        "shell.timeline_viewport",
+        (_T,),
+        _PRODUCT,
+        "viewport",
+        "view",
+        "effect",
+    ),
+    _definition(
+        CommandId.VIEW_TIMELINE_FIT_SELECTION,
+        _F,
+        FocusScope.TIMELINE,
+        _LOCAL,
+        _NONE,
+        _NO_RESUME,
+        "shell.timeline_viewport",
+        (_T,),
+        _PRODUCT,
+        "viewport",
+        "view",
+        "effect",
+    ),
     _definition(CommandId.VIEW_THEME_LIGHT, _G, None, _FORBIDDEN, _NONE, _NO_RESUME, "shell.theme_light", (), _PRODUCT, "theme_light", "theme_about", "effect"),
     _definition(CommandId.VIEW_THEME_DARK, _G, None, _FORBIDDEN, _NONE, _NO_RESUME, "shell.theme_dark", (), _PRODUCT, "theme_dark", "theme_about", "effect"),
     _definition(CommandId.PLAYBACK_TOGGLE, _F, FocusScope.PREVIEW, _LOCAL, _NONE, _NO_RESUME, "preview.toggle", (_T,), _PRODUCT, "preview_toggle", "view", "preview"),
@@ -1100,7 +1175,7 @@ _COMMAND_REGISTRY = MappingProxyType(
 )
 if (
     tuple(_COMMAND_REGISTRY) != tuple(CommandId)
-    or len(_COMMAND_REGISTRY) != 29
+    or len(_COMMAND_REGISTRY) != 31
     or any(key is not value.command_id for key, value in _COMMAND_REGISTRY.items())
 ):
     raise RuntimeError("Workspace command registry is incomplete or unordered")
@@ -1783,6 +1858,10 @@ class _WorkspaceCommandProjectionOwner:
                 str,
             ):
                 reason = CommandReasonCode.NO_SELECTION
+            elif command_id is CommandId.VIEW_TIMELINE_FIT_SELECTION and (
+                selection is None or not selection.selected_clip_ids
+            ):
+                reason = CommandReasonCode.NO_SELECTION
             elif command_id in {
                 CommandId.PLAYBACK_TOGGLE,
                 CommandId.PLAYBACK_BEGIN,
@@ -2372,6 +2451,45 @@ class WorkspaceCommandRouter:
         self, observation: ExportCommandObservation | None
     ) -> None:
         self._projection.publish_export(observation)
+
+    def _accept_timeline_viewport_proposal(
+        self,
+        proposal: object,
+        *,
+        require_focus: bool = True,
+    ) -> WorkspaceCommandTarget | None:
+        """Accept a private viewport proposal without creating a shell effect."""
+
+        if not isinstance(require_focus, bool):
+            raise TypeError("require_focus must be a bool")
+        _validate_timeline_viewport_proposal(proposal)
+        workspace_snapshot = self.snapshot()
+        target = workspace_snapshot.current_target
+        if target is None or not _viewport_proposal_matches_target(proposal, target):
+            return None
+        projection = self._projection.tab_projection(target)
+        if projection is None:
+            return None
+        state = self._workspace.observe()
+        tab = next((item for item in state.tabs if item.tab_id == target.tab_id), None)
+        if (
+            state.status is not WorkspaceStatus.ACTIVE
+            or state.current_tab_id != target.tab_id
+            or tab is None
+            or tab.status is not ProjectTabStatus.READY
+            or projection.session.state.status is not ProjectSessionStatus.READY
+        ):
+            return None
+        interaction = projection.interaction
+        if (
+            interaction.modal_active
+            or interaction.ime_composing
+            or interaction.timeline_drag_active
+            or interaction.focus_scope is FocusScope.TEXT_INPUT
+            or (require_focus and interaction.focus_scope is not FocusScope.TIMELINE)
+        ):
+            return None
+        return target
 
     def dispatch(self, invocation: WorkspaceCommandInvocation) -> WorkspaceCommandResult:
         if not isinstance(invocation, WorkspaceCommandInvocation):
@@ -3345,6 +3463,12 @@ _TARGET_DIALOG_KINDS = {
     CommandId.DOCUMENT_SAVE_AS: CommandDialogKind.SAVE_AS_TARGET,
     CommandId.EXPORT_START: CommandDialogKind.EXPORT_TARGET,
 }
+_TIMELINE_VIEWPORT_COMMANDS = {
+    CommandId.VIEW_TIMELINE_ZOOM_IN,
+    CommandId.VIEW_TIMELINE_ZOOM_OUT,
+    CommandId.VIEW_TIMELINE_FIT_SEQUENCE,
+    CommandId.VIEW_TIMELINE_FIT_SELECTION,
+}
 _DIRECT_LIFECYCLE = {
     CommandId.DOCUMENT_CLOSE,
     CommandId.DOCUMENT_SAVE,
@@ -3357,6 +3481,7 @@ _EFFECT_COMMANDS = {
     CommandId.EXPORT_OPEN_OUTPUT,
     CommandId.HELP_ABOUT,
     CommandId.APPLICATION_SHOW_DIAGNOSTICS,
+    *_TIMELINE_VIEWPORT_COMMANDS,
 }
 _EFFECT_KINDS = {
     CommandId.VIEW_THEME_LIGHT: CommandShellEffectKind.ACTIVATE_LIGHT_THEME,
@@ -3366,6 +3491,18 @@ _EFFECT_KINDS = {
     CommandId.HELP_ABOUT: CommandShellEffectKind.SHOW_ABOUT,
     CommandId.APPLICATION_EXIT: CommandShellEffectKind.CLOSE_APPLICATION,
     CommandId.APPLICATION_SHOW_DIAGNOSTICS: CommandShellEffectKind.SHOW_DIAGNOSTICS,
+    CommandId.VIEW_TIMELINE_ZOOM_IN: (
+        CommandShellEffectKind.APPLY_TIMELINE_VIEWPORT
+    ),
+    CommandId.VIEW_TIMELINE_ZOOM_OUT: (
+        CommandShellEffectKind.APPLY_TIMELINE_VIEWPORT
+    ),
+    CommandId.VIEW_TIMELINE_FIT_SEQUENCE: (
+        CommandShellEffectKind.APPLY_TIMELINE_VIEWPORT
+    ),
+    CommandId.VIEW_TIMELINE_FIT_SELECTION: (
+        CommandShellEffectKind.APPLY_TIMELINE_VIEWPORT
+    ),
 }
 _ORIGIN_PURPOSES = {
     CommandId.DOCUMENT_NEW: "document.new.target",
@@ -3716,6 +3853,49 @@ def _same_target_identity(
         and first.session_id == second.session_id
         and first.runtime_id == second.runtime_id
         and first.runtime_generation == second.runtime_generation
+    )
+
+
+def _validate_timeline_viewport_proposal(proposal: object) -> None:
+    if proposal is None:
+        raise TypeError("Timeline viewport proposal must not be None")
+    try:
+        payload = proposal.payload
+        tab_id = proposal.tab_id
+        session_id = proposal.session_id
+        runtime_id = proposal.runtime_id
+        runtime_generation = proposal.runtime_generation
+        base_viewport_revision = proposal.base_viewport_revision
+        renderer_epoch = proposal.renderer_epoch
+        render_generation = proposal.render_generation
+    except AttributeError as error:
+        raise TypeError("Timeline viewport proposal is incomplete") from error
+    if payload is None:
+        raise TypeError("Timeline viewport proposal must carry a payload")
+    for value, name in (
+        (tab_id, "tab_id"),
+        (session_id, "session_id"),
+        (runtime_id, "runtime_id"),
+    ):
+        _identity(value, f"viewport proposal {name}")
+    for value, name in (
+        (runtime_generation, "runtime_generation"),
+        (base_viewport_revision, "base_viewport_revision"),
+        (renderer_epoch, "renderer_epoch"),
+        (render_generation, "render_generation"),
+    ):
+        _revision(value, f"viewport proposal {name}")
+
+
+def _viewport_proposal_matches_target(
+    proposal: object,
+    target: WorkspaceCommandTarget,
+) -> bool:
+    return (
+        proposal.tab_id == target.tab_id
+        and proposal.session_id == target.session_id
+        and proposal.runtime_id == target.runtime_id
+        and proposal.runtime_generation == target.runtime_generation
     )
 
 

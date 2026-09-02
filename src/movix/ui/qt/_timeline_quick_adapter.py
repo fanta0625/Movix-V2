@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, fields
 from enum import Enum
 from fractions import Fraction
@@ -9,11 +10,25 @@ from pathlib import Path
 from typing import Final
 
 try:
-    from PySide6.QtCore import QEvent, QPoint, QPointF, QTimer, QUrl, Qt, Signal
+    from PySide6.QtCore import (
+        QEvent,
+        QPoint,
+        QPointF,
+        QTimer,
+        QUrl,
+        Qt,
+        Signal,
+        Slot as _Slot,
+    )
     from PySide6.QtGui import QCloseEvent
     from PySide6.QtQml import QQmlComponent
     from PySide6.QtQuick import QQuickView
-    from PySide6.QtWidgets import QApplication, QVBoxLayout, QWidget
+    from PySide6.QtWidgets import (
+        QApplication,
+        QAbstractSlider,
+        QScrollBar,
+        QWidget,
+    )
 except ModuleNotFoundError as error:
     if error.name == "PySide6":
         raise ModuleNotFoundError(
@@ -34,6 +49,7 @@ from movix.ui.viewmodel._timeline_render_projection import (
     _TimelineRenderEnvelope,
     _TimelineRenderPlayhead,
     _TimelineRenderRuler,
+    _TimelineRenderSnapshot,
     _TimelineRenderTick,
     _TimelineRenderTrack,
     _TimelineRenderProjectionOwner,
@@ -44,8 +60,6 @@ from movix.ui.viewmodel._timeline_render_projection import (
     _TimelineViewportProposal,
     _TimelineViewportVisual,
 )
-
-
 _QML_PATH: Final[Path] = (
     Path(__file__).resolve().parent
     / "resources"
@@ -72,6 +86,43 @@ _RENDERER_FAILURE_CODES: Final[frozenset[str]] = frozenset(
         "projection_apply",
     }
 )
+_TIMELINE_RENDERER_BACKEND_TOKENS: Final[dict[str, str]] = {
+    "OpenGL": "opengl",
+    "OpenGLRhi": "opengl",
+    "OpenVG": "openvg",
+    "Direct3D11": "direct3d11",
+    "Direct3D11Rhi": "direct3d11",
+    "Direct3D12": "direct3d12",
+    "Vulkan": "vulkan",
+    "VulkanRhi": "vulkan",
+    "Metal": "metal",
+    "MetalRhi": "metal",
+    "Software": "software",
+    "Null": "null",
+    "NullRhi": "null",
+}
+_TIMELINE_RENDERER_DEVICE_STATES: Final[frozenset[str]] = frozenset(
+    {"present", "null", "unavailable"}
+)
+_TIMELINE_RENDERER_LIFECYCLES: Final[frozenset[str]] = frozenset(
+    {
+        "initialization",
+        "scenegraph",
+        "after_synchronizing",
+        "after_frame_end",
+        "typed_failure",
+        "release",
+    }
+)
+_TIMELINE_RENDERER_LIFECYCLE_ORDER: Final[dict[str, int]] = {
+    "initialization": 0,
+    "scenegraph": 1,
+    "after_synchronizing": 2,
+    "after_frame_end": 3,
+    "typed_failure": 4,
+    "release": 5,
+}
+_MAX_TIMELINE_RENDERER_GENERATIONS: Final[int] = 32
 _RENDERER_CAPABILITIES: Final[frozenset[str]] = frozenset(
     {
         "unknown",
@@ -85,9 +136,12 @@ _EDGE_LANE_WIDTH: Final[Fraction] = Fraction(14, 1)
 _EDGE_GRIP_WIDTH: Final[Fraction] = Fraction(4, 1)
 _EDGE_GRIP_HEIGHT: Final[Fraction] = Fraction(30, 1)
 _HIT_TIE_EPSILON: Final[Fraction] = Fraction(1, 10_000_000)
-_MIN_HORIZONTAL_SCALE: Final[Fraction] = Fraction(1, 10)
-_MAX_HORIZONTAL_SCALE: Final[Fraction] = Fraction(10, 1)
+_MIN_HORIZONTAL_SCALE: Final[Fraction] = Fraction(1, 2)
+_MAX_HORIZONTAL_SCALE: Final[Fraction] = Fraction(16, 1)
+_FIT_PADDING: Final[Fraction] = Fraction(32, 1)
+_NAVIGATION_TAIL_MINIMUM: Final[Fraction] = Fraction(10, 1)
 _WHEEL_SCROLL_STEP: Final[Fraction] = Fraction(40, 1)
+_SCROLLBAR_MAXIMUM: Final[int] = 1_000_000
 
 
 class _PointerMode(str, Enum):
@@ -137,6 +191,29 @@ class _ActiveTrimBounds:
     end_max: Time | None
 
 
+@dataclass(frozen=True, slots=True)
+class _TimelineScrollBarLayout:
+    """Resolved adapter geometry for one accepted Timeline envelope."""
+
+    inner_width: int
+    inner_height: int
+    horizontal_visible: bool
+    vertical_visible: bool
+    horizontal_extent: int
+    vertical_extent: int
+    navigation_end_scene_x: Fraction
+    horizontal_max_offset: Fraction
+    vertical_max_offset: Fraction
+
+    @property
+    def inner_size(self) -> tuple[int, int]:
+        return self.inner_width, self.inner_height
+
+    @property
+    def visible_bar_set(self) -> tuple[bool, bool]:
+        return self.horizontal_visible, self.vertical_visible
+
+
 class _TimelineQuickAdapter(QWidget):
     """Consume one accepted Timeline envelope with one Qt Quick leaf."""
 
@@ -151,11 +228,16 @@ class _TimelineQuickAdapter(QWidget):
     selection_changed = Signal(object)
     drag_active_changed = Signal(bool)
     viewport_proposal = Signal(object)
+    viewport_feedback = Signal(str)
+    _renderer_observation_bridge = Signal(int, str, str, str, str)
+    _renderer_teardown_bridge = Signal(int)
 
     def __init__(
         self,
         render_owner: _TimelineRenderProjectionOwner,
         parent: QWidget | None = None,
+        *,
+        diagnostics_observer: object | None = None,
     ) -> None:
         if not isinstance(render_owner, _TimelineRenderProjectionOwner):
             raise TypeError(
@@ -163,11 +245,25 @@ class _TimelineQuickAdapter(QWidget):
             )
         super().__init__(parent)
         self._render_owner = render_owner
+        self._diagnostics_observer = diagnostics_observer
         self._accepted_render_envelope: _TimelineRenderEnvelope | None = None
 
         self._quick_view: QQuickView | None = None
         self._qml_component: QQmlComponent | None = None
         self._container: QWidget | None = None
+        self._horizontal_scrollbar = QScrollBar(
+            Qt.Orientation.Horizontal,
+            self,
+        )
+        self._vertical_scrollbar = QScrollBar(
+            Qt.Orientation.Vertical,
+            self,
+        )
+        self._scrollbar_layout: _TimelineScrollBarLayout | None = None
+        self._scrollbar_syncing = False
+        self._last_accepted_scrollbar_values = (0, 0)
+        self._scrollbar_pointer_axis: str | None = None
+        self._scrollbar_tail_extension_consumed = False
         self._renderer_state = "loading"
         self._renderer_failure_code: str | None = None
         self._renderer_capability = "unknown"
@@ -176,7 +272,10 @@ class _TimelineQuickAdapter(QWidget):
         self._acceptance_active = True
         self._closed = False
         self._frame_serial = 0
-        self._pending_frame_token: tuple[int, int, int] | None = None
+        self._frame_request_serial = 0
+        self._frame_request_token: tuple[int, int, int] | None = None
+        self._frame_sync_request_token: tuple[int, int, int] | None = None
+        self._pending_frame_token: tuple[int, int, int, int] | None = None
         self._needs_owner_envelope = False
         self._pointer_state: _PointerState | None = None
         self._selected_clip_id: str | None = None
@@ -195,16 +294,35 @@ class _TimelineQuickAdapter(QWidget):
         self._active_move_bounds: _ActiveMoveBounds | None = None
         self._active_trim_bounds: _ActiveTrimBounds | None = None
         self._rejection_visual: dict[str, str] | None = None
-        self._workspace_content_framed = False
         self._resume_viewport_sync_pending = False
+        self._initial_framing_pending = True
+        self._last_pointer_window_x: Fraction | None = None
+        self._navigation_tail_high_water: Fraction | None = None
+        self._pending_navigation_tail_high_water: tuple[
+            _TimelineViewportPayload, Fraction
+        ] | None = None
+        self._last_viewport_feedback: str | None = None
+        self._viewport_proposal_requires_focus = True
+        self._viewport_schedule_pending = False
+        self._viewport_schedule_key: tuple[object, ...] | None = None
+        self._timeline_observation_gates: dict[int, set[str]] = {}
+        self._timeline_observation_last_stage: dict[int, int] = {}
+        self._timeline_observation_pending: set[tuple[int, str]] = set()
+        self._timeline_observation_generations: set[int] = set()
+        self._timeline_renderer_token_cache: dict[int, tuple[str, str]] = {}
+
+        self._renderer_observation_bridge.connect(
+            self._deliver_renderer_observation
+        )
+        self._renderer_teardown_bridge.connect(
+            self._schedule_failed_renderer_teardown
+        )
 
         from .semantic_theme import _default_theme_tokens
 
         self._semantic_theme_tokens = _default_theme_tokens()
 
-        self._layout = QVBoxLayout(self)
-        self._layout.setContentsMargins(0, 0, 0, 0)
-        self._layout.setSpacing(0)
+        self._configure_scrollbars()
         self._build_renderer()
 
     @property
@@ -214,6 +332,14 @@ class _TimelineQuickAdapter(QWidget):
     @property
     def has_active_drag(self) -> bool:
         return self._pointer_state is not None
+
+    @property
+    def navigation_tail_high_water(self) -> Fraction | None:
+        return self._navigation_tail_high_water
+
+    @property
+    def last_viewport_feedback(self) -> str | None:
+        return self._last_viewport_feedback
 
     @property
     def last_move_intent(self) -> MoveClipIntent | None:
@@ -278,6 +404,7 @@ class _TimelineQuickAdapter(QWidget):
             return False
 
         position = _as_qpointf(window_pos)
+        self._last_pointer_window_x = _fraction_from_float(position.x())
         self._focus_input()
         hit = self._hit_test_at(position, envelope)
         self._hover_hit = hit
@@ -336,6 +463,7 @@ class _TimelineQuickAdapter(QWidget):
         if envelope is None:
             return False
         position = _as_qpointf(window_pos)
+        self._last_pointer_window_x = _fraction_from_float(position.x())
         state = self._pointer_state
         if state is None:
             self.update_hover(position)
@@ -450,6 +578,12 @@ class _TimelineQuickAdapter(QWidget):
         self._rejection_visual = None
         self._publish_rejection_visual()
 
+    def _set_viewport_feedback(self, message: str) -> None:
+        if not isinstance(message, str) or not message:
+            raise ValueError("viewport feedback must be a non-empty string")
+        self._last_viewport_feedback = message
+        self.viewport_feedback.emit(message)
+
     def _set_active_move_bounds(
         self,
         *,
@@ -509,6 +643,7 @@ class _TimelineQuickAdapter(QWidget):
     def update_hover(self, window_pos: QPointF) -> Qt.CursorShape:
         """Update opaque pointer feedback without changing owner state."""
 
+        self._last_pointer_window_x = _fraction_from_float(window_pos.x())
         if self._pointer_state is not None:
             cursor = (
                 Qt.CursorShape.SizeAllCursor
@@ -678,7 +813,9 @@ class _TimelineQuickAdapter(QWidget):
         visual = envelope.viewport_visual
         scale = visual.scale_x
         return (
-            card.geometry.x * scale - visual.pixel_scroll_x,
+            visual.framing_inset_x
+            + card.geometry.x * scale
+            - visual.pixel_scroll_x,
             card.geometry.y - visual.pixel_scroll_y,
             card.geometry.width * scale,
             card.geometry.height,
@@ -997,6 +1134,9 @@ class _TimelineQuickAdapter(QWidget):
         self._active_trim_bounds = None
         self._left_press_handled = False
         self._hover_hit = None
+        self._last_pointer_window_x = None
+        self._last_viewport_feedback = None
+        self._viewport_proposal_requires_focus = True
         self._clear_shared_seam_state()
         self._set_pointer_visual()
         self._release_pointer_capture()
@@ -1173,15 +1313,579 @@ class _TimelineQuickAdapter(QWidget):
             position.y() + global_position.y() - container_position.y(),
         )
 
-    def _viewport_size(self) -> tuple[int, int]:
-        quick_view = self._quick_view
+    def _configure_scrollbars(self) -> None:
+        for axis, bar, object_name in (
+            (
+                "horizontal",
+                self._horizontal_scrollbar,
+                "timelineHorizontalScrollBar",
+            ),
+            (
+                "vertical",
+                self._vertical_scrollbar,
+                "timelineVerticalScrollBar",
+            ),
+        ):
+            bar.setObjectName(object_name)
+            bar.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+            bar.setTracking(True)
+            bar.installEventFilter(self)
+            bar.valueChanged.connect(
+                lambda value, name=axis: self._on_scrollbar_value_changed(
+                    name,
+                    value,
+                )
+            )
+            bar.actionTriggered.connect(
+                lambda action, name=axis: self._on_scrollbar_action_triggered(
+                    name,
+                    action,
+                )
+            )
+            bar.hide()
+            bar.setEnabled(False)
+
+    def _scrollbar_gutter(self) -> tuple[int, int]:
+        try:
+            self._horizontal_scrollbar.ensurePolished()
+            self._vertical_scrollbar.ensurePolished()
+            horizontal_size = self._horizontal_scrollbar.sizeHint()
+            vertical_size = self._vertical_scrollbar.sizeHint()
+            return (
+                max(1, int(horizontal_size.height())),
+                max(1, int(vertical_size.width())),
+            )
+        except RuntimeError:
+            return 1, 1
+
+    def _calculate_scrollbar_layout(
+        self,
+        envelope: _TimelineRenderEnvelope,
+        *,
+        horizontal_scale: Fraction | None = None,
+        navigation_end_scene_x: Fraction | None = None,
+        framing_inset_x: Fraction | None = None,
+    ) -> _TimelineScrollBarLayout:
+        projection = self._render_owner.projection
+        if projection is None:
+            raise RuntimeError("Timeline projection is unavailable")
+        scale = (
+            envelope.viewport.horizontal_scale
+            if horizontal_scale is None
+            else Fraction(horizontal_scale)
+        )
+        if scale <= 0:
+            raise ValueError("Timeline scrollbar scale must be positive")
+        navigation_end = (
+            self._current_navigation_end_scene_x()
+            if navigation_end_scene_x is None
+            else Fraction(navigation_end_scene_x)
+        )
+        navigation_end = max(Fraction(0), navigation_end)
+        inset = (
+            self._viewport_framing_inset(envelope)
+            if framing_inset_x is None
+            else Fraction(framing_inset_x)
+        )
+        if inset < 0:
+            raise ValueError("Timeline scrollbar framing inset is negative")
+        horizontal_extent, vertical_extent = self._scrollbar_gutter()
+        outer_width, outer_height = self._outer_size()
+        horizontal_visible = False
+        vertical_visible = False
+        for _ in range(4):
+            inner_width = max(
+                0,
+                outer_width
+                - (vertical_extent if vertical_visible else 0),
+            )
+            inner_height = max(
+                0,
+                outer_height
+                - (horizontal_extent if horizontal_visible else 0),
+            )
+            horizontal_overflow = (
+                inner_width <= 0
+                or inner_width - 2 * inset <= 0
+                or navigation_end * scale + 2 * inset > inner_width
+            )
+            vertical_overflow = (
+                inner_height <= 0
+                or projection.snapshot.content_height > inner_height
+            )
+            next_visible = horizontal_overflow, vertical_overflow
+            if next_visible == (horizontal_visible, vertical_visible):
+                break
+            horizontal_visible, vertical_visible = next_visible
+
+        inner_width = max(
+            0,
+            outer_width - (vertical_extent if vertical_visible else 0),
+        )
+        inner_height = max(
+            0,
+            outer_height - (horizontal_extent if horizontal_visible else 0),
+        )
+        visible_width = max(Fraction(0), Fraction(inner_width) - 2 * inset)
+        visible_scene_width = visible_width / scale
+        horizontal_max_offset = max(
+            Fraction(0),
+            navigation_end - visible_scene_width,
+        )
+        vertical_max_offset = max(
+            Fraction(0),
+            Fraction(projection.snapshot.content_height) - inner_height,
+        )
+        return _TimelineScrollBarLayout(
+            inner_width=inner_width,
+            inner_height=inner_height,
+            horizontal_visible=horizontal_visible,
+            vertical_visible=vertical_visible,
+            horizontal_extent=horizontal_extent,
+            vertical_extent=vertical_extent,
+            navigation_end_scene_x=navigation_end,
+            horizontal_max_offset=horizontal_max_offset,
+            vertical_max_offset=vertical_max_offset,
+        )
+
+    def _scrollbar_layout_key(
+        self,
+        envelope: _TimelineRenderEnvelope,
+        layout: _TimelineScrollBarLayout,
+    ) -> tuple[object, ...]:
+        return (
+            self._acceptance_generation,
+            envelope.renderer_epoch,
+            envelope.render_generation,
+            envelope.viewport_revision,
+            layout.inner_width,
+            layout.inner_height,
+            layout.horizontal_visible,
+            layout.vertical_visible,
+        )
+
+    def _sync_scrollbars(
+        self,
+        envelope: _TimelineRenderEnvelope,
+        *,
+        schedule_proposal: bool = True,
+    ) -> _TimelineScrollBarLayout:
+        layout = self._calculate_scrollbar_layout(envelope)
+        self._scrollbar_layout = layout
+        self._apply_scrollbar_layout(
+            envelope,
+            layout,
+            framing_inset_x=self._viewport_framing_inset(envelope),
+        )
+        needs_proposal = self._scrollbar_layout_needs_proposal(
+            envelope,
+            layout,
+        )
+        if schedule_proposal and needs_proposal:
+            self._schedule_viewport_proposal()
+        elif not needs_proposal and self._viewport_schedule_pending:
+            self._viewport_schedule_serial += 1
+            self._viewport_schedule_pending = False
+            self._viewport_schedule_key = None
+        return layout
+
+    def _scrollbar_layout_needs_proposal(
+        self,
+        envelope: _TimelineRenderEnvelope,
+        layout: _TimelineScrollBarLayout,
+    ) -> bool:
+        expected_size = tuple(Fraction(value) for value in layout.inner_size)
+        clamped_offset = (
+            min(
+                max(Fraction(0), envelope.viewport.offset_x),
+                layout.horizontal_max_offset,
+            ),
+            min(
+                max(Fraction(0), envelope.viewport.offset_y),
+                layout.vertical_max_offset,
+            ),
+        )
+        return (
+            envelope.viewport.framing_inset_x
+            != self._viewport_framing_inset(envelope)
+            or envelope.viewport.logical_viewport_size != expected_size
+            or envelope.viewport.offset != clamped_offset
+        )
+
+    def _apply_scrollbar_layout(
+        self,
+        envelope: _TimelineRenderEnvelope,
+        layout: _TimelineScrollBarLayout,
+        *,
+        framing_inset_x: Fraction | None = None,
+    ) -> None:
         container = self._container
-        width = 0 if quick_view is None else quick_view.width()
-        height = 0 if quick_view is None else quick_view.height()
-        if (width <= 0 or height <= 0) and container is not None:
+        if container is not None:
+            try:
+                container.setGeometry(
+                    0,
+                    0,
+                    layout.inner_width,
+                    layout.inner_height,
+                )
+                container.show()
+            except RuntimeError:
+                pass
+
+        horizontal = self._horizontal_scrollbar
+        vertical = self._vertical_scrollbar
+        horizontal_value = _scrollbar_value_for_offset(
+            envelope.viewport.offset_x,
+            layout.horizontal_max_offset,
+        )
+        vertical_value = _scrollbar_value_for_offset(
+            envelope.viewport.offset_y,
+            layout.vertical_max_offset,
+        )
+        self._scrollbar_syncing = True
+        try:
+            horizontal.setGeometry(
+                0,
+                layout.inner_height,
+                layout.inner_width,
+                layout.horizontal_extent if layout.horizontal_visible else 0,
+            )
+            vertical.setGeometry(
+                layout.inner_width,
+                0,
+                layout.vertical_extent if layout.vertical_visible else 0,
+                layout.inner_height,
+            )
+            self._configure_scrollbar(
+                horizontal,
+                visible=layout.horizontal_visible,
+                value=horizontal_value,
+                maximum_offset=layout.horizontal_max_offset,
+                page_extent=self._horizontal_page_extent(
+                    envelope,
+                    layout,
+                    framing_inset_x=framing_inset_x,
+                ),
+            )
+            self._configure_scrollbar(
+                vertical,
+                visible=layout.vertical_visible,
+                value=vertical_value,
+                maximum_offset=layout.vertical_max_offset,
+                page_extent=Fraction(layout.inner_height),
+            )
+        finally:
+            self._scrollbar_syncing = False
+        self._last_accepted_scrollbar_values = (
+            horizontal.value(),
+            vertical.value(),
+        )
+
+    def _horizontal_page_extent(
+        self,
+        envelope: _TimelineRenderEnvelope,
+        layout: _TimelineScrollBarLayout,
+        *,
+        framing_inset_x: Fraction | None = None,
+    ) -> Fraction:
+        inset = (
+            self._viewport_framing_inset(envelope)
+            if framing_inset_x is None
+            else Fraction(framing_inset_x)
+        )
+        visible_width = max(
+            Fraction(0),
+            Fraction(layout.inner_width)
+            - 2 * inset,
+        )
+        return visible_width / envelope.viewport.horizontal_scale
+
+    def _configure_scrollbar(
+        self,
+        bar: QScrollBar,
+        *,
+        visible: bool,
+        value: int,
+        maximum_offset: Fraction,
+        page_extent: Fraction,
+    ) -> None:
+        if visible:
+            bar.setRange(0, _SCROLLBAR_MAXIMUM)
+            bar.setPageStep(
+                max(
+                    1,
+                    _scrollbar_value_for_offset(page_extent, maximum_offset),
+                )
+            )
+            bar.setSingleStep(
+                max(
+                    1,
+                    _scrollbar_value_for_offset(
+                        min(maximum_offset, Fraction(_WHEEL_SCROLL_STEP)),
+                        maximum_offset,
+                    ),
+                )
+            )
+            bar.setValue(value)
+            bar.setEnabled(True)
+            bar.show()
+            return
+        bar.setRange(0, 0)
+        bar.setPageStep(0)
+        bar.setSingleStep(1)
+        bar.setValue(0)
+        bar.setEnabled(False)
+        bar.hide()
+
+    def _on_scrollbar_value_changed(self, axis: str, value: int) -> None:
+        if self._scrollbar_syncing:
+            return
+        envelope = self._input_envelope()
+        layout = self._scrollbar_layout
+        if envelope is None or layout is None:
+            self._restore_scrollbar_values()
+            return
+        if axis == "horizontal":
+            maximum_offset = layout.horizontal_max_offset
+            next_x = _offset_for_scrollbar_value(value, maximum_offset)
+            next_offset = next_x, envelope.viewport.offset_y
+        elif axis == "vertical":
+            maximum_offset = layout.vertical_max_offset
+            next_y = _offset_for_scrollbar_value(value, maximum_offset)
+            next_offset = envelope.viewport.offset_x, next_y
+        else:
+            raise ValueError("unsupported Timeline scrollbar axis")
+        if next_offset == envelope.viewport.offset:
+            return
+        framing_inset = self._viewport_framing_inset(envelope)
+        payload = self._viewport_payload_from_qt(
+            offset=next_offset,
+            logical_viewport_size=(
+                Fraction(layout.inner_width),
+                Fraction(layout.inner_height),
+            ),
+            framing_inset_x=framing_inset,
+            navigation_end_scene_x=layout.navigation_end_scene_x,
+        )
+        if payload is None:
+            self._restore_scrollbar_values()
+            return
+        self._focus_input()
+        previous = self._accepted_render_envelope
+        self._emit_viewport_proposal(payload, requires_focus=False)
+        accepted = self._accepted_render_envelope
+        if (
+            accepted is None
+            or accepted is previous
+            or accepted.viewport != payload
+        ):
+            self._restore_scrollbar_values()
+
+    def _on_scrollbar_action_triggered(
+        self,
+        axis: str,
+        action: object,
+    ) -> None:
+        if axis != "horizontal" or self._scrollbar_pointer_axis != axis:
+            return
+        single_step_forward = (
+            QAbstractSlider.SliderAction.SliderSingleStepAdd
+        )
+        action_value = getattr(action, "value", action)
+        single_step_forward_value = getattr(
+            single_step_forward,
+            "value",
+            single_step_forward,
+        )
+        is_single_step_forward = (
+            action_value == single_step_forward_value
+        )
+        if (
+            not is_single_step_forward
+            or self._scrollbar_tail_extension_consumed
+        ):
+            return
+
+        envelope = self._input_envelope()
+        layout = self._scrollbar_layout
+        if envelope is None or layout is None or not layout.horizontal_visible:
+            self._restore_scrollbar_values()
+            self._clear_scrollbar_pointer_press()
+            return
+        horizontal = self._horizontal_scrollbar
+        if (
+            horizontal.value() != horizontal.maximum()
+            or envelope.viewport.offset_x != layout.horizontal_max_offset
+        ):
+            return
+
+        single_step_offset = _offset_for_scrollbar_value(
+            horizontal.singleStep(),
+            layout.horizontal_max_offset,
+        )
+        if single_step_offset <= 0:
+            self._restore_scrollbar_values()
+            self._clear_scrollbar_pointer_press()
+            return
+
+        self._scrollbar_tail_extension_consumed = True
+        previous = self._accepted_render_envelope
+        previous_high_water = self._navigation_tail_high_water
+        previous_pending_tail = self._pending_navigation_tail_high_water
+        previous_feedback = self._last_viewport_feedback
+        self._propose_scroll(
+            single_step_offset * envelope.viewport.horizontal_scale,
+            Fraction(0),
+        )
+        accepted = self._accepted_render_envelope
+        current_high_water = self._navigation_tail_high_water
+        high_water_extended = (
+            (
+                previous_high_water is None
+                and current_high_water is not None
+            )
+            or (
+                previous_high_water is not None
+                and current_high_water is not None
+                and current_high_water > previous_high_water
+            )
+        )
+        accepted_tail = (
+            previous is not None
+            and accepted is not None
+            and accepted is not previous
+            and accepted.viewport.offset_x > previous.viewport.offset_x
+            and high_water_extended
+        )
+        if accepted_tail:
+            return
+
+        self._navigation_tail_high_water = previous_high_water
+        self._last_viewport_feedback = previous_feedback
+        if self._pending_navigation_tail_high_water is not (
+            previous_pending_tail
+        ):
+            self._pending_navigation_tail_high_water = previous_pending_tail
+        if (
+            not self._acceptance_active
+            or self._accepted_render_envelope is None
+        ):
+            self._reset_scrollbars()
+            return
+        self._restore_scrollbar_values()
+        self._clear_scrollbar_pointer_press()
+
+    def _clear_scrollbar_pointer_press(self) -> None:
+        self._scrollbar_pointer_axis = None
+        self._scrollbar_tail_extension_consumed = False
+
+    def _restore_scrollbar_values(self) -> None:
+        horizontal_value, vertical_value = (
+            self._last_accepted_scrollbar_values
+        )
+        self._scrollbar_syncing = True
+        try:
+            self._horizontal_scrollbar.setValue(horizontal_value)
+            self._vertical_scrollbar.setValue(vertical_value)
+        finally:
+            self._scrollbar_syncing = False
+
+    def _reset_scrollbars(self) -> None:
+        self._scrollbar_layout = None
+        self._last_accepted_scrollbar_values = (0, 0)
+        self._clear_scrollbar_pointer_press()
+        self._scrollbar_syncing = True
+        try:
+            for bar in (
+                self._horizontal_scrollbar,
+                self._vertical_scrollbar,
+            ):
+                bar.setRange(0, 0)
+                bar.setPageStep(0)
+                bar.setValue(0)
+                bar.setEnabled(False)
+                bar.hide()
+        finally:
+            self._scrollbar_syncing = False
+        container = self._container
+        if container is not None:
+            try:
+                width, height = self._outer_size()
+                container.setGeometry(0, 0, width, height)
+            except RuntimeError:
+                pass
+
+    def _outer_size(self) -> tuple[int, int]:
+        return max(0, int(self.width())), max(0, int(self.height()))
+
+    def _viewport_size(self) -> tuple[int, int]:
+        container = self._container
+        if container is not None:
             width = container.width()
             height = container.height()
-        return max(1, int(width)), max(1, int(height))
+        else:
+            quick_view = self._quick_view
+            width = 0 if quick_view is None else quick_view.width()
+            height = 0 if quick_view is None else quick_view.height()
+        return max(0, int(width)), max(0, int(height))
+
+    def _viewport_framing_inset(
+        self,
+        envelope: _TimelineRenderEnvelope,
+    ) -> Fraction:
+        if self._initial_framing_pending:
+            return _FIT_PADDING
+        return envelope.viewport.framing_inset_x
+
+    def _base_navigation_end_seconds(self) -> Fraction:
+        projection = self._render_owner.projection
+        if projection is None:
+            return Fraction(1, 1)
+        pixels_per_second = Fraction(projection._pixels_per_second)
+        content_seconds = (
+            Fraction(projection.snapshot.content_width) / pixels_per_second
+        )
+        duration_seconds = projection._duration.to_fraction()
+        playhead_seconds = projection._playhead.to_fraction()
+        return max(
+            Fraction(1, 1),
+            content_seconds,
+            duration_seconds,
+            playhead_seconds,
+        )
+
+    def _current_navigation_end_scene_x(self) -> Fraction:
+        projection = self._render_owner.projection
+        if projection is None:
+            return Fraction(0, 1)
+        base_seconds = self._base_navigation_end_seconds()
+        high_water = max(
+            base_seconds,
+            self._navigation_tail_high_water or Fraction(0, 1),
+        )
+        return high_water * Fraction(
+            projection._pixels_per_second
+        )
+
+    def _navigation_end_scene_x(self) -> Fraction:
+        projection = self._render_owner.projection
+        if projection is None:
+            return Fraction(0, 1)
+        base_seconds = self._base_navigation_end_seconds()
+        self._navigation_tail_high_water = max(
+            base_seconds,
+            self._navigation_tail_high_water or Fraction(0, 1),
+        )
+        return self._navigation_tail_high_water * Fraction(
+            projection._pixels_per_second
+        )
+
+    def _update_navigation_range(
+        self,
+        envelope: _TimelineRenderEnvelope,
+    ) -> None:
+        del envelope
+        self._navigation_end_scene_x()
 
     def _viewport_payload_from_qt(
         self,
@@ -1189,6 +1893,8 @@ class _TimelineQuickAdapter(QWidget):
         horizontal_scale: Fraction | None = None,
         offset: tuple[Fraction, Fraction] | None = None,
         logical_viewport_size: tuple[Fraction, Fraction] | None = None,
+        framing_inset_x: Fraction | None = None,
+        navigation_end_scene_x: Fraction | None = None,
     ) -> _TimelineViewportPayload | None:
         envelope = self._accepted_render_envelope
         projection = self._render_owner.projection
@@ -1207,26 +1913,41 @@ class _TimelineQuickAdapter(QWidget):
             size = (Fraction(width), Fraction(height))
         else:
             size = logical_viewport_size
-        offset = self._clamp_viewport_offset(scale, current_offset, size)
-        content_width = Fraction(projection.snapshot.content_width)
-        content_height = Fraction(projection.snapshot.content_height)
         viewport_width, viewport_height = size
-        if content_width <= 0:
-            visible_time_range = TimeRange(Time.zero(), Time.seconds(1))
-        else:
-            visible_start_x = max(offset[0], Fraction(0))
-            visible_end_x = min(
-                offset[0] + viewport_width / scale,
-                content_width,
-            )
-            if visible_end_x <= visible_start_x:
-                visible_start_x = Fraction(0)
-                visible_end_x = min(content_width, viewport_width / scale)
-            pixels_per_second = Fraction(projection._pixels_per_second, 1)
-            visible_time_range = TimeRange.from_start_end(
-                Time.seconds(visible_start_x / pixels_per_second),
-                Time.seconds(visible_end_x / pixels_per_second),
-            )
+        if viewport_width <= 0 or viewport_height <= 0:
+            return None
+        inset = (
+            self._viewport_framing_inset(envelope)
+            if framing_inset_x is None
+            else Fraction(framing_inset_x)
+        )
+        if inset < 0 or inset * 2 >= viewport_width:
+            return None
+        offset = self._clamp_viewport_offset(
+            scale,
+            current_offset,
+            size,
+            framing_inset_x=inset,
+            navigation_end_scene_x=navigation_end_scene_x,
+        )
+        navigation_end = (
+            self._current_navigation_end_scene_x()
+            if navigation_end_scene_x is None
+            else Fraction(navigation_end_scene_x)
+        )
+        visible_start_x = min(max(offset[0], Fraction(0)), navigation_end)
+        visible_end_x = min(
+            offset[0] + (viewport_width - 2 * inset) / scale,
+            navigation_end,
+        )
+        if visible_end_x <= visible_start_x:
+            visible_start_x = Fraction(0)
+            visible_end_x = min(navigation_end, viewport_width / scale)
+        pixels_per_second = Fraction(projection._pixels_per_second)
+        visible_time_range = TimeRange.from_start_end(
+            Time.seconds(visible_start_x / pixels_per_second),
+            Time.seconds(visible_end_x / pixels_per_second),
+        )
         quick_view = self._quick_view
         dpr_value = 1.0 if quick_view is None else quick_view.devicePixelRatio()
         return _TimelineViewportPayload(
@@ -1235,6 +1956,7 @@ class _TimelineQuickAdapter(QWidget):
             logical_viewport_size=size,
             normalized_dpr=_normalized_dpr(dpr_value),
             visible_time_range=visible_time_range,
+            framing_inset_x=inset,
         )
 
     def _clamp_viewport_offset(
@@ -1242,14 +1964,22 @@ class _TimelineQuickAdapter(QWidget):
         scale: Fraction,
         offset: tuple[Fraction, Fraction],
         size: tuple[Fraction, Fraction],
+        *,
+        framing_inset_x: Fraction = Fraction(0),
+        navigation_end_scene_x: Fraction | None = None,
     ) -> tuple[Fraction, Fraction]:
         projection = self._render_owner.projection
         if projection is None:
             return offset
         width, height = size
+        navigation_end = (
+            self._current_navigation_end_scene_x()
+            if navigation_end_scene_x is None
+            else Fraction(navigation_end_scene_x)
+        )
         max_x = max(
             Fraction(0),
-            Fraction(projection.snapshot.content_width) - width / scale,
+            navigation_end - (width - 2 * framing_inset_x) / scale,
         )
         max_y = max(
             Fraction(0),
@@ -1264,99 +1994,413 @@ class _TimelineQuickAdapter(QWidget):
         envelope = self._input_envelope()
         if envelope is None:
             return False
-        payload = self._viewport_payload_from_qt()
+        layout = self._sync_scrollbars(
+            envelope,
+            schedule_proposal=False,
+        )
+        payload = self._viewport_payload_from_qt(
+            logical_viewport_size=(
+                Fraction(layout.inner_width),
+                Fraction(layout.inner_height),
+            ),
+            framing_inset_x=self._viewport_framing_inset(envelope),
+            navigation_end_scene_x=layout.navigation_end_scene_x,
+        )
         if payload is None:
             return False
-        return self._emit_viewport_proposal(payload)
+        return self._emit_viewport_proposal(
+            payload,
+            requires_focus=False,
+        )
 
     def _emit_viewport_proposal(
         self,
         payload: _TimelineViewportPayload,
+        *,
+        requires_focus: bool = True,
     ) -> bool:
         envelope = self._input_envelope()
         if envelope is None:
             return False
-        self.viewport_proposal.emit(
-            _TimelineViewportProposal(
-                payload=payload,
-                tab_id=envelope.tab_id,
-                session_id=envelope.session_id,
-                runtime_id=envelope.runtime_id,
-                runtime_generation=envelope.runtime_generation,
-                base_viewport_revision=envelope.viewport_revision,
-                renderer_epoch=envelope.renderer_epoch,
-                render_generation=envelope.render_generation,
-            )
+        if not isinstance(requires_focus, bool):
+            raise TypeError("requires_focus must be a bool")
+        proposal = _TimelineViewportProposal(
+            payload=payload,
+            tab_id=envelope.tab_id,
+            session_id=envelope.session_id,
+            runtime_id=envelope.runtime_id,
+            runtime_generation=envelope.runtime_generation,
+            base_viewport_revision=envelope.viewport_revision,
+            renderer_epoch=envelope.renderer_epoch,
+            render_generation=envelope.render_generation,
         )
+        previous_requires_focus = self._viewport_proposal_requires_focus
+        self._viewport_proposal_requires_focus = requires_focus
+        try:
+            self.viewport_proposal.emit(proposal)
+        finally:
+            self._viewport_proposal_requires_focus = previous_requires_focus
         return True
+
+    def _resolve_anchor_x(self, anchor_x: Fraction | None) -> Fraction:
+        width, _height = self._viewport_size()
+        viewport_width = Fraction(width)
+        candidates = (anchor_x, self._last_pointer_window_x)
+        for candidate in candidates:
+            if candidate is not None and 0 <= candidate <= viewport_width:
+                return candidate
+        envelope = self._accepted_render_envelope
+        projection = self._render_owner.projection
+        if envelope is not None and projection is not None:
+            inset = self._viewport_framing_inset(envelope)
+            playhead_x = projection._playhead.to_fraction() * Fraction(
+                projection._pixels_per_second
+            )
+            playhead_window_x = (
+                playhead_x - envelope.viewport.offset_x
+            ) * envelope.viewport.horizontal_scale + inset
+            if 0 <= playhead_window_x <= viewport_width:
+                return playhead_window_x
+        return viewport_width / 2
+
+    def _resolve_manual_scale(
+        self,
+        scale: Fraction,
+        *,
+        current_scale: Fraction | None = None,
+    ) -> tuple[Fraction, str | None]:
+        requested = Fraction(scale)
+        if current_scale is not None:
+            current = Fraction(current_scale)
+            if current < _MIN_HORIZONTAL_SCALE:
+                if requested <= current:
+                    return current, "Timeline zoom minimum"
+                if requested > _MAX_HORIZONTAL_SCALE:
+                    return _MAX_HORIZONTAL_SCALE, "Timeline zoom maximum"
+                return requested, None
+            if current > _MAX_HORIZONTAL_SCALE:
+                if requested >= current:
+                    return current, "Timeline zoom maximum"
+                if requested < _MIN_HORIZONTAL_SCALE:
+                    return _MIN_HORIZONTAL_SCALE, "Timeline zoom minimum"
+                return requested, None
+        if requested < _MIN_HORIZONTAL_SCALE:
+            return _MIN_HORIZONTAL_SCALE, "Timeline zoom minimum"
+        if requested > _MAX_HORIZONTAL_SCALE:
+            return _MAX_HORIZONTAL_SCALE, "Timeline zoom maximum"
+        return requested, None
+
+    def _viewport_payload_for_scale(
+        self,
+        scale: Fraction,
+        *,
+        anchor_x: Fraction | None,
+    ) -> _TimelineViewportPayload | None:
+        envelope = self._input_envelope()
+        if envelope is None:
+            return None
+        scale = Fraction(scale)
+        if scale <= 0:
+            return None
+        resolved_anchor = self._resolve_anchor_x(anchor_x)
+        current_scale = envelope.viewport.horizontal_scale
+        inset = self._viewport_framing_inset(envelope)
+        current_layout = self._scrollbar_layout
+        if current_layout is None:
+            current_layout = self._sync_scrollbars(
+                envelope,
+                schedule_proposal=False,
+            )
+        candidate_layout = self._calculate_scrollbar_layout(
+            envelope,
+            horizontal_scale=scale,
+            framing_inset_x=inset,
+        )
+        viewport_width = Fraction(current_layout.inner_width)
+        visible_width = viewport_width - 2 * inset
+        visible_start = envelope.viewport.offset_x
+        visible_end = visible_start + visible_width / current_scale
+        scene_x = envelope.viewport.offset_x + (
+            resolved_anchor - inset
+        ) / current_scale
+        scene_x = min(max(scene_x, visible_start), visible_end)
+        next_offset = (
+            scene_x - (resolved_anchor - inset) / scale,
+            envelope.viewport.offset_y,
+        )
+        return self._viewport_payload_from_qt(
+            horizontal_scale=scale,
+            offset=next_offset,
+            logical_viewport_size=(
+                Fraction(candidate_layout.inner_width),
+                Fraction(candidate_layout.inner_height),
+            ),
+            framing_inset_x=inset,
+            navigation_end_scene_x=candidate_layout.navigation_end_scene_x,
+        )
 
     def _propose_horizontal_scale(
         self,
         scale: Fraction,
         *,
         anchor_x: Fraction | None = None,
+        requires_focus: bool = True,
     ) -> bool:
         envelope = self._input_envelope()
         if envelope is None:
             return False
-        resolved_scale = min(
-            _MAX_HORIZONTAL_SCALE,
-            max(_MIN_HORIZONTAL_SCALE, Fraction(scale)),
-        )
         current_scale = envelope.viewport.horizontal_scale
-        current_offset = envelope.viewport.offset
-        width, _height = self._viewport_size()
-        if anchor_x is None:
-            anchor_x = Fraction(width, 2)
-        scene_x = current_offset[0] + anchor_x / current_scale
-        next_offset = (
-            scene_x - anchor_x / resolved_scale,
-            current_offset[1],
+        resolved_scale, feedback = self._resolve_manual_scale(
+            scale,
+            current_scale=current_scale,
         )
-        payload = self._viewport_payload_from_qt(
-            horizontal_scale=resolved_scale,
-            offset=next_offset,
+        if feedback is not None:
+            self._set_viewport_feedback(feedback)
+        if resolved_scale == current_scale:
+            return True
+        payload = self._viewport_payload_for_scale(
+            resolved_scale,
+            anchor_x=anchor_x,
         )
         if payload is None:
             return False
-        return self._emit_viewport_proposal(payload)
+        return self._emit_viewport_proposal(
+            payload,
+            requires_focus=requires_focus,
+        )
 
     def reset_zoom(self) -> None:
-        self._propose_horizontal_scale(Fraction(1, 1))
+        return
 
     def zoom_in(self) -> None:
         envelope = self._accepted_render_envelope
         if envelope is not None:
             self._propose_horizontal_scale(
-                envelope.viewport.horizontal_scale * Fraction(6, 5)
+                envelope.viewport.horizontal_scale * Fraction(6, 5),
             )
 
     def zoom_out(self) -> None:
         envelope = self._accepted_render_envelope
         if envelope is not None:
             self._propose_horizontal_scale(
-                envelope.viewport.horizontal_scale * Fraction(5, 6)
+                envelope.viewport.horizontal_scale * Fraction(5, 6),
             )
 
-    def _frame_workspace_content(self) -> bool:
-        """Give the first real Workspace frame a legible horizontal scale."""
-
-        if self._workspace_content_framed:
-            return True
-        if (
-            not self.isVisible()
-            or self._viewport_size()[0] <= 0
-            or self._accepted_render_envelope is None
-        ):
-            return False
-        if not self._propose_horizontal_scale(Fraction(5, 2)):
-            return False
-        envelope = self._accepted_render_envelope
-        self._workspace_content_framed = (
-            envelope is not None
-            and envelope.viewport.horizontal_scale == Fraction(5, 2)
+    def _selection_fit_bounds(
+        self,
+        envelope: _TimelineRenderEnvelope,
+    ) -> tuple[Fraction, Fraction] | None:
+        selected_visual_keys = {
+            visual.visual_key for visual in envelope.selection_visual.clips
+        }
+        cards = tuple(
+            card
+            for card in envelope.snapshot.cards
+            if card.visual_key in selected_visual_keys
+            or any(
+                member_key in selected_visual_keys
+                for member_key in card.member_visual_keys
+            )
         )
-        return self._workspace_content_framed
+        if not cards:
+            return None
+        start = min(card.geometry.x for card in cards)
+        end = max(card.geometry.x + card.geometry.width for card in cards)
+        return start, end
+
+    def _fit_payload(
+        self,
+        *,
+        start: Fraction,
+        end: Fraction,
+    ) -> _TimelineViewportPayload | None:
+        envelope = self._input_envelope()
+        projection = self._render_owner.projection
+        if envelope is None or projection is None:
+            return None
+        try:
+            start = Fraction(start)
+            end = Fraction(end)
+        except (TypeError, ValueError, ZeroDivisionError, OverflowError):
+            self._set_viewport_feedback("Timeline fit unavailable")
+            return None
+        span = end - start
+        if start < 0 or span <= 0:
+            self._set_viewport_feedback("Timeline fit unavailable")
+            return None
+        navigation_end = self._current_navigation_end_scene_x()
+        layout = self._calculate_scrollbar_layout(
+            envelope,
+            horizontal_scale=Fraction(1, 1),
+            navigation_end_scene_x=navigation_end,
+            framing_inset_x=_FIT_PADDING,
+        )
+        requested_scale: Fraction | None = None
+        for _ in range(8):
+            width, height = layout.inner_size
+            usable_width = Fraction(width) - 2 * _FIT_PADDING
+            if width <= 0 or height <= 0 or usable_width <= 0:
+                self._set_viewport_feedback("Timeline fit unavailable")
+                return None
+            requested_scale = usable_width / span
+            next_layout = self._calculate_scrollbar_layout(
+                envelope,
+                horizontal_scale=requested_scale,
+                navigation_end_scene_x=navigation_end,
+                framing_inset_x=_FIT_PADDING,
+            )
+            if (
+                next_layout.inner_size == layout.inner_size
+                and next_layout.visible_bar_set == layout.visible_bar_set
+            ):
+                layout = next_layout
+                break
+            layout = next_layout
+        if requested_scale is None:
+            self._set_viewport_feedback("Timeline fit unavailable")
+            return None
+        width, height = layout.inner_size
+        if width <= 0 or height <= 0:
+            self._set_viewport_feedback("Timeline fit unavailable")
+            return None
+        quick_view = self._quick_view
+        try:
+            dpr_value = (
+                1.0 if quick_view is None else quick_view.devicePixelRatio()
+            )
+            normalized_dpr = _normalized_dpr(dpr_value)
+        except (TypeError, ValueError, OverflowError):
+            self._set_viewport_feedback("Timeline fit unavailable")
+            return None
+        if not _fit_payload_is_expressible(
+            requested_scale,
+            start,
+            end,
+            min(
+                max(Fraction(0), envelope.viewport.offset_y),
+                layout.vertical_max_offset,
+            ),
+            width,
+            height,
+            framing_inset_x=_FIT_PADDING,
+            normalized_dpr=normalized_dpr,
+            pixels_per_second=Fraction(projection._pixels_per_second),
+            navigation_end_scene_x=navigation_end,
+            snapshot=envelope.snapshot,
+            drag_overlay=envelope.drag_overlay,
+        ):
+            self._set_viewport_feedback("Timeline fit unavailable")
+            return None
+        payload = self._viewport_payload_from_qt(
+            horizontal_scale=requested_scale,
+            offset=(
+                start,
+                min(
+                    max(Fraction(0), envelope.viewport.offset_y),
+                    layout.vertical_max_offset,
+                ),
+            ),
+            logical_viewport_size=(Fraction(width), Fraction(height)),
+            framing_inset_x=_FIT_PADDING,
+            navigation_end_scene_x=navigation_end,
+        )
+        if payload is None or payload.visible_time_range.start.to_fraction() != (
+            start
+            / Fraction(projection._pixels_per_second)
+        ):
+            self._set_viewport_feedback("Timeline fit unavailable")
+            return None
+        if payload.visible_time_range.end.to_fraction() != (
+            end
+            / Fraction(projection._pixels_per_second)
+        ):
+            self._set_viewport_feedback("Timeline fit unavailable")
+            return None
+        return payload
+
+    def fit_sequence(self) -> bool:
+        envelope = self._input_envelope()
+        if envelope is None:
+            return False
+        navigation_end = self._current_navigation_end_scene_x()
+        payload = self._fit_payload(start=Fraction(0), end=navigation_end)
+        if payload is None:
+            return False
+        return self._emit_viewport_proposal(
+            payload,
+        )
+
+    def fit_selection(self) -> bool:
+        envelope = self._input_envelope()
+        if envelope is None:
+            return False
+        bounds = self._selection_fit_bounds(envelope)
+        if bounds is None:
+            self._set_viewport_feedback("NO_SELECTION")
+            return False
+        payload = self._fit_payload(start=bounds[0], end=bounds[1])
+        if payload is None:
+            return False
+        return self._emit_viewport_proposal(
+            payload,
+        )
+
+    def _viewport_proposal_for_command(
+        self,
+        command_id: CommandId,
+    ) -> _TimelineViewportProposal | None:
+        envelope = self._input_envelope()
+        if envelope is None:
+            return None
+        payload: _TimelineViewportPayload | None
+        if command_id is CommandId.VIEW_TIMELINE_ZOOM_IN:
+            scale, feedback = self._resolve_manual_scale(
+                envelope.viewport.horizontal_scale * Fraction(6, 5),
+                current_scale=envelope.viewport.horizontal_scale,
+            )
+            if feedback is not None:
+                self._set_viewport_feedback(feedback)
+            payload = (
+                envelope.viewport
+                if scale == envelope.viewport.horizontal_scale
+                else self._viewport_payload_for_scale(scale, anchor_x=None)
+            )
+        elif command_id is CommandId.VIEW_TIMELINE_ZOOM_OUT:
+            scale, feedback = self._resolve_manual_scale(
+                envelope.viewport.horizontal_scale * Fraction(5, 6),
+                current_scale=envelope.viewport.horizontal_scale,
+            )
+            if feedback is not None:
+                self._set_viewport_feedback(feedback)
+            payload = (
+                envelope.viewport
+                if scale == envelope.viewport.horizontal_scale
+                else self._viewport_payload_for_scale(scale, anchor_x=None)
+            )
+        elif command_id is CommandId.VIEW_TIMELINE_FIT_SEQUENCE:
+            payload = self._fit_payload(
+                start=Fraction(0),
+                end=self._current_navigation_end_scene_x(),
+            )
+        elif command_id is CommandId.VIEW_TIMELINE_FIT_SELECTION:
+            bounds = self._selection_fit_bounds(envelope)
+            if bounds is None:
+                return None
+            payload = self._fit_payload(start=bounds[0], end=bounds[1])
+        else:
+            raise ValueError("command_id is not a Timeline viewport command")
+        if payload is None:
+            return None
+        return _TimelineViewportProposal(
+            payload=payload,
+            tab_id=envelope.tab_id,
+            session_id=envelope.session_id,
+            runtime_id=envelope.runtime_id,
+            runtime_generation=envelope.runtime_generation,
+            base_viewport_revision=envelope.viewport_revision,
+            renderer_epoch=envelope.renderer_epoch,
+            render_generation=envelope.render_generation,
+        )
 
     def _reapply_render_envelope(self) -> bool:
         if self._quick_view is None:
@@ -1416,15 +2460,132 @@ class _TimelineQuickAdapter(QWidget):
         if envelope is None:
             return False
         current = envelope.viewport
+        layout = self._scrollbar_layout
+        if layout is None:
+            layout = self._sync_scrollbars(
+                envelope,
+                schedule_proposal=False,
+            )
+        width, height = layout.inner_size
+        if width <= 0 or height <= 0:
+            return False
+        requested_offset_x = (
+            current.offset_x + Fraction(delta_x) / current.horizontal_scale
+        )
+        requested_offset_y = current.offset_y + Fraction(delta_y)
+        moves_right = requested_offset_x > current.offset_x
+        next_high_water: Fraction | None = None
+        if requested_offset_x < 0:
+            self._set_viewport_feedback("Timeline start boundary")
+            requested_offset_x = Fraction(0)
+        viewport_scene_width = (
+            Fraction(width) - 2 * self._viewport_framing_inset(
+                envelope
+            )
+        ) / current.horizontal_scale
+        navigation_end = layout.navigation_end_scene_x
+        requested_right = requested_offset_x + viewport_scene_width
+        if moves_right and requested_right > navigation_end:
+            projection = self._render_owner.projection
+            if projection is None:
+                return False
+            pixels_per_second = Fraction(projection._pixels_per_second)
+            viewport_time_width = viewport_scene_width / pixels_per_second
+            extension = max(viewport_time_width, _NAVIGATION_TAIL_MINIMUM)
+            current_high_water = max(
+                self._base_navigation_end_seconds(),
+                self._navigation_tail_high_water or Fraction(0, 1),
+            )
+            next_high_water = current_high_water + extension
+            navigation_end = next_high_water * pixels_per_second
+            max_offset_x = max(
+                Fraction(0),
+                navigation_end
+                - (
+                    Fraction(width)
+                    - 2 * self._viewport_framing_inset(envelope)
+                )
+                / current.horizontal_scale,
+            )
+            requested_offset_x = min(requested_offset_x, max_offset_x)
+            self._set_viewport_feedback("Timeline navigation tail extended")
+        candidate_layout = self._calculate_scrollbar_layout(
+            envelope,
+            framing_inset_x=self._viewport_framing_inset(envelope),
+            navigation_end_scene_x=navigation_end,
+        )
         payload = self._viewport_payload_from_qt(
             offset=(
-                current.offset_x + delta_x / current.horizontal_scale,
-                current.offset_y + delta_y,
-            )
+                requested_offset_x,
+                requested_offset_y,
+            ),
+            logical_viewport_size=(
+                Fraction(candidate_layout.inner_width),
+                Fraction(candidate_layout.inner_height),
+            ),
+            framing_inset_x=self._viewport_framing_inset(envelope),
+            navigation_end_scene_x=navigation_end,
         )
         if payload is None:
             return False
-        return self._emit_viewport_proposal(payload)
+        if payload == current:
+            return True
+        if next_high_water is not None:
+            self._pending_navigation_tail_high_water = (
+                payload,
+                next_high_water,
+            )
+        return self._emit_viewport_proposal(
+            payload,
+        )
+
+    @staticmethod
+    def _continuous_scale_factor(device_delta: object) -> Fraction:
+        delta = Fraction(str(device_delta))
+        if delta == 0:
+            return Fraction(1, 1)
+        exponent = float(delta / 120)
+        return Fraction(str(math.pow(6 / 5, exponent))).limit_denominator(
+            1_000_000
+        )
+
+    def _handle_native_gesture(
+        self,
+        event: object,
+        window_pos: QPointF,
+    ) -> bool:
+        gesture_type_method = getattr(event, "gestureType", None)
+        value_method = getattr(event, "value", None)
+        if not callable(gesture_type_method) or not callable(value_method):
+            return False
+        gesture_type = gesture_type_method()
+        zoom_type = getattr(
+            getattr(Qt, "NativeGestureType", object),
+            "ZoomNativeGesture",
+            None,
+        )
+        if zoom_type is not None and gesture_type != zoom_type:
+            return False
+        if zoom_type is None and "zoom" not in getattr(
+            gesture_type,
+            "name",
+            "",
+        ).lower():
+            return False
+        amount = value_method()
+        if amount == 0:
+            return True
+        envelope = self._input_envelope()
+        if envelope is None:
+            return False
+        factor = Fraction(
+            str(math.pow(6 / 5, float(amount)))
+        ).limit_denominator(1_000_000)
+        self._propose_horizontal_scale(
+            envelope.viewport.horizontal_scale * factor,
+            anchor_x=_fraction_from_float(window_pos.x()),
+        )
+        return True
 
     def _handle_wheel(self, event: object, window_pos: QPointF) -> bool:
         envelope = self._input_envelope()
@@ -1437,14 +2598,15 @@ class _TimelineQuickAdapter(QWidget):
             Qt.KeyboardModifier.ControlModifier
             | Qt.KeyboardModifier.MetaModifier
         ):
-            amount = pixel_delta.y() or angle_delta.y()
+            amount = (
+                pixel_delta.y()
+                if pixel_delta.y() != 0
+                else angle_delta.y()
+            )
             if amount == 0:
                 return True
-            steps = max(1, abs(int(amount)) // 120)
-            factor = Fraction(6, 5) if amount > 0 else Fraction(5, 6)
-            scale = envelope.viewport.horizontal_scale
-            for _ in range(steps):
-                scale *= factor
+            factor = self._continuous_scale_factor(amount)
+            scale = envelope.viewport.horizontal_scale * factor
             self._propose_horizontal_scale(
                 scale,
                 anchor_x=_fraction_from_float(window_pos.x()),
@@ -1467,7 +2629,21 @@ class _TimelineQuickAdapter(QWidget):
             or self._resume_viewport_sync_pending
         ):
             return
+        layout = self._scrollbar_layout
+        envelope = self._accepted_render_envelope
+        schedule_key = (
+            None
+            if layout is None or envelope is None
+            else self._scrollbar_layout_key(envelope, layout)
+        )
+        if (
+            self._viewport_schedule_pending
+            and schedule_key == self._viewport_schedule_key
+        ):
+            return
         self._viewport_schedule_serial += 1
+        self._viewport_schedule_pending = True
+        self._viewport_schedule_key = schedule_key
         token = (
             self._renderer_generation,
             self._acceptance_generation,
@@ -1487,13 +2663,47 @@ class _TimelineQuickAdapter(QWidget):
             self._viewport_schedule_serial,
         ):
             return
+        self._viewport_schedule_pending = False
+        self._viewport_schedule_key = None
         self._request_viewport_proposal()
 
     def eventFilter(self, watched: object, event: object) -> bool:
+        if (
+            watched is self._horizontal_scrollbar
+            or watched is self._vertical_scrollbar
+        ):
+            event_type = event.type()
+            if event_type is QEvent.Type.MouseButtonPress:
+                if event.button() != Qt.MouseButton.LeftButton:
+                    self._clear_scrollbar_pointer_press()
+                else:
+                    self._focus_input()
+                    self._scrollbar_pointer_axis = (
+                        "horizontal"
+                        if watched is self._horizontal_scrollbar
+                        else "vertical"
+                    )
+                    self._scrollbar_tail_extension_consumed = False
+            elif event_type is QEvent.Type.MouseButtonRelease:
+                result = super().eventFilter(watched, event)
+                self._clear_scrollbar_pointer_press()
+                return result
+            elif event_type in {
+                QEvent.Type.FocusOut,
+                QEvent.Type.WindowDeactivate,
+            }:
+                self._clear_scrollbar_pointer_press()
+            return super().eventFilter(watched, event)
         if watched is not self._quick_view and watched is not self._container:
             return super().eventFilter(watched, event)
         event_type = event.type()
         if event_type in {
+            QEvent.Type.Show,
+            QEvent.Type.Hide,
+            QEvent.Type.WindowStateChange,
+        }:
+            self._on_renderer_surface_changed(self._renderer_generation)
+        elif event_type in {
             QEvent.Type.MouseButtonPress,
             QEvent.Type.MouseMove,
             QEvent.Type.MouseButtonRelease,
@@ -1521,6 +2731,14 @@ class _TimelineQuickAdapter(QWidget):
             if position is not None and self._handle_wheel(event, position):
                 event.accept()
                 return True
+        elif event_type == getattr(QEvent.Type, "NativeGesture", None):
+            position = self._event_window_position(watched, event)
+            if position is not None and self._handle_native_gesture(
+                event,
+                position,
+            ):
+                event.accept()
+                return True
         elif event_type is QEvent.Type.KeyPress:
             if self._handle_key_press(event):
                 event.accept()
@@ -1532,6 +2750,7 @@ class _TimelineQuickAdapter(QWidget):
             if self._pointer_state is not None or self._left_press_handled:
                 self._cancel_pointer_interaction()
         elif event_type is QEvent.Type.Leave:
+            self._last_pointer_window_x = None
             if self._pointer_state is None:
                 self._hover_hit = None
                 self._clear_shared_seam_state()
@@ -1541,6 +2760,12 @@ class _TimelineQuickAdapter(QWidget):
             QEvent.Type.Resize,
             QEvent.Type.DevicePixelRatioChange,
         }:
+            envelope = self._accepted_render_envelope
+            if envelope is not None:
+                self._sync_scrollbars(
+                    envelope,
+                    schedule_proposal=False,
+                )
             self._schedule_viewport_proposal()
         return super().eventFilter(watched, event)
 
@@ -1559,13 +2784,35 @@ class _TimelineQuickAdapter(QWidget):
 
     def resizeEvent(self, event: object) -> None:
         super().resizeEvent(event)
+        envelope = self._accepted_render_envelope
+        if envelope is not None:
+            self._sync_scrollbars(
+                envelope,
+                schedule_proposal=False,
+            )
         self._schedule_viewport_proposal()
 
     def showEvent(self, event: object) -> None:
         super().showEvent(event)
+        generation = self._renderer_generation
+        self._on_renderer_surface_changed(generation)
+        QTimer.singleShot(
+            0,
+            lambda token=generation: self._on_renderer_surface_changed(token),
+        )
         if self._resume_viewport_sync_pending:
             QTimer.singleShot(0, self._release_resume_viewport_sync)
+        envelope = self._accepted_render_envelope
+        if envelope is not None:
+            self._sync_scrollbars(
+                envelope,
+                schedule_proposal=False,
+            )
         self._schedule_viewport_proposal()
+
+    def hideEvent(self, event: object) -> None:
+        self._disarm_frame_watchdog()
+        super().hideEvent(event)
 
     def keyPressEvent(self, event: object) -> None:
         if self._handle_key_press(event):
@@ -1638,6 +2885,7 @@ class _TimelineQuickAdapter(QWidget):
                 if cleared is None:
                     return False
                 envelope = cleared
+        needs_frame = self._render_envelope_requires_frame(previous, envelope)
         quick_view = self._quick_view
         if quick_view is None:
             return False
@@ -1663,6 +2911,29 @@ class _TimelineQuickAdapter(QWidget):
 
         self._accepted_render_envelope = envelope
         self._needs_owner_envelope = False
+        pending_tail = self._pending_navigation_tail_high_water
+        if pending_tail is not None:
+            if pending_tail[0] is envelope.viewport:
+                self._navigation_tail_high_water = max(
+                    self._navigation_tail_high_water or Fraction(0, 1),
+                    pending_tail[1],
+                )
+            self._pending_navigation_tail_high_water = None
+        self._update_navigation_range(envelope)
+        try:
+            layout = self._sync_scrollbars(envelope)
+        except (RuntimeError, TypeError, ValueError):
+            self._mark_renderer_failure(
+                "projection_apply",
+                generation=self._renderer_generation,
+            )
+            return False
+        if (
+            self._initial_framing_pending
+            and envelope.viewport.framing_inset_x == _FIT_PADDING
+            and not self._scrollbar_layout_needs_proposal(envelope, layout)
+        ):
+            self._initial_framing_pending = False
         if self._rejection_visual is not None and not any(
             card.visual_key == self._rejection_visual["visualKey"]
             for card in envelope.snapshot.cards
@@ -1671,9 +2942,25 @@ class _TimelineQuickAdapter(QWidget):
         self._sync_selected_clip_id(envelope)
         self._publish_rejection_visual()
         self._set_pointer_visual()
+        if needs_frame:
+            self._begin_frame_request()
         self._schedule_frame_watchdog()
         self.render_envelope_changed.emit(envelope)
         return True
+
+    @staticmethod
+    def _render_envelope_requires_frame(
+        previous: _TimelineRenderEnvelope | None,
+        current: _TimelineRenderEnvelope,
+    ) -> bool:
+        if previous is None:
+            return True
+        return (
+            previous.snapshot != current.snapshot
+            or previous.selection_visual != current.selection_visual
+            or previous.drag_overlay != current.drag_overlay
+            or previous.viewport_visual != current.viewport_visual
+        )
 
     def _build_renderer(self) -> bool:
         if self._closed:
@@ -1761,7 +3048,7 @@ class _TimelineQuickAdapter(QWidget):
             quick_view.installEventFilter(self)
             container.installEventFilter(self)
             self._container = container
-            self._layout.addWidget(container)
+            self._reset_scrollbars()
         except Exception:
             self._mark_renderer_failure(
                 "rhi",
@@ -1771,6 +3058,7 @@ class _TimelineQuickAdapter(QWidget):
             self._teardown_renderer()
             return False
 
+        self._queue_renderer_observation(generation, "initialization")
         self._set_renderer_state("ready")
         self._observe_renderer_capability(generation)
         quick_root = quick_view.rootObject()
@@ -1793,6 +3081,9 @@ class _TimelineQuickAdapter(QWidget):
         quick_view.sceneGraphInitialized.connect(
             lambda token=generation: self._on_scene_graph_initialized(token)
         )
+        quick_view.afterSynchronizing.connect(
+            lambda token=generation: self._on_after_synchronizing(token)
+        )
         quick_view.sceneGraphError.connect(
             lambda error, _message, token=generation: (
                 self._on_scene_graph_error(token, error)
@@ -1812,6 +3103,204 @@ class _TimelineQuickAdapter(QWidget):
                 token
             )
         )
+        exposed_changed = getattr(quick_view, "exposedChanged", None)
+        if exposed_changed is not None:
+            try:
+                exposed_changed.connect(
+                    lambda _value, token=generation: (
+                        self._on_renderer_surface_changed(token)
+                    )
+                )
+            except (AttributeError, RuntimeError, TypeError):
+                pass
+
+    def _queue_renderer_observation(
+        self,
+        generation: int,
+        lifecycle: str,
+        failure_code: str = "-",
+    ) -> None:
+        if (
+            type(generation) is not int
+            or generation < 0
+            or type(lifecycle) is not str
+            or lifecycle not in _TIMELINE_RENDERER_LIFECYCLES
+            or type(failure_code) is not str
+            or (
+                lifecycle == "typed_failure"
+                and failure_code not in _RENDERER_FAILURE_CODES
+            )
+            or (lifecycle != "typed_failure" and failure_code != "-")
+            or generation != self._renderer_generation
+        ):
+            return
+        if lifecycle != "release" and not self._renderer_callback_is_current(
+            generation
+        ):
+            return
+
+        key = (generation, lifecycle)
+        gates = self._timeline_observation_gates.get(generation)
+        if (gates is not None and lifecycle in gates) or key in (
+            self._timeline_observation_pending
+        ):
+            return
+        if (
+            generation not in self._timeline_observation_generations
+            and len(self._timeline_observation_generations)
+            >= _MAX_TIMELINE_RENDERER_GENERATIONS
+        ):
+            return
+
+        backend, device_state = self._timeline_renderer_tokens(generation)
+        self._timeline_observation_generations.add(generation)
+        self._timeline_observation_pending.add(key)
+        self._renderer_observation_bridge.emit(
+            generation,
+            lifecycle,
+            failure_code,
+            backend,
+            device_state,
+        )
+
+    @_Slot(int, str, str, str, str)
+    def _deliver_renderer_observation(
+        self,
+        generation: int,
+        lifecycle: str,
+        failure_code: str,
+        backend: str,
+        device_state: str,
+    ) -> None:
+        if type(generation) is not int or type(lifecycle) is not str:
+            return
+        key = (generation, lifecycle)
+        pending = key in self._timeline_observation_pending
+        self._timeline_observation_pending.discard(key)
+        if (
+            generation < 0
+            or lifecycle not in _TIMELINE_RENDERER_LIFECYCLES
+            or type(failure_code) is not str
+            or type(backend) is not str
+            or backend not in _TIMELINE_RENDERER_BACKEND_TOKENS.values()
+            or type(device_state) is not str
+            or device_state not in _TIMELINE_RENDERER_DEVICE_STATES
+            or (
+                lifecycle == "typed_failure"
+                and failure_code not in _RENDERER_FAILURE_CODES
+            )
+            or (lifecycle != "typed_failure" and failure_code != "-")
+        ):
+            return
+
+        if lifecycle == "release":
+            if not pending and generation != self._renderer_generation:
+                return
+        elif lifecycle == "typed_failure" and pending:
+            try:
+                if (
+                    not isValid(self)
+                    or self._closed
+                    or generation != self._renderer_generation
+                ):
+                    return
+            except RuntimeError:
+                return
+        elif not self._renderer_callback_is_current(generation):
+            return
+
+        gates = self._timeline_observation_gates.get(generation)
+        if gates is None:
+            if (
+                generation not in self._timeline_observation_generations
+                and len(self._timeline_observation_generations)
+                >= _MAX_TIMELINE_RENDERER_GENERATIONS
+            ):
+                return
+            self._timeline_observation_generations.add(generation)
+            gates = set()
+            self._timeline_observation_gates[generation] = gates
+        if lifecycle in gates:
+            return
+
+        stage = _TIMELINE_RENDERER_LIFECYCLE_ORDER[lifecycle]
+        last_stage = self._timeline_observation_last_stage.get(generation, -1)
+        if stage <= last_stage:
+            return
+        if "release" in gates or (
+            lifecycle not in {"typed_failure", "release"}
+            and "typed_failure" in gates
+        ):
+            return
+        gates.add(lifecycle)
+        self._timeline_observation_last_stage[generation] = stage
+
+        observer = self._diagnostics_observer
+        try:
+            observe = getattr(
+                observer,
+                "_observe_timeline_renderer_runtime_observation",
+                None,
+            )
+        except Exception:
+            return
+        if not callable(observe):
+            return
+        observe(
+            source="qt",
+            category="timeline_renderer_runtime_observation",
+            origin="timeline_quick_adapter",
+            embedding="qquickview_window_container",
+            backend=backend,
+            device_state=device_state,
+            generation=generation,
+            lifecycle=lifecycle,
+            failure_code=failure_code,
+        )
+
+    def _timeline_renderer_tokens(self, generation: int) -> tuple[str, str]:
+        cached = self._timeline_renderer_token_cache.get(generation)
+        if generation != self._renderer_generation or self._quick_view is None:
+            return cached or ("unavailable", "unavailable")
+        backend = self._timeline_renderer_backend(self._quick_view)
+        device_state = self._timeline_renderer_device_state(self._quick_view)
+        tokens = (backend, device_state)
+        self._timeline_renderer_token_cache[generation] = tokens
+        return tokens
+
+    @staticmethod
+    def _timeline_renderer_backend(quick_view: QQuickView) -> str:
+        try:
+            renderer_interface = quick_view.rendererInterface()
+            if renderer_interface is None:
+                return "unavailable"
+            graphics_api = renderer_interface.graphicsApi()
+            if type(graphics_api) is str:
+                api_name = graphics_api
+            else:
+                api_name = getattr(graphics_api, "name", None)
+        except Exception:
+            return "unavailable"
+        if type(api_name) is not str:
+            return "unavailable"
+        return _TIMELINE_RENDERER_BACKEND_TOKENS.get(
+            api_name,
+            "unavailable",
+        )
+
+    @staticmethod
+    def _timeline_renderer_device_state(quick_view: QQuickView) -> str:
+        try:
+            graphics_device = quick_view.graphicsDevice()
+            is_null = getattr(graphics_device, "isNull", None)
+            if not callable(is_null):
+                return "unavailable"
+            is_null_value = is_null()
+        except Exception:
+            return "unavailable"
+        if type(is_null_value) is not bool:
+            return "unavailable"
+        return "null" if is_null_value else "present"
 
     def _on_status_changed(self, generation: int, status: object) -> None:
         if not self._renderer_callback_is_current(generation):
@@ -1835,10 +3324,24 @@ class _TimelineQuickAdapter(QWidget):
     def _on_scene_graph_initialized(self, generation: int) -> None:
         if not self._renderer_callback_is_current(generation):
             return
+        self._queue_renderer_observation(generation, "scenegraph")
         if self._renderer_state == "loading":
             self._set_renderer_state("ready")
         self._observe_renderer_capability(generation)
         self._apply_current_owner_envelope()
+
+    def _on_after_synchronizing(self, generation: int) -> None:
+        if not self._renderer_callback_is_current(generation):
+            return
+        self._queue_renderer_observation(generation, "after_synchronizing")
+        request = self._frame_request_token
+        if request is None or request[:2] != (
+            generation,
+            self._acceptance_generation,
+        ):
+            return
+        self._frame_sync_request_token = request
+        self._schedule_frame_watchdog()
 
     def _on_scene_graph_error(self, generation: int, error: object) -> None:
         if not self._renderer_callback_is_current(generation):
@@ -1855,12 +3358,86 @@ class _TimelineQuickAdapter(QWidget):
     def _on_after_frame_end(self, generation: int) -> None:
         if not self._renderer_callback_is_current(generation):
             return
-        token = self._pending_frame_token
-        if token is None or token[:2] != (
+        self._queue_renderer_observation(generation, "after_frame_end")
+        request = self._frame_request_token
+        if request is None or request[:2] != (
             generation,
             self._acceptance_generation,
         ):
             return
+        if self._frame_sync_request_token != request:
+            return
+        self._pending_frame_token = None
+        self._frame_sync_request_token = None
+        self._frame_request_token = None
+
+    def _frame_watchdog_surface_is_eligible(self) -> bool:
+        if (
+            self._closed
+            or not self._acceptance_active
+            or self._renderer_state not in {"ready", "degraded"}
+        ):
+            return False
+        quick_view = self._quick_view
+        container = self._container
+        if quick_view is None or container is None:
+            return False
+        try:
+            if not self.isVisible() or not self.window().isVisible():
+                return False
+            if self._qt_window_is_minimized(self.window()):
+                return False
+            if not container.isVisible() or not quick_view.isVisible():
+                return False
+            if self._qt_window_is_minimized(quick_view):
+                return False
+            is_exposed = getattr(quick_view, "isExposed", None)
+            if callable(is_exposed) and not is_exposed():
+                return False
+        except (RuntimeError, AttributeError):
+            return False
+        return True
+
+    @staticmethod
+    def _qt_window_is_minimized(window: object) -> bool:
+        is_minimized = getattr(window, "isMinimized", None)
+        if callable(is_minimized):
+            try:
+                return bool(is_minimized())
+            except (RuntimeError, TypeError):
+                return True
+        window_state = getattr(window, "windowState", None)
+        minimized = getattr(
+            getattr(Qt, "WindowState", object),
+            "WindowMinimized",
+            None,
+        )
+        if not callable(window_state) or minimized is None:
+            return False
+        try:
+            return bool(window_state() & minimized)
+        except (RuntimeError, TypeError):
+            return True
+
+    def _on_renderer_surface_changed(self, generation: int) -> None:
+        if not self._renderer_callback_is_current(generation):
+            return
+        if self._frame_watchdog_surface_is_eligible():
+            self._schedule_frame_watchdog()
+        else:
+            self._disarm_frame_watchdog()
+
+    def _disarm_frame_watchdog(self) -> None:
+        self._pending_frame_token = None
+
+    def _begin_frame_request(self) -> None:
+        self._frame_request_serial += 1
+        self._frame_request_token = (
+            self._renderer_generation,
+            self._acceptance_generation,
+            self._frame_request_serial,
+        )
+        self._frame_sync_request_token = None
         self._pending_frame_token = None
 
     def _on_renderer_resize(self, generation: int) -> None:
@@ -1869,10 +3446,21 @@ class _TimelineQuickAdapter(QWidget):
         self._schedule_viewport_proposal()
 
     def _schedule_frame_watchdog(self) -> None:
-        self._frame_serial += 1
-        token = (
+        request = self._frame_request_token
+        if request is None or request[:2] != (
             self._renderer_generation,
             self._acceptance_generation,
+        ):
+            return
+        if not self._frame_watchdog_surface_is_eligible():
+            return
+        if self._pending_frame_token is not None:
+            return
+        self._frame_serial += 1
+        token = (
+            request[0],
+            request[1],
+            request[2],
             self._frame_serial,
         )
         self._pending_frame_token = token
@@ -1881,15 +3469,20 @@ class _TimelineQuickAdapter(QWidget):
             lambda expected=token: self._on_frame_watchdog(expected),
         )
 
-    def _on_frame_watchdog(self, token: tuple[int, int, int]) -> None:
+    def _on_frame_watchdog(self, token: tuple[int, int, int, int]) -> None:
+        if not isinstance(token, tuple) or len(token) != 4:
+            return
         if not self._renderer_callback_is_current(token[0]):
             return
         if (
             self._closed
             or not self._acceptance_active
             or token != self._pending_frame_token
-            or token[0] != self._renderer_generation
+            or token[:3] != self._frame_request_token
         ):
+            return
+        if not self._frame_watchdog_surface_is_eligible():
+            self._disarm_frame_watchdog()
             return
         self._mark_renderer_failure(
             "frame_lifecycle",
@@ -1966,6 +3559,11 @@ class _TimelineQuickAdapter(QWidget):
             return
         if failure_code not in _RENDERER_FAILURE_CODES:
             failure_code = "scenegraph"
+        self._queue_renderer_observation(
+            generation,
+            "typed_failure",
+            failure_code,
+        )
         self._revoke_acceptance(clear_projection=True)
         self._renderer_failure_code = failure_code
         self._renderer_capability = (
@@ -1974,6 +3572,10 @@ class _TimelineQuickAdapter(QWidget):
         self._set_renderer_state(
             "renderer_unavailable" if unavailable else "renderer_failed"
         )
+        self._renderer_teardown_bridge.emit(generation)
+
+    @_Slot(int)
+    def _schedule_failed_renderer_teardown(self, generation: int) -> None:
         QTimer.singleShot(
             0,
             lambda token=generation: self._teardown_failed_renderer(token),
@@ -2004,9 +3606,13 @@ class _TimelineQuickAdapter(QWidget):
         return applied
 
     def _revoke_acceptance(self, *, clear_projection: bool) -> None:
+        self._clear_scrollbar_pointer_press()
         if self._acceptance_active:
             self._acceptance_generation += 1
         self._acceptance_active = False
+        self._viewport_schedule_pending = False
+        self._viewport_schedule_key = None
+        self._reset_scrollbars()
         self._cancel_pointer_interaction(publish_overlay=False)
         self._accepted_render_envelope = None
         self._active_move_bounds = None
@@ -2017,8 +3623,14 @@ class _TimelineQuickAdapter(QWidget):
         self._hover_hit = None
         self._clear_shared_seam_state()
         self._pending_frame_token = None
+        self._frame_request_token = None
+        self._frame_sync_request_token = None
         self._needs_owner_envelope = False
         self._resume_viewport_sync_pending = False
+        self._last_pointer_window_x = None
+        self._last_viewport_feedback = None
+        self._pending_navigation_tail_high_water = None
+        self._viewport_proposal_requires_focus = True
         self._set_pointer_visual()
         self._publish_rejection_visual()
         if clear_projection:
@@ -2118,7 +3730,12 @@ class _TimelineQuickAdapter(QWidget):
         )
 
     def _teardown_renderer(self) -> None:
+        generation = self._renderer_generation
+        self._queue_renderer_observation(generation, "release")
         self._pending_frame_token = None
+        self._frame_request_token = None
+        self._frame_sync_request_token = None
+        self._reset_scrollbars()
         self._release_pointer_capture()
         self._renderer_generation += 1
         container = self._container
@@ -2136,10 +3753,6 @@ class _TimelineQuickAdapter(QWidget):
             except RuntimeError:
                 pass
         if container is not None:
-            try:
-                self._layout.removeWidget(container)
-            except RuntimeError:
-                pass
             try:
                 container.hide()
             except RuntimeError:
@@ -2224,6 +3837,30 @@ class _TimelineQuickAdapter(QWidget):
         return self._accepted_render_envelope
 
 
+def _scrollbar_value_for_offset(
+    offset: Fraction,
+    maximum_offset: Fraction,
+) -> int:
+    if maximum_offset <= 0:
+        return 0
+    value = Fraction(offset) / maximum_offset * _SCROLLBAR_MAXIMUM
+    value = min(
+        max(Fraction(0), value),
+        Fraction(_SCROLLBAR_MAXIMUM),
+    )
+    return int(value + Fraction(1, 2))
+
+
+def _offset_for_scrollbar_value(
+    value: int,
+    maximum_offset: Fraction,
+) -> Fraction:
+    if maximum_offset <= 0:
+        return Fraction(0)
+    bounded_value = min(max(0, int(value)), _SCROLLBAR_MAXIMUM)
+    return maximum_offset * Fraction(bounded_value, _SCROLLBAR_MAXIMUM)
+
+
 def _empty_qml_projection() -> dict[str, object]:
     empty_geometry = {
         "x": 0.0,
@@ -2263,6 +3900,7 @@ def _empty_qml_projection() -> dict[str, object]:
             "scrollY": 0.0,
             "scaleX": 1.0,
             "dpr": 1.0,
+            "framingInsetX": 0.0,
             "visibleScene": empty_geometry.copy(),
         },
     }
@@ -2303,6 +3941,185 @@ def _normalized_dpr(value: float) -> Fraction:
     if value <= 0:
         return Fraction(1, 1)
     return Fraction(str(value)).limit_denominator(10_000)
+
+
+def _fit_payload_is_expressible(
+    scale: Fraction,
+    start: Fraction,
+    end: Fraction,
+    offset_y: Fraction,
+    width: int,
+    height: int,
+    *,
+    framing_inset_x: Fraction = _FIT_PADDING,
+    normalized_dpr: Fraction = Fraction(1, 1),
+    pixels_per_second: Fraction = Fraction(1, 1),
+    navigation_end_scene_x: Fraction | None = None,
+    snapshot: _TimelineRenderSnapshot | None = None,
+    drag_overlay: _TimelineDragOverlay | None = None,
+) -> bool:
+    """Check every numeric value the candidate viewport feeds to QML."""
+
+    try:
+        scale = Fraction(scale)
+        start = Fraction(start)
+        end = Fraction(end)
+        offset_y = Fraction(offset_y)
+        width = Fraction(width)
+        height = Fraction(height)
+        framing_inset_x = Fraction(framing_inset_x)
+        normalized_dpr = Fraction(normalized_dpr)
+        pixels_per_second = Fraction(pixels_per_second)
+        if navigation_end_scene_x is not None:
+            navigation_end_scene_x = Fraction(navigation_end_scene_x)
+        if scale <= 0 or width <= 0 or height <= 0:
+            return False
+        if framing_inset_x < 0 or framing_inset_x * 2 >= width:
+            return False
+        if pixels_per_second <= 0:
+            return False
+
+        visible_width = width - 2 * framing_inset_x
+        visible_scene_width = visible_width / scale
+        pixel_scroll_x = start * scale
+        end_pixel = end * scale
+        start_pixel = start * scale
+        start_screen_x = (
+            framing_inset_x + start_pixel - pixel_scroll_x
+        )
+        end_screen_x = framing_inset_x + end_pixel - pixel_scroll_x
+        values: list[Fraction] = [
+            scale,
+            start,
+            end,
+            end - start,
+            offset_y,
+            width,
+            height,
+            framing_inset_x,
+            normalized_dpr,
+            visible_width,
+            visible_scene_width,
+            pixel_scroll_x,
+            offset_y,
+            start_pixel,
+            end_pixel,
+            (end - start) * scale,
+            start_screen_x,
+            end_screen_x,
+            framing_inset_x - pixel_scroll_x,
+            -offset_y,
+            start / pixels_per_second,
+            end / pixels_per_second,
+            visible_scene_width / pixels_per_second,
+        ]
+        if navigation_end_scene_x is not None:
+            values.extend(
+                (
+                    navigation_end_scene_x,
+                    navigation_end_scene_x * scale,
+                    navigation_end_scene_x / pixels_per_second,
+                )
+            )
+
+        if snapshot is not None:
+            values.extend(
+                (
+                    snapshot.content_width,
+                    snapshot.content_height,
+                    snapshot.content_width * scale,
+                )
+            )
+            geometries = [
+                snapshot.ruler.geometry,
+                *(track.geometry for track in snapshot.tracks),
+                *(tick.geometry for tick in snapshot.ticks),
+                *(card.geometry for card in snapshot.cards),
+                snapshot.playhead.line_geometry,
+                snapshot.playhead.handle_geometry,
+            ]
+            if drag_overlay is not None:
+                geometries.extend(
+                    item.geometry for item in drag_overlay.clips
+                )
+            for geometry in geometries:
+                scaled_x = geometry.x * scale
+                scaled_width = geometry.width * scale
+                values.extend(
+                    (
+                        geometry.x,
+                        geometry.y,
+                        geometry.width,
+                        geometry.height,
+                        scaled_x,
+                        scaled_width,
+                        framing_inset_x + scaled_x - pixel_scroll_x,
+                    )
+                )
+        float_scale = float(scale)
+        float_start = float(start)
+        float_end = float(end)
+        float_offset_y = float(offset_y)
+        float_inset = float(framing_inset_x)
+        float_pixel_scroll_x = float(pixel_scroll_x)
+        float_values = [
+            float_scale,
+            float_start,
+            float_end,
+            float_offset_y,
+            float_inset,
+            float_pixel_scroll_x,
+            float_inset - float_pixel_scroll_x,
+            -float_offset_y,
+            float_start * float_scale,
+            float_end * float_scale,
+            (float_end - float_start) * float_scale,
+            float_inset
+            + float_start * float_scale
+            - float_pixel_scroll_x,
+            float_inset
+            + float_end * float_scale
+            - float_pixel_scroll_x,
+        ]
+        if navigation_end_scene_x is not None:
+            float_navigation_end = float(navigation_end_scene_x)
+            float_values.extend(
+                (
+                    float_navigation_end,
+                    float_navigation_end * float_scale,
+                )
+            )
+        if snapshot is not None:
+            float_values.extend(
+                (
+                    float(snapshot.content_width),
+                    float(snapshot.content_height),
+                    float(snapshot.content_width) * float_scale,
+                )
+            )
+            for geometry in geometries:
+                float_x = float(geometry.x)
+                float_width = float(geometry.width)
+                float_scaled_x = float_x * float_scale
+                float_scaled_width = float_width * float_scale
+                float_values.extend(
+                    (
+                        float_x,
+                        float(geometry.y),
+                        float_width,
+                        float(geometry.height),
+                        float_scaled_x,
+                        float_scaled_width,
+                        float_inset
+                        + float_scaled_x
+                        - float_pixel_scroll_x,
+                    )
+                )
+        return all(
+            math.isfinite(float(value)) for value in values
+        ) and all(math.isfinite(value) for value in float_values)
+    except (OverflowError, TypeError, ValueError, ZeroDivisionError):
+        return False
 
 
 def _quick_selection_modifier_active(
@@ -2518,6 +4335,7 @@ def _qml_viewport(
         "scrollY": float(viewport.pixel_scroll_y),
         "scaleX": float(viewport.scale_x),
         "dpr": float(viewport.dpr),
+        "framingInsetX": float(viewport.framing_inset_x),
         "visibleScene": _qml_geometry(viewport.visible_scene_geometry),
     }
 
