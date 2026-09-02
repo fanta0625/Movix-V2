@@ -15,6 +15,7 @@ from movix.core import (
     ProjectFormatError,
     ProjectFormatErrorCode,
     Time,
+    TrackKind,
     VideoDisplayTransform,
     VideoStream,
 )
@@ -353,6 +354,42 @@ def test_project_public_v04_entrypoints_round_trip_none_baseline(
     restored_from_file = Project.load_json(path)
     assert json.loads(path.read_bytes())["schema"] == "movix.project.v0.4"
     assert restored_from_file.assets[0].expected_media_baseline is None
+
+
+def test_v04_round_trip_persists_renamed_track_without_schema_fields(
+    tmp_path: Path,
+) -> None:
+    context = _context(MediaPathFlavor.POSIX, "/project/Edit.movix")
+    project = _project(
+        LocalSemanticMediaTarget(MediaPathFlavor.POSIX, "/project/media/a.mov")
+    )
+    editor = project.edit_timeline(project.timeline.id)
+    track = editor.add_track(
+        track_id="track-v1",
+        name="V1",
+        kind=TrackKind.VIDEO,
+        metadata={"movix.track": {"role": "main"}},
+    )
+    editor.rename_track(track.id, "Primary V")
+
+    document = target_project_to_v04_dict(project, target_context=context)
+    encoded_track = document["timeline"]["tracks"][0]
+    assert set(encoded_track) == {"id", "name", "kind", "metadata", "items"}
+    assert encoded_track["name"] == "Primary V"
+
+    restored = target_project_from_v04_bytes(
+        target_project_to_v04_bytes(project, target_context=context),
+        source_context=context,
+    )
+    assert restored.timeline.get_track(track.id).name == "Primary V"
+    assert create_project_semantic_snapshot(restored) == create_project_semantic_snapshot(
+        project
+    )
+
+    path = tmp_path / "renamed-track.movix"
+    project.save_json(path)
+    reopened = Project.load_json(path)
+    assert reopened.timeline.get_track(track.id).name == "Primary V"
 
 
 @pytest.mark.parametrize(

@@ -44,6 +44,7 @@ from movix.editing._snapshots import (
     AVClipLinkSnapshot,
     ClipSnapshot,
     PlacedClipSnapshot,
+    TrackSnapshot,
     thaw_json,
 )
 
@@ -171,6 +172,16 @@ def placed(candidate: _TargetProject, clip_id: str) -> PlacedClipSnapshot:
     raise AssertionError(f"missing Clip {clip_id}")
 
 
+def track_snapshot(
+    candidate: _TargetProject,
+    track_id: str = "track-s1",
+) -> TrackSnapshot:
+    for index, track in enumerate(candidate.timeline.tracks):
+        if track.id == track_id:
+            return TrackSnapshot.from_track(track, index)
+    raise AssertionError(f"missing Track {track_id}")
+
+
 def link_snapshot(
     candidate: _TargetProject,
     link_id: str = "link-1",
@@ -228,6 +239,41 @@ def linked_move_change(
             links=(link,),
         ),
     )
+
+
+def renamed_track_change(
+    candidate: _TargetProject,
+    *,
+    track_id: str = "track-s1",
+    new_name: str = "Captions",
+) -> TimelineGraphChange:
+    before_track = track_snapshot(candidate, track_id)
+    participant_clip_ids = set(before_track.item_ids)
+    participant_links = []
+    for link in candidate.timeline.av_clip_links:
+        if (
+            link.video_clip_id in participant_clip_ids
+            or link.audio_clip_id in participant_clip_ids
+        ):
+            participant_links.append(link_snapshot(candidate, link.id))
+            participant_clip_ids.update(
+                (link.video_clip_id, link.audio_clip_id)
+            )
+    clips = tuple(placed(candidate, clip_id) for clip_id in participant_clip_ids)
+    after_track = replace(before_track, name=new_name)
+    before = TimelineGraphParticipantState(
+        timeline_id=candidate.timeline.id,
+        clips=clips,
+        links=tuple(participant_links),
+        tracks=(before_track,),
+    )
+    after = TimelineGraphParticipantState(
+        timeline_id=candidate.timeline.id,
+        clips=clips,
+        links=tuple(participant_links),
+        tracks=(after_track,),
+    )
+    return TimelineGraphChange(before=before, after=after)
 
 
 def transaction(
@@ -363,6 +409,116 @@ def test_execute_timeline_prepares_one_entry_revision_and_isolated_candidate() -
     assert ProjectEditStatus.COMMITTED not in tuple(
         value for value in fields(result) if value.name == "status"
     )
+
+
+def test_execute_rename_track_uses_precise_track_participant_and_preserves_av_graph() -> None:
+    candidate = make_candidate()
+    history = make_history()
+    before_semantics = candidate_semantics(candidate)
+    change = renamed_track_change(
+        candidate,
+        track_id="track-v1",
+        new_name="Primary V",
+    )
+
+    result = execute(candidate, history, 0, (change,))
+
+    assert isinstance(result, PreparedProjectCommit)
+    assert result.next_project_revision == 1
+    assert result.next_history.cursor == 1
+    renamed = result.next_candidate.timeline.get_track("track-v1")
+    original = candidate.timeline.get_track("track-v1")
+    assert renamed.name == "Primary V"
+    assert renamed.id == original.id
+    assert renamed.kind is TrackKind.VIDEO
+    assert renamed.metadata == original.metadata
+    assert renamed.items == original.items
+    assert next(
+        index
+        for index, track in enumerate(result.next_candidate.timeline.tracks)
+        if track.id == renamed.id
+    ) == next(
+        index
+        for index, track in enumerate(candidate.timeline.tracks)
+        if track.id == original.id
+    )
+    assert result.next_candidate.timeline.get_av_clip_link("link-1") == (
+        candidate.timeline.get_av_clip_link("link-1")
+    )
+    entry_change = result.next_history.entries[0].change_set.application_order[0]
+    assert isinstance(entry_change, TimelineGraphChange)
+    assert entry_change.before.tracks == change.before.tracks
+    assert entry_change.after.tracks == change.after.tracks
+    assert candidate_semantics(candidate) == before_semantics
+
+
+def test_rename_track_history_replays_undo_redo_and_rejects_conflict_and_stale() -> None:
+    candidate = make_candidate()
+    history = make_history()
+    change = renamed_track_change(candidate)
+    prepared = execute(candidate, history, 0, (change,))
+    assert isinstance(prepared, PreparedProjectCommit)
+
+    undone = prepare_project_undo(
+        candidate=prepared.next_candidate,
+        history=prepared.next_history,
+        project_revision=1,
+        session_id="session-1",
+        base_state_id="state-undo",
+        prepare_id="prepare-undo",
+    )
+    assert isinstance(undone, PreparedProjectCommit)
+    assert undone.next_candidate.timeline.get_track("track-s1").name == "S1"
+
+    redone = prepare_project_redo(
+        candidate=undone.next_candidate,
+        history=undone.next_history,
+        project_revision=2,
+        session_id="session-1",
+        base_state_id="state-redo",
+        prepare_id="prepare-redo",
+    )
+    assert isinstance(redone, PreparedProjectCommit)
+    assert redone.next_candidate.timeline.get_track("track-s1").name == "Captions"
+
+    conflict_candidate = make_candidate()
+    conflict_candidate.edit_timeline(
+        conflict_candidate.timeline.id
+    ).rename_track("track-s1", "Changed elsewhere")
+    conflict_history = make_history()
+    conflict = execute(
+        conflict_candidate,
+        conflict_history,
+        0,
+        (change,),
+        transaction_id="transaction-track-conflict",
+    )
+    assert_rejected(conflict, ProjectEditingErrorCode.MUTATION_CONFLICT)
+    assert (
+        conflict_candidate.timeline.get_track("track-s1").name
+        == "Changed elsewhere"
+    )
+    assert conflict_history == make_history()
+
+    stale_candidate = make_candidate()
+    stale_history = make_history()
+    stale = prepare_project_execute(
+        candidate=stale_candidate,
+        history=stale_history,
+        project_revision=1,
+        session_id="session-1",
+        base_state_id="state-stale",
+        transaction=transaction(
+            (renamed_track_change(stale_candidate),),
+            revision=0,
+            transaction_id="transaction-track-stale",
+        ),
+        entry_id="entry-track-stale",
+        prepare_id="prepare-track-stale",
+    )
+    assert_rejected(stale, ProjectEditingErrorCode.PROJECT_STALE)
+    assert stale_candidate.timeline.get_track("track-s1").name == "S1"
+    assert stale_history == make_history()
 
 
 def test_execute_canvas_consumes_m3_and_empty_or_duplicate_settings_are_no_op() -> None:
@@ -974,7 +1130,7 @@ def test_engine_does_not_use_project_json_and_private_names_stay_private(
         monkeypatch.setattr(_TargetProject, name, forbidden_json)
     result = execute(candidate, make_history(), 0, (timeline_change(candidate),))
     assert isinstance(result, PreparedProjectCommit)
-    assert len(editing.__all__) == 18
+    assert len(editing.__all__) == 19
     assert len(editing.__all__) == len(set(editing.__all__))
     for name in (
         "ProjectPreparationResult",

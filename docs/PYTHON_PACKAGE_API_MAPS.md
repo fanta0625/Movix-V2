@@ -17,7 +17,7 @@
 | --- | ---: | --- |
 | `movix.core` | 57 | §2 |
 | `movix.compiler` | 2 | §3 |
-| `movix.editing` | 18 | §4 |
+| `movix.editing` | 19 | §4 |
 | `movix.program` | 42 | §5 |
 | `movix.preflight` | 47 | §6 |
 | `movix.media` | 53 | §7 |
@@ -59,13 +59,13 @@
 | --- | --- | --- |
 | `movix.compiler.simple_plan` | `SIMPLE_PLAN_SCHEMA`, `compile_simple_plan` | [Simple Plan JSON v0.1](formats/SIMPLE_PLAN_JSON_V0_1.md)，`tests/compiler/test_simple_plan.py` |
 
-## 4. `movix.editing`（18）
+## 4. `movix.editing`（19）
 
 公共入口：`from movix.editing import ...`。当前公共面是原生Project统一history与typed editing边界。
 
 | 能力族 / owner module | 当前公共名称 | 详细Contract与测试 |
 | --- | --- | --- |
-| Project edit operations / `movix.editing.project_edits` | `DeleteClipEdit`, `MoveClipEdit`, `ProjectEditOperation`, `ProjectEditRequest`, `ReplaceProgramSettingsEdit`, `SplitClipEdit`, `TrimClipEndEdit`, `TrimClipStartEdit` | [Project-level Unified History](editing/PROJECT_UNIFIED_HISTORY_V0_1.md)，`tests/editing/test_native_project_editing_foundation.py` |
+| Project edit operations / `movix.editing.project_edits` | `DeleteClipEdit`, `MoveClipEdit`, `ProjectEditOperation`, `ProjectEditRequest`, `RenameTrackEdit`, `ReplaceProgramSettingsEdit`, `SplitClipEdit`, `TrimClipEndEdit`, `TrimClipStartEdit` | [Project-level Unified History](editing/PROJECT_UNIFIED_HISTORY_V0_1.md)，`tests/editing/test_native_project_editing_foundation.py` |
 | typed result / `movix.editing.project_result` | `ProjectEditingError`, `ProjectEditingErrorCode`, `ProjectEditResult`, `ProjectEditStatus` | [Project-level Unified History](editing/PROJECT_UNIFIED_HISTORY_V0_1.md)，`tests/editing/test_project_history_foundation.py` |
 | bound editing façade / `movix.editing.project_session` | `ProjectEditObservation`, `ProjectEditSession`, `ProjectEditVersion` | [Project-level Unified History](editing/PROJECT_UNIFIED_HISTORY_V0_1.md)，`tests/editing/test_project_history_foundation.py` |
 | history observation / `movix.editing.project_history` | `ProjectHistoryItemMetadata`, `ProjectHistoryObservation`, `ProjectMutationOrigin` | [Project-level Unified History](editing/PROJECT_UNIFIED_HISTORY_V0_1.md)，`tests/editing/test_project_history_engine.py` |

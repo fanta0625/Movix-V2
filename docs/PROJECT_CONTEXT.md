@@ -43,7 +43,7 @@ Movix是**desktop-first、not desktop-only的AI-first专业非线性视频编辑
 
 ### 2.2 Editing与Project owner
 
-- `movix.editing`当前公共面是18项Project统一history API。
+- `movix.editing`当前公共面是19项Project统一history API。
 - 每个标签的`ProjectSession`是该标签`Project`、history、saved baseline、dirty、Project revision和commit的唯一owner；editing façade不持有第二份状态。
 - Timeline graph与`ProgramSettings`共享同一transaction、entry和history。Save不进入history，也不伪造Project edit。
 - 旧`DocumentSession`、`TimelineEditSession`、`EditHistory`和旧app `ProjectSnapshot`产品路线已经删除；不存在compatibility adapter、双owner、schema selector、fallback或双writer。
@@ -132,7 +132,7 @@ Preview和Export的详细状态分别见[A/V Preview Coordination](app/AV_PREVIE
 | --- | ---: |
 | `movix.core` | 57 |
 | `movix.compiler` | 2 |
-| `movix.editing` | 18 |
+| `movix.editing` | 19 |
 | `movix.program` | 42 |
 | `movix.preflight` | 47 |
 | `movix.media` | 53 |

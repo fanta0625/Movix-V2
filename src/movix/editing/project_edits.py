@@ -22,7 +22,12 @@ from ._project_history import (
     TimelineGraphParticipantState,
 )
 from ._project_candidate import clone_target_project
-from ._snapshots import AVClipLinkSnapshot, ClipSnapshot, PlacedClipSnapshot
+from ._snapshots import (
+    AVClipLinkSnapshot,
+    ClipSnapshot,
+    PlacedClipSnapshot,
+    TrackSnapshot,
+)
 from .project_history import ProjectMutationOrigin
 from .project_session import ProjectEditVersion
 
@@ -140,6 +145,21 @@ class ReplaceProgramSettingsEdit:
             raise TypeError("program_settings must be a ProgramSettings")
 
 
+@dataclass(frozen=True, slots=True)
+class RenameTrackEdit:
+    track_id: EntityId
+    new_name: str
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "track_id",
+            _require_entity_id(self.track_id, field_name="track_id"),
+        )
+        if not isinstance(self.new_name, str):
+            raise TypeError("new_name must be a string")
+
+
 ProjectEditOperation: TypeAlias = (
     MoveClipEdit
     | TrimClipStartEdit
@@ -147,6 +167,7 @@ ProjectEditOperation: TypeAlias = (
     | DeleteClipEdit
     | SplitClipEdit
     | ReplaceProgramSettingsEdit
+    | RenameTrackEdit
 )
 
 
@@ -157,6 +178,7 @@ _OPERATION_TYPES = (
     DeleteClipEdit,
     SplitClipEdit,
     ReplaceProgramSettingsEdit,
+    RenameTrackEdit,
 )
 
 
@@ -258,9 +280,20 @@ def _build_project_mutation_transaction(
 
 def _apply_graph_operation(
     candidate: _TargetProject,
-    operation: MoveClipEdit | TrimClipStartEdit | TrimClipEndEdit | DeleteClipEdit | SplitClipEdit,
+    operation: MoveClipEdit
+    | TrimClipStartEdit
+    | TrimClipEndEdit
+    | DeleteClipEdit
+    | SplitClipEdit
+    | RenameTrackEdit,
 ) -> None:
     timeline = candidate.timeline
+    if isinstance(operation, RenameTrackEdit):
+        candidate.edit_timeline(timeline.id).rename_track(
+            operation.track_id,
+            operation.new_name,
+        )
+        return
     link = timeline.find_av_clip_link_for_clip(operation.clip_id)
     editor = candidate.edit_timeline(candidate.timeline.id)
 
@@ -326,6 +359,8 @@ def _graph_change(
     after_clips = _placed_clips(after_timeline)
     before_links = _links(before_timeline)
     after_links = _links(after_timeline)
+    before_tracks = _tracks(before_timeline)
+    after_tracks = _tracks(after_timeline)
 
     participant_clip_ids = {
         clip_id
@@ -337,6 +372,19 @@ def _graph_change(
         for link_id in before_links.keys() | after_links.keys()
         if before_links.get(link_id) != after_links.get(link_id)
     }
+    participant_track_ids = {
+        track_id
+        for track_id in before_tracks.keys() | after_tracks.keys()
+        if _track_configuration(before_tracks.get(track_id))
+        != _track_configuration(after_tracks.get(track_id))
+    }
+    for track_id in participant_track_ids:
+        before_track = before_tracks.get(track_id)
+        after_track = after_tracks.get(track_id)
+        if before_track is not None:
+            participant_clip_ids.update(before_track.item_ids)
+        if after_track is not None:
+            participant_clip_ids.update(after_track.item_ids)
     for link in (*before_links.values(), *after_links.values()):
         if (
             link.link_id in participant_link_ids
@@ -346,7 +394,7 @@ def _graph_change(
             participant_link_ids.add(link.link_id)
             participant_clip_ids.update((link.video_clip_id, link.audio_clip_id))
 
-    if not participant_clip_ids and not participant_link_ids:
+    if not participant_clip_ids and not participant_link_ids and not participant_track_ids:
         return None
     before = TimelineGraphParticipantState(
         timeline_id=before_candidate.timeline.id,
@@ -360,6 +408,11 @@ def _graph_change(
             for link_id in participant_link_ids
             if link_id in before_links
         ),
+        tracks=tuple(
+            before_tracks[track_id]
+            for track_id in participant_track_ids
+            if track_id in before_tracks
+        ),
     )
     after = TimelineGraphParticipantState(
         timeline_id=after_candidate.timeline.id,
@@ -372,6 +425,11 @@ def _graph_change(
             after_links[link_id]
             for link_id in participant_link_ids
             if link_id in after_links
+        ),
+        tracks=tuple(
+            after_tracks[track_id]
+            for track_id in participant_track_ids
+            if track_id in after_tracks
         ),
     )
     return TimelineGraphChange(before=before, after=after)
@@ -391,3 +449,23 @@ def _links(timeline: _TargetTimeline) -> dict[EntityId, AVClipLinkSnapshot]:
         for link in timeline.av_clip_links
         if isinstance(link, AVClipLink)
     }
+
+
+def _tracks(timeline: _TargetTimeline) -> dict[EntityId, TrackSnapshot]:
+    return {
+        track.id: TrackSnapshot.from_track(track, index)
+        for index, track in enumerate(timeline.tracks)
+    }
+
+
+def _track_configuration(
+    snapshot: TrackSnapshot | None,
+) -> tuple[object, ...] | None:
+    if snapshot is None:
+        return None
+    return (
+        snapshot.index,
+        snapshot.name,
+        snapshot.kind,
+        snapshot.metadata,
+    )

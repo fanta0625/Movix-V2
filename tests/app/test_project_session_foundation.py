@@ -23,10 +23,12 @@ from movix.core._target_project import _TargetProject
 from movix.editing.project_edits import (
     MoveClipEdit,
     ProjectEditRequest,
+    RenameTrackEdit,
     ReplaceProgramSettingsEdit,
 )
 from movix.editing.project_result import ProjectEditingErrorCode, ProjectEditStatus
 from movix.editing._project_history import PreparedProjectCommit
+from movix.app.timeline_editing import TimelineEditCoordinator
 
 
 def settings(*, width: int = 1_920) -> ProgramSettings:
@@ -423,6 +425,154 @@ def test_execute_undo_redo_share_one_commit_gate_and_preserve_branch_rules() -> 
     assert branch.status is ProjectEditStatus.COMMITTED
     assert after_branch.editing.history.entry_count == 1
     assert not after_branch.editing.history.can_redo
+
+
+def test_track_rename_commits_once_and_replays_with_one_project_session_history() -> None:
+    _, session = stage_session()
+    before = session.observe()
+    committed = session.editing.execute(
+        ProjectEditRequest(
+            expected=before.editing.version,
+            operations=(RenameTrackEdit("track-a", "Renamed titles"),),
+            name="Rename track",
+            transaction_id="rename-track-a",
+        )
+    )
+    after = session.observe()
+
+    assert committed.status is ProjectEditStatus.COMMITTED
+    assert committed.entry_id is not None
+    assert after.project is not None
+    assert after.project.timeline.get_track("track-a").name == "Renamed titles"
+    assert after.state.project_revision == before.state.project_revision + 1
+    assert after.state.session_revision == before.state.session_revision + 1
+    assert after.state.is_dirty
+    assert after.editing.history.entry_count == 1
+    assert after.editing.history.cursor == 1
+
+    undone = session.editing.undo(expected=after.editing.version)
+    after_undo = session.observe()
+    assert undone.status is ProjectEditStatus.COMMITTED
+    assert after_undo.project is not None
+    assert after_undo.project.timeline.get_track("track-a").name == "Titles"
+    assert after_undo.state.project_revision == after.state.project_revision + 1
+    assert after_undo.editing.history.cursor == 0
+    assert not after_undo.state.is_dirty
+
+    redone = session.editing.redo(expected=after_undo.editing.version)
+    after_redo = session.observe()
+    assert redone.status is ProjectEditStatus.COMMITTED
+    assert after_redo.project is not None
+    assert after_redo.project.timeline.get_track("track-a").name == "Renamed titles"
+    assert after_redo.state.project_revision == after_undo.state.project_revision + 1
+
+    session.editing.undo(expected=after_redo.editing.version)
+    branched = session.editing.execute(
+        ProjectEditRequest(
+            expected=session.editing.observe().version,
+            operations=(RenameTrackEdit("track-a", "Alternate titles"),),
+            name="Branch rename",
+            transaction_id="rename-track-branch",
+        )
+    )
+    branched_observation = session.observe()
+    assert branched.status is ProjectEditStatus.COMMITTED
+    assert branched_observation.project is not None
+    assert (
+        branched_observation.project.timeline.get_track("track-a").name
+        == "Alternate titles"
+    )
+    assert branched_observation.editing.history.entry_count == 1
+    assert not branched_observation.editing.history.can_redo
+
+
+def test_timeline_edit_coordinator_is_the_real_track_rename_consumer() -> None:
+    _, session = stage_session()
+    coordinator = TimelineEditCoordinator(project_session=session)
+
+    result = coordinator.rename_track("track-a", "Coordinator title")
+
+    observation = coordinator.observe()
+    assert result.status is ProjectEditStatus.COMMITTED
+    assert result.entry_id is not None
+    assert observation.project is not None
+    assert (
+        observation.project.timeline.get_track("track-a").name
+        == "Coordinator title"
+    )
+    assert observation.editing.history.entry_count == 1
+
+
+def test_track_rename_no_op_failure_save_and_reopen_keep_session_boundaries(
+    tmp_path: Path,
+) -> None:
+    _, session = stage_session()
+    before = session.observe()
+    no_op = session.editing.execute(
+        ProjectEditRequest(
+            expected=before.editing.version,
+            operations=(RenameTrackEdit("track-a", "Titles"),),
+            name="Equivalent track name",
+        )
+    )
+    after_no_op = session.observe()
+    assert no_op.status is ProjectEditStatus.NO_OP
+    assert after_no_op.state == before.state
+    assert after_no_op.semantic_snapshot == before.semantic_snapshot
+    assert after_no_op.editing == before.editing
+
+    failed = session.editing.execute(
+        ProjectEditRequest(
+            expected=after_no_op.editing.version,
+            operations=(RenameTrackEdit("missing-track", "Missing"),),
+            name="Missing track",
+        )
+    )
+    after_failure = session.observe()
+    assert failed.status is ProjectEditStatus.REJECTED
+    assert after_failure.state == after_no_op.state
+    assert after_failure.semantic_snapshot == after_no_op.semantic_snapshot
+    assert after_failure.editing == after_no_op.editing
+
+    coordinator = TimelineEditCoordinator(project_session=session)
+    rename_result = coordinator.rename_track("track-a", "Saved title")
+    assert rename_result.status is ProjectEditStatus.COMMITTED
+    before_cancel = session.observe()
+    prepared_cancel = session._prepare_save(operation_id="cancel-track-save")
+    assert isinstance(prepared_cancel, session_module._PreparedSave)
+    cancelled = session._complete_save(prepared_cancel, cancelled=True)
+    after_cancel = session.observe()
+    assert cancelled.status is session_module.ProjectSessionOperationStatus.CANCELLED
+    assert after_cancel.state.project_revision == before_cancel.state.project_revision
+    assert after_cancel.editing.history == before_cancel.editing.history
+    assert after_cancel.semantic_snapshot == before_cancel.semantic_snapshot
+    assert after_cancel.state.is_dirty
+
+    before_save = session.observe()
+    history_before_save = before_save.editing.history
+    prepared_save = session._prepare_save(operation_id="save-track-rename")
+    assert isinstance(prepared_save, session_module._PreparedSave)
+    save_result = session._complete_save(prepared_save, succeeded=True)
+    after_save = session.observe()
+    assert save_result.status is session_module.ProjectSessionOperationStatus.COMMITTED
+    assert after_save.state.project_revision == before_save.state.project_revision
+    assert after_save.editing.history == history_before_save
+    assert not after_save.state.is_dirty
+    assert after_save.project is not None
+
+    path = tmp_path / "track-rename.movix"
+    after_save.project.save_json(path)
+    reopened_project = _TargetProject.load_json(path)
+    _, reopened_session = stage_session(
+        suffix="reopened",
+        project=reopened_project,
+    )
+    reopened = reopened_session.observe()
+    assert reopened.project is not None
+    assert reopened.project.timeline.get_track("track-a").name == "Saved title"
+    assert reopened.state.project_revision == 0
+    assert reopened.editing.history.entry_count == 0
+    assert not reopened.state.is_dirty
 
 
 def test_edit_no_op_and_empty_history_rejections_leave_owner_state_unchanged() -> None:
@@ -1407,7 +1557,7 @@ def test_snapshot_algorithm_and_public_surface_are_single_after_cutover() -> Non
     assert "class ProjectSemanticSnapshot" not in text
     assert not (root / "src/movix/editing/_project_semantics.py").exists()
     assert len(core.__all__) == len(set(core.__all__)) == 57
-    assert len(editing.__all__) == len(set(editing.__all__)) == 18
+    assert len(editing.__all__) == len(set(editing.__all__)) == 19
     assert len(app.__all__) == len(set(app.__all__)) == 134
     for name in (
         "ProjectSession",

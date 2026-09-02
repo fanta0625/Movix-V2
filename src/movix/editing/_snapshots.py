@@ -12,7 +12,10 @@ from movix.core import (
     TextClip,
     TimeRange,
     TimelineItem,
+    Track,
+    TrackKind,
 )
+from movix.core._validation import validate_entity_id
 
 
 @dataclass(frozen=True, slots=True)
@@ -111,6 +114,59 @@ class PlacedClipSnapshot:
 
 
 @dataclass(frozen=True, slots=True)
+class TrackSnapshot:
+    track_id: EntityId
+    index: int
+    name: str
+    kind: TrackKind
+    metadata: FrozenJSONDict
+    item_ids: tuple[EntityId, ...]
+
+    def __post_init__(self) -> None:
+        validate_entity_id(self.track_id)
+        if isinstance(self.index, bool) or not isinstance(self.index, int):
+            raise TypeError("index must be a non-bool integer")
+        if self.index < 0:
+            raise ValueError("index must be non-negative")
+        if not isinstance(self.name, str):
+            raise TypeError("name must be a string")
+        if not isinstance(self.kind, TrackKind):
+            raise TypeError("kind must be a TrackKind")
+        if not isinstance(self.metadata, FrozenJSONDict):
+            raise TypeError("metadata must be a FrozenJSONDict")
+        if not isinstance(self.item_ids, tuple):
+            raise TypeError("item_ids must be a tuple")
+        item_ids: set[EntityId] = set()
+        for item_id in self.item_ids:
+            resolved_id = validate_entity_id(item_id)
+            if resolved_id in item_ids:
+                raise ValueError("Track item IDs must be unique")
+            item_ids.add(resolved_id)
+
+    @classmethod
+    def from_track(cls, track: Track, index: int) -> TrackSnapshot:
+        if not isinstance(track, Track):
+            raise TypeError("track must be a Track")
+        metadata = freeze_json(dict(track.metadata))
+        if not isinstance(metadata, FrozenJSONDict):
+            raise AssertionError("Track metadata must be a JSON object")
+        return cls(
+            track_id=track.id,
+            index=index,
+            name=track.name,
+            kind=track.kind,
+            metadata=metadata,
+            item_ids=tuple(item.id for item in track.items),
+        )
+
+    def thaw_metadata(self) -> dict[str, object]:
+        metadata = thaw_json(self.metadata)
+        if not isinstance(metadata, dict):
+            raise AssertionError("TrackSnapshot metadata must thaw to a JSON object")
+        return metadata
+
+
+@dataclass(frozen=True, slots=True)
 class AVClipLinkSnapshot:
     link_id: EntityId
     video_clip_id: EntityId
@@ -148,6 +204,7 @@ __all__ = [
     "FrozenJSONValue",
     "LinkedAVSnapshot",
     "PlacedClipSnapshot",
+    "TrackSnapshot",
     "freeze_json",
     "thaw_json",
 ]

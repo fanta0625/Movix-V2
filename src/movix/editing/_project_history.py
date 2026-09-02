@@ -19,6 +19,7 @@ from ._snapshots import (
     AVClipLinkSnapshot,
     FrozenJSONDict,
     PlacedClipSnapshot,
+    TrackSnapshot,
     freeze_json,
 )
 from .project_history import ProjectMutationOrigin
@@ -68,6 +69,7 @@ class TimelineGraphParticipantState:
     timeline_id: EntityId
     clips: tuple[PlacedClipSnapshot, ...]
     links: tuple[AVClipLinkSnapshot, ...]
+    tracks: tuple[TrackSnapshot, ...]
 
     def __init__(
         self,
@@ -75,10 +77,12 @@ class TimelineGraphParticipantState:
         timeline_id: EntityId,
         clips: Sequence[PlacedClipSnapshot] = (),
         links: Sequence[AVClipLinkSnapshot] = (),
+        tracks: Sequence[TrackSnapshot] = (),
     ) -> None:
         resolved_timeline_id = validate_entity_id(timeline_id)
         clip_values = _require_ordered_sequence(clips, field_name="clips")
         link_values = _require_ordered_sequence(links, field_name="links")
+        track_values = _require_ordered_sequence(tracks, field_name="tracks")
 
         clip_ids: set[EntityId] = set()
         for clip in clip_values:
@@ -103,6 +107,28 @@ class TimelineGraphParticipantState:
                     "Timeline participant links require both member Clip snapshots"
                 )
 
+        track_ids: set[EntityId] = set()
+        track_indices: set[int] = set()
+        clip_ids_by_track: dict[EntityId, set[EntityId]] = {}
+        for clip in clip_values:
+            clip_ids_by_track.setdefault(clip.track_id, set()).add(
+                clip.clip.clip_id
+            )
+        for track in track_values:
+            if not isinstance(track, TrackSnapshot):
+                raise TypeError("tracks must contain TrackSnapshot values")
+            track_id = validate_entity_id(track.track_id)
+            if track_id in track_ids:
+                raise ValueError("Timeline participant Track IDs must be unique")
+            if track.index in track_indices:
+                raise ValueError("Timeline participant Track indexes must be unique")
+            if set(track.item_ids) != clip_ids_by_track.get(track_id, set()):
+                raise ValueError(
+                    "Track snapshots must match participant Clip membership"
+                )
+            track_ids.add(track_id)
+            track_indices.add(track.index)
+
         object.__setattr__(self, "timeline_id", resolved_timeline_id)
         object.__setattr__(
             self,
@@ -113,6 +139,11 @@ class TimelineGraphParticipantState:
             self,
             "links",
             tuple(sorted(link_values, key=lambda value: value.link_id)),
+        )
+        object.__setattr__(
+            self,
+            "tracks",
+            tuple(sorted(track_values, key=lambda value: (value.index, value.track_id))),
         )
 
 
@@ -128,6 +159,23 @@ class TimelineGraphChange:
             raise TypeError("TimelineGraphChange states must be participant states")
         if self.before.timeline_id != self.after.timeline_id:
             raise ValueError("TimelineGraphChange must keep the same Timeline identity")
+        before_tracks = {track.track_id: track for track in self.before.tracks}
+        after_tracks = {track.track_id: track for track in self.after.tracks}
+        if set(before_tracks) != set(after_tracks):
+            raise ValueError(
+                "TimelineGraphChange Track participant IDs must be unchanged"
+            )
+        for track_id, before_track in before_tracks.items():
+            after_track = after_tracks[track_id]
+            if (
+                before_track.index != after_track.index
+                or before_track.kind != after_track.kind
+                or before_track.metadata != after_track.metadata
+                or before_track.item_ids != after_track.item_ids
+            ):
+                raise ValueError(
+                    "TimelineGraphChange may only change Track.name"
+                )
 
     @property
     def timeline_id(self) -> EntityId:

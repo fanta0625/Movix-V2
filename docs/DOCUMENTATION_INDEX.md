@@ -89,7 +89,7 @@ API地图不是计划API清单、runtime manifest或数据结构大全。计划�
 | --- | --- |
 | [PROGRAM_SEMANTIC_EVALUATION_V0_1.md](program/PROGRAM_SEMANTIC_EVALUATION_V0_1.md) | 实现、消费或审核跨Preview/Export共享的只读Program语义；§§2–25保留历史linked-only决策并说明当前迁移后的实现，§26记录独立音频边界：video可选、有序audio contributions、零项静音及多项mix capability |
 | [PROGRAM_CONSUMER_PREFLIGHT_ADAPTERS_V0_1.md](program/PROGRAM_CONSUMER_PREFLIGHT_ADAPTERS_V0_1.md) | 既有设计/实现与v0.4-only reset及本批cutover均已Accepted；fresh unverified在证据完整时可READY，历史阻塞/Accept路线已退出；当前公共API仍以代码为准 |
-| [PROJECT_UNIFIED_HISTORY_V0_1.md](editing/PROJECT_UNIFIED_HISTORY_V0_1.md) | 修改当前18项公共editing API、Project统一history或`ProjectSession`唯一commit/history边界 |
+| [PROJECT_UNIFIED_HISTORY_V0_1.md](editing/PROJECT_UNIFIED_HISTORY_V0_1.md) | 当前`movix.editing`公共API与Project统一history、`ProjectSession`唯一commit/history边界 |
 | [EXPECTED_MEDIA_BASELINE_V0_1.md](media/EXPECTED_MEDIA_BASELINE_V0_1.md) | **v0.4-only Media Admission reset已Accepted**，固定五态矩阵与删除Accept/legacy/opaque路线；当前产品路线为Open、Preview与Export，正式Import/Replace/Relink和完整Media Panel仍是后续Product缺口 |
 | [MEDIA_PROBE_IMPORT_V0_1.md](media/MEDIA_PROBE_IMPORT_V0_1.md) | 修改probe/import、cadence、display、binding或Asset原子导入 |
 | [AUDIO_PLAYBACK_RESOLUTION_V0_1.md](media/AUDIO_PLAYBACK_RESOLUTION_V0_1.md) | 修改preview audio节目解析、sample grid、PTS或resampler phase；§13是只消费exact Audio Stream的source-independent decoder Accepted目标 |

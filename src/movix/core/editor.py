@@ -306,6 +306,21 @@ class _TimelineEditorAlgorithms:
         self._commit_tracks(tracks)
         return track
 
+    def rename_track(self, track_id: EntityId, new_name: str) -> Track:
+        timeline = self.timeline
+        track = timeline.get_track(track_id)
+        renamed = Track(
+            id=track.id,
+            name=new_name,
+            kind=track.kind,
+            items=track.items,
+            metadata=track.metadata,
+        )
+        if renamed == track:
+            return track
+        self._commit_track_updates({track.id: renamed})
+        return renamed
+
     def insert_media_clip(
         self,
         *,

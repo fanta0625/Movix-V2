@@ -435,6 +435,59 @@ class TimelineEditingContractTests(TestCase):
         after = tuple(track.id for track in scenario.editor.timeline.tracks)
         self.assertEqual(after, before)
 
+    def test_rename_track_preserves_identity_attributes_items_and_order(self) -> None:
+        scenario, clip = self._insert_video()
+        before_timeline = scenario.editor.timeline
+        before_track = before_timeline.get_track(scenario.video_track.id)
+
+        renamed = scenario.editor.rename_track(before_track.id, "Primary V")
+
+        after_timeline = scenario.editor.timeline
+        after_track = after_timeline.get_track(before_track.id)
+        self.assertEqual(renamed, after_track)
+        self.assertEqual(after_track.name, "Primary V")
+        self.assertEqual(after_track.id, before_track.id)
+        self.assertEqual(after_track.kind, before_track.kind)
+        self.assertEqual(after_track.metadata, before_track.metadata)
+        self.assertEqual(after_track.items, before_track.items)
+        self.assertEqual(
+            tuple(track.id for track in after_timeline.tracks),
+            tuple(track.id for track in before_timeline.tracks),
+        )
+        self.assertEqual(after_timeline.av_clip_links, before_timeline.av_clip_links)
+        self.assertEqual(after_timeline.get_item(clip.id), clip)
+
+    def test_rename_track_rejects_invalid_name_without_mutation(self) -> None:
+        scenario = make_scenario()
+        before_timeline = scenario.editor.timeline
+        before_snapshot = create_project_semantic_snapshot(scenario.project)
+
+        with expect_core_error(self, ErrorCode.INVALID_TRACK):
+            scenario.editor.rename_track(scenario.video_track.id, None)  # type: ignore[arg-type]
+
+        self.assertIs(scenario.editor.timeline, before_timeline)
+        self.assertEqual(
+            create_project_semantic_snapshot(scenario.project), before_snapshot
+        )
+
+    def test_rename_track_missing_target_and_same_name_are_atomic_no_ops(self) -> None:
+        scenario = make_scenario()
+        before_timeline = scenario.editor.timeline
+        before_snapshot = create_project_semantic_snapshot(scenario.project)
+
+        with expect_core_error(self, ErrorCode.ENTITY_NOT_FOUND):
+            scenario.editor.rename_track("missing-track", "New name")
+
+        returned = scenario.editor.rename_track(
+            scenario.video_track.id,
+            scenario.video_track.name,
+        )
+        self.assertIs(returned, scenario.video_track)
+        self.assertIs(scenario.editor.timeline, before_timeline)
+        self.assertEqual(
+            create_project_semantic_snapshot(scenario.project), before_snapshot
+        )
+
     def test_move_rejects_wrong_track_type_and_overlap_atomically(self) -> None:
         scenario, clip = self._insert_video()
         before = item_state(scenario.editor, scenario.video_track.id)

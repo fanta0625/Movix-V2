@@ -13,6 +13,7 @@ import pytest
 import movix.app as app
 import movix.core as core
 import movix.editing as editing
+from movix.editing import RenameTrackEdit
 from movix.app.project_storage import (
     ProjectDurability,
     ProjectPublicationMethod,
@@ -965,7 +966,9 @@ def test_public_api_and_schema_are_on_the_native_product_route() -> None:
     }
 
     assert len(core.__all__) == len(set(core.__all__)) == 57
-    assert len(editing.__all__) == len(set(editing.__all__)) == 18
+    assert len(editing.__all__) == len(set(editing.__all__)) == 19
+    assert "RenameTrackEdit" in editing.__all__
+    assert editing.RenameTrackEdit is RenameTrackEdit
     assert len(app.__all__) == len(set(app.__all__)) == 134
     assert private_names.isdisjoint(app.__all__)
     assert core.PROJECT_JSON_SCHEMA == "movix.project.v0.4"

@@ -31,7 +31,12 @@ from ._project_history import (
     TimelineGraphParticipantState,
 )
 from ._project_candidate import clone_target_project
-from ._snapshots import AVClipLinkSnapshot, ClipSnapshot, PlacedClipSnapshot
+from ._snapshots import (
+    AVClipLinkSnapshot,
+    ClipSnapshot,
+    PlacedClipSnapshot,
+    TrackSnapshot,
+)
 
 
 ProjectPreparationResult: TypeAlias = PreparedProjectCommit | ProjectEditResult
@@ -397,8 +402,25 @@ def _validate_graph_participation(
     before_link_ids = {value.link_id for value in change.before.links}
     after_link_ids = {value.link_id for value in change.after.links}
     participant_link_ids = before_link_ids | after_link_ids
+    before_track_ids = {value.track_id for value in change.before.tracks}
+    after_track_ids = {value.track_id for value in change.after.tracks}
+    participant_track_ids = before_track_ids | after_track_ids
     expected_clips = {value.clip.clip_id: value for value in expected.clips}
     expected_links = {value.link_id: value for value in expected.links}
+    expected_tracks = {value.track_id: value for value in expected.tracks}
+
+    for track_id in participant_track_ids:
+        current = _find_track_snapshot(timeline, track_id)
+        if current != expected_tracks.get(track_id):
+            raise _EngineRejection(
+                conflict_code,
+                "Current Timeline Track participation does not match the expected side",
+                {
+                    "reason": "timeline_track_state_mismatch",
+                    "timeline_id": timeline.id,
+                    "track_id": track_id,
+                },
+            )
 
     for clip_id in participant_clip_ids:
         current = _find_placed_clip(timeline, clip_id)
@@ -555,6 +577,9 @@ def _apply_timeline_target(
         else:
             raise AssertionError("Closed Clip snapshots only support media and text")
 
+    for track in target.tracks:
+        editor.rename_track(track.track_id, track.name)
+
     for link in target.links:
         editor.link_av_clips(
             video_clip_id=link.video_clip_id,
@@ -568,6 +593,13 @@ def _find_placed_clip(timeline: Timeline, clip_id: EntityId) -> PlacedClipSnapsh
         for item in track.items:
             if item.id == clip_id:
                 return PlacedClipSnapshot(track.id, ClipSnapshot.from_item(item))
+    return None
+
+
+def _find_track_snapshot(timeline: Timeline, track_id: EntityId) -> TrackSnapshot | None:
+    for index, track in enumerate(timeline.tracks):
+        if track.id == track_id:
+            return TrackSnapshot.from_track(track, index)
     return None
 
 

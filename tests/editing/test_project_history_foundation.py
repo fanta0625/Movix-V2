@@ -7,7 +7,7 @@ from threading import Thread
 import pytest
 
 import movix.editing as editing
-from movix.core import FrameRate, Time, TimeRange
+from movix.core import FrameRate, Time, TimeRange, TrackKind
 from movix.core._project_semantic_snapshot import create_project_semantic_snapshot
 from movix.core._sequence_program import ProgramCanvas, ProgramSettings
 from movix.core._target_project import _TargetProject
@@ -30,6 +30,7 @@ from movix.editing._snapshots import (
     ClipSnapshot,
     FrozenJSONDict,
     PlacedClipSnapshot,
+    TrackSnapshot,
     freeze_json,
     thaw_json,
 )
@@ -176,6 +177,7 @@ def test_history_state_validates_entries_and_cursor_range() -> None:
     (
         "clips",
         "links",
+        "tracks",
         "application_order",
         "transaction_impact_summary",
         "entry_impact_summary",
@@ -199,6 +201,11 @@ def test_ordered_history_boundaries_reject_non_sequence_collections(
             TimelineGraphParticipantState(
                 timeline_id="timeline-1",
                 links=value,  # type: ignore[arg-type]
+            )
+        elif boundary == "tracks":
+            TimelineGraphParticipantState(
+                timeline_id="timeline-1",
+                tracks=value,  # type: ignore[arg-type]
             )
         elif boundary == "application_order":
             ProjectChangeSet(value)  # type: ignore[arg-type]
@@ -265,6 +272,124 @@ def test_ordered_list_inputs_preserve_domain_order_and_declared_canonicalization
     assert first_entry.impact_summary == ("first", "second")
     assert history.entries == (first_entry, second_entry)
     assert participants.clips == (earlier_clip, later_clip)
+
+
+def test_track_participants_are_precise_immutable_graph_data() -> None:
+    metadata = freeze_json({"movix.track": {"role": "main"}})
+    assert isinstance(metadata, FrozenJSONDict)
+    first = TrackSnapshot(
+        track_id="track-v1",
+        index=2,
+        name="V1",
+        kind=TrackKind.VIDEO,
+        metadata=metadata,
+        item_ids=("clip-1",),
+    )
+    second = TrackSnapshot(
+        track_id="track-a1",
+        index=0,
+        name="A1",
+        kind=TrackKind.AUDIO,
+        metadata=metadata,
+        item_ids=(),
+    )
+    participant = TimelineGraphParticipantState(
+        timeline_id="timeline-1",
+        clips=(make_clip(clip_id="clip-1", track_id="track-v1"),),
+        tracks=(first, second),
+    )
+
+    assert participant.tracks == (second, first)
+    with pytest.raises(ValueError, match="membership"):
+        TimelineGraphParticipantState(
+            timeline_id="timeline-1",
+            clips=(make_clip(clip_id="clip-1", track_id="track-v1"),),
+            tracks=(replace(first, item_ids=()),),
+        )
+
+
+def test_track_graph_changes_are_closed_to_name_only() -> None:
+    metadata = freeze_json({"movix.track": {"role": "main"}})
+    changed_metadata = freeze_json({"movix.track": {"role": "alt"}})
+    assert isinstance(metadata, FrozenJSONDict)
+    assert isinstance(changed_metadata, FrozenJSONDict)
+    video = TrackSnapshot(
+        track_id="track-v1",
+        index=0,
+        name="V1",
+        kind=TrackKind.VIDEO,
+        metadata=metadata,
+        item_ids=(),
+    )
+    audio = TrackSnapshot(
+        track_id="track-a1",
+        index=1,
+        name="A1",
+        kind=TrackKind.AUDIO,
+        metadata=metadata,
+        item_ids=(),
+    )
+
+    def participant(
+        tracks: tuple[TrackSnapshot, ...],
+        clips: tuple[PlacedClipSnapshot, ...] = (),
+    ) -> TimelineGraphParticipantState:
+        return TimelineGraphParticipantState(
+            timeline_id="timeline-1",
+            clips=clips,
+            tracks=tracks,
+        )
+
+    valid = TimelineGraphChange(
+        before=participant((video, audio)),
+        after=participant((replace(video, name="Primary V"), audio)),
+    )
+    assert valid.after.tracks[0].name == "Primary V"
+
+    extra = TrackSnapshot(
+        track_id="track-v2",
+        index=2,
+        name="V2",
+        kind=TrackKind.VIDEO,
+        metadata=metadata,
+        item_ids=(),
+    )
+    membership_before = replace(video, item_ids=("clip-1",))
+    membership_after = replace(video, item_ids=("clip-2",))
+    invalid_changes = (
+        ("add", participant((video, audio)), participant((video, audio, extra))),
+        ("remove", participant((video, audio)), participant((video,))),
+        (
+            "reorder",
+            participant((video, audio)),
+            participant((replace(video, index=1), replace(audio, index=0))),
+        ),
+        (
+            "kind",
+            participant((video, audio)),
+            participant((replace(video, kind=TrackKind.AUDIO), audio)),
+        ),
+        (
+            "metadata",
+            participant((video, audio)),
+            participant((replace(video, metadata=changed_metadata), audio)),
+        ),
+        (
+            "item membership",
+            participant(
+                (membership_before,),
+                (make_clip(clip_id="clip-1", track_id="track-v1"),),
+            ),
+            participant(
+                (membership_after,),
+                (make_clip(clip_id="clip-2", track_id="track-v1"),),
+            ),
+        ),
+    )
+
+    for label, before, after in invalid_changes:
+        with pytest.raises(ValueError, match="Track"):
+            TimelineGraphChange(before=before, after=after)
 
 
 def test_history_undo_redo_are_pure_cursor_transitions() -> None:
@@ -631,7 +756,7 @@ def test_foundation_defines_no_published_project_or_history_owner() -> None:
     assert not hasattr(foundation, "ProjectEditSession")
     assert not hasattr(foundation, "PublishedProjectState")
     assert not hasattr(PreparedProjectCommit, "commit")
-    assert len(editing.__all__) == 18
+    assert len(editing.__all__) == 19
     assert len(editing.__all__) == len(set(editing.__all__))
     for name in (
         "ProjectHistoryEntry",

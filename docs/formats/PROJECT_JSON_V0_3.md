@@ -11,7 +11,7 @@
 - 历史格式：[Project JSON v0.2](PROJECT_JSON_V0_2.md)与[Project JSON v0.1](PROJECT_JSON_V0_1.md)只保留字段与设计历史，不拥有runtime reader语义或兼容承诺。
 - 后继战略裁决：`DEC-PJM-TARGET-001`固定“目标v0.3与新产品需求优先”。冲突的旧Contract、private foundation、旧公共API形状和旧测试断言允许修改或放弃，不建设兼容层；任何实施批仍必须保持仓库可运行，不能提交新旧模型各完成一半的产品状态。
 
-本文保留第一代单Sequence/ProgramSettings/Timeline结构的历史来源；v0.3输入分类、迁移和公共API不再是目标Contract。当前写入、读取、semantic media target与expected baseline只以v0.4 Contract为准；代码`__all__`仍是当前实现公共面的oracle，直到后继原子cutover同步删除旧名称。
+本文保留第一代单Sequence/ProgramSettings/Timeline结构的历史来源；v0.3输入分类、迁移和公共API不再是目标Contract。当前写入、读取、semantic media target与expected baseline只以v0.4 Contract为准；当前公共API不由本历史Contract定义，只以各包代码`__all__`和[Python Package API Maps](../PYTHON_PACKAGE_API_MAPS.md)为准。
 
 ## 2. 产品锚点、目标与非目标
 
@@ -702,7 +702,7 @@ PJM-I1当时至少证明：
 - `SequenceProgramModel`与Project合法性都要求exactly one graph，旧额外graph断言已经退出，没有兼容行为。
 - editing、ProjectSession和storage直接消费Core唯一v0.3 `ProjectSemanticSnapshot`；app旧`ProjectSnapshot`算法已删除，没有第二或第三套baseline算法。
 - Compiler、真实Save/Open、Workspace/ProjectSession、Router、Qt、example和产品composition均已切到目标模型；旧`DocumentSession`和v0.2产品writer调用链已删除。
-- `movix.editing.__all__`当前为准确且唯一的18项；`movix.core`和`movix.app`当前数量分别为54和132，并且已经按各自代码`__all__`登记到Package API Map。本Contract不复制旧40/105现场清单，代码`__all__`仍是oracle。
+- 原始NPE-CUT提交`21c54e4`历史时点的`movix.editing.__all__`为准确且唯一的18项，且不含`RenameTrackEdit`；这是历史数量，不代表当前公共面。当前公共面只以代码各包`__all__`和[Python Package API Maps](../PYTHON_PACKAGE_API_MAPS.md)为准；当前`movix.editing`代码为19项且唯一。
 - API Map、PROJECT_CONTEXT、DOCUMENTATION_INDEX与Sequence/History/JSON/Workspace/Preview/Export详细Contract已经同步；完整`pytest`为1465 passed、0 skipped，compileall、diff check、链接、owner、legacy、fallback、双writer、双Router和依赖扫描均已通过。当前只剩本次现时事实重验证、最终代码态人工证据覆盖确认和战略审核，因此累计NPE-CUT仍不可提交；这不是schema、writer或owner的双路线。README按项目策略延期至产品阶段完成或用户另行明确授权后集中同步，不属于本次NPE-CUT门禁。
 
 以下两段保留PJM-I1与NPS-I1在2026年7月的private实施现场，不追溯改写当时范围、数量或产品可达性：
