@@ -5300,6 +5300,47 @@ def test_timeline_drag_overlay_tab_switch_and_close_revoke_without_mutation(
     _dispose_window(window, app)
 
 
+def test_timeline_snap_state_is_per_tab(tmp_path: Path) -> None:
+    app = _app()
+    from movix.core import FrameRate, ProgramCanvas, ProgramSettings
+    from movix.ui.qt import WorkspaceWindow
+
+    settings = ProgramSettings(
+        FrameRate(25),
+        ProgramCanvas(1_920, 1_080, Fraction(1, 1)),
+    )
+    window = WorkspaceWindow()
+    for suffix in ("a", "b"):
+        path = _media_ready_video_compiled_path(
+            tmp_path / f"snap-session-{suffix}.movix",
+            project_id=f"project-snap-session-{suffix}",
+            sequence_id=f"sequence-snap-session-{suffix}",
+            program_settings=settings,
+        )
+        opened = window.open_project(path)
+        assert opened is not None and opened.status.value == "committed"
+
+    tab_a, tab_b = window.workspace.observe().tabs
+    runtime_a = window._tabs_by_id[tab_a.tab_id]
+    runtime_b = window._tabs_by_id[tab_b.tab_id]
+    window.show()
+    app.processEvents()
+
+    assert runtime_a.timeline.snap_enabled is False
+    assert runtime_b.timeline.snap_enabled is False
+    runtime_a.timeline.set_snap_enabled(True)
+    assert runtime_a.timeline.snap_enabled is True
+    assert runtime_b.timeline.snap_enabled is False
+
+    window.tab_widget.setCurrentWidget(runtime_a.page)
+    app.processEvents()
+    assert runtime_a.timeline.snap_enabled is True
+    window.tab_widget.setCurrentWidget(runtime_b.page)
+    app.processEvents()
+    assert runtime_b.timeline.snap_enabled is False
+    _dispose_window(window, app)
+
+
 def test_timeline_viewport_is_per_tab_and_current_tab_gated(
     tmp_path: Path,
 ) -> None:

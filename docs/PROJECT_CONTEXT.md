@@ -195,6 +195,29 @@ Preview和Export的详细状态分别见[A/V Preview Coordination](app/AV_PREVIE
 
 - `IMPL-QTQUICK-TIMELINE-SINGLE-RENDERER-C4 = VERIFIED`（2026-09-02，`DOC-QTQUICK-TIMELINE-C4-FINAL-CLOSEOUT-006D`）：C4 唯一 production 路线是一个 `QQuickView` 加一个 `QWidget.createWindowContainer()`；旧 Timeline QGraphics 路线、`QQuickWidget`、fallback 和第二 renderer 均不存在。`005H` 正式 Windows GUI evidence 保持 `VERIFIED`。`006B` 已删除 C4 专用 probe/campaign 接线、工具和测试，通用 `timeline_renderer_runtime_observation` 保留。`006C` 正式 Normal run=`5ecb63214413409aa574ecd36682577e`、Debug run=`e2c7ae7e997e4e70bf442b61eb7254c6`，两次均为 `embedding=qquickview_window_container`、`backend=direct3d11`、`device_state=null`，生命周期为 `initialization`、`scenegraph`、`after_synchronizing`、`after_frame_end`、`release`，无 `typed_failure`；File/Debug 技术元数据一致但 `run_id` 不同，`826dab3f...` 不属于最终配对。`direct3d11` 与 `device_state=null` 只是本次技术观察，不是硬件承诺、性能 SLA 或正确性保证。R档、`OPEN-012-R`、固定阈值及30-run/三轮 campaign 已撤销，不构成当前门。本 `VERIFIED` 仅表示 Qt Quick Timeline 单 renderer 原子切换、当前约定 GUI 范围、006B 清理和生产 RHI evidence 闭合；不扩大为 C5、完整 Timeline/Product、完整 Diagnostics、真实 media performance 或发布完成。`TE-REQ-025–030、041–045、049–051、056、076–086`、`TE-SC-003、007、008、014、015、019–024` 与 `RDI-REQ-080–090`、`RDI-SC-043–047` 的更大产品/Diagnostics范围仍按各自 owner 状态解释。
 
+- `C5` 已退休为阶段标签（用户授权的 `DECIDED` 治理调整），不再作为任何能力的
+  完成门或延期汇总。后续按明确 owner 的能力轨道推进：Core/editing 的轨道操作、跨轨
+  move 与 lock；Timeline session/projection 的 snapping；Sequence 与 editing history
+  的 marker；Media、Source Monitor、Timeline/editing 与 Workspace 的
+  Source-to-Timeline；`movix.media` 的 filmstrip/waveform/decoder/cache artifact；
+  用户明确重开后的无障碍；以及真实消费者后的 performance/proxy/cache 观察。该调整不关闭
+  任何 Product 场景、Contract、C4 evidence、完整 Timeline/Product、真实媒体性能或发布；
+  历史文档中的 C5 仅保留其形成时的证据语境。
+
+- `IMPL-TIMELINE-SAME-TRACK-SNAP-SESSION-007B = VERIFIED`（自动与正式 Windows GUI
+  证据）：每标签 Qt Quick adapter 现在有不持久化的 Snap 开关；开启后当前同轨 body
+  move 只向可见 playhead、其他 Clip edge、Sequence start 或内容 EOS 对齐，并显示目标
+  类型与精确时间。拖动只更新 transient overlay；release 继续只生成一次既有
+  `target_track_id=None` intent；取消、stale、标签切换与关闭清除 feedback。自动证据覆盖
+  开关、四类 target、缩放阈值、linked card、边界、Snap-off、取消/stale、单次 release
+  与每标签隔离。正式入口为
+  `movix E:\projects\Movix-V2\tests\fixtures\media\linked_av_project.movix.json`；
+  本地物理 Windows 桌面人工清单九项均 `PASS`：Snap 开关、无编辑状态变化、四类 target、
+  类型与精确时间反馈、单次 release 与 Undo/Redo、Snap-off、Escape/cancel/close 清理、
+  控制台无 traceback/fatal/卡死/重复窗口。该人工证据将本切片正式 GUI smoke 从
+  `DEFERRED` 更新为 `VERIFIED`；不关闭完整 `TE-REQ-061–065`、`TE-SC-011`，不覆盖
+  marker、modifier、trim、跨轨、lock、Media、无障碍、性能、完整 Timeline/Product 或发布。
+
 - `REVIEW-DESIGN-DESKTOP-SETTINGS-NO-AUTO-COLLAPSE-007F = Accepted`保持不变。`007D`及`007D1`当前实现均为`VERIFIED`，但不扩写为真实 AI workflow 或 AI 能力完成；真实 AI workflow 继续为`FRONTIER`。`007G = VERIFIED`（Settings 常驻与 Workspace splitter hard-stop）、`007G1 = VERIFIED`（该范围复审）及`REPAIR-IMPL-DESKTOP-AI-SPLITTER-ADJACENT-BOUNDARY-007G2 = VERIFIED`（相邻边界修复）保持既有回流状态；007G与007G1不改写为`Accepted`。两个 UI 测试文件完整门为`165 passed、22 warnings`，007G1聚焦门为`31 passed、110 deselected`，hard-stop专项为`12/12 passed`，PySide6实际执行，`compileall`与`git diff --check`均通过；007G2正式`movix`入口人工复验通过。`REPAIR-DESIGN-TIMELINE-BODY-MOVE-HARD-STOP-SCOPE-007H0 = Accepted`的当前水平同轨范围已由`007H = VERIFIED`实现；trim仅作回归验证。`007E1 = VERIFIED`的自动证据为聚焦`9 passed`、`test_qt_workspace_window.py`为`159 passed、22 warnings`、`test_qt_application_entry.py`为`24 passed`、`test_workspace_commands.py`为`86 passed`，PySide6实际执行且无skip，`compileall`与`git diff --check`均通过；用户已通过007E1原失败点的针对性正式入口人工复验。当前完整`007E` Windows GUI矩阵已由`008G3 = VERIFIED`累计人工门关闭；该结论不等同完整Workspace、完整Desktop UI、完整Product、可合并或可发布。本次累计集成收口已完成。
 
 - `REPAIR-DESIGN-TIMELINE-LINKED-AV-REFERENCE-VISUALS-008A = Accepted`（2026-08-26；`REPAIR-DESIGN-TIMELINE-LINKED-AV-REFERENCE-VISUALS-STATUS-008A1 = VERIFIED`）：保留008A已形成的全部视觉决定；008A1状态返修已验证。本决定正式`REOPEN REVIEW-DESIGN-TIMELINE-LINKED-AV-HANDLES-WAVEFORM-006L`，并`SUPERSEDE`其旧10 logical-px全卡高lane、2px rail与4px短帽为14 logical-px全卡高edge hit lane及居中的4 x 30 logical-px grip。当前状态矩阵固定normal/card hover/edge hover/pressed/selected/active-trim；ready时影片带覆盖整卡、waveform在下缘约1/4透明叠加，未ready时只能显示各Clip诚实placeholder。真实filmstrip/waveform、decoder/cache仍为未来`movix.media` owner；不新增pair resource state、公共API、Project/schema或实现声明。

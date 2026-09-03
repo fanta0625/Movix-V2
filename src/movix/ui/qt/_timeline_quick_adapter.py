@@ -22,7 +22,7 @@ try:
     )
     from PySide6.QtGui import QCloseEvent
     from PySide6.QtQml import QQmlComponent
-    from PySide6.QtQuick import QQuickView
+    from PySide6.QtQuick import QQuickItem, QQuickView
     from PySide6.QtWidgets import (
         QApplication,
         QAbstractSlider,
@@ -41,6 +41,7 @@ from shiboken6 import isValid
 from movix.app import CommandId
 from movix.core import Time, TimeRange
 from movix.ui import MoveClipIntent, TrimClipEndIntent, TrimClipStartIntent
+from movix.ui.viewmodel.timeline import _format_time_label
 from movix.ui.viewmodel._timeline_render_projection import (
     _PixelGeometry,
     _TimelineDragOverlay,
@@ -142,6 +143,13 @@ _FIT_PADDING: Final[Fraction] = Fraction(32, 1)
 _NAVIGATION_TAIL_MINIMUM: Final[Fraction] = Fraction(10, 1)
 _WHEEL_SCROLL_STEP: Final[Fraction] = Fraction(40, 1)
 _SCROLLBAR_MAXIMUM: Final[int] = 1_000_000
+_SNAP_THRESHOLD_LOGICAL_PIXELS: Final[Fraction] = Fraction(8, 1)
+_SNAP_TARGET_PRIORITY: Final[dict[str, int]] = {
+    "playhead": 0,
+    "sequence_start": 1,
+    "content_eos": 2,
+    "clip_edge": 3,
+}
 
 
 class _PointerMode(str, Enum):
@@ -189,6 +197,16 @@ class _ActiveTrimBounds:
     start_max: Time
     end_min: Time
     end_max: Time | None
+
+
+@dataclass(frozen=True, slots=True)
+class _SnapTarget:
+    """One visible, explainable session-only Timeline snap target."""
+
+    kind: str
+    label: str
+    time: Time
+    content_x: Fraction
 
 
 @dataclass(frozen=True, slots=True)
@@ -249,6 +267,7 @@ class _TimelineQuickAdapter(QWidget):
         self._accepted_render_envelope: _TimelineRenderEnvelope | None = None
 
         self._quick_view: QQuickView | None = None
+        self._snap_toggle_item: QQuickItem | None = None
         self._qml_component: QQmlComponent | None = None
         self._container: QWidget | None = None
         self._horizontal_scrollbar = QScrollBar(
@@ -281,6 +300,7 @@ class _TimelineQuickAdapter(QWidget):
         self._selected_clip_id: str | None = None
         self._selected_clip_ids: tuple[str, ...] = ()
         self._left_press_handled = False
+        self._snap_toggle_pointer_active = False
         self._shared_seam_entry: _SharedSeamEntry | None = None
         self._last_hit_window_x: Fraction | None = None
         self._hover_hit: _PointerHit | None = None
@@ -294,6 +314,8 @@ class _TimelineQuickAdapter(QWidget):
         self._active_move_bounds: _ActiveMoveBounds | None = None
         self._active_trim_bounds: _ActiveTrimBounds | None = None
         self._rejection_visual: dict[str, str] | None = None
+        self._snap_enabled = False
+        self._snap_feedback: _SnapTarget | None = None
         self._resume_viewport_sync_pending = False
         self._initial_framing_pending = True
         self._last_pointer_window_x: Fraction | None = None
@@ -352,6 +374,21 @@ class _TimelineQuickAdapter(QWidget):
     @property
     def last_trim_end_intent(self) -> TrimClipEndIntent | None:
         return self._last_trim_end_intent
+
+    @property
+    def snap_enabled(self) -> bool:
+        return self._snap_enabled
+
+    def set_snap_enabled(self, enabled: bool) -> None:
+        """Set this tab's non-persistent body-move snap preference."""
+
+        if type(enabled) is not bool:
+            raise TypeError("enabled must be a bool")
+        if self._snap_enabled == enabled:
+            return
+        self._snap_enabled = enabled
+        self._snap_feedback = None
+        self._publish_snap_visual()
 
     @property
     def _applied_viewport_visual(self) -> _TimelineViewportVisual | None:
@@ -485,6 +522,11 @@ class _TimelineQuickAdapter(QWidget):
             state,
             requested_screen_delta / state.press_scale,
         )
+        if state.mode is _PointerMode.MOVE:
+            delta, target = self._snap_move_delta(state, delta, envelope)
+            self._set_snap_feedback(target)
+        else:
+            self._set_snap_feedback(None)
         if not self._publish_drag_overlay(
             self._build_drag_overlay(state, delta)
         ):
@@ -530,6 +572,9 @@ class _TimelineQuickAdapter(QWidget):
             state,
             requested_screen_delta / state.press_scale,
         )
+        if state.mode is _PointerMode.MOVE:
+            delta, target = self._snap_move_delta(state, delta, envelope)
+            self._set_snap_feedback(target)
         intent = (
             None
             if delta == 0
@@ -1018,6 +1063,180 @@ class _TimelineQuickAdapter(QWidget):
             next_end = min(bounds.end_max.to_fraction(), next_end)
         return (next_end - current_end) * pixels_per_second
 
+    def _snap_move_delta(
+        self,
+        state: _PointerState,
+        requested_delta: Fraction,
+        envelope: _TimelineRenderEnvelope,
+    ) -> tuple[Fraction, _SnapTarget | None]:
+        """Snap a legal body-move delta to one visible target."""
+
+        if not self._snap_enabled:
+            return requested_delta, None
+        candidates: list[
+            tuple[Fraction, int, int, Fraction, _SnapTarget]
+        ] = []
+        for target in self._visible_snap_targets(state, envelope):
+            for edge_index, edge_x in enumerate(
+                (
+                    state.base_geometry.x,
+                    state.base_geometry.x + state.base_geometry.width,
+                )
+            ):
+                candidate_delta = target.content_x - edge_x
+                if (
+                    self._effective_drag_delta(state, candidate_delta)
+                    != candidate_delta
+                ):
+                    continue
+                screen_distance = (
+                    abs(candidate_delta - requested_delta) * state.press_scale
+                )
+                if screen_distance > _SNAP_THRESHOLD_LOGICAL_PIXELS:
+                    continue
+                candidates.append(
+                    (
+                        screen_distance,
+                        _SNAP_TARGET_PRIORITY[target.kind],
+                        edge_index,
+                        candidate_delta,
+                        target,
+                    )
+                )
+        if not candidates:
+            return requested_delta, None
+        _, _, _, snapped_delta, target = min(
+            candidates,
+            key=lambda candidate: candidate[:4],
+        )
+        return snapped_delta, target
+
+    def _visible_snap_targets(
+        self,
+        state: _PointerState,
+        envelope: _TimelineRenderEnvelope,
+    ) -> tuple[_SnapTarget, ...]:
+        """Resolve targets whose exact guide is visible in this viewport."""
+
+        projection = self._render_owner.projection
+        if projection is None:
+            return ()
+        visible = envelope.viewport_visual.visible_scene_geometry
+        visible_end = visible.x + visible.width
+
+        def is_visible(content_x: Fraction) -> bool:
+            return visible.x <= content_x <= visible_end
+
+        targets: list[_SnapTarget] = []
+        playhead = envelope.snapshot.playhead
+        playhead_x = playhead.line_geometry.x
+        if is_visible(playhead_x):
+            targets.append(
+                _SnapTarget(
+                    "playhead",
+                    "Playhead",
+                    projection._playhead,
+                    playhead_x,
+                )
+            )
+        for card in envelope.snapshot.cards:
+            if card.visual_key == state.visual_key:
+                continue
+            for content_x in (
+                card.geometry.x,
+                card.geometry.x + card.geometry.width,
+            ):
+                if is_visible(content_x):
+                    targets.append(
+                        _SnapTarget(
+                            "clip_edge",
+                            "Clip edge",
+                            projection._time_for_content_x(content_x),
+                            content_x,
+                        )
+                    )
+        sequence_start = Fraction(0, 1)
+        if is_visible(sequence_start):
+            targets.append(
+                _SnapTarget(
+                    "sequence_start",
+                    "Sequence start",
+                    Time.zero(),
+                    sequence_start,
+                )
+            )
+        content_eos = projection._duration.to_fraction() * Fraction(
+            projection._pixels_per_second,
+            1,
+        )
+        if is_visible(content_eos):
+            targets.append(
+                _SnapTarget(
+                    "content_eos",
+                    "Content EOS",
+                    projection._duration,
+                    content_eos,
+                )
+            )
+        return tuple(targets)
+
+    def _set_snap_feedback(self, target: _SnapTarget | None) -> None:
+        if self._snap_feedback == target:
+            return
+        self._snap_feedback = target
+        self._publish_snap_visual()
+
+    def _snap_toggle_contains(self, window_pos: QPointF) -> bool:
+        toggle = self._snap_toggle_item
+        quick_view = self._quick_view
+        if toggle is None or quick_view is None:
+            return False
+        try:
+            if not toggle.isVisible() or not toggle.isEnabled():
+                return False
+            root = quick_view.rootObject()
+            if root is None:
+                return False
+            local_position = toggle.mapFromItem(
+                root,
+                _as_qpointf(window_pos),
+            )
+            return bool(toggle.contains(local_position))
+        except (RuntimeError, TypeError):
+            return False
+
+    @_Slot()
+    def _toggle_snap_from_leaf(self) -> None:
+        if not self._closed:
+            self.set_snap_enabled(not self._snap_enabled)
+
+    def _publish_snap_visual(self) -> None:
+        quick_view = self._quick_view
+        if quick_view is None:
+            return
+        try:
+            root = quick_view.rootObject()
+            if root is not None:
+                self._set_qml_snap_visual(root)
+        except RuntimeError:
+            return
+
+    def _set_qml_snap_visual(self, root: object) -> None:
+        target = self._snap_feedback
+        root.setProperty("snapEnabled", self._snap_enabled)
+        root.setProperty(
+            "snapFeedback",
+            {}
+            if target is None
+            else {
+                "active": True,
+                "kind": target.kind,
+                "label": target.label,
+                "time": _format_time_label(target.time),
+                "x": float(target.content_x),
+            },
+        )
+
     def _build_drag_overlay(
         self,
         state: _PointerState,
@@ -1129,10 +1348,12 @@ class _TimelineQuickAdapter(QWidget):
         was_active = self._pointer_state is not None
         if was_active:
             self._publish_drag_overlay(_TimelineDragOverlay(()))
+        self._set_snap_feedback(None)
         self._pointer_state = None
         self._active_move_bounds = None
         self._active_trim_bounds = None
         self._left_press_handled = False
+        self._snap_toggle_pointer_active = False
         self._hover_hit = None
         self._last_pointer_window_x = None
         self._last_viewport_feedback = None
@@ -1152,10 +1373,12 @@ class _TimelineQuickAdapter(QWidget):
         was_active = self._pointer_state is not None
         if publish_overlay and was_active:
             self._publish_drag_overlay(_TimelineDragOverlay(()))
+        self._set_snap_feedback(None)
         self._pointer_state = None
         self._active_move_bounds = None
         self._active_trim_bounds = None
         self._left_press_handled = False
+        self._snap_toggle_pointer_active = False
         self._hover_hit = None
         self._clear_shared_seam_state()
         self._set_pointer_visual()
@@ -2714,10 +2937,19 @@ class _TimelineQuickAdapter(QWidget):
             if event_type is QEvent.Type.MouseButtonPress:
                 if event.button() != Qt.MouseButton.LeftButton:
                     return super().eventFilter(watched, event)
+                if self._snap_toggle_contains(position):
+                    # Let the existing QML MouseArea own this control gesture.
+                    self._snap_toggle_pointer_active = True
+                    return super().eventFilter(watched, event)
                 handled = self.handle_mouse_press(position, event.modifiers())
             elif event_type is QEvent.Type.MouseMove:
+                if self._snap_toggle_pointer_active:
+                    return super().eventFilter(watched, event)
                 handled = self.handle_mouse_move(position)
             else:
+                if self._snap_toggle_pointer_active:
+                    self._snap_toggle_pointer_active = False
+                    return super().eventFilter(watched, event)
                 was_handled = (
                     self._left_press_handled or self._pointer_state is not None
                 )
@@ -2747,6 +2979,7 @@ class _TimelineQuickAdapter(QWidget):
             QEvent.Type.FocusOut,
             QEvent.Type.WindowDeactivate,
         }:
+            self._snap_toggle_pointer_active = False
             if self._pointer_state is not None or self._left_press_handled:
                 self._cancel_pointer_interaction()
         elif event_type is QEvent.Type.Leave:
@@ -2899,6 +3132,7 @@ class _TimelineQuickAdapter(QWidget):
 
         try:
             self._set_qml_theme_tokens(root)
+            self._set_qml_snap_visual(root)
             projection = _qml_projection(envelope)
             root.setProperty("projection", projection)
             self._set_qml_rejection_visual(root)
@@ -3064,6 +3298,22 @@ class _TimelineQuickAdapter(QWidget):
         quick_root = quick_view.rootObject()
         if quick_root is not None:
             self._set_qml_theme_tokens(quick_root)
+            snap_toggle = quick_root.findChild(
+                QQuickItem,
+                "timelineSnapToggle",
+            )
+            toggle_requested = getattr(quick_root, "snapToggleRequested", None)
+            if snap_toggle is None or toggle_requested is None:
+                self._mark_renderer_failure(
+                    "qml_load",
+                    generation=generation,
+                    unavailable=True,
+                )
+                self._teardown_renderer()
+                return False
+            self._snap_toggle_item = snap_toggle
+            toggle_requested.connect(self._toggle_snap_from_leaf)
+            self._set_qml_snap_visual(quick_root)
         self._apply_current_owner_envelope()
         return self._renderer_state in {"ready", "degraded"}
 
@@ -3742,6 +3992,7 @@ class _TimelineQuickAdapter(QWidget):
         quick_view = self._quick_view
         self._container = None
         self._quick_view = None
+        self._snap_toggle_item = None
         if container is not None:
             try:
                 container.removeEventFilter(self)

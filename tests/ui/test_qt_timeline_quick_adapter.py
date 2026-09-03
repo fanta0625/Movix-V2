@@ -186,9 +186,123 @@ def _adjacent_rendered_envelope():
     return owner, envelope
 
 
+def _snap_rendered_envelope():
+    from dataclasses import replace
+
+    from movix.core import Time, TimeRange
+    from movix.ui.viewmodel import TimelineViewModel
+    from movix.ui.viewmodel._timeline_render_projection import (
+        _TimelineRenderProjectionOwner,
+    )
+    from tests.core.support import make_linked_av_scenario
+
+    scenario = make_linked_av_scenario(duration=Time.seconds(1))
+    scenario.editor.move_linked_av(
+        scenario.pair.link.id,
+        new_start=Time.seconds(1),
+    )
+    scenario.editor.insert_linked_av_clips(
+        video_track_id=scenario.video_track.id,
+        audio_track_id=scenario.audio_track.id,
+        asset_id=scenario.asset.id,
+        video_stream_id="video-0",
+        audio_stream_id="audio-0",
+        at=Time.seconds(3),
+        asset_source_range=TimeRange(Time.seconds(2), Time.seconds(1)),
+        video_clip_id="clip-snap-target-video",
+        audio_clip_id="clip-snap-target-audio",
+        link_id="link-snap-target",
+    )
+    view_model = TimelineViewModel.from_timeline(
+        scenario.editor.timeline,
+        edit_rate=scenario.project.sequence.program_settings.edit_rate,
+    )
+    owner = _TimelineRenderProjectionOwner(
+        tab_id="tab-quick",
+        session_id="session-quick",
+        runtime_id="runtime-quick",
+        runtime_generation=0,
+    )
+    envelope = owner.publish_view_model(
+        view_model,
+        playhead=Time.seconds(5),
+        tab_id="tab-quick",
+        session_id="session-quick",
+        runtime_id="runtime-quick",
+        runtime_generation=0,
+        tab_revision=0,
+        session_revision=0,
+        project_revision=0,
+        runtime_revision=0,
+        selection_correlation="selection-quick",
+        selected_clip_ids=("clip-video-left",),
+        primary_clip_id="clip-video-left",
+        expected_renderer_epoch=owner.renderer_epoch,
+        expected_render_generation=owner.render_generation,
+    )
+    assert envelope is not None
+    viewport_envelope = owner.publish_viewport(
+        replace(
+            envelope.viewport,
+            logical_viewport_size=(Fraction(640), Fraction(360)),
+            visible_time_range=TimeRange(
+                Time.zero(),
+                Time.seconds(Fraction(32, 5)),
+            ),
+        ),
+        tab_id=envelope.tab_id,
+        session_id=envelope.session_id,
+        runtime_id=envelope.runtime_id,
+        runtime_generation=envelope.runtime_generation,
+        current_tab_id=envelope.tab_id,
+        base_viewport_revision=envelope.viewport_revision,
+        expected_renderer_epoch=owner.renderer_epoch,
+        expected_render_generation=owner.render_generation,
+    )
+    assert viewport_envelope is not None
+    return owner, viewport_envelope
+
+
 def _process_events(application: object) -> None:
     application.processEvents()
     application.processEvents()
+
+
+def _snap_toggle_position(adapter: object):
+    from PySide6.QtCore import QPoint
+    from PySide6.QtQuick import QQuickItem
+
+    quick_view = adapter._quick_view
+    assert quick_view is not None
+    root = quick_view.rootObject()
+    assert root is not None
+    toggle = root.findChild(QQuickItem, "timelineSnapToggle")
+    assert toggle is not None
+    center = toggle.mapToItem(root, toggle.boundingRect().center())
+    return QPoint(round(center.x()), round(center.y())), toggle
+
+
+def _click_snap_toggle(adapter: object, application: object):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    position, toggle = _snap_toggle_position(adapter)
+    quick_view = adapter._quick_view
+    assert quick_view is not None
+    QTest.mousePress(
+        quick_view,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+        position,
+    )
+    QTest.mouseRelease(
+        quick_view,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+        position,
+    )
+    _process_events(application)
+    return toggle
 
 
 def _publish_new_selection(owner: object, *, runtime_revision: int):
@@ -1112,6 +1226,449 @@ def test_qquickview_adapter_releases_capture_and_emits_one_release_intent(
     assert adapter._pointer_capture_active is False
     assert adapter._accepted_envelope is not None
     assert not adapter._accepted_envelope.drag_overlay.clips
+    adapter.close()
+
+
+def test_qquickview_snap_toggle_uses_real_mouse_without_editing_state(
+    qt_application: object,
+) -> None:
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
+    from movix.ui.qt._timeline_quick_adapter import _TimelineQuickAdapter
+
+    owner, envelope = _snap_rendered_envelope()
+    adapter = _TimelineQuickAdapter(owner)
+    adapter.resize(640, 360)
+    adapter.show()
+    _process_events(qt_application)
+    assert adapter._set_render_envelope(envelope)
+    _process_events(qt_application)
+
+    root = adapter._quick_view.rootObject()
+    assert root is not None
+    _, toggle = _snap_toggle_position(adapter)
+    unchecked_color = toggle.property("color")
+    accepted_before = adapter._accepted_envelope
+    assert accepted_before is envelope
+    envelope_state_before = (
+        accepted_before.tab_revision,
+        accepted_before.session_revision,
+        accepted_before.project_revision,
+        accepted_before.runtime_revision,
+        accepted_before.viewport_revision,
+        owner.viewport_revision,
+    )
+    selection_before = (adapter._selected_clip_ids, adapter.selected_clip_id)
+    notifications: list[object] = []
+    adapter.move_intent_created.connect(notifications.append)
+    adapter.trim_start_intent_created.connect(notifications.append)
+    adapter.trim_end_intent_created.connect(notifications.append)
+    adapter.selection_changed.connect(notifications.append)
+    intents: list[object] = []
+    adapter.move_intent_created.connect(intents.append)
+
+    toggle = _click_snap_toggle(adapter, qt_application)
+    assert adapter.snap_enabled is True
+    assert root.property("snapEnabled") is True
+    assert toggle.property("color") != unchecked_color
+    assert selection_before == (
+        adapter._selected_clip_ids,
+        adapter.selected_clip_id,
+    )
+    assert notifications == []
+    assert not adapter.has_active_drag
+    accepted_after = adapter._accepted_envelope
+    assert accepted_after is accepted_before
+    assert (
+        accepted_after.tab_revision,
+        accepted_after.session_revision,
+        accepted_after.project_revision,
+        accepted_after.runtime_revision,
+        accepted_after.viewport_revision,
+        owner.viewport_revision,
+    ) == envelope_state_before
+
+    toggle = _click_snap_toggle(adapter, qt_application)
+    assert adapter.snap_enabled is False
+    assert root.property("snapEnabled") is False
+    assert toggle.property("color") == unchecked_color
+    assert selection_before == (
+        adapter._selected_clip_ids,
+        adapter.selected_clip_id,
+    )
+    assert notifications == []
+    assert not adapter.has_active_drag
+    assert adapter._accepted_envelope is accepted_before
+
+    projection = owner.projection
+    assert projection is not None
+    active_key = projection._resolve_visual_key("clip-video-left")
+    active = next(
+        card
+        for card in envelope.snapshot.cards
+        if card.visual_key == active_key
+    )
+    x, y, width, height = adapter._card_window_geometry(active, envelope)
+    press_position = QPoint(
+        round(float(x + width / 2)),
+        round(float(y + height / 2)),
+    )
+    release_position = QPoint(press_position.x() + 96, press_position.y())
+    QTest.mousePress(
+        adapter._quick_view,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+        press_position,
+    )
+    QTest.mouseMove(
+        adapter._quick_view,
+        release_position,
+        delay=20,
+    )
+    _process_events(qt_application)
+    assert root.property("snapFeedback") == {}
+    active_envelope = owner.envelope
+    assert active_envelope is not None
+    assert active_envelope.drag_overlay.clips[0].geometry.x == (
+        active.geometry.x + Fraction(96)
+    )
+    QTest.mouseRelease(
+        adapter._quick_view,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+        release_position,
+    )
+    _process_events(qt_application)
+    assert len(intents) == 1
+    assert not adapter.has_active_drag
+    adapter.close()
+
+
+def test_qquickview_snap_toggle_preserves_project_session_state(
+    qt_application: object,
+) -> None:
+    from movix.core import create_project_semantic_snapshot
+    from movix.ui.qt import WorkspaceWindow
+
+    project_path = (
+        Path(__file__).resolve().parents[2]
+        / "tests"
+        / "fixtures"
+        / "media"
+        / "linked_av_project.movix.json"
+    )
+    window = WorkspaceWindow()
+    try:
+        opened = window.open_project(project_path)
+        assert opened is not None and opened.status.value == "committed"
+        tab = window.workspace.observe().tabs[0]
+        runtime = window._tabs_by_id[tab.tab_id]
+        window.show()
+        _process_events(qt_application)
+        assert runtime.timeline._publish_selection(
+            ("clip-video-1",),
+            primary_clip_id="clip-video-1",
+        )
+        _process_events(qt_application)
+
+        session = window.workspace.get_project_session(
+            tab_id=tab.tab_id,
+            session_id=tab.session_id,
+        )
+        before = session.observe()
+        assert before.project is not None
+        before_project = create_project_semantic_snapshot(before.project)
+        before_history = before.editing.history
+        before_dirty = before.state.is_dirty
+        before_revision = before.state.project_revision
+        before_selection = runtime.timeline.selected_clip_id
+        notifications: list[object] = []
+        runtime.timeline.move_intent_created.connect(notifications.append)
+        runtime.timeline.trim_start_intent_created.connect(
+            notifications.append
+        )
+        runtime.timeline.trim_end_intent_created.connect(notifications.append)
+        runtime.timeline.selection_changed.connect(notifications.append)
+
+        _click_snap_toggle(runtime.timeline, qt_application)
+
+        after = session.observe()
+        assert after.project is not None
+        assert create_project_semantic_snapshot(after.project) == before_project
+        assert after.editing.history == before_history
+        assert after.state.is_dirty is before_dirty
+        assert after.state.project_revision == before_revision
+        assert runtime.timeline.selected_clip_id == before_selection
+        assert notifications == []
+        assert runtime.timeline.snap_enabled is True
+    finally:
+        window.hide()
+        window.deleteLater()
+        _process_events(qt_application)
+
+
+@pytest.mark.parametrize(
+    (
+        "target_kind",
+        "pointer_delta",
+        "expected_start_seconds",
+        "expected_target_seconds",
+    ),
+    (
+        ("sequence_start", -96, 0, 0),
+        ("clip_edge", 96, 2, 3),
+        ("content_eos", 196, 3, 4),
+        ("playhead", 396, 5, 5),
+    ),
+)
+def test_qquickview_adapter_snaps_body_move_to_visible_target(
+    qt_application: object,
+    target_kind: str,
+    pointer_delta: int,
+    expected_start_seconds: int,
+    expected_target_seconds: int,
+) -> None:
+    from PySide6.QtCore import QPoint, QPointF, Qt
+    from PySide6.QtTest import QTest
+    from movix.core import Time
+    from movix.ui import MoveClipIntent
+    from movix.ui.qt._timeline_quick_adapter import _TimelineQuickAdapter
+
+    owner, envelope = _snap_rendered_envelope()
+    adapter = _TimelineQuickAdapter(owner)
+    adapter.resize(640, 360)
+    adapter.show()
+    _process_events(qt_application)
+    assert adapter._set_render_envelope(envelope)
+
+    projection = owner.projection
+    assert projection is not None
+    active_key = projection._resolve_visual_key("clip-video-left")
+    active_audio_key = projection._resolve_visual_key("clip-audio-left")
+    active = next(
+        card
+        for card in envelope.snapshot.cards
+        if card.visual_key == active_key
+    )
+    assert active.primary_visual_key == active_key
+    assert active.companion_visual_key == active_audio_key
+    assert active.member_visual_keys == (active_key, active_audio_key)
+    x, y, width, height = adapter._card_window_geometry(active, envelope)
+    point = QPointF(float(x + width / 2), float(y + height / 2))
+    root = adapter._quick_view.rootObject()
+    assert root is not None
+    assert root.property("snapEnabled") is False
+    _click_snap_toggle(adapter, qt_application)
+    assert adapter.snap_enabled is True
+    assert root.property("snapEnabled") is True
+    emitted: list[MoveClipIntent] = []
+    adapter.move_intent_created.connect(emitted.append)
+
+    press_position = QPoint(round(point.x()), round(point.y()))
+    release_position = QPoint(
+        press_position.x() + pointer_delta,
+        press_position.y(),
+    )
+    QTest.mousePress(
+        adapter._quick_view,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+        press_position,
+    )
+    _process_events(qt_application)
+    state = adapter._pointer_state
+    assert state is not None
+    targets = adapter._visible_snap_targets(state, envelope)
+    assert {
+        target.content_x
+        for target in targets
+        if target.kind == "clip_edge"
+    } == {Fraction(300), Fraction(400)}
+    QTest.mouseMove(
+        adapter._quick_view,
+        release_position,
+        delay=20,
+    )
+    _process_events(qt_application)
+
+    feedback = root.property("snapFeedback")
+    assert feedback["kind"] == target_kind
+    assert feedback["time"] == f"{expected_target_seconds}s"
+    assert root.property("renderedSnapFeedback") == (
+        f"{target_kind}:{expected_target_seconds}s"
+    )
+    active_envelope = owner.envelope
+    assert active_envelope is not None
+    overlay = active_envelope.drag_overlay.clips[0]
+    target_x = expected_target_seconds * 100
+    assert overlay.geometry.x in {
+        Fraction(target_x),
+        Fraction(target_x) - active.geometry.width,
+    }
+
+    QTest.mouseRelease(
+        adapter._quick_view,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+        release_position,
+    )
+    _process_events(qt_application)
+    assert len(emitted) == 1
+    intent = emitted[0]
+    assert isinstance(intent, MoveClipIntent)
+    assert intent.target_track_id is None
+    assert intent.new_start == Time.seconds(expected_start_seconds)
+    assert root.property("snapFeedback") == {}
+    assert not adapter.has_active_drag
+    adapter.close()
+
+
+def test_qquickview_adapter_snap_uses_screen_threshold_and_snap_off_regression(
+    qt_application: object,
+) -> None:
+    from dataclasses import replace
+
+    from PySide6.QtCore import QPointF
+    from movix.ui.qt._timeline_quick_adapter import _TimelineQuickAdapter
+
+    owner, envelope = _snap_rendered_envelope()
+    zoomed = owner.publish_viewport(
+        replace(envelope.viewport, horizontal_scale=Fraction(2)),
+        tab_id=envelope.tab_id,
+        session_id=envelope.session_id,
+        runtime_id=envelope.runtime_id,
+        runtime_generation=envelope.runtime_generation,
+        current_tab_id=envelope.tab_id,
+        base_viewport_revision=envelope.viewport_revision,
+        expected_renderer_epoch=owner.renderer_epoch,
+        expected_render_generation=owner.render_generation,
+    )
+    assert zoomed is not None
+    adapter = _TimelineQuickAdapter(owner)
+    adapter.resize(640, 360)
+    adapter.show()
+    _process_events(qt_application)
+    assert adapter._set_render_envelope(zoomed)
+
+    projection = owner.projection
+    assert projection is not None
+    active_key = projection._resolve_visual_key("clip-video-left")
+    active = next(
+        card
+        for card in zoomed.snapshot.cards
+        if card.visual_key == active_key
+    )
+    x, y, width, height = adapter._card_window_geometry(active, zoomed)
+    point = QPointF(float(x + width / 2), float(y + height / 2))
+    assert adapter.handle_mouse_press(point)
+    state = adapter._pointer_state
+    assert state is not None
+    assert state.press_scale == Fraction(2)
+
+    adapter.set_snap_enabled(True)
+    snapped_delta, target = adapter._snap_move_delta(
+        state,
+        Fraction(96),
+        zoomed,
+    )
+    assert snapped_delta == Fraction(100)
+    assert target is not None and target.kind == "clip_edge"
+    unsnapped_delta, target = adapter._snap_move_delta(
+        state,
+        Fraction(95),
+        zoomed,
+    )
+    assert unsnapped_delta == Fraction(95)
+    assert target is None
+
+    adapter.set_snap_enabled(False)
+    assert adapter.handle_mouse_move(QPointF(point.x() + 192, point.y()))
+    root = adapter._quick_view.rootObject()
+    assert root is not None
+    assert root.property("snapEnabled") is False
+    assert root.property("snapFeedback") == {}
+    overlay = owner.envelope.drag_overlay.clips[0]
+    assert overlay.geometry.x == active.geometry.x + Fraction(96)
+    adapter.cancel_active_drag()
+    adapter.close()
+
+
+def test_qquickview_adapter_snap_feedback_clears_on_escape_and_stale(
+    qt_application: object,
+) -> None:
+    from PySide6.QtCore import QPoint, QPointF, Qt
+    from PySide6.QtTest import QTest
+    from movix.ui.viewmodel._timeline_render_projection import (
+        _make_timeline_resource_visual,
+    )
+    from movix.ui.qt._timeline_quick_adapter import _TimelineQuickAdapter
+
+    owner, envelope = _snap_rendered_envelope()
+    adapter = _TimelineQuickAdapter(owner)
+    adapter.resize(640, 360)
+    adapter.show()
+    _process_events(qt_application)
+    assert adapter._set_render_envelope(envelope)
+    _click_snap_toggle(adapter, qt_application)
+    projection = owner.projection
+    assert projection is not None
+    active_key = projection._resolve_visual_key("clip-video-left")
+    active = next(
+        card for card in envelope.snapshot.cards if card.visual_key == active_key
+    )
+    x, y, width, height = adapter._card_window_geometry(active, envelope)
+    point = QPointF(float(x + width / 2), float(y + height / 2))
+    root = adapter._quick_view.rootObject()
+    assert root is not None
+
+    press_position = QPoint(round(point.x()), round(point.y()))
+    feedback_position = QPoint(press_position.x() + 396, press_position.y())
+    QTest.mousePress(
+        adapter._quick_view,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+        press_position,
+    )
+    QTest.mouseMove(
+        adapter._quick_view,
+        feedback_position,
+        delay=20,
+    )
+    _process_events(qt_application)
+    assert root.property("snapFeedback")["kind"] == "playhead"
+    QTest.keyClick(
+        adapter._quick_view,
+        Qt.Key.Key_Escape,
+        Qt.KeyboardModifier.NoModifier,
+    )
+    _process_events(qt_application)
+    assert root.property("snapFeedback") == {}
+
+    assert adapter.handle_mouse_press(point)
+    assert adapter.handle_mouse_move(QPointF(point.x() + 396, point.y()))
+    resources = tuple(
+        _make_timeline_resource_visual(
+            visual.visual_key,
+            token="match",
+            status_text="Media verified",
+        )
+        for visual in envelope.snapshot.resource_visuals
+    )
+    stale = owner.publish_resource_visuals(
+        resources,
+        expected_renderer_epoch=owner.renderer_epoch,
+        expected_render_generation=owner.render_generation,
+    )
+    assert stale is not None
+    assert adapter._set_render_envelope(stale)
+    assert not adapter.has_active_drag
+    assert root.property("snapFeedback") == {}
+    assert adapter.handle_mouse_press(point)
+    assert adapter.handle_mouse_move(QPointF(point.x() + 396, point.y()))
+    assert root.property("snapFeedback")["kind"] == "playhead"
+    adapter.cancel_active_drag()
+    assert not adapter.has_active_drag
+    assert root.property("snapFeedback") == {}
     adapter.close()
 
 

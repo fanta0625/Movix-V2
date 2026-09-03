@@ -10,6 +10,9 @@ Item {
     property string rendererCapability: "unknown"
     property var themeTokens: ({})
     property var rejectionVisual: ({})
+    property bool snapEnabled: false
+    property var snapFeedback: ({})
+    signal snapToggleRequested()
     property var projection: ({
         contentWidth: 0,
         contentHeight: 0,
@@ -54,6 +57,9 @@ Item {
     property real renderedVisibleSceneX: projection.viewport.visibleScene.x
     property real renderedPlayheadX: projection.playhead.line.x
     property string renderedPointerSummary: pointerSummary()
+    property string renderedSnapFeedback: snapFeedback.active === true
+        ? snapFeedback.kind + ":" + snapFeedback.time
+        : ""
     property real renderedRulerY: rulerLayer.y
     property real renderedRulerScrollX: rulerContent.x
     property real renderedBodyY: bodyViewport.y
@@ -167,6 +173,41 @@ Item {
             color: root.themeColor("text_on_accent")
             font.pixelSize: 11
             elide: Text.ElideRight
+        }
+    }
+
+    Rectangle {
+        id: snapToggle
+        objectName: "timelineSnapToggle"
+        width: 46
+        height: 20
+        anchors.top: parent.top
+        anchors.right: parent.right
+        anchors.margins: 6
+        radius: 2
+        color: root.snapEnabled
+            ? root.themeColor("accent_violet")
+            : root.themeColor("elevated_surface")
+        border.width: 1
+        border.color: root.snapEnabled
+            ? root.themeColor("accent_violet")
+            : root.themeColor("border")
+        z: 1100
+
+        Text {
+            anchors.fill: parent
+            horizontalAlignment: Text.AlignHCenter
+            verticalAlignment: Text.AlignVCenter
+            text: "Snap"
+            color: root.snapEnabled
+                ? root.themeColor("text_on_accent")
+                : root.themeColor("text_secondary")
+            font.pixelSize: 10
+        }
+
+        MouseArea {
+            anchors.fill: parent
+            onClicked: root.snapToggleRequested()
         }
     }
 
@@ -510,6 +551,56 @@ Item {
                 }
             }
 
+            }
+        }
+
+        Item {
+            id: snapGuide
+            objectName: "timelineSnapGuide"
+            visible: root.snapFeedback.active === true
+            x: root.projection.viewport.framingInsetX
+                - root.projection.viewport.scrollX
+                + (root.snapFeedback.x || 0)
+                    * root.projection.viewport.scaleX
+            width: 1
+            height: parent.height
+            z: 900
+
+            Rectangle {
+                anchors.fill: parent
+                color: root.themeColor("accent_violet")
+            }
+
+            Rectangle {
+                x: Math.max(
+                    5 - width,
+                    Math.min(
+                        5,
+                        viewportBounds.width - snapGuide.x - width
+                    )
+                )
+                y: root.projection.ruler.geometry.height + 5
+                width: Math.min(150, Math.max(
+                    72,
+                    snapGuideLabel.implicitWidth + 10
+                ))
+                height: 18
+                color: root.themeColor("elevated_surface")
+                border.width: 1
+                border.color: root.themeColor("accent_violet")
+
+                Text {
+                    id: snapGuideLabel
+                    anchors.fill: parent
+                    anchors.leftMargin: 5
+                    anchors.rightMargin: 5
+                    verticalAlignment: Text.AlignVCenter
+                    text: (root.snapFeedback.label || "")
+                        + " " + (root.snapFeedback.time || "")
+                    color: root.themeColor("text_primary")
+                    font.pixelSize: 10
+                    elide: Text.ElideRight
+                }
             }
         }
     }
