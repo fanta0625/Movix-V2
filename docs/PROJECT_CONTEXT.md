@@ -218,6 +218,19 @@ Preview和Export的详细状态分别见[A/V Preview Coordination](app/AV_PREVIE
   `DEFERRED` 更新为 `VERIFIED`；不关闭完整 `TE-REQ-061–065`、`TE-SC-011`，不覆盖
   marker、modifier、trim、跨轨、lock、Media、无障碍、性能、完整 Timeline/Product 或发布。
 
+- `IMPL-WINDOWS-SSH-UI-REGRESSION-HARNESS-001 = VERIFIED`（2026-09-03，开发与测试
+  基础设施，无直接 Product/PRD 锚点）：`tools/windows_ssh_ui_regression/` 现在可从 SSH
+  为同一已登录账户创建无 trigger、`Interactive`、`Limited`、有界且按次注销的 Windows
+  Scheduled Task；推荐该账户本身为非管理员。任务使用按次 venv 的真实 `python.exe` 和正式
+  `movix.exe`，从当前工作树构建，
+  并以包含 tracked、cached 与 untracked 内容的 Git 指纹阻止运行期间漂移。正式 linked A/V
+  fixture 的 Session 1 技术复验已验证 Qt 产品窗口 identity、Timeline 与 viewport Widgets UIA、
+  `Fit Sequence` pointer route、`Alt+M` Product Menu、File/Edit、截图、正常关闭、空 stdout/stderr、
+  无强制清理和 Git 不变。当前 QQuick Timeline 内部、Snap/Clip 手势及部分无稳定 UIA 名称的
+  Widgets 不由本工具伪造覆盖，继续由 QTest 与正式物理 Windows console smoke 负责；该工具证据
+  不重开 006N 无障碍延期，也不关闭 Product 场景、完整 Timeline/Desktop UI、RHI、性能、平台
+  支持或发布门。
+
 - `REVIEW-DESIGN-DESKTOP-SETTINGS-NO-AUTO-COLLAPSE-007F = Accepted`保持不变。`007D`及`007D1`当前实现均为`VERIFIED`，但不扩写为真实 AI workflow 或 AI 能力完成；真实 AI workflow 继续为`FRONTIER`。`007G = VERIFIED`（Settings 常驻与 Workspace splitter hard-stop）、`007G1 = VERIFIED`（该范围复审）及`REPAIR-IMPL-DESKTOP-AI-SPLITTER-ADJACENT-BOUNDARY-007G2 = VERIFIED`（相邻边界修复）保持既有回流状态；007G与007G1不改写为`Accepted`。两个 UI 测试文件完整门为`165 passed、22 warnings`，007G1聚焦门为`31 passed、110 deselected`，hard-stop专项为`12/12 passed`，PySide6实际执行，`compileall`与`git diff --check`均通过；007G2正式`movix`入口人工复验通过。`REPAIR-DESIGN-TIMELINE-BODY-MOVE-HARD-STOP-SCOPE-007H0 = Accepted`的当前水平同轨范围已由`007H = VERIFIED`实现；trim仅作回归验证。`007E1 = VERIFIED`的自动证据为聚焦`9 passed`、`test_qt_workspace_window.py`为`159 passed、22 warnings`、`test_qt_application_entry.py`为`24 passed`、`test_workspace_commands.py`为`86 passed`，PySide6实际执行且无skip，`compileall`与`git diff --check`均通过；用户已通过007E1原失败点的针对性正式入口人工复验。当前完整`007E` Windows GUI矩阵已由`008G3 = VERIFIED`累计人工门关闭；该结论不等同完整Workspace、完整Desktop UI、完整Product、可合并或可发布。本次累计集成收口已完成。
 
 - `REPAIR-DESIGN-TIMELINE-LINKED-AV-REFERENCE-VISUALS-008A = Accepted`（2026-08-26；`REPAIR-DESIGN-TIMELINE-LINKED-AV-REFERENCE-VISUALS-STATUS-008A1 = VERIFIED`）：保留008A已形成的全部视觉决定；008A1状态返修已验证。本决定正式`REOPEN REVIEW-DESIGN-TIMELINE-LINKED-AV-HANDLES-WAVEFORM-006L`，并`SUPERSEDE`其旧10 logical-px全卡高lane、2px rail与4px短帽为14 logical-px全卡高edge hit lane及居中的4 x 30 logical-px grip。当前状态矩阵固定normal/card hover/edge hover/pressed/selected/active-trim；ready时影片带覆盖整卡、waveform在下缘约1/4透明叠加，未ready时只能显示各Clip诚实placeholder。真实filmstrip/waveform、decoder/cache仍为未来`movix.media` owner；不新增pair resource state、公共API、Project/schema或实现声明。
