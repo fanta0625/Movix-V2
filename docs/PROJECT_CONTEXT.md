@@ -196,13 +196,15 @@ Preview和Export的详细状态分别见[A/V Preview Coordination](app/AV_PREVIE
 - `IMPL-QTQUICK-TIMELINE-SINGLE-RENDERER-C4 = VERIFIED`（2026-09-02，`DOC-QTQUICK-TIMELINE-C4-FINAL-CLOSEOUT-006D`）：C4 唯一 production 路线是一个 `QQuickView` 加一个 `QWidget.createWindowContainer()`；旧 Timeline QGraphics 路线、`QQuickWidget`、fallback 和第二 renderer 均不存在。`005H` 正式 Windows GUI evidence 保持 `VERIFIED`。`006B` 已删除 C4 专用 probe/campaign 接线、工具和测试，通用 `timeline_renderer_runtime_observation` 保留。`006C` 正式 Normal run=`5ecb63214413409aa574ecd36682577e`、Debug run=`e2c7ae7e997e4e70bf442b61eb7254c6`，两次均为 `embedding=qquickview_window_container`、`backend=direct3d11`、`device_state=null`，生命周期为 `initialization`、`scenegraph`、`after_synchronizing`、`after_frame_end`、`release`，无 `typed_failure`；File/Debug 技术元数据一致但 `run_id` 不同，`826dab3f...` 不属于最终配对。`direct3d11` 与 `device_state=null` 只是本次技术观察，不是硬件承诺、性能 SLA 或正确性保证。R档、`OPEN-012-R`、固定阈值及30-run/三轮 campaign 已撤销，不构成当前门。本 `VERIFIED` 仅表示 Qt Quick Timeline 单 renderer 原子切换、当前约定 GUI 范围、006B 清理和生产 RHI evidence 闭合；不扩大为 C5、完整 Timeline/Product、完整 Diagnostics、真实 media performance 或发布完成。`TE-REQ-025–030、041–045、049–051、056、076–086`、`TE-SC-003、007、008、014、015、019–024` 与 `RDI-REQ-080–090`、`RDI-SC-043–047` 的更大产品/Diagnostics范围仍按各自 owner 状态解释。
 
 - `C5` 已退休为阶段标签（用户授权的 `DECIDED` 治理调整），不再作为任何能力的
-  完成门或延期汇总。后续按明确 owner 的能力轨道推进：Core/editing 的轨道操作、跨轨
-  move 与 lock；Timeline session/projection 的 snapping；Sequence 与 editing history
-  的 marker；Media、Source Monitor、Timeline/editing 与 Workspace 的
-  Source-to-Timeline；`movix.media` 的 filmstrip/waveform/decoder/cache artifact；
-  用户明确重开后的无障碍；以及真实消费者后的 performance/proxy/cache 观察。该调整不关闭
-  任何 Product 场景、Contract、C4 evidence、完整 Timeline/Product、真实媒体性能或发布；
-  历史文档中的 C5 仅保留其形成时的证据语境。
+  完成门或延期汇总。当前 `movix.editing` 不再只覆盖有限的 Clip/linked A/V
+  move/trim/split/delete；Track Rename 与 same-kind Track Reorder 已进入统一 Project
+  transaction/history。仍未闭合的轨道缺口包括 Add/Remove/Lock、target/patch 与跨轨
+  move；后续还按明确 owner 的能力轨道推进 Timeline session/projection 的 snapping；
+  Sequence 与 editing history 的 marker；Media、Source Monitor、Timeline/editing 与
+  Workspace 的 Source-to-Timeline；`movix.media` 的 filmstrip/waveform/decoder/cache
+  artifact；用户明确重开后的无障碍；以及真实消费者后的 performance/proxy/cache 观察。
+  该调整不关闭任何 Product 场景、Contract、C4 evidence、完整 Timeline/Product、真实
+  媒体性能或发布；历史文档中的 C5 仅保留其形成时的证据语境。
 
 - `IMPL-TIMELINE-SAME-TRACK-SNAP-SESSION-007B = VERIFIED`（自动与正式 Windows GUI
   证据）：每标签 Qt Quick adapter 现在有不持久化的 Snap 开关；开启后当前同轨 body
@@ -217,6 +219,20 @@ Preview和Export的详细状态分别见[A/V Preview Coordination](app/AV_PREVIE
   控制台无 traceback/fatal/卡死/重复窗口。该人工证据将本切片正式 GUI smoke 从
   `DEFERRED` 更新为 `VERIFIED`；不关闭完整 `TE-REQ-061–065`、`TE-SC-011`，不覆盖
   marker、modifier、trim、跨轨、lock、Media、无障碍、性能、完整 Timeline/Product 或发布。
+
+- `007C1`（提交 `42ba281`）已完成 Track Rename transaction：Core `TimelineEditor`、
+  `movix.editing` 的 `RenameTrackEdit`、每标签 `ProjectSession`、
+  `TimelineEditCoordinator` 及统一 Project transaction/history 已接线；Save/Reopen
+  保留 Track 名称，Save 不新增 history，Reopen 建立 clean、空 history。该实现只改变
+  `Track.name`，不改变 Track ID、kind、metadata、items、顺序或 Clip/link 关系。
+
+- `007C2`（提交 `400c384`）已完成 same-kind Track Reorder transaction：Core、
+  `movix.editing` 的 `ReorderTrackEdit`、每标签 `ProjectSession`、
+  `TimelineEditCoordinator` 及 Save/Reopen 范围均已接线。请求明确使用 `track_id` +
+  same-kind `target_ordinal`，只重排目标 `TrackKind` 子序列，保持其他 kind 的槽位与
+  顺序以及 Track/Clip/link 内容不变；Qt 轨道头 rename/reorder 入口尚未实现。上述两项
+  只登记已提交的 Core/editing/ProjectSession/Coordinator/Save-Reopen 实现切片，不宣称
+  完整 `TE-SC-001`、完整 Timeline、完整 Product 或发布完成。
 
 - `IMPL-WINDOWS-SSH-UI-REGRESSION-HARNESS-001 = VERIFIED`（2026-09-03，开发与测试
   基础设施，无直接 Product/PRD 锚点）：`tools/windows_ssh_ui_regression/` 现在可从 SSH
