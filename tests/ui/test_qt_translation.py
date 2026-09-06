@@ -85,6 +85,44 @@ def test_non_zh_cn_locales_keep_english_source_text(qt_application: object) -> N
         owner.close()
 
 
+def test_preview_strings_use_zh_catalogue_and_keep_source_fallback(
+    qt_application: object,
+) -> None:
+    from PySide6.QtCore import QCoreApplication
+
+    context = "ReferencePreviewPanel"
+    owner = _make_owner(qt_application, "zh_CN", _catalogue_path())
+    try:
+        assert QCoreApplication.translate(context, "Play program") == (
+            "播放节目"
+        )
+        assert QCoreApplication.translate(context, "Pause program") == (
+            "暂停节目"
+        )
+        assert QCoreApplication.translate(context, "Retry preview") == (
+            "重试预览"
+        )
+        assert QCoreApplication.translate(context, "Frame") == "画面"
+        assert QCoreApplication.translate(context, "Outside timeline") == (
+            "超出时间线"
+        )
+        assert QCoreApplication.translate(
+            context,
+            "PLAYBACK FAILURE\nThe preview playback failure is unavailable.",
+        ) == "播放失败\n预览播放失败，当前无法提供详细信息。"
+    finally:
+        owner.close()
+
+    fallback_owner = _make_owner(qt_application, "en_US", _catalogue_path())
+    try:
+        assert QCoreApplication.translate(context, "Play program") == (
+            "Play program"
+        )
+        assert QCoreApplication.translate(context, "Frame") == "Frame"
+    finally:
+        fallback_owner.close()
+
+
 def test_zh_cn_installs_one_catalogue_shared_by_widgets_and_qml(
     qt_application: object,
 ) -> None:

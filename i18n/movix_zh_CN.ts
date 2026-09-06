@@ -2,6 +2,354 @@
 <!DOCTYPE TS>
 <TS version="2.1" language="zh_CN" sourcelanguage="en">
 <context>
+    <name>ReferencePreviewPanel</name>
+    <message>
+        <location filename="../src/movix/ui/qt/preview_panel.py" line="115"/>
+        <location filename="../src/movix/ui/qt/preview_panel.py" line="135"/>
+        <source>Program preview stage</source>
+        <translation>节目预览画面</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/preview_panel.py" line="122"/>
+        <source>Preview not initialized</source>
+        <translation>预览尚未初始化</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/preview_panel.py" line="140"/>
+        <source>Program preview status</source>
+        <translation>节目预览状态</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/preview_panel.py" line="195"/>
+        <source>Play program</source>
+        <translation>播放节目</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/preview_panel.py" line="200"/>
+        <source>Pause program</source>
+        <translation>暂停节目</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/preview_panel.py" line="205"/>
+        <source>Retry preview</source>
+        <translation>重试预览</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/preview_panel.py" line="211"/>
+        <location filename="../src/movix/ui/qt/preview_panel.py" line="212"/>
+        <source>Program playhead</source>
+        <translation>节目播放头</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/preview_panel.py" line="223"/>
+        <source>Program transport</source>
+        <translation>节目播放控制</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/preview_panel.py" line="81"/>
+        <source>Frame</source>
+        <translation>画面</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/preview_panel.py" line="82"/>
+        <source>Loading</source>
+        <translation>加载中</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/preview_panel.py" line="83"/>
+        <source>Gap</source>
+        <translation>空白段</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/preview_panel.py" line="84"/>
+        <source>Outside timeline</source>
+        <translation>超出时间线</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/preview_panel.py" line="87"/>
+        <source>Ended</source>
+        <translation>已结束</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/preview_panel.py" line="88"/>
+        <source>Error</source>
+        <translation>错误</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/preview_panel.py" line="89"/>
+        <source>Closed</source>
+        <translation>已关闭</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/preview_panel.py" line="52"/>
+        <source>PLAYBACK FAILURE
+The preview playback failure is unavailable.</source>
+        <translation>播放失败
+预览播放失败，当前无法提供详细信息。</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/preview_panel.py" line="56"/>
+        <source>LOADING
+Media request in flight</source>
+        <translation>加载中
+媒体请求进行中</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/preview_panel.py" line="60"/>
+        <source>GAP
+No visible video at the playhead</source>
+        <translation>空白段
+当前播放位置没有可显示的视频</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/preview_panel.py" line="64"/>
+        <source>GAP
+No visible video; canonical silence</source>
+        <translation>空白段
+当前播放位置没有可显示的视频；音频保持规范静音</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/preview_panel.py" line="68"/>
+        <source>OUTSIDE TIMELINE</source>
+        <translation>超出时间线</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/preview_panel.py" line="72"/>
+        <source>END OF TIMELINE</source>
+        <translation>时间线已结束</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/preview_panel.py" line="76"/>
+        <source>PREVIEW CLOSED</source>
+        <translation>预览已关闭</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/preview_panel.py" line="575"/>
+        <source>The preview project is invalid.</source>
+        <translation>预览项目无效。</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/preview_panel.py" line="578"/>
+        <source>The preview time is invalid.</source>
+        <translation>预览时间无效。</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/preview_panel.py" line="581"/>
+        <source>The preview frame is misaligned.</source>
+        <translation>预览画面对齐无效。</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/preview_panel.py" line="584"/>
+        <source>The preview conform is unsupported.</source>
+        <translation>预览符合处理不受支持。</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/preview_panel.py" line="587"/>
+        <source>The preview operation is unsupported.</source>
+        <translation>预览操作不受支持。</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/preview_panel.py" line="590"/>
+        <source>Preview media binding is missing.</source>
+        <translation>预览媒体绑定缺失。</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/preview_panel.py" line="593"/>
+        <source>The audio output device is unavailable.</source>
+        <translation>音频输出设备不可用。</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/preview_panel.py" line="596"/>
+        <source>The audio output device stopped unexpectedly.</source>
+        <translation>音频输出设备意外停止。</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/preview_panel.py" line="600"/>
+        <source>The preview audio decoder is unavailable.</source>
+        <translation>预览音频解码器不可用。</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/preview_panel.py" line="603"/>
+        <source>The preview audio result is out of date.</source>
+        <translation>预览音频结果已过期。</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/preview_panel.py" line="606"/>
+        <source>Preview audio buffering was interrupted.</source>
+        <translation>预览音频缓冲已中断。</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/preview_panel.py" line="610"/>
+        <source>Preview audio buffering is out of date.</source>
+        <translation>预览音频缓冲已过期。</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/preview_panel.py" line="614"/>
+        <source>Preview audio buffering returned invalid data.</source>
+        <translation>预览音频缓冲返回了无效数据。</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/preview_panel.py" line="618"/>
+        <source>The preview playback clock is invalid.</source>
+        <translation>预览播放时钟无效。</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/preview_panel.py" line="621"/>
+        <source>The preview playback plan is invalid.</source>
+        <translation>预览播放计划无效。</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/preview_panel.py" line="624"/>
+        <source>The preview playback plan made no progress.</source>
+        <translation>预览播放计划未取得进展。</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/preview_panel.py" line="628"/>
+        <source>Preview media access was denied.</source>
+        <translation>预览媒体访问被拒绝。</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/preview_panel.py" line="631"/>
+        <source>The preview audio layout is unsupported.</source>
+        <translation>预览音频布局不受支持。</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/preview_panel.py" line="634"/>
+        <source>Preview audio timing was interrupted.</source>
+        <translation>预览音频时序已中断。</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/preview_panel.py" line="637"/>
+        <source>Preview audio sample mapping is invalid.</source>
+        <translation>预览音频采样映射无效。</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/preview_panel.py" line="641"/>
+        <source>Preview audio sample rate does not match.</source>
+        <translation>预览音频采样率不匹配。</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/preview_panel.py" line="645"/>
+        <source>Preview audio samples are unavailable.</source>
+        <translation>预览音频采样不可用。</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/preview_panel.py" line="648"/>
+        <source>Preview audio timing is unavailable.</source>
+        <translation>预览音频时序不可用。</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/preview_panel.py" line="651"/>
+        <source>Preview media binding identity does not match.</source>
+        <translation>预览媒体绑定标识不匹配。</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/preview_panel.py" line="655"/>
+        <source>Preview media binding index is missing.</source>
+        <translation>预览媒体绑定索引缺失。</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/preview_panel.py" line="658"/>
+        <source>Preview media binding kind does not match.</source>
+        <translation>预览媒体绑定类型不匹配。</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/preview_panel.py" line="661"/>
+        <source>Preview media decoding failed.</source>
+        <translation>预览媒体解码失败。</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/preview_panel.py" line="664"/>
+        <source>A preview media dependency is unavailable.</source>
+        <translation>预览媒体依赖不可用。</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/preview_panel.py" line="668"/>
+        <source>The preview media file is unavailable.</source>
+        <translation>预览媒体文件不可用。</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/preview_panel.py" line="671"/>
+        <source>The preview media target is not a file.</source>
+        <translation>预览媒体目标不是文件。</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/preview_panel.py" line="674"/>
+        <source>The preview media could not be opened.</source>
+        <translation>无法打开预览媒体。</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/preview_panel.py" line="677"/>
+        <source>Preview audio resampling failed.</source>
+        <translation>预览音频重采样失败。</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/preview_panel.py" line="680"/>
+        <source>Preview audio resampling returned short data.</source>
+        <translation>预览音频重采样返回的数据不足。</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/preview_panel.py" line="684"/>
+        <source>Preview audio resampling timing is invalid.</source>
+        <translation>预览音频重采样时序无效。</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/preview_panel.py" line="688"/>
+        <source>Preview media seeking failed.</source>
+        <translation>预览媒体定位失败。</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/preview_panel.py" line="691"/>
+        <source>The preview video frame is unavailable.</source>
+        <translation>预览视频画面不可用。</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/preview_panel.py" line="694"/>
+        <source>The preview video image could not be converted.</source>
+        <translation>无法转换预览视频图像。</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/preview_panel.py" line="698"/>
+        <source>The preview media target is unavailable.</source>
+        <translation>预览媒体目标不可用。</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/preview_panel.py" line="701"/>
+        <source>The preview media time is out of range.</source>
+        <translation>预览媒体时间超出范围。</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/preview_panel.py" line="704"/>
+        <source>Preview media timing is unavailable.</source>
+        <translation>预览媒体时序不可用。</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/preview_panel.py" line="707"/>
+        <source>The preview media target is unsupported.</source>
+        <translation>预览媒体目标不受支持。</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/preview_panel.py" line="710"/>
+        <source>The audio output format is unsupported.</source>
+        <translation>音频输出格式不受支持。</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/preview_panel.py" line="713"/>
+        <source>Audio output I/O failed.</source>
+        <translation>音频输出 I/O 失败。</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/preview_panel.py" line="716"/>
+        <source>The audio output device could not be opened.</source>
+        <translation>无法打开音频输出设备。</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/preview_panel.py" line="720"/>
+        <source>The preview audio device state is out of date.</source>
+        <translation>预览音频设备状态已过期。</translation>
+    </message>
+</context>
+<context>
     <name>WorkspaceWindow</name>
     <message>
         <location filename="../src/movix/ui/qt/product_shell.py" line="525"/>
@@ -89,13 +437,13 @@
         <translation>适合选区</translation>
     </message>
     <message>
-        <location filename="../src/movix/ui/qt/product_shell.py" line="1716"/>
+        <location filename="../src/movix/ui/qt/product_shell.py" line="1718"/>
         <source>Timeline drag origin is stale</source>
         <translation>时间线拖动来源已失效</translation>
     </message>
     <message>
-        <location filename="../src/movix/ui/qt/product_shell.py" line="1861"/>
-        <location filename="../src/movix/ui/qt/product_shell.py" line="1864"/>
+        <location filename="../src/movix/ui/qt/product_shell.py" line="1863"/>
+        <location filename="../src/movix/ui/qt/product_shell.py" line="1866"/>
         <source>Back to Program Settings</source>
         <translation>返回节目设置</translation>
     </message>
@@ -302,61 +650,61 @@
 <context>
     <name>_WorkspaceLayout</name>
     <message>
-        <location filename="../src/movix/ui/qt/_workspace_layout.py" line="268"/>
+        <location filename="../src/movix/ui/qt/_workspace_layout.py" line="275"/>
         <source>Media</source>
         <translation>媒体</translation>
     </message>
     <message>
-        <location filename="../src/movix/ui/qt/_workspace_layout.py" line="297"/>
-        <location filename="../src/movix/ui/qt/_workspace_layout.py" line="1190"/>
+        <location filename="../src/movix/ui/qt/_workspace_layout.py" line="304"/>
+        <location filename="../src/movix/ui/qt/_workspace_layout.py" line="1282"/>
         <source>Program Settings</source>
         <translation>节目设置</translation>
     </message>
     <message>
-        <location filename="../src/movix/ui/qt/_workspace_layout.py" line="316"/>
-        <location filename="../src/movix/ui/qt/_workspace_layout.py" line="319"/>
-        <location filename="../src/movix/ui/qt/_workspace_layout.py" line="322"/>
+        <location filename="../src/movix/ui/qt/_workspace_layout.py" line="323"/>
+        <location filename="../src/movix/ui/qt/_workspace_layout.py" line="326"/>
+        <location filename="../src/movix/ui/qt/_workspace_layout.py" line="329"/>
         <source>Back to Program Settings</source>
         <translation>返回节目设置</translation>
     </message>
     <message>
-        <location filename="../src/movix/ui/qt/_workspace_layout.py" line="361"/>
+        <location filename="../src/movix/ui/qt/_workspace_layout.py" line="368"/>
         <source>Movix AI</source>
         <translation>Movix AI</translation>
     </message>
     <message>
-        <location filename="../src/movix/ui/qt/_workspace_layout.py" line="371"/>
+        <location filename="../src/movix/ui/qt/_workspace_layout.py" line="378"/>
         <source>AI is unavailable in this build.</source>
         <translation>此版本中 AI 不可用。</translation>
     </message>
     <message>
-        <location filename="../src/movix/ui/qt/_workspace_layout.py" line="386"/>
+        <location filename="../src/movix/ui/qt/_workspace_layout.py" line="393"/>
         <source>AI</source>
         <translation>AI</translation>
     </message>
     <message>
-        <location filename="../src/movix/ui/qt/_workspace_layout.py" line="401"/>
-        <location filename="../src/movix/ui/qt/_workspace_layout.py" line="1722"/>
+        <location filename="../src/movix/ui/qt/_workspace_layout.py" line="408"/>
+        <location filename="../src/movix/ui/qt/_workspace_layout.py" line="1814"/>
         <source>Collapse Movix AI reserved shell</source>
         <translation>折叠 Movix AI 保留面板</translation>
     </message>
     <message>
-        <location filename="../src/movix/ui/qt/_workspace_layout.py" line="427"/>
+        <location filename="../src/movix/ui/qt/_workspace_layout.py" line="434"/>
         <source>Program Monitor</source>
         <translation>节目监视器</translation>
     </message>
     <message>
-        <location filename="../src/movix/ui/qt/_workspace_layout.py" line="442"/>
+        <location filename="../src/movix/ui/qt/_workspace_layout.py" line="449"/>
         <source>Timeline</source>
         <translation>时间线</translation>
     </message>
     <message>
-        <location filename="../src/movix/ui/qt/_workspace_layout.py" line="1176"/>
+        <location filename="../src/movix/ui/qt/_workspace_layout.py" line="1268"/>
         <source>Export</source>
         <translation>导出</translation>
     </message>
     <message>
-        <location filename="../src/movix/ui/qt/_workspace_layout.py" line="1724"/>
+        <location filename="../src/movix/ui/qt/_workspace_layout.py" line="1816"/>
         <source>Expand Movix AI reserved shell</source>
         <translation>展开 Movix AI 保留面板</translation>
     </message>
@@ -364,67 +712,67 @@
 <context>
     <name>timeline_leaf</name>
     <message>
-        <location filename="../src/movix/ui/qt/resources/timeline/timeline_leaf.qml" line="86"/>
+        <location filename="../src/movix/ui/qt/resources/timeline/timeline_leaf.qml" line="88"/>
         <source>Timeline</source>
         <translation>时间线</translation>
     </message>
     <message>
-        <location filename="../src/movix/ui/qt/resources/timeline/timeline_leaf.qml" line="89"/>
+        <location filename="../src/movix/ui/qt/resources/timeline/timeline_leaf.qml" line="91"/>
         <source>Checking media</source>
         <translation>正在检查媒体</translation>
     </message>
     <message>
-        <location filename="../src/movix/ui/qt/resources/timeline/timeline_leaf.qml" line="92"/>
+        <location filename="../src/movix/ui/qt/resources/timeline/timeline_leaf.qml" line="94"/>
         <source>Media status unavailable</source>
         <translation>媒体状态不可用</translation>
     </message>
     <message>
-        <location filename="../src/movix/ui/qt/resources/timeline/timeline_leaf.qml" line="97"/>
+        <location filename="../src/movix/ui/qt/resources/timeline/timeline_leaf.qml" line="99"/>
         <source>Video track %1</source>
         <translation>视频轨道 %1</translation>
     </message>
     <message>
-        <location filename="../src/movix/ui/qt/resources/timeline/timeline_leaf.qml" line="101"/>
+        <location filename="../src/movix/ui/qt/resources/timeline/timeline_leaf.qml" line="103"/>
         <source>Audio track %1</source>
         <translation>音频轨道 %1</translation>
     </message>
     <message>
-        <location filename="../src/movix/ui/qt/resources/timeline/timeline_leaf.qml" line="105"/>
+        <location filename="../src/movix/ui/qt/resources/timeline/timeline_leaf.qml" line="107"/>
         <source>Subtitle track %1</source>
         <translation>字幕轨道 %1</translation>
     </message>
     <message>
-        <location filename="../src/movix/ui/qt/resources/timeline/timeline_leaf.qml" line="110"/>
+        <location filename="../src/movix/ui/qt/resources/timeline/timeline_leaf.qml" line="112"/>
         <source>Video clip %1</source>
         <translation>视频片段 %1</translation>
     </message>
     <message>
-        <location filename="../src/movix/ui/qt/resources/timeline/timeline_leaf.qml" line="114"/>
+        <location filename="../src/movix/ui/qt/resources/timeline/timeline_leaf.qml" line="116"/>
         <source>Audio clip %1</source>
         <translation>音频片段 %1</translation>
     </message>
     <message>
-        <location filename="../src/movix/ui/qt/resources/timeline/timeline_leaf.qml" line="118"/>
+        <location filename="../src/movix/ui/qt/resources/timeline/timeline_leaf.qml" line="120"/>
         <source>Text clip %1</source>
         <translation>文本片段 %1</translation>
     </message>
     <message>
-        <location filename="../src/movix/ui/qt/resources/timeline/timeline_leaf.qml" line="225"/>
+        <location filename="../src/movix/ui/qt/resources/timeline/timeline_leaf.qml" line="227"/>
         <source>Timeline renderer degraded</source>
         <translation>时间线渲染器已降级</translation>
     </message>
     <message>
-        <location filename="../src/movix/ui/qt/resources/timeline/timeline_leaf.qml" line="226"/>
+        <location filename="../src/movix/ui/qt/resources/timeline/timeline_leaf.qml" line="228"/>
         <source>Timeline renderer unavailable</source>
         <translation>时间线渲染器不可用</translation>
     </message>
     <message>
-        <location filename="../src/movix/ui/qt/resources/timeline/timeline_leaf.qml" line="255"/>
+        <location filename="../src/movix/ui/qt/_workspace_layout.py" line="605"/>
         <source>Snap</source>
         <translation>吸附</translation>
     </message>
     <message>
-        <location filename="../src/movix/ui/qt/resources/timeline/timeline_leaf.qml" line="454"/>
+        <location filename="../src/movix/ui/qt/resources/timeline/timeline_leaf.qml" line="500"/>
         <source>LINKED</source>
         <translation>已关联</translation>
     </message>

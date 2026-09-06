@@ -1,12 +1,23 @@
 from __future__ import annotations
 
+from dataclasses import replace
 import importlib.util
 import re
 from pathlib import Path
 
 import pytest
 
-from movix.app import PreviewCoordinator
+from movix.app import (
+    AVPreviewFrame,
+    AVPreviewState,
+    AudioDeviceRunState,
+    PlaybackClockKind,
+    PlaybackError,
+    PlaybackErrorKind,
+    PlaybackStatus,
+    PreviewCoordinator,
+    VisualStatus,
+)
 from movix.core import Time, TimeRange, create_project_semantic_snapshot
 from movix.program import (
     ProgramEvaluationSuccess,
@@ -166,8 +177,8 @@ def test_reference_panel_visual_frame_and_transport_use_compact_roles() -> None:
         8,
     )
     assert panel._preview_label.minimumHeight() == 128
-    assert panel._playhead_label.minimumHeight() == 32
-    assert panel._playhead_label.maximumHeight() == 32
+    assert panel._playhead_label.minimumHeight() == 28
+    assert panel._playhead_label.maximumHeight() == 28
     assert not panel._preview_label.geometry().intersects(
         panel._diagnostics_label.geometry()
     )
@@ -189,6 +200,387 @@ def test_reference_panel_visual_frame_and_transport_use_compact_roles() -> None:
     }
     assert QColor(owner.tokens.thumbnail_placeholder).name().upper() in colors
     assert QColor(owner.tokens.border).name().upper() in colors
+    assert panel._preview_stage.objectName() == "movix-preview-stage"
+    assert panel._preview_status_label.objectName() == (
+        "movix-preview-stage-status"
+    )
+    panel.close()
+
+
+def test_reference_panel_projects_av_states_and_retry_visibility() -> None:
+    _ensure_app()
+
+    from movix.ui.qt import ReferencePreviewPanel
+
+    panel = ReferencePreviewPanel()
+    panel.show()
+    _ensure_app().processEvents()
+    base = _make_av_preview_state()
+    error = PlaybackError(
+        generation=base.generation,
+        device_epoch=base.device_epoch,
+        kind=PlaybackErrorKind.MEDIA,
+        code="media_open_failed",
+        message="media fixture failed",
+    )
+    states = (
+        (
+            replace(
+                base,
+                playback_status=PlaybackStatus.PAUSED,
+                visual_status=VisualStatus.LOADING,
+                frame=None,
+            ),
+            "loading",
+            "Loading",
+            False,
+        ),
+        (
+            replace(base, playback_status=PlaybackStatus.PAUSED),
+            "frame",
+            "Frame",
+            False,
+        ),
+        (
+            replace(
+                base,
+                playback_status=PlaybackStatus.PAUSED,
+                visual_status=VisualStatus.GAP,
+                frame=None,
+            ),
+            "gap",
+            "Gap",
+            False,
+        ),
+        (
+            replace(
+                base,
+                playback_status=PlaybackStatus.PAUSED,
+                visual_status=VisualStatus.OUTSIDE,
+                frame=None,
+            ),
+            "outside",
+            "Outside timeline",
+            False,
+        ),
+        (
+            replace(
+                base,
+                playback_status=PlaybackStatus.ENDED,
+                visual_status=VisualStatus.OUTSIDE,
+                frame=None,
+            ),
+            "ended",
+            "Ended",
+            False,
+        ),
+        (
+            replace(
+                base,
+                playback_status=PlaybackStatus.ERROR,
+                visual_status=VisualStatus.ERROR,
+                frame=None,
+                error=error,
+                device_state=AudioDeviceRunState.STOPPED,
+            ),
+            "error",
+            "Error",
+            True,
+        ),
+        (
+            replace(
+                base,
+                playback_status=PlaybackStatus.ERROR,
+                visual_status=VisualStatus.ERROR,
+                frame=None,
+                error=error,
+                device_state=AudioDeviceRunState.ERROR,
+            ),
+            "error",
+            "Error",
+            False,
+        ),
+        (
+            replace(
+                base,
+                playback_status=PlaybackStatus.CLOSED,
+                visual_status=VisualStatus.OUTSIDE,
+                frame=None,
+            ),
+            "closed",
+            "Closed",
+            False,
+        ),
+    )
+
+    for state, state_key, status_text, retry_visible in states:
+        panel.set_av_preview_state(state)
+        assert panel._preview_status_label.text() == status_text
+        assert panel._preview_status_label.property("movixPreviewState") == (
+            state_key
+        )
+        assert panel._retry_button.isVisible() is retry_visible
+        assert panel.retry_enabled is retry_visible
+
+    transport_events = []
+    panel.play_requested.connect(lambda: transport_events.append("play"))
+    panel.pause_requested.connect(lambda: transport_events.append("pause"))
+    panel.set_av_preview_state(states[1][0])
+    panel._play_button.click()
+    panel.set_av_preview_state(
+        replace(
+            states[1][0],
+            playback_status=PlaybackStatus.PLAYING,
+            requested_playing=True,
+        )
+    )
+    panel._pause_button.click()
+    assert transport_events == ["play", "pause"]
+
+    retry_events = []
+    panel.retry_requested.connect(lambda: retry_events.append("retry"))
+    retry_state = states[5][0]
+    panel.set_av_preview_state(retry_state)
+    panel._retry_button.click()
+    assert retry_events == ["retry"]
+    panel.close()
+
+
+@pytest.mark.parametrize("width", (480, 640))
+def test_reference_panel_transport_geometry_is_stable_across_states(
+    width: int,
+) -> None:
+    application = _ensure_app()
+
+    from movix.ui.qt import ReferencePreviewPanel
+    from movix.ui.qt.semantic_theme import _QtSemanticThemeOwner
+
+    owner = _QtSemanticThemeOwner(application=application)
+    panel = ReferencePreviewPanel()
+    panel.resize(width, 320)
+    panel.show()
+    application.processEvents()
+    base = _make_av_preview_state()
+
+    def geometries() -> tuple[tuple[int, int, int, int], ...]:
+        widgets = (
+            panel._play_button,
+            panel._pause_button,
+            panel._retry_slot,
+            panel._retry_button,
+            panel._playhead_slider,
+            panel._playhead_label,
+            panel._transport,
+        )
+        return tuple(widget.geometry().getRect() for widget in widgets)
+
+    panel.set_av_preview_state(
+        replace(base, playback_status=PlaybackStatus.PAUSED)
+    )
+    application.processEvents()
+    paused_geometry = geometries()
+    assert panel.width() == width
+    assert panel._playhead_slider.width() >= 120
+    assert panel._playhead_slider.width() > panel._playhead_slider.height() * 4
+    if width >= 640:
+        assert panel._playhead_slider.width() > 120
+    assert panel._playhead_label.fontMetrics().horizontalAdvance(
+        panel.playhead_text
+    ) <= panel._playhead_label.contentsRect().width()
+    transport_widgets = (
+        panel._play_button,
+        panel._pause_button,
+        panel._retry_slot,
+        panel._playhead_slider,
+        panel._playhead_label,
+    )
+    assert all(
+        widget.parentWidget() is panel._transport for widget in transport_widgets
+    )
+    for index, widget in enumerate(transport_widgets):
+        for next_widget in transport_widgets[index + 1 :]:
+            assert not widget.geometry().intersects(next_widget.geometry())
+
+    panel.set_av_preview_state(
+        replace(
+            base,
+            playback_status=PlaybackStatus.PLAYING,
+            requested_playing=True,
+        )
+    )
+    application.processEvents()
+    assert geometries() == paused_geometry
+    assert panel._retry_button.isVisible() is False
+    assert panel.play_enabled is False
+    assert panel.pause_enabled is True
+
+    panel.set_av_preview_state(
+        replace(
+            base,
+            playback_status=PlaybackStatus.ERROR,
+            visual_status=VisualStatus.ERROR,
+            frame=None,
+            error=PlaybackError(
+                generation=base.generation,
+                device_epoch=base.device_epoch,
+                kind=PlaybackErrorKind.MEDIA,
+                code="media_open_failed",
+                message="media fixture failed",
+            ),
+            device_state=AudioDeviceRunState.STOPPED,
+        )
+    )
+    application.processEvents()
+    assert geometries() == paused_geometry
+    assert panel._retry_button.isVisible() is True
+    assert panel.retry_enabled is True
+
+    panel.set_av_preview_state(base)
+    application.processEvents()
+    assert geometries() == paused_geometry
+    assert panel._retry_button.isVisible() is False
+    panel.close()
+
+
+def test_reference_panel_uses_distinct_native_icons_and_accessibility() -> None:
+    _ensure_app()
+
+    from PySide6.QtCore import Qt
+    from movix.ui.qt import ReferencePreviewPanel
+
+    panel = ReferencePreviewPanel()
+    buttons = (
+        (panel._play_button, "Play program"),
+        (panel._pause_button, "Pause program"),
+        (panel._retry_button, "Retry preview"),
+    )
+    assert all(not button.icon().isNull() for button, _ in buttons)
+    assert len({button.icon().cacheKey() for button, _ in buttons}) == 3
+    for button, tooltip in buttons:
+        assert button.toolTip() == tooltip
+        assert button.accessibleName() == tooltip
+        assert button.focusPolicy() == Qt.FocusPolicy.TabFocus
+    assert panel._playhead_slider.accessibleName() == "Program playhead"
+    assert panel._playhead_label.fontMetrics().horizontalAdvance(
+        panel.playhead_text
+    ) <= panel._playhead_label.contentsRect().width()
+    assert panel._diagnostics_label.maximumHeight() == 22
+    panel.close()
+
+
+def test_reference_panel_transport_buttons_keep_flat_state_contrast() -> None:
+    application = _ensure_app()
+    from movix.ui.qt import ReferencePreviewPanel
+    from movix.ui.qt.semantic_theme import _QtSemanticThemeOwner
+
+    owner = _QtSemanticThemeOwner(application=application)
+    panel = ReferencePreviewPanel()
+    panel.show()
+    application.processEvents()
+    button_geometries = tuple(
+        (
+            button,
+            button.geometry(),
+        )
+        for button in (
+            panel._play_button,
+            panel._pause_button,
+            panel._retry_button,
+        )
+    )
+    qss = application.styleSheet()
+    preview_button_qss = qss[
+        qss.index("QPushButton#movix-preview-play") : qss.index(
+            "QSlider#movix-preview-playhead"
+        )
+    ]
+
+    assert "border: 1px solid transparent;" in preview_button_qss
+    assert "QPushButton#movix-preview-play:enabled:hover" in (
+        preview_button_qss
+    )
+    assert "QPushButton#movix-preview-play:enabled:pressed" in (
+        preview_button_qss
+    )
+    assert "QPushButton#movix-preview-play:focus" in preview_button_qss
+    assert "QPushButton#movix-preview-play:disabled" in preview_button_qss
+    assert owner.tokens.hover_overlay in preview_button_qss
+    assert owner.tokens.pressed_overlay in preview_button_qss
+    assert owner.tokens.elevated_surface in preview_button_qss
+    assert owner.tokens.focus_ring in preview_button_qss
+    assert owner.tokens.text_disabled in preview_button_qss
+    assert "border: 2px solid" not in preview_button_qss
+
+    for button, geometry in button_geometries:
+        button.setFocus()
+        application.processEvents()
+        assert button.geometry() == geometry
+        button.setEnabled(False)
+        application.processEvents()
+        assert button.geometry() == geometry
+        button.setEnabled(True)
+    panel.close()
+
+
+def test_reference_panel_qss_keeps_slider_and_diagnostics_hierarchy() -> None:
+    qss_path = (
+        Path(__file__).resolve().parents[2]
+        / "src"
+        / "movix"
+        / "ui"
+        / "qt"
+        / "resources"
+        / "theme"
+        / "movix.qss"
+    )
+    qss = qss_path.read_text(encoding="utf-8")
+    assert "QFrame#movix-preview-stage" in qss
+    assert "QWidget#movix-preview-transport" in qss
+    assert "QSlider#movix-preview-playhead::sub-page:horizontal" in qss
+    assert "QSlider#movix-preview-playhead::add-page:horizontal" in qss
+    assert "QSlider#movix-preview-playhead::handle:horizontal" in qss
+    assert "border-radius: 7px" in qss
+    assert not re.search(r"#[0-9A-Fa-f]{6}", qss)
+
+    _ensure_app()
+    coordinator = _make_preview_coordinator()
+    from movix.ui.qt import ReferencePreviewPanel
+
+    panel = ReferencePreviewPanel()
+    panel.configure_timeline(
+        edit_rate=coordinator.edit_rate, duration=coordinator.duration
+    )
+    panel.set_preview_state(coordinator.state)
+    assert panel.diagnostics_text != panel._diagnostics_label.text()
+    assert "clip=clip-video" in panel.diagnostics_text
+    assert "clip=clip-video" not in panel._diagnostics_label.text()
+    assert panel._diagnostics_label.toolTip() == panel.diagnostics_text
+    panel.close()
+
+
+@pytest.mark.parametrize("size", ((1024, 680), (1280, 720), (1920, 1080)))
+def test_reference_panel_keeps_desktop_geometry_inside_each_region(
+    size: tuple[int, int],
+) -> None:
+    application = _ensure_app()
+
+    from movix.ui.qt import ReferencePreviewPanel
+
+    panel = ReferencePreviewPanel()
+    panel.resize(*size)
+    panel.show()
+    application.processEvents()
+    panel.set_av_preview_state(_make_av_preview_state())
+    application.processEvents()
+
+    stage = panel._preview_stage.geometry()
+    diagnostics = panel._diagnostics_label.geometry()
+    transport = panel._transport.geometry()
+    assert stage.bottom() < diagnostics.top()
+    assert diagnostics.bottom() < transport.top()
+    assert panel._playhead_slider.width() > 0
+    assert panel._playhead_label.geometry().right() <= transport.width()
+    assert panel._preview_status_label.width() <= stage.width()
     panel.close()
 
 
@@ -307,6 +699,34 @@ def _make_preview_coordinator() -> PreviewCoordinator:
         source_range=TimeRange(Time.seconds(5), Time.seconds(2)),
     )
     return PreviewCoordinator(program=_program(scenario))
+
+
+def _make_av_preview_state() -> AVPreviewState:
+    return AVPreviewState(
+        generation=1,
+        device_epoch=1,
+        position=Time.zero(),
+        video_time=Time.zero(),
+        requested_playing=False,
+        playback_status=PlaybackStatus.PAUSED,
+        visual_status=VisualStatus.FRAME,
+        clock_kind=PlaybackClockKind.MONOTONIC,
+        buffered_until=None,
+        submitted_until=None,
+        segment=None,
+        video_request=None,
+        audio_request=None,
+        frame=AVPreviewFrame(
+            generation=1,
+            clip_id="clip-video",
+            presentation_time=Time.zero(),
+            label="AV frame fixture",
+        ),
+        error=None,
+        device_state=AudioDeviceRunState.STOPPED,
+        pending_audio_work=False,
+        all_output_submitted=False,
+    )
 
 
 def _program(scenario):

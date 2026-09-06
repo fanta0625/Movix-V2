@@ -1091,57 +1091,196 @@ QSlider::handle:horizontal {
     width: 12px;
 }
 
-QLabel#movix-preview-diagnostics {
-    background: {{surface}};
-    border-top: 1px solid {{divider}};
-    border-bottom: 1px solid {{divider}};
-    color: {{text_secondary}};
-    font-size: 10px;
-    padding: 3px 6px;
-}
-
-QPushButton#movix-preview-play,
-QPushButton#movix-preview-pause,
-QPushButton#movix-preview-retry {
-    min-height: 26px;
-    padding: 3px 10px;
-}
-
-QLabel#movix-preview-timecode {
-    color: {{text_secondary}};
-    font-size: 11px;
-    font-weight: 600;
-    padding: 0 2px;
-}
-
-QPushButton#movix-preview-retry:enabled {
-    background: {{accent}};
-    color: {{text_on_accent}};
-    font-weight: 700;
-}
-
-QPushButton#movix-preview-retry:enabled:hover,
-QPushButton#movix-preview-retry:enabled:focus {
-    background: {{accent_hover}};
-    color: {{text_on_accent}};
-}
-
-QPushButton#movix-preview-retry:enabled:pressed {
-    background: {{brand_blue_pressed}};
-    color: {{text_on_accent}};
-}
-
-QSlider#movix-preview-playhead {
-    min-height: 18px;
+QFrame#movix-preview-stage {
+    background: {{window}};
+    border: 1px solid {{divider}};
 }
 
 QLabel#_movix_reference_preview_placeholder {
     background: {{thumbnail_placeholder}};
     border: 1px solid {{border}};
     color: {{text_secondary}};
-    font-size: 15px;
+    font-size: 14px;
     font-weight: 500;
     padding: 12px;
+}
+
+QLabel#movix-preview-stage-status {
+    background: {{panel}};
+    border: 1px solid {{divider}};
+    color: {{text_secondary}};
+    font-size: 9px;
+    font-weight: 700;
+    padding: 2px 6px;
+}
+
+QLabel#movix-preview-stage-status[movixPreviewState="frame"] {
+    border-color: {{success}};
+    color: {{success}};
+}
+
+QLabel#movix-preview-stage-status[movixPreviewState="loading"],
+QLabel#movix-preview-stage-status[movixPreviewState="gap"] {
+    border-color: {{warning}};
+    color: {{warning}};
+}
+
+QLabel#movix-preview-stage-status[movixPreviewState="ended"],
+QLabel#movix-preview-stage-status[movixPreviewState="outside"] {
+    color: {{text_secondary}};
+}
+
+QLabel#movix-preview-stage-status[movixPreviewState="error"] {
+    border-color: {{error}};
+    color: {{error}};
+}
+
+QLabel#movix-preview-stage-status[movixPreviewState="closed"] {
+    color: {{text_disabled}};
+}
+
+QLabel#movix-preview-diagnostics {
+    background: {{surface}};
+    border-top: 1px solid {{divider}};
+    color: {{text_secondary}};
+    font-size: 10px;
+    padding: 2px 6px;
+}
+
+QWidget#movix-preview-transport {
+    background: {{panel}};
+    border-top: 1px solid {{divider}};
+}
+
+QPushButton#movix-preview-play,
+QPushButton#movix-preview-pause,
+QPushButton#movix-preview-retry {
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 3px;
+    color: {{text_secondary}};
+    min-height: 26px;
+    max-height: 26px;
+    min-width: 26px;
+    max-width: 26px;
+    padding: 0;
+}
+
+QPushButton#movix-preview-play:enabled,
+QPushButton#movix-preview-pause:enabled {
+    background: transparent;
+    border-color: transparent;
+}
+
+QPushButton#movix-preview-play:enabled:hover,
+QPushButton#movix-preview-pause:enabled:hover {
+    background: {{hover_overlay}};
+    border-color: transparent;
+    color: {{text_primary}};
+}
+
+QPushButton#movix-preview-play:enabled:pressed,
+QPushButton#movix-preview-pause:enabled:pressed {
+    background: {{pressed_overlay}};
+    border-color: transparent;
+    color: {{text_primary}};
+}
+
+QPushButton#movix-preview-retry:enabled {
+    background: transparent;
+    border-color: transparent;
+    color: {{error}};
+}
+
+QPushButton#movix-preview-retry:enabled:hover {
+    background: {{hover_overlay}};
+    border-color: transparent;
+    color: {{text_primary}};
+}
+
+QPushButton#movix-preview-retry:enabled:pressed {
+    background: {{pressed_overlay}};
+    border-color: transparent;
+    color: {{text_primary}};
+}
+
+QPushButton#movix-preview-play:focus,
+QPushButton#movix-preview-pause:focus,
+QPushButton#movix-preview-retry:focus,
+QPushButton#movix-preview-play:focus:hover,
+QPushButton#movix-preview-pause:focus:hover,
+QPushButton#movix-preview-retry:focus:hover,
+QPushButton#movix-preview-play:focus:pressed,
+QPushButton#movix-preview-pause:focus:pressed,
+QPushButton#movix-preview-retry:focus:pressed {
+    background: {{elevated_surface}};
+    border: 1px solid {{focus_ring}};
+    color: {{text_primary}};
+}
+
+QPushButton#movix-preview-play:disabled,
+QPushButton#movix-preview-pause:disabled,
+QPushButton#movix-preview-retry:disabled {
+    background: transparent;
+    border: 1px solid transparent;
+    color: {{text_disabled}};
+}
+
+QPushButton#movix-preview-play:disabled:hover,
+QPushButton#movix-preview-pause:disabled:hover,
+QPushButton#movix-preview-retry:disabled:hover,
+QPushButton#movix-preview-play:disabled:pressed,
+QPushButton#movix-preview-pause:disabled:pressed,
+QPushButton#movix-preview-retry:disabled:pressed,
+QPushButton#movix-preview-play:disabled:focus,
+QPushButton#movix-preview-pause:disabled:focus,
+QPushButton#movix-preview-retry:disabled:focus {
+    background: transparent;
+    border: 1px solid transparent;
+    color: {{text_disabled}};
+}
+
+QSlider#movix-preview-playhead {
+    min-height: 24px;
+}
+
+QSlider#movix-preview-playhead::groove:horizontal {
+    background: {{divider}};
+    border: 1px solid {{border}};
+    border-radius: 3px;
+    height: 4px;
+}
+
+QSlider#movix-preview-playhead::sub-page:horizontal {
+    background: {{accent}};
+    border-radius: 3px;
+}
+
+QSlider#movix-preview-playhead::add-page:horizontal {
+    background: {{divider}};
+    border-radius: 3px;
+}
+
+QSlider#movix-preview-playhead::handle:horizontal {
+    background: {{text_primary}};
+    border: 2px solid {{accent_hover}};
+    border-radius: 7px;
+    height: 12px;
+    margin: -5px 0;
+    width: 12px;
+}
+
+QSlider#movix-preview-playhead:focus {
+    border: 1px solid {{focus_ring}};
+}
+
+QLabel#movix-preview-timecode {
+    color: {{text_secondary}};
+    font-family: "Cascadia Mono", "Consolas", "Courier New";
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0;
+    padding: 0 2px;
 }
 
 QLabel#movix-status-error {

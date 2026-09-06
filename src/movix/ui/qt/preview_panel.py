@@ -3,14 +3,23 @@ from __future__ import annotations
 from fractions import Fraction
 
 try:
-    from PySide6.QtCore import Qt, Signal
+    from PySide6.QtCore import (
+        QCoreApplication,
+        QSize,
+        QT_TRANSLATE_NOOP,
+        Qt,
+        Signal,
+    )
     from PySide6.QtGui import QPixmap, QResizeEvent
     from PySide6.QtWidgets import (
+        QFrame,
+        QGridLayout,
         QHBoxLayout,
         QLabel,
         QPushButton,
         QSlider,
         QSizePolicy,
+        QStyle,
         QVBoxLayout,
         QWidget,
     )
@@ -24,7 +33,12 @@ except ModuleNotFoundError as error:
 from shiboken6 import isValid
 
 from movix.core import FrameRate, Time
-from movix.app import AVPreviewState, PlaybackStatus, VisualStatus
+from movix.app import (
+    AVPreviewState,
+    AudioDeviceRunState,
+    PlaybackStatus,
+    VisualStatus,
+)
 from movix.ui import PreviewState, PreviewStatus
 
 from .real_media import QtAVPreviewFrame, QtPreviewFrame
@@ -32,6 +46,53 @@ from .semantic_theme import (
     _REFERENCE_PREVIEW_PLACEHOLDER_OBJECT_NAME,
     _SemanticThemeTokens,
 )
+
+
+_PREVIEW_CONTEXT = "ReferencePreviewPanel"
+_PREVIEW_FAILURE_TEXT = QT_TRANSLATE_NOOP(
+    "ReferencePreviewPanel",
+    "PLAYBACK FAILURE\nThe preview playback failure is unavailable.",
+)
+_PREVIEW_LOADING_TEXT = QT_TRANSLATE_NOOP(
+    "ReferencePreviewPanel",
+    "LOADING\nMedia request in flight",
+)
+_PREVIEW_GAP_TEXT = QT_TRANSLATE_NOOP(
+    "ReferencePreviewPanel",
+    "GAP\nNo visible video at the playhead",
+)
+_PREVIEW_AV_GAP_TEXT = QT_TRANSLATE_NOOP(
+    "ReferencePreviewPanel",
+    "GAP\nNo visible video; canonical silence",
+)
+_PREVIEW_OUTSIDE_TEXT = QT_TRANSLATE_NOOP(
+    "ReferencePreviewPanel",
+    "OUTSIDE TIMELINE",
+)
+_PREVIEW_END_TEXT = QT_TRANSLATE_NOOP(
+    "ReferencePreviewPanel",
+    "END OF TIMELINE",
+)
+_PREVIEW_CLOSED_TEXT = QT_TRANSLATE_NOOP(
+    "ReferencePreviewPanel",
+    "PREVIEW CLOSED",
+)
+_PREVIEW_STAGE_LABELS = {
+    "frame": QT_TRANSLATE_NOOP("ReferencePreviewPanel", "Frame"),
+    "loading": QT_TRANSLATE_NOOP("ReferencePreviewPanel", "Loading"),
+    "gap": QT_TRANSLATE_NOOP("ReferencePreviewPanel", "Gap"),
+    "outside": QT_TRANSLATE_NOOP(
+        "ReferencePreviewPanel", "Outside timeline"
+    ),
+    "ended": QT_TRANSLATE_NOOP("ReferencePreviewPanel", "Ended"),
+    "error": QT_TRANSLATE_NOOP("ReferencePreviewPanel", "Error"),
+    "closed": QT_TRANSLATE_NOOP("ReferencePreviewPanel", "Closed"),
+}
+
+_PREVIEW_TRANSPORT_BUTTON_SIZE = 28
+_PREVIEW_TRANSPORT_GAP = 2
+_PREVIEW_PLAYHEAD_MINIMUM_WIDTH = 120
+_PREVIEW_TRANSPORT_HEIGHT = 30
 
 
 class ReferencePreviewPanel(QWidget):
@@ -52,8 +113,20 @@ class ReferencePreviewPanel(QWidget):
         self._qt_av_frame: QtAVPreviewFrame | None = None
         self._semantic_theme_tokens: _SemanticThemeTokens | None = None
         self._seek_drag_active = False
+        self._diagnostics_text_value = ""
 
-        self._preview_label = QLabel("Preview not initialized", self)
+        self._preview_stage = QFrame(self)
+        self._preview_stage.setObjectName("movix-preview-stage")
+        self._preview_stage.setAccessibleName(self.tr("Program preview stage"))
+        self._preview_stage.setSizePolicy(
+            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Expanding,
+        )
+
+        self._preview_label = QLabel(
+            self.tr("Preview not initialized"),
+            self._preview_stage,
+        )
         self._preview_label.setObjectName(
             _REFERENCE_PREVIEW_PLACEHOLDER_OBJECT_NAME
         )
@@ -64,44 +137,129 @@ class ReferencePreviewPanel(QWidget):
             QSizePolicy.Policy.Expanding,
         )
         self._preview_label.setWordWrap(True)
+        self._preview_label.setAccessibleName(self.tr("Program preview stage"))
+
+        self._preview_status_label = QLabel(self._preview_stage)
+        self._preview_status_label.setObjectName("movix-preview-stage-status")
+        self._preview_status_label.setAccessibleName(
+            self.tr("Program preview status")
+        )
+        self._preview_status_label.setAlignment(
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+        )
+        self._preview_status_label.setSizePolicy(
+            QSizePolicy.Policy.Maximum,
+            QSizePolicy.Policy.Fixed,
+        )
+        self._preview_status_label.setVisible(False)
+
+        stage_layout = QGridLayout(self._preview_stage)
+        stage_layout.setContentsMargins(8, 8, 8, 8)
+        stage_layout.setSpacing(0)
+        stage_layout.addWidget(self._preview_label, 0, 0)
+        stage_layout.addWidget(
+            self._preview_status_label,
+            0,
+            0,
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop,
+        )
+
         self._diagnostics_label = QLabel("", self)
         self._diagnostics_label.setObjectName("movix-preview-diagnostics")
         self._diagnostics_label.setTextInteractionFlags(
             Qt.TextInteractionFlag.TextSelectableByMouse
         )
-        self._diagnostics_label.setWordWrap(True)
+        self._diagnostics_label.setWordWrap(False)
+        self._diagnostics_label.setFixedHeight(22)
         self._diagnostics_label.setSizePolicy(
-            QSizePolicy.Policy.Expanding,
-            QSizePolicy.Policy.Maximum,
+            QSizePolicy.Policy.Ignored,
+            QSizePolicy.Policy.Fixed,
         )
 
-        self._play_button = QPushButton("Play", self)
+        self._play_button = QPushButton(self)
         self._play_button.setObjectName("movix-preview-play")
-        self._pause_button = QPushButton("Pause", self)
+        self._pause_button = QPushButton(self)
         self._pause_button.setObjectName("movix-preview-pause")
-        self._retry_button = QPushButton("Retry", self)
+
+        self._retry_slot = QWidget(self)
+        self._retry_slot.setObjectName("movix-preview-retry-slot")
+        self._retry_slot.setFixedSize(
+            _PREVIEW_TRANSPORT_BUTTON_SIZE,
+            _PREVIEW_TRANSPORT_BUTTON_SIZE,
+        )
+        retry_slot_layout = QHBoxLayout(self._retry_slot)
+        retry_slot_layout.setContentsMargins(0, 0, 0, 0)
+        retry_slot_layout.setSpacing(0)
+        self._retry_button = QPushButton(self._retry_slot)
         self._retry_button.setObjectName("movix-preview-retry")
+        self._retry_button.setFixedSize(
+            _PREVIEW_TRANSPORT_BUTTON_SIZE,
+            _PREVIEW_TRANSPORT_BUTTON_SIZE,
+        )
+        retry_slot_layout.addWidget(self._retry_button)
+
+        for button in (self._play_button, self._pause_button):
+            button.setFixedSize(
+                _PREVIEW_TRANSPORT_BUTTON_SIZE,
+                _PREVIEW_TRANSPORT_BUTTON_SIZE,
+            )
+        self._configure_transport_button(
+            self._play_button,
+            QStyle.StandardPixmap.SP_MediaPlay,
+            self.tr("Play program"),
+        )
+        self._configure_transport_button(
+            self._pause_button,
+            QStyle.StandardPixmap.SP_MediaPause,
+            self.tr("Pause program"),
+        )
+        self._configure_transport_button(
+            self._retry_button,
+            QStyle.StandardPixmap.SP_BrowserReload,
+            self.tr("Retry preview"),
+        )
+        self._retry_button.setVisible(False)
+
         self._playhead_slider = QSlider(Qt.Orientation.Horizontal, self)
         self._playhead_slider.setObjectName("movix-preview-playhead")
+        self._playhead_slider.setMinimumWidth(_PREVIEW_PLAYHEAD_MINIMUM_WIDTH)
+        self._playhead_slider.setAccessibleName(self.tr("Program playhead"))
+        self._playhead_slider.setToolTip(self.tr("Program playhead"))
+        self._playhead_slider.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         self._playhead_label = QLabel("00:00.000 / 00:00.000", self)
         self._playhead_label.setObjectName("movix-preview-timecode")
-        self._playhead_label.setFixedHeight(32)
+        self._playhead_label.setAlignment(
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+        )
+        self._playhead_label.setFixedHeight(_PREVIEW_TRANSPORT_HEIGHT - 2)
+        self._playhead_label.setSizePolicy(
+            QSizePolicy.Policy.Preferred,
+            QSizePolicy.Policy.Fixed,
+        )
+        self._playhead_label.ensurePolished()
+        self._playhead_label.setMinimumWidth(
+            self._playhead_label.sizeHint().width()
+        )
 
-        controls = QHBoxLayout()
+        self._transport = QWidget(self)
+        self._transport.setObjectName("movix-preview-transport")
+        self._transport.setAccessibleName(self.tr("Program transport"))
+        self._transport.setFixedHeight(_PREVIEW_TRANSPORT_HEIGHT)
+        controls = QHBoxLayout(self._transport)
         controls.setContentsMargins(0, 0, 0, 0)
-        controls.setSpacing(6)
+        controls.setSpacing(_PREVIEW_TRANSPORT_GAP)
         controls.addWidget(self._play_button)
         controls.addWidget(self._pause_button)
-        controls.addWidget(self._retry_button)
+        controls.addWidget(self._retry_slot)
         controls.addWidget(self._playhead_slider, 1)
         controls.addWidget(self._playhead_label)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(8, 8, 8, 8)
         layout.setSpacing(6)
-        layout.addWidget(self._preview_label, 1)
+        layout.addWidget(self._preview_stage, 1)
         layout.addWidget(self._diagnostics_label, 0)
-        layout.addLayout(controls, 0)
+        layout.addWidget(self._transport, 0)
 
         self._play_button.clicked.connect(self.play_requested.emit)
         self._pause_button.clicked.connect(self.pause_requested.emit)
@@ -124,7 +282,7 @@ class ReferencePreviewPanel(QWidget):
 
     @property
     def diagnostics_text(self) -> str:
-        return self._diagnostics_label.text()
+        return self._diagnostics_text_value
 
     @property
     def playhead_slider(self) -> QSlider:
@@ -187,16 +345,21 @@ class ReferencePreviewPanel(QWidget):
         self._qt_av_frame = None
         if not self._qt_frame_matches_state(state):
             self._clear_preview_image()
-            self._preview_label.setText(_preview_text(state))
+            self._set_preview_text(
+                _preview_text(state),
+                dynamic=state.status is PreviewStatus.FRAME,
+            )
         else:
             self._render_preview_image()
-        self._diagnostics_label.setText(_diagnostics_text(state))
+        self._set_stage_status(*_preview_stage_status(state))
+        diagnostics = _diagnostics_text(state)
+        self._set_diagnostics_text(diagnostics, _diagnostics_projection(state))
         self._project_transport_position(state.playhead)
         is_closed = state.status == PreviewStatus.CLOSED
         self._play_button.setEnabled(not state.is_playing and not is_closed)
         self._pause_button.setEnabled(state.is_playing and not is_closed)
         self._playhead_slider.setEnabled(not is_closed)
-        self._retry_button.setEnabled(False)
+        self._set_retry_visible(False)
 
     def set_av_preview_state(self, state: AVPreviewState) -> None:
         """Render the sole formal A/V transport state without deriving media time."""
@@ -207,10 +370,15 @@ class ReferencePreviewPanel(QWidget):
         self._qt_frame = None
         if not self._qt_av_frame_matches_state(state):
             self._clear_preview_image()
-            self._preview_label.setText(_av_preview_text(state))
+            self._set_preview_text(
+                _av_preview_text(state),
+                dynamic=state.visual_status is VisualStatus.FRAME,
+            )
         else:
             self._render_preview_image()
-        self._diagnostics_label.setText(_av_diagnostics_text(state))
+        self._set_stage_status(*_preview_stage_status(state))
+        diagnostics = _av_diagnostics_text(state)
+        self._set_diagnostics_text(diagnostics, _av_diagnostics_projection(state))
         self._project_transport_position(state.position)
         is_closed = state.playback_status is PlaybackStatus.CLOSED
         is_error = state.playback_status is PlaybackStatus.ERROR
@@ -220,7 +388,7 @@ class ReferencePreviewPanel(QWidget):
         self._pause_button.setEnabled(
             state.requested_playing and not is_closed and not is_error
         )
-        self._retry_button.setEnabled(is_error)
+        self._set_retry_visible(_is_retryable_av_state(state))
         self._playhead_slider.setEnabled(not is_closed)
 
     def set_preview_frame(self, frame: QtPreviewFrame) -> bool:
@@ -262,9 +430,59 @@ class ReferencePreviewPanel(QWidget):
     def clear_preview_image(self) -> None:
         self._clear_preview_image()
         if self._av_state is not None:
-            self._preview_label.setText(_av_preview_text(self._av_state))
+            self._set_preview_text(
+                _av_preview_text(self._av_state),
+                dynamic=self._av_state.visual_status is VisualStatus.FRAME,
+            )
         elif self._state is not None:
-            self._preview_label.setText(_preview_text(self._state))
+            self._set_preview_text(
+                _preview_text(self._state),
+                dynamic=self._state.status is PreviewStatus.FRAME,
+            )
+
+    def _configure_transport_button(
+        self,
+        button: QPushButton,
+        standard_pixmap: QStyle.StandardPixmap,
+        tooltip: str,
+    ) -> None:
+        button.setText("")
+        button.setIcon(self.style().standardIcon(standard_pixmap))
+        button.setIconSize(QSize(16, 16))
+        button.setToolTip(tooltip)
+        button.setAccessibleName(tooltip)
+        button.setStatusTip(tooltip)
+        button.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+
+    def _set_preview_text(self, text: str, *, dynamic: bool) -> None:
+        self._preview_label.setText(
+            text if dynamic else _translate_visible_text(text)
+        )
+
+    def _set_stage_status(self, state_key: str, source_text: str) -> None:
+        self._preview_status_label.setProperty("movixPreviewState", state_key)
+        self._preview_status_label.setText(
+            QCoreApplication.translate(_PREVIEW_CONTEXT, source_text)
+        )
+        self._preview_status_label.setVisible(True)
+        self._refresh_style(self._preview_status_label)
+
+    def _set_diagnostics_text(self, full_text: str, projection: str) -> None:
+        self._diagnostics_text_value = full_text
+        self._diagnostics_label.setText(projection)
+        self._diagnostics_label.setToolTip(full_text)
+        self._diagnostics_label.setAccessibleDescription(full_text)
+
+    def _set_retry_visible(self, visible: bool) -> None:
+        self._retry_button.setVisible(visible)
+        self._retry_button.setEnabled(visible)
+
+    @staticmethod
+    def _refresh_style(widget: QWidget) -> None:
+        style = widget.style()
+        style.unpolish(widget)
+        style.polish(widget)
+        widget.update()
 
     def _semantic_theme_sink_available(self) -> bool:
         return isValid(self)
@@ -377,61 +595,177 @@ class ReferencePreviewPanel(QWidget):
 
 
 _PLAYBACK_ERROR_LABELS = {
-    "invalid_project": "The preview project is invalid.",
-    "invalid_time": "The preview time is invalid.",
-    "frame_misaligned": "The preview frame is misaligned.",
-    "unsupported_conform": "The preview conform is unsupported.",
-    "unsupported_operation": "The preview operation is unsupported.",
-    "media_binding_missing": "Preview media binding is missing.",
-    "audio_output_device_missing": "The audio output device is unavailable.",
-    "audio_output_fatal": "The audio output device stopped unexpectedly.",
-    "playback_audio_decoder_missing": "The preview audio decoder is unavailable.",
-    "playback_audio_result_mismatch": "The preview audio result is out of date.",
-    "playback_buffer_discontinuity": "Preview audio buffering was interrupted.",
-    "playback_buffer_identity_mismatch": "Preview audio buffering is out of date.",
-    "playback_buffer_payload_invalid": "Preview audio buffering returned invalid data.",
-    "playback_clock_invalid": "The preview playback clock is invalid.",
-    "playback_plan_invalid": "The preview playback plan is invalid.",
-    "playback_plan_no_progress": "The preview playback plan made no progress.",
-    "media_access_denied": "Preview media access was denied.",
-    "media_audio_layout_unsupported": "The preview audio layout is unsupported.",
-    "media_audio_pts_discontinuity": "Preview audio timing was interrupted.",
-    "media_audio_sample_mapping_invalid": "Preview audio sample mapping is invalid.",
-    "media_audio_sample_rate_mismatch": "Preview audio sample rate does not match.",
-    "media_audio_sample_unavailable": "Preview audio samples are unavailable.",
-    "media_audio_timing_unavailable": "Preview audio timing is unavailable.",
-    "media_binding_id_mismatch": "Preview media binding identity does not match.",
-    "media_binding_index_missing": "Preview media binding index is missing.",
-    "media_binding_kind_mismatch": "Preview media binding kind does not match.",
-    "media_decode_failed": "Preview media decoding failed.",
-    "media_dependency_missing": "A preview media dependency is unavailable.",
-    "media_file_missing": "The preview media file is unavailable.",
-    "media_not_file": "The preview media target is not a file.",
-    "media_open_failed": "The preview media could not be opened.",
-    "media_resample_failed": "Preview audio resampling failed.",
-    "media_resample_output_short": "Preview audio resampling returned short data.",
-    "media_resample_phase_unrepresentable": "Preview audio resampling timing is invalid.",
-    "media_seek_failed": "Preview media seeking failed.",
-    "media_frame_unavailable": "The preview video frame is unavailable.",
-    "media_image_conversion_failed": "The preview video image could not be converted.",
-    "media_target_not_addressable": "The preview media target is unavailable.",
-    "media_time_out_of_range": "The preview media time is out of range.",
-    "media_timing_unavailable": "Preview media timing is unavailable.",
-    "unsupported_media_target": "The preview media target is unsupported.",
-    "audio_output_format_unsupported": "The audio output format is unsupported.",
-    "audio_output_io_failed": "Audio output I/O failed.",
-    "audio_output_open_failed": "The audio output device could not be opened.",
-    "playback_device_epoch_mismatch": "The preview audio device state is out of date.",
+    "invalid_project": QT_TRANSLATE_NOOP(
+        "ReferencePreviewPanel", "The preview project is invalid."
+    ),
+    "invalid_time": QT_TRANSLATE_NOOP(
+        "ReferencePreviewPanel", "The preview time is invalid."
+    ),
+    "frame_misaligned": QT_TRANSLATE_NOOP(
+        "ReferencePreviewPanel", "The preview frame is misaligned."
+    ),
+    "unsupported_conform": QT_TRANSLATE_NOOP(
+        "ReferencePreviewPanel", "The preview conform is unsupported."
+    ),
+    "unsupported_operation": QT_TRANSLATE_NOOP(
+        "ReferencePreviewPanel", "The preview operation is unsupported."
+    ),
+    "media_binding_missing": QT_TRANSLATE_NOOP(
+        "ReferencePreviewPanel", "Preview media binding is missing."
+    ),
+    "audio_output_device_missing": QT_TRANSLATE_NOOP(
+        "ReferencePreviewPanel", "The audio output device is unavailable."
+    ),
+    "audio_output_fatal": QT_TRANSLATE_NOOP(
+        "ReferencePreviewPanel",
+        "The audio output device stopped unexpectedly.",
+    ),
+    "playback_audio_decoder_missing": QT_TRANSLATE_NOOP(
+        "ReferencePreviewPanel", "The preview audio decoder is unavailable."
+    ),
+    "playback_audio_result_mismatch": QT_TRANSLATE_NOOP(
+        "ReferencePreviewPanel", "The preview audio result is out of date."
+    ),
+    "playback_buffer_discontinuity": QT_TRANSLATE_NOOP(
+        "ReferencePreviewPanel",
+        "Preview audio buffering was interrupted.",
+    ),
+    "playback_buffer_identity_mismatch": QT_TRANSLATE_NOOP(
+        "ReferencePreviewPanel",
+        "Preview audio buffering is out of date.",
+    ),
+    "playback_buffer_payload_invalid": QT_TRANSLATE_NOOP(
+        "ReferencePreviewPanel",
+        "Preview audio buffering returned invalid data.",
+    ),
+    "playback_clock_invalid": QT_TRANSLATE_NOOP(
+        "ReferencePreviewPanel", "The preview playback clock is invalid."
+    ),
+    "playback_plan_invalid": QT_TRANSLATE_NOOP(
+        "ReferencePreviewPanel", "The preview playback plan is invalid."
+    ),
+    "playback_plan_no_progress": QT_TRANSLATE_NOOP(
+        "ReferencePreviewPanel",
+        "The preview playback plan made no progress.",
+    ),
+    "media_access_denied": QT_TRANSLATE_NOOP(
+        "ReferencePreviewPanel", "Preview media access was denied."
+    ),
+    "media_audio_layout_unsupported": QT_TRANSLATE_NOOP(
+        "ReferencePreviewPanel", "The preview audio layout is unsupported."
+    ),
+    "media_audio_pts_discontinuity": QT_TRANSLATE_NOOP(
+        "ReferencePreviewPanel", "Preview audio timing was interrupted."
+    ),
+    "media_audio_sample_mapping_invalid": QT_TRANSLATE_NOOP(
+        "ReferencePreviewPanel",
+        "Preview audio sample mapping is invalid.",
+    ),
+    "media_audio_sample_rate_mismatch": QT_TRANSLATE_NOOP(
+        "ReferencePreviewPanel",
+        "Preview audio sample rate does not match.",
+    ),
+    "media_audio_sample_unavailable": QT_TRANSLATE_NOOP(
+        "ReferencePreviewPanel", "Preview audio samples are unavailable."
+    ),
+    "media_audio_timing_unavailable": QT_TRANSLATE_NOOP(
+        "ReferencePreviewPanel", "Preview audio timing is unavailable."
+    ),
+    "media_binding_id_mismatch": QT_TRANSLATE_NOOP(
+        "ReferencePreviewPanel",
+        "Preview media binding identity does not match.",
+    ),
+    "media_binding_index_missing": QT_TRANSLATE_NOOP(
+        "ReferencePreviewPanel", "Preview media binding index is missing."
+    ),
+    "media_binding_kind_mismatch": QT_TRANSLATE_NOOP(
+        "ReferencePreviewPanel", "Preview media binding kind does not match."
+    ),
+    "media_decode_failed": QT_TRANSLATE_NOOP(
+        "ReferencePreviewPanel", "Preview media decoding failed."
+    ),
+    "media_dependency_missing": QT_TRANSLATE_NOOP(
+        "ReferencePreviewPanel",
+        "A preview media dependency is unavailable.",
+    ),
+    "media_file_missing": QT_TRANSLATE_NOOP(
+        "ReferencePreviewPanel", "The preview media file is unavailable."
+    ),
+    "media_not_file": QT_TRANSLATE_NOOP(
+        "ReferencePreviewPanel", "The preview media target is not a file."
+    ),
+    "media_open_failed": QT_TRANSLATE_NOOP(
+        "ReferencePreviewPanel", "The preview media could not be opened."
+    ),
+    "media_resample_failed": QT_TRANSLATE_NOOP(
+        "ReferencePreviewPanel", "Preview audio resampling failed."
+    ),
+    "media_resample_output_short": QT_TRANSLATE_NOOP(
+        "ReferencePreviewPanel",
+        "Preview audio resampling returned short data.",
+    ),
+    "media_resample_phase_unrepresentable": QT_TRANSLATE_NOOP(
+        "ReferencePreviewPanel",
+        "Preview audio resampling timing is invalid.",
+    ),
+    "media_seek_failed": QT_TRANSLATE_NOOP(
+        "ReferencePreviewPanel", "Preview media seeking failed."
+    ),
+    "media_frame_unavailable": QT_TRANSLATE_NOOP(
+        "ReferencePreviewPanel", "The preview video frame is unavailable."
+    ),
+    "media_image_conversion_failed": QT_TRANSLATE_NOOP(
+        "ReferencePreviewPanel",
+        "The preview video image could not be converted.",
+    ),
+    "media_target_not_addressable": QT_TRANSLATE_NOOP(
+        "ReferencePreviewPanel", "The preview media target is unavailable."
+    ),
+    "media_time_out_of_range": QT_TRANSLATE_NOOP(
+        "ReferencePreviewPanel", "The preview media time is out of range."
+    ),
+    "media_timing_unavailable": QT_TRANSLATE_NOOP(
+        "ReferencePreviewPanel", "Preview media timing is unavailable."
+    ),
+    "unsupported_media_target": QT_TRANSLATE_NOOP(
+        "ReferencePreviewPanel", "The preview media target is unsupported."
+    ),
+    "audio_output_format_unsupported": QT_TRANSLATE_NOOP(
+        "ReferencePreviewPanel", "The audio output format is unsupported."
+    ),
+    "audio_output_io_failed": QT_TRANSLATE_NOOP(
+        "ReferencePreviewPanel", "Audio output I/O failed."
+    ),
+    "audio_output_open_failed": QT_TRANSLATE_NOOP(
+        "ReferencePreviewPanel",
+        "The audio output device could not be opened.",
+    ),
+    "playback_device_epoch_mismatch": QT_TRANSLATE_NOOP(
+        "ReferencePreviewPanel",
+        "The preview audio device state is out of date.",
+    ),
 }
+
+
+def _translate_visible_text(text: str) -> str:
+    if text.startswith("ERROR ["):
+        _, detail = text.split("\n", 1)
+        return "\n".join(
+            (
+                text.split("\n", 1)[0],
+                QCoreApplication.translate(_PREVIEW_CONTEXT, detail),
+            )
+        )
+    return QCoreApplication.translate(_PREVIEW_CONTEXT, text)
 
 
 def _stable_playback_error_text(kind: object, code: object) -> str:
     kind_value = getattr(kind, "value", None)
     if not isinstance(kind_value, str) or not isinstance(code, str):
-        return "PLAYBACK FAILURE\nThe preview playback failure is unavailable."
+        return _PREVIEW_FAILURE_TEXT
     label = _PLAYBACK_ERROR_LABELS.get(code)
     if label is None or not _playback_kind_matches_code(kind_value, code):
-        return "PLAYBACK FAILURE\nThe preview playback failure is unavailable."
+        return _PREVIEW_FAILURE_TEXT
     return f"ERROR [{kind_value}/{code}]\n{label}"
 
 
@@ -453,17 +787,17 @@ def _playback_kind_matches_code(kind: str, code: str) -> bool:
 
 def _preview_text(state: PreviewState) -> str:
     if state.status == PreviewStatus.LOADING:
-        return "LOADING\nMedia request in flight"
+        return _PREVIEW_LOADING_TEXT
     if state.status == PreviewStatus.FRAME and state.frame is not None:
         return state.frame.label
     if state.status == PreviewStatus.GAP:
-        return "GAP\nNo visible video at the playhead"
+        return _PREVIEW_GAP_TEXT
     if state.status == PreviewStatus.OUTSIDE:
-        return "OUTSIDE TIMELINE"
+        return _PREVIEW_OUTSIDE_TEXT
     if state.status == PreviewStatus.ERROR and state.error is not None:
         return _stable_playback_error_text(state.error.kind, state.error.code)
     if state.status == PreviewStatus.CLOSED:
-        return "PREVIEW CLOSED"
+        return _PREVIEW_CLOSED_TEXT
     return state.status.value.upper()
 
 
@@ -485,18 +819,18 @@ def _av_preview_text(state: AVPreviewState) -> str:
     if state.playback_status is PlaybackStatus.ERROR and state.error is not None:
         return _stable_playback_error_text(state.error.kind, state.error.code)
     if state.playback_status is PlaybackStatus.CLOSED:
-        return "PREVIEW CLOSED"
+        return _PREVIEW_CLOSED_TEXT
     if state.visual_status is VisualStatus.LOADING:
-        return "LOADING\nMedia request in flight"
+        return _PREVIEW_LOADING_TEXT
     if state.visual_status is VisualStatus.FRAME and state.frame is not None:
         return state.frame.label
     if state.visual_status is VisualStatus.GAP:
-        return "GAP\nNo visible video; canonical silence"
+        return _PREVIEW_AV_GAP_TEXT
     if state.visual_status is VisualStatus.OUTSIDE:
         return (
-            "END OF TIMELINE"
+            _PREVIEW_END_TEXT
             if state.playback_status is PlaybackStatus.ENDED
-            else "OUTSIDE TIMELINE"
+            else _PREVIEW_OUTSIDE_TEXT
         )
     return state.visual_status.value.upper()
 
@@ -557,11 +891,81 @@ def _diagnostics_text(state: PreviewState) -> str:
                 f"source_time={_format_time(request.source_time)}",
                 f"sample_time={_format_time(request.sample_time)}",
                 "source_frame="
-                + ("unknown" if request.source_frame is None else str(request.source_frame)),
+                + (
+                    "unknown"
+                    if request.source_frame is None
+                    else str(request.source_frame)
+                ),
                 f"target={request.media_target.normalized_absolute_path}",
             )
         )
     return "  |  ".join(lines)
+
+
+def _preview_stage_status(
+    state: PreviewState | AVPreviewState,
+) -> tuple[str, str]:
+    if isinstance(state, PreviewState):
+        status_map = {
+            PreviewStatus.FRAME: "frame",
+            PreviewStatus.LOADING: "loading",
+            PreviewStatus.GAP: "gap",
+            PreviewStatus.OUTSIDE: "outside",
+            PreviewStatus.ERROR: "error",
+            PreviewStatus.CLOSED: "closed",
+        }
+        state_key = status_map[state.status]
+        return state_key, _PREVIEW_STAGE_LABELS[state_key]
+
+    if state.playback_status is PlaybackStatus.CLOSED:
+        state_key = "closed"
+    elif (
+        state.playback_status is PlaybackStatus.ERROR
+        or state.visual_status is VisualStatus.ERROR
+    ):
+        state_key = "error"
+    elif (
+        state.playback_status is PlaybackStatus.ENDED
+        and state.visual_status is VisualStatus.OUTSIDE
+    ):
+        state_key = "ended"
+    else:
+        state_key = {
+            VisualStatus.FRAME: "frame",
+            VisualStatus.LOADING: "loading",
+            VisualStatus.GAP: "gap",
+            VisualStatus.OUTSIDE: "outside",
+            VisualStatus.ERROR: "error",
+        }[state.visual_status]
+    return state_key, _PREVIEW_STAGE_LABELS[state_key]
+
+
+def _is_retryable_av_state(state: AVPreviewState) -> bool:
+    return (
+        state.playback_status is PlaybackStatus.ERROR
+        and state.device_state is not AudioDeviceRunState.ERROR
+    )
+
+
+def _diagnostics_projection(state: PreviewState) -> str:
+    return (
+        f"transport={'playing' if state.is_playing else 'paused'}"
+        f" | visual={state.status.value}"
+        f" | timeline_time={_format_time(state.playhead)}"
+    )
+
+
+def _av_diagnostics_projection(state: AVPreviewState) -> str:
+    if state.error is not None:
+        return (
+            f"failure={state.error.kind.value}/{state.error.code}"
+            f" | timeline_time={_format_time(state.position)}"
+        )
+    return (
+        f"transport={state.playback_status.value}"
+        f" | visual={state.visual_status.value}"
+        f" | timeline_time={_format_time(state.position)}"
+    )
 
 
 def _duration_frame_count(duration: Time, edit_rate: FrameRate) -> int:
