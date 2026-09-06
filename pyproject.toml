@@ -32,6 +32,7 @@ where = ["src"]
     "resources/theme/*.json",
     "resources/theme/*.qss",
     "resources/timeline/*.qml",
+    "resources/translations/*.qm",
 ]
 
 [tool.pytest.ini_options]

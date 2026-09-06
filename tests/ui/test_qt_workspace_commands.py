@@ -4,13 +4,24 @@ from copy import deepcopy
 from dataclasses import replace
 from fractions import Fraction
 from pathlib import Path
+import shutil
 import time
 
 import pytest
 
 pytest.importorskip("PySide6")
 
-from PySide6.QtCore import QEvent, QPoint, QPointF, QSize, Qt
+from PySide6.QtCore import (
+    Q_ARG,
+    QEvent,
+    QMetaObject,
+    QObject,
+    QPoint,
+    QPointF,
+    Q_RETURN_ARG,
+    QSize,
+    Qt,
+)
 from PySide6.QtGui import QInputMethodEvent, QKeyEvent, QKeySequence, QWindow
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
@@ -61,6 +72,9 @@ from movix.app.workspace_commands import (
 from movix.ui.qt.product_shell import (
     _COMMAND_REASON_USER_TEXT,
     _command_feedback_text,
+)
+from movix.ui.viewmodel._timeline_render_projection import (
+    TIMELINE_GUTTER_WIDTH,
 )
 from tests.compiler.test_simple_plan import make_plan
 from tests.core.support import project_document_context
@@ -279,6 +293,138 @@ def _history_cursor(window: WorkspaceWindow, runtime) -> int:
         tab_id=runtime.tab_id,
         session_id=runtime.session_id,
     ).observe().editing.history.cursor
+
+
+def _assert_timeline_render_is_stable(
+    window: WorkspaceWindow,
+    runtime,
+    actions,
+) -> object:
+    envelope = runtime.render_owner.envelope
+    projection = runtime.render_owner.projection
+    assert envelope is not None and projection is not None
+    visible = envelope.viewport_visual.visible_scene_geometry
+    presentation_width = visible.width + (
+        envelope.viewport_visual.framing_inset_x
+        / envelope.viewport_visual.scale_x
+    )
+    expected_width = max(
+        envelope.snapshot.content_width + Fraction(TIMELINE_GUTTER_WIDTH),
+        Fraction(TIMELINE_GUTTER_WIDTH) + visible.x + presentation_width,
+    )
+    assert envelope.snapshot.ruler.geometry.width >= expected_width
+    assert envelope.snapshot.tracks
+    assert all(
+        track.geometry.width == envelope.snapshot.ruler.geometry.width
+        for track in envelope.snapshot.tracks
+    )
+    assert any(
+        card.companion_visual_key is not None
+        for card in envelope.snapshot.cards
+    )
+    quick_view = runtime.timeline._quick_view
+    assert quick_view is not None
+    root = quick_view.rootObject()
+    assert root is not None
+    assert root.findChild(QObject, "timelinePlayheadLine") is not None
+    assert root.findChild(QObject, "timelinePlayheadHandle") is not None
+    assert actions
+    assert tuple(
+        window._actions[key]
+        for key in (
+            "timeline_zoom_out",
+            "timeline_zoom_in",
+            "timeline_fit_sequence",
+            "timeline_fit_selection",
+        )
+    ) == actions
+    return envelope
+
+
+def _capture_timeline_qml_right_edge(runtime, label: str) -> dict[str, object]:
+    from PySide6.QtQuick import QQuickItem
+
+    adapter = runtime.timeline
+    envelope = runtime.render_owner.envelope
+    quick_view = adapter._quick_view
+    container = adapter._container
+    layout = adapter._scrollbar_layout
+    assert envelope is not None
+    assert quick_view is not None
+    assert container is not None
+    assert layout is not None
+    root = quick_view.rootObject()
+    assert root is not None
+    ruler_layer = root.findChild(QObject, "timelineRulerLayer")
+    ruler_content = root.findChild(QObject, "timelineRulerContent")
+    body_viewport = root.findChild(QObject, "timelineBodyViewport")
+    scene_layer = root.findChild(QObject, "timelineLayer")
+    track_lanes = root.findChild(QObject, "timelineTrackLanes")
+    assert ruler_layer is not None
+    assert ruler_content is not None
+    assert body_viewport is not None
+    assert scene_layer is not None
+    assert track_lanes is not None
+    lane = QMetaObject.invokeMethod(
+        track_lanes,
+        "itemAt",
+        Qt.ConnectionType.DirectConnection,
+        Q_RETURN_ARG(QQuickItem),
+        Q_ARG(int, 0),
+    )
+    assert lane is not None
+
+    horizontal = adapter._horizontal_scrollbar
+    vertical = adapter._vertical_scrollbar
+    ruler_right = ruler_content.x() + ruler_content.width()
+    scene_right = scene_layer.x() + lane.width()
+    tick_right = max(
+        ruler_content.x()
+        + float(tick.geometry.x) * float(envelope.viewport.horizontal_scale)
+        for tick in envelope.snapshot.ticks
+    )
+    assert tuple(
+        Fraction(value) for value in envelope.viewport.logical_viewport_size
+    ) == tuple(Fraction(value) for value in layout.inner_size)
+    assert container.size().toTuple() == layout.inner_size
+    assert quick_view.size().toTuple() == layout.inner_size
+    assert root.width() == pytest.approx(float(envelope.viewport.logical_width))
+    assert root.height() == pytest.approx(float(envelope.viewport.logical_height))
+    assert ruler_layer.width() == pytest.approx(root.width())
+    assert body_viewport.width() == pytest.approx(root.width())
+    assert ruler_right >= ruler_layer.width() - 1e-6
+    assert scene_right >= body_viewport.width() - 1e-6
+    assert tick_right >= ruler_right - 1e-6
+    assert (horizontal.isVisible(), vertical.isVisible()) == (
+        layout.horizontal_visible,
+        layout.vertical_visible,
+    )
+    assert horizontal.geometry().height() == (
+        layout.horizontal_extent if layout.horizontal_visible else 0
+    )
+    assert vertical.geometry().width() == (
+        layout.vertical_extent if layout.vertical_visible else 0
+    )
+    assert root.property("renderedTickCount") == len(envelope.snapshot.ticks)
+    return {
+        "label": label,
+        "adapter_outer_size": adapter.size().toTuple(),
+        "container_size": container.size().toTuple(),
+        "quick_view_size": quick_view.size().toTuple(),
+        "qml_root_size": (root.width(), root.height()),
+        "accepted_logical_viewport_size": envelope.viewport.logical_viewport_size,
+        "visible_bar_set": layout.visible_bar_set,
+        "horizontal_extent": layout.horizontal_extent,
+        "vertical_extent": layout.vertical_extent,
+        "ruler_right": ruler_right,
+        "ruler_layer_width": ruler_layer.width(),
+        "scene_right": scene_right,
+        "body_viewport_width": body_viewport.width(),
+        "tick_right": tick_right,
+        "render_generation": envelope.render_generation,
+        "viewport_revision": envelope.viewport_revision,
+        "viewport_schedule_pending": adapter._viewport_schedule_pending,
+    }
 
 
 def _assert_program_settings_fields_layout(fields) -> None:
@@ -712,9 +858,9 @@ def test_timeline_viewport_actions_and_local_tools_share_router_effect_path(
         )
     )
     buttons = runtime.workspace_layout.timeline_tool_buttons
-    assert len(buttons) == 4
+    assert len(buttons) == 6
     assert all(isinstance(button, QToolButton) for button in buttons)
-    assert tuple(button.defaultAction() for button in buttons) == actions
+    assert tuple(button.defaultAction() for button in buttons[2:]) == actions
     assert all(
         button.toolButtonStyle() == Qt.ToolButtonStyle.ToolButtonIconOnly
         for button in buttons
@@ -722,10 +868,14 @@ def test_timeline_viewport_actions_and_local_tools_share_router_effect_path(
     assert all(
         button.focusPolicy() == Qt.FocusPolicy.NoFocus for button in buttons
     )
-    assert all(button.size() == QSize(28, 24) for button in buttons)
+    assert all(button.size() == QSize(24, 24) for button in buttons)
     assert all(button.iconSize() == QSize(18, 18) for button in buttons)
     icon_pixels = tuple(_icon_pixels(button) for button in buttons)
-    assert len(set(icon_pixels)) == 4
+    assert len(set(icon_pixels)) == 6
+    snap_button = runtime.workspace_layout.timeline_snap_button
+    assert snap_button.size() == QSize(24, 24)
+    assert snap_button.iconSize() == QSize(18, 18)
+    assert _icon_pixels(buttons[5]) != _icon_pixels(snap_button)
     assert actions[0].shortcut() == QKeySequence("-")
     assert actions[1].shortcut() == QKeySequence("+")
     assert actions[2].shortcut().isEmpty()
@@ -735,8 +885,8 @@ def test_timeline_viewport_actions_and_local_tools_share_router_effect_path(
     assert actions[3].toolTip() == (
         "Fit Selection - Select at least one Timeline clip first."
     )
-    assert buttons[3].toolTip() == actions[3].toolTip()
-    assert buttons[3].statusTip() == actions[3].statusTip()
+    assert buttons[5].toolTip() == actions[3].toolTip()
+    assert buttons[5].statusTip() == actions[3].statusTip()
     _select_timeline_clip(runtime, "clip-v1-001")
     app.processEvents()
     assert actions[3].isEnabled()
@@ -763,7 +913,7 @@ def test_timeline_viewport_actions_and_local_tools_share_router_effect_path(
     app.processEvents()
     calls.clear()
     for button, action, command_id in zip(
-        buttons[:3],
+        buttons[2:5],
         actions[:3],
         (
             CommandId.VIEW_TIMELINE_ZOOM_OUT,
@@ -784,7 +934,7 @@ def test_timeline_viewport_actions_and_local_tools_share_router_effect_path(
         )
         assert not hasattr(result.shell_effect, "viewport_proposal")
 
-    buttons[3].click()
+    buttons[5].click()
     app.processEvents()
     invocation, result = calls[-1]
     assert invocation.command_id is CommandId.VIEW_TIMELINE_FIT_SELECTION
@@ -813,6 +963,7 @@ def test_timeline_local_tools_use_exhaustive_typed_feedback_without_effect(
     assert runtime is not None
     timeline = runtime.timeline
     buttons = runtime.workspace_layout.timeline_tool_buttons
+    viewport_buttons = buttons[2:]
     actions = tuple(
         window._actions[key]
         for key in (
@@ -835,7 +986,7 @@ def test_timeline_local_tools_use_exhaustive_typed_feedback_without_effect(
         "timeline_fit_sequence",
         "timeline_fit_selection",
     )
-    for key, action, button in zip(action_keys, actions, buttons):
+    for key, action, button in zip(action_keys, actions, viewport_buttons):
         state = snapshot.state_for(window._action_commands[key])
         assert state.reason_code is CommandReasonCode.FOCUS_OUTSIDE_SCOPE
         feedback = _command_feedback_text(action, state.reason_code)
@@ -859,14 +1010,14 @@ def test_timeline_local_tools_use_exhaustive_typed_feedback_without_effect(
         return dispatch(invocation)
 
     monkeypatch.setattr(window._command_router, "dispatch", capture)
-    QTest.mouseMove(buttons[1], QPoint(5, 5))
+    QTest.mouseMove(viewport_buttons[1], QPoint(5, 5))
     app.processEvents()
     assert app.focusWidget() is focus_widget
     assert window._workspace.observe() == before_workspace
     assert window._command_router.snapshot() == before_snapshot
     assert timeline._accepted_render_envelope is before_envelope
     assert timeline.navigation_tail_high_water == before_high_water
-    buttons[1].click()
+    viewport_buttons[1].click()
     app.processEvents()
     assert not dispatch_calls
     assert app.focusWidget() is focus_widget
@@ -885,9 +1036,9 @@ def test_timeline_local_tools_use_exhaustive_typed_feedback_without_effect(
     assert fit_selection.toolTip() == (
         "Fit Selection - Select at least one Timeline clip first."
     )
-    assert buttons[3].toolTip() == fit_selection.toolTip()
-    assert buttons[3].statusTip() == fit_selection.statusTip()
-    buttons[3].click()
+    assert viewport_buttons[3].toolTip() == fit_selection.toolTip()
+    assert viewport_buttons[3].statusTip() == fit_selection.statusTip()
+    viewport_buttons[3].click()
     app.processEvents()
     assert not dispatch_calls
     assert app.focusWidget() is timeline._container
@@ -919,6 +1070,7 @@ def test_real_qquick_clip_click_refreshes_timeline_tools_without_toolbar_focus(
     )
     actions = tuple(window._actions[key] for key in action_keys)
     buttons = runtime.workspace_layout.timeline_tool_buttons
+    viewport_buttons = buttons[2:]
     session = window.workspace.get_project_session(
         tab_id=runtime.tab_id,
         session_id=runtime.session_id,
@@ -959,7 +1111,7 @@ def test_real_qquick_clip_click_refreshes_timeline_tools_without_toolbar_focus(
         .enabled
         for key in action_keys
     )
-    assert all(button.isEnabled() for button in buttons)
+    assert all(button.isEnabled() for button in buttons[2:])
     assert timeline.selected_clip_id == "clip-v1-001"
 
     envelope = timeline._accepted_render_envelope
@@ -1000,34 +1152,34 @@ def test_real_qquick_clip_click_refreshes_timeline_tools_without_toolbar_focus(
         is CommandReasonCode.NO_SELECTION
     )
     assert timeline.selected_clip_id is None
-    assert all(button.isEnabled() for button in buttons[:3])
-    assert not buttons[3].isEnabled()
+    assert all(button.isEnabled() for button in buttons[2:5])
+    assert not buttons[5].isEnabled()
 
     text_input = runtime.program_settings_panel.fields.width
     text_input.setFocus(Qt.FocusReason.OtherFocusReason)
     settle_events()
     assert window._interaction_observer.observe()[0] is FocusScope.TEXT_INPUT
     assert not any(action.isEnabled() for action in actions)
-    assert not any(button.isEnabled() for button in buttons)
+    assert not any(button.isEnabled() for button in viewport_buttons)
 
-    QTest.mouseMove(buttons[1], QPoint(5, 5))
+    QTest.mouseMove(viewport_buttons[1], QPoint(5, 5))
     settle_events()
     assert not any(action.isEnabled() for action in actions)
-    assert not any(button.isEnabled() for button in buttons)
+    assert not any(button.isEnabled() for button in viewport_buttons)
 
     window.tab_widget.setFocus()
     settle_events()
     assert window._interaction_observer.observe()[0] is not FocusScope.TIMELINE
     assert not any(action.isEnabled() for action in actions)
-    assert not any(button.isEnabled() for button in buttons)
+    assert not any(button.isEnabled() for button in viewport_buttons)
 
     container.setFocus(Qt.FocusReason.OtherFocusReason)
     settle_events()
     assert window._interaction_observer.observe()[0] is FocusScope.TIMELINE
     assert all(action.isEnabled() for action in actions[:3])
     assert not actions[3].isEnabled()
-    assert all(button.isEnabled() for button in buttons[:3])
-    assert not buttons[3].isEnabled()
+    assert all(button.isEnabled() for button in viewport_buttons[:3])
+    assert not viewport_buttons[3].isEnabled()
     after = session.observe()
     assert after.project is not None
     assert create_project_semantic_snapshot(after.project) == before_project
@@ -1547,6 +1699,196 @@ def test_move_commit_refreshes_playing_preview_without_cross_tab_change(
     assert _history_cursor(window, runtime_a) == 1
     assert _history_cursor(window, runtime_b) == 0
     assert preview_b.coordinator.state is b_state
+    _dispose(window)
+
+
+def test_timeline_move_undo_redo_keeps_linked_ruler_horizon(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app = _app()
+    _disable_real_video_requests(monkeypatch)
+    window = WorkspaceWindow()
+    canonical_path = (
+        Path(__file__).resolve().parents[2]
+        / "tests"
+        / "fixtures"
+        / "media"
+        / "linked_av_project.movix.json"
+    )
+    project_path = tmp_path / "linked_av_project.movix.json"
+    shutil.copy2(canonical_path, project_path)
+    opened = window.open_project(project_path)
+    assert opened is not None and opened.status.value == "committed"
+    window.resize(1_024, 680)
+    window.show()
+
+    for _ in range(4):
+        app.processEvents()
+        QTest.qWait(0)
+
+    runtime = window._current_runtime()
+    assert runtime is not None
+    action_keys = (
+        "timeline_zoom_out",
+        "timeline_zoom_in",
+        "timeline_fit_sequence",
+        "timeline_fit_selection",
+    )
+    actions = tuple(window._actions[key] for key in action_keys)
+
+    def settle() -> None:
+        for _ in range(4):
+            app.processEvents()
+            QTest.qWait(0)
+
+    assert runtime.timeline._propose_horizontal_scale(
+        Fraction(16),
+        requires_focus=False,
+    )
+    settle()
+    horizontal = runtime.timeline._horizontal_scrollbar
+    horizontal.setValue(horizontal.maximum())
+    settle()
+
+    initial = _assert_timeline_render_is_stable(window, runtime, actions)
+    assert initial.viewport.offset_x > 0
+
+    last_clip_id = "854a3c7a-785c-4936-bfa5-e8122b676357"
+
+    _begin_exact_drag(window, runtime, last_clip_id)
+    window._apply_intent(runtime, MoveClipIntent(last_clip_id, Time.seconds(2)))
+    settle()
+    moved_later = _assert_timeline_render_is_stable(window, runtime, actions)
+    assert moved_later.snapshot.content_width > initial.snapshot.content_width
+
+    _begin_exact_drag(window, runtime, last_clip_id)
+    window._apply_intent(runtime, MoveClipIntent(last_clip_id, Time(17, 25)))
+    settle()
+    moved_earlier = _assert_timeline_render_is_stable(window, runtime, actions)
+    assert moved_earlier.snapshot.content_width < moved_later.snapshot.content_width
+
+    undone = window.undo_current()
+    assert undone.status is CommandResultStatus.EXECUTED
+    settle()
+    undo_envelope = _assert_timeline_render_is_stable(window, runtime, actions)
+    assert undo_envelope.snapshot.content_width == moved_later.snapshot.content_width
+
+    redone = window.redo_current()
+    assert redone.status is CommandResultStatus.EXECUTED
+    settle()
+    redo_envelope = _assert_timeline_render_is_stable(window, runtime, actions)
+    assert redo_envelope.snapshot.content_width == moved_earlier.snapshot.content_width
+    _dispose(window)
+
+
+def test_real_move_path_updates_qml_right_edge_and_natural_ticks(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app = _app()
+    _disable_real_video_requests(monkeypatch)
+    canonical_path = (
+        Path(__file__).resolve().parents[2]
+        / "tests"
+        / "fixtures"
+        / "media"
+        / "linked_av_project.movix.json"
+    )
+    project_path = tmp_path / "linked_av_project-real-move.movix.json"
+    shutil.copy2(canonical_path, project_path)
+    window = WorkspaceWindow()
+    opened = window.open_project(project_path)
+    assert opened is not None and opened.status.value == "committed"
+    window.resize(1_024, 680)
+    window.show()
+    runtime = window._current_runtime()
+    assert runtime is not None
+    actions = tuple(
+        window._actions[key]
+        for key in (
+            "timeline_zoom_out",
+            "timeline_zoom_in",
+            "timeline_fit_sequence",
+            "timeline_fit_selection",
+        )
+    )
+
+    def settle() -> None:
+        for _ in range(6):
+            app.processEvents()
+            QTest.qWait(0)
+
+    assert runtime.timeline._propose_horizontal_scale(
+        Fraction(4),
+        requires_focus=False,
+    )
+    settle()
+    states = []
+
+    def capture(label: str):
+        settle()
+        _assert_timeline_render_is_stable(window, runtime, actions)
+        state = _capture_timeline_qml_right_edge(runtime, label)
+        states.append(state)
+        return runtime.render_owner.envelope
+
+    initial = capture("initial")
+    assert initial is not None
+    assert states[-1]["visible_bar_set"] == (False, False)
+
+    last_clip_id = "854a3c7a-785c-4936-bfa5-e8122b676357"
+    _begin_exact_drag(window, runtime, last_clip_id)
+    window._apply_intent(runtime, MoveClipIntent(last_clip_id, Time.seconds(2)))
+    moved_later = capture("move-later")
+    assert moved_later is not None
+    assert states[-1]["visible_bar_set"] == (True, False)
+
+    _begin_exact_drag(window, runtime, last_clip_id)
+    window._apply_intent(runtime, MoveClipIntent(last_clip_id, Time(17, 25)))
+    moved_earlier = capture("move-earlier")
+
+    undone = window.undo_current()
+    assert undone.status is CommandResultStatus.EXECUTED
+    undo_envelope = capture("undo")
+
+    redone = window.redo_current()
+    assert redone.status is CommandResultStatus.EXECUTED
+    redo_envelope = capture("redo")
+
+    assert undo_envelope is not None and redo_envelope is not None
+    assert moved_earlier is not None
+    assert [state["label"] for state in states] == [
+        "initial",
+        "move-later",
+        "move-earlier",
+        "undo",
+        "redo",
+    ]
+    assert all(
+        state["viewport_schedule_pending"] is False for state in states
+    )
+    assert all(
+        state["accepted_logical_viewport_size"][0] == states[0][
+            "accepted_logical_viewport_size"
+        ][0]
+        for state in states
+    )
+    assert states[1]["accepted_logical_viewport_size"][1] < states[0][
+        "accepted_logical_viewport_size"
+    ][1]
+    assert all(
+        states[index]["render_generation"] < states[index + 1][
+            "render_generation"
+        ]
+        for index in range(len(states) - 1)
+    )
+    assert all(
+        states[index]["viewport_revision"] <= states[index + 1][
+            "viewport_revision"
+        ]
+        for index in range(len(states) - 1)
+    )
     _dispose(window)
 
 

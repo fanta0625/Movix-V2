@@ -1,4 +1,4 @@
-import QtQuick 2.15
+import QtQuick
 
 Item {
     id: root
@@ -12,10 +12,10 @@ Item {
     property var rejectionVisual: ({})
     property bool snapEnabled: false
     property var snapFeedback: ({})
-    signal snapToggleRequested()
     property var projection: ({
         contentWidth: 0,
         contentHeight: 0,
+        gutterWidth: 128,
         ruler: { geometry: { x: 0, y: 0, width: 0, height: 0 }, label: "", themeToken: "timeline_ruler", layerZ: 0 },
         tracks: [],
         ticks: [],
@@ -40,6 +40,7 @@ Item {
             visibleScene: { x: 0, y: 0, width: 640, height: 360 }
         }
     })
+    property real timelineGutterWidth: projection.gutterWidth || 128
 
     property var pointerVisual: []
     property int renderedCardCount: projection.cards.length
@@ -54,6 +55,7 @@ Item {
     property real renderedViewportScrollY: projection.viewport.scrollY
     property real renderedViewportDpr: projection.viewport.dpr
     property real renderedViewportFramingInsetX: projection.viewport.framingInsetX
+    property real renderedTimelineGutterWidth: timelineGutterWidth
     property real renderedVisibleSceneX: projection.viewport.visibleScene.x
     property real renderedPlayheadX: projection.playhead.line.x
     property string renderedPointerSummary: pointerSummary()
@@ -68,6 +70,56 @@ Item {
 
     function themeColor(token) {
         return root.themeTokens[token] || root.themeTokens.text_secondary || "transparent"
+    }
+
+    function localizedProjectionLabel(value) {
+        if (typeof value !== "string" || value.length === 0) {
+            return value
+        }
+        if (value.charCodeAt(0) !== 31) {
+            return value
+        }
+
+        var source = value.substring(1)
+        if (source.length > 0 && source.charCodeAt(0) === 31) {
+            return source
+        }
+        if (source === "Timeline") {
+            return qsTr("Timeline")
+        }
+        if (source === "Checking media") {
+            return qsTr("Checking media")
+        }
+        if (source === "Media status unavailable") {
+            return qsTr("Media status unavailable")
+        }
+
+        var trackPrefix = "Video track "
+        if (source.indexOf(trackPrefix) === 0) {
+            return qsTr("Video track %1").arg(source.substring(trackPrefix.length))
+        }
+        trackPrefix = "Audio track "
+        if (source.indexOf(trackPrefix) === 0) {
+            return qsTr("Audio track %1").arg(source.substring(trackPrefix.length))
+        }
+        trackPrefix = "Subtitle track "
+        if (source.indexOf(trackPrefix) === 0) {
+            return qsTr("Subtitle track %1").arg(source.substring(trackPrefix.length))
+        }
+
+        var clipPrefix = "Video clip "
+        if (source.indexOf(clipPrefix) === 0) {
+            return qsTr("Video clip %1").arg(source.substring(clipPrefix.length))
+        }
+        clipPrefix = "Audio clip "
+        if (source.indexOf(clipPrefix) === 0) {
+            return qsTr("Audio clip %1").arg(source.substring(clipPrefix.length))
+        }
+        clipPrefix = "Text clip "
+        if (source.indexOf(clipPrefix) === 0) {
+            return qsTr("Text clip %1").arg(source.substring(clipPrefix.length))
+        }
+        return source
     }
 
     function rejectionHas(visualKey) {
@@ -138,7 +190,11 @@ Item {
         for (var i = 0; i < projection.cards.length; i++) {
             var resources = projection.cards[i].resourceVisuals
             for (var j = 0; j < resources.length; j++) {
-                values.push(resources[j].visualKey + ":" + resources[j].statusText)
+                values.push(
+                    resources[j].visualKey
+                    + ":"
+                    + root.localizedProjectionLabel(resources[j].statusText)
+                )
             }
         }
         return values.join("|")
@@ -168,46 +224,11 @@ Item {
             anchors.leftMargin: 8
             verticalAlignment: Text.AlignVCenter
             text: root.rendererState === "degraded"
-                ? "Timeline renderer degraded"
-                : "Timeline renderer unavailable"
+                ? qsTr("Timeline renderer degraded")
+                : qsTr("Timeline renderer unavailable")
             color: root.themeColor("text_on_accent")
             font.pixelSize: 11
             elide: Text.ElideRight
-        }
-    }
-
-    Rectangle {
-        id: snapToggle
-        objectName: "timelineSnapToggle"
-        width: 46
-        height: 20
-        anchors.top: parent.top
-        anchors.right: parent.right
-        anchors.margins: 6
-        radius: 2
-        color: root.snapEnabled
-            ? root.themeColor("accent_violet")
-            : root.themeColor("elevated_surface")
-        border.width: 1
-        border.color: root.snapEnabled
-            ? root.themeColor("accent_violet")
-            : root.themeColor("border")
-        z: 1100
-
-        Text {
-            anchors.fill: parent
-            horizontalAlignment: Text.AlignHCenter
-            verticalAlignment: Text.AlignVCenter
-            text: "Snap"
-            color: root.snapEnabled
-                ? root.themeColor("text_on_accent")
-                : root.themeColor("text_secondary")
-            font.pixelSize: 10
-        }
-
-        MouseArea {
-            anchors.fill: parent
-            onClicked: root.snapToggleRequested()
         }
     }
 
@@ -226,50 +247,136 @@ Item {
             clip: true
             z: root.projection.ruler.layerZ + 1
 
+            Rectangle {
+                anchors.fill: parent
+                color: root.themeColor(root.projection.ruler.themeToken)
+            }
+
+            Rectangle {
+                id: rulerHeader
+                objectName: "timelineRulerHeader"
+                x: 0
+                y: 0
+                width: root.timelineGutterWidth
+                height: parent.height
+                color: root.themeColor("panel")
+            }
+
+            Text {
+                id: rulerHeaderLabel
+                objectName: "timelineRulerHeaderLabel"
+                x: 8
+                y: 5
+                width: Math.max(1, root.timelineGutterWidth - 16)
+                height: Math.max(1, parent.height - 10)
+                text: root.localizedProjectionLabel(root.projection.ruler.label)
+                color: root.themeColor("text_secondary")
+                font.pixelSize: 12
+                elide: Text.ElideRight
+                verticalAlignment: Text.AlignVCenter
+            }
+
             Item {
                 id: rulerContent
                 objectName: "timelineRulerContent"
-                x: root.projection.viewport.framingInsetX
+                x: root.timelineGutterWidth
+                    + root.projection.viewport.framingInsetX
                     - root.projection.viewport.scrollX
                 y: 0
-                width: root.projection.ruler.geometry.width
+                width: Math.max(
+                    0,
+                    root.projection.ruler.geometry.width
+                        - root.timelineGutterWidth
+                )
                     * root.projection.viewport.scaleX
                 height: root.projection.ruler.geometry.height
+                clip: true
 
                 Rectangle {
-                    x: root.projection.ruler.geometry.x
-                        * root.projection.viewport.scaleX
-                    y: root.projection.ruler.geometry.y
-                    width: root.projection.ruler.geometry.width
+                    x: 0
+                    y: 0
+                    width: Math.max(
+                        0,
+                        root.projection.ruler.geometry.width
+                            - root.timelineGutterWidth
+                    )
                         * root.projection.viewport.scaleX
                     height: root.projection.ruler.geometry.height
                     color: root.themeColor(root.projection.ruler.themeToken)
                     z: root.projection.ruler.layerZ
                 }
 
-                Text {
-                    x: 8
-                    y: 5
-                    text: root.projection.ruler.label
-                    color: root.themeColor("text_secondary")
-                    font.pixelSize: 12
-                    elide: Text.ElideRight
+                Repeater {
+                    objectName: "timelineRulerTicks"
+                    model: root.projection.ticks
+                    delegate: Item {
+                        required property var modelData
+                        required property int index
+                        x: modelData.geometry.x
+                            * root.projection.viewport.scaleX
+                        y: 0
+                        width: 1
+                        height: parent.height
+
+                        Rectangle {
+                            anchors.bottom: parent.bottom
+                            width: 1
+                            height: modelData.isMajor === true ? 12 : 6
+                            color: root.themeColor(modelData.themeToken)
+                            opacity: modelData.isMajor === true ? 0.9 : 0.52
+                        }
+
+                        Text {
+                            visible: modelData.isMajor === true
+                                && modelData.label !== ""
+                            x: -Math.max(28, implicitWidth / 2 + 4)
+                            y: 1
+                            width: Math.max(56, implicitWidth + 8)
+                            height: Math.max(1, parent.height - 13)
+                            text: root.localizedProjectionLabel(modelData.label)
+                            color: root.themeColor("text_secondary")
+                            font.pixelSize: 10
+                            horizontalAlignment: Text.AlignHCenter
+                            verticalAlignment: Text.AlignTop
+                            elide: Text.ElideRight
+                        }
+                    }
                 }
 
-                Rectangle {
-                    objectName: "timelinePlayheadHandle"
-                    x: (
-                        root.projection.playhead.handle.x
-                        + root.projection.playhead.handle.width / 2
-                    ) * root.projection.viewport.scaleX
-                        - root.projection.playhead.handle.width / 2
-                    y: root.projection.playhead.handle.y
-                    width: Math.max(1, root.projection.playhead.handle.width)
-                    height: root.projection.playhead.handle.height
-                    radius: 2
-                    color: root.themeColor(root.projection.playhead.themeToken)
-                    z: root.projection.playhead.layerZ
+            }
+
+            Rectangle {
+                objectName: "timelinePlayheadHandle"
+                x: {
+                    var exactX = root.timelineGutterWidth
+                        + root.projection.viewport.framingInsetX
+                        - root.projection.viewport.scrollX
+                        + (
+                            root.projection.playhead.handle.x
+                            + root.projection.playhead.handle.width / 2
+                        ) * root.projection.viewport.scaleX
+                        - width / 2
+                    return Math.max(
+                        0,
+                        Math.min(parent.width - width, exactX)
+                    )
                 }
+                y: root.projection.playhead.handle.y
+                width: Math.max(1, root.projection.playhead.handle.width)
+                height: root.projection.playhead.handle.height
+                radius: 2
+                color: root.themeColor(root.projection.playhead.themeToken)
+                z: root.projection.playhead.layerZ + 3
+            }
+
+            Rectangle {
+                objectName: "timelineRulerGutterDivider"
+                x: root.timelineGutterWidth
+                y: 0
+                width: 1
+                height: parent.height
+                color: root.themeColor("divider")
+                z: root.projection.ruler.layerZ + 2
             }
         }
 
@@ -287,67 +394,60 @@ Item {
             Item {
                 id: sceneLayer
                 objectName: "timelineLayer"
-                x: root.projection.viewport.framingInsetX
+                x: root.timelineGutterWidth
+                    + root.projection.viewport.framingInsetX
                     - root.projection.viewport.scrollX
                 y: -root.projection.viewport.scrollY
                 width: Math.max(
-                    root.projection.contentWidth,
+                    1,
                     root.projection.ruler.geometry.width
+                        - root.timelineGutterWidth
                 ) * root.projection.viewport.scaleX
                 height: Math.max(
                     0,
                     root.projection.contentHeight
                         - root.projection.ruler.geometry.height
                 )
+                z: 10
 
             Repeater {
+                objectName: "timelineTrackLanes"
                 model: root.projection.tracks
                 delegate: Rectangle {
                     required property var modelData
                     required property int index
+                    objectName: "timelineTrackLane-" + modelData.visualKey
                     x: modelData.geometry.x * root.projection.viewport.scaleX
                     y: modelData.geometry.y
                         - root.projection.ruler.geometry.height
-                    width: modelData.geometry.width * root.projection.viewport.scaleX
+                    width: Math.max(
+                        1,
+                        modelData.geometry.width
+                            - root.timelineGutterWidth
+                    ) * root.projection.viewport.scaleX
                     height: modelData.geometry.height
                     color: root.themeColor(modelData.themeToken)
-                    border.width: 1
-                    border.color: root.themeColor("divider")
+                    border.width: 0
                     z: modelData.layerZ
 
-                    Text {
-                        x: 8
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: modelData.label
-                        color: root.themeColor("text_secondary")
-                        font.pixelSize: 11
-                        elide: Text.ElideRight
+                    Rectangle {
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.bottom: parent.bottom
+                        height: 1
+                        color: root.themeColor("divider")
                     }
                 }
             }
 
             Repeater {
-                model: root.projection.ticks
-                delegate: Rectangle {
-                    required property var modelData
-                    required property int index
-                    x: modelData.geometry.x * root.projection.viewport.scaleX
-                    y: modelData.geometry.y
-                        - root.projection.ruler.geometry.height
-                    width: 1
-                    height: modelData.geometry.height
-                    color: root.themeColor(modelData.themeToken)
-                    opacity: 0.55
-                    z: modelData.layerZ
-                }
-            }
-
-            Repeater {
+                objectName: "timelineCards"
                 model: root.projection.cards
                 delegate: Rectangle {
                     id: card
                     required property var modelData
                     required property int index
+                    objectName: "timelineCard-" + modelData.visualKey
                     property real cardScale: root.projection.viewport.scaleX
                     property var pointerState: root.pointerFor(modelData.visualKey)
                     property bool pointerHighlighted: pointerState !== null
@@ -388,7 +488,7 @@ Item {
                         x: 8
                         y: 5
                         width: Math.max(1, parent.width - 16)
-                        text: modelData.label
+                        text: root.localizedProjectionLabel(modelData.label)
                         color: root.themeColor("text_primary")
                         font.pixelSize: 11
                         elide: Text.ElideRight
@@ -397,7 +497,7 @@ Item {
                     Text {
                         x: 8
                         y: 21
-                        text: modelData.linked ? "LINKED" : ""
+                        text: modelData.linked ? qsTr("LINKED") : ""
                         color: root.themeColor("warning")
                         font.pixelSize: 9
                     }
@@ -551,6 +651,98 @@ Item {
                 }
             }
 
+        }
+
+            Item {
+                id: trackHeaderViewport
+                objectName: "timelineTrackHeaderViewport"
+                x: 0
+                y: 0
+                width: root.timelineGutterWidth
+                height: parent.height
+                clip: true
+                z: 80
+
+                Item {
+                    id: trackHeaderScene
+                    objectName: "timelineTrackHeaderScene"
+                    x: 0
+                    y: -root.projection.viewport.scrollY
+                    width: parent.width
+                    height: Math.max(
+                        0,
+                        root.projection.contentHeight
+                            - root.projection.ruler.geometry.height
+                    )
+
+                    Repeater {
+                        objectName: "timelineTrackHeaders"
+                        model: root.projection.tracks
+                        delegate: Rectangle {
+                            required property var modelData
+                            required property int index
+                            objectName: "timelineTrackHeader-"
+                                + modelData.visualKey
+                            x: 0
+                            y: modelData.geometry.y
+                                - root.projection.ruler.geometry.height
+                            width: root.timelineGutterWidth
+                            height: modelData.geometry.height
+                            color: root.themeColor(modelData.themeToken)
+                            border.width: 1
+                            border.color: root.themeColor("divider")
+
+                            Text {
+                                objectName: "timelineTrackHeaderLabel-"
+                                    + modelData.visualKey
+                                x: 8
+                                y: 7
+                                width: Math.max(
+                                    1,
+                                    parent.width - 16
+                                )
+                                height: 22
+                                text: root.localizedProjectionLabel(
+                                    modelData.label
+                                )
+                                color: root.themeColor("text_primary")
+                                font.pixelSize: 11
+                                elide: Text.ElideRight
+                                verticalAlignment: Text.AlignVCenter
+                            }
+
+                            Text {
+                                objectName: "timelineTrackHeaderKind-"
+                                    + modelData.visualKey
+                                x: 8
+                                y: parent.height - 24
+                                width: Math.max(
+                                    1,
+                                    parent.width - 16
+                                )
+                                height: 18
+                                text: String(modelData.trackKind || "")
+                                    .toUpperCase()
+                                    + " "
+                                    + String(modelData.trackIndex + 1)
+                                color: root.themeColor("text_secondary")
+                                font.pixelSize: 9
+                                elide: Text.ElideRight
+                                verticalAlignment: Text.AlignVCenter
+                            }
+                        }
+                    }
+                }
+            }
+
+            Rectangle {
+                objectName: "timelineBodyGutterDivider"
+                x: root.timelineGutterWidth
+                y: 0
+                width: 1
+                height: parent.height
+                color: root.themeColor("divider")
+                z: 81
             }
         }
 
@@ -558,7 +750,8 @@ Item {
             id: snapGuide
             objectName: "timelineSnapGuide"
             visible: root.snapFeedback.active === true
-            x: root.projection.viewport.framingInsetX
+            x: root.timelineGutterWidth
+                + root.projection.viewport.framingInsetX
                 - root.projection.viewport.scrollX
                 + (root.snapFeedback.x || 0)
                     * root.projection.viewport.scaleX

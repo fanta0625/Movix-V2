@@ -374,6 +374,15 @@ def test_workspace_splitter_visual_hierarchy_and_hover_state() -> None:
         "QWidget#movix-program-panel"
     )
     assert "background: {{panel}};" in block(
+        "QWidget#movix-media-reserved-shell"
+    )
+    assert "border: 1px solid {{border}};" in block(
+        "QWidget#movix-media-reserved-shell"
+    )
+    assert "background: {{panel}};" in block(
+        "QWidget#movix-media-reserved-body"
+    )
+    assert "background: {{panel}};" in block(
         "QWidget#movix-secondary-tool-dock,\n"
         "QStackedWidget#movix-secondary-tool-stack"
     )
@@ -388,6 +397,7 @@ def test_workspace_splitter_visual_hierarchy_and_hover_state() -> None:
     )
 
     title = block(
+        "QLabel#movix-media-reserved-title,\n"
         "QLabel#movix-program-monitor-title,\n"
         "QLabel#movix-secondary-tool-title,\n"
         "QLabel#movix-timeline-title"
@@ -407,37 +417,65 @@ def test_workspace_splitter_visual_hierarchy_and_hover_state() -> None:
     timeline_tools = block("QWidget#movix-timeline-tools")
     assert "background: {{panel}};" in timeline_tools
     timeline_buttons = block(
+        "QToolButton#timeline-undo-button,\n"
+        "QToolButton#timeline-redo-button,\n"
         "QToolButton#timeline-zoom-out-button,\n"
         "QToolButton#timeline-zoom-in-button,\n"
         "QToolButton#timeline-fit-sequence-button,\n"
-        "QToolButton#timeline-fit-selection-button"
+        "QToolButton#timeline-fit-selection-button,\n"
+        "QToolButton#timeline-snap-button"
     )
     timeline_buttons_hover = block(
+        "QToolButton#timeline-undo-button:hover,\n"
+        "QToolButton#timeline-redo-button:hover,\n"
         "QToolButton#timeline-zoom-out-button:hover,\n"
         "QToolButton#timeline-zoom-in-button:hover,\n"
         "QToolButton#timeline-fit-sequence-button:hover,\n"
-        "QToolButton#timeline-fit-selection-button:hover"
+        "QToolButton#timeline-fit-selection-button:hover,\n"
+        "QToolButton#timeline-snap-button:hover"
     )
     timeline_buttons_pressed = block(
+        "QToolButton#timeline-undo-button:pressed,\n"
+        "QToolButton#timeline-redo-button:pressed,\n"
         "QToolButton#timeline-zoom-out-button:pressed,\n"
         "QToolButton#timeline-zoom-in-button:pressed,\n"
         "QToolButton#timeline-fit-sequence-button:pressed,\n"
-        "QToolButton#timeline-fit-selection-button:pressed"
+        "QToolButton#timeline-fit-selection-button:pressed,\n"
+        "QToolButton#timeline-snap-button:pressed"
     )
     timeline_buttons_disabled = block(
+        "QToolButton#timeline-undo-button:disabled,\n"
+        "QToolButton#timeline-redo-button:disabled,\n"
         "QToolButton#timeline-zoom-out-button:disabled,\n"
         "QToolButton#timeline-zoom-in-button:disabled,\n"
         "QToolButton#timeline-fit-sequence-button:disabled,\n"
-        "QToolButton#timeline-fit-selection-button:disabled"
+        "QToolButton#timeline-fit-selection-button:disabled,\n"
+        "QToolButton#timeline-snap-button:disabled"
     )
     assert "border-radius: 2px;" in timeline_buttons
-    assert "min-width: 28px;" in timeline_buttons
-    assert "max-width: 28px;" in timeline_buttons
+    assert "min-width: 24px;" in timeline_buttons
+    assert "max-width: 24px;" in timeline_buttons
     assert "min-height: 24px;" in timeline_buttons
     assert "max-height: 24px;" in timeline_buttons
     assert "background: {{hover_overlay}};" in timeline_buttons_hover
     assert "background: {{pressed_overlay}};" in timeline_buttons_pressed
     assert "color: {{text_disabled}};" in timeline_buttons_disabled
+    snap_checked = block("QToolButton#timeline-snap-button:checked")
+    snap_checked_hover = block(
+        "QToolButton#timeline-snap-button:checked:hover"
+    )
+    snap_checked_pressed = block(
+        "QToolButton#timeline-snap-button:checked:pressed"
+    )
+    snap_checked_disabled = block(
+        "QToolButton#timeline-snap-button:checked:disabled"
+    )
+    assert "background: {{checked_overlay}};" in snap_checked
+    assert "border: 1px solid {{accent_hover}};" in snap_checked
+    assert "background: {{hover_overlay}};" in snap_checked_hover
+    assert "background: {{pressed_overlay}};" in snap_checked_pressed
+    assert "background: {{panel}};" in snap_checked_disabled
+    assert "color: {{text_disabled}};" in snap_checked_disabled
 
     export_back = block("QToolButton#movix-export-back-button")
     export_back_hover = block(
@@ -487,18 +525,24 @@ def test_workspace_splitter_visual_hierarchy_and_hover_state() -> None:
 
     normal = block(
         "QSplitterHandle#movix-workspace-root-handle,\n"
-        "QSplitterHandle#movix-workspace-upper-handle"
+        "QSplitterHandle#movix-workspace-media-handle,\n"
+        "QSplitterHandle#movix-workspace-upper-handle,\n"
+        "QSplitterHandle#movix-workspace-ai-handle"
     )
     hover = block(
         "QSplitterHandle#movix-workspace-root-handle"
         "[movixWorkspaceHover=\"true\"],\n"
+        "QSplitterHandle#movix-workspace-media-handle"
+        "[movixWorkspaceHover=\"true\"],\n"
         "QSplitterHandle#movix-workspace-upper-handle"
+        "[movixWorkspaceHover=\"true\"],\n"
+        "QSplitterHandle#movix-workspace-ai-handle"
         "[movixWorkspaceHover=\"true\"]"
     )
-    assert "background: {{surface}};" in normal
-    assert "border: 1px solid {{divider}};" in normal
-    assert "background: {{hover_overlay}};" in hover
-    assert "border: 1px solid {{border}};" in hover
+    assert "background: transparent;" in normal
+    assert "border: none;" in normal
+    assert "background: transparent;" in hover
+    assert "border-color: {{accent_hover}};" in hover
     assert normal != hover
 
 
@@ -653,6 +697,20 @@ def test_workspace_visual_bands_use_dark_window_and_lighter_semantic_surface_hie
     host_layout.setContentsMargins(0, 0, 0, 0)
     host_layout.setSpacing(8)
 
+    media_panel = QWidget(host)
+    media_panel.setObjectName("movix-media-reserved-shell")
+    media_panel.setMinimumWidth(196)
+    media_layout = QVBoxLayout(media_panel)
+    media_layout.setContentsMargins(0, 0, 0, 0)
+    media_layout.setSpacing(0)
+    media_title = QLabel("Media", media_panel)
+    media_title.setObjectName("movix-media-reserved-title")
+    media_title.setFixedHeight(24)
+    media_layout.addWidget(media_title)
+    media_body = QWidget(media_panel)
+    media_body.setObjectName("movix-media-reserved-body")
+    media_layout.addWidget(media_body, 1)
+
     program_panel = QWidget(host)
     program_panel.setObjectName("movix-program-panel")
     program_panel.setMinimumWidth(360)
@@ -708,6 +766,7 @@ def test_workspace_visual_bands_use_dark_window_and_lighter_semantic_surface_hie
     toggle.setFixedSize(24, 24)
     ai_layout.addWidget(toggle, 0, Qt.AlignmentFlag.AlignHCenter)
 
+    host_layout.addWidget(media_panel)
     host_layout.addWidget(program_panel, 1)
     host_layout.addWidget(dock)
     host_layout.addWidget(ai_shell)
@@ -725,6 +784,8 @@ def test_workspace_visual_bands_use_dark_window_and_lighter_semantic_surface_hie
         )
 
     assert contains_color(host, owner.tokens.window)
+    assert contains_color(media_panel, owner.tokens.panel)
+    assert contains_color(media_body, owner.tokens.panel)
     assert contains_color(program_panel, owner.tokens.surface)
     assert contains_color(canvas, owner.tokens.thumbnail_placeholder)
     assert contains_color(dock, owner.tokens.panel)
@@ -747,6 +808,8 @@ def test_ai_reserved_shell_uses_neutral_tokens_without_gradient() -> None:
         return match.group("body")
 
     shell = block("QWidget#movix-ai-reserved-shell")
+    media_shell = block("QWidget#movix-media-reserved-shell")
+    media_body = block("QWidget#movix-media-reserved-body")
     title = block("QLabel#movix-ai-reserved-title")
     unavailable = block("QLabel#movix-ai-reserved-unavailable")
     toggle = block("QToolButton#movix-ai-reserved-toggle")
@@ -761,6 +824,8 @@ def test_ai_reserved_shell_uses_neutral_tokens_without_gradient() -> None:
     combined = "".join(
         (
             shell,
+            media_shell,
+            media_body,
             title,
             unavailable,
             toggle,
@@ -778,11 +843,13 @@ def test_ai_reserved_shell_uses_neutral_tokens_without_gradient() -> None:
         "divider",
         "text_primary",
         "text_secondary",
-        "surface",
         "hover_overlay",
         "pressed_overlay",
     ):
         assert f"{{{{{token}}}}}" in combined
+    assert "background: transparent;" in ai_handle
+    assert "border: none;" in ai_handle
+    assert "border-color: {{accent_hover}};" in ai_handle_hover
 
 
 def test_form_and_dialog_control_states_use_semantic_tokens() -> None:

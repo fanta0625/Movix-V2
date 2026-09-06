@@ -9,7 +9,14 @@ from weakref import ref
 from shiboken6 import isValid
 
 try:
-    from PySide6.QtCore import QEvent, QEventLoop, QTimer, Qt
+    from PySide6.QtCore import (
+        QCoreApplication,
+        QEvent,
+        QEventLoop,
+        QT_TRANSLATE_NOOP,
+        QTimer,
+        Qt,
+    )
     from PySide6.QtGui import QAction, QCloseEvent, QKeySequence
     from PySide6.QtWidgets import (
         QApplication,
@@ -144,58 +151,129 @@ def _timeline_command_rejection_code(result: WorkspaceCommandResult) -> str | No
 
 
 _COMMAND_REASON_USER_TEXT: dict[CommandReasonCode, str] = {
-    CommandReasonCode.WORKSPACE_EXIT_PREPARING: (
-        "Wait for Exit preparation to finish."
+    CommandReasonCode.WORKSPACE_EXIT_PREPARING: QT_TRANSLATE_NOOP(
+        "WorkspaceWindow",
+        "Wait for Exit preparation to finish.",
     ),
-    CommandReasonCode.WORKSPACE_EXITING: "Wait for Exit to finish.",
-    CommandReasonCode.WORKSPACE_CLOSED: "Open a project tab first.",
-    CommandReasonCode.CURRENT_TAB_REQUIRED: "Open a project tab first.",
-    CommandReasonCode.TARGET_NOT_READY: (
-        "Wait for the project to finish loading."
+    CommandReasonCode.WORKSPACE_EXITING: QT_TRANSLATE_NOOP(
+        "WorkspaceWindow",
+        "Wait for Exit to finish.",
     ),
-    CommandReasonCode.TARGET_SAVING: "Wait for the current save to finish.",
-    CommandReasonCode.TARGET_CLOSE_PREPARING: (
-        "Finish or cancel closing the tab first."
+    CommandReasonCode.WORKSPACE_CLOSED: QT_TRANSLATE_NOOP(
+        "WorkspaceWindow",
+        "Open a project tab first.",
     ),
-    CommandReasonCode.TARGET_CLOSING: "Wait for the tab to finish closing.",
-    CommandReasonCode.TARGET_CLEAN: "Make a project change first.",
-    CommandReasonCode.MODAL_ACTIVE: "Close the active dialog first.",
-    CommandReasonCode.TEXT_INPUT_ACTIVE: "Finish text editing first.",
-    CommandReasonCode.IME_COMPOSING: "Finish text composition first.",
-    CommandReasonCode.TIMELINE_DRAG_ACTIVE: "Finish the Timeline drag first.",
-    CommandReasonCode.FOCUS_OUTSIDE_SCOPE: "Focus the Timeline first.",
-    CommandReasonCode.NO_SELECTION: (
-        "Select at least one Timeline clip first."
+    CommandReasonCode.CURRENT_TAB_REQUIRED: QT_TRANSLATE_NOOP(
+        "WorkspaceWindow",
+        "Open a project tab first.",
     ),
-    CommandReasonCode.NOTHING_TO_UNDO: "Make a project change first.",
-    CommandReasonCode.NOTHING_TO_REDO: "Undo a project change first.",
-    CommandReasonCode.PREVIEW_UNAVAILABLE: "Make the Preview available first.",
-    CommandReasonCode.PREVIEW_CLOSED: "Open the Preview first.",
-    CommandReasonCode.PREVIEW_ERROR: "Resolve the Preview error first.",
-    CommandReasonCode.PREVIEW_RETRY_UNAVAILABLE: (
-        "Wait for a Preview error first."
+    CommandReasonCode.TARGET_NOT_READY: QT_TRANSLATE_NOOP(
+        "WorkspaceWindow",
+        "Wait for the project to finish loading.",
     ),
-    CommandReasonCode.TIMELINE_EMPTY: "Add at least one Timeline clip first.",
-    CommandReasonCode.EXPORT_SLOT_BUSY: "Wait for the active Export to finish.",
-    CommandReasonCode.EXPORT_JOB_ACTIVE: (
-        "Wait for the active Export to finish."
+    CommandReasonCode.TARGET_SAVING: QT_TRANSLATE_NOOP(
+        "WorkspaceWindow",
+        "Wait for the current save to finish.",
     ),
-    CommandReasonCode.EXPORT_JOB_INACTIVE: "Start an Export first.",
-    CommandReasonCode.EXPORT_CANCEL_UNAVAILABLE: (
-        "Wait until Export cancellation is available."
+    CommandReasonCode.TARGET_CLOSE_PREPARING: QT_TRANSLATE_NOOP(
+        "WorkspaceWindow",
+        "Finish or cancel closing the tab first.",
     ),
-    CommandReasonCode.EXPORT_RETRY_UNAVAILABLE: (
-        "Complete a failed Export first."
+    CommandReasonCode.TARGET_CLOSING: QT_TRANSLATE_NOOP(
+        "WorkspaceWindow",
+        "Wait for the tab to finish closing.",
     ),
-    CommandReasonCode.EXPORT_OUTPUT_UNAVAILABLE: "Complete an Export first.",
-    CommandReasonCode.RECENT_PROJECT_UNAVAILABLE: (
-        "Open a recent project first."
+    CommandReasonCode.TARGET_CLEAN: QT_TRANSLATE_NOOP(
+        "WorkspaceWindow",
+        "Make a project change first.",
     ),
-    CommandReasonCode.FEATURE_UNAVAILABLE: (
-        "This feature is unavailable in this build."
+    CommandReasonCode.MODAL_ACTIVE: QT_TRANSLATE_NOOP(
+        "WorkspaceWindow",
+        "Close the active dialog first.",
     ),
-    CommandReasonCode.COMMAND_STATE_STALE: (
-        "Refresh the current command state first."
+    CommandReasonCode.TEXT_INPUT_ACTIVE: QT_TRANSLATE_NOOP(
+        "WorkspaceWindow",
+        "Finish text editing first.",
+    ),
+    CommandReasonCode.IME_COMPOSING: QT_TRANSLATE_NOOP(
+        "WorkspaceWindow",
+        "Finish text composition first.",
+    ),
+    CommandReasonCode.TIMELINE_DRAG_ACTIVE: QT_TRANSLATE_NOOP(
+        "WorkspaceWindow",
+        "Finish the Timeline drag first.",
+    ),
+    CommandReasonCode.FOCUS_OUTSIDE_SCOPE: QT_TRANSLATE_NOOP(
+        "WorkspaceWindow",
+        "Focus the Timeline first.",
+    ),
+    CommandReasonCode.NO_SELECTION: QT_TRANSLATE_NOOP(
+        "WorkspaceWindow",
+        "Select at least one Timeline clip first.",
+    ),
+    CommandReasonCode.NOTHING_TO_UNDO: QT_TRANSLATE_NOOP(
+        "WorkspaceWindow",
+        "Make a project change first.",
+    ),
+    CommandReasonCode.NOTHING_TO_REDO: QT_TRANSLATE_NOOP(
+        "WorkspaceWindow",
+        "Undo a project change first.",
+    ),
+    CommandReasonCode.PREVIEW_UNAVAILABLE: QT_TRANSLATE_NOOP(
+        "WorkspaceWindow",
+        "Make the Preview available first.",
+    ),
+    CommandReasonCode.PREVIEW_CLOSED: QT_TRANSLATE_NOOP(
+        "WorkspaceWindow",
+        "Open the Preview first.",
+    ),
+    CommandReasonCode.PREVIEW_ERROR: QT_TRANSLATE_NOOP(
+        "WorkspaceWindow",
+        "Resolve the Preview error first.",
+    ),
+    CommandReasonCode.PREVIEW_RETRY_UNAVAILABLE: QT_TRANSLATE_NOOP(
+        "WorkspaceWindow",
+        "Wait for a Preview error first.",
+    ),
+    CommandReasonCode.TIMELINE_EMPTY: QT_TRANSLATE_NOOP(
+        "WorkspaceWindow",
+        "Add at least one Timeline clip first.",
+    ),
+    CommandReasonCode.EXPORT_SLOT_BUSY: QT_TRANSLATE_NOOP(
+        "WorkspaceWindow",
+        "Wait for the active Export to finish.",
+    ),
+    CommandReasonCode.EXPORT_JOB_ACTIVE: QT_TRANSLATE_NOOP(
+        "WorkspaceWindow",
+        "Wait for the active Export to finish.",
+    ),
+    CommandReasonCode.EXPORT_JOB_INACTIVE: QT_TRANSLATE_NOOP(
+        "WorkspaceWindow",
+        "Start an Export first.",
+    ),
+    CommandReasonCode.EXPORT_CANCEL_UNAVAILABLE: QT_TRANSLATE_NOOP(
+        "WorkspaceWindow",
+        "Wait until Export cancellation is available.",
+    ),
+    CommandReasonCode.EXPORT_RETRY_UNAVAILABLE: QT_TRANSLATE_NOOP(
+        "WorkspaceWindow",
+        "Complete a failed Export first.",
+    ),
+    CommandReasonCode.EXPORT_OUTPUT_UNAVAILABLE: QT_TRANSLATE_NOOP(
+        "WorkspaceWindow",
+        "Complete an Export first.",
+    ),
+    CommandReasonCode.RECENT_PROJECT_UNAVAILABLE: QT_TRANSLATE_NOOP(
+        "WorkspaceWindow",
+        "Open a recent project first.",
+    ),
+    CommandReasonCode.FEATURE_UNAVAILABLE: QT_TRANSLATE_NOOP(
+        "WorkspaceWindow",
+        "This feature is unavailable in this build.",
+    ),
+    CommandReasonCode.COMMAND_STATE_STALE: QT_TRANSLATE_NOOP(
+        "WorkspaceWindow",
+        "Refresh the current command state first.",
     ),
 }
 
@@ -210,7 +288,11 @@ def _command_feedback_text(
     label = action.text().replace("&", "").replace("…", "")
     if reason_code is None:
         return label
-    return f"{label} - {_COMMAND_REASON_USER_TEXT[reason_code]}"
+    reason = QCoreApplication.translate(
+        "WorkspaceWindow",
+        _COMMAND_REASON_USER_TEXT[reason_code],
+    )
+    return f"{label} - {reason}"
 
 
 @dataclass(slots=True)
@@ -440,7 +522,7 @@ class WorkspaceWindow(QMainWindow):
         dialog = self._program_settings_dialog_factory(
             self,
             fixed_edit_rate=FrameRate(30, 1),
-            title="New Project Program Settings",
+            title=self.tr("New Project Program Settings"),
         )
         try:
             if dialog.exec() != QDialog.DialogCode.Accepted:
@@ -656,22 +738,94 @@ class WorkspaceWindow(QMainWindow):
 
     def _build_actions(self) -> None:
         definitions = (
-            ("new", CommandId.DOCUMENT_NEW, "&New", QKeySequence.StandardKey.New, self.new_project),
-            ("open", CommandId.DOCUMENT_OPEN, "&Open…", QKeySequence.StandardKey.Open, self.open_project),
-            ("save", CommandId.DOCUMENT_SAVE, "&Save", QKeySequence.StandardKey.Save, self.save_current),
-            ("save_as", CommandId.DOCUMENT_SAVE_AS, "Save &As…", QKeySequence.StandardKey.SaveAs, self.save_current_as),
-            ("close", CommandId.DOCUMENT_CLOSE, "&Close Tab", QKeySequence.StandardKey.Close, self.close_current),
-            ("undo", CommandId.EDIT_UNDO, "&Undo", QKeySequence.StandardKey.Undo, self.undo_current),
-            ("redo", CommandId.EDIT_REDO, "&Redo", QKeySequence.StandardKey.Redo, self.redo_current),
-            ("split", CommandId.EDIT_SPLIT, "&Split", QKeySequence(), self._split_current_at_playhead),
-            ("delete", CommandId.EDIT_DELETE, "&Delete", QKeySequence(), self._delete_current),
-            ("export", CommandId.EXPORT_OPEN_PANEL, "&Export…", QKeySequence(), self._open_export_panel),
-            ("exit", CommandId.APPLICATION_EXIT, "E&xit", QKeySequence.StandardKey.Quit, self.request_exit),
-            ("diagnostics", CommandId.APPLICATION_SHOW_DIAGNOSTICS, "Diagnostics…", QKeySequence(), self._show_diagnostics_command),
+            (
+                "new",
+                CommandId.DOCUMENT_NEW,
+                self.tr("&New"),
+                QKeySequence.StandardKey.New,
+                self.new_project,
+            ),
+            (
+                "open",
+                CommandId.DOCUMENT_OPEN,
+                self.tr("&Open…"),
+                QKeySequence.StandardKey.Open,
+                self.open_project,
+            ),
+            (
+                "save",
+                CommandId.DOCUMENT_SAVE,
+                self.tr("&Save"),
+                QKeySequence.StandardKey.Save,
+                self.save_current,
+            ),
+            (
+                "save_as",
+                CommandId.DOCUMENT_SAVE_AS,
+                self.tr("Save &As…"),
+                QKeySequence.StandardKey.SaveAs,
+                self.save_current_as,
+            ),
+            (
+                "close",
+                CommandId.DOCUMENT_CLOSE,
+                self.tr("&Close Tab"),
+                QKeySequence.StandardKey.Close,
+                self.close_current,
+            ),
+            (
+                "undo",
+                CommandId.EDIT_UNDO,
+                self.tr("&Undo"),
+                QKeySequence.StandardKey.Undo,
+                self.undo_current,
+            ),
+            (
+                "redo",
+                CommandId.EDIT_REDO,
+                self.tr("&Redo"),
+                QKeySequence.StandardKey.Redo,
+                self.redo_current,
+            ),
+            (
+                "split",
+                CommandId.EDIT_SPLIT,
+                self.tr("&Split"),
+                QKeySequence(),
+                self._split_current_at_playhead,
+            ),
+            (
+                "delete",
+                CommandId.EDIT_DELETE,
+                self.tr("&Delete"),
+                QKeySequence(),
+                self._delete_current,
+            ),
+            (
+                "export",
+                CommandId.EXPORT_OPEN_PANEL,
+                self.tr("&Export…"),
+                QKeySequence(),
+                self._open_export_panel,
+            ),
+            (
+                "exit",
+                CommandId.APPLICATION_EXIT,
+                self.tr("E&xit"),
+                QKeySequence.StandardKey.Quit,
+                self.request_exit,
+            ),
+            (
+                "diagnostics",
+                CommandId.APPLICATION_SHOW_DIAGNOSTICS,
+                self.tr("Diagnostics…"),
+                QKeySequence(),
+                self._show_diagnostics_command,
+            ),
             (
                 "timeline_zoom_out",
                 CommandId.VIEW_TIMELINE_ZOOM_OUT,
-                "Zoom Out",
+                self.tr("Zoom Out"),
                 QKeySequence("-"),
                 lambda: self._dispatch_timeline_viewport_command(
                     CommandId.VIEW_TIMELINE_ZOOM_OUT
@@ -680,7 +834,7 @@ class WorkspaceWindow(QMainWindow):
             (
                 "timeline_zoom_in",
                 CommandId.VIEW_TIMELINE_ZOOM_IN,
-                "Zoom In",
+                self.tr("Zoom In"),
                 QKeySequence("+"),
                 lambda: self._dispatch_timeline_viewport_command(
                     CommandId.VIEW_TIMELINE_ZOOM_IN
@@ -689,7 +843,7 @@ class WorkspaceWindow(QMainWindow):
             (
                 "timeline_fit_sequence",
                 CommandId.VIEW_TIMELINE_FIT_SEQUENCE,
-                "Fit Sequence",
+                self.tr("Fit Sequence"),
                 QKeySequence(),
                 lambda: self._dispatch_timeline_viewport_command(
                     CommandId.VIEW_TIMELINE_FIT_SEQUENCE
@@ -698,7 +852,7 @@ class WorkspaceWindow(QMainWindow):
             (
                 "timeline_fit_selection",
                 CommandId.VIEW_TIMELINE_FIT_SELECTION,
-                "Fit Selection",
+                self.tr("Fit Selection"),
                 QKeySequence(),
                 lambda: self._dispatch_timeline_viewport_command(
                     CommandId.VIEW_TIMELINE_FIT_SELECTION
@@ -1003,6 +1157,8 @@ class WorkspaceWindow(QMainWindow):
             program_settings=panel,
             export=export_panel,
             export_action=self._actions["export"],
+            timeline_undo_action=self._actions["undo"],
+            timeline_redo_action=self._actions["redo"],
             timeline_zoom_out_action=self._actions["timeline_zoom_out"],
             timeline_zoom_in_action=self._actions["timeline_zoom_in"],
             timeline_fit_sequence_action=self._actions["timeline_fit_sequence"],
@@ -1558,7 +1714,10 @@ class WorkspaceWindow(QMainWindow):
     def _apply_intent(self, runtime: _TabRuntime, intent: object) -> None:
         binding = runtime.drag_binding
         if binding is None:
-            self.statusBar().showMessage("Timeline drag origin is stale", 5_000)
+            self.statusBar().showMessage(
+                self.tr("Timeline drag origin is stale"),
+                5_000,
+            )
             runtime.timeline._set_timeline_rejection_feedback(
                 getattr(intent, "clip_id", runtime.timeline.selected_clip_id),
                 "timeline_drag_origin_stale",
@@ -1701,10 +1860,10 @@ class WorkspaceWindow(QMainWindow):
                 if runtime.export_runtime is not None:
                     runtime.export_runtime.project_command_snapshot(local)
                 runtime.workspace_layout.export_return_button.setToolTip(
-                    "Back to Program Settings"
+                    self.tr("Back to Program Settings")
                 )
                 runtime.workspace_layout.export_return_button.setStatusTip(
-                    "Back to Program Settings"
+                    self.tr("Back to Program Settings")
                 )
 
     def _target_for_tab(self, tab: ProjectTabState) -> WorkspaceCommandTarget:

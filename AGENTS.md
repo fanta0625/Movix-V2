@@ -210,3 +210,9 @@ v0.1-v0.3历史格式只供回看，不指导当前实现。README仅在产品�
 ## Skills策略
 
 项目事实仍由本文件和`docs/`拥有，不塞入skill。仅把流程稳定、跨对话复用且无法从仓库自然推断的工作流做成repo-local skill。产品/架构战略调查、决策、子任务发布和回流复审使用`.agents/skills/movix-strategy/SKILL.md`；普通实现不得因skill存在而重复战略门。
+
+## Qt UI 国际化前向规则
+
+- 新增或修改的用户可见静态 Qt UI 文本必须使用既有 Qt i18n 路径。
+- 技术标识、时间码、数值格式和用户提供数据不翻译。
+- QSS 不拥有文案或翻译；Widgets/QML 不得建立第二 translator owner。

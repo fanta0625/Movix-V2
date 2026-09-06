@@ -1,0 +1,314 @@
+from __future__ import annotations
+
+import importlib
+import importlib.util
+import inspect
+from pathlib import Path
+
+import pytest
+
+
+pytestmark = pytest.mark.skipif(
+    importlib.util.find_spec("PySide6") is None,
+    reason="PySide6 is not installed",
+)
+
+
+def _translation_module():
+    return importlib.import_module("movix.ui.qt._translation")
+
+
+def _catalogue_path() -> Path:
+    return _translation_module()._QtTranslationOwner._CATALOGUE_PATH
+
+
+def _make_owner(
+    application: object,
+    locale_name: str,
+    catalogue_path: Path | None = None,
+):
+    return _translation_module()._QtTranslationOwner(
+        application=application,
+        _locale_name=locale_name,
+        _catalogue_path=catalogue_path,
+    )
+
+
+def _qml_text_values(root: object) -> list[str]:
+    from PySide6.QtCore import QObject
+
+    values = []
+    for child in root.findChildren(QObject):
+        text = child.property("text")
+        if isinstance(text, str) and text:
+            values.append(text)
+    return values
+
+
+def _qml_translation(root: object, source_text: str) -> str:
+    from PySide6.QtQml import QQmlEngine, QQmlExpression
+
+    context = QQmlEngine.contextForObject(root)
+    expression = QQmlExpression(
+        context,
+        root,
+        f'qsTr("{source_text}")',
+    )
+    result = expression.evaluate()
+    value = result[0] if isinstance(result, tuple) else result
+    assert not expression.hasError()
+    assert isinstance(value, str)
+    return value
+
+
+def test_application_creates_translation_owner_before_workspace_consumers() -> None:
+    application_module = importlib.import_module("movix.ui.qt.application")
+    source = inspect.getsource(application_module._run_application)
+    assert source.index("QApplication(") < source.index(
+        "_QtTranslationOwner("
+    )
+    assert source.index("_QtTranslationOwner(") < source.index(
+        "WorkspaceWindow("
+    )
+
+
+def test_non_zh_cn_locales_keep_english_source_text(qt_application: object) -> None:
+    from PySide6.QtCore import QCoreApplication
+
+    owner = _make_owner(qt_application, "en_US", _catalogue_path())
+    try:
+        assert owner._translator is None
+        assert QCoreApplication.translate("WorkspaceWindow", "Zoom In") == (
+            "Zoom In"
+        )
+    finally:
+        owner.close()
+
+
+def test_zh_cn_installs_one_catalogue_shared_by_widgets_and_qml(
+    qt_application: object,
+) -> None:
+    from PySide6.QtCore import QCoreApplication, QUrl
+    from PySide6.QtQml import QQmlComponent, QQmlEngine
+
+    owner = _make_owner(qt_application, "zh_CN", _catalogue_path())
+    root = None
+    try:
+        assert owner._translator is not None
+        assert QCoreApplication.translate("WorkspaceWindow", "Zoom In") == (
+            "放大"
+        )
+        assert QCoreApplication.translate("_WorkspaceLayout", "Timeline") == (
+            "时间线"
+        )
+
+        engine = QQmlEngine()
+        component = QQmlComponent(
+            engine,
+            QUrl.fromLocalFile(
+                str(
+                    Path(__file__).resolve().parents[2]
+                    / "src"
+                    / "movix"
+                    / "ui"
+                    / "qt"
+                    / "resources"
+                    / "timeline"
+                    / "timeline_leaf.qml"
+                )
+            ),
+        )
+        assert component.errors() == []
+        root = component.create()
+        assert root is not None
+        root.setProperty(
+            "projection",
+            {
+                "contentWidth": 10.0,
+                "contentHeight": 10.0,
+                "ruler": {
+                    "geometry": {
+                        "x": 0.0,
+                        "y": 0.0,
+                        "width": 10.0,
+                        "height": 10.0,
+                    },
+                    "label": "\x1fTimeline",
+                    "themeToken": "timeline_ruler",
+                    "layerZ": 0,
+                },
+                "tracks": [],
+                "ticks": [],
+                "cards": [
+                    {
+                        "geometry": {
+                            "x": 0.0,
+                            "y": 10.0,
+                            "width": 10.0,
+                            "height": 10.0,
+                        },
+                        "label": "User clip",
+                        "themeToken": "video_clip",
+                        "visualKey": "clip-00000000",
+                        "linked": True,
+                        "resourceVisuals": [
+                            {
+                                "visualKey": "clip-00000000",
+                                "role": "V",
+                                "token": "pending",
+                                "themeToken": "warning",
+                                "placeholderStyle": "pending",
+                                "statusText": "User status",
+                            },
+                            {
+                                "visualKey": "clip-00000000",
+                                "role": "A",
+                                "token": "pending",
+                                "themeToken": "warning",
+                                "placeholderStyle": "pending",
+                                "statusText": "\x1fChecking media",
+                            },
+                        ],
+                        "layerZ": 10,
+                    }
+                ],
+                "playhead": {
+                    "line": {
+                        "x": 0.0,
+                        "y": 0.0,
+                        "width": 1.0,
+                        "height": 10.0,
+                    },
+                    "handle": {
+                        "x": 0.0,
+                        "y": 0.0,
+                        "width": 1.0,
+                        "height": 10.0,
+                    },
+                    "label": "00:00:00:00",
+                    "themeToken": "playhead",
+                    "layerZ": 30,
+                },
+                "selection": [],
+                "dragOverlay": [],
+                "viewport": {
+                    "width": 10.0,
+                    "height": 20.0,
+                    "scrollX": 0.0,
+                    "scrollY": 0.0,
+                    "scaleX": 1.0,
+                    "dpr": 1.0,
+                    "framingInsetX": 0.0,
+                    "visibleScene": {
+                        "x": 0.0,
+                        "y": 0.0,
+                        "width": 10.0,
+                        "height": 20.0,
+                    },
+                },
+            },
+        )
+        root.setProperty("rendererState", "degraded")
+        qt_application.processEvents()
+        assert root.property("renderedResourceStatusSummary") == (
+            "clip-00000000:User status|clip-00000000:正在检查媒体"
+        )
+        text_values = _qml_text_values(root)
+        assert "时间线渲染器已降级" in text_values
+        assert _qml_translation(root, "Snap") == "吸附"
+        assert _qml_translation(root, "LINKED") == "已关联"
+
+        root.setProperty("rendererState", "renderer_failed")
+        qt_application.processEvents()
+        assert "时间线渲染器不可用" in _qml_text_values(root)
+    finally:
+        if root is not None:
+            root.deleteLater()
+        owner.close()
+        qt_application.processEvents()
+
+
+def test_zh_cn_command_reason_uses_runtime_catalogue(
+    qt_application: object,
+) -> None:
+    from PySide6.QtGui import QAction
+
+    from movix.app.workspace_commands import CommandReasonCode
+    from movix.ui.qt.product_shell import (
+        _COMMAND_REASON_USER_TEXT,
+        _command_feedback_text,
+    )
+
+    owner = _make_owner(qt_application, "zh_CN", _catalogue_path())
+    action = QAction("Zoom In")
+    try:
+        assert _COMMAND_REASON_USER_TEXT[CommandReasonCode.TARGET_CLEAN] == (
+            "Make a project change first."
+        )
+        assert _command_feedback_text(
+            action,
+            CommandReasonCode.TARGET_CLEAN,
+        ) == "Zoom In - 请先修改项目。"
+        assert _command_feedback_text(
+            action,
+            CommandReasonCode.EXPORT_JOB_ACTIVE,
+        ) == "Zoom In - 请等待当前导出完成。"
+    finally:
+        owner.close()
+
+
+@pytest.mark.parametrize("payload", (None, b"not-a-qm-catalogue"))
+def test_missing_or_invalid_catalogue_fails_open_without_installing(
+    qt_application: object,
+    tmp_path: Path,
+    payload: bytes | None,
+) -> None:
+    from PySide6.QtCore import QCoreApplication
+
+    path = tmp_path / "movix_zh_CN.qm"
+    if payload is not None:
+        path.write_bytes(payload)
+    owner = _make_owner(qt_application, "zh_CN", path)
+    try:
+        assert owner._translator is None
+        assert QCoreApplication.translate("WorkspaceWindow", "Zoom In") == (
+            "Zoom In"
+        )
+    finally:
+        owner.close()
+
+
+def test_catalogue_constructor_failure_also_fails_open(
+    qt_application: object,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from PySide6.QtCore import QCoreApplication
+
+    module = _translation_module()
+
+    class _FailingTranslator:
+        def __init__(self, _application: object) -> None:
+            raise RuntimeError("translator construction failed")
+
+    monkeypatch.setattr(module, "QTranslator", _FailingTranslator)
+    owner = _make_owner(qt_application, "zh_CN", _catalogue_path())
+    try:
+        assert owner._translator is None
+        assert QCoreApplication.translate("WorkspaceWindow", "Zoom In") == (
+            "Zoom In"
+        )
+    finally:
+        owner.close()
+
+
+def test_close_removes_installed_catalogue_and_restores_source_text(
+    qt_application: object,
+) -> None:
+    from PySide6.QtCore import QCoreApplication
+
+    owner = _make_owner(qt_application, "zh_CN", _catalogue_path())
+    assert owner._translator is not None
+    assert QCoreApplication.translate("WorkspaceWindow", "Zoom In") == "放大"
+    owner.close()
+    assert owner._translator is None
+    assert QCoreApplication.translate("WorkspaceWindow", "Zoom In") == "Zoom In"

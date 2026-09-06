@@ -13,6 +13,7 @@ from ._fatal_diagnostics import (
     _FatalDiagnosticsApplication as QApplication,
     _install_fatal_diagnostics_bridge,
 )
+from ._translation import _QtTranslationOwner
 from ._workspace_layout_preferences import (
     _WorkspaceLayoutPreferences,
     _bind_workspace_layout_preferences,
@@ -79,17 +80,22 @@ def _run_application(
 
     application = QApplication([sys.argv[0], *argv])
     _configure_application_identity(application)
-    layout_preferences = _create_workspace_layout_preferences()
-    _bind_workspace_layout_preferences(application, layout_preferences)
-    if application_version is None:
-        diagnostics_runtime = create_local_diagnostics_runtime(
-            _terminal_capability=terminal_capability,
-        )
-    else:
-        diagnostics_runtime = create_local_diagnostics_runtime(
-            _terminal_capability=terminal_capability,
-            _application_version=application_version,
-        )
+    translation_owner = _QtTranslationOwner(application=application)
+    try:
+        layout_preferences = _create_workspace_layout_preferences()
+        _bind_workspace_layout_preferences(application, layout_preferences)
+        if application_version is None:
+            diagnostics_runtime = create_local_diagnostics_runtime(
+                _terminal_capability=terminal_capability,
+            )
+        else:
+            diagnostics_runtime = create_local_diagnostics_runtime(
+                _terminal_capability=terminal_capability,
+                _application_version=application_version,
+            )
+    except BaseException:
+        translation_owner.close()
+        raise
     try:
         fatal_bridge = _install_fatal_diagnostics_bridge(
             application,
@@ -100,6 +106,7 @@ def _run_application(
             diagnostics_runtime.close()
         except BaseException:
             pass
+        translation_owner.close()
         _unbind_workspace_layout_preferences(application, layout_preferences)
         return 1
     try:
@@ -111,12 +118,15 @@ def _run_application(
                 ),
             )
         except _ThemeStartupFailure:
-            fatal_bridge.remove()
-            diagnostics_runtime.close()
-            _unbind_workspace_layout_preferences(
-                application,
-                layout_preferences,
-            )
+            try:
+                fatal_bridge.remove()
+                diagnostics_runtime.close()
+            finally:
+                translation_owner.close()
+                _unbind_workspace_layout_preferences(
+                    application,
+                    layout_preferences,
+                )
             return 1
         try:
             window = WorkspaceWindow(_diagnostics_runtime=diagnostics_runtime)
@@ -136,13 +146,25 @@ def _run_application(
         window.show()
         exit_code = int(application.exec())
     except BaseException as error:
-        fatal_bridge._handle_exception(type(error), error.__traceback__)
-        _unbind_workspace_layout_preferences(application, layout_preferences)
+        try:
+            fatal_bridge._handle_exception(type(error), error.__traceback__)
+        finally:
+            translation_owner.close()
+            _unbind_workspace_layout_preferences(
+                application,
+                layout_preferences,
+            )
         return 1
     else:
-        fatal_bridge.remove()
-        diagnostics_runtime.close()
-        _unbind_workspace_layout_preferences(application, layout_preferences)
+        try:
+            fatal_bridge.remove()
+            diagnostics_runtime.close()
+        finally:
+            translation_owner.close()
+            _unbind_workspace_layout_preferences(
+                application,
+                layout_preferences,
+            )
         if window.workspace.observe().status.value != "closed":
             return 1
         return exit_code

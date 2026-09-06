@@ -4,7 +4,7 @@ from dataclasses import dataclass, replace
 from fractions import Fraction
 from typing import Final
 
-from movix.core import EntityId, Time, TimeRange
+from movix.core import EntityId, FrameRate, Time, TimeRange
 
 from .time_mapping import pixel_x_to_time
 from .timeline import ClipKind, ClipView, TimelineViewModel, _format_time_label
@@ -14,6 +14,13 @@ TIMELINE_GUTTER_WIDTH: Final[int] = 128
 _GRID_Z_ORDER: Final[int] = 0
 _CLIP_Z_ORDER: Final[int] = 10
 _LABEL_LIMIT: Final[int] = 80
+_RULER_TARGET_TICK_PIXELS: Final[int] = 96
+_RULER_MAX_TICK_COUNT: Final[int] = 512
+_RULER_NICE_SECOND_STEPS: Final[tuple[int, ...]] = (1, 2, 5, 10, 15, 30)
+# The Qt Quick adapter already transports labels as strings. This private
+# prefix keeps system fallback labels distinguishable without changing that
+# adapter boundary or exposing translation metadata as project data.
+_SYSTEM_FALLBACK_PREFIX: Final[str] = "\x1f"
 _TIMELINE_RESOURCE_TOKENS: Final[frozenset[str]] = frozenset(
     {
         "pending",
@@ -68,6 +75,8 @@ class _TimelineRenderRuler:
 class _TimelineRenderTrack:
     geometry: _PixelGeometry
     label: str
+    track_kind: str
+    track_index: int
     visual_kind: str
     theme_token: str
     visual_key: str
@@ -78,6 +87,7 @@ class _TimelineRenderTrack:
 class _TimelineRenderTick:
     geometry: _PixelGeometry
     label: str
+    is_major: bool
     visual_kind: str
     theme_token: str
     visual_key: str
@@ -115,6 +125,8 @@ class _TimelineResourceVisual:
             self.status_text,
             fallback="Media status unavailable",
         )
+        if normalized in {"Checking media", "Media status unavailable"}:
+            normalized = _system_fallback_label(normalized)
         if not normalized:
             raise ValueError("resource status_text must be non-empty")
         object.__setattr__(self, "status_text", normalized)
@@ -442,9 +454,12 @@ class _TimelineViewportPayload:
         )
         if framing_inset_x < 0:
             raise ValueError("framing_inset_x must not be negative")
-        if framing_inset_x * 2 >= self.logical_width:
+        if (
+            framing_inset_x * 2 + TIMELINE_GUTTER_WIDTH
+            >= self.logical_width
+        ):
             raise ValueError(
-                "framing_inset_x must leave positive horizontal content space"
+                "framing_inset_x must leave positive Timeline content space"
             )
         object.__setattr__(self, "framing_inset_x", framing_inset_x)
 
@@ -600,6 +615,89 @@ class _TimelineRenderProjection:
         )
         return projection
 
+    def _with_viewport(
+        self,
+        payload: _TimelineViewportPayload,
+    ) -> _TimelineRenderProjection:
+        """Project ruler density for one accepted viewport."""
+
+        if not isinstance(payload, _TimelineViewportPayload):
+            raise TypeError("payload must be a _TimelineViewportPayload")
+        visible_start = max(
+            Fraction(0),
+            payload.visible_time_range.start.to_fraction(),
+        )
+        visible_end = max(
+            visible_start + self._edit_rate.frame_duration.to_fraction(),
+            payload.visible_time_range.end.to_fraction(),
+        )
+        content_scene_width = (
+            payload.logical_width
+            - Fraction(TIMELINE_GUTTER_WIDTH)
+            - 2 * payload.framing_inset_x
+        ) / payload.horizontal_scale
+        if content_scene_width <= 0:
+            content_scene_width = Fraction(1)
+        content_end_scene_x = payload.offset_x + content_scene_width
+        # The right inset is presentation-only; only the render horizon grows.
+        presentation_scene_width = content_scene_width + (
+            payload.framing_inset_x / payload.horizontal_scale
+        )
+        presentation_end_scene_x = (
+            payload.offset_x + presentation_scene_width
+        )
+        visible_end = max(
+            visible_end,
+            content_end_scene_x / self._pixels_per_second,
+        )
+        base_ruler_width = self._snapshot.content_width + Fraction(
+            TIMELINE_GUTTER_WIDTH
+        )
+        ruler_width = max(
+            base_ruler_width,
+            Fraction(TIMELINE_GUTTER_WIDTH) + presentation_end_scene_x,
+        )
+        tick_horizon_end = max(
+            visible_end,
+            (ruler_width - Fraction(TIMELINE_GUTTER_WIDTH))
+            / self._pixels_per_second,
+        )
+        ticks = _build_render_ticks(
+            edit_rate=self._edit_rate,
+            pixels_per_second=self._pixels_per_second,
+            horizontal_scale=payload.horizontal_scale,
+            visible_start=visible_start,
+            visible_end=tick_horizon_end,
+            ruler_height=self._snapshot.ruler.geometry.height,
+        )
+        tracks = tuple(
+            replace(
+                track,
+                geometry=replace(track.geometry, width=ruler_width),
+            )
+            for track in self._snapshot.tracks
+        )
+        projection = object.__new__(type(self))
+        projection._pixels_per_second = self._pixels_per_second
+        projection._edit_rate = self._edit_rate
+        projection._duration = self._duration
+        projection._playhead = self._playhead
+        projection._clip_ids_by_visual_key = dict(self._clip_ids_by_visual_key)
+        projection._visual_keys_by_clip_id = dict(self._visual_keys_by_clip_id)
+        projection._snapshot = replace(
+            self._snapshot,
+            ruler=replace(
+                self._snapshot.ruler,
+                geometry=replace(
+                    self._snapshot.ruler.geometry,
+                    width=ruler_width,
+                ),
+            ),
+            tracks=tracks,
+            ticks=ticks,
+        )
+        return projection
+
     def _resolve_clip_id(self, visual_key: str) -> EntityId:
         if not isinstance(visual_key, str):
             raise TypeError("visual_key must be a string")
@@ -710,7 +808,7 @@ class _TimelineRenderProjection:
                 full_width,
                 Fraction(view_model.ruler_height),
             ),
-            label=_short_label(
+            label=_render_label(
                 view_model.timeline_name,
                 fallback="Timeline",
                 forbidden=(view_model.timeline_id,),
@@ -729,11 +827,13 @@ class _TimelineRenderProjection:
                     full_width,
                     Fraction(track.height),
                 ),
-                label=_short_label(
+                label=_render_label(
                     track.name,
                     fallback=f"{track.kind.value.title()} track {track.index + 1}",
                     forbidden=(track.id,),
                 ),
+                track_kind=track.kind.value,
+                track_index=track.index,
                 visual_kind=f"{track.kind.value}_track",
                 theme_token=(
                     "surface" if order % 2 == 0 else "elevated_surface"
@@ -744,21 +844,16 @@ class _TimelineRenderProjection:
             for track, track_y, order in visible_track_views
         )
 
-        ticks = tuple(
-            _TimelineRenderTick(
-                geometry=_PixelGeometry(
-                    Fraction(tick.x),
-                    Fraction(0),
-                    Fraction(0),
-                    content_height,
-                ),
-                label=_short_label(tick.label, fallback=""),
-                visual_kind="tick",
-                theme_token="timeline_grid",
-                visual_key=f"tick-{index:08d}",
-                z_order=_GRID_Z_ORDER,
-            )
-            for index, tick in enumerate(view_model.ticks)
+        ticks = _build_render_ticks(
+            edit_rate=view_model.edit_rate,
+            pixels_per_second=view_model.pixels_per_second,
+            horizontal_scale=Fraction(1),
+            visible_start=Fraction(0),
+            visible_end=max(
+                view_model.duration.to_fraction(),
+                view_model.edit_rate.frame_duration.to_fraction(),
+            ),
+            ruler_height=Fraction(view_model.ruler_height),
         )
 
         visual_key_by_clip_id = {
@@ -796,7 +891,7 @@ class _TimelineRenderProjection:
                     Fraction(clip.width),
                     Fraction(clip.height),
                 ),
-                label=_short_label(
+                label=_render_label(
                     clip.label,
                     fallback=f"{_clip_label_kind(visual_kind)} {index + 1}",
                     forbidden=(clip.id, clip.av_link_id or ""),
@@ -868,7 +963,7 @@ class _TimelineRenderProjection:
             _make_timeline_resource_visual(
                 clip.visual_key,
                 token="pending",
-                status_text="Checking media",
+                status_text=_system_fallback_label("Checking media"),
             )
             for clip in clips
             if clip.visual_kind != "text_clip"
@@ -989,6 +1084,7 @@ class _TimelineRenderProjectionOwner:
             view_model,
             playhead=resolved_playhead,
         )
+        projection = projection._with_viewport(self._viewport_payload)
         return self._publish(
             projection=projection,
             tab_id=tab_id,
@@ -1051,8 +1147,12 @@ class _TimelineRenderProjectionOwner:
             return self._envelope
 
         current = self._envelope
+        projection = self._projection
+        if projection is None:
+            return None
+        projection = projection._with_viewport(payload)
         return self._publish(
-            projection=self._projection,
+            projection=projection,
             tab_id=current.tab_id,
             session_id=current.session_id,
             runtime_id=current.runtime_id,
@@ -1553,6 +1653,195 @@ def _build_playhead_visual(
     )
 
 
+def _build_render_ticks(
+    *,
+    edit_rate: FrameRate,
+    pixels_per_second: int,
+    horizontal_scale: Fraction,
+    visible_start: Fraction,
+    visible_end: Fraction,
+    ruler_height: Fraction,
+) -> tuple[_TimelineRenderTick, ...]:
+    """Build a bounded, frame-aligned ruler for the current viewport."""
+
+    if not isinstance(edit_rate, FrameRate):
+        raise TypeError("edit_rate must be a FrameRate")
+    if pixels_per_second <= 0 or horizontal_scale <= 0:
+        raise ValueError("Timeline ruler scale must be positive")
+    visible_start = max(Fraction(0), Fraction(visible_start))
+    visible_end = max(visible_start, Fraction(visible_end))
+    frame_rate = edit_rate._fraction()
+    target_frames = Fraction(
+        _RULER_TARGET_TICK_PIXELS * edit_rate.numerator,
+        pixels_per_second * horizontal_scale * edit_rate.denominator,
+    )
+    density_target_frames = target_frames
+    start_frame = visible_start * frame_rate
+    end_frame = visible_end * frame_rate
+    while True:
+        major_frame_step = max(
+            2,
+            _nice_major_frame_step(frame_rate, density_target_frames),
+        )
+        minor_frame_step = max(1, major_frame_step // 5)
+        first_minor_frame = max(
+            0,
+            _floor_fraction(start_frame / minor_frame_step) * minor_frame_step
+            - minor_frame_step,
+        )
+        last_minor_frame = max(
+            first_minor_frame,
+            _ceil_fraction(end_frame / minor_frame_step) * minor_frame_step,
+        )
+        first_major_frame = max(
+            0,
+            _floor_fraction(start_frame / major_frame_step) * major_frame_step,
+        )
+        last_major_frame = max(
+            first_major_frame,
+            _ceil_fraction(end_frame / major_frame_step) * major_frame_step,
+        )
+        minor_count = (
+            (last_minor_frame - first_minor_frame) // minor_frame_step + 1
+        )
+        major_count = (
+            (last_major_frame - first_major_frame) // major_frame_step + 1
+        )
+        if minor_count + major_count <= _RULER_MAX_TICK_COUNT:
+            break
+        density_target_frames *= 2
+
+    tick_frames = set(
+        range(
+            first_minor_frame,
+            last_minor_frame + 1,
+            minor_frame_step,
+        )
+    )
+    tick_frames.update(
+        range(
+            first_major_frame,
+            last_major_frame + 1,
+            major_frame_step,
+        )
+    )
+    ticks: list[_TimelineRenderTick] = []
+    for frame_count in sorted(tick_frames):
+        time = Time.frames(frame_count, edit_rate)
+        is_major = frame_count % major_frame_step == 0
+        ticks.append(
+            _TimelineRenderTick(
+                geometry=_PixelGeometry(
+                    time.to_fraction() * pixels_per_second,
+                    Fraction(0),
+                    Fraction(0),
+                    ruler_height,
+                ),
+                label=(
+                    _format_ruler_time_label(
+                        time,
+                        edit_rate=edit_rate,
+                        frame_count=frame_count,
+                        show_frames=major_frame_step < frame_rate,
+                    )
+                    if is_major
+                    else ""
+                ),
+                is_major=is_major,
+                visual_kind="tick",
+                theme_token="timeline_grid",
+                visual_key=f"tick-{frame_count:08d}",
+                z_order=_GRID_Z_ORDER,
+            )
+        )
+    return tuple(ticks)
+
+
+def _nice_major_frame_step(
+    frame_rate: Fraction,
+    target_frames: Fraction,
+) -> int:
+    frame_rate = Fraction(frame_rate)
+    target_frames = max(Fraction(1), Fraction(target_frames))
+    target_seconds = target_frames / frame_rate
+    if target_seconds >= Fraction(1, 4):
+        for exponent in range(0, 16):
+            minute_scale = 60**exponent
+            for base in _RULER_NICE_SECOND_STEPS:
+                seconds = Fraction(base * minute_scale, 1)
+                if seconds >= target_seconds:
+                    return max(1, _round_fraction(seconds * frame_rate))
+
+    candidates: set[int] = set()
+    for exponent in range(0, 16):
+        multiplier = 10**exponent
+        for base in _RULER_NICE_SECOND_STEPS[:3]:
+            candidates.add(base * multiplier)
+    candidates.add(max(1, _round_fraction(target_frames)))
+    return min(
+        candidates,
+        key=lambda candidate: (
+            abs(Fraction(candidate) - target_frames),
+            candidate,
+        ),
+    )
+
+
+def _format_ruler_time_label(
+    time: Time,
+    *,
+    edit_rate: FrameRate,
+    frame_count: int,
+    show_frames: bool,
+) -> str:
+    """Format an exact ruler tick without exposing Fraction internals."""
+
+    seconds = time.to_fraction()
+    whole_seconds = seconds.numerator // seconds.denominator
+    show_frames = show_frames or seconds.denominator != 1
+    if not show_frames:
+        return _format_clock_time(whole_seconds)
+
+    nominal_fps = max(1, _round_fraction(edit_rate._fraction()))
+    frame_number = frame_count - whole_seconds * nominal_fps
+    while frame_number < 0:
+        whole_seconds -= 1
+        frame_number += nominal_fps
+    while frame_number >= nominal_fps:
+        whole_seconds += 1
+        frame_number -= nominal_fps
+    frame_width = max(2, len(str(nominal_fps - 1)))
+    return (
+        f"{_format_clock_time(whole_seconds)}:"
+        f"{frame_number:0{frame_width}d}"
+    )
+
+
+def _format_clock_time(total_seconds: int) -> str:
+    hours, remainder = divmod(total_seconds, 3_600)
+    minutes, seconds = divmod(remainder, 60)
+    if hours:
+        return f"{hours:02d}:{minutes:02d}:{seconds:02d}"
+    return f"{minutes:02d}:{seconds:02d}"
+
+
+def _round_fraction(value: Fraction) -> int:
+    value = Fraction(value)
+    return (value.numerator * 2 + value.denominator) // (
+        2 * value.denominator
+    )
+
+
+def _floor_fraction(value: Fraction) -> int:
+    value = Fraction(value)
+    return value.numerator // value.denominator
+
+
+def _ceil_fraction(value: Fraction) -> int:
+    value = Fraction(value)
+    return -((-value.numerator) // value.denominator)
+
+
 def _selection_token_set(value: object, name: str) -> frozenset[str]:
     if not isinstance(value, frozenset):
         raise TypeError(f"{name} must be a frozenset")
@@ -1649,7 +1938,10 @@ def _default_viewport_payload() -> _TimelineViewportPayload:
     return _TimelineViewportPayload(
         horizontal_scale=Fraction(1, 1),
         offset=(Fraction(0, 1), Fraction(0, 1)),
-        logical_viewport_size=(Fraction(1, 1), Fraction(1, 1)),
+        logical_viewport_size=(
+            Fraction(TIMELINE_GUTTER_WIDTH + 1, 1),
+            Fraction(1, 1),
+        ),
         normalized_dpr=Fraction(1, 1),
         visible_time_range=TimeRange(Time.zero(), Time.seconds(1)),
     )
@@ -1660,6 +1952,13 @@ def _build_viewport_visual(
 ) -> _TimelineViewportVisual:
     if not isinstance(payload, _TimelineViewportPayload):
         raise TypeError("payload must be a _TimelineViewportPayload")
+    visible_width = (
+        payload.logical_width
+        - Fraction(TIMELINE_GUTTER_WIDTH)
+        - 2 * payload.framing_inset_x
+    ) / payload.horizontal_scale
+    if visible_width <= 0:
+        visible_width = Fraction(1)
     return _TimelineViewportVisual(
         logical_viewport_size=payload.logical_viewport_size,
         pixel_scroll_offset=(
@@ -1671,8 +1970,7 @@ def _build_viewport_visual(
         visible_scene_geometry=_PixelGeometry(
             x=payload.offset_x,
             y=payload.offset_y,
-            width=(payload.logical_width - 2 * payload.framing_inset_x)
-            / payload.horizontal_scale,
+            width=visible_width,
             height=payload.logical_height,
         ),
         framing_inset_x=payload.framing_inset_x,
@@ -1756,6 +2054,35 @@ def _short_label(
     if len(normalized) <= _LABEL_LIMIT:
         return normalized
     return normalized[: _LABEL_LIMIT - 3].rstrip() + "..."
+
+
+def _system_fallback_label(source_text: str) -> str:
+    if not isinstance(source_text, str) or not source_text:
+        raise ValueError("system fallback source_text must be non-empty")
+    return _SYSTEM_FALLBACK_PREFIX + source_text
+
+
+def _render_label(
+    value: object,
+    *,
+    fallback: str,
+    forbidden: tuple[str, ...] = (),
+) -> str:
+    """Keep system fallback labels auditable in the existing string payload."""
+
+    if not isinstance(value, str):
+        return _system_fallback_label(fallback)
+    normalized = " ".join(value.split())
+    if (
+        not normalized
+        or normalized in forbidden
+        or _looks_like_external_location(normalized)
+    ):
+        return _system_fallback_label(fallback)
+    label = _short_label(normalized, fallback=fallback)
+    if label.startswith(_SYSTEM_FALLBACK_PREFIX):
+        return _SYSTEM_FALLBACK_PREFIX + label
+    return label
 
 
 def _looks_like_external_location(value: str) -> bool:

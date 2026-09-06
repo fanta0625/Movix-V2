@@ -88,9 +88,10 @@ class _WindowTitleBar(QFrame):
         self._product_menu_button.setToolButtonStyle(
             Qt.ToolButtonStyle.ToolButtonTextOnly
         )
-        self._product_menu_button.setAccessibleName("菜单")
-        self._product_menu_button.setToolTip("菜单")
-        self._product_menu_button.setStatusTip("菜单")
+        menu_label = self.tr("Menu")
+        self._product_menu_button.setAccessibleName(menu_label)
+        self._product_menu_button.setToolTip(menu_label)
+        self._product_menu_button.setStatusTip(menu_label)
         self._product_menu_button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self._product_menu_button.setAutoRaise(True)
         self._product_menu_button.setPopupMode(
@@ -121,20 +122,20 @@ class _WindowTitleBar(QFrame):
 
         self._minimize_button = self._make_button(
             QStyle.StandardPixmap.SP_TitleBarMinButton,
-            "Minimize window",
-            "Minimize window",
+            self.tr("Minimize window"),
+            self.tr("Minimize window"),
             "movix-window-minimize-button",
         )
         self._maximize_button = self._make_button(
             QStyle.StandardPixmap.SP_TitleBarMaxButton,
-            "Maximize window",
-            "Maximize window",
+            self.tr("Maximize window"),
+            self.tr("Maximize window"),
             "movix-window-maximize-button",
         )
         self._close_button = self._make_button(
             QStyle.StandardPixmap.SP_TitleBarCloseButton,
-            "Close window",
-            "Close window",
+            self.tr("Close window"),
+            self.tr("Close window"),
             "movix-window-close-button",
         )
         self._close_button.clicked.connect(self._on_close_clicked)
@@ -159,11 +160,11 @@ class _WindowTitleBar(QFrame):
 
         self._product_menu = QMenu(self)
         self._product_menu.setObjectName("movix-product-menu")
-        self._product_menu.setTitle("Product Menu")
-        self._file_menu = self._product_menu.addMenu("&File")
+        self._product_menu.setTitle(self.tr("Product Menu"))
+        self._file_menu = self._product_menu.addMenu(self.tr("&File"))
         for key in ("new", "open", "save", "save_as", "export", "close", "exit"):
             self._file_menu.addAction(actions[key])
-        self._edit_menu = self._product_menu.addMenu("&Edit")
+        self._edit_menu = self._product_menu.addMenu(self.tr("&Edit"))
         for key in ("undo", "redo", "delete", "split"):
             self._edit_menu.addAction(actions[key])
         self._product_menu.addSeparator()
@@ -171,24 +172,32 @@ class _WindowTitleBar(QFrame):
 
         self._system_window_menu = QMenu(self)
         self._system_window_menu.setObjectName("movix-system-window-menu")
-        self._system_window_menu.setTitle("Window")
-        self._minimize_action = self._system_window_menu.addAction("Minimize window")
+        self._system_window_menu.setTitle(self.tr("Window"))
+        self._minimize_action = self._system_window_menu.addAction(
+            self.tr("Minimize window")
+        )
         self._minimize_action.setIcon(
             self.style().standardIcon(QStyle.StandardPixmap.SP_TitleBarMinButton)
         )
         self._minimize_action.triggered.connect(self._window.showMinimized)
-        self._maximize_action = self._system_window_menu.addAction("Maximize window")
+        self._maximize_action = self._system_window_menu.addAction(
+            self.tr("Maximize window")
+        )
         self._maximize_action.setIcon(
             self.style().standardIcon(QStyle.StandardPixmap.SP_TitleBarMaxButton)
         )
         self._maximize_action.triggered.connect(toggle_maximized_callback)
-        self._restore_action = self._system_window_menu.addAction("Restore window")
+        self._restore_action = self._system_window_menu.addAction(
+            self.tr("Restore window")
+        )
         self._restore_action.setIcon(
             self.style().standardIcon(QStyle.StandardPixmap.SP_TitleBarNormalButton)
         )
         self._restore_action.triggered.connect(restore_callback)
         self._system_window_menu.addSeparator()
-        self._close_action = self._system_window_menu.addAction("Close window")
+        self._close_action = self._system_window_menu.addAction(
+            self.tr("Close window")
+        )
         self._close_action.setIcon(
             self.style().standardIcon(QStyle.StandardPixmap.SP_TitleBarCloseButton)
         )
@@ -420,10 +429,11 @@ class _WindowTitleBar(QFrame):
             self._maximize_button.setIcon(
                 self.style().standardIcon(QStyle.StandardPixmap.SP_TitleBarNormalButton)
             )
-            self._maximize_button.setAccessibleName("Restore window")
-            self._maximize_button.setToolTip("Restore window")
-            self._maximize_button.setStatusTip("Restore window")
-            self._maximize_action.setText("Restore window")
+            restore_label = self.tr("Restore window")
+            self._maximize_button.setAccessibleName(restore_label)
+            self._maximize_button.setToolTip(restore_label)
+            self._maximize_button.setStatusTip(restore_label)
+            self._maximize_action.setText(restore_label)
             self._maximize_action.setIcon(
                 self.style().standardIcon(QStyle.StandardPixmap.SP_TitleBarNormalButton)
             )
@@ -431,10 +441,11 @@ class _WindowTitleBar(QFrame):
             self._maximize_button.setIcon(
                 self.style().standardIcon(QStyle.StandardPixmap.SP_TitleBarMaxButton)
             )
-            self._maximize_button.setAccessibleName("Maximize window")
-            self._maximize_button.setToolTip("Maximize window")
-            self._maximize_button.setStatusTip("Maximize window")
-            self._maximize_action.setText("Maximize window")
+            maximize_label = self.tr("Maximize window")
+            self._maximize_button.setAccessibleName(maximize_label)
+            self._maximize_button.setToolTip(maximize_label)
+            self._maximize_button.setStatusTip(maximize_label)
+            self._maximize_action.setText(maximize_label)
             self._maximize_action.setIcon(
                 self.style().standardIcon(QStyle.StandardPixmap.SP_TitleBarMaxButton)
             )

@@ -11,6 +11,8 @@ from pathlib import Path
 
 import pytest
 
+from movix.ui.viewmodel._timeline_render_projection import TIMELINE_GUTTER_WIDTH
+
 
 pytestmark = pytest.mark.skipif(
     importlib.util.find_spec("PySide6") is None,
@@ -268,41 +270,24 @@ def _process_events(application: object) -> None:
     application.processEvents()
 
 
-def _snap_toggle_position(adapter: object):
-    from PySide6.QtCore import QPoint
-    from PySide6.QtQuick import QQuickItem
-
+def _click_snap_toggle(adapter: object, application: object):
+    adapter.set_snap_enabled(not adapter.snap_enabled)
+    _process_events(application)
     quick_view = adapter._quick_view
     assert quick_view is not None
     root = quick_view.rootObject()
     assert root is not None
-    toggle = root.findChild(QQuickItem, "timelineSnapToggle")
-    assert toggle is not None
-    center = toggle.mapToItem(root, toggle.boundingRect().center())
-    return QPoint(round(center.x()), round(center.y())), toggle
+    return root
 
 
-def _click_snap_toggle(adapter: object, application: object):
-    from PySide6.QtCore import Qt
-    from PySide6.QtTest import QTest
-
-    position, toggle = _snap_toggle_position(adapter)
-    quick_view = adapter._quick_view
-    assert quick_view is not None
-    QTest.mousePress(
-        quick_view,
-        Qt.MouseButton.LeftButton,
-        Qt.KeyboardModifier.NoModifier,
-        position,
+def _timeline_body_width(
+    viewport_width: int,
+    *,
+    framing_inset: int = 32,
+) -> Fraction:
+    return Fraction(
+        viewport_width - TIMELINE_GUTTER_WIDTH - 2 * framing_inset
     )
-    QTest.mouseRelease(
-        quick_view,
-        Qt.MouseButton.LeftButton,
-        Qt.KeyboardModifier.NoModifier,
-        position,
-    )
-    _process_events(application)
-    return toggle
 
 
 def _publish_new_selection(owner: object, *, runtime_revision: int):
@@ -369,7 +354,7 @@ def _ready_scrollbar_adapter(qt_application: object):
 
     owner, envelope = _rendered_envelope()
     adapter = _TimelineQuickAdapter(owner)
-    adapter.resize(QSize(200, 100))
+    adapter.resize(QSize(256, 100))
     adapter.show()
     _process_events(qt_application)
     assert adapter._set_render_envelope(envelope)
@@ -406,8 +391,18 @@ def _scrollbar_subcontrol_center(bar: object, subcontrol: object) -> object:
 def test_qquickview_container_consumes_the_complete_visual_envelope(
     qt_application: object,
 ) -> None:
-    from PySide6.QtQuick import QQuickView
+    from dataclasses import replace
+
+    from PySide6.QtCore import (
+        Q_ARG,
+        QMetaObject,
+        QObject,
+        Q_RETURN_ARG,
+        Qt,
+    )
+    from PySide6.QtQuick import QQuickItem, QQuickView
     from PySide6.QtWidgets import QWidget
+    from movix.core import Time, TimeRange
     from movix.ui.qt._timeline_quick_adapter import _TimelineQuickAdapter
 
     owner, envelope = _rendered_envelope()
@@ -425,7 +420,32 @@ def test_qquickview_container_consumes_the_complete_visual_envelope(
     assert adapter._set_render_envelope(envelope)
     _process_events(qt_application)
 
+    viewport_payload = replace(
+        envelope.viewport,
+        logical_viewport_size=(Fraction(640), Fraction(360)),
+        visible_time_range=TimeRange(Time.zero(), Time.seconds(6)),
+        framing_inset_x=Fraction(32),
+    )
+    accepted = owner.publish_viewport(
+        viewport_payload,
+        tab_id=envelope.tab_id,
+        session_id=envelope.session_id,
+        runtime_id=envelope.runtime_id,
+        runtime_generation=envelope.runtime_generation,
+        current_tab_id=envelope.tab_id,
+        base_viewport_revision=envelope.viewport_revision,
+        expected_renderer_epoch=owner.renderer_epoch,
+        expected_render_generation=owner.render_generation,
+    )
+    assert accepted is not None
+    assert adapter._set_render_envelope(accepted)
+    _process_events(qt_application)
+    envelope = accepted
+
     assert adapter._accepted_envelope is envelope
+    assert root.property("renderedTimelineGutterWidth") == float(
+        TIMELINE_GUTTER_WIDTH
+    )
     assert root.property("renderedCardCount") == len(envelope.snapshot.cards)
     assert root.property("renderedTrackCount") == len(envelope.snapshot.tracks)
     assert root.property("renderedTickCount") == len(envelope.snapshot.ticks)
@@ -441,6 +461,141 @@ def test_qquickview_container_consumes_the_complete_visual_envelope(
     assert root.property("renderedViewportDpr") == 1.0
     assert root.property("renderedVisibleSceneX") == 0.0
     assert root.property("renderedPlayheadX") == 0.0
+
+    body_viewport = root.findChild(QObject, "timelineBodyViewport")
+    ruler_layer = root.findChild(QObject, "timelineRulerLayer")
+    ruler_content = root.findChild(QObject, "timelineRulerContent")
+    ruler_header = root.findChild(QObject, "timelineRulerHeader")
+    header_scene = root.findChild(QObject, "timelineTrackHeaderScene")
+    body_divider = root.findChild(QObject, "timelineBodyGutterDivider")
+    scene = root.findChild(QObject, "timelineLayer")
+    playhead_line = root.findChild(QObject, "timelinePlayheadLine")
+    playhead_handle = root.findChild(QObject, "timelinePlayheadHandle")
+    cards = root.findChild(QObject, "timelineCards")
+    assert ruler_header is not None
+    assert body_viewport is not None
+    assert ruler_layer is not None
+    assert ruler_content is not None
+    assert header_scene is not None
+    assert body_divider is not None
+    assert scene is not None
+    assert playhead_line is not None
+    assert playhead_handle is not None
+    assert cards is not None
+    assert ruler_header.width() == pytest.approx(float(TIMELINE_GUTTER_WIDTH))
+    assert body_divider.x() == pytest.approx(float(TIMELINE_GUTTER_WIDTH))
+    viewport_bounds = body_viewport.parent()
+    assert viewport_bounds is not None
+    assert viewport_bounds.parent() is root
+    assert body_viewport.parent() is viewport_bounds
+    assert ruler_layer.parent() is viewport_bounds
+    assert scene.parent() is body_viewport
+    assert header_scene.parent() is root.findChild(
+        QObject,
+        "timelineTrackHeaderViewport",
+    )
+    assert body_divider.parent() is body_viewport
+    assert playhead_handle.parent() is ruler_layer
+    assert playhead_line.parent() is scene
+
+    assert len(envelope.snapshot.tracks) == 1
+    track = envelope.snapshot.tracks[0]
+    lanes = root.findChild(QObject, "timelineTrackLanes")
+    headers = root.findChild(QObject, "timelineTrackHeaders")
+    assert lanes is not None
+    assert headers is not None
+    lane = QMetaObject.invokeMethod(
+        lanes,
+        "itemAt",
+        Qt.ConnectionType.DirectConnection,
+        Q_RETURN_ARG(QQuickItem),
+        Q_ARG(int, 0),
+    )
+    card = QMetaObject.invokeMethod(
+        cards,
+        "itemAt",
+        Qt.ConnectionType.DirectConnection,
+        Q_RETURN_ARG(QQuickItem),
+        Q_ARG(int, 0),
+    )
+    header = QMetaObject.invokeMethod(
+        headers,
+        "itemAt",
+        Qt.ConnectionType.DirectConnection,
+        Q_RETURN_ARG(QQuickItem),
+        Q_ARG(int, 0),
+    )
+    label = header.findChild(
+        QObject,
+        f"timelineTrackHeaderLabel-{track.visual_key}",
+    )
+    kind = header.findChild(
+        QObject,
+        f"timelineTrackHeaderKind-{track.visual_key}",
+    )
+    assert lane is not None
+    assert header is not None
+    assert label is not None
+    assert kind is not None
+    assert lane.parentItem() is scene
+    assert (
+        ruler_content.x() + ruler_content.width()
+        >= ruler_layer.width() - 1e-6
+    )
+    assert (
+        scene.x() + lane.width() >= body_viewport.width() - 1e-6
+    )
+    assert header.parentItem() is header_scene
+    assert card.parentItem() is scene
+    assert card.isVisible()
+    assert card.width() > 0
+    assert card.height() > 0
+    assert lane.z() < card.z() < playhead_line.z()
+    assert header.y() == pytest.approx(lane.y())
+    assert header.height() == pytest.approx(lane.height())
+    assert header.width() == pytest.approx(float(TIMELINE_GUTTER_WIDTH))
+    assert label.property("text") == "V1"
+    assert kind.property("text") == "VIDEO 1"
+
+    image = adapter._quick_view.grabWindow()
+    assert image.width() == 640
+    assert image.height() == 360
+    card_x = round(scene.x() + card.x() + card.width() - 3)
+    card_y = round(
+        body_viewport.y()
+        + scene.y()
+        + card.y()
+        + card.height() / 2
+    )
+    assert 0 <= card_x < image.width()
+    assert 0 <= card_y < image.height()
+    assert image.pixelColor(card_x, card_y).rgba() != image.pixelColor(
+        4,
+        card_y,
+    ).rgba()
+
+
+def test_qml_places_ticks_only_in_the_ruler_layer() -> None:
+    qml_path = (
+        Path(__file__).resolve().parents[2]
+        / "src"
+        / "movix"
+        / "ui"
+        / "qt"
+        / "resources"
+        / "timeline"
+        / "timeline_leaf.qml"
+    )
+    source = qml_path.read_text(encoding="utf-8")
+    ruler_ticks = 'objectName: "timelineRulerTicks"'
+    body_start = source.index("id: bodyViewport")
+    body_source = source[body_start:]
+
+    assert source.count("model: root.projection.ticks") == 1
+    assert ruler_ticks in source[:body_start]
+    assert "root.projection.ticks" not in body_source
+    assert "timeline_grid" not in body_source
+    assert 'objectName: "timelineTrackLanes"' in body_source
 
 
 def test_qquickview_frame_watchdog_stops_after_successful_first_frame_idle(
@@ -1120,17 +1275,29 @@ def test_qquickview_adapter_maps_container_coordinates_and_edge_lanes(
     card = envelope.snapshot.cards[0]
     center_y = float(card.geometry.y + card.geometry.height / 2)
     assert adapter._hit_test_at(
-        QPointF(7, center_y), envelope
+        QPointF(TIMELINE_GUTTER_WIDTH + 7, center_y), envelope
     ).edge is _PointerMode.TRIM_START
-    assert adapter._hit_test_at(QPointF(8, center_y), envelope).edge is None
     assert adapter._hit_test_at(
-        QPointF(float(card.geometry.width) - 7, center_y), envelope
+        QPointF(TIMELINE_GUTTER_WIDTH + 8, center_y), envelope
+    ).edge is None
+    assert adapter._hit_test_at(
+        QPointF(
+            TIMELINE_GUTTER_WIDTH + float(card.geometry.width) - 7,
+            center_y,
+        ),
+        envelope,
     ).edge is _PointerMode.TRIM_END
     assert adapter._hit_test_at(
-        QPointF(float(card.geometry.width) - 8, center_y), envelope
+        QPointF(
+            TIMELINE_GUTTER_WIDTH + float(card.geometry.width) - 8,
+            center_y,
+        ),
+        envelope,
     ).edge is None
 
-    assert adapter.handle_mouse_press(QPointF(0, center_y))
+    assert adapter.handle_mouse_press(
+        QPointF(TIMELINE_GUTTER_WIDTH, center_y)
+    )
     assert adapter.selected_clip_id == "clip-video-left"
     assert adapter._pointer_state is not None
     assert adapter._pointer_state.mode is _PointerMode.TRIM_START
@@ -1139,7 +1306,9 @@ def test_qquickview_adapter_maps_container_coordinates_and_edge_lanes(
     assert root.property("renderedPointerSummary") == (
         "clip-00000000:trim_start:pressed"
     )
-    assert adapter.handle_mouse_release(QPointF(0, center_y)) is None
+    assert adapter.handle_mouse_release(
+        QPointF(TIMELINE_GUTTER_WIDTH, center_y)
+    ) is None
     adapter.close()
 
 
@@ -1168,29 +1337,41 @@ def test_qquickview_adapter_freezes_adjacent_seam_press_target(
     seam_x = float(left.geometry.x + left.geometry.width)
     center_y = float(left.geometry.y + left.geometry.height / 2)
 
-    left_hit = adapter._hit_test_at(QPointF(seam_x - 3, center_y), envelope)
+    window_seam_x = TIMELINE_GUTTER_WIDTH + seam_x
+    left_hit = adapter._hit_test_at(
+        QPointF(window_seam_x - 3, center_y),
+        envelope,
+    )
     assert left_hit is not None
     assert left_hit.visual_key == left.visual_key
     assert left_hit.edge is _PointerMode.TRIM_END
-    right_hit = adapter._hit_test_at(QPointF(seam_x + 3, center_y), envelope)
+    right_hit = adapter._hit_test_at(
+        QPointF(window_seam_x + 3, center_y),
+        envelope,
+    )
     assert right_hit is not None
     assert right_hit.visual_key == right.visual_key
     assert right_hit.edge is _PointerMode.TRIM_START
 
     adapter._clear_shared_seam_state()
-    no_entry_hit = adapter._hit_test_at(QPointF(seam_x, center_y), envelope)
+    no_entry_hit = adapter._hit_test_at(
+        QPointF(window_seam_x, center_y),
+        envelope,
+    )
     assert no_entry_hit is not None
     assert no_entry_hit.edge is None
 
     adapter._clear_shared_seam_state()
-    assert adapter.handle_mouse_move(QPointF(seam_x - 3, center_y))
-    assert adapter.handle_mouse_press(QPointF(seam_x, center_y))
+    assert adapter.handle_mouse_move(QPointF(window_seam_x - 3, center_y))
+    assert adapter.handle_mouse_press(QPointF(window_seam_x, center_y))
     state = adapter._pointer_state
     assert state is not None
     assert state.visual_key == left.visual_key
     assert state.mode is _PointerMode.TRIM_END
-    assert adapter.handle_mouse_move(QPointF(seam_x + 40, center_y))
-    intent = adapter.handle_mouse_release(QPointF(seam_x + 40, center_y))
+    assert adapter.handle_mouse_move(QPointF(window_seam_x + 40, center_y))
+    intent = adapter.handle_mouse_release(
+        QPointF(window_seam_x + 40, center_y)
+    )
     assert isinstance(intent, TrimClipEndIntent)
     assert intent.clip_id == "clip-adjacent-left"
     assert adapter._pointer_state is None
@@ -1215,25 +1396,31 @@ def test_qquickview_adapter_releases_capture_and_emits_one_release_intent(
     center_y = float(card.geometry.y + card.geometry.height / 2)
     emitted: list[MoveClipIntent] = []
     adapter.move_intent_created.connect(emitted.append)
-    assert adapter.handle_mouse_press(QPointF(120, center_y))
+    assert adapter.handle_mouse_press(
+        QPointF(TIMELINE_GUTTER_WIDTH + 120, center_y)
+    )
     assert adapter._pointer_capture_active
     assert adapter._pointer_capture_target == "quick_window"
-    assert adapter.handle_mouse_move(QPointF(140, center_y))
-    intent = adapter.handle_mouse_release(QPointF(140, center_y))
+    assert adapter.handle_mouse_move(
+        QPointF(TIMELINE_GUTTER_WIDTH + 140, center_y)
+    )
+    intent = adapter.handle_mouse_release(
+        QPointF(TIMELINE_GUTTER_WIDTH + 140, center_y)
+    )
     assert isinstance(intent, MoveClipIntent)
     assert emitted == [intent]
-    assert adapter.handle_mouse_release(QPointF(140, center_y)) is None
+    assert adapter.handle_mouse_release(
+        QPointF(TIMELINE_GUTTER_WIDTH + 140, center_y)
+    ) is None
     assert adapter._pointer_capture_active is False
     assert adapter._accepted_envelope is not None
     assert not adapter._accepted_envelope.drag_overlay.clips
     adapter.close()
 
 
-def test_qquickview_snap_toggle_uses_real_mouse_without_editing_state(
+def test_qquickview_snap_state_stays_private_without_editing_state(
     qt_application: object,
 ) -> None:
-    from PySide6.QtCore import QPoint, Qt
-    from PySide6.QtTest import QTest
     from movix.ui.qt._timeline_quick_adapter import _TimelineQuickAdapter
 
     owner, envelope = _snap_rendered_envelope()
@@ -1246,8 +1433,6 @@ def test_qquickview_snap_toggle_uses_real_mouse_without_editing_state(
 
     root = adapter._quick_view.rootObject()
     assert root is not None
-    _, toggle = _snap_toggle_position(adapter)
-    unchecked_color = toggle.property("color")
     accepted_before = adapter._accepted_envelope
     assert accepted_before is envelope
     envelope_state_before = (
@@ -1267,10 +1452,9 @@ def test_qquickview_snap_toggle_uses_real_mouse_without_editing_state(
     intents: list[object] = []
     adapter.move_intent_created.connect(intents.append)
 
-    toggle = _click_snap_toggle(adapter, qt_application)
+    _click_snap_toggle(adapter, qt_application)
     assert adapter.snap_enabled is True
     assert root.property("snapEnabled") is True
-    assert toggle.property("color") != unchecked_color
     assert selection_before == (
         adapter._selected_clip_ids,
         adapter.selected_clip_id,
@@ -1288,10 +1472,9 @@ def test_qquickview_snap_toggle_uses_real_mouse_without_editing_state(
         owner.viewport_revision,
     ) == envelope_state_before
 
-    toggle = _click_snap_toggle(adapter, qt_application)
+    _click_snap_toggle(adapter, qt_application)
     assert adapter.snap_enabled is False
     assert root.property("snapEnabled") is False
-    assert toggle.property("color") == unchecked_color
     assert selection_before == (
         adapter._selected_clip_ids,
         adapter.selected_clip_id,
@@ -1309,6 +1492,9 @@ def test_qquickview_snap_toggle_uses_real_mouse_without_editing_state(
         if card.visual_key == active_key
     )
     x, y, width, height = adapter._card_window_geometry(active, envelope)
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
+
     press_position = QPoint(
         round(float(x + width / 2)),
         round(float(y + height / 2)),
@@ -1347,6 +1533,8 @@ def test_qquickview_snap_toggle_uses_real_mouse_without_editing_state(
 def test_qquickview_snap_toggle_preserves_project_session_state(
     qt_application: object,
 ) -> None:
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
     from movix.core import create_project_semantic_snapshot
     from movix.ui.qt import WorkspaceWindow
 
@@ -1390,7 +1578,13 @@ def test_qquickview_snap_toggle_preserves_project_session_state(
         runtime.timeline.trim_end_intent_created.connect(notifications.append)
         runtime.timeline.selection_changed.connect(notifications.append)
 
-        _click_snap_toggle(runtime.timeline, qt_application)
+        snap_button = runtime.workspace_layout.timeline_snap_button
+        QTest.mouseClick(
+            snap_button,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+        )
+        _process_events(qt_application)
 
         after = session.observe()
         assert after.project is not None
@@ -1401,6 +1595,7 @@ def test_qquickview_snap_toggle_preserves_project_session_state(
         assert runtime.timeline.selected_clip_id == before_selection
         assert notifications == []
         assert runtime.timeline.snap_enabled is True
+        assert snap_button.isChecked()
     finally:
         window.hide()
         window.deleteLater()
@@ -1533,7 +1728,11 @@ def test_qquickview_adapter_snap_uses_screen_threshold_and_snap_off_regression(
 
     owner, envelope = _snap_rendered_envelope()
     zoomed = owner.publish_viewport(
-        replace(envelope.viewport, horizontal_scale=Fraction(2)),
+        replace(
+            envelope.viewport,
+            horizontal_scale=Fraction(2),
+            logical_viewport_size=(Fraction(800), Fraction(360)),
+        ),
         tab_id=envelope.tab_id,
         session_id=envelope.session_id,
         runtime_id=envelope.runtime_id,
@@ -1545,7 +1744,7 @@ def test_qquickview_adapter_snap_uses_screen_threshold_and_snap_off_regression(
     )
     assert zoomed is not None
     adapter = _TimelineQuickAdapter(owner)
-    adapter.resize(640, 360)
+    adapter.resize(800, 360)
     adapter.show()
     _process_events(qt_application)
     assert adapter._set_render_envelope(zoomed)
@@ -1692,8 +1891,12 @@ def test_qquickview_adapter_esc_and_revoke_discard_late_release(
     adapter.move_intent_created.connect(emitted.append)
     adapter.trim_start_intent_created.connect(emitted.append)
     adapter.trim_end_intent_created.connect(emitted.append)
-    assert adapter.handle_mouse_press(QPointF(120, center_y))
-    assert adapter.handle_mouse_move(QPointF(145, center_y))
+    assert adapter.handle_mouse_press(
+        QPointF(TIMELINE_GUTTER_WIDTH + 120, center_y)
+    )
+    assert adapter.handle_mouse_move(
+        QPointF(TIMELINE_GUTTER_WIDTH + 145, center_y)
+    )
     key_event = QKeyEvent(
         QEvent.Type.KeyPress,
         Qt.Key.Key_Escape,
@@ -1704,16 +1907,24 @@ def test_qquickview_adapter_esc_and_revoke_discard_late_release(
     assert adapter._pointer_state is None
     assert adapter._pointer_capture_active is False
     assert emitted == []
-    assert adapter.handle_mouse_release(QPointF(145, center_y)) is None
+    assert adapter.handle_mouse_release(
+        QPointF(TIMELINE_GUTTER_WIDTH + 145, center_y)
+    ) is None
 
-    assert adapter.handle_mouse_press(QPointF(120, center_y))
-    assert adapter.handle_mouse_move(QPointF(150, center_y))
+    assert adapter.handle_mouse_press(
+        QPointF(TIMELINE_GUTTER_WIDTH + 120, center_y)
+    )
+    assert adapter.handle_mouse_move(
+        QPointF(TIMELINE_GUTTER_WIDTH + 150, center_y)
+    )
     old_generation = adapter._renderer_generation
     old_frame_token = adapter._pending_frame_token
     adapter._revoke_acceptance(clear_projection=True)
     assert adapter._pointer_state is None
     assert adapter._pointer_capture_active is False
-    assert adapter.handle_mouse_release(QPointF(150, center_y)) is None
+    assert adapter.handle_mouse_release(
+        QPointF(TIMELINE_GUTTER_WIDTH + 150, center_y)
+    ) is None
     if old_frame_token is not None:
         adapter._on_after_frame_end(old_generation)
         adapter._on_frame_watchdog(old_frame_token)
@@ -1740,8 +1951,12 @@ def test_qquickview_adapter_discards_external_overlay_when_owner_revision_change
 
     card = envelope.snapshot.cards[0]
     center_y = float(card.geometry.y + card.geometry.height / 2)
-    assert adapter.handle_mouse_press(QPointF(120, center_y))
-    assert adapter.handle_mouse_move(QPointF(145, center_y))
+    assert adapter.handle_mouse_press(
+        QPointF(TIMELINE_GUTTER_WIDTH + 120, center_y)
+    )
+    assert adapter.handle_mouse_move(
+        QPointF(TIMELINE_GUTTER_WIDTH + 145, center_y)
+    )
     assert adapter._accepted_envelope is not None
     assert adapter._accepted_envelope.drag_overlay.clips
 
@@ -1764,7 +1979,9 @@ def test_qquickview_adapter_discards_external_overlay_when_owner_revision_change
     assert adapter._pointer_state is None
     assert adapter._accepted_envelope is not None
     assert not adapter._accepted_envelope.drag_overlay.clips
-    assert adapter.handle_mouse_release(QPointF(145, center_y)) is None
+    assert adapter.handle_mouse_release(
+        QPointF(TIMELINE_GUTTER_WIDTH + 145, center_y)
+    ) is None
     adapter.close()
 
 
@@ -1779,7 +1996,7 @@ def test_qquickview_adapter_viewport_proposal_is_current_tab_gated(
 
     owner, envelope = _rendered_envelope()
     adapter = _TimelineQuickAdapter(owner)
-    adapter.resize(QSize(200, 100))
+    adapter.resize(QSize(256, 100))
     adapter.show()
     _process_events(qt_application)
     assert adapter._set_render_envelope(envelope)
@@ -1821,11 +2038,11 @@ def test_qquickview_adapter_viewport_proposal_is_current_tab_gated(
     proposals.clear()
     assert adapter._propose_horizontal_scale(
         2,
-        anchor_x=100,
+        anchor_x=TIMELINE_GUTTER_WIDTH + 40,
     )
     zoom = proposals[-1]
     assert zoom.payload.horizontal_scale == 2
-    assert zoom.payload.offset_x == 34
+    assert zoom.payload.offset_x == 4
     adapter._schedule_viewport_proposal()
     late_token = (
         adapter._renderer_generation,
@@ -1891,14 +2108,17 @@ def test_qquickview_adapter_initial_layout_accepts_framing_and_retries_stale(
             card,
             accepted,
         )
-        assert left == _FIT_PADDING
+        assert left == TIMELINE_GUTTER_WIDTH + _FIT_PADDING
         assert adapter._hit_test_at(
             QPointF(float(left + 1), float(top + height / 2)),
             accepted,
         ) is not None
 
         proposals.clear()
-        assert adapter._propose_horizontal_scale(2, anchor_x=100)
+        assert adapter._propose_horizontal_scale(
+            2,
+            anchor_x=TIMELINE_GUTTER_WIDTH + 100,
+        )
         assert proposals[-1].payload.framing_inset_x == _FIT_PADDING
         proposals.clear()
         assert adapter.fit_sequence()
@@ -1906,6 +2126,133 @@ def test_qquickview_adapter_initial_layout_accepts_framing_and_retries_stale(
         proposals.clear()
         assert adapter.fit_selection()
         assert proposals[-1].payload.framing_inset_x == _FIT_PADDING
+    finally:
+        adapter.close()
+        _process_events(qt_application)
+
+
+def test_qquickview_adapter_recomputes_horizon_after_viewport_actions(
+    qt_application: object,
+) -> None:
+    from PySide6.QtCore import (
+        Q_ARG,
+        QMetaObject,
+        QObject,
+        Q_RETURN_ARG,
+        QSize,
+        Qt,
+    )
+    from PySide6.QtQuick import QQuickItem
+
+    owner, adapter, _proposals, _accept = _ready_scrollbar_adapter(
+        qt_application,
+    )
+
+    def settle() -> None:
+        _process_events(qt_application)
+
+    def assert_horizon(expected_bar_set: tuple[bool, bool]):
+        envelope = owner.envelope
+        assert envelope is not None
+        visible = envelope.viewport_visual.visible_scene_geometry
+        presentation_width = visible.width + (
+            envelope.viewport_visual.framing_inset_x
+            / envelope.viewport_visual.scale_x
+        )
+        expected_width = max(
+            envelope.snapshot.content_width + Fraction(TIMELINE_GUTTER_WIDTH),
+            Fraction(TIMELINE_GUTTER_WIDTH) + visible.x + presentation_width,
+        )
+        assert envelope.snapshot.ruler.geometry.width == expected_width
+        assert envelope.snapshot.tracks
+        assert all(
+            track.geometry.width == envelope.snapshot.ruler.geometry.width
+            for track in envelope.snapshot.tracks
+        )
+        layout = adapter._scrollbar_layout
+        assert layout is not None
+        assert layout.visible_bar_set == expected_bar_set
+        assert layout.horizontal_max_offset == max(
+            Fraction(0),
+            layout.navigation_end_scene_x - visible.width,
+        )
+        quick_view = adapter._quick_view
+        assert quick_view is not None
+        root = quick_view.rootObject()
+        assert root is not None
+        body_viewport = root.findChild(QObject, "timelineBodyViewport")
+        ruler_layer = root.findChild(QObject, "timelineRulerLayer")
+        ruler_content = root.findChild(QObject, "timelineRulerContent")
+        scene = root.findChild(QObject, "timelineLayer")
+        lanes = root.findChild(QObject, "timelineTrackLanes")
+        assert body_viewport is not None
+        assert ruler_layer is not None
+        assert ruler_content is not None
+        assert scene is not None
+        assert lanes is not None
+        lane = QMetaObject.invokeMethod(
+            lanes,
+            "itemAt",
+            Qt.ConnectionType.DirectConnection,
+            Q_RETURN_ARG(QQuickItem),
+            Q_ARG(int, 0),
+        )
+        assert lane is not None
+        assert (
+            ruler_content.x() + ruler_content.width()
+            >= ruler_layer.width() - 1e-6
+        )
+        assert (
+            scene.x() + lane.width() >= body_viewport.width() - 1e-6
+        )
+        assert max(
+            ruler_content.x()
+            + float(tick.geometry.x)
+            * float(envelope.viewport.horizontal_scale)
+            for tick in envelope.snapshot.ticks
+        ) >= ruler_content.x() + ruler_content.width() - 1e-6
+        assert tuple(
+            Fraction(value) for value in envelope.viewport.logical_viewport_size
+        ) == tuple(Fraction(value) for value in layout.inner_size)
+        assert root.width() == pytest.approx(
+            float(envelope.viewport.logical_width)
+        )
+        assert root.height() == pytest.approx(
+            float(envelope.viewport.logical_height)
+        )
+        assert adapter._container is not None
+        assert adapter._container.size().toTuple() == layout.inner_size
+        assert quick_view.size().toTuple() == layout.inner_size
+        return envelope
+
+    try:
+        initial = assert_horizon((True, True))
+
+        adapter.resize(QSize(640, 360))
+        settle()
+        resized = assert_horizon((False, False))
+        assert resized.viewport.logical_width > initial.viewport.logical_width
+
+        assert adapter._propose_horizontal_scale(
+            Fraction(4),
+            requires_focus=False,
+        )
+        settle()
+        zoomed = assert_horizon((True, False))
+
+        horizontal = adapter._horizontal_scrollbar
+        horizontal.setValue(horizontal.maximum())
+        settle()
+        scrolled = assert_horizon((True, False))
+        assert scrolled.viewport.offset_x >= zoomed.viewport.offset_x
+
+        assert adapter.fit_sequence()
+        settle()
+        assert_horizon((False, False))
+
+        assert adapter.fit_selection()
+        settle()
+        assert_horizon((False, False))
     finally:
         adapter.close()
         _process_events(qt_application)
@@ -1921,7 +2268,7 @@ def test_qquickview_adapter_owns_stable_two_axis_scrollbars(
     owner, envelope = _rendered_envelope()
     adapter = _TimelineQuickAdapter(owner)
     try:
-        adapter.resize(QSize(200, 100))
+        adapter.resize(QSize(256, 100))
         adapter.show()
         _process_events(qt_application)
         assert adapter._set_render_envelope(envelope)
@@ -1989,7 +2336,7 @@ def test_qquickview_adapter_restores_rejected_scrollbar_value_immediately(
     owner, envelope = _rendered_envelope()
     adapter = _TimelineQuickAdapter(owner)
     try:
-        adapter.resize(QSize(200, 100))
+        adapter.resize(QSize(256, 100))
         adapter.show()
         _process_events(qt_application)
         assert adapter._set_render_envelope(envelope)
@@ -2421,7 +2768,7 @@ def test_qquickview_leaf_keeps_ruler_fixed_while_body_scrolls(
     owner, envelope = _rendered_envelope()
     adapter = _TimelineQuickAdapter(owner)
     try:
-        adapter.resize(QSize(200, 100))
+        adapter.resize(QSize(256, 100))
         adapter.show()
         _process_events(qt_application)
         assert adapter._set_render_envelope(envelope)
@@ -2468,7 +2815,18 @@ def test_qquickview_leaf_keeps_ruler_fixed_while_body_scrolls(
         vertical.setValue(vertical.maximum())
         _process_events(qt_application)
         assert root.property("renderedRulerY") == 0.0
-        assert root.property("renderedRulerScrollX") == -246.0
+        accepted = adapter._accepted_envelope
+        assert accepted is not None
+        expected_content_origin = (
+            TIMELINE_GUTTER_WIDTH + accepted.viewport.framing_inset_x
+        )
+        expected_ruler_x = (
+            expected_content_origin
+            - accepted.viewport.offset_x * accepted.viewport.horizontal_scale
+        )
+        assert root.property("renderedRulerScrollX") == pytest.approx(
+            float(expected_ruler_x)
+        )
         assert root.property("renderedBodyY") == 32.0
         assert root.property("renderedBodyScrollY") == -10.0
     finally:
@@ -2507,9 +2865,10 @@ def test_qquickview_leaf_keeps_playhead_geometry_logical_across_zoom_and_fit(
         assert adapter._set_render_envelope(envelope)
 
         framing_inset = Fraction(32)
-        target_window_x = Fraction(56)
+        target_window_x = Fraction(TIMELINE_GUTTER_WIDTH + 56)
         playhead_x = envelope.snapshot.playhead.line_geometry.x
-        offset_x = playhead_x - (target_window_x - framing_inset) / scale
+        content_origin = Fraction(TIMELINE_GUTTER_WIDTH) + framing_inset
+        offset_x = playhead_x - (target_window_x - content_origin) / scale
         assert offset_x > 0
         payload = _TimelineViewportPayload(
             horizontal_scale=scale,
@@ -2540,14 +2899,16 @@ def test_qquickview_leaf_keeps_playhead_geometry_logical_across_zoom_and_fit(
         handle = root.findChild(QObject, "timelinePlayheadHandle")
         scene = root.findChild(QObject, "timelineLayer")
         ruler_content = root.findChild(QObject, "timelineRulerContent")
+        ruler_layer = root.findChild(QObject, "timelineRulerLayer")
         assert line is not None
         assert handle is not None
         assert scene is not None
         assert ruler_content is not None
+        assert ruler_layer is not None
 
         mapped_x = float(playhead_x * scale)
         parent_x = float(
-            framing_inset
+            content_origin
             - accepted.viewport.offset_x * accepted.viewport.horizontal_scale
         )
         expected_window_x = float(target_window_x)
@@ -2563,14 +2924,96 @@ def test_qquickview_leaf_keeps_playhead_geometry_logical_across_zoom_and_fit(
         )
         assert handle.width() == pytest.approx(12.0)
         assert handle.height() == pytest.approx(12.0)
-        assert handle.x() + handle.width() / 2 == pytest.approx(mapped_x)
+        assert handle.parent() is ruler_layer
+        assert handle.x() + handle.width() / 2 == pytest.approx(
+            expected_window_x
+        )
+        assert handle.x() >= 0
+        assert handle.x() + handle.width() <= ruler_layer.width()
         assert scene.x() == pytest.approx(parent_x)
         assert ruler_content.x() == pytest.approx(parent_x)
         assert scene.x() + line.x() == pytest.approx(expected_window_x)
-        assert (
-            ruler_content.x() + handle.x() + handle.width() / 2
-            == pytest.approx(expected_window_x)
+    finally:
+        adapter.close()
+        _process_events(qt_application)
+
+
+@pytest.mark.parametrize(
+    "playhead_frame",
+    (
+        pytest.param(0, id="timeline-start"),
+        pytest.param(50, id="viewport-middle"),
+        pytest.param(112, id="viewport-right-edge"),
+    ),
+)
+def test_qquickview_playhead_handle_stays_complete_at_viewport_edges(
+    qt_application: object,
+    playhead_frame: int,
+) -> None:
+    from PySide6.QtCore import QObject, QSize
+    from movix.core import FrameRate, Time, TimeRange
+    from movix.ui.qt._timeline_quick_adapter import _TimelineQuickAdapter
+    from movix.ui.viewmodel._timeline_render_projection import (
+        _TimelineViewportPayload,
+    )
+
+    edit_rate = FrameRate(25, 1)
+    playhead = Time.frames(playhead_frame, edit_rate)
+    owner, envelope = _rendered_envelope(playhead=playhead)
+    adapter = _TimelineQuickAdapter(owner)
+    try:
+        adapter.resize(QSize(640, 360))
+        adapter.show()
+        _process_events(qt_application)
+        assert adapter._set_render_envelope(envelope)
+
+        payload = _TimelineViewportPayload(
+            horizontal_scale=Fraction(1),
+            offset=(Fraction(0), Fraction(0)),
+            logical_viewport_size=(Fraction(640), Fraction(360)),
+            normalized_dpr=Fraction(1),
+            visible_time_range=TimeRange(Time.zero(), Time.seconds(6)),
+            framing_inset_x=Fraction(32),
         )
+        accepted = owner.publish_viewport(
+            payload,
+            tab_id=envelope.tab_id,
+            session_id=envelope.session_id,
+            runtime_id=envelope.runtime_id,
+            runtime_generation=envelope.runtime_generation,
+            current_tab_id=envelope.tab_id,
+            base_viewport_revision=envelope.viewport_revision,
+            expected_renderer_epoch=owner.renderer_epoch,
+            expected_render_generation=owner.render_generation,
+        )
+        assert accepted is not None
+        assert adapter._set_render_envelope(accepted)
+        _process_events(qt_application)
+
+        root = adapter._quick_view.rootObject()
+        assert root is not None
+        ruler_layer = root.findChild(QObject, "timelineRulerLayer")
+        handle = root.findChild(QObject, "timelinePlayheadHandle")
+        line = root.findChild(QObject, "timelinePlayheadLine")
+        scene = root.findChild(QObject, "timelineLayer")
+        assert ruler_layer is not None
+        assert handle is not None
+        assert line is not None
+        assert scene is not None
+
+        expected_x = float(
+            TIMELINE_GUTTER_WIDTH
+            + 32
+            + Fraction(playhead_frame * 4)
+        )
+        assert handle.parent() is ruler_layer
+        assert handle.width() == pytest.approx(12.0)
+        assert handle.height() == pytest.approx(12.0)
+        assert handle.x() >= 0
+        assert handle.x() + handle.width() <= ruler_layer.width()
+        assert handle.x() + handle.width() / 2 == pytest.approx(expected_x)
+        assert scene.x() + line.x() == pytest.approx(expected_x)
+        assert line.parent() is scene
     finally:
         adapter.close()
         _process_events(qt_application)
@@ -2599,8 +3042,10 @@ def test_qquickview_adapter_maps_continuous_zoom_and_three_level_anchors(
 
     proposals = []
     adapter.viewport_proposal.connect(proposals.append)
-    assert adapter._resolve_anchor_x(Fraction(17)) == Fraction(17)
-    adapter._last_pointer_window_x = Fraction(80)
+    assert adapter._resolve_anchor_x(
+        Fraction(TIMELINE_GUTTER_WIDTH + 17)
+    ) == Fraction(TIMELINE_GUTTER_WIDTH + 17)
+    adapter._last_pointer_window_x = Fraction(TIMELINE_GUTTER_WIDTH + 80)
     assert adapter._propose_horizontal_scale(Fraction(2))
     assert proposals[-1].payload.horizontal_scale == 2
     assert proposals[-1].payload.offset_x == 24
@@ -2649,7 +3094,9 @@ def test_qquickview_adapter_maps_continuous_zoom_and_three_level_anchors(
 
             return QPoint(0, 0)
 
-    assert adapter._handle_wheel(_Wheel(), QPointF(100, 40))
+    assert adapter._handle_wheel(
+        _Wheel(), QPointF(TIMELINE_GUTTER_WIDTH + 100, 40)
+    )
     assert proposals[-1].payload.horizontal_scale == Fraction(6, 5)
     adapter.close()
 
@@ -2686,7 +3133,8 @@ def test_qquickview_adapter_fit_selection_sequence_and_manual_bounds(
     assert selection_fit.payload.logical_viewport_size == (640, 360)
     assert selection_fit.payload.framing_inset_x == 32
     selection_span = selection_bounds[1] - selection_bounds[0]
-    assert selection_fit.payload.horizontal_scale == Fraction(576) / selection_span
+    body_width = _timeline_body_width(640)
+    assert selection_fit.payload.horizontal_scale == body_width / selection_span
     assert selection_fit.payload.offset_x == selection_bounds[0]
     assert selection_fit.payload.visible_time_range.start.to_fraction() == (
         selection_bounds[0] / 100
@@ -2695,16 +3143,18 @@ def test_qquickview_adapter_fit_selection_sequence_and_manual_bounds(
         selection_bounds[1] / 100
     )
     assert (
-        selection_fit.payload.framing_inset_x
+        TIMELINE_GUTTER_WIDTH
+        + selection_fit.payload.framing_inset_x
         + (selection_bounds[0] - selection_fit.payload.offset_x)
         * selection_fit.payload.horizontal_scale
-        == 32
+        == TIMELINE_GUTTER_WIDTH + 32
     )
     assert (
-        selection_fit.payload.framing_inset_x
+        TIMELINE_GUTTER_WIDTH
+        + selection_fit.payload.framing_inset_x
         + (selection_bounds[1] - selection_fit.payload.offset_x)
         * selection_fit.payload.horizontal_scale
-        == 608
+        == TIMELINE_GUTTER_WIDTH + 32 + body_width
     )
 
     proposals.clear()
@@ -2714,11 +3164,12 @@ def test_qquickview_adapter_fit_selection_sequence_and_manual_bounds(
     assert sequence_fit.payload.framing_inset_x == 32
     assert sequence_fit.payload.visible_time_range.start == Time.zero()
     navigation_end = adapter._current_navigation_end_scene_x()
-    assert sequence_fit.payload.horizontal_scale == Fraction(576) / navigation_end
+    assert sequence_fit.payload.horizontal_scale == body_width / navigation_end
     assert (
-        sequence_fit.payload.framing_inset_x
+        TIMELINE_GUTTER_WIDTH
+        + sequence_fit.payload.framing_inset_x
         + navigation_end * sequence_fit.payload.horizontal_scale
-        == 608
+        == TIMELINE_GUTTER_WIDTH + 32 + body_width
     )
 
     assert adapter._resolve_manual_scale(Fraction(1, 4)) == (
@@ -2749,7 +3200,8 @@ def test_qquickview_adapter_fit_exact_extremes_and_unavailable_zero_state(
     short_end = Fraction(1, 10**100)
     short_fit = adapter._fit_payload(start=Fraction(0), end=short_end)
     assert short_fit is not None
-    assert short_fit.horizontal_scale == Fraction(576, 1) / short_end
+    body_width = _timeline_body_width(640)
+    assert short_fit.horizontal_scale == body_width / short_end
     assert short_fit.visible_time_range.start.to_fraction() == 0
     assert short_fit.visible_time_range.end.to_fraction() == (
         short_end / pixels_per_second
@@ -2759,7 +3211,7 @@ def test_qquickview_adapter_fit_exact_extremes_and_unavailable_zero_state(
     adapter._navigation_tail_high_water = long_end / pixels_per_second
     long_fit = adapter._fit_payload(start=Fraction(0), end=long_end)
     assert long_fit is not None
-    assert long_fit.horizontal_scale == Fraction(576, 1) / long_end
+    assert long_fit.horizontal_scale == body_width / long_end
     assert long_fit.visible_time_range.start.to_fraction() == 0
     assert long_fit.visible_time_range.end.to_fraction() == (
         long_end / pixels_per_second
@@ -2809,12 +3261,13 @@ def test_qquickview_adapter_rejects_nonzero_unexpressible_fit_before_proposal(
 
     start = Fraction(10**200, 1)
     requested_scale = Fraction(10**200, 1)
-    end = start + Fraction(576, 10**200)
+    fit_width = _timeline_body_width(640)
+    end = start + fit_width / 10**200
     assert all(
         math.isfinite(float(value))
         for value in (start, end, requested_scale)
     )
-    assert Fraction(576, 1) / (end - start) == requested_scale
+    assert fit_width / (end - start) == requested_scale
 
     proposals = []
     adapter.viewport_proposal.connect(proposals.append)
@@ -2992,11 +3445,13 @@ def test_qquickview_adapter_fit_sequence_covers_playhead_after_eos(
     assert payload.framing_inset_x == 32
     assert payload.visible_time_range.start == Time.zero()
     assert payload.visible_time_range.end == playhead
-    assert payload.horizontal_scale == Fraction(576) / navigation_end
+    body_width = _timeline_body_width(640)
+    assert payload.horizontal_scale == body_width / navigation_end
     assert (
-        payload.framing_inset_x
+        TIMELINE_GUTTER_WIDTH
+        + payload.framing_inset_x
         + navigation_end * payload.horizontal_scale
-        == 608
+        == TIMELINE_GUTTER_WIDTH + 32 + body_width
     )
     adapter.close()
 
@@ -3030,16 +3485,19 @@ def test_qquickview_adapter_fit_nonzero_selection_maps_to_framed_edges(
     span = bounds[1] - bounds[0]
     assert payload.offset_x == bounds[0]
     assert payload.framing_inset_x == 32
-    assert payload.horizontal_scale == Fraction(576) / span
+    body_width = _timeline_body_width(640)
+    assert payload.horizontal_scale == body_width / span
     assert (
-        payload.framing_inset_x
+        TIMELINE_GUTTER_WIDTH
+        + payload.framing_inset_x
         + (bounds[0] - payload.offset_x) * payload.horizontal_scale
-        == 32
+        == TIMELINE_GUTTER_WIDTH + 32
     )
     assert (
-        payload.framing_inset_x
+        TIMELINE_GUTTER_WIDTH
+        + payload.framing_inset_x
         + (bounds[1] - payload.offset_x) * payload.horizontal_scale
-        == 608
+        == TIMELINE_GUTTER_WIDTH + 32 + body_width
     )
     adapter.close()
 
@@ -3084,7 +3542,7 @@ def test_qquickview_adapter_framing_inset_preserves_hit_anchor_and_resize_mappin
     commands = []
     adapter.command_requested.connect(lambda *args: commands.append(args))
     left, top, width, height = adapter._card_window_geometry(card, accepted)
-    assert left == 32
+    assert left == TIMELINE_GUTTER_WIDTH + 32
     center_y = float(top + height / 2)
     left_hit = adapter._hit_test_at(QPointF(float(left + 1), center_y), accepted)
     assert left_hit is not None and left_hit.edge is _PointerMode.TRIM_START
@@ -3099,10 +3557,13 @@ def test_qquickview_adapter_framing_inset_preserves_hit_anchor_and_resize_mappin
     assert anchored is not None
     assert anchored.framing_inset_x == 32
     scene_at_anchor = accepted.viewport.offset_x + (
-        anchor - accepted.viewport.framing_inset_x
+        anchor
+        - TIMELINE_GUTTER_WIDTH
+        - accepted.viewport.framing_inset_x
     ) / accepted.viewport.horizontal_scale
     assert (
-        anchored.framing_inset_x
+        TIMELINE_GUTTER_WIDTH
+        + anchored.framing_inset_x
         + (scene_at_anchor - anchored.offset_x) * anchored.horizontal_scale
         == anchor
     )
@@ -3177,7 +3638,7 @@ def test_qquickview_adapter_scroll_tail_feedback_and_session_reset(
     assert adapter._propose_scroll(Fraction(640), Fraction(0))
     first_tail = adapter.navigation_tail_high_water
     assert first_tail is not None
-    viewport_time_width = Fraction(640, 100)
+    viewport_time_width = _timeline_body_width(640) / 100
     assert adapter.last_viewport_feedback == "Timeline navigation tail extended"
     assert len(proposals) == 1
 
@@ -3228,7 +3689,7 @@ def test_qquickview_adapter_scroll_tail_feedback_and_session_reset(
     second_tail = adapter.navigation_tail_high_water
     assert second_tail == expected_second_tail
     assert second_proposal.payload.offset_x == (
-        second_tail * 100 - 576
+        second_tail * 100 - _timeline_body_width(640)
     )
     assert commands == []
 

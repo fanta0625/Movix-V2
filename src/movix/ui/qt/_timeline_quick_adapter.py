@@ -22,7 +22,7 @@ try:
     )
     from PySide6.QtGui import QCloseEvent
     from PySide6.QtQml import QQmlComponent
-    from PySide6.QtQuick import QQuickItem, QQuickView
+    from PySide6.QtQuick import QQuickView
     from PySide6.QtWidgets import (
         QApplication,
         QAbstractSlider,
@@ -54,6 +54,7 @@ from movix.ui.viewmodel._timeline_render_projection import (
     _TimelineRenderTick,
     _TimelineRenderTrack,
     _TimelineRenderProjectionOwner,
+    TIMELINE_GUTTER_WIDTH,
     _TimelineResourceVisual,
     _TimelineSelectionVisual,
     _selection_visual,
@@ -140,6 +141,10 @@ _HIT_TIE_EPSILON: Final[Fraction] = Fraction(1, 10_000_000)
 _MIN_HORIZONTAL_SCALE: Final[Fraction] = Fraction(1, 2)
 _MAX_HORIZONTAL_SCALE: Final[Fraction] = Fraction(16, 1)
 _FIT_PADDING: Final[Fraction] = Fraction(32, 1)
+_TIMELINE_GUTTER_WIDTH: Final[Fraction] = Fraction(
+    TIMELINE_GUTTER_WIDTH,
+    1,
+)
 _NAVIGATION_TAIL_MINIMUM: Final[Fraction] = Fraction(10, 1)
 _WHEEL_SCROLL_STEP: Final[Fraction] = Fraction(40, 1)
 _SCROLLBAR_MAXIMUM: Final[int] = 1_000_000
@@ -247,6 +252,7 @@ class _TimelineQuickAdapter(QWidget):
     drag_active_changed = Signal(bool)
     viewport_proposal = Signal(object)
     viewport_feedback = Signal(str)
+    snap_enabled_changed = Signal(bool)
     _renderer_observation_bridge = Signal(int, str, str, str, str)
     _renderer_teardown_bridge = Signal(int)
 
@@ -267,7 +273,6 @@ class _TimelineQuickAdapter(QWidget):
         self._accepted_render_envelope: _TimelineRenderEnvelope | None = None
 
         self._quick_view: QQuickView | None = None
-        self._snap_toggle_item: QQuickItem | None = None
         self._qml_component: QQmlComponent | None = None
         self._container: QWidget | None = None
         self._horizontal_scrollbar = QScrollBar(
@@ -300,7 +305,6 @@ class _TimelineQuickAdapter(QWidget):
         self._selected_clip_id: str | None = None
         self._selected_clip_ids: tuple[str, ...] = ()
         self._left_press_handled = False
-        self._snap_toggle_pointer_active = False
         self._shared_seam_entry: _SharedSeamEntry | None = None
         self._last_hit_window_x: Fraction | None = None
         self._hover_hit: _PointerHit | None = None
@@ -388,6 +392,7 @@ class _TimelineQuickAdapter(QWidget):
             return
         self._snap_enabled = enabled
         self._snap_feedback = None
+        self.snap_enabled_changed.emit(enabled)
         self._publish_snap_visual()
 
     @property
@@ -858,7 +863,8 @@ class _TimelineQuickAdapter(QWidget):
         visual = envelope.viewport_visual
         scale = visual.scale_x
         return (
-            visual.framing_inset_x
+            _TIMELINE_GUTTER_WIDTH
+            + visual.framing_inset_x
             + card.geometry.x * scale
             - visual.pixel_scroll_x,
             card.geometry.y - visual.pixel_scroll_y,
@@ -1186,30 +1192,6 @@ class _TimelineQuickAdapter(QWidget):
         self._snap_feedback = target
         self._publish_snap_visual()
 
-    def _snap_toggle_contains(self, window_pos: QPointF) -> bool:
-        toggle = self._snap_toggle_item
-        quick_view = self._quick_view
-        if toggle is None or quick_view is None:
-            return False
-        try:
-            if not toggle.isVisible() or not toggle.isEnabled():
-                return False
-            root = quick_view.rootObject()
-            if root is None:
-                return False
-            local_position = toggle.mapFromItem(
-                root,
-                _as_qpointf(window_pos),
-            )
-            return bool(toggle.contains(local_position))
-        except (RuntimeError, TypeError):
-            return False
-
-    @_Slot()
-    def _toggle_snap_from_leaf(self) -> None:
-        if not self._closed:
-            self.set_snap_enabled(not self._snap_enabled)
-
     def _publish_snap_visual(self) -> None:
         quick_view = self._quick_view
         if quick_view is None:
@@ -1353,7 +1335,6 @@ class _TimelineQuickAdapter(QWidget):
         self._active_move_bounds = None
         self._active_trim_bounds = None
         self._left_press_handled = False
-        self._snap_toggle_pointer_active = False
         self._hover_hit = None
         self._last_pointer_window_x = None
         self._last_viewport_feedback = None
@@ -1378,7 +1359,6 @@ class _TimelineQuickAdapter(QWidget):
         self._active_move_bounds = None
         self._active_trim_bounds = None
         self._left_press_handled = False
-        self._snap_toggle_pointer_active = False
         self._hover_hit = None
         self._clear_shared_seam_state()
         self._set_pointer_visual()
@@ -1629,8 +1609,11 @@ class _TimelineQuickAdapter(QWidget):
             )
             horizontal_overflow = (
                 inner_width <= 0
-                or inner_width - 2 * inset <= 0
-                or navigation_end * scale + 2 * inset > inner_width
+                or inner_width - _TIMELINE_GUTTER_WIDTH - 2 * inset <= 0
+                or navigation_end * scale
+                + _TIMELINE_GUTTER_WIDTH
+                + 2 * inset
+                > inner_width
             )
             vertical_overflow = (
                 inner_height <= 0
@@ -1649,7 +1632,10 @@ class _TimelineQuickAdapter(QWidget):
             0,
             outer_height - (horizontal_extent if horizontal_visible else 0),
         )
-        visible_width = max(Fraction(0), Fraction(inner_width) - 2 * inset)
+        visible_width = max(
+            Fraction(0),
+            Fraction(inner_width) - _TIMELINE_GUTTER_WIDTH - 2 * inset,
+        )
         visible_scene_width = visible_width / scale
         horizontal_max_offset = max(
             Fraction(0),
@@ -1819,6 +1805,7 @@ class _TimelineQuickAdapter(QWidget):
         visible_width = max(
             Fraction(0),
             Fraction(layout.inner_width)
+            - _TIMELINE_GUTTER_WIDTH
             - 2 * inset,
         )
         return visible_width / envelope.viewport.horizontal_scale
@@ -2144,7 +2131,10 @@ class _TimelineQuickAdapter(QWidget):
             if framing_inset_x is None
             else Fraction(framing_inset_x)
         )
-        if inset < 0 or inset * 2 >= viewport_width:
+        if (
+            inset < 0
+            or inset * 2 + _TIMELINE_GUTTER_WIDTH >= viewport_width
+        ):
             return None
         offset = self._clamp_viewport_offset(
             scale,
@@ -2160,12 +2150,21 @@ class _TimelineQuickAdapter(QWidget):
         )
         visible_start_x = min(max(offset[0], Fraction(0)), navigation_end)
         visible_end_x = min(
-            offset[0] + (viewport_width - 2 * inset) / scale,
+            offset[0]
+            + (
+                viewport_width
+                - _TIMELINE_GUTTER_WIDTH
+                - 2 * inset
+            )
+            / scale,
             navigation_end,
         )
         if visible_end_x <= visible_start_x:
             visible_start_x = Fraction(0)
-            visible_end_x = min(navigation_end, viewport_width / scale)
+            visible_end_x = min(
+                navigation_end,
+                (viewport_width - _TIMELINE_GUTTER_WIDTH) / scale,
+            )
         pixels_per_second = Fraction(projection._pixels_per_second)
         visible_time_range = TimeRange.from_start_end(
             Time.seconds(visible_start_x / pixels_per_second),
@@ -2202,7 +2201,13 @@ class _TimelineQuickAdapter(QWidget):
         )
         max_x = max(
             Fraction(0),
-            navigation_end - (width - 2 * framing_inset_x) / scale,
+            navigation_end
+            - (
+                width
+                - _TIMELINE_GUTTER_WIDTH
+                - 2 * framing_inset_x
+            )
+            / scale,
         )
         max_y = max(
             Fraction(0),
@@ -2282,7 +2287,10 @@ class _TimelineQuickAdapter(QWidget):
             playhead_window_x = (
                 playhead_x - envelope.viewport.offset_x
             ) * envelope.viewport.horizontal_scale + inset
-            if 0 <= playhead_window_x <= viewport_width:
+            playhead_window_x += _TIMELINE_GUTTER_WIDTH
+            body_left = _TIMELINE_GUTTER_WIDTH + inset
+            body_right = viewport_width - inset
+            if body_left <= playhead_window_x <= body_right:
                 return playhead_window_x
         return viewport_width / 2
 
@@ -2340,15 +2348,18 @@ class _TimelineQuickAdapter(QWidget):
             framing_inset_x=inset,
         )
         viewport_width = Fraction(current_layout.inner_width)
-        visible_width = viewport_width - 2 * inset
+        visible_width = (
+            viewport_width - _TIMELINE_GUTTER_WIDTH - 2 * inset
+        )
         visible_start = envelope.viewport.offset_x
         visible_end = visible_start + visible_width / current_scale
+        content_origin = _TIMELINE_GUTTER_WIDTH + inset
         scene_x = envelope.viewport.offset_x + (
-            resolved_anchor - inset
+            resolved_anchor - content_origin
         ) / current_scale
         scene_x = min(max(scene_x, visible_start), visible_end)
         next_offset = (
-            scene_x - (resolved_anchor - inset) / scale,
+            scene_x - (resolved_anchor - content_origin) / scale,
             envelope.viewport.offset_y,
         )
         return self._viewport_payload_from_qt(
@@ -2461,7 +2472,11 @@ class _TimelineQuickAdapter(QWidget):
         requested_scale: Fraction | None = None
         for _ in range(8):
             width, height = layout.inner_size
-            usable_width = Fraction(width) - 2 * _FIT_PADDING
+            usable_width = (
+                Fraction(width)
+                - _TIMELINE_GUTTER_WIDTH
+                - 2 * _FIT_PADDING
+            )
             if width <= 0 or height <= 0 or usable_width <= 0:
                 self._set_viewport_feedback("Timeline fit unavailable")
                 return None
@@ -2506,6 +2521,7 @@ class _TimelineQuickAdapter(QWidget):
             width,
             height,
             framing_inset_x=_FIT_PADDING,
+            timeline_gutter_width=_TIMELINE_GUTTER_WIDTH,
             normalized_dpr=normalized_dpr,
             pixels_per_second=Fraction(projection._pixels_per_second),
             navigation_end_scene_x=navigation_end,
@@ -2702,9 +2718,9 @@ class _TimelineQuickAdapter(QWidget):
             self._set_viewport_feedback("Timeline start boundary")
             requested_offset_x = Fraction(0)
         viewport_scene_width = (
-            Fraction(width) - 2 * self._viewport_framing_inset(
-                envelope
-            )
+            Fraction(width)
+            - _TIMELINE_GUTTER_WIDTH
+            - 2 * self._viewport_framing_inset(envelope)
         ) / current.horizontal_scale
         navigation_end = layout.navigation_end_scene_x
         requested_right = requested_offset_x + viewport_scene_width
@@ -2726,6 +2742,7 @@ class _TimelineQuickAdapter(QWidget):
                 navigation_end
                 - (
                     Fraction(width)
+                    - _TIMELINE_GUTTER_WIDTH
                     - 2 * self._viewport_framing_inset(envelope)
                 )
                 / current.horizontal_scale,
@@ -2937,19 +2954,10 @@ class _TimelineQuickAdapter(QWidget):
             if event_type is QEvent.Type.MouseButtonPress:
                 if event.button() != Qt.MouseButton.LeftButton:
                     return super().eventFilter(watched, event)
-                if self._snap_toggle_contains(position):
-                    # Let the existing QML MouseArea own this control gesture.
-                    self._snap_toggle_pointer_active = True
-                    return super().eventFilter(watched, event)
                 handled = self.handle_mouse_press(position, event.modifiers())
             elif event_type is QEvent.Type.MouseMove:
-                if self._snap_toggle_pointer_active:
-                    return super().eventFilter(watched, event)
                 handled = self.handle_mouse_move(position)
             else:
-                if self._snap_toggle_pointer_active:
-                    self._snap_toggle_pointer_active = False
-                    return super().eventFilter(watched, event)
                 was_handled = (
                     self._left_press_handled or self._pointer_state is not None
                 )
@@ -2979,7 +2987,6 @@ class _TimelineQuickAdapter(QWidget):
             QEvent.Type.FocusOut,
             QEvent.Type.WindowDeactivate,
         }:
-            self._snap_toggle_pointer_active = False
             if self._pointer_state is not None or self._left_press_handled:
                 self._cancel_pointer_interaction()
         elif event_type is QEvent.Type.Leave:
@@ -3094,7 +3101,12 @@ class _TimelineQuickAdapter(QWidget):
             self._pointer_state is not None
             and previous is not None
             and (
-                previous.snapshot is not envelope.snapshot
+                previous.snapshot.clips != envelope.snapshot.clips
+                or previous.snapshot.cards != envelope.snapshot.cards
+                or previous.snapshot.resource_visuals
+                != envelope.snapshot.resource_visuals
+                or _track_pointer_scope(previous.snapshot.tracks)
+                != _track_pointer_scope(envelope.snapshot.tracks)
                 or previous.selection_visual != envelope.selection_visual
                 or previous.tab_id != envelope.tab_id
                 or previous.session_id != envelope.session_id
@@ -3105,7 +3117,6 @@ class _TimelineQuickAdapter(QWidget):
                 or previous.project_revision != envelope.project_revision
                 or previous.runtime_revision != envelope.runtime_revision
                 or previous.renderer_epoch != envelope.renderer_epoch
-                or previous.viewport_revision != envelope.viewport_revision
             )
         ):
             self._cancel_pointer_interaction(publish_overlay=False)
@@ -3298,21 +3309,6 @@ class _TimelineQuickAdapter(QWidget):
         quick_root = quick_view.rootObject()
         if quick_root is not None:
             self._set_qml_theme_tokens(quick_root)
-            snap_toggle = quick_root.findChild(
-                QQuickItem,
-                "timelineSnapToggle",
-            )
-            toggle_requested = getattr(quick_root, "snapToggleRequested", None)
-            if snap_toggle is None or toggle_requested is None:
-                self._mark_renderer_failure(
-                    "qml_load",
-                    generation=generation,
-                    unavailable=True,
-                )
-                self._teardown_renderer()
-                return False
-            self._snap_toggle_item = snap_toggle
-            toggle_requested.connect(self._toggle_snap_from_leaf)
             self._set_qml_snap_visual(quick_root)
         self._apply_current_owner_envelope()
         return self._renderer_state in {"ready", "degraded"}
@@ -3992,7 +3988,6 @@ class _TimelineQuickAdapter(QWidget):
         quick_view = self._quick_view
         self._container = None
         self._quick_view = None
-        self._snap_toggle_item = None
         if container is not None:
             try:
                 container.removeEventFilter(self)
@@ -4130,6 +4125,7 @@ def _empty_qml_projection() -> dict[str, object]:
     return {
         "contentWidth": 0.0,
         "contentHeight": 0.0,
+        "gutterWidth": float(TIMELINE_GUTTER_WIDTH),
         "ruler": empty_layer.copy(),
         "tracks": [],
         "ticks": [],
@@ -4169,6 +4165,23 @@ def _fraction_from_float(value: float) -> Fraction:
     return Fraction(str(value)).limit_denominator(1_000_000)
 
 
+def _track_pointer_scope(
+    tracks: tuple[_TimelineRenderTrack, ...],
+) -> tuple[tuple[object, ...], ...]:
+    return tuple(
+        (
+            track.visual_key,
+            track.label,
+            track.track_kind,
+            track.track_index,
+            track.geometry.x,
+            track.geometry.y,
+            track.geometry.height,
+        )
+        for track in tracks
+    )
+
+
 def _pointer_visual_payload(
     card: _TimelineRenderCard,
     *,
@@ -4203,6 +4216,7 @@ def _fit_payload_is_expressible(
     height: int,
     *,
     framing_inset_x: Fraction = _FIT_PADDING,
+    timeline_gutter_width: Fraction = _TIMELINE_GUTTER_WIDTH,
     normalized_dpr: Fraction = Fraction(1, 1),
     pixels_per_second: Fraction = Fraction(1, 1),
     navigation_end_scene_x: Fraction | None = None,
@@ -4219,26 +4233,32 @@ def _fit_payload_is_expressible(
         width = Fraction(width)
         height = Fraction(height)
         framing_inset_x = Fraction(framing_inset_x)
+        timeline_gutter_width = Fraction(timeline_gutter_width)
         normalized_dpr = Fraction(normalized_dpr)
         pixels_per_second = Fraction(pixels_per_second)
         if navigation_end_scene_x is not None:
             navigation_end_scene_x = Fraction(navigation_end_scene_x)
         if scale <= 0 or width <= 0 or height <= 0:
             return False
-        if framing_inset_x < 0 or framing_inset_x * 2 >= width:
+        if (
+            framing_inset_x < 0
+            or timeline_gutter_width < 0
+            or timeline_gutter_width + framing_inset_x * 2 >= width
+        ):
             return False
         if pixels_per_second <= 0:
             return False
 
-        visible_width = width - 2 * framing_inset_x
+        visible_width = (
+            width - timeline_gutter_width - 2 * framing_inset_x
+        )
         visible_scene_width = visible_width / scale
+        content_origin = timeline_gutter_width + framing_inset_x
         pixel_scroll_x = start * scale
         end_pixel = end * scale
         start_pixel = start * scale
-        start_screen_x = (
-            framing_inset_x + start_pixel - pixel_scroll_x
-        )
-        end_screen_x = framing_inset_x + end_pixel - pixel_scroll_x
+        start_screen_x = content_origin + start_pixel - pixel_scroll_x
+        end_screen_x = content_origin + end_pixel - pixel_scroll_x
         values: list[Fraction] = [
             scale,
             start,
@@ -4248,6 +4268,7 @@ def _fit_payload_is_expressible(
             width,
             height,
             framing_inset_x,
+            timeline_gutter_width,
             normalized_dpr,
             visible_width,
             visible_scene_width,
@@ -4304,7 +4325,7 @@ def _fit_payload_is_expressible(
                         geometry.height,
                         scaled_x,
                         scaled_width,
-                        framing_inset_x + scaled_x - pixel_scroll_x,
+                        content_origin + scaled_x - pixel_scroll_x,
                     )
                 )
         float_scale = float(scale)
@@ -4319,16 +4340,21 @@ def _fit_payload_is_expressible(
             float_end,
             float_offset_y,
             float_inset,
+            float(timeline_gutter_width),
             float_pixel_scroll_x,
-            float_inset - float_pixel_scroll_x,
+            float(timeline_gutter_width)
+            + float_inset
+            - float_pixel_scroll_x,
             -float_offset_y,
             float_start * float_scale,
             float_end * float_scale,
             (float_end - float_start) * float_scale,
-            float_inset
+            float(timeline_gutter_width)
+            + float_inset
             + float_start * float_scale
             - float_pixel_scroll_x,
-            float_inset
+            float(timeline_gutter_width)
+            + float_inset
             + float_end * float_scale
             - float_pixel_scroll_x,
         ]
@@ -4361,7 +4387,8 @@ def _fit_payload_is_expressible(
                         float(geometry.height),
                         float_scaled_x,
                         float_scaled_width,
-                        float_inset
+                        float(timeline_gutter_width)
+                        + float_inset
                         + float_scaled_x
                         - float_pixel_scroll_x,
                     )
@@ -4392,6 +4419,7 @@ def _qml_projection(envelope: _TimelineRenderEnvelope) -> dict[str, object]:
     return {
         "contentWidth": float(snapshot.content_width),
         "contentHeight": float(snapshot.content_height),
+        "gutterWidth": float(TIMELINE_GUTTER_WIDTH),
         "ruler": _qml_ruler(snapshot.ruler),
         "tracks": [_qml_track(track) for track in snapshot.tracks],
         "ticks": [_qml_tick(tick) for tick in snapshot.ticks],
@@ -4427,7 +4455,7 @@ def _qml_ruler(ruler: _TimelineRenderRuler) -> dict[str, object]:
 
 
 def _qml_track(track: _TimelineRenderTrack) -> dict[str, object]:
-    return _qml_layer(
+    payload = _qml_layer(
         geometry=track.geometry,
         label=track.label,
         visual_kind=track.visual_kind,
@@ -4435,10 +4463,17 @@ def _qml_track(track: _TimelineRenderTrack) -> dict[str, object]:
         visual_key=track.visual_key,
         z_order=track.z_order,
     )
+    payload.update(
+        {
+            "trackKind": track.track_kind,
+            "trackIndex": track.track_index,
+        }
+    )
+    return payload
 
 
 def _qml_tick(tick: _TimelineRenderTick) -> dict[str, object]:
-    return _qml_layer(
+    payload = _qml_layer(
         geometry=tick.geometry,
         label=tick.label,
         visual_kind=tick.visual_kind,
@@ -4446,6 +4481,8 @@ def _qml_tick(tick: _TimelineRenderTick) -> dict[str, object]:
         visual_key=tick.visual_key,
         z_order=tick.z_order,
     )
+    payload["isMajor"] = tick.is_major
+    return payload
 
 
 def _qml_layer(

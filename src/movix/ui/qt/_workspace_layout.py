@@ -43,6 +43,7 @@ except ModuleNotFoundError as error:
     raise
 
 from ._workspace_layout_preferences import (
+    _DEFAULT_MEDIA_RATIO,
     _WorkspaceLayoutPreferenceRecord,
     _workspace_layout_preferences_for_current_application,
 )
@@ -55,18 +56,25 @@ class _WorkspaceSizeClass(Enum):
 
 
 class _TimelineToolIcon(Enum):
+    UNDO = "undo"
+    REDO = "redo"
     ZOOM_OUT = "zoom_out"
     ZOOM_IN = "zoom_in"
     FIT_SEQUENCE = "fit_sequence"
     FIT_SELECTION = "fit_selection"
+    SNAP = "snap"
 
 
 _WORKSPACE_HANDLE_HOVER_PROPERTY = "movixWorkspaceHover"
+_WORKSPACE_HANDLE_PRESSED_PROPERTY = "movixWorkspacePressed"
+_WORKSPACE_HANDLE_DRAGGING_PROPERTY = "movixWorkspaceDragging"
 _ROOT_HANDLE_KIND = "root"
+_MEDIA_HANDLE_KIND = "media"
 _UPPER_HANDLE_KIND = "upper"
 _AI_HANDLE_KIND = "ai"
 _WORKSPACE_HANDLE_OBJECT_NAMES = {
     _ROOT_HANDLE_KIND: "movix-workspace-root-handle",
+    _MEDIA_HANDLE_KIND: "movix-workspace-media-handle",
     _UPPER_HANDLE_KIND: "movix-workspace-upper-handle",
     _AI_HANDLE_KIND: "movix-workspace-ai-handle",
 }
@@ -94,6 +102,7 @@ class _WorkspaceLayout(QObject):
 
     _UPPER_MINIMUM_HEIGHT = 220
     _TIMELINE_MINIMUM_HEIGHT = 300
+    _MEDIA_MINIMUM_WIDTH = 196
     _PROGRAM_MINIMUM_WIDTH = 480
     _DOCK_MINIMUM_WIDTH = 280
     _DEFAULT_DOCK_WIDTH = 300
@@ -112,10 +121,15 @@ class _WorkspaceLayout(QObject):
     _AI_CONTENT_START_OPACITY = 0.0
     _AI_CONTENT_BASE_OPACITY = 1.0
     _AI_MOTION_DURATION_MS = 180
-    _TIMELINE_TOOL_BUTTON_WIDTH = 28
+    _TIMELINE_TOOL_BUTTON_WIDTH = 24
     _TIMELINE_TOOL_BUTTON_HEIGHT = 24
     _TIMELINE_TOOL_ICON_SIZE = 18
     _TIMELINE_TOOL_ICON_RASTER_SCALE = 4
+    _MEDIA_INDEX = 0
+    _PROGRAM_INDEX = 1
+    _DOCK_INDEX = 2
+    _AI_INDEX = 3
+    _UPPER_PANE_COUNT = 4
 
     def __init__(
         self,
@@ -126,6 +140,8 @@ class _WorkspaceLayout(QObject):
         program_settings: QWidget,
         export: QWidget,
         export_action: QAction,
+        timeline_undo_action: QAction,
+        timeline_redo_action: QAction,
         timeline_zoom_out_action: QAction,
         timeline_zoom_in_action: QAction,
         timeline_fit_sequence_action: QAction,
@@ -168,6 +184,9 @@ class _WorkspaceLayout(QObject):
         )
         self._manual_ai_collapsed = (
             False if preference is None else preference.ai_manual_collapsed
+        )
+        self._media_ratio = (
+            None if preference is None else preference.media_ratio
         )
         self._persisted_ai_ratio = self._ai_ratio
         self._persisted_ai_last_visible_ratio = self._ai_last_visible_ratio
@@ -241,6 +260,39 @@ class _WorkspaceLayout(QObject):
         self.upper_splitter.setChildrenCollapsible(True)
         self.upper_splitter.setMinimumHeight(self._UPPER_MINIMUM_HEIGHT)
 
+        self.media_reserved_shell = QWidget(self.upper_splitter)
+        self.media_reserved_shell.setObjectName(
+            "movix-media-reserved-shell"
+        )
+        self.media_reserved_shell.setMinimumWidth(
+            self._MEDIA_MINIMUM_WIDTH
+        )
+        self.media_reserved_shell.setSizePolicy(
+            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Expanding,
+        )
+        self.media_title = self._make_panel_title(
+            self.tr("Media"),
+            "movix-media-reserved-title",
+            self.media_reserved_shell,
+        )
+        self.media_body = QWidget(self.media_reserved_shell)
+        self.media_body.setObjectName("movix-media-reserved-body")
+        self.media_body.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.media_body.setAttribute(
+            Qt.WidgetAttribute.WA_TransparentForMouseEvents,
+            True,
+        )
+        self.media_body.setSizePolicy(
+            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Expanding,
+        )
+        media_layout = QVBoxLayout(self.media_reserved_shell)
+        media_layout.setContentsMargins(0, 0, 0, 0)
+        media_layout.setSpacing(0)
+        media_layout.addWidget(self.media_title)
+        media_layout.addWidget(self.media_body, 1)
+
         self.secondary_dock = QWidget(self.upper_splitter)
         self.secondary_dock.setObjectName("movix-secondary-tool-dock")
         self.secondary_dock.setMinimumWidth(0)
@@ -249,7 +301,7 @@ class _WorkspaceLayout(QObject):
             QSizePolicy.Policy.Expanding,
         )
         self.dock_title = self._make_panel_title(
-            "Program Settings",
+            self.tr("Program Settings"),
             "movix-secondary-tool-title",
             self.secondary_dock,
         )
@@ -267,10 +319,14 @@ class _WorkspaceLayout(QObject):
         self.export_return_button.setArrowType(Qt.ArrowType.LeftArrow)
         self.export_return_button.setAutoRaise(True)
         self.export_return_button.setFixedSize(24, 24)
-        self.export_return_button.setToolTip("Back to Program Settings")
-        self.export_return_button.setStatusTip("Back to Program Settings")
+        self.export_return_button.setToolTip(
+            self.tr("Back to Program Settings")
+        )
+        self.export_return_button.setStatusTip(
+            self.tr("Back to Program Settings")
+        )
         self.export_return_button.setAccessibleName(
-            "Back to Program Settings"
+            self.tr("Back to Program Settings")
         )
         self.export_return_button.setVisible(False)
         self.panel_stack = QStackedWidget(self.secondary_dock)
@@ -308,7 +364,10 @@ class _WorkspaceLayout(QObject):
             QSizePolicy.Policy.Expanding,
             QSizePolicy.Policy.Expanding,
         )
-        self.ai_title = QLabel("Movix AI", self.ai_reserved_shell)
+        self.ai_title = QLabel(
+            self.tr("Movix AI"),
+            self.ai_reserved_shell,
+        )
         self.ai_title.setObjectName("movix-ai-reserved-title")
         self.ai_title.setAlignment(Qt.AlignmentFlag.AlignVCenter)
         self.ai_title.setFixedHeight(self._PANEL_TITLE_HEIGHT)
@@ -316,7 +375,7 @@ class _WorkspaceLayout(QObject):
             Qt.TextInteractionFlag.NoTextInteraction
         )
         self.ai_unavailable = QLabel(
-            "AI is unavailable in this build.",
+            self.tr("AI is unavailable in this build."),
             self.ai_reserved_shell,
         )
         self.ai_unavailable.setObjectName("movix-ai-reserved-unavailable")
@@ -330,7 +389,10 @@ class _WorkspaceLayout(QObject):
         rail_layout = QVBoxLayout(self.ai_rail_control)
         rail_layout.setContentsMargins(0, 0, 0, 0)
         rail_layout.setSpacing(0)
-        self.ai_rail_label = QLabel("AI", self.ai_rail_control)
+        self.ai_rail_label = QLabel(
+            self.tr("AI"),
+            self.ai_rail_control,
+        )
         self.ai_rail_label.setObjectName("movix-ai-reserved-rail-label")
         self.ai_rail_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.ai_rail_label.setFixedSize(24, 20)
@@ -342,7 +404,9 @@ class _WorkspaceLayout(QObject):
         self.ai_toggle.setArrowType(Qt.ArrowType.RightArrow)
         self.ai_toggle.setAutoRaise(True)
         self.ai_toggle.setFixedSize(24, 24)
-        self.ai_toggle.setToolTip("Collapse Movix AI reserved shell")
+        self.ai_toggle.setToolTip(
+            self.tr("Collapse Movix AI reserved shell")
+        )
         self.ai_toggle.clicked.connect(self._toggle_ai_shell)
         rail_layout.addWidget(self.ai_rail_label)
         rail_layout.addWidget(self.ai_toggle)
@@ -367,7 +431,7 @@ class _WorkspaceLayout(QObject):
         self.program_panel.setObjectName("movix-program-panel")
         self.program_panel.setMinimumWidth(self._PROGRAM_MINIMUM_WIDTH)
         self.program_title = self._make_panel_title(
-            "Program Monitor",
+            self.tr("Program Monitor"),
             "movix-program-monitor-title",
             self.program_panel,
         )
@@ -382,15 +446,15 @@ class _WorkspaceLayout(QObject):
         self.timeline_panel = QWidget(self.root_splitter)
         self.timeline_panel.setObjectName("movix-timeline-panel")
         self.timeline_title = self._make_panel_title(
-            "Timeline",
+            self.tr("Timeline"),
             "movix-timeline-title",
             self.timeline_panel,
         )
         self.timeline_tools = QWidget(self.timeline_panel)
         self.timeline_tools.setObjectName("movix-timeline-tools")
         self.timeline_tools.setFixedSize(
-            self._TIMELINE_TOOL_BUTTON_WIDTH * 4
-            + 2 * 3
+            self._TIMELINE_TOOL_BUTTON_WIDTH * 7
+            + 2 * 6
             + 4,
             self._TIMELINE_TOOL_BUTTON_HEIGHT,
         )
@@ -398,6 +462,16 @@ class _WorkspaceLayout(QObject):
         timeline_tools_layout.setContentsMargins(0, 0, 4, 0)
         timeline_tools_layout.setSpacing(2)
         self.timeline_tool_buttons = (
+            self._make_timeline_tool_button(
+                timeline_undo_action,
+                "timeline-undo-button",
+                _TimelineToolIcon.UNDO,
+            ),
+            self._make_timeline_tool_button(
+                timeline_redo_action,
+                "timeline-redo-button",
+                _TimelineToolIcon.REDO,
+            ),
             self._make_timeline_tool_button(
                 timeline_zoom_out_action,
                 "timeline-zoom-out-button",
@@ -421,6 +495,8 @@ class _WorkspaceLayout(QObject):
         )
         for button in self.timeline_tool_buttons:
             timeline_tools_layout.addWidget(button)
+        self.timeline_snap_button = self._make_timeline_snap_button(timeline)
+        timeline_tools_layout.addWidget(self.timeline_snap_button)
         timeline_layout = QGridLayout(self.timeline_panel)
         timeline_layout.setContentsMargins(0, 0, 0, 0)
         timeline_layout.setSpacing(0)
@@ -429,6 +505,7 @@ class _WorkspaceLayout(QObject):
         timeline_layout.addWidget(timeline, 1, 0, 1, 2)
         timeline_layout.setColumnStretch(0, 1)
 
+        self.upper_splitter.addWidget(self.media_reserved_shell)
         self.upper_splitter.addWidget(self.program_panel)
         self.upper_splitter.addWidget(self.secondary_dock)
         self.upper_splitter.addWidget(self.ai_reserved_shell)
@@ -436,13 +513,19 @@ class _WorkspaceLayout(QObject):
         self.root_splitter.addWidget(self.timeline_panel)
         self.root_splitter.setCollapsible(0, False)
         self.root_splitter.setCollapsible(1, False)
-        self.upper_splitter.setCollapsible(0, False)
-        self.upper_splitter.setCollapsible(1, True)
-        self.upper_splitter.setCollapsible(2, False)
+        self.upper_splitter.setCollapsible(self._MEDIA_INDEX, False)
+        self.upper_splitter.setCollapsible(self._PROGRAM_INDEX, False)
+        self.upper_splitter.setCollapsible(self._DOCK_INDEX, True)
+        self.upper_splitter.setCollapsible(self._AI_INDEX, False)
         root_handle = self.root_splitter.handle(1)
-        dock_handle = self.upper_splitter.handle(1)
-        ai_handle = self.upper_splitter.handle(2)
+        media_handle = self.upper_splitter.handle(1)
+        dock_handle = self.upper_splitter.handle(2)
+        ai_handle = self.upper_splitter.handle(3)
         self._configure_splitter_handle(root_handle, _ROOT_HANDLE_KIND)
+        self._configure_splitter_handle(
+            media_handle,
+            _MEDIA_HANDLE_KIND,
+        )
         self._configure_splitter_handle(dock_handle, _UPPER_HANDLE_KIND)
         self._configure_splitter_handle(ai_handle, _AI_HANDLE_KIND)
         self.root_splitter.setMinimumHeight(
@@ -452,8 +535,10 @@ class _WorkspaceLayout(QObject):
         )
         self.root_splitter.setStretchFactor(0, 1)
         self.root_splitter.setStretchFactor(1, 1)
-        self.upper_splitter.setStretchFactor(0, 1)
-        self.upper_splitter.setStretchFactor(1, 0)
+        self.upper_splitter.setStretchFactor(self._MEDIA_INDEX, 0)
+        self.upper_splitter.setStretchFactor(self._PROGRAM_INDEX, 1)
+        self.upper_splitter.setStretchFactor(self._DOCK_INDEX, 0)
+        self.upper_splitter.setStretchFactor(self._AI_INDEX, 0)
 
         page_layout = QVBoxLayout(page)
         page_layout.setContentsMargins(0, 0, 0, 0)
@@ -463,6 +548,7 @@ class _WorkspaceLayout(QObject):
         self.root_splitter.handle(1).installEventFilter(self)
         self.upper_splitter.handle(1).installEventFilter(self)
         self.upper_splitter.handle(2).installEventFilter(self)
+        self.upper_splitter.handle(3).installEventFilter(self)
         self.root_splitter.splitterMoved.connect(self._remember_root_ratio)
         self.upper_splitter.splitterMoved.connect(self._remember_dock_width)
         self.upper_splitter.splitterMoved.connect(self._remember_ai_width)
@@ -496,6 +582,33 @@ class _WorkspaceLayout(QObject):
         button.setToolTip(label)
         button.setStatusTip(label)
         button.setAccessibleName(label)
+        return button
+
+    def _make_timeline_snap_button(self, timeline: QWidget) -> QToolButton:
+        button = QToolButton(self.timeline_tools)
+        button.setObjectName("timeline-snap-button")
+        button.setIcon(self._make_timeline_tool_icon(_TimelineToolIcon.SNAP))
+        button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
+        button.setAutoRaise(True)
+        button.setCheckable(True)
+        button.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        button.setFixedSize(
+            self._TIMELINE_TOOL_BUTTON_WIDTH,
+            self._TIMELINE_TOOL_BUTTON_HEIGHT,
+        )
+        button.setIconSize(
+            QSize(
+                self._TIMELINE_TOOL_ICON_SIZE,
+                self._TIMELINE_TOOL_ICON_SIZE,
+            )
+        )
+        label = QCoreApplication.translate("timeline_leaf", "Snap")
+        button.setToolTip(label)
+        button.setStatusTip(label)
+        button.setAccessibleName(label)
+        button.toggled.connect(timeline.set_snap_enabled)
+        timeline.snap_enabled_changed.connect(button.setChecked)
+        button.setChecked(timeline.snap_enabled)
         return button
 
     def _make_timeline_tool_icon(
@@ -542,6 +655,23 @@ class _WorkspaceLayout(QObject):
         icon_kind: _TimelineToolIcon,
     ) -> None:
         if icon_kind in {
+            _TimelineToolIcon.UNDO,
+            _TimelineToolIcon.REDO,
+        }:
+            is_redo = icon_kind is _TimelineToolIcon.REDO
+            if is_redo:
+                painter.save()
+                painter.translate(18.0, 0.0)
+                painter.scale(-1.0, 1.0)
+            painter.drawLine(QPointF(4.0, 8.0), QPointF(8.0, 4.0))
+            painter.drawLine(QPointF(4.0, 8.0), QPointF(8.0, 12.0))
+            painter.drawLine(QPointF(4.0, 8.0), QPointF(13.0, 8.0))
+            painter.drawArc(QRectF(5.0, 4.0, 10.0, 10.0), -90 * 16, 180 * 16)
+            if is_redo:
+                painter.restore()
+            return
+
+        if icon_kind in {
             _TimelineToolIcon.ZOOM_OUT,
             _TimelineToolIcon.ZOOM_IN,
         }:
@@ -566,15 +696,25 @@ class _WorkspaceLayout(QObject):
                 painter.drawLine(QPointF(x, 7.5), QPointF(x, 10.5))
             return
 
-        painter.drawLine(QPointF(2.0, 5.0), QPointF(2.0, 2.0))
-        painter.drawLine(QPointF(2.0, 2.0), QPointF(5.0, 2.0))
-        painter.drawLine(QPointF(13.0, 2.0), QPointF(16.0, 2.0))
-        painter.drawLine(QPointF(16.0, 2.0), QPointF(16.0, 5.0))
-        painter.drawLine(QPointF(2.0, 13.0), QPointF(2.0, 16.0))
-        painter.drawLine(QPointF(2.0, 16.0), QPointF(5.0, 16.0))
-        painter.drawLine(QPointF(13.0, 16.0), QPointF(16.0, 16.0))
-        painter.drawLine(QPointF(16.0, 16.0), QPointF(16.0, 13.0))
-        painter.drawRect(QRectF(5.0, 5.0, 8.0, 8.0))
+        if icon_kind is _TimelineToolIcon.FIT_SELECTION:
+            painter.drawLine(QPointF(2.0, 5.0), QPointF(2.0, 2.0))
+            painter.drawLine(QPointF(2.0, 2.0), QPointF(5.0, 2.0))
+            painter.drawLine(QPointF(13.0, 2.0), QPointF(16.0, 2.0))
+            painter.drawLine(QPointF(16.0, 2.0), QPointF(16.0, 5.0))
+            painter.drawLine(QPointF(2.0, 13.0), QPointF(2.0, 16.0))
+            painter.drawLine(QPointF(2.0, 16.0), QPointF(5.0, 16.0))
+            painter.drawLine(QPointF(13.0, 16.0), QPointF(16.0, 16.0))
+            painter.drawLine(QPointF(16.0, 16.0), QPointF(16.0, 13.0))
+            painter.drawRect(QRectF(5.0, 5.0, 8.0, 8.0))
+            return
+
+        if icon_kind is _TimelineToolIcon.SNAP:
+            painter.drawLine(QPointF(4.0, 3.0), QPointF(4.0, 10.0))
+            painter.drawLine(QPointF(12.0, 3.0), QPointF(12.0, 10.0))
+            painter.drawArc(QRectF(4.0, 5.0, 8.0, 8.0), 180 * 16, 180 * 16)
+            painter.drawLine(QPointF(2.5, 3.0), QPointF(5.5, 3.0))
+            painter.drawLine(QPointF(10.5, 3.0), QPointF(13.5, 3.0))
+            return
 
     def _make_panel_title(
         self,
@@ -599,6 +739,8 @@ class _WorkspaceLayout(QObject):
         handle.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
         handle.setObjectName(_WORKSPACE_HANDLE_OBJECT_NAMES[kind])
         handle.setProperty(_WORKSPACE_HANDLE_HOVER_PROPERTY, "false")
+        handle.setProperty(_WORKSPACE_HANDLE_PRESSED_PROPERTY, "false")
+        handle.setProperty(_WORKSPACE_HANDLE_DRAGGING_PROPERTY, "false")
         self._configure_handle_motion(handle)
 
     def _configure_handle_motion(self, handle: QSplitterHandle) -> None:
@@ -644,9 +786,14 @@ class _WorkspaceLayout(QObject):
         is_hovered = (
             handle.property(_WORKSPACE_HANDLE_HOVER_PROPERTY) == "true"
         )
+        is_active = is_hovered or handle.property(
+            _WORKSPACE_HANDLE_PRESSED_PROPERTY
+        ) == "true" or handle.property(
+            _WORKSPACE_HANDLE_DRAGGING_PROPERTY
+        ) == "true"
         return (
             self._HANDLE_ACTIVE_OPACITY
-            if is_hovered
+            if is_active
             else self._HANDLE_BASE_OPACITY
         )
 
@@ -729,12 +876,24 @@ class _WorkspaceLayout(QObject):
         self._stop_and_reset_ai_motion()
 
     def _clear_splitter_drag_state(self) -> None:
+        handle = self._splitter_drag_handle
         self._splitter_drag_active = False
         self._splitter_drag_handle = None
         self._splitter_drag_moved = False
         self._splitter_drag_start_position = None
         self._splitter_drag_delta = 0.0
         self._splitter_drag_start_sizes = None
+        if isinstance(handle, QSplitterHandle):
+            self._set_handle_visual_property(
+                handle,
+                _WORKSPACE_HANDLE_PRESSED_PROPERTY,
+                False,
+            )
+            self._set_handle_visual_property(
+                handle,
+                _WORKSPACE_HANDLE_DRAGGING_PROPERTY,
+                False,
+            )
 
     @staticmethod
     def _release_splitter_capture(handle: QSplitterHandle) -> None:
@@ -770,8 +929,10 @@ class _WorkspaceLayout(QObject):
             try:
                 if handle is self.root_splitter.handle(1):
                     splitter = self.root_splitter
-                elif handle is self.upper_splitter.handle(1) or (
-                    handle is self.upper_splitter.handle(2)
+                elif (
+                    handle is self.upper_splitter.handle(1)
+                    or handle is self.upper_splitter.handle(2)
+                    or handle is self.upper_splitter.handle(3)
                 ):
                     splitter = self.upper_splitter
                 else:
@@ -895,7 +1056,7 @@ class _WorkspaceLayout(QObject):
         self._ai_ratio = snapshot.ai_ratio
         self._ai_last_visible_ratio = snapshot.ai_last_visible_ratio
         self._last_visible_ai_width = snapshot.last_visible_width
-        if len(snapshot.sizes) == 3:
+        if len(snapshot.sizes) == self._UPPER_PANE_COUNT:
             self._set_splitter_sizes(
                 self.upper_splitter,
                 list(snapshot.sizes),
@@ -912,12 +1073,12 @@ class _WorkspaceLayout(QObject):
         record_last_visible: bool,
         snapshot: _WorkspaceAIMotionSnapshot | None = None,
     ) -> bool:
-        if len(target_sizes) != 3:
+        if len(target_sizes) != self._UPPER_PANE_COUNT:
             return False
         if self._ai_geometry_active:
             self._cancel_ai_geometry_motion()
         start_sizes = tuple(self.upper_splitter.sizes())
-        if len(start_sizes) != 3:
+        if len(start_sizes) != self._UPPER_PANE_COUNT:
             return False
 
         duration = self._ai_motion_duration() if animate else 0
@@ -936,16 +1097,22 @@ class _WorkspaceLayout(QObject):
                 if self._manual_dock_collapsed
                 else self._visible_dock_width(
                     sum(start_sizes),
-                    start_sizes[1],
+                    start_sizes[self._DOCK_INDEX],
                 )
             )
         else:
             self._ai_geometry_pending_dock_restore_width = None
-        self._ai_geometry_animation.setStartValue(start_sizes[2])
-        self._ai_geometry_animation.setEndValue(target_sizes[2])
+        self._ai_geometry_animation.setStartValue(
+            start_sizes[self._AI_INDEX]
+        )
+        self._ai_geometry_animation.setEndValue(
+            target_sizes[self._AI_INDEX]
+        )
 
         if duration == 0:
-            self._apply_ai_geometry_animation_value(target_sizes[2])
+            self._apply_ai_geometry_animation_value(
+                target_sizes[self._AI_INDEX]
+            )
             self._finish_ai_geometry_motion()
         else:
             self._ai_geometry_animation.start()
@@ -962,15 +1129,15 @@ class _WorkspaceLayout(QObject):
         if (
             target_sizes is None
             or start_sizes is None
-            or len(start_sizes) != 3
+            or len(start_sizes) != self._UPPER_PANE_COUNT
         ):
             return
         try:
             ai_width = int(round(float(value)))
         except (TypeError, ValueError):
             return
-        start_ai_width = start_sizes[2]
-        target_ai_width = target_sizes[2]
+        start_ai_width = start_sizes[self._AI_INDEX]
+        target_ai_width = target_sizes[self._AI_INDEX]
         if target_ai_width == start_ai_width:
             progress = 1.0
         else:
@@ -979,14 +1146,19 @@ class _WorkspaceLayout(QObject):
             )
         progress = min(max(progress, 0.0), 1.0)
         dock_width = round(
-            start_sizes[1]
-            + (target_sizes[1] - start_sizes[1]) * progress
+            start_sizes[self._DOCK_INDEX]
+            + (
+                target_sizes[self._DOCK_INDEX]
+                - start_sizes[self._DOCK_INDEX]
+            )
+            * progress
         )
         available = sum(target_sizes)
-        program_width = available - dock_width - ai_width
+        media_width = start_sizes[self._MEDIA_INDEX]
+        program_width = available - media_width - dock_width - ai_width
         self._set_splitter_sizes(
             self.upper_splitter,
-            [program_width, dock_width, ai_width],
+            [media_width, program_width, dock_width, ai_width],
         )
 
     def _finish_ai_geometry_motion(self) -> None:
@@ -1005,17 +1177,18 @@ class _WorkspaceLayout(QObject):
         if target_expanded:
             sizes = self.upper_splitter.sizes()
             total = sum(sizes)
-            if len(sizes) == 3 and total > 0:
-                self._last_visible_ai_width = sizes[2]
-                self._ai_ratio = sizes[2] / total
+            if len(sizes) == self._UPPER_PANE_COUNT and total > 0:
+                self._last_visible_ai_width = sizes[self._AI_INDEX]
+                self._ai_ratio = sizes[self._AI_INDEX] / total
                 if self._ai_geometry_record_last_visible:
                     self._ai_last_visible_ratio = self._ai_ratio
             if (
                 snapshot is not None
                 and not snapshot.expanded
                 and pending_dock_restore_width is not None
-                and len(snapshot.sizes) == 3
-                and target_sizes[1] != snapshot.sizes[1]
+                and len(snapshot.sizes) == self._UPPER_PANE_COUNT
+                and target_sizes[self._DOCK_INDEX]
+                != snapshot.sizes[self._DOCK_INDEX]
             ):
                 self._ai_expansion_dock_restore_width = (
                     pending_dock_restore_width
@@ -1059,12 +1232,18 @@ class _WorkspaceLayout(QObject):
     @property
     def is_dock_collapsed(self) -> bool:
         sizes = self.upper_splitter.sizes()
-        return len(sizes) == 3 and sizes[1] <= 1
+        return (
+            len(sizes) == self._UPPER_PANE_COUNT
+            and sizes[self._DOCK_INDEX] <= 1
+        )
 
     @property
     def is_ai_collapsed(self) -> bool:
         sizes = self.upper_splitter.sizes()
-        return len(sizes) == 3 and sizes[2] <= self._AI_RAIL_WIDTH + 1
+        return (
+            len(sizes) == self._UPPER_PANE_COUNT
+            and sizes[self._AI_INDEX] <= self._AI_RAIL_WIDTH + 1
+        )
 
     def set_export_visible(self, visible: bool) -> None:
         self._cancel_splitter_drag()
@@ -1086,7 +1265,7 @@ class _WorkspaceLayout(QObject):
                 )
                 self._export_ai_width = self._last_visible_ai_width
                 self.panel_stack.setCurrentWidget(self._export)
-                self.dock_title.setText("Export")
+                self.dock_title.setText(self.tr("Export"))
                 self.ai_toggle.setEnabled(False)
                 self._collapse_ai(temporary=True, animate=False)
                 self._expand_dock(temporary=True)
@@ -1100,7 +1279,7 @@ class _WorkspaceLayout(QObject):
         was_export_visible = self.panel_stack.currentWidget() is self._export
         self.export_return_button.setVisible(False)
         self.panel_stack.setCurrentWidget(self._program_settings)
-        self.dock_title.setText("Program Settings")
+        self.dock_title.setText(self.tr("Program Settings"))
         self.ai_toggle.setEnabled(True)
         if not was_export_visible:
             self._dock_was_collapsed_for_export = False
@@ -1293,12 +1472,12 @@ class _WorkspaceLayout(QObject):
         sizes = self.upper_splitter.sizes()
         total = sum(sizes)
         if (
-            len(sizes) == 3
+            len(sizes) == self._UPPER_PANE_COUNT
             and total > 0
-            and sizes[1] >= self._DOCK_MINIMUM_WIDTH
+            and sizes[self._DOCK_INDEX] >= self._DOCK_MINIMUM_WIDTH
         ):
-            self._last_visible_dock_width = sizes[1]
-            self._dock_ratio = sizes[1] / total
+            self._last_visible_dock_width = sizes[self._DOCK_INDEX]
+            self._dock_ratio = sizes[self._DOCK_INDEX] / total
             self._last_visible_dock_ratio = self._dock_ratio
 
     def _remember_ai_width(self, _position: int, _index: int) -> None:
@@ -1310,12 +1489,12 @@ class _WorkspaceLayout(QObject):
         sizes = self.upper_splitter.sizes()
         total = sum(sizes)
         if (
-            len(sizes) == 3
+            len(sizes) == self._UPPER_PANE_COUNT
             and total > 0
-            and sizes[2] >= self._AI_EXPANDED_MINIMUM_WIDTH
+            and sizes[self._AI_INDEX] >= self._AI_EXPANDED_MINIMUM_WIDTH
         ):
-            self._last_visible_ai_width = sizes[2]
-            self._ai_ratio = sizes[2] / total
+            self._last_visible_ai_width = sizes[self._AI_INDEX]
+            self._ai_ratio = sizes[self._AI_INDEX] / total
             self._ai_last_visible_ratio = self._ai_ratio
 
     def _remember_root_ratio(self, _position: int, _index: int) -> None:
@@ -1333,6 +1512,27 @@ class _WorkspaceLayout(QObject):
             self._root_last_visible_ratio = self._root_ratio
             self._root_user_ratio = self._root_ratio
 
+    def _media_width_for_panes(
+        self,
+        available: int,
+        *,
+        dock_width: int,
+        ai_width: int,
+    ) -> int | None:
+        """Project the saved Media ratio around the other pane constraints."""
+
+        maximum = (
+            available
+            - self._PROGRAM_MINIMUM_WIDTH
+            - dock_width
+            - ai_width
+        )
+        if maximum < self._MEDIA_MINIMUM_WIDTH:
+            return None
+        ratio = self._media_ratio or _DEFAULT_MEDIA_RATIO
+        desired = round(available * ratio)
+        return min(max(desired, self._MEDIA_MINIMUM_WIDTH), maximum)
+
     def _collapse_dock(self) -> None:
         available = self._available_upper_width()
         if available <= 0:
@@ -1342,13 +1542,26 @@ class _WorkspaceLayout(QObject):
             max(ai_width, self._AI_RAIL_WIDTH),
             self._AI_EXPANDED_MAXIMUM_WIDTH,
         )
-        program_width = available - ai_width
-        if program_width < self._PROGRAM_MINIMUM_WIDTH:
+        media_width = self._media_width_for_panes(
+            available,
+            dock_width=0,
+            ai_width=ai_width,
+        )
+        if media_width is None:
             ai_width = self._AI_RAIL_WIDTH
-            program_width = available - ai_width
+            media_width = self._media_width_for_panes(
+                available,
+                dock_width=0,
+                ai_width=ai_width,
+            )
+        if media_width is None:
+            return
+        program_width = available - media_width - ai_width
+        if program_width < self._PROGRAM_MINIMUM_WIDTH:
+            return
         self._set_splitter_sizes(
             self.upper_splitter,
-            [max(program_width, self._PROGRAM_MINIMUM_WIDTH), 0, ai_width],
+            [media_width, program_width, 0, ai_width],
         )
 
     def _visible_dock_width(self, available: int, current_width: int) -> int:
@@ -1369,21 +1582,31 @@ class _WorkspaceLayout(QObject):
         sizes = self.upper_splitter.sizes()
         total = sum(sizes)
         if (
-            len(sizes) == 3
+            len(sizes) == self._UPPER_PANE_COUNT
             and total > 0
-            and sizes[1] >= self._DOCK_MINIMUM_WIDTH
+            and sizes[self._DOCK_INDEX] >= self._DOCK_MINIMUM_WIDTH
         ):
-            actual_ratio = sizes[1] / total
-            self._dock_ratio = actual_ratio
+            actual_ratio = sizes[self._DOCK_INDEX] / total
             if not temporary:
+                self._dock_ratio = actual_ratio
                 self._last_visible_dock_ratio = actual_ratio
-                self._last_visible_dock_width = sizes[1]
+                self._last_visible_dock_width = sizes[self._DOCK_INDEX]
 
-    def _expanded_dock_sizes(self) -> tuple[int, int, int] | None:
+    def _expanded_dock_sizes(self) -> tuple[int, int, int, int] | None:
         available = self._available_upper_width()
         ai_width = self._current_ai_width()
+        media_width = self._media_width_for_panes(
+            available,
+            dock_width=self._DOCK_MINIMUM_WIDTH,
+            ai_width=ai_width,
+        )
+        if media_width is None:
+            return None
         maximum_dock_width = (
-            available - self._PROGRAM_MINIMUM_WIDTH - ai_width
+            available
+            - media_width
+            - self._PROGRAM_MINIMUM_WIDTH
+            - ai_width
         )
         if maximum_dock_width < self._DOCK_MINIMUM_WIDTH:
             return None
@@ -1404,7 +1627,19 @@ class _WorkspaceLayout(QObject):
             max(dock_width, self._DOCK_MINIMUM_WIDTH),
             maximum_dock_width,
         )
-        return available - dock_width - ai_width, dock_width, ai_width
+        media_width = self._media_width_for_panes(
+            available,
+            dock_width=dock_width,
+            ai_width=ai_width,
+        )
+        if media_width is None:
+            return None
+        return (
+            media_width,
+            available - media_width - dock_width - ai_width,
+            dock_width,
+            ai_width,
+        )
 
     def _collapse_ai(
         self,
@@ -1420,8 +1655,8 @@ class _WorkspaceLayout(QObject):
             return False
         sizes = self.upper_splitter.sizes()
         dock_width = (
-            sizes[1]
-            if len(sizes) == 3
+            sizes[self._DOCK_INDEX]
+            if len(sizes) == self._UPPER_PANE_COUNT
             else self._DOCK_MINIMUM_WIDTH
         )
         if self._manual_dock_collapsed:
@@ -1431,7 +1666,10 @@ class _WorkspaceLayout(QObject):
         else:
             dock_width = self._visible_dock_width(available, dock_width)
         maximum_dock_width = (
-            available - self._PROGRAM_MINIMUM_WIDTH - self._AI_RAIL_WIDTH
+            available
+            - self._MEDIA_MINIMUM_WIDTH
+            - self._PROGRAM_MINIMUM_WIDTH
+            - self._AI_RAIL_WIDTH
         )
         if not self._manual_dock_collapsed:
             if maximum_dock_width < self._DOCK_MINIMUM_WIDTH:
@@ -1442,10 +1680,27 @@ class _WorkspaceLayout(QObject):
             )
         else:
             dock_width = min(max(dock_width, 0), maximum_dock_width)
-        program_width = available - dock_width - self._AI_RAIL_WIDTH
+        media_width = self._media_width_for_panes(
+            available,
+            dock_width=dock_width,
+            ai_width=self._AI_RAIL_WIDTH,
+        )
+        if media_width is None:
+            return False
+        program_width = (
+            available
+            - media_width
+            - dock_width
+            - self._AI_RAIL_WIDTH
+        )
         if program_width < self._PROGRAM_MINIMUM_WIDTH:
             return False
-        target_sizes = (program_width, dock_width, self._AI_RAIL_WIDTH)
+        target_sizes = (
+            media_width,
+            program_width,
+            dock_width,
+            self._AI_RAIL_WIDTH,
+        )
         self._set_ai_shell_content(expanded=False)
         if automatic:
             self._ai_auto_collapsed = (
@@ -1479,7 +1734,11 @@ class _WorkspaceLayout(QObject):
         if available <= 0:
             return False
         sizes = self.upper_splitter.sizes()
-        current_dock_width = sizes[1] if len(sizes) == 3 else 0
+        current_dock_width = (
+            sizes[self._DOCK_INDEX]
+            if len(sizes) == self._UPPER_PANE_COUNT
+            else 0
+        )
         if self._manual_dock_collapsed:
             dock_width = 0
             minimum_dock_width = 0
@@ -1490,7 +1749,10 @@ class _WorkspaceLayout(QObject):
             )
             minimum_dock_width = self._DOCK_MINIMUM_WIDTH
         maximum_ai_with_visible_dock = (
-            available - self._PROGRAM_MINIMUM_WIDTH - minimum_dock_width
+            available
+            - self._MEDIA_MINIMUM_WIDTH
+            - self._PROGRAM_MINIMUM_WIDTH
+            - minimum_dock_width
         )
         if maximum_ai_with_visible_dock < self._AI_EXPANDED_MINIMUM_WIDTH:
             return False
@@ -1505,6 +1767,7 @@ class _WorkspaceLayout(QObject):
             maximum_ai_with_visible_dock,
         )
         maximum_dock_width = available - self._PROGRAM_MINIMUM_WIDTH - ai_width
+        maximum_dock_width -= self._MEDIA_MINIMUM_WIDTH
         if self._manual_dock_collapsed:
             dock_width = 0
         else:
@@ -1514,10 +1777,17 @@ class _WorkspaceLayout(QObject):
                 max(dock_width, self._DOCK_MINIMUM_WIDTH),
                 maximum_dock_width,
             )
-        program_width = available - dock_width - ai_width
+        media_width = self._media_width_for_panes(
+            available,
+            dock_width=dock_width,
+            ai_width=ai_width,
+        )
+        if media_width is None:
+            return False
+        program_width = available - media_width - dock_width - ai_width
         if program_width < self._PROGRAM_MINIMUM_WIDTH:
             return False
-        target_sizes = (program_width, dock_width, ai_width)
+        target_sizes = (media_width, program_width, dock_width, ai_width)
         self._set_ai_shell_content(expanded=True)
         started = self._start_ai_geometry_motion(
             target_sizes,
@@ -1541,17 +1811,17 @@ class _WorkspaceLayout(QObject):
             Qt.ArrowType.RightArrow if expanded else Qt.ArrowType.LeftArrow
         )
         self.ai_toggle.setToolTip(
-            "Collapse Movix AI reserved shell"
+            self.tr("Collapse Movix AI reserved shell")
             if expanded
-            else "Expand Movix AI reserved shell"
+            else self.tr("Expand Movix AI reserved shell")
         )
 
     def _current_ai_width(self) -> int:
         sizes = self.upper_splitter.sizes()
-        if len(sizes) != 3:
+        if len(sizes) != self._UPPER_PANE_COUNT:
             return self._AI_RAIL_WIDTH
         return min(
-            max(sizes[2], self._AI_RAIL_WIDTH),
+            max(sizes[self._AI_INDEX], self._AI_RAIL_WIDTH),
             self._AI_EXPANDED_MAXIMUM_WIDTH,
         )
 
@@ -1606,11 +1876,11 @@ class _WorkspaceLayout(QObject):
         else:
             self._expand_dock(temporary=True)
 
-    def _persist_preferences(self) -> None:
+    def _persist_preferences(self) -> bool:
         if self.panel_stack.currentWidget() is self._export:
-            return
+            return False
         if self._root_ratio is None:
-            return
+            return False
         dock_ratio = self._dock_ratio or self._default_dock_ratio()
         dock_last_visible_ratio = (
             self._last_visible_dock_ratio or dock_ratio
@@ -1630,7 +1900,7 @@ class _WorkspaceLayout(QObject):
             )
             ai_manual_collapsed = bool(self._persisted_ai_manual_collapsed)
         record = _WorkspaceLayoutPreferenceRecord(
-            version=2,
+            version=3,
             root_ratio=self._root_ratio,
             root_last_visible_ratio=(
                 self._root_last_visible_ratio or self._root_ratio
@@ -1641,8 +1911,9 @@ class _WorkspaceLayout(QObject):
             ai_ratio=ai_ratio,
             ai_manual_collapsed=ai_manual_collapsed,
             ai_last_visible_ratio=ai_last_visible_ratio,
+            media_ratio=self._media_ratio or _DEFAULT_MEDIA_RATIO,
         )
-        self._preferences.write(record)
+        return self._preferences.write(record)
 
     def _commit_ai_preference(self) -> None:
         if self.panel_stack.currentWidget() is self._export:
@@ -1666,9 +1937,9 @@ class _WorkspaceLayout(QObject):
             return
         self._ai_expansion_dock_restore_width = None
         sizes = self.upper_splitter.sizes()
-        if len(sizes) != 3:
+        if len(sizes) != self._UPPER_PANE_COUNT:
             return
-        dock_size = sizes[1]
+        dock_size = sizes[self._DOCK_INDEX]
         if dock_size <= 1:
             self._manual_dock_collapsed = True
             return
@@ -1683,18 +1954,35 @@ class _WorkspaceLayout(QObject):
         if not changed or self.panel_stack.currentWidget() is self._export:
             return
         sizes = self.upper_splitter.sizes()
-        if len(sizes) != 3:
+        if len(sizes) != self._UPPER_PANE_COUNT:
             return
-        ai_size = sizes[2]
+        ai_size = sizes[self._AI_INDEX]
         if ai_size < self._AI_EXPANDED_MINIMUM_WIDTH:
             self._manual_ai_collapsed = True
             self._collapse_ai(temporary=False, animate=False)
         else:
             self._manual_ai_collapsed = False
-            self._remember_ai_width(0, 2)
+            self._remember_ai_width(0, self._AI_INDEX)
             self._set_ai_shell_content(expanded=True)
             self._start_ai_motion(expanded=True, animate=False)
         self._commit_ai_preference()
+
+    def _finish_media_splitter_drag(self, *, changed: bool) -> bool:
+        """Update Media ratio only after a changed, valid Media drag."""
+
+        if not changed or self.panel_stack.currentWidget() is self._export:
+            return False
+        sizes = self.upper_splitter.sizes()
+        total = sum(sizes)
+        if (
+            len(sizes) != self._UPPER_PANE_COUNT
+            or total <= 0
+            or sizes[self._MEDIA_INDEX] < self._MEDIA_MINIMUM_WIDTH
+            or sizes[self._PROGRAM_INDEX] < self._PROGRAM_MINIMUM_WIDTH
+        ):
+            return False
+        self._media_ratio = sizes[self._MEDIA_INDEX] / total
+        return True
 
     @classmethod
     def _project_dock_width(cls, width: int, maximum: int) -> int:
@@ -1728,83 +2016,124 @@ class _WorkspaceLayout(QObject):
     def _project_upper_drag_sizes(
         self,
         handle: QSplitterHandle,
-    ) -> tuple[int, int, int] | None:
+    ) -> tuple[int, int, int, int] | None:
         start_sizes = self._splitter_drag_start_sizes
-        if start_sizes is None or len(start_sizes) != 3:
+        if start_sizes is None or len(start_sizes) != self._UPPER_PANE_COUNT:
             return None
         available = self._available_upper_width()
         delta = round(self._splitter_drag_delta)
         if available <= 0:
             return None
-        if handle is self.upper_splitter.handle(1):
-            desired_dock_width = start_sizes[1] - delta
-            desired_ai_width = start_sizes[2]
-        elif handle is self.upper_splitter.handle(2):
-            desired_dock_width = start_sizes[1] + delta
-            desired_ai_width = start_sizes[2] - delta
-        else:
-            return None
+        media_handle = self.upper_splitter.handle(1)
+        dock_handle = self.upper_splitter.handle(2)
+        ai_handle = self.upper_splitter.handle(3)
 
-        if handle is self.upper_splitter.handle(1):
+        if handle is media_handle:
+            desired_media_width = start_sizes[self._MEDIA_INDEX] + delta
+            maximum_media_width = (
+                available
+                - self._PROGRAM_MINIMUM_WIDTH
+                - start_sizes[self._DOCK_INDEX]
+                - start_sizes[self._AI_INDEX]
+            )
+            if maximum_media_width < self._MEDIA_MINIMUM_WIDTH:
+                return None
+            media_width = min(
+                max(desired_media_width, self._MEDIA_MINIMUM_WIDTH),
+                maximum_media_width,
+            )
+            program_width = (
+                available
+                - media_width
+                - start_sizes[self._DOCK_INDEX]
+                - start_sizes[self._AI_INDEX]
+            )
+            if program_width < self._PROGRAM_MINIMUM_WIDTH:
+                return None
+            return (
+                media_width,
+                program_width,
+                start_sizes[self._DOCK_INDEX],
+                start_sizes[self._AI_INDEX],
+            )
+
+        if handle is dock_handle:
             ai_width = self._project_ai_width(
-                start_sizes[2],
-                available - self._PROGRAM_MINIMUM_WIDTH,
+                start_sizes[self._AI_INDEX],
+                available
+                - start_sizes[self._MEDIA_INDEX]
+                - self._PROGRAM_MINIMUM_WIDTH,
             )
             dock_width = self._project_dock_width(
-                desired_dock_width,
-                available - self._PROGRAM_MINIMUM_WIDTH - ai_width,
-            )
-        elif self._manual_dock_collapsed:
-            dock_width = 0
-            ai_width = self._project_ai_width(
-                desired_ai_width,
-                available - self._PROGRAM_MINIMUM_WIDTH,
-            )
-        else:
-            program_width = start_sizes[0]
-            maximum_ai_width = (
+                start_sizes[self._DOCK_INDEX] - delta,
                 available
-                - program_width
-                - self._DOCK_MINIMUM_WIDTH
+                - start_sizes[self._MEDIA_INDEX]
+                - self._PROGRAM_MINIMUM_WIDTH
+                - ai_width,
             )
+            program_width = (
+                available
+                - start_sizes[self._MEDIA_INDEX]
+                - dock_width
+                - ai_width
+            )
+            if program_width < self._PROGRAM_MINIMUM_WIDTH:
+                ai_width = self._AI_RAIL_WIDTH
+                maximum_dock_width = (
+                    available
+                    - start_sizes[self._MEDIA_INDEX]
+                    - self._PROGRAM_MINIMUM_WIDTH
+                    - ai_width
+                )
+                dock_width = self._project_dock_width(
+                    start_sizes[self._DOCK_INDEX] - delta,
+                    maximum_dock_width,
+                )
+                program_width = (
+                    available
+                    - start_sizes[self._MEDIA_INDEX]
+                    - dock_width
+                    - ai_width
+                )
+            if program_width < self._PROGRAM_MINIMUM_WIDTH:
+                return None
+            return (
+                start_sizes[self._MEDIA_INDEX],
+                program_width,
+                dock_width,
+                ai_width,
+            )
+
+        if handle is ai_handle:
+            media_width = start_sizes[self._MEDIA_INDEX]
+            program_width = start_sizes[self._PROGRAM_INDEX]
+            available_for_dock_and_ai = (
+                available - media_width - program_width
+            )
+            desired_ai_width = start_sizes[self._AI_INDEX] - delta
+            if self._manual_dock_collapsed:
+                dock_width = 0
+                maximum_ai_width = available_for_dock_and_ai
+            else:
+                maximum_ai_width = (
+                    available_for_dock_and_ai
+                    - self._DOCK_MINIMUM_WIDTH
+                )
             if maximum_ai_width < self._AI_EXPANDED_MINIMUM_WIDTH:
                 return start_sizes
             ai_width = self._project_ai_width(
                 desired_ai_width,
                 maximum_ai_width,
             )
-            if ai_width == start_sizes[2]:
+            if ai_width == start_sizes[self._AI_INDEX]:
                 return start_sizes
-            dock_width = available - program_width - ai_width
-            if dock_width < self._DOCK_MINIMUM_WIDTH:
-                return None
-            return program_width, dock_width, ai_width
-
-        program_width = available - dock_width - ai_width
-        if program_width < self._PROGRAM_MINIMUM_WIDTH:
-            ai_width = self._AI_RAIL_WIDTH
-            maximum_dock_width = (
-                available - self._PROGRAM_MINIMUM_WIDTH - ai_width
-            )
-            if (
-                self._manual_dock_collapsed
-                or handle is self.upper_splitter.handle(1)
-            ):
-                dock_width = self._project_dock_width(
-                    desired_dock_width,
-                    maximum_dock_width,
-                )
-            else:
-                if maximum_dock_width < self._DOCK_MINIMUM_WIDTH:
+            if not self._manual_dock_collapsed:
+                dock_width = available_for_dock_and_ai - ai_width
+                if dock_width < self._DOCK_MINIMUM_WIDTH:
                     return None
-                dock_width = min(
-                    max(desired_dock_width, self._DOCK_MINIMUM_WIDTH),
-                    maximum_dock_width,
-                )
-            program_width = available - dock_width - ai_width
-        if program_width < self._PROGRAM_MINIMUM_WIDTH:
-            return None
-        return program_width, dock_width, ai_width
+            return media_width, program_width, dock_width, ai_width
+
+        return None
 
     def _apply_user_upper_drag(self, handle: QSplitterHandle) -> None:
         projected = self._project_upper_drag_sizes(handle)
@@ -1919,10 +2248,12 @@ class _WorkspaceLayout(QObject):
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
         root_handle = self.root_splitter.handle(1)
-        dock_handle = self.upper_splitter.handle(1)
-        ai_handle = self.upper_splitter.handle(2)
+        media_handle = self.upper_splitter.handle(1)
+        dock_handle = self.upper_splitter.handle(2)
+        ai_handle = self.upper_splitter.handle(3)
         is_handle = (
             watched is root_handle
+            or watched is media_handle
             or watched is dock_handle
             or watched is ai_handle
         )
@@ -2004,6 +2335,11 @@ class _WorkspaceLayout(QObject):
                 else float(position.x())
             )
             self._splitter_drag_delta = 0.0
+            self._set_handle_visual_property(
+                watched,
+                _WORKSPACE_HANDLE_PRESSED_PROPERTY,
+                True,
+            )
             self._layout_refresh_timer.stop()
             if isinstance(watched, QSplitterHandle):
                 self._install_splitter_application_filter()
@@ -2017,6 +2353,11 @@ class _WorkspaceLayout(QObject):
             if not isinstance(handle, QSplitterHandle):
                 self._cancel_splitter_drag()
                 return True
+            self._set_handle_visual_property(
+                handle,
+                _WORKSPACE_HANDLE_DRAGGING_PROPERTY,
+                True,
+            )
             self._splitter_drag_moved = True
             if self._splitter_drag_start_position is not None:
                 position = event.globalPosition()
@@ -2075,6 +2416,12 @@ class _WorkspaceLayout(QObject):
                 self._finish_upper_splitter_drag(changed=changed)
             elif was_user_drag and handle is ai_handle:
                 self._finish_ai_splitter_drag(changed=changed)
+            media_ratio_before = self._media_ratio
+            media_drag_committed = False
+            if was_user_drag and handle is media_handle:
+                media_drag_committed = self._finish_media_splitter_drag(
+                    changed=changed
+                )
             if was_user_drag and handle is root_handle and changed:
                 self._remember_root_ratio(0, 1)
             self._release_splitter_capture(handle)
@@ -2082,7 +2429,11 @@ class _WorkspaceLayout(QObject):
             self._clear_splitter_drag_state()
             self._update_handle_motion(handle, animate=False)
             if was_user_drag and handle is not ai_handle and changed:
-                self._persist_preferences()
+                if handle is media_handle:
+                    if media_drag_committed and not self._persist_preferences():
+                        self._media_ratio = media_ratio_before
+                else:
+                    self._persist_preferences()
             return True
         elif watched is self._page and event.type() is QEvent.Type.Resize:
             self._cancel_splitter_drag()

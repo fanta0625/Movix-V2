@@ -701,11 +701,15 @@ size class 变化和 Export 不形成或清除 manual collapse；小于当前 `1
 | 窗口跨尺寸档 | 由 Qt splitter/layout 在 pointer 期间即时钳制 minimum；Dock 保持可见 | 系统窗口 resize 后规则相同 | Dock 不因 size class 自动隐藏；Source/Program 只按已接受 monitor 切换规则投影 | 不保存 size class、resize 结果或 active page；manual collapse 只由明确用户动作改变 | 不抢焦点，不延迟 error/close/stale/revoke/resource state |
 | 取消、关闭或偏好失败 | 当前有效几何保持可用 | 历史keyboard目标不补执行未完成sequence；当前不验收 | 回到最近有效 ratio 或本档默认 | 写失败不污染旧值；读失败使用本档默认 | 不产生 Project/history/dirty/revision 或第二 Diagnostics owner |
 
-布局偏好是 application-private、带 v2 schema 的单一记录；v2 是唯一 reader/writer，它属于
-application global settings adapter，不属于 Project tab View State。除 schema `version` 外只允许保存：
-稳定 slot 的 normalized ratio、用户明确的 manual collapse，以及对应 `last-visible ratio`。写入在
+在 `009A` 形成前，布局偏好是 application-private、带 v2 schema 的单一记录；v2-only
+reader/writer 只描述当时已有 root、Dock 与 AI 的 layout record，它属于 application global
+settings adapter，不属于 Project tab View State。除 schema `version` 外，当时只允许保存：稳定
+slot 的 normalized ratio、用户明确的 manual collapse，以及对应 `last-visible ratio`。写入在
 splitter release 或明确 collapse/restore 完成后发生；window resize、size class、Export、hover、focus、当前
 Dock 页和运行中动画不写入偏好。v1 不是 migration input，也不存在第二 reader/writer。
+
+上述 v2-only 文字是 `009A` 扩展前的历史范围；Media 扩展后的共享 record、迁移和写入 authority
+由第 20.15 节唯一拥有。root、Dock 与 AI 的既有字段语义不因该扩展改变。
 
 明确禁止持久化 raw logical/physical pixel、`QSplitter.saveState()` opaque bytes、Widget/QObject handle、
 callback、path/URI、媒体 bytes、Project/Sequence/Clip identity、tab/session/runtime identity、Project JSON、
@@ -945,11 +949,18 @@ Product 锚点为 `AIE-REQ-198` 与 `AIE-SC-041`。它只登记设计 Accepted�
   stylesheet。
 - `VERIFIED`：当前不物化 AI workflow。未来真实 AI workflow 必须原位替换 reserved body，
   并删除 reserved-only 路线；这是独立 `FRONTIER`，不因本登记获得实现授权。
-- `VERIFIED`：007B2 规定 layout preference 使用 v2 唯一 reader/writer；v2 codec 的当前实现已由`007D`/`007D1`
-  标记为`VERIFIED`，v1 不是 migration input；
-  v1、未知版本、损坏值、非法 ratio、缺失 slot 或 minimum 冲突直接使用当前尺寸档默认值，
-  不迁移、不回写、不使用 fallback。007D/007D1已删除或重写旧 v1 codec oracle，只保留 v2 生产路线；
-  不将该私有 layout codec 扩写为真实 AI workflow、公共 API、Project/schema 或完整 Desktop UI 完成。
+- `VERIFIED`（007B2/007D/007D1 形成时的历史范围）：007B2 规定 layout preference 使用 v2
+  唯一 reader/writer；v2 codec 的当前实现已由`007D`/`007D1`标记为`VERIFIED`，v1 不是
+  migration input；v1、未知版本、损坏值、非法 ratio、缺失 slot 或 minimum 冲突直接使用当前
+  尺寸档默认值，不迁移、不回写、不使用 fallback。007D/007D1已删除或重写旧 v1 codec
+  oracle，只保留当时的 v2 生产路线；不将该私有 layout codec 扩写为真实 AI workflow、公共 API、
+  Project/schema 或完整 Desktop UI 完成。
+
+该 v2-only 历史记录不再作为 Media 扩展后共享 record 的 current preference oracle；`009A1` 的
+第 20.15 节只在同一 `_WorkspaceLayoutPreferences` owner 内将该 record 原子推进为 v3，并保留
+root、Dock 与 AI 的既有语义。`009A1` 形成时“当前代码仍是 v2、只做设计登记”的文字只保留为
+形成时历史语境；当前 v3 codec 与 Media reserved shell 的实现状态由第 20.16 节的
+`REVIEW-IMPL-DESKTOP-MEDIA-RESERVED-SHELL-009B = VERIFIED` 登记。
 
 状态矩阵沿用 ADR-0005：正常只投影静态 UI，不改 Project/history/dirty/revision；失败
 沿用既有 Theme startup/sink 的 fail-closed 边界且偏好非法记录直接使用本档默认；取消
@@ -1397,3 +1408,607 @@ Desktop UI或完整Product写成完成，也不关闭真实filmstrip/waveform/de
 `006C` 正式 Normal与Debug evidence保持`VERIFIED`：Normal run=`5ecb63214413409aa574ecd36682577e`，Debug run=`e2c7ae7e997e4e70bf442b61eb7254c6`。两次 run 均为`embedding=qquickview_window_container`、`backend=direct3d11`、`device_state=null`，生命周期为`initialization`、`scenegraph`、`after_synchronizing`、`after_frame_end`、`release`，无`typed_failure`。File/Debug技术元数据一致、`run_id`不同；`826dab3f...`不属于最终配对。
 
 `direct3d11`与`device_state=null`只是本次技术观察，不是硬件承诺、性能 SLA或正确性保证。R档、`OPEN-012-R`、固定阈值及30-run/三轮 campaign已撤销，不构成当前门。本`VERIFIED`只表示 Qt Quick Timeline 单 renderer 原子切换、当前约定 GUI范围、006B清理和生产 RHI evidence闭合；不扩大为 C5、完整 Timeline/Product、完整 Diagnostics、真实 media performance或发布完成。`TE-REQ-025–030、041–045、049–051、056、076–086`、`TE-SC-003、007、008、014、015、019–024`及`RDI-REQ-080–090`、`RDI-SC-043–047`的更大范围仍由各自 owner解释。
+
+### 20.14 `REVIEW-DESIGN-DESKTOP-MEDIA-RESERVED-SHELL-009A = Accepted`
+
+`REVIEW-DESIGN-DESKTOP-MEDIA-RESERVED-SHELL-009A = Accepted`（2026-09-04）正式接受一个始终可见的左侧
+Media reserved shell，以及它与 Program Monitor 之间的相邻 splitter 边界。本登记只固定 Workspace 的布局
+位置、尺寸下限和未来真实 Media Product 的唯一接入点；不实现任何 Media Product 能力、数据流或产品入口。
+直接 Product 锚点为 [Desktop Editor Requirements](../product/DESKTOP_EDITOR_REQUIREMENTS_V0_1.md) 的 `NAV-003`、
+`VIS-002`、`VIS-003`，以及 [Workspace / Project Requirements](../product/WORKSPACE_PROJECT_REQUIREMENTS_V0_1.md)
+的 `WS-001`。本登记不新增或改写 Requirement、Contract、CommandId、Project/schema、公共 API、依赖、
+Timeline renderer 或 Product 场景完成状态。
+
+#### 20.14.1 `REOPEN` 与 `SUPERSEDE` 范围
+
+`REOPEN 20.12.1` 中“参考稿左侧素材浏览区不转化为 tabs 或 pane”，以及该节表格后的
+“Media/Effects/Transitions、搜索和资产卡片不物化为控件，也不创建同名 placeholder”的 Media 限制。
+`REVIEW-DESIGN-DESKTOP-MEDIA-RESERVED-SHELL-009A = Accepted` 正式 `SUPERSEDE` 上述 Media 限制，
+仅将其替换为下述 reserved shell 的布局容器规则：允许一个始终可见、位于左侧的 Media reserved shell，
+但它不是 Media Product pane，主体保持空且不可交互，直到未来真实 Media Product 原位接入。
+
+为避免历史目标树形成并列布局 oracle，本接受同时 `SUPERSEDE` 第 4.2、4.3 节及第 20.1、20.2、20.3 节中
+仅针对 Media 的“素材职责已物化”“未物化条件槽/不占 handle”或“Media 辅助列可折叠”解释，统一替换为
+本节的 reserved shell、Media/Program 相邻 handle 和 `196` logical-px 硬下限。该替换不改变这些章节对
+Source Monitor、AI、搜索、假媒体、其他未实现能力或第二产品路径的限制。
+
+该 `SUPERSEDE` 不放宽 20.12.1 对 Source Monitor、额外 monitor tabs、搜索、资产卡片、AI 聊天、消息、输入、
+在线状态、静态或假媒体、未实现按钮、第二 global toolbar 和第二产品路径的禁止。也不把参考稿或本 shell
+写成完整 Media Panel、Import、Source Monitor 或任何 Media Product 场景完成证据。
+
+#### 20.14.2 接受的布局边界与唯一 owner
+
+Media reserved shell 是左侧唯一的 Media 容器。它可以使用静态标题 `Media`，但标题不是 tab、按钮或
+Command 入口；body 为空且不可交互，不显示空素材列表、搜索框、禁用按钮、假错误/假状态、placeholder 文案、
+媒体选择、加载表现、缩略图、路径或文件信息。
+
+当前实现中，它作为既有 `_WorkspaceLayout.upper_splitter` 的首个相邻 child，Media 与 Program 之间的第一条
+横向 handle 即本登记接受的 Media splitter。该边界属于既有 Workspace splitter 拓扑，不创建第二个 root、第二个
+upper splitter 或第二个布局 owner；未来真实 Media Product 接线时只填充本 shell 的 body：
+
+```text
+RootVerticalSplitter
+└── existing UpperHorizontalSplitter
+    ├── Media reserved shell       (visible, non-collapsible, minimum 196)
+    ├── Program Monitor             (minimum 480)
+    ├── existing Secondary Dock    (minimum 280)
+    └── existing static AI shell   (36 rail minimum)
+```
+
+所有尺寸均为 logical pixels。对当前支持的桌面尺寸（包括 `1024x680`），Media 必须始终保留至少 `196`，
+Program 至少 `480`，Secondary Tool Dock 至少 `280`，AI rail 保持 `36`；既有 splitter handle/style metrics
+另按 Qt layout 计算。`196` 是 Media 的硬下限，不是要求每个尺寸使用同一默认宽度；有足够空间时既有布局
+档的默认比例可以继续生效。产品最小窗口以下不定义新的 Media 布局路径。
+
+| 责任 | 唯一 owner 与接受边界 | 明确禁止 |
+| --- | --- | --- |
+| shell / splitter topology | 既有 `_WorkspaceLayout` 与其 `upper_splitter`；Media 是首个 child，Media/Program 是相邻边界 | 第二 layout owner、第二 Media pane、第二 splitter、Media collapse-to-zero 或由 QSS 改 topology/minimum |
+| layout preference | 既有 `_WorkspaceLayoutPreferences`，通过 `_workspace_layout_preferences_for_current_application()` 绑定唯一 application-private record；Media 扩展后的 schema authority 见第 20.15 节 | 第二 preference store、Project 字段、公共 API、history、dirty、revision、`QSplitter.saveState()` opaque bytes、Media collapse 或 Media last-visible 字段 |
+| Media body | 未来真实 Media Product 是唯一 consumer；当前 body 没有数据 owner、状态 owner 或交互 | 当前读取媒体、Media CommandId、选择/加载状态、Import/Replace/Relink、Search、thumbnail 或 Source Monitor |
+| Timeline / shared shell | 既有 Qt Widgets shell、唯一 Qt Quick Timeline renderer、唯一 Theme owner、Compact Menu、单一 Secondary Dock、静态 AI shell、linked A/V 单卡几何与全部 Timeline 编辑语义继续有效 | 第二 renderer、第二 Theme owner、第二 Dock、AI chat/网络或 Timeline 编辑语义变化 |
+
+`009A` 原本关于“宽度按既有 preference 规则保存但不新增 preference schema field 或 codec 迁移”的
+表述已由第 20.15 节 `SUPERSEDE`；该表述不能再作为 Media persistence oracle。第 20.14 节其余
+shell、minimum、transient geometry、不可折叠和 body 禁令保持有效。不能复用 Dock/AI ratio、Project
+JSON、opaque splitter state 或第二 store 偷渡 Media 语义。
+
+取消 splitter 拖动时，沿用既有 Workspace pointer 生命周期恢复拖动开始时的临时几何，不提交 Media 状态、
+Project mutation、history、dirty、revision 或新的 preference。成功 release 也只提交布局偏好，不改变工程或
+媒体状态。未来真实 Media Product 只填充本 shell 的 body；接线时不得新增第二 Media pane、第二 Media splitter、第二数据
+owner、兼容 adapter 或第二产品路线。
+
+#### 20.14.3 正常、失败、取消、降级与隐私矩阵
+
+| 状态 | Accepted 结果 | Project / Media / owner 不变量 |
+| --- | --- | --- |
+| 正常 | 空的 Media shell、`Media` 静态标题（如使用）和 Media/Program 可调整 splitter 可见；body 不可交互 | 不读取、不展示媒体数据；不改变 Project、history、dirty、revision、selection 或 Timeline 语义 |
+| 失败 | 当前没有 media provider；shell 保持空，不显示 fake error state、错误按钮或假恢复动作 | 不创建 Media 状态、CommandId、错误 owner、Project mutation、加载或第二路线 |
+| 取消 | splitter 拖动取消只恢复拖动开始时的 transient geometry；pointer capture 按既有规则释放 | 不改变 Project、媒体状态、history、dirty、revision 或 preference |
+| 降级 | 在 `1024x680` 仍保留 Media `196`、Program `480`、Dock `280` 与 AI rail `36`；低于产品最小窗口不定义新路径 | 不以自动隐藏、零宽、fallback 或假内容换取空间；不改变其他 Workspace/Timeline owner |
+| 隐私 | shell 与布局 preference 不读取或展示媒体信息 | 不读取路径、文件、缩略图、网络、Project 媒体内容、媒体选择或加载状态；不上传任何 Media 数据 |
+
+#### 20.14.4 Product / Architecture 一致性与后续门
+
+- `NAV-003` 得到的是主窗口中稳定、可识别的 Media 布局位置；本登记不声称 source/program monitoring、完整
+  Media Panel 或其他导航场景已经完成。
+- `WS-001` 得到的是由既有 Workspace layout owner 管理的稳定可调整区域；布局偏好仍属于 application-private
+  settings，不进入 Project、history 或 dirty truth。
+- `VIS-002` 与 `VIS-003` 由既有 Theme owner、logical-pixel minimum 和 `1024x680` 支持尺寸约束；shell 不用
+  假状态或不可用控件冒充能力，也不改变 `100%`–`200%` DPI 的既有布局原则。
+- 本决定与本 Architecture 的 Qt Widgets shell、唯一 Qt Quick Timeline renderer、Compact Menu、单一 Secondary
+  Dock、静态 AI shell、linked A/V 单卡几何和 Timeline 编辑 owner 一致；[Timeline Rendering Architecture](MOVIX_V2_TIMELINE_RENDERING_ARCHITECTURE_V0_1.md)
+  的 renderer、media observation、filmstrip/waveform、decoder/cache 与 privacy 边界不变。
+- 不需要新 ADR：本登记复用既有 Workspace splitter、application-private preference、Theme、Qt Quick leaf
+  与 ADR-0005/ADR-0007 的 owner 边界，没有新的依赖或不可逆技术路线选择。若后续出现新的持久化字段、Media
+  状态、Project mutation、Import、Search、thumbnail、Source Monitor、第二 owner 或 Timeline renderer 变化，
+  本登记不能授权继续实施，必须标记 `CONFLICT`/`FRONTIER` 并重新进入 Product/Architecture/ADR 门。
+
+009A 形成时“仅为设计登记、reserved shell 代码与测试尚未完成”的文字只保留为该设计批次的历史状态，
+不再作为当前实现状态 oracle。当前自动实现证据、未验证边界和正式 GUI smoke 的状态由第 20.16 节登记；
+Media Product、Import、Source Monitor、完整 Media 场景、无障碍、完整 Desktop UI 和发布仍不因本 shell
+实现而完成。该设计批次本身仍不改变生产代码、测试、依赖、公共 API、Project/schema、Timeline renderer
+或 Git 状态。
+
+### 20.15 `REPAIR-DESIGN-DESKTOP-MEDIA-PREFERENCE-009A1 = Accepted`
+
+`REPAIR-DESIGN-DESKTOP-MEDIA-PREFERENCE-009A1 = Accepted`（2026-09-04）只返修 009A 的
+application-private layout preference 范围，不重开已接受的 Media reserved shell 拓扑、`196` logical-px
+minimum、Media/Program 相邻 splitter、空且不可交互的 body 或其负向范围。直接 Product 锚点仍为
+`NAV-003`、`VIS-002`、`VIS-003` 与 `WS-001`；本轮不新增或改写 Product requirement、Contract、CommandId、
+Project/schema、公共 API、依赖、媒体状态、Timeline renderer 或产品入口。
+
+`009A1` 形成时的触发证据是严格 v2 record：`_WorkspaceLayoutPreferenceRecord` 只有 root、upper.dock
+与 upper.ai 的布局值，`_WorkspaceLayoutPreferencesCodec` 只接受顶层 `root`、`upper`、`version`，且 upper
+只接受 `dock` 与 `ai`；当时 `_WorkspaceLayout.upper_splitter` 也只有 Program、Dock、AI 三项。因此，009A
+同时要求 Media splitter 成功后持久化、又要求“不新增 preference schema field / migration”不能成立。当前
+v3 codec、Media child 和 preference 接线状态由第 20.16 节的 009B 实际证据拥有。
+
+本登记执行：
+
+```text
+REOPEN REVIEW-DESIGN-DESKTOP-MEDIA-RESERVED-SHELL-009A preference scope
+trigger: existing strict v2 record has no Media field
+SUPERSEDE 009A's "persist Media width without a new field or migration"
+WITH: the same application-private owner, schema v3, and one normalized
+      upper.media.ratio field
+```
+
+009A 对 shell、布局位置、minimum、取消恢复、Project/history/dirty/revision 隔离及 Media body 禁令保持
+`Accepted`；只有其 preference 范围由本节取代。009A1 是该共享 record 的唯一 current preference oracle，
+不是第二 preference policy、第二 store 或第二 writer。
+
+#### 20.15.1 唯一 owner 与当前 record
+
+- 唯一 owner 仍是 `_WorkspaceLayoutPreferences`，由
+  `_workspace_layout_preferences_for_current_application()` 绑定当前 application-private `QSettings`
+  适配器和既有 `workspace/layout_preferences` key。不得建立第二 store、Project 字段、公共 settings API、
+  `QSplitter.saveState()` opaque bytes、Media data state 或兼容 adapter。
+- Media 扩展后的 current record schema 是 v3。v2 只作为严格、一次性的 read/migration input；v3 是唯一
+  writer output。现有 root、Dock 与 AI 字段的 owner、collapse 语义、`last-visible ratio` 语义和 Project
+  隔离不变。
+- Media 不可折叠，故 v3 不得增加 `media_manual_collapsed`、`media_last_visible_ratio`、Media last-visible
+  宽度或其他 Media 状态字段。Media 的持久化内容只有一个相对 ratio。
+- `009A1` 形成时本任务为 docs-only、源码和测试仍为 v2 的文字只保留为历史语境；当前同一私有 owner
+  内的 v2 read migration、v3 writer 与 Media shell 接线状态由第 20.16 节登记。不得据此建立第二
+  codec、第二 key 或第二 layout owner。
+
+#### 20.15.2 v3 严格 shape 与 v2 -> v3 迁移
+
+v3 record 的严格 shape 如下；数字只是合法 normalized value 的示例，key 集合必须精确匹配：
+
+```json
+{
+  "root": {
+    "last_visible_ratio": 0.48,
+    "ratio": 0.48
+  },
+  "upper": {
+    "ai": {
+      "last_visible_ratio": 0.16,
+      "manual_collapsed": false,
+      "ratio": 0.16
+    },
+    "dock": {
+      "last_visible_ratio": 0.30,
+      "manual_collapsed": false,
+      "ratio": 0.30
+    },
+    "media": {
+      "ratio": 0.20
+    }
+  },
+  "version": 3
+}
+```
+
+- 顶层只允许 `root`、`upper`、`version`；`root` 只允许 `ratio` 与 `last_visible_ratio`；`upper` 只允许
+  `ai`、`dock`、`media`。`ai` 与 `dock` 保留 v2 的三个字段；`media` 只允许 `ratio`。
+- 每个 ratio 使用现有 strict normalization：不是 bool，必须是有限 numeric，严格位于 `(0, 1)`，并按现有
+  codec 规则 round 到 6 位；round 后仍必须位于 `(0, 1)`。v3 不接受额外 key、缺失 key、absolute pixel、
+  collapse flag、last-visible field、opaque state 或任何媒体字段。
+- `upper.media.ratio` 只表达 Media 在 Upper splitter pane 尺寸总和中的相对份额。实现和测试按
+  `media_pane_size / sum(upper_splitter.sizes())` 计算；`QSplitter` handle/style metrics 不进入 ratio，也不
+  进入 record。它不是绝对宽度、窗口宽度、Project/Tab identity 或 Media 内容摘要。
+
+迁移和降级规则固定为：
+
+| 输入 | 结果 | 写入边界 |
+| --- | --- | --- |
+| 严格有效 v2 | 保留 root ratio/last-visible、Dock ratio/manual/last-visible、AI ratio/manual/last-visible；逻辑上升级为 v3，并注入 Media 安全默认 `0.20` | read 不 eager write；下一次获准的 preference commit 才用同一 key 写 v3，不能写回 v2 |
+| 严格有效 v3 | 原样使用已 normalized 的 root/Dock/AI 值和 `upper.media.ratio` | 后续所有 writer 只写 v3，并原样带回未被本次动作改变的 Media ratio |
+| v1、未知版本、损坏 JSON、额外/缺失 key、非法 ratio | 采用既有安全默认 | 不迁移、不写入、不清除原记录；不得创建 fallback store |
+| v3 ratio 在当前窗口与既有 minimum/temporary constraints 下不可实现 | 当前布局采用安全默认和既有 hard-stop projection | 保留原 v3 ratio，不因当前 geometry 不可实现而覆盖或清除；窗口变宽后仍可重新采用它 |
+
+v2 的实体记录可以在没有任何获准写入时暂时保留在既有 key 中，但它只被当作 migration input；一旦发生
+任何合法的 preference write，整个 record 必须以 v3 序列化。v2 -> v3 注入的 `0.20` 是固定迁移默认，
+不是由 AI、Export、resize、Project switch 或 Media body 推导的 Media 用户状态。
+
+#### 20.15.3 默认值、geometry projection 与 minimum 优先级
+
+Media 的安全默认 normalized ratio 固定为 `0.20`（20%）。理由是当前最小支持窗口 `1024` logical px、未来
+四项 Upper child 对应的三个既有 handle 各为 `8` logical px 时，pane 可用总宽为 `1000`；默认投影约为
+`200`，为 Media `196`、Program `480`、expanded Dock `280` 与 AI `36` 的共同最小组合留下 `4` logical px
+余量。该值是默认比例，不是固定 Media 宽度；更大窗口按当前 pane 总宽重新投影。
+
+恢复或拖动时，输入优先级固定为：
+
+1. 先扣除既有 splitter handle/style metrics，ratio 只作用于剩余 pane 尺寸。
+2. Media 始终可见且至少为 `196` logical px；Program 至少为 `480`；Dock 展开时至少为 `280`；AI 的
+   `36` rail、既有 expanded bounds、manual collapse 和其他当前 temporary state 继续由既有 Workspace
+   projection 决定。
+3. 若 ratio 与这些约束冲突，使用安全默认或既有 hard-stop projection；不得为了保持 ratio 隐藏 Media、
+   折叠 Media、压缩 Program、破坏 Dock manual collapse 或扩大 AI rail。
+4. 约束投影只改变当前 transient geometry，不反向修改保存的 Media ratio。window resize 重新计算当前几何，
+   但不覆盖用户保存值；回到可实现尺寸时继续使用该保存值。
+
+Media/Program handle 的 press 和 move 只改变 transient geometry。只有一个实际改变并通过最终 hard-stop、
+minimum 和 owner acceptance 的 Media release 才能把最终 pane 尺寸归一化为新的 `upper.media.ratio` 并通过
+唯一 owner 写 v3。回到原位置的 no-op release、取消、close、stale 或 owner revoke 不更新 ratio。
+
+#### 20.15.4 写入门与正常/失败/取消/降级/隐私矩阵
+
+| 状态 | Media preference 结果 | Project / Workspace / privacy 不变量 |
+| --- | --- | --- |
+| 正常 | 成功 Media release 后只由 `_WorkspaceLayoutPreferences` 写一个 v3 record；ratio 来自最终 accepted `QSplitter.sizes()`；root/Dock/AI 的未改变值原样保留 | 不改 Project、history、dirty、revision、selection、playhead、任务或媒体内容；Media body 仍为空且不可交互 |
+| 失败 | codec、QSettings sync 或 preference write 失败时沿用既有 transactional restore，保存的旧值保持；损坏/未知/非法记录采用安全默认 | 不清除旧值，不创建第二 store，不阻止 Editor 打开，不产生 Project mutation、Media state 或 raw exception UI |
+| 取消 | Escape、pointer cancel、close、stale、owner revoke 或回到起点都恢复 drag-start transient geometry，不写 Media ratio | pointer capture 按既有生命周期释放；Project、history、dirty、revision 和 preference value 不变 |
+| 降级 | `1024x680` 按 `196/480/280/36` minimum 与 handle metrics 做 hard-stop；Export temporary layout、window resize、不可实现 ratio 与 AI rail temporary state 只用安全 projection | 不自动隐藏或折叠 Media，不用 fallback/opaque state/假内容换空间；保存 ratio 不因 temporary geometry 被覆盖 |
+| 隐私 | v3 是 layout-only record：现有 root/Dock/AI layout fields 加单一 `upper.media.ratio` | 不含媒体路径、文件、缩略图、选择、任务、网络、Project 内容、媒体状态、tab/session identity、bytes 或上传数据 |
+
+事件写入规则进一步固定如下：
+
+- Media press、move、no-op release、cancel、Export 临时布局、window resize 和 Project switch 不写入或清除
+  `upper.media.ratio`。Project switch 只继续使用 application-private record，不建立 per-Project preference。
+- AI toggle/rail state 与 Dock manual collapse 可以按各自既有 owner 规则处理自己的字段，但不得从临时 geometry
+  改写、替换或清除已存在的 Media ratio；任何合法的整 record v3 write 都必须原样 carry forward 该 ratio。对尚未
+  含 Media 字段的严格 v2 record，首次合法 v3 serialization 只注入固定迁移默认 `0.20`；这项 schema 注入不是
+  AI/Dock action 对 Media ratio 的更新。Media 不增加 collapse 或 last-visible 状态。
+- v2 migration 注入的 `0.20` 只有在一次合法 v3 record serialization 中才可落到既有 key；这不是上述临时事件的
+  write-back，也不是 AI、Export、resize 或 invalid preference 更新 Media 的例外路径。
+- 无效 preference、minimum 冲突或窗口 resize 都不得为了“修正”数据而清除、回写或改写保存值。QSettings 写入
+ 失败仍只恢复同一 key 的旧 serialized value。
+
+#### 20.15.5 保留的 009A 禁令与后续实现门
+
+009A 的 Media body 继续为空、无数据 owner、无状态 owner、不可交互；不显示 Import、Search、cards、Source
+Monitor、加载/选择状态、thumbnail、路径、文件、网络、假错误、假状态、placeholder 文案或任何未实现按钮。
+静态标题 `Media`（如使用）不是 tab、button 或 Command 入口。该 preference repair 不创建 Media CommandId、
+Media data state、Project field、public API、第二 Media pane、第二 splitter、第二 renderer、第二 Theme owner
+或第二产品路线。
+
+009A1 形成时要求后续 reserved shell 实现必须用现有 private codec/Workspace test owners 验证：严格 v2 decode
+与字段保留、v3 exact shape round-trip、v1/unknown/corrupt/extra-field rejection、`0.20` default、
+minimum/handle projection、Media changed-release 的单次 v3 write、press/move/cancel/no-op 的零 Media update，
+以及 Export、resize、Project switch、AI state、Dock collapse 和 write failure 的 carry-forward/不写入结果。
+上述形成时要求已由第 20.16.1–20.16.2 节的实际源码、测试和全量自动验证登记；本次 docs-only 复审不新增
+测试、不修改源码。
+
+不需要新 ADR：009A1 没有新增 owner、依赖或产品路线，只在既有 `_WorkspaceLayoutPreferences` 内原子修复一个
+已发现的 schema 边界；007B2/007D 的 v2-only 文字保留为形成时的 AI/Dock 历史记录，不与本节形成第二 current
+writer oracle。若后续实现需要第二 preference owner、Project/schema/public API、Media 状态、CommandId、代码外
+的第二路线或测试范围越界，必须标记 `CONFLICT` 并停止回到战略门。
+
+`009A1` 形成时“v3 codec、Media reserved shell 接线和测试仍未完成”的文字只保留为历史语境。
+当前 v3 codec、reserved shell 接线及自动测试范围由第 20.16 节的
+`REVIEW-IMPL-DESKTOP-MEDIA-RESERVED-SHELL-009B = VERIFIED` 收口；009B 的累计正式 GUI 矩阵已由第
+20.16.4 节登记为全部 `PASS`；完整 Media Product、Import、Source Monitor、无障碍、完整 Desktop UI
+和发布仍为 `DEFERRED` 或后续独立门。
+
+### 20.16 `REVIEW-IMPL-DESKTOP-MEDIA-RESERVED-SHELL-009B = VERIFIED`
+
+`REOPEN 20.14/20.15` 仅针对其中“v3 codec、Media reserved shell 接线和测试尚未实施”的状态陈述，
+不重开 009A/009A1 已接受的 owner、负向边界、minimum、取消恢复或 schema 设计。实际源码、测试与 Git
+差异是本次状态触发证据；本批只修改本 Architecture 文档和 `PROJECT_CONTEXT.md`，不修改实现、测试、
+QSS/QML、Product、Contract、ADR、依赖或 API Map。
+
+#### 20.16.1 已验证的源码与测试范围
+
+当前实现与 20.14/20.15 一致，证据 owner 为既有 private Qt modules 和既有 UI tests：
+
+| 范围 | 已验证结果 | 证据边界 |
+| --- | --- | --- |
+| preference owner/key | `_WorkspaceLayoutPreferences` 仍是唯一 application-private owner，继续使用原始 `QSettings` key `workspace/layout_preferences`；未出现第二 store、Project 字段或公共 settings API | `_workspace_layout_preferences.py` 与 QSettings identity/round-trip 测试 |
+| codec/schema | 严格 v3 exact shape；严格 v2 只在内存中迁移并注入 `0.20`；非法、未知、损坏、缺失或 extra key 安全失败；写入/`sync` 失败 transactional restore 同一 key 的旧 serialized value | `_workspace_layout_preferences.py` 与 codec/migration/failure Qt tests |
+| Upper topology | Media、Program、Dock、AI 四列按此顺序存在；minimum 分别为 `196/480/280/36` logical px；Media 不可折叠，Media/Program 使用相邻 splitter，空 body 不可交互 | `_workspace_layout.py` 与 1920、1280、1024x680 topology/theme Qt tests |
+| Media interaction | Media drag 只在成功且实际改变的 release 写 ratio；cancel、Escape、close、resize、no-op、stale/owner stop 不写；写失败恢复旧 ratio；Export 临时布局不写 | Workspace Qt tests 的 Media drag、cancel、resize、Export 与 failure cases |
+| carry-forward | Export、resize、Project switch、AI state、Dock collapse/restore 均保留 Media preference；重开/切换后从同一 application-private record 恢复 | Workspace preference restore、AI/Dock、Export 与 project/tab cases |
+| invariants | 布局行为不改变 Project、history、dirty、revision、selection、playhead 或媒体内容；未新增公共 API、Project JSON 字段或 Timeline renderer 路线 | Project-state assertions、full pytest、Git diff/name audit；private modules 的 `__all__` 仍为空 |
+
+这些证据只证明上表所列的实现闭集。`Media` 静态标题和空 shell 不是 Media Product 入口，也不产生
+Import、Search、Source Monitor、媒体状态或媒体读取。
+
+#### 20.16.2 自动验证记录
+
+在本任务临时目录规则下，受影响的 `tests/ui/test_qt_application_entry.py`、
+`tests/ui/test_qt_semantic_theme.py`、`tests/ui/test_qt_workspace_window.py` 三个 Qt 测试文件为
+`230 passed、0 skipped、23 warnings`；全仓 `python -m pytest` 为 `2695 passed、1 skipped、29 warnings`。
+warnings 均为既有
+`av_preview_controller.py:240` 的 PySide `Failed to disconnect` `RuntimeWarning`，没有 009B failure。
+`python -m compileall -q src tests examples` 通过，`git diff --check` 通过。全仓测试与 compileall 均以
+`tests/.tmp/REVIEW-IMPL-DESKTOP-MEDIA-RESERVED-SHELL-009B/` 下的进程临时目录和 pycache 运行。
+
+全量 Markdown 本地链接检查覆盖 `83` 个 Markdown 文件、`799` 个本地目标：缺失文件目标为 `0`；发现
+3 个既有缺失锚点，分别位于 `docs/app/DOCUMENT_LIFECYCLE_V0_1.md` 与
+`docs/architecture/MOVIX_V2_V0_12_PLAN.md`，目标指向 `docs/app/COMMAND_ROUTING_V0_1.md` 或
+`docs/app/DOCUMENT_LIFECYCLE_V0_1.md`。这些文件不在本任务允许范围内；本次新增/修改的 009B 状态
+没有引入缺失的本地文件目标，锚点问题作为范围外文档残余风险保留。
+
+本次 Git 审计确认 cached diff 为空；既有 working-tree diff 仍包含 009B 实现涉及的两个 private source
+module、三个 UI test/QSS 文件和本节允许的两份文档。该复审没有暂存、提交、merge、rebase、push 或覆盖
+任何既有实现改动。
+
+#### 20.16.3 明确未验证与不声称完成
+
+- 未验证、未实现且不声称完成：Media Product、Import、Search、Source Monitor、媒体读取、媒体加载/选择
+  状态、thumbnail、路径、文件、网络或其他 Media 数据能力。
+- 已关闭：本节 20.16.4 登记的正式 `movix` 可见 Windows GUI 矩阵，包含三种尺寸、空 Media shell、相邻
+  splitter、拖动重启恢复、Escape 取消、carry-forward、稳定性与无 traceback。
+- 仍未完成且不声称完成：无障碍、完整 Desktop UI、完整 `NAV-003`/Product 场景、发布及任何完整媒体能力。
+  QTest/offscreen 和自动测试不能替代本节已登记的正式可见窗口证据。
+- 本状态不改变 Product、Contract、ADR、Project JSON、公共 API、Timeline renderer、依赖或 Git authority。
+
+#### 20.16.4 累计正式 GUI 验收清单（全部 `PASS`）
+
+正式证据只能来自本地物理 Windows console 的真实入口：运行 `movix` 或
+`movix PATH_TO_PROJECT`，可使用已有 `tests/fixtures/media/linked_av_project.movix.json` 作为
+`PATH_TO_PROJECT`。用户已通过正式入口直接观察并确认以下累计清单全部 `PASS`，覆盖 `1920`、`1280` 和
+`1024x680` 三个窗口尺寸。最终 splitter 宽度按用户选择保存，未直接编辑 `QSettings`；本登记不补造截图、
+DPR、重复次数、精确像素宽度或未提供的控制台日志。SSH、offscreen、临时窗口和 GUI harness 不构成并替代
+本清单的正式证据。
+
+| 项目 | 操作 | 预期可见结果与检查 | 状态 |
+| --- | --- | --- | --- |
+| 空 Media 与相邻 splitter | 打开正式入口，分别设置三种尺寸，观察 Media/Program 边界并尝试点击 shell body | Media 始终可见且至少 `196`，Program/Dock/AI 保持 `480/280/36` 下限；body 为空、无控件/状态/数据；Media/Program handle 可见且不改变拓扑 | `PASS` |
+| Media 拖动与重启恢复 | 拖动 Media/Program handle 到新位置，关闭并以同一 `PATH_TO_PROJECT` 重开 | 成功改变后的 Media ratio 恢复；无第二 pane/key；控制台无 traceback | `PASS` |
+| Escape 取消 | press/move Media splitter 后按 Escape，再 release/关闭 | 恢复 drag-start 几何，不写 Media ratio，不改变 Project/history/dirty/revision；pointer capture 释放 | `PASS` |
+| carry-forward | 依次操作 Dock、AI、Export、resize、Project switch，再检查/重开 | Media preference 不被这些动作清除或改写；其他布局动作保留 Media ratio；无异常窗口或假 Media 状态 | `PASS` |
+| 稳定性与 traceback | 三种尺寸完整走上述流程并观察控制台 | 正式窗口可见、可操作、无 traceback、无重复窗口、无卡死 | `PASS` |
+
+#### 20.16.5 当前阶段与下一步
+
+`REVIEW-IMPL-DESKTOP-MEDIA-RESERVED-SHELL-009B = VERIFIED` 现同时关闭本节列出的自动实现复审范围和
+20.16.4 的累计正式 GUI 矩阵；009B 不再为 `DEFERRED`。当前后续仅为独立 Media Product、无障碍、完整
+Desktop UI、完整 Product 场景和发布门，不因本次 GUI 证据而改变其边界。
+
+### 20.17 `DESIGN-QT-UI-INTERNATIONALIZATION-FOUNDATION-009E = Accepted`
+
+本节是 Movix Qt Widgets + Qt Quick i18n foundation 的唯一 current oracle。该接受登记来自用户已确认的
+语言和生命周期决定；`PROJECT_CONTEXT.md` 只记录当前阶段状态，不与本节建立第二行为 oracle。
+
+#### 20.17.1 用户结果、Product 锚点与范围
+
+用户结果是：应用启动时按系统 locale 选择可用静态 UI 文案；系统 locale 为 `zh_CN` 时显示已加载的
+Simplified Chinese catalogue，其余 locale 保留 English source text。Widgets 和 Qt Quick 在同一应用
+生命周期内看到一致的翻译结果，动态工程内容保持原样。
+
+本决定沿用本文既有 Desktop UI Product 锚点 `NAV-003`、`NAV-006`、`VIS-003`、`VIS-004`、`WP-SC-001`、
+`WP-SC-002` 及其现行 Contract/测试边界，不新增或改写 Product/PRD ID；`009E` 是 foundation 设计编号，
+不是 PRD 编号。设计接受本身不代表 catalogue、中文翻译、全仓历史文本迁移、完整无障碍、完整 Desktop UI 或
+发布完成；`009E1`/`009E1R` 的实现与验证状态见 §20.17.8。
+
+#### 20.17.2 唯一 owner、生命周期与资源边界
+
+唯一 owner 是 application-private `_QtTranslationOwner`。`application.py` 创建 `QApplication` 后，必须在
+任何 `WorkspaceWindow`、`QQuickView` 或 `QQmlComponent` 创建前建立并持有它，直到 application 生命周期结束。
+只有该 owner 可以创建、加载、安装或释放 `QTranslator`；不得在 Workspace、Timeline adapter、QML component、
+测试 helper 或其他模块中创建第二 translator owner。该 owner 不进入 package `__all__`，不成为公开 API。
+
+| 边界 | 唯一职责 | 明确不拥有 |
+| --- | --- | --- |
+| `application.py` / `_QtTranslationOwner` | 启动时读取系统 locale、校验并安装完整 translator；应用退出时释放 | Workspace 布局、Project、运行时语言切换、第二 composition root |
+| Qt Widgets | 静态文案使用 `tr()` 或 `QCoreApplication.translate()`；Action text、tooltip、status tip 和菜单沿同一路径 | CommandId、快捷键、可用态、Project/user data |
+| Qt Quick/QML | 静态文案使用 `qsTr()` | `qsTrId()`、翻译 owner、locale 选择、业务状态 |
+| `movix.ui` / ViewModel | 保持 Qt-free；私有 render projection 区分系统 fallback 文案与用户文本 | `QTranslator`、Qt 类型、统一翻译动态 model label |
+| Theme/QSS | 只消费既有视觉 token，负责颜色、边框、间距、密度和呈现状态 | 文案、翻译、命令、可见性、布局拓扑 |
+| 资源/打包 | `.ts` 源文件在仓库根 `i18n/`；编译 `.qm` 在 `src/movix/ui/qt/resources/translations/`，仅 `.qm` 进入 package data | `.ts` 运行时加载、Project 字段、持久化语言设置 |
+
+009E 设计形成时曾记录源码尚未有 `QTranslator`、`qsTr()`、`qsTrId()` 或 catalogue，package data 也没有
+translation 资源；这是设计阶段的历史状态，已由 `009E1`/`009E1R` 结束。当前唯一 owner 已使用
+`QTranslator`、Widgets `tr()`/`QCoreApplication.translate()` 和 QML `qsTr()`，`.ts`/`.qm` 已按上表路径
+提供并由 package data 纳入 `.qm`；实现阶段复用了既有 PySide6/Qt 工具链，未引入新的 runtime dependency。
+
+#### 20.17.3 语言、fallback 与翻译边界
+
+固定策略如下：
+
+1. source locale 是 English `en`，source text 必须可独立作为正式 UI 文案。
+2. 首批目标语言只有 Simplified Chinese `zh_CN`；启动时对 Qt system locale 的 canonical name 做精确
+   `zh_CN` 判定，命中才尝试加载中文 `.qm`，其他 locale 直接使用 English source text。
+3. catalogue 缺失、无法读取、无效或损坏时，owner 不安装半加载 translator，应用 fail-open 到 English
+   source text；不阻止启动、不伪造错误、不把 catalogue failure 变成 Project 或媒体状态。
+4. 不提供运行时切换、语言选择 UI、QSettings preference 或 Project 字段。运行时切换是 `FRONTIER`，只有
+   独立门同时定义 Widgets `LanguageChange` 和 QML retranslate 生命周期后才可重新评审。
+5. 用户项目名、轨道名、Clip 名、媒体名、路径和其他用户提供文本原样显示。时间码、帧率、数值、数值格式、
+   错误码、CommandId、objectName、QSettings key 和测试 selector 都不翻译。
+6. 私有 projection 可以提供系统 fallback，例如 Timeline、Video/Audio track fallback、Checking media、
+   Media status unavailable 以及 renderer failure/degraded 辅助文案；这些必须与用户动态 label 明确区分。
+   不得把所有 `modelData.label`、track name 或 clip name 统一送入翻译。
+
+#### 20.17.4 候选路线与 ADR 判断
+
+| 候选 | 判断 | 取舍 |
+| --- | --- | --- |
+| Qt `QTranslator` + Widgets `tr()`/`QCoreApplication.translate()` + QML `qsTr()` | **Accepted，推荐** | 一个 application-private owner 同时覆盖 Widgets/QML，复用 Qt TS/QM 工具链；代价是本批必须建立启动时加载、打包和 fail-open 测试 |
+| QML `qsTrId()` 为主、Widgets 使用 ID catalog | `DEFERRED`/不采用 | 可支持稳定 ID，但会引入第二套 source-ID 约定并扩大当前 projection、工具和迁移边界；与本批明确禁止 `qsTrId()` 不一致 |
+| gettext 或其他并行翻译系统 | `DEFERRED`/不采用 | 会产生第二 translator/toolchain owner、额外资源边界和运行时语义，不符合 Qt Widgets/QML 单一路径 |
+
+本决定不需要 ADR：没有引入公开边界、公开 API、持久化 schema、Project/schema、runtime dependency 或
+不可逆技术路线；既有 Qt application composition 仍是唯一接线点。没有需要 `REOPEN` 或 `SUPERSEDE` 的既有
+i18n Accepted oracle；009E 建立唯一 current foundation，不与历史文字并列。
+
+#### 20.17.5 正常、失败、取消、降级与隐私矩阵
+
+| 状态 | 结果 | Project、history、revision 与外部副作用 |
+| --- | --- | --- |
+| 正常 | application 创建 owner；精确 `zh_CN` 且 `.qm` 有效时安装中文，否则使用 English source text；所有后续 Widgets/QML consumer 看到同一选择 | 仅 application-global translator 状态变化；不改变 Project、dirty、history、revision、selection、playhead 或媒体内容 |
+| 失败 | `.qm` 缺失、无效、损坏或加载异常时丢弃该 translator 并 fail-open 到 English；不显示假错误 | 启动继续；不安装半加载 translator，不写 Project/QSettings，不产生第二 store 或错误媒体状态 |
+| 取消 | 当前没有用户可取消的 locale 操作，也没有运行时切换；启动前后不存在切换事务 | 不适用的取消窗口不制造状态；application 退出按既有生命周期释放 owner |
+| 降级 | 非 `zh_CN` 或无可用中文 catalogue 时使用完整 English source text；这不是产品错误 | 不隐藏 UI、不改写动态数据、不启用第二路线、不阻止 Workspace/Timeline 创建 |
+| 隐私 | 只读取系统 locale 和随包提供的 translation resource；不读取或上传 Project/media 内容 | 不持久化语言偏好，不记录项目名、路径、轨道名、Clip 名或媒体名的翻译副本 |
+
+#### 20.17.6 009E1/009E1R 已实施范围与后续债务
+
+`009E1`/`009E1R` 已实施并复审以下 Timeline/Workspace 静态文本范围：
+
+- `product_shell.py` 的菜单/Action text、tooltip、status tip：New、Open、Save、Save As、Close Tab、Undo、
+  Redo、Split、Delete、Export、Exit、Diagnostics、Zoom Out、Zoom In、Fit Sequence、Fit Selection；保持现有
+  `CommandId`、QAction identity、shortcut、router 和可用态不变。
+- `_window_chrome.py` 和 `_workspace_layout.py` 的菜单辅助文案、Media、Program Settings、Back、AI、Program
+  Monitor、Timeline、Export、Collapse/Expand 辅助文案；不翻译工程标题和其他动态用户数据。
+- `timeline_leaf.qml` 的 Snap、renderer unavailable/degraded 和 LINKED 等静态文案；ruler/timecode、数值、
+  `modelData.label`、resource token、错误码和动态 projection 数据保持其既有技术/用户数据边界。
+- `_timeline_render_projection.py` 中可见的系统 fallback 文案；系统 fallback 与用户 label 必须有可审计区分，
+  并保持 ViewModel Qt-free。
+
+后续债务包括 `_welcome_page.py`、`_workspace_program_settings.py`、`preview_panel.py`、`export_panel.py`、
+`_diagnostics_dialog.py`、`_workspace_exit_dialog.py` 及其他历史 Qt 文案。它们后续迁移时仍必须遵守本节，
+但不因 009E 接受而宣称已迁移；Program Monitor 的真实播放失败仍必须保持诚实。
+
+#### 20.17.7 历史实施任务提示（009E1 / 009E1R）
+
+以下代码块是 `009E` 设计接受后用于实施 `009E1`/`009E1R` 的历史任务提示词；它保留原始 allowlist、停止线
+和验证要求，不是当前实施门、当前授权或新的 Accepted oracle：
+
+```text
+这是当时的实际执行阶段提示词，建议在客户端使用 `luna max` 以控制 token 消耗。
+
+# IMPL-QT-UI-INTERNATIONALIZATION-FOUNDATION-009E1
+
+目标：实现已 Accepted 的 `DESIGN-QT-UI-INTERNATIONALIZATION-FOUNDATION-009E` 最小 Qt Widgets + Qt Quick
+i18n foundation，并迁移本任务明确列出的 Timeline/Workspace 静态文案。
+
+前置：完整读取 AGENTS.md、docs/PROJECT_CONTEXT.md、docs/DOCUMENTATION_INDEX.md，以及
+docs/architecture/MOVIX_V2_DESKTOP_UI_FOUNDATION_V0_1.md §20.17。复核当前 branch、HEAD、origin 关系、
+git status、cached diff、009B 登记的八个既有未暂存文件和 `git diff --check`。不得恢复、格式化、暂存或夹带
+既有改动。
+
+允许修改文件（严格 allowlist）：
+- src/movix/ui/qt/application.py
+- src/movix/ui/qt/_translation.py（新建，唯一 private `_QtTranslationOwner`）
+- src/movix/ui/qt/product_shell.py
+- src/movix/ui/qt/_window_chrome.py
+- src/movix/ui/qt/_workspace_layout.py
+- src/movix/ui/viewmodel/_timeline_render_projection.py
+- src/movix/ui/qt/resources/timeline/timeline_leaf.qml
+- pyproject.toml
+- i18n/movix_zh_CN.ts（新建）
+- src/movix/ui/qt/resources/translations/movix_zh_CN.qm（新建生成资源）
+- tests/ui/test_qt_translation.py（新建）
+- tests/ui/test_qt_application_entry.py
+- tests/ui/test_qt_workspace_commands.py
+- tests/ui/test_qt_workspace_window.py
+- tests/ui/test_qt_window_chrome.py
+- tests/ui/test_qt_timeline_quick_adapter.py
+- tests/ui/test_timeline_render_projection.py
+
+禁止修改：所有其他 src/、tests/、docs/、Product、Contract、ADR、DOCUMENTATION_INDEX、tokens/QSS（除非
+本 allowlist 另行列出，当前未列出）、Project/schema、公共 `__init__.py`、API Map、README、示例和任何 Git
+状态。不得安装依赖、创建第二 translator/theme owner、使用 `qsTrId()`/gettext、增加公开 API、QSettings
+语言 key、Project 字段、runtime language switch、第二 renderer、媒体状态、假媒体、第二 command 路线或
+fallback UI。
+
+实现不变量：
+- source locale 为 English `en`；只有 Qt system locale canonical name 精确为 `zh_CN` 时加载
+  `movix_zh_CN.qm`，其他 locale 保留 English source text。
+- `application.py` 在任何 WorkspaceWindow、QQuickView 或 QQmlComponent 创建前建立并持有唯一
+  `_QtTranslationOwner`；Widgets 只用 `tr()`/`QCoreApplication.translate()`，QML 只用 `qsTr()`。
+- `.ts` 仅位于仓库根 `i18n/`，`.qm` 仅位于 `src/movix/ui/qt/resources/translations/`，只有 `.qm`
+  进入 package data。catalogue 缺失、无效或损坏时不安装半加载 translator，fail-open 到 English，启动不被阻止。
+- ViewModel 保持 Qt-free；系统 fallback 文案与用户项目/轨道/Clip/媒体名称分开，时间码、帧率、数值、路径、
+  错误码、CommandId、objectName、QSettings key 和测试 selector 不翻译。
+- QSS/Theme 只拥有视觉 token；不得通过 QSS 驱动翻译、命令、可见性或布局拓扑。现有 QAction/CommandId/
+  shortcut/router identity 必须保持。
+
+聚焦测试：
+- 新 `test_qt_translation.py` 覆盖唯一 owner、application 创建顺序、en/zh_CN/其他 locale、缺失/无效/损坏
+  catalogue 的 fail-open、无半加载 translator、无运行时切换入口、Widgets/QML 共享结果和动态文本不变。
+- 更新 application entry、workspace command/window/chrome、Timeline Quick adapter 和纯 projection 测试，
+  证明静态文案可翻译但 CommandId、shortcut、objectName、技术数值和用户数据不变。
+- 运行受影响 Qt/纯 Python 测试、依赖方向与禁止项扫描、package data 检查、`git diff --check`；按仓库规则设置
+  `tests/.tmp/IMPL-QT-UI-INTERNATIONALIZATION-FOUNDATION-009E1/` 临时目录。不要运行与本任务无关的全量 UI 重构。
+
+正式 GUI 验收：自动测试后，只能使用正式 `movix` 或 `movix PATH_TO_PROJECT` 入口，在真实 Windows console
+分别以系统 locale 为 `zh_CN` 和非 `zh_CN` 启动。检查菜单、Action、Workspace、Timeline 的静态文案分别显示
+中文或 English source；Project/track/Clip/media 名称、路径、时间码、数值和错误码不被翻译；无语言设置 UI、无
+运行时切换、无假媒体/假错误、无 traceback、无重复窗口。若没有真实双 locale 环境，GUI 项目保持 `DEFERRED`，
+不得用 offscreen、临时窗口、HTML 或 GUI harness 替代。
+
+停止线：发现 locale、owner、fallback、资源路径与 §20.17 不一致，或需要额外依赖、公开 API、持久化语言设置、
+Project/schema、第二 translator/theme owner、第二 renderer、第二 command 路线、假数据或未列文件，立即标记
+`CONFLICT` 并停止回流。不得通过硬编码中文/英文绕过 i18n。
+
+交付：报告实际 diff/行号、测试和扫描证据、catalogue/package 生成结果、正式 GUI 状态、剩余历史债务和完整
+Git 状态。不得暂存、提交、merge、rebase、push 或恢复既有改动。
+```
+
+#### 20.17.8 实施状态、验证与剩余范围
+
+`REVIEW-IMPL-QT-UI-I18N-FOUNDATION-009E1 = VERIFIED`。`009E1R` 已修复 command-reason
+catalogue 提取与早期 translator 生命周期。实现已经建立唯一 application-private `_QtTranslationOwner`：
+`application.py` 在创建 `QApplication` 后、任何 `WorkspaceWindow`、`QQuickView` 或 `QQmlComponent` 前建立并
+持有 owner，应用退出时释放。启动时只对 Qt system locale 的 canonical name 做精确 `zh_CN` 判定；命中才尝试
+加载 `src/movix/ui/qt/resources/translations/movix_zh_CN.qm`，其他 locale 直接保留 English source text。
+
+`.ts` 源文件位于 `i18n/movix_zh_CN.ts`，仅编译后的 `.qm` 位于 package data；有效 catalogue 安装到同一
+application translator，缺失、无效、损坏或加载异常均丢弃 translator 并 English fail-open，不阻止启动、不安装
+半加载 translator、不伪造错误。catalogue 共 80 条 `finished` message。Widgets/QML 静态文案已分别通过
+`tr()`/`QCoreApplication.translate()` 与 `qsTr()` 接入；私有 fallback sentinel 已实施，用于区分可翻译的系统
+fallback 与不翻译的用户动态文本。项目名、轨道名、Clip 名、媒体名、路径、时间码、帧率、数值、错误码、
+`CommandId`、`objectName`、QSettings key 和测试 selector 均保持原样。
+
+受影响测试为 `356 passed`；全量自动门为 `2707 passed、1 skipped`。既有 29 个 `av_preview` disconnect
+warnings 保持为非阻塞清理噪声。实现没有第二 translator、语言 preference、运行时切换或 Project/schema/API 变化；
+运行时切换仍为 `FRONTIER`，非本批历史 Qt 文案迁移仍为 `DEFERRED`。
+
+正式 `zh_CN` GUI 验收：用户通过正式 `movix` 入口在真实 Windows 系统 locale 下直接观察，确认
+`QLocale.system().name() = zh_CN`。Widgets/QML 静态中文文案、动态用户数据保持原样，以及正式入口稳定性
+均由用户确认通过；该项正式 GUI 证据为 `PASS`。自动测试中的 English fallback 只证明自动 fallback 行为，
+不属于正式 GUI 证据。
+
+非 `zh_CN` 真实系统 locale 未执行，继续 `DEFERRED`；因此 009E 只关闭 `zh_CN` 正式 GUI 子门，不宣称
+双 locale 正式 GUI 门完成。该延期不改变本 foundation 已 `VERIFIED` 的自动证据，也不等同完整无障碍、完整
+Desktop UI、完整 Product 或发布完成。
+
+### 20.18 `REVIEW-IMPL-QT-TIMELINE-VISUAL-CONVERGENCE-009C4 = VERIFIED`
+
+本节登记 009C4 及 R/R2/R3/R4 的最终实现复审。R/R2/R3/R4 是同一条
+Timeline visual convergence 实现链上的人工验收修复，不是第二路线，也没有
+新增 owner、renderer、Project schema、公共 API 或兼容路径。本节对应
+[Timeline Editing Requirements](../product/TIMELINE_EDITING_REQUIREMENTS_V0_1.md)
+§7.2、`TE-REQ-041`–`TE-REQ-045`、`TE-SC-014`、`TE-SC-015`，并遵循
+Timeline Rendering Architecture §5.6.6 的已接受边界。
+
+#### 20.18.1 最终可见行为
+
+- ruler 使用真实 `Time`、`FrameRate` 和 accepted viewport 生成连续、自然的
+  major/minor tick；tick 只存在于 ruler，不延伸到轨道 body。
+- ruler、canvas 和 track lane 使用既有 semantic token hierarchy。Track Header
+  来自真实 projection，并与对应的 V/A lane 对齐。
+- 普通 Clip、linked A/V composite card 和完整 playhead 层级均可见，时间映射
+  与同一 accepted projection 保持一致。
+- Undo、Redo、Zoom、Fit 的按钮各自复用既有同一 `QAction` 实例及路径；Snap
+  继续由 adapter 私有 owner 持有。
+- splitter 只改变语义视觉表现，不改变 hit geometry、preference 或 Escape
+  cancel 语义。
+
+#### 20.18.2 最终 horizon 语义与不变量
+
+- 内容可视宽度仍为 `(W - gutter - 2 * framing) / scale`。
+- presentation horizon 额外覆盖右 framing，使 ruler/lane 到达最终 viewport
+  右边缘；右 framing 只扩大 presentation horizon，不扩大内容可视宽度，亦不
+  改变 visible time 的真相。
+- tick 按自然间隔生成到最终 presentation horizon；最后一个自然 tick 必须位于
+  viewport 右边界或其外侧，QML 通过 ruler clip 裁切边界外部分；不强造一个恰好
+  位于右边缘的非自然 tick。
+- Move、Undo/Redo、zoom、scroll、Fit、resize，以及 scrollbar 动态转换后的
+  accepted viewport 变化都会重新计算 horizon、ruler/lane 宽度和 tick。
+- 该转换不改变 visible time、Fit、scroll maximum、navigation tail、节目 EOS、
+  Project/history/dirty/revision 或项目 duration。
+
+#### 20.18.3 自动证据与正式入口人工证据
+
+修复前动态 Move 场景中 ruler/scene 右边界为 `1088`、最后 tick 为 `1024`，
+存在 `64px` 缺口；修复后最后自然 tick 为 `1120`，覆盖 `1088`。accepted
+viewport、root、container 和 scrollbar 状态一致，`pending proposal = false`。
+
+已登记的自动证据为：聚焦测试 `195 passed`；全量 pytest `2783 passed,
+1 skipped`；`compileall`、package-data/禁止项扫描和 `git diff --check` 通过；
+cached diff 为空；canonical fixture 与 HEAD hash 一致；范围外新增路径为 `0`。
+
+用户已通过正式入口
+`movix tests/.tmp/009C4R4/linked_av_project.movix.json`，在 `1920`、`1280`、
+`1024x680` 三种尺寸下完成累计人工验收，检查 initial、Move later、Move earlier、
+Undo、Redo、zoom、scroll 和 Fit；各状态的 ruler/tick/lane 均无右侧空白，且无
+traceback。该文件是 tracked canonical fixture 的任务临时副本；用户未直接打开或修改
+tracked canonical fixture。CUA 未暴露应用不改变该结论，用户直接观察属于正式产品入口
+证据，因此本范围不再标记为 `DEFERRED`。
+
+#### 20.18.4 范围边界
+
+本节只关闭 009C4 的 Timeline visual convergence 实现、自动证据和正式入口
+人工验收，不代表完整 Desktop UI、Timeline Product、Media Product、真实
+waveform/filmstrip、decoder/cache、无障碍、性能、Linux、打包或发布完成。
+
+009B Media splitter 的独立完整人工矩阵现为 `PASS`。009E 的 `zh_CN` 正式 GUI 子门为 `PASS`；只有非
+`zh_CN` 真实 Windows 系统 locale 的正式 GUI 验收仍为 `DEFERRED`，因此不宣称双 locale 门完成。上述独立
+门的其他范围边界不会因本节登记而改变。

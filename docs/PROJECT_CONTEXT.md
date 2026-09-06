@@ -21,7 +21,8 @@ Movix是desktop-first、not desktop-only的AI-first专业非线性视频编辑�
 | Media admission | `MediaObservationOwner`唯一拥有物理observation与batch provenance；shared preflight只消费owner-issued证据。fresh完整unverified/match可在binding与capability满足时READY；changed/missing/unsupported阻塞。正式Import/Replace/Relink恢复入口尚未实现 | [Expected Media Baseline §18-19](media/EXPECTED_MEDIA_BASELINE_V0_1.md)、[Consumer Preflight](program/PROGRAM_CONSUMER_PREFLIGHT_ADAPTERS_V0_1.md) |
 | Timeline renderer | 正式Workspace使用唯一私有`QQuickView + QWidget.createWindowContainer()`，旧QGraphics Timeline已删除。Python owner投影immutable envelope；QML仅消费可见投影，不拥有Project、编辑或媒体真相。linked A/V为单卡，已有selection、同轨move/trim hard-stop、取消及一次提交 | [Timeline Rendering Architecture](architecture/MOVIX_V2_TIMELINE_RENDERING_ARCHITECTURE_V0_1.md)、[ADR-0007](adr/0007-widgets-shell-qt-quick-timeline-renderer.md) |
 | Timeline viewport / Snap | 双轴Widgets scrollbar、zoom/Fit与每标签viewport已接线；Snap为不持久化的每标签开关，仅支持当前同轨body move。目标为可见playhead、其他Clip edge、Sequence start或内容EOS；cancel/stale/tab切换清除反馈 | [Timeline Requirements §7.2](product/TIMELINE_EDITING_REQUIREMENTS_V0_1.md)、[Timeline Rendering Architecture](architecture/MOVIX_V2_TIMELINE_RENDERING_ARCHITECTURE_V0_1.md) |
-| Desktop presentation | 唯一Theme/layout owner，当前固定Dark；Settings/Export共享Dock、AI reserved shell与相邻splitter已接线，使用同一private preference owner的v2记录；reserved shell不代表AI产品能力，Media/Source产品入口尚未实现 | [Desktop UI Foundation §20](architecture/MOVIX_V2_DESKTOP_UI_FOUNDATION_V0_1.md) |
+| Desktop presentation | 唯一Theme/layout owner，当前固定Dark；Settings/Export共享Dock、AI reserved shell、空Media reserved shell与相邻splitter已接线。Media layout使用同一private preference owner的v3记录及既有v2内存迁移；空shell不是Media/AI产品能力 | [Desktop UI Foundation §20](architecture/MOVIX_V2_DESKTOP_UI_FOUNDATION_V0_1.md) |
+| Qt i18n | 唯一application-private translator；source English，精确`zh_CN`加载catalogue，失败保留English。Widgets/QML静态文本走既有i18n，用户数据和技术标识不翻译；无语言偏好或运行时切换 | [Desktop UI Foundation §20.17](architecture/MOVIX_V2_DESKTOP_UI_FOUNDATION_V0_1.md) |
 | Diagnostics | 唯一application-global runtime/redactor/writer，受限View/Details/Copy/Open Folder/Retry、Workspace/Media/Preview/Export/Theme consumer已接线；G2D-G2G与FDL-07有界化已由001G3接受，不再把001G2D作为待开始任务。Windows `movix --debug`共用同一入口；terminal失效按已接受策略强退，普通日志降级不修改Project | [Local Diagnostics Runtime §38](app/LOCAL_DIAGNOSTICS_RUNTIME_V0_1.md)、[Application Entry / Welcome](app/DESKTOP_APPLICATION_ENTRY_WELCOME_V0_1.md) |
 
 Core是工程内容真相；Qt/PyAV对象不进入Project JSON或editing history，工程时间使用精确Time/FrameRate/TimeRange。完整依赖边由根 `AGENTS.md`拥有。
@@ -36,7 +37,12 @@ Core是工程内容真相；Qt/PyAV对象不进入Project JSON或editing history
 | 独立音频001S、001S2 | 自动与正式`movix PATH_TO_PROJECT`人工范围已VERIFIED：audio-only、独立Audio、linked/unlinked、静音、多贡献启动前阻塞与恢复 | mixer及完整Audio/Preview/Export仍未完成；人工证据见本文§5所列Git快照的001S登记，早期Architecture中的待验收文字不覆盖该后续证据 |
 | Qt Quick C4 / 006D | 单renderer原子切换、旧路线清理、约定GUI与Normal/Debug RHI观察已VERIFIED | 技术backend观察不代表硬件承诺或性能保证；详见[Rendering Architecture](architecture/MOVIX_V2_TIMELINE_RENDERING_ARCHITECTURE_V0_1.md) |
 | 同轨Snap 007B | 自动回归与正式Windows GUI九项清单已通过，包括开关、四类target、反馈、release/Undo/Redo、取消/关闭与无traceback | 不关闭完整`TE-REQ-061–065`/`TE-SC-011`；提交`a5cc6f9`保留该项证据 |
+| Media reserved shell 009B | 实现复审与三种窗口尺寸的正式GUI矩阵均已通过 | 仅为空shell、splitter、偏好恢复与取消/carry-forward；[Foundation §20.16](architecture/MOVIX_V2_DESKTOP_UI_FOUNDATION_V0_1.md)保留完整清单 |
+| Qt i18n 009E / 009E1 | 自动复审VERIFIED；真实Windows系统locale为`zh_CN`时，静态中文、动态数据原样及入口稳定性已PASS | 非`zh_CN`真实系统locale的正式GUI仍DEFERRED；不宣称双locale门完成，详见[Foundation §20.17.8](architecture/MOVIX_V2_DESKTOP_UI_FOUNDATION_V0_1.md) |
+| Timeline visual convergence 009C4及R/R2/R3/R4 | 自动与正式入口累计人工验收VERIFIED；ruler/tick/lane在Move、Undo/Redo、zoom、scroll、Fit后覆盖最终viewport，horizon仅属presentation | [Foundation §20.18](architecture/MOVIX_V2_DESKTOP_UI_FOUNDATION_V0_1.md)拥有详细行为、测试与人工证据 |
 | Project Format错误隐私 | 七类错误的安全文案与typed非fatal路径已有自动和局部人工证据 | 含isolated Debug `reference_error`/`model_invalid`的完整隐私矩阵仍DEFERRED，见[Workspace Lifecycle §27](app/WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md) |
+
+当前剩余i18n人工项：在本地物理Windows console、真实系统locale为非`zh_CN`时，从正式`movix`及`movix tests/fixtures/media/linked_av_project.movix.json`进入Welcome/Workspace，检查Widgets/QML静态English、用户名称与路径不变、窗口可操作及无traceback。自动English fallback、环境变量模拟locale或offscreen结果不能替代该证据；累计记录继续在Foundation §20.17维护。
 
 既有PySide signal disconnect warnings，以及部分Windows账户的symlink权限或测试临时目录清理提示，按实际测试结果区分失败与环境残余，不泛化为跳过Qt验证的理由。`tools/windows_ssh_ui_regression/`提供有限技术回归，不代替物理console的正式产品验收。
 
@@ -49,15 +55,15 @@ Core是工程内容真相；Qt/PyAV对象不进入Project JSON或editing history
 | Audio / real media | mixer DSP的owner/算法/格式/时延在首个多贡献执行批前决定；Timeline unlink产品入口、真实filmstrip/waveform/decoder/cache artifact待实现 | [Audio Requirements](product/AUDIO_MIXING_REQUIREMENTS_V0_1.md)、[Media Requirements](product/MEDIA_ASSET_MANAGEMENT_REQUIREMENTS_V0_1.md) |
 | Preview / Program | Canvas fit/center/black、完整逐帧/scrub/timecode/Source transport、媒体恢复；`PM-SC-034`只完成成功提交后的fresh refresh，`035–037/040–043`仍未完成；`038/039/044`已完成。TextClip与contentless trailing gap等Program缺口仍在 | [Preview Requirements](product/PREVIEW_MONITORING_REQUIREMENTS_V0_1.md)、[A/V Preview Contract](app/AV_PREVIEW_COORDINATION_V0_1.md) |
 | Export | 外部目标变化保护`EDL-REQ-028`、专业preset/队列/报告、跨重启与正式分发仍未完成 | [Export Requirements](product/EXPORT_DELIVERY_REQUIREMENTS_V0_1.md) |
-| AI / Desktop | 真实AI workflow仍为FRONTIER；完整Media/Source、Light主题与语言支持等仍未完成 | [AI Requirements](product/AI_EDITING_REQUIREMENTS_V0_1.md)、[Desktop UI Foundation](architecture/MOVIX_V2_DESKTOP_UI_FOUNDATION_V0_1.md) |
+| AI / Desktop | 真实AI workflow仍为FRONTIER；完整Media/Source、Light主题、语言偏好/运行时切换等不由reserved shell或当前i18n自动完成 | [AI Requirements](product/AI_EDITING_REQUIREMENTS_V0_1.md)、[Desktop UI Foundation](architecture/MOVIX_V2_DESKTOP_UI_FOUNDATION_V0_1.md) |
 | 平台 / 性能 / 发布 | Windows为当前主门，Linux统一兼容门、完整PySide6矩阵、混合DPI、多显示器、系统阴影、Snap Layout hover等未覆盖范围保留；真实媒体性能、打包与发布未完成 | [Portability](architecture/MOVIX_V2_PORTABILITY_STRATEGY.md)、[Performance Requirements](product/PERFORMANCE_PROXY_CACHE_REQUIREMENTS_V0_1.md) |
 
 `006N`无障碍延期保持有效，只有用户在UI范围固定后明确重开才恢复该范围，不删除既有普通快捷键或文本/IME安全。旧R档、固定响应阈值及C4 performance campaign已按`006A`撤销，不作为当前门；真实消费者后的性能观察仍需按Product执行。
 
-下一步由用户选择具体能力，按根规则直接推进已有边界内的工作；仅在真实产品结果、owner或长期契约尚未确定时使用战略流程。
+下一步由用户选择具体能力，按根规则直接推进已有边界内的工作；仅在真实产品结果、owner或长期契约尚未确定时使用战略流程。非`zh_CN`人工项需要相应真实Windows环境，不能据此暂停独立功能开发，也不能关闭双locale或发布门。
 
 ## 5. 历史与阅读入口
 
 完整领域导航见[DOCUMENTATION_INDEX.md](DOCUMENTATION_INDEX.md)。旧Document Lifecycle、Command Routing、Project JSON v0.1-v0.3与已完成Plan用于历史调查，不指导当前owner或新任务范围。
 
-本次摘要整理保留既有完成/延期边界；旧批次流水、历史测试数字与分支拓扑可通过 `git log -- docs/PROJECT_CONTEXT.md` 查询，整理前已提交快照为 `6e785a4:docs/PROJECT_CONTEXT.md`。本入口不再重复保存那些流水。
+本次摘要整理保留既有完成/延期边界；旧批次流水、历史测试数字与分支拓扑可通过 `git log -- docs/PROJECT_CONTEXT.md` 查询，整理前已提交快照为 `6e785a4:docs/PROJECT_CONTEXT.md`。009B、009E、009C4详细证据仍在Desktop UI Foundation对应章节。本入口不再重复保存那些流水。

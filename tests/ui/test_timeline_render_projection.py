@@ -1,12 +1,12 @@
 from __future__ import annotations
 
-from dataclasses import FrozenInstanceError, fields
+from dataclasses import FrozenInstanceError, fields, replace
 from fractions import Fraction
 import inspect
 
 import pytest
 
-from movix.core import Time, TimeRange, TrackKind
+from movix.core import FrameRate, Time, TimeRange, TrackKind
 from movix.ui.viewmodel import TimelineViewModel, TrackView
 from movix.ui.viewmodel import _timeline_render_projection as projection_module
 from movix.ui.viewmodel._timeline_render_projection import (
@@ -17,6 +17,7 @@ from movix.ui.viewmodel._timeline_render_projection import (
     _TimelineRenderProjectionOwner,
     _TimelineViewportPayload,
     _TimelineViewportVisual,
+    TIMELINE_GUTTER_WIDTH,
 )
 
 from tests.core.support import make_linked_av_scenario, make_scenario
@@ -79,6 +80,7 @@ def _owner_publish_kwargs(
     owner: _TimelineRenderProjectionOwner,
     *,
     selection_correlation: str = "selection-0",
+    project_revision: int = 0,
     runtime_revision: int = 0,
     selected_clip_ids: tuple[str, ...] = (),
     primary_clip_id: str | None = None,
@@ -94,7 +96,7 @@ def _owner_publish_kwargs(
         "runtime_generation": 0,
         "tab_revision": 0,
         "session_revision": 0,
-        "project_revision": 0,
+        "project_revision": project_revision,
         "runtime_revision": runtime_revision,
         "selection_correlation": selection_correlation,
         "selected_clip_ids": selected_clip_ids,
@@ -121,6 +123,36 @@ def _publish_owner_view_model(
     return owner.publish_view_model(
         view_model,
         **_owner_publish_kwargs(owner, **kwargs),
+    )
+
+
+def _publish_owner_viewport(
+    owner: _TimelineRenderProjectionOwner,
+    envelope: _TimelineRenderEnvelope,
+    payload: _TimelineViewportPayload,
+) -> _TimelineRenderEnvelope | None:
+    return owner.publish_viewport(
+        payload,
+        tab_id=envelope.tab_id,
+        session_id=envelope.session_id,
+        runtime_id=envelope.runtime_id,
+        runtime_generation=envelope.runtime_generation,
+        current_tab_id=envelope.tab_id,
+        base_viewport_revision=envelope.viewport_revision,
+        expected_renderer_epoch=envelope.renderer_epoch,
+        expected_render_generation=envelope.render_generation,
+    )
+
+
+def _expected_ruler_width(envelope: _TimelineRenderEnvelope) -> Fraction:
+    visible = envelope.viewport_visual.visible_scene_geometry
+    presentation_width = visible.width + (
+        envelope.viewport_visual.framing_inset_x
+        / envelope.viewport_visual.scale_x
+    )
+    return max(
+        envelope.snapshot.content_width + Fraction(TIMELINE_GUTTER_WIDTH),
+        Fraction(TIMELINE_GUTTER_WIDTH) + visible.x + presentation_width,
     )
 
 
@@ -167,6 +199,47 @@ def test_render_snapshot_is_immutable_and_leaf_only() -> None:
         value.visual_key.startswith("clip-")
         for value in snapshot.clips
     )
+
+
+def test_system_fallback_labels_are_separate_from_user_projection_text(
+) -> None:
+    view_model = _linked_view_model()
+    fallback_view_model = replace(
+        view_model,
+        timeline_name="",
+        tracks=tuple(
+            replace(track, name="") for track in view_model.tracks
+        ),
+        clips=tuple(replace(clip, label="") for clip in view_model.clips),
+    )
+    fallback = _TimelineRenderProjection(fallback_view_model).snapshot
+
+    assert fallback.ruler.label == "\x1fTimeline"
+    assert all(track.label.startswith("\x1f") for track in fallback.tracks)
+    assert all(clip.label.startswith("\x1f") for clip in fallback.clips)
+    assert all(card.label.startswith("\x1f") for card in fallback.cards)
+
+    user_view_model = replace(
+        view_model,
+        timeline_name="Editorial timeline",
+        tracks=tuple(
+            replace(track, name=f"User track {track.index + 1}")
+            for track in view_model.tracks
+        ),
+        clips=tuple(
+            replace(clip, label=f"User clip {index + 1}")
+            for index, clip in enumerate(view_model.clips)
+        ),
+    )
+    user = _TimelineRenderProjection(user_view_model).snapshot
+
+    assert user.ruler.label == "Editorial timeline"
+    assert all(
+        not track.label.startswith("\x1f") for track in user.tracks
+    )
+    assert all(not clip.label.startswith("\x1f") for clip in user.clips)
+    assert all(not card.label.startswith("\x1f") for card in user.cards)
+    assert user.cards[0].label == "User clip 1"
 
 
 def test_playhead_projection_covers_zero_middle_eos_and_after_eos() -> None:
@@ -461,8 +534,560 @@ def test_viewport_visual_keeps_private_framing_inset_outside_scene_geometry() ->
     assert changed is not None
     assert changed.viewport_visual.framing_inset_x == Fraction(32, 1)
     assert changed.viewport_visual.visible_scene_geometry.x == Fraction(12, 1)
-    assert changed.viewport_visual.visible_scene_geometry.width == Fraction(288, 1)
+    assert (
+        changed.viewport_visual.visible_scene_geometry.width
+        == Fraction(224, 1)
+    )
     assert changed.viewport_visual.pixel_scroll_x == Fraction(24, 1)
+
+
+@pytest.mark.parametrize(
+    "edit_rate",
+    (
+        pytest.param(FrameRate(24, 1), id="24fps"),
+        pytest.param(FrameRate(25, 1), id="25fps"),
+        pytest.param(FrameRate(30, 1), id="30fps"),
+        pytest.param(FrameRate(60, 1), id="60fps"),
+    ),
+)
+@pytest.mark.parametrize(
+    "horizontal_scale",
+    (
+        pytest.param(Fraction(1, 2), id="half-scale"),
+        pytest.param(Fraction(1), id="one-scale"),
+        pytest.param(Fraction(4), id="four-scale"),
+        pytest.param(Fraction(16), id="sixteen-scale"),
+    ),
+)
+@pytest.mark.parametrize(
+    "duration",
+    (
+        pytest.param("short", id="one-frame-timeline"),
+        pytest.param("long", id="one-hour-timeline"),
+    ),
+)
+def test_ruler_ticks_are_continuous_frame_aligned_and_viewport_scoped(
+    edit_rate: FrameRate,
+    horizontal_scale: Fraction,
+    duration: str,
+) -> None:
+    timeline_duration = (
+        Time.frames(1, edit_rate)
+        if duration == "short"
+        else Time.seconds(3_600)
+    )
+    scenario = make_linked_av_scenario(
+        edit_rate=edit_rate,
+        source_rate=edit_rate,
+        asset_start=Time.seconds(1),
+        duration=timeline_duration,
+        video_duration=Time.seconds(7_200),
+        audio_duration=Time.seconds(7_200),
+    )
+    view_model = TimelineViewModel.from_timeline(
+        scenario.editor.timeline,
+        edit_rate=edit_rate,
+    )
+    owner = _TimelineRenderProjectionOwner(
+        tab_id="tab-1",
+        session_id="session-1",
+        runtime_id="runtime-1",
+        runtime_generation=0,
+    )
+    initial = _publish_owner_view_model(owner, view_model)
+    assert initial is not None
+
+    visible_range = TimeRange.from_start_end(
+        Time.seconds(1),
+        Time.seconds(3),
+    )
+    payload = _TimelineViewportPayload(
+        horizontal_scale=horizontal_scale,
+        offset=(Fraction(100), Fraction(0)),
+        logical_viewport_size=(Fraction(640), Fraction(360)),
+        normalized_dpr=Fraction(1),
+        visible_time_range=visible_range,
+        framing_inset_x=Fraction(32),
+    )
+    changed = owner.publish_viewport(
+        payload,
+        tab_id=initial.tab_id,
+        session_id=initial.session_id,
+        runtime_id=initial.runtime_id,
+        runtime_generation=initial.runtime_generation,
+        current_tab_id=initial.tab_id,
+        base_viewport_revision=initial.viewport_revision,
+        expected_renderer_epoch=initial.renderer_epoch,
+        expected_render_generation=initial.render_generation,
+    )
+    assert changed is not None
+    ticks = changed.snapshot.ticks
+    assert ticks
+    assert any(tick.is_major for tick in ticks)
+    assert any(not tick.is_major for tick in ticks)
+    assert len(ticks) <= projection_module._RULER_MAX_TICK_COUNT
+    assert tuple(tick.geometry.x for tick in ticks) == tuple(
+        sorted(tick.geometry.x for tick in ticks)
+    )
+    assert len({tick.geometry.x for tick in ticks}) == len(ticks)
+    for tick in ticks:
+        frame_count = int(tick.visual_key.removeprefix("tick-"))
+        frame_time = Time.frames(frame_count, edit_rate)
+        assert tick.geometry.x == (
+            frame_time.to_fraction() * view_model.pixels_per_second
+        )
+        if tick.is_major:
+            assert tick.label
+        else:
+            assert tick.label == ""
+    assert changed.viewport_visual.visible_scene_geometry.x == Fraction(100)
+    assert changed.viewport_visual.visible_scene_geometry.width == (
+        Fraction(448) / horizontal_scale
+    )
+
+
+@pytest.mark.parametrize(
+    "edit_rate",
+    (
+        pytest.param(FrameRate(24, 1), id="24fps"),
+        pytest.param(FrameRate(25, 1), id="25fps"),
+        pytest.param(FrameRate(30, 1), id="30fps"),
+        pytest.param(FrameRate(60, 1), id="60fps"),
+    ),
+)
+@pytest.mark.parametrize("empty", (False, True), ids=("short", "empty"))
+def test_ruler_presentation_horizon_covers_the_visible_body(
+    edit_rate: FrameRate,
+    empty: bool,
+) -> None:
+    if empty:
+        scenario = make_scenario(
+            edit_rate=edit_rate,
+            source_rate=edit_rate,
+        )
+    else:
+        scenario = make_linked_av_scenario(
+            edit_rate=edit_rate,
+            source_rate=edit_rate,
+            duration=Time.frames(1, edit_rate),
+        )
+    view_model = TimelineViewModel.from_timeline(
+        scenario.editor.timeline,
+        edit_rate=edit_rate,
+    )
+    owner = _TimelineRenderProjectionOwner(
+        tab_id="tab-1",
+        session_id="session-1",
+        runtime_id="runtime-1",
+        runtime_generation=0,
+    )
+    initial = _publish_owner_view_model(owner, view_model)
+    assert initial is not None
+
+    payload = _TimelineViewportPayload(
+        horizontal_scale=Fraction(4),
+        offset=(Fraction(0), Fraction(0)),
+        logical_viewport_size=(Fraction(640), Fraction(360)),
+        normalized_dpr=Fraction(1),
+        visible_time_range=TimeRange(
+            Time.zero(),
+            Time.frames(1, edit_rate),
+        ),
+        framing_inset_x=Fraction(32),
+    )
+    changed = owner.publish_viewport(
+        payload,
+        tab_id=initial.tab_id,
+        session_id=initial.session_id,
+        runtime_id=initial.runtime_id,
+        runtime_generation=initial.runtime_generation,
+        current_tab_id=initial.tab_id,
+        base_viewport_revision=initial.viewport_revision,
+        expected_renderer_epoch=initial.renderer_epoch,
+        expected_render_generation=initial.render_generation,
+    )
+    assert changed is not None
+
+    expected_visible_scene_width = Fraction(112)
+    expected_ruler_width = Fraction(TIMELINE_GUTTER_WIDTH) + (
+        expected_visible_scene_width + Fraction(32, 4)
+    )
+    old_ruler_width = Fraction(TIMELINE_GUTTER_WIDTH) + (
+        expected_visible_scene_width
+    )
+    assert changed.viewport_visual.visible_scene_geometry.width == (
+        expected_visible_scene_width
+    )
+    assert changed.snapshot.ruler.geometry.width >= expected_ruler_width
+    assert changed.snapshot.ruler.geometry.width > old_ruler_width
+    assert changed.snapshot.tracks
+    assert all(
+        track.geometry.width == changed.snapshot.ruler.geometry.width
+        for track in changed.snapshot.tracks
+    )
+    assert changed.snapshot.ticks
+    assert changed.viewport_visual.visible_scene_geometry.x == Fraction(0)
+    expected_duration = (
+        Time.zero() if empty else Time.frames(1, edit_rate)
+    )
+    assert view_model.duration == expected_duration
+    assert owner.projection is not None
+    assert owner.projection._duration == expected_duration
+
+
+@pytest.mark.parametrize(
+    "horizontal_scale",
+    (
+        pytest.param(Fraction(1), id="scale-1"),
+        pytest.param(Fraction(6, 5), id="scale-1-2"),
+        pytest.param(Fraction(4), id="scale-4"),
+    ),
+)
+@pytest.mark.parametrize(
+    "offset_x",
+    (
+        pytest.param(Fraction(0), id="offset-zero"),
+        pytest.param(Fraction(100), id="offset-nonzero"),
+    ),
+)
+@pytest.mark.parametrize(
+    "normalized_dpr",
+    (
+        pytest.param(Fraction(1), id="dpr-1"),
+        pytest.param(Fraction(2), id="dpr-2"),
+    ),
+)
+def test_presentation_horizon_adds_only_the_right_framing_inset(
+    horizontal_scale: Fraction,
+    offset_x: Fraction,
+    normalized_dpr: Fraction,
+) -> None:
+    scenario = make_scenario()
+    view_model = TimelineViewModel.from_timeline(
+        scenario.editor.timeline,
+        edit_rate=scenario.project.sequence.program_settings.edit_rate,
+    )
+    owner = _TimelineRenderProjectionOwner(
+        tab_id="tab-1",
+        session_id="session-1",
+        runtime_id="runtime-1",
+        runtime_generation=0,
+    )
+    initial = _publish_owner_view_model(owner, view_model)
+    assert initial is not None
+
+    framing_inset = Fraction(32)
+    payload = _TimelineViewportPayload(
+        horizontal_scale=horizontal_scale,
+        offset=(offset_x, Fraction(0)),
+        logical_viewport_size=(Fraction(640), Fraction(360)),
+        normalized_dpr=normalized_dpr,
+        visible_time_range=TimeRange(Time.zero(), Time.seconds(1)),
+        framing_inset_x=framing_inset,
+    )
+    changed = _publish_owner_viewport(owner, initial, payload)
+    assert changed is not None
+
+    visible = changed.viewport_visual
+    content_width = (
+        Fraction(640)
+        - Fraction(TIMELINE_GUTTER_WIDTH)
+        - 2 * framing_inset
+    ) / horizontal_scale
+    old_horizon_width = (
+        Fraction(TIMELINE_GUTTER_WIDTH) + offset_x + content_width
+    )
+    right_inset_scene = framing_inset / horizontal_scale
+    expected_visual_width = old_horizon_width + right_inset_scene
+
+    assert visible.visible_scene_geometry.width == content_width
+    assert visible.visible_scene_geometry.x == offset_x
+    assert visible.dpr == normalized_dpr
+    assert changed.snapshot.ruler.geometry.width == max(
+        changed.snapshot.content_width + Fraction(TIMELINE_GUTTER_WIDTH),
+        expected_visual_width,
+    )
+    assert changed.snapshot.ruler.geometry.width >= (
+        old_horizon_width + right_inset_scene
+    )
+    assert changed.snapshot.ruler.geometry.width > old_horizon_width
+    assert changed.snapshot.tracks
+    assert all(
+        track.geometry.width == changed.snapshot.ruler.geometry.width
+        for track in changed.snapshot.tracks
+    )
+
+
+@pytest.mark.parametrize(
+    "horizontal_scale",
+    (
+        pytest.param(Fraction(1), id="scale-1"),
+        pytest.param(Fraction(6, 5), id="scale-1-2"),
+        pytest.param(Fraction(4), id="scale-4"),
+    ),
+)
+@pytest.mark.parametrize(
+    "offset_x",
+    (
+        pytest.param(Fraction(0), id="offset-zero"),
+        pytest.param(Fraction(100), id="offset-nonzero"),
+    ),
+)
+@pytest.mark.parametrize(
+    "normalized_dpr",
+    (
+        pytest.param(Fraction(1), id="dpr-1"),
+        pytest.param(Fraction(2), id="dpr-2"),
+    ),
+)
+def test_natural_ticks_cover_final_presentation_horizon_without_changing_truth(
+    horizontal_scale: Fraction,
+    offset_x: Fraction,
+    normalized_dpr: Fraction,
+) -> None:
+    scenario = make_linked_av_scenario()
+    base_view_model = TimelineViewModel.from_timeline(
+        scenario.editor.timeline,
+        edit_rate=scenario.project.sequence.program_settings.edit_rate,
+    )
+    view_model = replace(base_view_model, content_width=Fraction(232))
+    owner = _TimelineRenderProjectionOwner(
+        tab_id="tab-1",
+        session_id="session-1",
+        runtime_id="runtime-1",
+        runtime_generation=0,
+    )
+    initial = _publish_owner_view_model(owner, view_model)
+    assert initial is not None
+
+    visible_scene_width = (
+        Fraction(640 - TIMELINE_GUTTER_WIDTH - 2 * 32)
+        / horizontal_scale
+    )
+    payload = _TimelineViewportPayload(
+        horizontal_scale=horizontal_scale,
+        offset=(offset_x, Fraction(0)),
+        logical_viewport_size=(Fraction(640), Fraction(360)),
+        normalized_dpr=normalized_dpr,
+        visible_time_range=TimeRange.from_start_end(
+            Time.seconds(
+                offset_x / Fraction(view_model.pixels_per_second)
+            ),
+            Time.seconds(
+                (offset_x + visible_scene_width)
+                / Fraction(view_model.pixels_per_second)
+            ),
+        ),
+        framing_inset_x=Fraction(32),
+    )
+    changed = _publish_owner_viewport(owner, initial, payload)
+    assert changed is not None
+
+    expected_ruler_width = max(
+        view_model.content_width + Fraction(TIMELINE_GUTTER_WIDTH),
+        Fraction(TIMELINE_GUTTER_WIDTH)
+        + offset_x
+        + visible_scene_width
+        + Fraction(32, 1) / horizontal_scale,
+    )
+    assert changed.snapshot.ruler.geometry.width == expected_ruler_width
+    assert changed.snapshot.tracks
+    assert all(
+        track.geometry.width == changed.snapshot.ruler.geometry.width
+        for track in changed.snapshot.tracks
+    )
+    assert changed.snapshot.ticks
+    assert max(
+        tick.geometry.x for tick in changed.snapshot.ticks
+    ) >= changed.snapshot.ruler.geometry.width - Fraction(
+        TIMELINE_GUTTER_WIDTH
+    )
+    assert changed.viewport is payload
+    assert changed.viewport.visible_time_range == payload.visible_time_range
+    assert changed.viewport.offset == payload.offset
+    assert changed.viewport.normalized_dpr == normalized_dpr
+    assert changed.snapshot.content_width == view_model.content_width
+    assert owner.projection is not None
+    assert owner.projection._duration == view_model.duration
+
+
+def test_view_model_publish_rebuilds_horizon_from_accepted_viewport() -> None:
+    scenario = make_linked_av_scenario()
+    view_model = TimelineViewModel.from_timeline(
+        scenario.editor.timeline,
+        edit_rate=FrameRate(25, 1),
+    )
+    owner = _TimelineRenderProjectionOwner(
+        tab_id="tab-1",
+        session_id="session-1",
+        runtime_id="runtime-1",
+        runtime_generation=0,
+    )
+    initial = _publish_owner_view_model(owner, view_model)
+    assert initial is not None
+
+    wide_payload = _TimelineViewportPayload(
+        horizontal_scale=Fraction(1),
+        offset=(Fraction(800), Fraction(0)),
+        logical_viewport_size=(Fraction(640), Fraction(360)),
+        normalized_dpr=Fraction(1),
+        visible_time_range=TimeRange(
+            Time.seconds(8),
+            Time.seconds(5),
+        ),
+        framing_inset_x=Fraction(32),
+    )
+    wide = _publish_owner_viewport(owner, initial, wide_payload)
+    assert wide is not None
+    assert wide.snapshot.ruler.geometry.width == _expected_ruler_width(wide)
+
+    scenario.editor.move_linked_av(
+        scenario.pair.link.id,
+        new_start=Time.seconds(8),
+    )
+    moved_later = TimelineViewModel.from_timeline(
+        scenario.editor.timeline,
+        edit_rate=FrameRate(25, 1),
+    )
+    later = _publish_owner_view_model(
+        owner,
+        moved_later,
+        project_revision=1,
+        runtime_revision=1,
+        selection_correlation="selection-1",
+    )
+    assert later is not None
+    assert later.snapshot.ruler.geometry.width >= _expected_ruler_width(later)
+    assert later.snapshot.content_width == moved_later.content_width
+
+    scenario.editor.move_linked_av(
+        scenario.pair.link.id,
+        new_start=Time.zero(),
+    )
+    moved_earlier = TimelineViewModel.from_timeline(
+        scenario.editor.timeline,
+        edit_rate=FrameRate(25, 1),
+    )
+    earlier = _publish_owner_view_model(
+        owner,
+        moved_earlier,
+        project_revision=2,
+        runtime_revision=2,
+        selection_correlation="selection-2",
+    )
+    assert earlier is not None
+    assert earlier.snapshot.ruler.geometry.width == _expected_ruler_width(earlier)
+    assert earlier.snapshot.ruler.geometry.width == wide.snapshot.ruler.geometry.width
+
+    narrow_payload = _TimelineViewportPayload(
+        horizontal_scale=Fraction(4),
+        offset=(Fraction(0), Fraction(0)),
+        logical_viewport_size=(Fraction(640), Fraction(360)),
+        normalized_dpr=Fraction(1),
+        visible_time_range=TimeRange(Time.zero(), Time.seconds(2)),
+        framing_inset_x=Fraction(32),
+    )
+    narrow = _publish_owner_viewport(owner, earlier, narrow_payload)
+    assert narrow is not None
+    assert narrow.snapshot.ruler.geometry.width == _expected_ruler_width(narrow)
+    assert narrow.snapshot.ruler.geometry.width < wide.snapshot.ruler.geometry.width
+
+
+@pytest.mark.parametrize(
+    "edit_rate",
+    (
+        pytest.param(FrameRate(24, 1), id="24fps"),
+        pytest.param(FrameRate(25, 1), id="25fps"),
+        pytest.param(FrameRate(30, 1), id="30fps"),
+        pytest.param(FrameRate(60, 1), id="60fps"),
+    ),
+)
+def test_ruler_major_labels_use_natural_timecode_at_each_frame_rate(
+    edit_rate: FrameRate,
+) -> None:
+    scenario = make_linked_av_scenario(
+        edit_rate=edit_rate,
+        source_rate=edit_rate,
+    )
+    base_view_model = TimelineViewModel.from_timeline(
+        scenario.editor.timeline,
+        edit_rate=edit_rate,
+    )
+    normal_view_model = replace(
+        base_view_model,
+        duration=Time.seconds(120),
+        content_width=Fraction(12_000),
+    )
+    projection = _TimelineRenderProjection(normal_view_model)
+    normal_labels = tuple(
+        tick.label for tick in projection.snapshot.ticks if tick.is_major
+    )
+    assert normal_labels
+    assert all("/" not in label and "s" not in label for label in normal_labels)
+    assert normal_labels[0] == "00:00"
+
+    major_frames = [
+        int(tick.visual_key.removeprefix("tick-"))
+        for tick in projection.snapshot.ticks
+        if tick.is_major
+    ]
+    major_step = major_frames[1] - major_frames[0]
+    assert Time.frames(major_step, edit_rate).to_fraction() in {
+        Fraction(1),
+        Fraction(2),
+        Fraction(5),
+        Fraction(10),
+        Fraction(15),
+        Fraction(30),
+        Fraction(60),
+        Fraction(120),
+        Fraction(300),
+        Fraction(600),
+        Fraction(900),
+        Fraction(1_800),
+        Fraction(3_600),
+    }
+
+    long_view_model = replace(
+        base_view_model,
+        duration=Time.seconds(3_600),
+        content_width=Fraction(360_000),
+    )
+    long_labels = tuple(
+        tick.label
+        for tick in _TimelineRenderProjection(long_view_model).snapshot.ticks
+        if tick.is_major
+    )
+    assert "01:00:00" in long_labels
+    assert all("/" not in label and "s" not in label for label in long_labels)
+
+    owner = _TimelineRenderProjectionOwner(
+        tab_id="tab-1",
+        session_id="session-1",
+        runtime_id="runtime-1",
+        runtime_generation=0,
+    )
+    initial = _publish_owner_view_model(owner, base_view_model)
+    assert initial is not None
+    high_zoom = _publish_owner_viewport(
+        owner,
+        initial,
+        _TimelineViewportPayload(
+            horizontal_scale=Fraction(4),
+            offset=(Fraction(0), Fraction(0)),
+            logical_viewport_size=(Fraction(640), Fraction(360)),
+            normalized_dpr=Fraction(1),
+            visible_time_range=TimeRange(Time.zero(), Time.seconds(4)),
+            framing_inset_x=Fraction(32),
+        ),
+    )
+    assert high_zoom is not None
+    high_zoom_labels = tuple(
+        tick.label for tick in high_zoom.snapshot.ticks if tick.is_major
+    )
+    assert high_zoom_labels
+    assert any(label.count(":") == 2 for label in high_zoom_labels)
+    assert all("/" not in label and "s" not in label for label in high_zoom_labels)
 
 
 def test_viewport_proposal_requires_current_tab_identity_and_generation() -> None:
@@ -580,6 +1205,7 @@ def test_qml_projection_contains_only_opaque_visual_state() -> None:
     assert set(visual_payload) == {
         "contentWidth",
         "contentHeight",
+        "gutterWidth",
         "ruler",
         "tracks",
         "ticks",

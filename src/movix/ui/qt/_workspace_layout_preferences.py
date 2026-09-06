@@ -14,7 +14,8 @@ from PySide6.QtCore import QCoreApplication, QSettings
 _ORGANIZATION_NAME = "Movix"
 _APPLICATION_NAME = "Movix"
 _SETTINGS_KEY = "workspace/layout_preferences"
-_SCHEMA_VERSION = 2
+_SCHEMA_VERSION = 3
+_DEFAULT_MEDIA_RATIO = 0.20
 _MISSING = object()
 
 
@@ -48,6 +49,7 @@ class _WorkspaceLayoutPreferenceRecord:
     ai_ratio: float
     ai_manual_collapsed: bool
     ai_last_visible_ratio: float
+    media_ratio: float
 
 
 class _WorkspaceLayoutPreferencesCodec:
@@ -82,7 +84,10 @@ class _WorkspaceLayoutPreferencesCodec:
                         record.dock_manual_collapsed
                     ),
                     "ratio": _require_ratio(record.dock_ratio),
-                }
+                },
+                "media": {
+                    "ratio": _require_ratio(record.media_ratio),
+                },
             },
             "version": record.version,
         }
@@ -105,7 +110,7 @@ class _WorkspaceLayoutPreferencesCodec:
 
 
 def _decode_payload(payload: object) -> _WorkspaceLayoutPreferenceRecord | None:
-    """Decode only the current strict preference shape."""
+    """Decode strict v2 migration input or the current v3 shape."""
 
     if not isinstance(payload, dict):
         return None
@@ -114,8 +119,81 @@ def _decode_payload(payload: object) -> _WorkspaceLayoutPreferenceRecord | None:
     version = payload["version"]
     if not isinstance(version, int) or isinstance(version, bool):
         return None
+    if version == 2:
+        return _decode_v2_payload(payload)
     if version != _SCHEMA_VERSION:
         return None
+
+    root = payload["root"]
+    if not isinstance(root, dict) or set(root) != {
+        "last_visible_ratio",
+        "ratio",
+    }:
+        return None
+    upper = payload["upper"]
+    if not isinstance(upper, dict) or set(upper) != {
+        "ai",
+        "dock",
+        "media",
+    }:
+        return None
+    ai = upper["ai"]
+    if not isinstance(ai, dict) or set(ai) != {
+        "last_visible_ratio",
+        "manual_collapsed",
+        "ratio",
+    }:
+        return None
+    dock = upper["dock"]
+    if not isinstance(dock, dict) or set(dock) != {
+        "last_visible_ratio",
+        "manual_collapsed",
+        "ratio",
+    }:
+        return None
+    media = upper["media"]
+    if not isinstance(media, dict) or set(media) != {"ratio"}:
+        return None
+
+    root_ratio = _optional_ratio(root["ratio"])
+    root_last_visible_ratio = _optional_ratio(root["last_visible_ratio"])
+    ai_ratio = _optional_ratio(ai["ratio"])
+    ai_last_visible_ratio = _optional_ratio(ai["last_visible_ratio"])
+    dock_ratio = _optional_ratio(dock["ratio"])
+    dock_last_visible_ratio = _optional_ratio(dock["last_visible_ratio"])
+    media_ratio = _optional_ratio(media["ratio"])
+    manual_collapsed = dock["manual_collapsed"]
+    ai_manual_collapsed = ai["manual_collapsed"]
+    if (
+        root_ratio is None
+        or root_last_visible_ratio is None
+        or ai_ratio is None
+        or ai_last_visible_ratio is None
+        or dock_ratio is None
+        or dock_last_visible_ratio is None
+        or media_ratio is None
+        or not isinstance(manual_collapsed, bool)
+        or not isinstance(ai_manual_collapsed, bool)
+    ):
+        return None
+    return _WorkspaceLayoutPreferenceRecord(
+        version=version,
+        root_ratio=root_ratio,
+        root_last_visible_ratio=root_last_visible_ratio,
+        dock_ratio=dock_ratio,
+        dock_manual_collapsed=manual_collapsed,
+        dock_last_visible_ratio=dock_last_visible_ratio,
+        ai_ratio=ai_ratio,
+        ai_manual_collapsed=ai_manual_collapsed,
+        ai_last_visible_ratio=ai_last_visible_ratio,
+        media_ratio=media_ratio,
+    )
+
+
+def _decode_v2_payload(
+    payload: dict[object, object],
+) -> _WorkspaceLayoutPreferenceRecord | None:
+    """Decode the exact v2 record and upgrade it in memory to v3."""
 
     root = payload["root"]
     if not isinstance(root, dict) or set(root) != {
@@ -147,7 +225,7 @@ def _decode_payload(payload: object) -> _WorkspaceLayoutPreferenceRecord | None:
     ai_last_visible_ratio = _optional_ratio(ai["last_visible_ratio"])
     dock_ratio = _optional_ratio(dock["ratio"])
     dock_last_visible_ratio = _optional_ratio(dock["last_visible_ratio"])
-    manual_collapsed = dock["manual_collapsed"]
+    dock_manual_collapsed = dock["manual_collapsed"]
     ai_manual_collapsed = ai["manual_collapsed"]
     if (
         root_ratio is None
@@ -156,20 +234,21 @@ def _decode_payload(payload: object) -> _WorkspaceLayoutPreferenceRecord | None:
         or ai_last_visible_ratio is None
         or dock_ratio is None
         or dock_last_visible_ratio is None
-        or not isinstance(manual_collapsed, bool)
+        or not isinstance(dock_manual_collapsed, bool)
         or not isinstance(ai_manual_collapsed, bool)
     ):
         return None
     return _WorkspaceLayoutPreferenceRecord(
-        version=version,
+        version=_SCHEMA_VERSION,
         root_ratio=root_ratio,
         root_last_visible_ratio=root_last_visible_ratio,
         dock_ratio=dock_ratio,
-        dock_manual_collapsed=manual_collapsed,
+        dock_manual_collapsed=dock_manual_collapsed,
         dock_last_visible_ratio=dock_last_visible_ratio,
         ai_ratio=ai_ratio,
         ai_manual_collapsed=ai_manual_collapsed,
         ai_last_visible_ratio=ai_last_visible_ratio,
+        media_ratio=_DEFAULT_MEDIA_RATIO,
     )
 
 

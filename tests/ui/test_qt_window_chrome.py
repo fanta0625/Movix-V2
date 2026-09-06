@@ -246,7 +246,7 @@ def test_titlebar_controls_have_standard_accessibility_and_close_calls_window_cl
     try:
         chrome = window._window_chrome.titlebar
         for button, name in (
-            (chrome.product_menu_button, "菜单"),
+            (chrome.product_menu_button, "Menu"),
             (chrome.minimize_button, "Minimize window"),
             (chrome.maximize_button, "Maximize window"),
             (chrome.close_button, "Close window"),
