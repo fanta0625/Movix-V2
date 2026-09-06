@@ -4,7 +4,7 @@
 
 默认中文沟通，用户明确要求英文除外；代码标识符、模块名、文件名、公共API和提交信息沿用项目英文风格。
 
-每个新任务先完整读取本文件，再读取`docs/PROJECT_CONTEXT.md`，然后按`docs/DOCUMENTATION_INDEX.md`只读取相关Product、Accepted Architecture、ADR、Contract、代码和测试。开始任何写入前必须核实：
+每个新任务先完整读取本文件，再读取`docs/PROJECT_CONTEXT.md`，然后按`docs/DOCUMENTATION_INDEX.md`定向读取相关章节、代码和测试，不通读无关领域或历史批次。同一任务内已读且未变化的材料不重复加载。首次写入前核实以下基线；后续只检查变化，Git操作前重新核验：
 
 ```text
 当前branch、HEAD及与目标remote的关系
@@ -32,24 +32,25 @@ owner、依赖和长期边界：Accepted Architecture / ADR
 
 API Map只导航当前公共面，不是运行时manifest或计划API oracle。动态API数量、SHA、测试数量、阶段完成状态和具体Accepted批次只从各自owner读取，不写入本文件。
 
-来源冲突时停止，列出冲突与影响并请用户确认意图；不得静默选边、并列authority或同时改多处掩盖冲突。实施公开行为、格式、模块边界或长期决策前，明确目标/非目标、owner/依赖、关键不变量/验收及需同步的Contract、阶段文档或ADR。交付报告公开行为变化、测试、风险和人工验证。
+当前有效的Product、Accepted Architecture或Contract在用户结果、owner、格式或不变量上实质冲突时，停止受影响分支并请用户确认；其余独立工作可继续。历史数量、旧批次状态、索引摘要或已明确superseded的文字不建立并列authority：按当前owner与Git证据识别，在任务相关且有写入授权时直接勘误或改为链接，不为机械漂移另开设计门。无法确认是否仅为漂移时不得猜测。公开行为或长期边界变化仍须先明确目标、owner、关键验收及受影响Contract。
 
-## 战略门与任务拆分
+## 任务分流与完成方式
 
-以下工作首次实施前必须调用repo-local`$movix-strategy`完成战略门：
+默认在当前对话完成一个可验证结果的实施、聚焦验证、diff复审和交付，按实际风险选择流程：
 
-```text
-新的产品能力或用户工作流
-跨模块复用的通用foundation或公共边界
-技术路线、长期owner、持久schema或跨owner原子事务变化
-Product、Accepted Architecture、ADR或Contract仍有实质未决项
-```
+| 情况 | 工作方式 |
+| --- | --- |
+| bugfix、测试补齐、私有重构、既定要求内的UI调整；已有Product与Accepted边界足以指导的功能或consumer接线 | 直接实施，不重复调用战略skill、创建设计批或登记Accepted |
+| 既有owner内新增或改变公开行为/API，用户结果与架构已明确 | 同批更新受影响Contract、实现与测试；导出名称或owner映射变化时更新API Map，不因公开名称新增自动升级为战略门 |
+| 新用户工作流的产品结果仍未定；新的跨模块通用foundation/公共边界；技术路线、长期owner、持久schema、跨owner原子事务变化，或有效来源有实质未决项 | 首次实施前用repo-local`$movix-strategy`解决具体未决项；已Accepted的后续实现不重走设计 |
 
-已有Product/PRD、Accepted Architecture和Contract足以锁定边界后，后续局部实现、普通bugfix、测试补齐和私有局部改动直接实施，不重复建立设计批。审核只把违反Product或Accepted Architecture/Contract、Contract自相矛盾、不可实现、数据损坏、双owner或错误提交风险视为阻塞；命名偏好、措辞润色和非必要增强不阻塞。`DECIDED`不等于`Accepted`，具体流程与状态词由该skill定义。
+普通任务开工说明目标、相关范围和验证即可；直接引用已有Product/Contract锚点，不生成完整战略决策包、无关状态矩阵或独立任务编号。工程治理/测试设施无直接Product锚点时如实说明，工程编号不得冒充PRD编号。用户已授权实施且设计边界明确时，不再索要同范围的重复确认；Git授权仍单独处理。
 
-设计、实施、审核和验证任务不设固定时长上限。任务按单一可验证结果、owner边界和原子性组织；不得仅因预计时长、token或对话长度把一个连贯用户结果机械拆碎。只有任务包含多个可独立验收结果、文件或owner范围冲突、需要新增权限或外部环境，或继续执行会降低可审查性与安全性时才拆分。每个任务须给出单一目标/非目标、前置成果、Product/PRD及需求/场景ID、允许文件、依赖/不变量、交付物、聚焦验证、安全停止线和提交/发布授权。没有直接Product/PRD锚点时明确说明，工程批次ID不得冒充PRD编号。
+文件清单是任务计划，不是长期Contract。核验diff归属后，同一已授权目标和owner内必要的邻近实现、调用方或测试文件可说明原因并纳入当轮范围，不为补漏另开`REOPEN`/接受登记。用户显式文件白名单、受保护文件、并行任务归属、owner/API/schema或外部副作用边界仍是停止线。历史任务的文件清单和禁止项只约束当时任务，不自动延伸到后续任务；有效Product/Architecture/Contract的不变量继续适用。
 
-当任务无法在当前授权和环境内安全完整交付，或出现上述拆分条件时，在可解释的安全检查点停止并回流真实diff、完成内容、测试证据、剩余风险和下一拆分建议。不得为赶工缩减验收、跳过测试、扩大范围或保留fallback。战略总对话发布子任务时同时提供可直接复制的新对话提示词；子任务结论、未决项和阶段影响必须回流，长期事实仍写入其owner。
+只在多个独立结果、owner/文件冲突、新权限、外部环境或审查安全需要时拆分；不因时长、token、对话长度或“设计/接受/实施/复审/文档收口”标签机械拆成新对话。无法继续时交付已完成diff、证据和具体剩余条件。确需跨对话交接时才提供自足提示词，包含目标/非目标、前置与锚点、范围/停止线、owner/不变量、验证和Git授权。
+
+审核阻塞限于产品或有效契约违背、不可实现、数据损坏、双owner、验证缺口及错误提交风险。建议必须区分阻塞与可选改进；返修复审只覆盖已列问题及其直接影响。同一代码态的有效证据可复用，只补新diff影响的验证，不为换任务编号重跑全量门。
 
 ## 集成、foundation与原子切换
 
@@ -64,7 +65,7 @@ Product、Accepted Architecture、ADR或Contract仍有实质未决项
 
 checkpoint只是恢复、审查和协作锚点，不代表功能、Product场景或战略门完成。只有最终接线、旧路线删除扫描、全量测试、必要人工验收和战略审核均通过，才可整理或squash并建议合入稳定分支。
 
-后续能力按以下阶段推进：
+跨owner或路线切换按以下阶段安排依赖；这是就绪顺序，不要求每个阶段单独开任务或登记文档。可在一个授权任务内完整完成：
 
 ```text
 1. 稳定地基：添加长期owner明确的生产类型、codec、纯算法和port
@@ -112,9 +113,9 @@ Core是工程真相；Compiler只生成合法Core Project；editing只经Core领
 
 新增依赖前说明问题、成熟替代、选择理由、runtime/optional/dev归类及是否污染`movix.core`。Core尽量无第三方运行时依赖，compiler只依赖core和标准库，Qt依赖留在`movix.ui.qt`，媒体复杂能力不得在Core手写。重大库选择或长期架构决策按ADR门槛记录。
 
-新增API、helper、类型、常量、配置或变量前，搜索`src`、`tests`、`docs`、对应`__init__.py`和测试helper。不得因名称不同重复概念或跨模块复制同义常量，不得新增`utils.py`、`helpers.py`、`common.py`或`misc.py`杂物箱。helper靠近使用者，稳定跨模块复用才上移；名称须表达领域职责。复用会使语义不清时，先说明差异再新增明确概念。
+新增领域概念、公共API或可复用helper前，搜索相关owner、调用方、测试helper和Contract；局部变量与仅有局部用途的helper不触发全仓文档搜索。不得因名称不同重复概念或跨模块复制同义常量，不得新增`utils.py`、`helpers.py`、`common.py`或`misc.py`杂物箱。helper靠近使用者，稳定跨模块复用才上移；名称须表达领域职责。复用会使语义不清时，先说明差异再新增明确概念。
 
-公共API必须由package `__init__.py`显式导出，代码`__all__`是最终oracle且需验证唯一性、准确名称和公共入口导入。新增、删除、重命名或改变公共API时同步检查owner module、`__init__.py`、`__all__`、详细Contract、Package API Map和公共导入/导出契约测试。
+公共API必须由package `__init__.py`显式导出，代码`__all__`是最终oracle且需验证唯一性、准确名称和公共入口导入。公开行为变化同步受影响Contract与契约测试；名称、导出或owner映射变化另检查`__init__.py`、`__all__`和Package API Map。检查不等于每份文件都必须产生diff。
 
 Package API Map只列当前已实现且公开的名称、owner、能力族和Contract/测试入口；不得复制字段、enum、Protocol、状态机、错误、revision、continuation或行为矩阵，也不得作为计划API、runtime manifest或测试oracle。候选名称和私有foundation只留在Design/Plan/Contract并标明未实现，不计入当前公开数量或阶段完成。DTO、enum、Protocol、状态、revision、错误与行为矩阵由领域Contract或owner module拥有。
 
@@ -145,6 +146,7 @@ pytest通过`python -m pip install -e ".[dev]"`安装，以`python -m pytest`运
 修改Core行为、时间/帧率、Project JSON读写、Simple Plan输出或公共API必须更新测试。长期行为、不变量和回归留在`tests/`。验证按风险分层：
 
 ```text
+纯文档/治理：相关链接、规则一致性与diff检查；修改skill时运行其格式验证
 foundation/局部实现：受影响domain、Contract、dependency和diff扫描
 consumer接线：相关跨domain集成测试与旧路线删除扫描
 owner/schema/公共API cutover：完整pytest、migration/round-trip和公共导入面
@@ -180,7 +182,20 @@ SSH下缺少正式桌面证据不阻塞owner边界独立、自动验证充分的
 
 ## 文档维护
 
-文档是契约。公开行为或格式变化须同步owner：Core语义到`docs/core/`；Project JSON到`docs/formats/PROJECT_JSON_V0_4.md`，v0.1-v0.3历史格式只供回看，不指导当前实现；Simple Plan到其格式Contract；模块边界到`docs/architecture/`；当前阶段到`docs/PROJECT_CONTEXT.md`；公共导入面到`docs/PYTHON_PACKAGE_API_MAPS.md`及包地图。仅阶段能力、完成状态或下一步真实变化时更新Context；README仅在产品阶段完成、对外入口发布或用户明确要求时更新。
+文档按职责维护，不要求每次代码改动都有文档diff：
+
+| 真实变化 | 更新位置 |
+| --- | --- |
+| 修复实现使之符合既有契约、私有实现或既定要求内的视觉调整 | 通常无文档变化；交付中说明测试与必要人工验证 |
+| 用户要求或验收结果改变 | 对应Product条目 |
+| 公开语义、格式或不变量改变 | 对应领域Contract；Core到`docs/core/`，Project JSON到`docs/formats/PROJECT_JSON_V0_4.md`，Simple Plan到其Contract |
+| 长期owner、依赖或路线改变 | 对应Architecture，满足ADR门槛时才新增ADR |
+| 公共名称、owner或导航目标改变 | 对应API Map或文档索引；仅行为改变不滚动同步导航 |
+| 阶段能力、完成状态、当前阻塞或下一步改变 | 原位更新Context的一条摘要并链接证据 |
+
+Context只保留当前能力、有效约束、待验收项和下一步，不追加审核流水、任务提示词、历史分支状态或历次测试数字。索引只导航；详细证据记录一次，其余位置链接。API/命令/测试总数由代码与验证输出获得，不在多份文档手工同步；已有历史数字按历史证据理解，不为后续功能回写。Contract的当前规范与有日期历史分开，历史中的“当前/下一步/允许文件”不能充当新任务门禁。缺失或冲突的实际行为条款仍必须处理，不得以精简为名删除。
+
+v0.1-v0.3历史格式只供回看，不指导当前实现。README仅在产品阶段完成、对外入口发布或用户明确要求时更新。普通任务不额外创建“文档收口”批次；验收记录、相关Contract更新和实施交付可在同一轮完成。
 
 新增长文档必须登记`docs/DOCUMENTATION_INDEX.md`。同一大阶段的渐进工作写入现有阶段Plan；顶级阶段只有引入新模块/依赖边、长期领域契约、用户可验证闭环，或无法自然归入当前阶段时才新建。已完成且对应Git历史的Plan不追溯重编。
 
