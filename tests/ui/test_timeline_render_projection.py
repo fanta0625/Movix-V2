@@ -323,6 +323,58 @@ def test_projection_keys_are_unique_stable_and_resolve_exactly() -> None:
     assert _TimelineRenderProjection(view_model).snapshot == snapshot
 
 
+def test_track_targets_are_private_same_kind_and_rekey_on_project_publish(
+) -> None:
+    view_model = _linked_view_model()
+    video_track, audio_track = view_model.tracks
+    second_video = TrackView(
+        id="track-video-two",
+        name="Second video",
+        kind=TrackKind.VIDEO,
+        index=2,
+        y=Fraction(168),
+        height=video_track.height,
+    )
+    multi_track = replace(
+        view_model,
+        tracks=(video_track, audio_track, second_video),
+        content_height=Fraction(232),
+    )
+    direct = _TimelineRenderProjection(multi_track)
+
+    assert len(direct.snapshot.tracks) == 2
+    first, second = direct.snapshot.tracks
+    first_target = direct._resolve_track_target(first.visual_key)
+    second_target = direct._resolve_track_target(second.visual_key)
+    assert first_target.track_id == video_track.id
+    assert first_target.move_up_ordinal is None
+    assert first_target.move_down_ordinal == 1
+    assert second_target.track_id == second_video.id
+    assert second_target.move_up_ordinal == 0
+    assert second_target.move_down_ordinal is None
+    assert audio_track.id not in repr(direct.snapshot)
+
+    owner = _TimelineRenderProjectionOwner(
+        tab_id="tab-1",
+        session_id="session-1",
+        runtime_id="runtime-1",
+        runtime_generation=0,
+    )
+    initial = _publish_owner_view_model(owner, multi_track)
+    assert initial is not None
+    initial_key = initial.snapshot.tracks[0].visual_key
+    changed = _publish_owner_view_model(
+        owner,
+        multi_track,
+        project_revision=1,
+    )
+    assert changed is not None
+    assert changed.snapshot.tracks[0].visual_key != initial_key
+    assert owner.projection is not None
+    with pytest.raises(KeyError):
+        owner.projection._resolve_track_target(initial_key)
+
+
 def test_linked_projection_is_one_card_with_two_opaque_resources() -> None:
     view_model = _linked_view_model()
     linked = _TimelineRenderProjection(view_model).snapshot

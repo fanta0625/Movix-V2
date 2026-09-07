@@ -22,7 +22,7 @@
 | `movix.preflight` | 47 | §6 |
 | `movix.media` | 53 | §7 |
 | `movix.export` | 91 | §8 |
-| `movix.app` | 134 | §9与[App Python API Map](app/APP_PYTHON_API_V0_1.md) |
+| `movix.app` | 136 | §9与[App Python API Map](app/APP_PYTHON_API_V0_1.md) |
 | `movix.ui` | 11 | §10.1 |
 | `movix.ui.viewmodel` | 6 | §10.2 |
 | `movix.ui.qt` | 18 | §10.3 |
@@ -134,11 +134,11 @@
 | source revision / `movix.export.revision` | `SourceRevisionComparison`, `SourceRevisionObserver`, `compare_source_revisions`, `source_revision_signature` | [Export Plan](export/EXPORT_PLAN_V0_1.md)，`tests/export/test_source_revision.py` |
 | validation / `movix.export.validation` | `AudioBlockDescriptor`, `SourceColorAssumption`, `SourceColorDecision`, `SourceColorFieldState`, `SourceColorObservation`, `VideoFrameDescriptor`, `validate_audio_block_partition`, `validate_source_color` | [Export Backend](export/EXPORT_BACKEND_V0_1.md)，`tests/export/test_encoding_contract.py` |
 
-## 9. `movix.app`（134）
+## 9. `movix.app`（136）
 
-[App Python API Map](app/APP_PYTHON_API_V0_1.md)按当前能力族列出全部134个当前名称、owner module、详细Contract和测试入口。代码真相仍是`src/movix/app/__init__.py`。
+[App Python API Map](app/APP_PYTHON_API_V0_1.md)按当前能力族列出全部136个当前名称、owner module、详细Contract和测试入口。代码真相仍是`src/movix/app/__init__.py`。
 
-当前134项属于已公开的ProjectSession、Workspace lifecycle、原生Workspace command state/routing、preview/playback、media observation planning、Expected Media baseline projection与Preview preflight adapter。每标签Project/history由`ProjectSession`拥有，标签/path registry/lifecycle/aggregate Exit/global Export lease由`Workspace`拥有，产品命令只经唯一`WorkspaceCommandRouter`路由。私有per-tab runtime、Qt panel/dialog/effect completion及Workspace registry/projection owner都不属于`movix.app`公共面；planning DTO与builder只在`movix.app`根入口公开并保持纯计算职责。
+当前136项属于已公开的ProjectSession、Workspace lifecycle、原生Workspace command state/routing、preview/playback、media observation planning、Expected Media baseline projection与Preview preflight adapter。每标签Project/history由`ProjectSession`拥有，标签/path registry/lifecycle/aggregate Exit/global Export lease由`Workspace`拥有，产品命令只经唯一`WorkspaceCommandRouter`路由。私有per-tab runtime、Qt panel/dialog/effect completion及Workspace registry/projection owner都不属于`movix.app`公共面；planning DTO与builder只在`movix.app`根入口公开并保持纯计算职责。
 
 ## 10. UI公共入口
 

@@ -28,6 +28,7 @@ from .project_session import (
     ProjectSessionStatus,
 )
 from .project_storage import ProjectStorageError
+from .timeline_editing import TimelineEditCoordinator
 from .workspace import (
     CloseProjectTabRequest,
     ContinueWorkspaceLifecycleRequest,
@@ -151,6 +152,8 @@ class CommandId(str, Enum):
     EDIT_REDO = "edit.redo"
     EDIT_SPLIT = "edit.split"
     EDIT_DELETE = "edit.delete"
+    EDIT_RENAME_TRACK = "edit.rename_track"
+    EDIT_REORDER_TRACK = "edit.reorder_track"
     EDIT_APPLY_PROGRAM_SETTINGS = "edit.apply_program_settings"
     VIEW_TIMELINE_ZOOM_IN = "view.timeline_zoom_in"
     VIEW_TIMELINE_ZOOM_OUT = "view.timeline_zoom_out"
@@ -579,6 +582,27 @@ class ExportStartCommandPayload:
         if self.target.suffix.lower() != ".mp4":
             raise ValueError("Export target must use the .mp4 suffix")
         _strict_bool(self.replace_existing, "replace_existing")
+
+
+@dataclass(frozen=True, slots=True)
+class RenameTrackCommandPayload:
+    track_id: EntityId
+    new_name: str
+
+    def __post_init__(self) -> None:
+        _identity(self.track_id, "track_id")
+        if not isinstance(self.new_name, str):
+            raise TypeError("new_name must be a string")
+
+
+@dataclass(frozen=True, slots=True)
+class ReorderTrackCommandPayload:
+    track_id: EntityId
+    target_ordinal: int
+
+    def __post_init__(self) -> None:
+        _identity(self.track_id, "track_id")
+        _revision(self.target_ordinal, "target_ordinal")
 
 
 @dataclass(frozen=True, slots=True)
@@ -1096,6 +1120,34 @@ _COMMAND_DEFINITIONS = (
     _definition(CommandId.EDIT_REDO, _C, None, _CAPTURE, _NONE, _NO_RESUME, "editing.redo", (_T, _P), _PRODUCT, "history_redo", "edit", "project_edit"),
     _definition(CommandId.EDIT_SPLIT, _F, FocusScope.TIMELINE, _LOCAL, _NONE, _NO_RESUME, "editing.split", (_T, _P), _PRODUCT, "timeline_split", "edit", "project_edit"),
     _definition(CommandId.EDIT_DELETE, _F, FocusScope.TIMELINE, _LOCAL, _NONE, _NO_RESUME, "editing.delete", (_T, _P), _PRODUCT, "timeline_delete", "edit", "project_edit"),
+    _definition(
+        CommandId.EDIT_RENAME_TRACK,
+        _C,
+        None,
+        _LOCAL,
+        (RenameTrackCommandPayload,),
+        _NO_RESUME,
+        "editing.rename_track",
+        (_T, _P),
+        _PRODUCT,
+        "timeline_track",
+        "edit",
+        "project_edit",
+    ),
+    _definition(
+        CommandId.EDIT_REORDER_TRACK,
+        _C,
+        None,
+        _LOCAL,
+        (ReorderTrackCommandPayload,),
+        _NO_RESUME,
+        "editing.reorder_track",
+        (_T, _P),
+        _PRODUCT,
+        "timeline_track",
+        "edit",
+        "project_edit",
+    ),
     _definition(CommandId.EDIT_APPLY_PROGRAM_SETTINGS, _C, None, _LOCAL, (ProgramSettings,), _NO_RESUME, "editing.replace_program_settings", (_T, _P), _PRODUCT, "program_settings_apply", "edit", "project_edit"),
     _definition(
         CommandId.VIEW_TIMELINE_ZOOM_IN,
@@ -1175,7 +1227,7 @@ _COMMAND_REGISTRY = MappingProxyType(
 )
 if (
     tuple(_COMMAND_REGISTRY) != tuple(CommandId)
-    or len(_COMMAND_REGISTRY) != 31
+    or len(_COMMAND_REGISTRY) != 33
     or any(key is not value.command_id for key, value in _COMMAND_REGISTRY.items())
 ):
     raise RuntimeError("Workspace command registry is incomplete or unordered")
@@ -1838,6 +1890,14 @@ class _WorkspaceCommandProjectionOwner:
             and interaction.ime_composing
         ):
             reason = CommandReasonCode.IME_COMPOSING
+        if reason is None and command_id in {
+            CommandId.EDIT_RENAME_TRACK,
+            CommandId.EDIT_REORDER_TRACK,
+        }:
+            if interaction.ime_composing:
+                reason = CommandReasonCode.IME_COMPOSING
+            elif interaction.timeline_drag_active:
+                reason = CommandReasonCode.TIMELINE_DRAG_ACTIVE
         if reason is None:
             history = session.editing.history
             selection = interaction.selection
@@ -2646,6 +2706,43 @@ class WorkspaceCommandRouter:
                 tab_id=origin.target.tab_id,
                 session_id=origin.target.session_id,
             ).editing.execute(request_or_reason)
+            return self._project_edit_result(origin, result)
+        if invocation.command_id in {
+            CommandId.EDIT_RENAME_TRACK,
+            CommandId.EDIT_REORDER_TRACK,
+        }:
+            if b_projection is None or origin.target is None:
+                raise AssertionError(
+                    "Track command requires an exact target projection"
+                )
+            session = self._workspace.get_project_session(
+                tab_id=origin.target.tab_id,
+                session_id=origin.target.session_id,
+            )
+            coordinator = TimelineEditCoordinator(project_session=session)
+            expected = b_projection.session.editing.version
+            if invocation.command_id is CommandId.EDIT_RENAME_TRACK:
+                payload = invocation.payload
+                if not isinstance(payload, RenameTrackCommandPayload):
+                    raise AssertionError(
+                        "Rename Track payload gate accepted an invalid value"
+                    )
+                result = coordinator.rename_track(
+                    payload.track_id,
+                    payload.new_name,
+                    expected=expected,
+                )
+            else:
+                payload = invocation.payload
+                if not isinstance(payload, ReorderTrackCommandPayload):
+                    raise AssertionError(
+                        "Reorder Track payload gate accepted an invalid value"
+                    )
+                result = coordinator.reorder_track(
+                    payload.track_id,
+                    payload.target_ordinal,
+                    expected=expected,
+                )
             return self._project_edit_result(origin, result)
         if invocation.command_id is CommandId.EDIT_APPLY_PROGRAM_SETTINGS:
             if b_projection is None or b is None:
@@ -4507,6 +4604,8 @@ __all__ = [
     "CommandDialogKind",
     "CommandShellEffectKind",
     "ExportStartCommandPayload",
+    "RenameTrackCommandPayload",
+    "ReorderTrackCommandPayload",
     "CommandDialogCancelledPayload",
     "CommandOwnerError",
     "CommandDialogRequest",

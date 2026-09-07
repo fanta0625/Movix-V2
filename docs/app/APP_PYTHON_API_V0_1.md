@@ -4,7 +4,7 @@
 
 - 状态：当前 `movix.app` 公共 Python 导入面导航。
 - 公共入口：`from movix.app import ...`。
-- 当前清单：`src/movix/app/__init__.py` 的134个唯一名称；下述能力族中每个名称恰好出现一次。
+- 当前清单：`src/movix/app/__init__.py` 的136个唯一名称；下述能力族中每个名称恰好出现一次。
 - 非目标：不重复定义 DTO 字段、枚举矩阵、状态机、revision、错误或 continuation 语义。
 
 代码 `__all__` 是名称 oracle；行为由 owner module、详细 Contract 与契约测试共同固定。Qt 私有 dialog 和其他以下划线开头的实现细节不属于本公共面。
@@ -31,11 +31,11 @@ Owner module：`movix.app.workspace`。
 | aggregate Exit observation / delivery | `ExitTabDecision`, `ExitLifecycleDependencyAction`, `ExitTaskKind`, `ExitTaskPhase`, `ExitTaskAction`, `ExitLifecycleDependencyObservation`, `ExitTaskObservation`, `ExitTabObservation`, `ExitAggregateDecision`, `ExitLifecycleDelivery` | 同上 §12，测试向量 63、70–74、78–89 |
 | aggregate Exit plan | `ExitTabPlanItem`, `ExitLifecycleDependencyPlanItem`, `ExitTaskPlanItem`, `ExitWorkspacePlan` | 同上 §12，`tests/app/test_workspace_native_cutover.py`、`tests/ui/test_qt_workspace_window.py` |
 
-### 2.3 Workspace command state / routing（31）
+### 2.3 Workspace command state / routing（33）
 
 | Owner module | 当前公共名称 | 详细 Contract / 测试 |
 | --- | --- | --- |
-| `movix.app.workspace_commands` | `CommandId`, `CommandReasonCode`, `FocusScope`, `SelectionSummary`, `CommandInteractionContext`, `PreviewCommandObservation`, `ExportCommandObservation`, `CommandState`, `CommandStateSnapshot`, `WorkspaceCommandStateSnapshot`, `CommandResultStatus`, `CommandDialogKind`, `CommandShellEffectKind`, `ExportStartCommandPayload`, `CommandDialogCancelledPayload`, `CommandOwnerError`, `CommandDialogRequest`, `CommandShellEffect`, `WorkspaceCommandPendingKind`, `WorkspaceCommandPending`, `WorkspaceCommandScope`, `WorkspaceCommandTarget`, `WorkspaceCommandInvocation`, `WorkspaceCommandOrigin`, `WorkspaceCommandContinuation`, `WorkspaceCommandResult`, `WorkspaceCommandRejectionCode`, `WorkspaceCommandRejection`, `WorkspaceContinuationRejectionCode`, `WorkspaceContinuationRejection`, `WorkspaceCommandRouter` | [Workspace Lifecycle / Command Delegation](WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md) §12.1、§13.2，`tests/app/test_workspace_commands.py`、`tests/app/test_workspace_native_cutover.py` |
+| `movix.app.workspace_commands` | `CommandId`, `CommandReasonCode`, `FocusScope`, `SelectionSummary`, `CommandInteractionContext`, `PreviewCommandObservation`, `ExportCommandObservation`, `CommandState`, `CommandStateSnapshot`, `WorkspaceCommandStateSnapshot`, `CommandResultStatus`, `CommandDialogKind`, `CommandShellEffectKind`, `ExportStartCommandPayload`, `RenameTrackCommandPayload`, `ReorderTrackCommandPayload`, `CommandDialogCancelledPayload`, `CommandOwnerError`, `CommandDialogRequest`, `CommandShellEffect`, `WorkspaceCommandPendingKind`, `WorkspaceCommandPending`, `WorkspaceCommandScope`, `WorkspaceCommandTarget`, `WorkspaceCommandInvocation`, `WorkspaceCommandOrigin`, `WorkspaceCommandContinuation`, `WorkspaceCommandResult`, `WorkspaceCommandRejectionCode`, `WorkspaceCommandRejection`, `WorkspaceContinuationRejectionCode`, `WorkspaceContinuationRejection`, `WorkspaceCommandRouter` | [Workspace Lifecycle / Command Delegation](WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md) §12.1、§13.2，`tests/app/test_workspace_commands.py`、`tests/app/test_workspace_native_cutover.py` |
 
 ### 2.4 Project editing coordination（1）
 
@@ -73,7 +73,7 @@ Owner module：`movix.app.workspace`。
 | --- | --- | --- |
 | `movix.app.preview_preflight` | `PreviewProgramPreflightResult`, `evaluate_preview_program_preflight` | [Program Consumer Preflight / Adapters](../program/PROGRAM_CONSUMER_PREFLIGHT_ADAPTERS_V0_1.md)，`tests/app/test_preview_program_preflight_adapter.py` |
 
-能力族计数为 `17 + 45 + 31 + 1 + 32 + 2 + 4 + 2 = 134`。只有 owner module 中存在但未进入 `movix.app.__all__` 的名称仍是私有实现，不得从本地图推断为公共 API。
+能力族计数为 `17 + 45 + 33 + 1 + 32 + 2 + 4 + 2 = 136`。只有 owner module 中存在但未进入 `movix.app.__all__` 的名称仍是私有实现，不得从本地图推断为公共 API。
 
 ## 3. 公开边界说明
 

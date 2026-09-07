@@ -259,11 +259,16 @@ class TimelineEditCoordinator:
         name: str,
         impact_summary: tuple[str, ...] = (),
         transaction_id: EntityId | None = None,
+        expected: ProjectEditVersion | None = None,
     ) -> ProjectEditResult:
         observation = self.observe()
         return self._editing.execute(
             ProjectEditRequest(
-                expected=observation.editing.version,
+                expected=(
+                    observation.editing.version
+                    if expected is None
+                    else expected
+                ),
                 operations=tuple(operations),
                 name=name,
                 impact_summary=impact_summary,
@@ -354,17 +359,22 @@ class TimelineEditCoordinator:
         self,
         track_id: EntityId,
         new_name: str,
+        *,
+        expected: ProjectEditVersion | None = None,
     ) -> ProjectEditResult:
         return self.execute(
             RenameTrackEdit(track_id=track_id, new_name=new_name),
             name="Rename track",
             impact_summary=(track_id,),
+            expected=expected,
         )
 
     def reorder_track(
         self,
         track_id: EntityId,
         target_ordinal: int,
+        *,
+        expected: ProjectEditVersion | None = None,
     ) -> ProjectEditResult:
         return self.execute(
             ReorderTrackEdit(
@@ -373,6 +383,7 @@ class TimelineEditCoordinator:
             ),
             name="Reorder track",
             impact_summary=(track_id,),
+            expected=expected,
         )
 
 

@@ -360,7 +360,7 @@ dirty/revision语义时才标记`CONFLICT`并停止。当前正式Timeline GUI�
 - 新 production consumer 是 `movix.ui.qt` 内的私有 Qt adapter。它唯一管理 `QQuickView`、`QWidget.createWindowContainer()`、QML/QSG leaf、Widgets/QQuickWindow 坐标映射、pointer capture、focus scope、viewport proposal、generation/epoch matching、acceptance revoke、stale discard 和 typed renderer failure。它只能把 edit intent、commit、cancel 与 rejection 送回既有 Python owner，不得直接改工程。
 - QML/QSG 只消费 opaque visual key、像素几何、闭集 visual/theme/resource token、短 label/status、selection visual、drag overlay、viewport visual 和 resource leaf，并且只负责绘制。renderer lifecycle/capability 由私有 Python/Qt adapter 从 Qt 边界观测；QML/QSG 不报告业务结果，也不能将 renderer 状态提升为业务真相。
 - Project、Project JSON、Core/Program 对象、`EntityId` 业务语义、selection truth、command/Router、collision、track lock、history、dirty、revision、媒体 path/URI/bytes、decode/probe/cache/I/O、callback 和 raw exception 不得进入 QML/QSG。opaque visual key 到 edit identity 的解析只留在 Python adapter/owner 边界。
-- 私有 Qt adapter 的外向输出只能是 pointer/viewport proposal、renderer lifecycle/capability 结果和视觉完成信号；QML/QSG 不生成业务 intent 或 command。所有 edit intent、一次性 commit、cancel、typed rejection、selection 与 command 仍进入现有 app/editing/Router/drag owner。
+- 私有 Qt adapter 的外向输出只能是 pointer/viewport proposal、renderer lifecycle/capability 结果、视觉完成信号，以及由当前accepted envelope解析后的轨头用户intent。QML轨头只可发opaque Track visual key与`rename/move_up/move_down`用户动作，不得取得或生成Core Track ID、Project/session/revision或command；Python adapter从当前immutable envelope解析exact目标，旧key、换tab、Project revision变化、close或renderer revoke后拒绝。所有Project edit、一次性commit、cancel、typed rejection、selection与command仍进入现有app/editing/Router/drag owner。
 
 #### 5.6.2 生命周期、关闭与恢复
 

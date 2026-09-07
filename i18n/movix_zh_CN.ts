@@ -590,6 +590,26 @@ No visible video; canonical silence</source>
         <source>Refresh the current command state first.</source>
         <translation>请先刷新当前命令状态。</translation>
     </message>
+    <message>
+        <location filename="../src/movix/ui/qt/product_shell.py" line="2363"/>
+        <source>Track name cannot be empty</source>
+        <translation>轨道名称不能为空</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/product_shell.py" line="2369"/>
+        <source>Timeline track target is stale</source>
+        <translation>时间线轨道目标已失效</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/product_shell.py" line="2425"/>
+        <source>Rename Track</source>
+        <translation>重命名轨道</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/product_shell.py" line="2426"/>
+        <source>Track name:</source>
+        <translation>轨道名称：</translation>
+    </message>
 </context>
 <context>
     <name>_WindowTitleBar</name>
@@ -775,6 +795,27 @@ No visible video; canonical silence</source>
         <location filename="../src/movix/ui/qt/resources/timeline/timeline_leaf.qml" line="500"/>
         <source>LINKED</source>
         <translation>已关联</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/resources/timeline/timeline_leaf.qml" line="769"/>
+        <location filename="../src/movix/ui/qt/resources/timeline/timeline_leaf.qml" line="830"/>
+        <source>Track actions</source>
+        <translation>轨道操作</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/resources/timeline/timeline_leaf.qml" line="932"/>
+        <source>Rename Track...</source>
+        <translation>重命名轨道...</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/resources/timeline/timeline_leaf.qml" line="937"/>
+        <source>Move Track Up</source>
+        <translation>上移轨道</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/resources/timeline/timeline_leaf.qml" line="942"/>
+        <source>Move Track Down</source>
+        <translation>下移轨道</translation>
     </message>
 </context>
 </TS>

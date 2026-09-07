@@ -39,6 +39,8 @@ from movix.app import (
     PlaybackErrorKind,
     PlaybackStatus,
     PreviewCommandObservation,
+    RenameTrackCommandPayload,
+    ReorderTrackCommandPayload,
     SelectionSummary,
     SaveWorkspaceProjectRequest,
     SwitchCurrentTabRequest,
@@ -100,6 +102,8 @@ COMMAND_PUBLIC_API = (
     "CommandDialogKind",
     "CommandShellEffectKind",
     "ExportStartCommandPayload",
+    "RenameTrackCommandPayload",
+    "ReorderTrackCommandPayload",
     "CommandDialogCancelledPayload",
     "CommandOwnerError",
     "CommandDialogRequest",
@@ -223,6 +227,31 @@ def _open_compiled(router: WorkspaceCommandRouter, target: Path) -> None:
         ),
     )
     assert result.status is CommandResultStatus.EXECUTED
+
+
+def _open_two_video_tracks(
+    router: WorkspaceCommandRouter,
+    target: Path,
+) -> None:
+    plan = copy.deepcopy(make_plan())
+    plan["timeline"]["tracks"].append(
+        {"id": "track-v2", "name": "V2", "kind": "video"}
+    )
+    context = ProjectDocumentContext(
+        MediaPathFlavor.WINDOWS,
+        str(target.resolve()).replace("\\", "/"),
+    )
+    project = compile_simple_plan(
+        plan,
+        sequence_id="sequence-main",
+        sequence_name="Program",
+        program_settings=_settings(),
+        project_document_context=context,
+    )
+    target.write_bytes(
+        target_project_to_v04_bytes(project, target_context=context)
+    )
+    _open_existing(router, target)
 
 
 def _open_existing(router: WorkspaceCommandRouter, target: Path) -> None:
@@ -1339,7 +1368,7 @@ def test_opaque_timeline_drag_close_acceptance_rejects_before_edit_owner(
 
 def test_command_public_api_is_exact_and_package_root_is_unique() -> None:
     assert command_module.__all__ == list(COMMAND_PUBLIC_API)
-    assert len(app.__all__) == len(set(app.__all__)) == 134
+    assert len(app.__all__) == len(set(app.__all__)) == 136
     assert tuple(inspect.signature(WorkspaceCommandRouter).parameters) == ("workspace",)
     for name in COMMAND_PUBLIC_API:
         assert getattr(app, name) is getattr(command_module, name)
@@ -1520,13 +1549,13 @@ def test_workspace_diagnostics_observer_binds_privately_once() -> None:
 def test_registry_enum_reason_and_pending_sets_are_exact() -> None:
     definitions = command_module._COMMAND_DEFINITIONS
     registry = command_module._COMMAND_REGISTRY
-    assert len(definitions) == len(registry) == len(CommandId) == 31
+    assert len(definitions) == len(registry) == len(CommandId) == 33
     assert tuple(item.command_id for item in definitions) == tuple(CommandId)
     assert tuple(registry) == tuple(CommandId)
-    assert len({item.command_id for item in definitions}) == 31
+    assert len({item.command_id for item in definitions}) == 33
     assert (
         sum(item.availability.value == "product" for item in definitions)
-        == 27
+        == 29
     )
     assert sum(
         item.availability.value == "feature_unavailable" for item in definitions
@@ -1809,7 +1838,7 @@ def test_preview_retry_projects_typed_owner_error_without_message_parsing(
 def test_program_settings_command_definition_and_order_are_exact() -> None:
     command_ids = tuple(CommandId)
     index = command_ids.index(CommandId.EDIT_APPLY_PROGRAM_SETTINGS)
-    assert command_ids[index - 1] is CommandId.EDIT_DELETE
+    assert command_ids[index - 1] is CommandId.EDIT_REORDER_TRACK
     assert command_ids[index + 1] is CommandId.VIEW_TIMELINE_ZOOM_IN
     definition = command_module._COMMAND_REGISTRY[
         CommandId.EDIT_APPLY_PROGRAM_SETTINGS
@@ -1829,6 +1858,236 @@ def test_program_settings_command_definition_and_order_are_exact() -> None:
     assert definition.lifecycle_policy_family == "edit"
     assert definition.repeat_policy.value == "ignore_autorepeat"
     assert definition.result_family == "project_edit"
+
+
+def test_track_commands_are_exact_local_product_project_edits() -> None:
+    command_ids = tuple(CommandId)
+    rename_index = command_ids.index(CommandId.EDIT_RENAME_TRACK)
+    assert command_ids[rename_index - 1] is CommandId.EDIT_DELETE
+    assert command_ids[rename_index + 1] is CommandId.EDIT_REORDER_TRACK
+    for command_id, payload_type, handler_family in (
+        (
+            CommandId.EDIT_RENAME_TRACK,
+            RenameTrackCommandPayload,
+            "editing.rename_track",
+        ),
+        (
+            CommandId.EDIT_REORDER_TRACK,
+            ReorderTrackCommandPayload,
+            "editing.reorder_track",
+        ),
+    ):
+        definition = command_module._COMMAND_REGISTRY[command_id]
+        assert definition.scope is WorkspaceCommandScope.CURRENT_TAB
+        assert definition.focus_requirement is None
+        assert definition.explicit_target_policy.value == "exact_local"
+        assert definition.initial_payload_types == (payload_type,)
+        assert definition.resume_payload_types == ()
+        assert definition.handler_family == handler_family
+        assert {gate.value for gate in definition.required_gates} == {
+            "target_command_accepting",
+            "target_persistent_mutation_open",
+        }
+        assert definition.availability.value == "product"
+        assert definition.state_fact_family == "timeline_track"
+        assert definition.lifecycle_policy_family == "edit"
+        assert definition.result_family == "project_edit"
+
+
+def test_track_command_payloads_validate_closed_shapes() -> None:
+    assert RenameTrackCommandPayload("track-v1", "Primary") == (
+        RenameTrackCommandPayload("track-v1", "Primary")
+    )
+    assert ReorderTrackCommandPayload("track-v1", 0) == (
+        ReorderTrackCommandPayload("track-v1", 0)
+    )
+    with pytest.raises(TypeError):
+        RenameTrackCommandPayload("track-v1", None)  # type: ignore[arg-type]
+    with pytest.raises((TypeError, ValueError)):
+        ReorderTrackCommandPayload("track-v1", True)  # type: ignore[arg-type]
+    with pytest.raises(ValueError):
+        ReorderTrackCommandPayload("track-v1", -1)
+
+
+def test_track_router_rename_reorder_noop_rejection_and_stale_are_atomic(
+    tmp_path: Path,
+) -> None:
+    workspace = Workspace()
+    router = WorkspaceCommandRouter(workspace)
+    _open_two_video_tracks(router, tmp_path / "track-commands.movix")
+    target = router.snapshot().current_target
+    assert target is not None
+    session = workspace.get_project_session(
+        tab_id=target.tab_id,
+        session_id=target.session_id,
+    )
+
+    def dispatch(command_id: CommandId, payload: object):
+        snapshot = router.snapshot()
+        assert snapshot.current_target is not None
+        return router.dispatch(
+            WorkspaceCommandInvocation(
+                f"{command_id.value}-{snapshot.command_revision}",
+                command_id,
+                snapshot.workspace_revision,
+                target=snapshot.current_target,
+                payload=payload,
+            )
+        )
+
+    before = session.observe()
+    renamed = dispatch(
+        CommandId.EDIT_RENAME_TRACK,
+        RenameTrackCommandPayload("track-v1", "Primary video"),
+    )
+    after_rename = session.observe()
+    assert renamed.status is CommandResultStatus.EXECUTED
+    assert renamed.project_edit_result is not None
+    assert renamed.project_edit_result.status is ProjectEditStatus.COMMITTED
+    assert after_rename.project.timeline.get_track("track-v1").name == (
+        "Primary video"
+    )
+    assert after_rename.state.project_revision == (
+        before.state.project_revision + 1
+    )
+    assert after_rename.editing.history.entry_count == (
+        before.editing.history.entry_count + 1
+    )
+    assert after_rename.state.is_dirty
+
+    reordered = dispatch(
+        CommandId.EDIT_REORDER_TRACK,
+        ReorderTrackCommandPayload("track-v2", 0),
+    )
+    after_reorder = session.observe()
+    assert reordered.status is CommandResultStatus.EXECUTED
+    assert reordered.project_edit_result is not None
+    assert reordered.project_edit_result.status is ProjectEditStatus.COMMITTED
+    assert tuple(
+        track.id
+        for track in after_reorder.project.timeline.tracks
+        if track.kind.value == "video"
+    ) == ("track-v2", "track-v1")
+    assert after_reorder.state.project_revision == (
+        after_rename.state.project_revision + 1
+    )
+    assert after_reorder.editing.history.entry_count == (
+        after_rename.editing.history.entry_count + 1
+    )
+
+    no_op = dispatch(
+        CommandId.EDIT_RENAME_TRACK,
+        RenameTrackCommandPayload("track-v1", "Primary video"),
+    )
+    after_no_op = session.observe()
+    assert no_op.status is CommandResultStatus.EXECUTED
+    assert no_op.project_edit_result is not None
+    assert no_op.project_edit_result.status is ProjectEditStatus.NO_OP
+    assert after_no_op.state == after_reorder.state
+    assert after_no_op.editing == after_reorder.editing
+
+    rejected = dispatch(
+        CommandId.EDIT_REORDER_TRACK,
+        ReorderTrackCommandPayload("track-v2", 99),
+    )
+    after_rejection = session.observe()
+    assert rejected.status is CommandResultStatus.OWNER_ERROR
+    assert rejected.owner_error is not None
+    assert rejected.owner_error.owner == "editing"
+    assert rejected.owner_error.code == "transaction_failed"
+    assert after_rejection.state == after_no_op.state
+    assert after_rejection.editing == after_no_op.editing
+
+    stale = router.dispatch(
+        WorkspaceCommandInvocation(
+            "stale-track-rename",
+            CommandId.EDIT_RENAME_TRACK,
+            router.snapshot().workspace_revision,
+            target=target,
+            payload=RenameTrackCommandPayload("track-v1", "Stale"),
+        )
+    )
+    assert stale.status is CommandResultStatus.COMMAND_STATE_STALE
+    assert session.observe().state == after_rejection.state
+
+
+def test_track_commands_follow_modal_ime_and_drag_gates(tmp_path: Path) -> None:
+    workspace = Workspace()
+    router = WorkspaceCommandRouter(workspace)
+    _open_compiled(router, tmp_path / "track-gates.movix")
+    target = router.snapshot().current_target
+    assert target is not None
+    for changes, reason in (
+        ({"modal_active": True}, CommandReasonCode.MODAL_ACTIVE),
+        (
+            {
+                "focus_scope": FocusScope.TEXT_INPUT,
+                "ime_composing": True,
+            },
+            CommandReasonCode.IME_COMPOSING,
+        ),
+        (
+            {"ime_composing": False, "timeline_drag_active": True},
+            CommandReasonCode.TIMELINE_DRAG_ACTIVE,
+        ),
+    ):
+        router.update_interaction(target=target, **changes)
+        snapshot = router.snapshot()
+        target = snapshot.current_target
+        assert target is not None
+        for command_id in (
+            CommandId.EDIT_RENAME_TRACK,
+            CommandId.EDIT_REORDER_TRACK,
+        ):
+            assert snapshot.state_for(command_id).reason_code is reason
+        router.update_interaction(
+            target=target,
+            modal_active=False,
+            ime_composing=False,
+            timeline_drag_active=False,
+            focus_scope=FocusScope.TIMELINE,
+        )
+        target = router.snapshot().current_target
+        assert target is not None
+
+
+def test_delayed_track_header_target_does_not_redirect_from_a_to_b(
+    tmp_path: Path,
+) -> None:
+    workspace = Workspace()
+    router = WorkspaceCommandRouter(workspace)
+    _open_compiled(router, tmp_path / "track-a.movix")
+    a = workspace.observe().tabs[0]
+    a_target = router.snapshot().current_target
+    assert a_target is not None
+    a_session = workspace.get_project_session(
+        tab_id=a.tab_id,
+        session_id=a.session_id,
+    )
+    _open_compiled(router, tmp_path / "track-b.movix")
+    b = workspace.observe().tabs[1]
+    b_session = workspace.get_project_session(
+        tab_id=b.tab_id,
+        session_id=b.session_id,
+    )
+    a_before = a_session.observe()
+    b_before = b_session.observe()
+
+    result = router.dispatch(
+        WorkspaceCommandInvocation(
+            "delayed-a-track-rename",
+            CommandId.EDIT_RENAME_TRACK,
+            router.snapshot().workspace_revision,
+            target=a_target,
+            payload=RenameTrackCommandPayload("track-v1", "Wrong tab"),
+        )
+    )
+
+    assert result.status is CommandResultStatus.COMMAND_STATE_STALE
+    assert a_session.observe().state == a_before.state
+    assert a_session.observe().semantic_snapshot == a_before.semantic_snapshot
+    assert b_session.observe().state == b_before.state
+    assert b_session.observe().semantic_snapshot == b_before.semantic_snapshot
 
 
 def test_program_settings_payload_rejection_is_typed_and_calls_no_owner(
@@ -2636,13 +2895,13 @@ def test_selection_summary_closed_validation(factory, error) -> None:
         factory()
 
 
-def test_workspace_snapshot_has_31_and_per_tab_snapshot_has_23(
+def test_workspace_snapshot_has_33_and_per_tab_snapshot_has_25(
     tmp_path: Path,
 ) -> None:
     workspace = Workspace()
     router = WorkspaceCommandRouter(workspace)
     empty = router.snapshot()
-    assert len(empty.states) == 31
+    assert len(empty.states) == 33
     assert empty.current_target is None
     assert empty.state_for(CommandId.EDIT_DELETE).reason_code is CommandReasonCode.CURRENT_TAB_REQUIRED
 
@@ -2658,7 +2917,7 @@ def test_workspace_snapshot_has_31_and_per_tab_snapshot_has_23(
         runtime_generation=target.runtime_generation,
     )
     assert tab is not None
-    assert len(tab.states) == 23
+    assert len(tab.states) == 25
     assert current.current_target == _target(tab)
     with pytest.raises(ValueError):
         tab.state_for(CommandId.DOCUMENT_NEW)
@@ -2775,6 +3034,8 @@ def test_saving_join_blocks_only_a_persistent_families(
             CommandId.EDIT_REDO,
             CommandId.EDIT_DELETE,
             CommandId.EDIT_SPLIT,
+            CommandId.EDIT_RENAME_TRACK,
+            CommandId.EDIT_REORDER_TRACK,
             CommandId.EDIT_APPLY_PROGRAM_SETTINGS,
             CommandId.EXPORT_START,
             CommandId.EXPORT_RETRY,

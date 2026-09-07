@@ -67,6 +67,32 @@ Item {
     property real renderedBodyY: bodyViewport.y
     property real renderedBodyHeight: bodyViewport.height
     property real renderedBodyScrollY: sceneLayer.y
+    property string trackActionMenuKey: ""
+    property bool trackActionCanMoveUp: false
+    property bool trackActionCanMoveDown: false
+    property real trackActionMenuY: 0
+
+    signal trackHeaderActionRequested(string visualKey, string action)
+
+    function openTrackActionMenu(visualKey, canMoveUp, canMoveDown, menuY) {
+        trackActionMenuKey = visualKey
+        trackActionCanMoveUp = canMoveUp
+        trackActionCanMoveDown = canMoveDown
+        trackActionMenuY = Math.max(
+            4,
+            Math.min(height - trackActionMenu.height - 4, menuY)
+        )
+    }
+
+    function closeTrackActionMenu() {
+        trackActionMenuKey = ""
+    }
+
+    function triggerTrackAction(action) {
+        var visualKey = trackActionMenuKey
+        closeTrackActionMenu()
+        trackHeaderActionRequested(visualKey, action)
+    }
 
     function themeColor(token) {
         return root.themeTokens[token] || root.themeTokens.text_secondary || "transparent"
@@ -679,6 +705,7 @@ Item {
                         objectName: "timelineTrackHeaders"
                         model: root.projection.tracks
                         delegate: Rectangle {
+                            id: trackHeader
                             required property var modelData
                             required property int index
                             objectName: "timelineTrackHeader-"
@@ -699,7 +726,7 @@ Item {
                                 y: 7
                                 width: Math.max(
                                     1,
-                                    parent.width - 16
+                                    parent.width - 44
                                 )
                                 height: 22
                                 text: root.localizedProjectionLabel(
@@ -718,7 +745,7 @@ Item {
                                 y: parent.height - 24
                                 width: Math.max(
                                     1,
-                                    parent.width - 16
+                                    parent.width - 44
                                 )
                                 height: 18
                                 text: String(modelData.trackKind || "")
@@ -729,6 +756,82 @@ Item {
                                 font.pixelSize: 9
                                 elide: Text.ElideRight
                                 verticalAlignment: Text.AlignVCenter
+                            }
+
+                            Item {
+                                id: trackActionsButton
+                                objectName: "timelineTrackActions-"
+                                    + trackHeader.modelData.visualKey
+                                x: parent.width - width - 4
+                                y: 4
+                                width: 28
+                                height: 28
+                                Accessible.name: qsTr("Track actions")
+                                Accessible.role: Accessible.Button
+
+                                Rectangle {
+                                    anchors.fill: parent
+                                    radius: 2
+                                    color: trackActionsMouse.pressed
+                                        ? root.themeColor("pressed_overlay")
+                                        : trackActionsMouse.containsMouse
+                                        ? root.themeColor("hover_overlay")
+                                        : "transparent"
+                                }
+
+                                Text {
+                                    anchors.fill: parent
+                                    text: "\u22ee"
+                                    color: root.themeColor("text_primary")
+                                    font.pixelSize: 18
+                                    horizontalAlignment: Text.AlignHCenter
+                                    verticalAlignment: Text.AlignVCenter
+                                }
+
+                                MouseArea {
+                                    id: trackActionsMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        var point = trackHeader.mapToItem(
+                                            root,
+                                            0,
+                                            trackHeader.height
+                                        )
+                                        root.openTrackActionMenu(
+                                            trackHeader.modelData.visualKey,
+                                            trackHeader.modelData.canMoveUp,
+                                            trackHeader.modelData.canMoveDown,
+                                            point.y
+                                        )
+                                    }
+                                }
+
+                                Rectangle {
+                                    visible: trackActionsMouse.containsMouse
+                                        && root.trackActionMenuKey === ""
+                                    anchors.right: parent.right
+                                    anchors.top: parent.bottom
+                                    width: Math.max(
+                                        88,
+                                        trackActionsTooltip.implicitWidth + 12
+                                    )
+                                    height: 22
+                                    radius: 2
+                                    color: root.themeColor("elevated_surface")
+                                    border.width: 1
+                                    border.color: root.themeColor("border")
+                                    z: 300
+
+                                    Text {
+                                        id: trackActionsTooltip
+                                        anchors.centerIn: parent
+                                        text: qsTr("Track actions")
+                                        color: root.themeColor("text_primary")
+                                        font.pixelSize: 10
+                                    }
+                                }
                             }
                         }
                     }
@@ -793,6 +896,90 @@ Item {
                     color: root.themeColor("text_primary")
                     font.pixelSize: 10
                     elide: Text.ElideRight
+                }
+            }
+        }
+    }
+
+    MouseArea {
+        anchors.fill: parent
+        visible: root.trackActionMenuKey !== ""
+        z: 1090
+        onClicked: root.closeTrackActionMenu()
+    }
+
+    Rectangle {
+        id: trackActionMenu
+        objectName: "timelineTrackActionsMenu"
+        visible: root.trackActionMenuKey !== ""
+        x: 4
+        y: root.trackActionMenuY
+        width: 168
+        height: 90
+        color: root.themeColor("elevated_surface")
+        border.width: 1
+        border.color: root.themeColor("border")
+        radius: 2
+        z: 1100
+
+        Column {
+            anchors.fill: parent
+            anchors.margins: 1
+
+            Repeater {
+                model: [
+                    {
+                        label: qsTr("Rename Track..."),
+                        action: "rename",
+                        enabled: true
+                    },
+                    {
+                        label: qsTr("Move Track Up"),
+                        action: "move_up",
+                        enabled: root.trackActionCanMoveUp
+                    },
+                    {
+                        label: qsTr("Move Track Down"),
+                        action: "move_down",
+                        enabled: root.trackActionCanMoveDown
+                    }
+                ]
+
+                delegate: Rectangle {
+                    id: actionRow
+                    required property var modelData
+                    width: trackActionMenu.width - 2
+                    height: 29
+                    color: actionMouse.containsMouse
+                        && actionRow.modelData.enabled
+                        ? root.themeColor("hover_overlay")
+                        : "transparent"
+
+                    Text {
+                        anchors.fill: parent
+                        anchors.leftMargin: 10
+                        anchors.rightMargin: 10
+                        text: actionRow.modelData.label
+                        color: actionRow.modelData.enabled
+                            ? root.themeColor("text_primary")
+                            : root.themeColor("text_secondary")
+                        opacity: actionRow.modelData.enabled ? 1 : 0.5
+                        font.pixelSize: 11
+                        elide: Text.ElideRight
+                        verticalAlignment: Text.AlignVCenter
+                    }
+
+                    MouseArea {
+                        id: actionMouse
+                        anchors.fill: parent
+                        enabled: actionRow.modelData.enabled
+                        hoverEnabled: true
+                        cursorShape: enabled
+                            ? Qt.PointingHandCursor : Qt.ArrowCursor
+                        onClicked: root.triggerTrackAction(
+                            actionRow.modelData.action
+                        )
+                    }
                 }
             }
         }

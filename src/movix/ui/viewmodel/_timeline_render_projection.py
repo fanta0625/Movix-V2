@@ -3,11 +3,18 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from fractions import Fraction
 from typing import Final
+from uuid import uuid4
 
 from movix.core import EntityId, FrameRate, Time, TimeRange
 
 from .time_mapping import pixel_x_to_time
-from .timeline import ClipKind, ClipView, TimelineViewModel, _format_time_label
+from .timeline import (
+    ClipKind,
+    ClipView,
+    TimelineViewModel,
+    TrackView,
+    _format_time_label,
+)
 
 
 TIMELINE_GUTTER_WIDTH: Final[int] = 128
@@ -81,6 +88,18 @@ class _TimelineRenderTrack:
     theme_token: str
     visual_key: str
     z_order: int
+    can_move_up: bool
+    can_move_down: bool
+
+
+@dataclass(frozen=True, slots=True)
+class _TimelineTrackTarget:
+    """Private edit target retained outside the QML projection."""
+
+    track_id: EntityId
+    name: str
+    move_up_ordinal: int | None
+    move_down_ordinal: int | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -539,6 +558,8 @@ class _TimelineRenderProjection:
         "_playhead",
         "_pixels_per_second",
         "_snapshot",
+        "_track_key_namespace",
+        "_track_targets_by_visual_key",
         "_visual_keys_by_clip_id",
     )
 
@@ -547,6 +568,7 @@ class _TimelineRenderProjection:
         view_model: TimelineViewModel,
         *,
         playhead: Time | None = None,
+        track_key_namespace: str | None = None,
     ) -> None:
         if not isinstance(view_model, TimelineViewModel):
             raise TypeError("view_model must be a TimelineViewModel")
@@ -558,6 +580,8 @@ class _TimelineRenderProjection:
         )
         self._clip_ids_by_visual_key: dict[str, EntityId] = {}
         self._visual_keys_by_clip_id: dict[EntityId, str] = {}
+        self._track_targets_by_visual_key: dict[str, _TimelineTrackTarget] = {}
+        self._track_key_namespace = track_key_namespace
         self._snapshot = self._build_snapshot(view_model)
 
     @property
@@ -576,6 +600,10 @@ class _TimelineRenderProjection:
         projection._playhead = resolved_playhead
         projection._clip_ids_by_visual_key = dict(self._clip_ids_by_visual_key)
         projection._visual_keys_by_clip_id = dict(self._visual_keys_by_clip_id)
+        projection._track_targets_by_visual_key = dict(
+            self._track_targets_by_visual_key
+        )
+        projection._track_key_namespace = self._track_key_namespace
         projection._snapshot = replace(
             self._snapshot,
             playhead=_build_playhead_visual(
@@ -609,6 +637,10 @@ class _TimelineRenderProjection:
         projection._playhead = self._playhead
         projection._clip_ids_by_visual_key = dict(self._clip_ids_by_visual_key)
         projection._visual_keys_by_clip_id = dict(self._visual_keys_by_clip_id)
+        projection._track_targets_by_visual_key = dict(
+            self._track_targets_by_visual_key
+        )
+        projection._track_key_namespace = self._track_key_namespace
         projection._snapshot = replace(
             self._snapshot,
             resource_visuals=resource_visuals,
@@ -684,6 +716,10 @@ class _TimelineRenderProjection:
         projection._playhead = self._playhead
         projection._clip_ids_by_visual_key = dict(self._clip_ids_by_visual_key)
         projection._visual_keys_by_clip_id = dict(self._visual_keys_by_clip_id)
+        projection._track_targets_by_visual_key = dict(
+            self._track_targets_by_visual_key
+        )
+        projection._track_key_namespace = self._track_key_namespace
         projection._snapshot = replace(
             self._snapshot,
             ruler=replace(
@@ -713,6 +749,16 @@ class _TimelineRenderProjection:
             return self._visual_keys_by_clip_id[clip_id]
         except KeyError as error:
             raise KeyError(f"Unknown Timeline clip id: {clip_id}") from error
+
+    def _resolve_track_target(self, visual_key: str) -> _TimelineTrackTarget:
+        if not isinstance(visual_key, str):
+            raise TypeError("visual_key must be a string")
+        try:
+            return self._track_targets_by_visual_key[visual_key]
+        except KeyError as error:
+            raise KeyError(
+                f"Unknown Timeline track visual key: {visual_key}"
+            ) from error
 
     def _pointer_primary_clip_id(self, clip_id: EntityId) -> EntityId:
         """Resolve a linked Audio pointer to the visible Video card identity."""
@@ -787,7 +833,7 @@ class _TimelineRenderProjection:
             )
         }
         visible_track_y: dict[int, Fraction] = {}
-        visible_track_views: list[tuple[object, Fraction, int]] = []
+        visible_track_views: list[tuple[TrackView, Fraction, int]] = []
         next_track_y = Fraction(view_model.ruler_height)
         for track in view_model.tracks:
             if track.index in hidden_audio_tracks:
@@ -819,30 +865,70 @@ class _TimelineRenderProjection:
             z_order=_GRID_Z_ORDER,
         )
 
-        tracks = tuple(
-            _TimelineRenderTrack(
-                geometry=_PixelGeometry(
-                    Fraction(0),
-                    track_y,
-                    full_width,
-                    Fraction(track.height),
-                ),
-                label=_render_label(
-                    track.name,
-                    fallback=f"{track.kind.value.title()} track {track.index + 1}",
-                    forbidden=(track.id,),
-                ),
-                track_kind=track.kind.value,
-                track_index=track.index,
-                visual_kind=f"{track.kind.value}_track",
-                theme_token=(
-                    "surface" if order % 2 == 0 else "elevated_surface"
-                ),
-                visual_key=f"track-{track.index:08d}",
-                z_order=_GRID_Z_ORDER,
+        kind_tracks: dict[str, list[TrackView]] = {}
+        for track in view_model.tracks:
+            kind_tracks.setdefault(track.kind.value, []).append(track)
+        visible_kind_tracks: dict[str, list[TrackView]] = {}
+        for track, _track_y, _order in visible_track_views:
+            visible_kind_tracks.setdefault(track.kind.value, []).append(track)
+
+        tracks: list[_TimelineRenderTrack] = []
+        for track, track_y, order in visible_track_views:
+            same_kind_tracks = kind_tracks[track.kind.value]
+            visible_kind = visible_kind_tracks[track.kind.value]
+            visible_ordinal = visible_kind.index(track)
+            move_up_ordinal = (
+                None
+                if visible_ordinal == 0
+                else same_kind_tracks.index(visible_kind[visible_ordinal - 1])
             )
-            for track, track_y, order in visible_track_views
-        )
+            move_down_ordinal = (
+                None
+                if visible_ordinal + 1 == len(visible_kind)
+                else same_kind_tracks.index(visible_kind[visible_ordinal + 1])
+            )
+            visual_key = (
+                f"track-{track.index:08d}"
+                if self._track_key_namespace is None
+                else f"track-{self._track_key_namespace}-{track.index:08d}"
+            )
+            target = _TimelineTrackTarget(
+                track_id=track.id,
+                name=track.name,
+                move_up_ordinal=move_up_ordinal,
+                move_down_ordinal=move_down_ordinal,
+            )
+            self._track_targets_by_visual_key[visual_key] = target
+            tracks.append(
+                _TimelineRenderTrack(
+                    geometry=_PixelGeometry(
+                        Fraction(0),
+                        track_y,
+                        full_width,
+                        Fraction(track.height),
+                    ),
+                    label=_render_label(
+                        track.name,
+                        fallback=(
+                            f"{track.kind.value.title()} track "
+                            f"{track.index + 1}"
+                        ),
+                        forbidden=(track.id,),
+                    ),
+                    track_kind=track.kind.value,
+                    track_index=track.index,
+                    visual_kind=f"{track.kind.value}_track",
+                    theme_token=(
+                        "surface"
+                        if order % 2 == 0
+                        else "elevated_surface"
+                    ),
+                    visual_key=visual_key,
+                    z_order=_GRID_Z_ORDER,
+                    can_move_up=move_up_ordinal is not None,
+                    can_move_down=move_down_ordinal is not None,
+                )
+            )
 
         ticks = _build_render_ticks(
             edit_rate=view_model.edit_rate,
@@ -980,7 +1066,7 @@ class _TimelineRenderProjection:
                 ruler_height=Fraction(view_model.ruler_height),
             ),
             ruler=ruler,
-            tracks=tracks,
+            tracks=tuple(tracks),
             ticks=ticks,
             clips=tuple(clips),
             cards=tuple(cards),
@@ -1083,6 +1169,7 @@ class _TimelineRenderProjectionOwner:
         projection = _TimelineRenderProjection(
             view_model,
             playhead=resolved_playhead,
+            track_key_namespace=uuid4().hex,
         )
         projection = projection._with_viewport(self._viewport_payload)
         return self._publish(

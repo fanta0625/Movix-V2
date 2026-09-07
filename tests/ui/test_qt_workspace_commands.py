@@ -23,6 +23,7 @@ from PySide6.QtCore import (
     Qt,
 )
 from PySide6.QtGui import QInputMethodEvent, QKeyEvent, QKeySequence, QWindow
+from PySide6.QtQuick import QQuickItem
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
     QApplication,
@@ -2610,4 +2611,219 @@ def test_program_settings_apply_undo_redo_save_close_reopen_round_trip(
     assert observation.editing.history.cursor == 0
     assert observation.editing.history.entry_count == 0
     app.processEvents()
+    _dispose(reopened)
+
+
+def test_track_header_rename_reorder_undo_redo_save_reopen_round_trip(
+    tmp_path: Path,
+) -> None:
+    app = _app()
+    path = _video_only_compiled_path(
+        (tmp_path / "track-header-round-trip.movix").resolve()
+    )
+    window = WorkspaceWindow()
+    opened = window.open_project(path)
+    assert opened is not None and opened.status.value == "committed"
+    window.resize(1_024, 680)
+    window.show()
+    app.processEvents()
+    runtime = window._current_runtime()
+    assert runtime is not None
+    tab = window.workspace.observe().tabs[0]
+    session = window.workspace.get_project_session(
+        tab_id=tab.tab_id,
+        session_id=tab.session_id,
+    )
+
+    class _RenameDialog:
+        outcomes = [
+            (QDialog.DialogCode.Rejected, "ignored"),
+            (QDialog.DialogCode.Accepted, "   "),
+            (QDialog.DialogCode.Accepted, "V1"),
+            (
+                QDialog.DialogCode.Accepted,
+                "主画面轨道 - Primary picture editorial review lane",
+            ),
+        ]
+
+        def __init__(self, _parent: object) -> None:
+            self._result, self._value = self.outcomes.pop(0)
+
+        def setInputMode(self, _mode: object) -> None:
+            pass
+
+        def setTextEchoMode(self, _mode: object) -> None:
+            pass
+
+        def setWindowTitle(self, _title: str) -> None:
+            pass
+
+        def setLabelText(self, _label: str) -> None:
+            pass
+
+        def setTextValue(self, _value: str) -> None:
+            pass
+
+        def exec(self) -> QDialog.DialogCode:
+            return self._result
+
+        def textValue(self) -> str:
+            return self._value
+
+        def deleteLater(self) -> None:
+            pass
+
+    window._track_rename_dialog_factory = _RenameDialog
+    initial = session.observe()
+    initial_envelope = runtime.render_owner.envelope
+    assert initial_envelope is not None
+    first_key = initial_envelope.snapshot.tracks[0].visual_key
+
+    for _ in range(3):
+        runtime.timeline._on_track_header_action_requested(
+            first_key,
+            "rename",
+        )
+        app.processEvents()
+        unchanged = session.observe()
+        assert unchanged.state == initial.state
+        assert unchanged.editing == initial.editing
+        assert unchanged.semantic_snapshot == initial.semantic_snapshot
+
+    runtime.timeline._on_track_header_action_requested(first_key, "rename")
+    for _ in range(6):
+        app.processEvents()
+        QTest.qWait(10)
+    renamed = session.observe()
+    expected_name = "主画面轨道 - Primary picture editorial review lane"
+    assert renamed.project.timeline.get_track("track-v1").name == expected_name
+    assert renamed.state.project_revision == initial.state.project_revision + 1
+    assert renamed.editing.history.entry_count == 1
+    assert renamed.editing.history.cursor == 1
+    assert renamed.state.is_dirty
+
+    renamed_envelope = runtime.render_owner.envelope
+    assert renamed_envelope is not None
+    assert runtime.timeline._accepted_envelope is renamed_envelope
+    assert renamed_envelope is not initial_envelope
+    assert first_key not in {
+        track.visual_key for track in renamed_envelope.snapshot.tracks
+    }
+    projection = runtime.render_owner.projection
+    assert projection is not None
+    renamed_track = next(
+        track
+        for track in renamed_envelope.snapshot.tracks
+        if projection._resolve_track_target(track.visual_key).track_id
+        == "track-v1"
+    )
+    root = runtime.timeline._quick_view.rootObject()
+    assert root is not None
+    headers = root.findChild(QObject, "timelineTrackHeaders")
+    assert headers is not None
+    renamed_index = renamed_envelope.snapshot.tracks.index(renamed_track)
+    header = QMetaObject.invokeMethod(
+        headers,
+        "itemAt",
+        Qt.ConnectionType.DirectConnection,
+        Q_RETURN_ARG(QQuickItem),
+        Q_ARG(int, renamed_index),
+    )
+    assert header is not None
+    label = header.findChild(
+        QObject,
+        f"timelineTrackHeaderLabel-{renamed_track.visual_key}",
+    )
+    button = header.findChild(
+        QObject,
+        f"timelineTrackActions-{renamed_track.visual_key}",
+    )
+    assert label is not None and button is not None
+    assert label.property("text") == expected_name
+    assert label.x() + label.width() <= button.x()
+
+    runtime.timeline._on_track_header_action_requested(
+        renamed_track.visual_key,
+        "move_down",
+    )
+    app.processEvents()
+    reordered = session.observe()
+    assert tuple(
+        track.id
+        for track in reordered.project.timeline.tracks
+        if track.kind.value == "video"
+    ) == ("track-v2", "track-v1")
+    assert reordered.state.project_revision == (
+        renamed.state.project_revision + 1
+    )
+    assert reordered.editing.history.entry_count == 2
+    assert reordered.editing.history.cursor == 2
+
+    reordered_envelope = runtime.render_owner.envelope
+    assert reordered_envelope is not None
+    last_video = reordered_envelope.snapshot.tracks[-1]
+    assert last_video.can_move_down is False
+    before_boundary = session.observe()
+    runtime.timeline._on_track_header_action_requested(
+        last_video.visual_key,
+        "move_down",
+    )
+    assert session.observe().state == before_boundary.state
+    assert session.observe().editing == before_boundary.editing
+
+    assert window.undo_current().project_edit_result.status is (
+        ProjectEditStatus.COMMITTED
+    )
+    after_reorder_undo = session.observe()
+    assert tuple(
+        track.id
+        for track in after_reorder_undo.project.timeline.tracks
+        if track.kind.value == "video"
+    ) == ("track-v1", "track-v2")
+    assert window.undo_current().project_edit_result.status is (
+        ProjectEditStatus.COMMITTED
+    )
+    after_rename_undo = session.observe()
+    assert after_rename_undo.project.timeline.get_track("track-v1").name == "V1"
+    assert not after_rename_undo.state.is_dirty
+    assert window.redo_current().project_edit_result.status is (
+        ProjectEditStatus.COMMITTED
+    )
+    assert window.redo_current().project_edit_result.status is (
+        ProjectEditStatus.COMMITTED
+    )
+    restored = session.observe()
+    assert restored.project.timeline.get_track("track-v1").name == expected_name
+    assert tuple(
+        track.id
+        for track in restored.project.timeline.tracks
+        if track.kind.value == "video"
+    ) == ("track-v2", "track-v1")
+
+    saved = window.save_current()
+    assert saved is not None and saved.status.value == "committed"
+    assert not session.observe().state.is_dirty
+    assert window.close_current()
+    _dispose(window)
+
+    reopened = WorkspaceWindow()
+    reopened_result = reopened.open_project(path)
+    assert reopened_result is not None
+    assert reopened_result.status.value == "committed"
+    reopened_tab = reopened.workspace.observe().tabs[0]
+    reopened_observation = reopened.workspace.get_project_session(
+        tab_id=reopened_tab.tab_id,
+        session_id=reopened_tab.session_id,
+    ).observe()
+    assert reopened_observation.project.timeline.get_track(
+        "track-v1"
+    ).name == expected_name
+    assert tuple(
+        track.id
+        for track in reopened_observation.project.timeline.tracks
+        if track.kind.value == "video"
+    ) == ("track-v2", "track-v1")
+    assert reopened_observation.state.project_revision == 0
+    assert not reopened_observation.state.is_dirty
+    assert reopened_observation.editing.history.entry_count == 0
     _dispose(reopened)

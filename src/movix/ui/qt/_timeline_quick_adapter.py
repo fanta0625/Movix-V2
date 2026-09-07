@@ -163,6 +163,12 @@ class _PointerMode(str, Enum):
     TRIM_END = "trim_end"
 
 
+class _TrackHeaderAction(str, Enum):
+    RENAME = "rename"
+    MOVE_UP = "move_up"
+    MOVE_DOWN = "move_down"
+
+
 @dataclass(frozen=True, slots=True)
 class _PointerHit:
     visual_key: str
@@ -215,6 +221,18 @@ class _SnapTarget:
 
 
 @dataclass(frozen=True, slots=True)
+class _TrackHeaderIntent:
+    """One track-header intent resolved from an accepted render envelope."""
+
+    action: _TrackHeaderAction
+    visual_key: str
+    track_id: str
+    current_name: str
+    target_ordinal: int | None
+    envelope: _TimelineRenderEnvelope
+
+
+@dataclass(frozen=True, slots=True)
 class _TimelineScrollBarLayout:
     """Resolved adapter geometry for one accepted Timeline envelope."""
 
@@ -247,6 +265,7 @@ class _TimelineQuickAdapter(QWidget):
     trim_start_intent_created = Signal(object)
     trim_end_intent_created = Signal(object)
     command_requested = Signal(object, object)
+    track_header_intent_created = Signal(object)
     selected_clip_id_changed = Signal(object)
     selection_changed = Signal(object)
     drag_active_changed = Signal(bool)
@@ -428,6 +447,67 @@ class _TimelineQuickAdapter(QWidget):
                 self._cancel_pointer_interaction(publish_overlay=False)
             return None
         return envelope
+
+    @_Slot(str, str)
+    def _on_track_header_action_requested(
+        self,
+        visual_key: str,
+        action_value: str,
+    ) -> None:
+        envelope = self._input_envelope()
+        projection = self._render_owner.projection
+        if envelope is None or projection is None:
+            return
+        try:
+            action = _TrackHeaderAction(action_value)
+            target = projection._resolve_track_target(visual_key)
+        except (KeyError, TypeError, ValueError):
+            return
+        target_ordinal = {
+            _TrackHeaderAction.RENAME: None,
+            _TrackHeaderAction.MOVE_UP: target.move_up_ordinal,
+            _TrackHeaderAction.MOVE_DOWN: target.move_down_ordinal,
+        }[action]
+        if action is not _TrackHeaderAction.RENAME and target_ordinal is None:
+            return
+        self._focus_input()
+        self.track_header_intent_created.emit(
+            _TrackHeaderIntent(
+                action=action,
+                visual_key=visual_key,
+                track_id=target.track_id,
+                current_name=target.name,
+                target_ordinal=target_ordinal,
+                envelope=envelope,
+            )
+        )
+
+    def _track_header_intent_is_current(
+        self,
+        intent: _TrackHeaderIntent,
+    ) -> bool:
+        if not isinstance(intent, _TrackHeaderIntent):
+            return False
+        envelope = self._input_envelope()
+        projection = self._render_owner.projection
+        if envelope is not intent.envelope or projection is None:
+            return False
+        try:
+            target = projection._resolve_track_target(intent.visual_key)
+        except (KeyError, TypeError):
+            return False
+        return (
+            target.track_id == intent.track_id
+            and target.name == intent.current_name
+            and (
+                intent.action is _TrackHeaderAction.RENAME
+                or intent.target_ordinal
+                == {
+                    _TrackHeaderAction.MOVE_UP: target.move_up_ordinal,
+                    _TrackHeaderAction.MOVE_DOWN: target.move_down_ordinal,
+                }[intent.action]
+            )
+        )
 
     def handle_mouse_press(
         self,
@@ -3263,6 +3343,9 @@ class _TimelineQuickAdapter(QWidget):
             quick_root = component.create()
             if quick_root is None:
                 raise RuntimeError("Timeline QML root is unavailable")
+            quick_root.trackHeaderActionRequested.connect(
+                self._on_track_header_action_requested
+            )
             quick_view.setContent(qml_url, component, quick_root)
             self._qml_component = component
         except Exception:
@@ -4467,6 +4550,8 @@ def _qml_track(track: _TimelineRenderTrack) -> dict[str, object]:
         {
             "trackKind": track.track_kind,
             "trackIndex": track.track_index,
+            "canMoveUp": track.can_move_up,
+            "canMoveDown": track.can_move_down,
         }
     )
     return payload

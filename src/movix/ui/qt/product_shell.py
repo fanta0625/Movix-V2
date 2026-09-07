@@ -22,6 +22,8 @@ try:
         QApplication,
         QDialog,
         QFileDialog,
+        QInputDialog,
+        QLineEdit,
         QMainWindow,
         QMessageBox,
         QStackedWidget,
@@ -57,6 +59,8 @@ from movix.app import (
     ProjectTabStatus,
     ProjectTabState,
     ProjectSessionErrorCode,
+    RenameTrackCommandPayload,
+    ReorderTrackCommandPayload,
     SaveWorkspaceProjectAsRequest,
     SaveWorkspaceProjectRequest,
     SwitchCurrentTabRequest,
@@ -85,7 +89,11 @@ from movix.ui.viewmodel._timeline_render_projection import (
     _TimelineRenderProjectionOwner,
     _TimelineViewportProposal,
 )
-from ._timeline_quick_adapter import _TimelineQuickAdapter
+from ._timeline_quick_adapter import (
+    _TimelineQuickAdapter,
+    _TrackHeaderAction,
+    _TrackHeaderIntent,
+)
 from .export_panel import ExportPanel
 from .preview_panel import ReferencePreviewPanel
 from ._workspace_export import _WorkspaceExportRuntime, _stable_export_message
@@ -402,6 +410,7 @@ class WorkspaceWindow(QMainWindow):
             idle_callback=self._lifecycle_workers_idle,
         )
         self._program_settings_dialog_factory = _ProgramSettingsDialog
+        self._track_rename_dialog_factory = QInputDialog
         self._export_runtime_factory = _WorkspaceExportRuntime
         self.setWindowTitle("Movix")
         self.setMinimumSize(1_024, 680)
@@ -1253,6 +1262,12 @@ class WorkspaceWindow(QMainWindow):
                 owned, command_id, at
             )
         )
+        timeline.track_header_intent_created.connect(
+            lambda intent, owned=runtime: self._dispatch_track_header_intent(
+                owned,
+                intent,
+            )
+        )
         timeline.selection_changed.connect(
             lambda clip_id, owned=runtime: self._publish_timeline_selection(
                 owned, clip_id
@@ -1807,7 +1822,15 @@ class WorkspaceWindow(QMainWindow):
         target = result.origin.target
         runtime = None if target is None else self._tabs_by_id.get(target.tab_id)
         if runtime is not None:
-            code = _timeline_command_rejection_code(result)
+            code = (
+                None
+                if result.origin.command_id
+                in {
+                    CommandId.EDIT_RENAME_TRACK,
+                    CommandId.EDIT_REORDER_TRACK,
+                }
+                else _timeline_command_rejection_code(result)
+            )
             if code is None:
                 runtime.timeline._clear_timeline_rejection_feedback()
             else:
@@ -2288,6 +2311,126 @@ class WorkspaceWindow(QMainWindow):
         )
         self._accept_command_result(result)
         return result
+
+    def _dispatch_track_header_intent(
+        self,
+        runtime: _TabRuntime,
+        intent: object,
+    ) -> WorkspaceCommandResult | None:
+        if (
+            not isinstance(intent, _TrackHeaderIntent)
+            or self._tabs_by_id.get(runtime.tab_id) is not runtime
+            or not runtime.timeline._track_header_intent_is_current(intent)
+        ):
+            return None
+        command_id = (
+            CommandId.EDIT_RENAME_TRACK
+            if intent.action is _TrackHeaderAction.RENAME
+            else CommandId.EDIT_REORDER_TRACK
+        )
+        self._publish_qt_interaction()
+        tab = self._track_header_tab(runtime)
+        if tab is None:
+            return None
+        target = self._target_for_tab(tab)
+        target_snapshot = self._command_router.snapshot_for(
+            tab_id=target.tab_id,
+            session_id=target.session_id,
+            runtime_id=target.runtime_id,
+            runtime_generation=target.runtime_generation,
+        )
+        if target_snapshot is None:
+            return None
+        state = target_snapshot.state_for(command_id)
+        if not state.enabled:
+            if state.reason_code is not None:
+                self.statusBar().showMessage(
+                    QCoreApplication.translate(
+                        "WorkspaceWindow",
+                        _COMMAND_REASON_USER_TEXT[state.reason_code],
+                    ),
+                    5_000,
+                )
+            return None
+
+        if intent.action is _TrackHeaderAction.RENAME:
+            renamed = self._prompt_track_name(intent.current_name)
+            self._publish_qt_interaction()
+            if renamed is None:
+                return None
+            if not renamed.strip():
+                self.statusBar().showMessage(
+                    self.tr("Track name cannot be empty"),
+                    5_000,
+                )
+                return None
+            if not runtime.timeline._track_header_intent_is_current(intent):
+                self.statusBar().showMessage(
+                    self.tr("Timeline track target is stale"),
+                    5_000,
+                )
+                return None
+            payload: object = RenameTrackCommandPayload(
+                intent.track_id,
+                renamed,
+            )
+        else:
+            if intent.target_ordinal is None:
+                return None
+            payload = ReorderTrackCommandPayload(
+                intent.track_id,
+                intent.target_ordinal,
+            )
+
+        tab = self._track_header_tab(runtime)
+        if tab is None:
+            return None
+        target = self._target_for_tab(tab)
+        snapshot = self._command_router.snapshot()
+        result = self._command_router.dispatch(
+            WorkspaceCommandInvocation(
+                f"timeline-track-command-{uuid4().hex}",
+                command_id,
+                snapshot.workspace_revision,
+                target=target,
+                payload=payload,
+            )
+        )
+        self._accept_command_result(result)
+        return result
+
+    def _track_header_tab(
+        self,
+        runtime: _TabRuntime,
+    ) -> ProjectTabState | None:
+        state = self._workspace.observe()
+        if state.current_tab_id != runtime.tab_id:
+            return None
+        return next(
+            (
+                tab
+                for tab in state.tabs
+                if tab.tab_id == runtime.tab_id
+                and tab.session_id == runtime.session_id
+                and tab.runtime_id == runtime.runtime_id
+                and tab.runtime_generation == runtime.runtime_generation
+            ),
+            None,
+        )
+
+    def _prompt_track_name(self, current_name: str) -> str | None:
+        dialog = self._track_rename_dialog_factory(self)
+        dialog.setInputMode(QInputDialog.InputMode.TextInput)
+        dialog.setTextEchoMode(QLineEdit.EchoMode.Normal)
+        dialog.setWindowTitle(self.tr("Rename Track"))
+        dialog.setLabelText(self.tr("Track name:"))
+        dialog.setTextValue(current_name)
+        try:
+            if dialog.exec() != QDialog.DialogCode.Accepted:
+                return None
+            return dialog.textValue()
+        finally:
+            dialog.deleteLater()
 
     def _delete_current(self) -> WorkspaceCommandResult | None:
         runtime = self._current_runtime()

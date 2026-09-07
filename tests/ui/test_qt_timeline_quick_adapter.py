@@ -92,8 +92,12 @@ def test_windows_formal_entry_reaches_visible_window_and_closes() -> None:
     assert "application_return=0" in completed.stdout, output
 
 
-def _rendered_envelope(*, playhead=None):
+def _rendered_envelope(*, playhead=None, two_video_tracks: bool = False):
+    from dataclasses import replace
+
+    from movix.core import TrackKind
     from movix.ui.viewmodel import TimelineViewModel
+    from movix.ui.viewmodel.timeline import TrackView
     from movix.ui.viewmodel._timeline_render_projection import (
         _TimelineRenderProjectionOwner,
     )
@@ -104,6 +108,24 @@ def _rendered_envelope(*, playhead=None):
         scenario.editor.timeline,
         edit_rate=scenario.project.sequence.program_settings.edit_rate,
     )
+    if two_video_tracks:
+        video_track, audio_track = view_model.tracks
+        view_model = replace(
+            view_model,
+            tracks=(
+                video_track,
+                audio_track,
+                TrackView(
+                    id="track-video-two",
+                    name="Second video",
+                    kind=TrackKind.VIDEO,
+                    index=2,
+                    y=Fraction(168),
+                    height=video_track.height,
+                ),
+            ),
+            content_height=Fraction(232),
+        )
     owner = _TimelineRenderProjectionOwner(
         tab_id="tab-quick",
         session_id="session-quick",
@@ -573,6 +595,69 @@ def test_qquickview_container_consumes_the_complete_visual_envelope(
         4,
         card_y,
     ).rgba()
+
+
+def test_track_header_intents_resolve_only_from_current_opaque_envelope(
+    qt_application: object,
+) -> None:
+    from PySide6.QtCore import QObject
+    from movix.ui.qt._timeline_quick_adapter import (
+        _TimelineQuickAdapter,
+        _TrackHeaderAction,
+        _qml_track,
+    )
+
+    owner, envelope = _rendered_envelope(two_video_tracks=True)
+    adapter = _TimelineQuickAdapter(owner)
+    adapter.resize(640, 360)
+    adapter.show()
+    _process_events(qt_application)
+    assert adapter._set_render_envelope(envelope)
+    _process_events(qt_application)
+
+    root = adapter._quick_view.rootObject()
+    assert root is not None
+    assert root.findChild(QObject, "timelineTrackActionsMenu") is not None
+    first, second = envelope.snapshot.tracks
+    first_qml = _qml_track(first)
+    assert first_qml["canMoveUp"] is False
+    assert first_qml["canMoveDown"] is True
+    assert "trackId" not in first_qml
+    assert "projectRevision" not in first_qml
+    assert "sessionId" not in first_qml
+    assert first.visual_key != "track-video-left"
+
+    intents: list[object] = []
+    adapter.track_header_intent_created.connect(intents.append)
+    adapter._on_track_header_action_requested(first.visual_key, "move_up")
+    adapter._on_track_header_action_requested("track-stale", "rename")
+    assert intents == []
+
+    adapter._on_track_header_action_requested(first.visual_key, "rename")
+    assert len(intents) == 1
+    rename_intent = intents[-1]
+    assert rename_intent.action is _TrackHeaderAction.RENAME
+    assert rename_intent.track_id == "track-v1"
+    assert rename_intent.target_ordinal is None
+    assert adapter._track_header_intent_is_current(rename_intent)
+
+    adapter._on_track_header_action_requested(first.visual_key, "move_down")
+    assert len(intents) == 2
+    assert intents[-1].action is _TrackHeaderAction.MOVE_DOWN
+    assert intents[-1].target_ordinal == 1
+    adapter._on_track_header_action_requested(second.visual_key, "move_down")
+    assert len(intents) == 2
+
+    changed = _publish_new_selection(owner, runtime_revision=1)
+    assert changed is not None
+    assert adapter._set_render_envelope(changed)
+    assert not adapter._track_header_intent_is_current(rename_intent)
+
+    before_revoke = len(intents)
+    owner.revoke()
+    adapter._on_track_header_action_requested(first.visual_key, "rename")
+    assert len(intents) == before_revoke
+    adapter.close()
 
 
 def test_qml_places_ticks_only_in_the_ruler_layer() -> None:
