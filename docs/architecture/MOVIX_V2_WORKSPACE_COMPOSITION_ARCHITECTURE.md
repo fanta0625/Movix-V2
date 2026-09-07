@@ -4,7 +4,7 @@
 
 - 架构版本：`movix.workspace-composition.v0.1`。
 - 状态：已接受；2026-07-27 经战略总对话审核。
-- Media Admission reset：既有设计为`Accepted`；001D4正式`movix`入口人工复验已通过，v0.4-only Media cutover = `Accepted`，已提交为`21c54e4`。当前产品路线在Open、Preview、Export基础上已接入正式 Media Import Review：当前标签的选择、probe、Stream确认和原子 ProjectSession transaction 共用既有 Workspace/Router owner；此前只提供Asset列表、粗略baseline标签和独立Recheck的轻量Media Panel已删除，Replace、Relink、完整Media管理仍由未来产品阶段负责。
+- Media Admission reset：既有设计为`Accepted`；001D4正式`movix`入口人工复验属于历史v0.4-only Media cutover范围，已通过并提交为`21c54e4`，不替代本次Strict Relink GUI证据。当前产品路线在Open、Preview、Export基础上已接入正式 Media Import Review 与 Strict Media Relink Review：当前标签的选择、probe、Stream确认、候选检查和原子 ProjectSession transaction 共用既有 Workspace/Router owner；此前只提供Asset列表、粗略baseline标签和独立Recheck的轻量Media Panel已删除，Replace、Source Monitor与完整Media管理仍由未来产品阶段负责；当前Strict Relink正式GUI验收为`DEFERRED`。
 - 路线状态：产品负责人已经确认路线 B；本文不再比较“继续完成旧 v0.12 单活动工程 composition”是否可取，而是在路线 B 内选择长期 owner 方案。
 - 历史实施授权：本文接受时不单独授权 Contract、Project JSON、Core、Python、Qt、测试或产品 composition 实现；后续NPE-CUT分批授权已经把本架构的Workspace/lifecycle/command/Qt composition接入当前工作树。本次只同步实施状态，不修改长期owner或公开行为。
 - 相关 ADR：[`ADR-0003`](../adr/0003-workspace-per-tab-session-and-composition-ownership.md)。
@@ -15,7 +15,7 @@
 
 本文中的 `Project Tab`、`Project Runtime`、`Export Slot`、`Editor Composition` 等名称首先表示架构角色，不据此承诺同名Python公共类型。当前代码已经实现并从既有package入口公开`Workspace`、`ProjectSession`、`WorkspaceCommandRouter`等由详细Contract冻结的名称；准确签名与公开面仍以代码`__all__`、详细Contract和契约测试为准，API Map最终校准不由本文提前完成。
 
-当前NPE-CUT工作树已使用单一`Workspace`拥有标签集合/顺序/current、canonical path registry/reservation、aggregate Exit与global Export lease；每标签拥有唯一`ProjectSession`、runtime identity及Qt `_TabRuntime`。New/Open、Save/Save As、dirty与active-task Close、partial Save/Return Exit、exact-origin command delegation及真实多标签`WorkspaceWindow`均已进入产品路径。Preview foreground-loss、per-tab Export job/slot交接和正式 Media Import Review 也已接入Workspace层；详细Preview/Export/Media领域Contract已经同步。旧`DocumentSession`、旧Router/CommandState产品模块和旧单页`ProductShell` composition已不在产品调用链；当前产品路线不提供轻量Media Panel或独立Recheck，Replace、Relink与完整Media管理仍未完成。
+当前NPE-CUT工作树已使用单一`Workspace`拥有标签集合/顺序/current、canonical path registry/reservation、aggregate Exit与global Export lease；每标签拥有唯一`ProjectSession`、runtime identity及Qt `_TabRuntime`。New/Open、Save/Save As、dirty与active-task Close、partial Save/Return Exit、exact-origin command delegation及真实多标签`WorkspaceWindow`均已进入产品路径。Preview foreground-loss、per-tab Export job/slot交接、正式 Media Import Review、Media Panel observation/Recheck 和 Strict Media Relink Review 也已接入Workspace层；详细Preview/Export/Media领域Contract已经同步。旧`DocumentSession`、旧Router/CommandState产品模块和旧单页`ProductShell` composition已不在产品调用链；Replace、Source Monitor与完整Media管理仍未完成，当前Strict Relink正式GUI验收为`DEFERRED`。
 
 真实来源优先级固定为：
 
@@ -659,7 +659,7 @@ Monitoring Contract 消费 per-tab runtime、foreground output lease、switch pa
 ## 18. v0.4-only Media Admission的Workspace边界（Accepted）
 
 - Workspace Open只接受`movix.project.v0.4`；删除legacy decision/continuation/migration和schema fallback，不建立第二Open owner。
-- 删除`ACCEPT_CURRENT_MEDIA`及其command、continuation、coordinator、轻量Media Panel/Recheck入口、Panel动作与Project事务。正式 Media Import 已由独立 Review 与 `MEDIA_IMPORT` Project transaction 接入；Replace、Relink和完整Media Panel仍是后续不同产品流程。
+- 删除`ACCEPT_CURRENT_MEDIA`及其command、continuation、coordinator、轻量Media Panel/Recheck入口、Panel动作与Project事务。正式 Media Import 已由独立 Review 与 `MEDIA_IMPORT` Project transaction 接入；当前 Strict Relink 已由 Media Panel observation、唯一 ObservationOwner、Router 与 `ProjectSession` transaction 接入；Replace、Source Monitor和完整Media Panel仍是后续不同产品流程，正式Strict Relink GUI验收为`DEFERRED`。
 - 每标签仍只有一个`ProjectSession`、一个media observation owner投影和一套Preview/Export runtime；current tab、Qt Widget或Panel不拥有第二份baseline、observation或admission truth。
 - observation/preflight不改变Project/history/dirty/revision；只有正式Import/Replace等editing Project transaction经`ProjectSession`提交时推进。Relink不重置expected baseline。
 

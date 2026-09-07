@@ -39,6 +39,11 @@ from .media_observation_planning import (
     MediaObservationBatchPlan,
     build_media_observation_batch_plan,
 )
+from .media_relink import (
+    MediaRelinkCheck,
+    MediaRelinkReasonCode,
+    evaluate_media_relink_candidate,
+)
 from .preview_preflight import (
     PreviewProgramPreflightResult,
     evaluate_preview_program_preflight,
@@ -141,6 +146,7 @@ from .workspace_commands import (
     RenameTrackCommandPayload,
     ReorderTrackCommandPayload,
     MediaImportConfirmation,
+    MediaRelinkConfirmation,
     SelectionSummary,
     WorkspaceCommandContinuation,
     WorkspaceCommandInvocation,
@@ -208,6 +214,7 @@ __all__ = [
     "ExportCommandObservation",
     "ExportStartCommandPayload",
     "MediaImportConfirmation",
+    "MediaRelinkConfirmation",
     "FakeAudioDecoder",
     "FakeAudioDevice",
     "FakePlaybackClock",
@@ -215,6 +222,8 @@ __all__ = [
     "FocusScope",
     "MonotonicPlaybackClock",
     "MediaObservationBatchPlan",
+    "MediaRelinkCheck",
+    "MediaRelinkReasonCode",
     "NewWorkspaceProjectRequest",
     "OpenRecentProjectRequest",
     "OpenWorkspaceProjectRequest",
@@ -296,4 +305,5 @@ __all__ = [
     "build_media_observation_batch_plan",
     "resolve_preview_audio_at",
     "evaluate_preview_program_preflight",
+    "evaluate_media_relink_candidate",
 ]

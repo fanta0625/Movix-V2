@@ -8,6 +8,7 @@ from movix.core import (
     AVClipLink,
     Asset,
     EntityId,
+    LocalSemanticMediaTarget,
     Time,
 )
 from movix.core._sequence_program import ProgramSettings
@@ -163,6 +164,28 @@ class ImportMediaAssetsEdit:
 
 
 @dataclass(frozen=True, slots=True)
+class RelinkMediaAssetEdit:
+    """Change one Asset's semantic location while preserving its identity."""
+
+    asset_id: EntityId
+    semantic_media_target: LocalSemanticMediaTarget
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "asset_id",
+            _require_entity_id(self.asset_id, field_name="asset_id"),
+        )
+        if not isinstance(
+            self.semantic_media_target,
+            LocalSemanticMediaTarget,
+        ):
+            raise TypeError(
+                "semantic_media_target must be a LocalSemanticMediaTarget"
+            )
+
+
+@dataclass(frozen=True, slots=True)
 class RenameTrackEdit:
     track_id: EntityId
     new_name: str
@@ -206,6 +229,7 @@ ProjectEditOperation: TypeAlias = (
     | SplitClipEdit
     | ReplaceProgramSettingsEdit
     | ImportMediaAssetsEdit
+    | RelinkMediaAssetEdit
     | RenameTrackEdit
     | ReorderTrackEdit
 )
@@ -219,6 +243,7 @@ _OPERATION_TYPES = (
     SplitClipEdit,
     ReplaceProgramSettingsEdit,
     ImportMediaAssetsEdit,
+    RelinkMediaAssetEdit,
     RenameTrackEdit,
     ReorderTrackEdit,
 )
@@ -292,6 +317,22 @@ def _build_project_mutation_transaction(
             if "assets" not in family_order:
                 family_order.append("assets")
             working._replace_assets((*working.assets, *operation.assets))
+        elif isinstance(operation, RelinkMediaAssetEdit):
+            if "assets" not in family_order:
+                family_order.append("assets")
+            current = working.get_asset(operation.asset_id)
+            working._replace_asset(
+                asset_id=operation.asset_id,
+                replacement=Asset(
+                    id=current.id,
+                    name=current.name,
+                    semantic_media_target=operation.semantic_media_target,
+                    streams=current.streams,
+                    expected_media_baseline=current.expected_media_baseline,
+                    confirmed_stream_ids=current.confirmed_stream_ids,
+                    metadata=current.metadata,
+                ),
+            )
         else:
             if "graph" not in family_order:
                 family_order.append("graph")

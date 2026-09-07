@@ -650,6 +650,30 @@ No visible video; canonical silence</source>
         <source>Imported {imported} media file(s) into the project.</source>
         <translation>已向项目导入 {imported} 个媒体文件。</translation>
     </message>
+    <message>
+        <source>The Media Relink target is no longer current.</source>
+        <translation>媒体重链接目标已不再是当前目标。</translation>
+    </message>
+    <message>
+        <source>The Project is not ready for Media Relink.</source>
+        <translation>项目尚未准备好进行媒体重链接。</translation>
+    </message>
+    <message>
+        <source>The selected media Asset is no longer available.</source>
+        <translation>所选媒体 Asset 已不可用。</translation>
+    </message>
+    <message>
+        <source>The Media Relink review is stale and was discarded.</source>
+        <translation>媒体重链接复查结果已失效并被丢弃。</translation>
+    </message>
+    <message>
+        <source>Media Relink completed; the Media Panel was refreshed.</source>
+        <translation>媒体重链接已完成；媒体面板已刷新。</translation>
+    </message>
+    <message>
+        <source>The Asset already used this media location.</source>
+        <translation>该 Asset 已使用此媒体位置。</translation>
+    </message>
 </context>
 <context>
     <name>MediaImportReviewDialog</name>
@@ -1196,5 +1220,60 @@ No visible video; canonical silence</source>
     <message><source>Duration unknown</source><translation>时长未知</translation></message>
     <message><source>Stream durations differ</source><translation>各流时长不一致</translation></message>
     <message><source>Duration {duration}</source><translation>时长 {duration}</translation></message>
+    <message><source>Relink…</source><translation>重链接…</translation></message>
+    <message><source>Relink selected media</source><translation>重链接所选媒体</translation></message>
+</context>
+<context>
+    <name>MediaRelinkReviewDialog</name>
+    <message>
+        <source>Relink Media</source>
+        <translation>重链接媒体</translation>
+    </message>
+    <message>
+        <source>Choose a local file to verify against the selected Asset. The Project is unchanged until confirmation.</source>
+        <translation>选择本地文件并与所选 Asset 严格核验。确认前项目不会改变。</translation>
+    </message>
+    <message><source>Original location</source><translation>原位置</translation></message>
+    <message><source>New location</source><translation>新位置</translation></message>
+    <message><source>No candidate selected</source><translation>尚未选择候选文件</translation></message>
+    <message><source>Select a candidate to begin the strict check.</source><translation>选择候选文件开始严格检查。</translation></message>
+    <message><source>No candidate evidence yet.</source><translation>尚无候选证据。</translation></message>
+    <message><source>Compatibility</source><translation>兼容结果</translation></message>
+    <message><source>Affected references</source><translation>受影响引用</translation></message>
+    <message><source>Choose Candidate…</source><translation>选择候选文件…</translation></message>
+    <message><source>Cancel</source><translation>取消</translation></message>
+    <message><source>Confirm Relink</source><translation>确认重链接</translation></message>
+    <message><source>Choose Relink Candidate</source><translation>选择重链接候选文件</translation></message>
+    <message><source>Media Files (*.mp4 *.mov *.mkv *.avi *.wav *.mp3 *.flac);;All Files (*)</source><translation>媒体文件 (*.mp4 *.mov *.mkv *.avi *.wav *.mp3 *.flac);;所有文件 (*)</translation></message>
+    <message><source>Checking candidate…</source><translation>正在检查候选文件…</translation></message>
+    <message><source>Waiting for complete media evidence…</source><translation>等待完整媒体证据…</translation></message>
+    <message><source>The candidate check could not be started.</source><translation>无法开始候选文件检查。</translation></message>
+    <message><source>Choose another candidate or return safely.</source><translation>请选择其他候选文件或安全返回。</translation></message>
+    <message><source>The Project changed while this candidate was checked.</source><translation>检查候选文件期间项目发生了变化。</translation></message>
+    <message><source>The review was discarded safely; choose the candidate again.</source><translation>复查结果已安全丢弃；请重新选择候选文件。</translation></message>
+    <message><source>The candidate evidence was invalid and was discarded.</source><translation>候选证据无效，已丢弃。</translation></message>
+    <message><source>{count} timeline reference(s) remain bound to this Asset.</source><translation>仍有 {count} 个时间线引用绑定到此 Asset。</translation></message>
+    <message><source>No Project change was made. Restore the original file, choose another candidate, or return safely.</source><translation>项目未发生变化。请恢复原文件、选择其他候选文件或安全返回。</translation></message>
+    <message><source>Compatible. The Asset already points to this location; confirmation will make no Project change.</source><translation>兼容。该 Asset 已指向此位置；确认不会改变项目。</translation></message>
+    <message><source>Compatible structure and references. The Asset remains unverified.</source><translation>结构和引用兼容。该 Asset 仍保持未验证。</translation></message>
+    <message><source>Compatible with the existing media baseline.</source><translation>与现有媒体基准兼容。</translation></message>
+    <message><source>Candidate rejected: {reasons}</source><translation>候选文件已拒绝：{reasons}</translation></message>
+    <message><source>complete evidence was not ready</source><translation>完整证据尚未就绪</translation></message>
+    <message><source>the review belongs to an older tab or Project revision</source><translation>复查属于旧标签页或项目修订</translation></message>
+    <message><source>the candidate location did not match its evidence</source><translation>候选位置与其证据不一致</translation></message>
+    <message><source>the candidate could not be fully observed</source><translation>候选文件无法完成观察</translation></message>
+    <message><source>the selected Asset is no longer available</source><translation>所选 Asset 已不可用</translation></message>
+    <message><source>a required stream binding is missing</source><translation>缺少必要的流绑定</translation></message>
+    <message><source>global stream indexes do not match</source><translation>全局流索引不匹配</translation></message>
+    <message><source>stream kinds do not match</source><translation>流类型不匹配</translation></message>
+    <message><source>a required format stream ID does not match</source><translation>必要的格式流 ID 不匹配</translation></message>
+    <message><source>timing, cadence, sample rate, or transform does not match</source><translation>时间、帧率、采样率或变换不匹配</translation></message>
+    <message><source>a referenced Clip range is not supported</source><translation>引用的 Clip 范围不受支持</translation></message>
+    <message><source>content identity changed</source><translation>内容身份已变化</translation></message>
+    <message><source>file revision changed</source><translation>文件修订已变化</translation></message>
+    <message><source>the physical stream set changed</source><translation>物理流集合已变化</translation></message>
+    <message><source>physical stream facts changed</source><translation>物理流事实已变化</translation></message>
+    <message><source>the candidate did not provide a valid location change</source><translation>候选文件未提供有效的位置变化</translation></message>
+    <message><source>the candidate was not accepted</source><translation>候选文件未被接受</translation></message>
 </context>
 </TS>

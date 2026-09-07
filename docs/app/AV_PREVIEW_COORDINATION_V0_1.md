@@ -2,7 +2,7 @@
 
 ## 1. 文档状态与范围
 
-- 状态：v0.10.2 A/V transport契约已实现；当前累计NPE-CUT工作树已把该transport接入真实多标签Workspace产品路径，但完整Preview / Monitoring Product仍未完成。v0.4-only Media Admission reset已经**Accepted**，001C3已完成正式Qt Preview/Export的唯一owner batch-only consumer接线并删除Qt旧调用方；001D4正式`movix`入口人工复验已通过，v0.4-only Media cutover = `Accepted`，已提交为`21c54e4`；完整Product场景仍未完成。**2026-08-20的`PROGRAM-INDEPENDENT-AUDIO-ACCEPT-001 = Accepted`及本任务已完成§24定义的Program/Preview/source-independent Audio consumer cutover。** 旧linked-only resolver、link字段和“unlinked即静音”只保留为历史证据；多贡献mixer、正式独立音频产品验收与GUI smoke仍未完成。
+- 状态：v0.10.2 A/V transport契约已实现；当前累计NPE-CUT工作树已把该transport接入真实多标签Workspace产品路径，但完整Preview / Monitoring Product仍未完成。v0.4-only Media Admission reset已经**Accepted**，001C3已完成正式Qt Preview/Export的唯一owner batch-only consumer接线并删除Qt旧调用方；001D4正式`movix`入口人工复验属于历史v0.4-only Media cutover范围，已通过；本次Strict Relink正式GUI仍为`DEFERRED`，不能由该历史证据替代。v0.4-only Media cutover = `Accepted`，已提交为`21c54e4`；完整Product场景仍未完成。**2026-08-20的`PROGRAM-INDEPENDENT-AUDIO-ACCEPT-001 = Accepted`及本任务已完成§24定义的Program/Preview/source-independent Audio consumer cutover。** 旧linked-only resolver、link字段和“unlinked即静音”只保留为历史证据；多贡献mixer、正式独立音频产品验收与GUI smoke仍未完成。
 - 当前实施状态：每个READY标签拥有稳定且独立的私有`_WorkspacePreviewRuntime`。它先取得exact `ProgramEvaluationSuccess`并执行realtime shared preflight；只有最终`ProgramPreflightReady`才创建`AVPreviewCoordinator`及decoder/controller。fresh完整unverified与match可以在final READY后按policy通过；changed、missing/offline、unsupported、incomplete或capability问题保持typed blocked，终止态及无closed result的worker failure不进入preflight。`WorkspaceWindow`、`WorkspaceCommandRouter`、`QtAVPreviewController`和`ReferencePreviewPanel`只负责生命周期接线、exact-origin委托、调度或投影，不拥有第二份transport state。
 - 公共导入路径：`movix.app`。
 - 前置契约：`docs/media/AUDIO_PLAYBACK_RESOLUTION_V0_1.md`。
@@ -392,9 +392,9 @@ Export三份详细Contract、Package API Map、`docs/PROJECT_CONTEXT.md`和`docs
 - `match`可进入READY；`changed`、`missing`、`unsupported`必须返回各自typed blocked。不存在旧URI、opaque target、其他stream、其他路径或旧resolver fallback。
 - filesystem/probe I/O可以用于取得fresh observation；decoder创建、decode、render、audio device和播放I/O只能发生在最终Preview admission为READY之后。
 - observation、preflight和Preview runtime均不得建立或修改expected baseline，也不得推进Project、history、dirty或Project revision。正式Import首次建立baseline，显式Replace替换baseline，Relink只改semantic target且不重置expected baseline。
-- Preview不提供Accept Current Media动作。当前产品不提供轻量Media Panel或独立Recheck；正式 Media Import 已由 Editor Review/Project transaction 接入，Replace、Relink和完整Media Panel由后续独立Media产品阶段按各自Accepted Product与Contract实现。
+- Preview不提供Accept Current Media动作。当前正式 Media Import 已由 Editor Review/Project transaction 接入，Media Panel 已提供只读 observation、Recheck 与 Strict Relink；Replace和完整Media Panel仍由后续独立Media产品阶段按各自Accepted Product与Contract实现。Preview仍只消费fresh owner-issued evidence，不拥有Relink动作或Project commit。
 
-001C3已满足本节的Qt consumer边界：Preview与Export只消费Workspace唯一owner的final batch DTO，Qt旧Accept/legacy/opaque及单work调用方已删除；公共planning由`movix.app.media_observation_planning`拥有并从`movix.app`根入口提供。001D1已完成fixture/example/smoke重建，001D2完整pytest自动门已通过，001D4正式`movix`入口人工复验已通过；v0.4-only Media cutover = `Accepted`，已提交为`21c54e4`。正式Import、Replace、Relink由后续独立Media产品阶段完成，本状态不构成完整Preview Product场景完成。
+001C3已满足本节的Qt consumer边界：Preview与Export只消费Workspace唯一owner的final batch DTO，Qt旧Accept/legacy/opaque及单work调用方已删除；公共planning由`movix.app.media_observation_planning`拥有并从`movix.app`根入口提供。001D1已完成fixture/example/smoke重建，001D2完整pytest自动门已通过，001D4正式`movix`入口人工复验属于历史v0.4-only Media cutover范围；当前正式Import与Strict Relink已在后续Media产品批次接入，本次Strict Relink自动回归已通过但正式GUI仍为`DEFERRED`。v0.4-only Media cutover = `Accepted`，已提交为`21c54e4`。Replace和完整Media Panel仍未完成，本状态不构成完整Preview Product场景完成。
 
 ## 20. REVIEW-DESIGN-LOCAL-DIAGNOSTICS-WORKSPACE-PREVIEW-EXPORT-001G1（FDL-06）Accepted
 

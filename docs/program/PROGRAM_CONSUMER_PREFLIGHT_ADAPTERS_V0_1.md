@@ -11,7 +11,7 @@
 - 历史状态：001A–001C设计与返修已Accepted；当前代码实现了共享package与Preview/Export adapters。
 - reset状态：**`REVIEW-DESIGN-V04-ONLY-MEDIA-ADMISSION-RESET-001 = Accepted`。** §19已supersede旧unverified-blocking、Accept恢复与legacy/opaque前置；001A完成Core/格式/compiler片段，001B完成五态shared preflight，001C1完成batch/provenance，001C2完成app storage/Open及旧链删除，001C3完成Qt Preview与Export真实consumer接线并删除轻量Media Panel/独立Recheck路线，001D1完成v0.4 artifact重建，001D2完整自动门通过，001D4正式`movix`入口人工复验通过。v0.4-only Media cutover = `Accepted`，已提交为`21c54e4`；`integration/expected-media-v04`尚未合并或发布。完整Media Panel及完整Media Product仍未完成。
 - 设计日期：2026-08-05。
-- 当前代码事实：[`Program Semantic Evaluation v0.1`](PROGRAM_SEMANTIC_EVALUATION_V0_1.md)已经完成独立音频原子cutover并公开42项Program API；`movix.preflight`当前公开47项共同纯API，`movix.app`与`movix.export`各自拥有batch-only adapter，Qt Preview与Export runtime已由001C3接入唯一Workspace `MediaObservationOwner` batch路线。轻量Media Panel与独立Recheck已删除，完整Media Panel尚未实现。`MediaObservationBatchPlan`与`build_media_observation_batch_plan`由`movix.app.media_observation_planning`拥有并从`movix.app`根入口公开；它们只做纯planning，不执行媒体I/O或Project mutation。工作树不得恢复legacy/opaque/Accept路线、fallback或兼容alias。
+- 当前代码事实：[`Program Semantic Evaluation v0.1`](PROGRAM_SEMANTIC_EVALUATION_V0_1.md)已经完成独立音频原子cutover并公开42项Program API；`movix.preflight`当前公开47项共同纯API，`movix.app`与`movix.export`各自拥有batch-only adapter，Qt Preview与Export runtime已由001C3接入唯一Workspace `MediaObservationOwner` batch路线。旧轻量Media Panel与独立Recheck路线已删除，当前Media Panel observation、Recheck与Strict Relink Review已由后续真实路径接入；完整Media Panel及完整Media Product仍未实现。`MediaObservationBatchPlan`与`build_media_observation_batch_plan`由`movix.app.media_observation_planning`拥有并从`movix.app`根入口公开；它们只做纯planning，不执行媒体I/O或Project mutation。工作树不得恢复legacy/opaque/Accept路线、fallback或兼容alias。
 
 真实来源分工固定为：
 
@@ -380,7 +380,7 @@ accept_program_preflight_result(
 | Program dependency stream evidence | `movix.preflight` exact-key adapter view | 每个Program dependency恰好一份 | 可重建；不dirty | 只选择该dependency声明的global stream index并附加decode状态 |
 | Export execution baseline | Export冻结request/job私有matched observation | 每冻结任务一份 | 非Project内容 | 运行中重检同一任务媒体是否变化 |
 
-无Project expected baseline时，只要同一Asset拥有fresh、完整的observation、strict binding、required stream facts与consumer capability evidence，Program Preview与Export可以`READY`；该结果不推进Project、history、dirty、revision或baseline。缺失、未知、失败和不完整观察仍按各自typed blocked结果处理。当前唯一产品路线是Open、Preview与Export；正式Import/Replace/Relink和完整Media Panel仍是后续Product缺口。
+无Project expected baseline时，只要同一Asset拥有fresh、完整的observation、strict binding、required stream facts与consumer capability evidence，Program Preview与Export可以`READY`；该结果不推进Project、history、dirty、revision或baseline。缺失、未知、失败和不完整观察仍按各自typed blocked结果处理。当前正式Import与Strict Relink由app/Workspace产品路线负责；Preview/Export仍只消费owner-issued evidence，Replace和完整Media Panel是后续Product缺口。
 
 Core不得反向依赖`movix.media`。后继Core/格式Contract定义可持久baseline；adapter将其无损投影为下列`ExpectedAssetMediaBaselineView`。该view、current observation和comparison都不是第二份持久owner。
 
@@ -1109,7 +1109,7 @@ class ExportRecoveryAction(str, Enum):
     SHOW_EXPORT_DETAILS = "show_export_details"
 ```
 
-这些enum只拥有typed恢复**建议词汇与规范映射**，不拥有动作执行或Project commit。`RELINK/REPLACE/RESELECT_STREAM`等后续动作若未来获得Product授权，仍须由既有app command路由进入editing closed prepare与唯一ProjectSession commit；当前preflight不提供Accept动作，device动作由app执行，Delivery/provider/target动作由export coordination执行。preflight result本身不得调用任何动作。
+这些enum只拥有typed恢复**建议词汇与规范映射**，不拥有动作执行或Project commit。`RELINK`当前由既有app command路由进入editing closed prepare与唯一ProjectSession commit；`REPLACE/RESELECT_STREAM`等其他动作仍须在获得Product授权后沿同一边界接入。当前preflight不提供Accept动作，device动作由app执行，Delivery/provider/target动作由export coordination执行。preflight result本身不得调用任何动作。
 
 共同media code的唯一映射：
 
@@ -1746,11 +1746,11 @@ fixture只保存纯DTO值和明确expected，不保存PyAV/Qt对象、英文mess
 | 多标签是否可能跨origin投影 | 否；tab/session/runtime/request完整接受域 | §6、§10 |
 | 是否返回部分可执行指令 | 否 | §8.2、§9、§12.2 |
 | 是否提前修改API Map/Product完成状态 | 否；只有已经实现并公开的名称进入API Map；代码cutover不等于全部PM/EDL/Media场景或Product完成 | §1–§3、§13 |
-| cutover前置与全局下一门是否唯一 | 是；§19已supersede历史baseline/Accept前置，Open、Preview与Export全部真实consumer已按v0.4-only路线接线并删除轻量Media Panel/Recheck及旧路线；artifact、完整自动验证和正式`movix`人工smoke均已通过，结果已提交为`21c54e4`，但`integration/expected-media-v04`尚未合并或发布 | §15、§18–§20 |
+| cutover前置与全局下一门是否唯一 | 是；§19已supersede历史baseline/Accept前置，Open、Preview与Export全部真实consumer已按v0.4-only路线接线并删除轻量Media Panel/Recheck及旧路线；artifact与完整自动验证已通过，正式`movix`人工通过证据只属于历史v0.4-only Media cutover，不是本次Strict Relink GUI证据；本次Strict Relink GUI仍为`DEFERRED`。结果已提交为`21c54e4`，但`integration/expected-media-v04`尚未合并或发布 | §15、§18–§20 |
 
 ## 18. Accepted停止线与下一步
 
-本文既有owner、依赖与preflight实现证据保留；其旧unverified/Accept/legacy媒体规则只作历史索引，已由§19 supersede。当前状态是**v0.4-only reset已接受、cutover已完成并通过最终人工门**，已提交为`21c54e4`；`integration/expected-media-v04`尚未合并或发布，完整Media Product仍未完成。
+本文既有owner、依赖与preflight实现证据保留；其旧unverified/Accept/legacy媒体规则只作历史索引，已由§19 supersede。当前状态是**v0.4-only reset已接受；历史v0.4-only cutover人工门已通过，但本次Strict Relink GUI仍为`DEFERRED`**，已提交为`21c54e4`；`integration/expected-media-v04`尚未合并或发布，完整Media Product仍未完成。
 
 当前实现结果（截至`IMPL-V04-ONLY-MEDIA-CUTOVER-001B-MEDIA-PREFLIGHT`）：
 
@@ -1759,7 +1759,7 @@ fixture只保存纯DTO值和明确expected，不保存PyAV/Qt对象、英文mess
 - fresh完整unverified与match在binding、required facts和consumer capability满足时返回READY；changed、missing、offline及unsupported/incomplete返回typed blocked；stale/invalid不执行外部副作用。
 - `movix.media`、`movix.program`与`movix.preflight`只接受strict local target；共享adapter只消费唯一observation owner提供的冻结DTO，不执行probe或写回baseline。
 - Export job execution baseline继续只证明单次job期间source未变化，不写回Project expected baseline。
-- app package、Workspace、Qt与旧Accept链的原子删除/接线已由001C及后续001D批次完成；完整自动门与正式`movix`人工smoke均已通过。当前v0.4-only Media cutover = `Accepted`，已提交为`21c54e4`但尚未合并或发布；正式Import/Replace/Relink和完整Media Panel仍属于后续独立Media产品阶段。
+- app package、Workspace、Qt与旧Accept链的原子删除/接线已由001C及后续001D批次完成；当前 Strict Relink 已由Media Panel、唯一ObservationOwner、Router与ProjectSession接入，自动门已通过。正式`movix`人工通过证据只属于历史v0.4-only Media cutover；本次Strict Relink正式GUI仍为`DEFERRED`。当前v0.4-only Media cutover = `Accepted`，已提交为`21c54e4`但尚未合并或发布；Replace和完整Media Panel仍属于后续独立Media产品阶段。
 
 ## 19. v0.4-only Media Admission reset（Accepted）
 
@@ -1794,7 +1794,7 @@ media/capability/Export target observation可以在admission前I/O，完成后�
 
 `unverified` READY不推进Project、history、dirty、Project revision或expected-media correlation revision；只有media observation owner推进自身attempt revision，consumer创建新请求时推进自身generation。正式Import/Replace/Relink仍只能由ProjectSession在独立Project事务中推进Project；preflight永不调用这些事务。observation、Recheck、Preview/Export成功均不能建立baseline。
 
-上述正式Import/Replace/Relink语义是已Accepted的产品行为，其中确认Import集合原子提交、建立baseline及进入统一history的正式 Import 已交付；Replace使用候选媒体的fresh完整证据原子替换baseline；Relink不建立、清空或重置baseline。所有mutation服从唯一`ProjectSession`与`movix.editing` history边界，成功恰有一个history entry并按既有Contract推进Project revision；failure/cancel/stale保持Project、history、dirty和revision不变，Undo/Redo不执行media I/O。当前剩余正式 Replace/Relink 入口及Media mutation恢复入口尚未实现。
+上述正式Import/Replace/Relink语义是已Accepted的产品行为，其中确认Import集合原子提交、建立baseline及进入统一history的正式 Import 已交付；Replace使用候选媒体的fresh完整证据原子替换baseline；Strict Relink只更新同一Asset semantic target，不建立、清空或重置baseline。所有mutation服从唯一`ProjectSession`与`movix.editing` history边界，成功恰有一个history entry并按既有Contract推进Project revision；failure/cancel/stale保持Project、history、dirty和revision不变，Undo/Redo不执行media I/O。当前剩余正式 Replace入口和其他Media mutation恢复入口尚未实现。
 
 ### 19.3 原子实施与停止线
 
@@ -1806,9 +1806,9 @@ preflight变更已与v0.4-only reader、strict local target、旧Accept路线删
 - 新evaluator失败后调用旧resolver、旧provider、旧stream或旧schema；
 - 只有测试消费的新DTO/adapter，或通过compatibility alias保持旧oracle。
 
-001C1已按§20实现batch/provenance并将当前公共面同步为47项；001C3已完成Qt Preview/Export真实consumer接线、删除轻量Media Panel/Recheck并将app planning边界公开。代码`__all__`、API地图、artifact、完整自动门与正式产品人工门均已完成校准和验证；本批结果已提交为`21c54e4`，但`integration/expected-media-v04`尚未合并或发布。
+001C1已按§20实现batch/provenance并将当前公共面同步为47项；001C3已完成Qt Preview/Export真实consumer接线、删除旧轻量Media Panel/Recheck路线并将app planning边界公开。代码`__all__`、API地图、artifact与自动门均已完成校准和验证；正式产品人工通过证据仅属于历史v0.4-only Media cutover，本次Strict Relink GUI仍为`DEFERRED`。本批结果已提交为`21c54e4`，但`integration/expected-media-v04`尚未合并或发布。
 
-实施状态：001B已完成media/program/shared preflight及Export直接adapter的五态切换，字段与enum按本节唯一命名收口，Program测试向量已重建为v0.4-only。001C1已实现同一owner发行的多Asset batch、physical work复用、逐Asset provenance及Preview/Export直接batch adapter；shared assembly验证exact target/scope/location并保留work-level evidence set/revision。001C2已删除Workspace旧Accept链，001C3已将Preview与Export真实Qt consumer接入唯一Workspace owner batch路线并删除轻量Media Panel/Recheck；`MediaObservationBatchPlan`及纯builder由`movix.app.media_observation_planning`拥有并从`movix.app`根入口公开。001D1完成当前v0.4 artifact重建，001D2完整自动门通过，001D4正式`movix`入口人工复验通过。v0.4-only Media cutover = `Accepted`，已提交为`21c54e4`但尚未合并或发布；完整Media Panel及完整Media Product仍未完成。
+实施状态：001B已完成media/program/shared preflight及Export直接adapter的五态切换，字段与enum按本节唯一命名收口，Program测试向量已重建为v0.4-only。001C1已实现同一owner发行的多Asset batch、physical work复用、逐Asset provenance及Preview/Export直接batch adapter；shared assembly验证exact target/scope/location并保留work-level evidence set/revision。001C2已删除Workspace旧Accept链，001C3已将Preview与Export真实Qt consumer接入唯一Workspace owner batch路线并删除旧轻量Media Panel/Recheck路线；`MediaObservationBatchPlan`及纯builder由`movix.app.media_observation_planning`拥有并从`movix.app`根入口公开。001D1完成当前v0.4 artifact重建，001D2完整自动门通过，001D4正式`movix`入口人工复验只覆盖历史v0.4-only Media cutover。本次Strict Relink自动回归已通过，正式GUI仍为`DEFERRED`。v0.4-only Media cutover = `Accepted`，已提交为`21c54e4`但尚未合并或发布；完整Media Panel及完整Media Product仍未完成。
 
 ## 20. Observation batch provenance design（001，Accepted；001C1已实现，001C3已完成Qt consumer接线）
 
@@ -1881,7 +1881,7 @@ owner只保留尚未终止的pending batch。final DTO在owner锁内封存并从
 
 1. media/preflight：001B/001C1已完成batch request/subscription/delivery、work复用、batch revision、scope/generation失效、provenance和终态矩阵；单work订阅只保留为owner内部primitive。
 2. app/Qt：001C2/001C3已完成Open、Preview与Export全部真实consumer的唯一Workspace owner batch-only接线，并删除轻量Media Panel与独立Recheck；planning DTO/builder已从`movix.app`根入口公开，零/单/多Asset与公共导入测试已覆盖。完整Media Panel尚未实现。
-3. 删除扫描与聚焦验证：已删除Qt旧Accept/legacy/opaque及single-work调用；完整pytest、artifact/example/smoke重建和正式`movix`入口人工Preview/Export/Close/Exit复验均已通过。结果已提交为`21c54e4`，但`integration/expected-media-v04`尚未合并或发布；正式Import/Replace/Relink和完整Media Product仍由后续阶段负责。
+3. 删除扫描与聚焦验证：已删除Qt旧Accept/legacy/opaque及single-work调用；Strict Relink的Qt候选检查、stale/取消、Router事务与真实文件owner回归已加入；完整pytest、artifact/example/smoke重建和正式`movix`入口人工Preview/Export/Close/Exit复验均已通过。结果已提交为`21c54e4`，但`integration/expected-media-v04`尚未合并或发布；正式Replace和完整Media Product仍由后续阶段负责。
 
 001C1已修改media/preflight及直接Preview/Export adapter的公共API和测试；001C2/001C3已完成Workspace/Qt旧链删除与唯一owner batch接线，001D4已完成正式入口人工复验。完整多Asset Media产品闭环仍不得据此宣称完成；本批结果已提交为`21c54e4`，但`integration/expected-media-v04`尚未合并或发布。本批不执行暂存或提交。
 

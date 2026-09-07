@@ -55,6 +55,7 @@ from movix.app import (
     ExportStartCommandPayload,
     FocusScope,
     MediaImportConfirmation,
+    MediaRelinkConfirmation,
     NewWorkspaceProjectRequest,
     OpenWorkspaceProjectRequest,
     ProjectTabStatus,
@@ -87,6 +88,7 @@ from movix.core import (
     FrameRate,
     Time,
 )
+from movix.media import MediaObservationScope
 from movix.ui.viewmodel._timeline_render_projection import (
     _TimelineRenderProjectionOwner,
     _TimelineViewportProposal,
@@ -101,6 +103,7 @@ from .preview_panel import ReferencePreviewPanel
 from ._workspace_export import _WorkspaceExportRuntime, _stable_export_message
 from ._workspace_media_import import MediaImportReviewDialog
 from ._workspace_media_panel import _WorkspaceMediaPanelRuntime
+from ._workspace_media_relink import MediaRelinkReviewDialog
 from ._workspace_preview import _WorkspacePreviewRuntime
 from ._workspace_timeline_resource import _WorkspaceTimelineResourceRuntime
 from ._workspace_command_effect_executor import _WorkspaceCommandEffectExecutor
@@ -730,6 +733,125 @@ class WorkspaceWindow(QMainWindow):
                     "Imported {imported} media file(s) into the project."
                 ).format(imported=imported_count)
             self.statusBar().showMessage(message, 8_000)
+        return result
+
+    def _relink_media(
+        self,
+        runtime: _TabRuntime,
+        asset_id: str,
+    ) -> WorkspaceCommandResult | None:
+        """Run the formal Media Relink review for the exact current tab."""
+
+        if self._tabs_by_id.get(runtime.tab_id) is not runtime:
+            return None
+        initial = self._command_router.snapshot()
+        target = initial.current_target
+        if target is None or not self._runtime_matches_target(runtime, target):
+            self.statusBar().showMessage(
+                self.tr("The Media Relink target is no longer current."),
+                5_000,
+            )
+            return None
+        target_snapshot = self._command_router.snapshot_for(
+            tab_id=target.tab_id,
+            session_id=target.session_id,
+            runtime_id=target.runtime_id,
+            runtime_generation=target.runtime_generation,
+        )
+        if target_snapshot is None:
+            return None
+        relink_state = target_snapshot.state_for(CommandId.MEDIA_RELINK)
+        if not relink_state.enabled:
+            self.statusBar().showMessage(
+                self.tr("The Project is not ready for Media Relink."),
+                5_000,
+            )
+            return None
+        session_owner = self._workspace.get_project_session(
+            tab_id=runtime.tab_id,
+            session_id=runtime.session_id,
+        )
+        session = session_owner.observe()
+        project = session.project
+        asset = next(
+            (value for value in project.assets if value.id == asset_id),
+            None,
+        )
+        if asset is None:
+            self.statusBar().showMessage(
+                self.tr("The selected media Asset is no longer available."),
+                5_000,
+            )
+            return None
+        context = session_owner._observe_source_context()
+        scope = MediaObservationScope(
+            tab_id=runtime.tab_id,
+            session_id=runtime.session_id,
+            runtime_id=runtime.runtime_id,
+            runtime_generation=runtime.runtime_generation,
+            project_id=project.id,
+            project_revision=session.state.project_revision,
+            source_context_id=context.source_context_id,
+            source_context_revision=context.source_context_revision,
+        )
+
+        confirmation: MediaRelinkConfirmation | None = None
+        self._command_router.update_application_interaction(modal_active=True)
+        self._project_actions(self._command_router.snapshot())
+        try:
+            dialog = MediaRelinkReviewDialog(
+                project=project,
+                asset=asset,
+                session=session_owner,
+                scope=scope,
+                observation_owner=self._workspace.media_observation_owner,
+                parent=self,
+            )
+            try:
+                if dialog.exec() == QDialog.DialogCode.Accepted:
+                    confirmation = dialog.confirmation
+            finally:
+                dialog.deleteLater()
+        finally:
+            self._command_router.update_application_interaction(modal_active=False)
+            self._project_actions(self._command_router.snapshot())
+            self._publish_qt_interaction()
+
+        if confirmation is None:
+            return None
+        current = self._command_router.snapshot()
+        current_target = current.current_target
+        if (
+            current.workspace_revision != initial.workspace_revision
+            or current_target is None
+            or not _same_import_target_revision(target, current_target)
+        ):
+            self.statusBar().showMessage(
+                self.tr("The Media Relink review is stale and was discarded."),
+                5_000,
+            )
+            return None
+        invocation = WorkspaceCommandInvocation(
+            f"media-relink-invocation-{uuid4().hex}",
+            CommandId.MEDIA_RELINK,
+            initial.workspace_revision,
+            target=current_target,
+            payload=confirmation,
+        )
+        result = self._command_router.dispatch(invocation)
+        accepted = self._accept_command_result(result)
+        edit_result = result.project_edit_result
+        if accepted and edit_result is not None:
+            if getattr(edit_result.status, "value", None) == "committed":
+                self.statusBar().showMessage(
+                    self.tr("Media Relink completed; the Media Panel was refreshed."),
+                    8_000,
+                )
+            elif getattr(edit_result.status, "value", None) == "no_op":
+                self.statusBar().showMessage(
+                    self.tr("The Asset already used this media location."),
+                    8_000,
+                )
         return result
 
     def save_current(self) -> WorkspaceLifecycleResult | None:
@@ -1371,6 +1493,12 @@ class WorkspaceWindow(QMainWindow):
             panel,
             workspace_layout,
             media_panel_runtime,
+        )
+        media_panel_runtime.panel.relink_requested.connect(
+            lambda asset_id, owned_runtime=runtime: self._relink_media(
+                owned_runtime,
+                asset_id,
+            )
         )
         self._command_router._remember_diagnostic_target(self._target_for_tab(tab))
         if self._semantic_theme_owner is not None:
