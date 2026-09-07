@@ -36,6 +36,7 @@ def test_media_public_api_exports_probe_import_binding_and_audio_time() -> None:
         "audio_sample_index_at_or_after",
         "decode_audio_with_pyav",
         "import_probed_asset",
+        "adapt_probe_to_expected_media_baseline",
         "map_audio_physical_time_to_timeline",
         "probe_local_media",
         "resolve_audio_sample_window",
@@ -73,8 +74,8 @@ def test_media_public_api_exports_probe_import_binding_and_audio_time() -> None:
     }
 
     assert set(media.__all__) == expected
-    assert len(media.__all__) == 53
-    assert len(set(media.__all__)) == 53
+    assert len(media.__all__) == 54
+    assert len(set(media.__all__)) == 54
     for name in expected:
         assert getattr(media, name) is not None
 

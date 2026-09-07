@@ -17,6 +17,7 @@ from movix.core._target_timeline import _TargetTimeline
 from movix.core._validation import validate_entity_id
 
 from ._project_history import (
+    AssetCollectionChange,
     PreparedProjectCommit,
     ProgramSettingsChange,
     ProjectChange,
@@ -340,6 +341,26 @@ def _apply_change(
     conflict_code: ProjectEditingErrorCode,
     invalid_code: ProjectEditingErrorCode,
 ) -> _TargetProject:
+    if isinstance(change, AssetCollectionChange):
+        expected = change.before if forward else change.after
+        target = change.after if forward else change.before
+        if candidate.id != change.project_id:
+            raise _EngineRejection(
+                ProjectEditingErrorCode.TARGET_STALE,
+                "Asset change does not match the candidate Project",
+                {"reason": "project_identity_mismatch"},
+            )
+        if candidate.assets != expected:
+            raise _EngineRejection(
+                conflict_code,
+                "Current Project Assets do not match the declared expected state",
+                {
+                    "reason": "asset_collection_state_mismatch",
+                    "project_id": change.project_id,
+                },
+            )
+        candidate._replace_assets(target)
+        return candidate
     if isinstance(change, ProgramSettingsChange):
         expected = change.before if forward else change.after
         target = change.after if forward else change.before

@@ -426,7 +426,7 @@ Program Settings不取消active Export；Export期间AI处于临时rail且AI tog
 4. **当前 Preview/Export 只覆盖硬切和有限节目语义。** 现有 Program Preview、受限画布与 MP4 导出不等于 source/program monitoring、多轨合成、工程内变速、多机位监看、效果、音频混音、色彩管理、专业交付预设或队列。完整、可 seek Preview 已纳入 P0；暂停草案曾采用只读禁用 seek 的方向，仍不是当前真实来源。
 5. **多工程标签页决定与当前桌面架构存在明确冲突。** 第一代已锁定同一产品主窗口支持多个独立工程标签，但当前实现和 Qt Product Shell 仍以单活动 `DocumentSession`、New/Open 替换、单 runtime provider 和单页面结构为基础。现有 `DocumentSession` 是单工程技术基础；后续架构任务决定每标签实例、workspace owner 包装或其他组合方式，本产品需求不预先选择。
 6. **AI-first 与当前流程存在双向能力缺口。** 现有 Compiler/Simple Plan 只是技术基础，既不构成第一代 AI 入口，也没有覆盖手动工程再次交给 AI、局部作用范围、局部接受、并发冲突、stale 候选和多标签隔离。在 E2E-007 与 E2E-011 通过前，不能以手动闭环或单次 AI demo 宣称 AI-first 完成。
-7. **Media 与专业资产工作流不完整。** probe/binding/import 已有底层基础，但导入确认、bins、搜索、元数据解释、offline/relink、proxy/cache、后台分析和大工程可见状态尚无完整产品与数据模型；当前 Global Toolbar 也因没有正式 Import CommandId 而缺少产品入口。
+7. **Media 与专业资产工作流不完整。** probe/binding/import 已有底层基础，正式 Media Import 的选择、Stream 确认、baseline、history/save-reopen 与失败恢复闭环已接入 Editor；bins、搜索、元数据解释、offline/relink、proxy/cache、后台分析和大工程可见状态仍无完整产品与数据模型。
 8. **v0.12 计划和当前 Product Shell 仍是轻量、单活动工程包络。** v0.12 当前计划可继续安排已授权技术批次，却不能替代专业领域需求、重新决定 P0/P1/P2 或直接成为新的 composition 方案。其当前固定布局、单页面、有限工具和 v0.12 非目标均须在后续计划/架构任务中显式评审。
 9. **Export/Canvas foundation 不等于专业交付完成。** v0.11 与私有 Canvas/Export foundation 有真实证据，但 Canvas 尚为会话态，真实 composition 未完成，且专业节目设置、可重复输出、预设、队列和多标签任务政策仍缺少产品与契约设计。
 10. **发布与开发兼容必须分开。** Windows/Linux 开发 smoke、PyAV/PySide6 wheel 和 reference/candidate provider 不等于 installer、正式支持或分发批准；专业产品身份也不自动批准当前 runtime 分发。

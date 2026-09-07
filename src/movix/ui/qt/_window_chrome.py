@@ -162,7 +162,16 @@ class _WindowTitleBar(QFrame):
         self._product_menu.setObjectName("movix-product-menu")
         self._product_menu.setTitle(self.tr("Product Menu"))
         self._file_menu = self._product_menu.addMenu(self.tr("&File"))
-        for key in ("new", "open", "save", "save_as", "export", "close", "exit"):
+        for key in (
+            "new",
+            "open",
+            "import_media",
+            "save",
+            "save_as",
+            "export",
+            "close",
+            "exit",
+        ):
             self._file_menu.addAction(actions[key])
         self._edit_menu = self._product_menu.addMenu(self.tr("&Edit"))
         for key in ("undo", "redo", "delete", "split"):

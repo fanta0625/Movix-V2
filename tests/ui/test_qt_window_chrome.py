@@ -270,7 +270,16 @@ def test_product_menu_tree_reuses_the_existing_action_objects() -> None:
         chrome = window._window_chrome
         assert [action.text() for action in chrome.file_menu.actions()] == [
             window._actions[key].text()
-            for key in ("new", "open", "save", "save_as", "export", "close", "exit")
+            for key in (
+                "new",
+                "open",
+                "import_media",
+                "save",
+                "save_as",
+                "export",
+                "close",
+                "exit",
+            )
         ]
         assert [action.text() for action in chrome.edit_menu.actions()] == [
             window._actions[key].text()
@@ -279,7 +288,16 @@ def test_product_menu_tree_reuses_the_existing_action_objects() -> None:
         for menu, keys in (
             (
                 chrome.file_menu,
-                ("new", "open", "save", "save_as", "export", "close", "exit"),
+                (
+                    "new",
+                    "open",
+                    "import_media",
+                    "save",
+                    "save_as",
+                    "export",
+                    "close",
+                    "exit",
+                ),
             ),
             (chrome.edit_menu, ("undo", "redo", "delete", "split")),
         ):

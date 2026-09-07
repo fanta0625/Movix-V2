@@ -63,6 +63,10 @@
             },
             "metadata": {}
           }
+        ],
+        "confirmed_stream_ids": [
+          "left-video",
+          "left-audio"
         ]
       },
       {
@@ -121,6 +125,10 @@
             },
             "metadata": {}
           }
+        ],
+        "confirmed_stream_ids": [
+          "right-video",
+          "right-audio"
         ]
       }
     ],

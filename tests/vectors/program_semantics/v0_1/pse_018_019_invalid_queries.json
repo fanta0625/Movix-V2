@@ -38,6 +38,9 @@
             "binding": null,
             "metadata": {}
           }
+        ],
+        "confirmed_stream_ids": [
+          "left-video"
         ]
       },
       {
@@ -71,6 +74,9 @@
             "binding": null,
             "metadata": {}
           }
+        ],
+        "confirmed_stream_ids": [
+          "right-video"
         ]
       },
       {
@@ -104,6 +110,9 @@
             "binding": null,
             "metadata": {}
           }
+        ],
+        "confirmed_stream_ids": [
+          "tail-video"
         ]
       }
     ],

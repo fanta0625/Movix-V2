@@ -41,6 +41,9 @@ class _StreamHeader:
     guessed_rate: Fraction | None
     metadata: tuple[tuple[str, str], ...]
     attached_picture: bool
+    language: str | None = None
+    channel_count: int | None = None
+    channel_layout: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -164,6 +167,9 @@ def probe_with_pyav(
                     presentation_offset=offset,
                     sample_rate=raw.header.sample_rate,
                     time_base=raw.header.time_base,
+                    language=raw.header.language,
+                    channel_count=raw.header.channel_count,
+                    channel_layout=raw.header.channel_layout,
                 )
             )
 
@@ -239,6 +245,13 @@ def _stream_header(stream: Any) -> _StreamHeader:
     sample_rate = _optional_positive_int(
         getattr(codec_context, "sample_rate", None)
     )
+    channel_count = _optional_positive_int(
+        getattr(codec_context, "channels", None)
+    )
+    layout = getattr(codec_context, "layout", None)
+    channel_layout = getattr(layout, "name", None)
+    if not isinstance(channel_layout, str) or not channel_layout.strip():
+        channel_layout = None
     coded_width_pixels = _optional_positive_int(
         getattr(codec_context, "width", None)
     )
@@ -259,6 +272,14 @@ def _stream_header(stream: Any) -> _StreamHeader:
         )
     except Exception:
         metadata = ()
+    language = next(
+        (
+            value
+            for key, value in metadata
+            if key.lower() == "language" and value.strip()
+        ),
+        None,
+    )
     return _StreamHeader(
         container_stream_index=index,
         stream_type=stream_type,
@@ -267,6 +288,9 @@ def _stream_header(stream: Any) -> _StreamHeader:
         start_time=start_time,
         duration=duration,
         sample_rate=sample_rate,
+        language=language,
+        channel_count=channel_count,
+        channel_layout=channel_layout,
         coded_width_pixels=coded_width_pixels,
         coded_height_pixels=coded_height_pixels,
         pixel_aspect_ratio=pixel_aspect_ratio,

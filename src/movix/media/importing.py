@@ -1,12 +1,13 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 
 from movix.core import (
     Asset,
     AudioStream,
     ContainerStreamBinding,
     EntityId,
+    ExpectedMediaBaseline,
     Metadata,
     Project,
     SemanticMediaTarget,
@@ -25,6 +26,8 @@ def import_probed_asset(
     name: str,
     semantic_media_target: SemanticMediaTarget,
     stream_ids: Mapping[int, EntityId] | None = None,
+    expected_media_baseline: ExpectedMediaBaseline | None = None,
+    confirmed_stream_ids: Sequence[EntityId] | None = None,
     metadata: Metadata | None = None,
 ) -> Asset:
     """Construct every Core stream, then atomically add exactly one Asset."""
@@ -74,6 +77,8 @@ def import_probed_asset(
         name=name,
         semantic_media_target=semantic_media_target,
         streams=tuple(streams),
+        expected_media_baseline=expected_media_baseline,
+        confirmed_stream_ids=confirmed_stream_ids,
         metadata=metadata,
     )
 

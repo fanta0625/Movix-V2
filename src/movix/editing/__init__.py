@@ -2,6 +2,7 @@
 
 from .project_edits import (
     DeleteClipEdit,
+    ImportMediaAssetsEdit,
     MoveClipEdit,
     ProjectEditOperation,
     ProjectEditRequest,
@@ -31,6 +32,7 @@ from .project_session import (
 
 __all__ = [
     "DeleteClipEdit",
+    "ImportMediaAssetsEdit",
     "MoveClipEdit",
     "ProjectEditingError",
     "ProjectEditingErrorCode",

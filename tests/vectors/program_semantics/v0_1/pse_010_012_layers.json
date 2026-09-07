@@ -53,6 +53,10 @@
             "binding": null,
             "metadata": {}
           }
+        ],
+        "confirmed_stream_ids": [
+          "lower-video",
+          "lower-audio"
         ]
       },
       {
@@ -101,6 +105,10 @@
             "binding": null,
             "metadata": {}
           }
+        ],
+        "confirmed_stream_ids": [
+          "upper-video",
+          "upper-unlinked-audio"
         ]
       }
     ],

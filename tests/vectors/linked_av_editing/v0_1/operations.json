@@ -65,6 +65,10 @@
                 },
                 "metadata": {}
               }
+            ],
+            "confirmed_stream_ids": [
+              "video-0",
+              "audio-0"
             ]
           }
         ],
@@ -272,6 +276,10 @@
                   },
                   "metadata": {}
                 }
+              ],
+              "confirmed_stream_ids": [
+                "video-0",
+                "audio-0"
               ]
             }
           ],
@@ -466,6 +474,10 @@
                 "binding": null,
                 "metadata": {}
               }
+            ],
+            "confirmed_stream_ids": [
+              "video-0",
+              "audio-0"
             ]
           }
         ],
@@ -652,6 +664,10 @@
                   "binding": null,
                   "metadata": {}
                 }
+              ],
+              "confirmed_stream_ids": [
+                "video-0",
+                "audio-0"
               ]
             }
           ],
@@ -827,6 +843,10 @@
                 "binding": null,
                 "metadata": {}
               }
+            ],
+            "confirmed_stream_ids": [
+              "video-0",
+              "audio-0"
             ]
           }
         ],
@@ -1008,6 +1028,10 @@
                   "binding": null,
                   "metadata": {}
                 }
+              ],
+              "confirmed_stream_ids": [
+                "video-0",
+                "audio-0"
               ]
             }
           ],
@@ -1188,6 +1212,10 @@
                 },
                 "metadata": {}
               }
+            ],
+            "confirmed_stream_ids": [
+              "video-0",
+              "audio-0"
             ]
           }
         ],
@@ -1379,6 +1407,10 @@
                   },
                   "metadata": {}
                 }
+              ],
+              "confirmed_stream_ids": [
+                "video-0",
+                "audio-0"
               ]
             }
           ],
@@ -1635,6 +1667,10 @@
                 },
                 "metadata": {}
               }
+            ],
+            "confirmed_stream_ids": [
+              "video-0",
+              "audio-0"
             ]
           }
         ],
@@ -1894,6 +1930,10 @@
                   },
                   "metadata": {}
                 }
+              ],
+              "confirmed_stream_ids": [
+                "video-0",
+                "audio-0"
               ]
             }
           ],
@@ -2069,6 +2109,10 @@
                 "binding": null,
                 "metadata": {}
               }
+            ],
+            "confirmed_stream_ids": [
+              "video-0",
+              "audio-0"
             ]
           }
         ],
@@ -2246,6 +2290,10 @@
                   "binding": null,
                   "metadata": {}
                 }
+              ],
+              "confirmed_stream_ids": [
+                "video-0",
+                "audio-0"
               ]
             }
           ],
@@ -2288,7 +2336,7 @@
                 "items": []
               }
             ],
-        "av_clip_links": []
+            "av_clip_links": []
           }
         }
       }
@@ -2352,6 +2400,10 @@
                 "binding": null,
                 "metadata": {}
               }
+            ],
+            "confirmed_stream_ids": [
+              "video-0",
+              "audio-0"
             ]
           }
         ],
@@ -2567,6 +2619,10 @@
                 "binding": null,
                 "metadata": {}
               }
+            ],
+            "confirmed_stream_ids": [
+              "video-0",
+              "audio-0"
             ]
           }
         ],
@@ -2763,6 +2819,10 @@
                 },
                 "metadata": {}
               }
+            ],
+            "confirmed_stream_ids": [
+              "video-0",
+              "audio-0"
             ]
           }
         ],
@@ -2949,6 +3009,10 @@
                 "binding": null,
                 "metadata": {}
               }
+            ],
+            "confirmed_stream_ids": [
+              "video-0",
+              "audio-0"
             ]
           }
         ],

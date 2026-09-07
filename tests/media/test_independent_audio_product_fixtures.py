@@ -61,16 +61,16 @@ PROJECT_NAMES = (
 )
 EXISTING_PROJECT_HASHES = {
     "preview_project.movix.json": (
-        "84c0612180151bd46ce82dfe3c09f2c022fa9400dd1c95238d25886748936bfb"
+        "023852b8a905d0831d399a3d09e29b7a971c50265967937a3556dddd7d5c8289"
     ),
     "linked_av_project.movix.json": (
-        "f606725a7f62cfaadf02f131e0fa11081ff0a00c850973098b88958d04e3391f"
+        "b201f2f956c719afb21fd0cba652e8849c22e426858d497a7c9b57d33a0fcb2f"
     ),
     "linked_av_unbound_project.movix.json": (
-        "06c69e122d6be82f93b3a0e19b8840d0390d44a280db278668cbba328ff8ab79"
+        "fe310e2bf9d0ee632f3862467768fc5809e479a6ff4c35e38af8e90e77cce2f6"
     ),
     "av_sync_preview_project.movix.json": (
-        "1a6140be108e67e3c5517e66ea05749d012d002c8c2c26aa094eaa82e0bbaccd"
+        "8be56ba77fc53c75471b01231a688d42a6c8d328c4479ab664424f46c15b5015"
     ),
 }
 

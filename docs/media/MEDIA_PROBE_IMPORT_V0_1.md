@@ -177,7 +177,7 @@ presentation_offset = physical_start - asset_origin
 
 ## 5. `import_probed_asset()`
 
-v0.4-only reset已经Accepted：底层`import_probed_asset()`不单独拥有baseline或Project history。正式产品Import必须在用户确认有效集合后，把fresh FULL_SCAN、strict binding、local target与生成baseline作为一个ProjectSession原子事务提交；失败、取消或stale不留下部分Asset/baseline/history。该产品事务尚未由本Contract声明为已实现。
+v0.4-only reset已经Accepted：底层`import_probed_asset()`只负责在隔离candidate Project中把fresh FULL_SCAN转换为完整Core Asset；它不拥有live Project、ProjectSession或history。正式产品Import已接入`WorkspaceCommandRouter -> ProjectSession.editing`：用户在Review中确认有效集合后，candidate Asset、全部受支持Stream、`expected_media_baseline`和`confirmed_stream_ids`作为一个统一Project transaction提交；失败、取消、重复冲突或stale不留下部分Asset/baseline/history。
 
 ```python
 def import_probed_asset(
@@ -186,16 +186,19 @@ def import_probed_asset(
     *,
     asset_id: EntityId,
     name: str,
-    uri: str,
+    semantic_media_target: SemanticMediaTarget,
     stream_ids: Mapping[int, EntityId] | None = None,
+    expected_media_baseline: ExpectedMediaBaseline | None = None,
+    confirmed_stream_ids: Sequence[EntityId] | None = None,
     metadata: Metadata | None = None,
 ) -> Asset: ...
 ```
 
-- `asset_id` 必须显式提供；`uri` 原样交给 Core 保存，与 probe I/O path 分离。
+- `asset_id` 必须显式提供；`semantic_media_target` 原样交给 Core 保存，与 probe I/O path 分离。
 - 先为 probe 中全部 Stream 构造 Core 值和合法 `ContainerStreamBinding`，再调用一次 `Project.add_asset()`。
 - 默认 ID 为 `video-stream-<global_index>` / `audio-stream-<global_index>`。
 - `stream_ids` 可以只覆盖部分 Stream；key 必须是 probe 中支持的全局 index，未覆盖项仍用默认 ID。
+- `expected_media_baseline`和`confirmed_stream_ids`只影响candidate Asset的Core值；正式提交仍由ProjectSession统一校验并原子发布。
 - 输出顺序继续按全局 index；每条新导入真实 Stream 必须 bound，绝不降级为 unbound。
 - Video 只复制 probe 已证明的 cadence/display；Audio 精确保留 offset/sample rate，不做 sample quantization。
 - 不创建 Timeline、MediaClip 或 `AVClipLink`，不自动选择原声音频。

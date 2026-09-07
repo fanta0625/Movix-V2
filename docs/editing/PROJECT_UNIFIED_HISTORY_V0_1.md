@@ -5,16 +5,16 @@
 - 契约版本：`movix.project_unified_history.v0.1`。
 - 状态：**Accepted；2026-07-27经战略总对话审核接受。**
 - 日期：2026-07-27。
-- 实施状态：**原始NPE-CUT已完成原生Project editing公共面与真实调用方切换，结果已提交为`21c54e4`；该提交的`movix.editing.__all__`为18项且不含`RenameTrackEdit`；`integration/expected-media-v04`尚未合并或发布。** 后续`007C1`新增第19项`RenameTrackEdit`，本批`007C2`新增第20项`ReorderTrackEdit`；因此当前`movix.editing.__all__`准确且唯一地包含§5.3的20个名称，但这些后续新增状态不属于`21c54e4`。每标签`movix.app.project_session.ProjectSession`是published Project、history、current semantic snapshot、saved baseline、dirty、Project revision与commit的唯一owner，`ProjectEditSession`只是同一owner的无独立状态façade。Timeline graph与ProgramSettings mutation共享一次transaction、一个entry和同一线性history；Save不进入history，dirty比较完整Core `ProjectSemanticSnapshot`与最近成功baseline。旧`TimelineEditSession`、`EditHistory`、`DocumentSession`及app旧`ProjectSnapshot`实现和产品调用均已删除。H1–H3、NPE-I1、PJM/PS/NPE-P1的有日期段落继续保留为当时private实施证据，不代表当前可见性。
+- 实施状态：**原始NPE-CUT已完成原生Project editing公共面与真实调用方切换，结果已提交为`21c54e4`；该提交的`movix.editing.__all__`为18项且不含`RenameTrackEdit`；`integration/expected-media-v04`尚未合并或发布。** 后续`007C1`新增第19项`RenameTrackEdit`，`007C2`新增第20项`ReorderTrackEdit`，本批正式 Media Import 新增第21项`ImportMediaAssetsEdit`；因此当前`movix.editing.__all__`准确且唯一地包含§5.3的21个名称，这些后续新增状态不属于`21c54e4`。每标签`movix.app.project_session.ProjectSession`是published Project、history、current semantic snapshot、saved baseline、dirty、Project revision与commit的唯一owner，`ProjectEditSession`只是同一owner的无独立状态façade。Timeline graph、ProgramSettings与Media Asset mutation共享一次transaction、一个entry和同一线性history；Save不进入history，dirty比较完整Core `ProjectSemanticSnapshot`与最近成功baseline。旧`TimelineEditSession`、`EditHistory`、`DocumentSession`及app旧`ProjectSnapshot`实现和产品调用均已删除。H1–H3、NPE-I1、PJM/PS/NPE-P1的有日期段落继续保留为当时private实施证据，不代表当前可见性。
 - ProjectSession当前状态：公共ProjectSession lifecycle与Workspace取得路径已经实现，Compiler/storage/Router/coordinator/runtime/Qt/example等真实调用方均使用同一目标ProjectSession/editing owner；没有compatibility adapter、旧owner fallback或按标签混用。相关详细Contract、API Map、PROJECT_CONTEXT和DOCUMENTATION_INDEX已按对应变更批次同步；测试与人工验收证据归档于对应批次记录。
-- 领域owner：`movix.editing`拥有平台无关Project mutation transaction、回放与单一线性history语义，只依赖`movix.core`和标准库。
+- 领域owner：`movix.editing`拥有平台无关Project mutation transaction、回放与单一线性history语义，只依赖`movix.core`和标准库；当前Media Import通过typed `ImportMediaAssetsEdit`接入同一事务，不建立Media私有history。
 - 实例生命周期owner：每标签Project Session拥有history实例、完整saved baseline、dirty、Project revision、Save/Reopen与session stale接受域。
 - Model交接：[Sequence / Program Model v0.1](../core/SEQUENCE_PROGRAM_MODEL_V0_1.md)拥有Project/Sequence/ProgramSettings/graph领域值、合法性与候选替换；本文不重复定义模型字段或graph ownership。
 - 已接受上位决定：[Timeline / Editing §10](../product/TIMELINE_EDITING_REQUIREMENTS_V0_1.md)、[Media §6.5](../product/MEDIA_ASSET_MANAGEMENT_REQUIREMENTS_V0_1.md)、[Sequence / Program Architecture §7](../architecture/MOVIX_V2_SEQUENCE_PROGRAM_ARCHITECTURE.md)、[ADR-0004](../adr/0004-sequence-aggregate-and-shared-program-evaluation-ownership.md)与[Workspace Lifecycle / Command Delegation](../app/WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md)。
 
 本文固定子批次1的Project级事务、execute/undo/redo、composite、branch、no-op、失败、取消、stale、冲突、dirty、revision、Save/Reopen与迁移边界。未来Media/AI closed mutation必须能消费该边界，但本批不虚构其模型、入口或实现已经完成。
 
-本文§5.3列出的20个`movix.editing`名称已经实现并公开；其中原始NPE-CUT提交`21c54e4`只包含不含`RenameTrackEdit`的18项，第19项由其后的`007C1`新增，第20项`ReorderTrackEdit`由本批`007C2`新增。owner-internal transaction/change/entry与prepared seam仍保持私有。Package API Map和阶段数量已经按当前代码`__all__`完成校准，代码`__all__`仍是当前公开面的oracle。
+本文§5.3列出的21个`movix.editing`名称已经实现并公开；其中原始NPE-CUT提交`21c54e4`只包含不含`RenameTrackEdit`的18项，第19项由其后的`007C1`新增，第20项`ReorderTrackEdit`由`007C2`新增，第21项`ImportMediaAssetsEdit`由正式 Media Import 批次新增。owner-internal transaction/change/entry与prepared seam仍保持私有。Package API Map和阶段数量已经按当前代码`__all__`完成校准，代码`__all__`仍是当前公开面的oracle。
 
 ## 2. 目标、非目标与核心不变量
 
@@ -64,7 +64,7 @@
 | Save/Save As publication | Project Session + storage边界 | 成功才推进baseline；不写history |
 | Workspace target解析和command origin | `movix.app.workspace*`目标owner | 解析一次exact tab/session后委托，不拥有history |
 | Timeline领域primitive | Core `TimelineEditor` | 只在transaction candidate内使用，不能旁路commit |
-| Media/AI候选准备 | 对应未来领域owner | 只交付pure、closed、exact before/after变化；本批不实现 |
+| Media/AI候选准备 | 对应领域owner | Media Import已交付pure Asset candidate与closed `ImportMediaAssetsEdit`；未来Replace/AI仍需各自Contract闭合 |
 
 Project Session必须在调用`movix.editing`前完成session lifecycle mutation guard，并提供exact published editing state、Project/Sequence/graph identity与expected revision。`movix.editing`负责验证事务参与状态，并在未发布状态中纯构造candidate Project、下一history状态、完整规范snapshot与dirty结果。Project Session在最终guard仍成立后，以一次不可失败的内存commit原子替换整个published editing state；commit区间不得执行回调、I/O、媒体观察或其他可失败工作。准备失败或最终guard失效时不得发布其中任何Project/history部分；相应外层owner仍可在此后独立发布结构化失败观察。
 
@@ -170,12 +170,13 @@ movix.app.project_session.ProjectSession
 | façade与相关性 | `ProjectEditSession`, `ProjectEditVersion`, `ProjectEditObservation` | `movix.editing.project_session` | `ProjectEditSession`是Protocol；另外两者是frozen/slotted只读值 |
 | execute request | `ProjectEditRequest`, `ProjectEditOperation` | `movix.editing.project_edits` | request是typed intent集合，不是raw transaction/change；alias是closed union |
 | Timeline intents | `MoveClipEdit`, `TrimClipStartEdit`, `TrimClipEndEdit`, `DeleteClipEdit`, `SplitClipEdit`, `RenameTrackEdit`, `ReorderTrackEdit` | `movix.editing.project_edits` | Clip operation的selected member与Track operation的Track ID只是显式目标；linked闭包由editing owner重新解析，Track rename只改变Core允许的`Track.name`；Track reorder使用目标 kind 子序列的最终 ordinal |
+| Media Import intent | `ImportMediaAssetsEdit` | `movix.editing.project_edits` | 一次 typed operation 追加全部已确认 Asset；candidate、baseline、confirmed Stream identity与全部 Asset Stream 一起进入同一 Project transaction，不创建 Clip、A/V link或Timeline编辑结果 |
 | Settings intent | `ReplaceProgramSettingsEdit` | `movix.editing.project_edits` | 携带完整目标`ProgramSettings`，与graph intent可在同一request提交 |
 | typed result/error | `ProjectEditResult`, `ProjectEditStatus`, `ProjectEditingError`, `ProjectEditingErrorCode` | `movix.editing.project_result` | result始终返回owner提供的非空current或terminal只读observation；领域拒绝不靠英文message |
 | history observation | `ProjectHistoryObservation`, `ProjectHistoryItemMetadata`, `ProjectMutationOrigin` | `movix.editing.project_history` | 只公开cursor/capability和相邻Undo/Redo metadata，不公开entry change payload |
 | per-tab唯一owner | `ProjectSession` | `movix.app.project_session` | 由Workspace owner-internal factory创建并从`movix.app`导出；调用方无公开constructor |
 
-旧`AVClipLinkSnapshot`、`ClipSnapshot`、`LinkedAVSnapshot`、`PlacedClipSnapshot`只在迁移前作为公共纯值存在；当前如有复用也仅是owner-internal graph snapshot primitive，不再从package公共入口导出。旧21项已经全部退出，当前公共面只由上表20个原生名称组成。
+旧`AVClipLinkSnapshot`、`ClipSnapshot`、`LinkedAVSnapshot`、`PlacedClipSnapshot`只在迁移前作为公共纯值存在；当前如有复用也仅是owner-internal graph snapshot primitive，不再从package公共入口导出。旧21项已经全部退出，当前公共面只由上表21个原生名称组成。
 
 owner-internal/test seam必须保持私有：
 
@@ -784,7 +785,7 @@ rg -n "\bcompat(ibility)?\b|\bfallback\b" src tests examples docs
 | 目标Core Project/Timeline/Editor、Sequence装配、legacy多Timeline政策、v0.4与唯一snapshot | [Project JSON v0.4 Contract](../formats/PROJECT_JSON_V0_4.md)；当前已实现并用于产品 | 无Model/history实现阻塞 | 当前公共模型/schema/writer已切换；v0.1–v0.3只作历史回看 |
 | Workspace按`tab_id/session_id`取得exact ProjectSession、owner-internal factory及完整lifecycle state | [Workspace Lifecycle §12.5](../app/WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md#125-projectsession-lifecycle边界auth-ps-d1-001)；当前已实现 | Workspace详细Contract状态已经同步 | `ProjectSession`无公开constructor，exact getter与真实调用方使用同一owner |
 | `movix.core`与`movix.app`最终公共名称和准确数量 | 当前代码`__all__`为oracle；API Map已经校准为57/134 | API Map与公共导入验证已经完成 | 本Contract只确认editing为19，不复制其他包名称清单 |
-| Media、Import、Add/Insert/Overwrite与AI Accept的后继typed intent/change family | 各领域Contract | 对应领域进入统一history | 增加窄typed intent/builder；不开放raw transaction万能入口 |
+| Media、Import、Add/Insert/Overwrite与AI Accept的后继typed intent/change family | 各领域Contract | Media Import已进入统一history；其余能力按各自Contract接入 | 增加窄typed intent/builder；不开放raw transaction万能入口 |
 
 上述AUTH/REVIEW编号继续说明各准备批当时的授权链；当前公共切换来自累计NPE-CUT，而不是任一private批次自动越权。现有公共取得路径不暴露Legacy candidate，也没有提前启用或并存的旧路线。
 

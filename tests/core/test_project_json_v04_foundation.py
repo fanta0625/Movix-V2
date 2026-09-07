@@ -89,6 +89,7 @@ def _project(
     target: LocalSemanticMediaTarget,
     *,
     baseline: ExpectedMediaBaseline | None = None,
+    confirmed_stream_ids: tuple[str, ...] | None = None,
 ) -> Project:
     project = Project.create(
         name="Document",
@@ -121,6 +122,7 @@ def _project(
         name="Camera",
         semantic_media_target=target,
         expected_media_baseline=baseline,
+        confirmed_stream_ids=confirmed_stream_ids,
         streams=streams,
         metadata={"movix.asset": {"z": {"b": 2, "a": 1}}},
     )
@@ -138,7 +140,7 @@ def test_v04_shape_and_canonical_bytes_are_stable() -> None:
     assert document["schema"] == "movix.project.v0.4"
     assert list(document["assets"][0]) == [
         "id", "name", "uri_kind", "uri", "expected_media_baseline",
-        "metadata", "streams"
+        "confirmed_stream_ids", "metadata", "streams"
     ]
     assert document["assets"][0]["expected_media_baseline"] is None
     first = target_project_to_v04_bytes(project, target_context=context)
@@ -162,6 +164,23 @@ def test_v04_baseline_round_trip_without_uri_in_snapshot() -> None:
     )
     assert restored.assets[0].expected_media_baseline == _baseline()
     assert create_project_semantic_snapshot(restored) == create_project_semantic_snapshot(project)
+
+
+def test_v04_confirmed_stream_ids_round_trip_without_position_semantics() -> None:
+    context = _context(MediaPathFlavor.POSIX, "/project/Edit.mov")
+    project = _project(
+        LocalSemanticMediaTarget(MediaPathFlavor.POSIX, "/project/media/a.mov"),
+        confirmed_stream_ids=("audio-1",),
+    )
+    document = target_project_to_v04_dict(project, target_context=context)
+    assert document["assets"][0]["confirmed_stream_ids"] == ["audio-1"]
+    restored = target_project_from_v04_bytes(
+        target_project_to_v04_bytes(project, target_context=context),
+        source_context=context,
+    )
+    assert restored.assets[0].confirmed_stream_ids == ("audio-1",)
+    assert restored.assets[0].streams[0].id == "video-1"
+    assert restored.assets[0].streams[1].id == "audio-1"
 
 @pytest.mark.parametrize(
     "physical_streams",

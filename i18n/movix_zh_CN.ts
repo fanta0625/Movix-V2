@@ -610,6 +610,329 @@ No visible video; canonical silence</source>
         <source>Track name:</source>
         <translation>轨道名称：</translation>
     </message>
+    <message>
+        <source>&amp;Import Media…</source>
+        <translation>&amp;导入媒体…</translation>
+    </message>
+    <message>
+        <source>Media Import is currently unavailable.</source>
+        <translation>媒体导入当前不可用。</translation>
+    </message>
+    <message>
+        <source>The Media Import origin is stale.</source>
+        <translation>媒体导入来源已失效。</translation>
+    </message>
+    <message>
+        <source>The project is not ready for Media Import.</source>
+        <translation>项目尚未准备好导入媒体。</translation>
+    </message>
+    <message>
+        <source>Import Media</source>
+        <translation>导入媒体</translation>
+    </message>
+    <message>
+        <source>Media Files (*.mp4 *.mov *.mkv *.avi *.wav *.mp3 *.flac);;All Files (*)</source>
+        <translation>媒体文件 (*.mp4 *.mov *.mkv *.avi *.wav *.mp3 *.flac);;所有文件 (*)</translation>
+    </message>
+    <message>
+        <source>The Media Import review is stale and was discarded.</source>
+        <translation>媒体导入复查结果已失效并被丢弃。</translation>
+    </message>
+    <message>
+        <source>Reused {count} existing Asset(s); no new media files were imported.</source>
+        <translation>已复用 {count} 个现有 Asset；未导入新的媒体文件。</translation>
+    </message>
+    <message>
+        <source>Imported {imported} media file(s); reused {reused} existing Asset(s).</source>
+        <translation>已导入 {imported} 个媒体文件；已复用 {reused} 个现有 Asset。</translation>
+    </message>
+    <message>
+        <source>Imported {imported} media file(s) into the project.</source>
+        <translation>已向项目导入 {imported} 个媒体文件。</translation>
+    </message>
+</context>
+<context>
+    <name>MediaImportReviewDialog</name>
+    <message>
+        <source>Import Media</source>
+        <translation>导入媒体</translation>
+    </message>
+    <message>
+        <source>Checking selected media…</source>
+        <translation>正在检查所选媒体…</translation>
+    </message>
+    <message>
+        <source>File / Stream</source>
+        <translation>文件 / 流</translation>
+    </message>
+    <message>
+        <source>Status</source>
+        <translation>状态</translation>
+    </message>
+    <message>
+        <source>Details</source>
+        <translation>详情</translation>
+    </message>
+    <message>
+        <source>Use</source>
+        <translation>使用</translation>
+    </message>
+    <message>
+        <source>Retry / Recheck</source>
+        <translation>重试 / 重新检查</translation>
+    </message>
+    <message>
+        <source>Remove</source>
+        <translation>移除</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>取消</translation>
+    </message>
+    <message>
+        <source>Import</source>
+        <translation>导入</translation>
+    </message>
+    <message>
+        <source>Cancellation requested; waiting for media checks to stop…</source>
+        <translation>已请求取消；正在等待媒体检查停止…</translation>
+    </message>
+    <message>
+        <source>checking</source>
+        <translation>检查中</translation>
+    </message>
+    <message>
+        <source>success</source>
+        <translation>成功</translation>
+    </message>
+    <message>
+        <source>warning</source>
+        <translation>警告</translation>
+    </message>
+    <message>
+        <source>failed</source>
+        <translation>失败</translation>
+    </message>
+    <message>
+        <source>cancelled</source>
+        <translation>已取消</translation>
+    </message>
+    <message>
+        <source>stale</source>
+        <translation>已失效</translation>
+    </message>
+    <message>
+        <source>ignored</source>
+        <translation>已忽略</translation>
+    </message>
+    <message>
+        <source>Ignored stream</source>
+        <translation>已忽略的流</translation>
+    </message>
+    <message>
+        <source>{success} file(s) ready; {failed} file(s) need review.</source>
+        <translation>{success} 个文件已就绪；{failed} 个文件需要复查。</translation>
+    </message>
+    <message>
+        <source>Duration {duration}; duplicate target</source>
+        <translation>时长 {duration}；目标重复</translation>
+    </message>
+    <message>
+        <source>Duration {duration}</source>
+        <translation>时长 {duration}</translation>
+    </message>
+    <message>
+        <source>No observation yet</source>
+        <translation>尚无观测结果</translation>
+    </message>
+    <message>
+        <source>Selected path is not a file</source>
+        <translation>所选路径不是文件</translation>
+    </message>
+    <message>
+        <source>The file changed while it was being checked</source>
+        <translation>检查期间文件发生了变化</translation>
+    </message>
+    <message>
+        <source>The file changed after review; recheck it before importing</source>
+        <translation>复查后文件发生了变化；请重新检查后再导入</translation>
+    </message>
+    <message>
+        <source>The selected media file is unavailable</source>
+        <translation>所选媒体文件不可用</translation>
+    </message>
+    <message>
+        <source>Media checking failed; retry the file</source>
+        <translation>媒体检查失败；请重试该文件</translation>
+    </message>
+    <message>
+        <source>The media baseline could not be established</source>
+        <translation>无法建立媒体基线</translation>
+    </message>
+    <message>
+        <source>The media import candidate is invalid</source>
+        <translation>媒体导入候选无效</translation>
+    </message>
+    <message>
+        <source>Video</source>
+        <translation>视频</translation>
+    </message>
+    <message>
+        <source>Audio</source>
+        <translation>音频</translation>
+    </message>
+    <message>
+        <source>{kind} | Core ID {stream_id}</source>
+        <translation>{kind} | Core ID {stream_id}</translation>
+    </message>
+    <message>
+        <source>{width}x{height}</source>
+        <translation>{width}x{height}</translation>
+    </message>
+    <message>
+        <source>rotate {rotation}°, mirror {mirror}</source>
+        <translation>旋转 {rotation}°，镜像 {mirror}</translation>
+    </message>
+    <message>
+        <source>global #{index} | format ID {format_id} | {dimensions} | duration {duration} | cadence {cadence} | {transform}</source>
+        <translation>全局 #{index} | 格式 ID {format_id} | {dimensions} | 时长 {duration} | 节奏 {cadence} | {transform}</translation>
+    </message>
+    <message>
+        <source>global #{index} | format ID {format_id} | language {language} | channels {channels} / {layout} | sample rate {sample_rate} | duration {duration}</source>
+        <translation>全局 #{index} | 格式 ID {format_id} | 语言 {language} | 声道 {channels} / {layout} | 采样率 {sample_rate} | 时长 {duration}</translation>
+    </message>
+    <message>
+        <source>Unsupported stream</source>
+        <translation>不支持的流</translation>
+    </message>
+    <message>
+        <source>global #{index} | {stream_type} | format ID {format_id} | reason {reason}</source>
+        <translation>全局 #{index} | {stream_type} | 格式 ID {format_id} | 原因 {reason}</translation>
+    </message>
+    <message>
+        <source>Confirm Media Import</source>
+        <translation>确认媒体导入</translation>
+    </message>
+    <message>
+        <source>{new} new Asset(s); {reused} existing Asset(s) reused; {excluded} excluded/failed file(s).</source>
+        <translation>{new} 个新 Asset；复用 {reused} 个现有 Asset；排除/失败 {excluded} 个文件。</translation>
+    </message>
+    <message>
+        <source>File</source>
+        <translation>文件</translation>
+    </message>
+    <message>
+        <source>Commit result</source>
+        <translation>提交结果</translation>
+    </message>
+    <message>
+        <source>Confirmed streams</source>
+        <translation>已确认的流</translation>
+    </message>
+    <message>
+        <source>Back to Review</source>
+        <translation>返回复查</translation>
+    </message>
+    <message>
+        <source>Confirm Import</source>
+        <translation>确认导入</translation>
+    </message>
+    <message>
+        <source>Import as New Asset</source>
+        <translation>作为新 Asset 导入</translation>
+    </message>
+    <message>
+        <source>changed</source>
+        <translation>内容已变化</translation>
+    </message>
+    <message>
+        <source>Duration {duration}; matches existing Asset {asset_id} and will be reused</source>
+        <translation>时长 {duration}；匹配现有 Asset {asset_id}，将复用该 Asset</translation>
+    </message>
+    <message>
+        <source>Duration {duration}; existing Asset {asset_id} changed; restore, import as new, or remove</source>
+        <translation>时长 {duration}；现有 Asset {asset_id} 的内容已变化；请恢复、作为新 Asset 导入或移除</translation>
+    </message>
+    <message>
+        <source>Duration {duration}; existing Asset {asset_id} cannot be verified; import as new or remove</source>
+        <translation>时长 {duration}；无法验证现有 Asset {asset_id}；请作为新 Asset 导入或移除</translation>
+    </message>
+    <message>
+        <source>Duration {duration}; {error}</source>
+        <translation>时长 {duration}；{error}</translation>
+    </message>
+    <message>
+        <source>Duration {duration}; change explicitly accepted; a new Asset will be added</source>
+        <translation>时长 {duration}；已明确接受内容变化，将新增 Asset</translation>
+    </message>
+    <message>
+        <source>The media file was not found; choose another file</source>
+        <translation>找不到媒体文件；请选择其他文件</translation>
+    </message>
+    <message>
+        <source>The selected path is not a regular file</source>
+        <translation>所选路径不是普通文件</translation>
+    </message>
+    <message>
+        <source>The media file cannot be read; check permissions or choose another file</source>
+        <translation>无法读取媒体文件；请检查权限或选择其他文件</translation>
+    </message>
+    <message>
+        <source>Media support is unavailable; install the media support and retry</source>
+        <translation>媒体支持不可用；请安装媒体支持后重试</translation>
+    </message>
+    <message>
+        <source>The media container could not be opened; verify the file and retry</source>
+        <translation>无法打开媒体容器；请确认文件有效后重试</translation>
+    </message>
+    <message>
+        <source>No supported audio or video streams were found; choose another file</source>
+        <translation>未找到受支持的音频或视频流；请选择其他文件</translation>
+    </message>
+    <message>
+        <source>Stream timing is unavailable; choose another media file</source>
+        <translation>流时间信息不可用；请选择其他媒体文件</translation>
+    </message>
+    <message>
+        <source>The video display transform is unsupported; choose another file</source>
+        <translation>视频显示变换不受支持；请选择其他文件</translation>
+    </message>
+    <message>
+        <source>Media decoding failed; retry or choose another file</source>
+        <translation>媒体解码失败；请重试或选择其他文件</translation>
+    </message>
+    <message>
+        <source>This file matches an existing Asset and can be reused</source>
+        <translation>此文件匹配现有 Asset，可以复用</translation>
+    </message>
+    <message>
+        <source>This file differs from the existing Asset; restore it, import as new, or remove it</source>
+        <translation>此文件与现有 Asset 不同；请恢复、作为新 Asset 导入或移除</translation>
+    </message>
+    <message>
+        <source>The existing Asset cannot be verified; import as new or remove it</source>
+        <translation>无法验证现有 Asset；请作为新 Asset 导入或移除</translation>
+    </message>
+    <message>
+        <source>More than one existing Asset matches this path; remove it and review safely</source>
+        <translation>多个现有 Asset 匹配此路径；请移除该项后安全复查</translation>
+    </message>
+    <message>
+        <source>Stream #{index}: {reason}</source>
+        <translation>流 #{index}：{reason}</translation>
+    </message>
+    <message>
+        <source>Reuse existing Asset {asset_id}</source>
+        <translation>复用现有 Asset {asset_id}</translation>
+    </message>
+    <message>
+        <source>Add new Asset</source>
+        <translation>新增 Asset</translation>
+    </message>
+    <message>
+        <source>Add new Asset (explicitly accepted change)</source>
+        <translation>新增 Asset（已明确接受内容变化）</translation>
+    </message>
 </context>
 <context>
     <name>_WindowTitleBar</name>

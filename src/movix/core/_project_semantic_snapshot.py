@@ -113,6 +113,7 @@ def _asset_document(asset: Asset) -> dict[str, JSONValue]:
             if asset.expected_media_baseline is None
             else encode_expected_media_baseline(asset.expected_media_baseline)
         ),
+        "confirmed_stream_ids": list(asset.confirmed_stream_ids),
         "metadata": _metadata_document(asset.metadata),
         "streams": [_stream_document(stream) for stream in asset.streams],
     }

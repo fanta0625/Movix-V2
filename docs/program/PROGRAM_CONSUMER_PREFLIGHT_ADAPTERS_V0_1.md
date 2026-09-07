@@ -1794,7 +1794,7 @@ media/capability/Export target observation可以在admission前I/O，完成后�
 
 `unverified` READY不推进Project、history、dirty、Project revision或expected-media correlation revision；只有media observation owner推进自身attempt revision，consumer创建新请求时推进自身generation。正式Import/Replace/Relink仍只能由ProjectSession在独立Project事务中推进Project；preflight永不调用这些事务。observation、Recheck、Preview/Export成功均不能建立baseline。
 
-上述正式Import/Replace/Relink语义是已Accepted的未来产品行为，不是当前交付能力。确认Import集合原子提交时建立baseline；Replace使用候选媒体的fresh完整证据原子替换baseline；Relink不建立、清空或重置baseline。所有mutation服从唯一`ProjectSession`与`movix.editing` history边界，成功恰有一个history entry并按既有Contract推进Project revision；failure/cancel/stale保持Project、history、dirty和revision不变，Undo/Redo不执行media I/O。当前正式Import/Replace/Relink入口及Media mutation恢复入口尚未实现。
+上述正式Import/Replace/Relink语义是已Accepted的产品行为，其中确认Import集合原子提交、建立baseline及进入统一history的正式 Import 已交付；Replace使用候选媒体的fresh完整证据原子替换baseline；Relink不建立、清空或重置baseline。所有mutation服从唯一`ProjectSession`与`movix.editing` history边界，成功恰有一个history entry并按既有Contract推进Project revision；failure/cancel/stale保持Project、history、dirty和revision不变，Undo/Redo不执行media I/O。当前剩余正式 Replace/Relink 入口及Media mutation恢复入口尚未实现。
 
 ### 19.3 原子实施与停止线
 

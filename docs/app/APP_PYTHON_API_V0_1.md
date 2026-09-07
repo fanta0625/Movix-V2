@@ -4,7 +4,7 @@
 
 - 状态：当前 `movix.app` 公共 Python 导入面导航。
 - 公共入口：`from movix.app import ...`。
-- 当前清单：`src/movix/app/__init__.py` 的136个唯一名称；下述能力族中每个名称恰好出现一次。
+- 当前清单：`src/movix/app/__init__.py` 的137个唯一名称；下述能力族中每个名称恰好出现一次。
 - 非目标：不重复定义 DTO 字段、枚举矩阵、状态机、revision、错误或 continuation 语义。
 
 代码 `__all__` 是名称 oracle；行为由 owner module、详细 Contract 与契约测试共同固定。Qt 私有 dialog 和其他以下划线开头的实现细节不属于本公共面。
@@ -31,11 +31,11 @@ Owner module：`movix.app.workspace`。
 | aggregate Exit observation / delivery | `ExitTabDecision`, `ExitLifecycleDependencyAction`, `ExitTaskKind`, `ExitTaskPhase`, `ExitTaskAction`, `ExitLifecycleDependencyObservation`, `ExitTaskObservation`, `ExitTabObservation`, `ExitAggregateDecision`, `ExitLifecycleDelivery` | 同上 §12，测试向量 63、70–74、78–89 |
 | aggregate Exit plan | `ExitTabPlanItem`, `ExitLifecycleDependencyPlanItem`, `ExitTaskPlanItem`, `ExitWorkspacePlan` | 同上 §12，`tests/app/test_workspace_native_cutover.py`、`tests/ui/test_qt_workspace_window.py` |
 
-### 2.3 Workspace command state / routing（33）
+### 2.3 Workspace command state / routing（34）
 
 | Owner module | 当前公共名称 | 详细 Contract / 测试 |
 | --- | --- | --- |
-| `movix.app.workspace_commands` | `CommandId`, `CommandReasonCode`, `FocusScope`, `SelectionSummary`, `CommandInteractionContext`, `PreviewCommandObservation`, `ExportCommandObservation`, `CommandState`, `CommandStateSnapshot`, `WorkspaceCommandStateSnapshot`, `CommandResultStatus`, `CommandDialogKind`, `CommandShellEffectKind`, `ExportStartCommandPayload`, `RenameTrackCommandPayload`, `ReorderTrackCommandPayload`, `CommandDialogCancelledPayload`, `CommandOwnerError`, `CommandDialogRequest`, `CommandShellEffect`, `WorkspaceCommandPendingKind`, `WorkspaceCommandPending`, `WorkspaceCommandScope`, `WorkspaceCommandTarget`, `WorkspaceCommandInvocation`, `WorkspaceCommandOrigin`, `WorkspaceCommandContinuation`, `WorkspaceCommandResult`, `WorkspaceCommandRejectionCode`, `WorkspaceCommandRejection`, `WorkspaceContinuationRejectionCode`, `WorkspaceContinuationRejection`, `WorkspaceCommandRouter` | [Workspace Lifecycle / Command Delegation](WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md) §12.1、§13.2，`tests/app/test_workspace_commands.py`、`tests/app/test_workspace_native_cutover.py` |
+| `movix.app.workspace_commands` | `CommandId`, `CommandReasonCode`, `FocusScope`, `SelectionSummary`, `CommandInteractionContext`, `PreviewCommandObservation`, `ExportCommandObservation`, `CommandState`, `CommandStateSnapshot`, `WorkspaceCommandStateSnapshot`, `CommandResultStatus`, `CommandDialogKind`, `CommandShellEffectKind`, `ExportStartCommandPayload`, `MediaImportConfirmation`, `RenameTrackCommandPayload`, `ReorderTrackCommandPayload`, `CommandDialogCancelledPayload`, `CommandOwnerError`, `CommandDialogRequest`, `CommandShellEffect`, `WorkspaceCommandPendingKind`, `WorkspaceCommandPending`, `WorkspaceCommandScope`, `WorkspaceCommandTarget`, `WorkspaceCommandInvocation`, `WorkspaceCommandOrigin`, `WorkspaceCommandContinuation`, `WorkspaceCommandResult`, `WorkspaceCommandRejectionCode`, `WorkspaceCommandRejection`, `WorkspaceContinuationRejectionCode`, `WorkspaceContinuationRejection`, `WorkspaceCommandRouter` | [Workspace Lifecycle / Command Delegation](WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md) §12.1、§13.2，`tests/app/test_workspace_commands.py`、`tests/app/test_workspace_native_cutover.py` |
 
 ### 2.4 Project editing coordination（1）
 
@@ -73,7 +73,7 @@ Owner module：`movix.app.workspace`。
 | --- | --- | --- |
 | `movix.app.preview_preflight` | `PreviewProgramPreflightResult`, `evaluate_preview_program_preflight` | [Program Consumer Preflight / Adapters](../program/PROGRAM_CONSUMER_PREFLIGHT_ADAPTERS_V0_1.md)，`tests/app/test_preview_program_preflight_adapter.py` |
 
-能力族计数为 `17 + 45 + 33 + 1 + 32 + 2 + 4 + 2 = 136`。只有 owner module 中存在但未进入 `movix.app.__all__` 的名称仍是私有实现，不得从本地图推断为公共 API。
+能力族计数为 `17 + 45 + 34 + 1 + 32 + 2 + 4 + 2 = 137`。只有 owner module 中存在但未进入 `movix.app.__all__` 的名称仍是私有实现，不得从本地图推断为公共 API。
 
 ## 3. 公开边界说明
 
@@ -86,7 +86,7 @@ Owner module：`movix.app.workspace`。
 - `MediaObservationBatchPlan`与`build_media_observation_batch_plan()`由`movix.app.media_observation_planning`拥有；它们只按当前Program unique dependency Asset集合生成精确排序的immutable batch plan，不执行媒体I/O、不修改Project，Qt只从`movix.app`根入口消费这两个名称。
 - Preview公开协调器只消费exact `ProgramEvaluationSuccess`；`evaluate_preview_program_preflight()`拥有Program求值、realtime evidence与shared preflight admission。
 - `_WorkspaceExitDialog` 是 Qt 私有产品 adapter，不进入 `movix.ui.qt.__all__` 或本地图。
-- 当前per-tab Preview/Export runtime与global Export lease已经接入产品；不存在当前Media Panel runtime，完整Media Panel属于后续产品能力。这些私有runtime、registry、command projection owner和Export具体状态不进入`movix.app.__all__`。
+- 当前per-tab Preview/Export runtime与global Export lease已经接入产品；正式 Media Import Review 已通过 `MediaImportConfirmation` 进入 Router/ProjectSession 事务，不存在当前Media Panel runtime，完整Media Panel属于后续产品能力。这些私有runtime、registry、command projection owner和Export具体状态不进入`movix.app.__all__`。
 
 ## 4. 演进检查
 

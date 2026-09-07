@@ -10,6 +10,10 @@
       "uri_kind": "project_relative",
       "uri": "av_sync_preview.mp4",
       "expected_media_baseline": null,
+      "confirmed_stream_ids": [
+        "independent-video-stream",
+        "independent-audio-stream"
+      ],
       "metadata": {},
       "streams": [
         {

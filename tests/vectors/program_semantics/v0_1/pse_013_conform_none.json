@@ -38,6 +38,9 @@
             "binding": null,
             "metadata": {}
           }
+        ],
+        "confirmed_stream_ids": [
+          "known-video"
         ]
       },
       {
@@ -68,6 +71,9 @@
             "binding": null,
             "metadata": {}
           }
+        ],
+        "confirmed_stream_ids": [
+          "unknown-video"
         ]
       }
     ],

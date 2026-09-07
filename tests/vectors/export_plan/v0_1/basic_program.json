@@ -59,6 +59,10 @@
             },
             "metadata": {}
           }
+        ],
+        "confirmed_stream_ids": [
+          "video-0",
+          "audio-0"
         ]
       }
     ],

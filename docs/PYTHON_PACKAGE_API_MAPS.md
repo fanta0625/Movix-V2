@@ -17,12 +17,12 @@
 | --- | ---: | --- |
 | `movix.core` | 57 | §2 |
 | `movix.compiler` | 2 | §3 |
-| `movix.editing` | 20 | §4 |
+| `movix.editing` | 21 | §4 |
 | `movix.program` | 42 | §5 |
 | `movix.preflight` | 47 | §6 |
-| `movix.media` | 53 | §7 |
+| `movix.media` | 54 | §7 |
 | `movix.export` | 91 | §8 |
-| `movix.app` | 136 | §9与[App Python API Map](app/APP_PYTHON_API_V0_1.md) |
+| `movix.app` | 137 | §9与[App Python API Map](app/APP_PYTHON_API_V0_1.md) |
 | `movix.ui` | 11 | §10.1 |
 | `movix.ui.viewmodel` | 6 | §10.2 |
 | `movix.ui.qt` | 18 | §10.3 |
@@ -59,13 +59,13 @@
 | --- | --- | --- |
 | `movix.compiler.simple_plan` | `SIMPLE_PLAN_SCHEMA`, `compile_simple_plan` | [Simple Plan JSON v0.1](formats/SIMPLE_PLAN_JSON_V0_1.md)，`tests/compiler/test_simple_plan.py` |
 
-## 4. `movix.editing`（20）
+## 4. `movix.editing`（21）
 
 公共入口：`from movix.editing import ...`。当前公共面是原生Project统一history与typed editing边界。
 
 | 能力族 / owner module | 当前公共名称 | 详细Contract与测试 |
 | --- | --- | --- |
-| Project edit operations / `movix.editing.project_edits` | `DeleteClipEdit`, `MoveClipEdit`, `ProjectEditOperation`, `ProjectEditRequest`, `RenameTrackEdit`, `ReorderTrackEdit`, `ReplaceProgramSettingsEdit`, `SplitClipEdit`, `TrimClipEndEdit`, `TrimClipStartEdit` | [Project-level Unified History](editing/PROJECT_UNIFIED_HISTORY_V0_1.md)，`tests/editing/test_native_project_editing_foundation.py` |
+| Project edit operations / `movix.editing.project_edits` | `DeleteClipEdit`, `ImportMediaAssetsEdit`, `MoveClipEdit`, `ProjectEditOperation`, `ProjectEditRequest`, `RenameTrackEdit`, `ReorderTrackEdit`, `ReplaceProgramSettingsEdit`, `SplitClipEdit`, `TrimClipEndEdit`, `TrimClipStartEdit` | [Project-level Unified History](editing/PROJECT_UNIFIED_HISTORY_V0_1.md)，`tests/editing/test_native_project_editing_foundation.py`、`tests/app/test_media_import_product.py` |
 | typed result / `movix.editing.project_result` | `ProjectEditingError`, `ProjectEditingErrorCode`, `ProjectEditResult`, `ProjectEditStatus` | [Project-level Unified History](editing/PROJECT_UNIFIED_HISTORY_V0_1.md)，`tests/editing/test_project_history_foundation.py` |
 | bound editing façade / `movix.editing.project_session` | `ProjectEditObservation`, `ProjectEditSession`, `ProjectEditVersion` | [Project-level Unified History](editing/PROJECT_UNIFIED_HISTORY_V0_1.md)，`tests/editing/test_project_history_foundation.py` |
 | history observation / `movix.editing.project_history` | `ProjectHistoryItemMetadata`, `ProjectHistoryObservation`, `ProjectMutationOrigin` | [Project-level Unified History](editing/PROJECT_UNIFIED_HISTORY_V0_1.md)，`tests/editing/test_project_history_engine.py` |
@@ -103,7 +103,7 @@
 
 上述47项已经从`movix.preflight`根公开；名称、数量和可导入性以`src/movix/preflight/__init__.py`的`__all__`为代码真相。Preview/Export adapter分别由app/export拥有，共享package不拥有产品lifecycle或backend。
 
-## 7. `movix.media`（53）
+## 7. `movix.media`（54）
 
 | 能力族 / owner module | 当前公共名称 | 详细Contract与测试 |
 | --- | --- | --- |
@@ -113,7 +113,7 @@
 | import / `movix.media.importing` | `import_probed_asset` | [Media Probe / Import](media/MEDIA_PROBE_IMPORT_V0_1.md)，`tests/media/test_importing.py` |
 | playback audio / `movix.media.playback_audio` | `AudioDecodeCancelled`, `DecodedAudioSegment`, `DecodedPCMBlock`, `PyAVAudioDecodeRequest`, `decode_audio_with_pyav`, `select_bound_pyav_stream` | [Audio Playback Resolution](media/AUDIO_PLAYBACK_RESOLUTION_V0_1.md)，`tests/media/test_playback_audio.py` |
 | probe / `movix.media.probe` | `CadenceProbeMode`, `IgnoredStream`, `MediaDiagnostic`, `MediaProbe`, `ProbedAudioStream`, `ProbedStream`, `ProbedVideoStream`, `probe_local_media` | [Media Probe / Import](media/MEDIA_PROBE_IMPORT_V0_1.md)，`tests/media/test_probe_models.py` |
-| expected-media observation/comparison / `movix.media._expected_media_observation` | `MediaUriKind`, `ExpectedMediaLocation`, `MediaLocationObservation`, `ExpectedAssetMediaBaselineView`, `MediaObservationOutcome`, `MediaObservationReason`, `AssetObservedMedia`, `AssetUnavailableMedia`, `AssetUnresolvedMedia`, `AssetMediaObservation`, `MediaComparisonPurpose`, `MediaBaselineMismatchCode`, `MediaBaselineUnverified`, `MediaBaselineMatch`, `MediaBaselineChanged`, `MediaBaselineComparison`, `observe_media_target`, `compare_media_revision_signatures` | [Expected Media Baseline](media/EXPECTED_MEDIA_BASELINE_V0_1.md)，`tests/media/test_expected_media_observation.py`、`tests/media/test_probe_models.py` |
+| expected-media observation/comparison / `movix.media._expected_media_observation` | `MediaUriKind`, `ExpectedMediaLocation`, `MediaLocationObservation`, `ExpectedAssetMediaBaselineView`, `MediaObservationOutcome`, `MediaObservationReason`, `AssetObservedMedia`, `AssetUnavailableMedia`, `AssetUnresolvedMedia`, `AssetMediaObservation`, `MediaComparisonPurpose`, `MediaBaselineMismatchCode`, `MediaBaselineUnverified`, `MediaBaselineMatch`, `MediaBaselineChanged`, `MediaBaselineComparison`, `observe_media_target`, `compare_media_revision_signatures`, `adapt_probe_to_expected_media_baseline` | [Expected Media Baseline](media/EXPECTED_MEDIA_BASELINE_V0_1.md)，`tests/media/test_expected_media_observation.py`、`tests/media/test_probe_models.py` |
 | async observation owner / `movix.media.observation_owner` | `MediaObservationBatchDelivery`, `MediaObservationBatchRequest`, `MediaObservationBatchSubscription`, `MediaObservationDelivery`, `MediaObservationFailure`, `MediaObservationFailureReason`, `MediaObservationLifecycle`, `MediaObservationOwner`, `MediaObservationRequest`, `MediaObservationScope`, `MediaObservationWorkKey` | [Expected Media Baseline](media/EXPECTED_MEDIA_BASELINE_V0_1.md)，[Media Probe / Import](media/MEDIA_PROBE_IMPORT_V0_1.md)，`tests/media/test_observation_owner.py` |
 
 上述53项已经从`movix.media`根公开；expected-media observation/comparison与异步owner的实现分别由对应owner module持有，真实consumer只使用batch入口和final batch DTO。Core的`ExpectedMediaBaseline`与`PhysicalStreamSignature`不从`movix.media`重新导出；其他probe/import/binding/audio public API保持不变。
@@ -134,11 +134,11 @@
 | source revision / `movix.export.revision` | `SourceRevisionComparison`, `SourceRevisionObserver`, `compare_source_revisions`, `source_revision_signature` | [Export Plan](export/EXPORT_PLAN_V0_1.md)，`tests/export/test_source_revision.py` |
 | validation / `movix.export.validation` | `AudioBlockDescriptor`, `SourceColorAssumption`, `SourceColorDecision`, `SourceColorFieldState`, `SourceColorObservation`, `VideoFrameDescriptor`, `validate_audio_block_partition`, `validate_source_color` | [Export Backend](export/EXPORT_BACKEND_V0_1.md)，`tests/export/test_encoding_contract.py` |
 
-## 9. `movix.app`（136）
+## 9. `movix.app`（137）
 
-[App Python API Map](app/APP_PYTHON_API_V0_1.md)按当前能力族列出全部136个当前名称、owner module、详细Contract和测试入口。代码真相仍是`src/movix/app/__init__.py`。
+[App Python API Map](app/APP_PYTHON_API_V0_1.md)按当前能力族列出全部137个当前名称、owner module、详细Contract和测试入口。代码真相仍是`src/movix/app/__init__.py`。
 
-当前136项属于已公开的ProjectSession、Workspace lifecycle、原生Workspace command state/routing、preview/playback、media observation planning、Expected Media baseline projection与Preview preflight adapter。每标签Project/history由`ProjectSession`拥有，标签/path registry/lifecycle/aggregate Exit/global Export lease由`Workspace`拥有，产品命令只经唯一`WorkspaceCommandRouter`路由。私有per-tab runtime、Qt panel/dialog/effect completion及Workspace registry/projection owner都不属于`movix.app`公共面；planning DTO与builder只在`movix.app`根入口公开并保持纯计算职责。
+当前137项属于已公开的ProjectSession、Workspace lifecycle、原生Workspace command state/routing、preview/playback、media observation planning、Expected Media baseline projection与Preview preflight adapter。每标签Project/history由`ProjectSession`拥有，标签/path registry/lifecycle/aggregate Exit/global Export lease由`Workspace`拥有，产品命令只经唯一`WorkspaceCommandRouter`路由；Media Import确认值通过同一Router进入ProjectSession。私有per-tab runtime、Qt panel/dialog/effect completion及Workspace registry/projection owner都不属于`movix.app`公共面；planning DTO与builder只在`movix.app`根入口公开并保持纯计算职责。
 
 ## 10. UI公共入口
 

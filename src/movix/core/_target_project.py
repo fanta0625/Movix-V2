@@ -171,6 +171,7 @@ class Project:
         semantic_media_target: SemanticMediaTarget,
         streams: SequenceCollection[AssetStream],
         expected_media_baseline: ExpectedMediaBaseline | None = None,
+        confirmed_stream_ids: SequenceCollection[EntityId] | None = None,
         asset_id: EntityId | None = None,
         metadata: Metadata | None = None,
     ) -> Asset:
@@ -190,6 +191,7 @@ class Project:
             semantic_media_target=semantic_media_target,
             streams=streams,
             expected_media_baseline=expected_media_baseline,
+            confirmed_stream_ids=confirmed_stream_ids,
             metadata=metadata,
         )
         self._assets = (*self._assets, asset)
@@ -270,6 +272,34 @@ class Project:
                 replacement,
                 *self._assets[index + 1 :],
             )
+
+    def _replace_assets(self, assets: SequenceCollection[Asset]) -> None:
+        """Replace the complete ordered Asset collection in an edit candidate."""
+        try:
+            values = tuple(assets)
+        except TypeError as error:
+            raise CoreError(
+                ErrorCode.INVALID_ASSET,
+                "Project assets must be a sequence",
+                path="assets",
+            ) from error
+        asset_ids: set[EntityId] = set()
+        for asset in values:
+            if type(asset) is not Asset:
+                raise CoreError(
+                    ErrorCode.INVALID_ASSET,
+                    "Project assets must contain exact Asset values",
+                    path="assets",
+                )
+            if asset.id in asset_ids:
+                raise CoreError(
+                    ErrorCode.DUPLICATE_ID,
+                    "Project Asset IDs must be unique",
+                    entity_id=asset.id,
+                    path=f"assets.{asset.id}",
+                )
+            asset_ids.add(asset.id)
+        self._assets = values
 
     def get_asset(self, asset_id: EntityId) -> Asset:
         requested_id = validate_entity_id(asset_id)

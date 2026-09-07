@@ -10,6 +10,9 @@
       "uri_kind": "project_relative",
       "uri": "preview_25fps.mp4",
       "expected_media_baseline": null,
+      "confirmed_stream_ids": [
+        "video-preview"
+      ],
       "metadata": {},
       "streams": [
         {

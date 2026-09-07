@@ -47,6 +47,7 @@ from ._expected_media_observation import (
     MediaObservationReason,
     MediaUriKind,
     compare_media_revision_signatures,
+    adapt_probe_to_expected_media_baseline,
     observe_media_target,
 )
 from .observation_owner import (
@@ -105,6 +106,7 @@ __all__ = [
     "MediaBaselineChanged",
     "MediaBaselineComparison",
     "observe_media_target",
+    "adapt_probe_to_expected_media_baseline",
     "compare_media_revision_signatures",
     "MediaObservationBatchDelivery",
     "MediaObservationBatchRequest",

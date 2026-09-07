@@ -294,6 +294,7 @@ class Asset:
     semantic_media_target: SemanticMediaTarget
     expected_media_baseline: ExpectedMediaBaseline | None
     streams: tuple[AssetStream, ...]
+    confirmed_stream_ids: tuple[EntityId, ...]
     _metadata: dict[str, JSONValue] = field(repr=False)
 
     def __init__(
@@ -303,6 +304,7 @@ class Asset:
         semantic_media_target: SemanticMediaTarget,
         streams: Sequence[AssetStream],
         expected_media_baseline: ExpectedMediaBaseline | None = None,
+        confirmed_stream_ids: Sequence[EntityId] | None = None,
         metadata: Metadata | None = None,
     ) -> None:
         asset_id = validate_entity_id(id)
@@ -373,11 +375,67 @@ class Asset:
                 )
             stream_ids.add(stream.id)
 
+        if confirmed_stream_ids is None:
+            confirmed_values = tuple(stream.id for stream in stream_values)
+        else:
+            try:
+                requested_confirmed = tuple(confirmed_stream_ids)
+            except TypeError as error:
+                raise CoreError(
+                    ErrorCode.INVALID_ASSET,
+                    "Asset confirmed_stream_ids must be a sequence",
+                    entity_id=asset_id,
+                    path=f"assets.{asset_id}.confirmed_stream_ids",
+                ) from error
+            requested_ids: set[EntityId] = set()
+            for index, stream_id in enumerate(requested_confirmed):
+                try:
+                    resolved_stream_id = validate_entity_id(stream_id)
+                except (TypeError, ValueError) as error:
+                    raise CoreError(
+                        ErrorCode.INVALID_ASSET,
+                        "Asset confirmed_stream_ids must contain valid stream IDs",
+                        entity_id=asset_id,
+                        path=(
+                            f"assets.{asset_id}.confirmed_stream_ids[{index}]"
+                        ),
+                    ) from error
+                if resolved_stream_id in requested_ids:
+                    raise CoreError(
+                        ErrorCode.DUPLICATE_ID,
+                        "Asset confirmed_stream_ids must not contain duplicates",
+                        entity_id=resolved_stream_id,
+                        path=(
+                            f"assets.{asset_id}.confirmed_stream_ids"
+                        ),
+                    )
+                if resolved_stream_id not in stream_ids:
+                    raise CoreError(
+                        ErrorCode.INVALID_ASSET,
+                        "Asset confirmed_stream_ids must reference Asset streams",
+                        entity_id=resolved_stream_id,
+                        path=(
+                            f"assets.{asset_id}.confirmed_stream_ids[{index}]"
+                        ),
+                    )
+                requested_ids.add(resolved_stream_id)
+            if not requested_ids:
+                raise CoreError(
+                    ErrorCode.INVALID_ASSET,
+                    "Asset must confirm at least one stream",
+                    entity_id=asset_id,
+                    path=f"assets.{asset_id}.confirmed_stream_ids",
+                )
+            confirmed_values = tuple(
+                stream.id for stream in stream_values if stream.id in requested_ids
+            )
+
         object.__setattr__(self, "id", asset_id)
         object.__setattr__(self, "name", name)
         object.__setattr__(self, "semantic_media_target", semantic_media_target)
         object.__setattr__(self, "expected_media_baseline", expected_media_baseline)
         object.__setattr__(self, "streams", stream_values)
+        object.__setattr__(self, "confirmed_stream_ids", confirmed_values)
         object.__setattr__(self, "_metadata", validate_metadata(metadata))
 
     @property

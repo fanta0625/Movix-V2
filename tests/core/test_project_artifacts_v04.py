@@ -73,6 +73,7 @@ def test_current_project_artifact_is_canonical_v04(
     for asset in document["assets"]:
         assert "uri_kind" in asset
         assert "expected_media_baseline" in asset
+        assert "confirmed_stream_ids" in asset
 
     if is_standalone:
         project = Project.load_json(path)

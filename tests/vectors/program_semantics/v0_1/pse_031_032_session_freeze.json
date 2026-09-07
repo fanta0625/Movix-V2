@@ -43,6 +43,9 @@
             },
             "metadata": {}
           }
+        ],
+        "confirmed_stream_ids": [
+          "video"
         ]
       }
     ],

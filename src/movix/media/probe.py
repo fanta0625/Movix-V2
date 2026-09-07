@@ -162,6 +162,9 @@ class ProbedAudioStream:
     presentation_offset: Time
     sample_rate: int | None
     time_base: Fraction | None = None
+    language: str | None = None
+    channel_count: int | None = None
+    channel_layout: str | None = None
 
     def __post_init__(self) -> None:
         _validate_common_stream(
@@ -185,6 +188,26 @@ class ProbedAudioStream:
             "time_base",
             self.container_stream_index,
         )
+        if self.language is not None and (
+            not isinstance(self.language, str) or not self.language.strip()
+        ):
+            raise _stream_model_error(
+                self.container_stream_index,
+                "Audio language must be a non-empty string or None",
+            )
+        _validate_optional_positive_dimensions(
+            self.channel_count,
+            "channel_count",
+            self.container_stream_index,
+        )
+        if self.channel_layout is not None and (
+            not isinstance(self.channel_layout, str)
+            or not self.channel_layout.strip()
+        ):
+            raise _stream_model_error(
+                self.container_stream_index,
+                "Audio channel layout must be a non-empty string or None",
+            )
 
     @property
     def kind(self) -> StreamKind:

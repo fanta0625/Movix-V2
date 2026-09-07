@@ -392,7 +392,7 @@ Export三份详细Contract、Package API Map、`docs/PROJECT_CONTEXT.md`和`docs
 - `match`可进入READY；`changed`、`missing`、`unsupported`必须返回各自typed blocked。不存在旧URI、opaque target、其他stream、其他路径或旧resolver fallback。
 - filesystem/probe I/O可以用于取得fresh observation；decoder创建、decode、render、audio device和播放I/O只能发生在最终Preview admission为READY之后。
 - observation、preflight和Preview runtime均不得建立或修改expected baseline，也不得推进Project、history、dirty或Project revision。正式Import首次建立baseline，显式Replace替换baseline，Relink只改semantic target且不重置expected baseline。
-- Preview不提供Accept Current Media动作。当前产品不提供轻量Media Panel或独立Recheck；正式Import、Replace、Relink和完整Media Panel由后续独立Media产品阶段按各自Accepted Product与Contract实现。
+- Preview不提供Accept Current Media动作。当前产品不提供轻量Media Panel或独立Recheck；正式 Media Import 已由 Editor Review/Project transaction 接入，Replace、Relink和完整Media Panel由后续独立Media产品阶段按各自Accepted Product与Contract实现。
 
 001C3已满足本节的Qt consumer边界：Preview与Export只消费Workspace唯一owner的final batch DTO，Qt旧Accept/legacy/opaque及单work调用方已删除；公共planning由`movix.app.media_observation_planning`拥有并从`movix.app`根入口提供。001D1已完成fixture/example/smoke重建，001D2完整pytest自动门已通过，001D4正式`movix`入口人工复验已通过；v0.4-only Media cutover = `Accepted`，已提交为`21c54e4`。正式Import、Replace、Relink由后续独立Media产品阶段完成，本状态不构成完整Preview Product场景完成。
 

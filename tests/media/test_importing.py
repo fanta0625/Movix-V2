@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from dataclasses import replace
+
 from tests.core.support import local_media_target
 
 from movix.core import create_project_semantic_snapshot
@@ -92,6 +94,36 @@ def test_import_keeps_exact_audio_time_without_sample_grid_quantization() -> Non
     assert audio.sample_rate == 48_000
     assert audio.presentation_offset == Time(1_001, 30_000)
     assert (audio.presentation_offset.to_fraction() * audio.sample_rate).denominator != 1
+
+
+def test_import_accepts_audio_only_and_persists_explicit_confirmation() -> None:
+    source = make_probe()
+    audio_only = replace(
+        source,
+        streams=(
+            replace(
+                source.streams[1],
+                container_stream_index=0,
+                presentation_offset=Time.zero(),
+            ),
+        ),
+        ignored_streams=(),
+    )
+    project = make_project()
+
+    asset = import_probed_asset(
+        project,
+        audio_only,
+        asset_id="asset-audio-only",
+        name="Audio only",
+        semantic_media_target=local_media_target("media/audio-only.wav"),
+        confirmed_stream_ids=("audio-stream-0",),
+    )
+
+    assert len(asset.streams) == 1
+    assert isinstance(asset.streams[0], AudioStream)
+    assert asset.streams[0].binding is not None
+    assert asset.confirmed_stream_ids == ("audio-stream-0",)
 
 
 @pytest.mark.parametrize(

@@ -54,6 +54,7 @@ from movix.app import (
     ExitWorkspaceRequest,
     ExportStartCommandPayload,
     FocusScope,
+    MediaImportConfirmation,
     NewWorkspaceProjectRequest,
     OpenWorkspaceProjectRequest,
     ProjectTabStatus,
@@ -78,6 +79,7 @@ from movix.app import (
     WorkspaceStatus,
     WorkspaceLifecycleContinuation,
     WorkspaceLifecyclePendingKind,
+    WorkspaceOperationError,
     WorkspaceOperationErrorCode,
     WorkspaceOperationPhase,
 )
@@ -97,6 +99,7 @@ from ._timeline_quick_adapter import (
 from .export_panel import ExportPanel
 from .preview_panel import ReferencePreviewPanel
 from ._workspace_export import _WorkspaceExportRuntime, _stable_export_message
+from ._workspace_media_import import MediaImportReviewDialog
 from ._workspace_preview import _WorkspacePreviewRuntime
 from ._workspace_timeline_resource import _WorkspaceTimelineResourceRuntime
 from ._workspace_command_effect_executor import _WorkspaceCommandEffectExecutor
@@ -156,6 +159,24 @@ def _timeline_command_rejection_code(result: WorkspaceCommandResult) -> str | No
     if edit is not None and edit.error is not None:
         return edit.error.cause_code or edit.error.code.value
     return None
+
+
+def _same_import_target_revision(
+    first: WorkspaceCommandTarget,
+    second: WorkspaceCommandTarget,
+) -> bool:
+    """Allow modal state to refresh command revision, but reject edit drift."""
+
+    return (
+        first.tab_id == second.tab_id
+        and first.session_id == second.session_id
+        and first.runtime_id == second.runtime_id
+        and first.runtime_generation == second.runtime_generation
+        and first.expected_tab_revision == second.expected_tab_revision
+        and first.expected_session_revision == second.expected_session_revision
+        and first.expected_project_revision == second.expected_project_revision
+        and first.expected_runtime_revision == second.expected_runtime_revision
+    )
 
 
 _COMMAND_REASON_USER_TEXT: dict[CommandReasonCode, str] = {
@@ -586,6 +607,129 @@ class WorkspaceWindow(QMainWindow):
         result = self._run_target_dialog_resume(initial, request)
         return None if result is None else result.lifecycle_result
 
+    def _import_media(self) -> WorkspaceCommandResult | None:
+        """Run the modal media review and submit one exact Project mutation."""
+
+        self._publish_qt_interaction()
+        initial = self._command_router.snapshot()
+        target = initial.current_target
+        if target is None:
+            self.statusBar().showMessage(
+                self.tr("Open a project tab first."),
+                5_000,
+            )
+            return None
+        if not initial.state_for(CommandId.MEDIA_IMPORT).enabled:
+            self.statusBar().showMessage(
+                self.tr("Media Import is currently unavailable."),
+                5_000,
+            )
+            return None
+        try:
+            project = self._workspace.get_project_session(
+                tab_id=target.tab_id,
+                session_id=target.session_id,
+            ).observe().project
+        except (RuntimeError, ValueError, WorkspaceOperationError):
+            self.statusBar().showMessage(
+                self.tr("The Media Import origin is stale."),
+                5_000,
+            )
+            return None
+        if project is None:
+            self.statusBar().showMessage(
+                self.tr("The project is not ready for Media Import."),
+                5_000,
+            )
+            return None
+
+        selected_paths: list[str] = []
+        confirmation: MediaImportConfirmation | None = None
+        reused_asset_ids: tuple[str, ...] = ()
+        self._command_router.update_application_interaction(modal_active=True)
+        self._project_actions(self._command_router.snapshot())
+        try:
+            selected_paths, _ = QFileDialog.getOpenFileNames(
+                self,
+                self.tr("Import Media"),
+                "",
+                self.tr(
+                    "Media Files (*.mp4 *.mov *.mkv *.avi *.wav *.mp3 *.flac);;"
+                    "All Files (*)"
+                ),
+            )
+            if selected_paths:
+                dialog = MediaImportReviewDialog(
+                    tuple(Path(value).resolve() for value in selected_paths),
+                    project,
+                    self,
+                )
+                try:
+                    if dialog.exec() == QDialog.DialogCode.Accepted:
+                        confirmation = dialog.confirmation
+                        reused_asset_ids = tuple(
+                            getattr(dialog, "reused_asset_ids", ())
+                        )
+                finally:
+                    dialog.deleteLater()
+        finally:
+            self._command_router.update_application_interaction(modal_active=False)
+            self._project_actions(self._command_router.snapshot())
+            self._publish_qt_interaction()
+
+        if confirmation is None:
+            if reused_asset_ids:
+                self.statusBar().showMessage(
+                    self.tr(
+                        "Reused {count} existing Asset(s); no new media files were imported."
+                    ).format(count=len(reused_asset_ids)),
+                    8_000,
+                )
+            return None
+
+        current = self._command_router.snapshot()
+        current_target = current.current_target
+        if (
+            current.workspace_revision != initial.workspace_revision
+            or current_target is None
+            or not _same_import_target_revision(target, current_target)
+        ):
+            self.statusBar().showMessage(
+                self.tr("The Media Import review is stale and was discarded."),
+                5_000,
+            )
+            return None
+        invocation = WorkspaceCommandInvocation(
+            f"media-import-invocation-{uuid4().hex}",
+            CommandId.MEDIA_IMPORT,
+            initial.workspace_revision,
+            target=current_target,
+            payload=confirmation,
+        )
+        result = self._command_router.dispatch(invocation)
+        accepted = self._accept_command_result(result)
+        edit_result = result.project_edit_result
+        if (
+            accepted
+            and edit_result is not None
+            and getattr(edit_result.status, "value", None) == "committed"
+        ):
+            imported_count = len(confirmation.assets)
+            if reused_asset_ids:
+                message = self.tr(
+                    "Imported {imported} media file(s); reused {reused} "
+                    "existing Asset(s)."
+                ).format(
+                    imported=imported_count,
+                    reused=len(reused_asset_ids),
+                )
+            else:
+                message = self.tr(
+                    "Imported {imported} media file(s) into the project."
+                ).format(imported=imported_count)
+            self.statusBar().showMessage(message, 8_000)
+        return result
+
     def save_current(self) -> WorkspaceLifecycleResult | None:
         tab = self._current_tab()
         if tab is None:
@@ -760,6 +904,13 @@ class WorkspaceWindow(QMainWindow):
                 self.tr("&Open…"),
                 QKeySequence.StandardKey.Open,
                 self.open_project,
+            ),
+            (
+                "import_media",
+                CommandId.MEDIA_IMPORT,
+                self.tr("&Import Media…"),
+                QKeySequence(),
+                self._import_media,
             ),
             (
                 "save",

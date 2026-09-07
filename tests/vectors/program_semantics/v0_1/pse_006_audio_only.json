@@ -30,6 +30,9 @@
             "binding": null,
             "metadata": {}
           }
+        ],
+        "confirmed_stream_ids": [
+          "audio"
         ]
       }
     ],

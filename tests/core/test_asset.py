@@ -58,6 +58,47 @@ class AssetConstructionContractTests(TestCase):
         streams.clear()
         self.assertEqual([stream.id for stream in asset.streams], ["video-0", "audio-0"])
 
+    def test_confirmed_stream_ids_default_to_all_streams_and_keep_physical_order(
+        self,
+    ) -> None:
+        streams = make_streams()
+        asset = Asset(
+            id="asset-1",
+            name="Camera A",
+            semantic_media_target=make_target(),
+            streams=streams,
+            confirmed_stream_ids=("audio-0", "video-0"),
+        )
+        self.assertEqual(asset.confirmed_stream_ids, ("video-0", "audio-0"))
+        self.assertEqual(
+            Asset(
+                id="asset-2",
+                name="Camera B",
+                semantic_media_target=make_target(),
+                streams=streams,
+            ).confirmed_stream_ids,
+            ("video-0", "audio-0"),
+        )
+
+    def test_confirmed_stream_ids_are_a_nonempty_subset_without_duplicates(self) -> None:
+        fields = {
+            "id": "asset-1",
+            "name": "Camera A",
+            "semantic_media_target": make_target(),
+            "streams": make_streams(),
+        }
+        for confirmed, error_code in (
+            (("missing",), ErrorCode.INVALID_ASSET),
+            (("video-0", "video-0"), ErrorCode.DUPLICATE_ID),
+            ((), ErrorCode.INVALID_ASSET),
+        ):
+            with self.subTest(confirmed=confirmed):
+                with expect_core_error(self, error_code):
+                    Asset(
+                        **fields,
+                        confirmed_stream_ids=confirmed,
+                    )
+
     def test_asset_requires_at_least_one_stream(self) -> None:
         with expect_core_error(self, ErrorCode.INVALID_ASSET):
             Asset(

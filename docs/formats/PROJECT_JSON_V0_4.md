@@ -17,7 +17,7 @@
 1. 让Core semantic media target成为Project中的唯一媒体位置owner。
 2. 持久保存正式Import/Replace建立的可空expected media baseline，并让无baseline明确表示unverified但可fresh消费。
 3. 让Save As只按目标document context重编码locator，同时保持物理媒体目标与Project语义不变。
-4. 让reader、writer、公共入口和真实consumer都只接受v0.4，不保留开发期旧格式兼容路线。
+4. 让reader、writer、公共入口和真实consumer都只接受v0.4，不保留开发期旧格式兼容路线；正式Media Import持久保存用户确认的Stream identity集合。
 
 非目标：
 
@@ -68,6 +68,7 @@ v0.4 reader在发布Project前必须完整验证：
   "uri_kind": "project_relative",
   "uri": "media/camera.mov",
   "expected_media_baseline": null,
+  "confirmed_stream_ids": ["video-stream-0"],
   "metadata": {},
   "streams": []
 }
@@ -79,6 +80,8 @@ v0.4 reader在发布Project前必须完整验证：
 - `absolute_local`：规范绝对本地`file:` URI。
 
 `uri`只是当前文档对Core semantic target的编码，不是Project semantic owner。Core `Asset`没有`uri`字段或兼容property；consumer不得重新解析该字符串。
+
+`confirmed_stream_ids`是严格的非空Stream identity数组，必须引用同一Asset中已持久化的Core Stream ID，不能用数组位置、kind唯一性或显示顺序替代物理identity。编码器按Asset Stream的物理顺序规范化该集合；reader拒绝重复、未知或空集合。Asset保留全部受支持Stream，集合只记录用户确认或默认使用的Stream，不改变binding或创建Timeline Clip。
 
 v0.4不接受`opaque_legacy`或其他compatibility kind。Simple Plan的unknown/非本地locator在编译Project前typed拒绝；不得把不支持的locator保存进新Project等待consumer猜测。
 

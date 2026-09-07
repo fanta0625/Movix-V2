@@ -6,7 +6,7 @@ from enum import Enum
 from math import isfinite
 from typing import TypeAlias, TypeVar
 
-from movix.core import EntityId, TrackKind
+from movix.core import Asset, EntityId, TrackKind
 from movix.core._project_semantic_snapshot import (
     ProjectSemanticSnapshot,
     create_project_semantic_snapshot,
@@ -311,8 +311,46 @@ class ProgramSettingsChange:
         return ("program_settings", self.sequence_id)
 
 
+@dataclass(frozen=True, slots=True, init=False)
+class AssetCollectionChange:
+    project_id: EntityId
+    before: tuple[Asset, ...]
+    after: tuple[Asset, ...]
+
+    def __init__(
+        self,
+        *,
+        project_id: EntityId,
+        before: Sequence[Asset],
+        after: Sequence[Asset],
+    ) -> None:
+        resolved_project_id = validate_entity_id(project_id)
+        before_values = _require_ordered_sequence(before, field_name="before")
+        after_values = _require_ordered_sequence(after, field_name="after")
+        for side_name, assets in (("before", before_values), ("after", after_values)):
+            if any(type(asset) is not Asset for asset in assets):
+                raise TypeError(f"{side_name} must contain exact Asset values")
+            asset_ids = [asset.id for asset in assets]
+            if len(asset_ids) != len(set(asset_ids)):
+                raise ValueError(f"{side_name} Asset IDs must be unique")
+        object.__setattr__(self, "project_id", resolved_project_id)
+        object.__setattr__(self, "before", before_values)
+        object.__setattr__(self, "after", after_values)
+
+    @property
+    def is_no_op(self) -> bool:
+        return self.before == self.after
+
+    @property
+    def canonical_target(self) -> tuple[str, EntityId]:
+        return ("assets", self.project_id)
+
+
 ProjectChange: TypeAlias = (
-    TimelineGraphChange | TimelineTrackOrderChange | ProgramSettingsChange
+    AssetCollectionChange
+    | TimelineGraphChange
+    | TimelineTrackOrderChange
+    | ProgramSettingsChange
 )
 
 
@@ -350,6 +388,18 @@ def _merge_changes(
             before=previous.before,
             after=current.after,
         )
+    if isinstance(previous, AssetCollectionChange) and isinstance(
+        current, AssetCollectionChange
+    ):
+        if previous.project_id != current.project_id:
+            raise ValueError("Asset changes must keep Project identity")
+        if previous.after != current.before:
+            raise ValueError("Consecutive Asset changes must have a continuous state")
+        return AssetCollectionChange(
+            project_id=previous.project_id,
+            before=previous.before,
+            after=current.after,
+        )
     raise ValueError("Only changes from the same closed family can be merged")
 
 
@@ -373,6 +423,7 @@ class ProjectChangeSet:
                     TimelineGraphChange,
                     TimelineTrackOrderChange,
                     ProgramSettingsChange,
+                    AssetCollectionChange,
                 ),
             ):
                 raise TypeError("ProjectChangeSet accepts only closed Project changes")
@@ -409,10 +460,16 @@ class ProjectChangeSet:
 
 def _validate_change_correlation(
     *,
+    project_id: EntityId,
     sequence_id: EntityId,
     graph_id: EntityId | None,
     changes: ProjectChangeSet,
 ) -> EntityId | None:
+    asset_changes = tuple(
+        change
+        for change in changes.application_order
+        if isinstance(change, AssetCollectionChange)
+    )
     timeline_changes = tuple(
         change
         for change in changes.application_order
@@ -425,6 +482,8 @@ def _validate_change_correlation(
     )
     if any(change.sequence_id != sequence_id for change in settings_changes):
         raise ValueError("Settings changes must match the correlated Sequence")
+    if any(change.project_id != project_id for change in asset_changes):
+        raise ValueError("Asset changes must match the correlated Project")
 
     if timeline_changes:
         if graph_id is None:
@@ -472,6 +531,7 @@ class ProjectMutationTransaction:
         if not isinstance(self.changes, ProjectChangeSet):
             raise TypeError("changes must be a ProjectChangeSet")
         graph_id = _validate_change_correlation(
+            project_id=project_id,
             sequence_id=sequence_id,
             graph_id=self.graph_id,
             changes=self.changes,
@@ -524,6 +584,7 @@ class ProjectHistoryEntry:
         if self.change_set.is_no_op:
             raise ValueError("A no-op transaction cannot become a history entry")
         graph_id = _validate_change_correlation(
+            project_id=project_id,
             sequence_id=sequence_id,
             graph_id=self.graph_id,
             changes=self.change_set,

@@ -294,6 +294,7 @@ def _asset_document(
         "uri_kind": encoded.uri_kind.value,
         "uri": encoded.uri,
         "expected_media_baseline": baseline,
+        "confirmed_stream_ids": list(asset.confirmed_stream_ids),
         "metadata": _metadata_document(asset.metadata),
         "streams": [
             _stream_document(stream)
@@ -318,6 +319,7 @@ def _parse_asset_into(
             "uri_kind",
             "uri",
             "expected_media_baseline",
+            "confirmed_stream_ids",
             "metadata",
             "streams",
         },
@@ -351,12 +353,26 @@ def _parse_asset_into(
             _array(_required(data, "streams", f"{path}.streams"), f"{path}.streams")
         )
     )
+    confirmed_stream_ids = tuple(
+        _string(value, f"{path}.confirmed_stream_ids[{index}]")
+        for index, value in enumerate(
+            _array(
+                _required(
+                    data,
+                    "confirmed_stream_ids",
+                    f"{path}.confirmed_stream_ids",
+                ),
+                f"{path}.confirmed_stream_ids",
+            )
+        )
+    )
     try:
         project.add_asset(
             asset_id=_string(_required(data, "id", f"{path}.id"), f"{path}.id"),
             name=_string(_required(data, "name", f"{path}.name"), f"{path}.name"),
             semantic_media_target=target,
             expected_media_baseline=baseline,
+            confirmed_stream_ids=confirmed_stream_ids,
             streams=streams,
             metadata=_parse_metadata(
                 _required(data, "metadata", f"{path}.metadata"),

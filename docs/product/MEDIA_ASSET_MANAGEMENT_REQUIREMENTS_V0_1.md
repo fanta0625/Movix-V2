@@ -63,10 +63,10 @@
 | 当前导入把 probe 中全部受支持 Stream 转为 bound Core Stream | binding 使用全局 index、kind 和可选 format ID | 尚未持久区分用户已确认/默认使用集合，与`OPEN-049`锁定结果仍有差距 |
 | `stream_ids` 只覆盖 Core Stream ID | 它不改变物理 Stream 集合，也不选择视频/音频 | 不得把它展示或解释成产品级 Stream 筛选 |
 | `select_bound_stream()` 严格选择物理 Stream | unbound、index 缺失、kind mismatch、format ID mismatch 分别失败且不 fallback | 可复用为长期不变量，但当前没有产品 Relink、Replace 或 Stream 重选流程 |
-| 当前 bootstrap 在初始 Session 前 probe/import、选择一对 Stream、建 link 并保存 | 失败不会暴露活动 Session，首次保存有原子边界 | 这不是产品运行中的 Import；没有正式 Import CommandId、菜单/工具栏入口或 Media Panel 接线 |
+| 当前 bootstrap 在初始 Session 前 probe/import、选择一对 Stream、建 link 并保存 | 失败不会暴露活动 Session，首次保存有原子边界 | 这不是产品运行中的 Import；正式 Media Import 已由 Editor 菜单、Review 对话框、`MEDIA_IMPORT` Router command 与 ProjectSession transaction 接线；Media Panel 仍未接线 |
 | 当前无重复路径或内容身份政策 | 同路径、路径别名、同内容和原地变化没有统一产品判断 | 尚未实现`OPEN-009`锁定的保守同源识别与独立原子Replace，不能从 bootstrap 路径处理倒推 |
 | 当前无 changed/offline 长期 observation owner | Open 不访问媒体，offline 不阻止合法 Project 加载 | 产品需要持续但不制造 dirty 的状态投影、复查和 stale 隔离 |
-| 当前Expected Media链路仍非完整Media产品边界 | v0.4-only Open、Preview与Export已成为唯一当前产品路线；Preview/Export各自在启动前取得fresh observation；此前仅提供Asset列表、粗略baseline标签和独立Recheck的轻量Media Panel已删除；Accept/legacy/opaque和未消费的Import/Replace/Relink私有mutation foundation均已删除，正式Import/Replace/Relink尚未实现 | reset按`OPEN-051-R`/`OPEN-053-R`收口；不得由已有字段、纯比较能力或已删除的轻量UI宣称正式Import/Replace/Relink或完整Media Panel Product场景完成 |
+| 当前Expected Media链路仍非完整Media产品边界 | v0.4-only Open、Preview与Export仍是基础产品路线；正式 Media Import 已由 Editor 当前标签入口完成 probe/review/confirmed streams/baseline/ProjectSession transaction，并保留全部受支持 Stream；此前轻量Media Panel与独立Recheck入口已删除；Replace/Relink/完整Media Panel仍未实现 | reset按`OPEN-051-R`/`OPEN-053-R`收口；不得由Import实现宣称正式Replace/Relink或完整Media Panel Product场景完成 |
 | 当前无严格 Relink Project mutation API | 已有严格 binding 选择只能验证观察，不更新 Project | 成功 Relink 需要新的持久、原子、dirty 行为；本任务不设计 API |
 | Core 有低层 `Project.remove_asset()`，仅允许移除未被 Clip 引用的 Asset | Core primitive 有契约测试 | 当前没有产品 Asset 移除入口、历史/dirty 接线、引用解释或批量流程，因此仍不能声称已具备产品级 Asset 删除 |
 | 当前没有 bins、搜索、用户 metadata override、thumbnail、proxy/cache 或多机位资产模型 | Project JSON 只保存现有 Asset/Stream/URI/binding/metadata | P1/P2 产品范围已经锁定，但仍需后续 Contract、保存格式与领域评审，不能塞入 UI 私有状态 |
@@ -173,7 +173,7 @@ R1b 不选择 watcher、timer、worker 或线程模型，但锁定以下用户�
 
 | Panel 状态 | 可观察要求 | 主恢复动作 |
 | --- | --- | --- |
-| empty | 当前 Project 没有 Asset；说明 Import 会先检查再确认 | Import；当前无正式入口时只诚实说明未接入，不显示假按钮 |
+| empty | 当前 Project 没有 Asset；说明 Import 会先检查再确认 | 从 Editor 的正式 `Import Media...` 入口开始；完整 Media Panel 空状态仍未接入 |
 | checking | 至少一个当前标签媒体任务运行；列表仍可查看稳定结果 | 查看逐项进度、取消请求或切换标签 |
 | ready | 当前可见 Asset 的必要状态已建立，未发现阻塞性问题 | 选择、查看 Stream、Source Monitor 或 Add 交接 |
 | partial error | 部分 Asset 可用、部分失败；可用项不被错误项隐藏 | 查看失败项、复查、Relink 或返回 |
@@ -203,7 +203,7 @@ Panel 汇总状态不能覆盖逐 Asset 状态，也不能用红色/绿色作为
 - Import 必须从 Editor 中当前选中工程标签的正式入口发起，并可通过 Media Panel 的明确空状态进入。
 - 文件选择支持单文件和多文件；用户取消文件选择时不创建事务、不检查文件、不改变 Project 或 dirty。
 - Import 事务从创建到终态始终绑定发起标签。标签切换不得把确认或结果提交给新标签。
-- 当前没有正式 Import CommandId 或产品接线时，菜单、工具栏和 Media Panel 不得显示无原因 disabled 的 Import，不能让用户误以为功能可用。
+- 当前 Editor 已提供真实可用的 `MEDIA_IMPORT` 入口；菜单动作只在有 exact 当前标签、可接受的 ProjectSession 且不处于 modal/saving/closing 等阻塞状态时可提交，不能显示无原因 disabled 的假入口。Media Panel 入口仍待后续产品阶段。
 - 第一代只处理用户明确选择的本地文件；不扫描文件夹、不递归导入、不监视目录、不上传文件。
 
 ### 7.2 用户可观察阶段

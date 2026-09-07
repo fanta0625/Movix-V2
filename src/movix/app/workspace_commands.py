@@ -9,9 +9,17 @@ from types import MappingProxyType
 from typing import Callable, Protocol, TypeAlias
 from uuid import uuid4
 
-from movix.core import CoreError, EntityId, ProgramSettings, ProjectFormatError, Time
+from movix.core import (
+    Asset,
+    CoreError,
+    EntityId,
+    ProgramSettings,
+    ProjectFormatError,
+    Time,
+)
 from movix.editing import (
     DeleteClipEdit,
+    ImportMediaAssetsEdit,
     ProjectEditRequest,
     ProjectEditResult,
     ProjectEditStatus,
@@ -147,6 +155,7 @@ class CommandId(str, Enum):
     DOCUMENT_CLOSE = "document.close"
     DOCUMENT_SAVE = "document.save"
     DOCUMENT_SAVE_AS = "document.save_as"
+    MEDIA_IMPORT = "media.import"
     APPLICATION_EXIT = "application.exit"
     EDIT_UNDO = "edit.undo"
     EDIT_REDO = "edit.redo"
@@ -603,6 +612,24 @@ class ReorderTrackCommandPayload:
     def __post_init__(self) -> None:
         _identity(self.track_id, "track_id")
         _revision(self.target_ordinal, "target_ordinal")
+
+
+@dataclass(frozen=True, slots=True)
+class MediaImportConfirmation:
+    """Immutable, Qt-free review result accepted by the Project Router."""
+
+    assets: tuple[Asset, ...]
+    transaction_id: EntityId
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.assets, tuple) or not self.assets:
+            raise TypeError("assets must be a non-empty tuple")
+        if any(type(asset) is not Asset for asset in self.assets):
+            raise TypeError("assets must contain exact Asset values")
+        asset_ids = tuple(asset.id for asset in self.assets)
+        if len(asset_ids) != len(set(asset_ids)):
+            raise ValueError("assets must contain unique Asset IDs")
+        _identity(self.transaction_id, "transaction_id")
 
 
 @dataclass(frozen=True, slots=True)
@@ -1115,6 +1142,7 @@ _COMMAND_DEFINITIONS = (
     _definition(CommandId.DOCUMENT_CLOSE, _C, None, _CAPTURE, (CloseProjectTabRequest,), (ContinueWorkspaceLifecycleRequest,), "workspace.close_tab", (_T,), _PRODUCT, "target_lifecycle", "close", "lifecycle"),
     _definition(CommandId.DOCUMENT_SAVE, _C, None, _CAPTURE, (SaveWorkspaceProjectRequest,), _NO_RESUME, "workspace.save_project", (_T, _P), _PRODUCT, "dirty", "save", "lifecycle"),
     _definition(CommandId.DOCUMENT_SAVE_AS, _C, None, _CAPTURE, _NONE, (SaveWorkspaceProjectAsRequest, CommandDialogCancelledPayload), "workspace.save_project_as", (_T, _P), _PRODUCT, "target", "save", "dialog_lifecycle"),
+    _definition(CommandId.MEDIA_IMPORT, _C, None, _CAPTURE, (MediaImportConfirmation,), _NO_RESUME, "editing.import_media", (_T, _P), _PRODUCT, "media_import", "edit", "project_edit"),
     _definition(CommandId.APPLICATION_EXIT, _G, None, _FORBIDDEN, (ExitWorkspaceRequest,), (ContinueWorkspaceLifecycleRequest,), "workspace.exit_workspace", (_W,), _PRODUCT, "workspace", "exit", "lifecycle_effect"),
     _definition(CommandId.EDIT_UNDO, _C, None, _CAPTURE, _NONE, _NO_RESUME, "editing.undo", (_T, _P), _PRODUCT, "history_undo", "edit", "project_edit"),
     _definition(CommandId.EDIT_REDO, _C, None, _CAPTURE, _NONE, _NO_RESUME, "editing.redo", (_T, _P), _PRODUCT, "history_redo", "edit", "project_edit"),
@@ -1227,7 +1255,7 @@ _COMMAND_REGISTRY = MappingProxyType(
 )
 if (
     tuple(_COMMAND_REGISTRY) != tuple(CommandId)
-    or len(_COMMAND_REGISTRY) != 33
+    or len(_COMMAND_REGISTRY) != 34
     or any(key is not value.command_id for key, value in _COMMAND_REGISTRY.items())
 ):
     raise RuntimeError("Workspace command registry is incomplete or unordered")
@@ -2687,6 +2715,28 @@ class WorkspaceCommandRouter:
                 else editing.redo(expected=expected)
             )
             return self._project_edit_result(origin, edit_result)
+        if invocation.command_id is CommandId.MEDIA_IMPORT:
+            if b_projection is None or origin.target is None:
+                raise AssertionError("Media Import requires an exact target projection")
+            payload = invocation.payload
+            if not isinstance(payload, MediaImportConfirmation):
+                raise AssertionError(
+                    "Media Import payload gate accepted an invalid value"
+                )
+            result = self._workspace.get_project_session(
+                tab_id=origin.target.tab_id,
+                session_id=origin.target.session_id,
+            ).editing.execute(
+                ProjectEditRequest(
+                    expected=b_projection.session.editing.version,
+                    operations=(ImportMediaAssetsEdit(payload.assets),),
+                    name="Import Media",
+                    impact_summary=tuple(asset.id for asset in payload.assets),
+                    origin=ProjectMutationOrigin.MEDIA,
+                    transaction_id=payload.transaction_id,
+                )
+            )
+            return self._project_edit_result(origin, result)
         if invocation.command_id in {CommandId.EDIT_DELETE, CommandId.EDIT_SPLIT}:
             if b_projection is None:
                 raise AssertionError("Timeline command requires a target projection")
@@ -4604,6 +4654,7 @@ __all__ = [
     "CommandDialogKind",
     "CommandShellEffectKind",
     "ExportStartCommandPayload",
+    "MediaImportConfirmation",
     "RenameTrackCommandPayload",
     "ReorderTrackCommandPayload",
     "CommandDialogCancelledPayload",

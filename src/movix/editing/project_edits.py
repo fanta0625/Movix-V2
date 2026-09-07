@@ -6,6 +6,7 @@ from uuid import uuid4
 
 from movix.core import (
     AVClipLink,
+    Asset,
     EntityId,
     Time,
 )
@@ -15,6 +16,7 @@ from movix.core._target_timeline import _TargetTimeline
 
 from ._project_history import (
     ProgramSettingsChange,
+    AssetCollectionChange,
     ProjectChange,
     ProjectChangeSet,
     ProjectMutationTransaction,
@@ -147,6 +149,20 @@ class ReplaceProgramSettingsEdit:
 
 
 @dataclass(frozen=True, slots=True)
+class ImportMediaAssetsEdit:
+    assets: tuple[Asset, ...]
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.assets, tuple) or not self.assets:
+            raise TypeError("assets must be a non-empty tuple")
+        if any(type(asset) is not Asset for asset in self.assets):
+            raise TypeError("assets must contain exact Asset values")
+        asset_ids = tuple(asset.id for asset in self.assets)
+        if len(asset_ids) != len(set(asset_ids)):
+            raise ValueError("assets must contain unique Asset IDs")
+
+
+@dataclass(frozen=True, slots=True)
 class RenameTrackEdit:
     track_id: EntityId
     new_name: str
@@ -189,6 +205,7 @@ ProjectEditOperation: TypeAlias = (
     | DeleteClipEdit
     | SplitClipEdit
     | ReplaceProgramSettingsEdit
+    | ImportMediaAssetsEdit
     | RenameTrackEdit
     | ReorderTrackEdit
 )
@@ -201,6 +218,7 @@ _OPERATION_TYPES = (
     DeleteClipEdit,
     SplitClipEdit,
     ReplaceProgramSettingsEdit,
+    ImportMediaAssetsEdit,
     RenameTrackEdit,
     ReorderTrackEdit,
 )
@@ -270,6 +288,10 @@ def _build_project_mutation_transaction(
             if "settings" not in family_order:
                 family_order.append("settings")
             working._replace_program_settings(operation.program_settings)
+        elif isinstance(operation, ImportMediaAssetsEdit):
+            if "assets" not in family_order:
+                family_order.append("assets")
+            working._replace_assets((*working.assets, *operation.assets))
         else:
             if "graph" not in family_order:
                 family_order.append("graph")
@@ -289,7 +311,17 @@ def _build_project_mutation_transaction(
             after=working.sequence.program_settings,
         )
     )
+    assets_change = (
+        None
+        if candidate.assets == working.assets
+        else AssetCollectionChange(
+            project_id=candidate.id,
+            before=candidate.assets,
+            after=working.assets,
+        )
+    )
     changes_by_family: dict[str, ProjectChange | None] = {
+        "assets": assets_change,
         "graph": graph_change,
         "settings": settings_change,
     }

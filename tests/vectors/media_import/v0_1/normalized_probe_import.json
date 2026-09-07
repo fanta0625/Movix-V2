@@ -60,6 +60,7 @@
         "id": "asset-default",
         "name": "Camera",
         "semantic_media_path": "media/camera.mp4",
+        "confirmed_stream_ids": ["video-stream-0", "audio-stream-2"],
         "streams": [
           {
             "kind": "video",
@@ -138,6 +139,7 @@
         "id": "asset-cfr",
         "name": "CFR",
         "semantic_media_path": "media/cfr.mp4",
+        "confirmed_stream_ids": ["camera-video"],
         "streams": [
           {
             "kind": "video",
@@ -205,6 +207,7 @@
         "id": "asset-vfr",
         "name": "VFR",
         "semantic_media_path": "media/vfr.mp4",
+        "confirmed_stream_ids": ["video-stream-0"],
         "streams": [
           {
             "kind": "video",

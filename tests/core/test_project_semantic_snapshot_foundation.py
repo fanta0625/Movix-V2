@@ -196,6 +196,7 @@ def test_snapshot_has_closed_target_and_baseline_shape_without_document_state() 
         "name",
         "semantic_media_target",
         "expected_media_baseline",
+        "confirmed_stream_ids",
         "metadata",
         "streams",
     }
