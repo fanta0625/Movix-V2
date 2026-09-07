@@ -866,7 +866,7 @@ Core semantic media target -> Core codec(target context) -> JSON URI/document by
 4. fresh完整observation、严格binding、全部required stream facts、decode/capability及consumer专属policy满足时，本次消费可以READY。该observation只进入immutable request evidence，不进入Project、JSON、history、dirty或Project revision。
 5. `OPEN-051-R`/`OPEN-053-R`已Accepted以下Media mutation行为；当前正式 Media Import 已实现确认集合原子提交与baseline建立，Replace用候选媒体的fresh完整证据原子替换baseline、Relink不建立/清空/重置baseline仍是后续产品行为。所有mutation只经过每标签唯一`ProjectSession`与`movix.editing` history边界；成功恰有一个history entry并按既有Contract推进Project revision，failure/cancel/stale保持Project、history、dirty和revision不变，Undo/Redo不执行media I/O。
 6. observation、Recheck、decoder成功、Preview frame与Preview/Export preflight或job execution baseline不得建立、覆盖或刷新baseline；observation、Recheck、Preview与Export均不修改Project。
-7. 当前代码已删除`Accept Current Media`命令、registry项、recovery action、轻量Media Panel/Recheck入口及其动作/确认、coordinator、editing change、ProjectSession事务、Undo/Redo oracle、Qt continuation和所有Accept专用fixture/example/smoke；未来完整Media Panel仍由后续产品阶段负责。
+7. 当前代码已删除`Accept Current Media`命令、registry项、recovery action、coordinator、editing change、ProjectSession事务、Undo/Redo oracle、Qt continuation和所有Accept专用fixture/example/smoke。每标签私有Media Panel runtime可以选择Asset并对选中项请求只读Recheck，但它不建立命令、确认、editing transaction、baseline或history语义；Replace、Relink和其他完整Media Panel恢复能力仍由后续产品阶段负责。
 
 Simple Plan固定生成`baseline=None`是有意边界：compiler只做纯结构编译，没有media I/O或用户Import/Replace确认，因此没有证据或权限建立持久预期。生成的Project仍可立即Preview/Export，因为每个consumer在启动前对exact依赖取得fresh完整observation；首次消费不修改Project。
 

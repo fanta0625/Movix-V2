@@ -2857,14 +2857,14 @@ command领域不设inner compatibility期。当时NPE-CUT必须在同一changese
 - Open只接受`movix.project.v0.4`；删除v0.1-v0.3 reader/migration、legacy source kind、旧入口和由schema/异常触发的fallback。
 - 删除opaque legacy target及其decoder。Simple Plan使用唯一严格local locator codec生成v0.4 semantic target，不建立第二reader或兼容adapter。
 
-当前不保留轻量Media Panel或独立Recheck入口。Preview与Export分别从Workspace唯一`MediaObservationOwner`取得fresh batch并投影`unverified/match/changed/missing/unsupported`的typed消费结果；正式 Media Import 已由 `MEDIA_IMPORT` Review/Project transaction 接入并不复用被删除的Accept命令，Replace、Relink和完整Media Panel分别由后继产品流程拥有。
+当前不保留轻量Media Panel或独立Recheck command。每标签私有Media Panel runtime可以保存本标签的Asset选择并对选中项向Workspace唯一`MediaObservationOwner`请求只读Recheck；它使用exact tab/session/runtime/project/source-context correlation，不经Router或`ProjectSession` transaction，也不修改Project、history、dirty、revision或baseline。Preview与Export分别从同一owner取得fresh batch并投影`unverified/match/changed/missing/unsupported`的typed消费结果；正式 Media Import 已由 `MEDIA_IMPORT` Review/Project transaction 接入并不复用被删除的Accept命令，Replace、Relink和其他完整Media Panel恢复能力仍由后继产品流程拥有。
 
 ### 18.2 owner、事务与revision
 
 - 正式Import把用户选定/探测/绑定且通过校验的完整媒体事实与新Asset在同一个Project transaction中提交，首次建立expected baseline。
 - 显式Replace以用户选择的新媒体和fresh完整证据在同一个Project transaction中替换semantic target、binding与expected baseline。
 - Relink只改变同一Asset的semantic target；它不得建立、替换或清空expected baseline。随后fresh observation必须与原预期比较，因此可能得到`match/changed/missing/unsupported`。
-- observation、preflight、Preview/Export runtime与Export job baseline都不改变Project/history/dirty/revision；当前不存在Media Panel selection或独立Recheck command。只有`ProjectSession`消费editing Project transaction后，才能恰好一次推进Project、history、dirty和Project revision。
+- observation、preflight、Preview/Export runtime与Export job baseline都不改变Project/history/dirty/revision。每标签私有Media Panel selection与选中项Recheck同样是只读runtime observation，不是CommandId或editing transaction；请求和结果必须保持其发起标签的exact correlation，stale/cancelled/closed delivery不得写入任何Project或其他标签。只有`ProjectSession`消费editing Project transaction后，才能恰好一次推进Project、history、dirty和Project revision。
 
 ### 18.3 原子实施边界
 

@@ -32,6 +32,83 @@ QWidget#movix-media-reserved-body {
     border: none;
 }
 
+QWidget#movix-media-panel-toolbar {
+    background: {{panel}};
+    border-bottom: 1px solid {{divider}};
+}
+
+#movix-media-panel-summary {
+    color: {{text_secondary}};
+    font-size: 11px;
+    min-width: 0px;
+}
+
+QToolButton#movix-media-panel-import,
+QToolButton#movix-media-panel-recheck,
+QToolButton#movix-media-panel-empty-import {
+    background: {{elevated_surface}};
+    border: 1px solid {{divider}};
+    border-radius: 3px;
+    color: {{text_primary}};
+    min-height: 26px;
+    padding: 2px 7px;
+}
+
+QToolButton#movix-media-panel-recheck {
+    min-width: 26px;
+    max-width: 26px;
+    padding: 0;
+}
+
+QToolButton#movix-media-panel-import:hover,
+QToolButton#movix-media-panel-recheck:hover,
+QToolButton#movix-media-panel-empty-import:hover {
+    background: {{hover_overlay}};
+    border-color: {{accent_hover}};
+}
+
+QToolButton#movix-media-panel-import:focus,
+QToolButton#movix-media-panel-recheck:focus,
+QToolButton#movix-media-panel-empty-import:focus,
+QListWidget#movix-media-asset-list:focus {
+    border: 1px solid {{focus_ring}};
+}
+
+QToolButton#movix-media-panel-recheck:disabled {
+    background: {{panel}};
+    color: {{text_disabled}};
+}
+
+QWidget#movix-media-panel-empty {
+    background: {{panel}};
+}
+
+QLabel#movix-media-panel-empty-title,
+QLabel#movix-media-asset-details {
+    background: {{panel}};
+    color: {{text_secondary}};
+    padding: 0 10px;
+}
+
+QListWidget#movix-media-asset-list {
+    background: {{panel}};
+    border: none;
+    color: {{text_primary}};
+    outline: none;
+}
+
+QListWidget#movix-media-asset-list::item {
+    border-bottom: 1px solid {{divider}};
+}
+
+QListWidget#movix-media-asset-list::item:hover {
+    background: {{hover_overlay}};
+}
+
+QListWidget#movix-media-asset-list::item:selected {
+    background: {{selection}};
+}
+
 QWidget#movix-program-monitor {
     background: {{surface}};
     border: none;

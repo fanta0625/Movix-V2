@@ -169,11 +169,14 @@ R1b 不选择 watcher、timer、worker 或线程模型，但锁定以下用户�
 
 ### 6.4 Media Panel 汇总状态
 
-本节描述未来完整 Media Panel 的产品要求，不是当前已接入的产品入口。当前轻量 Panel 与独立 Recheck 入口已删除；`MA-SC-018`、`MA-SC-019`及其完整五态、受影响对象和恢复操作仍未完成。
+本节描述完整 Media Panel 的产品要求。`IMPL-FORMAL-MEDIA-PANEL-OBSERVATION-001`已接入其中只读 observation
+闭环：每标签的空状态、现有正式 `Import Media...` action、Asset 列表/详情、选择和明确范围的 Recheck。该闭环不
+建立恢复动作、不修改 Project、history、dirty、revision 或 expected baseline。`MA-SC-019`的完整恢复、受影响对象和
+Replace/Relink等操作仍未完成。
 
 | Panel 状态 | 可观察要求 | 主恢复动作 |
 | --- | --- | --- |
-| empty | 当前 Project 没有 Asset；说明 Import 会先检查再确认 | 从 Editor 的正式 `Import Media...` 入口开始；完整 Media Panel 空状态仍未接入 |
+| empty | 当前 Project 没有 Asset；说明 Import 会先检查再确认 | 复用当前标签的正式 `Import Media...` action |
 | checking | 至少一个当前标签媒体任务运行；列表仍可查看稳定结果 | 查看逐项进度、取消请求或切换标签 |
 | ready | 当前可见 Asset 的必要状态已建立，未发现阻塞性问题 | 选择、查看 Stream、Source Monitor 或 Add 交接 |
 | partial error | 部分 Asset 可用、部分失败；可用项不被错误项隐藏 | 查看失败项、复查、Relink 或返回 |
@@ -406,7 +409,10 @@ Recheck 在 Relink 前后都只产生 observation，不能接受媒体、建立 
 
 ## 10. Media Panel 产品要求
 
-以下要求保留为未来正式 Media 管理阶段的产品边界。当前产品路线不提供轻量 Media Panel、独立 Recheck、Import、Replace、Relink 或 Source Monitor 入口；本批删除的轻量UI不构成这些未来需求的实现。
+以下要求定义完整 Media 管理阶段的产品边界。当前产品已提供正式 Media Import Review，以及按工程标签隔离的只读
+Media Panel observation：空状态复用 Import action、Asset 列表/详情、选择和选中项 Recheck。它们不提供
+Accept Current Media、Replace、Relink、Source Monitor、Add to Sequence、Asset 删除、搜索、筛选、排序、真实
+thumbnail、proxy 或 cache；本批删除的轻量UI不构成这些未实现能力的实现。
 
 ### 10.1 Asset 摘要
 

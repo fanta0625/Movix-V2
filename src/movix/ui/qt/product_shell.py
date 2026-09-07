@@ -100,6 +100,7 @@ from .export_panel import ExportPanel
 from .preview_panel import ReferencePreviewPanel
 from ._workspace_export import _WorkspaceExportRuntime, _stable_export_message
 from ._workspace_media_import import MediaImportReviewDialog
+from ._workspace_media_panel import _WorkspaceMediaPanelRuntime
 from ._workspace_preview import _WorkspacePreviewRuntime
 from ._workspace_timeline_resource import _WorkspaceTimelineResourceRuntime
 from ._workspace_command_effect_executor import _WorkspaceCommandEffectExecutor
@@ -338,6 +339,7 @@ class _TabRuntime:
     export_panel: ExportPanel
     program_settings_panel: _ProgramSettingsPanel
     workspace_layout: _WorkspaceLayout
+    media_panel_runtime: _WorkspaceMediaPanelRuntime | None = None
     timeline_resource_runtime: _WorkspaceTimelineResourceRuntime | None = None
     preview_runtime: _WorkspacePreviewRuntime | None = None
     export_runtime: _WorkspaceExportRuntime | None = None
@@ -1064,6 +1066,8 @@ class WorkspaceWindow(QMainWindow):
                     self._cancel_runtime_drag(runtime)
                     runtime.timeline._revoke_acceptance(clear_projection=True)
                     runtime.render_owner.revoke()
+                    if runtime.media_panel_runtime is not None:
+                        runtime.media_panel_runtime.close()
                     if runtime.timeline_resource_runtime is not None:
                         runtime.timeline_resource_runtime.close()
                     runtime.timeline._close_renderer()
@@ -1114,6 +1118,11 @@ class WorkspaceWindow(QMainWindow):
                         runtime_generation=tab.runtime_generation,
                     )
                     project = self._project_for_tab(tab)
+                    if runtime.media_panel_runtime is not None:
+                        runtime.media_panel_runtime.refresh_project(
+                            project,
+                            tab.project_revision,
+                        )
                     if runtime.preview_runtime is not None:
                         observation = runtime.preview_runtime.refresh_project(
                             project,
@@ -1169,12 +1178,21 @@ class WorkspaceWindow(QMainWindow):
                             project or self._project_for_tab(tab),
                             tab.project_revision,
                         )
+                    if path_changed and runtime.media_panel_runtime is not None:
+                        runtime.media_panel_runtime.refresh_project(
+                            project or self._project_for_tab(tab),
+                            tab.project_revision,
+                        )
                 if tab.status.value != "ready":
                     runtime.viewport_acceptance_open = False
                     runtime.workspace_layout._stop_and_reset_handle_motion()
                     self._cancel_runtime_drag(runtime)
                     if runtime.timeline_resource_runtime is not None:
                         runtime.timeline_resource_runtime.revoke(stale=True)
+                    if runtime.media_panel_runtime is not None:
+                        runtime.media_panel_runtime.revoke(stale=True)
+                elif runtime.media_panel_runtime is not None:
+                    runtime.media_panel_runtime.resume()
                 current_index = self._tabs.indexOf(runtime.page)
                 if current_index != desired_index:
                     self._tabs.tabBar().moveTab(current_index, desired_index)
@@ -1310,8 +1328,21 @@ class WorkspaceWindow(QMainWindow):
         )
         export_panel = ExportPanel(page)
         export_panel.hide()
+        media_panel_runtime = _WorkspaceMediaPanelRuntime(
+            tab_id=tab.tab_id,
+            session_id=tab.session_id,
+            runtime_id=tab.runtime_id,
+            runtime_generation=tab.runtime_generation,
+            project=project,
+            project_revision=tab.project_revision,
+            session=session_owner,
+            observation_owner=self._workspace.media_observation_owner,
+            import_action=self._actions["import_media"],
+            parent=page,
+        )
         workspace_layout = _WorkspaceLayout(
             page,
+            media_panel=media_panel_runtime,
             program=preview_panel,
             timeline=timeline,
             program_settings=panel,
@@ -1339,6 +1370,7 @@ class WorkspaceWindow(QMainWindow):
             export_panel,
             panel,
             workspace_layout,
+            media_panel_runtime,
         )
         self._command_router._remember_diagnostic_target(self._target_for_tab(tab))
         if self._semantic_theme_owner is not None:

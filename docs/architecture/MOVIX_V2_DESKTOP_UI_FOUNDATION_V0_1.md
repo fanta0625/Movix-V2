@@ -1750,6 +1750,23 @@ DPR、重复次数、精确像素宽度或未提供的控制台日志。SSH、of
 20.16.4 的累计正式 GUI 矩阵；009B 不再为 `DEFERRED`。当前后续仅为独立 Media Product、无障碍、完整
 Desktop UI、完整 Product 场景和发布门，不因本次 GUI 证据而改变其边界。
 
+#### 20.16.6 Formal Media Panel observation 接线
+
+`IMPL-FORMAL-MEDIA-PANEL-OBSERVATION-001`在既有左侧Media body内接入正式但范围受限的只读观察界面，
+取代20.14–20.16中仅针对009B空body的当前状态描述。布局拓扑、minimum、splitter和preference owner不变；
+该接线不重开009B的历史验收。
+
+- 每标签private runtime持有Asset选择、generation、owner subscription和冻结投影；Core Project/Asset/Stream
+  仍是唯一持久真相，Qt widget不是Asset、task或结果owner。
+- 空状态复用现有正式`Import Media...` QAction；列表、详情与Recheck只经过Workspace唯一
+  `MediaObservationOwner`。Recheck不建立CommandId、Project writer、history transaction、baseline或接受动作。
+- request/result逐值携带tab/session/runtime、Project identity/revision、Asset与source context correlation；
+  Project变更、Undo/Redo、Import、Save As、关闭或runtime revoke会使旧结果失效，迟到、cancelled或stale
+  delivery不进入其他标签。
+- 本批只实现Media observation；Replace、Relink、Source Monitor、Add to Sequence、Asset 删除、搜索、筛选、
+  排序、真实thumbnail、proxy/cache和完整恢复工作流仍未实现。物理Windows正式窗口验收另记为`DEFERRED`，
+  SSH下的offscreen/QTest不替代该证据。
+
 ### 20.17 `DESIGN-QT-UI-INTERNATIONALIZATION-FOUNDATION-009E = Accepted`
 
 本节是 Movix Qt Widgets + Qt Quick i18n foundation 的唯一 current oracle。该接受登记来自用户已确认的

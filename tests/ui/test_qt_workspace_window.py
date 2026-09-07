@@ -575,12 +575,10 @@ def test_workspace_splitter_topology_defaults_and_visibility(
     assert layout.media_title.text() == "Media"
     assert layout.media_title.parent() is layout.media_reserved_shell
     assert layout.media_body.parent() is layout.media_reserved_shell
-    assert layout.media_body.layout() is None
-    assert not layout.media_body.findChildren(QWidget)
-    assert layout.media_body.focusPolicy() is Qt.FocusPolicy.NoFocus
-    assert layout.media_body.testAttribute(
-        Qt.WidgetAttribute.WA_TransparentForMouseEvents
-    )
+    assert layout.media_body is runtime.media_panel_runtime
+    assert layout.media_body.findChild(
+        QWidget, "movix-media-panel-empty"
+    ) is not None
     assert layout.program_title.text() == "Program Monitor"
     assert layout.program_title.parent() is layout.program_panel
     assert layout.timeline_title.text() == "Timeline"

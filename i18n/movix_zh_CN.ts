@@ -1141,4 +1141,60 @@ No visible video; canonical silence</source>
         <translation>下移轨道</translation>
     </message>
 </context>
+<context>
+    <name>_WorkspaceMediaPanel</name>
+    <message>
+        <location filename="../src/movix/ui/qt/_workspace_media_panel.py" line="223"/>
+        <source>Recheck selected media</source>
+        <translation>重新检查所选媒体</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_workspace_media_panel.py" line="239"/>
+        <source>No media assets yet.</source>
+        <translation>尚无媒体素材。</translation>
+    </message>
+    <message>
+        <source>Checking media</source>
+        <translation>正在检查媒体</translation>
+    </message>
+    <message><source>Media needs attention</source><translation>媒体需要处理</translation></message>
+    <message><source>Ready</source><translation>已就绪</translation></message>
+    <message>
+        <source>Checking the current file</source>
+        <translation>正在检查当前文件</translation>
+    </message>
+    <message><source>Check cancelled</source><translation>检查已取消</translation></message>
+    <message><source>Recheck the media</source><translation>请重新检查媒体</translation></message>
+    <message><source>Unverified</source><translation>未验证</translation></message>
+    <message><source>Recheck after the file changes</source><translation>文件变化后请重新检查</translation></message>
+    <message><source>Match</source><translation>匹配</translation></message>
+    <message><source>Current media matches the Project baseline</source><translation>当前媒体与项目基准匹配</translation></message>
+    <message><source>Changed</source><translation>已变化</translation></message>
+    <message><source>Restore the expected file before using it</source><translation>使用前请恢复预期文件</translation></message>
+    <message><source>Missing</source><translation>缺失</translation></message>
+    <message><source>Restore the media file and recheck</source><translation>请恢复媒体文件后重新检查</translation></message>
+    <message><source>Offline</source><translation>离线</translation></message>
+    <message><source>Make the media location available and recheck</source><translation>请使媒体位置可用后重新检查</translation></message>
+    <message><source>Unsupported</source><translation>不支持</translation></message>
+    <message><source>Use supported local media and recheck</source><translation>请使用受支持的本地媒体后重新检查</translation></message>
+    <message><source>Decode failure</source><translation>解码失败</translation></message>
+    <message><source>Check the file and recheck</source><translation>请检查文件后重新检查</translation></message>
+    <message><source>Check failed</source><translation>检查失败</translation></message>
+    <message><source>Try rechecking the media</source><translation>请尝试重新检查媒体</translation></message>
+    <message><source>Unbound</source><translation>未绑定</translation></message>
+    <message><source>Import or repair stream binding before use</source><translation>使用前请导入或修复流绑定</translation></message>
+    <message><source>Binding mismatch</source><translation>绑定不匹配</translation></message>
+    <message><source>Restore the expected stream binding before use</source><translation>使用前请恢复预期流绑定</translation></message>
+    <message><source>{video} video, {audio} audio stream(s)</source><translation>{video} 路视频，{audio} 路音频</translation></message>
+    <message><source>Video only, {count} stream(s)</source><translation>仅视频，{count} 路流</translation></message>
+    <message><source>Audio only, {count} stream(s)</source><translation>仅音频，{count} 路流</translation></message>
+    <message><source>{kind} unbound</source><translation>{kind} 未绑定</translation></message>
+    <message><source>{kind} #{index}</source><translation>{kind} #{index}</translation></message>
+    <message><source>Confirmed streams: {streams}</source><translation>已确认流：{streams}</translation></message>
+    <message><source>Video</source><translation>视频</translation></message>
+    <message><source>Audio</source><translation>音频</translation></message>
+    <message><source>Duration unknown</source><translation>时长未知</translation></message>
+    <message><source>Stream durations differ</source><translation>各流时长不一致</translation></message>
+    <message><source>Duration {duration}</source><translation>时长 {duration}</translation></message>
+</context>
 </TS>

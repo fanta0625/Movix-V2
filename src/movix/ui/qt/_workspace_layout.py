@@ -135,6 +135,7 @@ class _WorkspaceLayout(QObject):
         self,
         page: QWidget,
         *,
+        media_panel: QWidget,
         program: QWidget,
         timeline: QWidget,
         program_settings: QWidget,
@@ -149,6 +150,7 @@ class _WorkspaceLayout(QObject):
     ) -> None:
         super().__init__(page)
         self._page = page
+        self._media_panel = media_panel
         self._program = program
         self._timeline = timeline
         self._program_settings = program_settings
@@ -276,13 +278,9 @@ class _WorkspaceLayout(QObject):
             "movix-media-reserved-title",
             self.media_reserved_shell,
         )
-        self.media_body = QWidget(self.media_reserved_shell)
+        self.media_body = media_panel
+        self.media_body.setParent(self.media_reserved_shell)
         self.media_body.setObjectName("movix-media-reserved-body")
-        self.media_body.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.media_body.setAttribute(
-            Qt.WidgetAttribute.WA_TransparentForMouseEvents,
-            True,
-        )
         self.media_body.setSizePolicy(
             QSizePolicy.Policy.Expanding,
             QSizePolicy.Policy.Expanding,
