@@ -1,0 +1,686 @@
+"""Small semantic drivers for product-level Qt intent tests."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+import time
+from typing import Any
+
+
+class SemanticUiTimeout(AssertionError):
+    """Raised when a semantic UI condition does not settle in time."""
+
+
+def _application(application: Any | None) -> Any:
+    if application is not None:
+        return application
+    from PySide6.QtWidgets import QApplication
+
+    instance = QApplication.instance()
+    if instance is None:
+        raise AssertionError("Qt semantic drivers require QApplication")
+    return instance
+
+
+def _process_events(application: Any) -> None:
+    from PySide6.QtCore import QCoreApplication, QEventLoop
+
+    QCoreApplication.processEvents(
+        QEventLoop.ProcessEventsFlag.AllEvents,
+        1,
+    )
+
+
+def _observed_value(observe: Callable[[], Any] | None) -> Any:
+    if observe is None:
+        return None
+    try:
+        return observe()
+    except Exception as error:  # pragma: no cover - diagnostic fallback
+        return f"<observe failed: {type(error).__name__}: {error}>"
+
+
+def wait_for(
+    predicate: Callable[[], bool],
+    *,
+    description: str,
+    observe: Callable[[], Any] | None = None,
+    timeout_ms: int = 5_000,
+    application: Any | None = None,
+) -> None:
+    """Pump Qt events until a semantic condition is true or times out."""
+
+    if not callable(predicate):
+        raise TypeError("predicate must be callable")
+    if not isinstance(description, str) or not description:
+        raise ValueError("description must be a non-empty string")
+    if isinstance(timeout_ms, bool) or not isinstance(timeout_ms, int):
+        raise TypeError("timeout_ms must be an integer")
+    if timeout_ms <= 0:
+        raise ValueError("timeout_ms must be positive")
+
+    application = _application(application)
+    deadline = time.monotonic() + timeout_ms / 1_000
+    last_observed = _observed_value(observe)
+    while True:
+        _process_events(application)
+        if predicate():
+            _process_events(application)
+            return
+        last_observed = _observed_value(observe)
+        if time.monotonic() >= deadline:
+            raise SemanticUiTimeout(
+                f"Timed out waiting for {description} after {timeout_ms} ms; "
+                f"last observed: {last_observed!r}"
+            )
+
+
+class QtSemanticDriver:
+    """Common object lookup, event pumping, and QWidget pointer actions."""
+
+    def __init__(self, root: Any, *, application: Any | None = None) -> None:
+        if root is None:
+            raise ValueError("root must not be None")
+        self.root = root
+        self.application = _application(application)
+
+    def find_child(
+        self,
+        object_type: type[Any],
+        object_name: str,
+        *,
+        semantic: str | None = None,
+    ) -> Any:
+        child = self.root.findChild(object_type, object_name)
+        if child is None:
+            label = semantic or object_name
+            root_name = self.root.objectName() or type(self.root).__name__
+            raise AssertionError(
+                f"Could not find {label!r} ({object_name!r}) "
+                f"under {root_name!r}"
+            )
+        return child
+
+    def process_events(self) -> None:
+        _process_events(self.application)
+
+    def wait_for(
+        self,
+        predicate: Callable[[], bool],
+        *,
+        description: str,
+        observe: Callable[[], Any] | None = None,
+        timeout_ms: int = 5_000,
+    ) -> None:
+        wait_for(
+            predicate,
+            description=description,
+            observe=observe,
+            timeout_ms=timeout_ms,
+            application=self.application,
+        )
+
+    def _click_widget(
+        self,
+        widget: Any,
+        *,
+        description: str,
+        position: Any | None = None,
+    ) -> None:
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+
+        if not widget.isVisible():
+            raise AssertionError(f"{description} is not visible")
+        if not widget.isEnabled():
+            raise AssertionError(f"{description} is not enabled")
+        if position is None:
+            QTest.mouseClick(widget, Qt.MouseButton.LeftButton)
+        else:
+            QTest.mouseClick(
+                widget,
+                Qt.MouseButton.LeftButton,
+                Qt.KeyboardModifier.NoModifier,
+                position,
+            )
+        self.process_events()
+
+
+class WorkspaceDriver(QtSemanticDriver):
+    """Drive the visible Workspace tab surface by pointer actions."""
+
+    def __init__(self, window: Any, *, application: Any | None = None) -> None:
+        super().__init__(window, application=application)
+        from PySide6.QtWidgets import QTabBar, QTabWidget
+
+        self._tabs = self.find_child(
+            QTabWidget,
+            "movix-project-tabs",
+            semantic="project tabs",
+        )
+        self._tab_bar = self.find_child(
+            QTabBar,
+            "movix-project-tab-bar",
+            semantic="project tab bar",
+        )
+
+    def select_tab(self, index: int) -> None:
+        if index < 0 or index >= self._tabs.count():
+            raise IndexError(f"project tab index out of range: {index}")
+        rect = self._tab_bar.tabRect(index)
+        if not rect.isValid():
+            raise AssertionError(
+                f"project tab {index} has no clickable geometry"
+            )
+        self._click_widget(
+            self._tab_bar,
+            description=f"project tab {index}",
+            position=rect.center(),
+        )
+        self.wait_for(
+            lambda: self._tabs.currentIndex() == index,
+            description=f"project tab {index} to become current",
+            observe=lambda: self._tabs.currentIndex(),
+        )
+
+    def close_tab(self, index: int) -> None:
+        from PySide6.QtWidgets import QTabBar
+
+        if index < 0 or index >= self._tabs.count():
+            raise IndexError(f"project tab index out of range: {index}")
+        close_button = self._tab_bar.tabButton(
+            index,
+            QTabBar.ButtonPosition.RightSide,
+        )
+        if close_button is None:
+            raise AssertionError(f"project tab {index} has no close button")
+        previous_count = self._tabs.count()
+        self._click_widget(
+            close_button,
+            description=f"close button for project tab {index}",
+        )
+        self.wait_for(
+            lambda: self._tabs.count() == previous_count - 1,
+            description=f"project tab {index} to close",
+            observe=lambda: self._tabs.count(),
+        )
+
+    def timeline(self) -> TimelineDriver:
+        from PySide6.QtWidgets import QWidget
+
+        page = self._tabs.currentWidget()
+        if page is None:
+            raise AssertionError("the Workspace has no current project page")
+        adapter = page.findChild(QWidget, "movix-timeline")
+        if adapter is None:
+            raise AssertionError("current project page has no Timeline adapter")
+        return TimelineDriver(
+            adapter,
+            control_root=page,
+            application=self.application,
+        )
+
+    def preview(self) -> PreviewDriver:
+        from PySide6.QtWidgets import QWidget
+
+        page = self._tabs.currentWidget()
+        if page is None:
+            raise AssertionError("the Workspace has no current project page")
+        panel = page.findChild(QWidget, "movix-program-monitor")
+        if panel is None:
+            raise AssertionError("current project page has no Preview panel")
+        return PreviewDriver(panel, application=self.application)
+
+    def media_panel(self) -> MediaPanelDriver:
+        from PySide6.QtWidgets import QWidget
+
+        page = self._tabs.currentWidget()
+        if page is None:
+            raise AssertionError("the Workspace has no current project page")
+        panel = page.findChild(QWidget, "movix-media-panel")
+        if panel is None:
+            raise AssertionError("current project page has no Media Panel")
+        return MediaPanelDriver(panel, application=self.application)
+
+
+class TimelineDriver(QtSemanticDriver):
+    """Drive Timeline controls through the rendered Qt Quick surface."""
+
+    def __init__(
+        self,
+        adapter: Any,
+        *,
+        control_root: Any | None = None,
+        application: Any | None = None,
+    ) -> None:
+        super().__init__(adapter, application=application)
+        self._control_root = (
+            adapter if control_root is None else control_root
+        )
+
+    @property
+    def quick_view(self) -> Any:
+        quick_view = getattr(self.root, "_quick_view", None)
+        if quick_view is None:
+            raise AssertionError("Timeline has no active Qt Quick view")
+        return quick_view
+
+    @property
+    def qml_root(self) -> Any:
+        root = self.quick_view.rootObject()
+        if root is None:
+            raise AssertionError("Timeline Qt Quick view has no root object")
+        return root
+
+    def _quick_item(self, object_name: str) -> Any:
+        from PySide6.QtQuick import QQuickItem
+
+        item = self.qml_root.findChild(QQuickItem, object_name)
+        if item is None:
+            raise AssertionError(
+                f"Timeline has no rendered item {object_name!r}"
+            )
+        return item
+
+    def _track_headers(self) -> list[Any]:
+        from PySide6.QtCore import QObject
+        from PySide6.QtQuick import QQuickItem
+
+        repeater = self.qml_root.findChild(QObject, "timelineTrackHeaders")
+        if repeater is None:
+            raise AssertionError("Timeline has no track header repeater")
+        count = repeater.property("count")
+        if isinstance(count, bool) or not isinstance(count, int):
+            raise AssertionError(
+                "Timeline track header count is not an integer"
+            )
+        headers = []
+        for index in range(count):
+            header = self._repeater_item(repeater, index)
+            if not isinstance(header, QQuickItem):
+                raise AssertionError(
+                    f"Timeline track header {index} is not a QQuickItem"
+                )
+            headers.append(header)
+        return headers
+
+    def _repeater_item(self, repeater: Any, index: int) -> Any:
+        from PySide6.QtCore import (
+            Q_ARG,
+            QMetaObject,
+            Q_RETURN_ARG,
+            Qt,
+        )
+        from PySide6.QtQuick import QQuickItem
+
+        item = QMetaObject.invokeMethod(
+            repeater,
+            "itemAt",
+            Qt.ConnectionType.DirectConnection,
+            Q_RETURN_ARG(QQuickItem),
+            Q_ARG(int, index),
+        )
+        return item if isinstance(item, QQuickItem) else None
+
+    def _track_header(self, index: int) -> Any:
+        headers = self._track_headers()
+        if index < 0 or index >= len(headers):
+            raise IndexError(f"rendered track index out of range: {index}")
+        return headers[index]
+
+    def _click_quick_item(self, item: Any, *, description: str) -> None:
+        from PySide6.QtCore import QPoint, QPointF, Qt
+        from PySide6.QtQuick import QQuickItem
+        from PySide6.QtTest import QTest
+
+        if not isinstance(item, QQuickItem):
+            raise AssertionError(f"{description} is not a QQuickItem")
+        if not item.isVisible():
+            raise AssertionError(f"{description} is not visible")
+        point = item.mapToItem(
+            self.qml_root,
+            QPointF(item.width() / 2, item.height() / 2),
+        )
+        QTest.mouseClick(
+            self.quick_view,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+            QPoint(round(point.x()), round(point.y())),
+        )
+        self.process_events()
+
+    def _open_track_menu(self, index: int) -> None:
+        from PySide6.QtQuick import QQuickItem
+
+        header = self._track_header(index)
+        buttons = [
+            item
+            for item in header.findChildren(QQuickItem)
+            if item.objectName().startswith("timelineTrackActions-")
+        ]
+        if len(buttons) != 1:
+            raise AssertionError(
+                f"track {index} has {len(buttons)} rendered action buttons"
+            )
+        self._click_quick_item(
+            buttons[0],
+            description=f"track {index} actions button",
+        )
+        self.wait_for(
+            lambda: self.qml_root.property("trackActionMenuKey") != "",
+            description=f"track {index} action menu to open",
+            observe=lambda: self.qml_root.property("trackActionMenuKey"),
+        )
+        menu = self._quick_item("timelineTrackActionsMenu")
+        self.wait_for(
+            menu.isVisible,
+            description=f"track {index} action menu to become visible",
+        )
+
+    def _click_rename_action(self) -> None:
+        from PySide6.QtCore import QObject
+        from PySide6.QtQuick import QQuickItem
+
+        menu = self._quick_item("timelineTrackActionsMenu")
+        repeater = menu.findChild(
+            QObject,
+            "timelineTrackActionRows",
+        )
+        if repeater is None:
+            raise AssertionError("track action menu has no action repeater")
+        row = self._repeater_item(repeater, 0)
+        if not isinstance(row, QQuickItem):
+            raise AssertionError("track action menu has no rename row")
+        self._click_quick_item(row, description="track action rename")
+        self.wait_for(
+            lambda: self.qml_root.property("trackActionMenuKey") == "",
+            description="track action rename menu to close",
+            observe=lambda: self.qml_root.property("trackActionMenuKey"),
+        )
+
+    def rename_track(
+        self,
+        index: int,
+        value: str | None,
+        *,
+        accept: bool = True,
+    ) -> None:
+        self._open_track_menu(index)
+
+        from PySide6.QtCore import QTimer, Qt
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import (
+            QApplication,
+            QDialog,
+            QInputDialog,
+            QLineEdit,
+        )
+
+        callback_state: dict[str, Any] = {
+            "attempts": 0,
+            "finished": False,
+            "error": None,
+        }
+
+        def finish_with_error(message: str) -> None:
+            callback_state["error"] = AssertionError(message)
+            callback_state["finished"] = True
+            modal = QApplication.activeModalWidget()
+            if isinstance(modal, QDialog):
+                modal.reject()
+
+        def drive_dialog() -> None:
+            dialog = QApplication.activeModalWidget()
+            if not isinstance(dialog, QInputDialog):
+                dialog = next(
+                    (
+                        widget
+                        for widget in QApplication.topLevelWidgets()
+                        if isinstance(widget, QInputDialog)
+                        and widget.isVisible()
+                    ),
+                    None,
+                )
+            if dialog is None:
+                callback_state["attempts"] += 1
+                if callback_state["attempts"] < 100:
+                    QTimer.singleShot(0, drive_dialog)
+                else:
+                    finish_with_error("Rename Track dialog did not appear")
+                return
+            editor = dialog.findChild(QLineEdit)
+            if editor is None:
+                finish_with_error("Rename Track dialog has no text editor")
+                return
+            editor.setFocus()
+            if not accept:
+                QTest.keyClick(dialog, Qt.Key.Key_Escape)
+            else:
+                editor.selectAll()
+                if value:
+                    QTest.keyClicks(editor, value)
+                QTest.keyClick(editor, Qt.Key.Key_Return)
+            callback_state["finished"] = True
+
+        QTimer.singleShot(0, drive_dialog)
+        self._click_rename_action()
+        self.wait_for(
+            lambda: callback_state["finished"],
+            description="Rename Track dialog interaction to finish",
+            observe=lambda: callback_state,
+        )
+        error = callback_state["error"]
+        if error is not None:
+            raise error
+
+    def click_undo(self) -> None:
+        from PySide6.QtWidgets import QToolButton
+
+        button = self._control_root.findChild(
+            QToolButton,
+            "timeline-undo-button",
+        )
+        if button is None:
+            raise AssertionError("Timeline has no Undo button")
+        self._click_widget(button, description="Timeline Undo button")
+
+    def click_redo(self) -> None:
+        from PySide6.QtWidgets import QToolButton
+
+        button = self._control_root.findChild(
+            QToolButton,
+            "timeline-redo-button",
+        )
+        if button is None:
+            raise AssertionError("Timeline has no Redo button")
+        self._click_widget(button, description="Timeline Redo button")
+
+
+class PreviewDriver(QtSemanticDriver):
+    """Drive Preview transport controls and expose its published state."""
+
+    def _button(self, object_name: str) -> Any:
+        from PySide6.QtWidgets import QPushButton, QToolButton
+
+        button = self.root.findChild(QPushButton, object_name)
+        if button is None:
+            button = self.root.findChild(QToolButton, object_name)
+        if button is None:
+            raise AssertionError(f"Preview has no control {object_name!r}")
+        return button
+
+    def transport_state(self) -> dict[str, Any] | None:
+        state = self.root.av_state
+        if state is None:
+            return None
+        return {
+            "position": state.position,
+            "requested_playing": state.requested_playing,
+            "playback_status": state.playback_status.value,
+            "visual_status": state.visual_status.value,
+        }
+
+    def click_play(self) -> None:
+        self._click_widget(
+            self._button("movix-preview-play"),
+            description="Preview Play button",
+        )
+
+    def click_pause(self) -> None:
+        self._click_widget(
+            self._button("movix-preview-pause"),
+            description="Preview Pause button",
+        )
+
+    def drag_playhead_fraction(self, fraction: float) -> None:
+        from PySide6.QtCore import QPoint, Qt
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QSlider, QStyle, QStyleOptionSlider
+
+        if not 0 <= fraction <= 1:
+            raise ValueError("playhead fraction must be between 0 and 1")
+        slider = self.root.findChild(QSlider, "movix-preview-playhead")
+        if slider is None:
+            raise AssertionError("Preview has no playhead slider")
+        if not slider.isVisible() or not slider.isEnabled():
+            raise AssertionError("Preview playhead slider is not interactive")
+        option = QStyleOptionSlider()
+        slider.initStyleOption(option)
+        handle = slider.style().subControlRect(
+            QStyle.ComplexControl.CC_Slider,
+            option,
+            QStyle.SubControl.SC_SliderHandle,
+            slider,
+        )
+        groove = slider.style().subControlRect(
+            QStyle.ComplexControl.CC_Slider,
+            option,
+            QStyle.SubControl.SC_SliderGroove,
+            slider,
+        )
+        if handle.isNull() or groove.isNull():
+            raise AssertionError("Preview playhead has no slider geometry")
+        start = handle.center()
+        available = max(0, groove.width() - handle.width())
+        target_x = groove.left() + handle.width() // 2 + round(
+            available * fraction
+        )
+        target = QPoint(
+            max(0, min(slider.width() - 1, target_x)),
+            start.y(),
+        )
+        QTest.mousePress(
+            slider,
+            Qt.MouseButton.LeftButton,
+            pos=start,
+        )
+        QTest.mouseMove(slider, target)
+        QTest.mouseRelease(
+            slider,
+            Qt.MouseButton.LeftButton,
+            pos=target,
+        )
+        self.process_events()
+
+
+class MediaPanelDriver(QtSemanticDriver):
+    """Drive Media Panel list intents and inspect its frozen projections."""
+
+    def _asset_list(self) -> Any:
+        from PySide6.QtWidgets import QListWidget
+
+        return self.find_child(
+            QListWidget,
+            "movix-media-asset-list",
+            semantic="Media Panel asset list",
+        )
+
+    def row(self, asset_id: str) -> Any:
+        for projection in self.root.projections:
+            if projection.asset_id == asset_id:
+                return projection
+        raise AssertionError(f"Media Panel has no Asset row {asset_id!r}")
+
+    def _row_summary(self, asset_id: str) -> Any:
+        try:
+            projection = self.row(asset_id)
+        except AssertionError as error:
+            return str(error)
+        return (
+            projection.thumbnail_state,
+            projection.status_token,
+            projection.thumbnail_artifact is not None,
+        )
+
+    def wait_for_thumbnail(
+        self,
+        asset_id: str,
+        state: str,
+        *,
+        timeout_ms: int = 10_000,
+    ) -> Any:
+        self.wait_for(
+            lambda: any(
+                projection.asset_id == asset_id
+                and projection.thumbnail_state == state
+                for projection in self.root.projections
+            ),
+            description=f"Asset {asset_id} thumbnail state {state!r}",
+            observe=lambda: self._row_summary(asset_id),
+            timeout_ms=timeout_ms,
+        )
+        return self.row(asset_id)
+
+    def assert_thumbnail_visible(self, asset_id: str) -> Any:
+        projection = self.row(asset_id)
+        if projection.thumbnail_artifact is None:
+            raise AssertionError(
+                f"Asset {asset_id} has no ready thumbnail artifact"
+            )
+        index = next(
+            index
+            for index, candidate in enumerate(self.root.projections)
+            if candidate.asset_id == asset_id
+        )
+        asset_list = self._asset_list()
+        item = asset_list.item(index)
+        if item is None or item.isHidden():
+            raise AssertionError(f"Asset {asset_id} row is not visible")
+        if asset_list.visualItemRect(item).isNull():
+            raise AssertionError(
+                f"Asset {asset_id} row has no visible geometry"
+            )
+        return projection
+
+    def select_asset(self, asset_id: str) -> None:
+        asset_list = self._asset_list()
+        for index, projection in enumerate(self.root.projections):
+            if projection.asset_id != asset_id:
+                continue
+            item = asset_list.item(index)
+            if item is None:
+                break
+            rect = asset_list.visualItemRect(item)
+            if not rect.isValid():
+                raise AssertionError(f"Asset {asset_id} row has no geometry")
+            self._click_widget(
+                asset_list,
+                description=f"Media Panel Asset {asset_id} row",
+                position=rect.center(),
+            )
+            self.wait_for(
+                lambda: asset_list.currentItem() is item,
+                description=f"Asset {asset_id} to become selected",
+            )
+            return
+        raise AssertionError(f"Media Panel has no Asset row {asset_id!r}")
+
+    def click_recheck(self) -> None:
+        from PySide6.QtWidgets import QToolButton
+
+        button = self.find_child(
+            QToolButton,
+            "movix-media-panel-recheck",
+            semantic="Media Panel Recheck button",
+        )
+        self._click_widget(button, description="Media Panel Recheck button")

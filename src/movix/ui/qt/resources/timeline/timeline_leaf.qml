@@ -927,6 +927,7 @@ Item {
             anchors.margins: 1
 
             Repeater {
+                objectName: "timelineTrackActionRows"
                 model: [
                     {
                         label: qsTr("Rename Track..."),
@@ -949,6 +950,8 @@ Item {
                     id: actionRow
                     required property var modelData
                     required property int index
+                    objectName: "timelineTrackAction-"
+                        + actionRow.modelData.action
                     width: trackActionMenu.width - 2
                     height: 29
                     y: index * height
