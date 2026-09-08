@@ -459,7 +459,7 @@ def test_reference_panel_uses_distinct_native_icons_and_accessibility() -> None:
     for button, tooltip in buttons:
         assert button.toolTip() == tooltip
         assert button.accessibleName() == tooltip
-        assert button.focusPolicy() == Qt.FocusPolicy.TabFocus
+        assert button.focusPolicy() == Qt.FocusPolicy.StrongFocus
     assert panel._playhead_slider.accessibleName() == "Program playhead"
     assert panel._playhead_label.fontMetrics().horizontalAdvance(
         panel.playhead_text

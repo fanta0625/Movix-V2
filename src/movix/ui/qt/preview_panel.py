@@ -452,7 +452,7 @@ class ReferencePreviewPanel(QWidget):
         button.setToolTip(tooltip)
         button.setAccessibleName(tooltip)
         button.setStatusTip(tooltip)
-        button.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
 
     def _set_preview_text(self, text: str, *, dynamic: bool) -> None:
         self._preview_label.setText(

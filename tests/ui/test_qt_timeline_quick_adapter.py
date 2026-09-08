@@ -660,6 +660,106 @@ def test_track_header_intents_resolve_only_from_current_opaque_envelope(
     adapter.close()
 
 
+def test_track_header_action_menu_accepts_real_mouse_clicks(
+    qt_application: object,
+) -> None:
+    from dataclasses import replace
+
+    from PySide6.QtCore import (
+        Q_ARG,
+        Q_RETURN_ARG,
+        QMetaObject,
+        QObject,
+        QPoint,
+        QPointF,
+        Qt,
+    )
+    from PySide6.QtQuick import QQuickItem
+    from PySide6.QtTest import QTest
+    from movix.core import Time, TimeRange
+    from movix.ui.qt._timeline_quick_adapter import (
+        _TimelineQuickAdapter,
+        _TrackHeaderAction,
+    )
+
+    owner, envelope = _rendered_envelope(two_video_tracks=True)
+    adapter = _TimelineQuickAdapter(owner)
+    adapter.resize(640, 360)
+    adapter.show()
+    _process_events(qt_application)
+    assert adapter._set_render_envelope(envelope)
+    viewport_envelope = owner.publish_viewport(
+        replace(
+            envelope.viewport,
+            logical_viewport_size=(Fraction(640), Fraction(360)),
+            visible_time_range=TimeRange(
+                Time.zero(),
+                Time.seconds(6),
+            ),
+        ),
+        tab_id=envelope.tab_id,
+        session_id=envelope.session_id,
+        runtime_id=envelope.runtime_id,
+        runtime_generation=envelope.runtime_generation,
+        current_tab_id=envelope.tab_id,
+        base_viewport_revision=envelope.viewport_revision,
+        expected_renderer_epoch=owner.renderer_epoch,
+        expected_render_generation=owner.render_generation,
+    )
+    assert viewport_envelope is not None
+    assert adapter._set_render_envelope(viewport_envelope)
+    _process_events(qt_application)
+
+    root = adapter._quick_view.rootObject()
+    assert isinstance(root, QQuickItem)
+    first = envelope.snapshot.tracks[0]
+    headers = root.findChild(QObject, "timelineTrackHeaders")
+    assert headers is not None
+    header = QMetaObject.invokeMethod(
+        headers,
+        "itemAt",
+        Qt.ConnectionType.DirectConnection,
+        Q_RETURN_ARG(QQuickItem),
+        Q_ARG(int, 0),
+    )
+    assert isinstance(header, QQuickItem)
+    button = header.findChild(
+        QObject,
+        f"timelineTrackActions-{first.visual_key}",
+    )
+    assert isinstance(button, QQuickItem)
+    button_center = button.mapToItem(
+        root,
+        QPointF(button.width() / 2, button.height() / 2),
+    )
+    QTest.mouseClick(
+        adapter._quick_view,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+        QPoint(round(button_center.x()), round(button_center.y())),
+    )
+    _process_events(qt_application)
+    assert root.property("trackActionMenuKey") == first.visual_key
+
+    intents: list[object] = []
+    adapter.track_header_intent_created.connect(intents.append)
+    menu = root.findChild(QObject, "timelineTrackActionsMenu")
+    assert isinstance(menu, QQuickItem)
+    rename_center = menu.mapToItem(root, QPointF(20, 15))
+    QTest.mouseClick(
+        adapter._quick_view,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+        QPoint(round(rename_center.x()), round(rename_center.y())),
+    )
+    _process_events(qt_application)
+    assert root.property("trackActionMenuKey") == ""
+    assert len(intents) == 1
+    assert intents[0].action is _TrackHeaderAction.RENAME
+    assert intents[0].track_id == "track-v1"
+    adapter.close()
+
+
 def test_qml_places_ticks_only_in_the_ruler_layer() -> None:
     qml_path = (
         Path(__file__).resolve().parents[2]

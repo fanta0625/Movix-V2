@@ -4609,6 +4609,8 @@ def test_workspace_window_composes_one_exact_preview_runtime_per_tab(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     app = _app()
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
     from movix.app import AVPreviewCoordinator, CommandId, CommandResultStatus
     from movix.ui.qt import WorkspaceWindow
 
@@ -4645,10 +4647,15 @@ def test_workspace_window_composes_one_exact_preview_runtime_per_tab(
         return result
 
     monkeypatch.setattr(window._command_router, "dispatch", capture)
-    runtime_b.preview_panel._play_button.setFocus()
-    runtime_b.preview_panel._play_button.click()
+    runtime_a.timeline.setFocus()
+    app.processEvents()
+    QTest.mouseClick(
+        runtime_b.preview_panel._play_button,
+        Qt.MouseButton.LeftButton,
+    )
     app.processEvents()
 
+    assert runtime_b.preview_panel._play_button.hasFocus()
     assert len(dispatched) == 1
     invocation, result = dispatched[0]
     assert invocation.command_id is CommandId.PLAYBACK_TOGGLE

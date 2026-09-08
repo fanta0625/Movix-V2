@@ -14,6 +14,7 @@ try:
         QHBoxLayout,
         QLabel,
         QPushButton,
+        QSizePolicy,
         QVBoxLayout,
     )
 except ModuleNotFoundError as error:
@@ -103,8 +104,8 @@ class MediaRelinkReviewDialog(QDialog):
         self.setObjectName("movix-media-relink-review")
         self.setModal(True)
         self.setWindowTitle(self.tr("Relink Media"))
-        self.setMinimumSize(720, 420)
-        self.resize(920, 520)
+        self.setMinimumSize(560, 340)
+        self.resize(720, 420)
         self._build_ui()
 
     @property
@@ -113,28 +114,28 @@ class MediaRelinkReviewDialog(QDialog):
 
     def _build_ui(self) -> None:
         layout = QVBoxLayout(self)
-        heading = QLabel(
+        self._heading = QLabel(
             self.tr(
                 "Choose a local file to verify against the selected Asset. "
                 "The Project is unchanged until confirmation."
             ),
             self,
         )
-        heading.setWordWrap(True)
-        layout.addWidget(heading)
+        self._configure_wrapped_label(self._heading)
+        layout.addWidget(self._heading)
 
         form = QFormLayout()
         self._old_location = QLabel(
             self._asset.semantic_media_target.normalized_absolute_path,
             self,
         )
-        self._old_location.setWordWrap(True)
+        self._configure_wrapped_label(self._old_location)
         self._old_location.setTextInteractionFlags(
             Qt.TextInteractionFlag.TextSelectableByMouse
         )
         form.addRow(self.tr("Original location"), self._old_location)
         self._candidate_location = QLabel(self.tr("No candidate selected"), self)
-        self._candidate_location.setWordWrap(True)
+        self._configure_wrapped_label(self._candidate_location)
         self._candidate_location.setTextInteractionFlags(
             Qt.TextInteractionFlag.TextSelectableByMouse
         )
@@ -143,12 +144,13 @@ class MediaRelinkReviewDialog(QDialog):
             self.tr("Select a candidate to begin the strict check."),
             self,
         )
-        self._compatibility.setWordWrap(True)
+        self._configure_wrapped_label(self._compatibility)
         form.addRow(self.tr("Compatibility"), self._compatibility)
         self._references = QLabel(self.tr("No candidate evidence yet."), self)
-        self._references.setWordWrap(True)
+        self._configure_wrapped_label(self._references)
         form.addRow(self.tr("Affected references"), self._references)
         layout.addLayout(form)
+        layout.addStretch(1)
 
         buttons = QHBoxLayout()
         self._choose = QPushButton(self.tr("Choose Candidate…"), self)
@@ -167,6 +169,17 @@ class MediaRelinkReviewDialog(QDialog):
         self._confirm.clicked.connect(self._confirm_candidate)
         buttons.addWidget(self._confirm)
         layout.addLayout(buttons)
+
+    @staticmethod
+    def _configure_wrapped_label(label: QLabel) -> None:
+        label.setWordWrap(True)
+        label.setAlignment(
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop
+        )
+        label.setSizePolicy(
+            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Maximum,
+        )
 
     def _choose_candidate(self) -> None:
         value, _ = QFileDialog.getOpenFileName(

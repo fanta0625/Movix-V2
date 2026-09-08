@@ -107,7 +107,7 @@ def test_media_panel_relink_entry_and_fresh_confirmation_rejects_changed_candida
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from PySide6.QtWidgets import QToolButton
+    from PySide6.QtWidgets import QSizePolicy, QToolButton
 
     from movix.ui.qt import WorkspaceWindow
     from movix.ui.qt._workspace_media_relink import MediaRelinkReviewDialog
@@ -182,6 +182,18 @@ def test_media_panel_relink_entry_and_fresh_confirmation_rejects_changed_candida
             observation_owner=window.workspace.media_observation_owner,
             parent=window,
         )
+        assert dialog.minimumSize().toTuple() == (560, 340)
+        assert dialog.size().toTuple() == (720, 420)
+        for label in (
+            dialog._heading,
+            dialog._old_location,
+            dialog._candidate_location,
+            dialog._compatibility,
+            dialog._references,
+        ):
+            assert label.sizePolicy().verticalPolicy() is (
+                QSizePolicy.Policy.Maximum
+            )
         dialog.show()
         dialog._candidate_target = candidate_target
         dialog._candidate_location.setText(

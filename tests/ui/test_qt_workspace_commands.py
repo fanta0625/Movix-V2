@@ -31,6 +31,8 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QMenu,
     QScrollArea,
+    QStyle,
+    QStyleOptionSlider,
     QToolButton,
     QWidget,
 )
@@ -1568,6 +1570,62 @@ def test_product_preview_slider_seek_uses_latest_release_and_exact_current_tab(
     assert not runtime_a.preview_panel.play_enabled
     assert runtime_a.preview_panel.seek_enabled
     assert not runtime_b.preview_panel.retry_enabled
+    _dispose(window)
+
+
+def test_product_preview_can_play_after_paused_mouse_seek(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app = _app()
+    _disable_real_video_requests(monkeypatch)
+    window = WorkspaceWindow()
+    window.open_project(
+        _video_only_compiled_path(
+            tmp_path / "mouse-seek-replay.movix",
+            video_duration="4",
+        )
+    )
+    runtime = window._current_runtime()
+    preview = runtime.preview_runtime
+    assert preview is not None
+    _wait_for_preview_admission(runtime)
+    _accept_current_video_frame(runtime, label="ready")
+    window.show()
+    app.processEvents()
+
+    play_button = runtime.preview_panel._play_button
+    pause_button = runtime.preview_panel._pause_button
+    slider = runtime.preview_panel.playhead_slider
+    QTest.mouseClick(play_button, Qt.MouseButton.LeftButton)
+    app.processEvents()
+    assert preview.coordinator.state.requested_playing
+    QTest.mouseClick(pause_button, Qt.MouseButton.LeftButton)
+    app.processEvents()
+    assert not preview.coordinator.state.requested_playing
+
+    option = QStyleOptionSlider()
+    slider.initStyleOption(option)
+    handle = slider.style().subControlRect(
+        QStyle.ComplexControl.CC_Slider,
+        option,
+        QStyle.SubControl.SC_SliderHandle,
+        slider,
+    )
+    start = handle.center()
+    end = QPoint(max(start.x() + 1, slider.width() // 2), start.y())
+    QTest.mousePress(slider, Qt.MouseButton.LeftButton, pos=start)
+    QTest.mouseMove(slider, end)
+    QTest.mouseRelease(slider, Qt.MouseButton.LeftButton, pos=end)
+    app.processEvents()
+
+    assert preview.coordinator.state.position > Time.zero()
+    assert not preview.coordinator.state.requested_playing
+    assert play_button.isEnabled()
+    QTest.mouseClick(play_button, Qt.MouseButton.LeftButton)
+    app.processEvents()
+    assert preview.coordinator.state.requested_playing
+    assert pause_button.isEnabled()
     _dispose(window)
 
 

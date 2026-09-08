@@ -922,7 +922,7 @@ Item {
         radius: 2
         z: 1100
 
-        Column {
+        Item {
             anchors.fill: parent
             anchors.margins: 1
 
@@ -948,8 +948,10 @@ Item {
                 delegate: Rectangle {
                     id: actionRow
                     required property var modelData
+                    required property int index
                     width: trackActionMenu.width - 2
                     height: 29
+                    y: index * height
                     color: actionMouse.containsMouse
                         && actionRow.modelData.enabled
                         ? root.themeColor("hover_overlay")

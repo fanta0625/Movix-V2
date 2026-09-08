@@ -3031,6 +3031,8 @@ class _TimelineQuickAdapter(QWidget):
             position = self._event_window_position(watched, event)
             if position is None:
                 return super().eventFilter(watched, event)
+            if self._qml_owns_pointer_at(position):
+                return super().eventFilter(watched, event)
             if event_type is QEvent.Type.MouseButtonPress:
                 if event.button() != Qt.MouseButton.LeftButton:
                     return super().eventFilter(watched, event)
@@ -3088,6 +3090,23 @@ class _TimelineQuickAdapter(QWidget):
                 )
             self._schedule_viewport_proposal()
         return super().eventFilter(watched, event)
+
+    def _qml_owns_pointer_at(self, position: QPointF) -> bool:
+        if self._pointer_state is not None or self._left_press_handled:
+            return False
+        view = self._quick_view
+        root = None if view is None else view.rootObject()
+        if root is None:
+            return False
+        if bool(root.property("trackActionMenuKey")):
+            return True
+        try:
+            gutter_width = float(
+                root.property("renderedTimelineGutterWidth")
+            )
+        except (TypeError, ValueError):
+            gutter_width = float(_TIMELINE_GUTTER_WIDTH)
+        return 0 <= position.x() < gutter_width
 
     def _event_window_position(
         self,
