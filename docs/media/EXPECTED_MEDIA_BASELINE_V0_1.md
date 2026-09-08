@@ -1033,6 +1033,16 @@ Timeline resource visual 的 leaf vocabulary 固定为：`pending`、`match`、`
 
 当前 `005C` 实现已按本节原子条件完成：Timeline projection 为每个 `MediaClip` 提供唯一 resource visual，linked pair 的组合 cue 仅保留视觉语义，pair 不拥有 resource status 或媒体 feed。旧 pair resource 状态字段及其测试断言在当前 `src/tests` 扫描中为零命中；不得引入兼容字段、Preview/Export 借用、静态 placeholder 与 resource visual 双路线、fallback 或第二 feed。自动验证已通过，正式 Timeline 全状态 GUI 人工矩阵仍为 **DEFERRED**。
 
+### 19.6 Media Panel representative thumbnail（`OPEN-008` / `MED-005`，当前产品契约）
+
+Media representative thumbnail 是 `movix.media` 唯一拥有的解码、artifact 与有界内存缓存能力。`MediaObservationOwner` 只发行 fresh `FULL_SCAN` observation；Panel 只有在同一 Asset 的 observation 已被当前 tab/session/runtime generation 接受、且本次 Asset presentation revision、Stream binding 和 revision signature 仍相等时，才可提交 thumbnail request。request 必须冻结 tab、session、runtime、runtime generation、Asset、Core Stream、global container index/kind/format ID、owner media revision、revision signature、精确 source `Time`、display size、display transform 与 implementation revision；QImage/QPixmap 只允许出现在 `movix.ui.qt` presentation。
+
+代表身份采用唯一确定政策：confirmed set 中恰有一个已确认 `VideoStream` 时，该 Stream 是 representative；没有任何视频 Stream 时投影 `audio-only`；存在视频但没有恰好一个已确认视频 Stream（包括多个已确认视频）时投影 `no-representative-stream` 并要求明确代表视频，不按 `confirmed_stream_ids` 顺序、显示顺序或“唯一可解码同类”猜测。所有其他异常保持独立的 `offline`、`changed`、`unbound`、`binding-mismatch`、`unsupported` 与 `decode-failure` 状态；占位图不是成功 artifact，也不得清除原媒体 observation 状态。
+
+v1 采样政策固定为选定视频 Stream 的第一个可解码 presentation frame。request 的 source time 使用 Asset presentation timeline 中该 Stream 的精确 `presentation_offset`；decoder 将它映射回物理 PTS，artifact 保存实际选中帧的精确 presentation `Time`。选择按 PTS floor/first-available 规则完成，不生成 CFR frame number，因此 VFR 与 unknown cadence 不伪造帧号；Panel observation 的 `FULL_SCAN` 仍必须先证明 cadence。decoder 严格按 global container index、kind 和 format ID 选择 PyAV Stream，并复核 fresh revision 的文件身份、size/mtime、time base、首个 presentation time、duration、尺寸、pixel aspect ratio 与 display transform。display transform 在 media 层应用，输出按 display size 等比缩放，不拉伸或错误旋转。
+
+artifact 是 immutable RGB24 bytes、尺寸、实际 source presentation time 及完整 request identity 的值；缓存只在内存中使用 bounded LRU，支持清空、可删除和重建，不进入 Project JSON、history、dirty 或 Project revision。relink、replace、reselect、media revision、binding、confirmed set、display transform、tab close、Panel runtime close 或 generation 变化会撤销旧 acceptance；旧 artifact 被丢弃，迟到 delivery 不得更新其他 tab、覆盖新状态或复活已关闭 runtime。Panel 隐藏只改变 presentation 可见性，不取消或修改 Project。
+
 ## 20. 001D4正式产品人工证据与已提交状态（Accepted）
 
 删除轻量Media Panel/Recheck后，用户已使用正式GUI入口重新确认当前代码态：

@@ -69,7 +69,7 @@
 | 当前Expected Media链路仍非完整Media产品边界 | v0.4-only Open、Preview与Export仍是基础产品路线；正式 Media Import 已由 Editor 当前标签入口完成 probe/review/confirmed streams/baseline/ProjectSession transaction，并保留全部受支持 Stream；当前Media Panel已接入只读observation、Recheck、Strict Relink、Strict Replace与Strict Stream Reselect；完整Media Panel仍未实现 | reset按`OPEN-051-R`/`OPEN-053-R`收口；不得由这些已交付入口宣称完整Media Panel Product场景完成 |
 | Strict Relink Project mutation API | `RelinkMediaAssetEdit`只替换同一Asset的local semantic target；候选经唯一MediaObservationOwner fresh evidence、纯strict检查、二次新鲜度确认和唯一Router/ProjectSession事务提交 | 保持baseline、Stream/Asset identity、binding、Clip范围、placement和A/V link；不兼容、stale、取消与失败全量无副作用 |
 | Core 有低层 `Project.remove_asset()`，仅允许移除未被 Clip 引用的 Asset | Core primitive 有契约测试 | 当前没有产品 Asset 移除入口、历史/dirty 接线、引用解释或批量流程，因此仍不能声称已具备产品级 Asset 删除 |
-| 当前没有 bins、搜索、用户 metadata override、thumbnail、proxy/cache 或多机位资产模型 | Project JSON 只保存现有 Asset/Stream/URI/binding/metadata | P1/P2 产品范围已经锁定，但仍需后续 Contract、保存格式与领域评审，不能塞入 UI 私有状态 |
+| 当前没有 bins、搜索、用户 metadata override、proxy/cache 或多机位资产模型 | Project JSON 只保存现有 Asset/Stream/URI/binding/metadata；代表缩略图是不可持久化、可重建的当前 Media Panel 派生投影 | P1/P2 产品范围已经锁定，但仍需后续 Contract、保存格式与领域评审，不能塞入 UI 私有状态 |
 | 当前 Export source revision 是轻量 observation | 比较 file identity、size、mtime 与 selected stream signature，不包含完整内容哈希 | 能发现一部分变化但可能漏掉刻意原地改写；R1b 不虚构强内容身份 |
 | v0.12 Plan 描述单工程、轻量 Media Panel、全批次原子愿望和阶段顺序 | 可解释历史包络与尚未完成的技术基础 | 当前 Product 已是多标签 AI-first 专业 NLE；旧 Plan 不锁定 R1b 决策，也不授权恢复 v0.12 composition 顺序 |
 
@@ -174,7 +174,7 @@ R1b 不选择 watcher、timer、worker 或线程模型，但锁定以下用户�
 Relink 已在选中 Asset 上接入候选文件选择、异步检查、影响摘要、二次新鲜度确认和唯一 Project transaction。该闭环不
 建立baseline、不修改 Stream identity、Clip或binding；Strict Replace已接入同一Asset的受控内容替换，Strict Stream
 Reselect 已接入完整物理 Stream 候选展示、显式映射、confirmed set、引用合法性检查和二次 fresh 确认。三类动作都经
-唯一 Router/ProjectSession transaction；`MA-SC-019`的完整组织、thumbnail、proxy等能力仍未完成。
+唯一 Router/ProjectSession transaction；`MA-SC-019`的完整组织、proxy等能力仍未完成，代表缩略图按本节要求由当前 Media Panel 提供。
 
 | Panel 状态 | 可观察要求 | 主恢复动作 |
 | --- | --- | --- |
@@ -418,8 +418,8 @@ Media Panel observation：空状态复用 Import action、Asset 列表/详情、
 状态的 Strict Replace 和既有 Asset 的独立 Strict Stream Reselect。Relink/Replace/Reselect 提供候选选择、异步严格
 检查、兼容/影响摘要、取消与二次新鲜度确认；Replace 明确显示内容替换，Reselect 明确显示当前/候选 Stream、confirmed
 selection及受影响 Stream/Clip/Preview/Export，并经唯一 Router/ProjectSession 提交。它不提供
-Accept Current Media、Source Monitor、Add to Sequence、Asset 删除、搜索、筛选、排序、真实 thumbnail、
-proxy 或 cache；本批删除的轻量UI不构成这些未实现能力的实现。
+Accept Current Media、Source Monitor、Add to Sequence、Asset 删除、搜索、筛选、排序、Timeline filmstrip/waveform、
+proxy 或磁盘 cache；代表缩略图使用 `movix.media` 的可重建内存 artifact/cache，本批删除的轻量UI不构成这些未实现能力的实现。
 
 ### 10.1 Asset 摘要
 
@@ -458,7 +458,7 @@ proxy 或 cache；本批删除的轻量UI不构成这些未实现能力的实现
 
 | 画面 | 用户目的 | 时间语义 | R1b 边界 |
 | --- | --- | --- | --- |
-| Media representative thumbnail | 在 Asset 列表中稳定识别素材 | 一个稳定、确定、revision-aware且可解释的 Asset/Stream presentation time | 使用独立代表图政策；普通cache预算服从`OPEN-076`，图像尺寸仍待后续Contract/实现验证 |
+| Media representative thumbnail | 在 Asset 列表中稳定识别素材 | 一个稳定、确定、revision-aware且可解释的 Asset/Stream presentation time | 使用独立代表图政策；v1显示规格、采样和artifact规则见 Expected Media Baseline §19.6；普通cache预算服从`OPEN-076` |
 | Source Monitor frame | 浏览源、播放、逐帧和设置 source range | 当前 Source Monitor position | Preview/Monitoring 详细需求拥有交互 |
 | Timeline Clip filmstrip | 随 Clip trim、可见宽度和缩放识别 Timeline 内容 | Clip source mapping + Timeline 可见范围 | Timeline 详细需求拥有密度、重采样和 trim-sensitive 规则 |
 
@@ -489,7 +489,7 @@ Media thumbnail 不能冒充 Source Monitor 当前帧；Timeline filmstrip 也�
 
 ### 11.4 Media代表图与Timeline filmstrip分离政策 — `OPEN-008`
 
-`OPEN-008` 已锁定方案B：Media使用稳定、确定、revision-aware的Asset代表图；Timeline filmstrip必须随可见范围、zoom和trim变化按Clip source mapping重新采样。Media代表图不能冒充Source Monitor当前帧，Timeline也不能长期复用单张Asset代表图掩盖source mapping变化。普通可重建cache预算服从`OPEN-076`；具体图像尺寸、Timeline密度和重采样算法仍待后续Contract/实现验证，这些参数尚未实现不表示`OPEN-008`仍处于待决状态。
+`OPEN-008` 已锁定方案B：Media使用稳定、确定、revision-aware的Asset代表图；Timeline filmstrip必须随可见范围、zoom和trim变化按Clip source mapping重新采样。Media代表图不能冒充Source Monitor当前帧，Timeline也不能长期复用单张Asset代表图掩盖source mapping变化。代表图v1的显示规格、采样和重建内存cache见 Expected Media Baseline §19.6；Timeline密度和重采样算法仍待后续Contract/实现验证，这些参数尚未实现不表示`OPEN-008`仍处于待决状态。
 
 ## 12. Add to Sequence / Timeline 交接
 
@@ -830,4 +830,4 @@ Media不拥有多机位监看、实时角度切换、切点、精修或节目输
 - R0 仍是已审核总需求基线；R1a 仍是已审核 Workspace / Project 基线。本文不改变R0 Requirement ID、优先级或122条总数；`MED-009`因`OPEN-015`锁定而从`OPEN`收敛为`LOCKED`，其余Requirement行级状态不变。
 - `OPEN-021`、`OPEN-025`及除`OPEN-051/053`外的既有Media决定继续保持原审核状态。旧统计只解释2026-07-24基线；`OPEN-051/053`已由`OPEN-051-R/053-R` supersede，本次不追溯重算全局历史统计。
 - 当前integration changeset的001A已删除Core/Project JSON/Simple Plan旧reader/migration/opaque路线；001B已完成media/program/shared preflight五态，001C1已完成唯一owner batch/provenance，001C2已删除app层Accept/legacy/opaque并切换storage/Open，001C3曾完成Qt Preview/Export batch-only runtime接线；本批又删除了只提供Asset列表、粗略baseline标签和独立Recheck的轻量Media Panel及其命令/交互路线。001C4已删除没有真实生产consumer的旧Import/Replace/Relink私有mutation/history foundation及其test-only oracle；后续正式Import、Media Panel observation、Strict Relink、Strict Replace与Strict Stream Reselect已通过当前Review/Router/ProjectSession路径接入，完整Media Panel仍属于后续独立Media产品阶段。
-- 正式Import、有效集合Project Import history、严格Relink与Strict Replace已形成当前自动实现闭环；Strict Stream Reselect已有实现路径和聚焦自动回归，但不关闭完整Media产品场景，且这些正式入口的物理Windows GUI仍为`DEFERRED`。thumbnail、bins、search、proxy与multicam仍未形成完整产品闭环；本reset设计不完成这些能力。
+- 正式Import、有效集合Project Import history、严格Relink与Strict Replace已形成当前自动实现闭环；Strict Stream Reselect已有实现路径和聚焦自动回归，但不关闭完整Media产品场景，且这些正式入口的物理Windows GUI仍为`DEFERRED`。代表缩略图已按 `MA-SC-020/021`、`MED-005` 和 `OPEN-008` 形成当前 Media Panel 子范围闭环；bins、search、proxy与multicam仍未形成完整产品闭环，本reset设计不完成这些能力。

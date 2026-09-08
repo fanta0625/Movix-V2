@@ -40,6 +40,7 @@ def _asset(
     *,
     baseline: object,
     streams: tuple[object, ...] | None = None,
+    confirmed_stream_ids: tuple[str, ...] | None = None,
 ):
     from movix.core import (
         Asset,
@@ -69,6 +70,7 @@ def _asset(
         ),
         expected_media_baseline=baseline,
         streams=values,
+        confirmed_stream_ids=confirmed_stream_ids,
     )
 
 
@@ -540,6 +542,12 @@ def test_media_panel_zh_catalogue_has_no_english_status_fallback() -> None:
         assert QCoreApplication.translate(
             "_WorkspaceMediaPanel", "Check cancelled"
         ) == "检查已取消"
+        assert QCoreApplication.translate(
+            "_WorkspaceMediaPanel", "Loading representative thumbnail"
+        ) == "正在加载代表缩略图"
+        assert QCoreApplication.translate(
+            "_WorkspaceMediaPanel", "Confirm one representative video stream"
+        ) == "请确认一个代表视频流"
     finally:
         owner.close()
 
@@ -647,6 +655,12 @@ def test_projection_statuses_are_explicit_and_use_distinct_placeholders(
         MediaObservationOutcome.FAILED,
         MediaObservationReason.MEDIA_OPEN_FAILED,
     )
+    unsupported = AssetUnresolvedMedia(
+        verified.id,
+        observed.location,
+        MediaObservationOutcome.UNKNOWN,
+        MediaObservationReason.UNSUPPORTED_LOCATOR,
+    )
 
     projections = {
         "checking": _projection_for_asset(verified, checking=True),
@@ -668,6 +682,12 @@ def test_projection_statuses_are_explicit_and_use_distinct_placeholders(
         "decode_failure": _projection_for_asset(
             verified, observation=decode_failure, checking=False
         ),
+        "unsupported": _projection_for_asset(
+            verified, observation=unsupported, checking=False
+        ),
+        "cancelled": _projection_for_asset(
+            verified, cancelled=True, checking=False
+        ),
         "unbound": _projection_for_asset(unbound, checking=False),
         "binding_mismatch": _projection_for_asset(
             audio_only, observation=observed_for(audio_only), checking=False
@@ -683,17 +703,153 @@ def test_projection_statuses_are_explicit_and_use_distinct_placeholders(
         "missing": "missing",
         "offline": "offline",
         "decode_failure": "decode_failure",
+        "unsupported": "unsupported",
+        "cancelled": "check_cancelled",
         "unbound": "unbound",
         "binding_mismatch": "binding_mismatch",
         "audio": "checking",
         "mixed": "checking",
     }
     assert projections["audio"].placeholder_token == "audio"
-    assert projections["mixed"].placeholder_token == "mixed"
+    assert projections["mixed"].placeholder_token == "checking"
+    assert projections["changed"].placeholder_token == "changed"
     assert projections["decode_failure"].placeholder_token == "decode_failure"
+    assert projections["unsupported"].thumbnail_state == "unsupported"
+    assert projections["cancelled"].thumbnail_state == "cancelled"
     assert _projection_for_asset(multi_stream, checking=True).duration_summary == (
         "Stream durations differ"
     )
+
+
+def test_multiple_confirmed_video_streams_require_an_explicit_representative(
+    tmp_path: Path,
+) -> None:
+    from movix.core import (
+        ContainerStreamBinding,
+        FrameRate,
+        StreamKind,
+        Time,
+        VideoStream,
+    )
+    from movix.ui.qt._workspace_media_panel import _projection_for_asset
+    from tests.preflight.expected_media_support import expected_media_baseline
+
+    asset = _asset(
+        "multi-video",
+        tmp_path / "multi-video.mov",
+        baseline=expected_media_baseline(),
+        streams=(
+            VideoStream(
+                "video-a",
+                duration=Time.seconds(1),
+                frame_rate=FrameRate(25),
+                binding=ContainerStreamBinding(0, StreamKind.VIDEO, 11),
+            ),
+            VideoStream(
+                "video-b",
+                duration=Time.seconds(1),
+                frame_rate=FrameRate(25),
+                binding=ContainerStreamBinding(2, StreamKind.VIDEO, 12),
+            ),
+        ),
+        confirmed_stream_ids=("video-a", "video-b"),
+    )
+
+    projection = _projection_for_asset(asset, checking=True)
+
+    assert projection.thumbnail_state == "no_representative_stream"
+    assert projection.thumbnail_text == (
+        "Confirm one representative video stream"
+    )
+    assert projection.placeholder_token == "no_representative_stream"
+
+
+def test_formal_panel_renders_real_thumbnail_without_project_side_effects(
+    tmp_path: Path,
+    qt_application: object,
+) -> None:
+    from movix.core import (
+        LocalSemanticMediaTarget,
+        MediaPathFlavor,
+        create_project_semantic_snapshot,
+    )
+    from movix.media import (
+        CadenceProbeMode,
+        import_probed_asset,
+        probe_local_media,
+    )
+    from movix.ui.qt import WorkspaceWindow
+    from tests.core.support import make_empty_project
+
+    media_path = (
+        Path(__file__).parents[1] / "fixtures" / "media" / "video_only.mp4"
+    ).resolve()
+    target_path = str(media_path).replace("\\", "/")
+    project = make_empty_project(
+        name="Real Thumbnail",
+        project_id="real-thumbnail",
+    )
+    asset = import_probed_asset(
+        project,
+        probe_local_media(
+            media_path,
+            cadence_probe_mode=CadenceProbeMode.FULL_SCAN,
+        ),
+        asset_id="asset-real-thumbnail",
+        name="Real thumbnail fixture",
+        semantic_media_target=LocalSemanticMediaTarget(
+            MediaPathFlavor.WINDOWS,
+            target_path,
+        ),
+        confirmed_stream_ids=("video-stream-0",),
+    )
+    source = tmp_path / "real-thumbnail.movix"
+    project.save_json(source)
+
+    window = WorkspaceWindow()
+    try:
+        assert window.open_project(source) is not None
+        runtime = window._current_runtime()
+        assert runtime is not None
+        media_runtime = runtime.media_panel_runtime
+        assert media_runtime is not None
+        panel = media_runtime.panel
+        _wait_until(
+            lambda: panel.projections
+            and panel.projections[0].thumbnail_state == "ready"
+        )
+
+        projection = panel.projections[0]
+        artifact = projection.thumbnail_artifact
+        assert artifact is not None
+        assert artifact.width_pixels > 0
+        assert artifact.height_pixels > 0
+        assert any(artifact.rgb_bytes)
+        assert artifact.binding.container_stream_index == 0
+        assert panel.asset_list.sizeHintForRow(0) == 84
+
+        tab = window.workspace.observe().tabs[0]
+        before = window.workspace.get_project_session(
+            tab_id=tab.tab_id,
+            session_id=tab.session_id,
+        ).observe()
+        before_snapshot = create_project_semantic_snapshot(before.project)
+        before_revision = before.state.project_revision
+        window.hide()
+        qt_application.processEvents()
+        window.show()
+        qt_application.processEvents()
+        after = window.workspace.get_project_session(
+            tab_id=tab.tab_id,
+            session_id=tab.session_id,
+        ).observe()
+        assert (
+            create_project_semantic_snapshot(after.project) == before_snapshot
+        )
+        assert after.state.project_revision == before_revision
+        assert after.editing == before.editing
+    finally:
+        _dispose(window)
 
 
 def test_tabs_keep_exact_media_runtime_scope_and_late_work_stays_closed(

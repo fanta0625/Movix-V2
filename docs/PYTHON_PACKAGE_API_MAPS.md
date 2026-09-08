@@ -103,7 +103,7 @@
 
 上述47项已经从`movix.preflight`根公开；名称、数量和可导入性以`src/movix/preflight/__init__.py`的`__all__`为代码真相。Preview/Export adapter分别由app/export拥有，共享package不拥有产品lifecycle或backend。
 
-## 7. `movix.media`（54）
+## 7. `movix.media`（63）
 
 | 能力族 / owner module | 当前公共名称 | 详细Contract与测试 |
 | --- | --- | --- |
@@ -115,8 +115,9 @@
 | probe / `movix.media.probe` | `CadenceProbeMode`, `IgnoredStream`, `MediaDiagnostic`, `MediaProbe`, `ProbedAudioStream`, `ProbedStream`, `ProbedVideoStream`, `probe_local_media` | [Media Probe / Import](media/MEDIA_PROBE_IMPORT_V0_1.md)，`tests/media/test_probe_models.py` |
 | expected-media observation/comparison / `movix.media._expected_media_observation` | `MediaUriKind`, `ExpectedMediaLocation`, `MediaLocationObservation`, `ExpectedAssetMediaBaselineView`, `MediaObservationOutcome`, `MediaObservationReason`, `AssetObservedMedia`, `AssetUnavailableMedia`, `AssetUnresolvedMedia`, `AssetMediaObservation`, `MediaComparisonPurpose`, `MediaBaselineMismatchCode`, `MediaBaselineUnverified`, `MediaBaselineMatch`, `MediaBaselineChanged`, `MediaBaselineComparison`, `observe_media_target`, `compare_media_revision_signatures`, `adapt_probe_to_expected_media_baseline` | [Expected Media Baseline](media/EXPECTED_MEDIA_BASELINE_V0_1.md)，`tests/media/test_expected_media_observation.py`、`tests/media/test_probe_models.py` |
 | async observation owner / `movix.media.observation_owner` | `MediaObservationBatchDelivery`, `MediaObservationBatchRequest`, `MediaObservationBatchSubscription`, `MediaObservationDelivery`, `MediaObservationFailure`, `MediaObservationFailureReason`, `MediaObservationLifecycle`, `MediaObservationOwner`, `MediaObservationRequest`, `MediaObservationScope`, `MediaObservationWorkKey` | [Expected Media Baseline](media/EXPECTED_MEDIA_BASELINE_V0_1.md)，[Media Probe / Import](media/MEDIA_PROBE_IMPORT_V0_1.md)，`tests/media/test_observation_owner.py` |
+| representative thumbnail artifact/owner / `movix.media.representative_thumbnail` | `REPRESENTATIVE_THUMBNAIL_IMPLEMENTATION_REVISION`, `RepresentativeThumbnailArtifact`, `RepresentativeThumbnailDelivery`, `RepresentativeThumbnailLifecycle`, `RepresentativeThumbnailOwner`, `RepresentativeThumbnailRequest`, `RepresentativeThumbnailResult`, `RepresentativeThumbnailState`, `RepresentativeThumbnailSubscription` | [Expected Media Baseline §19.6](media/EXPECTED_MEDIA_BASELINE_V0_1.md)，`tests/media/test_representative_thumbnail.py` |
 
-上述53项已经从`movix.media`根公开；expected-media observation/comparison与异步owner的实现分别由对应owner module持有，真实consumer只使用batch入口和final batch DTO。Core的`ExpectedMediaBaseline`与`PhysicalStreamSignature`不从`movix.media`重新导出；其他probe/import/binding/audio public API保持不变。
+上述63项已经从`movix.media`根公开；expected-media observation/comparison、异步owner与representative thumbnail artifact/owner的实现分别由对应owner module持有，真实consumer只使用各自的 immutable request/delivery 入口。Core的`ExpectedMediaBaseline`与`PhysicalStreamSignature`不从`movix.media`重新导出；其他probe/import/binding/audio public API保持不变。
 
 ## 8. `movix.export`（91）
 

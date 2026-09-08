@@ -1229,6 +1229,19 @@ No visible video; canonical silence</source>
     </message>
     <message><source>Check cancelled</source><translation>检查已取消</translation></message>
     <message><source>Recheck the media</source><translation>请重新检查媒体</translation></message>
+    <message><source>Loading representative thumbnail</source><translation>正在加载代表缩略图</translation></message>
+    <message><source>Audio only; no thumbnail</source><translation>仅音频；无缩略图</translation></message>
+    <message><source>Confirm one representative video stream</source><translation>请确认一个代表视频流</translation></message>
+    <message><source>Thumbnail unavailable offline</source><translation>离线，无法提供缩略图</translation></message>
+    <message><source>Thumbnail invalidated by media change</source><translation>媒体变化，缩略图已失效</translation></message>
+    <message><source>Thumbnail unavailable; stream unbound</source><translation>流未绑定，无法提供缩略图</translation></message>
+    <message><source>Thumbnail invalidated by binding mismatch</source><translation>绑定不匹配，缩略图已失效</translation></message>
+    <message><source>Thumbnail unsupported</source><translation>不支持缩略图</translation></message>
+    <message><source>Thumbnail decode failed</source><translation>缩略图解码失败</translation></message>
+    <message><source>Thumbnail request cancelled</source><translation>缩略图请求已取消</translation></message>
+    <message><source>Thumbnail request is stale</source><translation>缩略图请求已过期</translation></message>
+    <message><source>Thumbnail request closed</source><translation>缩略图请求已关闭</translation></message>
+    <message><source>Thumbnail unavailable</source><translation>无法提供缩略图</translation></message>
     <message><source>Unverified</source><translation>未验证</translation></message>
     <message><source>Recheck after the file changes</source><translation>文件变化后请重新检查</translation></message>
     <message><source>Match</source><translation>匹配</translation></message>

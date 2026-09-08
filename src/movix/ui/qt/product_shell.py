@@ -1713,6 +1713,7 @@ class WorkspaceWindow(QMainWindow):
             project_revision=tab.project_revision,
             session=session_owner,
             observation_owner=self._workspace.media_observation_owner,
+            thumbnail_owner=self._workspace.media_thumbnail_owner,
             import_action=self._actions["import_media"],
             parent=page,
         )

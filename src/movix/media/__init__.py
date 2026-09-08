@@ -63,6 +63,17 @@ from .observation_owner import (
     MediaObservationScope,
     MediaObservationWorkKey,
 )
+from .representative_thumbnail import (
+    REPRESENTATIVE_THUMBNAIL_IMPLEMENTATION_REVISION,
+    RepresentativeThumbnailArtifact,
+    RepresentativeThumbnailDelivery,
+    RepresentativeThumbnailLifecycle,
+    RepresentativeThumbnailOwner,
+    RepresentativeThumbnailRequest,
+    RepresentativeThumbnailResult,
+    RepresentativeThumbnailState,
+    RepresentativeThumbnailSubscription,
+)
 
 __all__ = [
     "AudioOutputSpec",
@@ -119,4 +130,13 @@ __all__ = [
     "MediaObservationRequest",
     "MediaObservationScope",
     "MediaObservationWorkKey",
+    "REPRESENTATIVE_THUMBNAIL_IMPLEMENTATION_REVISION",
+    "RepresentativeThumbnailArtifact",
+    "RepresentativeThumbnailDelivery",
+    "RepresentativeThumbnailLifecycle",
+    "RepresentativeThumbnailOwner",
+    "RepresentativeThumbnailRequest",
+    "RepresentativeThumbnailResult",
+    "RepresentativeThumbnailState",
+    "RepresentativeThumbnailSubscription",
 ]
