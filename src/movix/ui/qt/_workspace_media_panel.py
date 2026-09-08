@@ -209,6 +209,7 @@ class _WorkspaceMediaPanel(QWidget):
     recheck_requested = Signal(str)
     relink_requested = Signal(str)
     replace_requested = Signal(str)
+    reselect_streams_requested = Signal(str)
 
     def __init__(self, import_action: QAction, parent: QWidget) -> None:
         super().__init__(parent)
@@ -276,6 +277,27 @@ class _WorkspaceMediaPanel(QWidget):
         )
         self._replace_button.setEnabled(False)
         self._replace_button.clicked.connect(self._emit_replace)
+        self._reselect_button = QToolButton(self._toolbar)
+        self._reselect_button.setObjectName("movix-media-panel-reselect-streams")
+        self._reselect_button.setIcon(
+            self.style().standardIcon(QStyle.StandardPixmap.SP_BrowserReload)
+        )
+        self._reselect_button.setText(self.tr("Reselect Streams…"))
+        self._reselect_button.setToolButtonStyle(
+            Qt.ToolButtonStyle.ToolButtonTextBesideIcon
+        )
+        self._reselect_button.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        self._reselect_button.setToolTip(
+            self.tr("Choose physical Streams for the selected Asset")
+        )
+        self._reselect_button.setStatusTip(
+            self.tr("Choose physical Streams for the selected Asset")
+        )
+        self._reselect_button.setAccessibleName(
+            self.tr("Choose physical Streams for the selected Asset")
+        )
+        self._reselect_button.setEnabled(False)
+        self._reselect_button.clicked.connect(self._emit_reselect_streams)
         toolbar_layout = QHBoxLayout(self._toolbar)
         toolbar_layout.setContentsMargins(8, 6, 8, 4)
         toolbar_layout.setSpacing(4)
@@ -284,6 +306,7 @@ class _WorkspaceMediaPanel(QWidget):
         toolbar_layout.addWidget(self._summary)
         toolbar_layout.addWidget(self._relink_button)
         toolbar_layout.addWidget(self._replace_button)
+        toolbar_layout.addWidget(self._reselect_button)
         toolbar_layout.addWidget(self._recheck_button)
 
         self._empty_page = QWidget(self)
@@ -386,6 +409,7 @@ class _WorkspaceMediaPanel(QWidget):
         self._summary.setText(self.tr("No media assets yet."))
         self._relink_button.setEnabled(False)
         self._replace_button.setEnabled(False)
+        self._reselect_button.setEnabled(False)
         self._recheck_button.setEnabled(False)
 
     def _selection_changed(
@@ -406,6 +430,7 @@ class _WorkspaceMediaPanel(QWidget):
             self._details.clear()
             self._relink_button.setEnabled(False)
             self._replace_button.setEnabled(False)
+            self._reselect_button.setEnabled(False)
             self._recheck_button.setEnabled(False)
             return
         detail = "\n".join(
@@ -429,6 +454,9 @@ class _WorkspaceMediaPanel(QWidget):
         self._replace_button.setEnabled(
             projection.status_token == "changed"
         )
+        self._reselect_button.setEnabled(
+            projection.status_token != "checking"
+        )
 
     def _emit_recheck(self) -> None:
         projection = _selected_projection(self._list)
@@ -444,6 +472,11 @@ class _WorkspaceMediaPanel(QWidget):
         projection = _selected_projection(self._list)
         if projection is not None and projection.status_token == "changed":
             self.replace_requested.emit(projection.asset_id)
+
+    def _emit_reselect_streams(self) -> None:
+        projection = _selected_projection(self._list)
+        if projection is not None and projection.status_token != "checking":
+            self.reselect_streams_requested.emit(projection.asset_id)
 
 
 class _WorkspaceMediaPanelRuntime(QWidget):

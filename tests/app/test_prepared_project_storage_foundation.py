@@ -966,12 +966,12 @@ def test_public_api_and_schema_are_on_the_native_product_route() -> None:
     }
 
     assert len(core.__all__) == len(set(core.__all__)) == 57
-    assert len(editing.__all__) == len(set(editing.__all__)) == 23
+    assert len(editing.__all__) == len(set(editing.__all__)) == 24
     assert "RenameTrackEdit" in editing.__all__
     assert editing.RenameTrackEdit is RenameTrackEdit
     assert "ReorderTrackEdit" in editing.__all__
     assert editing.ReorderTrackEdit is ReorderTrackEdit
-    assert len(app.__all__) == len(set(app.__all__)) == 145
+    assert len(app.__all__) == len(set(app.__all__)) == 150
     assert private_names.isdisjoint(app.__all__)
     assert core.PROJECT_JSON_SCHEMA == "movix.project.v0.4"
     project = core.Project.create(

@@ -162,6 +162,20 @@ def test_asset_rows_details_and_recheck_are_runtime_only(
     assert projection.status_text == "Match"
     assert projection.full_path == str(media_path.resolve()).replace("\\", "/")
     assert panel.asset_list.item(0).toolTip() == projection.full_path
+    reselect_button = panel.findChild(
+        QToolButton,
+        "movix-media-panel-reselect-streams",
+    )
+    assert reselect_button is not None and reselect_button.isEnabled()
+    monkeypatch.setattr(
+        window,
+        "_reselect_media_streams",
+        lambda *_args: None,
+    )
+    reselect_intents: list[str] = []
+    panel.reselect_streams_requested.connect(reselect_intents.append)
+    reselect_button.click()
+    assert reselect_intents == ["asset-camera"]
     details = panel.findChild(QLabel, "movix-media-asset-details")
     assert details is not None
     assert projection.full_path in details.text()

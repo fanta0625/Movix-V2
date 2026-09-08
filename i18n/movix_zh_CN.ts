@@ -694,6 +694,26 @@ No visible video; canonical silence</source>
         <source>The candidate content is already in use.</source>
         <translation>候选内容已在使用中。</translation>
     </message>
+    <message>
+        <source>The Stream Reselect target is no longer current.</source>
+        <translation>流重新选择目标已不再是当前目标。</translation>
+    </message>
+    <message>
+        <source>The Project is not ready for Stream Reselect.</source>
+        <translation>项目尚未准备好进行流重新选择。</translation>
+    </message>
+    <message>
+        <source>The Stream Reselect review is stale and was discarded.</source>
+        <translation>流重新选择复查结果已失效并被丢弃。</translation>
+    </message>
+    <message>
+        <source>Stream Reselect completed; the Media Panel, Preview, and Export were refreshed.</source>
+        <translation>流重新选择已完成；媒体面板、预览和导出已刷新。</translation>
+    </message>
+    <message>
+        <source>The selected Stream bindings are already in use.</source>
+        <translation>所选流绑定已在使用中。</translation>
+    </message>
 </context>
 <context>
     <name>MediaImportReviewDialog</name>
@@ -1244,7 +1264,68 @@ No visible video; canonical silence</source>
     <message><source>Relink selected media</source><translation>重链接所选媒体</translation></message>
     <message><source>Replace Media…</source><translation>替换媒体…</translation></message>
     <message><source>Replace selected media content</source><translation>替换所选媒体内容</translation></message>
+    <message><source>Reselect Streams…</source><translation>重新选择流…</translation></message>
+    <message><source>Choose physical Streams for the selected Asset</source><translation>为所选 Asset 选择物理流</translation></message>
     <message><source>Restore the expected file or use Replace Media</source><translation>请恢复预期文件或使用“替换媒体”</translation></message>
+</context>
+<context>
+    <name>MediaStreamReselectReviewDialog</name>
+    <message><source>Reselect Streams</source><translation>重新选择流</translation></message>
+    <message><source>Choose the physical Stream for every Core Stream. The Project is unchanged until the second confirmation.</source><translation>请为每个 Core Stream 选择物理流。完成第二次确认前项目不会改变。</translation></message>
+    <message><source>Asset location</source><translation>Asset 位置</translation></message>
+    <message><source>Evidence</source><translation>证据</translation></message>
+    <message><source>Checking current media for complete evidence…</source><translation>正在检查当前媒体以取得完整证据…</translation></message>
+    <message><source>No physical Stream evidence yet.</source><translation>尚无物理流证据。</translation></message>
+    <message><source>Physical candidates</source><translation>物理候选流</translation></message>
+    <message><source>{count} physical Stream candidate(s) were observed.</source><translation>已观察到 {count} 个物理流候选。</translation></message>
+    <message><source>Core Stream</source><translation>Core Stream</translation></message>
+    <message><source>Current binding / confirmed</source><translation>当前绑定 / 已确认</translation></message>
+    <message><source>Physical Stream</source><translation>物理 Stream</translation></message>
+    <message><source>Confirm use</source><translation>确认使用</translation></message>
+    <message><source>Choose one physical Stream explicitly; no default is used.</source><translation>请明确选择一个物理流；不会使用默认选择。</translation></message>
+    <message><source>Physical Stream for {stream}</source><translation>{stream} 的物理流</translation></message>
+    <message><source>Choose a physical Stream…</source><translation>选择物理流…</translation></message>
+    <message><source>Use</source><translation>使用</translation></message>
+    <message><source>Confirm use of Core Stream {stream}</source><translation>确认使用 Core Stream {stream}</translation></message>
+    <message><source>Choose one physical Stream for each Core Stream and confirm the intended set.</source><translation>请为每个 Core Stream 选择一个物理流，并确认所需集合。</translation></message>
+    <message><source>No Project change was made.</source><translation>项目未发生变化。</translation></message>
+    <message><source>Review Selection</source><translation>复查选择</translation></message>
+    <message><source>Cancel</source><translation>取消</translation></message>
+    <message><source>Confirm Stream Reselect</source><translation>确认重新选择流</translation></message>
+    <message><source>Fresh complete evidence is ready for explicit review ({count} physical Stream candidate(s)).</source><translation>新鲜完整证据已就绪，可进行明确复查（{count} 个物理流候选）。</translation></message>
+    <message><source>No physical Stream candidates are available.</source><translation>没有可用的物理流候选。</translation></message>
+    <message><source>The current media could not provide complete evidence.</source><translation>当前媒体无法提供完整证据。</translation></message>
+    <message><source>The complete media check could not be started.</source><translation>无法开始完整媒体检查。</translation></message>
+    <message><source>No Project change was made. Return safely or retry.</source><translation>项目未发生变化。请安全返回或重试。</translation></message>
+    <message><source>The selection could not be checked and was discarded.</source><translation>无法检查该选择，已丢弃。</translation></message>
+    <message><source>The Project changed while the Streams were checked.</source><translation>检查流期间项目发生了变化。</translation></message>
+    <message><source>The review was discarded safely; close and retry.</source><translation>复查结果已安全丢弃；请关闭后重试。</translation></message>
+    <message><source>The explicit selection matches the current Project. The second confirmation will make no Project change.</source><translation>明确选择与当前项目一致。第二次确认不会改变项目。</translation></message>
+    <message><source>The explicit Stream selection is legal for all current references. Review the impact before confirming again.</source><translation>明确的流选择对当前所有引用均合法。再次确认前请复查影响。</translation></message>
+    <message><source>New bindings: {mapping}; Streams: {streams}; Clips: {clips}; Preview and Export will be refreshed after commit.</source><translation>新绑定：{mapping}；流：{streams}；Clip：{clips}；提交后将刷新预览和导出。</translation></message>
+    <message><source>none</source><translation>无</translation></message>
+    <message><source>Selection rejected: {reasons}</source><translation>选择已拒绝：{reasons}</translation></message>
+    <message><source>Video</source><translation>视频</translation></message>
+    <message><source>Audio</source><translation>音频</translation></message>
+    <message><source>confirmed</source><translation>已确认</translation></message>
+    <message><source>not confirmed</source><translation>未确认</translation></message>
+    <message><source>unbound; {confirmed}</source><translation>未绑定；{confirmed}</translation></message>
+    <message><source>global #{index}; format ID {format_id}; {confirmed}</source><translation>全局 #{index}；格式 ID {format_id}；{confirmed}</translation></message>
+    <message><source>global #{index} | {kind} | format ID {format_id}</source><translation>全局 #{index} | {kind} | 格式 ID {format_id}</translation></message>
+    <message><source>complete evidence was not ready</source><translation>完整证据尚未就绪</translation></message>
+    <message><source>the review belongs to an older tab or Project revision</source><translation>复查属于旧标签页或项目修订</translation></message>
+    <message><source>the Asset location did not match its evidence</source><translation>Asset 位置与其证据不一致</translation></message>
+    <message><source>the current media could not be fully observed</source><translation>当前媒体无法完成观察</translation></message>
+    <message><source>the selected Asset is no longer available</source><translation>所选 Asset 已不可用</translation></message>
+    <message><source>choose every Core Stream and confirm at least one Stream</source><translation>请为每个 Core Stream 选择并至少确认一个流</translation></message>
+    <message><source>the selection did not cover the current Core Stream set</source><translation>该选择未覆盖当前 Core Stream 集合</translation></message>
+    <message><source>one physical Stream was selected more than once</source><translation>同一个物理流被选择了多次</translation></message>
+    <message><source>the physical Stream set cannot preserve all Core Stream identities</source><translation>物理流集合无法保留全部 Core Stream 身份</translation></message>
+    <message><source>a selected physical Stream has the wrong kind</source><translation>所选物理流的类型错误</translation></message>
+    <message><source>an existing Clip source range is not legal</source><translation>现有 Clip 源范围不合法</translation></message>
+    <message><source>a referenced Stream cannot be removed from the confirmed set</source><translation>不能将被引用的流从已确认集合中移除</translation></message>
+    <message><source>an existing A/V link no longer maps to one presentation range</source><translation>现有 A/V 链接不再映射到同一呈现范围</translation></message>
+    <message><source>the current media changed; use Replace Media</source><translation>当前媒体已发生变化；请使用“替换媒体”</translation></message>
 </context>
 <context>
     <name>MediaRelinkReviewDialog</name>

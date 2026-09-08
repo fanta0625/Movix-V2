@@ -228,6 +228,52 @@ class ReplaceMediaAssetEdit:
 
 
 @dataclass(frozen=True, slots=True)
+class ReselectMediaStreamsEdit:
+    """Change explicit physical bindings and confirmed stream selection."""
+
+    asset_id: EntityId
+    streams: tuple[AssetStream, ...]
+    confirmed_stream_ids: tuple[EntityId, ...]
+    expected_media_baseline: ExpectedMediaBaseline | None
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "asset_id",
+            _require_entity_id(self.asset_id, field_name="asset_id"),
+        )
+        if not isinstance(self.streams, tuple) or not self.streams:
+            raise TypeError("streams must be a non-empty tuple")
+        if any(
+            not isinstance(stream, (VideoStream, AudioStream))
+            for stream in self.streams
+        ):
+            raise TypeError("streams must contain AssetStream values")
+        stream_ids = tuple(stream.id for stream in self.streams)
+        if len(stream_ids) != len(set(stream_ids)):
+            raise ValueError("streams must contain unique stream IDs")
+        confirmed = tuple(self.confirmed_stream_ids)
+        if not confirmed or any(not isinstance(value, str) for value in confirmed):
+            raise TypeError(
+                "confirmed_stream_ids must contain at least one string"
+            )
+        if len(confirmed) != len(set(confirmed)):
+            raise ValueError("confirmed_stream_ids must be unique")
+        if not set(confirmed).issubset(set(stream_ids)):
+            raise ValueError(
+                "confirmed_stream_ids must refer to streams in the edit"
+            )
+        object.__setattr__(self, "confirmed_stream_ids", confirmed)
+        if self.expected_media_baseline is not None and not isinstance(
+            self.expected_media_baseline,
+            ExpectedMediaBaseline,
+        ):
+            raise TypeError(
+                "expected_media_baseline must be an ExpectedMediaBaseline or None"
+            )
+
+
+@dataclass(frozen=True, slots=True)
 class RenameTrackEdit:
     track_id: EntityId
     new_name: str
@@ -273,6 +319,7 @@ ProjectEditOperation: TypeAlias = (
     | ImportMediaAssetsEdit
     | RelinkMediaAssetEdit
     | ReplaceMediaAssetEdit
+    | ReselectMediaStreamsEdit
     | RenameTrackEdit
     | ReorderTrackEdit
 )
@@ -288,6 +335,7 @@ _OPERATION_TYPES = (
     ImportMediaAssetsEdit,
     RelinkMediaAssetEdit,
     ReplaceMediaAssetEdit,
+    ReselectMediaStreamsEdit,
     RenameTrackEdit,
     ReorderTrackEdit,
 )
@@ -398,6 +446,28 @@ def _build_project_mutation_transaction(
                     streams=operation.streams,
                     expected_media_baseline=operation.expected_media_baseline,
                     confirmed_stream_ids=current.confirmed_stream_ids,
+                    metadata=current.metadata,
+                ),
+            )
+        elif isinstance(operation, ReselectMediaStreamsEdit):
+            if "assets" not in family_order:
+                family_order.append("assets")
+            current = working.get_asset(operation.asset_id)
+            if tuple(stream.id for stream in operation.streams) != tuple(
+                stream.id for stream in current.streams
+            ):
+                raise ValueError(
+                    "ReselectMediaStreamsEdit must preserve Core stream IDs"
+                )
+            working._replace_asset(
+                asset_id=operation.asset_id,
+                replacement=Asset(
+                    id=current.id,
+                    name=current.name,
+                    semantic_media_target=current.semantic_media_target,
+                    streams=operation.streams,
+                    expected_media_baseline=operation.expected_media_baseline,
+                    confirmed_stream_ids=operation.confirmed_stream_ids,
                     metadata=current.metadata,
                 ),
             )

@@ -27,6 +27,7 @@ from movix.editing import (
     ProjectMutationOrigin,
     RelinkMediaAssetEdit,
     ReplaceMediaAssetEdit,
+    ReselectMediaStreamsEdit,
     ReplaceProgramSettingsEdit,
     SplitClipEdit,
 )
@@ -40,6 +41,10 @@ from .media_relink import (
 from .media_replace import (
     MediaReplaceCheck,
     evaluate_media_replace_candidate,
+)
+from .media_reselect import (
+    MediaStreamReselectCheck,
+    evaluate_media_stream_reselect_candidate,
 )
 from .project_session import (
     ProjectSessionError,
@@ -169,6 +174,7 @@ class CommandId(str, Enum):
     MEDIA_IMPORT = "media.import"
     MEDIA_RELINK = "media.relink"
     MEDIA_REPLACE = "media.replace"
+    MEDIA_RESELECT_STREAMS = "media.reselect_streams"
     APPLICATION_EXIT = "application.exit"
     EDIT_UNDO = "edit.undo"
     EDIT_REDO = "edit.redo"
@@ -670,6 +676,21 @@ class MediaReplaceConfirmation:
     def __post_init__(self) -> None:
         if not isinstance(self.check, MediaReplaceCheck):
             raise TypeError("check must be a MediaReplaceCheck")
+        if not self.check.accepted:
+            raise ValueError("check must be accepted before confirmation")
+        _identity(self.transaction_id, "transaction_id")
+
+
+@dataclass(frozen=True, slots=True)
+class MediaStreamReselectConfirmation:
+    """Immutable owner evidence accepted for one Stream Reselect attempt."""
+
+    check: MediaStreamReselectCheck
+    transaction_id: EntityId
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.check, MediaStreamReselectCheck):
+            raise TypeError("check must be a MediaStreamReselectCheck")
         if not self.check.accepted:
             raise ValueError("check must be accepted before confirmation")
         _identity(self.transaction_id, "transaction_id")
@@ -1214,6 +1235,20 @@ _COMMAND_DEFINITIONS = (
         "edit",
         "project_edit",
     ),
+    _definition(
+        CommandId.MEDIA_RESELECT_STREAMS,
+        _C,
+        None,
+        _CAPTURE,
+        (MediaStreamReselectConfirmation,),
+        _NO_RESUME,
+        "editing.reselect_streams",
+        (_T, _P),
+        _PRODUCT,
+        "media_reselect",
+        "edit",
+        "project_edit",
+    ),
     _definition(CommandId.APPLICATION_EXIT, _G, None, _FORBIDDEN, (ExitWorkspaceRequest,), (ContinueWorkspaceLifecycleRequest,), "workspace.exit_workspace", (_W,), _PRODUCT, "workspace", "exit", "lifecycle_effect"),
     _definition(CommandId.EDIT_UNDO, _C, None, _CAPTURE, _NONE, _NO_RESUME, "editing.undo", (_T, _P), _PRODUCT, "history_undo", "edit", "project_edit"),
     _definition(CommandId.EDIT_REDO, _C, None, _CAPTURE, _NONE, _NO_RESUME, "editing.redo", (_T, _P), _PRODUCT, "history_redo", "edit", "project_edit"),
@@ -1326,7 +1361,7 @@ _COMMAND_REGISTRY = MappingProxyType(
 )
 if (
     tuple(_COMMAND_REGISTRY) != tuple(CommandId)
-    or len(_COMMAND_REGISTRY) != 36
+    or len(_COMMAND_REGISTRY) != 37
     or any(key is not value.command_id for key, value in _COMMAND_REGISTRY.items())
 ):
     raise RuntimeError("Workspace command registry is incomplete or unordered")
@@ -2925,6 +2960,68 @@ class WorkspaceCommandRouter:
                         ),
                     ),
                     name="Replace Media",
+                    impact_summary=check.impact_summary,
+                    origin=ProjectMutationOrigin.MEDIA,
+                    transaction_id=payload.transaction_id,
+                )
+            )
+            return self._project_edit_result(origin, result)
+        if invocation.command_id is CommandId.MEDIA_RESELECT_STREAMS:
+            if b_projection is None or origin.target is None:
+                raise AssertionError(
+                    "Media Stream Reselect requires an exact target projection"
+                )
+            payload = invocation.payload
+            if not isinstance(payload, MediaStreamReselectConfirmation):
+                raise AssertionError(
+                    "Media Stream Reselect payload gate accepted an invalid value"
+                )
+            session = self._workspace.get_project_session(
+                tab_id=origin.target.tab_id,
+                session_id=origin.target.session_id,
+            )
+            context = session._observe_source_context()
+            expected_scope = MediaObservationScope(
+                tab_id=origin.target.tab_id,
+                session_id=origin.target.session_id,
+                runtime_id=origin.target.runtime_id,
+                runtime_generation=origin.target.runtime_generation,
+                project_id=b_projection.session.state.project_id,
+                project_revision=b_projection.session.state.project_revision,
+                source_context_id=context.source_context_id,
+                source_context_revision=context.source_context_revision,
+            )
+            check = evaluate_media_stream_reselect_candidate(
+                b_projection.session.project,
+                asset_id=payload.check.asset_id,
+                stream_selections=payload.check.stream_selections,
+                confirmed_stream_ids=payload.check.confirmed_stream_ids,
+                delivery=payload.check.delivery,
+                expected_scope=expected_scope,
+            )
+            if not check.accepted:
+                return self._command_rejected(
+                    origin,
+                    WorkspaceCommandRejectionCode.POLICY_BLOCKED,
+                    workspace_snapshot=a,
+                    target_snapshot=b,
+                    details=tuple(
+                        ("reason_code", code.value)
+                        for code in check.reason_codes
+                    ),
+                )
+            result = session.editing.execute(
+                ProjectEditRequest(
+                    expected=b_projection.session.editing.version,
+                    operations=(
+                        ReselectMediaStreamsEdit(
+                            check.asset_id,
+                            check.reselected_streams,
+                            check.confirmed_stream_ids,
+                            check.updated_expected_media_baseline,
+                        ),
+                    ),
+                    name="Reselect Media Streams",
                     impact_summary=check.impact_summary,
                     origin=ProjectMutationOrigin.MEDIA,
                     transaction_id=payload.transaction_id,
@@ -4851,6 +4948,7 @@ __all__ = [
     "MediaImportConfirmation",
     "MediaRelinkConfirmation",
     "MediaReplaceConfirmation",
+    "MediaStreamReselectConfirmation",
     "RenameTrackCommandPayload",
     "ReorderTrackCommandPayload",
     "CommandDialogCancelledPayload",

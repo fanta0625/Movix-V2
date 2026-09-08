@@ -62,11 +62,11 @@
 | `import_probed_asset()` 一次创建一个 Asset | 先构造 probe 中全部受支持 Stream，再恰好一次 `Project.add_asset()`；单 Asset 内原子 | 正式多文件产品事务由 Editor Review、`MEDIA_IMPORT` Router 与 ProjectSession 组合；该底层函数仍只负责单Asset primitive |
 | 当前导入把 probe 中全部受支持 Stream 转为 bound Core Stream | binding 使用全局 index、kind 和可选 format ID；正式 Review 会保留确认的 Stream identity | 低层导入helper不承担产品级 Stream 筛选；用户确认集合由正式 Import transaction 持久化 |
 | `stream_ids` 只覆盖 Core Stream ID | 它不改变物理 Stream 集合，也不选择视频/音频；确认集合由 Asset 的 `confirmed_stream_ids` 表达 | 不得把低层 `stream_ids` 展示或解释成产品级 Stream 筛选 |
-| `select_bound_stream()` 严格选择物理 Stream | unbound、index 缺失、kind mismatch、format ID mismatch 分别失败且不 fallback | 当前 Strict Relink 与正式 Strict Replace 均复用该长期不变量；Stream重选流程仍未完成 |
+| `select_bound_stream()` 严格选择物理 Stream | unbound、index 缺失、kind mismatch、format ID mismatch 分别失败且不 fallback | 当前 Strict Relink、Strict Replace 与 Strict Stream Reselect 均复用该长期不变量；Reselect 只接受用户明确映射 |
 | 当前 bootstrap 在初始 Session 前 probe/import、选择一对 Stream、建 link 并保存 | 失败不会暴露活动 Session，首次保存有原子边界 | 这不是产品运行中的 Import；正式 Media Import 已由 Editor 菜单、Review 对话框、`MEDIA_IMPORT` Router command 与 ProjectSession transaction 接线；当前 Media Panel observation、Recheck与Strict Relink也已接线 |
 | 当前无重复路径或内容身份政策 | 同路径、路径别名、同内容和原地变化没有统一产品判断 | Strict Relink 已对候选执行严格同媒体/revision比较；正式 Strict Replace 已提供保守兼容映射与独立原子提交，不能从bootstrap路径处理倒推强内容去重 |
 | 当前无 changed/offline 长期 observation owner | Open 不访问媒体，offline 不阻止合法 Project 加载 | `MediaObservationOwner`已提供持续但不制造dirty的状态观察、复查和stale隔离；更完整的Media恢复动作仍待后续产品阶段 |
-| 当前Expected Media链路仍非完整Media产品边界 | v0.4-only Open、Preview与Export仍是基础产品路线；正式 Media Import 已由 Editor 当前标签入口完成 probe/review/confirmed streams/baseline/ProjectSession transaction，并保留全部受支持 Stream；当前Media Panel已接入只读observation、Recheck、Strict Relink与Strict Replace；完整Media Panel仍未实现 | reset按`OPEN-051-R`/`OPEN-053-R`收口；不得由Import、Relink或Replace实现宣称完整Media Panel Product场景完成 |
+| 当前Expected Media链路仍非完整Media产品边界 | v0.4-only Open、Preview与Export仍是基础产品路线；正式 Media Import 已由 Editor 当前标签入口完成 probe/review/confirmed streams/baseline/ProjectSession transaction，并保留全部受支持 Stream；当前Media Panel已接入只读observation、Recheck、Strict Relink、Strict Replace与Strict Stream Reselect；完整Media Panel仍未实现 | reset按`OPEN-051-R`/`OPEN-053-R`收口；不得由这些已交付入口宣称完整Media Panel Product场景完成 |
 | Strict Relink Project mutation API | `RelinkMediaAssetEdit`只替换同一Asset的local semantic target；候选经唯一MediaObservationOwner fresh evidence、纯strict检查、二次新鲜度确认和唯一Router/ProjectSession事务提交 | 保持baseline、Stream/Asset identity、binding、Clip范围、placement和A/V link；不兼容、stale、取消与失败全量无副作用 |
 | Core 有低层 `Project.remove_asset()`，仅允许移除未被 Clip 引用的 Asset | Core primitive 有契约测试 | 当前没有产品 Asset 移除入口、历史/dirty 接线、引用解释或批量流程，因此仍不能声称已具备产品级 Asset 删除 |
 | 当前没有 bins、搜索、用户 metadata override、thumbnail、proxy/cache 或多机位资产模型 | Project JSON 只保存现有 Asset/Stream/URI/binding/metadata | P1/P2 产品范围已经锁定，但仍需后续 Contract、保存格式与领域评审，不能塞入 UI 私有状态 |
@@ -172,7 +172,9 @@ R1b 不选择 watcher、timer、worker 或线程模型，但锁定以下用户�
 本节描述完整 Media Panel 的产品要求。`IMPL-FORMAL-MEDIA-PANEL-OBSERVATION-001`已接入其中只读 observation
 闭环：每标签的空状态、现有正式 `Import Media...` action、Asset 列表/详情、选择和明确范围的 Recheck；Strict Media
 Relink 已在选中 Asset 上接入候选文件选择、异步检查、影响摘要、二次新鲜度确认和唯一 Project transaction。该闭环不
-建立baseline、不修改 Stream identity、Clip或binding；Strict Replace已接入同一Asset的受控内容替换，`MA-SC-019`的完整恢复、Stream重选等操作仍未完成。
+建立baseline、不修改 Stream identity、Clip或binding；Strict Replace已接入同一Asset的受控内容替换，Strict Stream
+Reselect 已接入完整物理 Stream 候选展示、显式映射、confirmed set、引用合法性检查和二次 fresh 确认。三类动作都经
+唯一 Router/ProjectSession transaction；`MA-SC-019`的完整组织、thumbnail、proxy等能力仍未完成。
 
 | Panel 状态 | 可观察要求 | 主恢复动作 |
 | --- | --- | --- |
@@ -195,7 +197,7 @@ Panel 汇总状态不能覆盖逐 Asset 状态，也不能用红色/绿色作为
 - Source、Add to Sequence、Program Preview和Export都必须先取得绑定exact Asset/Stream、source context和consumer request的fresh完整observation；
 - strict binding、required stream facts、decode/capability与consumer专属policy全部通过后，本次消费可以继续；任一事实缺失、stale、missing、changed或unsupported都阻塞；
 - observation、Recheck、decode成功、Preview frame或Export job baseline都不能把`None`改成baseline，也不能把unverified显示为match；
-- 不提供`Accept Current Media`命令或恢复baseline的Media Panel动作、确认窗口、Project mutation、history entry、Undo/Redo语义或恢复建议；已有实现必须在原子cutover中删除；Strict Relink只恢复兼容位置，不建立baseline；
+- 不提供`Accept Current Media`命令或恢复baseline的Media Panel动作、确认窗口、Project mutation、history entry、Undo/Redo语义或恢复建议；已有实现必须在原子cutover中删除；Strict Relink只恢复兼容位置，不建立baseline；Strict Stream Reselect只在用户明确选择并二次确认全部物理映射后更新既有Asset的Stream binding/confirmed set，不建立第二接受路线；
 - 正式Import和明确Replace分别在自己的用户确认与Project原子事务内建立或替换baseline；Relink只改变兼容位置，已有baseline逐值保持，无baseline继续为`None`；
 - Simple Plan不执行I/O且固定生成`baseline=None`；编译后由Preview/Export在各自请求中取得fresh完整observation，因此可立即消费而不修改Project。
 
@@ -206,7 +208,7 @@ Panel 汇总状态不能覆盖逐 Asset 状态，也不能用红色/绿色作为
 - Import 必须从 Editor 中当前选中工程标签的正式入口发起，并可通过 Media Panel 的明确空状态进入。
 - 文件选择支持单文件和多文件；用户取消文件选择时不创建事务、不检查文件、不改变 Project 或 dirty。
 - Import 事务从创建到终态始终绑定发起标签。标签切换不得把确认或结果提交给新标签。
-- 当前 Editor 已提供真实可用的 `MEDIA_IMPORT` 入口，当前标签 Media Panel 已提供 Strict Relink 入口；两者只在有 exact 当前标签、可接受的 ProjectSession 且不处于 modal/saving/closing 等阻塞状态时提交，不能显示无原因 disabled 的假入口。
+- 当前 Editor 已提供真实可用的 `MEDIA_IMPORT` 入口，当前标签 Media Panel 已提供 Strict Relink、Strict Replace 与 Strict Stream Reselect 入口；四者只在有 exact 当前标签、可接受的 ProjectSession 且不处于 modal/saving/closing 等阻塞状态时提交，不能显示无原因 disabled 的假入口。
 - 第一代只处理用户明确选择的本地文件；不扫描文件夹、不递归导入、不监视目录、不上传文件。
 
 ### 7.2 用户可观察阶段
@@ -392,11 +394,13 @@ Recheck 在 Relink 前后都只产生 observation，不能接受媒体、建立 
 
 - 不提供任何第一流、唯一同类流、扩展名、Stream ID 或数组位置 fallback；
 - 提交前显示旧/新global identity、全部引用与受影响Preview/Export；
+- 当前 Media Panel 的独立 `Reselect Streams…` review 必须展示当前 Core Stream/confirmed selection、候选物理 Stream 的 global index、kind、format ID 与影响摘要；第一次检查和第二次确认都必须来自同一标签当前语义目标的 fresh 完整证据；
+- 用户必须逐条明确映射并再次确认；取消、切候选、切标签、关闭标签或迟到结果不得提交；Router 不信任 confirmation 中的 accepted/no-op/影响摘要，而是重新取得 fresh evidence 计算 admission；
 - 失败、取消或 stale 时，旧 Stream、binding、Clip、history 和 dirty 全部不变；
 - Relink 不能代替 Stream 重选，Stream 重选也不能静默改变 Timeline placement 或 A/V link；
 - 只有全部现有引用、source范围、时间和下游语义仍合法时才能整体成功，否则整体拒绝；
 - 成功造成dirty并使相关thumbnail、Source/Program Preview、proxy/cache与Export observation失效；
-- 若 expected baseline 的比较语义包含所选 Stream，成功重选必须在同一用户确认的原子变化中同步用户预期，不能留下自相矛盾的 revision 状态。
+- 已有 expected baseline 时，fresh comparison 为`MediaBaselineChanged`的Reselect必须拒绝并引导独立Strict Replace；成功Reselect逐值保留原expected baseline，原值为`None`时仍为`None`，不能把当前observation写回baseline。成功恰有一个 Project history transaction，保存重开恢复全部 Stream、confirmed set 与 binding，Panel、Preview、Export 从 fresh Project 重建。
 
 ### 9.6 媒体 URI 与 Save As 不变量 — `OPEN-050`
 
@@ -410,10 +414,11 @@ Recheck 在 Relink 前后都只产生 observation，不能接受媒体、建立 
 ## 10. Media Panel 产品要求
 
 以下要求定义完整 Media 管理阶段的产品边界。当前产品已提供正式 Media Import Review，以及按工程标签隔离的
-Media Panel observation：空状态复用 Import action、Asset 列表/详情、选择、选中项 Recheck、Strict Relink 和
-changed 状态的 Strict Replace。Relink/Replace 提供候选选择、异步严格检查、兼容/影响摘要、取消与二次新鲜度确认；
-Replace 明确显示内容替换及受影响 Stream/Clip/Preview/Export，并经唯一 Router/ProjectSession 提交。它不提供
-Accept Current Media、Stream 重选、Source Monitor、Add to Sequence、Asset 删除、搜索、筛选、排序、真实 thumbnail、
+Media Panel observation：空状态复用 Import action、Asset 列表/详情、选择、选中项 Recheck、Strict Relink、changed
+状态的 Strict Replace 和既有 Asset 的独立 Strict Stream Reselect。Relink/Replace/Reselect 提供候选选择、异步严格
+检查、兼容/影响摘要、取消与二次新鲜度确认；Replace 明确显示内容替换，Reselect 明确显示当前/候选 Stream、confirmed
+selection及受影响 Stream/Clip/Preview/Export，并经唯一 Router/ProjectSession 提交。它不提供
+Accept Current Media、Source Monitor、Add to Sequence、Asset 删除、搜索、筛选、排序、真实 thumbnail、
 proxy 或 cache；本批删除的轻量UI不构成这些未实现能力的实现。
 
 ### 10.1 Asset 摘要
@@ -784,7 +789,7 @@ Media不拥有多机位监看、实时角度切换、切点、精修或节目输
 | `MA-SC-014` 不兼容Relink | 选择global index/kind/ID、timing、transform或range不兼容候选 | 显示具体不兼容并拒绝；旧URI/binding/Clip/dirty完全保持，不fallback | `MED-008`、`PRO-001` |
 | `MA-SC-015` 同路径changed | 原路径文件被替换 -> 复查或消费 | 只有新observation与既有expected baseline不匹配时显示changed；旧thumbnail不冒充，受影响Preview/Export阻塞 | `MED-007`、`OPEN-009`、`OPEN-051` |
 | `MA-SC-016` Replace与Relink区分 | changed Asset分别查看Relink与Replace -> 打开Replace影响摘要 | Relink始终只恢复同一媒体位置；Replace作为第一代独立Project mutation明确显示内容变化、受影响引用和确认，二者名称、入口和失败结果不混合 | `MED-007`、`MED-008`、`OPEN-009` |
-| `MA-SC-017` Stream重选失败原子性 | 对既有或已引用Asset发起重选 -> 候选使任一引用不合法/用户取消/结果stale | 整体拒绝，原Stream、binding、Clip、thumbnail、history和dirty不变；不自动选第一流、唯一同类流或其他替代流 | `MED-004`、`PRO-001`、`OPEN-052` |
+| `MA-SC-017` Stream重选失败原子性 | 对既有或已引用Asset发起重选 -> 候选使任一引用不合法/用户取消/结果stale | 整体拒绝，原Stream、binding、Clip、Preview、Export、history和dirty不变；不自动选第一流、唯一同类流或其他替代流 | `MED-004`、`PRO-001`、`OPEN-052` |
 | `MA-SC-018` Panel empty/checking/ready | 空工程 -> Import checking -> 成功 | 三种状态与主动作准确；不存在正式入口时不展示误导性disabled功能 | `MED-001`、`MED-005`、`FB-001` |
 | `MA-SC-019` Panel partial error | 同一Project有ready、offline、unverified、changed、unbound和decode failure Asset | 每项状态可区分且汇总不掩盖可用项；fresh unverified保持标签且可消费，changed提供独立Replace，unbound提供严格原子Stream重选；无Accept动作 | `MED-005`、`FB-002`、`OPEN-009`、`OPEN-051-R`、`OPEN-053-R` |
 | `MA-SC-020` Media代表图与Timeline filmstrip | 已确认视频Stream生成Media代表图 -> 将该Asset加入Timeline -> 改变zoom/可见范围/trim | Media代表图保持稳定、确定且revision-aware；Timeline filmstrip随zoom/可见范围/trim按source mapping重采样；两者都不冒充Source Monitor当前帧且不造成dirty | `MED-005`、`TL-007`、`OPEN-008` |
@@ -812,17 +817,17 @@ Media不拥有多机位监看、实时角度切换、切点、精修或节目输
 | `MA-SC-042` URI、Save As与目录移动 | 工程内外各导入媒体 -> Save As到另一目录 -> 移动工程目录 -> 从不同cwd启动并打开 | 工程内使用project-relative、工程外使用绝对URI；relative只按工程目录解析；Save As保持既有物理目标，cwd不影响结果且不暗中Copy/Package媒体 | `DOC-004`、`MED-007`、`OPEN-050` |
 | `MA-SC-043` revision baseline跨重开 | Import并保存 -> 关闭应用 -> 原地替换媒体文件 -> 重开Project并等待激活检查 | 工程恢复轻量expected baseline，新observation不匹配时显示changed；绝不把新observation自证为match，Open不失败且observation不dirty | `DOC-002`、`SET-003`、`MED-007`、`OPEN-051-R` |
 | `MA-SC-044` 无baseline的unverified | 打开baseline为`None`的合法v0.4 Project -> Recheck -> 尝试四类消费 | 显示unverified而非match；Recheck只更新observation且不dirty；fresh完整observation、严格binding和能力满足时Source、Add、Program Preview和Export均可继续 | `MED-003`、`MED-007`、`OPEN-051-R`、`OPEN-053-R` |
-| `MA-SC-045` 未引用Asset Stream重选 | 对未被Clip/Sequence引用的unbound Asset明确选择新global Stream -> 提交/取消/stale | 严格检查通过时整体成功并dirty且派生结果失效；失败/取消/stale时旧Stream/binding/history/dirty不变，不fallback | `MED-004`、`PRO-001`、`OPEN-052` |
-| `MA-SC-046` 已引用Asset Stream重选 | 对已被Clip引用的unbound Asset明确重选 -> 分别使用全部合法和一个引用不合法的候选 | 只有全部引用、source范围、时间和下游语义合法时整体成功并dirty；任一不合法则Stream/binding/Clip/history/dirty全不变，placement/A/V link不静默改变 | `MED-004`、`MED-006`、`OPEN-052` |
+| `MA-SC-045` 未引用Asset Stream重选 | 对未被Clip/Sequence引用的unbound Asset明确映射全部候选global Stream -> 查看影响摘要 -> 二次确认/取消/stale | 严格检查通过且baseline comparison不是`MediaBaselineChanged`时整体成功并dirty，派生 Panel/Preview/Export 结果从fresh Project失效重建，原expected baseline逐值保留（含`None`）；changed、失败、取消或stale时旧Stream/binding/history/dirty不变，不fallback并引导Replace | `MED-004`、`PRO-001`、`OPEN-052` |
+| `MA-SC-046` 已引用Asset Stream重选 | 对已被Clip引用的unbound Asset明确重选 -> 分别使用全部合法和一个引用不合法的候选，并完成二次确认 | 只有全部引用、source范围、时间和下游语义合法且baseline comparison不是`MediaBaselineChanged`时整体成功并dirty；changed或任一不合法则Stream/binding/Clip/Preview/Export/history/dirty全不变并引导独立Replace，placement/A/V link不静默改变 | `MED-004`、`MED-006`、`OPEN-052` |
 | `MA-SC-047` Replace交付与失败原子性 | 发现changed -> 打开独立Replace -> 查看影响摘要 -> 选择无法合法映射全部Stream/Clip的候选 | 第一代提供Replace且与Relink分离；失败保持URI/baseline/Stream/Clip/history/dirty，不能冒充Relink或留下部分映射 | `MED-003`、`MED-007`、`MED-008`、`OPEN-009` |
 | `MA-SC-048` 有baseline的Relink revision不匹配 | offline Asset有expected baseline -> 选择结构兼容但内容/revision不匹配候选 | Relink拒绝；baseline、locator、Stream、Clip、history和dirty全部保持，不用候选observation覆盖预期；只引导到独立Replace、恢复原媒体、Import新Asset或返回 | `MED-007`、`MED-008`、`PRO-001`、`OPEN-009`、`OPEN-051-R` |
 | `MA-SC-049` v0.4/no-baseline消费 | 打开baseline为`None`的合法v0.4 Project -> 激活检查 -> Recheck -> 尝试Source Monitor、Add、Program Preview和Export | Project正常打开并显示unverified；Recheck后仍不自证match；fresh完整observation、严格binding及consumer能力满足时四类消费均可继续，Project/history/dirty/revision不变 | `DOC-002`、`MED-003`、`MED-006`–`MED-008`、`PRE-010`、`OPEN-053-R` |
-| `MA-SC-050` 无Accept路线与正式baseline建立 | 对unverified Asset检查Media Panel/命令面；再分别执行正式Import、Replace、Relink和纯Recheck | 不存在Accept Current Media命令、Panel动作、确认或history事务；Import在确认集合原子提交时建立baseline，Replace在明确确认且全部引用合法时替换baseline，Relink逐值保留已有baseline或保持`None`，Recheck/observation永不写baseline；失败/cancel/stale均无partial Project状态 | `DOC-003`、`SET-003`、`MED-003`、`MED-006`–`MED-008`、`PRO-001`、`OPEN-051-R`、`OPEN-053-R` |
+| `MA-SC-050` 无Accept路线与正式baseline建立 | 对unverified Asset检查Media Panel/命令面；再分别执行正式Import、Replace、Relink、Strict Stream Reselect和纯Recheck | 不存在Accept Current Media命令、Panel动作、确认或history事务；Import在确认集合原子提交时建立baseline，Replace在明确确认且全部引用合法时替换baseline，Relink逐值保留已有baseline或保持`None`，Stream Reselect对已有baseline的changed evidence拒绝并引导Replace，成功时逐值保留原baseline（`None`仍为`None`），Recheck/observation永不写baseline；失败/cancel/stale均无partial Project状态 | `DOC-003`、`SET-003`、`MED-003`、`MED-006`–`MED-008`、`PRO-001`、`OPEN-051-R`、`OPEN-052`、`OPEN-053-R` |
 
 ## 18. 决策收敛结论与阶段影响
 
 - R1b Media / Asset Management详细产品需求基线已于2026-07-24通过战略审核，13项Media产品决策保持锁定；审核通过只建立Product / Requirements基线，不授权Architecture、Contract、Project JSON schema、Plan、workspace composition或代码实施。
 - R0 仍是已审核总需求基线；R1a 仍是已审核 Workspace / Project 基线。本文不改变R0 Requirement ID、优先级或122条总数；`MED-009`因`OPEN-015`锁定而从`OPEN`收敛为`LOCKED`，其余Requirement行级状态不变。
 - `OPEN-021`、`OPEN-025`及除`OPEN-051/053`外的既有Media决定继续保持原审核状态。旧统计只解释2026-07-24基线；`OPEN-051/053`已由`OPEN-051-R/053-R` supersede，本次不追溯重算全局历史统计。
-- 当前integration changeset的001A已删除Core/Project JSON/Simple Plan旧reader/migration/opaque路线；001B已完成media/program/shared preflight五态，001C1已完成唯一owner batch/provenance，001C2已删除app层Accept/legacy/opaque并切换storage/Open，001C3曾完成Qt Preview/Export batch-only runtime接线；本批又删除了只提供Asset列表、粗略baseline标签和独立Recheck的轻量Media Panel及其命令/交互路线。001C4已删除没有真实生产consumer的旧Import/Replace/Relink私有mutation/history foundation及其test-only oracle；后续正式Import、Media Panel observation、Strict Relink与Strict Replace已通过当前Review/Router/ProjectSession路径接入，完整Media Panel仍属于后续独立Media产品阶段。
-- 正式Import、有效集合Project Import history、严格Relink与Strict Replace已形成当前自动实现闭环；正式Strict Relink/Replace的物理Windows GUI仍为`DEFERRED`。既有Asset Stream重选、thumbnail、bins、search、proxy与multicam仍未形成完整产品闭环；本reset设计不完成这些能力。
+- 当前integration changeset的001A已删除Core/Project JSON/Simple Plan旧reader/migration/opaque路线；001B已完成media/program/shared preflight五态，001C1已完成唯一owner batch/provenance，001C2已删除app层Accept/legacy/opaque并切换storage/Open，001C3曾完成Qt Preview/Export batch-only runtime接线；本批又删除了只提供Asset列表、粗略baseline标签和独立Recheck的轻量Media Panel及其命令/交互路线。001C4已删除没有真实生产consumer的旧Import/Replace/Relink私有mutation/history foundation及其test-only oracle；后续正式Import、Media Panel observation、Strict Relink、Strict Replace与Strict Stream Reselect已通过当前Review/Router/ProjectSession路径接入，完整Media Panel仍属于后续独立Media产品阶段。
+- 正式Import、有效集合Project Import history、严格Relink与Strict Replace已形成当前自动实现闭环；Strict Stream Reselect已有实现路径和聚焦自动回归，但不关闭完整Media产品场景，且这些正式入口的物理Windows GUI仍为`DEFERRED`。thumbnail、bins、search、proxy与multicam仍未形成完整产品闭环；本reset设计不完成这些能力。

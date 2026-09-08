@@ -57,6 +57,7 @@ from movix.app import (
     MediaImportConfirmation,
     MediaRelinkConfirmation,
     MediaReplaceConfirmation,
+    MediaStreamReselectConfirmation,
     NewWorkspaceProjectRequest,
     OpenWorkspaceProjectRequest,
     ProjectTabStatus,
@@ -106,6 +107,7 @@ from ._workspace_media_import import MediaImportReviewDialog
 from ._workspace_media_panel import _WorkspaceMediaPanelRuntime
 from ._workspace_media_relink import MediaRelinkReviewDialog
 from ._workspace_media_replace import MediaReplaceReviewDialog
+from ._workspace_media_reselect import MediaStreamReselectReviewDialog
 from ._workspace_preview import _WorkspacePreviewRuntime
 from ._workspace_timeline_resource import _WorkspaceTimelineResourceRuntime
 from ._workspace_command_effect_executor import _WorkspaceCommandEffectExecutor
@@ -982,6 +984,130 @@ class WorkspaceWindow(QMainWindow):
                 )
         return result
 
+    def _reselect_media_streams(
+        self,
+        runtime: _TabRuntime,
+        asset_id: str,
+    ) -> WorkspaceCommandResult | None:
+        """Run strict Stream Reselect for one exact current tab and Asset."""
+
+        if self._tabs_by_id.get(runtime.tab_id) is not runtime:
+            return None
+        initial = self._command_router.snapshot()
+        target = initial.current_target
+        if target is None or not self._runtime_matches_target(runtime, target):
+            self.statusBar().showMessage(
+                self.tr("The Stream Reselect target is no longer current."),
+                5_000,
+            )
+            return None
+        target_snapshot = self._command_router.snapshot_for(
+            tab_id=target.tab_id,
+            session_id=target.session_id,
+            runtime_id=target.runtime_id,
+            runtime_generation=target.runtime_generation,
+        )
+        if target_snapshot is None:
+            return None
+        reselect_state = target_snapshot.state_for(
+            CommandId.MEDIA_RESELECT_STREAMS
+        )
+        if not reselect_state.enabled:
+            self.statusBar().showMessage(
+                self.tr("The Project is not ready for Stream Reselect."),
+                5_000,
+            )
+            return None
+        session_owner = self._workspace.get_project_session(
+            tab_id=runtime.tab_id,
+            session_id=runtime.session_id,
+        )
+        session = session_owner.observe()
+        project = session.project
+        asset = next(
+            (value for value in project.assets if value.id == asset_id),
+            None,
+        )
+        if asset is None:
+            self.statusBar().showMessage(
+                self.tr("The selected media Asset is no longer available."),
+                5_000,
+            )
+            return None
+        context = session_owner._observe_source_context()
+        scope = MediaObservationScope(
+            tab_id=runtime.tab_id,
+            session_id=runtime.session_id,
+            runtime_id=runtime.runtime_id,
+            runtime_generation=runtime.runtime_generation,
+            project_id=project.id,
+            project_revision=session.state.project_revision,
+            source_context_id=context.source_context_id,
+            source_context_revision=context.source_context_revision,
+        )
+
+        confirmation: MediaStreamReselectConfirmation | None = None
+        self._command_router.update_application_interaction(modal_active=True)
+        self._project_actions(self._command_router.snapshot())
+        try:
+            dialog = MediaStreamReselectReviewDialog(
+                project=project,
+                asset=asset,
+                session=session_owner,
+                scope=scope,
+                observation_owner=self._workspace.media_observation_owner,
+                parent=self,
+            )
+            try:
+                if dialog.exec() == QDialog.DialogCode.Accepted:
+                    confirmation = dialog.confirmation
+            finally:
+                dialog.deleteLater()
+        finally:
+            self._command_router.update_application_interaction(modal_active=False)
+            self._project_actions(self._command_router.snapshot())
+            self._publish_qt_interaction()
+
+        if confirmation is None:
+            return None
+        current = self._command_router.snapshot()
+        current_target = current.current_target
+        if (
+            current.workspace_revision != initial.workspace_revision
+            or current_target is None
+            or not _same_import_target_revision(target, current_target)
+        ):
+            self.statusBar().showMessage(
+                self.tr("The Stream Reselect review is stale and was discarded."),
+                5_000,
+            )
+            return None
+        invocation = WorkspaceCommandInvocation(
+            f"media-reselect-streams-invocation-{uuid4().hex}",
+            CommandId.MEDIA_RESELECT_STREAMS,
+            initial.workspace_revision,
+            target=current_target,
+            payload=confirmation,
+        )
+        result = self._command_router.dispatch(invocation)
+        accepted = self._accept_command_result(result)
+        edit_result = result.project_edit_result
+        if accepted and edit_result is not None:
+            if getattr(edit_result.status, "value", None) == "committed":
+                self.statusBar().showMessage(
+                    self.tr(
+                        "Stream Reselect completed; the Media Panel, Preview, "
+                        "and Export were refreshed."
+                    ),
+                    8_000,
+                )
+            elif getattr(edit_result.status, "value", None) == "no_op":
+                self.statusBar().showMessage(
+                    self.tr("The selected Stream bindings are already in use."),
+                    8_000,
+                )
+        return result
+
     def save_current(self) -> WorkspaceLifecycleResult | None:
         tab = self._current_tab()
         if tab is None:
@@ -1630,6 +1756,12 @@ class WorkspaceWindow(QMainWindow):
         )
         media_panel_runtime.panel.replace_requested.connect(
             lambda asset_id, owned_runtime=runtime: self._replace_media(
+                owned_runtime,
+                asset_id,
+            )
+        )
+        media_panel_runtime.panel.reselect_streams_requested.connect(
+            lambda asset_id, owned_runtime=runtime: self._reselect_media_streams(
                 owned_runtime,
                 asset_id,
             )
