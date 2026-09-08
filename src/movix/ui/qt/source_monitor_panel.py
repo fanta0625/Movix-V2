@@ -1,0 +1,641 @@
+"""Source Monitor Qt presentation panel component.
+
+Final production consumer: movix.ui.qt.WorkspaceWindow tab transport and upper splitter.
+Next wiring gate: WorkspaceWindow composition and upper splitter layout integration.
+Deletion condition: Only deleted or replaced if the Source Monitor architecture
+and panel presentation is superseded by an accepted ADR/Contract.
+"""
+
+from __future__ import annotations
+
+from fractions import Fraction
+from typing import Any
+
+try:
+    from PySide6.QtCore import (
+        QCoreApplication,
+        QSignalBlocker,
+        QSize,
+        QT_TRANSLATE_NOOP,
+        Qt,
+        Signal,
+        Slot,
+    )
+    from PySide6.QtGui import QImage, QPixmap, QResizeEvent
+    from PySide6.QtWidgets import (
+        QFrame,
+        QHBoxLayout,
+        QLabel,
+        QPushButton,
+        QSlider,
+        QSizePolicy,
+        QVBoxLayout,
+        QWidget,
+    )
+except ModuleNotFoundError as error:
+    if error.name == "PySide6":
+        raise ModuleNotFoundError(
+            "movix.ui.qt requires PySide6. Install PySide6 to use the Qt viewer."
+        ) from error
+    raise
+
+from movix.app.source_playback import SourcePlaybackCoordinator
+from movix.app.source_range import SourceRange
+from movix.core import Time
+
+from .source_monitor_adapter import (
+    BLOCKED_MEDIA_STATUSES,
+    SourceMediaStatus,
+    SourceMonitorAdapter,
+    SourceMonitorProjection,
+)
+
+
+_CONTEXT = "SourceMonitorPanel"
+
+
+def _format_time(time: Time) -> str:
+    """Format exact source presentation time as HH:MM:SS.mmm."""
+    value = time.to_fraction()
+    sign = "-" if value < 0 else ""
+    value = abs(value)
+    scaled = value * 1000
+    milliseconds, remainder = divmod(scaled.numerator, scaled.denominator)
+    if remainder * 2 >= scaled.denominator:
+        milliseconds += 1
+    hours, remainder_ms = divmod(milliseconds, 3_600_000)
+    minutes, remainder_ms = divmod(remainder_ms, 60_000)
+    seconds, milliseconds = divmod(remainder_ms, 1000)
+    hour_prefix = f"{hours:02d}:" if hours else ""
+    return f"{sign}{hour_prefix}{minutes:02d}:{seconds:02d}.{milliseconds:03d}"
+
+
+class SourceMonitorPanel(QWidget):
+    """Qt presentation widget for Source Monitor.
+
+    Enforces PM-REQ-001 - PM-REQ-004, PM-REQ-039 - PM-REQ-046:
+    - Empty state when no media is loaded.
+    - Media status badge with stable projections for match, unverified, offline,
+      changed, unbound, unsupported, binding mismatch, and decode failure.
+    - Video stage surface with placeholders for audio-only, source end, and errors.
+    - Presentation timecode readouts and In/Out range duration display.
+    - Transport buttons: Play, Pause, Previous Frame, Next Frame, Mark In, Mark Out, Clear Range.
+    - Frame-step buttons are strictly disabled for audio-only media with clear hint.
+    - Play button is strictly disabled for blocked media states (offline, changed, etc.).
+    - Scrub slider for continuous silent scrubbing with range visualization.
+    - Discrete seek via slider key steps or direct jumps.
+    - Uses existing Qt i18n without second translator owners.
+    - Adheres to repository Theme boundary; no inline setStyleSheet.
+    - Stable objectNames and accessibleNames without leaking internal IDs or session pointers.
+    """
+
+    play_requested = Signal()
+    pause_requested = Signal()
+    seek_requested = Signal(object)
+    scrub_started = Signal()
+    scrub_updated = Signal(object)
+    scrub_released = Signal()
+    step_next_requested = Signal()
+    step_prev_requested = Signal()
+    mark_in_requested = Signal()
+    mark_out_requested = Signal()
+    clear_range_requested = Signal()
+    retry_requested = Signal()
+
+    _SLIDER_STEPS = 10_000
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("movix-source-monitor")
+        self.setAccessibleName(self.tr("Source Monitor"))
+
+        self._current_projection: SourceMonitorProjection | None = None
+        self._current_frame: Any | None = None
+        self._is_scrubbing = False
+        self._adapter: SourceMonitorAdapter | None = None
+
+        self._setup_ui()
+        self.display_projection(self._create_empty_projection())
+
+    @property
+    def current_projection(self) -> SourceMonitorProjection | None:
+        return self._current_projection
+
+    @property
+    def current_frame(self) -> Any | None:
+        return self._current_frame
+
+    def _setup_ui(self) -> None:
+        root_layout = QVBoxLayout(self)
+        root_layout.setContentsMargins(6, 6, 6, 6)
+        root_layout.setSpacing(6)
+
+        # 1. Header row: Media Badge, Range display, Feedback Hint
+        header_layout = QHBoxLayout()
+        header_layout.setContentsMargins(0, 0, 0, 0)
+        header_layout.setSpacing(8)
+
+        self._media_badge = QLabel(self)
+        self._media_badge.setObjectName("movix-source-media-badge")
+        self._media_badge.setAccessibleName(self.tr("Media status"))
+        header_layout.addWidget(self._media_badge)
+
+        self._range_label = QLabel(self)
+        self._range_label.setObjectName("movix-source-range-display")
+        self._range_label.setAccessibleName(self.tr("Source range duration and bounds"))
+        header_layout.addWidget(self._range_label)
+
+        header_layout.addStretch(1)
+
+        self._hint_label = QLabel(self)
+        self._hint_label.setObjectName("movix-source-hint")
+        self._hint_label.setAccessibleName(self.tr("Hint"))
+        self._hint_label.setVisible(False)
+        header_layout.addWidget(self._hint_label)
+
+        self._audio_hint_label = QLabel(self)
+        self._audio_hint_label.setObjectName("movix-source-audio-hint")
+        self._audio_hint_label.setVisible(False)
+        header_layout.addWidget(self._audio_hint_label)
+
+        root_layout.addLayout(header_layout)
+
+        # 2. Central stage area
+        self._stage = QFrame(self)
+        self._stage.setObjectName("movix-source-stage")
+        self._stage.setAccessibleName(self.tr("Source monitor stage"))
+        self._stage.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding
+        )
+        self._stage.setMinimumSize(240, 160)
+
+        stage_layout = QVBoxLayout(self._stage)
+        stage_layout.setContentsMargins(4, 4, 4, 4)
+
+        self._video_label = QLabel(self._stage)
+        self._video_label.setObjectName("movix-source-video-surface")
+        self._video_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._video_label.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding
+        )
+        stage_layout.addWidget(self._video_label)
+
+        self._stage_info_label = QLabel(self._stage)
+        self._stage_info_label.setObjectName("movix-source-stage-info")
+        self._stage_info_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._stage_info_label.setWordWrap(True)
+        stage_layout.addWidget(self._stage_info_label)
+
+        self._empty_label = QLabel(self._stage)
+        self._empty_label.setObjectName("movix-source-empty-state")
+        self._empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._empty_label.setText(self.tr("No media loaded in Source Monitor"))
+        stage_layout.addWidget(self._empty_label)
+
+        root_layout.addWidget(self._stage, stretch=1)
+
+        # 3. Scrub and timecode row
+        scrub_layout = QHBoxLayout()
+        scrub_layout.setContentsMargins(0, 0, 0, 0)
+        scrub_layout.setSpacing(6)
+
+        self._timecode_label = QLabel(self)
+        self._timecode_label.setObjectName("movix-source-timecode")
+        self._timecode_label.setAccessibleName(self.tr("Source presentation timecode"))
+        self._timecode_label.setMinimumWidth(160)
+        scrub_layout.addWidget(self._timecode_label)
+
+        self._scrub_slider = QSlider(Qt.Orientation.Horizontal, self)
+        self._scrub_slider.setObjectName("movix-source-scrub-bar")
+        self._scrub_slider.setAccessibleName(self.tr("Source scrub bar"))
+        self._scrub_slider.setRange(0, self._SLIDER_STEPS)
+        self._scrub_slider.sliderPressed.connect(self._on_slider_pressed)
+        self._scrub_slider.valueChanged.connect(self._on_slider_value_changed)
+        self._scrub_slider.sliderReleased.connect(self._on_slider_released)
+        scrub_layout.addWidget(self._scrub_slider, stretch=1)
+
+        root_layout.addLayout(scrub_layout)
+
+        # 4. Transport buttons row
+        transport_layout = QHBoxLayout()
+        transport_layout.setContentsMargins(0, 0, 0, 0)
+        transport_layout.setSpacing(4)
+
+        # Range mark buttons
+        self._mark_in_button = QPushButton("[", self)
+        self._mark_in_button.setObjectName("movix-source-mark-in")
+        self._mark_in_button.setAccessibleName(self.tr("Mark In"))
+        self._mark_in_button.setToolTip(self.tr("Mark In"))
+        self._mark_in_button.setFixedWidth(32)
+        self._mark_in_button.clicked.connect(self.mark_in_requested)
+        transport_layout.addWidget(self._mark_in_button)
+
+        self._mark_out_button = QPushButton("]", self)
+        self._mark_out_button.setObjectName("movix-source-mark-out")
+        self._mark_out_button.setAccessibleName(self.tr("Mark Out"))
+        self._mark_out_button.setToolTip(self.tr("Mark Out"))
+        self._mark_out_button.setFixedWidth(32)
+        self._mark_out_button.clicked.connect(self.mark_out_requested)
+        transport_layout.addWidget(self._mark_out_button)
+
+        self._clear_range_button = QPushButton(self.tr("Clear Range"), self)
+        self._clear_range_button.setObjectName("movix-source-clear-range")
+        self._clear_range_button.setAccessibleName(self.tr("Clear In and Out range"))
+        self._clear_range_button.setToolTip(self.tr("Clear In and Out range"))
+        self._clear_range_button.clicked.connect(self.clear_range_requested)
+        transport_layout.addWidget(self._clear_range_button)
+
+        transport_layout.addStretch(1)
+
+        # Frame step and play buttons
+        self._prev_frame_button = QPushButton("◀|", self)
+        self._prev_frame_button.setObjectName("movix-source-prev-frame")
+        self._prev_frame_button.setAccessibleName(self.tr("Previous presentation frame"))
+        self._prev_frame_button.setToolTip(self.tr("Previous presentation frame"))
+        self._prev_frame_button.setFixedWidth(36)
+        self._prev_frame_button.clicked.connect(self.step_prev_requested)
+        transport_layout.addWidget(self._prev_frame_button)
+
+        self._play_button = QPushButton("▶", self)
+        self._play_button.setObjectName("movix-source-play")
+        self._play_button.setAccessibleName(self.tr("Play source media"))
+        self._play_button.setToolTip(self.tr("Play source media"))
+        self._play_button.setFixedWidth(36)
+        self._play_button.clicked.connect(self.play_requested)
+        transport_layout.addWidget(self._play_button)
+
+        self._pause_button = QPushButton("⏸", self)
+        self._pause_button.setObjectName("movix-source-pause")
+        self._pause_button.setAccessibleName(self.tr("Pause source media"))
+        self._pause_button.setToolTip(self.tr("Pause source media"))
+        self._pause_button.setFixedWidth(36)
+        self._pause_button.clicked.connect(self.pause_requested)
+        transport_layout.addWidget(self._pause_button)
+
+        self._next_frame_button = QPushButton("|▶", self)
+        self._next_frame_button.setObjectName("movix-source-next-frame")
+        self._next_frame_button.setAccessibleName(self.tr("Next presentation frame"))
+        self._next_frame_button.setToolTip(self.tr("Next presentation frame"))
+        self._next_frame_button.setFixedWidth(36)
+        self._next_frame_button.clicked.connect(self.step_next_requested)
+        transport_layout.addWidget(self._next_frame_button)
+
+        transport_layout.addStretch(1)
+        root_layout.addLayout(transport_layout)
+
+    def attach_adapter(self, adapter: SourceMonitorAdapter) -> None:
+        """Bind this panel to an adapter, synchronizing signals and projections."""
+        if self._adapter is not None:
+            self.detach_adapter()
+
+        self._adapter = adapter
+        self.play_requested.connect(adapter.play)
+        self.pause_requested.connect(adapter.pause)
+        self.seek_requested.connect(adapter.seek)
+        self.scrub_started.connect(adapter.start_scrub)
+        self.scrub_updated.connect(adapter.update_scrub)
+        self.scrub_released.connect(adapter.release_scrub)
+        self.step_next_requested.connect(adapter.step_next)
+        self.step_prev_requested.connect(adapter.step_previous)
+        self.mark_in_requested.connect(adapter.mark_in)
+        self.mark_out_requested.connect(adapter.mark_out)
+        self.clear_range_requested.connect(adapter.clear_range)
+        self.retry_requested.connect(adapter.retry)
+
+        adapter.projection_changed.connect(self.display_projection)
+        adapter.frame_ready.connect(self.set_frame)
+        self.display_projection(adapter.projection)
+
+    def detach_adapter(self) -> None:
+        """Disconnect this panel from its attached adapter."""
+        if self._adapter is None:
+            return
+
+        adapter = self._adapter
+        self._adapter = None
+
+        try:
+            self.play_requested.disconnect(adapter.play)
+            self.pause_requested.disconnect(adapter.pause)
+            self.seek_requested.disconnect(adapter.seek)
+            self.scrub_started.disconnect(adapter.start_scrub)
+            self.scrub_updated.disconnect(adapter.update_scrub)
+            self.scrub_released.disconnect(adapter.release_scrub)
+            self.step_next_requested.disconnect(adapter.step_next)
+            self.step_prev_requested.disconnect(adapter.step_previous)
+            self.mark_in_requested.disconnect(adapter.mark_in)
+            self.mark_out_requested.disconnect(adapter.mark_out)
+            self.clear_range_requested.disconnect(adapter.clear_range)
+            self.retry_requested.disconnect(adapter.retry)
+
+            adapter.projection_changed.disconnect(self.display_projection)
+            adapter.frame_ready.disconnect(self.set_frame)
+        except Exception:
+            pass
+
+    @Slot(object)
+    def display_projection(self, projection: SourceMonitorProjection) -> None:
+        """Update visible UI state from an immutable SourceMonitorProjection."""
+        if not isinstance(projection, SourceMonitorProjection):
+            raise TypeError("projection must be a SourceMonitorProjection")
+
+        self._current_projection = projection
+
+        if projection.is_empty:
+            self._display_empty_state()
+            return
+
+        self._empty_label.setVisible(False)
+        self._scrub_slider.setEnabled(True)
+
+        # Media status badge
+        self._update_media_badge(projection.media_status)
+
+        # Audio-only and frame-stepping restrictions
+        if projection.is_audio_only:
+            self._audio_hint_label.setText(
+                self.tr("Audio-only media; frame stepping is disabled.")
+            )
+            self._audio_hint_label.setVisible(True)
+            self._prev_frame_button.setEnabled(False)
+            self._next_frame_button.setEnabled(False)
+            self._prev_frame_button.setToolTip(
+                self.tr("Frame stepping unavailable for audio-only media")
+            )
+            self._next_frame_button.setToolTip(
+                self.tr("Frame stepping unavailable for audio-only media")
+            )
+        else:
+            self._audio_hint_label.setVisible(False)
+            self._prev_frame_button.setEnabled(True)
+            self._next_frame_button.setEnabled(True)
+            self._prev_frame_button.setToolTip(
+                self.tr("Previous presentation frame")
+            )
+            self._next_frame_button.setToolTip(
+                self.tr("Next presentation frame")
+            )
+
+        # Status feedback / Range rejection hint
+        if projection.status_hint:
+            translated_hint = self._translate_hint(projection.status_hint)
+            self._hint_label.setText(translated_hint)
+            self._hint_label.setVisible(True)
+        else:
+            self._hint_label.setVisible(False)
+
+        # Transport buttons: Play is disabled if playing, empty, or blocked
+        is_blocked = projection.media_status in BLOCKED_MEDIA_STATUSES
+        self._play_button.setEnabled(
+            not projection.is_playing and not is_blocked and not projection.is_empty
+        )
+        self._pause_button.setEnabled(projection.is_playing)
+        self._mark_in_button.setEnabled(True)
+        self._mark_out_button.setEnabled(True)
+        has_active_range = (
+            projection.source_range is not None and projection.source_range.is_set
+        )
+        self._clear_range_button.setEnabled(has_active_range)
+
+        # Timecode readouts
+        tc_text = f"{_format_time(projection.position)} / {_format_time(projection.duration)}"
+        self._timecode_label.setText(tc_text)
+
+        # Range In/Out readouts
+        if has_active_range and projection.source_range is not None:
+            rng = projection.source_range
+            in_str = _format_time(rng.in_time) if rng.in_time is not None else "--"
+            out_str = _format_time(rng.out_time) if rng.out_time is not None else "--"
+            dur_str = _format_time(rng.duration) if rng.duration is not None else "--"
+            in_lbl = self.tr("In")
+            out_lbl = self.tr("Out")
+            self._range_label.setText(f"{in_lbl}: {in_str}  {out_lbl}: {out_str}  ({dur_str})")
+        else:
+            self._range_label.setText(self.tr("Range: Unset"))
+
+        # Scrub slider (accounting for non-zero presentation_offset/source_start)
+        if not self._is_scrubbing:
+            fraction = 0.0
+            if projection.duration > Time.zero():
+                elapsed = max(Time.zero(), projection.position - projection.source_start)
+                dur_frac = projection.duration.to_fraction()
+                elapsed_frac = elapsed.to_fraction()
+                fraction = float(elapsed_frac / dur_frac)
+                fraction = max(0.0, min(1.0, fraction))
+            with QSignalBlocker(self._scrub_slider):
+                self._scrub_slider.setValue(round(fraction * self._SLIDER_STEPS))
+
+        # Central stage content
+        self._update_stage_content(projection)
+
+    def _translate_hint(self, hint: str) -> str:
+        hints = {
+            "In point must be before out point": self.tr(
+                "In point must be before out point"
+            ),
+            "Out point must be after in point": self.tr(
+                "Out point must be after in point"
+            ),
+            "Frame stepping unavailable for audio-only media": self.tr(
+                "Frame stepping unavailable for audio-only media"
+            ),
+            "Playback blocked for offline media": self.tr(
+                "Playback blocked for offline media"
+            ),
+            "Playback blocked for changed media": self.tr(
+                "Playback blocked for changed media"
+            ),
+            "Playback blocked for unbound stream": self.tr(
+                "Playback blocked for unbound stream"
+            ),
+            "Playback blocked for unsupported media": self.tr(
+                "Playback blocked for unsupported media"
+            ),
+            "Playback blocked for binding mismatch": self.tr(
+                "Playback blocked for binding mismatch"
+            ),
+            "Playback blocked for decode failure": self.tr(
+                "Playback blocked for decode failure"
+            ),
+            "Playback blocked: no media loaded": self.tr(
+                "Playback blocked: no media loaded"
+            ),
+            "Playback blocked for current media status": self.tr(
+                "Playback blocked for current media status"
+            ),
+        }
+        return hints.get(hint, hint)
+
+    def _display_empty_state(self) -> None:
+        self._empty_label.setVisible(True)
+        self._video_label.setVisible(False)
+        self._video_label.clear()
+        self._stage_info_label.setText(self.tr("No media loaded in Source Monitor"))
+        self._stage_info_label.setVisible(True)
+
+        self._media_badge.setText(self.tr("No Media"))
+        self._media_badge.setProperty("status", "empty")
+        self._media_badge.style().unpolish(self._media_badge)
+        self._media_badge.style().polish(self._media_badge)
+
+        self._hint_label.setVisible(False)
+        self._audio_hint_label.setVisible(False)
+        self._timecode_label.setText("--:--:--.--- / --:--:--.---")
+        self._range_label.setText(self.tr("Range: Unset"))
+
+        self._scrub_slider.setEnabled(False)
+        with QSignalBlocker(self._scrub_slider):
+            self._scrub_slider.setValue(0)
+
+        self._play_button.setEnabled(False)
+        self._pause_button.setEnabled(False)
+        self._prev_frame_button.setEnabled(False)
+        self._next_frame_button.setEnabled(False)
+        self._mark_in_button.setEnabled(False)
+        self._mark_out_button.setEnabled(False)
+        self._clear_range_button.setEnabled(False)
+
+    def _update_media_badge(self, status: str) -> None:
+        status_labels = {
+            SourceMediaStatus.MATCH: self.tr("Match"),
+            SourceMediaStatus.UNVERIFIED: self.tr("Unverified"),
+            SourceMediaStatus.OFFLINE: self.tr("Offline"),
+            SourceMediaStatus.CHANGED: self.tr("Changed"),
+            SourceMediaStatus.UNBOUND: self.tr("Unbound"),
+            SourceMediaStatus.UNSUPPORTED: self.tr("Unsupported"),
+            SourceMediaStatus.BINDING_MISMATCH: self.tr("Binding Mismatch"),
+            SourceMediaStatus.DECODE_FAILURE: self.tr("Decode Failure"),
+            SourceMediaStatus.EMPTY: self.tr("No Media"),
+        }
+        text = status_labels.get(status, status.title())
+        self._media_badge.setText(text)
+        self._media_badge.setProperty("status", status)
+        self._media_badge.style().unpolish(self._media_badge)
+        self._media_badge.style().polish(self._media_badge)
+
+    def _update_stage_content(self, projection: SourceMonitorProjection) -> None:
+        # 1. Media error placeholders
+        error_placeholders = {
+            SourceMediaStatus.OFFLINE: self.tr("Media Offline"),
+            SourceMediaStatus.CHANGED: self.tr("Media Changed"),
+            SourceMediaStatus.UNBOUND: self.tr("Stream Unbound"),
+            SourceMediaStatus.UNSUPPORTED: self.tr("Media Unsupported"),
+            SourceMediaStatus.BINDING_MISMATCH: self.tr("Binding Mismatch"),
+            SourceMediaStatus.DECODE_FAILURE: self.tr("Media Decode Failure"),
+        }
+        if projection.media_status in error_placeholders:
+            self._video_label.setVisible(False)
+            self._stage_info_label.setText(
+                error_placeholders[projection.media_status]
+            )
+            self._stage_info_label.setVisible(True)
+            return
+
+        # 2. Audio-only placeholder
+        if projection.is_audio_only:
+            self._video_label.setVisible(False)
+            self._stage_info_label.setText(self.tr("Audio Only"))
+            self._stage_info_label.setVisible(True)
+            return
+
+        # 3. Source end boundary state
+        if projection.is_source_end:
+            self._video_label.setVisible(False)
+            self._stage_info_label.setText(self.tr("Source End"))
+            self._stage_info_label.setVisible(True)
+            return
+
+        # 4. Normal video frame display
+        if self._current_frame is not None:
+            self._render_current_frame()
+            self._video_label.setVisible(True)
+            self._stage_info_label.setVisible(False)
+        else:
+            self._video_label.setVisible(False)
+            self._stage_info_label.setText(self.tr("Loading Frame"))
+            self._stage_info_label.setVisible(True)
+
+    def _render_current_frame(self) -> None:
+        frame = self._current_frame
+        if frame is None:
+            self._video_label.clear()
+            return
+
+        pixmap: QPixmap | None = None
+        if isinstance(frame, QPixmap):
+            pixmap = frame
+        elif isinstance(frame, QImage):
+            pixmap = QPixmap.fromImage(frame)
+
+        if pixmap is not None and not pixmap.isNull():
+            stage_size = self._stage.size() - QSize(8, 8)
+            scaled = pixmap.scaled(
+                stage_size,
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+            self._video_label.setPixmap(scaled)
+        else:
+            self._video_label.clear()
+
+    @Slot(object)
+    def set_frame(self, frame: Any) -> None:
+        """Accept a decoded presentation video frame from the adapter, or None to clear."""
+        self._current_frame = frame
+        if frame is None:
+            self._video_label.clear()
+            self._video_label.setVisible(False)
+        if self._current_projection is not None:
+            self._update_stage_content(self._current_projection)
+
+    def _on_slider_pressed(self) -> None:
+        self._is_scrubbing = True
+        self.scrub_started.emit()
+
+    def _on_slider_value_changed(self, value: int) -> None:
+        if self._current_projection is None:
+            return
+        duration = self._current_projection.duration
+        source_start = self._current_projection.source_start
+        if duration <= Time.zero():
+            return
+        target_fraction = source_start.to_fraction() + duration.to_fraction() * Fraction(
+            value, self._SLIDER_STEPS
+        )
+        target_time = Time(target_fraction.numerator, target_fraction.denominator)
+
+        if self._is_scrubbing:
+            self.scrub_updated.emit(target_time)
+        else:
+            # Discrete slider step (keyboard keys or direct click): emit seek_requested
+            self.seek_requested.emit(target_time)
+
+    def _on_slider_released(self) -> None:
+        self._is_scrubbing = False
+        self.scrub_released.emit()
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        if self._current_frame is not None and self._video_label.isVisible():
+            self._render_current_frame()
+
+    @staticmethod
+    def _create_empty_projection() -> SourceMonitorProjection:
+        return SourceMonitorProjection(
+            is_empty=True,
+            asset_id=None,
+            stream_id=None,
+            media_status=SourceMediaStatus.EMPTY,
+            media_status_text="No Media",
+            position=Time.zero(),
+            duration=Time.zero(),
+            source_start=Time.zero(),
+            is_playing=False,
+            is_scrubbing=False,
+            is_source_end=False,
+            can_step=False,
+            is_audio_only=False,
+            source_range=None,
+            status_hint=None,
+            diagnostics=(),
+        )

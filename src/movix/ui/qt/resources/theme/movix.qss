@@ -1386,6 +1386,168 @@ QFrame#movix-divider {
     background: {{divider}};
 }
 
+/* Source Monitor styling */
+QFrame#movix-source-stage {
+    background: {{window}};
+    border: 1px solid {{divider}};
+    border-radius: 4px;
+}
+
+QLabel#movix-source-media-badge {
+    border: 1px solid {{border}};
+    border-radius: 3px;
+    font-weight: bold;
+    padding: 2px 6px;
+}
+
+QLabel#movix-source-media-badge[status="match"] {
+    border-color: {{success}};
+    color: {{success}};
+}
+
+QLabel#movix-source-media-badge[status="unverified"] {
+    border-color: {{warning}};
+    color: {{warning}};
+}
+
+QLabel#movix-source-media-badge[status="offline"],
+QLabel#movix-source-media-badge[status="changed"],
+QLabel#movix-source-media-badge[status="unbound"],
+QLabel#movix-source-media-badge[status="unsupported"],
+QLabel#movix-source-media-badge[status="binding_mismatch"],
+QLabel#movix-source-media-badge[status="decode_failure"] {
+    border-color: {{error}};
+    color: {{error}};
+}
+
+QLabel#movix-source-media-badge[status="empty"] {
+    border-color: {{divider}};
+    color: {{text_disabled}};
+}
+
+QLabel#movix-source-hint,
+QLabel#movix-source-audio-hint {
+    color: {{warning}};
+    font-size: 11px;
+}
+
+QLabel#movix-source-stage-info {
+    color: {{text_secondary}};
+    font-size: 14px;
+    font-weight: 500;
+}
+
+QLabel#movix-source-empty-state {
+    color: {{text_disabled}};
+    font-size: 13px;
+}
+
+QLabel#movix-source-timecode {
+    color: {{text_secondary}};
+    font-family: "Cascadia Mono", "Consolas", "Courier New";
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0;
+    padding: 0 2px;
+}
+
+QLabel#movix-source-range-display {
+    color: {{accent}};
+    font-family: "Cascadia Mono", "Consolas", "Courier New";
+    font-size: 11px;
+}
+
+QSlider#movix-source-scrub-bar {
+    min-height: 24px;
+}
+
+QSlider#movix-source-scrub-bar::groove:horizontal {
+    background: {{divider}};
+    border: 1px solid {{border}};
+    border-radius: 3px;
+    height: 4px;
+}
+
+QSlider#movix-source-scrub-bar::sub-page:horizontal {
+    background: {{accent}};
+    border-radius: 3px;
+}
+
+QSlider#movix-source-scrub-bar::add-page:horizontal {
+    background: {{divider}};
+    border-radius: 3px;
+}
+
+QSlider#movix-source-scrub-bar::handle:horizontal {
+    background: {{text_primary}};
+    border: 2px solid {{accent_hover}};
+    border-radius: 7px;
+    height: 12px;
+    margin: -5px 0;
+    width: 12px;
+}
+
+QSlider#movix-source-scrub-bar:focus {
+    border: 1px solid {{focus_ring}};
+}
+
+QPushButton#movix-source-play,
+QPushButton#movix-source-pause,
+QPushButton#movix-source-prev-frame,
+QPushButton#movix-source-next-frame,
+QPushButton#movix-source-mark-in,
+QPushButton#movix-source-mark-out,
+QPushButton#movix-source-clear-range {
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 3px;
+    color: {{text_secondary}};
+    min-height: 24px;
+    padding: 0 4px;
+}
+
+QPushButton#movix-source-play:enabled:hover,
+QPushButton#movix-source-pause:enabled:hover,
+QPushButton#movix-source-prev-frame:enabled:hover,
+QPushButton#movix-source-next-frame:enabled:hover,
+QPushButton#movix-source-mark-in:enabled:hover,
+QPushButton#movix-source-mark-out:enabled:hover,
+QPushButton#movix-source-clear-range:enabled:hover {
+    background: {{hover_overlay}};
+    color: {{text_primary}};
+}
+
+QPushButton#movix-source-play:enabled:pressed,
+QPushButton#movix-source-pause:enabled:pressed,
+QPushButton#movix-source-prev-frame:enabled:pressed,
+QPushButton#movix-source-next-frame:enabled:pressed,
+QPushButton#movix-source-mark-in:enabled:pressed,
+QPushButton#movix-source-mark-out:enabled:pressed,
+QPushButton#movix-source-clear-range:enabled:pressed {
+    background: {{pressed_overlay}};
+    color: {{text_primary}};
+}
+
+QPushButton#movix-source-play:focus,
+QPushButton#movix-source-pause:focus,
+QPushButton#movix-source-prev-frame:focus,
+QPushButton#movix-source-next-frame:focus,
+QPushButton#movix-source-mark-in:focus,
+QPushButton#movix-source-mark-out:focus,
+QPushButton#movix-source-clear-range:focus {
+    border: 1px solid {{focus_ring}};
+}
+
+QPushButton#movix-source-play:disabled,
+QPushButton#movix-source-pause:disabled,
+QPushButton#movix-source-prev-frame:disabled,
+QPushButton#movix-source-next-frame:disabled,
+QPushButton#movix-source-mark-in:disabled,
+QPushButton#movix-source-mark-out:disabled,
+QPushButton#movix-source-clear-range:disabled {
+    color: {{text_disabled}};
+}
+
 /* Timeline Quick receives these visual tokens through the semantic theme sink. */
 /* {{timeline_ruler}} {{timeline_grid}} {{video_clip}} {{audio_clip}} */
 /* {{linked_selection}} {{playhead}} {{thumbnail_placeholder}} */

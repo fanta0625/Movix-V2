@@ -1439,4 +1439,56 @@ No visible video; canonical silence</source>
     <message><source>an existing Clip source range is not legal for the candidate</source><translation>现有 Clip 源范围对候选文件不合法</translation></message>
     <message><source>an existing A/V link no longer maps to one presentation range</source><translation>现有 A/V 链接不再映射到同一呈现范围</translation></message>
  </context>
+ <context>
+    <name>SourceMonitorPanel</name>
+    <message><source>Source Monitor</source><translation>源监视器</translation></message>
+    <message><source>Media status</source><translation>媒体状态</translation></message>
+    <message><source>Source range duration and bounds</source><translation>源范围时长与端点</translation></message>
+    <message><source>Source monitor stage</source><translation>源监视器舞台</translation></message>
+    <message><source>No media loaded in Source Monitor</source><translation>源监视器未加载素材</translation></message>
+    <message><source>Source presentation timecode</source><translation>源呈现时间码</translation></message>
+    <message><source>Source scrub bar</source><translation>源媒体进度条</translation></message>
+    <message><source>Mark In</source><translation>标记入点</translation></message>
+    <message><source>Mark Out</source><translation>标记出点</translation></message>
+    <message><source>Clear Range</source><translation>清除范围</translation></message>
+    <message><source>Clear In and Out range</source><translation>清除出入点范围</translation></message>
+    <message><source>Previous presentation frame</source><translation>上一呈现帧</translation></message>
+    <message><source>Play source media</source><translation>播放源媒体</translation></message>
+    <message><source>Pause source media</source><translation>暂停源媒体</translation></message>
+    <message><source>Next presentation frame</source><translation>下一呈现帧</translation></message>
+    <message><source>Audio-only media; frame stepping is disabled.</source><translation>仅音频媒体；逐帧导航已禁用。</translation></message>
+    <message><source>Frame stepping unavailable for audio-only media</source><translation>仅音频媒体无法逐帧导航</translation></message>
+    <message><source>Range: Unset</source><translation>范围：未设置</translation></message>
+    <message><source>No Media</source><translation>无媒体</translation></message>
+    <message><source>Match</source><translation>匹配</translation></message>
+    <message><source>Unverified</source><translation>未验证</translation></message>
+    <message><source>Offline</source><translation>离线</translation></message>
+    <message><source>Changed</source><translation>已更改</translation></message>
+    <message><source>Unbound</source><translation>未绑定</translation></message>
+    <message><source>Unsupported</source><translation>不支持</translation></message>
+    <message><source>Binding Mismatch</source><translation>绑定不匹配</translation></message>
+    <message><source>Decode Failure</source><translation>解码失败</translation></message>
+    <message><source>Media Offline</source><translation>媒体离线</translation></message>
+    <message><source>Media Changed</source><translation>媒体已更改</translation></message>
+    <message><source>Stream Unbound</source><translation>流未绑定</translation></message>
+    <message><source>Media Unsupported</source><translation>媒体不受支持</translation></message>
+    <message><source>Media Decode Failure</source><translation>媒体解码失败</translation></message>
+    <message><source>Audio Only</source><translation>仅音频</translation></message>
+    <message><source>Source End</source><translation>素材结束</translation></message>
+    <message><source>Loading Frame</source><translation>正在加载帧</translation></message>
+    <message><source>Audio hint</source><translation>音频提示</translation></message>
+    <message><source>Hint</source><translation>提示</translation></message>
+    <message><source>In</source><translation>入点</translation></message>
+    <message><source>Out</source><translation>出点</translation></message>
+    <message><source>In point must be before out point</source><translation>入点必须早于出点</translation></message>
+    <message><source>Out point must be after in point</source><translation>出点必须晚于入点</translation></message>
+    <message><source>Playback blocked for offline media</source><translation>离线媒体已阻止播放</translation></message>
+    <message><source>Playback blocked for changed media</source><translation>已更改媒体已阻止播放</translation></message>
+    <message><source>Playback blocked for unbound stream</source><translation>未绑定流已阻止播放</translation></message>
+    <message><source>Playback blocked for unsupported media</source><translation>不支持媒体已阻止播放</translation></message>
+    <message><source>Playback blocked for binding mismatch</source><translation>绑定不匹配已阻止播放</translation></message>
+    <message><source>Playback blocked for decode failure</source><translation>解码失败已阻止播放</translation></message>
+    <message><source>Playback blocked: no media loaded</source><translation>未加载媒体已阻止播放</translation></message>
+    <message><source>Playback blocked for current media status</source><translation>当前媒体状态已阻止播放</translation></message>
+ </context>
 </TS>

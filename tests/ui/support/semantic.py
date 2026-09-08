@@ -684,3 +684,226 @@ class MediaPanelDriver(QtSemanticDriver):
             semantic="Media Panel Recheck button",
         )
         self._click_widget(button, description="Media Panel Recheck button")
+
+
+class SourceMonitorDriver(QtSemanticDriver):
+    """Drive Source Monitor transport and inspect its published projections."""
+
+    def _button(self, object_name: str) -> Any:
+        from PySide6.QtWidgets import QPushButton, QToolButton
+
+        button = self.root.findChild(QPushButton, object_name)
+        if button is None:
+            button = self.root.findChild(QToolButton, object_name)
+        if button is None:
+            raise AssertionError(f"Source Monitor has no control {object_name!r}")
+        return button
+
+    @property
+    def projection(self) -> Any:
+        return getattr(self.root, "current_projection", None)
+
+    def is_playing(self) -> bool:
+        proj = self.projection
+        return proj.is_playing if proj is not None else False
+
+    def is_empty(self) -> bool:
+        proj = self.projection
+        return proj.is_empty if proj is not None else True
+
+    def is_source_end(self) -> bool:
+        proj = self.projection
+        return proj.is_source_end if proj is not None else False
+
+    def can_step(self) -> bool:
+        proj = self.projection
+        return proj.can_step if proj is not None else False
+
+    def is_audio_only(self) -> bool:
+        proj = self.projection
+        return proj.is_audio_only if proj is not None else False
+
+    def media_status(self) -> str:
+        proj = self.projection
+        return proj.media_status if proj is not None else "empty"
+
+    def position(self) -> Any:
+        proj = self.projection
+        return proj.position if proj is not None else None
+
+    def duration(self) -> Any:
+        proj = self.projection
+        return proj.duration if proj is not None else None
+
+    def source_range(self) -> Any:
+        proj = self.projection
+        return proj.source_range if proj is not None else None
+
+    def timecode_text(self) -> str:
+        from PySide6.QtWidgets import QLabel
+
+        label = self.find_child(QLabel, "movix-source-timecode")
+        return label.text()
+
+    def stage_text(self) -> str:
+        from PySide6.QtWidgets import QLabel
+
+        label = self.find_child(QLabel, "movix-source-stage-info")
+        return label.text()
+
+    def media_badge_text(self) -> str:
+        from PySide6.QtWidgets import QLabel
+
+        label = self.find_child(QLabel, "movix-source-media-badge")
+        return label.text()
+
+    def range_display_text(self) -> str:
+        from PySide6.QtWidgets import QLabel
+
+        label = self.find_child(QLabel, "movix-source-range-display")
+        return label.text()
+
+    def audio_hint_text(self) -> str:
+        from PySide6.QtWidgets import QLabel
+
+        label = self.find_child(QLabel, "movix-source-audio-hint")
+        return label.text()
+
+    def hint_text(self) -> str:
+        from PySide6.QtWidgets import QLabel
+
+        label = self.find_child(QLabel, "movix-source-hint")
+        return label.text() if label.isVisible() else ""
+
+    def seek_via_slider_key(self, key: Any) -> None:
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QSlider
+
+        slider = self.find_child(QSlider, "movix-source-scrub-bar")
+        if not slider.isVisible() or not slider.isEnabled():
+            raise AssertionError("Source scrub bar slider is not interactive")
+        slider.setFocus()
+        QTest.keyClick(slider, key)
+        self.process_events()
+
+    def click_play(self) -> None:
+        self._click_widget(
+            self._button("movix-source-play"),
+            description="Source Play button",
+        )
+
+    def click_pause(self) -> None:
+        self._click_widget(
+            self._button("movix-source-pause"),
+            description="Source Pause button",
+        )
+
+    def step_next_frame(self) -> None:
+        self._click_widget(
+            self._button("movix-source-next-frame"),
+            description="Source Next Frame button",
+        )
+
+    def step_previous_frame(self) -> None:
+        self._click_widget(
+            self._button("movix-source-prev-frame"),
+            description="Source Previous Frame button",
+        )
+
+    def mark_in(self) -> None:
+        self._click_widget(
+            self._button("movix-source-mark-in"),
+            description="Source Mark In button",
+        )
+
+    def mark_out(self) -> None:
+        self._click_widget(
+            self._button("movix-source-mark-out"),
+            description="Source Mark Out button",
+        )
+
+    def clear_range(self) -> None:
+        self._click_widget(
+            self._button("movix-source-clear-range"),
+            description="Source Clear Range button",
+        )
+
+    def drag_scrub_fraction(self, fraction: float) -> None:
+        from PySide6.QtCore import QPoint, Qt
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QSlider, QStyle, QStyleOptionSlider
+
+        if fraction < 0.0 or fraction > 1.0:
+            raise ValueError("scrub fraction must be between 0 and 1")
+        slider = self.find_child(QSlider, "movix-source-scrub-bar")
+        if not slider.isVisible() or not slider.isEnabled():
+            raise AssertionError("Source scrub bar slider is not interactive")
+        option = QStyleOptionSlider()
+        slider.initStyleOption(option)
+        handle = slider.style().subControlRect(
+            QStyle.ComplexControl.CC_Slider,
+            option,
+            QStyle.SubControl.SC_SliderHandle,
+            slider,
+        )
+        groove = slider.style().subControlRect(
+            QStyle.ComplexControl.CC_Slider,
+            option,
+            QStyle.SubControl.SC_SliderGroove,
+            slider,
+        )
+        if handle.isNull() or groove.isNull():
+            raise AssertionError("Source scrub bar has no slider geometry")
+        start = handle.center()
+        available = max(0, groove.width() - handle.width())
+        target_x = groove.left() + handle.width() // 2 + round(
+            available * fraction
+        )
+        target = QPoint(
+            max(0, min(slider.width() - 1, target_x)),
+            start.y(),
+        )
+        QTest.mousePress(
+            slider,
+            Qt.MouseButton.LeftButton,
+            pos=start,
+        )
+        QTest.mouseMove(slider, target)
+        QTest.mouseRelease(
+            slider,
+            Qt.MouseButton.LeftButton,
+            pos=target,
+        )
+        self.process_events()
+
+    def wait_for_position(self, target: Any, *, timeout_ms: int = 5_000) -> None:
+        self.wait_for(
+            lambda: self.position() == target,
+            description=f"Source Monitor position to reach {target!r}",
+            observe=lambda: self.position(),
+            timeout_ms=timeout_ms,
+        )
+
+    def wait_for_playing(self, is_playing: bool, *, timeout_ms: int = 5_000) -> None:
+        self.wait_for(
+            lambda: self.is_playing() == is_playing,
+            description=f"Source Monitor is_playing to be {is_playing!r}",
+            observe=lambda: self.is_playing(),
+            timeout_ms=timeout_ms,
+        )
+
+    def wait_for_media_status(self, status: str, *, timeout_ms: int = 5_000) -> None:
+        self.wait_for(
+            lambda: self.media_status() == status,
+            description=f"Source Monitor media_status to be {status!r}",
+            observe=lambda: self.media_status(),
+            timeout_ms=timeout_ms,
+        )
+
+    def wait_for_source_end(self, *, timeout_ms: int = 5_000) -> None:
+        self.wait_for(
+            lambda: self.is_source_end(),
+            description="Source Monitor to reach source end",
+            observe=lambda: self.is_source_end(),
+            timeout_ms=timeout_ms,
+        )

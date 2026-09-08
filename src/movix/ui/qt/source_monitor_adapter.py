@@ -1,0 +1,655 @@
+"""Source Monitor Qt runtime adapter and observable projection model.
+
+Final production consumer: movix.ui.qt.SourceMonitorPanel and Workspace Upper Splitter.
+Next wiring gate: WorkspaceWindow tab transport composition and upper splitter layout.
+Deletion condition: Only deleted or replaced if the Source Monitor architecture
+and playback coordinator is superseded by an accepted ADR/Contract.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+
+try:
+    from PySide6.QtCore import QObject, QTimer, Signal
+except ModuleNotFoundError as error:
+    if error.name == "PySide6":
+        raise ModuleNotFoundError(
+            "movix.ui.qt requires PySide6. Install PySide6 to use the Qt viewer."
+        ) from error
+    raise
+
+from movix.app.playback import (
+    PlaybackError,
+    PlaybackStatus,
+)
+from movix.app.source_playback import (
+    SourcePlaybackCoordinator,
+    SourcePlaybackState,
+)
+from movix.app.source_range import (
+    SourceRange,
+    SourceRangeSession,
+)
+from movix.core import Time
+
+
+class SourceMediaStatus:
+    """Canonical media status tokens for Source Monitor projection."""
+
+    MATCH = "match"
+    UNVERIFIED = "unverified"
+    OFFLINE = "offline"
+    CHANGED = "changed"
+    UNBOUND = "unbound"
+    UNSUPPORTED = "unsupported"
+    BINDING_MISMATCH = "binding_mismatch"
+    DECODE_FAILURE = "decode_failure"
+    EMPTY = "empty"
+
+
+BLOCKED_MEDIA_STATUSES = frozenset(
+    {
+        SourceMediaStatus.OFFLINE,
+        SourceMediaStatus.CHANGED,
+        SourceMediaStatus.UNBOUND,
+        SourceMediaStatus.UNSUPPORTED,
+        SourceMediaStatus.BINDING_MISMATCH,
+        SourceMediaStatus.DECODE_FAILURE,
+        SourceMediaStatus.EMPTY,
+    }
+)
+
+
+@dataclass(frozen=True, slots=True)
+class SourceMonitorProjection:
+    """Immutable observable projection of Source Monitor state for Qt presentation."""
+
+    is_empty: bool
+    asset_id: str | None
+    stream_id: str | None
+    media_status: str
+    media_status_text: str
+    position: Time
+    duration: Time
+    source_start: Time
+    is_playing: bool
+    is_scrubbing: bool
+    is_source_end: bool
+    can_step: bool
+    is_audio_only: bool
+    source_range: SourceRange | None
+    status_hint: str | None = None
+    diagnostics: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.is_empty, bool):
+            raise TypeError("is_empty must be a bool")
+        if not isinstance(self.media_status, str):
+            raise TypeError("media_status must be a str")
+        if not isinstance(self.media_status_text, str):
+            raise TypeError("media_status_text must be a str")
+        if not isinstance(self.position, Time):
+            raise TypeError("position must be a Time instance")
+        if not isinstance(self.duration, Time):
+            raise TypeError("duration must be a Time instance")
+        if not isinstance(self.source_start, Time):
+            raise TypeError("source_start must be a Time instance")
+        if not isinstance(self.is_playing, bool):
+            raise TypeError("is_playing must be a bool")
+        if not isinstance(self.is_scrubbing, bool):
+            raise TypeError("is_scrubbing must be a bool")
+        if not isinstance(self.is_source_end, bool):
+            raise TypeError("is_source_end must be a bool")
+        if not isinstance(self.can_step, bool):
+            raise TypeError("can_step must be a bool")
+        if not isinstance(self.is_audio_only, bool):
+            raise TypeError("is_audio_only must be a bool")
+
+
+class SourceMonitorAdapter(QObject):
+    """Qt adapter projecting SourcePlaybackCoordinator and SourceRange into Qt signals.
+
+    Enforces OPEN-005, OPEN-006, OPEN-031, OPEN-057, OPEN-058:
+    - Projects coordinator state into an immutable SourceMonitorProjection.
+    - Exposes playback, seek, scrub, frame-step, and range intent entry points.
+    - All intents only mutate Source runtime state; never touches Project, history,
+      dirty, or project revision.
+    - Retains coordinator generation, device_epoch, and source_epoch; discards stale
+      video decodes and cross-source late deliveries.
+    - Blocks playback intent on offline, changed, unbound, unsupported, mismatch,
+      or decode failure media.
+    - Respects tab lifecycle: pauses and drops audio on tab switch away.
+    - Does not read Sequence Program evaluation.
+    - Operates purely at the decoder port boundary without PyAV coupling.
+    """
+
+    projection_changed = Signal(object)
+    frame_ready = Signal(object)
+    error_occurred = Signal(object)
+
+    def __init__(
+        self,
+        *,
+        coordinator: SourcePlaybackCoordinator | None = None,
+        range_session: SourceRangeSession | None = None,
+        media_status: str = SourceMediaStatus.MATCH,
+        parent: QObject | None = None,
+        pump_interval_ms: int = 15,
+    ) -> None:
+        super().__init__(parent)
+        if coordinator is not None and not isinstance(
+            coordinator, SourcePlaybackCoordinator
+        ):
+            raise TypeError("coordinator must be a SourcePlaybackCoordinator or None")
+        if range_session is not None and not isinstance(
+            range_session, SourceRangeSession
+        ):
+            raise TypeError("range_session must be a SourceRangeSession or None")
+        if not isinstance(pump_interval_ms, int) or pump_interval_ms <= 0:
+            raise ValueError("pump_interval_ms must be a positive integer")
+
+        self._coordinator = coordinator
+        self._range_session = range_session
+        self._media_status = media_status
+        self._source_epoch = 1
+        self._current_range: SourceRange | None = None
+        self._current_frame: Any | None = None
+        self._status_hint: str | None = None
+        self._is_closed = False
+
+        self._timer = QTimer(self)
+        self._timer.setInterval(pump_interval_ms)
+        self._timer.timeout.connect(self.pump)
+
+        if coordinator is not None:
+            self._init_range_from_coordinator(coordinator)
+        self._projection: SourceMonitorProjection = self._compute_projection()
+
+    @property
+    def coordinator(self) -> SourcePlaybackCoordinator | None:
+        return self._coordinator
+
+    @property
+    def range_session(self) -> SourceRangeSession | None:
+        return self._range_session
+
+    @property
+    def projection(self) -> SourceMonitorProjection:
+        return self._projection
+
+    @property
+    def media_status(self) -> str:
+        return self._media_status
+
+    @property
+    def source_epoch(self) -> int:
+        return self._source_epoch
+
+    @property
+    def is_closed(self) -> bool:
+        return self._is_closed
+
+    @property
+    def current_frame(self) -> Any | None:
+        return self._current_frame
+
+    def _init_range_from_coordinator(
+        self, coordinator: SourcePlaybackCoordinator
+    ) -> None:
+        nav = coordinator._navigator
+        if self._range_session is not None:
+            stored = self._range_session.get_range(
+                coordinator.asset_id, coordinator.stream_id
+            )
+            if stored is not None:
+                self._current_range = stored
+                return
+        self._current_range = SourceRange.unset(
+            source_start=nav.source_start,
+            source_end=nav.source_end,
+            presentation_offset=nav.presentation_offset,
+        )
+
+    def load_source(
+        self,
+        coordinator: SourcePlaybackCoordinator,
+        *,
+        media_status: str = SourceMediaStatus.MATCH,
+        source_range: SourceRange | None = None,
+    ) -> SourceMonitorProjection:
+        """Load a new source coordinator and update the observable projection."""
+        if self._is_closed:
+            raise RuntimeError("Cannot load source into a closed SourceMonitorAdapter")
+        if not isinstance(coordinator, SourcePlaybackCoordinator):
+            raise TypeError("coordinator must be a SourcePlaybackCoordinator")
+
+        if self._coordinator is not None and self._coordinator.state.is_playing:
+            self._coordinator.pause()
+        self._timer.stop()
+
+        self._source_epoch += 1
+        self._coordinator = coordinator
+        self._media_status = media_status
+        self._current_frame = None
+        self.frame_ready.emit(None)
+        self._status_hint = None
+
+        if source_range is not None:
+            self._current_range = source_range
+            if self._range_session is not None:
+                self._range_session.set_range(
+                    coordinator.asset_id, coordinator.stream_id, source_range
+                )
+        else:
+            self._init_range_from_coordinator(coordinator)
+
+        return self._publish_projection()
+
+    def unload_source(self) -> SourceMonitorProjection:
+        """Unload current source and transition to empty state."""
+        if self._coordinator is not None and self._coordinator.state.is_playing:
+            try:
+                self._coordinator.pause()
+            except Exception:
+                pass
+        self._timer.stop()
+
+        self._source_epoch += 1
+        self._coordinator = None
+        self._media_status = SourceMediaStatus.EMPTY
+        self._current_range = None
+        self._current_frame = None
+        self.frame_ready.emit(None)
+        self._status_hint = None
+
+        return self._publish_projection()
+
+    def set_media_status(self, status: str) -> SourceMonitorProjection:
+        """Update media observation status and republish projection."""
+        if not isinstance(status, str):
+            raise TypeError("status must be a str")
+        self._media_status = status
+
+        if status in BLOCKED_MEDIA_STATUSES and self._coordinator is not None:
+            if self._coordinator.state.is_playing:
+                self.pause()
+            self._status_hint = self._blocked_status_hint(status)
+        elif self._status_hint and self._is_blocked_hint(self._status_hint):
+            # Clear previous blocked hint upon recovery to match/unverified
+            self._status_hint = None
+
+        return self._publish_projection()
+
+    def play(self) -> SourceMonitorProjection:
+        """Request playback start on the active Source coordinator."""
+        if self._is_closed or self._coordinator is None:
+            return self._projection
+
+        if self._media_status in BLOCKED_MEDIA_STATUSES:
+            self._status_hint = self._blocked_status_hint(self._media_status)
+            return self._publish_projection()
+
+        self._status_hint = None
+        self._coordinator.play()
+        if self._coordinator.state.is_playing and not self._timer.isActive():
+            self._timer.start()
+
+        return self._publish_projection()
+
+    def pause(self) -> SourceMonitorProjection:
+        """Request playback pause on the active Source coordinator."""
+        if self._is_closed or self._coordinator is None:
+            return self._projection
+
+        self._timer.stop()
+        self._coordinator.pause()
+        return self._publish_projection()
+
+    def toggle(self) -> SourceMonitorProjection:
+        """Toggle between play and pause on the active Source coordinator."""
+        if self._is_closed or self._coordinator is None:
+            return self._projection
+
+        if not self._coordinator.state.is_playing and self._media_status in BLOCKED_MEDIA_STATUSES:
+            self._status_hint = self._blocked_status_hint(self._media_status)
+            return self._publish_projection()
+
+        self._coordinator.toggle()
+        if self._coordinator.state.is_playing:
+            if not self._timer.isActive():
+                self._timer.start()
+        else:
+            self._timer.stop()
+
+        return self._publish_projection()
+
+    def seek(self, target: Time) -> SourceMonitorProjection:
+        """Perform discrete seek to target presentation time; remains PAUSED per OPEN-005."""
+        if self._is_closed or self._coordinator is None:
+            return self._projection
+        if not isinstance(target, Time):
+            raise TypeError("target must be a Time instance")
+
+        self._timer.stop()
+        self._coordinator.seek(target)
+        return self._publish_projection()
+
+    def start_scrub(self) -> SourceMonitorProjection:
+        """Enter continuous silent scrub mode; pauses playback per OPEN-005."""
+        if self._is_closed or self._coordinator is None:
+            return self._projection
+
+        self._timer.stop()
+        self._coordinator.start_scrub()
+        return self._publish_projection()
+
+    def update_scrub(self, target: Time) -> SourceMonitorProjection:
+        """Update scrub position using latest-wins; increments generation."""
+        if self._is_closed or self._coordinator is None:
+            return self._projection
+        if not isinstance(target, Time):
+            raise TypeError("target must be a Time instance")
+
+        self._coordinator.update_scrub(target)
+        return self._publish_projection()
+
+    def release_scrub(self) -> SourceMonitorProjection:
+        """Release scrub mode; strictly remains PAUSED per OPEN-005."""
+        if self._is_closed or self._coordinator is None:
+            return self._projection
+
+        self._coordinator.release_scrub()
+        self._timer.stop()
+        return self._publish_projection()
+
+    def step_next(self) -> SourceMonitorProjection:
+        """Step to next discrete video frame; rejects if audio-only."""
+        if self._is_closed or self._coordinator is None:
+            return self._projection
+
+        nav = self._coordinator._navigator
+        if nav.is_audio_only or not nav.can_step:
+            self._status_hint = "Frame stepping unavailable for audio-only media"
+            return self._publish_projection()
+
+        self._timer.stop()
+        self._coordinator.step_next()
+        return self._publish_projection()
+
+    def step_previous(self) -> SourceMonitorProjection:
+        """Step to previous discrete video frame; rejects if audio-only."""
+        if self._is_closed or self._coordinator is None:
+            return self._projection
+
+        nav = self._coordinator._navigator
+        if nav.is_audio_only or not nav.can_step:
+            self._status_hint = "Frame stepping unavailable for audio-only media"
+            return self._publish_projection()
+
+        self._timer.stop()
+        self._coordinator.step_previous()
+        return self._publish_projection()
+
+    def mark_in(self) -> SourceMonitorProjection:
+        """Set In mark at current presentation time; rejects invalid bounds per PM-REQ-044/045."""
+        if self._is_closed or self._coordinator is None:
+            return self._projection
+
+        pos = self._coordinator.state.position
+        if self._current_range is None:
+            nav = self._coordinator._navigator
+            self._current_range = SourceRange.unset(
+                source_start=nav.source_start,
+                source_end=nav.source_end,
+                presentation_offset=nav.presentation_offset,
+            )
+
+        try:
+            new_range = self._current_range.with_in_time(pos)
+            self._current_range = new_range
+            self._status_hint = None
+            if self._range_session is not None:
+                self._range_session.set_range(
+                    self._coordinator.asset_id,
+                    self._coordinator.stream_id,
+                    new_range,
+                )
+        except ValueError:
+            # Rejection preserves existing range per PM-REQ-044/045
+            self._status_hint = "In point must be before out point"
+
+        return self._publish_projection()
+
+    def mark_out(self) -> SourceMonitorProjection:
+        """Set Out mark at current presentation time; rejects invalid bounds per PM-REQ-044/045."""
+        if self._is_closed or self._coordinator is None:
+            return self._projection
+
+        pos = self._coordinator.state.position
+        if self._current_range is None:
+            nav = self._coordinator._navigator
+            self._current_range = SourceRange.unset(
+                source_start=nav.source_start,
+                source_end=nav.source_end,
+                presentation_offset=nav.presentation_offset,
+            )
+
+        try:
+            new_range = self._current_range.with_out_time(pos)
+            self._current_range = new_range
+            self._status_hint = None
+            if self._range_session is not None:
+                self._range_session.set_range(
+                    self._coordinator.asset_id,
+                    self._coordinator.stream_id,
+                    new_range,
+                )
+        except ValueError:
+            # Rejection preserves existing range per PM-REQ-044/045
+            self._status_hint = "Out point must be after in point"
+
+        return self._publish_projection()
+
+    def clear_range(self) -> SourceMonitorProjection:
+        """Clear In and Out range marks to unset state."""
+        if self._is_closed or self._coordinator is None:
+            return self._projection
+
+        if self._current_range is not None:
+            self._current_range = self._current_range.clear()
+        if self._range_session is not None:
+            self._range_session.clear_range(
+                self._coordinator.asset_id, self._coordinator.stream_id
+            )
+        self._status_hint = None
+        return self._publish_projection()
+
+    def pump(self) -> SourceMonitorProjection:
+        """Advance playback time by one clock tick."""
+        if self._is_closed or self._coordinator is None:
+            self._timer.stop()
+            return self._projection
+
+        state = self._coordinator.pump()
+        if not state.is_playing:
+            self._timer.stop()
+
+        return self._publish_projection()
+
+    def retry(self) -> SourceMonitorProjection:
+        """Retry playback after an error."""
+        if self._is_closed or self._coordinator is None:
+            return self._projection
+
+        self._coordinator.retry()
+        return self._publish_projection()
+
+    def handle_tab_switch_away(self) -> SourceMonitorProjection:
+        """Handle user switching to another tab: pauses immediately and stops audio."""
+        if self._is_closed or self._coordinator is None:
+            return self._projection
+
+        self._timer.stop()
+        self._coordinator.handle_tab_switch_away()
+        return self._publish_projection()
+
+    def handle_tab_switch_back(self) -> SourceMonitorProjection:
+        """Handle returning to this tab: remains strictly PAUSED per PM-REQ-085."""
+        if self._is_closed or self._coordinator is None:
+            return self._projection
+
+        return self._publish_projection()
+
+    def invalidate_media(self) -> SourceMonitorProjection:
+        """Invalidate coordinator buffer and current frame after media change."""
+        if self._is_closed or self._coordinator is None:
+            return self._projection
+
+        self._timer.stop()
+        self._coordinator.invalidate_media()
+        self._current_frame = None
+        self.frame_ready.emit(None)
+        return self._publish_projection()
+
+    def close(self) -> SourceMonitorProjection:
+        """Close adapter and teardown coordinator and timer."""
+        if self._is_closed:
+            return self._projection
+
+        self._timer.stop()
+        self._is_closed = True
+        if self._coordinator is not None:
+            try:
+                self._coordinator.close()
+            except Exception:
+                pass
+        self._current_frame = None
+        self.frame_ready.emit(None)
+        return self._publish_projection()
+
+    def accept_video_frame(
+        self,
+        generation: int,
+        frame: Any,
+        *,
+        asset_id: str,
+        stream_id: str,
+        source_epoch: int,
+    ) -> bool:
+        """Accept a decoded video frame from the video decoder port.
+
+        Enforces stale delivery rejection and strict cross-source isolation:
+        - generation, asset_id, stream_id, and source_epoch are all MANDATORY.
+        - If any identifier is omitted, empty, or mismatched, delivery is dropped.
+        - If generation != coordinator.generation, the delivery is stale and dropped.
+        - If closed or empty, the delivery is dropped.
+        - Returns True if accepted, False if discarded.
+        """
+        if self._is_closed or self._coordinator is None:
+            return False
+
+        if not isinstance(asset_id, str) or not asset_id:
+            return False
+        if not isinstance(stream_id, str) or not stream_id:
+            return False
+        if not isinstance(source_epoch, int):
+            return False
+
+        if asset_id != self._coordinator.asset_id:
+            return False
+
+        if stream_id != self._coordinator.stream_id:
+            return False
+
+        if source_epoch != self._source_epoch:
+            return False
+
+        if self._coordinator.is_stale_generation(generation):
+            return False
+
+        self._current_frame = frame
+        self.frame_ready.emit(frame)
+        return True
+
+    @staticmethod
+    def _blocked_status_hint(status: str) -> str:
+        hints = {
+            SourceMediaStatus.OFFLINE: "Playback blocked for offline media",
+            SourceMediaStatus.CHANGED: "Playback blocked for changed media",
+            SourceMediaStatus.UNBOUND: "Playback blocked for unbound stream",
+            SourceMediaStatus.UNSUPPORTED: "Playback blocked for unsupported media",
+            SourceMediaStatus.BINDING_MISMATCH: "Playback blocked for binding mismatch",
+            SourceMediaStatus.DECODE_FAILURE: "Playback blocked for decode failure",
+            SourceMediaStatus.EMPTY: "Playback blocked: no media loaded",
+        }
+        return hints.get(status, "Playback blocked for current media status")
+
+    @staticmethod
+    def _is_blocked_hint(hint: str) -> bool:
+        return hint.startswith("Playback blocked")
+
+    def _compute_projection(self) -> SourceMonitorProjection:
+        if self._coordinator is None:
+            return SourceMonitorProjection(
+                is_empty=True,
+                asset_id=None,
+                stream_id=None,
+                media_status=SourceMediaStatus.EMPTY,
+                media_status_text=self._format_status_text(SourceMediaStatus.EMPTY),
+                position=Time.zero(),
+                duration=Time.zero(),
+                source_start=Time.zero(),
+                is_playing=False,
+                is_scrubbing=False,
+                is_source_end=False,
+                can_step=False,
+                is_audio_only=False,
+                source_range=None,
+                status_hint=self._status_hint,
+                diagnostics=(),
+            )
+
+        c_state = self._coordinator.state
+        nav = self._coordinator._navigator
+        status_text = self._format_status_text(self._media_status)
+
+        return SourceMonitorProjection(
+            is_empty=False,
+            asset_id=self._coordinator.asset_id,
+            stream_id=self._coordinator.stream_id,
+            media_status=self._media_status,
+            media_status_text=status_text,
+            position=c_state.position,
+            duration=nav.duration,
+            source_start=nav.source_start,
+            is_playing=c_state.is_playing,
+            is_scrubbing=c_state.is_scrubbing,
+            is_source_end=c_state.is_source_end,
+            can_step=nav.can_step,
+            is_audio_only=nav.is_audio_only,
+            source_range=self._current_range,
+            status_hint=self._status_hint,
+            diagnostics=c_state.diagnostics,
+        )
+
+    def _publish_projection(self) -> SourceMonitorProjection:
+        self._projection = self._compute_projection()
+        self.projection_changed.emit(self._projection)
+        return self._projection
+
+    @staticmethod
+    def _format_status_text(status: str) -> str:
+        labels = {
+            SourceMediaStatus.MATCH: "Match",
+            SourceMediaStatus.UNVERIFIED: "Unverified",
+            SourceMediaStatus.OFFLINE: "Offline",
+            SourceMediaStatus.CHANGED: "Changed",
+            SourceMediaStatus.UNBOUND: "Unbound",
+            SourceMediaStatus.UNSUPPORTED: "Unsupported",
+            SourceMediaStatus.BINDING_MISMATCH: "Binding Mismatch",
+            SourceMediaStatus.DECODE_FAILURE: "Decode Failure",
+            SourceMediaStatus.EMPTY: "No Media",
+        }
+        return labels.get(status, status.replace("_", " ").title())
