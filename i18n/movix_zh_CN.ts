@@ -674,6 +674,26 @@ No visible video; canonical silence</source>
         <source>The Asset already used this media location.</source>
         <translation>该 Asset 已使用此媒体位置。</translation>
     </message>
+    <message>
+        <source>The Media Replace target is no longer current.</source>
+        <translation>媒体替换目标已不再是当前目标。</translation>
+    </message>
+    <message>
+        <source>The Project is not ready for Media Replace.</source>
+        <translation>项目尚未准备好进行媒体替换。</translation>
+    </message>
+    <message>
+        <source>The Media Replace review is stale and was discarded.</source>
+        <translation>媒体替换复查结果已失效并被丢弃。</translation>
+    </message>
+    <message>
+        <source>Media Replace completed; the Media Panel, Preview, and Export were refreshed.</source>
+        <translation>媒体替换已完成；媒体面板、预览和导出已刷新。</translation>
+    </message>
+    <message>
+        <source>The candidate content is already in use.</source>
+        <translation>候选内容已在使用中。</translation>
+    </message>
 </context>
 <context>
     <name>MediaImportReviewDialog</name>
@@ -1222,6 +1242,9 @@ No visible video; canonical silence</source>
     <message><source>Duration {duration}</source><translation>时长 {duration}</translation></message>
     <message><source>Relink…</source><translation>重链接…</translation></message>
     <message><source>Relink selected media</source><translation>重链接所选媒体</translation></message>
+    <message><source>Replace Media…</source><translation>替换媒体…</translation></message>
+    <message><source>Replace selected media content</source><translation>替换所选媒体内容</translation></message>
+    <message><source>Restore the expected file or use Replace Media</source><translation>请恢复预期文件或使用“替换媒体”</translation></message>
 </context>
 <context>
     <name>MediaRelinkReviewDialog</name>
@@ -1275,5 +1298,51 @@ No visible video; canonical silence</source>
     <message><source>physical stream facts changed</source><translation>物理流事实已变化</translation></message>
     <message><source>the candidate did not provide a valid location change</source><translation>候选文件未提供有效的位置变化</translation></message>
     <message><source>the candidate was not accepted</source><translation>候选文件未被接受</translation></message>
+    <message><source>Replace Media…</source><translation>替换媒体…</translation></message>
+    <message><source>Open the explicit content replacement review</source><translation>打开明确的内容替换复查</translation></message>
+    <message><source>No Project change was made. Restore the original file, choose another candidate, use Replace Media, or return safely.</source><translation>项目未发生变化。请恢复原文件、选择其他候选文件、使用“替换媒体”或安全返回。</translation></message>
 </context>
+<context>
+    <name>MediaReplaceReviewDialog</name>
+    <message><source>Replace Media</source><translation>替换媒体</translation></message>
+    <message><source>This is a content replacement for the selected Asset. The Project is unchanged until the second confirmation.</source><translation>这是对所选 Asset 的内容替换。完成第二次确认前项目不会改变。</translation></message>
+    <message><source>Original content</source><translation>原内容</translation></message>
+    <message><source>No candidate selected</source><translation>尚未选择候选文件</translation></message>
+    <message><source>Replacement candidate</source><translation>替换候选文件</translation></message>
+    <message><source>Select a candidate to begin the strict check.</source><translation>选择候选文件开始严格检查。</translation></message>
+    <message><source>Compatibility</source><translation>兼容结果</translation></message>
+    <message><source>No candidate evidence yet.</source><translation>尚无候选证据。</translation></message>
+    <message><source>Replacement impact</source><translation>替换影响</translation></message>
+    <message><source>Choose Candidate…</source><translation>选择候选文件…</translation></message>
+    <message><source>Cancel</source><translation>取消</translation></message>
+    <message><source>Confirm Replace</source><translation>确认替换</translation></message>
+    <message><source>Choose Replacement Candidate</source><translation>选择替换候选文件</translation></message>
+    <message><source>Media Files (*.mp4 *.mov *.mkv *.avi *.wav *.mp3 *.flac);;All Files (*)</source><translation>媒体文件 (*.mp4 *.mov *.mkv *.avi *.wav *.mp3 *.flac);;所有文件 (*)</translation></message>
+    <message><source>Checking candidate…</source><translation>正在检查候选文件…</translation></message>
+    <message><source>Waiting for complete media evidence…</source><translation>等待完整媒体证据…</translation></message>
+    <message><source>The candidate check could not be started.</source><translation>无法开始候选文件检查。</translation></message>
+    <message><source>Choose another candidate or return safely.</source><translation>请选择其他候选文件或安全返回。</translation></message>
+    <message><source>The Project changed while this candidate was checked.</source><translation>检查候选文件期间项目发生了变化。</translation></message>
+    <message><source>The review was discarded safely; choose the candidate again.</source><translation>复查结果已安全丢弃；请重新选择候选文件。</translation></message>
+    <message><source>The candidate evidence was invalid and was discarded.</source><translation>候选证据无效，已丢弃。</translation></message>
+    <message><source>No Project change was made. Choose another candidate or return safely.</source><translation>项目未发生变化。请选择其他候选文件或安全返回。</translation></message>
+    <message><source>The candidate is identical to the current content. Confirmation will make no Project change.</source><translation>候选内容与当前内容相同。确认不会改变项目。</translation></message>
+    <message><source>Compatible replacement. Fresh evidence will establish the Asset baseline.</source><translation>替换候选兼容。新鲜证据将建立 Asset 基准。</translation></message>
+    <message><source>Compatible content replacement. Review the affected references before confirming.</source><translation>内容替换兼容。确认前请检查受影响的引用。</translation></message>
+    <message><source>Streams: {streams}; Clips: {clips}; Preview and Export will be refreshed after commit.</source><translation>流：{streams}；Clip：{clips}；提交后将刷新预览和导出。</translation></message>
+    <message><source>none</source><translation>无</translation></message>
+    <message><source>Candidate rejected: {reasons}</source><translation>候选文件已拒绝：{reasons}</translation></message>
+    <message><source>complete evidence was not ready</source><translation>完整证据尚未就绪</translation></message>
+    <message><source>the review belongs to an older tab or Project revision</source><translation>复查属于旧标签页或项目修订</translation></message>
+    <message><source>the candidate location did not match its evidence</source><translation>候选位置与其证据不一致</translation></message>
+    <message><source>the candidate could not be fully observed</source><translation>候选文件无法完成观察</translation></message>
+    <message><source>the selected Asset is no longer available</source><translation>所选 Asset 已不可用</translation></message>
+    <message><source>a required stream binding is missing</source><translation>缺少必要的流绑定</translation></message>
+    <message><source>the candidate physical stream set does not match</source><translation>候选物理流集合不匹配</translation></message>
+    <message><source>global stream indexes do not match</source><translation>全局流索引不匹配</translation></message>
+    <message><source>stream kinds do not match</source><translation>流类型不匹配</translation></message>
+    <message><source>a required format stream ID does not match</source><translation>必要的格式流 ID 不匹配</translation></message>
+    <message><source>an existing Clip source range is not legal for the candidate</source><translation>现有 Clip 源范围对候选文件不合法</translation></message>
+    <message><source>an existing A/V link no longer maps to one presentation range</source><translation>现有 A/V 链接不再映射到同一呈现范围</translation></message>
+ </context>
 </TS>

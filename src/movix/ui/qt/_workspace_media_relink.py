@@ -100,6 +100,7 @@ class MediaRelinkReviewDialog(QDialog):
         self._check: MediaRelinkCheck | None = None
         self._confirmation: MediaRelinkConfirmation | None = None
         self._confirm_after_check = False
+        self._replace_requested = False
 
         self.setObjectName("movix-media-relink-review")
         self.setModal(True)
@@ -111,6 +112,10 @@ class MediaRelinkReviewDialog(QDialog):
     @property
     def confirmation(self) -> MediaRelinkConfirmation | None:
         return self._confirmation
+
+    @property
+    def replace_requested(self) -> bool:
+        return self._replace_requested
 
     def _build_ui(self) -> None:
         layout = QVBoxLayout(self)
@@ -157,6 +162,14 @@ class MediaRelinkReviewDialog(QDialog):
         self._choose.setObjectName("movix-media-relink-choose")
         self._choose.clicked.connect(self._choose_candidate)
         buttons.addWidget(self._choose)
+        self._replace = QPushButton(self.tr("Replace Media…"), self)
+        self._replace.setObjectName("movix-media-relink-replace")
+        self._replace.setToolTip(
+            self.tr("Open the explicit content replacement review")
+        )
+        self._replace.setVisible(False)
+        self._replace.clicked.connect(self._request_replace)
+        buttons.addWidget(self._replace)
         buttons.addStretch(1)
         self._cancel = QPushButton(self.tr("Cancel"), self)
         self._cancel.setObjectName("movix-media-relink-cancel")
@@ -213,6 +226,7 @@ class MediaRelinkReviewDialog(QDialog):
         self._confirm_after_check = confirm_after_check
         self._check = None
         self._confirmation = None
+        self._replace.setVisible(False)
         self._confirm.setEnabled(False)
         self._choose.setEnabled(True)
         self._compatibility.setText(self.tr("Checking candidate…"))
@@ -289,6 +303,7 @@ class MediaRelinkReviewDialog(QDialog):
             return
         self._check = check
         if check.accepted:
+            self._replace.setVisible(False)
             self._compatibility.setText(self._accepted_text(check))
             self._references.setText(
                 self.tr(
@@ -305,10 +320,11 @@ class MediaRelinkReviewDialog(QDialog):
             self._confirm.setEnabled(True)
             return
         self._compatibility.setText(self._rejected_text(check))
+        self._replace.setVisible(_can_offer_replace(check))
         self._references.setText(
             self.tr(
                 "No Project change was made. Restore the original file, "
-                "choose another candidate, or return safely."
+                "choose another candidate, use Replace Media, or return safely."
             )
         )
 
@@ -326,6 +342,7 @@ class MediaRelinkReviewDialog(QDialog):
         self._check = None
         self._confirm_after_check = False
         self._choose.setEnabled(True)
+        self._replace.setVisible(False)
         self._confirm.setEnabled(False)
         self._compatibility.setText(
             self.tr("The Project changed while this candidate was checked.")
@@ -361,6 +378,11 @@ class MediaRelinkReviewDialog(QDialog):
         return self.tr("Candidate rejected: {reasons}").format(
             reasons="; ".join(labels)
         )
+
+    def _request_replace(self) -> None:
+        self._cancel_active_check()
+        self._replace_requested = True
+        self.reject()
 
 
 def _local_target(path: Path) -> LocalSemanticMediaTarget:
@@ -422,6 +444,17 @@ def _reason_text(dialog: QDialog, reason: MediaRelinkReasonCode) -> str:
         ),
     }
     return labels.get(reason, dialog.tr("the candidate was not accepted"))
+
+
+def _can_offer_replace(check: MediaRelinkCheck) -> bool:
+    return any(
+        reason
+        in {
+            MediaRelinkReasonCode.BASELINE_CONTENT_IDENTITY_CHANGED,
+            MediaRelinkReasonCode.BASELINE_FILE_REVISION_CHANGED,
+        }
+        for reason in check.reason_codes
+    )
 
 
 __all__ = ["MediaRelinkReviewDialog"]

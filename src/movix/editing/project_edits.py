@@ -7,9 +7,13 @@ from uuid import uuid4
 from movix.core import (
     AVClipLink,
     Asset,
+    AssetStream,
+    AudioStream,
     EntityId,
+    ExpectedMediaBaseline,
     LocalSemanticMediaTarget,
     Time,
+    VideoStream,
 )
 from movix.core._sequence_program import ProgramSettings
 from movix.core._target_project import _TargetProject
@@ -186,6 +190,44 @@ class RelinkMediaAssetEdit:
 
 
 @dataclass(frozen=True, slots=True)
+class ReplaceMediaAssetEdit:
+    """Replace one Asset's content while preserving stream identities."""
+
+    asset_id: EntityId
+    semantic_media_target: LocalSemanticMediaTarget
+    streams: tuple[AssetStream, ...]
+    expected_media_baseline: ExpectedMediaBaseline
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "asset_id",
+            _require_entity_id(self.asset_id, field_name="asset_id"),
+        )
+        if not isinstance(
+            self.semantic_media_target,
+            LocalSemanticMediaTarget,
+        ):
+            raise TypeError(
+                "semantic_media_target must be a LocalSemanticMediaTarget"
+            )
+        if not isinstance(self.streams, tuple) or not self.streams:
+            raise TypeError("streams must be a non-empty tuple")
+        if any(
+            not isinstance(stream, (VideoStream, AudioStream))
+            for stream in self.streams
+        ):
+            raise TypeError("streams must contain AssetStream values")
+        stream_ids = tuple(stream.id for stream in self.streams)
+        if len(stream_ids) != len(set(stream_ids)):
+            raise ValueError("streams must contain unique stream IDs")
+        if not isinstance(self.expected_media_baseline, ExpectedMediaBaseline):
+            raise TypeError(
+                "expected_media_baseline must be an ExpectedMediaBaseline"
+            )
+
+
+@dataclass(frozen=True, slots=True)
 class RenameTrackEdit:
     track_id: EntityId
     new_name: str
@@ -230,6 +272,7 @@ ProjectEditOperation: TypeAlias = (
     | ReplaceProgramSettingsEdit
     | ImportMediaAssetsEdit
     | RelinkMediaAssetEdit
+    | ReplaceMediaAssetEdit
     | RenameTrackEdit
     | ReorderTrackEdit
 )
@@ -244,6 +287,7 @@ _OPERATION_TYPES = (
     ReplaceProgramSettingsEdit,
     ImportMediaAssetsEdit,
     RelinkMediaAssetEdit,
+    ReplaceMediaAssetEdit,
     RenameTrackEdit,
     ReorderTrackEdit,
 )
@@ -329,6 +373,30 @@ def _build_project_mutation_transaction(
                     semantic_media_target=operation.semantic_media_target,
                     streams=current.streams,
                     expected_media_baseline=current.expected_media_baseline,
+                    confirmed_stream_ids=current.confirmed_stream_ids,
+                    metadata=current.metadata,
+                ),
+            )
+        elif isinstance(operation, ReplaceMediaAssetEdit):
+            if "assets" not in family_order:
+                family_order.append("assets")
+            current = working.get_asset(operation.asset_id)
+            if tuple(stream.id for stream in operation.streams) != tuple(
+                stream.id for stream in current.streams
+            ) or tuple(stream.binding for stream in operation.streams) != tuple(
+                stream.binding for stream in current.streams
+            ):
+                raise ValueError(
+                    "ReplaceMediaAssetEdit must preserve stream IDs and bindings"
+                )
+            working._replace_asset(
+                asset_id=operation.asset_id,
+                replacement=Asset(
+                    id=current.id,
+                    name=current.name,
+                    semantic_media_target=operation.semantic_media_target,
+                    streams=operation.streams,
+                    expected_media_baseline=operation.expected_media_baseline,
                     confirmed_stream_ids=current.confirmed_stream_ids,
                     metadata=current.metadata,
                 ),

@@ -44,6 +44,11 @@ from .media_relink import (
     MediaRelinkReasonCode,
     evaluate_media_relink_candidate,
 )
+from .media_replace import (
+    MediaReplaceCheck,
+    MediaReplaceReasonCode,
+    evaluate_media_replace_candidate,
+)
 from .preview_preflight import (
     PreviewProgramPreflightResult,
     evaluate_preview_program_preflight,
@@ -147,6 +152,7 @@ from .workspace_commands import (
     ReorderTrackCommandPayload,
     MediaImportConfirmation,
     MediaRelinkConfirmation,
+    MediaReplaceConfirmation,
     SelectionSummary,
     WorkspaceCommandContinuation,
     WorkspaceCommandInvocation,
@@ -215,6 +221,7 @@ __all__ = [
     "ExportStartCommandPayload",
     "MediaImportConfirmation",
     "MediaRelinkConfirmation",
+    "MediaReplaceConfirmation",
     "FakeAudioDecoder",
     "FakeAudioDevice",
     "FakePlaybackClock",
@@ -224,6 +231,8 @@ __all__ = [
     "MediaObservationBatchPlan",
     "MediaRelinkCheck",
     "MediaRelinkReasonCode",
+    "MediaReplaceCheck",
+    "MediaReplaceReasonCode",
     "NewWorkspaceProjectRequest",
     "OpenRecentProjectRequest",
     "OpenWorkspaceProjectRequest",
@@ -306,4 +315,5 @@ __all__ = [
     "resolve_preview_audio_at",
     "evaluate_preview_program_preflight",
     "evaluate_media_relink_candidate",
+    "evaluate_media_replace_candidate",
 ]

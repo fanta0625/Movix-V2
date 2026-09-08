@@ -208,6 +208,7 @@ class _WorkspaceMediaPanel(QWidget):
     selection_intended = Signal(str)
     recheck_requested = Signal(str)
     relink_requested = Signal(str)
+    replace_requested = Signal(str)
 
     def __init__(self, import_action: QAction, parent: QWidget) -> None:
         super().__init__(parent)
@@ -256,6 +257,25 @@ class _WorkspaceMediaPanel(QWidget):
         self._relink_button.setAccessibleName(self.tr("Relink selected media"))
         self._relink_button.setEnabled(False)
         self._relink_button.clicked.connect(self._emit_relink)
+        self._replace_button = QToolButton(self._toolbar)
+        self._replace_button.setObjectName("movix-media-panel-replace")
+        self._replace_button.setIcon(
+            self.style().standardIcon(QStyle.StandardPixmap.SP_DialogApplyButton)
+        )
+        self._replace_button.setText(self.tr("Replace Media…"))
+        self._replace_button.setToolButtonStyle(
+            Qt.ToolButtonStyle.ToolButtonTextBesideIcon
+        )
+        self._replace_button.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        self._replace_button.setToolTip(self.tr("Replace selected media content"))
+        self._replace_button.setStatusTip(
+            self.tr("Replace selected media content")
+        )
+        self._replace_button.setAccessibleName(
+            self.tr("Replace selected media content")
+        )
+        self._replace_button.setEnabled(False)
+        self._replace_button.clicked.connect(self._emit_replace)
         toolbar_layout = QHBoxLayout(self._toolbar)
         toolbar_layout.setContentsMargins(8, 6, 8, 4)
         toolbar_layout.setSpacing(4)
@@ -263,6 +283,7 @@ class _WorkspaceMediaPanel(QWidget):
         toolbar_layout.addStretch(1)
         toolbar_layout.addWidget(self._summary)
         toolbar_layout.addWidget(self._relink_button)
+        toolbar_layout.addWidget(self._replace_button)
         toolbar_layout.addWidget(self._recheck_button)
 
         self._empty_page = QWidget(self)
@@ -364,6 +385,7 @@ class _WorkspaceMediaPanel(QWidget):
         self._details.clear()
         self._summary.setText(self.tr("No media assets yet."))
         self._relink_button.setEnabled(False)
+        self._replace_button.setEnabled(False)
         self._recheck_button.setEnabled(False)
 
     def _selection_changed(
@@ -383,6 +405,7 @@ class _WorkspaceMediaPanel(QWidget):
         if projection is None:
             self._details.clear()
             self._relink_button.setEnabled(False)
+            self._replace_button.setEnabled(False)
             self._recheck_button.setEnabled(False)
             return
         detail = "\n".join(
@@ -403,6 +426,9 @@ class _WorkspaceMediaPanel(QWidget):
         self._relink_button.setEnabled(
             projection.status_token != "checking"
         )
+        self._replace_button.setEnabled(
+            projection.status_token == "changed"
+        )
 
     def _emit_recheck(self) -> None:
         projection = _selected_projection(self._list)
@@ -413,6 +439,11 @@ class _WorkspaceMediaPanel(QWidget):
         projection = _selected_projection(self._list)
         if projection is not None:
             self.relink_requested.emit(projection.asset_id)
+
+    def _emit_replace(self) -> None:
+        projection = _selected_projection(self._list)
+        if projection is not None and projection.status_token == "changed":
+            self.replace_requested.emit(projection.asset_id)
 
 
 class _WorkspaceMediaPanelRuntime(QWidget):
@@ -974,7 +1005,7 @@ def _status_for_asset(
             return (
                 "changed",
                 _tr("Changed"),
-                _tr("Restore the expected file before using it"),
+                _tr("Restore the expected file or use Replace Media"),
             )
         return (
             "unverified",
