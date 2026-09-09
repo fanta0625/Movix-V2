@@ -258,6 +258,7 @@ class _WorkspaceMediaPanel(QWidget):
     """Widget-only view of immutable Media projection rows and emitted intents."""
 
     selection_intended = Signal(str)
+    asset_activated = Signal(str)
     recheck_requested = Signal(str)
     relink_requested = Signal(str)
     replace_requested = Signal(str)
@@ -389,6 +390,8 @@ class _WorkspaceMediaPanel(QWidget):
         )
         self._list.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self._list.currentItemChanged.connect(self._selection_changed)
+        self._list.itemActivated.connect(self._on_item_activated)
+        self._list.itemDoubleClicked.connect(self._on_item_activated)
         self._details = QLabel(self)
         self._details.setObjectName("movix-media-asset-details")
         self._details.setWordWrap(True)
@@ -464,6 +467,11 @@ class _WorkspaceMediaPanel(QWidget):
         self._replace_button.setEnabled(False)
         self._reselect_button.setEnabled(False)
         self._recheck_button.setEnabled(False)
+
+    def _on_item_activated(self, item: QListWidgetItem) -> None:
+        projection = item.data(_PROJECTION_ROLE)
+        if isinstance(projection, _MediaPanelAssetProjection):
+            self.asset_activated.emit(projection.asset_id)
 
     def _selection_changed(
         self,

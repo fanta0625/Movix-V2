@@ -73,7 +73,7 @@ Monitor 的用户可观察状态由正交维度组成，不以一个模糊的“
 
 ### 3.2 详细要求
 
-- `PM-REQ-001`：Source Monitor 只观察当前标签明确选择的 Asset 与已确认 Stream；没有明确 Asset/Stream 时显示可解释空状态，不从 Timeline selection、第一条流或唯一同类流猜测。
+- `PM-REQ-001`：Source Monitor 只观察当前标签明确选择的 Asset 与其已确认 Stream；没有明确 Asset 时显示可解释空状态，不从 Timeline selection 猜测。用户明确激活 Asset 时，若存在多个已确认视频 Stream，默认选择其已确认 VideoStream 集合中的第一个；音频-only 或无法确定合法对象时按有效契约提供明确选择或空状态，不得扩展为任意物理流推断。
 - `PM-REQ-002`：Source position 使用精确 source presentation time，并与 Program playhead、Timeline time、Clip local time 和媒体内嵌 timecode metadata 明确区分。
 - `PM-REQ-003`：Source Monitor 拥有独立的 Play、Pause、Resume、Toggle、Go to Source Start、seek/scrub、Previous/Next Frame、timecode 与 Source In/Out；也可以处于明确“未设置范围”状态。任一 Source transport/range动作都不创建Clip、不移动Program playhead。
 - `PM-REQ-004`：Source Monitor 必须区分 online/offline、match/changed/unverified、unbound/binding mismatch 与 decode failure；unverified 始终有持续、非仅颜色的标识。

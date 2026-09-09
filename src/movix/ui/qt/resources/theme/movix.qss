@@ -1387,6 +1387,34 @@ QFrame#movix-divider {
 }
 
 /* Source Monitor styling */
+QWidget#movix-monitor-segmented-control {
+    background: {{panel}};
+    border-bottom: 1px solid {{divider}};
+}
+
+QToolButton#movix-monitor-segment-source,
+QToolButton#movix-monitor-segment-program {
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 3px;
+    color: {{text_secondary}};
+    font-size: 11px;
+    font-weight: 600;
+    padding: 2px 8px;
+}
+
+QToolButton#movix-monitor-segment-source:checked,
+QToolButton#movix-monitor-segment-program:checked {
+    background: {{elevated_surface}};
+    border-color: {{divider}};
+    color: {{text_primary}};
+}
+
+QToolButton#movix-monitor-segment-source:hover,
+QToolButton#movix-monitor-segment-program:hover {
+    color: {{text_primary}};
+}
+
 QFrame#movix-source-stage {
     background: {{window}};
     border: 1px solid {{divider}};

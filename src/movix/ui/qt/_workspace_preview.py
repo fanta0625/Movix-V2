@@ -30,6 +30,10 @@ from movix.app import (
     VisualStatus,
     evaluate_preview_program_preflight,
 )
+from movix.app.playback_exclusion import (
+    PlaybackExclusionArbiter,
+    PlaybackTargetKind,
+)
 from movix.app.media_observation_planning import (
     _build_media_observation_batch_plan_with_result,
 )
@@ -222,6 +226,7 @@ class _WorkspacePreviewRuntime(QObject):
         observation_callback: Callable[[PreviewCommandObservation], None],
         observation_owner: MediaObservationOwner,
         diagnostics_observer: object | None = None,
+        playback_arbiter: PlaybackExclusionArbiter | None = None,
     ) -> None:
         super().__init__(parent)
         self._tab_id = tab_id
@@ -231,6 +236,7 @@ class _WorkspacePreviewRuntime(QObject):
         self._session = session
         self._owner = parent
         self._observation_owner = observation_owner
+        self._playback_arbiter = playback_arbiter
         self._project = project
         self._project_id = project.id
         self._project_revision = project_revision
@@ -252,6 +258,8 @@ class _WorkspacePreviewRuntime(QObject):
         self._request_revision = 0
         self._request_id = "-"
         self._active_admission: _PreviewAdmission | None = None
+        if self._playback_arbiter is not None:
+            self._playback_arbiter.register_program(self._on_arbiter_pause)
         self._retired_admission: tuple[str, _PreviewAdmission] | None = None
         self._playback_correlation: _PreviewCorrelationSnapshot | None = None
         self._signals = _ObservationSignals(self)
@@ -307,8 +315,16 @@ class _WorkspacePreviewRuntime(QObject):
         if command_id is CommandId.PLAYBACK_TOGGLE:
             if self._coordinator.state.requested_playing:
                 state = self._coordinator.pause()
+                if self._playback_arbiter is not None:
+                    self._playback_arbiter.notify_paused(
+                        PlaybackTargetKind.PROGRAM
+                    )
             else:
                 state = self._coordinator.play()
+                if self._playback_arbiter is not None:
+                    self._playback_arbiter.notify_playing(
+                        PlaybackTargetKind.PROGRAM
+                    )
         elif command_id is CommandId.PLAYBACK_BEGIN:
             state = self._coordinator.seek(Time.zero())
         elif command_id is CommandId.PLAYBACK_RETRY:
@@ -350,12 +366,20 @@ class _WorkspacePreviewRuntime(QObject):
             self._controller.display_state(self._coordinator.seek(at))
         return self.observe_preview()
 
+    def _on_arbiter_pause(self) -> None:
+        if not self._closed and self._controller is not None:
+            self.pause_for_foreground_loss()
+
     def pause_for_foreground_loss(self) -> PreviewCommandObservation:
         if not self._closed and self._controller is not None:
             self._controller.pause()
+            if self._playback_arbiter is not None:
+                self._playback_arbiter.notify_paused(PlaybackTargetKind.PROGRAM)
         return self.observe_preview()
 
     def close(self) -> PreviewCommandObservation:
+        if self._playback_arbiter is not None:
+            self._playback_arbiter.unregister_program()
         try:
             self._invalidate_batch(stale=False)
             self._retired_admission = None

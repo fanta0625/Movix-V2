@@ -86,9 +86,15 @@ from movix.app import (
     WorkspaceOperationErrorCode,
     WorkspaceOperationPhase,
 )
+from movix.app.playback_exclusion import (
+    PlaybackExclusionArbiter,
+    PlaybackTargetKind,
+)
 from movix.core import (
+    AudioStream,
     FrameRate,
     Time,
+    VideoStream,
 )
 from movix.media import MediaObservationScope
 from movix.ui.viewmodel._timeline_render_projection import (
@@ -102,6 +108,8 @@ from ._timeline_quick_adapter import (
 )
 from .export_panel import ExportPanel
 from .preview_panel import ReferencePreviewPanel
+from .source_monitor_panel import SourceMonitorPanel
+from ._workspace_source import _WorkspaceSourceRuntime
 from ._workspace_export import _WorkspaceExportRuntime, _stable_export_message
 from ._workspace_media_import import MediaImportReviewDialog
 from ._workspace_media_panel import _WorkspaceMediaPanelRuntime
@@ -350,6 +358,9 @@ class _TabRuntime:
     timeline_resource_runtime: _WorkspaceTimelineResourceRuntime | None = None
     preview_runtime: _WorkspacePreviewRuntime | None = None
     export_runtime: _WorkspaceExportRuntime | None = None
+    source_panel: SourceMonitorPanel | None = None
+    source_runtime: _WorkspaceSourceRuntime | None = None
+    playback_arbiter: PlaybackExclusionArbiter | None = None
     drag_binding: _WorkspaceTimelineDragBinding | None = None
     viewport_acceptance_open: bool = False
 
@@ -616,6 +627,35 @@ class WorkspaceWindow(QMainWindow):
         result = self._run_target_dialog_resume(initial, request)
         return None if result is None else result.lifecycle_result
 
+    def _open_source_monitor(
+        self,
+        runtime: _TabRuntime,
+        asset_id: str,
+    ) -> None:
+        if self._tabs_by_id.get(runtime.tab_id) is not runtime:
+            return
+        session_owner = self._workspace.get_project_session(
+            tab_id=runtime.tab_id,
+            session_id=runtime.session_id,
+        )
+        session = session_owner.observe()
+        project = session.project
+        if project is None or runtime.source_runtime is None:
+            return
+        asset = next(
+            (value for value in project.assets if value.id == asset_id),
+            None,
+        )
+        if asset is None:
+            return
+        confirmed = [s for s in asset.streams if s.id in asset.confirmed_stream_ids]
+        videos = [s for s in confirmed if isinstance(s, VideoStream)]
+        audios = [s for s in confirmed if isinstance(s, AudioStream)]
+        chosen = videos[0] if videos else (audios[0] if audios else None)
+        if chosen is not None:
+            runtime.source_runtime.load_asset_stream(asset, chosen)
+            runtime.workspace_layout.show_source_monitor()
+
     def _import_media(self) -> WorkspaceCommandResult | None:
         """Run the modal media review and submit one exact Project mutation."""
 
@@ -851,6 +891,12 @@ class WorkspaceWindow(QMainWindow):
         edit_result = result.project_edit_result
         if accepted and edit_result is not None:
             if getattr(edit_result.status, "value", None) == "committed":
+                if runtime.source_runtime is not None:
+                    runtime.source_runtime.on_media_relinked(
+                        asset_id,
+                        compatible=True,
+                        baseline_changed=False,
+                    )
                 self.statusBar().showMessage(
                     self.tr("Media Relink completed; the Media Panel was refreshed."),
                     8_000,
@@ -970,6 +1016,8 @@ class WorkspaceWindow(QMainWindow):
         edit_result = result.project_edit_result
         if accepted and edit_result is not None:
             if getattr(edit_result.status, "value", None) == "committed":
+                if runtime.source_runtime is not None:
+                    runtime.source_runtime.on_media_replaced(asset_id)
                 self.statusBar().showMessage(
                     self.tr(
                         "Media Replace completed; the Media Panel, Preview, "
@@ -1094,6 +1142,8 @@ class WorkspaceWindow(QMainWindow):
         edit_result = result.project_edit_result
         if accepted and edit_result is not None:
             if getattr(edit_result.status, "value", None) == "committed":
+                if runtime.source_runtime is not None:
+                    runtime.source_runtime.on_media_reselected(asset_id)
                 self.statusBar().showMessage(
                     self.tr(
                         "Stream Reselect completed; the Media Panel, Preview, "
@@ -1454,6 +1504,8 @@ class WorkspaceWindow(QMainWindow):
                         self._semantic_theme_owner.unregister_sink(
                             runtime.preview_panel
                         )
+                    if runtime.source_runtime is not None:
+                        runtime.source_runtime.close()
                     if runtime.export_runtime is not None:
                         runtime.export_runtime.close()
                         self._command_router._unbind_export_runtime(
@@ -1587,8 +1639,12 @@ class WorkspaceWindow(QMainWindow):
             ):
                 previous_runtime.workspace_layout._stop_and_reset_handle_motion()
                 self._cancel_runtime_drag(previous_runtime)
+                if previous_runtime.source_runtime is not None:
+                    previous_runtime.source_runtime.handle_tab_switch_away()
                 previous_runtime.timeline._suspend_renderer()
             if current_runtime is not None:
+                if current_runtime.source_runtime is not None:
+                    current_runtime.source_runtime.handle_tab_switch_back()
                 self._tabs.setCurrentWidget(current_runtime.page)
             self._sync_timeline_resource_runtimes(state, live_tabs)
         finally:
@@ -1717,10 +1773,25 @@ class WorkspaceWindow(QMainWindow):
             import_action=self._actions["import_media"],
             parent=page,
         )
+        playback_arbiter = PlaybackExclusionArbiter()
+        source_panel = SourceMonitorPanel(page)
+        source_runtime = _WorkspaceSourceRuntime(
+            tab_id=tab.tab_id,
+            session_id=tab.session_id,
+            runtime_id=tab.runtime_id,
+            runtime_generation=tab.runtime_generation,
+            project=project,
+            project_path=tab.path,
+            panel=source_panel,
+            playback_arbiter=playback_arbiter,
+            observation_owner=self._workspace.media_observation_owner,
+            parent=page,
+        )
         workspace_layout = _WorkspaceLayout(
             page,
             media_panel=media_panel_runtime,
             program=preview_panel,
+            source=source_panel,
             timeline=timeline,
             program_settings=panel,
             export=export_panel,
@@ -1748,6 +1819,15 @@ class WorkspaceWindow(QMainWindow):
             panel,
             workspace_layout,
             media_panel_runtime,
+            source_panel=source_panel,
+            source_runtime=source_runtime,
+            playback_arbiter=playback_arbiter,
+        )
+        media_panel_runtime.panel.asset_activated.connect(
+            lambda asset_id, owned_runtime=runtime: self._open_source_monitor(
+                owned_runtime,
+                asset_id,
+            )
         )
         media_panel_runtime.panel.relink_requested.connect(
             lambda asset_id, owned_runtime=runtime: self._relink_media(
@@ -1789,6 +1869,7 @@ class WorkspaceWindow(QMainWindow):
             observation_callback=self._accept_preview_runtime_observation,
             observation_owner=self._workspace.media_observation_owner,
             diagnostics_observer=self._diagnostics_observer,
+            playback_arbiter=playback_arbiter,
         )
         runtime.preview_runtime = preview_runtime
         self._command_router._bind_preview_runtime(preview_runtime)

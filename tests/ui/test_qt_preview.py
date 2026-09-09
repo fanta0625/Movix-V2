@@ -50,6 +50,7 @@ def test_qt_preview_boundary_does_not_resolve_or_map_source_time() -> None:
             "audio_playback.py",
             "command_actions.py",
             "_workspace_timeline_resource.py",
+            "_workspace_source.py",
             "source_monitor_adapter.py",
             "source_monitor_panel.py",
         }

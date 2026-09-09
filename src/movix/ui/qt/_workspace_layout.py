@@ -137,6 +137,7 @@ class _WorkspaceLayout(QObject):
         *,
         media_panel: QWidget,
         program: QWidget,
+        source: QWidget | None = None,
         timeline: QWidget,
         program_settings: QWidget,
         export: QWidget,
@@ -152,6 +153,14 @@ class _WorkspaceLayout(QObject):
         self._page = page
         self._media_panel = media_panel
         self._program = program
+        self._source_panel = source
+        self._source_container: QWidget | None = None
+        self._program_container: QWidget | None = None
+        self._monitors_holder: QWidget | None = None
+        self._monitor_segmented_control: QWidget | None = None
+        self._source_segment_btn: QToolButton | None = None
+        self._program_segment_btn: QToolButton | None = None
+        self._active_monitor_segment = "program"
         self._timeline = timeline
         self._program_settings = program_settings
         self._export = export
@@ -428,16 +437,106 @@ class _WorkspaceLayout(QObject):
         self.program_panel = QWidget(self.upper_splitter)
         self.program_panel.setObjectName("movix-program-panel")
         self.program_panel.setMinimumWidth(self._PROGRAM_MINIMUM_WIDTH)
-        self.program_title = self._make_panel_title(
-            self.tr("Program Monitor"),
-            "movix-program-monitor-title",
-            self.program_panel,
-        )
-        program_layout = QVBoxLayout(self.program_panel)
-        program_layout.setContentsMargins(0, 0, 0, 0)
-        program_layout.setSpacing(0)
-        program_layout.addWidget(self.program_title)
-        program_layout.addWidget(program, 1)
+
+        if self._source_panel is not None:
+            self._source_panel.setObjectName("movix-source-monitor")
+            self._source_panel.setMinimumHeight(self._UPPER_MINIMUM_HEIGHT)
+
+            # Segmented switch bar for narrow viewport
+            self._monitor_segmented_control = QWidget(self.program_panel)
+            self._monitor_segmented_control.setObjectName(
+                "movix-monitor-segmented-control"
+            )
+            self._monitor_segmented_control.setFixedHeight(
+                self._PANEL_TITLE_HEIGHT
+            )
+            seg_layout = QHBoxLayout(self._monitor_segmented_control)
+            seg_layout.setContentsMargins(4, 0, 4, 0)
+            seg_layout.setSpacing(4)
+
+            self._source_segment_btn = QToolButton(
+                self._monitor_segmented_control
+            )
+            self._source_segment_btn.setObjectName(
+                "movix-monitor-segment-source"
+            )
+            self._source_segment_btn.setText(self.tr("Source Monitor"))
+            self._source_segment_btn.setCheckable(True)
+            self._source_segment_btn.setAutoExclusive(True)
+            self._source_segment_btn.clicked.connect(
+                self._on_source_segment_clicked
+            )
+            seg_layout.addWidget(self._source_segment_btn)
+
+            self._program_segment_btn = QToolButton(
+                self._monitor_segmented_control
+            )
+            self._program_segment_btn.setObjectName(
+                "movix-monitor-segment-program"
+            )
+            self._program_segment_btn.setText(self.tr("Program Monitor"))
+            self._program_segment_btn.setCheckable(True)
+            self._program_segment_btn.setAutoExclusive(True)
+            self._program_segment_btn.setChecked(True)
+            self._program_segment_btn.clicked.connect(
+                self._on_program_segment_clicked
+            )
+            seg_layout.addWidget(self._program_segment_btn)
+            seg_layout.addStretch(1)
+
+            # Monitors container
+            self._monitors_holder = QWidget(self.program_panel)
+            self._monitors_holder.setObjectName("movix-monitors-holder")
+            monitors_layout = QHBoxLayout(self._monitors_holder)
+            monitors_layout.setContentsMargins(0, 0, 0, 0)
+            monitors_layout.setSpacing(0)
+
+            # Source container
+            self._source_container = QWidget(self._monitors_holder)
+            self._source_container.setObjectName("movix-source-container")
+            self.source_title = self._make_panel_title(
+                self.tr("Source Monitor"),
+                "movix-source-monitor-title",
+                self._source_container,
+            )
+            src_layout = QVBoxLayout(self._source_container)
+            src_layout.setContentsMargins(0, 0, 0, 0)
+            src_layout.setSpacing(0)
+            src_layout.addWidget(self.source_title)
+            src_layout.addWidget(self._source_panel, 1)
+            monitors_layout.addWidget(self._source_container, 1)
+
+            # Program container
+            self._program_container = QWidget(self._monitors_holder)
+            self._program_container.setObjectName("movix-program-container")
+            self.program_title = self._make_panel_title(
+                self.tr("Program Monitor"),
+                "movix-program-monitor-title",
+                self._program_container,
+            )
+            prg_layout = QVBoxLayout(self._program_container)
+            prg_layout.setContentsMargins(0, 0, 0, 0)
+            prg_layout.setSpacing(0)
+            prg_layout.addWidget(self.program_title)
+            prg_layout.addWidget(program, 1)
+            monitors_layout.addWidget(self._program_container, 1)
+
+            program_layout = QVBoxLayout(self.program_panel)
+            program_layout.setContentsMargins(0, 0, 0, 0)
+            program_layout.setSpacing(0)
+            program_layout.addWidget(self._monitor_segmented_control)
+            program_layout.addWidget(self._monitors_holder, 1)
+        else:
+            self.program_title = self._make_panel_title(
+                self.tr("Program Monitor"),
+                "movix-program-monitor-title",
+                self.program_panel,
+            )
+            program_layout = QVBoxLayout(self.program_panel)
+            program_layout.setContentsMargins(0, 0, 0, 0)
+            program_layout.setSpacing(0)
+            program_layout.addWidget(self.program_title)
+            program_layout.addWidget(program, 1)
 
         timeline.setObjectName("movix-timeline")
         timeline.setMinimumHeight(self._TIMELINE_MINIMUM_HEIGHT)
@@ -1371,16 +1470,71 @@ class _WorkspaceLayout(QObject):
                 self._expand_dock(temporary=True)
             else:
                 self._apply_same_class_layout_state(size_class)
+            self._apply_monitor_layout_state(size_class)
             self._last_layout_geometry = geometry
             return
         self._size_class = size_class
         self._set_root_default(size_class)
         self._apply_automatic_ai_state(size_class)
         self._apply_dock_layout_state()
+        self._apply_monitor_layout_state(size_class)
         if self.panel_stack.currentWidget() is self._export:
             self._collapse_ai(temporary=True, animate=False)
             self._expand_dock(temporary=True)
         self._last_layout_geometry = geometry
+
+    @property
+    def source_panel(self) -> QWidget | None:
+        return self._source_panel
+
+    def show_source_monitor(self) -> None:
+        self._active_monitor_segment = "source"
+        if self._size_class is not _WorkspaceSizeClass.WIDE:
+            self._update_narrow_monitor_visibility()
+
+    def show_program_monitor(self) -> None:
+        self._active_monitor_segment = "program"
+        if self._size_class is not _WorkspaceSizeClass.WIDE:
+            self._update_narrow_monitor_visibility()
+
+    def active_monitor_segment(self) -> str:
+        if self._size_class is _WorkspaceSizeClass.WIDE:
+            return "both"
+        return self._active_monitor_segment
+
+    def _on_source_segment_clicked(self) -> None:
+        self.show_source_monitor()
+
+    def _on_program_segment_clicked(self) -> None:
+        self.show_program_monitor()
+
+    def _apply_monitor_layout_state(self, size_class: _WorkspaceSizeClass) -> None:
+        if self._source_panel is None:
+            return
+        if size_class is _WorkspaceSizeClass.WIDE:
+            if self._monitor_segmented_control is not None:
+                self._monitor_segmented_control.hide()
+            if self._source_container is not None:
+                self._source_container.show()
+            if self._program_container is not None:
+                self._program_container.show()
+        else:
+            if self._monitor_segmented_control is not None:
+                self._monitor_segmented_control.show()
+            self._update_narrow_monitor_visibility()
+
+    def _update_narrow_monitor_visibility(self) -> None:
+        if self._source_panel is None:
+            return
+        is_source = self._active_monitor_segment == "source"
+        if self._source_container is not None:
+            self._source_container.setVisible(is_source)
+        if self._program_container is not None:
+            self._program_container.setVisible(not is_source)
+        if self._source_segment_btn is not None:
+            self._source_segment_btn.setChecked(is_source)
+        if self._program_segment_btn is not None:
+            self._program_segment_btn.setChecked(not is_source)
 
     def _apply_same_class_layout_state(
         self,

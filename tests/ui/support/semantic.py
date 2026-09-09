@@ -242,6 +242,50 @@ class WorkspaceDriver(QtSemanticDriver):
             raise AssertionError("current project page has no Media Panel")
         return MediaPanelDriver(panel, application=self.application)
 
+    def source_monitor(self) -> SourceMonitorDriver:
+        from PySide6.QtWidgets import QWidget
+
+        page = self._tabs.currentWidget()
+        if page is None:
+            raise AssertionError("the Workspace has no current project page")
+        panel = page.findChild(QWidget, "movix-source-monitor")
+        if panel is None:
+            raise AssertionError("current project page has no Source Monitor panel")
+        return SourceMonitorDriver(panel, application=self.application)
+
+    def switch_monitor_segment(self, segment: str) -> None:
+        """Switch monitor segment in narrow mode: 'source' or 'program'."""
+        from PySide6.QtWidgets import QToolButton
+
+        page = self._tabs.currentWidget()
+        if page is None:
+            raise AssertionError("the Workspace has no current project page")
+        btn_name = (
+            "movix-monitor-segment-source"
+            if segment == "source"
+            else "movix-monitor-segment-program"
+        )
+        button = page.findChild(QToolButton, btn_name)
+        if button is None:
+            raise AssertionError(f"Segment button {btn_name!r} not found")
+        self._click_widget(button, description=f"Monitor segment button {segment}")
+
+    def active_monitor_segment(self) -> str:
+        page = self._tabs.currentWidget()
+        if page is None:
+            raise AssertionError("the Workspace has no current project page")
+        from PySide6.QtWidgets import QToolButton
+
+        source_btn = page.findChild(QToolButton, "movix-monitor-segment-source")
+        program_btn = page.findChild(QToolButton, "movix-monitor-segment-program")
+        if source_btn is None or not source_btn.isVisible():
+            return "both"
+        if source_btn.isChecked():
+            return "source"
+        if program_btn is not None and program_btn.isChecked():
+            return "program"
+        return "unknown"
+
 
 class TimelineDriver(QtSemanticDriver):
     """Drive Timeline controls through the rendered Qt Quick surface."""
@@ -684,6 +728,45 @@ class MediaPanelDriver(QtSemanticDriver):
             semantic="Media Panel Recheck button",
         )
         self._click_widget(button, description="Media Panel Recheck button")
+
+    def double_click_asset(self, asset_id: str) -> None:
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+
+        asset_list = self._asset_list()
+        for index, projection in enumerate(self.root.projections):
+            if projection.asset_id != asset_id:
+                continue
+            item = asset_list.item(index)
+            if item is None:
+                break
+            rect = asset_list.visualItemRect(item)
+            if not rect.isValid():
+                raise AssertionError(f"Asset {asset_id} row has no geometry")
+            QTest.mouseClick(
+                asset_list.viewport(),
+                Qt.MouseButton.LeftButton,
+                Qt.KeyboardModifier.NoModifier,
+                rect.center(),
+            )
+            QTest.mouseDClick(
+                asset_list.viewport(),
+                Qt.MouseButton.LeftButton,
+                Qt.KeyboardModifier.NoModifier,
+                rect.center(),
+            )
+            self.process_events()
+            return
+        raise AssertionError(f"Media Panel has no Asset row {asset_id!r}")
+
+    def press_enter_on_asset(self, asset_id: str) -> None:
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+
+        self.select_asset(asset_id)
+        asset_list = self._asset_list()
+        QTest.keyClick(asset_list, Qt.Key.Key_Return)
+        self.process_events()
 
 
 class SourceMonitorDriver(QtSemanticDriver):
