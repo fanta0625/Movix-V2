@@ -600,6 +600,32 @@ def test_device_write_failure_enters_error_and_retry_builds_new_generation() -> 
     assert create_project_semantic_snapshot(harness.project) == project_before
 
 
+def test_pause_in_error_state_revokes_requested_playing_and_preserves_error() -> None:
+    harness = _linked_harness()
+    harness.coordinator.play()
+    harness.coordinator.accept_video_frame(harness.video_decoder.complete_next())
+    harness.device.fail_next(
+        "write",
+        code="audio_output_io_failed",
+        message="injected write failure",
+    )
+    failed = harness.coordinator.accept_pcm_buffered(
+        harness.audio_decoder.complete_next()
+    )
+    assert failed.playback_status is PlaybackStatus.ERROR
+    assert failed.requested_playing is True
+    assert failed.error is not None
+
+    paused = harness.coordinator.pause()
+    assert paused.playback_status is PlaybackStatus.ERROR
+    assert paused.requested_playing is False
+    assert paused.error == failed.error
+
+    retried = harness.coordinator.retry()
+    assert retried.playback_status is not PlaybackStatus.ERROR
+    assert retried.requested_playing is False
+
+
 def test_malformed_inner_pcm_identity_fails_before_any_block_is_accepted() -> None:
     harness = _linked_harness()
     harness.coordinator.play()

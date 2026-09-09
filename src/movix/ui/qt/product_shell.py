@@ -1641,10 +1641,14 @@ class WorkspaceWindow(QMainWindow):
                 self._cancel_runtime_drag(previous_runtime)
                 if previous_runtime.source_runtime is not None:
                     previous_runtime.source_runtime.handle_tab_switch_away()
+                if previous_runtime.preview_runtime is not None:
+                    previous_runtime.preview_runtime.pause_for_foreground_loss()
                 previous_runtime.timeline._suspend_renderer()
             if current_runtime is not None:
                 if current_runtime.source_runtime is not None:
                     current_runtime.source_runtime.handle_tab_switch_back()
+                if current_runtime.preview_runtime is not None:
+                    current_runtime.preview_runtime.resume_for_foreground_gain()
                 self._tabs.setCurrentWidget(current_runtime.page)
             self._sync_timeline_resource_runtimes(state, live_tabs)
         finally:

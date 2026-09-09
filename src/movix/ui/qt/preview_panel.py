@@ -5,12 +5,13 @@ from fractions import Fraction
 try:
     from PySide6.QtCore import (
         QCoreApplication,
+        QEvent,
         QSize,
         QT_TRANSLATE_NOOP,
         Qt,
         Signal,
     )
-    from PySide6.QtGui import QPixmap, QResizeEvent
+    from PySide6.QtGui import QFont, QPixmap, QResizeEvent
     from PySide6.QtWidgets import (
         QFrame,
         QGridLayout,
@@ -102,6 +103,11 @@ class ReferencePreviewPanel(QWidget):
     pause_requested = Signal()
     retry_requested = Signal()
     seek_requested = Signal(object)
+    step_prev_requested = Signal()
+    step_next_requested = Signal()
+    scrub_started = Signal()
+    scrub_updated = Signal(object)
+    scrub_released = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -176,6 +182,10 @@ class ReferencePreviewPanel(QWidget):
             QSizePolicy.Policy.Fixed,
         )
 
+        self._prev_frame_button = QPushButton(self)
+        self._prev_frame_button.setObjectName("movix-preview-prev-frame")
+        self._next_frame_button = QPushButton(self)
+        self._next_frame_button.setObjectName("movix-preview-next-frame")
         self._play_button = QPushButton(self)
         self._play_button.setObjectName("movix-preview-play")
         self._pause_button = QPushButton(self)
@@ -198,11 +208,21 @@ class ReferencePreviewPanel(QWidget):
         )
         retry_slot_layout.addWidget(self._retry_button)
 
-        for button in (self._play_button, self._pause_button):
+        for button in (
+            self._prev_frame_button,
+            self._play_button,
+            self._pause_button,
+            self._next_frame_button,
+        ):
             button.setFixedSize(
                 _PREVIEW_TRANSPORT_BUTTON_SIZE,
                 _PREVIEW_TRANSPORT_BUTTON_SIZE,
             )
+        self._configure_transport_button(
+            self._prev_frame_button,
+            QStyle.StandardPixmap.SP_MediaSeekBackward,
+            self.tr("Previous program frame"),
+        )
         self._configure_transport_button(
             self._play_button,
             QStyle.StandardPixmap.SP_MediaPlay,
@@ -212,6 +232,11 @@ class ReferencePreviewPanel(QWidget):
             self._pause_button,
             QStyle.StandardPixmap.SP_MediaPause,
             self.tr("Pause program"),
+        )
+        self._configure_transport_button(
+            self._next_frame_button,
+            QStyle.StandardPixmap.SP_MediaSeekForward,
+            self.tr("Next program frame"),
         )
         self._configure_transport_button(
             self._retry_button,
@@ -254,19 +279,46 @@ class ReferencePreviewPanel(QWidget):
         controls.addWidget(self._playhead_slider, 1)
         controls.addWidget(self._playhead_label)
 
+        self._frame_controls = QWidget(self)
+        self._frame_controls.setObjectName("movix-preview-frame-controls")
+        self._frame_controls.setFixedHeight(_PREVIEW_TRANSPORT_HEIGHT)
+        step_layout = QHBoxLayout(self._frame_controls)
+        step_layout.setContentsMargins(0, 0, 0, 0)
+        step_layout.setSpacing(_PREVIEW_TRANSPORT_GAP)
+        step_layout.addWidget(self._prev_frame_button)
+        step_layout.addWidget(self._next_frame_button)
+        step_layout.addStretch(1)
+
         layout = QVBoxLayout(self)
         layout.setContentsMargins(8, 8, 8, 8)
         layout.setSpacing(6)
         layout.addWidget(self._preview_stage, 1)
         layout.addWidget(self._diagnostics_label, 0)
+        layout.addWidget(self._frame_controls, 0)
         layout.addWidget(self._transport, 0)
 
+        self._prev_frame_button.clicked.connect(
+            self.step_prev_requested.emit
+        )
+        self._next_frame_button.clicked.connect(
+            self.step_next_requested.emit
+        )
         self._play_button.clicked.connect(self.play_requested.emit)
         self._pause_button.clicked.connect(self.pause_requested.emit)
         self._retry_button.clicked.connect(self.retry_requested.emit)
         self._playhead_slider.sliderPressed.connect(self._begin_seek_drag)
         self._playhead_slider.sliderMoved.connect(self._project_seek_target)
         self._playhead_slider.sliderReleased.connect(self._finish_seek_drag)
+        self._playhead_slider.valueChanged.connect(
+            self._on_slider_value_changed
+        )
+
+        self.ensurePolished()
+        self._transport.ensurePolished()
+        self._playhead_label.ensurePolished()
+        self._playhead_label.setMinimumWidth(
+            self._playhead_label.sizeHint().width()
+        )
 
     @property
     def state(self) -> PreviewState | None:
@@ -299,6 +351,14 @@ class ReferencePreviewPanel(QWidget):
     @property
     def pause_enabled(self) -> bool:
         return self._pause_button.isEnabled()
+
+    @property
+    def prev_frame_enabled(self) -> bool:
+        return self._prev_frame_button.isEnabled()
+
+    @property
+    def next_frame_enabled(self) -> bool:
+        return self._next_frame_button.isEnabled()
 
     @property
     def retry_enabled(self) -> bool:
@@ -358,6 +418,8 @@ class ReferencePreviewPanel(QWidget):
         is_closed = state.status == PreviewStatus.CLOSED
         self._play_button.setEnabled(not state.is_playing and not is_closed)
         self._pause_button.setEnabled(state.is_playing and not is_closed)
+        self._prev_frame_button.setEnabled(not is_closed)
+        self._next_frame_button.setEnabled(not is_closed)
         self._playhead_slider.setEnabled(not is_closed)
         self._set_retry_visible(False)
 
@@ -388,6 +450,8 @@ class ReferencePreviewPanel(QWidget):
         self._pause_button.setEnabled(
             state.requested_playing and not is_closed and not is_error
         )
+        self._prev_frame_button.setEnabled(not is_closed)
+        self._next_frame_button.setEnabled(not is_closed)
         self._set_retry_visible(_is_retryable_av_state(state))
         self._playhead_slider.setEnabled(not is_closed)
 
@@ -507,6 +571,13 @@ class ReferencePreviewPanel(QWidget):
         self._preview_label.update()
         self.update()
 
+    def changeEvent(self, event: QEvent) -> None:
+        super().changeEvent(event)
+        if event.type() in (QEvent.Type.StyleChange, QEvent.Type.FontChange):
+            self._playhead_label.setMinimumWidth(
+                self._playhead_label.sizeHint().width()
+            )
+
     def resizeEvent(self, event: QResizeEvent) -> None:
         super().resizeEvent(event)
         if self._qt_frame is not None or self._qt_av_frame is not None:
@@ -514,22 +585,31 @@ class ReferencePreviewPanel(QWidget):
 
     def _begin_seek_drag(self) -> None:
         self._seek_drag_active = True
+        self.scrub_started.emit()
 
     def _project_seek_target(self, frame_count: int) -> None:
         if self._edit_rate is None:
             return
+        target_time = Time.frames(frame_count, self._edit_rate)
         self._playhead_label.setText(
             _format_transport_time(
-                Time.frames(frame_count, self._edit_rate),
+                target_time,
                 self._duration,
             )
         )
+        self.scrub_updated.emit(target_time)
 
     def _finish_seek_drag(self) -> None:
         if not self._seek_drag_active:
             return
         self._seek_drag_active = False
         self._emit_seek(self._playhead_slider.value())
+        self.scrub_released.emit()
+
+    def _on_slider_value_changed(self, frame_count: int) -> None:
+        if not self._seek_drag_active and self._edit_rate is not None:
+            target_time = Time.frames(frame_count, self._edit_rate)
+            self.seek_requested.emit(target_time)
 
     def _emit_seek(self, frame_count: int) -> None:
         if self._edit_rate is None:

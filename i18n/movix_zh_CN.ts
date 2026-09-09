@@ -348,6 +348,14 @@ No visible video; canonical silence</source>
         <source>The preview audio device state is out of date.</source>
         <translation>预览音频设备状态已过期。</translation>
     </message>
+    <message>
+        <source>Previous program frame</source>
+        <translation>上一节目帧</translation>
+    </message>
+    <message>
+        <source>Next program frame</source>
+        <translation>下一节目帧</translation>
+    </message>
 </context>
 <context>
     <name>WorkspaceWindow</name>

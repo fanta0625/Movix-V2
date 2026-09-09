@@ -1229,6 +1229,8 @@ QWidget#movix-preview-transport {
     border-top: 1px solid {{divider}};
 }
 
+QPushButton#movix-preview-prev-frame,
+QPushButton#movix-preview-next-frame,
 QPushButton#movix-preview-play,
 QPushButton#movix-preview-pause,
 QPushButton#movix-preview-retry {
@@ -1243,12 +1245,16 @@ QPushButton#movix-preview-retry {
     padding: 0;
 }
 
+QPushButton#movix-preview-prev-frame:enabled,
+QPushButton#movix-preview-next-frame:enabled,
 QPushButton#movix-preview-play:enabled,
 QPushButton#movix-preview-pause:enabled {
     background: transparent;
     border-color: transparent;
 }
 
+QPushButton#movix-preview-prev-frame:enabled:hover,
+QPushButton#movix-preview-next-frame:enabled:hover,
 QPushButton#movix-preview-play:enabled:hover,
 QPushButton#movix-preview-pause:enabled:hover {
     background: {{hover_overlay}};
@@ -1256,6 +1262,8 @@ QPushButton#movix-preview-pause:enabled:hover {
     color: {{text_primary}};
 }
 
+QPushButton#movix-preview-prev-frame:enabled:pressed,
+QPushButton#movix-preview-next-frame:enabled:pressed,
 QPushButton#movix-preview-play:enabled:pressed,
 QPushButton#movix-preview-pause:enabled:pressed {
     background: {{pressed_overlay}};
@@ -1281,12 +1289,18 @@ QPushButton#movix-preview-retry:enabled:pressed {
     color: {{text_primary}};
 }
 
+QPushButton#movix-preview-prev-frame:focus,
+QPushButton#movix-preview-next-frame:focus,
 QPushButton#movix-preview-play:focus,
 QPushButton#movix-preview-pause:focus,
 QPushButton#movix-preview-retry:focus,
+QPushButton#movix-preview-prev-frame:focus:hover,
+QPushButton#movix-preview-next-frame:focus:hover,
 QPushButton#movix-preview-play:focus:hover,
 QPushButton#movix-preview-pause:focus:hover,
 QPushButton#movix-preview-retry:focus:hover,
+QPushButton#movix-preview-prev-frame:focus:pressed,
+QPushButton#movix-preview-next-frame:focus:pressed,
 QPushButton#movix-preview-play:focus:pressed,
 QPushButton#movix-preview-pause:focus:pressed,
 QPushButton#movix-preview-retry:focus:pressed {
@@ -1295,6 +1309,8 @@ QPushButton#movix-preview-retry:focus:pressed {
     color: {{text_primary}};
 }
 
+QPushButton#movix-preview-prev-frame:disabled,
+QPushButton#movix-preview-next-frame:disabled,
 QPushButton#movix-preview-play:disabled,
 QPushButton#movix-preview-pause:disabled,
 QPushButton#movix-preview-retry:disabled {
@@ -1303,12 +1319,18 @@ QPushButton#movix-preview-retry:disabled {
     color: {{text_disabled}};
 }
 
+QPushButton#movix-preview-prev-frame:disabled:hover,
+QPushButton#movix-preview-next-frame:disabled:hover,
 QPushButton#movix-preview-play:disabled:hover,
 QPushButton#movix-preview-pause:disabled:hover,
 QPushButton#movix-preview-retry:disabled:hover,
+QPushButton#movix-preview-prev-frame:disabled:pressed,
+QPushButton#movix-preview-next-frame:disabled:pressed,
 QPushButton#movix-preview-play:disabled:pressed,
 QPushButton#movix-preview-pause:disabled:pressed,
 QPushButton#movix-preview-retry:disabled:pressed,
+QPushButton#movix-preview-prev-frame:disabled:focus,
+QPushButton#movix-preview-next-frame:disabled:focus,
 QPushButton#movix-preview-play:disabled:focus,
 QPushButton#movix-preview-pause:disabled:focus,
 QPushButton#movix-preview-retry:disabled:focus {

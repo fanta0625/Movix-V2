@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from fractions import Fraction
 from pathlib import Path
 from typing import Callable
 
@@ -258,6 +259,15 @@ class _WorkspacePreviewRuntime(QObject):
         self._request_revision = 0
         self._request_id = "-"
         self._active_admission: _PreviewAdmission | None = None
+        self._scrub_was_playing = False
+        self._is_foreground = True
+        self._edit_rate: FrameRate | None = None
+        self._duration: Time = Time.zero()
+        self._panel.step_next_requested.connect(self.step_next)
+        self._panel.step_prev_requested.connect(self.step_previous)
+        self._panel.scrub_started.connect(self.start_scrub)
+        self._panel.scrub_updated.connect(self.update_scrub)
+        self._panel.scrub_released.connect(self.release_scrub)
         if self._playback_arbiter is not None:
             self._playback_arbiter.register_program(self._on_arbiter_pause)
         self._retired_admission: tuple[str, _PreviewAdmission] | None = None
@@ -280,6 +290,10 @@ class _WorkspacePreviewRuntime(QObject):
     @property
     def coordinator(self) -> AVPreviewCoordinator | None:
         return self._coordinator
+
+    @property
+    def controller(self) -> QtAVPreviewController | None:
+        return self._controller
 
     @property
     def panel(self) -> ReferencePreviewPanel:
@@ -328,7 +342,22 @@ class _WorkspacePreviewRuntime(QObject):
         elif command_id is CommandId.PLAYBACK_BEGIN:
             state = self._coordinator.seek(Time.zero())
         elif command_id is CommandId.PLAYBACK_RETRY:
+            if (
+                self._coordinator.state.requested_playing
+                and self._playback_arbiter is not None
+            ):
+                self._playback_arbiter.notify_playing(
+                    PlaybackTargetKind.PROGRAM
+                )
             state = self._coordinator.retry()
+            if (
+                state.requested_playing
+                and self._playback_arbiter is not None
+                and self._playback_arbiter.active_target is not PlaybackTargetKind.PROGRAM
+            ):
+                self._playback_arbiter.notify_playing(
+                    PlaybackTargetKind.PROGRAM
+                )
         else:
             raise ValueError("command_id is not a Preview command")
         if self._controller is not None:
@@ -362,22 +391,183 @@ class _WorkspacePreviewRuntime(QObject):
     def _seek(self, at: Time) -> PreviewCommandObservation:
         if self._closed:
             raise RuntimeError("Preview runtime is closed")
+        edit_rate = self._coordinator.edit_rate if self._coordinator is not None else self._edit_rate
+        if edit_rate is None:
+            edit_rate = FrameRate(30, 1)
+        aligned = Time.frames(self._frame_index(at, edit_rate), edit_rate)
+
+        if self._blocked_state is not None:
+            duration = self._duration
+            if duration > Time.zero() and aligned >= duration:
+                aligned = duration
+            self._blocked_state = replace(
+                self._blocked_state,
+                position=aligned,
+                video_time=aligned,
+            )
+            self._panel.set_av_preview_state(self._blocked_state)
+            return self.observe_preview()
+
         if self._coordinator is not None and self._controller is not None:
             self._controller.display_state(self._coordinator.seek(at))
-        return self.observe_preview()
+        observation = self.observe_preview()
+        self._observation_callback(observation)
+        return observation
+
+    def step_next(self) -> PreviewCommandObservation:
+        """Step to next discrete program frame using Sequence edit rate.
+
+        Enforces PM-REQ-034 - PM-REQ-038:
+        - Advances on the sequence edit rate grid.
+        - Steps through gaps without synthesizing fake video frames.
+        - Steps into explicit EOS and stops at the duration EOS boundary.
+        - In error state, moves playhead while strictly preserving error status/placeholder.
+        """
+        if self._closed:
+            return self.observe_preview()
+        if (
+            self._coordinator is not None
+            and self._coordinator.state.playback_status is not PlaybackStatus.ERROR
+            and self._coordinator.state.requested_playing
+        ):
+            self.invoke_preview(CommandId.PLAYBACK_TOGGLE)
+
+        edit_rate = (
+            self._coordinator.edit_rate
+            if self._coordinator is not None
+            else self._edit_rate
+        )
+        if edit_rate is None:
+            edit_rate = FrameRate(30, 1)
+
+        pos = self._current_position()
+        duration = (
+            self._coordinator.duration
+            if self._coordinator is not None
+            else self._duration
+        )
+
+        if duration <= Time.zero() or pos >= duration:
+            # Reached legal EOS bound: strictly stops at duration
+            return self._seek(duration)
+
+        current_frame = self._frame_index(pos, edit_rate)
+        next_frame = current_frame + 1
+        target = Time.frames(next_frame, edit_rate)
+        if target >= duration:
+            target = duration
+
+        return self._seek(target)
+
+    def step_previous(self) -> PreviewCommandObservation:
+        """Step to previous discrete program frame using Sequence edit rate.
+
+        Enforces PM-REQ-034 - PM-REQ-038:
+        - Steps backward on the sequence edit rate grid.
+        - From EOS, returns to the last actual content frame.
+        - In error state, moves playhead while strictly preserving error status/placeholder.
+        """
+        if self._closed:
+            return self.observe_preview()
+        if (
+            self._coordinator is not None
+            and self._coordinator.state.playback_status is not PlaybackStatus.ERROR
+            and self._coordinator.state.requested_playing
+        ):
+            self.invoke_preview(CommandId.PLAYBACK_TOGGLE)
+
+        edit_rate = (
+            self._coordinator.edit_rate
+            if self._coordinator is not None
+            else self._edit_rate
+        )
+        if edit_rate is None:
+            edit_rate = FrameRate(30, 1)
+
+        pos = self._current_position()
+        duration = (
+            self._coordinator.duration
+            if self._coordinator is not None
+            else self._duration
+        )
+        one_frame = Time.frames(1, edit_rate)
+        current_frame = self._frame_index(pos, edit_rate)
+
+        if pos >= duration:
+            target = max(Time.zero(), duration - one_frame)
+        else:
+            prev_frame = max(0, current_frame - 1)
+            target = Time.frames(prev_frame, edit_rate)
+
+        return self._seek(target)
+
+    def _current_position(self) -> Time:
+        if self._coordinator is not None:
+            return self._coordinator.state.position
+        if self._blocked_state is not None:
+            return self._blocked_state.position
+        return Time.zero()
+
+    def start_scrub(self) -> None:
+        """Enter continuous silent scrub mode; pauses playback sound."""
+        if self._closed or self._coordinator is None:
+            return
+        self._scrub_was_playing = self._coordinator.state.requested_playing
+        if self._scrub_was_playing:
+            self._coordinator.pause()
+            if self._controller is not None:
+                self._controller.display_state(self._coordinator.state)
+            if self._playback_arbiter is not None:
+                self._playback_arbiter.notify_paused(PlaybackTargetKind.PROGRAM)
+
+    def update_scrub(self, target: Time) -> None:
+        """Update position during scrub using latest-wins, remaining silent."""
+        if self._closed or self._coordinator is None:
+            return
+        # Scrub remains paused/silent while updating target
+        if self._coordinator.state.requested_playing:
+            self._coordinator.pause()
+        if self._controller is not None:
+            self._controller.display_state(self._coordinator.seek(target))
+
+    def release_scrub(self) -> None:
+        """Release scrub; restores playing intent if was playing per PM-REQ-026."""
+        if self._closed or self._coordinator is None:
+            return
+        was_playing = getattr(self, "_scrub_was_playing", False)
+        is_fg = getattr(self, "_is_foreground", True)
+        self._scrub_was_playing = False
+        if was_playing and is_fg:
+            self.invoke_preview(CommandId.PLAYBACK_TOGGLE)
+
+    @staticmethod
+    def _frame_index(position: Time, edit_rate: FrameRate) -> int:
+        frac = position.to_fraction() * Fraction(
+            edit_rate.numerator,
+            edit_rate.denominator,
+        )
+        return max(0, frac.numerator // frac.denominator)
 
     def _on_arbiter_pause(self) -> None:
+        self._scrub_was_playing = False
         if not self._closed and self._controller is not None:
             self.pause_for_foreground_loss()
 
     def pause_for_foreground_loss(self) -> PreviewCommandObservation:
+        self._is_foreground = False
+        self._scrub_was_playing = False
         if not self._closed and self._controller is not None:
             self._controller.pause()
             if self._playback_arbiter is not None:
                 self._playback_arbiter.notify_paused(PlaybackTargetKind.PROGRAM)
         return self.observe_preview()
 
+    def resume_for_foreground_gain(self) -> None:
+        self._is_foreground = True
+        self._scrub_was_playing = False
+
     def close(self) -> PreviewCommandObservation:
+        self._scrub_was_playing = False
         if self._playback_arbiter is not None:
             self._playback_arbiter.unregister_program()
         try:
@@ -389,6 +579,7 @@ class _WorkspacePreviewRuntime(QObject):
             self._retired_admission = None
 
     def teardown_preview(self) -> None:
+        self._scrub_was_playing = False
         if self._closed:
             return
         self._teardown_error = None
@@ -898,6 +1089,8 @@ class _WorkspacePreviewRuntime(QObject):
 
     def _configure_program(self, program: object) -> None:
         edit_rate, duration, _has_audio = AVPreviewCoordinator.describe_program(program)
+        self._edit_rate = edit_rate
+        self._duration = duration
         self._panel.configure_timeline(
             edit_rate=edit_rate,
             duration=duration,
@@ -933,6 +1126,9 @@ class _WorkspacePreviewRuntime(QObject):
             parent=self._owner,
         )
         controller._disconnect_panel_transport()
+        controller._error_observed.connect(
+            lambda: self._observation_callback(self.observe_preview())
+        )
         try:
             self._panel.seek_requested.disconnect(controller.seek)
         except (RuntimeError, TypeError):

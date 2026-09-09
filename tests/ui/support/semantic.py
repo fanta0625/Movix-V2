@@ -576,6 +576,163 @@ class PreviewDriver(QtSemanticDriver):
             description="Preview Pause button",
         )
 
+    def click_prev_frame(self) -> None:
+        self._click_widget(
+            self._button("movix-preview-prev-frame"),
+            description="Preview Previous Frame button",
+        )
+
+    def click_next_frame(self) -> None:
+        self._click_widget(
+            self._button("movix-preview-next-frame"),
+            description="Preview Next Frame button",
+        )
+
+    def click_retry(self) -> None:
+        self._click_widget(
+            self._button("movix-preview-retry"),
+            description="Preview Retry button",
+        )
+
+    def seek_via_slider_key(self, key: Any) -> None:
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QSlider
+
+        slider = self.find_child(QSlider, "movix-preview-playhead")
+        if not slider.isVisible() or not slider.isEnabled():
+            raise AssertionError("Preview playhead slider is not interactive")
+        slider.setFocus()
+        QTest.keyClick(slider, key)
+        self.process_events()
+
+    def timecode_text(self) -> str:
+        from PySide6.QtWidgets import QLabel
+
+        label = self.find_child(QLabel, "movix-preview-timecode")
+        return label.text()
+
+    def stage_text(self) -> str:
+        return self.root.preview_text
+
+    def status_badge_text(self) -> str:
+        from PySide6.QtWidgets import QLabel
+
+        label = self.find_child(QLabel, "movix-preview-stage-status")
+        return label.text() if label.isVisible() else ""
+
+    @property
+    def prev_frame_enabled(self) -> bool:
+        return self.root.prev_frame_enabled
+
+    @property
+    def next_frame_enabled(self) -> bool:
+        return self.root.next_frame_enabled
+
+    def has_preview_image(self) -> bool:
+        return self.root.has_preview_image
+
+    def position(self) -> Any:
+        state = self.root.av_state
+        return state.position if state is not None else None
+
+    def is_playing(self) -> bool:
+        state = self.root.av_state
+        return state.requested_playing if state is not None else False
+
+    def wait_for_position(self, target: Any, *, timeout_ms: int = 5_000) -> None:
+        self.wait_for(
+            lambda: self.position() == target,
+            description=f"Preview position to reach {target!r}",
+            observe=lambda: self.position(),
+            timeout_ms=timeout_ms,
+        )
+
+    def wait_for_playing(self, is_playing: bool, *, timeout_ms: int = 5_000) -> None:
+        self.wait_for(
+            lambda: self.is_playing() == is_playing,
+            description=f"Preview is_playing to be {is_playing!r}",
+            observe=lambda: self.is_playing(),
+            timeout_ms=timeout_ms,
+        )
+
+    def _slider_geometry(self, slider: Any) -> tuple[Any, Any, int]:
+        from PySide6.QtWidgets import QStyle, QStyleOptionSlider
+
+        option = QStyleOptionSlider()
+        slider.initStyleOption(option)
+        handle = slider.style().subControlRect(
+            QStyle.ComplexControl.CC_Slider,
+            option,
+            QStyle.SubControl.SC_SliderHandle,
+            slider,
+        )
+        groove = slider.style().subControlRect(
+            QStyle.ComplexControl.CC_Slider,
+            option,
+            QStyle.SubControl.SC_SliderGroove,
+            slider,
+        )
+        if handle.isNull() or groove.isNull():
+            raise AssertionError("Preview playhead has no slider geometry")
+        available = max(0, groove.width() - handle.width())
+        return handle, groove, available
+
+    def press_playhead_slider(self, fraction: float | None = None) -> None:
+        from PySide6.QtCore import QPoint, Qt
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QSlider
+
+        slider = self.find_child(QSlider, "movix-preview-playhead")
+        if not slider.isVisible() or not slider.isEnabled():
+            raise AssertionError("Preview playhead slider is not interactive")
+        handle, groove, available = self._slider_geometry(slider)
+        start = handle.center()
+        if fraction is not None:
+            target_x = groove.left() + handle.width() // 2 + round(
+                available * fraction
+            )
+            start = QPoint(
+                max(0, min(slider.width() - 1, target_x)),
+                start.y(),
+            )
+        QTest.mousePress(slider, Qt.MouseButton.LeftButton, pos=start)
+        self.process_events()
+
+    def move_playhead_slider(self, fraction: float) -> None:
+        from PySide6.QtCore import QPoint, Qt
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QSlider
+
+        if not 0 <= fraction <= 1:
+            raise ValueError("playhead fraction must be between 0 and 1")
+        slider = self.find_child(QSlider, "movix-preview-playhead")
+        handle, groove, available = self._slider_geometry(slider)
+        target_x = groove.left() + handle.width() // 2 + round(
+            available * fraction
+        )
+        target = QPoint(
+            max(0, min(slider.width() - 1, target_x)),
+            handle.center().y(),
+        )
+        QTest.mouseMove(slider, target)
+        self.process_events()
+
+    def release_playhead_slider(self, fraction: float | None = None) -> None:
+        from PySide6.QtCore import QPoint, Qt
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QSlider
+
+        slider = self.find_child(QSlider, "movix-preview-playhead")
+        handle, groove, available = self._slider_geometry(slider)
+        pos = handle.center()
+        if fraction is not None:
+            target_x = groove.left() + handle.width() // 2 + round(
+                available * fraction
+            )
+            pos = QPoint(max(0, min(slider.width() - 1, target_x)), pos.y())
+        QTest.mouseRelease(slider, Qt.MouseButton.LeftButton, pos=pos)
+        self.process_events()
+
     def drag_playhead_fraction(self, fraction: float) -> None:
         from PySide6.QtCore import QPoint, Qt
         from PySide6.QtTest import QTest

@@ -193,7 +193,7 @@ class AVPreviewCoordinator:
         status = self._state.playback_status
         if status is PlaybackStatus.ERROR:
             return self._state
-        if status is PlaybackStatus.ENDED:
+        if status is PlaybackStatus.ENDED or self._state.position >= self.duration:
             return self._new_generation(
                 position=Time.zero(),
                 requested_playing=True,
@@ -219,7 +219,7 @@ class AVPreviewCoordinator:
             PlaybackStatus.ENDED,
             PlaybackStatus.ERROR,
         ):
-            if status is PlaybackStatus.PAUSED:
+            if self._state.requested_playing:
                 self._state = replace(self._state, requested_playing=False)
             return self._state
 
@@ -239,6 +239,8 @@ class AVPreviewCoordinator:
         if self._state.clock_kind is PlaybackClockKind.AUDIO_DEVICE:
             self._capture_audio_position()
             if self._state.playback_status is PlaybackStatus.ERROR:
+                if self._state.requested_playing:
+                    self._state = replace(self._state, requested_playing=False)
                 return self._state
             if self._audio_device is not None and self._device_epoch > 0:
                 try:
@@ -287,6 +289,7 @@ class AVPreviewCoordinator:
         aligned = _align_to_edit_rate(at, self.edit_rate)
         if aligned >= self.duration:
             aligned = self.duration
+            requested = False
         return self._new_generation(
             position=aligned,
             requested_playing=requested,
@@ -331,6 +334,7 @@ class AVPreviewCoordinator:
             position=self._state.position,
             requested_playing=self._state.requested_playing,
             reset_device=self._device_epoch > 0,
+            clear_error=True,
         )
 
     def pump(self) -> AVPreviewState:
@@ -748,7 +752,14 @@ class AVPreviewCoordinator:
         position: Time,
         requested_playing: bool,
         reset_device: bool,
+        clear_error: bool = False,
     ) -> AVPreviewState:
+        was_error = (
+            hasattr(self, "_state")
+            and self._state is not None
+            and self._state.playback_status is PlaybackStatus.ERROR
+        )
+        retained_error = self._state.error if was_error and not clear_error else None
         old_generation = self._generation
         if old_generation > 0:
             self._cancel_workers(old_generation)
@@ -801,6 +812,34 @@ class AVPreviewCoordinator:
         self._monotonic_position_anchor = position
 
         duration = self.duration
+        if retained_error is not None:
+            updated_error = replace(
+                retained_error,
+                generation=self._generation,
+                device_epoch=self._device_epoch,
+            )
+            self._state = AVPreviewState(
+                generation=self._generation,
+                device_epoch=self._device_epoch,
+                position=position,
+                video_time=position,
+                requested_playing=requested_playing,
+                playback_status=PlaybackStatus.ERROR,
+                visual_status=VisualStatus.ERROR,
+                clock_kind=PlaybackClockKind.MONOTONIC,
+                buffered_until=None,
+                submitted_until=None,
+                segment=None,
+                video_request=None,
+                audio_request=None,
+                frame=None,
+                error=updated_error,
+                device_state=AudioDeviceRunState.STOPPED,
+                pending_audio_work=False,
+                all_output_submitted=False,
+            )
+            return self._state
+
         if position >= duration:
             self._state = AVPreviewState(
                 generation=self._generation,

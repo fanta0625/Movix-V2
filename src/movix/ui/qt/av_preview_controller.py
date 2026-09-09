@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 try:
-    from PySide6.QtCore import QObject, QTimer, Slot
+    from PySide6.QtCore import QObject, QTimer, Signal, Slot
 except ModuleNotFoundError as error:
     if error.name == "PySide6":
         raise ModuleNotFoundError(
@@ -26,6 +26,8 @@ from .real_media import PyAVVideoDecoderAdapter, QtAVPreviewFrame
 
 class QtAVPreviewController(QObject):
     """Qt composition glue; AVPreviewCoordinator remains the only state owner."""
+
+    _error_observed = Signal()
 
     def __init__(
         self,
@@ -137,6 +139,8 @@ class QtAVPreviewController(QObject):
     def accept_qt_video_frame(self, result: QtAVPreviewFrame) -> None:
         if self._closed:
             return
+        if self._coordinator.state.playback_status is PlaybackStatus.ERROR:
+            return
         state = self._coordinator.accept_video_frame(result.frame)
         self.display_state(state)
         self._panel.set_av_preview_frame(result)
@@ -145,6 +149,7 @@ class QtAVPreviewController(QObject):
     def accept_error(self, error: PlaybackError) -> None:
         if not self._closed:
             self.display_state(self._coordinator.accept_error(error))
+            self._error_observed.emit()
 
     @Slot(object)
     def _accept_audio_error(self, error: PlaybackError) -> None:
@@ -152,6 +157,7 @@ class QtAVPreviewController(QObject):
             self.display_state(
                 self._coordinator._accept_error_from_source(error, "audio_worker")
             )
+            self._error_observed.emit()
 
     @Slot(object)
     def _accept_video_error(self, error: PlaybackError) -> None:
@@ -159,6 +165,7 @@ class QtAVPreviewController(QObject):
             self.display_state(
                 self._coordinator._accept_error_from_source(error, "video_worker")
             )
+            self._error_observed.emit()
 
     @Slot(object)
     def accept_worker_finished(self, event: PlaybackWorkerFinished) -> None:
