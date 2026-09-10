@@ -174,7 +174,8 @@ class TimelineGraphChange:
                 or before_track.item_ids != after_track.item_ids
             ):
                 raise ValueError(
-                    "TimelineGraphChange may only change Track.name"
+                    "TimelineGraphChange may only change Track.name, "
+                    "Track.locked, or Track.sync_locked"
                 )
 
     @property
@@ -240,6 +241,8 @@ class TimelineTrackOrderChange:
             if (
                 before_track.kind != after_track.kind
                 or before_track.name != after_track.name
+                or before_track.locked != after_track.locked
+                or before_track.sync_locked != after_track.sync_locked
                 or before_track.metadata != after_track.metadata
                 or before_track.item_ids != after_track.item_ids
             ):

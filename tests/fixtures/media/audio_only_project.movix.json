@@ -66,6 +66,8 @@
         "id": "audio-only-a1",
         "name": "A1",
         "kind": "audio",
+        "locked": false,
+        "sync_locked": true,
         "metadata": {},
         "items": [
           {

@@ -113,6 +113,8 @@
           "id": "v-𐀀",
           "name": "v-𐀀",
           "kind": "video",
+          "locked": false,
+          "sync_locked": true,
           "metadata": {},
           "items": [
             {

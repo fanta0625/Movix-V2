@@ -169,6 +169,8 @@ def _track_document(track: Track) -> dict[str, JSONValue]:
         "id": track.id,
         "name": track.name,
         "kind": track.kind.value,
+        "locked": track.locked,
+        "sync_locked": track.sync_locked,
         "metadata": _metadata_document(track.metadata),
         "items": [_item_document(item) for item in track.items],
     }

@@ -28,6 +28,8 @@ class TrackView:
     index: int
     y: Fraction
     height: int
+    locked: bool
+    sync_locked: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -119,6 +121,8 @@ class TimelineViewModel:
                     index=track_index,
                     y=track_y,
                     height=resolved_track_height,
+                    locked=track.locked,
+                    sync_locked=track.sync_locked,
                 )
             )
             for item in track.items:

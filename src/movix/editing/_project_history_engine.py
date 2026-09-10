@@ -536,6 +536,8 @@ def _apply_timeline_track_structure(
                 index=target_index,
                 track_id=t.track_id,
                 metadata=t.thaw_metadata(),
+                locked=t.locked,
+                sync_locked=t.sync_locked,
             )
 
     track_ids_by_kind: dict[object, list[EntityId]] = {}
@@ -547,6 +549,8 @@ def _apply_timeline_track_structure(
 
     for t in target:
         editor.rename_track(t.track_id, t.name)
+        editor.set_track_lock(t.track_id, t.locked)
+        editor.set_track_sync_lock(t.track_id, t.sync_locked)
 
     current = tuple(
         TrackSnapshot.from_track(track, index)
@@ -706,6 +710,8 @@ def _apply_timeline_target(
                     item for item in track.items if item.id not in participant_clip_ids
                 ),
                 metadata=track.metadata,
+                locked=track.locked,
+                sync_locked=track.sync_locked,
             )
             for track in without_links.tracks
         ),
@@ -717,6 +723,8 @@ def _apply_timeline_target(
     editor = project.edit_timeline(candidate.timeline.id)
     for track in target.tracks:
         editor.rename_track(track.track_id, track.name)
+        editor.set_track_lock(track.track_id, track.locked)
+        editor.set_track_sync_lock(track.track_id, track.sync_locked)
 
     for placed in target.clips:
         snapshot = placed.clip

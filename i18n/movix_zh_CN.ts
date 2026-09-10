@@ -611,6 +611,26 @@ No visible video; canonical silence</source>
         <translation>无法删除包含内容的轨道</translation>
     </message>
     <message>
+        <source>The track is locked</source>
+        <translation>轨道已锁定</translation>
+    </message>
+    <message>
+        <source>Track locked</source>
+        <translation>轨道已锁定</translation>
+    </message>
+    <message>
+        <source>Track unlocked</source>
+        <translation>轨道已解锁</translation>
+    </message>
+    <message>
+        <source>Track sync lock enabled</source>
+        <translation>轨道同步锁定已启用</translation>
+    </message>
+    <message>
+        <source>Track sync lock disabled</source>
+        <translation>轨道同步锁定已禁用</translation>
+    </message>
+    <message>
         <location filename="../src/movix/ui/qt/product_shell.py" line="2425"/>
         <source>Rename Track</source>
         <translation>重命名轨道</translation>
@@ -1225,6 +1245,78 @@ No visible video; canonical silence</source>
     <message>
         <source>Delete Track</source>
         <translation>删除轨道</translation>
+    </message>
+    <message>
+        <source>Lock track</source>
+        <translation>锁定轨道</translation>
+    </message>
+    <message>
+        <source>Unlock track</source>
+        <translation>解锁轨道</translation>
+    </message>
+    <message>
+        <source>Enable track sync lock</source>
+        <translation>启用轨道同步锁定</translation>
+    </message>
+    <message>
+        <source>Disable track sync lock</source>
+        <translation>禁用轨道同步锁定</translation>
+    </message>
+    <message>
+        <source>Track Lock: Locked</source>
+        <translation>轨道锁定：已锁定</translation>
+    </message>
+    <message>
+        <source>Track Lock: Unlocked</source>
+        <translation>轨道锁定：未锁定</translation>
+    </message>
+    <message>
+        <source>Sync Lock: Enabled (Insert/ripple not yet supported)</source>
+        <translation>同步锁定：已启用（当前不执行插入/波纹）</translation>
+    </message>
+    <message>
+        <source>Sync Lock: Disabled (Insert/ripple not yet supported)</source>
+        <translation>同步锁定：已禁用（当前不执行插入/波纹）</translation>
+    </message>
+    <message>
+        <source>Lock audio track</source>
+        <translation>锁定音频轨道</translation>
+    </message>
+    <message>
+        <source>Unlock audio track</source>
+        <translation>解锁音频轨道</translation>
+    </message>
+    <message>
+        <source>Enable audio track sync lock</source>
+        <translation>启用音频轨道同步锁定</translation>
+    </message>
+    <message>
+        <source>Disable audio track sync lock</source>
+        <translation>禁用音频轨道同步锁定</translation>
+    </message>
+    <message>
+        <source>Audio Track Lock: Locked</source>
+        <translation>音频轨道锁定：已锁定</translation>
+    </message>
+    <message>
+        <source>Audio Track Lock: Unlocked</source>
+        <translation>音频轨道锁定：未锁定</translation>
+    </message>
+    <message>
+        <source>Audio Sync Lock: Enabled (Insert/ripple not yet supported)</source>
+        <translation>音频同步锁定：已启用（当前不执行插入/波纹）</translation>
+    </message>
+    <message>
+        <source>Audio Sync Lock: Disabled (Insert/ripple not yet supported)</source>
+        <translation>音频同步锁定：已禁用（当前不执行插入/波纹）</translation>
+    </message>
+    <message>
+        <source>More companion audio tracks</source>
+        <translation>更多伴随音频轨道</translation>
+    </message>
+    <message>
+        <source>More companion audio tracks (%1 total). Open track menu to manage all.</source>
+        <translation>更多伴随音频轨道（共 %1 条）。请打开轨道操作菜单管理所有伴随轨。</translation>
     </message>
 </context>
 <context>

@@ -139,6 +139,8 @@ from .workspace import (
 )
 from .workspace_commands import (
     AddTrackCommandPayload,
+    SetTrackLockCommandPayload,
+    SetTrackSyncLockCommandPayload,
     CommandDialogCancelledPayload,
     CommandDialogKind,
     CommandDialogRequest,
@@ -185,6 +187,8 @@ __all__ = [
     "AVPreviewFrame",
     "AVPreviewState",
     "AddTrackCommandPayload",
+    "SetTrackLockCommandPayload",
+    "SetTrackSyncLockCommandPayload",
     "AudioDecodeRequest",
     "AudioDecoderPort",
     "AudioDeviceObservation",

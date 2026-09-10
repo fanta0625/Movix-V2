@@ -66,6 +66,8 @@
         "id": "multi-audio-a1",
         "name": "A1",
         "kind": "audio",
+        "locked": false,
+        "sync_locked": true,
         "metadata": {},
         "items": [
           {
@@ -103,6 +105,8 @@
         "id": "multi-audio-a2",
         "name": "A2",
         "kind": "audio",
+        "locked": false,
+        "sync_locked": true,
         "metadata": {},
         "items": [
           {

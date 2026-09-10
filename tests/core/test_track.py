@@ -1,3 +1,4 @@
+from dataclasses import FrozenInstanceError
 from unittest import TestCase
 
 from movix.core import (
@@ -151,3 +152,66 @@ class TrackEditingContractTests(TestCase):
                 with expect_core_error(self, ErrorCode.INVALID_TRACK_ORDER):
                     editor.reorder_track(track.id, target_ordinal)
                 self.assertEqual(editor.timeline.tracks, before)
+
+
+class TrackLockContractTests(TestCase):
+    def test_track_lock_defaults_and_immutability(self) -> None:
+        track = Track(id="track-v1", name="V1", kind=TrackKind.VIDEO)
+        self.assertFalse(track.locked)
+        self.assertTrue(track.sync_locked)
+
+        locked = Track(
+            id="track-v1",
+            name="V1",
+            kind=TrackKind.VIDEO,
+            locked=True,
+            sync_locked=False,
+        )
+        self.assertTrue(locked.locked)
+        self.assertFalse(locked.sync_locked)
+        with self.assertRaises(FrozenInstanceError):
+            locked.locked = False  # type: ignore[misc]
+
+    def test_track_rejects_non_boolean_lock_flags(self) -> None:
+        invalid_cases = (
+            {"locked": 1},
+            {"locked": None},
+            {"sync_locked": 0},
+            {"sync_locked": "true"},
+        )
+        for fields in invalid_cases:
+            with self.subTest(fields=fields):
+                with expect_core_error(self, ErrorCode.INVALID_TRACK):
+                    Track(  # type: ignore[arg-type]
+                        id="track-v1",
+                        name="V1",
+                        kind=TrackKind.VIDEO,
+                        **fields,
+                    )
+
+    def test_editor_lock_setters_preserve_other_track_state(self) -> None:
+        editor = make_editor()
+        v1 = editor.add_track(
+            track_id="track-v1", name="V1", kind=TrackKind.VIDEO
+        )
+        editor.add_track(track_id="track-a1", name="A1", kind=TrackKind.AUDIO)
+        self.assertIs(editor.set_track_lock(v1.id, False), v1)
+
+        locked = editor.set_track_lock(v1.id, True)
+        self.assertTrue(locked.locked)
+        self.assertTrue(locked.sync_locked)
+        self.assertEqual(editor.timeline.get_track(v1.id).locked, True)
+
+        renamed = editor.rename_track(v1.id, "Primary")
+        self.assertEqual(renamed.name, "Primary")
+        self.assertTrue(renamed.locked)
+        self.assertTrue(renamed.sync_locked)
+
+        unlocked_sync = editor.set_track_sync_lock(v1.id, False)
+        self.assertFalse(unlocked_sync.sync_locked)
+        self.assertTrue(unlocked_sync.locked)
+
+        with expect_core_error(self, ErrorCode.INVALID_TRACK):
+            editor.set_track_lock(v1.id, "yes")  # type: ignore[arg-type]
+        with expect_core_error(self, ErrorCode.INVALID_TRACK):
+            editor.set_track_sync_lock(v1.id, 1)  # type: ignore[arg-type]

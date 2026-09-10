@@ -117,6 +117,8 @@ def _track_document(track: Track) -> dict[str, JSONValue]:
         "id": track.id,
         "name": track.name,
         "kind": track.kind.value,
+        "locked": track.locked,
+        "sync_locked": track.sync_locked,
         "metadata": _metadata_document(track.metadata),
         "items": [_item_document(item) for item in track.items],
     }
@@ -310,7 +312,11 @@ def _parse_track_into(
     project: Project, editor: object, value: object, path: str
 ) -> None:
     data = _closed_mapping(value, path, None)
-    _require_closed_fields(data, path, {"id", "name", "kind", "metadata", "items"})
+    _require_closed_fields(
+        data,
+        path,
+        {"id", "name", "kind", "locked", "sync_locked", "metadata", "items"},
+    )
     track = editor.add_track(
         track_id=_string(_required(data, "id", f"{path}.id"), f"{path}.id"),
         name=_string(_required(data, "name", f"{path}.name"), f"{path}.name"),
@@ -318,6 +324,13 @@ def _parse_track_into(
             TrackKind,
             _required(data, "kind", f"{path}.kind"),
             f"{path}.kind",
+        ),
+        locked=_boolean(
+            _required(data, "locked", f"{path}.locked"), f"{path}.locked"
+        ),
+        sync_locked=_boolean(
+            _required(data, "sync_locked", f"{path}.sync_locked"),
+            f"{path}.sync_locked",
         ),
         metadata=_parse_metadata(
             _required(data, "metadata", f"{path}.metadata"), f"{path}.metadata"
@@ -582,6 +595,12 @@ def _array(value: object, path: str) -> Sequence[object]:
 def _string(value: object, path: str) -> str:
     if not isinstance(value, str):
         _invalid_field(path, value, "string")
+    return value
+
+
+def _boolean(value: object, path: str) -> bool:
+    if not isinstance(value, bool):
+        _invalid_field(path, value, "boolean")
     return value
 
 

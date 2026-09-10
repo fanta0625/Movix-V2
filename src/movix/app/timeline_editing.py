@@ -24,6 +24,8 @@ from movix.editing.project_edits import (
     ReorderTrackEdit,
     RenameTrackEdit,
     ReplaceProgramSettingsEdit,
+    SetTrackLockEdit,
+    SetTrackSyncLockEdit,
     TrimClipEndEdit,
     TrimClipStartEdit,
 )
@@ -437,6 +439,41 @@ class TimelineEditCoordinator:
         return self.execute(
             RemoveTrackEdit(track_id=track_id),
             name="Remove track",
+            impact_summary=(track_id,),
+            expected=expected,
+        )
+
+    def set_track_lock(
+        self,
+        track_id: EntityId,
+        locked: bool,
+        *,
+        expected: ProjectEditVersion | None = None,
+    ) -> ProjectEditResult:
+        if not isinstance(locked, bool):
+            raise TypeError("locked must be a bool")
+        return self.execute(
+            SetTrackLockEdit(track_id=track_id, locked=locked),
+            name="Set track lock",
+            impact_summary=(track_id,),
+            expected=expected,
+        )
+
+    def set_track_sync_lock(
+        self,
+        track_id: EntityId,
+        sync_locked: bool,
+        *,
+        expected: ProjectEditVersion | None = None,
+    ) -> ProjectEditResult:
+        if not isinstance(sync_locked, bool):
+            raise TypeError("sync_locked must be a bool")
+        return self.execute(
+            SetTrackSyncLockEdit(
+                track_id=track_id,
+                sync_locked=sync_locked,
+            ),
+            name="Set track sync lock",
             impact_summary=(track_id,),
             expected=expected,
         )

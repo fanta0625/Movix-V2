@@ -17,12 +17,12 @@
 | --- | ---: | --- |
 | `movix.core` | 57 | §2 |
 | `movix.compiler` | 2 | §3 |
-| `movix.editing` | 26 | §4 |
+| `movix.editing` | 28 | §4 |
 | `movix.program` | 42 | §5 |
 | `movix.preflight` | 47 | §6 |
 | `movix.media` | 54 | §7 |
 | `movix.export` | 91 | §8 |
-| `movix.app` | 152 | §9与[App Python API Map](app/APP_PYTHON_API_V0_1.md) |
+| `movix.app` | 154 | §9与[App Python API Map](app/APP_PYTHON_API_V0_1.md) |
 | `movix.ui` | 11 | §10.1 |
 | `movix.ui.viewmodel` | 6 | §10.2 |
 | `movix.ui.qt` | 18 | §10.3 |
@@ -59,13 +59,13 @@
 | --- | --- | --- |
 | `movix.compiler.simple_plan` | `SIMPLE_PLAN_SCHEMA`, `compile_simple_plan` | [Simple Plan JSON v0.1](formats/SIMPLE_PLAN_JSON_V0_1.md)，`tests/compiler/test_simple_plan.py` |
 
-## 4. `movix.editing`（26）
+## 4. `movix.editing`（28）
 
 公共入口：`from movix.editing import ...`。当前公共面是原生Project统一history与typed editing边界。
 
 | 能力族 / owner module | 当前公共名称 | 详细Contract与测试 |
 | --- | --- | --- |
-| Project edit operations / `movix.editing.project_edits` | `AddTrackEdit`, `DeleteClipEdit`, `ImportMediaAssetsEdit`, `MoveClipEdit`, `ProjectEditOperation`, `ProjectEditRequest`, `RelinkMediaAssetEdit`, `RemoveTrackEdit`, `RenameTrackEdit`, `ReorderTrackEdit`, `ReplaceMediaAssetEdit`, `ReplaceProgramSettingsEdit`, `ReselectMediaStreamsEdit`, `SplitClipEdit`, `TrimClipEndEdit`, `TrimClipStartEdit` | [Project-level Unified History](editing/PROJECT_UNIFIED_HISTORY_V0_1.md)，`tests/editing/test_native_project_editing_foundation.py`、`tests/app/test_track_add_remove.py`、`tests/app/test_media_import_product.py`、`tests/app/test_media_relink_product.py`、`tests/app/test_media_replace_product.py`、`tests/app/test_media_reselect_product.py` |
+| Project edit operations / `movix.editing.project_edits` | `AddTrackEdit`, `DeleteClipEdit`, `ImportMediaAssetsEdit`, `MoveClipEdit`, `ProjectEditOperation`, `ProjectEditRequest`, `RelinkMediaAssetEdit`, `RemoveTrackEdit`, `RenameTrackEdit`, `ReorderTrackEdit`, `ReplaceMediaAssetEdit`, `ReplaceProgramSettingsEdit`, `ReselectMediaStreamsEdit`, `SetTrackLockEdit`, `SetTrackSyncLockEdit`, `SplitClipEdit`, `TrimClipEndEdit`, `TrimClipStartEdit` | [Project-level Unified History](editing/PROJECT_UNIFIED_HISTORY_V0_1.md)，`tests/editing/test_native_project_editing_foundation.py`、`tests/app/test_track_add_remove.py`、`tests/app/test_media_import_product.py`、`tests/app/test_media_relink_product.py`、`tests/app/test_media_replace_product.py`、`tests/app/test_media_reselect_product.py` |
 | typed result / `movix.editing.project_result` | `ProjectEditingError`, `ProjectEditingErrorCode`, `ProjectEditResult`, `ProjectEditStatus` | [Project-level Unified History](editing/PROJECT_UNIFIED_HISTORY_V0_1.md)，`tests/editing/test_project_history_foundation.py` |
 | bound editing façade / `movix.editing.project_session` | `ProjectEditObservation`, `ProjectEditSession`, `ProjectEditVersion` | [Project-level Unified History](editing/PROJECT_UNIFIED_HISTORY_V0_1.md)，`tests/editing/test_project_history_foundation.py` |
 | history observation / `movix.editing.project_history` | `ProjectHistoryItemMetadata`, `ProjectHistoryObservation`, `ProjectMutationOrigin` | [Project-level Unified History](editing/PROJECT_UNIFIED_HISTORY_V0_1.md)，`tests/editing/test_project_history_engine.py` |

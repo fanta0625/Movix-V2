@@ -71,27 +71,88 @@ Item {
     property bool trackActionCanMoveUp: false
     property bool trackActionCanMoveDown: false
     property real trackActionMenuY: 0
+    property var activeTrackModel: null
+    property real trackActionMenuHeight: 176
 
     signal trackHeaderActionRequested(string visualKey, string action)
 
-    function openTrackActionMenu(visualKey, canMoveUp, canMoveDown, menuY) {
-        trackActionMenuKey = visualKey
-        trackActionCanMoveUp = canMoveUp
-        trackActionCanMoveDown = canMoveDown
+    function currentTrackActions(track) {
+        if (!track) return []
+        var rows = [
+            { label: qsTr("Rename Track..."), action: "rename", enabled: true },
+            { label: qsTr("Move Track Up"), action: "move_up", enabled: track.canMoveUp },
+            { label: qsTr("Move Track Down"), action: "move_down", enabled: track.canMoveDown },
+            { label: qsTr("Add Video Track"), action: "add_video_track", enabled: true },
+            { label: qsTr("Add Audio Track"), action: "add_audio_track", enabled: true },
+            { label: qsTr("Delete Track"), action: "delete_track", enabled: true }
+        ]
+        if (track.companionAudioTracks) {
+            for (var i = 0; i < track.companionAudioTracks.length; i++) {
+                var cat = track.companionAudioTracks[i]
+                rows.push({
+                    label: cat.locked
+                        ? (qsTr("Unlock audio track") + " (" + cat.name + ")")
+                        : (qsTr("Lock audio track") + " (" + cat.name + ")"),
+                    action: "toggle_audio_lock:" + cat.visualKey,
+                    enabled: true
+                })
+                rows.push({
+                    label: cat.syncLocked
+                        ? (qsTr("Disable audio track sync lock") + " (" + cat.name + ")")
+                        : (qsTr("Enable audio track sync lock") + " (" + cat.name + ")"),
+                    action: "toggle_audio_sync_lock:" + cat.visualKey,
+                    enabled: true
+                })
+            }
+        }
+        return rows
+    }
+
+    function openTrackActionMenu(model, menuY) {
+        trackActionMenuKey = model.visualKey
+        trackActionCanMoveUp = model.canMoveUp
+        trackActionCanMoveDown = model.canMoveDown
+        activeTrackModel = model
+        var actions = currentTrackActions(model)
+        trackActionMenuHeight = Math.min(height - 8, actions.length * 29 + 2)
         trackActionMenuY = Math.max(
             4,
-            Math.min(height - trackActionMenu.height - 4, menuY)
+            Math.min(height - trackActionMenuHeight - 4, menuY)
         )
     }
 
     function closeTrackActionMenu() {
         trackActionMenuKey = ""
+        activeTrackModel = null
     }
 
     function triggerTrackAction(action) {
         var visualKey = trackActionMenuKey
         closeTrackActionMenu()
         trackHeaderActionRequested(visualKey, action)
+    }
+
+    function requestTrackHeaderAction(visualKey, action) {
+        trackHeaderActionRequested(visualKey, action)
+    }
+
+    property string activeTooltipText: ""
+    property real activeTooltipX: 0
+    property real activeTooltipY: 0
+
+    function showTooltip(item, text) {
+        if (!text) {
+            activeTooltipText = ""
+            return
+        }
+        var p = item.mapToItem(root, 0, item.height)
+        activeTooltipText = text
+        activeTooltipX = Math.max(4, p.x)
+        activeTooltipY = Math.max(4, Math.min(height - 26, p.y + 2))
+    }
+
+    function hideTooltip() {
+        activeTooltipText = ""
     }
 
     function themeColor(token) {
@@ -723,12 +784,11 @@ Item {
                                 objectName: "timelineTrackHeaderLabel-"
                                     + modelData.visualKey
                                 x: 8
-                                y: 7
-                                width: Math.max(
-                                    1,
-                                    parent.width - 44
-                                )
-                                height: 22
+                                y: modelData.hasCompanionAudio ? 6 : 7
+                                width: modelData.hasCompanionAudio
+                                    ? 38
+                                    : Math.max(1, parent.width - 44)
+                                height: 20
                                 text: root.localizedProjectionLabel(
                                     modelData.label
                                 )
@@ -741,11 +801,12 @@ Item {
                             Text {
                                 objectName: "timelineTrackHeaderKind-"
                                     + modelData.visualKey
+                                visible: !modelData.hasCompanionAudio
                                 x: 8
                                 y: parent.height - 24
                                 width: Math.max(
                                     1,
-                                    parent.width - 44
+                                    parent.width - 100
                                 )
                                 height: 18
                                 text: String(modelData.trackKind || "")
@@ -758,14 +819,317 @@ Item {
                                 verticalAlignment: Text.AlignVCenter
                             }
 
+                            Rectangle {
+                                id: trackSyncLockButton
+                                objectName: "timelineTrackSyncLock-"
+                                    + trackHeader.modelData.visualKey
+                                property bool syncLockActive:
+                                    trackHeader.modelData.syncLocked === true
+                                property string accessibleName:
+                                    syncLockActive
+                                    ? qsTr("Disable track sync lock")
+                                    : qsTr("Enable track sync lock")
+                                property string tooltipText:
+                                    syncLockActive
+                                    ? qsTr("Sync Lock: Enabled (Insert/ripple not yet supported)")
+                                    : qsTr("Sync Lock: Disabled (Insert/ripple not yet supported)")
+                                x: modelData.hasCompanionAudio ? 48 : parent.width - 56
+                                y: modelData.hasCompanionAudio ? 6 : parent.height - 26
+                                width: modelData.hasCompanionAudio ? 20 : 22
+                                height: modelData.hasCompanionAudio ? 20 : 22
+                                radius: 2
+                                color: trackSyncLockMouse.containsMouse
+                                    ? root.themeColor("hover_overlay")
+                                    : "transparent"
+                                border.width: trackHeader.modelData.syncLocked
+                                    ? 0 : 1
+                                border.color: root.themeColor("text_secondary")
+                                Accessible.name: trackSyncLockButton.accessibleName
+                                Accessible.role: Accessible.Button
+                                Accessible.checked: trackHeader.modelData.syncLocked === true
+
+                                Text {
+                                    anchors.fill: parent
+                                    text: "\u21BB"
+                                    color: trackHeader.modelData.syncLocked
+                                        ? root.themeColor("success")
+                                        : root.themeColor("text_secondary")
+                                    opacity: trackHeader.modelData.syncLocked
+                                        ? 1 : 0.6
+                                    font.pixelSize: modelData.hasCompanionAudio ? 13 : 14
+                                    horizontalAlignment: Text.AlignHCenter
+                                    verticalAlignment: Text.AlignVCenter
+                                }
+
+                                MouseArea {
+                                    id: trackSyncLockMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onEntered: root.showTooltip(parent, parent.tooltipText)
+                                    onExited: root.hideTooltip()
+                                    onClicked: root.requestTrackHeaderAction(
+                                        trackHeader.modelData.visualKey,
+                                        "toggle_sync_lock"
+                                    )
+                                }
+                            }
+
+                            Rectangle {
+                                id: trackLockButton
+                                objectName: "timelineTrackLock-"
+                                    + trackHeader.modelData.visualKey
+                                property bool lockActive:
+                                    trackHeader.modelData.locked === true
+                                property string accessibleName:
+                                    lockActive
+                                    ? qsTr("Unlock track")
+                                    : qsTr("Lock track")
+                                property string tooltipText:
+                                    lockActive
+                                    ? qsTr("Track Lock: Locked")
+                                    : qsTr("Track Lock: Unlocked")
+                                x: modelData.hasCompanionAudio ? 72 : parent.width - 30
+                                y: modelData.hasCompanionAudio ? 6 : parent.height - 26
+                                width: modelData.hasCompanionAudio ? 20 : 22
+                                height: modelData.hasCompanionAudio ? 20 : 22
+                                radius: 2
+                                color: trackLockMouse.containsMouse
+                                    ? root.themeColor("hover_overlay")
+                                    : "transparent"
+                                border.width: trackHeader.modelData.locked
+                                    ? 1 : 0
+                                border.color: root.themeColor("text_secondary")
+                                Accessible.name: trackLockButton.accessibleName
+                                Accessible.role: Accessible.Button
+                                Accessible.checked: trackHeader.modelData.locked === true
+
+                                Text {
+                                    anchors.fill: parent
+                                    text: trackHeader.modelData.locked
+                                        ? "\uD83D\uDD12"
+                                        : "\uD83D\uDD13"
+                                    color: trackHeader.modelData.locked
+                                        ? root.themeColor("accent_violet")
+                                        : root.themeColor("text_secondary")
+                                    opacity: trackHeader.modelData.locked
+                                        ? 1 : 0.6
+                                    font.pixelSize: modelData.hasCompanionAudio ? 11 : 12
+                                    horizontalAlignment: Text.AlignHCenter
+                                    verticalAlignment: Text.AlignVCenter
+                                }
+
+                                MouseArea {
+                                    id: trackLockMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onEntered: root.showTooltip(parent, parent.tooltipText)
+                                    onExited: root.hideTooltip()
+                                    onClicked: root.requestTrackHeaderAction(
+                                        trackHeader.modelData.visualKey,
+                                        "toggle_lock"
+                                    )
+                                }
+                            }
+
+                            Text {
+                                id: trackAudioLabel
+                                objectName: "timelineTrackAudioHeaderLabel-"
+                                    + modelData.visualKey
+                                visible: modelData.hasCompanionAudio === true
+                                x: 8
+                                y: 35
+                                width: 36
+                                height: 20
+                                text: modelData.companionAudioLabel || ""
+                                color: root.themeColor("text_secondary")
+                                font.pixelSize: 10
+                                elide: Text.ElideRight
+                                verticalAlignment: Text.AlignVCenter
+                            }
+
+                            Rectangle {
+                                id: trackAudioSyncLockButton
+                                objectName: "timelineTrackAudioSyncLock-"
+                                    + trackHeader.modelData.visualKey
+                                visible: trackHeader.modelData.hasCompanionAudio === true
+                                property bool syncLockActive:
+                                    trackHeader.modelData.companionAudioSyncLocked === true
+                                property string accessibleName:
+                                    syncLockActive
+                                    ? qsTr("Disable audio track sync lock")
+                                    : qsTr("Enable audio track sync lock")
+                                property string tooltipText:
+                                    syncLockActive
+                                    ? qsTr("Audio Sync Lock: Enabled (Insert/ripple not yet supported)")
+                                    : qsTr("Audio Sync Lock: Disabled (Insert/ripple not yet supported)")
+                                x: 48
+                                y: 35
+                                width: 20
+                                height: 20
+                                radius: 2
+                                color: trackAudioSyncLockMouse.containsMouse
+                                    ? root.themeColor("hover_overlay")
+                                    : "transparent"
+                                border.width: trackHeader.modelData.companionAudioSyncLocked
+                                    ? 0 : 1
+                                border.color: root.themeColor("text_secondary")
+                                Accessible.name: trackAudioSyncLockButton.accessibleName
+                                Accessible.role: Accessible.Button
+                                Accessible.checked: trackHeader.modelData.companionAudioSyncLocked === true
+
+                                Text {
+                                    anchors.fill: parent
+                                    text: "\u21BB"
+                                    color: trackHeader.modelData.companionAudioSyncLocked
+                                        ? root.themeColor("success")
+                                        : root.themeColor("text_secondary")
+                                    opacity: trackHeader.modelData.companionAudioSyncLocked
+                                        ? 1 : 0.6
+                                    font.pixelSize: 13
+                                    horizontalAlignment: Text.AlignHCenter
+                                    verticalAlignment: Text.AlignVCenter
+                                }
+
+                                MouseArea {
+                                    id: trackAudioSyncLockMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onEntered: root.showTooltip(parent, parent.tooltipText)
+                                    onExited: root.hideTooltip()
+                                    onClicked: root.requestTrackHeaderAction(
+                                        trackHeader.modelData.visualKey,
+                                        "toggle_audio_sync_lock"
+                                    )
+                                }
+                            }
+
+                            Rectangle {
+                                id: trackAudioLockButton
+                                objectName: "timelineTrackAudioLock-"
+                                    + trackHeader.modelData.visualKey
+                                visible: trackHeader.modelData.hasCompanionAudio === true
+                                property bool lockActive:
+                                    trackHeader.modelData.companionAudioLocked === true
+                                property string accessibleName:
+                                    lockActive
+                                    ? qsTr("Unlock audio track")
+                                    : qsTr("Lock audio track")
+                                property string tooltipText:
+                                    lockActive
+                                    ? qsTr("Audio Track Lock: Locked")
+                                    : qsTr("Audio Track Lock: Unlocked")
+                                x: 72
+                                y: 35
+                                width: 20
+                                height: 20
+                                radius: 2
+                                color: trackAudioLockMouse.containsMouse
+                                    ? root.themeColor("hover_overlay")
+                                    : "transparent"
+                                border.width: trackHeader.modelData.companionAudioLocked
+                                    ? 1 : 0
+                                border.color: root.themeColor("text_secondary")
+                                Accessible.name: trackAudioLockButton.accessibleName
+                                Accessible.role: Accessible.Button
+                                Accessible.checked: trackHeader.modelData.companionAudioLocked === true
+
+                                Text {
+                                    anchors.fill: parent
+                                    text: trackHeader.modelData.companionAudioLocked
+                                        ? "\uD83D\uDD12"
+                                        : "\uD83D\uDD13"
+                                    color: trackHeader.modelData.companionAudioLocked
+                                        ? root.themeColor("accent_violet")
+                                        : root.themeColor("text_secondary")
+                                    opacity: trackHeader.modelData.companionAudioLocked
+                                        ? 1 : 0.6
+                                    font.pixelSize: 11
+                                    horizontalAlignment: Text.AlignHCenter
+                                    verticalAlignment: Text.AlignVCenter
+                                }
+
+                                MouseArea {
+                                    id: trackAudioLockMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onEntered: root.showTooltip(parent, parent.tooltipText)
+                                    onExited: root.hideTooltip()
+                                    onClicked: root.requestTrackHeaderAction(
+                                        trackHeader.modelData.visualKey,
+                                        "toggle_audio_lock"
+                                    )
+                                }
+                            }
+
+                            Rectangle {
+                                id: trackAudioSummaryButton
+                                objectName: "timelineTrackAudioSummary-"
+                                    + trackHeader.modelData.visualKey
+                                visible: trackHeader.modelData.hasCompanionAudio === true
+                                    && (trackHeader.modelData.companionAudioTracks || []).length > 1
+                                property int extraCount: Math.max(
+                                    0,
+                                    (trackHeader.modelData.companionAudioTracks || []).length - 1
+                                )
+                                property string tooltipText: qsTr("More companion audio tracks (%1 total). Open track menu to manage all.").arg(
+                                    (trackHeader.modelData.companionAudioTracks || []).length
+                                )
+                                x: 96
+                                y: 35
+                                width: 26
+                                height: 20
+                                radius: 2
+                                color: trackAudioSummaryMouse.containsMouse
+                                    ? root.themeColor("hover_overlay")
+                                    : "transparent"
+                                border.width: 1
+                                border.color: root.themeColor("text_secondary")
+                                Accessible.name: qsTr("More companion audio tracks")
+                                Accessible.role: Accessible.Button
+
+                                Text {
+                                    anchors.fill: parent
+                                    text: "+" + trackAudioSummaryButton.extraCount
+                                    color: root.themeColor("text_secondary")
+                                    font.pixelSize: 10
+                                    font.bold: true
+                                    horizontalAlignment: Text.AlignHCenter
+                                    verticalAlignment: Text.AlignVCenter
+                                }
+
+                                MouseArea {
+                                    id: trackAudioSummaryMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onEntered: root.showTooltip(parent, parent.tooltipText)
+                                    onExited: root.hideTooltip()
+                                    onClicked: {
+                                        var point = trackHeader.mapToItem(
+                                            root,
+                                            0,
+                                            trackHeader.height
+                                        )
+                                        root.openTrackActionMenu(
+                                            trackHeader.modelData,
+                                            point.y
+                                        )
+                                    }
+                                }
+                            }
+
                             Item {
                                 id: trackActionsButton
                                 objectName: "timelineTrackActions-"
                                     + trackHeader.modelData.visualKey
                                 x: parent.width - width - 4
-                                y: 4
-                                width: 28
-                                height: 28
+                                y: modelData.hasCompanionAudio ? 6 : 4
+                                width: modelData.hasCompanionAudio ? 24 : 28
+                                height: modelData.hasCompanionAudio ? 24 : 28
                                 Accessible.name: qsTr("Track actions")
                                 Accessible.role: Accessible.Button
 
@@ -793,43 +1157,19 @@ Item {
                                     anchors.fill: parent
                                     hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
+                                    onEntered: root.showTooltip(parent, qsTr("Track actions"))
+                                    onExited: root.hideTooltip()
                                     onClicked: {
+                                        root.hideTooltip()
                                         var point = trackHeader.mapToItem(
                                             root,
                                             0,
                                             trackHeader.height
                                         )
                                         root.openTrackActionMenu(
-                                            trackHeader.modelData.visualKey,
-                                            trackHeader.modelData.canMoveUp,
-                                            trackHeader.modelData.canMoveDown,
+                                            trackHeader.modelData,
                                             point.y
                                         )
-                                    }
-                                }
-
-                                Rectangle {
-                                    visible: trackActionsMouse.containsMouse
-                                        && root.trackActionMenuKey === ""
-                                    anchors.right: parent.right
-                                    anchors.top: parent.bottom
-                                    width: Math.max(
-                                        88,
-                                        trackActionsTooltip.implicitWidth + 12
-                                    )
-                                    height: 22
-                                    radius: 2
-                                    color: root.themeColor("elevated_surface")
-                                    border.width: 1
-                                    border.color: root.themeColor("border")
-                                    z: 300
-
-                                    Text {
-                                        id: trackActionsTooltip
-                                        anchors.centerIn: parent
-                                        text: qsTr("Track actions")
-                                        color: root.themeColor("text_primary")
-                                        font.pixelSize: 10
                                     }
                                 }
                             }
@@ -914,94 +1254,98 @@ Item {
         visible: root.trackActionMenuKey !== ""
         x: 4
         y: root.trackActionMenuY
-        width: 168
-        height: 176
+        width: 176
+        height: root.trackActionMenuHeight
         color: root.themeColor("elevated_surface")
         border.width: 1
         border.color: root.themeColor("border")
         radius: 2
         z: 1100
 
-        Item {
+        Flickable {
+            id: trackActionFlickable
+            objectName: "timelineTrackActionFlickable"
             anchors.fill: parent
             anchors.margins: 1
+            contentWidth: width
+            contentHeight: root.currentTrackActions(root.activeTrackModel).length * 29
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
 
-            Repeater {
-                objectName: "timelineTrackActionRows"
-                model: [
-                    {
-                        label: qsTr("Rename Track..."),
-                        action: "rename",
-                        enabled: true
-                    },
-                    {
-                        label: qsTr("Move Track Up"),
-                        action: "move_up",
-                        enabled: root.trackActionCanMoveUp
-                    },
-                    {
-                        label: qsTr("Move Track Down"),
-                        action: "move_down",
-                        enabled: root.trackActionCanMoveDown
-                    },
-                    {
-                        label: qsTr("Add Video Track"),
-                        action: "add_video_track",
-                        enabled: true
-                    },
-                    {
-                        label: qsTr("Add Audio Track"),
-                        action: "add_audio_track",
-                        enabled: true
-                    },
-                    {
-                        label: qsTr("Delete Track"),
-                        action: "delete_track",
-                        enabled: true
-                    }
-                ]
+            Item {
+                width: parent.width
+                height: trackActionFlickable.contentHeight
 
-                delegate: Rectangle {
-                    id: actionRow
-                    required property var modelData
-                    required property int index
-                    objectName: "timelineTrackAction-"
-                        + actionRow.modelData.action
-                    width: trackActionMenu.width - 2
-                    height: 29
-                    y: index * height
-                    color: actionMouse.containsMouse
-                        && actionRow.modelData.enabled
-                        ? root.themeColor("hover_overlay")
-                        : "transparent"
+                Repeater {
+                    objectName: "timelineTrackActionRows"
+                    model: root.currentTrackActions(root.activeTrackModel)
 
-                    Text {
-                        anchors.fill: parent
-                        anchors.leftMargin: 10
-                        anchors.rightMargin: 10
-                        text: actionRow.modelData.label
-                        color: actionRow.modelData.enabled
-                            ? root.themeColor("text_primary")
-                            : root.themeColor("text_secondary")
-                        opacity: actionRow.modelData.enabled ? 1 : 0.5
-                        font.pixelSize: 11
-                        elide: Text.ElideRight
-                        verticalAlignment: Text.AlignVCenter
-                    }
+                    delegate: Rectangle {
+                        id: actionRow
+                        required property var modelData
+                        required property int index
+                        objectName: "timelineTrackAction-"
+                            + actionRow.modelData.action
+                        width: trackActionMenu.width - 2
+                        height: 29
+                        y: index * height
+                        color: actionMouse.containsMouse
+                            && actionRow.modelData.enabled
+                            ? root.themeColor("hover_overlay")
+                            : "transparent"
 
-                    MouseArea {
-                        id: actionMouse
-                        anchors.fill: parent
-                        enabled: actionRow.modelData.enabled
-                        hoverEnabled: true
-                        cursorShape: enabled
-                            ? Qt.PointingHandCursor : Qt.ArrowCursor
-                        onClicked: root.triggerTrackAction(
-                            actionRow.modelData.action
-                        )
+                        Text {
+                            anchors.fill: parent
+                            anchors.leftMargin: 10
+                            anchors.rightMargin: 10
+                            text: actionRow.modelData.label
+                            color: actionRow.modelData.enabled
+                                ? root.themeColor("text_primary")
+                                : root.themeColor("text_secondary")
+                            opacity: actionRow.modelData.enabled ? 1 : 0.5
+                            font.pixelSize: 11
+                            elide: Text.ElideRight
+                            verticalAlignment: Text.AlignVCenter
+                        }
+
+                        MouseArea {
+                            id: actionMouse
+                            anchors.fill: parent
+                            enabled: actionRow.modelData.enabled
+                            hoverEnabled: true
+                            cursorShape: enabled
+                                ? Qt.PointingHandCursor : Qt.ArrowCursor
+                            onClicked: root.triggerTrackAction(
+                                actionRow.modelData.action
+                            )
+                        }
                     }
                 }
             }
+        }
+    }
+
+    Rectangle {
+        id: activeTooltip
+        objectName: "timelineActiveTooltip"
+        visible: root.activeTooltipText !== "" && root.trackActionMenuKey === ""
+        x: root.activeTooltipX
+        y: root.activeTooltipY
+        width: activeTooltipLabel.implicitWidth + 12
+        height: 22
+        radius: 2
+        color: root.themeColor("elevated_surface")
+        border.width: 1
+        border.color: root.themeColor("border")
+        z: 1200
+
+        Text {
+            id: activeTooltipLabel
+            objectName: "timelineActiveTooltipText"
+            anchors.centerIn: parent
+            text: root.activeTooltipText
+            color: root.themeColor("text_primary")
+            font.pixelSize: 10
         }
     }
 }

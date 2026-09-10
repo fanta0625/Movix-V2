@@ -41,6 +41,8 @@ def _non_adjacent_linked_view_model() -> TimelineViewModel:
         index=1,
         y=Fraction(100, 1),
         height=audio_track.height,
+    locked=False,
+    sync_locked=True,
     )
     moved_audio = next(
         clip for clip in view_model.clips if clip.track_kind is TrackKind.AUDIO
@@ -334,6 +336,8 @@ def test_track_targets_are_private_same_kind_and_rekey_on_project_publish(
         index=2,
         y=Fraction(168),
         height=video_track.height,
+    locked=False,
+    sync_locked=True,
     )
     multi_track = replace(
         view_model,
@@ -1284,3 +1288,100 @@ def test_projection_module_has_no_qt_or_product_runtime_dependency() -> None:
         "ProjectSession",
     ):
         assert forbidden not in source
+
+
+def test_projection_multi_companion_audio_tracks_topology_one() -> None:
+    """One Video Track with clips on multiple hidden Audio Tracks hosts all companions."""
+    scenario = make_scenario()
+    editor = scenario.editor
+    editor.remove_track(scenario.subtitle_track.id)
+    v1 = scenario.video_track
+    a1 = scenario.audio_track
+    a2 = editor.add_track(name="A2", kind=TrackKind.AUDIO, track_id="track-a2")
+    v_stream = scenario.asset.streams[0].id
+    a_stream = scenario.asset.streams[1].id
+    editor.insert_linked_av_clips(
+        video_track_id=v1.id,
+        audio_track_id=a1.id,
+        asset_id=scenario.asset.id,
+        video_stream_id=v_stream,
+        audio_stream_id=a_stream,
+        at=Time.zero(),
+        asset_source_range=TimeRange(Time.zero(), Time.seconds(2)),
+        video_clip_id="clip-v1",
+        audio_clip_id="clip-a1",
+        link_id="link-1",
+    )
+    editor.insert_linked_av_clips(
+        video_track_id=v1.id,
+        audio_track_id=a2.id,
+        asset_id=scenario.asset.id,
+        video_stream_id=v_stream,
+        audio_stream_id=a_stream,
+        at=Time.seconds(3),
+        asset_source_range=TimeRange(Time.zero(), Time.seconds(2)),
+        video_clip_id="clip-v2",
+        audio_clip_id="clip-a2",
+        link_id="link-2",
+    )
+    view_model = TimelineViewModel.from_timeline(
+        editor.timeline,
+        edit_rate=scenario.project.sequence.program_settings.edit_rate,
+    )
+    projection = _TimelineRenderProjection(view_model)
+    assert len(projection.snapshot.tracks) == 1
+    v1_render = projection.snapshot.tracks[0]
+    assert v1_render.label == "V1"
+    assert len(v1_render.companion_audio_tracks) == 2
+    assert [c.name for c in v1_render.companion_audio_tracks] == ["A1", "A2"]
+
+
+def test_projection_multi_companion_audio_tracks_topology_two() -> None:
+    """One hidden Audio Track paired with multiple Video Tracks appears exactly once."""
+    scenario = make_scenario()
+    editor = scenario.editor
+    editor.remove_track(scenario.subtitle_track.id)
+    v1 = scenario.video_track
+    a1 = scenario.audio_track
+    v2 = editor.add_track(name="V2", kind=TrackKind.VIDEO, track_id="track-v2")
+    v_stream = scenario.asset.streams[0].id
+    a_stream = scenario.asset.streams[1].id
+    editor.insert_linked_av_clips(
+        video_track_id=v1.id,
+        audio_track_id=a1.id,
+        asset_id=scenario.asset.id,
+        video_stream_id=v_stream,
+        audio_stream_id=a_stream,
+        at=Time.zero(),
+        asset_source_range=TimeRange(Time.zero(), Time.seconds(2)),
+        video_clip_id="clip-v1",
+        audio_clip_id="clip-a1-1",
+        link_id="link-1",
+    )
+    editor.insert_linked_av_clips(
+        video_track_id=v2.id,
+        audio_track_id=a1.id,
+        asset_id=scenario.asset.id,
+        video_stream_id=v_stream,
+        audio_stream_id=a_stream,
+        at=Time.seconds(3),
+        asset_source_range=TimeRange(Time.zero(), Time.seconds(2)),
+        video_clip_id="clip-v2",
+        audio_clip_id="clip-a1-2",
+        link_id="link-2",
+    )
+    view_model = TimelineViewModel.from_timeline(
+        editor.timeline,
+        edit_rate=scenario.project.sequence.program_settings.edit_rate,
+    )
+    projection = _TimelineRenderProjection(view_model)
+    assert len(projection.snapshot.tracks) == 2
+    v1_render = projection.snapshot.tracks[0]
+    v2_render = projection.snapshot.tracks[1]
+    assert len(v1_render.companion_audio_tracks) == 1
+    assert v1_render.companion_audio_tracks[0].name == "A1"
+    assert len(v2_render.companion_audio_tracks) == 0
+    total_companions = sum(
+        len(t.companion_audio_tracks) for t in projection.snapshot.tracks
+    )
+    assert total_companions == 1

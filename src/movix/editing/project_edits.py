@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import TypeAlias
 from uuid import uuid4
@@ -9,7 +10,9 @@ from movix.core import (
     Asset,
     AssetStream,
     AudioStream,
+    CoreError,
     EntityId,
+    ErrorCode,
     ExpectedMediaBaseline,
     LocalSemanticMediaTarget,
     Time,
@@ -346,6 +349,36 @@ class RemoveTrackEdit:
         )
 
 
+@dataclass(frozen=True, slots=True)
+class SetTrackLockEdit:
+    track_id: EntityId
+    locked: bool
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "track_id",
+            _require_entity_id(self.track_id, field_name="track_id"),
+        )
+        if not isinstance(self.locked, bool):
+            raise TypeError("locked must be a bool")
+
+
+@dataclass(frozen=True, slots=True)
+class SetTrackSyncLockEdit:
+    track_id: EntityId
+    sync_locked: bool
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "track_id",
+            _require_entity_id(self.track_id, field_name="track_id"),
+        )
+        if not isinstance(self.sync_locked, bool):
+            raise TypeError("sync_locked must be a bool")
+
+
 ProjectEditOperation: TypeAlias = (
     MoveClipEdit
     | TrimClipStartEdit
@@ -361,6 +394,8 @@ ProjectEditOperation: TypeAlias = (
     | ReorderTrackEdit
     | AddTrackEdit
     | RemoveTrackEdit
+    | SetTrackLockEdit
+    | SetTrackSyncLockEdit
 )
 
 
@@ -379,6 +414,8 @@ _OPERATION_TYPES = (
     ReorderTrackEdit,
     AddTrackEdit,
     RemoveTrackEdit,
+    SetTrackLockEdit,
+    SetTrackSyncLockEdit,
 )
 
 
@@ -577,7 +614,9 @@ def _apply_graph_operation(
     | RenameTrackEdit
     | ReorderTrackEdit
     | AddTrackEdit
-    | RemoveTrackEdit,
+    | RemoveTrackEdit
+    | SetTrackLockEdit
+    | SetTrackSyncLockEdit,
 ) -> None:
     timeline = candidate.timeline
     if isinstance(operation, ReorderTrackEdit):
@@ -612,14 +651,35 @@ def _apply_graph_operation(
         )
         return
     if isinstance(operation, RemoveTrackEdit):
+        _ensure_tracks_unlocked(
+            timeline,
+            (operation.track_id,),
+            operation="remove_track",
+        )
         candidate.edit_timeline(timeline.id).remove_track(
             operation.track_id,
+        )
+        return
+    if isinstance(operation, SetTrackLockEdit):
+        candidate.edit_timeline(timeline.id).set_track_lock(
+            operation.track_id,
+            operation.locked,
+        )
+        return
+    if isinstance(operation, SetTrackSyncLockEdit):
+        candidate.edit_timeline(timeline.id).set_track_sync_lock(
+            operation.track_id,
+            operation.sync_locked,
         )
         return
     link = timeline.find_av_clip_link_for_clip(operation.clip_id)
     editor = candidate.edit_timeline(candidate.timeline.id)
 
     if isinstance(operation, MoveClipEdit):
+        participants = list(_clip_edit_track_ids(timeline, operation.clip_id, link))
+        if operation.target_track_id is not None:
+            participants.append(operation.target_track_id)
+        _ensure_tracks_unlocked(timeline, participants, operation="move")
         if link is None:
             editor.move(
                 operation.clip_id,
@@ -645,30 +705,105 @@ def _apply_graph_operation(
         )
         return
     if isinstance(operation, TrimClipStartEdit):
+        _ensure_tracks_unlocked(
+            timeline,
+            _clip_edit_track_ids(timeline, operation.clip_id, link),
+            operation="trim",
+        )
         if link is None:
             editor.trim_start(operation.clip_id, operation.new_start)
         else:
             editor.trim_linked_av_start(link.id, operation.new_start)
         return
     if isinstance(operation, TrimClipEndEdit):
+        _ensure_tracks_unlocked(
+            timeline,
+            _clip_edit_track_ids(timeline, operation.clip_id, link),
+            operation="trim",
+        )
         if link is None:
             editor.trim_end(operation.clip_id, operation.new_end)
         else:
             editor.trim_linked_av_end(link.id, operation.new_end)
         return
     if isinstance(operation, DeleteClipEdit):
+        _ensure_tracks_unlocked(
+            timeline,
+            _clip_edit_track_ids(timeline, operation.clip_id, link),
+            operation="delete",
+        )
         if link is None:
             editor.delete_clip(operation.clip_id)
         else:
             editor.delete_linked_av(link.id)
         return
     if isinstance(operation, SplitClipEdit):
+        _ensure_tracks_unlocked(
+            timeline,
+            _clip_edit_track_ids(timeline, operation.clip_id, link),
+            operation="split",
+        )
         if link is None:
             editor.split(operation.clip_id, operation.at)
         else:
             editor.split_linked_av(link.id, operation.at)
         return
     raise AssertionError("closed ProjectEditOperation union was not exhausted")
+
+
+def _clip_edit_track_ids(
+    timeline: _TargetTimeline,
+    clip_id: EntityId,
+    link: AVClipLink | None,
+) -> tuple[EntityId, ...]:
+    track_ids = [_item_track_id(timeline, clip_id)]
+    if link is not None:
+        companion_id = (
+            link.audio_clip_id
+            if clip_id == link.video_clip_id
+            else link.video_clip_id
+        )
+        track_ids.append(_item_track_id(timeline, companion_id))
+    return tuple(track_ids)
+
+
+def _item_track_id(
+    timeline: _TargetTimeline,
+    item_id: EntityId,
+) -> EntityId:
+    for track in timeline.tracks:
+        for item in track.items:
+            if item.id == item_id:
+                return track.id
+    raise CoreError(
+        ErrorCode.ENTITY_NOT_FOUND,
+        "Timeline item was not found in any Track",
+        entity_id=item_id,
+        path=f"timelines.{timeline.id}.items.{item_id}",
+        details={"entity_type": "timeline_item"},
+    )
+
+
+def _ensure_tracks_unlocked(
+    timeline: _TargetTimeline,
+    track_ids: Iterable[EntityId],
+    *,
+    operation: str,
+) -> None:
+    for track_id in sorted(set(track_ids)):
+        track = timeline.get_track(track_id)
+        if track.locked:
+            raise CoreError(
+                ErrorCode.TRACK_LOCKED,
+                "Locked Track cannot be edited",
+                entity_id=track.id,
+                path=f"timelines.{timeline.id}.tracks.{track.id}",
+                details={
+                    "reason": "track_locked",
+                    "operation": operation,
+                    "track_id": track.id,
+                },
+            )
 
 
 def _graph_change(
@@ -824,5 +959,7 @@ def _track_configuration(
         snapshot.index,
         snapshot.name,
         snapshot.kind,
+        snapshot.locked,
+        snapshot.sync_locked,
         snapshot.metadata,
     )

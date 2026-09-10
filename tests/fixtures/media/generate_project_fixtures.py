@@ -171,7 +171,7 @@ def build_linked_av_project(media_path: Path) -> Project:
             "854a3c7a-785c-4936-bfa5-e8122b676357",
             "69518469-f991-41b9-9cb3-ad8e35614b29",
             "db536ea3-e51d-4103-9366-a3c5b52e7d84",
-            Time(27, 25),
+            Time(58, 25),
             Time(3, 25),
             Time(8, 25),
         ),

@@ -67,6 +67,8 @@ from movix.app import (
     RemoveTrackCommandPayload,
     RenameTrackCommandPayload,
     ReorderTrackCommandPayload,
+    SetTrackLockCommandPayload,
+    SetTrackSyncLockCommandPayload,
     SaveWorkspaceProjectAsRequest,
     SaveWorkspaceProjectRequest,
     SwitchCurrentTabRequest,
@@ -2477,6 +2479,15 @@ class WorkspaceWindow(QMainWindow):
             if not outcome.succeeded and outcome.detail is not None:
                 self.statusBar().showMessage(outcome.detail, 5_000)
             return outcome.succeeded
+        if (
+            result.status is CommandResultStatus.EXECUTED
+            and result.origin.command_id is CommandId.EDIT_DELETE
+        ):
+            target = result.origin.target
+            runtime = None if target is None else self._tabs_by_id.get(target.tab_id)
+            tab = None if runtime is None else self._track_header_tab(runtime)
+            if runtime is not None and tab is not None:
+                self._prune_deleted_selection(runtime, tab)
         self._sync_from_workspace()
         self._project_welcome_feedback(result)
         if result.status is CommandResultStatus.EXECUTED:
@@ -2496,6 +2507,8 @@ class WorkspaceWindow(QMainWindow):
                     CommandId.EDIT_REORDER_TRACK,
                     CommandId.EDIT_ADD_TRACK,
                     CommandId.EDIT_REMOVE_TRACK,
+                    CommandId.EDIT_SET_TRACK_LOCK,
+                    CommandId.EDIT_SET_TRACK_SYNC_LOCK,
                 }
                 else _timeline_command_rejection_code(result)
             )
@@ -2527,6 +2540,8 @@ class WorkspaceWindow(QMainWindow):
             and cause_code == "entity_in_use"
         ):
             message = self.tr("Non-empty track cannot be deleted")
+        elif cause_code == "track_locked":
+            message = self.tr("The track is locked")
         elif result.command_rejection is not None:
             message = result.command_rejection.code.value
         elif (
@@ -2628,6 +2643,53 @@ class WorkspaceWindow(QMainWindow):
             except ValueError:
                 pass
         self._project_actions(self._command_router.snapshot())
+
+    def _prune_deleted_selection(
+        self,
+        runtime: _TabRuntime,
+        tab: ProjectTabState,
+    ) -> None:
+        target = self._target_for_tab(tab)
+        projection = self._command_router._projection.tab_projection(target)
+        if projection is None:
+            return
+        current_selection = projection.interaction.selection
+        if current_selection is None:
+            return
+        session = self._workspace.get_project_session(
+            tab_id=target.tab_id,
+            session_id=target.session_id,
+        )
+        project = session.observe().project
+        if project is None:
+            return
+        valid_clip_ids = {
+            item.id
+            for track in project.timeline.tracks
+            for item in track.items
+        }
+        remaining_selected = tuple(
+            cid
+            for cid in current_selection.selected_clip_ids
+            if cid in valid_clip_ids
+        )
+        remaining_primary = (
+            current_selection.primary_clip_id
+            if current_selection.primary_clip_id in valid_clip_ids
+            else (remaining_selected[0] if remaining_selected else None)
+        )
+        if (
+            remaining_selected != current_selection.selected_clip_ids
+            or remaining_primary != current_selection.primary_clip_id
+        ):
+            try:
+                self._command_router.update_interaction(
+                    target=target,
+                    selected_clip_ids=remaining_selected,
+                    primary_clip_id=remaining_primary,
+                )
+            except (RuntimeError, ValueError):
+                return
 
     def _publish_timeline_render(
         self,
@@ -3025,6 +3087,16 @@ class WorkspaceWindow(QMainWindow):
             command_id = CommandId.EDIT_ADD_TRACK
         elif intent.action is _TrackHeaderAction.DELETE_TRACK:
             command_id = CommandId.EDIT_REMOVE_TRACK
+        elif intent.action in (
+            _TrackHeaderAction.TOGGLE_LOCK,
+            _TrackHeaderAction.TOGGLE_AUDIO_LOCK,
+        ):
+            command_id = CommandId.EDIT_SET_TRACK_LOCK
+        elif intent.action in (
+            _TrackHeaderAction.TOGGLE_SYNC_LOCK,
+            _TrackHeaderAction.TOGGLE_AUDIO_SYNC_LOCK,
+        ):
+            command_id = CommandId.EDIT_SET_TRACK_SYNC_LOCK
         else:
             return None
         self._publish_qt_interaction()
@@ -3089,6 +3161,22 @@ class WorkspaceWindow(QMainWindow):
             payload = AddTrackCommandPayload(kind=TrackKind.AUDIO)
         elif intent.action is _TrackHeaderAction.DELETE_TRACK:
             payload = RemoveTrackCommandPayload(track_id=intent.track_id)
+        elif intent.action in (
+            _TrackHeaderAction.TOGGLE_LOCK,
+            _TrackHeaderAction.TOGGLE_AUDIO_LOCK,
+        ):
+            payload = SetTrackLockCommandPayload(
+                intent.track_id,
+                not intent.locked,
+            )
+        elif intent.action in (
+            _TrackHeaderAction.TOGGLE_SYNC_LOCK,
+            _TrackHeaderAction.TOGGLE_AUDIO_SYNC_LOCK,
+        ):
+            payload = SetTrackSyncLockCommandPayload(
+                intent.track_id,
+                not intent.sync_locked,
+            )
         else:
             return None
 
@@ -3107,6 +3195,32 @@ class WorkspaceWindow(QMainWindow):
             )
         )
         self._accept_command_result(result)
+        if (
+            intent.action in (
+                _TrackHeaderAction.TOGGLE_LOCK,
+                _TrackHeaderAction.TOGGLE_AUDIO_LOCK,
+            )
+            and result.status is CommandResultStatus.EXECUTED
+        ):
+            self.statusBar().showMessage(
+                self.tr("Track locked")
+                if not intent.locked
+                else self.tr("Track unlocked"),
+                5_000,
+            )
+        elif (
+            intent.action in (
+                _TrackHeaderAction.TOGGLE_SYNC_LOCK,
+                _TrackHeaderAction.TOGGLE_AUDIO_SYNC_LOCK,
+            )
+            and result.status is CommandResultStatus.EXECUTED
+        ):
+            self.statusBar().showMessage(
+                self.tr("Track sync lock enabled")
+                if not intent.sync_locked
+                else self.tr("Track sync lock disabled"),
+                5_000,
+            )
         if (
             intent.action is _TrackHeaderAction.DELETE_TRACK
             and result.status is not CommandResultStatus.EXECUTED

@@ -160,6 +160,8 @@
           "id": "v1",
           "name": "v1",
           "kind": "video",
+          "locked": false,
+          "sync_locked": true,
           "metadata": {},
           "items": [
             {
@@ -226,6 +228,8 @@
           "id": "a1",
           "name": "a1",
           "kind": "audio",
+          "locked": false,
+          "sync_locked": true,
           "metadata": {},
           "items": [
             {

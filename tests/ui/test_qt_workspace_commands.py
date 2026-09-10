@@ -1818,7 +1818,7 @@ def test_timeline_move_undo_redo_keeps_linked_ruler_horizon(
     last_clip_id = "854a3c7a-785c-4936-bfa5-e8122b676357"
 
     _begin_exact_drag(window, runtime, last_clip_id)
-    window._apply_intent(runtime, MoveClipIntent(last_clip_id, Time.seconds(2)))
+    window._apply_intent(runtime, MoveClipIntent(last_clip_id, Time.seconds(4)))
     settle()
     moved_later = _assert_timeline_render_is_stable(window, runtime, actions)
     assert moved_later.snapshot.content_width > initial.snapshot.content_width
@@ -1881,7 +1881,7 @@ def test_real_move_path_updates_qml_right_edge_and_natural_ticks(
             QTest.qWait(0)
 
     assert runtime.timeline._propose_horizontal_scale(
-        Fraction(4),
+        Fraction(2),
         requires_focus=False,
     )
     settle()
@@ -1900,7 +1900,7 @@ def test_real_move_path_updates_qml_right_edge_and_natural_ticks(
 
     last_clip_id = "854a3c7a-785c-4936-bfa5-e8122b676357"
     _begin_exact_drag(window, runtime, last_clip_id)
-    window._apply_intent(runtime, MoveClipIntent(last_clip_id, Time.seconds(2)))
+    window._apply_intent(runtime, MoveClipIntent(last_clip_id, Time.seconds(6)))
     moved_later = capture("move-later")
     assert moved_later is not None
     assert states[-1]["visible_bar_set"] == (True, False)

@@ -224,6 +224,8 @@ class _TimelineEditorAlgorithms:
         index: int | None = None,
         track_id: EntityId | None = None,
         metadata: Metadata | None = None,
+        locked: bool = False,
+        sync_locked: bool = True,
     ) -> Track:
         timeline = self.timeline
         if index is None:
@@ -257,6 +259,8 @@ class _TimelineEditorAlgorithms:
             kind=kind,
             items=(),
             metadata=metadata,
+            locked=locked,
+            sync_locked=sync_locked,
         )
         tracks = list(timeline.tracks)
         tracks.insert(target_index, track)
@@ -330,11 +334,59 @@ class _TimelineEditorAlgorithms:
             kind=track.kind,
             items=track.items,
             metadata=track.metadata,
+            locked=track.locked,
+            sync_locked=track.sync_locked,
         )
         if renamed == track:
             return track
         self._commit_track_updates({track.id: renamed})
         return renamed
+
+    def set_track_lock(self, track_id: EntityId, locked: bool) -> Track:
+        if not isinstance(locked, bool):
+            raise CoreError(
+                ErrorCode.INVALID_TRACK,
+                "Track locked must be a boolean",
+                details={"locked": repr(locked)},
+            )
+        timeline = self.timeline
+        track = timeline.get_track(track_id)
+        if track.locked == locked:
+            return track
+        updated = Track(
+            id=track.id,
+            name=track.name,
+            kind=track.kind,
+            items=track.items,
+            metadata=track.metadata,
+            locked=locked,
+            sync_locked=track.sync_locked,
+        )
+        self._commit_track_updates({track.id: updated})
+        return updated
+
+    def set_track_sync_lock(self, track_id: EntityId, sync_locked: bool) -> Track:
+        if not isinstance(sync_locked, bool):
+            raise CoreError(
+                ErrorCode.INVALID_TRACK,
+                "Track sync_locked must be a boolean",
+                details={"sync_locked": repr(sync_locked)},
+            )
+        timeline = self.timeline
+        track = timeline.get_track(track_id)
+        if track.sync_locked == sync_locked:
+            return track
+        updated = Track(
+            id=track.id,
+            name=track.name,
+            kind=track.kind,
+            items=track.items,
+            metadata=track.metadata,
+            locked=track.locked,
+            sync_locked=sync_locked,
+        )
+        self._commit_track_updates({track.id: updated})
+        return updated
 
     def insert_media_clip(
         self,
@@ -1330,6 +1382,8 @@ class _TimelineEditorAlgorithms:
             kind=track.kind,
             items=(*track.items, item),
             metadata=track.metadata,
+            locked=track.locked,
+            sync_locked=track.sync_locked,
         )
         tracks = tuple(
             updated_track if value.id == track.id else value
@@ -1752,6 +1806,8 @@ class _TimelineEditorAlgorithms:
             kind=track.kind,
             items=tuple(items),
             metadata=track.metadata,
+            locked=track.locked,
+            sync_locked=track.sync_locked,
         )
 
     def _commit_track_updates(self, updates: dict[EntityId, Track]) -> Timeline:

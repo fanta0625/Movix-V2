@@ -30,6 +30,7 @@ class ErrorCode(str, Enum):
     INVALID_STREAM_BINDING = "invalid_stream_binding"
     INVALID_AV_LINK = "invalid_av_link"
     LINKED_EDIT_REQUIRED = "linked_edit_required"
+    TRACK_LOCKED = "track_locked"
 
 
 class CoreError(Exception):

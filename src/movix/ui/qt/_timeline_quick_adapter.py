@@ -47,6 +47,7 @@ from movix.ui.viewmodel._timeline_render_projection import (
     _TimelineDragOverlay,
     _TimelineDragOverlayVisual,
     _TimelineRenderCard,
+    _TimelineRenderCompanionAudioTrack,
     _TimelineRenderEnvelope,
     _TimelineRenderPlayhead,
     _TimelineRenderRuler,
@@ -170,6 +171,10 @@ class _TrackHeaderAction(str, Enum):
     ADD_VIDEO_TRACK = "add_video_track"
     ADD_AUDIO_TRACK = "add_audio_track"
     DELETE_TRACK = "delete_track"
+    TOGGLE_LOCK = "toggle_lock"
+    TOGGLE_SYNC_LOCK = "toggle_sync_lock"
+    TOGGLE_AUDIO_LOCK = "toggle_audio_lock"
+    TOGGLE_AUDIO_SYNC_LOCK = "toggle_audio_sync_lock"
 
 
 @dataclass(frozen=True, slots=True)
@@ -232,6 +237,8 @@ class _TrackHeaderIntent:
     track_id: str
     current_name: str
     target_ordinal: int | None
+    locked: bool
+    sync_locked: bool
     envelope: _TimelineRenderEnvelope
 
 
@@ -461,8 +468,13 @@ class _TimelineQuickAdapter(QWidget):
         projection = self._render_owner.projection
         if envelope is None or projection is None:
             return
+        companion_visual_key: str | None = None
+        if ":" in action_value:
+            base_action_str, companion_visual_key = action_value.split(":", 1)
+        else:
+            base_action_str = action_value
         try:
-            action = _TrackHeaderAction(action_value)
+            action = _TrackHeaderAction(base_action_str)
             target = projection._resolve_track_target(visual_key)
         except (KeyError, TypeError, ValueError):
             return
@@ -473,8 +485,49 @@ class _TimelineQuickAdapter(QWidget):
             _TrackHeaderAction.ADD_VIDEO_TRACK: None,
             _TrackHeaderAction.ADD_AUDIO_TRACK: None,
             _TrackHeaderAction.DELETE_TRACK: None,
+            _TrackHeaderAction.TOGGLE_LOCK: None,
+            _TrackHeaderAction.TOGGLE_SYNC_LOCK: None,
+            _TrackHeaderAction.TOGGLE_AUDIO_LOCK: None,
+            _TrackHeaderAction.TOGGLE_AUDIO_SYNC_LOCK: None,
         }[action]
         if action in (_TrackHeaderAction.MOVE_UP, _TrackHeaderAction.MOVE_DOWN) and target_ordinal is None:
+            return
+        if action in (
+            _TrackHeaderAction.TOGGLE_AUDIO_LOCK,
+            _TrackHeaderAction.TOGGLE_AUDIO_SYNC_LOCK,
+        ):
+            if not target.companion_audio_tracks:
+                return
+            if companion_visual_key is not None:
+                companion = next(
+                    (
+                        t
+                        for t in target.companion_audio_tracks
+                        if t.visual_key == companion_visual_key
+                    ),
+                    None,
+                )
+                if companion is None:
+                    return
+            else:
+                companion = target.companion_audio_tracks[0]
+
+            companion_target = projection._resolve_track_target(
+                companion.visual_key
+            )
+            self._focus_input()
+            self.track_header_intent_created.emit(
+                _TrackHeaderIntent(
+                    action=action,
+                    visual_key=visual_key,
+                    track_id=companion_target.track_id,
+                    current_name=companion.name,
+                    target_ordinal=None,
+                    locked=companion.locked,
+                    sync_locked=companion.sync_locked,
+                    envelope=envelope,
+                )
+            )
             return
         self._focus_input()
         self.track_header_intent_created.emit(
@@ -484,6 +537,8 @@ class _TimelineQuickAdapter(QWidget):
                 track_id=target.track_id,
                 current_name=target.name,
                 target_ordinal=target_ordinal,
+                locked=target.locked,
+                sync_locked=target.sync_locked,
                 envelope=envelope,
             )
         )
@@ -502,15 +557,39 @@ class _TimelineQuickAdapter(QWidget):
             target = projection._resolve_track_target(intent.visual_key)
         except (KeyError, TypeError):
             return False
+        if intent.action in (
+            _TrackHeaderAction.TOGGLE_AUDIO_LOCK,
+            _TrackHeaderAction.TOGGLE_AUDIO_SYNC_LOCK,
+        ):
+            companion = next(
+                (
+                    t
+                    for t in target.companion_audio_tracks
+                    if projection._resolve_track_target(t.visual_key).track_id
+                    == intent.track_id
+                ),
+                None,
+            )
+            if companion is None:
+                return False
+            return (
+                companion.name == intent.current_name
+                and companion.locked == intent.locked
+                and companion.sync_locked == intent.sync_locked
+            )
         return (
             target.track_id == intent.track_id
             and target.name == intent.current_name
+            and target.locked == intent.locked
+            and target.sync_locked == intent.sync_locked
             and (
                 intent.action in (
                     _TrackHeaderAction.RENAME,
                     _TrackHeaderAction.ADD_VIDEO_TRACK,
                     _TrackHeaderAction.ADD_AUDIO_TRACK,
                     _TrackHeaderAction.DELETE_TRACK,
+                    _TrackHeaderAction.TOGGLE_LOCK,
+                    _TrackHeaderAction.TOGGLE_SYNC_LOCK,
                 )
                 or intent.target_ordinal
                 == {
@@ -4290,6 +4369,12 @@ def _track_pointer_scope(
             track.geometry.x,
             track.geometry.y,
             track.geometry.height,
+            track.locked,
+            track.sync_locked,
+            tuple(
+                (cat.visual_key, cat.locked, cat.sync_locked)
+                for cat in track.companion_audio_tracks
+            ),
         )
         for track in tracks
     )
@@ -4567,6 +4652,17 @@ def _qml_ruler(ruler: _TimelineRenderRuler) -> dict[str, object]:
     )
 
 
+def _qml_companion_audio_track(
+    track: _TimelineRenderCompanionAudioTrack,
+) -> dict[str, object]:
+    return {
+        "visualKey": track.visual_key,
+        "name": track.name,
+        "locked": track.locked,
+        "syncLocked": track.sync_locked,
+    }
+
+
 def _qml_track(track: _TimelineRenderTrack) -> dict[str, object]:
     payload = _qml_layer(
         geometry=track.geometry,
@@ -4582,6 +4678,16 @@ def _qml_track(track: _TimelineRenderTrack) -> dict[str, object]:
             "trackIndex": track.track_index,
             "canMoveUp": track.can_move_up,
             "canMoveDown": track.can_move_down,
+            "locked": track.locked,
+            "syncLocked": track.sync_locked,
+            "companionAudioTracks": [
+                _qml_companion_audio_track(cat)
+                for cat in track.companion_audio_tracks
+            ],
+            "hasCompanionAudio": track.has_companion_audio,
+            "companionAudioLabel": track.companion_audio_label,
+            "companionAudioLocked": track.companion_audio_locked,
+            "companionAudioSyncLocked": track.companion_audio_sync_locked,
         }
     )
     return payload

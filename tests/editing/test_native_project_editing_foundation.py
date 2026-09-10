@@ -17,6 +17,8 @@ from movix.editing.project_edits import (
     ReorderTrackEdit,
     RenameTrackEdit,
     ReplaceProgramSettingsEdit,
+    SetTrackLockEdit,
+    SetTrackSyncLockEdit,
     SplitClipEdit,
     TrimClipEndEdit,
     TrimClipStartEdit,
@@ -107,4 +109,8 @@ def test_native_names_are_public_after_atomic_cutover() -> None:
     assert editing.AddTrackEdit is AddTrackEdit
     assert "RemoveTrackEdit" in editing.__all__
     assert editing.RemoveTrackEdit is RemoveTrackEdit
-    assert len(editing.__all__) == len(set(editing.__all__)) == 26
+    assert "SetTrackLockEdit" in editing.__all__
+    assert editing.SetTrackLockEdit is SetTrackLockEdit
+    assert "SetTrackSyncLockEdit" in editing.__all__
+    assert editing.SetTrackSyncLockEdit is SetTrackSyncLockEdit
+    assert len(editing.__all__) == len(set(editing.__all__)) == 28

@@ -35,6 +35,8 @@
           "id": "subtitle",
           "name": "subtitle",
           "kind": "subtitle",
+          "locked": false,
+          "sync_locked": true,
           "metadata": {},
           "items": [
             {

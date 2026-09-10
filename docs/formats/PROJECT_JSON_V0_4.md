@@ -44,13 +44,15 @@ v0.4顶层字段完整、closed且自包含，不从v0.3继承runtime规则：
 
 字段集合是closed的。规范编码固定为UTF-8、两空格缩进、末尾换行；数字必须有限，`Time`、`TimeRange`、`FrameRate`与pixel aspect ratio使用当前Core Contract的规范精确表示。当前公共入口是`Project.to_dict()`、`Project.from_dict()`、`Project.save_json()`、`Project.load_json()`及`target_project_to_v04_*`/`target_project_from_v04_*`；写入必须提供`ProjectDocumentContext`。
 
-`sequence`必须是恰一项closed mapping：`id`、`name`、`timeline_id`、`program_settings`。`program_settings`恰含`edit_rate`与`canvas`；`canvas`恰含正整数`width_pixels/height_pixels`及最简正有理`pixel_aspect_ratio`。`timeline`必须是恰一项closed mapping：`id`、`name`、`metadata`、`tracks`、`av_clip_links`。`sequence.timeline_id`必须逐值等于`timeline.id`；不存在第二Sequence、第二Timeline、`main_timeline_id`、plural `timelines`或未归属graph。
+`sequence`必须是恰一项closed mapping：`id`、`name`、`timeline_id`、`program_settings`。`program_settings`恰含`edit_rate`与`canvas`；`canvas`恰含正整数`width_pixels/height_pixels`及最简正有理`pixel_aspect_ratio`。`timeline`必须是恰一项closed mapping：`id`、`name`、`metadata`、`tracks`、`av_clip_links`。`tracks[]`中每项是closed mapping：`id`、`name`、`kind`、`locked`、`sync_locked`、`metadata`、`items`。`sequence.timeline_id`必须逐值等于`timeline.id`；不存在第二Sequence、第二Timeline、`main_timeline_id`、plural `timelines`或未归属graph。
+
+`locked`与`sync_locked`是**必填JSON布尔**的持久Track控制状态，由`movix.core`唯一拥有；reader不提供缺省、兼容字段、fallback或第二reader。新建Track的Core默认值为`locked=False`、`sync_locked=True`。缺少、类型非bool或未知字段均以`ProjectFormatError`拒绝整个document。
 
 v0.4 reader在发布Project前必须完整验证：
 
 - Project、Sequence、Timeline、Asset、Stream、Track、Clip与link identity符合当前Core规则，所有引用命中exact实体且不得产生非法alias/duplicate；
 - Stream的kind、duration、presentation offset、binding及video/audio条件字段符合当前Core值对象；binding kind必须与Stream kind一致；
-- 每个Track只含与其kind兼容的item；Media Clip引用exact Asset/Stream，source range在Stream合法范围内，Timeline range合法，同Trackitem不重叠；
+- 每个Track只含与其kind兼容的item；Media Clip引用exact Asset/Stream，source range在Stream合法范围内，Timeline range合法，同Trackitem不重叠；Track的`locked`与`sync_locked`必须是JSON boolean，且不改变Track identity、order或item membership；
 - `av_clip_links`中每项恰含`id/video_clip_id/audio_clip_id`，成员均存在、分别位于video/audio Track、引用同一Asset、具有相同Timeline range与相同Asset presentation range，且一个Clip至多属于一个link；
 - 每个存在的link必须合法，但Video/Audio Clip不要求必须linked。未linked的Audio Clip与只有Audio Track内容的Project在格式/Core层合法；Program能否执行由当前Program/preflight Contract决定，不由reader删除或静音化；
 - 任一字段、引用或完整性错误拒绝整个document，不发布半Project、不选择第一项、不修复引用、不进入fallback。

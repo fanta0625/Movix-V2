@@ -140,6 +140,10 @@ def test_zh_cn_installs_one_catalogue_shared_by_widgets_and_qml(
             "WorkspaceWindow",
             "Non-empty track cannot be deleted",
         ) == "无法删除包含内容的轨道"
+        assert QCoreApplication.translate(
+            "WorkspaceWindow",
+            "The track is locked",
+        ) == "轨道已锁定"
         assert QCoreApplication.translate("_WorkspaceLayout", "Timeline") == (
             "时间线"
         )
@@ -262,6 +266,14 @@ def test_zh_cn_installs_one_catalogue_shared_by_widgets_and_qml(
         assert _qml_translation(root, "Add Video Track") == "添加视频轨道"
         assert _qml_translation(root, "Add Audio Track") == "添加音频轨道"
         assert _qml_translation(root, "Delete Track") == "删除轨道"
+        assert _qml_translation(root, "Lock track") == "锁定轨道"
+        assert _qml_translation(root, "Unlock track") == "解锁轨道"
+        assert _qml_translation(root, "Enable track sync lock") == (
+            "启用轨道同步锁定"
+        )
+        assert _qml_translation(root, "Disable track sync lock") == (
+            "禁用轨道同步锁定"
+        )
 
         root.setProperty("rendererState", "renderer_failed")
         qt_application.processEvents()

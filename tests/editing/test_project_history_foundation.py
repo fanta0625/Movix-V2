@@ -283,6 +283,8 @@ def test_track_participants_are_precise_immutable_graph_data() -> None:
         index=2,
         name="V1",
         kind=TrackKind.VIDEO,
+        locked=False,
+        sync_locked=True,
         metadata=metadata,
         item_ids=("clip-1",),
     )
@@ -291,6 +293,8 @@ def test_track_participants_are_precise_immutable_graph_data() -> None:
         index=0,
         name="A1",
         kind=TrackKind.AUDIO,
+        locked=False,
+        sync_locked=True,
         metadata=metadata,
         item_ids=(),
     )
@@ -317,6 +321,8 @@ def test_track_order_change_has_full_order_without_clip_participants() -> None:
         index=0,
         name="V1",
         kind=TrackKind.VIDEO,
+        locked=False,
+        sync_locked=True,
         metadata=metadata,
         item_ids=("clip-v1",),
     )
@@ -325,6 +331,8 @@ def test_track_order_change_has_full_order_without_clip_participants() -> None:
         index=1,
         name="A1",
         kind=TrackKind.AUDIO,
+        locked=False,
+        sync_locked=True,
         metadata=metadata,
         item_ids=("clip-a1",),
     )
@@ -333,6 +341,8 @@ def test_track_order_change_has_full_order_without_clip_participants() -> None:
         index=2,
         name="V2",
         kind=TrackKind.VIDEO,
+        locked=False,
+        sync_locked=True,
         metadata=metadata,
         item_ids=(),
     )
@@ -341,6 +351,8 @@ def test_track_order_change_has_full_order_without_clip_participants() -> None:
         index=3,
         name="A2",
         kind=TrackKind.AUDIO,
+        locked=False,
+        sync_locked=True,
         metadata=metadata,
         item_ids=(),
     )
@@ -403,6 +415,8 @@ def test_track_order_change_has_full_order_without_clip_participants() -> None:
         index=4,
         name="S1",
         kind=TrackKind.SUBTITLE,
+        locked=False,
+        sync_locked=True,
         metadata=metadata,
         item_ids=("clip-s1",),
     )
@@ -411,6 +425,8 @@ def test_track_order_change_has_full_order_without_clip_participants() -> None:
         index=5,
         name="S2",
         kind=TrackKind.SUBTITLE,
+        locked=False,
+        sync_locked=True,
         metadata=metadata,
         item_ids=(),
     )
@@ -441,7 +457,7 @@ def test_track_order_change_has_full_order_without_clip_participants() -> None:
         )
 
 
-def test_track_graph_changes_are_closed_to_name_only() -> None:
+def test_track_graph_changes_are_closed_to_track_configuration() -> None:
     metadata = freeze_json({"movix.track": {"role": "main"}})
     changed_metadata = freeze_json({"movix.track": {"role": "alt"}})
     assert isinstance(metadata, FrozenJSONDict)
@@ -451,6 +467,8 @@ def test_track_graph_changes_are_closed_to_name_only() -> None:
         index=0,
         name="V1",
         kind=TrackKind.VIDEO,
+        locked=False,
+        sync_locked=True,
         metadata=metadata,
         item_ids=(),
     )
@@ -459,6 +477,8 @@ def test_track_graph_changes_are_closed_to_name_only() -> None:
         index=1,
         name="A1",
         kind=TrackKind.AUDIO,
+        locked=False,
+        sync_locked=True,
         metadata=metadata,
         item_ids=(),
     )
@@ -479,11 +499,22 @@ def test_track_graph_changes_are_closed_to_name_only() -> None:
     )
     assert valid.after.tracks[0].name == "Primary V"
 
+    lock_change = TimelineGraphChange(
+        before=participant((video, audio)),
+        after=participant(
+            (replace(video, locked=True, sync_locked=False), audio)
+        ),
+    )
+    assert lock_change.after.tracks[0].locked is True
+    assert lock_change.after.tracks[0].sync_locked is False
+
     extra = TrackSnapshot(
         track_id="track-v2",
         index=2,
         name="V2",
         kind=TrackKind.VIDEO,
+        locked=False,
+        sync_locked=True,
         metadata=metadata,
         item_ids=(),
     )
@@ -889,7 +920,7 @@ def test_foundation_defines_no_published_project_or_history_owner() -> None:
     assert not hasattr(foundation, "ProjectEditSession")
     assert not hasattr(foundation, "PublishedProjectState")
     assert not hasattr(PreparedProjectCommit, "commit")
-    assert len(editing.__all__) == 26
+    assert len(editing.__all__) == 28
     assert len(editing.__all__) == len(set(editing.__all__))
     for name in (
         "ProjectHistoryEntry",

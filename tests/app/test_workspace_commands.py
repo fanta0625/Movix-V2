@@ -44,6 +44,8 @@ from movix.app import (
     RemoveTrackCommandPayload,
     RenameTrackCommandPayload,
     ReorderTrackCommandPayload,
+    SetTrackLockCommandPayload,
+    SetTrackSyncLockCommandPayload,
     SelectionSummary,
     SaveWorkspaceProjectRequest,
     SwitchCurrentTabRequest,
@@ -114,6 +116,8 @@ COMMAND_PUBLIC_API = (
     "RemoveTrackCommandPayload",
     "RenameTrackCommandPayload",
     "ReorderTrackCommandPayload",
+    "SetTrackLockCommandPayload",
+    "SetTrackSyncLockCommandPayload",
     "CommandDialogCancelledPayload",
     "CommandOwnerError",
     "CommandDialogRequest",
@@ -1052,10 +1056,10 @@ def test_background_active_export_does_not_block_other_tab_close(
         (
             "69518469-f991-41b9-9cb3-ad8e35614b29",
             (
-                Fraction(24, 25),
-                Fraction(34, 25),
-                Fraction(28, 25),
-                Fraction(35, 25),
+                Fraction(11, 5),
+                Fraction(13, 5),
+                Fraction(59, 25),
+                Fraction(66, 25),
             ),
         ),
     ),
@@ -1096,7 +1100,7 @@ def test_opaque_timeline_drag_captures_exact_trim_bounds(
         (
             "8b8cda5a-0d4a-4416-9b26-483f8c550d51",
             Fraction(1, 25),
-            Fraction(24, 25),
+            Fraction(11, 5),
         ),
         (
             "854a3c7a-785c-4936-bfa5-e8122b676357",
@@ -1378,7 +1382,7 @@ def test_opaque_timeline_drag_close_acceptance_rejects_before_edit_owner(
 
 def test_command_public_api_is_exact_and_package_root_is_unique() -> None:
     assert command_module.__all__ == list(COMMAND_PUBLIC_API)
-    assert len(app.__all__) == len(set(app.__all__)) == 152
+    assert len(app.__all__) == len(set(app.__all__)) == 154
     assert tuple(inspect.signature(WorkspaceCommandRouter).parameters) == ("workspace",)
     for name in COMMAND_PUBLIC_API:
         assert getattr(app, name) is getattr(command_module, name)
@@ -1559,13 +1563,13 @@ def test_workspace_diagnostics_observer_binds_privately_once() -> None:
 def test_registry_enum_reason_and_pending_sets_are_exact() -> None:
     definitions = command_module._COMMAND_DEFINITIONS
     registry = command_module._COMMAND_REGISTRY
-    assert len(definitions) == len(registry) == len(CommandId) == 39
+    assert len(definitions) == len(registry) == len(CommandId) == 41
     assert tuple(item.command_id for item in definitions) == tuple(CommandId)
     assert tuple(registry) == tuple(CommandId)
-    assert len({item.command_id for item in definitions}) == 39
+    assert len({item.command_id for item in definitions}) == 41
     assert (
         sum(item.availability.value == "product" for item in definitions)
-        == 35
+        == 37
     )
     assert sum(
         item.availability.value == "feature_unavailable" for item in definitions
@@ -1848,7 +1852,7 @@ def test_preview_retry_projects_typed_owner_error_without_message_parsing(
 def test_program_settings_command_definition_and_order_are_exact() -> None:
     command_ids = tuple(CommandId)
     index = command_ids.index(CommandId.EDIT_APPLY_PROGRAM_SETTINGS)
-    assert command_ids[index - 1] is CommandId.EDIT_REMOVE_TRACK
+    assert command_ids[index - 1] is CommandId.EDIT_SET_TRACK_SYNC_LOCK
     assert command_ids[index + 1] is CommandId.VIEW_TIMELINE_ZOOM_IN
     definition = command_module._COMMAND_REGISTRY[
         CommandId.EDIT_APPLY_PROGRAM_SETTINGS
@@ -1877,6 +1881,8 @@ def test_track_commands_are_exact_local_product_project_edits() -> None:
     assert command_ids[rename_index + 1] is CommandId.EDIT_REORDER_TRACK
     assert command_ids[rename_index + 2] is CommandId.EDIT_ADD_TRACK
     assert command_ids[rename_index + 3] is CommandId.EDIT_REMOVE_TRACK
+    assert command_ids[rename_index + 4] is CommandId.EDIT_SET_TRACK_LOCK
+    assert command_ids[rename_index + 5] is CommandId.EDIT_SET_TRACK_SYNC_LOCK
     for command_id, payload_type, handler_family in (
         (
             CommandId.EDIT_RENAME_TRACK,
@@ -1897,6 +1903,16 @@ def test_track_commands_are_exact_local_product_project_edits() -> None:
             CommandId.EDIT_REMOVE_TRACK,
             RemoveTrackCommandPayload,
             "editing.remove_track",
+        ),
+        (
+            CommandId.EDIT_SET_TRACK_LOCK,
+            SetTrackLockCommandPayload,
+            "editing.set_track_lock",
+        ),
+        (
+            CommandId.EDIT_SET_TRACK_SYNC_LOCK,
+            SetTrackSyncLockCommandPayload,
+            "editing.set_track_sync_lock",
         ),
     ):
         definition = command_module._COMMAND_REGISTRY[command_id]
@@ -1929,8 +1945,18 @@ def test_track_command_payloads_validate_closed_shapes() -> None:
     assert RemoveTrackCommandPayload("track-v1") == (
         RemoveTrackCommandPayload("track-v1")
     )
+    assert SetTrackLockCommandPayload("track-v1", True) == (
+        SetTrackLockCommandPayload("track-v1", True)
+    )
+    assert SetTrackSyncLockCommandPayload("track-v1", False) == (
+        SetTrackSyncLockCommandPayload("track-v1", False)
+    )
     with pytest.raises(TypeError):
         RenameTrackCommandPayload("track-v1", None)  # type: ignore[arg-type]
+    with pytest.raises(TypeError):
+        SetTrackLockCommandPayload("track-v1", 1)  # type: ignore[arg-type]
+    with pytest.raises(TypeError):
+        SetTrackSyncLockCommandPayload("track-v1", 0)  # type: ignore[arg-type]
     with pytest.raises((TypeError, ValueError)):
         ReorderTrackCommandPayload("track-v1", True)  # type: ignore[arg-type]
     with pytest.raises(ValueError):
@@ -3017,7 +3043,7 @@ def test_workspace_snapshot_has_39_and_per_tab_snapshot_has_31(
     workspace = Workspace()
     router = WorkspaceCommandRouter(workspace)
     empty = router.snapshot()
-    assert len(empty.states) == 39
+    assert len(empty.states) == 41
     assert empty.current_target is None
     assert empty.state_for(CommandId.EDIT_DELETE).reason_code is CommandReasonCode.CURRENT_TAB_REQUIRED
 
@@ -3033,7 +3059,7 @@ def test_workspace_snapshot_has_39_and_per_tab_snapshot_has_31(
         runtime_generation=target.runtime_generation,
     )
     assert tab is not None
-    assert len(tab.states) == 31
+    assert len(tab.states) == 33
     assert current.current_target == _target(tab)
     with pytest.raises(ValueError):
         tab.state_for(CommandId.DOCUMENT_NEW)

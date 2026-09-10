@@ -140,6 +140,8 @@
           "id": "v-lower",
           "name": "v-lower",
           "kind": "video",
+          "locked": false,
+          "sync_locked": true,
           "metadata": {},
           "items": [
             {
@@ -177,6 +179,8 @@
           "id": "a-lower",
           "name": "a-lower",
           "kind": "audio",
+          "locked": false,
+          "sync_locked": true,
           "metadata": {},
           "items": [
             {
@@ -214,6 +218,8 @@
           "id": "v-upper",
           "name": "v-upper",
           "kind": "video",
+          "locked": false,
+          "sync_locked": true,
           "metadata": {},
           "items": [
             {

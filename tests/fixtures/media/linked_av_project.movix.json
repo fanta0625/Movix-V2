@@ -139,6 +139,8 @@
         "id": "track-v1",
         "name": "V1",
         "kind": "video",
+        "locked": false,
+        "sync_locked": true,
         "metadata": {},
         "items": [
           {
@@ -217,7 +219,7 @@
             },
             "timeline_range": {
               "start": {
-                "value": 27,
+                "value": 58,
                 "timescale": 25
               },
               "duration": {
@@ -234,6 +236,8 @@
         "id": "track-a1",
         "name": "A1",
         "kind": "audio",
+        "locked": false,
+        "sync_locked": true,
         "metadata": {},
         "items": [
           {
@@ -312,7 +316,7 @@
             },
             "timeline_range": {
               "start": {
-                "value": 27,
+                "value": 58,
                 "timescale": 25
               },
               "duration": {

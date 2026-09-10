@@ -185,6 +185,8 @@ class CommandId(str, Enum):
     EDIT_REORDER_TRACK = "edit.reorder_track"
     EDIT_ADD_TRACK = "edit.add_track"
     EDIT_REMOVE_TRACK = "edit.remove_track"
+    EDIT_SET_TRACK_LOCK = "edit.set_track_lock"
+    EDIT_SET_TRACK_SYNC_LOCK = "edit.set_track_sync_lock"
     EDIT_APPLY_PROGRAM_SETTINGS = "edit.apply_program_settings"
     VIEW_TIMELINE_ZOOM_IN = "view.timeline_zoom_in"
     VIEW_TIMELINE_ZOOM_OUT = "view.timeline_zoom_out"
@@ -661,6 +663,26 @@ class RemoveTrackCommandPayload:
 
     def __post_init__(self) -> None:
         _identity(self.track_id, "track_id")
+
+
+@dataclass(frozen=True, slots=True)
+class SetTrackLockCommandPayload:
+    track_id: EntityId
+    locked: bool
+
+    def __post_init__(self) -> None:
+        _identity(self.track_id, "track_id")
+        _strict_bool(self.locked, "locked")
+
+
+@dataclass(frozen=True, slots=True)
+class SetTrackSyncLockCommandPayload:
+    track_id: EntityId
+    sync_locked: bool
+
+    def __post_init__(self) -> None:
+        _identity(self.track_id, "track_id")
+        _strict_bool(self.sync_locked, "sync_locked")
 
 
 @dataclass(frozen=True, slots=True)
@@ -1340,6 +1362,34 @@ _COMMAND_DEFINITIONS = (
         "edit",
         "project_edit",
     ),
+    _definition(
+        CommandId.EDIT_SET_TRACK_LOCK,
+        _C,
+        None,
+        _LOCAL,
+        (SetTrackLockCommandPayload,),
+        _NO_RESUME,
+        "editing.set_track_lock",
+        (_T, _P),
+        _PRODUCT,
+        "timeline_track",
+        "edit",
+        "project_edit",
+    ),
+    _definition(
+        CommandId.EDIT_SET_TRACK_SYNC_LOCK,
+        _C,
+        None,
+        _LOCAL,
+        (SetTrackSyncLockCommandPayload,),
+        _NO_RESUME,
+        "editing.set_track_sync_lock",
+        (_T, _P),
+        _PRODUCT,
+        "timeline_track",
+        "edit",
+        "project_edit",
+    ),
     _definition(CommandId.EDIT_APPLY_PROGRAM_SETTINGS, _C, None, _LOCAL, (ProgramSettings,), _NO_RESUME, "editing.replace_program_settings", (_T, _P), _PRODUCT, "program_settings_apply", "edit", "project_edit"),
     _definition(
         CommandId.VIEW_TIMELINE_ZOOM_IN,
@@ -1419,7 +1469,7 @@ _COMMAND_REGISTRY = MappingProxyType(
 )
 if (
     tuple(_COMMAND_REGISTRY) != tuple(CommandId)
-    or len(_COMMAND_REGISTRY) != 39
+    or len(_COMMAND_REGISTRY) != 41
     or any(key is not value.command_id for key, value in _COMMAND_REGISTRY.items())
 ):
     raise RuntimeError("Workspace command registry is incomplete or unordered")
@@ -3113,6 +3163,8 @@ class WorkspaceCommandRouter:
             CommandId.EDIT_REORDER_TRACK,
             CommandId.EDIT_ADD_TRACK,
             CommandId.EDIT_REMOVE_TRACK,
+            CommandId.EDIT_SET_TRACK_LOCK,
+            CommandId.EDIT_SET_TRACK_SYNC_LOCK,
         }:
             if b_projection is None or origin.target is None:
                 raise AssertionError(
@@ -3158,7 +3210,7 @@ class WorkspaceCommandRouter:
                     track_id=payload.track_id,
                     expected=expected,
                 )
-            else:
+            elif invocation.command_id is CommandId.EDIT_REMOVE_TRACK:
                 payload = invocation.payload
                 if not isinstance(payload, RemoveTrackCommandPayload):
                     raise AssertionError(
@@ -3166,6 +3218,30 @@ class WorkspaceCommandRouter:
                     )
                 result = coordinator.remove_track(
                     payload.track_id,
+                    expected=expected,
+                )
+            elif invocation.command_id is CommandId.EDIT_SET_TRACK_LOCK:
+                payload = invocation.payload
+                if not isinstance(payload, SetTrackLockCommandPayload):
+                    raise AssertionError(
+                        "Set Track Lock payload gate accepted an invalid value"
+                    )
+                result = coordinator.set_track_lock(
+                    payload.track_id,
+                    payload.locked,
+                    expected=expected,
+                )
+            else:
+                payload = invocation.payload
+                if not isinstance(
+                    payload, SetTrackSyncLockCommandPayload
+                ):
+                    raise AssertionError(
+                        "Set Track Sync Lock payload gate accepted an invalid value"
+                    )
+                result = coordinator.set_track_sync_lock(
+                    payload.track_id,
+                    payload.sync_locked,
                     expected=expected,
                 )
             return self._project_edit_result(origin, result)
@@ -5042,6 +5118,8 @@ __all__ = [
     "RemoveTrackCommandPayload",
     "RenameTrackCommandPayload",
     "ReorderTrackCommandPayload",
+    "SetTrackLockCommandPayload",
+    "SetTrackSyncLockCommandPayload",
     "CommandDialogCancelledPayload",
     "CommandOwnerError",
     "CommandDialogRequest",

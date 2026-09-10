@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Protocol, runtime_checkable
 
-from movix.core import CoreError, EntityId, JSONValue
+from movix.core import CoreError, EntityId, ErrorCode, JSONValue
 
 from .project_history import (
     ProjectHistoryItemMetadata,
@@ -285,7 +285,11 @@ def _core_rejected(
     if error.entity_id is not None:
         details["entity_id"] = error.entity_id
     return _rejected(
-        ProjectEditingErrorCode.TRANSACTION_FAILED,
+        (
+            ProjectEditingErrorCode.TRACK_LOCKED
+            if error.code is ErrorCode.TRACK_LOCKED
+            else ProjectEditingErrorCode.TRANSACTION_FAILED
+        ),
         "Core or Sequence Model rejected the Project edit request",
         observation,
         details=details,

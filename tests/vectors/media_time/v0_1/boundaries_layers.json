@@ -88,6 +88,8 @@
           "id": "track-v1",
           "name": "V1",
           "kind": "video",
+          "locked": false,
+          "sync_locked": true,
           "metadata": {},
           "items": [
             {
@@ -154,6 +156,8 @@
           "id": "track-v2",
           "name": "V2",
           "kind": "video",
+          "locked": false,
+          "sync_locked": true,
           "metadata": {},
           "items": [
             {
@@ -191,6 +195,8 @@
           "id": "track-a1",
           "name": "A1",
           "kind": "audio",
+          "locked": false,
+          "sync_locked": true,
           "metadata": {},
           "items": [
             {
@@ -228,6 +234,8 @@
           "id": "track-s1",
           "name": "S1",
           "kind": "subtitle",
+          "locked": false,
+          "sync_locked": true,
           "metadata": {},
           "items": [
             {

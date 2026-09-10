@@ -72,6 +72,8 @@
           "id": "track-v1",
           "name": "V1",
           "kind": "video",
+          "locked": false,
+          "sync_locked": true,
           "metadata": {},
           "items": [
             {

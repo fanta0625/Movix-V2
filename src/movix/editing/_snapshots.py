@@ -119,6 +119,8 @@ class TrackSnapshot:
     index: int
     name: str
     kind: TrackKind
+    locked: bool
+    sync_locked: bool
     metadata: FrozenJSONDict
     item_ids: tuple[EntityId, ...]
 
@@ -132,6 +134,10 @@ class TrackSnapshot:
             raise TypeError("name must be a string")
         if not isinstance(self.kind, TrackKind):
             raise TypeError("kind must be a TrackKind")
+        if not isinstance(self.locked, bool):
+            raise TypeError("locked must be a bool")
+        if not isinstance(self.sync_locked, bool):
+            raise TypeError("sync_locked must be a bool")
         if not isinstance(self.metadata, FrozenJSONDict):
             raise TypeError("metadata must be a FrozenJSONDict")
         if not isinstance(self.item_ids, tuple):
@@ -155,6 +161,8 @@ class TrackSnapshot:
             index=index,
             name=track.name,
             kind=track.kind,
+            locked=track.locked,
+            sync_locked=track.sync_locked,
             metadata=metadata,
             item_ids=tuple(item.id for item in track.items),
         )

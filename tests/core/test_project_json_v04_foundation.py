@@ -393,8 +393,18 @@ def test_v04_round_trip_persists_renamed_track_without_schema_fields(
 
     document = target_project_to_v04_dict(project, target_context=context)
     encoded_track = document["timeline"]["tracks"][0]
-    assert set(encoded_track) == {"id", "name", "kind", "metadata", "items"}
+    assert set(encoded_track) == {
+        "id",
+        "name",
+        "kind",
+        "locked",
+        "sync_locked",
+        "metadata",
+        "items",
+    }
     assert encoded_track["name"] == "Primary V"
+    assert encoded_track["locked"] is False
+    assert encoded_track["sync_locked"] is True
 
     restored = target_project_from_v04_bytes(
         target_project_to_v04_bytes(project, target_context=context),
@@ -409,6 +419,8 @@ def test_v04_round_trip_persists_renamed_track_without_schema_fields(
     project.save_json(path)
     reopened = Project.load_json(path)
     assert reopened.timeline.get_track(track.id).name == "Primary V"
+    assert reopened.timeline.get_track(track.id).locked is False
+    assert reopened.timeline.get_track(track.id).sync_locked is True
 
 
 @pytest.mark.parametrize(
@@ -428,3 +440,42 @@ def test_v04_reader_rejects_all_pre_v04_schemas(schema: str) -> None:
 
     assert raised.value.code is ProjectFormatErrorCode.UNSUPPORTED_SCHEMA
     assert raised.value.path == "schema"
+
+
+def test_v04_track_lock_fields_are_required_and_round_trip() -> None:
+    context = _context(MediaPathFlavor.POSIX, "/project/lock.movix")
+    project = _project(
+        LocalSemanticMediaTarget(MediaPathFlavor.POSIX, "/project/media/a.mov")
+    )
+    editor = project.edit_timeline(project.timeline.id)
+    editor.add_track(
+        track_id="track-v1",
+        name="V1",
+        kind=TrackKind.VIDEO,
+        locked=True,
+        sync_locked=False,
+    )
+
+    document = target_project_to_v04_dict(project, target_context=context)
+    encoded_track = document["timeline"]["tracks"][0]
+    assert encoded_track["locked"] is True
+    assert encoded_track["sync_locked"] is False
+
+    restored = target_project_from_v04_dict(document, source_context=context)
+    restored_track = restored.timeline.get_track("track-v1")
+    assert restored_track.locked is True
+    assert restored_track.sync_locked is False
+
+    for field in ("locked", "sync_locked"):
+        for value in ("yes", 1, None):
+            broken = deepcopy(document)
+            broken["timeline"]["tracks"][0][field] = value
+            with pytest.raises(ProjectFormatError) as raised:
+                target_project_from_v04_dict(broken, source_context=context)
+            assert raised.value.code is ProjectFormatErrorCode.INVALID_FIELD
+
+        missing = deepcopy(document)
+        del missing["timeline"]["tracks"][0][field]
+        with pytest.raises(ProjectFormatError) as raised:
+            target_project_from_v04_dict(missing, source_context=context)
+        assert raised.value.code is ProjectFormatErrorCode.MISSING_FIELD

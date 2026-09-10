@@ -587,6 +587,8 @@ class Track:
     name: str
     kind: TrackKind
     items: tuple[TimelineItem, ...]
+    locked: bool
+    sync_locked: bool
     _metadata: dict[str, JSONValue] = field(repr=False)
 
     def __init__(
@@ -596,6 +598,9 @@ class Track:
         kind: TrackKind,
         items: Sequence[TimelineItem] = (),
         metadata: Metadata | None = None,
+        *,
+        locked: bool = False,
+        sync_locked: bool = True,
     ) -> None:
         track_id = validate_entity_id(id)
         if not isinstance(name, str):
@@ -611,6 +616,20 @@ class Track:
                 "Track kind must be a TrackKind",
                 entity_id=track_id,
                 details={"kind": repr(kind)},
+            )
+        if not isinstance(locked, bool):
+            raise CoreError(
+                ErrorCode.INVALID_TRACK,
+                "Track locked must be a boolean",
+                entity_id=track_id,
+                details={"locked": repr(locked)},
+            )
+        if not isinstance(sync_locked, bool):
+            raise CoreError(
+                ErrorCode.INVALID_TRACK,
+                "Track sync_locked must be a boolean",
+                entity_id=track_id,
+                details={"sync_locked": repr(sync_locked)},
             )
         try:
             item_values = tuple(items)
@@ -674,6 +693,8 @@ class Track:
         object.__setattr__(self, "name", name)
         object.__setattr__(self, "kind", kind)
         object.__setattr__(self, "items", sorted_items)
+        object.__setattr__(self, "locked", locked)
+        object.__setattr__(self, "sync_locked", sync_locked)
         object.__setattr__(self, "_metadata", validate_metadata(metadata))
 
     @property

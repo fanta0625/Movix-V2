@@ -98,6 +98,7 @@ class ProjectEditingErrorCode(str, Enum):
     HISTORY_CONFLICT = "history_conflict"
     INVALID_REQUEST = "invalid_request"
     TRANSACTION_FAILED = "transaction_failed"
+    TRACK_LOCKED = "track_locked"
 
 
 @dataclass(frozen=True, slots=True, init=False)

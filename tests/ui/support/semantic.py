@@ -422,8 +422,9 @@ class TimelineDriver(QtSemanticDriver):
         )
 
     def _click_track_action(self, action_name: str) -> None:
-        from PySide6.QtCore import QObject
+        from PySide6.QtCore import QObject, QPoint, QPointF, Qt
         from PySide6.QtQuick import QQuickItem
+        from PySide6.QtTest import QTest
 
         menu = self._quick_item("timelineTrackActionsMenu")
         repeater = menu.findChild(
@@ -443,6 +444,82 @@ class TimelineDriver(QtSemanticDriver):
         if row is None:
             raise AssertionError(
                 f"track action menu has no action row: {action_name}"
+            )
+        flickable = menu.findChild(QQuickItem, "timelineTrackActionFlickable")
+        if flickable is not None:
+            row_y = float(row.y())
+            row_height = float(row.height())
+            flick_height = float(flickable.height())
+            content_y = float(flickable.property("contentY") or 0)
+            if (
+                row_y < content_y
+                or (row_y + row_height) > (content_y + flick_height)
+            ):
+                center = flickable.mapToItem(
+                    self.qml_root,
+                    QPointF(flickable.width() / 2, flickable.height() / 2),
+                )
+                cx = round(center.x())
+                cy = round(center.y())
+                for _ in range(30):
+                    cur_content_y = float(flickable.property("contentY") or 0)
+                    if (
+                        cur_content_y <= row_y
+                        and (row_y + row_height)
+                        <= (cur_content_y + flick_height)
+                    ):
+                        break
+                    if (row_y + row_height) > (cur_content_y + flick_height):
+                        drag_distance = max(15, round(flick_height * 0.35))
+                        start_y = cy + drag_distance
+                        end_y = cy - drag_distance
+                    else:
+                        drag_distance = max(15, round(flick_height * 0.35))
+                        start_y = cy - drag_distance
+                        end_y = cy + drag_distance
+
+                    start_pt = QPoint(cx, start_y)
+                    end_pt = QPoint(cx, end_y)
+                    QTest.mousePress(
+                        self.quick_view,
+                        Qt.MouseButton.LeftButton,
+                        Qt.KeyboardModifier.NoModifier,
+                        start_pt,
+                    )
+                    self.process_events()
+                    step = 10 if end_y > start_y else -10
+                    for cur_y in range(start_y, end_y, step):
+                        QTest.mouseMove(
+                            self.quick_view,
+                            QPoint(cx, cur_y),
+                            delay=20,
+                        )
+                        self.process_events()
+                    QTest.mouseMove(self.quick_view, end_pt, delay=20)
+                    self.process_events()
+                    QTest.mouseRelease(
+                        self.quick_view,
+                        Qt.MouseButton.LeftButton,
+                        Qt.KeyboardModifier.NoModifier,
+                        end_pt,
+                    )
+                    self.process_events()
+
+            self.wait_for(
+                lambda: (
+                    not flickable.property("moving")
+                    and not flickable.property("dragging")
+                ),
+                description=f"flickable to finish moving for {action_name}",
+            )
+            final_content_y = float(flickable.property("contentY") or 0)
+            assert (
+                final_content_y <= row_y
+                and (row_y + row_height) <= (final_content_y + flick_height)
+            ), (
+                f"target menu row {action_name} is not in visible area: "
+                f"content_y={final_content_y}, row_y={row_y}, "
+                f"row_h={row_height}, flick_h={flick_height}"
             )
         self._click_quick_item(row, description=f"track action {action_name}")
         self.wait_for(
@@ -468,6 +545,397 @@ class TimelineDriver(QtSemanticDriver):
         self._open_track_menu(index)
         self._click_track_action("delete_track")
         self.process_events()
+
+    def _with_live_track_control(
+        self,
+        index: int,
+        object_prefix: str,
+        description: str,
+        action: Any,
+        *,
+        companion_index: int | None = None,
+    ) -> Any:
+        from PySide6.QtQuick import QQuickItem
+
+        def _collect_visual_items(item: Any) -> list[Any]:
+            result = [item]
+            for child in item.childItems():
+                result.extend(_collect_visual_items(child))
+            return result
+
+        last_error: Exception | None = None
+        for _ in range(60):
+            try:
+                # Hold the delegate list alive: the Repeater wrapper is
+                # Python-owned, so dropping it would delete the control.
+                headers = self._track_headers()
+                if index < 0 or index >= len(headers):
+                    raise IndexError(
+                        f"rendered track index out of range: {index}"
+                    )
+                header = headers[index]
+                all_buttons = [
+                    item
+                    for item in _collect_visual_items(header)
+                    if item.objectName().startswith(object_prefix)
+                ]
+                if companion_index is not None:
+                    if companion_index < len(all_buttons):
+                        buttons = [all_buttons[companion_index]]
+                    else:
+                        buttons = []
+                else:
+                    buttons = all_buttons[:1] if all_buttons else []
+                if len(buttons) != 1:
+                    raise AssertionError(
+                        f"track {index} has {len(buttons)} rendered "
+                        f"{description} controls (total matching: {len(all_buttons)})"
+                    )
+                return action(buttons[0])
+            except RuntimeError as error:
+                # The QML delegate can be rebuilt between envelope updates;
+                # re-resolve the live control instead of holding a stale one.
+                last_error = error
+                self.process_events()
+        raise AssertionError(
+            f"no live {description} control for track {index}: {last_error}"
+        )
+
+    def toggle_track_lock(self, index: int) -> None:
+        def click(button: Any) -> None:
+            self._click_quick_item(
+                button,
+                description=f"track {index} lock toggle",
+            )
+
+        self._with_live_track_control(
+            index,
+            "timelineTrackLock-",
+            "lock",
+            click,
+        )
+        self.process_events()
+
+    def toggle_track_sync_lock(self, index: int) -> None:
+        def click(button: Any) -> None:
+            self._click_quick_item(
+                button,
+                description=f"track {index} sync lock toggle",
+            )
+
+        self._with_live_track_control(
+            index,
+            "timelineTrackSyncLock-",
+            "sync lock",
+            click,
+        )
+        self.process_events()
+
+    def track_lock_active(self, index: int) -> bool:
+        return bool(
+            self._with_live_track_control(
+                index,
+                "timelineTrackLock-",
+                "lock",
+                lambda button: button.property("lockActive"),
+            )
+        )
+
+    def track_sync_lock_active(self, index: int) -> bool:
+        return bool(
+            self._with_live_track_control(
+                index,
+                "timelineTrackSyncLock-",
+                "sync lock",
+                lambda button: button.property("syncLockActive"),
+            )
+        )
+
+    def track_lock_accessible_name(self, index: int) -> str:
+        return str(
+            self._with_live_track_control(
+                index,
+                "timelineTrackLock-",
+                "lock",
+                lambda button: button.property("accessibleName"),
+            )
+        )
+
+    def track_sync_lock_accessible_name(self, index: int) -> str:
+        return str(
+            self._with_live_track_control(
+                index,
+                "timelineTrackSyncLock-",
+                "sync lock",
+                lambda button: button.property("accessibleName"),
+            )
+        )
+
+    def toggle_track_audio_lock(
+        self,
+        index: int,
+        companion_index: int = 0,
+        *,
+        audio_track_id: str | None = None,
+    ) -> None:
+        header = self._track_header(index)
+        model_data = header.property("modelData")
+        companions = model_data.get("companionAudioTracks", [])
+        if audio_track_id is not None:
+            match = next(
+                (
+                    i
+                    for i, cat in enumerate(companions)
+                    if cat.get("trackId") == audio_track_id
+                    or cat.get("name") == audio_track_id
+                ),
+                None,
+            )
+            if match is None:
+                raise IndexError(
+                    f"no companion audio track {audio_track_id!r} on track {index}"
+                )
+            resolved_index = match
+        else:
+            resolved_index = companion_index
+
+        if resolved_index == 0:
+            def click(button: Any) -> None:
+                self._click_quick_item(
+                    button,
+                    description=f"track {index} audio lock toggle",
+                )
+
+            self._with_live_track_control(
+                index,
+                "timelineTrackAudioLock-",
+                "audio lock",
+                click,
+            )
+            self.process_events()
+            return
+
+        if resolved_index >= len(companions):
+            raise IndexError(
+                f"companion_index {resolved_index} out of range ({len(companions)})"
+            )
+        cat = companions[resolved_index]
+        self._open_track_menu(index)
+        self._click_track_action(f"toggle_audio_lock:{cat['visualKey']}")
+        self.process_events()
+
+    def toggle_track_audio_sync_lock(
+        self,
+        index: int,
+        companion_index: int = 0,
+        *,
+        audio_track_id: str | None = None,
+    ) -> None:
+        header = self._track_header(index)
+        model_data = header.property("modelData")
+        companions = model_data.get("companionAudioTracks", [])
+        if audio_track_id is not None:
+            match = next(
+                (
+                    i
+                    for i, cat in enumerate(companions)
+                    if cat.get("trackId") == audio_track_id
+                    or cat.get("name") == audio_track_id
+                ),
+                None,
+            )
+            if match is None:
+                raise IndexError(
+                    f"no companion audio track {audio_track_id!r} on track {index}"
+                )
+            resolved_index = match
+        else:
+            resolved_index = companion_index
+
+        if resolved_index == 0:
+            def click(button: Any) -> None:
+                self._click_quick_item(
+                    button,
+                    description=f"track {index} audio sync lock toggle",
+                )
+
+            self._with_live_track_control(
+                index,
+                "timelineTrackAudioSyncLock-",
+                "audio sync lock",
+                click,
+            )
+            self.process_events()
+            return
+
+        if resolved_index >= len(companions):
+            raise IndexError(
+                f"companion_index {resolved_index} out of range ({len(companions)})"
+            )
+        cat = companions[resolved_index]
+        self._open_track_menu(index)
+        self._click_track_action(f"toggle_audio_sync_lock:{cat['visualKey']}")
+        self.process_events()
+
+    def track_audio_lock_active(
+        self,
+        index: int,
+        companion_index: int = 0,
+        *,
+        audio_track_id: str | None = None,
+    ) -> bool:
+        header = self._track_header(index)
+        model_data = header.property("modelData")
+        companions = model_data.get("companionAudioTracks", [])
+        if audio_track_id is not None:
+            for cat in companions:
+                if (
+                    cat.get("trackId") == audio_track_id
+                    or cat.get("name") == audio_track_id
+                ):
+                    return bool(cat.get("locked"))
+            raise IndexError(
+                f"no companion audio track {audio_track_id!r} on track {index}"
+            )
+        if companion_index == 0:
+            return bool(
+                self._with_live_track_control(
+                    index,
+                    "timelineTrackAudioLock-",
+                    "audio lock",
+                    lambda button: button.property("lockActive"),
+                )
+            )
+        if companion_index >= len(companions):
+            raise IndexError(
+                f"companion_index {companion_index} out of range ({len(companions)})"
+            )
+        return bool(companions[companion_index].get("locked"))
+
+    def track_audio_sync_lock_active(
+        self,
+        index: int,
+        companion_index: int = 0,
+        *,
+        audio_track_id: str | None = None,
+    ) -> bool:
+        header = self._track_header(index)
+        model_data = header.property("modelData")
+        companions = model_data.get("companionAudioTracks", [])
+        if audio_track_id is not None:
+            for cat in companions:
+                if (
+                    cat.get("trackId") == audio_track_id
+                    or cat.get("name") == audio_track_id
+                ):
+                    return bool(cat.get("syncLocked"))
+            raise IndexError(
+                f"no companion audio track {audio_track_id!r} on track {index}"
+            )
+        if companion_index == 0:
+            return bool(
+                self._with_live_track_control(
+                    index,
+                    "timelineTrackAudioSyncLock-",
+                    "audio sync lock",
+                    lambda button: button.property("syncLockActive"),
+                )
+            )
+        if companion_index >= len(companions):
+            raise IndexError(
+                f"companion_index {companion_index} out of range ({len(companions)})"
+            )
+        return bool(companions[companion_index].get("syncLocked"))
+
+    def track_audio_lock_accessible_name(
+        self, index: int, companion_index: int = 0
+    ) -> str:
+        return str(
+            self._with_live_track_control(
+                index,
+                "timelineTrackAudioLock-",
+                "audio lock",
+                lambda button: button.property("accessibleName"),
+                companion_index=companion_index,
+            )
+        )
+
+    def track_audio_sync_lock_accessible_name(
+        self, index: int, companion_index: int = 0
+    ) -> str:
+        return str(
+            self._with_live_track_control(
+                index,
+                "timelineTrackAudioSyncLock-",
+                "audio sync lock",
+                lambda button: button.property("accessibleName"),
+                companion_index=companion_index,
+            )
+        )
+
+    def track_lock_tooltip(self, index: int) -> str:
+        return str(
+            self._with_live_track_control(
+                index,
+                "timelineTrackLock-",
+                "lock",
+                lambda button: button.property("tooltipText"),
+            )
+        )
+
+    def track_sync_lock_tooltip(self, index: int) -> str:
+        return str(
+            self._with_live_track_control(
+                index,
+                "timelineTrackSyncLock-",
+                "sync lock",
+                lambda button: button.property("tooltipText"),
+            )
+        )
+
+    def track_audio_lock_tooltip(
+        self, index: int, companion_index: int = 0
+    ) -> str:
+        return str(
+            self._with_live_track_control(
+                index,
+                "timelineTrackAudioLock-",
+                "audio lock",
+                lambda button: button.property("tooltipText"),
+                companion_index=companion_index,
+            )
+        )
+
+    def track_audio_sync_lock_tooltip(
+        self, index: int, companion_index: int = 0
+    ) -> str:
+        return str(
+            self._with_live_track_control(
+                index,
+                "timelineTrackAudioSyncLock-",
+                "audio sync lock",
+                lambda button: button.property("tooltipText"),
+                companion_index=companion_index,
+            )
+        )
+
+    def track_audio_summary_badge_text(self, index: int) -> str | None:
+        from PySide6.QtQuick import QQuickItem
+
+        header = self._track_header(index)
+        buttons = [
+            item
+            for item in header.findChildren(QQuickItem)
+            if item.objectName().startswith("timelineTrackAudioSummary-")
+        ]
+        if not buttons or not buttons[0].isVisible():
+            return None
+        text_children = buttons[0].findChildren(QQuickItem)
+        for child in text_children:
+            text = child.property("text")
+            if text is not None and str(text).strip():
+                return str(text).strip()
+        return None
 
     def track_count(self) -> int:
         return len(self._track_headers())

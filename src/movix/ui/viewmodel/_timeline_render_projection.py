@@ -79,6 +79,14 @@ class _TimelineRenderRuler:
 
 
 @dataclass(frozen=True, slots=True)
+class _TimelineRenderCompanionAudioTrack:
+    visual_key: str
+    name: str
+    locked: bool
+    sync_locked: bool
+
+
+@dataclass(frozen=True, slots=True)
 class _TimelineRenderTrack:
     geometry: _PixelGeometry
     label: str
@@ -90,6 +98,13 @@ class _TimelineRenderTrack:
     z_order: int
     can_move_up: bool
     can_move_down: bool
+    locked: bool
+    sync_locked: bool
+    companion_audio_tracks: tuple[_TimelineRenderCompanionAudioTrack, ...] = ()
+    has_companion_audio: bool = False
+    companion_audio_label: str = ""
+    companion_audio_locked: bool = False
+    companion_audio_sync_locked: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -100,6 +115,9 @@ class _TimelineTrackTarget:
     name: str
     move_up_ordinal: int | None
     move_down_ordinal: int | None
+    locked: bool
+    sync_locked: bool
+    companion_audio_tracks: tuple[_TimelineRenderCompanionAudioTrack, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -832,6 +850,26 @@ class _TimelineRenderProjection:
                 for clip in clips_by_track[track.index]
             )
         }
+        companion_audio_tracks_by_video_index: dict[
+            int, list[TrackView]
+        ] = {}
+        for at_index in sorted(hidden_audio_tracks):
+            at_track = view_model.tracks[at_index]
+            linked_video_indices: set[int] = set()
+            for clip in clips_by_track[at_index]:
+                if clip.is_linked and clip.av_link_id in valid_link_ids:
+                    video_clip = link_members[clip.av_link_id].get("video")
+                    if (
+                        video_clip is not None
+                        and video_clip.track_index not in hidden_audio_tracks
+                    ):
+                        linked_video_indices.add(video_clip.track_index)
+            if linked_video_indices:
+                host_video_index = min(linked_video_indices)
+                companion_audio_tracks_by_video_index.setdefault(
+                    host_video_index, []
+                ).append(at_track)
+
         visible_track_y: dict[int, Fraction] = {}
         visible_track_views: list[tuple[TrackView, Fraction, int]] = []
         next_track_y = Fraction(view_model.ruler_height)
@@ -892,11 +930,44 @@ class _TimelineRenderProjection:
                 if self._track_key_namespace is None
                 else f"track-{self._track_key_namespace}-{track.index:08d}"
             )
+            companions = []
+            for at in companion_audio_tracks_by_video_index.get(
+                track.index, []
+            ):
+                at_visual_key = (
+                    f"track-{at.index:08d}"
+                    if self._track_key_namespace is None
+                    else f"track-{self._track_key_namespace}-{at.index:08d}"
+                )
+                self._track_targets_by_visual_key[at_visual_key] = (
+                    _TimelineTrackTarget(
+                        track_id=at.id,
+                        name=at.name,
+                        move_up_ordinal=None,
+                        move_down_ordinal=None,
+                        locked=at.locked,
+                        sync_locked=at.sync_locked,
+                        companion_audio_tracks=(),
+                    )
+                )
+                companions.append(
+                    _TimelineRenderCompanionAudioTrack(
+                        visual_key=at_visual_key,
+                        name=at.name,
+                        locked=at.locked,
+                        sync_locked=at.sync_locked,
+                    )
+                )
+            companion_tuple = tuple(companions)
+            first_companion = companion_tuple[0] if companion_tuple else None
             target = _TimelineTrackTarget(
                 track_id=track.id,
                 name=track.name,
                 move_up_ordinal=move_up_ordinal,
                 move_down_ordinal=move_down_ordinal,
+                locked=track.locked,
+                sync_locked=track.sync_locked,
+                companion_audio_tracks=companion_tuple,
             )
             self._track_targets_by_visual_key[visual_key] = target
             tracks.append(
@@ -927,6 +998,23 @@ class _TimelineRenderProjection:
                     z_order=_GRID_Z_ORDER,
                     can_move_up=move_up_ordinal is not None,
                     can_move_down=move_down_ordinal is not None,
+                    locked=track.locked,
+                    sync_locked=track.sync_locked,
+                    companion_audio_tracks=companion_tuple,
+                    has_companion_audio=bool(companion_tuple),
+                    companion_audio_label=(
+                        "" if first_companion is None else first_companion.name
+                    ),
+                    companion_audio_locked=(
+                        False
+                        if first_companion is None
+                        else first_companion.locked
+                    ),
+                    companion_audio_sync_locked=(
+                        True
+                        if first_companion is None
+                        else first_companion.sync_locked
+                    ),
                 )
             )
 
