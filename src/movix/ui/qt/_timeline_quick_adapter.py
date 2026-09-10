@@ -197,9 +197,17 @@ class _PointerState:
     visual_key: str
     mode: _PointerMode
     press_window_x: Fraction
+    press_window_y: Fraction
     press_scale: Fraction
     base_geometry: _PixelGeometry
     feedback_active: bool
+
+
+@dataclass(frozen=True, slots=True)
+class _ActiveMoveTargetBounds:
+    track_id: str
+    start_min: Time
+    start_max: Time | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -207,6 +215,18 @@ class _ActiveMoveBounds:
     clip_id: str
     start_min: Time
     start_max: Time | None
+    primary_track_id: str | None = None
+    targets: tuple[_ActiveMoveTargetBounds, ...] = ()
+
+    @property
+    def legal_track_ids(self) -> frozenset[str]:
+        return frozenset(target.track_id for target in self.targets)
+
+    def target_for(self, track_id: str) -> _ActiveMoveTargetBounds | None:
+        for target in self.targets:
+            if target.track_id == track_id:
+                return target
+        return None
 
 
 @dataclass(frozen=True, slots=True)
@@ -345,6 +365,8 @@ class _TimelineQuickAdapter(QWidget):
         self._last_trim_end_intent: TrimClipEndIntent | None = None
         self._viewport_schedule_serial = 0
         self._active_move_bounds: _ActiveMoveBounds | None = None
+        self._active_target_track_id: str | None = None
+        self._last_legal_target_track_id: str | None = None
         self._active_trim_bounds: _ActiveTrimBounds | None = None
         self._rejection_visual: dict[str, str] | None = None
         self._snap_enabled = False
@@ -654,6 +676,7 @@ class _TimelineQuickAdapter(QWidget):
             visual_key=card.visual_key,
             mode=mode,
             press_window_x=_fraction_from_float(position.x()),
+            press_window_y=_fraction_from_float(position.y()),
             press_scale=envelope.viewport_visual.scale_x,
             base_geometry=card.geometry,
             feedback_active=mode is not _PointerMode.MOVE,
@@ -686,13 +709,15 @@ class _TimelineQuickAdapter(QWidget):
         if (
             state.mode is _PointerMode.MOVE
             and not state.feedback_active
-            and abs(float(requested_screen_delta))
+            and _pointer_drag_distance(state, position)
             < QApplication.startDragDistance()
         ):
             self._set_pointer_cursor(Qt.CursorShape.ArrowCursor)
             return True
         if not state.feedback_active:
             state.feedback_active = True
+        if state.mode is _PointerMode.MOVE:
+            self._resolve_active_move_target(position, envelope)
         delta = self._effective_drag_delta(
             state,
             requested_screen_delta / state.press_scale,
@@ -703,7 +728,7 @@ class _TimelineQuickAdapter(QWidget):
         else:
             self._set_snap_feedback(None)
         if not self._publish_drag_overlay(
-            self._build_drag_overlay(state, delta)
+            self._build_drag_overlay(state, delta, envelope)
         ):
             self._cancel_pointer_interaction(publish_overlay=False)
             return True
@@ -736,13 +761,15 @@ class _TimelineQuickAdapter(QWidget):
         if (
             state.mode is _PointerMode.MOVE
             and not state.feedback_active
-            and abs(float(requested_screen_delta))
+            and _pointer_drag_distance(state, _as_qpointf(window_pos))
             < QApplication.startDragDistance()
         ):
             self._finish_pointer_gesture()
             self.update_hover(_as_qpointf(window_pos))
             return None
 
+        if state.mode is _PointerMode.MOVE:
+            self._resolve_active_move_target(_as_qpointf(window_pos), envelope)
         delta = self._effective_drag_delta(
             state,
             requested_screen_delta / state.press_scale,
@@ -750,9 +777,14 @@ class _TimelineQuickAdapter(QWidget):
         if state.mode is _PointerMode.MOVE:
             delta, target = self._snap_move_delta(state, delta, envelope)
             self._set_snap_feedback(target)
+        target_changed = (
+            state.mode is _PointerMode.MOVE
+            and self._last_legal_target_track_id is not None
+            and self._last_legal_target_track_id != self._primary_track_id()
+        )
         intent = (
             None
-            if delta == 0
+            if delta == 0 and not target_changed
             else self._create_pointer_intent(state, delta, envelope)
         )
         self._finish_pointer_gesture()
@@ -769,6 +801,10 @@ class _TimelineQuickAdapter(QWidget):
         """Cancel the current pointer gesture without creating an intent."""
 
         self._cancel_pointer_interaction()
+
+    def _primary_track_id(self) -> str | None:
+        bounds = self._active_move_bounds
+        return None if bounds is None else bounds.primary_track_id
 
     def _set_timeline_rejection_feedback(
         self,
@@ -810,6 +846,8 @@ class _TimelineQuickAdapter(QWidget):
         clip_id: str,
         start_min: Time,
         start_max: Time | None,
+        primary_track_id: str | None = None,
+        targets: tuple[_ActiveMoveTargetBounds, ...] = (),
     ) -> bool:
         state = self._pointer_state
         projection = self._render_owner.projection
@@ -823,11 +861,24 @@ class _TimelineQuickAdapter(QWidget):
             return False
         if state.mode is not _PointerMode.MOVE:
             return True
+        resolved_targets = targets
+        if not resolved_targets:
+            resolved_targets = (
+                _ActiveMoveTargetBounds(
+                    track_id=primary_track_id,
+                    start_min=start_min,
+                    start_max=start_max,
+                ),
+            )
         self._active_move_bounds = _ActiveMoveBounds(
             clip_id=clip_id,
             start_min=start_min,
             start_max=start_max,
+            primary_track_id=primary_track_id,
+            targets=resolved_targets,
         )
+        self._active_target_track_id = primary_track_id
+        self._last_legal_target_track_id = primary_track_id
         return True
 
     def _set_active_trim_bounds(
@@ -909,7 +960,7 @@ class _TimelineQuickAdapter(QWidget):
                 selected.remove(primary_clip_id)
             else:
                 selected.append(primary_clip_id)
-        else:
+        elif primary_clip_id not in selected:
             selected = [primary_clip_id]
         next_primary = (
             primary_clip_id
@@ -945,16 +996,21 @@ class _TimelineQuickAdapter(QWidget):
                 if self._selected_clip_id in normalized_ids
                 else normalized_ids[-1]
             )
+        ordered_ids = normalized_ids
+        if next_primary is not None and next_primary in normalized_ids:
+            ordered_ids = (next_primary,) + tuple(
+                value for value in normalized_ids if value != next_primary
+            )
         if not self._publish_drag_overlay(
             envelope.drag_overlay,
             selection_visual=selection_visual,
-            selection_identity=(normalized_ids, next_primary),
+            selection_identity=(ordered_ids, next_primary),
         ):
             self._sync_selected_clip_id(envelope)
             return False
-        self._selected_clip_ids = normalized_ids
+        self._selected_clip_ids = ordered_ids
         self._set_selected_clip_id(next_primary)
-        self.selection_changed.emit(normalized_ids)
+        self.selection_changed.emit(ordered_ids)
         return True
 
     def _set_selected_clip_id(self, clip_id: str | None) -> None:
@@ -1041,6 +1097,59 @@ class _TimelineQuickAdapter(QWidget):
             card.geometry.width * scale,
             card.geometry.height,
         )
+
+    def _track_track_id(
+        self,
+        envelope: _TimelineRenderEnvelope,
+        track: _TimelineRenderTrack,
+    ) -> str | None:
+        del envelope
+        projection = self._render_owner.projection
+        if projection is None:
+            return None
+        try:
+            return str(projection._resolve_track_target(track.visual_key).track_id)
+        except (KeyError, TypeError):
+            return None
+
+    def _target_track_at(
+        self,
+        window_pos: QPointF,
+        envelope: _TimelineRenderEnvelope,
+    ) -> str | None:
+        """Resolve the visible lane under the pointer to its opaque Track id."""
+
+        visual = envelope.viewport_visual
+        current_y = _fraction_from_float(window_pos.y())
+        for track in envelope.snapshot.tracks:
+            top = track.geometry.y - visual.pixel_scroll_y
+            if top <= current_y <= top + track.geometry.height:
+                return self._track_track_id(envelope, track)
+        return None
+
+    def _track_scene_y(
+        self,
+        envelope: _TimelineRenderEnvelope,
+        track_id: str,
+    ) -> Fraction | None:
+        for track in envelope.snapshot.tracks:
+            if self._track_track_id(envelope, track) == track_id:
+                return track.geometry.y
+        return None
+
+    def _resolve_active_move_target(
+        self,
+        window_pos: QPointF,
+        envelope: _TimelineRenderEnvelope,
+    ) -> str | None:
+        bounds = self._active_move_bounds
+        if bounds is None:
+            return None
+        resolved = self._target_track_at(window_pos, envelope)
+        if resolved is not None and resolved in bounds.legal_track_ids:
+            self._active_target_track_id = resolved
+            self._last_legal_target_track_id = resolved
+        return self._last_legal_target_track_id
 
     def _hit_test_at(
         self,
@@ -1204,12 +1313,19 @@ class _TimelineQuickAdapter(QWidget):
             bounds = self._active_move_bounds
             if bounds is None:
                 return effective
+            target = bounds.target_for(
+                self._active_target_track_id or ""
+            )
+            if target is None:
+                target = bounds.target_for(bounds.primary_track_id or "")
+            if target is None:
+                return effective
             current_start = state.base_geometry.x / pixels_per_second
-            lower = bounds.start_min.to_fraction()
+            lower = target.start_min.to_fraction()
             upper = (
                 None
-                if bounds.start_max is None
-                else bounds.start_max.to_fraction()
+                if target.start_max is None
+                else target.start_max.to_fraction()
             )
             next_start = current_start + effective / pixels_per_second
             next_start = max(lower, next_start)
@@ -1393,16 +1509,73 @@ class _TimelineQuickAdapter(QWidget):
         self,
         state: _PointerState,
         delta: Fraction,
+        envelope: _TimelineRenderEnvelope,
+    ) -> _TimelineDragOverlay:
+        if state.mode is not _PointerMode.MOVE:
+            return self._build_edge_drag_overlay(state, delta)
+        projection = self._render_owner.projection
+        if projection is None:
+            return _TimelineDragOverlay(())
+        target_track_id = self._last_legal_target_track_id
+        primary_visual_key = state.visual_key
+        primary_track_id = (
+            None if self._active_move_bounds is None
+            else self._active_move_bounds.primary_track_id
+        )
+        target_y: Fraction | None = None
+        if (
+            target_track_id is not None
+            and target_track_id != primary_track_id
+        ):
+            target_y = self._track_scene_y(envelope, target_track_id)
+
+        selected = self._selected_clip_ids or (
+            str(projection._resolve_clip_id(primary_visual_key)),
+        )
+        visuals: list[_TimelineDragOverlayVisual] = []
+        seen: set[str] = set()
+        for clip_id in selected:
+            try:
+                visual_key = str(projection._resolve_visual_key(clip_id))
+            except (KeyError, TypeError):
+                continue
+            if visual_key in seen:
+                continue
+            card = self._card_for_key(envelope, visual_key)
+            if card is None:
+                continue
+            seen.add(visual_key)
+            geometry = _PixelGeometry(
+                x=card.geometry.x + delta,
+                y=card.geometry.y,
+                width=card.geometry.width,
+                height=card.geometry.height,
+            )
+            if visual_key == primary_visual_key and target_y is not None:
+                geometry = _PixelGeometry(
+                    x=geometry.x,
+                    y=target_y,
+                    width=geometry.width,
+                    height=geometry.height,
+                )
+            visuals.append(
+                _TimelineDragOverlayVisual(
+                    visual_key=visual_key,
+                    geometry=geometry,
+                    mode=state.mode.value,
+                    state="active",
+                    z_order=25,
+                )
+            )
+        return _TimelineDragOverlay(tuple(visuals))
+
+    def _build_edge_drag_overlay(
+        self,
+        state: _PointerState,
+        delta: Fraction,
     ) -> _TimelineDragOverlay:
         geometry = state.base_geometry
-        if state.mode is _PointerMode.MOVE:
-            geometry = _PixelGeometry(
-                x=geometry.x + delta,
-                y=geometry.y,
-                width=geometry.width,
-                height=geometry.height,
-            )
-        elif state.mode is _PointerMode.TRIM_START:
+        if state.mode is _PointerMode.TRIM_START:
             geometry = _PixelGeometry(
                 x=geometry.x + delta,
                 y=geometry.y,
@@ -1477,7 +1650,7 @@ class _TimelineQuickAdapter(QWidget):
                 new_start=projection._time_for_content_x(
                     card.geometry.x + delta,
                 ),
-                target_track_id=None,
+                target_track_id=self._last_legal_target_track_id,
             )
             self._last_move_intent = intent
             return intent
@@ -1504,6 +1677,8 @@ class _TimelineQuickAdapter(QWidget):
         self._pointer_state = None
         self._active_move_bounds = None
         self._active_trim_bounds = None
+        self._active_target_track_id = None
+        self._last_legal_target_track_id = None
         self._left_press_handled = False
         self._hover_hit = None
         self._last_pointer_window_x = None
@@ -1528,6 +1703,8 @@ class _TimelineQuickAdapter(QWidget):
         self._pointer_state = None
         self._active_move_bounds = None
         self._active_trim_bounds = None
+        self._active_target_track_id = None
+        self._last_legal_target_track_id = None
         self._left_press_handled = False
         self._hover_hit = None
         self._clear_shared_seam_state()
@@ -4055,6 +4232,8 @@ class _TimelineQuickAdapter(QWidget):
         self._accepted_render_envelope = None
         self._active_move_bounds = None
         self._active_trim_bounds = None
+        self._active_target_track_id = None
+        self._last_legal_target_track_id = None
         self._rejection_visual = None
         self._selected_clip_ids = ()
         self._selected_clip_id = None
@@ -4355,6 +4534,12 @@ def _as_qpointf(value: object) -> QPointF:
 
 def _fraction_from_float(value: float) -> Fraction:
     return Fraction(str(value)).limit_denominator(1_000_000)
+
+
+def _pointer_drag_distance(state: _PointerState, position: QPointF) -> float:
+    dx = float(_fraction_from_float(position.x()) - state.press_window_x)
+    dy = float(_fraction_from_float(position.y()) - state.press_window_y)
+    return math.hypot(dx, dy)
 
 
 def _track_pointer_scope(

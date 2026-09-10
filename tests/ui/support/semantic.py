@@ -301,6 +301,7 @@ class TimelineDriver(QtSemanticDriver):
         self._control_root = (
             adapter if control_root is None else control_root
         )
+        self._timeline_drag_pointer: Any | None = None
 
     @property
     def quick_view(self) -> Any:
@@ -1095,6 +1096,176 @@ class TimelineDriver(QtSemanticDriver):
 
     def select_clip(self, clip_id: str) -> None:
         self.click_clip(clip_id)
+
+    def toggle_clip_selection(self, clip_id: str) -> None:
+        from PySide6.QtCore import QPoint, Qt
+        from PySide6.QtTest import QTest
+
+        point = self._card_edge_point(clip_id)
+        QTest.mouseClick(
+            self.quick_view,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.ControlModifier,
+            QPoint(round(point.x()), round(point.y())),
+        )
+        self.process_events()
+
+    def _timeline_track_lane_center(self, index: int) -> Any:
+        from PySide6.QtCore import QPointF
+
+        adapter = self.root
+        envelope = adapter._input_envelope()
+        if envelope is None:
+            raise AssertionError("Timeline has no active render envelope")
+        tracks = envelope.snapshot.tracks
+        if index < 0 or index >= len(tracks):
+            raise IndexError(f"rendered track index out of range: {index}")
+        track = tracks[index]
+        visual = envelope.viewport_visual
+        top = float(track.geometry.y) - float(visual.pixel_scroll_y)
+        return QPointF(0.0, top + float(track.geometry.height) / 2.0)
+
+    def visible_track_count(self) -> int:
+        adapter = self.root
+        envelope = adapter._input_envelope()
+        if envelope is None:
+            raise AssertionError("Timeline has no active render envelope")
+        return len(envelope.snapshot.tracks)
+
+    def visible_track_ids(self) -> tuple[str, ...]:
+        adapter = self.root
+        envelope = adapter._input_envelope()
+        projection = adapter._render_owner.projection
+        if envelope is None or projection is None:
+            raise AssertionError("Timeline has no active render projection")
+        return tuple(
+            str(projection._resolve_track_target(track.visual_key).track_id)
+            for track in envelope.snapshot.tracks
+        )
+
+    def track_index(self, track_id: str) -> int:
+        ids = self.visible_track_ids()
+        if track_id not in ids:
+            raise AssertionError(
+                f"track {track_id!r} is not visible; rendered={ids!r}"
+            )
+        return ids.index(track_id)
+
+    def drag_overlay_visual_keys(self) -> tuple[str, ...]:
+        adapter = self.root
+        envelope = adapter._input_envelope()
+        if envelope is None:
+            return ()
+        return tuple(
+            visual.visual_key for visual in envelope.drag_overlay.clips
+        )
+
+    def rendered_card_keys(self) -> tuple[str, ...]:
+        adapter = self.root
+        envelope = adapter._input_envelope()
+        if envelope is None:
+            raise AssertionError("Timeline has no active render envelope")
+        return tuple(card.visual_key for card in envelope.snapshot.cards)
+
+    def press_clip_body(self, clip_id: str) -> None:
+        from PySide6.QtCore import QPoint, Qt
+        from PySide6.QtTest import QTest
+
+        point = self._card_edge_point(clip_id)
+        self._timeline_drag_pointer = QPoint(
+            round(point.x()),
+            round(point.y()),
+        )
+        QTest.mousePress(
+            self.quick_view,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+            self._timeline_drag_pointer,
+        )
+        self.process_events()
+
+    def move_drag_pointer(self, dx: float = 0.0, dy: float = 0.0) -> None:
+        from PySide6.QtCore import QPoint
+        from PySide6.QtTest import QTest
+
+        if self._timeline_drag_pointer is None:
+            raise AssertionError("Timeline has no active semantic drag press")
+        point = QPoint(
+            round(self._timeline_drag_pointer.x() + dx),
+            round(self._timeline_drag_pointer.y() + dy),
+        )
+        self._timeline_drag_pointer = point
+        QTest.mouseMove(self.quick_view, point)
+        self.process_events()
+
+    def move_drag_pointer_to_track(
+        self,
+        track_index: int,
+        *,
+        dx: float = 0.0,
+    ) -> None:
+        from PySide6.QtCore import QPoint
+        from PySide6.QtTest import QTest
+
+        if self._timeline_drag_pointer is None:
+            raise AssertionError("Timeline has no active semantic drag press")
+        lane = self._timeline_track_lane_center(track_index)
+        point = QPoint(
+            round(self._timeline_drag_pointer.x() + dx),
+            round(lane.y()),
+        )
+        self._timeline_drag_pointer = point
+        QTest.mouseMove(self.quick_view, point)
+        self.process_events()
+
+    def release_drag_pointer(self) -> None:
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+
+        if self._timeline_drag_pointer is None:
+            raise AssertionError("Timeline has no active semantic drag press")
+        point = self._timeline_drag_pointer
+        self._timeline_drag_pointer = None
+        QTest.mouseRelease(
+            self.quick_view,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+            point,
+        )
+        self.process_events()
+
+    def cancel_drag_with_escape(self) -> None:
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+
+        self._timeline_drag_pointer = None
+        QTest.keyClick(self.root, Qt.Key.Key_Escape)
+        self.process_events()
+
+    def drag_clip_to_track(
+        self,
+        clip_id: str,
+        *,
+        target_track_index: int,
+        delta_pixels: float = 0.0,
+        intermediate_track_indices: tuple[int, ...] = (),
+        cancel: bool = False,
+        release: bool = True,
+    ) -> None:
+        """Drive one real Qt press/move/release body move across lanes."""
+
+        self.press_clip_body(clip_id)
+        for index in intermediate_track_indices:
+            self.move_drag_pointer_to_track(index, dx=delta_pixels)
+        self.move_drag_pointer_to_track(
+            target_track_index,
+            dx=0.0 if intermediate_track_indices else delta_pixels,
+        )
+        if cancel:
+            self.cancel_drag_with_escape()
+            return
+        if release:
+            self.release_drag_pointer()
 
     def trim_clip_end(self, clip_id: str, delta_pixels: float) -> None:
         from PySide6.QtCore import QPoint, Qt

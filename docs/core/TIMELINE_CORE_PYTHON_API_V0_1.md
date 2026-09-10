@@ -620,6 +620,7 @@ class TimelineEditor:
 - target_track_id 为空时保留原 Track。
 - 跨轨移动必须满足目标 Track 类型。
 - 移动期间 Clip ID 保持不变，不修改其他 Item。
+- `move_clips(moves: Sequence[ClipMove])` 是单项 `move()` 之外的批量原子入口：它接收完整 `ClipMove` 集合，并从同一个 before Timeline 构造与验证唯一 final Timeline。同批全部参与者的旧 placement 先被移除再按各自 target 加入，因此 final 布局合法时不会因中间态重叠被拒绝；参与者唯一、非负且 frame 对齐、target 类型兼容、link range 与 final-state collision 全部通过才提交，任一失败时 Project 不变。已关联成员必须成对出现在同一 batch，否则返回 `linked_edit_required`。
 
 ### 10.5 裁剪
 

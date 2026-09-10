@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, cast
 from uuid import uuid4
@@ -64,6 +64,26 @@ class LinkedAVSplitIds:
 class LinkedAVSplitResult:
     left: LinkedAVClips
     right: LinkedAVClips
+
+
+@dataclass(frozen=True, slots=True)
+class ClipMove:
+    """One explicit Timeline placement change inside an atomic move batch."""
+
+    clip_id: EntityId
+    new_start: Time
+    target_track_id: EntityId | None = None
+
+    def __post_init__(self) -> None:
+        validate_entity_id(self.clip_id)
+        if not isinstance(self.new_start, Time):
+            raise CoreError(
+                ErrorCode.INVALID_TIME,
+                "ClipMove new_start must be a Time",
+                details={"new_start": repr(self.new_start)},
+            )
+        if self.target_track_id is not None:
+            validate_entity_id(self.target_track_id)
 
 
 @dataclass(frozen=True, slots=True)
@@ -1141,6 +1161,121 @@ class _TimelineEditorAlgorithms:
                 }
             )
         return moved
+
+    def move_clips(
+        self,
+        moves: Sequence[ClipMove],
+    ) -> tuple[TimelineItem, ...]:
+        """Relocate a complete move set through one final-state Timeline.
+
+        Every participant is removed from the ``before`` Timeline before any
+        placement is validated, so a legal final layout can never be rejected
+        by a transient intermediate overlap.  All participants share one
+        validation and one commit, producing exactly one final Timeline.
+        """
+
+        try:
+            requested = tuple(moves)
+        except TypeError as error:
+            raise CoreError(
+                ErrorCode.INVALID_CLIP,
+                "moves must be a sequence of ClipMove values",
+            ) from error
+        if not requested:
+            raise CoreError(
+                ErrorCode.INVALID_CLIP,
+                "move_clips requires at least one ClipMove",
+            )
+        if any(not isinstance(move, ClipMove) for move in requested):
+            raise CoreError(
+                ErrorCode.INVALID_CLIP,
+                "moves must contain only ClipMove values",
+            )
+        requested_ids = [move.clip_id for move in requested]
+        if len(set(requested_ids)) != len(requested_ids):
+            raise CoreError(
+                ErrorCode.DUPLICATE_ID,
+                "move_clips requires unique participant Clip IDs",
+            )
+
+        timeline = self.timeline
+        participant_ids = set(requested_ids)
+        located: list[tuple[ClipMove, Track, TimelineItem]] = []
+        for move in requested:
+            _, source_track, item = self._locate_item(move.clip_id)
+            link = timeline.find_av_clip_link_for_clip(move.clip_id)
+            if link is not None:
+                companion_id = (
+                    link.audio_clip_id
+                    if move.clip_id == link.video_clip_id
+                    else link.video_clip_id
+                )
+                if companion_id not in participant_ids:
+                    raise CoreError(
+                        ErrorCode.LINKED_EDIT_REQUIRED,
+                        "Linked A/V members must be moved in the same batch",
+                        entity_id=move.clip_id,
+                        path=(
+                            f"timelines.{timeline.id}.av_clip_links.{link.id}"
+                        ),
+                        details={
+                            "link_id": link.id,
+                            "clip_id": move.clip_id,
+                            "companion_clip_id": companion_id,
+                        },
+                    )
+            if move.new_start < Time.zero():
+                raise CoreError(
+                    ErrorCode.INVALID_TIME,
+                    "Clip new_start must not be negative",
+                    entity_id=move.clip_id,
+                )
+            located.append((move, source_track, item))
+
+        additions: dict[EntityId, list[TimelineItem]] = {}
+        results: list[TimelineItem] = []
+        for move, source_track, item in located:
+            target_track = (
+                source_track
+                if move.target_track_id is None
+                else timeline.get_track(move.target_track_id)
+            )
+            moved = self._copy_item(
+                item,
+                timeline_range=TimeRange(
+                    start=move.new_start,
+                    duration=item.timeline_range.duration,
+                ),
+            )
+            if isinstance(moved, MediaClip):
+                self._validate_existing_media_clip(target_track, moved)
+            else:
+                self._validate_existing_text_clip(target_track, moved)
+            additions.setdefault(target_track.id, []).append(moved)
+            results.append(moved)
+
+        tracks = tuple(
+            self._copy_track(
+                track,
+                items=(
+                    *(
+                        value
+                        for value in track.items
+                        if value.id not in participant_ids
+                    ),
+                    *additions.get(track.id, ()),
+                ),
+            )
+            if additions.get(track.id)
+            or any(value.id in participant_ids for value in track.items)
+            else track
+            for track in timeline.tracks
+        )
+        self._commit_timeline(
+            tracks=tracks,
+            av_clip_links=timeline.av_clip_links,
+        )
+        return tuple(results)
 
     def trim_start(self, clip_id: EntityId, new_start: Time) -> TimelineItem:
         if not isinstance(new_start, Time):

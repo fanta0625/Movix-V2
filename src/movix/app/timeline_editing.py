@@ -18,6 +18,7 @@ from movix.core import (
 from movix.editing.project_edits import (
     AddTrackEdit,
     MoveClipEdit,
+    MoveClipsEdit,
     ProjectEditOperation,
     ProjectEditRequest,
     RemoveTrackEdit,
@@ -79,6 +80,68 @@ class _TimelineMoveBounds:
             raise TypeError("start_max must be a Time or None")
         if self.start_max is not None and self.start_min > self.start_max:
             raise ValueError("start_min must not exceed start_max")
+
+
+@dataclass(frozen=True, slots=True)
+class _TimelineBatchMoveMember:
+    """One frozen participant of a single selection move gesture."""
+
+    clip_id: EntityId
+    track_id: EntityId
+    start: Time
+    duration: Time
+
+
+@dataclass(frozen=True, slots=True)
+class _TimelineBatchMoveTarget:
+    """One legal primary target Track frozen at pointer press."""
+
+    track_id: EntityId
+    start_min: Time
+    start_max: Time | None
+
+
+@dataclass(frozen=True, slots=True)
+class _TimelineBatchMovePlan:
+    """Immutable press-time plan for one atomic selection move gesture."""
+
+    primary_clip_id: EntityId
+    primary_track_id: EntityId
+    primary_start: Time
+    members: tuple[_TimelineBatchMoveMember, ...]
+    targets: tuple[_TimelineBatchMoveTarget, ...]
+
+    def __post_init__(self) -> None:
+        if not any(
+            member.clip_id == self.primary_clip_id for member in self.members
+        ):
+            raise ValueError("plan members must include the primary Clip")
+        if not any(
+            target.track_id == self.primary_track_id
+            for target in self.targets
+        ):
+            raise ValueError("plan targets must include the primary Track")
+
+    @property
+    def original_bounds(self) -> _TimelineMoveBounds:
+        for target in self.targets:
+            if target.track_id == self.primary_track_id:
+                return _TimelineMoveBounds(
+                    clip_id=self.primary_clip_id,
+                    start_min=target.start_min,
+                    start_max=target.start_max,
+                )
+        raise RuntimeError("batch move plan is missing its primary Track")
+
+    def bounds_for(self, track_id: EntityId) -> _TimelineMoveBounds | None:
+        for target in self.targets:
+            if target.track_id == track_id:
+                return _TimelineMoveBounds(
+                    clip_id=self.primary_clip_id,
+                    start_min=target.start_min,
+                    start_max=target.start_max,
+                )
+        return None
 
 
 class TimelineEditCoordinator:
@@ -259,6 +322,101 @@ class TimelineEditCoordinator:
             start_max=start_max,
         )
 
+    def _batch_move_plan_at(
+        self,
+        primary_clip_id: EntityId,
+        selected_clip_ids: tuple[EntityId, ...],
+        *,
+        expected: ProjectEditVersion,
+    ) -> _TimelineBatchMovePlan | None:
+        """Freeze the exact selection batch and its legal primary targets."""
+
+        observation = self.observe()
+        project = observation.project
+        if project is None or observation.editing.version != expected:
+            return None
+        timeline = project.timeline
+        primary_located = _locate_timeline_item(timeline, primary_clip_id)
+        if primary_located is None:
+            return None
+        _, primary_track, primary_item, _ = primary_located
+        primary_start = primary_item.timeline_range.start
+
+        member_ids: list[EntityId] = []
+        for clip_id in (primary_clip_id, *selected_clip_ids):
+            if clip_id in member_ids:
+                continue
+            if _locate_timeline_item(timeline, clip_id) is None:
+                continue
+            member_ids.append(clip_id)
+        for clip_id in tuple(member_ids):
+            link = timeline.find_av_clip_link_for_clip(clip_id)
+            if link is None:
+                continue
+            companion_id = (
+                link.audio_clip_id
+                if clip_id == link.video_clip_id
+                else link.video_clip_id
+            )
+            if (
+                companion_id not in member_ids
+                and _locate_timeline_item(timeline, companion_id) is not None
+            ):
+                member_ids.append(companion_id)
+
+        members: list[_TimelineBatchMoveMember] = []
+        for clip_id in member_ids:
+            located = _locate_timeline_item(timeline, clip_id)
+            if located is None:
+                return None
+            _, track, item, _ = located
+            members.append(
+                _TimelineBatchMoveMember(
+                    clip_id=clip_id,
+                    track_id=track.id,
+                    start=item.timeline_range.start,
+                    duration=item.timeline_range.duration,
+                )
+            )
+        batch_ids = set(member_ids)
+        source_locked = any(
+            timeline.get_track(member.track_id).locked for member in members
+        )
+
+        targets: list[_TimelineBatchMoveTarget] = []
+        for candidate in timeline.tracks:
+            if candidate.kind != primary_track.kind:
+                continue
+            if candidate.id != primary_track.id:
+                if candidate.locked or source_locked:
+                    continue
+            bounds = _batch_target_bounds(
+                timeline,
+                members,
+                primary_clip_id=primary_clip_id,
+                candidate_track_id=candidate.id,
+                batch_ids=batch_ids,
+                primary_start=primary_start,
+            )
+            if bounds is None:
+                continue
+            targets.append(
+                _TimelineBatchMoveTarget(
+                    track_id=candidate.id,
+                    start_min=bounds[0],
+                    start_max=bounds[1],
+                )
+            )
+        if not targets:
+            return None
+        return _TimelineBatchMovePlan(
+            primary_clip_id=primary_clip_id,
+            primary_track_id=primary_track.id,
+            primary_start=primary_start,
+            members=tuple(members),
+            targets=tuple(targets),
+        )
+
     def execute(
         self,
         *operations: ProjectEditOperation,
@@ -346,6 +504,27 @@ class TimelineEditCoordinator:
                 operations=(operation,),
                 name=name,
                 impact_summary=(intent.clip_id,),
+            )
+        )
+
+    def _apply_move_batch_at(
+        self,
+        operation: MoveClipsEdit,
+        *,
+        expected: ProjectEditVersion,
+    ) -> ProjectEditResult:
+        """Submit one exact atomic selection move at its drag-start version."""
+
+        if not isinstance(operation, MoveClipsEdit):
+            raise TypeError("operation must be a MoveClipsEdit")
+        return self._editing.execute(
+            ProjectEditRequest(
+                expected=expected,
+                operations=(operation,),
+                name="Move clip",
+                impact_summary=tuple(
+                    move.clip_id for move in operation.moves
+                ),
             )
         )
 
@@ -528,6 +707,75 @@ def _linked_edit_members(
         (track, item, item_index),
         (partner_track, partner_item, partner_index),
     )
+
+
+def _batch_target_bounds(
+    timeline: Timeline,
+    members: list[_TimelineBatchMoveMember],
+    *,
+    primary_clip_id: EntityId,
+    candidate_track_id: EntityId,
+    batch_ids: set[EntityId],
+    primary_start: Time,
+) -> tuple[Time, Time | None] | None:
+    """Intersect the frozen legal time interval for one primary target."""
+
+    start_min = Time.zero()
+    start_max: Time | None = None
+    for member in members:
+        target_track = (
+            timeline.get_track(candidate_track_id)
+            if member.clip_id == primary_clip_id
+            else timeline.get_track(member.track_id)
+        )
+        gap = _projected_track_gap(
+            target_track,
+            member.start,
+            member.duration,
+            batch_ids,
+        )
+        if gap is None:
+            return None
+        lower, upper = gap
+        offset = member.start - primary_start
+        start_min = max(start_min, lower - offset, Time.zero() - offset)
+        if upper is not None:
+            candidate_max = upper - offset
+            start_max = (
+                candidate_max
+                if start_max is None
+                else min(start_max, candidate_max)
+            )
+    if start_max is not None and start_min > start_max:
+        return None
+    return start_min, start_max
+
+
+def _projected_track_gap(
+    track: Track,
+    start: Time,
+    duration: Time,
+    batch_ids: set[EntityId],
+) -> tuple[Time, Time | None] | None:
+    """Return the frozen contiguous free interval around one projected range."""
+
+    end = start + duration
+    lower = Time.zero()
+    upper: Time | None = None
+    for item in track.items:
+        if item.id in batch_ids:
+            continue
+        item_start = item.timeline_range.start
+        item_end = item.timeline_range.end
+        if item_end <= start:
+            if item_end > lower:
+                lower = item_end
+        elif item_start >= end:
+            candidate = item_start - duration
+            upper = candidate if upper is None else min(upper, candidate)
+        else:
+            return None
+    return lower, upper
 
 
 def _floor_to_frame(value: Time, edit_rate: FrameRate) -> Time:

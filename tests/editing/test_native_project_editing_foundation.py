@@ -12,6 +12,7 @@ from movix.editing.project_edits import (
     AddTrackEdit,
     DeleteClipEdit,
     MoveClipEdit,
+    MoveClipsEdit,
     ProjectEditRequest,
     RemoveTrackEdit,
     ReorderTrackEdit,
@@ -38,6 +39,7 @@ def version() -> ProjectEditVersion:
 def test_native_dto_and_enum_shapes_remain_frozen_and_exact() -> None:
     operations = (
         MoveClipEdit("clip", Time.seconds(1)),
+        MoveClipsEdit((MoveClipEdit("clip", Time.seconds(1)),)),
         TrimClipStartEdit("clip", Time.seconds(1)),
         TrimClipEndEdit("clip", Time.seconds(2)),
         DeleteClipEdit("clip"),
@@ -91,6 +93,32 @@ def test_native_request_rejects_invalid_closed_shape(kwargs) -> None:
         ProjectEditRequest(**values)
 
 
+@pytest.mark.parametrize(
+    "moves",
+    (
+        (),
+        (MoveClipEdit("clip-a", Time.seconds(1)), MoveClipEdit("clip-a", Time.seconds(2))),
+        (DeleteClipEdit("clip-a"),),
+    ),
+    ids=("empty", "duplicate-clip", "wrong-member-type"),
+)
+def test_move_clips_edit_rejects_invalid_batch_shape(moves) -> None:
+    with pytest.raises((TypeError, ValueError)):
+        MoveClipsEdit(moves)
+
+
+def test_move_clips_edit_is_frozen_and_preserves_member_order() -> None:
+    edit = MoveClipsEdit(
+        (
+            MoveClipEdit("clip-a", Time.seconds(1), target_track_id="track-b"),
+            MoveClipEdit("clip-c", Time.seconds(1)),
+        )
+    )
+    assert tuple(move.clip_id for move in edit.moves) == ("clip-a", "clip-c")
+    with pytest.raises(FrozenInstanceError):
+        edit.moves = ()  # type: ignore[misc]
+
+
 def test_native_names_are_public_after_atomic_cutover() -> None:
     expected_public = {
         "ProjectEditSession",
@@ -113,4 +141,6 @@ def test_native_names_are_public_after_atomic_cutover() -> None:
     assert editing.SetTrackLockEdit is SetTrackLockEdit
     assert "SetTrackSyncLockEdit" in editing.__all__
     assert editing.SetTrackSyncLockEdit is SetTrackSyncLockEdit
-    assert len(editing.__all__) == len(set(editing.__all__)) == 28
+    assert "MoveClipsEdit" in editing.__all__
+    assert editing.MoveClipsEdit is MoveClipsEdit
+    assert len(editing.__all__) == len(set(editing.__all__)) == 29

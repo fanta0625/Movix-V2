@@ -10,6 +10,7 @@ from movix.core import (
     Asset,
     AssetStream,
     AudioStream,
+    ClipMove,
     CoreError,
     EntityId,
     ErrorCode,
@@ -85,6 +86,24 @@ class MoveClipEdit:
                     field_name="target_track_id",
                 ),
             )
+
+
+@dataclass(frozen=True, slots=True)
+class MoveClipsEdit:
+    """One atomic Timeline placement change for a complete selection."""
+
+    moves: tuple[MoveClipEdit, ...]
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.moves, tuple):
+            raise TypeError("moves must be a tuple")
+        if not self.moves:
+            raise ValueError("moves must be non-empty")
+        if any(not isinstance(move, MoveClipEdit) for move in self.moves):
+            raise TypeError("moves must contain only MoveClipEdit values")
+        clip_ids = tuple(move.clip_id for move in self.moves)
+        if len(set(clip_ids)) != len(clip_ids):
+            raise ValueError("moves must not repeat a Clip ID")
 
 
 @dataclass(frozen=True, slots=True)
@@ -381,6 +400,7 @@ class SetTrackSyncLockEdit:
 
 ProjectEditOperation: TypeAlias = (
     MoveClipEdit
+    | MoveClipsEdit
     | TrimClipStartEdit
     | TrimClipEndEdit
     | DeleteClipEdit
@@ -401,6 +421,7 @@ ProjectEditOperation: TypeAlias = (
 
 _OPERATION_TYPES = (
     MoveClipEdit,
+    MoveClipsEdit,
     TrimClipStartEdit,
     TrimClipEndEdit,
     DeleteClipEdit,
@@ -607,6 +628,7 @@ def _build_project_mutation_transaction(
 def _apply_graph_operation(
     candidate: _TargetProject,
     operation: MoveClipEdit
+    | MoveClipsEdit
     | TrimClipStartEdit
     | TrimClipEndEdit
     | DeleteClipEdit
@@ -672,38 +694,18 @@ def _apply_graph_operation(
             operation.sync_locked,
         )
         return
+    if isinstance(operation, (MoveClipEdit, MoveClipsEdit)):
+        entries = (
+            (operation,)
+            if isinstance(operation, MoveClipEdit)
+            else operation.moves
+        )
+        _apply_move_entries(candidate, timeline, entries)
+        return
+
     link = timeline.find_av_clip_link_for_clip(operation.clip_id)
     editor = candidate.edit_timeline(candidate.timeline.id)
 
-    if isinstance(operation, MoveClipEdit):
-        participants = list(_clip_edit_track_ids(timeline, operation.clip_id, link))
-        if operation.target_track_id is not None:
-            participants.append(operation.target_track_id)
-        _ensure_tracks_unlocked(timeline, participants, operation="move")
-        if link is None:
-            editor.move(
-                operation.clip_id,
-                new_start=operation.new_start,
-                target_track_id=operation.target_track_id,
-            )
-            return
-        video_track_id = (
-            operation.target_track_id
-            if operation.clip_id == link.video_clip_id
-            else None
-        )
-        audio_track_id = (
-            operation.target_track_id
-            if operation.clip_id == link.audio_clip_id
-            else None
-        )
-        editor.move_linked_av(
-            link.id,
-            new_start=operation.new_start,
-            target_video_track_id=video_track_id,
-            target_audio_track_id=audio_track_id,
-        )
-        return
     if isinstance(operation, TrimClipStartEdit):
         _ensure_tracks_unlocked(
             timeline,
@@ -749,6 +751,71 @@ def _apply_graph_operation(
             editor.split_linked_av(link.id, operation.at)
         return
     raise AssertionError("closed ProjectEditOperation union was not exhausted")
+
+
+def _apply_move_entries(
+    candidate: _TargetProject,
+    timeline: _TargetTimeline,
+    entries: tuple[MoveClipEdit, ...],
+) -> None:
+    """Expand a selection move and commit it through the Core batch primitive."""
+
+    resolved = _resolve_move_entries(timeline, entries)
+    participants: list[EntityId] = []
+    for entry in resolved:
+        participants.append(_item_track_id(timeline, entry.clip_id))
+        if entry.target_track_id is not None:
+            participants.append(entry.target_track_id)
+    _ensure_tracks_unlocked(
+        timeline,
+        tuple(dict.fromkeys(participants)),
+        operation="move",
+    )
+    candidate.edit_timeline(timeline.id).move_clips(
+        tuple(
+            ClipMove(
+                clip_id=entry.clip_id,
+                new_start=entry.new_start,
+                target_track_id=entry.target_track_id,
+            )
+            for entry in resolved
+        )
+    )
+
+
+def _resolve_move_entries(
+    timeline: _TargetTimeline,
+    entries: tuple[MoveClipEdit, ...],
+) -> tuple[MoveClipEdit, ...]:
+    """Complete a move set with the link closure the editing owner resolves."""
+
+    requested: dict[EntityId, MoveClipEdit] = {}
+    order: list[EntityId] = []
+    for entry in entries:
+        if not isinstance(entry, MoveClipEdit):
+            raise TypeError("move batch entries must be MoveClipEdit values")
+        if entry.clip_id in requested:
+            raise ValueError("move batch must not repeat a Clip ID")
+        requested[entry.clip_id] = entry
+        order.append(entry.clip_id)
+    resolved: dict[EntityId, MoveClipEdit] = dict(requested)
+    for entry in entries:
+        link = timeline.find_av_clip_link_for_clip(entry.clip_id)
+        if link is None:
+            continue
+        companion_id = (
+            link.audio_clip_id
+            if entry.clip_id == link.video_clip_id
+            else link.video_clip_id
+        )
+        if companion_id not in resolved:
+            resolved[companion_id] = MoveClipEdit(
+                clip_id=companion_id,
+                new_start=entry.new_start,
+                target_track_id=None,
+            )
+            order.append(companion_id)
+    return tuple(resolved[clip_id] for clip_id in order)
 
 
 def _clip_edit_track_ids(

@@ -107,6 +107,7 @@ from movix.ui.viewmodel._timeline_render_projection import (
     _TimelineViewportProposal,
 )
 from ._timeline_quick_adapter import (
+    _ActiveMoveTargetBounds,
     _TimelineQuickAdapter,
     _TrackHeaderAction,
     _TrackHeaderIntent,
@@ -2881,11 +2882,20 @@ class WorkspaceWindow(QMainWindow):
                 if drag_state is None:
                     accepted = False
                 elif drag_state.mode.value == "move":
-                    bounds = binding.move_bounds
+                    plan = binding.move_plan
                     accepted = adapter._set_active_move_bounds(
-                        clip_id=bounds.clip_id,
-                        start_min=bounds.start_min,
-                        start_max=bounds.start_max,
+                        clip_id=plan.primary_clip_id,
+                        start_min=plan.original_bounds.start_min,
+                        start_max=plan.original_bounds.start_max,
+                        primary_track_id=plan.primary_track_id,
+                        targets=tuple(
+                            _ActiveMoveTargetBounds(
+                                track_id=target.track_id,
+                                start_min=target.start_min,
+                                start_max=target.start_max,
+                            )
+                            for target in plan.targets
+                        ),
                     )
                 else:
                     bounds = binding.trim_bounds

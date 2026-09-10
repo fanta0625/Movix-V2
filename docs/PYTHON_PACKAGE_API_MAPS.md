@@ -15,9 +15,9 @@
 
 | Package | 当前唯一名称数 | 详细导航 |
 | --- | ---: | --- |
-| `movix.core` | 57 | §2 |
+| `movix.core` | 58 | §2 |
 | `movix.compiler` | 2 | §3 |
-| `movix.editing` | 28 | §4 |
+| `movix.editing` | 29 | §4 |
 | `movix.program` | 42 | §5 |
 | `movix.preflight` | 47 | §6 |
 | `movix.media` | 54 | §7 |
@@ -29,7 +29,7 @@
 
 `movix`根包当前没有`__all__`，不另行登记一组跨包聚合API。
 
-## 2. `movix.core`（57）
+## 2. `movix.core`（58）
 
 公共入口：`from movix.core import ...`。
 
@@ -48,10 +48,10 @@
 | 时间 / `movix.core.time` | `FrameRate`, `Time`, `TimeRange` | [Core v0.1](core/TIMELINE_CORE_V0_1.md)，`tests/core/test_time.py` |
 | 枚举与错误 / `movix.core.enums`, `movix.core.errors` | `ConformPolicy`, `StreamKind`, `TrackKind`, `VideoFrameRateMode`, `CoreError`, `ErrorCode` | [Core v0.1](core/TIMELINE_CORE_V0_1.md)，[Core v0.2](core/TIMELINE_CORE_V0_2.md) |
 | graph模型 / `movix.core.models` | `AVClipLink`, `Asset`, `AssetStream`, `AudioStream`, `ContainerStreamBinding`, `MediaClip`, `TextClip`, `TimelineItem`, `Track`, `VideoDisplayTransform`, `VideoStream` | [Core Python API v0.1](core/TIMELINE_CORE_PYTHON_API_V0_1.md)，[Core Python API v0.2](core/TIMELINE_CORE_PYTHON_API_V0_2.md)，`tests/core/` |
-| graph编辑结果 / `movix.core.editor` | `LinkedAVClips`, `LinkedAVSplitIds`, `LinkedAVSplitResult`, `SplitResult` | [Core Python API v0.2](core/TIMELINE_CORE_PYTHON_API_V0_2.md)，`tests/core/test_editor.py`, `tests/core/test_linked_av_editing.py` |
+| graph编辑结果 / `movix.core.editor` | `ClipMove`, `LinkedAVClips`, `LinkedAVSplitIds`, `LinkedAVSplitResult`, `SplitResult` | [Core Python API v0.2](core/TIMELINE_CORE_PYTHON_API_V0_2.md)，`tests/core/test_editor.py`, `tests/core/test_linked_av_editing.py`, `tests/core/test_editor_move_clips.py` |
 | 视频节目解析 / `movix.core.media_time` | `ResolvedVideoContent`, `ResolvedVideoGap`, `ResolvedVideoLayer`, `ResolvedVideoOutsideTimeline`, `VideoTimeResolution`, `resolve_video_at` | [Core v0.2](core/TIMELINE_CORE_V0_2.md)，`tests/core/test_media_time.py` |
 
-上述57项已经从`movix.core`根公开；媒体位置、strict local locator codec、expected baseline与唯一v0.4 codec名称均来自现有Core owner module。v0.1–v0.3 runtime reader、migration、schema集合与opaque兼容入口已经删除；owner module中的其他内部装配、校验与测试seam未进入`__all__`。
+上述58项已经从`movix.core`根公开；媒体位置、strict local locator codec、expected baseline与唯一v0.4 codec名称均来自现有Core owner module。v0.1–v0.3 runtime reader、migration、schema集合与opaque兼容入口已经删除；owner module中的其他内部装配、校验与测试seam未进入`__all__`。
 
 ## 3. `movix.compiler`（2）
 
@@ -59,13 +59,13 @@
 | --- | --- | --- |
 | `movix.compiler.simple_plan` | `SIMPLE_PLAN_SCHEMA`, `compile_simple_plan` | [Simple Plan JSON v0.1](formats/SIMPLE_PLAN_JSON_V0_1.md)，`tests/compiler/test_simple_plan.py` |
 
-## 4. `movix.editing`（28）
+## 4. `movix.editing`（29）
 
 公共入口：`from movix.editing import ...`。当前公共面是原生Project统一history与typed editing边界。
 
 | 能力族 / owner module | 当前公共名称 | 详细Contract与测试 |
 | --- | --- | --- |
-| Project edit operations / `movix.editing.project_edits` | `AddTrackEdit`, `DeleteClipEdit`, `ImportMediaAssetsEdit`, `MoveClipEdit`, `ProjectEditOperation`, `ProjectEditRequest`, `RelinkMediaAssetEdit`, `RemoveTrackEdit`, `RenameTrackEdit`, `ReorderTrackEdit`, `ReplaceMediaAssetEdit`, `ReplaceProgramSettingsEdit`, `ReselectMediaStreamsEdit`, `SetTrackLockEdit`, `SetTrackSyncLockEdit`, `SplitClipEdit`, `TrimClipEndEdit`, `TrimClipStartEdit` | [Project-level Unified History](editing/PROJECT_UNIFIED_HISTORY_V0_1.md)，`tests/editing/test_native_project_editing_foundation.py`、`tests/app/test_track_add_remove.py`、`tests/app/test_media_import_product.py`、`tests/app/test_media_relink_product.py`、`tests/app/test_media_replace_product.py`、`tests/app/test_media_reselect_product.py` |
+| Project edit operations / `movix.editing.project_edits` | `AddTrackEdit`, `DeleteClipEdit`, `ImportMediaAssetsEdit`, `MoveClipEdit`, `MoveClipsEdit`, `ProjectEditOperation`, `ProjectEditRequest`, `RelinkMediaAssetEdit`, `RemoveTrackEdit`, `RenameTrackEdit`, `ReorderTrackEdit`, `ReplaceMediaAssetEdit`, `ReplaceProgramSettingsEdit`, `ReselectMediaStreamsEdit`, `SetTrackLockEdit`, `SetTrackSyncLockEdit`, `SplitClipEdit`, `TrimClipEndEdit`, `TrimClipStartEdit` | [Project-level Unified History](editing/PROJECT_UNIFIED_HISTORY_V0_1.md)，`tests/editing/test_native_project_editing_foundation.py`、`tests/app/test_timeline_cross_track_move.py`、`tests/app/test_track_add_remove.py`、`tests/app/test_media_import_product.py`、`tests/app/test_media_relink_product.py`、`tests/app/test_media_replace_product.py`、`tests/app/test_media_reselect_product.py` |
 | typed result / `movix.editing.project_result` | `ProjectEditingError`, `ProjectEditingErrorCode`, `ProjectEditResult`, `ProjectEditStatus` | [Project-level Unified History](editing/PROJECT_UNIFIED_HISTORY_V0_1.md)，`tests/editing/test_project_history_foundation.py` |
 | bound editing façade / `movix.editing.project_session` | `ProjectEditObservation`, `ProjectEditSession`, `ProjectEditVersion` | [Project-level Unified History](editing/PROJECT_UNIFIED_HISTORY_V0_1.md)，`tests/editing/test_project_history_foundation.py` |
 | history observation / `movix.editing.project_history` | `ProjectHistoryItemMetadata`, `ProjectHistoryObservation`, `ProjectMutationOrigin` | [Project-level Unified History](editing/PROJECT_UNIFIED_HISTORY_V0_1.md)，`tests/editing/test_project_history_engine.py` |

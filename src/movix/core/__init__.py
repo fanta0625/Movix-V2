@@ -17,6 +17,7 @@ from ._target_project import Project
 from ._target_timeline import Timeline, TimelineEditor
 from ._types import EntityId, JSONValue, Metadata, SecondsValue
 from .editor import (
+    ClipMove,
     LinkedAVClips,
     LinkedAVSplitIds,
     LinkedAVSplitResult,
@@ -68,6 +69,7 @@ __all__ = [
     "AudioStream",
     "ConformPolicy",
     "ContainerStreamBinding",
+    "ClipMove",
     "CoreError",
     "EntityId",
     "ErrorCode",

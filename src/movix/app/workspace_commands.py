@@ -1491,6 +1491,7 @@ class _TimelineDragCorrelation:
     target: WorkspaceCommandTarget
     editing_version: ProjectEditVersion
     primary_clip_id: EntityId
+    selected_clip_ids: tuple[EntityId, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -1677,6 +1678,7 @@ class _WorkspaceCommandProjectionOwner:
                 target,
                 projection.session.editing.version,
                 projection.interaction.selection.primary_clip_id,
+                projection.interaction.selection.selected_clip_ids,
             )
 
     def execute_timeline_drag(

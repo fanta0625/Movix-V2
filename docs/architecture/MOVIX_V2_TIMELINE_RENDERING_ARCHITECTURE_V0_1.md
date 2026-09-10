@@ -385,6 +385,8 @@ Esc、tab switch、modal/IME 阻断、stale、renderer revoke、tab close 和 wi
 
 下列能力不得进入 consumer-ready 或 cutover 验收范围：跨兼容轨移动、track lock、snapping、marker、轨道增删/重排/命名等轨道操作；Source/Insert/Overwrite workflow；真实 filmstrip、waveform、decoder、cache 及其媒体 artifact/capacity/performance。它们必须由各自未来 Product 与 media/editing owner 独立重开，不得为填充 Qt Quick 画面而伪造，也不得成为第二 media feed。
 
+后续状态：cross-compatible Track move已由`IMPL-TIMELINE-CROSS-TRACK-MOVE-056 = Accepted`（[Desktop UI Foundation §20.11.3b](MOVIX_V2_DESKTOP_UI_FOUNDATION_V0_1.md)）重开并实现，track lock/snapping/track重排命名已分别由各自批次实现；本列表其余能力继续按各自owner保持`DEFERRED`。
+
 #### 5.6.5 原子删除、公开 API、测试与 composition manifest
 
 cutover 必须是一个破坏性原子批，至少同时完成下列删除和替换；任何 consumer 未迁移时都不得保留双 renderer 取得全仓绿色：

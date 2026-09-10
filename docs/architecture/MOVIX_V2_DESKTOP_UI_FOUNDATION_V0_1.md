@@ -1184,7 +1184,7 @@ UI 只能消费真实 owner 给出的边界，不复制 Project、collision、so
   完整Workspace Redesign、完整Desktop UI或Product完成。
 - `CONFLICT`：本轮未发现 Product、Accepted Architecture、ADR、Contract 与上述接受结果的真实来源冲突。
   若未来扩大007H范围而需要公共API、Project/schema、第二layout owner、第二Timeline编辑路线、手写window resize
-  fallback，或加入跨轨target/track-lock enforcement，必须停止并回到战略门。
+  fallback，或加入跨轨target/track-lock enforcement，必须停止并回到战略门。跨轨target enforcement已由`IMPL-TIMELINE-CROSS-TRACK-MOVE-056 = Accepted`（第20.11.3b节）重开并接受，不再需要新的战略门；track-lock pointer enforcement仍按既有Track Lock实现边界处理。
 
 #### 20.11.3a `REPAIR-DESIGN-TIMELINE-BODY-MOVE-HARD-STOP-SCOPE-007H0 = Accepted`
 
@@ -1217,6 +1217,18 @@ owners and production pointer paths exist.`
 | 取消 | Escape、stale、tab/close、owner失效和显式cancel都清除overlay、释放pointer capture并恢复最后确认状态；不得有迟到intent或mutation。 |
 | 降级 | 没有cross-track或track-lock pointer fallback。当前同轨路径以外的用户结果保持`DEFERRED`，不显示虚假的target或lock反馈。 |
 | 隐私 | bounds只含已有Clip identity、精确Time和已捕获的版本关联；不进入Project JSON、history、日志上传或网络。 |
+
+#### 20.11.3b `IMPL-TIMELINE-CROSS-TRACK-MOVE-056 = Accepted`（跨兼容轨 Move）
+
+`IMPL-TIMELINE-CROSS-TRACK-MOVE-056 = Accepted`（2026-09-11）正式重开并实施[`TE-REQ-056`](../product/TIMELINE_EDITING_REQUIREMENTS_V0_1.md)的跨兼容轨 Move；
+`SUPERSEDE 007H's cross-track-target DEFERRED / must-return-to-strategy-gate condition WITH the accepted cross-track primary-only target selection below`。它不重开006MR1R trim、007H同轨hard-stop、Track Lock持久语义、Project schema或第二renderer。
+
+- 用户结果：从真实composite card或单Clip body进行水平与垂直拖动时，pointer primary可以落到兼容的同类Track；linked companion与其余多选成员保持各自原Track，所有参与成员共享同一个精确Timeline时间增量；linked pair保持link、source mapping、共同时间关系与原子性；隐藏Audio Track不做ordinal配对或不可见换轨；不出现第二Audio ghost或第二hit surface。
+- owner边界：QML只处理几何与opaque visual key；唯一Python private render projection/adapter把可见lane的opaque key解析为真实Track ID；Core/editing继续拥有collision、lock、link、source、history、原子性与revision判定。adapter只消费app在pointer press时冻结的per-target合法时间区间，不拥有领域校验。
+- 事务边界：一次release只提交一次final batch intent；Core `move_clips()`从同一个before Timeline构造唯一final Timeline并一次性校验；editing `MoveClipsEdit`表达完整选择移动，单项`MoveClipEdit`归一到同一batch primitive，不允许顺序单Clip move、私有Timeline重建、第二校验或fallback。
+- 状态矩阵：正常release产生一个ProjectSession history entry并支持Undo/Redo与Program Monitor fresh refresh；连续负时间边界使用既有共同合法时间区间hard-stop；locked、collision、不兼容轨或非Track区域等离散非法目标保留最后可证明合法的projection且release不提交非法目标；无法在press证明bounds、owner失效、stale、Escape、切标签、关闭标签或前台丢失均无迟到intent或mutation，Project/history/revision/dirty/selection不变；隐私上只含opaque key、精确Time与已捕获版本关联，不新增持久化或上传。
+- owner文件：`src/movix/core/editor.py`、`src/movix/editing/project_edits.py`、`src/movix/app/timeline_editing.py`、`src/movix/app/workspace_timeline_drag.py`、`src/movix/app/workspace_commands.py`、`src/movix/ui/qt/_timeline_quick_adapter.py`、`src/movix/ui/qt/product_shell.py`及对应Contract与测试。公共新增为Core `ClipMove`与editing `MoveClipsEdit`，已同步package `__all__`与API Map。
+- 本登记为`Accepted`设计决定与自动实现范围，不代表完整Timeline、完整Desktop UI或Product完成；正式Windows物理console可见窗口人工验收保持`DEFERRED`。
 
 #### 20.11.4 形成时状态与后续人工门（历史记录）
 

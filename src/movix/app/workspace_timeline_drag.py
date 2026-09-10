@@ -4,12 +4,18 @@ from dataclasses import dataclass
 from threading import Lock
 
 from movix.core import EntityId
-from movix.editing import ProjectEditResult, ProjectEditStatus
+from movix.editing import (
+    MoveClipEdit,
+    MoveClipsEdit,
+    ProjectEditResult,
+    ProjectEditStatus,
+)
 from movix.ui import MoveClipIntent, TrimClipEndIntent, TrimClipStartIntent
 from movix.ui.viewmodel import TimelineViewModel
 
 from .timeline_editing import (
     TimelineEditCoordinator,
+    _TimelineBatchMovePlan,
     _TimelineMoveBounds,
     _TimelineTrimBounds,
 )
@@ -43,7 +49,7 @@ class _WorkspaceTimelineDragBinding:
         "_lock",
         "_router",
         "_terminal",
-        "_move_bounds",
+        "_move_plan",
         "_trim_bounds",
     )
 
@@ -53,13 +59,13 @@ class _WorkspaceTimelineDragBinding:
         router: WorkspaceCommandRouter,
         correlation: _TimelineDragCorrelation,
         coordinator: TimelineEditCoordinator,
-        move_bounds: _TimelineMoveBounds,
+        move_plan: _TimelineBatchMovePlan,
         trim_bounds: _TimelineTrimBounds | None,
     ) -> None:
         self._router = router
         self._correlation = correlation
         self._coordinator = coordinator
-        self._move_bounds = move_bounds
+        self._move_plan = move_plan
         self._trim_bounds = trim_bounds
         self._lock = Lock()
         self._terminal: _WorkspaceTimelineDragResult | None = None
@@ -74,7 +80,11 @@ class _WorkspaceTimelineDragBinding:
 
     @property
     def move_bounds(self) -> _TimelineMoveBounds:
-        return self._move_bounds
+        return self._move_plan.original_bounds
+
+    @property
+    def move_plan(self) -> _TimelineBatchMovePlan:
+        return self._move_plan
 
     def cancel(self) -> _WorkspaceTimelineDragResult:
         with self._lock:
@@ -90,10 +100,16 @@ class _WorkspaceTimelineDragBinding:
                 return self._terminal
 
             def execute() -> tuple[ProjectEditResult, TimelineViewModel | None]:
-                edit = self._coordinator._apply_drag_intent_at(
-                    intent,
-                    expected=self._correlation.editing_version,
-                )
+                if isinstance(intent, MoveClipIntent):
+                    edit = self._coordinator._apply_move_batch_at(
+                        self._selection_move_operation(intent),
+                        expected=self._correlation.editing_version,
+                    )
+                else:
+                    edit = self._coordinator._apply_drag_intent_at(
+                        intent,
+                        expected=self._correlation.editing_version,
+                    )
                 view_model = (
                     self._coordinator.build_view_model()
                     if edit.status in (ProjectEditStatus.COMMITTED, ProjectEditStatus.NO_OP)
@@ -140,6 +156,29 @@ class _WorkspaceTimelineDragBinding:
             view_model=None,
             message=message,
             rejection_code=rejection_code,
+        )
+
+    def _selection_move_operation(
+        self,
+        intent: MoveClipIntent,
+    ) -> MoveClipsEdit:
+        """Expand one frozen gesture into the complete atomic move batch."""
+
+        plan = self._move_plan
+        delta = intent.new_start - plan.primary_start
+        return MoveClipsEdit(
+            tuple(
+                MoveClipEdit(
+                    clip_id=member.clip_id,
+                    new_start=member.start + delta,
+                    target_track_id=(
+                        intent.target_track_id
+                        if member.clip_id == plan.primary_clip_id
+                        else None
+                    ),
+                )
+                for member in plan.members
+            )
         )
 
 
@@ -189,21 +228,22 @@ class _WorkspaceTimelineDragOwner:
             )
         except (WorkspaceOperationError, RuntimeError):
             return None
-        move_bounds = coordinator._move_bounds_at(
+        move_plan = coordinator._batch_move_plan_at(
             correlation.primary_clip_id,
+            correlation.selected_clip_ids,
             expected=correlation.editing_version,
         )
         trim_bounds = coordinator._trim_bounds_at(
             correlation.primary_clip_id,
             expected=correlation.editing_version,
         )
-        if move_bounds is None:
+        if move_plan is None:
             return None
         return _WorkspaceTimelineDragBinding(
             router=self._router,
             correlation=correlation,
             coordinator=coordinator,
-            move_bounds=move_bounds,
+            move_plan=move_plan,
             trim_bounds=trim_bounds,
         )
 

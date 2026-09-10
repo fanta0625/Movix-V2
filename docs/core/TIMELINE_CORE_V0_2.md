@@ -239,6 +239,18 @@ delete_linked_av(...)
 
 为防止关系被绕过，对已关联成员调用单 Clip `move`、`trim_start`、`trim_end`、`split`、`delete_clip` 或 `merge_split` 仍返回 `linked_edit_required`，Project 不变。未关联 Clip 的既有行为不变；调用方不得顺序调用两个单 Clip API 模拟关联编辑。
 
+### 5.4 atomic batch move primitive
+
+`TimelineEditor.move_clips(moves)` 接收完整 `ClipMove` 集合（每项含 `clip_id`、精确 `new_start` 与可选 `target_track_id`），并只从同一个 before Timeline 构造与验证唯一 final Timeline：
+
+- 先在 before 状态中定位全部参与者并校验唯一性、非负 `new_start`、Track 类型、source/Asset 约束与 frame 对齐；
+- 再从 final track 集合中先移除全部参与者的旧 placement，再按各自 target 加入一次，因此同批正在移动的旧 placement 不会制造虚假的中间 collision；
+- 最终通过唯一 `Timeline` 构造一次性验证 final-state collision、`AVClipLink` 共同范围与 identity 保持；任一参与者失败时 Project 不变。
+- 已关联成员必须在同一 batch 内完整出现，否则返回 `linked_edit_required`；pair 成员的 `new_start` 必须共同满足 link 的相同 Timeline range 不变量。
+- 批量 move 只改变 Timeline placement，source range、Clip ID 与 link identity 保持不变。
+
+`move_clips()` 是单项 `move()` 与关联 `move_linked_av()` 之外唯一的批量原子入口；它不替代 `move_linked_av()` 的显式双轨聚合语义，也不建立第二校验或中间状态路线。
+
 ### 5.5 editing 层的关联快照与回放边界
 
 `movix.editing` 消费上述 Core 聚合 API，但不改变 Core 模型。`LinkedAVSnapshot` 只保存一个 link、两个完整 `ClipSnapshot` 及各自 Track ID；不保存整个 Track/Project、相邻 Clip、binding、PyAV/Qt 对象或文件路径。音频 `source_range` 以精确逻辑 `TimeRange` 进入快照、相等比较和 undo/redo，不按 `sample_rate` 量化。
