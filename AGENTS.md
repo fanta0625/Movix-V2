@@ -155,6 +155,14 @@ owner/schema/公共API cutover：完整pytest、migration/round-trip和公共导
 
 依赖安装、全量测试、平台测试和人工smoke可拆为独立验证子任务；等待时间不得迫使实现牺牲正确性。纯性能探索、容量测量和优化对比使用`benchmarks/`或`tools/perf/`、固定fixture和独立命令，不进入默认pytest，也不污染公共API或Project真相。只有Product锁定性能验收时，才按指定设备、负载、cold/warm和可重复性形成正式证据；临时实验最终转为实现/长期回归或删除。
 
+### Qt UI 语义测试复用
+
+产品级Qt UI测试优先复用`tests/ui/support/semantic.py`中的语义Driver。当前入口包括`WorkspaceDriver`、`TimelineDriver`、`MediaPanelDriver`、`PreviewDriver`和`SourceMonitorDriver`；新功能先选择已有owner对应的Driver，只在真实控件或用户工作流新增语义动作、状态查询或有界等待时扩展它。不为单个测试复制Driver或另建并行UI驱动路线。
+
+语义Driver通过稳定`objectName`、可访问名称或owner投影定位真实控件，使用PySide6 `QTest`产生鼠标、键盘、焦点、滑块和拖拽intent，并以有界条件等待观察最终状态。不得用固定屏幕坐标、固定`sleep`、直接修改Project/session、直接调用私有intent handler、直接设置控件值或新增生产测试后门代替真实控件路径。为建立可控失败或异步边界，测试可在现有生产port/controller边界注入fake或延迟，但用户intent和可观察结果仍须经正式Qt路径驱动和断言。
+
+测试按层次保持职责：领域owner/状态机用纯Python或领域单测；独立Widget/QML行为可用聚焦的PySide6/QTest组件测试；正式Workspace用户工作流使用语义Driver。`tests/ui/conftest.py`拥有offscreen `QApplication`与测试间Qt清理边界；测试不另建全局application owner。SSH下的QTest/offscreen通过只是自动回归证据，涉及正式窗口、DPI、hover/真实焦点、native dialog、RHI/backend/device、声音和物理鼠标体验的范围继续按下节人工验证规则处理。
+
 ## UI人工验证
 
 决策顺序必须是用户场景与验收结果、owner与模块边界、Contract/API、实现。正式产品入口存在时，人工产品证据只能来自正式入口；tests、examples、tools和benchmarks仅用于回归、artifact、性能或诊断，不能替代产品验收。
