@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from fractions import Fraction
+from uuid import uuid4
 
 from movix.core import (
     CoreError,
@@ -12,11 +13,14 @@ from movix.core import (
     Timeline,
     TimelineItem,
     Track,
+    TrackKind,
 )
 from movix.editing.project_edits import (
+    AddTrackEdit,
     MoveClipEdit,
     ProjectEditOperation,
     ProjectEditRequest,
+    RemoveTrackEdit,
     ReorderTrackEdit,
     RenameTrackEdit,
     ReplaceProgramSettingsEdit,
@@ -385,6 +389,74 @@ class TimelineEditCoordinator:
             impact_summary=(track_id,),
             expected=expected,
         )
+
+    def add_track(
+        self,
+        kind: TrackKind,
+        name: str | None = None,
+        *,
+        track_id: EntityId | None = None,
+        expected: ProjectEditVersion | None = None,
+    ) -> ProjectEditResult:
+        if not isinstance(kind, TrackKind):
+            raise TypeError("kind must be a TrackKind")
+        if kind not in (TrackKind.VIDEO, TrackKind.AUDIO):
+            raise ValueError("kind must be VIDEO or AUDIO")
+
+        observation = self.observe()
+        timeline = observation.project.timeline
+
+        if name is not None and not isinstance(name, str):
+            raise TypeError("name must be a string or None")
+
+        if name is not None and name.strip():
+            resolved_name = name.strip()
+        else:
+            resolved_name = _generate_default_track_name(timeline, kind)
+
+        resolved_track_id = str(uuid4()) if track_id is None else track_id
+
+        operation = AddTrackEdit(
+            kind=kind,
+            name=resolved_name,
+            track_id=resolved_track_id,
+        )
+        return self.execute(
+            operation,
+            name=f"Add {kind.value} track",
+            impact_summary=(resolved_track_id,),
+            expected=expected,
+        )
+
+    def remove_track(
+        self,
+        track_id: EntityId,
+        *,
+        expected: ProjectEditVersion | None = None,
+    ) -> ProjectEditResult:
+        return self.execute(
+            RemoveTrackEdit(track_id=track_id),
+            name="Remove track",
+            impact_summary=(track_id,),
+            expected=expected,
+        )
+
+
+def _generate_default_track_name(timeline: Timeline, kind: TrackKind) -> str:
+    prefix = "V" if kind == TrackKind.VIDEO else "A"
+    existing_names = {track.name for track in timeline.tracks}
+    max_num = 0
+    for track in timeline.tracks:
+        if track.kind == kind and track.name.startswith(prefix):
+            suffix = track.name[len(prefix):]
+            if suffix.isdigit():
+                max_num = max(max_num, int(suffix))
+    candidate_num = max_num + 1 if max_num > 0 else 1
+    candidate_name = f"{prefix}{candidate_num}"
+    while candidate_name in existing_names:
+        candidate_num += 1
+        candidate_name = f"{prefix}{candidate_num}"
+    return candidate_name
 
 
 def _locate_timeline_item(

@@ -9,9 +9,11 @@ import movix.editing as editing
 from movix.core import FrameRate, Time
 from movix.core._sequence_program import ProgramCanvas, ProgramSettings
 from movix.editing.project_edits import (
+    AddTrackEdit,
     DeleteClipEdit,
     MoveClipEdit,
     ProjectEditRequest,
+    RemoveTrackEdit,
     ReorderTrackEdit,
     RenameTrackEdit,
     ReplaceProgramSettingsEdit,
@@ -101,4 +103,8 @@ def test_native_names_are_public_after_atomic_cutover() -> None:
     assert editing.RenameTrackEdit is RenameTrackEdit
     assert "ReorderTrackEdit" in editing.__all__
     assert editing.ReorderTrackEdit is ReorderTrackEdit
-    assert len(editing.__all__) == len(set(editing.__all__)) == 24
+    assert "AddTrackEdit" in editing.__all__
+    assert editing.AddTrackEdit is AddTrackEdit
+    assert "RemoveTrackEdit" in editing.__all__
+    assert editing.RemoveTrackEdit is RemoveTrackEdit
+    assert len(editing.__all__) == len(set(editing.__all__)) == 26

@@ -136,6 +136,10 @@ def test_zh_cn_installs_one_catalogue_shared_by_widgets_and_qml(
         assert QCoreApplication.translate("WorkspaceWindow", "Zoom In") == (
             "放大"
         )
+        assert QCoreApplication.translate(
+            "WorkspaceWindow",
+            "Non-empty track cannot be deleted",
+        ) == "无法删除包含内容的轨道"
         assert QCoreApplication.translate("_WorkspaceLayout", "Timeline") == (
             "时间线"
         )
@@ -255,6 +259,9 @@ def test_zh_cn_installs_one_catalogue_shared_by_widgets_and_qml(
         assert "时间线渲染器已降级" in text_values
         assert _qml_translation(root, "Snap") == "吸附"
         assert _qml_translation(root, "LINKED") == "已关联"
+        assert _qml_translation(root, "Add Video Track") == "添加视频轨道"
+        assert _qml_translation(root, "Add Audio Track") == "添加音频轨道"
+        assert _qml_translation(root, "Delete Track") == "删除轨道"
 
         root.setProperty("rendererState", "renderer_failed")
         qt_application.processEvents()

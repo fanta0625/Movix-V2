@@ -421,7 +421,7 @@ class TimelineDriver(QtSemanticDriver):
             description=f"track {index} action menu to become visible",
         )
 
-    def _click_rename_action(self) -> None:
+    def _click_track_action(self, action_name: str) -> None:
         from PySide6.QtCore import QObject
         from PySide6.QtQuick import QQuickItem
 
@@ -432,15 +432,61 @@ class TimelineDriver(QtSemanticDriver):
         )
         if repeater is None:
             raise AssertionError("track action menu has no action repeater")
-        row = self._repeater_item(repeater, 0)
-        if not isinstance(row, QQuickItem):
-            raise AssertionError("track action menu has no rename row")
-        self._click_quick_item(row, description="track action rename")
+        count = repeater.property("count")
+        target_name = f"timelineTrackAction-{action_name}"
+        row = None
+        for i in range(count):
+            item = self._repeater_item(repeater, i)
+            if item is not None and item.objectName() == target_name:
+                row = item
+                break
+        if row is None:
+            raise AssertionError(
+                f"track action menu has no action row: {action_name}"
+            )
+        self._click_quick_item(row, description=f"track action {action_name}")
         self.wait_for(
             lambda: self.qml_root.property("trackActionMenuKey") == "",
-            description="track action rename menu to close",
+            description=f"track action {action_name} menu to close",
             observe=lambda: self.qml_root.property("trackActionMenuKey"),
         )
+
+    def _click_rename_action(self) -> None:
+        self._click_track_action("rename")
+
+    def add_video_track(self, index: int = 0) -> None:
+        self._open_track_menu(index)
+        self._click_track_action("add_video_track")
+        self.process_events()
+
+    def add_audio_track(self, index: int = 0) -> None:
+        self._open_track_menu(index)
+        self._click_track_action("add_audio_track")
+        self.process_events()
+
+    def delete_track(self, index: int = 0) -> None:
+        self._open_track_menu(index)
+        self._click_track_action("delete_track")
+        self.process_events()
+
+    def track_count(self) -> int:
+        return len(self._track_headers())
+
+    def track_labels(self) -> list[str]:
+        from PySide6.QtQuick import QQuickItem
+
+        labels: list[str] = []
+        for header in self._track_headers():
+            text_items = [
+                item
+                for item in header.findChildren(QQuickItem)
+                if item.objectName().startswith("timelineTrackHeaderLabel-")
+            ]
+            if text_items:
+                labels.append(str(text_items[0].property("text")))
+            else:
+                labels.append("")
+        return labels
 
     def rename_track(
         self,

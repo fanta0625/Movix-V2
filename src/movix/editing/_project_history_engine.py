@@ -31,6 +31,7 @@ from ._project_history import (
     TimelineGraphChange,
     TimelineGraphParticipantState,
     TimelineTrackOrderChange,
+    TimelineTrackStructureChange,
 )
 from ._project_candidate import clone_target_project
 from ._snapshots import (
@@ -404,6 +405,17 @@ def _apply_change(
         )
         _apply_timeline_track_order(candidate, target=target)
         return candidate
+    if isinstance(change, TimelineTrackStructureChange):
+        expected = change.before if forward else change.after
+        target = change.after if forward else change.before
+        _validate_track_structure_participation(
+            candidate,
+            change,
+            expected=expected,
+            conflict_code=conflict_code,
+        )
+        _apply_timeline_track_structure(candidate, target=target)
+        return candidate
     raise _EngineRejection(
         invalid_code,
         "Project change family is not supported by the editing engine",
@@ -465,6 +477,87 @@ def _apply_timeline_track_order(
             "Core Track reorder did not produce the declared target order",
             {
                 "reason": "timeline_track_order_apply_mismatch",
+                "timeline_id": candidate.timeline.id,
+            },
+        )
+
+
+def _validate_track_structure_participation(
+    candidate: _TargetProject,
+    change: TimelineTrackStructureChange,
+    *,
+    expected: tuple[TrackSnapshot, ...],
+    conflict_code: ProjectEditingErrorCode,
+) -> None:
+    if change.timeline_id != candidate.timeline.id:
+        raise _EngineRejection(
+            conflict_code,
+            "Timeline Track structure change does not match target Timeline",
+            {
+                "reason": "timeline_identity_mismatch",
+                "expected_graph_id": candidate.timeline.id,
+                "change_graph_id": change.timeline_id,
+            },
+        )
+    current = tuple(
+        TrackSnapshot.from_track(track, index)
+        for index, track in enumerate(candidate.timeline.tracks)
+    )
+    if current != expected:
+        raise _EngineRejection(
+            conflict_code,
+            "Current Timeline Track structure does not match the expected side",
+            {
+                "reason": "timeline_track_structure_state_mismatch",
+                "timeline_id": candidate.timeline.id,
+            },
+        )
+
+
+def _apply_timeline_track_structure(
+    candidate: _TargetProject,
+    *,
+    target: tuple[TrackSnapshot, ...],
+) -> None:
+    editor = candidate.edit_timeline(candidate.timeline.id)
+    target_track_ids = {t.track_id for t in target}
+    current_track_ids = [t.id for t in candidate.timeline.tracks]
+
+    for track_id in current_track_ids:
+        if track_id not in target_track_ids:
+            editor.remove_track(track_id)
+
+    for target_index, t in enumerate(target):
+        existing = [track.id for track in candidate.timeline.tracks]
+        if t.track_id not in existing:
+            editor.add_track(
+                name=t.name,
+                kind=t.kind,
+                index=target_index,
+                track_id=t.track_id,
+                metadata=t.thaw_metadata(),
+            )
+
+    track_ids_by_kind: dict[object, list[EntityId]] = {}
+    for track in target:
+        track_ids_by_kind.setdefault(track.kind, []).append(track.track_id)
+    for track_ids in track_ids_by_kind.values():
+        for target_ordinal, track_id in enumerate(track_ids):
+            editor.reorder_track(track_id, target_ordinal)
+
+    for t in target:
+        editor.rename_track(t.track_id, t.name)
+
+    current = tuple(
+        TrackSnapshot.from_track(track, index)
+        for index, track in enumerate(candidate.timeline.tracks)
+    )
+    if current != target:
+        raise _EngineRejection(
+            ProjectEditingErrorCode.TRANSACTION_FAILED,
+            "Core Track structure change did not produce the declared target structure",
+            {
+                "reason": "timeline_track_structure_apply_mismatch",
                 "timeline_id": candidate.timeline.id,
             },
         )
@@ -622,6 +715,9 @@ def _apply_timeline_target(
     project._replace_timeline(without_clips)
 
     editor = project.edit_timeline(candidate.timeline.id)
+    for track in target.tracks:
+        editor.rename_track(track.track_id, track.name)
+
     for placed in target.clips:
         snapshot = placed.clip
         metadata = snapshot.thaw_metadata()
@@ -669,9 +765,6 @@ def _apply_timeline_target(
             )
         else:
             raise AssertionError("Closed Clip snapshots only support media and text")
-
-    for track in target.tracks:
-        editor.rename_track(track.track_id, track.name)
 
     for link in target.links:
         editor.link_av_clips(

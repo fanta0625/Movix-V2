@@ -39,6 +39,7 @@ except ModuleNotFoundError as error:
     raise
 
 from movix.app import (
+    AddTrackCommandPayload,
     CommandDialogCancelledPayload,
     CommandId,
     CommandResultStatus,
@@ -63,6 +64,7 @@ from movix.app import (
     ProjectTabStatus,
     ProjectTabState,
     ProjectSessionErrorCode,
+    RemoveTrackCommandPayload,
     RenameTrackCommandPayload,
     ReorderTrackCommandPayload,
     SaveWorkspaceProjectAsRequest,
@@ -94,6 +96,7 @@ from movix.core import (
     AudioStream,
     FrameRate,
     Time,
+    TrackKind,
     VideoStream,
 )
 from movix.media import MediaObservationScope
@@ -2491,6 +2494,8 @@ class WorkspaceWindow(QMainWindow):
                 in {
                     CommandId.EDIT_RENAME_TRACK,
                     CommandId.EDIT_REORDER_TRACK,
+                    CommandId.EDIT_ADD_TRACK,
+                    CommandId.EDIT_REMOVE_TRACK,
                 }
                 else _timeline_command_rejection_code(result)
             )
@@ -2501,8 +2506,28 @@ class WorkspaceWindow(QMainWindow):
                     runtime.timeline.selected_clip_id,
                     code,
                 )
+        cause_code = None
+        if (
+            result.project_edit_result is not None
+            and result.project_edit_result.error is not None
+        ):
+            cause_code = (
+                result.project_edit_result.error.cause_code
+                or result.project_edit_result.error.details.get("core_code")
+            )
+        elif result.owner_error is not None:
+            for k, v in result.owner_error.details:
+                if k == "cause_code":
+                    cause_code = v
+                    break
+
         message = result.status.value
-        if result.command_rejection is not None:
+        if (
+            result.origin.command_id is CommandId.EDIT_REMOVE_TRACK
+            and cause_code == "entity_in_use"
+        ):
+            message = self.tr("Non-empty track cannot be deleted")
+        elif result.command_rejection is not None:
             message = result.command_rejection.code.value
         elif (
             result.project_edit_result is not None
@@ -2986,11 +3011,22 @@ class WorkspaceWindow(QMainWindow):
             or not runtime.timeline._track_header_intent_is_current(intent)
         ):
             return None
-        command_id = (
-            CommandId.EDIT_RENAME_TRACK
-            if intent.action is _TrackHeaderAction.RENAME
-            else CommandId.EDIT_REORDER_TRACK
-        )
+        if intent.action is _TrackHeaderAction.RENAME:
+            command_id = CommandId.EDIT_RENAME_TRACK
+        elif intent.action in (
+            _TrackHeaderAction.MOVE_UP,
+            _TrackHeaderAction.MOVE_DOWN,
+        ):
+            command_id = CommandId.EDIT_REORDER_TRACK
+        elif intent.action in (
+            _TrackHeaderAction.ADD_VIDEO_TRACK,
+            _TrackHeaderAction.ADD_AUDIO_TRACK,
+        ):
+            command_id = CommandId.EDIT_ADD_TRACK
+        elif intent.action is _TrackHeaderAction.DELETE_TRACK:
+            command_id = CommandId.EDIT_REMOVE_TRACK
+        else:
+            return None
         self._publish_qt_interaction()
         tab = self._track_header_tab(runtime)
         if tab is None:
@@ -3037,13 +3073,24 @@ class WorkspaceWindow(QMainWindow):
                 intent.track_id,
                 renamed,
             )
-        else:
+        elif intent.action in (
+            _TrackHeaderAction.MOVE_UP,
+            _TrackHeaderAction.MOVE_DOWN,
+        ):
             if intent.target_ordinal is None:
                 return None
             payload = ReorderTrackCommandPayload(
                 intent.track_id,
                 intent.target_ordinal,
             )
+        elif intent.action is _TrackHeaderAction.ADD_VIDEO_TRACK:
+            payload = AddTrackCommandPayload(kind=TrackKind.VIDEO)
+        elif intent.action is _TrackHeaderAction.ADD_AUDIO_TRACK:
+            payload = AddTrackCommandPayload(kind=TrackKind.AUDIO)
+        elif intent.action is _TrackHeaderAction.DELETE_TRACK:
+            payload = RemoveTrackCommandPayload(track_id=intent.track_id)
+        else:
+            return None
 
         tab = self._track_header_tab(runtime)
         if tab is None:
@@ -3060,6 +3107,39 @@ class WorkspaceWindow(QMainWindow):
             )
         )
         self._accept_command_result(result)
+        if (
+            intent.action is _TrackHeaderAction.DELETE_TRACK
+            and result.status is not CommandResultStatus.EXECUTED
+        ):
+            cause_code = None
+            if (
+                result.project_edit_result is not None
+                and result.project_edit_result.error is not None
+            ):
+                cause_code = (
+                    result.project_edit_result.error.cause_code
+                    or result.project_edit_result.error.details.get("core_code")
+                )
+            elif result.owner_error is not None:
+                for k, v in result.owner_error.details:
+                    if k == "cause_code":
+                        cause_code = v
+                        break
+            if cause_code == "entity_in_use":
+                try:
+                    session = self._workspace.get_project_session(
+                        tab_id=target.tab_id,
+                        session_id=target.session_id,
+                    )
+                    track = session.observe().project.timeline.get_track(intent.track_id)
+                    if track.items:
+                        first_clip_id = track.items[0].id
+                        runtime.timeline._publish_selection(
+                            (first_clip_id,),
+                            primary_clip_id=first_clip_id,
+                        )
+                except (CoreError, KeyError, IndexError):
+                    pass
         return result
 
     def _track_header_tab(

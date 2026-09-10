@@ -288,6 +288,49 @@ class TimelineTrackOrderChange:
         return ("timeline_track_order", self.timeline_id)
 
 
+@dataclass(frozen=True, slots=True, init=False)
+class TimelineTrackStructureChange:
+    timeline_id: EntityId
+    before: tuple[TrackSnapshot, ...]
+    after: tuple[TrackSnapshot, ...]
+
+    def __init__(
+        self,
+        *,
+        timeline_id: EntityId,
+        before: Sequence[TrackSnapshot],
+        after: Sequence[TrackSnapshot],
+    ) -> None:
+        resolved_timeline_id = validate_entity_id(timeline_id)
+        before_values = _require_ordered_sequence(before, field_name="before")
+        after_values = _require_ordered_sequence(after, field_name="after")
+        if any(not isinstance(track, TrackSnapshot) for track in before_values):
+            raise TypeError("before must contain TrackSnapshot values")
+        if any(not isinstance(track, TrackSnapshot) for track in after_values):
+            raise TypeError("after must contain TrackSnapshot values")
+
+        for side_name, tracks in (("before", before_values), ("after", after_values)):
+            if tuple(track.index for track in tracks) != tuple(range(len(tracks))):
+                raise ValueError(
+                    f"{side_name} must contain the complete contiguous Track order"
+                )
+            track_ids = [track.track_id for track in tracks]
+            if len(track_ids) != len(set(track_ids)):
+                raise ValueError(f"{side_name} Track IDs must be unique")
+
+        object.__setattr__(self, "timeline_id", resolved_timeline_id)
+        object.__setattr__(self, "before", before_values)
+        object.__setattr__(self, "after", after_values)
+
+    @property
+    def is_no_op(self) -> bool:
+        return self.before == self.after
+
+    @property
+    def canonical_target(self) -> tuple[str, EntityId]:
+        return ("timeline_track_structure", self.timeline_id)
+
+
 @dataclass(frozen=True, slots=True)
 class ProgramSettingsChange:
     sequence_id: EntityId
@@ -350,6 +393,7 @@ ProjectChange: TypeAlias = (
     AssetCollectionChange
     | TimelineGraphChange
     | TimelineTrackOrderChange
+    | TimelineTrackStructureChange
     | ProgramSettingsChange
 )
 
@@ -374,6 +418,20 @@ def _merge_changes(
         if previous.after != current.before:
             raise ValueError("Consecutive Timeline changes must have a continuous state")
         return TimelineTrackOrderChange(
+            timeline_id=previous.timeline_id,
+            before=previous.before,
+            after=current.after,
+        )
+    if isinstance(previous, TimelineTrackStructureChange) and isinstance(
+        current, TimelineTrackStructureChange
+    ):
+        if previous.timeline_id != current.timeline_id:
+            raise ValueError(
+                "Consecutive Track structure changes must keep Timeline identity"
+            )
+        if previous.after != current.before:
+            raise ValueError("Consecutive Timeline changes must have a continuous state")
+        return TimelineTrackStructureChange(
             timeline_id=previous.timeline_id,
             before=previous.before,
             after=current.after,
@@ -422,6 +480,7 @@ class ProjectChangeSet:
                 (
                     TimelineGraphChange,
                     TimelineTrackOrderChange,
+                    TimelineTrackStructureChange,
                     ProgramSettingsChange,
                     AssetCollectionChange,
                 ),
@@ -473,7 +532,14 @@ def _validate_change_correlation(
     timeline_changes = tuple(
         change
         for change in changes.application_order
-        if isinstance(change, (TimelineGraphChange, TimelineTrackOrderChange))
+        if isinstance(
+            change,
+            (
+                TimelineGraphChange,
+                TimelineTrackOrderChange,
+                TimelineTrackStructureChange,
+            ),
+        )
     )
     settings_changes = tuple(
         change

@@ -138,6 +138,7 @@ from .workspace import (
     WorkspaceStatus,
 )
 from .workspace_commands import (
+    AddTrackCommandPayload,
     CommandDialogCancelledPayload,
     CommandDialogKind,
     CommandDialogRequest,
@@ -154,6 +155,7 @@ from .workspace_commands import (
     ExportStartCommandPayload,
     FocusScope,
     PreviewCommandObservation,
+    RemoveTrackCommandPayload,
     RenameTrackCommandPayload,
     ReorderTrackCommandPayload,
     MediaImportConfirmation,
@@ -182,6 +184,7 @@ __all__ = [
     "AVPreviewCoordinator",
     "AVPreviewFrame",
     "AVPreviewState",
+    "AddTrackCommandPayload",
     "AudioDecodeRequest",
     "AudioDecoderPort",
     "AudioDeviceObservation",
@@ -280,6 +283,7 @@ __all__ = [
     "ProjectStoragePhase",
     "ProjectTabState",
     "ProjectTabStatus",
+    "RemoveTrackCommandPayload",
     "RenameTrackCommandPayload",
     "ReorderProjectTabsRequest",
     "ReorderTrackCommandPayload",

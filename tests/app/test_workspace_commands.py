@@ -40,6 +40,8 @@ from movix.app import (
     PlaybackErrorKind,
     PlaybackStatus,
     PreviewCommandObservation,
+    AddTrackCommandPayload,
+    RemoveTrackCommandPayload,
     RenameTrackCommandPayload,
     ReorderTrackCommandPayload,
     SelectionSummary,
@@ -66,6 +68,7 @@ from movix.core import (
     ProjectDocumentContext,
     ProjectFormatError,
     ProjectFormatErrorCode,
+    TrackKind,
     target_project_to_v04_bytes,
 )
 from movix.editing import (
@@ -107,6 +110,8 @@ COMMAND_PUBLIC_API = (
     "MediaRelinkConfirmation",
     "MediaReplaceConfirmation",
     "MediaStreamReselectConfirmation",
+    "AddTrackCommandPayload",
+    "RemoveTrackCommandPayload",
     "RenameTrackCommandPayload",
     "ReorderTrackCommandPayload",
     "CommandDialogCancelledPayload",
@@ -1373,7 +1378,7 @@ def test_opaque_timeline_drag_close_acceptance_rejects_before_edit_owner(
 
 def test_command_public_api_is_exact_and_package_root_is_unique() -> None:
     assert command_module.__all__ == list(COMMAND_PUBLIC_API)
-    assert len(app.__all__) == len(set(app.__all__)) == 150
+    assert len(app.__all__) == len(set(app.__all__)) == 152
     assert tuple(inspect.signature(WorkspaceCommandRouter).parameters) == ("workspace",)
     for name in COMMAND_PUBLIC_API:
         assert getattr(app, name) is getattr(command_module, name)
@@ -1554,13 +1559,13 @@ def test_workspace_diagnostics_observer_binds_privately_once() -> None:
 def test_registry_enum_reason_and_pending_sets_are_exact() -> None:
     definitions = command_module._COMMAND_DEFINITIONS
     registry = command_module._COMMAND_REGISTRY
-    assert len(definitions) == len(registry) == len(CommandId) == 37
+    assert len(definitions) == len(registry) == len(CommandId) == 39
     assert tuple(item.command_id for item in definitions) == tuple(CommandId)
     assert tuple(registry) == tuple(CommandId)
-    assert len({item.command_id for item in definitions}) == 37
+    assert len({item.command_id for item in definitions}) == 39
     assert (
         sum(item.availability.value == "product" for item in definitions)
-        == 33
+        == 35
     )
     assert sum(
         item.availability.value == "feature_unavailable" for item in definitions
@@ -1843,7 +1848,7 @@ def test_preview_retry_projects_typed_owner_error_without_message_parsing(
 def test_program_settings_command_definition_and_order_are_exact() -> None:
     command_ids = tuple(CommandId)
     index = command_ids.index(CommandId.EDIT_APPLY_PROGRAM_SETTINGS)
-    assert command_ids[index - 1] is CommandId.EDIT_REORDER_TRACK
+    assert command_ids[index - 1] is CommandId.EDIT_REMOVE_TRACK
     assert command_ids[index + 1] is CommandId.VIEW_TIMELINE_ZOOM_IN
     definition = command_module._COMMAND_REGISTRY[
         CommandId.EDIT_APPLY_PROGRAM_SETTINGS
@@ -1870,6 +1875,8 @@ def test_track_commands_are_exact_local_product_project_edits() -> None:
     rename_index = command_ids.index(CommandId.EDIT_RENAME_TRACK)
     assert command_ids[rename_index - 1] is CommandId.EDIT_DELETE
     assert command_ids[rename_index + 1] is CommandId.EDIT_REORDER_TRACK
+    assert command_ids[rename_index + 2] is CommandId.EDIT_ADD_TRACK
+    assert command_ids[rename_index + 3] is CommandId.EDIT_REMOVE_TRACK
     for command_id, payload_type, handler_family in (
         (
             CommandId.EDIT_RENAME_TRACK,
@@ -1880,6 +1887,16 @@ def test_track_commands_are_exact_local_product_project_edits() -> None:
             CommandId.EDIT_REORDER_TRACK,
             ReorderTrackCommandPayload,
             "editing.reorder_track",
+        ),
+        (
+            CommandId.EDIT_ADD_TRACK,
+            AddTrackCommandPayload,
+            "editing.add_track",
+        ),
+        (
+            CommandId.EDIT_REMOVE_TRACK,
+            RemoveTrackCommandPayload,
+            "editing.remove_track",
         ),
     ):
         definition = command_module._COMMAND_REGISTRY[command_id]
@@ -1906,12 +1923,24 @@ def test_track_command_payloads_validate_closed_shapes() -> None:
     assert ReorderTrackCommandPayload("track-v1", 0) == (
         ReorderTrackCommandPayload("track-v1", 0)
     )
+    assert AddTrackCommandPayload(TrackKind.VIDEO, "V2") == (
+        AddTrackCommandPayload(TrackKind.VIDEO, "V2")
+    )
+    assert RemoveTrackCommandPayload("track-v1") == (
+        RemoveTrackCommandPayload("track-v1")
+    )
     with pytest.raises(TypeError):
         RenameTrackCommandPayload("track-v1", None)  # type: ignore[arg-type]
     with pytest.raises((TypeError, ValueError)):
         ReorderTrackCommandPayload("track-v1", True)  # type: ignore[arg-type]
     with pytest.raises(ValueError):
         ReorderTrackCommandPayload("track-v1", -1)
+    with pytest.raises(TypeError):
+        AddTrackCommandPayload("video")  # type: ignore[arg-type]
+    with pytest.raises(ValueError):
+        AddTrackCommandPayload(TrackKind.VIDEO, "")
+    with pytest.raises(ValueError):
+        RemoveTrackCommandPayload("")
 
 
 def test_track_router_rename_reorder_noop_rejection_and_stale_are_atomic(
@@ -2016,6 +2045,86 @@ def test_track_router_rename_reorder_noop_rejection_and_stale_are_atomic(
     assert session.observe().state == after_rejection.state
 
 
+def test_track_router_add_remove_and_cause_code_details_are_exact(
+    tmp_path: Path,
+) -> None:
+    workspace = Workspace()
+    router = WorkspaceCommandRouter(workspace)
+    _open_two_video_tracks(router, tmp_path / "track-add-remove-router.movix")
+    target = router.snapshot().current_target
+    assert target is not None
+    session = workspace.get_project_session(
+        tab_id=target.tab_id,
+        session_id=target.session_id,
+    )
+
+    def dispatch(
+        command_id: CommandId,
+        payload: object,
+    ) -> WorkspaceCommandResult:
+        snapshot = router.snapshot()
+        assert snapshot.current_target is not None
+        return router.dispatch(
+            WorkspaceCommandInvocation(
+                f"{command_id.value}-{snapshot.command_revision}",
+                command_id,
+                snapshot.workspace_revision,
+                target=snapshot.current_target,
+                payload=payload,
+            )
+        )
+
+    # 1. Successful Add Video Track
+    added = dispatch(
+        CommandId.EDIT_ADD_TRACK,
+        AddTrackCommandPayload(kind=TrackKind.VIDEO, name="V3"),
+    )
+    assert added.status is CommandResultStatus.EXECUTED
+    assert added.project_edit_result is not None
+    assert added.project_edit_result.status is ProjectEditStatus.COMMITTED
+    tracks = session.observe().project.timeline.tracks
+    assert any(t.name == "V3" for t in tracks)
+
+    # 2. Reject Remove of non-existent track -> cause_code is "entity_not_found"
+    missing = dispatch(
+        CommandId.EDIT_REMOVE_TRACK,
+        RemoveTrackCommandPayload(track_id="non-existent-track"),
+    )
+    assert missing.status is CommandResultStatus.OWNER_ERROR
+    assert missing.owner_error is not None
+    assert missing.owner_error.owner == "editing"
+    assert missing.owner_error.code == "transaction_failed"
+    assert missing.owner_error.details == (("cause_code", "entity_not_found"),)
+    missing_details = dict(missing.owner_error.details)
+    assert missing_details["cause_code"] == "entity_not_found"
+    assert missing_details["cause_code"] != "entity_in_use"
+
+    # 3. Reject Remove of non-empty track-v1 -> cause_code is "entity_in_use"
+    non_empty = dispatch(
+        CommandId.EDIT_REMOVE_TRACK,
+        RemoveTrackCommandPayload(track_id="track-v1"),
+    )
+    assert non_empty.status is CommandResultStatus.OWNER_ERROR
+    assert non_empty.owner_error is not None
+    assert non_empty.owner_error.owner == "editing"
+    assert non_empty.owner_error.code == "transaction_failed"
+    assert non_empty.owner_error.details == (("cause_code", "entity_in_use"),)
+    non_empty_details = dict(non_empty.owner_error.details)
+    assert non_empty_details["cause_code"] == "entity_in_use"
+    assert non_empty_details["cause_code"] != "entity_not_found"
+
+    # 4. Successful Remove of empty track-v2
+    removed = dispatch(
+        CommandId.EDIT_REMOVE_TRACK,
+        RemoveTrackCommandPayload(track_id="track-v2"),
+    )
+    assert removed.status is CommandResultStatus.EXECUTED
+    assert removed.project_edit_result is not None
+    assert removed.project_edit_result.status is ProjectEditStatus.COMMITTED
+    remaining_ids = {t.id for t in session.observe().project.timeline.tracks}
+    assert "track-v2" not in remaining_ids
+
+
 def test_track_commands_follow_modal_ime_and_drag_gates(tmp_path: Path) -> None:
     workspace = Workspace()
     router = WorkspaceCommandRouter(workspace)
@@ -2043,6 +2152,8 @@ def test_track_commands_follow_modal_ime_and_drag_gates(tmp_path: Path) -> None:
         for command_id in (
             CommandId.EDIT_RENAME_TRACK,
             CommandId.EDIT_REORDER_TRACK,
+            CommandId.EDIT_ADD_TRACK,
+            CommandId.EDIT_REMOVE_TRACK,
         ):
             assert snapshot.state_for(command_id).reason_code is reason
         router.update_interaction(
@@ -2900,13 +3011,13 @@ def test_selection_summary_closed_validation(factory, error) -> None:
         factory()
 
 
-def test_workspace_snapshot_has_37_and_per_tab_snapshot_has_29(
+def test_workspace_snapshot_has_39_and_per_tab_snapshot_has_31(
     tmp_path: Path,
 ) -> None:
     workspace = Workspace()
     router = WorkspaceCommandRouter(workspace)
     empty = router.snapshot()
-    assert len(empty.states) == 37
+    assert len(empty.states) == 39
     assert empty.current_target is None
     assert empty.state_for(CommandId.EDIT_DELETE).reason_code is CommandReasonCode.CURRENT_TAB_REQUIRED
 
@@ -2922,7 +3033,7 @@ def test_workspace_snapshot_has_37_and_per_tab_snapshot_has_29(
         runtime_generation=target.runtime_generation,
     )
     assert tab is not None
-    assert len(tab.states) == 29
+    assert len(tab.states) == 31
     assert current.current_target == _target(tab)
     with pytest.raises(ValueError):
         tab.state_for(CommandId.DOCUMENT_NEW)

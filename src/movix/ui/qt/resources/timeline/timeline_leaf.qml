@@ -915,7 +915,7 @@ Item {
         x: 4
         y: root.trackActionMenuY
         width: 168
-        height: 90
+        height: 176
         color: root.themeColor("elevated_surface")
         border.width: 1
         border.color: root.themeColor("border")
@@ -943,6 +943,21 @@ Item {
                         label: qsTr("Move Track Down"),
                         action: "move_down",
                         enabled: root.trackActionCanMoveDown
+                    },
+                    {
+                        label: qsTr("Add Video Track"),
+                        action: "add_video_track",
+                        enabled: true
+                    },
+                    {
+                        label: qsTr("Add Audio Track"),
+                        action: "add_audio_track",
+                        enabled: true
+                    },
+                    {
+                        label: qsTr("Delete Track"),
+                        action: "delete_track",
+                        enabled: true
                     }
                 ]
 

@@ -167,6 +167,9 @@ class _TrackHeaderAction(str, Enum):
     RENAME = "rename"
     MOVE_UP = "move_up"
     MOVE_DOWN = "move_down"
+    ADD_VIDEO_TRACK = "add_video_track"
+    ADD_AUDIO_TRACK = "add_audio_track"
+    DELETE_TRACK = "delete_track"
 
 
 @dataclass(frozen=True, slots=True)
@@ -467,8 +470,11 @@ class _TimelineQuickAdapter(QWidget):
             _TrackHeaderAction.RENAME: None,
             _TrackHeaderAction.MOVE_UP: target.move_up_ordinal,
             _TrackHeaderAction.MOVE_DOWN: target.move_down_ordinal,
+            _TrackHeaderAction.ADD_VIDEO_TRACK: None,
+            _TrackHeaderAction.ADD_AUDIO_TRACK: None,
+            _TrackHeaderAction.DELETE_TRACK: None,
         }[action]
-        if action is not _TrackHeaderAction.RENAME and target_ordinal is None:
+        if action in (_TrackHeaderAction.MOVE_UP, _TrackHeaderAction.MOVE_DOWN) and target_ordinal is None:
             return
         self._focus_input()
         self.track_header_intent_created.emit(
@@ -500,7 +506,12 @@ class _TimelineQuickAdapter(QWidget):
             target.track_id == intent.track_id
             and target.name == intent.current_name
             and (
-                intent.action is _TrackHeaderAction.RENAME
+                intent.action in (
+                    _TrackHeaderAction.RENAME,
+                    _TrackHeaderAction.ADD_VIDEO_TRACK,
+                    _TrackHeaderAction.ADD_AUDIO_TRACK,
+                    _TrackHeaderAction.DELETE_TRACK,
+                )
                 or intent.target_ordinal
                 == {
                     _TrackHeaderAction.MOVE_UP: target.move_up_ordinal,

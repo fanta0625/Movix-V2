@@ -1,12 +1,14 @@
 """Public native Project editing API."""
 
 from .project_edits import (
+    AddTrackEdit,
     DeleteClipEdit,
     ImportMediaAssetsEdit,
     MoveClipEdit,
     ProjectEditOperation,
     ProjectEditRequest,
     RelinkMediaAssetEdit,
+    RemoveTrackEdit,
     ReplaceMediaAssetEdit,
     ReselectMediaStreamsEdit,
     RenameTrackEdit,
@@ -34,6 +36,7 @@ from .project_session import (
 )
 
 __all__ = [
+    "AddTrackEdit",
     "DeleteClipEdit",
     "ImportMediaAssetsEdit",
     "MoveClipEdit",
@@ -43,6 +46,7 @@ __all__ = [
     "ProjectEditOperation",
     "ProjectEditRequest",
     "RelinkMediaAssetEdit",
+    "RemoveTrackEdit",
     "ReplaceMediaAssetEdit",
     "ReselectMediaStreamsEdit",
     "ProjectEditResult",

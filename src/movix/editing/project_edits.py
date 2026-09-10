@@ -13,6 +13,7 @@ from movix.core import (
     ExpectedMediaBaseline,
     LocalSemanticMediaTarget,
     Time,
+    TrackKind,
     VideoStream,
 )
 from movix.core._sequence_program import ProgramSettings
@@ -28,6 +29,7 @@ from ._project_history import (
     TimelineGraphChange,
     TimelineGraphParticipantState,
     TimelineTrackOrderChange,
+    TimelineTrackStructureChange,
 )
 from ._project_candidate import clone_target_project
 from ._snapshots import (
@@ -309,6 +311,41 @@ class ReorderTrackEdit:
             )
 
 
+@dataclass(frozen=True, slots=True)
+class AddTrackEdit:
+    kind: TrackKind
+    name: str
+    track_id: EntityId | None = None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.kind, TrackKind):
+            raise TypeError("kind must be a TrackKind")
+        if self.kind not in (TrackKind.VIDEO, TrackKind.AUDIO):
+            raise ValueError("kind must be VIDEO or AUDIO")
+        if not isinstance(self.name, str):
+            raise TypeError("name must be a string")
+        if not self.name.strip():
+            raise ValueError("name must be non-empty")
+        if self.track_id is not None:
+            object.__setattr__(
+                self,
+                "track_id",
+                _require_entity_id(self.track_id, field_name="track_id"),
+            )
+
+
+@dataclass(frozen=True, slots=True)
+class RemoveTrackEdit:
+    track_id: EntityId
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "track_id",
+            _require_entity_id(self.track_id, field_name="track_id"),
+        )
+
+
 ProjectEditOperation: TypeAlias = (
     MoveClipEdit
     | TrimClipStartEdit
@@ -322,6 +359,8 @@ ProjectEditOperation: TypeAlias = (
     | ReselectMediaStreamsEdit
     | RenameTrackEdit
     | ReorderTrackEdit
+    | AddTrackEdit
+    | RemoveTrackEdit
 )
 
 
@@ -338,6 +377,8 @@ _OPERATION_TYPES = (
     ReselectMediaStreamsEdit,
     RenameTrackEdit,
     ReorderTrackEdit,
+    AddTrackEdit,
+    RemoveTrackEdit,
 )
 
 
@@ -390,11 +431,11 @@ def _build_project_mutation_transaction(
     transaction_id: EntityId,
 ) -> ProjectMutationTransaction:
     if any(
-        isinstance(operation, ReorderTrackEdit)
+        isinstance(operation, (ReorderTrackEdit, AddTrackEdit, RemoveTrackEdit))
         for operation in request.operations
     ) and len(request.operations) != 1:
         raise ValueError(
-            "ReorderTrackEdit must be the only operation in a ProjectEditRequest"
+            "Track operations must be the only operation in a ProjectEditRequest"
         )
 
     working = clone_target_project(candidate)
@@ -476,11 +517,12 @@ def _build_project_mutation_transaction(
                 family_order.append("graph")
             _apply_graph_operation(working, operation)
 
-    graph_change = (
-        _track_order_change(candidate, working)
-        if isinstance(request.operations[0], ReorderTrackEdit)
-        else _graph_change(candidate, working)
-    )
+    if isinstance(request.operations[0], ReorderTrackEdit):
+        graph_change = _track_order_change(candidate, working)
+    elif isinstance(request.operations[0], (AddTrackEdit, RemoveTrackEdit)):
+        graph_change = _track_structure_change(candidate, working)
+    else:
+        graph_change = _graph_change(candidate, working)
     settings_change = (
         None
         if candidate.sequence.program_settings == working.sequence.program_settings
@@ -533,7 +575,9 @@ def _apply_graph_operation(
     | DeleteClipEdit
     | SplitClipEdit
     | RenameTrackEdit
-    | ReorderTrackEdit,
+    | ReorderTrackEdit
+    | AddTrackEdit
+    | RemoveTrackEdit,
 ) -> None:
     timeline = candidate.timeline
     if isinstance(operation, ReorderTrackEdit):
@@ -546,6 +590,30 @@ def _apply_graph_operation(
         candidate.edit_timeline(timeline.id).rename_track(
             operation.track_id,
             operation.new_name,
+        )
+        return
+    if isinstance(operation, AddTrackEdit):
+        if operation.kind == TrackKind.VIDEO:
+            index = next(
+                (
+                    i
+                    for i, t in enumerate(timeline.tracks)
+                    if t.kind != TrackKind.VIDEO
+                ),
+                len(timeline.tracks),
+            )
+        else:
+            index = len(timeline.tracks)
+        candidate.edit_timeline(timeline.id).add_track(
+            name=operation.name,
+            kind=operation.kind,
+            index=index,
+            track_id=operation.track_id,
+        )
+        return
+    if isinstance(operation, RemoveTrackEdit):
+        candidate.edit_timeline(timeline.id).remove_track(
+            operation.track_id,
         )
         return
     link = timeline.find_av_clip_link_for_clip(operation.clip_id)
@@ -696,6 +764,20 @@ def _track_order_change(
     before_tracks = _tracks_in_order(before_candidate.timeline)
     after_tracks = _tracks_in_order(after_candidate.timeline)
     change = TimelineTrackOrderChange(
+        timeline_id=before_candidate.timeline.id,
+        before=before_tracks,
+        after=after_tracks,
+    )
+    return None if change.is_no_op else change
+
+
+def _track_structure_change(
+    before_candidate: _TargetProject,
+    after_candidate: _TargetProject,
+) -> TimelineTrackStructureChange | None:
+    before_tracks = _tracks_in_order(before_candidate.timeline)
+    after_tracks = _tracks_in_order(after_candidate.timeline)
+    change = TimelineTrackStructureChange(
         timeline_id=before_candidate.timeline.id,
         before=before_tracks,
         after=after_tracks,

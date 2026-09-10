@@ -16,6 +16,7 @@ from movix.core import (
     ProgramSettings,
     ProjectFormatError,
     Time,
+    TrackKind,
 )
 from movix.editing import (
     DeleteClipEdit,
@@ -182,6 +183,8 @@ class CommandId(str, Enum):
     EDIT_DELETE = "edit.delete"
     EDIT_RENAME_TRACK = "edit.rename_track"
     EDIT_REORDER_TRACK = "edit.reorder_track"
+    EDIT_ADD_TRACK = "edit.add_track"
+    EDIT_REMOVE_TRACK = "edit.remove_track"
     EDIT_APPLY_PROGRAM_SETTINGS = "edit.apply_program_settings"
     VIEW_TIMELINE_ZOOM_IN = "view.timeline_zoom_in"
     VIEW_TIMELINE_ZOOM_OUT = "view.timeline_zoom_out"
@@ -631,6 +634,33 @@ class ReorderTrackCommandPayload:
     def __post_init__(self) -> None:
         _identity(self.track_id, "track_id")
         _revision(self.target_ordinal, "target_ordinal")
+
+
+@dataclass(frozen=True, slots=True)
+class AddTrackCommandPayload:
+    kind: TrackKind
+    name: str | None = None
+    track_id: EntityId | None = None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.kind, TrackKind):
+            raise TypeError("kind must be a TrackKind")
+        if self.kind not in (TrackKind.VIDEO, TrackKind.AUDIO):
+            raise ValueError("kind must be VIDEO or AUDIO")
+        if self.name is not None and not isinstance(self.name, str):
+            raise TypeError("name must be a string or None")
+        if self.name is not None and not self.name.strip():
+            raise ValueError("name must be non-empty or None")
+        if self.track_id is not None:
+            _identity(self.track_id, "track_id")
+
+
+@dataclass(frozen=True, slots=True)
+class RemoveTrackCommandPayload:
+    track_id: EntityId
+
+    def __post_init__(self) -> None:
+        _identity(self.track_id, "track_id")
 
 
 @dataclass(frozen=True, slots=True)
@@ -1282,6 +1312,34 @@ _COMMAND_DEFINITIONS = (
         "edit",
         "project_edit",
     ),
+    _definition(
+        CommandId.EDIT_ADD_TRACK,
+        _C,
+        None,
+        _LOCAL,
+        (AddTrackCommandPayload,),
+        _NO_RESUME,
+        "editing.add_track",
+        (_T, _P),
+        _PRODUCT,
+        "timeline_track",
+        "edit",
+        "project_edit",
+    ),
+    _definition(
+        CommandId.EDIT_REMOVE_TRACK,
+        _C,
+        None,
+        _LOCAL,
+        (RemoveTrackCommandPayload,),
+        _NO_RESUME,
+        "editing.remove_track",
+        (_T, _P),
+        _PRODUCT,
+        "timeline_track",
+        "edit",
+        "project_edit",
+    ),
     _definition(CommandId.EDIT_APPLY_PROGRAM_SETTINGS, _C, None, _LOCAL, (ProgramSettings,), _NO_RESUME, "editing.replace_program_settings", (_T, _P), _PRODUCT, "program_settings_apply", "edit", "project_edit"),
     _definition(
         CommandId.VIEW_TIMELINE_ZOOM_IN,
@@ -1361,7 +1419,7 @@ _COMMAND_REGISTRY = MappingProxyType(
 )
 if (
     tuple(_COMMAND_REGISTRY) != tuple(CommandId)
-    or len(_COMMAND_REGISTRY) != 37
+    or len(_COMMAND_REGISTRY) != 39
     or any(key is not value.command_id for key, value in _COMMAND_REGISTRY.items())
 ):
     raise RuntimeError("Workspace command registry is incomplete or unordered")
@@ -2027,6 +2085,8 @@ class _WorkspaceCommandProjectionOwner:
         if reason is None and command_id in {
             CommandId.EDIT_RENAME_TRACK,
             CommandId.EDIT_REORDER_TRACK,
+            CommandId.EDIT_ADD_TRACK,
+            CommandId.EDIT_REMOVE_TRACK,
         }:
             if interaction.ime_composing:
                 reason = CommandReasonCode.IME_COMPOSING
@@ -3051,6 +3111,8 @@ class WorkspaceCommandRouter:
         if invocation.command_id in {
             CommandId.EDIT_RENAME_TRACK,
             CommandId.EDIT_REORDER_TRACK,
+            CommandId.EDIT_ADD_TRACK,
+            CommandId.EDIT_REMOVE_TRACK,
         }:
             if b_projection is None or origin.target is None:
                 raise AssertionError(
@@ -3073,7 +3135,7 @@ class WorkspaceCommandRouter:
                     payload.new_name,
                     expected=expected,
                 )
-            else:
+            elif invocation.command_id is CommandId.EDIT_REORDER_TRACK:
                 payload = invocation.payload
                 if not isinstance(payload, ReorderTrackCommandPayload):
                     raise AssertionError(
@@ -3082,6 +3144,28 @@ class WorkspaceCommandRouter:
                 result = coordinator.reorder_track(
                     payload.track_id,
                     payload.target_ordinal,
+                    expected=expected,
+                )
+            elif invocation.command_id is CommandId.EDIT_ADD_TRACK:
+                payload = invocation.payload
+                if not isinstance(payload, AddTrackCommandPayload):
+                    raise AssertionError(
+                        "Add Track payload gate accepted an invalid value"
+                    )
+                result = coordinator.add_track(
+                    kind=payload.kind,
+                    name=payload.name,
+                    track_id=payload.track_id,
+                    expected=expected,
+                )
+            else:
+                payload = invocation.payload
+                if not isinstance(payload, RemoveTrackCommandPayload):
+                    raise AssertionError(
+                        "Remove Track payload gate accepted an invalid value"
+                    )
+                result = coordinator.remove_track(
+                    payload.track_id,
                     expected=expected,
                 )
             return self._project_edit_result(origin, result)
@@ -3470,11 +3554,16 @@ class WorkspaceCommandRouter:
         )
         owner_error = None
         if result.error is not None:
+            details: list[tuple[str, str]] = []
+            cause = result.error.cause_code or result.error.details.get("core_code")
+            if isinstance(cause, str):
+                details.append(("cause_code", cause))
             owner_error = CommandOwnerError(
                 "editing",
                 result.error.code.value,
                 result.error.message,
                 phase="execute",
+                details=tuple(details),
             )
         return WorkspaceCommandResult(
             status,
@@ -4949,6 +5038,8 @@ __all__ = [
     "MediaRelinkConfirmation",
     "MediaReplaceConfirmation",
     "MediaStreamReselectConfirmation",
+    "AddTrackCommandPayload",
+    "RemoveTrackCommandPayload",
     "RenameTrackCommandPayload",
     "ReorderTrackCommandPayload",
     "CommandDialogCancelledPayload",

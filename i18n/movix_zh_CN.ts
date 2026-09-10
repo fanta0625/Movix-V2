@@ -599,14 +599,16 @@ No visible video; canonical silence</source>
         <translation>请先刷新当前命令状态。</translation>
     </message>
     <message>
-        <location filename="../src/movix/ui/qt/product_shell.py" line="2363"/>
         <source>Track name cannot be empty</source>
         <translation>轨道名称不能为空</translation>
     </message>
     <message>
-        <location filename="../src/movix/ui/qt/product_shell.py" line="2369"/>
         <source>Timeline track target is stale</source>
         <translation>时间线轨道目标已失效</translation>
+    </message>
+    <message>
+        <source>Non-empty track cannot be deleted</source>
+        <translation>无法删除包含内容的轨道</translation>
     </message>
     <message>
         <location filename="../src/movix/ui/qt/product_shell.py" line="2425"/>
@@ -1211,6 +1213,18 @@ No visible video; canonical silence</source>
         <location filename="../src/movix/ui/qt/resources/timeline/timeline_leaf.qml" line="942"/>
         <source>Move Track Down</source>
         <translation>下移轨道</translation>
+    </message>
+    <message>
+        <source>Add Video Track</source>
+        <translation>添加视频轨道</translation>
+    </message>
+    <message>
+        <source>Add Audio Track</source>
+        <translation>添加音频轨道</translation>
+    </message>
+    <message>
+        <source>Delete Track</source>
+        <translation>删除轨道</translation>
     </message>
 </context>
 <context>
