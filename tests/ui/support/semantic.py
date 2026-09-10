@@ -539,6 +539,84 @@ class TimelineDriver(QtSemanticDriver):
             raise AssertionError("Timeline has no Redo button")
         self._click_widget(button, description="Timeline Redo button")
 
+    def _card_edge_point(self, clip_id: str, *, edge: str | None = None) -> Any:
+        from PySide6.QtCore import QPointF
+
+        adapter = self.root
+        envelope = adapter._input_envelope()
+        if envelope is None:
+            raise AssertionError("Timeline has no active render envelope")
+        projection = adapter._render_owner.projection
+        if projection is None:
+            raise AssertionError("Timeline has no active projection")
+        visual_key = projection._resolve_visual_key(clip_id)
+        card = next(
+            (c for c in envelope.snapshot.cards if c.visual_key == visual_key),
+            None,
+        )
+        if card is None:
+            raise AssertionError(f"Timeline has no card for clip {clip_id!r}")
+        left, top, width, height = adapter._card_window_geometry(card, envelope)
+        if edge == "start":
+            x = left + 1
+        elif edge == "end":
+            x = left + width - 1
+        else:
+            x = left + width / 2
+        return QPointF(float(x), float(top + height / 2))
+
+    def click_clip(self, clip_id: str) -> None:
+        from PySide6.QtCore import QPoint, Qt
+        from PySide6.QtTest import QTest
+
+        point = self._card_edge_point(clip_id)
+        qpoint = QPoint(round(point.x()), round(point.y()))
+        QTest.mouseClick(
+            self.quick_view,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+            qpoint,
+        )
+        self.process_events()
+
+    def select_clip(self, clip_id: str) -> None:
+        self.click_clip(clip_id)
+
+    def trim_clip_end(self, clip_id: str, delta_pixels: float) -> None:
+        from PySide6.QtCore import QPoint, Qt
+        from PySide6.QtTest import QTest
+
+        point = self._card_edge_point(clip_id, edge="end")
+        start_pt = QPoint(round(point.x()), round(point.y()))
+        end_pt = QPoint(round(point.x() + delta_pixels), round(point.y()))
+
+        QTest.mousePress(
+            self.quick_view,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+            start_pt,
+        )
+        self.process_events()
+        QTest.mouseMove(
+            self.quick_view,
+            end_pt,
+        )
+        self.process_events()
+        QTest.mouseRelease(
+            self.quick_view,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+            end_pt,
+        )
+        self.process_events()
+
+    def press_delete_key(self) -> None:
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+
+        QTest.keyClick(self.root, Qt.Key.Key_Delete)
+        self.process_events()
+
 
 class PreviewDriver(QtSemanticDriver):
     """Drive Preview transport controls and expose its published state."""
@@ -605,6 +683,67 @@ class PreviewDriver(QtSemanticDriver):
         QTest.keyClick(slider, key)
         self.process_events()
 
+    def seek_to_time(self, target: Any) -> None:
+        """Seek playhead to target time via the semantic playhead slider."""
+        from fractions import Fraction
+        from PySide6.QtCore import QPoint, Qt
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QSlider
+
+        slider = self.find_child(QSlider, "movix-preview-playhead")
+        if not slider.isVisible() or not slider.isEnabled():
+            raise AssertionError("Preview playhead slider is not interactive")
+        edit_rate = self.root._edit_rate
+        if edit_rate is None:
+            raise AssertionError("Preview panel has no edit rate")
+        duration = self.root._duration
+        if duration.to_fraction() <= 0:
+            return
+        rate_frac = Fraction(edit_rate.numerator, edit_rate.denominator)
+        target_frame = round(float(target.to_fraction() * rate_frac))
+
+        from PySide6.QtWidgets import QStyle, QStyleOptionSlider
+
+        option = QStyleOptionSlider()
+        slider.initStyleOption(option)
+        handle = slider.style().subControlRect(
+            QStyle.ComplexControl.CC_Slider,
+            option,
+            QStyle.SubControl.SC_SliderHandle,
+            slider,
+        )
+        groove = slider.style().subControlRect(
+            QStyle.ComplexControl.CC_Slider,
+            option,
+            QStyle.SubControl.SC_SliderGroove,
+            slider,
+        )
+        if handle.isNull() or groove.isNull():
+            raise AssertionError("Preview playhead has no slider geometry")
+        start = handle.center()
+        span = groove.width() - handle.width()
+
+        target_x = None
+        for x in range(groove.left(), groove.right() + 1):
+            offset = x - groove.left() - handle.width() // 2
+            val = slider.style().sliderValueFromPosition(
+                slider.minimum(), slider.maximum(), offset, span
+            )
+            if val == target_frame:
+                target_x = x
+                break
+        if target_x is None:
+            fraction = min(1.0, max(0.0, float(target.to_fraction() / duration.to_fraction())))
+            target_x = groove.left() + handle.width() // 2 + round(span * fraction)
+
+        target_point = QPoint(target_x, start.y())
+        QTest.mousePress(slider, Qt.MouseButton.LeftButton, pos=start)
+        self.process_events()
+        QTest.mouseMove(slider, target_point)
+        self.process_events()
+        QTest.mouseRelease(slider, Qt.MouseButton.LeftButton, pos=target_point)
+        self.process_events()
+
     def timecode_text(self) -> str:
         from PySide6.QtWidgets import QLabel
 
@@ -652,6 +791,23 @@ class PreviewDriver(QtSemanticDriver):
             lambda: self.is_playing() == is_playing,
             description=f"Preview is_playing to be {is_playing!r}",
             observe=lambda: self.is_playing(),
+            timeout_ms=timeout_ms,
+        )
+
+    def wait_for_generation(
+        self, target_generation: int, *, timeout_ms: int = 5_000
+    ) -> None:
+        self.wait_for(
+            lambda: (
+                self.root.av_state is not None
+                and self.root.av_state.generation >= target_generation
+            ),
+            description=f"Preview generation to reach at least {target_generation}",
+            observe=lambda: (
+                self.root.av_state.generation
+                if self.root.av_state is not None
+                else None
+            ),
             timeout_ms=timeout_ms,
         )
 

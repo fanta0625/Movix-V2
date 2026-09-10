@@ -213,6 +213,7 @@ class AVPreviewCoordinator:
 
     def pause(self) -> AVPreviewState:
         self._ensure_open()
+        self._retry_pending = False
         status = self._state.playback_status
         if status in (
             PlaybackStatus.PAUSED,
@@ -306,11 +307,113 @@ class AVPreviewCoordinator:
             reset_device=self._device_epoch > 0,
         )
 
-    def _refresh_program(
+    def _begin_refresh(self) -> AVPreviewState:
+        """Enter refresh waiting phase: invalidate work, silence audio, bump generation."""
+        self._ensure_open()
+        self._capture_current_position()
+        was_error = self._state.playback_status is PlaybackStatus.ERROR
+        retained_error = self._state.error if was_error else None
+        was_ended = self._state.playback_status is PlaybackStatus.ENDED
+        requested = (
+            self._state.requested_playing
+            and not was_ended
+        )
+
+        old_generation = self._generation
+        self._generation += 1
+        self._cancel_workers(old_generation)
+
+        port_failure: PlaybackPortFailure | None = None
+        port_exception: BaseException | None = None
+
+        # Silence audio device and invalidate device epoch
+        if self._audio_device is not None and self._device_epoch > 0:
+            previous_epoch = self._device_epoch
+            self._device_epoch += 1
+            try:
+                if self._state.device_state is AudioDeviceRunState.ACTIVE:
+                    self._audio_device.suspend(device_epoch=previous_epoch)
+            except PlaybackPortFailure as error:
+                port_failure = error
+            except Exception as error:
+                port_exception = error
+            try:
+                self._audio_device.stop(device_epoch=previous_epoch)
+            except PlaybackPortFailure as error:
+                if port_failure is None and port_exception is None:
+                    port_failure = error
+            except Exception as error:
+                if port_failure is None and port_exception is None:
+                    port_exception = error
+
+        self._pending_audio_request = None
+        self._video_frames.clear()
+        self._video_request_pending = None
+        self._epoch_prepared = False
+        self._refresh_pending = True
+        self._retry_pending = False
+
+        if was_error:
+            updated_error = (
+                replace(
+                    retained_error,
+                    generation=self._generation,
+                    device_epoch=self._device_epoch,
+                )
+                if retained_error is not None
+                else None
+            )
+            self._state = replace(
+                self._state,
+                generation=self._generation,
+                device_epoch=self._device_epoch,
+                playback_status=PlaybackStatus.ERROR,
+                visual_status=VisualStatus.ERROR,
+                requested_playing=requested,
+                buffered_until=None,
+                submitted_until=None,
+                video_request=None,
+                audio_request=None,
+                frame=None,
+                error=updated_error,
+                device_state=AudioDeviceRunState.STOPPED,
+                pending_audio_work=False,
+                all_output_submitted=False,
+            )
+        else:
+            self._state = replace(
+                self._state,
+                generation=self._generation,
+                device_epoch=self._device_epoch,
+                playback_status=(
+                    PlaybackStatus.BUFFERING if requested else PlaybackStatus.PAUSED
+                ),
+                visual_status=VisualStatus.LOADING,
+                requested_playing=requested,
+                buffered_until=None,
+                submitted_until=None,
+                video_request=None,
+                audio_request=None,
+                frame=None,
+                error=None,
+                device_state=AudioDeviceRunState.STOPPED,
+                pending_audio_work=False,
+                all_output_submitted=False,
+            )
+
+        if port_exception is not None:
+            return self._set_caught_error(port_exception, "port")
+        if port_failure is not None:
+            return self._set_port_error(port_failure)
+        return self._state
+
+    def _complete_refresh(
         self,
         program: ProgramEvaluationSuccess,
+        *,
+        requested_playing: bool | None = None,
     ) -> AVPreviewState:
-        """Rebind this runtime to one freshly admitted Program value."""
+        """Bind freshly admitted Program and complete refresh with final generation."""
         self._ensure_open()
         projection = _ProgramPreviewProjection(program)
         if (
@@ -318,17 +421,43 @@ class AVPreviewCoordinator:
             or projection.timeline_id != self._timeline_id
         ):
             raise ValueError("Preview Program identity cannot change")
-        self._capture_current_position()
+        self._refresh_pending = False
         self._program_projection = projection
+
+        execute_queued_retry = getattr(self, "_retry_pending", False)
+        self._retry_pending = False
+
+        if requested_playing is None:
+            # Respect any pause/loss that occurred during refresh pending window
+            requested_playing = self._state.requested_playing
+        elif not requested_playing:
+            # Explicit pause / foreground loss during refresh also revokes queued retry
+            execute_queued_retry = False
+
         return self._new_generation(
             position=self._state.position,
-            requested_playing=self._state.requested_playing,
+            requested_playing=requested_playing,
             reset_device=self._device_epoch > 0,
+            clear_error=execute_queued_retry,
+            bump_generation=True,
         )
+
+    def _refresh_program(
+        self,
+        program: ProgramEvaluationSuccess,
+        *,
+        requested_playing: bool | None = None,
+    ) -> AVPreviewState:
+        return self._complete_refresh(program, requested_playing=requested_playing)
 
     def retry(self) -> AVPreviewState:
         self._ensure_open()
         if self._state.playback_status is not PlaybackStatus.ERROR:
+            return self._state
+        if getattr(self, "_refresh_pending", False):
+            # Record queued retry intent without dispatching on old Program.
+            # Strictly preserves existing playback/paused intent per PM-REQ-080.
+            self._retry_pending = True
             return self._state
         return self._new_generation(
             position=self._state.position,
@@ -340,6 +469,8 @@ class AVPreviewCoordinator:
     def pump(self) -> AVPreviewState:
         """Process one deterministic scheduler wakeup without owning a timer."""
         self._ensure_open()
+        if getattr(self, "_refresh_pending", False):
+            return self._state
         if self._state.playback_status is PlaybackStatus.PLAYING:
             if self._state.clock_kind is PlaybackClockKind.AUDIO_DEVICE:
                 if self._audio_device is None:
@@ -753,6 +884,7 @@ class AVPreviewCoordinator:
         requested_playing: bool,
         reset_device: bool,
         clear_error: bool = False,
+        bump_generation: bool = True,
     ) -> AVPreviewState:
         was_error = (
             hasattr(self, "_state")
@@ -791,7 +923,8 @@ class AVPreviewCoordinator:
                     self._audio_device.stop(device_epoch=previous_epoch)
                 except Exception:
                     pass
-        self._generation += 1
+        if bump_generation:
+            self._generation += 1
         self._pending_audio_request = None
         self._video_frames.clear()
         self._video_request_pending = None
@@ -1789,6 +1922,15 @@ class AVPreviewCoordinator:
             self._epoch_prepared = False
         self._cancel_workers(self._generation)
         self._pending_audio_request = None
+        if (
+            error.generation != self._generation
+            or error.device_epoch != self._device_epoch
+        ):
+            error = replace(
+                error,
+                generation=self._generation,
+                device_epoch=self._device_epoch,
+            )
         self._state = replace(
             self._state,
             device_epoch=self._device_epoch,

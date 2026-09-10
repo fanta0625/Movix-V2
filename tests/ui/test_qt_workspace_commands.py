@@ -1650,6 +1650,7 @@ def test_trim_commit_refreshes_exact_preview_once_and_undo_restores_once(
     preview_a._seek(Time.seconds(2))
     _accept_current_video_frame(runtime_a, label="trimmed-away")
     initial_coordinator = preview_a.coordinator
+    initial_generation = initial_coordinator.state.generation
     b_state = preview_b.coordinator.state
     refresh_calls = []
     refresh_project = preview_a.refresh_project
@@ -1668,11 +1669,11 @@ def test_trim_commit_refreshes_exact_preview_once_and_undo_restores_once(
 
     trimmed = preview_a.coordinator.state
     assert len(refresh_calls) == 1
-    assert preview_a.coordinator is not initial_coordinator
-    assert trimmed.generation == 1
-    assert trimmed.position == Time.zero()
+    assert preview_a.coordinator is initial_coordinator
+    assert trimmed.generation > initial_generation
+    assert trimmed.position == Time.seconds(2)
     assert trimmed.playback_status is PlaybackStatus.PAUSED
-    assert trimmed.visual_status is VisualStatus.LOADING
+    assert trimmed.visual_status is VisualStatus.GAP
     assert not trimmed.requested_playing
     assert trimmed.frame is None
     assert _history_cursor(window, runtime_a) == 1
@@ -1702,8 +1703,8 @@ def test_trim_commit_refreshes_exact_preview_once_and_undo_restores_once(
         restored_timeline.get_item("clip-v1-001").timeline_range.end
         == Time.seconds(4)
     )
-    assert preview_a.coordinator is not coordinator_before_undo
-    assert preview_a.coordinator.state.generation == 1
+    assert preview_a.coordinator is coordinator_before_undo
+    assert preview_a.coordinator.state.generation > trimmed.generation
     assert preview_b.coordinator.state is b_state
     _dispose(window)
 
@@ -1731,6 +1732,7 @@ def test_move_commit_refreshes_playing_preview_without_cross_tab_change(
     assert error is None
     assert observation.requested_playing
     initial_coordinator = preview_a.coordinator
+    initial_generation = initial_coordinator.state.generation
     b_state = preview_b.coordinator.state
     refresh_calls = []
     refresh_project = preview_a.refresh_project
@@ -1749,10 +1751,10 @@ def test_move_commit_refreshes_playing_preview_without_cross_tab_change(
 
     refreshed = preview_a.coordinator.state
     assert len(refresh_calls) == 1
-    assert preview_a.coordinator is not initial_coordinator
-    assert refreshed.generation == 1
-    assert not refreshed.requested_playing
-    assert refreshed.playback_status is PlaybackStatus.PAUSED
+    assert preview_a.coordinator is initial_coordinator
+    assert refreshed.generation > initial_generation
+    assert refreshed.requested_playing
+    assert refreshed.playback_status in (PlaybackStatus.PLAYING, PlaybackStatus.BUFFERING)
     assert refreshed.visual_status is VisualStatus.GAP
     assert refreshed.frame is None
     assert _history_cursor(window, runtime_a) == 1

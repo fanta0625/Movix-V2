@@ -670,6 +670,296 @@ def test_reset_failure_stops_old_epoch_and_enters_structured_error() -> None:
     assert ("stop", old_epoch) in harness.device.effects
 
 
+def test_begin_refresh_port_failure_enters_structured_error() -> None:
+    harness = _linked_harness()
+    _prime_audio_playback(harness)
+    harness.device.fail_next(
+        "suspend",
+        code="audio_output_io_failed",
+        message="injected suspend failure",
+    )
+
+    failed = harness.coordinator._begin_refresh()
+
+    assert failed.playback_status is PlaybackStatus.ERROR
+    assert failed.visual_status is VisualStatus.ERROR
+    assert failed.error is not None
+    assert failed.error.kind is PlaybackErrorKind.AUDIO_DEVICE
+    assert failed.error.code == "audio_output_io_failed"
+    assert failed.error.generation == failed.generation
+    assert failed.error.device_epoch == failed.device_epoch
+    assert failed.requested_playing is True
+
+    # _complete_refresh MUST retain ERROR, not silently recover or clear error
+    completed = harness.coordinator._complete_refresh(harness.coordinator.program)
+    assert completed.playback_status is PlaybackStatus.ERROR
+    assert completed.visual_status is VisualStatus.ERROR
+    assert completed.error is not None
+    assert completed.error.code == "audio_output_io_failed"
+    assert completed.error.generation == completed.generation
+    assert completed.error.device_epoch == completed.device_epoch
+    assert completed.requested_playing is True
+    assert completed.device_state is AudioDeviceRunState.STOPPED
+
+    # Only explicit retry() clears error and restores playback
+    retried = harness.coordinator.retry()
+    assert retried.playback_status in (
+        PlaybackStatus.PLAYING,
+        PlaybackStatus.BUFFERING,
+    )
+    assert retried.error is None
+    assert retried.requested_playing is True
+
+
+def test_begin_refresh_port_exception_enters_caught_error() -> None:
+    harness = _linked_harness()
+    _prime_audio_playback(harness)
+
+    def explode_stop(*, device_epoch: int) -> None:
+        raise RuntimeError("injected stop explosion")
+
+    harness.device.stop = explode_stop  # type: ignore[assignment]
+
+    failed = harness.coordinator._begin_refresh()
+
+    assert failed.playback_status is PlaybackStatus.ERROR
+    assert failed.visual_status is VisualStatus.ERROR
+    assert failed.error is not None
+    assert failed.error.kind is PlaybackErrorKind.PLAYBACK
+    assert failed.error.code == "preview_playback_port_exception"
+
+
+def test_refresh_preserves_existing_error_until_explicit_retry() -> None:
+    harness = _linked_harness()
+    _prime_audio_playback(harness)
+    harness.coordinator.accept_error(
+        PlaybackError(
+            generation=harness.coordinator.state.generation,
+            device_epoch=harness.coordinator.state.device_epoch,
+            kind=PlaybackErrorKind.MEDIA,
+            code="media_target_not_addressable",
+            message="injected media target error",
+        )
+    )
+    assert harness.coordinator.state.playback_status is PlaybackStatus.ERROR
+    assert harness.coordinator.state.error is not None
+    assert harness.coordinator.state.error.code == "media_target_not_addressable"
+    assert harness.coordinator.state.requested_playing is True
+
+    # 1. Begin refresh while already in error: retains error and increments generation
+    begun = harness.coordinator._begin_refresh()
+    assert begun.playback_status is PlaybackStatus.ERROR
+    assert begun.visual_status is VisualStatus.ERROR
+    assert begun.error is not None
+    assert begun.error.code == "media_target_not_addressable"
+    assert begun.error.generation == begun.generation
+    assert begun.error.device_epoch == begun.device_epoch
+    assert begun.requested_playing is True
+
+    # 2. Complete refresh with freshly admitted program: still retains error
+    completed = harness.coordinator._complete_refresh(harness.coordinator.program)
+    assert completed.playback_status is PlaybackStatus.ERROR
+    assert completed.visual_status is VisualStatus.ERROR
+    assert completed.error is not None
+    assert completed.error.code == "media_target_not_addressable"
+    assert completed.error.generation == completed.generation
+    assert completed.error.device_epoch == completed.device_epoch
+    assert completed.requested_playing is True
+    assert completed.device_state is AudioDeviceRunState.STOPPED
+
+    # 3. Only explicit retry() clears error and restores playback
+    retried = harness.coordinator.retry()
+    assert retried.playback_status in (
+        PlaybackStatus.PLAYING,
+        PlaybackStatus.BUFFERING,
+    )
+    assert retried.error is None
+    assert retried.requested_playing is True
+
+
+def test_retry_during_refresh_pending_paused_intent_executes_once_on_fresh_program() -> None:
+    """When paused and retry() is called once while refresh is pending, paused intent is preserved."""
+    harness = _linked_harness()
+    _prime_audio_playback(harness)
+    harness.coordinator.pause()
+    assert harness.coordinator.state.playback_status is PlaybackStatus.PAUSED
+    assert harness.coordinator.state.requested_playing is False
+    assert harness.coordinator.state.device_epoch > 0
+    init_gen = harness.coordinator.state.generation
+
+    # 1. Port failure during _begin_refresh
+    harness.device.fail_next(
+        "stop",
+        code="audio_output_io_failed",
+        message="injected stop failure",
+    )
+    failed = harness.coordinator._begin_refresh()
+    assert failed.playback_status is PlaybackStatus.ERROR
+    assert failed.error is not None
+    assert failed.error.code == "audio_output_io_failed"
+    assert failed.requested_playing is False
+    pending_gen = failed.generation
+    assert pending_gen == init_gen + 1
+    assert harness.video_decoder.pending_request is None
+    assert len(harness.audio_decoder.pending_requests) == 0
+
+    # 2. User clicks Retry ONCE while refresh is pending:
+    # Must preserve paused intent (requested_playing=False per PM-REQ-080) and issue no requests on old program
+    during_pending = harness.coordinator.retry()
+    assert during_pending.playback_status is PlaybackStatus.ERROR
+    assert during_pending.error is not None
+    assert during_pending.error.code == "audio_output_io_failed"
+    assert during_pending.requested_playing is False
+    assert harness.video_decoder.pending_request is None
+    assert len(harness.audio_decoder.pending_requests) == 0
+
+    # 3. Fresh Program arrives: queued retry executes automatically, user does not need to click again!
+    completed = harness.coordinator._complete_refresh(harness.coordinator.program)
+    assert completed.playback_status is PlaybackStatus.PAUSED
+    assert completed.error is None
+    assert completed.requested_playing is False
+    fresh_gen = completed.generation
+    assert fresh_gen > pending_gen
+    assert completed.device_state is AudioDeviceRunState.STOPPED
+    assert harness.video_decoder.pending_request is not None
+    assert harness.video_decoder.pending_request.generation == fresh_gen
+
+
+def test_retry_during_refresh_pending_playing_intent_executes_once_on_fresh_program() -> None:
+    """When playing and retry() is called once while refresh is pending, playing intent is preserved."""
+    harness = _linked_harness()
+    _prime_audio_playback(harness)
+    assert harness.coordinator.state.playback_status is PlaybackStatus.PLAYING
+    assert harness.coordinator.state.requested_playing is True
+    init_gen = harness.coordinator.state.generation
+
+    # 1. Port failure during _begin_refresh
+    harness.device.fail_next(
+        "suspend",
+        code="audio_output_io_failed",
+        message="injected suspend failure",
+    )
+    failed = harness.coordinator._begin_refresh()
+    assert failed.playback_status is PlaybackStatus.ERROR
+    assert failed.error is not None
+    assert failed.error.code == "audio_output_io_failed"
+    assert failed.requested_playing is True
+    pending_gen = failed.generation
+    assert pending_gen == init_gen + 1
+    assert harness.video_decoder.pending_request is None
+    assert len(harness.audio_decoder.pending_requests) == 0
+
+    # 2. User clicks Retry ONCE while refresh is pending:
+    # Must preserve playing intent (requested_playing=True) and issue no requests on old program
+    during_pending = harness.coordinator.retry()
+    assert during_pending.playback_status is PlaybackStatus.ERROR
+    assert during_pending.error is not None
+    assert during_pending.error.code == "audio_output_io_failed"
+    assert during_pending.requested_playing is True
+    assert harness.video_decoder.pending_request is None
+    assert len(harness.audio_decoder.pending_requests) == 0
+
+    # 3. Fresh Program arrives: queued retry executes automatically without second click!
+    completed = harness.coordinator._complete_refresh(harness.coordinator.program)
+    assert completed.playback_status in (
+        PlaybackStatus.PLAYING,
+        PlaybackStatus.BUFFERING,
+    )
+    assert completed.error is None
+    assert completed.requested_playing is True
+    fresh_gen = completed.generation
+    assert fresh_gen > pending_gen
+    assert harness.video_decoder.pending_request is not None
+    assert harness.video_decoder.pending_request.generation == fresh_gen
+
+    # 4. Old results from pending generation are stale and rejected
+    stale_frame = AVPreviewFrame(
+        generation=pending_gen,
+        clip_id="clip-video-left",
+        presentation_time=Time.zero(),
+        label="stale-old-program",
+    )
+    assert harness.coordinator.accept_video_frame(stale_frame) is completed
+
+
+def test_refresh_preserves_error_without_retry_until_explicit_retry_on_fresh_program() -> None:
+    """When user does not retry during pending, ERROR is preserved across fresh program until explicit retry."""
+    harness = _linked_harness()
+    _prime_audio_playback(harness)
+    init_gen = harness.coordinator.state.generation
+
+    # 1. Port failure during _begin_refresh
+    harness.device.fail_next(
+        "suspend",
+        code="audio_output_io_failed",
+        message="injected suspend failure",
+    )
+    failed = harness.coordinator._begin_refresh()
+    assert failed.playback_status is PlaybackStatus.ERROR
+    pending_gen = failed.generation
+
+    # 2. Complete refresh without any retry called: ERROR is preserved on fresh program
+    completed = harness.coordinator._complete_refresh(harness.coordinator.program)
+    assert completed.playback_status is PlaybackStatus.ERROR
+    assert completed.error is not None
+    assert completed.error.code == "audio_output_io_failed"
+    fresh_gen = completed.generation
+    assert fresh_gen > pending_gen
+    assert completed.error.generation == fresh_gen
+
+    # 3. Explicit retry after fresh program clears error and restores playback
+    retried = harness.coordinator.retry()
+    assert retried.playback_status in (
+        PlaybackStatus.PLAYING,
+        PlaybackStatus.BUFFERING,
+    )
+    assert retried.error is None
+    assert retried.generation > fresh_gen
+    assert harness.video_decoder.pending_request is not None
+    assert harness.video_decoder.pending_request.generation == retried.generation
+
+
+def test_retry_during_refresh_pending_cancelled_by_pause_keeps_error() -> None:
+    """Pause during refresh pending revokes queued retry: ERROR is retained, paused is kept, and no decode dispatched."""
+    harness = _linked_harness()
+    _prime_audio_playback(harness)
+    init_gen = harness.coordinator.state.generation
+
+    # 1. Port failure during _begin_refresh -> ERROR state
+    harness.device.fail_next(
+        "suspend",
+        code="audio_output_io_failed",
+        message="injected suspend failure",
+    )
+    failed = harness.coordinator._begin_refresh()
+    assert failed.playback_status is PlaybackStatus.ERROR
+    assert failed.error is not None
+    assert failed.error.code == "audio_output_io_failed"
+    pending_gen = failed.generation
+    assert pending_gen == init_gen + 1
+
+    # 2. Retry called while refresh is pending: queues retry intent
+    harness.coordinator.retry()
+    assert harness.coordinator.state.playback_status is PlaybackStatus.ERROR
+    assert getattr(harness.coordinator, "_retry_pending", False) is True
+
+    # 3. User / system calls pause(): MUST revoke queued retry and clear requested_playing
+    paused = harness.coordinator.pause()
+    assert paused.playback_status is PlaybackStatus.ERROR
+    assert paused.requested_playing is False
+    assert getattr(harness.coordinator, "_retry_pending", False) is False
+
+    # 4. Fresh Program completes: ERROR is retained, paused is kept, no decode dispatched!
+    completed = harness.coordinator._complete_refresh(harness.coordinator.program)
+    assert completed.playback_status is PlaybackStatus.ERROR
+    assert completed.error is not None
+    assert completed.error.code == "audio_output_io_failed"
+    assert completed.requested_playing is False
+    assert completed.device_state is AudioDeviceRunState.STOPPED
+    assert harness.video_decoder.pending_request is None
+    assert len(harness.audio_decoder.pending_requests) == 0
+
+
 def test_current_decoder_error_is_terminal_but_project_remains_read_only() -> None:
     harness = _linked_harness()
     before = create_project_semantic_snapshot(harness.project)

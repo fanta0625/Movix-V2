@@ -380,8 +380,13 @@ class _WorkspacePreviewRuntime(QObject):
         project.get_timeline(project.sequence.timeline_id)
         if project_revision is None:
             project_revision = self._session.observe().state.project_revision
+
+        if self._coordinator is not None:
+            state = self._coordinator._begin_refresh()
+            if self._controller is not None:
+                self._controller.display_state(state)
+
         self._invalidate_batch(stale=True)
-        self._release_stack()
         self._project = project
         self._project_revision = project_revision
         self._project_path = project_path
@@ -1024,7 +1029,10 @@ class _WorkspacePreviewRuntime(QObject):
             self._finish_admission(admission)
             return
         self._playback_correlation = delivery_correlation
-        self._start_stack(preflight.program)
+        if self._coordinator is not None and self._controller is not None:
+            self._refresh_stack(preflight.program)
+        else:
+            self._start_stack(preflight.program)
         self._finish_admission(admission)
 
     def _is_current_admission(self, admission: _PreviewAdmission) -> bool:
@@ -1086,6 +1094,40 @@ class _WorkspacePreviewRuntime(QObject):
         self._video_decoder = None
         self._audio_decoder = None
         self._playback_correlation = None
+
+    def _refresh_stack(self, program: object) -> None:
+        if self._coordinator is None or self._controller is None:
+            self._start_stack(program)
+            return
+
+        self._blocked_state = None
+        self._configure_program(program)
+        state = self._coordinator._complete_refresh(
+            program,
+            requested_playing=(
+                False if not self._is_foreground else None
+            ),
+        )
+        self._controller.display_state(state)
+
+        if self._playback_arbiter is not None:
+            if self._coordinator.state.requested_playing:
+                if (
+                    self._playback_arbiter.active_target
+                    is not PlaybackTargetKind.PROGRAM
+                ):
+                    self._playback_arbiter.notify_playing(
+                        PlaybackTargetKind.PROGRAM
+                    )
+            else:
+                if (
+                    self._playback_arbiter.active_target
+                    is PlaybackTargetKind.PROGRAM
+                ):
+                    self._playback_arbiter.notify_paused(
+                        PlaybackTargetKind.PROGRAM
+                    )
+        self._observation_callback(self.observe_preview())
 
     def _configure_program(self, program: object) -> None:
         edit_rate, duration, _has_audio = AVPreviewCoordinator.describe_program(program)
