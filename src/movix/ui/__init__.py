@@ -3,6 +3,7 @@
 from .intents import (
     DeleteClipIntent,
     MoveClipIntent,
+    MoveMarkerIntent,
     SplitClipIntent,
     TrimClipEndIntent,
     TrimClipStartIntent,
@@ -19,6 +20,7 @@ from .preview import (
 __all__ = [
     "DeleteClipIntent",
     "MoveClipIntent",
+    "MoveMarkerIntent",
     "PreviewError",
     "PreviewErrorKind",
     "PreviewFrame",

@@ -3240,3 +3240,14 @@ Fit两侧保留`32px` framing inset；空Sequence按`[0, 1s]`处理；Fit Select
 - **会话反馈**：成功后选择本次新增内容（linked pair 以 Video 为 primary）；焦点移交给 Timeline；playhead 保持原位不自动移动；视口做使主要结果可见的最小横向滚动，保持 zoom 不变；Program Monitor 经现有 fresh refresh 自动更新。
 - **失败与取消**：目标不存在、不兼容、locked、collision 或 revision/admission 失效时整体拒绝；Project/history/revision/dirty/selection/playhead/viewport 全部保持提交前状态。
 - **验证**：`tests/core/test_editor_overwrite_clips.py`、`tests/editing/test_overwrite_clips_edit.py`、`tests/app/test_timeline_overwrite.py`、`tests/ui/test_qt_source_timeline_overwrite_semantic.py` 覆盖空序列、非空序列、跨 Clip 边界分割、Video-only、Audio-only、linked A/V 与右侧新 link、锁定成员/companion、越界、未确认流、collision、stale、Undo/Redo、Save/Reopen、selection/playhead/viewport、多标签隔离与异步取消/迟到隔离。
+
+### 28.9 Sequence point marker 产品闭环（Accepted，2026-09-16）
+
+本节完成 `TE-REQ-066`–`TE-REQ-069` 与 `TE-SC-011` 的当前 Sequence 单点 marker 产品闭环：
+- **唯一 owner**：`movix.core.Sequence` 拥有 `markers`（`tuple[SequenceMarker, ...]`），`SequenceMarker` 与 closed `MarkerColor` 由 `movix.core` 公开；marker 不进入 Timeline graph，因此不延长节目内容、不制造黑场，也不与 Track/Clip/`AVClipLink` 争夺 owner。
+- **持久格式**：唯一 v0.4 `sequence` closed mapping 原子新增必填 `markers` 数组（`id`/`time`/`name`/`color`）；时间使用当前精确 `Time` 编码，`color` 是 closed token；marker 按 `(time, id)` 规范排序，ID 在 Sequence 内唯一，`time` 必须按 `edit_rate` 帧对齐。不新增 v0.5、兼容字段、fallback、第二 reader 或第二 writer。
+- **Command 与 Payload**：新增 `CommandId.EDIT_ADD_MARKER`/`EDIT_MOVE_MARKER`/`EDIT_RENAME_MARKER`/`EDIT_RECOLOR_MARKER`/`EDIT_DELETE_MARKER`，分别携带 `AddMarkerCommandPayload(time, name, color)`/`MoveMarkerCommandPayload(marker_id, new_time)`/`RenameMarkerCommandPayload(marker_id, new_name)`/`RecolorMarkerCommandPayload(marker_id, new_color)`/`DeleteMarkerCommandPayload(marker_id)`；均由 `movix.app` 导出并经唯一 `WorkspaceCommandRouter` 分发。
+- **用户入口**：Timeline ruler 渲染真实 marker pin；右键空白 ruler 提供 Add Marker Here，右键 marker 提供 Rename / 七种受控颜色 / Delete。左键选择与拖动经真实 Qt 指针路径，拖动 proposal 帧对齐、非负有界、可取消（Escape）且只在 release 时提交一次。
+- **选择与脏状态分离**：marker selection/hover 是 per-tab session-only 状态，不进入 Project/history/dirty/revision；新增、移动、重命名、改色、删除各自是一个可理解事务，产生 dirty 并进入同一 Undo/Redo 序列。
+- **节目语义**：marker 可位于 gap、Clip 边缘、节目 EOS、节目内容结束时间之后或空 Sequence；内容 move/trim/split/delete 不移动、不钳制、不删除 marker，Timeline navigation/Fit 覆盖真实 marker 尾部而节目 EOS 仍只由内容决定；Snap 新增可见 marker 目标，不创建隐藏吸附。
+- **验证**：`tests/core/test_sequence_marker.py`、`tests/editing/test_sequence_marker_edits.py`、`tests/app/test_sequence_marker_commands.py`、`tests/ui/test_timeline_marker_projection.py`、`tests/ui/test_qt_sequence_marker_semantic.py` 覆盖空序列、gap、Clip 边缘、EOS、EOS 之后、负时间、非帧对齐、重名、排序、颜色、选择、移动、重命名、改色、删除、Undo/Redo、Save/Reopen、stale、取消、多标签与与 Clip 编辑组合；正式 Windows 物理 console 人工验收见 [2026-09-16-sequence-point-marker.md](../../test/人工smoke/2026-09-16-sequence-point-marker.md)，当前标记 `DEFERRED`。

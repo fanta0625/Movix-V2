@@ -641,6 +641,26 @@ No visible video; canonical silence</source>
         <translation>轨道名称：</translation>
     </message>
     <message>
+        <source>Rename Marker</source>
+        <translation>重命名标记</translation>
+    </message>
+    <message>
+        <source>Marker name:</source>
+        <translation>标记名称：</translation>
+    </message>
+    <message>
+        <source>Marker name cannot be empty</source>
+        <translation>标记名称不能为空</translation>
+    </message>
+    <message>
+        <source>Marker {0}</source>
+        <translation>标记 {0}</translation>
+    </message>
+    <message>
+        <source>Sequence marker is no longer available</source>
+        <translation>序列标记已不可用</translation>
+    </message>
+    <message>
         <source>&amp;Import Media…</source>
         <translation>&amp;导入媒体…</translation>
     </message>
@@ -1245,6 +1265,50 @@ No visible video; canonical silence</source>
     <message>
         <source>Delete Track</source>
         <translation>删除轨道</translation>
+    </message>
+    <message>
+        <source>Add Marker Here</source>
+        <translation>在此添加标记</translation>
+    </message>
+    <message>
+        <source>Rename Marker...</source>
+        <translation>重命名标记...</translation>
+    </message>
+    <message>
+        <source>Color: </source>
+        <translation>颜色：</translation>
+    </message>
+    <message>
+        <source>Default</source>
+        <translation>默认</translation>
+    </message>
+    <message>
+        <source>Red</source>
+        <translation>红色</translation>
+    </message>
+    <message>
+        <source>Amber</source>
+        <translation>琥珀色</translation>
+    </message>
+    <message>
+        <source>Green</source>
+        <translation>绿色</translation>
+    </message>
+    <message>
+        <source>Blue</source>
+        <translation>蓝色</translation>
+    </message>
+    <message>
+        <source>Violet</source>
+        <translation>紫色</translation>
+    </message>
+    <message>
+        <source>Magenta</source>
+        <translation>品红色</translation>
+    </message>
+    <message>
+        <source>Delete Marker</source>
+        <translation>删除标记</translation>
     </message>
     <message>
         <source>Lock track</source>

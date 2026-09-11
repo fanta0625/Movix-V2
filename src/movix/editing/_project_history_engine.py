@@ -28,6 +28,7 @@ from ._project_history import (
     ProjectHistoryEntry,
     ProjectHistoryState,
     ProjectMutationTransaction,
+    SequenceMarkerCollectionChange,
     TimelineGraphChange,
     TimelineGraphParticipantState,
     TimelineTrackOrderChange,
@@ -381,6 +382,26 @@ def _apply_change(
                 {"reason": "sequence_identity_mismatch"},
             )
         candidate._replace_program_settings(target)
+        return candidate
+    if isinstance(change, SequenceMarkerCollectionChange):
+        expected = change.before if forward else change.after
+        target = change.after if forward else change.before
+        if change.sequence_id != candidate.sequence.id:
+            raise _EngineRejection(
+                ProjectEditingErrorCode.TARGET_STALE,
+                "Marker change does not match the candidate Sequence",
+                {"reason": "sequence_identity_mismatch"},
+            )
+        if candidate.sequence.markers != expected:
+            raise _EngineRejection(
+                conflict_code,
+                "Current Sequence markers do not match the declared expected state",
+                {
+                    "reason": "sequence_markers_state_mismatch",
+                    "sequence_id": change.sequence_id,
+                },
+            )
+        candidate._replace_sequence_markers(target)
         return candidate
     if isinstance(change, TimelineGraphChange):
         expected = change.before if forward else change.after

@@ -22,8 +22,10 @@ from ._project_document_fields import (
     _closed_mapping,
     _format_from_core,
     _link_document,
+    _marker_document,
     _metadata_document,
     _parse_link,
+    _parse_marker,
     _parse_metadata,
     _parse_program_settings,
     _parse_stream,
@@ -83,6 +85,10 @@ def target_project_to_v04_dict(
                     },
                 },
             },
+            "markers": [
+                _marker_document(marker)
+                for marker in project.sequence.markers
+            ],
         },
         "timeline": {
             "id": project.timeline.id,
@@ -139,7 +145,7 @@ def target_project_from_v04_dict(
         _require_fields(
             sequence_data,
             "sequence",
-            {"id", "name", "timeline_id", "program_settings"},
+            {"id", "name", "timeline_id", "program_settings", "markers"},
         )
         timeline_data = _closed_mapping(
             _required(root, "timeline", "timeline"), "timeline", None
@@ -191,6 +197,15 @@ def target_project_from_v04_dict(
             timeline_id=timeline_id,
             metadata=_parse_metadata(
                 _required(root, "metadata", "metadata"), "metadata"
+            ),
+            markers=tuple(
+                _parse_marker(value, f"sequence.markers[{index}]")
+                for index, value in enumerate(
+                    _array(
+                        _required(sequence_data, "markers", "sequence.markers"),
+                        "sequence.markers",
+                    )
+                )
             ),
         )
 

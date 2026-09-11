@@ -1267,6 +1267,7 @@ def test_qml_projection_contains_only_opaque_visual_state() -> None:
         "ticks",
         "cards",
         "playhead",
+        "markers",
         "selection",
         "dragOverlay",
         "viewport",

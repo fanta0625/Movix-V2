@@ -132,6 +132,7 @@ class Sequence:
     name: str
     timeline_id: EntityId
     program_settings: ProgramSettings
+    markers: tuple[SequenceMarker, ...] = ()
 ```
 
 固定语义：
@@ -141,6 +142,29 @@ class Sequence:
 - 第一代没有`current_sequence_id`、`main_sequence_id`、active flag或selector状态。
 - name是用户可见标签，不承担identity；改名不得重建Sequence或graph。
 - ProgramSettings属于Sequence aggregate，不属于Project全局或Timeline metadata。
+- `markers`是Sequence拥有的持久单点marker集合；它不进入Timeline graph，因此不延长节目内容、不制造隐含黑场，也不参与Track/Clip/`AVClipLink` graph真相。
+
+### 4.3.1 `SequenceMarker`
+
+当前package-public值对象：
+
+```python
+@dataclass(frozen=True, slots=True)
+class SequenceMarker:
+    id: EntityId
+    time: Time
+    name: str
+    color: MarkerColor = MarkerColor.DEFAULT
+```
+
+固定语义：
+
+- `id`是Sequence内唯一且稳定的marker identity；rename/move/recolor不改变它。
+- `time`是精确、非负的Sequence时间，且必须按`program_settings.edit_rate`帧对齐；Core禁止float近似。对齐校验由拥有edit rate的`Sequence`执行。
+- `name`是可见的非空名称；marker之间允许重名，名称不承担identity。
+- `color`是closed的`MarkerColor`受控token，不是raw RGB、Qt或主题值。Core只持久语义token，具体颜色由渲染owner映射。
+- Sequence内部按`(time, id)`规范排序；同一Sequence内marker ID唯一。
+- marker可以位于gap、Clip边缘、节目EOS、节目内容结束时间之后或空Sequence的任意合法非负时间。内容编辑不得静默移动、钳制或删除marker；ProgramSettings rate替换必须重新校验全部marker帧对齐，失败时原子保留旧Sequence。
 
 ### 4.4 目标 Project 聚合
 
@@ -277,6 +301,8 @@ Core Model只验证Project/Sequence/graph/对象identity和领域合法性；Ses
 ProgramCanvas
 ProgramSettings
 Sequence
+SequenceMarker
+MarkerColor
 ```
 
 `Project`的单数`sequence`/`timeline`观察、create、exact lookup及JSON签名由[Project JSON v0.4 Contract](../formats/PROJECT_JSON_V0_4.md)冻结并已按该形状实现；当前没有`sequences`/`timelines`集合、optional字段、runtime migration或兼容constructor。

@@ -9,6 +9,7 @@ from movix.core import (
     CoreError,
     EntityId,
     FrameRate,
+    MarkerColor,
     MediaClip,
     Time,
     TimeRange,
@@ -18,15 +19,20 @@ from movix.core import (
     TrackKind,
 )
 from movix.editing.project_edits import (
+    AddSequenceMarkerEdit,
     AddTrackEdit,
     AppendClipsEdit,
+    DeleteSequenceMarkerEdit,
     InsertClipsEdit,
     MoveClipEdit,
     MoveClipsEdit,
+    MoveSequenceMarkerEdit,
     OverwriteClipsEdit,
     ProjectEditOperation,
     ProjectEditRequest,
+    RecolorSequenceMarkerEdit,
     RemoveTrackEdit,
+    RenameSequenceMarkerEdit,
     ReorderTrackEdit,
     RenameTrackEdit,
     ReplaceProgramSettingsEdit,
@@ -659,6 +665,93 @@ class TimelineEditCoordinator:
             ),
             name="Set track sync lock",
             impact_summary=(track_id,),
+            expected=expected,
+        )
+
+    def add_sequence_marker(
+        self,
+        *,
+        time: Time,
+        name: str,
+        color: MarkerColor = MarkerColor.DEFAULT,
+        marker_id: EntityId | None = None,
+        expected: ProjectEditVersion | None = None,
+    ) -> ProjectEditResult:
+        return self.execute(
+            AddSequenceMarkerEdit(
+                time=time,
+                name=name,
+                color=color,
+                marker_id=marker_id,
+            ),
+            name="Add marker",
+            impact_summary=("sequence_marker",),
+            expected=expected,
+        )
+
+    def move_sequence_marker(
+        self,
+        marker_id: EntityId,
+        new_time: Time,
+        *,
+        expected: ProjectEditVersion | None = None,
+    ) -> ProjectEditResult:
+        return self.execute(
+            MoveSequenceMarkerEdit(
+                marker_id=marker_id,
+                new_time=new_time,
+            ),
+            name="Move marker",
+            impact_summary=(marker_id,),
+            expected=expected,
+        )
+
+    def rename_sequence_marker(
+        self,
+        marker_id: EntityId,
+        new_name: str,
+        *,
+        expected: ProjectEditVersion | None = None,
+    ) -> ProjectEditResult:
+        return self.execute(
+            RenameSequenceMarkerEdit(
+                marker_id=marker_id,
+                new_name=new_name,
+            ),
+            name="Rename marker",
+            impact_summary=(marker_id,),
+            expected=expected,
+        )
+
+    def recolor_sequence_marker(
+        self,
+        marker_id: EntityId,
+        new_color: MarkerColor,
+        *,
+        expected: ProjectEditVersion | None = None,
+    ) -> ProjectEditResult:
+        if not isinstance(new_color, MarkerColor):
+            raise TypeError("new_color must be a MarkerColor")
+        return self.execute(
+            RecolorSequenceMarkerEdit(
+                marker_id=marker_id,
+                new_color=new_color,
+            ),
+            name="Recolor marker",
+            impact_summary=(marker_id,),
+            expected=expected,
+        )
+
+    def delete_sequence_marker(
+        self,
+        marker_id: EntityId,
+        *,
+        expected: ProjectEditVersion | None = None,
+    ) -> ProjectEditResult:
+        return self.execute(
+            DeleteSequenceMarkerEdit(marker_id=marker_id),
+            name="Delete marker",
+            impact_summary=(marker_id,),
             expected=expected,
         )
 

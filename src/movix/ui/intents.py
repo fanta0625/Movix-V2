@@ -25,6 +25,22 @@ class TrimClipEndIntent:
 
 
 @dataclass(frozen=True, slots=True)
+class MoveMarkerIntent:
+    """One Qt-produced proposal to move a Sequence point marker."""
+
+    marker_id: EntityId
+    new_time: Time
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.marker_id, str) or not self.marker_id.strip():
+            raise ValueError("marker_id must be a non-empty EntityId")
+        if not isinstance(self.new_time, Time):
+            raise TypeError("new_time must be a Time")
+        if self.new_time < Time.zero():
+            raise ValueError("new_time must be non-negative")
+
+
+@dataclass(frozen=True, slots=True)
 class DeleteClipIntent:
     clip_id: EntityId
 
@@ -38,6 +54,7 @@ class SplitClipIntent:
 __all__ = [
     "DeleteClipIntent",
     "MoveClipIntent",
+    "MoveMarkerIntent",
     "SplitClipIntent",
     "TrimClipEndIntent",
     "TrimClipStartIntent",

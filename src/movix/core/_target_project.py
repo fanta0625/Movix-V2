@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Sequence as SequenceCollection
 from uuid import uuid4
 
 from ._media_locator_codec import ProjectDocumentContext
+from ._sequence_marker import SequenceMarker
 from ._sequence_program import ProgramSettings, Sequence
 from ._media_target import MediaPathFlavor, SemanticMediaTarget
 from ._target_timeline import Timeline, TimelineEditor
@@ -136,6 +137,7 @@ class Project:
         sequence_id: EntityId | None = None,
         timeline_id: EntityId | None = None,
         metadata: Metadata | None = None,
+        markers: SequenceCollection[SequenceMarker] = (),
     ) -> Project:
         resolved_project_id = (
             str(uuid4()) if project_id is None else validate_entity_id(project_id)
@@ -155,6 +157,7 @@ class Project:
             name=sequence_name,
             timeline_id=resolved_timeline_id,
             program_settings=program_settings,
+            markers=tuple(markers),
         )
         return cls(
             id=resolved_project_id,
@@ -410,6 +413,7 @@ class Project:
             name=self._sequence.name,
             timeline_id=self._sequence.timeline_id,
             program_settings=program_settings,
+            markers=self._sequence.markers,
         )
         previous = self._sequence
         self._sequence = replacement
@@ -418,6 +422,25 @@ class Project:
         except Exception:
             self._sequence = previous
             raise
+
+    def _replace_sequence_markers(
+        self, markers: SequenceCollection[SequenceMarker]
+    ) -> None:
+        """Atomically replace the Sequence-owned marker collection.
+
+        The replacement candidate is a complete new ``Sequence`` value, so all
+        marker identity, uniqueness and frame-alignment rules are validated
+        before the published Project changes. On failure the Project is left
+        exactly as it was.
+        """
+        replacement = Sequence(
+            id=self._sequence.id,
+            name=self._sequence.name,
+            timeline_id=self._sequence.timeline_id,
+            program_settings=self._sequence.program_settings,
+            markers=tuple(markers),
+        )
+        self._sequence = replacement
 
     def _validate_timeline(self, timeline: Timeline) -> None:
         editor = TimelineEditor(self, timeline.id)

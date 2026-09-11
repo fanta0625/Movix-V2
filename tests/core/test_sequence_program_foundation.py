@@ -158,7 +158,9 @@ def test_sequence_preserves_exact_identity_name_graph_and_settings() -> None:
         "name",
         "timeline_id",
         "program_settings",
+        "markers",
     )
+    assert sequence.markers == ()
     assert not hasattr(sequence, "__dict__")
     with pytest.raises(FrozenInstanceError):
         sequence.name = "Renamed"  # type: ignore[misc]
@@ -336,7 +338,7 @@ def test_target_model_reports_explicit_graph_owner_conflict() -> None:
 
 
 def test_cutover_exposes_only_the_accepted_sequence_program_surface() -> None:
-    assert len(core.__all__) == 58
+    assert len(core.__all__) == 60
     assert len(core.__all__) == len(set(core.__all__))
     for name in (
         "LegacyV02SequenceProgramCandidate",

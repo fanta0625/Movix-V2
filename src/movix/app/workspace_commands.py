@@ -13,6 +13,7 @@ from movix.core import (
     Asset,
     CoreError,
     EntityId,
+    MarkerColor,
     ProgramSettings,
     ProjectFormatError,
     Time,
@@ -188,6 +189,11 @@ class CommandId(str, Enum):
     EDIT_REMOVE_TRACK = "edit.remove_track"
     EDIT_SET_TRACK_LOCK = "edit.set_track_lock"
     EDIT_SET_TRACK_SYNC_LOCK = "edit.set_track_sync_lock"
+    EDIT_ADD_MARKER = "edit.add_marker"
+    EDIT_MOVE_MARKER = "edit.move_marker"
+    EDIT_RENAME_MARKER = "edit.rename_marker"
+    EDIT_RECOLOR_MARKER = "edit.recolor_marker"
+    EDIT_DELETE_MARKER = "edit.delete_marker"
     EDIT_APPLY_PROGRAM_SETTINGS = "edit.apply_program_settings"
     EDIT_APPEND = "edit.append"
     EDIT_INSERT = "edit.insert"
@@ -687,6 +693,66 @@ class SetTrackSyncLockCommandPayload:
     def __post_init__(self) -> None:
         _identity(self.track_id, "track_id")
         _strict_bool(self.sync_locked, "sync_locked")
+
+
+@dataclass(frozen=True, slots=True)
+class AddMarkerCommandPayload:
+    time: Time
+    name: str
+    color: MarkerColor = MarkerColor.DEFAULT
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.time, Time):
+            raise TypeError("time must be a Time")
+        if self.time < Time.zero():
+            raise ValueError("time must be non-negative")
+        if not isinstance(self.name, str) or not self.name.strip():
+            raise ValueError("name must be a visible non-empty string")
+        if not isinstance(self.color, MarkerColor):
+            raise TypeError("color must be a MarkerColor")
+
+
+@dataclass(frozen=True, slots=True)
+class MoveMarkerCommandPayload:
+    marker_id: EntityId
+    new_time: Time
+
+    def __post_init__(self) -> None:
+        _identity(self.marker_id, "marker_id")
+        if not isinstance(self.new_time, Time):
+            raise TypeError("new_time must be a Time")
+        if self.new_time < Time.zero():
+            raise ValueError("new_time must be non-negative")
+
+
+@dataclass(frozen=True, slots=True)
+class RenameMarkerCommandPayload:
+    marker_id: EntityId
+    new_name: str
+
+    def __post_init__(self) -> None:
+        _identity(self.marker_id, "marker_id")
+        if not isinstance(self.new_name, str) or not self.new_name.strip():
+            raise ValueError("new_name must be a visible non-empty string")
+
+
+@dataclass(frozen=True, slots=True)
+class RecolorMarkerCommandPayload:
+    marker_id: EntityId
+    new_color: MarkerColor
+
+    def __post_init__(self) -> None:
+        _identity(self.marker_id, "marker_id")
+        if not isinstance(self.new_color, MarkerColor):
+            raise TypeError("new_color must be a MarkerColor")
+
+
+@dataclass(frozen=True, slots=True)
+class DeleteMarkerCommandPayload:
+    marker_id: EntityId
+
+    def __post_init__(self) -> None:
+        _identity(self.marker_id, "marker_id")
 
 
 @dataclass(frozen=True, slots=True)
@@ -1530,6 +1596,76 @@ _COMMAND_DEFINITIONS = (
         "edit",
         "project_edit",
     ),
+    _definition(
+        CommandId.EDIT_ADD_MARKER,
+        _C,
+        None,
+        _LOCAL,
+        (AddMarkerCommandPayload,),
+        _NO_RESUME,
+        "editing.add_marker",
+        (_T, _P),
+        _PRODUCT,
+        "sequence_marker",
+        "edit",
+        "project_edit",
+    ),
+    _definition(
+        CommandId.EDIT_MOVE_MARKER,
+        _C,
+        None,
+        _LOCAL,
+        (MoveMarkerCommandPayload,),
+        _NO_RESUME,
+        "editing.move_marker",
+        (_T, _P),
+        _PRODUCT,
+        "sequence_marker",
+        "edit",
+        "project_edit",
+    ),
+    _definition(
+        CommandId.EDIT_RENAME_MARKER,
+        _C,
+        None,
+        _LOCAL,
+        (RenameMarkerCommandPayload,),
+        _NO_RESUME,
+        "editing.rename_marker",
+        (_T, _P),
+        _PRODUCT,
+        "sequence_marker",
+        "edit",
+        "project_edit",
+    ),
+    _definition(
+        CommandId.EDIT_RECOLOR_MARKER,
+        _C,
+        None,
+        _LOCAL,
+        (RecolorMarkerCommandPayload,),
+        _NO_RESUME,
+        "editing.recolor_marker",
+        (_T, _P),
+        _PRODUCT,
+        "sequence_marker",
+        "edit",
+        "project_edit",
+    ),
+    _definition(
+        CommandId.EDIT_DELETE_MARKER,
+        _C,
+        None,
+        _LOCAL,
+        (DeleteMarkerCommandPayload,),
+        _NO_RESUME,
+        "editing.delete_marker",
+        (_T, _P),
+        _PRODUCT,
+        "sequence_marker",
+        "edit",
+        "project_edit",
+    ),
     _definition(CommandId.EDIT_APPLY_PROGRAM_SETTINGS, _C, None, _LOCAL, (ProgramSettings,), _NO_RESUME, "editing.replace_program_settings", (_T, _P), _PRODUCT, "program_settings_apply", "edit", "project_edit"),
     _definition(
         CommandId.EDIT_APPEND,
@@ -1651,7 +1787,7 @@ _COMMAND_REGISTRY = MappingProxyType(
 )
 if (
     tuple(_COMMAND_REGISTRY) != tuple(CommandId)
-    or len(_COMMAND_REGISTRY) != 44
+    or len(_COMMAND_REGISTRY) != 49
     or any(key is not value.command_id for key, value in _COMMAND_REGISTRY.items())
 ):
     raise RuntimeError("Workspace command registry is incomplete or unordered")
@@ -3426,6 +3562,75 @@ class WorkspaceCommandRouter:
                 result = coordinator.set_track_sync_lock(
                     payload.track_id,
                     payload.sync_locked,
+                    expected=expected,
+                )
+            return self._project_edit_result(origin, result)
+        if invocation.command_id in {
+            CommandId.EDIT_ADD_MARKER,
+            CommandId.EDIT_MOVE_MARKER,
+            CommandId.EDIT_RENAME_MARKER,
+            CommandId.EDIT_RECOLOR_MARKER,
+            CommandId.EDIT_DELETE_MARKER,
+        }:
+            if b_projection is None or origin.target is None:
+                raise AssertionError(
+                    "Marker command requires an exact target projection"
+                )
+            session = self._workspace.get_project_session(
+                tab_id=origin.target.tab_id,
+                session_id=origin.target.session_id,
+            )
+            coordinator = TimelineEditCoordinator(project_session=session)
+            expected = b_projection.session.editing.version
+            payload = invocation.payload
+            if invocation.command_id is CommandId.EDIT_ADD_MARKER:
+                if not isinstance(payload, AddMarkerCommandPayload):
+                    raise AssertionError(
+                        "Add marker payload gate accepted an invalid value"
+                    )
+                result = coordinator.add_sequence_marker(
+                    time=payload.time,
+                    name=payload.name,
+                    color=payload.color,
+                    expected=expected,
+                )
+            elif invocation.command_id is CommandId.EDIT_MOVE_MARKER:
+                if not isinstance(payload, MoveMarkerCommandPayload):
+                    raise AssertionError(
+                        "Move marker payload gate accepted an invalid value"
+                    )
+                result = coordinator.move_sequence_marker(
+                    payload.marker_id,
+                    payload.new_time,
+                    expected=expected,
+                )
+            elif invocation.command_id is CommandId.EDIT_RENAME_MARKER:
+                if not isinstance(payload, RenameMarkerCommandPayload):
+                    raise AssertionError(
+                        "Rename marker payload gate accepted an invalid value"
+                    )
+                result = coordinator.rename_sequence_marker(
+                    payload.marker_id,
+                    payload.new_name,
+                    expected=expected,
+                )
+            elif invocation.command_id is CommandId.EDIT_RECOLOR_MARKER:
+                if not isinstance(payload, RecolorMarkerCommandPayload):
+                    raise AssertionError(
+                        "Recolor marker payload gate accepted an invalid value"
+                    )
+                result = coordinator.recolor_sequence_marker(
+                    payload.marker_id,
+                    payload.new_color,
+                    expected=expected,
+                )
+            else:
+                if not isinstance(payload, DeleteMarkerCommandPayload):
+                    raise AssertionError(
+                        "Delete marker payload gate accepted an invalid value"
+                    )
+                result = coordinator.delete_sequence_marker(
+                    payload.marker_id,
                     expected=expected,
                 )
             return self._project_edit_result(origin, result)

@@ -40,7 +40,12 @@ from shiboken6 import isValid
 
 from movix.app import CommandId
 from movix.core import Time, TimeRange
-from movix.ui import MoveClipIntent, TrimClipEndIntent, TrimClipStartIntent
+from movix.ui import (
+    MoveClipIntent,
+    MoveMarkerIntent,
+    TrimClipEndIntent,
+    TrimClipStartIntent,
+)
 from movix.ui.viewmodel.timeline import _format_time_label
 from movix.ui.viewmodel._timeline_render_projection import (
     _PixelGeometry,
@@ -49,6 +54,7 @@ from movix.ui.viewmodel._timeline_render_projection import (
     _TimelineRenderCard,
     _TimelineRenderCompanionAudioTrack,
     _TimelineRenderEnvelope,
+    _TimelineRenderMarker,
     _TimelineRenderPlayhead,
     _TimelineRenderRuler,
     _TimelineRenderSnapshot,
@@ -153,9 +159,11 @@ _SNAP_THRESHOLD_LOGICAL_PIXELS: Final[Fraction] = Fraction(8, 1)
 _SNAP_TARGET_PRIORITY: Final[dict[str, int]] = {
     "playhead": 0,
     "sequence_start": 1,
-    "content_eos": 2,
-    "clip_edge": 3,
+    "marker": 2,
+    "content_eos": 3,
+    "clip_edge": 4,
 }
+_MARKER_HIT_HALF_WIDTH: Final[Fraction] = Fraction(6, 1)
 
 
 class _PointerMode(str, Enum):
@@ -201,6 +209,18 @@ class _PointerState:
     press_scale: Fraction
     base_geometry: _PixelGeometry
     feedback_active: bool
+
+
+@dataclass(slots=True)
+class _MarkerPointerState:
+    """One session-only Sequence marker drag gesture."""
+
+    marker_id: str
+    press_window_x: Fraction
+    press_scale: Fraction
+    base_content_x: Fraction
+    base_time: Time
+    feedback_active: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -298,6 +318,9 @@ class _TimelineQuickAdapter(QWidget):
     track_header_intent_created = Signal(object)
     selected_clip_id_changed = Signal(object)
     selection_changed = Signal(object)
+    marker_selection_changed = Signal(object)
+    move_marker_intent_created = Signal(object)
+    marker_action_requested = Signal(object, object, object)
     drag_active_changed = Signal(bool)
     viewport_proposal = Signal(object)
     viewport_feedback = Signal(str)
@@ -351,6 +374,9 @@ class _TimelineQuickAdapter(QWidget):
         self._pending_frame_token: tuple[int, int, int, int] | None = None
         self._needs_owner_envelope = False
         self._pointer_state: _PointerState | None = None
+        self._marker_pointer: _MarkerPointerState | None = None
+        self._selected_marker_id: str | None = None
+        self._marker_drag_content_x: Fraction | None = None
         self._selected_clip_id: str | None = None
         self._selected_clip_ids: tuple[str, ...] = ()
         self._left_press_handled = False
@@ -409,6 +435,10 @@ class _TimelineQuickAdapter(QWidget):
     @property
     def has_active_drag(self) -> bool:
         return self._pointer_state is not None
+
+    @property
+    def has_active_marker_drag(self) -> bool:
+        return self._marker_pointer is not None
 
     @property
     def navigation_tail_high_water(self) -> Fraction | None:
@@ -481,6 +511,24 @@ class _TimelineQuickAdapter(QWidget):
         return envelope
 
     @_Slot(str, str)
+    def _on_marker_action_requested(
+        self,
+        marker_id: str,
+        action_value: str,
+        content_x: float,
+    ) -> None:
+        if not isinstance(marker_id, str) or not isinstance(action_value, str):
+            return
+        try:
+            resolved_x = _fraction_from_float(float(content_x))
+        except (TypeError, ValueError):
+            return
+        self.marker_action_requested.emit(
+            marker_id,
+            action_value,
+            max(Fraction(0, 1), resolved_x),
+        )
+
     def _on_track_header_action_requested(
         self,
         visual_key: str,
@@ -640,6 +688,29 @@ class _TimelineQuickAdapter(QWidget):
         position = _as_qpointf(window_pos)
         self._last_pointer_window_x = _fraction_from_float(position.x())
         self._focus_input()
+        marker = self._marker_hit_at(position, envelope)
+        if marker is not None:
+            self._selected_marker_id = marker.marker_id
+            self._marker_drag_content_x = marker.content_x
+            self._marker_pointer = _MarkerPointerState(
+                marker_id=marker.marker_id,
+                press_window_x=_fraction_from_float(position.x()),
+                press_scale=envelope.viewport_visual.scale_x,
+                base_content_x=marker.content_x,
+                base_time=marker.time,
+            )
+            self._hover_hit = None
+            self._set_pointer_visual()
+            self._publish_marker_visual()
+            self.marker_selection_changed.emit(marker.marker_id)
+            self._set_pointer_cursor(Qt.CursorShape.SizeHorCursor)
+            self._capture_pointer()
+            self.drag_active_changed.emit(True)
+            return True
+        if self._selected_marker_id is not None:
+            self._selected_marker_id = None
+            self._publish_marker_visual()
+            self.marker_selection_changed.emit(None)
         hit = self._hit_test_at(position, envelope)
         self._hover_hit = hit
         if hit is None:
@@ -699,6 +770,8 @@ class _TimelineQuickAdapter(QWidget):
             return False
         position = _as_qpointf(window_pos)
         self._last_pointer_window_x = _fraction_from_float(position.x())
+        if self._marker_pointer is not None:
+            return self._apply_marker_drag(position, envelope)
         state = self._pointer_state
         if state is None:
             self.update_hover(position)
@@ -747,11 +820,16 @@ class _TimelineQuickAdapter(QWidget):
         """Translate one release into at most one typed edit intent."""
 
         state = self._pointer_state
+        envelope = self._input_envelope()
+        if self._marker_pointer is not None:
+            if envelope is None:
+                self._finish_marker_gesture()
+                return None
+            return self._release_marker_pointer(_as_qpointf(window_pos), envelope)
         if state is None:
             self._left_press_handled = False
             self._clear_shared_seam_state()
             return None
-        envelope = self._input_envelope()
         if envelope is None:
             self._cancel_pointer_interaction(publish_overlay=False)
             return None
@@ -929,6 +1007,11 @@ class _TimelineQuickAdapter(QWidget):
             self._set_pointer_visual()
             self._set_pointer_cursor(Qt.CursorShape.ArrowCursor)
             return Qt.CursorShape.ArrowCursor
+        if self._marker_hit_at(_as_qpointf(window_pos), envelope) is not None:
+            self._hover_hit = None
+            self._set_pointer_visual()
+            self._set_pointer_cursor(Qt.CursorShape.SizeHorCursor)
+            return Qt.CursorShape.SizeHorCursor
         self._hover_hit = self._hit_test_at(_as_qpointf(window_pos), envelope)
         cursor = (
             Qt.CursorShape.SizeHorCursor
@@ -1150,6 +1233,55 @@ class _TimelineQuickAdapter(QWidget):
             self._active_target_track_id = resolved
             self._last_legal_target_track_id = resolved
         return self._last_legal_target_track_id
+
+    def _marker_window_x(
+        self,
+        marker: _TimelineRenderMarker,
+        envelope: _TimelineRenderEnvelope,
+    ) -> Fraction:
+        visual = envelope.viewport_visual
+        return (
+            _TIMELINE_GUTTER_WIDTH
+            + visual.framing_inset_x
+            + marker.content_x * visual.scale_x
+            - visual.pixel_scroll_x
+        )
+
+    def _marker_hit_at(
+        self,
+        window_pos: QPointF,
+        envelope: _TimelineRenderEnvelope,
+    ) -> _TimelineRenderMarker | None:
+        """Resolve the nearest visible marker pin under a pointer position."""
+
+        ruler_height = envelope.snapshot.ruler.geometry.height
+        window_y = _fraction_from_float(window_pos.y())
+        if window_y < 0 or window_y > ruler_height:
+            return None
+        current_x = _fraction_from_float(window_pos.x())
+        best: _TimelineRenderMarker | None = None
+        best_distance: Fraction | None = None
+        for marker in envelope.snapshot.markers:
+            distance = abs(current_x - self._marker_window_x(marker, envelope))
+            if distance > _MARKER_HIT_HALF_WIDTH:
+                continue
+            if best_distance is None or distance < best_distance:
+                best = marker
+                best_distance = distance
+        return best
+
+    def _marker_content_x_for_window_x(
+        self,
+        window_x: Fraction,
+        envelope: _TimelineRenderEnvelope,
+    ) -> Fraction:
+        visual = envelope.viewport_visual
+        return (
+            window_x
+            - _TIMELINE_GUTTER_WIDTH
+            - visual.framing_inset_x
+            + visual.pixel_scroll_x
+        ) / visual.scale_x
 
     def _hit_test_at(
         self,
@@ -1505,6 +1637,128 @@ class _TimelineQuickAdapter(QWidget):
             },
         )
 
+    def _publish_marker_visual(self) -> None:
+        quick_view = self._quick_view
+        if quick_view is None:
+            return
+        try:
+            root = quick_view.rootObject()
+            if root is not None:
+                self._set_qml_marker_visual(root)
+        except RuntimeError:
+            return
+
+    def _set_qml_marker_visual(self, root: object) -> None:
+        drag_x = self._marker_drag_content_x
+        pointer = self._marker_pointer
+        root.setProperty("markerSelectionId", self._selected_marker_id or "")
+        root.setProperty(
+            "markerDrag",
+            {}
+            if pointer is None or drag_x is None
+            else {
+                "active": True,
+                "markerId": pointer.marker_id,
+                "x": float(drag_x),
+            },
+        )
+
+    def _marker_snap_content_x(
+        self,
+        envelope: _TimelineRenderEnvelope,
+        *,
+        base_content_x: Fraction,
+        requested_content_x: Fraction,
+        exclude_marker_id: str,
+    ) -> tuple[Fraction, _SnapTarget | None]:
+        if not self._snap_enabled:
+            return requested_content_x, None
+        projection = self._render_owner.projection
+        if projection is None:
+            return requested_content_x, None
+        visible = envelope.viewport_visual.visible_scene_geometry
+        visible_end = visible.x + visible.width
+
+        def is_visible(content_x: Fraction) -> bool:
+            return visible.x <= content_x <= visible_end
+
+        candidates: list[tuple[Fraction, int, Fraction, _SnapTarget]] = []
+        targets: list[_SnapTarget] = []
+        playhead_x = envelope.snapshot.playhead.line_geometry.x
+        if is_visible(playhead_x):
+            targets.append(
+                _SnapTarget(
+                    "playhead",
+                    "Playhead",
+                    projection._playhead,
+                    playhead_x,
+                )
+            )
+        for card in envelope.snapshot.cards:
+            for content_x in (
+                card.geometry.x,
+                card.geometry.x + card.geometry.width,
+            ):
+                if is_visible(content_x):
+                    targets.append(
+                        _SnapTarget(
+                            "clip_edge",
+                            "Clip edge",
+                            projection._time_for_content_x(content_x),
+                            content_x,
+                        )
+                    )
+        if is_visible(Fraction(0, 1)):
+            targets.append(
+                _SnapTarget("sequence_start", "Sequence start", Time.zero(), Fraction(0, 1))
+            )
+        content_eos = projection._duration.to_fraction() * Fraction(
+            projection._pixels_per_second,
+            1,
+        )
+        if is_visible(content_eos):
+            targets.append(
+                _SnapTarget(
+                    "content_eos",
+                    "Content EOS",
+                    projection._duration,
+                    content_eos,
+                )
+            )
+        for marker in envelope.snapshot.markers:
+            if marker.marker_id == exclude_marker_id:
+                continue
+            if is_visible(marker.content_x):
+                targets.append(
+                    _SnapTarget(
+                        "marker",
+                        "Marker",
+                        marker.time,
+                        marker.content_x,
+                    )
+                )
+
+        for target in targets:
+            candidate = base_content_x + (target.content_x - base_content_x)
+            screen_distance = (
+                abs(target.content_x - requested_content_x)
+                * envelope.viewport_visual.scale_x
+            )
+            if screen_distance > _SNAP_THRESHOLD_LOGICAL_PIXELS:
+                continue
+            candidates.append(
+                (
+                    screen_distance,
+                    _SNAP_TARGET_PRIORITY[target.kind],
+                    candidate,
+                    target,
+                )
+            )
+        if not candidates:
+            return requested_content_x, None
+        _, _, snapped, target = min(candidates, key=lambda item: item[:2])
+        return snapped, target
+
     def _build_drag_overlay(
         self,
         state: _PointerState,
@@ -1669,6 +1923,88 @@ class _TimelineQuickAdapter(QWidget):
         self._last_trim_end_intent = intent
         return intent
 
+    def _apply_marker_drag(
+        self,
+        position: QPointF,
+        envelope: _TimelineRenderEnvelope,
+    ) -> bool:
+        pointer = self._marker_pointer
+        projection = self._render_owner.projection
+        if pointer is None or projection is None:
+            return False
+        current_x = _fraction_from_float(position.x())
+        if not pointer.feedback_active:
+            if abs(current_x - pointer.press_window_x) < QApplication.startDragDistance():
+                return True
+            pointer.feedback_active = True
+        requested = self._marker_content_x_for_window_x(current_x, envelope)
+        requested = max(Fraction(0, 1), requested)
+        snapped, target = self._marker_snap_content_x(
+            envelope,
+            base_content_x=pointer.base_content_x,
+            requested_content_x=requested,
+            exclude_marker_id=pointer.marker_id,
+        )
+        self._marker_drag_content_x = max(Fraction(0, 1), snapped)
+        self._set_snap_feedback(target)
+        self._publish_marker_visual()
+        self._set_pointer_cursor(Qt.CursorShape.SizeHorCursor)
+        return True
+
+    def _release_marker_pointer(
+        self,
+        position: QPointF,
+        envelope: _TimelineRenderEnvelope,
+    ) -> MoveMarkerIntent | None:
+        pointer = self._marker_pointer
+        projection = self._render_owner.projection
+        if pointer is None or projection is None:
+            self._finish_marker_gesture()
+            return None
+        current_x = _fraction_from_float(position.x())
+        if (
+            not pointer.feedback_active
+            and abs(current_x - pointer.press_window_x)
+            < QApplication.startDragDistance()
+        ):
+            self._finish_marker_gesture()
+            self.update_hover(position)
+            return None
+        requested = self._marker_content_x_for_window_x(current_x, envelope)
+        requested = max(Fraction(0, 1), requested)
+        snapped, _target = self._marker_snap_content_x(
+            envelope,
+            base_content_x=pointer.base_content_x,
+            requested_content_x=requested,
+            exclude_marker_id=pointer.marker_id,
+        )
+        new_time = projection._time_for_content_x(max(Fraction(0, 1), snapped))
+        intent = (
+            None
+            if new_time == pointer.base_time
+            else MoveMarkerIntent(pointer.marker_id, new_time)
+        )
+        self._finish_marker_gesture()
+        self.update_hover(position)
+        if intent is not None:
+            self.move_marker_intent_created.emit(intent)
+        return intent
+
+    def _finish_marker_gesture(self) -> None:
+        was_active = self._marker_pointer is not None
+        self._marker_pointer = None
+        self._marker_drag_content_x = None
+        self._set_snap_feedback(None)
+        self._left_press_handled = False
+        self._hover_hit = None
+        self._last_pointer_window_x = None
+        self._set_pointer_visual()
+        self._release_pointer_capture()
+        self._set_pointer_cursor(Qt.CursorShape.ArrowCursor)
+        self._publish_marker_visual()
+        if was_active:
+            self.drag_active_changed.emit(False)
+
     def _finish_pointer_gesture(self) -> None:
         was_active = self._pointer_state is not None
         if was_active:
@@ -1696,6 +2032,11 @@ class _TimelineQuickAdapter(QWidget):
         *,
         publish_overlay: bool = True,
     ) -> None:
+        if self._marker_pointer is not None:
+            self._marker_pointer = None
+            self._marker_drag_content_x = None
+            self._publish_marker_visual()
+            self.drag_active_changed.emit(False)
         was_active = self._pointer_state is not None
         if publish_overlay and was_active:
             self._publish_drag_overlay(_TimelineDragOverlay(()))
@@ -3408,6 +3749,8 @@ class _TimelineQuickAdapter(QWidget):
             return False
         if bool(root.property("trackActionMenuKey")):
             return True
+        if bool(root.property("markerActionMenuKey")):
+            return True
         try:
             gutter_width = float(
                 root.property("renderedTimelineGutterWidth")
@@ -3551,6 +3894,7 @@ class _TimelineQuickAdapter(QWidget):
         try:
             self._set_qml_theme_tokens(root)
             self._set_qml_snap_visual(root)
+            self._set_qml_marker_visual(root)
             projection = _qml_projection(envelope)
             root.setProperty("projection", projection)
             self._set_qml_rejection_visual(root)
@@ -3673,6 +4017,9 @@ class _TimelineQuickAdapter(QWidget):
             quick_root.trackHeaderActionRequested.connect(
                 self._on_track_header_action_requested
             )
+            quick_root.markerActionRequested.connect(
+                self._on_marker_action_requested
+            )
             quick_view.setContent(qml_url, component, quick_root)
             self._qml_component = component
         except Exception:
@@ -3720,6 +4067,7 @@ class _TimelineQuickAdapter(QWidget):
         if quick_root is not None:
             self._set_qml_theme_tokens(quick_root)
             self._set_qml_snap_visual(quick_root)
+            self._set_qml_marker_visual(quick_root)
         self._apply_current_owner_envelope()
         return self._renderer_state in {"ready", "degraded"}
 
@@ -4551,6 +4899,7 @@ def _empty_qml_projection() -> dict[str, object]:
             "layerZ": 0,
         },
         "selection": [],
+        "markers": [],
         "dragOverlay": [],
         "viewport": {
             "width": 0.0,
@@ -4852,6 +5201,7 @@ def _qml_projection(envelope: _TimelineRenderEnvelope) -> dict[str, object]:
             for card in snapshot.cards
         ],
         "playhead": _qml_playhead(snapshot.playhead),
+        "markers": [_qml_marker(marker) for marker in snapshot.markers],
         "selection": _qml_selection(envelope.selection_visual),
         "dragOverlay": _qml_drag_overlay(envelope.drag_overlay),
         "viewport": _qml_viewport(envelope.viewport_visual),
@@ -4864,6 +5214,17 @@ def _qml_geometry(geometry: _PixelGeometry) -> dict[str, float]:
         "y": float(geometry.y),
         "width": float(geometry.width),
         "height": float(geometry.height),
+    }
+
+
+def _qml_marker(marker: _TimelineRenderMarker) -> dict[str, object]:
+    return {
+        "markerId": marker.marker_id,
+        "label": marker.label,
+        "time": _format_time_label(marker.time),
+        "x": float(marker.content_x),
+        "colorToken": marker.color_token,
+        "layerZ": marker.z_order,
     }
 
 

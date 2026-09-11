@@ -55,7 +55,8 @@
           "denominator": 1
         }
       }
-    }
+    },
+    "markers": []
   },
   "timeline": {
     "id": "audio-only-timeline",

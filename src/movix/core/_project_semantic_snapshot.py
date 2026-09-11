@@ -9,6 +9,7 @@ from fractions import Fraction
 
 from ._expected_media_baseline_codec import encode_expected_media_baseline
 from ._media_target import LocalSemanticMediaTarget
+from ._sequence_marker import SequenceMarker
 from ._target_project import Project
 from ._types import JSONValue, Metadata
 from .models import (
@@ -90,6 +91,10 @@ def _project_semantic_document(project: Project) -> dict[str, JSONValue]:
                     ),
                 },
             },
+            "markers": [
+                _marker_document(marker)
+                for marker in project.sequence.markers
+            ],
         },
         "timeline": {
             "id": project.timeline.id,
@@ -100,6 +105,15 @@ def _project_semantic_document(project: Project) -> dict[str, JSONValue]:
                 _link_document(link) for link in project.timeline.av_clip_links
             ],
         },
+    }
+
+
+def _marker_document(marker: SequenceMarker) -> dict[str, JSONValue]:
+    return {
+        "id": marker.id,
+        "time": _time_document(marker.time),
+        "name": marker.name,
+        "color": marker.color.value,
     }
 
 

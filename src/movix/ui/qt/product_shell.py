@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from fractions import Fraction
 from pathlib import Path
 from typing import Callable
 from uuid import uuid4
@@ -39,6 +40,7 @@ except ModuleNotFoundError as error:
     raise
 
 from movix.app import (
+    AddMarkerCommandPayload,
     AddTrackCommandPayload,
     CommandDialogCancelledPayload,
     CommandId,
@@ -50,6 +52,7 @@ from movix.app import (
     CloseTaskAction,
     CloseTaskDecision,
     ContinueWorkspaceLifecycleRequest,
+    DeleteMarkerCommandPayload,
     ExitAggregateDecision,
     ExitTabDecision,
     ExitWorkspaceRequest,
@@ -59,12 +62,15 @@ from movix.app import (
     MediaRelinkConfirmation,
     MediaReplaceConfirmation,
     MediaStreamReselectConfirmation,
+    MoveMarkerCommandPayload,
     NewWorkspaceProjectRequest,
     OpenWorkspaceProjectRequest,
     ProjectTabStatus,
     ProjectTabState,
     ProjectSessionErrorCode,
+    RecolorMarkerCommandPayload,
     RemoveTrackCommandPayload,
+    RenameMarkerCommandPayload,
     RenameTrackCommandPayload,
     ReorderTrackCommandPayload,
     SelectionSummary,
@@ -100,11 +106,22 @@ from movix.app.playback_exclusion import (
 from movix.core import (
     AudioStream,
     FrameRate,
+    MarkerColor,
     Time,
     TrackKind,
     VideoStream,
 )
 from movix.media import MediaObservationScope
+
+_MARKER_COLOR_ACTIONS: dict[str, MarkerColor] = {
+    "color_default": MarkerColor.DEFAULT,
+    "color_red": MarkerColor.RED,
+    "color_amber": MarkerColor.AMBER,
+    "color_green": MarkerColor.GREEN,
+    "color_blue": MarkerColor.BLUE,
+    "color_violet": MarkerColor.VIOLET,
+    "color_magenta": MarkerColor.MAGENTA,
+}
 from movix.ui.viewmodel._timeline_render_projection import (
     _TimelineRenderProjectionOwner,
     _TimelineViewportProposal,
@@ -1982,6 +1999,19 @@ class WorkspaceWindow(QMainWindow):
         timeline.trim_end_intent_created.connect(
             lambda intent, owned=runtime: self._apply_intent(owned, intent)
         )
+        timeline.move_marker_intent_created.connect(
+            lambda intent, owned=runtime: self._apply_marker_intent(owned, intent)
+        )
+        timeline.marker_action_requested.connect(
+            lambda marker_id, action, content_x, owned=runtime: (
+                self._dispatch_marker_action(
+                    owned,
+                    marker_id,
+                    action,
+                    content_x,
+                )
+            )
+        )
         timeline.command_requested.connect(
             lambda command_id, at, owned=runtime: self._dispatch_timeline_command(
                 owned, command_id, at
@@ -2451,6 +2481,168 @@ class WorkspaceWindow(QMainWindow):
         self._command_router.publish_preview_observation(observation)
         self._project_actions(self._command_router.snapshot())
 
+    def _dispatch_marker_action(
+        self,
+        runtime: _TabRuntime,
+        marker_id: str,
+        action: str,
+        content_x: object,
+    ) -> None:
+        if not isinstance(action, str):
+            return
+        tab = next(
+            (
+                item
+                for item in self._workspace.observe().tabs
+                if item.tab_id == runtime.tab_id
+            ),
+            None,
+        )
+        if tab is None:
+            return
+        projection_owner = runtime.render_owner.projection
+        if projection_owner is None:
+            return
+        target = self._target_for_tab(tab)
+
+        def dispatch(command_id: CommandId, payload: object) -> None:
+            snapshot = self._command_router.snapshot()
+            result = self._command_router.dispatch(
+                WorkspaceCommandInvocation(
+                    f"marker-command-{uuid4().hex}",
+                    command_id,
+                    snapshot.workspace_revision,
+                    target=target,
+                    payload=payload,
+                )
+            )
+            self._accept_command_result(result)
+
+        if action == "add_here":
+            if not isinstance(content_x, Fraction):
+                return
+            add_time = projection_owner._time_for_content_x(content_x)
+            marker_count = len(
+                self._current_marker_ids(runtime)
+            )
+            dispatch(
+                CommandId.EDIT_ADD_MARKER,
+                AddMarkerCommandPayload(
+                    add_time,
+                    self.tr("Marker {0}").format(marker_count + 1),
+                ),
+            )
+            return
+
+        if action == "rename":
+            if not isinstance(marker_id, str) or not marker_id:
+                return
+            current_name = self._current_marker_name(runtime, marker_id)
+            if current_name is None:
+                return
+            renamed = self._prompt_marker_name(current_name)
+            if renamed is None:
+                return
+            if not renamed.strip():
+                self.statusBar().showMessage(
+                    self.tr("Marker name cannot be empty"),
+                    5_000,
+                )
+                return
+            dispatch(
+                CommandId.EDIT_RENAME_MARKER,
+                RenameMarkerCommandPayload(marker_id, renamed),
+            )
+            return
+
+        if action == "delete":
+            if not isinstance(marker_id, str) or not marker_id:
+                return
+            dispatch(
+                CommandId.EDIT_DELETE_MARKER,
+                DeleteMarkerCommandPayload(marker_id),
+            )
+            return
+
+        color_action = _MARKER_COLOR_ACTIONS.get(action)
+        if color_action is not None:
+            if not isinstance(marker_id, str) or not marker_id:
+                return
+            dispatch(
+                CommandId.EDIT_RECOLOR_MARKER,
+                RecolorMarkerCommandPayload(marker_id, color_action),
+            )
+
+    def _current_marker_name(
+        self,
+        runtime: _TabRuntime,
+        marker_id: str,
+    ) -> str | None:
+        session = self._workspace.get_project_session(
+            tab_id=runtime.tab_id,
+            session_id=runtime.session_id,
+        )
+        for marker in session.observe().project.sequence.markers:
+            if marker.id == marker_id:
+                return marker.name
+        return None
+
+    def _current_marker_ids(self, runtime: _TabRuntime) -> tuple[str, ...]:
+        session = self._workspace.get_project_session(
+            tab_id=runtime.tab_id,
+            session_id=runtime.session_id,
+        )
+        return tuple(
+            marker.id for marker in session.observe().project.sequence.markers
+        )
+
+    def _prompt_marker_name(self, current_name: str) -> str | None:
+        dialog = self._track_rename_dialog_factory(self)
+        dialog.setInputMode(QInputDialog.InputMode.TextInput)
+        dialog.setTextEchoMode(QLineEdit.EchoMode.Normal)
+        dialog.setWindowTitle(self.tr("Rename Marker"))
+        dialog.setLabelText(self.tr("Marker name:"))
+        dialog.setTextValue(current_name)
+        try:
+            if dialog.exec() != QDialog.DialogCode.Accepted:
+                return None
+            return dialog.textValue()
+        finally:
+            dialog.deleteLater()
+
+    def _apply_marker_intent(self, runtime: _TabRuntime, intent: object) -> None:
+        marker_id = getattr(intent, "marker_id", None)
+        new_time = getattr(intent, "new_time", None)
+        if not isinstance(marker_id, str) or not isinstance(new_time, Time):
+            return
+        tab = next(
+            (
+                item
+                for item in self._workspace.observe().tabs
+                if item.tab_id == runtime.tab_id
+            ),
+            None,
+        )
+        if tab is None:
+            return
+        target = self._target_for_tab(tab)
+        snapshot = self._command_router.snapshot()
+        result = self._command_router.dispatch(
+            WorkspaceCommandInvocation(
+                f"marker-move-{uuid4().hex}",
+                CommandId.EDIT_MOVE_MARKER,
+                snapshot.workspace_revision,
+                target=target,
+                payload=MoveMarkerCommandPayload(marker_id, new_time),
+            )
+        )
+        self._accept_command_result(result)
+        if result.status is CommandResultStatus.OWNER_ERROR:
+            self.statusBar().showMessage(
+                self.tr("Sequence marker is no longer available"),
+                5_000,
+            )
+
     def _apply_intent(self, runtime: _TabRuntime, intent: object) -> None:
         binding = runtime.drag_binding
         if binding is None:
@@ -2804,7 +2996,11 @@ class WorkspaceWindow(QMainWindow):
         if view_model is None:
             envelope = owner.publish_selection(**owner_kwargs)
         else:
-            envelope = owner.publish_view_model(view_model, **owner_kwargs)
+            envelope = owner.publish_view_model(
+                view_model,
+                markers=tuple(projection.session.project.sequence.markers),
+                **owner_kwargs,
+            )
         if envelope is None:
             return False
         if runtime.timeline._set_render_envelope(envelope):
@@ -2926,6 +3122,10 @@ class WorkspaceWindow(QMainWindow):
             ime_composing=ime_composing,
             timeline_drag_active=active,
         )
+        if runtime.timeline.has_active_marker_drag:
+            # A Sequence marker drag owns no Timeline clip binding; only the
+            # Escape arbitration above is needed so it stays cancellable.
+            return
         target = self._target_for_tab(tab)
         runtime.drag_binding = self._timeline_drag_owner.begin(
             target=target,
@@ -3001,7 +3201,11 @@ class WorkspaceWindow(QMainWindow):
 
     def _cancel_all_runtime_drags(self) -> None:
         for runtime in tuple(self._tabs_by_id.values()):
-            if runtime.drag_binding is not None or runtime.timeline.has_active_drag:
+            if (
+                runtime.drag_binding is not None
+                or runtime.timeline.has_active_drag
+                or runtime.timeline.has_active_marker_drag
+            ):
                 self._cancel_runtime_drag(runtime)
 
     def _publish_drag_inactive(self, runtime: _TabRuntime) -> None:

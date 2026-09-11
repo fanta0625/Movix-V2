@@ -11,6 +11,7 @@ from movix.core._project_semantic_snapshot import (
     ProjectSemanticSnapshot,
     create_project_semantic_snapshot,
 )
+from movix.core._sequence_marker import SequenceMarker
 from movix.core._target_project import _TargetProject
 from movix.core._sequence_program import ProgramSettings
 from movix.core._validation import validate_entity_id
@@ -334,6 +335,54 @@ class TimelineTrackStructureChange:
         return ("timeline_track_structure", self.timeline_id)
 
 
+@dataclass(frozen=True, slots=True, init=False)
+class SequenceMarkerCollectionChange:
+    """One atomic replacement of the complete Sequence-owned marker set."""
+
+    sequence_id: EntityId
+    before: tuple[SequenceMarker, ...]
+    after: tuple[SequenceMarker, ...]
+
+    def __init__(
+        self,
+        *,
+        sequence_id: EntityId,
+        before: Sequence[SequenceMarker],
+        after: Sequence[SequenceMarker],
+    ) -> None:
+        resolved_sequence_id = validate_entity_id(sequence_id)
+        before_values = _require_ordered_sequence(before, field_name="before")
+        after_values = _require_ordered_sequence(after, field_name="after")
+        for side_name, markers in (
+            ("before", before_values),
+            ("after", after_values),
+        ):
+            if any(not isinstance(marker, SequenceMarker) for marker in markers):
+                raise TypeError(f"{side_name} must contain SequenceMarker values")
+            marker_ids = [marker.id for marker in markers]
+            if len(marker_ids) != len(set(marker_ids)):
+                raise ValueError(f"{side_name} marker IDs must be unique")
+        object.__setattr__(self, "sequence_id", resolved_sequence_id)
+        object.__setattr__(
+            self,
+            "before",
+            tuple(sorted(before_values, key=lambda m: (m.time, m.id))),
+        )
+        object.__setattr__(
+            self,
+            "after",
+            tuple(sorted(after_values, key=lambda m: (m.time, m.id))),
+        )
+
+    @property
+    def is_no_op(self) -> bool:
+        return self.before == self.after
+
+    @property
+    def canonical_target(self) -> tuple[str, EntityId]:
+        return ("sequence_markers", self.sequence_id)
+
+
 @dataclass(frozen=True, slots=True)
 class ProgramSettingsChange:
     sequence_id: EntityId
@@ -398,6 +447,7 @@ ProjectChange: TypeAlias = (
     | TimelineTrackOrderChange
     | TimelineTrackStructureChange
     | ProgramSettingsChange
+    | SequenceMarkerCollectionChange
 )
 
 
@@ -461,6 +511,18 @@ def _merge_changes(
             before=previous.before,
             after=current.after,
         )
+    if isinstance(previous, SequenceMarkerCollectionChange) and isinstance(
+        current, SequenceMarkerCollectionChange
+    ):
+        if previous.sequence_id != current.sequence_id:
+            raise ValueError("Marker changes must keep Sequence identity")
+        if previous.after != current.before:
+            raise ValueError("Consecutive marker changes must have a continuous state")
+        return SequenceMarkerCollectionChange(
+            sequence_id=previous.sequence_id,
+            before=previous.before,
+            after=current.after,
+        )
     raise ValueError("Only changes from the same closed family can be merged")
 
 
@@ -486,6 +548,7 @@ class ProjectChangeSet:
                     TimelineTrackStructureChange,
                     ProgramSettingsChange,
                     AssetCollectionChange,
+                    SequenceMarkerCollectionChange,
                 ),
             ):
                 raise TypeError("ProjectChangeSet accepts only closed Project changes")
@@ -549,8 +612,15 @@ def _validate_change_correlation(
         for change in changes.application_order
         if isinstance(change, ProgramSettingsChange)
     )
+    marker_changes = tuple(
+        change
+        for change in changes.application_order
+        if isinstance(change, SequenceMarkerCollectionChange)
+    )
     if any(change.sequence_id != sequence_id for change in settings_changes):
         raise ValueError("Settings changes must match the correlated Sequence")
+    if any(change.sequence_id != sequence_id for change in marker_changes):
+        raise ValueError("Marker changes must match the correlated Sequence")
     if any(change.project_id != project_id for change in asset_changes):
         raise ValueError("Asset changes must match the correlated Project")
 

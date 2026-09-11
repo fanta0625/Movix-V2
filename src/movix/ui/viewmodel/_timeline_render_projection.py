@@ -5,7 +5,7 @@ from fractions import Fraction
 from typing import Final
 from uuid import uuid4
 
-from movix.core import EntityId, FrameRate, Time, TimeRange
+from movix.core import EntityId, FrameRate, MarkerColor, SequenceMarker, Time, TimeRange
 
 from .time_mapping import pixel_x_to_time
 from .timeline import (
@@ -58,6 +58,20 @@ _DRAG_OVERLAY_Z_ORDER: Final[int] = _CLIP_Z_ORDER + 15
 _SELECTION_VISUAL_TOKENS: Final[frozenset[str]] = frozenset(
     {"selected", "primary"}
 )
+
+# Controlled Core marker color tokens map to the closed theme token set; the
+# Qt layer resolves them to concrete colors. Core never persists raw RGB.
+_MARKER_COLOR_THEME_TOKENS: Final[dict[MarkerColor, str]] = {
+    MarkerColor.DEFAULT: "accent",
+    MarkerColor.RED: "error",
+    MarkerColor.AMBER: "warning",
+    MarkerColor.GREEN: "success",
+    MarkerColor.BLUE: "brand_blue",
+    MarkerColor.VIOLET: "brand_violet",
+    MarkerColor.MAGENTA: "brand_magenta",
+}
+_MARKER_Z_ORDER: Final[int] = 34
+_MARKER_HIT_LANE_HEIGHT: Final[int] = 14
 
 
 @dataclass(frozen=True, slots=True)
@@ -376,6 +390,29 @@ class _TimelineViewportVisual:
 
 
 @dataclass(frozen=True, slots=True)
+class _TimelineRenderMarker:
+    """One visible Sequence point marker projected onto the ruler."""
+
+    marker_id: str
+    label: str
+    time: Time
+    content_x: Fraction
+    color_token: str
+    z_order: int = _MARKER_Z_ORDER
+
+    def __post_init__(self) -> None:
+        _identity(self.marker_id, "marker_id")
+        if not isinstance(self.label, str):
+            raise TypeError("marker label must be a string")
+        if not isinstance(self.time, Time):
+            raise TypeError("marker time must be a Time")
+        if self.time < Time.zero():
+            raise ValueError("marker time must not be negative")
+        _fraction_scalar(self.content_x, "marker content_x")
+        _identity(self.color_token, "marker color_token")
+
+
+@dataclass(frozen=True, slots=True)
 class _TimelineRenderPlayhead:
     """Leaf-only playhead visual projected from one per-tab runtime Time."""
 
@@ -402,8 +439,16 @@ class _TimelineRenderSnapshot:
     clips: tuple[_TimelineRenderClip, ...]
     cards: tuple[_TimelineRenderCard, ...]
     resource_visuals: tuple[_TimelineResourceVisual, ...]
+    markers: tuple[_TimelineRenderMarker, ...] = ()
 
     def __post_init__(self) -> None:
+        if not isinstance(self.markers, tuple):
+            raise TypeError("markers must be a tuple")
+        if any(
+            not isinstance(marker, _TimelineRenderMarker)
+            for marker in self.markers
+        ):
+            raise TypeError("markers must contain _TimelineRenderMarker values")
         if not isinstance(self.resource_visuals, tuple):
             raise TypeError("resource_visuals must be a tuple")
         if any(
@@ -573,6 +618,7 @@ class _TimelineRenderProjection:
         "_clip_ids_by_visual_key",
         "_duration",
         "_edit_rate",
+        "_markers",
         "_playhead",
         "_pixels_per_second",
         "_snapshot",
@@ -585,6 +631,7 @@ class _TimelineRenderProjection:
         self,
         view_model: TimelineViewModel,
         *,
+        markers: tuple[SequenceMarker, ...] = (),
         playhead: Time | None = None,
         track_key_namespace: str | None = None,
     ) -> None:
@@ -593,8 +640,8 @@ class _TimelineRenderProjection:
         self._pixels_per_second = view_model.pixels_per_second
         self._edit_rate = view_model.edit_rate
         self._duration = view_model.duration
-        self._playhead = _validate_playhead(
-            Time.zero() if playhead is None else playhead
+        self._markers = tuple(markers)
+        self._playhead = _validate_playhead(            Time.zero() if playhead is None else playhead
         )
         self._clip_ids_by_visual_key: dict[str, EntityId] = {}
         self._visual_keys_by_clip_id: dict[EntityId, str] = {}
@@ -615,6 +662,7 @@ class _TimelineRenderProjection:
         projection._pixels_per_second = self._pixels_per_second
         projection._edit_rate = self._edit_rate
         projection._duration = self._duration
+        projection._markers = self._markers
         projection._playhead = resolved_playhead
         projection._clip_ids_by_visual_key = dict(self._clip_ids_by_visual_key)
         projection._visual_keys_by_clip_id = dict(self._visual_keys_by_clip_id)
@@ -652,6 +700,7 @@ class _TimelineRenderProjection:
         projection._pixels_per_second = self._pixels_per_second
         projection._edit_rate = self._edit_rate
         projection._duration = self._duration
+        projection._markers = self._markers
         projection._playhead = self._playhead
         projection._clip_ids_by_visual_key = dict(self._clip_ids_by_visual_key)
         projection._visual_keys_by_clip_id = dict(self._visual_keys_by_clip_id)
@@ -731,6 +780,7 @@ class _TimelineRenderProjection:
         projection._pixels_per_second = self._pixels_per_second
         projection._edit_rate = self._edit_rate
         projection._duration = self._duration
+        projection._markers = self._markers
         projection._playhead = self._playhead
         projection._clip_ids_by_visual_key = dict(self._clip_ids_by_visual_key)
         projection._visual_keys_by_clip_id = dict(self._visual_keys_by_clip_id)
@@ -808,6 +858,28 @@ class _TimelineRenderProjection:
         view_model: TimelineViewModel,
     ) -> _TimelineRenderSnapshot:
         content_width = Fraction(view_model.content_width)
+        marker_visuals = tuple(
+            _TimelineRenderMarker(
+                marker_id=marker.id,
+                label=_render_label(
+                    marker.name,
+                    fallback=_system_fallback_label("Marker"),
+                    forbidden=(marker.id,),
+                ),
+                time=marker.time,
+                content_x=(
+                    marker.time.to_fraction()
+                    * view_model.pixels_per_second
+                ),
+                color_token=_MARKER_COLOR_THEME_TOKENS[marker.color],
+            )
+            for marker in self._markers
+        )
+        if marker_visuals:
+            content_width = max(
+                content_width,
+                max(marker.content_x for marker in marker_visuals),
+            )
 
         clips_by_track: dict[int, tuple[ClipView, ...]] = {
             track.index: tuple(
@@ -1159,6 +1231,7 @@ class _TimelineRenderProjection:
             clips=tuple(clips),
             cards=tuple(cards),
             resource_visuals=resource_visuals,
+            markers=marker_visuals,
         )
 
 
@@ -1233,6 +1306,7 @@ class _TimelineRenderProjectionOwner:
         self,
         view_model: TimelineViewModel,
         *,
+        markers: tuple[SequenceMarker, ...] = (),
         playhead: Time | None = None,
         tab_id: str,
         session_id: str,
@@ -1256,6 +1330,7 @@ class _TimelineRenderProjectionOwner:
             return None
         projection = _TimelineRenderProjection(
             view_model,
+            markers=tuple(markers),
             playhead=resolved_playhead,
             track_key_namespace=uuid4().hex,
         )

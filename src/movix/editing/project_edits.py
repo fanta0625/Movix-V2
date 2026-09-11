@@ -17,6 +17,8 @@ from movix.core import (
     ErrorCode,
     ExpectedMediaBaseline,
     LocalSemanticMediaTarget,
+    MarkerColor,
+    SequenceMarker,
     Time,
     TimeRange,
     TrackKind,
@@ -32,6 +34,7 @@ from ._project_history import (
     ProjectChange,
     ProjectChangeSet,
     ProjectMutationTransaction,
+    SequenceMarkerCollectionChange,
     TimelineGraphChange,
     TimelineGraphParticipantState,
     TimelineTrackOrderChange,
@@ -401,6 +404,190 @@ class SetTrackSyncLockEdit:
 
 
 @dataclass(frozen=True, slots=True)
+class AddSequenceMarkerEdit:
+    """Create one Sequence-owned point marker."""
+
+    time: Time
+    name: str
+    color: MarkerColor = MarkerColor.DEFAULT
+    marker_id: EntityId | None = None
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "time",
+            _require_time(self.time, field_name="time"),
+        )
+        if not isinstance(self.name, str) or not self.name.strip():
+            raise ValueError("name must be a visible non-empty string")
+        if not isinstance(self.color, MarkerColor):
+            raise TypeError("color must be a MarkerColor")
+        if self.marker_id is not None:
+            object.__setattr__(
+                self,
+                "marker_id",
+                _require_entity_id(self.marker_id, field_name="marker_id"),
+            )
+
+
+@dataclass(frozen=True, slots=True)
+class MoveSequenceMarkerEdit:
+    marker_id: EntityId
+    new_time: Time
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "marker_id",
+            _require_entity_id(self.marker_id, field_name="marker_id"),
+        )
+        object.__setattr__(
+            self,
+            "new_time",
+            _require_time(self.new_time, field_name="new_time"),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class RenameSequenceMarkerEdit:
+    marker_id: EntityId
+    new_name: str
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "marker_id",
+            _require_entity_id(self.marker_id, field_name="marker_id"),
+        )
+        if not isinstance(self.new_name, str) or not self.new_name.strip():
+            raise ValueError("new_name must be a visible non-empty string")
+
+
+@dataclass(frozen=True, slots=True)
+class RecolorSequenceMarkerEdit:
+    marker_id: EntityId
+    new_color: MarkerColor
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "marker_id",
+            _require_entity_id(self.marker_id, field_name="marker_id"),
+        )
+        if not isinstance(self.new_color, MarkerColor):
+            raise TypeError("new_color must be a MarkerColor")
+
+
+@dataclass(frozen=True, slots=True)
+class DeleteSequenceMarkerEdit:
+    marker_id: EntityId
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "marker_id",
+            _require_entity_id(self.marker_id, field_name="marker_id"),
+        )
+
+
+def _apply_marker_operation(
+    candidate: _TargetProject,
+    operation: AddSequenceMarkerEdit
+    | MoveSequenceMarkerEdit
+    | RenameSequenceMarkerEdit
+    | RecolorSequenceMarkerEdit
+    | DeleteSequenceMarkerEdit,
+) -> None:
+    markers = candidate.sequence.markers
+    if isinstance(operation, AddSequenceMarkerEdit):
+        marker_id = (
+            f"marker-{uuid4().hex}"
+            if operation.marker_id is None
+            else operation.marker_id
+        )
+        if any(marker.id == marker_id for marker in markers):
+            raise CoreError(
+                ErrorCode.DUPLICATE_ID,
+                "Sequence marker ID already exists",
+                entity_id=marker_id,
+                path=f"sequence.markers.{marker_id}",
+            )
+        candidate._replace_sequence_markers(
+            (
+                *markers,
+                SequenceMarker(
+                    id=marker_id,
+                    time=operation.time,
+                    name=operation.name,
+                    color=operation.color,
+                ),
+            )
+        )
+        return
+
+    index = next(
+        (i for i, marker in enumerate(markers) if marker.id == operation.marker_id),
+        None,
+    )
+    if index is None:
+        raise CoreError(
+            ErrorCode.ENTITY_NOT_FOUND,
+            "Sequence marker was not found",
+            entity_id=operation.marker_id,
+            path=f"sequence.markers.{operation.marker_id}",
+            details={"entity_type": "sequence_marker"},
+        )
+
+    if isinstance(operation, DeleteSequenceMarkerEdit):
+        candidate._replace_sequence_markers(
+            markers[:index] + markers[index + 1 :]
+        )
+        return
+
+    current = markers[index]
+    if isinstance(operation, MoveSequenceMarkerEdit):
+        replacement = SequenceMarker(
+            id=current.id,
+            time=operation.new_time,
+            name=current.name,
+            color=current.color,
+        )
+    elif isinstance(operation, RenameSequenceMarkerEdit):
+        replacement = SequenceMarker(
+            id=current.id,
+            time=current.time,
+            name=operation.new_name,
+            color=current.color,
+        )
+    elif isinstance(operation, RecolorSequenceMarkerEdit):
+        replacement = SequenceMarker(
+            id=current.id,
+            time=current.time,
+            name=current.name,
+            color=operation.new_color,
+        )
+    else:
+        raise AssertionError("closed marker operation union was not exhausted")
+
+    candidate._replace_sequence_markers(
+        markers[:index] + (replacement,) + markers[index + 1 :]
+    )
+
+
+def _is_marker_operation(operation: object) -> bool:
+    return isinstance(
+        operation,
+        (
+            AddSequenceMarkerEdit,
+            MoveSequenceMarkerEdit,
+            RenameSequenceMarkerEdit,
+            RecolorSequenceMarkerEdit,
+            DeleteSequenceMarkerEdit,
+        ),
+    )
+
+
+@dataclass(frozen=True, slots=True)
 class AppendClipsEdit:
     asset_id: EntityId
     source_range: TimeRange
@@ -739,6 +926,11 @@ ProjectEditOperation: TypeAlias = (
     | AppendClipsEdit
     | InsertClipsEdit
     | OverwriteClipsEdit
+    | AddSequenceMarkerEdit
+    | MoveSequenceMarkerEdit
+    | RenameSequenceMarkerEdit
+    | RecolorSequenceMarkerEdit
+    | DeleteSequenceMarkerEdit
 )
 
 
@@ -763,6 +955,11 @@ _OPERATION_TYPES = (
     AppendClipsEdit,
     InsertClipsEdit,
     OverwriteClipsEdit,
+    AddSequenceMarkerEdit,
+    MoveSequenceMarkerEdit,
+    RenameSequenceMarkerEdit,
+    RecolorSequenceMarkerEdit,
+    DeleteSequenceMarkerEdit,
 )
 
 
@@ -896,6 +1093,10 @@ def _build_project_mutation_transaction(
                     metadata=current.metadata,
                 ),
             )
+        elif _is_marker_operation(operation):
+            if "markers" not in family_order:
+                family_order.append("markers")
+            _apply_marker_operation(working, operation)
         else:
             if "graph" not in family_order:
                 family_order.append("graph")
@@ -925,10 +1126,20 @@ def _build_project_mutation_transaction(
             after=working.assets,
         )
     )
+    markers_change = (
+        None
+        if candidate.sequence.markers == working.sequence.markers
+        else SequenceMarkerCollectionChange(
+            sequence_id=candidate.sequence.id,
+            before=candidate.sequence.markers,
+            after=working.sequence.markers,
+        )
+    )
     changes_by_family: dict[str, ProjectChange | None] = {
         "assets": assets_change,
         "graph": graph_change,
         "settings": settings_change,
+        "markers": markers_change,
     }
     changes = ProjectChangeSet(
         tuple(

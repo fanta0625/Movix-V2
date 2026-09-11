@@ -1249,6 +1249,245 @@ class TimelineDriver(QtSemanticDriver):
         QTest.keyClick(self.root, Qt.Key.Key_Escape)
         self.process_events()
 
+    def rendered_marker_ids(self) -> tuple[str, ...]:
+        from PySide6.QtCore import QObject
+
+        repeater = self.qml_root.findChild(QObject, "timelineMarkers")
+        if repeater is None:
+            return ()
+        count = repeater.property("count")
+        if isinstance(count, bool) or not isinstance(count, int):
+            raise AssertionError("Timeline marker count is not an integer")
+        ids: list[str] = []
+        for index in range(count):
+            item = self._repeater_item(repeater, index)
+            if item is None:
+                raise AssertionError(f"Timeline marker {index} is missing")
+            name = item.objectName()
+            ids.append(name[len("timelineMarker-") :])
+        return tuple(ids)
+
+    def marker_summary(self) -> str:
+        value = self.qml_root.property("renderedMarkerSummary")
+        return "" if value is None else str(value)
+
+    def marker_color_token(self, marker_id: str) -> str:
+        projection = self.qml_root.property("projection")
+        if not isinstance(projection, dict):
+            return ""
+        for marker in projection.get("markers", []):
+            if marker.get("markerId") == marker_id:
+                return str(marker.get("colorToken") or "")
+        return ""
+
+    def _marker_pin(self, marker_id: str) -> Any:
+        from PySide6.QtCore import QObject
+
+        repeater = self.qml_root.findChild(QObject, "timelineMarkers")
+        if repeater is None:
+            raise AssertionError("Timeline has no marker repeater")
+        count = repeater.property("count")
+        for index in range(count):
+            item = self._repeater_item(repeater, index)
+            if item is not None and item.objectName() == f"timelineMarker-{marker_id}":
+                return item
+        raise AssertionError(f"Timeline has no rendered marker {marker_id!r}")
+
+    def _marker_point(self, marker_id: str) -> Any:
+        from PySide6.QtCore import QPoint, QPointF
+
+        pin = self._marker_pin(marker_id)
+        point = pin.mapToItem(
+            self.qml_root,
+            QPointF(pin.width() / 2, 6.0),
+        )
+        return QPoint(round(point.x()), round(point.y()))
+
+    def click_marker(self, marker_id: str) -> None:
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+
+        QTest.mouseClick(
+            self.quick_view,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+            self._marker_point(marker_id),
+        )
+        self.process_events()
+
+    def press_marker(self, marker_id: str) -> None:
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+
+        point = self._marker_point(marker_id)
+        self._timeline_drag_pointer = point
+        QTest.mousePress(
+            self.quick_view,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+            point,
+        )
+        self.process_events()
+
+    def move_marker_pointer(self, dx: float) -> None:
+        self.move_drag_pointer(dx=dx, dy=0.0)
+
+    def release_marker_pointer(self, dx: float = 0.0) -> None:
+        self.release_drag_pointer(dx=dx, dy=0.0)
+
+    def selected_marker_id(self) -> str:
+        value = self.qml_root.property("markerSelectionId")
+        return "" if value is None else str(value)
+
+    def marker_drag_active(self) -> bool:
+        drag = self.qml_root.property("markerDrag")
+        return isinstance(drag, dict) and drag.get("active") is True
+
+    def open_marker_menu(self, marker_id: str) -> None:
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+
+        QTest.mouseClick(
+            self.quick_view,
+            Qt.MouseButton.RightButton,
+            Qt.KeyboardModifier.NoModifier,
+            self._marker_point(marker_id),
+        )
+        self.process_events()
+
+    def open_ruler_marker_menu(self, content_pixels: float) -> None:
+        from PySide6.QtCore import QPoint, QPointF, Qt
+        from PySide6.QtTest import QTest
+
+        area = self._quick_item("timelineRulerMarkerMenuArea")
+        scale = float(
+            self.qml_root.property("projection")["viewport"]["scaleX"]
+        )
+        point = area.mapToItem(
+            self.qml_root,
+            QPointF(content_pixels * scale, 6.0),
+        )
+        QTest.mouseClick(
+            self.quick_view,
+            Qt.MouseButton.RightButton,
+            Qt.KeyboardModifier.NoModifier,
+            QPoint(round(point.x()), round(point.y())),
+        )
+        self.process_events()
+
+    def marker_menu_action_labels(self) -> tuple[str, ...]:
+        from PySide6.QtCore import QObject
+        from PySide6.QtQuick import QQuickItem
+
+        repeater = self.qml_root.findChild(QObject, "timelineMarkerActionRows")
+        if repeater is None:
+            return ()
+        count = repeater.property("count")
+        labels: list[str] = []
+        for index in range(count):
+            row = self._repeater_item(repeater, index)
+            if row is None:
+                continue
+            for child in row.findChildren(QQuickItem):
+                text = child.property("text")
+                if isinstance(text, str) and text:
+                    labels.append(text)
+                    break
+        return tuple(labels)
+
+    def click_marker_action(self, action: str) -> None:
+        from PySide6.QtCore import QObject
+
+        menu = self._quick_item("timelineMarkerActionsMenu")
+        repeater = menu.findChild(QObject, "timelineMarkerActionRows")
+        if repeater is None:
+            raise AssertionError("marker action menu has no action repeater")
+        count = repeater.property("count")
+        target_name = f"timelineMarkerAction-{action}"
+        row = None
+        for index in range(count):
+            item = self._repeater_item(repeater, index)
+            if item is not None and item.objectName() == target_name:
+                row = item
+                break
+        if row is None:
+            raise AssertionError(f"marker action menu has no action row: {action}")
+        self._click_quick_item(row, description=f"marker action {action!r}")
+
+    def rename_marker(
+        self,
+        marker_id: str,
+        value: str | None,
+        *,
+        accept: bool = True,
+    ) -> None:
+        self.open_marker_menu(marker_id)
+
+        from PySide6.QtCore import QTimer, Qt
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import (
+            QApplication,
+            QDialog,
+            QInputDialog,
+            QLineEdit,
+        )
+
+        state: dict[str, Any] = {
+            "attempts": 0,
+            "finished": False,
+            "error": None,
+        }
+
+        def finish_with_error(message: str) -> None:
+            state["error"] = AssertionError(message)
+            state["finished"] = True
+            modal = QApplication.activeModalWidget()
+            if isinstance(modal, QDialog):
+                modal.reject()
+
+        def drive_dialog() -> None:
+            dialog = QApplication.activeModalWidget()
+            if not isinstance(dialog, QInputDialog):
+                dialog = next(
+                    (
+                        widget
+                        for widget in QApplication.topLevelWidgets()
+                        if isinstance(widget, QInputDialog) and widget.isVisible()
+                    ),
+                    None,
+                )
+            if dialog is None:
+                state["attempts"] += 1
+                if state["attempts"] < 100:
+                    QTimer.singleShot(0, drive_dialog)
+                else:
+                    finish_with_error("Rename Marker dialog did not appear")
+                return
+            editor = dialog.findChild(QLineEdit)
+            if editor is None:
+                finish_with_error("Rename Marker dialog has no text editor")
+                return
+            editor.setFocus()
+            if not accept:
+                QTest.keyClick(dialog, Qt.Key.Key_Escape)
+            else:
+                editor.selectAll()
+                if value:
+                    QTest.keyClicks(editor, value)
+                QTest.keyClick(editor, Qt.Key.Key_Return)
+            state["finished"] = True
+
+        QTimer.singleShot(0, drive_dialog)
+        self.click_marker_action("rename")
+        self.wait_for(
+            lambda: state["finished"],
+            description="Rename Marker dialog interaction to finish",
+            observe=lambda: state,
+        )
+        error = state["error"]
+        if error is not None:
+            raise error
+
     def drag_clip_to_track(
         self,
         clip_id: str,

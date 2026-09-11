@@ -4,6 +4,7 @@ from collections.abc import Sequence as SequenceCollection
 from dataclasses import dataclass
 from fractions import Fraction
 
+from ._sequence_marker import SequenceMarker
 from ._types import EntityId, JSONValue
 from ._validation import validate_entity_id
 from .errors import CoreError, ErrorCode
@@ -114,6 +115,7 @@ class Sequence:
     name: str
     timeline_id: EntityId
     program_settings: ProgramSettings
+    markers: tuple[SequenceMarker, ...] = ()
 
     def __post_init__(self) -> None:
         sequence_id = validate_entity_id(self.id)
@@ -139,6 +141,67 @@ class Sequence:
 
         object.__setattr__(self, "id", sequence_id)
         object.__setattr__(self, "timeline_id", timeline_id)
+        object.__setattr__(
+            self,
+            "markers",
+            _validate_sequence_markers(
+                sequence_id=sequence_id,
+                markers=self.markers,
+                program_settings=self.program_settings,
+            ),
+        )
+
+
+def _validate_sequence_markers(
+    *,
+    sequence_id: EntityId,
+    markers: object,
+    program_settings: ProgramSettings,
+) -> tuple[SequenceMarker, ...]:
+    if isinstance(markers, (str, bytes, bytearray)) or not isinstance(
+        markers, SequenceCollection
+    ):
+        raise _model_error(
+            ErrorCode.INVALID_PROJECT,
+            "invalid_sequence_marker",
+            "Sequence markers must be an ordered non-string Sequence",
+            entity_id=sequence_id,
+            path=f"sequences.{sequence_id}.markers",
+            details={"value_type": type(markers).__name__},
+        )
+
+    marker_values = tuple(markers)
+    seen_ids: set[EntityId] = set()
+    for index, marker in enumerate(marker_values):
+        if not isinstance(marker, SequenceMarker):
+            raise _model_error(
+                ErrorCode.INVALID_PROJECT,
+                "invalid_sequence_marker",
+                "Sequence markers must contain SequenceMarker values",
+                entity_id=sequence_id,
+                path=f"sequences.{sequence_id}.markers[{index}]",
+                details={"value_type": type(marker).__name__},
+            )
+        if marker.id in seen_ids:
+            raise _model_error(
+                ErrorCode.DUPLICATE_ID,
+                "invalid_sequence_marker",
+                "Sequence marker IDs must be unique",
+                entity_id=marker.id,
+                path=f"sequences.{sequence_id}.markers.{marker.id}",
+            )
+        seen_ids.add(marker.id)
+        if not program_settings.edit_rate.is_aligned(marker.time):
+            raise _model_error(
+                ErrorCode.FRAME_MISALIGNED,
+                "frame_misaligned",
+                "Sequence marker time is not aligned to the Sequence edit rate",
+                entity_id=marker.id,
+                path=f"sequences.{sequence_id}.markers.{marker.id}.time",
+                details={"time": repr(marker.time)},
+            )
+
+    return tuple(sorted(marker_values, key=lambda marker: (marker.time, marker.id)))
 
 
 @dataclass(frozen=True, slots=True, init=False)

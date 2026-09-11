@@ -76,7 +76,7 @@ python tests\fixtures\media\generate_av_sync_fixture.py --project-only
 当前规范媒体 hash 为
 `74e55038b3a0dcc61857d6183b25aa5b79918aaf1f9d7ed5300590e2ac8c962b`；
 Project JSON 的规范 hash 为
-`1a6140be108e67e3c5517e66ea05749d012d002c8c2c26aa094eaa82e0bbaccd`。
+`b1ab4d22736f4f2828ff61e44beb6caa1ffedf04e96e4f545900cd4bd3d58e89`。
 Project JSON 不进入媒体二进制 SHA 清单，但生成脚本会同时输出这两个 hash 供核对。
 
 ## v0.11.2 offline export

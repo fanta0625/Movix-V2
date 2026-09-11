@@ -61,7 +61,8 @@
             "denominator": 1
           }
         }
-      }
+      },
+      "markers": []
     },
     "timeline": {
       "id": "timeline-1",
@@ -380,7 +381,8 @@
                     "denominator": 3
                   }
                 }
-              }
+              },
+              "markers": []
             },
             "timeline": {
               "id": "timeline-1",

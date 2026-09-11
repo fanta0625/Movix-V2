@@ -12,6 +12,7 @@ from ._project_semantic_snapshot import (
     ProjectSemanticSnapshot,
     create_project_semantic_snapshot,
 )
+from ._sequence_marker import MarkerColor, SequenceMarker
 from ._sequence_program import ProgramCanvas, ProgramSettings, Sequence
 from ._target_project import Project
 from ._target_timeline import Timeline, TimelineEditor
@@ -79,6 +80,7 @@ __all__ = [
     "LinkedAVSplitIds",
     "LinkedAVSplitResult",
     "LocalSemanticMediaTarget",
+    "MarkerColor",
     "MediaLocatorCodecError",
     "MediaPathFlavor",
     "MediaClip",
@@ -99,6 +101,7 @@ __all__ = [
     "SecondsValue",
     "SemanticMediaTarget",
     "Sequence",
+    "SequenceMarker",
     "SplitResult",
     "StreamKind",
     "TextClip",

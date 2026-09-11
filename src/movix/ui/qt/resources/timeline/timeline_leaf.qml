@@ -12,6 +12,8 @@ Item {
     property var rejectionVisual: ({})
     property bool snapEnabled: false
     property var snapFeedback: ({})
+    property string markerSelectionId: ""
+    property var markerDrag: ({})
     property var projection: ({
         contentWidth: 0,
         contentHeight: 0,
@@ -28,6 +30,7 @@ Item {
             layerZ: 0
         },
         selection: [],
+        markers: [],
         dragOverlay: [],
         viewport: {
             width: 640,
@@ -59,6 +62,10 @@ Item {
     property real renderedVisibleSceneX: projection.viewport.visibleScene.x
     property real renderedPlayheadX: projection.playhead.line.x
     property string renderedPointerSummary: pointerSummary()
+    property string renderedMarkerSummary: markerSummary()
+    property int renderedMarkerCount: projection.markers.length
+    property string renderedMarkerSelectionId: markerSelectionId
+    property bool renderedMarkerDragActive: markerDrag.active === true
     property string renderedSnapFeedback: snapFeedback.active === true
         ? snapFeedback.kind + ":" + snapFeedback.time
         : ""
@@ -73,8 +80,14 @@ Item {
     property real trackActionMenuY: 0
     property var activeTrackModel: null
     property real trackActionMenuHeight: 176
+    property string markerActionMenuKey: ""
+    property real markerActionMenuX: 4
+    property real markerActionMenuY: 0
+    property string activeMarkerId: ""
+    property real activeMarkerTime: 0
 
     signal trackHeaderActionRequested(string visualKey, string action)
+    signal markerActionRequested(string markerId, string action, real time)
 
     function currentTrackActions(track) {
         if (!track) return []
@@ -134,6 +147,58 @@ Item {
 
     function requestTrackHeaderAction(visualKey, action) {
         trackHeaderActionRequested(visualKey, action)
+    }
+
+    function markerColorRows() {
+        return [
+            { label: qsTr("Default"), action: "color_default" },
+            { label: qsTr("Red"), action: "color_red" },
+            { label: qsTr("Amber"), action: "color_amber" },
+            { label: qsTr("Green"), action: "color_green" },
+            { label: qsTr("Blue"), action: "color_blue" },
+            { label: qsTr("Violet"), action: "color_violet" },
+            { label: qsTr("Magenta"), action: "color_magenta" }
+        ]
+    }
+
+    function currentMarkerActions() {
+        var rows = []
+        if (root.activeMarkerId !== "") {
+            rows.push({ label: qsTr("Rename Marker..."), action: "rename", enabled: true })
+            var colors = markerColorRows()
+            for (var i = 0; i < colors.length; i++) {
+                rows.push({
+                    label: qsTr("Color: ") + colors[i].label,
+                    action: colors[i].action,
+                    enabled: true
+                })
+            }
+            rows.push({ label: qsTr("Delete Marker"), action: "delete", enabled: true })
+        } else {
+            rows.push({ label: qsTr("Add Marker Here"), action: "add_here", enabled: true })
+        }
+        return rows
+    }
+
+    function openMarkerActionMenu(markerId, markerTime, menuX, menuY) {
+        root.activeMarkerId = markerId
+        root.activeMarkerTime = markerTime
+        root.markerActionMenuKey = markerId === "" ? "__ruler__" : markerId
+        markerActionMenuX = Math.max(4, Math.min(width - 180, menuX))
+        markerActionMenuY = Math.max(4, Math.min(height - 220, menuY))
+    }
+
+    function closeMarkerActionMenu() {
+        root.markerActionMenuKey = ""
+        root.activeMarkerId = ""
+        root.activeMarkerTime = 0
+    }
+
+    function triggerMarkerAction(action) {
+        var markerId = root.activeMarkerId
+        var markerTime = root.activeMarkerTime
+        closeMarkerActionMenu()
+        markerActionRequested(markerId, action, markerTime)
     }
 
     property string activeTooltipText: ""
@@ -248,6 +313,20 @@ Item {
         for (var i = 0; i < projection.selection.length; i++) {
             var selected = projection.selection[i]
             values.push(selected.visualKey + ":" + selected.tokens.join("+"))
+        }
+        return values.join("|")
+    }
+
+    function markerSummary() {
+        var values = []
+        for (var i = 0; i < projection.markers.length; i++) {
+            var marker = projection.markers[i]
+            values.push(
+                marker.markerId
+                    + ":" + marker.label
+                    + ":" + marker.time
+                    + ":" + marker.colorToken
+            )
         }
         return values.join("|")
     }
@@ -427,6 +506,94 @@ Item {
                             verticalAlignment: Text.AlignTop
                             elide: Text.ElideRight
                         }
+                    }
+                }
+
+                Repeater {
+                    objectName: "timelineMarkers"
+                    model: root.projection.markers
+                    delegate: Item {
+                        id: markerPin
+                        required property var modelData
+                        required property int index
+                        objectName: "timelineMarker-" + modelData.markerId
+                        property bool markerSelected:
+                            root.markerSelectionId === modelData.markerId
+                        property bool markerDragging:
+                            root.markerDrag.active === true
+                            && root.markerDrag.markerId === modelData.markerId
+                        property real contentX: markerDragging
+                            ? root.markerDrag.x
+                            : modelData.x
+                        x: contentX * root.projection.viewport.scaleX - width / 2
+                        y: 0
+                        width: 12
+                        height: parent.height
+                        z: modelData.layerZ
+
+                        Rectangle {
+                            objectName: "timelineMarkerLine-" + modelData.markerId
+                            x: parent.width / 2 - width / 2
+                            y: 0
+                            width: markerSelected || markerDragging ? 2 : 1
+                            height: parent.height
+                            color: root.themeColor(modelData.colorToken)
+                        }
+
+                        Rectangle {
+                            objectName: "timelineMarkerFlag-" + modelData.markerId
+                            x: parent.width / 2 - width / 2
+                            y: 0
+                            width: markerSelected || markerDragging ? 14 : 12
+                            height: 12
+                            radius: 2
+                            color: root.themeColor(modelData.colorToken)
+                            border.width: markerSelected ? 2 : 0
+                            border.color: root.themeColor("text_primary")
+                        }
+
+                        Text {
+                            objectName: "timelineMarkerLabel-" + modelData.markerId
+                            x: parent.width / 2 + 3
+                            y: 1
+                            width: Math.max(1, 96)
+                            height: 14
+                            text: root.localizedProjectionLabel(modelData.label)
+                            color: root.themeColor("text_primary")
+                            font.pixelSize: 9
+                            elide: Text.ElideRight
+                            verticalAlignment: Text.AlignTop
+                        }
+
+                        MouseArea {
+                            anchors.fill: parent
+                            acceptedButtons: Qt.RightButton
+                            onClicked: {
+                                var point = markerPin.mapToItem(root, 0, 0)
+                                root.openMarkerActionMenu(
+                                    modelData.markerId,
+                                    modelData.x,
+                                    point.x - 80,
+                                    root.projection.ruler.geometry.height
+                                )
+                            }
+                        }
+                    }
+                }
+
+                MouseArea {
+                    objectName: "timelineRulerMarkerMenuArea"
+                    anchors.fill: parent
+                    acceptedButtons: Qt.RightButton
+                    onClicked: function(mouse) {
+                        var contentX = mouse.x
+                            / root.projection.viewport.scaleX
+                        root.openMarkerActionMenu(
+                            "",
+                            contentX,
+                            root.timelineGutterWidth + mouse.x - 80,
+                            root.projection.ruler.geometry.height
+                        )
                     }
                 }
 
@@ -1317,6 +1484,92 @@ Item {
                                 ? Qt.PointingHandCursor : Qt.ArrowCursor
                             onClicked: root.triggerTrackAction(
                                 actionRow.modelData.action
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    MouseArea {
+        objectName: "timelineMarkerMenuDismissArea"
+        anchors.fill: parent
+        visible: root.markerActionMenuKey !== ""
+        z: 1091
+        onClicked: root.closeMarkerActionMenu()
+    }
+
+    Rectangle {
+        id: markerActionMenu
+        objectName: "timelineMarkerActionsMenu"
+        visible: root.markerActionMenuKey !== ""
+        x: root.markerActionMenuX
+        y: root.markerActionMenuY
+        width: 176
+        height: Math.min(
+            root.height - 8,
+            root.currentMarkerActions().length * 29 + 2
+        )
+        color: root.themeColor("elevated_surface")
+        border.width: 1
+        border.color: root.themeColor("border")
+        radius: 2
+        z: 1100
+
+        Flickable {
+            anchors.fill: parent
+            anchors.margins: 1
+            contentWidth: width
+            contentHeight: root.currentMarkerActions().length * 29
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+
+            Item {
+                width: parent.width
+                height: parent.parent.contentHeight
+
+                Repeater {
+                    objectName: "timelineMarkerActionRows"
+                    model: root.currentMarkerActions()
+
+                    delegate: Rectangle {
+                        id: markerActionRow
+                        required property var modelData
+                        required property int index
+                        objectName: "timelineMarkerAction-"
+                            + markerActionRow.modelData.action
+                        width: markerActionMenu.width - 2
+                        height: 29
+                        y: index * height
+                        color: markerActionMouse.containsMouse
+                            && markerActionRow.modelData.enabled
+                            ? root.themeColor("hover_overlay")
+                            : "transparent"
+
+                        Text {
+                            anchors.fill: parent
+                            anchors.leftMargin: 10
+                            anchors.rightMargin: 10
+                            text: markerActionRow.modelData.label
+                            color: markerActionRow.modelData.enabled
+                                ? root.themeColor("text_primary")
+                                : root.themeColor("text_secondary")
+                            opacity: markerActionRow.modelData.enabled ? 1 : 0.5
+                            font.pixelSize: 11
+                            elide: Text.ElideRight
+                            verticalAlignment: Text.AlignVCenter
+                        }
+
+                        MouseArea {
+                            id: markerActionMouse
+                            anchors.fill: parent
+                            enabled: markerActionRow.modelData.enabled
+                            hoverEnabled: true
+                            cursorShape: enabled
+                                ? Qt.PointingHandCursor : Qt.ArrowCursor
+                            onClicked: root.triggerMarkerAction(
+                                markerActionRow.modelData.action
                             )
                         }
                     }

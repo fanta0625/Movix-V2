@@ -44,13 +44,14 @@ v0.4顶层字段完整、closed且自包含，不从v0.3继承runtime规则：
 
 字段集合是closed的。规范编码固定为UTF-8、两空格缩进、末尾换行；数字必须有限，`Time`、`TimeRange`、`FrameRate`与pixel aspect ratio使用当前Core Contract的规范精确表示。当前公共入口是`Project.to_dict()`、`Project.from_dict()`、`Project.save_json()`、`Project.load_json()`及`target_project_to_v04_*`/`target_project_from_v04_*`；写入必须提供`ProjectDocumentContext`。
 
-`sequence`必须是恰一项closed mapping：`id`、`name`、`timeline_id`、`program_settings`。`program_settings`恰含`edit_rate`与`canvas`；`canvas`恰含正整数`width_pixels/height_pixels`及最简正有理`pixel_aspect_ratio`。`timeline`必须是恰一项closed mapping：`id`、`name`、`metadata`、`tracks`、`av_clip_links`。`tracks[]`中每项是closed mapping：`id`、`name`、`kind`、`locked`、`sync_locked`、`metadata`、`items`。`sequence.timeline_id`必须逐值等于`timeline.id`；不存在第二Sequence、第二Timeline、`main_timeline_id`、plural `timelines`或未归属graph。
+`sequence`必须是恰一项closed mapping：`id`、`name`、`timeline_id`、`program_settings`、`markers`。`program_settings`恰含`edit_rate`与`canvas`；`canvas`恰含正整数`width_pixels/height_pixels`及最简正有理`pixel_aspect_ratio`。`markers`是必填数组，每项是closed mapping：`id`、`time`、`name`、`color`；`time`使用当前Core规范精确时间，`color`是closed `MarkerColor` token（`default`/`red`/`amber`/`green`/`blue`/`violet`/`magenta`），`name`是非空可见字符串。marker按`(time, id)`规范排序，`id`在Sequence内唯一，`time`必须按`edit_rate`帧对齐；reader拒绝缺失、未知字段、非法color或非帧对齐时间。marker是Sequence拥有的持久内容，不进入`timeline` graph，不改变节目EOS或节目内容。`timeline`必须是恰一项closed mapping：`id`、`name`、`metadata`、`tracks`、`av_clip_links`。`tracks[]`中每项是closed mapping：`id`、`name`、`kind`、`locked`、`sync_locked`、`metadata`、`items`。`sequence.timeline_id`必须逐值等于`timeline.id`；不存在第二Sequence、第二Timeline、`main_timeline_id`、plural `timelines`或未归属graph。
 
 `locked`与`sync_locked`是**必填JSON布尔**的持久Track控制状态，由`movix.core`唯一拥有；reader不提供缺省、兼容字段、fallback或第二reader。新建Track的Core默认值为`locked=False`、`sync_locked=True`。缺少、类型非bool或未知字段均以`ProjectFormatError`拒绝整个document。
 
 v0.4 reader在发布Project前必须完整验证：
 
-- Project、Sequence、Timeline、Asset、Stream、Track、Clip与link identity符合当前Core规则，所有引用命中exact实体且不得产生非法alias/duplicate；
+- Project、Sequence、Timeline、Asset、Stream、Track、Clip、marker与link identity符合当前Core规则，所有引用命中exact实体且不得产生非法alias/duplicate；
+- `sequence.markers`每项closed且字段合法，`id`在Sequence内唯一，`time`非负且按`edit_rate`帧对齐，`color`属于closed token集合；
 - Stream的kind、duration、presentation offset、binding及video/audio条件字段符合当前Core值对象；binding kind必须与Stream kind一致；
 - 每个Track只含与其kind兼容的item；Media Clip引用exact Asset/Stream，source range在Stream合法范围内，Timeline range合法，同Trackitem不重叠；Track的`locked`与`sync_locked`必须是JSON boolean，且不改变Track identity、order或item membership；
 - `av_clip_links`中每项恰含`id/video_clip_id/audio_clip_id`，成员均存在、分别位于video/audio Track、引用同一Asset、具有相同Timeline range与相同Asset presentation range，且一个Clip至多属于一个link；

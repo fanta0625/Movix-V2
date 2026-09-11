@@ -10,6 +10,7 @@ from math import gcd, isfinite
 from types import MappingProxyType
 from typing import Any
 
+from ._sequence_marker import MarkerColor, SequenceMarker
 from ._sequence_program import ProgramCanvas, ProgramSettings
 from ._target_project import Project
 from ._types import EntityId, JSONValue, Metadata
@@ -157,6 +158,36 @@ def _link_document(link: AVClipLink) -> dict[str, JSONValue]:
 
 def _time_document(value: Time) -> dict[str, JSONValue]:
     return {"value": value.value, "timescale": value.timescale}
+
+
+def _marker_document(marker: SequenceMarker) -> dict[str, JSONValue]:
+    return {
+        "id": marker.id,
+        "time": _time_document(marker.time),
+        "name": marker.name,
+        "color": marker.color.value,
+    }
+
+
+def _parse_marker(value: object, path: str) -> SequenceMarker:
+    data = _closed_mapping(value, path, None)
+    _require_closed_fields(data, path, {"id", "time", "name", "color"})
+    color_text = _string(_required(data, "color", f"{path}.color"), f"{path}.color")
+    try:
+        color = MarkerColor(color_text)
+    except ValueError as error:
+        raise ProjectFormatError(
+            ProjectFormatErrorCode.INVALID_FIELD,
+            "Sequence marker color is not a controlled token",
+            path=f"{path}.color",
+            details={"color": color_text},
+        ) from error
+    return SequenceMarker(
+        id=_string(_required(data, "id", f"{path}.id"), f"{path}.id"),
+        time=_parse_time(_required(data, "time", f"{path}.time"), f"{path}.time"),
+        name=_string(_required(data, "name", f"{path}.name"), f"{path}.name"),
+        color=color,
+    )
 
 
 def _rate_document(value: FrameRate) -> dict[str, JSONValue]:
