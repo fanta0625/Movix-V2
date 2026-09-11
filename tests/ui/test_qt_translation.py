@@ -359,6 +359,10 @@ def test_zh_cn_installs_one_catalogue_shared_by_widgets_and_qml(
         text_values = _qml_text_values(root)
         assert "时间线渲染器已降级" in text_values
         assert _qml_translation(root, "Snap") == "吸附"
+        assert _qml_translation(root, "Trim start") == "裁剪起点"
+        assert _qml_translation(root, "Trim end") == "裁剪终点"
+        assert _qml_translation(root, "Move start") == "移动起点"
+        assert _qml_translation(root, "Move end") == "移动终点"
         assert _qml_translation(root, "LINKED") == "已关联"
         assert _qml_translation(root, "Add Video Track") == "添加视频轨道"
         assert _qml_translation(root, "Add Audio Track") == "添加音频轨道"

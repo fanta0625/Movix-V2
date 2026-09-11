@@ -414,6 +414,19 @@ cutover 必须是一个破坏性原子批，至少同时完成下列删除和替
 
 该登记形成时的下一实现批最小允许文件为 `src/movix/ui/qt/_timeline_quick_adapter.py`、`src/movix/ui/qt/resources/timeline/timeline_leaf.qml` 与对应的 `tests/ui/test_qt_timeline_quick_adapter.py`、`tests/ui/test_qt_workspace_presentation.py`。只有在补充 immutable `content_height` 纯 projection 契约测试确有必要时，才允许触及 `tests/ui/test_timeline_render_projection.py`；不得因此修改 projection 公共面。`product_shell.py`、`_workspace_layout.py`、QSS、API Map、ADR、Project/schema 与 Workspace command surface 不属于该登记形成时的默认范围；若实现需要扩大范围，先回到战略门。当前 C4 已由 §8.2 登记为 `VERIFIED`。
 
+### 5.7 Snap session projection 与 Trim 接线（`TE-REQ-061`–`TE-REQ-065`、`TE-SC-011`）
+
+本节记录当前已实现的 Timeline snap 行为，直接锚点为[Timeline Requirements](../product/TIMELINE_EDITING_REQUIREMENTS_V0_1.md) §9.1 的 `TE-REQ-061`–`TE-REQ-065` 与 `TE-SC-011`，以及既有 `TE-REQ-057`/`TE-SC-008` trim 边界。Product 仍是用户结果与开关语义的唯一 owner；本节只固定 private adapter/Viewmodel 的 projection 边界，不新增 Project/schema、公共 API 或持久化 Snap 状态。
+
+- 唯一 owner 与 session 语义：每标签唯一的 Qt adapter 持有该标签的非持久化 `snap enabled` 布尔；它随标签生命周期存在，关闭重开回到关闭。切换开关只更新 adapter 与 QML 反馈，不进入 Project、history、dirty 或 revision。
+- 目标词汇与优先级：Viewmodel 的 private pure projection 从当前 immutable envelope 生成可见吸附目标，闭集为 `playhead`、`sequence_start`、`marker`、`content_eos`、`clip_edge`，优先级依次递增（playhead 最高）。目标时间与内容坐标均来自 projection 的纯值，不使用 QML/QGraphics item 作真相，也不引入隐藏目标。
+- 可见性与排除：只有目标 guide 落在当前 `visible_scene_geometry` 内才参与；move/trim 排除当前被操作 card 自身，marker 拖动排除自身 marker。不可见、被过滤或无权影响的 Clip/marker 不吸附。
+- 阈值与缩放：阈值固定为 `8 logical px` 的 pointer 屏幕距离，并在当前 viewport scale 下比较，因此 zoom 变化不会造成工程时间漂移；阈值不写入工程时间。
+- modifier 反转：按住 `Alt` 只在当前 gesture 内反转有效 snap 状态（`enabled XOR inverted`），释放后恢复保存的开关；反转不产生持久状态、dirty、history 或第二 preference owner。应用级 `Alt` 组合键不被消费。
+- 反馈一致性：私有 immutable proposal 同时携带 raw edge time、snapped time、目标 type/time 与当前 move/trim edge；QML 只绘制该 proposal。transient overlay、最终 commit 时间与反馈时间使用同一 snapped delta，必须逐值一致。
+- Trim 接线：`TRIM_START`/`TRIM_END` 与 body move 复用同一目标枚举与选择逻辑；candidate 只有在通过既有 `_effective_drag_delta`（source/collision/最小时长/locked press-time bounds）后才可选。linked A/V 单卡共同吸附、共同硬停，release 经既有 ProjectSession transaction 一次原子提交。snapped delta 为 `0` 或边界已在当前位置时不产生 intent/history。
+- 取消与失效：Escape、切标签、关闭标签、stale revision、lock 变化、acceptance revoke 或 renderer failure 在同一轮清除 overlay、pointer capture、snap feedback 与临时反转标记；不产生 Project mutation 或 history entry。取消不是 failure。
+
 ## 6. 正常、失败、取消、降级与隐私矩阵
 
 | 状态 | renderer 行为 | 业务不变量 | Diagnostics/隐私 |

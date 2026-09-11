@@ -312,6 +312,172 @@ class _TimelineDragOverlay:
                 )
 
 
+_TIMELINE_SNAP_TARGET_KINDS: Final[frozenset[str]] = frozenset(
+    {
+        "playhead",
+        "sequence_start",
+        "marker",
+        "content_eos",
+        "clip_edge",
+    }
+)
+_TIMELINE_SNAP_TARGET_PRIORITY: Final[dict[str, int]] = {
+    "playhead": 0,
+    "sequence_start": 1,
+    "marker": 2,
+    "content_eos": 3,
+    "clip_edge": 4,
+}
+_TIMELINE_SNAP_EDGES: Final[frozenset[str]] = frozenset(
+    {"move_start", "move_end", "trim_start", "trim_end", "marker"}
+)
+
+
+@dataclass(frozen=True, slots=True)
+class _TimelineSnapTarget:
+    """One visible, explainable session-only Timeline snap target."""
+
+    kind: str
+    label: str
+    time: Time
+    content_x: Fraction
+
+    def __post_init__(self) -> None:
+        if self.kind not in _TIMELINE_SNAP_TARGET_KINDS:
+            raise ValueError("snap target kind is not supported")
+        if not isinstance(self.label, str) or not self.label:
+            raise ValueError("snap target label must be a non-empty string")
+        if not isinstance(self.time, Time):
+            raise TypeError("snap target time must be a Time")
+        _fraction_scalar(self.content_x, "snap target content_x")
+
+
+@dataclass(frozen=True, slots=True)
+class _TimelineSnapProposal:
+    """Immutable session-only snap resolution for one pointer edge.
+
+    ``raw_time`` is the edge time implied by the pointer before snapping and
+    ``snapped_time`` is the exact time that will be committed.  ``target`` is
+    the visible guide that produced the snap.
+    """
+
+    edge: str
+    raw_time: Time
+    snapped_time: Time
+    target: _TimelineSnapTarget
+
+    def __post_init__(self) -> None:
+        if self.edge not in _TIMELINE_SNAP_EDGES:
+            raise ValueError("snap proposal edge is not supported")
+        if not isinstance(self.raw_time, Time):
+            raise TypeError("snap proposal raw_time must be a Time")
+        if not isinstance(self.snapped_time, Time):
+            raise TypeError("snap proposal snapped_time must be a Time")
+        if not isinstance(self.target, _TimelineSnapTarget):
+            raise TypeError(
+                "snap proposal target must be a _TimelineSnapTarget"
+            )
+
+
+def _build_snap_targets(
+    snapshot: _TimelineRenderSnapshot,
+    viewport_visual: _TimelineViewportVisual,
+    *,
+    playhead: Time,
+    duration: Time,
+    pixels_per_second: int,
+    edit_rate: FrameRate,
+    exclude_visual_key: str | None = None,
+    exclude_marker_id: str | None = None,
+) -> tuple[_TimelineSnapTarget, ...]:
+    """Enumerate the visible, explainable P0 snap targets for one viewport.
+
+    Only targets whose exact guide is inside the current visible scene are
+    returned; hidden or filtered objects never become snap targets.
+    """
+
+    if not isinstance(snapshot, _TimelineRenderSnapshot):
+        raise TypeError("snapshot must be a _TimelineRenderSnapshot")
+    if not isinstance(viewport_visual, _TimelineViewportVisual):
+        raise TypeError("viewport_visual must be a _TimelineViewportVisual")
+    if not isinstance(playhead, Time):
+        raise TypeError("playhead must be a Time")
+    if not isinstance(duration, Time):
+        raise TypeError("duration must be a Time")
+    if isinstance(pixels_per_second, bool) or not isinstance(
+        pixels_per_second, int
+    ):
+        raise TypeError("pixels_per_second must be an int")
+    if pixels_per_second <= 0:
+        raise ValueError("pixels_per_second must be positive")
+    if not isinstance(edit_rate, FrameRate):
+        raise TypeError("edit_rate must be a FrameRate")
+
+    visible = viewport_visual.visible_scene_geometry
+    visible_end = visible.x + visible.width
+
+    def is_visible(content_x: Fraction) -> bool:
+        return visible.x <= content_x <= visible_end
+
+    def time_for(content_x: Fraction) -> Time:
+        return pixel_x_to_time(
+            content_x,
+            pixels_per_second=pixels_per_second,
+            edit_rate=edit_rate,
+        )
+
+    targets: list[_TimelineSnapTarget] = []
+    playhead_x = snapshot.playhead.line_geometry.x
+    if is_visible(playhead_x):
+        targets.append(
+            _TimelineSnapTarget("playhead", "Playhead", playhead, playhead_x)
+        )
+    for card in snapshot.cards:
+        if exclude_visual_key is not None and card.visual_key == exclude_visual_key:
+            continue
+        for content_x in (
+            card.geometry.x,
+            card.geometry.x + card.geometry.width,
+        ):
+            if is_visible(content_x):
+                targets.append(
+                    _TimelineSnapTarget(
+                        "clip_edge",
+                        "Clip edge",
+                        time_for(content_x),
+                        content_x,
+                    )
+                )
+    sequence_start = Fraction(0, 1)
+    if is_visible(sequence_start):
+        targets.append(
+            _TimelineSnapTarget(
+                "sequence_start",
+                "Sequence start",
+                Time.zero(),
+                sequence_start,
+            )
+        )
+    content_eos = duration.to_fraction() * Fraction(pixels_per_second, 1)
+    if is_visible(content_eos):
+        targets.append(
+            _TimelineSnapTarget("content_eos", "Content EOS", duration, content_eos)
+        )
+    for marker in snapshot.markers:
+        if exclude_marker_id is not None and marker.marker_id == exclude_marker_id:
+            continue
+        if is_visible(marker.content_x):
+            targets.append(
+                _TimelineSnapTarget(
+                    "marker",
+                    "Marker",
+                    marker.time,
+                    marker.content_x,
+                )
+            )
+    return tuple(targets)
+
+
 @dataclass(frozen=True, slots=True)
 class _TimelineViewportVisual:
     """Immutable scalar viewport state safe to pass to a render leaf."""

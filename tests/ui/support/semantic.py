@@ -1602,6 +1602,49 @@ class TimelineDriver(QtSemanticDriver):
         QTest.keyClick(self.root, Qt.Key.Key_Delete)
         self.process_events()
 
+    def toggle_snap(self) -> None:
+        """Click the real per-tab Snap toggle tool button."""
+
+        from PySide6.QtWidgets import QToolButton
+
+        button = self._control_root.findChild(
+            QToolButton,
+            "timeline-snap-button",
+        )
+        if button is None:
+            raise AssertionError("Timeline has no Snap toggle button")
+        self._click_widget(button, description="Timeline Snap toggle")
+
+    def snap_enabled(self) -> bool:
+        return bool(self.root.snap_enabled)
+
+    def snap_inverted(self) -> bool:
+        return bool(self.root.snap_inverted)
+
+    def hold_snap_override(self) -> None:
+        """Hold the agreed snap-invert modifier via real QTest keys."""
+
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+
+        QTest.keyPress(self.root, Qt.Key.Key_Alt)
+        self.process_events()
+
+    def release_snap_override(self) -> None:
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+
+        QTest.keyRelease(self.root, Qt.Key.Key_Alt)
+        self.process_events()
+
+    def snap_feedback(self) -> dict[str, Any]:
+        value = self.qml_root.property("snapFeedback")
+        return dict(value) if isinstance(value, dict) else {}
+
+    def rendered_snap_edge(self) -> str:
+        value = self.qml_root.property("renderedSnapEdge")
+        return "" if value is None else str(value)
+
 
 class PreviewDriver(QtSemanticDriver):
     """Drive Preview transport controls and expose its published state."""

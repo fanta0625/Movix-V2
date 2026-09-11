@@ -11,6 +11,7 @@ Item {
     property var themeTokens: ({})
     property var rejectionVisual: ({})
     property bool snapEnabled: false
+    property bool snapInverted: false
     property var snapFeedback: ({})
     property string markerSelectionId: ""
     property var markerDrag: ({})
@@ -69,6 +70,9 @@ Item {
     property string renderedSnapFeedback: snapFeedback.active === true
         ? snapFeedback.kind + ":" + snapFeedback.time
         : ""
+    property string renderedSnapEdge: snapFeedback.active === true
+        ? (snapFeedback.edge || "")
+        : ""
     property real renderedRulerY: rulerLayer.y
     property real renderedRulerScrollX: rulerContent.x
     property real renderedBodyY: bodyViewport.y
@@ -88,6 +92,15 @@ Item {
 
     signal trackHeaderActionRequested(string visualKey, string action)
     signal markerActionRequested(string markerId, string action, real time)
+
+    function snapEdgeLabel(edge) {
+        if (edge === "trim_start") return qsTr("Trim start")
+        if (edge === "trim_end") return qsTr("Trim end")
+        if (edge === "move_start") return qsTr("Move start")
+        if (edge === "move_end") return qsTr("Move end")
+        if (edge === "marker") return qsTr("Marker")
+        return ""
+    }
 
     function currentTrackActions(track) {
         if (!track) return []
@@ -1400,6 +1413,9 @@ Item {
                     verticalAlignment: Text.AlignVCenter
                     text: (root.snapFeedback.label || "")
                         + " " + (root.snapFeedback.time || "")
+                        + (root.snapFeedback.edge
+                            ? " · " + root.snapEdgeLabel(root.snapFeedback.edge)
+                            : "")
                     color: root.themeColor("text_primary")
                     font.pixelSize: 10
                     elide: Text.ElideRight

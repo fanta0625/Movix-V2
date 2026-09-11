@@ -1382,6 +1382,26 @@ No visible video; canonical silence</source>
         <source>More companion audio tracks (%1 total). Open track menu to manage all.</source>
         <translation>更多伴随音频轨道（共 %1 条）。请打开轨道操作菜单管理所有伴随轨。</translation>
     </message>
+    <message>
+        <source>Trim start</source>
+        <translation>裁剪起点</translation>
+    </message>
+    <message>
+        <source>Trim end</source>
+        <translation>裁剪终点</translation>
+    </message>
+    <message>
+        <source>Move start</source>
+        <translation>移动起点</translation>
+    </message>
+    <message>
+        <source>Move end</source>
+        <translation>移动终点</translation>
+    </message>
+    <message>
+        <source>Marker</source>
+        <translation>标记</translation>
+    </message>
 </context>
 <context>
     <name>_WorkspaceMediaPanel</name>

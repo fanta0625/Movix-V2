@@ -61,9 +61,13 @@ from movix.ui.viewmodel._timeline_render_projection import (
     _TimelineRenderTick,
     _TimelineRenderTrack,
     _TimelineRenderProjectionOwner,
+    _TimelineSnapProposal,
+    _TimelineSnapTarget,
+    _TIMELINE_SNAP_TARGET_PRIORITY,
     TIMELINE_GUTTER_WIDTH,
     _TimelineResourceVisual,
     _TimelineSelectionVisual,
+    _build_snap_targets,
     _selection_visual,
     _TimelineViewportPayload,
     _TimelineViewportProposal,
@@ -156,13 +160,11 @@ _NAVIGATION_TAIL_MINIMUM: Final[Fraction] = Fraction(10, 1)
 _WHEEL_SCROLL_STEP: Final[Fraction] = Fraction(40, 1)
 _SCROLLBAR_MAXIMUM: Final[int] = 1_000_000
 _SNAP_THRESHOLD_LOGICAL_PIXELS: Final[Fraction] = Fraction(8, 1)
-_SNAP_TARGET_PRIORITY: Final[dict[str, int]] = {
-    "playhead": 0,
-    "sequence_start": 1,
-    "marker": 2,
-    "content_eos": 3,
-    "clip_edge": 4,
-}
+# Hold this modifier to temporarily invert the per-tab snap toggle for the
+# current gesture only; it never changes the saved preference.
+_SNAP_INVERT_MODIFIER: Final[Qt.KeyboardModifier] = (
+    Qt.KeyboardModifier.AltModifier
+)
 _MARKER_HIT_HALF_WIDTH: Final[Fraction] = Fraction(6, 1)
 
 
@@ -218,7 +220,6 @@ class _MarkerPointerState:
     marker_id: str
     press_window_x: Fraction
     press_scale: Fraction
-    base_content_x: Fraction
     base_time: Time
     feedback_active: bool = False
 
@@ -256,16 +257,6 @@ class _ActiveTrimBounds:
     start_max: Time
     end_min: Time
     end_max: Time | None
-
-
-@dataclass(frozen=True, slots=True)
-class _SnapTarget:
-    """One visible, explainable session-only Timeline snap target."""
-
-    kind: str
-    label: str
-    time: Time
-    content_x: Fraction
 
 
 @dataclass(frozen=True, slots=True)
@@ -396,7 +387,8 @@ class _TimelineQuickAdapter(QWidget):
         self._active_trim_bounds: _ActiveTrimBounds | None = None
         self._rejection_visual: dict[str, str] | None = None
         self._snap_enabled = False
-        self._snap_feedback: _SnapTarget | None = None
+        self._snap_inverted = False
+        self._snap_feedback: _TimelineSnapProposal | None = None
         self._resume_viewport_sync_pending = False
         self._initial_framing_pending = True
         self._last_pointer_window_x: Fraction | None = None
@@ -464,8 +456,17 @@ class _TimelineQuickAdapter(QWidget):
     def snap_enabled(self) -> bool:
         return self._snap_enabled
 
+    @property
+    def snap_inverted(self) -> bool:
+        return self._snap_inverted
+
+    def _snap_active(self) -> bool:
+        """Resolve the effective session-only snap state for one gesture."""
+
+        return self._snap_enabled != self._snap_inverted
+
     def set_snap_enabled(self, enabled: bool) -> None:
-        """Set this tab's non-persistent body-move snap preference."""
+        """Set this tab's non-persistent snap preference."""
 
         if type(enabled) is not bool:
             raise TypeError("enabled must be a bool")
@@ -679,6 +680,8 @@ class _TimelineQuickAdapter(QWidget):
         self._last_move_intent = None
         self._last_trim_start_intent = None
         self._last_trim_end_intent = None
+        if modifiers & _SNAP_INVERT_MODIFIER:
+            self._snap_inverted = True
         self._left_press_handled = True
         envelope = self._input_envelope()
         if envelope is None:
@@ -696,7 +699,6 @@ class _TimelineQuickAdapter(QWidget):
                 marker_id=marker.marker_id,
                 press_window_x=_fraction_from_float(position.x()),
                 press_scale=envelope.viewport_visual.scale_x,
-                base_content_x=marker.content_x,
                 base_time=marker.time,
             )
             self._hover_hit = None
@@ -796,10 +798,10 @@ class _TimelineQuickAdapter(QWidget):
             requested_screen_delta / state.press_scale,
         )
         if state.mode is _PointerMode.MOVE:
-            delta, target = self._snap_move_delta(state, delta, envelope)
-            self._set_snap_feedback(target)
+            delta, proposal = self._snap_move_proposal(state, delta, envelope)
         else:
-            self._set_snap_feedback(None)
+            delta, proposal = self._snap_trim_proposal(state, delta, envelope)
+        self._set_snap_feedback(proposal)
         if not self._publish_drag_overlay(
             self._build_drag_overlay(state, delta, envelope)
         ):
@@ -853,8 +855,10 @@ class _TimelineQuickAdapter(QWidget):
             requested_screen_delta / state.press_scale,
         )
         if state.mode is _PointerMode.MOVE:
-            delta, target = self._snap_move_delta(state, delta, envelope)
-            self._set_snap_feedback(target)
+            delta, proposal = self._snap_move_proposal(state, delta, envelope)
+        else:
+            delta, proposal = self._snap_trim_proposal(state, delta, envelope)
+        self._set_snap_feedback(proposal)
         target_changed = (
             state.mode is _PointerMode.MOVE
             and self._last_legal_target_track_id is not None
@@ -1487,26 +1491,52 @@ class _TimelineQuickAdapter(QWidget):
             next_end = min(bounds.end_max.to_fraction(), next_end)
         return (next_end - current_end) * pixels_per_second
 
-    def _snap_move_delta(
+    @staticmethod
+    def _move_snap_edges(
+        state: _PointerState,
+    ) -> tuple[tuple[str, Fraction], ...]:
+        return (
+            ("move_start", state.base_geometry.x),
+            (
+                "move_end",
+                state.base_geometry.x + state.base_geometry.width,
+            ),
+        )
+
+    @staticmethod
+    def _trim_snap_edges(
+        state: _PointerState,
+    ) -> tuple[tuple[str, Fraction], ...]:
+        if state.mode is _PointerMode.TRIM_START:
+            return (("trim_start", state.base_geometry.x),)
+        return (
+            (
+                "trim_end",
+                state.base_geometry.x + state.base_geometry.width,
+            ),
+        )
+
+    def _select_snap_candidate(
         self,
         state: _PointerState,
         requested_delta: Fraction,
-        envelope: _TimelineRenderEnvelope,
-    ) -> tuple[Fraction, _SnapTarget | None]:
-        """Snap a legal body-move delta to one visible target."""
+        edges: tuple[tuple[str, Fraction], ...],
+        targets: tuple[_TimelineSnapTarget, ...],
+    ) -> tuple[Fraction, _TimelineSnapTarget | None, str | None]:
+        """Pick the nearest still-legal snap for the requested edge(s)."""
 
-        if not self._snap_enabled:
-            return requested_delta, None
         candidates: list[
-            tuple[Fraction, int, int, Fraction, _SnapTarget]
+            tuple[
+                Fraction,
+                int,
+                int,
+                Fraction,
+                _TimelineSnapTarget,
+                str,
+            ]
         ] = []
-        for target in self._visible_snap_targets(state, envelope):
-            for edge_index, edge_x in enumerate(
-                (
-                    state.base_geometry.x,
-                    state.base_geometry.x + state.base_geometry.width,
-                )
-            ):
+        for target in targets:
+            for edge_index, (edge_name, edge_x) in enumerate(edges):
                 candidate_delta = target.content_x - edge_x
                 if (
                     self._effective_drag_delta(state, candidate_delta)
@@ -1521,93 +1551,155 @@ class _TimelineQuickAdapter(QWidget):
                 candidates.append(
                     (
                         screen_distance,
-                        _SNAP_TARGET_PRIORITY[target.kind],
+                        _TIMELINE_SNAP_TARGET_PRIORITY[target.kind],
                         edge_index,
                         candidate_delta,
                         target,
+                        edge_name,
                     )
                 )
         if not candidates:
-            return requested_delta, None
-        _, _, _, snapped_delta, target = min(
+            return requested_delta, None, None
+        _, _, _, snapped_delta, target, edge_name = min(
             candidates,
             key=lambda candidate: candidate[:4],
         )
-        return snapped_delta, target
+        return snapped_delta, target, edge_name
+
+    def _snap_move_result(
+        self,
+        state: _PointerState,
+        requested_delta: Fraction,
+        envelope: _TimelineRenderEnvelope,
+    ) -> tuple[Fraction, _TimelineSnapTarget | None, str | None]:
+        if not self._snap_active():
+            return requested_delta, None, None
+        return self._select_snap_candidate(
+            state,
+            requested_delta,
+            self._move_snap_edges(state),
+            self._visible_snap_targets(state, envelope),
+        )
+
+    def _snap_trim_result(
+        self,
+        state: _PointerState,
+        requested_delta: Fraction,
+        envelope: _TimelineRenderEnvelope,
+    ) -> tuple[Fraction, _TimelineSnapTarget | None, str | None]:
+        if not self._snap_active():
+            return requested_delta, None, None
+        return self._select_snap_candidate(
+            state,
+            requested_delta,
+            self._trim_snap_edges(state),
+            self._visible_snap_targets(state, envelope),
+        )
+
+    def _snap_move_delta(
+        self,
+        state: _PointerState,
+        requested_delta: Fraction,
+        envelope: _TimelineRenderEnvelope,
+    ) -> tuple[Fraction, _TimelineSnapTarget | None]:
+        """Snap a legal body-move delta to one visible target."""
+
+        snapped, target, _edge = self._snap_move_result(
+            state,
+            requested_delta,
+            envelope,
+        )
+        return snapped, target
+
+    def _snap_move_proposal(
+        self,
+        state: _PointerState,
+        requested_delta: Fraction,
+        envelope: _TimelineRenderEnvelope,
+    ) -> tuple[Fraction, _TimelineSnapProposal | None]:
+        snapped, target, edge = self._snap_move_result(
+            state,
+            requested_delta,
+            envelope,
+        )
+        return snapped, self._build_snap_proposal(
+            state,
+            requested_delta,
+            target,
+            edge,
+        )
+
+    def _snap_trim_proposal(
+        self,
+        state: _PointerState,
+        requested_delta: Fraction,
+        envelope: _TimelineRenderEnvelope,
+    ) -> tuple[Fraction, _TimelineSnapProposal | None]:
+        snapped, target, edge = self._snap_trim_result(
+            state,
+            requested_delta,
+            envelope,
+        )
+        return snapped, self._build_snap_proposal(
+            state,
+            requested_delta,
+            target,
+            edge,
+        )
+
+    def _build_snap_proposal(
+        self,
+        state: _PointerState,
+        raw_delta: Fraction,
+        target: _TimelineSnapTarget | None,
+        edge: str | None,
+    ) -> _TimelineSnapProposal | None:
+        """Project one immutable snap resolution for feedback."""
+
+        if target is None or edge is None:
+            return None
+        projection = self._render_owner.projection
+        if projection is None:
+            return None
+        if edge in ("move_start", "trim_start"):
+            edge_x = state.base_geometry.x
+        else:
+            edge_x = state.base_geometry.x + state.base_geometry.width
+        raw_time = projection._time_for_content_x(edge_x + raw_delta)
+        return _TimelineSnapProposal(
+            edge=edge,
+            raw_time=raw_time,
+            snapped_time=target.time,
+            target=target,
+        )
 
     def _visible_snap_targets(
         self,
         state: _PointerState,
         envelope: _TimelineRenderEnvelope,
-    ) -> tuple[_SnapTarget, ...]:
+    ) -> tuple[_TimelineSnapTarget, ...]:
         """Resolve targets whose exact guide is visible in this viewport."""
 
         projection = self._render_owner.projection
         if projection is None:
             return ()
-        visible = envelope.viewport_visual.visible_scene_geometry
-        visible_end = visible.x + visible.width
-
-        def is_visible(content_x: Fraction) -> bool:
-            return visible.x <= content_x <= visible_end
-
-        targets: list[_SnapTarget] = []
-        playhead = envelope.snapshot.playhead
-        playhead_x = playhead.line_geometry.x
-        if is_visible(playhead_x):
-            targets.append(
-                _SnapTarget(
-                    "playhead",
-                    "Playhead",
-                    projection._playhead,
-                    playhead_x,
-                )
-            )
-        for card in envelope.snapshot.cards:
-            if card.visual_key == state.visual_key:
-                continue
-            for content_x in (
-                card.geometry.x,
-                card.geometry.x + card.geometry.width,
-            ):
-                if is_visible(content_x):
-                    targets.append(
-                        _SnapTarget(
-                            "clip_edge",
-                            "Clip edge",
-                            projection._time_for_content_x(content_x),
-                            content_x,
-                        )
-                    )
-        sequence_start = Fraction(0, 1)
-        if is_visible(sequence_start):
-            targets.append(
-                _SnapTarget(
-                    "sequence_start",
-                    "Sequence start",
-                    Time.zero(),
-                    sequence_start,
-                )
-            )
-        content_eos = projection._duration.to_fraction() * Fraction(
-            projection._pixels_per_second,
-            1,
+        return _build_snap_targets(
+            envelope.snapshot,
+            envelope.viewport_visual,
+            playhead=projection._playhead,
+            duration=projection._duration,
+            pixels_per_second=projection._pixels_per_second,
+            edit_rate=projection._edit_rate,
+            exclude_visual_key=state.visual_key,
         )
-        if is_visible(content_eos):
-            targets.append(
-                _SnapTarget(
-                    "content_eos",
-                    "Content EOS",
-                    projection._duration,
-                    content_eos,
-                )
-            )
-        return tuple(targets)
 
-    def _set_snap_feedback(self, target: _SnapTarget | None) -> None:
-        if self._snap_feedback == target:
+    def _set_snap_feedback(
+        self,
+        proposal: _TimelineSnapProposal | None,
+    ) -> None:
+        if self._snap_feedback == proposal:
             return
-        self._snap_feedback = target
+        self._snap_feedback = proposal
         self._publish_snap_visual()
 
     def _publish_snap_visual(self) -> None:
@@ -1622,18 +1714,22 @@ class _TimelineQuickAdapter(QWidget):
             return
 
     def _set_qml_snap_visual(self, root: object) -> None:
-        target = self._snap_feedback
+        proposal = self._snap_feedback
         root.setProperty("snapEnabled", self._snap_enabled)
+        root.setProperty("snapInverted", self._snap_inverted)
         root.setProperty(
             "snapFeedback",
             {}
-            if target is None
+            if proposal is None
             else {
                 "active": True,
-                "kind": target.kind,
-                "label": target.label,
-                "time": _format_time_label(target.time),
-                "x": float(target.content_x),
+                "kind": proposal.target.kind,
+                "label": proposal.target.label,
+                "time": _format_time_label(proposal.target.time),
+                "x": float(proposal.target.content_x),
+                "edge": proposal.edge,
+                "rawTime": _format_time_label(proposal.raw_time),
+                "snappedTime": _format_time_label(proposal.snapped_time),
             },
         )
 
@@ -1663,83 +1759,31 @@ class _TimelineQuickAdapter(QWidget):
             },
         )
 
-    def _marker_snap_content_x(
+    def _marker_snap_result(
         self,
         envelope: _TimelineRenderEnvelope,
         *,
-        base_content_x: Fraction,
         requested_content_x: Fraction,
         exclude_marker_id: str,
-    ) -> tuple[Fraction, _SnapTarget | None]:
-        if not self._snap_enabled:
+    ) -> tuple[Fraction, _TimelineSnapTarget | None]:
+        if not self._snap_active():
             return requested_content_x, None
         projection = self._render_owner.projection
         if projection is None:
             return requested_content_x, None
-        visible = envelope.viewport_visual.visible_scene_geometry
-        visible_end = visible.x + visible.width
-
-        def is_visible(content_x: Fraction) -> bool:
-            return visible.x <= content_x <= visible_end
-
-        candidates: list[tuple[Fraction, int, Fraction, _SnapTarget]] = []
-        targets: list[_SnapTarget] = []
-        playhead_x = envelope.snapshot.playhead.line_geometry.x
-        if is_visible(playhead_x):
-            targets.append(
-                _SnapTarget(
-                    "playhead",
-                    "Playhead",
-                    projection._playhead,
-                    playhead_x,
-                )
-            )
-        for card in envelope.snapshot.cards:
-            for content_x in (
-                card.geometry.x,
-                card.geometry.x + card.geometry.width,
-            ):
-                if is_visible(content_x):
-                    targets.append(
-                        _SnapTarget(
-                            "clip_edge",
-                            "Clip edge",
-                            projection._time_for_content_x(content_x),
-                            content_x,
-                        )
-                    )
-        if is_visible(Fraction(0, 1)):
-            targets.append(
-                _SnapTarget("sequence_start", "Sequence start", Time.zero(), Fraction(0, 1))
-            )
-        content_eos = projection._duration.to_fraction() * Fraction(
-            projection._pixels_per_second,
-            1,
+        targets = _build_snap_targets(
+            envelope.snapshot,
+            envelope.viewport_visual,
+            playhead=projection._playhead,
+            duration=projection._duration,
+            pixels_per_second=projection._pixels_per_second,
+            edit_rate=projection._edit_rate,
+            exclude_marker_id=exclude_marker_id,
         )
-        if is_visible(content_eos):
-            targets.append(
-                _SnapTarget(
-                    "content_eos",
-                    "Content EOS",
-                    projection._duration,
-                    content_eos,
-                )
-            )
-        for marker in envelope.snapshot.markers:
-            if marker.marker_id == exclude_marker_id:
-                continue
-            if is_visible(marker.content_x):
-                targets.append(
-                    _SnapTarget(
-                        "marker",
-                        "Marker",
-                        marker.time,
-                        marker.content_x,
-                    )
-                )
-
+        candidates: list[
+            tuple[Fraction, int, Fraction, _TimelineSnapTarget]
+        ] = []
         for target in targets:
-            candidate = base_content_x + (target.content_x - base_content_x)
             screen_distance = (
                 abs(target.content_x - requested_content_x)
                 * envelope.viewport_visual.scale_x
@@ -1749,8 +1793,8 @@ class _TimelineQuickAdapter(QWidget):
             candidates.append(
                 (
                     screen_distance,
-                    _SNAP_TARGET_PRIORITY[target.kind],
-                    candidate,
+                    _TIMELINE_SNAP_TARGET_PRIORITY[target.kind],
+                    target.content_x,
                     target,
                 )
             )
@@ -1758,6 +1802,30 @@ class _TimelineQuickAdapter(QWidget):
             return requested_content_x, None
         _, _, snapped, target = min(candidates, key=lambda item: item[:2])
         return snapped, target
+
+    def _marker_snap_proposal(
+        self,
+        envelope: _TimelineRenderEnvelope,
+        *,
+        requested_content_x: Fraction,
+        exclude_marker_id: str,
+    ) -> tuple[Fraction, _TimelineSnapProposal | None]:
+        snapped, target = self._marker_snap_result(
+            envelope,
+            requested_content_x=requested_content_x,
+            exclude_marker_id=exclude_marker_id,
+        )
+        if target is None:
+            return snapped, None
+        projection = self._render_owner.projection
+        if projection is None:
+            return snapped, None
+        return snapped, _TimelineSnapProposal(
+            edge="marker",
+            raw_time=projection._time_for_content_x(requested_content_x),
+            snapped_time=target.time,
+            target=target,
+        )
 
     def _build_drag_overlay(
         self,
@@ -1939,14 +2007,13 @@ class _TimelineQuickAdapter(QWidget):
             pointer.feedback_active = True
         requested = self._marker_content_x_for_window_x(current_x, envelope)
         requested = max(Fraction(0, 1), requested)
-        snapped, target = self._marker_snap_content_x(
+        snapped, proposal = self._marker_snap_proposal(
             envelope,
-            base_content_x=pointer.base_content_x,
             requested_content_x=requested,
             exclude_marker_id=pointer.marker_id,
         )
         self._marker_drag_content_x = max(Fraction(0, 1), snapped)
-        self._set_snap_feedback(target)
+        self._set_snap_feedback(proposal)
         self._publish_marker_visual()
         self._set_pointer_cursor(Qt.CursorShape.SizeHorCursor)
         return True
@@ -1972,9 +2039,8 @@ class _TimelineQuickAdapter(QWidget):
             return None
         requested = self._marker_content_x_for_window_x(current_x, envelope)
         requested = max(Fraction(0, 1), requested)
-        snapped, _target = self._marker_snap_content_x(
+        snapped, _proposal = self._marker_snap_proposal(
             envelope,
-            base_content_x=pointer.base_content_x,
             requested_content_x=requested,
             exclude_marker_id=pointer.marker_id,
         )
@@ -3714,10 +3780,17 @@ class _TimelineQuickAdapter(QWidget):
             if self._handle_key_press(event):
                 event.accept()
                 return True
+        elif event_type is QEvent.Type.KeyRelease:
+            if self._handle_key_release(event):
+                event.accept()
+                return True
         elif event_type in {
             QEvent.Type.FocusOut,
             QEvent.Type.WindowDeactivate,
         }:
+            if self._snap_inverted:
+                self._snap_inverted = False
+                self._publish_snap_visual()
             if self._pointer_state is not None or self._left_press_handled:
                 self._cancel_pointer_interaction()
         elif event_type is QEvent.Type.Leave:
@@ -3810,8 +3883,31 @@ class _TimelineQuickAdapter(QWidget):
             return
         super().keyPressEvent(event)
 
+    def keyReleaseEvent(self, event: object) -> None:
+        if self._handle_key_release(event):
+            event.accept()
+            return
+        super().keyReleaseEvent(event)
+
+    def _handle_key_release(self, event: object) -> bool:
+        if event.isAutoRepeat():
+            return False
+        if event.key() == Qt.Key.Key_Alt:
+            if self._snap_inverted:
+                self._snap_inverted = False
+                self._publish_snap_visual()
+            return True
+        return False
+
     def _handle_key_press(self, event: object) -> bool:
         if event.isAutoRepeat():
+            return False
+        if event.key() == Qt.Key.Key_Alt:
+            # Track the temporary snap inversion without consuming Alt so the
+            # application-level Alt shortcuts keep working.
+            if not self._snap_inverted:
+                self._snap_inverted = True
+                self._publish_snap_visual()
             return False
         if (
             event.key() == Qt.Key.Key_Escape
@@ -4618,6 +4714,7 @@ class _TimelineQuickAdapter(QWidget):
         self._viewport_schedule_key = None
         self._reset_scrollbars()
         self._cancel_pointer_interaction(publish_overlay=False)
+        self._snap_inverted = False
         self._accepted_render_envelope = None
         self._active_move_bounds = None
         self._active_trim_bounds = None

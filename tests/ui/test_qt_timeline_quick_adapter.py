@@ -289,6 +289,90 @@ def _snap_rendered_envelope():
     return owner, viewport_envelope
 
 
+def _snap_trim_envelope():
+    from dataclasses import replace
+
+    from movix.core import SequenceMarker, Time, TimeRange, TrackKind
+    from movix.ui.viewmodel import TimelineViewModel
+    from movix.ui.viewmodel._timeline_render_projection import (
+        _TimelineRenderProjectionOwner,
+    )
+    from tests.core.support import make_linked_av_scenario
+
+    scenario = make_linked_av_scenario(duration=Time.seconds(1))
+    scenario.editor.move_linked_av(
+        scenario.pair.link.id,
+        new_start=Time.seconds(1),
+    )
+    scenario.editor.add_track(
+        track_id="track-v2",
+        name="V2",
+        kind=TrackKind.VIDEO,
+    )
+    scenario.editor.insert_media_clip(
+        track_id="track-v2",
+        asset_id=scenario.asset.id,
+        stream_id="video-0",
+        at=Time.seconds(4),
+        source_range=TimeRange(Time.seconds(3), Time.seconds(1)),
+        clip_id="clip-v2",
+    )
+    view_model = TimelineViewModel.from_timeline(
+        scenario.editor.timeline,
+        edit_rate=scenario.project.sequence.program_settings.edit_rate,
+    )
+    marker = SequenceMarker(
+        id="marker-snap",
+        time=Time.seconds(Fraction(38, 25)),
+        name="Snap marker",
+    )
+    owner = _TimelineRenderProjectionOwner(
+        tab_id="tab-quick",
+        session_id="session-quick",
+        runtime_id="runtime-quick",
+        runtime_generation=0,
+    )
+    envelope = owner.publish_view_model(
+        view_model,
+        markers=(marker,),
+        playhead=Time.seconds(Fraction(88, 25)),
+        tab_id="tab-quick",
+        session_id="session-quick",
+        runtime_id="runtime-quick",
+        runtime_generation=0,
+        tab_revision=0,
+        session_revision=0,
+        project_revision=0,
+        runtime_revision=0,
+        selection_correlation="selection-quick",
+        selected_clip_ids=("clip-video-left",),
+        primary_clip_id="clip-video-left",
+        expected_renderer_epoch=owner.renderer_epoch,
+        expected_render_generation=owner.render_generation,
+    )
+    assert envelope is not None
+    viewport_envelope = owner.publish_viewport(
+        replace(
+            envelope.viewport,
+            logical_viewport_size=(Fraction(640), Fraction(360)),
+            visible_time_range=TimeRange(
+                Time.zero(),
+                Time.seconds(Fraction(32, 5)),
+            ),
+        ),
+        tab_id=envelope.tab_id,
+        session_id=envelope.session_id,
+        runtime_id=envelope.runtime_id,
+        runtime_generation=envelope.runtime_generation,
+        current_tab_id=envelope.tab_id,
+        base_viewport_revision=envelope.viewport_revision,
+        expected_renderer_epoch=owner.renderer_epoch,
+        expected_render_generation=owner.render_generation,
+    )
+    assert viewport_envelope is not None
+    return owner, viewport_envelope
+
+
 def _process_events(application: object) -> None:
     application.processEvents()
     application.processEvents()
@@ -2055,6 +2139,309 @@ def test_qquickview_adapter_snap_feedback_clears_on_escape_and_stale(
     adapter.cancel_active_drag()
     assert not adapter.has_active_drag
     assert root.property("snapFeedback") == {}
+    adapter.close()
+
+
+def _snap_trim_card(adapter: object, owner: object, clip_id: str):
+    projection = owner.projection
+    assert projection is not None
+    envelope = owner.envelope
+    assert envelope is not None
+    visual_key = projection._resolve_visual_key(clip_id)
+    card = next(
+        item for item in envelope.snapshot.cards if item.visual_key == visual_key
+    )
+    return envelope, card
+
+
+def _snap_trim_edge_point(
+    adapter: object,
+    envelope: object,
+    card: object,
+    edge: str,
+):
+    from PySide6.QtCore import QPointF
+
+    x, y, width, height = adapter._card_window_geometry(card, envelope)
+    if edge == "start":
+        px = float(x) + 1.0
+    else:
+        px = float(x + width) - 1.0
+    return QPointF(px, float(y + height / 2))
+
+
+def test_qquickview_adapter_snap_targets_cover_all_five_p0_kinds(
+    qt_application: object,
+) -> None:
+    from movix.core import Time
+    from movix.ui.qt._timeline_quick_adapter import _TimelineQuickAdapter
+
+    owner, envelope = _snap_trim_envelope()
+    adapter = _TimelineQuickAdapter(owner)
+    adapter.resize(640, 360)
+    adapter.show()
+    _process_events(qt_application)
+    assert adapter._set_render_envelope(envelope)
+    adapter.set_snap_enabled(True)
+
+    _, card = _snap_trim_card(adapter, owner, "clip-video-left")
+    point = _snap_trim_edge_point(adapter, envelope, card, "end")
+    assert adapter.handle_mouse_press(point)
+    state = adapter._pointer_state
+    assert state is not None
+    targets = adapter._visible_snap_targets(state, envelope)
+    kinds = {target.kind for target in targets}
+    assert kinds == {
+        "playhead",
+        "sequence_start",
+        "marker",
+        "content_eos",
+        "clip_edge",
+    }
+    marker = next(target for target in targets if target.kind == "marker")
+    assert marker.time == Time.seconds(Fraction(38, 25))
+    adapter.cancel_active_drag()
+    assert not adapter.has_active_drag
+    adapter.close()
+
+
+@pytest.mark.parametrize(
+    ("edge", "pointer_delta", "target_kind", "expected_seconds"),
+    (
+        ("start", -97, "sequence_start", Fraction(0)),
+        ("start", 45, "marker", Fraction(38, 25)),
+        ("end", -45, "marker", Fraction(38, 25)),
+        ("end", 197, "clip_edge", Fraction(4)),
+        ("end", 297, "content_eos", Fraction(5)),
+        ("end", 147, "playhead", Fraction(88, 25)),
+    ),
+)
+def test_qquickview_adapter_snaps_trim_edge_to_visible_target(
+    qt_application: object,
+    edge: str,
+    pointer_delta: int,
+    target_kind: str,
+    expected_seconds: Fraction,
+) -> None:
+    from PySide6.QtCore import QPointF
+    from movix.core import Time
+    from movix.ui import TrimClipEndIntent, TrimClipStartIntent
+    from movix.ui.qt._timeline_quick_adapter import _TimelineQuickAdapter
+
+    owner, envelope = _snap_trim_envelope()
+    adapter = _TimelineQuickAdapter(owner)
+    adapter.resize(640, 360)
+    adapter.show()
+    _process_events(qt_application)
+    assert adapter._set_render_envelope(envelope)
+    adapter.set_snap_enabled(True)
+    root = adapter._quick_view.rootObject()
+    assert root is not None
+
+    emitted: list[object] = []
+    adapter.trim_start_intent_created.connect(emitted.append)
+    adapter.trim_end_intent_created.connect(emitted.append)
+
+    _, card = _snap_trim_card(adapter, owner, "clip-video-left")
+    press = _snap_trim_edge_point(adapter, envelope, card, edge)
+    assert adapter.handle_mouse_press(press)
+    move = QPointF(press.x() + pointer_delta, press.y())
+    assert adapter.handle_mouse_move(move)
+
+    feedback = root.property("snapFeedback")
+    assert feedback["active"] is True
+    assert feedback["kind"] == target_kind
+    assert feedback["edge"] == f"trim_{edge}"
+    assert root.property("renderedSnapEdge") == f"trim_{edge}"
+    overlay = owner.envelope.drag_overlay.clips[0]
+    expected_x = expected_seconds * 100
+    if edge == "start":
+        assert overlay.geometry.x == expected_x
+        assert overlay.geometry.width == card.geometry.width + (
+            card.geometry.x - expected_x
+        )
+    else:
+        assert overlay.geometry.x + overlay.geometry.width == expected_x
+
+    assert adapter.handle_mouse_release(move) is not None
+    _process_events(qt_application)
+    assert len(emitted) == 1
+    intent = emitted[0]
+    if edge == "start":
+        assert isinstance(intent, TrimClipStartIntent)
+        assert intent.new_start == Time.seconds(expected_seconds)
+    else:
+        assert isinstance(intent, TrimClipEndIntent)
+        assert intent.new_end == Time.seconds(expected_seconds)
+    assert root.property("snapFeedback") == {}
+    assert not adapter.has_active_drag
+    adapter.close()
+
+
+def test_qquickview_adapter_trim_snap_off_never_follows_target(
+    qt_application: object,
+) -> None:
+    from PySide6.QtCore import QPointF
+    from movix.core import Time
+    from movix.ui import TrimClipEndIntent
+    from movix.ui.qt._timeline_quick_adapter import _TimelineQuickAdapter
+
+    owner, envelope = _snap_trim_envelope()
+    adapter = _TimelineQuickAdapter(owner)
+    adapter.resize(640, 360)
+    adapter.show()
+    _process_events(qt_application)
+    assert adapter._set_render_envelope(envelope)
+    assert adapter.snap_enabled is False
+    root = adapter._quick_view.rootObject()
+    assert root is not None
+
+    emitted: list[object] = []
+    adapter.trim_end_intent_created.connect(emitted.append)
+    _, card = _snap_trim_card(adapter, owner, "clip-video-left")
+    press = _snap_trim_edge_point(adapter, envelope, card, "end")
+    assert adapter.handle_mouse_press(press)
+    move = QPointF(press.x() - 45, press.y())
+    assert adapter.handle_mouse_move(move)
+    assert root.property("snapFeedback") == {}
+    overlay = owner.envelope.drag_overlay.clips[0]
+    assert overlay.geometry.x + overlay.geometry.width == Fraction(155)
+    assert adapter.handle_mouse_release(move) is not None
+    _process_events(qt_application)
+    assert len(emitted) == 1
+    intent = emitted[0]
+    assert isinstance(intent, TrimClipEndIntent)
+    # Without snap the edge follows the pointer instead of the marker.
+    assert intent.new_end != Time.seconds(Fraction(38, 25))
+    adapter.close()
+
+
+def test_qquickview_adapter_snap_modifier_inverts_and_releases(
+    qt_application: object,
+) -> None:
+    from PySide6.QtCore import QPointF, Qt
+    from PySide6.QtTest import QTest
+    from movix.core import Time
+    from movix.ui.qt._timeline_quick_adapter import _TimelineQuickAdapter
+
+    owner, envelope = _snap_trim_envelope()
+    adapter = _TimelineQuickAdapter(owner)
+    adapter.resize(640, 360)
+    adapter.show()
+    _process_events(qt_application)
+    assert adapter._set_render_envelope(envelope)
+    root = adapter._quick_view.rootObject()
+    assert root is not None
+    _, card = _snap_trim_card(adapter, owner, "clip-video-left")
+    press = _snap_trim_edge_point(adapter, envelope, card, "end")
+    move = QPointF(press.x() - 45, press.y())
+
+    # Snap off: holding the modifier inverts it on for this gesture only.
+    QTest.keyPress(adapter, Qt.Key.Key_Alt)
+    _process_events(qt_application)
+    assert adapter.snap_inverted is True
+    assert adapter.snap_enabled is False
+    assert adapter._snap_active() is True
+    assert adapter.handle_mouse_press(press)
+    assert adapter.handle_mouse_move(move)
+    assert root.property("snapFeedback")["kind"] == "marker"
+    adapter.cancel_active_drag()
+    assert adapter.snap_inverted is True
+    assert adapter.snap_enabled is False
+
+    QTest.keyRelease(adapter, Qt.Key.Key_Alt)
+    _process_events(qt_application)
+    assert adapter.snap_inverted is False
+    assert adapter._snap_active() is False
+    assert adapter.handle_mouse_press(press)
+    assert adapter.handle_mouse_move(move)
+    assert root.property("snapFeedback") == {}
+    adapter.cancel_active_drag()
+
+    # Snap on: holding the modifier inverts it off for this gesture only.
+    adapter.set_snap_enabled(True)
+    QTest.keyPress(adapter, Qt.Key.Key_Alt)
+    _process_events(qt_application)
+    assert adapter._snap_active() is False
+    assert adapter.handle_mouse_press(press)
+    assert adapter.handle_mouse_move(move)
+    assert root.property("snapFeedback") == {}
+    adapter.cancel_active_drag()
+
+    QTest.keyRelease(adapter, Qt.Key.Key_Alt)
+    _process_events(qt_application)
+    assert adapter._snap_active() is True
+    assert adapter.snap_enabled is True
+    assert adapter.handle_mouse_press(press)
+    assert adapter.handle_mouse_move(move)
+    assert root.property("snapFeedback")["kind"] == "marker"
+    adapter.cancel_active_drag()
+    assert adapter.snap_enabled is True
+    adapter.close()
+
+
+def test_qquickview_adapter_trim_snap_noop_emits_no_intent(
+    qt_application: object,
+) -> None:
+    from PySide6.QtCore import QPointF
+    from movix.ui.qt._timeline_quick_adapter import _TimelineQuickAdapter
+
+    owner, envelope = _snap_trim_envelope()
+    adapter = _TimelineQuickAdapter(owner)
+    adapter.resize(640, 360)
+    adapter.show()
+    _process_events(qt_application)
+    assert adapter._set_render_envelope(envelope)
+    adapter.set_snap_enabled(True)
+
+    emitted: list[object] = []
+    adapter.trim_start_intent_created.connect(emitted.append)
+    adapter.trim_end_intent_created.connect(emitted.append)
+    _, card = _snap_trim_card(adapter, owner, "clip-video-left")
+    press = _snap_trim_edge_point(adapter, envelope, card, "start")
+    # The start edge already sits on its own position and the pointer does not
+    # move, so a snapped release must not create any transaction intent.
+    assert adapter.handle_mouse_press(press)
+    assert adapter.handle_mouse_move(QPointF(press.x(), press.y()))
+    assert adapter.handle_mouse_release(QPointF(press.x(), press.y())) is None
+    _process_events(qt_application)
+    assert emitted == []
+    assert not adapter.has_active_drag
+    adapter.close()
+
+
+def test_qquickview_adapter_trim_snap_feedback_clears_on_renderer_failure(
+    qt_application: object,
+) -> None:
+    from PySide6.QtCore import QPointF
+    from movix.ui.qt._timeline_quick_adapter import _TimelineQuickAdapter
+
+    owner, envelope = _snap_trim_envelope()
+    adapter = _TimelineQuickAdapter(owner)
+    adapter.resize(640, 360)
+    adapter.show()
+    _process_events(qt_application)
+    assert adapter._set_render_envelope(envelope)
+    adapter.set_snap_enabled(True)
+    root = adapter._quick_view.rootObject()
+    assert root is not None
+    _, card = _snap_trim_card(adapter, owner, "clip-video-left")
+    press = _snap_trim_edge_point(adapter, envelope, card, "end")
+    assert adapter.handle_mouse_press(press)
+    assert adapter.handle_mouse_move(QPointF(press.x() - 45, press.y()))
+    assert root.property("snapFeedback")["kind"] == "marker"
+
+    generation = adapter._renderer_generation
+    adapter._mark_renderer_failure(
+        "qml_load",
+        generation=generation,
+        unavailable=True,
+    )
+    _process_events(qt_application)
+    assert adapter.snap_enabled is True
+    assert adapter.snap_inverted is False
+    assert adapter._snap_feedback is None
+    assert not adapter.has_active_drag
     adapter.close()
 
 
